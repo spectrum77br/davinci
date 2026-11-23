@@ -643,8 +643,17 @@ async def _persist_cell_status(
         )
     else:
         if existing_override.cell_status == new_status:
-            return
-        existing_override.cell_status = new_status
+            if new_status != CellStatus.ERROR:
+                return
+            # 23/11/2026 (revisão do item 7): um envio que falha de novo
+            # renova a hora da marca. A conferência só tira o `error` gravado
+            # ATÉ a montagem das células (`tirar_erro_de_envio_vencido`); sem
+            # isto, a célula com erro desde 10/09 cujo envio de um preço NOVO
+            # falhou agora continuava com a hora de 10/09, e a leitura do
+            # preço velho (igual ao da montagem) apagava o erro de agora.
+            existing_override.updated_at = func.now()
+        else:
+            existing_override.cell_status = new_status
     await session.flush()
 
 

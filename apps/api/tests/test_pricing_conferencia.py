@@ -2608,6 +2608,77 @@ async def test_clique_no_cartao_tira_o_erro_de_envio_vencido(
 
 
 @pytest.mark.asyncio
+async def test_envio_que_falha_de_novo_renova_a_hora_do_erro(
+    db: AsyncSession, admin: User, cenario, marketplaces
+):
+    """Revisão de 23/11/2026: a célula já em `error` (desde 10/09) cujo envio
+    de um preço NOVO falha de novo depois da montagem não pode perder a marca
+    pela leitura do preço velho — o envio que falha renova a hora da marca, e
+    a conferência só tira a marca gravada até a montagem."""
+    from app.services.pricing.push import _persist_cell_status
+
+    c = cenario
+    await _marcas(db, c, a003__kit=CellStatus.ERROR)
+    await _erro_gravado_em(db, c, "a003__kit", datetime.now(UTC) - timedelta(days=74))
+    montadas_em = datetime.now(UTC)
+
+    async with conferencia._db.SessionLocal() as envio:
+        override = (
+            await envio.execute(
+                select(PricingOverride).where(
+                    PricingOverride.pricing_product_id == c.a003.id,
+                    PricingOverride.pricing_account_id == c.kit.id,
+                )
+            )
+        ).scalar_one()
+        await asyncio.sleep(0.01)
+        await _persist_cell_status(
+            envio,
+            user_id=override.user_id,
+            account_id=c.kit.id,
+            product_id=c.a003.id,
+            new_status=CellStatus.ERROR,
+            existing_override=override,
+        )
+        await envio.commit()
+
+    celulas = [
+        cel
+        for cel in await conferencia.montar_celulas(db, "celular", {"ml"})
+        if cel.produto.id == c.a003.id and cel.conta.id == c.kit.id
+    ]
+    assert await conferencia.tirar_erro_de_envio_vencido(celulas, montadas_em=montadas_em) == set()
+    assert await _estado(db, c, "a003__kit") == CellStatus.ERROR
+
+    # Outra marca igual (no_link → no_link) segue sem regravar nada.
+    await _erro_gravado_em(db, c, "a003__kit", datetime.now(UTC) - timedelta(days=74))
+    async with conferencia._db.SessionLocal() as envio:
+        override = (
+            await envio.execute(
+                select(PricingOverride).where(
+                    PricingOverride.pricing_product_id == c.a003.id,
+                    PricingOverride.pricing_account_id == c.kit.id,
+                )
+            )
+        ).scalar_one()
+        override.cell_status = CellStatus.NO_LINK
+        await envio.commit()
+        await envio.refresh(override)
+        antes = override.updated_at
+        await _persist_cell_status(
+            envio,
+            user_id=override.user_id,
+            account_id=c.kit.id,
+            product_id=c.a003.id,
+            new_status=CellStatus.NO_LINK,
+            existing_override=override,
+        )
+        await envio.commit()
+        await envio.refresh(override)
+        assert override.updated_at == antes
+
+
+@pytest.mark.asyncio
 async def test_erro_de_envio_em_linha_ocupada_por_um_envio_fica_com_ele(
     db: AsyncSession, admin: User, cenario, marketplaces
 ):
