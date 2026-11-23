@@ -833,7 +833,7 @@ console.log('pricing conferencia template ok')
 }
 
 // ---------- 23/11/2026: "o último envio de preço deu erro" vencido
-// A conferência tira o `error` quando lê o preço dentro da margem; a grade
+// A conferência tira o `error` quando lê o preço igual ao da Tabela; a grade
 // aberta acompanha (como o "sem anúncio vinculado" de 19/11), sem relê-la.
 {
   const celG = (p, acc, st) => ({ pricing_product_id: p, pricing_account_id: acc, cell_status: st })

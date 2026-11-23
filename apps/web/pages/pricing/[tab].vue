@@ -4324,8 +4324,8 @@ function aplicarSemVinculo(
 // Auditoria dos cartões vermelhos, item 7: o envio em que nenhum anúncio
 // recebeu grava `error`, e só um envio com sucesso tirava — os TikTok
 // eron/barbosa/jlas ficaram vermelhos desde 10/09 com o anúncio já no preço
-// da Tabela. Hoje o servidor tira quando a conferência lê o preço dentro da
-// margem em todos os anúncios da célula; aqui a grade aberta acompanha, como
+// da Tabela. Hoje o servidor tira quando a conferência lê o preço IGUAL ao da
+// Tabela em todos os anúncios da célula; aqui a grade aberta acompanha, como
 // o "sem anúncio vinculado". O ✗ vermelho de um envio feito nesta página
 // fica: é o resultado daquele envio, e nem todo ✗ grava `error` no banco.
 function tirarErroDeEnvioDaGrade(prodId: string, accId: string) {

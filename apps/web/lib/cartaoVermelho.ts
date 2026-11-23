@@ -579,9 +579,10 @@ export function motivosDoCartao(e: EntradaCartao): string[] {
   }
 
   // d) O último envio deu erro (o texto do erro não fica guardado). Desde
-  // 23/11/2026 a conferência tira o erro vencido quando lê o preço dentro da
-  // margem em todos os anúncios (`tirarErroDeEnvioDaGrade` na página;
-  // `erro_de_envio` em `cartoesPorConta`).
+  // 23/11/2026 a conferência tira o erro vencido quando lê o preço IGUAL ao da
+  // Tabela em todos os anúncios (`tirarErroDeEnvioDaGrade` na página;
+  // `erro_de_envio` em `cartoesPorConta`; dentro da margem não basta —
+  // revisão de 23/11).
   if (e.celula?.cell_status === 'error') somar(CARTAO_ERRO_ENVIO)
 
   // e) Fora da margem da linha. M-335: a variação projetada é comparada com o

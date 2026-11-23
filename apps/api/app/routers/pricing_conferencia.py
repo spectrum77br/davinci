@@ -181,7 +181,7 @@ class ConferirCelulaOut(BaseModel):
     tem_vinculo: bool = False
     # 23/11/2026: a marca "o último envio de preço deu erro" (cell_status
     # error) não está no banco nesta célula depois da leitura — a conferência
-    # tirou porque o preço lido está dentro da margem em todos os anúncios, ou
+    # tirou porque o preço lido é igual ao da Tabela em todos os anúncios, ou
     # ela já não estava. É o estado (só quando a leitura deu certo): a tela
     # tira a marca da grade aberta, como `tem_vinculo`.
     sem_erro_de_envio: bool = False

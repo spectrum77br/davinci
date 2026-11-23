@@ -64,8 +64,9 @@ do job foram montadas (`desde` no `_limpar_celulas_que_sairam`).
 de preço deu erro" (cell_status `error`) só saía num envio com sucesso — os
 TikTok eron/barbosa/jlas ficaram com ela desde 10/09, com a conferência lendo
 o preço igual ao da Tabela. Agora a leitura que acha TODOS os anúncios da
-célula dentro da margem da linha tira a marca vencida
+célula com o preço IGUAL ao da Tabela tira a marca vencida
 (`tirar_erro_de_envio_vencido`), como o "sem anúncio vinculado" de 19/11.
+(Revisão de 23/11: dentro da margem não basta — ver `preco_confere`.)
 """
 
 from __future__ import annotations
@@ -103,15 +104,12 @@ from app.models import (
     Listing,
     PricingAccount,
     PricingConferencia,
-    PricingConferenciaMargem,
-    PricingConferenciaMargemProduto,
     PricingOverride,
     PricingProduct,
     Product,
     ProductLink,
 )
 from app.models.pricing_conferencia import (
-    MARGEM_PADRAO_PCT,
     SITUACAO_CONFERIDA,
     SITUACAO_ERRO_CONTA,
     SITUACAO_NAO_SUPORTADA,
@@ -279,22 +277,6 @@ class Desfecho:
     gravadas: int = 0
 
 
-@dataclass(frozen=True, slots=True)
-class Margens:
-    """A margem de erro de cada linha, a mesma régua da tela (`margemDaLinha`
-    em pages/pricing/[tab].vue, M-2 de 17/11/2026): a % própria do produto
-    com "Por produto" ligada, senão a Geral com "Geral" ligada, senão nenhuma.
-    23/11/2026: o servidor precisa dela para tirar o erro de envio vencido."""
-
-    # None = "Geral" desligada.
-    geral: Decimal | None = MARGEM_PADRAO_PCT
-    # Vazio com "Por produto" desligada.
-    por_produto: dict[UUID, Decimal] = field(default_factory=dict)
-
-    def da_linha(self, produto_id: UUID) -> Decimal | None:
-        return self.por_produto.get(produto_id, self.geral)
-
-
 @dataclass(slots=True)
 class _Comeco:
     celulas: list[Celula]
@@ -309,8 +291,6 @@ class _Comeco:
     # Quando as células foram montadas: a conferida sozinha (M-15) depois
     # disso tem dado mais novo e a limpeza do fim não a apaga.
     inicio: datetime | None = None
-    # 23/11/2026: a margem de cada linha (tira o erro de envio vencido).
-    margens: Margens | None = None
 
 
 def conferencia_liberada() -> bool:
@@ -1064,56 +1044,28 @@ async def sem_vinculo_do_departamento(
 # ------------------------------------------------------------ erro de envio vencido
 
 
-async def carregar_margens(
-    session: AsyncSession, department: str, produtos: Iterable[UUID]
-) -> Margens:
-    """A margem de cada linha dada, gravada no menu "Margem ▾" (M-2). Sem
-    linha no banco: 5% com as duas caixas ligadas (como o GET da tela)."""
-    geral = (
-        await session.execute(
-            select(PricingConferenciaMargem).where(
-                PricingConferenciaMargem.department == department
-            )
-        )
-    ).scalar_one_or_none()
-    pct = geral.margem_pct if geral is not None else MARGEM_PADRAO_PCT
-    geral_ligada = geral.geral_ligada if geral is not None else True
-    por_produto_ligada = geral.por_produto_ligada if geral is not None else True
-    proprias: dict[UUID, Decimal] = {}
-    ids = list(set(produtos))
-    if por_produto_ligada and ids:
-        proprias = dict(
-            (
-                await session.execute(
-                    select(
-                        PricingConferenciaMargemProduto.pricing_product_id,
-                        PricingConferenciaMargemProduto.margem_pct,
-                    ).where(PricingConferenciaMargemProduto.pricing_product_id.in_(ids))
-                )
-            ).all()
-        )
-    return Margens(geral=pct if geral_ligada else None, por_produto=proprias)
+def preco_confere(celula: Celula, leituras: dict[UUID, LeituraAnuncio] | None) -> bool:
+    """TODOS os anúncios da célula foram lidos e o preço de cada um é IGUAL ao
+    da Tabela. Um anúncio sem preço lido (variação sem SKU, excluído, erro de
+    leitura) basta para não confirmar.
 
-
-def preco_confere(
-    celula: Celula, leituras: dict[UUID, LeituraAnuncio] | None, margens: Margens
-) -> bool:
-    """TODOS os anúncios da célula foram lidos e o preço de cada um está dentro
-    da margem da linha (a mesma conta da tela, `anunciosForaDaMargem`: na
-    margem exata está dentro). Um anúncio sem preço lido (variação sem SKU,
-    excluído, erro de leitura) basta para não confirmar. Linha sem margem
-    ("Geral" desligada e sem % própria): só o preço igual ao da Tabela."""
+    Revisão de 23/11/2026: antes bastava estar dentro da margem da linha (a
+    régua do (!) da tela). Mas a marca é "o envio de preço falhou": na atv
+    "uranyx tag" o envio de 50 falhou às 13:44 e a conferência leu 49 (−2%,
+    dentro dos 3%) — a marca saía, o (!) também não acendia, e nada mais
+    mostrava que o anúncio ficou no preço velho. Os erros antigos de verdade
+    (TikTok eron/barbosa/jlas de 10/09) estão com o preço exato e saem igual.
+    Anúncio inativo conta aqui, embora a tela o tire da margem (item 9a)."""
     if celula.situacao is not None or not celula.links or not leituras:
         return False
     tabela = celula.preco
     if tabela is None or tabela <= 0:
         return False
-    margem = margens.da_linha(celula.produto.id) or Decimal(0)
     for lk in celula.links:
         leitura = leituras.get(lk.id)
         if not isinstance(leitura, LeituraAnuncio) or leitura.preco is None:
             return False
-        if abs(leitura.preco - tabela) * 100 > margem * tabela:
+        if abs(Decimal(str(leitura.preco)) - Decimal(str(tabela))) >= Decimal("0.01"):
             return False
     return True
 
@@ -1147,14 +1099,13 @@ async def tirar_erro_de_envio_vencido(
 async def _tirar_erro_das_confirmadas(
     celulas: Iterable[Celula],
     leituras: dict[UUID, LeituraAnuncio] | None,
-    margens: Margens | None,
     montadas_em: datetime | None,
 ) -> list[Celula]:
     """As células cuja leitura confirmou o preço; o erro vencido delas sai.
     Falha ao tirar não derruba a conferência (a marca fica para a próxima)."""
-    if margens is None or montadas_em is None:
+    if montadas_em is None:
         return []
-    confirmadas = [c for c in celulas if preco_confere(c, leituras, margens)]
+    confirmadas = [c for c in celulas if preco_confere(c, leituras)]
     if confirmadas:
         try:
             await tirar_erro_de_envio_vencido(confirmadas, montadas_em=montadas_em)
@@ -1356,7 +1307,6 @@ async def _conferir_grupo(
     job_id: UUID,
     department: str,
     vez_da_plataforma: asyncio.Semaphore | None = None,
-    margens: Margens | None = None,
     montadas_em: datetime | None = None,
 ) -> Desfecho:
     integ = grupo.integracao
@@ -1401,7 +1351,7 @@ async def _conferir_grupo(
     if erro is None and gravou:
         # 23/11/2026: o preço lido confere com a Tabela em todos os anúncios
         # da célula → o erro de um envio antigo não vale mais.
-        await _tirar_erro_das_confirmadas(grupo.celulas, leituras, margens, montadas_em)
+        await _tirar_erro_das_confirmadas(grupo.celulas, leituras, montadas_em)
     try:
         await _atualizar_job(
             job_id, processed=BackgroundJob.processed + 1, last_heartbeat_at=_agora()
@@ -1459,7 +1409,6 @@ async def _comecar(job_id: UUID, department: str) -> _Comeco | None:
             # Montadas todas (a disputa de catálogo é por coluna inteira, como
             # no envio); ficam só as das contas escolhidas.
             celulas = [c for c in celulas if c.conta.id in contas]
-        margens = await carregar_margens(s, department, {c.produto.id for c in celulas})
         imediatas = await _gravar_vivas(
             s,
             [
@@ -1488,7 +1437,6 @@ async def _comecar(job_id: UUID, department: str) -> _Comeco | None:
         contas=contas,
         avisos_de_antes=avisos_de_antes,
         inicio=agora,
-        margens=margens,
     )
 
 
@@ -1565,7 +1513,6 @@ async def _conferir(job_id: UUID, department: str, *, prazo: float, log: Any) ->
                         job_id=job_id,
                         department=department,
                         vez_da_plataforma=vezes.get(g.plataforma),
-                        margens=comeco.margens,
                         montadas_em=comeco.inicio,
                     )
                     for g in comeco.grupos
@@ -1669,7 +1616,6 @@ async def _conferir_celula(
         celulas = await montar_celulas(
             s, department, set(leitores), so_celula=(conta_id, produto_id)
         )
-        margens = await carregar_margens(s, department, [produto_id])
     if not celulas:
         async with _db.SessionLocal() as s:
             await s.execute(
@@ -1711,7 +1657,7 @@ async def _conferir_celula(
     if gravadas:
         # 23/11/2026: o preço lido confere em todos os anúncios → o erro de
         # envio vencido sai. A resposta leva o ESTADO do banco depois disso.
-        await _tirar_erro_das_confirmadas([celula], leituras, margens, montada_em)
+        await _tirar_erro_das_confirmadas([celula], leituras, montada_em)
         try:
             sem_erro_de_envio = not await _com_erro_de_envio(conta_id, produto_id)
         except Exception as e:  # noqa: BLE001 — a leitura já foi gravada

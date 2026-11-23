@@ -2453,9 +2453,9 @@ async def test_get_e_celula_devolvem_o_estoque_sem_gravar(
 # 23/11/2026 (auditoria dos cartões vermelhos, item 7): o envio em que nenhum
 # anúncio recebeu grava cell_status `error`, e só um envio com sucesso tirava.
 # Os TikTok eron/barbosa/jlas ficaram com 15 cartões desde 10/09 com a
-# conferência lendo o preço igual ao da Tabela. No cenário, com a margem
-# padrão (5%): kit a003 lê 59 × Tabela 59 (confere), Amazon 60 × 56 (+7,1%) e
-# catálogo 85 × 79 (+7,6%) não conferem.
+# conferência lendo o preço igual ao da Tabela. No cenário: kit a003 lê
+# 59 × Tabela 59 (confere), Amazon 60 × 56 e catálogo 85 × 79 não conferem.
+# Revisão de 23/11: só o preço IGUAL tira a marca (dentro da margem não basta).
 
 
 async def _erro_gravado_em(db: AsyncSession, c: SimpleNamespace, chave: str, quando) -> None:
@@ -2476,17 +2476,17 @@ async def _erro_gravado_em(db: AsyncSession, c: SimpleNamespace, chave: str, qua
 async def test_conferencia_tira_o_erro_de_envio_vencido_e_so_ele(
     db: AsyncSession, admin: User, cenario, marketplaces
 ):
-    """Só a célula com o preço lido dentro da margem perde o `error`. Fora da
-    margem, plataforma sem leitor, conta que não leu e sem anúncio ficam; os
-    outros estados não mudam."""
+    """Só a célula com o preço lido igual ao da Tabela perde o `error`. Preço
+    diferente, plataforma sem leitor, conta que não leu e sem anúncio ficam;
+    os outros estados não mudam."""
     c = cenario
     marketplaces.ml.falha_em = {"ml quebrado"}
     await _marcas(
         db,
         c,
         a003__kit=CellStatus.ERROR,  # MLB101 59 × 59
-        a003__conta_amz=CellStatus.ERROR,  # 60 × 56: fora da margem
-        a003__filha=CellStatus.ERROR,  # catálogo 85 × 79: fora da margem
+        a003__conta_amz=CellStatus.ERROR,  # 60 × 56: preço diferente
+        a003__filha=CellStatus.ERROR,  # catálogo 85 × 79: preço diferente
         a003__conta_sh=CellStatus.ERROR,  # Shopee sem leitor
         a003__quebrada=CellStatus.ERROR,  # a leitura da conta falha
         z999__kit=CellStatus.ERROR,  # sem anúncio
@@ -2533,9 +2533,9 @@ async def test_erro_de_envio_fica_sem_todos_os_anuncios_ou_gravado_depois_da_mon
     ]
     assert await _estado(db, c, "a003__kit") == CellStatus.ERROR
 
-    # Os dois lidos dentro da margem (61 × 59 = +3,4%), mas a marca é "de
-    # depois" da montagem.
-    marketplaces.ml.precos = {**marketplaces.ml.precos, "MLB102": "61"}
+    # Os dois lidos com o preço da Tabela (59), mas a marca é "de depois" da
+    # montagem.
+    marketplaces.ml.precos = {**marketplaces.ml.precos, "MLB102": "59"}
     await _erro_gravado_em(db, c, "a003__kit", datetime.now(UTC) + timedelta(hours=1))
     await _rodar(db, admin)
     assert await _estado(db, c, "a003__kit") == CellStatus.ERROR
@@ -2546,54 +2546,47 @@ async def test_erro_de_envio_fica_sem_todos_os_anuncios_ou_gravado_depois_da_mon
 
 
 @pytest.mark.asyncio
-async def test_margem_da_linha_decide_o_erro_de_envio(
+async def test_preco_dentro_da_margem_nao_tira_o_erro_de_envio(
     db: AsyncSession, admin: User, cenario, marketplaces
 ):
-    """A régua da tela: % própria com "Por produto" ligada, senão a Geral com
-    "Geral" ligada; sem nenhuma, só o preço igual ao da Tabela."""
+    """Revisão de 23/11/2026 (o caso real da atv "uranyx tag": envio de 50
+    falhou, a conferência leu 49, −2% dentro dos 3%). A marca diz que o envio
+    falhou; o anúncio ainda no preço velho, mesmo perto, não a tira — senão
+    nada mais mostra que o preço novo não chegou. Nem com margem larga."""
     c = cenario
     db.add_all(
         [
-            PricingConferenciaMargem(department="celular", margem_pct=Decimal("8")),
-            PricingConferenciaMargemProduto(pricing_product_id=c.a003.id, margem_pct=Decimal("7")),
+            PricingConferenciaMargem(department="celular", margem_pct=Decimal("20")),
+            PricingConferenciaMargemProduto(pricing_product_id=c.a003.id, margem_pct=Decimal("20")),
         ]
     )
     await db.commit()
     await _marcas(db, c, a003__conta_amz=CellStatus.ERROR, a003__filha=CellStatus.ERROR)
 
-    # A própria (7%) vale: 60 × 56 = +7,1% e 85 × 79 = +7,6% passam dela.
+    # 60 × 56 (+7,1%) e 85 × 79 (+7,6%): dentro dos 20%, mas não iguais.
     await _rodar(db, admin)
     assert await _estado(db, c, "a003__conta_amz") == CellStatus.ERROR
     assert await _estado(db, c, "a003__filha") == CellStatus.ERROR
 
-    # "Por produto" desligada: a Geral (8%) vale e as duas conferem.
-    await db.execute(update(PricingConferenciaMargem).values(por_produto_ligada=False))
-    await db.commit()
-    await _rodar(db, admin)
-    assert await _estado(db, c, "a003__conta_amz") == CellStatus.AUTO
-    assert await _estado(db, c, "a003__filha") == CellStatus.AUTO
-
-    # Sem margem nenhuma: só o preço igual (59 × 59) tira.
-    await db.execute(update(PricingConferenciaMargem).values(geral_ligada=False))
-    await db.execute(
-        update(PricingOverride)
-        .where(PricingOverride.pricing_product_id == c.a003.id)
-        .values(cell_status=CellStatus.ERROR)
-    )
-    await db.commit()
+    # 1 real abaixo da Tabela (58 × 59) também fica.
     await _marcas(db, c, a003__kit=CellStatus.ERROR)
+    marketplaces.ml.precos = {**marketplaces.ml.precos, "MLB101": "58"}
+    await _rodar(db, admin)
+    assert await _estado(db, c, "a003__kit") == CellStatus.ERROR
+
+    # No preço da Tabela, sai.
+    marketplaces.ml.precos = {**marketplaces.ml.precos, "MLB101": "59"}
     await _rodar(db, admin)
     assert await _estado(db, c, "a003__kit") == CellStatus.AUTO
-    assert await _estado(db, c, "a003__conta_amz") == CellStatus.ERROR
 
 
 @pytest.mark.asyncio
 async def test_clique_no_cartao_tira_o_erro_de_envio_vencido(
     db: AsyncSession, admin: User, cenario, marketplaces
 ):
-    """O clique lê e, com o preço dentro da margem, tira a marca. A resposta
+    """O clique lê e, com o preço igual ao da Tabela, tira a marca. A resposta
     diz o ESTADO do banco (`sem_erro_de_envio`), também no segundo clique. A
-    leitura que falha não tira nada; fora da margem a marca fica."""
+    leitura que falha não tira nada; com o preço diferente a marca fica."""
     c = cenario
     await _marcas(db, c, a003__kit=CellStatus.ERROR, a003__conta_amz=CellStatus.ERROR)
 
