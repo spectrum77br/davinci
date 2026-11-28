@@ -39,7 +39,8 @@ function railContent(){
   // Produtos 2 (M-40): a lista e a aba Anúncios ficam sem o painel da direita; o que ele tinha foi
   // para a barra (Excel, Atualizar, Configuração, contagem) ou saiu com o pedido. M-110 (27/11/2026):
   // o cadastro do produto também (o painel só tinha o texto "Cadastro do produto", sem botão, nos dois
-  // modos); a frase "Somente consulta…" e o Fechar continuam no alto do formulário.
+  // modos). M-121 (28/11/2026): a frase "Somente consulta…" saiu e, no modo Consulta, o Fechar fica no
+  // canto superior direito da página (applyBlingLayout).
   if(page==='products')return '';
   const primary=primaryForms[page];
   const consultaOn=!!window.erpConsulta?.active;
@@ -86,9 +87,16 @@ function applyBlingLayout(){
     document.querySelector('header h1').insertAdjacentHTML('beforeend',`<select id="header-store" aria-label="Loja dos pedidos"><option value="">Todas as lojas</option>${stores.map(([id,d])=>`<option value="${esc(id)}" ${id===salesFilters.store?'selected':''}>${esc(d.channel)} · ${esc(d.store)}</option>`).join('')}</select>`);
   }
   if(page==='stock')document.querySelector('header h1').insertAdjacentHTML('beforeend',`<select id="stock-depot" aria-label="Depósito consultado"><option value="">Todos os depósitos</option>${state.deposits.map(d=>`<option value="${esc(d.id)}" ${d.id===selectedStockDepot?'selected':''}>${esc(d.name)}</option>`).join('')}</select>`);
+  // M-121 (28/11/2026): no modo Consulta o Fechar do cadastro do produto fica no canto superior direito
+  // da página, na linha do nome do produto, no lugar do Atualizar (que o bling-layout.css esconde com o
+  // cadastro aberto; o botão continua na página para os "Atualizar listagem" das outras telas). É o
+  // mesmo Fechar de antes (#product-edit-cancel, product-details.js): só existe com o cadastro aberto e
+  // sai a cada desenho. Fora do modo Consulta, Cancelar e Salvar produto continuam no formulário.
+  document.querySelector('header .header-actions #product-edit-cancel')?.remove();
   if(page==='products'&&editingProduct){
     document.querySelector('header h1').textContent=state.products.find(p=>p.sku===editingProduct)?.name||'Produto';
     document.getElementById('subtitle').textContent='';
+    if(state.consulta?.active&&state.products.some(p=>p.sku===editingProduct))document.querySelector('header .header-actions')?.insertAdjacentHTML('beforeend','<button type="button" class="secondary" id="product-edit-cancel">Fechar</button>');
   }else if(page==='fiscal'){
     const stores=[...new Map((state.orders||[]).filter(o=>(state.invoicing?.invoices||[]).some(i=>i.order_id===o.id)).map(o=>[invoiceStoreKey(o),o.data])).entries()];
     document.querySelector('header h1').insertAdjacentHTML('beforeend',`<select id="fiscal-store" aria-label="Loja das notas"><option value="">Todas as lojas</option>${stores.map(([id,d])=>`<option value="${esc(id)}" ${id===invoiceFilters.store?'selected':''}>${esc(d.channel)} · ${esc(d.store)}</option>`).join('')}</select>`);

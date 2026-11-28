@@ -95,13 +95,17 @@ function p2AskStructureReason(){
 // M-112 (27/11/2026): o alto do cadastro separado por afinidade, numa grade de 9 colunas em tela larga
 // (bling-layout.css): 1) Nome | Cor | Formato | Código (SKU) | Situação, sem título; 2) CERTIFICADO
 // (EAN | Modelo | Certificado | Número | Validade) e DIMENSÕES (Comprimento | Largura | Altura | Peso);
-// 3) VENDA (Centro de custo | Categoria | Categoria de venda | Tag de envio | Margem mín (%) | Custo (R$)
-// | Condição especial | DUIMP padrão). Fotos e Embalagem foram para MARKETING, na aba Características.
-// Cada caixa continua com `data-campo` (M-70); nenhum campo novo ou tirado por este pedido.
+// 3) VENDA (Centro de custo | Categoria | Categoria de venda | Tag de envio | Condição | Custo (R$)
+// | Condição de venda | DUIMP padrão). Fotos e Embalagem ficam no começo da aba Características.
+// Cada caixa continua com `data-campo` (M-70).
+// M-122 (28/11/2026): a Margem mín (%) saiu da tela (o DaVinci continua guardando e usando a margem_min:
+// a tela só não mostra nem manda a chave) e no lugar dela entrou a Condição (menu de caixinhas, abaixo).
+// M-123 (28/11/2026): a "Condição especial" passou a se chamar "Condição de venda" (só o texto; a chave
+// condicao_especial e as rotas /condicoes continuam).
 const productHeadLayout=[
  [{campos:['nome','cor','formato','codigo','situacao']}],
  [{grupo:'certificado',titulo:'CERTIFICADO',campos:['ean','modelo','certificado','numero','validade']},{grupo:'dimensoes',titulo:'DIMENSÕES',campos:['comprimento','largura','altura','peso']}],
- [{grupo:'venda',titulo:'VENDA',campos:['centro_custo','categoria','categoria_venda','tag_envio','margem_min','custo','condicao_especial','duimp_padrao']}],
+ [{grupo:'venda',titulo:'VENDA',campos:['centro_custo','categoria','categoria_venda','tag_envio','condicao','custo','condicao_especial','duimp_padrao']}],
 ];
 const productCell=(campo,cells)=>`<div class="product-head-cell" data-campo="${campo}">${cells[campo]||''}</div>`;
 function productGroup(grupo,titulo,inner){return `<section class="product-group" data-grupo="${grupo}"><h3 class="product-group-title">${titulo}</h3><div class="product-group-cells">${inner}</div></section>`;}
@@ -216,11 +220,12 @@ window.addEventListener('message',e=>{
  else return;
  refreshProductMediaCells();
 });
-// M-74 (26/11/2026): Margem mín (%), Condição especial e DUIMP padrão na linha 2 (colunas 5 a 7).
-// São do PRODUTO e moram no DaVinci (/api/produto-regras, com o login da pessoa; rota do DaVinci, então
-// funcionam no modo Consulta). Valem para o código sem a tag (dg019 = dg019.ra, dg019.sp…); o kit tem
-// os seus. Em branco = usa o da categoria de venda (segmento): o valor herdado aparece em cinza. Só o
-// administrador grava (o servidor devolve pode_editar). Nada disto vai no "Salvar produto" (sem name).
+// M-74 (26/11/2026): Condição especial (desde a M-123, "Condição de venda") e DUIMP padrão no grupo
+// VENDA (a Margem mín (%) saiu da tela na M-122). São do PRODUTO e moram no DaVinci
+// (/api/produto-regras, com o login da pessoa; rota do DaVinci, então funcionam no modo Consulta).
+// Valem para o código sem a tag (dg019 = dg019.ra, dg019.sp…); o kit tem os seus. DUIMP em branco =
+// usa a da categoria de venda (segmento): o valor herdado aparece em cinza. Só o administrador grava
+// (o servidor devolve pode_editar). Nada disto vai no "Salvar produto" (sem name).
 const productRulesData={};
 // M-73: o endereço leva a linha da Tabela de Preços (pricing_id) e a categoria do produto no ERP: o
 // DaVinci devolve com elas o Centro de custo herdado (o departamento) e a categoria de venda da linha.
@@ -248,12 +253,10 @@ function productRulesCells(product){
  const kept=productRulesData[sku],ok=kept?.state==='ok',d=ok?kept.data:null,edit=!!d?.pode_editar;
  const off=!edit?' disabled':'',busy=kept?.state==='loading';
  const naoLeu='Não consegui ler do DaVinci agora. Feche e abra o produto de novo.',todas=d?`Vale para o código ${d.sku_base} em todas as tags.`:'',so=d&&!edit?'\nSó o administrador altera.':'';
- const margemTitle=!d?(busy?'':naoLeu):`Em branco, usa ${rulePct(d.margem_min_herdada)}% (${d.margem_min_origem}).\n${todas}${so}`;
  const duimpTitle=!d?(busy?'':naoLeu):`${d.duimp_herdada?`Em branco, vai na nota a da categoria de venda: ${d.duimp_herdada}`:'Em branco, a nota não leva DUIMP padrão.'}${d.duimp_importacao?`\nEste produto tem DUIMP na Importação, que vai na nota no lugar desta: ${d.duimp_importacao}`:''}\n${todas}${so}`;
  const resumo=d?d.condicao_resumo:(busy?'…':'—');
  return {
-  margem_min:`<label class="p2-regra">Margem mín (%)<input data-p2-regra="margem_min" inputmode="decimal" autocomplete="off" maxlength="7" value="${esc(d?rulePct(d.margem_min):'')}" placeholder="${esc(d?rulePct(d.margem_min_herdada):busy?'…':'')}" title="${esc(margemTitle)}"${off}${busy?' aria-busy="true"':''}></label>`,
-  condicao_especial:`<label class="p2-regra">Condição especial<button type="button" class="p2-regra-botao${resumo==='—'?' is-vazio':''}" data-p2-condicao title="${esc(d?`${edit?'Clique para ver, incluir ou remover':'Clique para ver'} a condição especial deste produto.\n${todas}`:busy?'':naoLeu)}"${d?'':' disabled'}>${esc(resumo)}</button></label>`,
+  condicao_especial:`<label class="p2-regra">Condição de venda<button type="button" class="p2-regra-botao${resumo==='—'?' is-vazio':''}" data-p2-condicao title="${esc(d?`${edit?'Clique para ver, incluir ou remover':'Clique para ver'} a condição de venda deste produto.\n${todas}`:busy?'':naoLeu)}"${d?'':' disabled'}>${esc(resumo)}</button></label>`,
   duimp_padrao:`<label class="p2-regra">DUIMP padrão<input data-p2-regra="duimp_padrao" maxlength="75" autocomplete="off" value="${esc(d?.duimp_padrao||'')}" placeholder="${esc(d?d.duimp_herdada||'':busy?'…':'')}" title="${esc(duimpTitle)}"${off}${busy?' aria-busy="true"':''}></label>`,
  };
 }
@@ -261,7 +264,7 @@ function refreshProductRulesCells(){
  const form=document.getElementById('product-edit-form'),product=state?.products?.find(p=>p.sku===editingProduct);
  if(!form||!product)return;
  const cells=productRulesCells(product);
- for(const campo of ['margem_min','condicao_especial','duimp_padrao']){const box=form.querySelector(`[data-campo=${campo}]`);if(box)box.innerHTML=cells[campo];}
+ for(const campo of ['condicao_especial','duimp_padrao']){const box=form.querySelector(`[data-campo=${campo}]`);if(box)box.innerHTML=cells[campo];}
 }
 async function rulesRequest(method,url,body){
  const r=await fetch(url,{method,credentials:'same-origin',headers:{'Content-Type':'application/json',Accept:'application/json'},body:body===undefined?undefined:JSON.stringify(body)});
@@ -278,25 +281,19 @@ function p2RefusalText(data){
 }
 // Recusas da rota da coluna "Tabela" (PATCH /api/pricing/products) que vêm só com o código.
 const p2RefusalCodes={invalid_segment:'Esta categoria de venda não existe mais neste departamento da Tabela de Preços.',product_not_found:'A linha da Tabela de Preços deste produto não existe mais.'};
+// Só a DUIMP padrão grava por aqui. A Margem mín saiu da tela (M-122): a tela não manda margem_min, e
+// sem a chave o DaVinci mantém o valor guardado.
 function saveProductRule(input){
  const sku=editingProduct,kept=productRulesData[sku];
  if(kept?.state!=='ok'||!kept.data.pode_editar)return;
- const campo=input.dataset.p2Regra,typed=input.value.trim(),d=kept.data;let value;
- if(campo==='margem_min'){
-  const atual=rulePct(d.margem_min);if(typed===atual)return;
-  if(typed===''){value=null;}else{
-   const n=Number(typed.replace(',','.'));
-   if(!Number.isFinite(n)||n<0||n>100){message('A margem mínima vai de 0 a 100%.',true);input.value=atual;return;}
-   value=(n/100).toFixed(4);
-  }
- }else{
-  if(typed===(d.duimp_padrao||''))return;
-  if(typed.includes('|')){message('A DUIMP padrão não pode ter "|" (ele separa as linhas da etiqueta).',true);input.value=d.duimp_padrao||'';return;}
-  value=typed||null;
- }
+ const campo=input.dataset.p2Regra,typed=input.value.trim(),d=kept.data;
+ if(campo!=='duimp_padrao')return;
+ if(typed===(d.duimp_padrao||''))return;
+ if(typed.includes('|')){message('A DUIMP padrão não pode ter "|" (ele separa as linhas da etiqueta).',true);input.value=d.duimp_padrao||'';return;}
+ const value=typed||null;
  input.setAttribute('aria-busy','true');
- rulesRequest('PUT',rulesUrl(sku),{[campo]:value})
-  .then(data=>{productRulesData[sku]={state:'ok',data};productRulesChanged=true;message(campo==='margem_min'?(value===null?`Margem mín de ${data.sku_base} em branco: volta a usar a da categoria de venda.`:`Margem mín de ${data.sku_base} gravada.`):(value===null?`DUIMP padrão de ${data.sku_base} em branco: volta a usar a da categoria de venda.`:`DUIMP padrão de ${data.sku_base} gravada.`));})
+ rulesRequest('PUT',rulesUrl(sku),{duimp_padrao:value})
+  .then(data=>{productRulesData[sku]={state:'ok',data};productRulesChanged=true;message(value===null?`DUIMP padrão de ${data.sku_base} em branco: volta a usar a da categoria de venda.`:`DUIMP padrão de ${data.sku_base} gravada.`);})
   .catch(e=>message(e.message,true))
   .finally(refreshProductRulesCells);
 }
@@ -304,19 +301,19 @@ document.addEventListener('change',e=>{const input=e.target.closest?.('[data-p2-
 document.addEventListener('keydown',e=>{
  const input=e.target.closest?.('[data-p2-regra]');if(!input)return;
  if(e.key==='Enter'){e.preventDefault();input.blur();}
- if(e.key==='Escape'){const d=productRulesData[editingProduct]?.data;if(d)input.value=input.dataset.p2Regra==='margem_min'?rulePct(d.margem_min):(d.duimp_padrao||'');input.blur();}
+ if(e.key==='Escape'){const d=productRulesData[editingProduct]?.data;if(d)input.value=d.duimp_padrao||'';input.blur();}
 });
-// A janela da Condição especial: no padrão da de Cadastros › Segmentos (período e margem mínima especial),
-// só para este produto. Quem não é administrador só vê as vigentes.
+// A janela da Condição de venda (ex-"Condição especial", M-123): no padrão da de Cadastros › Segmentos
+// (período e margem mínima especial), só para este produto. Quem não é administrador só vê as vigentes.
 function productConditionsHtml(d){
  const vig=d.condicoes.filter(c=>c.vigente),edit=d.pode_editar;
- return `<h2>Condição especial · ${esc(d.sku_base)}</h2><p class="source-line">Pedidos deste produto (o código ${esc(d.sku_base)} em todas as tags) feitos no período não ficam travados por margem baixa na Margem, nem pelo robô. Sem margem, aprova qualquer margem; com margem (ex.: 5), aprova enquanto a margem do pedido for maior ou igual a 5%. Se o produto tem condição no dia do pedido, vale só a dele; senão, valem as do segmento.</p><p class="p2-condicao-msg" data-p2-condicao-msg role="status" hidden></p>${edit?`<div class="p2-condicao-form"><label>De (data do pedido)<input type="date" name="p2_condicao_de"></label><label>Até (data do pedido)<input type="date" name="p2_condicao_ate"></label><label>Margem mínima especial (%) — opcional<input name="p2_condicao_piso" inputmode="decimal" autocomplete="off" placeholder="ex.: 5"></label><button type="button" data-p2-condicao-add>Adicionar condição</button></div>`:''}<h3>${vig.length} ${vig.length===1?'condição vigente':'condições vigentes'}</h3>${vig.length?`<ul class="p2-condicao-lista">${vig.map(c=>`<li><span>${ruleDate(c.pedido_de)} até ${ruleDate(c.pedido_ate)} · ${c.piso===null?'aprova qualquer margem':`margem mínima ${rulePct(c.piso)}%`}</span>${edit?`<button type="button" class="secondary" data-p2-condicao-del="${esc(c.id)}">Remover</button>`:''}</li>`).join('')}</ul>`:'<p class="source-line">Nenhuma condição especial vigente.</p>'}<div class="form-footer"><button type="button" class="secondary" data-p2-condicao-fechar>Fechar</button></div>`;
+ return `<h2>Condição de venda · ${esc(d.sku_base)}</h2><p class="source-line">Pedidos deste produto (o código ${esc(d.sku_base)} em todas as tags) feitos no período não ficam travados por margem baixa na Margem, nem pelo robô. Sem margem, aprova qualquer margem; com margem (ex.: 5), aprova enquanto a margem do pedido for maior ou igual a 5%. Se o produto tem condição no dia do pedido, vale só a dele; senão, valem as do segmento.</p><p class="p2-condicao-msg" data-p2-condicao-msg role="status" hidden></p>${edit?`<div class="p2-condicao-form"><label>De (data do pedido)<input type="date" name="p2_condicao_de"></label><label>Até (data do pedido)<input type="date" name="p2_condicao_ate"></label><label>Margem mínima especial (%) — opcional<input name="p2_condicao_piso" inputmode="decimal" autocomplete="off" placeholder="ex.: 5"></label><button type="button" data-p2-condicao-add>Adicionar condição</button></div>`:''}<h3>${vig.length} ${vig.length===1?'condição vigente':'condições vigentes'}</h3>${vig.length?`<ul class="p2-condicao-lista">${vig.map(c=>`<li><span>${ruleDate(c.pedido_de)} até ${ruleDate(c.pedido_ate)} · ${c.piso===null?'aprova qualquer margem':`margem mínima ${rulePct(c.piso)}%`}</span>${edit?`<button type="button" class="secondary" data-p2-condicao-del="${esc(c.id)}">Remover</button>`:''}</li>`).join('')}</ul>`:'<p class="source-line">Nenhuma condição de venda vigente.</p>'}<div class="form-footer"><button type="button" class="secondary" data-p2-condicao-fechar>Fechar</button></div>`;
 }
 function openProductConditions(){
  const kept=productRulesData[editingProduct];if(kept?.state!=='ok')return;
  document.getElementById('p2-condicao-dialog')?.remove();
  const dialog=document.createElement('dialog');dialog.id='p2-condicao-dialog';dialog.className='product-supplier-dialog p2-condicao-dialog';
- dialog.setAttribute('role','dialog');dialog.setAttribute('aria-label','Condição especial do produto');dialog.dataset.sku=editingProduct;
+ dialog.setAttribute('role','dialog');dialog.setAttribute('aria-label','Condição de venda do produto');dialog.dataset.sku=editingProduct;
  dialog.innerHTML=productConditionsHtml(kept.data);
  dialog.addEventListener('close',()=>dialog.remove());
  document.body.append(dialog);if(dialog.showModal)dialog.showModal();else dialog.setAttribute('open','');
@@ -389,10 +386,21 @@ document.addEventListener('click',e=>{
 // M-108 (27/11/2026): Formato, antes do Código (SKU): a mesma caixa sem seta, "Simples" ou "Composto"
 // (kind kit) marcado, caixinhas desativadas — só informa, não grava nada.
 // M-111: o Tipo de estoque da aba Estrutura usa a mesma caixa sem seta, também só informando.
-const p2MenuLabels={cor:'Cor',formato:'Formato',centro_custo:'Centro de custo',categoria:'Categoria',categoria_venda:'Categoria de venda',tag_envio:'Tag de envio',tipo_estoque:'Tipo de estoque'};
+// M-122 (28/11/2026): Condição, no grupo VENDA, no lugar da Margem mín (%) (entre Tag de envio e Custo
+// (R$)). A caixa da Cor, sem seta, e o menu de caixinhas (280px) com os nomes do tipo "Condição" de
+// Cadastros › Produtos (Avulso, Novo, Salvado…), lidos cada vez que o menu abre (GET
+// /api/produto-cadastros/condicoes, em ordem A–Z). Diferente da Cor, o produto pode ter MAIS DE UMA:
+// marcar uma não desmarca a outra. Cada clique marca ou desmarca só aquela e grava na hora no DaVinci
+// (PUT /api/produto-regras, condicao_marcar / condicao_desmarcar; a mesma chave sku_base da Cor), e o
+// menu continua aberto. A caixa mostra as marcadas em ordem A–Z, separadas por vírgula (condicao_nomes);
+// nenhuma = "—". Só o administrador marca; funciona no modo Consulta. Não é o `condition` do Bling
+// (novo/usado, guardado no produto do ERP) nem a Condição de venda (condicoes/condicao_resumo).
+const p2MenuLabels={cor:'Cor',formato:'Formato',centro_custo:'Centro de custo',categoria:'Categoria',categoria_venda:'Categoria de venda',tag_envio:'Tag de envio',condicao:'Condição',tipo_estoque:'Tipo de estoque'};
 const p2OnlyInform=new Set(['formato','tipo_estoque']);
-let p2Menu={campo:'',sku:'',state:'',opcoes:[],nota:'',vazio:'',error:'',busy:false,atual:''};
-// O cadastro gravou Cor, Margem mín, DUIMP, Centro de custo ou Condição especial no DaVinci: a lista
+const P2_CONDICAO_NOTA='Só as condições cadastradas em Cadastros › Produtos (tipo Condição). Pode marcar mais de uma.';
+const p2MenuVazio=()=>({campo:'',sku:'',state:'',opcoes:[],nota:'',vazio:'',error:'',aviso:'',busy:false,atual:''});
+let p2Menu=p2MenuVazio();
+// O cadastro gravou Cor, Condição, DUIMP, Centro de custo ou Condição de venda no DaVinci: a lista
 // (M-114 item 8) relê as colunas ao voltar do cadastro e desliga a marca.
 let productRulesChanged=false;
 const p2Arrow='<svg class="p2-menu-seta" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>';
@@ -433,7 +441,7 @@ function p2MenuPopup(campo){
  const m=p2Menu,label=p2MenuLabels[campo];let body;
  if(m.state==='loading')body='<p class="p2-menu-nota">Carregando…</p>';
  else if(m.state==='erro')body=`<p class="p2-menu-nota erro" role="alert">${esc(m.error||'Não consegui ler as opções agora. Tente de novo.')}</p>`;
- else body=(m.nota?`<p class="p2-menu-nota">${esc(m.nota)}</p>`:'')+(m.opcoes.length?m.opcoes.map(o=>`<label class="p2-menu-linha${o.disabled?' is-info':''}"><input type="checkbox" data-p2-menu-opcao="${esc(o.value)}"${o.checked?' checked':''}${m.busy||o.disabled?' disabled':''}><span>${esc(o.label)}</span></label>`).join(''):`<p class="p2-menu-nota">${esc(m.vazio||'Nenhuma opção cadastrada.')}</p>`)+(m.busy?'<p class="p2-menu-nota" aria-busy="true">Gravando…</p>':'');
+ else body=(m.nota?`<p class="p2-menu-nota">${esc(m.nota)}</p>`:'')+(m.aviso?`<p class="p2-menu-nota erro" role="alert">${esc(m.aviso)}</p>`:'')+(m.opcoes.length?m.opcoes.map(o=>`<label class="p2-menu-linha${o.disabled?' is-info':''}"><input type="checkbox" data-p2-menu-opcao="${esc(o.value)}"${o.checked?' checked':''}${m.busy||o.disabled?' disabled':''}><span>${esc(o.label)}</span></label>`).join(''):`<p class="p2-menu-nota">${esc(m.vazio||'Nenhuma opção cadastrada.')}</p>`)+(m.busy?'<p class="p2-menu-nota" aria-busy="true">Gravando…</p>':'');
  return `<div class="p2-menu" role="dialog" aria-label="${esc(label)}" data-p2-menu-box="${campo}">${body}</div>`;
 }
 // Sem cor: "—" em cinza. Enquanto grava, a caixa já mostra a escolhida; falhou, volta (p2ChooseCor).
@@ -442,6 +450,15 @@ function p2CorValue(product,d,busy){
  if(m.busy&&m.campo==='cor'&&m.sku===product.sku&&m.escolha)return m.escolha;
  if(d)return d.cor?{text:d.cor}:{text:'—',empty:true};
  return {text:busy?'…':'—',empty:true};
+}
+// Condição: as marcadas na ordem do DaVinci (A–Z), por vírgula; nenhuma = "—" em cinza. Enquanto grava,
+// a caixa já mostra a troca; depois, o que o DaVinci devolveu (falhou: o que era).
+function p2CondicaoValue(product,d,busy){
+ const m=p2Menu;
+ if(m.busy&&m.campo==='condicao'&&m.sku===product.sku&&m.escolha)return m.escolha;
+ if(!d)return {text:busy?'…':'—',empty:true};
+ const nomes=Array.isArray(d.condicao_nomes)?d.condicao_nomes.map(String):[];
+ return nomes.length?{text:nomes.join(', ')}:{text:'—',empty:true};
 }
 function productMenuCells(product){
  const {d,busy,lock}=productMenuInfo(product),loading=busy?'…':'—',kit=product.kind==='kit';
@@ -460,6 +477,7 @@ function productMenuCells(product){
   // A linha que vale é a que o DaVinci leu agora (p2VendaLock: sem linha, ou centro de outro departamento).
   categoria_venda:p2MenuBox('categoria_venda',{...venda,lock:lock||vendaLock,busy}),
   tag_envio:p2MenuBox('tag_envio',{text:tag||'—',grey:!tag,title:'O fim do código do produto. Trocar a tag troca o código (como a troca de tag da Configuração).',lock,busy}),
+  condicao:p2MenuBox('condicao',{...p2CondicaoValue(product,d,busy),title:P2_CONDICAO_NOTA,lock,busy,arrow:false}),
  };
 }
 function refreshProductMenuCells(){
@@ -468,7 +486,7 @@ function refreshProductMenuCells(){
  const cells=productMenuCells(product);
  for(const campo of Object.keys(p2MenuLabels)){const box=form.querySelector(`[data-campo=${campo}]`);if(box)box.innerHTML=cells[campo];}
 }
-function p2Close(redraw=true){p2Menu={campo:'',sku:'',state:'',opcoes:[],nota:'',vazio:'',error:'',busy:false,atual:''};if(redraw)refreshProductMenuCells();}
+function p2Close(redraw=true){p2Menu=p2MenuVazio();if(redraw)refreshProductMenuCells();}
 async function p2Get(url){
  let r;try{r=await fetch(url,{credentials:'same-origin',headers:{Accept:'application/json'}});}catch(_){throw new Error('Sem resposta do DaVinci. Tente de novo.');}
  const data=await r.json().catch(()=>null);
@@ -490,6 +508,11 @@ async function p2Options(campo,sku){
   const data=await p2Get('/api/produto-cadastros/cores'),marcada=String(productRulesData[sku]?.data?.cor_id||'');
   const cores=Array.isArray(data?.cores)?data.cores:[];
   return {opcoes:cores.map(c=>({value:String(c.id),label:String(c.nome),checked:String(c.id)===marcada})),vazio:'Nenhuma cor cadastrada.'};
+ }
+ if(campo==='condicao'){
+  const data=await p2Get('/api/produto-cadastros/condicoes'),marcadas=new Set((productRulesData[sku]?.data?.condicao_ids||[]).map(String));
+  const lista=Array.isArray(data?.condicoes)?data.condicoes:[];
+  return {opcoes:lista.map(c=>({value:String(c.id),label:String(c.nome),checked:marcadas.has(String(c.id))})),nota:P2_CONDICAO_NOTA,vazio:'Nenhuma condição cadastrada.'};
  }
  if(campo==='centro_custo'){
   const list=await p2Get('/api/centros-custo'),d=productRulesData[sku]?.data||{};
@@ -517,7 +540,7 @@ async function p2Open(campo){
  const sku=editingProduct;
  if(p2Menu.busy)return;
  if(p2Menu.campo===campo&&p2Menu.sku===sku){p2Close();return;}
- p2Menu={campo,sku,state:'loading',opcoes:[],nota:'',vazio:'',error:'',busy:false,atual:''};refreshProductMenuCells();
+ p2Menu={...p2MenuVazio(),campo,sku,state:'loading'};refreshProductMenuCells();
  try{const o=await p2Options(campo,sku);if(p2Menu.campo!==campo||p2Menu.sku!==sku)return;Object.assign(p2Menu,{state:'ok',...o});}
  catch(e){if(p2Menu.campo!==campo||p2Menu.sku!==sku)return;Object.assign(p2Menu,{state:'erro',error:e.message});}
  refreshProductMenuCells();
@@ -628,11 +651,35 @@ async function p2ChooseCor(sku,d,value){
  if(p2Menu.campo==='cor'&&p2Menu.sku===sku)p2Close(false);
  refreshProductMenuCells();refreshProductRulesCells();
 }
+// Condição: o clique marca ou desmarca SÓ aquela (as outras continuam) e grava na hora; o menu continua
+// aberto, com as caixinhas do que o DaVinci tem agora. Falhou: volta ao que era, com o erro no menu e na tela.
+async function p2ChooseCondicao(sku,d,value){
+ const antes=new Set((d.condicao_ids||[]).map(String)),marcar=!antes.has(value),depois=new Set(antes);
+ if(marcar)depois.add(value);else depois.delete(value);
+ for(const o of p2Menu.opcoes)o.checked=depois.has(o.value);
+ const nomes=p2Menu.opcoes.filter(o=>o.checked).map(o=>o.label);
+ p2Menu.escolha=nomes.length?{text:nomes.join(', ')}:{text:'—',empty:true};p2Menu.aviso='';
+ p2Busy(true);
+ let erro='';
+ try{
+  const data=await rulesRequest('PUT',rulesUrl(sku),marcar?{condicao_marcar:value}:{condicao_desmarcar:value});
+  productRulesData[sku]={state:'ok',data};productRulesChanged=true;
+  const agora=Array.isArray(data.condicao_nomes)?data.condicao_nomes:[];
+  message(agora.length?`Condição de ${data.sku_base}: ${agora.join(', ')}.`:`${data.sku_base} ficou sem condição.`);
+ }catch(e){erro=e.message;message(erro,true);}
+ if(p2Menu.campo==='condicao'&&p2Menu.sku===sku){
+  const marcadas=new Set((productRulesData[sku]?.data?.condicao_ids||[]).map(String));
+  for(const o of p2Menu.opcoes)o.checked=marcadas.has(o.value);
+  Object.assign(p2Menu,{busy:false,escolha:null,aviso:erro});
+ }
+ refreshProductMenuCells();refreshProductRulesCells();
+}
 function p2Choose(value){
  const campo=p2Menu.campo,sku=p2Menu.sku,d=productRulesData[sku]?.data;
  if(p2OnlyInform.has(campo))return;
  if(!campo||sku!==editingProduct||p2Menu.busy||p2Menu.state!=='ok'||!d?.pode_editar)return;
  if(campo==='cor')p2ChooseCor(sku,d,value);
+ else if(campo==='condicao')p2ChooseCondicao(sku,d,value);
  else if(campo==='centro_custo')p2ChooseCentro(sku,d,value);
  else if(campo==='categoria')p2ChooseCategoria(sku,value);
  else if(campo==='categoria_venda')p2ChooseVenda(sku,d,value);
@@ -647,8 +694,8 @@ document.addEventListener('click',e=>{
  if(p2Menu.campo&&!e.target.closest?.('[data-p2-menu-box],.p2-menu-cell')&&!p2Menu.busy)p2Close();
 });
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&p2Menu.campo&&!p2Menu.busy&&!document.querySelector('dialog[open],[role=dialog].product-supplier-dialog'))p2Close();});
-// M-109 (27/11/2026): o custo do cadastro (cost_price) no "Custo (R$)" do grupo VENDA, depois da Margem
-// mín, com vírgula e duas casas (630,00; sem custo = vazio; zero = 0,00). A aba Estoque saiu (Mínimo,
+// M-109 (27/11/2026): o custo do cadastro (cost_price) no "Custo (R$)" do grupo VENDA (desde a M-122,
+// depois da Condição), com vírgula e duas casas (630,00; sem custo = vazio; zero = 0,00). A aba Estoque saiu (Mínimo,
 // Máximo, Crossdocking, Localização continuam guardados: o "Salvar produto" não manda essas chaves).
 // Mesmas regras de edição do campo de antes: só leitura no modo Consulta; fora dele, vai só quando a
 // pessoa mexe (productSavePayload), para as duas casas da tela nunca cortarem as outras.
@@ -673,7 +720,12 @@ function productDetailsForm(){
  };
  // M-110 (27/11/2026): sem a frase do rodapé ("Pedidos registrados preservam…"); fora do modo Consulta
  // o botão de salvar de baixo continua.
- return panel(`Produto · ${esc(product.sku)}`,'',`<form id="product-edit-form"${consulta?' class="read-only"':''}><div class="form-footer">${consulta?'<span class="consulta-note">Somente consulta: o cadastro continua sendo feito no Bling até a troca.</span><button type="button" class="secondary" id="product-edit-cancel">Fechar</button>':'<button type="button" class="secondary" id="product-edit-cancel">Cancelar</button><button>Salvar produto</button>'}</div><div class="product-head">${productHead(cells)}</div><div class="reference-tabs" role="tablist" aria-label="Dados do produto">${tabs.map(([id,label])=>`<button type="button" role="tab" data-product-edit-tab="${id}" aria-selected="${productEditTab===id}" class="${productEditTab===id?'active':''}">${label}</button>`).join('')}</div><section data-product-section="characteristics" ${productEditTab==='characteristics'?'':'hidden'}>${productCharacteristics(product)}</section>${kit?`<section data-product-section="structure" ${productEditTab==='structure'?'':'hidden'}>${productStructureEditor(product,consulta,menus.tipo_estoque)}</section>`:''}${consulta?'':'<div class="form-footer"><button>Salvar alterações do produto</button></div>'}</form>`);
+ // M-121 (28/11/2026): no modo Consulta a faixa do alto saiu inteira — sem a frase "Somente consulta…"
+ // e sem o Fechar, que foi para o canto superior direito da página (applyBlingLayout, chrome.js); os
+ // campos continuam travados (form.read-only). Fora do modo Consulta, Cancelar e Salvar produto
+ // continuam na faixa, dentro do formulário.
+ const top=consulta?'':'<div class="form-footer"><button type="button" class="secondary" id="product-edit-cancel">Cancelar</button><button>Salvar produto</button></div>';
+ return panel(`Produto · ${esc(product.sku)}`,'',`<form id="product-edit-form"${consulta?' class="read-only"':''}>${top}<div class="product-head">${productHead(cells)}</div><div class="reference-tabs" role="tablist" aria-label="Dados do produto">${tabs.map(([id,label])=>`<button type="button" role="tab" data-product-edit-tab="${id}" aria-selected="${productEditTab===id}" class="${productEditTab===id?'active':''}">${label}</button>`).join('')}</div><section data-product-section="characteristics" ${productEditTab==='characteristics'?'':'hidden'}>${productCharacteristics(product)}</section>${kit?`<section data-product-section="structure" ${productEditTab==='structure'?'':'hidden'}>${productStructureEditor(product,consulta,menus.tipo_estoque)}</section>`:''}${consulta?'':'<div class="form-footer"><button>Salvar alterações do produto</button></div>'}</form>`);
 }
 document.addEventListener('click',e=>{
  const edit=e.target.closest('[data-edit-product]'),tab=e.target.closest('[data-product-edit-tab]');

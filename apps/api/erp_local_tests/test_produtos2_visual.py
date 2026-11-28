@@ -270,7 +270,8 @@ def test_m112_letras_e_caixas_da_tabela_de_precos_so_no_cadastro():
         "font-weight:400;line-height:20px}",
         "#product-edit-form [role=tab][aria-selected=true]{border-bottom-color:var(--blue,#2453d4);"
         "color:rgb(15,23,41);font-weight:400}",
-        # Fechar (e o Salvar de fora do modo Consulta) igual ao Atualizar: 12px/500, 28px, raio 8px.
+        # Cancelar e Salvar produto (fora do modo Consulta) igual ao Atualizar: 12px/500, 28px, raio 8px.
+        # (No modo Consulta o Fechar foi para o canto superior direito: teste da M-121.)
         "#product-edit-form>.form-footer button{height:28px;min-height:28px;padding:0 10px;border-radius:8px;"
         "font-size:12px;line-height:16px;font-weight:500}",
         "#product-edit-form>.form-footer button.secondary{border:1px solid rgb(229,231,235);background:#fff;"
@@ -405,3 +406,50 @@ def test_m116_layout_com_filtro_ligado_e_letras_do_menu():
     # Lista comprida rola dentro do filtro.
     assert "max-height:168px;overflow-y:auto" in _regra(css, ".p2-layout-values")
 
+
+# M-121 (28/11/2026): no cadastro do produto o Atualizar do canto some (o botão fica na página) e, no
+# modo Consulta, o Fechar vai para o canto superior direito como botão de barra; a frase "Somente
+# consulta…" saiu com o estilo dela; a regra que trava os campos na Consulta não muda. O
+# comportamento (e as medidas calculadas com este CSS) está em ui.cjs.
+def test_m121_atualizar_escondido_e_fechar_no_canto_so_com_o_cadastro_aberto():
+    css = _css()
+    assert f"{EDITOR} header #refresh{{display:none!important}}" in css
+    fechar = _regra(css, f"{EDITOR} header #product-edit-cancel")
+    for parte in (
+        FONTE,
+        "font-size:12px;font-weight:500;line-height:16px;height:28px;min-height:28px;padding:0 10px;",
+        "border-radius:8px;border:1px solid rgb(229,231,235);background:#fff;color:rgb(15,23,41)",
+    ):
+        assert parte in fechar, parte
+    # As mesmas medidas do Atualizar do Produtos 2 (o botão de barra que o ERP já tinha).
+    atualizar = _regra(css, f"{TELA} header #refresh")
+    assert (
+        "font-size:12px;font-weight:500;line-height:16px;height:28px;padding:0 10px;"
+        "border-radius:8px;border:1px solid rgb(229,231,235);background:#fff;color:rgb(15,23,41)"
+    ) in atualizar
+    # A frase saiu (e o estilo dela); a trava dos campos no modo Consulta continua igual.
+    assert "consulta-note" not in css
+    assert (
+        "#product-edit-form.read-only input,#product-edit-form.read-only select,"
+        "#product-edit-form.read-only textarea{pointer-events:none;background:#f6f7f9;color:#4a5568}"
+    ) in css
+    # A lista (aba Produtos) continua sem o Atualizar do canto; a aba Anúncios e as outras telas, com ele.
+    assert (
+        "body[data-screen=products]:not([data-product-editor=true]):not([data-products-tab=listings]) "
+        "header #refresh{display:none!important}"
+    ) in css
+    # Só essas duas regras escondem o Atualizar do canto (nenhuma esconde de vez).
+    assert css.count("header #refresh{display:none!important}") == 2
+
+
+# M-122 (28/11/2026): a Condição é uma caixa de menu como a Cor (sem seta) e o menu dela tem 280px.
+def test_m122_condicao_caixa_de_menu_e_menu_de_280px():
+    css = _css()
+    # A caixa da Condição segura o menu como as outras caixas de menu do cadastro.
+    assert (
+        ".product-head-cell[data-campo=tag_envio],.product-head-cell[data-campo=condicao],"
+        ".product-head-cell[data-campo=tipo_estoque]{position:relative}"
+    ) in css
+    assert _regra(css, ".p2-menu[data-p2-menu-box=condicao]") == "width:280px"
+    # Na tela estreita, o menu cabe na tela (o teto que todos os menus do cadastro já têm).
+    assert "max-width:min(280px,calc(100vw - 32px))" in _regra(css, ".p2-menu")

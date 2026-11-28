@@ -73,9 +73,11 @@ document.addEventListener('paste',e=>{
 // (productSavePayload). O filtro Tags da lista lê as tags guardadas (estado leve), como antes.
 // M-112 (27/11/2026): a aba começa no grupo MARKETING — Fotos | Embalagem (os selos de hoje, M-72) e,
 // embaixo, na largura toda, a Descrição curta com o editor já aberto (sem a dobra).
+// M-121 (28/11/2026): sem o título MARKETING (e o traço dele): Fotos | Embalagem e a Descrição curta logo
+// abaixo das abas, iguais e na mesma ordem. O grupo continua (data-grupo=marketing), só sem título.
 function productCharacteristics(product){
  const d=product.details||{},media=productMediaCells(product);
- return `<section class="product-group" data-grupo="marketing"><h3 class="product-group-title">MARKETING</h3><div class="product-group-cells"><div class="product-head-cell" data-campo="fotos">${media.fotos}</div><div class="product-head-cell" data-campo="embalagem">${media.embalagem}</div></div><div class="product-descricao-curta"><p class="field-title">Descrição curta</p>${richEditor('short_description_html','Descrição curta',d.short_description_html)}</div></section>`;
+ return `<section class="product-group" data-grupo="marketing"><div class="product-group-cells"><div class="product-head-cell" data-campo="fotos">${media.fotos}</div><div class="product-head-cell" data-campo="embalagem">${media.embalagem}</div></div><div class="product-descricao-curta"><p class="field-title">Descrição curta</p>${richEditor('short_description_html','Descrição curta',d.short_description_html)}</div></section>`;
 }
 // Só o que a tela tem (a Descrição curta); o resto do cadastro sai do produto carregado (productSavePayload).
 function readProductCharacteristics(form){

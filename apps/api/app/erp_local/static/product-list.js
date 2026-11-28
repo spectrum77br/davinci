@@ -157,10 +157,13 @@ function excelDownload(){
 // Colunas na ordem do menu (a ordem da tabela depois da Descrição): chave, nome no menu, cabeçalho
 // e largura (px; a mesma do .p2-col-<chave> do bling-layout.css). A Descrição fica com o resto, nunca
 // menos de 280px: com muitas colunas a tabela rola para o lado dentro da moldura (p2ListSize).
+// M-123 (28/11/2026): a coluna "Condição especial" passou a se chamar "Condição de venda" (no menu, no
+// cabeçalho e no filtro). Só o texto: a chave (special), que guarda a escolha de cada pessoa neste
+// navegador, a largura e a ordem continuam.
 const p2ListColumns=[
  ['cor','Cor','Cor',90],['code','Código (SKU)','Código',130],['model','Modelo','Modelo',90],['number','Número','Número',130],
  ['category','Categoria','Categoria',120],['sale_category','Categoria de venda','Categoria de venda',140],['tag','Tag de envio','Tag de envio',90],
- ['cost_center','Centro de custo','Centro de custo',110],['min_margin','Margem mínima','Margem mínima',110],['special','Condição especial','Condição especial',170],
+ ['cost_center','Centro de custo','Centro de custo',110],['min_margin','Margem mínima','Margem mínima',110],['special','Condição de venda','Condição de venda',170],
  ['cost','Custo','Custo',110],['photo','Foto','Foto',70],['packaging','Embalagem','Embalagem',90],['stock','Estoque','Estoque',110],
 ].map(([key,label,head,width])=>({key,label,head,width}));
 const p2ListDefault=new Set(['cor','code','cost','stock']),P2_CHECK_COL=32,P2_DESC_MIN=280;
@@ -183,10 +186,10 @@ function p2ListSize(){
  const table=document.querySelector('.product-list table.p2-list');if(!table)return;
  table.style.minWidth=`${P2_CHECK_COL+P2_DESC_MIN+p2VisibleColumns().reduce((n,c)=>n+c.width,0)}px`;
 }
-// Cor, Centro de custo, Categoria de venda, Margem mínima, Condição especial, Foto e Embalagem moram no
+// Cor, Centro de custo, Categoria de venda, Margem mínima, Condição de venda, Foto e Embalagem moram no
 // DaVinci: POST /api/produto-regras/lista com TODOS os produtos da lista (todas as páginas) de uma
 // vez, com a linha da Tabela de Preços e a categoria de cada um (as mesmas do GET do cadastro). Lido
-// ao abrir a lista, no Atualizar, ao voltar do cadastro que gravou Cor/Margem/DUIMP/Centro/Condição
+// ao abrir a lista, no Atualizar, ao voltar do cadastro que gravou Cor/Condição/DUIMP/Centro/Condição de venda
 // (productRulesChanged, product-details.js) e quando a lista de produtos mudou (o state de cada
 // minuto só relê se mudou o que vai na chamada). Sem resposta, sem permissão ou produto ignorado:
 // as células ficam vazias.
@@ -274,7 +277,7 @@ function p2ListCell(column,p){
 // de custo: caixas com os textos da coluna na lista inteira (sem busca nem filtros), guardando o que
 // foi DESMARCADO (tudo marcado = sem filtro; nada marcado = nenhum produto; '' = "(em branco)").
 // Margem mínima: ≥ ou ≤ um número (a margem que a coluna mostra: a do produto ou a herdada; sem
-// nenhuma não passa). Condição especial: só quem tem condição vigente com piso ≥ o número ("sem piso"
+// nenhuma não passa). Condição de venda: só quem tem condição vigente com piso ≥ o número ("sem piso"
 // não tem número: não passa). Valem para a lista inteira, com a busca e a barra; não são gravados
 // (zeram ao recarregar) e, como os da barra, continuam no Atualizar e na volta do cadastro.
 const P2_CHECK_FILTERS=['cor','category','sale_category','tag','cost_center'],P2_NUMBER_FILTERS=['min_margin','special'];

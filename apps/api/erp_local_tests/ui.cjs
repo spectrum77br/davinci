@@ -408,15 +408,17 @@ test('M-70: the product editor shows only the clean head and its tabs, without t
   assert.deepEqual(rows.map(r=>[...r.querySelectorAll('[data-campo]')].map(c=>c.dataset.campo)),[
     ['nome','cor','formato','codigo','situacao'],
     ['ean','modelo','certificado','numero','validade','comprimento','largura','altura','peso'],
-    ['centro_custo','categoria','categoria_venda','tag_envio','margem_min','custo','condicao_especial','duimp_padrao']]);
+    ['centro_custo','categoria','categoria_venda','tag_envio','condicao','custo','condicao_especial','duimp_padrao']]);
   assert.equal(form.querySelector('.product-head [data-campo=nome] input[name=name]').value,'A17 Preto');
   assert.match(form.querySelector('[data-campo=codigo]').textContent,/Código \(SKU\)/);assert.equal(form.querySelector('[data-campo=codigo] input').value,'dg053.sp');
   assert.equal(form.querySelector('[data-campo=situacao] [name=status]').checked,true);
-  // VENDA: as 4 primeiras são os menus da M-73; depois a M-74, com o Custo (R$) da M-109.
+  // VENDA: as 4 primeiras são os menus da M-73; depois a Condição (M-122, no lugar da Margem mín), o
+  // Custo (R$) da M-109, a Condição de venda (ex-Condição especial, M-123) e a DUIMP.
   assert.deepEqual(['centro_custo','categoria','categoria_venda','tag_envio'].map(campo=>form.querySelector(`[data-campo=${campo}] label`).firstChild.textContent),['Centro de custo','Categoria','Categoria de venda','Tag de envio']);
   // M-73: o select de Categoria saiu de Características (foi para a linha 2).
   assert.equal(form.querySelector('[name=product_category]'),null);
-  assert.deepEqual(['margem_min','custo','condicao_especial','duimp_padrao'].map(campo=>form.querySelector(`[data-campo=${campo}] label`).firstChild.textContent),['Margem mín (%)','Custo (R$)','Condição especial','DUIMP padrão']);
+  assert.deepEqual(['condicao','custo','condicao_especial','duimp_padrao'].map(campo=>form.querySelector(`[data-campo=${campo}] label`).firstChild.textContent),['Condição','Custo (R$)','Condição de venda','DUIMP padrão']);
+  assert.equal(form.querySelector('[data-campo=margem_min]'),null);assert.doesNotMatch(form.textContent,/Margem mín/);
   const characteristics=form.querySelector('[data-product-section=characteristics]');
   assert.equal(characteristics.querySelector('.product-grid'),null);
   assert.equal(characteristics.querySelectorAll('.product-fold').length,0);
@@ -622,10 +624,11 @@ test('M-72: without a line, without permission, outside the frame or without the
   assert.equal(bad.selo('fotos').textContent,'—');
 });
 
-// M-74 (26/11/2026): Margem mín (%), Condição especial e DUIMP padrão na linha 2 (colunas 5 a 7), do
-// PRODUTO, lidos e gravados na API do DaVinci (/api/produto-regras) com o login da pessoa. Em branco =
-// o herdado da categoria de venda em cinza. Nada disso vai no "Salvar produto".
-const regrasVazias={sku:'dg053.sp',sku_base:'dg053',margem_min:null,margem_min_herdada:0.18,margem_min_origem:'da categoria de venda Regular (Celular)',duimp_padrao:null,duimp_herdada:'celular importado pela duimp 26BR0003333333-3',duimp_importacao:null,condicoes:[],condicao_resumo:'—',pode_editar:true};
+// M-74 (26/11/2026): Condição especial e DUIMP padrão do PRODUTO, lidos e gravados na API do DaVinci
+// (/api/produto-regras) com o login da pessoa. Em branco = o herdado da categoria de venda em cinza.
+// Nada disso vai no "Salvar produto". M-122 (28/11/2026): a Margem mín (%) saiu da tela (o DaVinci
+// continua com ela; a tela não mostra nem manda margem_min). M-123: "Condição especial" → "Condição de venda".
+const regrasVazias={sku:'dg053.sp',sku_base:'dg053',margem_min:null,margem_min_herdada:0.18,margem_min_origem:'da categoria de venda Regular (Celular)',duimp_padrao:null,duimp_herdada:'celular importado pela duimp 26BR0003333333-3',duimp_importacao:null,condicoes:[],condicao_resumo:'—',condicao_ids:[],condicao_nomes:[],pode_editar:true};
 const ticks=async(n=6)=>{for(let i=0;i<n;i++)await new Promise(r=>setImmediate(r));};
 async function rulesEditor(product,{rules=regrasVazias,status=200,consulta}={}){
   const ctx=await setup({products:[product],...(consulta?{consulta}:{})});
@@ -641,7 +644,7 @@ async function rulesEditor(product,{rules=regrasVazias,status=200,consulta}={}){
     calls.push({url,method,body,credentials:options.credentials});
     if(status>=400)return {ok:false,status,json:async()=>({})};
     if(method==='PUT'){
-      if(body.margem_min==='0.5000')return {ok:false,status:400,json:async()=>({detail:{code:'margem_invalida',message:'Recusado pelo DaVinci.'}})};
+      if(body.duimp_padrao==='recusada')return {ok:false,status:400,json:async()=>({detail:{code:'duimp_invalida',message:'Recusado pelo DaVinci.'}})};
       for(const [k,v] of Object.entries(body))data[k]=k==='margem_min'&&v!==null?Number(v):v;
     }
     if(method==='POST'){data.condicoes.push({id:'c'+(data.condicoes.length+1),pedido_de:body.pedido_de,pedido_ate:body.pedido_ate,piso:body.piso,vigente:true});data.condicao_resumo='até 30/11 · piso 5%';return {ok:true,status:201,json:async()=>copia()};}
@@ -656,91 +659,98 @@ async function rulesEditor(product,{rules=regrasVazias,status=200,consulta}={}){
   return {...ctx,w,calls,data,cell,input,change,notice:()=>ctx.document.getElementById('notice').textContent};
 }
 
-test('M-74: row 2 shows Margem mín, Condição especial and DUIMP padrão from the DaVinci, the inherited value in grey',async()=>{
+test('M-74/M-122/M-123: VENDA shows Condição de venda and DUIMP padrão from the DaVinci, the inherited value in grey; the Margem mín (%) left the screen',async()=>{
   const e=await rulesEditor(fullProduct());
   // M-73: o endereço leva a categoria do produto (e a linha, quando o ERP a tem).
   assert.deepEqual(e.calls,[{url:'/api/produto-regras/dg053.sp?categoria=Malas',method:'GET',body:undefined,credentials:'same-origin'}]);
-  // M-112: no grupo VENDA, com o Custo (R$) da M-109 entre a Margem mín e a Condição especial.
+  // M-122: no grupo VENDA, a Condição no lugar da Margem mín; depois o Custo (R$) da M-109.
   const row=[...e.document.querySelectorAll('.product-group[data-grupo=venda] [data-campo]')];
-  assert.deepEqual(row.map(c=>c.dataset.campo),['centro_custo','categoria','categoria_venda','tag_envio','margem_min','custo','condicao_especial','duimp_padrao']);
+  assert.deepEqual(row.map(c=>c.dataset.campo),['centro_custo','categoria','categoria_venda','tag_envio','condicao','custo','condicao_especial','duimp_padrao']);
   assert.deepEqual(row.slice(0,4).map(c=>c.querySelector('label').firstChild.textContent),['Centro de custo','Categoria','Categoria de venda','Tag de envio']);
-  assert.deepEqual([4,6,7].map(i=>row[i].querySelector('label').firstChild.textContent),['Margem mín (%)','Condição especial','DUIMP padrão']);
-  const margem=e.input('margem_min'),duimp=e.input('duimp_padrao'),botao=e.cell('condicao_especial').querySelector('button');
+  assert.deepEqual([4,6,7].map(i=>row[i].querySelector('label').firstChild.textContent),['Condição','Condição de venda','DUIMP padrão']);
+  assert.equal(e.cell('margem_min'),null);assert.equal(e.document.querySelector('[data-p2-regra=margem_min]'),null);
+  assert.doesNotMatch(e.document.querySelector('#product-edit-form').textContent,/Margem mín|Condição especial/);
+  const duimp=e.input('duimp_padrao'),botao=e.cell('condicao_especial').querySelector('button');
   // Em branco: o herdado aparece em cinza (placeholder), nunca como valor.
-  assert.equal(margem.value,'');assert.equal(margem.placeholder,'18');assert.equal(margem.disabled,false);
-  assert.match(margem.title,/Em branco, usa 18% \(da categoria de venda Regular \(Celular\)\)/);assert.match(margem.title,/código dg053 em todas as tags/);
-  assert.equal(duimp.value,'');assert.equal(duimp.placeholder,'celular importado pela duimp 26BR0003333333-3');assert.equal(duimp.maxLength,75);
+  assert.equal(duimp.value,'');assert.equal(duimp.placeholder,'celular importado pela duimp 26BR0003333333-3');assert.equal(duimp.maxLength,75);assert.equal(duimp.disabled,false);
+  assert.match(duimp.title,/código dg053 em todas as tags/);
   assert.equal(botao.textContent,'—');assert.ok(botao.classList.contains('is-vazio'));assert.equal(botao.type,'button');
+  assert.match(botao.title,/Clique para ver, incluir ou remover a condição de venda deste produto\./);
   // Sem name: o "Salvar produto" nunca manda esses campos.
-  for(const i of [margem,duimp])assert.equal(i.name,'');
-  // Com valor do produto: o valor aparece; o herdado continua na dica.
+  assert.equal(duimp.name,'');
+  // Com valor do produto: o valor aparece; o herdado continua na dica. A margem própria (12,5%) continua
+  // guardada no DaVinci, mas não aparece no cadastro.
   const cheio=await rulesEditor(fullProduct(),{rules:{...regrasVazias,margem_min:0.125,duimp_padrao:'dg053 pela duimp P',duimp_importacao:'produto importado pela duimp 26BR0001398015-8',condicao_resumo:'até 30/11 · piso 5%'}});
-  assert.equal(cheio.input('margem_min').value,'12,5');assert.equal(cheio.input('duimp_padrao').value,'dg053 pela duimp P');
+  assert.equal(cheio.input('duimp_padrao').value,'dg053 pela duimp P');
   assert.match(cheio.input('duimp_padrao').title,/DUIMP na Importação, que vai na nota no lugar desta: produto importado/);
   assert.equal(cheio.cell('condicao_especial').querySelector('button').textContent,'até 30/11 · piso 5%');
+  assert.equal(cheio.cell('margem_min'),null);assert.doesNotMatch(cheio.document.querySelector('.product-head').textContent,/12,5/);
+  assert.ok(![...cheio.document.querySelectorAll('.product-head input')].some(i=>i.value==='12,5'));
 });
 
-test('M-74: typing saves through the DaVinci API, blank goes back to inherit and Salvar produto never sends them',async()=>{
-  const e=await rulesEditor(fullProduct());
-  e.change(e.input('margem_min'),'12');await ticks();
-  assert.deepEqual(e.calls.at(-1),{url:'/api/produto-regras/dg053.sp?categoria=Malas',method:'PUT',body:{margem_min:'0.1200'},credentials:'same-origin'});
-  assert.equal(e.input('margem_min').value,'12');assert.match(e.notice(),/Margem mín de dg053 gravada/);
-  e.change(e.input('margem_min'),'12,5');await ticks();
-  assert.deepEqual(e.calls.at(-1).body,{margem_min:'0.1250'});
-  // Vazio volta a herdar.
-  e.change(e.input('margem_min'),'');await ticks();
-  assert.deepEqual(e.calls.at(-1).body,{margem_min:null});assert.equal(e.input('margem_min').value,'');assert.match(e.notice(),/volta a usar a da categoria de venda/);
-  // Fora de 0–100 nem vai ao DaVinci; o DaVinci recusando, o campo volta ao gravado.
-  const antes=e.calls.length;
-  e.change(e.input('margem_min'),'150');await ticks();
-  assert.equal(e.calls.length,antes);assert.match(e.notice(),/0 a 100%/);assert.equal(e.input('margem_min').value,'');
-  e.change(e.input('margem_min'),'50');await ticks();
-  assert.equal(e.calls.length,antes+1);assert.match(e.notice(),/Recusado pelo DaVinci/);assert.equal(e.input('margem_min').value,'');
-  // DUIMP: "|" não vai; texto vai; vazio volta a herdar.
+test('M-74/M-122: typing the DUIMP saves through the DaVinci API, blank goes back to inherit; margem_min is never sent and Salvar produto never sends them',async()=>{
+  const e=await rulesEditor(fullProduct({}),{rules:{...regrasVazias,margem_min:0.2}});
+  // DUIMP: "|" não vai; texto vai; vazio volta a herdar; o DaVinci recusando, o campo volta ao gravado.
   e.change(e.input('duimp_padrao'),'duimp 1 | duimp 2');await ticks();
-  assert.equal(e.calls.length,antes+1);assert.match(e.notice(),/não pode ter "\|"/);
+  assert.equal(e.calls.length,1);assert.match(e.notice(),/não pode ter "\|"/);
   e.change(e.input('duimp_padrao'),'  dg053 pela duimp P  ');await ticks();
-  assert.deepEqual(e.calls.at(-1).body,{duimp_padrao:'dg053 pela duimp P'});assert.equal(e.input('duimp_padrao').value,'dg053 pela duimp P');
+  assert.deepEqual(e.calls.at(-1),{url:'/api/produto-regras/dg053.sp?categoria=Malas',method:'PUT',body:{duimp_padrao:'dg053 pela duimp P'},credentials:'same-origin'});
+  assert.equal(e.input('duimp_padrao').value,'dg053 pela duimp P');assert.match(e.notice(),/DUIMP padrão de dg053 gravada/);
+  e.change(e.input('duimp_padrao'),'recusada');await ticks();
+  assert.match(e.notice(),/Recusado pelo DaVinci/);assert.equal(e.input('duimp_padrao').value,'dg053 pela duimp P');
+  e.change(e.input('duimp_padrao'),'');await ticks();
+  assert.deepEqual(e.calls.at(-1).body,{duimp_padrao:null});assert.equal(e.input('duimp_padrao').value,'');assert.match(e.notice(),/volta a usar a da categoria de venda/);
+  // Escape volta ao gravado sem mandar nada.
+  const antes=e.calls.length;e.input('duimp_padrao').value='digitado';
+  e.input('duimp_padrao').dispatchEvent(new e.w.KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+  assert.equal(e.input('duimp_padrao').value,'');assert.equal(e.calls.length,antes);
+  // A margem mín não vai em nenhuma chamada (sem a chave, o DaVinci mantém os 20%).
+  assert.ok(e.calls.every(c=>!c.body||!('margem_min' in c.body)));assert.equal(e.data.margem_min,0.2);
   // Enter grava o campo e não envia o formulário do produto.
   const enter=new e.w.KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true});
   e.input('duimp_padrao').dispatchEvent(enter);assert.equal(enter.defaultPrevented,true);
   await ticks();assert.equal(e.requests.length,0);
-  // O "Salvar produto" não leva Margem mín, DUIMP nem condição.
+  // O "Salvar produto" não leva Margem mín, DUIMP, Condição nem Condição de venda.
   e.document.querySelector('#product-edit-form').dispatchEvent(new e.w.Event('submit',{bubbles:true,cancelable:true}));await ticks();
   assert.deepEqual(e.requests.map(r=>r.kind),['product.update']);
-  for(const k of ['margem_min','duimp_padrao','condicao_especial','p2_condicao_de'])assert.equal(k in e.requests[0].payload.data,false,k);
+  for(const k of ['margem_min','duimp_padrao','condicao','condicao_ids','condicao_especial','p2_condicao_de'])assert.equal(k in e.requests[0].payload.data,false,k);
+  // O condition do Bling (novo/usado) volta como foi carregado: a Condição da M-122 não é ele.
+  assert.equal(e.requests[0].payload.data.condition,'new');
 });
 
 test('M-74: works in modo Consulta, the non-admin sees them locked and without the DaVinci they stay empty',async()=>{
-  // Modo Consulta: o cadastro trava, estes três não (são do DaVinci, não do ERP).
+  // Modo Consulta: o cadastro trava, estes não (são do DaVinci, não do ERP).
   const c=await rulesEditor(fullProduct(),{consulta:{active:true}});
   assert.ok(c.document.querySelector('#product-edit-form.read-only'));
-  assert.equal(c.input('margem_min').disabled,false);assert.equal(c.input('duimp_padrao').disabled,false);
-  c.change(c.input('margem_min'),'7');await ticks();
-  assert.deepEqual(c.calls.at(-1).body,{margem_min:'0.0700'});assert.equal(c.requests.length,0);
+  assert.equal(c.input('duimp_padrao').disabled,false);assert.equal(c.cell('condicao_especial').querySelector('button').disabled,false);
+  c.change(c.input('duimp_padrao'),'duimp da consulta');await ticks();
+  assert.deepEqual(c.calls.at(-1).body,{duimp_padrao:'duimp da consulta'});assert.equal(c.requests.length,0);
   // Quem não é administrador vê travado (e vê as condições, sem incluir nem remover).
   const v=await rulesEditor(fullProduct(),{rules:{...regrasVazias,pode_editar:false,condicoes:[{id:'c1',pedido_de:'2026-11-20',pedido_ate:'2026-11-30',piso:'0.0500',vigente:true}],condicao_resumo:'até 30/11 · piso 5%'}});
-  assert.equal(v.input('margem_min').disabled,true);assert.equal(v.input('duimp_padrao').disabled,true);
-  assert.match(v.input('margem_min').title,/Só o administrador altera/);
-  v.change(v.input('margem_min'),'3');await ticks();assert.equal(v.calls.length,1);
+  assert.equal(v.input('duimp_padrao').disabled,true);
+  assert.match(v.input('duimp_padrao').title,/Só o administrador altera/);
+  v.change(v.input('duimp_padrao'),'3');await ticks();assert.equal(v.calls.length,1);
+  assert.match(v.cell('condicao_especial').querySelector('button').title,/Clique para ver a condição de venda deste produto/);
   v.cell('condicao_especial').querySelector('button').click();
   const janela=v.document.getElementById('p2-condicao-dialog');
   assert.ok(janela);assert.equal(janela.querySelector('[data-p2-condicao-add]'),null);assert.equal(janela.querySelector('[data-p2-condicao-del]'),null);
   assert.match(janela.textContent,/20\/11\/2026 até 30\/11\/2026 · margem mínima 5%/);
   // DaVinci sem resposta: campos vazios e travados, com a dica.
   const off=await rulesEditor(fullProduct(),{status:502});
-  assert.equal(off.input('margem_min').disabled,true);assert.equal(off.input('margem_min').placeholder,'');
-  assert.match(off.input('margem_min').title,/Não consegui ler do DaVinci/);
+  assert.equal(off.input('duimp_padrao').disabled,true);assert.equal(off.input('duimp_padrao').placeholder,'');
+  assert.match(off.input('duimp_padrao').title,/Não consegui ler do DaVinci/);
   const b=off.cell('condicao_especial').querySelector('button');assert.equal(b.disabled,true);assert.equal(b.textContent,'—');
 });
 
-test('M-74: the Condição especial window adds and removes the product rule, like the one in Segmentos',async()=>{
+test('M-74/M-123: the Condição de venda window (ex-Condição especial) adds and removes the product rule, like the one in Segmentos',async()=>{
   const e=await rulesEditor(fullProduct());
   e.cell('condicao_especial').querySelector('button').click();
   const janela=()=>e.document.getElementById('p2-condicao-dialog');
   assert.ok(janela());assert.equal(janela().getAttribute('role'),'dialog');assert.equal(janela().parentElement,e.document.body);
-  assert.match(janela().querySelector('h2').textContent,/Condição especial · dg053/);
-  assert.match(janela().textContent,/Nenhuma condição especial vigente/);
+  assert.equal(janela().getAttribute('aria-label'),'Condição de venda do produto');
+  assert.equal(janela().querySelector('h2').textContent,'Condição de venda · dg053');
+  assert.match(janela().textContent,/Nenhuma condição de venda vigente\./);
+  assert.doesNotMatch(janela().textContent,/condição especial/i);
   // Sem o Até: não vai ao DaVinci.
   const campo=n=>janela().querySelector(`[name=${n}]`);
   campo('p2_condicao_de').value='2026-11-26';
@@ -748,6 +758,7 @@ test('M-74: the Condição especial window adds and removes the product rule, li
   assert.equal(e.calls.length,1);assert.match(janela().querySelector('[data-p2-condicao-msg]').textContent,/Preencha De e Até/);
   campo('p2_condicao_ate').value='2026-11-30';campo('p2_condicao_piso').value='5';
   janela().querySelector('[data-p2-condicao-add]').click();await ticks();
+  // As rotas continuam as de sempre (/condicoes): só o nome na tela mudou.
   assert.deepEqual(e.calls.at(-1),{url:'/api/produto-regras/dg053.sp/condicoes?categoria=Malas',method:'POST',body:{pedido_de:'2026-11-26',pedido_ate:'2026-11-30',piso:'0.0500'},credentials:'same-origin'});
   assert.match(janela().querySelector('[data-p2-condicao-msg]').textContent,/Condição adicionada/);
   assert.match(janela().textContent,/1 condição vigente/);assert.match(janela().textContent,/26\/11\/2026 até 30\/11\/2026 · margem mínima 5%/);
@@ -755,9 +766,10 @@ test('M-74: the Condição especial window adds and removes the product rule, li
   // Remover: DELETE e relê.
   janela().querySelector('[data-p2-condicao-del="c1"]').click();await ticks();
   assert.deepEqual(e.calls.slice(-2).map(c=>[c.method,c.url]),[['DELETE','/api/produto-regras/dg053.sp/condicoes/c1?categoria=Malas'],['GET','/api/produto-regras/dg053.sp?categoria=Malas']]);
-  assert.match(janela().textContent,/Nenhuma condição especial vigente/);assert.equal(e.cell('condicao_especial').querySelector('button').textContent,'—');
-  // Abrir a janela não salvou o produto; Fechar tira a janela.
+  assert.match(janela().textContent,/Nenhuma condição de venda vigente/);assert.equal(e.cell('condicao_especial').querySelector('button').textContent,'—');
+  // Abrir a janela não salvou o produto; Fechar tira a janela (o Fechar dela continua embaixo).
   assert.equal(e.requests.length,0);
+  assert.ok(janela().querySelector('.form-footer [data-p2-condicao-fechar]'));
   janela().querySelector('[data-p2-condicao-fechar]').click();
   assert.equal(janela(),null);
 });
@@ -774,7 +786,7 @@ const linhaUranyx={id:'L19',nome:'Uranyx F105',codigos:['dg019','dg020'],departa
 const kitUranyx=(extra={})=>fullProduct({sku:'dg019.ra+a020.ra',name:'Uranyx F105 12.64 - Preto + Óculos',category:{version:1,id:'c2',path:[{name:'Celular Kit'}]},price_table:{line:'dg019,dg020',line_name:'Uranyx F105',department:'Celular',pricing_id:'L19'},...extra});
 const regrasUranyx=(extra={})=>({...regrasVazias,sku:'dg019.ra+a020.ra',sku_base:'dg019+a020',centro_custo_id:null,centro_custo:null,centro_custo_herdado:{id:'CEL',nome:'Celular'},centro_custo_origem:'do departamento da linha da Tabela de Preços',linha:JSON.parse(JSON.stringify(linhaUranyx)),...extra});
 const categoriasM73=[{id:'c1',name:'Malas',path:'Malas',status:'active'},{id:'c2',name:'Celular Kit',path:'Celular Kit',status:'active'},{id:'c3',name:'Celular',path:'Celular',status:'active'}];
-const m73Paths=['/api/produto-regras/','/api/centros-custo','/api/produto-cadastros/listas','/api/produto-cadastros/cores','/api/pricing/products/','/api/produtos/trocar-tag','/api/erp-local/catalog/bulk-category'];
+const m73Paths=['/api/produto-regras/','/api/centros-custo','/api/produto-cadastros/listas','/api/produto-cadastros/cores','/api/produto-cadastros/condicoes','/api/pricing/products/','/api/produtos/trocar-tag','/api/erp-local/catalog/bulk-category'];
 // O produto como o /api/erp-local/state do servidor manda (api.py, light_product): sem a linha da
 // Tabela de Preços (pricing_id), só o departamento; a categoria só com o id.
 const produtoLeve=p=>{
@@ -786,14 +798,16 @@ const produtoLeve=p=>{
 };
 // `leve`: como o servidor de verdade, o /state relido traz o produto leve e o /full, o inteiro; e o
 // DaVinci só acha a linha quando o endereço a leva.
-async function menusEditor(product,{rules=regrasUranyx(),status=200,consulta,centros=centrosM73,listas=listasM73,cores=[],previa,troca,patch,bulk,renomeia=true,leve=false,others=[]}={}){
+async function menusEditor(product,{rules=regrasUranyx(),status=200,consulta,centros=centrosM73,listas=listasM73,cores=[],condicoes=[],previa,troca,patch,bulk,renomeia=true,leve=false,others=[]}={}){
   const products=[product,...others];
   const ctx=await setup({products,categories:categoriasM73,...(consulta?{consulta}:{})});
   const w=ctx.dom.window,calls=[];w.HTMLElement.prototype.scrollIntoView=()=>{};
   const data=JSON.parse(JSON.stringify(rules)),plain=w.fetch;
   const reply=(st,body)=>({ok:st<400,status:st,json:async()=>JSON.parse(JSON.stringify(body??null))});
   // M-107: as cores de Cadastros › Produtos (GET /api/produto-cadastros/cores); corRecusa = a recusa do PUT.
-  const box={centros,listas,cores,corRecusa:null};
+  // M-122: as condições (GET /api/produto-cadastros/condicoes, A–Z); condicaoRecusa = a recusa do PUT;
+  // segurar = uma promessa que o PUT da condição espera antes de responder (para ver a tela gravando).
+  const box={centros,listas,cores,corRecusa:null,condicoes,condicaoRecusa:null,segurar:null};
   w.fetch=async(url,options={})=>{
     url=String(url);const path=url.split('?')[0],method=options.method||'GET',body=options.body?JSON.parse(options.body):undefined;
     if(leve&&path==='/api/erp-local/state'){const snap=await (await plain(url,options)).json();return reply(200,{...snap,products:snap.products.map(produtoLeve)});}
@@ -806,12 +820,20 @@ async function menusEditor(product,{rules=regrasUranyx(),status=200,consulta,cen
       if(status>=400)return reply(status,{});
       if(method==='PUT'&&'centro_custo_id' in body){const c=box.centros.find(c=>c.id===body.centro_custo_id);data.centro_custo_id=c?c.id:null;data.centro_custo=c?c.nome:null;}
       if(method==='PUT'&&'cor_id' in body){if(box.corRecusa)return reply(box.corRecusa.status,box.corRecusa.body);const c=box.cores.find(c=>c.id===body.cor_id);data.cor_id=c?c.id:null;data.cor=c?c.nome:null;}
+      // M-122, como o servidor: marcar uma não desmarca as outras; a resposta em ordem A–Z.
+      if(method==='PUT'&&('condicao_marcar' in body||'condicao_desmarcar' in body)){
+        if(box.segurar)await box.segurar;
+        if(box.condicaoRecusa)return reply(box.condicaoRecusa.status,box.condicaoRecusa.body);
+        const ids=new Set(data.condicao_ids||[]);if(body.condicao_marcar)ids.add(body.condicao_marcar);if(body.condicao_desmarcar)ids.delete(body.condicao_desmarcar);
+        const marcadas=box.condicoes.filter(c=>ids.has(c.id));data.condicao_ids=marcadas.map(c=>c.id);data.condicao_nomes=marcadas.map(c=>c.nome);
+      }
       if(leve&&!new URLSearchParams(url.split('?')[1]||'').get('linha'))return reply(200,{...data,linha:null,centro_custo_herdado:null,centro_custo_origem:null});
       return reply(200,data);
     }
     if(path==='/api/centros-custo')return reply(200,box.centros);
     if(path==='/api/produto-cadastros/listas')return reply(200,box.listas);
     if(path==='/api/produto-cadastros/cores')return reply(200,{cores:box.cores});
+    if(path==='/api/produto-cadastros/condicoes')return reply(200,{condicoes:box.condicoes});
     if(path.startsWith('/api/pricing/products/')){
       const r=patch?.(body);if(r)return reply(r.status,r.body);
       const o=data.linha.opcoes.find(o=>o.product_type===body.product_type);Object.assign(data.linha,{segment_id:o.segment_id,categoria_venda:o.nome,product_type:o.product_type});
@@ -1169,7 +1191,7 @@ test('M-107: one colour per product, saved at once in the DaVinci (also in modo 
   assert.equal(e.requests.length,0);assert.notEqual(e.document.querySelector('#product-edit-form').dataset.dirty,'true');
 });
 
-test('M-107: dg115.sp reads the colour dg115.ci saved (the code without the tag), a kit keeps its own; who cannot change the Margem mín sees it locked; Salvar produto never sends it',async()=>{
+test('M-107: dg115.sp reads the colour dg115.ci saved (the code without the tag), a kit keeps its own; who is not admin sees it locked; Salvar produto never sends it',async()=>{
   // O DaVinci guarda pela base (dg115): o dg115.sp pede o dele e recebe a mesma cor.
   const sp=await menusEditor(dg115({sku:'dg115.sp'}),{rules:regrasDg115({sku:'dg115.sp',cor_id:'C-VE',cor:'Vermelho'}),cores:coresM107});
   assert.equal(sp.mine('/api/produto-regras/')[0].path,'/api/produto-regras/dg115.sp');
@@ -1221,11 +1243,11 @@ test('M-108: Formato right before Código (SKU) only informs — Simples or Comp
   await off.abrir('formato');assert.deepEqual(off.opcoes('formato'),[['Simples',true],['Composto',false]]);
 });
 
-test('M-109: Custo (R$) right after Margem mín shows cost_price with comma and two places, only read in modo Consulta; the Estoque tab is gone and its fields are never sent',async()=>{
+test('M-109: Custo (R$) right after the Condição (M-122) shows cost_price with comma and two places, only read in modo Consulta; the Estoque tab is gone and its fields are never sent',async()=>{
   const open=async(product,over={})=>{const ctx=await setup({products:[product],...over});ctx.dom.window.HTMLElement.prototype.scrollIntoView=()=>{};ctx.document.querySelector('nav [data-page=products]').click();ctx.document.querySelector(`[data-edit-product="${product.sku}"]`).click();return ctx;};
   const {dom,document:d,requests}=await open(dg115());
-  const venda=[...d.querySelectorAll('.product-group[data-grupo=venda] [data-campo]')].map(c=>c.dataset.campo),at=venda.indexOf('margem_min');
-  assert.deepEqual(venda.slice(at,at+3),['margem_min','custo','condicao_especial']);
+  const venda=[...d.querySelectorAll('.product-group[data-grupo=venda] [data-campo]')].map(c=>c.dataset.campo),at=venda.indexOf('condicao');
+  assert.deepEqual(venda.slice(at,at+3),['condicao','custo','condicao_especial']);
   const cell=d.querySelector('[data-campo=custo]');assert.ok(cell.classList.contains('product-head-cell'));
   assert.equal(cell.querySelector('label').firstChild.textContent,'Custo (R$)');
   const custo=()=>d.querySelector('[data-campo=custo] input');
@@ -1251,24 +1273,226 @@ test('M-109: Custo (R$) right after Margem mín shows cost_price with comma and 
   assert.equal(ro.document.querySelector('#product-edit-form.read-only [data-campo=custo] input').readOnly,true);
 });
 
-test('M-110: the product screen has no right panel, no Histórico do cadastro and no footer phrase; Somente consulta, Fechar and Atualizar stay; the other screens keep the panel',async()=>{
+// M-122 (28/11/2026): a Condição do produto (o tipo "Condição" de Cadastros › Produtos: Avulso, Novo,
+// Salvado), no grupo VENDA no lugar da Margem mín (%). Condições de mentira só aqui (o fetch é o do teste).
+const condicoesM122=[{id:'K-AV',nome:'Avulso'},{id:'K-NO',nome:'Novo'},{id:'K-SA',nome:'Salvado'}];
+const notaM122='Só as condições cadastradas em Cadastros › Produtos (tipo Condição). Pode marcar mais de uma.';
+const z0400Regras=(extra={})=>regrasDg115({sku:'z0400',sku_base:'z0400',...extra});
+const z0400Produto=(extra={})=>dg115({sku:'z0400',name:'Uranyx C68 Plus 24.512 - Azul AVULSO SALVADO',...extra});
+test('M-122: Condição sits in VENDA where the Margem mín was (between Tag de envio and Custo) — the Cor box without arrow and a 280px menu with the Condição names of Cadastros › Produtos A–Z, read each time it opens',async()=>{
+  const e=await menusEditor(z0400Produto(),{rules:z0400Regras()});
+  const venda=[...e.document.querySelectorAll('.product-group[data-grupo=venda] [data-campo]')].map(c=>c.dataset.campo);
+  assert.deepEqual(venda,['centro_custo','categoria','categoria_venda','tag_envio','condicao','custo','condicao_especial','duimp_padrao']);
+  assert.equal(e.cell('margem_min'),null,'a Margem mín (%) saiu');
+  const cell=e.cell('condicao');assert.ok(cell.classList.contains('product-head-cell'));
+  assert.equal(cell.querySelector('label.p2-menu-cell').firstChild.textContent,'Condição');
+  assert.doesNotMatch(cell.textContent,/\*/,'opcional: sem asterisco');
+  const box=e.caixa('condicao');
+  assert.ok(box.classList.contains('p2-menu-caixa'));assert.equal(box.type,'button');assert.equal(box.name,'');
+  assert.equal(box.querySelector('svg'),null,'sem a seta, como a Cor');assert.equal(box.title,notaM122);
+  // Nasce vazia (nada vem do nome "… AVULSO SALVADO"): "—" em cinza, como a Cor vazia.
+  assert.equal(box.textContent,'—');assert.ok(box.classList.contains('is-vazio'));
+  // Lista vazia em Cadastros › Produtos.
+  let menu=await e.abrir('condicao');
+  assert.ok(menu.classList.contains('p2-menu'));assert.equal(menu.dataset.p2MenuBox,'condicao');
+  assert.deepEqual([...menu.querySelectorAll('.p2-menu-nota')].map(p=>p.textContent),[notaM122,'Nenhuma condição cadastrada.']);
+  const lidas=()=>e.mine('/api/produto-cadastros/condicoes');
+  assert.equal(lidas().length,1);assert.equal(lidas()[0].method,'GET');assert.equal(lidas()[0].credentials,'same-origin');
+  e.caixa('condicao').click();await ticks();assert.equal(e.document.querySelector('[data-p2-menu-box]'),null);
+  // Lida de novo a cada abertura, na ordem do DaVinci (A–Z), com a nota no alto e uma caixinha por condição.
+  e.box.condicoes=condicoesM122;
+  menu=await e.abrir('condicao');
+  assert.equal(lidas().length,2);
+  assert.equal(menu.firstElementChild.textContent,notaM122);
+  assert.deepEqual(e.opcoes('condicao'),[['Avulso',false],['Novo',false],['Salvado',false]]);
+  assert.equal(menu.querySelectorAll('label.p2-menu-linha>input[type=checkbox]').length,3);
+  assert.equal(menu.querySelector('input:not([type=checkbox]),textarea,select'),null,'sem texto livre');
+  // O menu com 280px de largura (o CSS de verdade).
+  withRealCss(e.document);assert.equal(e.w.getComputedStyle(menu).width,'280px');
+  // Não é o "condition" do Bling (novo/usado): ele não vira caixa nem campo da tela.
+  assert.equal(e.document.querySelector('#product-edit-form [name=condition]'),null);
+  assert.equal(e.requests.length,0);assert.equal(e.calls.filter(c=>c.method!=='GET').length,0);
+});
+
+test('M-122: z0400 — each click marks or unmarks only that condition and saves at once (also in modo Consulta), the others stay and the menu stays open; the box shows "Avulso, Salvado"; a refusal puts it back with the error',async()=>{
+  const e=await menusEditor(z0400Produto(),{rules:z0400Regras(),condicoes:condicoesM122,consulta:{active:true}});
+  assert.ok(e.document.querySelector('#product-edit-form.read-only'));assert.equal(e.caixa('condicao').disabled,false);
+  const puts=()=>e.calls.filter(c=>c.method==='PUT'),aberto=()=>e.cell('condicao').querySelector('[data-p2-menu-box=condicao]');
+  await e.abrir('condicao');
+  // O exemplo do pedido: marca Avulso e Salvado.
+  await e.marcar('condicao','Avulso');
+  assert.deepEqual([puts()[0].path,puts()[0].body,puts()[0].credentials],['/api/produto-regras/z0400',{condicao_marcar:'K-AV'},'same-origin']);
+  assert.ok(aberto(),'o menu continua aberto');assert.deepEqual(e.opcoes('condicao'),[['Avulso',true],['Novo',false],['Salvado',false]]);
+  assert.equal(e.caixa('condicao').textContent,'Avulso');assert.ok(!e.caixa('condicao').classList.contains('is-vazio'));
+  assert.match(e.notice(),/Condição de z0400: Avulso\./);
+  await e.marcar('condicao','Salvado');
+  assert.deepEqual(puts().at(-1).body,{condicao_marcar:'K-SA'},'marcar uma não desmarca a outra');
+  assert.ok(aberto());assert.deepEqual(e.opcoes('condicao'),[['Avulso',true],['Novo',false],['Salvado',true]]);
+  assert.equal(e.caixa('condicao').textContent,'Avulso, Salvado');assert.match(e.notice(),/Condição de z0400: Avulso, Salvado\./);
+  assert.equal(e.mine('/api/produto-cadastros/condicoes').length,1,'sem fechar o menu, sem reler a lista');
+  // Enquanto grava: a caixinha e a caixa já mostram a troca, o resto do menu espera.
+  let solta;e.box.segurar=new Promise(r=>{solta=r;});
+  const novo=[...aberto().querySelectorAll('[data-p2-menu-opcao]')].find(i=>i.closest('label').textContent==='Novo');novo.click();await ticks();
+  assert.equal(e.caixa('condicao').textContent,'Avulso, Novo, Salvado');
+  assert.deepEqual(e.opcoes('condicao'),[['Avulso',true],['Novo',true],['Salvado',true]]);
+  assert.ok([...aberto().querySelectorAll('input[type=checkbox]')].every(i=>i.disabled));assert.match(aberto().textContent,/Gravando…/);
+  e.box.segurar=null;solta();await ticks(10);
+  assert.ok(aberto());assert.equal(e.caixa('condicao').textContent,'Avulso, Novo, Salvado');assert.ok([...aberto().querySelectorAll('input[type=checkbox]')].every(i=>!i.disabled));
+  // Desmarcar tira só aquela.
+  await e.marcar('condicao','Avulso');
+  assert.deepEqual(puts().at(-1).body,{condicao_desmarcar:'K-AV'});
+  assert.deepEqual(e.opcoes('condicao'),[['Avulso',false],['Novo',true],['Salvado',true]]);assert.equal(e.caixa('condicao').textContent,'Novo, Salvado');
+  await e.marcar('condicao','Novo');await e.marcar('condicao','Salvado');
+  assert.deepEqual(puts().slice(-2).map(c=>c.body),[{condicao_desmarcar:'K-NO'},{condicao_desmarcar:'K-SA'}]);
+  assert.equal(e.caixa('condicao').textContent,'—');assert.ok(e.caixa('condicao').classList.contains('is-vazio'));assert.match(e.notice(),/z0400 ficou sem condição/);
+  // O DaVinci recusa (a condição saiu de Cadastros): volta ao que era, o erro no menu e na tela, o menu aberto.
+  await e.marcar('condicao','Novo');
+  const recusa='Condição não encontrada: ela pode ter sido excluída em Cadastros › Produtos. Feche e abra o produto de novo.';
+  e.box.condicaoRecusa={status:400,body:{detail:{code:'condicao_invalida',message:recusa}}};
+  await e.marcar('condicao','Avulso');
+  assert.ok(aberto());assert.deepEqual(e.opcoes('condicao'),[['Avulso',false],['Novo',true],['Salvado',false]]);
+  assert.equal(e.caixa('condicao').textContent,'Novo');
+  assert.equal(aberto().querySelector('[role=alert]').textContent,recusa);
+  assert.equal(e.notice(),recusa);assert.ok(e.document.getElementById('notice').classList.contains('error'));
+  // Só cada marca/desmarca foi ao DaVinci: nada da Margem mín, da Cor, da lista inteira nem do condition do Bling.
+  assert.ok(puts().every(c=>Object.keys(c.body).length===1&&('condicao_marcar' in c.body||'condicao_desmarcar' in c.body)));
+  // Nada passou pelo ERP (o modo Consulta trava o cadastro, não a Condição) nem deixou o cadastro "sujo".
+  assert.equal(e.requests.length,0);assert.notEqual(e.document.querySelector('#product-edit-form').dataset.dirty,'true');
+  // Clique fora fecha o menu.
+  e.document.querySelector('header h1').click();await ticks();assert.equal(aberto(),null);
+});
+
+test('M-122: the condition is by the code without the tag, a kit keeps its own; who is not admin sees it locked; without the DaVinci locked "—"; Salvar produto never sends it and the Bling condition goes back as loaded',async()=>{
+  // O DaVinci guarda pela base (dg115): o dg115.sp pede o dele e recebe as mesmas condições, em A–Z.
+  const sp=await menusEditor(dg115({sku:'dg115.sp'}),{rules:regrasDg115({sku:'dg115.sp',condicao_ids:['K-AV','K-SA'],condicao_nomes:['Avulso','Salvado']}),condicoes:condicoesM122});
+  assert.equal(sp.mine('/api/produto-regras/')[0].path,'/api/produto-regras/dg115.sp');
+  assert.equal(sp.caixa('condicao').textContent,'Avulso, Salvado');
+  await sp.abrir('condicao');assert.deepEqual(sp.opcoes('condicao'),[['Avulso',true],['Novo',false],['Salvado',true]]);
+  sp.caixa('condicao').click();await ticks();
+  sp.document.querySelector('#product-edit-form').dispatchEvent(new sp.w.Event('submit',{bubbles:true,cancelable:true}));await ticks();
+  assert.deepEqual(sp.requests.map(r=>r.kind),['product.update']);
+  for(const k of ['condicao','condicao_ids','condicao_nomes','condicao_marcar','margem_min'])assert.equal(k in sp.requests[0].payload.data,false,k);
+  assert.equal(sp.requests[0].payload.data.condition,'new','o condition do Bling volta como foi carregado');
+  // O kit marca pelo código dele (o DaVinci guarda em dg115+a001).
+  const k=await menusEditor(dg115({sku:'dg115.ci+a001.ci',kind:'kit',structure:{version:1,mode:'virtual',components:[{sku:'dg115.ci',quantity:'1'}],expanded:[]}}),{rules:regrasDg115({sku:'dg115.ci+a001.ci',sku_base:'dg115+a001'}),condicoes:condicoesM122});
+  await k.abrir('condicao');await k.marcar('condicao','Novo');
+  assert.equal(k.calls.filter(c=>c.method==='PUT')[0].path,'/api/produto-regras/dg115.ci%2Ba001.ci');assert.match(k.notice(),/Condição de dg115\+a001: Novo\./);
+  // Quem não é administrador vê as condições, travadas (nem abre o menu).
+  const v=await menusEditor(dg115(),{rules:regrasDg115({pode_editar:false,condicao_ids:['K-NO'],condicao_nomes:['Novo']}),condicoes:condicoesM122});
+  assert.equal(v.caixa('condicao').textContent,'Novo');assert.equal(v.caixa('condicao').disabled,true);assert.match(v.caixa('condicao').title,/Só o administrador altera\./);
+  v.caixa('condicao').click();await ticks();assert.equal(v.mine('/api/produto-cadastros/condicoes').length,0);
+  // DaVinci sem resposta: travada, "—", com a dica.
+  const off=await menusEditor(dg115(),{status:502});
+  assert.equal(off.caixa('condicao').disabled,true);assert.equal(off.caixa('condicao').textContent,'—');assert.match(off.caixa('condicao').title,/Não consegui ler do DaVinci/);
+});
+
+test('M-110/M-121: the product screen has no right panel and no Histórico do cadastro; in modo Consulta no strip (Fechar top right, in place of Atualizar), outside it Cancelar and Salvar produto stay in the strip',async()=>{
   for(const consulta of [{active:true},{active:false}]){
     const {dom,document:d}=await setup({products:[fullProduct()],consulta});dom.window.HTMLElement.prototype.scrollIntoView=()=>{};
     d.querySelector('nav [data-page=products]').click();d.querySelector('[data-edit-product]').click();
-    const form=d.querySelector('#product-edit-form');
+    const form=d.querySelector('#product-edit-form'),actions=d.querySelector('header .header-actions');
     assert.equal(d.body.dataset.productEditor,'true');assert.equal(d.getElementById('action-rail').innerHTML,'');
     assert.doesNotMatch(d.querySelector('main').textContent,/Pedidos registrados preservam o cadastro e a composição usados na venda|Cadastro do produto/);
     assert.equal(form.querySelector('[data-product-details-history]'),null);
-    assert.ok(d.getElementById('refresh'));
+    // M-121: o Atualizar não é apagado (os "Atualizar listagem" das outras telas clicam nele); quem o
+    // esconde com o cadastro aberto é o CSS (teste M-121 abaixo, com o CSS de verdade).
+    assert.ok(actions.querySelector('#refresh'));
+    // M-121: a frase "Somente consulta…" saiu do cadastro.
+    assert.doesNotMatch(d.querySelector('main').textContent,/Somente consulta/);assert.equal(d.querySelector('.consulta-note'),null);
     if(consulta.active){
-      assert.match(form.querySelector('.form-footer').textContent,/Somente consulta: o cadastro continua sendo feito no Bling até a troca\./);
-      assert.equal(form.querySelector('.form-footer #product-edit-cancel').textContent,'Fechar');
+      // Sem frase e sem Fechar, a faixa não existe: o Nome começa logo abaixo da linha do nome do produto.
+      assert.equal(form.querySelector('.form-footer'),null);assert.ok(form.firstElementChild.classList.contains('product-head'));
+      assert.equal(form.querySelector('#product-edit-cancel'),null);
+      // O Fechar no canto superior direito: o último da linha do título, no lugar do Atualizar.
+      const fechar=actions.querySelector('#product-edit-cancel');
+      assert.equal(fechar.textContent,'Fechar');assert.equal(fechar.type,'button');assert.ok(fechar.classList.contains('secondary'));
+      assert.equal(actions.lastElementChild,fechar);assert.equal(d.querySelector('header').lastElementChild,actions);
+      assert.equal(d.querySelectorAll('#product-edit-cancel').length,1);
+      assert.equal(form.querySelectorAll('button[type=submit],button:not([type])').length,0,'sem Salvar no modo Consulta');
+    }else{
+      // Fora do modo Consulta não muda: Cancelar e Salvar produto na faixa, dentro do formulário; nada de Fechar no alto.
+      const strip=form.firstElementChild;assert.ok(strip.classList.contains('form-footer'));
+      assert.deepEqual([...strip.querySelectorAll('button')].map(b=>[b.textContent,b.type]),[['Cancelar','button'],['Salvar produto','submit']]);
+      assert.equal(strip.querySelector('#product-edit-cancel').textContent,'Cancelar');
+      assert.equal(actions.querySelector('#product-edit-cancel'),null);assert.equal(d.querySelectorAll('#product-edit-cancel').length,1);
     }
-    // Ao fechar, as outras telas voltam com o painel.
-    form.querySelector('#product-edit-cancel').click();
-    assert.equal(d.body.dataset.productEditor,'false');
+    // Ao fechar, a lista volta sem nenhum Fechar no alto, e as outras telas voltam com o painel.
+    d.querySelector('#product-edit-cancel').click();
+    assert.equal(d.body.dataset.productEditor,'false');assert.equal(d.querySelector('#product-edit-form'),null);
+    assert.equal(d.querySelector('#product-edit-cancel'),null);assert.deepEqual([...actions.children].map(b=>b.id),['back','refresh']);
     d.querySelector('nav [data-page=orders]').click();assert.notEqual(d.getElementById('action-rail').innerHTML,'');
+    assert.equal(d.querySelector('#product-edit-cancel'),null);
   }
+});
+
+// M-121 (28/11/2026): o exemplo do pedido (z0400), com o CSS de verdade (style.css + bling-layout.css) no
+// jsdom: o que aparece, onde e com que medidas.
+const withRealCss=d=>{const st=d.createElement('style');st.textContent=['style.css','bling-layout.css'].map(f=>fs.readFileSync(path.join(assets,f),'utf8')).join('\n');d.head.append(st);};
+const z0400=()=>fullProduct({sku:'z0400',name:'Uranyx C68 Plus 24.512 - Azul AVULSO SALVADO'});
+test('M-121: z0400 in Produtos 2 (modo Consulta) — on the product line only the Fechar, top right as a bar button; no Atualizar, no phrase, no MARKETING; fields stay locked; closing does what it always did',async()=>{
+  const consulta={active:true,reason:'automático',message:'Modo consulta.',read_posts:[]};
+  const {dom,document:d}=await setup({products:[z0400(),fullProduct()],consulta},'http://127.0.0.1:8765/erp?embed=1#products');
+  dom.window.HTMLElement.prototype.scrollIntoView=()=>{};withRealCss(d);
+  const css=el=>dom.window.getComputedStyle(el),shown=el=>!!el&&css(el).display!=='none';
+  const visible=()=>[...d.querySelectorAll('header .header-actions>*')].filter(shown).map(b=>b.textContent.trim());
+  // Hoje, na lista (aba Produtos), o Atualizar do canto já não aparece (o da barra fica); nada de Fechar.
+  const search=d.querySelector('#catalog-search [name=query]');search.value='z0400';search.form.dispatchEvent(new dom.window.Event('submit',{bubbles:true,cancelable:true}));
+  assert.deepEqual(visible(),[]);
+  d.querySelector('[data-edit-product="z0400"]').click();
+  assert.equal(d.querySelector('header h1').textContent,'Uranyx C68 Plus 24.512 - Azul AVULSO SALVADO');
+  // Na linha do nome do produto, só o Fechar, alinhado à margem direita (o header com 14px à direita, como o conteúdo).
+  assert.deepEqual(visible(),['Fechar']);
+  assert.equal(css(d.getElementById('refresh')).display,'none');assert.ok(d.getElementById('refresh'),'o botão continua na página');
+  assert.equal(css(d.querySelector('header')).paddingRight,'14px');assert.equal(css(d.getElementById('content')).paddingRight,'14px');
+  const f=css(d.querySelector('header #product-edit-cancel'));
+  assert.deepEqual([f.fontSize,f.fontWeight,f.height,f.borderRadius,f.backgroundColor,f.color,f.borderTopWidth,f.borderTopStyle,f.borderTopColor],['12px','500','28px','8px','rgb(255, 255, 255)','rgb(15, 23, 41)','1px','solid','rgb(229, 231, 235)']);
+  assert.match(f.fontFamily,/^ui-sans-serif/);
+  // As mesmas medidas do Atualizar do Produtos 2 (o botão de barra que o ERP já tinha).
+  d.body.dataset.productEditor='false';d.body.dataset.productsTab='listings';
+  const a=css(d.getElementById('refresh'));
+  assert.deepEqual([a.fontSize,a.fontWeight,a.height,a.borderRadius,a.backgroundColor,a.color,a.borderTopWidth,a.borderTopColor],[f.fontSize,f.fontWeight,f.height,f.borderRadius,f.backgroundColor,f.color,f.borderTopWidth,f.borderTopColor]);
+  d.body.dataset.productEditor='true';d.body.dataset.productsTab='';
+  // Sem a frase e sem a faixa: o Nome logo abaixo da linha do nome.
+  const form=d.querySelector('#product-edit-form');
+  assert.doesNotMatch(d.querySelector('main').textContent,/Somente consulta/);
+  assert.equal(form.firstElementChild.className,'product-head');assert.equal(form.querySelector('.product-head [data-campo=nome] input').value,'Uranyx C68 Plus 24.512 - Azul AVULSO SALVADO');
+  // O modo Consulta não muda: os campos continuam travados (form.read-only, sem clique).
+  assert.ok(form.classList.contains('read-only'));
+  for(const sel of ['[name=name]','[name=status]','[name=cost_price]','[name=length_cm]'])assert.equal(css(form.querySelector(sel)).pointerEvents,'none',sel);
+  // Os outros títulos de grupo continuam; o MARKETING saiu com o traço, e Fotos | Embalagem e a Descrição
+  // curta vêm logo abaixo das abas, na mesma ordem.
+  assert.deepEqual([...form.querySelectorAll('.product-group-title')].filter(shown).map(t=>t.textContent),['CERTIFICADO','DIMENSÕES','VENDA']);
+  const aba=form.querySelector('[data-product-section=characteristics]');
+  assert.doesNotMatch(aba.textContent,/MARKETING/i);
+  assert.deepEqual([...aba.querySelectorAll('[data-campo]')].map(c=>c.dataset.campo),['fotos','embalagem']);
+  assert.ok(aba.querySelector('.product-group-cells').nextElementSibling.classList.contains('product-descricao-curta'));
+  assert.deepEqual([...form.querySelectorAll('[data-product-edit-tab]')].map(b=>b.textContent),['Características']);
+  // O clique faz o mesmo de antes: volta à lista (com a busca), sem sobrar Fechar no alto.
+  d.querySelector('header #product-edit-cancel').click();
+  assert.equal(d.querySelector('#product-edit-form'),null);assert.equal(d.body.dataset.productEditor,'false');
+  assert.equal(d.querySelector('#product-edit-cancel'),null);assert.deepEqual(visible(),[]);
+  assert.equal(d.querySelector('#catalog-search [name=query]').value,'z0400');
+  // As outras telas continuam com o Atualizar do canto.
+  d.querySelector('nav [data-page=orders]').click();assert.ok(visible().includes('Atualizar'));
+});
+
+test('M-121: outside modo Consulta the Atualizar is also hidden with the product open, Cancelar and Salvar produto stay in the strip, and the other screens keep it',async()=>{
+  const {dom,document:d,requests}=await setup({products:[z0400()],consulta:{active:false}});
+  dom.window.HTMLElement.prototype.scrollIntoView=()=>{};withRealCss(d);
+  const css=el=>dom.window.getComputedStyle(el),shown=el=>!!el&&css(el).display!=='none';
+  d.querySelector('nav [data-page=orders]').click();assert.ok(shown(d.getElementById('refresh')),'Atualizar nas outras telas');
+  d.querySelector('nav [data-page=products]').click();d.querySelector('[data-edit-product="z0400"]').click();
+  assert.equal(css(d.getElementById('refresh')).display,'none');assert.equal(d.querySelector('header #product-edit-cancel'),null);
+  const strip=d.querySelector('#product-edit-form>.form-footer:first-child');
+  assert.deepEqual([...strip.querySelectorAll('button')].filter(shown).map(b=>b.textContent),['Cancelar','Salvar produto']);
+  // "Salvar produto" continua sendo o envio do formulário.
+  strip.querySelector('button:not([type=button])').click();await ticks();
+  assert.deepEqual(requests.map(r=>r.kind),['product.update']);
+  d.querySelector('#product-edit-cancel').click();
+  d.querySelector('nav [data-page=history]').click();assert.ok(shown(d.getElementById('refresh')));
+  // O "Atualizar listagem" do painel da direita continua usando o mesmo botão.
+  let clicked=0;d.getElementById('refresh').addEventListener('click',()=>clicked++);
+  const rail=d.getElementById('rail-refresh');assert.ok(rail);rail.click();assert.equal(clicked,1);
 });
 
 test('M-111: Estrutura only in a kit, like Bling — Tipo de estoque Virtual only informs, the parts in the order of the code and the Produto composto line',async()=>{
@@ -1365,7 +1589,7 @@ test('M-111: in modo Consulta Qtde, the trash and the button are off; a part wit
   assert.deepEqual([fim[4],fim[6]],['0,00','87,00']);
 });
 
-test('M-112: the head grouped by affinity — row 1 without a title, CERTIFICADO and DIMENSÕES, VENDA; MARKETING opens Características with Fotos, Embalagem and the short description already open',async()=>{
+test('M-112: the head grouped by affinity — row 1 without a title, CERTIFICADO and DIMENSÕES, VENDA; Características opens with Fotos, Embalagem and the short description already open (M-121: no MARKETING title)',async()=>{
   const e=await mediaEditor(comLinha(),{media:{...mediaRow}});
   const d=e.document,head=d.querySelector('.product-head');
   const rows=[...head.querySelectorAll(':scope>.product-head-row')];
@@ -1374,10 +1598,13 @@ test('M-112: the head grouped by affinity — row 1 without a title, CERTIFICADO
   assert.deepEqual([...rows[0].children].map(c=>c.dataset.campo),['nome','cor','formato','codigo','situacao']);
   const grupos=row=>[...row.children].map(g=>[g.dataset.grupo,g.querySelector(':scope>.product-group-title').textContent,[...g.querySelectorAll('[data-campo]')].map(c=>c.dataset.campo)]);
   assert.deepEqual(grupos(rows[1]),[['certificado','CERTIFICADO',['ean','modelo','certificado','numero','validade']],['dimensoes','DIMENSÕES',['comprimento','largura','altura','peso']]]);
-  assert.deepEqual(grupos(rows[2]),[['venda','VENDA',['centro_custo','categoria','categoria_venda','tag_envio','margem_min','custo','condicao_especial','duimp_padrao']]]);
-  // MARKETING é o começo da aba Características: Fotos | Embalagem e, embaixo, a Descrição curta aberta.
+  assert.deepEqual(grupos(rows[2]),[['venda','VENDA',['centro_custo','categoria','categoria_venda','tag_envio','condicao','custo','condicao_especial','duimp_padrao']]]);
+  // O começo da aba Características: Fotos | Embalagem e, embaixo, a Descrição curta aberta. M-121: sem
+  // o título MARKETING (nem o traço dele), logo abaixo das abas.
   const mk=d.querySelector('[data-product-section=characteristics]').firstElementChild;
-  assert.equal(mk.dataset.grupo,'marketing');assert.equal(mk.querySelector('.product-group-title').textContent,'MARKETING');
+  assert.equal(mk.dataset.grupo,'marketing');assert.equal(mk.querySelector('.product-group-title,h3'),null);
+  assert.ok(mk.firstElementChild.classList.contains('product-group-cells'));
+  assert.doesNotMatch(d.querySelector('[data-product-section=characteristics]').textContent,/MARKETING/i);
   assert.deepEqual([...mk.querySelectorAll('.product-group-cells>[data-campo]')].map(c=>[c.dataset.campo,c.querySelector('label').firstChild.textContent]),[['fotos','Fotos'],['embalagem','Embalagem']]);
   assert.equal(e.selo('fotos').textContent,'3 fotos1 vídeo');
   const desc=mk.querySelector('.product-descricao-curta');
@@ -1386,7 +1613,7 @@ test('M-112: the head grouped by affinity — row 1 without a title, CERTIFICADO
   assert.equal(desc.closest('details'),null,'sem a dobra de abrir e fechar');
   assert.equal(head.querySelector('[data-campo=fotos],[data-campo=embalagem]'),null);
   // Os rótulos de sempre; nenhum campo criado ou tirado por este pedido.
-  assert.deepEqual([...head.querySelectorAll('[data-campo] label')].filter(l=>l.closest('[data-campo]').parentElement.closest('[data-campo]')===null).map(l=>l.firstChild.textContent),['Nome *','Cor','Formato','Código (SKU)','Situação','EAN','Modelo','Certificado','Número','Validade','Comprimento (cm)','Largura (cm)','Altura (cm)','Peso (kg)','Centro de custo','Categoria','Categoria de venda','Tag de envio','Margem mín (%)','Custo (R$)','Condição especial','DUIMP padrão']);
+  assert.deepEqual([...head.querySelectorAll('[data-campo] label')].filter(l=>l.closest('[data-campo]').parentElement.closest('[data-campo]')===null).map(l=>l.firstChild.textContent),['Nome *','Cor','Formato','Código (SKU)','Situação','EAN','Modelo','Certificado','Número','Validade','Comprimento (cm)','Largura (cm)','Altura (cm)','Peso (kg)','Centro de custo','Categoria','Categoria de venda','Tag de envio','Condição','Custo (R$)','Condição de venda','DUIMP padrão']);
 });
 
 test('product editing sends metadata with the current version and preserves GTIN as text',async()=>{
@@ -2522,7 +2749,7 @@ test('M-115: Layout right before Excel — one box per column in the table order
  assert.ok(box.classList.contains('catalog-bar-menu'));assert.equal(d.querySelector('[data-bar-menu=layout]').getAttribute('aria-expanded'),'true');
  assert.deepEqual([...box.querySelectorAll(':scope > .catalog-bar-menu-head button')].map(b=>b.textContent),['Marcar todas','Limpar']);
  const options=()=>[...e.layout().querySelectorAll('[data-layout-column]')].map(i=>[i.closest('label').textContent,i.checked]);
- assert.deepEqual(options(),[['Cor',true],['Código (SKU)',true],['Modelo',false],['Número',false],['Categoria',false],['Categoria de venda',false],['Tag de envio',false],['Centro de custo',false],['Margem mínima',false],['Condição especial',false],['Custo',true],['Foto',false],['Embalagem',false],['Estoque',true]]);
+ assert.deepEqual(options(),[['Cor',true],['Código (SKU)',true],['Modelo',false],['Número',false],['Categoria',false],['Categoria de venda',false],['Tag de envio',false],['Centro de custo',false],['Margem mínima',false],['Condição de venda',false],['Custo',true],['Foto',false],['Embalagem',false],['Estoque',true]]);
  // O teste do pedido: marcar Modelo e Número.
  e.column('model',true);e.column('number',true);
  assert.ok(d.querySelector('[data-bar-menu-box=layout]'),'o menu continua aberto');
@@ -2534,7 +2761,7 @@ test('M-115: Layout right before Excel — one box per column in the table order
  assert.ok(d.querySelector('.p2-frame.p2-list-frame > table.p2-list'),'rola para o lado dentro da moldura');
  // Todas: cada coluna com o dado do cadastro, centralizada como o Código, em uma linha e sem clique.
  e.layout().querySelector('[data-layout-all]').click();
- assert.deepEqual(e.heads(),['','Descrição','Cor','Código','Modelo','Número','Categoria','Categoria de venda','Tag de envio','Centro de custo','Margem mínima','Condição especial','Custo','Foto','Embalagem','Estoque']);
+ assert.deepEqual(e.heads(),['','Descrição','Cor','Código','Modelo','Número','Categoria','Categoria de venda','Tag de envio','Centro de custo','Margem mínima','Condição de venda','Custo','Foto','Embalagem','Estoque']);
  assert.deepEqual([...d.querySelectorAll('.product-list col')].map(c=>c.className).slice(2),['cor','code','model','number','category','sale_category','tag','cost_center','min_margin','special','cost','photo','packaging','stock'].map(k=>'p2-col-'+k));
  const rowOf=sku=>cellsOf(d.querySelector(`[data-product-select="${sku}"]`).closest('tr')).slice(2);
  assert.deepEqual(rowOf('dg115.ci'),['','dg115.ci','USM003','07197-26-18234','Sem categoria','Regular','.ci','Celular','18%','—','630,00','Sim','Não','5'],'dg115.ci como no pedido');
@@ -2558,7 +2785,8 @@ test('M-115: Layout right before Excel — one box per column in the table order
  const saved=w.localStorage.getItem('erp.produtos2.colunas');
  assert.deepEqual(JSON.parse(saved),Object.fromEntries(['cor','code','model','number','category','sale_category','tag','cost_center','min_margin','special','cost','photo','packaging','stock'].map(k=>[k,['cor','special','stock'].includes(k)])));
  const again=await listPage({beforeOpen:win=>win.localStorage.setItem('erp.produtos2.colunas',saved)});
- assert.deepEqual(again.heads(),['','Descrição','Cor','Condição especial','Estoque']);
+ // M-123: a escolha guardada pela chave (special) continua valendo, agora com o nome novo.
+ assert.deepEqual(again.heads(),['','Descrição','Cor','Condição de venda','Estoque']);
  // Opção que não estava na escolha guardada segue o padrão; guardado estragado = padrão.
  const partial=await listPage({beforeOpen:win=>win.localStorage.setItem('erp.produtos2.colunas','{"cor":false,"model":true}')});
  assert.deepEqual(partial.heads(),['','Descrição','Código','Modelo','Custo','Estoque']);
@@ -2572,7 +2800,7 @@ test('M-115: Layout right before Excel — one box per column in the table order
  assert.equal(again.document.querySelector('[data-bar-menu-box=layout]'),null);assert.ok(again.document.querySelector('[data-bar-menu-box=excel]'));
 });
 
-test('M-116: Filtrar in the Layout menu — the request example: Tag .ci and Margem ≥ 18 keep dg115.ci, 19 hides it, Condição especial 1 hides it, and off brings the whole list back',async()=>{
+test('M-116: Filtrar in the Layout menu — the request example: Tag .ci and Margem ≥ 18 keep dg115.ci, 19 hides it, Condição de venda 1 hides it, and off brings the whole list back',async()=>{
  const e=await listPage(),d=e.document,w=e.dom.window;
  const box=e.layout();
  assert.deepEqual([...box.querySelectorAll('[data-layout-filter]')].map(b=>[b.closest('[data-layout-row]').dataset.layoutRow,b.textContent]),[['cor','Filtrar'],['category','Filtrar'],['sale_category','Filtrar'],['tag','Filtrar'],['cost_center','Filtrar'],['min_margin','Filtrar'],['special','Filtrar']]);
@@ -2599,8 +2827,13 @@ test('M-116: Filtrar in the Layout menu — the request example: Tag .ci and Mar
  assert.equal(e.link('min_margin').textContent,'Filtro ligado');
  e.number('min_margin','19');assert.deepEqual(listed(d),[]);assert.equal(e.pager(),'0–0 de 0');
  e.number('min_margin','');assert.deepEqual(listed(d),['dg115.ci']);assert.equal(e.link('min_margin').textContent,'Filtrar');
- e.number('special','1');assert.deepEqual(listed(d),[],'o dg115.ci não tem condição especial');
+ e.number('special','1');assert.deepEqual(listed(d),[],'o dg115.ci não tem condição de venda');
  assert.deepEqual([...e.filter('special').querySelectorAll('span')].map(s=>s.textContent),['margem a partir de','%']);
+ // M-123: o filtro dessa opção funciona igual, com o nome novo.
+ assert.equal(e.filter('special').getAttribute('aria-label'),'Filtrar Condição de venda');
+ assert.equal(e.filter('special').querySelector('[data-layout-number=special]').getAttribute('aria-label'),'Condição de venda em %');
+ assert.equal(e.link('special').getAttribute('aria-label'),'Filtro ligado: Condição de venda');
+ assert.doesNotMatch(e.layout().textContent,/Condição especial/);
  // Desligar: a lista volta inteira e o Layout sem destaque.
  e.number('special','');e.all('tag');
  assert.deepEqual(listed(d),listOrder);assert.equal(e.pager(),'1–6 de 6');
@@ -2608,7 +2841,7 @@ test('M-116: Filtrar in the Layout menu — the request example: Tag .ci and Mar
  assert.deepEqual([...e.layout().querySelectorAll('[data-layout-filter]')].map(b=>b.textContent),Array(7).fill('Filtrar'));
 });
 
-test('M-116: each filter by the rules — boxes with "(em branco)", ≥/≤ on the margin shown (own or inherited), the Condição especial floor, with the search and the bar',async()=>{
+test('M-116: each filter by the rules — boxes with "(em branco)", ≥/≤ on the margin shown (own or inherited), the Condição de venda floor, with the search and the bar',async()=>{
  const e=await listPage(),d=e.document;
  assert.deepEqual(e.values('cor'),[['Azul',true],['(em branco)',true]]);
  e.only('cor',['(em branco)']);assert.deepEqual(listed(d),['dg115.ci','dg115.sp','a001.sp','z2819','x.serv']);
@@ -2629,7 +2862,7 @@ test('M-116: each filter by the rules — boxes with "(em branco)", ≥/≤ on t
  e.number('min_margin','12,5');assert.deepEqual(listed(d),['a001.sp'],'aceita vírgula');
  e.number('min_margin','abc');assert.deepEqual(listed(d),listOrder,'não é número: sem filtro');assert.equal(e.link('min_margin').textContent,'Filtrar');
  e.number('min_margin','');
- // Condição especial: vigente e com piso ≥ N ("sem piso" não tem número).
+ // Condição de venda: vigente e com piso ≥ N ("sem piso" não tem número).
  e.number('special','5');assert.deepEqual(listed(d),['dg054.sp+a004.sp+a019.sp']);
  e.number('special','5,5');assert.deepEqual(listed(d),[]);
  e.number('special','0');assert.deepEqual(listed(d),['dg054.sp+a004.sp+a019.sp'],'a001 tem condição, mas sem piso');
@@ -3635,13 +3868,14 @@ test('consulta: the product editor only shows, with no save button and nothing s
   d.querySelector('[data-edit-product]').click();
   const form=d.querySelector('#product-edit-form');
   assert.ok(form.classList.contains('read-only'));
-  const buttons=[...form.querySelectorAll('.form-footer button')].map(b=>b.textContent.trim());
+  const buttons=[...form.querySelectorAll('button')].map(b=>b.textContent.trim());
   assert.ok(!buttons.some(t=>/Salvar/.test(t)),buttons.join(','));
-  assert.ok(buttons.includes('Fechar'));
-  assert.match(form.textContent,/Somente consulta: o cadastro continua sendo feito no Bling até a troca/);
-  // M-110: o painel da direita saiu do cadastro; a frase fica no alto, com o Fechar.
+  // M-121 (28/11/2026): sem a frase "Somente consulta…" e sem a faixa; o Fechar foi para o canto superior
+  // direito da página (a linha do nome do produto). O modo Consulta continua: campos travados, nada enviado.
+  assert.doesNotMatch(form.textContent,/Somente consulta/);assert.equal(form.querySelector('.form-footer'),null);
+  assert.equal(d.querySelector('header .header-actions #product-edit-cancel').textContent,'Fechar');
+  // M-110: o painel da direita saiu do cadastro.
   assert.equal(d.getElementById('action-rail').innerHTML,'');
-  assert.match(form.querySelector('.form-footer').textContent,/Somente consulta/);
   assert.equal(form.querySelector('#product-rename-open'),null);
   const before=requests.length;
   form.dispatchEvent(new dom.window.Event('submit',{bubbles:true,cancelable:true}));
