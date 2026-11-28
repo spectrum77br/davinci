@@ -7,6 +7,18 @@ Centro novo nasce sem raiz. Regras (o router chama daqui; a aba Segmentos també
 - os fixos não mudam de nome (aqui nem pela aba Segmentos): as outras telas têm Celular, Eletro e
   Mala escritos fixos (lib/categorias.ts, Lojas, Importação, Produtos 2…);
 - excluir: fixo nunca; os outros só sem uso (`uso_do_centro`).
+
+M-153 (Harry 28/11/2026), etapa 1 — a caixinha "Tabela de Preços" (`centros_custo.tabela_precos`):
+- Celular, Eletro e Mala: marcados e travados (desmarcar é recusado);
+- centro novo nasce desmarcado e sem raiz. Marcar (só administrador) cria, na mesma transação, a
+  raiz ATIVA em Segmentos com o nome do centro e grava `segment_id` (o centro vira botão na Tabela
+  de Preços e aceita categoria de venda); nome já usado por outra raiz é recusado;
+- desmarcar (e a lixeira de um centro novo marcado): só sem categoria de venda (nem desativada),
+  conta na aba Contas ou linha na Tabela de Preços; aceito, limpa `segment_id` e apaga a raiz vazia;
+- TRAVAS (`segmentos_fora_do_produto` / `recusar_fora_do_produto`): a raiz de centro não fixo e os
+  filhos dela não vão para o produto da tela Produtos (`products.segment_id`) nem para a linha da
+  Tabela de Preços (`pricing_products.segment_id`) — o segmento do produto vence a Tabela de Preços
+  na nota (nf_emissao_gerar) e o produto perderia a DUIMP e a mensagem da nota. A etapa 2 libera.
 """
 
 from __future__ import annotations
@@ -29,6 +41,7 @@ from app.models import (
     User,
 )
 from app.models.centro_custo import NOME_MAX
+from app.schemas.segments import _slugify
 from app.services.categorias_ordem import posicao_categoria
 from app.services.produto_cadastros import igual, normalizar, ordem
 from app.services.store_departments import resolve_store_departments
@@ -42,6 +55,16 @@ MSG_FIXO_NOME = (
 # Mala), de onde sai a coluna "Tipo" da tela Lojas. Não tem linha em produto_cadastro_tipos: id
 # fixo só para a tela, como o tipo "Categoria de venda". Só para ver (sem lápis nem lixeira).
 TIPO_CONTA_ID = UUID("3b8e2f64-89a1-4c7d-a2e5-1f0c4b9d7a89")
+MSG_FIXO_TABELA = "Celular, Eletro e Mala ficam sempre na Tabela de Preços."
+# M-153, etapa 1: as travas que protegem a DUIMP e a mensagem da nota fiscal.
+MSG_FORA_DO_PRODUTO = (
+    "O segmento de um centro de custo novo (e as categorias de venda dele) ainda não vai para o "
+    "produto: por enquanto ele fica só na Tabela de Preços."
+)
+MSG_FORA_DA_LINHA = (
+    "A Tabela de Preços de um centro de custo novo ainda não tem linhas: o segmento dele (e as "
+    "categorias de venda dele) não vai para a linha."
+)
 TIPO_CONTA_NOME = "Tipo de conta"
 CHAVE_TIPO_CONTA = "tipo_conta"
 
@@ -290,3 +313,211 @@ async def bloqueio_exclusao(
             "custo que ninguém usa.",
         )
     return uso, None, None
+
+
+# ---------------------------------------------------------------- M-153: caixinha da Tabela
+
+
+def marcado(centro: CentroCusto) -> bool:
+    """A caixinha "Tabela de Preços": sempre marcada em Celular, Eletro e Mala (a 0528 grava
+    verdadeiro neles e o servidor recusa desmarcar); nos outros, o que está gravado."""
+    return bool(centro.fixo or centro.tabela_precos)
+
+
+async def travar(session: AsyncSession, centro_id: UUID) -> CentroCusto:
+    """O centro travado até o fim da transação: duas pessoas marcando ou desmarcando o mesmo centro
+    ao mesmo tempo esperam uma pela outra (nunca nascem duas raízes)."""
+    centro = (
+        await session.execute(
+            select(CentroCusto)
+            .where(CentroCusto.id == centro_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
+    if centro is None:
+        raise _recusa(
+            status.HTTP_404_NOT_FOUND,
+            "centro_nao_encontrado",
+            "Centro de custo não encontrado.",
+        )
+    return centro
+
+
+async def _slug_de_raiz(session: AsyncSession, nome: str) -> str:
+    """O slug da raiz nova: o do nome; se outra raiz já usa (o banco não impede duas raízes com o
+    mesmo slug), ganha "-2", "-3"… — o slug é a chave do botão na Tabela de Preços."""
+    base = _slugify(nome)[:120]
+    if not base:
+        raise _recusa(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            "nome_sem_letras",
+            "O nome do centro de custo precisa ter letras ou números para virar botão na "
+            "Tabela de Preços.",
+        )
+    usados = set(
+        (await session.execute(select(Segment.slug).where(Segment.parent_id.is_(None)))).scalars()
+    )
+    slug, n = base, 2
+    while slug in usados:
+        slug, n = f"{base}-{n}", n + 1
+    return slug
+
+
+async def marcar_tabela_precos(session: AsyncSession, centro: CentroCusto, quem: User) -> None:
+    """Marca a caixinha: cria a raiz ATIVA em Segmentos com o nome do centro e grava `segment_id`
+    (quem chama faz o commit: uma operação só). Já marcado: nada muda."""
+    if centro.segment_id is not None:
+        centro.tabela_precos = True
+        return
+    raizes = list(
+        (await session.execute(select(Segment).where(Segment.parent_id.is_(None)))).scalars()
+    )
+    for r in raizes:
+        if igual(r.name, centro.nome):
+            raise _recusa(
+                status.HTTP_409_CONFLICT,
+                "nome_de_raiz",
+                f"Já existe em Cadastros › Segmentos uma raiz chamada “{r.name}”. Troque o nome do "
+                "centro de custo antes de marcar a Tabela de Preços.",
+            )
+    raiz = Segment(
+        user_id=quem.id,
+        parent_id=None,
+        name=centro.nome,
+        slug=await _slug_de_raiz(session, centro.nome),
+        sort_order=max((r.sort_order for r in raizes), default=-1) + 1,
+        active=True,
+    )
+    session.add(raiz)
+    await session.flush()
+    centro.segment_id = raiz.id
+    centro.tabela_precos = True
+
+
+@dataclass
+class UsoNaTabela:
+    categorias: int  # categorias de venda (filhos da raiz), desativadas também
+    contas: int  # contas da aba Contas na raiz ou num filho
+    linhas: int  # linhas da Tabela de Preços num segmento do centro
+    produtos: int  # produtos da tela Produtos num segmento do centro (a trava não deixa haver)
+
+    def texto(self) -> str:
+        partes = []
+        if self.categorias:
+            partes.append(_qtd(self.categorias, "categoria de venda", "categorias de venda"))
+        if self.contas:
+            partes.append(_qtd(self.contas, "conta na aba Contas", "contas na aba Contas"))
+        if self.linhas:
+            partes.append(
+                _qtd(self.linhas, "linha na Tabela de Preços", "linhas na Tabela de Preços")
+            )
+        if self.produtos:
+            partes.append(
+                _qtd(self.produtos, "produto da tela Produtos", "produtos da tela Produtos")
+            )
+        return _lista(partes) if partes else ""
+
+
+async def uso_na_tabela(session: AsyncSession, raiz_id: UUID) -> UsoNaTabela:
+    diretos, arvore = await _arvore(session, raiz_id)
+
+    async def conta(q) -> int:
+        return int((await session.execute(q)).scalar_one() or 0)
+
+    return UsoNaTabela(
+        categorias=len(diretos),
+        contas=await conta(
+            select(func.count(PricingAccount.id)).where(PricingAccount.segment_id.in_(arvore))
+        ),
+        linhas=await conta(
+            select(func.count(PricingProduct.id)).where(PricingProduct.segment_id.in_(arvore))
+        ),
+        produtos=await conta(select(func.count(Product.id)).where(Product.segment_id.in_(arvore))),
+    )
+
+
+async def tirar_da_tabela(session: AsyncSession, centro: CentroCusto) -> None:
+    """Fim da raiz de um centro novo (desmarcar e a lixeira): confere que não há categoria de venda
+    (nem desativada), conta nem linha; limpa `segment_id` e apaga a raiz vazia. Quem chama faz o
+    commit (uma operação só)."""
+    if centro.segment_id is None:
+        centro.tabela_precos = False
+        return
+    uso = await uso_na_tabela(session, centro.segment_id)
+    if uso.texto():
+        raise _recusa(
+            status.HTTP_409_CONFLICT,
+            "centro_em_uso_na_tabela",
+            f"“{centro.nome}” não pode sair da Tabela de Preços: tem {uso.texto()}. Só sai sem "
+            "categoria de venda (nem desativada), sem conta na aba Contas e sem linha na Tabela de "
+            "Preços.",
+            categorias=uso.categorias,
+            contas=uso.contas,
+            linhas=uso.linhas,
+            produtos=uso.produtos,
+        )
+    raiz = await session.get(Segment, centro.segment_id)
+    centro.segment_id = None
+    centro.tabela_precos = False
+    await session.flush()
+    if raiz is not None:
+        await session.delete(raiz)
+        await session.flush()
+
+
+async def desmarcar_tabela_precos(session: AsyncSession, centro: CentroCusto) -> None:
+    if centro.fixo:
+        raise _recusa(status.HTTP_409_CONFLICT, "centro_fixo_tabela", MSG_FIXO_TABELA)
+    await tirar_da_tabela(session, centro)
+
+
+async def segmentos_fora_do_produto(session: AsyncSession) -> set[UUID]:
+    """A raiz de cada centro de custo NÃO fixo (os marcados na Tabela de Preços) e todos os
+    descendentes dela: o que a etapa 1 deixa fora do produto (tela Produtos) e da linha da Tabela
+    de Preços. Celular, Eletro e Mala não entram."""
+    raizes = list(
+        (
+            await session.execute(
+                select(CentroCusto.segment_id).where(
+                    CentroCusto.fixo.is_(False), CentroCusto.segment_id.is_not(None)
+                )
+            )
+        ).scalars()
+    )
+    if not raizes:
+        return set()
+    linhas = (await session.execute(select(Segment.id, Segment.parent_id))).all()
+    filhos: dict[UUID, list[UUID]] = {}
+    for sid, pai in linhas:
+        if pai is not None:
+            filhos.setdefault(pai, []).append(sid)
+    fora: set[UUID] = set()
+    fila = list(raizes)
+    while fila:
+        sid = fila.pop()
+        if sid in fora:
+            continue
+        fora.add(sid)
+        fila.extend(filhos.get(sid, ()))
+    return fora
+
+
+async def recusar_fora_do_produto(
+    session: AsyncSession, segment_ids: object, *, linha: bool
+) -> None:
+    """Recusa (409) gravar a raiz de um centro novo ou um filho dela no produto da tela Produtos
+    (`linha=False`) ou na linha da Tabela de Preços (`linha=True`). `segment_ids`: um id, None ou
+    uma lista deles."""
+    if segment_ids is None:
+        return
+    lista = segment_ids if isinstance(segment_ids, list | tuple | set) else [segment_ids]
+    ids = {s for s in lista if s is not None}
+    if not ids:
+        return
+    if ids & await segmentos_fora_do_produto(session):
+        raise _recusa(
+            status.HTTP_409_CONFLICT,
+            "segmento_centro_novo_linha" if linha else "segmento_centro_novo_produto",
+            MSG_FORA_DA_LINHA if linha else MSG_FORA_DO_PRODUTO,
+        )

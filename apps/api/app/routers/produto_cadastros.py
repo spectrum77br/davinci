@@ -141,8 +141,9 @@ class CadastroOut(BaseModel):
 class CentroCustoOut(BaseModel):
     id: UUID
     nome: str
-    # M-76: só Celular, Eletro e Mala (os centros com raiz em Segmentos) recebem categoria de
-    # venda por enquanto; a tela avisa ao escolher um centro novo.
+    # M-76: só Celular, Eletro e Mala (os centros com raiz em Segmentos) recebiam categoria de
+    # venda; desde a M-153, todo centro marcado na caixinha "Tabela de Preços" (o menu da tela só
+    # mostra esses).
     aceita_categoria: bool = True
     # M-89: a tabela do "Novo cadastro" ("Contas Celular"…); None no centro sem raiz, que não tem
     # tabela na aba Contas.
@@ -545,7 +546,12 @@ async def listar(
     # Mala) e na ordem das colunas de margem/frete (cv.listar); o sort estável só encaixa o tipo
     # entre os outros. M-89: só as das três tabelas de Contas (raiz ligada a um centro de
     # custo); as do Catálogo não aparecem aqui (continuam em Cadastros › Segmentos).
-    nomes = await centros_custo.nomes_por_raiz(session)
+    # M-153: só as dos centros marcados na caixinha "Tabela de Preços" (os fixos e os novos
+    # marcados, que têm raiz).
+    centros = await cv.centros_do_menu(session)
+    nomes = {
+        raiz.id: c.nome for c, raiz in centros if raiz is not None and centros_custo.marcado(c)
+    }
     cadastros += [
         _venda_out(s, raiz, nomes[raiz.id])
         for s, raiz in await cv.listar(session)
@@ -553,7 +559,6 @@ async def listar(
     ]
     cadastros.sort(key=lambda c: svc.ordem(c.tipo_nome))
     # M-89: Tipo de conta (tabela Lojas) = os centros de custo com raiz, no fim da lista.
-    centros = await cv.centros_do_menu(session)
     cadastros += [_tipo_conta_out(c) for c, raiz in centros if raiz is not None]
     tipos_out = [TipoOut(id=t.id, nome=t.nome, chave=t.chave) for t in tipos]
     tipos_out.append(
@@ -575,7 +580,8 @@ async def listar(
             CentroCustoOut(
                 id=c.id,
                 nome=c.nome,
-                aceita_categoria=raiz is not None,
+                # M-153: só o centro marcado na Tabela de Preços recebe categoria de venda.
+                aceita_categoria=raiz is not None and centros_custo.marcado(c),
                 tabela=tabela_contas(c.nome) if raiz is not None else None,
             )
             for c, raiz in centros

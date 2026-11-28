@@ -13,6 +13,14 @@ recebe Categoria de venda (services/categorias_venda.centro_para_nova_categoria)
   Os fixos não mudam de nome; o de um centro novo com raiz troca junto o nome da raiz (o slug não).
 - `segment_id`: a raiz (único; RESTRICT: a raiz de um centro não sai pela aba Segmentos).
 - `criado_por`: quem incluiu (SET NULL se a pessoa sair do cadastro de usuários).
+- `tabela_precos` (M-153, Harry 28/11/2026, migration 0528): a caixinha "Tabela de Preços" da tela.
+  Verdadeira (e travada) em Celular, Eletro e Mala. Centro novo nasce desmarcado, sem raiz; só o
+  administrador marca (PATCH /api/centros-custo/{id}/tabela-precos), e marcar cria, na mesma
+  transação, a raiz ativa em Segmentos com o nome do centro e grava `segment_id` — o centro vira
+  botão na Tabela de Preços e aceita categorias de venda. Desmarcar (só sem categoria de venda,
+  conta ou linha) limpa `segment_id` e apaga a raiz vazia. Assim, centro novo marcado ⇔ tem raiz.
+  Etapa 1 (services/centros_custo.segmentos_fora_do_produto): a raiz de centro não fixo e os
+  filhos dela não vão para o produto (tela Produtos) nem para a linha da Tabela de Preços.
 """
 
 from datetime import datetime
@@ -45,6 +53,9 @@ class CentroCusto(Base):
         unique=True,
     )
     fixo: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    tabela_precos: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=text("false")
     )
     criado_em: Mapped[datetime] = mapped_column(

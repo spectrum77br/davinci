@@ -83,6 +83,7 @@ from app.schemas.pricing import (
 )
 from app.schemas.products import JobCreatedOut
 from app.security.cipher import decrypt, encrypt
+from app.services import centros_custo as centros_svc
 from app.services import garantia_prazo
 from app.services.certificacao_produto import (
     MODELO_SO_LEITURA,
@@ -1284,6 +1285,8 @@ async def create_product(
         if sid is None:
             raise HTTPException(400, detail={"code": "invalid_segment"})
         data["segment_id"] = sid
+    # M-153, etapa 1: a raiz de centro de custo novo e os filhos dela não vão para a linha.
+    await centros_svc.recusar_fora_do_produto(session, data["segment_id"], linha=True)
     row = PricingProduct(user_id=user.id, **data)
     # O SKU já está num certificado que tem garantia (06/11/2026; pelo SKU
     # desde a M-69): o produto nasce com o prazo dele ("ele passa a mudar de
@@ -1377,6 +1380,10 @@ async def patch_product(
         if sid is None:
             raise HTTPException(400, detail={"code": "invalid_segment"})
         data["segment_id"] = sid
+    if data.get("segment_id") is not None:
+        # M-153, etapa 1: a raiz de centro de custo novo e os filhos dela não vão para a linha
+        # (por qualquer caminho: segment_id explícito ou departamento + product_type).
+        await centros_svc.recusar_fora_do_produto(session, data["segment_id"], linha=True)
     # Garantia (meses) e Validade (06/11/2026) passam pelo certificado do
     # produto: não são gravadas direto na linha (abaixo).
     pediu_meses = "garantia_meses" in data
@@ -1596,6 +1603,9 @@ async def import_products(
                 skipped += 1
                 continue
             data["segment_id"] = sid
+        # M-153, etapa 1: nenhuma linha vai para a raiz de centro novo nem para um filho dela (a
+        # importação inteira é recusada, sem gravar nada).
+        await centros_svc.recusar_fora_do_produto(session, data["segment_id"], linha=True)
         row = by_sku.get(item.sku)
         if row is None:
             session.add(PricingProduct(user_id=user.id, **data))

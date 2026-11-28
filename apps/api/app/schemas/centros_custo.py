@@ -17,6 +17,14 @@ class CentroCustoOut(BaseModel):
     # M-136: só para ver — a tabela de contas ligada ao centro ("Contas Celular"…), o mesmo texto
     # da coluna "Tabela" de Cadastros › Produtos. Centro sem raiz (segment_id vazio): None.
     tabela_contas: str | None = None
+    # M-153: a caixinha "Tabela de Preços" (verdadeira e travada em Celular, Eletro e Mala).
+    tabela_precos: bool = False
+
+
+class TabelaPrecosIn(BaseModel):
+    """M-153: marcar (true) ou desmarcar (false) a caixinha "Tabela de Preços" do centro."""
+
+    tabela_precos: bool
 
 
 class CentroCustoIn(BaseModel):

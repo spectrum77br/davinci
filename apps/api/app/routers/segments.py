@@ -59,7 +59,12 @@ async def list_segments(
             select(Segment).order_by(Segment.sort_order, Segment.name)
         )
     ).scalars().all()
-    return [SegmentOut.model_validate(r) for r in rows]
+    # M-153: a raiz de centro novo e os filhos dela (fora do produto, etapa 1).
+    fora = await centros_custo.segmentos_fora_do_produto(session)
+    out = [SegmentOut.model_validate(r) for r in rows]
+    for o in out:
+        o.fora_do_produto = o.id in fora
+    return out
 
 
 @router.get("/tree", response_model=list[SegmentTreeNode])
@@ -75,6 +80,11 @@ async def segments_tree(
     by_id: dict[UUID, SegmentTreeNode] = {
         r.id: SegmentTreeNode.model_validate(r) for r in rows
     }
+    # M-153: a raiz de centro novo e os filhos dela (fora do produto, etapa 1).
+    fora = await centros_custo.segmentos_fora_do_produto(session)
+    for sid in fora:
+        if sid in by_id:
+            by_id[sid].fora_do_produto = True
     roots: list[SegmentTreeNode] = []
     for r in rows:
         node = by_id[r.id]

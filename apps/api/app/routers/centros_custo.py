@@ -20,6 +20,13 @@ Regras (services/centros_custo.py):
 M-136 (28/11/2026): cada centro vem também com `tabela_contas`, só para ver (coluna "Tabela de
 contas" da tela): "Contas " + nome quando tem raiz (o mesmo texto da coluna "Tabela" de
 Cadastros › Produtos); sem raiz, vazio (None). Nada muda no banco; os outros campos ficam iguais.
+
+M-153 (Harry 28/11/2026), etapa 1: cada centro vem também com `tabela_precos` (a caixinha da tela;
+verdadeira e travada em Celular, Eletro e Mala). PATCH /{id}/tabela-precos (só administrador):
+marcar cria, numa transação só, a raiz ativa em Segmentos com o nome do centro e grava
+`segment_id` (vira botão na Tabela de Preços e aceita categoria de venda); desmarcar só sem
+categoria de venda, conta ou linha, e apaga a raiz vazia. A lixeira de um centro novo marcado faz a
+mesma conferência (dentro da de sempre) e o mesmo fim da raiz. Regras em services/centros_custo.
 """
 
 from __future__ import annotations
@@ -35,7 +42,7 @@ from app.db import get_session, is_unique_violation
 from app.deps.auth import require_admin, require_permission
 from app.models import CentroCusto, Segment, User
 from app.routers.produto_cadastros import tabela_contas
-from app.schemas.centros_custo import CentroCustoIn, CentroCustoOut, UsoCentroOut
+from app.schemas.centros_custo import CentroCustoIn, CentroCustoOut, TabelaPrecosIn, UsoCentroOut
 from app.services import centros_custo as svc
 
 router = APIRouter(prefix="/api/centros-custo", tags=["centros_custo"])
@@ -52,6 +59,7 @@ def _out(c: CentroCusto) -> CentroCustoOut:
         fixo=c.fixo,
         segment_id=c.segment_id,
         tabela_contas=tabela_contas(c.nome) if c.segment_id is not None else None,
+        tabela_precos=svc.marcado(c),
     )
 
 
@@ -147,6 +155,38 @@ async def renomear(
     return _out(centro)
 
 
+@router.patch("/{centro_id}/tabela-precos", response_model=CentroCustoOut)
+async def tabela_precos(
+    centro_id: UUID,
+    body: TabelaPrecosIn,
+    admin: Annotated[User, Depends(require_admin)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> CentroCustoOut:
+    """M-153: a caixinha "Tabela de Preços". Grava ao clicar, numa operação só (se falhar, nada
+    fica): marcar cria a raiz e grava `segment_id`; desmarcar limpa e apaga a raiz vazia."""
+    centro = await svc.travar(session, centro_id)
+    if body.tabela_precos:
+        await svc.marcar_tabela_precos(session, centro, admin)
+    else:
+        await svc.desmarcar_tabela_precos(session, centro)
+    try:
+        await session.commit()
+    except IntegrityError as e:
+        await session.rollback()
+        if is_unique_violation(e):
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                detail={
+                    "code": "tabela_precos_conflito",
+                    "mensagem": "Outra pessoa mexeu neste centro de custo agora. Atualize e tente "
+                    "de novo.",
+                },
+            ) from e
+        raise
+    await session.refresh(centro)
+    return _out(centro)
+
+
 @router.delete("/{centro_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def excluir(
     centro_id: UUID,
@@ -167,7 +207,11 @@ async def excluir(
                 "produtos": u.produtos,
             },
         )
-    # Só a linha do centro sai; nenhum segmento é apagado.
+    if not centro.fixo and centro.segment_id is not None:
+        # M-153: centro novo marcado — o mesmo fim do desmarcar (confere categoria de venda, conta
+        # e linha, já dentro da conferência acima) e a raiz vazia sai junto, no mesmo commit.
+        await svc.tirar_da_tabela(session, centro)
+    # Só a linha do centro sai (e, no centro novo marcado, a raiz vazia dele).
     await session.delete(centro)
     await session.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)

@@ -47,7 +47,11 @@ VENDA = "/api/produto-cadastros/categorias-venda"
 MSG_FIXO = (
     "Celular, Eletro e Mala não mudam de nome: o sistema procura esses nomes em outras telas."
 )
-MSG_SO_FIXOS = "Categoria de venda só em Celular, Eletro e Mala por enquanto."
+# M-153: a recusa fica só para o centro desmarcado, com a frase sem citar só os três.
+MSG_SO_FIXOS = (
+    "Categoria de venda só em centro de custo marcado na Tabela de Preços "
+    "(Cadastros › Centro de custo)."
+)
 
 
 @pytest.fixture
@@ -124,8 +128,17 @@ async def test_lista_quem_ve_produtos(client, make_user, auth_as, base, db):
         ("acessórios gerais", None),
         ("Brinquedos", None),
     ]
+    # M-153: só se acrescentou a marca "Tabela de Preços" (os fixos sempre marcados).
+    assert [(c["nome"], c["tabela_precos"]) for c in r.json()] == [
+        ("Celular", True),
+        ("Eletro", True),
+        ("Mala", True),
+        ("acessórios gerais", False),
+        ("Brinquedos", False),
+    ]
     assert all(
-        set(c) == {"id", "nome", "fixo", "segment_id", "tabela_contas"} for c in r.json()
+        set(c) == {"id", "nome", "fixo", "segment_id", "tabela_contas", "tabela_precos"}
+        for c in r.json()
     )
 
     auth_as(await make_user(permissions={"segmentos": {"view": True}}))
@@ -549,7 +562,13 @@ async def test_0514_igual_ao_model_semeia_as_tres_raizes_e_desce(db):
         await db.commit()
         da_migration = await _catalogo(db, rascunho)
         assert da_migration["colunas"], "a migration não criou a tabela"
-        assert da_migration == await _catalogo(db, modelo)
+        # A coluna tabela_precos é da 0528 (M-153; test_centros_custo_m153.py confere a 0528).
+        do_modelo = await _catalogo(db, modelo)
+        do_modelo["colunas"] = [c for c in do_modelo["colunas"] if c[0] != "tabela_precos"]
+        do_modelo["constraints"] = [
+            c for c in do_modelo["constraints"] if "tabela_precos" not in c[0]
+        ]
+        assert da_migration == do_modelo
         assert await _linhas() == [
             ("Celular", "00000000-0000-0000-0000-000000000001", True, None),
             ("Eletro", "00000000-0000-0000-0000-000000000003", True, None),

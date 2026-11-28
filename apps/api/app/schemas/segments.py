@@ -211,6 +211,12 @@ class SegmentOut(BaseModel):
     special_dates: list[SegmentSpecialDateOut] = []
     created_at: datetime
     updated_at: datetime
+    # M-153 (28/11/2026), etapa 1: a raiz de um centro de custo novo (marcado na caixinha "Tabela
+    # de Preços") e os filhos dela. A tela Produtos os deixa fora do menu de segmento e do filtro,
+    # e a Tabela de Preços abre o botão dele sem linhas (o servidor recusa gravá-los no produto e
+    # na linha: services/centros_custo.recusar_fora_do_produto). Vem certo no GET /api/segments e
+    # no /tree; nas respostas de criar/alterar um segmento vem falso.
+    fora_do_produto: bool = False
 
 
 class SegmentTreeNode(SegmentOut):

@@ -86,8 +86,13 @@ LIMITE = MAX_CATEGORIAS_VENDA
 NOMES_PROCURADOS = ("Apple", "Queima de estoque")
 
 # M-76: centro de custo sem raiz em Cadastros › Segmentos (todo centro novo) ainda não recebe
-# categoria de venda — ver centro_para_nova_categoria.
-MSG_SO_FIXOS = "Categoria de venda só em Celular, Eletro e Mala por enquanto."
+# categoria de venda — ver centro_para_nova_categoria. M-153 (28/11/2026): a recusa fica só para o
+# centro DESMARCADO na caixinha "Tabela de Preços" (o marcado tem raiz e recebe), com a frase sem
+# citar só os três.
+MSG_SO_FIXOS = (
+    "Categoria de venda só em centro de custo marcado na Tabela de Preços "
+    "(Cadastros › Centro de custo)."
+)
 
 _SLOTS = tuple(getattr(PricingAccount, campo) for campo in CAMPOS_SLOT)
 
@@ -186,7 +191,9 @@ async def centro_para_nova_categoria(
     `centro_id` é o id do centro (Cadastros › Centro de custo); o id da raiz também é aceito
     (a tela da M-75, antes da M-76, mandava o id do segmento-raiz).
 
-    Centro SEM raiz → recusa (MSG_SO_FIXOS). Criar a 1ª categoria dele exigiria uma raiz nova em
+    M-153: centro marcado na caixinha "Tabela de Preços" tem raiz (criada ao marcar) e recebe
+    categoria de venda como Celular, Eletro e Mala. Centro DESMARCADO (sem raiz) → recusa
+    (MSG_SO_FIXOS). Antes da M-153: criar a 1ª categoria dele exigiria uma raiz nova em
     `segments`, e uma raiz — mesmo criada desativada — aparece: na aba Segmentos (onde quem
     reativa vira botão na Tabela de Preços) e, pelas categorias dela (ativas), no menu de
     segmento e no filtro da tela Produtos, onde escolher uma faria o produto sair do departamento
@@ -207,7 +214,7 @@ async def centro_para_nova_categoria(
             detail={"code": "centro_nao_encontrado", "mensagem": "Centro de custo não encontrado."},
         )
     centro, raiz = par
-    if raiz is None or raiz.parent_id is not None:
+    if not centros_custo.marcado(centro) or raiz is None or raiz.parent_id is not None:
         raise _recusa("categoria_venda_centro_sem_raiz", MSG_SO_FIXOS)
     return centro, raiz
 

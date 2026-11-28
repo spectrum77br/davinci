@@ -47,6 +47,7 @@ from app.schemas.products import (
     SaudeVinculos,
 )
 from app.security.cipher import decrypt_json
+from app.services import centros_custo as centros_svc
 from app.services import departamento as dep_svc
 from app.services import organizar, vinculo_saude
 from app.services.marketplaces.bling import (
@@ -472,6 +473,8 @@ async def patch_product(
         ).scalar_one_or_none()
         if seg is None:
             raise HTTPException(400, detail={"code": "segment_not_found"})
+        # M-153, etapa 1: a raiz de centro de custo novo e os filhos dela não vão para o produto.
+        await centros_svc.recusar_fora_do_produto(session, data["segment_id"], linha=False)
     sku_changed = "sku" in data and data["sku"] != p.sku
     for k, v in data.items():
         setattr(p, k, v)
@@ -644,6 +647,8 @@ async def bulk_assign_segment(
         ).scalar_one_or_none()
         if seg is None:
             raise HTTPException(400, detail={"code": "segment_not_found"})
+        # M-153, etapa 1: a raiz de centro de custo novo e os filhos dela não vão para o produto.
+        await centros_svc.recusar_fora_do_produto(session, body.segment_id, linha=False)
     from sqlalchemy import update
 
     res = await session.execute(
