@@ -388,6 +388,9 @@ async def test_lista_traz_os_campos_do_cadastro_de_todos_de_uma_vez(
         "sku_base": "dg115",
         "cor_id": str(cena.vermelho.id),
         "cor": "Vermelho",
+        # M-122: sem condição marcada (tests/test_produto_condicao.py cobre as marcadas).
+        "condicao_ids": [],
+        "condicao_nomes": [],
         "margem_min": 0.2,
         "margem_min_herdada": 0.18,
         "centro_custo": "Mala",

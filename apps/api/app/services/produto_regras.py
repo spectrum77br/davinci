@@ -25,6 +25,8 @@ Tudo o que o resto do sistema precisa saber das tabelas `produto_regras` e
   calculado e não copiado — o da linha; sem linha, o da categoria).
 
 * M-107: `cor_id` (a Cor do produto, um nome do tipo "Cor" de Cadastros › Produtos).
+* M-122: a Condição do produto (`produto_regra_condicoes`, várias por produto, nomes do tipo
+  "Condição" de Cadastros › Produtos) — a lista devolve `condicao_ids`/`condicao_nomes` (A–Z).
 * M-114…M-116: `lista` — o que a LISTA do Produtos 2 mostra de cada produto (Cor, Centro de
   custo, Categoria de venda, Margem mínima, Condição especial, Foto e Embalagem), para todos os
   produtos numa consulta só (sem uma chamada por produto), com as MESMAS regras do cadastro:
@@ -54,9 +56,11 @@ from app.models import (
     ProdutoCadastro,
     ProdutoCondicaoEspecial,
     ProdutoRegra,
+    ProdutoRegraCondicao,
     Segment,
 )
 from app.services import categorias_venda
+from app.services.produto_cadastros import ordem as ordem_nome
 from app.services.sku_tag_envio import numeracao_do_sku, tags_de_envio
 
 _SCHEMA = get_settings().database_schema
@@ -512,9 +516,9 @@ async def lista(
     de uma vez: ({SKU como veio: dados}, [SKUs que não servem de chave]).
 
     Consultas fixas (não crescem com a lista): a lista de tags, `produto_regras` + os nomes das
-    cores, as condições especiais, os centros de custo, os segmentos, as linhas da Tabela de Preços
-    pedidas e a margem herdada em lote. `escopo_linhas` = o filtro de quem pede nas linhas
-    (`user_scope`, o mesmo da rota de Fotos/Embalagem)."""
+    cores, as condições do produto (M-122), as condições especiais, os centros de custo, os
+    segmentos, as linhas da Tabela de Preços pedidas e a margem herdada em lote. `escopo_linhas`
+    = o filtro de quem pede nas linhas (`user_scope`, o mesmo da rota de Fotos/Embalagem)."""
     tags = await tags_de_envio(session)
     validos: list[tuple[ItemLista, str]] = []
     ignorados: list[str] = []
@@ -548,6 +552,18 @@ async def lista(
         if cor_ids
         else {}
     )
+    # M-122: as condições marcadas de todos (uma consulta), cada produto em ordem A–Z do nome.
+    marcadas: dict[str, list[tuple[UUID, str]]] = {}
+    for b, cid, nome in (
+        await session.execute(
+            select(ProdutoRegraCondicao.sku_base, ProdutoCadastro.id, ProdutoCadastro.nome)
+            .join(ProdutoCadastro, ProdutoCadastro.id == ProdutoRegraCondicao.condicao_id)
+            .where(ProdutoRegraCondicao.sku_base.in_(bases))
+        )
+    ).all():
+        marcadas.setdefault(b, []).append((cid, nome))
+    for lista_b in marcadas.values():
+        lista_b.sort(key=lambda r: ordem_nome(r[1]))
     conds: dict[str, list[ProdutoCondicaoEspecial]] = {}
     for c in (
         await session.execute(
@@ -598,10 +614,14 @@ async def lista(
         do_produto = conds.get(base, [])
         piso = _piso_vigente(do_produto, hoje)
         resumo = resumo_condicao(do_produto, hoje)
+        condicoes_produto = marcadas.get(base, [])
         out[item.sku] = {
             "sku_base": base,
             "cor_id": str(regra.cor_id) if regra is not None and regra.cor_id else None,
             "cor": cores.get(regra.cor_id) if regra is not None and regra.cor_id else None,
+            # M-122: as condições do produto (Avulso, Novo, Salvado…), A–Z; [] = nenhuma.
+            "condicao_ids": [str(i) for i, _ in condicoes_produto],
+            "condicao_nomes": [n for _, n in condicoes_produto],
             "margem_min": _f(regra.margem_min) if regra is not None else None,
             "margem_min_herdada": float(herdadas[item.sku].valor),
             "centro_custo": escolhido.nome if escolhido is not None else None,

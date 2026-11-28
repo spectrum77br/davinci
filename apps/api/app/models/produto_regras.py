@@ -31,6 +31,13 @@ M-73 (26/11/2026, migration 0518): `produto_regras.centro_custo_id`, o Centro de
 
 M-107 (27/11/2026, migration 0521): `produto_regras.cor_id`, a Cor do produto (um nome do tipo
 "Cor" de Cadastros › Produtos). Vazio = sem cor: não há cor herdada nem tirada do nome.
+
+M-122 (28/11/2026, migration 0522): `produto_regra_condicoes`, a Condição do produto (nomes do tipo
+"Condição" de Cadastros › Produtos: Avulso, Novo, Salvado…). Diferente da Cor, o produto pode ter
+MAIS DE UMA, então é uma tabela própria (uma linha por produto × condição marcada) e não uma coluna
+de `produto_regras`; a mesma chave `sku_base` (dg019.ra e dg019.sp têm a mesma Condição). Nada vem
+do nome do produto. NÃO é o `condition` do Bling (novo/usado, no ERP) nem a Condição especial
+(`produto_condicoes_especiais`, a "Condição de venda" da tela desde a M-123).
 """
 
 from datetime import date, datetime
@@ -125,6 +132,34 @@ class ProdutoCondicaoEspecial(Base):
     pedido_de: Mapped[date] = mapped_column(Date, nullable=False)
     pedido_ate: Mapped[date] = mapped_column(Date, nullable=False)
     piso: Mapped[Decimal | None] = mapped_column(Numeric(6, 4), nullable=True)
+    criado_por: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    criado_em: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
+
+
+class ProdutoRegraCondicao(Base):
+    """M-122: uma Condição marcada num produto (a linha existe = marcada; desmarcar apaga a linha).
+
+    RESTRICT na condição: uma condição em uso não sai de Cadastros › Produtos (a tela recusa antes,
+    409 `condicao_em_uso`; o RESTRICT segura também a corrida — nenhum produto perde a condição
+    sem alguém desmarcar). `sku` é a cópia gerada do sku_base para o Histórico mostrar o produto."""
+
+    __tablename__ = "produto_regra_condicoes"
+    __table_args__ = (CheckConstraint(CHECK_SKU_BASE, name="sku_base"),)
+
+    sku_base: Mapped[str] = mapped_column(Text, primary_key=True)
+    condicao_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("produto_cadastros.id", ondelete="RESTRICT"),
+        primary_key=True,
+        index=True,
+    )
+    sku: Mapped[str | None] = mapped_column(Text, Computed("sku_base", persisted=True))
     criado_por: Mapped[UUID | None] = mapped_column(
         PG_UUID(as_uuid=True),
         ForeignKey("users.id", ondelete="SET NULL"),

@@ -508,11 +508,19 @@ TABELAS: dict[str, str] = {
     "imobilizado": "Item do imobilizado",
     # M-29 (24/11/2026, migration 0508): Cadastros › Produtos.
     "produto_cadastro_tipos": "Tipo (Cadastros › Produtos)",
-    "produto_cadastros": "Categoria, tag ou cor (Cadastros › Produtos)",
+    "produto_cadastros": "Categoria, tag, cor ou condição (Cadastros › Produtos)",
     # M-74 (26/11/2026, migration 0516): Margem mín, DUIMP padrão e Condição especial por
     # produto, no cadastro do Produtos 2. O nome do produto vem da coluna `sku` (= sku_base).
+    # M-123 (28/11/2026): a Condição especial do produto passa a se chamar "Condição de venda" na
+    # tela; o nome é montado na hora de mostrar, então os registros antigos também aparecem com o
+    # nome novo (nada é reescrito). A "Condição Especial" do SEGMENTO (segment_special_dates,
+    # Cadastros › Segmentos) é outra e não muda.
     "produto_regras": "Regras do produto (Produtos 2)",
-    "produto_condicoes_especiais": "Condição especial (Produtos 2)",
+    "produto_condicoes_especiais": "Condição de venda (Produtos 2)",
+    # M-122 (28/11/2026, migration 0522): a Condição do produto (Avulso, Novo, Salvado…); cada
+    # marca é uma linha nova e cada desmarca apaga a linha (o nome vem da FK para
+    # produto_cadastros; o produto, da coluna `sku`).
+    "produto_regra_condicoes": "Condição (Produtos 2)",
     "garantias": "Garantia",
     "garantia_atendimentos": "Atendimento da garantia",
     "garantia_atendimento_anexos": "Anexo do atendimento da garantia",
@@ -607,9 +615,14 @@ CAMPOS: dict[str, str] = {
     # M-107 (27/11/2026, migration 0521): a Cor do produto no cadastro do Produtos 2 (a FK para
     # produto_cadastros faz o Histórico mostrar o nome da cor, não o id).
     "cor_id": "Cor",
-    "pedido_de": "Condição especial: de (data do pedido)",
-    "pedido_ate": "Condição especial: até (data do pedido)",
-    "piso": "Condição especial: margem mínima (%)",
+    # M-122 (28/11/2026, migration 0522): a Condição do produto (Avulso, Novo, Salvado…), pela FK
+    # para produto_cadastros (mostra o nome, não o id).
+    "condicao_id": "Condição",
+    # M-123 (28/11/2026): colunas só de produto_condicoes_especiais (a do produto, "Condição de
+    # venda" na tela); o segmento usa outras (date_start/date_end/min_margin).
+    "pedido_de": "Condição de venda: de (data do pedido)",
+    "pedido_ate": "Condição de venda: até (data do pedido)",
+    "piso": "Condição de venda: margem mínima (%)",
     # Ads da aba Contas (M-12, 18/11/2026, migration 0503).
     "ads_geral_ligada": "Ads geral ligado",
     "ads_por_produto_ligada": "Ads por produto ligado",

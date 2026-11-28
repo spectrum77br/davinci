@@ -18,6 +18,11 @@ M-107 (27/11/2026, migration 0521): o tipo "Cor" (chave 'cor'), na Tabela "Produ
 de cada produto mora no DaVinci, em `produto_regras.cor_id` (pelo código sem a tag de envio, a
 chave da Margem mín), apontando para o NOME da cor aqui (o id): renomear a cor muda o que todos os
 produtos mostram; cor em uso não sai (a mesma regra da Categoria, routers/produto_cadastros.py).
+
+M-122 (28/11/2026, migration 0522): o tipo "Condição" (chave 'condicao'), na Tabela "Produtos 2",
+que já nasce com Avulso, Novo e Salvado. O produto pode ter mais de uma: cada marca é uma linha de
+`produto_regra_condicoes` (models/produto_regras.py, pela mesma chave sku_base) apontando para o
+id do nome aqui — renomear muda o que os produtos mostram; condição em uso não sai nem muda de tipo.
 """
 
 from uuid import UUID, uuid4
@@ -31,6 +36,7 @@ from app.models.base import Base, TimestampMixin
 CHAVE_CATEGORIA = "categoria"
 CHAVE_TAG_ENVIO = "tag_envio"
 CHAVE_COR = "cor"  # M-107 (migration 0521)
+CHAVE_CONDICAO = "condicao"  # M-122 (migration 0522)
 NOME_MAX = 60
 
 

@@ -426,6 +426,9 @@ async def db() -> AsyncIterator[AsyncSession]:
 
 
 _CLEANUP_TABLES = (
+    # 0522 (M-122): a Condição marcada no produto (FK RESTRICT → produto_cadastros): antes dos
+    # nomes.
+    "produto_regra_condicoes",
     # 0508 (M-29): Cadastros › Produtos — os nomes antes dos tipos (FK RESTRICT).
     "produto_cadastros",
     "produto_cadastro_tipos",

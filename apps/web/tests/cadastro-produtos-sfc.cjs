@@ -36,6 +36,9 @@
 //  - M-107: o tipo "Cor" (Tabela Produtos 2) vem do servidor como os outros — entra no menu Tipo
 //    do Novo cadastro do Produtos 2 (não no das Contas) e vai pelo POST de sempre; cor em uso
 //    (GET /uso bloqueia) só avisa, sem Excluir; renomear a cor vai pelo PATCH de sempre.
+//  - M-122: o tipo "Condição" (Tabela Produtos 2) com Avulso, Novo e Salvado vem do servidor como
+//    os outros — as linhas na ordem do servidor, no menu Tipo do Produtos 2, POST de sempre;
+//    condição em uso (GET /uso bloqueia) só avisa, sem Excluir.
 // Só dados FALSOS; nenhuma rede.
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
@@ -360,6 +363,33 @@ async function pagina({ role = 'admin', respostas = {} } = {}) {
     await p.salvarCadastro()
     assert.deepEqual(calls.find((c) => c.method === 'PATCH'), { url: '/api/produto-cadastros/k1', method: 'PATCH', body: { tipo_id: 'tcor', nome: 'Vermelho Fosco', confirmar: false } })
     assert.equal(p.cadErro.value, null)
+  }
+  // M-122: tipo "Condição" (Tabela Produtos 2) com Avulso, Novo e Salvado (a 0522 cria) — as
+  // linhas "Produtos 2 | Condição | …" na ordem do servidor (entre Categoria de venda e Tag de
+  // envio), no menu Tipo do Produtos 2, POST de sempre; condição em uso só avisa (sem Excluir)
+  {
+    const COND = { id: 'tcond', nome: 'Condição', chave: 'condicao', tabela: 'Produtos 2' }
+    const tipos = [TIPOS[0], TIPOS[1], COND, TIPOS[2], TIPOS[3]]
+    const conds = ['Avulso', 'Novo', 'Salvado'].map((nome, i) => ({ id: `q${i}`, tipo_id: 'tcond', tipo_nome: 'Condição', tipo_chave: 'condicao', nome, tabela: 'Produtos 2' }))
+    const uso = { regra: 'condicao', produtos: 1, bloqueia: true, mensagem: '1 produto usa a condição “Avulso”. Desmarque essa condição nesses produtos antes: nenhum produto pode perder a condição.' }
+    const { p, calls } = await pagina({
+      respostas: {
+        'GET /api/produto-cadastros': () => Promise.resolve({ tipos, cadastros: [CADS[0], CADS[2], CADS[3], ...conds, CADS[1], CADS[4]], centros_custo: CENTROS }),
+        'GET /api/produto-cadastros/q0/uso': uso,
+      },
+    })
+    const linhas = p.linhasExcel().slice(1)
+    assert.deepEqual(linhas.slice(3, 6), [['Produtos 2', 'Condição', 'Avulso'], ['Produtos 2', 'Condição', 'Novo'], ['Produtos 2', 'Condição', 'Salvado']])
+    assert.deepEqual(linhas[6], ['Produtos 2', 'Tag de envio', '.sp'])
+    p.abrirCadastro()
+    assert.deepEqual(p.tiposDoMenu.value.map((t) => t.nome), ['Categoria', 'Condição', 'Tag de envio'], 'Condição no menu do Produtos 2')
+    p.cadTipo.value = 'tcond'
+    p.cadNome.value = 'Usado'
+    await p.salvarCadastro()
+    assert.deepEqual(calls.find((c) => c.method === 'POST'), { url: '/api/produto-cadastros', method: 'POST', body: { tipo_id: 'tcond', nome: 'Usado' } })
+    await p.pedirExclusao(conds[0])
+    assert.deepEqual(p.excluirUso.value, uso)
+    assert.ok(!calls.some((c) => c.method === 'DELETE'), 'condição em uso não é excluída')
   }
   // M-75 + M-89: Novo cadastro de Categoria de venda — a Tabela "Contas Mala" escolhe o tipo e o
   // centro de custo; vai para /categorias-venda; o limite (10 desde a M-93; era 5) mostra a

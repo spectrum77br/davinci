@@ -848,7 +848,7 @@ async def test_historico_registra_quem_mudou_antes_e_depois(client, db: AsyncSes
     # Os nomes que aparecem na tela do Histórico.
     assert nomes.nome_campo("margem_min") == "Margem mín (%)"
     assert nomes.nome_campo("duimp_padrao") == "DUIMP padrão"
-    assert nomes.nome_tabela("produto_condicoes_especiais") == "Condição especial (Produtos 2)"
+    assert nomes.nome_tabela("produto_condicoes_especiais") == "Condição de venda (Produtos 2)"
     assert nomes.nome_tabela("produto_regras") == "Regras do produto (Produtos 2)"
     assert leitura.fmt(0.12, "margem_min") == "12%"
     assert leitura.fmt(0.05, "piso") == "5%"

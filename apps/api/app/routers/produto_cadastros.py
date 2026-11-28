@@ -56,6 +56,13 @@ nela, contados no próprio DaVinci) NÃO sai nem muda de tipo (409 `cor_em_uso`,
 Diferente da Categoria, RENOMEAR a cor em uso pode: o produto guarda o id, então todos passam a
 mostrar o nome novo (item 13 do pedido). GET /cores: as cores (id e nome, em ordem alfabética),
 para o menu do campo Cor do cadastro do Produtos 2 — qualquer pessoa logada e ativa, como /listas.
+
+M-122 (28/11/2026, migration 0522): o tipo "Condição" (chave 'condicao', Tabela "Produtos 2"), que
+já nasce com Avulso, Novo e Salvado, segue as regras da Cor: só administrador mexe; nome repetido
+no tipo é recusado; condição em uso (produtos com a marca em `produto_regra_condicoes`, contados no
+próprio DaVinci) NÃO sai nem muda de tipo (409 `condicao_em_uso`, com quantos usam; o FK RESTRICT
+segura a corrida da lixeira); renomear pode (o produto guarda o id). GET /condicoes: as condições
+(id e nome, A–Z), para o menu de caixinhas do campo Condição — qualquer pessoa logada e ativa.
 """
 
 from __future__ import annotations
@@ -76,10 +83,17 @@ from app.models import (
     ProdutoCadastro,
     ProdutoCadastroTipo,
     ProdutoRegra,
+    ProdutoRegraCondicao,
     Segment,
     User,
 )
-from app.models.produto_cadastro import CHAVE_CATEGORIA, CHAVE_COR, CHAVE_TAG_ENVIO, NOME_MAX
+from app.models.produto_cadastro import (
+    CHAVE_CATEGORIA,
+    CHAVE_CONDICAO,
+    CHAVE_COR,
+    CHAVE_TAG_ENVIO,
+    NOME_MAX,
+)
 from app.services import categorias_venda as cv
 from app.services import centros_custo
 from app.services import produto_cadastros as svc
@@ -157,6 +171,17 @@ class CoresOut(BaseModel):
     """M-107: as cores do tipo "Cor", em ordem alfabética (lista vazia sem nenhuma)."""
 
     cores: list[CorOut]
+
+
+class CondicaoOut(BaseModel):
+    id: UUID
+    nome: str
+
+
+class CondicoesOut(BaseModel):
+    """M-122: as condições do tipo "Condição", em ordem alfabética (lista vazia sem nenhuma)."""
+
+    condicoes: list[CondicaoOut]
 
 
 class UsoOut(BaseModel):
@@ -366,6 +391,24 @@ async def produtos_com_cor(session: AsyncSession, cor_id: UUID) -> int:
     ).scalar_one()
 
 
+async def produtos_com_condicao(session: AsyncSession, condicao_id: UUID) -> int:
+    """M-122: quantos produtos (códigos sem a tag de envio) têm esta condição marcada."""
+    return (
+        await session.execute(
+            select(func.count())
+            .select_from(ProdutoRegraCondicao)
+            .where(ProdutoRegraCondicao.condicao_id == condicao_id)
+        )
+    ).scalar_one()
+
+
+def _msg_condicao_em_uso(n: int, nome: str) -> str:
+    return (
+        f"{_plural(n)} {'usa' if n == 1 else 'usam'} a condição “{nome}”. Desmarque essa "
+        "condição nesses produtos antes: nenhum produto pode perder a condição."
+    )
+
+
 async def _uso(
     tipo: ProdutoCadastroTipo,
     nome: str,
@@ -386,6 +429,15 @@ async def _uso(
             )
             if n
             else None,
+        )
+    if tipo.chave == CHAVE_CONDICAO and session is not None and cadastro_id is not None:
+        # M-122: a condição do produto mora no DaVinci, pelo id (como a cor).
+        n = await produtos_com_condicao(session, cadastro_id)
+        return UsoOut(
+            regra=CHAVE_CONDICAO,
+            produtos=n,
+            bloqueia=n > 0,
+            mensagem=_msg_condicao_em_uso(n, nome) if n else None,
         )
     if tipo.chave == CHAVE_CATEGORIA:
         uso = await svc.uso_no_erp()
@@ -437,6 +489,15 @@ async def _pode_tirar(
         raise HTTPException(
             status.HTTP_409_CONFLICT,
             detail={"code": "cor_em_uso", "produtos": uso.produtos, "mensagem": uso.mensagem},
+        )
+    if uso.regra == CHAVE_CONDICAO and uso.bloqueia:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            detail={
+                "code": "condicao_em_uso",
+                "produtos": uso.produtos,
+                "mensagem": uso.mensagem,
+            },
         )
     if uso.regra == CHAVE_CATEGORIA and uso.bloqueia:
         if uso.produtos is None:
@@ -561,6 +622,28 @@ async def cores(
     )
 
 
+@router.get("/condicoes", response_model=CondicoesOut)
+async def condicoes(
+    _user: Annotated[User, Depends(require_active_user)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> CondicoesOut:
+    """M-122: o menu de caixinhas do campo Condição do cadastro do Produtos 2 — só as condições
+    cadastradas aqui (tipo de chave 'condicao'), em ordem alfabética (A–Z, sem acento/maiúsculas),
+    lidas agora (condição nova já aparece)."""
+    linhas = (
+        await session.execute(
+            select(ProdutoCadastro.id, ProdutoCadastro.nome)
+            .join(ProdutoCadastroTipo, ProdutoCadastroTipo.id == ProdutoCadastro.tipo_id)
+            .where(ProdutoCadastroTipo.chave == CHAVE_CONDICAO)
+        )
+    ).all()
+    return CondicoesOut(
+        condicoes=[
+            CondicaoOut(id=i, nome=n) for i, n in sorted(linhas, key=lambda r: svc.ordem(r[1]))
+        ]
+    )
+
+
 @router.get("/{cadastro_id}/uso", response_model=UsoOut)
 async def uso(
     cadastro_id: UUID,
@@ -651,8 +734,8 @@ async def editar(
     mudou_tipo = depois.id != antes.id
     # Trocar só maiúsculas ("celular" → "Celular") no mesmo tipo não tira o nome de ninguém.
     # M-107: renomear a cor também não (o produto guarda o id e mostra o nome novo); só sair do
-    # tipo Cor confere o uso.
-    if antes.chave == CHAVE_COR:
+    # tipo Cor confere o uso. M-122: a Condição, igual (o produto guarda o id).
+    if antes.chave in (CHAVE_COR, CHAVE_CONDICAO):
         if mudou_tipo:
             await _pode_tirar(antes, cad.nome, body.confirmar, session, cad.id)
     elif mudou_tipo or not svc.igual(nome, cad.nome):
@@ -675,9 +758,27 @@ async def excluir(
     confirmar: Annotated[bool, Query()] = False,
 ) -> Response:
     cad = await _cadastro(session, cadastro_id)
-    await _pode_tirar(await _tipo(session, cad.tipo_id), cad.nome, confirmar, session, cad.id)
+    tipo = await _tipo(session, cad.tipo_id)
+    await _pode_tirar(tipo, cad.nome, confirmar, session, cad.id)
+    chave, nome = tipo.chave, cad.nome  # o rollback abaixo expira os objetos da sessão
     await session.delete(cad)
-    await session.commit()
+    try:
+        await session.commit()
+    except IntegrityError as e:
+        # M-122: a condição foi marcada num produto entre a conferência e a exclusão (o FK
+        # RESTRICT da 0522 segura): nada sai.
+        await session.rollback()
+        if chave != CHAVE_CONDICAO or "produto_regra_condicoes" not in str(e.orig):
+            raise
+        n = await produtos_com_condicao(session, cadastro_id)
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            detail={
+                "code": "condicao_em_uso",
+                "produtos": n,
+                "mensagem": _msg_condicao_em_uso(max(n, 1), nome),
+            },
+        ) from e
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 

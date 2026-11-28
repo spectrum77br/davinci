@@ -34,6 +34,14 @@ grava `cor_id` (um id do tipo "Cor" de Cadastros › Produtos; vazio = sem cor),
 Margem mín (só administrador; rota do DaVinci, funciona no modo Consulta do ERP). Nada vem do nome
 do produto e nada vai ao Bling.
 
+M-122 (28/11/2026): a Condição do produto (Avulso, Novo, Salvado…; tabela `produto_regra_condicoes`,
+migration 0522) entra no mesmo GET/PUT. Diferente da Cor, o produto pode ter MAIS DE UMA: o GET
+devolve `condicao_ids` e `condicao_nomes` (A–Z); o PUT marca uma (`condicao_marcar`), desmarca uma
+(`condicao_desmarcar`) — uma por clique, a outra continua marcada — ou troca a lista inteira
+(`condicao_ids`). Só administrador, a mesma chave sku_base, funciona no modo Consulta. NÃO é o
+`condition` do Bling (novo/usado, no ERP) nem a Condição especial (rotas /condicoes abaixo, que
+continuam só dela). A Margem mín sai só da TELA (M-122 item 3): `margem_min` continua no GET/PUT.
+
 M-114…M-116 (27/11/2026): POST /api/produto-regras/lista — o que a LISTA do Produtos 2 mostra de
 todos os produtos numa chamada só (Cor, Centro de custo, Categoria de venda, Margem mínima,
 Condição especial, Foto, Embalagem), com as mesmas regras do cadastro (services/produto_regras.
@@ -54,7 +62,8 @@ from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Response, status
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -67,13 +76,15 @@ from app.models import (
     ProdutoCadastroTipo,
     ProdutoCondicaoEspecial,
     ProdutoRegra,
+    ProdutoRegraCondicao,
     User,
     UserRole,
 )
-from app.models.produto_cadastro import CHAVE_COR
+from app.models.produto_cadastro import CHAVE_CONDICAO, CHAVE_COR
 from app.schemas.segments import _limpar_duimp_padrao
 from app.services import nf_emissao_gerar as nf
 from app.services import produto_regras as svc
+from app.services.produto_cadastros import ordem as ordem_nome
 from app.services.sku_tag_envio import tags_de_envio
 
 router = APIRouter(prefix="/api/produto-regras", tags=["produto_regras"])
@@ -192,6 +203,70 @@ async def _cor(session: AsyncSession, v: Any) -> UUID | None:
     return cor_id
 
 
+_MSG_CONDICAO = (
+    "Condição não encontrada: ela pode ter sido excluída em Cadastros › Produtos. Feche e abra o "
+    "produto de novo."
+)
+# Quantas condições cabem num pedido de troca da lista inteira (o tipo tem 3 hoje).
+CONDICOES_MAX = 50
+
+
+def _uuid_condicao(v: Any) -> UUID:
+    """Um id de condição como veio no corpo (texto uuid); o resto é recusado."""
+    u = svc.uuid_ou_none(v) if isinstance(v, str) and v.strip() else None
+    if u is None:
+        raise _erro("condicao_invalida", _MSG_CONDICAO)
+    return u
+
+
+async def _condicoes_validas(session: AsyncSession, ids: set[UUID]) -> None:
+    """M-122: todos os ids precisam ser nomes do tipo "Condição" de Cadastros › Produtos. Id de
+    outro tipo (uma Cor, uma Categoria) é recusado como condição que não existe."""
+    if not ids:
+        return
+    achados = set(
+        (
+            await session.execute(
+                select(ProdutoCadastro.id)
+                .join(ProdutoCadastroTipo, ProdutoCadastroTipo.id == ProdutoCadastro.tipo_id)
+                .where(ProdutoCadastro.id.in_(ids), ProdutoCadastroTipo.chave == CHAVE_CONDICAO)
+            )
+        ).scalars()
+    )
+    if achados != ids:
+        raise _erro("condicao_invalida", _MSG_CONDICAO)
+
+
+def _lista_condicoes(v: Any) -> set[UUID]:
+    if not isinstance(v, list) or len(v) > CONDICOES_MAX:
+        raise _erro("condicao_invalida", "As condições vão numa lista de ids.")
+    return {_uuid_condicao(x) for x in v}
+
+
+async def _marcadas(session: AsyncSession, base: str) -> set[UUID]:
+    return set(
+        (
+            await session.execute(
+                select(ProdutoRegraCondicao.condicao_id).where(
+                    ProdutoRegraCondicao.sku_base == base
+                )
+            )
+        ).scalars()
+    )
+
+
+async def _condicoes_do_produto(session: AsyncSession, base: str) -> list[tuple[UUID, str]]:
+    """As condições marcadas no produto, (id, nome de agora), em ordem A–Z do nome."""
+    linhas = (
+        await session.execute(
+            select(ProdutoCadastro.id, ProdutoCadastro.nome)
+            .join(ProdutoRegraCondicao, ProdutoRegraCondicao.condicao_id == ProdutoCadastro.id)
+            .where(ProdutoRegraCondicao.sku_base == base)
+        )
+    ).all()
+    return [(i, n) for i, n in sorted(linhas, key=lambda r: ordem_nome(r[1]))]
+
+
 def _f(d: Decimal | None) -> float | None:
     return None if d is None else float(d)
 
@@ -233,6 +308,7 @@ async def _saida(
         if regra is not None and regra.cor_id is not None
         else None
     )
+    condicoes_produto = await _condicoes_do_produto(session, base)
     return {
         "sku": sku.strip(),
         "sku_base": base,
@@ -257,6 +333,11 @@ async def _saida(
         # M-107: a cor escolhida (vazio = sem cor; não há cor herdada).
         "cor_id": str(cor.id) if cor is not None else None,
         "cor": cor.nome if cor is not None else None,
+        # M-122: as condições marcadas (podem ser várias; lista vazia = nenhuma), em ordem A–Z do
+        # nome; os dois na mesma ordem. Não confundir com `condicoes`/`condicao_resumo` (a
+        # Condição especial, "Condição de venda" na tela).
+        "condicao_ids": [str(i) for i, _ in condicoes_produto],
+        "condicao_nomes": [n for _, n in condicoes_produto],
         "pode_editar": user.role == UserRole.ADMIN,
     }
 
@@ -282,9 +363,36 @@ async def gravar(
     categoria: Categoria = None,
 ) -> dict:
     base = await _base(session, sku)
-    sobra = set(corpo) - {"margem_min", "duimp_padrao", "centro_custo_id", "cor_id"}
+    sobra = set(corpo) - {
+        "margem_min",
+        "duimp_padrao",
+        "centro_custo_id",
+        "cor_id",
+        "condicao_ids",
+        "condicao_marcar",
+        "condicao_desmarcar",
+    }
     if sobra:
         raise _erro("campo_desconhecido", f"Campo que não existe aqui: {', '.join(sorted(sobra))}.")
+    # M-122: as condições — a lista inteira OU uma marca/desmarca (não os dois juntos).
+    marcar: set[UUID] = set()
+    desmarcar: set[UUID] = set()
+    lista_nova: set[UUID] | None = None
+    if "condicao_ids" in corpo:
+        if "condicao_marcar" in corpo or "condicao_desmarcar" in corpo:
+            raise _erro(
+                "condicao_invalida",
+                "Mande a lista inteira (condicao_ids) ou uma marca/desmarca, não os dois.",
+            )
+        lista_nova = _lista_condicoes(corpo["condicao_ids"])
+        await _condicoes_validas(session, lista_nova)
+    if "condicao_marcar" in corpo:
+        marcar = {_uuid_condicao(corpo["condicao_marcar"])}
+        await _condicoes_validas(session, marcar)
+    if "condicao_desmarcar" in corpo:
+        desmarcar = {_uuid_condicao(corpo["condicao_desmarcar"])}
+        if marcar & desmarcar:
+            raise _erro("condicao_invalida", "Marcar e desmarcar a mesma condição de uma vez.")
     novos: dict[str, Any] = {}
     if "margem_min" in corpo:
         novos["margem_min"] = _margem(corpo["margem_min"])
@@ -296,11 +404,12 @@ async def gravar(
         novos["cor_id"] = await _cor(session, corpo["cor_id"])
     regra = await session.get(ProdutoRegra, base)
     try:
+        gravar_agora = False
         if regra is None:
             # Linha nova só com valor de verdade: apagar o que não existe não cria nada.
             if any(v is not None for v in novos.values()):
                 session.add(ProdutoRegra(sku_base=base, atualizado_por=user.id, **novos))
-                await session.commit()
+                gravar_agora = True
         else:
             mudou = {k: v for k, v in novos.items() if getattr(regra, k) != v}
             if mudou:
@@ -308,12 +417,37 @@ async def gravar(
                     setattr(regra, k, v)
                 regra.atualizado_por = user.id
                 regra.atualizado_em = func.now()
-                await session.commit()
+                gravar_agora = True
+        # M-122: só o que muda vira linha (e Histórico): marcar a já marcada ou desmarcar a que
+        # não está marcada não grava nada. Mesma transação dos outros campos.
+        if lista_nova is not None:
+            atuais = await _marcadas(session, base)
+            marcar, desmarcar = lista_nova - atuais, atuais - lista_nova
+        if desmarcar:
+            r = await session.execute(
+                delete(ProdutoRegraCondicao).where(
+                    ProdutoRegraCondicao.sku_base == base,
+                    ProdutoRegraCondicao.condicao_id.in_(desmarcar),
+                )
+            )
+            gravar_agora = gravar_agora or bool(r.rowcount)
+        for condicao_id in sorted(marcar, key=str):
+            r = await session.execute(
+                pg_insert(ProdutoRegraCondicao)
+                .values(sku_base=base, condicao_id=condicao_id, criado_por=user.id)
+                .on_conflict_do_nothing()
+            )
+            gravar_agora = gravar_agora or bool(r.rowcount)
+        if gravar_agora:
+            await session.commit()
     except IntegrityError as e:
-        # A cor (ou o centro) saiu de Cadastros entre a conferência e a gravação: nada gravado.
+        # A cor, a condição (ou o centro) saiu de Cadastros entre a conferência e a gravação:
+        # nada gravado.
         await session.rollback()
         if "cor_id" in novos and "cor_id" in str(e.orig):
             raise _erro("cor_invalida", _MSG_COR) from e
+        if marcar and "produto_regra_condicoes" in str(e.orig):
+            raise _erro("condicao_invalida", _MSG_CONDICAO) from e
         raise
     return await _saida(session, sku, base, user, linha, categoria)
 
