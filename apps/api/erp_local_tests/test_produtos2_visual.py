@@ -224,10 +224,12 @@ def test_m112_grade_de_nove_colunas_com_os_grupos_e_quebra_em_quatro_e_dois():
         ".product-group[data-grupo=certificado]>.product-group-cells{--p2-colunas:5}",
         ".product-group[data-grupo=dimensoes]>.product-group-cells{--p2-colunas:4}",
         ".product-group[data-grupo=venda] [data-campo=duimp_padrao]{grid-column:span 2}",
-        # Título do grupo: maiúsculas, 11px, 700, 0,55px, cinza, fio de 0,75px embaixo.
-        ".product-group-title{margin:0 0 8px;padding:0 0 4px;border-bottom:.75px solid rgb(229,231,235);"
-        "font-size:11px;line-height:16px;font-weight:700;letter-spacing:.55px;text-transform:uppercase;"
-        "color:rgb(107,114,128)}",
+        # Título do grupo: maiúsculas, 11px, 700, 0,55px, cinza, fio de 0,75px embaixo. M-126
+        # (28/11/2026): numa faixa de 34px (.product-group-head) com o texto embaixo e 8px depois.
+        ".product-group-head{display:flex;align-items:flex-end;justify-content:space-between;gap:8px;"
+        "height:34px;margin:0 0 8px;padding:0 0 4px;border-bottom:.75px solid rgb(229,231,235)}",
+        ".product-group-title{min-width:0;margin:0;padding:0;font-size:11px;line-height:16px;font-weight:700;"
+        "letter-spacing:.55px;text-transform:uppercase;color:rgb(107,114,128)}",
     ):
         assert regra in css, regra
     # Abaixo de 1100px (a área do Produtos 2 no iframe): 4 por linha, o Nome e cada grupo na linha
@@ -453,3 +455,61 @@ def test_m122_condicao_caixa_de_menu_e_menu_de_280px():
     assert _regra(css, ".p2-menu[data-p2-menu-box=condicao]") == "width:280px"
     # Na tela estreita, o menu cabe na tela (o teto que todos os menus do cadastro já têm).
     assert "max-width:min(280px,calc(100vw - 32px))" in _regra(css, ".p2-menu")
+
+
+# M-124…M-126 (28/11/2026): o cadastro do produto. O comportamento está em ui.cjs; aqui, as medidas
+# dos pedidos no CSS (o que o navegador de mentira não confere: especificidade e quebra de tela).
+def test_m124_real_e_anuncio_lado_a_lado_com_recuo_de_4px_e_sem_setinha():
+    css = _css()
+    # Subtítulo e caixas em duas colunas iguais com 6px de vão, sem quebra em janela estreita.
+    assert _regra(css, ".p2-medida-sub,.p2-medida-par") == (
+        "display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px"
+    )
+    assert _regra(css, ".p2-medida-sub") == (
+        "font-size:11px;font-weight:400;line-height:12px;color:rgb(107,114,128)"
+    )
+    assert "@media" not in css[css.index(".p2-medida-sub,.p2-medida-par{") - 40 : css.index(".p2-medida-sub,.p2-medida-par{")]
+    # As oito caixas com a regra das outras caixas do cadastro (seletor mais forte só para o recuo).
+    assert (
+        _regra(css, "#product-edit-form .product-head-cell .p2-medida-par input:not([type=checkbox]):not([type=hidden])")
+        == "padding:0 4px"
+    )
+    assert ".p2-medida-par input[type=number]{-moz-appearance:textfield;appearance:textfield}" in css
+    assert (
+        ".p2-medida-par input[type=number]::-webkit-inner-spin-button,.p2-medida-par input[type=number]"
+        "::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}"
+    ) in css
+    # A Anúncio branca e digitável no modo Consulta (vence a trava geral do formulário).
+    assert (
+        "#product-edit-form.read-only .p2-medida-par input[data-p2-medida-anuncio]:not(:disabled)"
+        "{pointer-events:auto;background:#fff}"
+    ) in css
+    # Simetria: a folga do subtítulo fica ACIMA do rótulo no CERTIFICADO, só com os grupos lado a lado.
+    assert (
+        "@media(min-width:1100px){.product-group[data-grupo=certificado]>.product-group-cells>"
+        ".product-head-cell{padding-top:16px}}"
+    ) in css
+
+
+def test_m125_obrigatorio_vazio_so_muda_a_cor_da_borda():
+    css = _css()
+    regra = (
+        "#product-edit-form .product-head-cell input[data-p2-obrigatorio=vazio]:not([type=checkbox])"
+        ":not([type=hidden]),#product-edit-form .product-head-cell .p2-menu-caixa"
+        "[data-p2-obrigatorio=vazio]:not([aria-expanded=true])"
+    )
+    assert _regra(css, regra) == "border-color:rgb(220,38,38)"
+    # Mais forte que a borda das caixas do cadastro (1 id, 3 classes/atributos, 1 elemento), que vem antes.
+    caixas = "#product-edit-form .product-head-cell input:not([type=checkbox]):not([type=hidden]){height:28px"
+    assert css.index(caixas) < css.index(regra)
+    # Nada de `required` nem trava no "Salvar produto": isso está em ui.cjs (M-125).
+
+
+def test_m126_fotos_medidas_na_faixa_do_titulo_com_o_botao_de_fotos():
+    css = _css()
+    assert _regra(css, ".product-group-head>[data-campo=fotos_medidas]") == "flex:none"
+    assert _regra(css, "#product-edit-form .product-group-head .p2-midia-titulo") == (
+        "display:flex;align-items:center;gap:8px;white-space:nowrap"
+    )
+    # O botão é o mesmo do quadro Fotos (28px, raio 8px, 12px/500).
+    assert "min-width:5.5rem;height:28px;padding:0 10px;border:1px solid;border-radius:8px;" in css

@@ -102,16 +102,47 @@ function p2AskStructureReason(){
 // a tela só não mostra nem manda a chave) e no lugar dela entrou a Condição (menu de caixinhas, abaixo).
 // M-123 (28/11/2026): a "Condição especial" passou a se chamar "Condição de venda" (só o texto; a chave
 // condicao_especial e as rotas /condicoes continuam).
+// M-126 (28/11/2026): na linha do título DIMENSÕES, encostado à direita, o quadro "Fotos medidas"
+// (`cabeca`). Os três títulos (CERTIFICADO, DIMENSÕES, VENDA) ficam numa faixa de 34px
+// (.product-group-head), com o texto embaixo e o traço de sempre, para continuarem iguais.
 const productHeadLayout=[
  [{campos:['nome','cor','formato','codigo','situacao']}],
- [{grupo:'certificado',titulo:'CERTIFICADO',campos:['ean','modelo','certificado','numero','validade']},{grupo:'dimensoes',titulo:'DIMENSÕES',campos:['comprimento','largura','altura','peso']}],
+ [{grupo:'certificado',titulo:'CERTIFICADO',campos:['ean','modelo','certificado','numero','validade']},{grupo:'dimensoes',titulo:'DIMENSÕES',campos:['comprimento','largura','altura','peso'],cabeca:'fotos_medidas'}],
  [{grupo:'venda',titulo:'VENDA',campos:['centro_custo','categoria','categoria_venda','tag_envio','condicao','custo','condicao_especial','duimp_padrao']}],
 ];
 const productCell=(campo,cells)=>`<div class="product-head-cell" data-campo="${campo}">${cells[campo]||''}</div>`;
-function productGroup(grupo,titulo,inner){return `<section class="product-group" data-grupo="${grupo}"><h3 class="product-group-title">${titulo}</h3><div class="product-group-cells">${inner}</div></section>`;}
+function productGroup(grupo,titulo,inner,cabeca=''){return `<section class="product-group" data-grupo="${grupo}"><div class="product-group-head"><h3 class="product-group-title">${titulo}</h3>${cabeca}</div><div class="product-group-cells">${inner}</div></section>`;}
 function productHead(cells){
- return productHeadLayout.map((row,index)=>`<div class="product-head-row" data-linha="${index+1}">${row.map(g=>{const inner=g.campos.map(c=>productCell(c,cells)).join('');return g.grupo?productGroup(g.grupo,g.titulo,inner):inner;}).join('')}</div>`).join('');
+ return productHeadLayout.map((row,index)=>`<div class="product-head-row" data-linha="${index+1}">${row.map(g=>{const inner=g.campos.map(c=>productCell(c,cells)).join('');return g.grupo?productGroup(g.grupo,g.titulo,inner,g.cabeca&&cells[g.cabeca]?productCell(g.cabeca,cells):''):inner;}).join('')}</div>`).join('');
 }
+// M-125 (28/11/2026): 14 campos obrigatórios — Modelo, Certificado, Número, Validade, as quatro medidas
+// (a caixa Real), Centro de custo, Categoria, Categoria de venda, Tag de envio, Custo (R$) e DUIMP
+// padrão. SÓ UMA MARCA NA TELA: " *" no rótulo e, vazio, a borda da caixa em rgb(220,38,38)
+// (data-p2-obrigatorio="vazio"; o resto da caixa como hoje). Nada é recusado nem preenchido: o "Salvar
+// produto", o product.update e o que grava na hora continuam iguais (sem o atributo required).
+// Vazio = sem texto, "—", "Sem categoria", Custo ou medida em branco ou zero. Herdado (Centro de custo
+// do departamento, DUIMP da categoria de venda, em cinza) conta como preenchido. Valor que ainda não
+// chegou ou não pôde ser lido (DaVinci carregando ou fora; a cópia antiga da Tabela de Preços sem o
+// campo) não é marcado. Dica só em Modelo/Certificado/Número/Validade, Categoria de venda, Custo e
+// medidas, e só enquanto vazios: a de hoje + a frase, na caixa e no bloco do campo (a caixa travada
+// não recebe o mouse no modo Consulta).
+const P2_DICA_CERTIFICADO='Obrigatório. Vem da Tabela de Preços e de Importação › Certificações.';
+const P2_DICA_LINHA='Obrigatório. Vem da linha da Tabela de Preços.';
+const P2_DICA_BLING='Obrigatório. Vem do Bling até a troca.';
+const p2EmBranco=v=>!String(v??'').trim();
+const p2SemNumero=v=>{const t=p2Decimal(v);return !t||Number(t)===0;};
+const p2Juntar=(...partes)=>partes.filter(Boolean).join('\n');
+const p2Marca=vazio=>vazio===null||vazio===undefined?'':` data-p2-obrigatorio="${vazio?'vazio':'ok'}"`;
+// A marca acompanha o que é digitado (Custo, medida Real, DUIMP padrão): preencheu, some; esvaziou, volta.
+function p2Remarcar(input){
+ if(!input.hasAttribute('data-p2-obrigatorio'))return;
+ const vazio=input.dataset.p2Conta==='numero'?p2SemNumero(input.value):p2EmBranco(input.value)&&!input.hasAttribute('data-p2-herdado');
+ input.dataset.p2Obrigatorio=vazio?'vazio':'ok';
+ const dica=input.dataset.p2Dica;if(!dica)return;
+ const title=p2Juntar(input.dataset.p2Titulo,vazio&&dica),bloco=input.closest('[data-p2-medida-real]')||input.closest('label');
+ for(const el of [input,bloco])if(el){if(title&&(vazio||el===input))el.title=title;else el.removeAttribute('title');}
+}
+for(const kind of ['input','change'])document.addEventListener(kind,e=>{const input=e.target.closest?.('#product-edit-form [data-p2-obrigatorio]');if(input&&input.matches('input'))p2Remarcar(input);});
 // M-71 (26/11/2026): EAN, Modelo, Certificado, Número e Validade, só para leitura, lidos da Tabela de
 // Preços do DaVinci e do certificado do produto (price_table.for_sku: ean, model, certificate,
 // certificate_number, certificate_valid_until em dd/mm/aaaa). Campo que não vem (produto sem linha,
@@ -120,12 +151,18 @@ function productHead(cells){
 function productReferenceCells(product){
  const t=product.price_table||{},gtin=(product.details||{}).gtin||'',ean=t.ean||'',from='Lido da Tabela de Preços do DaVinci';
  const read=(label,value,title=from)=>`<label>${label}<input value="${esc(value??'')}" disabled title="${esc(title)}"></label>`;
+ // M-125: Modelo, Certificado, Número e Validade obrigatórios. Sem linha (price_table null) = vazios; a
+ // cópia antiga da Tabela de Preços que não traz o campo (a Validade) não foi lida: sem marca.
+ const obrigatorio=(label,key)=>{
+  const value=t[key],vazio=(!product.price_table||key in t)&&p2EmBranco(value),title=p2Juntar(from,vazio&&P2_DICA_CERTIFICADO);
+  return `<label${vazio?` title="${esc(title)}"`:''}>${label} *<input value="${esc(value??'')}" disabled title="${esc(title)}"${p2Marca(!product.price_table||key in t?vazio:null)}></label>`;
+ };
  return {
   ean:read('EAN',ean,ean&&gtin&&ean!==gtin?`${from}. O GTIN do cadastro, que vai na nota, é ${gtin}.`:from),
-  modelo:read('Modelo',t.model),
-  certificado:read('Certificado',t.certificate),
-  numero:read('Número',t.certificate_number),
-  validade:read('Validade',t.certificate_valid_until),
+  modelo:obrigatorio('Modelo','model'),
+  certificado:obrigatorio('Certificado','certificate'),
+  numero:obrigatorio('Número','certificate_number'),
+  validade:obrigatorio('Validade','certificate_valid_until'),
  };
 }
 // M-72 (26/11/2026): Comprimento, Largura, Altura e Peso na linha 3. São os campos de sempre, sem
@@ -133,13 +170,72 @@ function productReferenceCells(product){
 // Peso Bruto (gross_weight_kg). As medidas aparecem em cm, como o cadastro guarda (a unidade de
 // medida que veio do Bling continua guardada). Travadas no modo Consulta, como o resto do cadastro;
 // o Peso Líquido continua guardado, sem aparecer. Campo não mexido volta como veio (productSavePayload).
-const productMeasures=[['comprimento','length_cm','Comprimento (cm)'],['largura','width_cm','Largura (cm)'],['altura','height_cm','Altura (cm)'],['peso','gross_weight_kg','Peso (kg)']];
+// M-124 (28/11/2026): cada medida com duas caixas, embaixo do subtítulo "Real | Anúncio":
+//  - Real = o campo de sempre (as mesmas colunas do ERP, vindas do Bling; travada no modo Consulta;
+//    grava só pelo "Salvar produto"). Só a setinha de número saiu (CSS).
+//  - Anúncio = a medida que vai no anúncio, NOVA e opcional, guardada no DaVinci (produto_regras, pelo
+//    código sem a tag: dg019.ra e dg019.sp têm a mesma; o kit tem a sua). Branca e digitável também no
+//    modo Consulta; grava na hora ao sair da caixa (PUT /api/produto-regras, só a chave dela), só o
+//    administrador (os outros veem travada); em branco apaga; o DaVinci recusando (texto que não é
+//    número, negativo…), volta ao valor anterior e mostra o motivo. Sem name: nunca vai no "Salvar
+//    produto". Nada copia uma na outra e, por enquanto, nada lê o Anúncio.
+// M-125: a Real é obrigatória (vazia ou zero = borda vermelha); a Anúncio nunca.
+const productMeasures=[['comprimento','length_cm','Comprimento (cm)','comprimento_anuncio_cm','Comprimento anúncio (cm)'],['largura','width_cm','Largura (cm)','largura_anuncio_cm','Largura anúncio (cm)'],['altura','height_cm','Altura (cm)','altura_anuncio_cm','Altura anúncio (cm)'],['peso','gross_weight_kg','Peso (kg)','peso_anuncio_kg','Peso anúncio (kg)']];
+const P2_ANUNCIO=Object.fromEntries(productMeasures.map(m=>[m[3],m[4]]));
 const measureText=value=>value===null||value===undefined||value===''?'':shiftDecimal(value,0);
+// 100 → "100,00"; 0.5 → "0,50"; 1.234 → "1,234"; vazio → "".
+const p2Medida=v=>v===null||v===undefined||v===''||!Number.isFinite(Number(v))?'':Number(v).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:3,useGrouping:false});
+const productAdSaving=new Set();
+function productAdState(product,adKey){
+ const kept=productRulesData[product.sku],d=kept?.state==='ok'?kept.data:null,loading=!kept||kept.state==='loading',edit=!!d?.pode_editar,name=P2_ANUNCIO[adKey];
+ const title=d?`${name}: a medida que vai no anúncio (opcional; a Real continua a do Bling). Vale para o código ${d.sku_base} em todas as tags.${edit?' Em branco apaga.':'\nSó o administrador altera.'}`:(loading?'':'Não consegui ler do DaVinci agora. Feche e abra o produto de novo.');
+ return {value:d?p2Medida(d[adKey]):'',title,disabled:!edit,busy:loading||productAdSaving.has(adKey),placeholder:loading?'…':''};
+}
+function productAdInput(product,adKey){
+ const a=productAdState(product,adKey);
+ return `<input data-p2-medida-anuncio="${adKey}" inputmode="decimal" autocomplete="off" maxlength="20" aria-label="${esc(P2_ANUNCIO[adKey])}" value="${esc(a.value)}" placeholder="${esc(a.placeholder)}" title="${esc(a.title)}"${a.disabled?' disabled':''}${a.busy?' aria-busy="true"':''}>`;
+}
 function productMeasureCells(product){
  if(product.kind==='service')return {};
  const d=product.details||{};
- return Object.fromEntries(productMeasures.map(([campo,name,label])=>[campo,`<label>${label}<input name="${name}" type="number" min="0" step="any" value="${esc(measureText(d[name]))}"></label>`]));
+ return Object.fromEntries(productMeasures.map(([campo,name,label,adKey])=>{
+  const text=measureText(d[name]),vazio=p2SemNumero(text),dica=vazio?` title="${esc(P2_DICA_BLING)}"`:'';
+  const real=`<span class="p2-medida-caixa" data-p2-medida-real${dica}><input name="${name}" type="number" min="0" step="any" value="${esc(text)}" aria-label="${esc(label)} · Real" data-p2-conta="numero" data-p2-dica="${esc(P2_DICA_BLING)}"${dica}${p2Marca(vazio)}></span>`;
+  return [campo,`<label>${label} *<span class="p2-medida-sub" aria-hidden="true"><span>Real</span><span>Anúncio</span></span><span class="p2-medida-par">${real}<span class="p2-medida-caixa">${productAdInput(product,adKey)}</span></span></label>`];
+ }));
 }
+// Põe nas caixas Anúncio o que o DaVinci tem agora, sem redesenhar a medida (a Real pode ter algo
+// digitado e ainda não salvo). A caixa em que a pessoa está digitando (ou que está gravando) não muda,
+// a não ser a que acabou de gravar (`campo`).
+function refreshProductAdInputs(campo=''){
+ const form=document.getElementById('product-edit-form'),product=state?.products?.find(p=>p.sku===editingProduct);
+ if(!form||!product)return;
+ for(const input of form.querySelectorAll('[data-p2-medida-anuncio]')){
+  const adKey=input.dataset.p2MedidaAnuncio;if(!P2_ANUNCIO[adKey])continue;
+  const a=productAdState(product,adKey);
+  if(adKey===campo||(document.activeElement!==input&&!productAdSaving.has(adKey)))input.value=a.value;
+  input.disabled=a.disabled;input.title=a.title;input.placeholder=a.placeholder;
+  if(a.busy)input.setAttribute('aria-busy','true');else input.removeAttribute('aria-busy');
+ }
+}
+function saveProductAd(input){
+ const sku=editingProduct,kept=productRulesData[sku],campo=input.dataset.p2MedidaAnuncio,nome=P2_ANUNCIO[campo];
+ if(!nome||kept?.state!=='ok'||!kept.data.pode_editar||productAdSaving.has(campo))return;
+ const antes=kept.data[campo]??null,typed=input.value.trim(),n=Number(p2Decimal(typed));
+ if(!typed&&antes===null){input.value='';return;}
+ if(typed&&antes!==null&&Number.isFinite(n)&&n===Number(antes)){input.value=p2Medida(antes);return;}
+ productAdSaving.add(campo);input.setAttribute('aria-busy','true');
+ rulesRequest('PUT',rulesUrl(sku),{[campo]:typed||null})
+  .then(data=>{productRulesData[sku]={state:'ok',data};const v=data[campo];message(v===null||v===undefined?`${nome} de ${data.sku_base} em branco.`:`${nome} de ${data.sku_base}: ${p2Medida(v)}.`);})
+  .catch(e=>message(e.message,true))
+  .finally(()=>{productAdSaving.delete(campo);if(editingProduct===sku)refreshProductAdInputs(campo);});
+}
+document.addEventListener('change',e=>{const input=e.target.closest?.('[data-p2-medida-anuncio]');if(input)saveProductAd(input);});
+document.addEventListener('keydown',e=>{
+ const input=e.target.closest?.('[data-p2-medida-anuncio]');if(!input)return;
+ if(e.key==='Enter'){e.preventDefault();input.blur();}
+ if(e.key==='Escape'){const d=productRulesData[editingProduct]?.data;if(d&&!productAdSaving.has(input.dataset.p2MedidaAnuncio))input.value=p2Medida(d[input.dataset.p2MedidaAnuncio]);input.blur();}
+});
 // M-72: Fotos e Embalagem com o mesmo botão, visual e regra das colunas "Fotos" e "Embalagens" da
 // Tabela de Preços › Produtos (rotuloFotos, rotuloEmbalagens e classeEtiquetaMidia em
 // pages/pricing/[tab].vue). É o mesmo dado: a linha da Tabela de Preços do produto (pricing_id, pelo
@@ -196,15 +292,76 @@ function productMediaSelo(product,kind){
  return url?`<a class="p2-midia is-ver" href="${esc(url)}" target="_blank" rel="noopener noreferrer" title="Abrir a pasta">Ver pasta</a>`:none;
 }
 const safeFolderUrl=value=>/^https:\/\//.test(String(value||'').trim())?String(value).trim():'';
+// M-126 (28/11/2026): "Fotos medidas" (na linha do título DIMENSÕES) e "Fotos salvado" (depois de
+// Embalagem) são POR PRODUTO, pelo código sem a tag (dg115.ci e dg115.sp dividem as mesmas fotos), e
+// não da linha da Tabela de Preços: aparecem em todos os produtos, também sem linha, e funcionam no
+// modo Consulta (rotas do DaVinci, /api/produto-midias, com o login da pessoa; uma chamada ao abrir o
+// produto traz os dois). O selo é o MESMO do quadro Fotos (mediaPhotosLabel): "+ Adicionar", "Ver
+// pasta", "Pasta vazia", "2 fotos". Dentro do DaVinci, clicar pede à moldura a mesma janela de envio
+// do quadro Fotos, aberta pelo código e pelo quadro (erp-abrir-midias com sku + quadro); o que ela
+// muda volta (erp-midias-produto) e o selo troca na hora. Quem não tem permissão de editar a Tabela de
+// Preços e não há pasta: "—"; sem permissão de ver, ou sem resposta do DaVinci: "—". Fora da moldura
+// (o ERP aberto direto em /erp): link que abre a pasta (https), ou "—". Os quadros Fotos e Embalagem
+// não mudam.
+const P2_QUADROS={medidas:'Fotos medidas',salvado:'Fotos salvado'};
+const productQuadroKeys=['fotos_url','fotos_path','fotos_count','videos_count','midias_contadas_em','pasta_destino'];
+const productQuadrosData={};
+function loadProductQuadros(sku){
+ if(productQuadrosData[sku])return;
+ productQuadrosData[sku]={state:'loading',sending:{}};
+ fetch('/api/produto-midias/'+encodeURIComponent(sku),{credentials:'same-origin',headers:{Accept:'application/json'}})
+  .then(r=>r.ok?r.json():Promise.reject(new Error(String(r.status))))
+  .then(data=>{const ok=data&&data.sku_base&&data.quadros&&typeof data.quadros==='object';productQuadrosData[sku]=ok?{state:'ok',data,sending:{}}:{state:'erro',sending:{}};},()=>{productQuadrosData[sku]={state:'erro',sending:{}};})
+  .finally(refreshProductMediaCells);
+}
+function productQuadroSelo(product,quadro){
+ const sku=product.sku,none='<span class="p2-midia-none">—</span>';
+ loadProductQuadros(sku);
+ const kept=productQuadrosData[sku];
+ if(kept.state==='loading')return '<span class="p2-midia is-ver" aria-busy="true">…</span>';
+ const d=kept.state==='ok'?kept.data:null,p=d&&Object.hasOwn(d.quadros,quadro)?d.quadros[quadro]:null;
+ if(!p||typeof p!=='object')return none;
+ if(kept.sending[quadro])return '<span class="p2-midia is-enviando">Enviando…</span>';
+ const label=mediaPhotosLabel(p),text=`<span>${esc(label.text)}</span>${label.sub?`<span class="p2-midia-sub">${esc(label.sub)}</span>`:''}`;
+ if(mediaWithoutFolder(p)&&!d.pode_editar)return none;
+ if(productMediaFrame()){
+  const title=p.fotos_path?`Pasta no MEGA: ${p.fotos_path}`:`${mediaWithoutFolder(p)?'Enviar as primeiras fotos':'Abrir as fotos'} de ${P2_QUADROS[quadro]}. Vale para o código ${d.sku_base} em todas as tags.`;
+  return `<button type="button" class="p2-midia is-${label.tone}" data-p2-quadro="${quadro}" data-sku="${esc(sku)}" title="${esc(title)}">${text}</button>`;
+ }
+ const url=safeFolderUrl(p.fotos_url);
+ return url&&label.tone!=='vazio'?`<a class="p2-midia is-${label.tone}" href="${esc(url)}" target="_blank" rel="noopener noreferrer" title="Abrir a pasta">${text}</a>`:none;
+}
+// "Fotos medidas" mora na linha do título DIMENSÕES (o grupo não existe no serviço).
+const productQuadroMedidas=product=>product.kind==='service'?'':`<label class="p2-midia-titulo">Fotos medidas${productQuadroSelo(product,'medidas')}</label>`;
 function productMediaCells(product){
- return {fotos:`<label class="p2-midia-cell">Fotos${productMediaSelo(product,'fotos')}</label>`,embalagem:`<label class="p2-midia-cell">Embalagem${productMediaSelo(product,'embalagens')}</label>`};
+ return {fotos:`<label class="p2-midia-cell">Fotos${productMediaSelo(product,'fotos')}</label>`,embalagem:`<label class="p2-midia-cell">Embalagem${productMediaSelo(product,'embalagens')}</label>`,fotos_salvado:`<label class="p2-midia-cell">Fotos salvado${productQuadroSelo(product,'salvado')}</label>`};
 }
 function refreshProductMediaCells(){
  const form=document.getElementById('product-edit-form'),product=state?.products?.find(p=>p.sku===editingProduct);
  if(!form||!product)return;
- const cells=productMediaCells(product);
- for(const campo of ['fotos','embalagem']){const box=form.querySelector(`[data-campo=${campo}]`);if(box)box.innerHTML=cells[campo];}
+ const cells={...productMediaCells(product),fotos_medidas:productQuadroMedidas(product)};
+ for(const campo of ['fotos','embalagem','fotos_salvado','fotos_medidas']){const box=form.querySelector(`[data-campo=${campo}]`);if(box)box.innerHTML=cells[campo];}
 }
+document.addEventListener('click',e=>{
+ const selo=e.target.closest?.('[data-p2-quadro]');if(!selo)return;
+ e.preventDefault();if(!productMediaFrame()||!Object.hasOwn(P2_QUADROS,selo.dataset.p2Quadro))return;
+ window.parent.postMessage({tipo:'erp-abrir-midias',sku:selo.dataset.sku,quadro:selo.dataset.p2Quadro},location.origin);
+});
+// O que a janela da moldura mudou num destes quadros (envio, recontagem): só da própria moldura.
+window.addEventListener('message',e=>{
+ if(e.origin!==location.origin||window.parent===window||e.source!==window.parent)return;
+ const m=e.data||{};
+ if((m.tipo!=='erp-midias-produto'&&m.tipo!=='erp-midias-produto-enviando')||!Object.hasOwn(P2_QUADROS,String(m.quadro))||!m.sku_base)return;
+ let mudou=false;
+ for(const kept of Object.values(productQuadrosData)){
+  const q=kept.state==='ok'&&kept.data.sku_base===m.sku_base?kept.data.quadros[m.quadro]:null;
+  if(!q||typeof q!=='object')continue;
+  if(m.tipo==='erp-midias-produto'){if(!m.campos||typeof m.campos!=='object')continue;for(const k of productQuadroKeys)if(k in m.campos)q[k]=m.campos[k];}
+  else kept.sending[m.quadro]=!!m.ativo;
+  mudou=true;
+ }
+ if(mudou)refreshProductMediaCells();
+});
 document.addEventListener('click',e=>{
  const selo=e.target.closest('[data-p2-midia]');if(!selo)return;
  e.preventDefault();if(!productMediaFrame())return;
@@ -255,9 +412,11 @@ function productRulesCells(product){
  const naoLeu='Não consegui ler do DaVinci agora. Feche e abra o produto de novo.',todas=d?`Vale para o código ${d.sku_base} em todas as tags.`:'',so=d&&!edit?'\nSó o administrador altera.':'';
  const duimpTitle=!d?(busy?'':naoLeu):`${d.duimp_herdada?`Em branco, vai na nota a da categoria de venda: ${d.duimp_herdada}`:'Em branco, a nota não leva DUIMP padrão.'}${d.duimp_importacao?`\nEste produto tem DUIMP na Importação, que vai na nota no lugar desta: ${d.duimp_importacao}`:''}\n${todas}${so}`;
  const resumo=d?d.condicao_resumo:(busy?'…':'—');
+ // M-125: DUIMP padrão obrigatória; a herdada da categoria de venda (em cinza) conta como preenchida.
+ const duimpMarca=d?`${p2Marca(!d.duimp_padrao&&!d.duimp_herdada)}${d.duimp_herdada?' data-p2-herdado="1"':''}`:'';
  return {
   condicao_especial:`<label class="p2-regra">Condição de venda<button type="button" class="p2-regra-botao${resumo==='—'?' is-vazio':''}" data-p2-condicao title="${esc(d?`${edit?'Clique para ver, incluir ou remover':'Clique para ver'} a condição de venda deste produto.\n${todas}`:busy?'':naoLeu)}"${d?'':' disabled'}>${esc(resumo)}</button></label>`,
-  duimp_padrao:`<label class="p2-regra">DUIMP padrão<input data-p2-regra="duimp_padrao" maxlength="75" autocomplete="off" value="${esc(d?.duimp_padrao||'')}" placeholder="${esc(d?d.duimp_herdada||'':busy?'…':'')}" title="${esc(duimpTitle)}"${off}${busy?' aria-busy="true"':''}></label>`,
+  duimp_padrao:`<label class="p2-regra">DUIMP padrão *<input data-p2-regra="duimp_padrao" maxlength="75" autocomplete="off" value="${esc(d?.duimp_padrao||'')}" placeholder="${esc(d?d.duimp_herdada||'':busy?'…':'')}" title="${esc(duimpTitle)}"${off}${busy?' aria-busy="true"':''}${duimpMarca}></label>`,
  };
 }
 function refreshProductRulesCells(){
@@ -265,6 +424,7 @@ function refreshProductRulesCells(){
  if(!form||!product)return;
  const cells=productRulesCells(product);
  for(const campo of ['condicao_especial','duimp_padrao']){const box=form.querySelector(`[data-campo=${campo}]`);if(box)box.innerHTML=cells[campo];}
+ refreshProductAdInputs();
 }
 async function rulesRequest(method,url,body){
  const r=await fetch(url,{method,credentials:'same-origin',headers:{'Content-Type':'application/json',Accept:'application/json'},body:body===undefined?undefined:JSON.stringify(body)});
@@ -432,10 +592,13 @@ function p2VendaLock(d){
  if(d.centro_custo_id&&d.centro_custo_id!==linha.centro_custo_id)return `A linha da Tabela de Preços é do ${linha.departamento||'—'}`;
  return '';
 }
-function p2MenuBox(campo,{text,grey=false,empty=false,title='',lock='',busy=false,arrow=true}){
- const open=p2Menu.campo===campo&&p2Menu.sku===editingProduct,label=p2MenuLabels[campo];
- const hint=[title,lock].filter(Boolean).join('\n');
- return `<label class="p2-menu-cell">${label}<button type="button" class="p2-menu-caixa${grey?' is-herdado':''}${empty?' is-vazio':''}${arrow?'':' sem-seta'}" data-p2-menu="${campo}" aria-haspopup="true" aria-expanded="${open}" title="${esc(hint)}"${lock?' disabled':''}${busy?' aria-busy="true"':''}><span>${esc(text)}</span>${arrow?p2Arrow:''}</button></label>${open?p2MenuPopup(campo):''}`;
+// M-125: os quatro menus obrigatórios ganham " *" no rótulo; `falta` = vazio (true), preenchido (false)
+// ou ainda não lido (null, sem marca). A dica só na Categoria de venda, só enquanto vazia.
+const p2MenuObrigatorios=new Set(['centro_custo','categoria','categoria_venda','tag_envio']);
+function p2MenuBox(campo,{text,grey=false,empty=false,title='',lock='',busy=false,arrow=true,falta=null,dica=''}){
+ const open=p2Menu.campo===campo&&p2Menu.sku===editingProduct,label=p2MenuLabels[campo],obrigatorio=p2MenuObrigatorios.has(campo);
+ const hint=[title,lock,falta&&dica].filter(Boolean).join('\n');
+ return `<label class="p2-menu-cell"${falta&&dica?` title="${esc(hint)}"`:''}>${label}${obrigatorio?' *':''}<button type="button" class="p2-menu-caixa${grey?' is-herdado':''}${empty?' is-vazio':''}${arrow?'':' sem-seta'}" data-p2-menu="${campo}" aria-haspopup="true" aria-expanded="${open}" title="${esc(hint)}"${lock?' disabled':''}${busy?' aria-busy="true"':''}${obrigatorio?p2Marca(falta):''}><span>${esc(text)}</span>${arrow?p2Arrow:''}</button></label>${open?p2MenuPopup(campo):''}`;
 }
 function p2MenuPopup(campo){
  const m=p2Menu,label=p2MenuLabels[campo];let body;
@@ -471,12 +634,13 @@ function productMenuCells(product){
   // Só informa: abre em qualquer modo e para qualquer pessoa (não depende do DaVinci).
   formato:p2MenuBox('formato',{text:kit?'Composto':'Simples',title:'Informa se o produto é simples ou composto (kit).',arrow:false}),
   ...(kit?{tipo_estoque:p2MenuBox('tipo_estoque',{text:'Virtual',title:'Virtual · baixa nas peças',arrow:false})}:{}),
-  centro_custo:p2MenuBox('centro_custo',{...centro,lock,busy}),
+  // M-125: o centro herdado (o departamento, em cinza) conta como preenchido; sem o DaVinci, sem marca.
+  centro_custo:p2MenuBox('centro_custo',{...centro,lock,busy,falta:d?!d.centro_custo&&!d.centro_custo_herdado:null}),
   // Serviço não tem categoria (como o select antigo de Características, que ficava escondido).
-  categoria:product.kind==='service'?'':p2MenuBox('categoria',{text:categoria||'Sem categoria',grey:!categoria,title:'A categoria do produto no ERP (a do filtro Categoria e do "Alterar categoria" da Configuração).',lock,busy}),
+  categoria:product.kind==='service'?'':p2MenuBox('categoria',{text:categoria||'Sem categoria',grey:!categoria,title:'A categoria do produto no ERP (a do filtro Categoria e do "Alterar categoria" da Configuração).',lock,busy,falta:!categoria}),
   // A linha que vale é a que o DaVinci leu agora (p2VendaLock: sem linha, ou centro de outro departamento).
-  categoria_venda:p2MenuBox('categoria_venda',{...venda,lock:lock||vendaLock,busy}),
-  tag_envio:p2MenuBox('tag_envio',{text:tag||'—',grey:!tag,title:'O fim do código do produto. Trocar a tag troca o código (como a troca de tag da Configuração).',lock,busy}),
+  categoria_venda:p2MenuBox('categoria_venda',{...venda,lock:lock||vendaLock,busy,falta:d?!linha?.categoria_venda:null,dica:P2_DICA_LINHA}),
+  tag_envio:p2MenuBox('tag_envio',{text:tag||'—',grey:!tag,title:'O fim do código do produto. Trocar a tag troca o código (como a troca de tag da Configuração).',lock,busy,falta:!tag}),
   condicao:p2MenuBox('condicao',{...p2CondicaoValue(product,d,busy),title:P2_CONDICAO_NOTA,lock,busy,arrow:false}),
  };
 }
@@ -631,7 +795,7 @@ async function p2ChooseTag(sku,value){
 }
 // Depois da troca: avisa e reabre pelo código novo (o ERP pode levar até ~1 hora para tê-lo).
 async function p2Renamed(from,to){
- for(const cache of [fullProducts,productRulesData])delete cache[from];
+ for(const cache of [fullProducts,productRulesData,productQuadrosData])delete cache[from];
  editingProduct=to;await refresh().catch(()=>{});
  if(editingProduct===to&&state.products.some(p=>p.sku===to)){message(`O código mudou: ${from} → ${to}. O cadastro foi aberto pelo código novo.`);return;}
  if(editingProduct===to){editingProduct='';render();}
@@ -700,6 +864,11 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape'&&p2Menu.campo&&!p2Me
 // Mesmas regras de edição do campo de antes: só leitura no modo Consulta; fora dele, vai só quando a
 // pessoa mexe (productSavePayload), para as duas casas da tela nunca cortarem as outras.
 const p2Money=v=>v===null||v===undefined||v===''?'':Number.isFinite(Number(v))?p2Num(Number(v)):String(v);
+// M-125: Custo (R$) obrigatório (em branco ou zero = vermelho, com a dica enquanto vazio).
+function productCostCell(product,consulta){
+ const value=p2Money(product.cost_price),vazio=p2SemNumero(value),dica=vazio?` title="${esc(P2_DICA_BLING)}"`:'';
+ return `<label${dica}>Custo (R$) *<input name="cost_price" inputmode="decimal" autocomplete="off" maxlength="20" value="${esc(value)}" data-p2-conta="numero" data-p2-dica="${esc(P2_DICA_BLING)}"${dica}${p2Marca(vazio)}${consulta?' readonly':''}></label>`;
+}
 function productDetailsForm(){
  if(!ensureFullProduct(editingProduct))return `<section class="panel"><p class="source-line">Abrindo ${esc(editingProduct)}…</p></section>`;
  const product=state.products.find(p=>p.sku===editingProduct);
@@ -715,8 +884,9 @@ function productDetailsForm(){
   ...productReferenceCells(product),
   ...productMeasureCells(product),
   ...productRulesCells(product),
-  custo:`<label>Custo (R$)<input name="cost_price" inputmode="decimal" autocomplete="off" maxlength="20" value="${esc(p2Money(product.cost_price))}"${consulta?' readonly':''}></label>`,
+  custo:productCostCell(product,consulta),
   ...menus,
+  fotos_medidas:productQuadroMedidas(product),
  };
  // M-110 (27/11/2026): sem a frase do rodapé ("Pedidos registrados preservam…"); fora do modo Consulta
  // o botão de salvar de baixo continua.
@@ -729,7 +899,7 @@ function productDetailsForm(){
 }
 document.addEventListener('click',e=>{
  const edit=e.target.closest('[data-edit-product]'),tab=e.target.closest('[data-product-edit-tab]');
- if(edit){editingProduct=edit.dataset.editProduct;productEditTab='characteristics';for(const id in productMediaData)delete productMediaData[id];for(const sku in productRulesData)delete productRulesData[sku];p2Close(false);render();document.getElementById('product-edit-form')?.scrollIntoView({behavior:'smooth'});}
+ if(edit){editingProduct=edit.dataset.editProduct;productEditTab='characteristics';for(const id in productMediaData)delete productMediaData[id];for(const sku in productRulesData)delete productRulesData[sku];for(const sku in productQuadrosData)delete productQuadrosData[sku];productAdSaving.clear();p2Close(false);render();document.getElementById('product-edit-form')?.scrollIntoView({behavior:'smooth'});}
  if(tab){productEditTab=tab.dataset.productEditTab;const f=document.getElementById('product-edit-form');for(const n of f.querySelectorAll('[data-product-section]'))n.hidden=n.dataset.productSection!==productEditTab;for(const b of f.querySelectorAll('[data-product-edit-tab]')){const active=b===tab;b.classList.toggle('active',active);b.setAttribute('aria-selected',String(active));}}
  if(e.target.closest('#product-edit-cancel')){editingProduct='';p2Close(false);render();}
  if(e.target.closest('#product-rename-open'))openProductRename();

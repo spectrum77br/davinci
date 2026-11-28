@@ -140,6 +140,8 @@ async function setup(overrides={},address='http://127.0.0.1:8765') {
   dom.window.fetch=async (url,options)=>{
     // M-74: o cadastro do produto lê a Margem mín/DUIMP do DaVinci; sem resposta, os campos ficam travados.
     if(String(url).startsWith('/api/produto-regras/'))return {ok:false,status:503,json:async()=>({})};
+    // M-126: os quadros Fotos medidas / Fotos salvado também vêm do DaVinci; sem ele, "—".
+    if(String(url).startsWith('/api/produto-midias/'))return {ok:false,status:503,json:async()=>({})};
     assert.ok(url.startsWith('/api/erp-local/'));
     if(options?.method==='POST')requests.push(JSON.parse(options.body));
     return {ok:true,status:200,json:async()=>options?.method==='POST'?(url.endsWith('/price-preview')?snapshot.price_preview:{replayed:false}):url.includes('/reference/')?{items:[],total:0,offset:0,limit:50}:snapshot};
@@ -405,19 +407,21 @@ test('M-70: the product editor shows only the clean head and its tabs, without t
   assert.deepEqual([...form.querySelectorAll('[data-product-edit-tab]')].map(b=>b.textContent),['Características']);
   assert.deepEqual([...form.querySelectorAll('[data-product-section]')].map(s=>s.dataset.productSection),['characteristics']);
   const rows=[...form.querySelectorAll('.product-head-row')];
+  // M-126: "Fotos medidas" na linha do título DIMENSÕES (antes das quatro medidas).
   assert.deepEqual(rows.map(r=>[...r.querySelectorAll('[data-campo]')].map(c=>c.dataset.campo)),[
     ['nome','cor','formato','codigo','situacao'],
-    ['ean','modelo','certificado','numero','validade','comprimento','largura','altura','peso'],
+    ['ean','modelo','certificado','numero','validade','fotos_medidas','comprimento','largura','altura','peso'],
     ['centro_custo','categoria','categoria_venda','tag_envio','condicao','custo','condicao_especial','duimp_padrao']]);
   assert.equal(form.querySelector('.product-head [data-campo=nome] input[name=name]').value,'A17 Preto');
   assert.match(form.querySelector('[data-campo=codigo]').textContent,/Código \(SKU\)/);assert.equal(form.querySelector('[data-campo=codigo] input').value,'dg053.sp');
   assert.equal(form.querySelector('[data-campo=situacao] [name=status]').checked,true);
   // VENDA: as 4 primeiras são os menus da M-73; depois a Condição (M-122, no lugar da Margem mín), o
   // Custo (R$) da M-109, a Condição de venda (ex-Condição especial, M-123) e a DUIMP.
-  assert.deepEqual(['centro_custo','categoria','categoria_venda','tag_envio'].map(campo=>form.querySelector(`[data-campo=${campo}] label`).firstChild.textContent),['Centro de custo','Categoria','Categoria de venda','Tag de envio']);
+  // M-125: os obrigatórios com " *".
+  assert.deepEqual(['centro_custo','categoria','categoria_venda','tag_envio'].map(campo=>form.querySelector(`[data-campo=${campo}] label`).firstChild.textContent),['Centro de custo *','Categoria *','Categoria de venda *','Tag de envio *']);
   // M-73: o select de Categoria saiu de Características (foi para a linha 2).
   assert.equal(form.querySelector('[name=product_category]'),null);
-  assert.deepEqual(['condicao','custo','condicao_especial','duimp_padrao'].map(campo=>form.querySelector(`[data-campo=${campo}] label`).firstChild.textContent),['Condição','Custo (R$)','Condição de venda','DUIMP padrão']);
+  assert.deepEqual(['condicao','custo','condicao_especial','duimp_padrao'].map(campo=>form.querySelector(`[data-campo=${campo}] label`).firstChild.textContent),['Condição','Custo (R$) *','Condição de venda','DUIMP padrão *']);
   assert.equal(form.querySelector('[data-campo=margem_min]'),null);assert.doesNotMatch(form.textContent,/Margem mín/);
   const characteristics=form.querySelector('[data-product-section=characteristics]');
   assert.equal(characteristics.querySelector('.product-grid'),null);
@@ -510,7 +514,8 @@ test('M-71: the first row reads EAN, model and certificate from the Tabela de Pr
   const values=d=>row(d).map(c=>c.querySelector('input').value);
   const fresh=fullProduct();fresh.price_table={...fresh.price_table,certificate_valid_until:'20/02/2028',pricing_id:'7b0c2c1e-8f0e-4c55-9a51-2f0b8a3c1d10'};
   const {dom,document:d,requests}=await open(fresh);
-  assert.deepEqual(row(d).map(c=>c.querySelector('label').firstChild.textContent),['EAN','Modelo','Certificado','Número','Validade']);
+  // M-125: Modelo, Certificado, Número e Validade obrigatórios (" *"); o EAN não.
+  assert.deepEqual(row(d).map(c=>c.querySelector('label').firstChild.textContent),['EAN','Modelo *','Certificado *','Número *','Validade *']);
   assert.deepEqual([...d.querySelectorAll('.product-head-row[data-linha="1"]>[data-campo]')].map(c=>c.querySelector('label').firstChild.textContent),['Nome *','Cor','Formato','Código (SKU)','Situação']);
   assert.deepEqual(values(d),['7908855913175','A17 Pro Max','Anatel','07197-26-18234','20/02/2028']);
   for(const input of row(d).map(c=>c.querySelector('input'))){assert.equal(input.disabled,true);assert.equal(input.name,'');assert.equal(input.placeholder,'');}
@@ -537,10 +542,12 @@ test('M-72: the third row edits the stored measures in cm and keeps the untouche
   dom.window.HTMLElement.prototype.scrollIntoView=()=>{};
   d.querySelector('nav [data-page=products]').click();d.querySelector('[data-edit-product]').click();
   // M-112: as quatro medidas no grupo DIMENSÕES; Fotos e Embalagem foram para MARKETING (Características).
-  const cells=[...d.querySelectorAll('.product-group[data-grupo=dimensoes] [data-campo]')];
+  // M-124: a caixa Real (a primeira) é o campo de sempre; M-125: " *" no rótulo da medida.
+  const cells=[...d.querySelectorAll('.product-group[data-grupo=dimensoes] .product-group-cells>[data-campo]')];
   assert.deepEqual(cells.map(c=>[c.querySelector('label').firstChild.textContent,c.querySelector('input').name,c.querySelector('input').value]),
-    [['Comprimento (cm)','length_cm','17'],['Largura (cm)','width_cm','9'],['Altura (cm)','height_cm','5'],['Peso (kg)','gross_weight_kg','0.45']]);
-  assert.deepEqual([...d.querySelectorAll('[data-product-section=characteristics] .product-group[data-grupo=marketing] [data-campo]')].map(c=>c.dataset.campo),['fotos','embalagem']);
+    [['Comprimento (cm) *','length_cm','17'],['Largura (cm) *','width_cm','9'],['Altura (cm) *','height_cm','5'],['Peso (kg) *','gross_weight_kg','0.45']]);
+  // M-126: o terceiro quadro, Fotos salvado, logo depois de Embalagem.
+  assert.deepEqual([...d.querySelectorAll('[data-product-section=characteristics] .product-group[data-grupo=marketing] [data-campo]')].map(c=>c.dataset.campo),['fotos','embalagem','fotos_salvado']);
   assert.equal(d.querySelector('.product-head [data-campo=fotos],.product-head [data-campo=embalagem],[data-campo=vazio]'),null);
   assert.equal(d.querySelector('[name=net_weight_kg]'),null);
   const form=d.querySelector('#product-edit-form');
@@ -666,8 +673,8 @@ test('M-74/M-122/M-123: VENDA shows Condição de venda and DUIMP padrão from t
   // M-122: no grupo VENDA, a Condição no lugar da Margem mín; depois o Custo (R$) da M-109.
   const row=[...e.document.querySelectorAll('.product-group[data-grupo=venda] [data-campo]')];
   assert.deepEqual(row.map(c=>c.dataset.campo),['centro_custo','categoria','categoria_venda','tag_envio','condicao','custo','condicao_especial','duimp_padrao']);
-  assert.deepEqual(row.slice(0,4).map(c=>c.querySelector('label').firstChild.textContent),['Centro de custo','Categoria','Categoria de venda','Tag de envio']);
-  assert.deepEqual([4,6,7].map(i=>row[i].querySelector('label').firstChild.textContent),['Condição','Condição de venda','DUIMP padrão']);
+  assert.deepEqual(row.slice(0,4).map(c=>c.querySelector('label').firstChild.textContent),['Centro de custo *','Categoria *','Categoria de venda *','Tag de envio *']);
+  assert.deepEqual([4,6,7].map(i=>row[i].querySelector('label').firstChild.textContent),['Condição','Condição de venda','DUIMP padrão *']);
   assert.equal(e.cell('margem_min'),null);assert.equal(e.document.querySelector('[data-p2-regra=margem_min]'),null);
   assert.doesNotMatch(e.document.querySelector('#product-edit-form').textContent,/Margem mín|Condição especial/);
   const duimp=e.input('duimp_padrao'),botao=e.cell('condicao_especial').querySelector('button');
@@ -865,7 +872,7 @@ test('M-73: row 2 starts with Centro de custo, Categoria, Categoria de venda and
   // O DaVinci recebe a linha (pricing_id) e a categoria do ERP para devolver o herdado e a categoria de venda.
   assert.deepEqual(e.mine('/api/produto-regras/').map(c=>[c.method,c.url]),[['GET','/api/produto-regras/dg019.ra%2Ba020.ra?linha=L19&categoria=Celular+Kit']]);
   const row=[...e.document.querySelectorAll('.product-group[data-grupo=venda] [data-campo]')].slice(0,4);
-  assert.deepEqual(row.map(c=>c.querySelector('label').firstChild.textContent),['Centro de custo','Categoria','Categoria de venda','Tag de envio']);
+  assert.deepEqual(row.map(c=>c.querySelector('label').firstChild.textContent),['Centro de custo *','Categoria *','Categoria de venda *','Tag de envio *']);
   // O exemplo do pedido: Celular | Celular Kit | Regular | .ra.
   assert.deepEqual(row.map(c=>c.querySelector('[data-p2-menu] span').textContent),['Celular','Celular Kit','Regular','.ra']);
   for(const c of row){const b=c.querySelector('[data-p2-menu]');assert.equal(b.type,'button');assert.equal(b.disabled,false,c.dataset.campo);assert.equal(b.getAttribute('aria-haspopup'),'true');assert.ok(b.querySelector('svg.p2-menu-seta'));assert.equal(b.name,'');}
@@ -1030,7 +1037,8 @@ test('M-73: Categoria de venda lists the active ones of the line department, ask
   assert.equal(e.caixa('categoria_venda').textContent,'Robusto');
   // Sem linha na Tabela de Preços: apagada, com a dica.
   const s=await menusEditor(kitUranyx({price_table:null}),{rules:regrasUranyx({linha:null,centro_custo_herdado:{id:'CEL',nome:'Celular'},centro_custo_origem:'da categoria Celular Kit'})});
-  assert.equal(s.caixa('categoria_venda').disabled,true);assert.equal(s.caixa('categoria_venda').title,'Produto sem linha na Tabela de Preços');assert.equal(s.caixa('categoria_venda').textContent,'—');
+  // M-125: vazia, a dica de hoje ganha a frase do obrigatório.
+  assert.equal(s.caixa('categoria_venda').disabled,true);assert.equal(s.caixa('categoria_venda').title,'Produto sem linha na Tabela de Preços\nObrigatório. Vem da linha da Tabela de Preços.');assert.equal(s.caixa('categoria_venda').textContent,'—');
   assert.match(s.caixa('centro_custo').title,/Em branco: usa Celular \(da categoria Celular Kit\)/);
   assert.equal(s.mine('/api/produto-regras/')[0].url,'/api/produto-regras/dg019.ra%2Ba020.ra?categoria=Celular+Kit');
   // Centro escolhido diferente do departamento da linha: travada (não muda o departamento da linha).
@@ -1249,7 +1257,7 @@ test('M-109: Custo (R$) right after the Condição (M-122) shows cost_price with
   const venda=[...d.querySelectorAll('.product-group[data-grupo=venda] [data-campo]')].map(c=>c.dataset.campo),at=venda.indexOf('condicao');
   assert.deepEqual(venda.slice(at,at+3),['condicao','custo','condicao_especial']);
   const cell=d.querySelector('[data-campo=custo]');assert.ok(cell.classList.contains('product-head-cell'));
-  assert.equal(cell.querySelector('label').firstChild.textContent,'Custo (R$)');
+  assert.equal(cell.querySelector('label').firstChild.textContent,'Custo (R$) *');
   const custo=()=>d.querySelector('[data-campo=custo] input');
   assert.equal(custo().value,'630,00');assert.equal(custo().readOnly,false);
   // A aba Estoque saiu inteira (o custo veio para cá).
@@ -1464,7 +1472,8 @@ test('M-121: z0400 in Produtos 2 (modo Consulta) — on the product line only th
   assert.deepEqual([...form.querySelectorAll('.product-group-title')].filter(shown).map(t=>t.textContent),['CERTIFICADO','DIMENSÕES','VENDA']);
   const aba=form.querySelector('[data-product-section=characteristics]');
   assert.doesNotMatch(aba.textContent,/MARKETING/i);
-  assert.deepEqual([...aba.querySelectorAll('[data-campo]')].map(c=>c.dataset.campo),['fotos','embalagem']);
+  // M-126: + Fotos salvado, o terceiro quadro da linha.
+  assert.deepEqual([...aba.querySelectorAll('[data-campo]')].map(c=>c.dataset.campo),['fotos','embalagem','fotos_salvado']);
   assert.ok(aba.querySelector('.product-group-cells').nextElementSibling.classList.contains('product-descricao-curta'));
   assert.deepEqual([...form.querySelectorAll('[data-product-edit-tab]')].map(b=>b.textContent),['Características']);
   // O clique faz o mesmo de antes: volta à lista (com a busca), sem sobrar Fechar no alto.
@@ -1596,24 +1605,354 @@ test('M-112: the head grouped by affinity — row 1 without a title, CERTIFICADO
   assert.equal(rows.length,3);
   assert.equal(rows[0].querySelector('.product-group-title'),null);
   assert.deepEqual([...rows[0].children].map(c=>c.dataset.campo),['nome','cor','formato','codigo','situacao']);
-  const grupos=row=>[...row.children].map(g=>[g.dataset.grupo,g.querySelector(':scope>.product-group-title').textContent,[...g.querySelectorAll('[data-campo]')].map(c=>c.dataset.campo)]);
-  assert.deepEqual(grupos(rows[1]),[['certificado','CERTIFICADO',['ean','modelo','certificado','numero','validade']],['dimensoes','DIMENSÕES',['comprimento','largura','altura','peso']]]);
-  assert.deepEqual(grupos(rows[2]),[['venda','VENDA',['centro_custo','categoria','categoria_venda','tag_envio','condicao','custo','condicao_especial','duimp_padrao']]]);
+  // M-126: o título de cada grupo numa faixa (.product-group-head); a de DIMENSÕES leva "Fotos medidas".
+  const grupos=row=>[...row.children].map(g=>[g.dataset.grupo,g.querySelector(':scope>.product-group-head>.product-group-title').textContent,[...g.querySelectorAll(':scope>.product-group-head>[data-campo]')].map(c=>c.dataset.campo),[...g.querySelectorAll(':scope>.product-group-cells>[data-campo]')].map(c=>c.dataset.campo)]);
+  assert.deepEqual(grupos(rows[1]),[['certificado','CERTIFICADO',[],['ean','modelo','certificado','numero','validade']],['dimensoes','DIMENSÕES',['fotos_medidas'],['comprimento','largura','altura','peso']]]);
+  assert.deepEqual(grupos(rows[2]),[['venda','VENDA',[],['centro_custo','categoria','categoria_venda','tag_envio','condicao','custo','condicao_especial','duimp_padrao']]]);
   // O começo da aba Características: Fotos | Embalagem e, embaixo, a Descrição curta aberta. M-121: sem
   // o título MARKETING (nem o traço dele), logo abaixo das abas.
   const mk=d.querySelector('[data-product-section=characteristics]').firstElementChild;
   assert.equal(mk.dataset.grupo,'marketing');assert.equal(mk.querySelector('.product-group-title,h3'),null);
   assert.ok(mk.firstElementChild.classList.contains('product-group-cells'));
   assert.doesNotMatch(d.querySelector('[data-product-section=characteristics]').textContent,/MARKETING/i);
-  assert.deepEqual([...mk.querySelectorAll('.product-group-cells>[data-campo]')].map(c=>[c.dataset.campo,c.querySelector('label').firstChild.textContent]),[['fotos','Fotos'],['embalagem','Embalagem']]);
+  assert.deepEqual([...mk.querySelectorAll('.product-group-cells>[data-campo]')].map(c=>[c.dataset.campo,c.querySelector('label').firstChild.textContent]),[['fotos','Fotos'],['embalagem','Embalagem'],['fotos_salvado','Fotos salvado']]);
   assert.equal(e.selo('fotos').textContent,'3 fotos1 vídeo');
   const desc=mk.querySelector('.product-descricao-curta');
   assert.equal(desc.querySelector('.field-title').textContent,'Descrição curta');
   assert.ok(desc.querySelector('[data-rich-editor=short_description_html] [data-rich-body]'));
   assert.equal(desc.closest('details'),null,'sem a dobra de abrir e fechar');
-  assert.equal(head.querySelector('[data-campo=fotos],[data-campo=embalagem]'),null);
-  // Os rótulos de sempre; nenhum campo criado ou tirado por este pedido.
-  assert.deepEqual([...head.querySelectorAll('[data-campo] label')].filter(l=>l.closest('[data-campo]').parentElement.closest('[data-campo]')===null).map(l=>l.firstChild.textContent),['Nome *','Cor','Formato','Código (SKU)','Situação','EAN','Modelo','Certificado','Número','Validade','Comprimento (cm)','Largura (cm)','Altura (cm)','Peso (kg)','Centro de custo','Categoria','Categoria de venda','Tag de envio','Condição','Custo (R$)','Condição de venda','DUIMP padrão']);
+  assert.equal(head.querySelector('[data-campo=fotos],[data-campo=embalagem],[data-campo=fotos_salvado]'),null);
+  // Os rótulos de sempre (M-125: os 14 obrigatórios com " *"; M-126: + Fotos medidas no título DIMENSÕES).
+  assert.deepEqual([...head.querySelectorAll('[data-campo] label')].filter(l=>l.closest('[data-campo]').parentElement.closest('[data-campo]')===null).map(l=>l.firstChild.textContent),['Nome *','Cor','Formato','Código (SKU)','Situação','EAN','Modelo *','Certificado *','Número *','Validade *','Fotos medidas','Comprimento (cm) *','Largura (cm) *','Altura (cm) *','Peso (kg) *','Centro de custo *','Categoria *','Categoria de venda *','Tag de envio *','Condição','Custo (R$) *','Condição de venda','DUIMP padrão *']);
+});
+
+// M-124…M-126 (28/11/2026): no cadastro, cada medida com as caixas Real e Anúncio; os 14 campos
+// obrigatórios marcados (só na tela); os quadros Fotos medidas e Fotos salvado, por produto.
+const NOMES_ANUNCIO={comprimento_anuncio_cm:'Comprimento anúncio (cm)',largura_anuncio_cm:'Largura anúncio (cm)',altura_anuncio_cm:'Altura anúncio (cm)',peso_anuncio_kg:'Peso anúncio (kg)'};
+const regrasM124=(extra={})=>({...regrasVazias,comprimento_anuncio_cm:null,largura_anuncio_cm:null,altura_anuncio_cm:null,peso_anuncio_kg:null,...extra});
+const pastaQuadro=(base,quadro)=>`/Produtos 2/Fotos por produto/${base}/${quadro==='medidas'?'Fotos medidas':'Fotos salvado'}`;
+const quadroM126=(base,quadro,extra={})=>({quadro,titulo:quadro==='medidas'?'Fotos medidas':'Fotos salvado',sku_base:base,fotos_path:null,fotos_url:null,fotos_count:null,videos_count:null,midias_contadas_em:null,pasta_destino:pastaQuadro(base,quadro),...extra});
+const midiasM126=(sku,base,{pode_editar=true,medidas={},salvado={}}={})=>({sku,sku_base:base,pode_editar,quadros:{medidas:quadroM126(base,'medidas',medidas),salvado:quadroM126(base,'salvado',salvado)}});
+// O PUT das medidas do anúncio como o servidor (routers/produto_regras._medida): vírgula ou ponto, milhar
+// com ponto; vazio apaga; texto que não é número ou negativo = 400 medida_invalida com o nome da caixa.
+function medidaComoServidor(campo,v){
+  const nome=NOMES_ANUNCIO[campo],naoNumero={erro:`${nome}: digite um número (ex.: 100,00).`};
+  if(v===null||(typeof v==='string'&&!v.trim()))return {v:null};
+  let t=String(v).trim().replace(/ /g,'');
+  if(t.includes(',')&&t.includes('.')){if(t.lastIndexOf(',')<t.lastIndexOf('.'))return naoNumero;t=t.replace(/\./g,'');}
+  t=t.replace(',','.');
+  if(!/^-?\d+(\.\d+)?$/.test(t))return naoNumero;
+  return Number(t)<0?{erro:`${nome}: não pode ser negativo.`}:{v:Number(t)};
+}
+async function cadastroM124(product,{rules,midias,midiasStatus=200,embedded=true,consulta,media=null,segurar=null}={}){
+  const ctx=await setup({products:[product],categories:categoriasM73,...(consulta?{consulta}:{})});
+  const w=ctx.dom.window,calls=[],posted=[];w.HTMLElement.prototype.scrollIntoView=()=>{};
+  const parent={postMessage:(m,origin)=>posted.push([JSON.parse(JSON.stringify(m)),origin])};
+  if(embedded){Object.defineProperty(w,'parent',{configurable:true,get:()=>parent});w.document.body.classList.add('embedded');}
+  const data=rules?JSON.parse(JSON.stringify(rules)):null,plain=w.fetch;
+  const reply=(st,body)=>({ok:st<400,status:st,json:async()=>JSON.parse(JSON.stringify(body??null))});
+  w.fetch=async(url,options={})=>{
+    url=String(url);const path=url.split('?')[0],method=options.method||'GET',body=options.body?JSON.parse(options.body):undefined;
+    if(path==='/api/produto-regras/lista')return reply(404,{});
+    if(!['/api/produto-regras/','/api/produto-midias/','/api/pricing/mega/products/'].some(p=>path.startsWith(p)))return plain(url,options);
+    calls.push({url,method,body,credentials:options.credentials});
+    if(path.startsWith('/api/produto-midias/'))return midiasStatus>=400||!midias?reply(midiasStatus>=400?midiasStatus:503,{detail:{code:'sem_permissao'}}):reply(200,midias);
+    if(path.startsWith('/api/pricing/mega/products/'))return media?reply(200,media):reply(404,{});
+    if(!data)return reply(503,{});
+    if(method==='PUT'){
+      if(segurar)await segurar;
+      for(const [k,v] of Object.entries(body)){
+        if(!(k in NOMES_ANUNCIO)){data[k]=v;continue;}
+        const r=medidaComoServidor(k,v);if(r.erro)return reply(400,{detail:{code:'medida_invalida',message:r.erro}});data[k]=r.v;
+      }
+    }
+    return reply(200,data);
+  };
+  ctx.document.querySelector('nav [data-page=products]').click();ctx.document.querySelector(`[data-edit-product="${product.sku}"]`).click();
+  await ticks();
+  const from=(m,source=parent,origin='http://127.0.0.1:8765')=>{const ev=new w.Event('message');Object.defineProperties(ev,{data:{value:m},source:{value:source},origin:{value:origin}});w.dispatchEvent(ev);};
+  const cell=campo=>ctx.document.querySelector(`[data-campo=${campo}]`);
+  const real=campo=>cell(campo).querySelector('.p2-medida-par [data-p2-medida-real] input');
+  const anuncio=campo=>cell(campo).querySelector('.p2-medida-par [data-p2-medida-anuncio]');
+  const change=(el,value)=>{el.value=value;el.dispatchEvent(new w.Event('change',{bubbles:true}));};
+  const type=(el,value)=>{el.value=value;el.dispatchEvent(new w.Event('input',{bubbles:true}));};
+  const selo=campo=>cell(campo).querySelector('.p2-midia, .p2-midia-none');
+  // A caixa de cada campo (input ou a caixa de menu) e a marca do obrigatório ("vazio", "ok" ou sem marca).
+  const caixa=campo=>campo in {comprimento:1,largura:1,altura:1,peso:1}?real(campo):cell(campo).querySelector('input,[data-p2-menu]');
+  const marca=campo=>caixa(campo).getAttribute('data-p2-obrigatorio');
+  return {...ctx,w,calls,posted,parent,data,from,cell,real,anuncio,change,type,selo,caixa,marca,notice:()=>ctx.document.getElementById('notice').textContent,puts:()=>calls.filter(c=>c.method==='PUT')};
+}
+const MEDIDAS=['comprimento','largura','altura','peso'];
+// O exemplo da M-124: b001 "Kit 6 Malas Lisa M2 - Branco", medidas 20, 15, 8 e 0,5 (mala, com linha e Modelo, sem certificado).
+const linhaB001={...linhaUranyx,id:'LB1',nome:'Kit 6 Malas Lisa M2',codigos:['b001'],departamento:'Mala',centro_custo_id:'MAL',centro_custo:'Mala',categoria_venda:'Kit 6 Malas'};
+const b001=(extra={})=>fullProduct({sku:'b001',name:'Kit 6 Malas Lisa M2 - Branco',cost_price:'150.0000',category:{version:1,id:'c1',path:[{name:'Malas'}]},details:{...fullDetails,length_cm:'20.000',width_cm:'15.000',height_cm:'8.000',gross_weight_kg:'0.500'},price_table:{line:'b001',line_name:'Kit 6 Malas Lisa M2',department:'Mala',pricing_id:'LB1',ean:'',certificate:'',certificate_number:'',certificate_valid_until:'',model:'M2',warranty_months:3,priority:'',photos_url:'',packaging_url:''},...extra});
+const regrasB001=(extra={})=>regrasM124({sku:'b001',sku_base:'b001',centro_custo_id:null,centro_custo:null,centro_custo_herdado:{id:'MAL',nome:'Mala'},centro_custo_origem:'do departamento da linha da Tabela de Preços',linha:JSON.parse(JSON.stringify(linhaB001)),duimp_herdada:'mala importada pela duimp 26BR0007777777-7',...extra});
+const semMedidas={...fullDetails,length_cm:null,width_cm:null,height_cm:null,gross_weight_kg:null};
+const z0400M125=()=>z0400Produto({cost_price:'1000.0000',details:{...semMedidas,status:'inactive'}});
+const regrasZ0400M125=()=>regrasM124(z0400Regras({duimp_herdada:null}));
+const dg115M125=(extra={})=>dg115({category:{version:1,path:[]},details:semMedidas,price_table:{line:'dg115',line_name:'Uranyx A17 Pro Max',department:'Celular',pricing_id:'L115',ean:'7908855913175',certificate:'Anatel',certificate_number:'25081-26-18234',certificate_valid_until:'20/02/2028',model:'USM003',warranty_months:12,priority:'ci',photos_url:'',packaging_url:''},...extra});
+const regrasDg115M125=()=>regrasM124(regrasDg115({linha:{...JSON.parse(JSON.stringify(linhaUranyx)),id:'L115',nome:'Uranyx A17 Pro Max',codigos:['dg115']}}));
+
+test('M-124: b001 — each measure keeps its label, gets the "Real | Anúncio" subtitle and two boxes; Real is the field of today (from Bling, locked in modo Consulta) and Anúncio comes empty from the DaVinci, white and typable',async()=>{
+  const e=await cadastroM124(b001(),{rules:regrasB001(),midias:midiasM126('b001','b001'),consulta:{active:true}});
+  const d=e.document;withRealCss(d);
+  const css=el=>e.w.getComputedStyle(el);
+  assert.deepEqual(MEDIDAS.map(c=>e.cell(c).querySelector('label').firstChild.textContent),['Comprimento (cm) *','Largura (cm) *','Altura (cm) *','Peso (kg) *']);
+  for(const campo of MEDIDAS){
+    const label=e.cell(campo).querySelector('label'),parts=[...label.children].map(c=>c.className);
+    // Rótulo, subtítulo (Real à esquerda, Anúncio à direita) e as duas caixas, nessa ordem.
+    assert.deepEqual(parts,['p2-medida-sub','p2-medida-par'],campo);
+    assert.deepEqual([...label.querySelector('.p2-medida-sub').children].map(s=>s.textContent),['Real','Anúncio']);
+    const caixas=[...label.querySelectorAll('.p2-medida-par input')];
+    assert.equal(caixas.length,2);assert.equal(caixas[0],e.real(campo));assert.equal(caixas[1],e.anuncio(campo));
+  }
+  // Real: o campo de hoje (mesmas colunas e valores, travado no modo Consulta, em cinza).
+  assert.deepEqual(MEDIDAS.map(c=>[e.real(c).name,e.real(c).type,e.real(c).value]),[['length_cm','number','20'],['width_cm','number','15'],['height_cm','number','8'],['gross_weight_kg','number','0.5']]);
+  for(const c of MEDIDAS){assert.equal(css(e.real(c)).pointerEvents,'none');assert.equal(css(e.real(c)).backgroundColor,'rgb(246, 247, 249)');}
+  // Anúncio: vazio em todos (nada copiado do Real), sem name, branco e digitável no modo Consulta.
+  assert.deepEqual(MEDIDAS.map(c=>[e.anuncio(c).name,e.anuncio(c).value,e.anuncio(c).disabled,e.anuncio(c).readOnly,e.anuncio(c).dataset.p2MedidaAnuncio]),[['','',false,false,'comprimento_anuncio_cm'],['','',false,false,'largura_anuncio_cm'],['','',false,false,'altura_anuncio_cm'],['','',false,false,'peso_anuncio_kg']]);
+  for(const c of MEDIDAS){const s=css(e.anuncio(c));assert.equal(s.pointerEvents,'auto');assert.equal(s.backgroundColor,'rgb(255, 255, 255)');assert.equal(e.anuncio(c).getAttribute('aria-label'),NOMES_ANUNCIO[e.anuncio(c).dataset.p2MedidaAnuncio]);}
+  assert.match(e.anuncio('comprimento').title,/Comprimento anúncio \(cm\): a medida que vai no anúncio \(opcional/);assert.match(e.anuncio('comprimento').title,/código b001 em todas as tags/);
+  // As oito caixas: mesma altura, letra e borda das outras, recuo de 4px; subtítulo 11px/400 cinza em linha de 12px.
+  for(const box of MEDIDAS.flatMap(c=>[e.real(c),e.anuncio(c)])){const s=css(box);assert.deepEqual([s.height,s.fontSize,s.borderTopWidth,s.borderRadius,s.paddingLeft,s.paddingRight],['28px','12px','0.75px','4px','4px','4px']);}
+  const sub=css(e.cell('comprimento').querySelector('.p2-medida-sub'));
+  assert.deepEqual([sub.display,sub.gridTemplateColumns,sub.gap,sub.fontSize,sub.fontWeight,sub.lineHeight,sub.color],['grid','repeat(2,minmax(0,1fr))','6px','11px','400','12px','rgb(107, 114, 128)']);
+  const par=css(e.cell('comprimento').querySelector('.p2-medida-par'));
+  assert.deepEqual([par.display,par.gridTemplateColumns,par.gap],['grid','repeat(2,minmax(0,1fr))','6px']);
+  // O administrador digita "100,00" no Anúncio do Comprimento e sai da caixa: grava SÓ essa chave, na hora.
+  e.change(e.anuncio('comprimento'),'100,00');await ticks();
+  assert.deepEqual(e.puts(),[{url:'/api/produto-regras/b001?linha=LB1&categoria=Malas',method:'PUT',body:{comprimento_anuncio_cm:'100,00'},credentials:'same-origin'}]);
+  assert.equal(e.anuncio('comprimento').value,'100,00');assert.equal(e.real('comprimento').value,'20');
+  assert.match(e.notice(),/Comprimento anúncio \(cm\) de b001: 100,00\./);
+  // Nada vai ao ERP (product.update) e o cadastro não fica "sujo".
+  assert.deepEqual(e.requests,[]);assert.notEqual(d.querySelector('#product-edit-form').dataset.dirty,'true');
+  // O mesmo número de outro jeito não grava de novo; em branco apaga.
+  e.change(e.anuncio('comprimento'),' 100 ');await ticks();
+  assert.equal(e.puts().length,1);assert.equal(e.anuncio('comprimento').value,'100,00');
+  e.change(e.anuncio('comprimento'),'  ');await ticks();
+  assert.deepEqual(e.puts().at(-1).body,{comprimento_anuncio_cm:null});assert.equal(e.anuncio('comprimento').value,'');
+  assert.match(e.notice(),/Comprimento anúncio \(cm\) de b001 em branco\./);
+  // Peso com vírgula; vazio que já era vazio não chama o DaVinci.
+  e.change(e.anuncio('peso'),'0,5');await ticks();
+  assert.deepEqual(e.puts().at(-1).body,{peso_anuncio_kg:'0,5'});assert.equal(e.anuncio('peso').value,'0,50');
+  const antes=e.puts().length;e.change(e.anuncio('altura'),'');await ticks();assert.equal(e.puts().length,antes);
+  // Texto que não é número (ou negativo): o DaVinci recusa, a caixa volta ao valor anterior e a tela diz o motivo.
+  e.change(e.anuncio('peso'),'abc');await ticks();
+  assert.equal(e.anuncio('peso').value,'0,50');assert.equal(e.notice(),'Peso anúncio (kg): digite um número (ex.: 100,00).');
+  assert.ok(d.getElementById('notice').classList.contains('error'));
+  e.change(e.anuncio('largura'),'-1');await ticks();
+  assert.equal(e.anuncio('largura').value,'');assert.equal(e.notice(),'Largura anúncio (cm): não pode ser negativo.');
+  assert.equal(e.data.largura_anuncio_cm,null);assert.equal(e.data.peso_anuncio_kg,0.5);
+  // Enter sai da caixa (sem enviar o formulário); Esc volta ao gravado.
+  const enter=new e.w.KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true});e.anuncio('altura').dispatchEvent(enter);assert.equal(enter.defaultPrevented,true);
+  e.anuncio('peso').value='9';e.anuncio('peso').dispatchEvent(new e.w.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));assert.equal(e.anuncio('peso').value,'0,50');
+  assert.deepEqual(e.requests,[]);
+});
+
+test('M-124: Salvar produto sends only the Real (as today) and never the Anúncio; who is not admin sees the Anúncio locked; without the DaVinci it stays locked and empty; a kit has its own',async()=>{
+  const e=await cadastroM124(b001(),{rules:regrasB001({comprimento_anuncio_cm:100,peso_anuncio_kg:0.5}),midias:midiasM126('b001','b001')});
+  assert.equal(e.anuncio('comprimento').value,'100,00');assert.equal(e.anuncio('peso').value,'0,50');assert.equal(e.anuncio('largura').value,'');
+  // A Real continua editável fora do modo Consulta e vai pelo "Salvar produto", como hoje.
+  const form=e.document.querySelector('#product-edit-form');
+  e.real('comprimento').value='21';
+  form.dispatchEvent(new e.w.Event('submit',{bubbles:true,cancelable:true}));await ticks();
+  assert.deepEqual(e.requests.map(r=>r.kind),['product.update']);
+  const data=e.requests[0].payload.data;
+  assert.equal(data.length_cm,'21');assert.equal(data.width_cm,'15.000');assert.equal(data.gross_weight_kg,'0.500');
+  for(const k of Object.keys(NOMES_ANUNCIO))assert.equal(k in data,false,k);
+  assert.doesNotMatch(JSON.stringify(e.requests),/anuncio/);
+  assert.equal(e.puts().length,0,'o Salvar produto não grava o Anúncio');
+  // Quem não é administrador vê o Anúncio travado (com o valor), e a dica diz por quê.
+  const viewer=await cadastroM124(b001(),{rules:regrasB001({comprimento_anuncio_cm:100,pode_editar:false}),midias:midiasM126('b001','b001')});
+  for(const c of MEDIDAS)assert.equal(viewer.anuncio(c).disabled,true);
+  assert.equal(viewer.anuncio('comprimento').value,'100,00');assert.match(viewer.anuncio('comprimento').title,/Só o administrador altera\./);
+  viewer.change(viewer.anuncio('comprimento'),'5');await ticks();assert.equal(viewer.puts().length,0);
+  // Sem resposta do DaVinci: travado e vazio, com a dica; a Real continua igual.
+  const off=await cadastroM124(b001(),{midias:midiasM126('b001','b001')});
+  for(const c of MEDIDAS){assert.equal(off.anuncio(c).disabled,true);assert.equal(off.anuncio(c).value,'');}
+  assert.match(off.anuncio('altura').title,/Não consegui ler do DaVinci agora/);assert.equal(off.real('altura').value,'8');
+  // O kit tem o seu (a chave do kit, pelo código dele).
+  const kit=await cadastroM124(kitUranyx(),{rules:regrasM124(regrasUranyx({altura_anuncio_cm:12.5})),midias:midiasM126('dg019.ra+a020.ra','dg019+a020')});
+  assert.equal(kit.anuncio('altura').value,'12,50');
+  kit.change(kit.anuncio('altura'),'13');await ticks();
+  assert.equal(kit.puts()[0].url,'/api/produto-regras/dg019.ra%2Ba020.ra?linha=L19&categoria=Celular+Kit');assert.deepEqual(kit.puts()[0].body,{altura_anuncio_cm:'13'});
+  // Serviço não tem medidas (nem as caixas novas).
+  const srv=await cadastroM124(fullProduct({sku:'srv.1',name:'Conserto',kind:'service'}),{rules:regrasM124(),midias:midiasM126('srv.1','srv.1')});
+  assert.equal(srv.document.querySelector('[data-p2-medida-anuncio],[data-campo=fotos_medidas]'),null);
+});
+
+test('M-124: when one Anúncio box finishes saving, what is being typed in another Anúncio box stays',async()=>{
+  let solta;const segurar=new Promise(r=>{solta=r;});
+  const e=await cadastroM124(b001(),{rules:regrasB001(),midias:midiasM126('b001','b001'),segurar});
+  e.change(e.anuncio('comprimento'),'100');
+  assert.equal(e.anuncio('comprimento').getAttribute('aria-busy'),'true');
+  e.anuncio('largura').focus();e.anuncio('largura').value='3';
+  solta();await ticks();
+  assert.equal(e.anuncio('comprimento').value,'100,00');assert.equal(e.anuncio('comprimento').hasAttribute('aria-busy'),false);
+  assert.equal(e.anuncio('largura').value,'3','o que a pessoa digita não é apagado');
+});
+
+test('M-125: the 14 required fields get " *" and the red border when empty, by the examples z0400, dg115.ci and b001; nothing else changes',async()=>{
+  const OBRIGATORIOS=['modelo','certificado','numero','validade','comprimento','largura','altura','peso','centro_custo','categoria','categoria_venda','tag_envio','custo','duimp_padrao'];
+  const vermelhos=e=>OBRIGATORIOS.filter(c=>e.marca(c)==='vazio');
+  // z0400 (inativo, sem linha na Tabela de Preços).
+  const z=await cadastroM124(z0400M125(),{rules:regrasZ0400M125(),midias:midiasM126('z0400','z0400'),consulta:{active:true}});
+  assert.deepEqual(vermelhos(z),['modelo','certificado','numero','validade','comprimento','largura','altura','peso','categoria_venda','tag_envio','duimp_padrao']);
+  assert.deepEqual(['centro_custo','categoria','custo'].map(c=>[z.marca(c),z.caixa(c).textContent||z.caixa(c).value]),[['ok','Celular'],['ok','Celular'],['ok','1.000,00']]);
+  assert.equal(z.caixa('categoria_venda').textContent,'—');assert.equal(z.caixa('tag_envio').textContent,'—');
+  // dg115.ci: só as quatro medidas e a Categoria ("Sem categoria").
+  const dg=await cadastroM124(dg115M125(),{rules:regrasDg115M125(),midias:midiasM126('dg115.ci','dg115')});
+  assert.deepEqual(vermelhos(dg),['comprimento','largura','altura','peso','categoria']);
+  assert.deepEqual([dg.caixa('modelo').value,dg.caixa('categoria').textContent,dg.caixa('categoria_venda').textContent,dg.caixa('tag_envio').textContent,dg.caixa('custo').value,dg.caixa('duimp_padrao').value,dg.caixa('duimp_padrao').placeholder],['USM003','Sem categoria','Regular','.ci','630,00','','celular importado pela duimp 26BR0003333333-3']);
+  // b001 (mala, medidas 20, 15, 8 e 0,5): só Certificado, Número, Validade e Tag de envio ("—").
+  const b=await cadastroM124(b001(),{rules:regrasB001(),midias:midiasM126('b001','b001')});
+  assert.deepEqual(vermelhos(b),['certificado','numero','validade','tag_envio']);
+  // " *" só nos 14; o resto sem (EAN, Cor, Formato, Código, Situação, Condição, Condição de venda).
+  const rotulos=[...b.document.querySelectorAll('.product-head [data-campo] label')].filter(l=>l.closest('[data-campo]').parentElement.closest('[data-campo]')===null).map(l=>l.firstChild.textContent.trim());
+  assert.deepEqual(rotulos.filter(t=>t.endsWith(' *')),['Nome *','Modelo *','Certificado *','Número *','Validade *','Comprimento (cm) *','Largura (cm) *','Altura (cm) *','Peso (kg) *','Centro de custo *','Categoria *','Categoria de venda *','Tag de envio *','Custo (R$) *','DUIMP padrão *']);
+  for(const campo of ['ean','cor','formato','codigo','situacao','condicao','condicao_especial'])assert.equal(b.cell(campo).querySelector('[data-p2-obrigatorio]'),null,campo);
+  // A caixa Anúncio nunca fica vermelha, nem vazia.
+  for(const c of MEDIDAS)assert.equal(z.anuncio(c).hasAttribute('data-p2-obrigatorio'),false);
+  // Sem o atributo required do HTML em lugar nenhum.
+  for(const e of [z,dg,b])assert.equal(e.document.querySelector('#product-edit-form [required]'),null);
+  // Só a cor da borda muda (rgb(220,38,38)); espessura, raio e fundo como hoje.
+  withRealCss(z.document);
+  const s=el=>z.w.getComputedStyle(el);
+  for(const campo of ['modelo','comprimento','categoria_venda','tag_envio','duimp_padrao']){const c=s(z.caixa(campo));assert.deepEqual([c.borderTopColor,c.borderTopWidth,c.borderRadius],['rgb(220, 38, 38)','0.75px','4px'],campo);}
+  assert.equal(s(z.caixa('modelo')).backgroundColor,'rgb(246, 247, 249)');assert.equal(s(z.caixa('duimp_padrao')).backgroundColor,'rgb(255, 255, 255)');
+  for(const campo of ['centro_custo','categoria','custo'])assert.equal(s(z.caixa(campo)).borderTopColor,'rgb(229, 231, 235)',campo);
+  for(const c of MEDIDAS)assert.equal(s(z.anuncio(c)).borderTopColor,'rgb(229, 231, 235)');
+});
+
+test('M-125: the hint only on the listed fields and only while empty; inherited values count as filled; what did not arrive is not marked',async()=>{
+  const z=await cadastroM124(z0400M125(),{rules:regrasZ0400M125(),midias:midiasM126('z0400','z0400'),consulta:{active:true}});
+  const cert='Lido da Tabela de Preços do DaVinci\nObrigatório. Vem da Tabela de Preços e de Importação › Certificações.';
+  // Modelo/Certificado/Número/Validade: a dica de hoje + a frase, na caixa e no bloco do campo.
+  for(const campo of ['modelo','certificado','numero','validade']){assert.equal(z.caixa(campo).title,cert,campo);assert.equal(z.cell(campo).querySelector('label').title,cert,campo);}
+  // Medidas: na caixa Real e no bloco dela (não no Anúncio); Custo idem quando vazio.
+  for(const c of MEDIDAS){assert.equal(z.real(c).title,'Obrigatório. Vem do Bling até a troca.');assert.equal(z.real(c).closest('[data-p2-medida-real]').title,'Obrigatório. Vem do Bling até a troca.');assert.doesNotMatch(z.anuncio(c).title,/Obrigatório/);}
+  // Categoria de venda: a dica de hoje + a frase.
+  assert.equal(z.caixa('categoria_venda').title,'Produto sem linha na Tabela de Preços\nObrigatório. Vem da linha da Tabela de Preços.');
+  assert.equal(z.cell('categoria_venda').querySelector('label').title,z.caixa('categoria_venda').title);
+  // Os outros obrigatórios ficam vermelhos sem frase nova (Tag de envio, DUIMP).
+  assert.doesNotMatch(z.caixa('tag_envio').title+z.caixa('duimp_padrao').title,/Obrigatório/);
+  // Preenchidos: sem a frase (a de hoje continua).
+  const dg=await cadastroM124(dg115M125(),{rules:regrasDg115M125(),midias:midiasM126('dg115.ci','dg115')});
+  assert.equal(dg.caixa('modelo').title,'Lido da Tabela de Preços do DaVinci');assert.equal(dg.cell('modelo').querySelector('label').hasAttribute('title'),false);
+  assert.doesNotMatch(dg.caixa('categoria_venda').title,/Obrigatório/);assert.equal(dg.cell('categoria_venda').querySelector('label').hasAttribute('title'),false);
+  assert.equal(dg.caixa('custo').hasAttribute('title'),false);assert.equal(dg.cell('custo').querySelector('label').hasAttribute('title'),false);
+  // Herdados contam como preenchidos: Centro de custo do departamento e a DUIMP da categoria de venda.
+  assert.ok(dg.caixa('centro_custo').classList.contains('is-herdado'));assert.equal(dg.marca('centro_custo'),'ok');
+  assert.equal(dg.marca('duimp_padrao'),'ok');
+  // Sem centro (nem herdado) e sem DUIMP (nem herdada): vermelhos.
+  const vazio=await cadastroM124(dg115M125(),{rules:regrasM124(regrasDg115({centro_custo_herdado:null,centro_custo_origem:null,duimp_herdada:null})),midias:midiasM126('dg115.ci','dg115')});
+  assert.equal(vazio.marca('centro_custo'),'vazio');assert.equal(vazio.marca('duimp_padrao'),'vazio');
+  // O que vem do DaVinci e não chegou (fora do ar) não é marcado; o que o ERP já tem, sim.
+  const off=await cadastroM124(z0400M125(),{midias:midiasM126('z0400','z0400')});
+  for(const campo of ['centro_custo','categoria_venda','duimp_padrao'])assert.equal(off.marca(campo),null,campo);
+  assert.equal(off.marca('categoria'),'ok');assert.equal(off.marca('tag_envio'),'vazio');assert.equal(off.marca('comprimento'),'vazio');
+  // A cópia antiga da Tabela de Preços, sem a Validade: não lida, sem marca (os outros, preenchidos).
+  const antiga=await cadastroM124(fullProduct(),{rules:regrasM124(),midias:midiasM126('dg053.sp','dg053')});
+  assert.equal(antiga.marca('validade'),null);assert.equal(antiga.caixa('validade').value,'');assert.equal(antiga.marca('modelo'),'ok');
+});
+
+test('M-125: the mark follows the value at once (fill → gone, empty → back), never blocks Salvar produto nor what saves at once, and fills nothing',async()=>{
+  const e=await cadastroM124(z0400M125(),{rules:regrasZ0400M125(),midias:midiasM126('z0400','z0400')});
+  const custo=e.caixa('custo');
+  e.type(custo,'0,00');assert.equal(e.marca('custo'),'vazio');assert.equal(custo.title,'Obrigatório. Vem do Bling até a troca.');assert.equal(e.cell('custo').querySelector('label').title,'Obrigatório. Vem do Bling até a troca.');
+  e.type(custo,'1.000,00');assert.equal(e.marca('custo'),'ok');assert.equal(custo.hasAttribute('title'),false);assert.equal(e.cell('custo').querySelector('label').hasAttribute('title'),false);
+  e.type(e.real('comprimento'),'20');assert.equal(e.marca('comprimento'),'ok');assert.equal(e.real('comprimento').hasAttribute('title'),false);assert.equal(e.real('comprimento').closest('[data-p2-medida-real]').hasAttribute('title'),false);
+  e.type(e.real('comprimento'),'0');assert.equal(e.marca('comprimento'),'vazio');assert.equal(e.real('comprimento').closest('[data-p2-medida-real]').title,'Obrigatório. Vem do Bling até a troca.');
+  e.type(e.real('comprimento'),'');assert.equal(e.marca('comprimento'),'vazio');
+  // DUIMP: digitou, some; apagou (sem herdada), volta. Grava como hoje, um campo de cada vez, com outros vazios.
+  const duimp=e.caixa('duimp_padrao');
+  e.type(duimp,'z0400 pela duimp 9');assert.equal(e.marca('duimp_padrao'),'ok');
+  e.change(duimp,'z0400 pela duimp 9');await ticks();
+  assert.deepEqual(e.puts().at(-1).body,{duimp_padrao:'z0400 pela duimp 9'});assert.equal(e.marca('duimp_padrao'),'ok');
+  e.type(e.caixa('duimp_padrao'),'');assert.equal(e.marca('duimp_padrao'),'vazio');
+  // Salvar produto com obrigatórios vazios: vai como hoje, sem trava e sem preencher nada.
+  e.type(e.real('comprimento'),'');
+  const form=e.document.querySelector('#product-edit-form');
+  form.dispatchEvent(new e.w.Event('submit',{bubbles:true,cancelable:true}));await ticks();
+  assert.deepEqual(e.requests.map(r=>r.kind),['product.update']);
+  const data=e.requests[0].payload.data;
+  // O Custo voltou ao que era (1.000,00): não vai, como hoje; as medidas apagadas vão vazias.
+  assert.equal(data.length_cm,null);assert.equal(data.width_cm,null);assert.equal('cost_price' in data,false);
+  assert.ok(!('model' in data)&&!('certificate' in data)&&!('duimp_padrao' in data));
+});
+
+test('M-126: z0400 without a line — Fotos and Embalagem stay off; Fotos medidas (on the DIMENSÕES title line, at the right) and Fotos salvado (after Embalagem) are on with "+ Adicionar" and open the same window by the code',async()=>{
+  const e=await cadastroM124(z0400M125(),{rules:regrasZ0400M125(),midias:midiasM126('z0400','z0400'),consulta:{active:true}});
+  const d=e.document;
+  // Uma chamada ao abrir o produto traz os dois quadros, com o login da pessoa.
+  assert.deepEqual(e.calls.filter(c=>c.url.startsWith('/api/produto-midias/')).map(c=>[c.url,c.method,c.credentials]),[['/api/produto-midias/z0400','GET','same-origin']]);
+  for(const campo of ['fotos','embalagem']){const b=e.selo(campo);assert.equal(b.disabled,true);assert.equal(b.title,'Produto sem linha na Tabela de Preços');}
+  // Fotos medidas: na faixa do título DIMENSÕES, depois do título, rótulo e botão.
+  const head=d.querySelector('.product-group[data-grupo=dimensoes]>.product-group-head');
+  assert.deepEqual([...head.children].map(c=>c.tagName==='H3'?c.textContent:c.dataset.campo),['DIMENSÕES','fotos_medidas']);
+  const medidas=e.selo('fotos_medidas');
+  assert.equal(e.cell('fotos_medidas').querySelector('label').firstChild.textContent,'Fotos medidas');
+  assert.equal(medidas.tagName,'BUTTON');assert.equal(medidas.type,'button');assert.equal(medidas.disabled,false);assert.ok(medidas.classList.contains('is-vazio'));assert.equal(medidas.textContent,'+ Adicionar');
+  assert.match(medidas.title,/Enviar as primeiras fotos de Fotos medidas\. Vale para o código z0400 em todas as tags\./);
+  // Fotos salvado: o terceiro quadro da linha, também em produto que não é salvado.
+  const mk=d.querySelector('[data-product-section=characteristics] .product-group[data-grupo=marketing]>.product-group-cells');
+  assert.deepEqual([...mk.children].map(c=>[c.dataset.campo,c.querySelector('label').firstChild.textContent,c.querySelector('label').className]),[['fotos','Fotos','p2-midia-cell'],['embalagem','Embalagem','p2-midia-cell'],['fotos_salvado','Fotos salvado','p2-midia-cell']]);
+  const salvado=e.selo('fotos_salvado');assert.equal(salvado.tagName,'BUTTON');assert.equal(salvado.textContent,'+ Adicionar');assert.ok(salvado.classList.contains('is-vazio'));
+  // Clicar pede à moldura a janela pelo código e pelo quadro (não pela linha); nada vai ao ERP.
+  salvado.click();medidas.click();
+  assert.deepEqual(e.posted,[[{tipo:'erp-abrir-midias',sku:'z0400',quadro:'salvado'},'http://127.0.0.1:8765'],[{tipo:'erp-abrir-midias',sku:'z0400',quadro:'medidas'},'http://127.0.0.1:8765']]);
+  assert.deepEqual(e.requests,[]);
+  // O que a janela muda volta: 2 fotos em "Fotos salvado" → "2 fotos"; Fotos medidas continua "+ Adicionar".
+  e.from({tipo:'erp-midias-produto-enviando',sku_base:'z0400',quadro:'salvado',ativo:true});
+  assert.equal(e.selo('fotos_salvado').textContent,'Enviando…');assert.equal(e.selo('fotos_medidas').textContent,'+ Adicionar');
+  e.from({tipo:'erp-midias-produto',sku_base:'z0400',quadro:'salvado',campos:{fotos_path:pastaQuadro('z0400','salvado'),fotos_url:'https://mega.nz/folder/s',fotos_count:2,videos_count:0,midias_contadas_em:'2026-11-28T12:00:00Z',outra:'x'}});
+  e.from({tipo:'erp-midias-produto-enviando',sku_base:'z0400',quadro:'salvado',ativo:false});
+  assert.equal(e.selo('fotos_salvado').textContent,'2 fotos');assert.ok(e.selo('fotos_salvado').classList.contains('is-ok'));
+  assert.equal(e.selo('fotos_salvado').title,'Pasta no MEGA: /Produtos 2/Fotos por produto/z0400/Fotos salvado');
+  assert.equal(e.selo('fotos_medidas').textContent,'+ Adicionar');
+  // Só da própria moldura (mesmo site e o próprio parent), do mesmo produto e de um quadro que existe.
+  e.from({tipo:'erp-midias-produto',sku_base:'z0400',quadro:'medidas',campos:{fotos_path:'/x',fotos_count:9}},{postMessage(){}});
+  e.from({tipo:'erp-midias-produto',sku_base:'z0400',quadro:'medidas',campos:{fotos_path:'/x',fotos_count:9}},e.parent,'https://outro.test');
+  e.from({tipo:'erp-midias-produto',sku_base:'dg115',quadro:'medidas',campos:{fotos_path:'/x',fotos_count:9}});
+  e.from({tipo:'erp-midias-produto',sku_base:'z0400',quadro:'fotos',campos:{fotos_path:'/x',fotos_count:9}});
+  assert.equal(e.selo('fotos_medidas').textContent,'+ Adicionar');
+  // Os quadros Fotos e Embalagem não ouvem estas mensagens.
+  assert.equal(e.selo('fotos').disabled,true);
+});
+
+test('M-126: the selos follow the Fotos rule (Ver pasta, Pasta vazia, fotos and vídeos); without permission "—"; outside the frame a link; dg115.ci and dg115.sp share them; the 3 group titles in one 34px strip',async()=>{
+  const cheio=midiasM126('dg115.ci','dg115',{medidas:{fotos_path:pastaQuadro('dg115','medidas'),fotos_url:'https://mega.nz/folder/m',fotos_count:3,videos_count:1},salvado:{fotos_path:pastaQuadro('dg115','salvado'),fotos_url:'https://mega.nz/folder/s',fotos_count:null,videos_count:null}});
+  const e=await cadastroM124(dg115M125(),{rules:regrasDg115M125(),midias:cheio});
+  assert.equal(e.selo('fotos_medidas').textContent,'3 fotos1 vídeo');assert.equal(e.selo('fotos_salvado').textContent,'Ver pasta');
+  assert.ok(e.selo('fotos_salvado').classList.contains('is-ver'));
+  e.from({tipo:'erp-midias-produto',sku_base:'dg115',quadro:'salvado',campos:{fotos_count:0,videos_count:0}});
+  assert.equal(e.selo('fotos_salvado').textContent,'Pasta vazia');assert.ok(e.selo('fotos_salvado').classList.contains('is-ambar'));
+  // dg115.sp lê os mesmos (o servidor responde pelo código sem a tag).
+  const sp=await cadastroM124(dg115M125({sku:'dg115.sp'}),{rules:regrasDg115M125(),midias:{...cheio,sku:'dg115.sp'}});
+  assert.equal(sp.calls.find(c=>c.url.startsWith('/api/produto-midias/')).url,'/api/produto-midias/dg115.sp');assert.equal(sp.selo('fotos_medidas').textContent,'3 fotos1 vídeo');
+  sp.selo('fotos_medidas').click();assert.deepEqual(sp.posted.at(-1)[0],{tipo:'erp-abrir-midias',sku:'dg115.sp',quadro:'medidas'});
+  // Quem só vê: sem pasta = "—" (sem clique); com pasta, abre para ver.
+  const viewer=await cadastroM124(dg115M125(),{rules:regrasDg115M125(),midias:midiasM126('dg115.ci','dg115',{pode_editar:false,medidas:{fotos_path:pastaQuadro('dg115','medidas'),fotos_url:'https://mega.nz/folder/m',fotos_count:1,videos_count:0}})});
+  assert.equal(viewer.selo('fotos_salvado').textContent,'—');assert.equal(viewer.selo('fotos_salvado').tagName,'SPAN');
+  assert.equal(viewer.selo('fotos_medidas').textContent,'1 foto');assert.equal(viewer.selo('fotos_medidas').tagName,'BUTTON');
+  // Sem permissão de ver (403) ou sem resposta do DaVinci: "—" nos dois.
+  for(const status of [403,503]){const x=await cadastroM124(dg115M125(),{rules:regrasDg115M125(),midias:cheio,midiasStatus:status});for(const c of ['fotos_medidas','fotos_salvado'])assert.equal(x.selo(c).textContent,'—',`${status} ${c}`);}
+  // Fora da moldura (o ERP direto em /erp): link para a pasta (https) ou "—"; nada é pedido à moldura.
+  const alone=await cadastroM124(dg115M125(),{rules:regrasDg115M125(),midias:cheio,embedded:false});
+  const link=alone.selo('fotos_medidas');assert.equal(link.tagName,'A');assert.equal(link.getAttribute('href'),'https://mega.nz/folder/m');assert.equal(link.target,'_blank');assert.match(link.rel,/noopener/);
+  assert.equal(alone.selo('fotos_salvado').tagName,'A');
+  const semPasta=await cadastroM124(dg115M125(),{rules:regrasDg115M125(),midias:midiasM126('dg115.ci','dg115'),embedded:false});
+  assert.equal(semPasta.selo('fotos_medidas').textContent,'—');link.click();assert.equal(alone.posted.length,0);
+  const ruim=await cadastroM124(dg115M125(),{rules:regrasDg115M125(),midias:midiasM126('dg115.ci','dg115',{medidas:{fotos_path:'/p',fotos_url:'javascript:alert(1)',fotos_count:1,videos_count:0}}),embedded:false});
+  assert.equal(ruim.selo('fotos_medidas').textContent,'—');
+  // Os três títulos de grupo na mesma faixa de 34px, com o traço embaixo e 8px depois.
+  withRealCss(e.document);
+  const faixas=[...e.document.querySelectorAll('.product-head .product-group-head')];
+  assert.deepEqual(faixas.map(f=>f.querySelector('h3').textContent),['CERTIFICADO','DIMENSÕES','VENDA']);
+  for(const f of faixas){const s=e.w.getComputedStyle(f);assert.deepEqual([s.height,s.display,s.alignItems,s.borderBottomWidth,s.borderBottomColor,s.marginBottom],['34px','flex','flex-end','0.75px','rgb(229, 231, 235)','8px']);}
+  const rotulo=e.w.getComputedStyle(e.cell('fotos_medidas').querySelector('label'));
+  assert.deepEqual([rotulo.display,rotulo.gap,rotulo.fontSize,rotulo.fontWeight],['flex','8px','11px','600']);
+  assert.equal(e.w.getComputedStyle(e.selo('fotos_medidas')).height,'28px');
 });
 
 test('product editing sends metadata with the current version and preserves GTIN as text',async()=>{

@@ -75,9 +75,11 @@ document.addEventListener('paste',e=>{
 // embaixo, na largura toda, a Descrição curta com o editor já aberto (sem a dobra).
 // M-121 (28/11/2026): sem o título MARKETING (e o traço dele): Fotos | Embalagem e a Descrição curta logo
 // abaixo das abas, iguais e na mesma ordem. O grupo continua (data-grupo=marketing), só sem título.
+// M-126 (28/11/2026): "Fotos salvado" é o terceiro quadro da linha, logo depois de Embalagem, com o mesmo
+// rótulo e botão (é do produto, não da linha da Tabela de Preços: product-details.js).
 function productCharacteristics(product){
  const d=product.details||{},media=productMediaCells(product);
- return `<section class="product-group" data-grupo="marketing"><div class="product-group-cells"><div class="product-head-cell" data-campo="fotos">${media.fotos}</div><div class="product-head-cell" data-campo="embalagem">${media.embalagem}</div></div><div class="product-descricao-curta"><p class="field-title">Descrição curta</p>${richEditor('short_description_html','Descrição curta',d.short_description_html)}</div></section>`;
+ return `<section class="product-group" data-grupo="marketing"><div class="product-group-cells"><div class="product-head-cell" data-campo="fotos">${media.fotos}</div><div class="product-head-cell" data-campo="embalagem">${media.embalagem}</div><div class="product-head-cell" data-campo="fotos_salvado">${media.fotos_salvado}</div></div><div class="product-descricao-curta"><p class="field-title">Descrição curta</p>${richEditor('short_description_html','Descrição curta',d.short_description_html)}</div></section>`;
 }
 // Só o que a tela tem (a Descrição curta); o resto do cadastro sai do produto carregado (productSavePayload).
 function readProductCharacteristics(form){
@@ -88,8 +90,9 @@ function readProductCharacteristics(form){
 document.addEventListener('change',e=>{
  if(e.target.name==='status'&&e.target.type==='checkbox'&&e.target.closest('#product-edit-form'))e.target.closest('label').querySelector('[data-status-label]').textContent=e.target.checked?'Ativado':'Inativo';
 });
-// O que grava na hora, fora do "Salvar produto" (M-73/M-74/M-107: Cor, VENDA), não deixa o cadastro "sujo".
-const productSavesApart='[data-p2-regra],[data-p2-menu-box],[data-p2-menu]';
+// O que grava na hora, fora do "Salvar produto" (M-73/M-74/M-107: Cor, VENDA; M-124: as caixas Anúncio
+// das medidas), não deixa o cadastro "sujo".
+const productSavesApart='[data-p2-regra],[data-p2-menu-box],[data-p2-menu],[data-p2-medida-anuncio]';
 document.addEventListener('input',e=>{const form=e.target.closest('#product-edit-form');if(form&&!e.target.closest(productSavesApart))form.dataset.dirty='true';});
 document.addEventListener('change',e=>{const form=e.target.closest('#product-edit-form');if(form&&!e.target.closest(productSavesApart))form.dataset.dirty='true';});
 // Edições só de clique (pôr ou tirar peça da Estrutura, M-111) não disparam input nem change, e também
