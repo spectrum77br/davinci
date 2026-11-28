@@ -84,6 +84,43 @@ def test_acoes_listadas_existem():
     assert faltando == []
 
 
+def test_sub_abas_de_cadastros_tem_nome():
+    """M-148 (28/11/2026): Cadastros virou grupo com 11 sub-abas em /cadastros/<sub-aba>. Cada uma
+    tem o nome dela no Histórico (o prefixo mais longo vence o "/cadastros" de antes); os endereços
+    antigos continuam com o nome de antes, para os registros antigos."""
+    assert {
+        caminho: nomes.tela_da_pagina(caminho)
+        for caminho in (
+            "/cadastros/categoria-venda",
+            "/cadastros/centro-custo",
+            "/cadastros/lojas-celular",
+            "/cadastros/lojas-email",
+            "/cadastros/lojas-servidor",
+            "/cadastros/marcas",
+            "/cadastros/produtos-categoria",
+            "/cadastros/produtos-condicoes",
+            "/cadastros/produtos-cor",
+            "/cadastros/redes-sociais",
+            "/cadastros/tag-envio",
+        )
+    } == {
+        "/cadastros/categoria-venda": "Cadastros › Categoria de venda",
+        "/cadastros/centro-custo": "Cadastros › Centro de custo",
+        "/cadastros/lojas-celular": "Cadastros › Lojas celular",
+        "/cadastros/lojas-email": "Cadastros › Lojas e-mail",
+        "/cadastros/lojas-servidor": "Cadastros › Lojas servidor",
+        "/cadastros/marcas": "Cadastros › Marcas",
+        "/cadastros/produtos-categoria": "Cadastros › Produtos categoria",
+        "/cadastros/produtos-condicoes": "Cadastros › Produtos condições",
+        "/cadastros/produtos-cor": "Cadastros › Produtos cor",
+        "/cadastros/redes-sociais": "Cadastros › Redes sociais",
+        "/cadastros/tag-envio": "Cadastros › Tag de envio",
+    }
+    assert nomes.tela_da_pagina("/cadastros") == "Cadastros › Cadastros"
+    assert nomes.tela_da_pagina("/cadastro-produtos") == "Cadastros › Produtos"
+    assert nomes.tela_da_pagina("/marcas") == "Cadastros › Marcas"
+
+
 @pytest.mark.asyncio
 async def test_toda_tabela_de_negocio_tem_o_gatilho(db):
     # O schema do conftest (DAVINCI_TEST_SCHEMA), não um nome fixo: cada lote

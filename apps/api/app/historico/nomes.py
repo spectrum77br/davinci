@@ -60,6 +60,21 @@ PAGINAS: dict[str, str] = {
     "/historico": "Integrações › Histórico",
     "/companies": "Cadastros › Empresas",
     "/cadastros": "Cadastros › Cadastros",
+    # M-148 (28/11/2026): Cadastros virou grupo com 11 sub-abas, cada uma em /cadastros/<sub-aba>
+    # (a tela Cadastros virou Lojas e-mail/celular/servidor e a de Cadastros › Produtos, Produtos
+    # categoria/condições/cor, Tag de envio e Categoria de venda). Os endereços de antes ficam
+    # para os registros antigos.
+    "/cadastros/categoria-venda": "Cadastros › Categoria de venda",
+    "/cadastros/centro-custo": "Cadastros › Centro de custo",
+    "/cadastros/lojas-celular": "Cadastros › Lojas celular",
+    "/cadastros/lojas-email": "Cadastros › Lojas e-mail",
+    "/cadastros/lojas-servidor": "Cadastros › Lojas servidor",
+    "/cadastros/marcas": "Cadastros › Marcas",
+    "/cadastros/produtos-categoria": "Cadastros › Produtos categoria",
+    "/cadastros/produtos-condicoes": "Cadastros › Produtos condições",
+    "/cadastros/produtos-cor": "Cadastros › Produtos cor",
+    "/cadastros/redes-sociais": "Cadastros › Redes sociais",
+    "/cadastros/tag-envio": "Cadastros › Tag de envio",
     "/store-info": "Cadastros › Lojas",
     "/admin/segments": "Cadastros › Segmentos",
     "/marcas": "Cadastros › Marcas",
