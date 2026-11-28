@@ -103,6 +103,12 @@ body[data-product-editor=true] header h1:before{content:none}
 .p2-menu{position:absolute;top:calc(100% + 4px);left:0;z-index:70;min-width:100%;width:max-content;max-width:min(280px,calc(100vw - 32px));max-height:320px;overflow:auto;padding:6px;border:1px solid rgb(229,231,235);border-radius:8px;background:#fff;box-shadow:0 10px 15px -3px rgba(0,0,0,.1),0 4px 6px -4px rgba(0,0,0,.1)}
 /* M-122 (28/11/2026): o menu da Condição com 280px de largura (na tela estreita, cabe na tela). */
 .p2-menu[data-p2-menu-box=condicao]{width:280px}
+/* M-142 (28/11/2026): Certificado (grupo CERTIFICADO) é uma caixa de menu como a Cor, e o menu dele tem
+   480px com rolagem, uma certificação por linha (o texto que não cabe corta com reticências; a linha
+   inteira fica na dica); a nota do alto quebra como nas outras. Na tela estreita, cabe na tela. */
+.product-head-cell[data-campo=certificado]{position:relative}
+.p2-menu[data-p2-menu-box=certificado]{width:480px;max-width:calc(100vw - 32px)}
+.p2-menu[data-p2-menu-box=certificado] .p2-menu-linha>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .p2-menu-nota{margin:0 0 4px;padding:4px 6px;font-size:11px;line-height:15px;color:rgb(107,114,128);white-space:normal}
 .p2-menu-nota.erro{color:#a13a2a;background:#fff0ec;border-radius:4px}
 .p2-menu-linha{display:flex;align-items:center;gap:8px;margin:0;padding:5px 6px;border-radius:4px;font-size:13px;line-height:18px;font-weight:400;color:rgb(15,23,42);cursor:pointer}
@@ -540,8 +546,9 @@ body[data-product-editor=true] header #product-edit-cancel{font-family:ui-sans-s
    vão) fica ACIMA do rótulo nos campos do CERTIFICADO, nunca entre o rótulo e a caixa, para as caixas
    dos dois grupos ficarem na mesma linha. */
 @media(min-width:1100px){.product-group[data-grupo=certificado]>.product-group-cells>.product-head-cell{padding-top:16px}}
-/* M-125 (28/11/2026): obrigatório vazio = só a cor da borda muda (espessura, raio e fundo como hoje). */
-#product-edit-form .product-head-cell input[data-p2-obrigatorio=vazio]:not([type=checkbox]):not([type=hidden]),#product-edit-form .product-head-cell .p2-menu-caixa[data-p2-obrigatorio=vazio]:not([aria-expanded=true]){border-color:rgb(220,38,38)}
+/* M-125 (28/11/2026) e M-141 (28/11/2026): o obrigatório vazio não tem mais borda vermelha — a caixa fica
+   igual à de um campo não obrigatório, em qualquer estado; o " *" no rótulo, a marca
+   data-p2-obrigatorio e as dicas continuam (product-details.js). */
 /* M-126 (28/11/2026): "Fotos medidas" encostado à direita na linha do título DIMENSÕES: o rótulo
    (11px/600) e, 8px depois, o botão de 28px igual ao de Fotos. "Fotos salvado" é o terceiro quadro da
    linha de Fotos e Embalagem (as mesmas regras deles). */

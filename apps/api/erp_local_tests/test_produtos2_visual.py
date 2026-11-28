@@ -494,18 +494,39 @@ def test_m124_real_e_anuncio_lado_a_lado_com_recuo_de_4px_e_sem_setinha():
     ) in css
 
 
-def test_m125_obrigatorio_vazio_so_muda_a_cor_da_borda():
+# M-141 (28/11/2026): a borda vermelha do obrigatório vazio saiu (pedido do dono: "Tire a marcação em
+# vermelho dos quadros"). A regra da M-125 foi apagada (pintar por cima com cor fixa mudaria a borda da
+# caixa com foco): nenhuma regra olha a marca data-p2-obrigatorio, e a caixa fica com a borda das outras
+# caixas do cadastro. O vermelho que não é de obrigatório (a lixeira da Estrutura) continua.
+def test_m141_obrigatorio_vazio_sem_borda_vermelha():
     css = _css()
-    regra = (
-        "#product-edit-form .product-head-cell input[data-p2-obrigatorio=vazio]:not([type=checkbox])"
-        ":not([type=hidden]),#product-edit-form .product-head-cell .p2-menu-caixa"
-        "[data-p2-obrigatorio=vazio]:not([aria-expanded=true])"
-    )
-    assert _regra(css, regra) == "border-color:rgb(220,38,38)"
-    # Mais forte que a borda das caixas do cadastro (1 id, 3 classes/atributos, 1 elemento), que vem antes.
+    assert "data-p2-obrigatorio=vazio]:not([type=checkbox])" not in css
+    assert "[data-p2-obrigatorio" not in css
+    assert css.count("rgb(220,38,38)") == 1
+    assert "border-radius:4px;background:none;color:rgb(220,38,38);" in css
+    # A borda de todas as caixas do cadastro (obrigatórias ou não) continua a mesma.
     caixas = "#product-edit-form .product-head-cell input:not([type=checkbox]):not([type=hidden]){height:28px"
-    assert css.index(caixas) < css.index(regra)
-    # Nada de `required` nem trava no "Salvar produto": isso está em ui.cjs (M-125).
+    assert caixas in css
+    assert "border:.75px solid rgb(229,231,235)" in _regra(css, ".p2-menu-caixa")
+    # O " *", a marca e as dicas continuam: isso está em ui.cjs (M-125/M-141).
+
+
+# M-142 (28/11/2026): o Certificado é uma caixa de menu (segura o menu como as outras) e o menu dele tem
+# 480px, com rolagem e uma certificação por linha; na tela estreita, cabe na tela. O Modelo digitável
+# usa a regra da DUIMP padrão (branca e clicável no modo Consulta).
+def test_m142_certificado_menu_de_480px_e_modelo_digitavel_no_modo_consulta():
+    css = _css()
+    assert _regra(css, ".product-head-cell[data-campo=certificado]") == "position:relative"
+    assert _regra(css, ".p2-menu[data-p2-menu-box=certificado]") == "width:480px;max-width:calc(100vw - 32px)"
+    assert _regra(css, ".p2-menu[data-p2-menu-box=certificado] .p2-menu-linha>span") == (
+        "min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"
+    )
+    assert "max-height:320px;overflow:auto" in _regra(css, ".p2-menu")
+    assert (
+        "#product-edit-form.read-only .p2-regra input:not(:disabled){pointer-events:auto;background:#fff;color:#21314b}"
+    ) in css
+    js = (STATIC / "product-details.js").read_text(encoding="utf-8")
+    assert '<label class="p2-regra"' in js[js.index("function productModeloInput") :]
 
 
 def test_m126_fotos_medidas_na_faixa_do_titulo_com_o_botao_de_fotos():
