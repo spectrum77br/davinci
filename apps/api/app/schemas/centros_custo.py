@@ -14,6 +14,9 @@ class CentroCustoOut(BaseModel):
     fixo: bool
     # A raiz de Cadastros › Segmentos (só os fixos têm; centro novo nasce sem).
     segment_id: UUID | None
+    # M-136: só para ver — a tabela de contas ligada ao centro ("Contas Celular"…), o mesmo texto
+    # da coluna "Tabela" de Cadastros › Produtos. Centro sem raiz (segment_id vazio): None.
+    tabela_contas: str | None = None
 
 
 class CentroCustoIn(BaseModel):

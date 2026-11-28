@@ -17,7 +17,8 @@ definePageMeta({
   permission: { resource: 'cadastro_produtos', action: 'view' },
 })
 
-type Centro = { id: string; nome: string; fixo: boolean; segment_id: string | null }
+// M-136: tabela_contas vem pronta do servidor ("Contas Celular"…), só para ver; sem raiz, vazio.
+type Centro = { id: string; nome: string; fixo: boolean; segment_id: string | null; tabela_contas?: string | null }
 type Uso = {
   categorias: number
   contas: number
@@ -161,26 +162,30 @@ async function confirmarExclusao() {
     </div>
 
     <!-- As letras de Cadastros › Produtos (as da Tabela de Preços › Contas): cabeçalho 11px
-         semibold, células 12px, bordas nas células e linhas da mesma altura (h-8). -->
+         semibold, células 12px, bordas nas células e linhas da mesma altura (h-8).
+         M-136: "Tabela de contas" (só texto, sem clique) entre Nome e Ações; Nome e Tabela de
+         contas com 40% cada, Ações com o resto. Vazio (centro sem raiz) aparece como "—". -->
     <div class="border rounded-lg overflow-auto max-h-[calc(100vh-220px)] max-w-3xl">
       <table class="w-full text-sm border-collapse">
         <thead class="sticky top-0 bg-muted z-10">
           <tr>
-            <th class="text-left px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border">Nome</th>
-            <th class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border w-20">Ações</th>
+            <th class="text-left px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border w-[40%]">Nome</th>
+            <th class="text-left px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border w-[40%]">Tabela de contas</th>
+            <th class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border">Ações</th>
           </tr>
         </thead>
         <tbody>
           <tr v-if="loading && !centros.length">
-            <td colspan="2" class="text-center py-6 text-xs text-muted-foreground">
+            <td colspan="3" class="text-center py-6 text-xs text-muted-foreground">
               <Loader2 class="inline h-4 w-4 animate-spin" /> carregando…
             </td>
           </tr>
           <tr v-else-if="!centros.length">
-            <td colspan="2" class="text-center py-6 text-xs text-muted-foreground">Nenhum centro de custo.</td>
+            <td colspan="3" class="text-center py-6 text-xs text-muted-foreground">Nenhum centro de custo.</td>
           </tr>
           <tr v-for="c in centros" :key="c.id" class="h-8 hover:bg-accent/30" :data-centro="c.nome">
             <td class="border border-border px-2 py-1 text-xs font-medium">{{ c.nome }}</td>
+            <td class="border border-border px-2 py-1 text-xs font-medium text-left" data-coluna="tabela-contas">{{ c.tabela_contas || '—' }}</td>
             <td class="border border-border px-1 py-1 text-center">
               <div v-if="isAdmin" class="flex gap-0.5 justify-center">
                 <button

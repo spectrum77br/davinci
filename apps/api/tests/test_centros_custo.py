@@ -115,6 +115,18 @@ async def test_lista_quem_ve_produtos(client, make_user, auth_as, base, db):
     mala = next(c for c in r.json() if c["nome"] == "Mala")
     assert mala["segment_id"] == str(base["raiz"]["Mala"].id)
     assert next(c for c in r.json() if c["nome"] == "Brinquedos")["segment_id"] is None
+    # M-136: a coluna "Tabela de contas" (só para ver) — o mesmo texto da coluna "Tabela" de
+    # Cadastros › Produtos; centro sem raiz vem vazio. Os campos de antes continuam iguais.
+    assert [(c["nome"], c["tabela_contas"]) for c in r.json()] == [
+        ("Celular", "Contas Celular"),
+        ("Eletro", "Contas Eletro"),
+        ("Mala", "Contas Mala"),
+        ("acessórios gerais", None),
+        ("Brinquedos", None),
+    ]
+    assert all(
+        set(c) == {"id", "nome", "fixo", "segment_id", "tabela_contas"} for c in r.json()
+    )
 
     auth_as(await make_user(permissions={"segmentos": {"view": True}}))
     r = await client.get(ROTA)
@@ -133,6 +145,7 @@ async def test_incluir_brinquedos_aparece_no_menu_sem_raiz(client, db, make_user
     assert r.status_code == 201, r.text
     novo = r.json()
     assert (novo["nome"], novo["fixo"], novo["segment_id"]) == ("Brinquedos", False, None)
+    assert novo["tabela_contas"] is None, "sem raiz, sem tabela de contas (a tela mostra —)"
     assert await _qtd_segmentos(db) == antes
     nomes = [c["nome"] for c in (await client.get(ROTA)).json()]
     assert nomes == ["Celular", "Eletro", "Mala", "Brinquedos"]
@@ -260,6 +273,10 @@ async def test_centro_novo_com_raiz_troca_o_nome_junto(client, db, make_user, au
     await db.commit()
     r = await client.patch(f"{ROTA}/{centro.id}", json={"nome": "Jogos"})
     assert r.status_code == 200, r.text
+    # M-136: com raiz, a tabela de contas acompanha o nome novo.
+    assert r.json()["tabela_contas"] == "Contas Jogos"
+    lista = {c["nome"]: c["tabela_contas"] for c in (await client.get(ROTA)).json()}
+    assert lista["Jogos"] == "Contas Jogos"
     segs = {s["id"]: s for s in (await client.get("/api/segments")).json()}
     assert (segs[str(raiz.id)]["name"], segs[str(raiz.id)]["slug"]) == ("Jogos", "brinquedos")
     r = await client.patch(f"/api/segments/{raiz.id}", json={"name": "Brinquedos e jogos"})

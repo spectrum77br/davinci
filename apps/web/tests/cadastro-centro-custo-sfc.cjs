@@ -61,13 +61,31 @@ const script = descriptor.scriptSetup.content
   assert.doesNotMatch(tpl, /Novo tipo/, 'sem + Novo tipo')
   assert.match(acoes, /<Button v-if="isAdmin" size="sm" data-acao="novo-cadastro"/, 'Novo cadastro azul (variante padrão) e só admin')
   const ths = [...tpl.matchAll(/<th\b[^>]*>([^<]*)<\/th>/g)]
-  assert.deepEqual(ths.map((m) => m[1]), ['Nome', 'Ações'], 'sem a coluna Tipo')
+  // M-136: "Tabela de contas" entre Nome e Ações, sem a coluna Tipo.
+  assert.deepEqual(ths.map((m) => m[1]), ['Nome', 'Tabela de contas', 'Ações'], 'sem a coluna Tipo')
   for (const m of ths) assert.match(m[0], /text-\[11px\] font-semibold leading-\[14px\]/, 'cabeçalho 11px semibold')
+  // Nome e Tabela de contas com a mesma largura (40% cada), à esquerda; Ações com o resto.
+  const thClasse = (i) => ths[i][0].match(/class="([^"]*)"/)[1].replace(/\s*w-\[40%\]/, '')
+  assert.match(ths[0][0], /w-\[40%\]/)
+  assert.match(ths[1][0], /w-\[40%\]/)
+  assert.equal(thClasse(1), thClasse(0), 'cabeçalho Tabela de contas igual ao de Nome')
+  assert.doesNotMatch(ths[2][0], /\bw-/, 'Ações fica com o resto')
   const linha = tpl.slice(tpl.indexOf('<tr v-for="c in centros"'), tpl.indexOf('</tr>', tpl.indexOf('<tr v-for="c in centros"')))
   assert.match(linha, /class="h-8 /, 'linhas da mesma altura')
-  assert.equal((linha.match(/class="border border-border [^"]*text-xs/g) || []).length, 1, 'Nome em text-xs com borda')
+  assert.equal((linha.match(/class="border border-border [^"]*text-xs/g) || []).length, 2, 'Nome e Tabela de contas em text-xs com borda')
+  // A célula da Tabela de contas: só o texto que veio do servidor, "—" quando vazio; sem campo,
+  // menu, link nem clique.
+  const celula = linha.match(/<td [^>]*data-coluna="tabela-contas"[^>]*>([\s\S]*?)<\/td>/)
+  assert.ok(celula, 'célula da Tabela de contas')
+  assert.equal(celula[1], "{{ c.tabela_contas || '—' }}")
+  assert.match(celula[0], /class="border border-border px-2 py-1 text-xs font-medium text-left"/, 'as letras da coluna Nome')
+  assert.doesNotMatch(celula[0], /@click|<input|<select|<a |NuxtLink|v-model/)
+  // + Novo cadastro e lápis continuam só com o nome.
+  const janela = tpl.slice(tpl.indexOf('data-janela="cadastro"'), tpl.indexOf('data-janela="excluir"'))
+  assert.equal((janela.match(/<input/g) || []).length, 1, 'só o campo Nome')
+  assert.doesNotMatch(janela, /<select|tabela_contas|Tabela de contas/)
   assert.match(linha, /<div v-if="isAdmin"[\s\S]*<Pencil[\s\S]*<Trash2/, 'lápis e lixeira, só admin')
-  for (const m of tpl.matchAll(/colspan="(\d+)"/g)) assert.equal(m[1], '2')
+  for (const m of tpl.matchAll(/colspan="(\d+)"/g)) assert.equal(m[1], '3')
   // As mesmas letras e o mesmo contorno de Cadastros › Produtos.
   const produtos = fs.readFileSync(path.join(__dirname, '../pages/cadastro-produtos.vue'), 'utf8')
   for (const trecho of [
@@ -100,10 +118,10 @@ const factory = new AsyncFunction(
 )
 
 const CENTROS = [
-  { id: 'cc-cel', nome: 'Celular', fixo: true, segment_id: 'r-cel' },
-  { id: 'cc-ele', nome: 'Eletro', fixo: true, segment_id: 'r-ele' },
-  { id: 'cc-mala', nome: 'Mala', fixo: true, segment_id: 'r-mala' },
-  { id: 'cc-brinq', nome: 'Brinquedos', fixo: false, segment_id: null },
+  { id: 'cc-cel', nome: 'Celular', fixo: true, segment_id: 'r-cel', tabela_contas: 'Contas Celular' },
+  { id: 'cc-ele', nome: 'Eletro', fixo: true, segment_id: 'r-ele', tabela_contas: 'Contas Eletro' },
+  { id: 'cc-mala', nome: 'Mala', fixo: true, segment_id: 'r-mala', tabela_contas: 'Contas Mala' },
+  { id: 'cc-brinq', nome: 'Brinquedos', fixo: false, segment_id: null, tabela_contas: null },
 ]
 const erro = (status, detail) => Object.assign(new Error(String(status)), { data: { detail } })
 
@@ -127,6 +145,8 @@ async function pagina({ role = 'admin', respostas = {} } = {}) {
   {
     const { p } = await pagina()
     assert.deepEqual(p.centros.value.map((c) => c.nome), ['Celular', 'Eletro', 'Mala', 'Brinquedos'])
+    // M-136: a tela mostra a tabela de contas como veio (vazio vira "—" no template).
+    assert.deepEqual(p.centros.value.map((c) => c.tabela_contas || '—'), ['Contas Celular', 'Contas Eletro', 'Contas Mala', '—'])
     assert.equal(p.isAdmin.value, true)
     const { p: q } = await pagina({ role: 'user' })
     assert.equal(q.isAdmin.value, false)

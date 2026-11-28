@@ -16,6 +16,10 @@ Regras (services/centros_custo.py):
   dizendo quantos de cada um;
 - centro novo nasce SEM raiz: não vira botão em tela nenhuma e ainda não recebe Categoria de
   venda (services/categorias_venda.centro_para_nova_categoria explica o porquê).
+
+M-136 (28/11/2026): cada centro vem também com `tabela_contas`, só para ver (coluna "Tabela de
+contas" da tela): "Contas " + nome quando tem raiz (o mesmo texto da coluna "Tabela" de
+Cadastros › Produtos); sem raiz, vazio (None). Nada muda no banco; os outros campos ficam iguais.
 """
 
 from __future__ import annotations
@@ -30,6 +34,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db import get_session, is_unique_violation
 from app.deps.auth import require_admin, require_permission
 from app.models import CentroCusto, Segment, User
+from app.routers.produto_cadastros import tabela_contas
 from app.schemas.centros_custo import CentroCustoIn, CentroCustoOut, UsoCentroOut
 from app.services import centros_custo as svc
 
@@ -39,7 +44,15 @@ _view = require_permission("cadastro_produtos", "view")
 
 
 def _out(c: CentroCusto) -> CentroCustoOut:
-    return CentroCustoOut(id=c.id, nome=c.nome, fixo=c.fixo, segment_id=c.segment_id)
+    # M-136: a coluna "Tabela de contas" (só para ver). tabela_contas só junta "Contas " ao nome,
+    # então a raiz é conferida aqui: centro sem raiz não tem tabela de contas.
+    return CentroCustoOut(
+        id=c.id,
+        nome=c.nome,
+        fixo=c.fixo,
+        segment_id=c.segment_id,
+        tabela_contas=tabela_contas(c.nome) if c.segment_id is not None else None,
+    )
 
 
 def _repetido(e: IntegrityError) -> HTTPException:
