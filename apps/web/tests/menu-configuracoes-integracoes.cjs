@@ -43,15 +43,27 @@ const rotulos = (tabs) => tabs.map((t) => t.label)
   assert.deepEqual(rotulos(nav.TABS_INTEGRACOES), ['Integrações', 'Sincronizações', 'Alertas', 'Histórico'])
   assert.deepEqual(nav.TABS_INTEGRACOES.map((t) => t.resource ?? t.soComChave),
     ['integracoes', 'sincronizacoes', 'alertas', 'historico'], 'mesmas permissões de antes')
-  // M-29 (24/11/2026): a aba Produtos entrou DEPOIS de Integrações; M-76 (25/11/2026): Centro
-  // de custo logo depois de Produtos, com a mesma permissão. Envios Threema vem antes de Integrações.
-  const [envios, integracoes, produtos, centro] = nav.TABS_CADASTROS.slice(-4)
-  assert.equal(integracoes.label, 'Integrações', 'Integrações vem antes de Produtos e Centro de custo')
+  // M-147 (28/11/2026): a primeira fileira de Cadastros em A–Z pelo nome da aba (localeCompare
+  // pt-BR: "E-mails" antes de "Empresas"; "Integrações" entre "Imobilizado" e "Legendas").
+  assert.deepEqual(rotulos(nav.TABS_CADASTROS), [
+    'Cadastros', 'Centro de custo', 'Contabilidade', 'E-mails', 'Empresas', 'Envios Threema', 'Imobilizado',
+    'Integrações', 'Legendas', 'Lojas', 'Marcas', 'Produtos', 'Redes Sociais', 'Segmentos',
+  ], 'Cadastros em ordem alfabética')
+  const aba = (label) => nav.TABS_CADASTROS.find((t) => t.label === label)
+  const [envios, integracoes, produtos, centro] = ['Envios Threema', 'Integrações', 'Produtos', 'Centro de custo'].map(aba)
+  // Só a ordem mudou: rota e permissão de cada aba são as de antes.
   assert.deepEqual([centro.label, centro.to, centro.resource], ['Centro de custo', '/cadastro-centro-custo', 'cadastro_produtos'])
   assert.equal(integracoes.abas, nav.TABS_INTEGRACOES)
+  assert.equal(integracoes.to, '/integrations')
   assert.deepEqual([produtos.label, produtos.to, produtos.resource], ['Produtos', '/cadastro-produtos', 'cadastro_produtos'])
-  // Envios Threema (tarefa 16): logo antes de Integrações, só para admin.
+  // Envios Threema (tarefa 16): só para admin.
   assert.deepEqual(envios, { to: '/envios-threema', label: 'Envios Threema', adminOnly: true })
+  // Quem vê só parte das abas: as dele, em A–Z entre si.
+  const parcial = P({ role: 'user', permissions: { segmentos: v, empresa: v, cadastro: v, email_padroes: v } })
+  assert.deepEqual(rotulos(nav.allowedTabs(nav.TABS_CADASTROS, parcial)), ['Cadastros', 'E-mails', 'Empresas', 'Imobilizado', 'Segmentos'])
+  assert.deepEqual(tos(nav.allowedTabs(nav.TABS_CADASTROS, ADMIN)).slice(0, 2), ['/cadastros', '/cadastro-centro-custo'], 'admin: começa em Cadastros')
+  // As outras fileiras seguem na ordem escrita (não são deste pedido).
+  assert.deepEqual(rotulos(nav.TABS_NF), ['NF (Faturador)', 'Faturamento NF'])
   assert.ok(tos(nav.allowedTabs(nav.TABS_CADASTROS, ADMIN)).includes('/envios-threema'))
   for (const u of [ADMIN_SEM_HISTORICO]) assert.ok(tos(nav.allowedTabs(nav.TABS_CADASTROS, u)).includes('/envios-threema'))
   for (const u of [GESTOR, SO_ALERTAS, COMUM, OPERADOR]) {
@@ -125,6 +137,8 @@ const rotas = (m) => m.visibleSections.value.flatMap((s) => s.items.map((i) => i
   assert.equal(cfgItem.to, '/configuracoes')
   assert.deepEqual(cfgItem.match, ['/configuracoes', '/users', '/permissoes', '/tarefas', '/faturas'])
   const cad = secao(adm, 'Cadastros').items.find((i) => i.label === 'Cadastros')
+  // M-147: o item abre a primeira aba em A–Z que a pessoa vê (era Empresas; agora Cadastros).
+  assert.equal(cad.to, '/cadastros')
   for (const r of ['/integrations', '/sincronizacoes', '/alertas', '/historico']) assert.ok(cad.match.includes(r), `Cadastros marcado em ${r}`)
 
   // Marcação do item certo em cada página.

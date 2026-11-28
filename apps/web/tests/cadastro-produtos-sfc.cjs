@@ -56,9 +56,10 @@ const transpile = (source, module = ts.ModuleKind.CommonJS) => ts.transpileModul
   const exp = {}
   new Function('exports', 'require', transpile(fs.readFileSync(path.join(__dirname, '../lib/navGroups.ts'), 'utf8')))(exp, require)
   const labels = exp.TABS_CADASTROS.map((t) => t.label)
-  // M-76: Centro de custo entrou logo depois de Produtos.
-  assert.deepEqual(labels.slice(-3), ['Integrações', 'Produtos', 'Centro de custo'], 'Produtos logo depois de Integrações')
-  const aba = exp.TABS_CADASTROS.at(-2)
+  // M-147: a fileira de Cadastros em A–Z; Produtos fica entre Marcas e Redes Sociais.
+  const i = labels.indexOf('Produtos')
+  assert.deepEqual(labels.slice(i - 1, i + 2), ['Marcas', 'Produtos', 'Redes Sociais'], 'Produtos no lugar da ordem alfabética')
+  const aba = exp.TABS_CADASTROS[i]
   assert.equal(aba.to, '/cadastro-produtos')
   assert.equal(aba.resource, 'cadastro_produtos')
   const ver = { role: 'user', permissions: { cadastro_produtos: { view: true } } }

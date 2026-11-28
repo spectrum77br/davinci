@@ -28,7 +28,8 @@ const transpile = (source, module = ts.ModuleKind.CommonJS) => ts.transpileModul
   new Function('exports', 'require', transpile(fs.readFileSync(path.join(__dirname, '../lib/navGroups.ts'), 'utf8')))(exp, require)
   const labels = exp.TABS_CADASTROS.map((t) => t.label)
   const i = labels.indexOf('Centro de custo')
-  assert.equal(labels[i - 1], 'Produtos', 'Centro de custo logo depois de Produtos')
+  // M-147: a fileira de Cadastros em A–Z; Centro de custo fica entre Cadastros e Contabilidade.
+  assert.deepEqual(labels.slice(i - 1, i + 2), ['Cadastros', 'Centro de custo', 'Contabilidade'], 'Centro de custo no lugar da ordem alfabética')
   const aba = exp.TABS_CADASTROS[i]
   assert.equal(aba.to, '/cadastro-centro-custo')
   assert.equal(aba.resource, 'cadastro_produtos', 'mesma permissão de Cadastros › Produtos')

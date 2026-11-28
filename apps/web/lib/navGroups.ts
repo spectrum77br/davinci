@@ -91,7 +91,18 @@ export const TABS_INTEGRACOES: RouteTab[] = [
   { to: '/historico', label: 'Histórico', soComChave: 'historico' },
 ]
 
-export const TABS_CADASTROS: RouteTab[] = [
+/** Abas em ordem alfabética do nome mostrado (português: "E-mails" antes de "Empresas", acento
+ *  não muda a ordem). Devolve uma cópia; as abas em si não mudam. */
+export function abasEmOrdemAZ(tabs: RouteTab[]): RouteTab[] {
+  return [...tabs].sort((a, b) => a.label.localeCompare(b.label, 'pt-BR'))
+}
+
+// M-147 (Harry 28/11/2026, regra do dono: "Sempre obedecer a regra de ordenação de A a Z"): a
+// primeira fileira de Cadastros sai em A–Z pelo nome da aba, ordenada aqui na hora — aba nova
+// já entra no lugar certo, em qualquer posição da lista abaixo. Só esta fileira: as outras
+// (Integrações, Configurações…) seguem na ordem escrita. O menu lateral usa a mesma lista,
+// então o item "Cadastros" abre a primeira aba (em A–Z) que a pessoa vê.
+export const TABS_CADASTROS: RouteTab[] = abasEmOrdemAZ([
   { to: '/companies', label: 'Empresas', resource: 'empresa' },
   // Contabilidade (ex-Emissão de Serviço, 23/10/2026) mora ao lado de Empresas — Eduardo,
   // 30/09/2026: "é para ficar lá em cadastros, não em nf faturador". Dentro: Emissão
@@ -128,7 +139,7 @@ export const TABS_CADASTROS: RouteTab[] = [
   // Centro de custo (M-76, 25/11/2026): Celular, Eletro, Mala e os novos — a fonte do menu
   // "Centro de custo" das Categorias de venda. Vê quem vê Produtos; mexer, só admin.
   { to: '/cadastro-centro-custo', label: 'Centro de custo', resource: 'cadastro_produtos' },
-]
+])
 
 export const TABS_NF: RouteTab[] = [
   { to: '/nf-cadastros', label: 'NF (Faturador)', resource: 'nf_faturador' },
