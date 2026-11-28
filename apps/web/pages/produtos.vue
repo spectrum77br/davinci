@@ -78,6 +78,8 @@ type Segment = {
   slug: string
   sort_order: number
   active: boolean
+  // M-153 (28/11/2026), etapa 1: a raiz de um centro de custo novo e os filhos dela.
+  fora_do_produto?: boolean
 }
 
 type SaudeVinculos = { mortos: number; sku_divergente: number; erro: number }
@@ -402,7 +404,11 @@ async function refreshAll() {
     if (pg.saude) saude.value = pg.saude
     integrations.value = integ
     autoSyncEnabled.value = settings.daily_sync_enabled
-    segments.value = segs
+    // M-153, etapa 1: a raiz de um centro de custo novo (marcado em Cadastros › Centro de custo) e
+    // os filhos dela ficam fora do menu de segmento e do filtro desta tela — o servidor também
+    // recusa gravá-los no produto (o segmento do produto vence a Tabela de Preços na nota, e o
+    // produto perderia a DUIMP e a mensagem da nota).
+    segments.value = segs.filter((s) => !s.fora_do_produto)
   } catch (e: any) {
     if (minha === seqProdutos) error.value = e?.data?.detail?.code || e?.message || 'erro'
   } finally {

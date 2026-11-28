@@ -9,19 +9,36 @@
 // Regras do servidor (routers/centros_custo.py): nome até 60 letras, sem repetir; Celular,
 // Eletro e Mala não mudam de nome e não saem; os outros só saem sem uso (a lixeira pergunta
 // antes e mostra quantos usam). Centro novo não vira botão nas outras telas.
+// M-153 (Harry 28/11/2026), etapa 1: coluna "Tabela de Preços" entre Nome e Tabela de contas, com
+// uma caixinha por centro. Celular, Eletro e Mala: marcados e travados. Centro novo nasce
+// desmarcado ("—" em Tabela de contas); só o administrador marca ou desmarca (os outros a veem
+// travada; o servidor também recusa). Marcar grava na hora (PATCH /api/centros-custo/{id}/
+// tabela-precos): o servidor cria, numa operação só, a raiz em Segmentos com o nome do centro — a
+// linha passa a mostrar "Contas X", o centro vira botão na Tabela de Preços e aceita categoria de
+// venda. Desmarcar só sem categoria de venda, conta ou linha; recusado, a mensagem do servidor
+// aparece e a caixinha volta marcada. As linhas ficam em A–Z (só na tela). Barra: Atualizar (mesmo
+// efeito do botão de antes) | + Novo cadastro, no tamanho da barra de Cadastros › Produtos.
 import { TABS_CADASTROS } from '~/lib/navGroups'
 import { AlertCircle, Loader2, Pencil, Plus, RefreshCw, Trash2, X } from 'lucide-vue-next'
 
 definePageMeta({
   // M-148: sub-aba do grupo Cadastros, em /cadastros/centro-custo; o endereço antigo
-  // leva para cá (nuxt.config.ts, routeRules). A tela por dentro não mudou.
+  // leva para cá (nuxt.config.ts, routeRules).
   path: '/cadastros/centro-custo',
   middleware: ['permission'],
   permission: { resource: 'cadastro_produtos', action: 'view' },
 })
 
 // M-136: tabela_contas vem pronta do servidor ("Contas Celular"…), só para ver; sem raiz, vazio.
-type Centro = { id: string; nome: string; fixo: boolean; segment_id: string | null; tabela_contas?: string | null }
+// M-153: tabela_precos = a caixinha "Tabela de Preços" (sempre verdadeira em Celular, Eletro e Mala).
+type Centro = {
+  id: string
+  nome: string
+  fixo: boolean
+  segment_id: string | null
+  tabela_contas?: string | null
+  tabela_precos?: boolean
+}
 type Uso = {
   categorias: number
   contas: number
@@ -63,6 +80,49 @@ async function load() {
 }
 
 await load()
+
+// M-153: as linhas em A–Z pelo nome (só a ordem da tela; a API manda como sempre).
+const centrosAZ = computed(() => [...centros.value].sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR')))
+
+// ---------------------------------------------------------------- M-153: caixinha "Tabela de Preços"
+const MSG_FIXO_TABELA = 'Celular, Eletro e Mala ficam sempre na Tabela de Preços.'
+// O centro cuja caixinha está gravando (as outras esperam).
+const tabelaSalvando = ref<string | null>(null)
+
+function tabelaTravada(c: Centro): boolean {
+  return c.fixo || !isAdmin.value || tabelaSalvando.value !== null
+}
+
+function tabelaTitulo(c: Centro): string {
+  if (c.fixo) return MSG_FIXO_TABELA
+  if (!isAdmin.value) return 'Só o administrador marca ou desmarca.'
+  return c.tabela_precos ? 'Tirar da Tabela de Preços' : 'Colocar na Tabela de Preços'
+}
+
+// Grava ao clicar. Recusado (centro com categoria de venda, conta ou linha; nome de outra raiz),
+// a mensagem do servidor aparece e a caixinha volta ao que estava.
+async function alternarTabela(c: Centro, ev: Event) {
+  const input = ev.target as HTMLInputElement
+  const marcar = input.checked
+  if (c.fixo || !isAdmin.value || tabelaSalvando.value) {
+    input.checked = !!c.tabela_precos
+    return
+  }
+  tabelaSalvando.value = c.id
+  error.value = null
+  try {
+    const out = await api<Centro>(`/api/centros-custo/${c.id}/tabela-precos`, {
+      method: 'PATCH',
+      body: { tabela_precos: marcar },
+    })
+    Object.assign(c, out)
+  } catch (e: any) {
+    error.value = msgErro(e)
+  } finally {
+    input.checked = !!c.tabela_precos
+    tabelaSalvando.value = null
+  }
+}
 
 // ---------------------------------------------------------------- + Novo cadastro / lápis
 const cadAberto = ref(false)
@@ -151,13 +211,17 @@ async function confirmarExclusao() {
     <RouteTabs :tabs="TABS_CADASTROS" />
     <CadastrosSubAbas />
     <PageHeader title="Centro de custo">
+      <!-- M-153: Atualizar (o botão de recarga de antes, mesmo efeito) | + Novo cadastro, no tamanho da barra
+           de Cadastros › Produtos (btn btn-sm h-7 py-0: 12px, peso 500, 28px, raio 8px). -->
       <template #actions>
-        <Button size="sm" variant="ghost" :disabled="loading" @click="load">
-          <RefreshCw class="size-4 mr-1" :class="{ 'animate-spin': loading }" /> recarregar
-        </Button>
-        <Button v-if="isAdmin" size="sm" data-acao="novo-cadastro" @click="abrirCadastro()">
-          <Plus class="size-4 mr-1" /> Novo cadastro
-        </Button>
+        <div class="flex flex-wrap items-center gap-2" data-barra-centros>
+          <button class="btn btn-sm btn-ghost h-7 py-0" :disabled="loading" data-acao="atualizar" @click="load">
+            <RefreshCw class="size-4 mr-1" :class="{ 'animate-spin': loading }" /> Atualizar
+          </button>
+          <button v-if="isAdmin" class="btn btn-sm btn-primary h-7 py-0" data-acao="novo-cadastro" @click="abrirCadastro()">
+            <Plus class="size-4 mr-1" /> Novo cadastro
+          </button>
+        </div>
       </template>
     </PageHeader>
 
@@ -167,29 +231,49 @@ async function confirmarExclusao() {
 
     <!-- As letras de Cadastros › Produtos (as da Tabela de Preços › Contas): cabeçalho 11px
          semibold, células 12px, bordas nas células e linhas da mesma altura (h-8).
-         M-136: "Tabela de contas" (só texto, sem clique) entre Nome e Ações; Nome e Tabela de
-         contas com 40% cada, Ações com o resto. Vazio (centro sem raiz) aparece como "—". -->
+         M-136: "Tabela de contas" (só texto, sem clique) antes de Ações. Vazio (centro sem raiz)
+         aparece como "—". M-153: "Tabela de Preços" entre Nome e Tabela de contas, com 144px e a
+         caixinha de 16px no meio; Nome e Tabela de contas dividem o resto em partes iguais
+         (table-fixed: as colunas sem largura no colgroup ficam com a mesma). -->
     <div class="border rounded-lg overflow-auto max-h-[calc(100vh-220px)] max-w-3xl">
-      <table class="w-full text-sm border-collapse">
+      <table class="w-full table-fixed text-sm border-collapse">
+        <colgroup>
+          <col />
+          <col class="w-[144px]" data-coluna="tabela-precos" />
+          <col />
+          <col class="w-20" />
+        </colgroup>
         <thead class="sticky top-0 bg-muted z-10">
           <tr>
-            <th class="text-left px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border w-[40%]">Nome</th>
-            <th class="text-left px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border w-[40%]">Tabela de contas</th>
+            <th class="text-left px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border">Nome</th>
+            <th class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border">Tabela de Preços</th>
+            <th class="text-left px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border">Tabela de contas</th>
             <th class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border">Ações</th>
           </tr>
         </thead>
         <tbody>
           <tr v-if="loading && !centros.length">
-            <td colspan="3" class="text-center py-6 text-xs text-muted-foreground">
+            <td colspan="4" class="text-center py-6 text-xs text-muted-foreground">
               <Loader2 class="inline h-4 w-4 animate-spin" /> carregando…
             </td>
           </tr>
           <tr v-else-if="!centros.length">
-            <td colspan="3" class="text-center py-6 text-xs text-muted-foreground">Nenhum centro de custo.</td>
+            <td colspan="4" class="text-center py-6 text-xs text-muted-foreground">Nenhum centro de custo.</td>
           </tr>
-          <tr v-for="c in centros" :key="c.id" class="h-8 hover:bg-accent/30" :data-centro="c.nome">
-            <td class="border border-border px-2 py-1 text-xs font-medium">{{ c.nome }}</td>
-            <td class="border border-border px-2 py-1 text-xs font-medium text-left" data-coluna="tabela-contas">{{ c.tabela_contas || '—' }}</td>
+          <tr v-for="c in centrosAZ" :key="c.id" class="h-8 hover:bg-accent/30" :data-centro="c.nome">
+            <td class="border border-border px-2 py-1 text-xs font-medium truncate">{{ c.nome }}</td>
+            <td class="border border-border px-2 py-1 text-xs text-center" data-coluna="tabela-precos" :title="tabelaTitulo(c)">
+              <input
+                type="checkbox"
+                class="size-4 align-middle"
+                :checked="!!c.tabela_precos"
+                :disabled="tabelaTravada(c)"
+                :aria-label="`Tabela de Preços: ${c.nome}`"
+                data-acao="tabela-precos"
+                @change="alternarTabela(c, $event)"
+              />
+            </td>
+            <td class="border border-border px-2 py-1 text-xs font-medium text-left truncate" data-coluna="tabela-contas">{{ c.tabela_contas || '—' }}</td>
             <td class="border border-border px-1 py-1 text-center">
               <div v-if="isAdmin" class="flex gap-0.5 justify-center">
                 <button

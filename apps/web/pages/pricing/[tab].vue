@@ -7,7 +7,6 @@ import {
 } from 'lucide-vue-next'
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
 import { isoToday } from '~/lib/date'
-import { ordenarCategorias } from '~/lib/categorias'
 import { gerarXlsx, TIPO_XLSX, type CelulaPlanilha } from '~/lib/planilhaXlsx'
 import {
   MOTIVO_ANUNCIO, cartoesDaGrade, celulaComparavel, divergenciasDaConferencia, margemDaResposta,
@@ -242,7 +241,9 @@ const DEPARTMENTS_FALLBACK = [
   { value: 'mala', label: 'Mala', icon: Briefcase },
 ]
 
-const DEPARTMENTS = ref<{ value: string; label: string; icon: any }[]>([...DEPARTMENTS_FALLBACK])
+// M-153: `semLinhas` = o botão de um centro de custo novo (marcado em Cadastros › Centro de custo):
+// etapa 1, a tabela dele abre sem linhas e sem "Adicionar Produto" (o servidor recusa a linha).
+const DEPARTMENTS = ref<{ value: string; label: string; icon: any; semLinhas?: boolean }[]>([...DEPARTMENTS_FALLBACK])
 
 // "Queima de estoque" saiu da Mala em 07/10/2026 (segmento desativado; era o
 // último tipo, os outros não mudam de posição).
@@ -268,6 +269,8 @@ type SegmentRow = {
   slug: string
   sort_order: number
   active: boolean
+  // M-153: a raiz de um centro de custo novo e os filhos dela (fora da linha, etapa 1).
+  fora_do_produto?: boolean
 }
 
 // Raw segments list — kept alongside TYPE_HEADERS because the slot editor
@@ -279,23 +282,22 @@ async function loadSegments() {
   try {
     const rows = await api<SegmentRow[]>('/api/segments')
     allSegments.value = rows
-    // M-23 (23/11/2026): a barra segue a ordem alfabética das categorias
-    // (Celular, Eletro, Mala), não o sort_order do banco (Celular, Mala,
-    // Eletro); um segmento-raiz que não seja categoria vem depois, no
-    // sort_order. Os TIPOS de cada categoria (as colunas/slots) continuam no
-    // sort_order — isso é dado, não muda.
-    const roots = ordenarCategorias(
-      rows
-        .filter((r) => r.parent_id === null && r.active && !DEPTS_FORA_DA_BARRA.has(r.slug))
-        .sort((a, b) => a.sort_order - b.sort_order),
-      (r) => r.slug,
-    )
+    // M-23 (23/11/2026): a barra segue a ordem alfabética (Celular, Eletro,
+    // Mala), não o sort_order do banco (Celular, Mala, Eletro). M-153
+    // (28/11/2026): TODOS os botões em A–Z pelo nome — o centro de custo novo
+    // marcado em Cadastros › Centro de custo entra no lugar dele ("Brinquedos"
+    // antes de "Celular"), igual aos outros, com o ícone genérico. Os TIPOS de
+    // cada categoria (as colunas/slots) continuam no sort_order — isso é dado.
+    const roots = rows
+      .filter((r) => r.parent_id === null && r.active && !DEPTS_FORA_DA_BARRA.has(r.slug))
+      .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'))
     if (roots.length === 0) return
 
     DEPARTMENTS.value = roots.map((r) => ({
       value: r.slug,
       label: r.name,
       icon: DEPT_ICONS[r.slug] ?? Tags,
+      semLinhas: !!r.fora_do_produto,
     }))
 
     const next: Record<string, string[]> = {}
@@ -468,6 +470,9 @@ const department = computed<DeptKey>({
 // (celular vai até kit 8; mala e eletro usam só o kit 1).
 const KIT_COUNT_BY_DEPT: Record<string, number> = { celular: 8, mala: 1, eletro: 1 }
 const kitCount = computed(() => KIT_COUNT_BY_DEPT[department.value] ?? 4)
+// M-153, etapa 1: o departamento de um centro de custo novo abre sem linhas e a tela não oferece
+// linha nova (o servidor recusa a raiz dele e os filhos em pricing_products.segment_id).
+const deptSemLinhas = computed(() => !!DEPARTMENTS.value.find((d) => d.value === department.value)?.semLinhas)
 
 // Composição de cada kit do Celular (anotação do Eduardo, 2026-08-21).
 // Só informativo: aparece embaixo do "Kit N" no cabeçalho da aba Produtos
@@ -3217,6 +3222,7 @@ const newProd = reactive({
 const addingProd = ref(false)
 
 function openAddProd() {
+  if (deptSemLinhas.value) return
   newProd.sku = ''
   newProd.name = ''
   newProd.product_type = 2
@@ -7197,7 +7203,7 @@ watch(department, async () => {
               {{ megaCountsBusy ? 'Recontando…' : 'Recontar fotos e embalagens' }}
             </button>
           </template>
-          <button v-if="canEditProdutos" class="btn btn-sm btn-primary" :disabled="showAddProd" @click="openAddProd">
+          <button v-if="canEditProdutos && !deptSemLinhas" class="btn btn-sm btn-primary" :disabled="showAddProd" @click="openAddProd">
             <Plus class="h-4 w-4 mr-1" /> Adicionar Produto
           </button>
         </div>

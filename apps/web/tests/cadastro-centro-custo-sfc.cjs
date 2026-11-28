@@ -10,6 +10,9 @@
 //  - os pedidos ao servidor: criar e renomear (só o nome); o lápis de Celular/Eletro/Mala avisa
 //    que não mudam de nome e não tem Salvar; a lixeira sempre pergunta antes (GET /uso) e, em
 //    uso, mostra quantos usam e não tem Excluir.
+// M-153 (Harry 28/11/2026): coluna "Tabela de Preços" (caixinha) entre Nome e Tabela de contas;
+// Celular, Eletro e Mala marcados e travados; só admin marca/desmarca (grava na hora; recusado, a
+// caixinha volta); linhas em A–Z; barra Atualizar | + Novo cadastro no tamanho de Cadastros › Produtos.
 // Só dados FALSOS; nenhuma rede.
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
@@ -66,35 +69,50 @@ const script = descriptor.scriptSetup.content
   assert.match(tpl, /<PageHeader title="Centro de custo">/, 'título, sem descrição')
   assert.doesNotMatch(tpl, /<PageHeader[^>]*description/)
   const acoes = tpl.slice(tpl.indexOf('<template #actions>'), tpl.indexOf('</template>', tpl.indexOf('<template #actions>')))
-  assert.ok(acoes.indexOf('recarregar') > 0 && acoes.indexOf('recarregar') < acoes.indexOf('Novo cadastro'), 'recarregar, + Novo cadastro')
+  // M-153: "recarregar" virou "Atualizar" (mesmo efeito); botões btn-sm de 28px (12px/500, raio 8px).
+  assert.doesNotMatch(tpl, /recarregar/)
+  assert.ok(acoes.indexOf('Atualizar') > 0 && acoes.indexOf('Atualizar') < acoes.indexOf('Novo cadastro'), 'Atualizar, + Novo cadastro')
+  assert.match(acoes, /<button class="btn btn-sm btn-ghost h-7 py-0" :disabled="loading" data-acao="atualizar" @click="load">/)
   assert.doesNotMatch(tpl, /Novo tipo/, 'sem + Novo tipo')
-  assert.match(acoes, /<Button v-if="isAdmin" size="sm" data-acao="novo-cadastro"/, 'Novo cadastro azul (variante padrão) e só admin')
+  assert.match(acoes, /<button v-if="isAdmin" class="btn btn-sm btn-primary h-7 py-0" data-acao="novo-cadastro"/, 'Novo cadastro azul e só admin')
   const ths = [...tpl.matchAll(/<th\b[^>]*>([^<]*)<\/th>/g)]
-  // M-136: "Tabela de contas" entre Nome e Ações, sem a coluna Tipo.
-  assert.deepEqual(ths.map((m) => m[1]), ['Nome', 'Tabela de contas', 'Ações'], 'sem a coluna Tipo')
+  // M-136: "Tabela de contas" antes de Ações, sem a coluna Tipo. M-153: "Tabela de Preços" entre Nome e ela.
+  assert.deepEqual(ths.map((m) => m[1]), ['Nome', 'Tabela de Preços', 'Tabela de contas', 'Ações'], 'sem a coluna Tipo')
   for (const m of ths) assert.match(m[0], /text-\[11px\] font-semibold leading-\[14px\]/, 'cabeçalho 11px semibold')
-  // Nome e Tabela de contas com a mesma largura (40% cada), à esquerda; Ações com o resto.
-  const thClasse = (i) => ths[i][0].match(/class="([^"]*)"/)[1].replace(/\s*w-\[40%\]/, '')
-  assert.match(ths[0][0], /w-\[40%\]/)
-  assert.match(ths[1][0], /w-\[40%\]/)
-  assert.equal(thClasse(1), thClasse(0), 'cabeçalho Tabela de contas igual ao de Nome')
-  assert.doesNotMatch(ths[2][0], /\bw-/, 'Ações fica com o resto')
-  const linha = tpl.slice(tpl.indexOf('<tr v-for="c in centros"'), tpl.indexOf('</tr>', tpl.indexOf('<tr v-for="c in centros"')))
+  assert.match(ths[1][0], /class="text-center /, 'Tabela de Preços com o cabeçalho centralizado')
+  // Larguras: table-fixed; Tabela de Preços com 144px; Nome e Tabela de contas sem largura (dividem o
+  // resto em partes iguais); Ações com 80px.
+  assert.match(tpl, /<table class="w-full table-fixed text-sm border-collapse">/)
+  const cols = [...tpl.matchAll(/<col\b([^>]*)\/>/g)].map((m) => m[1].trim())
+  assert.deepEqual(cols, ['', 'class="w-[144px]" data-coluna="tabela-precos"', '', 'class="w-20"'])
+  const thClasse = (i) => ths[i][0].match(/class="([^"]*)"/)[1]
+  assert.equal(thClasse(2), thClasse(0), 'cabeçalho Tabela de contas igual ao de Nome')
+  for (const m of ths) assert.doesNotMatch(m[0], /\bw-/, 'as larguras ficam no colgroup')
+  const linha = tpl.slice(tpl.indexOf('<tr v-for="c in centrosAZ"'), tpl.indexOf('</tr>', tpl.indexOf('<tr v-for="c in centrosAZ"')))
+  assert.ok(linha.length > 0, 'as linhas em A–Z (centrosAZ)')
   assert.match(linha, /class="h-8 /, 'linhas da mesma altura')
-  assert.equal((linha.match(/class="border border-border [^"]*text-xs/g) || []).length, 2, 'Nome e Tabela de contas em text-xs com borda')
+  assert.equal((linha.match(/class="border border-border [^"]*text-xs/g) || []).length, 3, 'Nome, Tabela de Preços e Tabela de contas em text-xs com borda')
+  // M-153: a caixinha de 16px no meio da célula; travada nos fixos, para quem não é admin e enquanto grava.
+  const caixa = linha.match(/<td [^>]*data-coluna="tabela-precos"[^>]*>([\s\S]*?)<\/td>/)
+  assert.ok(caixa, 'célula da Tabela de Preços')
+  assert.match(caixa[0], /class="border border-border px-2 py-1 text-xs text-center"/)
+  assert.match(caixa[1], /type="checkbox"\s+class="size-4 align-middle"/)
+  assert.match(caixa[1], /:checked="!!c\.tabela_precos"/)
+  assert.match(caixa[1], /:disabled="tabelaTravada\(c\)"/)
+  assert.match(caixa[1], /@change="alternarTabela\(c, \$event\)"/)
   // A célula da Tabela de contas: só o texto que veio do servidor, "—" quando vazio; sem campo,
   // menu, link nem clique.
   const celula = linha.match(/<td [^>]*data-coluna="tabela-contas"[^>]*>([\s\S]*?)<\/td>/)
   assert.ok(celula, 'célula da Tabela de contas')
   assert.equal(celula[1], "{{ c.tabela_contas || '—' }}")
-  assert.match(celula[0], /class="border border-border px-2 py-1 text-xs font-medium text-left"/, 'as letras da coluna Nome')
+  assert.match(celula[0], /class="border border-border px-2 py-1 text-xs font-medium text-left truncate"/, 'as letras da coluna Nome')
   assert.doesNotMatch(celula[0], /@click|<input|<select|<a |NuxtLink|v-model/)
   // + Novo cadastro e lápis continuam só com o nome.
   const janela = tpl.slice(tpl.indexOf('data-janela="cadastro"'), tpl.indexOf('data-janela="excluir"'))
   assert.equal((janela.match(/<input/g) || []).length, 1, 'só o campo Nome')
-  assert.doesNotMatch(janela, /<select|tabela_contas|Tabela de contas/)
+  assert.doesNotMatch(janela, /<select|tabela_contas|Tabela de contas|tabela_precos|Tabela de Preços/, 'centro novo nasce desmarcado (marca-se depois)')
   assert.match(linha, /<div v-if="isAdmin"[\s\S]*<Pencil[\s\S]*<Trash2/, 'lápis e lixeira, só admin')
-  for (const m of tpl.matchAll(/colspan="(\d+)"/g)) assert.equal(m[1], '3')
+  for (const m of tpl.matchAll(/colspan="(\d+)"/g)) assert.equal(m[1], '4')
   // As mesmas letras e o mesmo contorno de Cadastros › Produtos.
   const produtos = fs.readFileSync(path.join(__dirname, '../pages/cadastro-produtos.vue'), 'utf8')
   for (const trecho of [
@@ -121,16 +139,17 @@ const factory = new AsyncFunction(
   'ref', 'computed', 'definePageMeta', 'useApi', 'useAuthStore', 'TABS_CADASTROS',
   transpile(pageScript, ts.ModuleKind.ESNext) + `\nreturn {
     centros, error, load, isAdmin, MSG_FIXO,
+    centrosAZ, MSG_FIXO_TABELA, tabelaSalvando, tabelaTravada, tabelaTitulo, alternarTabela,
     cadAberto, cadEditando, cadNome, cadErro, abrirCadastro, salvarCadastro,
     excluindo, excluirUso, excluirErro, pedirExclusao, confirmarExclusao,
   }`,
 )
 
 const CENTROS = [
-  { id: 'cc-cel', nome: 'Celular', fixo: true, segment_id: 'r-cel', tabela_contas: 'Contas Celular' },
-  { id: 'cc-ele', nome: 'Eletro', fixo: true, segment_id: 'r-ele', tabela_contas: 'Contas Eletro' },
-  { id: 'cc-mala', nome: 'Mala', fixo: true, segment_id: 'r-mala', tabela_contas: 'Contas Mala' },
-  { id: 'cc-brinq', nome: 'Brinquedos', fixo: false, segment_id: null, tabela_contas: null },
+  { id: 'cc-cel', nome: 'Celular', fixo: true, segment_id: 'r-cel', tabela_contas: 'Contas Celular', tabela_precos: true },
+  { id: 'cc-ele', nome: 'Eletro', fixo: true, segment_id: 'r-ele', tabela_contas: 'Contas Eletro', tabela_precos: true },
+  { id: 'cc-mala', nome: 'Mala', fixo: true, segment_id: 'r-mala', tabela_contas: 'Contas Mala', tabela_precos: true },
+  { id: 'cc-brinq', nome: 'Brinquedos', fixo: false, segment_id: null, tabela_contas: null, tabela_precos: false },
 ]
 const erro = (status, detail) => Object.assign(new Error(String(status)), { data: { detail } })
 
@@ -142,7 +161,7 @@ async function pagina({ role = 'admin', respostas = {} } = {}) {
     if (typeof r === 'function') return r(opts)
     if (r instanceof Error) return Promise.reject(r)
     if (r !== undefined) return Promise.resolve(r)
-    if (url === '/api/centros-custo') return Promise.resolve(CENTROS)
+    if (url === '/api/centros-custo') return Promise.resolve(CENTROS.map((c) => ({ ...c })))
     return Promise.resolve({})
   }
   const p = await factory(Vue.ref, Vue.computed, () => {}, () => ({ api }), () => ({ user: { role } }), [])
@@ -233,6 +252,66 @@ async function pagina({ role = 'admin', respostas = {} } = {}) {
     await p.confirmarExclusao()
     assert.equal(p.excluirErro.value, '“Brinquedos” está em uso: 1 conta.')
     assert.equal(p.excluindo.value.id, 'cc-brinq', 'a janela fica aberta')
+  }
+  // M-153: as linhas em A–Z (Brinquedos antes de Celular), só na tela.
+  {
+    const { p } = await pagina()
+    assert.deepEqual(p.centrosAZ.value.map((c) => c.nome), ['Brinquedos', 'Celular', 'Eletro', 'Mala'])
+    assert.deepEqual(p.centros.value.map((c) => c.nome), ['Celular', 'Eletro', 'Mala', 'Brinquedos'], 'a lista da API não é mexida')
+  }
+  // M-153: marcar grava na hora e a linha mostra "Contas Brinquedos"; os fixos ficam travados.
+  {
+    const marcado = { id: 'cc-brinq', nome: 'Brinquedos', fixo: false, segment_id: 'r-brinq', tabela_contas: 'Contas Brinquedos', tabela_precos: true }
+    const { p, calls } = await pagina({ respostas: { 'PATCH /api/centros-custo/cc-brinq/tabela-precos': marcado } })
+    const brinq = p.centros.value.find((c) => c.id === 'cc-brinq')
+    const mala = p.centros.value.find((c) => c.id === 'cc-mala')
+    assert.equal(p.tabelaTravada(mala), true, 'fixo travado')
+    assert.equal(p.tabelaTitulo(mala), 'Celular, Eletro e Mala ficam sempre na Tabela de Preços.')
+    assert.equal(p.tabelaTravada(brinq), false)
+    const ev = { target: { checked: true } }
+    await p.alternarTabela(brinq, ev)
+    assert.deepEqual(calls.at(-1), { url: '/api/centros-custo/cc-brinq/tabela-precos', method: 'PATCH', body: { tabela_precos: true } })
+    assert.equal(brinq.tabela_precos, true)
+    assert.equal(brinq.tabela_contas, 'Contas Brinquedos')
+    assert.equal(ev.target.checked, true)
+    assert.equal(p.tabelaSalvando.value, null)
+    // Clicar num fixo não chama o servidor e a caixinha volta marcada.
+    const n = calls.length
+    const ev2 = { target: { checked: false } }
+    await p.alternarTabela(mala, ev2)
+    assert.equal(calls.length, n)
+    assert.equal(ev2.target.checked, true)
+    // A frase dos fixos é a mesma do servidor.
+    const api = fs.readFileSync(path.join(__dirname, '../../api/app/services/centros_custo.py'), 'utf8')
+    assert.ok(api.includes(p.MSG_FIXO_TABELA))
+  }
+  // M-153: desmarcar recusado (categoria de venda, conta ou linha): a mensagem e a caixinha volta marcada.
+  {
+    const msg = '“Brinquedos” não pode sair da Tabela de Preços: tem 1 categoria de venda. Só sai sem categoria de venda (nem desativada), sem conta na aba Contas e sem linha na Tabela de Preços.'
+    const { p } = await pagina({
+      respostas: {
+        '/api/centros-custo': undefined,
+        'PATCH /api/centros-custo/cc-brinq/tabela-precos': erro(409, { code: 'centro_em_uso_na_tabela', mensagem: msg }),
+      },
+    })
+    const brinq = p.centros.value.find((c) => c.id === 'cc-brinq')
+    brinq.tabela_precos = true
+    const ev = { target: { checked: false } }
+    await p.alternarTabela(brinq, ev)
+    assert.equal(p.error.value, msg)
+    assert.equal(ev.target.checked, true, 'volta marcada')
+    assert.equal(brinq.tabela_precos, true)
+  }
+  // M-153: quem não é admin vê travada e nada grava.
+  {
+    const { p, calls } = await pagina({ role: 'user' })
+    const brinq = p.centros.value.find((c) => c.id === 'cc-brinq')
+    assert.equal(p.tabelaTravada(brinq), true)
+    assert.equal(p.tabelaTitulo(brinq), 'Só o administrador marca ou desmarca.')
+    const ev = { target: { checked: true } }
+    await p.alternarTabela(brinq, ev)
+    assert.ok(!calls.some((c) => c.method === 'PATCH'))
+    assert.equal(ev.target.checked, false)
   }
   console.log('cadastro-centro-custo-sfc: ok')
 })().catch((e) => { console.error(e); process.exit(1) })

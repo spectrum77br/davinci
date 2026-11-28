@@ -131,8 +131,10 @@ for (const [rel, ancora, esperado] of [
 
 // Quem recebe a lista de fora ordena pela lista única.
 {
+  // M-153 (28/11/2026): a barra da Tabela de Preços é em A–Z pelo nome (o centro de custo novo
+  // entra no lugar dele); para Celular, Eletro e Mala dá a mesma ordem da lista única.
   const pricing = ler('pages/pricing/[tab].vue')
-  assert.match(pricing, /import \{ ordenarCategorias \} from '~\/lib\/categorias'/)
+  assert.match(pricing, /\.sort\(\(a, b\) => a\.name\.localeCompare\(b\.name, 'pt-BR'\)\)/)
   const seg = ler('pages/admin/segments.vue')
   assert.match(seg, /tree\.value = ordenarCategorias\(await api<TreeNode\[\]>\('\/api\/segments\/tree'\), \(n\) => n\.slug\)/,
     'Cadastros › Segmentos: as raízes em ordem alfabética')
@@ -176,6 +178,8 @@ for (const [rel, ancora, esperado] of [
     { id: 'r-ele', parent_id: null, name: 'Eletro', slug: 'eletro', sort_order: 2, active: true },
     { id: 'r-cat', parent_id: null, name: 'Catálogo', slug: 'catalogo', sort_order: 3, active: true },
     { id: 'r-nova', parent_id: null, name: 'Nova', slug: 'nova', sort_order: 4, active: true },
+    // M-153: centro de custo novo marcado na Tabela de Preços (raiz criada por último).
+    { id: 'r-brinq', parent_id: null, name: 'Brinquedos', slug: 'brinquedos', sort_order: 5, active: true, fora_do_produto: true },
     { id: 'm2', parent_id: 'r-mala', name: '12"', slug: 'm12', sort_order: 1, active: true },
     { id: 'm1', parent_id: 'r-mala', name: 'Acessórios', slug: 'ma', sort_order: 0, active: true },
     { id: 'e1', parent_id: 'r-ele', name: '1', slug: 'e1', sort_order: 0, active: true },
@@ -192,8 +196,10 @@ for (const [rel, ancora, esperado] of [
     allSegments, new Set(['catalogo']), DEPARTMENTS, {}, 'Tags', TYPE_HEADERS, {}, C.ordenarCategorias,
   )
   await load()
-  assert.deepEqual(DEPARTMENTS.value.map((d) => d.label), ['Celular', 'Eletro', 'Mala', 'Nova'],
-    'Tabela de Preços: Celular, Eletro, Mala (e o Faturamento é um botão depois deles)')
+  assert.deepEqual(DEPARTMENTS.value.map((d) => d.label), ['Brinquedos', 'Celular', 'Eletro', 'Mala', 'Nova'],
+    'Tabela de Preços: A–Z — o centro novo no lugar dele, Celular, Eletro, Mala (e o Faturamento é um botão depois deles)')
+  assert.deepEqual(DEPARTMENTS.value.map((d) => !!d.semLinhas), [true, false, false, false, false], 'M-153: o do centro novo abre sem linhas')
+  assert.equal(DEPARTMENTS.value[0].icon, 'Tags', 'ícone genérico')
   assert.deepEqual(TYPE_HEADERS.value.mala, ['Acessórios', '12"'], 'os tipos da Mala continuam no sort_order')
   assert.deepEqual(rows.map((r) => r.id).slice(0, 3), ['r-cel', 'r-mala', 'r-ele'], 'a resposta da API não é mexida')
   const pricing = fonte
