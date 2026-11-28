@@ -333,6 +333,7 @@ from app.models.produto_regras import (
     ProdutoMidia,
     ProdutoRegra,
     ProdutoRegraCondicao,
+    ProdutoSemCertificado,
 )
 from app.models.produto_troca_tag import ProdutoTrocaTag, ProdutoTrocaTagItem
 from app.models.refund import Refund
@@ -596,6 +597,7 @@ __all__ = [
     "ProdutoMidia",
     "ProdutoRegra",
     "ProdutoRegraCondicao",
+    "ProdutoSemCertificado",
     "ProdutoTrocaTag",
     "ProdutoTrocaTagItem",
     "OuvidoriaOcorrencia",

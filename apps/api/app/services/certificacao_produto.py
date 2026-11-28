@@ -66,6 +66,18 @@ produto"; contrato em relatorios/mudancas_26nov/contrato_M66_M74.md):
   excluído e o SKU da linha da Tabela de Preços mudam.
 * A coluna Modelo da Tabela de Preços ficou só para leitura (o PATCH de
   `certificacao_id` por lá é recusado, `MODELO_SO_LEITURA`).
+
+M-142 (28/11/2026, Harry: "Certificado em tabela produtos 2. Colocar um
+checkbox para escolher qual certificado"; services/produto_certificado):
+
+* O cadastro do produto (Produtos 2) também escolhe o certificado, gravando
+  na MESMA coluna SKU (o código sem a tag): marcar outro MOVE o código para o
+  novo, sem erro.
+* Desmarcar grava o código em `produto_sem_certificado` ("nenhum"): ele fica
+  sem certificado mesmo que a linha da Tabela de Preços tenha um gravado. O
+  "nenhum" vale onde antes se caía no gravado da linha (`certificado_efetivo`
+  e, no ERP, price_table.for_sku) e sai quando o código ganha um certificado
+  (`gravar_skus`, das duas telas). Um código nunca está nas duas tabelas.
 """
 
 from __future__ import annotations
@@ -85,6 +97,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.financeiro import FinanceiroSuprimentos, FinanceiroSuprimentoSku
 from app.models.pricing import PricingProduct
 from app.models.product import Product
+from app.models.produto_regras import ProdutoSemCertificado
 
 if TYPE_CHECKING:
     from app.services.garantia_prazo import Mudanca
@@ -175,10 +188,13 @@ def nome_da_certificacao(c: Certificacao | FinanceiroSuprimentos) -> str:
 @dataclass
 class Ligacoes:
     """Tudo o que decide o certificado de um produto, lido de uma vez: as
-    linhas da Certificações e a coluna SKU delas (família → certificado)."""
+    linhas da Certificações, a coluna SKU delas (família → certificado) e, desde
+    a M-142, os códigos desmarcados no cadastro do Produtos 2 (`nenhum`: sem
+    certificado, mesmo com um gravado na linha)."""
 
     certificacoes: list[Certificacao]
     skus: dict[str, UUID] = field(default_factory=dict)
+    nenhum: set[str] = field(default_factory=set)
 
     def __post_init__(self) -> None:
         self.por_id = {c.id: c for c in self.certificacoes}
@@ -207,6 +223,14 @@ def certificado_efetivo(
     achados = certificados_pelos_skus(sku, ligacoes)
     if len(achados) == 1:
         return achados[0], []
+    # M-142: sem nenhum da coluna SKU e TODOS os códigos da linha desmarcados no
+    # cadastro do Produtos 2 ("nenhum") → sem certificado, mesmo com o gravado.
+    # Linha com um código desmarcado e outro sem escolha continua com o gravado
+    # (o outro ainda o usa); o desmarcado fica sem no cadastro dele
+    # (services/produto_certificado.certificado_do_produto).
+    familias = familias_da_linha(sku)
+    if not achados and familias and all(f in ligacoes.nenhum for f in familias):
+        return None, []
     gravado = ligacoes.por_id.get(certificacao_id) if certificacao_id is not None else None
     return gravado, achados if len(achados) > 1 else []
 
@@ -237,8 +261,17 @@ async def carregar_skus(session: AsyncSession) -> dict[str, UUID]:
     return dict(rows.all())
 
 
+async def carregar_nenhum(session: AsyncSession) -> set[str]:
+    """M-142: os códigos desmarcados no cadastro do Produtos 2 (sem certificado)."""
+    return set((await session.execute(select(ProdutoSemCertificado.sku))).scalars())
+
+
 async def carregar_ligacoes(session: AsyncSession) -> Ligacoes:
-    return Ligacoes(await carregar_certificacoes(session), await carregar_skus(session))
+    return Ligacoes(
+        await carregar_certificacoes(session),
+        await carregar_skus(session),
+        await carregar_nenhum(session),
+    )
 
 
 async def skus_por_certificado(
@@ -305,6 +338,14 @@ async def gravar_skus(session: AsyncSession, certificacao_id: UUID, skus: list[s
         ).scalars()
     )
     novos = set(skus)
+    # M-142: o código que ganha este certificado deixa de ser "nenhum" (o
+    # desmarcado no cadastro do Produtos 2): um código nunca fica nas duas.
+    if novos - atuais:
+        await session.execute(
+            ProdutoSemCertificado.__table__.delete().where(
+                ProdutoSemCertificado.__table__.c.sku.in_(sorted(novos - atuais))
+            )
+        )
     if atuais == novos:
         return False
     if atuais - novos:

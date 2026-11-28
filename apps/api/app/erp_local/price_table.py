@@ -15,6 +15,14 @@ certificate of its family there and, when the family is not listed, the one stor
 Tabela de Preços line. It also shows the certificate's end date ("Validade", dd/mm/aaaa) and
 the line id (`pricing_id`).
 
+M-142 (28/11/2026): the product screen also chooses the certificate, writing the same SKU column;
+unchecking it stores the family as "none" (a `certificate_skus` row with `certificate_id` null and
+no certificate fields): that product shows no certificate even when its line has one stored. A
+product WITHOUT a Tabela de Preços line now shows the certificate of its family too (only the
+certificate fields; `pricing_id` stays "" and `line` None, so "has a line" = `pricing_id`). The
+model comes from the certificate only when it has a number and a model; otherwise the line's model
+(the model typed on the product screen lives in DaVinci, /api/produto-regras, not in this copy).
+
 Every cost change of a simple product is kept with its result: (new cost − previous cost) × the
 physical quantity in all depots at that moment (item 5: 10 units from 100 to 120 = +200,00).
 """
@@ -109,25 +117,63 @@ def _line_code(lines, sku):
     return family(sku)
 
 
+def _is_none(row):
+    """M-142: a family unchecked on the product screen (no certificate, not even the line's). An old
+    copy (before M-142) has no `certificate_id` key: its rows are real links."""
+    return "certificate_id" in row and not row.get("certificate_id")
+
+
+def _certificate_fields(source):
+    certificate = str(source.get("certificate") or "").strip().lower()
+    number = source.get("certificate_number") or ""
+    model = str(source.get("certificate_model") or "").strip()
+    return {
+        "certificate": CERTIFICATE_NAMES.get(certificate, certificate),
+        "certificate_number": number,
+        "certificate_valid_until": _br_date(source.get("certificate_valid_until")),
+        # M-142: the certificate's model only with a number (then the product screen locks it).
+        "certificate_model": model if str(number).strip() and model else "",
+    }
+
+
 def for_sku(lines, sku):
     code = _line_code(lines, sku)
     line = lines.get(code)
-    if not line:
-        return None
     # M-69: the Certificações SKU column first (by family: the certificate covers every tag and
-    # voltage); else the certificate stored on the line.
-    source = getattr(lines, "certificates", {}).get(family(sku)) or line
-    certificate = str(source.get("certificate") or "").strip().lower()
+    # voltage); a family unchecked on the product screen (M-142) has none; else the certificate
+    # stored on the line.
+    linked = getattr(lines, "certificates", {}).get(family(sku))
+    if not line:
+        # M-142: no line, but the family has a certificate → the certificate fields only.
+        if not linked or _is_none(linked):
+            return None
+        cert = _certificate_fields(linked)
+        return {
+            "line": None,
+            "line_name": None,
+            "pricing_id": "",
+            "department": "",
+            "ean": "",
+            "certificate": cert["certificate"],
+            "certificate_number": cert["certificate_number"],
+            "certificate_valid_until": cert["certificate_valid_until"],
+            "model": cert["certificate_model"],
+            "warranty_months": None,
+            "priority": "",
+            "photos_url": "",
+            "packaging_url": "",
+        }
+    cert = _certificate_fields(linked or line)
     return {
         "line": line.get("sku"),
         "line_name": line.get("name"),
         "pricing_id": line.get("id") or "",
         "department": DEPARTMENTS.get(str(line.get("department") or ""), ""),
         "ean": _ean_for(line.get("ean"), code),
-        "certificate": CERTIFICATE_NAMES.get(certificate, certificate),
-        "certificate_number": source.get("certificate_number") or "",
-        "certificate_valid_until": _br_date(source.get("certificate_valid_until")),
-        "model": source.get("certificate_model") or line.get("model") or "",
+        "certificate": cert["certificate"],
+        "certificate_number": cert["certificate_number"],
+        "certificate_valid_until": cert["certificate_valid_until"],
+        "model": cert["certificate_model"] or line.get("model") or "",
         "warranty_months": line.get("warranty_months"),
         "priority": line.get("priority") or "",
         "photos_url": _safe_url(line.get("photos_url")),
@@ -161,7 +207,8 @@ def gaps(db):
     no_line, no_department = [], []
     for sku, name in rows:
         found = for_sku(lines, sku)
-        if not found:
+        # M-142: a product without a line may still carry its certificate (pricing_id "").
+        if not found or not found["pricing_id"]:
             no_line.append({"sku": sku, "name": name, "family": family(sku)})
         elif not found["department"]:
             no_department.append({"sku": sku, "name": name, "line": found["line"]})

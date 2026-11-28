@@ -526,6 +526,11 @@ TABELAS: dict[str, str] = {
     # M-126 (28/11/2026, migration 0524): os quadros "Fotos medidas" e "Fotos salvado" do produto
     # (a pasta no MEGA, o link e a contagem; o produto vem da coluna `sku`).
     "produto_midias": "Fotos medidas / Fotos salvado (Produtos 2)",
+    # M-142 (28/11/2026, migration 0525): o código desmarcado no menu Certificado do cadastro do
+    # Produtos 2 (fica sem certificado); a escolha de um certificado grava na coluna SKU da
+    # Certificações (financeiro_suprimento_skus), que também aparece com nome de gente.
+    "produto_sem_certificado": "Sem certificado (Produtos 2)",
+    "financeiro_suprimento_skus": "SKU da certificação (Importação › Certificações)",
     "garantias": "Garantia",
     "garantia_atendimentos": "Atendimento da garantia",
     "garantia_atendimento_anexos": "Anexo do atendimento da garantia",
@@ -629,6 +634,13 @@ CAMPOS: dict[str, str] = {
     "largura_anuncio_cm": "Largura anúncio (cm)",
     "altura_anuncio_cm": "Altura anúncio (cm)",
     "peso_anuncio_kg": "Peso anúncio (kg)",
+    # M-142 (28/11/2026, migration 0525): o Modelo digitado no cadastro do Produtos 2 (e o da
+    # Certificações, que tem o mesmo nome); a certificação de um SKU (a FK mostra o nome).
+    "modelo": "Modelo",
+    "suprimento_id": "Certificação",
+    # M-143 (28/11/2026, migration 0526): a Categoria de venda guardada no produto sem linha (a FK
+    # para segments mostra o nome da categoria).
+    "categoria_venda_id": "Categoria de venda",
     # M-126 (28/11/2026, migration 0524): colunas só de produto_midias.
     "quadro": "Quadro (medidas ou salvado)",
     "pasta_mega": "Pasta no MEGA",

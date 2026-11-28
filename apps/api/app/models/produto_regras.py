@@ -49,6 +49,18 @@ M-126 (28/11/2026, migration 0524): `produto_midias`, os quadros "Fotos medidas"
 do cadastro do produto, POR PRODUTO (sku_base) e não pela linha da Tabela de Preços: a pasta de
 cada quadro no MEGA, o link dela e a contagem. Os quadros Fotos e Embalagem de hoje continuam na
 linha da Tabela de Preços (pricing_products.fotos_*/embalagens_*), sem mudança.
+
+M-142 (28/11/2026, migration 0525): `produto_regras.modelo`, o Modelo DIGITADO no cadastro (vale
+quando o certificado do produto não tem número e modelo; services/produto_certificado), e
+`produto_sem_certificado`, o código (a família, como a coluna SKU de Importação › Certificações)
+que alguém DESMARCOU no menu Certificado do cadastro: fica sem certificado mesmo que a linha da
+Tabela de Preços tenha um gravado. A escolha de um certificado continua indo para
+`financeiro_suprimento_skus` (a coluna SKU), que nada daqui substitui.
+
+M-143 (28/11/2026, migration 0526): `produto_regras.categoria_venda_id`, a Categoria de venda
+guardada NO PRODUTO, só para produto SEM linha na Tabela de Preços (com linha vale a da linha,
+`pricing_products.segment_id`, e esta não é lida). Nada de preço, conta, margem, DUIMP, nota ou
+envio de preços lê esta coluna: só o cadastro e a lista do Produtos 2.
 """
 
 from datetime import date, datetime
@@ -100,6 +112,16 @@ def check_medida_anuncio(coluna: str) -> str:
     return f"{coluna} >= 0"
 
 
+# M-142 (migration 0525): o Modelo digitado (até 120 letras, como cabe numa etiqueta/nota com folga;
+# o modelo das certificações é texto livre e o maior de hoje tem 11).
+MODELO_MAX = 120
+# M-142: o código sem certificado (a família: sem tag, sem voltagem, sem "+"), como a coluna SKU de
+# Importação › Certificações guarda (services/certificacao_produto.familia). FIXO: a migration 0525
+# escreve o mesmo texto.
+CHECK_FAMILIA = (
+    "sku <> '' AND sku = lower(btrim(sku)) AND strpos(sku, '.') = 0 AND strpos(sku, '+') = 0"
+)
+
 # M-126 (migration 0524): os quadros novos de fotos do cadastro do produto (chave → título).
 QUADROS_FOTOS: dict[str, str] = {"medidas": "Fotos medidas", "salvado": "Fotos salvado"}
 CHECK_QUADRO = "quadro IN ('medidas', 'salvado')"
@@ -150,6 +172,43 @@ class ProdutoRegra(Base):
     largura_anuncio_cm: Mapped[Decimal | None] = mapped_column(Numeric(10, 3), nullable=True)
     altura_anuncio_cm: Mapped[Decimal | None] = mapped_column(Numeric(10, 3), nullable=True)
     peso_anuncio_kg: Mapped[Decimal | None] = mapped_column(Numeric(10, 3), nullable=True)
+    # M-142 (migration 0525): o Modelo digitado no cadastro. Vazio = sem modelo digitado (o cadastro
+    # mostra o da linha da Tabela de Preços). Quando o certificado do produto tem número e modelo, o
+    # modelo é o dele e este fica guardado (volta se o certificado sair).
+    modelo: Mapped[str | None] = mapped_column(String(MODELO_MAX), nullable=True)
+    # M-143 (migration 0526): a Categoria de venda guardada no produto (uma categoria, segmento
+    # filho, da tabela de contas do centro de custo que vale no produto). Só vale SEM linha na
+    # Tabela de Preços. SET NULL: a categoria excluída por fora da lixeira deixa o produto sem
+    # categoria (a lixeira de Cadastros › Produtos a leva para o destino escolhido,
+    # services/categorias_venda).
+    categoria_venda_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("segments.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+
+
+class ProdutoSemCertificado(Base):
+    """M-142: um código (a família, como a coluna SKU de Importação › Certificações) que alguém
+    DESMARCOU no menu Certificado do cadastro do Produtos 2: o produto fica sem certificado mesmo
+    que a linha da Tabela de Preços tenha um gravado (`pricing_products.certificacao_id`). A linha
+    sai sozinha quando o código ganha um certificado (no cadastro ou na coluna SKU da
+    Certificações, services/certificacao_produto.gravar_skus). Nunca existe para um código que
+    está na coluna SKU. `sku` já é o nome que o Histórico lê para mostrar o produto."""
+
+    __tablename__ = "produto_sem_certificado"
+    __table_args__ = (CheckConstraint(CHECK_FAMILIA, name="sku"),)
+
+    sku: Mapped[str] = mapped_column(Text, primary_key=True)
+    atualizado_por: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    criado_em: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
 
 
 class ProdutoCondicaoEspecial(Base):

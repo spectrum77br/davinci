@@ -111,9 +111,14 @@ FIELDS = {
     # Importação › Certificações, column SKU (M-69/M-71, 26/11/2026): one row per SKU without
     # the tag ("dg019"), with its certificate. It is how DaVinci links a certificate to a
     # product; price_table.for_sku looks here first. id = the SKU itself (unique).
+    # M-142 (28/11/2026): `certificate_id` (the certification's id) and, for a family unchecked
+    # on the product screen (produto_sem_certificado), a row with certificate_id and every
+    # certificate field null ("none": no certificate, not even the line's). reference.sql sends
+    # both in the same list; a family is never in the two.
     "certificate_skus": {
         "id",
         "sku",
+        "certificate_id",
         "certificate",
         "certificate_number",
         "certificate_model",

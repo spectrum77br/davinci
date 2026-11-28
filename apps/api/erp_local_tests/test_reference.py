@@ -245,15 +245,29 @@ def test_pricing_brings_the_certificate_end_and_the_certificacoes_sku_column(rea
     cert = {
         "id": "dg019",
         "sku": "dg019",
+        # M-142: the certification's id, and a "none" row (unchecked on the product screen).
+        "certificate_id": "5b0ad162-27bb-40e1-8255-a04083d70c99",
         "certificate": "anatel",
         "certificate_number": "08215-25-18234",
         "certificate_model": "USM001",
         "certificate_valid_until": "2028-02-20",
     }
-    data["pricing"], data["certificate_skus"] = [line], [cert]
+    nenhum = {
+        "id": "z2813",
+        "sku": "z2813",
+        **dict.fromkeys(FIELDS["certificate_skus"] - {"id", "sku"}),
+    }
+    data["pricing"], data["certificate_skus"] = [line], [cert, nenhum]
     meta = ref.replace(data)
-    assert meta["counts"]["certificate_skus"] == 1
-    assert ref.all_rows("certificate_skus") == [cert]
+    assert meta["counts"]["certificate_skus"] == 2
+    assert ref.all_rows("certificate_skus") == [cert, nenhum]
+    # A copy taken before M-142 (no certificate_id) is refused whole, not half-read.
+    before_old = ref.info()["snapshot"]
+    data["certificate_skus"] = [{k: v for k, v in cert.items() if k != "certificate_id"}]
+    with pytest.raises(ERPError):
+        ref.replace(data)
+    assert ref.info()["snapshot"] == before_old
+    data["certificate_skus"] = [cert, nenhum]
     assert ref.all_rows("pricing")[0]["certificate_valid_until"] == "2028-02-20"
     # Only the curated fields: an extra one is refused and the previous copy stays.
     before = ref.info()["snapshot"]

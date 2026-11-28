@@ -370,3 +370,129 @@ def test_the_list_state_carries_the_line_id_model_and_number(erp):
     assert "price_table" not in light_product({**product, "price_table": None})
     partial = {"department": "", "pricing_id": "l6", "model": "", "certificate_number": None}
     assert light_product({**product, "price_table": partial})["price_table"] == {"pricing_id": "l6"}
+
+
+def test_m142_unchecked_family_has_no_certificate_and_a_product_without_line_shows_its_own(erp):
+    """M-142 (28/11/2026): the product screen chooses the certificate (the same SKU column) and
+    unchecking stores the family as "none" (certificate_id null): no certificate, not even the
+    line's. A product without a Tabela de Preços line shows its family's certificate (only the
+    certificate fields; pricing_id "" and line None). The model comes from the certificate only
+    when it has a number and a model; otherwise the line's model."""
+    usm003 = {
+        "id": "z2813",
+        "sku": "z2813",
+        "certificate_id": "c-usm003",
+        "certificate": "anatel",
+        "certificate_number": "07197-26-18234",
+        "certificate_model": "USM003",
+        "certificate_valid_until": "2028-07-30",
+    }
+    none = {
+        "id": "dg053",
+        "sku": "dg053",
+        **dict.fromkeys(
+            (
+                "certificate_id",
+                "certificate",
+                "certificate_number",
+                "certificate_model",
+                "certificate_valid_until",
+            )
+        ),
+    }
+    sem_numero = {
+        "id": "dg052",
+        "sku": "dg052",
+        "certificate_id": "c-a17",
+        "certificate": "anatel",
+        "certificate_number": None,
+        "certificate_model": "A17",
+        "certificate_valid_until": None,
+    }
+    reference(
+        erp,
+        pricing=[{**LINE, "model": "modelo da linha"}],
+        certificate_skus=[usm003, none, sem_numero],
+    )
+    with erp.connection() as db:
+        lines = price_table.index(db)
+    # "none" beats the certificate stored on the line; the model is the line's.
+    info = price_table.for_sku(lines, "dg053.sp")
+    assert (info["certificate"], info["certificate_number"], info["certificate_valid_until"]) == (
+        "",
+        "",
+        "",
+    )
+    assert info["model"] == "modelo da linha" and info["pricing_id"] == "l1"
+    # Certificate without a number: shown, but the model stays the line's.
+    info = price_table.for_sku(lines, "dg052.ra")
+    assert (info["certificate"], info["certificate_number"], info["model"]) == (
+        "Anatel",
+        "",
+        "modelo da linha",
+    )
+    # Same line, a family without choice: the line's certificate, as before.
+    assert price_table.for_sku(lines, "dg054.pi")["certificate_number"] == "07197-26-18234"
+    # No line: the family's certificate fields only ("has a line" = pricing_id).
+    assert price_table.for_sku(lines, "z2813.mala") == {
+        "line": None,
+        "line_name": None,
+        "pricing_id": "",
+        "department": "",
+        "ean": "",
+        "certificate": "Anatel",
+        "certificate_number": "07197-26-18234",
+        "certificate_valid_until": "30/07/2028",
+        "model": "USM003",
+        "warranty_months": None,
+        "priority": "",
+        "photos_url": "",
+        "packaging_url": "",
+    }
+    # No line and "none", or no line and no certificate: nothing, as before.
+    reference(erp, certificate_skus=[{**none, "id": "z2900", "sku": "z2900"}])
+    with erp.connection() as db:
+        lines = price_table.index(db)
+    assert price_table.for_sku(lines, "z2900.ra") is None
+    assert price_table.for_sku(lines, "z9999") is None
+    # A copy taken before M-142 (rows without certificate_id) still links.
+    old = {k: v for k, v in usm003.items() if k != "certificate_id"}
+    assert (
+        price_table.for_sku(price_table.Lines(certificates={"z2813": old}), "z2813")[
+            "certificate_number"
+        ]
+        == "07197-26-18234"
+    )
+
+
+def test_m142_a_product_without_line_but_with_certificate_is_still_a_gap_and_light(erp):
+    """The state carries the certificate of a product without a line (pricing_id ""), the light
+    product keeps only what is not empty, and the "no line" report still lists it."""
+    from app.erp_local.api import light_product
+
+    def cert(fam):
+        return {
+            "id": fam,
+            "sku": fam,
+            "certificate_id": "c1",
+            "certificate": "anatel",
+            "certificate_number": "1",
+            "certificate_model": "M1",
+            "certificate_valid_until": None,
+        }
+
+    reference(erp, pricing=[{**LINE, "id": "l9", "sku": "outra"}], certificate_skus=[cert("demo")])
+    product = next(p for p in erp.snapshot()["products"] if p["sku"] == "demo.aparelho")
+    assert product["price_table"]["pricing_id"] == "" and product["price_table"]["line"] is None
+    assert light_product(product)["price_table"] == {"model": "M1", "certificate_number": "1"}
+    with erp.connection() as db:
+        simple = [r[0] for r in db.execute("SELECT sku FROM products WHERE kind='simple'")][:1]
+        for sku in simple:
+            db.execute(
+                "INSERT OR REPLACE INTO catalog_origin VALUES (?,?)",
+                (sku, json.dumps({"sellable": True})),
+            )
+    reference(erp, certificate_skus=[cert(price_table.family(simple[0]))])
+    with erp.connection() as db:
+        gaps = price_table.gaps(db)
+    assert [r["sku"] for r in gaps["no_line"]] == simple

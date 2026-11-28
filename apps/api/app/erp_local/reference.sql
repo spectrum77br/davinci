@@ -66,10 +66,15 @@ SELECT json_build_object(
    FROM davinci.pricing_products p
    LEFT JOIN davinci.financeiro_suprimentos s ON s.id=p.certificacao_id ORDER BY p.id) t),
  'certificate_skus',(SELECT coalesce(json_agg(t),'[]') FROM (
-   SELECT k.sku AS id,k.sku,s.certificado AS certificate,s.numero AS certificate_number,
-   s.modelo AS certificate_model,to_char(s.fim,'YYYY-MM-DD') AS certificate_valid_until
+   SELECT k.sku AS id,k.sku,k.suprimento_id::text AS certificate_id,s.certificado AS certificate,
+   s.numero AS certificate_number,s.modelo AS certificate_model,
+   to_char(s.fim,'YYYY-MM-DD') AS certificate_valid_until
    FROM davinci.financeiro_suprimento_skus k
-   JOIN davinci.financeiro_suprimentos s ON s.id=k.suprimento_id ORDER BY k.sku) t),
+   JOIN davinci.financeiro_suprimentos s ON s.id=k.suprimento_id
+   UNION ALL
+   SELECT n.sku,n.sku,NULL,NULL,NULL,NULL,NULL FROM davinci.produto_sem_certificado n
+   WHERE NOT EXISTS (SELECT 1 FROM davinci.financeiro_suprimento_skus k2 WHERE k2.sku=n.sku)
+   ORDER BY 1) t),
  'situations',(SELECT coalesce(json_agg(t),'[]') FROM (
    SELECT id::text,nome AS name,ativo AS active FROM davinci.situacao_bling ORDER BY id) t)
 );

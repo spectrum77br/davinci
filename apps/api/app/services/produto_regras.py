@@ -29,6 +29,9 @@ Tudo o que o resto do sistema precisa saber das tabelas `produto_regras` e
   "Condição" de Cadastros › Produtos) — a lista devolve `condicao_ids`/`condicao_nomes` (A–Z).
 * M-128: a lista devolve também `videos_count` (os vídeos da pasta da linha, para o selo e a dica
   da coluna Fotos).
+* M-142/M-143: a lista devolve também o Modelo e o Certificado que o cadastro mostra
+  (services/produto_certificado) e, no produto SEM linha, a Categoria de venda guardada nele
+  (services/produto_categoria_venda), com as mesmas regras do GET de um produto.
 * M-114…M-116: `lista` — o que a LISTA do Produtos 2 mostra de cada produto (Cor, Centro de
   custo, Categoria de venda, Margem mínima, Condição especial, Foto e Embalagem), para todos os
   produtos numa consulta só (sem uma chamada por produto), com as MESMAS regras do cadastro:
@@ -519,8 +522,12 @@ async def lista(
 
     Consultas fixas (não crescem com a lista): a lista de tags, `produto_regras` + os nomes das
     cores, as condições do produto (M-122), as condições especiais, os centros de custo, os
-    segmentos, as linhas da Tabela de Preços pedidas e a margem herdada em lote. `escopo_linhas`
-    = o filtro de quem pede nas linhas (`user_scope`, o mesmo da rota de Fotos/Embalagem)."""
+    segmentos, as linhas da Tabela de Preços pedidas, a margem herdada em lote e (M-142) as
+    certificações com a coluna SKU e os "nenhum". `escopo_linhas` = o filtro de quem pede nas
+    linhas (`user_scope`, o mesmo da rota de Fotos/Embalagem)."""
+    from app.services import produto_certificado as pc
+    from app.services.certificacao_produto import carregar_ligacoes
+
     tags = await tags_de_envio(session)
     validos: list[tuple[ItemLista, str]] = []
     ignorados: list[str] = []
@@ -581,6 +588,9 @@ async def lista(
         {u for item, _ in validos if item.linha and (u := uuid_ou_none(item.linha))}, key=str
     )
     linhas: dict[UUID, LinhaTabela] = {}
+    # Os segmentos de uma vez: as linhas (M-115) e a categoria de venda guardada no produto sem
+    # linha (M-143).
+    segmentos = {s.id: s for s in (await session.execute(select(Segment))).scalars()}
     if linha_ids:
         produtos = list(
             (
@@ -592,8 +602,8 @@ async def lista(
                 )
             ).scalars()
         )
-        segmentos = {s.id: s for s in (await session.execute(select(Segment))).scalars()}
         linhas = _linhas_em_memoria(produtos, segmentos, centro_da_raiz)
+    ligacoes = await carregar_ligacoes(session)  # M-142
 
     herdadas = await margens_herdadas(session, [item.sku for item, _ in validos])
     out: dict[str, dict] = {}
@@ -613,6 +623,31 @@ async def lista(
         seg, raiz = (linha.segmento, linha.raiz) if linha is not None else (None, None)
         folha = seg is not None and raiz is not None and seg.id != raiz.id
         pp = linha.produto if linha is not None else None
+        # M-143: sem linha, a categoria guardada no produto, se for da tabela de contas do centro
+        # que vale (o escolhido ou o herdado); de outra tabela conta como vazia.
+        venda: Segment | None = seg if folha else None
+        venda_origem = "linha" if venda is not None else None
+        if linha is None and regra is not None and regra.categoria_venda_id is not None:
+            centro_vale = escolhido if escolhido is not None else herdado.centro
+            raiz_vale = (
+                segmentos.get(centro_vale.segment_id)
+                if centro_vale is not None and centro_vale.segment_id is not None
+                else None
+            )
+            guardada = segmentos.get(regra.categoria_venda_id)
+            if (
+                guardada is not None
+                and raiz_vale is not None
+                and guardada.parent_id == raiz_vale.id
+            ):
+                venda, venda_origem = guardada, "produto"
+        # M-142: o certificado (pela família) e o modelo, como o cadastro.
+        cert = pc.certificado_do_produto(
+            item.sku, pp.certificacao_id if pp is not None else None, ligacoes
+        ).cert
+        modelo = pc.modelo_do_produto(
+            cert, regra.modelo if regra is not None else None, pp.model if pp is not None else None
+        )
         do_produto = conds.get(base, [])
         piso = _piso_vigente(do_produto, hoje)
         resumo = resumo_condicao(do_produto, hoje)
@@ -629,8 +664,16 @@ async def lista(
             "centro_custo": escolhido.nome if escolhido is not None else None,
             "centro_custo_herdado": herdado.centro.nome if herdado.centro is not None else None,
             "tem_linha": linha is not None,
-            "categoria_venda": seg.name if folha else None,
-            "categoria_venda_ativa": bool(seg.active) if folha else None,
+            # M-143: com linha, a da linha; sem linha, a guardada no produto (origem "produto").
+            "categoria_venda": venda.name if venda is not None else None,
+            "categoria_venda_ativa": bool(venda.active) if venda is not None else None,
+            "categoria_venda_origem": venda_origem,
+            # M-142: o que as caixas Modelo, Certificado, Número e Validade do cadastro mostram.
+            "modelo": modelo.valor,
+            "modelo_origem": modelo.origem,
+            "certificado": (pc.tipo(cert) or None) if cert is not None else None,
+            "certificado_numero": ((cert.numero or "").strip() or None) if cert else None,
+            "certificado_validade": pc.validade(cert) if cert is not None else None,
             "condicao_resumo": resumo,
             "condicao_vigente": resumo != "—",
             "condicao_piso": _f(piso),

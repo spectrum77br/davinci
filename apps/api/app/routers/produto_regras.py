@@ -50,6 +50,18 @@ igual a zero, até 3 casas; vazio (null ou "") apaga; texto que não é número 
 `medida_invalida`). A medida "Real" é a do ERP (product.update, a importação do Bling e a API
 compatível) e NÃO passa por aqui; nada copia uma na outra e, por enquanto, nada lê o Anúncio.
 
+M-142 (28/11/2026): o MODELO digitado (`modelo`, migration 0525; vale quando o certificado do
+produto não tem número e modelo) e o CERTIFICADO escolhido no menu (`certificado_id`: grava na
+coluna SKU de Importação › Certificações pela família do código; vazio = "nenhum", sem certificado
+mesmo com um na linha) entram no mesmo GET/PUT (services/produto_certificado). As opções do menu
+vêm de GET /api/produto-regras/{sku}/certificacoes. Só administrador grava; kit não escolhe.
+
+M-143 (28/11/2026): a CATEGORIA DE VENDA (`categoria_venda_id`, migration 0526) do produto SEM
+linha na Tabela de Preços entra no mesmo GET/PUT (services/produto_categoria_venda): uma categoria
+da tabela de contas do centro de custo que vale no produto; grava na hora e não muda preço. Com
+linha, continua a da linha (PATCH /api/pricing/products/{id}). Trocar o centro de um produto sem
+linha apaga a categoria guardada de outra tabela e o PUT devolve o aviso em `avisos`.
+
 M-114…M-116 (27/11/2026): POST /api/produto-regras/lista — o que a LISTA do Produtos 2 mostra de
 todos os produtos numa chamada só (Cor, Centro de custo, Categoria de venda, Margem mínima,
 Condição especial, Foto, Embalagem), com as mesmas regras do cadastro (services/produto_regras.
@@ -79,20 +91,26 @@ from app.db import get_session
 from app.deps.auth import require_admin, require_permission, user_scope
 from app.models import (
     CentroCusto,
+    FinanceiroSuprimentos,
     PricingProduct,
     ProdutoCadastro,
     ProdutoCadastroTipo,
     ProdutoCondicaoEspecial,
     ProdutoRegra,
     ProdutoRegraCondicao,
+    Segment,
     User,
     UserRole,
 )
 from app.models.produto_cadastro import CHAVE_CONDICAO, CHAVE_COR
 from app.models.produto_regras import MEDIDA_ANUNCIO_CASAS, MEDIDA_ANUNCIO_MAX, MEDIDAS_ANUNCIO
 from app.schemas.segments import _limpar_duimp_padrao
+from app.services import categorias_venda
 from app.services import nf_emissao_gerar as nf
+from app.services import produto_categoria_venda as cv
+from app.services import produto_certificado as pc
 from app.services import produto_regras as svc
+from app.services.certificacao_produto import carregar_ligacoes
 from app.services.produto_cadastros import ordem as ordem_nome
 from app.services.sku_tag_envio import tags_de_envio
 
@@ -205,6 +223,104 @@ def _medida(v: Any, campo: str) -> Decimal | None:
     if d > MEDIDA_ANUNCIO_MAX:
         raise _erro("medida_invalida", f"{nome}: o máximo é 9.999.999.")
     return d
+
+
+_MSG_CERTIFICADO = (
+    "Certificação não encontrada: ela pode ter sido excluída em Importação › Certificações. Feche "
+    "e abra o produto de novo."
+)
+
+
+async def _certificado(session: AsyncSession, sku: str, v: Any) -> UUID | None:
+    """M-142: a certificação escolhida no menu (id de Importação › Certificações); vazio =
+    desmarcar ("nenhum"). Kit não escolhe (herda o da primeira peça)."""
+    f = pc.familia(sku)
+    if pc.e_kit(sku):
+        raise _erro("certificado_do_kit", f"Certificado {pc.dica_do_kit(f)}.", 409)
+    if not f:
+        raise _erro("sku_invalido", "Código do produto inválido.")
+    if v is None or (isinstance(v, str) and not v.strip()):
+        return None
+    cid = svc.uuid_ou_none(v) if isinstance(v, str) else None
+    achou = (
+        (
+            await session.execute(
+                select(FinanceiroSuprimentos.id).where(FinanceiroSuprimentos.id == cid)
+            )
+        ).first()
+        if cid is not None
+        else None
+    )
+    if achou is None:
+        raise _erro("certificado_invalido", _MSG_CERTIFICADO)
+    return cid
+
+
+async def _categoria_venda(
+    session: AsyncSession,
+    v: Any,
+    centro: CentroCusto | None,
+    raiz: Segment | None,
+    atual: UUID | None,
+) -> UUID | None:
+    """M-143: a categoria de venda do produto sem linha — uma categoria da tabela de contas do
+    centro que vale (`centro`, `raiz`); vazio = sem categoria."""
+    if v is None or (isinstance(v, str) and not v.strip()):
+        return None
+    if centro is None:
+        raise _erro("categoria_venda_sem_centro", "Escolha primeiro o centro de custo.")
+    if raiz is None:
+        raise _erro(
+            "categoria_venda_sem_tabela",
+            f"O centro de custo {centro.nome} não tem tabela de contas: sem categorias de venda "
+            "para escolher.",
+        )
+    seg_id = svc.uuid_ou_none(v) if isinstance(v, str) else None
+    seg = await session.get(Segment, seg_id) if seg_id is not None else None
+    if seg is None or seg.parent_id != raiz.id:
+        raise _erro(
+            "categoria_venda_invalida",
+            f"Essa categoria de venda não é de {cv.tabela_contas(centro.nome)} (o centro de custo "
+            "do produto). Feche e abra o produto de novo.",
+        )
+    if not seg.active and seg.id != atual:
+        raise _erro(
+            "categoria_venda_invalida",
+            f"A categoria de venda {seg.name} está inativa: escolha outra.",
+        )
+    return seg.id
+
+
+async def _categoria_venda_sem_linha(
+    session: AsyncSession,
+    regra: ProdutoRegra | None,
+    centro_escolhido: UUID | None,
+    herdado: CentroCusto | None,
+) -> cv.CategoriaVenda:
+    """M-143, caso sem linha: o centro que vale (o escolhido ou o herdado), a tabela de contas
+    dele e a categoria guardada no produto."""
+    centro = (
+        await session.get(CentroCusto, centro_escolhido)
+        if centro_escolhido is not None
+        else herdado
+    )
+    raiz = (
+        await session.get(Segment, centro.segment_id)
+        if centro is not None and centro.segment_id is not None
+        else None
+    )
+    filhas = await categorias_venda.filhas(session, raiz.id) if raiz is not None else []
+    guardada = (
+        await session.get(Segment, regra.categoria_venda_id)
+        if regra is not None and regra.categoria_venda_id is not None
+        else None
+    )
+    raiz_guardada = (
+        await session.get(Segment, guardada.parent_id)
+        if guardada is not None and guardada.parent_id is not None
+        else None
+    )
+    return cv.do_produto_sem_linha(centro, raiz, filhas, guardada, raiz_guardada)
 
 
 async def _centro(session: AsyncSession, v: Any) -> UUID | None:
@@ -334,6 +450,7 @@ async def _saida(
     user: User,
     linha: str | None = None,
     categoria: str | None = None,
+    avisos: list[str] | None = None,
 ) -> dict:
     regra = await session.get(ProdutoRegra, base, populate_existing=True)
     herdada = await svc.margem_herdada(session, sku)
@@ -356,6 +473,31 @@ async def _saida(
         else None
     )
     condicoes_produto = await _condicoes_do_produto(session, base)
+    # M-142: o certificado do produto (pela família; a escolha deste menu, a coluna SKU, o
+    # "nenhum" ou o gravado na linha) e o modelo que vale.
+    ligacoes = await carregar_ligacoes(session)
+    pp = a_linha.produto if a_linha is not None else None
+    cert = pc.certificado_do_produto(sku, pp.certificacao_id if pp is not None else None, ligacoes)
+    modelo = pc.modelo_do_produto(
+        cert.cert, regra.modelo if regra else None, pp.model if pp is not None else None
+    )
+    # M-143: a categoria de venda (da linha; sem linha, a guardada no produto).
+    categoria_venda = (
+        cv.da_linha(
+            regra.centro_custo_id if regra is not None else None,
+            a_linha.centro,
+            a_linha.raiz,
+            a_linha.segmento,
+            a_linha.opcoes,
+        )
+        if a_linha is not None
+        else await _categoria_venda_sem_linha(
+            session,
+            regra,
+            regra.centro_custo_id if regra is not None else None,
+            herdado.centro,
+        )
+    )
     return {
         "sku": sku.strip(),
         "sku_base": base,
@@ -387,6 +529,18 @@ async def _saida(
         "condicao_nomes": [n for _, n in condicoes_produto],
         # M-124: as medidas do ANÚNCIO (cm e kg; None = vazio). A medida Real é a do ERP.
         **{c: _f(getattr(regra, c)) if regra else None for c in MEDIDAS_ANUNCIO},
+        # M-142: `modelo` = o DIGITADO (None = nada digitado); `modelo_efetivo` = o que a caixa
+        # mostra (certificado com número e modelo > digitado > o da linha), `modelo_origem` =
+        # "certificado" | "digitado" | "linha" | None e `modelo_travado` = vem do certificado.
+        "modelo": regra.modelo if regra else None,
+        "modelo_efetivo": modelo.valor,
+        "modelo_origem": modelo.origem,
+        "modelo_travado": modelo.travado,
+        "certificado": pc.certificado_out(sku, cert),
+        # M-143: a categoria de venda do cadastro (o caso, a que vale, as opções em A–Z e o texto).
+        "categoria_venda": cv.out(categoria_venda),
+        # Avisos do PUT (M-143: a categoria de venda apagada ao trocar o centro). [] no GET.
+        "avisos": list(avisos or []),
         "pode_editar": user.role == UserRole.ADMIN,
     }
 
@@ -421,6 +575,9 @@ async def gravar(
         "condicao_marcar",
         "condicao_desmarcar",
         *MEDIDAS_ANUNCIO,
+        "modelo",  # M-142
+        "certificado_id",  # M-142
+        "categoria_venda_id",  # M-143
     }
     if sobra:
         raise _erro("campo_desconhecido", f"Campo que não existe aqui: {', '.join(sorted(sobra))}.")
@@ -456,6 +613,96 @@ async def gravar(
         if campo in corpo:
             novos[campo] = _medida(corpo[campo], campo)
     regra = await session.get(ProdutoRegra, base)
+    avisos: list[str] = []
+    a_linha = (
+        await svc.linha_da_tabela(session, svc.uuid_ou_none(linha) if linha else None)
+        if {"modelo", "certificado_id", "categoria_venda_id", "centro_custo_id"} & set(corpo)
+        else None
+    )
+    # M-142: o certificado escolhido (antes do modelo: o modelo trava pelo certificado novo).
+    pediu_certificado = "certificado_id" in corpo
+    certificado_novo = (
+        await _certificado(session, sku, corpo["certificado_id"]) if pediu_certificado else None
+    )
+    if "modelo" in corpo:
+        try:
+            novos["modelo"] = pc.limpar_modelo(corpo["modelo"])
+        except pc.ModeloInvalidoError as e:
+            raise _erro("modelo_invalido", str(e)) from e
+        ligacoes = await carregar_ligacoes(session)
+        cert = (
+            (ligacoes.por_id.get(certificado_novo) if certificado_novo is not None else None)
+            if pediu_certificado
+            else pc.certificado_do_produto(
+                sku,
+                a_linha.produto.certificacao_id if a_linha is not None else None,
+                ligacoes,
+            ).cert
+        )
+        if pc.tem_numero_e_modelo(cert) and novos["modelo"] != (regra.modelo if regra else None):
+            assert cert is not None
+            raise _erro(
+                "modelo_do_certificado",
+                f"O modelo vem do certificado ({pc.rotulo(cert)}) e trava: para digitar, tire o "
+                "certificado.",
+                409,
+            )
+    # M-143: a categoria de venda guardada no produto (só sem linha) e o que a troca do centro
+    # faz com ela.
+    if a_linha is not None and "categoria_venda_id" in corpo:
+        lock = cv.da_linha(
+            regra.centro_custo_id if regra is not None else None,
+            a_linha.centro,
+            a_linha.raiz,
+            a_linha.segmento,
+            a_linha.opcoes,
+        )
+        raise _erro(
+            "categoria_venda_da_linha",
+            lock.nota
+            if lock.caso == cv.CASO_LINHA_OUTRO_CENTRO
+            else (
+                "Este produto tem linha na Tabela de Preços: a categoria de venda é a da linha "
+                "inteira (troque pela linha, com confirmação)."
+            ),
+            409,
+        )
+    if a_linha is None and {"categoria_venda_id", "centro_custo_id"} & set(corpo):
+        herdado = (await svc.centro_herdado(session, None, categoria)).centro
+        herdado_id = herdado.id if herdado is not None else None
+        escolhido_antes = regra.centro_custo_id if regra is not None else None
+        escolhido_depois = novos.get("centro_custo_id", escolhido_antes)
+        centro_antes = escolhido_antes or herdado_id
+        centro_depois_id = escolhido_depois or herdado_id
+        centro_depois = (
+            await session.get(CentroCusto, centro_depois_id)
+            if centro_depois_id is not None
+            else None
+        )
+        raiz_depois = (
+            await session.get(Segment, centro_depois.segment_id)
+            if centro_depois is not None and centro_depois.segment_id is not None
+            else None
+        )
+        atual = regra.categoria_venda_id if regra is not None else None
+        if "categoria_venda_id" in corpo:
+            novos["categoria_venda_id"] = await _categoria_venda(
+                session, corpo["categoria_venda_id"], centro_depois, raiz_depois, atual
+            )
+        elif atual is not None and centro_antes != centro_depois_id:
+            # Item 5: o centro que vale mudou → a categoria guardada de outra tabela sai (mesmo
+            # com o nome igual: "Acessórios" é um registro em cada tabela).
+            guardada = await session.get(Segment, atual)
+            if guardada is not None and (
+                raiz_depois is None or guardada.parent_id != raiz_depois.id
+            ):
+                novos["categoria_venda_id"] = None
+                raiz_guardada = (
+                    await session.get(Segment, guardada.parent_id)
+                    if guardada.parent_id is not None
+                    else None
+                )
+                avisos.append(cv.aviso_apagada(guardada, raiz_guardada))
     try:
         gravar_agora = False
         if regra is None:
@@ -491,18 +738,61 @@ async def gravar(
                 .on_conflict_do_nothing()
             )
             gravar_agora = gravar_agora or bool(r.rowcount)
+        # M-142: a escolha do certificado (a coluna SKU da Certificações / o "nenhum"), na mesma
+        # transação.
+        if pediu_certificado and await pc.escolher(session, sku, certificado_novo, user):
+            gravar_agora = True
         if gravar_agora:
             await session.commit()
     except IntegrityError as e:
-        # A cor, a condição (ou o centro) saiu de Cadastros entre a conferência e a gravação:
-        # nada gravado.
+        # A cor, a condição, o centro, a categoria de venda ou a certificação saiu entre a
+        # conferência e a gravação: nada gravado.
         await session.rollback()
         if "cor_id" in novos and "cor_id" in str(e.orig):
             raise _erro("cor_invalida", _MSG_COR) from e
         if marcar and "produto_regra_condicoes" in str(e.orig):
             raise _erro("condicao_invalida", _MSG_CONDICAO) from e
+        if "categoria_venda_id" in novos and "categoria_venda_id" in str(e.orig):
+            raise _erro(
+                "categoria_venda_invalida",
+                "Categoria de venda não encontrada: ela pode ter sido excluída. Feche e abra o "
+                "produto de novo.",
+            ) from e
+        if pediu_certificado and "financeiro_suprimento_skus" in str(e.orig):
+            raise _erro("certificado_invalido", _MSG_CERTIFICADO) from e
         raise
-    return await _saida(session, sku, base, user, linha, categoria)
+    return await _saida(session, sku, base, user, linha, categoria, avisos)
+
+
+@router.get("/{sku}/certificacoes")
+async def certificacoes(
+    sku: str,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(require_permission("tabela_precos_produtos", "view"))],
+    linha: Linha = None,
+    categoria: Categoria = None,
+) -> dict:
+    """M-142: as opções do menu Certificado (todas as certificações de Importação ›
+    Certificações, A–Z, uma linha cada) e qual está marcada para este produto (pela família do
+    código). Ler a cada vez que o menu abre."""
+    await _base(session, sku)
+    ligacoes = await carregar_ligacoes(session)
+    a_linha = await svc.linha_da_tabela(session, svc.uuid_ou_none(linha) if linha else None)
+    cert = pc.certificado_do_produto(
+        sku, a_linha.produto.certificacao_id if a_linha is not None else None, ligacoes
+    )
+    kit = pc.e_kit(sku)
+    return {
+        "sku": sku.strip(),
+        "familia": cert.familia,
+        "marcado": str(cert.cert.id) if cert.cert is not None else None,
+        "origem": cert.origem,
+        "kit": kit,
+        "dica_kit": pc.dica_do_kit(cert.familia) if kit else None,
+        "nota": pc.nota_do_menu(cert.familia),
+        "opcoes": pc.opcoes(ligacoes),
+        "pode_editar": user.role == UserRole.ADMIN and not kit,
+    }
 
 
 # --------------------------------------------------------------- M-114…M-116: a lista

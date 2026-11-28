@@ -57,7 +57,14 @@ from fastapi import HTTPException, status
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import CentroCusto, PricingAccount, PricingProduct, Product, Segment
+from app.models import (
+    CentroCusto,
+    PricingAccount,
+    PricingProduct,
+    Product,
+    ProdutoRegra,
+    Segment,
+)
 from app.models.pricing import CANAL_KIT
 from app.schemas.segments import _slugify
 from app.services import centros_custo
@@ -643,6 +650,15 @@ async def excluir(
         update(Product)
         .where(Product.segment_id == seg.id)
         .values(segment_id=destino.id if destino is not None else None)
+        .execution_options(synchronize_session=False)
+    )
+    # M-143: a categoria de venda guardada no produto SEM linha do Produtos 2
+    # (produto_regras.categoria_venda_id) faz o mesmo: vai para o destino (o mesmo centro, então
+    # continua valendo) ou fica vazia. Não trava a exclusão (como a tela Produtos).
+    await session.execute(
+        update(ProdutoRegra)
+        .where(ProdutoRegra.categoria_venda_id == seg.id)
+        .values(categoria_venda_id=destino.id if destino is not None else None)
         .execution_options(synchronize_session=False)
     )
     for coluna in _SLOTS:

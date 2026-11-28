@@ -583,6 +583,8 @@ _CLEANUP_TABLES = (
     "produto_regras",
     # 0524 (M-126): os quadros Fotos medidas / Fotos salvado do produto (FK SET NULL → users).
     "produto_midias",
+    # 0525 (M-142): os códigos desmarcados no menu Certificado (FK SET NULL → users).
+    "produto_sem_certificado",
     "verificar_margem",
     "valuation",
     "valuation_estoque_bling_diario",
