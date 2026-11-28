@@ -19,15 +19,36 @@
 // no log do backend. Regras de higiene da senha (SPEC v2): revela só no
 // clique, esconde sozinha em 30 s, some ao recarregar/filtrar/sair da tela,
 // e "copiar" busca e escreve no clipboard sem guardar.
+//
+// M-150 (Harry 28/11/2026): saem as colunas Empresa, Site, Função, Tipo e Obs (também em
+// "Inativas"), a frase de baixo do título e, na janela da marca (a mesma do "+ Nova marca" e do
+// lápis), os cinco campos. Nada é apagado: Empresa e Site continuam guardados e passam a ser
+// editados em Cadastros › E-mails; Função, Tipo e Obs ficam no banco (Obs segue editável em Redes
+// sociais). Gravar outro campo NÃO manda nenhum dos cinco (nem vazio). Barra: busca ("buscar marca,
+// domínio"; o que a busca acha não muda) | Inativas | + Nova marca | Atualizar (o "recarregar").
+// M-151: INPI em texto simples ("Aguardando" / "Registrado"; nao_registrado, indeferido e expirado
+// = "—"), sem selo nem cor. O clique abre, logo abaixo da célula e por cima das linhas (o menu vai
+// para o <body>: a moldura da tabela não o corta), duas caixinhas de escolha única em A–Z:
+// marcar grava e fecha, desmarcar a marcada grava nao_registrado; clique fora / Esc fecha sem
+// gravar. Na janela, as mesmas duas caixinhas (marca nova: nenhuma marcada = nao_registrado).
+// M-152: Classe = as classes do INPI (marcas.classes_inpi, 1 a 45, até 6), em ordem numérica
+// ("9, 18, 35"; sem classe "—"). O clique abre a grade de caixinhas 1–45 (5 colunas) com
+// "Classes do INPI — até 6 (N de 6)"; cada caixinha grava a lista inteira na hora e o menu fica
+// aberto; com 6, as outras ficam desativadas. O texto antigo (`classe`) fica guardado, não
+// aparece e nunca é mandado; o campo Classe saiu da janela. A busca acha também pelo número
+// inteiro da classe ("18" acha a 18; "1" não acha a 18), como o servidor (routers/marcas.py).
+// Letras do padrão de Cadastros › Produtos (P-135): cabeçalho 11px/600, células 12px, linhas de
+// 32px, moldura com raio 4px, barra com botões btn-sm de 28px e busca de 28px com letra 14px.
 import { TABS_CADASTROS } from '~/lib/navGroups'
 import { apiErrMsg, MARCAS_ERROS } from '~/lib/apiError'
 import { isoToday } from '~/lib/date'
-import { INPI_STATUS, INPI_STATUS_LABELS, INPI_STATUS_PILL, fmtFone, type InpiStatus } from '~/lib/redesSociais'
-import { AlertCircle, Archive, Check, Copy, ExternalLink, Eye, EyeOff, Loader2, Pencil, Plus, RefreshCw, Trash2, Upload, X } from 'lucide-vue-next'
+import { fmtFone, type InpiStatus } from '~/lib/redesSociais'
+import { AlertCircle, Archive, Check, Copy, Eye, EyeOff, Loader2, Pencil, Plus, RefreshCw, Trash2, Upload, X } from 'lucide-vue-next'
+import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
 
 definePageMeta({
   // M-148: sub-aba do grupo Cadastros, em /cadastros/marcas; o endereço antigo
-  // leva para cá (nuxt.config.ts, routeRules). A tela por dentro não mudou.
+  // leva para cá (nuxt.config.ts, routeRules).
   path: '/cadastros/marcas',
   middleware: ['permission'],
   permission: { resource: 'marcas', action: 'view' },
@@ -48,6 +69,8 @@ type MarcaOut = {
   dono_dominio: string | null
   dominio_validade: string | null
   classe: string | null
+  // M-152: as classes do INPI (1 a 45, até 6), em ordem numérica.
+  classes_inpi: number[]
   funcao: string | null
   tipo: string | null
   obs: string | null
@@ -67,32 +90,25 @@ type MarcaOut = {
   updated_at: string
 }
 
-// GET /api/marcas/empresas (schemas/marcas.py::EmpresaRef) — select do modal.
-type EmpresaRef = { id: string; apelido: string; razao_social: string; cnpj: string | null }
-
 // Campos de texto editáveis inline (clique simples). Senha e validade NÃO:
 // senha só pelo modal (mascarada), validade é <input type=date> no modal.
-// Empresa também só pelo modal (é um select de company_id).
-type TextField =
-  | 'nome' | 'site' | 'classe' | 'funcao' | 'tipo' | 'usuario'
-  | 'email' | 'dominio_br' | 'dominio' | 'dono_dominio' | 'obs'
-type EditField = TextField | 'inpi_status'
+// INPI e Classe abrem os menus de caixinhas (M-151 / M-152).
+type TextField = 'nome' | 'usuario' | 'email' | 'dominio_br' | 'dominio' | 'dono_dominio'
+type EditField = TextField | 'inpi_status' | 'classes_inpi'
 
 // Colunas na ordem da tela — thead, tbody e colspan saem daqui, então não
 // desalinham (padrão dos loops de cadastros/index.vue). `truncate` = célula
 // compacta com o texto inteiro no title.
 type Col =
   | { kind: 'text'; key: TextField; label: string; th?: string; truncate?: boolean }
-  | { kind: 'inpi' | 'empresa' | 'senha' | 'validade' | 'ativo' | 'acoes'; key: string; label: string; th?: string }
+  | { kind: 'inpi' | 'classes' | 'senha' | 'validade' | 'ativo' | 'acoes'; key: string; label: string; th?: string }
 
+// M-150: Marca | INPI | Classe | Usuário | Senha | E-mail | Domínio .br | Domínio | Dono |
+// Validade domínio | Ativo | (lápis/lixeira). Saíram Empresa, Site, Função, Tipo e Obs.
 const COLS: Col[] = [
   { kind: 'text', key: 'nome', label: 'Marca', th: 'min-w-[140px]' },
-  { kind: 'empresa', key: 'empresa', label: 'Empresa', th: 'min-w-[140px]' },
-  { kind: 'text', key: 'site', label: 'Site', th: 'min-w-[150px]', truncate: true },
-  { kind: 'inpi', key: 'inpi_status', label: 'INPI', th: 'min-w-[120px]' },
-  { kind: 'text', key: 'classe', label: 'Classe' },
-  { kind: 'text', key: 'funcao', label: 'Função' },
-  { kind: 'text', key: 'tipo', label: 'Tipo' },
+  { kind: 'inpi', key: 'inpi_status', label: 'INPI', th: 'min-w-[110px]' },
+  { kind: 'classes', key: 'classes_inpi', label: 'Classe', th: 'whitespace-nowrap' },
   { kind: 'text', key: 'usuario', label: 'Usuário', th: 'min-w-[120px]' },
   { kind: 'senha', key: 'senha', label: 'Senha', th: 'min-w-[120px]' },
   { kind: 'text', key: 'email', label: 'E-mail', th: 'min-w-[180px]', truncate: true },
@@ -100,7 +116,6 @@ const COLS: Col[] = [
   { kind: 'text', key: 'dominio', label: 'Domínio', th: 'min-w-[140px]', truncate: true },
   { kind: 'text', key: 'dono_dominio', label: 'Dono' },
   { kind: 'validade', key: 'dominio_validade', label: 'Validade domínio', th: 'whitespace-nowrap' },
-  { kind: 'text', key: 'obs', label: 'Obs', th: 'min-w-[160px]', truncate: true },
   { kind: 'ativo', key: 'ativo', label: 'Ativo', th: 'text-center w-16' },
   { kind: 'acoes', key: 'acoes', label: '', th: 'w-20 text-right whitespace-nowrap' },
 ]
@@ -142,19 +157,11 @@ const search = ref('')
 // toggle Arquivadas de store-info). A API filtra por ?ativo=.
 const showInativas = ref(false)
 
-// Empresas do select "Empresa da assinatura": buscadas UMA vez, na primeira
-// abertura do modal (quem só vê a lista não paga a requisição); recarregar
-// a página invalida o cache.
-const empresas = ref<EmpresaRef[]>([])
-const empresasLoaded = ref(false)
-const empresasLoading = ref(false)
-
 async function load() {
   loading.value = true
   error.value = null
   // Recarregar descarta qualquer senha revelada (SPEC v2).
   clearRevealed()
-  empresasLoaded.value = false
   try {
     items.value = await api<MarcaOut[]>(`/api/marcas?ativo=${showInativas.value ? 'false' : 'true'}`)
   } catch (e: any) {
@@ -172,13 +179,17 @@ function toggleInativas() {
 }
 
 // Busca no cliente pelos mesmos campos do `search` da API (routers/marcas.py)
-// + empresa e site, que são colunas visíveis aqui.
+// + empresa e site (M-150: saíram da tela, mas o que a busca acha não muda; o
+// texto antigo da Classe também). M-152: e pelo número INTEIRO da classe do
+// INPI ("18" acha quem tem a 18; "1" não acha ninguém pela 18).
 const filtered = computed(() => {
   const q = search.value.trim().toLowerCase()
   if (!q) return items.value
+  const n = /^\d{1,3}$/.test(q) ? Number(q) : null
   return items.value.filter((m) =>
     [m.nome, m.slug, m.dominio_br, m.dominio, m.classe, m.empresa_razao_social, m.site]
-      .some((v) => (v || '').toLowerCase().includes(q)),
+      .some((v) => (v || '').toLowerCase().includes(q))
+    || (n !== null && (m.classes_inpi ?? []).includes(n)),
   )
 })
 // Filtrar também esconde o que estava revelado.
@@ -199,7 +210,7 @@ function applyRow(updated: MarcaOut): MarcaOut {
   return updated
 }
 
-// =========================================================== logo / site / empresa
+// =========================================================== logo
 
 // Miniatura: o `?v=updated_at` fura o cache (Cache-Control private,
 // max-age=300 do GET /logo) quando o logo é trocado — o PUT bumpa updated_at.
@@ -207,37 +218,41 @@ function logoSrc(m: Pick<MarcaOut, 'id' | 'updated_at'>): string {
   return `/api/marcas/${m.id}/logo?v=${encodeURIComponent(m.updated_at)}`
 }
 
-// Mesma regra do backend (schemas/marcas._site): precisa começar com http(s)://.
-function siteValido(s: string): boolean {
-  return /^https?:\/\/\S+$/i.test(s.trim())
+// =========================================================== INPI (M-151)
+// Só dois valores aparecem, em texto simples: "Aguardando" e "Registrado" (A–Z, a ordem das
+// caixinhas). nao_registrado (o de marca nova), indeferido e expirado aparecem como "—": os
+// cinco continuam valendo no banco e no servidor; nenhuma marca muda de valor sozinha.
+const INPI_OPCOES: { valor: InpiStatus; label: string }[] = [
+  { valor: 'aguardando', label: 'Aguardando' },
+  { valor: 'registrado', label: 'Registrado' },
+]
+const INPI_NENHUM: InpiStatus = 'nao_registrado'
+
+function inpiTexto(s: string): string {
+  return INPI_OPCOES.find((o) => o.valor === s)?.label ?? '—'
 }
 
-// Texto da opção do select de empresas (spec: `${apelido} — ${razao_social}`).
-function empresaLabel(c: EmpresaRef): string {
-  return `${c.apelido} — ${c.razao_social}`
+// Escolha única: marcar a outra troca; desmarcar a marcada volta a nao_registrado ("—").
+function inpiDepois(atual: string, valor: InpiStatus): InpiStatus {
+  return atual === valor ? INPI_NENHUM : valor
 }
 
-async function ensureEmpresas() {
-  if (empresasLoaded.value || empresasLoading.value) return
-  empresasLoading.value = true
-  try {
-    empresas.value = await api<EmpresaRef[]>('/api/marcas/empresas')
-    empresasLoaded.value = true
-  } catch (e: any) {
-    saveErr.value = apiErrMsg(e, MARCAS_ERROS)
-  } finally {
-    empresasLoading.value = false
-  }
+// =========================================================== Classe (M-152)
+const CLASSES_INPI = Array.from({ length: 45 }, (_, i) => i + 1)
+const CLASSES_LIMITE = 6
+
+function classesTexto(c: number[] | null | undefined): string {
+  const l = [...(c ?? [])].sort((a, b) => a - b)
+  return l.length ? l.join(', ') : '—'
 }
 
-// =========================================================== INPI / datas
+// Com 6 marcadas, as outras ficam desativadas (desmarcar uma libera de novo).
+function classeTravada(row: MarcaOut, n: number): boolean {
+  const l = row.classes_inpi ?? []
+  return !l.includes(n) && l.length >= CLASSES_LIMITE
+}
 
-function inpiPill(s: string): string {
-  return INPI_STATUS_PILL[s as InpiStatus] || 'pill-muted'
-}
-function inpiLabel(s: string): string {
-  return INPI_STATUS_LABELS[s as InpiStatus] || s
-}
+// =========================================================== datas
 
 // Data ISO → pt-BR sem `new Date(iso)` (que cai em UTC e volta um dia) —
 // mesmo helper de faturas.vue.
@@ -297,7 +312,7 @@ function flash(id: string, field: EditField) {
   setTimeout(() => flashed.value.delete(k), 1200)
 }
 
-async function startEdit(row: MarcaOut, field: EditField) {
+async function startEdit(row: MarcaOut, field: TextField) {
   if (!canEdit.value) return
   editing.value = { id: row.id, field }
   const raw = row[field]
@@ -323,28 +338,19 @@ async function commitEdit() {
   const { id, field } = editing.value
   const raw = String(editValue.value ?? '').trim()
   const changed = editValue.value !== editOriginal.value
-  // Fecha o input ANTES do PATCH: o <select> do INPI dispara change E blur
-  // (e o input, Enter E blur) — se o estado ficasse aberto até a resposta,
-  // o segundo evento mandaria um PATCH repetido.
+  // Fecha o input ANTES do PATCH: o input dispara Enter E blur — se o estado
+  // ficasse aberto até a resposta, o segundo evento mandaria um PATCH repetido.
   cancelEdit()
   if (!changed) return
   const row = items.value.find((x) => x.id === id)
   if (!row) return
 
+  // Só o campo mexido vai no corpo (M-150: nunca empresa, site, função, tipo nem obs).
   const payload: Record<string, unknown> = {}
   if (field === 'nome') {
     // nome é obrigatório (schemas/marcas.py nome_required) — vazio não salva.
     if (!raw) return
     payload.nome = raw
-  } else if (field === 'inpi_status') {
-    payload.inpi_status = raw
-  } else if (field === 'site') {
-    // Mesma validação do backend (site_invalido), sem ida ao servidor.
-    if (raw && !siteValido(raw)) {
-      error.value = MARCAS_ERROS.site_invalido
-      return
-    }
-    payload.site = raw || null
   } else {
     payload[field] = raw || null
   }
@@ -356,6 +362,76 @@ async function commitEdit() {
   } catch (e: any) {
     error.value = apiErrMsg(e, MARCAS_ERROS)
   }
+}
+
+// =========================================================== INPI (M-151): menu de caixinhas
+
+// O id da marca com o menu do INPI aberto (um por vez). Clique fora / Esc fecham sem gravar.
+const inpiAberto = ref<string | null>(null)
+
+function abrirInpi(row: MarcaOut, aberto: boolean) {
+  inpiAberto.value = aberto && canEdit.value ? row.id : null
+}
+
+// Marcar grava e fecha; marcar a outra troca; desmarcar a marcada grava nao_registrado.
+async function escolherInpi(row: MarcaOut, valor: InpiStatus) {
+  inpiAberto.value = null
+  if (!canEdit.value) return
+  const novo = inpiDepois(row.inpi_status, valor)
+  if (novo === row.inpi_status) return
+  try {
+    const updated = await api<MarcaOut>(`/api/marcas/${row.id}`, { method: 'PATCH', body: { inpi_status: novo } })
+    applyRow(updated)
+    flash(row.id, 'inpi_status')
+  } catch (e: any) {
+    error.value = apiErrMsg(e, MARCAS_ERROS)
+  }
+}
+
+// =========================================================== Classe (M-152): menu de caixinhas
+
+// O id da marca com o menu das classes aberto. Fica aberto para marcar várias; fecha com clique
+// fora ou Esc.
+const classesAberto = ref<string | null>(null)
+
+function abrirClasses(row: MarcaOut, aberto: boolean) {
+  classesAberto.value = aberto && canEdit.value ? row.id : null
+}
+
+// Cada caixinha grava a lista inteira na hora (só `classes_inpi`; o texto antigo nunca vai). A
+// célula muda na hora e os pedidos da mesma marca saem um depois do outro (fila): a lista que
+// fica no servidor é a do último clique. Se um falhar, a linha volta ao que o servidor tem.
+const classesFila = new Map<string, Promise<void>>()
+
+function alternarClasse(row: MarcaOut, n: number): Promise<void> {
+  if (!canEdit.value) return Promise.resolve()
+  const atual = row.classes_inpi ?? []
+  const marcada = atual.includes(n)
+  if (!marcada && atual.length >= CLASSES_LIMITE) return Promise.resolve()
+  const nova = marcada ? atual.filter((x) => x !== n) : [...atual, n].sort((a, b) => a - b)
+  row.classes_inpi = nova
+  const antes = classesFila.get(row.id) ?? Promise.resolve()
+  const pedido: Promise<void> = antes.then(async () => {
+    const ultimo = () => classesFila.get(row.id) === pedido
+    try {
+      const updated = await api<MarcaOut>(`/api/marcas/${row.id}`, { method: 'PATCH', body: { classes_inpi: nova } })
+      if (ultimo()) {
+        applyRow(updated)
+        flash(row.id, 'classes_inpi')
+      }
+    } catch (e: any) {
+      error.value = apiErrMsg(e, MARCAS_ERROS)
+      if (ultimo()) {
+        try {
+          applyRow(await api<MarcaOut>(`/api/marcas/${row.id}`))
+        } catch { /* fica o erro acima */ }
+      }
+    } finally {
+      if (ultimo()) classesFila.delete(row.id)
+    }
+  })
+  classesFila.set(row.id, pedido)
+  return pedido
 }
 
 // =========================================================== ativo
@@ -439,12 +515,11 @@ onUnmounted(() => clearRevealed())
 // olho revela a senha salva via GET /senha, "branco = manter" no editar,
 // "limpar senha" manda senha: null. O campo é zerado ao fechar.
 
+// M-150 / M-152: sem Empresa, Site, Classe, Função, Tipo e Obs (o corpo nunca os manda).
 type MarcaForm = {
   nome: string
-  inpi_status: InpiStatus
-  // '' = nenhuma empresa (vira company_id: null no corpo).
-  company_id: string
-  site: string
+  // Pode vir indeferido/expirado da marca (as caixinhas mostram nenhuma marcada).
+  inpi_status: InpiStatus | string
   usuario: string
   senha: string
   email: string
@@ -452,20 +527,22 @@ type MarcaForm = {
   dominio: string
   dono_dominio: string
   dominio_validade: string
-  classe: string
-  funcao: string
-  tipo: string
-  obs: string
   ativo: boolean
 }
 
+// M-151: marca nova nasce sem nenhuma caixinha do INPI marcada (grava nao_registrado).
 function emptyForm(): MarcaForm {
   return {
-    nome: '', inpi_status: 'nao_registrado', company_id: '', site: '',
+    nome: '', inpi_status: INPI_NENHUM,
     usuario: '', senha: '', email: '',
     dominio_br: '', dominio: '', dono_dominio: '', dominio_validade: '',
-    classe: '', funcao: '', tipo: '', obs: '', ativo: true,
+    ativo: true,
   }
+}
+
+// As duas caixinhas do INPI na janela (escolha única, como na célula).
+function escolherInpiNoForm(valor: InpiStatus) {
+  form.value.inpi_status = inpiDepois(form.value.inpi_status, valor)
 }
 
 const showModal = ref(false)
@@ -496,15 +573,12 @@ function openNew() {
   logoErr.value = null
   resetSenhaState()
   showModal.value = true
-  void ensureEmpresas()
 }
 
 function openEdit(m: MarcaOut) {
   form.value = {
     nome: m.nome,
-    inpi_status: (INPI_STATUS.includes(m.inpi_status as InpiStatus) ? m.inpi_status : 'nao_registrado') as InpiStatus,
-    company_id: m.company_id || '',
-    site: m.site || '',
+    inpi_status: m.inpi_status,
     usuario: m.usuario || '',
     senha: '',
     email: m.email || '',
@@ -512,10 +586,6 @@ function openEdit(m: MarcaOut) {
     dominio: m.dominio || '',
     dono_dominio: m.dono_dominio || '',
     dominio_validade: m.dominio_validade || '',
-    classe: m.classe || '',
-    funcao: m.funcao || '',
-    tipo: m.tipo || '',
-    obs: m.obs || '',
     ativo: m.ativo,
   }
   modalEditing.value = m
@@ -523,7 +593,6 @@ function openEdit(m: MarcaOut) {
   logoErr.value = null
   resetSenhaState()
   showModal.value = true
-  void ensureEmpresas()
 }
 
 function closeModal() {
@@ -555,28 +624,28 @@ function marcarLimparSenha() {
   senhaRevelada.value = null
 }
 
-// Corpo do POST/PATCH: texto vazio → null; validade "" → null; empresa ""
-// → company_id: null (limpar o select desvincula); `senha` só entra quando
-// digitada (e diferente da salva revelada) — ou null quando o usuário pediu
-// pra limpar. `ativo` só no editar (criar nasce ativa).
-function buildBody(f: MarcaForm, opts: { editing: boolean; limpar: boolean; senhaSalva: string | null }): Record<string, unknown> {
+// Corpo do POST/PATCH: texto vazio → null; validade "" → null; `senha` só
+// entra quando digitada (e diferente da salva revelada) — ou null quando o
+// usuário pediu pra limpar. `ativo` só no editar (criar nasce ativa).
+// M-150 / M-152: empresa, site, classe, função, tipo e obs NUNCA vão (nem
+// vazios): continuam guardados como estão. M-151: no editar, o INPI só vai
+// se a pessoa mexeu nas caixinhas (indeferido/expirado não viram
+// nao_registrado sozinhos); no criar, vai sempre (nenhuma = nao_registrado).
+function buildBody(
+  f: MarcaForm,
+  opts: { editing: boolean; limpar: boolean; senhaSalva: string | null; inpiAntes?: string | null },
+): Record<string, unknown> {
   const t = (s: string) => s.trim() || null
   const body: Record<string, unknown> = {
     nome: f.nome.trim(),
-    inpi_status: f.inpi_status,
-    company_id: f.company_id || null,
-    site: t(f.site),
     usuario: t(f.usuario),
     email: t(f.email),
     dominio_br: t(f.dominio_br),
     dominio: t(f.dominio),
     dono_dominio: t(f.dono_dominio),
     dominio_validade: f.dominio_validade || null,
-    classe: t(f.classe),
-    funcao: t(f.funcao),
-    tipo: t(f.tipo),
-    obs: t(f.obs),
   }
+  if (!opts.editing || f.inpi_status !== opts.inpiAntes) body.inpi_status = f.inpi_status
   if (opts.editing) body.ativo = f.ativo
   if (f.senha) {
     if (f.senha !== opts.senhaSalva) body.senha = f.senha
@@ -588,12 +657,13 @@ function buildBody(f: MarcaForm, opts: { editing: boolean; limpar: boolean; senh
 
 async function saveModal() {
   if (!form.value.nome.trim()) { saveErr.value = 'Informe o nome'; return }
-  if (form.value.site.trim() && !siteValido(form.value.site)) { saveErr.value = MARCAS_ERROS.site_invalido; return }
   saving.value = true
   saveErr.value = null
   const m = modalEditing.value
   try {
-    const body = buildBody(form.value, { editing: !!m, limpar: limparSenha.value, senhaSalva: senhaRevelada.value })
+    const body = buildBody(form.value, {
+      editing: !!m, limpar: limparSenha.value, senhaSalva: senhaRevelada.value, inpiAntes: m?.inpi_status ?? null,
+    })
     if (m) {
       const updated = await api<MarcaOut>(`/api/marcas/${m.id}`, { method: 'PATCH', body })
       if (updated.ativo === !showInativas.value) applyRow(updated)
@@ -690,31 +760,36 @@ async function removeLogo() {
   <div class="space-y-4">
     <RouteTabs :tabs="TABS_CADASTROS" />
     <CadastrosSubAbas />
-    <PageHeader
-      title="Marcas"
-      description="Marcas da operação: registro no INPI, domínios, empresa da assinatura, site e logo. Clique em uma célula para editar."
-    >
+    <!-- M-150: sem a frase de baixo do título. Barra: busca | Inativas | + Nova marca | Atualizar,
+         no tamanho da barra de Cadastros › Produtos (btn btn-sm h-7 py-0; busca h-7 com letra 14px). -->
+    <PageHeader title="Marcas">
       <template #actions>
-        <Button size="sm" variant="ghost" :disabled="loading" @click="load">
-          <RefreshCw class="size-4 mr-1" :class="{ 'animate-spin': loading }" /> recarregar
-        </Button>
-        <input
-          v-model="search"
-          placeholder="buscar marca, empresa, domínio…"
-          class="border rounded px-2 py-1 text-sm bg-background w-56"
-        />
-        <Button
-          size="sm"
-          :variant="showInativas ? 'default' : 'ghost'"
-          :disabled="loading"
-          :title="showInativas ? 'Voltar às marcas ativas' : 'Ver marcas inativas'"
-          @click="toggleInativas"
-        >
-          <Archive class="size-4 mr-1" /> {{ showInativas ? 'Ativas' : 'Inativas' }}
-        </Button>
-        <Button v-if="canEdit" size="sm" :disabled="showModal" @click="openNew">
-          <Plus class="size-4 mr-1" /> Nova marca
-        </Button>
+        <div class="flex flex-wrap items-center gap-2" data-barra-marcas>
+          <input
+            v-model="search"
+            type="text"
+            placeholder="buscar marca, domínio"
+            class="h-7 w-56 rounded border border-input bg-background px-2 py-0 text-sm"
+            data-campo="busca"
+          />
+          <button
+            type="button"
+            class="btn btn-sm h-7 py-0"
+            :class="{ 'btn-primary': showInativas }"
+            :disabled="loading"
+            :title="showInativas ? 'Voltar às marcas ativas' : 'Ver marcas inativas'"
+            data-acao="inativas"
+            @click="toggleInativas"
+          >
+            <Archive class="size-4 mr-1" /> {{ showInativas ? 'Ativas' : 'Inativas' }}
+          </button>
+          <button v-if="canEdit" type="button" class="btn btn-sm btn-primary h-7 py-0" :disabled="showModal" data-acao="nova-marca" @click="openNew">
+            <Plus class="size-4 mr-1" /> Nova marca
+          </button>
+          <button type="button" class="btn btn-sm h-7 py-0" :disabled="loading" data-acao="atualizar" @click="load">
+            <RefreshCw class="size-4 mr-1" :class="{ 'animate-spin': loading }" /> Atualizar
+          </button>
+        </div>
       </template>
     </PageHeader>
 
@@ -722,33 +797,37 @@ async function removeLogo() {
       <AlertCircle class="h-4 w-4" /> {{ error }}
     </div>
 
-    <div class="border rounded-lg overflow-auto max-h-[calc(100vh-220px)]">
+    <!-- Letras de Cadastros › Produtos (P-135): cabeçalho 11px semibold na cor do texto sobre o
+         cinza, células 12px (recuo 6px 8px), linhas de 32px e moldura com raio 4px. Os menus do
+         INPI e da Classe vão para o <body> (PopoverPortal): a moldura não os corta; o botão da célula
+         é a âncora (o menu abre 6px abaixo dele = logo abaixo da célula). -->
+    <div class="border rounded overflow-auto max-h-[calc(100vh-220px)]">
       <table class="w-full text-sm border-collapse">
         <thead class="sticky top-0 bg-muted z-10">
           <tr>
             <th
               v-for="col in COLS"
               :key="col.key"
-              class="text-left px-2 py-2 font-medium border-b border-border"
+              class="text-left px-2 py-2 text-[11px] font-semibold leading-[14px] text-foreground border-b border-border"
               :class="col.th"
             >{{ col.label }}</th>
           </tr>
         </thead>
         <tbody>
           <tr v-if="loading && !items.length">
-            <td :colspan="COLS.length" class="text-center py-6 text-muted-foreground">
+            <td :colspan="COLS.length" class="text-center py-6 text-xs text-muted-foreground">
               <Loader2 class="inline h-4 w-4 animate-spin" /> carregando…
             </td>
           </tr>
           <tr v-else-if="!filtered.length">
-            <td :colspan="COLS.length" class="text-center py-8 text-muted-foreground">
+            <td :colspan="COLS.length" class="text-center py-8 text-xs text-muted-foreground">
               nenhuma marca{{ showInativas ? ' inativa' : '' }}{{ search ? ' encontrada' : ' cadastrada' }}
             </td>
           </tr>
 
-          <tr v-for="row in filtered" :key="row.id" class="hover:bg-accent/30">
+          <tr v-for="row in filtered" :key="row.id" class="h-8 hover:bg-accent/30" :data-marca="row.nome">
             <template v-for="col in COLS" :key="col.key">
-              <!-- texto editável inline (nome, site, classe, função, tipo, usuário, e-mail, domínios, dono, obs) -->
+              <!-- texto editável inline (nome, usuário, e-mail, domínios, dono) -->
               <td
                 v-if="col.kind === 'text'"
                 class="border border-border px-2 py-1.5 text-xs"
@@ -769,33 +848,17 @@ async function removeLogo() {
                   :ref="setEditInputRef"
                   v-model="editValue" type="text"
                   class="w-full text-xs bg-transparent outline-none"
-                  :placeholder="col.key === 'site' ? 'https://…' : undefined"
                   @blur="commitEdit" @keydown.enter.prevent="commitEdit" @keydown.escape.prevent="cancelEdit"
                 />
-                <!-- Marca: miniatura do logo antes do nome (só quando tem) -->
+                <!-- Marca: miniatura do logo antes do nome (só quando tem; 20px para a linha ficar em 32px) -->
                 <span v-else-if="col.key === 'nome'" class="flex items-center gap-1.5 font-medium">
                   <img
                     v-if="row.has_logo"
                     :src="logoSrc(row)"
                     :alt="`logo ${row.nome}`"
-                    class="h-6 max-w-[64px] rounded object-contain shrink-0"
+                    class="h-5 max-w-[64px] rounded object-contain shrink-0"
                   />
                   <span class="truncate">{{ row.nome }}</span>
-                </span>
-                <!-- Site: texto + ícone que abre o link sem entrar em edição -->
-                <span v-else-if="col.key === 'site'" class="flex items-center gap-1 group">
-                  <span class="truncate flex-1" :class="{ 'text-muted-foreground': !row.site }">{{ row.site || '—' }}</span>
-                  <a
-                    v-if="row.site"
-                    :href="row.site"
-                    target="_blank"
-                    rel="noopener"
-                    class="opacity-0 group-hover:opacity-100 shrink-0 p-0.5 hover:bg-muted rounded"
-                    title="Abrir site"
-                    @click.stop
-                  >
-                    <ExternalLink class="size-3 text-muted-foreground" />
-                  </a>
                 </span>
                 <span
                   v-else
@@ -805,40 +868,103 @@ async function removeLogo() {
                 </span>
               </td>
 
-              <!-- Empresa da assinatura: só leitura (razão social); troca no modal -->
-              <td
-                v-else-if="col.kind === 'empresa'"
-                class="border border-border px-2 py-1.5 text-xs max-w-[220px]"
-                :class="{ 'cursor-pointer': canEdit }"
-                :title="canEdit ? `${row.empresa_razao_social || 'sem empresa'} — editar no modal` : (row.empresa_razao_social || '')"
-                @click="canEdit && openEdit(row)"
-              >
-                <span class="block truncate" :class="{ 'text-muted-foreground': !row.empresa_razao_social }">
-                  {{ row.empresa_razao_social || '—' }}
-                </span>
-              </td>
-
-              <!-- INPI: pill; com edit, o clique abre um <select> inline (store-info platform) -->
+              <!-- M-151 INPI: texto simples ("Aguardando" / "Registrado"; o resto "—"), sem selo nem
+                   cor. Com edit, o clique abre logo abaixo da célula as duas caixinhas (escolha única). -->
               <td
                 v-else-if="col.kind === 'inpi'"
-                class="border border-border px-2 py-1.5 text-xs"
+                class="border border-border px-2 py-1.5 text-xs font-normal text-foreground"
                 :class="{
-                  'cursor-pointer': canEdit,
-                  'ring-2 ring-blue-500 ring-inset bg-background': isEditing(row.id, 'inpi_status'),
+                  'ring-2 ring-blue-500 ring-inset': inpiAberto === row.id,
                   'bg-emerald-50 dark:bg-emerald-900/20': isFlashed(row.id, 'inpi_status'),
                 }"
-                @click="!isEditing(row.id, 'inpi_status') && startEdit(row, 'inpi_status')"
+                data-coluna="inpi"
               >
-                <select
-                  v-if="isEditing(row.id, 'inpi_status')"
-                  :ref="setEditInputRef"
-                  v-model="editValue"
-                  class="w-full text-xs bg-transparent outline-none"
-                  @blur="commitEdit" @change="commitEdit" @keydown.escape.prevent="cancelEdit"
-                >
-                  <option v-for="s in INPI_STATUS" :key="s" :value="s">{{ INPI_STATUS_LABELS[s] }}</option>
-                </select>
-                <span v-else :class="inpiPill(row.inpi_status)">{{ inpiLabel(row.inpi_status) }}</span>
+                <PopoverRoot v-if="canEdit" :open="inpiAberto === row.id" @update:open="(v) => abrirInpi(row, v)">
+                  <PopoverTrigger as-child>
+                    <button type="button" class="block w-full text-left font-normal" :title="`INPI de ${row.nome}`" data-acao="inpi">
+                      {{ inpiTexto(row.inpi_status) }}
+                    </button>
+                  </PopoverTrigger>
+                  <PopoverPortal>
+                    <PopoverContent
+                      side="bottom"
+                      align="start"
+                      :side-offset="6"
+                      :collision-padding="8"
+                      data-menu-inpi
+                      class="z-[70] w-64 max-w-[calc(100vw-16px)] rounded-md border bg-background p-2 shadow-lg"
+                    >
+                      <label
+                        v-for="o in INPI_OPCOES"
+                        :key="o.valor"
+                        class="flex cursor-pointer items-center gap-2 rounded px-1 text-xs font-normal leading-6 text-foreground hover:bg-muted/50"
+                      >
+                        <input
+                          type="checkbox"
+                          class="size-4 shrink-0"
+                          :checked="row.inpi_status === o.valor"
+                          :data-valor="o.valor"
+                          @change="escolherInpi(row, o.valor)"
+                        />
+                        {{ o.label }}
+                      </label>
+                    </PopoverContent>
+                  </PopoverPortal>
+                </PopoverRoot>
+                <span v-else>{{ inpiTexto(row.inpi_status) }}</span>
+              </td>
+
+              <!-- M-152 Classe: as classes do INPI em ordem numérica ("9, 18, 35"; sem classe "—"), sem
+                   quebrar linha. Com edit, o clique abre a grade 1–45 (até 6); cada caixinha grava. -->
+              <td
+                v-else-if="col.kind === 'classes'"
+                class="border border-border px-2 py-1.5 text-xs font-normal text-foreground whitespace-nowrap"
+                :class="{
+                  'ring-2 ring-blue-500 ring-inset': classesAberto === row.id,
+                  'bg-emerald-50 dark:bg-emerald-900/20': isFlashed(row.id, 'classes_inpi'),
+                }"
+                data-coluna="classes"
+              >
+                <PopoverRoot v-if="canEdit" :open="classesAberto === row.id" @update:open="(v) => abrirClasses(row, v)">
+                  <PopoverTrigger as-child>
+                    <button type="button" class="block w-full text-left font-normal whitespace-nowrap" :title="`Classes do INPI de ${row.nome}`" data-acao="classes">
+                      {{ classesTexto(row.classes_inpi) }}
+                    </button>
+                  </PopoverTrigger>
+                  <PopoverPortal>
+                    <PopoverContent
+                      side="bottom"
+                      align="start"
+                      :side-offset="6"
+                      :collision-padding="8"
+                      data-menu-classes
+                      class="z-[70] w-[330px] max-w-[calc(100vw-16px)] rounded-md border bg-background p-2 shadow-lg"
+                    >
+                      <div class="px-1 pb-1 text-xs text-muted-foreground" data-contador-classes>
+                        Classes do INPI — até {{ CLASSES_LIMITE }} ({{ (row.classes_inpi ?? []).length }} de {{ CLASSES_LIMITE }})
+                      </div>
+                      <div class="grid grid-cols-5 border-t pt-1">
+                        <label
+                          v-for="n in CLASSES_INPI"
+                          :key="n"
+                          class="flex items-center gap-2 rounded px-1 text-xs font-normal leading-6"
+                          :class="classeTravada(row, n) ? 'cursor-default text-gray-400' : 'cursor-pointer text-foreground hover:bg-muted/50'"
+                        >
+                          <input
+                            type="checkbox"
+                            class="size-4 shrink-0"
+                            :checked="(row.classes_inpi ?? []).includes(n)"
+                            :disabled="classeTravada(row, n)"
+                            :data-classe="n"
+                            @change="alternarClasse(row, n)"
+                          />
+                          {{ n }}
+                        </label>
+                      </div>
+                    </PopoverContent>
+                  </PopoverPortal>
+                </PopoverRoot>
+                <span v-else>{{ classesTexto(row.classes_inpi) }}</span>
               </td>
 
               <!-- senha: nunca inline; olho/copiar só com edit (GET /senha exige edit) -->
@@ -989,28 +1115,21 @@ async function removeLogo() {
             <Label>Nome *</Label>
             <Input v-model="form.nome" required placeholder="poofy" @keydown.enter="saveModal" />
           </div>
-          <div>
+          <!-- M-151: as mesmas duas caixinhas da célula, sem cor (marca nova: nenhuma marcada). -->
+          <div data-campo="inpi">
             <Label>INPI</Label>
-            <select v-model="form.inpi_status" class="flex h-10 w-full rounded-md border border-input bg-background px-3 text-sm">
-              <option v-for="s in INPI_STATUS" :key="s" :value="s">{{ INPI_STATUS_LABELS[s] }}</option>
-            </select>
-          </div>
-          <div>
-            <Label>Empresa da assinatura</Label>
-            <select
-              v-model="form.company_id"
-              class="flex h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
-              :disabled="empresasLoading"
-              title="Razão social e CNPJ que assinam os e-mails automáticos da marca"
-            >
-              <option value="">— nenhuma —</option>
-              <option v-for="c in empresas" :key="c.id" :value="c.id">{{ empresaLabel(c) }}</option>
-            </select>
-            <p v-if="empresasLoading" class="text-[11px] text-muted-foreground mt-1">carregando empresas…</p>
-          </div>
-          <div>
-            <Label>Site</Label>
-            <Input v-model="form.site" type="url" autocomplete="off" placeholder="https://www.marca.com.br" />
+            <div class="flex h-10 items-center gap-4">
+              <label v-for="o in INPI_OPCOES" :key="o.valor" class="flex cursor-pointer items-center gap-2 text-sm font-normal">
+                <input
+                  type="checkbox"
+                  class="size-4 shrink-0"
+                  :checked="form.inpi_status === o.valor"
+                  :data-valor="o.valor"
+                  @change="escolherInpiNoForm(o.valor)"
+                />
+                {{ o.label }}
+              </label>
+            </div>
           </div>
           <div>
             <Label>Usuário</Label>
@@ -1079,23 +1198,9 @@ async function removeLogo() {
             <Label>Validade do domínio</Label>
             <Input v-model="form.dominio_validade" type="date" />
           </div>
-          <div>
-            <Label>Classe</Label>
-            <Input v-model="form.classe" placeholder="ex-“atuação” da planilha" />
-          </div>
-          <div>
-            <Label>Função</Label>
-            <Input v-model="form.funcao" placeholder="locação celular, prc…" />
-          </div>
-          <div>
-            <Label>Tipo</Label>
-            <Input v-model="form.tipo" placeholder="cel eletro mala…" />
-          </div>
         </div>
-        <div>
-          <Label>Observação</Label>
-          <textarea v-model="form.obs" rows="2" class="w-full rounded-md border bg-background px-2 py-1.5 text-sm resize-y" />
-        </div>
+        <!-- M-150 / M-152: saíram Empresa e Site (editados em Cadastros › E-mails), Classe (marcada
+             na tabela), Função, Tipo e Observação (ficam guardados). -->
 
         <!-- Fone/e-mail das redes e do SAC: só informação — o dono é a aba Redes Sociais -->
         <p v-if="modalEditing" class="text-xs text-muted-foreground">
@@ -1104,7 +1209,7 @@ async function removeLogo() {
           ·
           <span :class="{ italic: !modalEditing.sac_email }">{{ modalEditing.sac_email || 'sem e-mail' }}</span>
           ·
-          <NuxtLink to="/redes-sociais" class="underline underline-offset-2 hover:text-foreground">editar em Redes Sociais</NuxtLink>
+          <NuxtLink to="/cadastros/redes-sociais" class="underline underline-offset-2 hover:text-foreground">editar em Redes Sociais</NuxtLink>
         </p>
 
         <label v-if="modalEditing" class="flex items-center gap-2 text-sm">

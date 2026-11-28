@@ -8,11 +8,24 @@
 // assinatura" (HTML com logo) pra colar em Configurações → E-mail do Tuta.
 // Desde 28/10/2026 a assinatura vem da API (GET /api/marca-emails/{id}/
 // assinatura): é a MESMA que a resposta do /atendimento põe no fim do e-mail.
+// M-150 (Harry 28/11/2026): Empresa e Site saíram da tela Marcas e passam a ser
+// editados aqui, em duas colunas depois de Marca (Marca | Empresa | Site | SAC |
+// Admin | botões). Gravam em marcas.company_id e marcas.site pela gravação de
+// Marcas (PATCH /api/marcas/{id}: a mesma conferência e a permissão `marcas`),
+// mandando só o campo mexido. Empresa: o nome na célula ("—" sem empresa); o
+// clique abre logo abaixo um menu de caixinhas de escolha única com as empresas
+// que Marcas oferecia (GET /api/marcas/empresas), em A–Z: marcar grava e fecha,
+// desmarcar grava vazio, clique fora / Esc fecha sem gravar. Site: campo na
+// célula, grava ao sair dele. Quem não pode editar Marcas vê só o texto. O
+// "Salvar" da linha segue só para SAC e Admin; a Assinatura é refeita depois de
+// gravar (usa o valor novo). Letras do padrão (cabeçalho 11px/600, células 12px,
+// linhas de 34px, campos e botões de 24px).
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { TABS_CADASTROS } from '~/lib/navGroups'
 import { apiErrMsg, MARCAS_ERROS } from '~/lib/apiError'
 import { MARCA_EMAIL_TIPO_LABELS, type MarcaEmailTipo } from '~/lib/redesSociais'
 import { AlertCircle, Check, ClipboardCopy, Code, Copy, Loader2, RefreshCw, Wand2 } from 'lucide-vue-next'
+import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
 
 definePageMeta({
   middleware: ['permission'],
@@ -21,6 +34,8 @@ definePageMeta({
 
 type Marca = {
   id: string; nome: string; slug: string; ativo: boolean; site: string | null; sac_fone?: string | null; has_logo: boolean; updated_at: string
+  // M-150: a Empresa da assinatura (id e razão social; sem empresa = null).
+  company_id?: string | null; empresa_razao_social?: string | null
   // Da assinatura (app/services/assinatura_email.py).
   nome_exibicao: string; cor: string; logo_publico: boolean; fone_formatado: string
 }
@@ -45,6 +60,8 @@ function rascunhoDe(row: Row): Record<string, string> {
 
 const { api } = useApi()
 const canEdit = useCan('email_padroes', 'edit')
+// M-150: Empresa e Site gravam pela rota de Marcas — quem não pode editar Marcas vê só o texto.
+const canEditMarcas = useCan('marcas', 'edit')
 const grid = ref<Grid>({ tipos: [], rows: [] })
 const rascunhos = ref<Record<string, Record<string, string>>>({})
 const loading = ref(false)
@@ -73,6 +90,7 @@ async function load() {
   try {
     grid.value = await api<Grid>('/api/marca-emails')
     rascunhos.value = Object.fromEntries(grid.value.rows.map(r => [r.marca.id, rascunhoDe(r)]))
+    sites.value = Object.fromEntries(grid.value.rows.map(r => [r.marca.id, r.marca.site ?? '']))
     loaded.value = true
     // "recarregar" também refaz a prévia (o cadastro da marca pode ter mudado;
     // a prévia que falhou tenta de novo).
@@ -101,6 +119,68 @@ async function salvar(row: Row) {
   } catch (e) { error.value = `${row.marca.nome}: ${apiErrMsg(e, MARCAS_ERROS)}` }
   finally { salvando.value = null }
 }
+// ---- M-150: Empresa e Site da marca (gravação de Marcas, só o campo mexido)
+type EmpresaRef = { id: string; apelido: string; razao_social: string; cnpj: string | null }
+const empresas = ref<EmpresaRef[]>([])
+let empresasPedido: Promise<void> | null = null
+// O texto da opção, como era no select de Marcas.
+function empresaLabel(c: EmpresaRef) { return `${c.apelido} — ${c.razao_social}` }
+// As empresas que Marcas oferece (GET /api/marcas/empresas), em A–Z; buscadas uma vez, no
+// primeiro menu aberto.
+function carregarEmpresas() {
+  if (!empresasPedido) {
+    empresasPedido = api<EmpresaRef[]>('/api/marcas/empresas')
+      .then((l) => { empresas.value = [...l].sort((a, b) => empresaLabel(a).localeCompare(empresaLabel(b), 'pt-BR')) })
+      .catch((e) => { empresasPedido = null; error.value = apiErrMsg(e, MARCAS_ERROS) })
+  }
+  return empresasPedido
+}
+// A marca com o menu de Empresa aberto (um por vez).
+const empresaAberta = ref<string | null>(null)
+function abrirEmpresa(row: Row, aberto: boolean) {
+  empresaAberta.value = aberto && canEditMarcas.value ? row.marca.id : null
+  if (empresaAberta.value) void carregarEmpresas()
+}
+const gravandoMarca = ref<string | null>(null)
+// PATCH de Marcas com SÓ o campo mexido; a linha e a Assinatura pegam o valor novo.
+async function gravarMarca(row: Row, body: { company_id?: string | null; site?: string | null }) {
+  gravandoMarca.value = row.marca.id
+  error.value = ''
+  success.value = ''
+  try {
+    const out = await api<{ company_id: string | null; empresa_razao_social: string | null; site: string | null }>(
+      `/api/marcas/${row.marca.id}`, { method: 'PATCH', body })
+    row.marca.company_id = out.company_id
+    row.marca.empresa_razao_social = out.empresa_razao_social
+    row.marca.site = out.site
+    sites.value[row.marca.id] = out.site ?? ''
+    agendarAssinatura()
+    return true
+  } catch (e) {
+    error.value = `${row.marca.nome}: ${apiErrMsg(e, MARCAS_ERROS)}`
+    return false
+  } finally {
+    gravandoMarca.value = null
+  }
+}
+// Escolha única: marcar grava e fecha; desmarcar a marcada grava vazio.
+async function escolherEmpresa(row: Row, id: string) {
+  empresaAberta.value = null
+  if (!canEditMarcas.value) return
+  await gravarMarca(row, { company_id: row.marca.company_id === id ? null : id })
+}
+// Site: o que está no campo; grava ao sair dele (vazio = sem site). Mesma regra do servidor
+// (schemas/marcas._site): começa com http:// ou https://.
+const sites = ref<Record<string, string>>({})
+function siteValido(v: string) { return /^https?:\/\/\S+$/i.test(v) }
+async function gravarSite(row: Row) {
+  if (!canEditMarcas.value) return
+  const v = (sites.value[row.marca.id] ?? '').trim()
+  if (v === (row.marca.site ?? '')) { sites.value[row.marca.id] = v; return }
+  if (v && !siteValido(v)) { error.value = `${row.marca.nome}: ${MARCAS_ERROS.site_invalido}`; return }
+  await gravarMarca(row, { site: v || null })
+}
+
 async function copiar(email: string) {
   try {
     await navigator.clipboard.writeText(email)
@@ -217,49 +297,88 @@ async function copiarAssinaturaHtml() {
     </PageHeader>
     <p v-if="error" role="alert" class="text-sm text-destructive flex items-center gap-2"><AlertCircle class="size-4" /> {{ error }}</p>
     <p v-if="success" role="status" class="text-sm text-emerald-600 flex items-center gap-2"><Check class="size-4" /> {{ success }}</p>
+    <!-- M-150: Marca | Empresa | Site | SAC | Admin | botões. Letras do padrão: cabeçalho 11px/600
+         na cor do texto sobre o cinza (sem maiúsculas), células 12px (recuo 4px 8px), linhas de
+         34px; campos SAC, Admin e Site e os botões "padrão" e "Salvar" com 24px. O menu da Empresa
+         vai para o <body> (PopoverPortal): a moldura não o corta. -->
     <div class="rounded-lg border overflow-auto">
-      <table class="w-full text-sm">
+      <table class="w-full text-sm border-collapse">
         <thead class="bg-muted"><tr>
-          <th class="px-3 py-3 text-left min-w-[150px]">Marca</th>
-          <th v-for="t in grid.tipos" :key="t" class="px-3 py-3 text-left min-w-[220px]">{{ tipoLabel(t) }}</th>
-          <th v-if="canEdit" class="px-3 py-3 w-px" />
+          <th class="px-2 py-2 text-left text-[11px] font-semibold leading-[14px] text-foreground min-w-[150px]">Marca</th>
+          <th class="px-2 py-2 text-left text-[11px] font-semibold leading-[14px] text-foreground min-w-[160px]">Empresa</th>
+          <th class="px-2 py-2 text-left text-[11px] font-semibold leading-[14px] text-foreground min-w-[200px]">Site</th>
+          <th v-for="t in grid.tipos" :key="t" class="px-2 py-2 text-left text-[11px] font-semibold leading-[14px] text-foreground min-w-[220px]">{{ tipoLabel(t) }}</th>
+          <th v-if="canEdit" class="px-2 py-2 w-px" />
         </tr></thead>
         <tbody>
-          <tr v-if="!loaded"><td :colspan="grid.tipos.length + 2" class="p-8 text-center text-muted-foreground">{{ error ? 'Não foi possível carregar.' : 'Carregando e-mails…' }}</td></tr>
-          <tr v-else-if="!grid.rows.length"><td :colspan="grid.tipos.length + 2" class="p-8 text-center text-muted-foreground">
-            Nenhuma marca com conta em Redes Sociais. <NuxtLink to="/redes-sociais" class="underline">Cadastrar em Redes Sociais</NuxtLink>
+          <tr v-if="!loaded"><td :colspan="grid.tipos.length + 4" class="p-8 text-center text-xs text-muted-foreground">{{ error ? 'Não foi possível carregar.' : 'Carregando e-mails…' }}</td></tr>
+          <tr v-else-if="!grid.rows.length"><td :colspan="grid.tipos.length + 4" class="p-8 text-center text-xs text-muted-foreground">
+            Nenhuma marca com conta em Redes Sociais. <NuxtLink to="/cadastros/redes-sociais" class="underline">Cadastrar em Redes Sociais</NuxtLink>
           </td></tr>
-          <tr v-for="row in grid.rows" :key="row.marca.id" class="border-t hover:bg-muted/30">
-            <td class="px-3 py-3"><div class="flex items-center gap-2">
-              <img v-if="row.marca.has_logo" :src="logoSrc(row.marca)" :alt="`Logo ${row.marca.nome}`" class="size-8 rounded border bg-white object-contain" />
+          <tr v-for="row in grid.rows" :key="row.marca.id" class="h-[34px] border-t hover:bg-muted/30" :data-marca="row.marca.nome">
+            <td class="px-2 py-1 text-xs"><div class="flex items-center gap-2">
+              <img v-if="row.marca.has_logo" :src="logoSrc(row.marca)" :alt="`Logo ${row.marca.nome}`" class="size-6 rounded border bg-white object-contain" />
               <span class="font-medium" :class="{ 'opacity-50': !row.marca.ativo }">{{ row.marca.nome }}</span>
             </div></td>
-            <td v-for="t in grid.tipos" :key="t" class="px-3 py-2">
+            <!-- Empresa: o nome ("—" sem empresa), sem seta; com edição de Marcas, o clique abre as
+                 caixinhas de escolha única (A–Z). -->
+            <td class="px-2 py-1 text-xs" data-coluna="empresa">
+              <PopoverRoot v-if="canEditMarcas" :open="empresaAberta === row.marca.id" @update:open="(v) => abrirEmpresa(row, v)">
+                <PopoverTrigger as-child>
+                  <button type="button" class="block w-full truncate text-left" :class="{ 'text-muted-foreground': !row.marca.empresa_razao_social }"
+                    :disabled="gravandoMarca === row.marca.id" :title="`Empresa da assinatura da ${row.marca.nome}`" data-acao="empresa">
+                    {{ row.marca.empresa_razao_social || '—' }}
+                  </button>
+                </PopoverTrigger>
+                <PopoverPortal>
+                  <PopoverContent side="bottom" align="start" :side-offset="4" :collision-padding="8" data-menu-empresa
+                    class="z-[70] w-64 max-w-[calc(100vw-16px)] max-h-72 overflow-y-auto rounded-md border bg-background p-2 shadow-lg">
+                    <p v-if="!empresas.length" class="px-1 text-xs leading-6 text-muted-foreground">carregando empresas…</p>
+                    <label v-for="c in empresas" :key="c.id"
+                      class="flex cursor-pointer items-center gap-2 rounded px-1 text-xs font-normal leading-6 text-foreground hover:bg-muted/50">
+                      <input type="checkbox" class="size-4 shrink-0" :checked="row.marca.company_id === c.id" :data-empresa="c.id"
+                        @change="escolherEmpresa(row, c.id)" />
+                      <span class="truncate">{{ empresaLabel(c) }}</span>
+                    </label>
+                  </PopoverContent>
+                </PopoverPortal>
+              </PopoverRoot>
+              <span v-else class="block truncate" :class="{ 'text-muted-foreground': !row.marca.empresa_razao_social }">{{ row.marca.empresa_razao_social || '—' }}</span>
+            </td>
+            <!-- Site: campo na célula (grava ao sair dele); sem edição de Marcas, só o texto. -->
+            <td class="px-2 py-1 text-xs" data-coluna="site">
+              <input v-if="canEditMarcas" v-model="sites[row.marca.id]" type="text" autocomplete="off" spellcheck="false"
+                placeholder="https://…" :disabled="gravandoMarca === row.marca.id" :aria-label="`Site da ${row.marca.nome}`"
+                class="h-6 w-full rounded border border-input bg-background px-2 text-xs" data-campo="site" @blur="gravarSite(row)" />
+              <span v-else class="break-all" :class="{ 'text-muted-foreground': !row.marca.site }">{{ row.marca.site || '—' }}</span>
+            </td>
+            <td v-for="t in grid.tipos" :key="t" class="px-2 py-1 text-xs">
               <div class="flex items-center gap-1">
-                <Input v-if="canEdit" v-model="rascunhos[row.marca.id][t]" type="email" autocomplete="off" spellcheck="false"
-                  class="h-9" :placeholder="`ex.: ${sugestao(row.marca, t)}`" :disabled="salvando === row.marca.id"
+                <input v-if="canEdit" v-model="rascunhos[row.marca.id][t]" type="email" autocomplete="off" spellcheck="false"
+                  class="h-6 w-full rounded border border-input bg-background px-2 text-xs" :placeholder="`ex.: ${sugestao(row.marca, t)}`" :disabled="salvando === row.marca.id"
                   :aria-label="`E-mail de ${tipoLabel(t)} da ${row.marca.nome}`" @keydown.enter="salvar(row)" />
                 <span v-else class="break-all" :class="{ 'text-muted-foreground': !row.emails[t] }">{{ row.emails[t] || '—' }}</span>
-                <button v-if="row.emails[t]" type="button" class="shrink-0 rounded p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+                <button v-if="row.emails[t]" type="button" class="shrink-0 rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
                   :title="copiado === row.emails[t] ? 'Copiado!' : 'Copiar e-mail'" :aria-label="`Copiar ${row.emails[t]}`" @click="copiar(row.emails[t]!)">
-                  <Check v-if="copiado === row.emails[t]" class="size-4 text-emerald-600" /><Copy v-else class="size-4" />
+                  <Check v-if="copiado === row.emails[t]" class="size-3.5 text-emerald-600" /><Copy v-else class="size-3.5" />
                 </button>
               </div>
             </td>
-            <td v-if="canEdit" class="px-3 py-2"><div class="flex items-center justify-end gap-1">
-              <Button v-if="podePreencher(row)" size="sm" variant="ghost" :disabled="salvando === row.marca.id" title="Preencher os vazios com sac@ e admin@ do site da marca" @click="preencher(row)">
-                <Wand2 class="size-4 mr-1" /> padrão
-              </Button>
-              <Button size="sm" :disabled="!sujo(row) || !!salvando" @click="salvar(row)">
-                <Loader2 v-if="salvando === row.marca.id" class="size-4 mr-1 animate-spin" /> Salvar
-              </Button>
+            <td v-if="canEdit" class="px-2 py-1"><div class="flex items-center justify-end gap-1">
+              <button v-if="podePreencher(row)" type="button" class="btn btn-sm btn-ghost h-6 py-0" :disabled="salvando === row.marca.id"
+                title="Preencher os vazios com sac@ e admin@ do site da marca" data-acao="padrao" @click="preencher(row)">
+                <Wand2 class="size-3.5 mr-1" /> padrão
+              </button>
+              <button type="button" class="btn btn-sm btn-primary h-6 py-0" :disabled="!sujo(row) || !!salvando" data-acao="salvar" @click="salvar(row)">
+                <Loader2 v-if="salvando === row.marca.id" class="size-3.5 mr-1 animate-spin" /> Salvar
+              </button>
             </div></td>
           </tr>
         </tbody>
       </table>
     </div>
     <div class="space-y-1 text-xs text-muted-foreground">
-      <p>Só aparecem as marcas com conta em <NuxtLink to="/redes-sociais" class="underline">Redes Sociais</NuxtLink>. Para incluir outra marca, cadastre a conta dela lá.</p>
+      <p>Só aparecem as marcas com conta em <NuxtLink to="/cadastros/redes-sociais" class="underline">Redes Sociais</NuxtLink>. Para incluir outra marca, cadastre a conta dela lá.</p>
       <p>Os endereços são criados no Tuta (Configurações → E-mail). Aqui fica só o cadastro: o DaVinci não cria endereço nem envia e-mail por eles. Deixe vazio e salve para apagar.</p>
     </div>
 

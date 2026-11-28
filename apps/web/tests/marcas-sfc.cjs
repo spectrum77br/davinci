@@ -4,6 +4,11 @@
 // pra travar as regras de higiene da senha (SPEC v2), o corpo do POST/PATCH e,
 // na v3, empresa da assinatura / site / logo (checagem de tamanho no cliente,
 // PUT multipart, DELETE). Só dados FALSOS aqui — nunca senha real.
+// M-150/M-151/M-152 (Harry 28/11/2026): saem Empresa, Site, Função, Tipo e Obs
+// (tela e janela; nenhum deles vai em gravação nenhuma); INPI em texto simples
+// com menu de duas caixinhas de escolha única; Classe = classes do INPI 1–45
+// (até 6) num menu de caixinhas que grava a lista inteira a cada clique; barra
+// busca | Inativas | + Nova marca | Atualizar e as letras do padrão.
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -33,9 +38,62 @@ new Function('exports', 'require', transpile(compiled.code))({}, require)
   assert.match(tpl, /:accept="LOGO_ACCEPT"/)
   assert.match(tpl, /v-if="row\.has_logo"[\s\S]{0,80}:src="logoSrc\(row\)"/, 'miniatura só quando has_logo')
   assert.match(tpl, /salve a marca para enviar o logo/, 'nota no Nova marca')
-  assert.match(tpl, /— nenhuma —/, 'opção vazia do select de empresas')
   assert.match(tpl, /editar em Redes Sociais/, 'link pro dono do sac_*')
+  assert.match(tpl, /to="\/cadastros\/redes-sociais"/, 'o link vai direto à sub-aba')
   assert.doesNotMatch(tpl, /sac_senha|whatsapp_verificacao/, 'senha das redes e verificação do Zap NÃO são desta aba')
+}
+
+// M-150: sem a frase de baixo do título; barra busca | Inativas | + Nova marca | Atualizar, no
+// tamanho da barra de Cadastros › Produtos; a janela sem Empresa, Site, Classe, Função, Tipo e Obs.
+{
+  const tpl = descriptor.template.content
+  assert.match(tpl, /<PageHeader title="Marcas">/, 'título "Marcas" sem description')
+  assert.doesNotMatch(tpl, /Marcas da operação/, 'saiu a frase de baixo do título')
+  assert.doesNotMatch(tpl, /recarregar/, '"recarregar" virou "Atualizar"')
+  const barra = tpl.slice(tpl.indexOf('data-barra-marcas'), tpl.indexOf('</PageHeader>'))
+  const ordem = ['placeholder="buscar marca, domínio"', 'data-acao="inativas"', 'data-acao="nova-marca"', 'data-acao="atualizar"']
+  const pos = ordem.map((x) => barra.indexOf(x))
+  assert.ok(pos.every((p) => p > 0), 'as quatro peças da barra')
+  assert.deepEqual([...pos].sort((a, b) => a - b), pos, 'busca | Inativas | + Nova marca | Atualizar')
+  assert.match(barra, /class="h-7 w-56 rounded border border-input bg-background px-2 py-0 text-sm"/, 'busca de 28px, letra 14px, raio 4px')
+  assert.equal((barra.match(/class="btn btn-sm[^"]*h-7 py-0"/g) || []).length, 3, 'os três botões btn-sm de 28px')
+  assert.match(barra, /class="btn btn-sm btn-primary h-7 py-0"[^>]*data-acao="nova-marca"/, '+ Nova marca no azul principal')
+  assert.ok(barra.indexOf('Atualizar') > barra.indexOf('Nova marca'), 'Atualizar no fim')
+  // Cabeçalho 11px/600 na cor do texto; moldura com raio 4px; linhas de 32px.
+  assert.match(tpl, /class="text-left px-2 py-2 text-\[11px\] font-semibold leading-\[14px\] text-foreground border-b border-border"/)
+  assert.match(tpl, /<div class="border rounded overflow-auto max-h-\[calc\(100vh-220px\)\]">/)
+  assert.match(tpl, /class="h-8 hover:bg-accent\/30" :data-marca="row\.nome"/)
+  assert.match(tpl, /class="h-5 max-w-\[64px\] rounded object-contain shrink-0"/, 'logo de 20px: a linha fica em 32px')
+  // A janela: nenhum dos campos que saíram.
+  const janela = tpl.slice(tpl.indexOf('<!-- modal Nova marca'))
+  for (const campo of ['company_id', 'form.site', 'form.classe', 'form.funcao', 'form.tipo', 'form.obs', 'Empresa da assinatura', '>Site<', '>Classe<', '>Função<', '>Tipo<', 'Observação</Label>']) {
+    assert.ok(!janela.includes(campo), `a janela não tem ${campo}`)
+  }
+  assert.doesNotMatch(tpl, /<select/, 'nenhum <select> (INPI e empresa saíram do select)')
+}
+
+// M-151 / M-152: as células e os menus de caixinhas.
+{
+  const tpl = descriptor.template.content
+  const inpi = tpl.slice(tpl.indexOf("col.kind === 'inpi'"), tpl.indexOf("col.kind === 'classes'"))
+  assert.doesNotMatch(inpi, /pill|inpiPill|rounded-full/, 'INPI sem selo nem cor')
+  assert.match(inpi, /class="border border-border px-2 py-1\.5 text-xs font-normal text-foreground"/, 'INPI em texto 12px/400')
+  assert.match(inpi, /<PopoverPortal>/, 'o menu vai para o <body> (a moldura não corta)')
+  assert.match(inpi, /side="bottom"/)
+  assert.match(inpi, /class="z-\[70\] w-64 max-w-\[calc\(100vw-16px\)\] rounded-md border bg-background p-2 shadow-lg"/, 'menu de 256px, recuo 8px, raio 8px, sombra')
+  assert.match(inpi, /class="flex cursor-pointer items-center gap-2 rounded px-1 text-xs font-normal leading-6 text-foreground hover:bg-muted\/50"/, 'opções 12px, linha 24px')
+  assert.match(inpi, /type="checkbox"\s+class="size-4 shrink-0"/, 'caixinha de 16px')
+  assert.doesNotMatch(inpi, /Marcar todas|Limpar/, 'escolha única: sem Marcar todas · Limpar')
+  assert.match(inpi, /<span v-else>\{\{ inpiTexto\(row\.inpi_status\) \}\}<\/span>/, 'sem editar: só o texto')
+  const cls = tpl.slice(tpl.indexOf("col.kind === 'classes'"), tpl.indexOf("col.kind === 'senha'"))
+  assert.match(cls, /whitespace-nowrap/, 'sem quebrar linha')
+  assert.match(cls, /class="z-\[70\] w-\[330px\]/, 'grade de 330px')
+  assert.match(cls, /Classes do INPI — até \{\{ CLASSES_LIMITE \}\} \(\{\{ \(row\.classes_inpi \?\? \[\]\)\.length \}\} de \{\{ CLASSES_LIMITE \}\}\)/)
+  assert.match(cls, /class="px-1 pb-1 text-xs text-muted-foreground"/, 'contador em cinza 12px')
+  assert.match(cls, /class="grid grid-cols-5 border-t pt-1"/, 'grade de 5 colunas embaixo de uma linha fina')
+  assert.match(cls, /'cursor-default text-gray-400'/, 'desativadas em cinza')
+  assert.match(cls, /:disabled="classeTravada\(row, n\)"/)
+  assert.doesNotMatch(cls, /Marcar todas|Limpar/)
 }
 
 // ---------------------------------------------------------------- libs reais
@@ -59,9 +117,10 @@ const exportsForTest = `return {
   revealed, revealedPasswords, toggleReveal, copySenha, clearRevealed, copiedId,
   showModal, modalEditing, form, saveErr, senhaVisible, limparSenha, senhaRevelada,
   openNew, openEdit, closeModal, toggleSenha, marcarLimparSenha, buildBody, saveModal,
-  fmtDate, daysUntil, validadeClass, validadeVencida, inpiPill, inpiLabel, COLS,
-  empresas, empresasLoaded, empresasLoading, ensureEmpresas, empresaLabel,
-  logoSrc, siteValido, LOGO_MAX_BYTES, LOGO_TIPOS, LOGO_ACCEPT, checkLogoFile,
+  fmtDate, daysUntil, validadeClass, validadeVencida, COLS,
+  INPI_OPCOES, inpiTexto, inpiDepois, inpiAberto, abrirInpi, escolherInpi, escolherInpiNoForm,
+  CLASSES_INPI, CLASSES_LIMITE, classesTexto, classeTravada, classesAberto, abrirClasses, alternarClasse,
+  logoSrc, LOGO_MAX_BYTES, LOGO_TIPOS, LOGO_ACCEPT, checkLogoFile,
   logoBusy, logoErr, uploadLogo, removeLogo, onLogoChange, pickLogo, logoInputRef,
 }`
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor
@@ -69,8 +128,7 @@ const factory = new AsyncFunction(
   'ref', 'computed', 'reactive', 'watch', 'nextTick', 'onUnmounted',
   'definePageMeta', 'useApi', 'useCan',
   'setTimeout', 'clearTimeout', 'navigator', 'confirm',
-  'TABS_CADASTROS', 'apiErrMsg', 'MARCAS_ERROS', 'isoToday',
-  'INPI_STATUS', 'INPI_STATUS_LABELS', 'INPI_STATUS_PILL', 'fmtFone',
+  'TABS_CADASTROS', 'apiErrMsg', 'MARCAS_ERROS', 'isoToday', 'fmtFone',
   transpile(pageScript, ts.ModuleKind.ESNext) + '\n' + exportsForTest,
 )
 
@@ -79,8 +137,8 @@ function marca(over = {}) {
   return {
     id: 'm1', nome: 'Poofy', slug: 'poofy', inpi_status: 'aguardando', usuario: 'poofy@x',
     has_senha: true, email: 'sac@poofy.x', dominio_br: 'poofy.com.br', dominio: 'poofy.com',
-    dono_dominio: 'omar', dominio_validade: '2034-07-04', classe: 'celular', funcao: 'locação',
-    tipo: 'cel', obs: null, ativo: true,
+    dono_dominio: 'omar', dominio_validade: '2034-07-04', classe: 'celular', classes_inpi: [],
+    funcao: 'locação', tipo: 'cel', obs: null, ativo: true,
     sac_fone: '11987654321', sac_email: 'sac@poofy.x', has_sac_senha: true,
     whatsapp_verificacao_status: 'nao_solicitado', whatsapp_verificacao_obs: null,
     company_id: 'c1', empresa_razao_social: 'Poofy Comércio LTDA', site: 'https://poofy.com.br',
@@ -92,7 +150,7 @@ const EMPRESAS = [
   { id: 'c2', apelido: 'LOCAGIL', razao_social: 'Locagil Locações LTDA', cnpj: null },
 ]
 
-async function page({ canEdit = true, list = [marca()], confirmAnswer = true, postError = null, logoError = null } = {}) {
+async function page({ canEdit = true, list = [marca()], confirmAnswer = true, postError = null, logoError = null, patchError = null } = {}) {
   const calls = []
   const timers = []
   const clipboard = []
@@ -112,6 +170,7 @@ async function page({ canEdit = true, list = [marca()], confirmAnswer = true, po
     }
     if (opts?.method === 'DELETE') return Promise.resolve(null)
     if (opts?.method === 'PATCH') {
+      if (patchError) return Promise.reject(patchError)
       const row = list.find((x) => `/api/marcas/${x.id}` === url) || marca()
       return Promise.resolve({ ...row, ...opts.body, senha: undefined, has_senha: opts.body.senha === null ? false : (opts.body.senha ? true : row.has_senha) })
     }
@@ -119,6 +178,9 @@ async function page({ canEdit = true, list = [marca()], confirmAnswer = true, po
       if (postError) return Promise.reject(postError)
       return Promise.resolve(marca({ id: 'novo', nome: opts.body.nome, has_senha: !!opts.body.senha }))
     }
+    // GET de uma marca (a Classe recarrega a linha quando a gravação falha).
+    const uma = list.find((x) => `/api/marcas/${x.id}` === url)
+    if (uma) return Promise.resolve({ ...uma })
     return Promise.resolve(list.map((x) => ({ ...x })))
   }
   const fakeTimeout = (fn, ms) => { timers.push({ fn, ms, cleared: false }); return timers.length }
@@ -128,8 +190,7 @@ async function page({ canEdit = true, list = [marca()], confirmAnswer = true, po
     () => {}, () => ({ api }), () => Vue.ref(canEdit),
     fakeTimeout, fakeClear,
     { clipboard: { writeText: async (t) => { clipboard.push(t) } } }, (msg) => { confirms.push(msg); return confirmAnswer },
-    [], apiError.apiErrMsg, apiError.MARCAS_ERROS, dateLib.isoToday,
-    redes.INPI_STATUS, redes.INPI_STATUS_LABELS, redes.INPI_STATUS_PILL, redes.fmtFone,
+    [], apiError.apiErrMsg, apiError.MARCAS_ERROS, dateLib.isoToday, redes.fmtFone,
   )
   return { state, calls, timers, clipboard, unmountHooks, confirms }
 }
@@ -137,34 +198,57 @@ const settle = () => new Promise(setImmediate)
 const senhaCalls = (calls) => calls.filter((c) => c.url.endsWith('/senha'))
 const patches = (calls) => calls.filter((c) => c.opts?.method === 'PATCH')
 const empresaCalls = (calls) => calls.filter((c) => c.url === '/api/marcas/empresas')
+// M-150 / M-152: nenhuma gravação manda os campos que saíram da tela (nem vazios).
+const FORA = ['company_id', 'site', 'funcao', 'tipo', 'obs', 'classe']
+const semCamposFora = (calls) => calls
+  .filter((c) => c.opts?.method === 'PATCH' || c.opts?.method === 'POST')
+  .every((c) => FORA.every((k) => !(k in c.opts.body)))
 const logoCalls = (calls) => calls.filter((c) => c.url.endsWith('/logo'))
 // Arquivo falso pro upload (File é global no Node 20+). Nada de logo real.
 const fakePng = (bytes = 16, type = 'image/png', name = 'logo.png') => new File([new Uint8Array(bytes)], name, { type })
 
 async function run() {
-  // Carga inicial: GET ?ativo=true, 17 colunas (colspan) — Empresa e Site logo
-  // depois de Marca —, busca no cliente (inclui empresa e site). A lista de
-  // empresas NÃO é buscada na carga (só quando o modal abre).
+  // Carga inicial: GET ?ativo=true, 12 colunas (colspan) — M-150: sem Empresa, Site, Função,
+  // Tipo e Obs —, busca no cliente (o que achava continua: empresa, site e o texto antigo da
+  // Classe; M-152: e o número inteiro da classe do INPI). Empresas nunca são buscadas aqui.
   {
-    const { state: s, calls } = await page()
+    const list = [
+      marca(),
+      marca({ id: 'm2', nome: '7buyers', slug: '7buyers', dominio_br: null, dominio: null, classe: 'vendas', classes_inpi: [9, 18, 35], empresa_razao_social: null, site: null }),
+      marca({ id: 'm3', nome: 'uranyx', slug: 'uranyx', dominio_br: null, dominio: null, classe: null, classes_inpi: [1], empresa_razao_social: null, site: null }),
+    ]
+    const { state: s, calls } = await page({ list })
     assert.equal(calls[0].url, '/api/marcas?ativo=true')
-    assert.equal(s.items.value.length, 1)
-    assert.equal(s.COLS.length, 17)
+    assert.equal(s.items.value.length, 3)
+    assert.equal(s.COLS.length, 12)
     assert.deepEqual(s.COLS.map((c) => c.label), [
-      'Marca', 'Empresa', 'Site', 'INPI', 'Classe', 'Função', 'Tipo', 'Usuário', 'Senha', 'E-mail',
-      'Domínio .br', 'Domínio', 'Dono', 'Validade domínio', 'Obs', 'Ativo', '',
+      'Marca', 'INPI', 'Classe', 'Usuário', 'Senha', 'E-mail',
+      'Domínio .br', 'Domínio', 'Dono', 'Validade domínio', 'Ativo', '',
     ])
-    assert.equal(s.COLS[1].kind, 'empresa', 'Empresa é só leitura (edita no modal)')
-    assert.deepEqual(s.COLS[2], { kind: 'text', key: 'site', label: 'Site', th: 'min-w-[150px]', truncate: true })
-    assert.equal(empresaCalls(calls).length, 0, 'a carga inicial não busca empresas')
+    assert.deepEqual(s.COLS.map((c) => c.kind), ['text', 'inpi', 'classes', 'text', 'senha', 'text', 'text', 'text', 'text', 'validade', 'ativo', 'acoes'])
+    for (const fora of ['empresa', 'site', 'funcao', 'tipo', 'obs', 'classe']) {
+      assert.ok(!s.COLS.some((c) => c.key === fora), `sem a coluna ${fora}`)
+    }
+    assert.equal(empresaCalls(calls).length, 0, 'a carga não busca empresas')
+    const nomes = () => s.filtered.value.map((m) => m.nome)
     s.search.value = 'com.br'
-    assert.equal(s.filtered.value.length, 1)
+    assert.deepEqual(nomes(), ['Poofy'])
     s.search.value = 'locações'
-    assert.equal(s.filtered.value.length, 0)
+    assert.deepEqual(nomes(), [])
     s.search.value = 'comércio'
-    assert.equal(s.filtered.value.length, 1, 'busca pela razão social da empresa')
+    assert.deepEqual(nomes(), ['Poofy'], 'busca pela razão social da empresa (fora da tela) continua')
+    s.search.value = 'https://poofy'
+    assert.deepEqual(nomes(), ['Poofy'], 'e pelo site')
+    s.search.value = 'vendas'
+    assert.deepEqual(nomes(), ['7buyers'], 'e pelo texto antigo da Classe')
+    s.search.value = '18'
+    assert.deepEqual(nomes(), ['7buyers'], 'M-152: "18" acha quem tem a classe 18')
+    s.search.value = '1'
+    assert.deepEqual(nomes(), ['uranyx'], '"1" acha só quem tem a 1 (não a 18)')
+    s.search.value = ' 35 '
+    assert.deepEqual(nomes(), ['7buyers'])
     s.search.value = 'zzz'
-    assert.equal(s.filtered.value.length, 0)
+    assert.deepEqual(nomes(), [])
     s.search.value = ''
     s.toggleInativas()
     await settle()
@@ -208,9 +292,8 @@ async function run() {
     assert.equal(s.copiedId.value, 'm1')
   }
 
-  // Edição inline: nome vazio não salva; texto vazio vira null; select do INPI
-  // que dispara change+blur manda UM PATCH só; site precisa de http(s);
-  // sem edit não abre.
+  // Edição inline: nome vazio não salva; texto vazio vira null; Enter + blur = um PATCH só; só o
+  // campo mexido vai no corpo (nunca empresa, site, função, tipo, obs ou classe); sem edit não abre.
   {
     const { state: s, calls } = await page()
     const row = s.items.value[0]
@@ -220,57 +303,127 @@ async function run() {
     assert.equal(patches(calls).length, 0, 'nome vazio não salva')
     assert.equal(s.editing.value, null)
 
-    await s.startEdit(row, 'obs')
-    s.editValue.value = ''
+    await s.startEdit(row, 'dono_dominio')
+    assert.equal(s.editValue.value, 'omar', 'abre com o valor atual')
     await s.commitEdit()
     assert.equal(patches(calls).length, 0, 'sem mudança não salva')
-    await s.startEdit(row, 'obs')
-    s.editValue.value = 'x'
-    await s.commitEdit()
-    assert.deepEqual(patches(calls).at(-1).opts.body, { obs: 'x' })
-    await s.startEdit(row, 'obs')
+    await s.startEdit(row, 'dono_dominio')
+    s.editValue.value = 'jessica'
+    const first = s.commitEdit()
+    const second = s.commitEdit() // blur logo depois do Enter
+    await Promise.all([first, second])
+    assert.equal(patches(calls).length, 1, 'Enter + blur = um PATCH')
+    assert.deepEqual(patches(calls).at(-1).opts.body, { dono_dominio: 'jessica' })
+    await s.startEdit(row, 'dono_dominio')
     s.editValue.value = ' '
     await s.commitEdit()
-    assert.deepEqual(patches(calls).at(-1).opts.body, { obs: null }, 'vazio vira null')
-    assert.ok(s.isFlashed('m1', 'obs'))
-
-    await s.startEdit(row, 'inpi_status')
-    s.editValue.value = 'registrado'
-    const first = s.commitEdit()
-    const second = s.commitEdit() // blur logo depois do change
-    await Promise.all([first, second])
-    const inpi = patches(calls).filter((c) => 'inpi_status' in c.opts.body)
-    assert.equal(inpi.length, 1, 'change + blur = um PATCH')
-    assert.deepEqual(inpi[0].opts.body, { inpi_status: 'registrado' })
-    assert.equal(row.inpi_status, 'registrado')
-
-    // site inline: inválido não vai pro servidor e explica; válido PATCH {site}; vazio limpa
-    const n = patches(calls).length
-    await s.startEdit(row, 'site')
-    assert.equal(s.editValue.value, 'https://poofy.com.br', 'abre com o valor atual')
-    s.editValue.value = 'poofy.com.br'
+    assert.deepEqual(patches(calls).at(-1).opts.body, { dono_dominio: null }, 'vazio vira null')
+    assert.ok(s.isFlashed('m1', 'dono_dominio'))
+    await s.startEdit(row, 'usuario')
+    s.editValue.value = ' poofy@y '
     await s.commitEdit()
-    assert.equal(patches(calls).length, n, 'site sem http(s) não salva')
-    assert.equal(s.error.value, 'Site precisa começar com http:// ou https://')
-    assert.equal(s.editing.value, null)
-    await s.startEdit(row, 'site')
-    s.editValue.value = ' https://www.poofy.com.br '
-    await s.commitEdit()
-    assert.deepEqual(patches(calls).at(-1).opts.body, { site: 'https://www.poofy.com.br' }, 'site com strip')
-    assert.equal(row.site, 'https://www.poofy.com.br')
-    await s.startEdit(row, 'site')
-    s.editValue.value = ''
-    await s.commitEdit()
-    assert.deepEqual(patches(calls).at(-1).opts.body, { site: null }, 'site vazio limpa')
+    assert.deepEqual(patches(calls).at(-1).opts.body, { usuario: 'poofy@y' })
     assert.ok(!patches(calls).some((c) => 'senha' in c.opts.body), 'inline nunca manda senha')
-    assert.ok(!patches(calls).some((c) => 'company_id' in c.opts.body), 'empresa não é inline')
+    assert.ok(semCamposFora(calls), 'nenhum PATCH com empresa, site, função, tipo, obs ou classe')
   }
   {
     const { state: s, calls } = await page({ canEdit: false })
     await s.startEdit(s.items.value[0], 'nome')
     assert.equal(s.editing.value, null, 'sem edit não abre input')
     await s.toggleAtivo(s.items.value[0])
+    s.abrirInpi(s.items.value[0], true)
+    assert.equal(s.inpiAberto.value, null, 'sem edit o menu do INPI não abre')
+    await s.escolherInpi(s.items.value[0], 'registrado')
+    s.abrirClasses(s.items.value[0], true)
+    assert.equal(s.classesAberto.value, null, 'sem edit o menu das classes não abre')
+    await s.alternarClasse(s.items.value[0], 18)
+    assert.deepEqual(s.items.value[0].classes_inpi, [])
     assert.equal(patches(calls).length, 0)
+  }
+
+  // M-151 INPI: texto simples; "—" para nao_registrado, indeferido e expirado. Escolha única:
+  // marcar grava e fecha; marcar a outra troca; desmarcar a marcada grava nao_registrado.
+  {
+    const { state: s, calls } = await page()
+    assert.deepEqual(s.INPI_OPCOES.map((o) => o.label), ['Aguardando', 'Registrado'], 'duas opções, em A–Z')
+    assert.equal(s.inpiTexto('aguardando'), 'Aguardando')
+    assert.equal(s.inpiTexto('registrado'), 'Registrado')
+    for (const v of ['nao_registrado', 'indeferido', 'expirado', '???']) assert.equal(s.inpiTexto(v), '—')
+    const row = s.items.value[0] // aguardando
+    s.abrirInpi(row, true)
+    assert.equal(s.inpiAberto.value, 'm1')
+    await s.escolherInpi(row, 'registrado')
+    assert.equal(s.inpiAberto.value, null, 'marcar fecha o menu')
+    assert.deepEqual(patches(calls).at(-1).opts.body, { inpi_status: 'registrado' }, 'marcar a outra troca')
+    assert.equal(row.inpi_status, 'registrado')
+    assert.ok(s.isFlashed('m1', 'inpi_status'))
+    await s.escolherInpi(row, 'registrado')
+    assert.deepEqual(patches(calls).at(-1).opts.body, { inpi_status: 'nao_registrado' }, 'desmarcar grava nao_registrado')
+    assert.equal(s.inpiTexto(row.inpi_status), '—')
+    await s.escolherInpi(row, 'aguardando')
+    assert.deepEqual(patches(calls).at(-1).opts.body, { inpi_status: 'aguardando' })
+    // Clique fora / Esc: o menu fecha sem gravar.
+    const n = patches(calls).length
+    s.abrirInpi(row, true)
+    s.abrirInpi(row, false)
+    assert.equal(s.inpiAberto.value, null)
+    assert.equal(patches(calls).length, n)
+    assert.ok(semCamposFora(calls))
+  }
+  {
+    const { state: s, calls } = await page({ list: [marca({ inpi_status: 'indeferido' })] })
+    const row = s.items.value[0]
+    assert.equal(s.inpiTexto(row.inpi_status), '—', 'indeferido aparece como —')
+    await s.escolherInpi(row, 'aguardando')
+    assert.deepEqual(patches(calls).at(-1).opts.body, { inpi_status: 'aguardando' }, 'com "—", marcar grava')
+  }
+
+  // M-152 Classe: "9, 18, 35" em ordem numérica; "—" sem classe; cada caixinha grava a lista
+  // inteira na hora (só classes_inpi); com 6, as outras ficam desativadas.
+  {
+    const { state: s, calls } = await page()
+    assert.deepEqual(s.CLASSES_INPI, Array.from({ length: 45 }, (_, i) => i + 1), '1 a 45')
+    assert.equal(s.CLASSES_LIMITE, 6)
+    assert.equal(s.classesTexto([]), '—')
+    assert.equal(s.classesTexto(null), '—')
+    assert.equal(s.classesTexto([35, 9, 18]), '9, 18, 35')
+    assert.equal(s.classesTexto([40, 41, 42, 43, 44, 45]), '40, 41, 42, 43, 44, 45')
+    const row = s.items.value[0]
+    s.abrirClasses(row, true)
+    assert.equal(s.classesAberto.value, 'm1')
+    await s.alternarClasse(row, 35)
+    assert.deepEqual(patches(calls).at(-1).opts.body, { classes_inpi: [35] })
+    assert.equal(s.classesAberto.value, 'm1', 'o menu fica aberto para marcar várias')
+    assert.ok(s.isFlashed('m1', 'classes_inpi'))
+    // Dois cliques seguidos: a célula muda na hora e os pedidos saem um depois do outro.
+    const a = s.alternarClasse(row, 18)
+    const b = s.alternarClasse(row, 9)
+    assert.deepEqual(row.classes_inpi, [9, 18, 35], 'a célula muda na hora')
+    await Promise.all([a, b])
+    assert.deepEqual(patches(calls).slice(-2).map((c) => c.opts.body.classes_inpi), [[18, 35], [9, 18, 35]], 'a lista inteira, em ordem')
+    assert.equal(s.classesTexto(row.classes_inpi), '9, 18, 35')
+    for (const n of [1, 2, 3]) await s.alternarClasse(row, n)
+    assert.deepEqual(row.classes_inpi, [1, 2, 3, 9, 18, 35])
+    assert.equal(s.classeTravada(row, 4), true, 'com 6, as não marcadas ficam desativadas')
+    assert.equal(s.classeTravada(row, 9), false, 'a marcada continua clicável')
+    const n = patches(calls).length
+    await s.alternarClasse(row, 4)
+    assert.equal(patches(calls).length, n, 'a 7ª não vai')
+    await s.alternarClasse(row, 9)
+    assert.deepEqual(patches(calls).at(-1).opts.body, { classes_inpi: [1, 2, 3, 18, 35] }, 'desmarcar uma libera de novo')
+    assert.equal(s.classeTravada(row, 4), false)
+    s.abrirClasses(row, false)
+    assert.equal(s.classesAberto.value, null, 'clique fora / Esc fecha')
+    assert.ok(semCamposFora(calls), 'gravar as classes não manda classe (nem vazio)')
+  }
+  {
+    // Falhou: a mensagem aparece e a linha volta ao que o servidor tem.
+    const { state: s, calls } = await page({ list: [marca({ classes_inpi: [9] })], patchError: { data: { detail: [{ loc: ['body', 'classes_inpi'], msg: 'Value error, classes_inpi_limite' }] } } })
+    const row = s.items.value[0]
+    await s.alternarClasse(row, 18)
+    assert.equal(s.error.value, 'classes_inpi: Até 6 classes do INPI por marca.')
+    assert.deepEqual(row.classes_inpi, [9], 'voltou ao que o servidor tem')
+    assert.ok(calls.some((c) => c.url === '/api/marcas/m1' && !c.opts), 'recarregou a linha')
   }
 
   // Ativo (pill) e excluir: PATCH {ativo}, a linha sai da aba; confirm avisa
@@ -301,20 +454,19 @@ async function run() {
 
   // Modal: senha só entra no corpo quando digitada; "limpar senha" manda
   // null; revelar traz a salva e não a reenvia se ficou igual; fechar zera.
-  // Empresas: buscadas na 1ª abertura (uma vez), texto `${apelido} — ${razao_social}`.
+  // M-150/M-152: a janela não tem Empresa, Site, Classe, Função, Tipo e Obs e o corpo nunca os
+  // manda (nem vazios); empresas não são buscadas. M-151: INPI nas duas caixinhas (marca nova:
+  // nenhuma = nao_registrado; no editar só vai se a pessoa mexeu).
   {
     const { state: s, calls } = await page()
     s.openNew()
     assert.equal(s.showModal.value, true)
     await settle()
-    assert.equal(empresaCalls(calls).length, 1, 'abrir o modal busca as empresas')
-    assert.equal(s.empresas.value.length, 2)
-    assert.equal(s.empresaLabel(s.empresas.value[0]), 'POOFY — Poofy Comércio LTDA')
-    assert.equal(s.form.value.company_id, '', 'nova marca nasce sem empresa')
-    assert.equal(s.form.value.site, '')
+    assert.equal(empresaCalls(calls).length, 0, 'a janela não busca empresas')
+    for (const k of FORA) assert.equal(k in s.form.value, false, `a janela não tem ${k}`)
+    assert.equal(s.form.value.inpi_status, 'nao_registrado', 'nenhuma caixinha do INPI marcada')
     s.form.value.nome = ' Nova '
     s.form.value.dominio_validade = ''
-    s.form.value.classe = '  '
     await s.saveModal()
     const post = calls.find((c) => c.opts?.method === 'POST')
     assert.ok(post)
@@ -322,42 +474,27 @@ async function run() {
     assert.equal('senha' in post.opts.body, false, 'POST sem senha quando vazia')
     assert.equal('ativo' in post.opts.body, false, 'criar não manda ativo')
     assert.equal(post.opts.body.dominio_validade, null)
-    assert.equal(post.opts.body.classe, null)
-    assert.equal(post.opts.body.company_id, null, 'select vazio → company_id null')
-    assert.equal(post.opts.body.site, null)
+    assert.equal(post.opts.body.inpi_status, 'nao_registrado', 'marca nova grava nao_registrado')
     assert.equal(s.showModal.value, false)
     assert.equal(s.items.value.length, 2)
 
     s.openNew()
-    await settle()
-    assert.equal(empresaCalls(calls).length, 1, 'segunda abertura não busca de novo')
     s.form.value.nome = 'Com senha'
     s.form.value.senha = 'abc 123'
-    s.form.value.company_id = 'c2'
-    s.form.value.site = ' https://locagil.com.br '
+    s.escolherInpiNoForm('aguardando')
+    assert.equal(s.form.value.inpi_status, 'aguardando')
+    s.escolherInpiNoForm('registrado')
+    assert.equal(s.form.value.inpi_status, 'registrado', 'escolha única: marcar a outra troca')
     await s.saveModal()
     assert.equal(calls.at(-1).opts.body.senha, 'abc 123', 'senha digitada vai sem strip')
-    assert.equal(calls.at(-1).opts.body.company_id, 'c2')
-    assert.equal(calls.at(-1).opts.body.site, 'https://locagil.com.br', 'site com strip')
+    assert.equal(calls.at(-1).opts.body.inpi_status, 'registrado')
     assert.equal(s.form.value.senha, '', 'fechar zera a senha')
-
-    // site inválido no modal: não manda nada e explica
-    const total = calls.length
     s.openNew()
-    s.form.value.nome = 'Site ruim'
-    s.form.value.site = 'www.x.com'
-    await s.saveModal()
-    assert.equal(calls.length, total, 'site inválido não chama a API')
-    assert.equal(s.saveErr.value, 'Site precisa começar com http:// ou https://')
-    assert.equal(s.showModal.value, true)
+    s.escolherInpiNoForm('aguardando')
+    s.escolherInpiNoForm('aguardando')
+    assert.equal(s.form.value.inpi_status, 'nao_registrado', 'desmarcar volta a nenhuma')
     s.closeModal()
-
-    // recarregar invalida o cache de empresas
-    await s.load()
-    s.openNew()
-    await settle()
-    assert.equal(empresaCalls(calls).length, 2, 'depois de recarregar busca de novo')
-    s.closeModal()
+    assert.ok(semCamposFora(calls), 'nenhum POST com empresa, site, função, tipo, obs ou classe')
   }
   {
     const { state: s, calls } = await page()
@@ -366,25 +503,23 @@ async function run() {
     await settle()
     assert.equal(s.modalEditing.value.id, 'm1')
     assert.equal(s.form.value.senha, '')
-    assert.equal(s.form.value.company_id, 'c1', 'editar abre com a empresa atual')
-    assert.equal(s.form.value.site, 'https://poofy.com.br')
+    assert.equal(s.form.value.inpi_status, 'aguardando', 'editar abre com o INPI atual')
     assert.equal(senhaCalls(calls).length, 0, 'abrir o modal não busca a senha')
-    s.form.value.obs = 'nova obs'
+    s.form.value.dono_dominio = 'jessica'
     await s.saveModal()
     let patch = patches(calls).at(-1)
     assert.equal('senha' in patch.opts.body, false, 'PATCH sem senha = mantém')
     assert.equal(patch.opts.body.ativo, true)
-    assert.equal(patch.opts.body.obs, 'nova obs')
-    assert.equal(patch.opts.body.company_id, 'c1')
-    assert.equal(row.obs, 'nova obs')
+    assert.equal(patch.opts.body.dono_dominio, 'jessica')
+    assert.equal('inpi_status' in patch.opts.body, false, 'INPI intocado não vai')
+    assert.equal(row.dono_dominio, 'jessica')
+    assert.equal(row.obs, null, 'obs continua como estava')
+    assert.equal(row.company_id, 'c1', 'a empresa continua')
 
-    // limpar o select → PATCH company_id: null (desvincula)
     s.openEdit(row)
-    s.form.value.company_id = ''
+    s.escolherInpiNoForm('registrado')
     await s.saveModal()
-    patch = patches(calls).at(-1)
-    assert.equal(patch.opts.body.company_id, null, 'limpar a empresa manda null explícito')
-    assert.equal('company_id' in patch.opts.body, true)
+    assert.equal(patches(calls).at(-1).opts.body.inpi_status, 'registrado', 'mexeu no INPI: vai')
 
     // revelar no modal e salvar sem mexer: não reenvia a senha
     s.openEdit(row)
@@ -431,30 +566,35 @@ async function run() {
     s.closeModal()
     assert.equal(s.form.value.senha, '')
     assert.equal(s.senhaVisible.value, false)
+    assert.ok(semCamposFora(calls), 'nenhum PATCH com empresa, site, função, tipo, obs ou classe')
+  }
+  {
+    // M-151: marca indeferida/expirada (aparece "—") não vira nao_registrado sozinha ao salvar a janela.
+    const { state: s, calls } = await page({ list: [marca({ inpi_status: 'expirado' })] })
+    s.openEdit(s.items.value[0])
+    s.form.value.usuario = 'outro'
+    await s.saveModal()
+    assert.equal('inpi_status' in patches(calls).at(-1).opts.body, false)
   }
 
-  // buildBody puro: empresa/site/senha nas quatro combinações.
+  // buildBody puro: senha nas combinações; os campos que saíram nunca entram; INPI só quando mexido.
   {
     const { state: s } = await page()
-    const f = { ...s.form.value, nome: 'X', company_id: '', site: '  ', senha: '' }
+    const f = { ...s.form.value, nome: 'X', senha: '' }
     const novo = s.buildBody(f, { editing: false, limpar: false, senhaSalva: null })
-    assert.equal(novo.company_id, null)
-    assert.equal(novo.site, null)
+    for (const k of FORA) assert.equal(k in novo, false, `criar não manda ${k}`)
+    assert.equal(novo.inpi_status, 'nao_registrado')
     assert.equal('senha' in novo, false)
     assert.equal('ativo' in novo, false)
-    const edit = s.buildBody({ ...f, company_id: 'c2', site: ' https://x.y ', senha: 's' }, { editing: true, limpar: true, senhaSalva: 's' })
-    assert.equal(edit.company_id, 'c2')
-    assert.equal(edit.site, 'https://x.y')
+    const edit = s.buildBody({ ...f, senha: 's', inpi_status: 'aguardando' }, { editing: true, limpar: true, senhaSalva: 's', inpiAntes: 'aguardando' })
+    for (const k of FORA) assert.equal(k in edit, false, `editar não manda ${k}`)
+    assert.equal('inpi_status' in edit, false, 'INPI igual ao de antes não vai')
     assert.equal('senha' in edit, false, 'senha igual à revelada não vai, mesmo com limpar marcado')
     assert.equal(edit.ativo, true)
+    const troca = s.buildBody({ ...f, inpi_status: 'registrado' }, { editing: true, limpar: false, senhaSalva: null, inpiAntes: 'aguardando' })
+    assert.equal(troca.inpi_status, 'registrado')
     const limpa = s.buildBody({ ...f, senha: '' }, { editing: true, limpar: true, senhaSalva: null })
     assert.equal(limpa.senha, null)
-    assert.equal(s.siteValido('https://a.b'), true)
-    assert.equal(s.siteValido('HTTP://a.b'), true)
-    assert.equal(s.siteValido('  https://a.b  '), true)
-    assert.equal(s.siteValido('a.b'), false)
-    assert.equal(s.siteValido('https://'), false)
-    assert.equal(s.siteValido('ftp://a.b'), false)
   }
 
   // Logo: miniatura com cache-buster; checagem de tamanho/tipo no cliente
@@ -564,12 +704,6 @@ async function run() {
     assert.equal(s.validadeClass(dateLib.isoDateBrt(far)), '')
     assert.equal(s.validadeClass(null), 'text-muted-foreground')
     assert.ok(s.daysUntil(dateLib.isoDateBrt(soon)) >= 29 && s.daysUntil(dateLib.isoDateBrt(soon)) <= 31)
-    assert.equal(s.inpiPill('registrado'), 'pill-success')
-    assert.equal(s.inpiPill('aguardando'), 'pill-warning')
-    assert.equal(s.inpiPill('expirado'), 'pill-danger')
-    assert.equal(s.inpiPill('nao_registrado'), 'pill-muted')
-    assert.equal(s.inpiPill('???'), 'pill-muted')
-    assert.equal(s.inpiLabel('nao_registrado'), 'não registrado')
   }
 
   // Erro da API vira mensagem pt-BR (apiErrMsg + MARCAS_ERROS) e o modal
@@ -594,25 +728,7 @@ async function run() {
     await s.saveModal()
     assert.equal(s.saveErr.value, 'nome: Nome muito longo (máx. 128)')
   }
-  {
-    // 422 do backend pro site (se o cliente deixar passar) também vira pt-BR
-    const e422 = { data: { detail: [{ loc: ['body', 'site'], msg: 'Value error, site_invalido' }] } }
-    const { state: s } = await page({ postError: e422 })
-    s.openNew()
-    s.form.value.nome = 'x'
-    await s.saveModal()
-    assert.equal(s.saveErr.value, 'site: Site precisa começar com http:// ou https://')
-  }
-  {
-    // company_not_found (empresa apagada entre abrir e salvar)
-    const { state: s } = await page({ postError: { data: { detail: { code: 'company_not_found' } } } })
-    s.openNew()
-    s.form.value.nome = 'x'
-    s.form.value.company_id = 'sumiu'
-    await s.saveModal()
-    assert.equal(s.saveErr.value, 'Empresa não encontrada')
-  }
 
-  console.log('PASS: SFC parse/compile; carga+busca; senha (reveal/auto-hide/clear/copy); inline (+site); ativo/excluir; modal POST/PATCH/limpar senha/empresa; buildBody; logo (check/PUT/DELETE); datas/pills; erros')
+  console.log('PASS: SFC parse/compile; barra/letras/colunas (M-150); carga+busca (+classe M-152); senha (reveal/auto-hide/clear/copy); inline; INPI (M-151); classes (M-152); ativo/excluir; modal POST/PATCH/limpar senha/INPI; buildBody; logo (check/PUT/DELETE); datas; erros')
 }
 run().catch((error) => { console.error(error); process.exitCode = 1 })

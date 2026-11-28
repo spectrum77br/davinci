@@ -51,4 +51,9 @@ export const MARCAS_ERROS: Record<string, string> = {
   template_too_long: 'Template muito longo',
   email_invalido: 'E-mail inválido',
   marca_sem_redes_sociais: 'Essa marca não tem conta em Redes Sociais',
+  // M-152: as classes do INPI (o servidor confere 1 a 45, sem repetir, até 6).
+  classes_inpi_fora: 'As classes do INPI vão de 1 a 45.',
+  classes_inpi_repetida: 'Classe do INPI repetida.',
+  classes_inpi_limite: 'Até 6 classes do INPI por marca.',
+  classes_inpi_invalidas: 'Classes do INPI: só números inteiros de 1 a 45.',
 }
