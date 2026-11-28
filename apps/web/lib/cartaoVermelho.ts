@@ -578,7 +578,10 @@ export function motivosDoCartao(e: EntradaCartao): string[] {
     }
   }
 
-  // d) O último envio deu erro (o texto do erro não fica guardado).
+  // d) O último envio deu erro (o texto do erro não fica guardado). Desde
+  // 23/11/2026 a conferência tira o erro vencido quando lê o preço dentro da
+  // margem em todos os anúncios (`tirarErroDeEnvioDaGrade` na página;
+  // `erro_de_envio` em `cartoesPorConta`).
   if (e.celula?.cell_status === 'error') somar(CARTAO_ERRO_ENVIO)
 
   // e) Fora da margem da linha. M-335: a variação projetada é comparada com o
@@ -636,7 +639,8 @@ export function cartoesDaGrade(args: {
 // vermelhos ela tem, com as mesmas funções da grade:
 // - a coluna de catálogo usa a conta de kit dela (contaParametros da página);
 // - a célula com "sem anúncio vinculado" vencido sai como na grade aberta
-//   (`aplicarSemVinculo`: o servidor manda as que continuam marcadas);
+//   (`aplicarSemVinculo`: o servidor manda as que continuam marcadas), e o
+//   "último envio deu erro" vencido também (`aplicarErroDeEnvio`, 23/11/2026);
 // - a margem é a da resposta da conferência (margemDaResposta).
 export type GradeCartao = {
   accounts: readonly ContaCartao[]
@@ -647,6 +651,8 @@ export type ConferenciaCartao = {
   celulas?: readonly CelulaConferida[] | null
   margem?: Partial<MargemConferencia> | null
   sem_vinculo?: readonly { pricing_account_id: string; pricing_product_id: string }[] | null
+  // 23/11/2026: as células com "o último envio de preço deu erro" gravado agora.
+  erro_de_envio?: readonly { pricing_account_id: string; pricing_product_id: string }[] | null
 }
 
 export function cartoesPorConta(
@@ -657,10 +663,15 @@ export function cartoesPorConta(
   const ainda = conferencia?.sem_vinculo
     ? new Set(conferencia.sem_vinculo.map((c) => `${c.pricing_product_id}::${c.pricing_account_id}`))
     : null
+  const aindaErro = conferencia?.erro_de_envio
+    ? new Set(conferencia.erro_de_envio.map((c) => `${c.pricing_product_id}::${c.pricing_account_id}`))
+    : null
   const celulas = new Map<string, CelulaCartao>()
   for (const c of grade.cells) {
     const chave = `${c.pricing_product_id}::${c.pricing_account_id}`
-    celulas.set(chave, ainda && c.cell_status === 'no_link' && !ainda.has(chave) ? { ...c, cell_status: 'auto' } : c)
+    const vencida = (ainda && c.cell_status === 'no_link' && !ainda.has(chave))
+      || (aindaErro && c.cell_status === 'error' && !aindaErro.has(chave))
+    celulas.set(chave, vencida ? { ...c, cell_status: 'auto' } : c)
   }
   const conferidas = new Map<string, CelulaConferida>()
   for (const c of conferencia?.celulas ?? []) conferidas.set(`${c.pricing_product_id}::${c.pricing_account_id}`, c)

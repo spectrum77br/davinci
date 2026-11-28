@@ -3990,6 +3990,10 @@ type ConferirCelulaResposta = {
   // 19/11/2026: a marca "sem anúncio vinculado" não vale nesta célula (o
   // servidor já tirou). Vem também com `erro` (a leitura falhou, a marca saiu).
   tem_vinculo?: boolean
+  // 23/11/2026: a marca "o último envio de preço deu erro" não está mais no
+  // banco nesta célula (o preço lido confere com a Tabela e o servidor tirou,
+  // ou ela já não estava). Só quando a leitura deu certo.
+  sem_erro_de_envio?: boolean
 }
 type JobConferencia = {
   id: string
@@ -4020,6 +4024,8 @@ type ConferenciaResposta = {
   // 19/11/2026: células com "sem anúncio vinculado" gravado agora (só com as
   // células); a grade aberta tira a marca das que não estão mais aqui.
   sem_vinculo?: { pricing_account_id: string; pricing_product_id: string }[] | null
+  // 23/11/2026: o mesmo para "o último envio de preço deu erro" (error).
+  erro_de_envio?: { pricing_account_id: string; pricing_product_id: string }[] | null
 }
 
 const CHAVE_OCULTAR_KITS = 'precos.ocultarKits'
@@ -4088,6 +4094,7 @@ async function carregarConferencia() {
     r.celulas = comCelulasRecentes(r.celulas ?? [], celulasAntes)
     conferencia.value = r
     aplicarSemVinculo(r.sem_vinculo, dep)
+    aplicarErroDeEnvio(r.erro_de_envio, dep)
     conferenciaEstado.value = 'ok'
     releitura.value = 'ok'
     tentativasReleitura = 0
@@ -4313,6 +4320,32 @@ function aplicarSemVinculo(
   }
 }
 
+// ---------- "O último envio de preço deu erro" vencido (23/11/2026)
+// Auditoria dos cartões vermelhos, item 7: o envio em que nenhum anúncio
+// recebeu grava `error`, e só um envio com sucesso tirava — os TikTok
+// eron/barbosa/jlas ficaram vermelhos desde 10/09 com o anúncio já no preço
+// da Tabela. Hoje o servidor tira quando a conferência lê o preço dentro da
+// margem em todos os anúncios da célula; aqui a grade aberta acompanha, como
+// o "sem anúncio vinculado". O ✗ vermelho de um envio feito nesta página
+// fica: é o resultado daquele envio, e nem todo ✗ grava `error` no banco.
+function tirarErroDeEnvioDaGrade(prodId: string, accId: string) {
+  const c = cellOf(prodId, accId)
+  if (c?.cell_status === 'error') c.cell_status = 'auto'
+}
+
+function aplicarErroDeEnvio(
+  lista: ConferenciaResposta['erro_de_envio'],
+  dep: string,
+) {
+  if (!lista || !grid.value || gridDepartamento.value !== dep) return
+  const ainda = new Set(lista.map((c) => `${c.pricing_product_id}::${c.pricing_account_id}`))
+  for (const c of grid.value.cells) {
+    if (c.cell_status === 'error' && !ainda.has(`${c.pricing_product_id}::${c.pricing_account_id}`)) {
+      tirarErroDeEnvioDaGrade(c.pricing_product_id, c.pricing_account_id)
+    }
+  }
+}
+
 function conferindoCelula(prodId: string, accId: string): boolean {
   return celulasConferindo.value.has(`${prodId}::${accId}`)
 }
@@ -4353,6 +4386,7 @@ async function conferirCelula(prodId: string, acc: Account) {
     // A marca "sem anúncio vinculado" não vale (o servidor tirou antes de ler):
     // sai da grade aberta mesmo se a leitura falhou.
     if (r.tem_vinculo) tirarSemVinculoDaGrade(prodId, acc.id)
+    if (r.sem_erro_de_envio) tirarErroDeEnvioDaGrade(prodId, acc.id)
     if (r.erro) {
       // A leitura não foi gravada: o cartão continua e o balão mostra o erro.
       trocarErroDaCelula(chave, r.erro)

@@ -59,6 +59,13 @@ passa por cima da célula conferida sozinha depois que aquela conta começou a
 ser lida (`lido_desde` no `_gravar`): dado mais antigo não sobrescreve o novo.
 Nem a limpeza do fim a apaga quando ela foi conferida depois que as células
 do job foram montadas (`desde` no `_limpar_celulas_que_sairam`).
+
+23/11/2026 (auditoria dos cartões vermelhos, item 7): a marca "o último envio
+de preço deu erro" (cell_status `error`) só saía num envio com sucesso — os
+TikTok eron/barbosa/jlas ficaram com ela desde 10/09, com a conferência lendo
+o preço igual ao da Tabela. Agora a leitura que acha TODOS os anúncios da
+célula dentro da margem da linha tira a marca vencida
+(`tirar_erro_de_envio_vencido`), como o "sem anúncio vinculado" de 19/11.
 """
 
 from __future__ import annotations
@@ -96,12 +103,15 @@ from app.models import (
     Listing,
     PricingAccount,
     PricingConferencia,
+    PricingConferenciaMargem,
+    PricingConferenciaMargemProduto,
     PricingOverride,
     PricingProduct,
     Product,
     ProductLink,
 )
 from app.models.pricing_conferencia import (
+    MARGEM_PADRAO_PCT,
     SITUACAO_CONFERIDA,
     SITUACAO_ERRO_CONTA,
     SITUACAO_NAO_SUPORTADA,
@@ -269,6 +279,22 @@ class Desfecho:
     gravadas: int = 0
 
 
+@dataclass(frozen=True, slots=True)
+class Margens:
+    """A margem de erro de cada linha, a mesma régua da tela (`margemDaLinha`
+    em pages/pricing/[tab].vue, M-2 de 17/11/2026): a % própria do produto
+    com "Por produto" ligada, senão a Geral com "Geral" ligada, senão nenhuma.
+    23/11/2026: o servidor precisa dela para tirar o erro de envio vencido."""
+
+    # None = "Geral" desligada.
+    geral: Decimal | None = MARGEM_PADRAO_PCT
+    # Vazio com "Por produto" desligada.
+    por_produto: dict[UUID, Decimal] = field(default_factory=dict)
+
+    def da_linha(self, produto_id: UUID) -> Decimal | None:
+        return self.por_produto.get(produto_id, self.geral)
+
+
 @dataclass(slots=True)
 class _Comeco:
     celulas: list[Celula]
@@ -283,6 +309,8 @@ class _Comeco:
     # Quando as células foram montadas: a conferida sozinha (M-15) depois
     # disso tem dado mais novo e a limpeza do fim não a apaga.
     inicio: datetime | None = None
+    # 23/11/2026: a margem de cada linha (tira o erro de envio vencido).
+    margens: Margens | None = None
 
 
 def conferencia_liberada() -> bool:
@@ -964,38 +992,64 @@ async def tirar_sem_vinculo_vencido(celulas: Iterable[Celula]) -> set[tuple[UUID
     livres (SKIP LOCKED): a que um envio está gravando agora fica com ele, que
     grava `auto` ou `error` de qualquer jeito — nunca espera nem trava o envio
     em lote (`run_push_prices_batch`, commit a cada 10)."""
-    pares = sorted({(c.conta.id, c.produto.id) for c in celulas if c.tem_vinculo})
+    pares = {(c.conta.id, c.produto.id) for c in celulas if c.tem_vinculo}
+    tirados = await _marca_vira_auto(pares, CellStatus.NO_LINK)
+    if tirados:
+        logger.info("conferencia_sem_vinculo_tirado", celulas=len(tirados))
+    return tirados
+
+
+async def _marca_vira_auto(
+    pares: Iterable[tuple[UUID, UUID]],
+    marca: CellStatus,
+    *,
+    gravada_ate: datetime | None = None,
+) -> set[tuple[UUID, UUID]]:
+    """`marca` → `auto` nos pares (conta, linha), em sessão própria, commit
+    por lote e só nas linhas livres (SKIP LOCKED) — ver
+    `tirar_sem_vinculo_vencido`. `gravada_ate`: só a marca gravada até ali
+    (a gravada depois é mais nova que a leitura e fica). Devolve os pares
+    que mudaram."""
+    pares = sorted(set(pares))
     tirados: set[tuple[UUID, UUID]] = set()
     if not pares:
         return tirados
     async with _db.SessionLocal() as s:
         for i in range(0, len(pares), _LOTE_SEM_VINCULO):
             lote = pares[i : i + _LOTE_SEM_VINCULO]
-            livres = (
-                select(PricingOverride.id)
-                .where(
-                    PricingOverride.cell_status == CellStatus.NO_LINK,
-                    tuple_(
-                        PricingOverride.pricing_account_id, PricingOverride.pricing_product_id
-                    ).in_(lote),
-                )
-                .with_for_update(skip_locked=True)
-            )
+            condicoes = [
+                PricingOverride.cell_status == marca,
+                tuple_(PricingOverride.pricing_account_id, PricingOverride.pricing_product_id).in_(
+                    lote
+                ),
+            ]
+            if gravada_ate is not None:
+                condicoes.append(PricingOverride.updated_at <= gravada_ate)
+            livres = select(PricingOverride.id).where(*condicoes).with_for_update(skip_locked=True)
             res = await s.execute(
                 update(PricingOverride)
-                .where(
-                    PricingOverride.id.in_(livres),
-                    PricingOverride.cell_status == CellStatus.NO_LINK,
-                )
+                .where(PricingOverride.id.in_(livres), PricingOverride.cell_status == marca)
                 .values(cell_status=CellStatus.AUTO)
                 .returning(PricingOverride.pricing_account_id, PricingOverride.pricing_product_id)
                 .execution_options(synchronize_session=False)
             )
             tirados.update((conta, linha) for conta, linha in res.all())
             await s.commit()
-    if tirados:
-        logger.info("conferencia_sem_vinculo_tirado", celulas=len(tirados))
     return tirados
+
+
+async def _marcas_do_departamento(
+    session: AsyncSession, contas: Collection[UUID], marca: CellStatus
+) -> list[tuple[UUID, UUID]]:
+    if not contas:
+        return []
+    linhas = await session.execute(
+        select(PricingOverride.pricing_account_id, PricingOverride.pricing_product_id).where(
+            PricingOverride.cell_status == marca,
+            PricingOverride.pricing_account_id.in_(list(contas)),
+        )
+    )
+    return [(conta, linha) for conta, linha in linhas.all()]
 
 
 async def sem_vinculo_do_departamento(
@@ -1004,15 +1058,131 @@ async def sem_vinculo_do_departamento(
     """Os pares (conta, linha) com `no_link` gravado hoje, das contas dadas: a
     tela tira da grade aberta a marca que não está mais aqui (a conferência
     ou o clique de outra pessoa tirou), sem reler a grade inteira."""
-    if not contas:
-        return []
-    linhas = await session.execute(
-        select(PricingOverride.pricing_account_id, PricingOverride.pricing_product_id).where(
-            PricingOverride.cell_status == CellStatus.NO_LINK,
-            PricingOverride.pricing_account_id.in_(list(contas)),
+    return await _marcas_do_departamento(session, contas, CellStatus.NO_LINK)
+
+
+# ------------------------------------------------------------ erro de envio vencido
+
+
+async def carregar_margens(
+    session: AsyncSession, department: str, produtos: Iterable[UUID]
+) -> Margens:
+    """A margem de cada linha dada, gravada no menu "Margem ▾" (M-2). Sem
+    linha no banco: 5% com as duas caixas ligadas (como o GET da tela)."""
+    geral = (
+        await session.execute(
+            select(PricingConferenciaMargem).where(
+                PricingConferenciaMargem.department == department
+            )
         )
-    )
-    return [(conta, linha) for conta, linha in linhas.all()]
+    ).scalar_one_or_none()
+    pct = geral.margem_pct if geral is not None else MARGEM_PADRAO_PCT
+    geral_ligada = geral.geral_ligada if geral is not None else True
+    por_produto_ligada = geral.por_produto_ligada if geral is not None else True
+    proprias: dict[UUID, Decimal] = {}
+    ids = list(set(produtos))
+    if por_produto_ligada and ids:
+        proprias = dict(
+            (
+                await session.execute(
+                    select(
+                        PricingConferenciaMargemProduto.pricing_product_id,
+                        PricingConferenciaMargemProduto.margem_pct,
+                    ).where(PricingConferenciaMargemProduto.pricing_product_id.in_(ids))
+                )
+            ).all()
+        )
+    return Margens(geral=pct if geral_ligada else None, por_produto=proprias)
+
+
+def preco_confere(
+    celula: Celula, leituras: dict[UUID, LeituraAnuncio] | None, margens: Margens
+) -> bool:
+    """TODOS os anúncios da célula foram lidos e o preço de cada um está dentro
+    da margem da linha (a mesma conta da tela, `anunciosForaDaMargem`: na
+    margem exata está dentro). Um anúncio sem preço lido (variação sem SKU,
+    excluído, erro de leitura) basta para não confirmar. Linha sem margem
+    ("Geral" desligada e sem % própria): só o preço igual ao da Tabela."""
+    if celula.situacao is not None or not celula.links or not leituras:
+        return False
+    tabela = celula.preco
+    if tabela is None or tabela <= 0:
+        return False
+    margem = margens.da_linha(celula.produto.id) or Decimal(0)
+    for lk in celula.links:
+        leitura = leituras.get(lk.id)
+        if not isinstance(leitura, LeituraAnuncio) or leitura.preco is None:
+            return False
+        if abs(leitura.preco - tabela) * 100 > margem * tabela:
+            return False
+    return True
+
+
+async def tirar_erro_de_envio_vencido(
+    celulas: Iterable[Celula], *, montadas_em: datetime
+) -> set[tuple[UUID, UUID]]:
+    """Tira "o último envio de preço deu erro" (cell_status `error`) das
+    células dadas — as que a leitura confirmou (`preco_confere`). Devolve os
+    pares (conta, linha) que mudaram.
+
+    23/11/2026 (auditoria dos cartões vermelhos, item 7): o `error` é gravado
+    pelo envio em que nenhum anúncio recebeu (`push.push_one`) e só um envio
+    com sucesso o tirava. Os TikTok eron/barbosa/jlas ficaram com 15 cartões
+    desde 10/09 com o preço lido igual ao da Tabela (o anúncio já está certo).
+
+    Só o `error` muda, para `auto`, como o envio com sucesso faria; NA, SV,
+    manual, travada, desligada e no_link ficam. Como o "sem anúncio
+    vinculado": sessão própria, commit por lote, SKIP LOCKED (o envio que
+    está gravando a linha fica com ela). E só o erro gravado ATÉ a montagem
+    das células (`montadas_em`, quando o preço da Tabela foi calculado): o
+    erro de um envio que falhou depois pode ser de um preço novo que o
+    anúncio ainda não tem — fica para a próxima conferência."""
+    pares = {(c.conta.id, c.produto.id) for c in celulas}
+    tirados = await _marca_vira_auto(pares, CellStatus.ERROR, gravada_ate=montadas_em)
+    if tirados:
+        logger.info("conferencia_erro_de_envio_tirado", celulas=len(tirados))
+    return tirados
+
+
+async def _tirar_erro_das_confirmadas(
+    celulas: Iterable[Celula],
+    leituras: dict[UUID, LeituraAnuncio] | None,
+    margens: Margens | None,
+    montadas_em: datetime | None,
+) -> list[Celula]:
+    """As células cuja leitura confirmou o preço; o erro vencido delas sai.
+    Falha ao tirar não derruba a conferência (a marca fica para a próxima)."""
+    if margens is None or montadas_em is None:
+        return []
+    confirmadas = [c for c in celulas if preco_confere(c, leituras, margens)]
+    if confirmadas:
+        try:
+            await tirar_erro_de_envio_vencido(confirmadas, montadas_em=montadas_em)
+        except Exception as e:  # noqa: BLE001 — não derruba a conferência
+            logger.warning("conferencia_erro_de_envio_falhou", erro=_motivo_curto(e))
+    return confirmadas
+
+
+async def erro_de_envio_do_departamento(
+    session: AsyncSession, contas: Collection[UUID]
+) -> list[tuple[UUID, UUID]]:
+    """Os pares (conta, linha) com `error` gravado agora, das contas dadas:
+    como `sem_vinculo_do_departamento`, a tela tira da grade aberta a marca
+    que não está mais aqui (23/11/2026)."""
+    return await _marcas_do_departamento(session, contas, CellStatus.ERROR)
+
+
+async def _com_erro_de_envio(conta_id: UUID, produto_id: UUID) -> bool:
+    async with _db.SessionLocal() as s:
+        marca = (
+            await s.execute(
+                select(PricingOverride.cell_status).where(
+                    PricingOverride.pricing_account_id == conta_id,
+                    PricingOverride.pricing_product_id == produto_id,
+                )
+            )
+        ).scalar_one_or_none()
+    return marca == CellStatus.ERROR
 
 
 async def _gravar(
@@ -1186,6 +1356,8 @@ async def _conferir_grupo(
     job_id: UUID,
     department: str,
     vez_da_plataforma: asyncio.Semaphore | None = None,
+    margens: Margens | None = None,
+    montadas_em: datetime | None = None,
 ) -> Desfecho:
     integ = grupo.integracao
     # A vez da plataforma (uma loja Shopee por vez) ANTES da vaga geral: quem
@@ -1226,6 +1398,10 @@ async def _conferir_grupo(
     except Exception:  # noqa: BLE001 — as outras contas seguem
         gravou, gravadas = False, 0
         logger.exception("conferencia_gravar_falhou", integration_id=str(integ.id))
+    if erro is None and gravou:
+        # 23/11/2026: o preço lido confere com a Tabela em todos os anúncios
+        # da célula → o erro de um envio antigo não vale mais.
+        await _tirar_erro_das_confirmadas(grupo.celulas, leituras, margens, montadas_em)
     try:
         await _atualizar_job(
             job_id, processed=BackgroundJob.processed + 1, last_heartbeat_at=_agora()
@@ -1283,6 +1459,7 @@ async def _comecar(job_id: UUID, department: str) -> _Comeco | None:
             # Montadas todas (a disputa de catálogo é por coluna inteira, como
             # no envio); ficam só as das contas escolhidas.
             celulas = [c for c in celulas if c.conta.id in contas]
+        margens = await carregar_margens(s, department, {c.produto.id for c in celulas})
         imediatas = await _gravar_vivas(
             s,
             [
@@ -1311,6 +1488,7 @@ async def _comecar(job_id: UUID, department: str) -> _Comeco | None:
         contas=contas,
         avisos_de_antes=avisos_de_antes,
         inicio=agora,
+        margens=margens,
     )
 
 
@@ -1387,6 +1565,8 @@ async def _conferir(job_id: UUID, department: str, *, prazo: float, log: Any) ->
                         job_id=job_id,
                         department=department,
                         vez_da_plataforma=vezes.get(g.plataforma),
+                        margens=comeco.margens,
+                        montadas_em=comeco.inicio,
                     )
                     for g in comeco.grupos
                 ),
@@ -1482,10 +1662,14 @@ async def _conferir_celula(
         department=department, pricing_account_id=str(conta_id), pricing_product_id=str(produto_id)
     )
     leitores = carregar_leitores()
+    # Antes de calcular o preço da Tabela: o erro de envio gravado depois é
+    # mais novo que a leitura e fica (`tirar_erro_de_envio_vencido`).
+    montada_em = _agora()
     async with _db.SessionLocal() as s:
         celulas = await montar_celulas(
             s, department, set(leitores), so_celula=(conta_id, produto_id)
         )
+        margens = await carregar_margens(s, department, [produto_id])
     if not celulas:
         async with _db.SessionLocal() as s:
             await s.execute(
@@ -1523,13 +1707,30 @@ async def _conferir_celula(
     async with _db.SessionLocal() as s:
         gravadas = await _gravar_vivas(s, [linha])
         await s.commit()
+    sem_erro_de_envio = False
+    if gravadas:
+        # 23/11/2026: o preço lido confere em todos os anúncios → o erro de
+        # envio vencido sai. A resposta leva o ESTADO do banco depois disso.
+        await _tirar_erro_das_confirmadas([celula], leituras, margens, montada_em)
+        try:
+            sem_erro_de_envio = not await _com_erro_de_envio(conta_id, produto_id)
+        except Exception as e:  # noqa: BLE001 — a leitura já foi gravada
+            log.warning("conferencia_celula_erro_de_envio_falhou", erro=_motivo_curto(e))
     log.info(
         "conferencia_celula",
         situacao=linha["situacao"],
         anuncios=len(linha["anuncios"]),
         tem_vinculo=celula.tem_vinculo,
+        sem_erro_de_envio=sem_erro_de_envio,
     )
-    # `tem_vinculo` não é coluna: diz à tela que a marca "sem anúncio
-    # vinculado" não vale nesta célula (o ESTADO, não "eu tirei agora": a grade
-    # aberta pode estar velha, outra pessoa pode ter tirado antes).
-    return {**gravadas[0], "tem_vinculo": celula.tem_vinculo} if gravadas else None
+    # `tem_vinculo` e `sem_erro_de_envio` não são colunas: dizem à tela que a
+    # marca "sem anúncio vinculado" / "o último envio deu erro" não vale nesta
+    # célula (o ESTADO, não "eu tirei agora": a grade aberta pode estar velha,
+    # outra pessoa pode ter tirado antes).
+    if not gravadas:
+        return None
+    return {
+        **gravadas[0],
+        "tem_vinculo": celula.tem_vinculo,
+        "sem_erro_de_envio": sem_erro_de_envio,
+    }

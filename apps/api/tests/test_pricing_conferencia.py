@@ -42,6 +42,8 @@ from app.models import (
     Listing,
     PricingAccount,
     PricingConferencia,
+    PricingConferenciaMargem,
+    PricingConferenciaMargemProduto,
     PricingOverride,
     PricingPlatform,
     PricingProduct,
@@ -1507,6 +1509,8 @@ async def test_get_devolve_o_ultimo_job_e_as_celulas(
         "pode_conferir": True,
         # 19/11/2026: células com "sem anúncio vinculado" gravado agora.
         "sem_vinculo": [],
+        # 23/11/2026: e com "o último envio de preço deu erro".
+        "erro_de_envio": [],
     }
 
     job = await _rodar(db, admin)
@@ -1940,12 +1944,18 @@ async def test_rota_da_celula_para_quem_ve_a_tabela(
         "celula": None,
         "erro": "o Mercado Livre recusou o acesso da conta (403)",
         "tem_vinculo": True,
+        "sem_erro_de_envio": False,
     }
     # Célula que não manda preço (NA): celula null.
     r = await client.post(
         url, json={"pricing_account_id": str(c.kit.id), "pricing_product_id": str(c.b200.id)}
     )
-    assert r.json() == {"celula": None, "erro": None, "tem_vinculo": False}
+    assert r.json() == {
+        "celula": None,
+        "erro": None,
+        "tem_vinculo": False,
+        "sem_erro_de_envio": False,
+    }
     # Linha que não existe.
     r = await client.post(
         url, json={"pricing_account_id": str(c.kit.id), "pricing_product_id": str(uuid.uuid4())}
@@ -2437,6 +2447,231 @@ async def test_get_e_celula_devolvem_o_estoque_sem_gravar(
     # Nada disso foi gravado.
     (gravado,) = (await _gravadas(db))[(c.conta_amz.id, c.a003.id)].anuncios
     assert "estoque_produto" not in gravado
+
+
+# =========================================================== erro de envio vencido
+# 23/11/2026 (auditoria dos cartões vermelhos, item 7): o envio em que nenhum
+# anúncio recebeu grava cell_status `error`, e só um envio com sucesso tirava.
+# Os TikTok eron/barbosa/jlas ficaram com 15 cartões desde 10/09 com a
+# conferência lendo o preço igual ao da Tabela. No cenário, com a margem
+# padrão (5%): kit a003 lê 59 × Tabela 59 (confere), Amazon 60 × 56 (+7,1%) e
+# catálogo 85 × 79 (+7,6%) não conferem.
+
+
+async def _erro_gravado_em(db: AsyncSession, c: SimpleNamespace, chave: str, quando) -> None:
+    """Muda a hora da marca (updated_at) da célula "linha__conta"."""
+    linha, conta = chave.split("__")
+    await db.execute(
+        update(PricingOverride)
+        .where(
+            PricingOverride.pricing_product_id == getattr(c, linha).id,
+            PricingOverride.pricing_account_id == getattr(c, conta).id,
+        )
+        .values(updated_at=quando)
+    )
+    await db.commit()
+
+
+@pytest.mark.asyncio
+async def test_conferencia_tira_o_erro_de_envio_vencido_e_so_ele(
+    db: AsyncSession, admin: User, cenario, marketplaces
+):
+    """Só a célula com o preço lido dentro da margem perde o `error`. Fora da
+    margem, plataforma sem leitor, conta que não leu e sem anúncio ficam; os
+    outros estados não mudam."""
+    c = cenario
+    marketplaces.ml.falha_em = {"ml quebrado"}
+    await _marcas(
+        db,
+        c,
+        a003__kit=CellStatus.ERROR,  # MLB101 59 × 59
+        a003__conta_amz=CellStatus.ERROR,  # 60 × 56: fora da margem
+        a003__filha=CellStatus.ERROR,  # catálogo 85 × 79: fora da margem
+        a003__conta_sh=CellStatus.ERROR,  # Shopee sem leitor
+        a003__quebrada=CellStatus.ERROR,  # a leitura da conta falha
+        z999__kit=CellStatus.ERROR,  # sem anúncio
+        x010__kit=CellStatus.SV,
+    )
+    job = await _rodar(db, admin)
+    assert job.status == BackgroundJobStatus.SUCCEEDED, job.error
+    assert (await _gravadas(db))[(c.kit.id, c.a003.id)].preco_tabela == Decimal("59.00")
+
+    esperado = {
+        "a003__kit": CellStatus.AUTO,
+        "a003__conta_amz": CellStatus.ERROR,
+        "a003__filha": CellStatus.ERROR,
+        "a003__conta_sh": CellStatus.ERROR,
+        "a003__quebrada": CellStatus.ERROR,
+        "z999__kit": CellStatus.ERROR,
+        "x010__kit": CellStatus.SV,
+    }
+    assert {k: await _estado(db, c, k) for k in esperado} == esperado
+    assert await _estado(db, c, "b200__kit") == CellStatus.NA
+    assert await _estado(db, c, "c300__kit") == CellStatus.DISABLED
+
+
+@pytest.mark.asyncio
+async def test_erro_de_envio_fica_sem_todos_os_anuncios_ou_gravado_depois_da_montagem(
+    db: AsyncSession, admin: User, cenario, marketplaces
+):
+    """Um anúncio da célula sem preço lido (variação sem SKU, como o eron S7
+    32.256) segura a marca. E o erro gravado depois da montagem das células
+    (envio que falhou no meio da leitura, talvez de um preço novo) também
+    fica — só sai na conferência seguinte."""
+    c = cenario
+    kit_prod = (await db.execute(select(Product).where(Product.sku == "a003.sa+a001"))).scalar_one()
+    db.add(_link(admin, c.ml, kit_prod, "MLB102", listing_type="gold_special"))
+    await db.commit()
+    await _marcas(db, c, a003__kit=CellStatus.ERROR)
+
+    # MLB102 não lido (o leitor não acha o preço).
+    await _rodar(db, admin)
+    anuncios = (await _gravadas(db))[(c.kit.id, c.a003.id)].anuncios
+    assert sorted((a["anuncio"], a["preco"]) for a in anuncios) == [
+        ("MLB101", 59.0),
+        ("MLB102", None),
+    ]
+    assert await _estado(db, c, "a003__kit") == CellStatus.ERROR
+
+    # Os dois lidos dentro da margem (61 × 59 = +3,4%), mas a marca é "de
+    # depois" da montagem.
+    marketplaces.ml.precos = {**marketplaces.ml.precos, "MLB102": "61"}
+    await _erro_gravado_em(db, c, "a003__kit", datetime.now(UTC) + timedelta(hours=1))
+    await _rodar(db, admin)
+    assert await _estado(db, c, "a003__kit") == CellStatus.ERROR
+
+    await _erro_gravado_em(db, c, "a003__kit", datetime.now(UTC) - timedelta(days=74))
+    await _rodar(db, admin)
+    assert await _estado(db, c, "a003__kit") == CellStatus.AUTO
+
+
+@pytest.mark.asyncio
+async def test_margem_da_linha_decide_o_erro_de_envio(
+    db: AsyncSession, admin: User, cenario, marketplaces
+):
+    """A régua da tela: % própria com "Por produto" ligada, senão a Geral com
+    "Geral" ligada; sem nenhuma, só o preço igual ao da Tabela."""
+    c = cenario
+    db.add_all(
+        [
+            PricingConferenciaMargem(department="celular", margem_pct=Decimal("8")),
+            PricingConferenciaMargemProduto(pricing_product_id=c.a003.id, margem_pct=Decimal("7")),
+        ]
+    )
+    await db.commit()
+    await _marcas(db, c, a003__conta_amz=CellStatus.ERROR, a003__filha=CellStatus.ERROR)
+
+    # A própria (7%) vale: 60 × 56 = +7,1% e 85 × 79 = +7,6% passam dela.
+    await _rodar(db, admin)
+    assert await _estado(db, c, "a003__conta_amz") == CellStatus.ERROR
+    assert await _estado(db, c, "a003__filha") == CellStatus.ERROR
+
+    # "Por produto" desligada: a Geral (8%) vale e as duas conferem.
+    await db.execute(update(PricingConferenciaMargem).values(por_produto_ligada=False))
+    await db.commit()
+    await _rodar(db, admin)
+    assert await _estado(db, c, "a003__conta_amz") == CellStatus.AUTO
+    assert await _estado(db, c, "a003__filha") == CellStatus.AUTO
+
+    # Sem margem nenhuma: só o preço igual (59 × 59) tira.
+    await db.execute(update(PricingConferenciaMargem).values(geral_ligada=False))
+    await db.execute(
+        update(PricingOverride)
+        .where(PricingOverride.pricing_product_id == c.a003.id)
+        .values(cell_status=CellStatus.ERROR)
+    )
+    await db.commit()
+    await _marcas(db, c, a003__kit=CellStatus.ERROR)
+    await _rodar(db, admin)
+    assert await _estado(db, c, "a003__kit") == CellStatus.AUTO
+    assert await _estado(db, c, "a003__conta_amz") == CellStatus.ERROR
+
+
+@pytest.mark.asyncio
+async def test_clique_no_cartao_tira_o_erro_de_envio_vencido(
+    db: AsyncSession, admin: User, cenario, marketplaces
+):
+    """O clique lê e, com o preço dentro da margem, tira a marca. A resposta
+    diz o ESTADO do banco (`sem_erro_de_envio`), também no segundo clique. A
+    leitura que falha não tira nada; fora da margem a marca fica."""
+    c = cenario
+    await _marcas(db, c, a003__kit=CellStatus.ERROR, a003__conta_amz=CellStatus.ERROR)
+
+    marketplaces.ml.falha_em = {"counhago"}
+    with pytest.raises(conferencia.LeituraDaCelulaFalhouError):
+        await conferencia.conferir_celula("celular", c.kit.id, c.a003.id)
+    assert await _estado(db, c, "a003__kit") == CellStatus.ERROR
+
+    marketplaces.ml.falha_em = set()
+    linha = await conferencia.conferir_celula("celular", c.kit.id, c.a003.id)
+    assert (linha["situacao"], linha["sem_erro_de_envio"]) == ("conferida", True)
+    assert await _estado(db, c, "a003__kit") == CellStatus.AUTO
+    linha = await conferencia.conferir_celula("celular", c.kit.id, c.a003.id)
+    assert linha["sem_erro_de_envio"] is True
+
+    linha = await conferencia.conferir_celula("celular", c.conta_amz.id, c.a003.id)
+    assert (linha["situacao"], linha["sem_erro_de_envio"]) == ("conferida", False)
+    assert await _estado(db, c, "a003__conta_amz") == CellStatus.ERROR
+
+
+@pytest.mark.asyncio
+async def test_erro_de_envio_em_linha_ocupada_por_um_envio_fica_com_ele(
+    db: AsyncSession, admin: User, cenario, marketplaces
+):
+    """SKIP LOCKED, como no "sem anúncio vinculado": a marca que um envio
+    está gravando não é esperada nem tocada."""
+    c = cenario
+    await _marcas(db, c, a003__kit=CellStatus.ERROR, a003__conta_amz=CellStatus.ERROR)
+    async with conferencia._db.SessionLocal() as envio:
+        await envio.execute(
+            select(PricingOverride)
+            .where(
+                PricingOverride.pricing_product_id == c.a003.id,
+                PricingOverride.pricing_account_id == c.kit.id,
+            )
+            .with_for_update()
+        )
+        celulas = [
+            cel
+            for cel in await conferencia.montar_celulas(envio, "celular", {"ml", "amazon"})
+            if cel.produto.id == c.a003.id and cel.conta.id in {c.kit.id, c.conta_amz.id}
+        ]
+        tirados = await asyncio.wait_for(
+            conferencia.tirar_erro_de_envio_vencido(celulas, montadas_em=datetime.now(UTC)), 10
+        )
+        await envio.rollback()
+    assert tirados == {(c.conta_amz.id, c.a003.id)}
+    assert await _estado(db, c, "a003__kit") == CellStatus.ERROR
+    assert await _estado(db, c, "a003__conta_amz") == CellStatus.AUTO
+
+
+@pytest.mark.asyncio
+async def test_rota_da_celula_e_get_dizem_onde_o_erro_de_envio_vale(
+    db: AsyncSession, client: AsyncClient, make_user, cenario, auth_as: Callable, marketplaces
+):
+    c = cenario
+    await _marcas(db, c, a003__kit=CellStatus.ERROR, a003__conta_amz=CellStatus.ERROR)
+    auth_as(await make_user(role=UserRole.USER, permissions=PERM_VER))
+
+    r = await client.get("/api/pricing/conferencia", params={"department": "celular"})
+    chaves = {(x["pricing_account_id"], x["pricing_product_id"]) for x in r.json()["erro_de_envio"]}
+    assert chaves == {(str(c.kit.id), str(c.a003.id)), (str(c.conta_amz.id), str(c.a003.id))}
+    r = await client.get(
+        "/api/pricing/conferencia", params={"department": "celular", "celulas": "false"}
+    )
+    assert r.json()["erro_de_envio"] is None
+
+    corpo = {"pricing_account_id": str(c.kit.id), "pricing_product_id": str(c.a003.id)}
+    r = await client.post("/api/pricing/conferencia/celula", json=corpo)
+    assert r.status_code == 200, r.text
+    assert (r.json()["celula"]["situacao"], r.json()["sem_erro_de_envio"]) == ("conferida", True)
+    corpo = {"pricing_account_id": str(c.conta_amz.id), "pricing_product_id": str(c.a003.id)}
+    r = await client.post("/api/pricing/conferencia/celula", json=corpo)
+    assert r.json()["sem_erro_de_envio"] is False
+
+    r = await client.get("/api/pricing/conferencia", params={"department": "celular"})
+    chaves = {(x["pricing_account_id"], x["pricing_product_id"]) for x in r.json()["erro_de_envio"]}
+    assert chaves == {(str(c.conta_amz.id), str(c.a003.id))}
 
 
 # =========================================================== job e migration

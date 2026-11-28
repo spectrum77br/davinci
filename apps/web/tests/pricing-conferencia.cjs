@@ -753,6 +753,9 @@ console.log('pricing conferencia template ok')
       celulasRecentes: new Map(),
       conferencia: { value: { celulas: [celC('P1', 'C1', 100), celC('P2', 'C1', 100)], pode_conferir: true } },
       celulaConferivel: () => podeLer,
+      // 19/11 e 23/11/2026: as marcas que o servidor diz que não valem.
+      tirarSemVinculoDaGrade: (p, acc) => tirados.push(['no_link', p, acc]),
+      tirarErroDeEnvioDaGrade: (p, acc) => tirados.push(['error', p, acc]),
       api: async (url, opcoes) => {
         chamadas.push([url, opcoes.method, opcoes.body])
         const r = respostas.shift()
@@ -761,9 +764,10 @@ console.log('pricing conferencia template ok')
       },
     }
     const chamadas = []
+    const tirados = []
     const nomes = Object.keys(env)
     const clicar = new Function(...nomes, corpoClique)(...nomes.map((n) => env[n]))
-    return { clicar, env, chamadas }
+    return { clicar, env, chamadas, tirados }
   }
   const conta = { id: 'C1' }
 
@@ -803,6 +807,18 @@ console.log('pricing conferencia template ok')
     const q = montarClique([], { podeLer: false })
     await q.clicar('P1', conta)
     assert.deepEqual([q.chamadas, q.env.celulasConferindo.value.size], [[], 0])
+
+    // 23/11/2026: o servidor diz que o erro de envio não vale (o preço lido
+    // confere): sai da grade aberta. Sem o campo (ou false), fica.
+    const e = montarClique([
+      { celula: celC('P1', 'C1', 100), erro: null, sem_erro_de_envio: true },
+      { celula: celC('P2', 'C1', 100), erro: null, sem_erro_de_envio: false },
+      { celula: null, erro: 'recusou (403)', tem_vinculo: true },
+    ])
+    await e.clicar('P1', conta)
+    await e.clicar('P2', conta)
+    await e.clicar('P2', conta)
+    assert.deepEqual(e.tirados, [['error', 'P1', 'C1'], ['no_link', 'P2', 'C1']])
     console.log('pricing conferencia célula ok')
   })().catch((e) => { console.error(e); process.exit(1) })
 
@@ -814,4 +830,44 @@ console.log('pricing conferencia template ok')
   assert.match(celulaTpl, /@click\.stop="conferirCelula\(prod\.id, acc\)"/)
   assert.match(celulaTpl, /cursor-pointer/)
   assert.match(celulaTpl, /cursor-help/)
+}
+
+// ---------- 23/11/2026: "o último envio de preço deu erro" vencido
+// A conferência tira o `error` quando lê o preço dentro da margem; a grade
+// aberta acompanha (como o "sem anúncio vinculado" de 19/11), sem relê-la.
+{
+  const celG = (p, acc, st) => ({ pricing_product_id: p, pricing_account_id: acc, cell_status: st })
+  const cells = [celG('P1', 'C1', 'error'), celG('P2', 'C1', 'error'), celG('P3', 'C1', 'no_link'), celG('P4', 'C1', 'NA')]
+  const cellOf = (p, acc) => cells.find((c) => c.pricing_product_id === p && c.pricing_account_id === acc)
+  const f = new Function('grid', 'gridDepartamento', 'cellOf', [
+    ...['tirarErroDeEnvioDaGrade', 'aplicarErroDeEnvio'].map(pegar),
+    'return { tirarErroDeEnvioDaGrade, aplicarErroDeEnvio }',
+  ].join('\n'))({ value: { cells } }, { value: 'celular' }, cellOf)
+  const estados = () => cells.map((c) => c.cell_status)
+  // Sem a lista (GET sem células) ou grade de outro departamento: nada muda.
+  f.aplicarErroDeEnvio(null, 'celular')
+  f.aplicarErroDeEnvio([], 'mala')
+  assert.deepEqual(estados(), ['error', 'error', 'no_link', 'NA'])
+  // A lista diz onde o erro ainda vale: P1 fica, P2 sai; os outros estados
+  // não são tocados.
+  f.aplicarErroDeEnvio([{ pricing_product_id: 'P1', pricing_account_id: 'C1' }], 'celular')
+  assert.deepEqual(estados(), ['error', 'auto', 'no_link', 'NA'])
+  // O clique: só a marca de erro vira auto.
+  f.tirarErroDeEnvioDaGrade('P1', 'C1')
+  f.tirarErroDeEnvioDaGrade('P3', 'C1')
+  f.tirarErroDeEnvioDaGrade('P4', 'C1')
+  assert.deepEqual(estados(), ['auto', 'auto', 'no_link', 'NA'])
+  // A leitura da conferência aplica a lista do servidor.
+  assert.match(descriptor.scriptSetup.content, /aplicarErroDeEnvio\(r\.erro_de_envio, dep\)/)
+  // As Pendências do Faturamento (M-22) contam igual: o erro vencido sai.
+  const contas = [{ id: 'C1', canal: 'kit', conta_base_id: null, integration_id: 'I1' }]
+  const grade = { accounts: contas, products: [{ id: 'P1' }, { id: 'P2' }], cells: [
+    { pricing_product_id: 'P1', pricing_account_id: 'C1', price: 100, source: 'calc', cell_status: 'error' },
+    { pricing_product_id: 'P2', pricing_account_id: 'C1', price: 100, source: 'calc', cell_status: 'error' },
+  ] }
+  const lista = [{ pricing_product_id: 'P1', pricing_account_id: 'C1' }]
+  assert.deepEqual([...L.cartoesPorConta(grade, { celulas: [], margem: {}, erro_de_envio: lista }, 'celular')], [['C1', 1]])
+  assert.deepEqual([...L.cartoesPorConta(grade, { celulas: [], margem: {} }, 'celular')], [['C1', 2]])
+  assert.equal(grade.cells[1].cell_status, 'error')
+  console.log('pricing conferencia erro de envio vencido ok')
 }

@@ -179,6 +179,12 @@ class ConferirCelulaOut(BaseModel):
     # célula — o envio de hoje não a gravaria e a conferência a tirou do banco.
     # É o estado (vem também com `erro`): a tela tira a marca da grade aberta.
     tem_vinculo: bool = False
+    # 23/11/2026: a marca "o último envio de preço deu erro" (cell_status
+    # error) não está no banco nesta célula depois da leitura — a conferência
+    # tirou porque o preço lido está dentro da margem em todos os anúncios, ou
+    # ela já não estava. É o estado (só quando a leitura deu certo): a tela
+    # tira a marca da grade aberta, como `tem_vinculo`.
+    sem_erro_de_envio: bool = False
 
 
 class MargemOut(BaseModel):
@@ -229,6 +235,9 @@ class ConferenciaOut(BaseModel):
     # que não está mais aqui (a conferência ou o clique de outra pessoa tirou),
     # sem reler a grade inteira. None = não pedido (`celulas=false`).
     sem_vinculo: list[CelulaChaveOut] | None = None
+    # 23/11/2026: o mesmo para "o último envio de preço deu erro" (error), que
+    # a conferência tira quando o preço lido confere com a Tabela.
+    erro_de_envio: list[CelulaChaveOut] | None = None
 
 
 def _e_admin(user: User) -> bool:
@@ -424,6 +433,7 @@ async def ver_conferencia(
     concluido = await conferencia.ultimo_job(session, department, so_concluido=True)
     linhas: Sequence[PricingConferencia] = []
     sem_vinculo: list[CelulaChaveOut] | None = None
+    erro_de_envio: list[CelulaChaveOut] | None = None
     if celulas:
         stmt = select(PricingConferencia).where(PricingConferencia.department == department)
         colunas = [c.id for c in await _contas_da_grade(session, user, root_id)]
@@ -436,6 +446,10 @@ async def ver_conferencia(
         sem_vinculo = [
             CelulaChaveOut(pricing_account_id=conta, pricing_product_id=linha)
             for conta, linha in await conferencia.sem_vinculo_do_departamento(session, colunas)
+        ]
+        erro_de_envio = [
+            CelulaChaveOut(pricing_account_id=conta, pricing_product_id=linha)
+            for conta, linha in await conferencia.erro_de_envio_do_departamento(session, colunas)
         ]
     job_out = _job_out(job)
     if job_out is not None and not admin:
@@ -464,6 +478,7 @@ async def ver_conferencia(
         margem=await _margem_out(session, department, root_id, user),
         pode_conferir=True,
         sem_vinculo=sem_vinculo,
+        erro_de_envio=erro_de_envio,
         celulas=saida,
     )
 
@@ -563,7 +578,11 @@ async def conferir_celula(
     )
     await _com_estoque_do_produto(session, [celula])
     await _com_preco_por_variacao(session, department, [celula], admin=_e_admin(user))
-    return ConferirCelulaOut(celula=celula, tem_vinculo=bool(linha.get("tem_vinculo")))
+    return ConferirCelulaOut(
+        celula=celula,
+        tem_vinculo=bool(linha.get("tem_vinculo")),
+        sem_erro_de_envio=bool(linha.get("sem_erro_de_envio")),
+    )
 
 
 def _numero(valor: Decimal | None) -> float | None:
