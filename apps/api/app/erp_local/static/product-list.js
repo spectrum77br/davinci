@@ -160,11 +160,15 @@ function excelDownload(){
 // M-123 (28/11/2026): a coluna "Condição especial" passou a se chamar "Condição de venda" (no menu, no
 // cabeçalho e no filtro). Só o texto: a chave (special), que guarda a escolha de cada pessoa neste
 // navegador, a largura e a ordem continuam.
+// M-127 (28/11/2026): entra "Condição" (chave condicao, 110px, desligada no padrão) no lugar de
+// "Margem mínima", que sai do menu, da tabela e dos filtros (só da tela: o DaVinci continua com a
+// margem; a escolha guardada com a chave min_margin é ignorada, como toda chave que não está aqui);
+// "Foto" passa a se chamar "Fotos" (a chave photo continua). M-128: Fotos com 90px e Embalagem com 100px.
 const p2ListColumns=[
  ['cor','Cor','Cor',90],['code','Código (SKU)','Código',130],['model','Modelo','Modelo',90],['number','Número','Número',130],
  ['category','Categoria','Categoria',120],['sale_category','Categoria de venda','Categoria de venda',140],['tag','Tag de envio','Tag de envio',90],
- ['cost_center','Centro de custo','Centro de custo',110],['min_margin','Margem mínima','Margem mínima',110],['special','Condição de venda','Condição de venda',170],
- ['cost','Custo','Custo',110],['photo','Foto','Foto',70],['packaging','Embalagem','Embalagem',90],['stock','Estoque','Estoque',110],
+ ['cost_center','Centro de custo','Centro de custo',110],['condicao','Condição','Condição',110],['special','Condição de venda','Condição de venda',170],
+ ['cost','Custo','Custo',110],['photo','Fotos','Fotos',90],['packaging','Embalagem','Embalagem',100],['stock','Estoque','Estoque',110],
 ].map(([key,label,head,width])=>({key,label,head,width}));
 const p2ListDefault=new Set(['cor','code','cost','stock']),P2_CHECK_COL=32,P2_DESC_MIN=280;
 // Guardado como {chave: true/false} das opções que existiam ao gravar: opção nova (ou nunca gravada)
@@ -186,7 +190,7 @@ function p2ListSize(){
  const table=document.querySelector('.product-list table.p2-list');if(!table)return;
  table.style.minWidth=`${P2_CHECK_COL+P2_DESC_MIN+p2VisibleColumns().reduce((n,c)=>n+c.width,0)}px`;
 }
-// Cor, Centro de custo, Categoria de venda, Margem mínima, Condição de venda, Foto e Embalagem moram no
+// Cor, Centro de custo, Categoria de venda, Condição, Condição de venda, Fotos e Embalagem moram no
 // DaVinci: POST /api/produto-regras/lista com TODOS os produtos da lista (todas as páginas) de uma
 // vez, com a linha da Tabela de Preços e a categoria de cada um (as mesmas do GET do cadastro). Lido
 // ao abrir a lista, no Atualizar, ao voltar do cadastro que gravou Cor/Condição/DUIMP/Centro/Condição de venda
@@ -233,31 +237,37 @@ function p2RulesEnsure(){
 // filtros e as opções deles passam pela lista inteira. Vazio = '' (o "(em branco)" dos filtros).
 let p2CellsCache=new Map(),p2CellsFrom=[];
 const p2CellsInputs=()=>[state?.products,p2Rules.produtos,catalogLists,state?.categories];
-// 0,18 → 18 (como a Margem mín do cadastro: duas casas, sem a sobra de 0,18 × 100 = 18,000…04).
+// 0,05 → 5 (o piso da Condição de venda: duas casas, sem a sobra de 0,05 × 100 = 5,000…01).
 const p2Pct=frac=>Math.round(Number(frac)*10000)/100;
-const p2PctText=frac=>String(p2Pct(frac)).replace('.',',');
+// M-128: uma quantidade de arquivos que o DaVinci contou (null, vazio, 0 ou outra coisa = nenhum).
+const p2Count=v=>{if(v===null||v===undefined||v==='')return 0;const n=Number(v);return Number.isFinite(n)&&n>0?Math.floor(n):0;};
 function p2CellsOf(p){
  const from=p2CellsInputs();
  if(from.some((v,i)=>v!==p2CellsFrom[i])){p2CellsCache=new Map();p2CellsFrom=from;}
  let c=p2CellsCache.get(p);if(c)return c;
  const r=p2Rules.produtos[p.sku],has=v=>v!==null&&v!==undefined&&v!==''&&Number.isFinite(Number(v));
- const own=r&&has(r.margem_min),inherited=r&&!own&&has(r.margem_min_herdada),margin=own?r.margem_min:inherited?r.margem_min_herdada:null;
+ // M-127: as condições do produto (tipo "Condição" de Cadastros › Produtos), na ordem A–Z em que o
+ // DaVinci devolve; sem nenhuma, a célula fica em branco (como a Cor). Nem o "condition" do ERP (o
+ // novo/usado do Bling) nem a Condição de venda.
+ const condicoes=(Array.isArray(r?.condicao_nomes)?r.condicao_nomes:[]).map(n=>String(n??'').trim()).filter(Boolean);
  c={
   cor:r?.cor?String(r.cor):'',
   category:productCategoryName(p)||'Sem categoria',
   sale_category:r?(r.tem_linha&&r.categoria_venda?(r.categoria_venda_ativa===false?`${r.categoria_venda} (inativa)`:String(r.categoria_venda)):'—'):'',
   tag:p2TagOf(p.sku,catalogListOf('tags_envio'))||'—',
   cost_center:r?String(r.centro_custo??r.centro_custo_herdado??'—'):'',
-  min_margin:margin===null?'':`${p2PctText(margin)}%`,marginGrey:!!inherited,marginValue:margin===null?null:p2Pct(margin),
+  condicao:condicoes.join(', '),condicoes,
   special:r?String(r.condicao_resumo||'—'):'',specialOn:!!r?.condicao_vigente,specialFloor:r&&has(r.condicao_piso)?p2Pct(r.condicao_piso):null,
-  photo:r?(r.foto?'Sim':'Não'):'',packaging:r?(r.embalagem?'Sim':'Não'):'',
+  // M-128: as contagens da linha da Tabela de Preços (null = o DaVinci não respondeu: célula vazia).
+  midias:r?{fotos:p2Count(r.fotos_count),videos:p2Count(r.videos_count),embalagens:p2Count(r.embalagens_count)}:null,
  };
  p2CellsCache.set(p,c);return c;
 }
 // Custo como o Preço escrevia (vírgula e 2 casas); sem custo, "—" como o Preço sem preço.
 const p2Cost=v=>v===null||v===undefined||v===''||!Number.isFinite(Number(v))?'—':brl(v).replace(/^R\$\s*/,'');
 // Uma célula da lista: texto centralizado como o Código, em uma linha e sem clique (o Estoque
-// continua o botão do painel de estoque, agora na letra das outras células).
+// continua o botão do painel de estoque, agora na letra das outras células; Fotos e Embalagem têm o
+// selo da M-128).
 function p2ListCell(column,p){
  const key=column.key,text=t=>`<td class="p2-num"${t&&t!=='—'?` title="${esc(t)}"`:''}>${esc(t)}</td>`;
  if(key==='code')return `<td class="p2-num">${esc(p.sku)}</td>`;
@@ -269,20 +279,64 @@ function p2ListCell(column,p){
   return `<td class="p2-num p2-stock-cell${p.sku===sideStockSku?' is-open':''}">${stock}</td>`;
  }
  const c=p2CellsOf(p);
- if(key==='min_margin')return `<td class="p2-num${c.marginGrey?' p2-herdada':''}"${c.marginGrey?' title="Herdada da categoria de venda (o produto não tem a dele)."':''}>${esc(c.min_margin)}</td>`;
+ if(key==='photo'||key==='packaging')return p2MidiaCell(key,p,c.midias);
  return text(c[key]);
 }
+// M-128 (28/11/2026): Fotos e Embalagem com um selo curto no lugar de "Sim"/"Não" — "3 fotos" (só
+// vídeos: "2 vídeos") e "3 arquivos" —, que abre a MESMA janela do quadro Fotos / Embalagem do cadastro
+// (a moldura, erp-abrir-midias com a linha da Tabela de Preços e a aba). Sem arquivo (nenhum, pasta
+// vazia ou produto sem linha): "—" em cinza, sem clique; a lista não envia nada (o envio continua
+// pelo cadastro). A Embalagem decide pela contagem (o `embalagem` do DaVinci = "tem pasta" não muda).
+// A lista só chega para quem pode ver a Tabela de Preços (a mesma permissão da janela). Fora da
+// moldura (o ERP aberto direto em /erp) ou sem a linha: a contagem, sem clique e sem a dica.
+const p2ListFrame=()=>document.body.classList.contains('embedded')&&window.parent!==window;
+function p2MidiaCell(key,p,m){
+ if(!m)return '<td class="p2-num p2-midia-col"></td>';
+ const photos=key==='photo',n=photos?m.fotos||m.videos:m.embalagens;
+ if(!n)return '<td class="p2-num p2-midia-col"><span class="p2-list-midia-none">—</span></td>';
+ const label=photos?(m.fotos?plural(m.fotos,'foto','fotos'):plural(m.videos,'vídeo','vídeos')):plural(m.embalagens,'arquivo','arquivos');
+ const tip=photos?`Abrir as fotos: ${label}${m.fotos&&m.videos?` e ${plural(m.videos,'vídeo','vídeos')}`:''}`:`Abrir a embalagem: ${label}`;
+ const id=String(p.price_table?.pricing_id??'');
+ const selo=id&&p2ListFrame()
+  ?`<button type="button" class="p2-list-midia" data-p2-list-midia="${photos?'fotos':'embalagens'}" data-pricing-id="${esc(id)}" title="${esc(tip)}" aria-label="${esc(tip)}">${esc(label)}</button>`
+  :`<span class="p2-list-midia">${esc(label)}</span>`;
+ return `<td class="p2-num p2-midia-col">${selo}</td>`;
+}
+// O que a janela da moldura mudou numa linha (envio, recontagem, troca de pasta; aberta daqui ou do
+// cadastro) chega como erp-midias: só da própria moldura. A lista troca as contagens dos produtos
+// daquela linha, sem pedir a lista de novo ao DaVinci.
+window.addEventListener('message',e=>{
+ if(e.origin!==location.origin||window.parent===window||e.source!==window.parent)return;
+ const m=e.data||{},id=String(m.pricing_id||'');
+ if(m.tipo!=='erp-midias'||!id||!m.campos||typeof m.campos!=='object')return;
+ const next={...p2Rules.produtos};let changed=false;
+ for(const p of state?.products||[]){
+  const r=next[p.sku];if(!r||String(p.price_table?.pricing_id??'')!==id)continue;
+  const kept={...r};for(const k of ['fotos_count','videos_count','embalagens_count'])if(Object.hasOwn(m.campos,k))kept[k]=m.campos[k];
+  next[p.sku]=kept;changed=true;
+ }
+ if(!changed)return;
+ p2Rules={...p2Rules,produtos:next};
+ if(page!=='products'||editingProduct||productsView!=='products')return;
+ if(document.activeElement?.matches?.('#catalog-search [name=query],[data-bar-menu-box] input:not([type=checkbox]):not([type=radio])'))return;
+ render();
+});
 
 // M-116: filtros por coluna no menu Layout. Cor, Categoria, Categoria de venda, Tag de envio e Centro
 // de custo: caixas com os textos da coluna na lista inteira (sem busca nem filtros), guardando o que
 // foi DESMARCADO (tudo marcado = sem filtro; nada marcado = nenhum produto; '' = "(em branco)").
-// Margem mínima: ≥ ou ≤ um número (a margem que a coluna mostra: a do produto ou a herdada; sem
-// nenhuma não passa). Condição de venda: só quem tem condição vigente com piso ≥ o número ("sem piso"
-// não tem número: não passa). Valem para a lista inteira, com a busca e a barra; não são gravados
-// (zeram ao recarregar) e, como os da barra, continuam no Atualizar e na volta do cadastro.
-const P2_CHECK_FILTERS=['cor','category','sale_category','tag','cost_center'],P2_NUMBER_FILTERS=['min_margin','special'];
-let p2LayoutOff=Object.fromEntries(P2_CHECK_FILTERS.map(k=>[k,new Set()])),p2LayoutNumbers={min_margin:'',special:''},p2LayoutMarginOp='gte';
+// Condição de venda: só quem tem condição vigente com piso ≥ o número ("sem piso" não tem número: não
+// passa). Valem para a lista inteira, com a busca e a barra; não são gravados (zeram ao recarregar)
+// e, como os da barra, continuam no Atualizar e na volta do cadastro.
+// M-127 (28/11/2026): Condição, como a Cor, mas com UMA caixa por condição (A–Z; nunca a combinação
+// "Avulso, Salvado"), e o "(em branco)" de quem não tem nenhuma: passa quem tem pelo menos uma das
+// marcadas. O filtro da Margem mínima saiu com a coluna.
+const P2_CHECK_FILTERS=['cor','category','sale_category','tag','cost_center','condicao'],P2_NUMBER_FILTERS=['special'];
+let p2LayoutOff=Object.fromEntries(P2_CHECK_FILTERS.map(k=>[k,new Set()])),p2LayoutNumbers={special:''};
 let p2LayoutOpen=new Set(),p2LayoutVersion=0;
+// As opções em que o produto cai num filtro de caixas: o texto da célula ou, na Condição, cada uma
+// das condições dele ('' = nenhuma).
+const p2FilterKeysOf=(c,key)=>key==='condicao'?(c.condicoes.length?c.condicoes:['']):[c[key]];
 const p2LayoutLabel=key=>p2ListColumns.find(c=>c.key===key)?.label||key;
 // "18", "18,5", "18.5", "18%" → número; vazio ou outra coisa = sem filtro.
 function p2LayoutNumber(key){
@@ -296,7 +350,7 @@ function p2FilterValues(key){
  if(from.some((v,i)=>v!==p2ValuesFrom[i])){p2ValuesCache={};p2ValuesFrom=from;}
  if(p2ValuesCache[key])return p2ValuesCache[key];
  const seen=new Set();let blank=false;
- for(const p of state?.products||[]){if(productStatusOf(p)==='deleted')continue;const v=p2CellsOf(p)[key];if(v==='')blank=true;else seen.add(v);}
+ for(const p of state?.products||[]){if(productStatusOf(p)==='deleted')continue;for(const v of p2FilterKeysOf(p2CellsOf(p),key))if(v==='')blank=true;else seen.add(v);}
  return p2ValuesCache[key]=[...[...seen].sort((a,b)=>a.localeCompare(b,'pt-BR')),...(blank?['']:[])];
 }
 function p2FilterOn(key){
@@ -308,13 +362,12 @@ let p2Plan=null,p2PlanVersion=-1;
 function p2LayoutPasses(p){
  if(p2PlanVersion!==p2LayoutVersion){
   p2PlanVersion=p2LayoutVersion;
-  const checks=P2_CHECK_FILTERS.filter(k=>p2LayoutOff[k].size).map(k=>[k,p2LayoutOff[k]]),margin=p2LayoutNumber('min_margin'),special=p2LayoutNumber('special');
-  p2Plan=checks.length||margin!==null||special!==null?{checks,margin,special,op:p2LayoutMarginOp}:null;
+  const checks=P2_CHECK_FILTERS.filter(k=>p2LayoutOff[k].size).map(k=>[k,p2LayoutOff[k]]),special=p2LayoutNumber('special');
+  p2Plan=checks.length||special!==null?{checks,special}:null;
  }
  if(!p2Plan)return true;
  const c=p2CellsOf(p);
- for(const [key,off] of p2Plan.checks)if(off.has(c[key]))return false;
- if(p2Plan.margin!==null&&(c.marginValue===null||(p2Plan.op==='lte'?c.marginValue>p2Plan.margin:c.marginValue<p2Plan.margin)))return false;
+ for(const [key,off] of p2Plan.checks)if(!p2FilterKeysOf(c,key).some(v=>!off.has(v)))return false;
  if(p2Plan.special!==null&&!(c.specialOn&&c.specialFloor!==null&&c.specialFloor>=p2Plan.special))return false;
  return true;
 }
@@ -329,8 +382,7 @@ const p2Sel=(attr,key,value)=>`[${attr}="${key}"]${value===undefined?'':`[value=
 function p2FilterBox(key){
  const label=p2LayoutLabel(key),number=(text,unit='%')=>`<label class="p2-layout-number">${text?`<span>${text}</span>`:''}<input data-layout-number="${key}" value="${esc(p2LayoutNumbers[key])}" inputmode="decimal" maxlength="8" placeholder="0" autocomplete="off" aria-label="${esc(label)} em %"><span>${unit}</span></label>`;
  let body;
- if(key==='min_margin')body=[['gte','maior ou igual a'],['lte','menor ou igual a']].map(([v,t])=>`<label class="p2-layout-radio"><input type="radio" name="p2-layout-margem" value="${v}" data-layout-margin-op ${p2LayoutMarginOp===v?'checked':''}>${t}</label>`).join('')+number('');
- else if(key==='special')body=number('margem a partir de');
+ if(key==='special')body=number('margem a partir de');
  else{
   const off=p2LayoutOff[key],values=p2FilterValues(key);
   body=`<div class="catalog-bar-menu-head"><button type="button" data-layout-filter-all="${key}">Marcar todas</button><span aria-hidden="true">·</span><button type="button" data-layout-filter-none="${key}">Limpar</button></div><div class="p2-layout-values">${values.length?values.map(v=>`<label><input type="checkbox" data-layout-value="${key}" value="${esc(v)}" ${off.has(v)?'':'checked'}>${esc(v===''?'(em branco)':v)}</label>`).join(''):'<p class="catalog-bar-note">Nenhum produto na lista.</p>'}</div>`;
@@ -500,6 +552,14 @@ document.addEventListener('click',async e=>{
  if(none){catalogUnchecked[none.dataset.catalogNone]=new Set(catalogFilterOptions(none.dataset.catalogNone).map(([v])=>v));catalogFilterChanged();return;}
  if(catalogMenu&&!e.target.closest('.catalog-bar-filter'))closeCatalogMenu();
  if(productBarMenu&&!e.target.closest('[data-bar-menu-wrap]'))closeProductBarMenu();
+ // M-128: o selo de Fotos / Embalagem da lista só pede à moldura a janela do cadastro (nada da linha:
+ // nem o cadastro, nem a caixinha, nem o estoque).
+ const midia=e.target.closest('[data-p2-list-midia]');
+ if(midia){
+  e.preventDefault();const aba=midia.dataset.p2ListMidia,id=midia.dataset.pricingId;
+  if(p2ListFrame()&&id&&(aba==='fotos'||aba==='embalagens'))window.parent.postMessage({tipo:'erp-abrir-midias',pricing_id:id,aba},location.origin);
+  return;
+ }
  // Layout: os atalhos do alto ligam ou desligam todas as COLUNAS (não mexem nos filtros).
  const layoutAll=e.target.closest('[data-layout-all],[data-layout-none]');
  if(layoutAll){p2ColumnSet(p2ListColumns.map(c=>c.key),layoutAll.matches('[data-layout-all]'));render();p2Refocus(layoutAll.matches('[data-layout-all]')?'[data-layout-all]':'[data-layout-none]');return;}
@@ -535,7 +595,6 @@ document.addEventListener('change',e=>{
  if(column){p2ColumnSet([column.dataset.layoutColumn],column.checked);render();p2Refocus(p2Sel('data-layout-column',column.dataset.layoutColumn));return;}
  const value=e.target.closest('[data-layout-value]');
  if(value){const key=value.dataset.layoutValue,off=new Set(p2LayoutOff[key]);if(value.checked)off.delete(value.value);else off.add(value.value);p2LayoutOff[key]=off;p2LayoutChanged(p2Sel('data-layout-value',key,value.value));return;}
- if(e.target.matches('[data-layout-margin-op]')){p2LayoutMarginOp=e.target.value;p2LayoutChanged(`[data-layout-margin-op][value="${p2LayoutMarginOp}"]`);return;}
  if(e.target.matches('[data-layout-number]')){p2LayoutNumberTyped(e.target,0);return;}
  const option=e.target.closest('[data-catalog-option]');if(!option)return;
  const key=option.dataset.catalogOption,off=new Set(catalogUnchecked[key]);

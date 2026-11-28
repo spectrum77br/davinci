@@ -318,7 +318,9 @@ body[data-screen=products]:not([data-product-editor=true]):not([data-products-ta
    superior clara, cabeçalho 11px/600 com 24px e fundo branco, Código/Custo/Estoque com 130/110/110px,
    centralizados e separados por linhas verticais claras. Bordas "separadas": cada linha mede
    exatamente o que diz, dos dois lados da tela (a lista e o estoque à direita alinham linha a linha). */
-.p2-split{display:grid;grid-template-columns:minmax(0,55fr) minmax(0,45fr);column-gap:16px;align-items:start}
+/* M-129 (28/11/2026): o estoque com 400px, nunca mais largo que antes (45% do que sobra depois do vão
+   de 16px); a lista fica com o resto. Na janela estreita (900px) continua um embaixo do outro. */
+.p2-split{display:grid;grid-template-columns:minmax(0,1fr) min(400px,calc((100% - 16px)*.45));column-gap:16px;align-items:start}
 .p2-split-list,.p2-side{min-width:0}
 .p2-frame{border:1px solid rgb(229,231,235);border-radius:4px;background:#fff;overflow:hidden}
 .p2-grid{width:100%;min-width:0;table-layout:fixed;border-collapse:separate;border-spacing:0;font-family:ui-sans-serif,system-ui,sans-serif,"Apple Color Emoji","Segoe UI Emoji","Segoe UI Symbol","Noto Color Emoji";font-size:12px;font-weight:400;line-height:16px;color:rgb(15,23,41);white-space:nowrap}
@@ -335,15 +337,21 @@ body[data-screen=products]:not([data-product-editor=true]):not([data-products-ta
    mesmas do p2ListColumns de product-list.js, que soma as à vista na largura mínima da tabela: a
    Descrição nunca fica com menos de 280px; com muitas colunas, a moldura rola para o lado e a página
    não). Custo (era o Preço) e Estoque com os 110px de antes. */
-.p2-grid .p2-col-cor,.p2-grid .p2-col-model,.p2-grid .p2-col-tag,.p2-grid .p2-col-packaging{width:90px}
+.p2-grid .p2-col-cor,.p2-grid .p2-col-model,.p2-grid .p2-col-tag,.p2-grid .p2-col-photo{width:90px}
 .p2-grid .p2-col-number{width:130px}
 .p2-grid .p2-col-category{width:120px}
 .p2-grid .p2-col-sale_category{width:140px}
-.p2-grid .p2-col-cost_center,.p2-grid .p2-col-min_margin,.p2-grid .p2-col-cost,.p2-grid .p2-col-stock{width:110px}
+.p2-grid .p2-col-cost_center,.p2-grid .p2-col-condicao,.p2-grid .p2-col-cost,.p2-grid .p2-col-stock{width:110px}
 .p2-grid .p2-col-special{width:170px}
-.p2-grid .p2-col-photo{width:70px}
+.p2-grid .p2-col-packaging{width:100px}
 .p2-frame.p2-list-frame{overflow-x:auto}
-.p2-grid>tbody>tr>td.p2-herdada{color:rgb(107,114,128)}
+/* M-128 (28/11/2026): o selo de Fotos e Embalagem da lista ("3 fotos", "2 vídeos", "3 arquivos"), no
+   azul do selo "is-ok" do cadastro: 11px/500, 20px de altura, recuo 1px 8px, borda de 0,75px e raio
+   de 4px, centralizado na célula (a linha continua com 34px). Botão só dentro da moldura; sem arquivo,
+   "—" em cinza. */
+.p2-grid .p2-list-midia{display:inline-flex;align-items:center;justify-content:center;height:20px;min-height:20px;margin:0;padding:1px 8px;border:.75px solid rgb(186,230,253);border-radius:4px;background:rgb(240,249,255);color:rgb(7,89,133);font:inherit;font-size:11px;font-weight:500;line-height:16px;letter-spacing:0;white-space:nowrap;vertical-align:middle;box-shadow:none;cursor:default}
+.p2-grid button.p2-list-midia{cursor:pointer}
+.p2-grid .p2-list-midia-none{color:rgb(107,114,128)}
 .p2-desc{display:flex;align-items:center;gap:8px;min-width:0}
 .p2-grid .p2-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0;border:0;border-radius:0;background:none;font:inherit;color:inherit;text-align:left;cursor:pointer;box-shadow:none}
 .p2-grid .p2-name:hover{color:rgb(37,99,235);text-decoration:underline;filter:none}
@@ -375,15 +383,15 @@ body[data-screen=products]:not([data-product-editor=true]):not([data-products-ta
 .p2-grid .p2-side-button.is-primary{background:rgb(37,99,235);border-color:rgb(37,99,235);color:#fff}
 .p2-grid .p2-side-button.is-primary:hover{background:rgb(29,78,216)}
 .p2-grid .p2-side-button:disabled{opacity:.5;cursor:not-allowed}
-.p2-fact span{margin-right:6px;font-size:11px;font-weight:600;line-height:14px}
-.p2-fact strong{font-size:12px;font-weight:400;color:rgb(15,23,41)}
-/* O número do quadro nunca é cortado: rótulo e número lado a lado; se faltar espaço, só o rótulo
-   encurta (com reticências) e o número fica inteiro. Respiro lateral de 6px (e não 8px) nos quadros:
-   com a moldura de 1070px (tela de 1366 com o menu do DaVinci), cabe "Entradas 220" inteiro. */
-.p2-grid>tbody>tr>td.p2-fact{padding:4px 6px}
-.p2-fact-box{display:flex;align-items:baseline;min-width:0}
-.p2-fact-box>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.p2-fact-box>strong{flex:none;white-space:nowrap}
+.p2-fact span{font-size:11px;font-weight:600;line-height:13px}
+.p2-fact strong{font-size:12px;font-weight:400;line-height:14px;color:rgb(15,23,41)}
+/* M-129: no quadro de 400px, cada um dos cinco quadros (de mesma largura: table-layout fixed) mostra
+   o nome em cima e o número embaixo, à esquerda, sem quebrar linha, dentro dos mesmos 34px da linha
+   (3 + 13 + 14 + 3 + a borda de 1px). Se faltar espaço, encurtam com reticências. */
+.p2-grid.p2-facts{table-layout:fixed}
+.p2-grid>tbody>tr>td.p2-fact{height:34px;padding:3px 6px}
+.p2-fact-box{display:flex;flex-direction:column;align-items:stretch;justify-content:center;min-width:0;text-align:left}
+.p2-fact-box>span,.p2-fact-box>strong{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .p2-grid>tbody>tr>td.p2-fact+td.p2-fact{border-left:1px solid rgb(229,231,235)}
 .p2-grid>tbody>tr>td.p2-note{color:rgb(107,114,128)}
 .p2-moves>thead>tr{height:34px}

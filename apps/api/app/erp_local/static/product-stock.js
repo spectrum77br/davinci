@@ -8,6 +8,9 @@
 // fica aberto quando o state se renova (a cada minuto no modo Consulta, ou no Atualizar).
 // M-43 Incluir / M-44 Transferir: botões na linha do nome, que chamam rotas do DaVinci (fora de
 // /api/erp-local, sem a trava do modo Consulta) com o cookie da pessoa.
+// M-129 (28/11/2026): o quadro passou a ter 400px (nunca mais que os 45% de antes; a lista fica com o
+// resto) e os cinco números, o nome em cima e o valor embaixo — só CSS (bling-layout.css): o que ele
+// mostra, as alturas das linhas e os botões continuam os mesmos.
 let sideStockSku='',sideStockHistory=null,sideStockBusy=false;
 async function loadSideStock(){
  const sku=sideStockSku,product=sku&&state?.products?.find(p=>p.sku===sku);

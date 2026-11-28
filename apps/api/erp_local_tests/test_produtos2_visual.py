@@ -139,15 +139,15 @@ def test_m40_grade_com_as_medidas_da_tabela_de_precos():
 
 def test_m42_tela_dividida_e_estoque_com_as_mesmas_linhas():
     css = _css()
-    assert (
-        ".p2-split{display:grid;grid-template-columns:minmax(0,55fr) minmax(0,45fr);column-gap:16px;align-items:start}"
-        in css
-    )
+    # M-129 (28/11/2026): o estoque com 400px (nunca mais que os 45% de antes), a lista com o resto e
+    # o mesmo vão de 16px (a regra completa está em test_m129_…).
+    assert ".p2-split{display:grid;grid-template-columns:minmax(0,1fr) min(400px," in css
+    assert "column-gap:16px;align-items:start}" in _regra(css, ".p2-split") + "}"
     # À direita: 24px com código - nome (linha do cabeçalho da lista), 34px para quadros, cabeçalho
     # Data | Entrada | Saída | Observação e lançamentos; quadros com rótulo 11px/600 e número 12px.
     assert ".p2-moves>thead>tr{height:34px}" in css
-    assert ".p2-fact span{margin-right:6px;font-size:11px;font-weight:600;line-height:14px}" in css
-    assert ".p2-fact strong{font-size:12px;font-weight:400;color:rgb(15,23,41)}" in css
+    assert ".p2-fact span{font-size:11px;font-weight:600;line-height:13px}" in css
+    assert ".p2-fact strong{font-size:12px;font-weight:400;line-height:14px;color:rgb(15,23,41)}" in css
     assert ".p2-grid .p2-side-button.is-primary{background:rgb(37,99,235)" in css
     # M-113: os botões do painel de estoque em 12px, peso 500.
     assert "font:inherit;font-size:12px;font-weight:500;line-height:16px" in _regra(css, ".p2-grid .p2-side-button")
@@ -367,14 +367,15 @@ def test_m115_larguras_das_colunas_iguais_no_css_e_na_conta_da_largura_minima():
     css = _css()
     js = LISTA_JS.read_text(encoding="utf-8")
     colunas = re.findall(r"\['([a-z_]+)','([^']+)','([^']+)',(\d+)\]", js)
+    # M-127 (28/11/2026): Condição (110px) no lugar da Margem mínima; M-128: Fotos 90px, Embalagem 100px.
     assert [c[0] for c in colunas] == [
         "cor", "code", "model", "number", "category", "sale_category", "tag",
-        "cost_center", "min_margin", "special", "cost", "photo", "packaging", "stock",
+        "cost_center", "condicao", "special", "cost", "photo", "packaging", "stock",
     ]
     pedido = {
         "cor": 90, "code": 130, "model": 90, "number": 130, "category": 120,
-        "sale_category": 140, "tag": 90, "cost_center": 110, "min_margin": 110,
-        "special": 170, "cost": 110, "photo": 70, "packaging": 90, "stock": 110,
+        "sale_category": 140, "tag": 90, "cost_center": 110, "condicao": 110,
+        "special": 170, "cost": 110, "photo": 90, "packaging": 100, "stock": 110,
     }
     no_css = {}
     sem_comentarios = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
@@ -388,8 +389,10 @@ def test_m115_larguras_das_colunas_iguais_no_css_e_na_conta_da_largura_minima():
     assert "P2_DESC_MIN=280" in js
     # A tabela rola para o lado dentro da moldura; a página não (a tela dividida tem minmax(0,…)).
     assert ".p2-frame.p2-list-frame{overflow-x:auto}" in css
-    # Margem herdada em cinza.
-    assert ".p2-grid>tbody>tr>td.p2-herdada{color:rgb(107,114,128)}" in css
+    # M-127: a Margem mínima saiu da lista (e, com ela, a classe da margem herdada em cinza).
+    assert "min_margin" not in sem_comentarios
+    assert "'min_margin'" not in js and "min_margin:" not in js and "data-layout-margin-op" not in js
+    assert ".p2-herdada" not in css
 
 
 def test_m116_layout_com_filtro_ligado_e_letras_do_menu():
@@ -513,3 +516,68 @@ def test_m126_fotos_medidas_na_faixa_do_titulo_com_o_botao_de_fotos():
     )
     # O botão é o mesmo do quadro Fotos (28px, raio 8px, 12px/500).
     assert "min-width:5.5rem;height:28px;padding:0 10px;border:1px solid;border-radius:8px;" in css
+
+
+# M-127/M-128 (28/11/2026): a coluna Condição na letra das outras (o comportamento está em ui.cjs) e o
+# selo de Fotos / Embalagem da lista: 11px/500, texto rgb(7,89,133), fundo rgb(240,249,255), borda de
+# 0,75px rgb(186,230,253), raio 4px, 20px de altura, recuo 1px 8px; sem arquivo, "—" em rgb(107,114,128).
+def test_m128_selo_da_lista_de_fotos_e_embalagem():
+    css = _css()
+    selo = _regra(css, ".p2-grid .p2-list-midia")
+    for parte in (
+        "display:inline-flex;",
+        "height:20px;",
+        "padding:1px 8px;",
+        "border:.75px solid rgb(186,230,253);",
+        "border-radius:4px;",
+        "background:rgb(240,249,255);",
+        "color:rgb(7,89,133);",
+        "font-size:11px;font-weight:500;",
+        "white-space:nowrap;",
+        "vertical-align:middle;",
+    ):
+        assert parte in selo, parte
+    assert "cursor:default" in selo, "fora da moldura não é clicável"
+    assert _regra(css, ".p2-grid button.p2-list-midia") == "cursor:pointer"
+    assert _regra(css, ".p2-grid .p2-list-midia-none") == "color:rgb(107,114,128)"
+    # A linha da lista continua com 34px e as células centralizadas como o Código.
+    assert f"{GRADE}>tbody>tr{{height:34px}}" in css
+    # Sem seta e sem desenho: só o texto.
+    js = LISTA_JS.read_text(encoding="utf-8")
+    corpo = js[js.index("function p2MidiaCell") : js.index("// O que a janela da moldura mudou numa linha")]
+    assert "<svg" not in corpo and "lucide(" not in corpo
+
+
+# M-129 (28/11/2026): o quadro do estoque com 400px, nunca mais largo que os 45% de antes (45% do que
+# sobra depois do vão de 16px), e a lista com o resto; na janela estreita, um embaixo do outro, como
+# antes. Os cinco números com o nome em cima e o valor embaixo, nos mesmos 34px da linha (3 + 13 + 14
+# + 3 + a borda de 1px; *{box-sizing:border-box}); o título e a Observação cortam com reticências.
+# Medido no Chrome (sem janela) com a tela de verdade: diferença zero entre as linhas dos dois lados.
+def test_m129_estoque_com_400px_e_as_mesmas_alturas():
+    css = _css()
+    assert _regra(css, ".p2-split") == (
+        "display:grid;grid-template-columns:minmax(0,1fr) min(400px,calc((100% - 16px)*.45));"
+        "column-gap:16px;align-items:start"
+    )
+    assert "@media(max-width:900px){.p2-split{grid-template-columns:minmax(0,1fr);row-gap:16px}" in css
+    assert _regra(css, ".p2-grid.p2-facts") == "table-layout:fixed"
+    assert _regra(css, f"{GRADE}>tbody>tr>td.p2-fact") == "height:34px;padding:3px 6px"
+    caixa = _regra(css, ".p2-fact-box")
+    assert "display:flex;flex-direction:column;" in caixa and "text-align:left" in caixa
+    assert _regra(css, ".p2-fact-box>span,.p2-fact-box>strong") == (
+        "display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"
+    )
+    # 3 + 13 + 14 + 3 + 1 = 34: a altura da linha não muda.
+    assert 3 + 13 + 14 + 3 + 1 == 34
+    assert "*{box-sizing:border-box}" in (STATIC / "style.css").read_text(encoding="utf-8")
+    # As linhas de 24px (título / cabeçalho da lista) e 34px (o resto) continuam as mesmas.
+    assert f"{GRADE}>thead>tr,{GRADE}>tbody>tr.p2-row-head{{height:24px}}" in css
+    assert ".p2-moves>thead>tr{height:34px}" in css
+    # Título numa linha só, com reticências; Incluir e Transferir inteiros à direita.
+    assert "flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" in _regra(css, ".p2-side-name")
+    assert "flex:none" in _regra(css, ".p2-side-actions")
+    # Data, Entrada e Saída com as larguras de antes; a Observação fica com o resto (corta, sem quebrar).
+    assert _regra(css, ".p2-grid .p2-col-date") == "width:120px"
+    assert _regra(css, ".p2-grid .p2-col-qty") == "width:72px"
+    celula = _regra(css, f"{GRADE}>tbody>tr>td")
+    assert "white-space:nowrap;overflow:hidden;text-overflow:ellipsis" in celula
