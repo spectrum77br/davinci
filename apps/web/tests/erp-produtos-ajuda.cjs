@@ -3,12 +3,13 @@
 // texto "Ajuda · Produtos 2" na lista. A moldura (ErpTelas) lê as marcas que o ERP põe no próprio
 // <body> (data-product-editor e data-products-tab) dentro do quadro do Produtos 2 e acompanha as
 // mudanças. O que este teste trava:
-//  · a regra, nesta ordem: produto aberto → sem "?" (o texto do cadastro vem noutro pedido); aba
+//  · a regra, nesta ordem: produto aberto → "Ajuda · Cadastro do produto" (M-146); aba
 //    Anúncios → sem "?"; lista ou marca que não deu para ler → a ajuda da lista;
 //  · a moldura lê o <body> do quadro do Produtos 2 a cada carga, acompanha as marcas (só elas), troca
 //    de <body> ao recarregar o ERP e, sem conseguir ler, fica na lista;
-//  · com o composable de verdade: o "?" some com o painel aberto → o painel fecha;
-//  · o texto da página (seções, termos e frases do pedido).
+//  · com o composable de verdade: lista ↔ cadastro com o painel aberto só troca o texto; o "?" some
+//    com o painel aberto → o painel fecha;
+//  · o texto da página, da lista e do cadastro (seções, termos e frases do pedido).
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -136,13 +137,17 @@ async function principal() {
     assert.deepEqual(errors, [])
     const setup = descriptor.scriptSetup.content
     assert.match(setup, /definePageMeta\(\{ middleware: \['admin', 'erp'\] \}\)/)
-    assert.match(setup, /\nconst telaProdutos = useTelaErpProdutos\(\)\nuseAjuda\(\(\) => \(telaProdutos\.value === 'lista' \? AJUDA_LISTA : null\)\)\n/,
-      'só na lista (ou marca que não deu para ler)')
+    assert.match(setup, /\nconst telaProdutos = useTelaErpProdutos\(\)\nuseAjuda\(\(\) => \(telaProdutos\.value === 'lista' \? AJUDA_LISTA : telaProdutos\.value === 'cadastro' \? AJUDA_CADASTRO : null\)\)\n/,
+      'lista (ou marca que não deu para ler) → a da lista; produto aberto → a do cadastro; Anúncios → nada')
     const fonte = ts.createSourceFile(filename, setup, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)
-    const st = fonte.statements.find((s) => ts.isVariableStatement(s)
-      && s.declarationList.declarations.some((d) => d.name.getText(fonte) === 'AJUDA_LISTA'))
-    assert.ok(st, 'AJUDA_LISTA existe na página')
-    const AJUDA = new Function(`${transpile(st.getText(fonte))}\nreturn AJUDA_LISTA`)()
+    const constante = (nome) => {
+      const st = fonte.statements.find((s) => ts.isVariableStatement(s)
+        && s.declarationList.declarations.some((d) => d.name.getText(fonte) === nome))
+      assert.ok(st, `${nome} existe na página`)
+      return new Function(`${transpile(st.getText(fonte))}\nreturn ${nome}`)()
+    }
+    const AJUDA = constante('AJUDA_LISTA')
+    const CADASTRO = constante('AJUDA_CADASTRO')
     assert.equal(AJUDA.titulo, 'Produtos 2', 'o painel diz "Ajuda · Produtos 2"')
     assert.deepEqual(AJUDA.conteudo.map((s) => s.titulo), ['Para que serve', 'Como ler a lista', 'Barra de botões', 'Passo a passo', 'Observação'])
     const secao = (t) => AJUDA.conteudo.find((s) => s.titulo === t)
@@ -182,6 +187,49 @@ async function principal() {
       assert.ok(tudo.includes(trecho), `o texto fala de: ${trecho}`)
     }
 
+    // M-146: o texto do cadastro do produto aberto.
+    assert.equal(CADASTRO.titulo, 'Cadastro do produto', 'o painel diz "Ajuda · Cadastro do produto"')
+    assert.deepEqual(CADASTRO.conteudo.map((s) => s.titulo), ['Para que serve', 'Como ler os campos', 'Arquivos', 'Passo a passo', 'Observação'])
+    const secaoC = (t) => CADASTRO.conteudo.find((s) => s.titulo === t)
+    assert.deepEqual(secaoC('Para que serve').itens, [
+      'Mostra tudo do produto em uma tela: identificação, certificado, dimensões, venda e arquivos.',
+      'Os campos de fundo cinza são travados nesta tela (Nome, Código, Situação, Custo, as medidas "Real" e os do grupo Certificado).',
+    ])
+    assert.deepEqual(secaoC('Como ler os campos').itens.map((i) => i.termo), ['Asterisco (*)', 'Cor',
+      'EAN, Modelo, Certificado, Número e Validade', 'Dimensões', 'Centro de custo e Categoria', 'Categoria de venda',
+      'Tag de envio', 'Condição', 'Condição de venda', 'DUIMP padrão'])
+    assert.deepEqual(secaoC('Arquivos').itens.map((i) => i.termo), ['Fotos e Embalagem', 'Fotos medidas e Fotos salvado', '+ Adicionar'])
+    for (const i of [...secaoC('Como ler os campos').itens, ...secaoC('Arquivos').itens]) {
+      assert.equal(typeof i.texto, 'string', `${i.termo}: termo em negrito + explicação`)
+      assert.ok(!i.texto.startsWith('—') && !i.texto.startsWith(' '), `${i.termo}: o travessão é do painel`)
+      assert.equal(i.cartao, undefined)
+    }
+    for (const t of ['Para que serve', 'Como ler os campos', 'Arquivos', 'Observação']) assert.equal(secaoC(t).numerada, undefined)
+    assert.equal(secaoC('Passo a passo').numerada, true)
+    assert.deepEqual(secaoC('Passo a passo').itens, [
+      'Confira os campos com asterisco (*): os de fundo branco se preenchem aqui; os de fundo cinza são travados nesta tela.',
+      'Preencha as medidas de Anúncio.',
+      'Escolha Cor, Categoria e Condição.',
+      'Envie as fotos, a embalagem e as fotos das medidas.',
+      'Clique em Fechar para voltar à lista.',
+    ])
+    assert.deepEqual(secaoC('Observação').itens, [
+      'Só mude a Categoria de venda se quiser mudar o preço da linha inteira.',
+      'Cor, Centro de custo, Condição, DUIMP padrão e as medidas de Anúncio valem para o mesmo código em qualquer tag (ex.: dg115.ci e dg115.sp).',
+      'Fechar volta para a lista com a busca, os filtros e a página em que você estava.',
+      'Com a Ajuda aberta, o botão Fechar fica atrás deste painel; clique no "?" para fechar a Ajuda.',
+      'Nos kits, a aba Estrutura mostra os componentes.',
+      'Esta tela é só para administradores.',
+    ])
+    const tudoC = JSON.stringify(CADASTRO)
+    for (const trecho of ['É só um aviso: nada é recusado', 'só leitura; vêm da Tabela de Preços e do certificado do produto',
+      'fica guardada aqui e grava ao sair do campo', 'pede confirmação, porque muda o preço da linha inteira',
+      'Fica travada em produto sem linha ou quando o Centro de custo é de outro departamento',
+      '(ex.: dg019.ra vira dg019.sp); mostra uma prévia e pede confirmação', 'aceita mais de uma opção marcada (as de Cadastros › Produtos)',
+      'abre uma janela própria', 'duas linhas também podem dividir uma pasta', 'valem para o mesmo código em qualquer tag.']) {
+      assert.ok(tudoC.includes(trecho), `o cadastro fala de: ${trecho}`)
+    }
+
     // Com o composable de verdade: a regra pela tela e o painel que fecha quando o "?" some.
     const estado = novoEstado()
     const { useAjuda, useAjudaAtual, useAjudaAberta } = carregar('composables/useAjuda.ts', estado,
@@ -191,12 +239,26 @@ async function principal() {
     const aberta = useAjudaAberta()
     const telaProdutos = usarTela()
     const pagina = Vue.effectScope()
-    pagina.run(() => useAjuda(() => (telaProdutos.value === 'lista' ? AJUDA : null)))
+    pagina.run(() => useAjuda(() => (telaProdutos.value === 'lista' ? AJUDA : telaProdutos.value === 'cadastro' ? CADASTRO : null)))
     assert.equal(Vue.toRaw(atual.value), AJUDA, 'na lista: o "?" com a Ajuda · Produtos 2')
     aberta.value = true
     telaProdutos.value = 'cadastro'
     await Vue.nextTick()
-    assert.equal(atual.value, null, 'produto aberto: sem "?" por enquanto')
+    assert.equal(Vue.toRaw(atual.value), CADASTRO, 'produto aberto: a Ajuda · Cadastro do produto')
+    assert.equal(aberta.value, true, 'painel aberto: só troca o texto')
+    telaProdutos.value = 'lista'
+    await Vue.nextTick()
+    assert.equal(Vue.toRaw(atual.value), AJUDA, 'fechou o produto: volta a ajuda da lista')
+    assert.equal(aberta.value, true, 'painel aberto: só troca o texto')
+    aberta.value = false
+    telaProdutos.value = 'cadastro'
+    await Vue.nextTick()
+    assert.equal(Vue.toRaw(atual.value), CADASTRO, 'painel fechado: o "?" já abre o texto do cadastro')
+    assert.equal(aberta.value, false, 'abrir o produto não abre o painel')
+    aberta.value = true
+    telaProdutos.value = 'anuncios'
+    await Vue.nextTick()
+    assert.equal(atual.value, null, 'do cadastro para Anúncios: sem "?"')
     assert.equal(aberta.value, false, 'o "?" sumiu com o painel aberto: o painel fecha')
     telaProdutos.value = 'lista'
     await Vue.nextTick()
@@ -215,9 +277,10 @@ async function principal() {
     // O SFC inteiro continua compilando.
     const script = compileScript(descriptor, { id: 'erp-produtos', inlineTemplate: false })
     assert.ok(script.bindings.AJUDA_LISTA)
+    assert.ok(script.bindings.AJUDA_CADASTRO)
   }
 
-  console.log('PASS: ajuda do Produtos 2 — moldura lê e acompanha as marcas do ERP (lista, cadastro, Anúncios; sem ler = lista), "?" só na lista, painel fecha quando o "?" some, texto do pedido')
+  console.log('PASS: ajuda do Produtos 2 — moldura lê e acompanha as marcas do ERP (lista, cadastro, Anúncios; sem ler = lista), "?" na lista e no cadastro (painel aberto só troca o texto), painel fecha quando o "?" some, textos dos pedidos')
 }
 
 principal().catch((e) => {

@@ -5,8 +5,9 @@ definePageMeta({ middleware: ['admin', 'erp'] })
 
 // Ajuda da tela (M-145, 28/11/2026): o mesmo "?" e o mesmo painel da Tabela de Preços. A moldura
 // (ErpTelas) diz em que tela o ERP embutido está (useTelaErpProdutos). Na lista (ou quando não deu
-// para ler a tela): o texto abaixo. Produto aberto: sem "?" até chegar o texto do pedido "Ajuda ·
-// Cadastro do produto". Aba Anúncios: sem "?" por enquanto (o dono aprovou).
+// para ler a tela): AJUDA_LISTA. Produto aberto (M-146, em qualquer aba do cadastro): AJUDA_CADASTRO
+// ("Ajuda · Cadastro do produto"); com o painel aberto, só troca o texto (useAjuda). Aba Anúncios:
+// sem "?" por enquanto (o dono aprovou).
 const AJUDA_LISTA = {
   titulo: 'Produtos 2',
   conteudo: [
@@ -61,8 +62,69 @@ const AJUDA_LISTA = {
     },
   ],
 }
+// M-146 (28/11/2026): o cadastro do produto aberto (data-product-editor="true"). Conferido com o ERP
+// (product-details.js): EAN, Modelo, Certificado, Número e Validade só leitura (M-71); a Categoria de
+// venda é a da linha, com as opções do departamento dela (M-73). Quando chegarem o Modelo digitável /
+// Certificado por menu e a Categoria de venda pela tabela de contas, estas frases mudam.
+const AJUDA_CADASTRO = {
+  titulo: 'Cadastro do produto',
+  conteudo: [
+    {
+      titulo: 'Para que serve',
+      itens: [
+        'Mostra tudo do produto em uma tela: identificação, certificado, dimensões, venda e arquivos.',
+        'Os campos de fundo cinza são travados nesta tela (Nome, Código, Situação, Custo, as medidas "Real" e os do grupo Certificado).',
+      ],
+    },
+    {
+      titulo: 'Como ler os campos',
+      itens: [
+        { termo: 'Asterisco (*)', texto: 'campo obrigatório. É só um aviso: nada é recusado.' },
+        { termo: 'Cor', texto: 'grava na hora, ao escolher no menu.' },
+        { termo: 'EAN, Modelo, Certificado, Número e Validade', texto: 'só leitura; vêm da Tabela de Preços e do certificado do produto.' },
+        { termo: 'Dimensões', texto: '"Real" é a medida do produto; "Anúncio" é a medida para usar nos anúncios: fica guardada aqui e grava ao sair do campo.' },
+        { termo: 'Centro de custo e Categoria', texto: 'gravam na hora, ao escolher no menu.' },
+        { termo: 'Categoria de venda', texto: 'é a da linha da Tabela de Preços: pede confirmação, porque muda o preço da linha inteira. Fica travada em produto sem linha ou quando o Centro de custo é de outro departamento.' },
+        { termo: 'Tag de envio', texto: 'troca o código do produto (ex.: dg019.ra vira dg019.sp); mostra uma prévia e pede confirmação.' },
+        { termo: 'Condição', texto: 'grava na hora; aceita mais de uma opção marcada (as de Cadastros › Produtos).' },
+        { termo: 'Condição de venda', texto: 'regra especial de margem do produto; abre uma janela própria.' },
+        { termo: 'DUIMP padrão', texto: 'grava ao sair do campo.' },
+      ],
+    },
+    {
+      titulo: 'Arquivos',
+      itens: [
+        { termo: 'Fotos e Embalagem', texto: 'ficam na pasta da linha da Tabela de Preços. Os produtos da mesma linha usam a mesma pasta, e duas linhas também podem dividir uma pasta: o que for enviado aparece em todos.' },
+        { termo: 'Fotos medidas e Fotos salvado', texto: 'são do produto: valem para o mesmo código em qualquer tag.' },
+        { termo: '+ Adicionar', texto: 'abre a janela para enviar os arquivos.' },
+      ],
+    },
+    {
+      titulo: 'Passo a passo',
+      numerada: true,
+      itens: [
+        'Confira os campos com asterisco (*): os de fundo branco se preenchem aqui; os de fundo cinza são travados nesta tela.',
+        'Preencha as medidas de Anúncio.',
+        'Escolha Cor, Categoria e Condição.',
+        'Envie as fotos, a embalagem e as fotos das medidas.',
+        'Clique em Fechar para voltar à lista.',
+      ],
+    },
+    {
+      titulo: 'Observação',
+      itens: [
+        'Só mude a Categoria de venda se quiser mudar o preço da linha inteira.',
+        'Cor, Centro de custo, Condição, DUIMP padrão e as medidas de Anúncio valem para o mesmo código em qualquer tag (ex.: dg115.ci e dg115.sp).',
+        'Fechar volta para a lista com a busca, os filtros e a página em que você estava.',
+        'Com a Ajuda aberta, o botão Fechar fica atrás deste painel; clique no "?" para fechar a Ajuda.',
+        'Nos kits, a aba Estrutura mostra os componentes.',
+        'Esta tela é só para administradores.',
+      ],
+    },
+  ],
+}
 const telaProdutos = useTelaErpProdutos()
-useAjuda(() => (telaProdutos.value === 'lista' ? AJUDA_LISTA : null))
+useAjuda(() => (telaProdutos.value === 'lista' ? AJUDA_LISTA : telaProdutos.value === 'cadastro' ? AJUDA_CADASTRO : null))
 </script>
 
 <template>
