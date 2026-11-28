@@ -195,9 +195,10 @@ function p2ListSize(){
  table.style.minWidth=`${P2_CHECK_COL+P2_DESC_MIN+p2VisibleColumns().reduce((n,c)=>n+c.width,0)}px`;
 }
 // Cor, Centro de custo, Categoria de venda, Condição, Condição de venda, Fotos e Embalagem moram no
-// DaVinci: POST /api/produto-regras/lista com TODOS os produtos da lista (todas as páginas) de uma
-// vez, com a linha da Tabela de Preços e a categoria de cada um (as mesmas do GET do cadastro). Lido
-// ao abrir a lista, no Atualizar, ao voltar do cadastro que gravou Cor/Condição/DUIMP/Centro/Condição de venda
+// DaVinci (e, desde a M-142, Modelo e Número): POST /api/produto-regras/lista com TODOS os produtos
+// da lista (todas as páginas) de uma vez, com a linha da Tabela de Preços e a categoria de cada um
+// (as mesmas do GET do cadastro). Lido ao abrir a lista, no Atualizar, ao voltar do cadastro que
+// gravou Cor/Condição/DUIMP/Centro/Condição de venda/Modelo/Certificado/Categoria de venda
 // (productRulesChanged, product-details.js) e quando a lista de produtos mudou (o state de cada
 // minuto só relê se mudou o que vai na chamada). Sem resposta, sem permissão ou produto ignorado:
 // as células ficam vazias.
@@ -256,8 +257,14 @@ function p2CellsOf(p){
  const condicoes=(Array.isArray(r?.condicao_nomes)?r.condicao_nomes:[]).map(n=>String(n??'').trim()).filter(Boolean);
  c={
   cor:r?.cor?String(r.cor):'',
+  // M-142 (28/11/2026): Modelo e Número como o cadastro mostra (modelo = o do certificado com número,
+  // senão o digitado, senão o da linha; o número da certificação escolhida), já na resposta da
+  // gravação. A cópia do ERP (price_table) só quando o DaVinci não respondeu pelo produto.
+  model:r?String(r.modelo??''):String(p.price_table?.model||''),
+  number:r?String(r.certificado_numero??''):String(p.price_table?.certificate_number||''),
   category:productCategoryName(p)||'Sem categoria',
-  sale_category:r?(r.tem_linha&&r.categoria_venda?(r.categoria_venda_ativa===false?`${r.categoria_venda} (inativa)`:String(r.categoria_venda)):'—'):'',
+  // M-143: com linha, a da linha; sem linha, a guardada no produto (categoria_venda_origem "produto").
+  sale_category:r?(r.categoria_venda?(r.categoria_venda_ativa===false?`${r.categoria_venda} (inativa)`:String(r.categoria_venda)):'—'):'',
   tag:p2TagOf(p.sku,catalogListOf('tags_envio'))||'—',
   cost_center:r?String(r.centro_custo??r.centro_custo_herdado??'—'):'',
   condicao:condicoes.join(', '),condicoes,
@@ -275,8 +282,6 @@ const p2Cost=v=>v===null||v===undefined||v===''||!Number.isFinite(Number(v))?'�
 function p2ListCell(column,p){
  const key=column.key,text=t=>`<td class="p2-num"${t&&t!=='—'?` title="${esc(t)}"`:''}>${esc(t)}</td>`;
  if(key==='code')return `<td class="p2-num">${esc(p.sku)}</td>`;
- if(key==='model')return text(p.price_table?.model||'');
- if(key==='number')return text(p.price_table?.certificate_number||'');
  if(key==='cost')return `<td class="p2-num">${p2Cost(p.cost_price)}</td>`;
  if(key==='stock'){
   const stock=p.kind==='service'?'—':`<button type="button" class="p2-stock" data-stock-side="${esc(p.sku)}" title="Ver o estoque de ${esc(p.sku)}">${qty(productAvailable(p))}</button>`;

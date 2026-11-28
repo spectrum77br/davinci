@@ -3335,13 +3335,14 @@ const listOrder=['dg115.ci','dg115.sp','dg054.sp+a004.sp+a019.sp','a001.sp','z28
 function listDavinci(){
  const cores={'C-AZ':'Azul','C-VE':'Vermelho'},cor={'dg054+a004+a019':'C-AZ'};
  const base=sku=>String(sku).split('+').map(p=>p.replace(/\.(cd|ci|pi|ra|sa|sp)$/,'')).join('+');
- const none={condicao_ids:[],condicao_nomes:[],margem_min:null,margem_min_herdada:null,centro_custo:null,centro_custo_herdado:null,tem_linha:false,categoria_venda:null,categoria_venda_ativa:null,condicao_resumo:'—',condicao_vigente:false,condicao_piso:null,fotos_count:null,videos_count:null,foto:false,embalagem:false,embalagens_count:null};
+ const none={condicao_ids:[],condicao_nomes:[],margem_min:null,margem_min_herdada:null,centro_custo:null,centro_custo_herdado:null,tem_linha:false,categoria_venda:null,categoria_venda_ativa:null,categoria_venda_origem:null,modelo:null,modelo_origem:null,certificado:null,certificado_numero:null,certificado_validade:null,condicao_resumo:'—',condicao_vigente:false,condicao_piso:null,fotos_count:null,videos_count:null,foto:false,embalagem:false,embalagens_count:null};
  // M-127: o kit com Avulso e Salvado, a a001 com Novo. M-128: dg115 com 3 fotos e 4 vídeos; a001 só
  // com 2 vídeos e 2 arquivos de embalagem.
  const fixed={
-  dg115:{...none,margem_min_herdada:0.18,centro_custo_herdado:'Celular',tem_linha:true,categoria_venda:'Regular',categoria_venda_ativa:true,fotos_count:3,videos_count:4,foto:true},
+  // M-142/M-143: como o servidor devolve (o modelo e o número da certificação; a categoria da linha).
+  dg115:{...none,margem_min_herdada:0.18,centro_custo_herdado:'Celular',tem_linha:true,categoria_venda:'Regular',categoria_venda_ativa:true,categoria_venda_origem:'linha',modelo:'USM003',modelo_origem:'certificado',certificado:'Anatel',certificado_numero:'07197-26-18234',certificado_validade:'30/07/2028',fotos_count:3,videos_count:4,foto:true},
   'dg054+a004+a019':{...none,condicao_ids:['K-AV','K-SA'],condicao_nomes:['Avulso','Salvado'],margem_min:0.2,margem_min_herdada:0.15,centro_custo:'Mala',centro_custo_herdado:'Celular',condicao_resumo:'até 30/11 · piso 5%',condicao_vigente:true,condicao_piso:0.05},
-  a001:{...none,condicao_ids:['K-NO'],condicao_nomes:['Novo'],margem_min_herdada:0.125,centro_custo_herdado:'Mala',tem_linha:true,categoria_venda:'Queima',categoria_venda_ativa:false,condicao_resumo:'01/12 a 05/12 · sem piso',condicao_vigente:true,fotos_count:0,videos_count:2,embalagem:true,embalagens_count:2},
+  a001:{...none,condicao_ids:['K-NO'],condicao_nomes:['Novo'],margem_min_herdada:0.125,centro_custo_herdado:'Mala',tem_linha:true,categoria_venda:'Queima',categoria_venda_ativa:false,categoria_venda_origem:'linha',condicao_resumo:'01/12 a 05/12 · sem piso',condicao_vigente:true,fotos_count:0,videos_count:2,embalagem:true,embalagens_count:2},
  };
  const row=sku=>{const b=base(sku);return {sku_base:b,cor_id:cor[b]||null,cor:cores[cor[b]]||null,...(fixed[b]||none)};};
  const fake={cor,lists:[],puts:[],listStatus:200,routes:{
@@ -4050,6 +4051,46 @@ test('M-140: only a change of the filter goes back to page 1 and clears the sele
  const again=await costPage(more);
  assert.equal(again.pager(),'1–100 de 139');assert.equal(again.link('cost').textContent,'Filtrar');
  assert.deepEqual(again.ops(),[['Igual a',true],['Maior que',false],['Menor que',false]]);assert.equal(again.filter('cost').querySelector('[data-layout-number=cost]').value,'');
+});
+
+// M-142/M-143 (28/11/2026), a parte da lista: Modelo e Número como o cadastro (o que o DaVinci devolve
+// em POST /lista, já com a escolha gravada), a cópia do ERP só sem resposta pelo produto; a Categoria de
+// venda também no produto SEM linha (a guardada nele), na coluna e no filtro.
+test('M-142/M-143: the list shows Modelo, Número and Categoria de venda as the DaVinci answers — also without a line — and the ERP copy only without an answer',async()=>{
+ const rows=[
+  lp('z2813.mala','Mala Chanfrada M3 tamanho 24 - Prata AVULSO SALVADO',{position:5}),
+  lp('dg115.ci','Uranyx A17 Pro Max 12.128 - Vermelho',{position:4,price_table:{department:'Celular',pricing_id:'L115',model:'USM003',certificate_number:'07197-26-18234'}}),
+  lp('dg019.ra','Uranyx F105',{position:3,price_table:{department:'Celular',pricing_id:'L019',model:'F105',certificate_number:'00001-26-00001'}}),
+  lp('m001.sp','Mala sem linha inativa',{position:2}),
+  lp('x001.sp','Ignorado pelo DaVinci',{position:1,price_table:{department:'Celular',pricing_id:'LX',model:'DA-COPIA',certificate_number:'99999-26-99999'}}),
+ ];
+ const none={tem_linha:false,categoria_venda:null,categoria_venda_ativa:null,categoria_venda_origem:null,modelo:null,modelo_origem:null,certificado:null,certificado_numero:null,certificado_validade:null,condicao_nomes:[],condicao_resumo:'—'};
+ const davinci={
+  // Sem linha: o Modelo digitado e a categoria guardada no produto (Contas Mala).
+  'z2813.mala':{...none,modelo:'M3-24',modelo_origem:'digitado',categoria_venda:'mala despacho',categoria_venda_ativa:true,categoria_venda_origem:'produto'},
+  // Com linha: o certificado escolhido no cadastro (outro que o da cópia do ERP, ainda não relida).
+  'dg115.ci':{...none,tem_linha:true,modelo:'USM009',modelo_origem:'certificado',certificado:'Anatel',certificado_numero:'05555-26-00009',certificado_validade:'01/01/2029',categoria_venda:'Regular',categoria_venda_ativa:true,categoria_venda_origem:'linha'},
+  // "nenhum" no cadastro: sem número (a cópia do ERP ainda tem) e o modelo da linha.
+  'dg019.ra':{...none,tem_linha:true,modelo:'F105',modelo_origem:'linha',categoria_venda:'Regular',categoria_venda_ativa:true,categoria_venda_origem:'linha'},
+  'm001.sp':{...none,categoria_venda:'Queima',categoria_venda_ativa:false,categoria_venda_origem:'produto'},
+ };
+ const e=await listPage({products:rows,categories:[],routes:{'/api/produto-regras/lista':body=>({body:{produtos:Object.fromEntries(body.produtos.filter(i=>davinci[i.sku]).map(i=>[i.sku,{sku_base:i.sku,...davinci[i.sku]}])),ignorados:['x001.sp'],pode_editar:true}})}}),d=e.document;
+ e.column('model',true);e.column('number',true);e.column('sale_category',true);
+ const cols=sku=>['model','number','sale_category'].map(k=>e.text(sku,k));
+ assert.deepEqual(cols('z2813.mala'),['M3-24','','mala despacho'],'sem linha: o digitado e a categoria guardada no produto');
+ assert.deepEqual(cols('dg115.ci'),['USM009','05555-26-00009','Regular'],'o que o cadastro gravou, sem esperar a cópia do ERP');
+ assert.deepEqual(cols('dg019.ra'),['F105','','Regular'],'"nenhum": sem número, mesmo com a cópia do ERP');
+ assert.deepEqual(cols('m001.sp'),['','','Queima (inativa)']);
+ assert.deepEqual(cols('x001.sp'),['DA-COPIA','99999-26-99999',''],'sem resposta pelo produto: a cópia do ERP');
+ // O filtro da Categoria de venda lê o mesmo texto da coluna.
+ assert.deepEqual(e.values('sale_category'),[['mala despacho',true],['Queima (inativa)',true],['Regular',true],['(em branco)',true]]);
+ e.only('sale_category',['mala despacho']);assert.deepEqual(listed(d),['z2813.mala']);
+ e.only('sale_category',['Queima (inativa)']);assert.deepEqual(listed(d),['m001.sp']);
+ e.all('sale_category');
+ // Depois de gravar no cadastro (ou no Atualizar), a lista relê e mostra o novo.
+ davinci['z2813.mala']={...davinci['z2813.mala'],modelo:'USM003',modelo_origem:'certificado',certificado:'Anatel',certificado_numero:'07197-26-18234',categoria_venda:null,categoria_venda_ativa:null,categoria_venda_origem:null};
+ d.querySelector('#catalog-search [data-products-refresh]').click();await tick(10);
+ assert.deepEqual(cols('z2813.mala'),['USM003','07197-26-18234','—'],'certificado escolhido; categoria apagada com a troca do centro');
 });
 
 test('M-138…M-140: the Excel file ignores the new Layout filters too (Fotos, Embalagem, Estoque from the Layout and Custo)',async()=>{
