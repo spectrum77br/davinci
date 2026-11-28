@@ -59,6 +59,9 @@ import {
 import { apiErrMsg, MARCAS_ERROS } from '~/lib/apiError'
 
 definePageMeta({
+  // M-148: sub-aba do grupo Cadastros, em /cadastros/redes-sociais; o endereço antigo
+  // leva para cá (nuxt.config.ts, routeRules). A tela por dentro não mudou.
+  path: '/cadastros/redes-sociais',
   middleware: ['permission'],
   permission: { resource: 'redes_sociais', action: 'view' },
 })
@@ -1430,6 +1433,7 @@ await load()
     <!-- M-149: título "Redes sociais" sem a frase de baixo; barra no padrão da Tabela de
          Preços (btn btn-sm h-7 py-0, como Cadastros › Produtos): busca | Todas as marcas |
          Como verificar | + Nova conta | Atualizar (o antigo "recarregar", mesmo efeito). -->
+    <CadastrosSubAbas />
     <PageHeader title="Redes sociais">
       <template #actions>
         <div class="flex flex-wrap items-center gap-2" data-barra-redes>

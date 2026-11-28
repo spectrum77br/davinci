@@ -13,6 +13,9 @@ import { TABS_CADASTROS } from '~/lib/navGroups'
 import { AlertCircle, Loader2, Pencil, Plus, RefreshCw, Trash2, X } from 'lucide-vue-next'
 
 definePageMeta({
+  // M-148: sub-aba do grupo Cadastros, em /cadastros/centro-custo; o endereço antigo
+  // leva para cá (nuxt.config.ts, routeRules). A tela por dentro não mudou.
+  path: '/cadastros/centro-custo',
   middleware: ['permission'],
   permission: { resource: 'cadastro_produtos', action: 'view' },
 })
@@ -146,6 +149,7 @@ async function confirmarExclusao() {
 <template>
   <div class="space-y-4">
     <RouteTabs :tabs="TABS_CADASTROS" />
+    <CadastrosSubAbas />
     <PageHeader title="Centro de custo">
       <template #actions>
         <Button size="sm" variant="ghost" :disabled="loading" @click="load">

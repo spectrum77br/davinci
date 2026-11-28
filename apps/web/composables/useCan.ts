@@ -214,7 +214,8 @@ export const RESOURCE_LABELS: Record<Resource, string> = {
   integracoes: 'Integrações',
   alertas: 'Alertas',
   empresa: 'Empresa',
-  cadastro: 'Cadastro',
+  // M-148: a tela Cadastros de antes virou as sub-abas Lojas e-mail, Lojas celular e Lojas servidor.
+  cadastro: 'Cadastro — Lojas e-mail, Lojas celular e Lojas servidor',
   lojas_info: 'Lojas (info)',
   nf_faturador: 'NF (Faturador)',
   nf_faturamento: 'Faturamento NF',
@@ -223,7 +224,8 @@ export const RESOURCE_LABELS: Record<Resource, string> = {
   marcas: 'Marcas',
   redes_sociais: 'Redes Sociais',
   email_padroes: 'E-mails (padrões)',
-  cadastro_produtos: 'Produtos — categorias, tags de envio e a aba Centro de custo (ver; criar, editar e excluir só admin)',
+  // M-148: a tela Cadastros › Produtos virou cinco sub-abas de Cadastros (mais Centro de custo).
+  cadastro_produtos: 'Produtos — sub-abas Categoria de venda, Centro de custo, Produtos categoria, condições e cor e Tag de envio (ver; criar, editar e excluir só admin)',
   ouvidoria: 'Robôs (Ouvidoria)',
   denuncia: 'Denúncia (Anúncios, Denúncias, Casos)',
   usuarios: 'Usuários',

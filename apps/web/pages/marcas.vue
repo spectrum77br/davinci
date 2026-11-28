@@ -26,6 +26,9 @@ import { INPI_STATUS, INPI_STATUS_LABELS, INPI_STATUS_PILL, fmtFone, type InpiSt
 import { AlertCircle, Archive, Check, Copy, ExternalLink, Eye, EyeOff, Loader2, Pencil, Plus, RefreshCw, Trash2, Upload, X } from 'lucide-vue-next'
 
 definePageMeta({
+  // M-148: sub-aba do grupo Cadastros, em /cadastros/marcas; o endereço antigo
+  // leva para cá (nuxt.config.ts, routeRules). A tela por dentro não mudou.
+  path: '/cadastros/marcas',
   middleware: ['permission'],
   permission: { resource: 'marcas', action: 'view' },
 })
@@ -686,6 +689,7 @@ async function removeLogo() {
 <template>
   <div class="space-y-4">
     <RouteTabs :tabs="TABS_CADASTROS" />
+    <CadastrosSubAbas />
     <PageHeader
       title="Marcas"
       description="Marcas da operação: registro no INPI, domínios, empresa da assinatura, site e logo. Clique em uma célula para editar."

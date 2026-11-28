@@ -26,20 +26,26 @@ const transpile = (source, module = ts.ModuleKind.CommonJS) => ts.transpileModul
 {
   const exp = {}
   new Function('exports', 'require', transpile(fs.readFileSync(path.join(__dirname, '../lib/navGroups.ts'), 'utf8')))(exp, require)
-  const labels = exp.TABS_CADASTROS.map((t) => t.label)
+  // M-148: Centro de custo saiu da primeira fileira e virou sub-aba do grupo Cadastros
+  // (TABS_CADASTROS_GRUPO, em A–Z: logo depois de Categoria de venda), em /cadastros/centro-custo.
+  assert.ok(!exp.TABS_CADASTROS.some((t) => t.label === 'Centro de custo'), 'fora da primeira fileira')
+  const labels = exp.TABS_CADASTROS_GRUPO.map((t) => t.label)
   const i = labels.indexOf('Centro de custo')
-  // M-147: a fileira de Cadastros em A–Z; Centro de custo fica entre Cadastros e Contabilidade.
-  assert.deepEqual(labels.slice(i - 1, i + 2), ['Cadastros', 'Centro de custo', 'Contabilidade'], 'Centro de custo no lugar da ordem alfabética')
-  const aba = exp.TABS_CADASTROS[i]
-  assert.equal(aba.to, '/cadastro-centro-custo')
+  assert.deepEqual(labels.slice(i - 1, i + 2), ['Categoria de venda', 'Centro de custo', 'Lojas celular'], 'Centro de custo no lugar da ordem alfabética')
+  const aba = exp.TABS_CADASTROS_GRUPO[i]
+  assert.equal(aba.to, '/cadastros/centro-custo')
   assert.equal(aba.resource, 'cadastro_produtos', 'mesma permissão de Cadastros › Produtos')
   const ver = { role: 'user', permissions: { cadastro_produtos: { view: true } } }
   const nao = { role: 'user', permissions: { segmentos: { view: true } } }
-  assert.ok(exp.allowedTabs(exp.TABS_CADASTROS, ver).some((t) => t.label === 'Centro de custo'))
-  assert.ok(!exp.allowedTabs(exp.TABS_CADASTROS, nao).some((t) => t.label === 'Centro de custo'))
-  assert.ok(exp.allowedTabs(exp.TABS_CADASTROS, { role: 'admin' }).some((t) => t.label === 'Centro de custo'))
+  assert.ok(exp.allowedTabs(exp.TABS_CADASTROS_GRUPO, ver).some((t) => t.label === 'Centro de custo'))
+  assert.ok(!exp.allowedTabs(exp.TABS_CADASTROS_GRUPO, nao).some((t) => t.label === 'Centro de custo'))
+  assert.ok(exp.allowedTabs(exp.TABS_CADASTROS_GRUPO, { role: 'admin' }).some((t) => t.label === 'Centro de custo'))
   const nomes = fs.readFileSync(path.join(__dirname, '../../api/app/historico/nomes.py'), 'utf8')
-  assert.ok(nomes.includes('    "/cadastro-centro-custo": "Cadastros › Centro de custo",'), 'Histórico: nome da tela')
+  assert.ok(nomes.includes('    "/cadastro-centro-custo": "Cadastros › Centro de custo",'), 'Histórico: nome da tela (registros antigos)')
+  assert.ok(nomes.includes('    "/cadastros/centro-custo": "Cadastros › Centro de custo",'), 'Histórico: nome da sub-aba')
+  // O endereço antigo leva à sub-aba.
+  const cfg = fs.readFileSync(path.join(__dirname, '../nuxt.config.ts'), 'utf8')
+  assert.ok(cfg.includes("'/cadastro-centro-custo': { redirect: '/cadastros/centro-custo' },"))
   assert.ok(nomes.includes('    "/api/centros-custo": "Cadastros › Centro de custo",'), 'Histórico: nome da API')
 }
 
@@ -54,7 +60,9 @@ const tpl = descriptor.template.content
 const script = descriptor.scriptSetup.content
 {
   assert.match(script, /permission: \{ resource: 'cadastro_produtos', action: 'view' \}/)
-  assert.match(tpl, /<RouteTabs :tabs="TABS_CADASTROS" \/>/)
+  // M-148: a página mora em /cadastros/centro-custo, com a segunda fileira (grupo Cadastros) embaixo da primeira.
+  assert.match(script, /path: '\/cadastros\/centro-custo',/)
+  assert.match(tpl, /<RouteTabs :tabs="TABS_CADASTROS" \/>\s*<CadastrosSubAbas \/>/)
   assert.match(tpl, /<PageHeader title="Centro de custo">/, 'título, sem descrição')
   assert.doesNotMatch(tpl, /<PageHeader[^>]*description/)
   const acoes = tpl.slice(tpl.indexOf('<template #actions>'), tpl.indexOf('</template>', tpl.indexOf('<template #actions>')))

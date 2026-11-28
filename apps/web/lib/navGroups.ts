@@ -16,8 +16,9 @@ export type RouteTab = {
    *  Histórico só abre para quem o Eduardo liberou). */
   soComChave?: 'historico'
   /** Aba que é um grupo de outras abas (17/11/2026: Integrações dentro de
-   *  Cadastros, Usuários dentro de Configurações). Aparece se a pessoa vê
-   *  alguma delas, leva à primeira que ela vê e fica marcada em todas. */
+   *  Cadastros, Usuários dentro de Configurações; 28/11/2026, M-148: a aba
+   *  Cadastros, com as 11 sub-abas). Aparece se a pessoa vê alguma delas, leva
+   *  à primeira que ela vê e fica marcada em todas. */
   abas?: RouteTab[]
   /** Bolinha vermelha da aba (as pendências que o menu lateral já conta). */
   ponto?: 'tarefas' | 'faturas'
@@ -97,25 +98,63 @@ export function abasEmOrdemAZ(tabs: RouteTab[]): RouteTab[] {
   return [...tabs].sort((a, b) => a.label.localeCompare(b.label, 'pt-BR'))
 }
 
+// ── Cadastros como grupo (M-148, Harry 28/11/2026): a aba "Cadastros" da primeira fileira virou
+// um grupo, como Integrações — a segunda fileira com 11 sub-abas, também em A–Z pelo nome (ordenada
+// aqui na hora, como a primeira fileira). Ela fica marcada em todas as sub-abas (e o item Cadastros
+// do menu lateral também) e o clique leva à primeira sub-aba que a pessoa vê (administrador:
+// Categoria de venda). Marcas, Redes sociais, Produtos e Centro de custo saíram da primeira fileira
+// e vieram para cá; a tela Cadastros de antes virou Lojas e-mail / Lojas celular / Lojas servidor
+// e a de Cadastros › Produtos, Produtos categoria / condições / cor, Tag de envio e Categoria de
+// venda.
+// Cada sub-aba tem caminho próprio, /cadastros/<sub-aba> (nunca /cadastros puro). Os endereços
+// antigos continuam valendo: /marcas, /redes-sociais, /cadastro-centro-custo e /cadastro-produtos
+// (este em Produtos categoria) levam à sub-aba (nuxt.config.ts, routeRules) e /cadastros, como o
+// clique em Cadastros, à primeira que a pessoa vê (pages/cadastros/index.vue).
+// Permissão = a da tela de onde a sub-aba veio: as três Lojas, a de Cadastros (`cadastro`);
+// Produtos …, Tag de envio, Categoria de venda e Centro de custo, a de Cadastros › Produtos
+// (`cadastro_produtos`; criar, editar e excluir seguem só admin); Marcas e Redes sociais, as delas.
+// Precisa vir antes de TABS_CADASTROS, que a usa.
+export const TABS_CADASTROS_GRUPO: RouteTab[] = abasEmOrdemAZ([
+  // A tela Cadastros de antes (cadastros de fone, e-mail e servidor das lojas), uma sub-aba por
+  // tipo (pages/cadastros/lojas.vue). O tipo domínio não tem sub-aba (fica guardado).
+  { to: '/cadastros/lojas-email', label: 'Lojas e-mail', resource: 'cadastro' },
+  { to: '/cadastros/lojas-celular', label: 'Lojas celular', resource: 'cadastro' },
+  { to: '/cadastros/lojas-servidor', label: 'Lojas servidor', resource: 'cadastro' },
+  // Marcas e Redes Sociais (Eduardo, 15/09/2026): cadastro das marcas da
+  // operação (INPI, domínio) e das contas por plataforma — que depois recebem
+  // o envio automático de vídeos.
+  { to: '/cadastros/marcas', label: 'Marcas', resource: 'marcas' },
+  { to: '/cadastros/redes-sociais', label: 'Redes sociais', resource: 'redes_sociais' },
+  // Cadastros › Produtos (M-29, 24/11/2026), uma sub-aba por tipo (pages/cadastro-produtos.vue):
+  // a lista oficial de categorias, condições, cores e tags de envio, lida pelo Produtos 2, e as
+  // categorias de venda (os grupos de margem/frete da aba Contas da Tabela de Preços).
+  { to: '/cadastros/produtos-categoria', label: 'Produtos categoria', resource: 'cadastro_produtos' },
+  { to: '/cadastros/produtos-condicoes', label: 'Produtos condições', resource: 'cadastro_produtos' },
+  { to: '/cadastros/produtos-cor', label: 'Produtos cor', resource: 'cadastro_produtos' },
+  { to: '/cadastros/tag-envio', label: 'Tag de envio', resource: 'cadastro_produtos' },
+  { to: '/cadastros/categoria-venda', label: 'Categoria de venda', resource: 'cadastro_produtos' },
+  // Centro de custo (M-76, 25/11/2026): Celular, Eletro, Mala e os novos — a fonte do menu
+  // "Centro de custo" das Categorias de venda. Vê quem vê Produtos; mexer, só admin.
+  { to: '/cadastros/centro-custo', label: 'Centro de custo', resource: 'cadastro_produtos' },
+])
+
 // M-147 (Harry 28/11/2026, regra do dono: "Sempre obedecer a regra de ordenação de A a Z"): a
 // primeira fileira de Cadastros sai em A–Z pelo nome da aba, ordenada aqui na hora — aba nova
-// já entra no lugar certo, em qualquer posição da lista abaixo. Só esta fileira: as outras
-// (Integrações, Configurações…) seguem na ordem escrita. O menu lateral usa a mesma lista,
-// então o item "Cadastros" abre a primeira aba (em A–Z) que a pessoa vê.
+// já entra no lugar certo, em qualquer posição da lista abaixo. Desde a M-148 a segunda fileira
+// do grupo Cadastros (acima) também; as outras (Integrações, Configurações…) seguem na ordem
+// escrita. O menu lateral usa a mesma lista, então o item "Cadastros" abre a primeira aba (em
+// A–Z) que a pessoa vê — no grupo Cadastros, a primeira sub-aba dele que ela vê.
 export const TABS_CADASTROS: RouteTab[] = abasEmOrdemAZ([
   { to: '/companies', label: 'Empresas', resource: 'empresa' },
   // Contabilidade (ex-Emissão de Serviço, 23/10/2026) mora ao lado de Empresas — Eduardo,
   // 30/09/2026: "é para ficar lá em cadastros, não em nf faturador". Dentro: Emissão
   // de Serviço (NFS-e pela NFE.io) e Compra.
   { to: '/emissao-servico', label: 'Contabilidade', resource: 'emissao_servico' },
-  { to: '/cadastros', label: 'Cadastros', resource: 'cadastro' },
+  // M-148: o grupo Cadastros (as 11 sub-abas de TABS_CADASTROS_GRUPO). O `to` é só o ponto de
+  // partida: para cada pessoa a aba leva à primeira sub-aba que ela vê (allowedTabs).
+  { to: '/cadastros', label: 'Cadastros', abas: TABS_CADASTROS_GRUPO },
   { to: '/store-info', label: 'Lojas', resource: 'lojas_info' },
   { to: '/admin/segments', label: 'Segmentos', resource: 'segmentos' },
-  // Marcas e Redes Sociais (Eduardo, 15/09/2026): cadastro das marcas da
-  // operação (INPI, domínio) e das contas por plataforma — que depois recebem
-  // o envio automático de vídeos.
-  { to: '/marcas', label: 'Marcas', resource: 'marcas' },
-  { to: '/redes-sociais', label: 'Redes Sociais', resource: 'redes_sociais' },
   // Padrões de e-mail por marca e canal (logo, assinatura, prévia, teste).
   { to: '/email-padroes', label: 'E-mails', resource: 'email_padroes' },
   // Biblioteca de legendas do robô de postagem (Eduardo, 16/09/2026): cadastro
@@ -129,16 +168,10 @@ export const TABS_CADASTROS: RouteTab[] = abasEmOrdemAZ([
   { to: '/imobilizado', label: 'Imobilizado' },
   // Envios Threema (tarefa 16, 19/11/2026): cada aviso do Threema — quem
   // recebe, se está ligado, como foi o último envio. Só admin. Rota fora de
-  // /cadastros/ de propósito: a aba Cadastros acende em /cadastros/*.
+  // /cadastros/ de propósito: a aba Cadastros acende nas rotas /cadastros/* das sub-abas.
   { to: '/envios-threema', label: 'Envios Threema', adminOnly: true },
   // Integrações (17/11/2026): Integrações · Sincronizações · Alertas · Histórico.
   { to: '/integrations', label: 'Integrações', abas: TABS_INTEGRACOES },
-  // Produtos (M-29, 24/11/2026): a lista oficial de categorias e tags de envio
-  // (Tipo | Nome), lida pelos filtros do Produtos 2. Criar/editar/excluir só admin.
-  { to: '/cadastro-produtos', label: 'Produtos', resource: 'cadastro_produtos' },
-  // Centro de custo (M-76, 25/11/2026): Celular, Eletro, Mala e os novos — a fonte do menu
-  // "Centro de custo" das Categorias de venda. Vê quem vê Produtos; mexer, só admin.
-  { to: '/cadastro-centro-custo', label: 'Centro de custo', resource: 'cadastro_produtos' },
 ])
 
 export const TABS_NF: RouteTab[] = [

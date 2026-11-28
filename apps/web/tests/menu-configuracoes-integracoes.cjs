@@ -45,23 +45,26 @@ const rotulos = (tabs) => tabs.map((t) => t.label)
     ['integracoes', 'sincronizacoes', 'alertas', 'historico'], 'mesmas permissões de antes')
   // M-147 (28/11/2026): a primeira fileira de Cadastros em A–Z pelo nome da aba (localeCompare
   // pt-BR: "E-mails" antes de "Empresas"; "Integrações" entre "Imobilizado" e "Legendas").
+  // M-148: Marcas, Redes Sociais, Produtos e Centro de custo saíram da primeira fileira (foram
+  // para o grupo Cadastros; tests/cadastros-grupo-sfc.cjs trava a segunda fileira).
   assert.deepEqual(rotulos(nav.TABS_CADASTROS), [
-    'Cadastros', 'Centro de custo', 'Contabilidade', 'E-mails', 'Empresas', 'Envios Threema', 'Imobilizado',
-    'Integrações', 'Legendas', 'Lojas', 'Marcas', 'Produtos', 'Redes Sociais', 'Segmentos',
+    'Cadastros', 'Contabilidade', 'E-mails', 'Empresas', 'Envios Threema', 'Imobilizado',
+    'Integrações', 'Legendas', 'Lojas', 'Segmentos',
   ], 'Cadastros em ordem alfabética')
   const aba = (label) => nav.TABS_CADASTROS.find((t) => t.label === label)
-  const [envios, integracoes, produtos, centro] = ['Envios Threema', 'Integrações', 'Produtos', 'Centro de custo'].map(aba)
-  // Só a ordem mudou: rota e permissão de cada aba são as de antes.
-  assert.deepEqual([centro.label, centro.to, centro.resource], ['Centro de custo', '/cadastro-centro-custo', 'cadastro_produtos'])
+  const [envios, integracoes, cadastrosAba] = ['Envios Threema', 'Integrações', 'Cadastros'].map(aba)
   assert.equal(integracoes.abas, nav.TABS_INTEGRACOES)
   assert.equal(integracoes.to, '/integrations')
-  assert.deepEqual([produtos.label, produtos.to, produtos.resource], ['Produtos', '/cadastro-produtos', 'cadastro_produtos'])
+  // M-148: a aba Cadastros virou grupo, como Integrações.
+  assert.equal(cadastrosAba.abas, nav.TABS_CADASTROS_GRUPO)
   // Envios Threema (tarefa 16): só para admin.
   assert.deepEqual(envios, { to: '/envios-threema', label: 'Envios Threema', adminOnly: true })
   // Quem vê só parte das abas: as dele, em A–Z entre si.
   const parcial = P({ role: 'user', permissions: { segmentos: v, empresa: v, cadastro: v, email_padroes: v } })
   assert.deepEqual(rotulos(nav.allowedTabs(nav.TABS_CADASTROS, parcial)), ['Cadastros', 'E-mails', 'Empresas', 'Imobilizado', 'Segmentos'])
-  assert.deepEqual(tos(nav.allowedTabs(nav.TABS_CADASTROS, ADMIN)).slice(0, 2), ['/cadastros', '/cadastro-centro-custo'], 'admin: começa em Cadastros')
+  // M-148: a aba Cadastros leva à primeira sub-aba que a pessoa vê (admin: Categoria de venda).
+  assert.deepEqual(tos(nav.allowedTabs(nav.TABS_CADASTROS, ADMIN)).slice(0, 2), ['/cadastros/categoria-venda', '/emissao-servico'], 'admin: começa em Cadastros')
+  assert.equal(nav.allowedTabs(nav.TABS_CADASTROS, parcial)[0].to, '/cadastros/lojas-celular', 'só com `cadastro`: Lojas celular')
   // As outras fileiras seguem na ordem escrita (não são deste pedido).
   assert.deepEqual(rotulos(nav.TABS_NF), ['NF (Faturador)', 'Faturamento NF'])
   assert.ok(tos(nav.allowedTabs(nav.TABS_CADASTROS, ADMIN)).includes('/envios-threema'))
@@ -138,8 +141,10 @@ const rotas = (m) => m.visibleSections.value.flatMap((s) => s.items.map((i) => i
   assert.deepEqual(cfgItem.match, ['/configuracoes', '/users', '/permissoes', '/tarefas', '/faturas'])
   const cad = secao(adm, 'Cadastros').items.find((i) => i.label === 'Cadastros')
   // M-147: o item abre a primeira aba em A–Z que a pessoa vê (era Empresas; agora Cadastros).
-  assert.equal(cad.to, '/cadastros')
+  // M-148: a aba Cadastros é grupo — o item abre a primeira sub-aba dela (admin: Categoria de venda).
+  assert.equal(cad.to, '/cadastros/categoria-venda')
   for (const r of ['/integrations', '/sincronizacoes', '/alertas', '/historico']) assert.ok(cad.match.includes(r), `Cadastros marcado em ${r}`)
+  for (const t of nav.TABS_CADASTROS_GRUPO) assert.ok(cad.match.includes(t.to), `Cadastros marcado em ${t.to}`)
 
   // Marcação do item certo em cada página.
   const ativo = (u, rota) => {
@@ -147,6 +152,8 @@ const rotas = (m) => m.visibleSections.value.flatMap((s) => s.items.map((i) => i
     return m.visibleSections.value.flatMap((s) => s.items).filter((i) => m.isActive(i)).map((i) => i.label)
   }
   assert.deepEqual(ativo(ADMIN, '/historico'), ['Cadastros'])
+  // M-148: o item Cadastros fica marcado em todas as sub-abas do grupo Cadastros.
+  for (const t of nav.TABS_CADASTROS_GRUPO) assert.deepEqual(ativo(ADMIN, t.to), ['Cadastros'], t.to)
   assert.deepEqual(ativo(ADMIN, '/envios-threema'), ['Cadastros'], 'Envios Threema marca o item Cadastros do menu')
   assert.deepEqual(ativo(ADMIN, '/sincronizacoes'), ['Cadastros'])
   assert.deepEqual(ativo(ADMIN, '/faturas'), ['Configurações'])
@@ -211,6 +218,11 @@ const rotas = (m) => m.visibleSections.value.flatMap((s) => s.items.map((i) => i
   const integ = c.visible.value.find((t) => t.label === 'Integrações')
   assert.ok(c.isActive(integ), 'em /historico a aba Integrações de Cadastros fica marcada')
   assert.ok(!c.isActive(c.visible.value.find((t) => t.label === 'Cadastros')))
+  // M-148: a aba Cadastros (grupo) fica marcada em todas as sub-abas, e só ela.
+  for (const sub of nav.TABS_CADASTROS_GRUPO) {
+    const m = montar(nav.TABS_CADASTROS, ADMIN, sub.to)
+    assert.deepEqual(m.visible.value.filter((t) => m.isActive(t)).map((t) => t.label), ['Cadastros'], sub.to)
+  }
   const s = montar(nav.TABS_CONFIGURACOES, ADMIN, '/tarefas', { tarefas: 3 })
   const [cfg, usu, fat] = s.visible.value
   assert.ok(s.isActive(usu) && !s.isActive(cfg) && !s.isActive(fat), 'Tarefas fica dentro de Usuários')

@@ -39,6 +39,15 @@
 //  - M-122: o tipo "Condição" (Tabela Produtos 2) com Avulso, Novo e Salvado vem do servidor como
 //    os outros — as linhas na ordem do servidor, no menu Tipo do Produtos 2, POST de sempre;
 //    condição em uso (GET /uso bloqueia) só avisa, sem Excluir.
+//  - M-148: Cadastros virou grupo e esta tela virou CINCO sub-abas dele (Produtos categoria,
+//    Produtos condições, Produtos cor, Tag de envio e Categoria de venda), numa página só
+//    (definePageMeta.path /cadastros/:aba(…)); cada sub-aba mostra só as linhas do tipo dela, em
+//    A–Z (Categoria de venda: por centro e nome), "Nome | Ações" (Categoria de venda: "Centro de
+//    custo | Nome | Ações", o centro pelo nome); título = nome da sub-aba; barra Layout | Excel |
+//    Atualizar | + Novo cadastro (saiu o + Novo tipo); o Novo cadastro já no tipo da sub-aba (na
+//    Categoria de venda, o menu Centro de custo); saíram a coluna Tabela (e o menu Tabela da
+//    janela) e as linhas "Lojas | Tipo de conta"; o Layout filtra pelas colunas da sub-aba; o
+//    Excel baixa as linhas da sub-aba. A lixeira e o lápis são os de antes.
 // Só dados FALSOS; nenhuma rede.
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
@@ -51,27 +60,45 @@ const transpile = (source, module = ts.ModuleKind.CommonJS) => ts.transpileModul
   compilerOptions: { target: ts.ScriptTarget.ES2022, module },
 }).outputText
 
-// ---------------------------------------------------------------- aba
+const nav = {}
+new Function('exports', 'require', transpile(fs.readFileSync(path.join(__dirname, '../lib/navGroups.ts'), 'utf8')))(nav, require)
+
+// As cinco sub-abas desta página: caminho, nome e a chave do tipo das linhas.
+const SUBABAS = [
+  ['produtos-categoria', 'Produtos categoria', 'categoria'],
+  ['produtos-condicoes', 'Produtos condições', 'condicao'],
+  ['produtos-cor', 'Produtos cor', 'cor'],
+  ['tag-envio', 'Tag de envio', 'tag_envio'],
+  ['categoria-venda', 'Categoria de venda', 'categoria_venda'],
+]
+
+// ---------------------------------------------------------------- sub-abas (M-148)
 {
-  const exp = {}
-  new Function('exports', 'require', transpile(fs.readFileSync(path.join(__dirname, '../lib/navGroups.ts'), 'utf8')))(exp, require)
-  const labels = exp.TABS_CADASTROS.map((t) => t.label)
-  // M-147: a fileira de Cadastros em A–Z; Produtos fica entre Marcas e Redes Sociais.
-  const i = labels.indexOf('Produtos')
-  assert.deepEqual(labels.slice(i - 1, i + 2), ['Marcas', 'Produtos', 'Redes Sociais'], 'Produtos no lugar da ordem alfabética')
-  const aba = exp.TABS_CADASTROS[i]
-  assert.equal(aba.to, '/cadastro-produtos')
-  assert.equal(aba.resource, 'cadastro_produtos')
+  // Produtos saiu da primeira fileira; as cinco sub-abas estão no grupo Cadastros, com a
+  // permissão de antes (`cadastro_produtos`).
+  assert.ok(!nav.TABS_CADASTROS.some((t) => t.label === 'Produtos' || t.to === '/cadastro-produtos'), 'fora da primeira fileira')
+  for (const [rota, nome] of SUBABAS) {
+    const aba = nav.TABS_CADASTROS_GRUPO.find((t) => t.to === `/cadastros/${rota}`)
+    assert.ok(aba, rota)
+    assert.equal(aba.label, nome)
+    assert.equal(aba.resource, 'cadastro_produtos', `${nome}: a permissão de Cadastros › Produtos`)
+  }
   const ver = { role: 'user', permissions: { cadastro_produtos: { view: true } } }
-  const nao = { role: 'user', permissions: { segmentos: { view: true } } }
-  assert.ok(exp.allowedTabs(exp.TABS_CADASTROS, ver).some((t) => t.label === 'Produtos'))
-  assert.ok(!exp.allowedTabs(exp.TABS_CADASTROS, nao).some((t) => t.label === 'Produtos'))
-  assert.ok(exp.allowedTabs(exp.TABS_CADASTROS, { role: 'admin' }).some((t) => t.label === 'Produtos'))
+  const nao = { role: 'user', permissions: { segmentos: { view: true }, cadastro: { view: true } } }
+  const nomesDe = (u) => nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, u).map((t) => t.label)
+  for (const [, nome] of SUBABAS) {
+    assert.ok(nomesDe(ver).includes(nome))
+    assert.ok(!nomesDe(nao).includes(nome), `${nome}: não abre para quem não via Cadastros › Produtos`)
+    assert.ok(nomesDe({ role: 'admin' }).includes(nome))
+  }
   const can = fs.readFileSync(path.join(__dirname, '../composables/useCan.ts'), 'utf8')
   assert.match(can, /\| 'cadastro_produtos'/)
   assert.match(can, /cadastro_produtos: 'Produtos — /)
   const perms = fs.readFileSync(path.join(__dirname, '../../api/app/schemas/permissions.py'), 'utf8')
   assert.match(perms, /"cadastro_produtos",/, 'mesmo recurso no servidor')
+  // O endereço antigo leva a Produtos categoria.
+  const cfg = fs.readFileSync(path.join(__dirname, '../nuxt.config.ts'), 'utf8')
+  assert.ok(cfg.includes("'/cadastro-produtos': { redirect: '/cadastros/produtos-categoria' },"))
 }
 
 // ---------------------------------------------------------------- SFC
@@ -85,37 +112,41 @@ const tpl = descriptor.template.content
 const script = descriptor.scriptSetup.content
 {
   assert.match(script, /permission: \{ resource: 'cadastro_produtos', action: 'view' \}/)
-  assert.match(tpl, /<RouteTabs :tabs="TABS_CADASTROS" \/>/)
-  assert.match(tpl, /<PageHeader title="Produtos">/, 'título Produtos, sem descrição')
+  // M-148: uma página para as cinco sub-abas; o caminho diz qual.
+  assert.match(script, /path: '\/cadastros\/:aba\(produtos-categoria\|produtos-condicoes\|produtos-cor\|tag-envio\|categoria-venda\)',/)
+  assert.match(tpl, /<RouteTabs :tabs="TABS_CADASTROS" \/>\s*<CadastrosSubAbas \/>/, 'primeira fileira e, embaixo, a do grupo Cadastros')
+  assert.match(tpl, /<PageHeader :title="titulo">/, 'título = nome da sub-aba, sem descrição')
   assert.doesNotMatch(tpl, /<PageHeader[^>]*description/)
   const acoes = tpl.slice(tpl.indexOf('<template #actions>'), tpl.indexOf('</template>', tpl.indexOf('<template #actions>')))
-  // M-105: Excel | Atualizar | + Novo tipo | + Novo cadastro, todos no tamanho da barra da
-  // Tabela de Preços (btn btn-sm h-7 py-0), cada um com a cor de antes.
+  // M-105: Excel | Atualizar | + Novo cadastro, todos no tamanho da barra da Tabela de Preços
+  // (btn btn-sm h-7 py-0), cada um com a cor de antes. M-148: saiu o + Novo tipo.
   assert.doesNotMatch(acoes, /recarregar/, '"recarregar" virou "Atualizar"')
   assert.doesNotMatch(acoes, /<Button\b|text-sm|h-9/, 'nenhum botão grande na barra')
-  // M-106 junto: o Layout ▾ abre a barra (Layout | Excel | Atualizar | + Novo tipo | + Novo cadastro).
+  assert.doesNotMatch(tpl, /\/> Novo tipo|novo-tipo|abrirTipo|renomear-tipo|data-janela="tipos"/, 'sem + Novo tipo nem a janela dele')
+  assert.doesNotMatch(script, /\/api\/produto-cadastros\/tipos/, 'a tela não cria nem renomeia tipo')
+  // M-106 junto: o Layout ▾ abre a barra (Layout | Excel | Atualizar | + Novo cadastro).
   const barra = acoes.slice(acoes.indexOf('data-barra-cadastros'), acoes.indexOf('</PopoverAnchor>'))
-  const ordem = ['Layout', '> Excel', '> Atualizar', '> Novo tipo', '> Novo cadastro'].map((t) => barra.indexOf(t))
-  assert.ok(ordem.every((i, k) => i > 0 && (k === 0 || i > ordem[k - 1])), 'Layout, Excel, Atualizar, + Novo tipo, + Novo cadastro')
+  const ordem = ['Layout', '> Excel', '> Atualizar', '> Novo cadastro'].map((t) => barra.indexOf(t))
+  assert.ok(ordem.every((i, k) => i > 0 && (k === 0 || i > ordem[k - 1])), 'Layout, Excel, Atualizar, + Novo cadastro')
   const botoes = [...barra.matchAll(/<button\b[^>]*>/g)].map((m) => m[0])
-  assert.equal(botoes.length, 5, 'só os 5 botões da barra (o menu do Layout fica fora da barra)')
+  assert.equal(botoes.length, 4, 'só os 4 botões da barra (o menu do Layout fica fora da barra)')
   for (const b of botoes) assert.match(b, /class="btn btn-sm (btn-ghost |btn-primary )?h-7 py-0"/, 'btn btn-sm h-7 py-0')
-  assert.match(acoes, /<button\s+class="btn btn-sm h-7 py-0"\s+:disabled="!cadastros\.length"\s+title="Baixar todas as informações desta tabela"\s+data-acao="excel"\s+@click="baixarExcel"\s*>\s*<Download class="h-4 w-4 mr-1" \/> Excel/, 'Excel como o da Tabela de Preços')
-  assert.doesNotMatch(botoes[0], /v-if/, 'Excel para quem vê a tela (como o Atualizar)')
+  assert.match(acoes, /<button\s+class="btn btn-sm h-7 py-0"\s+:disabled="!linhasDaAba\.length"\s+title="Baixar todas as informações desta tabela"\s+data-acao="excel"\s+@click="baixarExcel"\s*>\s*<Download class="h-4 w-4 mr-1" \/> Excel/, 'Excel como o da Tabela de Preços')
+  assert.doesNotMatch(barra.slice(barra.indexOf('data-acao="excel"') - 200, barra.indexOf('data-acao="excel"')), /v-if/, 'Excel para quem vê a tela (como o Atualizar)')
   assert.match(acoes, /<button class="btn btn-sm btn-ghost h-7 py-0" :disabled="loading" data-acao="atualizar" @click="load">\s*<RefreshCw[^>]*\/> Atualizar/, 'Atualizar faz o mesmo de antes')
   assert.match(acoes, /<button v-if="isAdmin" class="btn btn-sm btn-primary h-7 py-0" data-acao="novo-cadastro" @click="abrirCadastro\(\)">\s*<Plus /, 'Novo cadastro azul e só admin')
-  assert.match(acoes, /<button v-if="isAdmin" class="btn btn-sm h-7 py-0" data-acao="novo-tipo" @click="abrirTipo">\s*<Plus /, 'Novo tipo com contorno e só admin')
+  // M-148: Nome | Ações; na Categoria de venda, Centro de custo | Nome | Ações. Sem Tabela nem Tipo.
   const ths = [...tpl.matchAll(/<th\b[^>]*>([^<]*)<\/th>/g)]
-  // M-84: a coluna "Centro de custo" saiu. M-89: "Tabela" antes de Tipo.
-  assert.deepEqual(ths.map((m) => m[1]), ['Tabela', 'Tipo', 'Nome', 'Ações'])
+  assert.deepEqual(ths.map((m) => m[1]), ['Centro de custo', 'Nome', 'Ações'])
+  assert.match(ths[0][0], /<th v-if="abaEhVenda"/, 'Centro de custo só na Categoria de venda')
   for (const m of ths) assert.match(m[0], /text-\[11px\] font-semibold leading-\[14px\]/, 'cabeçalho 11px semibold')
+  assert.match(tpl, /<thead class="sticky top-0 bg-muted z-10">/, 'cabeçalho em fundo cinza-claro')
   // M-106: as linhas da tela são as que passam nos filtros do Layout.
   const linha = tpl.slice(tpl.indexOf('<tr v-for="c in cadastrosVisiveis"'), tpl.indexOf('</tr>', tpl.indexOf('<tr v-for="c in cadastrosVisiveis"')))
   assert.ok(linha.length > 0, 'linhas vêm de cadastrosVisiveis')
-  // M-106: Layout ▾ logo antes do recarregar, no desenho do Layout da Tabela de Preços (sem title)
   {
     const iLayout = acoes.indexOf('data-acao="layout"')
-    assert.ok(iLayout > 0 && iLayout < acoes.indexOf('data-acao="excel"') && iLayout < acoes.indexOf('data-acao="atualizar"'), 'Layout | Excel | Atualizar | Novo tipo | Novo cadastro (M-105 + M-106)')
+    assert.ok(iLayout > 0 && iLayout < acoes.indexOf('data-acao="excel"') && iLayout < acoes.indexOf('data-acao="atualizar"'), 'Layout | Excel | Atualizar | Novo cadastro (M-105 + M-106)')
     assert.match(acoes, /<button\s+type="button"\s+class="btn btn-sm h-7 py-0"\s+:class="\{ 'border-blue-400': filtroLigado \}"\s+data-acao="layout"\s*>\s*Layout\s*<ChevronDown class="h-3 w-3 ml-1" \/>\s*<\/button>/)
     assert.match(acoes, /<PopoverAnchor as-child>/, 'menu ancorado na barra')
     assert.match(acoes, /align="end"/, 'alinhado à direita da barra')
@@ -125,71 +156,83 @@ const script = descriptor.scriptSetup.content
     assert.equal((acoes.match(/text-\[rgb\(36,99,235\)\]/g) || []).length, 2, 'Marcar todas · Limpar em azul')
     assert.match(acoes, /class="max-h-60 overflow-y-auto border-t pt-1"/, 'lista com rolagem própria')
     assert.match(acoes, /text-xs font-normal[\s\S]{0,200}type="checkbox"\s+class="size-4 shrink-0"/)
-    assert.match(tpl, /<tr v-else-if="!cadastrosVisiveis\.length"[^>]*>\s*<td colspan="4"[^>]*>Nenhum cadastro com esses filtros\.<\/td>/)
+    assert.match(tpl, /<tr v-else-if="!cadastrosVisiveis\.length"[^>]*>\s*<td :colspan="colunas"[^>]*>Nenhum cadastro com esses filtros\.<\/td>/)
   }
+  // Sub-aba vazia (ex.: Produtos cor, 0 em 28/11/2026): "Nenhum cadastro."
+  assert.match(tpl, /<tr v-else-if="!linhasDaAba\.length">\s*<td :colspan="colunas"[^>]*>Nenhum cadastro\.<\/td>/)
+  assert.doesNotMatch(tpl, /colspan="\d+"/, 'o número de colunas vem da sub-aba')
   assert.match(linha, /class="h-8 /, 'linhas da mesma altura')
-  assert.equal((linha.match(/class="border border-border [^"]*text-xs/g) || []).length, 3, 'Tabela, Tipo e Nome em text-xs com borda')
-  assert.match(linha, /<div v-else-if="isAdmin"[\s\S]*<Pencil[\s\S]*<Trash2/, 'lápis e lixeira, só admin')
-  // M-89: Tipo de conta só para ver — "—" no lugar do lápis e da lixeira
-  assert.match(linha, /<span v-if="!podeMexer\(c\)"[^>]*data-marca="so-ver">—<\/span>\s*<div v-else-if="isAdmin"/)
-  for (const m of tpl.matchAll(/colspan="(\d+)"/g)) assert.equal(m[1], '4')
-  // M-84: nenhuma célula do centro de custo na linha; a marca "inativa" com o nome em cinza segue
-  assert.doesNotMatch(linha, /c\.centro_custo/, 'sem a célula do centro de custo')
+  assert.equal((linha.match(/class="border border-border [^"]*text-xs/g) || []).length, 2, 'Centro de custo e Nome em text-xs com borda')
+  assert.match(linha, /<td v-if="abaEhVenda"[^>]*data-coluna="centro">\{\{ c\.centro_custo \|\| '—' \}\}<\/td>/, 'o nome do centro ("Celular"), só na Categoria de venda')
+  assert.doesNotMatch(linha, /c\.tabela|c\.tipo_nome|podeMexer|so-ver/, 'sem Tabela, Tipo e o "—" do Tipo de conta')
+  assert.match(linha, /<div v-if="isAdmin"[\s\S]*<Pencil[\s\S]*<Trash2/, 'lápis e lixeira, só admin')
   assert.match(linha, /:class="\{ 'text-muted-foreground': c\.ativa === false \}"[\s\S]*v-if="c\.ativa === false"[\s\S]*>inativa<\/span>/)
-  const ordemCols = ["{{ c.tabela || '—' }}", '{{ c.tipo_nome }}', '{{ c.nome }}', '<Pencil'].map((t) => linha.indexOf(t))
-  assert.ok(ordemCols.every((i, k) => i > 0 && (k === 0 || i > ordemCols[k - 1])), 'Tabela | Tipo | Nome | Ações')
-  // M-89: Novo cadastro escolhe a Tabela (menu, antes do Tipo); no lápis a Tabela aparece travada
-  // e, na Categoria de venda, o tipo também fica travado
-  assert.match(tpl, /<label v-if="cadEditando"[\s\S]{0,120}Tabela[\s\S]{0,120}:value="cadEditando\.tabela \|\| '—'"[\s\S]{0,60}disabled[\s\S]{0,200}data-campo="cadastro-tabela-fixa"/)
-  assert.match(tpl, /<label v-else[\s\S]{0,120}Tabela[\s\S]{0,60}<select[\s\S]{0,40}v-model="cadTabela"[\s\S]{0,200}data-campo="cadastro-tabela"\s+@change="trocarTabela"[\s\S]{0,60}v-for="r in tabelasDoMenu"/)
-  assert.ok(tpl.indexOf('data-campo="cadastro-tabela"') < tpl.indexOf('data-campo="cadastro-tipo"'), 'Tabela antes do Tipo')
-  assert.doesNotMatch(tpl, /data-campo="cadastro-centro/, 'o menu Centro de custo virou o menu Tabela')
+  const ordemCols = ["{{ c.centro_custo || '—' }}", '{{ c.nome }}', '<Pencil'].map((t) => linha.indexOf(t))
+  assert.ok(ordemCols.every((i, k) => i > 0 && (k === 0 || i > ordemCols[k - 1])), 'Centro de custo | Nome | Ações')
+  // M-148: a janela, sem o menu Tabela. Produtos: Tipo (tiposDoMenu) e Nome. Categoria de venda:
+  // Centro de custo (menu no Novo cadastro, travado no lápis) e Nome.
+  assert.doesNotMatch(tpl, /data-campo="cadastro-tabela|cadTabela|tabelasDoMenu/, 'saiu o menu Tabela')
+  assert.match(tpl, /<template v-if="cadEhVenda">\s*<label v-if="cadEditando"[\s\S]{0,80}Centro de custo[\s\S]{0,80}:value="cadEditando\.centro_custo \|\| '—'"[\s\S]{0,60}disabled[\s\S]{0,200}data-campo="cadastro-centro-fixo"/)
+  assert.match(tpl, /<label v-else[\s\S]{0,80}Centro de custo[\s\S]{0,60}<select[\s\S]{0,40}v-model="cadCentro"[\s\S]{0,200}data-campo="cadastro-centro"[\s\S]{0,80}— escolha —[\s\S]{0,80}v-for="r in centrosDoMenu"[^>]*>\{\{ r\.nome \}\}/)
+  assert.match(tpl, /<\/template>\s*<label v-else[\s\S]{0,80}Tipo[\s\S]{0,60}<select[\s\S]{0,40}v-model="cadTipo"[\s\S]{0,200}data-campo="cadastro-tipo"[\s\S]{0,60}v-for="t in tiposDoMenu"/)
   assert.match(tpl, /:placeholder="cadEhVenda \? 'ex\.: Acessórios' : 'ex\.: \.sp ou Celular'"/)
-  assert.match(tpl, /:disabled="ehVenda\(cadEditando\)"/)
-  assert.match(tpl, /v-for="t in tiposDoMenu"/)
-  // Os tipos Categoria de venda e Tipo de conta não são renomeados na janela de tipos
-  assert.match(tpl, /<button v-if="!ehVenda\(t\) && !ehTipoConta\(t\)"[^>]*data-acao="renomear-tipo"/)
 }
 
 // ---------------------------------------------------------------- script setup com api falso
 const pageScript = script.replace(/^import[\s\S]*?from\s+'[^']+'\s*$/gm, '')
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor
 const factory = new AsyncFunction(
-  'ref', 'computed', 'definePageMeta', 'useApi', 'useAuthStore', 'TABS_CADASTROS', 'isoToday',
+  'ref', 'computed', 'definePageMeta', 'useApi', 'useAuthStore', 'useRoute', 'TABS_CADASTROS', 'TABS_CADASTROS_GRUPO', 'isoToday',
   transpile(pageScript, ts.ModuleKind.ESNext) + `\nreturn {
     tipos, cadastros, error, load, isAdmin, linhasExcel, baixarExcel,
-    tipoAberto, tipoNome, tipoErro, abrirTipo, criarTipo, editarTipo, tipoEditNome, salvarTipo,
+    subAba, titulo, abaEhVenda, linhasDaAba, colunas,
     cadAberto, cadTipo, cadNome, cadErro, cadAviso, abrirCadastro, salvarCadastro,
     excluindo, excluirUso, excluirErro, pedirExclusao, confirmarExclusao,
-    centros, cadCentro, cadEhVenda, tiposDoMenu,
-    cadTabela, tabelasDoMenu, trocarTabela, podeMexer, cadEditando,
+    centros, cadCentro, cadEhVenda, tiposDoMenu, centrosDoMenu, cadEditando,
     excluirDestino, escolherDestino, precisaDestino, textoTransferencia, textoPrecos, textoTelaProdutos,
     doMeio, textosDoMeio,
     FILTROS_LAYOUT, opcoesFiltro, marcado, alternarFiltro, marcarFiltro, filtroLigado, cadastrosVisiveis,
   }`,
 )
 
+// Como o servidor manda: os tipos em A–Z (mais Tipo de conta no fim), um tipo feito à mão no
+// "+ Novo tipo" de antes (sem chave), as linhas por tipo e nome e as Categorias de venda na ordem
+// das colunas de margem/frete de cada centro (não em A–Z).
 const TIPOS = [
   { id: 't1', nome: 'Categoria', chave: 'categoria', tabela: 'Produtos 2' },
   { id: 'tv', nome: 'Categoria de venda', chave: 'categoria_venda', tabela: 'Contas' },
+  { id: 'tcond', nome: 'Condição', chave: 'condicao', tabela: 'Produtos 2' },
+  { id: 'tcor', nome: 'Cor', chave: 'cor', tabela: 'Produtos 2' },
+  { id: 'tmao', nome: 'Material', chave: null, tabela: 'Produtos 2' },
   { id: 't2', nome: 'Tag de envio', chave: 'tag_envio', tabela: 'Produtos 2' },
   { id: 'tc', nome: 'Tipo de conta', chave: 'tipo_conta', tabela: 'Lojas' },
 ]
+const cad = (id, tipo_id, tipo_nome, tipo_chave, nome, over = {}) => ({ id, tipo_id, tipo_nome, tipo_chave, nome, tabela: 'Produtos 2', ...over })
+const venda = (id, nome, centro, over = {}) =>
+  cad(id, 'tv', 'Categoria de venda', 'categoria_venda', nome, { centro_custo: centro, ativa: true, tabela: `Contas ${centro}`, ...over })
 const CADS = [
-  { id: 'c1', tipo_id: 't1', tipo_nome: 'Categoria', tipo_chave: 'categoria', nome: 'Celular', tabela: 'Produtos 2' },
-  { id: 'c2', tipo_id: 't2', tipo_nome: 'Tag de envio', tipo_chave: 'tag_envio', nome: '.sp', tabela: 'Produtos 2' },
-  { id: 's1', tipo_id: 'tv', tipo_nome: 'Categoria de venda', tipo_chave: 'categoria_venda', nome: 'Apple', centro_custo: 'Celular', ativa: true, tabela: 'Contas Celular' },
-  { id: 's2', tipo_id: 'tv', tipo_nome: 'Categoria de venda', tipo_chave: 'categoria_venda', nome: 'Queima de estoque', centro_custo: 'Mala', ativa: false, tabela: 'Contas Mala' },
-  { id: 'r-cel', tipo_id: 'tc', tipo_nome: 'Tipo de conta', tipo_chave: 'tipo_conta', nome: 'Celular', tabela: 'Lojas' },
+  cad('c1', 't1', 'Categoria', 'categoria', 'Celular'),
+  cad('c3', 't1', 'Categoria', 'categoria', 'acessórios'),
+  venda('s3', 'Regular', 'Mala'),
+  venda('s2', 'Queima de estoque', 'Mala', { ativa: false }),
+  venda('s1', 'Apple', 'Celular'),
+  venda('s4', 'Diversos', 'Celular'),
+  cad('q1', 'tcond', 'Condição', 'condicao', 'Salvado'),
+  cad('q0', 'tcond', 'Condição', 'condicao', 'Avulso'),
+  cad('m1', 'tmao', 'Material', null, 'Couro'),
+  cad('c2', 't2', 'Tag de envio', 'tag_envio', '.sp'),
+  cad('c4', 't2', 'Tag de envio', 'tag_envio', '.rj'),
+  cad('r-cel', 'tc', 'Tipo de conta', 'tipo_conta', 'Celular', { tabela: 'Lojas' }),
 ]
 const CENTROS = [
-  { id: 'r-cel', nome: 'Celular', aceita_categoria: true, tabela: 'Contas Celular' },
   { id: 'r-mala', nome: 'Mala', aceita_categoria: true, tabela: 'Contas Mala' },
+  { id: 'r-cel', nome: 'Celular', aceita_categoria: true, tabela: 'Contas Celular' },
   { id: 'cc-brinq', nome: 'Brinquedos', aceita_categoria: false, tabela: null },
 ]
 const erro = (status, detail) => Object.assign(new Error(String(status)), { data: { detail } })
+const linhaDe = (id) => CADS.find((c) => c.id === id)
 
-async function pagina({ role = 'admin', respostas = {} } = {}) {
+async function pagina({ role = 'admin', aba = 'produtos-categoria', respostas = {} } = {}) {
   const calls = []
   const api = (url, opts = {}) => {
     calls.push({ url, method: opts.method || 'GET', body: opts.body })
@@ -200,34 +243,72 @@ async function pagina({ role = 'admin', respostas = {} } = {}) {
     if (url === '/api/produto-cadastros') return Promise.resolve({ tipos: TIPOS, cadastros: CADS, centros_custo: CENTROS })
     return Promise.resolve({})
   }
-  const p = await factory(Vue.ref, Vue.computed, () => {}, () => ({ api }), () => ({ user: { role } }), [], () => '2026-11-27')
+  const p = await factory(
+    Vue.ref, Vue.computed, () => {}, () => ({ api }), () => ({ user: { role } }), () => ({ params: { aba } }),
+    [], nav.TABS_CADASTROS_GRUPO, () => '2026-11-28',
+  )
   return { p, calls }
 }
 
 ;(async () => {
+  // M-148: cada sub-aba mostra só as linhas do tipo dela, em A–Z, com o título = nome da sub-aba;
+  // nem "Tipo de conta" nem o tipo feito à mão (sem chave) aparecem em nenhuma.
+  {
+    const esperado = {
+      'produtos-categoria': ['acessórios', 'Celular'],
+      'produtos-condicoes': ['Avulso', 'Salvado'],
+      'produtos-cor': [],
+      'tag-envio': ['.rj', '.sp'],
+      'categoria-venda': ['Apple', 'Diversos', 'Queima de estoque', 'Regular'],
+    }
+    const vistos = new Set()
+    for (const [rota, titulo, chave] of SUBABAS) {
+      const { p } = await pagina({ aba: rota })
+      assert.equal(p.subAba.value, rota)
+      assert.equal(p.titulo.value, titulo, 'título = nome da sub-aba')
+      assert.deepEqual(p.linhasDaAba.value.map((c) => c.nome), esperado[rota], rota)
+      assert.ok(p.linhasDaAba.value.every((c) => c.tipo_chave === chave))
+      assert.deepEqual(p.cadastrosVisiveis.value, p.linhasDaAba.value, 'sem filtro: todas as linhas da sub-aba')
+      assert.equal(p.abaEhVenda.value, chave === 'categoria_venda')
+      assert.equal(p.colunas.value, chave === 'categoria_venda' ? 3 : 2)
+      for (const c of p.linhasDaAba.value) vistos.add(c.id)
+    }
+    assert.ok(!vistos.has('r-cel'), 'sem "Lojas | Tipo de conta"')
+    assert.ok(!vistos.has('m1'), 'o tipo feito à mão fica guardado, sem sub-aba')
+    // Categoria de venda: A–Z por centro e, dentro dele, por nome. Só a tela reordena: a lista
+    // que veio do servidor (e os ids) fica como veio.
+    const { p } = await pagina({ aba: 'categoria-venda' })
+    assert.deepEqual(p.linhasDaAba.value.map((c) => [c.centro_custo, c.nome, c.id]), [
+      ['Celular', 'Apple', 's1'], ['Celular', 'Diversos', 's4'], ['Mala', 'Queima de estoque', 's2'], ['Mala', 'Regular', 's3'],
+    ])
+    assert.deepEqual(p.cadastros.value.filter((c) => c.tipo_chave === 'categoria_venda').map((c) => c.id), ['s3', 's2', 's1', 's4'])
+    // caminho desconhecido cai em Produtos categoria (a rota só aceita as cinco)
+    const { p: q } = await pagina({ aba: 'outra' })
+    assert.equal(q.subAba.value, 'produtos-categoria')
+  }
   // carrega a tabela; só admin mexe
   {
     const { p } = await pagina()
-    assert.equal(p.cadastros.value.length, 5)
+    assert.equal(p.cadastros.value.length, CADS.length)
     assert.deepEqual(p.centros.value, CENTROS)
     assert.equal(p.isAdmin.value, true)
     const { p: q } = await pagina({ role: 'user' })
     assert.equal(q.isAdmin.value, false)
   }
-  // M-105: Excel — todas as linhas na ordem da tela, Tabela | Tipo | Nome (sem Ações), o texto
-  // da tela em cada célula; .csv como o da Tabela de Preços, com o nome cadastros-produtos-<dia>
+  // M-105 + M-148: Excel — as linhas da sub-aba na ordem da tela, com as colunas dela (sem Ações)
+  // e o texto da tela em cada célula; .csv como o da Tabela de Preços, cadastros-<sub-aba>-<dia>.csv
   {
-    const { p } = await pagina({ role: 'user' })
-    assert.deepEqual(p.linhasExcel(), [
-      ['Tabela', 'Tipo', 'Nome'],
-      ['Produtos 2', 'Categoria', 'Celular'],
-      ['Produtos 2', 'Tag de envio', '.sp'],
-      ['Contas Celular', 'Categoria de venda', 'Apple'],
-      ['Contas Mala', 'Categoria de venda', 'Queima de estoque inativa'],
-      ['Lojas', 'Tipo de conta', 'Celular'],
+    const { p: pv } = await pagina({ role: 'user', aba: 'categoria-venda' })
+    assert.deepEqual(pv.linhasExcel(), [
+      ['Centro de custo', 'Nome'],
+      ['Celular', 'Apple'],
+      ['Celular', 'Diversos'],
+      ['Mala', 'Queima de estoque inativa'],
+      ['Mala', 'Regular'],
     ])
-    p.cadastros.value = [{ ...CADS[0], tabela: null, nome: 'Cor "azul"' }]
-    assert.deepEqual(p.linhasExcel()[1], ['—', 'Categoria', 'Cor "azul"'], 'sem tabela fica "—", como na tela')
+    const { p } = await pagina({ role: 'user', aba: 'tag-envio' })
+    assert.deepEqual(p.linhasExcel(), [['Nome'], ['.rj'], ['.sp']])
+    p.cadastros.value = [cad('c9', 't2', 'Tag de envio', 'tag_envio', 'Cor "azul"')]
     const antes = { document: globalThis.document, criar: URL.createObjectURL, soltar: URL.revokeObjectURL }
     let blob = null
     const link = { clicado: false, click() { this.clicado = true } }
@@ -237,16 +318,16 @@ async function pagina({ role = 'admin', respostas = {} } = {}) {
     try {
       p.baixarExcel()
       assert.equal(link.clicado, true)
-      assert.equal(link.download, 'cadastros-produtos-2026-11-27.csv')
+      assert.equal(link.download, 'cadastros-tag-envio-2026-11-28.csv')
       assert.equal(blob.type, 'text/csv;charset=utf-8')
       const bytes = new Uint8Array(await blob.arrayBuffer())
       assert.deepEqual([...bytes.slice(0, 3)], [0xef, 0xbb, 0xbf], 'BOM para o Excel ler os acentos')
       const texto = new TextDecoder('utf-8', { ignoreBOM: false }).decode(bytes)
-      assert.equal(texto, '"Tabela","Tipo","Nome"\n"—","Categoria","Cor ""azul"""')
-      // Tabela vazia: nada é baixado
+      assert.equal(texto, '"Nome"\n"Cor ""azul"""')
+      // Sub-aba vazia (ex.: Produtos cor): nada é baixado
       link.clicado = false
-      p.cadastros.value = []
-      p.baixarExcel()
+      const { p: cor } = await pagina({ aba: 'produtos-cor' })
+      cor.baixarExcel()
       assert.equal(link.clicado, false)
     } finally {
       globalThis.document = antes.document
@@ -254,49 +335,59 @@ async function pagina({ role = 'admin', respostas = {} } = {}) {
       URL.revokeObjectURL = antes.soltar
     }
   }
-  // + Novo tipo e renomear tipo
+  // M-148: + Novo cadastro já no tipo da sub-aba; o menu Tipo tem os quatro tipos do Produtos 2
+  // (sem Categoria de venda, Tipo de conta nem o feito à mão); repetido mostra a frase do servidor
   {
-    const { p, calls } = await pagina()
-    p.abrirTipo()
-    p.tipoNome.value = 'Cor'
-    await p.criarTipo()
-    assert.deepEqual(calls.find((c) => c.method === 'POST'), { url: '/api/produto-cadastros/tipos', method: 'POST', body: { nome: 'Cor' } })
-    p.editarTipo(TIPOS[0])
-    p.tipoEditNome.value = 'Categorias'
-    await p.salvarTipo(TIPOS[0])
-    assert.deepEqual(calls.find((c) => c.method === 'PATCH'), { url: '/api/produto-cadastros/tipos/t1', method: 'PATCH', body: { nome: 'Categorias' } })
-  }
-  // + Novo cadastro: tipo da lista + nome; repetido mostra a frase do servidor
-  {
+    for (const [rota, , chave] of SUBABAS.filter(([, , k]) => k !== 'categoria_venda')) {
+      const { p } = await pagina({ aba: rota })
+      p.abrirCadastro()
+      assert.equal(p.cadEhVenda.value, false)
+      assert.equal(p.tiposDoMenu.value.find((t) => t.id === p.cadTipo.value).chave, chave, `${rota}: começa no tipo da sub-aba`)
+      assert.deepEqual(p.tiposDoMenu.value.map((t) => t.nome), ['Categoria', 'Condição', 'Cor', 'Tag de envio'])
+    }
     const { p, calls } = await pagina({
+      aba: 'tag-envio',
       respostas: { 'POST /api/produto-cadastros': erro(409, { code: 'nome_repetido', mensagem: 'Já existe “.sp” em Tag de envio.' }) },
     })
     p.abrirCadastro()
-    assert.equal(p.cadTipo.value, 't1', 'começa no primeiro tipo')
-    p.cadTipo.value = 't2'
+    assert.equal(p.cadTipo.value, 't2')
     p.cadNome.value = '.sp'
     await p.salvarCadastro()
     assert.deepEqual(calls.at(-1), { url: '/api/produto-cadastros', method: 'POST', body: { tipo_id: 't2', nome: '.sp' } })
     assert.equal(p.cadErro.value, 'Já existe “.sp” em Tag de envio.')
     assert.equal(p.cadAberto.value, true, 'a janela fica aberta com o erro')
+    // sem nome nada vai ao servidor
+    const { p: q, calls: c2 } = await pagina({ aba: 'produtos-cor' })
+    q.abrirCadastro()
+    assert.equal(q.cadTipo.value, 'tcor')
+    await q.salvarCadastro()
+    assert.equal(q.cadErro.value, 'Escolha o tipo e digite o nome.')
+    assert.ok(!c2.some((c) => c.method === 'POST'))
+    q.cadNome.value = 'Azul'
+    await q.salvarCadastro()
+    assert.deepEqual(c2.find((c) => c.method === 'POST'), { url: '/api/produto-cadastros', method: 'POST', body: { tipo_id: 'tcor', nome: 'Azul' } })
+    assert.equal(q.cadAberto.value, false)
   }
   // lápis numa tag em uso: pergunta e reenvia com confirmar
   {
     let vez = 0
     const { p, calls } = await pagina({
+      aba: 'tag-envio',
       respostas: {
         'PATCH /api/produto-cadastros/c2': () => (vez++ === 0
           ? Promise.reject(erro(409, { code: 'tag_em_uso', produtos: 639, precisa_confirmar: true, mensagem: '639 produtos terminam com “.sp”.' }))
           : Promise.resolve({})),
       },
     })
-    p.abrirCadastro(CADS[1])
+    p.abrirCadastro(linhaDe('c2'))
+    assert.equal(p.cadTipo.value, 't2', 'o lápis abre no tipo da linha')
     p.cadNome.value = '.sp2'
     await p.salvarCadastro()
     assert.equal(p.cadAviso.value, '639 produtos terminam com “.sp”. Trocar mesmo assim?')
     await p.salvarCadastro(true)
     const patches = calls.filter((c) => c.method === 'PATCH')
     assert.deepEqual(patches.map((c) => c.body.confirmar), [false, true])
+    assert.deepEqual(patches[0].body, { tipo_id: 't2', nome: '.sp2', confirmar: false })
     assert.equal(p.cadAberto.value, false)
   }
   // lápis numa categoria em uso: a frase do servidor, nada de confirmar
@@ -304,7 +395,7 @@ async function pagina({ role = 'admin', respostas = {} } = {}) {
     const { p } = await pagina({
       respostas: { 'PATCH /api/produto-cadastros/c1': erro(409, { code: 'categoria_em_uso', produtos: 178, mensagem: '178 produtos usam a categoria “Celular”.' }) },
     })
-    p.abrirCadastro(CADS[0])
+    p.abrirCadastro(linhaDe('c1'))
     p.cadNome.value = 'Celulares'
     await p.salvarCadastro()
     assert.equal(p.cadAviso.value, null)
@@ -315,7 +406,7 @@ async function pagina({ role = 'admin', respostas = {} } = {}) {
     const { p, calls } = await pagina({
       respostas: { 'GET /api/produto-cadastros/c1/uso': { regra: 'categoria', produtos: 178, bloqueia: true, mensagem: '178 produtos usam a categoria “Celular”.' } },
     })
-    await p.pedirExclusao(CADS[0])
+    await p.pedirExclusao(linhaDe('c1'))
     assert.equal(p.excluindo.value.id, 'c1')
     assert.equal(p.excluirUso.value.bloqueia, true)
     assert.ok(!calls.some((c) => c.method === 'DELETE'), 'nada é excluído antes da confirmação')
@@ -323,37 +414,28 @@ async function pagina({ role = 'admin', respostas = {} } = {}) {
   }
   {
     const { p, calls } = await pagina({
+      aba: 'tag-envio',
       respostas: { 'GET /api/produto-cadastros/c2/uso': { regra: 'tag_envio', produtos: 639, bloqueia: false, mensagem: '639 produtos terminam com “.sp”.' } },
     })
-    await p.pedirExclusao(CADS[1])
+    await p.pedirExclusao(linhaDe('c2'))
     assert.equal(p.excluirUso.value.produtos, 639)
     await p.confirmarExclusao()
     assert.deepEqual(calls.filter((c) => c.method === 'DELETE').map((c) => c.url), ['/api/produto-cadastros/c2?confirmar=true'])
     assert.equal(p.excluindo.value, null)
   }
-  // M-107: tipo "Cor" (Tabela Produtos 2) — no menu Tipo do Produtos 2 (não no das Contas), POST
-  // de sempre; cor em uso só avisa (sem Excluir); renomear vai pelo PATCH de sempre
+  // M-107: tipo "Cor" — sub-aba Produtos cor; POST de sempre; cor em uso só avisa (sem Excluir);
+  // renomear vai pelo PATCH de sempre
   {
-    const COR = { id: 'tcor', nome: 'Cor', chave: 'cor', tabela: 'Produtos 2' }
-    const tipos = [TIPOS[0], TIPOS[1], COR, TIPOS[2], TIPOS[3]]
-    const verm = { id: 'k1', tipo_id: 'tcor', tipo_nome: 'Cor', tipo_chave: 'cor', nome: 'Vermelho', tabela: 'Produtos 2' }
+    const verm = cad('k1', 'tcor', 'Cor', 'cor', 'Vermelho')
     const uso = { regra: 'cor', produtos: 2, bloqueia: true, mensagem: '2 produtos usam a cor “Vermelho”. Troque a cor desses produtos antes: nenhum produto pode perder a cor.' }
     const { p, calls } = await pagina({
+      aba: 'produtos-cor',
       respostas: {
-        'GET /api/produto-cadastros': () => Promise.resolve({ tipos, cadastros: [...CADS, verm], centros_custo: CENTROS }),
+        'GET /api/produto-cadastros': () => Promise.resolve({ tipos: TIPOS, cadastros: [...CADS, verm], centros_custo: CENTROS }),
         'GET /api/produto-cadastros/k1/uso': uso,
       },
     })
-    p.abrirCadastro()
-    assert.deepEqual(p.tiposDoMenu.value.map((t) => t.nome), ['Categoria', 'Cor', 'Tag de envio'], 'Cor no menu do Produtos 2')
-    p.cadTipo.value = 'tcor'
-    p.cadNome.value = 'Azul'
-    await p.salvarCadastro()
-    assert.deepEqual(calls.find((c) => c.method === 'POST'), { url: '/api/produto-cadastros', method: 'POST', body: { tipo_id: 'tcor', nome: 'Azul' } })
-    p.abrirCadastro()
-    p.cadTabela.value = 'r-cel'
-    p.trocarTabela()
-    assert.ok(!p.tiposDoMenu.value.some((t) => t.id === 'tcor'), 'Cor não é tipo das Contas')
+    assert.deepEqual(p.linhasDaAba.value.map((c) => c.id), ['k1'])
     // lixeira da cor em uso: só avisa
     await p.pedirExclusao(verm)
     assert.deepEqual(p.excluirUso.value, uso)
@@ -365,54 +447,48 @@ async function pagina({ role = 'admin', respostas = {} } = {}) {
     assert.deepEqual(calls.find((c) => c.method === 'PATCH'), { url: '/api/produto-cadastros/k1', method: 'PATCH', body: { tipo_id: 'tcor', nome: 'Vermelho Fosco', confirmar: false } })
     assert.equal(p.cadErro.value, null)
   }
-  // M-122: tipo "Condição" (Tabela Produtos 2) com Avulso, Novo e Salvado (a 0522 cria) — as
-  // linhas "Produtos 2 | Condição | …" na ordem do servidor (entre Categoria de venda e Tag de
-  // envio), no menu Tipo do Produtos 2, POST de sempre; condição em uso só avisa (sem Excluir)
+  // M-122: tipo "Condição" — sub-aba Produtos condições (Avulso, Novo, Salvado em A–Z), POST de
+  // sempre; condição em uso só avisa (sem Excluir)
   {
-    const COND = { id: 'tcond', nome: 'Condição', chave: 'condicao', tabela: 'Produtos 2' }
-    const tipos = [TIPOS[0], TIPOS[1], COND, TIPOS[2], TIPOS[3]]
-    const conds = ['Avulso', 'Novo', 'Salvado'].map((nome, i) => ({ id: `q${i}`, tipo_id: 'tcond', tipo_nome: 'Condição', tipo_chave: 'condicao', nome, tabela: 'Produtos 2' }))
+    const conds = ['Salvado', 'Novo', 'Avulso'].map((nome, i) => cad(`q${i}`, 'tcond', 'Condição', 'condicao', nome))
     const uso = { regra: 'condicao', produtos: 1, bloqueia: true, mensagem: '1 produto usa a condição “Avulso”. Desmarque essa condição nesses produtos antes: nenhum produto pode perder a condição.' }
     const { p, calls } = await pagina({
+      aba: 'produtos-condicoes',
       respostas: {
-        'GET /api/produto-cadastros': () => Promise.resolve({ tipos, cadastros: [CADS[0], CADS[2], CADS[3], ...conds, CADS[1], CADS[4]], centros_custo: CENTROS }),
-        'GET /api/produto-cadastros/q0/uso': uso,
+        'GET /api/produto-cadastros': () => Promise.resolve({ tipos: TIPOS, cadastros: [linhaDe('c1'), ...conds, linhaDe('c2')], centros_custo: CENTROS }),
+        'GET /api/produto-cadastros/q2/uso': uso,
       },
     })
-    const linhas = p.linhasExcel().slice(1)
-    assert.deepEqual(linhas.slice(3, 6), [['Produtos 2', 'Condição', 'Avulso'], ['Produtos 2', 'Condição', 'Novo'], ['Produtos 2', 'Condição', 'Salvado']])
-    assert.deepEqual(linhas[6], ['Produtos 2', 'Tag de envio', '.sp'])
+    assert.deepEqual(p.linhasExcel(), [['Nome'], ['Avulso'], ['Novo'], ['Salvado']])
     p.abrirCadastro()
-    assert.deepEqual(p.tiposDoMenu.value.map((t) => t.nome), ['Categoria', 'Condição', 'Tag de envio'], 'Condição no menu do Produtos 2')
-    p.cadTipo.value = 'tcond'
+    assert.equal(p.cadTipo.value, 'tcond')
     p.cadNome.value = 'Usado'
     await p.salvarCadastro()
     assert.deepEqual(calls.find((c) => c.method === 'POST'), { url: '/api/produto-cadastros', method: 'POST', body: { tipo_id: 'tcond', nome: 'Usado' } })
-    await p.pedirExclusao(conds[0])
+    await p.pedirExclusao(conds[2])
     assert.deepEqual(p.excluirUso.value, uso)
     assert.ok(!calls.some((c) => c.method === 'DELETE'), 'condição em uso não é excluída')
   }
-  // M-75 + M-89: Novo cadastro de Categoria de venda — a Tabela "Contas Mala" escolhe o tipo e o
-  // centro de custo; vai para /categorias-venda; o limite (10 desde a M-93; era 5) mostra a
-  // frase do servidor como veio — a tela não tem número próprio
+  // M-75 + M-148: Novo cadastro na Categoria de venda — o menu Centro de custo (começa vazio) no
+  // lugar do Tipo; vai para /categorias-venda; o limite mostra a frase do servidor como veio
   {
     const limite = 'Este centro de custo já tem 10 categorias de venda.'
     const { p, calls } = await pagina({
+      aba: 'categoria-venda',
       respostas: { 'POST /api/produto-cadastros/categorias-venda': erro(409, { code: 'categoria_venda_limite', mensagem: limite }) },
     })
     p.abrirCadastro()
-    assert.equal(p.cadTabela.value, 'Produtos 2', 'começa na tabela Produtos 2')
-    // Categoria de venda sem tabela de Contas: nada vai ao servidor
-    p.cadTipo.value = 'tv'
+    assert.equal(p.cadEhVenda.value, true)
+    assert.equal(p.cadCentro.value, '', 'nenhum centro escolhido de início')
     p.cadNome.value = 'Mochilas'
     await p.salvarCadastro()
-    assert.equal(p.cadErro.value, 'Escolha a tabela.')
-    assert.ok(!calls.some((c) => c.method === 'POST'), 'sem tabela nada vai ao servidor')
-    p.cadTabela.value = 'r-mala'
-    p.trocarTabela()
-    assert.equal(p.cadTipo.value, 'tv', 'Contas … → Categoria de venda')
-    assert.equal(p.cadEhVenda.value, true)
-    assert.equal(p.cadCentro.value, 'r-mala', 'a tabela define o centro de custo')
+    assert.equal(p.cadErro.value, 'Escolha o centro de custo.')
+    assert.ok(!calls.some((c) => c.method === 'POST'), 'sem centro nada vai ao servidor')
+    p.cadCentro.value = 'r-mala'
+    p.cadNome.value = ''
+    await p.salvarCadastro()
+    assert.equal(p.cadErro.value, 'Digite o nome.')
+    p.cadNome.value = 'Mochilas'
     await p.salvarCadastro()
     assert.deepEqual(calls.at(-1), {
       url: '/api/produto-cadastros/categorias-venda',
@@ -421,30 +497,22 @@ async function pagina({ role = 'admin', respostas = {} } = {}) {
     })
     assert.equal(p.cadErro.value, limite)
     assert.equal(p.cadAberto.value, true)
-    // Voltar para Produtos 2 volta o Tipo para Categoria
-    p.cadTabela.value = 'Produtos 2'
-    p.trocarTabela()
-    assert.equal(p.cadTipo.value, 't1')
-    assert.equal(p.cadCentro.value, '')
   }
-  // M-89: o menu Tabela — Produtos 2 e as tabelas de Contas; o centro novo (Brinquedos, sem
-  // raiz) não tem tabela na aba Contas e não aparece
+  // M-148: o menu Centro de custo — os centros que recebem categoria de venda, pelo nome, em A–Z;
+  // o centro novo (Brinquedos, sem raiz) não tem tabela na aba Contas e não aparece
   {
-    const { p } = await pagina()
-    p.abrirCadastro()
-    assert.deepEqual(
-      p.tabelasDoMenu.value.map((t) => [t.id, t.nome]),
-      [['Produtos 2', 'Produtos 2'], ['r-cel', 'Contas Celular'], ['r-mala', 'Contas Mala']],
-    )
+    const { p } = await pagina({ aba: 'categoria-venda' })
+    assert.deepEqual(p.centrosDoMenu.value.map((t) => [t.id, t.nome]), [['r-cel', 'Celular'], ['r-mala', 'Mala']])
   }
   // M-75: lápis numa Categoria de venda — só o nome, pela rota dela; o centro só aparece;
   // a recusa do nome fixo aparece como veio
   {
     const fixo = '“Apple” não pode trocar de nome: outras partes do sistema procuram esta categoria pelo nome “Apple”.'
     const { p, calls } = await pagina({
+      aba: 'categoria-venda',
       respostas: { 'PATCH /api/produto-cadastros/categorias-venda/s1': erro(409, { code: 'categoria_venda_nome_fixo', mensagem: fixo }) },
     })
-    p.abrirCadastro(CADS[2])
+    p.abrirCadastro(linhaDe('s1'))
     assert.equal(p.cadEhVenda.value, true)
     assert.equal(p.cadCentro.value, '', 'no lápis o centro não é escolhido (só aparece)')
     p.cadNome.value = 'iPhone'
@@ -452,49 +520,30 @@ async function pagina({ role = 'admin', respostas = {} } = {}) {
     assert.deepEqual(calls.at(-1), { url: '/api/produto-cadastros/categorias-venda/s1', method: 'PATCH', body: { nome: 'iPhone' } })
     assert.equal(p.cadErro.value, fixo)
   }
-  // M-75: no lápis de uma Categoria comum, o menu de tipo não oferece Categoria de venda.
-  // M-89: o Tipo depende da Tabela (Produtos 2 → Categoria, Tag de envio; Contas … → Categoria
-  // de venda) e Tipo de conta não entra em menu nenhum
+  // M-75: no lápis de uma Categoria comum, o menu de tipo não oferece Categoria de venda
   {
     const { p } = await pagina()
-    p.abrirCadastro(CADS[0])
-    assert.deepEqual(p.tiposDoMenu.value.map((t) => t.id), ['t1', 't2'])
-    p.abrirCadastro(CADS[2])
-    assert.deepEqual(p.tiposDoMenu.value.map((t) => t.id), ['tv'])
-    p.abrirCadastro()
-    assert.deepEqual(p.tiposDoMenu.value.map((t) => t.id), ['t1', 't2'])
-    p.cadTabela.value = 'r-cel'
-    p.trocarTabela()
-    assert.deepEqual(p.tiposDoMenu.value.map((t) => t.id), ['tv'])
-  }
-  // M-89: Tipo de conta (Lojas) é só para ver — sem lápis nem lixeira
-  {
-    const { p, calls } = await pagina()
-    const conta = CADS[4]
-    assert.equal(p.podeMexer(conta), false)
-    assert.equal(p.podeMexer(CADS[0]), true)
-    assert.equal(p.podeMexer(CADS[2]), true)
-    p.abrirCadastro(conta)
-    assert.equal(p.cadAberto.value, false, 'o lápis não abre')
-    await p.pedirExclusao(conta)
-    assert.equal(p.excluindo.value, null, 'a lixeira não abre')
-    assert.ok(!calls.some((c) => c.url.includes('/uso')), 'nada vai ao servidor')
+    p.abrirCadastro(linhaDe('c1'))
+    assert.equal(p.cadEhVenda.value, false)
+    assert.deepEqual(p.tiposDoMenu.value.map((t) => t.id), ['t1', 'tcond', 'tcor', 't2'])
+    assert.equal(p.cadTipo.value, 't1')
   }
   // M-75: lixeira de Categoria de venda — uso pela rota dela; bloqueada (ex.: em uso sem destino
   // possível) não tem Excluir; livre, exclui sem confirmar=true
   {
     const doMeio = '“Apple” (Celular) está em uso: 1 produto da Tabela de Preços, e não há outra categoria de venda ativa em Celular para recebê-los.'
     const { p, calls } = await pagina({
+      aba: 'categoria-venda',
       respostas: {
         'GET /api/produto-cadastros/categorias-venda/s1/uso': { regra: 'categoria_venda', produtos: 0, bloqueia: true, mensagem: doMeio, precisa_destino: false, destinos: [], avisos: [] },
         'GET /api/produto-cadastros/categorias-venda/s2/uso': { regra: 'categoria_venda', produtos: 0, bloqueia: false, mensagem: null, precisa_destino: false, destinos: [], avisos: [] },
       },
     })
-    await p.pedirExclusao(CADS[2])
+    await p.pedirExclusao(linhaDe('s1'))
     assert.equal(p.excluirUso.value.bloqueia, true)
     assert.equal(p.excluirUso.value.mensagem, doMeio)
     assert.equal(p.precisaDestino.value, false, 'bloqueada não pede destino')
-    await p.pedirExclusao(CADS[3])
+    await p.pedirExclusao(linhaDe('s2'))
     await p.confirmarExclusao()
     assert.deepEqual(
       calls.filter((c) => c.method === 'DELETE').map((c) => c.url),
@@ -509,6 +558,7 @@ async function pagina({ role = 'admin', respostas = {} } = {}) {
       '264 produtos da tela Produtos ficam sem segmento.',
     ]
     const { p, calls } = await pagina({
+      aba: 'categoria-venda',
       respostas: {
         'GET /api/produto-cadastros/categorias-venda/s1/uso': {
           regra: 'categoria_venda', produtos: 0, bloqueia: false, mensagem: null, contas: 0,
@@ -516,7 +566,7 @@ async function pagina({ role = 'admin', respostas = {} } = {}) {
         },
       },
     })
-    await p.pedirExclusao(CADS[2])
+    await p.pedirExclusao(linhaDe('s1'))
     assert.equal(p.precisaDestino.value, false)
     assert.deepEqual(p.excluirUso.value.avisos, avisos)
     await p.confirmarExclusao()
@@ -531,6 +581,7 @@ async function pagina({ role = 'admin', respostas = {} } = {}) {
   {
     const emUso = '“Apple” (Celular) está em uso: 12 produtos da Tabela de Preços e 40 contas. Escolha para qual categoria de venda eles vão antes de excluir.'
     const { p, calls } = await pagina({
+      aba: 'categoria-venda',
       respostas: {
         'GET /api/produto-cadastros/categorias-venda/s1/uso': {
           regra: 'categoria_venda', produtos: 12, bloqueia: false, mensagem: emUso, contas: 40,
@@ -539,7 +590,7 @@ async function pagina({ role = 'admin', respostas = {} } = {}) {
         },
       },
     })
-    await p.pedirExclusao(CADS[2])
+    await p.pedirExclusao(linhaDe('s1'))
     assert.equal(p.precisaDestino.value, true)
     assert.equal(p.excluirUso.value.mensagem, emUso)
     assert.equal(p.textoTransferencia.value, null, 'sem destino, sem texto')
@@ -574,6 +625,7 @@ async function pagina({ role = 'admin', respostas = {} } = {}) {
   // M-90: só uma conta, sem produto da Tabela de Preços — singular e sem o texto dos preços
   {
     const { p } = await pagina({
+      aba: 'categoria-venda',
       respostas: {
         'GET /api/produto-cadastros/categorias-venda/s1/uso': {
           regra: 'categoria_venda', produtos: 0, bloqueia: false, mensagem: 'x', contas: 1,
@@ -582,7 +634,7 @@ async function pagina({ role = 'admin', respostas = {} } = {}) {
         },
       },
     })
-    await p.pedirExclusao(CADS[2])
+    await p.pedirExclusao(linhaDe('s1'))
     p.escolherDestino('d1')
     assert.equal(
       p.textoTransferencia.value,
@@ -598,8 +650,9 @@ async function pagina({ role = 'admin', respostas = {} } = {}) {
   // apagados, "Não dá para desfazer."), sem os textos da M-90; DELETE com ?destino_id=
   {
     const { p, calls } = await pagina({
+      aba: 'categoria-venda',
       respostas: {
-        'GET /api/produto-cadastros/categorias-venda/s1/uso': {
+        'GET /api/produto-cadastros/categorias-venda/s4/uso': {
           regra: 'categoria_venda', produtos: 11, bloqueia: false, mensagem: 'x', contas: 0,
           produtos_tela_produtos: 0, precisa_destino: true, centro_custo: 'Celular', avisos: [],
           destinos: [{ id: 'd1', nome: 'Acessórios' }, { id: 'd3', nome: 'Regular' }, { id: 'd4', nome: 'Robusto' }],
@@ -607,8 +660,7 @@ async function pagina({ role = 'admin', respostas = {} } = {}) {
         },
       },
     })
-    const diversos = { ...CADS[2], nome: 'Diversos' }
-    await p.pedirExclusao(diversos)
+    await p.pedirExclusao(linhaDe('s4'))
     assert.equal(p.doMeio.value, true)
     // Antes de escolher o destino: só as colunas e o apagar.
     assert.deepEqual(p.textosDoMeio.value, [
@@ -626,7 +678,7 @@ async function pagina({ role = 'admin', respostas = {} } = {}) {
     await p.confirmarExclusao()
     assert.deepEqual(
       calls.filter((c) => c.method === 'DELETE').map((c) => c.url),
-      ['/api/produto-cadastros/categorias-venda/s1?destino_id=d3'],
+      ['/api/produto-cadastros/categorias-venda/s4?destino_id=d3'],
     )
     // o desenho: a lista fica abaixo de "Transferir para" e os textos da M-90 somem no "do meio"
     assert.match(tpl, /v-if="textoTransferencia && !doMeio"/)
@@ -636,6 +688,7 @@ async function pagina({ role = 'admin', respostas = {} } = {}) {
   // M-91: do meio, sem uso — só uma coluna anda, uma conta; botão "Excluir" e DELETE simples
   {
     const { p, calls } = await pagina({
+      aba: 'categoria-venda',
       respostas: {
         'GET /api/produto-cadastros/categorias-venda/s1/uso': {
           regra: 'categoria_venda', produtos: 0, bloqueia: false, mensagem: null, contas: 0,
@@ -644,7 +697,7 @@ async function pagina({ role = 'admin', respostas = {} } = {}) {
         },
       },
     })
-    await p.pedirExclusao({ ...CADS[2], nome: '2' })
+    await p.pedirExclusao({ ...linhaDe('s1'), nome: '2' })
     assert.equal(p.precisaDestino.value, false)
     assert.deepEqual(p.textosDoMeio.value, [
       'Na aba Contas, a coluna “3” anda uma posição, levando a margem e o frete de cada conta.',
@@ -657,60 +710,57 @@ async function pagina({ role = 'admin', respostas = {} } = {}) {
       ['/api/produto-cadastros/categorias-venda/s1'],
     )
   }
-  // M-106: Layout ▾ — filtros de linha Tabela | Tipo | Nome (múltipla escolha)
+  // M-106 + M-148: Layout ▾ — um filtro por coluna da sub-aba (múltipla escolha): Nome; na
+  // Categoria de venda, Centro de custo e Nome
   {
     const { p } = await pagina()
     const ids = () => p.cadastrosVisiveis.value.map((c) => c.id)
-    assert.deepEqual(p.FILTROS_LAYOUT.map((f) => f.titulo), ['Tabela', 'Tipo', 'Nome'])
-    // as opções: valores da tabela inteira, sem repetir, em ordem alfabética
-    assert.deepEqual(p.opcoesFiltro.value.tabela, ['Contas Celular', 'Contas Mala', 'Lojas', 'Produtos 2'])
-    assert.deepEqual(p.opcoesFiltro.value.tipo, ['Categoria', 'Categoria de venda', 'Tag de envio', 'Tipo de conta'])
-    assert.equal(p.opcoesFiltro.value.nome.length, 4, '“Celular” aparece uma vez só')
-    assert.ok(p.opcoesFiltro.value.nome.includes('Queima de estoque'))
-    // começa tudo marcado = a tabela de hoje, sem a borda azul
+    assert.deepEqual(p.FILTROS_LAYOUT.value.map((f) => f.titulo), ['Nome'])
+    assert.deepEqual(p.opcoesFiltro.value.nome, ['acessórios', 'Celular'], 'só os nomes da sub-aba, em A–Z')
     assert.equal(p.filtroLigado.value, false)
-    assert.deepEqual(ids(), ['c1', 'c2', 's1', 's2', 'r-cel'])
-    // "Limpar" em Tipo: nenhuma linha passa
-    p.marcarFiltro('tipo', false)
+    assert.deepEqual(ids(), ['c3', 'c1'])
+    p.marcarFiltro('nome', false)
     assert.deepEqual(ids(), [])
     assert.equal(p.filtroLigado.value, true, 'filtro ligado: borda azul')
-    // Tipo só "Categoria de venda" e Tabela só "Contas Mala"
-    p.alternarFiltro('tipo', 'Categoria de venda', true)
-    assert.deepEqual(ids(), ['s1', 's2'])
-    p.marcarFiltro('tabela', false)
-    p.alternarFiltro('tabela', 'Contas Mala', true)
-    assert.deepEqual(ids(), ['s2'], 'Tabela e Tipo marcados ao mesmo tempo')
-    p.alternarFiltro('tabela', 'Contas Celular', true)
-    assert.deepEqual(ids(), ['s1', 's2'], 'vários valores no mesmo filtro')
-    // as opções de um filtro não mudam com o que está marcado nos outros
-    assert.equal(p.opcoesFiltro.value.tabela.length, 4)
-    assert.equal(p.opcoesFiltro.value.nome.length, 4)
-    // Nome desmarcado também tira a linha
-    p.alternarFiltro('nome', 'Queima de estoque', false)
-    assert.deepEqual(ids(), ['s1'])
-    assert.equal(p.marcado('nome', 'Queima de estoque'), false)
-    // o recarregar relê a tabela e mantém o que está marcado
+    p.alternarFiltro('nome', 'Celular', true)
+    assert.deepEqual(ids(), ['c1'])
+    // o Atualizar relê a tabela e mantém o que está marcado
     await p.load()
-    assert.deepEqual(ids(), ['s1'])
-    assert.equal(p.marcado('tabela', 'Lojas'), false)
-    // "Marcar todas" nos três: volta tudo
-    for (const f of p.FILTROS_LAYOUT) p.marcarFiltro(f.campo, true)
-    assert.deepEqual(ids(), ['c1', 'c2', 's1', 's2', 'r-cel'])
+    assert.deepEqual(ids(), ['c1'])
+    p.marcarFiltro('nome', true)
+    assert.deepEqual(ids(), ['c3', 'c1'])
     assert.equal(p.filtroLigado.value, false)
+  }
+  {
+    const { p } = await pagina({ aba: 'categoria-venda' })
+    const ids = () => p.cadastrosVisiveis.value.map((c) => c.id)
+    assert.deepEqual(p.FILTROS_LAYOUT.value.map((f) => f.titulo), ['Centro de custo', 'Nome'])
+    assert.deepEqual(p.opcoesFiltro.value.centro, ['Celular', 'Mala'])
+    assert.deepEqual(p.opcoesFiltro.value.nome, ['Apple', 'Diversos', 'Queima de estoque', 'Regular'])
+    assert.deepEqual(ids(), ['s1', 's4', 's2', 's3'])
+    p.marcarFiltro('centro', false)
+    p.alternarFiltro('centro', 'Mala', true)
+    assert.deepEqual(ids(), ['s2', 's3'])
+    p.alternarFiltro('nome', 'Queima de estoque', false)
+    assert.deepEqual(ids(), ['s3'], 'Centro de custo e Nome marcados ao mesmo tempo')
+    assert.equal(p.opcoesFiltro.value.nome.length, 4, 'as opções de um filtro não mudam com os outros')
+    for (const f of p.FILTROS_LAYOUT.value) p.marcarFiltro(f.campo, true)
+    assert.deepEqual(ids(), ['s1', 's4', 's2', 's3'])
   }
   // M-106: linha cadastrada depois com valor novo: entra no filtro já marcado
   {
     let lista = CADS
     const { p } = await pagina({
+      aba: 'tag-envio',
       respostas: { 'GET /api/produto-cadastros': () => Promise.resolve({ tipos: TIPOS, cadastros: lista, centros_custo: CENTROS }) },
     })
-    p.alternarFiltro('nome', 'Apple', false)
-    lista = [...CADS, { id: 'c9', tipo_id: 't2', tipo_nome: 'Tag de envio', tipo_chave: 'tag_envio', nome: '.rj', tabela: 'Produtos 2' }]
+    p.alternarFiltro('nome', '.sp', false)
+    lista = [...CADS, cad('c9', 't2', 'Tag de envio', 'tag_envio', '.am')]
     await p.load()
-    assert.ok(p.opcoesFiltro.value.nome.includes('.rj'))
-    assert.equal(p.marcado('nome', '.rj'), true)
-    assert.equal(p.marcado('nome', 'Apple'), false, 'o que estava desmarcado continua')
-    assert.deepEqual(p.cadastrosVisiveis.value.map((c) => c.id), ['c1', 'c2', 's2', 'r-cel', 'c9'])
+    assert.ok(p.opcoesFiltro.value.nome.includes('.am'))
+    assert.equal(p.marcado('nome', '.am'), true)
+    assert.equal(p.marcado('nome', '.sp'), false, 'o que estava desmarcado continua')
+    assert.deepEqual(p.cadastrosVisiveis.value.map((c) => c.id), ['c9', 'c4'])
   }
   console.log('cadastro-produtos-sfc: ok')
 })().catch((e) => { console.error(e); process.exit(1) })

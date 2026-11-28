@@ -56,6 +56,15 @@ export default defineNuxtConfig({
     // /devolucoes-novo antes de virar o /devolucoes — quem guardou o endereço
     // provisório cai no definitivo.
     '/devolucoes-novo': { redirect: '/devolucoes' },
+    // M-148 (28/11/2026): Cadastros virou grupo de sub-abas, cada uma em /cadastros/<sub-aba>
+    // (lib/navGroups, TABS_CADASTROS_GRUPO). Os endereços antigos levam à sub-aba; ao abrir o
+    // endereço (favorito, link de fora) a query vai junto — a volta do login da Shopee cai em
+    // /redes-sociais?shopee=… e chega a /cadastros/redes-sociais?shopee=…. /cadastros puro depende
+    // de quem entra (a primeira sub-aba que a pessoa vê): é a página pages/cadastros/index.vue.
+    '/marcas': { redirect: '/cadastros/marcas' },
+    '/redes-sociais': { redirect: '/cadastros/redes-sociais' },
+    '/cadastro-centro-custo': { redirect: '/cadastros/centro-custo' },
+    '/cadastro-produtos': { redirect: '/cadastros/produtos-categoria' },
   },
   app: {
     head: {

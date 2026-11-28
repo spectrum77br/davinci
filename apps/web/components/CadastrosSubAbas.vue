@@ -1,0 +1,13 @@
+<script setup lang="ts">
+// M-148 (Harry 28/11/2026): a segunda fileira do grupo Cadastros — as 11 sub-abas de
+// TABS_CADASTROS_GRUPO (lib/navGroups), em A–Z, logo abaixo da primeira fileira
+// (<RouteTabs :tabs="TABS_CADASTROS" />) em cada tela do grupo. Mesmo desenho da primeira
+// fileira (o RouteTabs sem `sub`): o `sub` é a barra sublinhada que as abas de Integrações usam,
+// e o pedido mandou não mexer nela. Cada pessoa vê só as sub-abas das telas que já via; com uma
+// só, a fileira some (como toda barra de abas).
+import { TABS_CADASTROS_GRUPO } from '~/lib/navGroups'
+</script>
+
+<template>
+  <RouteTabs :tabs="TABS_CADASTROS_GRUPO" aria-label="Sub-abas de Cadastros" data-subabas-cadastros />
+</template>
