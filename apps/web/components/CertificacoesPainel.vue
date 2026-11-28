@@ -23,6 +23,14 @@
 // certificação, sem a tag ("dg019" vale para dg019.ra, dg019.sp…). Salva ao
 // sair do campo; SKU que já está em outra certificação não grava e avisa onde
 // está; SKU que não existe em produto nenhum grava e avisa.
+// M-144 (28/11/2026): saem da tela e do Excel a coluna SKU, a Garantia (meses)
+// e a frase laranja de falha da consulta automática. O vínculo continua
+// guardado (financeiro_suprimento_skus) e valendo; desde a M-142 ele é
+// escolhido no cadastro do produto (Produtos 2 › Certificado). A tela ainda
+// recebe os códigos (row.skus), só para o aviso da lixeira, e não manda `skus`
+// em chamada nenhuma: gravar outro campo nunca mexe nos códigos ligados. A
+// garantia continua guardada e a regra que a passa aos produtos não muda. A
+// tabela (não os cartões) ganhou as letras da Tabela de Preços.
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ChevronDown, Download, ExternalLink, Loader2, Paperclip, Plus, RefreshCw, Trash2, X } from 'lucide-vue-next'
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
@@ -117,9 +125,11 @@ type Row = {
   inmetro_consultado_em: string | null
   inmetro_encontrado: boolean | null
   // Garantia (meses) do certificado (06/11/2026): vale para todos os produtos
-  // dele na Tabela de Preços. null = não define; 0 = sem garantia.
+  // dele na Tabela de Preços. null = não define; 0 = sem garantia. Desde a
+  // M-144 fora da tela (o dado e a regra continuam no servidor).
   garantia_meses: number | null
-  // Coluna SKU (M-69): os SKUs sem a tag, em ordem ("dg017", "dg018").
+  // Os códigos ligados, sem a tag, em ordem ("dg017", "dg018"). Desde a M-144
+  // só para o aviso da lixeira ("ligada a N produtos"); nunca volta ao servidor.
   skus?: string[]
 }
 
@@ -131,26 +141,18 @@ const exporting = ref(false)
 const adding = ref(false)
 const synchronizing = ref(false)
 const anatelStatus = ref<AnatelStatus | null>(null)
-const statusError = ref<string | null>(null)
 const syncMessage = ref<string | null>(null)
 const synchronizingInmetro = ref(false)
 const inmetroStatus = ref<AnatelStatus | null>(null)
-const inmetroStatusError = ref<string | null>(null)
 const inmetroSyncMessage = ref<string | null>(null)
 const inmetroSyncError = ref<string | null>(null)
 const selectedRow = ref<Row | null>(null)
 const detailsDialog = ref<HTMLDialogElement | null>(null)
 const rowBusy = reactive<Record<string, boolean>>({})
-// Coluna SKU (M-69) gravando nesta linha. O Atualizar e o Excel esperam a
-// gravação terminar (skusEmVoo) em vez de perder o clique: quem digita o SKU
-// e clica direto no Excel sai do campo (grava) e o mesmo clique baixa.
-const skusSalvando = reactive<Record<string, boolean>>({})
-// A gravação de cada linha: resolve true quando gravou, false quando não.
-const skusEmVoo = new Map<string, Promise<boolean>>()
 const busy = computed(() => loading.value || exporting.value || adding.value || synchronizing.value || synchronizingInmetro.value)
 // PDF anexando/baixando ou linha excluindo: aí os botões da barra travam.
+// (M-144: com a coluna SKU saiu a espera do SKU gravando; só sobra isto.)
 const linhaOcupada = computed(() => Object.values(rowBusy).some(Boolean))
-const hasBusyRow = computed(() => linhaOcupada.value || Object.values(skusSalvando).some(Boolean))
 const canAttach = computed(() => auth.isAdmin || Boolean(auth.user?.permissions?.financeiro_suprimentos?.edit))
 const autosave = createCertificacoesAutosave(
   (id, patch) => api(`/api/financeiro/suprimentos/${id}`, { method: 'PATCH', body: patch }),
@@ -160,8 +162,8 @@ onBeforeUnmount(() => { void autosave.flush().catch(() => {}) })
 
 // Layout ▾ (M-67): caixas para mostrar ou esconder colunas da tabela, como o
 // Layout da Tabela de Preços (marcada = aparece; tudo marcado no começo;
-// lembrado neste navegador). Produto, SKU (M-69), Nome comercial,
-// Certificado, Validade, Garantia e PDF do certificado ficam sempre à mostra.
+// lembrado neste navegador). Produto, Nome comercial, Certificado, Validade
+// e PDF do certificado ficam sempre à mostra (M-144: SKU e Garantia saíram).
 // O menu mostra só a caixa e o nome. O Excel leva só as colunas à mostra.
 const COLUNAS_LAYOUT = [
   { chave: 'modelo', rotulo: 'Modelo' },
@@ -189,10 +191,10 @@ function lerColunasOcultas(texto: string | null): string[] {
   return [...new Set((texto || '').split(',').map((s) => s.trim()).filter((s) => validas.has(s)))]
 }
 
-// Colunas da tabela (o colspan da linha "Nenhuma certificação"): as 11 menos
+// Colunas da tabela (o colspan da linha "Nenhuma certificação"): as 9 menos
 // as escondidas, mais a lixeira de quem pode excluir (M-68: saiu o Início;
-// M-69: entrou o SKU).
-const totalColunas = computed(() => 11 - colunasOcultas.value.length + (canDelete.value ? 1 : 0))
+// M-69: entrou o SKU; M-144: saíram o SKU e a Garantia (meses)).
+const totalColunas = computed(() => 9 - colunasOcultas.value.length + (canDelete.value ? 1 : 0))
 
 // Lidas só depois de montar (no servidor não há localStorage).
 function lerPreferencia(chave: string): string | null {
@@ -252,21 +254,24 @@ const INMETRO_SOURCE_URL = 'http://www.inmetro.gov.br/prodcert/'
 const OFFICIAL_FIELDS = new Set<keyof Row>(['modelo', 'nome_comercial', 'certificado', 'numero', 'inicio', 'fim'])
 const INMETRO_IDENTITY_FIELDS = new Set<keyof Row>(['modelo', 'certificado', 'numero'])
 
+// A situação da consulta automática (rota /status): a janela dos dados da
+// fonte usa a empresa e o CNPJ dela. M-144: a frase laranja de falha saiu da
+// tela, nas duas variações (a consulta falhou / não deu para ler a situação);
+// sem resposta, fica a situação lida antes. O registro da falha no servidor
+// (log, certificacoes_sync_state e /status) continua.
 async function loadAnatelStatus() {
   try {
     anatelStatus.value = await api<AnatelStatus>('/api/financeiro/suprimentos/anatel/status')
-    statusError.value = null
   } catch {
-    statusError.value = 'Não foi possível consultar a atualização automática da Anatel. Tente atualizar em instantes.'
+    /* fica a situação lida antes */
   }
 }
 
 async function loadInmetroStatus() {
   try {
     inmetroStatus.value = await api<AnatelStatus>('/api/financeiro/suprimentos/inmetro/status')
-    inmetroStatusError.value = null
   } catch {
-    inmetroStatusError.value = 'Não foi possível consultar a atualização automática do Inmetro. Tente atualizar em instantes.'
+    /* fica a situação lida antes */
   }
 }
 
@@ -286,7 +291,7 @@ async function reloadData(source?: 'anatel' | 'inmetro') {
 // `limparAviso = false` (M-66): o Atualizar ▾ relê a lista depois das
 // consultas sem apagar o aviso de erro que uma consulta deixou.
 async function load(limparAviso = true) {
-  if (busy.value || hasBusyRow.value) return
+  if (busy.value || linhaOcupada.value) return
   loading.value = true
   if (limparAviso) errorText.value = null
   try {
@@ -307,95 +312,11 @@ function scheduleSave(row: Row, field: keyof Row, value: any) {
   autosave.schedule(row.id, field, value)
 }
 
-// Garantia (meses) do certificado (06/11/2026, Eduardo: "em certificações
-// adicione o campo garantia, e aí ele passa a mudar de acordo com o
-// certificado"). Mudar aqui muda a Garantia (meses) de TODOS os produtos deste
-// certificado na Tabela de Preços (o servidor grava a vigência e recalcula as
-// garantias). Por isso salva no @change (ao sair do campo), não a cada tecla.
-// Vazio = o certificado não define (os produtos ficam com o deles); inteiro
-// de 0 a 120 (0 = sem garantia); o resto não salva e avisa. O campo é texto
-// (inputmode numérico), como a Garantia da Tabela de Preços: o type="number"
-// entrega "" para "12e" ou "doze", e isso apagaria a garantia do certificado.
-const GARANTIA_MESES_MAX = 120
-function lerGarantiaMeses(raw: string): number | null | undefined {
-  const t = raw.trim()
-  if (!t) return null
-  if (!/^\d+$/.test(t)) return undefined
-  const n = parseInt(t, 10)
-  return n <= GARANTIA_MESES_MAX ? n : undefined
-}
-function salvarGarantia(row: Row, raw: string) {
-  const n = lerGarantiaMeses(raw)
-  if (n === undefined) {
-    errorText.value = `Garantia: prazo inválido ("${raw}") — use um número inteiro de meses, de 0 (sem garantia) a ${GARANTIA_MESES_MAX}, ou deixe vazio.`
-    return
-  }
-  if (errorText.value?.startsWith('Garantia:')) errorText.value = null
-  if ((row.garantia_meses ?? null) === n) return
-  scheduleSave(row, 'garantia_meses', n)
-}
-
-// ── Coluna SKU (M-69) ──────────────────────────────────────────────────
-// Mostrada como "dg017, dg018, dg019". Salva ao sair do campo (ou Enter),
-// direto, sem esperar o salvamento automático das outras células: a resposta
-// diz o que ficou gravado (sem a tag, sem repetidos, em ordem). SKU que já
-// está em outra certificação: o servidor não grava nada (409) e a célula
-// volta ao que era. SKU que não existe em produto nenhum: grava e avisa.
-const avisoSkus = ref<string | null>(null)
-function textoSkus(row: Row): string {
-  return (row.skus || []).join(', ')
-}
-function salvarSkus(row: Row, el: HTMLInputElement): Promise<boolean> {
-  const anterior = textoSkus(row)
-  if (!canEdit.value || busy.value || rowBusy[row.id] || skusSalvando[row.id]) {
-    el.value = anterior
-    return Promise.resolve(false)
-  }
-  const texto = el.value
-  if (texto.trim() === anterior) return Promise.resolve(true)
-  skusSalvando[row.id] = true
-  const gravando = gravarSkus(row, el, anterior, texto)
-  skusEmVoo.set(row.id, gravando)
-  return gravando
-}
-async function gravarSkus(row: Row, el: HTMLInputElement, anterior: string, texto: string): Promise<boolean> {
-  try {
-    // As outras edições desta linha vão antes (a ordem fica a da tela).
-    await autosave.flushRow(row.id)
-    const salvo = await api<Row>(`/api/financeiro/suprimentos/${row.id}`, { method: 'PATCH', body: { skus: texto } })
-    row.skus = salvo.skus || []
-    el.value = textoSkus(row)
-    const avisos = (salvo as Row & { avisos?: string[] }).avisos || []
-    avisoSkus.value = avisos.length ? `SKU: ${avisos.join('; ')}. Foi gravado assim mesmo.` : null
-    if (errorText.value?.startsWith('SKU:')) errorText.value = null
-    return true
-  } catch (e: any) {
-    el.value = anterior
-    const detalhe = e?.data?.detail
-    errorText.value = detalhe?.code === 'sku_em_outro_certificado'
-      ? `SKU: ${detalhe.message}. Nada foi gravado.`
-      : 'SKU: não foi possível salvar. Tente novamente.'
-    return false
-  } finally {
-    delete skusSalvando[row.id]
-    skusEmVoo.delete(row.id)
-  }
-}
-// O Atualizar e o Excel esperam os SKUs que estão gravando. false = algum não
-// gravou: quem chamou para aí, e o aviso do SKU fica na tela.
-async function esperarSkus(): Promise<boolean> {
-  let gravou = true
-  while (skusEmVoo.size) {
-    for (const ok of await Promise.all([...skusEmVoo.values()])) gravou = gravou && ok
-  }
-  return gravou
-}
-
 // Devolve false quando não deu para salvar as edições pendentes (o Atualizar ▾
 // para aí, para não reler a lista por cima delas). `recarregar = false`: quem
 // chamou relê a lista inteira no fim (Atualizar ▾).
 async function syncAnatel(recarregar = true): Promise<boolean> {
-  if (!canAttach.value || busy.value || hasBusyRow.value) return false
+  if (!canAttach.value || busy.value || linhaOcupada.value) return false
   synchronizing.value = true
   errorText.value = null
   syncMessage.value = null
@@ -499,7 +420,7 @@ function officialSituationClass(row: Row) {
 
 // Mesmo contrato do syncAnatel (devolve false se as edições não foram salvas).
 async function syncInmetro(recarregar = true): Promise<boolean> {
-  if (!canAttach.value || busy.value || hasBusyRow.value) return false
+  if (!canAttach.value || busy.value || linhaOcupada.value) return false
   synchronizingInmetro.value = true
   inmetroSyncError.value = null
   inmetroSyncMessage.value = null
@@ -560,9 +481,6 @@ function abrirMenuAtualizar(aberto: boolean) {
 async function executarAtualizar() {
   if (busy.value || linhaOcupada.value) return
   menuAtualizarAberto.value = false
-  // O SKU que acabou de ser digitado grava antes; se não gravou, para aqui.
-  if (skusEmVoo.size && !(await esperarSkus())) return
-  if (busy.value || hasBusyRow.value) return
   const anatel = canAttach.value && atualizarAnatel.value
   const inmetro = canAttach.value && atualizarInmetro.value
   // As mensagens da vez anterior saem; as desta vez ficam até a próxima.
@@ -574,22 +492,6 @@ async function executarAtualizar() {
   if (inmetro && !(await syncInmetro(false))) return
   await load(false)
 }
-
-// Aviso de falha da consulta diária (M-66): uma linha só, abaixo da barra, e
-// só quando a última tentativa falhou ou não deu para ler a situação (some
-// quando a consulta volta a funcionar). É o único aviso de que o robô parou.
-const avisoFalhaConsulta = computed(() => {
-  const orgaos: string[] = []
-  if (!statusError.value && anatelStatus.value?.erro) orgaos.push('à Anatel')
-  if (!inmetroStatusError.value && inmetroStatus.value?.erro) orgaos.push('ao Inmetro')
-  const partes: string[] = []
-  if (orgaos.length) {
-    partes.push(`A última tentativa de consulta ${orgaos.join(' e ')} falhou. Os dados anteriores foram preservados; o sistema tentará novamente automaticamente.`)
-  }
-  if (statusError.value) partes.push(statusError.value)
-  if (inmetroStatusError.value) partes.push(inmetroStatusError.value)
-  return partes.join(' ')
-})
 
 function formatTimestamp(value: string | null | undefined) {
   if (!value) return 'Ainda não realizada'
@@ -629,9 +531,17 @@ async function addRow() {
     adding.value = false
   }
 }
+// Lixeira (M-144): com códigos ligados (a coluna SKU saiu da tela), avisa a quantos
+// produtos ela está ligada antes de excluir; só exclui se a pessoa confirmar.
+// Sem código ligado, a pergunta de sempre. No servidor nada muda.
+function perguntaExcluir(row: Row): string {
+  const n = row.skus?.length ?? 0
+  if (!n) return 'Excluir esta certificação?'
+  return `Esta certificação está ligada a ${n} ${n === 1 ? 'produto' : 'produtos'}. Excluir esta certificação?`
+}
 async function removeRow(row: Row) {
   if (!canDelete.value || isLinked(row) || busy.value || rowBusy[row.id]) return
-  if (!confirm('Excluir esta certificação?')) return
+  if (!confirm(perguntaExcluir(row))) return
   rowBusy[row.id] = true
   try {
     await autosave.flushRow(row.id)
@@ -663,11 +573,10 @@ async function downloadPdf(path: string, filename: string) {
 
 // Excel (M-67, no lugar do "Baixar tabela em PDF"): todas as linhas da lista,
 // na ordem da tela, com as colunas à mostra (Layout), na ordem da tabela.
-// Validade vai como data; Valor e Garantia (meses) como número; vazio fica em
-// branco. "PDF do certificado" leva o nome do arquivo anexado. M-68: o Início
-// saiu (não está mais na tela), Fim virou Validade e o Certificado sai com o
-// nome da tela ("Anatel"). M-69: o SKU vai logo depois do Produto ("dg017,
-// dg018"), como na tela.
+// Validade vai como data; Valor como número; vazio fica em branco. "PDF do
+// certificado" leva o nome do arquivo anexado. M-68: o Início saiu (não está
+// mais na tela), Fim virou Validade e o Certificado sai com o nome da tela
+// ("Anatel"). M-144: saíram o SKU e a Garantia (meses), como na tela.
 function linhasExcel(): CelulaPlanilha[][] {
   const numero = (v: unknown): number | '' => {
     if (v == null || v === '') return ''
@@ -675,22 +584,22 @@ function linhasExcel(): CelulaPlanilha[][] {
     return Number.isFinite(n) ? n : ''
   }
   const data = (v: string | null): CelulaPlanilha => (v ? { data: v } : '')
-  const cab: CelulaPlanilha[] = ['Produto', 'SKU']
+  const cab: CelulaPlanilha[] = ['Produto']
   if (mostraColuna('modelo')) cab.push('Modelo')
   cab.push('Nome comercial', 'Certificado')
   if (mostraColuna('numero')) cab.push('Número')
   if (mostraColuna('valor')) cab.push('Valor')
-  cab.push('Validade', 'Garantia (meses)')
+  cab.push('Validade')
   if (mostraColuna('situacao')) cab.push('Situação oficial')
   cab.push('PDF do certificado')
   const linhas: CelulaPlanilha[][] = [cab]
   for (const row of rows.value) {
-    const l: CelulaPlanilha[] = [row.produto ?? '', textoSkus(row)]
+    const l: CelulaPlanilha[] = [row.produto ?? '']
     if (mostraColuna('modelo')) l.push(row.modelo ?? '')
     l.push(row.nome_comercial ?? '', rotuloCertificado(row.certificado))
     if (mostraColuna('numero')) l.push(row.numero ?? '')
     if (mostraColuna('valor')) l.push(numero(row.valor))
-    l.push(data(row.fim), numero(row.garantia_meses))
+    l.push(data(row.fim))
     if (mostraColuna('situacao')) l.push(officialSituation(row))
     l.push(row.tem_pdf ? (row.pdf_nome || 'Sim') : '')
     linhas.push(l)
@@ -704,14 +613,11 @@ function hojeIso(): string {
 }
 
 // Antes de baixar, salva as edições pendentes (a planilha sai com o que está na tela).
-// O SKU que acabou de ser digitado também: o clique espera ele gravar; se não
-// gravou (ex.: já está em outra certificação), não baixa e o aviso do SKU fica.
 async function exportTable() {
   if (busy.value || linhaOcupada.value) return
   exporting.value = true
   errorText.value = null
   try {
-    if (skusEmVoo.size && !(await esperarSkus())) return
     try {
       await autosave.flush()
     } catch {
@@ -910,13 +816,10 @@ function rowStatusClass(row: Row): string {
       </button>
     </div>
 
-    <!-- Uma linha só, e só quando a consulta diária falhou (M-66). -->
-    <p v-if="avisoFalhaConsulta" role="status" class="truncate text-xs text-amber-700 dark:text-amber-400" :title="avisoFalhaConsulta" data-aviso-falha-consulta>
-      {{ avisoFalhaConsulta }}
-    </p>
+    <!-- M-144: saiu a frase laranja de falha da consulta automática (M-66).
+         Ficam o resultado e os erros do Atualizar. -->
     <p v-if="syncMessage" role="status" class="text-xs text-muted-foreground">{{ syncMessage }}</p>
     <p v-if="inmetroSyncMessage" role="status" class="text-xs text-muted-foreground">{{ inmetroSyncMessage }}</p>
-    <p v-if="avisoSkus" role="status" class="text-xs text-amber-700 dark:text-amber-400" data-aviso-skus>{{ avisoSkus }}</p>
     <p v-if="inmetroSyncError" role="alert" class="text-sm text-destructive">{{ inmetroSyncError }}</p>
     <div v-if="errorText" role="alert" class="text-sm text-destructive">{{ errorText }}</div>
 
@@ -930,9 +833,7 @@ function rowStatusClass(row: Row): string {
           <span class="rounded-md bg-muted px-2 py-1 text-xs">{{ rotuloCertificado(row.certificado) || 'Não informado' }}</span>
         </div>
         <dl class="mt-3 space-y-2 text-xs">
-          <div class="flex justify-between gap-3"><dt class="text-muted-foreground">SKU</dt><dd class="break-words text-right" data-cartao-skus>{{ textoSkus(row) || '—' }}</dd></div>
           <div class="flex justify-between gap-3"><dt class="text-muted-foreground">Validade</dt><dd class="text-right font-medium">{{ formatDate(row.fim) }}</dd></div>
-          <div class="flex justify-between gap-3"><dt class="text-muted-foreground">Garantia</dt><dd class="text-right">{{ row.garantia_meses == null ? 'Não definida' : row.garantia_meses === 0 ? 'Sem garantia' : `${row.garantia_meses} ${row.garantia_meses === 1 ? 'mês' : 'meses'}` }}</dd></div>
           <div v-if="officialSituation(row)" class="flex justify-between gap-3"><dt class="text-muted-foreground">Situação oficial</dt><dd class="text-right" :class="officialSituationClass(row)">{{ officialSituation(row) }}</dd></div>
         </dl>
         <p v-if="isMissingSource(row)" class="mt-2 text-xs text-amber-700 dark:text-amber-400">Não localizado na última consulta · dados anteriores</p>
@@ -955,20 +856,20 @@ function rowStatusClass(row: Row): string {
       <p v-if="!loading && !rows.length" class="py-6 text-center text-sm text-muted-foreground">Nenhuma certificação cadastrada.</p>
     </section>
     <div class="border overflow-x-auto" :class="mobileTableMode ? '' : 'hidden lg:block'">
+      <!-- M-144: letras da Tabela de Preços só nesta tabela (os cartões ficam
+           como estavam): cabeçalho cinza claro, 11px, peso 600, sem maiúsculas;
+           linhas de 34px; larguras mínimas em Produto, Modelo, Nome comercial,
+           Número e Valor (sem espaço, a tabela rola para o lado). -->
       <table class="grid-table w-full text-xs border-collapse">
         <thead>
-          <tr class="bg-emerald-800 text-white text-[10px] uppercase tracking-wide">
-            <th class="text-left">Produto</th>
-            <th class="text-left" data-col-skus
-              title="SKUs dos produtos deste certificado, sem a tag (dg019 vale para dg019.ra, dg019.sp…), separados por vírgula. Um SKU fica num certificado só.">SKU</th>
-            <th v-if="mostraColuna('modelo')" class="text-left">Modelo</th>
-            <th class="text-left">Nome comercial</th>
+          <tr class="bg-muted text-foreground text-[11px]">
+            <th class="text-left min-w-[150px]">Produto</th>
+            <th v-if="mostraColuna('modelo')" class="text-left min-w-[110px]">Modelo</th>
+            <th class="text-left min-w-[160px]">Nome comercial</th>
             <th class="text-center">Certificado</th>
-            <th v-if="mostraColuna('numero')" class="text-left">Número</th>
-            <th v-if="mostraColuna('valor')" class="text-right">Valor</th>
+            <th v-if="mostraColuna('numero')" class="text-left min-w-[140px]">Número</th>
+            <th v-if="mostraColuna('valor')" class="text-right min-w-[92px]">Valor</th>
             <th class="text-left">Validade</th>
-            <th class="text-right" data-col-garantia-meses
-              title="Prazo da garantia, em meses (0 = sem garantia). Mudar aqui muda a Garantia (meses) de todos os produtos deste certificado na Tabela de Preços. Vazio = o certificado não define (cada produto fica com o seu).">Garantia (meses)</th>
             <th v-if="mostraColuna('situacao')" class="text-left">Situação oficial</th>
             <th class="text-left">PDF do certificado</th>
             <th v-if="canDelete" class="w-8"></th>
@@ -981,19 +882,11 @@ function rowStatusClass(row: Row): string {
             </td>
           </tr>
           <tr v-for="row in rows" :key="row.id"
-            class="even:bg-muted/10 hover:bg-amber-50/40 dark:hover:bg-amber-900/10"
+            class="h-[34px] even:bg-muted/10 hover:bg-amber-50/40 dark:hover:bg-amber-900/10"
             :class="rowStatusClass(row)">
             <td>
               <input class="cell-input" :value="row.produto ?? ''" :disabled="!canEdit || busy || rowBusy[row.id]"
                 @input="(e) => scheduleSave(row, 'produto', (e.target as HTMLInputElement).value)" />
-            </td>
-            <td class="skus-cell">
-              <!-- SKU (M-69): salva ao sair do campo (ou Enter). -->
-              <input class="cell-input" :value="textoSkus(row)" :disabled="!canEdit || busy || rowBusy[row.id] || skusSalvando[row.id]"
-                placeholder="—" data-cert-skus
-                :title="textoSkus(row) || 'SKUs sem a tag (ex.: dg017, dg018), separados por vírgula'"
-                :aria-label="`SKUs de ${row.produto || 'certificação'}`"
-                @change="(e) => salvarSkus(row, e.target as HTMLInputElement)" />
             </td>
             <td v-if="mostraColuna('modelo')">
               <input class="cell-input" :value="row.modelo ?? ''" :disabled="!canEdit || busy || rowBusy[row.id]"
@@ -1053,17 +946,11 @@ function rowStatusClass(row: Row): string {
                 :title="fieldSourceTitle(row, 'fim')"
                 @input="(e) => scheduleSave(row, 'fim', (e.target as HTMLInputElement).value || null)" />
             </td>
-            <td>
-              <input type="text" inputmode="numeric" placeholder="—" class="cell-input text-right"
-                :value="row.garantia_meses ?? ''" :disabled="!canEdit || busy || rowBusy[row.id]"
-                title="Vale para todos os produtos deste certificado na Tabela de Preços (0 = sem garantia; vazio = não define)."
-                data-cert-garantia
-                @change="(e) => salvarGarantia(row, (e.target as HTMLInputElement).value)" />
-            </td>
             <td v-if="mostraColuna('situacao')" class="official-status-cell">
               <!-- M-68: só órgão + situação; clicar abre os dados da fonte. Os
-                   avisos da linha viraram selos curtos (texto completo no title). -->
-              <div class="flex flex-wrap items-center gap-1.5">
+                   avisos da linha viraram selos curtos (texto completo no title).
+                   M-144: tudo numa linha só. -->
+              <div class="flex flex-nowrap items-center gap-1.5">
                 <button v-if="officialSituation(row)" type="button" class="situacao-link" :class="officialSituationClass(row)"
                   data-situacao-oficial :title="officialSituationTitle(row)"
                   :aria-label="`Ver dados de ${officialSource(row)} de ${row.produto || row.numero}`"
@@ -1167,8 +1054,10 @@ function rowStatusClass(row: Row): string {
 </template>
 
 <style scoped>
-/* Mesmo visual do Consórcio: header verde, células compactas, inputs
-   editáveis com fundo amarelo claro. */
+/* Células compactas. M-144: as letras da Tabela de Preços no lugar do visual
+   do Consórcio (cabeçalho verde em maiúsculas e caixas amareladas): cabeçalho
+   cinza claro (bg-muted no <tr>), 11px, peso 600; caixas de 12px e 24px de
+   altura, fundo branco, borda fina e raio de 4px. */
 .grid-table th,
 .grid-table td {
   border: 1px solid hsl(var(--border));
@@ -1176,19 +1065,17 @@ function rowStatusClass(row: Row): string {
   white-space: nowrap;
 }
 .grid-table thead th {
-  border-color: rgba(255, 255, 255, 0.15);
   font-weight: 600;
 }
 .cell-input {
   width: 100%;
-  border: 0;
-  background: rgb(254 252 232 / 0.6);
-  padding: 2px 4px;
-  font-size: 11px;
+  height: 24px;
+  border: 1px solid hsl(var(--border));
+  border-radius: 4px;
+  background: hsl(var(--background));
+  padding: 0 4px;
+  font-size: 12px;
   color: inherit;
-}
-:global(.dark) .cell-input {
-  background: rgb(120 53 15 / 0.15);
 }
 .cell-input:focus {
   outline: 1px solid hsl(var(--primary));
@@ -1202,32 +1089,27 @@ function rowStatusClass(row: Row): string {
 .cell-input:read-only {
   background: transparent;
 }
-/* SKU (M-69): a lista pode ser longa; o title mostra tudo. */
-.grid-table .skus-cell {
-  min-width: 130px;
-  max-width: 220px;
-}
+/* Situação oficial: numa linha só (M-144); sem espaço, a tabela rola para o lado. */
 .grid-table .official-status-cell {
   min-width: 170px;
-  max-width: 270px;
-  white-space: normal;
 }
-/* Certificado (M-68): só o nome, centralizado; clicar abre as caixas. */
+/* Certificado (M-68): só o nome, centralizado; clicar abre as caixas.
+   M-144: a mesma caixa das outras células. */
 .cert-cell {
-  display: block;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   width: 100%;
-  min-height: 18px;
-  padding: 2px 4px;
-  font-size: 11px;
-  text-align: center;
+  height: 24px;
+  border: 1px solid hsl(var(--border));
+  border-radius: 4px;
+  padding: 0 4px;
+  font-size: 12px;
   color: inherit;
 }
 button.cert-cell {
   cursor: pointer;
-  background: rgb(254 252 232 / 0.6);
-}
-:global(.dark) button.cert-cell {
-  background: rgb(120 53 15 / 0.15);
+  background: hsl(var(--background));
 }
 button.cert-cell:disabled {
   cursor: not-allowed;

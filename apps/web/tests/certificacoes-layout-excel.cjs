@@ -48,9 +48,16 @@ function caixas(html) {
 }
 
 // M-68: o Início saiu da tela (e do Excel) e o Fim virou Validade.
-// M-69: o SKU vai logo depois do Produto (sempre à mostra).
-const CAB_TUDO = ['Produto', 'SKU', 'Modelo', 'Nome comercial', 'Certificado', 'Número', 'Valor', 'Validade',
-  'Garantia (meses)', 'Situação oficial', 'PDF do certificado']
+// M-69: o SKU ia logo depois do Produto. M-144: saíram o SKU e a Garantia (meses).
+const CAB_TUDO = ['Produto', 'Modelo', 'Nome comercial', 'Certificado', 'Número', 'Valor', 'Validade',
+  'Situação oficial', 'PDF do certificado']
+// Os títulos que o Layout mostra/esconde (M-144: com a largura mínima).
+const TH = {
+  modelo: '<th class="text-left min-w-[110px]">Modelo</th>',
+  numero: '<th class="text-left min-w-[140px]">Número</th>',
+  valor: '<th class="text-right min-w-[92px]">Valor</th>',
+  situacao: '<th class="text-left">Situação oficial</th>',
+}
 
 async function run() {
   // ---------- lib: datas viram data de verdade no Excel
@@ -76,14 +83,13 @@ async function run() {
     mounted[0]()
     s.rows.value = [row()]
     assert.deepEqual(s.colunasOcultas.value, [])
-    assert.equal(s.totalColunas.value, 12, '11 colunas + lixeira')
+    assert.equal(s.totalColunas.value, 10, '9 colunas + lixeira')
     const html = await render(s)
     assert.deepEqual(caixas(html), [['modelo', true], ['numero', true], ['valor', true], ['situacao', true]])
     const ini = html.indexOf('data-menu-layout-certificacoes')
     const menu = html.slice(ini, html.indexOf('</div>', ini)).replace(/<[^>]*>/g, '').replace(/^[^>]*>/, '')
     assert.equal(menu.replace(/\s+/g, ''), 'ModeloNúmeroValorSituação', 'menu sem descrição nem rodapé')
-    for (const th of ['<th class="text-left">Modelo</th>', '<th class="text-left">Número</th>',
-      '<th class="text-right">Valor</th>', '<th class="text-left">Situação oficial</th>']) {
+    for (const th of Object.values(TH)) {
       assert.ok(html.includes(th), th)
     }
     assert.match(html, /data-acao="layout-certificacoes"/)
@@ -108,10 +114,10 @@ async function run() {
     assert.deepEqual(s.colunasOcultas.value, ['valor'])
     assert.equal(ls.store['certificacoes.colunasOcultas'], 'valor', 'lembrado no navegador')
     const html = await render(s)
-    assert.ok(!html.includes('<th class="text-right">Valor</th>'), 'coluna Valor some')
+    assert.ok(!html.includes(TH.valor), 'coluna Valor some')
     assert.doesNotMatch(html, /<input type="number"/, 'célula do Valor some')
     const controls = html.match(/<(?:input|select)\b[^>]*class="cell-input\b[^"]*"[^>]*>/g)
-    assert.equal(controls.length, 7, 'os 8 campos editáveis menos o Valor')
+    assert.equal(controls.length, 5, 'os 6 campos editáveis menos o Valor')
     assert.deepEqual(caixas(html), [['modelo', true], ['numero', true], ['valor', false], ['situacao', true]])
     // Marcar de novo volta.
     s.alternarColuna('valor')
@@ -126,13 +132,13 @@ async function run() {
     const { state: s, mounted } = page({ isAdmin: false, user: { permissions: { financeiro_suprimentos: { view: true } } } }, { localStorage: ls })
     mounted[0]()
     assert.deepEqual(s.colunasOcultas.value, ['situacao', 'modelo'])
-    assert.equal(s.totalColunas.value, 9, '11 - 2, sem lixeira')
+    assert.equal(s.totalColunas.value, 7, '9 - 2, sem lixeira')
     s.rows.value = []
     const html = await render(s)
-    assert.match(html, /<td colspan="9"[^>]*>\s*Nenhuma certificação/)
-    assert.ok(!html.includes('<th class="text-left">Modelo</th>'))
-    assert.ok(!html.includes('<th class="text-left">Situação oficial</th>'))
-    assert.ok(html.includes('<th class="text-left">Número</th>'))
+    assert.match(html, /<td colspan="7"[^>]*>\s*Nenhuma certificação/)
+    assert.ok(!html.includes(TH.modelo))
+    assert.ok(!html.includes(TH.situacao))
+    assert.ok(html.includes(TH.numero))
   }
 
   // ---------- Layout: navegador sem armazenamento não quebra
@@ -155,20 +161,21 @@ async function run() {
     assert.equal(planilhas.length, 1)
     assert.equal(planilhas[0].aba, 'Certificações')
     // M-68: Certificado com o nome da tela; Situação de linha manual em branco.
+    // M-144: sem o SKU e a Garantia (meses), mesmo com códigos ligados e garantia.
     assert.deepEqual(planilhas[0].linhas, [
       CAB_TUDO,
-      ['Telefone', '', 'USM003', 'Modelo comercial', 'Anatel', '07197-26-18234', 53000, { data: '2028-07-30' },
-        '', '', 'certificado.pdf'],
-      ['Fone', 'dg017, dg018', 'USM003', 'Modelo comercial', 'Anatel', '07197-26-18234', 1234.5, { data: '2027-01-15' },
-        12, '', ''],
+      ['Telefone', 'USM003', 'Modelo comercial', 'Anatel', '07197-26-18234', 53000, { data: '2028-07-30' },
+        '', 'certificado.pdf'],
+      ['Fone', 'USM003', 'Modelo comercial', 'Anatel', '07197-26-18234', 1234.5, { data: '2027-01-15' },
+        '', ''],
     ])
     assert.equal(baixados.length, 1)
     assert.match(baixados[0], /^certificacoes-\d{4}-\d{2}-\d{2}\.xlsx$/)
     const sheet = abrirZip(planilhas[0].bytes)['xl/worksheets/sheet1.xml']
-    assert.ok(sheet.includes('<c r="G2"><v>53000</v></c>'), 'Valor como número')
-    assert.ok(sheet.includes(`<c r="H2" s="2"><v>${X.serialDaData('2028-07-30')}</v></c>`), 'Validade como data')
+    assert.ok(sheet.includes('<c r="F2"><v>53000</v></c>'), 'Valor como número')
+    assert.ok(sheet.includes(`<c r="G2" s="2"><v>${X.serialDaData('2028-07-30')}</v></c>`), 'Validade como data')
     assert.ok(!sheet.includes(`<v>${X.serialDaData('2026-07-30')}</v>`), 'sem o Início')
-    assert.ok(sheet.includes('<c r="I3"><v>12</v></c>'), 'Garantia como número')
+    assert.ok(!sheet.includes('<v>12</v>'), 'sem a Garantia')
   }
 
   // ---------- Excel: sem a coluna Valor quando ela está desmarcada (exemplo do pedido)
@@ -182,13 +189,13 @@ async function run() {
     assert.deepEqual(cab, CAB_TUDO.filter((c) => c !== 'Valor'))
     assert.ok(!linha.includes(53000))
     const sheet = abrirZip(planilhas[0].bytes)['xl/worksheets/sheet1.xml']
-    assert.ok(sheet.includes(`<c r="G2" s="2"><v>${X.serialDaData('2028-07-30')}</v></c>`), 'Validade sobe para a coluna G')
+    assert.ok(sheet.includes(`<c r="F2" s="2"><v>${X.serialDaData('2028-07-30')}</v></c>`), 'Validade sobe para a coluna F')
     // Escondendo as quatro: só as colunas fixas.
     s.alternarColuna('modelo')
     s.alternarColuna('numero')
     s.alternarColuna('situacao')
     await s.exportTable()
-    assert.deepEqual(planilhas[1].linhas[0], ['Produto', 'SKU', 'Nome comercial', 'Certificado', 'Validade', 'Garantia (meses)', 'PDF do certificado'])
+    assert.deepEqual(planilhas[1].linhas[0], ['Produto', 'Nome comercial', 'Certificado', 'Validade', 'PDF do certificado'])
   }
 
   // ---------- Excel: salva as edições pendentes antes e sai com elas

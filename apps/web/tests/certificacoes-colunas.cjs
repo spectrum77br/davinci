@@ -7,6 +7,10 @@
 // - Situação oficial: só órgão + situação; manual = em branco; cadastro
 //   editado = a situação da fonte; sem "Ver" (clicar no texto abre a janela);
 //   "não localizado" e "observações" viram selos curtos com o texto no title.
+// M-144 (28/11/2026): saem as colunas SKU e Garantia (meses); a tabela ganha
+// as letras da Tabela de Preços (cabeçalho cinza claro de 11px, peso 600, sem
+// maiúsculas; linhas de 34px; caixas de 12px e 24px, fundo branco, borda fina
+// e raio de 4px) e larguras mínimas; Situação oficial numa linha só.
 // Usa o page()/render() de certificacoes-anatel.cjs (o <script setup> de
 // verdade com api falsa).
 const assert = require('node:assert/strict')
@@ -14,8 +18,15 @@ const fs = require('node:fs')
 const path = require('node:path')
 const { page, row, source, render, settle } = require('./certificacoes-anatel.cjs')
 
-const template = fs.readFileSync(path.join(__dirname, '../components/CertificacoesPainel.vue'), 'utf8')
-  .split('<template>')[1]
+const fonte = fs.readFileSync(path.join(__dirname, '../components/CertificacoesPainel.vue'), 'utf8')
+const template = fonte.split('<template>')[1]
+const estilo = fonte.slice(fonte.indexOf('<style scoped>'))
+// O bloco CSS de um seletor (a primeira vez que ele aparece sozinho).
+const regra = (seletor) => {
+  const m = estilo.match(new RegExp(`(?:^|\\n)${seletor.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\{([^}]*)\\}`))
+  assert.ok(m, `regra ${seletor}`)
+  return m[1]
+}
 const semComentarios = (html) => html.replace(/<!--[\s\S]*?-->/g, '')
 
 // Os <th> da tabela, em ordem: [texto, classe].
@@ -36,22 +47,67 @@ async function run() {
     const { state: s } = page()
     s.rows.value = [row()]
     const html = semComentarios(await render(s))
-    // M-69: o SKU entrou entre Produto e Modelo.
+    // M-69: o SKU entrou entre Produto e Modelo; M-144: saíram o SKU e a Garantia (meses).
     assert.deepEqual(cabecalhos(html).map(([t]) => t), [
-      'Produto', 'SKU', 'Modelo', 'Nome comercial', 'Certificado', 'Número', 'Valor', 'Validade',
-      'Garantia (meses)', 'Situação oficial', 'PDF do certificado', '',
+      'Produto', 'Modelo', 'Nome comercial', 'Certificado', 'Número', 'Valor', 'Validade',
+      'Situação oficial', 'PDF do certificado', '',
     ])
-    assert.equal(cabecalhos(html)[4][1], 'text-center', 'título do Certificado centralizado')
-    assert.equal(s.totalColunas.value, 12, '11 colunas + lixeira')
+    assert.equal(cabecalhos(html)[3][1], 'text-center', 'título do Certificado centralizado')
+    assert.equal(s.totalColunas.value, 10, '9 colunas + lixeira')
     assert.doesNotMatch(html, /<th[^>]*>\s*(Início|Fim)\s*<\/th>/)
     assert.doesNotMatch(html, /type="date"[^>]*value="2026-07-30"/, 'a data de Início não aparece na tabela')
     assert.match(html, /type="date"[^>]*value="2028-07-30"/, 'a Validade continua editável')
     assert.doesNotMatch(html, /<select/, 'Certificado sem a setinha (não é mais caixa de seleção)')
     // O dado do Início continua na linha (só saiu da tela).
     assert.equal(s.rows.value[0].inicio, '2026-07-30')
-    // Lista vazia: o colspan acompanha (11 + lixeira).
+    // Lista vazia: o colspan acompanha (9 + lixeira).
     s.rows.value = []
-    assert.match(await render(s), /<td colspan="12"[^>]*>\s*Nenhuma certificação/)
+    assert.match(await render(s), /<td colspan="10"[^>]*>\s*Nenhuma certificação/)
+  }
+
+  // ---------- M-144: letras da Tabela de Preços, só nesta tabela
+  {
+    const { state: s } = page()
+    s.rows.value = [row(), row({ id: 'two', anatel_numero: 'X1', anatel_dados: source({ alertas: ['Modelo repetido.'] }), anatel_encontrado: true })]
+    const html = semComentarios(await render(s))
+    const thead = html.slice(html.indexOf('<thead>'), html.indexOf('</thead>'))
+    // Cabeçalho: cinza claro (bg-muted), letra rgb(15,23,41) (= --foreground), 11px, sem maiúsculas.
+    assert.match(thead, /<thead><tr class="bg-muted text-foreground text-\[11px\]">/)
+    assert.doesNotMatch(thead, /emerald|text-white|uppercase|tracking-wide|text-\[10px\]/)
+    assert.match(regra('.grid-table thead th'), /font-weight: 600;/)
+    assert.doesNotMatch(regra('.grid-table thead th'), /border-color/, 'a borda branca do cabeçalho verde saiu')
+    // Larguras mínimas (sem espaço, a tabela rola para o lado).
+    const minimo = Object.fromEntries(cabecalhos(html).map(([t, c]) => [t, (c.match(/min-w-\[(\d+)px\]/) || [])[1]]))
+    assert.deepEqual(
+      ['Produto', 'Modelo', 'Nome comercial', 'Número', 'Valor'].map((t) => [t, minimo[t]]),
+      [['Produto', '150'], ['Modelo', '110'], ['Nome comercial', '160'], ['Número', '140'], ['Valor', '92']],
+    )
+    assert.match(template, /<div class="border overflow-x-auto"[^>]*>\s*(<!--[\s\S]*?-->\s*)?<table class="grid-table w-full/, 'a tabela rola para o lado')
+    // Linhas de 34px.
+    const linhas = html.match(/<tr class="h-\[34px\] [^"]*"/g) || []
+    assert.equal(linhas.length, 2, 'todas as linhas com 34px')
+    // Caixas: 12px, 24px, fundo branco (--background), borda fina (--border = rgb(229,231,235)), raio 4px.
+    for (const seletor of ['.cell-input', '.cert-cell']) {
+      const r = regra(seletor)
+      assert.match(r, /height: 24px;/, seletor)
+      assert.match(r, /font-size: 12px;/, seletor)
+      assert.match(r, /border: 1px solid hsl\(var\(--border\)\);/, seletor)
+      assert.match(r, /border-radius: 4px;/, seletor)
+    }
+    assert.match(regra('.cell-input'), /background: hsl\(var\(--background\)\);/)
+    assert.match(regra('button.cert-cell'), /background: hsl\(var\(--background\)\);/)
+    assert.doesNotMatch(estilo, /rgb\(254 252 232/, 'sem o fundo amarelado')
+    // Situação oficial numa linha só (com o selo ao lado).
+    assert.doesNotMatch(regra('.grid-table .official-status-cell'), /white-space: normal|max-width/)
+    const situacao = html.match(/<td class="official-status-cell"><div class="([^"]*)">/g) || []
+    assert.equal(situacao.length, 2)
+    for (const d of situacao) assert.match(d, /flex flex-nowrap items-center/)
+    // Os cartões do celular ficam como estavam.
+    assert.match(html, /<article class="min-w-0 rounded-xl border p-3"/)
+    assert.match(html, /<span class="rounded-md bg-muted px-2 py-1 text-xs">Anatel<\/span>/)
+    // Resumo, Cotação e Frete (na Importação) continuam com o cabeçalho verde.
+    const importacao = fs.readFileSync(path.join(__dirname, '../pages/importacao.vue'), 'utf8')
+    assert.equal((importacao.match(/<tr class="bg-emerald-800 text-white text-\[10px\] uppercase tracking-wide">/g) || []).length, 3)
   }
 
   // ---------- Certificado: só o nome, centralizado; vazio = "—" cinza

@@ -30,10 +30,10 @@ async function run() {
     await loading
     assert.equal(s.rows.value.length, 1)
     assert.equal(s.errorText.value, null)
-    assert.equal(s.statusError.value, null)
-    assert.match(s.inmetroStatusError.value, /Inmetro/)
     assert.equal(s.anatelStatus.value.ultimo_sucesso_em, '2026-09-14T13:00:00Z')
-    assert.equal(s.inmetroStatus.value.ultimo_sucesso_em, '2026-09-13T19:00:00Z')
+    assert.equal(s.inmetroStatus.value.ultimo_sucesso_em, '2026-09-13T19:00:00Z', 'o Inmetro fora fica com a situação lida antes')
+    // M-144: sem a frase laranja de falha.
+    assert.doesNotMatch(await render(s), /atualização automática/)
   }
   {
     const { state: s, calls } = page()
@@ -43,8 +43,7 @@ async function run() {
     calls.find(c => c.url.endsWith('/anatel/status')).reject(new Error('offline'))
     calls.find(c => c.url.endsWith('/inmetro/status')).resolve(status({ source_updated_at: null }))
     await loading
-    assert.match(s.statusError.value, /Anatel/)
-    assert.equal(s.inmetroStatusError.value, null)
+    assert.equal(s.anatelStatus.value, null, 'a Anatel fora não inventa situação')
     assert.equal(s.rows.value.length, 1)
     assert.equal(s.inmetroStatus.value.source_updated_at, null)
     assert.doesNotMatch(await render(s), /Base publicada em/)
@@ -131,7 +130,7 @@ async function run() {
     assert.doesNotMatch(s.officialSituationClass(s.selectedRow.value), /emerald/)
     const html = await render(s)
     const controls = html.match(/<(?:input|select)\b[^>]*class="cell-input\b[^"]*"[^>]*>/g)
-    assert.equal(controls.length, 8, 'Produto, SKU, Modelo, Nome comercial, Número, Valor, Validade e Garantia (meses)')
+    assert.equal(controls.length, 6, 'Produto, Modelo, Nome comercial, Número, Valor e Validade (M-144: sem SKU e Garantia)')
     for (const control of controls) assert.doesNotMatch(control, /readonly|disabled/)
     const dialog = html.slice(html.indexOf('<dialog'))
     assert.match(dialog, /MODERNA-0069\/25/)
@@ -167,7 +166,6 @@ async function run() {
     calls[1].resolve(status({ erro: 'private source detail' }))
     await syncing
     assert.equal(s.rows.value.length, 1)
-    assert.equal(s.statusError.value, null)
     assert.equal(s.errorText.value, null)
     assert.match(s.inmetroSyncError.value, /dados anteriores foram preservados/)
     assert.doesNotMatch(await render(s), /private source detail/)
@@ -183,7 +181,6 @@ async function run() {
     await syncing
     assert.equal(s.rows.value.length, 1)
     assert.match(s.inmetroSyncError.value, /Tente atualizar novamente/)
-    assert.match(s.inmetroStatusError.value, /Inmetro/)
     assert.equal(s.busy.value, false)
   }
   {
@@ -237,7 +234,7 @@ async function run() {
     assert.deepEqual(current, before)
     const html = await render(s)
     const controls = html.match(/<(?:input|select)\b[^>]*class="cell-input\b[^"]*"[^>]*>/g)
-    assert.equal(controls.length, 8, 'Produto, SKU, Modelo, Nome comercial, Número, Valor, Validade e Garantia (meses)')
+    assert.equal(controls.length, 6, 'Produto, Modelo, Nome comercial, Número, Valor e Validade (M-144: sem SKU e Garantia)')
     for (const control of controls) assert.match(control, /disabled/)
     assert.doesNotMatch(html, /Atualizar Inmetro|Atualizar agora/)
     assert.doesNotMatch(html, /data-campo="atualizar-inmetro"/, 'quem só vê não consulta o Inmetro')

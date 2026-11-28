@@ -23,32 +23,32 @@ new Function('exports', transpile(fs.readFileSync(path.join(__dirname, '../lib/p
 const pageScript = descriptor.scriptSetup.content.replace(/^import .*$/gm, '').replace('await load()', '').replace(/^defineProps.*$/m, '')
 const exportsForTest = `return {
   embutido: false,
-  rows, mobileTableMode, loading, errorText, statusError, syncMessage, exporting, adding, synchronizing,
-  anatelStatus, selectedRow, detailsDialog, rowBusy, busy, hasBusyRow, canEdit, canDelete, canAttach,
-  inmetroStatus, inmetroStatusError, inmetroSyncMessage, inmetroSyncError, synchronizingInmetro,
+  rows, mobileTableMode, loading, errorText, syncMessage, exporting, adding, synchronizing,
+  anatelStatus, selectedRow, detailsDialog, rowBusy, busy, canEdit, canDelete, canAttach,
+  inmetroStatus, inmetroSyncMessage, inmetroSyncError, synchronizingInmetro,
   CERT_OPTIONS, ANATEL_SOURCE_URL, INMETRO_SOURCE_URL, scheduleSave, syncAnatel, syncInmetro,
   exportTable, load, loadAnatelStatus, loadInmetroStatus,
   menuAtualizarAberto, atualizarAnatel, atualizarInmetro, atualizandoAlgo, rotuloAtualizar,
-  abrirMenuAtualizar, executarAtualizar, avisoFalhaConsulta,
+  abrirMenuAtualizar, executarAtualizar,
   valorCertificado, rotuloCertificado, menuCertificado, abrirMenuCertificado, escolherCertificado,
-  attachPdf, addRow, removeRow, downloadCertificate, rowStatusClass, officialSituation,
+  attachPdf, addRow, removeRow, perguntaExcluir, downloadCertificate, rowStatusClass, officialSituation,
   officialSituationClass, officialSituationTitle, isLinked, isOfficialField, hasManualOfficialFields, officialSource, officialData,
   isMissingSource, officialAlerts, fieldSourceTitle, openDetails, formatTimestamp, formatDate, formatCnpj,
-  GARANTIA_MESES_MAX, lerGarantiaMeses, salvarGarantia,
   COLUNAS_LAYOUT, CHAVE_COLUNAS_OCULTAS, colunasOcultas, mostraColuna, alternarColuna, lerColunasOcultas,
-  totalColunas, linhasExcel,
-  skusSalvando, avisoSkus, textoSkus, salvarSkus, linhaOcupada, esperarSkus
+  totalColunas, linhasExcel, linhaOcupada
 }`
 
 // `opcoes.localStorage`: o armazenamento falso do navegador (Layout, M-67).
 // `mounted`: os onMounted do componente (o teste chama quando quiser).
 // `planilhas`: cada .xlsx gerado ({ linhas, aba, bytes }); `baixados`: os nomes dos arquivos baixados.
+// `opcoes.confirm`: a resposta da pergunta do navegador (padrão: sim); `perguntas`: o que foi perguntado.
 function page(auth = { isAdmin: true }, opcoes = {}) {
   const calls = []
   const downloads = []
   const mounted = []
   const planilhas = []
   const baixados = []
+  const perguntas = []
   const timers = new Map()
   let nextId = 0
   const fakeTimeout = fn => { timers.set(++nextId, fn); return nextId }
@@ -71,7 +71,8 @@ function page(auth = { isAdmin: true }, opcoes = {}) {
       },
       body: { appendChild() {} },
     },
-    { createObjectURL: () => 'blob:test', revokeObjectURL() {} }, fakeTimeout, () => true,
+    { createObjectURL: () => 'blob:test', revokeObjectURL() {} }, fakeTimeout,
+    (texto) => { perguntas.push(texto); return opcoes.confirm ? opcoes.confirm(texto) : true },
     fn => { mounted.push(fn) }, Vue.watch,
     (linhas, aba) => {
       const bytes = planilha.gerarXlsx(linhas, aba)
@@ -80,7 +81,7 @@ function page(auth = { isAdmin: true }, opcoes = {}) {
     },
     planilha.TIPO_XLSX, opcoes.localStorage,
   )
-  return { state, calls, downloads, mounted, planilhas, baixados }
+  return { state, calls, downloads, mounted, planilhas, baixados, perguntas }
 }
 const settle = () => new Promise(setImmediate)
 const row = (values = {}) => ({
@@ -193,7 +194,8 @@ async function run() {
     assert.equal(s.rows.value.length, 1)
     assert.equal(s.anatelStatus.value.ultimo_sucesso_em, '2026-09-14T13:00:00Z')
     assert.match(s.errorText.value, /dados anteriores foram preservados/)
-    assert.match(s.statusError.value, /Tente atualizar/)
+    // M-144: não ler a situação não põe frase nenhuma na tela.
+    assert.doesNotMatch(await render(s), /atualização automática/)
   }
   {
     const { state: s, calls } = page()
@@ -258,7 +260,7 @@ async function run() {
     s.selectedRow.value = saved
     const html = await render(s)
     const controls = html.match(/<(?:input|select)\b[^>]*class="cell-input\b[^"]*"[^>]*>/g)
-    assert.equal(controls.length, 8, 'Produto, SKU, Modelo, Nome comercial, Número, Valor, Validade e Garantia (meses)')
+    assert.equal(controls.length, 6, 'Produto, Modelo, Nome comercial, Número, Valor e Validade (M-144: sem SKU e Garantia)')
     for (const control of controls) assert.doesNotMatch(control, /readonly|disabled/)
     const certificado = html.match(/<button[^>]*class="cert-cell"[^>]*data-cert-certificado[^>]*>/)
     assert.ok(certificado, 'Certificado é um botão para quem edita')
@@ -275,10 +277,9 @@ async function run() {
     const current = row({ anatel_numero: '07197-26-18234', anatel_dados: source() })
     const previous = structuredClone(current)
     s.rows.value = [current]
-    for (const field of ['produto', 'modelo', 'nome_comercial', 'certificado', 'numero', 'valor', 'inicio', 'fim', 'garantia_meses']) {
+    for (const field of ['produto', 'modelo', 'nome_comercial', 'certificado', 'numero', 'valor', 'inicio', 'fim']) {
       s.scheduleSave(current, field, 'unauthorized change')
     }
-    s.salvarGarantia(current, '12')
     await s.syncAnatel()
     assert.equal(calls.length, 0)
     assert.deepEqual(current, previous)
@@ -288,7 +289,7 @@ async function run() {
     assert.doesNotMatch(html, /Baixar tabela em PDF/)
     assert.match(html, /Baixar PDF de Telefone/)
     const controls = html.match(/<(?:input|select)\b[^>]*class="cell-input\b[^"]*"[^>]*>/g)
-    assert.equal(controls.length, 8, 'Produto, SKU, Modelo, Nome comercial, Número, Valor, Validade e Garantia (meses)')
+    assert.equal(controls.length, 6, 'Produto, Modelo, Nome comercial, Número, Valor e Validade (M-144: sem SKU e Garantia)')
     for (const control of controls) assert.match(control, /disabled/)
     // Quem só vê: o Certificado é só texto, sem menu.
     assert.match(html, /<span class="cert-cell" data-cert-certificado><span>Anatel<\/span><\/span>/)
@@ -353,58 +354,31 @@ async function run() {
     assert.equal(calls.length, 0)
   }
   {
-    // Garantia (meses) do certificado (06/11/2026): salva ao sair do campo;
-    // vazio = não define (null); 0..120; o resto avisa e não salva. Vale para
-    // todos os produtos do certificado (quem propaga é o servidor).
-    const { state: s, calls } = page()
-    const current = row({ anatel_numero: '07197-26-18234', anatel_dados: source() })
+    // M-144 (28/11/2026): a Garantia (meses) saiu da tabela, do cartão do
+    // celular e do Excel. O dado continua na linha (o servidor guarda e passa
+    // a garantia aos produtos) e gravar outro campo não manda a garantia nem
+    // os códigos ligados.
+    const { state: s, calls, planilhas } = page()
+    const current = row({ garantia_meses: 18, skus: ['dg115'] })
     s.rows.value = [current]
-    assert.equal(s.lerGarantiaMeses(''), null)
-    assert.equal(s.lerGarantiaMeses(' 0 '), 0, '0 = sem garantia (não é vazio)')
-    assert.equal(s.lerGarantiaMeses('120'), 120)
-    for (const ruim of ['121', '-1', '12.5', '1e2', 'abc', '12e', '12 meses', 'doze']) assert.equal(s.lerGarantiaMeses(ruim), undefined, ruim)
-    s.salvarGarantia(current, '121')
-    assert.match(s.errorText.value, /^Garantia: prazo inválido \("121"\)/)
-    assert.equal(current.garantia_meses, null, 'inválido não muda a linha')
-    // Revisão de 06/11/2026: texto digitado chega como texto (o campo não é
-    // type="number", que entregaria "" e apagaria a garantia).
-    current.garantia_meses = 6
-    s.salvarGarantia(current, '12e')
-    assert.match(s.errorText.value, /^Garantia: prazo inválido \("12e"\)/)
-    assert.equal(current.garantia_meses, 6, '"12e" não apaga a garantia')
-    current.garantia_meses = null
-    s.salvarGarantia(current, '12')
-    assert.equal(s.errorText.value, null, 'o valor certo limpa o aviso')
-    assert.equal(current.garantia_meses, 12)
-    assert.deepEqual(current.campos_manuais, ['garantia_meses'])
-    s.salvarGarantia(current, '12')  // igual: nada novo
+    const html = (await render(s)).replace(/<!--[\s\S]*?-->/g, '')
+    assert.doesNotMatch(html, /Garantia/, 'nem título, nem caixa, nem cartão')
+    assert.doesNotMatch(html, /data-col-garantia-meses|data-cert-garantia/)
+    assert.doesNotMatch(html, /18 meses/)
+    s.scheduleSave(current, 'produto', 'Telefone novo')
     const loading = s.load()
     assert.equal(calls.length, 1)
-    assert.equal(calls[0].url, `/api/financeiro/suprimentos/${current.id}`)
-    assert.deepEqual(calls[0].options.body, { garantia_meses: 12 })
+    assert.deepEqual(calls[0].options.body, { produto: 'Telefone novo' }, 'só o campo mexido')
     calls[0].resolve({ ...current })
     await settle()
-    calls.find(c => c.url === '/api/financeiro/suprimentos').resolve([{ ...current }])
+    calls.find(c => c.url === '/api/financeiro/suprimentos').resolve([{ ...current, produto: 'Telefone novo' }])
     calls.find(c => c.url.endsWith('/anatel/status')).resolve(status())
     calls.find(c => c.url.endsWith('/inmetro/status')).resolve(status())
     await loading
-    // Apagar = null (o certificado deixa de definir; os produtos ficam como estão).
-    s.salvarGarantia(s.rows.value[0], '')
-    assert.equal(s.rows.value[0].garantia_meses, null)
-    // Campo editado à mão que não é da fonte oficial: não marca "Cadastro editado".
-    assert.doesNotMatch(s.officialSituation(s.rows.value[0]), /Cadastro editado/)
-    const html = await render(s)
-    assert.match(html, /<th class="text-right" data-col-garantia-meses[^>]*title="Prazo da garantia, em meses \(0 = sem garantia\)\. Mudar aqui muda a Garantia \(meses\) de todos os produtos deste certificado na Tabela de Preços\.[^"]*"[^>]*>Garantia \(meses\)<\/th>/)
-    const cell = html.match(/<input[^>]*data-cert-garantia[^>]*>/)
-    assert.ok(cell, 'célula da garantia')
-    assert.match(cell[0], /type="text"/)
-    assert.match(cell[0], /inputmode="numeric"/)
-    assert.doesNotMatch(cell[0], /type="number"/, 'number entrega "" para "12e" e apagaria a garantia')
-    // Cartão do celular mostra a garantia.
-    s.rows.value[0].garantia_meses = 0
-    assert.match(await render(s), /<dt class="text-muted-foreground">Garantia<\/dt><dd class="text-right">Sem garantia<\/dd>/)
-    s.rows.value[0].garantia_meses = 18
-    assert.match(await render(s), /<dd class="text-right">18 meses<\/dd>/)
+    assert.equal(s.rows.value[0].garantia_meses, 18, 'o dado continua na linha')
+    await s.exportTable()
+    assert.ok(!planilhas[0].linhas[0].includes('Garantia (meses)'), 'nem no Excel')
+    assert.ok(!planilhas[0].linhas[1].includes(18))
   }
   // ── M-66: topo limpo e um só "Atualizar ▾" (Anatel, Inmetro) ──────────
   {
@@ -524,24 +498,32 @@ async function run() {
     assert.match(s.errorText.value, /consulta à Anatel/, 'o aviso da Anatel não some ao reler a lista')
     assert.match(s.inmetroSyncMessage.value, /2 novos registros e 0 atualizados/)
     assert.match(s.inmetroSyncMessage.value, /3 registros precisam de conferência/)
-    assert.match(s.avisoFalhaConsulta.value, /^A última tentativa de consulta à Anatel falhou\./)
+    // M-144: a frase laranja de falha da consulta automática saiu (as duas
+    // variações). Ficam o erro e o resultado deste Atualizar.
+    const semFrase = (html) => {
+      assert.doesNotMatch(html, /data-aviso-falha-consulta/)
+      assert.doesNotMatch(html, /A última tentativa de consulta/)
+      assert.doesNotMatch(html, /atualização automática/)
+      assert.doesNotMatch(html, /detalhe interno/)
+    }
     let html = await render(s)
-    assert.equal((html.match(/data-aviso-falha-consulta/g) || []).length, 1, 'uma linha só')
-    assert.match(html, /<p[^>]*class="truncate text-xs text-amber-700/)
-    assert.doesNotMatch(html, /detalhe interno/)
-    // As duas falhando: uma frase só.
+    semFrase(html)
+    assert.match(html, /role="alert"[^>]*>Não foi possível concluir a consulta à Anatel\./, 'o erro do Atualizar fica')
+    assert.match(html, /role="status"[^>]*>Consulta ao Inmetro concluída/, 'o resultado do Atualizar fica')
+    // As duas com falha registrada: nada aparece também.
     s.inmetroStatus.value = status({ erro: 'x' })
-    assert.match(s.avisoFalhaConsulta.value, /consulta à Anatel e ao Inmetro falhou/)
-    // Não deu para ler a situação: também avisa, na mesma linha.
-    s.statusError.value = 'Não foi possível consultar a atualização automática da Anatel. Tente atualizar em instantes.'
-    assert.match(s.avisoFalhaConsulta.value, /^A última tentativa de consulta ao Inmetro falhou\..*Não foi possível consultar a atualização automática da Anatel/)
-    // A consulta volta a funcionar: o aviso some.
-    s.statusError.value = null
-    s.anatelStatus.value = status()
-    s.inmetroStatus.value = status()
-    assert.equal(s.avisoFalhaConsulta.value, '')
-    html = await render(s)
-    assert.doesNotMatch(html, /data-aviso-falha-consulta/)
+    semFrase(await render(s))
+    // Não deu para ler a situação (rota /status fora): nada aparece.
+    const outra = page()
+    outra.state.rows.value = [row()]
+    const lendo = outra.state.load()
+    await settle()
+    outra.calls.find(c => c.url === '/api/financeiro/suprimentos').resolve([row()])
+    outra.calls.find(c => c.url.endsWith('/anatel/status')).reject(new Error('offline'))
+    outra.calls.find(c => c.url.endsWith('/inmetro/status')).reject(new Error('offline'))
+    await lendo
+    assert.equal(outra.state.errorText.value, null)
+    semFrase(await render(outra.state))
   }
   {
     // Edição pendente que não salvou: para tudo (não consulta nem relê por cima).

@@ -1,245 +1,163 @@
 // Run from apps/web: node tests/certificacoes-sku.cjs
-// M-69 (26/11/2026): coluna SKU da aba Importação › Certificações, entre
-// Produto e Modelo. Mostrada como "dg017, dg018, dg019"; editável como as
-// outras células (salva ao sair do campo); sempre à mostra (fora do Layout);
-// vai para o Excel logo depois do Produto. SKU em outra certificação: o
-// servidor não grava (409) e a célula volta ao que era, com a frase do
-// servidor; SKU que não existe em produto nenhum: grava e avisa.
+// M-69 (26/11/2026) pôs a coluna SKU na aba Importação › Certificações.
+// M-144 (28/11/2026): a coluna sai da tabela, do Excel e dos cartões do
+// celular. O vínculo continua guardado e valendo (financeiro_suprimento_skus;
+// quem confere é o teste do servidor, tests/test_certificacao_sku*.py) e,
+// desde a M-142, é escolhido no cadastro do produto (Produtos 2 › Certificado).
+// A tela ainda recebe os códigos, só para o aviso da lixeira ("ligada a N
+// produtos"), e não manda `skus` em chamada nenhuma (nem lista vazia): gravar
+// outro campo nunca apaga os códigos ligados.
 // Usa o page()/render() de certificacoes-anatel.cjs (o <script setup> de
 // verdade com api falsa).
 const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const path = require('node:path')
 const { page, row, status, render, settle } = require('./certificacoes-anatel.cjs')
 
 const semComentarios = (html) => html.replace(/<!--[\s\S]*?-->/g, '')
-const campo = (valor) => ({ value: valor })
-// As células SKU da tabela, em ordem: o <input> inteiro.
-const celulasSku = (html) => html.match(/<input[^>]*data-cert-skus[^>]*>/g) || []
+const fonte = fs.readFileSync(path.join(__dirname, '../components/CertificacoesPainel.vue'), 'utf8')
+const script = fonte.slice(fonte.indexOf('<script setup'), fonte.indexOf('</script>')).replace(/^\s*\/\/.*$/gm, '')
+// Nenhum corpo de chamada leva `skus`.
+const semSkus = (calls) => {
+  for (const c of calls) {
+    const corpo = c.options?.body
+    if (corpo && typeof corpo === 'object' && !(corpo instanceof FormData)) {
+      assert.ok(!Object.prototype.hasOwnProperty.call(corpo, 'skus'), `${c.options.method} ${c.url} sem skus`)
+    }
+  }
+}
+// Exemplo do pedido (28/11/2026): "smartphone 4G, USM003, Anatel 07197-26-18234",
+// com o dg115 ligado.
+const usm003 = (valores = {}) => row({
+  produto: 'smartphone 4G', modelo: 'USM003', certificado: 'anatel', numero: '07197-26-18234',
+  skus: ['dg115'], ...valores,
+})
 
 async function run() {
-  // ---------- coluna entre Produto e Modelo, mostrada com vírgula
+  // ---------- a coluna SKU saiu da tabela, dos cartões e do Layout
   {
     const { state: s } = page()
-    s.rows.value = [row({ skus: ['dg017', 'dg018', 'dg019'] }), row({ id: 'two', skus: [] })]
+    s.rows.value = [usm003(), row({ id: 'two', skus: [] })]
     const html = semComentarios(await render(s))
     const thead = html.slice(html.indexOf('<thead>'), html.indexOf('</thead>'))
     const titulos = [...thead.matchAll(/<th[^>]*>([^<]*)<\/th>/g)].map((m) => m[1].trim())
-    assert.deepEqual(titulos.slice(0, 3), ['Produto', 'SKU', 'Modelo'])
-    assert.match(thead, /<th class="text-left" data-col-skus title="SKUs dos produtos deste certificado, sem a tag/)
-    const [primeira, segunda] = celulasSku(html)
-    assert.match(primeira, /value="dg017, dg018, dg019"/)
-    assert.match(primeira, /class="cell-input"/, 'mesma cara das outras células')
-    assert.doesNotMatch(primeira, /disabled/)
-    assert.match(segunda, /class="cell-input" value placeholder/, "vazio")
-    assert.match(segunda, /placeholder="—"/)
-    // Sempre à mostra: não entra no Layout.
+    assert.ok(!titulos.includes('SKU'), 'sem o título SKU')
+    assert.deepEqual(titulos.slice(0, 2), ['Produto', 'Modelo'], 'Modelo logo depois do Produto')
+    assert.doesNotMatch(html, /data-col-skus|data-cert-skus|data-cartao-skus|data-aviso-skus/)
+    assert.doesNotMatch(html, /dg115/, 'o código ligado não aparece em lugar nenhum da tela')
+    assert.doesNotMatch(html, /<dt class="text-muted-foreground">SKU<\/dt>/, 'nem no cartão do celular')
     assert.ok(!s.COLUNAS_LAYOUT.some((c) => c.chave === 'skus'))
-    s.alternarColuna('modelo')
-    assert.equal(celulasSku(semComentarios(await render(s))).length, 2)
-    // Cartão do celular também mostra.
-    assert.match(html, /data-cartao-skus>dg017, dg018, dg019<\/dd>/)
-    assert.match(html, /data-cartao-skus>—<\/dd>/)
+    // As funções da gravação do SKU saíram junto.
+    for (const nome of ['salvarSkus', 'gravarSkus', 'esperarSkus', 'skusEmVoo', 'skusSalvando', 'avisoSkus', 'textoSkus']) {
+      assert.doesNotMatch(script, new RegExp(`\\b${nome}\\b`), nome)
+    }
+    // A tela recebe os códigos (para a lixeira) e não os muda.
+    assert.deepEqual(s.rows.value[0].skus, ['dg115'])
   }
 
-  // ---------- salvar: PATCH só com o texto; a resposta manda o que ficou
-  {
-    const { state: s, calls } = page()
-    const current = row({ skus: ['dg017'] })
-    s.rows.value = [current]
-    const el = campo('dg017, dg019.ra; DG018')
-    const salvando = s.salvarSkus(current, el)
-    await settle()
-    assert.equal(calls.length, 1)
-    assert.equal(calls[0].url, '/api/financeiro/suprimentos/one')
-    assert.deepEqual(calls[0].options, { method: 'PATCH', body: { skus: 'dg017, dg019.ra; DG018' } })
-    assert.equal(s.skusSalvando.one, true)
-    assert.equal(s.hasBusyRow.value, true, 'Atualizar e Excel esperam')
-    calls[0].resolve({ ...current, produto: 'do servidor', skus: ['dg017', 'dg018', 'dg019'], avisos: [] })
-    await salvando
-    assert.deepEqual(current.skus, ['dg017', 'dg018', 'dg019'])
-    assert.equal(el.value, 'dg017, dg018, dg019', 'a célula mostra o que ficou gravado (sem a tag)')
-    assert.equal(current.produto, 'Telefone', 'só o SKU vem da resposta')
-    assert.equal(s.hasBusyRow.value, false)
-    assert.equal(s.avisoSkus.value, null)
-    assert.equal(s.errorText.value, null)
-    // Igual ao que já está: nada a salvar.
-    s.salvarSkus(current, campo('dg017, dg018, dg019 '))
-    assert.equal(calls.length, 1)
-  }
-
-  // ---------- SKU que não existe em produto nenhum: grava e avisa
-  {
-    const { state: s, calls } = page()
-    const current = row()
-    s.rows.value = [current]
-    const salvando = s.salvarSkus(current, campo('dg017, dg999'))
-    await settle()
-    calls[0].resolve({ ...current, skus: ['dg017', 'dg999'], avisos: ['dg999 não existe em nenhum produto'] })
-    await salvando
-    assert.deepEqual(current.skus, ['dg017', 'dg999'])
-    assert.equal(s.avisoSkus.value, 'SKU: dg999 não existe em nenhum produto. Foi gravado assim mesmo.')
-    const html = semComentarios(await render(s))
-    assert.match(html, /<p role="status" class="text-xs text-amber-700 dark:text-amber-400" data-aviso-skus>SKU: dg999 não existe em nenhum produto\. Foi gravado assim mesmo\.<\/p>/)
-  }
-
-  // ---------- SKU em outra certificação: nada grava, a célula volta e avisa onde está
-  {
-    const { state: s, calls } = page()
-    const current = row({ id: 'usm002', skus: ['dg046'] })
-    s.rows.value = [current]
-    const el = campo('dg046, dg019')
-    const salvando = s.salvarSkus(current, el)
-    await settle()
-    const erro = new Error('409')
-    erro.data = { detail: { code: 'sku_em_outro_certificado', message: 'dg019 já está na certificação USM001' } }
-    calls[0].reject(erro)
-    await salvando
-    assert.deepEqual(current.skus, ['dg046'])
-    assert.equal(el.value, 'dg046', 'a célula volta ao que era')
-    assert.equal(s.errorText.value, 'SKU: dg019 já está na certificação USM001. Nada foi gravado.')
-    const html = semComentarios(await render(s))
-    assert.match(html, /role="alert"[^>]*>SKU: dg019 já está na certificação USM001\. Nada foi gravado\./)
-    // Corrigindo, o aviso sai.
-    const salvando2 = s.salvarSkus(current, campo('dg046, dg047'))
-    await settle()
-    calls[1].resolve({ ...current, skus: ['dg046', 'dg047'], avisos: [] })
-    await salvando2
-    assert.equal(s.errorText.value, null)
-    // Outro erro (rede): frase genérica, célula volta.
-    const el3 = campo('dg048')
-    const salvando3 = s.salvarSkus(current, el3)
-    await settle()
-    calls[2].reject(new Error('rede'))
-    await salvando3
-    assert.equal(el3.value, 'dg046, dg047')
-    assert.equal(s.errorText.value, 'SKU: não foi possível salvar. Tente novamente.')
-  }
-
-  // ---------- as outras edições pendentes da linha vão antes
-  {
-    const { state: s, calls } = page()
-    const current = row()
-    s.rows.value = [current]
-    s.scheduleSave(current, 'modelo', 'USM009')
-    const salvando = s.salvarSkus(current, campo('dg050'))
-    await settle()
-    assert.equal(calls.length, 1)
-    assert.deepEqual(calls[0].options.body, { modelo: 'USM009' }, 'o salvamento automático primeiro')
-    calls[0].resolve({ ...current })
-    await settle()
-    assert.equal(calls.length, 2)
-    assert.deepEqual(calls[1].options.body, { skus: 'dg050' })
-    calls[1].resolve({ ...current, skus: ['dg050'], avisos: [] })
-    await salvando
-    assert.deepEqual(current.skus, ['dg050'])
-  }
-
-  // ---------- quem só vê não edita
-  {
-    const { state: s, calls } = page({ isAdmin: false, user: { permissions: { financeiro_suprimentos: { view: true } } } })
-    const current = row({ skus: ['dg017'] })
-    s.rows.value = [current]
-    const el = campo('dg099')
-    await s.salvarSkus(current, el)
-    assert.equal(calls.length, 0)
-    assert.equal(el.value, 'dg017')
-    assert.deepEqual(current.skus, ['dg017'])
-    const [celula] = celulasSku(semComentarios(await render(s)))
-    assert.match(celula, /disabled/)
-  }
-
-  // ---------- digitou o SKU e clicou direto no Excel (revisão de 26/11): o
-  // botão não trava por causa do SKU, o clique espera ele gravar e baixa
-  {
-    const { state: s, calls, planilhas } = page()
-    const current = row({ skus: ['dg017'] })
-    s.rows.value = [current]
-    const salvando = s.salvarSkus(current, campo('dg017, dg018'))
-    await settle()
-    const botao = (html, acao) => html.match(new RegExp(`<button[^>]*data-acao="${acao}"[^>]*>`))[0]
-    const html = semComentarios(await render(s))
-    assert.doesNotMatch(botao(html, 'excel-certificacoes'), /disabled/, 'o clique no Excel chega')
-    assert.doesNotMatch(botao(html, 'atualizar'), /disabled/, 'o clique no Atualizar chega')
-    const baixando = s.exportTable()
-    await settle()
-    assert.equal(planilhas.length, 0, 'espera o SKU gravar')
-    assert.equal(calls.length, 1)
-    calls[0].resolve({ ...current, skus: ['dg017', 'dg018'], avisos: [] })
-    assert.equal(await salvando, true)
-    await baixando
-    assert.equal(planilhas.length, 1, 'o mesmo clique baixa')
-    assert.deepEqual(planilhas[0].linhas[1].slice(0, 2), ['Telefone', 'dg017, dg018'], 'com o SKU gravado')
-    assert.equal(s.errorText.value, null)
-    assert.equal(s.exporting.value, false)
-  }
-
-  // ---------- o SKU não gravou (409): o Excel não baixa e o aviso do SKU fica
-  {
-    const { state: s, calls, planilhas } = page()
-    const current = row({ id: 'usm002', skus: ['dg046'] })
-    s.rows.value = [current]
-    const salvando = s.salvarSkus(current, campo('dg046, dg019'))
-    await settle()
-    const baixando = s.exportTable()
-    await settle()
-    const erro = new Error('409')
-    erro.data = { detail: { code: 'sku_em_outro_certificado', message: 'dg019 já está na certificação USM001' } }
-    calls[0].reject(erro)
-    assert.equal(await salvando, false)
-    await baixando
-    assert.equal(planilhas.length, 0)
-    assert.equal(s.errorText.value, 'SKU: dg019 já está na certificação USM001. Nada foi gravado.')
-    assert.equal(s.exporting.value, false)
-  }
-
-  // ---------- digitou o SKU e clicou direto no Atualizar: consulta depois que gravou
-  {
-    const { state: s, calls } = page()
-    const current = row()
-    s.rows.value = [current]
-    s.abrirMenuAtualizar(true)
-    s.atualizarInmetro.value = false
-    const salvando = s.salvarSkus(current, campo('dg050'))
-    await settle()
-    const atualizando = s.executarAtualizar()
-    assert.equal(s.menuAtualizarAberto.value, false)
-    await settle()
-    assert.equal(calls.length, 1, 'nenhuma consulta antes de o SKU gravar')
-    calls[0].resolve({ ...current, skus: ['dg050'], avisos: [] })
-    await salvando
-    await settle()
-    assert.equal(calls[1].url, '/api/financeiro/suprimentos/anatel/sincronizar')
-    calls[1].resolve({ status: 'ok', criados: 0, atualizados: 0, nao_localizados: 0, conflitos: 0 })
-    await settle()
-    calls.find(c => c.url === '/api/financeiro/suprimentos').resolve([row({ skus: ['dg050'] })])
-    calls.find(c => c.url.endsWith('/anatel/status')).resolve(status())
-    calls.find(c => c.url.endsWith('/inmetro/status')).resolve(status())
-    await atualizando
-    assert.deepEqual(s.rows.value[0].skus, ['dg050'])
-    assert.match(s.syncMessage.value, /Consulta concluída/)
-    // O SKU não gravou: não consulta nem relê, e o aviso do SKU fica.
-    const outra = page()
-    const r2 = row()
-    outra.state.rows.value = [r2]
-    outra.state.abrirMenuAtualizar(true)
-    const salvando2 = outra.state.salvarSkus(r2, campo('dg051'))
-    await settle()
-    const atualizando2 = outra.state.executarAtualizar()
-    outra.calls[0].reject(new Error('rede'))
-    await salvando2
-    await atualizando2
-    assert.equal(outra.calls.length, 1, 'nada de consulta')
-    assert.equal(outra.state.errorText.value, 'SKU: não foi possível salvar. Tente novamente.')
-  }
-
-  // ---------- Excel: SKU depois do Produto, como na tela
+  // ---------- Excel: sem a coluna SKU
   {
     const { state: s, planilhas } = page()
-    s.rows.value = [row({ skus: ['dg017', 'dg018'] }), row({ id: 'two', skus: [] })]
+    s.rows.value = [usm003({ skus: ['dg017', 'dg018'] }), row({ id: 'two', skus: [] })]
     await s.exportTable()
-    assert.deepEqual(planilhas[0].linhas[0].slice(0, 3), ['Produto', 'SKU', 'Modelo'])
-    assert.deepEqual(planilhas[0].linhas.slice(1).map((l) => l[1]), ['dg017, dg018', ''])
+    assert.equal(planilhas.length, 1)
+    assert.ok(!planilhas[0].linhas[0].includes('SKU'))
+    assert.deepEqual(planilhas[0].linhas[0].slice(0, 2), ['Produto', 'Modelo'])
+    for (const linha of planilhas[0].linhas) {
+      assert.ok(!linha.some((c) => typeof c === 'string' && /dg01[78]/.test(c)), 'nenhum código ligado no Excel')
+    }
   }
 
-  console.log('PASS: M-69 — coluna SKU (mostrar, salvar sem a tag, 409, aviso, Excel, quem só vê)')
+  // ---------- nenhuma chamada manda skus (nem lista vazia): gravar, atualizar,
+  // baixar, criar e excluir
+  {
+    assert.doesNotMatch(script, /\bskus\s*:/, 'nenhum corpo com skus no código da tela')
+    const { state: s, calls } = page()
+    const current = usm003()
+    s.rows.value = [current]
+    for (const [campo, valor] of [['produto', 'smartphone 4G novo'], ['modelo', 'USM003'], ['nome_comercial', 'F112'],
+      ['numero', '07197-26-18234'], ['valor', 123], ['fim', '2029-01-01']]) {
+      s.scheduleSave(current, campo, valor)
+    }
+    s.escolherCertificado(current, 'anvisa', true)
+    s.abrirMenuAtualizar(true)
+    const atualizando = s.executarAtualizar()
+    await settle()
+    assert.equal(calls[0].options.method, 'PATCH')
+    assert.deepEqual(calls[0].options.body, {
+      produto: 'smartphone 4G novo', modelo: 'USM003', nome_comercial: 'F112', numero: '07197-26-18234',
+      valor: 123, fim: '2029-01-01', certificado: 'anvisa',
+    }, 'só os campos da tela, sem skus')
+    calls[0].resolve({ ...current })
+    await settle()
+    calls.find((c) => c.url.endsWith('/anatel/sincronizar')).resolve({ status: 'ok', criados: 0, atualizados: 0, nao_localizados: 0, conflitos: 0 })
+    await settle()
+    calls.find((c) => c.url.endsWith('/inmetro/sincronizar')).resolve({ status: 'ok', criados: 0, atualizados: 0, nao_localizados: 0, conflitos: 0 })
+    await settle()
+    calls.find((c) => c.url === '/api/financeiro/suprimentos').resolve([usm003({ skus: ['dg115', 'dg116'] })])
+    calls.find((c) => c.url.endsWith('/anatel/status')).resolve(status())
+    calls.find((c) => c.url.endsWith('/inmetro/status')).resolve(status())
+    await atualizando
+    assert.deepEqual(s.rows.value[0].skus, ['dg115', 'dg116'], 'a releitura traz os códigos ligados como estão')
+    await s.exportTable()
+    const criando = s.addRow()
+    await settle()
+    assert.deepEqual(calls.at(-1).options, { method: 'POST', body: { certificado: '' } })
+    calls.at(-1).resolve(row({ id: 'nova', skus: [] }))
+    await criando
+    semSkus(calls)
+  }
+
+  // ---------- lixeira: com código ligado, avisa a quantos produtos e só exclui se confirmar
+  {
+    let resposta = false
+    const { state: s, calls, perguntas } = page({ isAdmin: true }, { confirm: () => resposta })
+    const ligada = usm003({ id: 'usm003', skus: ['dg115', 'dg116'] })
+    s.rows.value = [ligada]
+    await s.removeRow(ligada)
+    assert.deepEqual(perguntas, ['Esta certificação está ligada a 2 produtos. Excluir esta certificação?'])
+    assert.equal(calls.length, 0, 'não confirmou: nada é excluído')
+    assert.equal(s.rows.value.length, 1)
+    resposta = true
+    const excluindo = s.removeRow(ligada)
+    await settle()
+    assert.equal(calls.length, 1)
+    assert.equal(calls[0].url, '/api/financeiro/suprimentos/usm003')
+    assert.deepEqual(calls[0].options, { method: 'DELETE' }, 'a mesma exclusão de sempre no servidor')
+    calls[0].resolve()
+    await excluindo
+    assert.equal(s.rows.value.length, 0)
+    // Um código: "1 produto". USM003 com 24 códigos (28/11/2026): "24 produtos".
+    assert.equal(s.perguntaExcluir(usm003({ skus: ['dg115'] })), 'Esta certificação está ligada a 1 produto. Excluir esta certificação?')
+    const vinteQuatro = Array.from({ length: 24 }, (_, i) => `dg${String(100 + i)}`)
+    assert.equal(s.perguntaExcluir(usm003({ skus: vinteQuatro })), 'Esta certificação está ligada a 24 produtos. Excluir esta certificação?')
+  }
+
+  // ---------- lixeira: sem código ligado, como hoje
+  {
+    const { state: s, calls, perguntas } = page()
+    for (const skus of [[], undefined]) {
+      const solta = row({ id: 'solta', skus })
+      s.rows.value = [solta]
+      perguntas.length = 0
+      calls.length = 0
+      const excluindo = s.removeRow(solta)
+      await settle()
+      assert.deepEqual(perguntas, ['Excluir esta certificação?'])
+      assert.deepEqual(calls[0].options, { method: 'DELETE' })
+      calls[0].resolve()
+      await excluindo
+    }
+    // Ligada à Anatel/Inmetro: continua sem lixeira (e sem pergunta).
+    const automatica = usm003({ anatel_numero: '07197-26-18234' })
+    s.rows.value = [automatica]
+    perguntas.length = 0
+    calls.length = 0
+    await s.removeRow(automatica)
+    assert.equal(perguntas.length, 0)
+    assert.equal(calls.length, 0)
+  }
+
+  console.log('PASS: M-144 — coluna SKU fora da tela e do Excel, nenhuma chamada com skus, lixeira avisa "ligada a N produtos"')
 }
 run().catch((error) => { console.error(error); process.exitCode = 1 })
