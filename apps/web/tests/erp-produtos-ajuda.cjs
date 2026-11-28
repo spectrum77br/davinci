@@ -225,7 +225,7 @@ async function principal() {
     for (const trecho of ['É só um aviso: nada é recusado', 'só leitura; vêm da Tabela de Preços e do certificado do produto',
       'fica guardada aqui e grava ao sair do campo', 'pede confirmação, porque muda o preço da linha inteira',
       'Fica travada em produto sem linha ou quando o Centro de custo é de outro departamento',
-      '(ex.: dg019.ra vira dg019.sp); mostra uma prévia e pede confirmação', 'aceita mais de uma opção marcada (as de Cadastros › Produtos)',
+      '(ex.: dg019.ra vira dg019.sp); mostra uma prévia e pede confirmação', 'aceita mais de uma opção marcada (as de Cadastros › Produtos condições)',
       'abre uma janela própria', 'duas linhas também podem dividir uma pasta', 'valem para o mesmo código em qualquer tag.']) {
       assert.ok(tudoC.includes(trecho), `o cadastro fala de: ${trecho}`)
     }

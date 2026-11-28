@@ -86,7 +86,7 @@ const AJUDA_CADASTRO = {
         { termo: 'Centro de custo e Categoria', texto: 'gravam na hora, ao escolher no menu.' },
         { termo: 'Categoria de venda', texto: 'é a da linha da Tabela de Preços: pede confirmação, porque muda o preço da linha inteira. Fica travada em produto sem linha ou quando o Centro de custo é de outro departamento.' },
         { termo: 'Tag de envio', texto: 'troca o código do produto (ex.: dg019.ra vira dg019.sp); mostra uma prévia e pede confirmação.' },
-        { termo: 'Condição', texto: 'grava na hora; aceita mais de uma opção marcada (as de Cadastros › Produtos).' },
+        { termo: 'Condição', texto: 'grava na hora; aceita mais de uma opção marcada (as de Cadastros › Produtos condições).' },
         { termo: 'Condição de venda', texto: 'regra especial de margem do produto; abre uma janela própria.' },
         { termo: 'DUIMP padrão', texto: 'grava ao sair do campo.' },
       ],

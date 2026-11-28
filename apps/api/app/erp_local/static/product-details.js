@@ -645,7 +645,7 @@ document.addEventListener('click',e=>{
 // primeira peça. Não é obrigatório.
 const p2MenuLabels={cor:'Cor',formato:'Formato',certificado:'Certificado',centro_custo:'Centro de custo',categoria:'Categoria',categoria_venda:'Categoria de venda',tag_envio:'Tag de envio',condicao:'Condição',tipo_estoque:'Tipo de estoque'};
 const p2OnlyInform=new Set(['formato','tipo_estoque']);
-const P2_CONDICAO_NOTA='Só as condições cadastradas em Cadastros › Produtos (tipo Condição). Pode marcar mais de uma.';
+const P2_CONDICAO_NOTA='Só as condições cadastradas em Cadastros › Produtos condições. Pode marcar mais de uma.';
 const p2MenuVazio=()=>({campo:'',sku:'',state:'',opcoes:[],nota:'',vazio:'',error:'',aviso:'',busy:false,atual:''});
 let p2Menu=p2MenuVazio();
 // O cadastro gravou Cor, Condição, DUIMP, Centro de custo, Condição de venda, Modelo, Certificado ou
@@ -739,7 +739,7 @@ function productMenuCells(product){
  const cv=p2VendaBloco(d),comLinha=cv?.caso==='linha'||cv?.caso==='linha_outro_centro';
  const cert=d?.certificado&&typeof d.certificado==='object'?d.certificado:null;
  return {
-  cor:p2MenuBox('cor',{...p2CorValue(product,d,busy),title:'Só as cores cadastradas em Cadastros › Produtos (tipo Cor).',lock,busy,arrow:false}),
+  cor:p2MenuBox('cor',{...p2CorValue(product,d,busy),title:'Só as cores cadastradas em Cadastros › Produtos cor.',lock,busy,arrow:false}),
   // M-142: sem " *"; o kit (código com "+") herda o da primeira peça e trava.
   certificado:p2MenuBox('certificado',{...p2CertificadoValue(product,d,busy),lock:lock||(cert?.kit?(cert.dica_kit||'Herdado da primeira peça; mude no produto.'):''),busy,arrow:false}),
   // Só informa: abre em qualquer modo e para qualquer pessoa (não depende do DaVinci).
@@ -800,11 +800,11 @@ async function p2Options(campo,sku){
   const listas=await p2Get('/api/produto-cadastros/listas');
   if(campo==='categoria'){
    const atual=productCategoryName(product),names=(listas?.categorias||[]).map(String),hit=names.find(n=>n.toLowerCase()===atual.toLowerCase());
-   return {opcoes:names.map(n=>({value:n,label:n,checked:n===hit})),atual,nota:'A mesma troca do "Alterar categoria" da Configuração, só para este produto.'+(atual&&!hit?` A categoria atual (${atual}) não está em Cadastros › Produtos.`:''),vazio:'Nenhuma categoria em Cadastros › Produtos.'};
+   return {opcoes:names.map(n=>({value:n,label:n,checked:n===hit})),atual,nota:'A mesma troca do "Alterar categoria" da Configuração, só para este produto.'+(atual&&!hit?` A categoria atual (${atual}) não está em Cadastros › Produtos categoria.`:''),vazio:'Nenhuma categoria em Cadastros › Produtos categoria.'};
   }
   const tags=(listas?.tags_envio||[]).map(String),atual=p2TagOf(sku,tags);
   const kit=sku.includes('+')?' Kit não troca de tag (regra da troca de tag da Configuração): troque nas peças.':'';
-  return {opcoes:tags.map(t=>({value:t,label:t,checked:t.toLowerCase()===atual})),atual,nota:`Trocar a tag troca o código do produto: antes, mostra o código atual → o novo e pede confirmação.${kit}`,vazio:'Nenhuma tag em Cadastros › Produtos.'};
+  return {opcoes:tags.map(t=>({value:t,label:t,checked:t.toLowerCase()===atual})),atual,nota:`Trocar a tag troca o código do produto: antes, mostra o código atual → o novo e pede confirmação.${kit}`,vazio:'Nenhuma tag em Cadastros › Tag de envio.'};
  }
  // M-142: Certificado — todas as certificações e a marcada, lidas agora.
  if(campo==='certificado'){

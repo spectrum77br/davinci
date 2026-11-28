@@ -1212,7 +1212,7 @@ test('M-107: Cor comes right before Formato in row 1 — a menu box without the 
   const box=e.caixa('cor');
   assert.ok(box.classList.contains('p2-menu-caixa'));assert.equal(box.type,'button');assert.equal(box.name,'');
   assert.equal(box.querySelector('svg'),null,'sem a seta');
-  assert.equal(box.title,'Só as cores cadastradas em Cadastros › Produtos (tipo Cor).');
+  assert.equal(box.title,'Só as cores cadastradas em Cadastros › Produtos cor.');
   // Sem cor: "—" em cinza. Nada vem do nome ("… - Vermelho").
   assert.equal(box.textContent,'—');assert.ok(box.classList.contains('is-vazio'));
   // As outras caixas de menu continuam com a seta.
@@ -1252,10 +1252,10 @@ test('M-107: one colour per product, saved at once in the DaVinci (also in modo 
   assert.match(e.notice(),/dg115 ficou sem cor/);
   // O DaVinci recusa (a cor saiu de Cadastros): a caixa volta ao que era e a tela mostra o erro.
   await e.abrir('cor');await e.marcar('cor','Azul');
-  e.box.corRecusa={status:400,body:{detail:{code:'cor_invalida',message:'Cor não encontrada: ela pode ter sido excluída em Cadastros › Produtos. Feche e abra o produto de novo.'}}};
+  e.box.corRecusa={status:400,body:{detail:{code:'cor_invalida',message:'Cor não encontrada: ela pode ter sido excluída em Cadastros › Produtos cor. Feche e abra o produto de novo.'}}};
   await e.abrir('cor');await e.marcar('cor','Vermelho');
   assert.equal(e.caixa('cor').textContent,'Azul');assert.equal(e.document.querySelector('[data-p2-menu-box]'),null);
-  assert.equal(e.notice(),'Cor não encontrada: ela pode ter sido excluída em Cadastros › Produtos. Feche e abra o produto de novo.');
+  assert.equal(e.notice(),'Cor não encontrada: ela pode ter sido excluída em Cadastros › Produtos cor. Feche e abra o produto de novo.');
   assert.ok(e.document.getElementById('notice').classList.contains('error'));
   // Nada passou pelo ERP (o modo Consulta trava o cadastro, não a Cor) nem deixou o cadastro "sujo".
   assert.equal(e.requests.length,0);assert.notEqual(e.document.querySelector('#product-edit-form').dataset.dirty,'true');
@@ -1346,7 +1346,7 @@ test('M-109: Custo (R$) right after the Condição (M-122) shows cost_price with
 // M-122 (28/11/2026): a Condição do produto (o tipo "Condição" de Cadastros › Produtos: Avulso, Novo,
 // Salvado), no grupo VENDA no lugar da Margem mín (%). Condições de mentira só aqui (o fetch é o do teste).
 const condicoesM122=[{id:'K-AV',nome:'Avulso'},{id:'K-NO',nome:'Novo'},{id:'K-SA',nome:'Salvado'}];
-const notaM122='Só as condições cadastradas em Cadastros › Produtos (tipo Condição). Pode marcar mais de uma.';
+const notaM122='Só as condições cadastradas em Cadastros › Produtos condições. Pode marcar mais de uma.';
 const z0400Regras=(extra={})=>regrasDg115({sku:'z0400',sku_base:'z0400',...extra});
 const z0400Produto=(extra={})=>dg115({sku:'z0400',name:'Uranyx C68 Plus 24.512 - Azul AVULSO SALVADO',...extra});
 test('M-122: Condição sits in VENDA where the Margem mín was (between Tag de envio and Custo) — the Cor box without arrow and a 280px menu with the Condição names of Cadastros › Produtos A–Z, read each time it opens',async()=>{
@@ -1417,7 +1417,7 @@ test('M-122: z0400 — each click marks or unmarks only that condition and saves
   assert.equal(e.caixa('condicao').textContent,'—');assert.ok(e.caixa('condicao').classList.contains('is-vazio'));assert.match(e.notice(),/z0400 ficou sem condição/);
   // O DaVinci recusa (a condição saiu de Cadastros): volta ao que era, o erro no menu e na tela, o menu aberto.
   await e.marcar('condicao','Novo');
-  const recusa='Condição não encontrada: ela pode ter sido excluída em Cadastros › Produtos. Feche e abra o produto de novo.';
+  const recusa='Condição não encontrada: ela pode ter sido excluída em Cadastros › Produtos condições. Feche e abra o produto de novo.';
   e.box.condicaoRecusa={status:400,body:{detail:{code:'condicao_invalida',message:recusa}}};
   await e.marcar('condicao','Avulso');
   assert.ok(aberto());assert.deepEqual(e.opcoes('condicao'),[['Avulso',false],['Novo',true],['Salvado',false]]);
