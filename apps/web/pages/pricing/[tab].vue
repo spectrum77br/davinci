@@ -1195,12 +1195,13 @@ type PricingProduct = {
   midias_contadas_em: string | null
   prioridade_estoque: string | null
   // Colunas Modelo / Nº do certificado / Validade (05/11/2026). Desde a M-69
-  // (26/11/2026): o certificado da coluna SKU da Importação › Certificações
-  // (sem ela, o gravado na linha, certificacao_id). Modelo só leitura.
+  // (26/11/2026): o certificado ligado ao código sem a tag (desde a M-142,
+  // escolhido em Produtos 2 › cadastro do produto › Certificado; sem ligação,
+  // o gravado na linha, certificacao_id). Modelo só leitura.
   certificacao?: CertificacaoDoProduto | null
   certificacao_id?: string | null
-  // Os códigos da linha caem em certificados DIFERENTES na coluna SKU: os
-  // nomes deles. O sistema não escolhe sozinho (vale o gravado) e a tela avisa.
+  // Os códigos da linha estão ligados a certificados DIFERENTES: os nomes
+  // deles. O sistema não escolhe sozinho (vale o gravado) e a tela avisa.
   certificacao_conflito?: string[]
   // Prazo da garantia do produto, em meses (0..120; 0 = sem garantia, "se for
   // avulso não tem garantia"; NULL = sem prazo cadastrado). Coluna "Garantia
@@ -1228,7 +1229,8 @@ type CertificacaoDoProduto = {
 const TAGS_PRIORIDADE = ['ci', 'pi', 'ra', 'sa', 'sp', 'us', 'cd'] as const
 
 // Certificado na aba Produtos (Celular e Eletro; Mala não tem certificado).
-// O servidor acha a linha da Certificações pela coluna SKU dela (M-69).
+// O servidor acha a linha da Certificações pelos códigos ligados a ela (M-69;
+// desde a M-142 a ligação é escolhida no cadastro do produto do Produtos 2).
 const mostraCertificado = computed(() => department.value !== 'mala')
 function certNumero(c: CertificacaoDoProduto | null | undefined): string {
   if (!c) return '—'
@@ -1257,14 +1259,16 @@ function certValidadeClasse(c: CertificacaoDoProduto | null | undefined): string
   return n < 30 ? 'text-amber-700 font-medium' : ''
 }
 // Coluna Modelo (M-69, 26/11/2026): só leitura. Mostra o certificado do
-// produto, que é definido na coluna SKU da Importação › Certificações (o SKU
-// sem a tag: dg019 vale para dg019.ra, dg019.sp…). Antes ela era uma lista
-// para escolher e, sem escolha, valia o código no fim do nome; as duas
-// coisas saíram (a escolha que já estava gravada continua valendo quando a
-// coluna SKU não fala do produto).
-const MODELO_DEFINIDO_EM = 'definido em Importação › Certificações'
+// produto, ligado ao código sem a tag (dg019 vale para dg019.ra, dg019.sp…).
+// Antes ela era uma lista para escolher e, sem escolha, valia o código no fim
+// do nome; as duas coisas saíram (a escolha que já estava gravada continua
+// valendo quando o código não tem ligação). A ligação era a coluna SKU da
+// Importação › Certificações; desde a M-142/M-144 (28/11/2026) é escolhida no
+// cadastro do produto do Produtos 2 (menu Certificado), e as dicas daqui
+// apontam para lá.
+const ONDE_ESCOLHE_CERTIFICADO = 'Produtos 2 › cadastro do produto › Certificado'
 function certTitulo(c: CertificacaoDoProduto | null | undefined): string {
-  if (!c) return `Sem certificado. O certificado do produto é ${MODELO_DEFINIDO_EM} (coluna SKU).`
+  if (!c) return `Sem certificado. O certificado do produto é escolhido em ${ONDE_ESCOLHE_CERTIFICADO}.`
   const tipo = c.certificado ? ` · ${c.certificado === 'isento' ? 'isento' : c.certificado.toUpperCase()}` : ''
   const fim = c.fim ? ` Válido até ${c.fim.split('-').reverse().join('/')}.` : ''
   return `Da Certificações: ${c.produto || 'sem produto'}${tipo}.${fim} Muda lá, muda aqui.`
@@ -1274,16 +1278,16 @@ function certModelo(p: PricingProduct): string {
   return p.certificacao ? (p.certificacao.modelo || p.certificacao.produto || '—') : '—'
 }
 function certModeloTitulo(p: PricingProduct): string {
-  const base = `Modelo ${MODELO_DEFINIDO_EM}.`
+  const base = `Modelo do certificado escolhido em ${ONDE_ESCOLHE_CERTIFICADO}.`
   return p.certificacao ? `${base} ${certTitulo(p.certificacao)}` : `${base} Este produto não tem certificado.`
 }
-// Conflito: os códigos da linha ("dg052,dg053") estão em certificados
-// diferentes na coluna SKU. O sistema não escolhe sozinho.
+// Conflito: os códigos da linha ("dg052,dg053") estão ligados a certificados
+// diferentes. O sistema não escolhe sozinho.
 function certConflitoTitulo(p: PricingProduct): string {
   const nomes = p.certificacao_conflito || []
   if (nomes.length < 2) return ''
   const vale = p.certificacao ? `Vale o ${p.certificacao.modelo || p.certificacao.produto || 'gravado na linha'}, que já estava gravado.` : 'Nenhum vale até acertar.'
-  return `Os códigos desta linha estão em certificados diferentes: ${nomes.join(', ')}. ${vale} Acerte a coluna SKU em Importação › Certificações.`
+  return `Os códigos desta linha estão em certificados diferentes: ${nomes.join(', ')}. ${vale} Para acertar, escolha o mesmo certificado nos códigos desta linha em ${ONDE_ESCOLHE_CERTIFICADO}.`
 }
 // Garantia e Validade pelo certificado (06/11/2026, Eduardo: "em
 // certificações adicione o campo garantia, e aí ele passa a mudar de acordo
@@ -1305,7 +1309,7 @@ function garantiaTitulo(p: PricingProduct): string {
   return `${base} — vem do certificado ${modelo}: vale para todos os produtos dele.`
 }
 function validadeTitulo(p: PricingProduct): string {
-  if (!p.certificacao) return `Sem certificado: o certificado do produto é ${MODELO_DEFINIDO_EM} (coluna SKU).`
+  if (!p.certificacao) return `Sem certificado: o certificado do produto é escolhido em ${ONDE_ESCOLHE_CERTIFICADO}.`
   if (!canEditProdutos.value) return certTitulo(p.certificacao)
   return `${certTitulo(p.certificacao)} Clique para mudar a data (a Validade do certificado): vale para todos os produtos dele.`
 }
@@ -1317,11 +1321,13 @@ function dataIncompleta(el: HTMLInputElement | HTMLSelectElement | null): boolea
   return !!el && (el as HTMLInputElement).type === 'date' && !!el.validity?.badInput
 }
 // Os 422 da Garantia e da Validade viram frase (o resto mostra o código).
-const GARANTIA_DO_CERTIFICADO = 'Garantia: o prazo deste produto vem do certificado e vale para todos os produtos dele — para tirar, apague na Certificações (ou use 0 = sem garantia)'
+// Desde a M-144 a Importação › Certificações não tem mais a Garantia (meses):
+// a frase não manda apagar lá.
+const GARANTIA_DO_CERTIFICADO = 'Garantia: o prazo deste produto vem do certificado e vale para todos os produtos dele — não dá para deixar vazio (use 0 = sem garantia, que também vale para todos os produtos dele)'
 function erroDoProduto(code: string | undefined): string {
   if (code === 'garantia_do_certificado') return GARANTIA_DO_CERTIFICADO
-  if (code === 'sem_certificado') return `Validade: o produto não tem certificado — ele é ${MODELO_DEFINIDO_EM} (coluna SKU)`
-  if (code === 'certificado_pela_certificacoes') return `Modelo: ${MODELO_DEFINIDO_EM}`
+  if (code === 'sem_certificado') return `Validade: o produto não tem certificado — ele é escolhido em ${ONDE_ESCOLHE_CERTIFICADO}`
+  if (code === 'certificado_pela_certificacoes') return `Modelo: o certificado é escolhido em ${ONDE_ESCOLHE_CERTIFICADO}`
   return code ?? 'save_failed'
 }
 // Validade digitada (input de data, AAAA-MM-DD): vazio apaga a data (null);
@@ -7242,7 +7248,7 @@ watch(department, async () => {
               <template v-if="mostraCertificado">
                 <th
                   class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border min-w-[90px]"
-                  title="Modelo do certificado: definido em Importação › Certificações (coluna SKU, o SKU sem a tag). O Nº e a Validade vêm junto."
+                  title="Modelo do certificado: o certificado é escolhido em Produtos 2 › cadastro do produto › Certificado (vale para o SKU sem a tag). O Nº e a Validade vêm junto."
                   data-col-cert-modelo
                 >Modelo</th>
                 <th
@@ -7457,10 +7463,10 @@ watch(department, async () => {
                 </td>
               </template>
               <template v-if="mostraCertificado">
-                <!-- Modelo (M-69): só leitura; o certificado é definido em
-                     Importação › Certificações (coluna SKU). Conflito = os
-                     códigos da linha em certificados diferentes: selo laranja
-                     com a explicação no balão. -->
+                <!-- Modelo (M-69): só leitura; o certificado é escolhido em
+                     Produtos 2 › cadastro do produto › Certificado (M-142).
+                     Conflito = os códigos da linha ligados a certificados
+                     diferentes: selo laranja com a explicação no balão. -->
                 <td
                   class="border border-border px-2 py-1.5 text-xs text-center whitespace-nowrap"
                   :class="{ 'text-muted-foreground': !p.certificacao }"
