@@ -190,6 +190,45 @@ watch(atual, (caminho) => {
 })
 onMounted(() => window.addEventListener('message', aoMensagemMidias))
 onBeforeUnmount(() => window.removeEventListener('message', aoMensagemMidias))
+
+// Ajuda do Produtos 2 (M-145, 28/11/2026): a moldura lê as marcas que o ERP põe no próprio <body>
+// (data-product-editor e data-products-tab, chrome.js) dentro do quadro do Produtos 2 (mesmo
+// endereço) e acompanha as mudanças; a página erp-produtos escolhe a ajuda pela tela
+// (useTelaErpProdutos). Só lê: nada vai para o quadro. Sem conseguir ler, vale a lista.
+const telaProdutos = useTelaErpProdutos()
+let observador: MutationObserver | null = null
+let corpoObservado: HTMLElement | null = null
+function pararDeAcompanhar() {
+  observador?.disconnect()
+  observador = null
+  corpoObservado = null
+}
+function acompanharProdutos() {
+  const quadro = abertas.value.includes(PRODUTOS) ? quadros[PRODUTOS] : null
+  let corpo: HTMLElement | null = null
+  try {
+    corpo = quadro?.contentDocument?.body ?? null
+  } catch {
+    corpo = null
+  }
+  if (corpo !== corpoObservado) {
+    pararDeAcompanhar()
+    if (corpo) {
+      const alvo = corpo
+      observador = new MutationObserver(() => {
+        telaProdutos.value = telaDasMarcas(alvo)
+      })
+      observador.observe(alvo, { attributes: true, attributeFilter: ['data-product-editor', 'data-products-tab'] })
+      corpoObservado = alvo
+    }
+  }
+  telaProdutos.value = telaDasMarcas(corpo)
+}
+// Cada carga do quadro (a primeira e um recarregar do ERP) traz um <body> novo.
+function aoCarregarQuadro(caminho: string) {
+  if (caminho === PRODUTOS) acompanharProdutos()
+}
+onBeforeUnmount(pararDeAcompanhar)
 </script>
 
 <template>
@@ -202,6 +241,7 @@ onBeforeUnmount(() => window.removeEventListener('message', aoMensagemMidias))
       :src="origem(caminho)"
       :title="TELAS[caminho].titulo"
       class="erp-tela"
+      @load="aoCarregarQuadro(caminho)"
     />
     <MidiasProdutoDrawer
       v-if="midias"

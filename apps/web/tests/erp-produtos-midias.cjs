@@ -57,11 +57,14 @@ function moldura() {
     }
     return Promise.resolve({ id: LINHA, sku: 'dg019,dg020', name: 'Uranyx F105', department: 'celular', fotos_url: null, fotos_path: null, embalagens_url: null, embalagens_path: null, fotos_count: null, videos_count: null, embalagens_count: null, midias_contadas_em: null, irmaos: [], pode_editar: true })
   }
+  // M-145: a moldura também acompanha a tela do Produtos 2 para a ajuda (useTelaErpProdutos); aqui
+  // de mentira, o teste dela é o erp-produtos-ajuda.cjs.
   const tela = new Function('ref', 'computed', 'watch', 'onMounted', 'onBeforeUnmount', 'useRoute', 'useAuthStore',
-    'navigateTo', 'useApi', 'useToasts', 'window',
+    'navigateTo', 'useApi', 'useToasts', 'window', 'useTelaErpProdutos', 'telaDasMarcas', 'MutationObserver',
     transpile(body) + '\nreturn { abertas, quadros, midias, aplicarMidias, aplicarQuadro, aoEnviarMidias, fecharMidias }')(
     Vue.ref, Vue.computed, Vue.watch, fn => montar.push(fn), () => {}, () => rota, () => ({ user: { erp: true } }),
-    () => {}, () => ({ api }), () => ({ error: (t, l) => avisos.push([t, l]) }), win)
+    () => {}, () => ({ api }), () => ({ error: (t, l) => avisos.push([t, l]) }), win,
+    () => Vue.ref('lista'), () => 'lista', class { observe() {} disconnect() {} })
   for (const fn of montar) fn()
   const produtos = { postMessage: (m, origem) => enviadas.push([m, origem]) }
   tela.quadros['/erp-produtos'] = { contentWindow: produtos }
