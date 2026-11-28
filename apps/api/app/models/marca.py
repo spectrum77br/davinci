@@ -31,19 +31,20 @@ from datetime import date
 from uuid import UUID, uuid4
 
 from sqlalchemy import (
-    SmallInteger,
     Boolean,
     Date,
     ForeignKey,
     Index,
     Integer,
     LargeBinary,
+    SmallInteger,
     String,
     Text,
     UniqueConstraint,
     func,
     text,
 )
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -83,7 +84,18 @@ class Marca(Base, TimestampMixin):
     dominio: Mapped[str | None] = mapped_column(Text, nullable=True)
     dono_dominio: Mapped[str | None] = mapped_column(Text, nullable=True)
     dominio_validade: Mapped[date | None] = mapped_column(Date, nullable=True)
+    # Texto livre de antes ("vendas", "malas"…): desde a M-152 fica guardado e sai da tela (só a
+    # busca ainda o acha); as classes do INPI moram em `classes_inpi`.
     classe: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # M-152 (Harry 28/11/2026, migration 0527): as classes do INPI em que a marca foi cadastrada —
+    # números inteiros de 1 a 45, sem repetir, no máximo 6, em ordem numérica (o servidor confere:
+    # schemas/marcas._classes_inpi). Começa vazia em todas as marcas: cada uma é marcada à mão.
+    classes_inpi: Mapped[list[int]] = mapped_column(
+        ARRAY(SmallInteger),
+        nullable=False,
+        default=list,
+        server_default=text("'{}'::smallint[]"),
+    )
     funcao: Mapped[str | None] = mapped_column(Text, nullable=True)
     tipo: Mapped[str | None] = mapped_column(Text, nullable=True)
     obs: Mapped[str | None] = mapped_column(Text, nullable=True)

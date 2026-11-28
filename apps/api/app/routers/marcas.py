@@ -30,7 +30,8 @@ from app.security.cipher import decrypt, encrypt
 logger = structlog.get_logger()
 router = APIRouter(prefix="/api/marcas", tags=["marcas"])
 
-_NAO_NULOS = ("nome", "slug", "inpi_status", "ativo")
+# M-152: `classes_inpi` é NOT NULL — null no PATCH = "não mexe" ([] é que limpa).
+_NAO_NULOS = ("nome", "slug", "inpi_status", "ativo", "classes_inpi")
 
 # Logo: ≤ 1 MB no upload, tipo pelos MAGIC BYTES (o content-type do upload é
 # do cliente). Só png/jpeg/gif: WebP não abre no Outlook desktop e SVG viraria
@@ -139,16 +140,21 @@ async def list_marcas(
 ) -> list[MarcaOut]:
     stmt = select(Marca, Company.razao_social).outerjoin(Company, Company.id == Marca.company_id)
     if search:
-        like = f"%{search.strip().lower()}%"
-        stmt = stmt.where(
-            or_(
-                Marca.nome.ilike(like),
-                Marca.slug.ilike(like),
-                Marca.dominio_br.ilike(like),
-                Marca.dominio.ilike(like),
-                Marca.classe.ilike(like),
-            )
-        )
+        termo = search.strip()
+        like = f"%{termo.lower()}%"
+        filtros = [
+            Marca.nome.ilike(like),
+            Marca.slug.ilike(like),
+            Marca.dominio_br.ilike(like),
+            Marca.dominio.ilike(like),
+            # O texto antigo da Classe (M-152: guardado, fora da tela) continua sendo achado.
+            Marca.classe.ilike(like),
+        ]
+        # M-152: pelo número INTEIRO da classe do INPI ("18" acha quem tem a 18; "1" não acha
+        # ninguém pela 18).
+        if termo.isdecimal() and len(termo) <= 3:
+            filtros.append(Marca.classes_inpi.any(int(termo)))
+        stmt = stmt.where(or_(*filtros))
     if ativo is not None:
         stmt = stmt.where(Marca.ativo == ativo)
     rows = (await session.execute(stmt.order_by(Marca.nome))).all()

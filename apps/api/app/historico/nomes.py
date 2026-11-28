@@ -656,6 +656,8 @@ CAMPOS: dict[str, str] = {
     # M-143 (28/11/2026, migration 0526): a Categoria de venda guardada no produto sem linha (a FK
     # para segments mostra o nome da categoria).
     "categoria_venda_id": "Categoria de venda",
+    # M-152 (28/11/2026, migration 0527): as classes do INPI da marca (1 a 45, até 6).
+    "classes_inpi": "Classes do INPI",
     # M-126 (28/11/2026, migration 0524): colunas só de produto_midias.
     "quadro": "Quadro (medidas ou salvado)",
     "pasta_mega": "Pasta no MEGA",

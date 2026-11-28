@@ -627,6 +627,8 @@ _CAMPOS_MARCA_OUT = {
     "dono_dominio",
     "dominio_validade",
     "classe",
+    # M-152: as classes do INPI (lista de números).
+    "classes_inpi",
     "funcao",
     "tipo",
     "obs",

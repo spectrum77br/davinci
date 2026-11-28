@@ -28,6 +28,11 @@ class MarcaEmailsRef(BaseModel):
     slug: str
     ativo: bool
     site: str | None = None
+    # M-150 (Harry 28/11/2026): a Empresa da assinatura é editada aqui (coluna Empresa, depois de
+    # Marca): o id e a razão social (o texto da célula; None sem empresa). Gravam pelo PATCH de
+    # Marcas (/api/marcas/{id}, permissão `marcas`).
+    company_id: UUID | None = None
+    empresa_razao_social: str | None = None
     sac_fone: str | None = None
     has_logo: bool = False
     updated_at: datetime

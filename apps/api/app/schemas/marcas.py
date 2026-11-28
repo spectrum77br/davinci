@@ -113,6 +113,35 @@ def _site(v: Any) -> str | None:
         raise ValueError("site_invalido") from e
 
 
+# M-152 (Harry 28/11/2026): as classes do INPI vão de 1 a 45; até 6 por marca.
+CLASSE_INPI_MIN = 1
+CLASSE_INPI_MAX = 45
+CLASSES_INPI_LIMITE = 6
+
+
+def _classes_inpi(v: Any) -> list[int] | None:
+    """As classes do INPI (M-152): números inteiros de 1 a 45, sem repetir, no máximo 6. Volta em
+    ordem numérica. Recusa (sem gravar) o que passar disso: número fora da faixa, repetido, mais
+    de 6, ou o que não for número inteiro (texto, fração, verdadeiro/falso)."""
+    if v is None:
+        return None
+    if not isinstance(v, list | tuple):
+        raise ValueError("classes_inpi_invalidas")
+    nums: list[int] = []
+    for x in v:
+        # bool é int no Python: True não pode virar a classe 1.
+        if isinstance(x, bool) or not isinstance(x, int):
+            raise ValueError("classes_inpi_invalidas")
+        if not CLASSE_INPI_MIN <= x <= CLASSE_INPI_MAX:
+            raise ValueError("classes_inpi_fora")
+        nums.append(x)
+    if len(set(nums)) != len(nums):
+        raise ValueError("classes_inpi_repetida")
+    if len(nums) > CLASSES_INPI_LIMITE:
+        raise ValueError("classes_inpi_limite")
+    return sorted(nums)
+
+
 def _data(v: Any) -> Any:
     """<Input type=date> manda "" quando limpo — vira None (o pydantic faz o
     resto: "2034-07-04" → date)."""
@@ -189,6 +218,9 @@ class MarcaPatch(BaseModel):
     dono_dominio: str | None = None
     dominio_validade: date | None = None
     classe: str | None = None
+    # M-152: a lista inteira das classes do INPI (a célula grava a cada caixinha). Ausente = não
+    # mexe; null também não mexe (a coluna é NOT NULL); [] = sem classe.
+    classes_inpi: list[int] | None = None
     funcao: str | None = None
     tipo: str | None = None
     obs: str | None = None
@@ -207,6 +239,7 @@ class MarcaPatch(BaseModel):
     _v_senha = field_validator("senha", mode="before")(_senha)
     _v_data = field_validator("dominio_validade", mode="before")(_data)
     _v_site = field_validator("site", mode="before")(_site)
+    _v_classes = field_validator("classes_inpi", mode="before")(_classes_inpi)
 
 
 class MarcaSocialPatch(BaseModel):
@@ -248,6 +281,8 @@ class MarcaOut(BaseModel):
     dono_dominio: str | None = None
     dominio_validade: date | None = None
     classe: str | None = None
+    # M-152: as classes do INPI, em ordem numérica ([] = sem classe).
+    classes_inpi: list[int] = []
     funcao: str | None = None
     tipo: str | None = None
     obs: str | None = None

@@ -10,6 +10,11 @@ nada aqui envia e-mail ou mexe no Tuta.
 
 A assinatura da tela (`GET /{marca_id}/assinatura`) é montada aqui, pela
 mesma função da resposta do /atendimento (app.services.assinatura_email).
+
+M-150 (Harry 28/11/2026): Empresa e Site saíram da tela Marcas e passam a ser
+editados aqui (colunas depois de Marca). Cada linha traz `company_id` e a razão
+social; a gravação é a de Marcas (PATCH /api/marcas/{id}, permissão `marcas`),
+mandando só o campo mexido — nada muda nas rotas daqui.
 """
 
 from typing import Annotated, Literal
@@ -22,7 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_session
 from app.deps.auth import require_permission
-from app.models import MARCA_EMAIL_TIPOS, Marca, MarcaEmail, RedeSocial, User
+from app.models import MARCA_EMAIL_TIPOS, Company, Marca, MarcaEmail, RedeSocial, User
 from app.schemas.marca_emails import (
     AssinaturaOut,
     MarcaEmailsGridOut,
@@ -43,9 +48,10 @@ def _tem_rede(marca_id):
     return exists().where(RedeSocial.marca_id == marca_id, RedeSocial.conta.is_not(None))
 
 
-def _row(m: Marca, emails: dict[str, str]) -> MarcaEmailsRow:
+def _row(m: Marca, emails: dict[str, str], razao_social: str | None = None) -> MarcaEmailsRow:
     marca = MarcaEmailsRef.model_validate(m)
     marca.has_logo = bool(m.logo_mime)
+    marca.empresa_razao_social = razao_social
     visual = assinatura_email.visual_de(m.slug)
     marca.nome_exibicao = assinatura_email.nome_exibicao(m)
     marca.cor = visual.cor
@@ -59,9 +65,17 @@ async def grid_marca_emails(
     session: Annotated[AsyncSession, Depends(get_session)],
     _u: Annotated[User, Depends(_view)],
 ) -> MarcaEmailsGridOut:
-    marcas = (
-        await session.scalars(select(Marca).where(_tem_rede(Marca.id)).order_by(Marca.nome))
+    # M-150: a razão social da empresa da assinatura vem junto (coluna Empresa da tela).
+    pares = (
+        await session.execute(
+            select(Marca, Company.razao_social)
+            .outerjoin(Company, Company.id == Marca.company_id)
+            .where(_tem_rede(Marca.id))
+            .order_by(Marca.nome)
+        )
     ).all()
+    marcas = [m for m, _razao in pares]
+    razao = {m.id: r for m, r in pares}
     linhas = (
         await session.scalars(
             select(MarcaEmail).where(MarcaEmail.marca_id.in_([m.id for m in marcas]))
@@ -73,7 +87,7 @@ async def grid_marca_emails(
             por_marca.setdefault(e.marca_id, {})[e.tipo] = e.email
     return MarcaEmailsGridOut(
         tipos=list(MARCA_EMAIL_TIPOS),
-        rows=[_row(m, por_marca.get(m.id, {})) for m in marcas],
+        rows=[_row(m, por_marca.get(m.id, {}), razao[m.id]) for m in marcas],
     )
 
 
@@ -109,7 +123,12 @@ async def save_marca_emails(
             )
         )
     await session.commit()
-    return _row(marca, {t: e for t, e in dados.items() if e})
+    razao = (
+        await session.scalar(select(Company.razao_social).where(Company.id == marca.company_id))
+        if marca.company_id is not None
+        else None
+    )
+    return _row(marca, {t: e for t, e in dados.items() if e}, razao)
 
 
 @router.get("/{marca_id}/assinatura", response_model=AssinaturaOut)
