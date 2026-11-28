@@ -412,6 +412,35 @@ def test_m116_layout_com_filtro_ligado_e_letras_do_menu():
     assert "max-height:168px;overflow-y:auto" in _regra(css, ".p2-layout-values")
 
 
+# M-138…M-140 (28/11/2026): os "Filtrar" novos de Fotos, Embalagem, Estoque e Custo usam o link, o
+# quadro e a lista de caixas que já existiam (acima; o comportamento está em ui.cjs). O Custo traz as
+# bolinhas no azul, no tamanho e no passo das caixas de marcar do menu e a caixa do valor com 88×28px.
+def test_m140_bolinhas_do_custo_como_as_caixas_do_menu_e_valor_com_88px():
+    css = _css()
+    # As caixas de marcar do menu: #285be7 = rgb(40,91,231) (a regra geral do ERP, depois do style.css).
+    assert (
+        "input[type=checkbox]{border:1px solid #bfccdf;border-radius:2px;width:15px;height:15px;"
+        "min-height:15px;accent-color:#285be7;margin:0}"
+    ) in css
+    assert tuple(int("285be7"[i : i + 2], 16) for i in (0, 2, 4)) == (40, 91, 231)
+    assert "\n.catalog-bar .p2-layout-menu input[type=radio]{accent-color:rgb(40,91,231)}\n" in css
+    # O mesmo tamanho (16px) das caixas, na mesma regra, e o mesmo passo de 24px (4 + 16 + 4) e recuo
+    # (4px) do label do menu, que vale para os dois.
+    assert _regra(
+        css, ".catalog-bar .p2-layout-menu input[type=checkbox],.catalog-bar .p2-layout-menu input[type=radio]"
+    ) == "width:16px;height:16px;min-height:16px;margin:0;padding:0;flex:none"
+    opcoes = _regra(css, ".catalog-bar .p2-layout-menu label")
+    assert "display:flex;align-items:center;gap:8px;margin:0;padding:4px;" in opcoes
+    assert "line-height:16px;" in opcoes
+    # A caixa do valor: 28px de altura (a do número que já existia) e 88px de largura.
+    assert "width:72px;height:28px;min-height:28px;" in _regra(css, ".catalog-bar .p2-layout-menu .p2-layout-number input")
+    assert _regra(css, ".catalog-bar .p2-layout-menu .p2-layout-number.p2-layout-cost input") == "width:88px"
+    js = LISTA_JS.read_text(encoding="utf-8")
+    assert 'data-layout-number="cost"' in js and 'inputmode="decimal" maxlength="12" placeholder="0,00"' in js
+    # Sem regra nova de cor: as bolinhas não pintam o "Filtrar" nem o quadro.
+    assert css.count("rgb(40,91,231)") == 1
+
+
 # M-121 (28/11/2026): no cadastro do produto o Atualizar do canto some (o botão fica na página) e, no
 # modo Consulta, o Fechar vai para o canto superior direito como botão de barra; a frase "Somente
 # consulta…" saiu com o estilo dela; a regra que trava os campos na Consulta não muda. O

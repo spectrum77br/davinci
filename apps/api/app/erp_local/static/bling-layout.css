@@ -447,6 +447,10 @@ body[data-screen=products]:not([data-product-editor=true]):not([data-products-ta
 .catalog-bar .p2-layout-menu .p2-layout-number{cursor:default}
 .catalog-bar .p2-layout-menu .p2-layout-number input{width:72px;height:28px;min-height:28px;padding:0 6px;border:1px solid rgb(229,231,235);border-radius:4px;background:#fff;color:rgb(15,23,42);font:inherit;font-size:12px;line-height:16px;box-shadow:none}
 .catalog-bar .p2-layout-menu .p2-layout-number input:focus{border-color:rgb(147,197,253);box-shadow:0 0 0 1px rgb(147,197,253)}
+/* M-140: as bolinhas do Custo com o azul, o tamanho (16px), o recuo e o passo (24px) das caixas de
+   marcar do menu (a mesma regra de label/input acima); a caixa do valor com 88×28px (cabe "32.380,00"). */
+.catalog-bar .p2-layout-menu input[type=radio]{accent-color:rgb(40,91,231)}
+.catalog-bar .p2-layout-menu .p2-layout-number.p2-layout-cost input{width:88px}
 @media(max-width:900px){.p2-split{grid-template-columns:minmax(0,1fr);row-gap:16px}.catalog-bar-end{margin-left:0}}
 @media print{.p2-side{display:none!important}}
 

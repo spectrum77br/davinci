@@ -52,8 +52,12 @@ function productAvailable(p){const rows=(p.balances||[]).filter(b=>b.in_total!==
 // da conferência do servidor no Transferir (mesma numeração, tag diferente).
 function skuTag(sku){const s=String(sku).toLowerCase();return catalogListOf('tags_envio').map(t=>String(t).toLowerCase()).filter(t=>t&&s.endsWith(t)).sort((a,b)=>b.length-a.length)[0]||'';}
 function skuBase(sku){const s=String(sku).toLowerCase(),t=skuTag(s);return t?s.slice(0,-t.length):s;}
+// M-139 (28/11/2026): as palavras do Estoque viraram Negativo / Positivo / Zerado (antes "Menor que
+// zero", "Maior que zero", "Igual a zero") nos três lugares que usam esta lista: o botão Estoque da
+// barra, o "Filtrar" da linha Estoque do Layout e a coluna Estoque do menu Excel. A ordem e as chaves
+// (N, P, Z) continuam; "Zerado" segue com o serviço e o saldo desconhecido (a célula "—").
 function catalogFilterOptions(key){
- if(key==='stock')return [['N','Menor que zero'],['P','Maior que zero'],['Z','Igual a zero']];
+ if(key==='stock')return [['N','Negativo'],['P','Positivo'],['Z','Zerado']];
  if(key==='situation')return [['active','Ativo'],['inactive','Inativo']];
  if(key==='tag')return [...catalogListOf('tags_envio').map(t=>[t,t]),[CATALOG_NONE,'Sem tag']];
  return [...catalogListOf('categorias').map(c=>[c,c]),[CATALOG_NONE,'Sem categoria']];
@@ -331,18 +335,55 @@ window.addEventListener('message',e=>{
 // M-127 (28/11/2026): Condição, como a Cor, mas com UMA caixa por condição (A–Z; nunca a combinação
 // "Avulso, Salvado"), e o "(em branco)" de quem não tem nenhuma: passa quem tem pelo menos uma das
 // marcadas. O filtro da Margem mínima saiu com a coluna.
-const P2_CHECK_FILTERS=['cor','category','sale_category','tag','cost_center','condicao'],P2_NUMBER_FILTERS=['special'];
-let p2LayoutOff=Object.fromEntries(P2_CHECK_FILTERS.map(k=>[k,new Set()])),p2LayoutNumbers={special:''};
+// M-138 (28/11/2026): Fotos e Embalagem ganham caixas FIXAS (não saem do texto da célula: "3 fotos",
+// "7 vídeos" e "—" não viram opção): "Com fotos" / "Sem fotos" e "Com embalagem" / "Sem embalagem",
+// sempre as duas, e o "(em branco)" no fim só se houver produto sem resposta do DaVinci (midias null:
+// a lista não chegou, deu erro ou falta a permissão). Com fotos = fotos_count > 0 (o vídeo NÃO conta:
+// "7 vídeos" é "Sem fotos"); Com embalagem = embalagens_count > 0, o número do selo.
+// M-139: Estoque com o MESMO filtro do botão Estoque da barra (P2_BAR_FILTERS): um estado só,
+// catalogUnchecked.stock; marcar num lugar muda o outro, e o Layout acende também por ele.
+// M-140: Custo com "Igual a" / "Maior que" / "Menor que" (bolinhas, começa em "Igual a") e um valor
+// em R$, comparado em centavos com o custo arredondado como a célula mostra; "maior" e "menor" não
+// incluem o igual; custo vazio ("—") não passa.
+const P2_CHECK_FILTERS=['cor','category','sale_category','tag','cost_center','condicao','photo','packaging'],P2_NUMBER_FILTERS=['special','cost'],P2_BAR_FILTERS=['stock'];
+const P2_MIDIA_FILTERS={photo:['Com fotos','Sem fotos'],packaging:['Com embalagem','Sem embalagem']};
+const P2_COST_OPS=[['eq','Igual a'],['gt','Maior que'],['lt','Menor que']];
+let p2LayoutOff=Object.fromEntries(P2_CHECK_FILTERS.map(k=>[k,new Set()])),p2LayoutNumbers={special:'',cost:''},p2LayoutCostOp='eq';
 let p2LayoutOpen=new Set(),p2LayoutVersion=0;
+// M-138: em que caixa de Fotos / Embalagem o produto cai ('' = sem dado: "(em branco)").
+function p2MidiaKey(m,key){
+ if(!m)return '';
+ const [com,sem]=P2_MIDIA_FILTERS[key];return (key==='photo'?m.fotos:m.embalagens)>0?com:sem;
+}
 // As opções em que o produto cai num filtro de caixas: o texto da célula ou, na Condição, cada uma
-// das condições dele ('' = nenhuma).
-const p2FilterKeysOf=(c,key)=>key==='condicao'?(c.condicoes.length?c.condicoes:['']):[c[key]];
+// das condições dele ('' = nenhuma); em Fotos e Embalagem, a caixa fixa (M-138).
+const p2FilterKeysOf=(c,key)=>key==='condicao'?(c.condicoes.length?c.condicoes:['']):P2_MIDIA_FILTERS[key]?[p2MidiaKey(c.midias,key)]:[c[key]];
 const p2LayoutLabel=key=>p2ListColumns.find(c=>c.key===key)?.label||key;
-// "18", "18,5", "18.5", "18%" → número; vazio ou outra coisa = sem filtro.
+// M-140: o valor do Custo em centavos. Só dois formatos ("R$" na frente é ignorado): com milhar
+// ("1.000", "1.318", "1.000.000", "1.318,5") ou sem ("630", "630,5", "630.50"); "0" vale.
+// Vazio ou outra coisa ("-5", "abc", "1e3", "1.0000") = sem filtro.
+function p2CostTyped(text){
+ const t=String(text||'').trim().replace(/^R\$\s*/i,'');
+ const m=/^(\d{1,3}(?:\.\d{3})+)(?:,(\d{1,2}))?$/.exec(t)||/^(\d+)(?:[.,](\d{1,2}))?$/.exec(t);
+ if(!m)return null;
+ const cents=Number(m[1].replace(/\./g,''))*100+Number((m[2]||'').padEnd(2,'0'));
+ return Number.isSafeInteger(cents)?cents:null;
+}
+// O custo do produto em centavos, arredondado como a célula mostra (o mesmo texto do p2Cost:
+// 629,9950 → "630,00" → 63000); sem custo ("—") = null.
+function p2CostCents(v){
+ const t=p2Cost(v);if(t==='—')return null;
+ const cents=Number(t.replace(/\D/g,''));return t.includes('-')?-cents:cents;
+}
+// "18", "18,5", "18.5", "18%" → número; vazio ou outra coisa = sem filtro. No Custo, os centavos (M-140).
 function p2LayoutNumber(key){
+ if(key==='cost')return p2CostTyped(p2LayoutNumbers.cost);
  const t=String(p2LayoutNumbers[key]||'').trim().replace(/%$/,'').trim().replace(',','.');
  if(!t)return null;const n=Number(t);return Number.isFinite(n)?n:null;
 }
+// M-139: o filtro de caixas do Layout que mora na barra (Estoque) lê e grava o estado da barra.
+const p2OffOf=key=>P2_BAR_FILTERS.includes(key)?catalogUnchecked[key]:p2LayoutOff[key];
+function p2OffSet(key,off){if(P2_BAR_FILTERS.includes(key))catalogUnchecked[key]=off;else p2LayoutOff[key]=off;}
 // Os valores de cada filtro de caixas, guardados até mudar o que muda as células (p2CellsInputs).
 let p2ValuesCache={},p2ValuesFrom=[];
 function p2FilterValues(key){
@@ -351,24 +392,34 @@ function p2FilterValues(key){
  if(p2ValuesCache[key])return p2ValuesCache[key];
  const seen=new Set();let blank=false;
  for(const p of state?.products||[]){if(productStatusOf(p)==='deleted')continue;for(const v of p2FilterKeysOf(p2CellsOf(p),key))if(v==='')blank=true;else seen.add(v);}
+ // M-138: as duas caixas fixas aparecem sempre (já em A–Z); "(em branco)" só se houver produto assim.
+ if(P2_MIDIA_FILTERS[key])return p2ValuesCache[key]=[...P2_MIDIA_FILTERS[key],...(blank?['']:[])];
  return p2ValuesCache[key]=[...[...seen].sort((a,b)=>a.localeCompare(b,'pt-BR')),...(blank?['']:[])];
 }
+// As caixas de um filtro do Layout: [valor, texto]. No Estoque, as da barra (M-139).
+const p2FilterOptions=key=>P2_BAR_FILTERS.includes(key)?catalogFilterOptions(key):p2FilterValues(key).map(v=>[v,v===''?'(em branco)':v]);
 function p2FilterOn(key){
  if(P2_NUMBER_FILTERS.includes(key))return p2LayoutNumber(key)!==null;
- const off=p2LayoutOff[key];return off.size>0&&p2FilterValues(key).some(v=>off.has(v));
+ const off=p2OffOf(key);return off.size>0&&p2FilterOptions(key).some(([v])=>off.has(v));
 }
-const p2LayoutFiltered=()=>[...P2_CHECK_FILTERS,...P2_NUMBER_FILTERS].some(p2FilterOn);
+// M-139: o Estoque da barra também acende o Layout (Tags, Categoria e Situação da barra, não).
+const p2LayoutFiltered=()=>[...P2_CHECK_FILTERS,...P2_BAR_FILTERS,...P2_NUMBER_FILTERS].some(p2FilterOn);
 let p2Plan=null,p2PlanVersion=-1;
+// O Estoque não entra aqui: ele passa por productPassesSlices com os outros filtros da barra.
 function p2LayoutPasses(p){
  if(p2PlanVersion!==p2LayoutVersion){
   p2PlanVersion=p2LayoutVersion;
-  const checks=P2_CHECK_FILTERS.filter(k=>p2LayoutOff[k].size).map(k=>[k,p2LayoutOff[k]]),special=p2LayoutNumber('special');
-  p2Plan=checks.length||special!==null?{checks,special}:null;
+  const checks=P2_CHECK_FILTERS.filter(k=>p2LayoutOff[k].size).map(k=>[k,p2LayoutOff[k]]),special=p2LayoutNumber('special'),cost=p2LayoutNumber('cost');
+  p2Plan=checks.length||special!==null||cost!==null?{checks,special,cost,op:p2LayoutCostOp}:null;
  }
  if(!p2Plan)return true;
  const c=p2CellsOf(p);
  for(const [key,off] of p2Plan.checks)if(!p2FilterKeysOf(c,key).some(v=>!off.has(v)))return false;
  if(p2Plan.special!==null&&!(c.specialOn&&c.specialFloor!==null&&c.specialFloor>=p2Plan.special))return false;
+ if(p2Plan.cost!==null){
+  const cents=c.costCents===undefined?(c.costCents=p2CostCents(p.cost_price)):c.costCents;
+  if(cents===null||(p2Plan.op==='gt'?!(cents>p2Plan.cost):p2Plan.op==='lt'?!(cents<p2Plan.cost):cents!==p2Plan.cost))return false;
+ }
  return true;
 }
 // Filtro mudou: a lista inteira, de novo da primeira página (como os filtros da barra).
@@ -383,16 +434,18 @@ function p2FilterBox(key){
  const label=p2LayoutLabel(key),number=(text,unit='%')=>`<label class="p2-layout-number">${text?`<span>${text}</span>`:''}<input data-layout-number="${key}" value="${esc(p2LayoutNumbers[key])}" inputmode="decimal" maxlength="8" placeholder="0" autocomplete="off" aria-label="${esc(label)} em %"><span>${unit}</span></label>`;
  let body;
  if(key==='special')body=number('margem a partir de');
+ // M-140: as três bolinhas (uma escolha só, A–Z) e, numa linha, "R$" e o valor.
+ else if(key==='cost')body=`<div class="p2-layout-ops" role="radiogroup" aria-label="Comparar o ${esc(label)}">${P2_COST_OPS.map(([v,t])=>`<label><input type="radio" name="p2-layout-custo" value="${v}" data-layout-cost-op ${p2LayoutCostOp===v?'checked':''}>${t}</label>`).join('')}</div><label class="p2-layout-number p2-layout-cost"><span>R$</span><input data-layout-number="cost" value="${esc(p2LayoutNumbers.cost)}" inputmode="decimal" maxlength="12" placeholder="0,00" autocomplete="off" aria-label="${esc(label)} em R$"></label>`;
  else{
-  const off=p2LayoutOff[key],values=p2FilterValues(key);
-  body=`<div class="catalog-bar-menu-head"><button type="button" data-layout-filter-all="${key}">Marcar todas</button><span aria-hidden="true">·</span><button type="button" data-layout-filter-none="${key}">Limpar</button></div><div class="p2-layout-values">${values.length?values.map(v=>`<label><input type="checkbox" data-layout-value="${key}" value="${esc(v)}" ${off.has(v)?'':'checked'}>${esc(v===''?'(em branco)':v)}</label>`).join(''):'<p class="catalog-bar-note">Nenhum produto na lista.</p>'}</div>`;
+  const off=p2OffOf(key),options=p2FilterOptions(key);
+  body=`<div class="catalog-bar-menu-head"><button type="button" data-layout-filter-all="${key}">Marcar todas</button><span aria-hidden="true">·</span><button type="button" data-layout-filter-none="${key}">Limpar</button></div><div class="p2-layout-values">${options.length?options.map(([v,t])=>`<label><input type="checkbox" data-layout-value="${key}" value="${esc(v)}" ${off.has(v)?'':'checked'}>${esc(t)}</label>`).join(''):'<p class="catalog-bar-note">Nenhum produto na lista.</p>'}</div>`;
  }
  return `<div class="p2-layout-filter" data-layout-filter-box="${key}" role="group" aria-label="Filtrar ${esc(label)}">${body}</div>`;
 }
 function productLayoutMenu(){
  const open=productBarMenu==='layout';
  const row=c=>{
-  const filter=P2_CHECK_FILTERS.includes(c.key)||P2_NUMBER_FILTERS.includes(c.key),on=filter&&p2FilterOn(c.key),expanded=filter&&p2LayoutOpen.has(c.key);
+  const filter=P2_CHECK_FILTERS.includes(c.key)||P2_BAR_FILTERS.includes(c.key)||P2_NUMBER_FILTERS.includes(c.key),on=filter&&p2FilterOn(c.key),expanded=filter&&p2LayoutOpen.has(c.key);
   const link=filter?`<button type="button" class="p2-layout-link${on?' is-on':''}" data-layout-filter="${c.key}" aria-expanded="${expanded}" aria-label="${on?'Filtro ligado':'Filtrar'}: ${esc(c.label)}">${on?'Filtro ligado':'Filtrar'}</button>`:'';
   return `<div class="p2-layout-row" data-layout-row="${c.key}"><label><input type="checkbox" data-layout-column="${c.key}" ${p2ColumnShown(c.key)?'checked':''}>${esc(c.label)}</label>${link}</div>${expanded?p2FilterBox(c.key):''}`;
  };
@@ -567,7 +620,7 @@ document.addEventListener('click',async e=>{
  const layoutFilter=e.target.closest('[data-layout-filter]');
  if(layoutFilter){const key=layoutFilter.dataset.layoutFilter;if(p2LayoutOpen.has(key))p2LayoutOpen.delete(key);else p2LayoutOpen.add(key);render();p2Refocus(p2Sel('data-layout-filter',key));return;}
  const valuesAll=e.target.closest('[data-layout-filter-all],[data-layout-filter-none]');
- if(valuesAll){const key=valuesAll.dataset.layoutFilterAll||valuesAll.dataset.layoutFilterNone,all=!!valuesAll.dataset.layoutFilterAll;p2LayoutOff[key]=all?new Set():new Set(p2FilterValues(key));p2LayoutChanged(p2Sel(all?'data-layout-filter-all':'data-layout-filter-none',key));return;}
+ if(valuesAll){const key=valuesAll.dataset.layoutFilterAll||valuesAll.dataset.layoutFilterNone,all=!!valuesAll.dataset.layoutFilterAll;p2OffSet(key,all?new Set():new Set(p2FilterOptions(key).map(([v])=>v)));p2LayoutChanged(p2Sel(all?'data-layout-filter-all':'data-layout-filter-none',key));return;}
  const excelAll=e.target.closest('[data-excel-all],[data-excel-none]');
  if(excelAll){const key=excelAll.dataset.excelAll||excelAll.dataset.excelNone;excelOff[key]=excelAll.dataset.excelAll?new Set():new Set(catalogFilterOptions(key).map(([v])=>v));document.querySelectorAll(`[data-excel-option="${key}"]`).forEach(i=>{i.checked=!excelOff[key].has(i.value);});return;}
  if(e.target.closest('[data-excel-download]')){excelDownload();return;}
@@ -594,8 +647,15 @@ document.addEventListener('change',e=>{
  const column=e.target.closest('[data-layout-column]');
  if(column){p2ColumnSet([column.dataset.layoutColumn],column.checked);render();p2Refocus(p2Sel('data-layout-column',column.dataset.layoutColumn));return;}
  const value=e.target.closest('[data-layout-value]');
- if(value){const key=value.dataset.layoutValue,off=new Set(p2LayoutOff[key]);if(value.checked)off.delete(value.value);else off.add(value.value);p2LayoutOff[key]=off;p2LayoutChanged(p2Sel('data-layout-value',key,value.value));return;}
+ if(value){const key=value.dataset.layoutValue,off=new Set(p2OffOf(key));if(value.checked)off.delete(value.value);else off.add(value.value);p2OffSet(key,off);p2LayoutChanged(p2Sel('data-layout-value',key,value.value));return;}
  if(e.target.matches('[data-layout-number]')){p2LayoutNumberTyped(e.target,0);return;}
+ // M-140: trocar a bolinha só mexe na lista (página 1, seleção limpa) com um valor válido na caixa.
+ if(e.target.matches('[data-layout-cost-op]')){
+  if(!e.target.checked||p2LayoutCostOp===e.target.value)return;
+  p2LayoutCostOp=e.target.value;
+  if(p2LayoutNumber('cost')!==null)p2LayoutChanged(`[data-layout-cost-op][value="${p2LayoutCostOp}"]`);
+  return;
+ }
  const option=e.target.closest('[data-catalog-option]');if(!option)return;
  const key=option.dataset.catalogOption,off=new Set(catalogUnchecked[key]);
  if(option.checked)off.delete(option.value);else off.add(option.value);
@@ -613,9 +673,16 @@ let catalogTyping=0;
 // O número de um filtro do Layout vale enquanto digita (como a busca, 250 ms depois da última tecla)
 // e na hora em que o campo perde o foco; o cursor volta para o mesmo campo depois do desenho.
 let p2NumberTyping=0;
+// M-140: no Custo só conta o valor LIDO — "630" → "630,00" (o mesmo valor) ou um inválido com o
+// filtro já desligado guardam o texto sem voltar a página nem limpar a seleção.
 function p2LayoutNumberTyped(input,wait){
  clearTimeout(p2NumberTyping);const key=input.dataset.layoutNumber,typed=input.value;
- const apply=()=>{if(p2LayoutNumbers[key]===typed)return;p2LayoutNumbers[key]=typed;p2LayoutChanged(p2Sel('data-layout-number',key));};
+ const apply=()=>{
+  if(p2LayoutNumbers[key]===typed)return;
+  const before=p2LayoutNumber(key);p2LayoutNumbers[key]=typed;
+  if(key==='cost'&&p2LayoutNumber(key)===before)return;
+  p2LayoutChanged(p2Sel('data-layout-number',key));
+ };
  if(wait)p2NumberTyping=setTimeout(apply,wait);else apply();
 }
 document.addEventListener('input',e=>{
