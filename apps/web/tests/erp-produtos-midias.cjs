@@ -7,6 +7,10 @@
 //  · a linha é lida da API do DaVinci (/api/pricing/mega/products/{id}) e vai para a janela;
 //  · o que a janela muda volta para o quadro (postMessage só para o próprio site), e fechar ou sair
 //    do Produtos 2 desliga o "Enviando…" do quadro.
+// M-126 (28/11/2026): "Fotos medidas" e "Fotos salvado" (por PRODUTO, pelo código sem a tag) abrem a
+// mesma janela pelo código do produto e pelo quadro: a moldura confere os dois, lê
+// /api/produto-midias/{sku}/{quadro} e passa à janela o título e as rotas do quadro; o que muda volta
+// como erp-midias-produto (com o sku_base e o quadro).
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -22,7 +26,7 @@ const script = compileScript(descriptor, { id: 'erp-midias' })
 const template = compileTemplate({ source: descriptor.template.content, filename, id: 'erp-midias', compilerOptions: { bindingMetadata: script.bindings } })
 assert.deepEqual(template.errors, [])
 // A janela é a mesma da Tabela de Preços, com os mesmos dados que ela recebe lá.
-assert.match(descriptor.template.content, /<MidiasProdutoDrawer\s+v-if="midias"\s+:produto="midias\.linha"\s+:aba-inicial="midias\.aba"\s+:pode-editar="midias\.linha\.pode_editar"\s+:irmaos="midias\.linha\.irmaos"\s+:aplicar="aplicarMidias"\s+@enviando="aoEnviarMidias"\s+@fechar="fecharMidias"/)
+assert.match(descriptor.template.content, /<MidiasProdutoDrawer\s+v-if="midias"\s+:produto="midias\.linha"\s+:aba-inicial="midias\.aba"\s+:pode-editar="midias\.linha\.pode_editar"\s+:irmaos="midias\.linha\.irmaos"\s+:quadro="midias\.quadro"\s+:aplicar="midias\.quadro \? aplicarQuadro : aplicarMidias"\s+@enviando="aoEnviarMidias"\s+@fechar="fecharMidias"/)
 
 const transpile = code => ts.transpileModule(code, {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
@@ -43,10 +47,19 @@ function moldura() {
     removeEventListener: () => {},
   }
   const montar = []
-  const api = url => { chamadas.push(url); return Promise.resolve({ id: LINHA, sku: 'dg019,dg020', name: 'Uranyx F105', department: 'celular', fotos_url: null, fotos_path: null, embalagens_url: null, embalagens_path: null, fotos_count: null, videos_count: null, embalagens_count: null, midias_contadas_em: null, irmaos: [], pode_editar: true }) }
+  const api = url => {
+    chamadas.push(url)
+    // M-126: o quadro do produto (a resposta de GET /api/produto-midias/{sku}/{quadro}).
+    if (url.startsWith('/api/produto-midias/')) {
+      const quadro = url.endsWith('/medidas') ? 'medidas' : 'salvado'
+      const titulo = quadro === 'medidas' ? 'Fotos medidas' : 'Fotos salvado'
+      return Promise.resolve({ sku: 'dg115.ci', quadro, titulo, sku_base: 'dg115', fotos_path: null, fotos_url: null, fotos_count: null, videos_count: null, midias_contadas_em: null, pasta_destino: `/Produtos 2/Fotos por produto/dg115/${titulo}`, pode_editar: true })
+    }
+    return Promise.resolve({ id: LINHA, sku: 'dg019,dg020', name: 'Uranyx F105', department: 'celular', fotos_url: null, fotos_path: null, embalagens_url: null, embalagens_path: null, fotos_count: null, videos_count: null, embalagens_count: null, midias_contadas_em: null, irmaos: [], pode_editar: true })
+  }
   const tela = new Function('ref', 'computed', 'watch', 'onMounted', 'onBeforeUnmount', 'useRoute', 'useAuthStore',
     'navigateTo', 'useApi', 'useToasts', 'window',
-    transpile(body) + '\nreturn { abertas, quadros, midias, aplicarMidias, aoEnviarMidias, fecharMidias }')(
+    transpile(body) + '\nreturn { abertas, quadros, midias, aplicarMidias, aplicarQuadro, aoEnviarMidias, fecharMidias }')(
     Vue.ref, Vue.computed, Vue.watch, fn => montar.push(fn), () => {}, () => rota, () => ({ user: { erp: true } }),
     () => {}, () => ({ api }), () => ({ error: (t, l) => avisos.push([t, l]) }), win)
   for (const fn of montar) fn()
@@ -108,5 +121,58 @@ const espera = () => new Promise(r => setImmediate(r))
   assert.equal(falha.tela.midias.value, null)
   assert.equal(falha.avisos.length, 1)
   assert.match(falha.avisos[0][1][0], /Não foi possível abrir as fotos/)
+
+  // M-126: Fotos medidas / Fotos salvado, pelo código do produto e pelo quadro.
+  const q = moldura()
+  // Ignorado: quadro desconhecido, código com barra/espaço/vazio, outro site, outra janela.
+  q.mensagem({ tipo: 'erp-abrir-midias', sku: 'dg115.ci', quadro: 'embalagens' })
+  q.mensagem({ tipo: 'erp-abrir-midias', sku: 'dg115.ci', quadro: 'fotos' })
+  q.mensagem({ tipo: 'erp-abrir-midias', sku: '../../api/users', quadro: 'medidas' })
+  q.mensagem({ tipo: 'erp-abrir-midias', sku: 'dg 115', quadro: 'medidas' })
+  q.mensagem({ tipo: 'erp-abrir-midias', sku: '', quadro: 'medidas' })
+  q.mensagem({ tipo: 'erp-abrir-midias', sku: 'dg115.ci', quadro: 'medidas' }, { origin: 'https://outro.test' })
+  q.mensagem({ tipo: 'erp-abrir-midias', sku: 'dg115.ci', quadro: 'medidas' }, { source: { postMessage() {} } })
+  await espera()
+  assert.deepEqual(q.chamadas, [])
+  assert.equal(q.tela.midias.value, null)
+  // Do próprio quadro: lê o quadro com o login da pessoa e abre a janela dele (só Fotos, título e rotas do quadro).
+  q.mensagem({ tipo: 'erp-abrir-midias', sku: 'dg115.ci', quadro: 'salvado' })
+  await espera()
+  assert.deepEqual(q.chamadas, ['/api/produto-midias/dg115.ci/salvado'])
+  const aberto = q.tela.midias.value
+  assert.equal(aberto.aba, 'fotos')
+  assert.deepEqual(JSON.parse(JSON.stringify(aberto.quadro)), { titulo: 'Fotos salvado', base: '/api/produto-midias/dg115.ci/salvado', pastaDestino: '/Produtos 2/Fotos por produto/dg115/Fotos salvado', sku_base: 'dg115', quadro: 'salvado' })
+  assert.equal(aberto.linha.id, 'produto-midias/dg115/salvado')
+  assert.equal(aberto.linha.name, 'Fotos salvado')
+  assert.equal(aberto.linha.sku, 'dg115')
+  assert.deepEqual(aberto.linha.irmaos, [])
+  assert.equal(aberto.linha.pode_editar, true)
+  // Kit: o código vai codificado no endereço.
+  q.mensagem({ tipo: 'erp-abrir-midias', sku: 'dg019.ra+a020.ra', quadro: 'medidas' })
+  await espera()
+  assert.equal(q.chamadas.at(-1), '/api/produto-midias/dg019.ra%2Ba020.ra/medidas')
+  assert.equal(q.tela.midias.value.quadro.base, '/api/produto-midias/dg019.ra%2Ba020.ra/medidas')
+  q.mensagem({ tipo: 'erp-abrir-midias', sku: 'dg115.ci', quadro: 'salvado' })
+  await espera()
+  // O que a janela muda volta ao quadro do produto (sku_base + quadro), também depois de fechar.
+  q.tela.aoEnviarMidias(true)
+  q.tela.aplicarQuadro('produto-midias/dg115/salvado', { fotos_path: '/Produtos 2/Fotos por produto/dg115/Fotos salvado', fotos_count: 2, videos_count: 0 })
+  assert.equal(q.tela.midias.value.linha.fotos_count, 2)
+  q.tela.fecharMidias()
+  q.tela.aplicarQuadro('produto-midias/dg115/salvado', { fotos_count: 3 })
+  // Id que não é de quadro: nada vai.
+  q.tela.aplicarQuadro('produto-midias/dg115/embalagens', { fotos_count: 9 })
+  q.tela.aplicarQuadro(LINHA, { fotos_count: 9 })
+  assert.deepEqual(q.enviadas, [
+    [{ tipo: 'erp-midias-produto-enviando', sku_base: 'dg115', quadro: 'salvado', ativo: true }, ORIGEM],
+    [{ tipo: 'erp-midias-produto', sku_base: 'dg115', quadro: 'salvado', campos: { fotos_path: '/Produtos 2/Fotos por produto/dg115/Fotos salvado', fotos_count: 2, videos_count: 0 } }, ORIGEM],
+    [{ tipo: 'erp-midias-produto-enviando', sku_base: 'dg115', quadro: 'salvado', ativo: false }, ORIGEM],
+    [{ tipo: 'erp-midias-produto', sku_base: 'dg115', quadro: 'salvado', campos: { fotos_count: 3 } }, ORIGEM],
+  ])
+  // Fotos e Embalagem continuam pela linha, sem o quadro.
+  q.mensagem({ tipo: 'erp-abrir-midias', pricing_id: LINHA, aba: 'fotos' })
+  await espera()
+  assert.equal(q.chamadas.at(-1), `/api/pricing/mega/products/${LINHA}`)
+  assert.equal(q.tela.midias.value.quadro, undefined)
   console.log('ok erp-produtos-midias')
 })().catch(e => { console.error(e); process.exit(1) })

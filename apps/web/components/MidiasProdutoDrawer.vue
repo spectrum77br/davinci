@@ -55,6 +55,13 @@ type Arquivo = { nome: string; ext: string; imagem: boolean }
 type Lista = { pasta: string | null; url: string | null; arquivos: Arquivo[] }
 type Pasta = { path: string; name: string }
 
+// M-126 (28/11/2026): os quadros "Fotos medidas" e "Fotos salvado" do cadastro do produto (Produtos 2)
+// abrem ESTE painel, mas são do PRODUTO (pelo código sem a tag), não da linha da Tabela de Preços:
+// rotas em /api/produto-midias/{sku}/{quadro} (`base`), só as abas Fotos e Vídeos, sem trocar ou
+// desligar pasta e sem "irmãos"; a pasta do 1º envio vem do servidor (`pastaDestino`). Sem `quadro`
+// (a Tabela de Preços e os quadros Fotos/Embalagem), o painel é o de sempre.
+type QuadroDoProduto = { titulo: string; base: string; pastaDestino: string }
+
 const props = defineProps<{
   produto: ProdutoMidias
   abaInicial: Aba
@@ -62,6 +69,7 @@ const props = defineProps<{
   // Outras linhas que apontam pra MESMA pasta (sem o próprio produto) —
   // o que for enviado aqui aparece nelas também, e o painel avisa.
   irmaos: { id: string; sku: string; name: string }[]
+  quadro?: QuadroDoProduto | null
   // Aplica na tabela o que a API devolveu (envio, recontagem, troca de
   // pasta). É prop-função, e não emit, de propósito: fechar o painel no meio
   // de um envio desmonta o componente, e o Vue descarta emit de instância
@@ -117,7 +125,12 @@ const ABAS: { key: Aba; label: string; icon: any }[] = [
   { key: 'embalagens', label: 'Embalagens', icon: Package },
 ]
 
-const aba = ref<Aba>(props.abaInicial)
+// Quadro do produto (M-126): sem a aba Embalagens.
+const abas = computed(() => (props.quadro ? ABAS.filter((t) => t.key !== 'embalagens') : ABAS))
+const aba = ref<Aba>(props.quadro && props.abaInicial === 'embalagens' ? 'fotos' : props.abaInicial)
+
+// Onde moram as rotas deste painel: a linha da Tabela de Preços (de sempre) ou o quadro do produto.
+const rotaBase = computed(() => props.quadro?.base ?? `/api/pricing/mega/products/${props.produto.id}`)
 
 // ------------------------------------------------------------ cabeçalho
 const skus = computed(() =>
@@ -125,8 +138,9 @@ const skus = computed(() =>
 )
 
 // Nome da pasta que o 1º envio cria (mesma regra da API: nome do produto,
-// sem "/" que viraria subpasta).
+// sem "/" que viraria subpasta). No quadro do produto, a que o servidor diz.
 const pastaNova = computed(() => {
+  if (props.quadro) return props.quadro.pastaDestino
   const nome = (props.produto.name || props.produto.sku || '').trim().replace(/\//g, '-')
   const dept = PASTA_POR_DEPT[props.produto.department]
   return dept ? `/${dept}/${nome}` : `/${nome}`
@@ -210,6 +224,8 @@ function mensagemErro(e: any): string {
     // 503 = o serviço do MEGA não respondeu; sem mensagem, nem dá pra dizer mais.
     if (st === 503 || !msg) return 'MEGA fora do ar — tente de novo em instantes'
     if (msg.includes('não abriu a pasta')) {
+      // O quadro do produto não tem "Trocar pasta…" (M-126).
+      if (props.quadro) return `MEGA: ${msg} — a pasta pode ter sido renomeada ou apagada no MEGA`
       const saida = props.podeEditar
         ? "use 'Trocar pasta…'"
         : 'peça a quem edita a tabela para trocar a pasta'
@@ -236,7 +252,9 @@ function textoRecusados(nomes: string[]): string {
   const lista = nomes.slice(0, 8).join(', ') + (nomes.length > 8 ? ` e mais ${nomes.length - 8}` : '')
   const dica = aba.value === 'embalagens'
     ? 'Embalagens aceita fotos, PDF, AI, PSD, EPS, CDR, SVG, Affinity (.af) e ZIP. Vídeo vai na aba Vídeos.'
-    : 'Aqui entram fotos e vídeos. PDF, arte e ZIP vão na aba Embalagens.'
+    : props.quadro
+      ? 'Aqui entram só fotos e vídeos.'
+      : 'Aqui entram fotos e vídeos. PDF, arte e ZIP vão na aba Embalagens.'
   return `Não aceito aqui: ${lista}. ${dica}`
 }
 
@@ -253,6 +271,7 @@ const falhas = reactive(new Set<string>())
 async function carregarAba(a: Aba, forcar = false) {
   if (!forcar && (listas[a] || carregando[a])) return
   const produtoId = props.produto.id
+  const base = rotaBase.value
   // Sem caminho de pasta não há o que listar (link colado à mão não dá pra
   // abrir por dentro) — nem gasta uma ida ao MEGA.
   if (!props.produto.fotos_path) {
@@ -263,9 +282,7 @@ async function carregarAba(a: Aba, forcar = false) {
   carregando[a] = true
   erros[a] = null
   try {
-    const res = await api<Lista>(
-      `/api/pricing/mega/products/${produtoId}/midias?tipo=${a}`,
-    )
+    const res = await api<Lista>(`${base}/midias?tipo=${a}`)
     // Troca de produto no meio da carga: descarta a resposta velha.
     if (produtoId !== props.produto.id) return
     listas[a] = {
@@ -405,14 +422,14 @@ function urlVisor(a: Arquivo): string {
 // original do fornecedor tem até 1,5 MB); o visor grande e o Baixar pedem o
 // arquivo original.
 function urlArquivo(nome: string, baixar = false, miniatura = false): string {
-  return `/api/pricing/mega/products/${props.produto.id}/midias/arquivo?nome=${encodeURIComponent(nome)}${baixar ? '&baixar=1' : ''}${miniatura ? '&miniatura=1' : ''}`
+  return `${rotaBase.value}/midias/arquivo?nome=${encodeURIComponent(nome)}${baixar ? '&baixar=1' : ''}${miniatura ? '&miniatura=1' : ''}`
 }
 
 // O vídeo que o visor toca: MP4 convertido no servidor (lado maior até 1280
 // px — o de 149 MB vira 18 MB), com Range para começar antes de baixar tudo
 // e pular para o meio. O original não passa pelo DaVinci: fica no MEGA.
 function urlVideo(a: Arquivo): string {
-  return `/api/pricing/mega/products/${props.produto.id}/midias/video?nome=${encodeURIComponent(a.nome)}`
+  return `${rotaBase.value}/midias/video?nome=${encodeURIComponent(a.nome)}`
 }
 
 const textoVazio = computed(() => {
@@ -582,6 +599,8 @@ async function enviar(files: File[]) {
   // é aplicado, mesmo que o painel feche no meio (ver prop `aplicar`).
   const id = props.produto.id
   const tipo: 'fotos' | 'embalagens' = aba.value === 'embalagens' ? 'embalagens' : 'fotos'
+  // O quadro do produto (M-126) tem um envio só (fotos e vídeos), sem o tipo no caminho.
+  const rotaEnvio = props.quadro ? `${props.quadro.base}/upload` : `/api/pricing/mega/products/${id}/${tipo}/upload`
   const aceitos = files.filter((f) => aceito(f, tipo))
   const recusados = files.filter((f) => !aceito(f, tipo)).map((f) => f.name)
   erroEnvio.value = null
@@ -607,10 +626,7 @@ async function enviar(files: File[]) {
       progresso.value = { ate: Math.min(i + lote.length, total), total }
       const fd = new FormData()
       for (const f of lote) fd.append('files', f, f.name)
-      const res = await api<Record<string, any>>(
-        `/api/pricing/mega/products/${id}/${tipo}/upload`,
-        { method: 'POST', body: fd },
-      )
+      const res = await api<Record<string, any>>(rotaEnvio, { method: 'POST', body: fd })
       feitos += lote.length
       const caminho = tipo === 'embalagens' ? res?.embalagens_path : res?.fotos_path
       if (typeof caminho === 'string' && caminho) destino = caminho
@@ -654,16 +670,16 @@ const recontando = ref(false)
 async function recontar() {
   if (recontando.value) return
   const id = props.produto.id
+  const base = rotaBase.value
   recontando.value = true
   try {
-    const res = await api<Record<string, any>>(
-      `/api/pricing/mega/products/${id}/recontar`,
-      { method: 'POST' },
-    )
+    const res = await api<Record<string, any>>(`${base}/recontar`, { method: 'POST' })
     props.aplicar(id, camposDe(res))
     const f = res?.fotos_count, v = res?.videos_count, em = res?.embalagens_count
     toast.success('Pasta recontada', [
-      `${f ?? '–'} foto(s), ${v ?? '–'} vídeo(s), ${em ?? '–'} embalagem(ns)`,
+      props.quadro
+        ? `${f ?? '–'} foto(s), ${v ?? '–'} vídeo(s)`
+        : `${f ?? '–'} foto(s), ${v ?? '–'} vídeo(s), ${em ?? '–'} embalagem(ns)`,
     ])
     invalidarListas()
   } catch (e: any) {
@@ -867,6 +883,9 @@ onBeforeUnmount(() => {
                 :title="skus.slice(6).join(', ')"
               >+{{ skus.length - 6 }}</span>
             </div>
+            <p v-if="quadro" class="text-xs text-muted-foreground">
+              Do produto: vale para o código {{ produto.sku }} em todas as tags.
+            </p>
           </div>
           <button class="btn btn-sm btn-ghost shrink-0" title="Fechar (Esc)" @click="fechar">
             <X class="h-4 w-4" /> Fechar
@@ -903,7 +922,7 @@ onBeforeUnmount(() => {
             <Copy class="h-3.5 w-3.5 mr-1" /> Copiar link
           </button>
           <button
-            v-if="podeEditar"
+            v-if="podeEditar && !quadro"
             class="btn btn-sm"
             :disabled="enviando"
             @click="trocando ? (trocando = false) : abrirTroca()"
@@ -928,7 +947,7 @@ onBeforeUnmount(() => {
         <!-- abas -->
         <div class="flex w-fit flex-wrap gap-1 rounded-md bg-muted/40 p-1">
           <button
-            v-for="t in ABAS"
+            v-for="t in abas"
             :key="t.key"
             type="button"
             class="inline-flex items-center gap-1.5 rounded px-3 py-1.5 text-sm transition-colors"
@@ -945,7 +964,7 @@ onBeforeUnmount(() => {
       <!-- ================================================ corpo (rola) -->
       <div class="flex-1 space-y-4 overflow-y-auto p-4">
         <!-- trocar pasta -->
-        <div v-if="trocando && podeEditar" class="space-y-2 rounded-lg border p-3">
+        <div v-if="trocando && podeEditar && !quadro" class="space-y-2 rounded-lg border p-3">
           <div class="flex items-center gap-2 text-sm font-semibold">
             <FolderOpen class="h-4 w-4" /> Escolher a pasta deste produto
           </div>
@@ -1176,7 +1195,7 @@ onBeforeUnmount(() => {
           v-if="podeEditar"
           class="btn btn-sm"
           :disabled="recontando || enviando || !produto.fotos_path"
-          :title="produto.fotos_path ? 'Conta de novo as fotos, vídeos e embalagens desta pasta' : 'Este produto ainda não tem pasta'"
+          :title="produto.fotos_path ? (quadro ? 'Conta de novo as fotos e vídeos desta pasta' : 'Conta de novo as fotos, vídeos e embalagens desta pasta') : 'Este produto ainda não tem pasta'"
           @click="recontar"
         >
           <Loader2 v-if="recontando" class="h-3.5 w-3.5 mr-1 animate-spin" />

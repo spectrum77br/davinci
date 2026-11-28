@@ -69,27 +69,90 @@ type LinhaMidias = {
   irmaos: { id: string; sku: string; name: string }[]
   pode_editar: boolean
 }
+// M-126 (28/11/2026): os quadros "Fotos medidas" e "Fotos salvado" do cadastro são do PRODUTO (pelo
+// código sem a tag), não da linha: o quadro do Produtos 2 manda o código do produto e o quadro
+// (medidas | salvado). A moldura confere os dois, lê o quadro em /api/produto-midias/{sku}/{quadro}
+// com o login da pessoa e abre a MESMA janela, com o nome do quadro no título, só Fotos e Vídeos e as
+// rotas do quadro (sem trocar/desligar pasta). O que a janela muda volta ao quadro
+// (erp-midias-produto). Fotos e Embalagem continuam pela linha, como acima.
+type QuadroFotos = 'medidas' | 'salvado'
+type QuadroMidias = {
+  sku: string
+  quadro: QuadroFotos
+  titulo: string
+  sku_base: string
+  fotos_path: string | null
+  fotos_url: string | null
+  fotos_count: number | null
+  videos_count: number | null
+  midias_contadas_em: string | null
+  pasta_destino: string
+  pode_editar: boolean
+}
+type QuadroAberto = { titulo: string; base: string; pastaDestino: string; sku_base: string; quadro: QuadroFotos }
+const SKU_DO_PRODUTO = /^[^\s/?#]{1,120}$/
+// O id que a janela usa para o quadro (o `aplicar` recebe ele de volta, mesmo depois de fechar).
+const ID_DO_QUADRO = 'produto-midias/'
 const { api } = useApi()
 const toast = useToasts()
-const midias = ref<{ linha: LinhaMidias; aba: AbaMidias } | null>(null)
+const midias = ref<{ linha: LinhaMidias; aba: AbaMidias; quadro?: QuadroAberto } | null>(null)
 function avisarProdutos(mensagem: Record<string, unknown>) {
   const quadro = abertas.value.includes(PRODUTOS) ? quadros[PRODUTOS] : null
   quadro?.contentWindow?.postMessage(mensagem, window.location.origin)
+}
+function avisoDeFalha(e: any) {
+  toast.error('Fotos do produto', [
+    e?.data?.detail?.message || 'Não foi possível abrir as fotos deste produto agora. Tente de novo.',
+  ])
 }
 async function abrirMidias(id: string, aba: AbaMidias) {
   try {
     const linha = await api<LinhaMidias>(`/api/pricing/mega/products/${id}`)
     if (atual.value === PRODUTOS) midias.value = { linha, aba }
   } catch (e: any) {
-    toast.error('Fotos do produto', [
-      e?.data?.detail?.message || 'Não foi possível abrir as fotos deste produto agora. Tente de novo.',
-    ])
+    avisoDeFalha(e)
+  }
+}
+async function abrirQuadro(sku: string, quadro: QuadroFotos) {
+  const base = `/api/produto-midias/${encodeURIComponent(sku)}/${quadro}`
+  try {
+    const q = await api<QuadroMidias>(base)
+    if (atual.value !== PRODUTOS) return
+    midias.value = {
+      linha: {
+        id: `${ID_DO_QUADRO}${q.sku_base}/${quadro}`,
+        sku: q.sku_base,
+        name: q.titulo,
+        department: '',
+        fotos_url: q.fotos_url,
+        fotos_path: q.fotos_path,
+        embalagens_url: null,
+        embalagens_path: null,
+        fotos_count: q.fotos_count,
+        videos_count: q.videos_count,
+        embalagens_count: null,
+        midias_contadas_em: q.midias_contadas_em,
+        irmaos: [],
+        pode_editar: q.pode_editar,
+      },
+      aba: 'fotos',
+      quadro: { titulo: q.titulo, base, pastaDestino: q.pasta_destino, sku_base: q.sku_base, quadro },
+    }
+  } catch (e: any) {
+    avisoDeFalha(e)
   }
 }
 function aoMensagemMidias(evento: MessageEvent) {
   if (evento.origin !== window.location.origin || evento.data?.tipo !== 'erp-abrir-midias') return
   const quadro = abertas.value.includes(PRODUTOS) ? quadros[PRODUTOS] : null
   if (!quadro?.contentWindow || evento.source !== quadro.contentWindow) return
+  if ('quadro' in evento.data) {
+    const sku = String(evento.data.sku || '')
+    const qual = evento.data.quadro
+    if (!SKU_DO_PRODUTO.test(sku) || (qual !== 'medidas' && qual !== 'salvado')) return
+    abrirQuadro(sku, qual)
+    return
+  }
   const id = String(evento.data.pricing_id || '')
   const aba = evento.data.aba
   if (!ID_DA_LINHA.test(id) || (aba !== 'fotos' && aba !== 'embalagens')) return
@@ -101,8 +164,22 @@ function aplicarMidias(id: string, campos: Record<string, unknown>) {
   if (midias.value?.linha.id === id) Object.assign(midias.value.linha, presentes)
   avisarProdutos({ tipo: 'erp-midias', pricing_id: id, campos: presentes })
 }
+// O mesmo para os quadros do produto (M-126): o id diz de qual produto e quadro era o envio.
+function aplicarQuadro(id: string, campos: Record<string, unknown>) {
+  const presentes = JSON.parse(JSON.stringify(campos ?? {}))
+  if (midias.value?.linha.id === id) Object.assign(midias.value.linha, presentes)
+  const resto = id.startsWith(ID_DO_QUADRO) ? id.slice(ID_DO_QUADRO.length) : ''
+  const corte = resto.lastIndexOf('/')
+  const quadro = resto.slice(corte + 1)
+  if (corte <= 0 || (quadro !== 'medidas' && quadro !== 'salvado')) return
+  avisarProdutos({ tipo: 'erp-midias-produto', sku_base: resto.slice(0, corte), quadro, campos: presentes })
+}
 function aoEnviarMidias(ativo: boolean) {
-  if (midias.value) avisarProdutos({ tipo: 'erp-midias-enviando', pricing_id: midias.value.linha.id, ativo })
+  const m = midias.value
+  if (!m) return
+  if (m.quadro)
+    avisarProdutos({ tipo: 'erp-midias-produto-enviando', sku_base: m.quadro.sku_base, quadro: m.quadro.quadro, ativo })
+  else avisarProdutos({ tipo: 'erp-midias-enviando', pricing_id: m.linha.id, ativo })
 }
 function fecharMidias() {
   aoEnviarMidias(false)
@@ -132,7 +209,8 @@ onBeforeUnmount(() => window.removeEventListener('message', aoMensagemMidias))
       :aba-inicial="midias.aba"
       :pode-editar="midias.linha.pode_editar"
       :irmaos="midias.linha.irmaos"
-      :aplicar="aplicarMidias"
+      :quadro="midias.quadro"
+      :aplicar="midias.quadro ? aplicarQuadro : aplicarMidias"
       @enviando="aoEnviarMidias"
       @fechar="fecharMidias"
     />
