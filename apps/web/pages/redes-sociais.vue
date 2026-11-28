@@ -3,8 +3,14 @@
 // r.social da planilha — uma linha por MARCA com fone/WhatsApp, usuário
 // (e-mail do SAC) e senha compartilhados pelas redes, uma coluna por
 // plataforma (as 5 da planilha, na ordem dela) com os @ das contas, e
-// função/tipo/obs no fim. No banco continua uma linha por conta/plataforma —
+// obs no fim. No banco continua uma linha por conta/plataforma —
 // é o que a futura auto-postagem de vídeos vai consumir (models/marca.py).
+//
+// M-149 (Harry 28/11/2026, pedido do dono): saíram da TELA as colunas Função e
+// Tipo e a frase embaixo do título; os @ viraram texto simples da célula (sem a
+// pílula), uma conta por linha; letras, tamanhos e barra no padrão da Tabela de
+// Preços (classes de Cadastros › Produtos). Função e Tipo continuam guardados em
+// marcas — esta tela só não mostra nem manda mais esses dois campos.
 //
 // Dono das colunas da marca NESTA aba = recurso `redes_sociais` (v3.1):
 // fone/usuário/senha, verificação do Zap, função, tipo e obs saem por
@@ -471,15 +477,15 @@ function shopeeRetorno(q: Record<string, unknown> | null | undefined): { ok: boo
 
 const { api } = useApi()
 // Todas as colunas da marca nesta aba (fone/usuário/senha/verificação/
-// função/tipo/obs) e as contas: `redes_sociais:edit` (v3.1).
+// obs) e as contas: `redes_sociais:edit` (v3.1).
 const canEdit = useCan('redes_sociais', 'edit')
 const canDelete = useCan('redes_sociais', 'delete')
 
 // Colunas de texto da marca depois das plataformas (ordem da planilha).
 // `truncate` = célula compacta com o texto inteiro no title.
-const MARCA_TEXT_COLS: { key: 'funcao' | 'tipo' | 'obs'; label: string; th: string; truncate?: string }[] = [
-  { key: 'funcao', label: 'Função', th: 'min-w-[80px]' },
-  { key: 'tipo', label: 'Tipo', th: 'min-w-[80px]' },
+// M-149: Função e Tipo saíram da tela (seguem guardados em marcas e nunca vão
+// no PATCH daqui — o PATCH só leva o campo editado).
+const MARCA_TEXT_COLS: { key: 'obs'; label: string; th: string; truncate?: string }[] = [
   { key: 'obs', label: 'Obs', th: 'min-w-[100px]', truncate: 'max-w-[150px]' },
 ]
 
@@ -565,7 +571,7 @@ function avisaDivergencia(daApi: string[]) {
   console.warn(`[redes-sociais] plataformas da API (${a}) ≠ lib/redesSociais.ts (${b}) — atualizar o lib`)
 }
 
-// Marca | Fone | Usuário | Senha | plataformas… | Função | Tipo | Obs
+// Marca | Fone | Usuário | Senha | plataformas… | Obs
 const colspan = computed(() => 4 + PLATAFORMAS.length + MARCA_TEXT_COLS.length)
 
 async function load() {
@@ -638,8 +644,9 @@ function aplicaMarca(upd: MarcaRef) {
 // (ring azul), Enter/blur salva PATCH parcial em /api/redes-sociais/marca/
 // {id}, Esc cancela, flash verde 1,2 s. Senha NUNCA inline (mini-modal).
 
+// M-149: sem 'funcao' e 'tipo' — não se editam mais por aqui.
 type MarcaInlineField =
-  | 'sac_fone' | 'sac_email' | 'funcao' | 'tipo' | 'obs'
+  | 'sac_fone' | 'sac_email' | 'obs'
   | 'whatsapp_verificacao_status' | 'whatsapp_verificacao_obs'
 
 const cellEdit = ref<{ id: string; field: MarcaInlineField } | null>(null)
@@ -1420,29 +1427,52 @@ await load()
 <template>
   <div class="space-y-4">
     <RouteTabs :tabs="TABS_CADASTROS" />
-    <PageHeader
-      title="Redes Sociais"
-      description="Como na planilha: fone/WhatsApp, usuário e senha por marca; uma coluna por rede com os @ das contas. Clique na célula para editar; + cria uma conta."
-    >
+    <!-- M-149: título "Redes sociais" sem a frase de baixo; barra no padrão da Tabela de
+         Preços (btn btn-sm h-7 py-0, como Cadastros › Produtos): busca | Todas as marcas |
+         Como verificar | + Nova conta | Atualizar (o antigo "recarregar", mesmo efeito). -->
+    <PageHeader title="Redes sociais">
       <template #actions>
-        <Button size="sm" variant="ghost" :disabled="loading" @click="load">
-          <RefreshCw class="size-4 mr-1" :class="{ 'animate-spin': loading }" /> recarregar
-        </Button>
-        <Input v-model="search" placeholder="buscar marca, @conta, e-mail ou fone…" class="h-9 w-60" />
-        <Button
-          size="sm"
-          :variant="soComContas ? 'ghost' : 'default'"
-          :title="soComContas ? 'mostrar também as marcas sem nenhuma conta' : 'mostrar só as marcas que já têm conta'"
-          @click="soComContas = !soComContas"
-        >
-          {{ soComContas ? 'Todas as marcas' : 'Só com contas' }}
-        </Button>
-        <Button size="sm" variant="outline" title="Meta Verified: o que ter em mãos e onde pedir" @click="showGuia = true">
-          <BadgeCheck class="size-4 mr-1" /> Como verificar
-        </Button>
-        <Button v-if="canEdit" size="sm" :disabled="!grid?.rows.length" @click="openCreate()">
-          <Plus class="size-4 mr-1" /> Nova conta
-        </Button>
+        <div class="flex flex-wrap items-center gap-2" data-barra-redes>
+          <input
+            v-model="search"
+            placeholder="buscar marca, @conta, e-mail ou fone…"
+            aria-label="buscar marca, @conta, e-mail ou fone"
+            class="h-7 w-60 border rounded px-2 py-0 text-sm bg-background placeholder:text-muted-foreground"
+            data-campo="busca"
+          />
+          <button
+            type="button"
+            class="btn btn-sm h-7 py-0"
+            :class="soComContas ? 'btn-ghost' : 'btn-primary'"
+            :title="soComContas ? 'mostrar também as marcas sem nenhuma conta' : 'mostrar só as marcas que já têm conta'"
+            data-acao="todas-marcas"
+            @click="soComContas = !soComContas"
+          >
+            {{ soComContas ? 'Todas as marcas' : 'Só com contas' }}
+          </button>
+          <button
+            type="button"
+            class="btn btn-sm h-7 py-0"
+            title="Meta Verified: o que ter em mãos e onde pedir"
+            data-acao="como-verificar"
+            @click="showGuia = true"
+          >
+            <BadgeCheck class="size-4 mr-1" /> Como verificar
+          </button>
+          <button
+            v-if="canEdit"
+            type="button"
+            class="btn btn-sm btn-primary h-7 py-0"
+            :disabled="!grid?.rows.length"
+            data-acao="nova-conta"
+            @click="openCreate()"
+          >
+            <Plus class="size-4 mr-1" /> Nova conta
+          </button>
+          <button type="button" class="btn btn-sm btn-ghost h-7 py-0" :disabled="loading" data-acao="atualizar" @click="load">
+            <RefreshCw class="size-4 mr-1" :class="{ 'animate-spin': loading }" /> Atualizar
+          </button>
+        </div>
       </template>
     </PageHeader>
 
@@ -1450,28 +1480,32 @@ await load()
       <AlertCircle class="h-4 w-4" /> {{ error }}
     </div>
 
-    <div class="border rounded-lg overflow-auto max-h-[calc(100vh-220px)]">
+    <!-- M-149: letras da Tabela de Preços (classes de Cadastros › Produtos): cabeçalho 11px
+         semibold com linha de 14px, células 12px com borda, linhas de 32px (h-8), moldura com
+         raio de 4px. As seis colunas de rede têm a mesma largura. -->
+    <div class="border rounded overflow-auto max-h-[calc(100vh-220px)]" data-tabela-redes>
       <table class="w-full text-xs border-collapse">
-        <thead class="sticky top-0 bg-muted z-10">
+        <thead class="sticky top-0 bg-muted text-foreground z-10">
           <tr>
             <!-- primeira coluna fixa na rolagem horizontal (companies/index.vue) -->
-            <th class="text-left px-2 py-2 font-medium border-b border-border min-w-[150px] sticky left-0 bg-muted z-20">Marca</th>
-            <th class="text-left px-2 py-2 font-medium border-b border-border w-[130px] min-w-[130px]">Fone / WhatsApp</th>
-            <th class="text-left px-2 py-2 font-medium border-b border-border min-w-[110px]">
+            <th class="text-left px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border min-w-[150px] sticky left-0 bg-muted z-20">Marca</th>
+            <th class="text-left px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border w-[130px] min-w-[130px]">Fone / WhatsApp</th>
+            <th class="text-left px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border min-w-[110px]">
               Usuário <span class="font-normal text-muted-foreground">(e-mail)</span>
             </th>
-            <th class="text-left px-2 py-2 font-medium border-b border-border w-[90px] min-w-[90px]">Senha</th>
+            <th class="text-left px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border w-[90px] min-w-[90px]">Senha</th>
             <th
               v-for="p in PLATAFORMAS"
               :key="p"
-              class="px-2 py-2 font-medium border-b border-border min-w-[96px] text-center"
+              class="px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border w-[128px] min-w-[128px] text-center"
+              data-col-rede
             >
               {{ PLATAFORMA_LABELS[p] }}
             </th>
             <th
               v-for="col in MARCA_TEXT_COLS"
               :key="col.key"
-              class="text-left px-2 py-2 font-medium border-b border-border"
+              class="text-left px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border"
               :class="col.th"
             >
               {{ col.label }}
@@ -1500,15 +1534,18 @@ await load()
               nenhuma marca ou conta encontrada para "{{ search }}"
             </td>
           </tr>
-          <tr v-for="row in filteredRows" :key="row.marca.id" class="border-t hover:bg-muted/20 align-top">
-            <!-- marca (sticky) + miniatura do logo -->
-            <td class="px-2 py-1.5 sticky left-0 bg-background">
+          <!-- M-149: linha de 32px (h-8); só cresce a que tem mais de uma conta numa célula. -->
+          <tr v-for="row in filteredRows" :key="row.marca.id" class="h-8 hover:bg-accent/30 align-top">
+            <!-- marca (sticky) + miniatura do logo (20px de altura, cabe na linha de 32px).
+                 z-[1]: as células de rede agora são `relative` e passariam por cima dela
+                 na rolagem horizontal. -->
+            <td class="border border-border px-2 py-1.5 sticky left-0 z-[1] bg-background">
               <div class="flex items-center gap-1.5 group">
                 <img
                   v-if="row.marca.has_logo"
                   :src="logoSrc(row.marca)"
                   alt=""
-                  class="h-6 w-auto max-w-[36px] object-contain rounded shrink-0"
+                  class="h-5 w-auto max-w-[36px] object-contain rounded shrink-0"
                 />
                 <span
                   class="font-medium flex-1 truncate max-w-[160px]"
@@ -1531,7 +1568,7 @@ await load()
             <!-- fone/whatsapp: número inline; ao lado, pontinho do status do
                  Meta Verified do Zap (clique → select inline); abaixo, obs
                  da verificação (protocolo/data) quando há pedido -->
-            <td class="px-2 py-1.5">
+            <td class="border border-border px-2 py-1.5">
               <div class="flex items-center gap-1">
                 <span
                   class="flex-1 min-w-0 truncate px-0.5"
@@ -1606,7 +1643,7 @@ await load()
             </td>
 
             <!-- usuário = e-mail do SAC (inline; truncate + title) -->
-            <td class="px-2 py-1.5">
+            <td class="border border-border px-2 py-1.5">
               <div
                 class="max-w-[170px] truncate px-0.5"
                 :class="inlineClass(row.marca.id, 'sac_email', !row.marca.sac_email)"
@@ -1629,7 +1666,7 @@ await load()
             </td>
 
             <!-- senha da marca: mascarada; olho/copiar/lápis no hover (edit) -->
-            <td class="px-2 py-1.5">
+            <td class="border border-border px-2 py-1.5">
               <div class="flex items-center gap-1 group">
                 <span
                   class="flex-1 font-mono whitespace-nowrap"
@@ -1669,16 +1706,21 @@ await load()
               </div>
             </td>
 
-            <!-- uma célula por plataforma: chips das contas + "+" no hover -->
-            <td v-for="p in PLATAFORMAS" :key="p" class="px-2 py-1.5 text-center group">
-              <div class="flex flex-wrap items-center justify-center gap-1">
+            <!-- uma célula por plataforma: os @ das contas + "+" no hover.
+                 M-149: o @ é texto simples da célula (12px, peso 400, linha 16px, sem borda,
+                 fundo, arredondado nem recuo), uma conta por linha, sem quebrar; ao passar o
+                 mouse, sublinhado. A caixa de 112px deixa as seis colunas com a mesma largura
+                 (128px com o recuo). O "+" fica no canto direito, por cima, sem ocupar espaço. -->
+            <td v-for="p in PLATAFORMAS" :key="p" class="relative border border-border px-2 py-1.5 text-center group" data-celula-rede>
+              <div class="mx-auto flex w-[112px] flex-col items-center">
                 <button
                   v-for="r in row.cells[p] || []"
                   :key="r.id"
                   type="button"
-                  class="inline-flex items-center gap-1 max-w-full rounded-full border px-2 py-0.5 text-xs hover:bg-accent transition-colors"
-                  :class="r.ativo ? '' : 'line-through text-muted-foreground'"
+                  class="flex max-w-full items-center gap-1 whitespace-nowrap text-xs font-normal leading-4"
+                  :class="r.ativo ? 'text-foreground hover:underline' : 'line-through text-muted-foreground'"
                   :title="chipTitle(r)"
+                  data-conta-rede
                   @click="openEdit(r)"
                 >
                   <span v-if="r.conta" class="truncate">@{{ r.conta }}</span>
@@ -1699,20 +1741,21 @@ await load()
                     <Send class="size-2.5 text-emerald-600" />
                   </span>
                 </button>
-                <button
-                  v-if="canEdit"
-                  type="button"
-                  class="opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity p-0.5 rounded hover:bg-muted text-muted-foreground"
-                  :title="`nova conta em ${PLATAFORMA_LABELS[p]}`"
-                  @click="openCreate(row.marca.id, p)"
-                >
-                  <Plus class="size-3" />
-                </button>
               </div>
+              <button
+                v-if="canEdit"
+                type="button"
+                class="absolute right-0.5 top-0.5 opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity p-0.5 rounded bg-background hover:bg-muted text-muted-foreground"
+                :title="`nova conta em ${PLATAFORMA_LABELS[p]}`"
+                data-acao="nova-conta-celula"
+                @click="openCreate(row.marca.id, p)"
+              >
+                <Plus class="size-3" />
+              </button>
             </td>
 
-            <!-- função / tipo / obs (da marca; inline) -->
-            <td v-for="col in MARCA_TEXT_COLS" :key="col.key" class="px-2 py-1.5">
+            <!-- obs (da marca; inline). M-149: Função e Tipo saíram da tela. -->
+            <td v-for="col in MARCA_TEXT_COLS" :key="col.key" class="border border-border px-2 py-1.5">
               <div
                 class="px-0.5"
                 :class="[col.truncate ? `${col.truncate} truncate` : '', inlineClass(row.marca.id, col.key, !row.marca[col.key])]"

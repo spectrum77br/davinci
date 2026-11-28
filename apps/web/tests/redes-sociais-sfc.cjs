@@ -118,7 +118,8 @@ assert.match(tpl, /v-for="g in VERIFICACAO_GUIA"/, 'modal renderiza VERIFICACAO_
 assert.match(tpl, /target="_blank"\s+rel="noopener"/, 'links do guia com rel=noopener')
 // Pontinho do Zap abre o select sem disparar a edição do fone (@click.stop).
 assert.match(tpl, /@click\.stop="startEdit\(row, 'whatsapp_verificacao_status'\)"/, 'pontinho do Zap com @click.stop')
-// Ordem das colunas = planilha: Marca | Fone/WhatsApp | Usuário | Senha | plataformas | Função/Tipo/Obs.
+// Ordem das colunas = planilha: Marca | Fone/WhatsApp | Usuário | Senha | plataformas | Obs
+// (M-149: Função e Tipo saíram da tela).
 {
   const thead = tpl.slice(tpl.indexOf('<thead'), tpl.indexOf('</thead>'))
   const pos = ['>Marca<', 'Fone / WhatsApp', 'Usuário', '>Senha<', 'v-for="p in PLATAFORMAS"', 'v-for="col in MARCA_TEXT_COLS"']
@@ -127,6 +128,48 @@ assert.match(tpl, /@click\.stop="startEdit\(row, 'whatsapp_verificacao_status'\)
   assert.deepEqual([...pos].sort((a, b) => a - b), pos, 'ordem das colunas da planilha')
   assert.ok(!/Ações/.test(thead), 'sem coluna Ações')
   assert.match(thead, /sticky left-0/, 'Marca sticky')
+  assert.ok(!/Função|>\s*Tipo\s*</.test(thead), 'M-149: sem as colunas Função e Tipo')
+  // Cabeçalho no padrão da Tabela de Preços (Cadastros › Produtos): 11px, semibold, linha 14px.
+  const ths = thead.match(/<th[\s>][\s\S]*?>/g) || []
+  assert.equal(ths.length, 6, 'seis <th> no molde (Marca, Fone, Usuário, Senha, redes, Obs)')
+  for (const th of ths) assert.match(th, /text-\[11px\] font-semibold leading-\[14px\]/, `cabeçalho no padrão: ${th}`)
+  // As seis colunas de rede com a mesma largura.
+  assert.match(thead, /v-for="p in PLATAFORMAS"[\s\S]*?w-\[128px\] min-w-\[128px\]/, 'colunas de rede com a mesma largura')
+}
+
+// M-149: título sem a frase de baixo; barra no padrão (btn btn-sm h-7), Atualizar no fim.
+{
+  assert.match(tpl, /<PageHeader title="Redes sociais">/, 'título "Redes sociais" sem description')
+  assert.ok(!/Como na planilha/.test(tpl), 'sem a frase "Como na planilha: …"')
+  const barra = tpl.slice(tpl.indexOf('data-barra-redes'), tpl.indexOf('</PageHeader>'))
+  const ordem = ['data-campo="busca"', 'data-acao="todas-marcas"', 'data-acao="como-verificar"', 'data-acao="nova-conta"', 'data-acao="atualizar"']
+    .map((s) => barra.indexOf(s))
+  assert.ok(ordem.every((p) => p >= 0), `itens da barra presentes: ${ordem}`)
+  assert.deepEqual([...ordem].sort((a, b) => a - b), ordem, 'busca | Todas as marcas | Como verificar | + Nova conta | Atualizar')
+  assert.match(barra, /placeholder="buscar marca, @conta, e-mail ou fone…"/, 'dica da busca igual')
+  assert.match(barra, /class="h-7 w-60 border rounded px-2 py-0 text-sm/, 'busca com 28px, letra 14px, raio 4px')
+  assert.equal((barra.match(/class="btn btn-sm[^"]*h-7 py-0"/g) || []).length, 4, 'quatro botões de 28px')
+  assert.match(barra, /class="btn btn-sm btn-primary h-7 py-0"[\s\S]*?Nova conta/, '+ Nova conta azul (principal)')
+  assert.match(barra, /@click="load"[\s\S]*?Atualizar/, 'Atualizar recarrega a grade (o antigo "recarregar")')
+  assert.ok(!/recarregar\s*</.test(barra), 'sem o botão "recarregar"')
+}
+
+// M-149: o @ é texto simples na célula — sem a pílula —, uma conta por linha.
+{
+  const ini = tpl.indexOf('data-celula-rede')
+  const celula = tpl.slice(ini, tpl.indexOf('</td>', ini))
+  assert.ok(ini > 0, 'célula de rede marcada')
+  assert.ok(!/rounded-full border|px-2 py-0\.5|hover:bg-accent/.test(celula), 'sem o círculo (pílula) em volta do @')
+  assert.match(celula, /flex w-\[112px\] flex-col/, 'uma conta por linha, caixa da mesma largura')
+  assert.match(celula, /whitespace-nowrap text-xs font-normal leading-4/, '@ com 12px, peso 400, linha 16px, sem quebrar')
+  assert.match(celula, /text-foreground hover:underline/, 'sublinhado ao passar o mouse')
+  assert.match(celula, /@click="openEdit\(r\)"/, 'clicar no @ abre a edição')
+  assert.match(celula, /@\{\{ r\.conta \}\}/, 'mostra o @ da conta')
+  assert.match(celula, /text-muted-foreground italic">sem conta/, '"sem conta" cinza itálico')
+  assert.match(celula, /BadgeCheck v-if="r\.verificacao_status === 'verificado'"/, 'verificado depois do @')
+  assert.match(celula, /class="absolute right-0\.5 top-0\.5 opacity-0/, '+ no canto direito, por cima')
+  assert.match(tpl, /class="h-8 hover:bg-accent\/30 align-top"/, 'linhas de 32px')
+  assert.match(tpl, /class="border rounded overflow-auto/, 'moldura com raio de 4px')
 }
 
 // Conta que o token enxerga mas não dá pra escolher precisa DIZER por quê —
@@ -681,8 +724,9 @@ async function run() {
     const { state: s, calls } = await page()
     assert.equal(calls[0].url, '/api/redes-sociais/grid')
     assert.equal(senhaCalls(calls).length, 0, 'a carga inicial não pode buscar senha')
-    assert.equal(s.colspan.value, 4 + redes.PLATAFORMAS.length + 3)
-    assert.deepEqual(s.MARCA_TEXT_COLS.map((c) => c.key), ['funcao', 'tipo', 'obs'])
+    // M-149: só Obs depois das redes (Função e Tipo saíram da tela).
+    assert.equal(s.colspan.value, 4 + redes.PLATAFORMAS.length + 1)
+    assert.deepEqual(s.MARCA_TEXT_COLS.map((c) => c.key), ['obs'])
     assert.equal(s.filteredRows.value.length, 1)
     for (const q of ['poo', '@poofy', 'sac@poofy', '1198765']) {
       s.search.value = q
@@ -777,23 +821,29 @@ async function run() {
     s.editValue.value = '  '
     await s.commitEdit()
     assert.deepEqual(calls.at(-1).opts.body, { obs: null })
-    await s.startEdit(row, 'funcao')
-    s.editValue.value = 'venda'
+    // M-149: gravar a Obs não manda Função nem Tipo (nem vazios) — os dois
+    // continuam guardados em marcas como estavam.
+    await s.startEdit(row, 'obs')
+    s.editValue.value = ' nota da marca '
     await s.commitEdit()
-    assert.deepEqual(calls.at(-1).opts.body, { funcao: 'venda' })
-    assert.equal(row.marca.funcao, 'venda')
+    assert.deepEqual(calls.at(-1).opts.body, { obs: 'nota da marca' })
+    assert.ok(patches(calls).every((c) => !('funcao' in c.opts.body) && !('tipo' in c.opts.body)),
+      'nenhum PATCH leva funcao ou tipo')
+    assert.equal(row.marca.obs, 'nota da marca')
+    assert.equal(row.marca.funcao, 'locação', 'Função continua a de antes')
+    assert.equal(row.marca.tipo, 'cel', 'Tipo continua o de antes')
 
     assert.equal(marcasApiCalls(calls).length, 0, 'nada vai pra /api/marcas')
     assert.ok(patches(calls).every((c) => c.url.startsWith('/api/redes-sociais/marca/')))
 
     // Esc cancela sem PATCH
     const n2 = patches(calls).length
-    await s.startEdit(row, 'tipo')
+    await s.startEdit(row, 'obs')
     s.editValue.value = 'x'
     s.cancelEdit()
     await s.commitEdit()
     assert.equal(patches(calls).length, n2)
-    assert.deepEqual(s.inlineClass('m1', 'tipo', false)['cursor-pointer hover:bg-accent/30 rounded'], true)
+    assert.deepEqual(s.inlineClass('m1', 'obs', false)['cursor-pointer hover:bg-accent/30 rounded'], true)
   }
 
   // Só-view: nada de edição inline, mini-modal da senha nem criação.
