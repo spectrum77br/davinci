@@ -1430,10 +1430,10 @@ await load()
 <template>
   <div class="space-y-4">
     <RouteTabs :tabs="TABS_CADASTROS" />
+    <CadastrosSubAbas />
     <!-- M-149: título "Redes sociais" sem a frase de baixo; barra no padrão da Tabela de
          Preços (btn btn-sm h-7 py-0, como Cadastros › Produtos): busca | Todas as marcas |
          Como verificar | + Nova conta | Atualizar (o antigo "recarregar", mesmo efeito). -->
-    <CadastrosSubAbas />
     <PageHeader title="Redes sociais">
       <template #actions>
         <div class="flex flex-wrap items-center gap-2" data-barra-redes>
