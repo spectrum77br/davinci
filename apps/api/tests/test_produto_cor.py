@@ -402,6 +402,8 @@ async def test_lista_traz_os_campos_do_cadastro_de_todos_de_uma_vez(
         "condicao_vigente": False,
         "condicao_piso": None,
         "fotos_count": 4,
+        # M-128: os vídeos da mesma pasta (o selo "2 vídeos" e a dica da coluna Fotos).
+        "videos_count": 1,
         "foto": True,
         "embalagem": False,
         "embalagens_count": None,

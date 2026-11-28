@@ -126,6 +126,8 @@ API: dict[str, str] = {
     # M-74 (26/11/2026): chamadas do cadastro do produto do Produtos 2 (a página do ERP, /erp, é
     # a mesma do Pedidos 2, então o nome vem do endereço da API).
     "/api/produto-regras": "Produtos 2 › Cadastro do produto",
+    # M-126 (28/11/2026): os quadros "Fotos medidas" e "Fotos salvado" do mesmo cadastro.
+    "/api/produto-midias": "Produtos 2 › Cadastro do produto",
     "/api/nfse/compras": "Cadastros › Contabilidade › Compra",
     "/api/nfse": "Cadastros › Contabilidade",
     "/api/redes-sociais": "Cadastros › Redes Sociais",
@@ -521,6 +523,9 @@ TABELAS: dict[str, str] = {
     # marca é uma linha nova e cada desmarca apaga a linha (o nome vem da FK para
     # produto_cadastros; o produto, da coluna `sku`).
     "produto_regra_condicoes": "Condição (Produtos 2)",
+    # M-126 (28/11/2026, migration 0524): os quadros "Fotos medidas" e "Fotos salvado" do produto
+    # (a pasta no MEGA, o link e a contagem; o produto vem da coluna `sku`).
+    "produto_midias": "Fotos medidas / Fotos salvado (Produtos 2)",
     "garantias": "Garantia",
     "garantia_atendimentos": "Atendimento da garantia",
     "garantia_atendimento_anexos": "Anexo do atendimento da garantia",
@@ -618,6 +623,16 @@ CAMPOS: dict[str, str] = {
     # M-122 (28/11/2026, migration 0522): a Condição do produto (Avulso, Novo, Salvado…), pela FK
     # para produto_cadastros (mostra o nome, não o id).
     "condicao_id": "Condição",
+    # M-124 (28/11/2026, migration 0523): as medidas do ANÚNCIO do cadastro do Produtos 2 (a Real é
+    # a do ERP/Bling, que não passa por aqui).
+    "comprimento_anuncio_cm": "Comprimento anúncio (cm)",
+    "largura_anuncio_cm": "Largura anúncio (cm)",
+    "altura_anuncio_cm": "Altura anúncio (cm)",
+    "peso_anuncio_kg": "Peso anúncio (kg)",
+    # M-126 (28/11/2026, migration 0524): colunas só de produto_midias.
+    "quadro": "Quadro (medidas ou salvado)",
+    "pasta_mega": "Pasta no MEGA",
+    "link_mega": "Link da pasta (MEGA)",
     # M-123 (28/11/2026): colunas só de produto_condicoes_especiais (a do produto, "Condição de
     # venda" na tela); o segmento usa outras (date_start/date_end/min_margin).
     "pedido_de": "Condição de venda: de (data do pedido)",

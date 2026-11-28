@@ -42,6 +42,14 @@ devolve `condicao_ids` e `condicao_nomes` (A–Z); o PUT marca uma (`condicao_ma
 `condition` do Bling (novo/usado, no ERP) nem a Condição especial (rotas /condicoes abaixo, que
 continuam só dela). A Margem mín sai só da TELA (M-122 item 3): `margem_min` continua no GET/PUT.
 
+M-124 (28/11/2026): as medidas do ANÚNCIO (a caixa "Anúncio" ao lado da "Real" em DIMENSÕES;
+colunas `comprimento_anuncio_cm`, `largura_anuncio_cm`, `altura_anuncio_cm`, `peso_anuncio_kg`,
+migration 0523) entram no mesmo GET/PUT, com a regra da Margem mín (só administrador; rota do
+DaVinci, funciona no modo Consulta; o Histórico registra). Número com vírgula ou ponto, maior ou
+igual a zero, até 3 casas; vazio (null ou "") apaga; texto que não é número é recusado (400
+`medida_invalida`). A medida "Real" é a do ERP (product.update, a importação do Bling e a API
+compatível) e NÃO passa por aqui; nada copia uma na outra e, por enquanto, nada lê o Anúncio.
+
 M-114…M-116 (27/11/2026): POST /api/produto-regras/lista — o que a LISTA do Produtos 2 mostra de
 todos os produtos numa chamada só (Cor, Centro de custo, Categoria de venda, Margem mínima,
 Condição especial, Foto, Embalagem), com as mesmas regras do cadastro (services/produto_regras.
@@ -81,6 +89,7 @@ from app.models import (
     UserRole,
 )
 from app.models.produto_cadastro import CHAVE_CONDICAO, CHAVE_COR
+from app.models.produto_regras import MEDIDA_ANUNCIO_CASAS, MEDIDA_ANUNCIO_MAX, MEDIDAS_ANUNCIO
 from app.schemas.segments import _limpar_duimp_padrao
 from app.services import nf_emissao_gerar as nf
 from app.services import produto_regras as svc
@@ -158,6 +167,44 @@ def _data(v: Any, campo: str) -> date:
         return date.fromisoformat(str(v))
     except (TypeError, ValueError) as e:
         raise _erro("periodo_invalido", f"Informe a data {campo} do período.") from e
+
+
+_UMA_CASA = Decimal(1).scaleb(-MEDIDA_ANUNCIO_CASAS)  # 0.001
+
+
+def _medida(v: Any, campo: str) -> Decimal | None:
+    """M-124: uma medida do ANÚNCIO como a pessoa digitou ("100,00", "0.5", 20) → Decimal com 3
+    casas; vazio (null ou "") → None (apaga). Vírgula ou ponto decimal; "1.234,5" (milhar com
+    ponto) também vale. Recusa texto que não é número, negativo, mais de 3 casas e acima do teto
+    das medidas do ERP (9.999.999)."""
+    nome = MEDIDAS_ANUNCIO[campo]
+    if v is None or (isinstance(v, str) and not v.strip()):
+        return None
+    if isinstance(v, bool) or not isinstance(v, (str, int, float)):
+        raise _erro("medida_invalida", f"{nome}: digite um número (ex.: 100,00).")
+    texto = str(v).strip().replace(" ", "")
+    if "," in texto and "." in texto:
+        if texto.rfind(",") < texto.rfind("."):
+            raise _erro("medida_invalida", f"{nome}: digite um número (ex.: 100,00).")
+        texto = texto.replace(".", "")
+    texto = texto.replace(",", ".")
+    try:
+        d = Decimal(texto)
+    except InvalidOperation as e:
+        raise _erro("medida_invalida", f"{nome}: digite um número (ex.: 100,00).") from e
+    if not d.is_finite():
+        raise _erro("medida_invalida", f"{nome}: digite um número (ex.: 100,00).")
+    if d < 0:
+        raise _erro("medida_invalida", f"{nome}: não pode ser negativo.")
+    if d != d.quantize(_UMA_CASA, rounding=ROUND_HALF_UP):
+        raise _erro(
+            "medida_invalida",
+            f"{nome}: use no máximo {MEDIDA_ANUNCIO_CASAS} casas depois da vírgula.",
+        )
+    d = abs(d.quantize(_UMA_CASA))  # abs: "-0" vira 0
+    if d > MEDIDA_ANUNCIO_MAX:
+        raise _erro("medida_invalida", f"{nome}: o máximo é 9.999.999.")
+    return d
 
 
 async def _centro(session: AsyncSession, v: Any) -> UUID | None:
@@ -338,6 +385,8 @@ async def _saida(
         # Condição especial, "Condição de venda" na tela).
         "condicao_ids": [str(i) for i, _ in condicoes_produto],
         "condicao_nomes": [n for _, n in condicoes_produto],
+        # M-124: as medidas do ANÚNCIO (cm e kg; None = vazio). A medida Real é a do ERP.
+        **{c: _f(getattr(regra, c)) if regra else None for c in MEDIDAS_ANUNCIO},
         "pode_editar": user.role == UserRole.ADMIN,
     }
 
@@ -371,6 +420,7 @@ async def gravar(
         "condicao_ids",
         "condicao_marcar",
         "condicao_desmarcar",
+        *MEDIDAS_ANUNCIO,
     }
     if sobra:
         raise _erro("campo_desconhecido", f"Campo que não existe aqui: {', '.join(sorted(sobra))}.")
@@ -402,6 +452,9 @@ async def gravar(
         novos["centro_custo_id"] = await _centro(session, corpo["centro_custo_id"])
     if "cor_id" in corpo:
         novos["cor_id"] = await _cor(session, corpo["cor_id"])
+    for campo in MEDIDAS_ANUNCIO:  # M-124
+        if campo in corpo:
+            novos[campo] = _medida(corpo[campo], campo)
     regra = await session.get(ProdutoRegra, base)
     try:
         gravar_agora = False

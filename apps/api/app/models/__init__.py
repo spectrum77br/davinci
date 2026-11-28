@@ -328,7 +328,12 @@ from app.models.product import (
     ProductLink,
 )
 from app.models.produto_cadastro import ProdutoCadastro, ProdutoCadastroTipo
-from app.models.produto_regras import ProdutoCondicaoEspecial, ProdutoRegra, ProdutoRegraCondicao
+from app.models.produto_regras import (
+    ProdutoCondicaoEspecial,
+    ProdutoMidia,
+    ProdutoRegra,
+    ProdutoRegraCondicao,
+)
 from app.models.produto_troca_tag import ProdutoTrocaTag, ProdutoTrocaTagItem
 from app.models.refund import Refund
 from app.models.segment import Segment, SegmentSpecialDate
@@ -588,6 +593,7 @@ __all__ = [
     "ProdutoCadastro",
     "ProdutoCadastroTipo",
     "ProdutoCondicaoEspecial",
+    "ProdutoMidia",
     "ProdutoRegra",
     "ProdutoRegraCondicao",
     "ProdutoTrocaTag",

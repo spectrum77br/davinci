@@ -627,6 +627,26 @@ async def midias_do_produto(
 _TIPO_FILES = {"fotos": "imagens", "videos": "videos", "embalagens": "embalagens"}
 
 
+def arquivos_do_tipo(resp: dict[str, Any], tipo: str) -> list[dict[str, Any]]:
+    """Os arquivos de um tipo ("fotos", "videos" ou "embalagens") na resposta do /files do
+    sidecar, conferindo a extensão de novo (o sidecar antigo ignora `tipo`). Também usada pelos
+    quadros "Fotos medidas"/"Fotos salvado" do Produtos 2 (routers/produto_midias.py)."""
+    arquivos: list[dict[str, Any]] = []
+    for a in resp.get("arquivos") or []:
+        nome = str(a.get("nome") or "")
+        if not nome:
+            continue
+        ext = str(a.get("ext") or extensao(nome)).lower()
+        de_embalagem = eh_de_embalagens(nome)
+        if tipo == "embalagens":
+            if not de_embalagem:
+                continue
+        elif de_embalagem or ext not in (EXT_IMAGEM if tipo == "fotos" else EXT_VIDEO):
+            continue
+        arquivos.append({"nome": nome, "ext": ext, "imagem": f".{ext}" in _EXT_IMAGEM})
+    return arquivos
+
+
 @router.get("/products/{product_id}/midias")
 async def listar_midias(
     product_id: UUID,
@@ -667,19 +687,7 @@ async def listar_midias(
             },
         )
 
-    arquivos: list[dict[str, Any]] = []
-    for a in resp.get("arquivos") or []:
-        nome = str(a.get("nome") or "")
-        if not nome:
-            continue
-        ext = str(a.get("ext") or extensao(nome)).lower()
-        de_embalagem = eh_de_embalagens(nome)
-        if tipo == "embalagens":
-            if not de_embalagem:
-                continue
-        elif de_embalagem or ext not in (EXT_IMAGEM if tipo == "fotos" else EXT_VIDEO):
-            continue
-        arquivos.append({"nome": nome, "ext": ext, "imagem": f".{ext}" in _EXT_IMAGEM})
+    arquivos = arquivos_do_tipo(resp, tipo)
 
     if tipo == "embalagens":
         pasta, url = row.embalagens_path, row.embalagens_url
@@ -753,6 +761,15 @@ async def baixar_midia(
     # segundos — com a sessão aberta, cada pedido segurava uma conexão do
     # pool parada, e uma aba cheia esgotava o pool da API inteira.
     await session.close()
+    return await entregar_arquivo(pasta, nome, baixar=baixar, miniatura=miniatura, grande=grande)
+
+
+async def entregar_arquivo(
+    pasta: str, nome: str, *, baixar: bool, miniatura: bool, grande: bool
+) -> Response:
+    """Os bytes de `{pasta}/{nome}` com as regras do /midias/arquivo (nome já conferido por
+    `_nome_invalido`, sessão do banco já devolvida). Também usada pelos quadros "Fotos medidas"/
+    "Fotos salvado" do Produtos 2 (routers/produto_midias.py)."""
     ext = extensao(nome)
     video = ext in EXT_VIDEO
     if video and (baixar or not miniatura):
@@ -875,7 +892,13 @@ async def ver_video(
     # assistir — com a sessão aberta, cada vídeo na tela segurava uma conexão
     # do pool (10+20) parada "idle in transaction".
     await session.close()
+    return await entregar_video(caminho, request)
 
+
+async def entregar_video(caminho: str, request: Request) -> Response:
+    """O MP4 de `caminho` com as regras do /midias/video (nome já conferido, sessão do banco já
+    devolvida). Também usada pelos quadros "Fotos medidas"/"Fotos salvado" do Produtos 2
+    (routers/produto_midias.py)."""
     entrada = {
         k: v
         for k, v in (("Range", request.headers.get("range")),

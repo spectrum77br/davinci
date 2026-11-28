@@ -27,6 +27,8 @@ Tudo o que o resto do sistema precisa saber das tabelas `produto_regras` e
 * M-107: `cor_id` (a Cor do produto, um nome do tipo "Cor" de Cadastros › Produtos).
 * M-122: a Condição do produto (`produto_regra_condicoes`, várias por produto, nomes do tipo
   "Condição" de Cadastros › Produtos) — a lista devolve `condicao_ids`/`condicao_nomes` (A–Z).
+* M-128: a lista devolve também `videos_count` (os vídeos da pasta da linha, para o selo e a dica
+  da coluna Fotos).
 * M-114…M-116: `lista` — o que a LISTA do Produtos 2 mostra de cada produto (Cor, Centro de
   custo, Categoria de venda, Margem mínima, Condição especial, Foto e Embalagem), para todos os
   produtos numa consulta só (sem uma chamada por produto), com as MESMAS regras do cadastro:
@@ -633,6 +635,10 @@ async def lista(
             "condicao_vigente": resumo != "—",
             "condicao_piso": _f(piso),
             "fotos_count": pp.fotos_count if pp is not None else None,
+            # M-128 (28/11/2026): os vídeos da mesma pasta, para o selo "2 vídeos" (só vídeo) e a
+            # dica "Abrir as fotos: 3 fotos e 4 vídeos". Só leitura; `foto` não muda (vídeo não
+            # conta nele).
+            "videos_count": pp.videos_count if pp is not None else None,
             "foto": bool(pp is not None and (pp.fotos_count or 0) > 0),
             "embalagem": bool(pp is not None and (pp.embalagens_path or "").strip()),
             "embalagens_count": pp.embalagens_count if pp is not None else None,

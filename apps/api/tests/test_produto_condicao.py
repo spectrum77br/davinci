@@ -584,7 +584,9 @@ async def test_migration_0522_cria_o_tipo_com_os_tres_nomes_igual_ao_modelo_e_de
     cfg = Config(str(raiz / "alembic.ini"))
     cfg.set_main_option("script_location", str(raiz / "alembic"))
     roteiro = ScriptDirectory.from_config(cfg)
-    assert roteiro.get_heads() == ["0522_produto_condicao"], roteiro.get_heads()
+    # Ponta única (a 0523/0524 da M-124/M-126 vêm depois desta).
+    assert len(roteiro.get_heads()) == 1, roteiro.get_heads()
+    assert roteiro.get_revision("0522_produto_condicao").down_revision == "0521_produto_cor"
 
     modelo, rascunho = await _rascunho(db, "m0522")
     for sql in (

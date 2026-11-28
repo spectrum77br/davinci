@@ -581,6 +581,8 @@ _CLEANUP_TABLES = (
     # 0513 (M-74): Margem mín, DUIMP padrão e Condição especial por produto (FK SET NULL → users).
     "produto_condicoes_especiais",
     "produto_regras",
+    # 0524 (M-126): os quadros Fotos medidas / Fotos salvado do produto (FK SET NULL → users).
+    "produto_midias",
     "verificar_margem",
     "valuation",
     "valuation_estoque_bling_diario",

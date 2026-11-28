@@ -38,6 +38,17 @@ MAIS DE UMA, então é uma tabela própria (uma linha por produto × condição 
 de `produto_regras`; a mesma chave `sku_base` (dg019.ra e dg019.sp têm a mesma Condição). Nada vem
 do nome do produto. NÃO é o `condition` do Bling (novo/usado, no ERP) nem a Condição especial
 (`produto_condicoes_especiais`, a "Condição de venda" da tela desde a M-123).
+
+M-124 (28/11/2026, migration 0523): as medidas do ANÚNCIO (`comprimento_anuncio_cm`,
+`largura_anuncio_cm`, `altura_anuncio_cm`, `peso_anuncio_kg`), a caixa "Anúncio" ao lado da "Real"
+no grupo DIMENSÕES. A "Real" continua sendo a medida do ERP (length_cm, width_cm, height_cm,
+gross_weight_kg, vindas do Bling), que nada daqui lê nem grava. Vazio = sem medida de anúncio (NÃO
+herda o Real). Por enquanto nada lê estas colunas (nem anúncio, frete, nota, Excel ou lista).
+
+M-126 (28/11/2026, migration 0524): `produto_midias`, os quadros "Fotos medidas" e "Fotos salvado"
+do cadastro do produto, POR PRODUTO (sku_base) e não pela linha da Tabela de Preços: a pasta de
+cada quadro no MEGA, o link dela e a contagem. Os quadros Fotos e Embalagem de hoje continuam na
+linha da Tabela de Preços (pricing_products.fotos_*/embalagens_*), sem mudança.
 """
 
 from datetime import date, datetime
@@ -51,6 +62,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Index,
+    Integer,
     Numeric,
     String,
     Text,
@@ -71,6 +83,27 @@ CHECK_DUIMP = "strpos(duimp_padrao, '|') = 0"
 CHECK_PERIODO = "pedido_ate >= pedido_de"
 CHECK_PISO = "piso BETWEEN -1 AND 1"
 
+# M-124 (migration 0523): as medidas do ANÚNCIO, coluna → nome (o do Histórico e o das mensagens de
+# recusa). Em cm e kg, com até 3 casas e o mesmo teto das medidas do ERP (core.number: 9.999.999),
+# maiores ou iguais a zero. FIXOS: a migration 0523 escreve os mesmos CHECKs.
+MEDIDAS_ANUNCIO: dict[str, str] = {
+    "comprimento_anuncio_cm": "Comprimento anúncio (cm)",
+    "largura_anuncio_cm": "Largura anúncio (cm)",
+    "altura_anuncio_cm": "Altura anúncio (cm)",
+    "peso_anuncio_kg": "Peso anúncio (kg)",
+}
+MEDIDA_ANUNCIO_CASAS = 3
+MEDIDA_ANUNCIO_MAX = Decimal("9999999.999")
+
+
+def check_medida_anuncio(coluna: str) -> str:
+    return f"{coluna} >= 0"
+
+
+# M-126 (migration 0524): os quadros novos de fotos do cadastro do produto (chave → título).
+QUADROS_FOTOS: dict[str, str] = {"medidas": "Fotos medidas", "salvado": "Fotos salvado"}
+CHECK_QUADRO = "quadro IN ('medidas', 'salvado')"
+
 
 class ProdutoRegra(Base):
     __tablename__ = "produto_regras"
@@ -78,6 +111,7 @@ class ProdutoRegra(Base):
         CheckConstraint(CHECK_SKU_BASE, name="sku_base"),
         CheckConstraint(CHECK_MARGEM_MIN, name="margem_min"),
         CheckConstraint(CHECK_DUIMP, name="duimp_padrao"),
+        *(CheckConstraint(check_medida_anuncio(c), name=c) for c in MEDIDAS_ANUNCIO),
     )
 
     sku_base: Mapped[str] = mapped_column(Text, primary_key=True)
@@ -110,6 +144,12 @@ class ProdutoRegra(Base):
         nullable=True,
         index=True,
     )
+    # M-124 (migration 0523): as medidas do ANÚNCIO (a caixa "Anúncio" do grupo DIMENSÕES). Vazio =
+    # sem medida de anúncio; nunca copiadas da medida Real (a do ERP/Bling).
+    comprimento_anuncio_cm: Mapped[Decimal | None] = mapped_column(Numeric(10, 3), nullable=True)
+    largura_anuncio_cm: Mapped[Decimal | None] = mapped_column(Numeric(10, 3), nullable=True)
+    altura_anuncio_cm: Mapped[Decimal | None] = mapped_column(Numeric(10, 3), nullable=True)
+    peso_anuncio_kg: Mapped[Decimal | None] = mapped_column(Numeric(10, 3), nullable=True)
 
 
 class ProdutoCondicaoEspecial(Base):
@@ -166,5 +206,42 @@ class ProdutoRegraCondicao(Base):
         nullable=True,
     )
     criado_em: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
+
+
+class ProdutoMidia(Base):
+    """M-126: um quadro de fotos POR PRODUTO ("Fotos medidas" ou "Fotos salvado"), pelo sku_base
+    (dg115.ci e dg115.sp dividem as mesmas fotos). A linha nasce no primeiro envio; sem linha = o
+    quadro vazio ("+ Adicionar").
+
+    `pasta_mega` = a pasta do quadro dentro da conta MEGA (services/produto_midias.pasta_padrao no
+    primeiro envio; depois fica a gravada), `link_mega` = o link público dela (mega-export),
+    `fotos_count`/`videos_count` = a contagem do sidecar (NULL = nunca contado) e
+    `midias_contadas_em` = quando (o Histórico ignora esta coluna, como em pricing_products). `sku`
+    é a cópia gerada do sku_base para o Histórico mostrar o produto."""
+
+    __tablename__ = "produto_midias"
+    __table_args__ = (
+        CheckConstraint(CHECK_SKU_BASE, name="sku_base"),
+        CheckConstraint(CHECK_QUADRO, name="quadro"),
+    )
+
+    sku_base: Mapped[str] = mapped_column(Text, primary_key=True)
+    quadro: Mapped[str] = mapped_column(Text, primary_key=True)
+    sku: Mapped[str | None] = mapped_column(Text, Computed("sku_base", persisted=True))
+    pasta_mega: Mapped[str | None] = mapped_column(Text, nullable=True)
+    link_mega: Mapped[str | None] = mapped_column(Text, nullable=True)
+    fotos_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    videos_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    midias_contadas_em: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    atualizado_por: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    atualizado_em: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("now()")
     )
