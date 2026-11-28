@@ -148,7 +148,7 @@ const pastaNova = computed(() => {
 
 const temPasta = computed(() => !!props.produto.fotos_path || !!props.produto.fotos_url)
 
-// Na aba Embalagens o "Abrir no MEGA" vai direto pra subpasta, se ela já
+// Na aba Embalagens o "Abrir" do cabeçalho vai direto pra subpasta, se ela já
 // tiver link; senão abre a pasta do produto (a subpasta aparece lá dentro).
 const linkAtual = computed(() =>
   aba.value === 'embalagens' && props.produto.embalagens_url
@@ -184,11 +184,6 @@ const contadoEm = computed(() => {
   const p = Object.fromEntries(_FMT_CONTADO.formatToParts(d).map((x) => [x.type, x.value]))
   return `${p.day}/${p.month} ${p.hour}:${p.minute}`
 })
-
-function irmaoTexto(i: { sku: string; name: string }): string {
-  const sku = (i.sku || '').split(',')[0].trim()
-  return i.name ? `${sku} (${i.name})` : sku
-}
 
 async function copiarLink() {
   const url = linkAtual.value
@@ -431,19 +426,6 @@ function urlArquivo(nome: string, baixar = false, miniatura = false): string {
 function urlVideo(a: Arquivo): string {
   return `${rotaBase.value}/midias/video?nome=${encodeURIComponent(a.nome)}`
 }
-
-const textoVazio = computed(() => {
-  if (aba.value === 'embalagens')
-    return props.podeEditar
-      ? 'Nenhuma embalagem ainda. Arraste as fotos da caixa, o PDF da arte etc.'
-      : 'Nenhuma embalagem ainda.'
-  if (!props.produto.fotos_path)
-    return props.podeEditar
-      ? 'Este produto ainda não tem pasta no MEGA. Arraste os arquivos acima — a pasta é criada no 1º envio.'
-      : 'Este produto ainda não tem pasta no MEGA.'
-  if (aba.value === 'videos') return 'Nenhum vídeo nesta pasta ainda.'
-  return 'Nenhuma foto nesta pasta ainda.'
-})
 
 // ------------------------------------------------------------ visor de imagem
 // O que abre no visor (e anda com Anterior/Próxima): o que tem miniatura —
@@ -875,7 +857,7 @@ onBeforeUnmount(() => {
               <span
                 v-for="s in skus.slice(0, 6)"
                 :key="s"
-                class="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px]"
+                class="rounded bg-muted px-1.5 py-0.5 font-mono text-xs"
               >{{ s }}</span>
               <span
                 v-if="skus.length > 6"
@@ -887,61 +869,36 @@ onBeforeUnmount(() => {
               Do produto: vale para o código {{ produto.sku }} em todas as tags.
             </p>
           </div>
-          <button class="btn btn-sm btn-ghost shrink-0" title="Fechar (Esc)" @click="fechar">
+          <button class="btn btn-sm h-7 py-0 btn-ghost shrink-0" title="Fechar (Esc)" @click="fechar">
             <X class="h-4 w-4" /> Fechar
           </button>
         </div>
 
-        <p class="text-xs">
-          <template v-if="produto.fotos_path">
-            <span class="text-muted-foreground">Pasta no MEGA:</span>
-            <span class="font-mono break-all">{{ produto.fotos_path }}</span>
-          </template>
-          <template v-else-if="produto.fotos_url">
-            <span class="text-muted-foreground">Pasta no MEGA:</span>
-            link colado à mão (sem caminho conhecido) — o 1º envio cria
-            <span class="font-mono break-all">{{ pastaNova }}</span>
-          </template>
-          <template v-else>
-            <span class="text-muted-foreground">Sem pasta ainda — o 1º envio cria</span>
-            <span class="font-mono break-all">{{ pastaNova }}</span>
-          </template>
-        </p>
-
+        <!-- M-137 (28/11/2026): sem a linha "Pasta no MEGA: …" e sem a faixa
+             azul "Esta pasta também é usada por…" (o dono tirou as duas). Para
+             onde vai o 1º envio segue no "vão para …" da área de envio. -->
         <div class="flex flex-wrap gap-2">
           <a
             v-if="linkAtual"
             :href="linkAtual"
             target="_blank"
             rel="noopener"
-            class="btn btn-sm"
+            class="btn btn-sm h-7 py-0"
           >
-            <ExternalLink class="h-3.5 w-3.5 mr-1" /> Abrir no MEGA
+            <ExternalLink class="h-3.5 w-3.5 mr-1" /> Abrir
           </a>
-          <button v-if="linkAtual" class="btn btn-sm" @click="copiarLink">
+          <button v-if="linkAtual" class="btn btn-sm h-7 py-0" @click="copiarLink">
             <Copy class="h-3.5 w-3.5 mr-1" /> Copiar link
           </button>
           <button
             v-if="podeEditar && !quadro"
-            class="btn btn-sm"
+            class="btn btn-sm h-7 py-0"
             :disabled="enviando"
             @click="trocando ? (trocando = false) : abrirTroca()"
           >
             <FolderSync class="h-3.5 w-3.5 mr-1" />
             {{ temPasta ? 'Trocar pasta…' : 'Escolher pasta existente…' }}
           </button>
-        </div>
-
-        <div
-          v-if="irmaos.length"
-          class="rounded border border-blue-200 bg-blue-50 px-3 py-2 text-xs text-blue-900 dark:border-blue-800 dark:bg-blue-900/20 dark:text-blue-100"
-        >
-          Esta pasta também é usada por:
-          <b>{{ irmaos.slice(0, 4).map(irmaoTexto).join('; ') }}</b>
-          <span v-if="irmaos.length > 4" :title="irmaos.slice(4).map(irmaoTexto).join('; ')">
-            e mais {{ irmaos.length - 4 }}
-          </span>
-          — o que você enviar aparece em todos.
         </div>
 
         <!-- abas -->
@@ -951,7 +908,7 @@ onBeforeUnmount(() => {
             :key="t.key"
             type="button"
             class="inline-flex items-center gap-1.5 rounded px-3 py-1.5 text-sm transition-colors"
-            :class="aba === t.key ? 'bg-background shadow-sm font-medium' : 'text-muted-foreground hover:text-foreground'"
+            :class="aba === t.key ? 'bg-background shadow-sm' : 'text-muted-foreground hover:text-foreground'"
             @click="aba = t.key"
           >
             <component :is="t.icon" class="h-4 w-4" />
@@ -1012,7 +969,7 @@ onBeforeUnmount(() => {
                  seguinte, e trocar dividiria os arquivos entre duas pastas. -->
             <button
               v-if="temPasta"
-              class="btn btn-sm text-destructive"
+              class="btn btn-sm h-7 py-0 text-destructive"
               :disabled="salvandoPasta || enviando"
               :title="enviando ? 'Espere o envio terminar' : undefined"
               @click="desligarPasta"
@@ -1021,9 +978,9 @@ onBeforeUnmount(() => {
             </button>
             <span v-else></span>
             <div class="flex gap-2">
-              <button class="btn btn-sm" :disabled="salvandoPasta" @click="trocando = false">Cancelar</button>
+              <button class="btn btn-sm h-7 py-0" :disabled="salvandoPasta" @click="trocando = false">Cancelar</button>
               <button
-                class="btn btn-sm btn-primary"
+                class="btn btn-sm h-7 py-0 btn-primary"
                 :disabled="salvandoPasta || enviando || !pastaEscolhida || pastaEscolhida === produto.fotos_path"
                 :title="enviando ? 'Espere o envio terminar' : undefined"
                 @click="salvarPasta"
@@ -1054,16 +1011,16 @@ onBeforeUnmount(() => {
               Arraste os arquivos aqui ou
               <button
                 type="button"
-                class="btn btn-sm"
+                class="btn btn-sm h-7 py-0"
                 :disabled="salvandoPasta"
                 :title="salvandoPasta ? 'Espere a troca de pasta terminar' : undefined"
                 @click="escolherArquivos"
               >Escolher arquivos</button>
             </div>
-            <p class="mt-1 text-[11px] text-muted-foreground">
+            <p class="mt-1 text-xs text-muted-foreground">
               vão para <span class="font-mono break-all">{{ destinoEnvio }}</span>
             </p>
-            <p class="text-[11px] text-muted-foreground">{{ aceitaTexto }}</p>
+            <p class="text-xs text-muted-foreground">{{ aceitaTexto }}</p>
           </template>
           <input
             ref="inputArquivos"
@@ -1093,11 +1050,10 @@ onBeforeUnmount(() => {
           class="space-y-2 rounded border border-destructive/50 bg-destructive/10 px-3 py-3 text-sm text-destructive"
         >
           <p>{{ erros[aba] }}</p>
-          <button class="btn btn-sm" @click="carregarAba(aba, true)">Tentar de novo</button>
+          <button class="btn btn-sm h-7 py-0" @click="carregarAba(aba, true)">Tentar de novo</button>
         </div>
-        <p v-else-if="listas[aba] && !arquivosAba.length" class="py-8 text-center text-sm text-muted-foreground">
-          {{ textoVazio }}
-        </p>
+        <!-- M-137: aba sem arquivo não mostra texto nenhum (o dono tirou o
+             "Nenhuma … ainda"): quem envia vê só a área de envio acima. -->
 
         <!-- fotos / vídeos / embalagens: grade de miniaturas + cartões de
              arquivo. Vídeo entra na mesma grade, com a capa e o play; clicar
@@ -1143,7 +1099,7 @@ onBeforeUnmount(() => {
                     </span>
                   </div>
                   <div v-if="pastaDoMeio(a.nome)" class="mt-0.5 truncate text-[11px] font-medium">{{ pastaDoMeio(a.nome) }}</div>
-                  <div class="truncate text-[11px] text-muted-foreground" :class="{ 'mt-0.5': !pastaDoMeio(a.nome) }">{{ nomeCurto(a.nome) }}</div>
+                  <div class="truncate text-xs text-muted-foreground" :class="{ 'mt-0.5': !pastaDoMeio(a.nome) }">{{ nomeCurto(a.nome) }}</div>
                 </button>
                 <div v-else class="min-w-0" :title="a.nome">
                   <div class="flex aspect-square w-full flex-col items-center justify-center gap-1 rounded border bg-muted/40 p-2">
@@ -1171,7 +1127,7 @@ onBeforeUnmount(() => {
                       class="btn btn-xs"
                     ><Download class="h-3 w-3" /> Baixar</a>
                   </div>
-                  <div class="mt-0.5 truncate text-[11px] text-muted-foreground">{{ nomeCurto(a.nome) }}</div>
+                  <div class="mt-0.5 truncate text-xs text-muted-foreground">{{ nomeCurto(a.nome) }}</div>
                 </div>
               </template>
             </div>
@@ -1179,7 +1135,7 @@ onBeforeUnmount(() => {
         </div>
 
         <div v-if="faltamMostrar > 0" class="text-center">
-          <button class="btn btn-sm" @click="limite += POR_PAGINA">
+          <button class="btn btn-sm h-7 py-0" @click="limite += POR_PAGINA">
             Mostrar mais {{ Math.min(POR_PAGINA, faltamMostrar) }}
             <span class="ml-1 text-muted-foreground">(faltam {{ faltamMostrar }})</span>
           </button>
@@ -1193,7 +1149,7 @@ onBeforeUnmount(() => {
         </span>
         <button
           v-if="podeEditar"
-          class="btn btn-sm"
+          class="btn btn-sm h-7 py-0"
           :disabled="recontando || enviando || !produto.fotos_path"
           :title="produto.fotos_path ? (quadro ? 'Conta de novo as fotos e vídeos desta pasta' : 'Conta de novo as fotos, vídeos e embalagens desta pasta') : 'Este produto ainda não tem pasta'"
           @click="recontar"
@@ -1228,7 +1184,7 @@ onBeforeUnmount(() => {
               :href="linkAtual"
               target="_blank"
               rel="noopener"
-              class="btn btn-sm text-foreground"
+              class="btn btn-sm h-7 py-0 text-foreground"
             >
               <ExternalLink class="h-3.5 w-3.5 mr-1" /> Abrir no MEGA
             </a>
@@ -1236,11 +1192,11 @@ onBeforeUnmount(() => {
               v-else-if="!ehVideo(visorArquivo)"
               :href="urlArquivo(visorArquivo.nome, true)"
               download
-              class="btn btn-sm text-foreground"
+              class="btn btn-sm h-7 py-0 text-foreground"
             >
               <Download class="h-3.5 w-3.5 mr-1" /> Baixar
             </a>
-            <button class="btn btn-sm text-foreground" title="Fechar (Esc)" @click="visor = null">
+            <button class="btn btn-sm h-7 py-0 text-foreground" title="Fechar (Esc)" @click="visor = null">
               <X class="h-3.5 w-3.5 mr-1" /> Fechar
             </button>
           </div>
@@ -1291,11 +1247,11 @@ onBeforeUnmount(() => {
           />
         </div>
         <div class="flex items-center justify-center gap-3 p-3">
-          <button class="btn btn-sm text-foreground" :disabled="!visor" @click="visorAnterior">
+          <button class="btn btn-sm h-7 py-0 text-foreground" :disabled="!visor" @click="visorAnterior">
             <ChevronLeft class="h-3.5 w-3.5 mr-1" /> Anterior
           </button>
           <button
-            class="btn btn-sm text-foreground"
+            class="btn btn-sm h-7 py-0 text-foreground"
             :disabled="visor == null || visor >= imagensAba.length - 1"
             @click="visorProxima"
           >

@@ -88,12 +88,14 @@ const arquivo = (nome) => new File([new Uint8Array([1, 2, 3])], nome)
     },
   )
   await q.montar()
-  // Sem pasta ainda: nada é pedido ao MEGA; a janela diz onde o 1º envio cria a pasta.
+  // Sem pasta ainda: nada é pedido ao MEGA; a área de envio diz onde o 1º envio cria a pasta.
+  // M-137: sem a linha "Sem pasta ainda — o 1º envio cria …" e sem o texto de lista vazia.
   assert.deepEqual(q.chamadas, [])
   let html = await q.html()
   assert.match(html, /<h3[^>]*>Fotos medidas<\/h3>/)
   assert.match(html, /Do produto: vale para o código dg115 em todas as tags\./)
-  assert.match(html, /Sem pasta ainda — o 1º envio cria<\/span>\s*<span[^>]*>\/Produtos 2\/Fotos por produto\/dg115\/Fotos medidas</)
+  assert.match(html, /vão para <span[^>]*>\/Produtos 2\/Fotos por produto\/dg115\/Fotos medidas</)
+  assert.doesNotMatch(html, /Sem pasta ainda|Pasta no MEGA:|o 1º envio cria|ainda não tem pasta no MEGA|Nenhuma foto|Nenhum vídeo/)
   assert.deepEqual([...html.matchAll(/data-icone="(?:Image|Film|Package)"[^>]*><\/i>\s*([^<]+?)\s*</g)].map((m) => m[1]), ['Fotos', 'Vídeos'])
   assert.doesNotMatch(html, /data-icone="Package"/)
   assert.doesNotMatch(html, /Embalagens/)
@@ -132,9 +134,10 @@ const arquivo = (nome) => new File([new Uint8Array([1, 2, 3])], nome)
   const LINHA = '7b0c2c1e-8f0e-4c55-9a51-2f0b8a3c1d10'
   const linha = { id: LINHA, sku: 'dg052,dg053', name: 'uranyx A17', department: 'celular', fotos_url: 'https://mega.nz/folder/x', fotos_path: '/Celular/A17', embalagens_url: null, embalagens_path: null, fotos_count: 3, videos_count: 1, embalagens_count: null, midias_contadas_em: null }
   const l = montar(
-    { produto: linha, abaInicial: 'fotos', podeEditar: true, irmaos: [], aplicar: () => {} },
+    // M-137: pasta dividida com outra linha (irmaos) e aba Embalagens vazia, como o dg115 do pedido.
+    { produto: linha, abaInicial: 'fotos', podeEditar: true, irmaos: [{ id: 'outra', sku: 'dg055', name: 'uranyx A17 pro max 12.64' }], aplicar: () => {} },
     {
-      [`/api/pricing/mega/products/${LINHA}/midias`]: { pasta: '/Celular/A17', url: 'https://mega.nz/folder/x', arquivos: [{ nome: 'a.jpg', ext: 'jpg', imagem: true }] },
+      [`/api/pricing/mega/products/${LINHA}/midias`]: (url) => ({ pasta: '/Celular/A17', url: 'https://mega.nz/folder/x', arquivos: url.endsWith('tipo=embalagens') ? [] : [{ nome: 'a.jpg', ext: 'jpg', imagem: true }] }),
       [`/api/pricing/mega/products/${LINHA}/fotos/upload`]: { fotos_count: 4 },
     },
   )
@@ -144,10 +147,24 @@ const arquivo = (nome) => new File([new Uint8Array([1, 2, 3])], nome)
   assert.match(htmlLinha, /Embalagens/)
   assert.match(htmlLinha, /Trocar pasta…/)
   assert.doesNotMatch(htmlLinha, /Do produto: vale para o código/)
+  // M-137: o botão do cabeçalho é só "Abrir" (mesmo ícone e link); Copiar link fica; sem a linha da
+  // pasta e sem a faixa azul da pasta dividida, mesmo com outra linha na mesma pasta.
+  assert.match(htmlLinha, /href="https:\/\/mega\.nz\/folder\/x"[^>]*class="btn btn-sm h-7 py-0"><i data-icone="ExternalLink"[^>]*><\/i>\s*Abrir\s*<\/a>/)
+  assert.match(htmlLinha, /data-icone="Copy"[^>]*><\/i>\s*Copiar link/)
+  assert.doesNotMatch(htmlLinha, /Abrir no MEGA|Pasta no MEGA:|Esta pasta também é usada por|dg055/)
+  // Códigos em 12px, ainda em letra de máquina; aba ativa sem negrito.
+  assert.match(htmlLinha, /class="rounded bg-muted px-1\.5 py-0\.5 font-mono text-xs">dg052</)
+  assert.doesNotMatch(htmlLinha, /bg-background shadow-sm font-medium/)
   assert.equal(l.estado.urlArquivo('a.jpg'), `/api/pricing/mega/products/${LINHA}/midias/arquivo?nome=a.jpg`)
   await l.estado.enviar([arquivo('c.jpg')])
   assert.equal(l.chamadas.find((c) => c.metodo === 'POST').url, `/api/pricing/mega/products/${LINHA}/fotos/upload`)
   l.estado.aba = 'embalagens'
   assert.equal(l.estado.textoRecusados(['x.exe']), 'Não aceito aqui: x.exe. Embalagens aceita fotos, PDF, AI, PSD, EPS, CDR, SVG, Affinity (.af) e ZIP. Vídeo vai na aba Vídeos.')
+  // M-137: aba Embalagens vazia mostra só a área de envio (com o "vão para"), sem texto de lista vazia.
+  await esperar()
+  assert.equal(l.chamadas.at(-1).url, `/api/pricing/mega/products/${LINHA}/midias?tipo=embalagens`)
+  const htmlEmb = await l.html()
+  assert.match(htmlEmb, /vão para <span[^>]*>\/Celular\/A17\/Embalagens</)
+  assert.doesNotMatch(htmlEmb, /Nenhuma embalagem|Arraste as fotos da caixa/)
   console.log('ok midias-produto-quadro')
 })().catch((e) => { console.error(e); process.exit(1) })
