@@ -7,7 +7,7 @@ becomes a service when no stock or composition depends on it.
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 from app.erp_local import product_details, product_structures
-from app.erp_local.core import ERPError, number, text
+from app.erp_local.core import ERPError, duplicate_sku, number, sku_taken, text
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS product_price_history (
@@ -280,8 +280,11 @@ def _clone(erp, db, key, p):
         "SELECT price,cost_price FROM product_pricing WHERE sku=?", (sku,)
     ).fetchone()
     structure = product_structures.details(db, source)
+    new_sku = text(p["new_sku"], "novo SKU")
     created = {
-        "sku": text(p["new_sku"], "novo SKU"),
+        # M-130: o código como veio, para a trava do product.create dizer "SKU já cadastrado: X."
+        # também quando só muda o espaço nas pontas; ele grava sem os espaços, como sempre.
+        "sku": p["new_sku"],
         "name": text(p["name"], "nome"),
         "kind": source["kind"],
         "price": (pricing["price"] if pricing else None) or "0",
@@ -290,7 +293,6 @@ def _clone(erp, db, key, p):
     if source["kind"] == "kit":
         created["components"] = structure["components"]
     erp.apply(db, key, "product.create", created)
-    new_sku = created["sku"]
     if source["kind"] != "kit" and structure["components"]:
         product_structures.apply(
             erp,
@@ -393,8 +395,11 @@ def _rename(erp, db, p):
         raise ERPError("invalid_sku", "SKU contém caracteres não permitidos.")
     if new == old:
         raise ERPError("product_rename", "O código novo é igual ao atual.")
-    if db.execute("SELECT 1 FROM products WHERE sku=?", (new,)).fetchone():
-        raise ERPError("duplicate_sku", "SKU já cadastrado.", 409)
+    # M-130: repetido também sem olhar maiúsculas nem espaços nas pontas; o próprio produto não
+    # conta (trocar só as maiúsculas do próprio código pode).
+    taken = sku_taken(db, new, exclude=old)
+    if taken is not None:
+        raise duplicate_sku(p["to"], taken)
     return catalog_follow.move_code(db, old, new)
 
 

@@ -48,6 +48,39 @@ def dumps(value) -> str:
     return json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
 
 
+def sku_key(value) -> str:
+    """M-130 (28/11/2026): o SKU como as travas de repetido o comparam — sem os espaços do começo e
+    do fim e sem diferenciar maiúsculas de minúsculas ("DG115.CI" e " dg115.ci " = "dg115.ci").
+    Só para comparar: o código gravado continua como foi digitado."""
+    return str(value or "").strip().lower()
+
+
+def sku_taken(db, sku, *, exclude=None) -> str | None:
+    """O código, como está gravado, de um produto que já tem este SKU na comparação de `sku_key`
+    (o idêntico primeiro; entre parecidos, o menor). `exclude` = o próprio produto (troca de
+    código: trocar só as maiúsculas do próprio código não é repetido). None = livre.
+
+    Lê a coluna inteira (sem índice novo nem mudança na chave da tabela): ~2.800 códigos, um
+    milissegundo."""
+    key = sku_key(sku)
+    found = sorted(
+        stored
+        for (stored,) in db.execute("SELECT sku FROM products")
+        if stored != exclude and sku_key(stored) == key
+    )
+    if not found:
+        return None
+    return sku if sku in found else found[0]
+
+
+def duplicate_sku(typed, taken: str) -> ERPError:
+    """A recusa das travas de SKU repetido. Idêntico ao digitado: a mensagem de sempre; só muda
+    maiúscula/minúscula ou espaço nas pontas: diz qual código já existe, como está gravado."""
+    if typed == taken:
+        return ERPError("duplicate_sku", "SKU já cadastrado.", 409)
+    return ERPError("duplicate_sku", f"SKU já cadastrado: {taken}.", 409)
+
+
 def total(items) -> str:
     amount = sum((Decimal(i["quantity"]) * Decimal(i["unit_price"]) for i in items), Decimal(0))
     return str(amount.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
@@ -741,8 +774,11 @@ class LocalERP:
             sku, name = text(p.get("sku"), "SKU"), text(p.get("name"), "nome")
             if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+\-]{0,99}", sku):
                 raise ERPError("invalid_sku", "SKU contém caracteres não permitidos.")
-            if db.execute("SELECT 1 FROM products WHERE sku=?", (sku,)).fetchone():
-                raise ERPError("duplicate_sku", "SKU já cadastrado.", 409)
+            # M-130: repetido também sem olhar maiúsculas nem espaços nas pontas (o clonar passa
+            # por aqui). Grava como sempre: o código digitado, sem os espaços das pontas.
+            taken = sku_taken(db, sku)
+            if taken is not None:
+                raise duplicate_sku(p.get("sku"), taken)
             product_kind = p.get("kind", "simple")
             if product_kind not in {"simple", "kit", "service"}:
                 raise ERPError("invalid_kind", "Escolha produto simples, kit ou serviço.")

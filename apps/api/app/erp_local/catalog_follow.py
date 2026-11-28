@@ -12,12 +12,23 @@ here, and a cost changed there (147 products were behind on 17/11) is the cost h
 follows Bling is not an ERP cost change: it does not enter the cost-change result.
 While Bling owns the catalog its situation wins; once a store is switched this stops.
 Nothing is written to Bling.
+
+M-130 (28/11/2026): a new Bling code that is not here as typed but only differs from one here by
+upper/lower case or spaces at the ends ("DG115.CI" with "dg115.ci" here) does not come in as a
+second product, and the product here takes nothing from it (it never gets that Bling id, so the
+name, cost, situation and kit steps never touch it). It is refused in the report ("SKU já
+cadastrado: dg115.ci.") and warned in the service log with both codes; the pass goes on. The same
+holds for a code changed in Bling onto such a code. An identical code is handled as before.
 """
 
 import json
+import logging
 from decimal import Decimal, InvalidOperation
 
-from app.erp_local.core import ERPError, dumps, text
+from app.erp_local.core import ERPError, dumps, sku_key, sku_taken, text
+
+# The import's own log (service_loop logs each step's report on it).
+log = logging.getLogger("erp.service")
 
 COMMANDS = {
     "catalog.follow.add",
@@ -46,6 +57,10 @@ def _add(erp, db, p):
     sku = text(p["sku"], "SKU")
     if db.execute("SELECT 1 FROM products WHERE sku=?", (sku,)).fetchone():
         return {"sku": sku, "changed": False, "external_writes": False}
+    # M-130: only case or spaces at the ends apart from one here: not a second product.
+    taken = sku_taken(db, sku)
+    if taken is not None:
+        raise ERPError("duplicate_sku", f"SKU já cadastrado: {taken}.", 409)
     parts = p["components"] if p["kit"] else []
     for part in parts:
         erp.product(db, part["sku"])
@@ -195,6 +210,10 @@ def _rename(db, p):
         )
     if db.execute("SELECT 1 FROM products WHERE sku=?", (new,)).fetchone():
         raise ERPError("catalog_follow_rename", "O código novo já existe no ERP.", 409)
+    # M-130: a new code that only differs from ANOTHER product here by case or spaces at the ends.
+    taken = sku_taken(db, new, exclude=old)
+    if taken is not None:
+        raise ERPError("catalog_follow_rename", f"SKU já cadastrado: {taken}.", 409)
     return move_code(db, old, new)
 
 
@@ -287,6 +306,14 @@ def follow_renames(erp, products):
             report["renamed"][here] = there
         except ERPError as error:
             report["refused"][here] = error.message[:80]
+            if error.message.startswith("SKU já cadastrado:"):
+                log.warning(
+                    "cadastro do Bling: troca de código %s → %s não seguida: %s "
+                    "(só muda maiúscula/minúscula ou espaço nas pontas)",
+                    here,
+                    there,
+                    error.message,
+                )
     return report
 
 
@@ -464,6 +491,12 @@ def follow(erp, products, components):
             source = json.loads(row["data"]).get("bling_product_id")
             if source:
                 origin[str(source)] = row["sku"]
+        # M-130: the codes here, as stored and as the duplicate check compares them.
+        codes = sorted(r[0] for r in db.execute("SELECT sku FROM products"))
+    exact = set(codes)
+    by_key = {}
+    for code in codes:
+        by_key.setdefault(sku_key(code), code)
     by_id = {str(p.get("bling_product_id")): p for p in products if p.get("bling_product_id")}
     # A code changed in Bling for a product already here (b028.24 → z002800.mala, 12/11/2026) is
     # reported, not applied: the code is the key of balances, movements, kits and fiscal data, so
@@ -481,6 +514,19 @@ def follow(erp, products, components):
         bid, sku = str(p["bling_product_id"]), origin.get(str(p["bling_product_id"]))
         try:
             if sku is None:
+                wanted = p["sku"].strip()
+                twin = by_key.get(sku_key(wanted))
+                if wanted not in exact and twin is not None:
+                    # M-130: no second product, nothing taken into the one here; the pass goes on.
+                    log.warning(
+                        "cadastro do Bling: código %s (produto %s do Bling) não entra: já existe "
+                        "%s (só muda maiúscula/minúscula ou espaço nas pontas)",
+                        p["sku"],
+                        bid,
+                        twin,
+                    )
+                    report["refused"][p["sku"]] = f"SKU já cadastrado: {twin}."[:80]
+                    continue
                 kit = p.get("formato") == "E"
                 if not kit and "+" in p["sku"]:
                     raise ERPError("catalog_follow", "combo sem peças no Bling")
@@ -515,7 +561,9 @@ def follow(erp, products, components):
                     },
                     actor="cadastro do Bling",
                 )
-                origin[bid] = p["sku"].strip()
+                origin[bid] = wanted
+                exact.add(wanted)
+                by_key.setdefault(sku_key(wanted), wanted)
                 report["created"] += 1
         except ERPError as error:
             report["refused"][p["sku"]] = error.message[:80]
