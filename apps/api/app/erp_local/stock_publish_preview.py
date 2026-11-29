@@ -21,7 +21,8 @@ LINKS_SQL = (
     " coalesce(l.variation_id,'') AS variation, l.stock AS listing_stock, p.sku,"
     " p.stock AS product_stock, coalesce(p.situacao,'A') AS situation,"
     " p.bling_product_id::text AS bling_id, (l.morto_desde IS NOT NULL) AS dead,"
-    " (i.archived_at IS NOT NULL) AS archived, coalesce(i.vacation_mode,false) AS vacation"
+    " (i.archived_at IS NOT NULL) AS archived, coalesce(i.vacation_mode,false) AS vacation,"
+    " l.estoque_virtual_ligado AS virtual_on, l.estoque_virtual AS virtual"
     " FROM davinci.product_links l JOIN davinci.products p ON p.id=l.product_id"
     " LEFT JOIN davinci.integrations i ON i.id=l.integration_id"
     " WHERE l.platform::text<>'bling') t"
@@ -104,6 +105,14 @@ def published(sku, own, active, stock_of, family):
     return own if total < family["minimum"] else max(total, own)
 
 
+def capped(n, link):
+    """The stock cap DaVinci applies after the published number (estoque_virtual.limitar, M-159):
+    with the cap on, the least of the two, never below 0; off, the number as it is."""
+    if not link.get("virtual_on") or link.get("virtual") is None or n is None:
+        return n
+    return max(0, min(n, _int(link.get("virtual"))))
+
+
 def erp_available(db):
     """Available per SKU as the ERP answers Bling's saldoVirtualTotal; None while unknown."""
     counted = [d["id"] for d in deposits.snapshot(db) if not d["exclude_from_total"]]
@@ -171,12 +180,15 @@ def compare(db, links, davinci_products, family):
             ] += 1
             continue
         sku = link.get("sku") or ""
-        today = published(
-            sku,
-            _int(link.get("product_stock")),
-            link.get("situation") == "A",
-            lambda name: davinci_stock.get(name, 0),
-            family,
+        today = capped(
+            published(
+                sku,
+                _int(link.get("product_stock")),
+                link.get("situation") == "A",
+                lambda name: davinci_stock.get(name, 0),
+                family,
+            ),
+            link,
         )
         erp_sku = by_bling.get(str(link.get("bling_id"))) or by_lower.get(sku.lower())
         if not erp_sku:
@@ -192,7 +204,7 @@ def compare(db, links, davinci_products, family):
             reason, erp = "saldo_desconhecido", None
         else:
             own = _int(available[erp_sku])
-            erp = published(erp_sku, own, True, erp_stock, family)
+            erp = capped(published(erp_sku, own, True, erp_stock, family), link)
             if erp == today:
                 reason = "igual"
             elif max(0, own) != max(0, _int(link.get("product_stock"))):

@@ -163,3 +163,32 @@ def test_daily_preview_is_written_beside_the_database(erp, tmp_path):
 
     service_loop.listing_preview(erp, tmp_path / "nada.json", broken)
     assert not (tmp_path / "nada.json").exists()
+
+
+def test_stock_cap_of_the_link_limits_both_numbers_never_below_zero(erp):
+    """M-159 item 3 (M-161 leva): the stock cap DaVinci applies after the published number
+    (estoque_virtual.limitar) is applied here too, to what DaVinci sends and to what the ERP would
+    send; switched off, the number is the full one."""
+    assert "l.estoque_virtual_ligado AS virtual_on" in preview.LINKS_SQL
+    assert "l.estoque_virtual AS virtual" in preview.LINKS_SQL
+    capped = [
+        link("demo.aparelho", 8, virtual_on=True, virtual=1),
+        link("demo.fone", 5, virtual_on=False, virtual=1),
+        link("demo.kit", 5, virtual_on=True, virtual=-3),
+        link("demo.aparelho", 8, virtual_on=True, virtual=100),
+    ]
+    with erp.connection() as db:
+        result = preview.compare(db, capped, [], OFF)
+    assert result["iguais"] == 4 and result["diferencas"] == []
+    assert preview.capped(8, {"virtual_on": True, "virtual": 1}) == 1
+    assert preview.capped(0, {"virtual_on": True, "virtual": 1}) == 0
+    assert preview.capped(8, {"virtual_on": True, "virtual": -3}) == 0
+    assert preview.capped(8, {"virtual_on": False, "virtual": 1}) == 8
+    assert preview.capped(None, {"virtual_on": True, "virtual": 1}) is None
+    # DaVinci's product has 2 (sends 2), the ERP has 8: capped at 5 it would send 5, not 8.
+    with erp.connection() as db:
+        result = preview.compare(
+            db, [link("demo.aparelho", 2, virtual_on=True, virtual=5)], [], OFF
+        )
+    (diff,) = result["diferencas"]
+    assert diff["davinci_manda"] == 2 and diff["erp_mandaria"] == 5
