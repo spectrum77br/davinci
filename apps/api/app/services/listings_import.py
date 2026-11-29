@@ -315,6 +315,14 @@ async def _create_product_links_for_matched(session: AsyncSession) -> int:
                 AND pl.external_id = src.link_external_id
                 AND COALESCE(pl.variation_id, '') = COALESCE(src.link_variation_id, '')
           )
+          AND NOT EXISTS (
+              -- M-158: chave desfeita à mão (só volta se alguém escolher o produto)
+              SELECT 1 FROM "{schema}".vinculo_desfeito vd
+              WHERE vd.integration_id = src.integration_id
+                AND vd.platform = src.platform
+                AND vd.external_id = src.link_external_id
+                AND COALESCE(vd.variation_id, '') = COALESCE(src.link_variation_id, '')
+          )
         """
     )
     r = await session.execute(sql)

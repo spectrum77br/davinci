@@ -106,6 +106,8 @@ API: dict[str, str] = {
     # Botões da tela Produtos (17/11/2026): Atualizar e Organizar.
     "/api/produtos": "Produtos",
     "/api/product-links": "Produtos",
+    # M-158 (29/11/2026): vínculo manual por variação, chamado da aba Anúncios do Produtos 2.
+    "/api/vinculos": "Produtos 2 › Anúncios",
     "/api/anuncio": "Produtos",
     "/api/sync": "Produtos",
     "/api/jobs": "Integrações › Sincronizações",
@@ -512,6 +514,8 @@ TABELAS: dict[str, str] = {
     "threema_cadastro_estado": "Emergência dos Envios Threema",
     "products": "Produto",
     "product_links": "Vínculo de anúncio",
+    # M-158 (29/11/2026, migration 0530): a chave cujo vínculo foi desfeito à mão.
+    "vinculo_desfeito": "Vínculo desfeito à mão",
     "listings": "Anúncio",
     "listing_requests": "Solicitação de anúncio",
     "bling_orders": "Pedido",
@@ -658,6 +662,14 @@ CAMPOS: dict[str, str] = {
     "categoria_venda_id": "Categoria de venda",
     # M-153 (28/11/2026, migration 0528): a caixinha "Tabela de Preços" do Centro de custo.
     "tabela_precos": "Tabela de Preços",
+    # M-158 (29/11/2026, migration 0530): vínculo manual (product_links / vinculo_desfeito).
+    "origem": "Origem",
+    "origem_por": "Origem definida por",
+    "origem_em": "Origem definida em",
+    "auto_anterior_product_id": "Produto do automático de antes",
+    "ultimo_product_id": "Produto do vínculo desfeito",
+    "desfeito_por": "Desfeito por",
+    "desfeito_em": "Desfeito em",
     # M-152 (28/11/2026, migration 0527): as classes do INPI da marca (1 a 45, até 6).
     "classes_inpi": "Classes do INPI",
     # M-126 (28/11/2026, migration 0524): colunas só de produto_midias.

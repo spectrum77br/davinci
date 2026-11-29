@@ -30,6 +30,7 @@ from app.models import Integration, IntegrationPlatform, Product, ProductLink, U
 from app.security.cipher import decrypt_json, encrypt_json
 from app.services.auto_link import _norm_sku, _SkuIndex
 from app.services.marketplaces.factory import client_for
+from app.services.vinculo_manual import eh_manual
 
 logger = structlog.get_logger()
 
@@ -60,6 +61,8 @@ class ReconcileReport:
     moves: list[ReconcileMove] = field(default_factory=list)
     excedent_deleted: list[UUID] = field(default_factory=list)
     warnings: list[dict] = field(default_factory=list)
+    # M-158: vínculos manuais deixados como estão.
+    manuais: int = 0
 
     @property
     def moved_product_ids(self) -> set[UUID]:
@@ -133,6 +136,12 @@ async def reconcile_product_links(
         return c
 
     for link in links:
+        if eh_manual(link):
+            # M-158: vínculo escolhido à mão (SKU diferente de propósito) nunca
+            # é movido nem apagado por aqui; nem se lê o anúncio. Sem aviso na
+            # tela (a do Recarregar não muda); só a contagem no log.
+            report.manuais += 1
+            continue
         report.checked += 1
         client = await _client(link.integration_id)
         if client is None or not hasattr(client, "get_listing_snapshot"):
@@ -190,6 +199,8 @@ async def reconcile_product_links(
                 )
             )
         ).scalars().all()
+        # (O gêmeo manual nunca é apagado: M-158.)
+        excedent = [dup for dup in excedent if not eh_manual(dup)]
         for dup in excedent:
             await session.delete(dup)
             report.excedent_deleted.append(dup.id)
@@ -225,5 +236,6 @@ async def reconcile_product_links(
         excedent_deleted=len(report.excedent_deleted),
         warnings=len(report.warnings),
         unreadable=report.unreadable,
+        manuais=report.manuais,
     )
     return report

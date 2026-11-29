@@ -49,6 +49,7 @@ from app.services.marketplaces.ml import MercadoLivreClient
 from app.services.marketplaces.shopee import ShopeeClient
 from app.services.marketplaces.temu import TemuClient
 from app.services.marketplaces.tiktok import TikTokClient
+from app.services.vinculo_manual import chaves_desfeitas, eh_manual
 
 logger = structlog.get_logger()
 
@@ -275,6 +276,8 @@ def _stats(
     sku_atualizados: int = 0,
     mortos_nao_criados: int = 0,
     amostras: _Amostras | None = None,
+    manual_mantido: int = 0,
+    desfeito_a_mao: int = 0,
 ) -> dict[str, Any]:
     out: dict[str, Any] = {
         "created": created,
@@ -288,6 +291,10 @@ def _stats(
         # (o movido conta em `repointed`, não aqui).
         "sku_atualizados": sku_atualizados,
         "mortos_nao_criados": mortos_nao_criados,
+        # M-158: vínculo manual que o SKU da loja levaria a outro produto (fica onde
+        # está) e chave desfeita à mão que o SKU religaria (não é recriada).
+        "manual_mantido": manual_mantido,
+        "desfeito_a_mao": desfeito_a_mao,
         "mudancas": list(amostras.mudancas) if amostras else [],
         "skus_sem_produto": list(amostras.skus_sem_produto) if amostras else [],
     }
@@ -389,6 +396,8 @@ async def _link_tiktok_integration(
         )
     ).scalars().all():
         existing_by_key[(link.external_id or "", link.variation_id or "")] = link
+    # M-158: chaves desfeitas à mão nesta conta (o automático não as refaz).
+    desfeitos = await chaves_desfeitas(session, integ.id)
 
     creds = decrypt_json(integ.credentials) if integ.credentials else {}
 
@@ -419,6 +428,8 @@ async def _link_tiktok_integration(
     revividos = 0
     sku_atualizados = 0
     mortos_nao_criados = 0
+    manual_mantido = 0
+    desfeito_a_mao = 0
     error: str | None = None
     page_token: str | None = None
     page_idx = 0
@@ -500,6 +511,10 @@ async def _link_tiktok_integration(
                     if existing_link.product_id == local.id:
                         already += 1
                         continue
+                    if eh_manual(existing_link):
+                        # M-158: escolhido à mão — o SKU da loja não o move.
+                        manual_mantido += 1
+                        continue
                     # seller_sku editado no anúncio TikTok → re-aponta o link
                     # pro produto que o SKU passou a resolver (o sku_id interno
                     # é estável na edição do seller_sku).
@@ -519,6 +534,10 @@ async def _link_tiktok_integration(
                         sku_anuncio=seller_sku, de=antes.sku if antes else None,
                         para=local.sku,
                     )
+                    continue
+                if key in desfeitos:
+                    # M-158: desfeito à mão — só volta se alguém escolher o produto.
+                    desfeito_a_mao += 1
                     continue
                 if _morto_pelo_status(IntegrationPlatform.TIKTOK, tp.get("status")):
                     mortos_nao_criados += 1
@@ -573,7 +592,7 @@ async def _link_tiktok_integration(
             created=created, already=already, not_found=not_found,
             sku_vazio=sku_vazio, repointed=repointed, sku_index=sku_index, error=error,
             sku_atualizados=sku_atualizados, mortos_nao_criados=mortos_nao_criados,
-            amostras=amostras,
+            amostras=amostras, manual_mantido=manual_mantido, desfeito_a_mao=desfeito_a_mao,
         ),
         "mortos": mortos,
         "revividos": revividos,
@@ -782,6 +801,8 @@ async def _link_via_listings(
             base, _, model = ext.partition("_")
             if base.isdigit() and model.isdigit():
                 existing_keys.add((base, model))
+    # M-158: chaves desfeitas à mão nesta conta (o automático não as refaz).
+    desfeitos = await chaves_desfeitas(session, integ.id)
 
     pending: list[ProductLink] = []
     created = 0
@@ -795,6 +816,8 @@ async def _link_via_listings(
     not_published = 0
     sku_atualizados = 0
     mortos_nao_criados = 0
+    manual_mantido = 0
+    desfeito_a_mao = 0
     amostras = _Amostras(integ.name)
     error: str | None = None
 
@@ -866,7 +889,10 @@ async def _link_via_listings(
             if platform == IntegrationPlatform.MAGALU:
                 # Guarde o SKU real do produto, incluindo os '+' do kit.
                 sku = local.sku
-                if existing_link is not None:
+                if existing_link is not None and (
+                    not eh_manual(existing_link) or existing_link.product_id == local.id
+                ):
+                    # (M-158: o manual em outro produto guarda o SKU do produto dele.)
                     if existing_link.external_sku != sku:
                         sku_mudou = True
                         sku_atualizados += 1
@@ -874,6 +900,10 @@ async def _link_via_listings(
             if existing_link is not None:
                 if not repoint or existing_link.product_id == local.id:
                     already += 1
+                    continue
+                if eh_manual(existing_link):
+                    # M-158: escolhido à mão — o SKU da loja não o move.
+                    manual_mantido += 1
                     continue
                 # Marketplace SKU changed → re-point the stored row to the
                 # product it now belongs to (see docstring).
@@ -896,6 +926,10 @@ async def _link_via_listings(
                 continue
             if key in existing_keys:
                 already += 1
+                continue
+            if key in desfeitos:
+                # M-158: desfeito à mão — só volta se alguém escolher o produto.
+                desfeito_a_mao += 1
                 continue
             if _morto_pelo_status(platform, listing.get("status")):
                 # Anúncio já encerrado no marketplace: não vira vínculo novo.
@@ -951,7 +985,7 @@ async def _link_via_listings(
             created=created, already=already, not_found=not_found,
             sku_vazio=sku_vazio, repointed=repointed, sku_index=sku_index, error=error,
             sku_atualizados=sku_atualizados, mortos_nao_criados=mortos_nao_criados,
-            amostras=amostras,
+            amostras=amostras, manual_mantido=manual_mantido, desfeito_a_mao=desfeito_a_mao,
         ),
         "mortos": mortos,
         "revividos": revividos,
@@ -1059,6 +1093,8 @@ async def _link_amazon_integration(
         )
     ).scalars().all():
         existing_by_key[(link.external_id or "", link.variation_id or "")] = link
+    # M-158: chaves desfeitas à mão nesta conta (o automático não as refaz).
+    desfeitos = await chaves_desfeitas(session, integ.id)
 
     pending: list[ProductLink] = []
     created = 0
@@ -1068,6 +1104,8 @@ async def _link_amazon_integration(
     sku_vazio = 0
     repointed = 0
     mortos_nao_criados = 0
+    manual_mantido = 0
+    desfeito_a_mao = 0
     error: str | None = None
 
     async def _flush() -> None:
@@ -1102,6 +1140,10 @@ async def _link_amazon_integration(
                 if existing_link.product_id == local.id:
                     already += 1
                     continue
+                if eh_manual(existing_link):
+                    # M-158: escolhido à mão — o SKU da loja não o move.
+                    manual_mantido += 1
+                    continue
                 # Raramente dispara na Amazon: o external_id É o seller-sku
                 # (chave imutável do anúncio), então editar o SKU cria um
                 # anúncio novo em vez de re-mapear este. Mantido por
@@ -1120,6 +1162,10 @@ async def _link_amazon_integration(
                     "movido", anuncio=external_id, variacao=variation_id,
                     sku_anuncio=sku, de=antes.sku if antes else None, para=local.sku,
                 )
+                continue
+            if key in desfeitos:
+                # M-158: desfeito à mão — só volta se alguém escolher o produto.
+                desfeito_a_mao += 1
                 continue
             # A Amazon não tem status de morto na tabela (inativo é sem
             # estoque); fica a mesma regra das outras para quando tiver.
@@ -1172,6 +1218,7 @@ async def _link_amazon_integration(
         created=created, already=already, not_found=not_found,
         sku_vazio=sku_vazio, repointed=repointed, sku_index=sku_index, error=error,
         mortos_nao_criados=mortos_nao_criados, amostras=amostras,
+        manual_mantido=manual_mantido, desfeito_a_mao=desfeito_a_mao,
     )
 
 
@@ -1294,6 +1341,8 @@ def novo_resumo_vincular() -> dict[str, Any]:
         "revividos": 0,
         "sku_atualizados": 0,
         "mortos_nao_criados": 0,
+        "manual_mantido": 0,
+        "desfeito_a_mao": 0,
         # Até 50 por conta e até 20 por conta (17/11/2026).
         "mudancas": [],
         "skus_sem_produto": [],
@@ -1345,6 +1394,12 @@ async def vincular_contas(
         summary["revividos"] += stats.get("revividos", 0)
         summary["sku_atualizados"] += stats.get("sku_atualizados", 0)
         summary["mortos_nao_criados"] += stats.get("mortos_nao_criados", 0)
+        summary["manual_mantido"] = summary.get("manual_mantido", 0) + stats.get(
+            "manual_mantido", 0
+        )
+        summary["desfeito_a_mao"] = summary.get("desfeito_a_mao", 0) + stats.get(
+            "desfeito_a_mao", 0
+        )
         summary["mudancas"].extend(stats.get("mudancas") or [])
         summary["skus_sem_produto"].extend(stats.get("skus_sem_produto") or [])
 

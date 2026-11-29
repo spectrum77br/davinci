@@ -118,6 +118,7 @@ from app.routers import threema_envios as threema_envios_router
 from app.routers import imobilizado as imobilizado_router
 from app.routers import garantias as garantias_router
 from app.routers import users as users_router
+from app.routers import vinculos as vinculos_router
 from app.routers import webhooks as webhooks_router
 from app.routers import whatsapp_webhook as whatsapp_webhook_router
 from app.services.bootstrap import promote_owner_if_needed
@@ -255,6 +256,8 @@ app.include_router(oauth_router.router)
 app.include_router(products_router.router)
 # Produtos › Organizar (17/11/2026): só ADM; esconde da tela, nada é apagado.
 app.include_router(organizar_router.router)
+# Vínculo manual por variação (M-158, 29/11/2026): Produtos › editar, com a cerca da equipe.
+app.include_router(vinculos_router.router)
 # Produtos › Atualizar (17/11/2026): só lê do Bling/marketplaces, grava no DaVinci.
 app.include_router(produtos_atualizar_router.router)
 # Produtos 2 › Configuração › "Tag" (M-46): troca o código no Bling (só admin).

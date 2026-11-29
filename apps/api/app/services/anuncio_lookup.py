@@ -43,6 +43,7 @@ from app.services.auto_link import (
     _tiktok_client_for,
 )
 from app.services.marketplaces.ml import _iter_ml_variants
+from app.services.vinculo_manual import chaves_desfeitas, eh_manual
 
 logger = structlog.get_logger()
 
@@ -506,8 +507,13 @@ async def vincular_anuncio(
     ext = dados["external_id"]
     criados = 0
     novos: list[ProductLink] = []
+    # M-158: chave desfeita à mão não é recriada; vínculo manual não é movido
+    # nem apagado como zumbi (só a pessoa desfaz).
+    desfeitos = await chaves_desfeitas(session, integ.id)
     for v in dados["variacoes"]:
         if v["estado"] != "pronto" or not v.get("product_id"):
+            continue
+        if (ext, v.get("variation_id") or "") in desfeitos:
             continue
         novos.append(
             ProductLink(
@@ -535,7 +541,7 @@ async def vincular_anuncio(
         if v["estado"] != "trocado" or not v.get("product_id") or not v.get("link_id"):
             continue
         link = await session.get(ProductLink, UUID(v["link_id"]))
-        if link is None:
+        if link is None or eh_manual(link):
             continue
         alvo_id = UUID(v["product_id"])
         if link.product_id == alvo_id:
@@ -557,6 +563,7 @@ async def vincular_anuncio(
                 )
             )
         ).scalars().all()
+        excedentes = [dup for dup in excedentes if not eh_manual(dup)]
         for dup in excedentes:
             await session.delete(dup)
         if excedentes:
@@ -599,7 +606,7 @@ async def vincular_anuncio(
             )
             .scalars()
             .all()
-            if (lk.variation_id or "") not in vivos
+            if (lk.variation_id or "") not in vivos and not eh_manual(lk)
         ]
         for lk in zumbis:
             remocoes.append({"variation_id": lk.variation_id, "sku": lk.external_sku})

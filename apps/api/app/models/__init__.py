@@ -326,6 +326,7 @@ from app.models.product import (
     Product,
     ProductCategory,
     ProductLink,
+    VinculoDesfeito,
 )
 from app.models.produto_cadastro import ProdutoCadastro, ProdutoCadastroTipo
 from app.models.produto_regras import (
@@ -625,6 +626,7 @@ __all__ = [
     "Product",
     "ProductCategory",
     "ProductLink",
+    "VinculoDesfeito",
     "Chamado",
     "ChamadoAnexo",
     "ChamadoCerebro",

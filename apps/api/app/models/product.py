@@ -126,6 +126,14 @@ class ProductCategory(Base, TimestampMixin):
     )
 
 
+# M-158 (migration 0530): de onde veio o vínculo. "manual" = escolhido à mão
+# (rota POST /api/vinculos/manual) ou mapeamento explícito da Magalu de SKU
+# diferente (marcado pela 0530); o automático não move nem apaga o manual.
+ORIGEM_AUTOMATICO = "automatico"
+ORIGEM_MANUAL = "manual"
+ORIGENS_VINCULO = (ORIGEM_AUTOMATICO, ORIGEM_MANUAL)
+
+
 class ProductLink(Base, TimestampMixin):
     __tablename__ = "product_links"
     __table_args__ = (
@@ -135,6 +143,18 @@ class ProductLink(Base, TimestampMixin):
             "ix_product_links_catalogo",
             "integration_id",
             postgresql_where=text("catalog_listing IS TRUE"),
+        ),
+        # M-158 (migration 0530).
+        CheckConstraint("origem IN ('automatico', 'manual')", name="origem"),
+        Index(
+            "ix_product_links_auto_anterior_product_id",
+            "auto_anterior_product_id",
+            postgresql_where=text("auto_anterior_product_id IS NOT NULL"),
+        ),
+        Index(
+            "ix_product_links_origem_por",
+            "origem_por",
+            postgresql_where=text("origem_por IS NOT NULL"),
         ),
     )
 
@@ -196,6 +216,82 @@ class ProductLink(Base, TimestampMixin):
         DateTime(timezone=True), nullable=True
     )
     anuncio_status: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # M-158 (migration 0530): origem do vínculo, quem/quando a definiu e o
+    # produto do vínculo AUTOMÁTICO de antes de virar manual (NULL = nenhum).
+    # Escolhido de novo esse produto, a origem volta a "automatico".
+    origem: Mapped[str] = mapped_column(
+        Text, nullable=False, default=ORIGEM_AUTOMATICO, server_default=text("'automatico'")
+    )
+    origem_por: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    origem_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    auto_anterior_product_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("products.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+
+
+class VinculoDesfeito(Base):
+    """M-158 (migration 0530): chave (conta, plataforma, anúncio, variação)
+    cujo vínculo foi desfeito à mão. O automático (Vincular, varredura das
+    10h, Atualizar, promoção da lista, Sincronizar anúncio) não recria vínculo
+    nessa chave; sai quando alguém escolhe um produto para ela."""
+
+    __tablename__ = "vinculo_desfeito"
+    __table_args__ = (
+        CheckConstraint("length(btrim(external_id)) > 0", name="external_id"),
+        CheckConstraint("platform <> 'bling'", name="platform"),
+        Index(
+            "uq_vinculo_desfeito_chave",
+            "integration_id",
+            "platform",
+            "external_id",
+            text("(COALESCE(variation_id, ''))"),
+            unique=True,
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid4,
+        server_default=text("gen_random_uuid()"),
+    )
+    integration_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("integrations.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    platform: Mapped[IntegrationPlatform] = mapped_column(
+        _enum(IntegrationPlatform, "integration_platform"),
+        nullable=False,
+    )
+    external_id: Mapped[str] = mapped_column(Text, nullable=False)
+    variation_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # O automático de antes (o que o Vincular tinha ligado; NULL = nenhum).
+    auto_anterior_product_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("products.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    # O produto do vínculo que foi apagado ao desfazer.
+    ultimo_product_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("products.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    desfeito_por: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    desfeito_em: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
 
 
 class BackgroundJob(Base, TimestampMixin):

@@ -57,6 +57,7 @@ from app.services.marketplaces.base import SyncResult, SyncStatus
 from app.services.marketplaces.bling import BlingClient, parse_bling_product
 from app.services.marketplaces.factory import client_for
 from app.services.metrics import time_sync
+from app.services.vinculo_manual import eh_manual
 
 logger = structlog.get_logger()
 
@@ -472,7 +473,12 @@ class SyncOrchestrator:
         comportamento antigo — com o aviso `sku_divergente` na tela."""
         sku_atual = (result.payload or {}).get("sku_atual") or ""
         link.external_sku = sku_atual or link.external_sku
-        alvo = await self._produto_do_sku(sku_atual) if sku_atual else None
+        # M-158: vínculo escolhido à mão não muda de produto pelo SKU da loja
+        # (o envio normal já não pede a conferência para ele; isto é a segunda
+        # trava) — recebe o estoque do produto dele, como o "sem destino".
+        alvo = (
+            await self._produto_do_sku(sku_atual) if sku_atual and not eh_manual(link) else None
+        )
         if alvo is not None and alvo.id != product.id:
             de = product.sku
             link.product_id = alvo.id
@@ -501,7 +507,12 @@ class SyncOrchestrator:
         antigo = await client.update_stock(
             link, qty, bling_store_id=bling_store_id, force=self.force, sku_esperado=None
         )
-        if antigo.status == SyncStatus.OK:
+        if antigo.status == SyncStatus.OK and eh_manual(link):
+            antigo.error_code = "sku_divergente"
+            antigo.error_detail = (
+                f"anúncio com SKU {sku_atual}: vínculo manual, fica no produto escolhido"
+            )
+        elif antigo.status == SyncStatus.OK:
             antigo.error_code = "sku_divergente"
             antigo.error_detail = (
                 f"anúncio com SKU {sku_atual}, que "
@@ -636,9 +647,11 @@ class SyncOrchestrator:
                         # external edits to the marketplace can drift link.stock
                         # without us noticing, and operators expect "sincronizar"
                         # to actually call the API every time.
+                        # M-158: o vínculo manual tem SKU diferente de propósito
+                        # — sem a conferência, o ML não devolve `sku_trocado`.
                         extra = (
                             {"sku_esperado": product.sku}
-                            if link.platform == IntegrationPlatform.ML
+                            if link.platform == IntegrationPlatform.ML and not eh_manual(link)
                             else {}
                         )
                         result = await client.update_stock(  # type: ignore[union-attr]
