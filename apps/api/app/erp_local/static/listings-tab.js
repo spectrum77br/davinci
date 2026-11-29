@@ -702,12 +702,17 @@ function anuFocusOf(el){
  const value=['data-lst-option','data-atualizar-modo'].includes(attr)?`[value="${anuSel(el.value)}"]`:'';
  return `[${attr}="${anuSel(el.getAttribute(attr))}"]${value}`;
 }
+// Quem digita na busca da barra não perde o que digitou: a barra é refeita com a busca já enviada, e o
+// texto da caixa (ainda na espera de 250 ms) volta ao campo novo; a busca dele sai no fim da espera.
+const LST_QUERY_BOX='form[data-lst-bar] [name=query]';
 function anuRender(){
  const a=document.activeElement,selector=anuFocusOf(a);let pos=null;
  if(selector&&a.dataset.lstFocus)try{pos=[a.selectionStart,a.selectionEnd];}catch(_){}
+ const typed=selector&&a.matches?.(LST_QUERY_BOX)?a.value:null;
  render();
  if(!selector)return;
  const el=document.querySelector(selector);if(!el||el.disabled)return;
+ if(typed!==null&&el.matches(LST_QUERY_BOX))el.value=typed;
  el.focus();if(pos&&pos[0]!==null&&pos[0]!==undefined)try{el.setSelectionRange(pos[0],pos[1]);}catch(_){}
 }
 function anuRefocus(selector){if(selector)document.querySelector(selector)?.focus();}

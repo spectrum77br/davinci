@@ -471,3 +471,25 @@ test('M-164: the frame keeps its sideways scroll across redraws (filters, Layout
  await e.open();
  assert.equal(frame().scrollLeft,700);
 });
+
+// Revisão da leva (29/11): a lista do ERP e as colunas do DaVinci (Cor, Categoria de venda, Condição)
+// chegam enquanto a pessoa digita na busca e redesenham a aba: a caixa fica com o que foi digitado.
+test('M-164: typing in the bar search never loses letters when the list or the DaVinci columns redraw the tab',async()=>{
+ const e=await setup({regrasDepois:true}),d=e.d,w=e.w;
+ const handle=e.f.handle;let release=null;
+ w.fetch=async(url,o)=>{const r=await handle(url,o);if(String(url)==='/api/erp-local/produto-anuncio'&&!release)await new Promise(res=>{release=res;});return r;};
+ await e.open();
+ const box=()=>d.querySelector('#produto-anuncio-bar [name=query]');
+ const type=v=>{const b=box();b.focus();b.value=v;b.setSelectionRange(v.length,v.length);b.dispatchEvent(new w.Event('input',{bubbles:true}));};
+ type('dg0');release();await settle();
+ assert.ok(e.bases().length>0,'a lista chegou');
+ assert.equal(box().value,'dg0','a lista chegou e a caixa continua com o que foi digitado');
+ assert.equal(d.activeElement,box());
+ type('dg08');e.f.regrasSolta();await settle();
+ assert.equal(e.text('dg088','Cor'),'Azul','as colunas do DaVinci chegaram');
+ assert.equal(box().value,'dg08');assert.equal(d.activeElement,box());assert.equal(box().selectionStart,4);
+ await wait(300);await settle();
+ assert.equal(box().value,'dg08');
+ assert.deepEqual(e.bases(),['dg088','dg088+a001']);
+ assert.equal(e.count(),'2 produtos');
+});

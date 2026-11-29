@@ -629,3 +629,21 @@ test('M-162/M-163: the search takes a whole listing name (up to 300 letters, as 
  e.type(search,'y'.repeat(400));await wait(300);await settle();
  assert.equal(e.f.calls.filter(c=>c.path==='/api/erp-local/anuncios/produtos').at(-1).params.q.length,300);
 });
+
+// Revisão da leva (29/11): a resposta da lista chega enquanto a pessoa ainda digita (a espera de 250 ms
+// da busca) e redesenha a aba: a caixa fica com o que foi digitado, não com a busca já enviada.
+test('M-162: typing in the bar search never loses letters when the list answer redraws the tab',async()=>{
+ const e=await setup(),d=e.d,w=e.w;await e.listings();
+ const handle=e.f.handle;let hold=false,release=null;
+ w.fetch=async(url,o)=>{const r=await handle(url,o);if(hold&&String(url).startsWith('/api/erp-local/anuncios?'))await new Promise(res=>{release=res;});return r;};
+ const box=()=>d.querySelector('#anuncios-bar [name=query]');
+ const type=v=>{const b=box();b.focus();b.value=v;b.setSelectionRange(v.length,v.length);b.dispatchEvent(new w.Event('input',{bubbles:true}));};
+ hold=true;type('dg08');await wait(300);await settle();
+ assert.equal(e.last().q,'dg08','a busca "dg08" saiu; a resposta ainda não chegou');
+ type('dg088');hold=false;release();await settle();
+ assert.equal(box().value,'dg088','a caixa continua com o que foi digitado');
+ assert.equal(d.activeElement,box());assert.equal(box().selectionStart,5,'o cursor no fim');
+ type('dg088x');await wait(300);await settle();
+ assert.deepEqual(e.lists().map(c=>c.params.q).filter(Boolean),['dg08','dg088x']);
+ assert.equal(box().value,'dg088x');
+});
