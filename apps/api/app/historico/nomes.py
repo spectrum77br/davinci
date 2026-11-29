@@ -108,6 +108,8 @@ API: dict[str, str] = {
     "/api/product-links": "Produtos",
     # M-158 (29/11/2026): vínculo manual por variação, chamado da aba Anúncios do Produtos 2.
     "/api/vinculos": "Produtos 2 › Anúncios",
+    # M-160 (29/11/2026): Atualizar por conta, chamado das abas do Produtos 2.
+    "/api/anuncios": "Produtos 2 › Anúncios",
     "/api/anuncio": "Produtos",
     "/api/sync": "Produtos",
     "/api/jobs": "Integrações › Sincronizações",
@@ -211,6 +213,10 @@ ACOES: dict[tuple[str, str], str] = {
     ("POST", "/api/pricing/push-report"): "mandou o resumo do envio de preços",
     ("POST", "/api/pricing/jobs/sync-bling-costs"): "mandou puxar os custos do Bling",
     ("POST", "/api/jobs/auto-link"): "disparou o vínculo automático de anúncios",
+    (
+        "POST",
+        "/api/anuncios/atualizar-contas",
+    ): "disparou o Atualizar por conta do Produtos 2 (lê os anúncios e vincula pelo SKU)",
     ("POST", "/api/jobs/auto-import-link"): "disparou a importação automática de vínculos",
     ("POST", "/api/jobs/sync-all"): "disparou a sincronização geral de estoque",
     ("POST", "/api/jobs/backfill-ml-stock"): "disparou o reparo de estoque do Mercado Livre",

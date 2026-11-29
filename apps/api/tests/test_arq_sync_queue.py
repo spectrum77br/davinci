@@ -56,8 +56,13 @@ def test_worker_sync_registra_os_4_jobs_de_massa():
     preços da Tabela (02/11/2026), que só existe nesta fila (não entra no
     fallback da default)."""
     names = _fn_names(WorkerSettingsSync.functions)
-    # + o botão Atualizar de Produtos (17/11/2026), também só desta fila.
-    assert names == _SYNC_FN_NAMES | {"conferir_precos_run", "atualizar_run"}
+    # + o botão Atualizar de Produtos (17/11/2026), também só desta fila, e o
+    # Atualizar por conta do Produtos 2 (M-160, 29/11/2026).
+    assert names == _SYNC_FN_NAMES | {
+        "conferir_precos_run",
+        "atualizar_run",
+        "atualizar_contas_run",
+    }
 
 
 def test_worker_sync_consome_da_fila_correta():
@@ -95,6 +100,12 @@ def test_worker_sync_config_de_pool_e_timeout():
         if (getattr(f, "name", None) or getattr(f, "__name__", "")) == "atualizar_run"
     )
     assert getattr(atualizar_fn, "timeout_s", None) == 5400
+    # Atualizar por conta (M-160): teto da tarefa 80 min, o arq corta em 1h30.
+    por_conta_fn = next(
+        f for f in WorkerSettingsSync.functions
+        if (getattr(f, "name", None) or getattr(f, "__name__", "")) == "atualizar_contas_run"
+    )
+    assert getattr(por_conta_fn, "timeout_s", None) == 5400
 
 
 def test_default_ainda_tem_os_4_jobs_como_fallback():

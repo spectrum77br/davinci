@@ -100,11 +100,45 @@ def _rotulo_massa(tipo: str, gatilho: str | None) -> str:
         return "a sincronização automática da noite"
     if gatilho == "botao_atualizar":
         return "o Atualizar"
+    if gatilho == "atualizar_por_conta":
+        return "o Atualizar por conta"
     if tipo == "auto_link":
         return "o Vincular"
     if tipo == "sync_all":
         return "o Sincronizar"
     return "a leitura de anúncios"
+
+
+_ROTULO_DISPARO = "outro disparo em andamento"
+
+
+def frase_da_massa(ativo: dict) -> str:
+    """A frase do 409 para a pessoa (M-160): "Já tem o Vincular rodando, de
+    harry, desde 14:02. Tente quando terminar." `ativo` = o que
+    `massa_em_andamento` devolve (ou o detalhe do 409). Hora de São Paulo; de
+    outro dia, com a data."""
+    from zoneinfo import ZoneInfo
+
+    rotulo = ativo.get("rotulo") or "outra rodada"
+    if rotulo == _ROTULO_DISPARO:
+        return "Outra pessoa acabou de disparar uma rodada. Tente de novo em alguns segundos."
+    partes = [f"Já tem {rotulo} rodando"]
+    if ativo.get("quem"):
+        partes.append(f"de {ativo['quem']}")
+    desde = ativo.get("desde")
+    if desde:
+        try:
+            sp = ZoneInfo("America/Sao_Paulo")
+            quando = datetime.fromisoformat(str(desde)).astimezone(sp)
+            hoje = datetime.now(UTC).astimezone(sp).date()
+            partes.append(
+                "desde "
+                + (quando.strftime("%H:%M") if quando.date() == hoje
+                   else quando.strftime("%d/%m %H:%M"))
+            )
+        except (TypeError, ValueError):
+            pass
+    return ", ".join(partes) + ". Tente quando terminar."
 
 
 async def massa_em_andamento(

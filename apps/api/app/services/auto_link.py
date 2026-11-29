@@ -1239,10 +1239,13 @@ async def _link_dispatch(
         integ.id, platform, origem=ORIGEM_LEITURA.get(), job_id=job_id
     ) as coletor:
         stats = await _link_dispatch_marketplace(session, job_id, integ, coletor)
-    if coletor.leitura_id is not None and isinstance(stats, dict):
+    if isinstance(stats, dict):
         # Como a leitura terminou (lida inteira, incompleta, erro; lidas,
-        # sumiram…): só o `por_conta` do `vincular_contas` recebe — o
-        # `_run_one` tira a chave antes dos detalhes e do resumo do job.
+        # sumiram…): só o `por_conta` do `vincular_contas` e o Atualizar por
+        # conta (M-160) recebem — o `_run_one` tira a chave antes dos
+        # detalhes e do resumo do job. Plataforma que ainda não guarda as
+        # variações também vem (com `leitura_id` None e o resultado decidido
+        # em memória).
         stats = {**stats, CHAVE_LEITURA: coletor.resumo()}
     return stats
 
@@ -1354,6 +1357,53 @@ def novo_resumo_vincular() -> dict[str, Any]:
     }
 
 
+def somar_no_resumo(summary: dict[str, Any], stats: dict[str, Any]) -> None:
+    """Soma os stats de UMA conta no resumo do Vincular (`novo_resumo_vincular`).
+    Bloco 100% síncrono (sem await): seguro entre tasks cooperativas do
+    asyncio — nenhuma outra corrotina roda no meio de um += sem await."""
+    summary["created"] += stats.get("created", 0)
+    summary["already_present"] += stats.get("already_present", 0)
+    summary["not_found"] += stats.get("not_found", 0)
+    summary["sku_vazio"] += stats.get("sku_vazio", 0)
+    summary["sku_ambiguo"] += stats.get("sku_ambiguo", 0)
+    summary["repointed"] += stats.get("repointed", 0)
+    summary["mortos"] += stats.get("mortos", 0)
+    summary["revividos"] += stats.get("revividos", 0)
+    summary["sku_atualizados"] += stats.get("sku_atualizados", 0)
+    summary["mortos_nao_criados"] += stats.get("mortos_nao_criados", 0)
+    summary["manual_mantido"] = summary.get("manual_mantido", 0) + stats.get(
+        "manual_mantido", 0
+    )
+    summary["desfeito_a_mao"] = summary.get("desfeito_a_mao", 0) + stats.get(
+        "desfeito_a_mao", 0
+    )
+    summary["mudancas"].extend(stats.get("mudancas") or [])
+    summary["skus_sem_produto"].extend(stats.get("skus_sem_produto") or [])
+
+
+async def ler_e_vincular_conta(
+    session: AsyncSession,
+    job_id: UUID,
+    integ: Integration,
+    *,
+    origem_leitura: str,
+) -> tuple[dict[str, Any], bool, dict[str, Any] | None]:
+    """Atualizar por conta (M-160): o Vincular de UMA conta — a mesma leitura
+    ao vivo, as mesmas tentativas do `_link_with_retry` e o coletor das
+    variações —, sem detalhe nem `processed` no job (quem chama anota).
+    Devolve (stats, pendente, leitura): `leitura` é o `ColetorVariacoes.resumo()`
+    da última tentativa. Só plataformas com leitor de vínculo (sem o Bling)."""
+    if integ.platform not in _ADAPTED_PLATFORMS or integ.platform == IntegrationPlatform.BLING:
+        raise ValueError(f"sem leitor de vínculo: {integ.platform.value}")
+    marca = ORIGEM_LEITURA.set(origem_leitura)
+    try:
+        stats, pending = await _link_with_retry(session, job_id, integ)
+    finally:
+        ORIGEM_LEITURA.reset(marca)
+    leitura = stats.pop(CHAVE_LEITURA, None)
+    return stats, pending, leitura
+
+
 async def vincular_contas(
     job_id: UUID,
     integ_ids: list[UUID],
@@ -1382,26 +1432,7 @@ async def vincular_contas(
     marca = {"etapa": etapa} if etapa else {}
 
     def _accumulate(stats: dict[str, Any]) -> None:
-        # Bloco 100% síncrono (sem await): seguro entre tasks cooperativas do
-        # asyncio — nenhuma outra corrotina roda no meio de um += sem await.
-        summary["created"] += stats.get("created", 0)
-        summary["already_present"] += stats.get("already_present", 0)
-        summary["not_found"] += stats.get("not_found", 0)
-        summary["sku_vazio"] += stats.get("sku_vazio", 0)
-        summary["sku_ambiguo"] += stats.get("sku_ambiguo", 0)
-        summary["repointed"] += stats.get("repointed", 0)
-        summary["mortos"] += stats.get("mortos", 0)
-        summary["revividos"] += stats.get("revividos", 0)
-        summary["sku_atualizados"] += stats.get("sku_atualizados", 0)
-        summary["mortos_nao_criados"] += stats.get("mortos_nao_criados", 0)
-        summary["manual_mantido"] = summary.get("manual_mantido", 0) + stats.get(
-            "manual_mantido", 0
-        )
-        summary["desfeito_a_mao"] = summary.get("desfeito_a_mao", 0) + stats.get(
-            "desfeito_a_mao", 0
-        )
-        summary["mudancas"].extend(stats.get("mudancas") or [])
-        summary["skus_sem_produto"].extend(stats.get("skus_sem_produto") or [])
+        somar_no_resumo(summary, stats)
 
     async def _run_one(integ_id: UUID) -> None:
         async with sem:

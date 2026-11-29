@@ -566,10 +566,29 @@ class ColetorVariacoes:
         except Exception as e:  # noqa: BLE001 — o coletor nunca muda a leitura
             self._quebrar("gravar", e)
 
+    def _decidir(self, exc: BaseException | None) -> tuple[str, str | None]:
+        """Como a leitura terminou (antes da válvula do "sumiu")."""
+        if exc is not None:
+            if isinstance(exc, (asyncio.CancelledError, TimeoutError)):
+                return "incompleta", "cortada no limite de tempo"
+            return "erro", f"{type(exc).__name__}: {exc}"[:300]
+        if self.erro_gravar:
+            return "erro", f"erro ao gravar ({self.erro_gravar})"[:300]
+        if self._erro_leitura:
+            return "erro", self._erro_leitura[:300]
+        if self._completa:
+            return "lida_inteira", None
+        return "incompleta", self._motivo_leitura or "o leitor não leu a conta até o fim"
+
     async def _fechar(self, exc: BaseException | None) -> None:
         """Grava o que falta, decide o resultado e, se puder, marca o que
         sumiu. Nunca levanta."""
         if self.leitura_id is None:
+            # Nada a gravar (plataforma fora da coleta, ou a leitura não
+            # abriu): o resultado fica só em memória, para quem leu saber como
+            # a leitura terminou (M-160: os detalhes por conta do Atualizar
+            # por conta). Nenhuma marca de "sumiu".
+            self.resultado, self.motivo = self._decidir(exc)
             return
         cancelada = isinstance(exc, (asyncio.CancelledError, TimeoutError))
         try:
@@ -591,20 +610,7 @@ class ColetorVariacoes:
 
         await self._gravar_lote()
         s = _schema()
-        if exc is not None:
-            if isinstance(exc, (asyncio.CancelledError, TimeoutError)):
-                resultado, motivo = "incompleta", "cortada no limite de tempo"
-            else:
-                resultado, motivo = "erro", f"{type(exc).__name__}: {exc}"[:300]
-        elif self.erro_gravar:
-            resultado, motivo = "erro", f"erro ao gravar ({self.erro_gravar})"[:300]
-        elif self._erro_leitura:
-            resultado, motivo = "erro", self._erro_leitura[:300]
-        elif self._completa:
-            resultado, motivo = "lida_inteira", None
-        else:
-            resultado = "incompleta"
-            motivo = self._motivo_leitura or "o leitor não leu a conta até o fim"
+        resultado, motivo = self._decidir(exc)
         sumiram = 0
         async with session_scope() as db:
             await db.execute(text("SET LOCAL lock_timeout = '5s'"))

@@ -209,8 +209,13 @@ async def _upsert_listing(
     return "updated"
 
 
-async def _create_product_links_for_matched(session: AsyncSession) -> int:
+async def _create_product_links_for_matched(
+    session: AsyncSession, integration_ids: list[UUID] | None = None
+) -> int:
     """Promote matched `listings` into `product_links` rows.
+
+    `integration_ids` (M-160, Atualizar por conta): só as linhas dessas contas.
+    Sem ele (a rotina das 02h/14h e a importação), todas — o SQL é o de antes.
 
     A listing carries the (product, integration, external_id, sku, title,
     stock) tuple. The orchestrator only pushes stock per `product_link`, so
@@ -243,6 +248,11 @@ async def _create_product_links_for_matched(session: AsyncSession) -> int:
     (variation_id NULL, external_id = o da linha).
     """
     schema = get_settings().database_schema
+    so_contas = ""
+    params: dict[str, Any] = {}
+    if integration_ids is not None:
+        so_contas = "AND l.integration_id = ANY(CAST(:so_contas AS uuid[]))"
+        params["so_contas"] = [str(i) for i in integration_ids]
     sql = sa_text(
         f"""
         WITH src AS (
@@ -287,6 +297,7 @@ async def _create_product_links_for_matched(session: AsyncSession) -> int:
               -- religava anúncio no produto de maio. Hoje quem cria e move
               -- vínculo é a varredura diária (auto_link), lendo a conta ao vivo.
               AND l.imported_at >= NOW() - INTERVAL '2 days'
+              {so_contas}
         )
         INSERT INTO "{schema}".product_links (
             id, user_id, product_id, integration_id, store_id, platform,
@@ -325,22 +336,28 @@ async def _create_product_links_for_matched(session: AsyncSession) -> int:
           )
         """
     )
-    r = await session.execute(sql)
+    if integration_ids is not None and not integration_ids:
+        return 0
+    r = await session.execute(sql, params) if params else await session.execute(sql)
     return r.rowcount or 0
 
 
-async def _link_magalu_by_sku(session: AsyncSession) -> int:
-    """Resolve o SKU cru pelo catálogo codificado, sem adivinhar '+' de kits."""
-    listings = (
-        await session.execute(
-            select(Listing).where(
-                Listing.platform == IntegrationPlatform.MAGALU,
-                Listing.product_id.is_(None),
-                Listing.status == ListingStatus.ACTIVE,
-                func.upper(func.btrim(Listing.raw_data["status"].astext)) == "PUBLISHED",
-            )
-        )
-    ).scalars().all()
+async def _link_magalu_by_sku(
+    session: AsyncSession, integration_ids: list[UUID] | None = None
+) -> int:
+    """Resolve o SKU cru pelo catálogo codificado, sem adivinhar '+' de kits.
+    `integration_ids` (M-160): só a lista dessas contas."""
+    if integration_ids is not None and not integration_ids:
+        return 0
+    filtros = [
+        Listing.platform == IntegrationPlatform.MAGALU,
+        Listing.product_id.is_(None),
+        Listing.status == ListingStatus.ACTIVE,
+        func.upper(func.btrim(Listing.raw_data["status"].astext)) == "PUBLISHED",
+    ]
+    if integration_ids is not None:
+        filtros.append(Listing.integration_id.in_(list(integration_ids)))
+    listings = (await session.execute(select(Listing).where(*filtros))).scalars().all()
     if not listings:
         return 0
     products = (await session.execute(select(Product))).scalars().all()
@@ -374,14 +391,21 @@ async def _link_magalu_by_sku(session: AsyncSession) -> int:
     return linked
 
 
-async def _link_by_sku(session: AsyncSession) -> int:
+async def _link_by_sku(
+    session: AsyncSession, integration_ids: list[UUID] | None = None
+) -> int:
     """Single-pass auto-link: set listings.product_id where sku matches.
 
     Uses a single UPDATE gated by an EXISTS so the rowcount only counts
     listings that actually got linked (otherwise listings with no matching
     product would be counted as updated too, even though `product_id` ends
     up unchanged). Magalu usa o índice de SKU codificado para preservar kits
-    e recusar colisões, como o adapter direto de auto_link."""
+    e recusar colisões, como o adapter direto de auto_link.
+
+    `integration_ids` (M-160, Atualizar por conta): só a lista dessas contas.
+    Sem ele, todas (a rotina das 02h/14h e a importação), como antes."""
+    if integration_ids is not None and not integration_ids:
+        return 0
     matching_product_subq = (
         select(Product.id)
         .where(Product.sku == Listing.sku)
@@ -397,20 +421,21 @@ async def _link_by_sku(session: AsyncSession) -> int:
         .correlate(Listing)
         .scalar_subquery()
     )
+    filtros = [
+        Listing.platform != IntegrationPlatform.MAGALU,
+        Listing.product_id.is_(None),
+        Listing.sku.is_not(None),
+        func.length(func.trim(Listing.sku)) > 0,
+        quantos == 1,
+    ]
+    if integration_ids is not None:
+        filtros.append(Listing.integration_id.in_(list(integration_ids)))
     res = await session.execute(
         update(Listing)
-        .where(
-            and_(
-                Listing.platform != IntegrationPlatform.MAGALU,
-                Listing.product_id.is_(None),
-                Listing.sku.is_not(None),
-                func.length(func.trim(Listing.sku)) > 0,
-                quantos == 1,
-            )
-        )
+        .where(and_(*filtros))
         .values(product_id=matching_product_subq.limit(1).scalar_subquery())
     )
-    return (res.rowcount or 0) + await _link_magalu_by_sku(session)
+    return (res.rowcount or 0) + await _link_magalu_by_sku(session, integration_ids)
 
 
 async def run_import_listings(
@@ -545,7 +570,9 @@ async def importar_anuncios_conta(
     própria). `origem` diz quem leu (Atualizar, rodada da Shopee de 1h30…);
     o que se grava na `listings` e o resumo devolvido não mudam. Quem quer
     saber como a leitura terminou passa `leitura` (um dict): recebe o
-    `ColetorVariacoes.resumo()` (lida inteira/incompleta/erro, lidas, sumiram…)."""
+    `ColetorVariacoes.resumo()` (lida inteira/incompleta/erro, lidas, sumiram…).
+    `job_id`/`origem` vão para a `listing_leituras` (o Atualizar por conta, M-160,
+    passa `origem="atualizar_por_conta"`)."""
     client = _client_for_listings(session, integ)
     if client is None:
         return {"created": 0, "updated": 0, "skipped": 0}
@@ -575,7 +602,9 @@ async def importar_anuncios_conta(
                 await session.commit()
         await session.commit()
         coletor.terminar(completa=leitura_inteira(lendo))
-    if leitura is not None and coletor.leitura_id is not None:
+    if leitura is not None:
+        # Plataforma que ainda não guarda as variações também diz como a
+        # leitura terminou (`leitura_id` None, resultado em memória — M-160).
         leitura.update(coletor.resumo())
     completa = getattr(client, "listagem_completa", None)
     if completa is not None:

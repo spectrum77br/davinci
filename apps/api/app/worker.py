@@ -265,6 +265,27 @@ async def atualizar_run(ctx: dict, job_id: str, integration_ids: list[str]) -> N
     await run_atualizar(jid, [UUID(i) for i in integration_ids])
 
 
+async def atualizar_contas_run(ctx: dict, job_id: str, integration_ids: list[str]) -> None:
+    """Atualizar por conta (M-160, services/atualizar_contas): UMA leitura por
+    conta escolhida (o adaptador do Vincular; no Carrefour, a lista) e o
+    vínculo pelo SKU só nelas. Só lê dos marketplaces; não lê o Bling, não
+    envia estoque nem preço. Idempotente (rodada repetida pelo arq com o job
+    terminado não faz nada). Lista vazia = nenhuma conta → FAILED."""
+    from app.services.atualizar_contas import run_atualizar_contas
+
+    jid = UUID(job_id)
+    if not integration_ids:
+        async with session_scope() as s:
+            job = await s.get(BackgroundJob, jid)
+            if job is not None and job.finished_at is None:
+                job.status = BackgroundJobStatus.FAILED
+                job.error = "sem_contas"
+                job.finished_at = datetime.now(UTC)
+        logger.warning("atualizar_contas_run_sem_contas", job_id=job_id)
+        return
+    await run_atualizar_contas(jid, [UUID(i) for i in integration_ids])
+
+
 async def sync_all_run(
     ctx: dict,
     job_id: str,
@@ -7101,6 +7122,9 @@ class WorkerSettingsSync:
         # contas lidas no fim (o mesmo motor do auto_link_run, que sozinho já
         # tem 1h) + até 10 min esperando a rodada do Flex — 1h30 de teto.
         func(atualizar_run, timeout=5400),
+        # Atualizar por conta (M-160): teto da tarefa 80 min (a Shopee grande
+        # tem 50 min por conta) + a espera do Flex; o arq corta em 1h30.
+        func(atualizar_contas_run, timeout=5400),
         refresh_bling_stock_run,
         # Conferência de preços: até 3 contas lidas ao mesmo tempo, nenhuma
         # sessão aberta durante a leitura (cada conta grava numa sessão curta).
@@ -7220,6 +7244,7 @@ __all__ = [
     "audit_run",
     "auth_codes_cleanup",
     "auto_import_link",
+    "atualizar_contas_run",
     "atualizar_run",
     "auto_link_run",
     "alerts_cleanup",

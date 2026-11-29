@@ -92,6 +92,7 @@ from app.routers import produto_cadastros as produto_cadastros_router
 from app.routers import produto_midias as produto_midias_router
 from app.routers import produto_regras as produto_regras_router
 from app.routers import centros_custo as centros_custo_router
+from app.routers import anuncios as anuncios_router
 from app.routers import produtos_atualizar as produtos_atualizar_router
 from app.routers import produtos_trocar_tag as produtos_trocar_tag_router
 from app.routers import ouvidoria as ouvidoria_router
@@ -260,6 +261,8 @@ app.include_router(organizar_router.router)
 app.include_router(vinculos_router.router)
 # Produtos › Atualizar (17/11/2026): só lê do Bling/marketplaces, grava no DaVinci.
 app.include_router(produtos_atualizar_router.router)
+# Atualizar por conta (M-160, 29/11/2026): Produtos 2 › Anúncios; uma leitura por conta.
+app.include_router(anuncios_router.router)
 # Produtos 2 › Configuração › "Tag" (M-46): troca o código no Bling (só admin).
 app.include_router(produtos_trocar_tag_router.router)
 # Estoque só leitura para os sites Charlots/Uranyx (30/09/2026). Fecha
