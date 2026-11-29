@@ -47,8 +47,8 @@ export type LojaLive = { id: string; nome: string; plataforma: 'shopee' | 'tikto
 
 export const ERROS_LIVES: Record<string, string> = {
   link_invalido: 'O link precisa ser de uma live da Shopee (live.shopee.com.br, s.shopee.com.br, shp.ee) ou do TikTok (tiktok.com).',
-  loja_nao_encontrada: 'Loja não encontrada',
-  loja_de_outra_plataforma: 'A loja escolhida é de outra plataforma que não a do link',
+  loja_nao_encontrada: 'Conta não encontrada',
+  loja_de_outra_plataforma: 'A conta escolhida é de outra plataforma que não a do link',
   live_ja_comecou: 'A live já começou a ser gravada: o link não pode mais mudar',
   live_nao_deu_erro: 'Só dá pra mandar gravar de novo uma live que deu erro',
   live_nao_apagavel: 'Live gravando ou gravada não pode ser apagada',

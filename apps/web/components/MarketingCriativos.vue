@@ -777,13 +777,13 @@ const CONTA_MOTIVO_PT: Record<string, string> = {
   limite_diario: 'limite de posts do dia já batido',
   intervalo_curto: 'postou faz pouco — espere o intervalo',
   // Shopee Vídeo (08/10/2026)
-  conta_sem_loja: 'conta sem loja Shopee — escolha em Cadastros › Redes Sociais',
-  conta_sem_autorizacao_shopee: 'loja ainda não autorizou o app de vídeo — autorize em Cadastros › Redes Sociais',
+  conta_sem_loja: 'falta escolher a conta Shopee em Cadastros › Redes Sociais',
+  conta_sem_autorizacao_shopee: 'conta ainda não autorizou o app de vídeo — autorize em Cadastros › Redes Sociais',
   conta_shopee_reautorizar: 'autorização da Shopee vencida — autorize de novo',
   conta_shopee_bloqueada: 'Shopee parada: ela recusou (Termos, toggle…) — resolva e libere em Cadastros › Redes Sociais',
-  sem_anuncio_na_loja: 'A loja não tem anúncio desse aparelho (avulso ou kit com acessório)',
-  anuncio_so_em_kit: 'nesta loja o aparelho só está em kit com outro aparelho/produto',
-  anuncio_sem_estoque: 'anúncio desta loja sem estoque',
+  sem_anuncio_na_loja: 'A conta não tem anúncio desse aparelho (avulso ou kit com acessório)',
+  anuncio_so_em_kit: 'nesta conta o aparelho só está em kit com outro aparelho/produto',
+  anuncio_sem_estoque: 'anúncio desta conta sem estoque',
   sku_ambiguo: 'SKU do vídeo cai em mais de um anúncio',
   criativo_sem_sku: 'vídeo sem SKU — não dá pra achar o anúncio',
   video_fora_da_duracao: 'na Shopee o vídeo tem de ter de 3 a 60 s',
@@ -791,7 +791,7 @@ const CONTA_MOTIVO_PT: Record<string, string> = {
   video_formato_nao_aceito: 'formato/codec que a Shopee não aceita e não dá pra converter (ex.: imagem, HDR)',
   video_ilegivel: 'não deu pra ler o vídeo (duração/formato)',
   video_grande_demais: 'vídeo acima de 1 GB',
-  video_ja_na_shopee_em_outra_loja: 'já foi postado (ou está na fila) na Shopee — em alguma loja, esta inclusive',
+  video_ja_na_shopee_em_outra_loja: 'já foi postado (ou está na fila) na Shopee — em alguma conta, esta inclusive',
 }
 
 function motivoConta(motivo: string | null | undefined): string {
@@ -988,14 +988,14 @@ const POSTAGEM_ERROS: Record<string, string> = {
   agendamento_no_passado: 'Essa data já passou — escolha um horário à frente.',
   // Shopee Vídeo (08/10/2026)
   legenda_longa_shopee: 'Na Shopee a legenda vai até 150 caracteres — encurte o texto (ele vai igual pra todas as contas marcadas).',
-  conta_sem_loja: 'A conta da Shopee não tem loja — escolha em Cadastros › Redes Sociais.',
-  conta_sem_autorizacao_shopee: 'A loja ainda não autorizou o app de vídeo da Shopee — autorize em Cadastros › Redes Sociais.',
+  conta_sem_loja: 'Falta escolher a conta Shopee em Cadastros › Redes Sociais.',
+  conta_sem_autorizacao_shopee: 'A conta ainda não autorizou o app de vídeo da Shopee — autorize em Cadastros › Redes Sociais.',
   conta_shopee_reautorizar: 'A autorização da Shopee venceu — autorize de novo em Cadastros › Redes Sociais.',
   conta_shopee_bloqueada:
     'A conta da Shopee está parada: a Shopee recusou por algo que só gente resolve (Termos do Shopee Vídeo, liberação da API…). Resolva e libere a conta em Cadastros › Redes Sociais.',
-  sem_anuncio_na_loja: 'A loja não tem anúncio desse aparelho (avulso ou kit com acessório) — o vídeo não sai nela.',
-  anuncio_so_em_kit: 'Nessa loja o aparelho só está em kit com outro aparelho/produto — o vídeo de um aparelho não vai nesse kit.',
-  anuncio_sem_estoque: 'O anúncio desse aparelho na loja está sem estoque.',
+  sem_anuncio_na_loja: 'A conta não tem anúncio desse aparelho (avulso ou kit com acessório) — o vídeo não sai nela.',
+  anuncio_so_em_kit: 'Nessa conta o aparelho só está em kit com outro aparelho/produto — o vídeo de um aparelho não vai nesse kit.',
+  anuncio_sem_estoque: 'O anúncio desse aparelho na conta está sem estoque.',
   sku_ambiguo: 'O SKU do vídeo cai em mais de um anúncio — deixe só o SKU do aparelho que aparece no vídeo.',
   criativo_sem_sku: 'O vídeo não tem SKU — preencha o SKU da linha pra achar o anúncio.',
   video_fora_da_duracao: 'Na Shopee o vídeo tem de ter de 3 a 60 segundos.',
@@ -1003,7 +1003,7 @@ const POSTAGEM_ERROS: Record<string, string> = {
   video_formato_nao_aceito: 'O vídeo está num formato/codec que a Shopee não aceita e não dá pra converter (ex.: imagem, HDR).',
   video_ilegivel: 'Não deu pra ler a duração/formato do vídeo.',
   video_grande_demais: 'O vídeo passa de 1 GB.',
-  video_ja_na_shopee_em_outra_loja: 'Esse vídeo já foi postado (ou está na fila) na Shopee — em alguma loja, esta inclusive. O mesmo vídeo nunca sai duas vezes lá.',
+  video_ja_na_shopee_em_outra_loja: 'Esse vídeo já foi postado (ou está na fila) na Shopee — em alguma conta, esta inclusive. O mesmo vídeo nunca sai duas vezes lá.',
 }
 const POSTAGEM_ERR_MAP: Record<string, string> = { ...MARCAS_ERROS, ...POSTAGEM_ERROS }
 
@@ -2870,7 +2870,7 @@ function filaDropClass(i: number): string {
             <!-- Shopee Vídeo: a biblioteca sai curta (até 150, sem WhatsApp) só nela. -->
             <p v-if="pubTemShopee && pubLegendaOrigem !== 'manual'" class="mt-1 text-[11px] text-muted-foreground">
               Na Shopee sai a versão curta (até {{ LEGENDA_MAX_SHOPEE }} caracteres, sem WhatsApp/@/link), com o
-              selo de conteúdo feito por IA e o anúncio avulso do aparelho na loja<template v-if="pubLegendaShopee">:
+              selo de conteúdo feito por IA e o anúncio avulso do aparelho na conta<template v-if="pubLegendaShopee">:
                 <span class="whitespace-pre-line text-foreground">«{{ pubLegendaShopee }}»</span></template>.
             </p>
             <p v-else-if="pubTemShopee" class="mt-1 text-[11px] text-amber-700 dark:text-amber-400">

@@ -99,9 +99,9 @@ const FORMATOS_NA_TELA = FORMATOS.filter((f) => f.fmt === 'xlsx')
 // Mac pelo AdsPower; no ML e na Amazon é o servidor, pelas APIs e pelo Bling.
 const COLETA_TXT: Record<Plataforma, { confirmar: string; iniciada: string; andamento: string }> = {
   shopee: {
-    confirmar: 'O robô do Mac abre o perfil de cada loja no AdsPower, uma de cada vez.',
-    iniciada: 'O robô do Mac vai passar loja por loja. Esta tela acompanha sozinha.',
-    andamento: 'O robô do Mac abre uma loja por vez.',
+    confirmar: 'O robô do Mac abre o perfil de cada conta no AdsPower, uma de cada vez.',
+    iniciada: 'O robô do Mac vai passar conta por conta. Esta tela acompanha sozinha.',
+    andamento: 'O robô do Mac abre uma conta por vez.',
   },
   ml: {
     confirmar: 'O servidor lê as vendas do Bling e o Ads do Mercado Livre pela API, conta por conta (sem abrir o AdsPower). '
@@ -343,9 +343,9 @@ const prazosTxt = computed(() => {
     frases.push(`Espera os afiliados de ${ddmm(e.afiliados_ate)} até ${horaBr(e.esperar_afiliados_ate)}.`)
   }
   if (e.corte && e.prazo) {
-    frases.push(`Loja nova só começa até ${horaBr(e.corte)}; o que faltar às ${horaBr(e.prazo)} fica de fora.`)
+    frases.push(`Conta nova só começa até ${horaBr(e.corte)}; o que faltar às ${horaBr(e.prazo)} fica de fora.`)
   } else if (e.corte) {
-    frases.push(`Loja nova só começa até ${horaBr(e.corte)}.`)
+    frases.push(`Conta nova só começa até ${horaBr(e.corte)}.`)
   }
   return frases.join(' ')
 })
@@ -423,7 +423,7 @@ async function recalcular() {
   try {
     await api(`${BASE}/execucoes/${encodeURIComponent(e.id)}/recalcular`, { method: 'POST' })
     await carregarDetalhe(e.id)
-    toasts.success('Relatório recalculado', 'Com os dados já coletados — nenhuma loja foi aberta de novo.')
+    toasts.success('Relatório recalculado', 'Com os dados já coletados — nenhuma conta foi aberta de novo.')
   } catch (err: any) {
     toasts.error('Não consegui recalcular', apiErrMsg(err, ERROS_CONFERENCIA))
   } finally {
@@ -434,7 +434,7 @@ async function recalcular() {
 async function cancelar() {
   const e = exec.value
   if (!e || cancelando.value) return
-  if (!window.confirm('Cancelar esta conferência? As lojas que ainda não foram coletadas ficam de fora e não sai relatório.')) return
+  if (!window.confirm('Cancelar esta conferência? As contas que ainda não foram coletadas ficam de fora e não sai relatório.')) return
   cancelando.value = true
   try {
     await api(`${BASE}/execucoes/${encodeURIComponent(e.id)}/cancelar`, { method: 'POST' })
@@ -767,7 +767,7 @@ const informarAberto = ref(false)
         <Button
           v-if="exec.status === 'pronto'"
           size="sm" variant="outline" class="h-8"
-          title="Refaz as contas com os dados já coletados (não abre loja nenhuma)"
+          title="Refaz o cálculo com os dados já coletados (não abre conta nenhuma)"
           :disabled="recalculando" @click="recalcular"
         >
           <Loader2 v-if="recalculando" class="mr-1 size-3.5 animate-spin" />
@@ -837,7 +837,7 @@ const informarAberto = ref(false)
       >
         <div class="flex flex-wrap items-baseline gap-x-2 gap-y-1">
           <h3 class="text-sm font-semibold">
-            {{ exec.status === 'coletando' ? 'Coletando as lojas' : 'Lojas desta conferência' }}
+            {{ exec.status === 'coletando' ? 'Coletando as contas' : 'Coleta das contas desta conferência' }}
           </h3>
           <span class="text-xs text-muted-foreground">
             {{ concluidas }} de {{ coletas.length }} concluídas · {{ tituloRelatorio(exec.semanas, plataformaAberta) }}
@@ -857,7 +857,7 @@ const informarAberto = ref(false)
           <table class="w-full min-w-[560px] text-xs">
             <thead>
               <tr>
-                <th>Loja</th>
+                <th>Conta</th>
                 <th>Grupo</th>
                 <th>Situação</th>
                 <th>Detalhe</th>
@@ -865,7 +865,7 @@ const informarAberto = ref(false)
             </thead>
             <tbody>
               <tr v-if="!coletas.length">
-                <td colspan="4" class="py-4 text-center text-muted-foreground">Nenhuma loja nesta conferência.</td>
+                <td colspan="4" class="py-4 text-center text-muted-foreground">Nenhuma conta nesta conferência.</td>
               </tr>
               <tr v-for="c in coletas" :key="c.id">
                 <td class="font-medium">{{ c.nome }}</td>
