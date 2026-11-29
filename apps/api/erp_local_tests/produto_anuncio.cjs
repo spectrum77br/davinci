@@ -1,0 +1,473 @@
+// M-164 (Produtos 2, 29/11/2026): a aba "Produto x Anúncio", com as telas de verdade do ERP (os
+// arquivos na ordem do index.html) num navegador de mentira (jsdom). Nada sai daqui: o fetch dublê
+// responde no formato do contrato da leva (relatorios/mudancas_29nov/contrato_M161_M164.md §4 e §5 e o
+// listings.produto_anuncio do ERP) e guarda o que a tela pediu.
+//   node erp_local_tests/produto_anuncio.cjs
+const {test,afterEach}=require('node:test');
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const path=require('node:path');
+const {createRequire}=require('node:module');
+const {randomUUID}=require('node:crypto');
+const webRequire=createRequire(path.resolve(__dirname,'../../web/package.json'));
+const {JSDOM}=webRequire('jsdom');
+const assets=path.resolve(__dirname,'../app/erp_local/static');
+const html=fs.readFileSync(path.join(assets,'index.html'),'utf8');
+const scripts=[...html.matchAll(/<script src="\/assets\/([^"]+)"/g)].map(m=>m[1]);
+const code=scripts.map(name=>fs.readFileSync(path.join(assets,name),'utf8')).join('\n');
+const doms=new Set();
+afterEach(()=>{for(const dom of doms)dom.window.close();doms.clear();});
+const settle=async(n=8)=>{for(let i=0;i<n;i++)await new Promise(r=>setImmediate(r));};
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+async function until(cond,what,ms=3000){const t=Date.now();while(!cond()){if(Date.now()-t>ms)throw new Error('esperou demais: '+what);await wait(5);}}
+const plain=v=>JSON.parse(JSON.stringify(v));
+
+// As 10 plataformas (A–Z) e as contas não arquivadas (contas, no formato do ERP). Sem conta: AliExpress,
+// Carrefour, Netshoes, Shein e Temu. A mega não tem equipe. "atlas" (ML) e "Atlas" (Shopee) são um nome só.
+const PLATS=[['aliexpress','AliExpress'],['amazon','Amazon'],['carrefour','Carrefour'],['magalu','Magalu'],['ml','Mercado Livre'],['netshoes','Netshoes'],['shein','Shein'],['shopee','Shopee'],['temu','Temu'],['tiktok','TikTok']];
+const CONTAS=[
+ {integration_id:'am-kia',conta:'kia',plataforma:'amazon',equipe:'1'},
+ {integration_id:'am-nexus',conta:'nexus',plataforma:'amazon',equipe:'1'},
+ {integration_id:'am-vr',conta:'VR',plataforma:'amazon',equipe:'3'},
+ {integration_id:'mg-vr',conta:'VR',plataforma:'magalu',equipe:'3'},
+ {integration_id:'ml-atlas',conta:'atlas',plataforma:'ml',equipe:'1'},
+ {integration_id:'ml-fiore',conta:'fiore',plataforma:'ml',equipe:'2'},
+ {integration_id:'sh-atlas',conta:'Atlas',plataforma:'shopee',equipe:'1'},
+ {integration_id:'sh-atv',conta:'ATV',plataforma:'shopee',equipe:'2'},
+ {integration_id:'sh-barbosa',conta:'barbosa',plataforma:'shopee',equipe:'2'},
+ {integration_id:'sh-mega',conta:'mega',plataforma:'shopee',equipe:null},
+ {integration_id:'sh-vortan',conta:'vortan',plataforma:'shopee',equipe:'3'},
+ {integration_id:'tt-mini',conta:'Mini',plataforma:'tiktok',equipe:'2'},
+];
+const conta=(numero,anuncios=1,todos_virtual=false)=>({numero,anuncios,todos_virtual});
+// Os exemplos do pedido: dg088+a001 com 512 nas contas Amazon kia/nexus/VR, ML atlas/fiore e Shopee
+// ATV/mega/vortan; dg088 com a TikTok Mini limitada pelo virtual (1); um produto sem conta, com
+// estoque negativo; um sem categoria, com estoque desconhecido ("—") e a Magalu sem número.
+function baseRows(filler=0){
+ const rows=[
+  {base:'dg088',nome:'Celular DG088',lotes:['dg088.ci','dg088.sp'],categoria:'Celular',estoque:1221,contas:{'sh-barbosa':conta(1221),'tt-mini':conta(1,1,true)}},
+  {base:'dg088+a001',nome:'Celular DG088 + Fone A001',lotes:['dg088.ci+a001.ci','dg088.sp+a001.sp'],categoria:'Celular Kit',estoque:512,
+   contas:{'am-kia':conta(512),'am-nexus':conta(512),'am-vr':conta(512),'ml-atlas':conta(512,2),'ml-fiore':conta(512),'sh-atv':conta(512),'sh-mega':conta(512),'sh-vortan':conta(512)}},
+  {base:'a015',nome:'Fone A015',lotes:['a015'],categoria:'Acessórios',estoque:-3,contas:{}},
+  {base:'x1',nome:'Película X1',lotes:['x1.ci'],categoria:'',estoque:null,contas:{'mg-vr':conta(null)}},
+ ];
+ for(let i=0;i<filler;i++)rows.push({base:`z${String(i).padStart(3,'0')}`,nome:`Z produto ${String(i).padStart(3,'0')}`,lotes:[`z${String(i).padStart(3,'0')}.ci`],categoria:'Insumos',estoque:0,contas:{}});
+ return rows;
+}
+// O catálogo do ERP (state): o membro do nome é o ATIVO de menor SKU — no dg088 o dg088.ci está
+// inativo, então Cor, Categoria de venda e Condição vêm do dg088.sp.
+function stateProducts(filler=0){
+ const p=(sku,status='active')=>({sku,name:sku,kind:'simple',components:[],details:{status},balances:[{depot:'geral',physical:'1',reserved:'0',available:'1'}]});
+ return [p('dg088.ci','inactive'),p('dg088.sp'),p('dg088.ci+a001.ci'),p('dg088.sp+a001.sp'),p('a015'),p('x1.ci'),...Array.from({length:filler},(_,i)=>p(`z${String(i).padStart(3,'0')}.ci`))];
+}
+// POST /api/produto-regras/lista (o DaVinci): a mesma resposta que a lista de Produtos lê.
+const REGRAS={
+ 'dg088.ci':{cor:'Vermelho',categoria_venda:'Não usar',condicao_nomes:['Não usar']},
+ 'dg088.sp':{cor:'Azul',categoria_venda:'Celular',condicao_nomes:['Salvado','Avulso']},
+ 'dg088.ci+a001.ci':{cor:'Preto',categoria_venda:'Kit Celular',categoria_venda_ativa:false,condicao_nomes:[]},
+ 'a015':{cor:null,categoria_venda:null,condicao_nomes:['Avulso']},
+};
+function fake({filler=0,regrasDepois=false}={}){
+ const f={calls:[],rows:baseRows(filler),captured:'2026-11-29T10:00:00Z',aviso:null,fail:0,jobs:[],refs:[],regras:REGRAS,regrasSolta:null,
+  contasResp:{contas:CONTAS.map(c=>({...c,plataforma_nome:Object.fromEntries(PLATS)[c.plataforma],rotulo:`${c.conta} · ${Object.fromEntries(PLATS)[c.plataforma]}`,leitor:'vincular',tem_leitor:true})),total:CONTAS.length,com_leitor:CONTAS.length,pode_atualizar:true,em_andamento:null}};
+ f.state={products:stateProducts(filler),deposits:[{id:'geral',name:'Geral'}],orders:[],purchases:[],movements:[],events:[],accounts:[]};
+ const regrasPronto=regrasDepois?new Promise(r=>{f.regrasSolta=r;}):Promise.resolve();
+ f.pxa=()=>plain({plataformas:PLATS.map(([id,nome])=>({id,nome})),contas:CONTAS,rows:f.rows,
+  copia:{captured_at:f.captured,links_total:9,links_copiados:9,variacoes_total:0,variacoes_copiadas:0,aviso:f.aviso}});
+ f.handle=async(url,options={})=>{
+  const u=new URL(url,'http://127.0.0.1:8765'),method=String(options.method||'GET').toUpperCase(),body=options.body?JSON.parse(options.body):null;
+  f.calls.push({path:u.pathname,params:Object.fromEntries(u.searchParams),method,body,headers:options.headers||{},credentials:options.credentials});
+  const reply=(status,data)=>({ok:status<400,status,json:async()=>plain(data)});
+  if(u.pathname==='/api/erp-local/state')return reply(200,f.state);
+  if(u.pathname==='/api/produto-regras/lista'&&method==='POST'){
+   await regrasPronto;
+   return reply(200,{produtos:Object.fromEntries(body.produtos.filter(p=>f.regras[p.sku]).map(p=>[p.sku,f.regras[p.sku]]))});
+  }
+  if(/^\/api\/(produto-cadastros|produto-midias)\//.test(u.pathname))return reply(503,{});
+  if(u.pathname==='/api/erp-local/produto-anuncio'){if(f.fail>0){f.fail--;return reply(500,{message:'O ERP não respondeu.'});}return reply(200,f.pxa());}
+  if(u.pathname==='/api/erp-local/anuncios')return reply(200,{rows:[],total:0,offset:0,limit:100,plataformas:PLATS.map(([id,nome])=>({id,nome,contas:CONTAS.filter(c=>c.plataforma===id).length})),contas:[],equipes:['1','2','3'],contas_visiveis:[],copia:{captured_at:f.captured,aviso:null}});
+  if(u.pathname==='/api/erp-local/anuncios/releitura'&&method==='POST')return reply(202,{pedido_id:1,pedido_em:'2026-11-29T13:00:30Z',captured_at:f.captured});
+  if(u.pathname==='/api/erp-local/reference')return reply(200,{configured:true,snapshot:{captured_at:f.refs.length>1?f.refs.shift():f.refs[0]||f.captured}});
+  if(u.pathname==='/api/anuncios/atualizar-contas/contas')return reply(200,f.contasResp);
+  if(u.pathname==='/api/anuncios/atualizar-contas'&&method==='POST')return reply(201,{job_id:'J1',contas:body.integration_ids.length,com_leitor:body.integration_ids.length,ignoradas:0});
+  if(u.pathname==='/api/jobs/J1')return reply(200,f.jobs.length>1?f.jobs.shift():f.jobs[0]);
+  return reply(404,{});
+ };
+ return f;
+}
+async function setup(opts={}){
+ const dom=new JSDOM(html,{url:'http://127.0.0.1:8765/',runScripts:'outside-only'});doms.add(dom);
+ const w=dom.window,d=w.document,f=fake(opts);
+ w.crypto.randomUUID=randomUUID;w.HTMLElement.prototype.scrollIntoView=()=>{};
+ w.fetch=(url,options)=>f.handle(url,options);
+ // Um eval só (o const/let do alto dos arquivos não é visto de um segundo eval). A ponte (só do teste)
+ // encurta os prazos do Atualizar.
+ w.eval(code+'\n;window.__pxaTeste={tempos:atualizarTempos};');
+ await settle();
+ d.querySelector('nav [data-page=products]').click();
+ const e={dom,w,d,f};
+ e.open=async()=>{d.querySelector('[data-products-view=product_ads]').click();await settle();};
+ e.bar=()=>d.getElementById('produto-anuncio-bar');
+ e.headers=()=>[...d.querySelectorAll('table.pxa-grid thead th')].map(th=>th.textContent);
+ e.row=base=>d.querySelector(`table.pxa-grid tr[data-pxa-row="${base}"]`);
+ e.bases=()=>[...d.querySelectorAll('table.pxa-grid tbody tr[data-pxa-row]')].map(tr=>tr.dataset.pxaRow);
+ e.cell=(base,label)=>{const i=e.headers().indexOf(label);assert.ok(i>=0,'coluna à vista: '+label);return e.row(base).children[i];};
+ e.text=(base,label)=>e.cell(base,label).textContent;
+ // As linhas de uma célula de plataforma: [conta, número].
+ e.lines=(base,label)=>[...e.cell(base,label).querySelectorAll('.pxa-conta')].map(l=>[l.querySelector('.pxa-conta-nome').textContent,l.querySelector('.pxa-conta-n').textContent]);
+ e.count=()=>e.bar().querySelector('[data-lst-count]').textContent;
+ e.reads=()=>e.f.calls.filter(c=>c.path==='/api/erp-local/produto-anuncio');
+ e.change=(el,checked)=>{if(checked!==undefined)el.checked=checked;el.dispatchEvent(new w.Event('change',{bubbles:true}));};
+ e.type=(el,value)=>{el.focus();el.value=value;el.dispatchEvent(new w.Event('input',{bubbles:true}));};
+ e.option=(key,value)=>d.querySelector(`[data-lst-option="${key}"][value="${value}"]`);
+ e.menu=key=>{d.querySelector(`[data-lst-menu="${key}"]`).click();};
+ e.menuLabels=()=>[...d.querySelectorAll('[data-lst-menu-box] .catalog-bar-options label')].map(l=>l.textContent);
+ e.notice=()=>d.getElementById('notice').textContent;
+ // Só um filtro marcado: "Limpar" e marcar as opções dadas.
+ e.only=async(key,values,{scope='bar'}={})=>{
+  d.querySelector(`[data-lst-none="${key}"]${scope==='bar'?'[data-lst-scope=bar]':':not([data-lst-scope])'}`).click();
+  for(const v of values)e.change(e.option(key,v),true);
+  await settle();
+ };
+ e.layoutFilter=col=>{d.querySelector(`[data-lst-layout-filter="${col}"]`).click();};
+ return e;
+}
+const PLAT_NAMES=PLATS.map(([,nome])=>nome);
+
+test('M-164: the tab sits between Anúncios and Produtos, reads every row once and has the Anúncios bar',async()=>{
+ const e=await setup(),d=e.d;
+ assert.deepEqual([...d.querySelectorAll('#products-view-tabs [data-products-view]')].map(t=>t.textContent),['Anúncios','Produto x Anúncio','Produtos']);
+ assert.equal(e.reads().length,0,'a aba Produtos não pede o Produto x Anúncio');
+ await e.open();
+ assert.equal(d.querySelector('#products-view-tabs .active').dataset.productsView,'product_ads');
+ assert.equal(d.body.dataset.productsTab,'product_ads');
+ assert.equal(e.reads().length,1);assert.deepEqual(e.reads()[0].params,{},'todas as linhas de uma vez: a tela filtra e pagina');
+ const bar=e.bar();
+ assert.ok(bar.classList.contains('catalog-bar'));
+ assert.equal(bar.querySelector('[name=query]').getAttribute('placeholder'),'Buscar por SKU ou nome...');
+ assert.deepEqual([...bar.querySelectorAll(':scope > .catalog-bar-filter > button, :scope > button')].map(b=>b.textContent.trim()),['Plataforma','Contas','Equipes','Layout','Excel','Atualizar']);
+ assert.ok(bar.querySelector('[data-atualizar-menu="produto_anuncio"]').classList.contains('catalog-bar-primary'),'o mesmo Atualizar azul');
+ assert.equal(bar.querySelectorAll('[data-atualizar-menu] svg').length,2,'Atualizar com a seta');
+ assert.equal(e.count(),'4 produtos');
+ assert.ok(d.querySelector('[data-atualizar-faixa="produto_anuncio"]').hidden,'a faixa do Atualizar existe e está escondida');
+ // Cor, Categoria de venda e Condição: a mesma leitura da lista de Produtos, com o cookie da pessoa.
+ const regras=e.f.calls.filter(c=>c.path==='/api/produto-regras/lista');
+ assert.ok(regras.length>=1);assert.equal(regras[0].credentials,'same-origin');
+ assert.ok(regras[0].body.produtos.some(p=>p.sku==='dg088.sp'));
+ // A aba só lê: nenhum POST ao ERP; nada cita o Bling.
+ assert.equal(e.f.calls.filter(c=>c.method==='POST'&&c.path.startsWith('/api/erp-local/')).length,0);
+ const section=d.querySelector('.produto-anuncio-list');
+ assert.doesNotMatch(section.textContent+[...section.querySelectorAll('[title]')].map(el=>el.title).join(' '),/bling/i);
+});
+
+test('M-164: columns and widths, Nome do produto fixed and outside the Layout, the 10 platforms A–Z even without account',async()=>{
+ const e=await setup(),d=e.d;await e.open();
+ assert.deepEqual(e.headers(),['Nome do produto','Cor','SKU do anúncio','Categoria','Categoria de venda','Condição','Estoque',...PLAT_NAMES]);
+ const cols=[...d.querySelectorAll('table.pxa-grid colgroup col')].map(c=>c.className);
+ assert.deepEqual(cols,['pxa-col-nome','pxa-col-cor','pxa-col-sku','pxa-col-categoria','pxa-col-categoria_venda','pxa-col-condicao','pxa-col-estoque',...Array(10).fill('pxa-col-plat')]);
+ const css=fs.readFileSync(path.join(assets,'bling-layout.css'),'utf8');
+ for(const rule of ['.pxa-grid .pxa-col-nome{width:260px}','.pxa-grid .pxa-col-cor,.pxa-grid .pxa-col-condicao{width:100px}','.pxa-grid .pxa-col-sku{width:160px}',
+  '.pxa-grid .pxa-col-categoria,.pxa-grid .pxa-col-categoria_venda{width:140px}','.pxa-grid .pxa-col-estoque{width:90px}','.pxa-grid .pxa-col-plat{width:140px}',
+  '.pxa-grid>thead>tr>th.pxa-nome,.pxa-grid>tbody>tr>td.pxa-nome{position:sticky;left:0;'])assert.ok(css.includes(rule),rule);
+ // A largura mínima da tabela = Nome (260) + as colunas à vista (a moldura rola para o lado).
+ assert.equal(d.querySelector('table.pxa-grid').style.minWidth,`${260+100+160+140+140+100+90+10*140}px`);
+ assert.ok(d.querySelector('table.pxa-grid').classList.contains('lst-grid'),'a grade da aba Anúncios (cabeçalho cinza, células 12px)');
+ const nome=e.cell('dg088','Nome do produto');
+ assert.ok(nome.classList.contains('pxa-nome')&&nome.classList.contains('lst-name'));
+ assert.equal(nome.textContent,'Celular DG088');assert.equal(nome.title,'Celular DG088');
+ // A–Z por Nome do produto (como o ERP manda).
+ assert.deepEqual(e.bases(),['dg088','dg088+a001','a015','x1']);
+ d.querySelector('[data-lst-menu=layout]').click();
+ const layout=[...d.querySelectorAll('[data-lst-menu-box=layout] [data-lst-column]')];
+ assert.deepEqual(layout.map(i=>i.parentElement.textContent),['Cor','SKU do anúncio','Categoria','Categoria de venda','Condição','Estoque',...PLAT_NAMES],'Nome do produto fica fora do Layout');
+ assert.ok(layout.every(i=>i.checked),'todas marcadas');
+});
+
+test('M-164: cells — base SKU in mono with the lots tip, Cor/Categoria de venda/Condição from the active member, Estoque, "—" when empty',async()=>{
+ const e=await setup(),d=e.d;await e.open();
+ const sku=e.cell('dg088+a001','SKU do anúncio');
+ assert.equal(sku.textContent,'dg088+a001');assert.ok(sku.classList.contains('lst-code'));
+ assert.equal(sku.title,'Lotes: dg088.ci+a001.ci, dg088.sp+a001.sp');
+ // dg088.ci está inativo: vale o dg088.sp (o membro ativo de menor SKU, o do nome).
+ assert.equal(e.text('dg088','Cor'),'Azul');
+ assert.equal(e.text('dg088','Categoria de venda'),'Celular');
+ assert.equal(e.text('dg088','Condição'),'Salvado, Avulso');
+ assert.equal(e.text('dg088','Categoria'),'Celular');
+ assert.equal(e.text('dg088','Estoque'),'1.221');
+ assert.equal(e.text('dg088+a001','Categoria de venda'),'Kit Celular (inativa)','o mesmo texto da lista de Produtos');
+ assert.equal(e.text('dg088+a001','Condição'),'—');
+ // Sem cor nem categoria de venda no DaVinci; sem resposta (x1.ci); estoque negativo e desconhecido.
+ assert.equal(e.text('a015','Cor'),'—');assert.equal(e.text('a015','Categoria de venda'),'—');assert.equal(e.text('a015','Estoque'),'-3');
+ assert.equal(e.text('x1','Cor'),'—');assert.equal(e.text('x1','Categoria'),'—');assert.equal(e.text('x1','Estoque'),'—');
+});
+
+test('M-164: platform cells — one line per account A–Z with the number on the right, never a sum; the virtual cap; "—" without account',async()=>{
+ const e=await setup(),d=e.d;await e.open();
+ assert.deepEqual(e.lines('dg088+a001','Amazon'),[['kia','512'],['nexus','512'],['VR','512']]);
+ assert.deepEqual(e.lines('dg088+a001','Mercado Livre'),[['atlas','512'],['fiore','512']],'2 anúncios na atlas: o Estoque da linha, não a soma');
+ assert.deepEqual(e.lines('dg088+a001','Shopee'),[['ATV','512'],['mega','512'],['vortan','512']]);
+ for(const p of ['AliExpress','Carrefour','Magalu','Netshoes','Shein','Temu','TikTok'])assert.equal(e.text('dg088+a001',p),'—',p);
+ const ml=e.cell('dg088+a001','Mercado Livre');
+ assert.ok(ml.classList.contains('pxa-plat'));
+ assert.equal(ml.querySelector('.pxa-conta').title,'atlas · Mercado Livre: 2 anúncios vinculados.');
+ // Todos os anúncios da conta com virtual: o número do ERP (o maior virtual, até o Estoque), com a dica.
+ assert.deepEqual(e.lines('dg088','TikTok'),[['Mini','1']]);
+ assert.equal(e.cell('dg088','TikTok').querySelector('.pxa-conta').title,'Mini · TikTok: 1 anúncio vinculado; com estoque virtual (vale o número dele, até o Estoque).');
+ assert.deepEqual(e.lines('dg088','Shopee'),[['barbosa','1.221']]);
+ // Estoque desconhecido: a conta aparece, com "—" no número.
+ assert.deepEqual(e.lines('x1','Magalu'),[['VR','—']]);
+ assert.equal(e.row('a015').querySelectorAll('.pxa-conta').length,0);
+ // Um bloco por conta: a linha da tabela cresce com as contas.
+ const css=fs.readFileSync(path.join(assets,'bling-layout.css'),'utf8');
+ assert.ok(css.includes('.pxa-grid>tbody>tr>td.pxa-plat{white-space:normal;text-align:left}'));
+ assert.ok(css.includes('.pxa-conta{display:flex;align-items:baseline;justify-content:space-between;'));
+});
+
+test('M-164: Plataforma (the 10) hides the column and narrows rows and cells; only platforms without account just hide the column',async()=>{
+ const e=await setup(),d=e.d;await e.open();
+ e.menu('plataforma');
+ assert.deepEqual(e.menuLabels(),PLAT_NAMES,'as 10, A–Z, mesmo sem conta');
+ assert.deepEqual([...d.querySelectorAll('[data-lst-menu-box=plataforma] .catalog-bar-menu-head button')].map(b=>b.textContent),['Marcar todas','Limpar']);
+ // Só plataformas sem conta: some a coluna, as linhas ficam (nenhuma conta saiu).
+ for(const p of ['aliexpress','netshoes','shein'])e.change(e.option('plataforma',p),false);
+ await settle();
+ assert.equal(e.headers().includes('AliExpress'),false);assert.equal(e.headers().includes('Shein'),false);
+ assert.equal(e.count(),'4 produtos');
+ assert.equal(d.querySelector('[data-lst-menu=plataforma]').textContent.trim(),'Plataforma (7)');
+ // Sem a Amazon: a coluna some e fica só quem tem anúncio vinculado nas contas que sobraram.
+ e.change(e.option('plataforma','amazon'),false);await settle();
+ assert.equal(e.headers().includes('Amazon'),false);
+ assert.deepEqual(e.bases(),['dg088','dg088+a001','x1'],'a015 não tem anúncio vinculado');
+ // Só a TikTok: só o dg088, e as outras colunas de plataforma saem.
+ await e.only('plataforma',['tiktok']);
+ assert.deepEqual(e.bases(),['dg088']);
+ assert.deepEqual(e.headers().slice(7),['TikTok']);
+ assert.equal(e.count(),'1 produto');
+ // Nada marcado: nenhuma linha.
+ d.querySelector('[data-lst-none=plataforma][data-lst-scope=bar]').click();await settle();
+ assert.equal(e.count(),'0 produtos');
+ assert.match(d.querySelector('table.pxa-grid tbody').textContent,/Nenhum produto nesta seleção\./);
+ d.querySelector('[data-lst-all=plataforma][data-lst-scope=bar]').click();await settle();
+ assert.equal(e.count(),'4 produtos');assert.equal(e.headers().length,17);
+ assert.equal(e.reads().length,1,'os filtros não pedem de novo ao ERP');
+});
+
+test('M-164: Contas (one name, A–Z, with search) and Equipes narrow rows and cells; the account without team leaves with Equipes on',async()=>{
+ const e=await setup(),d=e.d;await e.open();
+ e.menu('conta');
+ assert.deepEqual(e.menuLabels(),['Atlas','ATV','barbosa','fiore','kia','mega','Mini','nexus','vortan','VR'],'um nome por conta (atlas do ML e Atlas da Shopee juntas)');
+ e.type(d.querySelector('[data-lst-contas-q]'),'v');await settle();
+ assert.deepEqual(e.menuLabels(),['ATV','vortan','VR']);
+ assert.equal(d.activeElement,d.querySelector('[data-lst-contas-q]'),'o foco fica na busca do menu');
+ e.type(d.querySelector('[data-lst-contas-q]'),'');await settle();
+ await e.only('conta',['vortan','VR']);
+ assert.deepEqual(e.bases(),['dg088+a001','x1']);
+ assert.deepEqual(e.lines('dg088+a001','Shopee'),[['vortan','512']],'a célula só com as contas marcadas');
+ assert.deepEqual(e.lines('dg088+a001','Amazon'),[['VR','512']]);
+ assert.equal(e.text('dg088+a001','Mercado Livre'),'—');
+ assert.deepEqual(e.lines('x1','Magalu'),[['VR','—']]);
+ assert.equal(d.querySelector('[data-lst-menu=conta]').textContent.trim(),'Contas (2)');
+ // "Atlas" pega a atlas das duas plataformas.
+ await e.only('conta',['Atlas']);
+ assert.deepEqual(e.bases(),['dg088+a001']);
+ assert.deepEqual(e.lines('dg088+a001','Mercado Livre'),[['atlas','512']]);
+ d.querySelector('[data-lst-all=conta][data-lst-scope=bar]').click();await settle();
+ // Equipes: só a 3 (Amazon VR, Magalu VR, vortan); a mega (sem equipe) sai.
+ e.menu('equipe');assert.deepEqual(e.menuLabels(),['1','2','3']);
+ await e.only('equipe',['3']);
+ assert.deepEqual(e.bases(),['dg088+a001','x1']);
+ assert.deepEqual(e.lines('dg088+a001','Shopee'),[['vortan','512']]);
+ assert.equal(e.row('dg088'),null,'barbosa e Mini são da equipe 2');
+ assert.equal(d.querySelector('[data-lst-menu=equipe]').textContent.trim(),'Equipes (1)');
+});
+
+test('M-164: Layout — columns remembered in this browser, Filtrar on Cor, Categoria, Categoria de venda, Condição, Estoque and on platforms with account',async()=>{
+ const e=await setup(),d=e.d,w=e.w;await e.open();
+ d.querySelector('[data-lst-menu=layout]').click();
+ const filtrar=[...d.querySelectorAll('[data-lst-menu-box=layout] [data-lst-layout-filter]')].map(b=>b.dataset.lstLayoutFilter);
+ assert.deepEqual(filtrar,['cor','categoria','categoria_venda','condicao','estoque','plat_amazon','plat_magalu','plat_ml','plat_shopee','plat_tiktok'],'sem "Filtrar" em AliExpress, Carrefour, Netshoes, Shein e Temu');
+ // Coluna desmarcada some e fica guardada; o Nome continua.
+ e.change(d.querySelector('[data-lst-column=cor]'),false);await settle();
+ assert.equal(e.headers().includes('Cor'),false);assert.equal(e.headers()[0],'Nome do produto');
+ assert.equal(JSON.parse(w.localStorage.getItem('erp.produtos2.produto_anuncio.colunas')).cor,false);
+ assert.equal(w.localStorage.getItem('erp.produtos2.anuncios.colunas'),null,'a escolha da aba Anúncios é outra');
+ d.querySelector('[data-lst-layout-none]').click();await settle();
+ assert.deepEqual(e.headers(),['Nome do produto']);
+ assert.equal(d.querySelector('table.pxa-grid').style.minWidth,'260px');
+ d.querySelector('[data-lst-layout-all]').click();await settle();
+ assert.equal(e.headers().length,17);
+ // Cor: os textos da lista inteira, A–Z, e "(em branco)".
+ e.layoutFilter('cor');
+ const values=key=>[...d.querySelectorAll(`[data-lst-layout-group="${key}"] [data-lst-option]`)].map(i=>i.parentElement.textContent);
+ assert.deepEqual(values('cor'),['Azul','Preto','(em branco)']);
+ e.change(e.option('cor',''),false);await settle();
+ assert.deepEqual(e.bases(),['dg088','dg088+a001']);
+ assert.ok(d.querySelector('[data-lst-menu=layout]').classList.contains('is-filtered'),'o Layout acende');
+ assert.equal(d.querySelector('[data-lst-layout-filter=cor]').textContent,'Filtro ligado');
+ d.querySelector('[data-lst-all=cor]').click();await settle();
+ // Categoria (a do ERP) e Categoria de venda.
+ e.layoutFilter('categoria');assert.deepEqual(values('categoria'),['Acessórios','Celular','Celular Kit','(em branco)']);
+ e.layoutFilter('categoria_venda');assert.deepEqual(values('categoria_venda'),['Celular','Kit Celular (inativa)','(em branco)']);
+ await e.only('categoria_venda',['Celular'],{scope:'layout'});
+ assert.deepEqual(e.bases(),['dg088']);
+ d.querySelector('[data-lst-all=categoria_venda]').click();await settle();
+ // Condição: uma caixa por condição; passa quem tem uma das marcadas.
+ e.layoutFilter('condicao');assert.deepEqual(values('condicao'),['Avulso','Salvado','(em branco)']);
+ await e.only('condicao',['Avulso'],{scope:'layout'});
+ assert.deepEqual(e.bases(),['dg088','a015']);
+ d.querySelector('[data-lst-all=condicao]').click();await settle();
+ // Estoque: "—" é Zerado.
+ e.layoutFilter('estoque');assert.deepEqual(values('estoque'),['Negativo','Positivo','Zerado']);
+ await e.only('estoque',['zerado'],{scope:'layout'});
+ assert.deepEqual(e.bases(),['x1']);
+ await e.only('estoque',['negativo','positivo'],{scope:'layout'});
+ assert.deepEqual(e.bases(),['dg088','dg088+a001','a015']);
+ d.querySelector('[data-lst-all=estoque]').click();await settle();
+ // Plataformas com conta: Com / Sem anúncio vinculado.
+ e.layoutFilter('plat_amazon');assert.deepEqual(values('vinc_amazon'),['Com anúncio vinculado','Sem anúncio vinculado']);
+ await e.only('vinc_amazon',['sem'],{scope:'layout'});
+ assert.deepEqual(e.bases(),['dg088','a015','x1']);
+ await e.only('vinc_amazon',['com'],{scope:'layout'});
+ assert.deepEqual(e.bases(),['dg088+a001']);
+ // Com Contas ligado, "Com anúncio vinculado" é o que a célula mostra (só as contas à vista).
+ e.menu('conta');await e.only('conta',['vortan']);
+ assert.deepEqual(e.bases(),[]);
+ assert.equal(e.count(),'0 produtos');
+});
+
+test('M-164: search by SKU (base or lot) or name, accents ignored; 100 per page with Anterior / Próxima',async()=>{
+ const e=await setup({filler:150}),d=e.d,w=e.w;await e.open();
+ assert.equal(e.count(),'154 produtos');
+ const pager=()=>d.querySelector('.produto-anuncio-list .lst-pager');
+ assert.equal(pager().querySelector('span').textContent,'1–100 de 154');
+ assert.equal(e.bases().length,100);
+ const [prev,next]=pager().querySelectorAll('[data-lst-page]');
+ assert.equal(prev.textContent,'Anterior');assert.equal(next.textContent,'Próxima');assert.ok(prev.disabled);assert.equal(next.disabled,false);
+ next.click();await settle();
+ assert.equal(pager().querySelector('span').textContent,'101–154 de 154');
+ assert.equal(e.bases()[0],'z096');assert.ok(pager().querySelectorAll('[data-lst-page]')[1].disabled);
+ // Um filtro volta à 1ª página.
+ e.menu('equipe');e.change(e.option('equipe','1'),false);await settle();
+ assert.equal(pager().querySelector('span').textContent,'1–3 de 3');
+ e.change(e.option('equipe','1'),true);await settle();
+ // A busca: o lote, a base e o nome (sem acento); o foco fica na busca.
+ const search=e.bar().querySelector('[name=query]');
+ e.type(search,'dg088.sp');await wait(300);await settle();
+ assert.deepEqual(e.bases(),['dg088','dg088+a001']);assert.equal(d.activeElement,e.bar().querySelector('[name=query]'));
+ e.type(e.bar().querySelector('[name=query]'),'PELICULA');await wait(300);await settle();
+ assert.deepEqual(e.bases(),['x1']);
+ e.type(e.bar().querySelector('[name=query]'),'dg088+a001');
+ e.bar().dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));await settle();
+ assert.deepEqual(e.bases(),['dg088+a001']);assert.equal(e.count(),'1 produto');
+ assert.equal(e.reads().length,1,'a busca não pede de novo ao ERP');
+});
+
+test('M-164: Excel — one row per product (the whole filtered list) and one column per visible account, with the number',async()=>{
+ const e=await setup({filler:150}),d=e.d,w=e.w;await e.open();
+ w.eval('xlsxDownload=(name,bytes)=>{window.__planilha={name,bytes};}');
+ const sheet=()=>{const s=w.__planilha,xml=Buffer.from(s.bytes).toString('utf8'),data=xml.slice(xml.lastIndexOf('<sheetData>'),xml.lastIndexOf('</sheetData>'));
+  return {name:s.name,rows:[...data.matchAll(/<row r="\d+">(.*?)<\/row>/g)].map(m=>[...m[1].matchAll(/<c r="([A-Z]+)\d+"[^>]*>(?:<is><t xml:space="preserve">(.*?)<\/t><\/is>|<v>(.*?)<\/v>)<\/c>/g)].reduce((o,x)=>(o[x[1]]=x[2]??Number(x[3]),o),{}))};};
+ // Layout sem a Cor e sem a coluna TikTok: a lista inteira (as 154, não só a página), sem a Mini.
+ d.querySelector('[data-lst-menu=layout]').click();
+ e.change(d.querySelector('[data-lst-column=cor]'),false);e.change(d.querySelector('[data-lst-column=plat_tiktok]'),false);await settle();
+ d.querySelector('[data-lst-excel]').click();await settle();
+ let s=sheet();
+ assert.match(s.name,/^produto-x-anuncio-\d{4}-\d{2}-\d{2}\.xlsx$/);
+ let header=Object.values(s.rows[0]);
+ assert.deepEqual(header,['Nome do produto','SKU do anúncio','Categoria','Categoria de venda','Condição','Estoque',
+  'kia · Amazon','nexus · Amazon','VR · Amazon','VR · Magalu','atlas · Mercado Livre','fiore · Mercado Livre','Atlas · Shopee','ATV · Shopee','barbosa · Shopee','mega · Shopee','vortan · Shopee']);
+ assert.equal(s.rows.length,1+154);
+ const col=label=>String.fromCharCode(65+header.indexOf(label));
+ let byName=Object.fromEntries(s.rows.slice(1).map(r=>[r.A,r]));
+ const kit=byName['Celular DG088 + Fone A001'];
+ assert.equal(kit[col('SKU do anúncio')],'dg088+a001');assert.equal(kit[col('Estoque')],512);assert.equal(kit[col('Categoria de venda')],'Kit Celular (inativa)');
+ assert.equal(kit[col('kia · Amazon')],512);assert.equal(kit[col('atlas · Mercado Livre')],512);assert.equal(kit[col('vortan · Shopee')],512);
+ assert.equal(kit[col('barbosa · Shopee')],undefined,'sem anúncio vinculado: vazio');
+ assert.equal(byName['Celular DG088'][col('barbosa · Shopee')],1221);
+ assert.equal(byName['Fone A015'][col('Estoque')],-3);assert.equal(byName['Película X1'][col('VR · Magalu')],undefined,'estoque desconhecido: vazio');
+ assert.deepEqual(s.rows.slice(1,5).map(r=>r.A),['Celular DG088','Celular DG088 + Fone A001','Fone A015','Película X1'],'A–Z por Nome');
+ assert.match(e.notice(),/Planilha com 154 produtos baixada\./);
+ // Com Equipes só a 2: só os produtos com anúncio vinculado nas contas da equipe 2, e só as colunas delas.
+ e.menu('equipe');await e.only('equipe',['2']);
+ d.querySelector('[data-lst-excel]').click();await settle();
+ s=sheet();header=Object.values(s.rows[0]);
+ assert.deepEqual(header.slice(6),['fiore · Mercado Livre','ATV · Shopee','barbosa · Shopee']);
+ assert.deepEqual(s.rows.slice(1).map(r=>r.A),['Celular DG088','Celular DG088 + Fone A001']);
+ // Filtro que deixa a lista vazia: avisa e não baixa.
+ w.__planilha=null;e.menu('equipe');d.querySelector('[data-lst-none=equipe][data-lst-scope=bar]').click();await settle();
+ d.querySelector('[data-lst-excel]').click();await settle();
+ assert.equal(w.__planilha,null);assert.match(e.notice(),/Nenhum produto nesta seleção\./);
+});
+
+test('M-164: Atualizar — the same menu with this tab\'s visible accounts; at the end the tab reads the list again',async()=>{
+ const e=await setup(),d=e.d,w=e.w;await e.open();
+ Object.assign(w.__pxaTeste.tempos,{tarefa:10,copia:10});
+ e.menu('equipe');await e.only('equipe',['3']);
+ d.querySelector('[data-atualizar-menu="produto_anuncio"]').click();await settle();
+ const menu=()=>d.querySelector('[data-atualizar-box="produto_anuncio"]');
+ assert.match(menu().textContent,/O que atualizar/);
+ assert.deepEqual([...menu().querySelectorAll('[data-atualizar-modo]')].map(r=>r.parentElement.textContent),['Geral · todas as visíveis (3 contas)','Por conta · 0 marcadas']);
+ e.change(menu().querySelector('[data-atualizar-modo][value=por_conta]'),true);await settle();
+ assert.deepEqual([...menu().querySelectorAll('[data-atualizar-conta]')].map(i=>i.parentElement.textContent),['vortan · Shopee','VR · Amazon','VR · Magalu'],'"conta · plataforma", A–Z');
+ e.change(menu().querySelector('[data-atualizar-modo][value=geral]'),true);await settle();
+ e.f.jobs=[{id:'J1',status:'running',total:3,processed:1,result:{em_leitura:[],fase:'lendo'}},{id:'J1',status:'succeeded',total:3,processed:3,finished_at:'2026-11-29T13:00:00Z',result:{contas:3,feitas:3,vinculos_criados:1,vinculos_movidos:0}}];
+ e.f.refs=['2026-11-29T12:00:00Z','2026-11-29T13:01:00Z'];
+ const before=e.reads().length;
+ menu().querySelector('[data-atualizar-go]').click();await settle();
+ const post=e.f.calls.filter(c=>c.method==='POST'&&c.path==='/api/anuncios/atualizar-contas');
+ assert.deepEqual(post.map(c=>c.body),[{integration_ids:['sh-vortan','am-vr','mg-vr'],modo:'geral'}]);
+ assert.equal(post[0].credentials,'same-origin');
+ await until(()=>/Atualizar terminou/.test(e.notice()),'o fim da atualização');
+ await settle();
+ assert.ok(e.reads().length>before,'relê a lista no fim');
+ assert.deepEqual([...new Set(e.f.calls.filter(c=>c.method==='POST'&&c.path.startsWith('/api/erp-local/')).map(c=>c.path))],['/api/erp-local/anuncios/releitura']);
+});
+
+test('M-164: the DaVinci columns arriving later redraw the tab; the copy warning; an error shows Tentar de novo',async()=>{
+ const e=await setup({regrasDepois:true}),d=e.d;
+ e.f.aviso='A cópia do DaVinci é de 29/11 07:00; a lista pode estar atrasada.';e.f.fail=1;
+ await e.open();
+ assert.match(d.querySelector('.produto-anuncio-list .lst-erro').textContent,/O ERP não respondeu\./);
+ assert.match(d.querySelector('table.pxa-grid tbody').textContent,/Nenhum produto nesta seleção\./);
+ d.querySelector('[data-lst-retry]').click();await settle();
+ assert.equal(d.querySelector('.produto-anuncio-list .lst-erro'),null);
+ assert.equal(d.querySelector('.produto-anuncio-list .lst-aviso').textContent,'A cópia do DaVinci é de 29/11 07:00; a lista pode estar atrasada.');
+ assert.equal(e.text('dg088','Cor'),'—','as colunas do DaVinci ainda não chegaram');
+ e.f.regrasSolta();await settle();
+ assert.equal(e.text('dg088','Cor'),'Azul');
+});
+
+test('M-164: the Anúncios and Produtos tabs keep their own filters, bar and requests',async()=>{
+ const e=await setup(),d=e.d;await e.open();
+ e.menu('plataforma');e.change(e.option('plataforma','amazon'),false);await settle();
+ d.querySelector('[data-lst-menu=layout]').click();e.change(d.querySelector('[data-lst-column=cor]'),false);await settle();
+ // Anúncios: a barra dela, sem o filtro desta aba, e a lista pedida sem plataforma.
+ d.querySelector('[data-products-view=listings]').click();await settle();
+ assert.equal(d.getElementById('produto-anuncio-bar'),null);
+ assert.equal(d.querySelector('#anuncios-bar [data-lst-menu=plataforma]').textContent.trim(),'Plataforma');
+ assert.deepEqual(e.f.calls.filter(c=>c.path==='/api/erp-local/anuncios').at(-1).params,{offset:'0',limit:'100'});
+ assert.deepEqual([...d.querySelectorAll('table.lst-grid thead th')].map(th=>th.textContent),['Plataforma','Conta','Anúncio','Anúncio variação','SKU do anúncio','SKU do produto','Estoque anúncio','Estoque produto','Situação']);
+ // Produtos: a barra de sempre.
+ d.querySelector('[data-products-view=products]').click();await settle();
+ const productBar=[...d.querySelectorAll('#catalog-search > .catalog-bar-filter > button, #catalog-search > button, #catalog-search > .catalog-bar-end > *')].map(b=>b.getAttribute('aria-label')||b.textContent.trim());
+ assert.deepEqual(productBar.slice(0,8),['Estoque','Tags','Categoria','Situação','Layout','Excel','Atualizar','Configuração']);
+ assert.ok(d.querySelector('.product-list table.p2-list'));
+ // De volta: o filtro e o Layout desta aba continuam.
+ await e.open();
+ assert.equal(d.querySelector('#produto-anuncio-bar [data-lst-menu=plataforma]').textContent.trim(),'Plataforma (9)');
+ assert.equal(e.headers().includes('Cor'),false);assert.equal(e.headers().includes('Amazon'),false);
+});
+
+test('M-164: the frame keeps its sideways scroll across redraws (filters, Layout), each tab its own',async()=>{
+ const e=await setup(),d=e.d,w=e.w;await e.open();
+ const frame=()=>d.querySelector('.produto-anuncio-list [data-lst-frame]');
+ frame().scrollLeft=700;frame().dispatchEvent(new w.Event('scroll'));
+ e.menu('plataforma');e.change(e.option('plataforma','shein'),false);await settle();
+ assert.equal(frame().scrollLeft,700,'o redesenho do filtro não volta a moldura para a esquerda');
+ d.querySelector('[data-lst-menu=layout]').click();e.change(d.querySelector('[data-lst-column=cor]'),false);await settle();
+ assert.equal(frame().scrollLeft,700);
+ d.querySelector('[data-products-view=listings]').click();await settle();
+ assert.equal(d.querySelector('.anuncios-list [data-lst-frame]').scrollLeft,0,'a aba Anúncios tem a dela');
+ await e.open();
+ assert.equal(frame().scrollLeft,700);
+});
