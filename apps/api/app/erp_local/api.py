@@ -830,6 +830,20 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
         with erp.connection() as db:
             return store_sales_filtros.lista(db, body)
 
+    @app.post("/api/erp-local/store-sales/excel")
+    def store_sales_excel(body: dict | None = Body(None)):
+        """Pedidos 2 › Excel (M-175 item 5): the marked sales or every filtered one, with the
+        columns ticked in Layout. Only reads (consulta.READ_POSTS)."""
+        from app.erp_local import store_sales_excel
+
+        with erp.connection() as db:
+            content, _count = store_sales_excel.workbook(db, body)
+        return Response(
+            content,
+            media_type=store_sales_excel.MEDIA,
+            headers={"Content-Disposition": f'attachment; filename="{store_sales_excel.FILENAME}"'},
+        )
+
     @app.get("/api/erp-local/products/list")
     def products_list(
         q: str = Query("", max_length=120),
