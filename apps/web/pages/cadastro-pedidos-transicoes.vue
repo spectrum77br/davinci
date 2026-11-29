@@ -179,8 +179,9 @@ type Filtro = { campo: CampoFiltro; titulo: string; largura: string }
 const FILTROS_LAYOUT: Filtro[] = [
   { campo: 'origem', titulo: 'Situação de origem', largura: 'sm:w-[200px]' },
   { campo: 'destino', titulo: 'Situação de destino', largura: 'sm:w-[200px]' },
-  ...ACOES.map((a) => ({ campo: a.campo, titulo: a.titulo, largura: 'sm:w-[120px]' })),
-  { campo: 'status', titulo: 'Status', largura: 'sm:w-[120px]' },
+  // 144px: "Marcar todas · Limpar" numa linha só.
+  ...ACOES.map((a) => ({ campo: a.campo, titulo: a.titulo, largura: 'sm:w-[144px]' })),
+  { campo: 'status', titulo: 'Status', largura: 'sm:w-[144px]' },
 ]
 // As opções fixas: as três ações e o Status têm sempre as duas.
 const OPCOES_FIXAS: Partial<Record<CampoFiltro, string[]>> = {
@@ -504,18 +505,20 @@ async function confirmarExclusao() {
 
     <!-- As letras do molde: cabeçalho 11px semibold em fundo cinza-claro, células 12px, bordas nas
          células e linhas da mesma altura (h-8 = 32px). Simetria (table-fixed + colgroup): as duas
-         situações dividem o resto em partes iguais; as três ações têm a mesma largura (120px), com
-         a caixinha de 16px só de ver no meio. A tabela não encolhe abaixo de 760px (rola dentro da
-         moldura no celular). -->
+         situações dividem o resto em partes iguais; as três ações têm a mesma largura (112px), com
+         a caixinha de 16px no meio. A caixinha é só de ver, mas com a cor de sempre (a "disabled"
+         fica apagada demais para ler a tabela): não recebe clique nem foco. A tabela não encolhe
+         abaixo de 840px (cada situação com pelo menos 176px; em tela estreita, rola dentro da
+         moldura). -->
     <div class="border rounded-lg overflow-auto max-h-[calc(100vh-220px)] max-w-5xl" data-tabela-transicoes>
-      <table class="w-full min-w-[760px] table-fixed text-sm border-collapse">
+      <table class="w-full min-w-[840px] table-fixed text-sm border-collapse">
         <colgroup>
           <col data-coluna="origem" />
           <col data-coluna="destino" />
-          <col class="w-[120px]" data-coluna="acao" />
-          <col class="w-[120px]" data-coluna="acao" />
-          <col class="w-[120px]" data-coluna="acao" />
-          <col class="w-[88px]" data-coluna="status" />
+          <col class="w-[112px]" data-coluna="acao" />
+          <col class="w-[112px]" data-coluna="acao" />
+          <col class="w-[112px]" data-coluna="acao" />
+          <col class="w-[80px]" data-coluna="status" />
           <col class="w-20" data-coluna="acoes" />
         </colgroup>
         <thead class="sticky top-0 bg-muted z-10">
@@ -555,28 +558,34 @@ async function confirmarExclusao() {
             <td class="border border-border px-2 py-1 text-xs text-center" data-coluna="estornar_contas">
               <input
                 type="checkbox"
-                class="size-4 align-middle"
+                class="size-4 align-middle pointer-events-none"
                 :checked="t.estornar_contas"
-                disabled
+                tabindex="-1"
+                aria-disabled="true"
                 :aria-label="`Estornar contas: ${simNao(t.estornar_contas)}`"
+                @click.prevent
               />
             </td>
             <td class="border border-border px-2 py-1 text-xs text-center" data-coluna="estornar_estoque">
               <input
                 type="checkbox"
-                class="size-4 align-middle"
+                class="size-4 align-middle pointer-events-none"
                 :checked="t.estornar_estoque"
-                disabled
+                tabindex="-1"
+                aria-disabled="true"
                 :aria-label="`Estornar estoque: ${simNao(t.estornar_estoque)}`"
+                @click.prevent
               />
             </td>
             <td class="border border-border px-2 py-1 text-xs text-center" data-coluna="lancar_estoque">
               <input
                 type="checkbox"
-                class="size-4 align-middle"
+                class="size-4 align-middle pointer-events-none"
                 :checked="t.lancar_estoque"
-                disabled
+                tabindex="-1"
+                aria-disabled="true"
                 :aria-label="`Lançar estoque: ${simNao(t.lancar_estoque)}`"
+                @click.prevent
               />
             </td>
             <td

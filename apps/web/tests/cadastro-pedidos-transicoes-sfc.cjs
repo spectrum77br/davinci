@@ -179,12 +179,12 @@ const script = descriptor.scriptSetup.content
   assert.match(tpl, /<thead class="sticky top-0 bg-muted z-10">/, 'fundo cinza-claro')
   assert.match(tpl, /<div class="border rounded-lg overflow-auto max-h-\[calc\(100vh-220px\)\] max-w-5xl" data-tabela-transicoes>/, 'a moldura do molde')
   // Simetria: table-fixed; as duas situações sem largura (dividem o resto); as três ações iguais.
-  assert.match(tpl, /<table class="w-full min-w-\[760px\] table-fixed text-sm border-collapse">/)
+  assert.match(tpl, /<table class="w-full min-w-\[840px\] table-fixed text-sm border-collapse">/)
   const cols = [...tpl.matchAll(/<col\b([^>]*)\/>/g)].map((m) => m[1].trim())
   assert.deepEqual(cols, [
     'data-coluna="origem"', 'data-coluna="destino"',
-    'class="w-[120px]" data-coluna="acao"', 'class="w-[120px]" data-coluna="acao"', 'class="w-[120px]" data-coluna="acao"',
-    'class="w-[88px]" data-coluna="status"', 'class="w-20" data-coluna="acoes"',
+    'class="w-[112px]" data-coluna="acao"', 'class="w-[112px]" data-coluna="acao"', 'class="w-[112px]" data-coluna="acao"',
+    'class="w-[80px]" data-coluna="status"', 'class="w-20" data-coluna="acoes"',
   ])
   const linha = tpl.slice(tpl.indexOf('<tr\n            v-for="t in transicoesVisiveis"'), tpl.indexOf('</tr>', tpl.indexOf('v-for="t in transicoesVisiveis"')))
   assert.ok(linha.length > 0, 'as linhas vêm de transicoesVisiveis')
@@ -194,7 +194,7 @@ const script = descriptor.scriptSetup.content
   const caixas = [...linha.matchAll(/<input\b[^>]*>/g)].map((m) => m[0])
   assert.equal(caixas.length, 3, 'uma caixinha por ação')
   for (const [k, campo] of ['estornar_contas', 'estornar_estoque', 'lancar_estoque'].entries()) {
-    assert.match(caixas[k], new RegExp(`type="checkbox"\\s+class="size-4 align-middle"\\s+:checked="t\\.${campo}"\\s+disabled`), `${campo}: caixinha de 16px só de ver`)
+    assert.match(caixas[k], new RegExp(`type="checkbox"\\s+class="size-4 align-middle pointer-events-none"\\s+:checked="t\\.${campo}"\\s+tabindex="-1"\\s+aria-disabled="true"[\\s\\S]*@click\\.prevent`), `${campo}: caixinha de 16px só de ver (sem clique nem foco)`)
   }
   assert.equal((linha.match(/class="border border-border px-2 py-1 text-xs text-center" data-coluna="(estornar_contas|estornar_estoque|lancar_estoque)"/g) || []).length, 3, 'no meio da célula')
   assert.match(linha, /data-coluna="status"\s*>\{\{ statusTexto\(t\) \}\}<\/td>/, 'Status em texto')
@@ -314,11 +314,11 @@ const tabelaDe = (h) => h.slice(h.indexOf('data-tabela-transicoes'), h.indexOf('
     const linhasHtml = [...tab.matchAll(/<tr class="h-8 hover:bg-accent\/30"[^>]*data-transicao="([^"]+)"/g)].map((m) => m[1].replace(/&gt;/g, '>'))
     assert.deepEqual(linhasHtml, pares(estado.linhas), 'as 38 na tela, na ordem')
     // Os números da carga: 36 Ativas, 1 Estornar contas, 9 Estornar estoque, 6 Lançar estoque.
-    const marcadas = (campo) => (tab.match(new RegExp(`data-coluna="${campo}"><input type="checkbox" class="size-4 align-middle" checked disabled`, 'g')) || []).length
+    const marcadas = (campo) => (tab.match(new RegExp(`data-coluna="${campo}"><input type="checkbox" class="size-4 align-middle pointer-events-none" checked tabindex="-1" aria-disabled="true"`, 'g')) || []).length
     assert.equal(marcadas('estornar_contas'), 1)
     assert.equal(marcadas('estornar_estoque'), 9)
     assert.equal(marcadas('lancar_estoque'), 6)
-    assert.equal((tab.match(/<input type="checkbox" class="size-4 align-middle"( checked)? disabled/g) || []).length, 38 * 3, 'todas só de ver')
+    assert.equal((tab.match(/<input type="checkbox" class="size-4 align-middle pointer-events-none"( checked)? tabindex="-1" aria-disabled="true"/g) || []).length, 38 * 3, 'todas só de ver')
     assert.equal((tab.match(/data-coluna="status">Ativa<\/td>/g) || []).length, 36)
     assert.equal((tab.match(/class="border border-border px-2 py-1 text-xs text-muted-foreground" data-coluna="status">Inativa<\/td>/g) || []).length, 2)
     const semAcao = estado.linhas.filter((t) => !t.estornar_contas && !t.estornar_estoque && !t.lancar_estoque)
@@ -414,6 +414,8 @@ const tabelaDe = (h) => h.slice(h.indexOf('data-tabela-transicoes'), h.indexOf('
     assert.deepEqual(estado.FILTROS_LAYOUT.map((f) => f.titulo), [
       'Situação de origem', 'Situação de destino', 'Estornar contas', 'Estornar estoque', 'Lançar estoque', 'Status',
     ])
+    // Larguras dos blocos: as situações 200px; os de "Não"/"Sim" e o Status 144px ("Marcar todas · Limpar" numa linha).
+    assert.deepEqual(estado.FILTROS_LAYOUT.map((f) => f.largura), ['sm:w-[200px]', 'sm:w-[200px]', 'sm:w-[144px]', 'sm:w-[144px]', 'sm:w-[144px]', 'sm:w-[144px]'])
     assert.deepEqual(estado.opcoesFiltro.origem, SITUACOES_AZ.map((s) => s.nome), 'as 13 são origem de alguma')
     assert.deepEqual(estado.opcoesFiltro.destino, SITUACOES_AZ.map((s) => s.nome), 'e destino de alguma')
     for (const c of ['estornar_contas', 'estornar_estoque', 'lancar_estoque']) assert.deepEqual(estado.opcoesFiltro[c], ['Não', 'Sim'])
