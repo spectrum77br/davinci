@@ -59,15 +59,15 @@ export function dicaDoSelo(selo: SeloDaCaixa | null | undefined): string {
     case 'seguranca':
       return 'E-mail de acesso, código ou senha: o assunto não aparece na lista.'
     case 'privado':
-      return 'Privado: não chegou num endereço de loja desta caixa.'
+      return 'Privado: não chegou num endereço de conta desta caixa.'
     case 'sem_loja':
       return selo.provavel
-        ? 'Sem loja: nem o endereço que recebeu nem o remetente dizem a loja.'
-        : 'Sem loja: a ponte não achou a loja deste e-mail.'
+        ? 'Sem conta: nem o endereço que recebeu nem o remetente dizem a conta.'
+        : 'Sem conta: a ponte não achou a conta deste e-mail.'
     default:
       return selo.provavel
-        ? `${selo.rotulo} — loja provável, pelo endereço que recebeu e pela pasta (este e-mail não passou pela ponte).`
-        : `${selo.rotulo} — loja decidida pela ponte.`
+        ? `${selo.rotulo} — conta provável, pelo endereço que recebeu e pela pasta (este e-mail não passou pela ponte).`
+        : `${selo.rotulo} — conta decidida pela ponte.`
   }
 }
 </script>
@@ -94,6 +94,6 @@ const icone = computed(() => iconeDoSelo(props.selo))
     <Store v-else-if="icone === 'loja'" class="h-3 w-3 shrink-0" aria-hidden="true" />
     <CircleDashed v-else class="h-3 w-3 shrink-0" aria-hidden="true" />
     <span class="truncate">{{ selo.rotulo }}</span>
-    <span v-if="lojaProvavel(selo)" class="sr-only"> (loja provável)</span>
+    <span v-if="lojaProvavel(selo)" class="sr-only"> (conta provável)</span>
   </span>
 </template>

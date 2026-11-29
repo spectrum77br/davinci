@@ -426,7 +426,7 @@ const linhaReg = (o = {}) => ({
   assert.match(top, /\(a cobertura\)/)
   assert.match(top, /nas opções a precisão não se mede pelo Duoke/)
   assert.match(top, /A mais que o Duoke: o DaVinci responderia na hora 135 vezes que o Duoke não respondeu/)
-  assert.match(top, /Critério em 7 dias: passa .* a troca vale pelos últimos 7 dias de cada loja/)
+  assert.match(top, /Critério em 7 dias: passa .* a troca vale pelos últimos 7 dias de cada conta/)
   assert.equal(A.tituloConta(null, 'menu', '24 h'), '24 h: nada no registro.')
 
   // O seletor: "Enviar" desabilitado com o porquê (as frases, não os códigos).
@@ -481,8 +481,8 @@ const linhaReg = (o = {}) => ({
   assert.equal(A.chipsDasChaves({ ...CHAVES, shopee_auto_reply: true, shopee_auto_reply_adaptador: true }, 'shopee').find((c) => c.chave === 'auto_reply').tom, 'ok')
   // A troca é por loja: a automação só conta as lojas ligadas prontas.
   assert.deepEqual(A.lojasProntas([loja({ pode_trocar: true }), loja(), loja({ regra: regra({ modo: 'desligado' }), pode_trocar: true })]), { prontas: 1, ligadas: 2 })
-  assert.match(A.tituloTroca(loja()), /^Troca nesta loja \(últimos 7 dias\): ainda não — poucos casos \(0 de 30\)$/)
-  assert.match(A.tituloTroca(loja({ pode_trocar: true, por_que_nao_trocar: [] })), /^Pronta para trocar nesta loja .*7 dias de dados/)
+  assert.match(A.tituloTroca(loja()), /^Troca nesta conta \(últimos 7 dias\): ainda não — poucos casos \(0 de 30\)$/)
+  assert.match(A.tituloTroca(loja({ pode_trocar: true, por_que_nao_trocar: [] })), /^Pronta para trocar nesta conta .*7 dias de dados/)
   // Os 7 dias de DADOS da regra na loja (06/10): "faltam N dias" no selo e o dia em que completa.
   assert.equal(A.textoFalta(151), 'faltam 6 dias', '17 h de dados')
   assert.equal(A.textoFalta(168), 'faltam 7 dias')
@@ -496,7 +496,7 @@ const linhaReg = (o = {}) => ({
   assert.equal(A.seloTroca(loja({ pode_trocar: true, faltam_h: 0 })), 'pronta para trocar')
   assert.equal(
     A.tituloTroca(curta, (iso) => `[${iso}]`),
-    'Troca nesta loja (últimos 7 dias): ainda não — faltam 6 dias de dados (o critério pede 7 dias; tem 17 h) (os 7 dias de dados completam [2026-10-12T17:58:00+00:00])',
+    'Troca nesta conta (últimos 7 dias): ainda não — faltam 6 dias de dados (o critério pede 7 dias; tem 17 h) (os 7 dias de dados completam [2026-10-12T17:58:00+00:00])',
   )
   assert.doesNotMatch(A.tituloTroca(loja(), (iso) => `[${iso}]`), /completam/, 'com os 7 dias, nada de data')
   assert.match(tela, /:title="tituloTroca\(loja, fmtDataHora\)"\n\s+data-troca-loja\n\s+>\{\{ seloTroca\(loja\) \}\}<\/span>/)
@@ -613,11 +613,11 @@ const linhaReg = (o = {}) => ({
   const e409 = { data: { detail: { code: 'envio_desligado', motivos: ['envio_desligado', 'envio_geral_desligado', 'loja_sem_acesso'], detail: 'Esta regra não pode ir para ENVIAR agora.' } } }
   assert.deepEqual(A.erroDaAutomacao(e409), {
     texto: 'Não dá para pôr em Enviar: o envio das automáticas está desligado no servidor (ATENDIMENTO_AUTOMACOES_ENVIO).',
-    motivos: ['o envio geral pelo DaVinci está desligado (ATENDIMENTO_ENVIO_ATIVO)', 'a leitura desta loja está sem acesso ou desligada'],
+    motivos: ['o envio geral pelo DaVinci está desligado (ATENDIMENTO_ENVIO_ATIVO)', 'a leitura desta conta está sem acesso ou desligada'],
   })
   assert.deepEqual(A.erroDaAutomacao({ data: { detail: { code: 'texto_invalido', motivos: ['contato fora da plataforma (whatsapp)'] } } }),
     { texto: 'O texto não passa no validador', motivos: ['contato fora da plataforma (whatsapp)'] })
-  assert.deepEqual(A.erroDaAutomacao({ data: { detail: { code: 'confirmar_duoke', detail: 'Marque que desligou…' } } }).texto, 'Marque que você já desligou esta automação desta loja no Duoke.')
+  assert.deepEqual(A.erroDaAutomacao({ data: { detail: { code: 'confirmar_duoke', detail: 'Marque que desligou…' } } }).texto, 'Marque que você já desligou esta automação desta conta no Duoke.')
   assert.deepEqual(A.erroDaAutomacao({ data: { detail: { code: 'condicao_desconhecida', condicoes: ['sessao_h', 'xis'] } } }).motivos, ['O menu vale por', 'xis'])
   assert.deepEqual(A.erroDaAutomacao({ data: { detail: { code: 'condicao_invalida', condicao: 'intervalo_h' } } }).motivos, ['No máximo um a cada'])
   assert.equal(A.erroDaAutomacao({ data: { detail: { code: 'sem_texto' } } }).texto, A.ERROS_AUTOMACAO.sem_texto)
@@ -808,7 +808,7 @@ async function principal() {
     assert.ok(html.includes(FAIXA_SECO), 'o texto da faixa é o da API')
     assert.match(html, /data-chave="envio_automacoes"[^>]*>Envio das automáticas desligado</)
     assert.match(html, /data-chave="auto_reply"/)
-    assert.match(html, /data-trava-geral[\s\S]*Enviar está travado em todas as lojas:[\s\S]*ATENDIMENTO_AUTOMACOES_ENVIO/)
+    assert.match(html, /data-trava-geral[\s\S]*Enviar está travado em todas as contas:[\s\S]*ATENDIMENTO_AUTOMACOES_ENVIO/)
     // As seções: fechadas (só os totais), na ordem da API.
     assert.deepEqual([...html.matchAll(/data-automacao="([a-z_0-9]+)"/g)].map((x) => x[1]), ['shopee_menu', 'shopee_opcao_4', 'shopee_entregue'])
     assert.doesNotMatch(html, /data-loja=/, 'fechadas por padrão')
@@ -930,7 +930,7 @@ async function principal() {
     m.vm.alternarAutomacao('shopee_menu')
     let html = await render(m)
     const quadro = html.slice(html.indexOf('data-pedir-enviar'))
-    assert.match(quadro, /Desliguei esta automação desta loja no Duoke/)
+    assert.match(quadro, /Desliguei esta automação desta conta no Duoke/)
     assert.match(quadro, /<button disabled><i[^>]*><\/i>\s*pôr em Enviar/, 'o botão espera a marcação')
     await m.vm.confirmarEnviar(a, kfa)
     assert.deepEqual(corpos, [], 'sem a marcação, nada')
@@ -965,7 +965,7 @@ async function principal() {
     const m = montar({ rotas: { [GET_LISTA()]: cenario(), [GET_REG()]: { linhas: [], proximo: null }, 'POST /api/atendimento/automacoes/shopee_menu/simular-nas-lojas-do-duoke': { criadas: 1, ligadas: 0, mantidas: 2 } } })
     await tique()
     await m.vm.simularNasLojasDoDuoke(m.vm.automacoes.value[0])
-    assert.match(m.perguntas[0], /SIMULAR nas 1 loja\(s\)[\s\S]*Nada é enviado/)
+    assert.match(m.perguntas[0], /SIMULAR nas 1 conta\(s\)[\s\S]*Nada é enviado/)
     assert.deepEqual(m.chamadas.map((c) => `${c.metodo} ${c.url}`).slice(2), ['POST /api/atendimento/automacoes/shopee_menu/simular-nas-lojas-do-duoke', GET_LISTA()])
     assert.match(m.avisos.at(-1)[2][0], /1 criada\(s\), 0 ligada\(s\), 2 já estavam ligadas/)
     // Sem loja do Duoke desligada: nem pergunta.
@@ -1130,7 +1130,7 @@ async function principal() {
     soltar(resposta({ chaves: { ...CHAVES, motor_ativo: false }, faixa: { nivel: 'aviso', texto: 'Motor desligado (ATENDIMENTO_AUTOMACOES_ATIVA): nada é simulado nem enviado.' }, automacoes: [aut({ lojas: [] })] }))
     await tique()
     html = await render(m)
-    assert.match(html, /data-empty[^>]*>Nenhuma loja Shopee na sua equipe — /)
+    assert.match(html, /data-empty[^>]*>Nenhuma conta Shopee na sua equipe — /)
     assert.match(html, /data-faixa-automaticas[^>]*data-nivel="aviso"/)
     assert.match(html, /border-amber-500\/40 bg-amber-500\/10/)
     assert.match(html, /data-registro-vazio[^>]*>\s*Nada no registro ainda: o motor está desligado no servidor \(ATENDIMENTO_AUTOMACOES_ATIVA\)/)
@@ -1187,7 +1187,7 @@ async function principal() {
     m.vm.alternarAutomacao('shopee_menu')
     let html = await render(m)
     // A automação só conta as lojas ligadas prontas (Barbosa, KFA, Mini: só a KFA).
-    assert.match(html, /data-troca-automacao[^>]*>1 de 3 lojas prontas para trocar</)
+    assert.match(html, /data-troca-automacao[^>]*>1 de 3 contas prontas para trocar</)
     const seloDe = (id) => {
       const i = html.indexOf(`data-loja="${id}"`)
       const trecho = html.slice(i, html.indexOf('data-modo', i))
@@ -1201,7 +1201,7 @@ async function principal() {
     html = await render(m)
     assert.equal(seloDe('i-kfa')[1], 'troca: faltam 6 dias')
     assert.match(seloDe('i-kfa')[0], /faltam 6 dias de dados \(o critério pede 7 dias; tem 17 h\) \(os 7 dias de dados completam 12\/10/)
-    assert.match(html, /data-troca-automacao[^>]*>0 de 3 lojas prontas para trocar</)
+    assert.match(html, /data-troca-automacao[^>]*>0 de 3 contas prontas para trocar</)
     srv.gravar('shopee_menu', 'i-kfa', { pode_trocar: true, faltam_h: 0, completa_em: ISO, por_que_nao_trocar: [] })
     await m.vm.carregar()
     html = await render(m)
@@ -1213,7 +1213,7 @@ async function principal() {
     m.vm.aoEscolherModo(a, a.lojas[0], { target: { value: 'enviar' } })
     html = await render(m)
     const quadro = html.slice(html.indexOf('data-pedir-enviar'))
-    assert.match(quadro, /data-criterio-nao-passou[\s\S]*poucos casos \(25 de 30\)[\s\S]*Sei que o critério não passou nesta loja e quero trocar mesmo assim/)
+    assert.match(quadro, /data-criterio-nao-passou[\s\S]*poucos casos \(25 de 30\)[\s\S]*Sei que o critério não passou nesta conta e quero trocar mesmo assim/)
     m.vm.desligueiNoDuoke.value = true
     await m.vm.confirmarEnviar(a, a.lojas[0])
     assert.deepEqual(corpos, [], 'sem o "sei disso", nada')
@@ -1440,7 +1440,7 @@ async function principal() {
   const conversa = sfc('../components/AtendimentoConversa.vue')
   const cs = conversa.descriptor.scriptSetup.content
   assert.match(cs, /if \(m\.origem === 'davinci_auto'\) return 'text-sky-700 dark:text-sky-300'/)
-  assert.match(cs, /davinci_auto: 'mensagem automática do DaVinci \(regra da loja na aba Automáticas\)',/)
+  assert.match(cs, /davinci_auto: 'mensagem automática do DaVinci \(regra da conta na aba Automáticas\)',/)
   assert.match(cs, /: ultima\.origem === 'davinci_auto'\n\s+\? 'A mensagem automática do DaVinci'/)
   assert.match(conversa.descriptor.template.content, /v-if="l\.m\.status === 'revisar' && lado\(l\.m\) === 'loja' && !l\.de"/)
   assert.match(cs, /if \(m\.origem !== 'davinci_humano' && m\.origem !== 'davinci_ia'\) return false/)

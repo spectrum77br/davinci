@@ -488,8 +488,8 @@ function redeOut(over = {}) {
   assert.equal(H.partnerIdOuNull(' 2047721 '), 2047721)
   for (const ruim of ['', 'abc', '-1', '0', '20.5', null]) assert.equal(H.partnerIdOuNull(ruim), null, String(ruim))
   // Volta da Shopee → aviso.
-  assert.deepEqual(H.shopeeRetorno({ shopee: 'ok' }), { ok: true, texto: 'Loja autorizada no app de vídeo da Shopee.' })
-  assert.match(H.shopeeRetorno({ shopee: 'erro', code: 'loja_errada' }).texto, /OUTRA loja/)
+  assert.deepEqual(H.shopeeRetorno({ shopee: 'ok' }), { ok: true, texto: 'Conta autorizada no app de vídeo da Shopee.' })
+  assert.match(H.shopeeRetorno({ shopee: 'erro', code: 'loja_errada' }).texto, /OUTRA conta/)
   assert.equal(H.shopeeRetorno({ shopee: 'erro', code: 'codigo_novo' }).texto, 'codigo_novo', 'código desconhecido passa cru')
   assert.equal(H.shopeeRetorno({}), null)
   assert.equal(H.shopeeRetorno(null), null)
@@ -509,7 +509,7 @@ function redeOut(over = {}) {
   assert.match(script, /function fecharShopee\(\)[\s\S]*?partnerKey\.value = ''/, 'fecharShopee zera a chave')
   assert.match(script, /onUnmounted\(\(\) => \{[\s\S]*?partnerKey\.value = ''/, 'onUnmounted zera a chave')
   assert.match(script, /\/shopee\/iniciar`, \{\s*\n?\s*method: 'POST'/, 'POST /{id}/shopee/iniciar')
-  assert.match(tpl, /Loja Shopee \*/, 'select da loja no modal')
+  assert.match(tpl, /Conta Shopee \*/, 'select da loja no modal')
   assert.match(tpl, /Autorizar na Shopee/, 'botão de autorizar')
   assert.match(tpl, /v-if="modal\.rede\.token_status === 'bloqueado'"[\s\S]{0,300}@click="liberarShopee"/, 'botão liberar só na bloqueada')
   assert.match(tpl, /\{\{ modal\.rede\.token_erro \}\}/, 'o motivo da conta parada aparece')
@@ -1223,7 +1223,7 @@ async function run() {
     assert.deepEqual(s.lojasShopee.value.map((l) => l.nome), ['Barbosa'])
     s.form.value.conta = 'barbosa'
     await s.saveRede()
-    assert.match(s.modalErr.value, /escolha a loja Shopee/)
+    assert.match(s.modalErr.value, /escolha a conta Shopee/)
     s.form.value.integration_id = 'i-barbosa'
     await s.saveRede()
     const post = calls.find((c) => c.url === '/api/redes-sociais' && c.opts?.method === 'POST')
@@ -1299,7 +1299,7 @@ async function run() {
     const { avisos, replaces } = await page({ query: { shopee: 'erro', code: 'loja_errada', aba: 'x' } })
     assert.equal(avisos.length, 1)
     assert.equal(avisos[0].ok, false)
-    assert.match(avisos[0].l, /OUTRA loja/)
+    assert.match(avisos[0].l, /OUTRA conta/)
     assert.deepEqual(replaces, [{ query: { aba: 'x' } }])
     const ok = await page({ query: { shopee: 'ok' } })
     assert.equal(ok.avisos[0].ok, true)

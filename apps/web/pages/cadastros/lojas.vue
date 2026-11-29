@@ -618,7 +618,7 @@ async function submitResolve() {
         </div>
 
         <div>
-          <Label>Vincular a lojas</Label>
+          <Label>Vincular a contas</Label>
           <div class="border rounded p-2 max-h-64 overflow-auto space-y-2 mt-1">
             <div v-for="(group, apelido) in storesByCompanyMk" :key="apelido">
               <div class="text-xs font-semibold text-muted-foreground">{{ apelido }}</div>
@@ -631,7 +631,7 @@ async function submitResolve() {
                 <span>{{ MARKETPLACE_SHORT[s.marketplace as Marketplace] }} — {{ s.apelido_override || apelido }}</span>
               </label>
             </div>
-            <div v-if="!stores.length" class="text-xs text-muted-foreground">nenhuma loja cadastrada</div>
+            <div v-if="!stores.length" class="text-xs text-muted-foreground">nenhuma conta cadastrada</div>
           </div>
         </div>
 
@@ -679,7 +679,7 @@ async function submitResolve() {
         </div>
 
         <div>
-          <Label>Vincular a lojas</Label>
+          <Label>Vincular a contas</Label>
           <div class="border rounded p-2 max-h-64 overflow-auto space-y-2 mt-1">
             <div v-for="(group, apelido) in storesByCompanyMk" :key="apelido">
               <div class="text-xs font-semibold text-muted-foreground">{{ apelido }}</div>
@@ -698,7 +698,7 @@ async function submitResolve() {
                 />
               </div>
             </div>
-            <div v-if="!stores.length" class="text-xs text-muted-foreground">nenhuma loja cadastrada</div>
+            <div v-if="!stores.length" class="text-xs text-muted-foreground">nenhuma conta cadastrada</div>
           </div>
         </div>
 
@@ -716,7 +716,7 @@ async function submitResolve() {
       <div class="bg-background border rounded-lg w-full max-w-md p-5 space-y-4">
         <div class="flex items-center">
           <h2 class="text-lg font-semibold">
-            Vincular {{ MARKETPLACE_SHORT[resolving.marketplace as Marketplace] }} → loja
+            Vincular {{ MARKETPLACE_SHORT[resolving.marketplace as Marketplace] }} → conta
           </h2>
           <Button class="ml-auto" size="sm" variant="ghost" @click="resolving = null">
             <X class="size-4" />
@@ -726,7 +726,7 @@ async function submitResolve() {
           Valor original na planilha: <span class="font-mono">{{ resolving.rawValue }}</span>
         </div>
         <div>
-          <Label>Loja</Label>
+          <Label>Conta</Label>
           <select v-model="resolveStoreId" class="w-full border rounded px-2 py-1 bg-background text-sm" @change="onResolveStoreChange">
             <option value="">— selecione —</option>
             <option v-for="s in storesForResolveMk" :key="s.id" :value="s.id">
@@ -736,7 +736,7 @@ async function submitResolve() {
             </option>
           </select>
           <div v-if="!storesForResolveMk.length" class="text-xs text-muted-foreground mt-1">
-            nenhuma loja cadastrada nesse marketplace
+            nenhuma conta cadastrada nesse marketplace
           </div>
         </div>
         <div>

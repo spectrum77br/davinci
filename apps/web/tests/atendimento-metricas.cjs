@@ -176,7 +176,7 @@ const M = (() => {
     total: base,
   }
   assert.deepEqual(M.gruposDaLista(m).map((g) => [g.chave, g.nome, g.lojas, !!g.total]), [
-    ['e:Londres', 'Londres', 2, false], ['e:Israel', 'Israel', 1, false], ['sem', 'Sem equipe', 1, false], ['todas', 'Todas as lojas', 5, true],
+    ['e:Londres', 'Londres', 2, false], ['e:Israel', 'Israel', 1, false], ['sem', 'Sem equipe', 1, false], ['todas', 'Todas as contas', 5, true],
   ])
   assert.deepEqual(M.gruposDaLista({ ...m, sem_equipe: { ...base, lojas: 2 } }).map((g) => g.chave), ['e:Londres', 'e:Israel', 'todas'], 'sem movimento, sem a linha')
   assert.deepEqual(M.gruposDaLista(null), [])
@@ -290,13 +290,13 @@ async function principal() {
     assert.deepEqual(grupos.map((g) => g[0]), ['e:Londres', 'e:Israel', 'sem', 'todas'])
     assert.ok(grupos.every((g) => g[2].length === 0), 'nada aberto de início')
     const [londres, israel, sem, todas] = grupos.map((g) => g[1])
-    assert.match(londres, />Londres<[\s\S]*>2 lojas<[\s\S]*text-emerald-700[^"]*">62%<[\s\S]*25 de 40[\s\S]*>1 h 12 min<[\s\S]*text-emerald-700[^"]*">92%<[\s\S]*text-emerald-700[^"]*" title="34 de 40 decisões">85%</)
-    assert.match(israel, />Israel<[\s\S]*>3 lojas<[\s\S]*">10%<[\s\S]*4 de 40[\s\S]*>5 h 10 min<[\s\S]*text-red-600[^"]*">55%<[\s\S]*text-red-600[^"]*" title="11 de 20 decisões">55%</)
-    assert.match(sem, />Sem equipe<[\s\S]*>1 loja<[\s\S]*">50%<[\s\S]*1 de 2[\s\S]*>—<[\s\S]*text-muted-foreground">—<[\s\S]*title="0 de 0 decisões">—</)
-    assert.match(todas, />Todas as lojas<[\s\S]*>4 lojas<[\s\S]*">36%<[\s\S]*30 de 82[\s\S]*>3 h<[\s\S]*text-amber-700[^"]*">76%<[\s\S]*text-emerald-700[^"]*" title="45 de 60 decisões">75%</)
+    assert.match(londres, />Londres<[\s\S]*>2 contas<[\s\S]*text-emerald-700[^"]*">62%<[\s\S]*25 de 40[\s\S]*>1 h 12 min<[\s\S]*text-emerald-700[^"]*">92%<[\s\S]*text-emerald-700[^"]*" title="34 de 40 decisões">85%</)
+    assert.match(israel, />Israel<[\s\S]*>3 contas<[\s\S]*">10%<[\s\S]*4 de 40[\s\S]*>5 h 10 min<[\s\S]*text-red-600[^"]*">55%<[\s\S]*text-red-600[^"]*" title="11 de 20 decisões">55%</)
+    assert.match(sem, />Sem equipe<[\s\S]*>1 conta<[\s\S]*">50%<[\s\S]*1 de 2[\s\S]*>—<[\s\S]*text-muted-foreground">—<[\s\S]*title="0 de 0 decisões">—</)
+    assert.match(todas, />Todas as contas<[\s\S]*>4 contas<[\s\S]*">36%<[\s\S]*30 de 82[\s\S]*>3 h<[\s\S]*text-amber-700[^"]*">76%<[\s\S]*text-emerald-700[^"]*" title="45 de 60 decisões">75%</)
     assert.match(html, /<th[^>]*>Equipe<\/th>[\s\S]*Saiu sozinho[\s\S]*Tempo médio[\s\S]*No prazo[\s\S]*Aprovação da IA/)
     // A régua do tempo (16/11/2026) no texto de ajuda: a mensagem escrita até a resposta de verdade.
-    const ajuda = trecho(html, /Clique na equipe para ver as lojas\.[^<]*/)
+    const ajuda = trecho(html, /Clique na equipe para ver as contas\.[^<]*/)
     assert.match(ajuda, /da primeira mensagem escrita do comprador até a resposta de verdade da loja \(pessoa ou IA\)/)
     assert.match(ajuda, /na média das esperas respondidas/)
     assert.match(ajuda, /o cartão do produto e o (?:&quot;|")ok\/obrigado(?:&quot;|") sozinhos não abrem espera; robô, campanha e o recibo da foto não são resposta/)
@@ -347,9 +347,9 @@ async function principal() {
     const html = await t.html()
     assert.match(trecho(html, /<section[^>]*data-analise[\s\S]*?<\/section>/), /A primeira análise sai (hoje|amanhã) às 07:40\./)
     assert.deepEqual(lista(html).map((g) => g[0]), ['todas'])
-    assert.match(html, /Nenhuma equipe \(Londres, Israel, Marrocos\) com lojas marcadas ainda/)
+    assert.match(html, /Nenhuma equipe \(Londres, Israel, Marrocos\) com contas marcadas ainda/)
     t.estado.alternar('todas')
-    assert.match(await t.html(), /Nenhuma loja com movimento no período\./)
+    assert.match(await t.html(), /Nenhuma conta com movimento no período\./)
   }
 
   // ── quem não é admin: só a tabela das lojas de sempre, sem chamar as rotas de admin

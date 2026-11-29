@@ -80,7 +80,7 @@ const OPCOES_TIPO: { id: TipoValor; rotulo: string; icone: typeof Banknote }[] =
 const EXPLICA_TIPO: Record<TipoValor, string> = {
   fixo: 'A nota sai com o mesmo valor todo mês. Dá para mudar na hora de emitir.',
   percentual:
-    'A base é o faturamento do mês da empresa (todas as lojas com o CNPJ dela) e o valor da nota é calculado sozinho. Dá para trocar a base na hora de emitir.',
+    'A base é o faturamento do mês da empresa (todas as contas com o CNPJ dela) e o valor da nota é calculado sozinho. Dá para trocar a base na hora de emitir.',
 }
 // Base do exemplo quando não há base sugerida.
 const BASE_EXEMPLO = '100000.00'
@@ -1335,7 +1335,7 @@ const classeErro = 'border-red-500 dark:border-red-400'
                         !faturamentoCarregado
                           ? 'carregando o faturamento…'
                           : x.semLoja
-                            ? 'não tem loja com o CNPJ dela em Cadastros › Lojas: na hora de emitir, digite a base'
+                            ? 'não tem conta com o CNPJ dela em Cadastros › Contas: na hora de emitir, digite a base'
                             : `sem venda em ${fmtMes(mesDaBase)}: na hora de emitir, digite a base`
                       }}
                     </span>
@@ -1364,7 +1364,7 @@ const classeErro = 'border-red-500 dark:border-red-400'
                   {{
                     faturamentoMes
                       ? `A ${empresa.apelido} não teve venda em ${fmtMes(mesDaBase)}: na hora de emitir, digite a base.`
-                      : `A ${empresa.apelido} não tem loja com o CNPJ dela em Cadastros › Lojas: na hora de emitir, digite a base.`
+                      : `A ${empresa.apelido} não tem conta com o CNPJ dela em Cadastros › Contas: na hora de emitir, digite a base.`
                   }}
                 </p>
                 <p v-else class="text-xs text-muted-foreground">

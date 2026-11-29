@@ -317,7 +317,7 @@ export function motivosDaCaixaVazia(g: GrupoDaBarra | null | undefined, e: Email
   const pasta = `“${g?.pastas?.[0] || g?.rotulo || 'pasta'}”`
   if (g?.status === 'sem_pasta') motivos.push(`A pasta ${pasta} ainda não chegou na ponte: o Tuta ainda não mandou essa pasta.`)
   else if (g?.status === 'so_contar') motivos.push(`A pasta ${pasta} ainda não está configurada: a ponte só conta os e-mails dela (E-mail › Pastas).`)
-  else if (g?.status === 'sem_categoria') motivos.push(`A pasta ${pasta} está sem categoria: a ponte guarda os e-mails dela sem ligar à loja (E-mail › Pastas).`)
+  else if (g?.status === 'sem_categoria') motivos.push(`A pasta ${pasta} está sem categoria: a ponte guarda os e-mails dela sem ligar à conta (E-mail › Pastas).`)
   else if (g?.status === 'outra_categoria') motivos.push(`A pasta ${pasta} é de Chamado: os e-mails dela vão para Pós-venda › Chamados.`)
   if (e?.site) {
     // O site: a caixa é a do endereço que recebeu (sac@ ou admin@ e os outros);
@@ -325,10 +325,10 @@ export function motivosDaCaixaVazia(g: GrupoDaBarra | null | undefined, e: Email
     if (!motivos.length) motivos.push(`Nenhum ${g?.chave === 'laudo' ? 'pedido de laudo de mala avariada' : `e-mail ${g?.chave === 'sac' ? 'para o sac@' : 'para o admin@ (nem para os outros endereços)'}`} do site nos últimos ${dias} dias.`)
     return motivos
   }
-  if (e?.alias === 'sem_cadastro') motivos.push('Nenhum e-mail ligado a esta loja — o endereço/alias da loja não está na ponte (Cadastros › Lojas, campo e-mail).')
-  else if (e?.alias === 'fora_da_caixa') motivos.push('Nenhum e-mail ligado a esta loja — o e-mail do cadastro não está em nenhuma caixa do Tuta lida pela ponte.')
-  else if (e && e.alias && !(Number(e.emails_30d) > 0)) motivos.push(`Nenhum e-mail ligado a esta loja nos últimos ${dias} dias.`)
-  else if (e && Number(e.emails_30d) > 0 && !motivos.length) motivos.push(`Nenhum e-mail nesta pasta nos últimos ${dias} dias (a loja recebeu ${e.emails_30d} em outras pastas).`)
+  if (e?.alias === 'sem_cadastro') motivos.push('Nenhum e-mail ligado a esta conta — o endereço/alias da conta não está na ponte (Cadastros › Contas, campo e-mail).')
+  else if (e?.alias === 'fora_da_caixa') motivos.push('Nenhum e-mail ligado a esta conta — o e-mail do cadastro não está em nenhuma caixa do Tuta lida pela ponte.')
+  else if (e && e.alias && !(Number(e.emails_30d) > 0)) motivos.push(`Nenhum e-mail ligado a esta conta nos últimos ${dias} dias.`)
+  else if (e && Number(e.emails_30d) > 0 && !motivos.length) motivos.push(`Nenhum e-mail nesta pasta nos últimos ${dias} dias (a conta recebeu ${e.emails_30d} em outras pastas).`)
   if (!motivos.length) motivos.push(`Nenhum e-mail nesta pasta nos últimos ${dias} dias.`)
   return motivos
 }
@@ -337,11 +337,11 @@ export function tituloDoGrupo(e: EmailsDaLoja | null | undefined, g: GrupoDaBarr
   const partes = [`${g.rotulo} · ${conta}: ${n} e-mail(s) nos últimos ${dias} dias`]
   const esperando = esperandoDoGrupo(e, g.chave)
   if (esperando) partes.push(`${esperando} esperando resposta`)
-  return `${partes.join(' · ')}\n${n ? 'Abre a lista da loja aqui na Caixa' : motivosDaCaixaVazia(g, e, dias).join('\n')}`
+  return `${partes.join(' · ')}\n${n ? 'Abre a lista da conta aqui na Caixa' : motivosDaCaixaVazia(g, e, dias).join('\n')}`
 }
 export function tituloDoAmpliavel(e: EmailsDaLoja | null, conta: string, aberto: boolean, grupos: readonly GrupoDaBarra[] | null | undefined): string {
   const resumo = gruposDaBarra(grupos).map((g) => `${g.rotulo} ${numeroDoGrupo(e, g.chave)}`).join(' · ')
-  return `${aberto ? 'Esconder' : 'Mostrar'} os e-mails ${e?.site ? 'do site' : 'da loja'} ${conta}${resumo ? ` (${resumo})` : ''}`
+  return `${aberto ? 'Esconder' : 'Mostrar'} os e-mails ${e?.site ? 'do site' : 'da conta'} ${conta}${resumo ? ` (${resumo})` : ''}`
 }
 export function escolhaDoEmail(l: LinhaDaBarra, e: EmailsDaLoja, grupo: string): EscolhaEmail {
   if (e.site) return { chave: l.chave, integration_id: '', store_info_id: '', plataforma: 'site', conta: l.conta, grupo, site: e.site }
@@ -625,7 +625,7 @@ const lojasSoEmail = computed<LojaBarra[]>(() => {
     direct_total: 0,
     comentarios: false,
     plataforma: e.plataforma || '',
-    conta: e.loja || 'loja sem nome',
+    conta: e.loja || 'conta sem nome',
     nao_lidas: 0,
     nao_lidas_plataforma: null,
     aguardando: 0,
@@ -733,11 +733,11 @@ function motivo(l: LojaBarra): string {
     return partes.join('\n')
   }
   if (l.so_email) {
-    partes.push('Sem chat no DaVinci (a loja não tem integração ligada): o clique mostra as pastas de e-mail dela.')
+    partes.push('Sem chat no DaVinci (a conta não tem integração ligada): o clique mostra as pastas de e-mail dela.')
     return partes.join('\n')
   }
   if (props.modo === 'emails') {
-    partes.push('O clique mostra os e-mails desta loja.')
+    partes.push('O clique mostra os e-mails desta conta.')
     return partes.join('\n')
   }
   if (l.apagada) {
@@ -751,11 +751,11 @@ function motivo(l: LojaBarra): string {
       partes.push(`${l.nao_lidas} ${TEXTO_NUMERO_DA_LOJA}`)
       partes.push(`${l.aguardando} conversa(s) no Falta responder (só o chat)`)
     } else partes.push(`${l.aguardando} conversa(s) esperando resposta`)
-    if (props.numero === 'humano' && foraDaCaixaHumano(l)) partes.push(`Fora da Caixa Humano: a loja não está ${textoModosHumano(modosHumano.value || [])} (mude em Lojas e modo)`)
+    if (props.numero === 'humano' && foraDaCaixaHumano(l)) partes.push(`Fora da Caixa Humano: a conta não está ${textoModosHumano(modosHumano.value || [])} (mude em Contas e modo)`)
     else if (l.humano || props.numero === 'humano') partes.push(`${l.humano} na Caixa Humano (a IA não pode responder)`)
     if (typeof l.nao_lidas_plataforma === 'number') partes.push(`${l.nao_lidas_plataforma} não lida(s) segundo a plataforma`)
     if (l.vencidas) partes.push(`${l.vencidas} vencida(s)`)
-    if (l.parcial) partes.push(l.motivo ? `Atenção — ${l.motivo}` : 'Atenção: um dos canais desta loja não está sendo lido')
+    if (l.parcial) partes.push(l.motivo ? `Atenção — ${l.motivo}` : 'Atenção: um dos canais desta conta não está sendo lido')
   }
   const sc = sellerCenterDe(l.plataforma)
   if (sc) partes.push(`Lida pelo robô do Mac mini (AdsPower) — a resposta é no ${sc.nome}`)
@@ -791,7 +791,7 @@ function motivo(l: LojaBarra): string {
   }
   // Sem integração nem origem, a lista não separa esta loja das outras da plataforma.
   if (!l.integration_id && !l.externo_ref && !l.rede_social_id && (grupos.value.find((g) => g.plataforma === l.plataforma)?.lojas.filter((x) => !x.so_email).length ?? 0) > 1) {
-    partes.push(`Clicar mostra as conversas de todas as lojas ${plataformaInfo(l.plataforma).nome}`)
+    partes.push(`Clicar mostra as conversas de todas as contas ${plataformaInfo(l.plataforma).nome}`)
   }
   return partes.join('\n')
 }
@@ -858,8 +858,8 @@ const tituloTodas = computed(() => {
       ? `${total.value} mensagem(ns) não lida(s)`
       : `${total.value} não lida(s)`
   return corte.value.length
-    ? `Todas as lojas ${nomeCorte.value} — ${n}\nPara ver as outras plataformas: "Todas" no menu Plataforma, acima`
-    : `Todas as lojas — ${n}`
+    ? `Todas as contas ${nomeCorte.value} — ${n}\nPara ver as outras plataformas: "Todas" no menu Plataforma, acima`
+    : `Todas as contas — ${n}`
 })
 // A plataforma inteira escolhida — sozinha ou num grupo dos chips ("Redes" =
 // "instagram,facebook" acende Instagram e Facebook).
@@ -964,15 +964,15 @@ function idDaCaixa(l: LojaBarra, g: string): string {
 </script>
 
 <template>
-  <nav class="flex min-h-0 flex-1 flex-col" aria-label="lojas">
+  <nav class="flex min-h-0 flex-1 flex-col" aria-label="contas">
     <div class="flex shrink-0 items-center border-b px-2 py-1.5" :class="recolhida ? 'justify-center' : 'justify-between'">
-      <span v-if="!recolhida" class="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">{{ modo === 'emails' ? 'E-mails das lojas' : 'Lojas' }}</span>
+      <span v-if="!recolhida" class="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">{{ modo === 'emails' ? 'E-mails das contas' : 'Contas' }}</span>
       <button
         v-if="modo !== 'emails'"
         type="button"
         class="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
-        :title="recolhida ? 'mostrar o nome das lojas' : 'recolher a barra de lojas'"
-        :aria-label="recolhida ? 'mostrar o nome das lojas' : 'recolher a barra de lojas'"
+        :title="recolhida ? 'mostrar o nome das contas' : 'recolher a barra de contas'"
+        :aria-label="recolhida ? 'mostrar o nome das contas' : 'recolher a barra de contas'"
         @click="recolhida = !recolhida"
       >
         <ChevronsRight v-if="recolhida" class="size-4" />
@@ -1025,7 +1025,7 @@ function idDaCaixa(l: LojaBarra, g: string): string {
             class="mx-1 mt-2 flex w-[calc(100%-0.5rem)] items-center gap-1.5 rounded px-2 py-1 text-left text-[11px] font-semibold uppercase tracking-wider"
             :class="ativaPlataforma(g.plataforma) ? 'bg-primary/10 text-primary' : 'text-muted-foreground hover:bg-muted hover:text-foreground'"
             :aria-pressed="ativaPlataforma(g.plataforma)"
-            :title="`Só ${g.nome}: todas as lojas ${g.nome}`"
+            :title="`Só ${g.nome}: todas as contas ${g.nome}`"
             :data-grupo="g.plataforma"
             @click="escolherGrupo(g.plataforma)"
           >
@@ -1040,8 +1040,8 @@ function idDaCaixa(l: LojaBarra, g: string): string {
             class="mx-1 mt-1.5 block w-[calc(100%-0.5rem)] truncate rounded border-t px-0.5 pb-0.5 pt-1 text-center text-[9px] font-semibold uppercase leading-none tracking-tight"
             :class="ativaPlataforma(g.plataforma) ? 'bg-primary/10 text-primary' : 'text-muted-foreground hover:bg-muted hover:text-foreground'"
             :aria-pressed="ativaPlataforma(g.plataforma)"
-            :aria-label="`Só ${g.nome}: todas as lojas ${g.nome}`"
-            :title="`Só ${g.nome}: todas as lojas ${g.nome}${g.nao_lidas ? ` — ${g.nao_lidas} ${numero === 'humano' ? 'esperando uma pessoa' : numero === 'nao_lidas_duoke' ? 'mensagem(ns) não lida(s)' : 'esperando resposta'}` : ''}`"
+            :aria-label="`Só ${g.nome}: todas as contas ${g.nome}`"
+            :title="`Só ${g.nome}: todas as contas ${g.nome}${g.nao_lidas ? ` — ${g.nao_lidas} ${numero === 'humano' ? 'esperando uma pessoa' : numero === 'nao_lidas_duoke' ? 'mensagem(ns) não lida(s)' : 'esperando resposta'}` : ''}`"
             :data-grupo="g.plataforma"
             @click="escolherGrupo(g.plataforma)"
           >{{ plataformaInfo(g.plataforma).curto }}</button>
@@ -1115,7 +1115,7 @@ function idDaCaixa(l: LojaBarra, g: string): string {
             v-if="emailsDe(l) && emailsAbertosDe(l)"
             :id="idDosEmails(l)"
             role="group"
-            :aria-label="`E-mails ${emailsDe(l)?.site ? 'do site' : 'da loja'} ${l.conta}`"
+            :aria-label="`E-mails ${emailsDe(l)?.site ? 'do site' : 'da conta'} ${l.conta}`"
             class="mb-1 ml-5 mr-1 space-y-px border-l border-border/70 pl-1"
             :data-emails-loja="l.chave"
           >
@@ -1157,7 +1157,7 @@ function idDaCaixa(l: LojaBarra, g: string): string {
       </template>
 
       <div v-if="modo === 'emails' && resumo && !visiveis.length" class="px-3 py-6 text-center text-xs text-muted-foreground" data-sem-emails-de-loja>
-        {{ emails ? 'Nenhuma loja para mostrar agora.' : 'Carregando os e-mails das lojas…' }}
+        {{ emails ? 'Nenhuma conta para mostrar agora.' : 'Carregando os e-mails das contas…' }}
       </div>
 
       <!-- Instagram (Direct, só leitura) — só com a API antiga, sem as contas -->

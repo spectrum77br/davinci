@@ -2362,7 +2362,7 @@ async function confirmarExcluir() {
               </tr>
               <tr>
                 <th class="border-b px-1.5 py-1 text-center font-semibold">Data</th>
-                <th class="border-b px-1.5 py-1 text-center font-semibold" title="Equipe de vendas da loja do pedido (Lojas › Equipe)">Equipe</th>
+                <th class="border-b px-1.5 py-1 text-center font-semibold" title="Equipe de vendas da conta do pedido (Contas › Equipe)">Equipe</th>
                 <th class="border-b px-1.5 py-1 text-center font-semibold">Pedido</th>
                 <th class="border-b px-1.5 py-1 text-center font-semibold">Pedido marketplace</th>
                 <th class="border-b px-1.5 py-1 text-center font-semibold">Conta</th>
@@ -2394,7 +2394,7 @@ async function confirmarExcluir() {
                 @click="abrirRaio(row)"
               >
                 <td class="px-1.5 text-center text-muted-foreground" :title="fmtDate(row.data)">{{ fmtDate(row.data).slice(0, 5) }}</td>
-                <td class="truncate px-1.5 text-center" :title="row.equipes?.length ? row.equipes.join(' · ') : 'sem equipe: a loja do pedido não tem equipe em Lojas'">{{ row.equipes?.length ? row.equipes.join(' · ') : '—' }}</td>
+                <td class="truncate px-1.5 text-center" :title="row.equipes?.length ? row.equipes.join(' · ') : 'sem equipe: a conta do pedido não tem equipe em Contas'">{{ row.equipes?.length ? row.equipes.join(' · ') : '—' }}</td>
                 <td class="px-1.5 text-center font-mono font-bold">{{ row.pedido_bling || '—' }}</td>
                 <!-- Cairo 06/11: usam esse número pra procurar; um clique seleciona pra copiar, sem abrir o Raio-X. -->
                 <td class="px-1.5 text-center font-mono"><span class="cursor-text select-all" @click.stop>{{ row.pedido_marketplace || '—' }}</span></td>
@@ -2551,7 +2551,7 @@ async function confirmarExcluir() {
     </div>
     <!-- Atalhos de Cadastros › Envios Threema (tarefa 16, F2/C9d): quem recebe
          se escolhe lá, só admin; aqui só os nomes. -->
-    <InformarThreemaModal :open="avisoIaCfgOpen" contexto="chamados_ia" chave="chamados.ia_parada" somente-cadastro descricao="Avisa no Threema quando a IA de Chamado para na tela da loja num 'não sou robô' (captcha/quebra-cabeça) ou num login: qual pedido, onde parou e o link do chamado. A loja fica aberta nessa tela no Mac mini da Makisa — resolva lá e mande a instrução 'continua' no chamado." @close="avisoIaCfgOpen = false" />
+    <InformarThreemaModal :open="avisoIaCfgOpen" contexto="chamados_ia" chave="chamados.ia_parada" somente-cadastro descricao="Avisa no Threema quando a IA de Chamado para na tela da conta num 'não sou robô' (captcha/quebra-cabeça) ou num login: qual pedido, onde parou e o link do chamado. A conta fica aberta nessa tela no Mac mini da Makisa — resolva lá e mande a instrução 'continua' no chamado." @close="avisoIaCfgOpen = false" />
     <InformarThreemaModal :open="juridicoCfgOpen" contexto="juridico" chave="chamados.encaminhar_juridico" somente-cadastro descricao="O botão 'encaminhar ao jurídico' avisa no Threema com os dados do chamado + o link do dossiê (histórico e fotos)." @close="juridicoCfgOpen = false" />
 
     <!-- modal: histórico + réplica -->
@@ -2609,7 +2609,7 @@ async function confirmarExcluir() {
               :to="linkConciliacao(hist.row)!"
               target="_blank"
               class="inline-flex h-7 items-center whitespace-nowrap rounded-md border border-input bg-background px-2 text-sm font-medium hover:bg-accent hover:text-accent-foreground"
-              title="Abrir a Conciliação numa aba nova, na loja deste pedido, com o Raio-X aberto"
+              title="Abrir a Conciliação numa aba nova, na conta deste pedido, com o Raio-X aberto"
             >
               <ExternalLink class="size-3.5 mr-1" />
               Conciliação
@@ -2676,7 +2676,7 @@ async function confirmarExcluir() {
                   ><Paperclip class="size-3 shrink-0" /><span class="truncate">{{ a.filename || 'anexo' }}</span></a>
                 </div>
               </template>
-              <div v-else class="mt-1 text-[11px] italic text-muted-foreground">sem acesso ao texto — só quem vê o Atendimento desta loja</div>
+              <div v-else class="mt-1 text-[11px] italic text-muted-foreground">sem acesso ao texto — só quem vê o Atendimento desta conta</div>
             </div>
           </div>
         </details>

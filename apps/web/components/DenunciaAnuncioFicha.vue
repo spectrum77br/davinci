@@ -109,14 +109,14 @@ function etiquetaDen(d: Record<string, any>): { texto: string; cls: string } {
 const EXPLICA_ANATEL: Record<string, string> = {
   fila: 'Está na fila: vai no próximo passo 6 (Denúncias Anatel).',
   falta_print: 'Falta o print da página do anúncio (que valha: do próprio anúncio, sem captcha) — o robô tira e depois entra na fila. O primeiro print bom é o que vai à Anatel; depois dele o robô não tira outro.',
-  esperando_recusa: 'Nosso: só ia à Anatel depois que a loja recusasse (regra que valeu até 06/10).',
-  falta_loja: 'Nosso: primeiro denunciava na loja (regra que valeu até 06/10).',
+  esperando_recusa: 'Nosso: só ia à Anatel depois que a conta recusasse (regra que valeu até 06/10).',
+  falta_loja: 'Nosso: primeiro denunciava na conta (regra que valeu até 06/10).',
   nada: 'Não vai à Anatel: fora do ar, já resolvido ou fora das regras (sem nº declarado).',
 }
 
 const abas = computed(() => [
   { k: 'resumo' as Aba, t: 'Resumo' },
-  { k: 'loja' as Aba, t: `Na loja (${naLoja.value.length})` },
+  { k: 'loja' as Aba, t: `Na conta (${naLoja.value.length})` },
   { k: 'anatel' as Aba, t: `Na Anatel (${naAnatel.value.length})` },
   // 28/10: conta só o que vale (registros das denúncias e histórico ficam fechados dentro da aba)
   { k: 'provas' as Aba, t: `Provas (${(ficha.value?.provas || []).filter((p) => (p.grupo ?? 'atual') === 'atual').length})` },
@@ -131,7 +131,7 @@ const abas = computed(() => [
     <!-- os 4 quadrinhos -->
     <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
       <div class="rounded-lg border px-3 py-2 space-y-1 min-w-0">
-        <div class="text-[10px] uppercase tracking-wider text-muted-foreground">Na loja</div>
+        <div class="text-[10px] uppercase tracking-wider text-muted-foreground">Na conta</div>
         <span v-if="ficha.status && ficha.status.na_loja.chave !== 'vazio'" :class="pillTom(ficha.status.na_loja.tom)">{{ ficha.status.na_loja.rotulo }}</span>
         <span v-else class="text-sm text-muted-foreground">—</span>
         <div v-if="naLoja.length" class="text-[11px] text-muted-foreground">
@@ -222,7 +222,7 @@ const abas = computed(() => [
     <!-- Na loja -->
     <section v-else-if="aba === 'loja'" class="space-y-2">
       <div v-if="naLoja.length === 0" class="text-sm text-muted-foreground">
-        Não denunciado na loja.<template v-if="a.grupo === 'GRUPO 2'"> Desde 01/10 o Diversos não é mais denunciado nas lojas — vai direto à Anatel.</template>
+        Não denunciado na conta.<template v-if="a.grupo === 'GRUPO 2'"> Desde 01/10 o Diversos não é mais denunciado nas contas — vai direto à Anatel.</template>
       </div>
       <div
         v-for="d in naLoja"
@@ -244,7 +244,7 @@ const abas = computed(() => [
         </div>
         <div class="flex flex-wrap gap-x-4 gap-y-1 text-xs">
           <details v-if="d.resposta || d.resultado_nota" class="w-full">
-            <summary class="cursor-pointer text-muted-foreground">resposta da loja</summary>
+            <summary class="cursor-pointer text-muted-foreground">resposta da conta</summary>
             <p class="mt-1 whitespace-pre-wrap rounded-md border bg-muted/30 px-3 py-2">{{ d.resposta || d.resultado_nota }}</p>
           </details>
           <details v-if="d.texto" class="w-full">
@@ -285,7 +285,7 @@ const abas = computed(() => [
         </div>
         <p v-if="d.canal === 'Anatel'" class="text-xs text-muted-foreground">Anatel Consumidor (antigo): desde 25/09 só acompanhamos o andamento; a denúncia nova sai pelo SEI.</p>
         <div v-if="junto(d).length" class="text-xs">
-          <span class="text-muted-foreground">A petição incluiu também {{ junto(d).length }} anúncio{{ junto(d).length > 1 ? 's' : '' }} da loja:</span>
+          <span class="text-muted-foreground">A petição incluiu também {{ junto(d).length }} anúncio{{ junto(d).length > 1 ? 's' : '' }} da conta:</span>
           <ul class="mt-1 space-y-0.5">
             <li v-for="x in junto(d)" :key="x.id" class="flex items-center gap-2 min-w-0">
               <span class="font-mono shrink-0">{{ x.id }}</span>

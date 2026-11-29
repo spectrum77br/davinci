@@ -313,7 +313,7 @@ const pedindoSenha = ref<Set<string>>(new Set())
 async function pedirSenhaDeNovo(row: DevolutionRow) {
   if (!podePedirSenhaDeNovo(row) || pedindoSenha.value.has(row.id)) return
   const plat = platNome(row)
-  if (!confirm(`Pedir de novo a senha ao comprador do pedido ${row.pedido_bling || ''} no chat da ${plat}?\n\nResolva antes o que impediu (ex.: loja deslogada no AdsPower).`)) return
+  if (!confirm(`Pedir de novo a senha ao comprador do pedido ${row.pedido_bling || ''} no chat da ${plat}?\n\nResolva antes o que impediu (ex.: conta deslogada no AdsPower).`)) return
   pedindoSenha.value = new Set([...pedindoSenha.value, row.id])
   try {
     const updated = await api<DevolutionRow>(
@@ -2864,8 +2864,8 @@ onMounted(() => {
           <option value="all">todas plataformas</option>
           <option v-for="p in acompPlataformas" :key="p" :value="p">{{ p }}</option>
         </select>
-        <select v-model="acompLojaFilter" class="h-9 rounded-md border bg-background px-2 text-sm" title="Filtrar por loja">
-          <option value="all">todas lojas</option>
+        <select v-model="acompLojaFilter" class="h-9 rounded-md border bg-background px-2 text-sm" title="Filtrar por conta">
+          <option value="all">todas contas</option>
           <option v-for="l in acompLojas" :key="l" :value="l">{{ l }}</option>
         </select>
         <select v-model="acompParadoFilter" class="h-9 rounded-md border bg-background px-2 text-sm" title="Só pedidos que estão em devolução há N dias ou mais">
@@ -2906,7 +2906,7 @@ onMounted(() => {
               <th class="px-2 py-1 text-left font-semibold text-[11px] text-muted-foreground whitespace-nowrap min-w-[110px]">Pedido Bling</th>
               <th class="px-2 py-1 text-left font-semibold text-[11px] text-muted-foreground whitespace-nowrap min-w-[150px]">Pedido Marketplace</th>
               <th class="px-2 py-1 text-left font-semibold text-[11px] text-muted-foreground whitespace-nowrap min-w-[100px]">Plataforma</th>
-              <th class="px-2 py-1 text-left font-semibold text-[11px] text-muted-foreground whitespace-nowrap min-w-[140px]">Loja</th>
+              <th class="px-2 py-1 text-left font-semibold text-[11px] text-muted-foreground whitespace-nowrap min-w-[140px]">Conta</th>
               <th class="px-2 py-1 text-left font-semibold text-[11px] text-muted-foreground whitespace-nowrap min-w-[180px]">Cliente</th>
               <th class="px-2 py-1 text-left font-semibold text-[11px] text-muted-foreground whitespace-nowrap min-w-[140px]">Cidade/UF</th>
               <th class="px-2 py-1 text-left font-semibold text-[11px] text-muted-foreground whitespace-nowrap min-w-[130px]">SKU</th>
@@ -2915,12 +2915,12 @@ onMounted(() => {
               <th class="px-2 py-1 text-left font-semibold text-[11px] text-muted-foreground whitespace-nowrap min-w-[125px]" title="Dia em que o pedido entrou em Aguardando Devolução">Em devolução desde</th>
               <th class="px-2 py-1 text-center font-semibold text-[11px] text-muted-foreground whitespace-nowrap min-w-[60px]" title="Há quantos dias o pedido está aguardando devolução">Dias</th>
               <th class="px-2 py-1 text-left font-semibold text-[11px] text-muted-foreground whitespace-nowrap min-w-[110px]" title="Dia em que a plataforma ou o rastreio confirmou que o pacote de volta chegou aqui. Vazio = sem confirmação ainda. Reembolso pago ou caso fechado não contam como chegada.">Chegou em</th>
-              <th class="px-2 py-1 text-left font-semibold text-[11px] text-muted-foreground whitespace-nowrap min-w-[120px] bg-red-50 dark:bg-red-900/20" title="Até quando a plataforma espera uma resposta da loja neste caso (TikTok: confirmar/recusar o pacote recebido, responder ao reembolso; Shopee: conferir o pacote recebido em 3 dias, enviar evidências, responder à proposta). Mercado Livre: revisar a devolução recebida — prazo calculado, entrega + 3 dias). Passado o prazo ela decide sozinha. Vermelho = menos de 24 h ou vencido. Passe o mouse na célula pra ver o que fazer.">Prazo p/ responder</th>
+              <th class="px-2 py-1 text-left font-semibold text-[11px] text-muted-foreground whitespace-nowrap min-w-[120px] bg-red-50 dark:bg-red-900/20" title="Até quando a plataforma espera uma resposta da conta neste caso (TikTok: confirmar/recusar o pacote recebido, responder ao reembolso; Shopee: conferir o pacote recebido em 3 dias, enviar evidências, responder à proposta). Mercado Livre: revisar a devolução recebida — prazo calculado, entrega + 3 dias). Passado o prazo ela decide sozinha. Vermelho = menos de 24 h ou vencido. Passe o mouse na célula pra ver o que fazer.">Prazo p/ responder</th>
               <!-- Reembolso (17/09): "estamos com o dinheiro ainda ou já devolveu
                    pro cliente?" — Sim = saiu do nosso (valor e data embaixo);
                    Não = ainda com a gente (inclui quando a plataforma pagou do
                    próprio bolso). -->
-              <th class="px-2 py-1 text-left font-semibold text-[11px] text-muted-foreground whitespace-nowrap min-w-[90px] bg-sky-50 dark:bg-sky-900/20" title="Já saiu dinheiro do nosso? Sim = a plataforma devolveu ao cliente e desconta da loja (valor e data embaixo). Não = o dinheiro continua com a gente — caso ainda aberto, cancelado, ou a plataforma pagou do próprio bolso (cobertura do Mercado Livre, compensação da Shopee). Vazio = a plataforma não informou ainda. Passe o mouse na célula pra ver a fonte.">Reembolso</th>
+              <th class="px-2 py-1 text-left font-semibold text-[11px] text-muted-foreground whitespace-nowrap min-w-[90px] bg-sky-50 dark:bg-sky-900/20" title="Já saiu dinheiro do nosso? Sim = a plataforma devolveu ao cliente e desconta da conta (valor e data embaixo). Não = o dinheiro continua com a gente — caso ainda aberto, cancelado, ou a plataforma pagou do próprio bolso (cobertura do Mercado Livre, compensação da Shopee). Vazio = a plataforma não informou ainda. Passe o mouse na célula pra ver a fonte.">Reembolso</th>
               <th class="px-2 py-1 text-left font-semibold text-[11px] text-muted-foreground whitespace-nowrap min-w-[160px] bg-amber-50 dark:bg-amber-900/20 border-l-[3px] border-gray-400 dark:border-gray-600">Rastreio</th>
               <th class="px-2 py-1 text-left font-semibold text-[11px] text-muted-foreground whitespace-nowrap min-w-[220px] bg-amber-50 dark:bg-amber-900/20">Última localização</th>
               <th class="px-2 py-1 text-left font-semibold text-[11px] text-muted-foreground whitespace-nowrap min-w-[135px] bg-amber-50 dark:bg-amber-900/20" title="Preenchida sozinha quando a localização muda">Data últ. movimentação</th>
@@ -3760,7 +3760,7 @@ onMounted(() => {
                   type="button"
                   class="ml-1 inline-flex items-center rounded border border-current px-1 align-middle text-[10px] font-medium hover:bg-red-50 disabled:opacity-50 dark:hover:bg-red-900/20"
                   :disabled="pedindoSenha.has(row.id)"
-                  title="Pedir de novo a senha ao comprador (resolva antes o que impediu, ex.: loja deslogada)"
+                  title="Pedir de novo a senha ao comprador (resolva antes o que impediu, ex.: conta deslogada)"
                   @click.stop="pedirSenhaDeNovo(row)"
                 >{{ pedindoSenha.has(row.id) ? '…' : '↻ pedir de novo' }}</button></div>
             </td>
@@ -4244,7 +4244,7 @@ onMounted(() => {
       contexto="devolucoes"
       chave="devolucoes.informar"
       chave-auto="devolucoes.prazo_resposta_loja"
-      descricao="O robô avisa no Threema, sozinho, o prazo de resposta da loja: quando falta menos de 24 h pra loja responder na plataforma (TikTok: confirmar ou recusar o pacote recebido; Shopee: conferir o pacote recebido, enviar evidências, responder à proposta; Mercado Livre: revisar a devolução recebida em 3 dias), e um último aviso faltando 4 h — por caso e por prazo. O pedido de só reembolso tem aviso próprio pela aba Chamados. 'Enviar agora' manda a lista dos pedidos aguardando devolução (a mesma da aba Acompanhamento), com dias parados, última localização e prazo."
+      descricao="O robô avisa no Threema, sozinho, o prazo de resposta da conta: quando falta menos de 24 h pra conta responder na plataforma (TikTok: confirmar ou recusar o pacote recebido; Shopee: conferir o pacote recebido, enviar evidências, responder à proposta; Mercado Livre: revisar a devolução recebida em 3 dias), e um último aviso faltando 4 h — por caso e por prazo. O pedido de só reembolso tem aviso próprio pela aba Chamados. 'Enviar agora' manda a lista dos pedidos aguardando devolução (a mesma da aba Acompanhamento), com dias parados, última localização e prazo."
       @close="informarOpen = false"
     />
   </div>

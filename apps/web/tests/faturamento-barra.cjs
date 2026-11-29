@@ -543,7 +543,7 @@ async function principal() {
   soFat.state.data = { ...semMargem(RESPOSTA), itens: [], total_pedidos: 0, total_faturamento: 0 }
   html = await soFat.html()
   assert.match(html, /Nenhum faturamento no período\./)
-  assert.match(html, /Você vê apenas lojas das suas equipes de vendas\./)
+  assert.match(html, /Você vê apenas contas das suas equipes de vendas\./)
   assert.match(html, /colspan="10"/)
 
   // ---------------------------------------------------------------- a fonte

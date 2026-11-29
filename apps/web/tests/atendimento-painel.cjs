@@ -62,7 +62,7 @@ async function main() {
   assert.match(outro.detalhe, /algo novo/)
   assert.equal(classificarRespostaAdsPower(null).status, 'erro')
   assert.equal(MENSAGENS_ADSPOWER.adspower_fechado.titulo, 'AdsPower não está aberto neste computador')
-  assert.equal(MENSAGENS_ADSPOWER.sem_perfil.titulo, 'Esta loja não tem perfil do AdsPower cadastrado')
+  assert.equal(MENSAGENS_ADSPOWER.sem_perfil.titulo, 'Esta conta não tem perfil do AdsPower cadastrado')
 
   // Só página LOCAL lê a resposta: o AdsPower recusa (403 "CORS ERROR") pedido
   // com Origin de outro site — medido no Mac mini em 01/10/2026.

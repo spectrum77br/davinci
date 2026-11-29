@@ -181,7 +181,7 @@ const lista = computed(() =>
     })),
 )
 const COLUNAS: [keyof (typeof lista.value)[number], string][] = [
-  ['caso', 'Caso'], ['loja', 'Loja'], ['marketplace', 'Marketplace'], ['anuncio', 'Anúncio'],
+  ['caso', 'Caso'], ['loja', 'Conta'], ['marketplace', 'Marketplace'], ['anuncio', 'Anúncio'],
   ['produto', 'Produto'], ['preco', 'Preço no anúncio'], ['preco_em', 'Preço visto em'], ['valor', 'Valor pago'],
   ['comprado', 'Comprado?'], ['url', 'Link'],
 ]
@@ -275,7 +275,7 @@ async function excluir(c: Caso) {
   const linhas = [
     `Excluir o ${c.codigo} (${c.loja || c.anuncio_id})?`,
     '',
-    'Ele sai da aba Casos e a loja volta a ficar sem caso em Anúncios e denúncias.',
+    'Ele sai da aba Casos e a conta volta a ficar sem caso em Anúncios e denúncias.',
     'Nada é apagado: a compra e as provas continuam guardadas no anúncio.',
   ]
   if (c.juridico_enviado_em) linhas.push('', `ATENÇÃO: este caso já foi enviado ao jurídico em ${dataBr(c.juridico_enviado_em, false)}.`)
@@ -288,7 +288,7 @@ async function excluir(c: Caso) {
     const s = new Set(selecionados.value)
     s.delete(c.id)
     selecionados.value = s
-    useToasts().push({ kind: 'success', title: `${c.codigo} excluído`, lines: 'A loja volta a ficar sem caso em Anúncios e denúncias.' })
+    useToasts().push({ kind: 'success', title: `${c.codigo} excluído`, lines: 'A conta volta a ficar sem caso em Anúncios e denúncias.' })
     await carregar()
   } catch (e: any) {
     useToasts().push({ kind: 'error', title: `Não deu para excluir o ${c.codigo}`, lines: e?.data?.detail?.code || e?.message || 'erro' })
@@ -763,13 +763,13 @@ defineExpose({ carregar })
             <th class="!px-0 !text-center"><input type="checkbox" class="size-4 align-middle" :checked="todosMarcados" title="marcar todos" @change="marcarTodos"></th>
             <th>Aberto em</th>
             <th>Caso</th>
-            <th>Loja</th>
+            <th>Conta</th>
             <th class="!text-center" title="Nosso = o anúncio usa a nossa homologação; Diversos = nº de outra empresa, sem nº ou nº inválido">Certificado</th>
             <th class="!text-center">Status</th>
             <th class="!text-center" title="Quando o caso foi enviado ao advogado">Enviado ao jurídico</th>
             <th class="!px-0" />
             <th class="!text-center !bg-amber-50 dark:!bg-amber-900/20 border-l-[3px] border-l-gray-400 dark:border-l-gray-600">Data</th>
-            <th class="!text-center !bg-amber-50 dark:!bg-amber-900/20">Loja</th>
+            <th class="!text-center !bg-amber-50 dark:!bg-amber-900/20">Conta</th>
             <th class="!text-center !bg-amber-50 dark:!bg-amber-900/20">Pedido</th>
             <th class="!text-center !bg-amber-50 dark:!bg-amber-900/20">Previsão entrega</th>
             <th class="!text-center !bg-amber-50 dark:!bg-amber-900/20" title="Status e último evento do rastreio, lidos pelo robô no pedido (passo 1)">Localização</th>
@@ -787,7 +787,7 @@ defineExpose({ carregar })
             <td class="tabular-nums whitespace-nowrap">{{ dataBr(c.aberto_em, false) }}</td>
             <td>
               <div class="font-medium text-sm whitespace-nowrap">{{ c.codigo }}</div>
-              <div v-if="c.por_loja && (c.n_anuncios || 0) > 1" class="text-[11px] text-muted-foreground truncate" :title="c.titulo_anuncio || ''">{{ c.n_anuncios }} anúncios da loja</div>
+              <div v-if="c.por_loja && (c.n_anuncios || 0) > 1" class="text-[11px] text-muted-foreground truncate" :title="c.titulo_anuncio || ''">{{ c.n_anuncios }} anúncios da conta</div>
               <div v-else class="text-[11px] text-muted-foreground truncate" :title="c.titulo_anuncio || ''">{{ c.titulo_anuncio || c.anuncio_id }}</div>
             </td>
             <td>
@@ -828,7 +828,7 @@ defineExpose({ carregar })
                 type="button"
                 class="rounded p-1 text-muted-foreground hover:bg-red-50 hover:text-red-600 disabled:opacity-40 dark:hover:bg-red-900/20"
                 :disabled="excluindo === c.id"
-                :title="`excluir o ${c.codigo} (estorna: a loja volta a ficar sem caso)`"
+                :title="`excluir o ${c.codigo} (estorna: a conta volta a ficar sem caso)`"
                 @click="excluir(c)"
               >
                 <Trash2 class="size-4" />
@@ -863,7 +863,7 @@ defineExpose({ carregar })
             </td>
             <td class="!px-2 bg-amber-50/40 dark:bg-amber-900/10 text-center" @click.stop>
               <span v-if="c.compra?.entregue_em || c.extra.compra_entregue_em" class="text-emerald-700 dark:text-emerald-400 whitespace-nowrap">entregue {{ dataBr(c.compra?.entregue_em || c.extra.compra_entregue_em, false) }}</span>
-              <input v-else type="date" :value="c.extra.compra_previsao || ''" :disabled="!podeAnexar" :class="celula" :title="c.extra.compra_previsao_texto ? `a loja diz: ${c.extra.compra_previsao_texto}` : undefined" @change="(e) => salvarCampo(c, 'compra_previsao', (e.target as HTMLInputElement).value)">
+              <input v-else type="date" :value="c.extra.compra_previsao || ''" :disabled="!podeAnexar" :class="celula" :title="c.extra.compra_previsao_texto ? `a conta diz: ${c.extra.compra_previsao_texto}` : undefined" @change="(e) => salvarCampo(c, 'compra_previsao', (e.target as HTMLInputElement).value)">
             </td>
             <!-- 16/10: o que o robô leu no pedido (status · último evento); balão com evento, previsão, rastreio e leitura -->
             <td class="!px-2 bg-amber-50/40 dark:bg-amber-900/10" @click.stop>
@@ -1013,7 +1013,7 @@ defineExpose({ carregar })
             <div class="font-mono text-[11px] text-muted-foreground mt-0.5">{{ an.marketplace }} · {{ an.loja }} · {{ an.id }}</div>
           </button>
           <div v-if="detalhe?.anuncios_do_caso?.length" class="rounded-lg border">
-            <div class="border-b px-3 py-1.5 text-xs font-medium text-muted-foreground">Anúncios da loja neste caso ({{ detalhe.anuncios_do_caso.length }})</div>
+            <div class="border-b px-3 py-1.5 text-xs font-medium text-muted-foreground">Anúncios da conta neste caso ({{ detalhe.anuncios_do_caso.length }})</div>
             <button
               v-for="x in detalhe.anuncios_do_caso"
               :key="x.id"
@@ -1128,8 +1128,8 @@ defineExpose({ carregar })
           <div class="rounded-lg border px-3 py-2.5 space-y-2">
             <div class="text-sm font-medium">Compra de prova</div>
             <div class="grid gap-2 sm:grid-cols-3">
-              <label class="text-[11px] text-muted-foreground space-y-0.5">Comprado em (loja)
-                <Input v-model="extraForm.compra_loja" :disabled="!podeAnexar" :placeholder="an?.loja ? `${an.loja} (${an.marketplace})` : 'loja / marketplace'" />
+              <label class="text-[11px] text-muted-foreground space-y-0.5">Comprado em (conta)
+                <Input v-model="extraForm.compra_loja" :disabled="!podeAnexar" :placeholder="an?.loja ? `${an.loja} (${an.marketplace})` : 'conta / marketplace'" />
               </label>
               <label class="text-[11px] text-muted-foreground space-y-0.5">Nº do pedido
                 <Input v-model="extraForm.compra_pedido" :disabled="!podeAnexar" :placeholder="detalhe.compras.at(-1)?.pedido || ''" class="font-mono" />

@@ -83,8 +83,8 @@ const MENSAGENS: Record<string, string> = {
   ip_nao_publico: 'O IP desta empresa não é um IP público.',
   ipcel_desligado: 'Ainda não foi ligado no servidor (falta configurar a chave do intermediário).',
   ipcel_sem_host: 'Falta configurar o endereço público do servidor.',
-  loja_sem_empresa: 'Não achei a empresa desta loja. O nome da conta precisa ser igual ao apelido da empresa.',
-  empresa_ambigua: 'Duas empresas têm o mesmo apelido desta loja: não dá para saber qual IP usar.',
+  loja_sem_empresa: 'Não achei a empresa desta conta. O nome da conta precisa ser igual ao apelido da empresa.',
+  empresa_ambigua: 'Duas empresas têm o mesmo apelido desta conta: não dá para saber qual IP usar.',
   muitos_links_empresa: 'Esta empresa já tem 3 links valendo. Corte um antes de gerar outro.',
   muitos_links: 'Já existem 10 links valendo. Corte algum antes de gerar outro.',
   link_nao_esta_aguardando: 'Este link já foi aberto ou venceu: o QR não vale mais.',
@@ -92,7 +92,7 @@ const MENSAGENS: Record<string, string> = {
   link_nao_vale_mais: 'Este link não vale mais.',
   link_nao_encontrado: 'Link não encontrado (já acabou).',
   company_not_found: 'Empresa não encontrada.',
-  loja_nao_encontrada: 'Loja não encontrada.',
+  loja_nao_encontrada: 'Conta não encontrada.',
   decrypt_failed: 'Não consegui ler a senha guardada do proxy desta empresa.',
 }
 function mensagem(e: any, padrao: string): string {

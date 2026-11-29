@@ -734,7 +734,7 @@ SITUACAO_LABELS = {
     "estornado_depois": "Estornado depois",
     "sem_venda": "Venda não lida",
     "falta_frete": "Falta frete (Melhor Envio)",
-    "fora_da_loja": "Saiu da loja",
+    "fora_da_loja": "Saiu da conta",
     "em_disputa": "Em disputa (dinheiro retido)",
 }
 ETAPA_LABELS = {
@@ -926,7 +926,7 @@ async def _loja_ou_404(
     if not (conta or "").strip():
         if escrita:
             raise HTTPException(
-                422, detail={"code": "informe_a_loja", "mensagem": "informe a loja"}
+                422, detail={"code": "informe_a_loja", "mensagem": "informe a conta"}
             )
         return lojas[0]
     loja = next((x for x in lojas if x.conta.strip().lower() == conta.strip().lower()), None)
@@ -961,7 +961,7 @@ async def _lojas_do_filtro(
 def _rotulo_das_lojas(lojas: list[ConciliacaoLoja], plataforma: str | None) -> str:
     if len(lojas) == 1:
         return lojas[0].conta
-    return f"{TODAS} ({plataforma or 'todas as plataformas'}, {len(lojas)} lojas)"
+    return f"{TODAS} ({plataforma or 'todas as plataformas'}, {len(lojas)} contas)"
 
 
 def _filtros(
@@ -1082,7 +1082,7 @@ async def _amazon_upload_corpo(
     if plataforma != "amazon" or alvo.modo_extrato != "upload":
         raise HTTPException(
             status.HTTP_409_CONFLICT,
-            detail={"code": "loja_nao_e_upload", "mensagem": "esta loja é lida pela API"},
+            detail={"code": "loja_nao_e_upload", "mensagem": "esta conta é lida pela API"},
         )
     dados = await _ler_arquivo_com_teto(arquivo)
     try:
@@ -1153,7 +1153,7 @@ async def amazon_upload_pelo_script(
     arquivo = form.get("arquivo")
     if not isinstance(loja, str) or not isinstance(arquivo, UploadFileBruto):
         raise HTTPException(
-            422, detail={"code": "formulario_invalido", "mensagem": "informe a loja e o arquivo"}
+            422, detail={"code": "formulario_invalido", "mensagem": "informe a conta e o arquivo"}
         )
     return await _amazon_upload_corpo(session, loja, arquivo)
 
@@ -1174,7 +1174,7 @@ async def amazon_buscar_transacoes(
     if alvo.modo_extrato != "upload":
         raise HTTPException(
             status.HTTP_409_CONFLICT,
-            detail={"code": "loja_nao_e_upload", "mensagem": "esta loja é lida pela API"},
+            detail={"code": "loja_nao_e_upload", "mensagem": "esta conta é lida pela API"},
         )
     from app.services.conciliacao_temu import e_loja_temu_por_robo, enfileirar_leitura
 
@@ -1246,13 +1246,13 @@ async def temu_leitura_do_robo(
         ) from e
     if not isinstance(leitura, dict) or not isinstance(leitura.get("loja"), str):
         raise HTTPException(
-            422, detail={"code": "leitura_invalida", "mensagem": "informe a loja"}
+            422, detail={"code": "leitura_invalida", "mensagem": "informe a conta"}
         )
     alvo = await _loja_ou_404(session, leitura["loja"], escrita=True)
     if not e_loja_temu_por_robo(alvo):
         raise HTTPException(
             status.HTTP_409_CONFLICT,
-            detail={"code": "loja_nao_e_temu", "mensagem": "esta loja não é lida pela tela"},
+            detail={"code": "loja_nao_e_temu", "mensagem": "esta conta não é lida pela tela"},
         )
     await _travar_loja(session, alvo.integration_id)
     try:
@@ -1862,7 +1862,7 @@ def _comparativo(
             linhas_.append(
                 {
                     "chave": "ficou",
-                    "rotulo": "= Ficou com a loja (depois de estornos e ajustes)",
+                    "rotulo": "= Ficou com a conta (depois de estornos e ajustes)",
                     "previsto": None,
                     "real": ficou,
                     "dif": None,
@@ -1982,7 +1982,7 @@ def _comparativo(
                 par_am("valor", "= Valor (o que o cliente pagou)", "valor", estilo="bold"),
                 par_am(
                     "promocao",
-                    "− Desconto promocional da loja",
+                    "− Desconto promocional da conta",
                     "promocao",
                     sinal=-1,
                     so_se_tem=True,
@@ -2082,8 +2082,10 @@ def _comparativo(
         if prev is not None or real_tt is not None:
             candidatas = [
                 par("vendas", "Vendas brutas (preço de tabela)", "vendas_brutas", estilo="muted"),
-                par("desconto", "− Desconto da loja", "desconto_loja", sinal=-1, estilo="muted"),
-                par("produtos", "= Produtos após desconto da loja", "apos_desconto", estilo="bold"),
+                par("desconto", "− Desconto da conta", "desconto_loja", sinal=-1, estilo="muted"),
+                par(
+                    "produtos", "= Produtos após desconto da conta", "apos_desconto", estilo="bold"
+                ),
                 par(
                     "subsidio",
                     "± Subsídio da TikTok e outros na receita",
@@ -2095,7 +2097,7 @@ def _comparativo(
                 par("taxa", "− Taxa de transação", "taxa_transacao", sinal=-1),
                 par("afiliados", "− Afiliados", "afiliados", sinal=-1),
                 par("outras_taxas", "− Outras taxas", "outras_taxas", sinal=-1, so_se_tem=True),
-                par("frete", "± Frete (parte da loja)", "frete", sinal=-1),
+                par("frete", "± Frete (parte da conta)", "frete", sinal=-1),
                 par("ajustes", "± Ajustes da TikTok", "ajustes", so_se_tem=True),
                 par("outros", "± Outros", "outros", so_se_tem=True),
                 linha(
@@ -2117,9 +2119,9 @@ def _comparativo(
             linhas = [x for x in candidatas if x is not None]
         else:
             linhas = [
-                linha("produtos", "Produtos (após desconto da loja)", n(v.get("valor")), None),
+                linha("produtos", "Produtos (após desconto da conta)", n(v.get("valor")), None),
                 linha("tarifa", "− Taxas da TikTok", n(v.get("tarifa")), None),
-                linha("frete", "± Frete (parte da loja)", n(v.get("frete")), None),
+                linha("frete", "± Frete (parte da conta)", n(v.get("frete")), None),
                 linha(
                     "depois",
                     "± Depois da liquidação (estornos, ajustes)",
@@ -2195,12 +2197,12 @@ def _comparativo(
                 ),
                 linha(
                     "frete",
-                    "± Subtotal de frete (parte da loja)",
+                    "± Subtotal de frete (parte da conta)",
                     pv.get("frete_loja"),
                     real(sh["frete_loja"]),
                 ),
                 linha(
-                    "cupom", "− Cupons e descontos da loja", pv.get("cupons"), real(sh["cupons"])
+                    "cupom", "− Cupons e descontos da conta", pv.get("cupons"), real(sh["cupons"])
                 ),
                 linha(
                     "tarifa",
@@ -2256,8 +2258,8 @@ def _comparativo(
                 n(v.get("tarifa")),
                 real(v.get("tarifa")),
             ),
-            linha("frete", "− Frete (parte da loja)", n(v.get("frete")), real(v.get("frete"))),
-            linha("cupom", "− Cupom / desconto da loja", n(v.get("cupom")), real(v.get("cupom"))),
+            linha("frete", "− Frete (parte da conta)", n(v.get("frete")), real(v.get("frete"))),
+            linha("cupom", "− Cupom / desconto da conta", n(v.get("cupom")), real(v.get("cupom"))),
             linha(
                 "depois",
                 "± Depois da liberação (estornos, ajustes)",
@@ -2333,7 +2335,7 @@ def _comparativo(
         ),
         linha(
             "parcelamento",
-            "dos quais taxa de parcelamento da loja",
+            "dos quais taxa de parcelamento da conta",
             None,
             parcelamento_loja,
             compara=False,
@@ -2353,7 +2355,7 @@ def _comparativo(
             n(v.get("frete_cobrado")),
             frete_real,
         ),
-        linha("cupom", "− Cupom da loja", n(v.get("cupom")), n(e.get("cupom"))),
+        linha("cupom", "− Cupom da conta", n(v.get("cupom")), n(e.get("cupom"))),
         linha(
             "outros_descontos",
             "− Outros descontos no extrato (impostos, taxas avulsas — "
@@ -2404,7 +2406,7 @@ def _comparativo(
         "real_rotulo": "extrato + fatura",
         "rodape": (
             (
-                f"frete líquido pra loja {fl:.2f} (frete inteiro − o que o comprador pagou) · "
+                f"frete líquido pra conta {fl:.2f} (frete inteiro − o que o comprador pagou) · "
                 if fl is not None
                 else ""
             )
@@ -2571,7 +2573,7 @@ _COLUNAS_XLSX = [
     ("Pedido Bling", "pedido_bling"),
     ("Venda ML", "numeroloja"),
     ("Pack", "pack_id"),
-    ("Loja", "conta"),
+    ("Conta", "conta"),
     ("Bling total", "bling_total"),
     ("Venda valor", "venda_valor"),
     ("Tarifa", "venda_tarifa"),
@@ -4915,7 +4917,7 @@ async def montar_resumo(session: AsyncSession, dia: date | None = None) -> dict[
         if sem_venda:
             problemas.append(f"{sem_venda} venda(s) não lida(s) com dinheiro")
         if fora_da_loja:
-            problemas.append(f"{fora_da_loja} pedido(s) que saíram da loja")
+            problemas.append(f"{fora_da_loja} pedido(s) que saíram da conta")
         if estornados:
             problemas.append(f"{estornados} estornado(s) depois")
         if em_disputa:
@@ -5168,7 +5170,7 @@ async def montar_resumo(session: AsyncSession, dia: date | None = None) -> dict[
                 {
                     "gravidade": "warn",
                     "loja": loja.conta,
-                    "titulo": f"{loja.conta} · {fora_da_loja} pedido(s) que saíram da loja",
+                    "titulo": f"{loja.conta} · {fora_da_loja} pedido(s) que saíram da conta",
                     "detalhe": "apagado ou mudou de loja no Bling: finalizar ou religar as linhas",
                     "acao": "pedidos",
                     "filtro": {"situacao": "fora_da_loja", "etapa": "pendencia,reaberto"},

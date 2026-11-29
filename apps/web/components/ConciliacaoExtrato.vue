@@ -201,7 +201,7 @@ async function marcar(body: Record<string, unknown>) {
     const d = e?.data?.detail
     toasts.error?.(
       d?.code === 'pedido_bling_nao_encontrado'
-        ? `pedido ${d.pedido} não é desta loja`
+        ? `pedido ${d.pedido} não é desta conta`
         : d?.code === 'dia_fechado'
           ? `dia ${fmtDia(d.dia + 'T12:00:00')} fechado por ${d.por}: reabra pra mexer`
           : d?.mensagem || d?.code || 'não consegui salvar',

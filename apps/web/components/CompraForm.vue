@@ -531,12 +531,12 @@ const podeEditar = computed(() => tela.canEdit.value)
             <p class="text-xs text-muted-foreground">Faturamento de {{ fmtMes(form.mes) }}</p>
             <p class="text-xl font-semibold tabular-nums">{{ fmtBrl(fat.valor) }}</p>
             <p class="text-xs text-muted-foreground">
-              {{ plural(fat.pedidos, 'pedido', 'pedidos') }} em {{ plural(fat.lojas.length, 'loja', 'lojas') }}
-              (as lojas com o CNPJ da empresa, mesma conta da aba Faturamento)
+              {{ plural(fat.pedidos, 'pedido', 'pedidos') }} em {{ plural(fat.lojas.length, 'conta', 'contas') }}
+              (as contas com o CNPJ da empresa, mesmo cálculo da aba Faturamento)
             </p>
           </template>
           <p v-else-if="fat" class="text-amber-600 dark:text-amber-400">
-            Essa empresa não tem loja com o CNPJ dela em Cadastros › Lojas: o faturamento não aparece. Use a quantidade direto.
+            Essa empresa não tem conta com o CNPJ dela em Cadastros › Contas: o faturamento não aparece. Use a quantidade direto.
           </p>
           <p v-else class="text-muted-foreground">Não deu para ler o faturamento agora.</p>
         </div>

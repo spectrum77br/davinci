@@ -222,7 +222,7 @@ async function renderizarPainel(props) {
   assert.doesNotMatch(html, /<h1>Notas fiscais<\/h1>/)
   assert.match(html, /Pedidos enviados com as duas notas fiscais de cada envio/)
   // As mesmas colunas, com XML · PDF no lugar de XML.
-  for (const col of ['Data envio', 'Pedido Bling', 'Pedido Marketplace', 'Loja', 'SKU', 'Produto', 'Nome', 'CNPJ', 'Emissão', 'Impressão', 'Imprimir']) {
+  for (const col of ['Data envio', 'Pedido Bling', 'Pedido Marketplace', 'Conta', 'SKU', 'Produto', 'Nome', 'CNPJ', 'Emissão', 'Impressão', 'Imprimir']) {
     assert.ok(html.includes(`>${col}</th>`), `coluna ${col}`)
   }
   assert.equal((html.match(/>XML · PDF<\/th>/g) || []).length, 2, 'XML · PDF nos dois grupos (embalagem e produto)')

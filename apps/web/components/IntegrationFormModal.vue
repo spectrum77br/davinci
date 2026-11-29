@@ -99,7 +99,7 @@ const PLATFORM_SPECS: Record<Platform, PlatformSpec> = {
     hint: {
       tone: 'temu',
       lines: [
-        '**Temu:** App Key e App Secret ficam no app da loja em partner.temu.com.',
+        '**Temu:** App Key e App Secret ficam no app da conta em partner.temu.com.',
         'O Access Token sai do Seller Center (Gerenciamento de autorização). Brasil usa a região global (padrão).',
         'Salvar não envia estoque: o envio é ligado à parte pelo administrador em Integrações. Trocar o token desliga o envio até testar de novo.',
       ],
@@ -118,7 +118,7 @@ const PLATFORM_SPECS: Record<Platform, PlatformSpec> = {
       tone: 'info',
       lines: [
         '**Magalu:** não precisa colar credenciais — o app OAuth é compartilhado.',
-        'Salve a integração (nome + loja) e clique em **Autorizar no Magalu** na página de Integrações para logar no ID Magalu e conceder acesso à sua loja.',
+        'Salve a integração (nome + conta) e clique em **Autorizar no Magalu** na página de Integrações para logar no ID Magalu e conceder acesso à sua conta.',
       ],
     },
     fields: [],
@@ -129,15 +129,15 @@ const PLATFORM_SPECS: Record<Platform, PlatformSpec> = {
     hint: {
       tone: 'info',
       lines: [
-        '**Carrefour:** selecione a loja e informe a chave da API e o ID dessa loja no portal Carrefour.',
-        'Esta conexão permite testar o acesso e consultar os anúncios. Depois de salvar, habilite o envio de estoque e de preços separadamente para cada loja na página **Integrações**.',
+        '**Carrefour:** selecione a conta e informe a chave da API e o ID dessa conta no portal Carrefour.',
+        'Esta conexão permite testar o acesso e consultar os anúncios. Depois de salvar, habilite o envio de estoque e de preços separadamente para cada conta na página **Integrações**.',
         'O envio exige anúncios vinculados aos produtos correspondentes no Bling. O estoque é conferido no Bling antes de cada envio.',
-        'O ID da loja fica fixo após salvar. Cada conta Carrefour precisa de sua própria integração.',
+        'O ID da conta fica fixo após salvar. Cada conta Carrefour precisa de sua própria integração.',
       ],
     },
     fields: [
       { key: 'api_key', label: 'Chave da API', type: 'password', required: true },
-      { key: 'shop_id', label: 'ID da loja (Shop ID)', placeholder: 'Número da loja no Carrefour', required: true, createOnly: true },
+      { key: 'shop_id', label: 'ID da conta (Shop ID)', placeholder: 'Número da conta no Carrefour', required: true, createOnly: true },
     ],
   },
 }
@@ -269,12 +269,12 @@ const requiredOk = computed(() => {
 })
 
 const CARREFOUR_ERRORS: Record<string, string> = {
-  carrefour_store_required: 'Selecione a loja Carrefour que deseja conectar.',
-  integration_store_platform_mismatch: 'A loja selecionada precisa ser do Carrefour.',
+  carrefour_store_required: 'Selecione a conta Carrefour que deseja conectar.',
+  integration_store_platform_mismatch: 'A conta selecionada precisa ser do Carrefour.',
   carrefour_api_key_required: 'Informe a chave da API do Carrefour.',
   carrefour_api_key_invalid: 'A chave da API contém caracteres inválidos.',
-  carrefour_shop_id_invalid: 'Informe o ID numérico da loja no Carrefour.',
-  carrefour_shop_id_immutable: 'O ID da loja não pode ser alterado nesta integração.',
+  carrefour_shop_id_invalid: 'Informe o ID numérico da conta no Carrefour.',
+  carrefour_shop_id_immutable: 'O ID da conta não pode ser alterado nesta integração.',
   carrefour_credentials_invalid: 'Confira os campos da integração Carrefour.',
   temu_credentials_invalid: 'Confira os campos da integração Temu (App Key, App Secret, Access Token e Região).',
   temu_region_invalid: 'Região da Temu inválida: use global (Brasil), us ou eu.',
@@ -353,7 +353,7 @@ function close() {
         </div>
 
         <div v-if="!lockStore && !isEdit">
-          <Label>Loja <span class="text-xs text-muted-foreground">{{ draft.platform === 'carrefour' ? '(obrigatória)' : '(opcional)' }}</span></Label>
+          <Label>Conta <span class="text-xs text-muted-foreground">{{ draft.platform === 'carrefour' ? '(obrigatória)' : '(opcional)' }}</span></Label>
           <select v-model="draft.store_id" class="w-full border rounded px-2 py-1 bg-background">
             <option value="">— nenhuma —</option>
             <option v-for="s in eligibleStores" :key="s.id" :value="s.id">

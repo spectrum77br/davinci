@@ -228,7 +228,7 @@ async function principal() {
     assert.match(ras, /data-lacuna>transportadora</)
     assert.match(ras, /data-agente-responde>agente responde</)
     assert.doesNotMatch(ras, /precisa_humano/, 'a marca vira o selo')
-    assert.match(ras, />todas as lojas</)
+    assert.match(ras, />todas as contas</)
     assert.match(ras, /prioridade 50/)
     assert.match(ras, /data-quem-editou>editada por Ana em 12\/11</)
     assert.match(ras, />#2</, 'o nº no manual inteiro (reembolso é o #1)')

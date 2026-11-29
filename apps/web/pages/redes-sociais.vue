@@ -436,11 +436,11 @@ function partnerIdOuNull(v: string | number | null | undefined): number | null {
 // Códigos do fluxo da Shopee (iniciar + retorno). Só desta tela.
 const SHOPEE_ERROS: Record<string, string> = {
   conta_nao_e_shopee: 'esta conta não é de Shopee Vídeo',
-  conta_sem_loja: 'escolha a loja Shopee da conta e salve antes de autorizar',
-  loja_nao_e_shopee: 'a loja escolhida não é uma integração Shopee',
-  loja_so_para_shopee: 'loja só existe em conta de Shopee Vídeo',
-  loja_ja_tem_conta_shopee: 'essa loja já tem uma conta de Shopee Vídeo',
-  loja_sem_shop_id: 'a integração da loja não tem o shop_id — reconecte a loja em Integrações',
+  conta_sem_loja: 'escolha a conta Shopee e salve antes de autorizar',
+  loja_nao_e_shopee: 'a conta escolhida não é uma integração Shopee',
+  loja_so_para_shopee: 'a conta Shopee só vale para Shopee Vídeo',
+  loja_ja_tem_conta_shopee: 'essa conta Shopee já tem um Shopee Vídeo cadastrado',
+  loja_sem_shop_id: 'a integração da conta não tem o shop_id — reconecte a conta em Integrações',
   conta_sem_app_shopee: 'digite o Partner ID e a Partner Key do app de vídeo',
   partner_incompleto: 'preencha o Partner ID E a Partner Key (os dois são do mesmo app)',
   partner_key_invalida: 'a Partner Key não confere com o Partner ID — cole a chave live inteira do app de vídeo, sem espaços',
@@ -450,25 +450,25 @@ const SHOPEE_ERROS: Record<string, string> = {
   state_consumed: 'esse link de autorização já foi usado — clique em Autorizar na Shopee de novo',
   state_expired: 'o link de autorização venceu (10 min) — clique em Autorizar na Shopee de novo',
   sem_code: 'a Shopee voltou sem o código de autorização — tente de novo',
-  loja_errada: 'a Shopee autorizou OUTRA loja — entre com o login principal da loja certa',
-  autorizacao_sem_user_id: 'a Shopee não devolveu o usuário da loja — confira se o app é o de vídeo',
-  autorizacao_ambigua: 'a Shopee devolveu mais de um usuário — autorize de novo pela loja',
+  loja_errada: 'a Shopee autorizou OUTRA conta — entre com o login principal da conta certa',
+  autorizacao_sem_user_id: 'a Shopee não devolveu o usuário da conta — confira se o app é o de vídeo',
+  autorizacao_ambigua: 'a Shopee devolveu mais de um usuário — autorize de novo pela conta',
   autorizacao_sem_token: 'a Shopee não devolveu os tokens — tente de novo',
   troca_recusada: 'a Shopee recusou o código — tente de novo (o código vale 10 min, uma vez)',
   partner_e_da_integracao:
-    'esse é o app da INTEGRAÇÃO da loja (pedidos/estoque), não o de vídeo — use o Partner ID e a Partner Key do app DaVinci Videos',
+    'esse é o app da INTEGRAÇÃO da conta (pedidos/estoque), não o de vídeo — use o Partner ID e a Partner Key do app DaVinci Videos',
   partner_key_vencida: 'a Partner Key do app de vídeo venceu — gere outra no Console da Shopee e digite de novo',
   app_invalido:
     'a Shopee recusou o app — confira se o Partner ID/Key são do app de vídeo (Shopee Video Management) e se ele está live',
   shopee_sem_resposta: 'a Shopee não respondeu na troca do código — clique em Autorizar na Shopee de novo',
-  loja_nao_confirmada: 'a Shopee não confirmou de que loja é a autorização — entre com o login principal da loja (não a conta principal)',
+  loja_nao_confirmada: 'a Shopee não confirmou de que conta é a autorização — entre com o login principal da própria conta Shopee, não pela Conta Principal',
   conta_shopee_reautorizar: 'a autorização da Shopee venceu — clique em autorizar de novo',
 }
 
 // `?shopee=ok|erro&code=…` da volta da autorização → aviso pra tela.
 function shopeeRetorno(q: Record<string, unknown> | null | undefined): { ok: boolean; texto: string } | null {
   const v = String(q?.shopee ?? '')
-  if (v === 'ok') return { ok: true, texto: 'Loja autorizada no app de vídeo da Shopee.' }
+  if (v === 'ok') return { ok: true, texto: 'Conta autorizada no app de vídeo da Shopee.' }
   if (v === 'erro') {
     const code = String(q?.code ?? '')
     return { ok: false, texto: SHOPEE_ERROS[code] || code || 'a autorização não foi concluída' }
@@ -980,7 +980,7 @@ async function saveRede() {
     return
   }
   if (formDeLoja.value && !form.value.integration_id) {
-    modalErr.value = 'escolha a loja Shopee da conta (o vídeo sai dentro dela)'
+    modalErr.value = 'escolha a conta Shopee (o vídeo sai dentro dela)'
     return
   }
   saving.value = true
@@ -1190,8 +1190,8 @@ const conexaoPlataformaLabel = computed(() => {
 const tokenPillTitle = computed(() => {
   const rede = modal.value?.rede
   if (rede && PLATAFORMAS_DE_LOJA.includes(rede.plataforma as Plataforma)) {
-    if (!rede.has_token) return 'sem autorização da loja — o robô não publica sozinho nesta conta'
-    return 'a loja autorizou o app de vídeo; o acesso renova sozinho e fica cifrado no servidor'
+    if (!rede.has_token) return 'sem autorização da conta Shopee — o robô não publica sozinho'
+    return 'a conta autorizou o app de vídeo; o acesso renova sozinho e fica cifrado no servidor'
   }
   if (!rede?.has_token) return 'sem credencial — o robô não publica sozinho nesta conta'
   const partes = ['a credencial fica cifrada no servidor e não é exibida']
@@ -1814,20 +1814,20 @@ await load()
           <!-- Shopee Vídeo: a conta é DE UMA loja — o vídeo sai dentro dela, com
                o anúncio dela, e a autorização da Shopee é conferida contra ela. -->
           <div v-if="formDeLoja" class="col-span-2">
-            <Label>Loja Shopee *</Label>
+            <Label>Conta Shopee *</Label>
             <select
               v-model="form.integration_id"
               :disabled="!canEdit"
               class="w-full h-10 border rounded-md px-2 text-sm bg-background"
             >
-              <option value="">— escolha a loja —</option>
+              <option value="">— escolha a conta —</option>
               <option v-for="l in lojasShopee" :key="l.id" :value="l.id">
                 {{ l.arquivada ? `${l.nome} (arquivada)` : l.nome }}
               </option>
             </select>
             <p class="text-[11px] text-muted-foreground mt-0.5">
-              o vídeo sai dentro desta loja, vinculado ao anúncio avulso do aparelho. Trocar a loja derruba a
-              autorização.
+              o vídeo sai dentro desta conta Shopee, vinculado ao anúncio avulso do aparelho. Trocar a conta Shopee
+              derruba a autorização.
             </p>
           </div>
           <div>
@@ -1961,7 +1961,7 @@ await load()
                     size="sm"
                     variant="outline"
                     :disabled="saving || !modal.rede.integration_id"
-                    :title="modal.rede.integration_id ? 'abre o login da loja na Shopee' : 'escolha a loja e salve antes'"
+                    :title="modal.rede.integration_id ? 'abre o login da conta na Shopee' : 'escolha a conta Shopee e salve antes'"
                     @click="abrirShopee"
                   >
                     <Plug class="size-4 mr-1" /> {{ modal.rede.has_token ? 'autorizar de novo' : 'Autorizar na Shopee' }}
@@ -1998,7 +1998,7 @@ await load()
             </label>
             <p v-if="form.postagem_auto && !modal.rede.has_token" class="text-[11px] text-amber-600 dark:text-amber-400">
               {{ redeDeLoja
-                ? 'ligado, mas a loja ainda não autorizou o app de vídeo — clique em Autorizar na Shopee.'
+                ? 'ligado, mas a conta ainda não autorizou o app de vídeo — clique em Autorizar na Shopee.'
                 : 'ligado, mas sem credencial — conecte o token para o robô conseguir publicar.' }}
             </p>
             <p
@@ -2009,7 +2009,7 @@ await load()
             </p>
             <p v-if="redeDeLoja" class="text-[11px] text-muted-foreground">
               Shopee Vídeo: só sai vídeo aprovado, de 3 a 60 s, 720p ou mais (outro codec, como o HEVC do iPhone, é
-              convertido pra H.264 sozinho; HDR fica de fora), vinculado ao anúncio do aparelho nesta loja (avulso ou
+              convertido pra H.264 sozinho; HDR fica de fora), vinculado ao anúncio do aparelho nesta conta Shopee (avulso ou
               kit com acessório), ativo e com estoque — o vídeo sem anúncio aqui é pulado. A legenda sai curta
               (até 150, sem WhatsApp) e com o selo de conteúdo feito por IA.
             </p>
@@ -2234,7 +2234,7 @@ await load()
           <Plug class="size-4 text-muted-foreground shrink-0" />
           <h2 class="text-base font-semibold">Autorizar na Shopee</h2>
           <span class="text-xs text-muted-foreground truncate">
-            {{ shopeeAut.rede.integration_nome || 'loja' }} · Shopee Vídeo
+            {{ shopeeAut.rede.integration_nome || 'conta' }} · Shopee Vídeo
           </span>
           <Button class="ml-auto" size="sm" variant="ghost" :disabled="autorizando" @click="fecharShopee">
             <X class="size-4" />
@@ -2244,7 +2244,7 @@ await load()
         <p class="text-[11px] text-muted-foreground">
           Use o app de <strong>vídeo</strong> da Open Platform (Shopee Video Management — "DaVinci Videos"), não o da
           integração de pedidos. Depois de clicar em <strong>Ir para a Shopee</strong>, entre com o
-          <strong>login principal</strong> da loja (subconta não autoriza) e escolha 365 dias.
+          <strong>login principal</strong> da conta Shopee (subconta não autoriza) e escolha 365 dias.
           <template v-if="shopeeAut.rede.shopee_app_configurado">
             O app já está salvo nesta conta — deixe os campos em branco para autorizar de novo com ele.
           </template>

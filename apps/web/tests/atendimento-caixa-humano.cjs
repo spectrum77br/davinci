@@ -539,8 +539,8 @@ async function lista() {
   ]
   const resumoAuto = { ...RESUMO_LISTA, canais: canaisAuto, flags: { humano_ativa: true, humano_modos: ['auto'] } }
   html = await renderizarLista({ itens, resumo: resumoAuto, caixa: 'humano', filtros: filtros({ filtro: 'aguardando' }) })
-  assert.match(html, /data-dica-humano[^>]*>\s*Só as lojas no Automático: o que a IA não pode responder \(ou não respondeu em 10 min\) e falta responder, a mais recente em cima — respondeu, sai daqui\./)
-  assert.match(html, /title="Só o que falta responder e a IA não pode responder \([^"]*\), nas lojas no Automático — respondeu, sai daqui"/)
+  assert.match(html, /data-dica-humano[^>]*>\s*Só as contas no Automático: o que a IA não pode responder \(ou não respondeu em 10 min\) e falta responder, a mais recente em cima — respondeu, sai daqui\./)
+  assert.match(html, /title="Só o que falta responder e a IA não pode responder \([^"]*\), nas contas no Automático — respondeu, sai daqui"/)
   // "todos" no servidor (null): o texto de sempre.
   html = await renderizarLista({ itens, resumo: { ...resumoAuto, flags: { humano_ativa: true, humano_modos: null } }, caixa: 'humano', filtros: filtros({ filtro: 'aguardando' }) })
   assert.match(html, /data-dica-humano[^>]*>\s*Só o que a IA não pode responder \(ou não respondeu em 10 min\) e falta responder, a mais recente em cima — respondeu, sai daqui\./)
@@ -551,31 +551,31 @@ async function lista() {
   // Vazia porque NENHUMA loja está no Automático: diz isso e aponta "Lojas e modo".
   const semAuto = { ...resumoAuto, humano: 0, canais: canaisAuto.map((c) => ({ ...c, modo: 'observar' })) }
   html = await renderizarLista({ itens: [], resumo: semAuto, caixa: 'humano', filtros: filtros({ filtro: 'aguardando' }) })
-  assert.match(html, /Nenhuma loja está no Automático — a Caixa Humano só mostra as lojas no Automático\./)
-  assert.match(html, /<button[^>]*data-abrir-lojas[^>]*>ver em Lojas e modo<\/button>/)
+  assert.match(html, /Nenhuma conta está no Automático — a Caixa Humano só mostra as contas no Automático\./)
+  assert.match(html, /<button[^>]*data-abrir-lojas[^>]*>ver em Contas e modo<\/button>/)
   // … e manda a página abrir a aba (o mesmo `abrirAba` da conversa).
   assert.match(listaSfc.descriptor.template.content, /data-abrir-lojas @click="emit\('abrirAba', 'lojas'\)"/)
   // Nem com um filtro do menu o motivo some (o "tirar o filtro" fica junto).
   html = await renderizarLista({ itens: [], resumo: semAuto, caixa: 'humano', filtros: filtros({ filtro: 'vencidas' }) })
-  assert.match(html, /Nenhuma loja está no Automático/)
-  assert.match(html, />ver em Lojas e modo</)
+  assert.match(html, /Nenhuma conta está no Automático/)
+  assert.match(html, />ver em Contas e modo</)
   assert.match(html, />tirar o filtro</)
   // A loja escolhida na barra fora do Automático: diz que é ela.
   html = await renderizarLista({ itens: [], resumo: resumoAuto, caixa: 'humano', filtros: filtros({ filtro: 'aguardando', plataforma: 'ml', integration_id: 'i-ml' }) })
-  assert.match(html, /Esta loja não está no Automático — a Caixa Humano só mostra as lojas no Automático\./)
-  assert.match(html, />ver em Lojas e modo</)
+  assert.match(html, /Esta conta não está no Automático — a Caixa Humano só mostra as contas no Automático\./)
+  assert.match(html, />ver em Contas e modo</)
   // A PLATAFORMA escolhida (no topo) sem loja no Automático: diz que é ela —
   // não "Nada esperando uma pessoa" (o revisor, 14/10/2026: ML, TikTok,
   // Magalu e Amazon em Observar).
   html = await renderizarLista({ itens: [], resumo: resumoAuto, caixa: 'humano', filtros: filtros({ filtro: 'aguardando', plataforma: 'ml', plataforma_topo: 'ml' }) })
-  assert.match(html, /Nenhuma loja do Mercado Livre está no Automático — a Caixa Humano só mostra as lojas no Automático\./)
+  assert.match(html, /Nenhuma conta do Mercado Livre está no Automático — a Caixa Humano só mostra as contas no Automático\./)
   assert.doesNotMatch(html, /Nada esperando uma pessoa/)
-  assert.match(html, /<button[^>]*data-abrir-lojas[^>]*>ver em Lojas e modo<\/button>/)
+  assert.match(html, /<button[^>]*data-abrir-lojas[^>]*>ver em Contas e modo<\/button>/)
   // … sem loja nenhuma dela (TikTok) e no grupo Redes também.
   html = await renderizarLista({ itens: [], resumo: resumoAuto, caixa: 'humano', filtros: filtros({ filtro: 'aguardando', plataforma: 'tiktok', plataforma_topo: 'tiktok' }) })
-  assert.match(html, /Nenhuma loja do TikTok está no Automático/)
+  assert.match(html, /Nenhuma conta do TikTok está no Automático/)
   html = await renderizarLista({ itens: [], resumo: resumoAuto, caixa: 'humano', filtros: filtros({ filtro: 'aguardando', plataforma: 'instagram,facebook', plataforma_topo: 'instagram,facebook' }) })
-  assert.match(html, /Nenhuma loja do Instagram ou do Facebook está no Automático/)
+  assert.match(html, /Nenhuma conta do Instagram ou do Facebook está no Automático/)
   // A plataforma COM loja no Automático, vazia: a boa notícia, sem o link.
   html = await renderizarLista({ itens: [], resumo: resumoAuto, caixa: 'humano', filtros: filtros({ filtro: 'aguardando', plataforma: 'shopee', plataforma_topo: 'shopee' }) })
   assert.match(html, /Nada esperando uma pessoa agora/)
@@ -590,9 +590,9 @@ async function lista() {
   assert.match(html, /title="Caixa Humano — a IA não responde esta:\n• Reclamação aberta" data-selo-humano/)
   // A API antiga (sem os modos): nada disso — e na Caixa, nunca.
   html = await renderizarLista({ itens: [], resumo: { ...semAuto, flags: { humano_ativa: true } }, caixa: 'humano', filtros: filtros({ filtro: 'aguardando' }) })
-  assert.doesNotMatch(html, /Nenhuma loja está|data-abrir-lojas/)
+  assert.doesNotMatch(html, /Nenhuma conta está|data-abrir-lojas/)
   html = await renderizarLista({ itens: [], resumo: semAuto, filtros: filtros() })
-  assert.doesNotMatch(html, /Nenhuma loja está|data-abrir-lojas|data-dica-humano/)
+  assert.doesNotMatch(html, /Nenhuma conta está|data-abrir-lojas|data-dica-humano/)
 
   // O menu e a volta do filtro (o código de verdade).
   const setup = listaSfc.descriptor.scriptSetup.content
@@ -617,7 +617,7 @@ async function numeros() {
   let html = await renderizar(lojasSfc, { resumo: RESUMO_LISTA, filtros: filtros(), numero: 'humano' })
   assert.match(html, /data-lojas-todas>[\s\S]*?Todas<\/span><span[^>]*>5<\/span>/)
   assert.deepEqual(bolinhas(html).filter(([n]) => n !== 'Todas'), [['atv', '4'], ['poofy', '1']])
-  assert.match(html, /title="Todas as lojas — 5 esperando uma pessoa \(a IA não pode responder\)"/)
+  assert.match(html, /title="Todas as contas — 5 esperando uma pessoa \(a IA não pode responder\)"/)
   assert.match(html, /4 na Caixa Humano \(a IA não pode responder\)/)
   // Na Caixa: o "falta responder".
   html = await renderizar(lojasSfc, { resumo: RESUMO_LISTA, filtros: filtros() })
@@ -673,7 +673,7 @@ async function numeros() {
   assert.match(faixa, /data-faixa-humano-alternar[\s\S]*?<span>\{\{ faixaHumano\(conversa\.humano\)\.nome \}\}<\/span>\s*<\/button>/)
   assert.match(faixa, /data-faixa-humano-corpo>— \{\{ faixaHumano\(conversa\.humano\)\.frase \}\}: \{\{ rotulosHumano\(conversa\.humano\)\.join\(' · '\) \}\}<\/span>/)
   assert.match(faixa, /:title="conversa\.humano\.na_caixa === false \? tituloForaDaCaixaHumano : undefined"/)
-  assert.match(conversaSfc.descriptor.scriptSetup.content, /A loja desta conversa não está \$\{modos \? textoModosHumano\(modos\) : 'nos modos da Caixa Humano'\}: ela não aparece na Caixa Humano \(mude em Lojas e modo\)\./)
+  assert.match(conversaSfc.descriptor.scriptSetup.content, /A conta desta conversa não está \$\{modos \? textoModosHumano\(modos\) : 'nos modos da Caixa Humano'\}: ela não aparece na Caixa Humano \(mude em Contas e modo\)\./)
   // Logo abaixo do cabeçalho, antes das outras faixas.
   assert.ok(tpl.indexOf('data-faixa-humano') < tpl.indexOf('<!-- faixas: bloqueio, janela, fechada'))
   assert.match(conversaSfc.descriptor.scriptSetup.content, /^ {2}rotulosHumano,$/m)

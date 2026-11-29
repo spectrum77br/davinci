@@ -150,7 +150,7 @@ async function principal() {
     assert.match(pagina, /<UsuarioLojasAtendimento :user-id="userId" :is-admin-user="isAdminUser" \/>/)
     // A Caixa de quem não é admin e não tem loja diz o porquê (e a aba E-mail é só de admin).
     const caixa = web('pages/atendimento.vue')
-    assert.match(caixa, /v-if="naCaixa && !ehAdmin && resumo && !resumo\.lojas\.length"[\s\S]*?data-sem-lojas[\s\S]*?Usuários › Lojas no atendimento/)
+    assert.match(caixa, /v-if="naCaixa && !ehAdmin && resumo && !resumo\.lojas\.length"[\s\S]*?data-sem-lojas[\s\S]*?Usuários › Contas no atendimento/)
     assert.match(caixa, /const veAbaEmail = computed\(\(\) => ehAdmin\.value \|\| podeVerAbaEmail\.value \|\| podeLerCaixaEmail\.value\)/)
     // A Amazon só de e-mail ("amazon:vr", 30/10/2026) é loja: a linha leva as caixas de e-mail.
     const L = requerer('~/components/AtendimentoLojas.vue')
@@ -217,7 +217,7 @@ async function principal() {
     })
     // Fechado: nada carregado, o botão de carregar à mostra.
     let html = await m.html()
-    assert.match(html, /Lojas no atendimento/)
+    assert.match(html, /Contas no atendimento/)
     assert.match(html, /data-carregar-lojas/)
     assert.doesNotMatch(html, /data-aviso-admin/)
     assert.equal(m.chamadas.length, 0, 'só carrega ao abrir')
@@ -240,7 +240,7 @@ async function principal() {
     assert.deepEqual(gravado, { chaves: [...LOJAS[2].chaves, VELHA].sort() })
     assert.equal(m.chamadas.at(-1).metodo, 'PUT')
     assert.equal(m.estado.mudou, false)
-    assert.equal(m.estado.mensagem, 'Lojas no atendimento salvas.')
+    assert.equal(m.estado.mensagem, 'Contas no atendimento salvas.')
 
     // Erro conhecido da API vira o texto da tela.
     const erroApi = Object.assign(new Error('x'), { data: { detail: { code: 'loja_desconhecida' } } })

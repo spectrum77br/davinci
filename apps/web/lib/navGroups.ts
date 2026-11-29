@@ -117,9 +117,9 @@ export function abasEmOrdemAZ(tabs: RouteTab[]): RouteTab[] {
 export const TABS_CADASTROS_GRUPO: RouteTab[] = abasEmOrdemAZ([
   // A tela Cadastros de antes (cadastros de fone, e-mail e servidor das lojas), uma sub-aba por
   // tipo (pages/cadastros/lojas.vue). O tipo domínio não tem sub-aba (fica guardado).
-  { to: '/cadastros/lojas-email', label: 'Lojas e-mail', resource: 'cadastro' },
-  { to: '/cadastros/lojas-celular', label: 'Lojas celular', resource: 'cadastro' },
-  { to: '/cadastros/lojas-servidor', label: 'Lojas servidor', resource: 'cadastro' },
+  { to: '/cadastros/lojas-email', label: 'Contas e-mail', resource: 'cadastro' },
+  { to: '/cadastros/lojas-celular', label: 'Contas celular', resource: 'cadastro' },
+  { to: '/cadastros/lojas-servidor', label: 'Contas servidor', resource: 'cadastro' },
   // Marcas e Redes Sociais (Eduardo, 15/09/2026): cadastro das marcas da
   // operação (INPI, domínio) e das contas por plataforma — que depois recebem
   // o envio automático de vídeos.
@@ -153,7 +153,7 @@ export const TABS_CADASTROS: RouteTab[] = abasEmOrdemAZ([
   // M-148: o grupo Cadastros (as 11 sub-abas de TABS_CADASTROS_GRUPO). O `to` é só o ponto de
   // partida: para cada pessoa a aba leva à primeira sub-aba que ela vê (allowedTabs).
   { to: '/cadastros', label: 'Cadastros', abas: TABS_CADASTROS_GRUPO },
-  { to: '/store-info', label: 'Lojas', resource: 'lojas_info' },
+  { to: '/store-info', label: 'Contas', resource: 'lojas_info' },
   { to: '/admin/segments', label: 'Segmentos', resource: 'segmentos' },
   // Padrões de e-mail por marca e canal (logo, assinatura, prévia, teste).
   { to: '/email-padroes', label: 'E-mails', resource: 'email_padroes' },

@@ -325,9 +325,9 @@ export const PLATAFORMAS_AUTOMACAO: { value: PlataformaAutomacao; nome: string }
 ]
 
 export const MODOS_AUTOMACAO: { value: ModoAutomacao; label: string; hint: string; cls: string }[] = [
-  { value: 'desligado', label: 'Desligado', hint: 'não roda nesta loja', cls: 'bg-muted text-muted-foreground' },
+  { value: 'desligado', label: 'Desligado', hint: 'não roda nesta conta', cls: 'bg-muted text-muted-foreground' },
   { value: 'simular', label: 'Simular', hint: 'modo seco: o DaVinci registra o que mandaria e compara com o Duoke — nada sai', cls: 'bg-sky-500/15 text-sky-700 dark:text-sky-300' },
-  { value: 'enviar', label: 'Enviar', hint: 'manda de verdade — só depois de desligar esta automação desta loja no Duoke', cls: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300' },
+  { value: 'enviar', label: 'Enviar', hint: 'manda de verdade — só depois de desligar esta automação desta conta no Duoke', cls: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300' },
 ]
 export function modoAutomacaoInfo(modo: string | null | undefined) {
   return MODOS_AUTOMACAO.find((m) => m.value === modo) ?? { value: (modo || '') as ModoAutomacao, label: modo || '—', hint: '', cls: 'bg-muted text-muted-foreground' }
@@ -363,7 +363,7 @@ export const POR_QUE_NAO_ENVIAR: Record<string, string> = {
   envio_geral_desligado: 'o envio geral pelo DaVinci está desligado (ATENDIMENTO_ENVIO_ATIVO)',
   campanha_sem_auto_reply: 'campanha da Shopee: só sai como resposta automática da Shopee — falta a confirmação (ATENDIMENTO_AUTOMACOES_SHOPEE_AUTO_REPLY) ou o envio por ela no DaVinci',
   shopee_mensagens_desligadas: 'a mensagem ao comprador da Shopee está desligada no servidor (SHOPEE_MENSAGENS_COMPRADOR)',
-  loja_sem_acesso: 'a leitura desta loja está sem acesso ou desligada',
+  loja_sem_acesso: 'a leitura desta conta está sem acesso ou desligada',
 }
 export function motivosEnviar(codigos: string[] | null | undefined): string[] {
   return (codigos || []).map((c) => POR_QUE_NAO_ENVIAR[c] || c)
@@ -384,8 +384,8 @@ export function tituloDisjuntor(em: string, motivo: string | null | undefined, q
 export const ERROS_AUTOMACAO: Record<string, string> = {
   ...Object.fromEntries(Object.entries(POR_QUE_NAO_ENVIAR).map(([k, v]) => [k, `Não dá para pôr em Enviar: ${v}.`])),
   sem_texto: 'Esta opção ainda não tem texto: fica desligada até o painel do Duoke dizer qual é.',
-  confirmar_duoke: 'Marque que você já desligou esta automação desta loja no Duoke.',
-  criterio_nao_passou: 'O critério da troca não passou nesta loja nos últimos 7 dias: marque que você sabe disso para trocar mesmo assim.',
+  confirmar_duoke: 'Marque que você já desligou esta automação desta conta no Duoke.',
+  criterio_nao_passou: 'O critério da troca não passou nesta conta nos últimos 7 dias: marque que você sabe disso para trocar mesmo assim.',
   texto_invalido: 'O texto não passa no validador',
   // A pública vale nas duas faixas da avaliação (29/10/2026: a 1–3★ também, "Automática, texto padrão").
   parte_invalida: 'A resposta pública só existe na resposta da avaliação.',
@@ -394,7 +394,7 @@ export const ERROS_AUTOMACAO: Record<string, string> = {
   condicao_invalida: 'Valor inválido numa condição.',
   automacao_nao_encontrada: 'Automação não encontrada (atualize a tela).',
   registro_nao_encontrado: 'Linha do registro não encontrada (fora da sua equipe, ou já saiu do registro).',
-  loja_nao_encontrada: 'Loja não encontrada (fora da sua equipe ou de outra plataforma).',
+  loja_nao_encontrada: 'Conta não encontrada (fora da sua equipe ou de outra plataforma).',
 }
 
 // As condições do catálogo (os interruptores e números de cada automação).
@@ -405,7 +405,7 @@ export const CONDICOES: Record<string, { label: string; unidade?: string; hint?:
   intervalo_h: { label: 'No máximo um a cada', unidade: 'h' },
   so_se_comprador_por_ultimo: { label: 'Só se a última fala for do comprador' },
   ciclo_dias: { label: 'O ciclo recomeça depois de', unidade: 'dias' },
-  so_quem_nunca_comprou: { label: 'Só para quem nunca comprou na loja' },
+  so_quem_nunca_comprou: { label: 'Só para quem nunca comprou na conta' },
   nao_se_pessoa_respondeu: { label: 'Não mandar se alguém da equipe já respondeu' },
   so_com_cartao_de_produto: { label: 'Só se o comprador mandou o cartão de um produto' },
   recomeca_no_cartao_depois_da_segunda: { label: 'Depois da de 26 h, o próximo cartão de produto abre outro ciclo', hint: 'como o Duoke (medido em 06/10): texto solto continua no ciclo de 7 dias' },
@@ -445,7 +445,7 @@ export const ESTADOS_REGISTRO: Record<string, { label: string; hint: string; cls
 }
 // O que o Duoke fez (catalogo.DUOKE_*).
 export const DUOKE_REGISTRO: Record<string, { label: string; hint: string }> = {
-  pendente: { label: 'conferindo', hint: 'esperando a leitura da loja passar da janela para saber se o Duoke mandou' },
+  pendente: { label: 'conferindo', hint: 'esperando a leitura da conta passar da janela para saber se o Duoke mandou' },
   mandou: { label: 'Duoke mandou', hint: 'o Duoke mandou a mesma automação' },
   nao_mandou: { label: 'Duoke não mandou', hint: 'a janela fechou sem a mensagem do Duoke' },
   nao_se_aplica: { label: '—', hint: 'não se compara com o Duoke' },
@@ -576,7 +576,7 @@ export function tituloConta(c: ContaAutomacao | null | undefined, tipo: string, 
   if (top.length) linhas.push(`Não mandaria por: ${top.map(([m, n]) => `${motivos[m] || m} (${n})`).join('; ')}`)
   // A troca vale pelo critério da LOJA nos últimos 7 dias (o selo da linha);
   // aqui é o critério aplicado ao período escolhido, só para ler.
-  linhas.push(c.pode_trocar ? `Critério em ${periodo}: passa (≥ 95%, 30 casos, 7 dias de dados, sem alerta) — a troca vale pelos últimos 7 dias de cada loja` : `Critério em ${periodo}: ainda não — ${(c.por_que_nao || []).join('; ')}`)
+  linhas.push(c.pode_trocar ? `Critério em ${periodo}: passa (≥ 95%, 30 casos, 7 dias de dados, sem alerta) — a troca vale pelos últimos 7 dias de cada conta` : `Critério em ${periodo}: ainda não — ${(c.por_que_nao || []).join('; ')}`)
   return linhas.join('\n')
 }
 
@@ -611,7 +611,7 @@ export function contarModos(lojas: Pick<LojaAutomacao, 'regra'>[]): Record<ModoA
 }
 export type Mostrar = 'todas' | 'ligadas' | 'duoke'
 export const MOSTRAR: { value: Mostrar; label: string }[] = [
-  { value: 'todas', label: 'todas as lojas' },
+  { value: 'todas', label: 'todas as contas' },
   { value: 'ligadas', label: 'só as ligadas (simular/enviar)' },
   { value: 'duoke', label: 'só onde o Duoke manda hoje' },
 ]
@@ -640,9 +640,9 @@ export function seloTroca(loja: Pick<LojaAutomacao, 'pode_trocar' | 'faltam_h'>)
   return loja.faltam_h > 0 ? `troca: ${textoFalta(loja.faltam_h)}` : 'troca: ainda não'
 }
 export function tituloTroca(loja: Pick<LojaAutomacao, 'pode_trocar' | 'por_que_nao_trocar'> & Partial<Pick<LojaAutomacao, 'faltam_h' | 'completa_em'>>, fmt: (iso: string) => string = (iso) => iso): string {
-  if (loja.pode_trocar) return 'Pronta para trocar nesta loja pelo critério dos últimos 7 dias (≥ 95% em 30 casos e 7 dias de dados, sem alerta; nas opções, a cobertura)'
+  if (loja.pode_trocar) return 'Pronta para trocar nesta conta pelo critério dos últimos 7 dias (≥ 95% em 30 casos e 7 dias de dados, sem alerta; nas opções, a cobertura)'
   const completa = loja.faltam_h && loja.completa_em ? ` (os 7 dias de dados completam ${fmt(loja.completa_em)})` : ''
-  return `Troca nesta loja (últimos 7 dias): ainda não — ${(loja.por_que_nao_trocar || []).join('; ') || 'sem conta'}${completa}`
+  return `Troca nesta conta (últimos 7 dias): ainda não — ${(loja.por_que_nao_trocar || []).join('; ') || 'sem cálculo'}${completa}`
 }
 // O botão "Simular nas lojas do Duoke" só tem o que fazer nas desligadas de lá.
 export function faltaSimularNoDuoke(lojas: Pick<LojaAutomacao, 'duoke_hoje' | 'regra'>[]): number {
@@ -654,7 +654,7 @@ export type ChipChave = { chave: string; texto: string; hint: string; tom: 'ok' 
 export function chipsDasChaves(ch: ChavesAutomacao | null | undefined, plataforma: string): ChipChave[] {
   if (!ch) return []
   const out: ChipChave[] = []
-  if (!ch.leitura_ativa) out.push({ chave: 'leitura', texto: 'Leitura das lojas desligada', hint: 'ATENDIMENTO_LEITURA_ATIVA: sem leitura, o motor não vê mensagem nova', tom: 'atencao' })
+  if (!ch.leitura_ativa) out.push({ chave: 'leitura', texto: 'Leitura das contas desligada', hint: 'ATENDIMENTO_LEITURA_ATIVA: sem leitura, o motor não vê mensagem nova', tom: 'atencao' })
   out.push(ch.motor_ativo
     ? { chave: 'motor', texto: 'Motor ligado', hint: 'ATENDIMENTO_AUTOMACOES_ATIVA: o motor roda a cada 2 min', tom: 'ok' }
     : { chave: 'motor', texto: 'Motor desligado', hint: 'ATENDIMENTO_AUTOMACOES_ATIVA desligada: nada é simulado nem enviado', tom: 'atencao' })
@@ -675,7 +675,7 @@ export function chipsDasChaves(ch: ChavesAutomacao | null | undefined, plataform
     if (!ch.shopee_mensagens_comprador) out.push({ chave: 'shopee_mensagens', texto: 'Mensagem ao comprador da Shopee desligada', hint: 'SHOPEE_MENSAGENS_COMPRADOR: nada da Shopee vai para Enviar', tom: 'neutro' })
   }
   out.push(ch.teto_dia > 0
-    ? { chave: 'teto', texto: `Teto: ${ch.teto_dia} por dia`, hint: 'ATENDIMENTO_AUTOMACOES_TETO_DIA: por loja e família (conversa/pedido), quando a regra não tem teto próprio', tom: 'neutro' }
+    ? { chave: 'teto', texto: `Teto: ${ch.teto_dia} por dia`, hint: 'ATENDIMENTO_AUTOMACOES_TETO_DIA: por conta e família (conversa/pedido), quando a regra não tem teto próprio', tom: 'neutro' }
     : { chave: 'teto', texto: 'Sem teto do dia', hint: 'ATENDIMENTO_AUTOMACOES_TETO_DIA = 0', tom: 'neutro' })
   return out
 }
@@ -911,7 +911,7 @@ export function versaoMudou(d: Pick<PreviaDavinci, 'versao_regra' | 'versao_da_l
 export function semDuoke(d: Pick<PreviaDuoke, 'estado' | 'janela_de' | 'janela_ate'>, fmt: (v: string) => string): string {
   const janela = d.janela_de && d.janela_ate ? ` (procurado de ${fmt(d.janela_de)} a ${fmt(d.janela_ate)})` : ''
   if (d.estado === 'nao_mandou') return `O Duoke não mandou${janela}.`
-  if (d.estado === 'pendente') return `Ainda conferindo: a leitura da loja não passou da janela${janela}.`
+  if (d.estado === 'pendente') return `Ainda conferindo: a leitura da conta não passou da janela${janela}.`
   if (d.estado === 'mandou') return 'O Duoke mandou, mas a mensagem não está mais na caixa do DaVinci.'
   return 'Não se compara com o Duoke.'
 }
@@ -1133,7 +1133,7 @@ function aoEscolherModo(aut: Automacao, loja: LojaAutomacao, ev: Event) {
   if (novo === 'enviar') {
     // A opção já vem desabilitada; isto é a segunda trava (a API é a terceira).
     if (!loja.pode_enviar) {
-      toasts.warning('Enviar está travado nesta loja', motivosEnviar(loja.por_que_nao_enviar))
+      toasts.warning('Enviar está travado nesta conta', motivosEnviar(loja.por_que_nao_enviar))
       return
     }
     pedindoEnviar.value = chaveLoja(aut, loja)
@@ -1142,7 +1142,7 @@ function aoEscolherModo(aut: Automacao, loja: LojaAutomacao, ev: Event) {
     criterioFalhou.value = null
     return
   }
-  if (atual === 'enviar' && !confirm(`Tirar "${aut.nome}" de ENVIAR em ${loja.loja}?\n\nO DaVinci para de mandar esta mensagem nesta loja. Se ela já foi desligada no Duoke, o comprador fica sem — religue no Duoke antes.`)) return
+  if (atual === 'enviar' && !confirm(`Tirar "${aut.nome}" de ENVIAR em ${loja.loja}?\n\nO DaVinci para de mandar esta mensagem nesta conta. Se ela já foi desligada no Duoke, o comprador fica sem — religue no Duoke antes.`)) return
   void mudarModo(aut, loja, novo)
 }
 async function confirmarEnviar(aut: Automacao, loja: LojaAutomacao) {
@@ -1164,11 +1164,11 @@ const simulando = ref<string | null>(null)
 async function simularNasLojasDoDuoke(aut: Automacao) {
   const n = faltaSimularNoDuoke(aut.lojas)
   if (!n || simulando.value) return
-  if (!confirm(`Ligar "${aut.nome}" em SIMULAR nas ${n} loja(s) onde o Duoke manda hoje e que estão desligadas aqui?\n\nModo seco: o DaVinci só registra o que mandaria e compara com o Duoke. Nada é enviado. Regra que já está em Simular ou Enviar não muda.`)) return
+  if (!confirm(`Ligar "${aut.nome}" em SIMULAR nas ${n} conta(s) onde o Duoke manda hoje e que estão desligadas aqui?\n\nModo seco: o DaVinci só registra o que mandaria e compara com o Duoke. Nada é enviado. Regra que já está em Simular ou Enviar não muda.`)) return
   simulando.value = aut.codigo
   try {
     const r = await api<SimularNasLojas>(`/api/atendimento/automacoes/${encodeURIComponent(aut.codigo)}/simular-nas-lojas-do-duoke`, { method: 'POST' })
-    toasts.success(`${aut.nome}: em simulação nas lojas do Duoke`, [`${r.criadas} criada(s), ${r.ligadas} ligada(s), ${r.mantidas} já estavam ligadas.`])
+    toasts.success(`${aut.nome}: em simulação nas contas do Duoke`, [`${r.criadas} criada(s), ${r.ligadas} ligada(s), ${r.mantidas} já estavam ligadas.`])
     await carregar(true)
   } catch (e: any) {
     const er = erroDaAutomacao(e, 'Não consegui ligar a simulação')
@@ -1472,9 +1472,9 @@ onMounted(() => {
       </div>
       <div class="relative w-full sm:w-52">
         <Search class="absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-        <input v-model="busca" class="h-9 w-full rounded-md border bg-background pl-8 pr-3 text-sm" placeholder="buscar loja…" aria-label="buscar loja" />
+        <input v-model="busca" class="h-9 w-full rounded-md border bg-background pl-8 pr-3 text-sm" placeholder="buscar conta…" aria-label="buscar conta" />
       </div>
-      <select v-model="mostrar" class="h-9 w-full rounded-md border bg-background px-2 text-sm sm:w-auto" aria-label="quais lojas mostrar">
+      <select v-model="mostrar" class="h-9 w-full rounded-md border bg-background px-2 text-sm sm:w-auto" aria-label="quais contas mostrar">
         <option v-for="m in MOSTRAR" :key="m.value" :value="m.value">{{ m.label }}</option>
       </select>
       <div class="flex w-full items-center gap-2 sm:ml-auto sm:w-auto">
@@ -1487,7 +1487,7 @@ onMounted(() => {
 
     <p v-if="travaGeral" class="flex items-start gap-1.5 text-xs text-muted-foreground" data-trava-geral>
       <Lock class="mt-px size-3.5 shrink-0" />
-      <span><span class="font-medium text-foreground">Enviar está travado em todas as lojas:</span> {{ travaGeral }}. Simular não manda nada — é para comparar com o Duoke.</span>
+      <span><span class="font-medium text-foreground">Enviar está travado em todas as contas:</span> {{ travaGeral }}. Simular não manda nada — é para comparar com o Duoke.</span>
     </p>
 
     <!-- carregando / erro / vazio -->
@@ -1501,8 +1501,8 @@ onMounted(() => {
     <EmptyState
       v-else-if="semLojas"
       :icon="Zap"
-      :title="`Nenhuma loja ${PLATAFORMAS_AUTOMACAO.find((p) => p.value === plataforma)?.nome || ''} na sua equipe`"
-      description="As automáticas aparecem por loja integrada (e não arquivada). Confira em Integrações."
+      :title="`Nenhuma conta ${PLATAFORMAS_AUTOMACAO.find((p) => p.value === plataforma)?.nome || ''} na sua equipe`"
+      description="As automáticas aparecem por conta integrada (e não arquivada). Confira em Integrações."
       data-vazio
     />
 
@@ -1573,9 +1573,9 @@ onMounted(() => {
             v-if="lojasProntas(aut.lojas).ligadas"
             class="rounded px-1.5 py-px text-[11px]"
             :class="lojasProntas(aut.lojas).prontas ? CLS_TROCA_PRONTA : 'bg-muted text-muted-foreground'"
-            :title="`A troca é loja por loja: o critério de cada loja nos últimos 7 dias (o selo na linha dela). A soma das lojas é só informação${aut.total_periodo ? ` — ${aut.total_periodo.pode_trocar ? 'passaria' : 'não passaria'} no critério` : ''}.`"
+            :title="`A troca é conta por conta: o critério de cada conta nos últimos 7 dias (o selo na linha dela). A soma das contas é só informação${aut.total_periodo ? ` — ${aut.total_periodo.pode_trocar ? 'passaria' : 'não passaria'} no critério` : ''}.`"
             data-troca-automacao
-          >{{ lojasProntas(aut.lojas).prontas }} de {{ lojasProntas(aut.lojas).ligadas }} {{ lojasProntas(aut.lojas).ligadas === 1 ? 'loja pronta' : 'lojas prontas' }} para trocar</span>
+          >{{ lojasProntas(aut.lojas).prontas }} de {{ lojasProntas(aut.lojas).ligadas }} {{ lojasProntas(aut.lojas).ligadas === 1 ? 'conta pronta' : 'contas prontas' }} para trocar</span>
           <span class="text-muted-foreground sm:ml-auto">
             <template v-for="(n, modo, i) in contarModos(aut.lojas)" :key="modo"><template v-if="i"> · </template>{{ n }} {{ modoAutomacaoInfo(modo).label.toLowerCase() }}</template>
           </span>
@@ -1585,19 +1585,19 @@ onMounted(() => {
             variant="outline"
             class="h-7 text-xs"
             :disabled="!faltaSimularNoDuoke(aut.lojas) || simulando === aut.codigo"
-            :title="faltaSimularNoDuoke(aut.lojas) ? 'ligar em Simular (modo seco) nas lojas onde o Duoke manda hoje e que estão desligadas' : 'todas as lojas do Duoke já estão ligadas'"
+            :title="faltaSimularNoDuoke(aut.lojas) ? 'ligar em Simular (modo seco) nas contas onde o Duoke manda hoje e que estão desligadas' : 'todas as contas do Duoke já estão ligadas'"
             data-simular-duoke
             @click="simularNasLojasDoDuoke(aut)"
           >
             <Loader2 v-if="simulando === aut.codigo" class="mr-1 size-3.5 animate-spin" />
-            simular nas lojas do Duoke
+            simular nas contas do Duoke
           </Button>
         </div>
 
         <!-- as lojas -->
         <div v-if="estaAberta(aut.codigo)" :id="`automacao-${aut.codigo}`" class="border-t text-xs">
           <div class="hidden gap-x-3 bg-muted/40 px-3 py-1.5 text-[11px] font-semibold text-muted-foreground md:grid" :class="GRADE_LOJA">
-            <span>Loja</span>
+            <span>Conta</span>
             <span>Modo</span>
             <span class="text-right" title="quantas mandaria nas últimas 24 h">24 h</span>
             <span class="text-right" :title="`quantas mandaria em ${periodo}`">{{ periodo }}</span>
@@ -1606,13 +1606,13 @@ onMounted(() => {
             <span class="text-right" title="o Duoke mandou e o DaVinci não mandaria">só Duoke</span>
             <span>Último</span>
           </div>
-          <p v-if="!lojasDe(aut).length" class="px-3 py-4 text-center text-muted-foreground">Nenhuma loja com esse filtro.</p>
+          <p v-if="!lojasDe(aut).length" class="px-3 py-4 text-center text-muted-foreground">Nenhuma conta com esse filtro.</p>
           <div v-for="loja in lojasDe(aut)" :key="loja.integration_id" class="border-b last:border-b-0" :data-loja="loja.integration_id">
             <div class="grid grid-cols-3 items-center gap-x-3 gap-y-1.5 px-3 py-2 md:gap-y-0" :class="GRADE_LOJA">
               <div class="col-span-3 min-w-0 md:col-span-1">
                 <div class="flex flex-wrap items-center gap-1">
                   <span class="truncate font-medium" :title="loja.integracao">{{ loja.loja }}</span>
-                  <span v-if="loja.duoke_hoje" class="rounded bg-orange-500/15 px-1 py-px text-[10px] text-orange-800 dark:text-orange-300" title="o Duoke manda esta automação nesta loja hoje (levantamento de 05/10)">Duoke hoje</span>
+                  <span v-if="loja.duoke_hoje" class="rounded bg-orange-500/15 px-1 py-px text-[10px] text-orange-800 dark:text-orange-300" title="o Duoke manda esta automação nesta conta hoje (levantamento de 05/10)">Duoke hoje</span>
                   <span v-if="loja.sem_acesso" class="rounded bg-red-500/15 px-1 py-px text-[10px] text-red-700 dark:text-red-300" :title="POR_QUE_NAO_ENVIAR.loja_sem_acesso">sem acesso</span>
                   <span v-if="loja.regra.padrao" class="rounded bg-muted px-1 py-px text-[10px] text-muted-foreground" title="sem regra salva: valem os padrões do catálogo">padrão</span>
                   <span v-if="enviarSemChave(loja, dados.chaves)" class="rounded bg-red-600 px-1 py-px text-[10px] font-semibold text-white" title="regra em ENVIAR com a chave de envio desligada: nada sai — se o Duoke já foi desligado aqui, o comprador fica sem" data-enviar-sem-chave>ENVIAR sem envio</span>
@@ -1717,20 +1717,20 @@ onMounted(() => {
               data-pedir-enviar
             >
               <p class="font-medium">A partir daqui o DaVinci MANDA esta mensagem de verdade em {{ loja.loja }}.</p>
-              <p>Na mesma hora, desligue "{{ aut.nome }}" desta loja no Duoke — senão o comprador recebe duas. Se o Duoke mandar depois, o DaVinci volta a regra sozinho para Simular.</p>
+              <p>Na mesma hora, desligue "{{ aut.nome }}" desta conta no Duoke — senão o comprador recebe duas. Se o Duoke mandar depois, o DaVinci volta a regra sozinho para Simular.</p>
               <p v-if="aut.tipo === 'opcao' && loja.periodo?.so_davinci" data-sobra-opcao>
                 Nas opções o DaVinci responde na hora: em {{ periodo }} ele teria respondido {{ loja.periodo.so_davinci }} {{ loja.periodo.so_davinci === 1 ? 'vez' : 'vezes' }} em que o Duoke não respondeu (o Duoke responde 12 h depois do menu, e só se ninguém respondeu). É de propósito — confirme que é isso que você quer.
               </p>
               <label class="flex items-center gap-2">
                 <input v-model="desligueiNoDuoke" type="checkbox" />
-                Desliguei esta automação desta loja no Duoke
+                Desliguei esta automação desta conta no Duoke
               </label>
               <div v-if="pedeCriterio(aut, loja)" class="space-y-1 rounded border border-red-500/40 bg-red-500/10 px-2 py-1.5 text-red-800 dark:text-red-300" data-criterio-nao-passou>
-                <p class="font-medium">O critério da troca não passou nesta loja (últimos 7 dias):</p>
+                <p class="font-medium">O critério da troca não passou nesta conta (últimos 7 dias):</p>
                 <ul><li v-for="m in loja.por_que_nao_trocar" :key="m">· {{ m }}</li></ul>
                 <label class="flex items-center gap-2">
                   <input v-model="trocaSemCriterio" type="checkbox" />
-                  Sei que o critério não passou nesta loja e quero trocar mesmo assim
+                  Sei que o critério não passou nesta conta e quero trocar mesmo assim
                 </label>
               </div>
               <div class="flex flex-wrap gap-2">
@@ -1864,7 +1864,7 @@ onMounted(() => {
                   <span class="block text-[10px] text-muted-foreground">fora do horário, espera a próxima abertura · padrão {{ janelaLegivel(aut.janela_inicio, aut.janela_fim) }}</span>
                 </div>
                 <label class="space-y-1">
-                  <span class="block text-[11px] font-medium">Teto por dia nesta loja</span>
+                  <span class="block text-[11px] font-medium">Teto por dia nesta conta</span>
                   <input v-model="form.teto_dia" type="number" min="0" max="6000" step="1" inputmode="numeric" class="h-8 w-full rounded-md border bg-background px-2 text-sm disabled:opacity-70" :placeholder="dados.chaves.teto_dia ? `vazio = o geral (${dados.chaves.teto_dia})` : 'vazio = sem teto'" :disabled="!canEdit" />
                   <span class="block text-[10px] text-muted-foreground">no modo seco, passar do teto só vira "não mandaria"</span>
                 </label>
@@ -1927,8 +1927,8 @@ onMounted(() => {
             <option value="">toda automação</option>
             <option v-for="a in automacoes" :key="a.codigo" :value="a.codigo">{{ a.nome }}</option>
           </select>
-          <select v-model="filtrosRegistro.integration_id" class="h-8 w-full rounded-md border bg-background px-2 sm:w-auto" aria-label="loja">
-            <option value="">toda loja</option>
+          <select v-model="filtrosRegistro.integration_id" class="h-8 w-full rounded-md border bg-background px-2 sm:w-auto" aria-label="conta">
+            <option value="">toda conta</option>
             <option v-for="lj in lojasDoRegistro" :key="lj.id" :value="lj.id">{{ lj.nome }}</option>
           </select>
           <select v-model="filtrosRegistro.estado" class="h-8 w-full rounded-md border bg-background px-2 sm:w-auto" aria-label="estado">
@@ -1948,7 +1948,7 @@ onMounted(() => {
       </div>
       <div v-if="registro.length" class="hidden gap-x-3 bg-muted/40 px-3 py-1.5 text-[11px] font-semibold text-muted-foreground md:grid" :class="GRADE_REGISTRO">
         <span title="quando mandaria (ou mandou)">Quando</span>
-        <span>Automação · loja</span>
+        <span>Automação · conta</span>
         <span>Para</span>
         <span>Estado</span>
         <span>Duoke</span>
@@ -1993,7 +1993,7 @@ onMounted(() => {
               class="inline-flex items-center gap-1 text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
               :class="previaAberta === l.id ? 'text-foreground' : ''"
               :aria-expanded="previaAberta === l.id"
-              :aria-label="`como o cliente receberia ${l.automacao_nome} em ${l.loja || 'loja'}, ao lado do Duoke`"
+              :aria-label="`como o cliente receberia ${l.automacao_nome} em ${l.loja || 'conta'}, ao lado do Duoke`"
               title="como o cliente receberia (montado agora) × o que o Duoke mandou"
               data-abrir-previa
               @click="abrirPreviaDaLinha(l)"
@@ -2002,7 +2002,7 @@ onMounted(() => {
               v-if="l.conversa_id"
               type="button"
               class="inline-flex items-center gap-1 text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
-              :aria-label="`abrir a conversa de ${l.automacao_nome} em ${l.loja || 'loja'} na Caixa`"
+              :aria-label="`abrir a conversa de ${l.automacao_nome} em ${l.loja || 'conta'} na Caixa`"
               title="abrir a conversa na Caixa"
               @click="abrirConversa(l.conversa_id)"
             ><ExternalLink class="size-3.5" /><span class="md:hidden">abrir conversa</span></button>

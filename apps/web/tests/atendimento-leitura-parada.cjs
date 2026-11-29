@@ -101,9 +101,9 @@ const lp = (o = {}) => ({
   assert.equal(P.linhaLeituraParada({ ...rodada, nunca_leu: true }, AGORA), 'Avaliações de venda nenhuma rodada leu: rodada não termina lendo')
 
   // O resumo da faixa (e o title da marca da aba).
-  assert.equal(P.tituloLeituraParada([lp()]), '1 loja sem ler')
-  assert.equal(P.tituloLeituraParada([lp(), lp({ chave: 'loja:2' }), lp({ chave: 'canal:3', plataforma: 'site' })]), '3 lojas sem ler')
-  assert.equal(P.tituloLeituraParada([geral, lp(), rodada]), 'Nenhuma loja lê · 1 loja sem ler · 1 rodada parada')
+  assert.equal(P.tituloLeituraParada([lp()]), '1 conta sem ler')
+  assert.equal(P.tituloLeituraParada([lp(), lp({ chave: 'loja:2' }), lp({ chave: 'canal:3', plataforma: 'site' })]), '3 contas sem ler')
+  assert.equal(P.tituloLeituraParada([geral, lp(), rodada]), 'Nenhuma loja lê · 1 conta sem ler · 1 rodada parada')
   assert.equal(P.tituloLeituraParada([geral]), 'Nenhuma loja lê')
   assert.equal(P.tituloLeituraParada([]), '')
 
@@ -161,7 +161,7 @@ async function principal() {
   assert.match(html, /role="status"/)
   assert.match(html, /data-leitura-parada[^-]/)
   assert.match(html, /border-red-500\/40 bg-red-500\/10/, 'a faixa é vermelha (e discreta: uma linha)')
-  assert.match(html, />5 lojas sem ler</)
+  assert.match(html, />5 contas sem ler</)
   const naLinha = [...html.matchAll(/data-leitura-parada-item[^>]*>([^<]*)</g)].map((x) => x[1])
   assert.deepEqual(naLinha, [
     'Atv (Temu) sem ler há 4 dias: sessão caiu no AdsPower',
@@ -170,7 +170,7 @@ async function principal() {
   ])
   assert.match(html, /title="Caixas: Perguntas, Pós-venda — HTTP 403 — O que fazer: Reautorizar o app"/)
   assert.match(html, /aria-expanded="false"[^>]*>e mais 2</)
-  assert.match(html, /data-leitura-parada-link[^>]*>ver em Lojas e modo</)
+  assert.match(html, /data-leitura-parada-link[^>]*>ver em Contas e modo</)
 
   // Aberta: todas, cada uma com o que fazer.
   m.estado.aberta = true
@@ -183,9 +183,9 @@ async function principal() {
   // Até três: o botão vira "o que fazer?". Na aba Lojas, sem o link.
   const poucas = montarFaixa({ itens: itens.slice(0, 2), agora: AGORA, link: false })
   html = await renderFaixa(poucas)
-  assert.match(html, />2 lojas sem ler</)
+  assert.match(html, />2 contas sem ler</)
   assert.match(html, />o que fazer\?</)
-  assert.doesNotMatch(html, /ver em Lojas e modo/)
+  assert.doesNotMatch(html, /ver em Contas e modo/)
 
   // O link pede a aba "Lojas e modo" (a página troca a aba).
   assert.match(faixaSfc.descriptor.template.content, /@click="emit\('abrir-lojas'\)"/)

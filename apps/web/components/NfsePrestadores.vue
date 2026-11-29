@@ -538,7 +538,7 @@ async function sincronizar() {
                 <span v-if="p.integracao === 'incompleta'" class="pill-warning whitespace-nowrap">integração incompleta</span>
               </div>
               <div v-if="!p.nfeio" class="mt-1">
-                <span class="text-xs text-muted-foreground">{{ p.em_operacao ? 'com loja cadastrada' : 'sem loja cadastrada' }}</span>
+                <span class="text-xs text-muted-foreground">{{ p.em_operacao ? 'com conta cadastrada' : 'sem conta cadastrada' }}</span>
               </div>
               <div v-if="p.nfeio" class="mt-1 text-xs">
                 <span :class="TOM_TEXTO[situacaoFiscalTexto(p.nfeio.status_fiscal).tom]">

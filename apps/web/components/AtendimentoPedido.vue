@@ -546,8 +546,8 @@ async function atualizar() {
     else if (r?.motivo === 'recente') toasts.info('Pedido atualizado há pouco', 'Espere um minuto para buscar de novo.')
     // Teto do minuto (por loja e por pessoa): sem isto caía no aviso de que
     // a plataforma não devolveu o pedido — e ela nem foi consultada.
-    else if (r?.motivo === 'limite') toasts.info('Muitas atualizações desta loja agora', 'Para não sobrecarregar a API da loja, tente de novo em 1 minuto.')
-    else if (r?.motivo === 'falhou') toasts.warning('Não consegui falar com a loja agora', 'O painel continua com o que já tinha — tente de novo em instantes.')
+    else if (r?.motivo === 'limite') toasts.info('Muitas atualizações desta conta agora', 'Para não sobrecarregar a API da conta, tente de novo em 1 minuto.')
+    else if (r?.motivo === 'falhou') toasts.warning('Não consegui falar com a conta agora', 'O painel continua com o que já tinha — tente de novo em instantes.')
     // `sem_alteracao`: foi à loja e ela não devolveu o pedido (API fora,
     // pedido não encontrado) — quando devolve, mesmo igual, vem `atualizado`.
     else toasts.warning('A plataforma não devolveu o pedido agora', 'O painel continua com o que já tinha — tente de novo em instantes.')
@@ -629,7 +629,7 @@ function statusPergunta(p: { status: string | null; respondida: boolean }) {
 const semRetrato = computed(() => {
   // `de` traz o artigo certo ("do TikTok", "da Amazon").
   const de = plataformaInfo(props.conversa.plataforma).de
-  if (props.conversa.plataforma === 'instagram') return 'Direct do Instagram: sem pedido de loja por aqui.'
+  if (props.conversa.plataforma === 'instagram') return 'Direct do Instagram: sem pedido de marketplace por aqui.'
   // Magalu: a pergunta é pré-venda (no anúncio) e o chat pode ter começado
   // pelo produto, antes da compra — sem nº não é a API que falta.
   if (props.conversa.plataforma === 'magalu' && !numeroMarketplace.value) {
@@ -640,14 +640,14 @@ const semRetrato = computed(() => {
   if (!temRetratoNaApi.value) return `O pedido ${de} ainda não vem pela API — abaixo, o que o DaVinci já sabe (Bling e Logística).`
   if (!numeroMarketplace.value) return 'Conversa sem pedido ligado (pergunta de pré-venda ou mensagem solta).'
   const nao = 'O pedido ainda não foi buscado na plataforma'
-  if (props.leituraAtiva === false || recusa.value === 'leitura_desligada') return `${nao} — a leitura das lojas está desligada no servidor.`
-  if (recusa.value === 'canal_desligado') return `${nao} — a leitura desta loja está desligada, então ele não é buscado agora.`
+  if (props.leituraAtiva === false || recusa.value === 'leitura_desligada') return `${nao} — a leitura das contas está desligada no servidor.`
+  if (recusa.value === 'canal_desligado') return `${nao} — a leitura desta conta está desligada, então ele não é buscado agora.`
   // `pedido_atualizavel=false` sem o motivo: canal desligado, loja
   // arquivada/desconectada ou (sem o /resumo carregado) a leitura geral
   // desligada. Nesses casos não há botão nem "próxima leitura" que traga.
-  if (props.atualizavel === false) return `${nao} — a leitura desta loja está desligada (ou a loja não está conectada), então ele não é buscado agora.`
+  if (props.atualizavel === false) return `${nao} — a leitura desta conta está desligada (ou a conta não está conectada), então ele não é buscado agora.`
   // "clique em buscar" só quando o botão está lá.
-  return podeAtualizar.value ? `${nao} — clique em buscar.` : `${nao} — ele chega na próxima leitura da loja.`
+  return podeAtualizar.value ? `${nao} — clique em buscar.` : `${nao} — ele chega na próxima leitura da conta.`
 })
 
 // ─── Produto ────────────────────────────────────────────────────────────────
@@ -1591,7 +1591,7 @@ defineExpose({ mostrarDevolucao, mostrarReembolso })
         <div class="space-y-2 rounded-md border border-dashed px-3 py-8 text-center text-xs text-muted-foreground">
           <Ticket class="mx-auto size-7 opacity-60" />
           <div class="text-sm font-medium text-foreground">Cupons — em breve</div>
-          <p>Aqui vão aparecer os cupons ativos da loja (valor, código, consumo mínimo e validade) para mandar ao comprador, como no Duoke.</p>
+          <p>Aqui vão aparecer os cupons ativos da conta (valor, código, consumo mínimo e validade) para mandar ao comprador, como no Duoke.</p>
           <p>Ainda não liga com a plataforma.</p>
         </div>
       </div>

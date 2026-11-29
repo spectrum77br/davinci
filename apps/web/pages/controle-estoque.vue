@@ -713,8 +713,8 @@ async function loadNfStores() {
 }
 // 403 `loja_de_outra_equipe`: o servidor recusou ANTES de chamar o ML.
 function nfErroEquipe(lojas: string[] | undefined): string {
-  return `Não enviado: loja(s) de outra equipe na seleção (${(lojas || []).join(', ')}). `
-    + 'A lista de lojas foi atualizada; confira e envie de novo.'
+  return `Não enviado: conta(s) de outra equipe na seleção (${(lojas || []).join(', ')}). `
+    + 'A lista de contas foi atualizada; confira e envie de novo.'
 }
 function onNfFileChange(ev: Event) {
   const inp = ev.target as HTMLInputElement
@@ -1351,7 +1351,7 @@ function imprimirPrevisoes() {
       <div class="sec">Conferência por pedido</div>
       <table>
         <colgroup><col class="c-ped"><col class="c-mkt"><col class="c-loja"><col class="c-cli"><col class="c-qtd2"><col class="c-sku2"><col></colgroup>
-        <thead><tr><th>Pedido</th><th>Marketplace</th><th>Loja</th><th>Cliente</th><th>Qtd</th><th>SKU</th><th>Produto</th></tr></thead>
+        <thead><tr><th>Pedido</th><th>Marketplace</th><th>Conta</th><th>Cliente</th><th>Qtd</th><th>SKU</th><th>Produto</th></tr></thead>
         ${corpo}
       </table>
     </div>`)
@@ -1487,7 +1487,7 @@ const PEDIDO_COLS: { key: PedidoSortKey; label: string; cls: string }[] = [
   { key: 'data', label: 'Data Envio', cls: 'text-left' },
   { key: 'pedido_bling', label: 'Pedido Bling', cls: 'text-left' },
   { key: 'pedido_marketplace', label: 'Marketplace', cls: 'text-left' },
-  { key: 'loja', label: 'Loja', cls: 'text-left' },
+  { key: 'loja', label: 'Conta', cls: 'text-left' },
   { key: 'cliente', label: 'Cliente', cls: 'text-left' },
   { key: 'sku', label: 'SKU', cls: 'text-left' },
   { key: 'produto', label: 'Produto', cls: 'text-left' },
@@ -1649,7 +1649,7 @@ const ATRASO_EXCLUSAO: Record<string, string> = {
   sem_numero_marketplace: 'sem nº do pedido na plataforma',
   ja_tem_chamado: 'já tem chamado de atraso aberto',
   fora_da_sua_tag: 'pedido de outra operação',
-  fora_da_sua_equipe: 'pedido de loja de outra equipe',
+  fora_da_sua_equipe: 'pedido de conta de outra equipe',
   pedido_nao_encontrado: 'pedido não encontrado',
   motivo_outro_obrigatorio: 'escreva o motivo do chamado (opção "outro")',
 }
@@ -1803,7 +1803,7 @@ const CHAMADO_ERROS: Record<string, string> = {
   pedido_ja_enviado: 'Esse pedido já foi enviado.',
   pedido_ja_tem_chamado: 'Já existe chamado aberto para esse pedido. Continue por ele na aba Chamados.',
   pedido_fora_da_sua_tag: 'Esse pedido é de outra operação, fora das suas tags.',
-  pedido_de_outra_equipe: 'Esse pedido é de uma loja de outra equipe.',
+  pedido_de_outra_equipe: 'Esse pedido é de uma conta de outra equipe.',
   no_stock_tag: 'Seu usuário não tem tag de estoque definida. Peça para um administrador configurar.',
 }
 // Prazo de envio já vencido: pinta o botão de vermelho (é o caso que o
@@ -1931,7 +1931,7 @@ async function executarLote(pedidos: string[], comRelatorio: boolean) {
       const det = (await resp.json().catch(() => null))?.detail
       if (det?.code === 'pedido_de_outra_equipe') {
         alert(
-          `Pedido(s) de loja de outra equipe na seleção: ${(det.pedidos || []).join(', ')}. `
+          `Pedido(s) de conta de outra equipe na seleção: ${(det.pedidos || []).join(', ')}. `
           + 'Nada foi impresso. Recarregue a lista e selecione de novo.',
         )
         return
@@ -2025,7 +2025,7 @@ function imprimirRelatorio() {
 <h1>Relatório de pedidos ${esc(diaLabel)} — ${sel.size} pedido(s), ${sorted.length} linha(s)</h1>
 <table>
   <thead><tr>
-    <th>Data Envio</th><th>Nome da Loja</th><th>Pedido Bling</th>
+    <th>Data Envio</th><th>Nome da Conta</th><th>Pedido Bling</th>
     <th>Pedido Marketplace</th><th>Cliente</th><th>Código (SKU)</th>
     <th>Qtd</th><th>Descrição</th>
   </tr></thead>
@@ -2391,7 +2391,7 @@ async function conferirTodos() {
         </select>
       </label>
       <label v-if="tab === 'pedidos'" class="inline-flex items-center gap-1">
-        Loja:
+        Conta:
         <select
           v-model="lojaFilter"
           class="h-7 border rounded px-2 bg-background max-w-[180px]"
@@ -2447,7 +2447,7 @@ async function conferirTodos() {
       v-if="(tab === 'pedidos' || tab === 'envios') && equipeNomes.length"
       class="text-xs text-muted-foreground"
     >
-      {{ rotuloEquipe(equipeNomes) }}: aqui aparecem só os pedidos das lojas da sua equipe.
+      {{ rotuloEquipe(equipeNomes) }}: aqui aparecem só os pedidos das contas da sua equipe.
     </p>
 
     <!-- TAB: ESTOQUE ────────────────────────────────────────────────── -->
@@ -2637,7 +2637,7 @@ async function conferirTodos() {
             <th class="text-left">Solicitado</th>
             <th class="text-left">Pedido Bling</th>
             <th class="text-left">Marketplace</th>
-            <th class="text-left">Loja</th>
+            <th class="text-left">Conta</th>
             <th class="text-left">Cliente</th>
             <th class="text-left">SKU</th>
             <th class="text-left">Produto</th>
@@ -2674,7 +2674,7 @@ async function conferirTodos() {
               </td>
               <td data-label="Pedido Bling" class="font-mono text-[11px] align-top">{{ i === 0 ? p.pedido_bling : '' }}</td>
               <td data-label="Marketplace" class="font-mono text-[11px] align-top">{{ i === 0 ? (p.pedido_marketplace || '—') : '' }}</td>
-              <td data-label="Loja" class="align-top">{{ i === 0 ? (p.loja || '—') : '' }}</td>
+              <td data-label="Conta" class="align-top">{{ i === 0 ? (p.loja || '—') : '' }}</td>
               <td data-label="Cliente" class="truncate max-w-[160px] align-top" :title="p.cliente || ''">{{ i === 0 ? (p.cliente || '—') : '' }}</td>
               <td data-label="SKU" class="font-mono text-[11px] align-top">{{ it.sku || '—' }}</td>
               <td data-label="Produto" class="truncate max-w-[280px] align-top" :title="it.produto || ''">{{ it.produto || '—' }}</td>
@@ -2866,7 +2866,7 @@ async function conferirTodos() {
         type="button"
         class="inline-flex items-center gap-1.5 rounded-md border border-red-400 bg-background px-2.5 py-1 font-semibold text-red-600 disabled:opacity-50 dark:text-red-400"
         :disabled="selecionadosCount === 0 || atraso.loading"
-        title="Abre um chamado por loja justificando o atraso da postagem dos pedidos selecionados (fila ou queda de energia). Mercado Livre pelo robô; nas outras plataformas fica o texto pronto pra abrir na mão."
+        title="Abre um chamado por conta justificando o atraso da postagem dos pedidos selecionados (fila ou queda de energia). Mercado Livre pelo robô; nas outras plataformas fica o texto pronto pra abrir na mão."
         @click="prepararChamadosAtraso"
       >
         <Loader2 v-if="atraso.loading" class="size-3.5 animate-spin" />
@@ -2874,7 +2874,7 @@ async function conferirTodos() {
         Abrir chamados de atraso ({{ selecionadosCount }})
       </button>
     </div>
-    <section v-if="tab === 'pedidos' && canAccessPedidos" class="stock-mobile-cards" aria-label="Pedidos por loja" :aria-busy="loading">
+    <section v-if="tab === 'pedidos' && canAccessPedidos" class="stock-mobile-cards" aria-label="Pedidos por conta" :aria-busy="loading">
       <label v-if="pedidosComEtiqueta.length" class="stock-card-empty flex min-h-11 cursor-pointer items-center gap-2 text-xs">
         <input type="checkbox" class="size-4" :checked="todasSelecionadas" @change="toggleTodasEtiquetas" />
         Selecionar todos os pedidos com etiqueta
@@ -2884,7 +2884,7 @@ async function conferirTodos() {
       </p>
       <article v-for="group in pedidosMobile" :key="group.key" class="stock-mobile-card rounded-lg border bg-background p-3">
         <div class="flex flex-wrap items-center justify-between gap-2">
-          <p class="text-xs font-medium text-muted-foreground">{{ group.row.loja || 'Loja não informada' }}</p>
+          <p class="text-xs font-medium text-muted-foreground">{{ group.row.loja || 'Conta não informada' }}</p>
           <span class="rounded px-2 py-1 text-xs font-medium" :class="group.row.status === 'enviado' ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300' : group.row.status === 'previsao' ? 'bg-yellow-100 text-yellow-700 dark:bg-yellow-900/30 dark:text-yellow-300' : 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-300'">
             {{ group.row.status === 'enviado' ? 'Enviado' : group.row.status === 'previsao' ? (previsaoDia(group.row) === 'amanha' ? 'Previsão · amanhã' : 'Previsão · hoje') : 'Não enviado' }}
           </span>
@@ -2970,7 +2970,7 @@ async function conferirTodos() {
             <th class="text-center" title="Vídeo da embalagem: obrigatório quando o pedido tem mais de 1 unidade. Salva o link da MEGA.">Vídeo</th>
             <th class="text-left bg-emerald-50/40">Obs</th>
             <th class="text-center">Imprimir Etiqueta</th>
-            <th class="text-center" title="Chamado do pedido: o de atraso na postagem (botão em lote, qualquer loja) ou o de pedido parado (só Mercado Livre, pelo formulário de ajuda).">Chamado</th>
+            <th class="text-center" title="Chamado do pedido: o de atraso na postagem (botão em lote, qualquer conta) ou o de pedido parado (só Mercado Livre, pelo formulário de ajuda).">Chamado</th>
           </tr>
         </thead>
         <tbody>
@@ -3312,17 +3312,17 @@ async function conferirTodos() {
       <!-- Stores picker -->
       <section class="border rounded-md p-3 space-y-2">
         <div class="flex items-center justify-between">
-          <h3 class="font-semibold text-sm">Lojas ML alvo</h3>
+          <h3 class="font-semibold text-sm">Contas ML alvo</h3>
           <span class="text-xs text-muted-foreground">
             {{ nfSelectedStores.size }} de {{ nfStores.length }} selecionada(s)
           </span>
         </div>
         <!-- Equipe de vendas (30/10/2026): a lista vem cercada pelas lojas da equipe. -->
         <p v-if="nfEquipeNomes.length" class="text-xs text-muted-foreground">
-          {{ rotuloEquipe(nfEquipeNomes) }}: aqui aparecem só as lojas ML da sua equipe.
+          {{ rotuloEquipe(nfEquipeNomes) }}: aqui aparecem só as contas ML da sua equipe.
         </p>
         <div v-if="!nfStores.length" class="text-xs text-muted-foreground">
-          {{ nfEquipeNomes.length ? 'Nenhuma loja ML ativa da sua equipe.' : 'Nenhuma integração ML ativa encontrada.' }}
+          {{ nfEquipeNomes.length ? 'Nenhuma conta ML ativa da sua equipe.' : 'Nenhuma integração ML ativa encontrada.' }}
         </div>
         <div v-else class="flex flex-wrap gap-1.5">
           <button
@@ -3436,7 +3436,7 @@ async function conferirTodos() {
           <div>
             <div class="text-base font-semibold">Chamados de atraso na postagem</div>
             <div class="text-xs text-muted-foreground">
-              Um chamado por loja. Postado até 60 min depois do corte = fila na postagem; mais que isso, no mesmo dia = queda de energia; ainda não postado e sem etiqueta = problema na emissão da etiqueta. O que a regra deixou de fora aparece desmarcado: marque e escolha o motivo se quiser incluir. Confira e ajuste o texto antes de enviar.
+              Um chamado por conta. Postado até 60 min depois do corte = fila na postagem; mais que isso, no mesmo dia = queda de energia; ainda não postado e sem etiqueta = problema na emissão da etiqueta. O que a regra deixou de fora aparece desmarcado: marque e escolha o motivo se quiser incluir. Confira e ajuste o texto antes de enviar.
             </div>
           </div>
           <button type="button" class="rounded-md border px-2 py-1 text-xs hover:bg-muted" @click="fecharAtraso">fechar</button>

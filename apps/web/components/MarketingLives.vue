@@ -258,7 +258,7 @@ const contagem = computed(() => {
             </div>
             <p class="text-sm text-muted-foreground">
               <span>Apresenta: <b class="text-foreground font-medium">{{ l.apresentador || '—' }}</b></span>
-              <span> · Loja: {{ l.loja || '—' }}</span>
+              <span> · Conta: {{ l.loja || '—' }}</span>
               <span> · cadastrada {{ dataHora(l.created_at) }}<template v-if="l.created_by_nome"> por {{ l.created_by_nome }}</template></span>
             </p>
             <a :href="l.link" target="_blank" rel="noopener noreferrer"
@@ -344,7 +344,7 @@ const contagem = computed(() => {
           <div>
             <label for="live-link" class="text-sm font-medium">Link de compartilhar da live</label>
             <Input id="live-link" v-model="form.link" class="mt-1" :disabled="linkTravado || salvando"
-                   placeholder="https://live.shopee.com.br/share?from=live&session=… ou https://www.tiktok.com/@loja/live" />
+                   placeholder="https://live.shopee.com.br/share?from=live&session=… ou https://www.tiktok.com/@conta/live" />
             <p v-if="form.link && plataformaForm" class="mt-1 text-xs text-muted-foreground">
               Plataforma: {{ ROTULO_PLATAFORMA[plataformaForm] }}
             </p>
@@ -357,7 +357,7 @@ const contagem = computed(() => {
               <Input id="live-apresentador" v-model="form.apresentador" class="mt-1" :disabled="salvando" />
             </div>
             <div>
-              <label for="live-loja" class="text-sm font-medium">Loja</label>
+              <label for="live-loja" class="text-sm font-medium">Conta</label>
               <select id="live-loja" v-model="form.integration_id" :disabled="salvando"
                       class="mt-1 h-9 w-full rounded-md border bg-background px-2 text-sm">
                 <option value="">—</option>

@@ -151,7 +151,7 @@ async function run() {
   admin.state.tab = 'pedidos'
   admin.state.pedidos = structuredClone(ORDERS)
   html = await admin.html()
-  mobile = section(html, 'Pedidos por loja')
+  mobile = section(html, 'Pedidos por conta')
   assert.equal(tags(mobile, 'article').length, 2, 'two items from one order share a single card')
   const first = admin.state.pedidosMobile.find((group) => group.key === '101')
   assert.deepEqual(first.itens.map((item) => [item.sku, item.quantidade]), [['mala.24', 2], ['cadeado', 1]])
@@ -203,7 +203,7 @@ async function run() {
   admin.state.toggleTodasEtiquetas()
   assert.deepEqual(new Set(admin.state.etiquetasSel), new Set(['101', '102']), 'select all uses distinct orders, not item count')
   assert.equal(admin.state.todasSelecionadas, true)
-  const selectedMobile = withoutDetails(section(await admin.html(), 'Pedidos por loja'))
+  const selectedMobile = withoutDetails(section(await admin.html(), 'Pedidos por conta'))
   assert.match(selectedMobile.slice(0, selectedMobile.indexOf('<article')), /<input\b[^>]*checked/, 'select-all checkbox reflects selection')
   admin.state.toggleTodasEtiquetas()
   assert.equal(admin.state.selecionadosCount, 0, 'select all toggles off')
@@ -220,13 +220,13 @@ async function run() {
   // Other ticket causes must not be silently presented as queue delays.
   for (const [motivo, label] of [['fila', 'fila na postagem'], ['etiqueta', 'problema na emissão da etiqueta'], ['outro', 'outro (escrever o motivo)']]) {
     admin.state.pedidos[0].chamado_atraso.motivo = motivo
-    const visible = orderCard(section(await admin.html(), 'Pedidos por loja'), 'AMZ-101')
+    const visible = orderCard(section(await admin.html(), 'Pedidos por conta'), 'AMZ-101')
     assert.ok(text(visible).includes(`Motivo do chamado: ${label}.`))
   }
   admin.state.pedidos = [{ ...BASE_ORDER, id: 'no-label', pedido_bling: '103', pedido_marketplace: null,
     produto: 'Produto de previsão', sku: 'prev.sp', status: 'previsao', etiqueta_disponivel: false,
     etiqueta_em: null, previsao_impressa_em: '2026-10-05T11:00:00Z', pede_video: true }]
-  const missing = orderCard(section(await admin.html(), 'Pedidos por loja'), '—')
+  const missing = orderCard(section(await admin.html(), 'Pedidos por conta'), '—')
   assert.match(text(missing), /Pedido no marketplace —/)
   assert.match(text(missing), /Pedido Bling: 103/)
   assert.equal(facts(missing)['Arquivo da etiqueta'], 'Ainda não disponível')
@@ -251,7 +251,7 @@ async function run() {
     itens: [{ sku: 'mala', produto: 'Mala', quantidade: 1 }], solicitado_em: null, solicitado_por: 'Teste',
     refazer_motivo: null, etiqueta_disponivel: false, trava: true }]
   html = await reader.html()
-  assert.doesNotMatch(html, /aria-label="Pedidos por loja"/, 'mobile cannot bypass the pending video lock')
+  assert.doesNotMatch(html, /aria-label="Pedidos por conta"/, 'mobile cannot bypass the pending video lock')
   assert.match(html, /Envie o link do vídeo do pedido abaixo/)
   reader.state.tab = 'envios'
   reader.state.envios = { items: [structuredClone(SHIPMENT)], total: 0, total_envios: 12 }
@@ -269,9 +269,9 @@ async function run() {
   assert.match(section(await admin.html(), 'Produtos em estoque'), /Carregando estoque/)
   admin.state.tab = 'pedidos'
   admin.state.pedidos = []
-  assert.match(section(await admin.html(), 'Pedidos por loja'), /Carregando pedidos/)
+  assert.match(section(await admin.html(), 'Pedidos por conta'), /Carregando pedidos/)
   admin.state.loading = false
-  assert.match(section(await admin.html(), 'Pedidos por loja'), /Nenhum pedido/)
+  assert.match(section(await admin.html(), 'Pedidos por conta'), /Nenhum pedido/)
 }
 run().then(() => console.log('PASS: mobile stock/order/shipment cards preserve values, grouping, filters and access; all order fields/actions exposed with full dates, selection and metadata; empty/loading states'))
   .catch((error) => { console.error(error); process.exitCode = 1 })

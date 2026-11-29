@@ -102,7 +102,7 @@ const avisoParcial = computed(() => {
   return desde
     ? {
         texto: `histórico desde ${fmtDiaCurto(desde)}`,
-        dica: `A loja só tem as compras deste comprador a partir de ${fmtDiaCurto(desde)}: pode haver compras mais antigas.`,
+        dica: `A conta só tem as compras deste comprador a partir de ${fmtDiaCurto(desde)}: pode haver compras mais antigas.`,
       }
     : {
         texto: 'histórico parcial',
@@ -110,7 +110,7 @@ const avisoParcial = computed(() => {
       }
 })
 const dicaLinha1 = computed(() =>
-  completo.value && c.value.historico_desde ? `histórico de compras desta loja a partir de ${fmtDiaCurto(c.value.historico_desde)}` : undefined,
+  completo.value && c.value.historico_desde ? `histórico de compras desta conta a partir de ${fmtDiaCurto(c.value.historico_desde)}` : undefined,
 )
 
 // ─── 2ª linha: o que muda o tom da resposta ─────────────────────────────────

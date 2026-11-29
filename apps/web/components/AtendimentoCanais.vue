@@ -88,7 +88,7 @@ async function carregar() {
   try {
     canais.value = comoLista<Canal>(await api<unknown>('/api/atendimento/canais'), 'canais')
   } catch (e: any) {
-    erro.value = erroDaApi(e, 'Não consegui carregar as lojas').texto
+    erro.value = erroDaApi(e, 'Não consegui carregar as contas').texto
   } finally {
     carregando.value = false
   }
@@ -168,7 +168,7 @@ function modoTravado(c: Canal) {
 }
 function tituloModo(c: Canal) {
   const sc = sellerCenterDe(c.plataforma)
-  return sc ? `o robô do Mac mini só lê esta loja — a resposta é no ${sc.nome}` : modoInfo(c.modo).hint
+  return sc ? `o robô do Mac mini só lê esta conta — a resposta é no ${sc.nome}` : modoInfo(c.modo).hint
 }
 
 function trocar(c: Canal) {
@@ -385,7 +385,7 @@ async function sincronizar() {
   try {
     const r = await api<{ enfileirado: boolean; motivo?: string | null }>('/api/atendimento/sincronizar', { method: 'POST' })
     if (r?.enfileirado) toasts.success('Leitura pedida', 'As mensagens novas chegam em 1 a 2 minutos.')
-    else if (r?.motivo === 'leitura_desligada') toasts.warning('A leitura está desligada no servidor', 'Enquanto ela estiver desligada, o DaVinci não busca mensagens nas lojas.')
+    else if (r?.motivo === 'leitura_desligada') toasts.warning('A leitura está desligada no servidor', 'Enquanto ela estiver desligada, o DaVinci não busca mensagens nas contas.')
     else toasts.info('Já tem uma leitura pedida', 'Foi pedida há menos de 1 minuto — espere ela terminar.')
   } catch (e: any) {
     const er = erroDaApi(e, 'Não consegui pedir a leitura')
@@ -424,7 +424,7 @@ async function sincronizar() {
     <div class="flex flex-wrap items-center gap-2">
       <div class="relative">
         <Search class="absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-        <input v-model="busca" class="h-9 w-60 rounded-md border bg-background pl-8 pr-3 text-sm" placeholder="buscar loja…" aria-label="buscar loja" />
+        <input v-model="busca" class="h-9 w-60 rounded-md border bg-background pl-8 pr-3 text-sm" placeholder="buscar conta…" aria-label="buscar conta" />
       </div>
       <select v-model="plataforma" class="h-9 rounded-md border bg-background px-2 text-sm" aria-label="plataforma">
         <option value="">todas plataformas</option>
@@ -434,7 +434,7 @@ async function sincronizar() {
         <Button size="sm" variant="outline" :disabled="carregando" @click="carregar">
           <RotateCcw class="mr-1.5 size-4" :class="{ 'animate-spin': carregando }" /> atualizar
         </Button>
-        <Button size="sm" :disabled="!canEdit || sincronizando" title="ler as lojas agora, sem esperar a próxima rodada (a cada 2 min)" @click="sincronizar">
+        <Button size="sm" :disabled="!canEdit || sincronizando" title="ler as contas agora, sem esperar a próxima rodada (a cada 2 min)" @click="sincronizar">
           <Loader2 v-if="sincronizando" class="mr-1.5 size-4 animate-spin" />
           <RefreshCw v-else class="mr-1.5 size-4" />
           Sincronizar agora
@@ -450,7 +450,7 @@ async function sincronizar() {
       <table class="w-full min-w-[980px] text-xs">
         <thead class="bg-muted/40 text-[11px] text-muted-foreground">
           <tr class="text-left">
-            <th class="px-3 py-2 font-semibold">Loja</th>
+            <th class="px-3 py-2 font-semibold">Conta</th>
             <th class="px-2 py-2 font-semibold">Caixa</th>
             <th class="px-2 py-2 font-semibold">Leitura</th>
             <th class="px-2 py-2 font-semibold">Última leitura ok</th>
@@ -466,7 +466,7 @@ async function sincronizar() {
           </tr>
           <tr v-else-if="!visiveis.length">
             <td colspan="8" class="py-8 text-center text-muted-foreground">
-              {{ canais.length ? 'Nenhuma loja com esse filtro.' : 'Nenhuma caixa ainda — elas aparecem sozinhas na primeira rodada de leitura (para as integrações de Shopee, Mercado Livre, TikTok, Amazon e Magalu; Temu e AliExpress quando o robô do Mac mini mandar o primeiro sinal).' }}
+              {{ canais.length ? 'Nenhuma conta com esse filtro.' : 'Nenhuma caixa ainda — elas aparecem sozinhas na primeira rodada de leitura (para as integrações de Shopee, Mercado Livre, TikTok, Amazon e Magalu; Temu e AliExpress quando o robô do Mac mini mandar o primeiro sinal).' }}
             </td>
           </tr>
           <tr v-for="c in visiveis" :key="c.id" class="align-top hover:bg-muted/30">

@@ -1591,7 +1591,7 @@ function statusResumoData(c: Logistica): string {
 // Campo extra do ML que o backend manda cru (fora da assinatura).
 const ROTULO_EXTRA: Record<string, string> = { return_destino: 'Destino da devolução' }
 const VALOR_EXTRA: Record<string, Record<string, string>> = {
-  return_destino: { seller_address: 'loja', warehouse: 'galpão do ML' },
+  return_destino: { seller_address: 'endereço da conta', warehouse: 'galpão do ML' },
 }
 
 interface StatusLinha {
@@ -2502,7 +2502,7 @@ async function confirmarThreemaModal() {
 // o servidor acha a regra casada (coligação), injeta Pedido/Loja da própria
 // linha e manda para quem recebe a regra em Cadastros › Envios Threema.
 async function enviarThreemaPedido(c: Logistica) {
-  if (!confirm(`Enviar aviso Threema do pedido ${c.pedido_marketplace || c.pedido_bling || ''} (loja ${c.plataforma || '—'})?\nVai para quem recebe a regra em Cadastros › Envios Threema.`)) return
+  if (!confirm(`Enviar aviso Threema do pedido ${c.pedido_marketplace || c.pedido_bling || ''} (conta ${c.plataforma || '—'})?\nVai para quem recebe a regra em Cadastros › Envios Threema.`)) return
   refreshingMeli.value = new Set(refreshingMeli.value).add(c.id)
   try {
     const r = await api<{ sent: string[]; failed: string[] }>(
@@ -3729,7 +3729,7 @@ async function aplicarStatusBling(c: Logistica) {
                       type="button"
                       class="mt-0.5 inline-flex items-center gap-0.5 whitespace-nowrap rounded border px-1.5 py-px text-[10px] font-semibold hover:bg-muted"
                       :class="c.tracken?.tentativas ? 'border-rose-300 bg-rose-50 text-rose-700 hover:bg-rose-100 dark:border-rose-700 dark:bg-rose-950/40 dark:text-rose-300' : 'text-muted-foreground'"
-                      title="Não conseguiu entregar: abre o chamado na loja e manda mensagem ao cliente — você confere os dois textos antes"
+                      title="Não conseguiu entregar: abre o chamado na conta e manda mensagem ao cliente — você confere os dois textos antes"
                       data-nao-entregue-linha
                       @click.stop="abrirNaoEntregue(c)"
                     ><PackageX class="size-3" /> Não entregou</button>
@@ -3957,7 +3957,7 @@ async function aplicarStatusBling(c: Logistica) {
                     v-if="canEdit && raioRow.pedido_marketplace && raioRow.acao_resumo.includes('Mensagem Threema')"
                     type="button"
                     :class="RAIO_BTN"
-                    title="Enviar aviso Threema deste pedido (com pedido e loja)"
+                    title="Enviar aviso Threema deste pedido (com pedido e conta)"
                     :disabled="refreshingMeli.has(raioRow.id)"
                     @click="enviarThreemaPedido(raioRow)"
                   >
@@ -4004,7 +4004,7 @@ async function aplicarStatusBling(c: Logistica) {
                   <button
                     type="button"
                     :class="[RAIO_BTN, raioRow.tracken?.tentativas ? 'border-rose-300 bg-rose-50 text-rose-700 hover:bg-rose-100 dark:border-rose-700 dark:bg-rose-950/40 dark:text-rose-300' : '']"
-                    title="Abre o chamado na loja avisando que a transportadora não conseguiu entregar e manda mensagem ao cliente — você confere os dois textos antes"
+                    title="Abre o chamado na conta avisando que a transportadora não conseguiu entregar e manda mensagem ao cliente — você confere os dois textos antes"
                     data-nao-entregue
                     @click="abrirNaoEntregue(raioRow)"
                   >
@@ -5075,7 +5075,7 @@ async function aplicarStatusBling(c: Logistica) {
             <div v-for="(a, k) in naoEntregue.preview.avisos" :key="k" class="mt-0.5 line-clamp-3 break-words">{{ fmtDataHora(a.em) }} · {{ a.texto }}</div>
           </div>
           <label class="block space-y-1">
-            <span class="font-semibold">Chamado na loja ({{ naoEntregue.preview.plataforma_label }})</span>
+            <span class="font-semibold">Chamado na conta ({{ naoEntregue.preview.plataforma_label }})</span>
             <span class="block text-xs text-muted-foreground">{{ NAO_ENTREGUE_CHAMADO_COMO[naoEntregue.preview.chamado_acao](naoEntregue.preview) }}</span>
             <textarea v-model="naoEntregue.textoChamado" rows="5" class="w-full rounded-md border bg-background px-2 py-1.5 text-sm" />
           </label>
@@ -5088,7 +5088,7 @@ async function aplicarStatusBling(c: Logistica) {
               <textarea v-model="naoEntregue.textoCliente" rows="4" class="w-full rounded-md border bg-background px-2 py-1.5 text-sm" />
               <div class="flex gap-2 text-xs">
                 <span v-if="naoEntregueClienteErro" class="font-semibold text-rose-700 dark:text-rose-400">{{ naoEntregueClienteErro }}</span>
-                <span v-else-if="naoEntregue.preview.plataforma === 'ml'" class="text-muted-foreground">O Mercado Livre pode não deixar a loja puxar a conversa; se recusar, o chamado sai mesmo assim e a tela avisa para mandar à mão.</span>
+                <span v-else-if="naoEntregue.preview.plataforma === 'ml'" class="text-muted-foreground">O Mercado Livre pode não deixar a conta puxar a conversa; se recusar, o chamado sai mesmo assim e a tela avisa para mandar à mão.</span>
                 <span v-if="naoEntregue.preview.limite_cliente" class="ml-auto shrink-0 tabular-nums" :class="naoEntregueClienteTexto.length > naoEntregue.preview.limite_cliente ? 'font-semibold text-rose-700 dark:text-rose-400' : 'text-muted-foreground'">{{ naoEntregueClienteTexto.length }}/{{ naoEntregue.preview.limite_cliente }}</span>
               </div>
             </template>

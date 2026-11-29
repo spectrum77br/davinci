@@ -485,8 +485,8 @@ const podeMostrarMais = computed(() => !!respostas.value && respostas.value.iten
           <option value="">todo assunto</option>
           <option v-for="t in respostas?.tipos || []" :key="t.tipo" :value="t.tipo">{{ t.nome }} ({{ t.n }})</option>
         </select>
-        <select v-model="busca.integration_id" class="h-8 max-w-56 rounded-md border bg-background px-2 text-xs" aria-label="filtrar pela loja">
-          <option value="">toda loja</option>
+        <select v-model="busca.integration_id" class="h-8 max-w-56 rounded-md border bg-background px-2 text-xs" aria-label="filtrar pela conta">
+          <option value="">toda conta</option>
           <option v-for="l in respostas?.lojas || []" :key="l.integration_id" :value="l.integration_id">{{ l.loja }} · {{ l.plataforma }} ({{ l.n }})</option>
         </select>
         <Button size="sm" variant="outline" class="ml-auto h-8" :disabled="carregandoBanco" @click="carregarBanco()">

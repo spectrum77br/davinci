@@ -108,7 +108,7 @@ async function copiarTexto() {
         target="_blank"
         rel="noopener noreferrer"
         class="inline-flex shrink-0 items-center gap-0.5 font-medium underline hover:text-sky-700 dark:hover:text-sky-100"
-        :title="`abrir a tela de chat do ${sellerCenter.nome} (outra aba; se pedir login, abra pelo perfil da loja no AdsPower)`"
+        :title="`abrir a tela de chat do ${sellerCenter.nome} (outra aba; se pedir login, abra pelo perfil da conta no AdsPower)`"
       >Abrir no {{ sellerCenter.curto }}<ExternalLink class="size-3" /></a>
       <!-- Magalu: a caixa desta conversa no portal (lá também há moderação). -->
       <a

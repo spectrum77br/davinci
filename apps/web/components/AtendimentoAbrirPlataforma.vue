@@ -26,7 +26,7 @@ const pelaLoja = computed(() => {
   return !!p && !p.robo && !!(p.perfil || p.perfil_id) && !!destinoPermitido(props.href)
 })
 const dica = computed(() => (pelaLoja.value
-  ? `Abre no perfil da loja no AdsPower deste computador${props.perfil?.loja ? ` (${props.perfil.loja})` : ''}. Ctrl/⌘+clique abre neste navegador.`
+  ? `Abre no perfil da conta no AdsPower deste computador${props.perfil?.loja ? ` (${props.perfil.loja})` : ''}. Ctrl/⌘+clique abre neste navegador.`
   : props.titulo || 'Abre numa aba nova deste navegador.'))
 
 async function clicar(ev: MouseEvent) {

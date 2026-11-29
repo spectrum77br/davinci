@@ -307,7 +307,7 @@ const marketplacesVisiveis = computed(() => MARKETPLACES.filter((m) => m.key !==
 // "De" padrão com todas as lojas: o início mais antigo entre elas
 const inicioDaAba = computed(() => lojasDaAba.value.map((l) => l.inicio).filter(Boolean).sort()[0] || '')
 const inicioPadrao = computed(() => (loja.value === TODAS ? inicioDaAba.value : lojaAtual.value?.inicio || ''))
-const lojaRotulo = computed(() => (loja.value === TODAS ? `todas as lojas (${lojasDaAba.value.length})` : loja.value))
+const lojaRotulo = computed(() => (loja.value === TODAS ? `todas as contas (${lojasDaAba.value.length})` : loja.value))
 // A loja de uma linha da lista (com "todas as lojas" o filtro não diz qual é): a conta
 // gravada no pedido, senão a loja da integração, senão o filtro
 function contaDoPedido(p: Pedido): string {
@@ -701,7 +701,7 @@ function extrasTitulo(p: Pedido) {
   const outros = Math.round((p.venda_extras - cupom - afiliados) * 100) / 100
   if (p.venda_extras < -0.005) return `a plataforma acrescentou ${fmtMoney(-p.venda_extras)} (${tab.value === 'tiktok' ? 'subsídio da TikTok no produto' : tab.value === 'amazon' ? 'devolução de tarifa / ajuste' : 'subsídio de frete, cashback'})`
   const partes: string[] = []
-  if (Math.abs(cupom) > 0.005 || !afiliados) partes.push(`cupom da loja ${fmtMoney(cupom)}`)
+  if (Math.abs(cupom) > 0.005 || !afiliados) partes.push(`cupom da conta ${fmtMoney(cupom)}`)
   if (Math.abs(afiliados) > 0.005) partes.push(`afiliados ${fmtMoney(afiliados)}`)
   if (Math.abs(outros) > 0.005) partes.push(`parcelamento / outros ${fmtMoney(outros)}`)
   return partes.join(' · ')
@@ -829,17 +829,17 @@ await carregar()
         <!-- 16/10 (Vinicius, "no Extrato não consigo trocar a loja"): o seletor de loja fica
              no cabeçalho quando a visão não tem o filtro próprio (Extrato) -->
         <label v-if="visao === 'extrato' && lojasDaAba.length" class="inline-flex items-center gap-1 rounded-md border bg-card px-2 py-1">
-          <span class="font-semibold text-muted-foreground">Loja</span>
+          <span class="font-semibold text-muted-foreground">Conta</span>
           <select v-model="loja" class="bg-transparent outline-none">
             <option v-for="l in lojasDaAba" :key="l.conta" :value="l.conta">{{ l.conta }}</option>
           </select>
         </label>
         <span v-else-if="!semMarketplace && loja === TODAS" class="text-muted-foreground"><b>{{ lojaRotulo }}</b></span>
-        <span v-else-if="!semMarketplace && lojaAtual" class="text-muted-foreground">loja <b>{{ loja }}</b></span>
+        <span v-else-if="!semMarketplace && lojaAtual" class="text-muted-foreground">conta <b>{{ loja }}</b></span>
         <button v-if="canEdit && tab === 'amazon'" type="button" class="inline-flex items-center gap-1 rounded-md border px-2.5 py-1.5 font-semibold hover:bg-muted" title="Token do Melhor Envio (frete pago nos envios próprios)" @click="abrirTokenMe()">
           <KeyRound class="size-3.5" /> Melhor Envio
         </button>
-        <button v-if="canEdit && tab === 'amazon' && lojasUpload.length" type="button" class="inline-flex items-center gap-1 rounded-md border px-2.5 py-1.5 font-semibold hover:bg-muted" title="Enviar o CSV de transações da loja que a Amazon não deixa ler pela API" @click="abrirUpload()">
+        <button v-if="canEdit && tab === 'amazon' && lojasUpload.length" type="button" class="inline-flex items-center gap-1 rounded-md border px-2.5 py-1.5 font-semibold hover:bg-muted" title="Enviar o CSV de transações da conta que a Amazon não deixa ler pela API" @click="abrirUpload()">
           <Upload class="size-3.5" /> Enviar transações
         </button>
         <button
@@ -847,7 +847,7 @@ await carregar()
           type="button"
           class="inline-flex items-center gap-1 rounded-md bg-primary px-2.5 py-1.5 font-semibold text-primary-foreground"
           :disabled="sincronizando || loja === TODAS"
-          :title="loja === TODAS ? 'escolha uma loja no filtro pra sincronizar' : tab === 'temu' ? 'Pede ao robô do Mac mini pra ler a tela da Temu agora (extrato, previsto e saldo) e recalcula os pedidos desta loja' : 'Lê a fatura do ML e o extrato do Mercado Pago agora e recalcula os pedidos desta loja'"
+          :title="loja === TODAS ? 'escolha uma conta no filtro pra sincronizar' : tab === 'temu' ? 'Pede ao robô do Mac mini pra ler a tela da Temu agora (extrato, previsto e saldo) e recalcula os pedidos desta conta' : 'Lê a fatura do ML e o extrato do Mercado Pago agora e recalcula os pedidos desta conta'"
           @click="sincronizar()"
         >
           <Loader2 v-if="sincronizando" class="size-3.5 animate-spin" /><Wand2 v-else class="size-3.5" /> Sincronizar agora
@@ -867,9 +867,9 @@ await carregar()
     <div v-if="avisoPedido" class="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:bg-amber-950/20 dark:text-amber-300">{{ avisoPedido }}</div>
     <div class="flex flex-wrap items-center gap-2 text-xs">
       <label class="inline-flex items-center gap-1 rounded-md border bg-card px-2 py-1">
-        <span class="font-semibold text-muted-foreground">Loja</span>
+        <span class="font-semibold text-muted-foreground">Conta</span>
         <select v-model="loja" class="bg-transparent outline-none">
-          <option :value="TODAS">Todas as lojas</option>
+          <option :value="TODAS">Todas as contas</option>
           <option v-for="l in lojasDaAba" :key="l.conta" :value="l.conta">{{ l.conta }}</option>
         </select>
       </label>
@@ -934,7 +934,7 @@ await carregar()
       <div class="flex min-h-0 min-w-0 flex-col rounded-md border bg-card">
         <div class="flex items-center justify-between rounded-t-md bg-[#1f3a5f] px-3 py-1.5 text-xs font-semibold text-white">
           <span>Pedidos — uma linha por pedido do Bling</span>
-          <span class="text-[11px] font-normal text-slate-300">o que a loja deveria receber × o que entrou de fato × quanto sobrou</span>
+          <span class="text-[11px] font-normal text-slate-300">o que a conta deveria receber × o que entrou de fato × quanto sobrou</span>
         </div>
         <div class="max-h-[64vh] overflow-auto">
           <table class="w-full border-collapse text-[11px]">
@@ -951,11 +951,11 @@ await carregar()
                 <th class="border-b px-1.5 py-1 text-left">Data</th>
                 <th class="border-b px-1.5 py-1 text-left">Pedido</th>
                 <th class="border-b px-1.5 py-1 text-left">Nº na plataforma</th>
-                <th class="border-b px-1.5 py-1 text-left">Loja</th>
+                <th class="border-b px-1.5 py-1 text-left">Conta</th>
                 <th class="border-b border-l-2 px-1.5 py-1 text-right">Valor</th>
                 <th class="border-b px-1.5 py-1 text-right">Tarifa</th>
                 <th class="border-b px-1.5 py-1 text-right">Frete</th>
-                <th class="border-b px-1.5 py-1 text-right" title="cupom da loja, parcelamento e qualquer outro desconto antes de liberar: valor − tarifa − frete − líquido">Extras</th>
+                <th class="border-b px-1.5 py-1 text-right" title="cupom da conta, parcelamento e qualquer outro desconto antes de liberar: valor − tarifa − frete − líquido">Extras</th>
                 <th class="border-b px-1.5 py-1 text-right">Líq. previsto</th>
                 <th class="border-b border-l-2 px-1.5 py-1 text-left">Liberado em</th>
                 <th class="border-b px-1.5 py-1 text-right">Recebido</th>
@@ -1057,7 +1057,7 @@ await carregar()
           <div class="grid grid-cols-2 gap-x-3 gap-y-1 rounded border bg-muted/40 px-2 py-1.5">
             <span>Pedido Bling <b>{{ raiox.pedido.pedido_bling }}</b></span>
             <span>{{ nomeVenda }} <b>{{ raiox.pedido.numeroloja }}</b><span v-if="raiox.pedido.pack_id"> · pack {{ raiox.pedido.pack_id }}</span></span>
-            <span>Loja <b>{{ raiox.pedido.conta }}</b> · vendido {{ fmtDia(raiox.pedido.data_pedido) }}</span>
+            <span>Conta <b>{{ raiox.pedido.conta }}</b> · vendido {{ fmtDia(raiox.pedido.data_pedido) }}</span>
             <span>Liberado {{ fmtDia(raiox.pedido.liberado_em) }}<span v-if="raiox.pedido.previsao_liberacao && !raiox.pedido.liberado_em && raiox.pedido.situacao !== 'cancelado'"> (prev. {{ fmtDia(raiox.pedido.previsao_liberacao) }})</span></span>
             <span>Bling: {{ raiox.pedido.situacao_bling || '—' }}</span>
             <span><span class="rounded px-1.5 py-0.5 font-bold" :class="sitCls(raiox.pedido.situacao)">● {{ raiox.pedido.situacao_label }}</span> <span class="rounded px-1.5 py-0.5 font-bold" :class="etapaCls(raiox.pedido.etapa)">{{ raiox.pedido.etapa_label }}</span></span>
@@ -1209,10 +1209,10 @@ await carregar()
         </div>
         <div class="space-y-3 p-3 text-xs">
           <div class="rounded border bg-muted/40 px-2.5 py-2 text-[11px] text-muted-foreground">
-            No Seller Central da loja: <b>Pagamentos › Visualizar transações</b> › Grupo de Pagamento <b>Todos os tipos de conta</b> › período (até 600 transações por arquivo; se passar, divide por mês) › <b>Atualizar</b> › <b>Fazer download</b>. Pode enviar o mesmo período de novo: linha repetida não duplica e "Diferido" que virou "Liberado" é atualizado. O arquivo não traz os repasses pro banco.
+            No Seller Central da conta: <b>Pagamentos › Visualizar transações</b> › Grupo de Pagamento <b>Todos os tipos de conta</b> › período (até 600 transações por arquivo; se passar, divide por mês) › <b>Atualizar</b> › <b>Fazer download</b>. Pode enviar o mesmo período de novo: linha repetida não duplica e "Diferido" que virou "Liberado" é atualizado. O arquivo não traz os repasses pro banco.
           </div>
           <div class="grid gap-2 sm:grid-cols-2">
-            <label class="space-y-1"><span class="text-[11px] font-semibold">Loja</span>
+            <label class="space-y-1"><span class="text-[11px] font-semibold">Conta</span>
               <select v-model="upload.loja" class="w-full rounded border bg-background px-2 py-1.5"><option v-for="l in lojasUpload" :key="l.conta" :value="l.conta">{{ l.conta }}</option></select>
             </label>
             <label class="space-y-1"><span class="text-[11px] font-semibold">Arquivo CSV</span>

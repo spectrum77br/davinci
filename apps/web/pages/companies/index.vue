@@ -1253,7 +1253,7 @@ async function submitNewAccount() {
     } else if (code === 'store_already_exists') {
       newAccountErr.value = 'Esta empresa já tem uma conta nesta plataforma. Recarregue a lista de empresas.'
     } else if (code === 'forbidden' || code === 'admin_only') {
-      newAccountErr.value = 'Somente administradores podem criar contas de lojas.'
+      newAccountErr.value = 'Somente administradores podem criar contas.'
     } else {
       newAccountErr.value = code || e?.message || 'Não foi possível criar a conta.'
     }
@@ -1346,8 +1346,8 @@ async function salvarEmail(row: GridRow, mk: Marketplace) {
     emailAviso.value = {
       key,
       texto: r.em_cadastros
-        ? `Trocado para ${r.email}. Lojas e Cadastros já estão com o novo.`
-        : `Trocado para ${r.email}. Lojas já está com o novo. Esse e-mail não está na lista de Cadastros.`,
+        ? `Trocado para ${r.email}. Contas e Cadastros já estão com o novo.`
+        : `Trocado para ${r.email}. Contas já está com o novo. Esse e-mail não está na lista de Cadastros.`,
     }
     // Recarrega só os dados das lojas, sem piscar a tabela.
     apiE<StoreInfoLite[]>('/api/pricing/store-info').then((v) => { storeInfos.value = v }).catch(() => {})
@@ -1359,9 +1359,9 @@ async function salvarEmail(row: GridRow, mk: Marketplace) {
     } else if (d?.code === 'email_em_uso') {
       emailErro.value = `Esse e-mail já está em uso na ${MARKETPLACE_SHORT[mk]}: ${d.conta}.`
     } else if (d?.code === 'forbidden') {
-      emailErro.value = 'Para trocar, você precisa de permissão para editar Empresas, Cadastros e Lojas.'
+      emailErro.value = 'Para trocar, você precisa de permissão para editar Empresas, Cadastros e Contas.'
     } else if (d?.code === 'store_info_not_found') {
-      emailErro.value = 'Não achei os dados desta loja na aba Lojas. Recarregue a página.'
+      emailErro.value = 'Não achei os dados desta conta na aba Contas. Recarregue a página.'
     } else {
       emailErro.value = d?.code || e?.message || 'Não foi possível trocar o e-mail.'
     }
@@ -1401,7 +1401,7 @@ async function removeStoreCell(row: GridRow, mk: Marketplace) {
   const cell = row.stores[mk]
   if (!cell || !cell.id) return
   const apelido = row.company.apelido
-  if (!confirm(`Remover conta de ${apelido} no ${MARKETPLACE_SHORT[mk]}? Vai apagar Loja, dados em store_info e vínculos em Cadastros.`)) return
+  if (!confirm(`Remover conta de ${apelido} no ${MARKETPLACE_SHORT[mk]}? Vai apagar a conta, dados em store_info e vínculos em Cadastros.`)) return
   try {
     await apiE(`/api/stores/${cell.id}`, { method: 'DELETE' })
     closeCellPopover()
@@ -1417,7 +1417,7 @@ async function deleteCompany(row: GridRow) {
   // Cascade: apaga lojas, store_info e vínculos de Cadastros da empresa.
   if (!confirm(
     `Excluir a empresa "${apelido}" (${razao_social})?\n\n` +
-    `Isso apaga TODAS as lojas, contas e vínculos dela. Não dá pra desfazer.`,
+    `Isso apaga TODAS as contas e vínculos dela. Não dá pra desfazer.`,
   )) return
   try {
     await apiE(`/api/companies/${row.company.id}`, { method: 'DELETE' })
@@ -2163,7 +2163,7 @@ async function toggleMarketplaceEnabled(row: GridRow, mk: Marketplace) {
                         <button
                           v-if="podeTrocarEmail && emailEditFor !== `${row.company.id}:${mk}`"
                           class="ml-auto shrink-0 inline-flex items-center gap-0.5 text-primary hover:underline"
-                          title="Trocar o e-mail desta conta (muda também na aba Lojas)"
+                          title="Trocar o e-mail desta conta (muda também na aba Contas)"
                           @click="abrirTrocaEmail(row, mk)"
                         ><Pencil class="w-3 h-3" />trocar</button>
                       </div>
@@ -2181,7 +2181,7 @@ async function toggleMarketplaceEnabled(row: GridRow, mk: Marketplace) {
                           <option v-for="c in emailsLivres" :key="c.id" :value="c.codigo" />
                         </datalist>
                         <p class="text-[10px] text-muted-foreground leading-tight">
-                          Muda também na aba Lojas. As sugestões são os e-mails livres na {{ MARKETPLACE_SHORT[mk] }}.
+                          Muda também na aba Contas. As sugestões são os e-mails livres na {{ MARKETPLACE_SHORT[mk] }}.
                         </p>
                         <p v-if="emailErro" class="text-[10px] text-destructive leading-tight">{{ emailErro }}</p>
                         <div class="flex justify-end gap-1">
@@ -2210,7 +2210,7 @@ async function toggleMarketplaceEnabled(row: GridRow, mk: Marketplace) {
                     Remover conta
                   </button>
                   <p v-else-if="!row.stores[mk]?.id && isAdmin" class="mt-1 text-[10px] text-muted-foreground italic">
-                    Detectado via store_info — sem registro em stores. Remova pela aba Lojas.
+                    Detectado via store_info — sem registro em stores. Remova pela aba Contas.
                   </p>
                 </div>
               </template>
@@ -2226,7 +2226,7 @@ async function toggleMarketplaceEnabled(row: GridRow, mk: Marketplace) {
               <button
                 v-else-if="isAdmin"
                 class="text-muted-foreground hover:text-foreground"
-                :title="`Criar loja em ${MARKETPLACE_SHORT[mk]}`"
+                :title="`Criar conta em ${MARKETPLACE_SHORT[mk]}`"
                 @click="createStoreCell(row.company.id, mk)"
               >+</button>
             </td>
@@ -2555,7 +2555,7 @@ async function toggleMarketplaceEnabled(row: GridRow, mk: Marketplace) {
                     :key="'l' + pf.profile_no"
                     class="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium"
                     :class="pf.compartilhado ? 'bg-red-100 text-red-800 dark:bg-red-950/50 dark:text-red-300' : 'bg-muted text-foreground'"
-                    :title="pf.compartilhado ? 'Também é de outra empresa: o robô NÃO troca' : `${pf.nome || ''} (vem das lojas)`"
+                    :title="pf.compartilhado ? 'Também é de outra empresa: o robô NÃO troca' : `${pf.nome || ''} (vem das contas)`"
                   >n{{ pf.profile_no }}<span v-if="pf.compartilhado"> ⚠</span></span>
                   <span
                     v-for="n in proxyExtras"
@@ -2580,7 +2580,7 @@ async function toggleMarketplaceEnabled(row: GridRow, mk: Marketplace) {
                   <Button size="sm" variant="outline" class="h-8" @click="adicionarExtras">Acrescentar</Button>
                 </div>
                 <p class="text-[11px] text-muted-foreground">
-                  Os cinza vêm das lojas (campo servidor). Os azuis são extras desta empresa. ⚠ vermelho = perfil de mais de uma empresa (o robô não troca); ⚠ amarelo = número que não existe no AdsPower.
+                  Os cinza vêm das contas (campo servidor). Os azuis são extras desta empresa. ⚠ vermelho = perfil de mais de uma empresa (o robô não troca); ⚠ amarelo = número que não existe no AdsPower.
                 </p>
                 <ul v-if="proxyDados.sem_perfil.length" class="list-disc pl-5 text-[11px] text-amber-700 dark:text-amber-400">
                   <li v-for="x in proxyDados.sem_perfil" :key="x">{{ x }}</li>

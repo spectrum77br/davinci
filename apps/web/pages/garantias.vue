@@ -986,7 +986,7 @@ function aoVincularSac() {
                 <th class="px-3 py-2.5 font-medium" title="o nome do comprador na venda, sem o apelido">Nome</th>
                 <th class="px-3 py-2.5 font-medium" title="o número do pedido no Bling">Pedido</th>
                 <th class="px-3 py-2.5 font-medium">Plataforma</th>
-                <th class="px-3 py-2.5 font-medium" title="a conta que vendeu">Loja</th>
+                <th class="px-3 py-2.5 font-medium" title="a conta que vendeu">Conta</th>
                 <th class="px-3 py-2.5 font-medium" title="o nome do produto na Tabela de Preços › Produtos, pelo SKU">Produto</th>
                 <th class="px-3 py-2.5 font-medium" title="a data de entrega (o início da garantia)">Entrega</th>
                 <th class="px-3 py-2.5 font-medium" title="o prazo da garantia do produto (Tabela de Preços › Produtos)">Garantia</th>

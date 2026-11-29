@@ -116,7 +116,7 @@ function ajudaFaturamento(admin: boolean) {
       {
         titulo: 'Como ler as colunas',
         itens: [
-          { termo: 'Conta, Plataforma, Equipe e Tipo', texto: 'a loja, onde ela vende, a equipe e as categorias que ela vende.' },
+          { termo: 'Conta, Plataforma, Equipe e Tipo', texto: 'a conta, onde ela vende, a equipe e as categorias que ela vende.' },
           { termo: 'Pedidos', texto: 'pedidos Em aberto, Em andamento e Entregues. Cancelados e devolvidos não entram. Cada pedido conta uma vez.' },
           { termo: 'Faturamento', texto: 'soma do total dos pedidos, como está no Bling. É o valor bruto: não desconta comissão nem reembolso.' },
           { termo: 'Ticket médio', texto: 'faturamento ÷ pedidos.' },
@@ -607,7 +607,7 @@ function tituloPendencias(p: number | null): string {
   if (pendenciasEstado.value === 'sem_acesso') return 'Sem acesso à Tabela de Preços.'
   if (pendenciasEstado.value === 'erro') return 'As pendências não carregaram — clique em Atualizar.'
   if (pendenciasEstado.value === 'carregando') return 'carregando…'
-  if (p == null) return 'A loja não tem conta na Tabela de Preços.'
+  if (p == null) return 'A conta não está na Tabela de Preços.'
   return `${p} cartão(ões) vermelho(s) na Tabela de Preços (Celular, Eletro e Mala).`
 }
 function textoPendencias(p: number | null): string {
@@ -842,7 +842,7 @@ const colunas = computed(() => (isAdmin.value ? 11 : 10))
           <tr>
             <th class="text-left px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border min-w-[140px]">Conta</th>
             <th class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border min-w-[100px]">Plataforma</th>
-            <th class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border w-16" title="A equipe de vendas da loja (1, 2 ou 3), como na aba Contas.">Equipe</th>
+            <th class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border w-16" title="A equipe de vendas da conta (1, 2 ou 3), como na aba Contas.">Equipe</th>
             <th class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border min-w-[120px]">Tipo</th>
             <th class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border w-20">Pedidos</th>
             <th class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border min-w-[120px]">Faturamento</th>
@@ -863,7 +863,7 @@ const colunas = computed(() => (isAdmin.value ? 11 : 10))
             <td :colspan="colunas" class="text-center py-6 text-xs text-muted-foreground">
               <template v-if="linhasDaResposta.length">Nenhuma conta corresponde aos filtros.</template>
               <template v-else>Nenhum faturamento no período.</template>
-              <span v-if="!isAdmin" class="block">Você vê apenas lojas das suas equipes de vendas.</span>
+              <span v-if="!isAdmin" class="block">Você vê apenas contas das suas equipes de vendas.</span>
             </td>
           </tr>
           <tr v-for="r in linhasFiltradas" :key="r.store_id" class="h-[33px] hover:bg-accent/30" data-linha-faturamento>

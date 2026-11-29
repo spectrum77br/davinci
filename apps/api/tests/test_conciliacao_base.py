@@ -1821,7 +1821,7 @@ async def test_painel_lista_todas_as_lojas_da_plataforma(db, make_user, auth_as,
         ("300500", "kia (ml)"),
         ("301102", "jlas2"),
     ]
-    assert corpo["lojas"] == ["jlas2", "kia (ml)"] and corpo["loja"] == "todas (ml, 2 lojas)"
+    assert corpo["lojas"] == ["jlas2", "kia (ml)"] and corpo["loja"] == "todas (ml, 2 contas)"
     assert corpo["resumo"]["pedidos"] == 2
     # sem plataforma: todas mesmo (a Shopee entra)
     r2 = await client.get("/api/conciliacao/pedidos", params={"loja": "todas"})
@@ -1845,7 +1845,7 @@ async def test_painel_lista_todas_as_lojas_da_plataforma(db, make_user, auth_as,
 
     ws = load_workbook(BytesIO(r5.content)).active
     linhas = list(ws.iter_rows(values_only=True))
-    col = linhas[0].index("Loja")
+    col = linhas[0].index("Conta")
     assert sorted(linha[col] for linha in linhas[1:]) == ["jlas2", "kia (ml)"]
 
 
@@ -3095,7 +3095,7 @@ async def test_onde_agir_ignora_finalizado_e_lista_recebido_a_mais_e_fora_da_loj
     titulos = [a["titulo"] for a in r.json()["agir"]]
     assert "jlas2 · 1 recebido(s) a mais" in titulos
     assert "jlas2 · 1 venda(s) não lida(s) com dinheiro" in titulos
-    assert "jlas2 · 1 pedido(s) que saíram da loja" in titulos
+    assert "jlas2 · 1 pedido(s) que saíram da conta" in titulos
     assert not any("estornado" in t for t in titulos)  # finalizado com motivo não cobra
     ped = r.json()["lojas"][0]["pedidos"]
     assert ped["estornados"] == 0 and ped["recebido_a_mais"] == 1 and ped["fora_da_loja"] == 1

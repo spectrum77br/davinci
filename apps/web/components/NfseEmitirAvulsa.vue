@@ -918,7 +918,7 @@ defineExpose(exposto)
             <NfseCampo
               rotulo="Base (R$)"
               obrigatorio
-              dica="O valor sobre o qual incide o %. Vem preenchido com o faturamento da empresa (todas as lojas com o CNPJ dela) no mês escolhido em “Base do %”; pode trocar."
+              dica="O valor sobre o qual incide o %. Vem preenchido com o faturamento da empresa (todas as contas com o CNPJ dela) no mês escolhido em “Base do %”; pode trocar."
               para="nfse-avulsa-base"
             >
               <NfseValorInput id="nfse-avulsa-base" v-model="form.base" :invalido="contaPequena" />

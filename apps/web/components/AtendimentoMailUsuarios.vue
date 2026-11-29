@@ -221,7 +221,7 @@ onBeforeUnmount(() => { descartado = true })
             </div>
           </div>
           <p v-if="!dados?.caixas.length" class="text-xs text-muted-foreground">Nenhuma caixa cadastrada.</p>
-          <p class="text-[11px] text-muted-foreground">Marcar a conta inteira inclui as pastas que forem criadas depois; marcar pastas soltas libera só elas. Uma caixa nova cadastrada depois não entra sozinha. As lojas do usuário no Atendimento e as Filas das lojas não mudam por esta tela.</p>
+          <p class="text-[11px] text-muted-foreground">Marcar a conta inteira inclui as pastas que forem criadas depois; marcar pastas soltas libera só elas. Uma caixa nova cadastrada depois não entra sozinha. As contas que o usuário vê no Atendimento (Usuários › Contas no atendimento) e as Filas das contas não mudam por esta tela.</p>
         </fieldset>
         <p v-if="erro" role="alert" class="text-xs text-destructive">{{ erro }}</p>
         <div class="flex justify-end gap-2 border-t pt-3">

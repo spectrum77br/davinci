@@ -585,8 +585,8 @@ async function testarFoto() {
   assert.equal(T.nomeDaFoto('dg054.sp+a001.sp', 'image/png'), 'troca_dg054.sp_a001.sp.png')
   assert.equal(T.nomeDaFoto('dg054.sp', null), 'troca_dg054.sp.jpg')
   assert.equal(T.rotuloFoto(null), T.SEM_FOTO)
-  assert.equal(T.rotuloFoto(FOTO), 'foto do anúncio desta loja')
-  assert.equal(T.rotuloFoto(CAPA), 'foto do anúncio de outra loja (a capa do anúncio: pode mostrar outra cor)')
+  assert.equal(T.rotuloFoto(FOTO), 'foto do anúncio desta conta')
+  assert.equal(T.rotuloFoto(CAPA), 'foto do anúncio de outra conta (a capa do anúncio: pode mostrar outra cor)')
   // A foto vai no envio só com a foto E a conversa que recebe foto; a capa começa desmarcada.
   assert.equal(T.podeMandarFoto(laranja, LIBERADA), true)
   assert.equal(T.podeMandarFoto(laranja, { ...LIBERADA, foto: false }), false)
@@ -602,7 +602,7 @@ async function testarFoto() {
   assert.equal(T.avisoDaFoto(CAPA), T.FOTO_GENERICA)
   assert.equal(T.avisoDaFoto(FOTO), null)
   assert.equal(T.avisoDaFoto(null), null)
-  assert.equal(T.rotuloFoto(KIT), 'foto do anúncio desta loja (de um kit com acessório que não vai)')
+  assert.equal(T.rotuloFoto(KIT), 'foto do anúncio desta conta (de um kit com acessório que não vai)')
   {
     const comKit = structuredClone(comFotos)
     comKit.itens[0].sugestoes[1].foto = KIT
@@ -622,9 +622,9 @@ async function testarFoto() {
   const imgs = r.html.match(/<img[^>]*data-foto-troca[^>]*>/g) || []
   assert.equal(imgs.length, 2)
   assert.ok(imgs[0].includes('src="https://cf.shopee.com.br/file/laranja_tn"') && imgs[0].includes('referrerpolicy="no-referrer"'))
-  assert.ok(imgs[0].includes('title="foto do anúncio desta loja"') && imgs[0].includes('data-origem="loja"'))
+  assert.ok(imgs[0].includes('title="foto do anúncio desta conta"') && imgs[0].includes('data-origem="loja"'))
   assert.equal((r.html.match(/data-foto-origem/g) || []).length, 1, 'só a de outra loja diz de onde veio')
-  assert.ok(r.html.includes('foto do anúncio de outra loja (a capa do anúncio: pode mostrar outra cor)'))
+  assert.ok(r.html.includes('foto do anúncio de outra conta (a capa do anúncio: pode mostrar outra cor)'))
   assert.equal((r.html.match(/data-foto-generica/g) || []).length, 1)
   assert.ok(r.html.includes(T.FOTO_GENERICA))
   assert.doesNotMatch(r.html, /data-sem-foto|data-oferta-sem-foto/, 'todas as com oferta têm foto')

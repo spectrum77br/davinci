@@ -106,9 +106,9 @@ def test_sub_abas_de_cadastros_tem_nome():
     } == {
         "/cadastros/categoria-venda": "Cadastros › Categoria de venda",
         "/cadastros/centro-custo": "Cadastros › Centro de custo",
-        "/cadastros/lojas-celular": "Cadastros › Lojas celular",
-        "/cadastros/lojas-email": "Cadastros › Lojas e-mail",
-        "/cadastros/lojas-servidor": "Cadastros › Lojas servidor",
+        "/cadastros/lojas-celular": "Cadastros › Contas celular",
+        "/cadastros/lojas-email": "Cadastros › Contas e-mail",
+        "/cadastros/lojas-servidor": "Cadastros › Contas servidor",
         "/cadastros/marcas": "Cadastros › Marcas",
         "/cadastros/produtos-categoria": "Cadastros › Produtos categoria",
         "/cadastros/produtos-condicoes": "Cadastros › Produtos condições",

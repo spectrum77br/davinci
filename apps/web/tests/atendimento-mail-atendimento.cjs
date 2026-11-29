@@ -540,7 +540,7 @@ async function principal() {
     // informativas, no chip Informativos (AtendimentoMailInformativos).
     assert.ok(filas.includes('informativo'), 'a fila das linhas informativas existe na API')
     assert.deepEqual(F.FILAS.map((f) => f.value).filter((v) => !F.FILAS_DE_CONVERSA.has(v)), [...filas.filter((f) => f !== 'informativo'), 'revisar_envio'])
-    assert.deepEqual(F.FILAS.map((f) => f.label).slice(0, 5), ['Sem loja', 'Sem vínculo', 'Chamados dos sites', 'Falta responder', 'Todas as conversas'])
+    assert.deepEqual(F.FILAS.map((f) => f.label).slice(0, 5), ['Sem conta', 'Sem vínculo', 'Chamados dos sites', 'Falta responder', 'Todas as conversas'])
     // Quem só lê vê só as de conversa; quem mexe, todas.
     assert.deepEqual(F.filasDaPessoa(false).map((f) => f.value), ['chamados', 'aguardando', 'todas'])
     assert.equal(F.filasDaPessoa(true), F.FILAS)
@@ -933,7 +933,7 @@ async function principal() {
     assert.match(H.frasePedidoSugerido({ pedido_citado: '777', pedido_sugerido: { numero: '777', achado: false, pedidos: [] } }), /777 \(não achado no Bling\)/)
     assert.match(
       H.frasePedidoSugerido({ pedido_citado: '777', pedido_sugerido: { numero: '777', achado: true, pedidos: [{ numero_bling: '55001', numero_loja: '777', data: null, confere: false }] } }),
-      /Bling 55001 \/ loja 777 \(OUTRO nome: confira antes de ligar\)[\s\S]*Só sugestão: nada foi ligado/,
+      /Bling 55001 \/ plataforma 777 \(OUTRO nome: confira antes de ligar\)[\s\S]*Só sugestão: nada foi ligado/,
     )
     // Os campos novos do chamado vêm do servidor (resumo, sugestão e pedido).
     const chamadosPy = api('services/mail_atendimento/chamados.py')
@@ -948,7 +948,7 @@ async function principal() {
     // A resposta de e-mail que não saiu: a frase da ponte ("mail:<código> — <frase>").
     assert.equal(P.erroEnvioLegivel('mail:resolved_not_sent — alguém conferiu no Tuta: não saiu'), 'O e-mail não saiu: alguém conferiu no Tuta: não saiu.')
     assert.match(ponte, /f"mail:\{codigo\} — \{FRASE_DA_FALHA\.get\(codigo, 'o Mac não conseguiu enviar'\)\}"/)
-    assert.equal(P.erroEnvioLegivel('shopee token_http_401'), 'A plataforma recusou o acesso da loja — ela precisa ser reconectada em Integrações.', 'as outras continuam')
+    assert.equal(P.erroEnvioLegivel('shopee token_http_401'), 'A plataforma recusou o acesso da conta — ela precisa ser reconectada em Integrações.', 'as outras continuam')
   }
 
   // ------------------------------------------------ a aba E-mail dele: seções, Configurar, Saiu/Não saiu
@@ -1001,7 +1001,7 @@ async function principal() {
       // O aviso de Filas usa não lidas, separado dos 3 esperando resposta.
       assert.match(html, />\s*Filas\s*<span[^>]*data-mail-unread[^>]*>2<\/span>/)
       assert.match(html, /data-filas-stub data-pode-mexer="false"/)
-      assert.match(html, /Os chamados dos sites, os e-mails das lojas esperando resposta e todas as conversas de e-mail\./)
+      assert.match(html, /Os chamados dos sites, os e-mails das contas esperando resposta e todas as conversas de e-mail\./)
     }
     // Sem e-mail esperando: "Filas" sem número.
     {
@@ -1154,12 +1154,12 @@ async function principal() {
     await m.montar()
     assert.deepEqual(m.chamadas.map((c) => c.url).sort(), ['/api/atendimento/email/contagens', '/api/atendimento/email/emails?fila=sem_loja', '/api/atendimento/email/filas', '/api/atendimento/email/saude'])
     let html = await m.html()
-    assert.match(html, /Sem loja[\s\S]*?>1</)
+    assert.match(html, /Sem conta[\s\S]*?>1</)
     assert.match(html, /Pergunta &lt;b&gt;importante&lt;\/b&gt;/, 'o assunto é texto, nunca HTML')
     assert.match(html, /data-sugestao-loja[^>]*>ML Atlas ML</)
     assert.match(html, /data-sugestao-loja[^>]*>Shopee Atlas Shopee \(sem integração\)</, 'a ficha sem integração também é 1 clique')
     assert.match(html, /data-sugestao-loja[^>]*>site Charlots Park \(sugestão\)</, 'a marca ambígua: escolher a marca')
-    assert.match(html, /data-lojas-sem-integracao[^>]*>\s*1 loja\(s\) do cadastro sem integração/)
+    assert.match(html, /data-lojas-sem-integracao[^>]*>\s*1 conta\(s\) do cadastro sem integração/)
     assert.match(html, /Fiore/, 'outra loja: as lojas conectadas')
     assert.equal(m.estado.lojaEscolhida.e1, '', 'o "outra loja…" começa escolhido (com undefined o select fica em branco)')
     assert.doesNotMatch(html, /reprocessar a fila/, 'não admin: sem o reprocessar da fila')
@@ -1218,7 +1218,7 @@ async function principal() {
     assert.match(await a.html(), /reprocessar a fila/)
     await a.estado.reprocessarFila()
     assert.equal(a.perguntas.length, 1)
-    assert.ok(a.avisos.some(([, t]) => t === '2 de 3 acharam a loja'))
+    assert.ok(a.avisos.some(([, t]) => t === '2 de 3 acharam a conta'))
   }
 
   // ------------------------------------------------ as Filas de CONVERSA de e-mail (13/10/2026)
@@ -1580,7 +1580,7 @@ async function principal() {
     // A loja SEM integração (a ficha): o selo, sem travar nada.
     const fi = montar('../components/AtendimentoEmailCartao.vue', { email: { ...email, suspeito: false, finalidade: 'mensagens', pasta: 'problema temu' }, cartao: { ...cartao, suspeito: false, suspeito_motivos: [], reply_to: [], loja: 'Barbosa', sem_integracao: true }, podeResponder: true })
     html = await fi.html()
-    assert.match(html, /data-email-sem-integracao[^>]*>loja sem integração</)
+    assert.match(html, /data-email-sem-integracao[^>]*>conta sem integração</)
     assert.match(html, /data-email-responder-este/)
     // O AVISO da plataforma na conversa da API (aviso_api): nunca "responder este e-mail".
     const av = montar('../components/AtendimentoEmailCartao.vue', { email: { ...email, suspeito: false, finalidade: 'mensagens', pasta: 'mensagens ml', aviso_api: true }, cartao: { ...cartao, suspeito: false, suspeito_motivos: [], reply_to: [] }, podeResponder: true })
@@ -1631,7 +1631,7 @@ async function principal() {
     assert.match(h, /data-email-protocolo[^>]*>US-26-0014<[\s\S]*data-email-protocolo[^>]*>US-26-0002</)
     assert.match(h, /data-email-chamado-status[^>]*>Aguardando cliente</)
     assert.match(h, /data-email-chamado-cliente[^>]*>\s*Cliente: Maria Souza · 11987654321/)
-    assert.match(h, /data-email-pedido-sugerido[^>]*>Pedido citado no formulário: 777 — no Bling: Bling 55001 \/ loja 777 \(o nome confere\)/)
+    assert.match(h, /data-email-pedido-sugerido[^>]*>Pedido citado no formulário: 777 — no Bling: Bling 55001 \/ plataforma 777 \(o nome confere\)/)
     assert.match(h, /data-email-chamado-alerta[\s\S]*Protocolo repetido: outra cliente/)
     assert.match(h, /mesmo telefone, e-mail diferente[\s\S]*data-email-ver-chamado[\s\S]*data-email-agrupar[\s\S]*data-email-nao-agrupar/)
     assert.match(h, /data-email-outro-cliente[^>]*>· Maria S\.</, 'o nome da cliente do outro chamado aparece')
@@ -2128,7 +2128,7 @@ async function principal() {
     assert.equal(PA.pastaTravada({ tipo: 'marcador' }), true)
     assert.equal(PA.pastaTravada({ tipo: 'pessoal' }), false)
     assert.equal(PA.pastaTravada({ travada: false, tipo: 'sistema' }), false, 'a rota vale mais')
-    assert.deepEqual(PA.notaDaTravada({ nome: 'INBOX', finalidade: 'entrada', tipo: 'sistema' }), { nome: 'Entrada', nota: 'a Entrada liga como hoje (a loja pelo endereço, o tipo pelo conteúdo)' })
+    assert.deepEqual(PA.notaDaTravada({ nome: 'INBOX', finalidade: 'entrada', tipo: 'sistema' }), { nome: 'Entrada', nota: 'a Entrada liga como hoje (a conta pelo endereço, o tipo pelo conteúdo)' })
     assert.equal(PA.notaDaTravada({ nome: 'Caixa de Entrada', finalidade: null, tipo: 'sistema' }).nome, 'Entrada')
     assert.equal(PA.notaDaTravada({ nome: 'Sent', finalidade: 'enviados', tipo: 'sistema' }).nota, 'os Enviados ligam como hoje (a volta das nossas respostas)')
     assert.equal(PA.notaDaTravada({ nome: 'Trash', finalidade: null, tipo: 'sistema' }).nota, 'Lixeira do sistema: sem categoria, fica como hoje')
@@ -2370,7 +2370,7 @@ async function principal() {
     assert.equal(inf.chamadas.at(-1).url, '/api/atendimento/email/emails?fila=informativo&pasta=f1&antes_de=2026-10-20T00%3A00%3A00Z')
     assert.deepEqual(inf.estado.linhas.map((l) => l.id), ['m1', 'm2', 'm3'])
     html = await inf.html()
-    assert.match(html, /data-linha-informativa="m3"[\s\S]*?· sem loja/)
+    assert.match(html, /data-linha-informativa="m3"[\s\S]*?· sem conta/)
     assert.doesNotMatch(html, /data-mais-linhas-informativas/)
     // Ver o e-mail: o texto protegido, como nas filas.
     await inf.estado.verEmail(inf.estado.linhas[0])
@@ -2419,7 +2419,7 @@ async function principal() {
     fl.estado.escolherTipoEmail('informativo')
     await esperar()
     html = await fl.html()
-    assert.match(html, /data-informativos-stub="0"[\s\S]*?data-informativos-abaixo[^>]*>Abaixo, “Sem loja” com o tipo Informativo: os e-mails da Entrada \(que liga como hoje\)/)
+    assert.match(html, /data-informativos-stub="0"[\s\S]*?data-informativos-abaixo[^>]*>Abaixo, “Sem conta” com o tipo Informativo: os e-mails da Entrada \(que liga como hoje\)/)
     assert.ok(fl.chamadas.at(-1).url.includes('tipo_email=informativo'), 'a fila de baixo continua filtrada')
     await fl.estado.atualizar()
     assert.match(await fl.html(), /data-informativos-stub="1"/, '"atualizar" relê as pastas informativas')
@@ -2478,7 +2478,7 @@ async function principal() {
     assert.equal(ve.chamadas.length, 2, 'chegou e-mail: relê')
     const vazio = montar('../components/AtendimentoEmailVenda.vue', { conversaId: 'p2', sinal: 1 }, { respostas: { '/api/atendimento/email/conversas/p2/emails-da-venda': { total: 0, caixas: [] } } })
     await vazio.montar()
-    assert.match(await vazio.html(), /Nenhum e-mail das lojas ligado a esta venda\./)
+    assert.match(await vazio.html(), /Nenhum e-mail das contas ligado a esta venda\./)
     const falha = montar('../components/AtendimentoEmailVenda.vue', { conversaId: 'p3', sinal: 1 }, { respostas: { '/api/atendimento/email/conversas/p3/emails-da-venda': new Error('500') } })
     await falha.montar()
     assert.match(await falha.html(), /Não consegui ler os e-mails da venda agora\./)

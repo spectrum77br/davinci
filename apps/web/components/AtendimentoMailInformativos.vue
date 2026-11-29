@@ -183,7 +183,7 @@ watch(() => props.sinal, () => { atualizar() })
 
     <div v-if="erro" class="rounded-md border border-red-500/40 bg-red-500/10 px-3 py-2 text-red-700 dark:text-red-300">{{ erro }}</div>
     <div v-else-if="carregando && !itens.length" class="flex justify-center py-4"><Loader2 class="size-4 animate-spin" /></div>
-    <div v-else-if="!itens.length" class="py-2 text-muted-foreground" data-sem-pastas-informativas>{{ soVe ? 'Nenhum e-mail informativo das suas lojas.' : 'Nenhuma pasta informativa ainda: escolha a categoria Informativo numa pasta em Pastas e regras.' }}</div>
+    <div v-else-if="!itens.length" class="py-2 text-muted-foreground" data-sem-pastas-informativas>{{ soVe ? 'Nenhum e-mail informativo das suas contas.' : 'Nenhuma pasta informativa ainda: escolha a categoria Informativo numa pasta em Pastas e regras.' }}</div>
     <ul v-else class="divide-y">
       <li v-for="it in itens" :key="it.pasta_id" class="py-0.5" :data-pasta-informativa="it.pasta_id">
         <button
@@ -210,7 +210,7 @@ watch(() => props.sinal, () => { atualizar() })
             <li v-for="e in linhas" :key="e.id" class="space-y-1 px-2 py-1.5" :data-linha-informativa="e.id">
               <div class="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
                 <span class="shrink-0 text-muted-foreground">{{ fmtDataHora(e.recebido_em) }}</span>
-                <span class="text-muted-foreground">· {{ e.loja ? `${plataformaInfo(e.plataforma).curto} ${e.loja}` : 'sem loja' }}</span>
+                <span class="text-muted-foreground">· {{ e.loja ? `${plataformaInfo(e.plataforma).curto} ${e.loja}` : 'sem conta' }}</span>
                 <span class="min-w-0 break-all text-muted-foreground">· {{ e.de || '—' }}</span>
                 <span class="min-w-0 flex-1 break-words font-medium">{{ e.assunto || '(sem assunto)' }}</span>
                 <button type="button" class="inline-flex items-center gap-0.5 underline" :aria-expanded="emailAberto === e.id" data-ver-email-informativo @click="verEmail(e)">

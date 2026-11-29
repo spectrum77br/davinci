@@ -144,7 +144,7 @@ function abrirConversa(id: string) {
           >
             <TriangleAlert class="mt-0.5 size-3.5 shrink-0 text-red-600 dark:text-red-400" />
             <div class="min-w-0 flex-1">
-              <p class="font-medium">{{ a.loja || a.plataforma || 'Loja' }} · pedido {{ a.pedido }}<template v-if="a.rotulo"> · {{ a.rotulo }}</template></p>
+              <p class="font-medium">{{ a.loja || a.plataforma || 'Conta' }} · pedido {{ a.pedido }}<template v-if="a.rotulo"> · {{ a.rotulo }}</template></p>
               <p>{{ a.mensagem }}</p>
             </div>
             <button v-if="a.conversa_id" type="button" class="inline-flex shrink-0 items-center gap-1 underline hover:text-foreground" @click="abrirConversa(a.conversa_id)">
@@ -159,7 +159,7 @@ function abrirConversa(id: string) {
           >
             <div class="flex items-start gap-2 text-xs">
               <div class="min-w-0 flex-1">
-                <p class="font-medium">{{ p.loja || p.plataforma || 'Loja' }} · pedido {{ p.pedido }}</p>
+                <p class="font-medium">{{ p.loja || p.plataforma || 'Conta' }} · pedido {{ p.pedido }}</p>
                 <p class="text-muted-foreground">
                   {{ p.rotulo || 'Brinde' }}<template v-if="p.sku_sugerido"> ({{ p.sku_sugerido }})</template>
                   · {{ haQuantoTempo(p.horas) }} · {{ prazoDaNf(p.horas_restantes) }}

@@ -475,7 +475,7 @@ function badgeLabel(status: string): string {
       <div>
         <h1 class="text-xl font-semibold">Painel de Faturamento (NF)</h1>
         <p class="text-sm text-muted-foreground">
-          Status por etapa (faturamento → etiqueta → impressão) dos pedidos das lojas com cadastro de NF.
+          Status por etapa (faturamento → etiqueta → impressão) dos pedidos das contas com cadastro de NF.
         </p>
       </div>
       <div class="flex items-center gap-2">
@@ -592,7 +592,7 @@ function badgeLabel(status: string): string {
           </tr>
           <tr v-else-if="!filteredRows.length">
             <td :colspan="canEdit ? 10 : 9" class="px-3 py-8 text-center text-muted-foreground">
-              Nenhum pedido. As lojas precisam ter um cadastro de NF (Faturador/Etiqueta/Impressão) atribuído na tela Lojas.
+              Nenhum pedido. As contas precisam ter um cadastro de NF (Faturador/Etiqueta/Impressão) atribuído na tela Contas.
             </td>
           </tr>
           <tr v-for="r in pagedRows" :key="r.pedido_bling" class="border-t hover:bg-muted/30">

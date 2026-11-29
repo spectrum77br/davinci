@@ -299,12 +299,12 @@ await carregar()
 <template>
   <div class="space-y-4">
     <p v-if="embutido" class="text-xs text-muted-foreground">
-      Pedidos enviados com as duas notas fiscais de cada envio: NF embalagem (conta da loja) e NF produto (conta avulsa).
+      Pedidos enviados com as duas notas fiscais de cada envio: NF embalagem (empresa dona da conta) e NF produto (conta avulsa).
     </p>
     <PageHeader
       v-else
       title="Notas fiscais"
-      description="Pedidos enviados com as duas notas fiscais de cada envio: NF embalagem (conta da loja) e NF produto (conta avulsa)."
+      description="Pedidos enviados com as duas notas fiscais de cada envio: NF embalagem (empresa dona da conta) e NF produto (conta avulsa)."
     />
 
     <div v-if="error" class="flex items-center gap-2 rounded-md border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm text-red-400">
@@ -319,11 +319,11 @@ await carregar()
         <input
           v-model="search"
           class="h-9 w-72 rounded-md border bg-background pl-8 pr-3 text-sm"
-          placeholder="buscar pedido, loja, sku, produto, nota…"
+          placeholder="buscar pedido, conta, sku, produto, nota…"
         />
       </div>
       <select v-model="lojaFilter" class="h-9 rounded-md border bg-background px-2 text-sm">
-        <option value="all">todas lojas</option>
+        <option value="all">todas contas</option>
         <option v-for="l in lojas" :key="l" :value="l">{{ l }}</option>
       </select>
       <select v-model="nfFilter" class="h-9 rounded-md border bg-background px-2 text-sm">
@@ -380,7 +380,7 @@ await carregar()
             <th class="px-2 py-1 text-left font-semibold text-[11px] text-muted-foreground whitespace-nowrap min-w-[90px]">Data envio</th>
             <th :class="['px-2 py-1 text-left font-semibold text-[11px] text-muted-foreground whitespace-nowrap min-w-[80px]', SEP_FINA]">Pedido Bling</th>
             <th :class="['px-2 py-1 text-left font-semibold text-[11px] text-muted-foreground whitespace-nowrap min-w-[130px]', SEP_FINA]">Pedido Marketplace</th>
-            <th :class="['px-2 py-1 text-left font-semibold text-[11px] text-muted-foreground whitespace-nowrap min-w-[110px]', SEP]">Loja</th>
+            <th :class="['px-2 py-1 text-left font-semibold text-[11px] text-muted-foreground whitespace-nowrap min-w-[110px]', SEP]">Conta</th>
             <th :class="['px-2 py-1 text-left font-semibold text-[11px] text-muted-foreground whitespace-nowrap min-w-[90px]', SEP_FINA]">SKU</th>
             <th :class="['px-2 py-1 text-left font-semibold text-[11px] text-muted-foreground whitespace-nowrap min-w-[200px]', SEP_FINA]">Produto</th>
             <th :class="['px-2 py-1 text-right font-semibold text-[11px] text-muted-foreground whitespace-nowrap min-w-[80px]', SEP_FINA]">Valor</th>

@@ -754,7 +754,7 @@ def excel(rel: dict) -> BytesIO:
     ws.cell(
         2,
         1,
-        "Dia do calendário (0h–24h, Brasília). Anúncios novos sem lojas próprias, capas e peças.",
+        "Dia do calendário (0h–24h, Brasília). Anúncios novos sem contas próprias, capas e peças.",
     ).font = _NORMAL
 
     sites = [*SITES]
@@ -766,9 +766,9 @@ def excel(rel: dict) -> BytesIO:
         ("Anúncios novos — Nosso", ach, "Nosso"),
         ("Anúncios novos — Diversos", ach, "Diversos"),
         ("Anúncios novos — outros", ach, "Outros"),
-        ("Denúncias nas lojas — Nosso", den, "Nosso"),
-        ("Denúncias nas lojas — Diversos", den, "Diversos"),
-        ("Denúncias nas lojas — outros", den, "Outros"),
+        ("Denúncias nas contas — Nosso", den, "Nosso"),
+        ("Denúncias nas contas — Diversos", den, "Diversos"),
+        ("Denúncias nas contas — outros", den, "Outros"),
         *((f"Respostas: {_RESP_NOME[k]}", resp, k) for k in RESPOSTAS),
     ):
         valores = [int((fonte.get(s) or {}).get(chave) or 0) for s in sites]
@@ -788,7 +788,7 @@ def excel(rel: dict) -> BytesIO:
     pr = n.get("prints") or {}
     co = n.get("conferidos") or {}
     soltos = [
-        ["Anatel (SEI): lojas peticionadas", an.get("lojas", 0)],
+        ["Anatel (SEI): contas peticionadas", an.get("lojas", 0)],
         ["Anatel (SEI): anúncios nas petições", an.get("anuncios", 0)],
         ["Anatel Consumidor: reclamações", an.get("consumidor", 0)],
         ["Réplicas Denúncias Diversos (outra empresa, citando o processo SEI)",
@@ -804,7 +804,7 @@ def excel(rel: dict) -> BytesIO:
         ["Anúncios conferidos (ativo/inativo)", co.get("anuncios", 0)],
         ["  …desses, fora do ar", co.get("fora_do_ar", 0)],
         [
-            "Anúncios novos de lojas próprias (fora da conta)",
+            "Anúncios novos de contas próprias (fora da contagem)",
             (n.get("achou") or {}).get("lojas_proprias", 0),
         ],
         ["Anúncios novos descartados (capa, peça…)", (n.get("achou") or {}).get("descartados", 0)],
@@ -825,7 +825,7 @@ def excel(rel: dict) -> BytesIO:
 
     aba(
         "Anúncios novos",
-        ["Hora", "Site", "Loja", "Anúncio", "Título", "Certificado", "Vendas", "Preço", "Link"],
+        ["Hora", "Site", "Conta", "Anúncio", "Título", "Certificado", "Vendas", "Preço", "Link"],
         [
             [
                 r["hora"],
@@ -843,8 +843,11 @@ def excel(rel: dict) -> BytesIO:
         [7, 14, 24, 18, 60, 12, 9, 10, 40],
     )
     aba(
-        "Denúncias nas lojas",
-        ["Hora", "Site", "Loja", "Anúncio", "Título", "Certificado", "Vez", "Protocolo", "Réplica"],
+        "Denúncias nas contas",
+        [
+            "Hora", "Site", "Conta", "Anúncio", "Título", "Certificado", "Vez", "Protocolo",
+            "Réplica",
+        ],
         [
             [
                 r["hora"],
@@ -863,7 +866,7 @@ def excel(rel: dict) -> BytesIO:
     )
     aba(
         "Anatel",
-        ["Hora", "Processo SEI", "Loja", "Site", "Certificado", "Anúncios", "Ids dos anúncios"],
+        ["Hora", "Processo SEI", "Conta", "Site", "Certificado", "Anúncios", "Ids dos anúncios"],
         [
             [
                 p["hora"],
@@ -883,7 +886,7 @@ def excel(rel: dict) -> BytesIO:
     _tabela(
         w_an,
         w_an.max_row + 3,
-        ["Processo SEI", "Situação na Anatel", "Unidade", "Loja", "Site"],
+        ["Processo SEI", "Situação na Anatel", "Unidade", "Conta", "Site"],
         [
             [
                 m["processo"],
@@ -898,7 +901,7 @@ def excel(rel: dict) -> BytesIO:
     )
     aba(
         "Respostas",
-        ["Hora", "Site", "Resposta", "Loja", "Anúncio", "Título", "Certificado", "Denunciado em"],
+        ["Hora", "Site", "Resposta", "Conta", "Anúncio", "Título", "Certificado", "Denunciado em"],
         [
             [
                 r["hora"],
@@ -916,7 +919,7 @@ def excel(rel: dict) -> BytesIO:
     )
     aba(
         "Saíram do ar",
-        ["Hora", "Site", "Loja", "Anúncio", "Título", "Certificado", "Vendas"],
+        ["Hora", "Site", "Conta", "Anúncio", "Título", "Certificado", "Vendas"],
         [
             [r["hora"], r["site"], r["loja"], r["anuncio_id"], r["titulo"], r["grupo"], r["vendas"]]
             for r in (n.get("sairam") or {}).get("lista") or []

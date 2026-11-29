@@ -155,8 +155,8 @@ function respostasDaAba() {
   }
 }
 const AS_ACOES = [
-  /data-sugestao-loja/, /aria-label="escolher outra loja"/, />\s*ligar\s*</, /vincular ao pedido/, /pedido 555/, /aria-label="número do pedido"/,
-  />\s*reprocessar\s*</, /reprocessar a fila/, /não é de loja nenhuma/, /tirar da fila/, /data-resolver-saiu/, /data-resolver-nao-saiu/, /Abrir no Tuta/,
+  /data-sugestao-loja/, /aria-label="escolher outra conta"/, />\s*ligar\s*</, /vincular ao pedido/, /pedido 555/, /aria-label="número do pedido"/,
+  />\s*reprocessar\s*</, /reprocessar a fila/, /não é de conta nenhuma/, /tirar da fila/, /data-resolver-saiu/, /data-resolver-nao-saiu/, /Abrir no Tuta/,
 ]
 function semNenhumaAcao(html, onde) {
   for (const acao of AS_ACOES) assert.doesNotMatch(html, acao, `${onde}: ${acao}`)
@@ -173,7 +173,7 @@ async function principal() {
   assert.deepEqual(F.filasDaPessoa(false).map((f) => f.value), ['chamados', 'aguardando', 'todas'])
   for (const f of F.FILAS) {
     assert.equal(F.dicaDaFila(f, true), f.dica, 'quem mexe: a dica de sempre')
-    assert.doesNotMatch(F.dicaDaFila(f, false), /escolha a loja|vincule ao pedido|reprocesse|e marque/, `${f.value}: sem mandar fazer`)
+    assert.doesNotMatch(F.dicaDaFila(f, false), /escolha a conta|vincule ao pedido|reprocesse|e marque/, `${f.value}: sem mandar fazer`)
   }
   assert.match(F.vazioDaConversa('chamados', '', false, true), /ficam com quem administra/)
   assert.equal(F.vazioDaConversa('chamados', '', false), 'Nenhum chamado aberto dos sites.')
@@ -193,8 +193,8 @@ async function principal() {
     for (const f of F.FILAS) assert.ok(html.includes(`data-fila="${f.value}"`), `a fila ${f.value}`)
     assert.ok(html.includes('data-fila="pastas"'), 'Pastas e regras')
     assert.match(html, /data-mail-saude/)
-    assert.match(html, /1 loja\(s\) do cadastro sem integração/)
-    assert.match(html, /data-fila="sem_loja"[^>]*>\s*Sem loja\s*<span[^>]*>2<\/span>/)
+    assert.match(html, /1 conta\(s\) do cadastro sem integração/)
+    assert.match(html, /data-fila="sem_loja"[^>]*>\s*Sem conta\s*<span[^>]*>2<\/span>/)
 
     for (const fila of FILAS_DE_EMAIL) {
       m.estado.verFila(fila)
@@ -236,7 +236,7 @@ async function principal() {
     const m = montar('../components/AtendimentoMailFilas.vue', { isAdmin: true, lojas: [], podeMexer: true }, { respostas: respostasDaAba() })
     await m.montar()
     let html = await m.html()
-    for (const acao of [/data-sugestao-loja/, /aria-label="escolher outra loja"/, /reprocessar a fila/, /não é de loja nenhuma/, /Abrir no Tuta/]) assert.match(html, acao)
+    for (const acao of [/data-sugestao-loja/, /aria-label="escolher outra conta"/, /reprocessar a fila/, /não é de conta nenhuma/, /Abrir no Tuta/]) assert.match(html, acao)
     m.estado.verFila('revisar_envio')
     await Vue.nextTick(); await esperar()
     html = await m.html()
@@ -277,7 +277,7 @@ async function principal() {
     const vazio = montar('../components/AtendimentoMailInformativos.vue', { soVe: true }, { respostas: { '/api/atendimento/email/informativos': { itens: [] } } })
     await vazio.montar()
     const vazia = await vazio.html()
-    assert.match(vazia, /Nenhum e-mail informativo das suas lojas\./)
+    assert.match(vazia, /Nenhum e-mail informativo das suas contas\./)
     assert.doesNotMatch(vazia, /escolha a categoria/)
   }
 

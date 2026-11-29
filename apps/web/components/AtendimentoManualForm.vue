@@ -98,7 +98,7 @@ function aoMudarPrioridade(e: Event) {
         <span class="block text-[11px] font-medium text-muted-foreground">Vale para</span>
         <div class="flex gap-1.5">
           <select v-model="form.plataforma" class="h-9 min-w-0 flex-1 rounded-md border bg-background px-2 text-sm" aria-label="vale para qual plataforma" @change="aoMudarPlataforma">
-            <option value="">todas as lojas</option>
+            <option value="">todas as contas</option>
             <option v-for="p in PLATAFORMAS_COM_CANAL" :key="p.value" :value="p.value">{{ p.nome }}</option>
           </select>
           <select v-if="canaisDa(form.plataforma).length > 1" v-model="form.canal" class="h-9 min-w-0 flex-1 rounded-md border bg-background px-2 text-sm" aria-label="caixa">

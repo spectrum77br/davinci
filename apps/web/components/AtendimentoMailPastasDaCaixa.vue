@@ -129,7 +129,7 @@ function escolherLoja(chave: string | null) {
 
 <template>
   <!-- Tela larga: a coluna, como a do Tuta -->
-  <nav v-if="modo === 'coluna'" class="min-h-0 flex-col bg-muted/30 text-sm" aria-label="Pastas e lojas da caixa" data-mail-pastas-coluna>
+  <nav v-if="modo === 'coluna'" class="min-h-0 flex-col bg-muted/30 text-sm" aria-label="Pastas e contas da caixa" data-mail-pastas-coluna>
     <div class="min-h-0 flex-1 overflow-y-auto px-2 py-3" data-mail-pastas-rolagem>
       <ul class="space-y-0.5">
         <li v-for="p in deCima" :key="p.id || 'todas'">
@@ -174,7 +174,7 @@ function escolherLoja(chave: string | null) {
 
     <!-- As lojas no pé da coluna, com rolagem própria: sempre à vista. -->
     <div v-if="lojas.length" class="flex max-h-[360px] min-h-0 shrink-0 flex-col border-t" data-mail-lojas-bloco>
-      <p class="px-4 pb-1 pt-3 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Lojas</p>
+      <p class="px-4 pb-1 pt-3 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Contas</p>
       <ul class="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-2 pb-3" data-mail-lojas-coluna>
         <li>
           <button
@@ -187,7 +187,7 @@ function escolherLoja(chave: string | null) {
             @click="escolherLoja(null)"
           >
             <Store class="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span class="min-w-0 flex-1 truncate">Todas as lojas</span>
+            <span class="min-w-0 flex-1 truncate">Todas as contas</span>
             <span class="shrink-0 text-xs tabular-nums text-muted-foreground">{{ quantidadeLegivel(totalDasLojas) }}</span>
           </button>
         </li>
@@ -234,15 +234,15 @@ function escolherLoja(chave: string | null) {
       </select>
     </label>
     <label class="min-w-0 text-xs text-muted-foreground">
-      <span class="sr-only">Loja</span>
+      <span class="sr-only">Conta</span>
       <select
         class="w-full min-w-0 rounded border bg-background p-2 text-sm text-foreground"
-        aria-label="Loja"
+        aria-label="Conta"
         :value="valorDoSeletor(loja)"
         :disabled="desligado || !lojas.length"
         @change="escolherLoja(filtroDoSeletor(($event.target as HTMLSelectElement).value))"
       >
-        <option value="">{{ rotuloComQuantidade('Todas as lojas', totalDasLojas) }}</option>
+        <option value="">{{ rotuloComQuantidade('Todas as contas', totalDasLojas) }}</option>
         <option v-for="l in lojas" :key="l.chave" :value="l.chave">{{ rotuloComQuantidade(l.rotulo, l.quantidade) }}</option>
       </select>
     </label>

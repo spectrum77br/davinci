@@ -174,7 +174,7 @@ onMounted(() => {
   <div class="space-y-3">
     <div class="flex flex-wrap items-center gap-2 text-xs">
       <label class="inline-flex items-center gap-1 rounded-md border bg-card px-2 py-1">
-        <span class="font-semibold text-muted-foreground">Loja</span>
+        <span class="font-semibold text-muted-foreground">Conta</span>
         <select v-model="lojaSel" class="bg-transparent outline-none">
           <option v-for="l in lojas" :key="l.conta" :value="l.conta">{{ l.conta }}</option>
         </select>
@@ -285,7 +285,7 @@ onMounted(() => {
               <tr><td class="px-3 py-1 text-muted-foreground">+ bonificações devolvendo cobrança de fatura anterior ({{ dados.fatura.bonificacoes_anteriores_linhas }} linhas): crédito real, fora do resumo do ML</td><td class="px-3 py-1 text-right tabular-nums text-emerald-700">{{ fmtMoney(dados.fatura.bonificacoes_de_faturas_anteriores) }}</td></tr>
             </tbody>
           </table>
-          <div class="mt-auto border-t px-3 py-1.5 text-[11px] text-muted-foreground">O período da fatura do ML não é o mês do calendário (nesta loja vai do dia 23 ao dia 22). Aqui aparece o período cuja chave é este mês. O resumo do ML só conta a bonificação que devolve cobrança da própria fatura; a que devolve cobrança de fatura anterior aparece à parte.</div>
+          <div class="mt-auto border-t px-3 py-1.5 text-[11px] text-muted-foreground">O período da fatura do ML não é o mês do calendário (nesta conta vai do dia 23 ao dia 22). Aqui aparece o período cuja chave é este mês. O resumo do ML só conta a bonificação que devolve cobrança da própria fatura; a que devolve cobrança de fatura anterior aparece à parte.</div>
         </div>
       </div>
 

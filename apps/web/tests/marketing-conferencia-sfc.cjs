@@ -674,7 +674,7 @@ async function run() {
     assert.equal(s.rel.value, null, 'coletando: sem relatório, mostra as lojas')
     assert.equal(s.concluidas.value, 1)
     assert.equal(s.pctConcluidas.value, 33)
-    assert.match(s.prazosTxt.value, /Espera os afiliados de 04\/10 até 15:00\. Loja nova só começa até 17:30; o que faltar às 18:00 fica de fora\./)
+    assert.match(s.prazosTxt.value, /Espera os afiliados de 04\/10 até 15:00\. Conta nova só começa até 17:30; o que faltar às 18:00 fica de fora\./)
     assert.equal(s.detalheColeta(s.coletas.value[2]), 'adiada 1× (perfil em uso)')
     // Só os de perfil em uso têm limite: a tela diz qual foi o motivo.
     const base = { ...s.coletas.value[2], erro: null }
@@ -763,7 +763,7 @@ async function run() {
     assert.ok(!/segunda/.test(t.confirms[0]), 'semana é domingo a sábado desde 30/10/2026')
     assert.deepEqual(corpo, { tipo: 'parcial', plataforma: 'shopee' })
     assert.match(t.confirms[0], /^Gerar agora a conferência da Shopee parcial/)
-    assert.match(t.confirms[0], /robô do Mac abre o perfil de cada loja no AdsPower/)
+    assert.match(t.confirms[0], /robô do Mac abre o perfil de cada conta no AdsPower/)
     assert.equal(t.s.selecionada.value, ID_NOVO)
     assert.deepEqual(t.routerCalls.at(-1), { query: { execucao: ID_NOVO } })
     assert.equal(t.toastLog.at(-1)[1], 'Conferência iniciada')
@@ -796,7 +796,7 @@ async function run() {
     })
     await t.s.gerar()
     await esperar()
-    assert.deepEqual(t.toastLog.at(-1), ['error', 'Não consegui gerar a conferência', 'Nenhuma loja ativa — ative ao menos uma em Contas antes de gerar.'])
+    assert.deepEqual(t.toastLog.at(-1), ['error', 'Não consegui gerar a conferência', 'Nenhuma conta ativa — ative ao menos uma em Contas antes de gerar.'])
   }
 
   // Outro erro ao gerar: frase, não código cru.

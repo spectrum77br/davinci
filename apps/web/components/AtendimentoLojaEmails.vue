@@ -87,7 +87,7 @@ async function carregar(mais = false, automatico = false) {
   const endereco = urlDosEmailsDaCaixa(props.escolha, { antesDe: mais ? proximo.value : null })
   if (!endereco) {
     itens.value = []
-    erro.value = 'Esta loja não tem como filtrar os e-mails.'
+    erro.value = 'Esta conta não tem como filtrar os e-mails.'
     return
   }
   carregando.value = true
@@ -102,7 +102,7 @@ async function carregar(mais = false, automatico = false) {
     if (mais) paginasExtras = true
     if (automatico) erro.value = null
   } catch (e: any) {
-    if (g === geracao && !automatico) erro.value = erroDaApi(e, 'Não consegui carregar os e-mails desta loja').texto
+    if (g === geracao && !automatico) erro.value = erroDaApi(e, 'Não consegui carregar os e-mails desta conta').texto
   } finally {
     if (g === geracao) carregando.value = false
   }
@@ -138,7 +138,7 @@ const rotuloDoGrupo = computed(() => grupoAtual.value?.rotulo || props.escolha.g
 </script>
 
 <template>
-  <div class="flex min-h-0 flex-1 flex-col" :aria-label="`E-mails ${rotuloDoGrupo} ${escolha.site ? 'do site' : 'da loja'} ${escolha.conta}`" data-emails-da-loja>
+  <div class="flex min-h-0 flex-1 flex-col" :aria-label="`E-mails ${rotuloDoGrupo} ${escolha.site ? 'do site' : 'da conta'} ${escolha.conta}`" data-emails-da-loja>
     <div class="shrink-0 space-y-1.5 border-b p-2">
       <div class="flex items-center gap-1.5">
         <button
@@ -149,7 +149,7 @@ const rotuloDoGrupo = computed(() => grupoAtual.value?.rotulo || props.escolha.g
           @click="emit('fechar')"
         ><ArrowLeft class="size-3.5" /> conversas</button>
         <span class="ml-auto inline-flex items-center gap-1 text-[11px] uppercase tracking-wider text-muted-foreground"><Mail class="size-3.5" aria-hidden="true" />E-mails</span>
-        <button type="button" class="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50" :disabled="carregando" title="atualizar" aria-label="atualizar os e-mails da loja" @click="recomecar">
+        <button type="button" class="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50" :disabled="carregando" title="atualizar" aria-label="atualizar os e-mails da conta" @click="recomecar">
           <RefreshCw class="size-3.5" :class="{ 'animate-spin': carregando }" />
         </button>
       </div>
@@ -193,7 +193,7 @@ const rotuloDoGrupo = computed(() => grupoAtual.value?.rotulo || props.escolha.g
           >
             <div class="flex flex-wrap items-center gap-1.5">
               <span v-if="e.pasta" class="rounded bg-muted px-1.5 py-px text-[11px] text-muted-foreground">{{ e.pasta }}</span>
-              <span v-if="e.seguranca" class="rounded bg-amber-500/15 px-1.5 py-px text-[11px] text-amber-800 dark:text-amber-300" title="A ponte segurou este e-mail como de segurança (tem código): nesta pasta ele aparece para quem vê a loja">com código</span>
+              <span v-if="e.seguranca" class="rounded bg-amber-500/15 px-1.5 py-px text-[11px] text-amber-800 dark:text-amber-300" title="A ponte segurou este e-mail como de segurança (tem código): nesta pasta ele aparece para quem vê a conta">com código</span>
               <span v-if="e.conversa_id && e.aguardando_resposta" class="rounded bg-red-500/15 px-1.5 py-px text-[11px] text-red-700 dark:text-red-300">falta responder</span>
               <span v-else-if="e.conversa_id" class="rounded bg-teal-500/15 px-1.5 py-px text-[11px] text-teal-800 dark:text-teal-300">conversa</span>
               <span v-if="e.situacao === 'fechada'" class="rounded bg-muted px-1.5 py-px text-[11px] text-muted-foreground">fechada</span>

@@ -229,7 +229,7 @@ async function principal() {
     assert.equal(S.iconeDoSelo(null), 'sem_loja')
     assert.match(S.estiloDoSelo('seguranca'), /amber[\s\S]*dark:/, 'segurança: cor própria nos dois temas')
     assert.equal(S.estiloDoSelo('qualquer'), S.estiloDoSelo('sem_loja'))
-    assert.match(S.dicaDoSelo({ tipo: 'loja', rotulo: 'JLAS2 · ML', plataforma: 'ml', provavel: true }), /^JLAS2 · ML — loja provável/)
+    assert.match(S.dicaDoSelo({ tipo: 'loja', rotulo: 'JLAS2 · ML', plataforma: 'ml', provavel: true }), /^JLAS2 · ML — conta provável/)
     assert.match(S.dicaDoSelo({ tipo: 'loja', rotulo: 'JLAS2 · ML', plataforma: 'ml', provavel: false }), /decidida pela ponte/)
     assert.match(S.dicaDoSelo({ tipo: 'seguranca', rotulo: 'segurança', plataforma: null }), /assunto não aparece/)
     assert.equal(S.dicaDoSelo(null), '')
@@ -272,7 +272,7 @@ async function principal() {
     assert.match(html, /<svg[^>]*aria-hidden="true"/, 'o ícone da plataforma (decorativo: o rótulo já diz)')
     assert.match(html, /mercado-livre\.png/, 'o mesmo ícone do /atendimento')
     assert.match(html, />JLAS2 · ML</)
-    assert.match(html, /sr-only"> \(loja provável\)/)
+    assert.match(html, /sr-only"> \(conta provável\)/)
     html = await ssr(componente('AtendimentoMailSelo.vue'), { selo: { tipo: 'seguranca', rotulo: 'segurança', plataforma: null, provavel: true } })
     assert.match(html, /data-icone="ShieldAlert"[\s\S]*>segurança</)
     assert.doesNotMatch(html, /provável/)
@@ -291,17 +291,17 @@ async function principal() {
     assert.match(html, /data-icone="Inbox"[\s\S]*?>Entrada<\/span>[\s\S]*?>2<\/span>/)
     assert.match(html, /aria-current="true"[^>]*data-pasta="s1"/, 'a pasta escolhida')
     assert.match(html, /Suas pastas[\s\S]*\*7buyers/)
-    assert.match(html, />Lojas<[\s\S]*Todas as lojas[\s\S]*>5<[\s\S]*JLAS2 · ML[\s\S]*Site Uranyx[\s\S]*sem loja[\s\S]*segurança/)
+    assert.match(html, />Contas<[\s\S]*Todas as contas[\s\S]*>5<[\s\S]*JLAS2 · ML[\s\S]*Site Uranyx[\s\S]*sem loja[\s\S]*segurança/)
     assert.match(html, /aria-current="true"[^>]*data-loja="f:11111111/, 'a loja escolhida')
     assert.doesNotMatch(html, /data-mail-pastas-seletor/)
     // Pastas e lojas rolam SEPARADAS: com ~40 pastas, as lojas continuam à vista.
     assert.match(html, /<nav class="[^"]*\bflex-col\b[^"]*"[^>]*data-mail-pastas-coluna/)
-    assert.match(html, /<div class="[^"]*\bflex-1\b[^"]*\boverflow-y-auto\b[^"]*" data-mail-pastas-rolagem>[\s\S]*Suas pastas[\s\S]*<\/div><div class="[^"]*\bmax-h-\[360px\][^"]*\bshrink-0\b[^"]*" data-mail-lojas-bloco>[\s\S]*>Lojas<[\s\S]*<ul class="[^"]*\boverflow-y-auto\b[^"]*" data-mail-lojas-coluna>/)
+    assert.match(html, /<div class="[^"]*\bflex-1\b[^"]*\boverflow-y-auto\b[^"]*" data-mail-pastas-rolagem>[\s\S]*Suas pastas[\s\S]*<\/div><div class="[^"]*\bmax-h-\[360px\][^"]*\bshrink-0\b[^"]*" data-mail-lojas-bloco>[\s\S]*>Contas<[\s\S]*<ul class="[^"]*\boverflow-y-auto\b[^"]*" data-mail-lojas-coluna>/)
     assert.doesNotMatch(html.slice(0, html.indexOf('data-mail-lojas-bloco')), /data-loja=/, 'nenhuma loja dentro da rolagem das pastas')
     html = await ssr(coluna, { modo: 'seletor', pastas: r.pastas, lojas: r.lojas, pasta: null, loja: null })
     assert.match(html, /data-mail-pastas-seletor/)
     assert.match(html, /aria-label="Pasta"[\s\S]*<option value>Todas \(2\)<\/option><optgroup label="Pastas"><option value="s1">Entrada \(2\)<\/option>[\s\S]*<optgroup label="Suas pastas"><option value="p0123456789abcdef0123456789abcde">\*7buyers \(0\)<\/option>/)
-    assert.match(html, /aria-label="Loja"[\s\S]*<option value>Todas as lojas \(5\)<\/option><option value="f:11111111-1111-4111-8111-111111111111">JLAS2 · ML \(2\)<\/option>/)
+    assert.match(html, /aria-label="Conta"[\s\S]*<option value>Todas as contas \(5\)<\/option><option value="f:11111111-1111-4111-8111-111111111111">JLAS2 · ML \(2\)<\/option>/)
 
     // Clicar: avisa a Central (e não avisa de novo o que já está escolhido, nem quando está desligado).
     const emitidos = []
@@ -384,7 +384,7 @@ async function principal() {
     await m.estado.openMessage('e1')
     html = await m.html()
     const cab = html.slice(html.indexOf('<header class="space-y-2 border-b pb-4">'), html.indexOf('</header>'))
-    assert.match(cab, /data-mail-open-badge[\s\S]*Loja:[\s\S]*JLAS2 · ML[\s\S]*Pasta:[\s\S]*Entrada/)
+    assert.match(cab, /data-mail-open-badge[\s\S]*Conta:[\s\S]*JLAS2 · ML[\s\S]*Pasta:[\s\S]*Entrada/)
     assert.doesNotMatch(cab, /INBOX/)
 
     // Filtro por PASTA: a lista e as contagens das lojas daquela pasta.
@@ -408,7 +408,7 @@ async function principal() {
     m.estado.chooseFilter('folder', 's5')
     await assentar()
     html = await m.html()
-    assert.match(html, /Nenhum e-mail desta loja nesta pasta\./)
+    assert.match(html, /Nenhum e-mail desta conta nesta pasta\./)
     // Tirar a loja (o × do título).
     m.estado.chooseFilter('store', null)
     m.estado.chooseFilter('folder', null)

@@ -59,7 +59,7 @@ export const FILTROS_MENU: OpcaoFiltro[] = [
   // Chat de AFILIADO da Shopee (29/10/2026, o dono: "afiliados não tá dando
   // pra ver no comunicador e no duoke dá, queria que desse pra ver ali
   // também"): os abertos, como o selo "parceiro" do Duoke (`filtro=afiliado`).
-  { value: 'afiliado', label: 'Afiliados', hint: 'chat de afiliado da Shopee (o criador de conteúdo que divulga a loja): responda por aqui — só pessoa, a IA e as automações não entram' },
+  { value: 'afiliado', label: 'Afiliados', hint: 'chat de afiliado da Shopee (o criador de conteúdo que divulga a conta): responda por aqui — só pessoa, a IA e as automações não entram' },
   // A oferta do brinde sem pagamento (06/11/2026, o dono: "da pra botar um filtro a
   // mais ali em filtros aguardando pagamento pra gente ver essas").
   { value: 'aguardando_pagamento', label: 'Aguardando pagamento', hint: 'o robô ofereceu o brinde (compra não finalizada, Shopee e TikTok) e o pedido segue sem pagamento' },
@@ -511,7 +511,7 @@ function selo(sel: boolean, cls: string) {
 const modosHumano = computed(() => modosDaCaixaHumano(props.resumo?.flags))
 const dicaHumano = computed(() => {
   const oQue = `o que a IA não pode responder (ou não respondeu em ${ESPERA_IA_MIN} min) e falta responder, a mais recente em cima — respondeu, sai daqui.`
-  return modosHumano.value ? `Só as lojas ${textoModosHumano(modosHumano.value)}: ${oQue}` : `Só ${oQue}`
+  return modosHumano.value ? `Só as contas ${textoModosHumano(modosHumano.value)}: ${oQue}` : `Só ${oQue}`
 })
 // A hora da linha: na Caixa Humano, a do turno (a última mensagem do cliente
 // — a ordem dela, 14/10/2026); na Caixa, a da última mensagem, como no Duoke.
@@ -546,9 +546,9 @@ const plataformaForaDosModos = computed(() => {
 const foraDosModos = computed(() => semLojaNosModos.value || lojaForaDosModos.value || !!plataformaForaDosModos.value)
 const textoVazioHumano = computed(() => {
   const modos = modosHumano.value
-  if (modos && semLojaNosModos.value) return `Nenhuma loja está ${textoModosHumano(modos)} — a Caixa Humano só mostra as lojas ${textoModosHumano(modos)}.`
-  if (modos && lojaForaDosModos.value) return `Esta loja não está ${textoModosHumano(modos)} — a Caixa Humano só mostra as lojas ${textoModosHumano(modos)}.`
-  if (modos && plataformaForaDosModos.value) return `Nenhuma loja ${plataformaForaDosModos.value} está ${textoModosHumano(modos)} — a Caixa Humano só mostra as lojas ${textoModosHumano(modos)}.`
+  if (modos && semLojaNosModos.value) return `Nenhuma conta está ${textoModosHumano(modos)} — a Caixa Humano só mostra as contas ${textoModosHumano(modos)}.`
+  if (modos && lojaForaDosModos.value) return `Esta conta não está ${textoModosHumano(modos)} — a Caixa Humano só mostra as contas ${textoModosHumano(modos)}.`
+  if (modos && plataformaForaDosModos.value) return `Nenhuma conta ${plataformaForaDosModos.value} está ${textoModosHumano(modos)} — a Caixa Humano só mostra as contas ${textoModosHumano(modos)}.`
   if (filtros.value.q) return 'Nada encontrado para essa busca na Caixa Humano.'
   if (filtros.value.filtro === padrao.value) return 'Nada esperando uma pessoa agora — o que a IA não puder responder aparece aqui.'
   return 'Nenhuma conversa na Caixa Humano com esses filtros.'
@@ -628,11 +628,11 @@ function mover(delta: number) {
         <select
           :value="lojaEscolhida"
           class="h-8 min-w-0 flex-1 rounded-md border bg-background px-1.5 text-xs lg:hidden"
-          aria-label="loja"
+          aria-label="conta"
           :disabled="!!filtros.plataforma && !lojas.length"
           @change="escolherLoja(($event.target as HTMLSelectElement).value)"
         >
-          <option value="">todas lojas</option>
+          <option value="">todas contas</option>
           <option v-for="l in lojas" :key="l.chave" :value="l.chave">
             {{ umaPlataforma ? '' : `${plataformaInfo(l.plataforma).curto} · ` }}{{ l.conta || 'sem nome' }}<template v-if="numeroNoSeletor(l)"> ({{ numeroNoSeletor(l) }})</template>
           </option>
@@ -654,7 +654,7 @@ function mover(delta: number) {
         <div
           v-if="emHumano"
           class="flex min-w-0 flex-1 items-center gap-1 pb-1.5 text-xs font-medium text-primary"
-          :title="`Só o que falta responder e a IA não pode responder (reclamação, devolução, pediu atendente, assunto de dinheiro ou direito…)${modosHumano ? `, nas lojas ${textoModosHumano(modosHumano)}` : ''} — respondeu, sai daqui`"
+          :title="`Só o que falta responder e a IA não pode responder (reclamação, devolução, pediu atendente, assunto de dinheiro ou direito…)${modosHumano ? `, nas contas ${textoModosHumano(modosHumano)}` : ''} — respondeu, sai daqui`"
           data-titulo-humano
         >
           <UserRound class="size-3.5 shrink-0" aria-hidden="true" />
@@ -773,7 +773,7 @@ function mover(delta: number) {
         <component :is="emHumano ? UserRound : Inbox" class="mx-auto mb-2 size-6 opacity-60" />
         {{ emHumano ? textoVazioHumano : textoVazio }}
         <div v-if="emHumano && foraDosModos" class="mt-2">
-          <button type="button" class="text-xs underline" data-abrir-lojas @click="emit('abrirAba', 'lojas')">ver em Lojas e modo</button>
+          <button type="button" class="text-xs underline" data-abrir-lojas @click="emit('abrirAba', 'lojas')">ver em Contas e modo</button>
         </div>
         <div v-if="!emHumano && comentariosForaDoFalta" class="mt-2">
           <button type="button" class="text-xs underline" data-ver-midia @click="mudar('filtro', 'midia')">ver no filtro Mídia</button>

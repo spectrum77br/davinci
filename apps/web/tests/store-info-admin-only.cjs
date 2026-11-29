@@ -146,7 +146,7 @@ async function run() {
   s.openUfRowId = row.id; s.openHorRowId = row.id; s.openExcRowId = row.id
   s.tipoPopoverFor = row.id; s.fatPopoverFor = row.id
   let html = await user.render()
-  assert.doesNotMatch(html, /Nova loja|Editar na tabela|Arquivar|Ativar loja|Excluir|Desvincular|Vincular departamentos|adicionar regra|clique em qualquer célula para editar/)
+  assert.doesNotMatch(html, /Nova conta|Editar na tabela|Arquivar|Ativar conta|Excluir|Desvincular|Vincular departamentos|adicionar regra|clique em qualquer célula para editar/)
   assert.doesNotMatch(html, /type="checkbox"|type="time"|id="new-store-account"|ring-2 ring-blue-500 ring-inset bg-background/)
   assert.match(html, /Mostrar senha|Ocultar senha/)
   assert.match(html, /Copiar senha|Copiada/)
@@ -184,7 +184,7 @@ async function run() {
   assert.equal(a.canEdit, true); assert.equal(a.canDelete, true)
   a.mobileTableView = true
   const adminHtml = await admin.render()
-  assert.match(adminHtml, /Nova loja/); assert.match(adminHtml, /Excluir/); assert.match(adminHtml, /Arquivar/)
+  assert.match(adminHtml, /Nova conta/); assert.match(adminHtml, /Excluir/); assert.match(adminHtml, /Arquivar/)
   // Invoke the compiled template handlers: the copy click must not bubble to
   // the editable table cell (or change editor state) even for administrators.
   for (const tableOnly of [true, false]) {

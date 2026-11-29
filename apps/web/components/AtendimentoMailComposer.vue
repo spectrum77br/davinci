@@ -60,7 +60,7 @@ function failure(reason: any) {
     sending_unavailable: 'O envio está indisponível. Confira a conexão e as permissões desta caixa.',
     sender_not_authorized: 'Escolha um remetente autorizado para esta mensagem.',
     sender_not_receiving_alias: 'Use o endereço desta caixa que recebeu a mensagem.',
-    main_address_not_allowed: 'Escolha o endereço da loja para responder ao cliente.',
+    main_address_not_allowed: 'Escolha o endereço da conta para responder ao cliente.',
     no_receiving_alias: 'Esta mensagem não tem um remetente autorizado nesta caixa.',
     test_mode_recipient: 'A caixa está em modo de teste. Todos os destinatários precisam estar autorizados para testes.',
     sending_paused: 'O envio desta caixa está pausado.', sending_disabled: 'O envio desta caixa está desativado.',

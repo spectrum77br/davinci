@@ -70,10 +70,10 @@ export type Fila = 'sem_loja' | 'sem_vinculo' | 'chamados' | 'aguardando' | 'tod
 // A ordem e os nomes da tela (as chaves = FILAS de mail_atendimento/constantes.py,
 // os "chamados" e o "falta responder" das conversas de e-mail e o "revisar envio").
 export const FILAS: { value: Fila; label: string; dica: string }[] = [
-  { value: 'sem_loja', label: 'Sem loja', dica: 'O endereço que recebeu (e a pasta) não diz de qual loja é: escolha a loja.' },
-  { value: 'sem_vinculo', label: 'Sem vínculo', dica: 'Já está na conversa de e-mail da loja, mas sem pedido: vincule ao pedido.' },
+  { value: 'sem_loja', label: 'Sem conta', dica: 'O endereço que recebeu (e a pasta) não diz de qual conta é: escolha a conta.' },
+  { value: 'sem_vinculo', label: 'Sem vínculo', dica: 'Já está na conversa de e-mail da conta, mas sem pedido: vincule ao pedido.' },
   { value: 'chamados', label: 'Chamados dos sites', dica: 'Os chamados abertos dos formulários dos sites (SAC, Atacado, Dúvidas e sugestões): abra a conversa para responder.' },
-  { value: 'aguardando', label: 'Falta responder', dica: 'E-mails de loja esperando resposta (o cliente escreveu e ninguém respondeu): abra a conversa para responder.' },
+  { value: 'aguardando', label: 'Falta responder', dica: 'E-mails de conta esperando resposta (o cliente escreveu e ninguém respondeu): abra a conversa para responder.' },
   { value: 'todas', label: 'Todas as conversas', dica: 'Todas as conversas de e-mail (as abertas, ou as fechadas no chip): busque pelo nome, pelo pedido ou pelo protocolo.' },
   { value: 'suspeito', label: 'Suspeitos', dica: 'O remetente pode ser falso: confira no Tuta. Não responda nem clique em links.' },
   { value: 'resumo', label: 'Resumos', dica: 'Resumo diário ou lista com vários pedidos: fica só como histórico.' },
@@ -90,8 +90,8 @@ export function filasDaPessoa(lePorInteiro: boolean) {
 }
 // A dica da fila para quem só vê: o que é a fila, sem mandar fazer o que ele não faz.
 const DICA_DE_QUEM_SO_VE: Partial<Record<Fila, string>> = {
-  sem_loja: 'O endereço que recebeu (e a pasta) não diz de qual loja é: quem administra escolhe a loja.',
-  sem_vinculo: 'Já está na conversa de e-mail da loja, mas sem pedido: quem administra vincula ao pedido.',
+  sem_loja: 'O endereço que recebeu (e a pasta) não diz de qual conta é: quem administra escolhe a conta.',
+  sem_vinculo: 'Já está na conversa de e-mail da conta, mas sem pedido: quem administra vincula ao pedido.',
   suspeito: 'O remetente pode ser falso: não responda nem clique em links.',
   erro: 'A ponte não conseguiu ler este e-mail: quem administra reprocessa ou tira da fila.',
   revisar_envio: 'A resposta pode ter saído (o Mac não confirmou): quem administra confere nos Enviados do Tuta.',
@@ -196,7 +196,7 @@ export function corpoDaSugestao(s: Sugestao): { store_info_id: string } | { marc
 export function rotuloDaSugestao(s: Sugestao, curto: (p: string) => string): string {
   if (s.marca_id) return `site ${s.nome || s.marca_slug || 'marca'}${s.sugestao ? ' (sugestão)' : ''}`
   const sem = s.integration_id ? '' : ' (sem integração)'
-  return `${curto(s.plataforma)} ${s.nome || 'loja'}${sem}${s.sugestao ? ' (sugestão)' : ''}`
+  return `${curto(s.plataforma)} ${s.nome || 'conta'}${sem}${s.sugestao ? ' (sugestão)' : ''}`
 }
 
 // As lojas conectadas para "outra loja…" (as da plataforma da pasta primeiro).
@@ -269,7 +269,7 @@ export function perguntaResolver(saiu: boolean): string {
 // `soVe`: o chamado do site não é de loja nenhuma, e a conversa dele fica com o admin.
 export function vazioDaConversa(fila: Fila, busca: string, fechadas: boolean, soVe = false): string {
   if (busca) return 'Nada encontrado para essa busca.'
-  if (fila === 'chamados') return soVe ? 'Os chamados dos sites não são de uma loja: ficam com quem administra.' : 'Nenhum chamado aberto dos sites.'
+  if (fila === 'chamados') return soVe ? 'Os chamados dos sites não são de uma conta: ficam com quem administra.' : 'Nenhum chamado aberto dos sites.'
   if (fila === 'todas') return fechadas ? 'Nenhuma conversa de e-mail fechada.' : 'Nenhuma conversa de e-mail aberta.'
   return 'Nenhum e-mail esperando resposta.'
 }
@@ -722,7 +722,7 @@ async function acao(chave: string, fn: () => Promise<unknown>, ok: string) {
 }
 
 function escolherLoja(e: ItemFila, corpo: { store_info_id?: string; integration_id?: string; marca_id?: string }) {
-  return acao(`loja:${e.id}`, () => api(`/api/atendimento/email/emails/${encodeURIComponent(e.id)}/loja`, { method: 'POST', body: corpo }), 'E-mail ligado à loja')
+  return acao(`loja:${e.id}`, () => api(`/api/atendimento/email/emails/${encodeURIComponent(e.id)}/loja`, { method: 'POST', body: corpo }), 'E-mail ligado à conta')
 }
 function vincular(e: ItemFila, pedido: string | undefined) {
   const p = (pedido || '').trim()
@@ -737,10 +737,10 @@ function reprocessar(e: ItemFila) {
   return acao(`rep:${e.id}`, () => api(`/api/atendimento/email/emails/${encodeURIComponent(e.id)}/reprocessar`, { method: 'POST' }), 'Passou de novo pela ponte')
 }
 function reprocessarFila() {
-  if (!confirm('Passar de novo pela ponte toda a fila "sem loja" (e os com erro)? Use depois de corrigir o cadastro das lojas.')) return
+  if (!confirm('Passar de novo pela ponte toda a fila "sem conta" (e os com erro)? Use depois de corrigir o cadastro das contas.')) return
   return acao('reprocessar', async () => {
     const r = await api<{ total: number; resolvidos: number }>('/api/atendimento/email/reprocessar', { method: 'POST' })
-    toasts.info(`${r?.resolvidos ?? 0} de ${r?.total ?? 0} acharam a loja`)
+    toasts.info(`${r?.resolvidos ?? 0} de ${r?.total ?? 0} acharam a conta`)
   }, 'Fila reprocessada')
 }
 function resolver(v: EnvioARevisar, saiu: boolean) {
@@ -771,14 +771,14 @@ const curto = (p: string) => plataformaInfo(p).curto
         <span v-if="c.pastas_sem_categoria" class="text-amber-800 dark:text-amber-300" title="pastas criadas que receberam e-mail na última semana e não têm categoria: o e-mail fica guardado sem ligar (escolha em Pastas e regras)" data-saude-sem-categoria>· {{ c.pastas_sem_categoria }} pasta(s) sem categoria guardando e-mail</span>
       </div>
       <div v-if="lojasSemCaixa.length" class="text-amber-800 dark:text-amber-300">
-        {{ lojasSemCaixa.length }} loja(s) com e-mail no cadastro que nenhuma caixa lida recebe.
+        {{ lojasSemCaixa.length }} conta(s) com e-mail no cadastro que nenhuma caixa lida recebe.
         <button type="button" class="underline" @click="verLojasSemCaixa = !verLojasSemCaixa">{{ verLojasSemCaixa ? 'esconder' : 'ver' }}</button>
         <ul v-if="verLojasSemCaixa" class="mt-0.5 list-inside list-disc text-muted-foreground">
           <li v-for="l in lojasSemCaixa" :key="l.store_info_id">{{ plataformaInfo(l.plataforma).curto }} {{ l.nome }}<template v-if="l.endereco"> · {{ l.endereco }}</template></li>
         </ul>
       </div>
       <div v-if="lojasSemIntegracao.length" class="text-muted-foreground" data-lojas-sem-integracao>
-        {{ lojasSemIntegracao.length }} loja(s) do cadastro sem integração (nem ligada nem com o mesmo nome): o e-mail delas entra na conversa da loja, sem a API. Ligue em Cadastros › Lojas.
+        {{ lojasSemIntegracao.length }} conta(s) do cadastro sem integração (nem ligada nem com o mesmo nome): o e-mail delas entra na conversa da conta, sem a API. Ligue em Cadastros › Contas.
         <button type="button" class="underline" @click="verLojasSemIntegracao = !verLojasSemIntegracao">{{ verLojasSemIntegracao ? 'esconder' : 'ver' }}</button>
         <ul v-if="verLojasSemIntegracao" class="mt-0.5 list-inside list-disc">
           <li v-for="l in lojasSemIntegracao" :key="l.store_info_id">{{ plataformaInfo(l.plataforma).curto }} {{ l.nome }}<template v-if="l.endereco"> · {{ l.endereco }}</template></li>
@@ -826,7 +826,7 @@ const curto = (p: string) => plataformaInfo(p).curto
       <button v-if="FILAS_DE_CONVERSA.has(fila)" type="button" class="ml-auto inline-flex items-center gap-1 rounded border px-3 py-1.5 text-foreground hover:bg-muted disabled:opacity-50" :disabled="!!ocupado || carregando || !conversas.length" title="Marca todas as conversas desta fila que correspondem aos filtros e à busca, incluindo as próximas páginas." data-marcar-todos-email-lidos @click="marcarTodosComoLidos">
         <Loader2 v-if="ocupado === 'lidos:todos'" class="size-3.5 animate-spin" /><MailCheck v-else class="size-3.5" />{{ ocupado === 'lidos:todos' ? 'Marcando…' : 'Marcar todos como lidos' }}
       </button>
-      <button v-if="acoes.reprocessarFila" type="button" class="ml-auto inline-flex items-center gap-1 rounded border px-2 py-0.5 text-foreground hover:bg-muted" :disabled="!!ocupado" title="depois de corrigir o cadastro (Cadastros › Lojas), passa a fila de novo pela ponte" @click="reprocessarFila">
+      <button v-if="acoes.reprocessarFila" type="button" class="ml-auto inline-flex items-center gap-1 rounded border px-2 py-0.5 text-foreground hover:bg-muted" :disabled="!!ocupado" title="depois de corrigir o cadastro (Cadastros › Contas), passa a fila de novo pela ponte" @click="reprocessarFila">
         <RotateCcw class="size-3.5" /> reprocessar a fila
       </button>
     </div>
@@ -994,13 +994,13 @@ const curto = (p: string) => plataformaInfo(p).curto
               type="button"
               class="rounded border px-2 py-0.5 hover:bg-muted disabled:opacity-50"
               :class="s.sugestao ? 'border-dashed' : ''"
-              :title="s.marca_id ? 'o domínio está em mais de uma marca: confirme a marca' : s.sugestao ? 'sugestão pelo remetente — confirme que é esta' : 'a loja do endereço que recebeu'"
+              :title="s.marca_id ? 'o domínio está em mais de uma marca: confirme a marca' : s.sugestao ? 'sugestão pelo remetente — confirme que é esta' : 'a conta do endereço que recebeu'"
               :disabled="!!ocupado"
               data-sugestao-loja
               @click="escolherLoja(e, corpoDaSugestao(s))"
             >{{ rotuloDaSugestao(s, curto) }}</button>
-            <select v-model="lojaEscolhida[e.id]" class="h-7 rounded border bg-background px-1.5" aria-label="escolher outra loja">
-              <option value="">outra loja…</option>
+            <select v-model="lojaEscolhida[e.id]" class="h-7 rounded border bg-background px-1.5" aria-label="escolher outra conta">
+              <option value="">outra conta…</option>
               <option v-for="l in lojasParaEscolher(lojas, e.plataforma)" :key="l.integration_id || ''" :value="l.integration_id || ''">{{ plataformaInfo(l.plataforma).curto }} · {{ l.conta }}</option>
             </select>
             <button type="button" class="rounded border px-2 py-0.5 hover:bg-muted disabled:opacity-50" :disabled="!lojaEscolhida[e.id] || !!ocupado" @click="escolherLoja(e, { integration_id: lojaEscolhida[e.id] })">ligar</button>
@@ -1013,7 +1013,7 @@ const curto = (p: string) => plataformaInfo(p).curto
               :key="p"
               type="button"
               class="rounded border px-2 py-0.5 hover:bg-muted disabled:opacity-50"
-              title="o pedido citado no e-mail, que existe nesta loja"
+              title="o pedido citado no e-mail, que existe nesta conta"
               :disabled="!!ocupado"
               @click="vincular(e, p)"
             >pedido {{ p }}</button>
@@ -1028,7 +1028,7 @@ const curto = (p: string) => plataformaInfo(p).curto
             <button v-if="e.conversa_id" type="button" class="underline" @click="emit('abrirConversa', e.conversa_id)">abrir a conversa</button>
             <button v-if="exclui" type="button" class="inline-flex items-center gap-1 rounded border px-2 py-1 text-destructive hover:bg-destructive/10 disabled:opacity-50" :disabled="!!ocupado" data-excluir-email-fila @click="excluirEmail(e)"><Trash2 class="size-3.5" />Excluir</button>
             <button v-if="acoes.reprocessar" type="button" class="underline disabled:opacity-50" :disabled="!!ocupado" title="de novo pela ponte (depois de corrigir o cadastro)" @click="reprocessar(e)">reprocessar</button>
-            <button v-if="acoes.ignorar" type="button" class="ml-auto text-muted-foreground underline disabled:opacity-50" :disabled="!!ocupado" @click="ignorar(e)">{{ fila === 'sem_loja' ? 'não é de loja nenhuma' : 'tirar da fila' }}</button>
+            <button v-if="acoes.ignorar" type="button" class="ml-auto text-muted-foreground underline disabled:opacity-50" :disabled="!!ocupado" @click="ignorar(e)">{{ fila === 'sem_loja' ? 'não é de conta nenhuma' : 'tirar da fila' }}</button>
           </div>
 
           <div v-if="aberto === e.id" class="space-y-1.5 rounded-md border bg-background p-2" data-email-fila-aberto>

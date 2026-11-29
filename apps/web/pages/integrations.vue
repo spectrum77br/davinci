@@ -61,7 +61,7 @@ const testingId = ref<string | null>(null)
 type TemuTesteResumo = { texto: string; avisos: string[]; pronto: boolean }
 const temuTeste = ref<Record<string, TemuTesteResumo>>({})
 function resumoTesteTemu(info: Record<string, any> | null | undefined): TemuTesteResumo {
-  const partes = [`Teste OK: loja ${info?.mall_id || '(não informada)'}`]
+  const partes = [`Teste OK: conta ${info?.mall_id || '(não informada)'}`]
   if (info?.expira_em_texto) partes.push(`token vale até ${info.expira_em_texto}`)
   const avisos = Array.isArray(info?.avisos) ? info!.avisos.filter((a: unknown) => typeof a === 'string' && a) : []
   return { texto: partes.join('; ') + '.', avisos, pronto: info?.pronto_para_estoque === true }
@@ -277,7 +277,7 @@ async function toggleCarrefourWrite(i: Integration, kind: 'stock' | 'price') {
   const label = kind === 'stock' ? 'estoque' : 'preços'
   if (enabled && !confirm(
     `Habilitar envio de ${label} para "${i.name}"?\n\n`
-    + 'Os próximos envios dos produtos vinculados poderão atualizar os anúncios desta loja. '
+    + 'Os próximos envios dos produtos vinculados poderão atualizar os anúncios desta conta. '
     + 'O Carrefour processa as alterações antes de confirmar o resultado.'
   )) return
   carrefourWriteId.value = i.id
@@ -300,17 +300,17 @@ const temuWriteId = ref<string | null>(null)
 // Brasil, com as permissões de estoque) e na mesma loja de antes.
 const TEMU_WRITE_ERRORS: Record<string, string> = {
   temu_teste_necessario: 'Clique em "testar" (e veja o teste passar) antes de ligar o envio de estoque.',
-  temu_loja_nao_pronta: 'O último teste não liberou o envio: a loja precisa ser local do Brasil e o token precisa das permissões de estoque (Product Management).',
-  temu_loja_diferente: 'O token testado é de outra loja Temu. Para outra loja, crie outra integração.',
+  temu_loja_nao_pronta: 'O último teste não liberou o envio: a conta precisa ser local do Brasil e o token precisa das permissões de estoque (Product Management).',
+  temu_loja_diferente: 'O token testado é de outra conta Temu. Para outra conta, crie outra integração.',
   temu_token_vencido: 'O token da Temu venceu: gere outro no Seller Center, salve e teste.',
 }
 async function toggleTemuStockWrite(i: Integration) {
   const enabled = !i.temu_stock_write_enabled
   if (enabled && !confirm(
     `Ligar o envio de estoque do DaVinci para "${i.name}"`
-    + (i.temu_loja ? ` (loja Temu ${i.temu_loja})` : '') + '?\n\n'
+    + (i.temu_loja ? ` (conta Temu ${i.temu_loja})` : '') + '?\n\n'
     + 'A partir de agora, cada mudança de estoque dos produtos vinculados será enviada para a Temu. '
-    + 'Se o Bling também envia estoque para esta loja, desligue lá para não ter dois enviando.'
+    + 'Se o Bling também envia estoque para esta conta, desligue lá para não ter dois enviando.'
   )) return
   temuWriteId.value = i.id
   error.value = null
@@ -457,7 +457,7 @@ const tab = ref<'integracoes' | 'automacoes'>(
             As alterações ficam pendentes até a confirmação do Carrefour.
           </p>
           <p v-if="i.platform === 'temu'" class="text-xs text-muted-foreground">
-            <template v-if="i.temu_loja">Loja Temu {{ i.temu_loja }}. </template>
+            <template v-if="i.temu_loja">Conta Temu {{ i.temu_loja }}. </template>
             Estoque: {{ i.temu_stock_write_enabled ? 'envio habilitado' : 'envio desativado (só lê e vincula)' }}.
             Preços: ainda não enviados (falta a liberação da Temu).
           </p>
@@ -469,7 +469,7 @@ const tab = ref<'integracoes' | 'automacoes'>(
                 ? 'Pronta para ligar o envio de estoque.'
                 : (temuTeste[i.id]!.avisos.length
                   ? 'Ainda não dá para ligar o envio de estoque (veja o aviso acima).'
-                  : 'Ainda não dá para ligar o envio de estoque (a Temu não informou a loja).') }}
+                  : 'Ainda não dá para ligar o envio de estoque (a Temu não informou a conta).') }}
             </p>
           </div>
           <div v-if="i.platform === 'carrefour'" class="text-xs text-muted-foreground">
@@ -486,7 +486,7 @@ const tab = ref<'integracoes' | 'automacoes'>(
           </div>
           <div class="break-words text-xs text-muted-foreground space-y-0.5">
             <div v-if="i.store_id">
-              loja: <code>{{ storeById[i.store_id]?.marketplace }}</code> /
+              conta: <code>{{ storeById[i.store_id]?.marketplace }}</code> /
               {{ storeById[i.store_id]?.apelido_override
                   || companyById[storeById[i.store_id]?.company_id || '']?.apelido || '?' }}
             </div>

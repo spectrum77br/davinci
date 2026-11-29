@@ -246,7 +246,7 @@ export function rotuloPasso(passo: string | null | undefined): string {
 
 // O que a recusa diz quando o backend manda só o código (o 404 do escopo).
 export const TEXTO_SEM_DETALHE: Record<string, string> = {
-  pedido_nao_encontrado: 'Pedido não encontrado no DaVinci (ou de uma loja fora da sua equipe).',
+  pedido_nao_encontrado: 'Pedido não encontrado no DaVinci (ou de uma conta fora da sua equipe).',
   troca_nao_encontrada: 'Troca não encontrada (pode ter sido de outro pedido).',
 }
 

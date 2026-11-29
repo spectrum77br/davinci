@@ -206,7 +206,7 @@ assert.match(H.POSTAGEM_ERR_MAP.legenda_longa_shopee, /150/)
 // acessório liberado (só o kit com OUTRO aparelho/produto não vale).
 for (const m of [H.CONTA_MOTIVO_PT, H.POSTAGEM_ERR_MAP]) {
   // "já saiu" inclui o que está na fila (agendado/em voo) — a regra do backend.
-  assert.match(m.video_ja_na_shopee_em_outra_loja, /já foi postado \(ou está na fila\) na Shopee — em alguma loja, esta inclusive/)
+  assert.match(m.video_ja_na_shopee_em_outra_loja, /já foi postado \(ou está na fila\) na Shopee — em alguma conta, esta inclusive/)
   // Kit com acessório também vale desde 16/11: "sem anúncio" não é só avulso.
   assert.match(m.sem_anuncio_na_loja, /\(avulso ou kit com acessório\)/)
   assert.doesNotMatch(m.sem_anuncio_na_loja, /anúncio avulso desse/)

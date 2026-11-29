@@ -447,7 +447,7 @@ async function patchStore(s: StoreOut, patch: Partial<StoreOut>) {
 
 async function deleteStore(s: StoreOut) {
   if (!isAdmin.value) return
-  if (!confirm(`Excluir loja ${s.marketplace}? (cascade em cadastros vinculados)`)) return
+  if (!confirm(`Excluir conta ${s.marketplace}? (cascade em cadastros vinculados)`)) return
   try {
     await apiE(`/api/stores/${s.id}`, { method: 'DELETE' })
     await load()
@@ -458,7 +458,7 @@ async function deleteStore(s: StoreOut) {
 
 async function deleteCompany() {
   if (!company.value) return
-  if (!confirm('Excluir empresa? Lojas e vínculos serão removidos em cascade.')) return
+  if (!confirm('Excluir empresa? Contas e vínculos serão removidos em cascade.')) return
   if (!confirm('Confirmar novamente — ação irreversível.')) return
   try {
     await apiE(`/api/companies/${company.value.id}`, { method: 'DELETE' })
@@ -572,7 +572,7 @@ onMounted(() => { if (trava.iniciar()) carregarTudo() })
     </section>
 
     <section class="border rounded-md p-4 space-y-3">
-      <h2 class="font-semibold">Lojas desta empresa</h2>
+      <h2 class="font-semibold">Contas desta empresa</h2>
       <div class="overflow-x-auto">
         <table class="w-full text-sm">
           <thead class="bg-muted/40 text-left">
@@ -702,7 +702,7 @@ onMounted(() => { if (trava.iniciar()) carregarTudo() })
                 </td>
               </template>
               <template v-else>
-                <td colspan="6" class="px-3 py-2 text-xs text-muted-foreground">— sem loja —</td>
+                <td colspan="6" class="px-3 py-2 text-xs text-muted-foreground">— sem conta —</td>
                 <td class="px-3 py-2 text-right">
                   <Button v-if="canEdit" size="sm" variant="outline" @click="createStore(mk)">criar</Button>
                 </td>
@@ -712,7 +712,7 @@ onMounted(() => { if (trava.iniciar()) carregarTudo() })
         </table>
       </div>
       <p v-if="!blingIntegrationForCompany" class="text-xs text-muted-foreground">
-        Conecte uma integração Bling em qualquer loja desta empresa para habilitar o select "Loja no Bling".
+        Conecte uma integração Bling em qualquer conta desta empresa para habilitar o select "Loja no Bling".
       </p>
     </section>
 

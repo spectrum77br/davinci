@@ -749,7 +749,7 @@ onBeforeUnmount(() => {
     <div class="flex flex-wrap items-center justify-between gap-3">
       <div>
         <h2 class="flex items-center gap-2 text-lg font-semibold"><Mail class="h-5 w-5" /> E-mail</h2>
-        <p v-if="section === 'queues'" class="text-sm text-muted-foreground" data-mail-filas-descricao>{{ canOperate ? 'Os e-mails das lojas que precisam de alguém: sem loja, sem vínculo, chamados dos sites, falta responder, suspeitos, resumos e respostas a conferir.' : canReadQueues ? 'Os e-mails das suas lojas e os que ainda não têm loja: sem loja, sem vínculo, falta responder, suspeitos, resumos e respostas a conferir. Aqui você só vê.' : 'Os chamados dos sites, os e-mails das lojas esperando resposta e todas as conversas de e-mail.' }}</p>
+        <p v-if="section === 'queues'" class="text-sm text-muted-foreground" data-mail-filas-descricao>{{ canOperate ? 'Os e-mails das contas que precisam de alguém: sem conta, sem vínculo, chamados dos sites, falta responder, suspeitos, resumos e respostas a conferir.' : canReadQueues ? 'Os e-mails das suas contas e os que ainda não têm conta: sem conta, sem vínculo, falta responder, suspeitos, resumos e respostas a conferir. Aqui você só vê.' : 'Os chamados dos sites, os e-mails das contas esperando resposta e todas as conversas de e-mail.' }}</p>
         <p v-else-if="section === 'admin'" class="text-sm text-muted-foreground">Quem vê quais caixas de e-mail. Só administradores.</p>
         <p v-else class="text-sm text-muted-foreground">Caixas de e-mail para administradores e leitores expressamente autorizados.</p>
       </div>
@@ -835,7 +835,7 @@ onBeforeUnmount(() => {
 
       <template v-if="mailbox">
         <div class="flex flex-wrap items-center gap-3 rounded-lg border p-3">
-          <select v-model="mailboxId" aria-label="Caixa de e-mail" :disabled="sending || deleting || composerActive" class="max-w-full rounded border bg-background p-2 text-sm"><option v-for="item in mailboxes" :key="item.id" :value="item.id">{{ item.label }}<template v-if="item.address"> · {{ item.address }}</template><template v-else-if="item.leitura_filtrada"> · acesso por lojas</template></option></select>
+          <select v-model="mailboxId" aria-label="Caixa de e-mail" :disabled="sending || deleting || composerActive" class="max-w-full rounded border bg-background p-2 text-sm"><option v-for="item in mailboxes" :key="item.id" :value="item.id">{{ item.label }}<template v-if="item.address"> · {{ item.address }}</template><template v-else-if="item.leitura_filtrada"> · acesso por contas</template></option></select>
           <span class="text-sm">{{ states[mailbox.state] || 'Conexão precisa de atenção' }}</span>
           <span class="text-xs text-muted-foreground">Última leitura: {{ date(mailbox.last_sync_at) }}</span>
           <span v-if="readOnly" class="ml-auto text-xs text-muted-foreground" data-mail-read-only>{{ canAnswer ? 'Você pode responder e operar os e-mails permitidos desta caixa.' : mailbox.leitura_filtrada ? 'Você vê somente os e-mails permitidos desta caixa (sem responder nem configurar).' : 'Você só vê esta caixa (sem responder nem configurar).' }}</span>
@@ -870,12 +870,12 @@ onBeforeUnmount(() => {
           <div class="flex gap-2">
             <div class="flex min-w-0 flex-1 items-center gap-2 rounded-md border bg-background px-3 focus-within:ring-2 focus-within:ring-primary/40">
               <Search class="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-              <input v-model="searchInput" type="search" maxlength="120" autocomplete="off" class="min-w-0 flex-1 bg-transparent py-2 text-sm outline-none" placeholder="Pesquisar por assunto, remetente ou loja" aria-label="Assunto, nome ou e-mail do remetente, ou loja" :disabled="sending || deleting" data-mail-search-input />
+              <input v-model="searchInput" type="search" maxlength="120" autocomplete="off" class="min-w-0 flex-1 bg-transparent py-2 text-sm outline-none" placeholder="Pesquisar por assunto, remetente ou conta" aria-label="Assunto, nome ou e-mail do remetente, ou conta" :disabled="sending || deleting" data-mail-search-input />
               <button v-if="searchInput || searchTerm" type="button" class="rounded p-1 text-muted-foreground hover:text-foreground" :disabled="sending || deleting" aria-label="Limpar pesquisa de e-mails" data-mail-search-clear @click="clearSearch"><X class="h-4 w-4" /></button>
             </div>
             <button type="submit" class="inline-flex shrink-0 items-center gap-2 rounded-md border px-3 py-2 text-sm" :disabled="sending || deleting" data-mail-search-submit>Buscar</button>
           </div>
-          <p v-if="searchTerm" class="text-xs text-muted-foreground" role="status" data-mail-search-status>Resultados para “{{ searchTerm }}” nesta caixa{{ folderId || storeKey ? ', com os filtros de pasta e loja selecionados' : '' }}. Use Atualizar para incluir novos e-mails.</p>
+          <p v-if="searchTerm" class="text-xs text-muted-foreground" role="status" data-mail-search-status>Resultados para “{{ searchTerm }}” nesta caixa{{ folderId || storeKey ? ', com os filtros de pasta e conta selecionados' : '' }}. Use Atualizar para incluir novos e-mails.</p>
         </form>
 
         <!-- Like Tuta: folders (and stores) | list | reading. Below xl the folder and store selectors sit on top of the list. -->
@@ -914,17 +914,17 @@ onBeforeUnmount(() => {
                   type="button"
                   class="ml-auto inline-flex min-w-0 items-center gap-1 rounded text-xs text-muted-foreground hover:text-foreground"
                   :disabled="sending || deleting"
-                  :aria-label="`Mostrar todas as lojas (agora: ${currentStore.rotulo})`"
+                  :aria-label="`Mostrar todas as contas (agora: ${currentStore.rotulo})`"
                   data-mail-store-filter
                   @click="chooseFilter('store', null)"
                 ><AtendimentoMailSelo :selo="currentStore" /><X class="h-3.5 w-3.5 shrink-0" /></button>
               </div>
-              <p v-if="organizing" class="text-xs text-muted-foreground" data-mail-organizing>Organizando {{ organizing.toLocaleString('pt-BR') }} e-mail(s) por pasta e loja — as contagens se completam em instantes.</p>
+              <p v-if="organizing" class="text-xs text-muted-foreground" data-mail-organizing>Organizando {{ organizing.toLocaleString('pt-BR') }} e-mail(s) por pasta e conta — as contagens se completam em instantes.</p>
             </div>
             <p v-if="loading && !messages.length" class="p-5 text-sm text-muted-foreground" role="status">{{ searchTerm ? 'Pesquisando e-mails…' : 'Carregando mensagens…' }}</p>
             <p v-else-if="!messages.length && searchTerm && error" class="p-5 text-sm text-muted-foreground">Não foi possível concluir a pesquisa. Tente Buscar novamente.</p>
             <p v-else-if="!messages.length && searchTerm" class="p-5 text-sm text-muted-foreground" role="status" data-mail-search-empty>{{ more ? 'Ainda há e-mails para pesquisar. Continue a busca para procurar nas mensagens mais antigas.' : 'Nenhum e-mail encontrado para esta pesquisa nos filtros selecionados.' }}</p>
-            <p v-else-if="!messages.length && (folderId || storeKey)" class="p-5 text-sm text-muted-foreground">{{ folderId ? (storeKey ? 'Nenhum e-mail desta loja nesta pasta.' : 'Nenhum e-mail nesta pasta.') : 'Nenhum e-mail desta loja.' }}</p>
+            <p v-else-if="!messages.length && (folderId || storeKey)" class="p-5 text-sm text-muted-foreground">{{ folderId ? (storeKey ? 'Nenhum e-mail desta conta nesta pasta.' : 'Nenhum e-mail nesta pasta.') : 'Nenhum e-mail desta conta.' }}</p>
             <p v-else-if="!messages.length" class="p-5 text-sm text-muted-foreground">Nenhuma mensagem recebida pelo conector ainda. Os originais continuam no Tuta.</p>
             <button v-for="item in messages" :key="item.id" :disabled="sending || deleting" class="block w-full space-y-1 border-b p-4 text-left hover:bg-muted/40" :class="detail?.id === item.id ? 'bg-muted' : ''" :data-mail-item="item.id" @click="openMessage(item.id)">
               <template v-if="item.store">
@@ -960,7 +960,7 @@ onBeforeUnmount(() => {
               <p v-if="detail.cc.length" class="break-all text-sm"><span class="text-muted-foreground">Cc:</span> {{ detail.cc.join(', ') }}</p>
               <p class="text-xs text-muted-foreground">{{ date(detail.received_at) }}<template v-if="!openedSummary?.store"> · {{ detail.folder }}</template></p>
               <div v-if="openedSummary?.store" class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground" data-mail-open-badge>
-                <span class="inline-flex min-w-0 items-center gap-1">Loja: <AtendimentoMailSelo :selo="openedSummary.store" /></span>
+                <span class="inline-flex min-w-0 items-center gap-1">Conta: <AtendimentoMailSelo :selo="openedSummary.store" /></span>
                 <span class="inline-flex min-w-0 items-center gap-1">Pasta: <Folder class="h-3 w-3 shrink-0" /><span class="truncate text-foreground">{{ openedSummary.folder }}</span></span>
               </div>
               <!-- The email conversation of this email (13/10/2026): opens here, in the E-mail tab — never in the chat inbox. -->
@@ -968,7 +968,7 @@ onBeforeUnmount(() => {
                 v-if="openedSummary?.conversation_id"
                 type="button"
                 class="inline-flex items-center gap-1 rounded border px-2 py-1 text-xs hover:bg-muted"
-                title="Abre a conversa deste e-mail aqui na aba E-mail: vincular ao pedido, escolher a loja, responder"
+                title="Abre a conversa deste e-mail aqui na aba E-mail: vincular ao pedido, escolher a conta, responder"
                 data-mail-open-conversation
                 @click="openConversation"
               ><MessageSquare class="h-3.5 w-3.5" /> Abrir a conversa deste e-mail</button>

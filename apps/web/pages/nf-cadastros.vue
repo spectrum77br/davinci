@@ -474,7 +474,7 @@ await loadFaturadores()
       <div class="flex items-center">
         <p class="text-sm text-muted-foreground">
           Como a etiqueta é impressa depois da NF. Tipos: agência (etiqueta+declaração), correios
-          (etiqueta+NF) e próprio (Melhor Envio, só Amazon). Uma loja pode ter mais de um.
+          (etiqueta+NF) e próprio (Melhor Envio, só Amazon). Uma conta pode ter mais de um.
         </p>
         <Button v-if="canEdit" size="sm" class="ml-auto shrink-0" @click="openImpNew">
           <Plus class="size-4 mr-1" /> Nova impressão

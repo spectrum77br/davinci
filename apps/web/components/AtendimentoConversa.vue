@@ -532,7 +532,7 @@ const rascunho = computed(() => detalhe.value?.rascunho ?? null)
 // Caixa Humano, e a conversa não aparece lá — o title diz por quê.
 const tituloForaDaCaixaHumano = computed(() => {
   const modos = modosDaCaixaHumano(props.flags)
-  return `A loja desta conversa não está ${modos ? textoModosHumano(modos) : 'nos modos da Caixa Humano'}: ela não aparece na Caixa Humano (mude em Lojas e modo).`
+  return `A conta desta conversa não está ${modos ? textoModosHumano(modos) : 'nos modos da Caixa Humano'}: ela não aparece na Caixa Humano (mude em Contas e modo).`
 })
 
 // ─── minimizar a faixa da Caixa Humano e a sugestão da IA ───────────────────
@@ -1081,8 +1081,8 @@ function autorCls(m: Mensagem) {
 const ORIGEM_HINT: Record<string, string> = {
   davinci_humano: 'enviada por alguém da equipe pelo DaVinci',
   davinci_ia: 'enviada pela IA do DaVinci',
-  davinci_auto: 'mensagem automática do DaVinci (regra da loja na aba Automáticas)',
-  externo: 'respondida fora do DaVinci (Duoke, central da loja, celular)',
+  davinci_auto: 'mensagem automática do DaVinci (regra da conta na aba Automáticas)',
+  externo: 'respondida fora do DaVinci (Duoke, central da conta, celular)',
 }
 function origemHint(m: Mensagem): string {
   if (respondidaNoSellerCentral(m, conversa.value?.plataforma)) {
@@ -1094,7 +1094,7 @@ function origemHint(m: Mensagem): string {
   }
   // O Duoke não lê a Magalu: por fora, é o portal (ou outro sistema da loja).
   if (respondidaNoPortalMagalu(m, conversa.value?.plataforma)) {
-    return 'respondida fora do DaVinci — no Portal do Seller da Magalu (ou em outro sistema ligado à loja)'
+    return 'respondida fora do DaVinci — no Portal do Seller da Magalu (ou em outro sistema ligado à conta)'
   }
   return ORIGEM_HINT[m.origem] || ''
 }
@@ -1410,7 +1410,7 @@ function irPara(ev: EventoCliente) {
     return
   }
   if (ev.tipo === 'pergunta' || ev.tipo === 'mensagem') {
-    toasts.info('Essa conversa ainda não está no DaVinci', 'Ela aparece aqui quando a leitura da loja trouxer.')
+    toasts.info('Essa conversa ainda não está no DaVinci', 'Ela aparece aqui quando a leitura da conta trouxer.')
     return
   }
   // Outro pedido do mesmo comprador: abre na Logística (outra aba), que
@@ -2537,7 +2537,7 @@ async function escolherConta() {
   const iid = contaEscolhida.value
   const loja = contasAmazon.value.find((l) => l.integration_id === iid)
   if (!iid || !loja) return
-  if (!confirm(`Esta conversa é da conta Amazon "${loja.conta || 'sem nome'}"?\n\nAs respostas passam a sair por essa conta, no modo dela (Lojas e modo).`)) {
+  if (!confirm(`Esta conversa é da conta Amazon "${loja.conta || 'sem nome'}"?\n\nAs respostas passam a sair por essa conta, no modo dela (Contas e modo).`)) {
     contaEscolhida.value = ''
     return
   }
@@ -3809,7 +3809,7 @@ watch(() => props.conversaId, (novo, velho) => {
                   <TriangleAlert v-if="SINAIS_CLIENTE[sn].alerta" class="size-3" aria-hidden="true" />{{ SINAIS_CLIENTE[sn].label }}
                 </span>
                 <!-- Sem loja (Amazon sem conta) não há modo: nada de "Observar" inventado. -->
-                <span v-if="!conversa.somente_leitura && detalhe.envio.modo && canalExterno !== 'carrinho'" class="rounded px-1.5 py-px text-[10px] font-medium" :class="modo.cls" :title="`modo da loja: ${modo.hint}`">{{ modo.label }}</span>
+                <span v-if="!conversa.somente_leitura && detalhe.envio.modo && canalExterno !== 'carrinho'" class="rounded px-1.5 py-px text-[10px] font-medium" :class="modo.cls" :title="`modo da conta: ${modo.hint}`">{{ modo.label }}</span>
                 <!-- O Direct do Instagram e o carrinho do site: nada sai daqui (não
                      é modo de loja que se troca — é o canal). -->
                 <span
@@ -3945,7 +3945,7 @@ watch(() => props.conversaId, (novo, velho) => {
                 :href="sellerCenter.url"
                 target="_blank"
                 rel="noopener noreferrer"
-                :title="`responder no ${sellerCenter.nome}: abre a tela de chat de lá (outra aba; se pedir login, abra pelo perfil da loja no AdsPower)`"
+                :title="`responder no ${sellerCenter.nome}: abre a tela de chat de lá (outra aba; se pedir login, abra pelo perfil da conta no AdsPower)`"
                 aria-label="Abrir no Seller Center"
               >
                 <ExternalLink class="size-3.5" />
@@ -4098,7 +4098,7 @@ watch(() => props.conversaId, (novo, velho) => {
             <button v-if="!semPainelDePedido" type="button" class="underline hover:opacity-80" data-faixa-ver-bloco @click="verBlocoDaDevolucao">ver o bloco</button>
           </template>
           <template v-else>
-            <Lock class="mr-1 inline size-3.5" />{{ conversa.situacao === 'bloqueada' && conversa.bloqueio_motivo ? conversa.bloqueio_motivo : 'Reclamação: o Mercado Livre não liberou mensagem da loja agora.' }} Ações: botão "{{ abrirEm(conversa.plataforma, plataformaInfo(conversa.plataforma).nome) }}" no cartão abre no perfil da loja.
+            <Lock class="mr-1 inline size-3.5" />{{ conversa.situacao === 'bloqueada' && conversa.bloqueio_motivo ? conversa.bloqueio_motivo : 'Reclamação: o Mercado Livre não liberou mensagem da loja agora.' }} Ações: botão "{{ abrirEm(conversa.plataforma, plataformaInfo(conversa.plataforma).nome) }}" no cartão abre no perfil da conta.
           </template>
         </div>
         <!-- Conversa da avaliação de venda (canal 'avaliacao', RF8): a resposta é
@@ -4135,7 +4135,7 @@ watch(() => props.conversaId, (novo, velho) => {
         <div v-if="semConta" class="shrink-0 border-b border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-xs text-amber-900 dark:text-amber-200">
           <div class="flex flex-wrap items-center gap-1.5">
             <TriangleAlert class="size-3.5 shrink-0" />
-            <span>Qual conta Amazon é esta? O e-mail chegou sem dizer de qual loja é.</span>
+            <span>Qual conta Amazon é esta? O e-mail chegou sem dizer de qual conta é.</span>
             <template v-if="canEdit">
               <select
                 v-model="contaEscolhida"
@@ -4726,7 +4726,7 @@ watch(() => props.conversaId, (novo, velho) => {
             <!-- Só quando o motivo mostrado É o modo da loja: com o envio
                  desligado no servidor (ou a conversa bloqueada), trocar o modo
                  não resolve e só tira a loja de Observar à toa. -->
-            <button v-if="detalhe.envio.codigo === 'canal_em_observacao' && !conversa.somente_leitura && canEdit" type="button" class="shrink-0 underline" @click="emit('abrirAba', 'lojas')">abrir Lojas e modo</button>
+            <button v-if="detalhe.envio.codigo === 'canal_em_observacao' && !conversa.somente_leitura && canEdit" type="button" class="shrink-0 underline" @click="emit('abrirAba', 'lojas')">abrir Contas e modo</button>
           </div>
 
           <!-- sugestão da IA. Recolhe pelo título (28/10/2026): ficam o assunto,

@@ -461,7 +461,7 @@ const titulos = () => avisos.map((a) => a.title)
     assert.match(d.textContent, /Senha: não saiu — loja deslogada/)
     rotas.push({ metodo: 'POST', url: '/api/devolutions/L1/senha/pedir-de-novo', resposta: () => linha({ senha_status: 'pendente', senha_erro: null }) })
     await a.clicar(a.botao(d, '↻ pedir de novo'))
-    assert.equal(perguntas.at(-1), 'Pedir de novo a senha ao comprador do pedido 306120 no chat da TikTok?\n\nResolva antes o que impediu (ex.: loja deslogada no AdsPower).')
+    assert.equal(perguntas.at(-1), 'Pedir de novo a senha ao comprador do pedido 306120 no chat da TikTok?\n\nResolva antes o que impediu (ex.: conta deslogada no AdsPower).')
     assert.match(a.cartoes()[0].textContent, /Senha: pedido na fila/)
     a.fim()
 

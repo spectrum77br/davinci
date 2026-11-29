@@ -195,7 +195,7 @@ async def test_lista_mostra_as_categorias_de_venda(client, make_user, auth_as, c
     assert [
         (c["tabela"], c["tipo_nome"], c["nome"], c["id"]) for c in corpo["cadastros"][-3:]
     ] == [
-        ("Lojas", "Tipo de conta", n, str(centros[f"cc:{n}"].id))
+        ("Cadastros › Contas", "Tipo de conta", n, str(centros[f"cc:{n}"].id))
         for n in ("Celular", "Eletro", "Mala")
     ]
     assert corpo["tipos"][-1]["nome"] == "Tipo de conta"
