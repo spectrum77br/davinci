@@ -27,7 +27,8 @@ SELECT json_build_object(
    'orders_eligible',(SELECT count(DISTINCT bling_id) FROM davinci.bling_orders
        WHERE data>=current_timestamp-interval '30 days'),
    'orders_window_days',30,'orders_limit',10000,
-   'links_total',(SELECT count(*) FROM davinci.product_links),'links_limit',100000),
+   'links_total',(SELECT count(*) FROM davinci.product_links),'links_limit',400000,
+   'variacoes_total',(SELECT count(*) FROM davinci.listing_variations),'variacoes_limit',400000),
  'products',(SELECT coalesce(json_agg(t),'[]') FROM (
    SELECT id::text,bling_product_id::text,sku,name,formato,situacao,
    stock,reserved_stock,saldo_fisico,saldo_virtual_total,
@@ -41,8 +42,35 @@ SELECT json_build_object(
  'links',(SELECT coalesce(json_agg(t),'[]') FROM (
    SELECT id::text,product_id::text,integration_id::text,platform::text,
    external_id,variation_id,external_sku,listing_title,stock,price::text,
-   last_sync_status::text,last_sync_at,updated_at
-   FROM davinci.product_links ORDER BY id LIMIT 100000) t),
+   last_sync_status::text,last_sync_at,updated_at,
+   origem,origem_em,auto_anterior_product_id::text,estoque_virtual_ligado,estoque_virtual,
+   morto_desde,listing_type
+   FROM davinci.product_links ORDER BY id LIMIT 400000) t),
+ 'variacoes',(SELECT coalesce(json_agg(t),'[]') FROM (
+   SELECT id::text,integration_id::text,platform::text,external_id,variation_id,sku_loja,
+   titulo,variacao_nome,estoque_loja,status,status_loja,sumiu_em,variacoes_nao_lidas,asin,visto_em
+   FROM davinci.listing_variations ORDER BY id LIMIT 400000) t),
+ 'desfeitos',(SELECT coalesce(json_agg(t),'[]') FROM (
+   SELECT id::text,integration_id::text,platform::text,external_id,variation_id,
+   auto_anterior_product_id::text
+   FROM davinci.vinculo_desfeito ORDER BY id) t),
+ 'sem_vinculo_lista',(SELECT coalesce(json_agg(t),'[]') FROM (
+   SELECT l.id::text,l.integration_id::text,l.platform::text,l.external_id,l.sku,l.title,
+   l.stock,l.status::text,l.listing_type,l.imported_at
+   FROM davinci.listings l
+   WHERE l.platform::text<>'bling' AND l.imported_at>=current_timestamp-interval '30 days'
+   AND NOT (l.platform::text='tiktok'
+     AND upper(coalesce(l.raw_data->>'status','')) IN ('DRAFT','FAILED'))
+   AND NOT EXISTS (SELECT 1 FROM davinci.listing_variations v
+     WHERE v.integration_id=l.integration_id)
+   AND NOT EXISTS (SELECT 1 FROM davinci.product_links pl
+     WHERE pl.integration_id=l.integration_id AND pl.platform=l.platform
+     AND pl.morto_desde IS NULL
+     AND (pl.external_id=l.external_id
+       OR (pl.platform::text='shopee' AND pl.external_id ~ '^\d+_\d+$'
+         AND split_part(pl.external_id,'_',1)=l.external_id)))
+   ORDER BY l.id) t),
+ 'teams','[]'::json,
  'integrations',(SELECT coalesce(json_agg(t),'[]') FROM (
    SELECT id::text,platform::text,name,status,token_expires_at,last_test_at,
    last_test_ok,archived_at,vacation_mode,bling_loja_id::text,

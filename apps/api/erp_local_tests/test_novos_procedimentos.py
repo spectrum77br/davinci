@@ -102,17 +102,20 @@ def _link(identifier, product, store="i1", sku=""):
     }
 
 
-def test_listings_show_their_link_and_organize_hides_only_invalid_ones(erp):
+def test_listings_show_two_situations_and_organize_is_gone(erp):
+    """M-161 (29/11/2026): Situação has two values and the Organizar button left the tab; the
+    archived store and Bling are out of the list instead of hidden."""
     _reference(
         erp,
         products=[
             {"id": "p1", "sku": "demo.aparelho", "situacao": "A"},
             {"id": "p2", "sku": "nao.existe", "situacao": "A"},
             {"id": "p3", "sku": "b056.18.20", "situacao": "E"},
+            {"id": "p4", "sku": "parado", "situacao": "I"},
         ],
         integrations=[
-            {"id": "i1", "name": "Loja", "archived_at": None},
-            {"id": "i2", "name": "Banida", "archived_at": "2026-11-09"},
+            {"id": "i1", "platform": "shopee", "name": "Loja", "archived_at": None},
+            {"id": "i2", "platform": "shopee", "name": "Banida", "archived_at": "2026-11-09"},
         ],
         links=[
             _link("1", "p1", sku="demo.aparelho"),
@@ -121,29 +124,20 @@ def test_listings_show_their_link_and_organize_hides_only_invalid_ones(erp):
             _link("4", "p1", store="i2"),
             _link("5", "p3", sku="b056.18.20"),
             {**_link("6", "p1", sku="demo.aparelho"), "platform": "bling"},
+            _link("7", "p4", sku="parado"),
         ],
     )
-    with erp.connection() as db:
-        states = {r["id"]: r["state"] for r in listings.classify(db)}
-    assert states == {
-        "1": "linked",
-        "2": "sku_differs",
-        "3": "not_in_erp",
-        "4": "archived",
-        "5": "excluded",
+    rows = {r["link_id"]: r for r in listings.anuncios(erp, todas=True)["rows"]}
+    assert {k: r["situacao"] for k, r in rows.items()} == {
+        "1": "Vinculado",
+        "2": "Vinculado",
+        "3": "Vinculado",
+        "5": "Sem vínculo",
+        "7": "Vinculado",
     }
-    with pytest.raises(ERPError, match="inválidos"):
-        run(erp, "product.listings.organize", {"states": ["linked"]})
-    assert (
-        run(erp, "product.listings.organize", {"states": ["not_in_erp", "archived"]})["hidden"] == 2
-    )
-    with erp.connection() as db:
-        view = listings.overview(db)
-        assert view["counts"]["hidden"] == 2 and {r["id"] for r in view["rows"]} == {"1", "2", "5"}
-        assert {r["id"] for r in listings.overview(db, hidden=True)["rows"]} == {"3", "4"}
-    run(erp, "product.listings.show", {"ids": ["3"]})
-    with erp.connection() as db:
-        assert listings.overview(db)["counts"]["hidden"] == 1
+    assert rows["2"]["sku_diferente"] and not rows["1"]["sku_diferente"]
+    with pytest.raises(ERPError, match="Organizar saiu"):
+        run(erp, "product.listings.organize", {"states": ["not_in_erp", "archived"]})
 
 
 def _payable(erp, key, **extra):

@@ -26,6 +26,9 @@ READ_POSTS = (
     "/api/erp-local/price-preview",
     "/api/erp-local/store-sales/tracking",
     "/api/erp-local/reference-refresh",
+    # Produtos 2 › Anúncios › Atualizar (M-161 item 6): asks the worker to read DaVinci's copy
+    # again; the screen only records the request in the ERP's own base.
+    "/api/erp-local/anuncios/releitura",
     # Orders and buyers from UpSeller's export (Temu, Amazon): intake, nothing goes to Bling.
     "/api/erp-local/upseller-import",
     "/api/erp-local/upseller-import/rodada-vazia",

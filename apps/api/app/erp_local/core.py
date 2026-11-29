@@ -86,6 +86,16 @@ def total(items) -> str:
     return str(amount.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
 
 
+def available_total(balances) -> Decimal | None:
+    """The Estoque column of the Produtos list (product-list.js productAvailable): the available
+    of the deposits that count in the total; unknown (None) when there is none or one of them is
+    unknown. A service has no balances, so None."""
+    rows = [b for b in balances if b.get("in_total") is not False]
+    if not rows or any(b.get("available") is None for b in rows):
+        return None
+    return sum((Decimal(b["available"]) for b in rows), Decimal(0))
+
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS erp_local_meta (version INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS products (
@@ -1071,6 +1081,47 @@ class LocalERP:
             return {"id": doc["id"], "status": target}
         raise ERPError("unsupported_command", "Essa operação não está disponível no ERP local.")
 
+    def balances(self, db, product, deposits, origin=None):
+        """The product's balance in each deposit, as the page gets it (snapshot). The Estoque
+        column of the Produtos list adds these up (available_total); Produtos 2 › Anúncios and
+        Produto x Anúncio show that same number. `product` needs sku, kind and the components
+        already read."""
+        if origin is None:
+            origin = self.origin(db, product["sku"])
+        out = []
+        for depot in deposits if product["kind"] != "service" else []:
+            if product["kind"] == "kit":
+                values = [
+                    (self.balance(db, p["sku"], depot["id"]), Decimal(p["quantity"]))
+                    for p in product["components"]
+                ]
+                unknown = not values or any(
+                    (self.origin(db, part["sku"]) or {}).get("stock_state", "known") != "known"
+                    for part in product["components"]
+                )
+                physical = min(v[0][0] // v[1] for v in values) if not unknown else None
+                available = (
+                    min((v[0][0] - v[0][1]) // v[1] for v in values) if not unknown else None
+                )
+                # This is derived capacity, not an independently reserved stock.
+                reserved = None
+            else:
+                physical, reserved = self.balance(db, product["sku"], depot["id"])
+                available = physical - reserved
+                if origin and origin["stock_state"] != "known":
+                    physical = reserved = available = None
+            out.append(
+                {
+                    "depot": depot["id"],
+                    "in_total": not depot["exclude_from_total"],
+                    "sellable": depot["status"] == "active" and depot["purpose"] != "quarantine",
+                    "physical": str(physical) if physical is not None else None,
+                    "reserved": str(reserved) if reserved is not None else None,
+                    "available": str(available) if available is not None else None,
+                }
+            )
+        return out
+
     def snapshot(self, skus=None):
         """Everything the screen and the compatible API read. `skus` limits the products to these
         (the screen's full product, opened one at a time)."""
@@ -1121,42 +1172,7 @@ class LocalERP:
                 if product["structure"]["version"]:
                     product["structure"]["history"] = product_structures.history(db, product["sku"])
                 product["category"] = categories.document_snapshot(db, product["sku"])
-                product["balances"] = []
-                for depot in deposits if product["kind"] != "service" else []:
-                    if product["kind"] == "kit":
-                        values = [
-                            (self.balance(db, p["sku"], depot["id"]), Decimal(p["quantity"]))
-                            for p in product["components"]
-                        ]
-                        unknown = not values or any(
-                            (self.origin(db, part["sku"]) or {}).get("stock_state", "known")
-                            != "known"
-                            for part in product["components"]
-                        )
-                        physical = min(v[0][0] // v[1] for v in values) if not unknown else None
-                        available = (
-                            min((v[0][0] - v[0][1]) // v[1] for v in values)
-                            if not unknown
-                            else None
-                        )
-                        # This is derived capacity, not an independently reserved stock.
-                        reserved = None
-                    else:
-                        physical, reserved = self.balance(db, product["sku"], depot["id"])
-                        available = physical - reserved
-                        if product["origin"] and product["origin"]["stock_state"] != "known":
-                            physical = reserved = available = None
-                    product["balances"].append(
-                        {
-                            "depot": depot["id"],
-                            "in_total": not depot["exclude_from_total"],
-                            "sellable": depot["status"] == "active"
-                            and depot["purpose"] != "quarantine",
-                            "physical": str(physical) if physical is not None else None,
-                            "reserved": str(reserved) if reserved is not None else None,
-                            "available": str(available) if available is not None else None,
-                        }
-                    )
+                product["balances"] = self.balances(db, product, deposits, product["origin"])
                 products.append(product)
             documents = [
                 {**dict(r), "data": json.loads(r["data"])}

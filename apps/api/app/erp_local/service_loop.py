@@ -9,7 +9,7 @@ import logging
 import os
 import sqlite3
 import time
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 
 from app.erp_local import channel_recipients, native_ingest, recipient_capture
@@ -299,6 +299,90 @@ def listing_preview(erp, output, reader=None):
         log.warning("prévia dos anúncios não concluída: %s", type(error).__name__)
 
 
+REREAD_EVERY = 60
+# Produtos 2 › Anúncios › Atualizar por conta (M-160) ends here: a job DaVinci finished.
+LAST_UPDATE_SQL = (
+    "SELECT max(finished_at) FROM davinci.background_jobs WHERE type='import_listings' "
+    "AND payload->>'trigger'='atualizar_por_conta' AND finished_at IS NOT NULL"
+)
+
+
+def last_update_by_account():
+    """When DaVinci last finished an "Atualizar por conta" (None: never), read only."""
+    import asyncio
+
+    async def run():
+        from app.db import SessionLocal, engine
+
+        try:
+            async with SessionLocal() as session:
+                connection = await session.connection()
+                await connection.exec_driver_sql("SET TRANSACTION READ ONLY")
+                await connection.exec_driver_sql("SET LOCAL statement_timeout = '10s'")
+                value = (await connection.exec_driver_sql(LAST_UPDATE_SQL)).scalar_one()
+                await session.rollback()
+                return value
+        finally:
+            await engine.dispose()
+
+    return asyncio.run(run())
+
+
+def _moment(value):
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        moment = value
+    else:
+        moment = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    return moment if moment.tzinfo else moment.replace(tzinfo=UTC)
+
+
+def reference_reread(erp, state, *, source=None, signal=last_update_by_account, clock=None):
+    """M-161 item 6, on the quick round: read DaVinci's copy again when the screen asked for it
+    (reference_refresh_requests) or when an "Atualizar por conta" finished after the copy was
+    taken. Only the copy; the hourly round still does the rest. At most one read every
+    REREAD_EVERY seconds, and nothing here ever stops the loop."""
+    from app.erp_local.reference import LocalReference, ReferenceStore
+
+    clock = clock or time.monotonic
+    last = state.get("last")
+    if last is not None and clock() - last < REREAD_EVERY:
+        return {"state": "waiting"}
+    try:
+        store = ReferenceStore(erp, source or LocalReference())
+        pending = store.pending_requests()
+        snapshot = store.info()["snapshot"] or {}
+        captured = _moment(snapshot.get("captured_at"))
+        reason = "pedido" if pending else None
+        if reason is None:
+            try:
+                finished = _moment(signal())
+            except Exception as error:  # noqa: BLE001 - a failed check waits for the next round
+                log.warning("fim do Atualizar por conta não lido: %s", type(error).__name__)
+                state["last"] = clock()
+                return {"state": "signal_error"}
+            if finished is not None and (captured is None or finished > captured):
+                reason = "atualizar_por_conta"
+        if reason is None:
+            return {"state": "fresh"}
+        state["last"] = clock()
+        upto = max((p["id"] for p in pending), default=0)
+        try:
+            store.refresh()
+            result = "ok"
+        except ERPError as error:
+            result = error.code
+        if upto:
+            store.serve_requests(upto, result)
+        log.info("cópia do DaVinci relida (%s): %s", reason, result)
+        return {"state": "read", "reason": reason, "result": result, "served": len(pending)}
+    except Exception as error:  # noqa: BLE001 - the quick round goes on
+        state["last"] = clock()
+        log.warning("releitura da cópia não feita: %s", type(error).__name__)
+        return {"state": "error", "code": type(error).__name__}
+
+
 def main():
     parser = argparse.ArgumentParser(description="Recepção contínua das lojas")
     parser.add_argument("--database", required=True, type=Path)
@@ -311,9 +395,13 @@ def main():
     erp = LocalERP(args.database)
     log.info("leituras destravadas na partida %s", native_ingest.release_leases(erp))
     rounds, checked_on, previewed_on, last_full = 0, None, None, None
+    reread = {}
     while True:
         full = last_full is None or time.monotonic() - last_full >= max(60, args.every)
         if not full:
+            if os.environ.get("ERP_READ_TRANSPORT") == "local":
+                # Produtos 2 › Anúncios: the copy read again on request or after an Atualizar.
+                reference_reread(erp, reread)
             # Between full rounds only the stores whose orders must arrive within minutes.
             for account, result in once(erp, channels=FAST_CHANNELS).items():
                 state = result.get("reception", result).get("state")
