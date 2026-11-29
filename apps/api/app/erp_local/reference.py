@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import re
 import subprocess
 import threading
@@ -11,6 +12,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from app.erp_local.core import ERPError, LocalERP, dumps
+
+log = logging.getLogger("erp.reference")
 
 FIELDS = {
     "products": {
@@ -62,7 +65,62 @@ FIELDS = {
         "last_sync_status",
         "last_sync_at",
         "updated_at",
+        # M-161 (29/11/2026): who chose the link (M-158), the stock cap (M-159), dead links and
+        # the ML listing type. Every row still comes, dead and archived ones too: whoever read
+        # `links` before reads it the same; the tabs cut (listings.py).
+        "origem",
+        "origem_em",
+        "auto_anterior_product_id",
+        "estoque_virtual_ligado",
+        "estoque_virtual",
+        "morto_desde",
+        "listing_type",
     },
+    # M-161: every variation DaVinci read at the stores (listing_variations, M-157), linked or not.
+    "variacoes": {
+        "id",
+        "integration_id",
+        "platform",
+        "external_id",
+        "variation_id",
+        "sku_loja",
+        "titulo",
+        "variacao_nome",
+        "estoque_loja",
+        "status",
+        "status_loja",
+        "sumiu_em",
+        "variacoes_nao_lidas",
+        "asin",
+        "visto_em",
+    },
+    # M-161: keys whose link a person undid (vinculo_desfeito, M-158).
+    "desfeitos": {
+        "id",
+        "integration_id",
+        "platform",
+        "external_id",
+        "variation_id",
+        "auto_anterior_product_id",
+    },
+    # M-161 stage (a): listings read in the last 30 days of accounts with no variation kept yet
+    # and no live link on the listing.
+    "sem_vinculo_lista": {
+        "id",
+        "integration_id",
+        "platform",
+        "external_id",
+        "sku",
+        "title",
+        "stock",
+        "status",
+        "listing_type",
+        "imported_at",
+    },
+    # M-161: the sales team of each account (store_info.sales_team 101/102/103 → "1"/"2"/"3"), by
+    # DaVinci's own rule (alertas_cerca.equipes_das_integracoes). The SQL sends []; LocalReference
+    # fills it in the same read-only session; SSHReference leaves it empty.
+    "teams": {"id", "team"},
     "integrations": {
         "id",
         "platform",
@@ -137,7 +195,11 @@ COVERAGE_FIELDS = {
     "orders_limit",
     "links_total",
     "links_limit",
+    "variacoes_total",
+    "variacoes_limit",
 }
+# Rows per kind a copy may bring (links_limit and variacoes_limit in reference.sql follow it).
+KIND_LIMIT = 400000
 
 
 def validate_reference(data):
@@ -158,7 +220,7 @@ def validate_reference(data):
         raise ERPError("invalid_reference", "Contagem da captura inválida.")
     for kind, fields in FIELDS.items():
         rows = data[kind]
-        if not isinstance(rows, list) or len(rows) > 100000:
+        if not isinstance(rows, list) or len(rows) > KIND_LIMIT:
             raise ERPError("invalid_reference", "Volume de referência não suportado.")
         ids = set()
         for row in rows:
@@ -184,6 +246,8 @@ def validate_reference(data):
         raise ERPError("invalid_reference", "A cópia dos pedidos está incompleta.")
     if len(data["links"]) != min(coverage["links_total"], coverage["links_limit"]):
         raise ERPError("invalid_reference", "A cópia dos vínculos está incompleta.")
+    if len(data["variacoes"]) != min(coverage["variacoes_total"], coverage["variacoes_limit"]):
+        raise ERPError("invalid_reference", "A cópia das variações está incompleta.")
     return data
 
 
@@ -221,7 +285,8 @@ class SSHReference:
             raise ERPError(
                 "source_unavailable", "A origem não respondeu; a última cópia foi preservada.", 502
             ) from None
-        if result.returncode or len(result.stdout) > 64 * 1024 * 1024:
+        # 36 MB on 29/11/2026 with no variation yet; each one adds ~0,4 kB (up to 400.000).
+        if result.returncode or len(result.stdout) > 256 * 1024 * 1024:
             raise ERPError(
                 "source_unavailable",
                 "Não foi possível ler a origem; a última cópia foi preservada.",
@@ -246,6 +311,23 @@ def reference_query():
     return "\n".join(keep).strip().rstrip(";")
 
 
+async def teams_of(session):
+    """The team of each account by DaVinci's own rule, read in the caller's session (the copy's
+    read-only transaction): [{id: integration_id, team: "1"|"2"|"3"}]."""
+    from app.deps.team_scope import numero_da_equipe
+    from app.services.alertas_cerca import equipes_das_integracoes
+
+    found = await equipes_das_integracoes(session)
+    return sorted(
+        (
+            {"id": str(iid), "team": str(numero_da_equipe(code))}
+            for iid, code in found.items()
+            if numero_da_equipe(code) is not None
+        ),
+        key=lambda r: r["id"],
+    )
+
+
 class LocalReference:
     """On the server: the same curated query through DaVinci's database settings, read-only."""
 
@@ -261,13 +343,18 @@ class LocalReference:
                     await connection.exec_driver_sql("SET TRANSACTION READ ONLY")
                     await connection.exec_driver_sql("SET LOCAL statement_timeout = '25s'")
                     value = (await connection.exec_driver_sql(reference_query())).scalar_one()
+                    try:
+                        teams = await teams_of(session)
+                    except Exception as error:  # noqa: BLE001 - the copy goes on without teams
+                        log.warning("equipes das contas não lidas: %s", type(error).__name__)
+                        teams = []
                     await session.rollback()
-                    return value
+                    return value, teams
             finally:
                 await engine.dispose()
 
         try:
-            value = asyncio.run(run())
+            value, teams = asyncio.run(run())
         except Exception:
             raise ERPError(
                 "source_unavailable",
@@ -275,7 +362,10 @@ class LocalReference:
                 502,
             ) from None
         try:
-            return validate_reference(json.loads(value) if isinstance(value, str) else value)
+            data = json.loads(value) if isinstance(value, str) else value
+            if isinstance(data, dict) and data.get("teams") == []:
+                data["teams"] = teams
+            return validate_reference(data)
         except (json.JSONDecodeError, TypeError):
             raise ERPError(
                 "invalid_reference", "A origem retornou uma captura inválida.", 502

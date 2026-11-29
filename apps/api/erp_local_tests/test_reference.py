@@ -59,6 +59,10 @@ def capture():
         "components": components,
         "orders": [],
         "links": [],
+        "variacoes": [],
+        "desfeitos": [],
+        "sem_vinculo_lista": [],
+        "teams": [],
         "integrations": [],
         "stores": [],
         "priorities": [],
@@ -72,7 +76,9 @@ def capture():
             "orders_window_days": 30,
             "orders_limit": 10000,
             "links_total": 0,
-            "links_limit": 100000,
+            "links_limit": 400000,
+            "variacoes_total": 0,
+            "variacoes_limit": 400000,
         },
     }
     return data
