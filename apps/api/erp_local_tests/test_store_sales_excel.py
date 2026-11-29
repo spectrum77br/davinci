@@ -15,7 +15,7 @@ from test_store_sales_lista import (  # noqa: F401 - fixtures
     volume,
 )
 
-from app.erp_local import consulta, store_sales_excel
+from app.erp_local import consulta, store_sales_excel, store_sales_filtros
 from app.erp_local.core import ERPError
 
 
@@ -135,7 +135,9 @@ def test_excel_without_marked_has_no_limit_of_200(erp, volume):
     volume(sales=450, seed=3)
     with erp.connection() as db:
         content, count = store_sales_excel.workbook(db, {"colunas": ["total"]})
-    assert count == 450 + 300 and len(sheet_of(content)) == count + 1
+        listed = store_sales_filtros.lista(db, {})["total"]
+    # 450 read from the accounts, 300 from the copy and 40 of Fioree (20 read twice show once).
+    assert count == listed == 450 + 300 + 40 and len(sheet_of(content)) == count + 1
 
 
 @pytest.mark.parametrize(

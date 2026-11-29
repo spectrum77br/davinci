@@ -272,6 +272,31 @@ def build(erp, *, sales=SALES, seed=29, now=None):
                     )
                 if chosen is None and situation == "6" and channel == "shopee":
                     chosen = {"channel": channel, "store": store, "number": key}
+        # Mercado Livre Fioree: kept by its code in the system (the copy) and, for some sales, also
+        # read straight from the account since 25/11: those show once.
+        fioree = "206368117"
+        direct = next(store for channel, store, _ in accounts if channel == "ml")
+        for n in range(40):
+            for store in (fioree, direct) if n % 2 else (fioree,):
+                order = {
+                    "id": f"{2100000000000000 + n}",
+                    "status": "paid",
+                    "created_at": (now - timedelta(hours=n)).isoformat(),
+                    "total": {"amount": "50.00", "currency": "BRL"},
+                    "items": [{"line_id": "1", "seller_sku": "a001.pi", "quantity": 1}],
+                }
+                observations.append(
+                    (
+                        f"f-{store}-{n}",
+                        None,
+                        "ml",
+                        store,
+                        order["id"],
+                        order["created_at"],
+                        order["created_at"],
+                        json.dumps(order),
+                    )
+                )
         db.executemany(
             "INSERT INTO native_order_observations VALUES (?,?,?,?,?,?,?,?)", observations
         )
@@ -327,11 +352,13 @@ def build(erp, *, sales=SALES, seed=29, now=None):
         db.commit()
     with erp.connection() as db:
         db.execute("BEGIN")
-        for channel, store, external, data in recipients:
+        for n, (channel, store, external, data) in enumerate(recipients):
             sealed = pii.seal(db, f"{channel}:{store}:{external}", channel, data)
+            # One in ten readings is incomplete (the store masked part of it): not the buyer.
+            ready = 0 if n % 10 == 9 else 1
             db.execute(
                 "INSERT OR REPLACE INTO native_order_recipients VALUES (?,?,?,?,?,?,?,?)",
-                (channel, store, external, 1, "[]", json.dumps(sealed), "ok", now.isoformat()),
+                (channel, store, external, ready, "[]", json.dumps(sealed), "ok", now.isoformat()),
             )
         db.commit()
     return {"accounts": accounts, "sale": chosen, "observations": len(observations)}

@@ -169,15 +169,13 @@ def workbook(db, body):
         _texts(por_sku.get("condicoes"), "condições", MAX_SKUS),
     )
     chamados = _texts(body.get("chamados"), "chamados", MAX_MARKED * 2)
+    wanted = store_sales_filtros.filters(body)
+    built = store_sales_filtros.rows(db)
     if picked is None:
-        chosen = store_sales_filtros.filtered(db, body)
+        chosen = [r for r in built["rows"] if store_sales_filtros.passes(r, wanted)]
     else:  # the marked ones only, the filters do not count (approved by the owner)
-        chosen = [
-            r
-            for r in store_sales_filtros.rows(db)["rows"]
-            if (r["channel"], r["store_id"], r["number"]) in picked
-        ]
-    situations = store_sales_filtros.rows(db)["situations"]
+        chosen = [r for r in built["rows"] if (r["channel"], r["store_id"], r["number"]) in picked]
+    situations = built["situations"]
     book = Workbook(write_only=True)
     sheet = book.create_sheet("Pedidos de venda")
     for index, key in enumerate(keys, 1):
