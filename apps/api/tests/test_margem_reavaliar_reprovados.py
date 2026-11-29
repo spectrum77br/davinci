@@ -17,6 +17,7 @@ import uuid
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
+import httpx
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -216,13 +217,13 @@ async def test_libera_reprovado_cuja_margem_passou_pela_condicao_especial(
     }
     # Financeiro rebuscado ANTES de julgar.
     assert _sem_refetch == [26879607522]
-    # Bling: recado no topo (preserva o antigo), depois Atendido → Em aberto.
+    # Bling: recado no topo (preserva o antigo), depois Em aberto direto (M-174).
     assert fake.get_calls == [26879607522]
     obs = fake.put_bodies[0][1]["observacoes"]
     assert obs.startswith("16/09 - Margem DaVinci: pedido liberado automaticamente")
     assert "Condição Especial" in obs
     assert obs.endswith("\n15/09 - Margem DaVinci: pedido reprovado automaticamente")
-    assert fake.situacao_calls == [(26879607522, 9), (26879607522, 6)]
+    assert fake.situacao_calls == [(26879607522, 6)]
     # Espelhos locais.
     assert tuple(await _bling_order(db, 26879607522)) == ("6", "Aprovado", None)
     snap = await _snapshot(db, "297400")
@@ -279,7 +280,7 @@ async def test_libera_quando_margem_passou_a_atender_o_minimo(db: AsyncSession):
 
     assert res["liberados"] == 1
     assert "passou a atender o mínimo" in fake.put_bodies[0][1]["observacoes"]
-    assert fake.situacao_calls == [(701, 9), (701, 6)]
+    assert fake.situacao_calls == [(701, 6)]
 
 
 async def test_segundo_tick_nao_repete(db: AsyncSession):
@@ -294,7 +295,7 @@ async def test_segundo_tick_nao_repete(db: AsyncSession):
     )
 
     assert res["avaliados"] == 0
-    assert len(fake.situacao_calls) == 2
+    assert len(fake.situacao_calls) == 1
 
 
 async def test_margem_ainda_baixa_nao_mexe_nem_avisa(
@@ -652,3 +653,66 @@ async def test_refetch_do_financeiro_falhando_julga_com_o_snapshot_atual(
 
     assert res["liberados"] == 1 and res["failed"] == 0
     assert tuple(await _bling_order(db, 718)) == ("6", "Aprovado", None)
+
+
+# ─────────────── M-174: a liberação direta no robô ───────────────
+
+
+class FakeBlingRecusaDireta(FakeBlingComSituacao):
+    """A conta recusa 83955 → 6 (o 400 de transição); o resto passa e muda a situação."""
+
+    async def update_order_situacao(self, bling_id: int, situacao_id: int) -> bool | None:
+        self.situacao_calls.append((bling_id, situacao_id))
+        if situacao_id == 6 and self.situacao == 83955:
+            req = httpx.Request("PATCH", "https://bling.test")
+            resp = httpx.Response(
+                400, request=req, json={"error": {"description": "Não há transições definidas"}}
+            )
+            raise httpx.HTTPStatusError("400", request=req, response=resp)
+        self.situacao = situacao_id
+        return None
+
+
+async def test_direta_recusada_o_robo_faz_9_e_6(db: AsyncSession):
+    await _seed_reprovado(db, pedido="297420", bling_id=720, margem=0.19)
+    fake = FakeBlingRecusaDireta()
+
+    res = await margem_auto_hold.reavaliar_reprovados(db, client=fake, hoje=HOJE, agora=AGORA)
+
+    assert res["liberados"] == 1
+    assert fake.situacao_calls == [(720, 6), (720, 9), (720, 6)]
+    assert fake.get_calls == [720, 720]  # a leitura de antes e a releitura da recusa
+    assert tuple(await _bling_order(db, 720)) == ("6", "Aprovado", None)
+
+
+async def test_direta_recusada_e_outra_situacao_o_robo_nao_mexe(db: AsyncSession):
+    await _seed_reprovado(db, pedido="297421", bling_id=721, margem=0.19)
+    fake = FakeBlingRecusaDireta()
+    leituras = iter([83955, 12])  # a de antes (segurado) e a releitura (já cancelado)
+
+    original = fake.get_order
+
+    async def _get(bling_id: int) -> dict:
+        fake.situacao = next(leituras)
+        return await original(bling_id)
+
+    fake.get_order = _get
+
+    res = await margem_auto_hold.reavaliar_reprovados(db, client=fake, hoje=HOJE, agora=AGORA)
+
+    assert res["liberados"] == 0
+    assert fake.situacao_calls == [(721, 6)]
+    assert tuple(await _bling_order(db, 721)) == ("83955", "Reprovado", None)
+
+
+async def test_chave_desligada_o_robo_faz_9_e_6(db: AsyncSession, monkeypatch):
+    from app.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "pedido_liberacao_direta", False)
+    await _seed_reprovado(db, pedido="297422", bling_id=722, margem=0.19)
+    fake = FakeBlingComSituacao()
+
+    res = await margem_auto_hold.reavaliar_reprovados(db, client=fake, hoje=HOJE, agora=AGORA)
+
+    assert res["liberados"] == 1
+    assert fake.situacao_calls == [(722, 9), (722, 6)]

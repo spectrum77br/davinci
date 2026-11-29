@@ -243,7 +243,8 @@ async def test_troca_o_lote_sozinho(db, make_user, monkeypatch, robo):
     [t] = await _trocas(db)
     assert (t.estado, t.automatica, t.nivel, t.criado_por) == ("concluida", True, 0, None)
     assert (t.sku_antigo, t.sku_novo, t.aceite_fonte) == (CI, SP, None)
-    assert len(c.bling.puts()) == 1 and c.bling.patches() == [9, 6]
+    # M-174: 83955 → 6 direto, uma troca só.
+    assert len(c.bling.puts()) == 1 and c.bling.patches() == [6]
     # Sem pessoa, a Margem NÃO é aprovada: o pino fica como estava.
     [bo] = await _linhas_bo(db)
     assert (bo.item_codigo, bo.situacao, bo.status, bo.aprovado_por) == (SP, "6", None, None)
@@ -413,7 +414,7 @@ async def test_bling_recusa_um_e_o_outro_troca(db, make_user, monkeypatch, robo)
     assert resumo["recusas"] == {"bling_recusou": 1}
     estados = {t.pedido_bling: (t.estado, t.codigo_erro) for t in await _trocas(db)}
     assert estados == {"300301": ("abortada", "bling_recusou"), "300302": ("concluida", None)}
-    assert bling.pedidos[70302].patches() == [9, 6]
+    assert bling.pedidos[70302].patches() == [6]
     assert bling.pedidos[70301].patches() == []
 
     # A rodada seguinte: o recusado pelo Bling não volta (uma troca por
@@ -632,8 +633,9 @@ async def test_so_a_loja_shopee_entra_na_rodada(db, make_user, monkeypatch, robo
 
 
 async def test_robo_retoma_a_troca_dele_parada_no_meio(db, make_user, monkeypatch, robo):
-    """O PATCH 6 levou 429: o pedido ficou em Atendido (9), o limbo que nenhum robô
-    pega. A rodada seguinte RETOMA (GET primeiro, nunca PUT) e o pedido volta a 6."""
+    """O PATCH 6 levou 429 (a direta e, depois do 9, o da volta): o pedido ficou em
+    Atendido (9), o limbo que nenhum robô pega. A rodada seguinte RETOMA (GET primeiro,
+    nunca PUT) e o pedido volta a 6."""
     c = await _cenario(db, make_user, monkeypatch, nivel0=True)
     c.bling.falha_patch = {6}
     resumo = await troca_lote_auto.rodada()
@@ -648,7 +650,7 @@ async def test_robo_retoma_a_troca_dele_parada_no_meio(db, make_user, monkeypatc
     assert resumo["tentadas"] == 0
     [t] = await _trocas(db)
     assert t.estado == "concluida"
-    assert len(c.bling.puts()) == 1 and c.bling.patches() == [9, 6, 6]
+    assert len(c.bling.puts()) == 1 and c.bling.patches() == [6, 9, 6, 6]
     assert "atendimento_troca_lote_retomou" in {x["event"] for x in logs}
 
 

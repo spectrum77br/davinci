@@ -671,7 +671,7 @@ async def test_listagem_mostra_segurado_e_esconde_os_outros_83955(
 async def test_aprovar_pedido_segurado_espelha_situacao_no_snapshot(
     client, db: AsyncSession, make_user, auth_as, monkeypatch
 ):
-    """Aprovar um auto-segurado devolve o pedido ao fluxo (9 → 6 no Bling) e o
+    """Aprovar um auto-segurado devolve o pedido ao fluxo (direto para 6 no Bling, M-174) e o
     snapshot ganha a situação nova NA HORA — sem o espelho, a linha ficava com
     83955 + 'Aprovado' e o filtro base a escondia de todas as abas até o
     próximo rebuild."""
@@ -701,10 +701,7 @@ async def test_aprovar_pedido_segurado_espelha_situacao_no_snapshot(
     )
 
     assert response.status_code == 200
-    assert fake.calls == [
-        (111, margens_router.SITUACAO_ATENDIDO),
-        (111, margens_router.SITUACAO_APROVADO),
-    ]
+    assert fake.calls == [(111, margens_router.SITUACAO_APROVADO)]
     snap = await _snapshot(db, "291670")
     assert snap["situacao"] == "6"
     assert snap["situacao_nome"] == "Em aberto"
@@ -744,10 +741,7 @@ async def test_aprovar_local_only_num_segurado_ainda_solta_no_bling(
     )
 
     assert response.status_code == 200
-    assert fake.calls == [
-        (111, margens_router.SITUACAO_ATENDIDO),
-        (111, margens_router.SITUACAO_APROVADO),
-    ]
+    assert fake.calls == [(111, margens_router.SITUACAO_APROVADO)]
     order = (
         await db.execute(
             text("SELECT situacao, status FROM bling_orders WHERE bling_id = 111")
@@ -858,21 +852,28 @@ async def test_aprovar_parado_no_degrau_termina_em_aberto(
 async def test_segundo_passo_recusado_avisa_e_aprovar_de_novo_termina(
     client, db: AsyncSession, make_user, auth_as, monkeypatch
 ):
-    """O caminho inteiro do defeito: 9 passa, 6 é recusado, a tela avisa e nada
-    fica aprovado. O webhook põe o espelho em 9 e o novo Aprovar termina."""
+    """O caminho inteiro do defeito: a direta (M-174) e o 6 da volta recusados, o 9
+    passa, a tela avisa e nada fica aprovado. O webhook põe o espelho em 9 e o novo
+    Aprovar termina."""
     auth_as(await make_user(permissions=_margem_permissions()))
-    fake = FakeDegrau(falha_em=margens_router.SITUACAO_APROVADO)
+    fake = FakeDegrau(situacao=83955, falha_em=margens_router.SITUACAO_APROVADO)
     await _seed_degrau(db, monkeypatch, fake, situacao="83955")
 
     response = await _aprovar(client)
 
     assert response.status_code == 502
+    assert fake.calls == [
+        (111, margens_router.SITUACAO_APROVADO),
+        (111, margens_router.SITUACAO_ATENDIDO),
+        (111, margens_router.SITUACAO_APROVADO),
+    ]
     assert "ficou em Atendido" in response.json()["detail"]["message"]
     assert "recusado" in response.json()["detail"]["message"]
     assert await _pedido(db) == ("83955", "Pendente")
 
     await db.execute(text("UPDATE bling_orders SET situacao = '9' WHERE bling_id = 111"))
     await db.commit()
+    fake.situacao = 9
     fake.falha_em = None
     fake.calls.clear()
 
@@ -1498,3 +1499,34 @@ async def test_ja_estava_nao_grava_pino_nem_trilha(db: AsyncSession, monkeypatch
         None,
     )
     assert enviados == []
+
+
+async def test_aprovar_segurado_com_a_direta_recusada_sem_passar_do_9_avisa_que_continua(
+    client, db: AsyncSession, make_user, auth_as, monkeypatch
+):
+    """M-174: a direta recusada e o 9 também: a mensagem diz que o pedido continua em
+    Aguardando Cancelamento (não "ficou em Atendido")."""
+    auth_as(await make_user(permissions=_margem_permissions()))
+
+    class FakeRecusaTudo(FakeDegrau):
+        async def update_order_situacao(self, bling_id: int, situacao_id: int) -> None:
+            self.calls.append((bling_id, situacao_id))
+            request = httpx.Request("PATCH", "https://bling.test")
+            response = httpx.Response(
+                400, json={"error": {"message": "recusado"}}, request=request
+            )
+            raise httpx.HTTPStatusError("400", request=request, response=response)
+
+    fake = FakeRecusaTudo(situacao=83955)
+    await _seed_degrau(db, monkeypatch, fake, situacao="83955")
+
+    response = await _aprovar(client)
+
+    assert response.status_code == 502
+    assert fake.calls == [
+        (111, margens_router.SITUACAO_APROVADO),
+        (111, margens_router.SITUACAO_ATENDIDO),
+    ]
+    msg = response.json()["detail"]["message"]
+    assert "continua em Aguardando Cancelamento" in msg and "recusado" in msg
+    assert await _pedido(db) == ("83955", "Pendente")

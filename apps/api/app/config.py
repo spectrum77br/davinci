@@ -287,6 +287,16 @@ class Settings(BaseSettings):
     # o .env exige RECRIAR os containers (`up -d` com o compose de prod).
     threema_cadastro_ativo: bool = True
 
+    # M-174 (29/11/2026): liberar o pedido segurado (Aguardando Cancelamento,
+    # 83955) DIRETO para Em aberto (6), sem a volta por Atendido (9) — Robô da
+    # Margem, Aprovar da aba Margem (e o do celular) e a troca de produto do
+    # Atendimento (services/liberacao_em_aberto). Se a conta recusar a direta,
+    # o pedido é relido e, ainda em 83955, faz os dois passos de antes.
+    # `false` (PEDIDO_LIBERACAO_DIRETA=false) volta sempre aos dois passos.
+    # Como `get_settings` guarda o valor, mudar o .env exige RECRIAR os
+    # containers (`up -d` com o compose de prod), não restart.
+    pedido_liberacao_direta: bool = True
+
     # Dev: enables /api/dev/mock-login (gated by ENV=development too).
     dev_mock_login: bool = False
 

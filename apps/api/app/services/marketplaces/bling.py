@@ -540,7 +540,14 @@ class BlingClient:
                 return
             page += 1
 
-    async def update_order_situacao(self, bling_order_id: int, situacao_id: int) -> bool:
+    async def update_order_situacao(
+        self,
+        bling_order_id: int,
+        situacao_id: int,
+        *,
+        robo: str | None = None,
+        observacao: str | None = None,
+    ) -> bool:
         """Move a Bling pedido to a target situacao.
 
         Endpoint: PATCH /pedidos/vendas/{idPedido}/situacoes/{idSituacao}
@@ -549,6 +556,13 @@ class BlingClient:
         VALIDATION_ERROR field code 50) — for every caller that is success:
         the order is where it had to be. Vinicius, 21/09/2026: resolver o
         chamado do 295680, já Resolvido no Bling, estourava esse 400 na tela.
+
+        M-173 (29/11/2026): cada troca ACEITA vira uma linha do histórico de
+        situação do pedido (services/pedido_situacao_historico), com quem fez:
+        a pessoa do clique; sem ela, `robo` (ou a marca `quem_fez(...)` de quem
+        chama); sem nada, "DaVinci". `observacao` vai junto. "Mesma situação" e
+        recusa não gravam. A gravação é de melhor esforço, DEPOIS do PATCH:
+        nunca faz a troca falhar, atrasar (teto de 2 s) nem ser repetida.
         """
         r = await self._request(
             "PATCH",
@@ -560,6 +574,19 @@ class BlingClient:
             )
             return False
         r.raise_for_status()
+        try:
+            from app.services.pedido_situacao_historico import registrar_troca_davinci
+
+            await registrar_troca_davinci(
+                int(bling_order_id), int(situacao_id), robo=robo, observacao=observacao
+            )
+        except Exception as exc:  # noqa: BLE001 — o histórico nunca derruba a troca
+            logger.warning(
+                "pedido_situacao_historico_falhou",
+                onde="update_order_situacao",
+                erro=type(exc).__name__,
+                bling_id=bling_order_id,
+            )
         return True
 
     async def create_conta_pagar(

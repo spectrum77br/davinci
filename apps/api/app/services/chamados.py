@@ -55,6 +55,7 @@ from app.models import (
 from app.services import espelho_situacao, logistica_bling, logistica_meli
 from app.services.margem_audit import record_margem_audit
 from app.services.marketplaces.ml import MercadoLivreClient
+from app.services.pedido_situacao_historico import ROBO_CHAMADOS, quem_fez
 
 logger = structlog.get_logger()
 
@@ -1100,7 +1101,9 @@ async def aplicar_status_bling(
     # False = o pedido JÁ estava nessa situação (o Bling recusa repetir com 400
     # "mesma situação"; o cliente engole). Pro chamado é o mesmo desfecho —
     # Vinicius, 21/09/2026: resolver o 295680 já Resolvido travava na tela.
-    mudou = await client.update_order_situacao(bling_id, sid) is not False
+    # M-173: quem fez = a pessoa (`actor_id`, quando quem chama sabe) ou o robô.
+    with quem_fez(ROBO_CHAMADOS, usuario_id=actor_id):
+        mudou = await client.update_order_situacao(bling_id, sid) is not False
     # Nome do catálogo pro id realmente aplicado: regra escrita com o apelido
     # legado "Enviado Etiqueta" move pra 21 → snapshot/histórico dizem
     # "Em digitação" (mesmo ajuste de logistica_bling.apply_alterar_status_bling).

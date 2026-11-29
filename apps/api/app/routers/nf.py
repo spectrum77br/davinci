@@ -103,6 +103,7 @@ from app.services.nf_etiqueta_transform import (
     EtiquetaTransformError,
     transformar_etiqueta,
 )
+from app.services.pedido_situacao_historico import ROBO_NF, quem_fez
 from app.services.prioridade_estoque import aplicar_prioridade_estoque
 
 # Teto do PDF cru da etiqueta que a marionete sobe pra transformação (item 2).
@@ -1001,9 +1002,11 @@ async def _marcar_enviado_etiqueta(
             await asyncio.sleep(_BLING_PATCH_PAUSA_S)
         primeiro = False
         try:
-            await client.update_order_situacao(
-                int(bling_id), _SITUACAO_ENVIADO_ETIQUETA
-            )
+            # M-173: quem fez = o robô da NF (quem clicou, se veio da tela).
+            with quem_fez(ROBO_NF):
+                await client.update_order_situacao(
+                    int(bling_id), _SITUACAO_ENVIADO_ETIQUETA
+                )
         except Exception as exc:  # noqa: BLE001
             logger.warning(
                 "nf_enviado_etiqueta_falhou", numero=numero, erro=str(exc)
@@ -1620,9 +1623,10 @@ async def _marcar_aguardando_cancelamento(
         return movidos
     for numero, bling_id in pendentes.items():
         try:
-            await client.update_order_situacao(
-                int(bling_id), _SITUACAO_AGUARDANDO_CANCELAMENTO
-            )
+            with quem_fez(ROBO_NF):
+                await client.update_order_situacao(
+                    int(bling_id), _SITUACAO_AGUARDANDO_CANCELAMENTO
+                )
         except Exception as exc:  # noqa: BLE001
             logger.warning(
                 "nf_aguardando_cancelamento_falhou", numero=numero, erro=str(exc)

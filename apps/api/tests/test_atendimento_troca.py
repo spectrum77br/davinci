@@ -9,7 +9,8 @@ estes testes seguram (desenho §3.7 com as decisões do dono de 07/10):
   SEM escrever no Bling;
 - a prévia não escreve nada;
 - o caminho feliz: UM PUT (item novo sem `id`, mesmo valor, a linha "TROCA"
-  nas Observações), o pino Aprovado ANTES do PATCH 6, 83955 → 9 → 6, o
+  nas Observações), o pino Aprovado ANTES do PATCH 6, 83955 → 6 direto (M-174;
+  recusada a direta, 83955 → 9 → 6), o
   espelho, as trilhas, a NF de volta à fila (compare-and-set), a nota e o
   `concluida`; o GET do pedido é a última chamada antes do PUT;
 - cada falha no meio deixa o estado certo, e o `retomar` segue — GET
@@ -102,6 +103,8 @@ class BlingFalso:
     `falha_patch` = situações cujo PATCH falha; `ja_estava` = situações que
     respondem "a venda possui a mesma situação" (False). `ao_patch` = um
     gancho chamado ANTES de aplicar o PATCH (confere o banco naquele instante).
+    `recusa_direta` = o Bling recusa 83955 → 6 (o 400 de transição; M-174: a
+    liberação relê e faz 9 e 6).
     """
 
     def __init__(self, itens, *, situacao=83955, observacoes="obs antiga do pedido"):
@@ -139,6 +142,7 @@ class BlingFalso:
         self.falha_produto = False
         self.ao_patch = None
         self.apos_put = None
+        self.recusa_direta = False
 
     def produto(self, sku, pid, estoque, nome=None):
         self.produtos[sku.lower()] = {"id": pid, "sku": sku, "stock": estoque, "name": nome}
@@ -187,6 +191,12 @@ class BlingFalso:
             await self.ao_patch(situacao_id)
         if situacao_id in self.falha_patch:
             raise RuntimeError("bling fora do ar")
+        if (
+            self.recusa_direta
+            and situacao_id == 6
+            and int(self.order["situacao"]["id"]) == 83955
+        ):
+            raise _http(400, '{"error":{"description":"Não há transições definidas"}}')
         if situacao_id in self.ja_estava or int(self.order["situacao"]["id"]) == situacao_id:
             self.order["situacao"]["id"] = situacao_id
             return False
@@ -595,6 +605,7 @@ async def test_desligada_recusa(db, make_user, monkeypatch, _chaves):
 async def test_desligar_freia_o_retomar(db, make_user, monkeypatch, _chaves):
     """A chave geral é o freio de tudo: a troca parada no meio também não anda."""
     c = await _cenario(db, make_user, monkeypatch)
+    c.bling.recusa_direta = True  # a direta recusada e o 9 que cai: parada em item_trocado
     c.bling.falha_patch = {9}
     t = await _trocar(db, c)
     assert t.estado == "item_trocado"
@@ -604,11 +615,12 @@ async def test_desligar_freia_o_retomar(db, make_user, monkeypatch, _chaves):
         await troca.retomar(db, c.adm, t.id)
     assert e.value.code == "troca_desligada"
     assert c.bling.chamadas == []
-    # Religada, segue de onde parou.
+    # Religada, segue de onde parou (agora a direta passa).
     monkeypatch.setattr(_chaves, "atendimento_troca_ativa", True)
     c.bling.falha_patch = set()
+    c.bling.recusa_direta = False
     t = await troca.retomar(db, c.adm, t.id)
-    assert t.estado == "concluida" and c.bling.patches() == [9, 6]
+    assert t.estado == "concluida" and c.bling.patches() == [6]
 
 
 async def test_fora_do_piloto_recusa(db, make_user, monkeypatch, _chaves):
@@ -641,7 +653,7 @@ async def test_previa_nao_escreve(db, make_user, monkeypatch):
     assert pv["observacao"].split(" - ", 1)[1].startswith("TROCA dg053.sp -> dg054.sp")
     assert pv["passos_previstos"] == [
         "PUT itens + observação no Bling",
-        "83955 → 9 → 6",
+        "83955 → 6 (recusada a direta: 83955 → 9 → 6)",
         "Margem Aprovado por Fulana Atendimento",
         "NF volta à fila",
     ]
@@ -1044,7 +1056,6 @@ async def test_caminho_feliz(db, client, auth_as, make_user, monkeypatch, _obser
         "conferencia",
         "put",
         "item_trocado",
-        "situacao_9",
         "situacao_6",
         "nf_liberada",
         "concluida",
@@ -1069,8 +1080,8 @@ async def test_caminho_feliz(db, client, auth_as, make_user, monkeypatch, _obser
     assert linha.endswith(", davinci) - Atendimento/Fulana Atendimento")
     assert resto == "obs antiga do pedido"
     assert body["situacao"] == {"id": 83955}
-    # 83955 → 9 → 6, nessa ordem.
-    assert c.bling.patches() == [9, 6]
+    # 83955 → 6 direto (M-174): uma troca só.
+    assert c.bling.patches() == [6]
 
     # O espelho, o pino e as trilhas.
     [bo] = await _linhas_bo(db)
@@ -1142,7 +1153,7 @@ async def test_pino_aprovado_antes_do_patch_6(db, make_user, monkeypatch):
     assert t.estado == "concluida"
     # No instante do PATCH 6 o pino Aprovado (e o item novo) já estavam no banco.
     assert vistos[6] == ("Aprovado", "dg054.sp")
-    assert vistos[9] == ("Aprovado", "dg054.sp")
+    assert 9 not in vistos  # direto: sem a volta por Atendido
 
 
 # ─────────────── falhas no PUT ───────────────
@@ -1202,7 +1213,7 @@ async def test_put_timeout_conferido_novo_segue(db, make_user, monkeypatch):
     c.bling.falha_put = "timeout_aplica"
     t = await _trocar(db, c)
     assert t.estado == "concluida"
-    assert len(c.bling.puts()) == 1 and c.bling.patches() == [9, 6]
+    assert len(c.bling.puts()) == 1 and c.bling.patches() == [6]
 
 
 async def _incerta(db, c, *, aplica: bool):
@@ -1227,7 +1238,7 @@ async def test_retomar_incerta_item_novo_continua(db, make_user, monkeypatch):
     t = await troca.retomar(db, c.adm, t.id)
     assert t.estado == "concluida"
     assert len(c.bling.puts()) == 1  # o retomar NUNCA faz PUT
-    assert c.bling.patches() == [9, 6]
+    assert c.bling.patches() == [6]
     [bo] = await _linhas_bo(db)
     assert (bo.item_codigo, bo.status, bo.situacao) == ("dg054.sp", "Aprovado", "6")
 
@@ -1245,23 +1256,60 @@ async def test_retomar_incerta_item_antigo_aborta(db, make_user, monkeypatch):
 # ─────────────── falhas na situação ───────────────
 
 
+async def test_direta_recusada_faz_9_e_6(db, make_user, monkeypatch):
+    """M-174: a conta recusa 83955 → 6 — relê, ainda em 83955, e faz os dois passos de
+    antes, com o `em_atendido` gravado no meio."""
+    c = await _cenario(db, make_user, monkeypatch)
+    c.bling.recusa_direta = True
+    t = await _trocar(db, c)
+    assert t.estado == "concluida"
+    assert c.bling.patches() == [6, 9, 6]
+    assert [p["passo"] for p in t.passos][-5:] == [
+        "item_trocado",
+        "situacao_9",
+        "situacao_6",
+        "nf_liberada",
+        "concluida",
+    ]
+    [bo] = await _linhas_bo(db)
+    assert (bo.status, bo.situacao) == ("Aprovado", "6")
+
+
+async def test_direta_com_erro_e_ja_em_6_termina(db, make_user, monkeypatch):
+    """A direta deu erro mas o pedido JÁ está em Em aberto na releitura: terminou."""
+    c = await _cenario(db, make_user, monkeypatch)
+
+    async def _aplica_e_cai(sit):
+        if sit == 6:
+            c.bling.order["situacao"]["id"] = 6
+            raise httpx.ReadTimeout("aplicou e não respondeu")
+
+    c.bling.ao_patch = _aplica_e_cai
+    t = await _trocar(db, c)
+    assert t.estado == "concluida"
+    assert c.bling.patches() == [6]
+
+
 async def test_patch9_falha_e_retomar_continua(db, make_user, monkeypatch):
     c = await _cenario(db, make_user, monkeypatch)
+    c.bling.recusa_direta = True
     c.bling.falha_patch = {9}
     t = await _trocar(db, c)
     assert (t.estado, t.codigo_erro) == ("item_trocado", "bling_indisponivel")
+    assert t.passos[-1]["passo"] == "situacao_9"
     assert t.em_execucao_ate is None
     resumo = await troca.troca_aberta_do_pedido(db, NUMERO)
     assert resumo["estado"] == "item_trocado" and resumo["pode_retomar"] is True
     c.bling.falha_patch = set()
     t = await troca.retomar(db, c.adm, t.id)
     assert t.estado == "concluida"
-    assert c.bling.patches() == [9, 9, 6]
+    assert c.bling.patches() == [6, 9, 6, 9, 6]
     assert len(c.bling.puts()) == 1
 
 
 async def test_patch6_falha_e_retomar_pula_o_9(db, make_user, monkeypatch):
     c = await _cenario(db, make_user, monkeypatch)
+    c.bling.recusa_direta = True
     c.bling.falha_patch = {6}
     t = await _trocar(db, c)
     assert t.estado == "em_atendido"
@@ -1276,10 +1324,19 @@ async def test_patch6_falha_e_retomar_pula_o_9(db, make_user, monkeypatch):
 
 async def test_ja_estava_conta_como_ok(db, make_user, monkeypatch):
     c = await _cenario(db, make_user, monkeypatch)
+    c.bling.ja_estava = {6}
+    t = await _trocar(db, c)
+    assert t.estado == "concluida"
+    assert c.bling.patches() == [6]
+
+
+async def test_ja_estava_no_9_da_volta_conta_como_ok(db, make_user, monkeypatch):
+    c = await _cenario(db, make_user, monkeypatch)
+    c.bling.recusa_direta = True
     c.bling.ja_estava = {9}
     t = await _trocar(db, c)
     assert t.estado == "concluida"
-    assert c.bling.patches() == [9, 6]
+    assert c.bling.patches() == [6, 9, 6]
 
 
 async def test_situacao_mudou_no_meio_aborta(db, make_user, monkeypatch):
@@ -1324,6 +1381,7 @@ async def test_retomar_nunca_faz_put_depois_de_patch(db, make_user, monkeypatch)
 
 async def test_retomar_respeita_a_vez(db, make_user, monkeypatch):
     c = await _cenario(db, make_user, monkeypatch)
+    c.bling.recusa_direta = True  # M-174: a direta recusada, o 9 cai
     c.bling.falha_patch = {9}
     t = await _trocar(db, c)
     await db.execute(
@@ -1339,13 +1397,14 @@ async def test_retomar_respeita_a_vez(db, make_user, monkeypatch):
 
 async def test_retomar_confere_a_shopee_antes_de_mover(db, make_user, monkeypatch):
     c = await _cenario(db, make_user, monkeypatch)
+    c.bling.recusa_direta = True  # M-174: a direta recusada, o 9 cai
     c.bling.falha_patch = {9}
     t = await _trocar(db, c)
     c.bling.falha_patch = set()
     c.shopee.status = "IN_CANCEL"
     t = await troca.retomar(db, c.adm, t.id)
     assert (t.estado, t.codigo_erro) == ("abortada", "cancelado_na_plataforma")
-    assert c.bling.patches() == [9]  # só a tentativa que falhou antes
+    assert c.bling.patches() == [6, 9]  # só a tentativa que falhou antes
 
 
 # ─────────────── a NF (compare-and-set) ───────────────
@@ -1395,6 +1454,7 @@ async def test_idem_key_nao_repete(db, make_user, monkeypatch):
 
 async def test_duas_trocas_abertas_409(db, make_user, monkeypatch):
     c = await _cenario(db, make_user, monkeypatch)
+    c.bling.recusa_direta = True  # M-174: a direta recusada, o 9 cai
     c.bling.falha_patch = {9}
     t = await _trocar(db, c)
     assert t.estado == "item_trocado"
@@ -1657,7 +1717,7 @@ async def test_modo_automatico_troca_o_lote_sozinho(db, make_user, monkeypatch, 
     assert t is not None and t.estado == "concluida", (t.estado, t.passos)
     assert (t.automatica, t.criado_por, t.criado_por_nome) == (True, None, troca.NOME_ROBO)
     assert (t.nivel, t.aceite_fonte, t.sku_antigo, t.sku_novo) == (0, None, "dg053.ci", "dg053.sp")
-    assert c.bling.patches() == [9, 6]
+    assert c.bling.patches() == [6]
     obs = c.bling.puts()[0][1]["observacoes"].splitlines()[0]
     assert obs.endswith(
         "TROCA dg053.ci -> dg053.sp (mesmo produto, outro lote) - Robô de lote (troca automática)"
@@ -1963,7 +2023,7 @@ async def test_banco_falha_depois_do_put_e_retomar_refaz_o_passo_4(db, make_user
     t = await troca.retomar(db, c.adm, t.id)
     assert t.estado == "concluida", (t.codigo_erro, t.passos)
     assert len(c.bling.puts()) == 1  # o Retomar NUNCA faz PUT
-    assert c.bling.patches() == [9, 6]
+    assert c.bling.patches() == [6]
     [bo] = await _linhas_bo(db)
     assert (bo.item_codigo, bo.status) == ("dg054.sp", "Aprovado")
     assert [x[0] for x in await _trilhas(db)] == ["sku", "status", "situacao"]
@@ -1988,8 +2048,9 @@ async def test_previa_e_clique_leem_o_mesmo_catalogo(db, make_user, monkeypatch)
 async def test_troca_parada_fora_de_83955_continua_visivel_e_retomavel(
     db, client, auth_as, make_user, monkeypatch
 ):
-    """O PATCH 6 levou 429 e o webhook gravou 9 no espelho: a troca sai da lista
-    Ag. cancelamento e do cartão, mas fica no painel e no GET /trocas, com o Retomar."""
+    """O PATCH 6 levou 429 (a direta e, depois do 9, o da volta) e o webhook gravou 9 no
+    espelho: a troca sai da lista Ag. cancelamento e do cartão, mas fica no painel e no GET
+    /trocas, com o Retomar."""
     c = await _cenario(db, make_user, monkeypatch)
     c.bling.falha_patch = {6}
     t = await _trocar(db, c)
@@ -2014,7 +2075,7 @@ async def test_troca_parada_fora_de_83955_continua_visivel_e_retomavel(
     c.bling.falha_patch = set()
     r = await client.post(f"{URL}/trocas/{t.id}/retomar")
     assert r.status_code == 200 and r.json()["estado"] == "concluida"
-    assert c.bling.patches() == [9, 6, 6] and len(c.bling.puts()) == 1
+    assert c.bling.patches() == [6, 9, 6, 6] and len(c.bling.puts()) == 1
 
 
 async def test_observacoes_sem_o_recado_da_margem_para_quem_nao_ve(db, make_user, monkeypatch):
@@ -2512,6 +2573,7 @@ async def test_rota_409_e_404(db, client, make_user, auth_as, monkeypatch, _chav
 
 async def test_rota_retomar_e_lista(db, client, make_user, auth_as, monkeypatch):
     c = await _cenario(db, make_user, monkeypatch)
+    c.bling.recusa_direta = True  # M-174: a direta recusada, o 9 cai
     c.bling.falha_patch = {9}
     t = await _trocar(db, c)
     auth_as(c.adm)
@@ -2556,6 +2618,7 @@ async def test_painel_traz_a_troca_aberta(db, make_user, monkeypatch):
     out = await painel.painel_da_conversa(db, c.conversa, user=c.adm)
     assert out["ag_cancelamento"]["codigo"] == "sem_estoque"
     assert out["ag_cancelamento"]["troca_aberta"] is None
+    c.bling.recusa_direta = True  # M-174: a direta recusada, o 9 cai
     c.bling.falha_patch = {9}
     t = await _trocar(db, c)
     out = await painel.painel_da_conversa(db, c.conversa, user=c.adm)

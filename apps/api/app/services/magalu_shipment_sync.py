@@ -15,6 +15,7 @@ from app.services.bling_situacoes import SITUACOES_ENVIADO_ETIQUETA_STR
 from app.services.magalu_shipment_status import MagaluShipmentStatus, normalize_magalu_order_code
 from app.services.margem_audit import record_margem_audit
 from app.services.marketplaces.bling import BlingClient
+from app.services.pedido_situacao_historico import ROBO_ENVIO, quem_fez
 
 _OPEN = (*SITUACOES_ENVIADO_ETIQUETA_STR, "6")
 _BRT = ZoneInfo("America/Sao_Paulo")
@@ -116,7 +117,8 @@ async def apply_magalu_shipment(
             # Even if PATCH fails (including 400/409/422 or a timeout), only a
             # subsequent verified state 15 can authorize the local write.
             try:
-                bling_updated = await bling.update_order_situacao(bid, 15)
+                with quem_fez(ROBO_ENVIO):  # M-173: quem fez
+                    bling_updated = await bling.update_order_situacao(bid, 15)
             except httpx.HTTPError:
                 pass
         confirmed = await read_bling()

@@ -2,8 +2,10 @@
 
 GET /api/aprovar/{token} mostra a confirmação (pedido, conta, situação) e um
 botão; o POST aprova usando O MESMO fluxo da aba Margem
-(routers/margens._apply_bling_decision_by_pedido: Bling Atendido→Aprovado +
-bling_orders + snapshot), INCLUSIVE o fallback da aba: se o Bling recusar a
+(routers/margens._apply_bling_decision_by_pedido: no Bling, Aguardando
+Cancelamento → Em aberto direto desde o M-174 — recusada a direta, Atendido →
+Em aberto —; nas outras situações, Atendido → Em aberto; + bling_orders +
+snapshot), INCLUSIVE o fallback da aba: se o Bling recusar a
 transição de situação (ex.: pedido "Em andamento", que não aceita ir pra
 Atendido), aprova só no DaVinci — espelho do `isBlingPatchError` +
 `call(true)` do margem.vue, "sem pedir confirmação ao usuário". Sem login:

@@ -1,0 +1,540 @@
+"""M-173 — histórico de situação de cada pedido, em paralelo ao Bling (contrato §4.3).
+
+O BlingClient é o DE VERDADE com o `_request` dublado (nenhuma chamada sai daqui): é ele que grava
+a linha do DaVinci depois do PATCH aceito. O que estes testes seguram:
+
+- troca aceita = 1 linha (`de` = último `para`; sem histórico, o espelho `bling_orders`); a volta
+  83955 → 9 → 6 = 2 linhas em cadeia; "mesma situação" e recusa não gravam;
+- quem fez: a pessoa do clique (login), a pessoa dita por quem chama (Chamados/Devoluções), o
+  robô (`quem_fez`) e, sem nada, "DaVinci"; a observação;
+- a conferência no quadro: ações previstas copiadas (nada executado); fora da tabela marca e
+  avisa os administradores uma vez por par por dia; sem situação de antes não confere;
+- a releitura (`upsert_order`): troca de fora vira "Fora do DaVinci", a do DaVinci não duplica
+  (nem quando a releitura chega antes da gravação), pedido novo não gera linha;
+- REGRA DE OURO: com a tabela do histórico quebrada (ou lenta), a troca no Bling segue igual —
+  uma chamada, sem erro, sem demora — e a releitura grava o pedido do mesmo jeito;
+- a rota GET do Pedidos 2 pelo Número (mais nova primeiro, Brasília, quem vê o Pedidos 2).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import time
+from uuid import uuid4
+
+import httpx
+import pytest
+import pytest_asyncio
+from sqlalchemy import delete, select, text
+from structlog.testing import capture_logs
+
+from app.historico.contexto import Ator, abrir, fechar
+from app.models import Alert, BlingOrder, SituacaoBling, UserRole
+from app.models.pedido_situacao import (
+    SITUACOES_DA_CARGA,
+    TRANSICOES_INICIAIS,
+    PedidoSituacaoHistorico,
+    PedidoTransicao,
+)
+from app.services import erp_acesso
+from app.services import pedido_situacao_historico as psh
+from app.services.bling_orders import upsert_order
+from app.services.marketplaces.bling import BlingClient
+
+pytestmark = pytest.mark.asyncio
+
+BID = 27548676666
+NUMERO = "311214"
+
+
+# ─────────────── o cenário ───────────────
+
+
+@pytest_asyncio.fixture(autouse=True)
+async def _limpo(db):
+    psh.limpar_memoria()
+    await db.execute(
+        text(
+            "CREATE UNIQUE INDEX IF NOT EXISTS uq_bling_orders_bling_id_item_index "
+            "ON bling_orders (bling_id, item_index)"
+        )
+    )
+    await db.commit()
+    yield
+    psh.limpar_memoria()
+    await db.rollback()
+    await db.execute(delete(BlingOrder).where(BlingOrder.bling_id.in_([BID, BID + 1, BID + 2])))
+    await db.execute(delete(Alert).where(Alert.dedupe_key.like("pedido_transicao_fora:%")))
+    await db.commit()
+
+
+@pytest_asyncio.fixture
+async def quadro(db):
+    """As 13 situações e as 38 transições da carga (o conftest não tem a carga)."""
+    for sid, nome in SITUACOES_DA_CARGA.items():
+        await db.merge(SituacaoBling(id=sid, nome=nome, ativo=True))
+    await db.commit()
+    for o, d, ec, ee, le, at in TRANSICOES_INICIAIS:
+        db.add(
+            PedidoTransicao(
+                origem_situacao_id=o,
+                destino_situacao_id=d,
+                estornar_contas=ec,
+                estornar_estoque=ee,
+                lancar_estoque=le,
+                ativa=at,
+            )
+        )
+    await db.commit()
+
+
+async def _pedido(db, *, situacao: str = "6", bling_id: int = BID, numero: str = NUMERO) -> None:
+    db.add(
+        BlingOrder(
+            id=uuid4(),
+            bling_id=bling_id,
+            item_index=0,
+            numero=numero,
+            situacao=situacao,
+            item_codigo="b051.24",
+            item_quantidade=1,
+        )
+    )
+    await db.commit()
+
+
+def _raw(situacao: int, *, bling_id: int = BID, numero: str = NUMERO) -> dict:
+    return {
+        "id": bling_id,
+        "numero": numero,
+        "situacao": {"id": situacao},
+        "itens": [
+            {
+                "id": 1,
+                "codigo": "b051.24",
+                "quantidade": 1,
+                "valor": "304.00",
+                "produto": {"id": 10},
+            }
+        ],
+    }
+
+
+class BlingDublado:
+    """O `_request` do BlingClient de verdade, dublado: PATCH de situação responde 204, 400
+    "mesma situação" (código 50) ou 400 de recusa; guarda cada chamada."""
+
+    def __init__(self) -> None:
+        self.chamadas: list[tuple[str, str]] = []
+        self.situacao: dict[int, int] = {}
+        self.recusar: set[int] = set()
+
+    async def request(self, client, method, path, **kw):  # noqa: ANN001
+        self.chamadas.append((method, path))
+        req = httpx.Request(method, f"https://bling.test{path}")
+        partes = path.strip("/").split("/")
+        bid, alvo = int(partes[2]), int(partes[4])
+        if alvo in self.recusar:
+            return httpx.Response(
+                400,
+                request=req,
+                json={"error": {"type": "VALIDATION_ERROR", "description": "Não há transições"}},
+            )
+        if self.situacao.get(bid) == alvo:
+            return httpx.Response(
+                400,
+                request=req,
+                json={
+                    "error": {
+                        "type": "VALIDATION_ERROR",
+                        "fields": [{"code": 50, "msg": "A venda possui a mesma situação"}],
+                    }
+                },
+            )
+        self.situacao[bid] = alvo
+        return httpx.Response(204, request=req)
+
+
+@pytest.fixture
+def bling(monkeypatch):
+    dub = BlingDublado()
+
+    async def _req(self, method, path, **kw):  # noqa: ANN001
+        return await dub.request(self, method, path, **kw)
+
+    monkeypatch.setattr(BlingClient, "_request", _req)
+    dub.client = BlingClient({"access_token": "teste", "expires_at": 4_000_000_000})
+    return dub
+
+
+async def _linhas(db, bling_id: int = BID) -> list[PedidoSituacaoHistorico]:
+    q = (
+        select(PedidoSituacaoHistorico)
+        .where(PedidoSituacaoHistorico.bling_id == bling_id)
+        .order_by(PedidoSituacaoHistorico.quando, PedidoSituacaoHistorico.id)
+        .execution_options(populate_existing=True)
+    )
+    return list((await db.execute(q)).scalars().all())
+
+
+async def _alertas(db) -> list[Alert]:
+    q = (
+        select(Alert)
+        .where(Alert.dedupe_key.like("pedido_transicao_fora:%"))
+        .execution_options(populate_existing=True)
+    )
+    return list((await db.execute(q)).scalars().all())
+
+
+# ─────────────── a troca do DaVinci ───────────────
+
+
+async def test_troca_aceita_grava_uma_linha_com_o_de_do_espelho(db, bling, quadro):
+    await _pedido(db, situacao="6")
+    assert await bling.client.update_order_situacao(BID, 83955) is True
+    [h] = await _linhas(db)
+    assert (h.numero, h.de_id, h.para_id, h.origem) == (NUMERO, 6, 83955, "davinci")
+    assert (h.usuario_id, h.usuario_nome, h.observacao) == (None, "DaVinci", None)
+    assert h.fora_da_tabela is False
+    transicao = await db.scalar(
+        select(PedidoTransicao.id).where(
+            PedidoTransicao.origem_situacao_id == 6, PedidoTransicao.destino_situacao_id == 83955
+        )
+    )
+    assert h.acoes_previstas == {
+        "transicao_id": str(transicao),
+        "estornar_contas": False,
+        "estornar_estoque": True,
+        "lancar_estoque": False,
+        "estado": "nao_executada",
+        "motivo": "o Bling comanda o estoque",
+    }
+    assert await _alertas(db) == []
+
+
+async def test_volta_por_atendido_vira_duas_linhas_em_cadeia(db, bling, quadro):
+    await _pedido(db, situacao="83955")
+    with psh.quem_fez(psh.ROBO_MARGEM):
+        await bling.client.update_order_situacao(BID, 9)
+        await bling.client.update_order_situacao(BID, 6)
+    hs = await _linhas(db)
+    assert [(h.de_id, h.para_id, h.usuario_nome) for h in hs] == [
+        (83955, 9, "Robô da Margem"),
+        (9, 6, "Robô da Margem"),
+    ]
+    assert hs[0].acoes_previstas["lancar_estoque"] is True  # 83955 → 9 lança (LE)
+    assert hs[1].acoes_previstas["estornar_estoque"] is True  # 9 → 6 estorna (EE)
+    assert not any(h.fora_da_tabela for h in hs)
+
+
+async def test_mesma_situacao_e_recusa_nao_gravam(db, bling, quadro):
+    await _pedido(db, situacao="6")
+    bling.situacao[BID] = 6
+    assert await bling.client.update_order_situacao(BID, 6) is False
+    bling.recusar = {12}
+    with pytest.raises(httpx.HTTPStatusError):
+        await bling.client.update_order_situacao(BID, 12)
+    assert await _linhas(db) == []
+
+
+async def test_o_robo_por_parametro_e_a_observacao(db, bling, quadro):
+    await _pedido(db, situacao="6")
+    await bling.client.update_order_situacao(
+        BID, 83955, robo="Robô da Logística", observacao="vamos fazer um teste"
+    )
+    [h] = await _linhas(db)
+    assert (h.usuario_nome, h.observacao) == ("Robô da Logística", "vamos fazer um teste")
+
+
+async def test_a_pessoa_do_clique_vence_o_robo(db, bling, quadro, make_user):
+    eu = await make_user(role=UserRole.ADMIN)
+    await _pedido(db, situacao="6")
+    token = abrir(
+        Ator(
+            metodo="POST",
+            caminho="/api/x",
+            grava=True,
+            escrita=True,
+            user_id=eu.id,
+            nome="harry potter",
+        )
+    )
+    try:
+        with psh.quem_fez(psh.ROBO_MARGEM):
+            await bling.client.update_order_situacao(BID, 83955)
+    finally:
+        fechar(token)
+    # Robô disfarçado de pedido (leitura / rota de robô): não é da pessoa.
+    token = abrir(Ator(metodo="GET", caminho="/api/x", user_id=eu.id, nome="harry potter"))
+    try:
+        with psh.quem_fez(psh.ROBO_MARGEM):
+            await bling.client.update_order_situacao(BID, 6)
+    finally:
+        fechar(token)
+    a, b = await _linhas(db)
+    assert (a.usuario_id, a.usuario_nome) == (eu.id, "harry potter")
+    assert (b.usuario_id, b.usuario_nome) == (None, "Robô da Margem")
+
+
+async def test_a_pessoa_dita_por_quem_chama(db, bling, quadro, make_user):
+    """Os Chamados e as Devoluções sabem quem é (`actor_id`) sem o contexto do clique."""
+    eu = await make_user(role=UserRole.USER, email="vinicius@davinci-test.com")
+    await _pedido(db, situacao="6")
+    with psh.quem_fez(psh.ROBO_CHAMADOS, usuario_id=eu.id):
+        await bling.client.update_order_situacao(BID, 83955)
+    # Id de quem já não existe: fica o robô (o histórico nunca falha por isso).
+    with psh.quem_fez(psh.ROBO_CHAMADOS, usuario_id=uuid4()):
+        await bling.client.update_order_situacao(BID, 6)
+    a, b = await _linhas(db)
+    assert (a.usuario_id, a.usuario_nome) == (eu.id, "vinicius@davinci-test.com")
+    assert (b.usuario_id, b.usuario_nome) == (None, "Robô dos Chamados")
+
+
+async def test_fora_da_tabela_marca_e_avisa_uma_vez_por_dia(db, bling, quadro):
+    await _pedido(db, situacao="15")
+    # 15 → 6 não está no quadro; 6 → 9 está, mas Inativa.
+    await bling.client.update_order_situacao(BID, 6)
+    await bling.client.update_order_situacao(BID, 9)
+    await bling.client.update_order_situacao(BID, 6)  # 9 → 6: no quadro
+    await bling.client.update_order_situacao(BID, 9)  # 6 → 9 de novo: o mesmo aviso
+    hs = await _linhas(db)
+    assert [(h.de_id, h.para_id, h.fora_da_tabela) for h in hs] == [
+        (15, 6, True),
+        (6, 9, True),
+        (9, 6, False),
+        (6, 9, True),
+    ]
+    assert hs[0].acoes_previstas is None and hs[1].acoes_previstas is None
+    alertas = sorted(await _alertas(db), key=lambda a: a.title)
+    assert [a.title for a in alertas] == [
+        "Troca de situação fora do quadro: Em aberto → Atendido",
+        "Troca de situação fora do quadro: Em andamento → Em aberto",
+    ]
+    a = alertas[1]
+    assert a.escopo == "adm" and a.user_id is None
+    assert a.payload == {"origem": "pedido_transicoes", "de": 15, "para": 6, "numero": NUMERO}
+    assert a.dedupe_key.startswith("pedido_transicao_fora:15:6:")
+    # Outro processo (memória vazia): o dedupe do banco segura.
+    psh.limpar_memoria()
+    await bling.client.update_order_situacao(BID, 6)
+    await bling.client.update_order_situacao(BID, 9)
+    assert len(await _alertas(db)) == 2
+
+
+async def test_sem_situacao_de_antes_nao_confere(db, bling, quadro):
+    await _pedido(db, situacao="excluido")
+    await bling.client.update_order_situacao(BID, 6)
+    # Pedido que nem está no espelho.
+    await bling.client.update_order_situacao(BID + 1, 6)
+    [h] = await _linhas(db)
+    [h2] = await _linhas(db, BID + 1)
+    assert (h.de_id, h.fora_da_tabela, h.acoes_previstas) == (None, False, None)
+    assert (h2.de_id, h2.numero) == (None, None)
+    assert await _alertas(db) == []
+
+
+# ─────────────── a releitura (upsert_order) ───────────────
+
+
+async def test_troca_de_fora_vira_fora_do_davinci(db, quadro):
+    assert await upsert_order(db, _raw(6)) == 1  # pedido novo: sem linha
+    await db.commit()
+    assert await _linhas(db) == []
+    await upsert_order(db, _raw(9))  # alguém pôs em Atendido na tela do Bling
+    await db.commit()
+    [h] = await _linhas(db)
+    assert (h.de_id, h.para_id, h.origem, h.usuario_nome, h.usuario_id, h.observacao) == (
+        6,
+        9,
+        "fora",
+        "Fora do DaVinci",
+        None,
+        None,
+    )
+    assert h.numero == NUMERO and h.fora_da_tabela is True  # 6 → 9 está Inativa
+    await upsert_order(db, _raw(9))  # releitura sem mudança: nada
+    await db.commit()
+    assert len(await _linhas(db)) == 1
+    assert (await db.scalar(select(BlingOrder.situacao).where(BlingOrder.bling_id == BID))) == "9"
+
+
+async def test_a_troca_do_davinci_nao_duplica_na_releitura(db, bling, quadro):
+    await upsert_order(db, _raw(6))
+    await db.commit()
+    await bling.client.update_order_situacao(BID, 83955)
+    await upsert_order(db, _raw(83955))  # o aviso do Bling chega depois
+    await db.commit()
+    hs = await _linhas(db)
+    assert [(h.de_id, h.para_id, h.origem) for h in hs] == [(6, 83955, "davinci")]
+    # Alguém volta para Em aberto por fora: agora sim, uma linha de fora.
+    await upsert_order(db, _raw(6))
+    await db.commit()
+    hs = await _linhas(db)
+    assert [(h.de_id, h.para_id, h.origem) for h in hs] == [
+        (6, 83955, "davinci"),
+        (83955, 6, "fora"),
+    ]
+
+
+async def test_releitura_antes_da_gravacao_nao_duplica(db, quadro):
+    """O aviso do Bling chegou antes de a troca do DaVinci ser gravada: a linha "de fora" é a
+    mesma troca e fica com quem fez."""
+    await upsert_order(db, _raw(6))
+    await db.commit()
+    await upsert_order(db, _raw(83955))
+    await db.commit()
+    assert await psh.registrar_troca_davinci(BID, 83955, robo=psh.ROBO_MARGEM) is True
+    [h] = await _linhas(db)
+    assert (h.de_id, h.para_id, h.origem, h.usuario_nome) == (6, 83955, "davinci", "Robô da Margem")
+
+
+# ─────────────── a regra de ouro ───────────────
+
+
+async def test_com_a_tabela_quebrada_a_troca_segue_igual(db, bling, quadro):
+    await _pedido(db, situacao="6")
+    await db.execute(
+        text("ALTER TABLE pedido_situacao_historico RENAME TO pedido_situacao_historico_q")
+    )
+    await db.commit()
+    try:
+        with capture_logs() as logs:
+            t0 = time.monotonic()
+            mudou = await bling.client.update_order_situacao(BID, 83955)
+            gasto = time.monotonic() - t0
+        assert mudou is True
+        assert bling.chamadas == [("PATCH", f"/pedidos/vendas/{BID}/situacoes/83955")]  # uma só
+        assert gasto < 1.5
+        assert any(e["event"] == "pedido_situacao_historico_falhou" for e in logs)
+        # Disjuntor aberto: a próxima nem tenta (e a troca segue).
+        t0 = time.monotonic()
+        assert await bling.client.update_order_situacao(BID, 6) is True
+        assert time.monotonic() - t0 < 0.5
+        # A releitura grava o pedido do mesmo jeito (o savepoint segura o erro).
+        psh.limpar_memoria()
+        await upsert_order(db, _raw(9))
+        await db.commit()
+        assert (
+            await db.scalar(select(BlingOrder.situacao).where(BlingOrder.bling_id == BID))
+        ) == "9"
+        assert len(bling.chamadas) == 2
+    finally:
+        await db.rollback()
+        await db.execute(
+            text("ALTER TABLE pedido_situacao_historico_q RENAME TO pedido_situacao_historico")
+        )
+        await db.commit()
+    assert await _linhas(db) == []
+
+
+async def test_historico_lento_nao_atrasa_a_troca(db, bling, quadro, monkeypatch):
+    await _pedido(db, situacao="6")
+    monkeypatch.setattr(psh, "_TIMEOUT_S", 0.2)
+
+    async def _lento(*a, **k):  # noqa: ANN002, ANN003
+        await asyncio.sleep(5)
+
+    monkeypatch.setattr(psh, "_gravar_davinci", _lento)
+    t0 = time.monotonic()
+    assert await bling.client.update_order_situacao(BID, 83955) is True
+    assert time.monotonic() - t0 < 1.0
+    assert len(bling.chamadas) == 1
+
+
+async def test_alerta_que_falha_nao_derruba(db, bling, quadro, monkeypatch):
+    await _pedido(db, situacao="15")
+
+    async def _quebra(*a, **k):  # noqa: ANN002, ANN003
+        raise RuntimeError("alerts fora")
+
+    monkeypatch.setattr("app.services.alerts.emit_alert", _quebra)
+    assert await bling.client.update_order_situacao(BID, 6) is True
+    [h] = await _linhas(db)
+    assert h.fora_da_tabela is True
+
+
+# ─────────────── a rota do Pedidos 2 ───────────────
+
+
+@pytest.fixture
+def liberado(monkeypatch):
+    def _liberar(email: str) -> None:
+        monkeypatch.setattr(erp_acesso, "usuarios_liberados", lambda: frozenset({email}))
+
+    return _liberar
+
+
+async def test_rota_pelo_numero_mais_nova_primeiro(
+    client, db, make_user, auth_as, liberado, bling, quadro
+):
+    eu = await make_user(role=UserRole.ADMIN, email="harry@davinci-test.com")
+    liberado("harry@davinci-test.com")
+    auth_as(eu)
+    await _pedido(db, situacao="6")
+    await bling.client.update_order_situacao(BID, 83955)
+    with psh.quem_fez(psh.ROBO_MARGEM):
+        await bling.client.update_order_situacao(BID, 9)
+        await bling.client.update_order_situacao(BID, 6)
+    # Situação que o catálogo não tem.
+    await bling.client.update_order_situacao(BID, 424242, observacao="teste")
+    r = await client.get(f"/api/pedidos-venda/{NUMERO}/situacoes")
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["numero"] == NUMERO
+    trocas = body["trocas"]
+    assert [(t["de"]["id"], t["para"]["id"]) for t in trocas] == [
+        (6, 424242),
+        (9, 6),
+        (83955, 9),
+        (6, 83955),
+    ]
+    novo = trocas[0]
+    assert set(novo) == {
+        "id",
+        "quando",
+        "data",
+        "hora",
+        "de",
+        "para",
+        "usuario",
+        "observacao",
+        "fora_da_tabela",
+    }
+    assert novo["para"] == {"id": 424242, "nome": "Situação 424242"}
+    assert (novo["usuario"], novo["observacao"], novo["fora_da_tabela"]) == (
+        "DaVinci",
+        "teste",
+        True,
+    )
+    assert novo["quando"].endswith("-03:00")
+    assert len(novo["data"]) == 10 and novo["data"][2] == "/" and len(novo["hora"]) == 5
+    assert trocas[1]["de"] == {"id": 9, "nome": "Atendido"}
+    assert trocas[1]["usuario"] == "Robô da Margem"
+    assert trocas[3]["usuario"] == "DaVinci" and trocas[3]["observacao"] is None
+
+
+async def test_rota_sem_trocas_numero_invalido_e_quem_nao_ve(
+    client, db, make_user, auth_as, liberado
+):
+    eu = await make_user(role=UserRole.ADMIN, email="harry@davinci-test.com")
+    liberado("harry@davinci-test.com")
+    auth_as(eu)
+    r = await client.get("/api/pedidos-venda/999999/situacoes")
+    assert r.status_code == 200 and r.json() == {"numero": "999999", "trocas": []}
+    r = await client.get("/api/pedidos-venda/31a214/situacoes")
+    assert r.status_code == 422
+    assert r.json()["detail"]["code"] == "numero_invalido"
+    outro = await make_user(role=UserRole.ADMIN, email="outro@davinci-test.com")
+    auth_as(outro)
+    r = await client.get(f"/api/pedidos-venda/{NUMERO}/situacoes")
+    assert r.status_code == 403 and r.json()["detail"] == {"code": "erp_sem_acesso"}
+
+
+async def test_rota_com_de_nulo(client, db, make_user, auth_as, liberado, bling, quadro):
+    eu = await make_user(role=UserRole.ADMIN, email="harry@davinci-test.com")
+    liberado("harry@davinci-test.com")
+    auth_as(eu)
+    await _pedido(db, situacao="excluido")
+    await bling.client.update_order_situacao(BID, 6)
+    [t] = (await client.get(f"/api/pedidos-venda/{NUMERO}/situacoes")).json()["trocas"]
+    assert t["de"] is None and t["para"] == {"id": 6, "nome": "Em aberto"}

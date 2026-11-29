@@ -26,6 +26,7 @@ from app.services.bling_situacoes import SITUACOES_ENVIADO_ETIQUETA_STR
 from app.services.logistica_amazon_canal import CANAL_DBA, canal_por_servico_bling
 from app.services.margem_audit import record_margem_audit
 from app.services.marketplaces.bling import BlingClient
+from app.services.pedido_situacao_historico import ROBO_ENVIO, quem_fez
 
 _BRT = ZoneInfo("America/Sao_Paulo")
 _OPEN = (*SITUACOES_ENVIADO_ETIQUETA_STR, "6")
@@ -335,7 +336,8 @@ async def apply_amazon_shipment(
             return AmazonShipmentApplied(reason="bling_state_changed")
         if state != "15":
             try:
-                bling_updated = await bling.update_order_situacao(bid, 15)
+                with quem_fez(ROBO_ENVIO):  # M-173: quem fez
+                    bling_updated = await bling.update_order_situacao(bid, 15)
             except httpx.HTTPError:
                 pass
         verified = await read_bling()
