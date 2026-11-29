@@ -25,7 +25,8 @@ const titles = {
   contacts: ['Clientes e Fornecedores', 'Cadastros próprios para vendas, compras e documentos.'],
   products: ['Produtos', 'Produtos simples e kits com as mesmas peças do Bling, com Tabela de Preços, vínculos e anúncios.'],
   stock: ['Estoque', 'Saldo físico, reservado e disponível por produto, igual ao do Bling até a troca.'],
-  orders: ['Pedidos de venda', 'Vendas das lojas com o número, a situação e o lote de cada item no Bling.'],
+  // M-176 (29/11/2026): sem frase embaixo do título.
+  orders: ['Pedidos de venda', ''],
   logistics: ['Logística', 'Separação, conferência, volumes, documentos, remessas e retornos na base própria.'],
   release: ['Preparação para produção', 'Consistência da base própria e etapas para liberar a operação.'],
   purchases: ['Pedidos de compra', 'Cadastre a compra e teste estoque e contas em etapas separadas.'],
@@ -129,7 +130,10 @@ function stock() {
   return ownStockPage()+stockPriorityPanel()+panel('Novo lançamento','O balanço informa o saldo físico final; entrada e saída informam a quantidade movimentada.',`<form id="stock-form"><div class="forms"><label>Produto físico<select name="sku">${options(state.products.filter(p=>p.kind==='simple'))}</select></label>${depotField()}<label>Tipo<select name="type" id="stock-type"><option value="E">Entrada</option><option value="S">Saída</option><option value="B">Balanço</option><option value="T">Transferência</option></select></label><label>Quantidade / saldo final<input name="quantity" type="number" min="0" max="9999999" step="0.001" required value="1"></label><div id="destination-block" hidden>${depotField('destination','Depósito de destino','retornos')}</div><label>Preço de compra<input name="purchase_price" type="number" min="0" step="0.01" placeholder="opcional"></label><label>Preço de custo<input name="unit_cost" type="number" min="0" step="0.01" placeholder="opcional"></label><label>Observação<input name="reason" required maxlength="300" placeholder="ex.: conferência de teste"></label></div><div class="form-footer"><span>Peças reservadas ficam protegidas.</span><button>Registrar localmente</button></div></form>`)+panel('Novo depósito','',`<form id="depot-form"><div class="forms"><label>Código<input name="id" required maxlength="120"></label><label>Nome<input name="name" required maxlength="120"></label></div><div class="form-footer"><button>Cadastrar depósito</button></div></form>`);
 }
 
-function orders() { return salesView==='store'?storeSalesPage():salesPage().replace('<section class="sales-list">','<section class="sales-list">'+salesTabs())+salesForm(); }
+// M-176 (29/11/2026): no modo consulta e dentro do DaVinci (Pedidos 2) a tela é só a lista das contas
+// (pedidos2.js); as abas Pedidos próprios | Lidos das lojas ficam no ERP aberto sozinho fora do modo
+// consulta (banco local e homologação), onde a operação própria é testada.
+function orders() { if(!pvOwnTab())salesView='store'; return salesView==='store'?storeSalesPage():salesPage().replace('<section class="sales-list">','<section class="sales-list">'+salesTabs())+salesForm(); }
 
 function purchases() { return procurementPage(); }
 
@@ -200,6 +204,8 @@ function render() {
   // M-115: a largura mínima da lista (as colunas à vista do Layout) e o menu aberto dentro da janela.
   // M-162: e, nas abas Anúncios / Produto x Anúncio, a largura da tabela e os menus (listings-tab.js).
   if(page==='products'){p2ListSize();fitBarMenu();anunciosAfterRender();}
+  // M-176…M-179: a largura da lista do Pedidos 2 e o menu aberto; fora dela, o painel de 480px fecha.
+  if(page==='orders')pvAfterRender();else pvPainelFechar();
 }
 
 function message(value,error=false) {

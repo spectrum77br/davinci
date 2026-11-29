@@ -146,7 +146,7 @@ async function setup(overrides={},address='http://127.0.0.1:8765') {
     if(options?.method==='POST')requests.push(JSON.parse(options.body));
     return {ok:true,status:200,json:async()=>options?.method==='POST'?(url.endsWith('/price-preview')?snapshot.price_preview:{replayed:false}):url.includes('/reference/')?{items:[],total:0,offset:0,limit:50}:snapshot};
   };
-  dom.window.eval(fs.readFileSync(path.join(assets,'consulta.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'chrome.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'operations.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'fulfillment.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'catalog.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'integrations.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'contacts.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'returns.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'deposits.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'sellers.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'inventory.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'product-characteristics.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'product-details.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'product-list.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'listings-tab.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'produto-anuncio.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'xlsx.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'product-stock.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'price-lists.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'categories.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'production.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'payment-methods.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'cash-register.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'pos.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'proposals.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'sales-form.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'access.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'inbound.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'tax-guides.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'companies.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'store-sales.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'app.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'navigation.js'),'utf8'));
+  dom.window.eval(fs.readFileSync(path.join(assets,'consulta.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'chrome.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'operations.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'fulfillment.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'catalog.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'integrations.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'contacts.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'returns.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'deposits.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'sellers.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'inventory.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'product-characteristics.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'product-details.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'product-list.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'listings-tab.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'produto-anuncio.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'xlsx.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'product-stock.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'price-lists.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'categories.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'production.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'payment-methods.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'cash-register.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'pos.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'proposals.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'sales-form.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'access.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'inbound.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'tax-guides.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'companies.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'store-sales.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'pedidos2.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'pedidos2-paineis.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'app.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'navigation.js'),'utf8'));
   await new Promise(r=>setImmediate(r));
   return {dom,requests,document:dom.window.document};
 }
@@ -1494,8 +1494,11 @@ test('M-110/M-121: the product screen has no right panel and no Histórico do ca
     d.querySelector('#product-edit-cancel').click();
     assert.equal(d.body.dataset.productEditor,'false');assert.equal(d.querySelector('#product-edit-form'),null);
     assert.equal(d.querySelector('#product-edit-cancel'),null);assert.deepEqual([...actions.children].map(b=>b.id),['back','refresh']);
-    d.querySelector('nav [data-page=orders]').click();assert.notEqual(d.getElementById('action-rail').innerHTML,'');
+    d.querySelector('nav [data-page=stock]').click();assert.notEqual(d.getElementById('action-rail').innerHTML,'');
     assert.equal(d.querySelector('#product-edit-cancel'),null);
+    // M-176 (29/11/2026): o Pedidos 2 (modo consulta) também sem o painel; fora dele, os Pedidos próprios o mantêm.
+    d.querySelector('nav [data-page=orders]').click();
+    if(consulta.active)assert.equal(d.getElementById('action-rail').innerHTML,'');else assert.notEqual(d.getElementById('action-rail').innerHTML,'');
   }
 });
 
@@ -1547,8 +1550,10 @@ test('M-121: z0400 in Produtos 2 (modo Consulta) — on the product line only th
   assert.equal(d.querySelector('#product-edit-form'),null);assert.equal(d.body.dataset.productEditor,'false');
   assert.equal(d.querySelector('#product-edit-cancel'),null);assert.deepEqual(visible(),[]);
   assert.equal(d.querySelector('#catalog-search [name=query]').value,'z0400');
-  // As outras telas continuam com o Atualizar do canto.
-  d.querySelector('nav [data-page=orders]').click();assert.ok(visible().includes('Atualizar'));
+  // As outras telas continuam com o Atualizar do canto (o Pedidos 2, desde a M-176, tem o da barra).
+  d.querySelector('nav [data-page=stock]').click();assert.ok(visible().includes('Atualizar'));
+  d.querySelector('nav [data-page=orders]').click();assert.ok(!visible().includes('Atualizar'));
+  assert.equal(d.querySelector('#pv-bar [data-pv-refresh]').textContent.trim(),'Atualizar');
 });
 
 test('M-121: outside modo Consulta the Atualizar is also hidden with the product open, Cancelar and Salvar produto stay in the strip, and the other screens keep it',async()=>{
@@ -4812,26 +4817,35 @@ test('the clock beside the status changes the situation like in Bling',async()=>
   assert.equal(sent.payload.id,'o1');assert.equal(sent.payload.situation_id,83962);assert.equal(sent.payload.text,'Cliente pediu cancelamento');
 });
 
-test('read sales can be picked and printed together, and tracking is asked per sale',async()=>{
+// M-176/M-177 (29/11/2026): sem o "Imprimir etiquetas selecionadas" nem o Rastreio da linha — a caixinha
+// marca a venda (para o Excel), a Etiqueta "Disponível" baixa a etiqueta daquela venda e o selo "Ler na
+// conta" lê o rastreio dela, que entra na célula.
+test('read sales can be picked, the Disponível label prints that sale and tracking is asked per sale',async()=>{
   const {dom,document:d,requests}=await setup({});
   dom.window.fetch=async (url,options)=>{
+    if(url==='/api/erp-local/store-sales/lista')return {ok:true,status:200,json:async()=>({total:1,offset:0,items:[{number:'P1',channel:'ml',store_id:'c1',store:'ML',created_at:'2026-11-09',status:'paid',total:'10.00',buyer:'',skus:[],blocked:[],bling_number:'310001',bling_situation:6,etiqueta:'disponivel',rastreio:null}]})};
     if(options?.method==='POST'){requests.push({url,body:JSON.parse(options.body)});return {ok:true,status:200,headers:{get:()=> '0'},json:async()=>({tracking_number:'BR1'}),blob:async()=>new dom.window.Blob(['%PDF'])};}
-    if(url.includes('/store-sales'))return {ok:true,status:200,json:async()=>({total:1,offset:0,items:[{number:'P1',channel:'ml',store_id:'c1',store:'ML',created_at:'2026-11-09',status:'paid',total:'10.00',buyer:'',skus:[],blocked:[]}]})};
     return {ok:true,status:200,json:async()=>({})};
   };
-  dom.window.URL.createObjectURL=()=> 'blob:x';
+  dom.window.URL.createObjectURL=()=> 'blob:x';dom.window.URL.revokeObjectURL=()=>{};
   d.querySelector('[data-menu-target="orders"]')?.click();
   dom.window.eval("salesView='store'");
   d.querySelector('[data-sales-view="store"]').click();
   await new Promise(r=>setTimeout(r,20));
-  const pick=d.querySelector('[data-label-pick]');
+  // As colunas Etiqueta e Rastreamento entram pelo Layout (começam desmarcadas).
+  d.querySelector('[data-pv-menu="layout"]').click();
+  for(const key of ['etiqueta','rastreamento']){const box=d.querySelector(`[data-pv-column="${key}"]`);box.checked=true;box.dispatchEvent(new dom.window.Event('change',{bubbles:true}));}
+  const pick=d.querySelector('[data-pv-pick]');
   pick.checked=true;pick.dispatchEvent(new dom.window.Event('change',{bubbles:true}));
-  d.getElementById('store-labels-print').click();
+  assert.match(d.querySelector('[data-pv-count]').textContent,/1 pedido · 1 selecionado/);
+  d.querySelector('[data-pv-label]').click();
   await new Promise(r=>setTimeout(r,20));
   assert.deepEqual(requests.at(-1),{url:'/api/erp-local/store-sales/labels',body:{items:[{channel:'ml',store:'c1',number:'P1'}]}});
-  d.querySelector('[data-tracking]').click();
+  d.querySelector('[data-pv-rastreio]').click();
   await new Promise(r=>setTimeout(r,20));
   assert.equal(requests.at(-1).url,'/api/erp-local/store-sales/tracking');
+  assert.deepEqual(requests.at(-1).body,{channel:'ml',store:'c1',number:'P1'});
+  assert.equal(d.querySelector('[data-pv-rastreio]'),null);assert.ok(d.querySelector('main').textContent.includes('BR1'));
 });
 
 test('Temu sales from the Bling copy show without labels, tracking or detail',async()=>{
@@ -4846,7 +4860,13 @@ test('Temu sales from the Bling copy show without labels, tracking or detail',as
   await new Promise(r=>setTimeout(r,20));
   assert.ok(d.body.textContent.includes('PO-029-1'));
   assert.ok(d.body.textContent.includes('303455'));
-  assert.equal(d.querySelector('[data-label-pick]'),null);
+  // M-176/M-177: com as colunas Etiqueta e Rastreamento à vista, a cópia não tem etiqueta para imprimir
+  // nem o selo "Ler na conta" ("—"), e o Cliente não abre a venda.
+  d.querySelector('[data-pv-menu="layout"]').click();
+  for(const key of ['etiqueta','rastreamento']){const box=d.querySelector(`[data-pv-column="${key}"]`);box.checked=true;box.dispatchEvent(new dom.window.Event('change',{bubbles:true}));}
+  assert.ok(d.querySelector('th[data-column="etiqueta"]')&&d.querySelector('th[data-column="rastreamento"]'));
+  assert.equal(d.querySelector('[data-pv-label]'),null);
+  assert.equal(d.querySelector('[data-pv-rastreio]'),null);
   assert.equal(d.querySelector('[data-tracking]'),null);
   assert.equal(d.querySelector('[data-store-sale]'),null);
   assert.ok(d.querySelector('.store-mark[title="Temu"]'));
@@ -5157,17 +5177,20 @@ test('inside DaVinci (embed=1) only the screen shows, and #orders/store opens th
   assert.ok(!plain.document.body.classList.contains('embedded'));
   assert.ok(plain.document.getElementById('abertura'));
   const orders=await setup({consulta},'http://127.0.0.1:8765/erp?embed=1#orders/store');
-  assert.match(orders.document.querySelector('main').textContent,/Lidos das lojas/);
+  // M-176 (29/11/2026): a lista das contas, sem as abas (Pedidos próprios sai da tela) e com a barra nova.
+  assert.equal(orders.document.body.dataset.ordersView,'store');
+  assert.ok(orders.document.querySelector('main #pv-bar'));
+  assert.doesNotMatch(orders.document.querySelector('main').textContent,/Lidos das lojas|Pedidos próprios/);
   const css=fs.readFileSync(path.join(assets,'bling-layout.css'),'utf8');
   assert.match(css,/body\.embedded \.sidebar,body\.embedded \.erp-topbar/);
 });
 
-test('M-28: Produtos 2 (embed) marks the screen from the first paint; Pedidos 2 keeps the banner',async()=>{
+test('M-28: Produtos 2 (embed) marks the screen from the first paint; Pedidos 2 (embed) hides the banner too since M-176',async()=>{
   const consulta={active:true,reason:'automático',message:'Modo consulta.',read_posts:[]};
   // Antes do primeiro desenho (sem o state ainda), para a faixa não piscar.
   const dom=new JSDOM(fs.readFileSync(path.join(assets,'index.html'),'utf8'),{url:'http://127.0.0.1:8765/erp?embed=1#products',runScripts:'outside-only'});activeDOMs.add(dom);
   dom.window.fetch=()=>new Promise(()=>{});
-  dom.window.eval(['consulta.js','chrome.js','operations.js','fulfillment.js','catalog.js','integrations.js','contacts.js','returns.js','deposits.js','sellers.js','inventory.js','product-characteristics.js','product-details.js','product-list.js','listings-tab.js','produto-anuncio.js','xlsx.js','product-stock.js','price-lists.js','categories.js','production.js','payment-methods.js','cash-register.js','pos.js','proposals.js','sales-form.js','access.js','inbound.js','tax-guides.js','companies.js','store-sales.js','app.js','navigation.js'].filter(f=>fs.existsSync(path.join(assets,f))).map(f=>fs.readFileSync(path.join(assets,f),'utf8')).join('\n'));
+  dom.window.eval(['consulta.js','chrome.js','operations.js','fulfillment.js','catalog.js','integrations.js','contacts.js','returns.js','deposits.js','sellers.js','inventory.js','product-characteristics.js','product-details.js','product-list.js','listings-tab.js','produto-anuncio.js','xlsx.js','product-stock.js','price-lists.js','categories.js','production.js','payment-methods.js','cash-register.js','pos.js','proposals.js','sales-form.js','access.js','inbound.js','tax-guides.js','companies.js','store-sales.js','pedidos2.js','pedidos2-paineis.js','app.js','navigation.js'].filter(f=>fs.existsSync(path.join(assets,f))).map(f=>fs.readFileSync(path.join(assets,f),'utf8')).join('\n'));
   assert.equal(dom.window.document.body.dataset.screen,'products');
   const {document:d}=await setup({consulta},'http://127.0.0.1:8765/erp?embed=1#products');
   assert.equal(d.body.dataset.screen,'products');assert.ok(d.body.classList.contains('embedded'));
@@ -5178,6 +5201,8 @@ test('M-28: Produtos 2 (embed) marks the screen from the first paint; Pedidos 2 
   const only=[...css.matchAll(/^body\.embedded\[data-screen=products\][^{]*\{/gm)].map(m=>m[0]);
   assert.equal(only.length,7,'as regras do M-28 valem só para Produtos embutido');
   assert.doesNotMatch(css,/body\.embedded #environment|body\.embedded #header-context/);
+  // M-176 (29/11/2026): o Pedidos 2 embutido também sem a faixa (só ele: fora do DaVinci ela fica).
+  assert.match(css,/body\.embedded\[data-screen=orders\] #environment/);
 });
 
 test('stock entries: one row per order with the red V and the number, at the moment it left, reservations out, and the number opens the order',async()=>{
@@ -5255,13 +5280,18 @@ test('behind the gate (/erp) the video and the store logos come from /erp/assets
 test('Atualizar on the store sales list fetches the list again, keeping the old one meanwhile',async()=>{
  const {dom,document:d}=await setup();
  const asked=[],before=dom.window.fetch;
- dom.window.fetch=async(url,options)=>{if(String(url).startsWith('/api/erp-local/store-sales?')){asked.push(String(url));return {ok:true,status:200,json:async()=>({items:[],total:0,offset:0})};}return before(url,options);};
+ // M-176: a lista é o POST /store-sales/lista; o Atualizar da barra é o mesmo do canto.
+ dom.window.fetch=async(url,options)=>{if(String(url)==='/api/erp-local/store-sales/lista'){asked.push(String(url));return {ok:true,status:200,json:async()=>({items:[{number:'A1',channel:'ml',store_id:'c1',store:'ML',created_at:'2026-11-09',total:'1.00',bling_number:'9'}],total:1,offset:0})};}return before(url,options);};
  d.querySelector('nav [data-page=orders]').click();d.querySelector('[data-sales-view=store]').click();
  for(let i=0;i<4;i++)await new Promise(r=>setImmediate(r));
  assert.equal(asked.length,1);
  d.getElementById('refresh').click();
+ assert.ok(d.querySelector('[data-pv-row]'),'a lista de antes fica enquanto a nova não chega');
  for(let i=0;i<6;i++)await new Promise(r=>setImmediate(r));
  assert.equal(asked.length,2);
+ d.querySelector('[data-pv-refresh]').click();
+ for(let i=0;i<6;i++)await new Promise(r=>setImmediate(r));
+ assert.equal(asked.length,3);
 });
 
 test('Voltar and the browser back return one step: page, tab and opened record, not the start',async()=>{
