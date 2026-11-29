@@ -615,13 +615,13 @@ export type Cliente = {
 // resposta automática (a IA marca "precisa de pessoa").
 export const SINAIS_CLIENTE: Record<SinalCliente, { label: string; hint: string; cls: string; alerta: boolean }> = {
   reclamacao_aberta: { label: 'reclamação aberta', hint: 'este comprador tem reclamação aberta na plataforma — a resposta fica com uma pessoa', cls: 'bg-red-500/15 text-red-700 dark:text-red-300', alerta: true },
-  avaliou_mal: { label: 'avaliou mal', hint: 'deu nota baixa numa compra desta loja — atenção ao tom; a resposta fica com uma pessoa', cls: 'bg-red-500/15 text-red-700 dark:text-red-300', alerta: true },
+  avaliou_mal: { label: 'avaliou mal', hint: 'deu nota baixa numa compra desta conta — atenção ao tom; a resposta fica com uma pessoa', cls: 'bg-red-500/15 text-red-700 dark:text-red-300', alerta: true },
   // "pode ser esta": o backend conta também o pedido desta conversa — quem
   // escreve sobre a devolução DESTE pedido também ganha o selo, e a dica não
   // pode dizer que é reincidente.
-  ja_pediu_devolucao: { label: 'já pediu devolução', hint: 'já pediu devolução ou reembolso numa compra desta loja (pode ser esta)', cls: 'bg-amber-500/20 text-amber-800 dark:text-amber-300', alerta: true },
-  recorrente: { label: 'cliente recorrente', hint: 'já comprou mais de uma vez nesta loja', cls: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300', alerta: false },
-  primeira_compra: { label: 'primeira compra', hint: 'é a primeira compra dele nesta loja', cls: 'bg-sky-500/15 text-sky-700 dark:text-sky-300', alerta: false },
+  ja_pediu_devolucao: { label: 'já pediu devolução', hint: 'já pediu devolução ou reembolso numa compra desta conta (pode ser esta)', cls: 'bg-amber-500/20 text-amber-800 dark:text-amber-300', alerta: true },
+  recorrente: { label: 'cliente recorrente', hint: 'já comprou mais de uma vez nesta conta', cls: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300', alerta: false },
+  primeira_compra: { label: 'primeira compra', hint: 'é a primeira compra dele nesta conta', cls: 'bg-sky-500/15 text-sky-700 dark:text-sky-300', alerta: false },
 }
 // Alerta primeiro: com espaço curto, é o que não pode ficar de fora.
 const ORDEM_SINAIS: SinalCliente[] = ['reclamacao_aberta', 'avaliou_mal', 'ja_pediu_devolucao', 'recorrente', 'primeira_compra']
@@ -946,7 +946,7 @@ export function avisoSimulador(f: Pick<Flags, 'simulador' | 'simulador_exceto'> 
   const onde = fora.length === 1 ? fora[0].de.replace(/^da /, 'na ').replace(/^do /, 'no ') : `em ${nomes}`
   return {
     curto: `Simulador ligado, EXCETO ${nomes}: resposta ${onde} CHEGA ao comprador`,
-    texto: `Simulador ligado, EXCETO ${nomes} — ${onde} a resposta sai de verdade e CHEGA ao comprador; nas outras lojas o "enviado" NÃO chega (só para teste).`,
+    texto: `Simulador ligado, EXCETO ${nomes} — ${onde} a resposta sai de verdade e CHEGA ao comprador; nas outras contas o "enviado" NÃO chega (só para teste).`,
   }
 }
 // A resposta que acabou de "sair" foi para o simulador? O que o envio gravou
@@ -1110,7 +1110,7 @@ export function tamanhoDoEnvio(texto: string | null | undefined, plataforma: str
 
 export type ModoInfo = { value: string; label: string; hint: string; cls: string }
 export const MODOS: ModoInfo[] = [
-  { value: 'observar', label: 'Observar', hint: 'o DaVinci só lê — a resposta continua pelo Duoke ou pela central da loja', cls: 'bg-muted text-muted-foreground' },
+  { value: 'observar', label: 'Observar', hint: 'o DaVinci só lê — a resposta continua pelo Duoke ou pela central da conta', cls: 'bg-muted text-muted-foreground' },
   { value: 'humano', label: 'Humano', hint: 'a equipe responde pelo DaVinci', cls: 'bg-sky-500/15 text-sky-700 dark:text-sky-300' },
   { value: 'copiloto', label: 'Copiloto', hint: 'a IA sugere a resposta, uma pessoa confere e envia', cls: 'bg-violet-500/15 text-violet-700 dark:text-violet-300' },
   { value: 'auto', label: 'Automático', hint: 'a IA envia sozinha, só nas categorias liberadas (só admin liga)', cls: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300' },
@@ -1135,14 +1135,14 @@ export const STATUS_CANAL: Record<string, { label: string; hint: string; cls: st
   // apagada para ninguém achar que "não tem mensagem".
   parado: {
     label: 'Leitura parada',
-    hint: 'o robô do Mac mini parou de mandar sinal — as mensagens novas desta loja não estão chegando ao DaVinci (no Seller Center elas continuam chegando). Confira se o Mac mini, o AdsPower e o robô estão ligados; enquanto isso, olhe o Seller Center',
+    hint: 'o robô do Mac mini parou de mandar sinal — as mensagens novas desta conta não estão chegando ao DaVinci (no Seller Center elas continuam chegando). Confira se o Mac mini, o AdsPower e o robô estão ligados; enquanto isso, olhe o Seller Center',
     cls: 'bg-red-500/15 text-red-700 dark:text-red-300',
   },
   // Temu e AliExpress tentam recuperar o login com o cadastro de Lojas. Se
   // houver verificação ou falha, o detalhe do canal orienta a intervenção.
   sessao_caiu: {
     label: 'Sessão caiu',
-    hint: 'o Seller Center saiu da conta no perfil do AdsPower — na Temu e no AliExpress, o robô tenta entrar com o E-mail e a Senha cadastrados em Lojas. Confira o detalhe do canal: pode ser necessário corrigir o cadastro ou concluir uma verificação no perfil; até a sessão voltar, nada novo desta loja chega ao DaVinci',
+    hint: 'o Seller Center saiu da conta no perfil do AdsPower — na Temu e no AliExpress, o robô tenta entrar com o E-mail e a Senha cadastrados em Contas. Confira o detalhe do canal: pode ser necessário corrigir o cadastro ou concluir uma verificação no perfil; até a sessão voltar, nada novo desta conta chega ao DaVinci',
     cls: 'bg-amber-500/15 text-amber-700 dark:text-amber-300',
   },
 }
@@ -1189,7 +1189,7 @@ function maiuscula(t: string): string {
 export function tituloLeituraParada(itens: LeituraParada[]): string {
   const partes = itens.filter((l) => l.tipo === 'geral').map((l) => maiuscula(l.motivo))
   const lojas = itens.filter((l) => l.tipo !== 'geral' && l.tipo !== 'rodada').length
-  if (lojas) partes.push(`${lojas} ${lojas === 1 ? 'loja sem ler' : 'lojas sem ler'}`)
+  if (lojas) partes.push(`${lojas} ${lojas === 1 ? 'conta sem ler' : 'contas sem ler'}`)
   const rodadas = itens.filter((l) => l.tipo === 'rodada').length
   if (rodadas) partes.push(`${rodadas} ${rodadas === 1 ? 'rodada parada' : 'rodadas paradas'}`)
   return partes.join(' · ')
@@ -1334,7 +1334,7 @@ export const FERRAMENTAS_AGENTE: Record<string, string> = {
   buscar_respostas_equipe: 'respostas da equipe',
   sugerir_troca: 'troca',
   // Rodada "redondo" (23/10/2026, item 6): a busca no catálogo da própria loja.
-  buscar_anuncios_da_loja: 'catálogo da loja',
+  buscar_anuncios_da_loja: 'catálogo da conta',
 }
 export type AcaoPessoa = { codigo: string; rotulo: string }
 export type AgenteResumo = {
@@ -1416,9 +1416,9 @@ export const FONTES_FATO: Record<string, string> = {
 }
 // `constantes.FATO_ESCOPOS`: onde o fato vale.
 export const ESCOPOS_FATO: Record<string, string> = {
-  global: 'todas as lojas',
+  global: 'todas as contas',
   plataforma: 'a plataforma',
-  loja: 'uma loja',
+  loja: 'uma conta',
   anuncio: 'um anúncio',
   produto: 'um produto',
   sku: 'um SKU',
@@ -1427,9 +1427,9 @@ export const ESCOPOS_FATO: Record<string, string> = {
 export function alcanceDoFato(f: Pick<Fato, 'escopo' | 'plataforma' | 'loja' | 'item_id' | 'produto' | 'product_id' | 'sku' | 'marca'>): string {
   const plat = f.plataforma ? plataformaInfo(f.plataforma).nome : ''
   switch (f.escopo) {
-    case 'global': return 'todas as lojas'
+    case 'global': return 'todas as contas'
     case 'plataforma': return plat || 'a plataforma'
-    case 'loja': return [plat, f.loja || 'loja'].filter(Boolean).join(' · ')
+    case 'loja': return [plat, f.loja || 'conta'].filter(Boolean).join(' · ')
     case 'anuncio': return [plat, `anúncio ${f.item_id || ''}`.trim()].filter(Boolean).join(' · ')
     case 'produto': return `produto ${f.produto || f.product_id || ''}`.trim()
     case 'sku': return `SKU ${f.sku || ''}`.trim()
@@ -2170,16 +2170,16 @@ export const AVISO_SO_LEITURA = 'Só leitura por enquanto — sugestões e 👍/
 // companhia) → frase que a pessoa entende. O código cru só aparece se a API
 // inventar um novo antes da tela saber dele.
 export const ERROS: Record<string, string> = {
-  envio_desligado: 'O envio pelo DaVinci está desligado. Por enquanto, responda pelo Duoke ou pela central da loja.',
-  canal_em_observacao: 'Esta loja está em modo Observar: o DaVinci só lê. Mude em Lojas e modo.',
+  envio_desligado: 'O envio pelo DaVinci está desligado. Por enquanto, responda pelo Duoke ou pela central da conta.',
+  canal_em_observacao: 'Esta conta está em modo Observar: o DaVinci só lê. Mude em Contas e modo.',
   conversa_bloqueada: 'A plataforma não deixa mais responder esta conversa.',
-  sem_integracao: 'A loja desta conversa não está mais integrada ao DaVinci.',
+  sem_integracao: 'A conta desta conversa não está mais integrada ao DaVinci.',
   texto_invalido: 'A mensagem não pode sair assim',
   envio_em_andamento: 'Já tem uma resposta saindo nesta conversa. Espere terminar e confira antes de mandar outra.',
   envio_repetido: 'Essa mesma resposta acabou de ser enviada nesta conversa — não saiu de novo.',
   conversa_mudou: 'A conversa mudou enquanto você escrevia: a loja já respondeu depois da última mensagem que você viu.',
   conversa_ocupada: 'A conversa está sendo atualizada agora — tente de novo em alguns segundos.',
-  canal_ocupado: 'A loja está sendo lida agora — tente de novo em alguns segundos.',
+  canal_ocupado: 'A conta está sendo lida agora — tente de novo em alguns segundos.',
   integracao_fixa: 'Esta conversa já tem conta: a conta só pode ser escolhida na conversa da Amazon que chegou sem conta.',
   integracao_invalida: 'Escolha uma conta Amazon ativa, da sua equipe.',
   conversa_duplicada: 'Essa conversa já existe nessa conta Amazon — abra a outra conversa.',
@@ -2198,7 +2198,7 @@ export const ERROS: Record<string, string> = {
   // Carrinho do site e comentário das redes (02/10/2026): a IA é de marketplace.
   canal_sem_ia: 'A IA não sugere resposta para carrinho de site nem comentário de rede social.',
   so_admin: 'Só um administrador liga o modo Automático ou muda as categorias dele.',
-  auto_desligado: 'O envio automático está desligado para esta loja.',
+  auto_desligado: 'O envio automático está desligado para esta conta.',
   categoria_so_humano: 'Essa categoria nunca sai sozinha (dinheiro, troca, reclamação…) — fica sempre com uma pessoa.',
   fila_indisponivel: 'A fila do servidor não respondeu — tente de novo em instantes.',
   rascunho_nao_pendente: 'Essa sugestão já foi usada, descartada ou substituída.',
@@ -2208,12 +2208,12 @@ export const ERROS: Record<string, string> = {
   // POST /conversas/{id}/pedido/atualizar (trava de 60 s por conversa)
   sem_pedido_na_plataforma: 'Esta plataforma ainda não entrega o pedido pela API — veja o que o DaVinci sabe em "No DaVinci".',
   trava_indisponivel: 'O servidor não conseguiu reservar a conversa agora — tente de novo em instantes.',
-  leitura_desligada: 'A leitura das lojas está desligada no servidor — o painel fica com o último retrato do pedido.',
-  canal_desligado: 'A leitura desta loja está desligada — o painel fica com o último retrato do pedido.',
+  leitura_desligada: 'A leitura das contas está desligada no servidor — o painel fica com o último retrato do pedido.',
+  canal_desligado: 'A leitura desta conta está desligada — o painel fica com o último retrato do pedido.',
   rascunho_pendente: 'Envie ou descarte a sugestão antes de avaliá-la.',
   rascunho_nao_encontrado: 'Sugestão não encontrada.',
   usuario_inexistente: 'Usuário não encontrado.',
-  canal_nao_encontrado: 'Loja não encontrada.',
+  canal_nao_encontrado: 'Conta não encontrada.',
   regra_nao_encontrada: 'Regra não encontrada (pode ter sido apagada).',
   // Manual (parte 2, P7): duas regras de assunto ativas para o mesmo
   // assunto/loja/caixa se contradizem — a tela mostra qual é a outra.
@@ -2343,11 +2343,11 @@ export function erroDaApi(e: any, padrao = 'Algo deu errado'): { texto: string; 
 // atende. A frase diz o que fazer; o código cru fica no title do balão.
 const ERROS_ENVIO: [RegExp, string][] = [
   [/sem_pergunta_pendente/, 'Essa pergunta já foi respondida (ou apagada) no Mercado Livre — não há pergunta esperando resposta.'],
-  [/token_http_40[13]|token_nao_renovou|sem_refresh_token|sem_escopo|invalid_access_token|error_auth|HTTP 40[13]\b/i, 'A plataforma recusou o acesso da loja — ela precisa ser reconectada em Integrações.'],
-  [/cliente_indisponivel/, 'Não consegui usar a integração da loja agora — tente de novo em instantes.'],
+  [/token_http_40[13]|token_nao_renovou|sem_refresh_token|sem_escopo|invalid_access_token|error_auth|HTTP 40[13]\b/i, 'A plataforma recusou o acesso da conta — ela precisa ser reconectada em Integrações.'],
+  [/cliente_indisponivel/, 'Não consegui usar a integração da conta agora — tente de novo em instantes.'],
   [/caixa_nao_configurada/, 'A caixa de e-mail da Amazon não está configurada no servidor — responda pelo Seller Central.'],
   [/sem_endereco_de_retransmissao/, 'Falta o endereço da Amazon para responder este comprador — responda pelo Seller Central.'],
-  [/sem_comprador|sem_seller_id/, 'Faltou o dado do comprador ou da loja para responder — responda pela plataforma.'],
+  [/sem_comprador|sem_seller_id/, 'Faltou o dado do comprador ou da conta para responder — responda pela plataforma.'],
   [/sem_conexao/, 'Sem conexão com a plataforma — a mensagem não saiu. Tente de novo.'],
   [/texto_vazio|envio_invalido|email_invalido/, 'A plataforma não aceitou o texto como estava.'],
   [/envio_interrompido/, 'O envio foi interrompido no meio (o servidor reiniciou).'],

@@ -289,7 +289,7 @@ watch(emConflito, (n) => {
 })
 
 function alcance(r: Pick<Regra, 'plataforma' | 'canal'>) {
-  if (!r.plataforma) return 'todas as lojas'
+  if (!r.plataforma) return 'todas as contas'
   const p = plataformaInfo(r.plataforma).nome
   return r.canal ? `${p} · ${canalLabel(r.canal)}` : p
 }
@@ -825,7 +825,7 @@ async function apagar(r: Regra) {
                     @click="verRegra(o.id)"
                   >{{ o.numero ? `#${o.numero}` : 'outra regra' }} ({{ o.quando }})</button>
                 </template>
-                <span class="text-red-700/80 dark:text-red-300/80">— o agente não sabe qual seguir; desative uma ou mude o assunto/loja/caixa.</span>
+                <span class="text-red-700/80 dark:text-red-300/80">— o agente não sabe qual seguir; desative uma ou mude o assunto/conta/caixa.</span>
               </div>
               <div class="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
                 <span class="rounded-full bg-muted px-2 py-0.5 text-foreground">{{ alcance(r) }}</span>
@@ -904,7 +904,7 @@ async function apagar(r: Regra) {
             <span class="block text-[11px] font-medium text-muted-foreground">Vale para</span>
             <div class="flex gap-1.5">
               <select v-model="novoFato.vale" class="h-9 min-w-0 flex-1 rounded-md border bg-background px-2 text-sm" aria-label="o fato vale para">
-                <option value="global">tudo (todas as lojas)</option>
+                <option value="global">tudo (todas as contas)</option>
                 <option value="plataforma">uma plataforma</option>
                 <option value="marca">uma marca</option>
               </select>

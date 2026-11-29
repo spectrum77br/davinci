@@ -87,7 +87,7 @@ export function frasePedidoSugerido(c: Pick<Chamado, 'pedido_citado' | 'pedido_s
   if (!c.pedido_citado) return ''
   if (!s || !s.achado) return `Pedido citado no formulário: ${c.pedido_citado} (não achado no Bling)`
   const partes = s.pedidos.map((p) => {
-    const nums = [p.numero_bling && `Bling ${p.numero_bling}`, p.numero_loja && p.numero_loja !== p.numero_bling && `loja ${p.numero_loja}`].filter(Boolean).join(' / ')
+    const nums = [p.numero_bling && `Bling ${p.numero_bling}`, p.numero_loja && p.numero_loja !== p.numero_bling && `plataforma ${p.numero_loja}`].filter(Boolean).join(' / ')
     const conf = p.confere === true ? 'o nome confere' : p.confere === false ? 'OUTRO nome: confira antes de ligar' : 'sem nome para conferir'
     return `${nums} (${conf})`
   })

@@ -168,7 +168,7 @@ export function leituraAgCancelamento(ag: AgCancelamento): LeituraAgCancelamento
     troca = TROCA_NAO
   } else if (codigo === 'margem_reprovada') {
     if (ag.fala_cancelamento) {
-      frase = 'Reprovado por pessoa na aba Margem: cancelamento decidido pela loja'
+      frase = 'Reprovado por pessoa na aba Margem: cancelamento decidido pela conta'
     } else {
       // Sem decisão de pessoa registrada: o robô reavalia e pode soltar.
       tom = 'ambar'

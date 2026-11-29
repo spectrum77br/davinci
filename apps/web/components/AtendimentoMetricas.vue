@@ -175,7 +175,7 @@ export function gruposDaLista(m: MetricasEquipes | null | undefined): Grupo[] {
   if (sem && sem.lojas && (sem.respostas || sem.decisoes || sem.respondidas)) {
     grupos.push({ chave: 'sem', nome: 'Sem equipe', lojas: sem.lojas, numeros: sem })
   }
-  grupos.push({ chave: 'todas', nome: 'Todas as lojas', lojas: m.lojas.length, numeros: m.total, total: true })
+  grupos.push({ chave: 'todas', nome: 'Todas as contas', lojas: m.lojas.length, numeros: m.total, total: true })
   return grupos
 }
 </script>
@@ -341,7 +341,7 @@ function tempo(min: number | null | undefined) {
       <section v-if="equipes" class="space-y-2" data-equipes>
         <div class="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
           <h3 class="text-sm font-semibold">Por equipe</h3>
-          <span class="text-xs text-muted-foreground">Clique na equipe para ver as lojas. Tempo médio = da primeira mensagem escrita do comprador até a resposta de verdade da loja (pessoa ou IA) ou o "Não precisa de resposta", na média das esperas respondidas — o cartão do produto e o "ok/obrigado" sozinhos não abrem espera; robô, campanha e o recibo da foto não são resposta. Aprovação = das decisões da equipe sobre a sugestão da IA, quantas a aprovaram (o assunto sai sozinho com 75%; 85% nos sensíveis).</span>
+          <span class="text-xs text-muted-foreground">Clique na equipe para ver as contas. Tempo médio = da primeira mensagem escrita do comprador até a resposta de verdade da loja (pessoa ou IA) ou o "Não precisa de resposta", na média das esperas respondidas — o cartão do produto e o "ok/obrigado" sozinhos não abrem espera; robô, campanha e o recibo da foto não são resposta. Aprovação = das decisões da equipe sobre a sugestão da IA, quantas a aprovaram (o assunto sai sozinho com 75%; 85% nos sensíveis).</span>
         </div>
         <div class="overflow-x-auto rounded-lg border">
           <table class="w-full min-w-[620px] text-xs">
@@ -350,7 +350,7 @@ function tempo(min: number | null | undefined) {
                 <th class="px-3 py-2 font-semibold">Equipe</th>
                 <th class="px-2 py-2 text-right font-semibold" title="das respostas das lojas no chat, quantas a IA mandou sozinha">Saiu sozinho</th>
                 <th class="px-2 py-2 text-right font-semibold" title="da primeira mensagem escrita do comprador até a resposta de verdade da loja, na média das esperas respondidas">Tempo médio</th>
-                <th class="px-2 py-2 text-right font-semibold" title="respondidas dentro do prazo da loja, sobre as respondidas e as que venceram sem resposta (Amazon cobra 90% em 24 h)">No prazo</th>
+                <th class="px-2 py-2 text-right font-semibold" title="respondidas dentro do prazo da conta, sobre as respondidas e as que venceram sem resposta (Amazon cobra 90% em 24 h)">No prazo</th>
                 <th class="px-3 py-2 text-right font-semibold" title="das decisões da equipe sobre a sugestão da IA, quantas a aprovaram (igual ou só a forma)">Aprovação da IA</th>
               </tr>
             </thead>
@@ -360,7 +360,7 @@ function tempo(min: number | null | undefined) {
                   <button type="button" class="flex items-center gap-1.5 text-left" :aria-expanded="aberta(g.chave)" @click.stop="alternar(g.chave)">
                     <ChevronRight class="size-3.5 shrink-0 text-muted-foreground transition-transform" :class="aberta(g.chave) ? 'rotate-90' : ''" />
                     <span class="font-semibold">{{ g.nome }}</span>
-                    <span class="text-muted-foreground">{{ g.lojas }} loja{{ g.lojas === 1 ? '' : 's' }}</span>
+                    <span class="text-muted-foreground">{{ g.lojas }} conta{{ g.lojas === 1 ? '' : 's' }}</span>
                   </button>
                 </td>
                 <td class="px-2 py-2 text-right tabular-nums">
@@ -389,32 +389,32 @@ function tempo(min: number | null | undefined) {
                   <td class="px-3 py-1.5 text-right tabular-nums" :class="corAprovacao(aprovacao(l))" :title="`${l.acertos} de ${l.decisoes} decisões`">{{ pctAprovacao(aprovacao(l)) }}</td>
                 </tr>
                 <tr v-if="!lojasDe(g.chave).length">
-                  <td colspan="5" class="py-3 pl-9 text-muted-foreground">Nenhuma loja com movimento no período.</td>
+                  <td colspan="5" class="py-3 pl-9 text-muted-foreground">Nenhuma conta com movimento no período.</td>
                 </tr>
               </template>
             </tbody>
           </table>
         </div>
-        <p v-if="!equipes.equipes.length" class="text-xs text-muted-foreground">Nenhuma equipe (Londres, Israel, Marrocos) com lojas marcadas ainda (Usuários › Lojas no atendimento).</p>
+        <p v-if="!equipes.equipes.length" class="text-xs text-muted-foreground">Nenhuma equipe (Londres, Israel, Marrocos) com contas marcadas ainda (Usuários › Contas no atendimento).</p>
       </section>
     </template>
 
     <!-- quem não é admin: a tabela das lojas de sempre (o tempo de resposta, no escopo dele) -->
     <section v-else-if="lojas" class="space-y-2" data-lojas-tempo>
       <div class="flex flex-wrap items-baseline gap-2">
-        <h3 class="text-sm font-semibold">Por loja</h3>
+        <h3 class="text-sm font-semibold">Por conta</h3>
         <span class="text-xs text-muted-foreground">{{ totais.recebidas }} vez(es) em que o comprador esperou resposta · {{ totais.respondidas }} respondida(s). Uma "vez" junta as mensagens seguidas do comprador até a loja responder — a mesma conversa pode contar mais de uma. Tempo = da primeira mensagem escrita dessas até a primeira resposta de verdade da loja (pelo DaVinci ou por fora) ou o "Não precisa de resposta". O cartão do produto ou do pedido e o "ok/obrigado" sozinhos não abrem espera. Mensagem automática não é resposta: o robô e as campanhas do Duoke (inclusive o "já segue nossa loja" e a figurinha da campanha), os cartões que a própria Shopee põe na conversa (cupom, logística, pedido de avaliação), o que o DaVinci manda sozinho (senha da devolução) e o recibo da foto ("a equipe analisa e responde por aqui") não contam. Conversa fechada ou bloqueada não fica vencida; avaliação, reclamação, comentário e carrinho não entram.</span>
       </div>
       <div class="overflow-x-auto rounded-lg border">
         <table class="w-full min-w-[720px] text-xs">
           <thead class="bg-muted/40 text-[11px] text-muted-foreground">
             <tr class="text-left">
-              <th class="px-3 py-2 font-semibold">Loja</th>
+              <th class="px-3 py-2 font-semibold">Conta</th>
               <th class="px-2 py-2 text-right font-semibold" title="vezes em que o comprador falou e ficou esperando resposta (não é número de conversas: uma conversa com 3 idas e vindas conta 3)">Esperas</th>
               <th class="px-2 py-2 text-right font-semibold" title="dessas vezes, quantas a loja já respondeu">Respondidas</th>
               <th class="px-2 py-2 text-right font-semibold" title="metade das esperas foi respondida em até este tempo">Tempo típico</th>
               <th class="px-2 py-2 text-right font-semibold" title="9 em cada 10 esperas foram respondidas em até este tempo">9 em 10 até</th>
-              <th class="px-3 py-2 text-right font-semibold" title="respondidas dentro do prazo da loja, sobre as respondidas e as que venceram sem resposta (Amazon cobra 90% em 24 h)">No prazo</th>
+              <th class="px-3 py-2 text-right font-semibold" title="respondidas dentro do prazo da conta, sobre as respondidas e as que venceram sem resposta (Amazon cobra 90% em 24 h)">No prazo</th>
             </tr>
           </thead>
           <tbody class="divide-y">

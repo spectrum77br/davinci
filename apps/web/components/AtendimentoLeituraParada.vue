@@ -69,7 +69,7 @@ function linha(l: LeituraParada): string {
           class="ml-auto shrink-0 font-medium text-red-700 underline hover:text-red-900 dark:text-red-300 dark:hover:text-red-100"
           data-leitura-parada-link
           @click="emit('abrir-lojas')"
-        >ver em Lojas e modo</button>
+        >ver em Contas e modo</button>
       </div>
     </div>
     <ul v-if="aberta" class="mt-1 space-y-0.5 pl-6">

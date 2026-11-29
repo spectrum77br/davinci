@@ -338,8 +338,8 @@ async function atualizar(pedido: string) {
     }
     if (r?.atualizado) toasts.success('Pedido atualizado da plataforma')
     else if (r?.motivo === 'recente') toasts.info('Pedido atualizado há pouco', 'Espere um minuto para buscar de novo.')
-    else if (r?.motivo === 'limite') toasts.info('Muitas atualizações desta loja agora', 'Para não sobrecarregar a API da loja, tente de novo em 1 minuto.')
-    else if (r?.motivo === 'falhou') toasts.warning('Não consegui falar com a loja agora', 'O cartão continua com o que já tinha — tente de novo em instantes.')
+    else if (r?.motivo === 'limite') toasts.info('Muitas atualizações desta conta agora', 'Para não sobrecarregar a API da conta, tente de novo em 1 minuto.')
+    else if (r?.motivo === 'falhou') toasts.warning('Não consegui falar com a conta agora', 'O cartão continua com o que já tinha — tente de novo em instantes.')
     else toasts.warning('A plataforma não devolveu o pedido agora', 'O cartão continua com o que já tinha — tente de novo em instantes.')
   } catch (e: any) {
     const er = erroDaApi(e, 'Não consegui atualizar o pedido')

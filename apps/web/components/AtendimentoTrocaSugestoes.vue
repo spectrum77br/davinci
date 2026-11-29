@@ -203,8 +203,8 @@ export function urlOferta(numero: string): string {
 // `OfertaEnvioOut.motivo`; o `texto_motivo` do backend vem primeiro).
 export const MOTIVO_OFERTA: Record<string, string> = {
   envio_desligado: 'o envio pelo DaVinci está desligado — copie a oferta e mande pelo Duoke',
-  canal_nao_envia: 'a loja está num modo que não envia pelo DaVinci (Lojas e modo) — copie a oferta',
-  sem_conversa: 'o pedido não tem conversa no DaVinci — copie a oferta e mande pela central da loja',
+  canal_nao_envia: 'a conta está num modo que não envia pelo DaVinci (Contas e modo) — copie a oferta',
+  sem_conversa: 'o pedido não tem conversa no DaVinci — copie a oferta e mande pela central da conta',
   troca_desligada: 'a troca de produto está desligada',
   pedido_fora_do_piloto: 'o pedido não está na lista piloto da troca',
   motivo_nao_permite: 'só o pedido em falta de estoque recebe oferta de troca',
@@ -251,8 +251,8 @@ export const OFERTA_A_CONFERIR = 'A plataforma não confirmou: a oferta pode ter
 // ─── a foto do modelo (03/11/2026) ─────────────────────────────────────────
 // De onde veio a foto (`FotoTrocaOut.origem`, troca_foto.ORIGENS).
 export const ORIGEM_FOTO: Record<string, string> = {
-  loja: 'foto do anúncio desta loja',
-  outra_loja: 'foto do anúncio de outra loja',
+  loja: 'foto do anúncio desta conta',
+  outra_loja: 'foto do anúncio de outra conta',
   catalogo: 'foto do catálogo',
 }
 export const SEM_FOTO = 'Sem foto do modelo no DaVinci: a oferta vai só com o texto.'

@@ -79,7 +79,7 @@ export type EdicaoPasta = { plataforma: string; finalidade: string; ignorar: boo
 
 // `mail_folders.ler` (regras.LER_*): o que a ponte faz com a pasta.
 export const LER: Record<string, { rotulo: string; dica: string; cls: string }> = {
-  corpo: { rotulo: 'lê o corpo', dica: 'o e-mail entra no Atendimento, na conversa da loja', cls: 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-300' },
+  corpo: { rotulo: 'lê o corpo', dica: 'o e-mail entra no Atendimento, na conversa da conta', cls: 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-300' },
   so_contar: { rotulo: 'só conta', dica: 'o e-mail só é contado: o texto não entra no Atendimento', cls: 'bg-amber-500/15 text-amber-800 dark:text-amber-300' },
   nao: { rotulo: 'não lê', dica: 'a pasta fica de fora', cls: 'bg-muted text-muted-foreground' },
 }
@@ -106,7 +106,7 @@ export const RELER_DIAS = 7
 // mail_atendimento/constantes.py; '' = sem categoria). A ordem da tela.
 export const CATEGORIAS: { value: string; label: string; dica: string; cls: string }[] = [
   { value: '', label: 'Sem categoria', dica: 'não liga: o e-mail novo fica guardado, sem o texto no DaVinci, até alguém escolher a categoria (aí os guardados dos últimos dias ligam também); a resposta num fio (ou protocolo do site) que a equipe já atende liga como hoje', cls: 'bg-muted text-muted-foreground' },
-  { value: 'site', label: 'Site (como hoje)', dica: 'liga exatamente como antes de 21/10: o chamado do site pelo protocolo e a conversa na aba E-mail (a loja pelo endereço, o tipo pelo conteúdo); as pastas dos sites Uranyx e Charlots já vêm assim — as outras pastas seguem o padrão novo', cls: 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-300' },
+  { value: 'site', label: 'Site (como hoje)', dica: 'liga exatamente como antes de 21/10: o chamado do site pelo protocolo e a conversa na aba E-mail (a conta pelo endereço, o tipo pelo conteúdo); as pastas dos sites Uranyx e Charlots já vêm assim — as outras pastas seguem o padrão novo', cls: 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-300' },
   { value: 'venda', label: 'Venda', dica: 'cada e-mail vai para a conversa de e-mail daquela venda, pelo nº do pedido (criada se ainda não existe, mesmo antes de o pedido chegar ao Bling); no chat da venda, pelo botão "E-mails"', cls: 'bg-primary/10 text-primary' },
   { value: 'informativo', label: 'Informativo', dica: 'não abre conversa: a pasta vira um item em E-mail › Informativos, com uma linha por e-mail', cls: 'bg-violet-500/15 text-violet-700 dark:text-violet-300' },
   { value: 'chamado', label: 'Chamado (Pós-venda)', dica: 'o e-mail entra no chamado do pedido em Pós-venda › Chamados (só no chamado que já existe; sem chamado, fica guardado para ligar à mão)', cls: 'bg-teal-500/15 text-teal-800 dark:text-teal-300' },
@@ -140,7 +140,7 @@ export function notaDaTravada(p: Pick<PastaEmail, 'nome' | 'finalidade' | 'tipo'
   if (p.tipo === 'marcador') return { nome: p.nome, nota: 'marcador do Tuta: sem categoria' }
   const chave = (p.nome || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().split(/\s+/).filter(Boolean).join(' ')
   const nome = p.finalidade === 'entrada' ? 'Entrada' : p.finalidade === 'enviados' ? 'Enviados' : NOME_DO_SISTEMA[chave] || p.nome
-  if (nome === 'Entrada') return { nome, nota: 'a Entrada liga como hoje (a loja pelo endereço, o tipo pelo conteúdo)' }
+  if (nome === 'Entrada') return { nome, nota: 'a Entrada liga como hoje (a conta pelo endereço, o tipo pelo conteúdo)' }
   if (nome === 'Enviados') return { nome, nota: 'os Enviados ligam como hoje (a volta das nossas respostas)' }
   return { nome, nota: `${nome} do sistema: sem categoria, fica como hoje` }
 }
@@ -406,7 +406,7 @@ watch(() => nova.tipo, () => { nova.valor = '' })
   <div class="space-y-4 text-xs" data-mail-pastas>
     <div class="flex flex-wrap items-start gap-2 text-muted-foreground">
       <p class="min-w-0 flex-1" data-pastas-explicacao>
-        A Entrada e os Enviados ligam como hoje (a loja pelo endereço, o tipo pelo conteúdo). Nas pastas criadas, quem liga é a <b>categoria</b> escolhida aqui: sem categoria, o e-mail novo fica guardado sem ligar (a resposta num fio que a equipe já atende liga como hoje); "Site (como hoje)" faz a pasta ligar exatamente como antes — as pastas dos sites Uranyx e Charlots já vêm assim.
+        A Entrada e os Enviados ligam como hoje (a conta pelo endereço, o tipo pelo conteúdo). Nas pastas criadas, quem liga é a <b>categoria</b> escolhida aqui: sem categoria, o e-mail novo fica guardado sem ligar (a resposta num fio que a equipe já atende liga como hoje); "Site (como hoje)" faz a pasta ligar exatamente como antes — as pastas dos sites Uranyx e Charlots já vêm assim.
         As palavras dizem a plataforma (a última palavra: "vendas <b>ml</b>") e sugerem a categoria; a escolha à mão de uma pasta vale mais que as palavras.
         <template v-if="!isAdmin"> Só admin muda — aqui você só vê.</template>
       </p>

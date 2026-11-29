@@ -252,7 +252,7 @@ function escolher(chip: GrupoCaixa | null) {
 }
 function titulo(chip: ChipPlataforma): string {
   const partes = [`Só ${chip.nome}: ${chip.aguardando} ${textoDoNumero(campo.value)}`]
-  if (chipAtivo(chip, filtros.value) && !soAPlataforma(filtros.value)) partes.push(`Uma loja escolhida na barra — clique para ver todas as lojas ${chip.nome}`)
+  if (chipAtivo(chip, filtros.value) && !soAPlataforma(filtros.value)) partes.push(`Uma conta escolhida na barra — clique para ver todas as contas ${chip.nome}`)
   return partes.join('\n')
 }
 </script>

@@ -218,17 +218,17 @@ async function principal() {
     const poofy = POR_LOJA[1]
     assert.deepEqual(LJ.motivosDaCaixaVazia(envio, poofy), [
       'A pasta “envio” ainda não está configurada: a ponte só conta os e-mails dela (E-mail › Pastas).',
-      'Nenhum e-mail ligado a esta loja — o endereço/alias da loja não está na ponte (Cadastros › Lojas, campo e-mail).',
+      'Nenhum e-mail ligado a esta conta — o endereço/alias da conta não está na ponte (Cadastros › Contas, campo e-mail).',
     ])
-    assert.deepEqual(LJ.motivosDaCaixaVazia(prob, atv), ['Nenhum e-mail nesta pasta nos últimos 30 dias (a loja recebeu 300 em outras pastas).'])
-    assert.deepEqual(LJ.motivosDaCaixaVazia(prob, { ...atv, emails_30d: 0 }, 7), ['Nenhum e-mail ligado a esta loja nos últimos 7 dias.'])
-    assert.deepEqual(LJ.motivosDaCaixaVazia(prob, POR_LOJA[4]), ['Nenhum e-mail ligado a esta loja — o e-mail do cadastro não está em nenhuma caixa do Tuta lida pela ponte.'])
+    assert.deepEqual(LJ.motivosDaCaixaVazia(prob, atv), ['Nenhum e-mail nesta pasta nos últimos 30 dias (a conta recebeu 300 em outras pastas).'])
+    assert.deepEqual(LJ.motivosDaCaixaVazia(prob, { ...atv, emails_30d: 0 }, 7), ['Nenhum e-mail ligado a esta conta nos últimos 7 dias.'])
+    assert.deepEqual(LJ.motivosDaCaixaVazia(prob, POR_LOJA[4]), ['Nenhum e-mail ligado a esta conta — o e-mail do cadastro não está em nenhuma caixa do Tuta lida pela ponte.'])
     assert.deepEqual(LJ.motivosDaCaixaVazia(prob, { integration_id: 'x', alias: null, grupos: {} }), ['Nenhum e-mail nesta pasta nos últimos 30 dias.'])
     assert.deepEqual(LJ.motivosDaCaixaVazia({ ...prob, status: 'sem_categoria' }, atv).length, 1)
     assert.match(LJ.motivosDaCaixaVazia({ ...prob, status: 'outra_categoria' }, atv)[0], /é de Chamado/)
-    assert.equal(LJ.tituloDoAmpliavel(atv, 'ATV', false, GRUPOS), 'Mostrar os e-mails da loja ATV (Problemas 31 · Envios 0 · Devolução 4 · Informativo 0)')
+    assert.equal(LJ.tituloDoAmpliavel(atv, 'ATV', false, GRUPOS), 'Mostrar os e-mails da conta ATV (Problemas 31 · Envios 0 · Devolução 4 · Informativo 0)')
     assert.match(LJ.tituloDoAmpliavel(atv, 'ATV', true, GRUPOS), /^Esconder/)
-    assert.equal(LJ.tituloDoGrupo(atv, prob, 'ATV'), 'Problemas · ATV: 31 e-mail(s) nos últimos 30 dias · 2 esperando resposta\nAbre a lista da loja aqui na Caixa')
+    assert.equal(LJ.tituloDoGrupo(atv, prob, 'ATV'), 'Problemas · ATV: 31 e-mail(s) nos últimos 30 dias · 2 esperando resposta\nAbre a lista da conta aqui na Caixa')
     assert.match(LJ.tituloDoGrupo(poofy, envio, 'Poofy'), /0 e-mail\(s\)[\s\S]*ainda não está configurada[\s\S]*não está na ponte/)
     // O clique: a loja (integração OU ficha, nunca as duas) e o grupo.
     assert.deepEqual(LJ.escolhaDoEmail(linha({ integration_id: 'i-sh', plataforma: 'shopee', conta: 'ATV' }), atv, 'problemas'), { chave: 'i-sh', integration_id: 'i-sh', store_info_id: '', plataforma: 'shopee', conta: 'ATV', grupo: 'problemas' })
@@ -274,7 +274,7 @@ async function principal() {
     // Com os números: a seta em TODA loja (mesmo sem e-mail) — nunca no site.
     let html = await renderizarBarra(com())
     assert.deepEqual([...html.matchAll(/data-ampliar-emails="([^"]+)"/g)].map((m) => m[1]).sort(), ['i-ml', 'i-sh', 'i-sh2', 'semid:temu:Eron', 'semid:temu:barbosa'])
-    assert.match(html, /aria-expanded="false" aria-label="Mostrar os e-mails da loja ATV \(Problemas 31 · Envios 0 · Devolução 4 · Informativo 0\)"/)
+    assert.match(html, /aria-expanded="false" aria-label="Mostrar os e-mails da conta ATV \(Problemas 31 · Envios 0 · Devolução 4 · Informativo 0\)"/)
     assert.doesNotMatch(html, /aria-controls="emails-loja-i-sh"/, 'fechada: o aria-controls não aponta para o que não existe')
     assert.match((html.match(/<button[^>]*data-ampliar-emails="i-sh"[^>]*>/) || [''])[0], /focus-visible:ring-2/)
     assert.doesNotMatch(html, /data-emails-loja=/, 'fechada: sem as caixas')
@@ -285,7 +285,7 @@ async function principal() {
     assert.deepEqual([...html.matchAll(/data-so-email="([^"]+)"/g)].map((m) => m[1]).sort(), ['email:f:f-eron1', 'email:f:f-luno'])
     const luno = (html.match(/<button[^>]*data-so-email="email:f:f-luno"[\s\S]*?<\/button>/) || [''])[0]
     assert.match(luno, /aria-expanded="false"/)
-    assert.match(luno, /title="Shopee · luno\nSem chat no DaVinci \(a loja não tem integração ligada\): o clique mostra as pastas de e-mail dela\."/)
+    assert.match(luno, /title="Shopee · luno\nSem chat no DaVinci \(a conta não tem integração ligada\): o clique mostra as pastas de e-mail dela\."/)
     assert.match(luno, />luno<\/span>[\s\S]*data-icone="ChevronRight"/)
     assert.doesNotMatch(luno, /aria-pressed|bg-red-500|text-muted-foreground|data-icone="Mail"/)
     const shopee = html.slice(html.indexOf('data-grupo="shopee"'), html.indexOf('data-grupo="ml"'))
@@ -293,7 +293,7 @@ async function principal() {
     // Aberta: as quatro caixas, na ordem da API, com o número; a bolinha só onde há e-mail esperando.
     html = await renderizarBarra(com({ emailsAbertos: ['i-sh'] }))
     assert.match(html, /aria-expanded="true" aria-controls="emails-loja-i-sh"/)
-    const grupo = (html.match(/<div id="emails-loja-i-sh" role="group" aria-label="E-mails da loja ATV"[\s\S]*?<\/div>/) || [''])[0]
+    const grupo = (html.match(/<div id="emails-loja-i-sh" role="group" aria-label="E-mails da conta ATV"[\s\S]*?<\/div>/) || [''])[0]
     assert.ok(grupo, 'as caixas embaixo da loja')
     const caixas = [...grupo.matchAll(/data-email-grupo="([^"]+)"[^>]*>([\s\S]*?)<\/button>/g)].map((m) => [m[1], m[2].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()])
     assert.deepEqual(caixas, [['problemas', 'Problemas 2 31'], ['envios', 'Envios 0'], ['devolucao', 'Devolução 4'], ['informativo', 'Informativo 0']])
@@ -304,7 +304,7 @@ async function principal() {
     html = await renderizarBarra(com({ emailsAbertos: ['i-sh', 'i-ml'], gruposAbertos: ['i-sh|devolucao', 'i-ml|envios'] }))
     assert.match(html, /aria-expanded="true" aria-controls="emails-loja-i-sh-devolucao"[^>]*data-email-grupo="devolucao"/)
     assert.deepEqual([...html.matchAll(/data-stub-caixa="([^"]+)" data-total="([^"]+)"/g)].map((m) => [m[1], m[2]]), [['devolucao', '4'], ['envios', '0']])
-    assert.match(html, /id="emails-loja-i-ml-envios"[^>]*>A pasta “envio” ainda não está configurada[^<]*\| Nenhum e-mail ligado a esta loja — o endereço\/alias da loja não está na ponte/)
+    assert.match(html, /id="emails-loja-i-ml-envios"[^>]*>A pasta “envio” ainda não está configurada[^<]*\| Nenhum e-mail ligado a esta conta — o endereço\/alias da conta não está na ponte/)
     // A escolha do dono é da API: com duas pastas, só elas.
     html = await renderizarBarra(com({ emailsAbertos: ['i-sh'], gruposEmail: GRUPOS.slice(0, 2) }))
     assert.deepEqual([...html.matchAll(/data-email-grupo="([^"]+)"/g)].map((m) => m[1]), ['problemas', 'envios'])
@@ -333,15 +333,15 @@ async function principal() {
     assert.doesNotMatch(await renderizarBarra({ ...base, numero: 'humano', emails: null }), /data-so-email|data-ampliar-emails/)
     // O modo "emails" (celular e tablet): as lojas (não o site), sem "Todas", sem números de chat.
     html = await renderizarBarra(com({ modo: 'emails', emailsAbertos: ['i-sh'] }))
-    assert.match(html, />E-mails das lojas</)
+    assert.match(html, />E-mails das contas</)
     assert.doesNotMatch(html, /data-lojas-todas|recolher a barra|Charlots|>71</)
-    assert.match(html, /title="Shopee · ATV\nO clique mostra os e-mails desta loja\."/)
+    assert.match(html, /title="Shopee · ATV\nO clique mostra os e-mails desta conta\."/)
     assert.match(html, /aria-expanded="true" aria-controls="emails-loja-i-sh"/)
     assert.match(html, /data-so-email="email:f:f-luno"/)
     assert.doesNotMatch(html, /data-ampliar-emails/, 'o clique na linha já abre')
     // Sem nenhuma loja: o vazio explica.
     html = await renderizarBarra({ ...base, resumo: { ...RESUMO, lojas: [] }, modo: 'emails', emails: [], gruposEmail: GRUPOS })
-    assert.match(html, /data-sem-emails-de-loja>\s*Nenhuma loja para mostrar agora\./)
+    assert.match(html, /data-sem-emails-de-loja>\s*Nenhuma conta para mostrar agora\./)
   }
 
 
@@ -372,7 +372,7 @@ async function principal() {
     assert.equal(LJ.tituloDoAmpliavel(e, 'Charlots', false, LJ.gruposDoSite(SITES[0])), 'Mostrar os e-mails do site Charlots (SAC 7 · Admin 2)')
     // O porquê da caixa vazia do site: a pasta primeiro; senão o endereço.
     const u = LJ.emailsDoSite(SITES[1])
-    assert.deepEqual(LJ.motivosDaCaixaVazia(LJ.gruposDoSite(SITES[1])[0], u, 30), ['A pasta “*uranyx” está sem categoria: a ponte guarda os e-mails dela sem ligar à loja (E-mail › Pastas).'])
+    assert.deepEqual(LJ.motivosDaCaixaVazia(LJ.gruposDoSite(SITES[1])[0], u, 30), ['A pasta “*uranyx” está sem categoria: a ponte guarda os e-mails dela sem ligar à conta (E-mail › Pastas).'])
     assert.deepEqual(LJ.motivosDaCaixaVazia(LJ.gruposDoSite(SITES[0])[1], { ...e, grupos: {} }, 30), ['Nenhum e-mail para o admin@ (nem para os outros endereços) do site nos últimos 30 dias.'])
     assert.deepEqual(LJ.motivosDaCaixaVazia(LJ.gruposDoSite(SITES[0])[0], { ...e, grupos: {} }, 30), ['Nenhum e-mail para o sac@ do site nos últimos 30 dias.'])
     // A rota da lista: o site no lugar da loja.
@@ -413,7 +413,7 @@ async function principal() {
     assert.doesNotMatch(await renderizarBarra({ ...base, emails: null, sitesEmail: SITES, numero: 'humano' }), /data-ampliar-emails/)
     // O celular (modo "emails"): o site entra com as caixas dele.
     html = await renderizarBarra({ ...base, sitesEmail: SITES, modo: 'emails' })
-    assert.match(html, /Site · Charlots\nO clique mostra os e-mails desta loja\./)
+    assert.match(html, /Site · Charlots\nO clique mostra os e-mails desta conta\./)
 
     // O clique (setup de verdade): a caixa do site manda o site, não a loja; o clique na linha filtra o chat como sempre.
     const b = montar('../components/AtendimentoLojas.vue', { ...base, sitesEmail: SITES, emailsAbertos: [], gruposAbertos: [] })
@@ -576,10 +576,10 @@ async function principal() {
     await esperar()
     assert.equal(m.chamadas.length, 2)
     // Vazia: o porquê (da barra).
-    const vazia = montar('../components/AtendimentoLojaGrupoEmails.vue', { escolha, total: 0, motivos: ['A pasta “devoluçoes” ainda não está configurada.', 'Nenhum e-mail ligado a esta loja.'] }, { respostas: { [URL_CAIXA]: { itens: [], proximo: null } } })
+    const vazia = montar('../components/AtendimentoLojaGrupoEmails.vue', { escolha, total: 0, motivos: ['A pasta “devoluçoes” ainda não está configurada.', 'Nenhum e-mail ligado a esta conta.'] }, { respostas: { [URL_CAIXA]: { itens: [], proximo: null } } })
     await vazia.montar()
     html = await vazia.html()
-    assert.match(html, /data-caixa-vazia><p>A pasta “devoluçoes” ainda não está configurada\.<\/p><p>Nenhum e-mail ligado a esta loja\.<\/p>/)
+    assert.match(html, /data-caixa-vazia><p>A pasta “devoluçoes” ainda não está configurada\.<\/p><p>Nenhum e-mail ligado a esta conta\.<\/p>/)
     assert.doesNotMatch(html, /data-ver-todos/)
     // Sem loja: nem pergunta.
     const semLoja = montar('../components/AtendimentoLojaGrupoEmails.vue', { escolha: { ...escolha, integration_id: '' }, motivos: [] }, { respostas: {} })
@@ -653,7 +653,7 @@ async function principal() {
     const sem = montar('../components/AtendimentoLojaEmails.vue', { escolha: { ...escolha, integration_id: '' }, grupos: GRUPOS }, { respostas })
     await sem.montar()
     assert.deepEqual(sem.chamadas, [])
-    assert.match(await sem.html(), /role="alert">Esta loja não tem como filtrar os e-mails\./)
+    assert.match(await sem.html(), /role="alert">Esta conta não tem como filtrar os e-mails\./)
   }
 
   // ------------------------------------------------ o e-mail da loja na área principal (setup de verdade)
@@ -1234,7 +1234,7 @@ async function principal() {
   {
     const naCaixa = montar('../components/AtendimentoEmailConversaBarra.vue', { conversa: null, podeMexer: false, naCaixa: true })
     let html = await naCaixa.html()
-    assert.match(html, /E-mail da loja, aberto pela barra de lojas: fica fora da lista e dos números do chat\./)
+    assert.match(html, /E-mail da conta, aberto pela barra de contas: fica fora da lista e dos números do chat\./)
     assert.match(html, /voltar aos e-mails/)
     // Sem a lista da loja (quem não é admin, pelo link do chat): fechar o e-mail e voltar ao chat.
     const avulsa = montar('../components/AtendimentoEmailConversaBarra.vue', { conversa: null, podeMexer: false, naCaixa: true, semLista: true, comChat: true })

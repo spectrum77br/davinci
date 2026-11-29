@@ -351,7 +351,7 @@ async function principal() {
     // A falha não é erro: os mesmos avisos do botão de hoje.
     respostas[`${BASE}/OUTRO77/atualizar`] = { retrato: null, item: null, atualizado: false, motivo: 'limite' }
     await m.estado.atualizar('OUTRO77')
-    assert.deepEqual(m.avisos.at(-1), ['info', 'Muitas atualizações desta loja agora'])
+    assert.deepEqual(m.avisos.at(-1), ['info', 'Muitas atualizações desta conta agora'])
 
     // Sem poder atualizar (TikTok, leitura desligada, só leitura), sem botão.
     const sem = montar(REL, { ...props, podeAtualizar: false }, { respostas: resposta([indice()]), filhos })

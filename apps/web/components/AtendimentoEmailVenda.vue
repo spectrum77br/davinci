@@ -244,7 +244,7 @@ defineExpose({ carregar })
       <Loader2 v-else-if="carregando" class="ml-auto size-3.5 animate-spin text-muted-foreground" />
     </div>
     <div v-if="erro && !dados" class="text-[11px] text-muted-foreground">Não consegui ler os e-mails da venda agora.</div>
-    <div v-else-if="dados && !dados.caixas.length" class="text-[11px] text-muted-foreground">Nenhum e-mail das lojas ligado a esta venda.</div>
+    <div v-else-if="dados && !dados.caixas.length" class="text-[11px] text-muted-foreground">Nenhum e-mail das contas ligado a esta venda.</div>
     <ul v-else-if="dados" class="space-y-1">
       <li v-for="(c, i) in dados.caixas" :key="`${c.caixa}-${c.loja}-${i}`" class="rounded-md border px-2.5 py-1.5 text-xs" data-email-venda-caixa>
         <div class="flex flex-wrap items-center gap-1.5">

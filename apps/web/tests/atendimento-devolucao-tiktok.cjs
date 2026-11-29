@@ -173,7 +173,7 @@ async function principal() {
     assert.match(t, /Montante do reembolso -R\$ 131,57/)
     assert.match(h, /title="produto R\$\s122,96 \+ frete R\$\s8,61"/)
     assert.match(t, /Logística da volta 632881002 Jadlog BR 4PL/)
-    assert.match(t, /Frete da volta \(loja paga\) R\$ 32,56/)
+    assert.match(t, /Frete da volta \(pago pela conta\) R\$ 32,56/)
     assert.match(t, /Motivo O item chegou danificado\. Exemplo/)
     assert.match(t, /Pede Devolução \+ reembolso Restante 19 h( \d+ min)? até \d\d\/\d\d \d\d:\d\d/)
     // O histórico, na ordem, com as datas do Duoke.

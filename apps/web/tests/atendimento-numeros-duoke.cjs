@@ -175,7 +175,7 @@ async function renderizados() {
     .map((m) => [m[1].split('\n')[0], m[2].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()])
   html = await renderizar(lojasSfc, { resumo: RESUMO, filtros: filtros(), numero: 'nao_lidas_duoke' })
   assert.deepEqual(linhas(html), [
-    ['Todas as lojas — 10 mensagem(ns) não lida(s)', 'Todas 10'],
+    ['Todas as contas — 10 mensagem(ns) não lida(s)', 'Todas 10'],
     ['Shopee · Aguiar', 'Aguiar 1'],
     ['Shopee · ATV', 'ATV 5'],
     ['TikTok · Inova', 'Inova'],
@@ -190,18 +190,18 @@ async function renderizados() {
   assert.match(html, /data-grupo="shopee"[^>]*>[\s\S]*?>6<\/span>/)
   // Cortada na Shopee: "Todas · Shopee" com o número do Duoke da plataforma.
   html = await renderizar(lojasSfc, { resumo: RESUMO, filtros: filtros({ plataforma: 'shopee', plataforma_topo: 'shopee' }), numero: 'nao_lidas_duoke' })
-  assert.match(html, /title="Todas as lojas Shopee — 6 mensagem\(ns\) não lida\(s\)\n/)
+  assert.match(html, /title="Todas as contas Shopee — 6 mensagem\(ns\) não lida\(s\)\n/)
   assert.match(html, /Todas · Shopee<\/span><span[^>]*>6<\/span>/)
   // Recolhida: o title do grupo (a etiqueta curta) diz o mesmo.
   html = await renderizar(lojasSfc, { resumo: RESUMO, filtros: filtros(), numero: 'nao_lidas_duoke', recolhida: true })
-  assert.match(html, /title="Só Shopee: todas as lojas Shopee — 6 mensagem\(ns\) não lida\(s\)"/)
+  assert.match(html, /title="Só Shopee: todas as contas Shopee — 6 mensagem\(ns\) não lida\(s\)"/)
   // A API antiga: a bolinha cai no falta responder.
   html = await renderizar(lojasSfc, { resumo: ANTIGO, filtros: filtros(), numero: 'nao_lidas_duoke' })
   assert.deepEqual(linhas(html).slice(1, 3), [['Shopee · Aguiar', 'Aguiar 1'], ['Shopee · ATV', 'ATV 3']])
   // A Caixa Humano NÃO muda: a bolinha dela.
   html = await renderizar(lojasSfc, { resumo: RESUMO, filtros: filtros(), numero: 'humano' })
   assert.deepEqual(linhas(html).map((l) => l[1]), ['Todas 3', 'Aguiar', 'ATV 2', 'Inova', 'Poofy 1', 'Charlots'])
-  assert.match(html, /title="Todas as lojas — 3 esperando uma pessoa \(a IA não pode responder\)"/)
+  assert.match(html, /title="Todas as contas — 3 esperando uma pessoa \(a IA não pode responder\)"/)
   assert.doesNotMatch(html, /como no Duoke/, 'a Caixa Humano não fala do número do Duoke')
   // ...e o title da loja é o de sempre ("N conversa(s) esperando resposta").
   const tituloHumano = (html.match(/title="(Shopee · ATV[^"]*)"/) || [])[1] || ''

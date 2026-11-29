@@ -98,10 +98,10 @@ export function mudancasDaConfig(atual: ConfigCaixa, f: FormConfig): Record<stri
 // As perguntas antes de gravar o que muda o que a equipe vê ou o que sai.
 export function confirmacoesDaConfig(m: Record<string, unknown>, nomeDaCaixa: string): string[] {
   const out: string[] = []
-  if (m.ponte_ligada === true) out.push(`Ligar a ponte da caixa "${nomeDaCaixa}"? Os e-mails das lojas que chegarem DAQUI EM DIANTE entram no Atendimento (os antigos não).`)
-  if (m.visibilidade === 'empresa') out.push(`Passar "${nomeDaCaixa}" para caixa da EMPRESA? A equipe passa a ver os e-mails das lojas pelo Atendimento (a caixa completa continua restrita a administradores e leitores expressamente autorizados). Responder, ligar o envio, mexer nos endereços e trocar a chave do Mac por ela passam a exigir quem cuida do Atendimento — se o dono não cuida, perde isso — e o envio começa em MODO TESTE (só os endereços de teste recebem).`)
+  if (m.ponte_ligada === true) out.push(`Ligar a ponte da caixa "${nomeDaCaixa}"? Os e-mails das contas que chegarem DAQUI EM DIANTE entram no Atendimento (os antigos não).`)
+  if (m.visibilidade === 'empresa') out.push(`Passar "${nomeDaCaixa}" para caixa da EMPRESA? A equipe passa a ver os e-mails das contas pelo Atendimento (a caixa completa continua restrita a administradores e leitores expressamente autorizados). Responder, ligar o envio, mexer nos endereços e trocar a chave do Mac por ela passam a exigir quem cuida do Atendimento — se o dono não cuida, perde isso — e o envio começa em MODO TESTE (só os endereços de teste recebem).`)
   if (m.envio_modo === 'real') out.push(`Envio REAL em "${nomeDaCaixa}"? As respostas passam a ir para o cliente (sempre por clique de uma pessoa).`)
-  if (m.ponte_so_aliases_de_loja === false) out.push('Levar ao Atendimento TODOS os e-mails da caixa (não só os dos endereços de loja)?')
+  if (m.ponte_so_aliases_de_loja === false) out.push('Levar ao Atendimento TODOS os e-mails da caixa (não só os dos endereços de conta)?')
   return out
 }
 
@@ -113,8 +113,8 @@ export function aliasesRemovidos(antes: string[], depois: string[]): string[] {
 
 export const ERROS_CONFIG: Record<string, string> = {
   atendimento_permission_required: 'Só quem cuida do Atendimento pode mudar isso nesta caixa.',
-  so_o_dono_da_caixa: 'Caixa privada de outra pessoa: só o DONO dela passa para empresa, tira "só endereços de loja" ou puxa o corte para trás. Desligar a ponte, você pode.',
-  ponte_privada_so_aliases_de_loja: 'Caixa privada com a ponte ligada só leva os endereços de loja: deixe "só endereços de loja" marcado.',
+  so_o_dono_da_caixa: 'Caixa privada de outra pessoa: só o DONO dela passa para empresa, tira "só endereços de conta" ou puxa o corte para trás. Desligar a ponte, você pode.',
+  ponte_privada_so_aliases_de_loja: 'Caixa privada com a ponte ligada só leva os endereços de conta: deixe "só endereços de conta" marcado.',
   campo_nao_editavel: 'Este campo não se muda por aqui.',
   mailbox_not_found: 'Caixa não encontrada. Atualize.',
 }
@@ -247,16 +247,16 @@ async function salvarAliases() {
         Quem vê
         <select v-model="form.visibilidade" class="rounded border bg-background p-1.5" data-config-visibilidade>
           <option value="privada">privada — administradores e leitores autorizados</option>
-          <option value="empresa">da empresa — a equipe vê os e-mails das lojas pelo Atendimento</option>
+          <option value="empresa">da empresa — a equipe vê os e-mails das contas pelo Atendimento</option>
         </select>
       </label>
       <label class="flex items-start gap-2 text-xs">
         <input v-model="form.ponte_ligada" type="checkbox" class="mt-0.5" data-config-ponte />
-        <span>Levar ao Atendimento os e-mails das lojas (a ponte)<template v-if="config.ponte_ligada && config.ponte_desde"> — ligada desde {{ fmtDataHora(config.ponte_desde) }}</template><template v-else> — vale para o que chegar daqui em diante</template></span>
+        <span>Levar ao Atendimento os e-mails das contas (a ponte)<template v-if="config.ponte_ligada && config.ponte_desde"> — ligada desde {{ fmtDataHora(config.ponte_desde) }}</template><template v-else> — vale para o que chegar daqui em diante</template></span>
       </label>
       <label class="flex items-start gap-2 text-xs" :class="obrigatorio ? 'opacity-70' : ''">
         <input v-model="soAliases" type="checkbox" class="mt-0.5" :disabled="obrigatorio" data-config-so-aliases />
-        <span>Só os endereços de loja (o principal e os outros ficam fora)<template v-if="obrigatorio"> — obrigatório na caixa privada</template></span>
+        <span>Só os endereços de conta (o principal e os outros ficam fora)<template v-if="obrigatorio"> — obrigatório na caixa privada</template></span>
       </label>
       <label class="flex items-start gap-2 text-xs">
         <input v-model="form.remetente_estrito" type="checkbox" class="mt-0.5" data-config-estrito />

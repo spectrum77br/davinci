@@ -91,7 +91,7 @@ const ABAS: { value: Aba; label: string; icon: any }[] = [
   // Caixa, com o rascunho da IA escrito, e o que pede a pessoa agir na plataforma tem o filtro
   // "Precisa de ação" (`filtro=acao`). Um link antigo com `?tab=humano` abre a Caixa.
   { value: 'mail', label: 'E-mail', icon: Inbox },
-  { value: 'lojas', label: 'Lojas e modo', icon: Store },
+  { value: 'lojas', label: 'Contas e modo', icon: Store },
   { value: 'manual', label: 'Manual do agente', icon: BookOpen },
   // As RESPOSTAS PRONTAS SAÍRAM (13/11/2026, o Eduardo: "não terá mais respostas prontas — o que
   // ele não souber, a pessoa corrige ali e manda, e na próxima ele acerta"): a sugestão da IA é a
@@ -224,7 +224,7 @@ async function zerarNaoLidas() {
   const achada = loja ? (resumo.value?.lojas || []).find((l) => l.integration_id === loja) : null
   const nome = achada?.conta || achada?.integracao || 'escolhida'
   const grupo = GRUPOS_CAIXA.find((g) => plataformas.length && plataformas.every((p) => g.plataformas.includes(p)))
-  const alvo = loja ? `da loja ${nome}` : plataformas.length ? `de ${grupo?.nome || plataformas.join(', ')}` : 'de todas as lojas'
+  const alvo = loja ? `da conta ${nome}` : plataformas.length ? `de ${grupo?.nome || plataformas.join(', ')}` : 'de todas as contas'
   if (!confirm(`Zerar as não lidas ${alvo}?\n\nComo o "Limpar não lidas" do Duoke: as conversas ficam como vistas no DaVinci e os números contam só o que chegar depois. Nada muda na Shopee, no Mercado Livre nem no TikTok.`)) return
   zerando.value = true
   zerarErro.value = null
@@ -299,8 +299,8 @@ const avisos = computed(() => {
   const f = resumo.value?.flags
   if (!f) return []
   const out: { chave: string; curto: string; texto: string; forte?: boolean }[] = []
-  if (!f.leitura_ativa) out.push({ chave: 'leitura', curto: 'Leitura desligada: sem mensagens novas das lojas', texto: 'Leitura desligada — o DaVinci não está buscando mensagens novas nas lojas; a lista mostra só o que já tinha sido lido.' })
-  if (!f.envio_ativo) out.push({ chave: 'envio', curto: 'Envio desligado: responda pelo Duoke', texto: 'Envio desligado — ninguém responde pelo DaVinci; continue respondendo pelo Duoke ou pela central da loja.' })
+  if (!f.leitura_ativa) out.push({ chave: 'leitura', curto: 'Leitura desligada: sem mensagens novas das contas', texto: 'Leitura desligada — o DaVinci não está buscando mensagens novas nas contas; a lista mostra só o que já tinha sido lido.' })
+  if (!f.envio_ativo) out.push({ chave: 'envio', curto: 'Envio desligado: responda pelo Duoke', texto: 'Envio desligado — ninguém responde pelo DaVinci; continue respondendo pelo Duoke ou pela central da conta.' })
   if (!f.ia_ativa) out.push({ chave: 'ia', curto: 'IA desligada: sem sugestão de resposta', texto: 'IA desligada — sem sugestão de resposta; dá para ler e (se o envio estiver ligado) responder normalmente.' })
   // O Zap (WhatsApp, 19/10/2026): só com número de WhatsApp no /resumo.
   const zap = avisoZap(resumo.value)
@@ -308,7 +308,7 @@ const avisos = computed(() => {
   // Com a exceção (ex.: Amazon real no teste local), a faixa diz onde CHEGA.
   const sim = avisoSimulador(f)
   if (sim) out.push({ chave: 'simulador', ...sim, forte: true })
-  if (f.auto_ativo) out.push({ chave: 'auto', curto: 'Envio automático ligado', texto: 'Envio automático ligado — a IA responde sozinha nas lojas em modo Automático, só nas categorias liberadas.' })
+  if (f.auto_ativo) out.push({ chave: 'auto', curto: 'Envio automático ligado', texto: 'Envio automático ligado — a IA responde sozinha nas contas em modo Automático, só nas categorias liberadas.' })
   return out
 })
 const avisosAbertos = ref(false)
@@ -1096,7 +1096,7 @@ watch(telaCheiaAtiva, (v) => {
 })
 // Os nomes curtos da barra de ícones (o nome inteiro fica no title).
 const ROTULO_NA_BARRA: Record<Aba, string> = {
-  caixa: 'Caixa', humano: 'Humano', mail: 'E-mail', lojas: 'Lojas',
+  caixa: 'Caixa', humano: 'Humano', mail: 'E-mail', lojas: 'Contas',
   manual: 'Manual', modelos: 'Prontas', automaticas: 'Automát.', metricas: 'Métricas',
   banco: 'Banco',
 }
@@ -1237,7 +1237,7 @@ onBeforeUnmount(() => {
     <div :class="telaCheiaAtiva ? ['flex min-w-0 flex-1 flex-col gap-2 p-2', naCaixa ? 'h-dvh' : ''] : 'space-y-3'">
     <!-- tudo acima da Caixa: medido para a Caixa ir até o fim da janela -->
     <div ref="topoEl" :class="telaCheiaAtiva ? 'space-y-2' : 'space-y-3'">
-    <PageHeader v-if="!telaCheiaAtiva" title="Atendimento" description="Conversas de todas as lojas numa caixa só, com o pedido ao lado e a resposta sugerida pela IA.">
+    <PageHeader v-if="!telaCheiaAtiva" title="Atendimento" description="Conversas de todas as contas numa caixa só, com o pedido ao lado e a resposta sugerida pela IA.">
       <template #actions>
         <!-- 03/11/2026: só o atendimento na tela, como o Duoke (de notebook para cima, onde a barra de lojas aparece) -->
         <Button
@@ -1343,7 +1343,7 @@ onBeforeUnmount(() => {
       class="rounded border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900"
       data-sem-lojas
     >
-      Você ainda não tem lojas no Atendimento. Peça a um administrador para marcar as suas em Usuários › Lojas no atendimento.
+      Você ainda não tem contas no Atendimento. Peça a um administrador para marcar as suas em Usuários › Contas no atendimento.
     </p>
     <!-- lojas sem ler: no topo da Caixa (com o link para a aba) e na própria aba "Lojas e modo" -->
     <AtendimentoLeituraParada
@@ -1362,7 +1362,7 @@ onBeforeUnmount(() => {
       type="button"
       class="inline-flex h-8 items-center gap-1 rounded-md border px-2 text-xs text-muted-foreground hover:bg-muted disabled:opacity-50"
       :disabled="zerando"
-      title="Como o &quot;Limpar não lidas&quot; do Duoke: marca como vistas as conversas da loja ou plataforma escolhida (ou de todas) e zera os números. Nada muda na plataforma."
+      title="Como o &quot;Limpar não lidas&quot; do Duoke: marca como vistas as conversas da conta ou plataforma escolhida (ou de todas) e zera os números. Nada muda na plataforma."
       data-zerar-nao-lidas
       @click="zerarNaoLidas"
     >
@@ -1418,7 +1418,7 @@ onBeforeUnmount(() => {
             @click="emailsNoCelular = !emailsNoCelular"
           >
             <component :is="emailsNoCelular ? MessageSquareText : Mail" class="size-3.5" aria-hidden="true" />
-            {{ emailsNoCelular ? 'voltar às conversas' : 'E-mails das lojas' }}
+            {{ emailsNoCelular ? 'voltar às conversas' : 'E-mails das contas' }}
           </button>
         </div>
         <AtendimentoLojas
@@ -1493,7 +1493,7 @@ onBeforeUnmount(() => {
           @abrir-conversa="abrirDoChat"
         />
         <div v-else-if="!emailNaTela" class="flex flex-1 items-center justify-center p-6">
-          <EmptyState :icon="Inbox" title="Escolha uma conversa" description="A conversa abre aqui, com o que a IA responderia e o pedido da loja ao lado. Dica: com o foco na lista, ↑ e ↓ andam pelas conversas." />
+          <EmptyState :icon="Inbox" title="Escolha uma conversa" description="A conversa abre aqui, com o que a IA responderia e o pedido da conta ao lado. Dica: com o foco na lista, ↑ e ↓ andam pelas conversas." />
         </div>
         <!-- a conversa de e-mail na Caixa (27/10/2026): a barra do e-mail em cima, como na aba E-mail -->
         <div v-if="emailNaCaixa" class="flex min-h-0 min-w-0 flex-1 flex-col" data-email-na-caixa>

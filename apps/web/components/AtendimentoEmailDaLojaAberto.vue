@@ -129,17 +129,17 @@ const anexosDaMensagem = computed(() => anexosDoCorpo(detalhe.value?.anexos))
 </script>
 
 <template>
-  <article class="flex min-h-0 min-w-0 flex-1 flex-col" :aria-label="`E-mail${loja ? ` da loja ${loja}` : ''}: ${cabecalho.assunto}`" data-email-da-loja-aberto>
+  <article class="flex min-h-0 min-w-0 flex-1 flex-col" :aria-label="`E-mail${loja ? ` da conta ${loja}` : ''}: ${cabecalho.assunto}`" data-email-da-loja-aberto>
     <div class="flex shrink-0 flex-wrap items-center gap-2 border-b p-2 text-xs">
       <button
         type="button"
         class="inline-flex items-center gap-1 rounded border px-2 py-1 hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        title="Fechar o e-mail (a lista da loja continua)"
+        title="Fechar o e-mail (a lista da conta continua)"
         data-fechar-email-da-loja
         @click="emit('fechar')"
       ><X class="size-3.5" aria-hidden="true" /> fechar o e-mail</button>
       <span class="inline-flex min-w-0 items-center gap-1 text-muted-foreground">
-        <Mail class="size-3.5 shrink-0" aria-hidden="true" />E-mail da loja{{ loja ? ` ${loja}` : '' }}, aberto pela barra de lojas: fica fora da lista e dos números do chat.
+        <Mail class="size-3.5 shrink-0" aria-hidden="true" />E-mail da conta{{ loja ? ` ${loja}` : '' }}, aberto pela barra de contas: fica fora da lista e dos números do chat.
       </span>
       <button type="button" class="ml-auto rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50" :disabled="carregando" title="ler de novo" aria-label="ler o e-mail de novo" @click="carregar">
         <RefreshCw class="size-3.5" :class="{ 'animate-spin': carregando }" />
@@ -151,7 +151,7 @@ const anexosDaMensagem = computed(() => anexosDoCorpo(detalhe.value?.anexos))
         <header class="space-y-2 border-b pb-3">
           <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
             <span v-if="cabecalho.pasta" class="rounded bg-muted px-1.5 py-px text-muted-foreground" data-pasta-do-email>{{ cabecalho.pasta }}</span>
-            <span v-if="cabecalho.seguranca" class="rounded bg-amber-500/15 px-1.5 py-px text-amber-800 dark:text-amber-300" title="A ponte segurou este e-mail como de segurança (tem código): nesta pasta ele aparece para quem vê a loja" data-com-codigo>com código</span>
+            <span v-if="cabecalho.seguranca" class="rounded bg-amber-500/15 px-1.5 py-px text-amber-800 dark:text-amber-300" title="A ponte segurou este e-mail como de segurança (tem código): nesta pasta ele aparece para quem vê a conta" data-com-codigo>com código</span>
             <time v-if="cabecalho.recebido_em" class="ml-auto text-muted-foreground" :datetime="cabecalho.recebido_em">{{ fmtDataHora(cabecalho.recebido_em) }}</time>
           </div>
           <h2 class="break-words text-lg font-semibold leading-snug" data-assunto-do-email>{{ cabecalho.assunto }}</h2>

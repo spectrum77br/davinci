@@ -110,7 +110,7 @@ function rotuloEquipe(m: Pick<Modelo, 'equipe' | 'equipe_nome'>) {
 }
 
 function alcance(m: Pick<Modelo, 'plataforma' | 'canal'>) {
-  if (!m.plataforma) return 'todas as lojas'
+  if (!m.plataforma) return 'todas as contas'
   const p = plataformaInfo(m.plataforma).nome
   return m.canal ? `${p} · ${canalLabel(m.canal)}` : p
 }
@@ -301,7 +301,7 @@ const LACUNAS_DA_TELA = LACUNAS.filter((l) => ['numero_pedido', 'rastreio', 'tra
         <label class="space-y-1">
           <span class="text-[11px] font-medium text-muted-foreground">Vale para</span>
           <select v-model="form.plataforma" class="h-9 w-full rounded-md border bg-background px-2 text-sm" @change="aoMudarPlataforma">
-            <option value="">todas as lojas</option>
+            <option value="">todas as contas</option>
             <option v-for="p in PLATAFORMAS_COM_ENVIO" :key="p.value" :value="p.value">{{ p.nome }}</option>
           </select>
         </label>
@@ -332,7 +332,7 @@ const LACUNAS_DA_TELA = LACUNAS.filter((l) => ['numero_pedido', 'rastreio', 'tra
         >{{ tamanho }}/{{ limite }}</span>
       </div>
       <p v-if="limite && tamanho > limite" class="text-[11px] text-red-600 dark:text-red-400">
-        Maior que o limite da caixa — nessa loja a mensagem seria recusada. Encurte ou restrinja a outra plataforma.
+        Maior que o limite da caixa — nessa conta a mensagem seria recusada. Encurte ou restrinja a outra plataforma.
       </p>
       <div class="flex flex-wrap items-center gap-2">
         <label class="inline-flex items-center gap-1.5 text-xs">

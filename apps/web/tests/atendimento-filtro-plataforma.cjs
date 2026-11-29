@@ -193,7 +193,7 @@ async function principal() {
   // Com uma loja do ML escolhida dentro do corte: continua marcado, e o título explica.
   html = await renderizar(chipsSfc.descriptor, { resumo: RESUMO, filtros: filtros({ plataforma: 'ml', integration_id: 'i-ml', plataforma_topo: 'ml' }) }, { AtendimentoIconePlataforma: ICONE })
   assert.match(html, /aria-checked="true"[^>]*data-chip="ml"/)
-  assert.match(html, /title="Só Mercado Livre: 3 conversa\(s\) falta responder\nUma loja escolhida na barra — clique para ver todas as lojas Mercado Livre"/)
+  assert.match(html, /title="Só Mercado Livre: 3 conversa\(s\) falta responder\nUma conta escolhida na barra — clique para ver todas as contas Mercado Livre"/)
   // A loja do ML clicada na barra INTEIRA (sem corte): o botão continua
   // "Todas" com o total (antes dizia "Mercado Livre" com as outras plataformas
   // na barra — o print do Eduardo); a opção do ML ainda explica o clique.
@@ -202,7 +202,7 @@ async function principal() {
   assert.doesNotMatch((html.match(/data-plataforma-botao[\s\S]*?<\/button>/) || [''])[0], /data-icone=/)
   assert.match(html, /aria-checked="true"[^>]*data-chip="todas"/)
   assert.match(html, /aria-checked="false"[^>]*data-chip="ml"/)
-  assert.match(html, /title="Só Mercado Livre: 3 conversa\(s\) falta responder\nUma loja escolhida na barra — clique para ver todas as lojas Mercado Livre"/)
+  assert.match(html, /title="Só Mercado Livre: 3 conversa\(s\) falta responder\nUma conta escolhida na barra — clique para ver todas as contas Mercado Livre"/)
   // A plataforma inteira sem corte (a loja do robô sem integração filtra assim): idem, "Todas".
   html = await renderizar(chipsSfc.descriptor, { resumo: RESUMO, filtros: filtros({ plataforma: 'ml' }) }, { AtendimentoIconePlataforma: ICONE })
   assert.match(html, /aria-checked="true"[^>]*data-chip="todas"/)
@@ -222,7 +222,7 @@ async function principal() {
   // Caixa valem em qualquer largura. O de loja ficou.
   assert.doesNotMatch(t, /aria-label="plataforma"/)
   assert.doesNotMatch(t, /todas plataformas/)
-  assert.match(t, /aria-label="loja"/)
+  assert.match(t, /aria-label="conta"/)
   // Os números do menu Filtrar e do "Falta responder" com um GRUPO escolhido.
   assert.match(s, /const escolhidas = \(f\.plataforma \|\| ''\)\.split\(','\)\.filter\(Boolean\)\n\s+const ps = escolhidas\.length \? r\.plataformas\.filter\(\(p\) => escolhidas\.includes\(p\.plataforma\)\) : r\.plataformas/)
   assert.match(s, /\.filter\(\(l\) => !f\.length \|\| f\.includes\(l\.plataforma\)\)/)
@@ -418,7 +418,7 @@ async function barraRenderizada() {
   // DELA no /resumo (5 — o mesmo do botão do topo e da lista; a soma das
   // linhas, 5 + 2, não conta a conversa sem loja e conta a da loja apagada).
   html = await renderizarBarra({ resumo: RESUMO_BARRA, filtros: filtros({ plataforma: 'shopee', plataforma_topo: 'shopee' }) })
-  assert.match(html, /aria-pressed="true" title="Todas as lojas Shopee — 5 não lida\(s\)\nPara ver as outras plataformas: &quot;Todas&quot; no menu Plataforma, acima" data-lojas-todas>/)
+  assert.match(html, /aria-pressed="true" title="Todas as contas Shopee — 5 não lida\(s\)\nPara ver as outras plataformas: &quot;Todas&quot; no menu Plataforma, acima" data-lojas-todas>/)
   assert.match(html, /data-lojas-todas>[\s\S]*?data-icone="shopee"[\s\S]*?Todas · Shopee<\/span><span[^>]*>5<\/span>/)
   assert.doesNotMatch(html, /data-grupo=/, 'uma plataforma só: sem o cabeçalho que repete "Todas · Shopee"')
   assert.deepEqual(lojasNaBarra(html).map((t) => t.replace(/ · .*/, '')), ['Shopee', 'Shopee'])

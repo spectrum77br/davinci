@@ -632,7 +632,7 @@ async function apagarPorTelefone() {
     toasts.warning('Telefone incompleto', 'Digite com DDD, por exemplo 55 11 98765-4321.')
     return
   }
-  if (!confirm(`APAGAR os dados do cliente ${tel} no WhatsApp?\n\nSomem as mensagens (viram "[apagado a pedido]"), fotos e áudios, o nome e o telefone — em TODOS os números da loja com que ele falou — e ele não recebe mais nada pelo DaVinci. Não dá para desfazer.`)) return
+  if (!confirm(`APAGAR os dados do cliente ${tel} no WhatsApp?\n\nSomem as mensagens (viram "[apagado a pedido]"), fotos e áudios, o nome e o telefone — em TODOS os números da conta com que ele falou — e ele não recebe mais nada pelo DaVinci. Não dá para desfazer.`)) return
   ocupado.value = 'apagar-telefone'
   try {
     const r = await api<{ contatos: number; mensagens: number; midias: number }>(ROTAS.apagarPorTelefone(), { method: 'POST', body: { telefone: tel } })
@@ -886,7 +886,7 @@ async function reprocessar() {
     <!-- LGPD (§10.5): o cliente pediu para apagar os dados (e-mail da página /exclusao-de-dados). -->
     <details v-if="tela" class="rounded-md border bg-background px-3 py-2 text-xs">
       <summary class="cursor-pointer font-medium">Pedido de exclusão de dados (LGPD)</summary>
-      <p class="mt-1 text-muted-foreground">O cliente pediu para apagar os dados dele? Digite o telefone (com DDD). Somem as mensagens, fotos, áudios, nome e telefone em todos os números da loja, e ele não recebe mais nada pelo DaVinci.</p>
+      <p class="mt-1 text-muted-foreground">O cliente pediu para apagar os dados dele? Digite o telefone (com DDD). Somem as mensagens, fotos, áudios, nome e telefone em todos os números da conta, e ele não recebe mais nada pelo DaVinci.</p>
       <div class="mt-2 flex flex-wrap items-center gap-2">
         <Input v-model="telefoneExclusao" class="h-8 w-56 font-mono" inputmode="tel" autocomplete="off" placeholder="55 11 98765-4321" />
         <Button size="sm" variant="destructive" class="h-8 text-xs" :disabled="!podeMexer || ocupado === 'apagar-telefone' || !telefoneExclusao.trim()" @click="apagarPorTelefone">Apagar dados do cliente</Button>

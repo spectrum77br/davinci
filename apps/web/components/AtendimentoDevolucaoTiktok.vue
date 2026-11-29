@@ -335,7 +335,7 @@ function aoResponder(novo: DevolucaoDetalhe) {
         </dd>
       </template>
       <template v-if="d?.volta?.frete_loja">
-        <dt class="text-muted-foreground">Frete da volta (loja paga)</dt>
+        <dt class="text-muted-foreground">Frete da volta (pago pela conta)</dt>
         <dd class="text-right tabular-nums">{{ fmtDinheiro(d.volta.frete_loja, d.volta.moeda) }}</dd>
       </template>
       <template v-if="motivo">

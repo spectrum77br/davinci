@@ -85,8 +85,8 @@ export const MENSAGENS_ADSPOWER: Record<string, { titulo: string; detalhe: strin
     detalhe: 'Desligue a "verificação por chave" na API local do AdsPower (Configurações › API). A chave nunca é guardada no DaVinci.',
   },
   sem_perfil: {
-    titulo: 'Esta loja não tem perfil do AdsPower cadastrado',
-    detalhe: 'Preencha o campo Servidor da loja em Lojas (store-info).',
+    titulo: 'Esta conta não tem perfil do AdsPower cadastrado',
+    detalhe: 'Preencha o campo Servidor da conta em Contas (store-info).',
   },
   desconhecido: {
     titulo: 'O AdsPower não abriu o perfil',
@@ -266,7 +266,7 @@ export async function abrirPaginaNoPerfil(
     return {
       ...r,
       copiado,
-      titulo: 'Abrindo no perfil da loja (AdsPower)',
+      titulo: 'Abrindo no perfil da conta (AdsPower)',
       detalhe: copiado
         ? 'Se o perfil estava fechado, ele abre já nesta página. Se já estava aberto, ele só vem para frente: o link foi copiado — cole na barra de endereço do perfil.'
         : 'Se o perfil estava fechado, ele abre já nesta página. Se já estava aberto, ele só vem para frente: use "abrir numa aba" para copiar o endereço.',
@@ -307,8 +307,8 @@ const motivoDesligado = computed(() => {
   // Quem só lê (fase de observação, 07/10/2026) não abre o perfil da loja
   // por aqui. A frase = AVISO_SO_LEITURA (AtendimentoPlataforma.vue).
   if (!props.canEdit) return 'Só leitura por enquanto — sugestões e 👍/👎 liberados.'
-  if (props.carregando && !props.perfil) return 'Procurando o perfil da loja…'
-  if (!props.perfil) return 'Não consegui ler o cadastro da loja agora.'
+  if (props.carregando && !props.perfil) return 'Procurando o perfil da conta…'
+  if (!props.perfil) return 'Não consegui ler o cadastro da conta agora.'
   if (!url.value) return props.perfil.motivo || MENSAGENS_ADSPOWER.sem_perfil.titulo
   return ''
 })
@@ -344,7 +344,7 @@ async function abrir() {
     if (props.conversaId !== id) return
     ultimo.value = { ...r, url: u }
     if (r.status === 'aberto') {
-      toasts.success(r.titulo, props.perfil?.loja ? `Loja ${props.perfil.loja}` : undefined)
+      toasts.success(r.titulo, props.perfil?.loja ? `Conta ${props.perfil.loja}` : undefined)
       balao.value = false
     } else if (r.status === 'enviado') {
       // O caso de todo dia em produção (o AdsPower não deixa ler a resposta):
@@ -401,13 +401,13 @@ async function abrir() {
           <div class="flex items-start gap-1.5">
             <TriangleAlert v-if="ultimo?.status === 'erro' || motivoDesligado" class="mt-px size-4 shrink-0 text-amber-600" />
             <Monitor v-else class="mt-px size-4 shrink-0 text-sky-600" />
-            <p class="flex-1 text-sm font-medium">{{ ultimo ? ultimo.titulo : 'Perfil do AdsPower da loja' }}</p>
+            <p class="flex-1 text-sm font-medium">{{ ultimo ? ultimo.titulo : 'Perfil do AdsPower da conta' }}</p>
             <button type="button" class="rounded p-0.5 text-muted-foreground hover:bg-muted" aria-label="fechar" @click="balao = false"><X class="size-3.5" /></button>
           </div>
           <p v-if="ultimo?.detalhe" class="text-muted-foreground">{{ ultimo.detalhe }}</p>
           <p v-if="motivoDesligado" class="text-muted-foreground">{{ motivoDesligado }}</p>
           <p v-else-if="perfil" class="text-muted-foreground">
-            Perfil <span class="font-mono text-foreground">{{ perfil.perfil || perfil.perfil_id }}</span><template v-if="perfil.perfil_nome"> ({{ perfil.perfil_nome }})</template><template v-if="perfil.loja"> · loja {{ perfil.loja }}</template>.
+            Perfil <span class="font-mono text-foreground">{{ perfil.perfil || perfil.perfil_id }}</span><template v-if="perfil.perfil_nome"> ({{ perfil.perfil_nome }})</template><template v-if="perfil.loja"> · conta {{ perfil.loja }}</template>.
             Abre no AdsPower DESTE computador; na primeira vez o Chrome pode pedir para o site acessar a rede local — aceite.
           </p>
           <p v-if="perfil?.aviso" class="text-amber-800 dark:text-amber-300">{{ perfil.aviso }}</p>
