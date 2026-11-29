@@ -153,6 +153,11 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
             for name in STATE_MODULES:
                 importlib.import_module("app.erp_local." + name)
             erp.snapshot()
+            from app.erp_local import store_sales_filtros
+
+            # Pedidos 2: the rows of the list are kept after the first build (M-175).
+            with erp.connection() as db:
+                store_sales_filtros.rows(db)
         except Exception as error:  # noqa: BLE001 - only a head start; the page works without it
             logging.getLogger("erp.api").info(
                 "aquecimento da tela não concluído: %s", type(error).__name__
@@ -815,6 +820,15 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
             # Bling's names for the situation ids, for lists outside this screen (DaVinci).
             reply["situations"] = bling_compat.situation_names(db)[0]
             return reply
+
+    @app.post("/api/erp-local/store-sales/lista")
+    def store_sales_lista(body: dict | None = Body(None)):
+        """Pedidos 2 › lista das contas (M-175): the filters of the bar and of Layout, the page, the
+        total that passes them and the options of the menus. Only reads (consulta.READ_POSTS)."""
+        from app.erp_local import store_sales_filtros
+
+        with erp.connection() as db:
+            return store_sales_filtros.lista(db, body)
 
     @app.get("/api/erp-local/products/list")
     def products_list(

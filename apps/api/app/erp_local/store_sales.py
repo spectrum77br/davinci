@@ -6,7 +6,7 @@ shows each sale as the store sees it, whether its buyer is kept and what would s
 
 import json
 
-from app.erp_local import bling_copy_order_probe, native_ingest
+from app.erp_local import bling_copy_order_probe
 
 REASONS = {
     "cancelled": "Cancelado na loja",
@@ -74,8 +74,8 @@ def _bling_orders(db):
     return seen
 
 
-def _copied(db, bling):
-    """Sales of stores the ERP does not read yet, as DaVinci's copy of Bling has them."""
+def _copied_orders(db):
+    """The copy's orders of stores the ERP does not read yet: (order, number, store, channel)."""
     import sqlite3
 
     try:
@@ -92,73 +92,39 @@ def _copied(db, bling):
         channel = _copy_channel(store, number)
         if not channel or number in read:
             continue
-        live = bling.get(number) or {}
-        found.append(
-            {
-                "number": number,
-                "channel": channel,
-                "store_id": store,
-                "store": bling_copy_order_probe.STORES.get(store, (None, None))[1]
-                or f"Temu · loja {store} no Bling",
-                "created_at": str(order.get("date") or ""),
-                "status": "Cópia do Bling",
-                "total": f"{float(order.get('total') or 0):.2f}",
-                "buyer": "",
-                "skus": sorted({str(i.get("sku") or "") for i in order.get("items") or []} - {""}),
-                "blocked": [COPY_NOTE],
-                "bling_number": str(live.get("number") or order.get("number") or ""),
-                "bling_situation": _situation_id(live.get("situation") or order.get("situation")),
-                "source": "bling_copy",
-            }
-        )
+        found.append((order, number, store, channel))
     return found
 
 
-def listing(db, query="", offset=0, limit=50, situation=None):
-    from app.erp_local import bling_mirror
+def _copy_row(order, number, store, channel, bling):
+    live = bling.get(number) or {}
+    return {
+        "number": number,
+        "channel": channel,
+        "store_id": store,
+        "store": bling_copy_order_probe.STORES.get(store, (None, None))[1]
+        or f"Temu · loja {store} no Bling",
+        "created_at": str(order.get("date") or ""),
+        "status": "Cópia do Bling",
+        "total": f"{float(order.get('total') or 0):.2f}",
+        "buyer": "",
+        "skus": sorted({str(i.get("sku") or "") for i in order.get("items") or []} - {""}),
+        "blocked": [COPY_NOTE],
+        "bling_number": str(live.get("number") or order.get("number") or ""),
+        "bling_situation": _situation_id(live.get("situation") or order.get("situation")),
+        "source": "bling_copy",
+    }
 
-    names, sales, bling = _names(db), [], _bling_orders(db)
-    accounts = db.execute("SELECT DISTINCT channel,store FROM native_order_observations").fetchall()
-    for channel, store in accounts:
-        try:
-            account = dict(native_ingest._account(db, channel, store))
-        except Exception:
-            account = SETTLED
-        for key, unit in native_ingest._units(db, channel, store).items():
-            orders = list(unit.values())
-            reasons = native_ingest._unit_reasons(db, channel, store, account, key, unit)
-            captured = native_ingest._unit_recipient(db, channel, store, unit)
-            total = sum(float((o.get("total") or {}).get("amount") or 0) for o in orders)
-            skus = sorted(
-                {i.get("seller_sku") or "" for o in orders for i in o.get("items") or []} - {""}
-            )
-            sales.append(
-                {
-                    "number": key,
-                    "channel": channel,
-                    "store_id": store,
-                    "store": names.get((channel, store), store),
-                    "created_at": min((o.get("created_at") or "") for o in orders),
-                    "status": ", ".join(
-                        sorted(
-                            {
-                                STATUS_NAMES.get(o.get("status"), str(o.get("status") or ""))
-                                for o in orders
-                            }
-                        )
-                    ),
-                    "total": f"{total:.2f}",
-                    "buyer": (captured or {}).get("buyer", {}).get("name") or "",
-                    "skus": skus,
-                    "bling_skus": sorted({b["sku"] for b in bling_mirror.items(db, key)}),
-                    "blocked": [REASONS.get(r, r) for r in sorted(reasons)],
-                    "bling_number": str((bling.get(key) or {}).get("number") or ""),
-                    "bling_situation": _situation_id((bling.get(key) or {}).get("situation")),
-                }
-            )
 
-    # 27/11/2026: ML Fioree is read straight since 25/11 and by the copy of Bling too; one sale.
-    # Same for any store kept by its Bling code (UpSeller's export) and later read straight.
+def _copied(db, bling):
+    """Sales of stores the ERP does not read yet, as DaVinci's copy of Bling has them."""
+    return [_copy_row(*found, bling) for found in _copied_orders(db)]
+
+
+def _one_each(sales):
+    """27/11/2026: ML Fioree is read straight since 25/11 and by the copy of Bling too; one sale.
+    Same for any store kept by its Bling code (UpSeller's export) and later read straight."""
+
     def kept_copy(sale):
         return (
             bling_copy_order_probe.copied(sale["channel"], sale["store_id"])
@@ -166,27 +132,12 @@ def listing(db, query="", offset=0, limit=50, situation=None):
         )
 
     direct = {(s["channel"], s["number"]) for s in sales if not kept_copy(s)}
-    sales = [s for s in sales if not kept_copy(s) or (s["channel"], s["number"]) not in direct]
-    sales.extend(_copied(db, bling))
-    text = (query or "").strip().casefold()
-    if text:
-        sales = [
-            s
-            for s in sales
-            if text
-            in " ".join(
-                [
-                    s["number"],
-                    s.get("bling_number") or "",
-                    s["store"],
-                    s["status"],
-                    s["buyer"],
-                    *s["skus"],
-                    *s.get("bling_skus", []),
-                ]
-            ).casefold()
-        ]
-    if situation is not None:
-        sales = [s for s in sales if s["bling_situation"] == situation]
-    sales.sort(key=lambda s: s["created_at"], reverse=True)
-    return {"items": sales[offset : offset + limit], "total": len(sales), "offset": offset}
+    return [s for s in sales if not kept_copy(s) or (s["channel"], s["number"]) not in direct]
+
+
+def listing(db, query="", offset=0, limit=50, situation=None):
+    """The list as it always was (search and one situation), from the same rows as the Pedidos 2
+    list (store_sales_filtros): each sale only gains the new fields."""
+    from app.erp_local import store_sales_filtros
+
+    return store_sales_filtros.old_listing(db, query, offset, limit, situation)

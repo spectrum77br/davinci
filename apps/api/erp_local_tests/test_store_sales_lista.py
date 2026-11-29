@@ -1,0 +1,808 @@
+"""Pedidos 2 › lista das contas (M-175): filters before the cut and the new columns.
+
+Everything here only reads: no situation, stock or label changes, nothing goes to a store.
+"""
+
+import json
+from decimal import Decimal
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.erp_local import (
+    bling_copy_order_probe,
+    bling_mirror,
+    bling_objects,
+    consulta,
+    native_ingest,
+    store_sales,
+    store_sales_filtros,
+)
+from app.erp_local.api import create_app
+from app.erp_local.core import ERPError
+
+VORTAN = "1f5e1292-d9d3-4085-8397-4e3c4bb29e1a"
+MARQUEZINI = "95500628-0b3b-4d6d-ae7a-3353a47f1d0e"
+LOCAL = {"X-ERP-Local": "1"}
+SEM_EQUIPE = "0b18f356-234c-42f2-8641-ffe254a6b69c"
+CATALOG = {
+    "dg090.pi": ("Celular Doogee 90 128GB", [], "Celular"),
+    "a001.pi": ("Fone Bluetooth A001", [], "Acessórios"),
+    "dg090.pi+a001.pi": (
+        "Kit Celular Doogee 90 com fone",
+        [{"sku": "dg090.pi", "quantity": "1"}, {"sku": "a001.pi", "quantity": "1"}],
+        "Celular Kit",
+    ),
+    "b112.16": ("Mala Onda P7 tamanho 16 - Rosa", [], "Mala"),
+    "b112.20": ("Mala Onda P7 tamanho 20 - Rosa", [], "Mala"),
+    "b112.24": ("Mala Onda P7 tamanho 24 - Rosa", [], "Mala"),
+    "b112.16.20.24": (
+        "Kit Malas Onda P7 tamanho 16.20.24 Polegadas - Rosa",
+        [{"sku": p, "quantity": "1"} for p in ("b112.16", "b112.20", "b112.24")],
+        "Mala Kit",
+    ),
+    "b007.20": ("Mala Escudo tamanho 20 - Preta", [], None),
+}
+
+
+@pytest.fixture
+def volume(erp, monkeypatch):
+    """The synthetic base of store_sales_volume, buyers sealed under a test key."""
+    import base64
+
+    from store_sales_volume import build
+
+    from app.erp_local import pii
+
+    monkeypatch.setenv(pii.KEY_ENV, base64.urlsafe_b64encode(bytes(range(32))).decode())
+
+    def make(**kwargs):
+        return build(erp, **kwargs)
+
+    return make
+
+
+@pytest.fixture(autouse=True)
+def cold():
+    store_sales_filtros.forget()
+    yield
+    store_sales_filtros.forget()
+
+
+def catalog(erp):
+    with erp.connection() as db:
+        db.execute("PRAGMA foreign_keys=OFF")
+        names = sorted({c for *_, c in CATALOG.values() if c})
+        for i, name in enumerate(names):
+            db.execute(
+                "INSERT OR REPLACE INTO own_categories VALUES (?,?,?,?,?,?,?)",
+                (f"c{i}", None, name, "active", 1, "{}", "2026-11-29"),
+            )
+        for sku, (name, parts, category) in CATALOG.items():
+            db.execute(
+                "INSERT OR REPLACE INTO products VALUES (?,?,?,?)",
+                (sku, name, "kit" if parts else "simple", json.dumps(parts)),
+            )
+            if category:
+                db.execute(
+                    "INSERT OR REPLACE INTO own_product_categories VALUES (?,?,?,?)",
+                    (sku, f"c{names.index(category)}", 1, "2026-11-29"),
+                )
+
+
+def account(erp, channel, store, name):
+    with erp.connection() as db:
+        db.execute(
+            "INSERT OR REPLACE INTO store_policies VALUES (?,?,?,?,?)",
+            (channel, store, "identity_review", json.dumps({"name": name}), "2026-11-29"),
+        )
+
+
+def sale(
+    erp,
+    channel,
+    store,
+    external,
+    status,
+    items,
+    *,
+    created="2026-11-29T19:00:00+00:00",
+    pack=None,
+    fulfilled_by=None,
+    version=0,
+):
+    order = {
+        "id": external,
+        "status": status,
+        "pack_id": pack,
+        "created_at": created,
+        "fulfilled_by": fulfilled_by,
+        "shipping_id": f"S{external}" if channel == "ml" else None,
+        "total": {"amount": "3095.00", "currency": "BRL"},
+        "items": [
+            {
+                "line_id": str(n),
+                "listing_id": f"L{n}",
+                "variation_id": "0",
+                "seller_sku": sku,
+                "quantity": quantity,
+                "unit_price": {"amount": "100.00", "currency": "BRL"},
+            }
+            for n, (sku, quantity) in enumerate(items)
+        ],
+    }
+    with erp.connection() as db:
+        db.execute("PRAGMA foreign_keys=OFF")
+        db.execute(
+            "INSERT INTO native_order_observations VALUES (?,?,?,?,?,?,?,?)",
+            (
+                f"{external}-{version}",
+                None,
+                channel,
+                store,
+                external,
+                f"{created}-{version}",
+                created,
+                json.dumps(order),
+            ),
+        )
+
+
+def mirror(erp, store_number, number, situation, items=()):
+    with erp.connection() as db:
+        db.executescript(bling_mirror.SCHEMA)
+        db.execute(
+            "INSERT OR REPLACE INTO bling_mirror_orders VALUES (?,?,?)",
+            (store_number, number, situation),
+        )
+        if items:
+            db.execute(
+                "INSERT OR REPLACE INTO bling_mirror_items VALUES (?,?)",
+                (store_number, json.dumps([{"sku": s, "quantity": q} for s, q in items])),
+            )
+
+
+def reference(erp, kind, rows):
+    with erp.connection() as db:
+        db.execute(
+            "CREATE TABLE IF NOT EXISTS reference_rows (kind TEXT, id TEXT, data TEXT NOT NULL,"
+            " search TEXT NOT NULL, PRIMARY KEY(kind,id))"
+        )
+        for row in rows:
+            db.execute(
+                "INSERT OR REPLACE INTO reference_rows VALUES (?,?,?,?)",
+                (kind, str(row["id"]), json.dumps(row), ""),
+            )
+
+
+def tracking(erp, channel, store, number, **data):
+    with erp.connection() as db:
+        db.execute(
+            "INSERT OR REPLACE INTO store_tracking VALUES (?,?,?,?,?)",
+            (channel, store, number, json.dumps(data), "2026-11-29"),
+        )
+
+
+def label(erp, channel, store, number):
+    with erp.connection() as db:
+        db.execute(
+            "INSERT OR REPLACE INTO store_labels VALUES (?,?,?,?,?,?,?)",
+            (channel, store, number, "pdf", b"%PDF", "x", "2026-11-29"),
+        )
+
+
+def bling_object(erp, store_number, status, tracking_code="", description=""):
+    with erp.connection() as db:
+        db.executescript(bling_objects.SCHEMA)
+        order_id = f"o{store_number}{status}{description}"
+        db.execute(
+            "INSERT OR REPLACE INTO bling_object_orders VALUES (?,?,?,?,?,?,?,?,?)",
+            (order_id, "1", "1", store_number, "shopee", "2026-11-29", "[]", None, "x"),
+        )
+        db.execute(
+            "INSERT OR REPLACE INTO bling_objects VALUES (?,?,?,?,?,?,?,?,?,?)",
+            (
+                f"ob{order_id}",
+                order_id,
+                "1",
+                "Correios",
+                tracking_code,
+                status,
+                description,
+                "",
+                "",
+                "x",
+            ),
+        )
+
+
+def buyer(erp, channel, store, external, name, postal_code, ready=1):
+    data = {
+        "buyer": {"name": name, "document": "12345678909"},
+        "recipient": {
+            "name": name,
+            "street": "Rua Augusta",
+            "number": "100",
+            "complement": "apto 4",
+            "district": "Consolação",
+            "city": "São Paulo",
+            "state": "SP",
+            "postal_code": postal_code,
+            "phone": "11999990000",
+        },
+    }
+    with erp.connection() as db:
+        db.execute(
+            "INSERT OR REPLACE INTO native_order_recipients VALUES (?,?,?,?,?,?,?,?)",
+            (channel, store, external, ready, "[]", json.dumps(data), "ok", "2026-11-29"),
+        )
+
+
+@pytest.fixture
+def base(erp):
+    """The examples of 29/11/2026: 311299 (vortan, Shopee, kit dg090.pi+a001.pi, Em aberto) and
+    310854 (marquezini, Mercado Livre, two suitcase kits), plus a few around them."""
+    catalog(erp)
+    account(erp, "shopee", VORTAN, "vortan")
+    account(erp, "ml", MARQUEZINI, "marquezini")
+    account(erp, "shopee", SEM_EQUIPE, "kfa")
+    reference(erp, "teams", [{"id": VORTAN, "team": "2"}, {"id": MARQUEZINI, "team": "1"}])
+    reference(erp, "situations", [{"id": "6", "name": "Em aberto", "active": True}])
+    sale(erp, "shopee", VORTAN, "261130KQCTTCRB", "READY_TO_SHIP", [("dg090.pi+a001.pi", 1)])
+    mirror(erp, "261130KQCTTCRB", "311299", "6", [("dg090.pi+a001.pi", "1")])
+    buyer(erp, "shopee", VORTAN, "261130KQCTTCRB", "Alex Douglas Oliveira Pinto", "01310100")
+    sale(
+        erp,
+        "ml",
+        MARQUEZINI,
+        "2000016301250687",
+        "paid",
+        [("b115.16.20.24", 1), ("b112.16.20.24", 1)],
+        created="2026-11-27T13:00:00+00:00",
+    )
+    mirror(erp, "2000016301250687", "310854", "9")
+    tracking(
+        erp,
+        "ml",
+        MARQUEZINI,
+        "2000016301250687",
+        status="shipped",
+        tracking_number="MEL123BR",
+        carrier="xd_drop_off",
+    )
+    # 01:30 UTC of the 30th is still the 29th in Brasília.
+    sale(
+        erp,
+        "shopee",
+        SEM_EQUIPE,
+        "V2",
+        "PROCESSED",
+        [("b007.20", 2)],
+        created="2026-11-30T01:30:00+00:00",
+    )
+    sale(
+        erp,
+        "shopee",
+        SEM_EQUIPE,
+        "V3",
+        "CANCELLED",
+        [("café-especial", 1)],
+        created="2026-11-20T10:00:00+00:00",
+    )
+    return erp
+
+
+def lista(erp, body=None):
+    with erp.connection() as db:
+        return store_sales_filtros.lista(db, body or {})
+
+
+def numbers(reply):
+    return [s["number"] for s in reply["items"]]
+
+
+# ---------------------------------------------------------------- the list of always
+
+
+LEGACY_KEYS = (
+    "number channel store_id store created_at status total buyer skus bling_skus blocked "
+    "bling_number bling_situation"
+).split()
+
+
+def listing_of_always(db, query="", offset=0, limit=50, situation=None):
+    """store_sales.listing as it was before M-175 (e15739ea), to compare with."""
+    names, sales, bling = store_sales._names(db), [], store_sales._bling_orders(db)
+    accounts = db.execute("SELECT DISTINCT channel,store FROM native_order_observations").fetchall()
+    for channel, store in accounts:
+        try:
+            account_row = dict(native_ingest._account(db, channel, store))
+        except Exception:  # noqa: BLE001
+            account_row = store_sales.SETTLED
+        for key, unit in native_ingest._units(db, channel, store).items():
+            orders = list(unit.values())
+            reasons = native_ingest._unit_reasons(db, channel, store, account_row, key, unit)
+            captured = native_ingest._unit_recipient(db, channel, store, unit)
+            total = sum(float((o.get("total") or {}).get("amount") or 0) for o in orders)
+            skus = sorted(
+                {i.get("seller_sku") or "" for o in orders for i in o.get("items") or []} - {""}
+            )
+            sales.append(
+                {
+                    "number": key,
+                    "channel": channel,
+                    "store_id": store,
+                    "store": names.get((channel, store), store),
+                    "created_at": min((o.get("created_at") or "") for o in orders),
+                    "status": ", ".join(
+                        sorted(
+                            {
+                                store_sales.STATUS_NAMES.get(
+                                    o.get("status"), str(o.get("status") or "")
+                                )
+                                for o in orders
+                            }
+                        )
+                    ),
+                    "total": f"{total:.2f}",
+                    "buyer": (captured or {}).get("buyer", {}).get("name") or "",
+                    "skus": skus,
+                    "bling_skus": sorted({b["sku"] for b in bling_mirror.items(db, key)}),
+                    "blocked": [store_sales.REASONS.get(r, r) for r in sorted(reasons)],
+                    "bling_number": str((bling.get(key) or {}).get("number") or ""),
+                    "bling_situation": store_sales._situation_id(
+                        (bling.get(key) or {}).get("situation")
+                    ),
+                }
+            )
+
+    def kept_copy(s):
+        return (
+            bling_copy_order_probe.copied(s["channel"], s["store_id"])
+            or str(s["store_id"]).isdigit()
+        )
+
+    direct = {(s["channel"], s["number"]) for s in sales if not kept_copy(s)}
+    sales = [s for s in sales if not kept_copy(s) or (s["channel"], s["number"]) not in direct]
+    sales.extend(store_sales._copied(db, bling))
+    text = (query or "").strip().casefold()
+    if text:
+        sales = [
+            s
+            for s in sales
+            if text
+            in " ".join(
+                [
+                    s["number"],
+                    s.get("bling_number") or "",
+                    s["store"],
+                    s["status"],
+                    s["buyer"],
+                    *s["skus"],
+                    *s.get("bling_skus", []),
+                ]
+            ).casefold()
+        ]
+    if situation is not None:
+        sales = [s for s in sales if s["bling_situation"] == situation]
+    sales.sort(key=lambda s: s["created_at"], reverse=True)
+    return {"items": sales[offset : offset + limit], "total": len(sales), "offset": offset}
+
+
+def test_get_list_keeps_every_field_of_always_on_a_synthetic_month(erp, volume):
+    """1.500 sales of the synthetic base: same sales, same order, same fields as before."""
+    volume(sales=1500, seed=7)
+    with erp.connection() as db:
+        for query, situation, offset in [
+            ("", None, 0),
+            ("", None, 1450),
+            ("", 6, 0),
+            ("", 21, 0),
+            ("ml", None, 0),
+            ("dg01", None, 0),
+            ("cliente número 1", None, 0),
+            ("po-029", None, 0),
+        ]:
+            old = listing_of_always(db, query, offset, 100, situation)
+            new = store_sales.listing(db, query, offset, 100, situation)
+            assert new["total"] == old["total"] and new["offset"] == old["offset"]
+            assert [{k: s.get(k) for k in LEGACY_KEYS} for s in new["items"]] == [
+                {k: s.get(k) for k in LEGACY_KEYS} for s in old["items"]
+            ], (query, situation, offset)
+            assert [s.get("source") for s in new["items"]] == [
+                s.get("source") for s in old["items"]
+            ]
+
+
+def test_items_take_the_lot_the_system_has_like_the_sale_window(erp):
+    catalog(erp)
+    with erp.connection() as db:
+        db.execute("INSERT OR REPLACE INTO products VALUES ('dg090.sp','Celular SP','simple','[]')")
+    mirror(erp, "N1", "1", "6", [("dg090.sp", "1"), ("dg090.pi", "2"), ("b112.16.20.24", "1")])
+    lines = [
+        {"sku": "dg090.pi", "seller_sku": "dg090", "name": "x", "quantity": Decimal(3)},
+        {"sku": "b112.16.20.24", "seller_sku": "", "name": "kit", "quantity": Decimal(1)},
+        {"sku": "", "seller_sku": "fora", "name": "", "quantity": None},
+    ]
+    with erp.connection() as db:
+        src = store_sales_filtros._sources(db)
+        mine = store_sales_filtros._with_lots(src, src["mirror"]["N1"], [dict(x) for x in lines])
+        theirs = bling_mirror.with_bling_lots(db, "N1", [dict(x) for x in lines])
+    assert [(x["sku"], x["name"], x["quantity"]) for x in mine] == [
+        (x["sku"], x["name"], x["quantity"]) for x in theirs
+    ]
+    assert [x["sku"] for x in mine] == ["dg090.sp", "dg090.pi", "b112.16.20.24", ""]
+
+
+# ---------------------------------------------------------------- new columns
+
+
+def test_each_sale_brings_cep_items_kit_parts_tag_label_and_tracking(base):
+    reply = lista(base)
+    assert reply["total"] == 4
+    assert numbers(reply) == ["V2", "261130KQCTTCRB", "2000016301250687", "V3"]
+    example = reply["items"][1]
+    assert example["bling_number"] == "311299" and example["bling_situation"] == 6
+    assert example["plataforma"] == "Shopee" and example["store"] == "vortan"
+    assert example["status_nome"] == "Pronto para envio" and example["equipe"] == "2"
+    assert example["cep"] == "01310-100" and example["buyer"] == "Alex Douglas Oliveira Pinto"
+    assert example["etiqueta"] == "aguardando" and example["rastreio"] is None
+    (kit,) = example["itens"]
+    assert kit == {
+        "sku": "dg090.pi+a001.pi",
+        "nome": "Kit Celular Doogee 90 com fone",
+        "quantidade": "1",
+        "categoria": "Celular Kit",
+        "tag": ".pi",
+        "kit": True,
+        "componentes": [
+            {
+                "sku": "dg090.pi",
+                "nome": "Celular Doogee 90 128GB",
+                "quantidade": "1",
+                "por_kit": "1",
+                "categoria": "Celular",
+                "tag": ".pi",
+            },
+            {
+                "sku": "a001.pi",
+                "nome": "Fone Bluetooth A001",
+                "quantidade": "1",
+                "por_kit": "1",
+                "categoria": "Acessórios",
+                "tag": ".pi",
+            },
+        ],
+    }
+    # The fields of always are still there.
+    assert set(LEGACY_KEYS) <= set(example)
+    assert example["blocked"] == []
+    shipped = reply["items"][2]
+    assert shipped["rastreio"] == "MEL123BR" and shipped["etiqueta"] is None
+    assert shipped["status_nome"] == "Pago" and shipped["equipe"] == "1" and shipped["cep"] == ""
+    suitcases = shipped["itens"]
+    assert [i["sku"] for i in suitcases] == ["b115.16.20.24", "b112.16.20.24"]
+    assert suitcases[0] == {
+        "sku": "b115.16.20.24",
+        "nome": "",
+        "quantidade": "1",
+        "categoria": "",
+        "tag": "",
+        "kit": False,
+        "componentes": [],
+    }
+    assert [c["sku"] for c in suitcases[1]["componentes"]] == ["b112.16", "b112.20", "b112.24"]
+    two = reply["items"][0]
+    assert two["itens"][0]["quantidade"] == "2" and two["itens"][0]["categoria"] == ""
+    assert two["equipe"] is None and two["bling_situation"] is None
+    # No situation, Shopee PROCESSED: the label is ready at the account.
+    assert two["etiqueta"] == "disponivel"
+
+
+def test_kit_parts_multiply_the_quantity(erp):
+    catalog(erp)
+    with erp.connection() as db:
+        db.execute(
+            "INSERT OR REPLACE INTO products VALUES (?,?,?,?)",
+            (
+                "b013.12.18",
+                "Kit 2 malas",
+                "kit",
+                json.dumps(
+                    [{"sku": "b112.16", "quantity": "1"}, {"sku": "b112.20", "quantity": "0.5"}]
+                ),
+            ),
+        )
+    account(erp, "ml", MARQUEZINI, "marquezini")
+    sale(erp, "ml", MARQUEZINI, "2000000000310526", "paid", [("b013.12.18", 3)])
+    (item,) = lista(erp)["items"][0]["itens"]
+    assert item["quantidade"] == "3" and item["kit"] is True
+    assert [(c["quantidade"], c["por_kit"]) for c in item["componentes"]] == [
+        ("3", "1"),
+        ("1,5", "0,5"),
+    ]
+
+
+def test_options_come_from_the_whole_list_a_to_z(base):
+    reply = lista(base, {"situacoes": [6]})
+    assert reply["total"] == 1
+    options = reply["opcoes"]
+    assert options["plataformas"] == [
+        {"id": "ml", "nome": "Mercado Livre"},
+        {"id": "shopee", "nome": "Shopee"},
+    ]
+    assert [(c["plataforma"], c["nome"], c["equipe"]) for c in options["contas"]] == [
+        ("Mercado Livre", "marquezini", "1"),
+        ("Shopee", "kfa", None),
+        ("Shopee", "vortan", "2"),
+    ]
+    assert options["equipes"] == ["1", "2"]
+    assert options["situacoes"] == [{"id": 9, "nome": "Atendido"}, {"id": 6, "nome": "Em aberto"}]
+    assert options["categorias"] == ["Acessórios", "Celular", "Celular Kit", "Mala", "Mala Kit"]
+    assert options["tags"] == [".pi"]
+    assert reply["situations"]["6"] == "Em aberto"
+
+
+# ---------------------------------------------------------------- filters
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        ({}, ["V2", "261130KQCTTCRB", "2000016301250687", "V3"]),
+        ({"plataformas": ["ml"]}, ["2000016301250687"]),
+        ({"plataformas": []}, []),
+        ({"contas": [{"channel": "shopee", "store_id": VORTAN}]}, ["261130KQCTTCRB"]),
+        ({"contas": [{"channel": "ml", "store_id": VORTAN}]}, []),
+        ({"equipes": ["2"]}, ["261130KQCTTCRB"]),
+        ({"equipes": ["sem"]}, ["V2", "V3"]),
+        ({"equipes": ["1", "sem"]}, ["V2", "2000016301250687", "V3"]),
+        ({"situacoes": [6]}, ["261130KQCTTCRB"]),
+        ({"situacoes": ["6", 9]}, ["261130KQCTTCRB", "2000016301250687"]),
+        ({"situacoes": ["sem"]}, ["V2", "V3"]),
+        ({"situacoes": []}, []),
+        ({"data_de": "2026-11-29", "data_ate": "2026-11-29"}, ["V2", "261130KQCTTCRB"]),
+        ({"data_ate": "2026-11-27"}, ["2000016301250687", "V3"]),
+        ({"data_de": "2026-11-30"}, []),
+        ({"q": "a001"}, ["261130KQCTTCRB"]),
+        ({"q": "FONE bluetooth"}, ["261130KQCTTCRB"]),
+        ({"q": "311299"}, ["261130KQCTTCRB"]),
+        ({"q": "261130kqct"}, ["261130KQCTTCRB"]),
+        ({"q": "alex douglas"}, ["261130KQCTTCRB"]),
+        ({"q": "MARQUEZINI"}, ["2000016301250687"]),
+        ({"q": "consolacao"}, []),
+        ({"q": "cafe-especial"}, ["V3"]),
+        ({"q": "b112.20"}, ["2000016301250687"]),
+        ({"categorias": ["Mala"]}, ["2000016301250687"]),
+        ({"categorias": ["sem"]}, ["V2", "2000016301250687", "V3"]),
+        ({"categorias": ["Acessórios", "Mala Kit"]}, ["261130KQCTTCRB", "2000016301250687"]),
+        ({"tags": [".pi"]}, ["261130KQCTTCRB"]),
+        ({"tags": ["sem"]}, ["V2", "2000016301250687", "V3"]),
+        ({"etiqueta": ["aguardando"]}, ["261130KQCTTCRB"]),
+        ({"etiqueta": ["disponivel"]}, ["V2"]),
+        ({"etiqueta": ["aguardando", "disponivel"]}, ["V2", "261130KQCTTCRB"]),
+        ({"rastreio": ["com"]}, ["2000016301250687"]),
+        ({"rastreio": ["sem"]}, ["V2", "261130KQCTTCRB", "V3"]),
+        ({"listas_skus": {"produtos": ["DG090.pi"], "sku": None}}, ["261130KQCTTCRB"]),
+        ({"listas_skus": {"centro_custo": ["b112.24", "b007.20"]}}, ["V2", "2000016301250687"]),
+        (
+            {"listas_skus": {"centro_custo": ["b112.24", "b007.20"], "condicoes": ["b007.20"]}},
+            ["V2"],
+        ),
+        ({"listas_skus": {"condicoes": []}}, []),
+        (
+            {"chamado": {"incluir": ["311299", "2000016301250687"]}},
+            ["261130KQCTTCRB", "2000016301250687"],
+        ),
+        (
+            {"chamado": {"excluir": ["261130KQCTTCRB"], "incluir": None}},
+            ["V2", "2000016301250687", "V3"],
+        ),
+        ({"chamado": {"incluir": []}}, []),
+        ({"plataformas": ["shopee"], "situacoes": ["sem"], "q": "b007"}, ["V2"]),
+    ],
+)
+def test_filters_hold_together_before_the_cut(base, body, expected):
+    reply = lista(base, body)
+    assert numbers(reply) == expected
+    assert reply["total"] == len(expected)
+
+
+def test_total_is_what_passes_and_the_page_is_cut_after(base):
+    reply = lista(base, {"situacoes": [6, 9, "sem"], "offset": 1, "limit": 2})
+    assert reply["total"] == 4 and reply["offset"] == 1 and reply["limit"] == 2
+    assert numbers(reply) == ["261130KQCTTCRB", "2000016301250687"]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"limit": 101},
+        {"limit": 0},
+        {"offset": -1},
+        {"situacoes": ["aberto"]},
+        {"data_de": "29/11/2026"},
+        {"plataformas": "ml"},
+        {"contas": ["shopee"]},
+        {"q": "x" * 301},
+        {"listas_skus": ["a"]},
+        {"chamado": ["1"]},
+    ],
+)
+def test_bad_filters_are_refused(base, body):
+    with pytest.raises(ERPError) as refused:
+        lista(base, body)
+    assert refused.value.status == 422 and refused.value.code == "filtro_invalido"
+
+
+def test_copies_have_team_by_the_account_linked_to_the_store_code(erp):
+    reference(
+        erp,
+        "orders",
+        [
+            {
+                "id": "t1",
+                "number": "303455",
+                "store_number": "PO-029-08888714599033690",
+                "situation": "6",
+                "store": "205925390",
+                "date": "2026-11-09T03:00:00+00:00",
+                "total": "47.93",
+                "items": [{"sku": "a001.pi", "quantity": 2, "unit_price": "20"}],
+            }
+        ],
+    )
+    reference(
+        erp,
+        "stores",
+        [
+            {
+                "id": "s1",
+                "bling_store_id": "205925390",
+                "integration_id": VORTAN,
+                "name": "Temu Barbosa",
+            }
+        ],
+    )
+    reference(erp, "teams", [{"id": VORTAN, "team": "3"}])
+    catalog(erp)
+    (copy,) = lista(erp, {"equipes": ["3"]})["items"]
+    assert copy["source"] == "bling_copy" and copy["equipe"] == "3"
+    assert copy["plataforma"] == "Temu" and copy["status_nome"] == ""
+    assert copy["itens"][0]["nome"] == "Fone Bluetooth A001" and copy["itens"][0]["tag"] == ".pi"
+    assert copy["etiqueta"] == "aguardando"
+    assert lista(erp, {"q": "fone"})["total"] == 1
+
+
+# ---------------------------------------------------------------- the label rule
+
+
+def one_sale(erp, channel, status, *, situation="6", fulfilled_by=None, store=VORTAN):
+    catalog(erp)
+    account(erp, channel, store, "conta")
+    sale(erp, channel, store, "P1", status, [("dg090.pi", 1)], fulfilled_by=fulfilled_by)
+    if situation is not None:
+        mirror(erp, "P1", "400001", situation)
+
+
+@pytest.mark.parametrize(
+    ("channel", "status", "situation", "extra", "expected"),
+    [
+        ("shopee", "READY_TO_SHIP", "6", None, "aguardando"),
+        ("shopee", "READY_TO_SHIP", "21", None, "disponivel"),
+        ("shopee", "PROCESSED", "6", None, "disponivel"),
+        ("tiktok", "AWAITING_COLLECTION", "6", None, "disponivel"),
+        ("tiktok", "AWAITING_SHIPMENT", "6", None, "aguardando"),
+        ("shopee", "READY_TO_SHIP", "9", None, None),
+        ("shopee", "READY_TO_SHIP", "15", None, None),
+        ("shopee", "SHIPPED", "6", None, None),
+        ("shopee", "COMPLETED", "6", None, None),
+        ("shopee", "CANCELLED", "6", None, None),
+        ("shopee", "IN_CANCEL", "6", None, None),
+        ("shopee", "TO_RETURN", "6", None, None),
+        ("shopee", "UNPAID", "6", None, None),
+        ("tiktok", "IN_TRANSIT", "6", None, None),
+        ("amazon", "UNSHIPPED", "6", "full", None),
+        ("amazon", "UNSHIPPED", "6", None, "aguardando"),
+        ("shopee", "READY_TO_SHIP", "6", "tracking", "disponivel"),
+        ("shopee", "READY_TO_SHIP", "6", "label", "disponivel"),
+        ("shopee", "READY_TO_SHIP", "6", "object13", "disponivel"),
+        ("shopee", "READY_TO_SHIP", "6", "object_posted", None),
+        ("shopee", "READY_TO_SHIP", "6", "object_cancelled", "aguardando"),
+        ("ml", "paid", "6", "ml_shipped", None),
+        ("ml", "paid", "6", "ml_full", None),
+        ("ml", "paid", "6", "ml_ready", "disponivel"),
+        ("shopee", "READY_TO_SHIP", None, None, "aguardando"),
+        ("shopee", "SHIPPED", None, None, None),
+        ("magalu", "SHIPPED", None, None, None),
+        ("magalu", "APPROVED", None, None, "aguardando"),
+    ],
+)
+def test_label_rule_of_the_preview(erp, channel, status, situation, extra, expected):
+    one_sale(
+        erp,
+        channel,
+        status,
+        situation=situation,
+        fulfilled_by="AMAZON" if extra == "full" else None,
+    )
+    if extra == "tracking":
+        tracking(erp, channel, VORTAN, "P1", tracking_number="BR1")
+    elif extra == "label":
+        label(erp, channel, VORTAN, "P1")
+    elif extra == "object13":
+        bling_object(erp, "P1", 13)
+    elif extra == "object_posted":
+        bling_object(erp, "P1", 0, "QQ1BR")
+    elif extra == "object_cancelled":
+        bling_object(erp, "P1", 0, "QQ2BR", "Objeto cancelado")
+    elif extra == "ml_shipped":
+        tracking(erp, "ml", VORTAN, "P1", status="shipped", tracking_number="")
+    elif extra == "ml_full":
+        tracking(erp, "ml", VORTAN, "P1", status="ready_to_ship", carrier="fulfillment")
+    elif extra == "ml_ready":
+        tracking(erp, "ml", VORTAN, "P1", status="ready_to_ship", tracking_number="MEL9")
+    (row,) = lista(erp)["items"]
+    assert row["etiqueta"] == expected
+    if extra == "object_cancelled":
+        assert row["rastreio"] is None  # a cancelled object does not count
+
+
+# ---------------------------------------------------------------- kept rows and only reading
+
+
+def test_rows_follow_every_new_reading(base):
+    assert lista(base, {"situacoes": [6]})["total"] == 1
+    mirror(base, "V2", "311300", "6")
+    assert numbers(lista(base, {"situacoes": [6]})) == ["V2", "261130KQCTTCRB"]
+    label(base, "shopee", VORTAN, "261130KQCTTCRB")
+    assert lista(base, {"etiqueta": ["aguardando"]})["total"] == 0
+    tracking(base, "shopee", SEM_EQUIPE, "V2", tracking_number="BR77")
+    assert numbers(lista(base, {"rastreio": ["com"]})) == ["V2", "2000016301250687"]
+    sale(base, "shopee", VORTAN, "261130KQCTTCRB", "SHIPPED", [("dg090.pi+a001.pi", 1)], version=1)
+    assert lista(base, {"q": "311299"})["items"][0]["status_nome"] == "Enviado"
+    buyer(base, "shopee", SEM_EQUIPE, "V2", "José Ninguém", "20000000")
+    assert numbers(lista(base, {"q": "jose ninguem"})) == ["V2"]
+    with base.connection() as db:
+        db.execute("UPDATE products SET name='Kit Doogee renomeado' WHERE sku='dg090.pi+a001.pi'")
+    assert lista(base, {"q": "renomeado"})["total"] == 1
+    reference(base, "teams", [{"id": SEM_EQUIPE, "team": "3"}])
+    assert numbers(lista(base, {"equipes": ["3"]})) == ["V2", "V3"]
+
+
+def test_listing_writes_nothing(base):
+    with base.connection() as db:
+        before = db.total_changes
+        lista_reply = store_sales_filtros.lista(db, {"situacoes": [6, "sem"]})
+        store_sales.listing(db, "", 0, 50, 6)
+        assert db.total_changes == before
+        assert lista_reply["total"] == 3
+
+
+def app_with_one_sale(tmp_path, monkeypatch):
+    """The ERP app in consulta (the real base while the system owns it), with the 311299 sale."""
+    monkeypatch.setenv(consulta.ENV, "1")
+    c = TestClient(create_app(tmp_path / "api.sqlite3"), base_url="http://127.0.0.1:8765")
+    return c
+
+
+def one_sale_in(c):
+    erp = c.app.state.erp
+    erp.command("seed", "demo.seed", {})
+    catalog(erp)
+    account(erp, "shopee", VORTAN, "vortan")
+    sale(erp, "shopee", VORTAN, "261130KQCTTCRB", "READY_TO_SHIP", [("dg090.pi+a001.pi", 1)])
+
+
+def test_route_of_the_list_answers_while_in_consulta(tmp_path, monkeypatch):
+    with app_with_one_sale(tmp_path, monkeypatch) as c:
+        one_sale_in(c)
+        reply = c.post("/api/erp-local/store-sales/lista", json={"q": "a001"}, headers=LOCAL)
+        assert reply.status_code == 200, reply.text
+        assert reply.json()["total"] == 1 and reply.json()["opcoes"]["tags"] == [".pi"]
+        assert c.post("/api/erp-local/store-sales/lista", headers=LOCAL).status_code == 200
+        refused = c.post("/api/erp-local/store-sales/lista", json={"limit": 500}, headers=LOCAL)
+        assert refused.status_code == 422 and refused.json()["code"] == "filtro_invalido"
+        old = c.get("/api/erp-local/store-sales", params={"q": "261130"}).json()
+        assert old["total"] == 1 and old["items"][0]["itens"][0]["tag"] == ".pi"
+    assert "/api/erp-local/store-sales/lista" in consulta.READ_POSTS
