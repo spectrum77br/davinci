@@ -64,6 +64,9 @@ PAGINAS: dict[str, str] = {
     # (a tela Cadastros virou Lojas e-mail/celular/servidor e a de Cadastros › Produtos, Produtos
     # categoria/condições/cor, Tag de envio e Categoria de venda). Os endereços de antes ficam
     # para os registros antigos.
+    # M-181 (29/11/2026): "Lojas" virou "Contas" (só o nome; as rotas ficam). Como na troca de
+    # 17/11 (Sistema › Histórico → Integrações › Histórico), os registros antigos ficam com o nome
+    # que tinham ("Cadastros › Lojas…", "viu a senha da loja"): nada muda no banco.
     "/cadastros/categoria-venda": "Cadastros › Categoria de venda",
     "/cadastros/centro-custo": "Cadastros › Centro de custo",
     "/cadastros/lojas-celular": "Cadastros › Contas celular",

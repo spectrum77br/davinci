@@ -54,7 +54,7 @@ def build_rentabilidade_xlsx(
     ws = wb.active
     ws.title = "Pedidos"
     headers = [
-        "Data", "Nº Pedido", "Nº Pedido na conta", "Conta",
+        "Data", "Nº Pedido", "Nº Pedido Marketplace", "Conta",
         "Situação",
         "Base (R$)", "Comissão (R$)", "Frete (R$)", "Custo (R$)",
         "Lucro (R$)", "Margem %",

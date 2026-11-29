@@ -2255,7 +2255,7 @@ export const ERROS: Record<string, string> = {
   // Zap (26/10/2026, Onda 2 — docs/zap/desenho.md §6.3): as travas do envio
   // pelo número de WhatsApp (as frases do backend, `enviar.MOTIVO_ZAP_*`).
   zap_envio_desligado: 'Zap: o envio pelo DaVinci está desligado. Responda pelo Duoke.',
-  zap_numero_pausado: 'Este número está pausado no DaVinci (Lojas e modo → Números do WhatsApp).',
+  zap_numero_pausado: 'Este número está pausado no DaVinci (Contas e modo → Números do WhatsApp).',
   zap_sem_credencial: 'A conexão com a Meta deste número caiu. Peça ao administrador um token novo.',
   zap_contato_bloqueado: 'Este contato está bloqueado no DaVinci.',
   zap_contato_sem_telefone: 'Este cliente aparece no WhatsApp sem telefone (só o identificador da Meta): o DaVinci ainda não responde por ele. Responda pelo Duoke.',

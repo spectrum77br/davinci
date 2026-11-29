@@ -461,7 +461,7 @@ const SHOPEE_ERROS: Record<string, string> = {
   app_invalido:
     'a Shopee recusou o app — confira se o Partner ID/Key são do app de vídeo (Shopee Video Management) e se ele está live',
   shopee_sem_resposta: 'a Shopee não respondeu na troca do código — clique em Autorizar na Shopee de novo',
-  loja_nao_confirmada: 'a Shopee não confirmou de que conta é a autorização — entre com o login da própria conta Shopee, não pela Conta Principal',
+  loja_nao_confirmada: 'a Shopee não confirmou de que conta é a autorização — entre com o login principal da própria conta Shopee, não pela Conta Principal',
   conta_shopee_reautorizar: 'a autorização da Shopee venceu — clique em autorizar de novo',
 }
 
@@ -1826,8 +1826,8 @@ await load()
               </option>
             </select>
             <p class="text-[11px] text-muted-foreground mt-0.5">
-              o vídeo sai dentro desta conta, vinculado ao anúncio avulso do aparelho. Trocar a conta derruba a
-              autorização.
+              o vídeo sai dentro desta conta Shopee, vinculado ao anúncio avulso do aparelho. Trocar a conta Shopee
+              derruba a autorização.
             </p>
           </div>
           <div>

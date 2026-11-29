@@ -209,7 +209,7 @@ for (const c of CODIGOS) {
 {
   const pessoa = L(ag('margem_reprovada', { fala_cancelamento: true, texto: 'reprovado por pessoa na aba Margem: cancelamento decidido' }))
   assert.equal(pessoa.tom, 'laranja')
-  assert.equal(pessoa.frase, 'Reprovado por pessoa na aba Margem: cancelamento decidido pela conta.')
+  assert.equal(pessoa.frase, 'Reprovado por pessoa na aba Margem: cancelamento decidido pela loja.')
   assert.equal(pessoa.fala, G.FALA_SIM)
   const robo = L(ag('margem_reprovada', { texto: 'reprovado na Margem sem decisão de pessoa registrada: confira antes de cancelar', conflito: 'a NF também marcou restrição de envio' }))
   assert.equal(robo.tom, 'ambar')

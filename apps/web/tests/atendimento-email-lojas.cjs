@@ -827,7 +827,7 @@ async function principal() {
     // A barra: os números por loja SÓ na Caixa (a Caixa Humano não tem a seta), as pastas da API, as lojas e as caixas abertas, o clique.
     assert.match(tpl, /<AtendimentoLojas\s+v-model:filtros="filtros"\s+v-model:recolhida="lojasRecolhidas"\s+v-model:emails-abertos="lojasEmailsAbertos"\s+v-model:grupos-abertos="gruposEmailsAbertos"\s+:resumo="resumo"\s+:numero="emHumano \? 'humano' : 'nao_lidas_duoke'"\s+:emails="aba === 'caixa' \? emailPorLoja : null"\s+:grupos-email="emailGruposNaBarra"\s+:sites-email="emailSitesNaBarra"\s+:dias-email="emailDias"\s+:tique="emailTique"\s+:email-aberto="emailsDaLoja \? \{ chave: emailsDaLoja\.chave, grupo: emailsDaLoja\.grupo \} : null"\s+@abrir-emails="abrirEmailsDaLoja"\s+@abrir-email="abrirEmailDaBarra"\s*\/>/)
     // Celular e tablet (sem a barra): o botão "E-mails das lojas" e a barra no modo "emails".
-    assert.match(tpl, /<div v-if="aba === 'caixa' && canSugerir && !emailsDaLoja" class="[^"]*lg:hidden" data-emails-celular>[\s\S]*?@click="emailsNoCelular = !emailsNoCelular"[\s\S]*?'E-mails das lojas'/)
+    assert.match(tpl, /<div v-if="aba === 'caixa' && canSugerir && !emailsDaLoja" class="[^"]*lg:hidden" data-emails-celular>[\s\S]*?@click="emailsNoCelular = !emailsNoCelular"[\s\S]*?'E-mails das contas'/)
     assert.match(tpl, /<AtendimentoLojas\s+v-if="emailsNoCelular && !emailsDaLoja"[\s\S]*?class="lg:hidden"\s+modo="emails"[\s\S]*?:emails="emailPorLoja"\s+:grupos-email="emailGruposNaBarra"\s+:sites-email="emailSitesNaBarra"\s+:dias-email="emailDias"\s+:tique="emailTique"\s+@abrir-emails="abrirEmailsDaLoja"\s+@abrir-email="abrirEmailDaBarra"\s*\/>/)
     // A lista do meio: os e-mails da loja; a do chat fica GUARDADA (v-show), com os filtros dela.
     assert.match(tpl, /<AtendimentoLojaEmails\s+v-if="emailsDaLoja"\s+:escolha="emailsDaLoja"\s+:contagem="contagemDaLoja"\s+:grupos="gruposDaEscolha"\s+:dias="emailDias"\s+:selecionada="emailNaCaixa"\s+:aberto="emailDaCaixaAberto"\s+:tique="emailTique"\s+:sinal="emailNaCaixaSinal"\s+@selecionar="selecionarEmailNaCaixa"\s+@ver="abrirEmailDaLoja"\s+@grupo="trocarGrupoDaLoja"\s+@fechar="fecharEmailsDaLoja"\s*\/>\s*<AtendimentoLista\s+v-show="!emailsDaLoja && !emailsNoCelular"/)
@@ -906,7 +906,7 @@ async function principal() {
       assert.ok(posVenda.resources.includes('atendimento_email_leitura'))
       assert.ok(posVenda.resources.includes('atendimento_email_aba'))
       assert.ok(posVenda.resources.includes('atendimento_email'))
-      assert.equal(can.RESOURCE_LABELS.atendimento_email_aba, 'Atendimento — ver a aba E-mail (só ler, nas lojas da pessoa; as ações seguem de admin)')
+      assert.equal(can.RESOURCE_LABELS.atendimento_email_aba, 'Atendimento — ver a aba E-mail (só ler, nas contas da pessoa; as ações seguem de admin)')
       assert.equal(can.RESOURCE_LABELS.atendimento_email_leitura, 'Atendimento — caixa de e-mail (somente leitura)')
       const permissoesApi = fs.readFileSync(path.resolve(__dirname, '../../api/app/schemas/permissions.py'), 'utf8')
       assert.match(permissoesApi, /^ {4}"atendimento_email_leitura",$/m, 'o recurso no backend')
