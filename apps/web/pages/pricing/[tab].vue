@@ -151,7 +151,7 @@ const AJUDA_CONTAS = {
       itens: [
         { termo: 'Plataforma e Conta', texto: 'o marketplace e o nome da conta. Com muitas categorias a tabela rola para o lado e estas duas ficam fixas à esquerda.' },
         { termo: 'Catálogo ML', texto: 'só nas contas do Mercado Livre: Ativo ou Inativo; clique para ligar ou desligar o catálogo. As margens próprias do catálogo, só o ADM muda.' },
-        { termo: 'Equipe', texto: 'número da equipe que vê a conta; vem da loja ou da integração ligada a ela. Sem nenhuma, aparece "Sem equipe".' },
+        { termo: 'Equipe', texto: 'número da equipe que vê a conta; vem da conta em Cadastros › Contas ou da integração ligada a ela. Sem nenhuma, aparece "Sem equipe".' },
         { termo: 'Kit (ADM)', texto: 'qual dos kits de custo da aba Produtos a conta usa.' },
         { termo: 'Comissão (ADM)', texto: '% da plataforma. No ML aparece Clássico · Premium; clique para mudar.' },
         { termo: 'marg e frete (ADM)', texto: 'margem (%) e frete (R$) de cada categoria de venda ativa, na ordem (até 10); são eles que formam o preço. Categoria nova começa com "—" em todas as contas: os produtos dela ficam sem preço calculado até a marg ser preenchida.' },
@@ -6070,7 +6070,7 @@ watch(department, async () => {
               <th
                 v-if="mostraColunaConta('equipe')"
                 class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border min-w-[70px]"
-                title="Número da equipe que vê esta conta (1, 2 ou 3, a mesma da tela de Lojas), pela loja ligada a ela — a que separa o que cada vendedor enxerga."
+                title="Número da equipe que vê esta conta (1, 2 ou 3, a mesma de Cadastros › Contas), pela conta de Cadastros ligada a ela — a que separa o que cada vendedor enxerga."
               >Equipe</th>
               <!-- Kit, Comissão e os pares marg/frete: só ADM (M-10, 18/11/2026). -->
               <template v-if="isAdmin">

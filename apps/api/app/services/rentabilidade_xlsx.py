@@ -29,7 +29,7 @@ _BORDER = Border(left=_thin, right=_thin, top=_thin, bottom=_thin)
 
 def _loja_label(loja: str | None, store_map: Mapping[str, str]) -> str:
     key = str(loja or "")
-    return store_map.get(key, key or "(sem loja)")
+    return store_map.get(key, key or "(sem conta)")
 
 
 def _header(ws, row: int, cols: Sequence[str], start: int = 1) -> None:
@@ -54,7 +54,8 @@ def build_rentabilidade_xlsx(
     ws = wb.active
     ws.title = "Pedidos"
     headers = [
-        "Data", "Nº Pedido", "Nº Loja", "Loja", "Situação",
+        "Data", "Nº Pedido", "Nº Pedido na conta", "Conta",
+        "Situação",
         "Base (R$)", "Comissão (R$)", "Frete (R$)", "Custo (R$)",
         "Lucro (R$)", "Margem %",
     ]
@@ -119,8 +120,10 @@ def build_rentabilidade_xlsx(
     J = f"Pedidos!$J$2:$J${last}"
 
     periodo = f"{inicio.isoformat()} a {fim.isoformat()}"
-    rs.cell(1, 1, f"Rentabilidade {periodo} — por Loja").font = Font(name=_FONT, bold=True, size=12)
-    _header(rs, 2, ["Loja", "Pedidos", "Base (R$)", "Comissão (R$)",
+    rs.cell(1, 1, f"Rentabilidade {periodo} — por Conta").font = Font(
+        name=_FONT, bold=True, size=12
+    )
+    _header(rs, 2, ["Conta", "Pedidos", "Base (R$)", "Comissão (R$)",
                     "Frete (R$)", "Custo (R$)", "Lucro (R$)", "Margem %"])
     lojas = sorted({_loja_label(r["loja"], store_map) for r in rows})
     r0 = 3

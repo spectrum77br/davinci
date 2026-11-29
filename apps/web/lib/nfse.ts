@@ -318,7 +318,7 @@ export type FaturamentoEmpresa = FaturamentoMes & { company_id: string }
 
 // "R$ 593.978,00 · 716 pedidos (shopee, tiktok)" — de onde veio a base.
 export function textoFaturamento(f: FaturamentoMes | null | undefined, mesNome: string): string {
-  if (!f) return 'empresa sem loja cadastrada com o CNPJ dela (Cadastros › Lojas)'
+  if (!f) return 'empresa sem conta cadastrada com o CNPJ dela (Cadastros › Contas)'
   const lojas = f.lojas.filter((l) => Number(l.valor) > 0).map((l) => l.plataforma)
   const onde = lojas.length ? ` (${[...new Set(lojas)].join(', ')})` : ''
   return `faturamento de ${mesNome}: ${fmtBrl(f.valor)} · ${f.pedidos} ${f.pedidos === 1 ? 'pedido' : 'pedidos'}${onde}`

@@ -923,7 +923,7 @@ const loading = computed(() =>
           <table class="w-full text-xs border-collapse">
             <thead class="bg-background sticky top-0 z-20">
               <tr>
-                <th class="text-left px-2 py-1 font-semibold text-[11px] text-muted-foreground border sticky left-0 z-30 bg-background">Loja</th>
+                <th class="text-left px-2 py-1 font-semibold text-[11px] text-muted-foreground border sticky left-0 z-30 bg-background">Conta</th>
                 <th
                   v-for="m in saldo.marketplaces"
                   :key="m"
@@ -937,7 +937,7 @@ const loading = computed(() =>
             <tbody>
               <tr v-if="!saldo.lojas.length">
                 <td :colspan="saldo.marketplaces.length + 2" class="text-center py-6 text-muted-foreground">
-                  Sem lojas no snapshot.
+                  Sem contas no snapshot.
                 </td>
               </tr>
               <tr

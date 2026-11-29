@@ -46,7 +46,7 @@ async function run() {
   s.draft.value.platform = 'carrefour'
   await nextTick()
   const carrefourHint = s.currentSpec.value.hint.lines.join(' ')
-  assert.match(carrefourHint, /habilite o envio de estoque e de preços separadamente para cada loja na página \*\*Integrações\*\*/)
+  assert.match(carrefourHint, /habilite o envio de estoque e de preços separadamente para cada conta na página \*\*Integrações\*\*/)
   assert.match(carrefourHint, /produtos correspondentes no Bling\. O estoque é conferido no Bling antes de cada envio/)
   assert.doesNotMatch(carrefourHint, /ainda não está disponível/)
   assert.equal(s.currentSpec.value.fields.find(f => f.key === 'api_key').type, 'password')
@@ -74,7 +74,7 @@ async function run() {
   } })
   fail = true
   await s.submitForm()
-  assert.equal(s.createErr.value, 'Informe o ID numérico da loja no Carrefour.')
+  assert.equal(s.createErr.value, 'Informe o ID numérico da conta no Carrefour.')
 
   const testCode = integrationsScript.slice(integrationsScript.indexOf('async function testIntegration('), integrationsScript.indexOf('const editing ='))
     + integrationsScript.slice(integrationsScript.indexOf('function carrefourCheck('), integrationsScript.indexOf('function statusClass('))

@@ -674,10 +674,10 @@ function platformRowBg(platform: string | null): string {
 function freteProjMissingReason(r: MarketplaceRow): string | null {
   if (r.frete_projetado != null) return null
   if (!r.pricing_leaf_segment_name) {
-    return `Loja: ${r.conta ?? '—'} · SKU "${r.sku}" sem cadastro em pricing_products — cadastre em /pricing aba Produtos.`
+    return `Conta: ${r.conta ?? '—'} · SKU "${r.sku}" sem cadastro em pricing_products — cadastre em /pricing aba Produtos.`
   }
   if (!r.pricing_account_name) {
-    return `Sem pricing_account p/ esta loja+segmento (${r.pricing_leaf_segment_name}). Cadastre em /pricing aba Contas.`
+    return `Sem pricing_account p/ esta conta+segmento (${r.pricing_leaf_segment_name}). Cadastre em /pricing aba Contas.`
   }
   return `Pricing account "${r.pricing_account_name}" não tem shipping para o segmento "${r.pricing_leaf_segment_name}".`
 }
@@ -1157,7 +1157,7 @@ const rangeEnd = computed(() => Math.min(page.value * PAGE_SIZE, total.value))
     </div>
 
     <div v-if="embutido && tab === 'list'" class="flex flex-wrap items-center gap-3 rounded-md border bg-muted/40 px-3 py-1.5 text-xs">
-      <b>{{ conta === 'all' ? 'todas as lojas' : conta }} · {{ total }} pedido(s) {{ rotuloFiltro }}</b>
+      <b>{{ conta === 'all' ? 'todas as contas' : conta }} · {{ total }} pedido(s) {{ rotuloFiltro }}</b>
       <template v-if="statusFilter === 'all'">
         <span class="inline-block h-1.5 w-40 overflow-hidden rounded bg-muted"><i class="block h-full bg-emerald-600" :style="{ width: resumoEmbutido.pct + '%' }" /></span>
         <span><b>{{ resumoEmbutido.aprovados }} de {{ resumoEmbutido.pedidos }}</b> aprovados nesta página</span>
