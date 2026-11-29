@@ -401,6 +401,12 @@ ACOES: dict[tuple[str, str], str] = {
         "POST",
         "/api/atendimento/zap/contatos/apagar-por-telefone",
     ): "apagou os dados de um contato do Zap (pelo telefone)",
+    # M-180 (29/11/2026): o "Alterar" do produto no resumo do Pedidos 2. A tabela
+    # `pedido_alteracoes` fica fora do gatilho (é a trilha): o evento vem daqui.
+    (
+        "POST",
+        "/api/pedidos-venda/{numero}/trocar-produto",
+    ): "trocou o produto do pedido (Pedidos 2)",
 }
 
 # Só a frase (o evento fica se o banco mudou): GET que carimba e retorno de
