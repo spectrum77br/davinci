@@ -354,7 +354,7 @@ async def _responde_o_zap(session: AsyncSession, user: User | None, conversa) ->
 MOTIVO_ZAP_ENVIO_DESLIGADO = "Zap: o envio pelo DaVinci está desligado. Responda pelo Duoke."
 MOTIVO_ZAP_SEM_NUMERO = "Este número de WhatsApp não está mais cadastrado no DaVinci."
 MOTIVO_ZAP_NUMERO_PAUSADO = (
-    "Este número está pausado no DaVinci (Lojas e modo → Números do WhatsApp)."
+    "Este número está pausado no DaVinci (Contas e modo → Números do WhatsApp)."
 )
 MOTIVO_ZAP_EM_OBSERVACAO = "Este número está em observar: quem responde é o Duoke."
 MOTIVO_ZAP_SEM_CREDENCIAL = (
