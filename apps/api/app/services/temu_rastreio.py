@@ -71,6 +71,7 @@ from app.redis_client import redis
 from app.services import logistica_track
 from app.services.bling_situacoes import SITUACOES_ENVIADO_ETIQUETA_STR
 from app.services.margem_audit import record_margem_audit
+from app.services.pedido_situacao_historico import ROBO_ENVIO, quem_fez
 
 logger = structlog.get_logger()
 _BRT = ZoneInfo("America/Sao_Paulo")
@@ -733,7 +734,8 @@ async def _aplicar(
         if estado != "15":
             # Mesmo se o PATCH falhar, só o 15 LIDO em seguida autoriza gravar.
             try:
-                await bling.update_order_situacao(bid, 15)
+                with quem_fez(ROBO_ENVIO):  # M-173: quem fez
+                    await bling.update_order_situacao(bid, 15)
             except httpx.HTTPError:
                 pass
         confirmado = await ler_bling()

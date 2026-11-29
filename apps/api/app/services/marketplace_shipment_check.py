@@ -69,6 +69,7 @@ from app.services.marketplaces.magalu import MagaluClient
 from app.services.marketplaces.ml import MercadoLivreClient
 from app.services.marketplaces.shopee import ShopeeClient
 from app.services.marketplaces.tiktok import TikTokClient
+from app.services.pedido_situacao_historico import ROBO_ENVIO, quem_fez
 
 logger = structlog.get_logger()
 
@@ -536,9 +537,10 @@ async def run_check_marketplace_shipped_orders() -> dict[str, int]:
                         )
                     continue
                 try:
-                    await bling_client.update_order_situacao(
-                        int(bling_id), _SHIPPED_SITUACAO,
-                    )
+                    with quem_fez(ROBO_ENVIO):  # M-173: quem fez
+                        await bling_client.update_order_situacao(
+                            int(bling_id), _SHIPPED_SITUACAO,
+                        )
                     summary["bling_updated"] += 1
                     _cand = cand_by_id.get(int(bling_id))
                     if _cand is not None:

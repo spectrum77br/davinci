@@ -79,6 +79,7 @@ from app.services import espelho_situacao
 from app.services.alerts import emit_alert
 from app.services.margem_audit import record_margem_audit
 from app.services.marketplaces.bling import BlingClient, BlingCloudflareError
+from app.services.pedido_situacao_historico import ROBO_DEVOLUCOES, quem_fez
 from app.services.sku_tags import SUFFIX_TAGS as _SKU_SUFFIX_TAGS
 from app.services.sku_tags import classify_sku_tag
 
@@ -480,7 +481,17 @@ async def mudar_situacao_com_desvio(
     ao excluir o lançamento): se o Bling recusar a ida direta (caminhos de mão
     única), passa por "Aguardando Devolução" e reaplica o alvo. "Mesma
     situação" é sucesso. Devolve True quando precisou do desvio; levanta o erro
-    do Bling (httpx) quando nem o desvio passou. Não mexe no espelho local."""
+    do Bling (httpx) quando nem o desvio passou. Não mexe no espelho local.
+
+    M-173: quem fez = a pessoa do clique (estes caminhos são de pessoa); sem ela,
+    o robô das Devoluções."""
+    with quem_fez(ROBO_DEVOLUCOES):
+        return await _mudar_situacao_com_desvio(client, bling_id, alvo, situacao_atual)
+
+
+async def _mudar_situacao_com_desvio(
+    client: Any, bling_id: int, alvo: int, situacao_atual: str | int | None
+) -> bool:
     try:
         await client.update_order_situacao(int(bling_id), int(alvo))
         return False
@@ -570,9 +581,13 @@ async def apply_order_situacao(
         return _result(False, "no_integration", message="Nenhuma integração Bling encontrada")
 
     alvo = int(target)
+    # M-173: quem fez = a pessoa (`actor_id`, vindo do router) ou o robô — também no desvio
+    # por Aguardando Devolução logo abaixo.
+    quem = {"robo": ROBO_DEVOLUCOES, "usuario_id": actor_id}
     try:
         try:
-            mudou = await client.update_order_situacao(int(bling_id), alvo)
+            with quem_fez(**quem):
+                mudou = await client.update_order_situacao(int(bling_id), alvo)
             if mudou is False:
                 # O BlingClient engole o 400 "mesma situação" e devolve False:
                 # já está no alvo — mesmo desfecho do except abaixo (sem
@@ -621,10 +636,11 @@ async def apply_order_situacao(
                 )
                 return _result(False, "situacao_error", message=str(exc))
             try:
-                await client.update_order_situacao(
-                    int(bling_id), SITUACAO_AGUARDANDO_DEVOLUCAO
-                )
-                await client.update_order_situacao(int(bling_id), alvo)
+                with quem_fez(**quem):
+                    await client.update_order_situacao(
+                        int(bling_id), SITUACAO_AGUARDANDO_DEVOLUCAO
+                    )
+                    await client.update_order_situacao(int(bling_id), alvo)
                 logger.info(
                     "devolution_situacao_patched_via_desvio",
                     pedido_bling=pedido, bling_id=int(bling_id), situacao=alvo,

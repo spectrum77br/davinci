@@ -662,6 +662,20 @@ async def upsert_order(
     ).all()
     existing_count = len(prev_rows)
     situacao_antiga = prev_rows[0][0] if prev_rows else None
+    if prev_rows:
+        # M-173 (29/11/2026): troca feita FORA do DaVinci (pessoa na tela do Bling ou
+        # integração) vira uma linha "Fora do DaVinci" no histórico de situação do pedido — a
+        # do próprio DaVinci já está lá (update_order_situacao) e não duplica. Pedido novo não
+        # gera linha. SAVEPOINT próprio: erro do histórico nunca derruba esta gravação.
+        from app.services.pedido_situacao_historico import registrar_troca_fora
+
+        await registrar_troca_fora(
+            session,
+            bling_id=bling_id,
+            numero=raw_order.get("numero"),
+            situacao_antiga=situacao_antiga,
+            situacao_nova=situacao,
+        )
     data_existente = next((r[1] for r in prev_rows if r[1] is not None), None)
     nova_data = _next_em_andamento_data(
         nova_situacao=situacao,

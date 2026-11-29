@@ -49,6 +49,7 @@ from app.services import (
 from app.services.amazon_shipment_status import AMAZON_SHIPPED, amazon_shipment_confirmed
 from app.services.bling_situacoes import SITUACAO_ENVIADO_ETIQUETA, SITUACOES_ENVIADO_ETIQUETA
 from app.services.marketplaces.bling import BlingClient
+from app.services.pedido_situacao_historico import ROBO_LOGISTICA, quem_fez
 from app.services.threema_catalogo import K
 
 logger = structlog.get_logger()
@@ -728,7 +729,10 @@ async def apply_alterar_status_bling(
             motivo="envio nao confirmado pela plataforma",
         )
         raise BlingObsError("logistica_promocao_sem_envio_confirmado")
-    await r["client"].update_order_situacao(r["bling_id"], alvo_id)
+    # M-173: quem fez. Da tela vem `por` (o e-mail de quem clicou; o clique já
+    # identifica a pessoa, isto cobre quem chama sem ela); o lote é o robô.
+    with quem_fez(ROBO_LOGISTICA, usuario_nome=por):
+        await r["client"].update_order_situacao(r["bling_id"], alvo_id)
     # Nome do catálogo pro id realmente aplicado (regra escrita com o apelido
     # legado "Enviado Etiqueta" move pra 21 → espelho local diz "Em digitação").
     row.status_bling = await _situacao_nome_por_id(session, alvo_id) or alvo
