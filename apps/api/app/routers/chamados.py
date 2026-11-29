@@ -33,6 +33,7 @@ from fastapi import (
     status,
 )
 from fastapi.responses import HTMLResponse
+from pydantic import BaseModel, Field, StringConstraints
 from sqlalchemy import Text, and_, case, cast, exists, false, func, literal, or_, select
 from sqlalchemy.dialects.postgresql import aggregate_order_by
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -611,6 +612,112 @@ async def pedido_lookup(
         session, await resolve_team_scope(session, user), pedido, info
     )
     return ChamadoLookupOut(**info)
+
+
+# Pedidos 2 › coluna e filtro Chamado (M-175 item 4): o chamado de cada pedido, em lote.
+# O nome de cada origem é o da aba Chamados (ChamadosPainel.vue ORIGENS_TODAS).
+ORIGEM_NOMES = {
+    "margem": "Margem",
+    "logistica": "Logística",
+    "devolucao": "Devolução",
+    "vendas": "Vendas",
+    "melhor_envio": "Melhor Envio",
+}
+POR_PEDIDOS_MAX = 20000
+
+
+class ChamadosPorPedidosIn(BaseModel):
+    # Número do pedido no sistema OU no marketplace; `null` = todos os pedidos com chamado.
+    numeros: list[Annotated[str, StringConstraints(max_length=60)]] | None = Field(
+        default=None, max_length=POR_PEDIDOS_MAX
+    )
+
+
+def _vence(novo: tuple, atual: tuple | None) -> bool:
+    """Aberto vence; entre dois do mesmo estado, o mais recente (resolvido: pela resolução)."""
+    return atual is None or novo[0] > atual[0]
+
+
+@router.post("/por-pedidos")
+async def chamados_por_pedidos(
+    body: ChamadosPorPedidosIn,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(require_permission("chamados", "view"))],
+) -> dict:
+    """Pedido → chamado (aberto ou resolvido, aberto vence), com a cerca da equipe de sempre:
+    casa por `chamados.pedido_bling`, `chamados.pedido_marketplace` e os pedidos do lote
+    (`chamado_pedidos`, pelo número do sistema ou do marketplace). Só os pedidos COM chamado
+    aparecem; a chave é o número como veio (com `numeros: null`, o número do sistema). Só lê."""
+    equipe = await _clausula_do_usuario(session, user)
+    consulta = select(
+        Chamado.id,
+        Chamado.pedido_bling,
+        Chamado.pedido_marketplace,
+        Chamado.origem,
+        Chamado.chamado,
+        Chamado.resolvido,
+        Chamado.resolvido_at,
+        Chamado.created_at,
+    )
+    if equipe is not None:
+        consulta = consulta.where(equipe)
+    chamados = (await session.execute(consulta)).all()
+    lotes: dict[UUID, list[tuple[str, str]]] = defaultdict(list)
+    if chamados:
+        for cid, bling, marketplace in await session.execute(
+            select(
+                ChamadoPedido.chamado_id,
+                ChamadoPedido.pedido_bling,
+                ChamadoPedido.pedido_marketplace,
+            ).where(ChamadoPedido.chamado_id.in_([c.id for c in chamados]))
+        ):
+            lotes[cid].append(((bling or "").strip(), (marketplace or "").strip()))
+    pedidos: dict[tuple[str, str], tuple] = {}
+    for ch in chamados:
+        recente = ch.resolvido_at if ch.resolvido else ch.created_at
+        ordem = (
+            not ch.resolvido,
+            recente or ch.created_at or datetime.min.replace(tzinfo=UTC),
+            str(ch.id),
+        )
+        proprio = ((ch.pedido_bling or "").strip(), (ch.pedido_marketplace or "").strip())
+        for par in {proprio, *lotes.get(ch.id, [])}:
+            if not any(par):
+                continue
+            if _vence(ordem, (pedidos.get(par) or (None,))[0]):
+                pedidos[par] = (ordem, ch)
+    por_numero: dict[str, tuple] = {}
+    for (bling, marketplace), (ordem, ch) in pedidos.items():
+        for numero in {bling, marketplace} - {""}:
+            atual = por_numero.get(numero)
+            if _vence(ordem, atual[0] if atual else None):
+                por_numero[numero] = (ordem, ch, bling, marketplace)
+
+    def saida(achado: tuple) -> dict:
+        _, ch, bling, marketplace = achado
+        return {
+            "estado": "resolvido" if ch.resolvido else "aberto",
+            "chamado": ch.chamado,
+            "origem": ch.origem,
+            "origem_nome": ORIGEM_NOMES.get(ch.origem, ch.origem),
+            "pedido_bling": bling or None,
+            "pedido_marketplace": marketplace or None,
+        }
+
+    if body.numeros is None:
+        out: dict[str, dict] = {}
+        for bling, marketplace in pedidos:
+            chave = bling or marketplace
+            if chave not in out:
+                out[chave] = saida(por_numero[chave])
+        return {"pedidos": out}
+    return {
+        "pedidos": {
+            numero: saida(por_numero[numero.strip()])
+            for numero in body.numeros
+            if numero.strip() in por_numero
+        }
+    }
 
 
 @router.get("/anexos/{anexo_id}")
