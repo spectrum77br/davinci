@@ -702,4 +702,73 @@ body.embedded[data-screen=orders] header #refresh,body.embedded[data-screen=orde
 .pv-grid .pv-selo{display:flex;align-items:center;justify-content:center;width:100%;height:20px;min-height:20px;margin:0;padding:1px 8px;border:.75px solid rgb(186,230,253);border-radius:4px;background:rgb(240,249,255);color:rgb(7,89,133);font:inherit;font-size:11px;font-weight:500;line-height:16px;white-space:nowrap;box-shadow:none;cursor:pointer}
 .pv-grid .pv-selo:hover{background:rgb(224,242,254);filter:none}
 .pv-grid>tbody>tr.pv-vazio>td{height:68px;text-align:center;color:rgb(107,114,128);white-space:normal}
+/* A linha do painel aberto: fundo azul-claro, barra azul de 2px à esquerda e, em negrito, a Situação
+   (Situações do pedido) ou o Número (Pedido N). */
+.pv-grid>tbody>tr.is-open>td{background:rgb(239,246,255)}
+.pv-grid>tbody>tr.is-open>td.pv-pick{box-shadow:inset 2px 0 0 rgb(36,99,235)}
+.pv-grid>tbody>tr[data-pv-open=situacoes] .pv-situacao,.pv-grid>tbody>tr[data-pv-open=resumo] .pv-num{font-weight:600}
 .pv-pager{margin-top:10px}
+/* O painel de 480px (M-178/M-179): à direita, de cima a baixo, fundo branco, borda esquerda de 0,75px;
+   o corpo rola por dentro. A lista encolhe 480px (14px + 480px de recuo à direita). */
+body[data-screen=orders][data-orders-view=store][data-painel-lateral] #content{padding-right:494px}
+body[data-screen=orders][data-orders-view=store][data-painel-lateral] #notice{margin-right:494px}
+.pv-painel{position:fixed;top:0;right:0;bottom:0;z-index:60;display:flex;flex-direction:column;width:480px;max-width:100vw;background:#fff;border-left:.75px solid rgb(229,231,235);font-family:ui-sans-serif,system-ui,sans-serif,"Apple Color Emoji","Segoe UI Emoji","Segoe UI Symbol","Noto Color Emoji";font-size:12px;line-height:16px;color:rgb(15,23,41)}
+.pv-painel-topo{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:16px 16px 12px}
+.pv-painel-titulos{min-width:0}
+.pv-painel h2{margin:0;font-size:16px;font-weight:600;line-height:24px;color:rgb(15,23,41)}
+.pv-painel .pv-painel-sub{margin:2px 0 0;font-size:12px;line-height:16px;color:rgb(107,114,128);overflow-wrap:anywhere}
+.pv-painel-corpo{flex:1 1 auto;min-height:0;overflow-y:auto;padding:0 16px 16px}
+.pv-painel .pv-botao{display:inline-flex;align-items:center;justify-content:center;flex:none;height:28px;min-height:28px;margin:0;padding:0 10px;border:.75px solid rgb(229,231,235);border-radius:8px;background:#fff;color:rgb(15,23,41);font:inherit;font-size:12px;font-weight:500;line-height:16px;white-space:nowrap;box-shadow:none}
+.pv-painel .pv-botao:hover{background:rgb(243,244,246);filter:none}
+.pv-painel .pv-botao.is-primario{background:rgb(37,99,235);border-color:rgb(37,99,235);color:#fff}
+.pv-painel .pv-botao.is-primario:hover{background:rgb(29,78,216)}
+.pv-painel .pv-botao:disabled{opacity:.5;cursor:default}
+.pv-painel .pv-painel-nota{margin:0;padding:4px 0;font-size:12px;line-height:16px;color:rgb(107,114,128)}
+.pv-moldura{border:.75px solid rgb(229,231,235);border-radius:4px;overflow:hidden;background:#fff}
+.pv-tabela{width:100%;table-layout:fixed;border-collapse:separate;border-spacing:0;white-space:normal;font-size:12px;line-height:16px;color:rgb(15,23,41)}
+.pv-painel .pv-tabela th{padding:6px 8px;border:0;background:rgb(243,244,246);font-size:11px;font-weight:600;line-height:14px;color:rgb(15,23,41);text-transform:none;letter-spacing:0;text-align:left;vertical-align:middle}
+.pv-painel .pv-tabela td{padding:6px 8px;border:0;border-top:.75px solid rgb(229,231,235);font-size:12px;line-height:16px;color:rgb(15,23,41);vertical-align:top;white-space:normal}
+.pv-painel .pv-tabela .pv-right{text-align:right;font-variant-numeric:tabular-nums}
+.pv-tabela .pv-c44{width:44px}.pv-tabela .pv-c78{width:78px}.pv-tabela .pv-c96{width:96px}.pv-tabela .pv-c186{width:186px}
+.pv-duas{display:flex;flex-direction:column;min-width:0}
+/* A data (dd/mm/aaaa) e o "Data e hora" cabem nos 78px da coluna mesmo com uma letra mais larga: podem
+   entrar no recuo da coluna ao lado em vez de virar "29/11/20…". */
+.pv-painel .pv-tabela th:first-child{white-space:nowrap;overflow:visible}
+.pv-painel .pv-tabela td:first-child .pv-duas>span{overflow:visible;text-overflow:clip}
+.pv-duas>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pv-painel .pv-tabela td.pv-uma{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pv-painel .pv-tabela td.pv-obs{overflow-wrap:anywhere}
+.pv-cinza{color:rgb(107,114,128)}
+/* Pedido N: grupos (11px/700, maiúsculas, cinza), rótulo de 128px (11px/600) e valor de 12px. */
+.pv-grupo{margin-top:16px}
+.pv-grupo:first-child{margin-top:0}
+.pv-painel .pv-grupo-titulo{margin:0 0 6px;font-size:11px;font-weight:700;line-height:16px;text-transform:uppercase;letter-spacing:.02em;color:rgb(107,114,128)}
+.pv-campo{display:flex;align-items:flex-start;gap:8px;padding:3px 0}
+.pv-rotulo{flex:none;width:128px;font-size:11px;font-weight:600;line-height:16px;color:rgb(75,85,99)}
+.pv-valor{min-width:0;font-size:12px;line-height:16px;color:rgb(15,23,41);overflow-wrap:anywhere}
+.pv-valor strong{font-weight:600}
+.pv-item-nome{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pv-item-sku{display:block;font-size:11px;line-height:14px;color:rgb(107,114,128)}
+.pv-painel .pv-item-sku .pv-mono{font-size:11px}
+.pv-painel .pv-tabela tr.pv-comp>td:first-child{padding-left:30px}
+.pv-comp .pv-item-nome{color:rgb(55,65,81)}
+.pv-painel .pv-alterar{margin:0;padding:0;border:0;border-radius:0;background:none;font:inherit;font-size:11px;font-weight:500;line-height:14px;color:rgb(36,99,235);cursor:pointer;box-shadow:none}
+.pv-painel .pv-alterar:hover{text-decoration:underline;filter:none}
+/* "Trocar por" (M-180 item 6): logo abaixo do produto, fundo cinza-claro; busca de 28px; caixa de 16px
+   azul, nome de 12px e código de 11px embaixo; Cancelar | Salvar (Salvar azul, apagado até escolher). */
+.pv-painel .pv-tabela tr.pv-trocar>td{padding:8px;background:rgb(249,250,251)}
+.pv-trocar-caixa{display:flex;flex-direction:column;gap:6px}
+.pv-trocar-titulo{font-size:11px;font-weight:600;line-height:14px;color:rgb(15,23,41)}
+.pv-painel .pv-trocar-busca{width:100%;height:28px;min-height:28px;margin:0;padding:0 8px;border:.75px solid rgb(229,231,235);border-radius:4px;background:#fff;color:rgb(15,23,42);font:inherit;font-size:12px;line-height:16px;box-shadow:none}
+.pv-painel .pv-trocar-busca:focus{border-color:rgb(147,197,253);box-shadow:0 0 0 1px rgb(147,197,253)}
+.pv-trocar-lista{display:flex;flex-direction:column}
+.pv-painel .pv-trocar-item{display:flex;align-items:flex-start;gap:8px;margin:0;padding:4px;border-radius:4px;font-size:12px;line-height:16px;font-weight:400;color:rgb(15,23,41);cursor:pointer}
+.pv-painel .pv-trocar-item:hover{background:rgba(243,244,246,.8)}
+.pv-painel .pv-trocar-item input{width:16px;height:16px;min-height:16px;margin:0;padding:0;flex:none;accent-color:var(--accent)}
+.pv-trocar-textos{display:flex;flex-direction:column;min-width:0}
+.pv-trocar-nome{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pv-trocar-codigo{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;line-height:14px;color:rgb(107,114,128)}
+.pv-painel .pv-trocar-nota{margin:0;font-size:12px;line-height:16px;color:rgb(107,114,128)}
+.pv-trocar-pe{display:flex;justify-content:flex-end;gap:8px}
+@media(max-width:900px){body[data-screen=orders][data-orders-view=store][data-painel-lateral] #content{padding-right:14px}.pv-painel{box-shadow:0 0 24px rgba(15,23,42,.18)}}
+@media print{.pv-painel{display:none!important}}

@@ -204,8 +204,8 @@ function render() {
   // M-115: a largura mínima da lista (as colunas à vista do Layout) e o menu aberto dentro da janela.
   // M-162: e, nas abas Anúncios / Produto x Anúncio, a largura da tabela e os menus (listings-tab.js).
   if(page==='products'){p2ListSize();fitBarMenu();anunciosAfterRender();}
-  // M-176/M-177: a largura da lista do Pedidos 2 e o menu aberto.
-  if(page==='orders')pvAfterRender();
+  // M-176…M-179: a largura da lista do Pedidos 2 e o menu aberto; fora dela, o painel de 480px fecha.
+  if(page==='orders')pvAfterRender();else pvPainelFechar();
 }
 
 function message(value,error=false) {
