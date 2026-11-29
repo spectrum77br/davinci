@@ -7,6 +7,7 @@ sobe os mesmos 29 px da faixa (79 → 50 px) e continua começando logo abaixo d
 Atualizar, como antes (conferido na tela: título 22–48 px, Atualizar até 49 px, painel em 50 px;
 antes, título 50–78, Atualizar até 78, painel em 79)."""
 
+import re
 from pathlib import Path
 
 STATIC = Path(__file__).resolve().parents[1] / "app" / "erp_local" / "static"
@@ -472,8 +473,26 @@ def test_m121_atualizar_escondido_e_fechar_no_canto_so_com_o_cadastro_aberto():
         "body[data-screen=products]:not([data-product-editor=true]):not([data-products-tab=listings]) "
         "header #refresh{display:none!important}"
     ) in css
-    # Só essas duas regras escondem o Atualizar do canto (nenhuma esconde de vez).
+    # Só essas duas regras escondem o Atualizar do canto sozinho (nenhuma esconde de vez).
     assert css.count("header #refresh{display:none!important}") == 2
+    # M-176 (29/11/2026): no Pedidos 2 (a lista das contas) ele também sai — o Atualizar foi para a
+    # barra da lista —, mas só nessa tela: toda regra que esconde o #refresh é de uma destas três
+    # telas (a lista do Produtos 2, o cadastro aberto ou o Pedidos 2), nenhuma geral.
+    sem_comentarios = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+    escondem = [
+        seletor.strip()
+        for seletores, corpo in re.findall(r"([^{}]+)\{([^{}]*)\}", sem_comentarios)
+        if "display:none" in corpo
+        for seletor in seletores.split(",")
+        if seletor.strip().endswith("#refresh")
+    ]
+    assert escondem == [
+        "body[data-screen=products]:not([data-product-editor=true]):not([data-products-tab=listings]) "
+        "header #refresh",
+        "body[data-product-editor=true] header #refresh",
+        "body[data-screen=orders][data-orders-view=store] header #refresh",
+        "body.embedded[data-screen=orders] header #refresh",
+    ]
 
 
 # M-122 (28/11/2026): a Condição é uma caixa de menu como a Cor (sem seta) e o menu dela tem 280px.
