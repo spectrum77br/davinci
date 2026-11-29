@@ -564,11 +564,8 @@ async def vincular(
 
     avisos: list[str] = []
     status_loja = (loja.get("status_loja") or "").strip()
-    if (
-        integ.platform == IntegrationPlatform.MAGALU
-        and status_loja
-        and status_loja.upper() != ("PUBLISHED")
-    ):
+    nao_publicado = status_loja.upper() not in ("", "PUBLISHED")
+    if integ.platform == IntegrationPlatform.MAGALU and nao_publicado:
         # Item 7: sem a trava do automático para Magalu não publicada.
         avisos.append(
             f"Na Magalu este anúncio está {status_loja} (não publicado): o estoque é enviado mesmo "
