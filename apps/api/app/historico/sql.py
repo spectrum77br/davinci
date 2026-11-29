@@ -159,7 +159,11 @@ EXCLUIDAS = re.compile(
     # Envios do Threema (tarefa 16, migration 0505): o registro de cada envio
     # é escrito pela máquina e já é, ele mesmo, a trilha (quem, quando, para
     # quem). Mostrado no Histórico pela alternância "Envios Threema".
-    r"|threema_envio_registro$)"
+    r"|threema_envio_registro$"
+    # Anúncios por variação (M-157, migration 0529): o que a leitura das
+    # lojas viu e cada leitura — escritos pela máquina, dezenas de milhares
+    # de linhas por dia na varredura das 10h.
+    r"|listing_(variations|leituras)$)"
     r"|(_bak|bkp|backup)",
     re.I,
 )

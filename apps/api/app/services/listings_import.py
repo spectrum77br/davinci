@@ -37,6 +37,7 @@ from app.models import (
     ProductLink,
 )
 from app.security.cipher import decrypt_json, encrypt_json
+from app.services.anuncios_variacoes import coletor_de_leitura, leitura_inteira
 from app.services.auto_link import _magalu_sku_key, _SkuIndex
 from app.services.marketplaces.carrefour import CarrefourClient
 from app.services.marketplaces.magalu import MagaluClient
@@ -443,17 +444,27 @@ async def run_import_listings(
         kwargs: dict[str, Any] = {}
         if max_pages is not None:
             kwargs["max_pages"] = max_pages
-        async for norm in client.list_listings(**kwargs):
-            outcome = await _upsert_listing(
-                session, user_id=user_id, integ=integ, norm=norm
+        # M-157: o coletor das variações ouve esta leitura (sessão própria; o
+        # que sai do list_listings e o que se grava aqui não mudam).
+        async with coletor_de_leitura(
+            integ.id, integ.platform, origem="importar", job_id=job_id
+        ) as coletor:
+            lendo = coletor.espelhar(client)
+            async for norm in lendo.list_listings(**kwargs):
+                outcome = await _upsert_listing(
+                    session, user_id=user_id, integ=integ, norm=norm
+                )
+                summary[outcome] += 1
+                job.processed = (job.processed or 0) + 1
+                if job.processed % 25 == 0:
+                    await _heartbeat(session, job)
+            # Os anúncios lidos ficam gravados mesmo se o vínculo abaixo falhar
+            # (12/11/2026: a falha no fim desfazia as últimas leituras).
+            await session.commit()
+            coletor.terminar(
+                completa=max_pages is None and leitura_inteira(lendo),
+                motivo="importação com limite de páginas" if max_pages is not None else None,
             )
-            summary[outcome] += 1
-            job.processed = (job.processed or 0) + 1
-            if job.processed % 25 == 0:
-                await _heartbeat(session, job)
-        # Os anúncios lidos ficam gravados mesmo se o vínculo abaixo falhar
-        # (12/11/2026: a falha no fim desfazia as últimas leituras).
-        await session.commit()
 
         # Auto-link in the same job so the user sees linked counts up-front.
         summary["linked"] = await _link_by_sku(session)
@@ -503,7 +514,14 @@ async def run_auto_import_link(session: AsyncSession) -> dict[str, int]:
 _SHOPEE_SWEEP_LOCK_KEY = 0x6C73686F  # ascii "lsho"
 
 
-async def importar_anuncios_conta(session: AsyncSession, integ: Integration) -> dict[str, int]:
+async def importar_anuncios_conta(
+    session: AsyncSession,
+    integ: Integration,
+    *,
+    origem: str = "atualizar",
+    job_id: UUID | None = None,
+    leitura: dict[str, Any] | None = None,
+) -> dict[str, int]:
     """Lê TODOS os anúncios da conta pela API (ativos, pausados e banidos) e
     atualiza a lista (`listings`). Grava de 25 em 25 — uma falha no meio
     não perde o que já foi lido.
@@ -512,31 +530,45 @@ async def importar_anuncios_conta(session: AsyncSession, integ: Integration) -> 
     não vira linha ('skipped'), o tipo do anúncio do ML não muda (Margem) e
     cada anúncio conta UMA vez — o leitor manda uma linha por variação, todas
     na mesma linha da lista. `leitura_completa` só vem quando o cliente diz
-    (o ML marca buraco na paginação)."""
+    (o ML marca buraco na paginação).
+
+    M-157 (29/11/2026): a mesma leitura grava, à parte, uma linha por
+    variação em `listing_variations` (services/anuncios_variacoes, sessão
+    própria). `origem` diz quem leu (Atualizar, rodada da Shopee de 1h30…);
+    o que se grava na `listings` e o resumo devolvido não mudam. Quem quer
+    saber como a leitura terminou passa `leitura` (um dict): recebe o
+    `ColetorVariacoes.resumo()` (lida inteira/incompleta/erro, lidas, sumiram…)."""
     client = _client_for_listings(session, integ)
     if client is None:
         return {"created": 0, "updated": 0, "skipped": 0}
     resumo: dict[str, Any] = {"created": 0, "updated": 0, "skipped": 0}
     vistos: set[str] = set()
     n = 0
-    async for norm in client.list_listings():
-        resultado = await _upsert_listing(
-            session,
-            user_id=integ.user_id,
-            integ=integ,
-            norm=norm,
-            criar_encerrado=False,
-            manter_tipo_ml=True,
-        )
-        ext = (norm.get("external_id") or "").strip()
-        if not ext or ext not in vistos:
-            resumo[resultado] += 1
-            if ext:
-                vistos.add(ext)
-        n += 1
-        if n % 25 == 0:
-            await session.commit()
-    await session.commit()
+    async with coletor_de_leitura(
+        integ.id, integ.platform, origem=origem, job_id=job_id
+    ) as coletor:
+        lendo = coletor.espelhar(client)
+        async for norm in lendo.list_listings():
+            resultado = await _upsert_listing(
+                session,
+                user_id=integ.user_id,
+                integ=integ,
+                norm=norm,
+                criar_encerrado=False,
+                manter_tipo_ml=True,
+            )
+            ext = (norm.get("external_id") or "").strip()
+            if not ext or ext not in vistos:
+                resumo[resultado] += 1
+                if ext:
+                    vistos.add(ext)
+            n += 1
+            if n % 25 == 0:
+                await session.commit()
+        await session.commit()
+        coletor.terminar(completa=leitura_inteira(lendo))
+    if leitura is not None and coletor.leitura_id is not None:
+        leitura.update(coletor.resumo())
     completa = getattr(client, "listagem_completa", None)
     if completa is not None:
         resumo["leitura_completa"] = bool(completa)
@@ -578,7 +610,7 @@ async def importar_anuncios_shopee_sweep() -> dict[str, Any]:
                 if integ is None:
                     continue
                 try:
-                    r = await importar_anuncios_conta(s, integ)
+                    r = await importar_anuncios_conta(s, integ, origem="shopee_1h30")
                 except Exception as e:  # noqa: BLE001 — uma loja não derruba as outras
                     await s.rollback()
                     out["falhas"] += 1

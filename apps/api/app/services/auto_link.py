@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import time
 from collections.abc import Callable
+from contextvars import ContextVar
 from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
@@ -36,6 +37,11 @@ from app.models import (
 )
 from app.security.cipher import decrypt_json, encrypt_json
 from app.services import vinculo_saude
+from app.services.anuncios_variacoes import (
+    ColetorVariacoes,
+    coletor_de_leitura,
+    leitura_inteira,
+)
 from app.services.job_details import append_job_detail
 from app.services.marketplaces.amazon import AmazonClient
 from app.services.marketplaces.magalu import MagaluClient
@@ -82,6 +88,16 @@ _ADAPTED_PLATFORMS = {
     IntegrationPlatform.MAGALU,
     IntegrationPlatform.TEMU,
 }
+
+
+# M-157 (29/11/2026): quem está lendo (para a `listing_leituras`): o Vincular,
+# a varredura das 10h, o Atualizar ou o Atualizar por conta. Variável de
+# contexto (e não parâmetro) para não mudar a assinatura do `_link_with_retry`
+# / `_link_dispatch`; o `vincular_contas` põe antes do gather (cada tarefa
+# herda a cópia).
+ORIGEM_LEITURA: ContextVar[str] = ContextVar("origem_leitura", default="vincular")
+# Chave interna dos stats com o resumo da leitura (`ColetorVariacoes.resumo`).
+CHAVE_LEITURA = "_leitura"
 
 
 def _now() -> datetime:
@@ -340,6 +356,8 @@ async def _link_tiktok_integration(
     session: AsyncSession,
     job_id: UUID,
     integ: Integration,
+    *,
+    coletor: ColetorVariacoes | None = None,
 ) -> dict[str, Any]:
     """Returns o dict de stats consumido por `_run_one`.
 
@@ -379,6 +397,9 @@ async def _link_tiktok_integration(
         await session.commit()
 
     client = TikTokClient(creds, on_token_refresh=_persist_refresh)
+    if coletor is not None:
+        # M-157: o coletor das variações ouve a busca (o que ela devolve não muda).
+        client = coletor.espelhar(client)
 
     # SSH parity: MAX_PAGES=20 (caps at 2000 products) and a 2-minute wall
     # timeout per account so a slow/wedged search can't block the auto-link
@@ -401,6 +422,7 @@ async def _link_tiktok_integration(
     error: str | None = None
     page_token: str | None = None
     page_idx = 0
+    fim_natural = False  # M-157: a busca chegou ao fim (sem teto, prazo nem erro)
     while True:
         if page_idx >= MAX_PAGES:
             logger.warning(
@@ -442,6 +464,7 @@ async def _link_tiktok_integration(
             error = f"search_failed: {str(e)[:200]}"
             break
         if not tk_products:
+            fim_natural = True
             break
         for tp in tk_products:
             product_id = (tp.get("product_id") or "").strip()
@@ -524,9 +547,27 @@ async def _link_tiktok_integration(
                 if created % 25 == 0:
                     await _heartbeat(session, job_id)
         if not page_token:
+            fim_natural = True
             break
 
     await session.commit()
+    if coletor is not None:
+        # M-157: só a busca que chegou ao fim marca "sumiu"; o prazo e o teto
+        # de páginas deixam a leitura incompleta (não marcam nada).
+        if error is None and fim_natural:
+            coletor.terminar(completa=True)
+        elif error == "timeout":
+            coletor.terminar(
+                completa=False,
+                motivo=f"TikTok: cortada no limite de {TIMEOUT_SECONDS / 60:.0f} min",
+            )
+        elif error is None:
+            coletor.terminar(
+                completa=False,
+                motivo=f"TikTok: teto de {MAX_PAGES} páginas ({MAX_PAGES * 100} produtos)",
+            )
+        else:
+            coletor.terminar(completa=False, erro=error)
     return {
         **_stats(
             created=created, already=already, not_found=not_found,
@@ -684,6 +725,7 @@ async def _link_via_listings(
     platform: IntegrationPlatform,
     *,
     repoint: bool = False,
+    coletor: ColetorVariacoes | None = None,
 ) -> dict[str, Any]:
     """Generic adapter: walk `client.list_listings()` (which already yields
     normalized {external_id, sku, title, listing_type, …} dicts for ML and
@@ -698,6 +740,9 @@ async def _link_via_listings(
     catalog-anúncio bug: 5 MLBs pinned to dg025.ra after the seller edited the
     SKU on ML). Left off for Shopee to keep that path's behavior unchanged.
     """
+    if coletor is not None:
+        # M-157: o coletor das variações ouve a lista (o que ela entrega não muda).
+        client = coletor.espelhar(client)
     products = (await session.execute(select(Product))).scalars().all()
     sku_index = _SkuIndex(
         products,
@@ -892,6 +937,8 @@ async def _link_via_listings(
         error = f"listings_failed: {str(e)[:200]}"
 
     await session.commit()
+    if coletor is not None:
+        coletor.terminar(completa=error is None and leitura_inteira(client), erro=error)
     if skipped:
         logger.info(
             "auto_link_skipped_rows",
@@ -975,6 +1022,8 @@ async def _link_amazon_integration(
     session: AsyncSession,
     job_id: UUID,
     integ: Integration,
+    *,
+    coletor: ColetorVariacoes | None = None,
 ) -> dict[str, Any]:
     """Amazon-specific adapter: pulls the GET_MERCHANT_LISTINGS_ALL_DATA
     report (TSV via Reports API), matches by seller-SKU, and bulk-inserts
@@ -986,6 +1035,9 @@ async def _link_amazon_integration(
     Returns o dict de stats consumido por `_run_one`.
     """
     client = _amazon_client_for(integ, session)
+    if coletor is not None:
+        # M-157: o coletor das variações ouve o relatório (ASIN, seller-SKU).
+        client = coletor.espelhar(client)
 
     products = (await session.execute(select(Product))).scalars().all()
     sku_index = _SkuIndex(products)
@@ -1107,6 +1159,8 @@ async def _link_amazon_integration(
         error = f"amazon_failed: {str(e)[:300]}"
 
     await session.commit()
+    if coletor is not None:
+        coletor.terminar(completa=error is None and leitura_inteira(client), erro=error)
     if skipped:
         logger.info(
             "auto_link_skipped_rows",
@@ -1126,21 +1180,41 @@ async def _link_dispatch(
 ) -> dict[str, Any]:
     """Roteia p/ o adapter da plataforma. Só é chamado p/ plataformas em
     `_ADAPTED_PLATFORMS`. Retorna o dict de stats (com `error` setado em falha
-    tratada); pode levantar em falha não-tratada — o `_link_with_retry` captura."""
+    tratada); pode levantar em falha não-tratada — o `_link_with_retry` captura.
+
+    M-157 (29/11/2026): cada TENTATIVA é uma leitura da conta — o coletor das
+    variações abre aqui e ouve o adaptador (sessão própria; vínculo, stats e
+    commits do adaptador não mudam). O Bling não tem anúncio: fica fora."""
     platform = integ.platform
     if platform == IntegrationPlatform.BLING:
         return await _link_bling_integration(session, job_id, integ)
+    async with coletor_de_leitura(
+        integ.id, platform, origem=ORIGEM_LEITURA.get(), job_id=job_id
+    ) as coletor:
+        stats = await _link_dispatch_marketplace(session, job_id, integ, coletor)
+    if coletor.leitura_id is not None and isinstance(stats, dict):
+        # Como a leitura terminou (lida inteira, incompleta, erro; lidas,
+        # sumiram…): só o `por_conta` do `vincular_contas` recebe — o
+        # `_run_one` tira a chave antes dos detalhes e do resumo do job.
+        stats = {**stats, CHAVE_LEITURA: coletor.resumo()}
+    return stats
+
+
+async def _link_dispatch_marketplace(
+    session: AsyncSession, job_id: UUID, integ: Integration, coletor: ColetorVariacoes
+) -> dict[str, Any]:
+    platform = integ.platform
     if platform == IntegrationPlatform.TIKTOK:
-        return await _link_tiktok_integration(session, job_id, integ)
+        return await _link_tiktok_integration(session, job_id, integ, coletor=coletor)
     if platform == IntegrationPlatform.ML:
         return await _link_via_listings(
             session, job_id, integ, _ml_client_for(integ, session),
-            IntegrationPlatform.ML, repoint=True,
+            IntegrationPlatform.ML, repoint=True, coletor=coletor,
         )
     if platform == IntegrationPlatform.SHOPEE:
         return await _link_via_listings(
             session, job_id, integ, _shopee_client_for(integ, session),
-            IntegrationPlatform.SHOPEE, repoint=True,
+            IntegrationPlatform.SHOPEE, repoint=True, coletor=coletor,
         )
     if platform == IntegrationPlatform.MAGALU:
         # Compare o external_id cru ao catálogo codificado para Magalu; o
@@ -1148,16 +1222,16 @@ async def _link_dispatch(
         # pela conversão inversa dos hífens. O PATCH preserva o external_id.
         return await _link_via_listings(
             session, job_id, integ, _magalu_client_for(integ, session),
-            IntegrationPlatform.MAGALU, repoint=True,
+            IntegrationPlatform.MAGALU, repoint=True, coletor=coletor,
         )
     if platform == IntegrationPlatform.AMAZON:
-        return await _link_amazon_integration(session, job_id, integ)
+        return await _link_amazon_integration(session, job_id, integ, coletor=coletor)
     if platform == IntegrationPlatform.TEMU:
         # Um registro por SKU: external_id = goodsId, variation_id = skuId,
         # sku = outSkuSn (o SKU do vendedor). repoint como ML/Shopee/Magalu.
         return await _link_via_listings(
             session, job_id, integ, _temu_client_for(integ),
-            IntegrationPlatform.TEMU, repoint=True,
+            IntegrationPlatform.TEMU, repoint=True, coletor=coletor,
         )
     return _stats(error=f"no_adapter:{platform.value}")
 
@@ -1239,6 +1313,7 @@ async def vincular_contas(
     etapa: str | None = None,
     contar_processed: bool = True,
     por_conta: dict[UUID, dict[str, Any]] | None = None,
+    origem_leitura: str = "vincular",
 ) -> None:
     """O motor do Vincular: lê as contas ao vivo, até AUTOLINK_CONCURRENCY ao
     mesmo tempo, cada uma na sua sessão, e soma em `summary` (de
@@ -1250,7 +1325,10 @@ async def vincular_contas(
     Usado pelo botão Vincular / varredura das 10h (`run_auto_link`) e, desde
     17/11/2026, pelo botão Atualizar no fim da leitura das listas: ali os
     detalhes levam `etapa` e o `processed` (que lá conta contas lidas) não é
-    mexido (`contar_processed=False`)."""
+    mexido (`contar_processed=False`).
+
+    `origem_leitura` (M-157) vai para a `listing_leituras` de cada conta lida:
+    'vincular', 'varredura_10h', 'atualizar' ou 'atualizar_por_conta'."""
     sem = asyncio.Semaphore(AUTOLINK_CONCURRENCY)
     marca = {"etapa": etapa} if etapa else {}
 
@@ -1295,6 +1373,9 @@ async def vincular_contas(
                     )
                     return
                 stats, pending = await _link_with_retry(sub_s, job_id, integ)
+                # M-157: o resumo da leitura das variações não entra nos
+                # detalhes nem no resumo do job (ficam como eram).
+                leitura = stats.pop(CHAVE_LEITURA, None)
                 if contar_processed:
                     await _bump_processed(
                         sub_s,
@@ -1311,6 +1392,8 @@ async def vincular_contas(
                 _accumulate(stats)
                 if por_conta is not None:
                     por_conta[integ_id] = {"result": result, "error": stats.get("error")}
+                    if leitura is not None:
+                        por_conta[integ_id]["leitura"] = leitura
                 await _append_detail(
                     sub_s,
                     job_id,
@@ -1330,9 +1413,13 @@ async def vincular_contas(
     # return_exceptions: um erro inesperado numa conta (banco fora) só sobe
     # depois que TODAS terminaram — o Atualizar solta a trava do Flex logo
     # depois, e nenhuma conta pode estar gravando vínculo ainda.
-    resultados = await asyncio.gather(
-        *[_run_one(i) for i in integ_ids], return_exceptions=True
-    )
+    marca_origem = ORIGEM_LEITURA.set(origem_leitura)
+    try:
+        resultados = await asyncio.gather(
+            *[_run_one(i) for i in integ_ids], return_exceptions=True
+        )
+    finally:
+        ORIGEM_LEITURA.reset(marca_origem)
     for r in resultados:
         if isinstance(r, BaseException):
             raise r
@@ -1375,9 +1462,12 @@ async def run_auto_link(
     integ_ids = [i.id for i in integrations]
 
     summary = novo_resumo_vincular()
+    # M-157: a varredura das 10h (worker) grava a leitura com o nome dela.
+    gatilho = (job.payload or {}).get("trigger")
+    origem = "varredura_10h" if gatilho == "varredura_diaria" else "vincular"
 
     try:
-        await vincular_contas(job_id, integ_ids, summary)
+        await vincular_contas(job_id, integ_ids, summary, origem_leitura=origem)
         if espelhar_lista:
             await _espelhar_na_lista(job_id, integ_ids, summary)
         job.result = summary

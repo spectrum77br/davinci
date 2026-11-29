@@ -3,9 +3,12 @@ from uuid import UUID, uuid4
 
 from sqlalchemy import (
     BigInteger,
+    Boolean,
+    CheckConstraint,
     DateTime,
     Enum,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
@@ -103,4 +106,137 @@ class ListingRequest(Base, TimestampMixin):
         nullable=False,
         default=ListingRequestStatus.PENDING,
         server_default=text("'pending'"),
+    )
+
+
+# ---- M-157 (migration 0529): todas as variações de todas as contas -----------
+#
+# Escritas SÓ pelo coletor (services/anuncios_variacoes.py), numa sessão
+# própria, ouvindo as leituras que já existem (lista de anúncios e Vincular).
+# Ninguém decide vínculo, estoque, preço nem Flex por estas tabelas.
+
+
+class ListingLeitura(Base):
+    """Uma leitura da lista de UMA conta (qualquer caminho)."""
+
+    __tablename__ = "listing_leituras"
+    __table_args__ = (
+        CheckConstraint(
+            "resultado IN ('em_andamento', 'lida_inteira', 'incompleta', 'erro')",
+            name="resultado",
+        ),
+        Index(
+            "ix_listing_leituras_integration_iniciou",
+            "integration_id",
+            text("iniciou_em DESC"),
+        ),
+        Index(
+            "ix_listing_leituras_atualizar_por_conta",
+            "terminou_em",
+            postgresql_where=text("origem = 'atualizar_por_conta'"),
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid4,
+        server_default=text("gen_random_uuid()"),
+    )
+    integration_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("integrations.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    platform: Mapped[IntegrationPlatform] = mapped_column(
+        _enum(IntegrationPlatform, "integration_platform"),
+        nullable=False,
+    )
+    # atualizar_por_conta | atualizar | vincular | varredura_10h | shopee_1h30 | importar
+    origem: Mapped[str] = mapped_column(Text, nullable=False)
+    job_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("background_jobs.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    iniciou_em: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
+    terminou_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    resultado: Mapped[str] = mapped_column(
+        Text, nullable=False, server_default=text("'em_andamento'")
+    )
+    motivo: Mapped[str | None] = mapped_column(Text, nullable=True)
+    lidas: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    novas: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    voltaram: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    sumiram: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+
+
+class ListingVariation(Base):
+    """Uma variação que existe (ou existiu) na loja, com a chave do vínculo:
+    (conta, plataforma, anúncio, variação) — a mesma do `product_links`."""
+
+    __tablename__ = "listing_variations"
+    __table_args__ = (
+        CheckConstraint("length(btrim(external_id)) > 0", name="external_id"),
+        # Alvo do ON CONFLICT do coletor (mesma chave do uq_product_links_identity).
+        Index(
+            "uq_listing_variations_chave",
+            "integration_id",
+            "platform",
+            "external_id",
+            text("(COALESCE(variation_id, ''))"),
+            unique=True,
+        ),
+        Index("ix_listing_variations_integration_visto", "integration_id", "visto_em"),
+        Index("ix_listing_variations_leitura", "leitura_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid4,
+        server_default=text("gen_random_uuid()"),
+    )
+    integration_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("integrations.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    platform: Mapped[IntegrationPlatform] = mapped_column(
+        _enum(IntegrationPlatform, "integration_platform"),
+        nullable=False,
+    )
+    external_id: Mapped[str] = mapped_column(Text, nullable=False)
+    variation_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    sku_loja: Mapped[str | None] = mapped_column(Text, nullable=True)
+    titulo: Mapped[str | None] = mapped_column(Text, nullable=True)
+    variacao_nome: Mapped[str | None] = mapped_column(Text, nullable=True)
+    estoque_loja: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # normalizado (active, paused, under_review, closed, inactive)
+    status: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # cru da loja (DRAFT, FAILED, BLOCKED, PUBLISHED, UNLIST, BANNED, REVIEWING…)
+    status_loja: Mapped[str | None] = mapped_column(Text, nullable=True)
+    status_detalhe: Mapped[str | None] = mapped_column(Text, nullable=True)
+    listing_type: Mapped[str | None] = mapped_column(Text, nullable=True)
+    asin: Mapped[str | None] = mapped_column(Text, nullable=True)
+    asin_pai: Mapped[str | None] = mapped_column(Text, nullable=True)
+    variacoes_nao_lidas: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("false")
+    )
+    primeira_vez_em: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
+    visto_em: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
+    sumiu_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    leitura_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("listing_leituras.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
     )

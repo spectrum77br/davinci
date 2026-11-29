@@ -30,7 +30,8 @@ import asyncio
 import hashlib
 import hmac
 import time
-from collections.abc import AsyncIterator, Collection
+from collections.abc import AsyncIterator, Awaitable, Callable, Collection
+from contextlib import aclosing
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlencode
@@ -126,6 +127,11 @@ def _corpo_ou_none(r: httpx.Response) -> dict | None:
     except ValueError:
         return None
     return corpo if isinstance(corpo, dict) else None
+
+
+# M-157: a passada "em revisão" (REVIEWING) que só o coletor das variações lê.
+REVISAO_TIMEOUT_S = 120.0
+REVISAO_MAX_PAGINAS = 40
 
 
 class ShopeeClient:
@@ -1914,6 +1920,7 @@ class ShopeeClient:
         item_status: tuple[str, ...] = ("NORMAL", "UNLIST", "BANNED"),
         page_size: int = 50,
         max_pages: int | None = None,
+        ao_ler_em_revisao: Callable[[dict], Awaitable[None]] | None = None,
     ) -> AsyncIterator[dict]:
         """Yields one normalized listing dict per Shopee model (or per item
         when has_model=False, with variation_id="0").
@@ -1925,12 +1932,31 @@ class ShopeeClient:
 
         Rate-limit: 500ms after each get_model_list, 1000ms between pages
         (matches SSH's getProductsWithVariations).
+
+        M-157 (29/11/2026), só para o coletor das variações — o que sai daqui
+        não muda: `leitura_inteira` diz se a leitura foi até o fim sem buraco
+        (False se o `get_item_base_info` ou o `get_model_list` falhou, se o
+        detalhe não devolveu algum anúncio da lista, ou se o `max_pages`
+        cortou) e `itens_sem_modelos` lista os anúncios com
+        variação cujos modelos não vieram (falha ou lista vazia).
+        `ao_ler_em_revisao`: antes da leitura de sempre, uma passada pelos
+        anúncios "em revisão" (REVIEWING, que a lista de hoje não lê) entregue
+        SÓ a essa função, nunca a quem itera; erro ou demora nela não levanta
+        (fica `revisao_lida=False`).
         """
+        self.leitura_inteira = False
+        self.revisao_lida = False
+        self.itens_sem_modelos: list[dict] = []
+        self._leitura_buraco = False
+        if ao_ler_em_revisao is not None:
+            await self._ler_em_revisao(ao_ler_em_revisao, page_size=page_size)
+        cortada = False
         for status_filter in item_status:
             offset = 0
             page_idx = 0
             while True:
                 if max_pages is not None and page_idx >= max_pages:
+                    cortada = True
                     break
                 params = {
                     "offset": offset,
@@ -1961,6 +1987,48 @@ class ShopeeClient:
                 offset = int(resp.get("next_offset") or (offset + len(items)))
                 page_idx += 1
                 await asyncio.sleep(1.0)
+        self.leitura_inteira = not cortada and not self._leitura_buraco
+
+    async def _ler_em_revisao(
+        self, ao_ler: Callable[[dict], Awaitable[None]], *, page_size: int
+    ) -> None:
+        """M-157: os anúncios "em revisão" (REVIEWING) só para o coletor das
+        variações ("em revisão nunca sumiu"). Mesmo caminho da lista
+        (get_item_list → base_info → modelos), com prazo; nunca levanta."""
+
+        async def _passada() -> None:
+            offset = 0
+            for _ in range(REVISAO_MAX_PAGINAS):
+                r = await self._request(
+                    "GET",
+                    "/api/v2/product/get_item_list",
+                    params={"offset": offset, "page_size": page_size, "item_status": "REVIEWING"},
+                )
+                if r.status_code != 200:
+                    raise RuntimeError(f"shopee_list_failed status={r.status_code}")
+                body = r.json() or {}
+                if body.get("error"):
+                    raise RuntimeError(f"shopee_list_error {body.get('error')}")
+                resp = body.get("response") or {}
+                items = resp.get("item") or []
+                if not items:
+                    return
+                ids = [int(it["item_id"]) for it in items if it.get("item_id")]
+                async with aclosing(self._fetch_base_info(ids, "REVIEWING")) as lidos:
+                    async for norm in lidos:
+                        await ao_ler(norm)
+                if not resp.get("has_next_page"):
+                    return
+                offset = int(resp.get("next_offset") or (offset + len(items)))
+                await asyncio.sleep(1.0)
+            raise RuntimeError(f"mais de {REVISAO_MAX_PAGINAS} páginas em revisão")
+
+        try:
+            await asyncio.wait_for(_passada(), timeout=REVISAO_TIMEOUT_S)
+            self.revisao_lida = True
+        except Exception as e:  # noqa: BLE001 — inclusive TimeoutError; nunca derruba a lista
+            self._leitura_buraco = True
+            logger.warning("shopee_revisao_nao_lida", err=f"{type(e).__name__}: {e}"[:200])
 
     async def get_listing_snapshot(self, link: ProductLink) -> dict | None:
         """Current SKU + title for the item/model this link points to
@@ -2078,6 +2146,7 @@ class ShopeeClient:
                     status=r.status_code,
                     body=r.text[:200],
                 )
+                self._leitura_buraco = True
                 continue
             body = r.json() or {}
             if body.get("error"):
@@ -2086,8 +2155,16 @@ class ShopeeClient:
                     error=body.get("error"),
                     msg=body.get("message"),
                 )
+                self._leitura_buraco = True
                 continue
             resp = body.get("response") or {}
+            vieram = {
+                str(it.get("item_id")) for it in resp.get("item_list") or [] if it.get("item_id")
+            }
+            if any(str(x) not in vieram for x in chunk):
+                # Anúncio da lista que o detalhe não devolveu: sem ele a
+                # leitura não é inteira (o coletor não marca "sumiu").
+                self._leitura_buraco = True
             for it in resp.get("item_list") or []:
                 if it.get("has_model"):
                     try:
@@ -2099,6 +2176,12 @@ class ShopeeClient:
                             err=str(e)[:200],
                         )
                         models = []
+                        self._leitura_buraco = True
+                    sem_modelos = getattr(self, "itens_sem_modelos", None)
+                    if not models and sem_modelos is not None:
+                        # Só o `list_listings` prepara a lista (o
+                        # anuncio_lookup chama este leitor direto).
+                        sem_modelos.append({**it, "_status_busca": status_filter})
                     for model in models:
                         yield _normalize_shopee_model(it, model, status_filter)
                     await asyncio.sleep(0.5)
@@ -2112,9 +2195,13 @@ class ShopeeClient:
             params={"item_id": item_id},
         )
         if r.status_code != 200:
+            # M-157: a Shopee não respondeu — a leitura em curso não é inteira
+            # (o `list_listings` zera a marca no começo; [] como sempre).
+            self._leitura_buraco = True
             return []
         body = r.json() or {}
         if body.get("error"):
+            self._leitura_buraco = True
             return []
         resp = body.get("response") or {}
         return resp.get("model") or []

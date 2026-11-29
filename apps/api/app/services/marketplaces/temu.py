@@ -738,13 +738,20 @@ class TemuClient:
     ) -> AsyncIterator[dict]:
         """Um registro por SKU: ativos, inativos, incompletos e excluídos (o
         excluído serve para marcar vínculo morto; não vira vínculo novo).
-        Rascunho fica de fora."""
+        Rascunho fica de fora.
+
+        `leitura_inteira` (M-157, 29/11/2026; só o coletor das variações lê):
+        True quando os quatro tipos foram lidos até o fim, sem o `max_pages`
+        cortar nem a paginação repetir um pageToken."""
+        self.leitura_inteira = False
+        inteira = True
         for tipo in ("ACTIVE", "INACTIVE", "INCOMPLETE", "DELETED"):
             token: str | None = None
             vistos: set[str] = set()
             paginas = 0
             while True:
                 if max_pages is not None and paginas >= max_pages:
+                    inteira = False
                     break
                 itens, proximo = await self.search_products(
                     sku_search_type=tipo, page_token=token, page_size=page_size
@@ -752,10 +759,13 @@ class TemuClient:
                 paginas += 1
                 for item in itens:
                     yield item
+                if proximo and proximo in vistos:
+                    inteira = False
                 if not itens or not proximo or proximo in vistos:
                     break
                 vistos.add(proximo)
                 token = proximo
+        self.leitura_inteira = inteira
 
 
 # ---------------------------------------------------------------- helpers

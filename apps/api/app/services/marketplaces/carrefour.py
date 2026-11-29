@@ -696,6 +696,9 @@ class CarrefourClient:
         self, path: str, field: str, *, page_size: int, max_pages: int | None,
         filters: dict | None = None,
     ) -> AsyncIterator[dict]:
+        # M-157 (29/11/2026): True só quando a paginação chega ao fim (não
+        # pelo `max_pages`); o `list_listings` repassa como `leitura_inteira`.
+        self._paginas_ate_o_fim = False
         if max_pages is not None and max_pages <= 0:
             return
         await self._require_verified_shop()
@@ -739,17 +742,22 @@ class CarrefourClient:
                         "incomplete_results",
                         "Consulta incompleta: faltam registros no resultado do Carrefour.",
                     )
+                self._paginas_ate_o_fim = True
                 break
             if total is None and len(rows) < limit:
+                self._paginas_ate_o_fim = True
                 break
 
     async def list_listings(
         self, *, page_size: int = 50, max_pages: int | None = None,
     ) -> AsyncIterator[dict]:
+        # `leitura_inteira` (M-157, 29/11/2026): só o coletor das variações lê.
+        self.leitura_inteira = False
         async for offer in self._pages(
             "/offers", "offers", page_size=page_size, max_pages=max_pages,
         ):
             yield _normalize_offer(offer)
+        self.leitura_inteira = bool(getattr(self, "_paginas_ate_o_fim", False))
 
     async def list_orders(
         self, *, start_update_date: str | None = None, page_size: int = 50,

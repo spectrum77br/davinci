@@ -390,7 +390,8 @@ async def _ler_conta(
             else:
                 try:
                     r = await asyncio.wait_for(
-                        importar_anuncios_conta(cs, integ), timeout=LISTA_TIMEOUT_S
+                        importar_anuncios_conta(cs, integ, job_id=job_id),
+                        timeout=LISTA_TIMEOUT_S,
                     )
                     det.update(
                         resultado="ok",
@@ -571,6 +572,7 @@ async def _vincular(
         await vincular_contas(
             job_id, ids, resumo_v,
             etapa="vincular", contar_processed=False, por_conta=por_conta,
+            origem_leitura="atualizar",
         )
     except Exception as e:  # noqa: BLE001 — o resto do Atualizar segue
         logger.exception("atualizar_vincular_falhou", job_id=str(job_id))

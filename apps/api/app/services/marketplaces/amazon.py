@@ -528,7 +528,11 @@ class AmazonClient:
     ) -> AsyncIterator[dict]:
         """Yields one normalized listing dict per row of the
         GET_MERCHANT_LISTINGS_ALL_DATA report (TSV columns: seller-sku,
-        item-name, asin1, quantity, status, price). Mirrors SSH's getInventory."""
+        item-name, asin1, quantity, status, price). Mirrors SSH's getInventory.
+
+        `leitura_inteira` (M-157, 29/11/2026; só o coletor das variações lê):
+        True depois de entregar todas as linhas do relatório."""
+        self.leitura_inteira = False
         text = await self.baixar_relatorio(
             "GET_MERCHANT_LISTINGS_ALL_DATA",
             max_poll_attempts=max_poll_attempts,
@@ -536,6 +540,7 @@ class AmazonClient:
         )
         for row in _parse_amazon_listings_tsv(text):
             yield row
+        self.leitura_inteira = True
 
     async def get_finance_transactions_for_order(self, order_id: str) -> dict:
         r = await self._request(
@@ -928,6 +933,8 @@ def _parse_amazon_listings_tsv(tsv: str) -> list[dict]:
     qty_i = _idx("quantity")
     status_i = _idx("status")
     price_i = _idx("price")
+    # M-157: o ASIN pai, se o relatório trouxer (o ALL_DATA de hoje não traz).
+    pai_i = _idx("parent-asin", "asin-parent", "parent_asin")
 
     out: list[dict] = []
     for ln in lines[1:]:
@@ -960,5 +967,8 @@ def _parse_amazon_listings_tsv(tsv: str) -> list[dict]:
             "price": price_cents,
             "status": "active" if amz_status.lower() == "active" else "inactive",
             "listing_type": None,
+            # M-157 (só o coletor das variações lê): o status cru e o ASIN pai.
+            "status_loja": amz_status,
+            "asin_pai": (cols[pai_i].strip() or None) if 0 <= pai_i < len(cols) else None,
         })
     return out

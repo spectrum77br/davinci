@@ -32,7 +32,7 @@ from __future__ import annotations
 import asyncio
 import json
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlencode
@@ -1017,12 +1017,18 @@ class MercadoLivreClient:
         *,
         page_size: int = 50,
         max_pages: int | None = None,
+        ao_ler_corpo: Callable[[dict], Awaitable[None]] | None = None,
     ) -> AsyncIterator[dict]:
         """Yields one normalized listing dict per ML item.
 
         Walks /users/{seller}/items/search to enumerate ids, then
         /items?ids=...&attributes=... in batches of 20 (ML's multi-get cap)
         to fetch listing details.
+
+        `ao_ler_corpo` (M-157, 29/11/2026): chamado com o item INTEIRO lido
+        (todas as variações, com e sem SKU) antes do que sai daqui — o coletor
+        das variações guarda o que o `_iter_ml_variants` pula. Erro nele só
+        vai ao log: o que sai daqui não muda.
         """
         seller_id = self.creds.get("user_id")
         if not seller_id:
@@ -1083,6 +1089,11 @@ class MercadoLivreClient:
                         algum_buraco = True
                         continue
                     body = entry.get("body") or {}
+                    if ao_ler_corpo is not None:
+                        try:
+                            await ao_ler_corpo(body)
+                        except Exception as e:  # noqa: BLE001 — o coletor nunca muda a leitura
+                            logger.warning("ml_ao_ler_corpo_falhou", err=str(e)[:200])
                     for normalized in _iter_ml_variants(body):
                         yield normalized
                 if chunk_idx < n_chunks - 1:

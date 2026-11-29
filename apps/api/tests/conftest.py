@@ -569,6 +569,10 @@ _CLEANUP_TABLES = (
     "alerta_leituras",  # 0505 (M-19): FK -> alerts/users
     "alerts",
     "listing_requests",
+    # 0529 (M-157): as variações (FK SET NULL → leitura) antes das leituras
+    # (FK → integrations/background_jobs).
+    "listing_variations",
+    "listing_leituras",
     "listings",
     "pricing_overrides",
     # 0499 (M-2): a margem por produto (CASCADE no produto) e a Geral por

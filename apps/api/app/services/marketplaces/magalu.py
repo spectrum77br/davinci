@@ -638,12 +638,15 @@ class MagaluClient:
         então esses campos saem None (o estoque flui do Bling PRA Magalu via
         `update_stock`, nunca ao contrário; o vínculo casa por SKU).
         """
+        # `leitura_inteira` (M-157, 29/11/2026; só o coletor das variações
+        # lê): True ao chegar na última página sem o `max_pages` cortar.
+        self.leitura_inteira = False
         limit = min(max(int(page_size), 1), _MAX_PAGE_SIZE)
         offset = 0
         page_idx = 0
         while True:
             if max_pages is not None and page_idx >= max_pages:
-                break
+                return
             r = await self._request(
                 "GET",
                 "/seller/v1/portfolios/skus",
@@ -671,6 +674,7 @@ class MagaluClient:
             offset += limit
             page_idx += 1
             await asyncio.sleep(0.3)
+        self.leitura_inteira = True
 
     # ------------------------------------------------------- atendimento
     # Leitura e resposta das três caixas do vendedor (caixa /atendimento,

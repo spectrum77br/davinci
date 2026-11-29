@@ -193,7 +193,7 @@ from app.models.juridico import (
     JuridicoPedido,
     JuridicoProcesso,
 )
-from app.models.listing import Listing, ListingRequest
+from app.models.listing import Listing, ListingLeitura, ListingRequest, ListingVariation
 from app.models.logistica import (
     Logistica,
     LogisticaMensagemCliente,
@@ -510,7 +510,9 @@ __all__ = [
     "LinkSyncStatus",
     "MSG_EM_VOO",
     "Listing",
+    "ListingLeitura",
     "ListingRequest",
+    "ListingVariation",
     "ListingRequestStatus",
     "ListingStatus",
     "FlexAjuste",
