@@ -844,6 +844,18 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
             headers={"Content-Disposition": f'attachment; filename="{store_sales_excel.FILENAME}"'},
         )
 
+    @app.get("/api/erp-local/store-sales/resumo")
+    def store_sale_resumo(
+        channel: str = Query(..., max_length=40),
+        store: str = Query(..., max_length=120),
+        number: str = Query(..., max_length=120),
+    ):
+        """Pedidos 2 › resumo do pedido (M-179): the sale's detail with each kit's parts."""
+        from app.erp_local import store_sales_resumo
+
+        with erp.connection() as db:
+            return store_sales_resumo.resumo(db, channel, store, number)
+
     @app.get("/api/erp-local/products/list")
     def products_list(
         q: str = Query("", max_length=120),

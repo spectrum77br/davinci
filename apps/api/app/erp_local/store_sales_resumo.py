@@ -1,0 +1,150 @@
+"""Pedidos 2 › resumo do pedido (M-179): one sale with its buyer's address, its products with the
+parts of each kit, and its totals.
+
+It joins, in the ERP, the sale's detail (store_sales_docs.detail, the same the sale window reads;
+that route does not change) and the composition of each kit in the Produtos 2 catalog. The
+platform's freight lives in DaVinci's Conciliação: the screen asks DaVinci for it with the person's
+login (GET /api/pedidos-venda/{número}/frete), so the ERP reads nothing of DaVinci here. No phone
+and no CPF/CNPJ leave this route. Only reads.
+"""
+
+import json
+from decimal import Decimal
+
+from app.erp_local import store_sales, store_sales_docs
+from app.erp_local.core import ERPError
+from app.erp_local.listings import PLATFORMS
+from app.erp_local.store_sales_filtros import _cep, _decimal, _qty
+
+NOT_FOUND = ("store_sale_not_found", "Venda não encontrada.")
+
+
+def _money(value):
+    return None if value is None else f"{value:.2f}"
+
+
+def _parts(db, sku, quantity):
+    """The parts of a kit in the catalog: quantity = kit × part, per kit = the part's."""
+    row = db.execute("SELECT kind,components FROM products WHERE sku=?", (sku,)).fetchone()
+    if not row or row["kind"] != "kit":
+        return False, []
+    parts = []
+    for part in json.loads(row["components"] or "[]"):
+        code = str(part.get("sku") or "")
+        per_kit = _decimal(part.get("quantity"))
+        named = db.execute("SELECT name FROM products WHERE sku=?", (code,)).fetchone()
+        parts.append(
+            {
+                "sku": code,
+                "nome": named["name"] if named else "",
+                "quantidade": _qty(
+                    None if quantity is None or per_kit is None else quantity * per_kit
+                ),
+                "por_kit": _qty(per_kit),
+            }
+        )
+    return True, parts
+
+
+def _product(db, sku, name, quantity, total):
+    kit, parts = _parts(db, sku, quantity)
+    return {
+        "sku": sku,
+        "nome": name or "",
+        "quantidade": _qty(quantity),
+        "valor_total": _money(total),
+        "kit": kit,
+        "componentes": parts,
+    }
+
+
+def _client(buyer, recipient):
+    street = ", ".join(p for p in [recipient.get("street"), recipient.get("number")] if p)
+    return {
+        "nome": str(buyer.get("name") or recipient.get("name") or ""),
+        "endereco": " · ".join(
+            p for p in [street, recipient.get("complement"), recipient.get("district")] if p
+        ),
+        "cep": _cep(recipient.get("postal_code") or recipient.get("zip")),
+        "cidade": " / ".join(
+            p for p in [recipient.get("city"), recipient.get("state") or recipient.get("uf")] if p
+        ),
+    }
+
+
+def _copy(db, channel, store, number):
+    for order, found, code, kind in store_sales._copied_orders(db):
+        if (kind, code, found) != (channel, store, number):
+            continue
+        sale = store_sales._copy_row(order, found, code, kind, store_sales._bling_orders(db))
+        products, totals = [], []
+        for item in order.get("items") or []:
+            sku = str(item.get("sku") or "")
+            quantity, price = _decimal(item.get("quantity")), _decimal(item.get("unit_price"))
+            total = None if quantity is None or price is None else quantity * price
+            totals.append(total)
+            named = db.execute("SELECT name FROM products WHERE sku=?", (sku,)).fetchone()
+            products.append(
+                _product(db, sku, named["name"] if named else item.get("name"), quantity, total)
+            )
+        return {
+            **_head(sale, channel),
+            "source": "bling_copy",
+            "cliente": {"nome": "", "endereco": "", "cep": "", "cidade": ""},
+            "produtos": products,
+            "totais": {
+                "produtos": None
+                if not totals or None in totals
+                else _money(sum(totals, Decimal(0))),
+                "desconto": None,
+                "total": _money(_decimal(order.get("total"))),
+            },
+        }
+    raise ERPError(*NOT_FOUND, 404)
+
+
+def _head(sale, channel):
+    return {
+        "number": sale["number"],
+        "channel": channel,
+        "store_id": sale["store_id"],
+        "store": sale["store"],
+        "plataforma": PLATFORMS.get(channel, channel),
+        "bling_number": sale["bling_number"],
+        "created_at": sale["created_at"],
+    }
+
+
+def resumo(db, channel, store, number):
+    channel, store, number = (str(v or "").strip() for v in (channel, store, number))
+    if not channel or not store or not number:
+        raise ERPError(*NOT_FOUND, 404)
+    try:
+        sale = store_sales_docs.detail(db, channel, store, number)
+    except ERPError as error:
+        if error.status != 404:
+            raise
+        return _copy(db, channel, store, number)
+    bling = store_sales._bling_orders(db).get(number) or {}
+    products = [
+        _product(
+            db,
+            item.get("sku") or item.get("seller_sku") or "",
+            item.get("name"),
+            item.get("quantity"),
+            item.get("total"),
+        )
+        for item in sale["items"]
+    ]
+    discount = sale.get("discount")
+    return {
+        **_head({**sale, "bling_number": str(bling.get("number") or "")}, channel),
+        "source": None,
+        "cliente": _client(sale.get("buyer") or {}, sale.get("recipient") or {}),
+        "produtos": products,
+        "totais": {
+            "produtos": _money(sale.get("items_total")),
+            "desconto": _money(discount) if discount is not None and discount > 0 else None,
+            "total": _money(sale.get("order_total")),
+        },
+    }
