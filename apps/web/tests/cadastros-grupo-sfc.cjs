@@ -1,7 +1,9 @@
 // Run from apps/web: node tests/cadastros-grupo-sfc.cjs
 // M-148 (Harry 28/11/2026): "Cadastros" vira grupo, como Integrações — a segunda fileira com 11
-// sub-abas em A–Z, cada uma em /cadastros/<sub-aba>. Trava:
-//  - lib/navGroups: as 11 sub-abas com nome, ordem (localeCompare pt-BR), caminho e permissão (a
+// sub-abas em A–Z, cada uma em /cadastros/<sub-aba>. M-172 (29/11/2026): a 12ª, Pedidos transições
+// (pages/cadastro-pedidos-transicoes.vue, com a permissão de Produtos), entre Marcas e Produtos
+// categoria. Trava:
+//  - lib/navGroups: as 12 sub-abas com nome, ordem (localeCompare pt-BR), caminho e permissão (a
 //    da tela de onde vieram); Marcas, Redes Sociais, Produtos e Centro de custo fora da primeira
 //    fileira; a aba Cadastros leva à primeira sub-aba que a pessoa vê e nenhuma sub-aba abre para
 //    quem não via a tela de antes;
@@ -14,8 +16,9 @@
 //    busca "código / ID" | Atualizar | + Novo cadastro (já no tipo da sub-aba); sem "todos tipos",
 //    a caixa "provedor" e a opção "domínio"; letras do padrão; plataformas com a mesma largura;
 //  - os nomes do Histórico para os caminhos novos.
-// Cadastros › Produtos (as cinco sub-abas de produtos) e Centro de custo têm os testes deles
-// (cadastro-produtos-sfc.cjs, cadastro-centro-custo-sfc.cjs). Só dados FALSOS; nenhuma rede.
+// Cadastros › Produtos (as cinco sub-abas de produtos), Centro de custo e Pedidos transições têm os
+// testes deles (cadastro-produtos-sfc.cjs, cadastro-centro-custo-sfc.cjs,
+// cadastro-pedidos-transicoes-sfc.cjs). Só dados FALSOS; nenhuma rede.
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -58,6 +61,7 @@ const SUBABAS = [
   ['Contas e-mail', '/cadastros/lojas-email', 'cadastro'],
   ['Contas servidor', '/cadastros/lojas-servidor', 'cadastro'],
   ['Marcas', '/cadastros/marcas', 'marcas'],
+  ['Pedidos transições', '/cadastros/pedidos-transicoes', 'cadastro_produtos'],
   ['Produtos categoria', '/cadastros/produtos-categoria', 'cadastro_produtos'],
   ['Produtos condições', '/cadastros/produtos-condicoes', 'cadastro_produtos'],
   ['Produtos cor', '/cadastros/produtos-cor', 'cadastro_produtos'],
@@ -88,11 +92,11 @@ const SUBABAS = [
   const aba = (u) => nav.allowedTabs(nav.TABS_CADASTROS, u).find((t) => t.label === 'Cadastros')
   const ADMIN = P({ role: 'admin' })
   assert.equal(aba(ADMIN).to, '/cadastros/categoria-venda', 'administrador: Categoria de venda')
-  assert.deepEqual(rotulos(nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, ADMIN)), nomes, 'administrador vê as 11')
+  assert.deepEqual(rotulos(nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, ADMIN)), nomes, 'administrador vê as 12')
   const casos = [
     // [permissões, sub-abas que vê]
     [{ cadastro: v }, ['Contas celular', 'Contas e-mail', 'Contas servidor']],
-    [{ cadastro_produtos: v }, ['Categoria de venda', 'Centro de custo', 'Produtos categoria', 'Produtos condições', 'Produtos cor', 'Tag de envio']],
+    [{ cadastro_produtos: v }, ['Categoria de venda', 'Centro de custo', 'Pedidos transições', 'Produtos categoria', 'Produtos condições', 'Produtos cor', 'Tag de envio']],
     [{ marcas: v }, ['Marcas']],
     [{ redes_sociais: v }, ['Redes sociais']],
     [{ marcas: v, redes_sociais: v }, ['Marcas', 'Redes sociais']],
@@ -126,6 +130,8 @@ const SUBABAS = [
     ['marcas.vue', '/cadastros/marcas', 'marcas'],
     ['redes-sociais.vue', '/cadastros/redes-sociais', 'redes_sociais'],
     ['cadastro-centro-custo.vue', '/cadastros/centro-custo', 'cadastro_produtos'],
+    // M-172: a tela nova, no mesmo formato.
+    ['cadastro-pedidos-transicoes.vue', '/cadastros/pedidos-transicoes', 'cadastro_produtos'],
   ]) {
     const s = ler(`../pages/${arquivo}`)
     assert.match(s, new RegExp(`definePageMeta\\(\\{[\\s\\S]{0,250}path: '${caminho.replace(/\//g, '\\/')}',\\s*middleware: \\['permission'\\],\\s*permission: \\{ resource: '${recurso}', action: 'view' \\},\\s*\\}\\)`), arquivo)
@@ -134,11 +140,11 @@ const SUBABAS = [
   assert.match(ler('../pages/cadastro-produtos.vue'), /<RouteTabs :tabs="TABS_CADASTROS" \/>\s*<CadastrosSubAbas \/>/)
 
   // O vue-router de verdade com o caminho de cada página (definePageMeta.path; /cadastros é o
-  // index): cada uma das 11 sub-abas abre exatamente uma página, com o :aba certo, e caminho
+  // index): cada uma das 12 sub-abas abre exatamente uma página, com o :aba certo, e caminho
   // inventado não abre nenhuma.
   const { createRouter, createMemoryHistory } = require('vue-router')
   const caminhoDe = (arquivo) => /definePageMeta\(\{[\s\S]*?\bpath: '([^']+)'/.exec(ler(`../pages/${arquivo}`))?.[1]
-  const paginas = ['cadastros/lojas.vue', 'cadastro-produtos.vue', 'marcas.vue', 'redes-sociais.vue', 'cadastro-centro-custo.vue']
+  const paginas = ['cadastros/lojas.vue', 'cadastro-produtos.vue', 'marcas.vue', 'redes-sociais.vue', 'cadastro-centro-custo.vue', 'cadastro-pedidos-transicoes.vue']
   const rotas = [
     { path: '/cadastros', name: 'cadastros/index.vue', component: {} },
     ...paginas.map((arquivo) => ({ path: caminhoDe(arquivo), name: arquivo, component: {} })),
@@ -152,8 +158,9 @@ const SUBABAS = [
     'marcas.vue': ['/cadastros/marcas'],
     'redes-sociais.vue': ['/cadastros/redes-sociais'],
     'cadastro-centro-custo.vue': ['/cadastros/centro-custo'],
+    'cadastro-pedidos-transicoes.vue': ['/cadastros/pedidos-transicoes'],
   }
-  assert.deepEqual(Object.values(esperado).flat().sort(), SUBABAS.map(([, to]) => to).sort(), 'as 11, cada uma numa página')
+  assert.deepEqual(Object.values(esperado).flat().sort(), SUBABAS.map(([, to]) => to).sort(), 'as 12, cada uma numa página')
   for (const [arquivo, tos] of Object.entries(esperado)) {
     for (const to of tos) {
       assert.deepEqual(abre(to), [arquivo], to)
@@ -165,7 +172,7 @@ const SUBABAS = [
   const avisar = console.warn
   console.warn = () => {} // o vue-router avisa "No match found" — é o que se espera aqui
   try {
-    for (const nada of ['/cadastros/lojas', '/cadastros/lojas-dominio', '/cadastros/produtos', '/cadastros/x', '/marcas', '/cadastro-produtos']) {
+    for (const nada of ['/cadastros/lojas', '/cadastros/lojas-dominio', '/cadastros/produtos', '/cadastros/x', '/marcas', '/cadastro-produtos', '/cadastro-pedidos-transicoes', '/cadastros/pedidos']) {
       assert.deepEqual(abre(nada), [], `${nada}: nenhuma página (os antigos vão pelo redirect)`)
     }
   } finally {
@@ -177,7 +184,7 @@ const SUBABAS = [
   }
 
   // A segunda fileira: o RouteTabs no desenho da primeira (sem `sub`, que é o das abas de
-  // Integrações), com as 11 sub-abas.
+  // Integrações), com as 12 sub-abas.
   const sub = ler('../components/CadastrosSubAbas.vue')
   assert.match(sub, /import \{ TABS_CADASTROS_GRUPO \} from '~\/lib\/navGroups'/)
   assert.match(sub, /<RouteTabs :tabs="TABS_CADASTROS_GRUPO" aria-label="Sub-abas de Cadastros" data-subabas-cadastros \/>/)
