@@ -558,3 +558,69 @@ body[data-product-editor=true] header #product-edit-cancel{font-family:ui-sans-s
    linha de Fotos e Embalagem (as mesmas regras deles). */
 .product-group-head>[data-campo=fotos_medidas]{flex:none}
 #product-edit-form .product-group-head .p2-midia-titulo{display:flex;align-items:center;gap:8px;white-space:nowrap}
+/* M-162/M-163 (29/11/2026): a aba Anúncios refeita (listings-tab.js), no padrão da lista de Produtos —
+   a mesma barra (.catalog-bar…), a mesma grade (.p2-grid: célula 12px, linha 34px, cabeçalho 11px/600) e
+   o mesmo Layout (.p2-layout…). Aqui só o que é dela: cabeçalho em cinza-claro, tudo centrado com a
+   linha à esquerda (os nomes à esquerda), códigos e SKUs em letra de máquina, as larguras do pedido,
+   os menus de 256px com opções de 12px em linhas de 24px e caixa de 16px azul, e o menu da linha
+   (Vincular / Estoque virtual) preso à célula fora da moldura. */
+.lst-grid>thead>tr>th{background:rgb(243,244,246);text-align:center}
+.lst-grid>tbody>tr>td{text-align:center}
+.lst-grid>thead>tr>th+th,.lst-grid>tbody>tr>td+td{border-left:1px solid rgb(229,231,235)}
+.lst-grid>thead>tr>th.lst-name,.lst-grid>tbody>tr>td.lst-name{text-align:left}
+.lst-grid .lst-code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px}
+.lst-grid .lst-col-plataforma,.lst-grid .lst-col-conta{width:110px}
+.lst-grid .lst-col-equipe{width:72px}
+.lst-grid .lst-col-anuncio,.lst-grid .lst-col-variacao{width:140px}
+.lst-grid .lst-col-nome_anuncio,.lst-grid .lst-col-nome_produto{width:240px}
+.lst-grid .lst-col-sku_anuncio,.lst-grid .lst-col-sku_produto{width:200px}
+.lst-grid .lst-col-estoque_anuncio,.lst-grid .lst-col-estoque_produto{width:110px}
+.lst-grid .lst-col-situacao{width:100px}
+.lst-grid .lst-in{display:inline-flex;align-items:baseline;justify-content:center;max-width:100%;min-width:0;vertical-align:middle}
+.lst-grid .lst-open{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin:0;padding:0;border:0;border-radius:0;background:none;font:inherit;color:inherit;cursor:pointer;box-shadow:none}
+.lst-grid .lst-open:hover{color:rgb(37,99,235);text-decoration:underline;filter:none}
+.lst-grid .lst-link,.lst-erro .lst-link{margin:0;padding:0;border:0;border-radius:0;background:none;font-family:ui-sans-serif,system-ui,sans-serif,"Apple Color Emoji","Segoe UI Emoji","Segoe UI Symbol","Noto Color Emoji";font-size:11px;font-weight:500;line-height:14px;color:rgb(37,99,235);cursor:pointer;box-shadow:none}
+.lst-grid .lst-link:hover,.lst-erro .lst-link:hover{text-decoration:underline;filter:none}
+.lst-mark{flex:none;font-family:ui-sans-serif,system-ui,sans-serif,"Apple Color Emoji","Segoe UI Emoji","Segoe UI Symbol","Noto Color Emoji";font-size:11px;font-weight:400;line-height:14px;color:rgb(107,114,128);white-space:pre}
+.lst-grid>tbody>tr>td.is-open{outline:2px solid rgb(37,99,235);outline-offset:-2px}
+.lst-aviso,.lst-erro{margin:0 0 8px;font-family:ui-sans-serif,system-ui,sans-serif,"Apple Color Emoji","Segoe UI Emoji","Segoe UI Symbol","Noto Color Emoji";font-size:12px;line-height:16px}
+.lst-aviso{color:rgb(146,64,14)}
+.lst-erro{color:rgb(185,28,28)}
+.lst-faixa{display:flex;align-items:center;gap:8px;margin:0 0 10px;padding:6px 10px;border:1px solid rgb(191,219,254);border-radius:8px;background:rgb(239,246,255);color:rgb(29,78,216);font-family:ui-sans-serif,system-ui,sans-serif,"Apple Color Emoji","Segoe UI Emoji","Segoe UI Symbol","Noto Color Emoji";font-size:12px;line-height:16px}
+.lst-faixa[hidden]{display:none}
+.lst-faixa progress{flex:none;width:120px;height:6px;accent-color:rgb(37,99,235)}
+.lst-pager{display:flex;justify-content:space-between;align-items:center;margin-top:10px;padding:0 2px;font-family:ui-sans-serif,system-ui,sans-serif,"Apple Color Emoji","Segoe UI Emoji","Segoe UI Symbol","Noto Color Emoji";font-size:12px;font-weight:400;line-height:16px;color:rgb(107,114,128)}
+.lst-pager>div{display:inline-flex;align-items:center;gap:8px}
+.lst-pager .lst-page{display:inline-flex;align-items:center;justify-content:center;height:28px;min-height:28px;margin:0;padding:0 10px;border:.75px solid rgb(229,231,235);border-radius:8px;background:#fff;color:rgb(15,23,41);font:inherit;font-size:12px;font-weight:500;line-height:16px;box-shadow:none;cursor:pointer}
+.lst-pager .lst-page:hover{background:rgb(243,244,246);filter:none}
+.lst-pager .lst-page:disabled{opacity:.5;cursor:default}
+/* Menus da barra desta aba: opções de 12px em linhas de 24px (4px + 16px + 4px) e caixa de 16px azul. */
+.catalog-bar .lst-menu .catalog-bar-options label,.catalog-bar .lst-menu .catalog-bar-line{font-size:12px;line-height:16px}
+.catalog-bar .lst-menu input[type=checkbox],.catalog-bar .lst-menu input[type=radio]{width:16px;height:16px;min-height:16px;margin:0;padding:0;flex:none;accent-color:var(--accent)}
+.catalog-bar .lst-menu-right{left:auto;right:0}
+.catalog-bar .lst-menu .lst-erro{margin:0;padding:2px 4px 6px}
+.catalog-bar .lst-atualizar-contas{max-height:216px}
+.catalog-bar .lst-menu-search{position:relative;display:block;margin:0 0 6px;padding:0 4px}
+.catalog-bar .lst-menu-search svg{position:absolute;left:12px;top:50%;transform:translateY(-50%);color:rgb(107,114,128);pointer-events:none}
+.catalog-bar .lst-menu-search input,.lst-pop-search input{width:100%;max-width:none;min-width:0;height:28px;min-height:28px;margin:0;padding:0 8px 0 28px;border:1px solid rgb(229,231,235);border-radius:4px;background:#fff;color:rgb(15,23,42);font:inherit;font-size:12px;line-height:16px;box-shadow:none}
+.lst-layout-sep{margin-top:4px;padding-top:4px;border-top:1px solid rgb(229,231,235)}
+.lst-pop{position:fixed;top:0;left:0;z-index:80;width:256px;max-width:calc(100vw - 16px);padding:8px;border:1px solid rgb(229,231,235);border-radius:8px;background:#fff;box-shadow:0 10px 15px -3px rgba(0,0,0,.1),0 4px 6px -4px rgba(0,0,0,.1);font-family:ui-sans-serif,system-ui,sans-serif,"Apple Color Emoji","Segoe UI Emoji","Segoe UI Symbol","Noto Color Emoji";font-size:12px;line-height:16px;color:rgb(15,23,42);text-align:left;white-space:normal}
+.lst-pop-title{padding:0 4px 2px;font-size:11px;font-weight:600;line-height:16px;color:rgb(107,114,128)}
+.lst-pop-note,.lst-pop-erro{margin:0;padding:2px 4px;font-size:12px;line-height:16px;color:rgb(107,114,128);overflow-wrap:anywhere}
+.lst-pop-note .lst-code,.lst-pop-sku{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;color:rgb(15,23,42)}
+.lst-pop-tip{color:rgb(29,78,216)}
+.lst-pop-erro{color:rgb(185,28,28)}
+.lst-pop-erro[hidden]{display:none}
+.lst-pop-search{position:relative;display:block;margin:6px 0 4px}
+.lst-pop-search svg{position:absolute;left:8px;top:50%;transform:translateY(-50%);color:rgb(107,114,128);pointer-events:none}
+.lst-pop-list{max-height:240px;overflow-y:auto;border-top:1px solid rgb(229,231,235);padding-top:4px}
+.lst-pop-item,.lst-pop-line{display:flex;align-items:center;gap:8px;min-width:0;margin:0;padding:4px;border-radius:4px;font-size:12px;line-height:16px;font-weight:400;color:rgb(15,23,42);cursor:pointer}
+.lst-pop-item:hover,.lst-pop-line:hover{background:rgba(243,244,246,.5)}
+.lst-pop input[type=checkbox]{width:16px;height:16px;min-height:16px;margin:0;padding:0;flex:none;accent-color:var(--accent)}
+.lst-pop-sku{flex:none}
+.lst-pop-nome{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:rgb(107,114,128)}
+.lst-pop-foot{margin:4px 0 0;padding:4px 4px 0;border-top:1px solid rgb(229,231,235);font-size:11px;line-height:14px;color:rgb(107,114,128)}
+.lst-pop-number{display:flex;align-items:center;gap:8px;margin:0;padding:4px;font-size:12px;line-height:16px;font-weight:400;color:rgb(15,23,42)}
+.lst-pop-number input{flex:none;width:88px;max-width:none;min-width:0;height:28px;min-height:28px;margin:0;padding:0 6px;border:1px solid rgb(229,231,235);border-radius:4px;background:#fff;color:rgb(15,23,42);font:inherit;font-size:12px;line-height:16px;box-shadow:none;box-sizing:border-box}
+.lst-pop-number input:disabled{background:rgb(249,250,251);color:rgb(156,163,175)}
+@media print{.lst-pop,.lst-faixa{display:none!important}}

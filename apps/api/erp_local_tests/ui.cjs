@@ -146,7 +146,7 @@ async function setup(overrides={},address='http://127.0.0.1:8765') {
     if(options?.method==='POST')requests.push(JSON.parse(options.body));
     return {ok:true,status:200,json:async()=>options?.method==='POST'?(url.endsWith('/price-preview')?snapshot.price_preview:{replayed:false}):url.includes('/reference/')?{items:[],total:0,offset:0,limit:50}:snapshot};
   };
-  dom.window.eval(fs.readFileSync(path.join(assets,'consulta.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'chrome.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'operations.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'fulfillment.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'catalog.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'integrations.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'contacts.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'returns.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'deposits.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'sellers.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'inventory.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'product-characteristics.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'product-details.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'product-list.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'xlsx.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'product-stock.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'price-lists.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'categories.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'production.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'payment-methods.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'cash-register.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'pos.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'proposals.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'sales-form.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'access.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'inbound.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'tax-guides.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'companies.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'store-sales.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'app.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'navigation.js'),'utf8'));
+  dom.window.eval(fs.readFileSync(path.join(assets,'consulta.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'chrome.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'operations.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'fulfillment.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'catalog.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'integrations.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'contacts.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'returns.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'deposits.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'sellers.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'inventory.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'product-characteristics.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'product-details.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'product-list.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'listings-tab.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'xlsx.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'product-stock.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'price-lists.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'categories.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'production.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'payment-methods.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'cash-register.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'pos.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'proposals.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'sales-form.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'access.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'inbound.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'tax-guides.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'companies.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'store-sales.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'app.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'navigation.js'),'utf8'));
   await new Promise(r=>setImmediate(r));
   return {dom,requests,document:dom.window.document};
 }
@@ -476,17 +476,21 @@ test('M-70: saving from the clean screen sends back every hidden field exactly a
   assert.ok(!changed.tax&&!changed.suppliers&&!changed.images&&!changed.type&&!changed.structure);
 });
 
-test('products list the store listings with Vincular and Organizar, orders take IMEIs and payables a cost split',async()=>{
-  const rows=[{id:'1',channel:'shopee',store:'Shopee Mega',listing:'L1',variation:'',listing_sku:'demo.aparelho',sku:'demo.aparelho',title:'Aparelho',stock:3,price:'10',state:'linked',hidden:false},{id:'2',channel:'shopee',store:'Banida',listing:'L2',variation:'',listing_sku:'',sku:'velho',title:'Velho',stock:0,price:'1',state:'archived',hidden:false}];
+// M-162 (29/11/2026): a aba Anúncios foi refeita (Vincular, Sincronizar, Organizar e as 6 situações
+// saíram; os testes dela estão em anuncios.cjs). Aqui fica só que ela lê as linhas do ERP e mostra a
+// Situação em texto (Vinculado / Sem vínculo), sem o selo colorido de antes.
+test('products list the store listings, orders take IMEIs and payables a cost split',async()=>{
+  const rows=[{chave_id:'i1|shopee|L1|',chave:{integration_id:'i1',external_id:'L1',variation_id:null},plataforma:'shopee',plataforma_nome:'Shopee',integration_id:'i1',conta:'Shopee Mega',equipe:'1',anuncio:'L1',variacao:'',nome_anuncio:'Aparelho',sku_anuncio:'demo.aparelho',produto_id:'p1',produto_sku:'demo.aparelho',produto_nome:'Aparelho',produto_situacao:'A',estoque_anuncio:3,estoque_fonte:'enviado',last_sync_status:'ok',last_sync_at:'2026-11-29T12:00:00Z',estoque_produto:8,situacao:'Vinculado',link_id:'k1',origem:'automatico',antes_sku:null,sku_diferente:false,virtual_ligado:false,virtual:null,desfeito_a_mao:false,variacoes_nao_lidas:false,status_loja:'active'},{chave_id:'i2|shopee|L2|',chave:{integration_id:'i2',external_id:'L2',variation_id:null},plataforma:'shopee',plataforma_nome:'Shopee',integration_id:'i2',conta:'Banida',equipe:null,anuncio:'L2',variacao:'',nome_anuncio:'Velho',sku_anuncio:'velho',produto_id:null,produto_sku:null,produto_nome:null,produto_situacao:null,estoque_anuncio:0,estoque_fonte:'lido',last_sync_status:null,last_sync_at:null,estoque_produto:null,situacao:'Sem vínculo',link_id:null,origem:null,antes_sku:null,sku_diferente:false,virtual_ligado:false,virtual:null,desfeito_a_mao:false,variacoes_nao_lidas:false,status_loja:'active'}];
   const order={id:'O1',status:'reserved',data:{external_id:'900151',channel:'local',store:'manual',depot:'geral',total:'10.00',created_at:'2026-11-17T12:00:00Z',items:[{sku:'demo.aparelho',quantity:'2',unit_price:'10.00'}],requirements:{'demo.aparelho':'2'}}};
   const {dom,document:d,requests}=await setup({rows,counts:{linked:1,archived:1,hidden:0},total:2,orders:[order],order_imeis:{O1:{'demo.aparelho':[['490154203237518']]}}});
   dom.window.HTMLElement.prototype.scrollIntoView=()=>{};
   d.querySelector('nav [data-page=products]').click();
   d.querySelector('[data-products-view=listings]').click();
   await new Promise(r=>setImmediate(r));await new Promise(r=>setImmediate(r));
-  assert.match(d.body.textContent,/Loja arquivada/);
-  for(const name of ['data-listings-refresh','data-listings-link','data-listings-organize'])assert.ok(d.querySelector(`[${name}]`));
-  assert.equal(d.querySelector('[data-copy="L1"]').dataset.copy,'L1');
+  const situacoes=[...d.querySelectorAll('table.lst-grid tbody tr')].map(tr=>tr.lastElementChild.textContent);
+  assert.deepEqual(situacoes,['Vinculado','Sem vínculo']);
+  assert.equal(d.querySelectorAll('table.lst-grid .badge').length,0,'Situação em texto simples, sem cor');
+  for(const name of ['data-listings-refresh','data-listings-link','data-listings-organize'])assert.equal(d.querySelector(`[${name}]`),null);
   d.querySelector('nav [data-page=orders]').click();
   d.querySelector('[data-edit-sale="O1"]')?.click();
   const first=d.querySelector('[data-imei="demo.aparelho"][data-unit="0"][data-slot="0"]');
@@ -5027,15 +5031,15 @@ test('outside homologation the invoice button stays off and no panel appears',as
   assert.equal(d.querySelector('[data-invoice-for]'),null);
 });
 
-test('homologation turns on stock and price sync and links the full list',async()=>{
+test('homologation links the full plans list on the overview (M-162: no Sincronizar on Anúncios)',async()=>{
   const would=[{at:'2026-11-11T13:00:00+00:00',action:'stock',name:'Estoque nos anúncios',target:'Todos os anúncios',detail:{would:'Mandaria o estoque do ERP a 2 anúncios.'}}];
   const {document:d}=await setup({homolog:{started_at:'2026-11-10T18:13:20+00:00'},would});
   d.querySelector('nav [data-page=products]').click();
-  // M-40: o painel da direita (com os dois Sincronizar) saiu; o do estoque segue na aba Anúncios.
+  // M-40: o painel da direita (com os dois Sincronizar) saiu. M-162 (29/11/2026): o Sincronizar da aba
+  // Anúncios também saiu (a aba refeita não tem Vincular, Sincronizar nem Organizar).
   assert.equal(d.querySelector('[data-homolog-sync="price"]'),null);
   d.querySelector('[data-products-view=listings]').click();await new Promise(r=>setImmediate(r));await new Promise(r=>setImmediate(r));
-  const stock=d.querySelector('[data-homolog-sync="stock"]');
-  assert.ok(stock);assert.equal(stock.disabled,false);
+  assert.equal(d.querySelector('[data-homolog-sync="stock"]'),null);
   d.querySelector('nav [data-page=overview]').click();
   assert.ok(d.querySelector('a[href="/api/erp-local/homolog/plans/stock.csv"]'));
 });
@@ -5163,7 +5167,7 @@ test('M-28: Produtos 2 (embed) marks the screen from the first paint; Pedidos 2 
   // Antes do primeiro desenho (sem o state ainda), para a faixa não piscar.
   const dom=new JSDOM(fs.readFileSync(path.join(assets,'index.html'),'utf8'),{url:'http://127.0.0.1:8765/erp?embed=1#products',runScripts:'outside-only'});activeDOMs.add(dom);
   dom.window.fetch=()=>new Promise(()=>{});
-  dom.window.eval(['consulta.js','chrome.js','operations.js','fulfillment.js','catalog.js','integrations.js','contacts.js','returns.js','deposits.js','sellers.js','inventory.js','product-characteristics.js','product-details.js','product-list.js','xlsx.js','product-stock.js','price-lists.js','categories.js','production.js','payment-methods.js','cash-register.js','pos.js','proposals.js','sales-form.js','access.js','inbound.js','tax-guides.js','companies.js','store-sales.js','app.js','navigation.js'].filter(f=>fs.existsSync(path.join(assets,f))).map(f=>fs.readFileSync(path.join(assets,f),'utf8')).join('\n'));
+  dom.window.eval(['consulta.js','chrome.js','operations.js','fulfillment.js','catalog.js','integrations.js','contacts.js','returns.js','deposits.js','sellers.js','inventory.js','product-characteristics.js','product-details.js','product-list.js','listings-tab.js','xlsx.js','product-stock.js','price-lists.js','categories.js','production.js','payment-methods.js','cash-register.js','pos.js','proposals.js','sales-form.js','access.js','inbound.js','tax-guides.js','companies.js','store-sales.js','app.js','navigation.js'].filter(f=>fs.existsSync(path.join(assets,f))).map(f=>fs.readFileSync(path.join(assets,f),'utf8')).join('\n'));
   assert.equal(dom.window.document.body.dataset.screen,'products');
   const {document:d}=await setup({consulta},'http://127.0.0.1:8765/erp?embed=1#products');
   assert.equal(d.body.dataset.screen,'products');assert.ok(d.body.classList.contains('embedded'));

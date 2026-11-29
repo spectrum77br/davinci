@@ -1,0 +1,795 @@
+'use strict';
+// M-162/M-163 (Produtos 2, 29/11/2026): a aba Anúncios refeita e, na própria linha, o vínculo manual
+// e o estoque virtual. As linhas vêm prontas do ERP (GET /api/erp-local/anuncios: a cópia do DaVinci
+// com o catálogo do ERP, já filtradas, em ordem e por página no servidor). A aba não grava nada no
+// ERP: só chama as rotas do DaVinci (vincular, desfazer, estoque virtual, Atualizar por conta) e pede
+// ao ERP a releitura da cópia. Barra, Layout e Excel no padrão da lista de Produtos (product-list.js):
+// as mesmas classes (catalog-bar…, p2-grid, p2-layout…), com atributos próprios (data-lst-…,
+// data-atualizar-…) para os cliques de lá não agirem aqui nem os daqui lá.
+
+// Abas em A–Z (M-162 item 1); a lista abre em Produtos. A aba "Produto x Anúncio" (M-164) é de outra
+// frente: aqui ficam o botão e o gancho productAdsPage(), que ela troca.
+let productsView='products';
+const productViews=[['listings','Anúncios'],['product_ads','Produto x Anúncio'],['products','Produtos']];
+function productViewTabs(){return `<div id="products-view-tabs" class="reference-tabs products-view-tabs" role="tablist" aria-label="Produtos e anúncios">${productViews.map(([id,label])=>`<button type="button" role="tab" data-products-view="${id}" aria-selected="${productsView===id}" class="${productsView===id?'active':''}">${label}</button>`).join('')}</div>`;}
+// Gancho da M-164: a barra dela usa o mesmo Atualizar (atualizarBotao, atualizarFaixa e
+// atualizarAoTerminar, documentados mais abaixo).
+function productAdsPage(){return '<section class="native-list anuncios-list"><p class="empty">Em construção.</p></section>';}
+
+// Colunas na ordem do pedido (M-162 item 5): chave, nome (no Layout e no cabeçalho) e largura em px
+// (a mesma do .lst-col-<chave> do bling-layout.css). Abre com 9: sem Equipe e sem os dois nomes.
+const anuColumns=[
+ ['plataforma','Plataforma',110],['conta','Conta',110],['equipe','Equipe',72],['anuncio','Anúncio',140],['variacao','Anúncio variação',140],
+ ['nome_anuncio','Nome do anúncio',240],['nome_produto','Nome do produto',240],['sku_anuncio','SKU do anúncio',200],['sku_produto','SKU do produto',200],
+ ['estoque_anuncio','Estoque anúncio',110],['estoque_produto','Estoque produto',110],['situacao','Situação',100],
+].map(([key,label,width])=>({key,label,width}));
+const ANU_COLUMNS_KEY='erp.produtos2.anuncios.colunas',anuHiddenByDefault=new Set(['equipe','nome_anuncio','nome_produto']);
+// A escolha de colunas fica neste navegador ({chave: true/false}); sem navegador que guarde, o padrão.
+let anuColumnChoice=null;
+function anuColumnShown(key){
+ if(!anuColumnChoice){anuColumnChoice={};try{const saved=JSON.parse(localStorage.getItem(ANU_COLUMNS_KEY)||'{}');if(saved&&typeof saved==='object')for(const c of anuColumns)if(typeof saved[c.key]==='boolean')anuColumnChoice[c.key]=saved[c.key];}catch(_){}}
+ return anuColumnChoice[key]??!anuHiddenByDefault.has(key);
+}
+function anuColumnSet(keys,shown){
+ anuColumnShown('');for(const key of keys)anuColumnChoice[key]=shown;
+ try{localStorage.setItem(ANU_COLUMNS_KEY,JSON.stringify(Object.fromEntries(anuColumns.map(c=>[c.key,anuColumnShown(c.key)]))));}catch(_){}
+}
+const anuVisibleColumns=()=>anuColumns.filter(c=>anuColumnShown(c.key));
+
+// Filtros: cada um guarda o que foi DESMARCADO (tudo marcado = sem filtro; nada marcado = nenhuma
+// linha, sem perguntar ao ERP). Plataforma, Contas e Equipes são os botões da barra e também o
+// "Filtrar" dessas colunas no Layout (o mesmo estado). Não ficam guardados: zeram ao recarregar.
+const anuFilterNames={plataforma:'Plataforma',conta:'Contas',equipe:'Equipes',situacao:'Situação',estoque_anuncio:'Estoque anúncio',virtual:'Estoque virtual',estoque_produto:'Estoque produto'};
+const ANU_STOCK=[['negativo','Negativo'],['positivo','Positivo'],['zerado','Zerado']];
+// O "Filtrar" de cada coluna no Layout; no Estoque anúncio, à parte, Com/Sem virtual (item 8).
+const anuLayoutFilters={plataforma:['plataforma'],conta:['conta'],equipe:['equipe'],estoque_anuncio:['estoque_anuncio','virtual'],estoque_produto:['estoque_produto'],situacao:['situacao']};
+const ANU_PLATFORMS={aliexpress:'AliExpress',amazon:'Amazon',carrefour:'Carrefour',magalu:'Magalu',ml:'Mercado Livre',netshoes:'Netshoes',shein:'Shein',shopee:'Shopee',temu:'Temu',tiktok:'TikTok'};
+let anuOff=Object.fromEntries(Object.keys(anuFilterNames).map(k=>[k,new Set()]));
+// As opções de Plataforma/Contas/Equipes vêm da resposta do ERP e ficam até a próxima resposta boa.
+let anuLists={plataformas:[],contas:[],equipes:['1','2','3']};
+const anuAZ=(a,b)=>a[1].localeCompare(b[1],'pt-BR');
+function anuOptions(key){
+ if(key==='plataforma')return anuLists.plataformas.filter(p=>Number(p.contas)>0).map(p=>[String(p.id),String(p.nome)]).sort(anuAZ);
+ if(key==='conta')return anuLists.contas.map(c=>[String(c.nome),String(c.nome)]).sort(anuAZ);
+ if(key==='equipe')return anuLists.equipes.map(e=>[String(e),String(e)]);
+ if(key==='situacao')return [['sem_vinculo','Sem vínculo'],['vinculado','Vinculado']];
+ if(key==='virtual')return [['com','Com virtual'],['sem','Sem virtual']];
+ return ANU_STOCK;
+}
+const anuChecked=key=>anuOptions(key).map(([v])=>v).filter(v=>!anuOff[key].has(v));
+const anuFilterOn=key=>anuOff[key].size>0&&anuOptions(key).some(([v])=>anuOff[key].has(v));
+const anuNothing=()=>Object.keys(anuOff).some(k=>anuOptions(k).length>0&&!anuChecked(k).length);
+// Os parâmetros do contrato (§3): listas separadas por vírgula, só dos filtros ligados.
+function anuParams(){
+ const p=new URLSearchParams(),q=anuQuery.trim();if(q)p.set('q',q);
+ for(const key of Object.keys(anuOff))if(anuFilterOn(key))p.set(key,anuChecked(key).join(','));
+ return p;
+}
+
+// A página: lida de novo quando muda o pedido (busca, filtros, página) ou o state do ERP (o de cada
+// minuto no modo consulta, o Atualizar do alto): o Estoque produto acompanha a lista de Produtos.
+const ANU_PAGE=100;
+let anuQuery='',anuOffset=0,anuData=null,anuError='',anuKey=null,anuFrom=null,anuSeq=0,anuLoading=false;
+const anuOnTab=()=>page==='products'&&!editingProduct&&productsView==='listings';
+function anuEnsure(){
+ const p=anuParams();p.set('offset',String(anuOffset));p.set('limit',String(ANU_PAGE));
+ const key=p.toString();
+ if(key===anuKey&&anuFrom===stateAt)return;
+ if(anuNothing()){anuKey=key;anuFrom=stateAt;anuSeq++;anuLoading=false;anuError='';anuData={...(anuData||{}),rows:[],total:0,offset:0,contas_visiveis:[]};return;}
+ anuLoad(key);
+}
+async function anuLoad(key){
+ anuKey=key;anuFrom=stateAt;const seq=++anuSeq;anuLoading=true;
+ let d=null,error='';
+ try{
+  const r=await fetch('/api/erp-local/anuncios?'+key,{headers:{Accept:'application/json'}});d=await r.json().catch(()=>null);
+  if(!r.ok||!d||!Array.isArray(d.rows))throw new Error(d?.message||d?.detail?.message||(typeof d?.detail==='string'?d.detail:'')||'Não foi possível ler os anúncios.');
+ }catch(e){error=e?.message||'Não foi possível ler os anúncios.';d=null;}
+ if(seq!==anuSeq)return;
+ anuLoading=false;anuError=error;
+ if(d){
+  anuData=d;
+  anuLists={plataformas:Array.isArray(d.plataformas)?d.plataformas:anuLists.plataformas,contas:Array.isArray(d.contas)?d.contas:anuLists.contas,equipes:Array.isArray(d.equipes)?d.equipes.map(String):anuLists.equipes};
+  anuOverlayPrune(d.copia?.captured_at);
+  // A lista encolheu (outra cópia) e a página passou do fim: a última que existe.
+  const total=Number(d.total||0);if(total>0&&anuOffset>=total){anuOffset=Math.floor((total-1)/ANU_PAGE)*ANU_PAGE;anuKey=null;}
+ }
+ if(anuOnTab())anuRender();
+}
+
+// M-163 item 7: a linha muda na hora com a resposta da rota e fica assim (por chave_id) até chegar
+// cópia com captured_at mais novo que a gravação. A cópia que estava na tela na hora da gravação
+// nunca vale, nem com o relógio do navegador atrasado (a hora é a maior entre a do servidor e a daqui).
+const anuOverlay=new Map(),anuBusy=new Map();
+function anuOverlaySet(row,campos,serverAt){
+ const old=anuOverlay.get(row.chave_id),at=Math.max(Date.parse(serverAt||'')||0,Date.now());
+ anuOverlay.set(row.chave_id,{campos:{...(old?.campos||{}),...campos},at,copia:anuData?.copia?.captured_at||null});
+}
+function anuOverlayPrune(captured){
+ const t=Date.parse(captured||'');if(!t)return;
+ for(const [key,o] of anuOverlay)if(captured!==o.copia&&t>o.at)anuOverlay.delete(key);
+}
+const anuWithOverlay=r=>{const o=anuOverlay.get(r.chave_id);return o?{...r,...o.campos}:r;};
+const anuRows=()=>(anuData?.rows||[]).map(anuWithOverlay);
+const anuRowOf=chave=>anuRows().find(r=>r.chave_id===chave)||null;
+const anuNum=v=>v===null||v===undefined||v===''||!Number.isFinite(Number(v))?null:Number(v);
+const anuSel=v=>String(v).replace(/["\\]/g,'\\$&');
+const anuAnchor=(chave,tipo)=>`[data-lst-anchor="${anuSel(`${chave}|${tipo}`)}"]`;
+// O Estoque produto de um SKU = o número da coluna Estoque da lista de Produtos (productAvailable).
+function anuProductStock(sku){const p=(state?.products||[]).find(x=>x.sku===sku);return !p||p.kind==='service'?null:productAvailable(p);}
+
+// Células: centradas com a linha à esquerda (os nomes à esquerda), códigos e SKUs em letra de máquina,
+// texto longo com "…" e a dica, vazio "—".
+const ANU_DASH='—';
+const anuTip=t=>t?` title="${esc(t)}"`:'';
+function anuText(value,cls=''){const t=value===null||value===undefined?'':String(value).trim();return `<td${cls?` class="${cls}"`:''}${anuTip(t)}>${t?esc(t):ANU_DASH}</td>`;}
+// dd/mm hh:mm na hora de São Paulo (como o DaVinci mostra).
+function anuWhen(v){
+ const d=new Date(v);if(!v||Number.isNaN(d.getTime()))return '';
+ const p=Object.fromEntries(new Intl.DateTimeFormat('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23',timeZone:'America/Sao_Paulo'}).formatToParts(d).map(x=>[x.type,x.value]));
+ return `${p.day}/${p.month} ${p.hour}:${p.minute}`;
+}
+// M-162 item 7: a dica do Estoque anúncio pelo last_sync_status do vínculo; sem vínculo, o lido da loja.
+function anuStockTip(r){
+ if(r.estoque_fonte==='lido')return 'Estoque lido da loja.';
+ const at=anuWhen(r.last_sync_at),em=at?` em ${at}`:'';
+ switch(r.last_sync_status){
+  case 'ok':return `Enviado${em}.`;
+  case 'skipped':return `Envio pulado${em}: o anúncio está em revisão, pausado ou inativo na loja.`;
+  case 'retryable':case 'fatal':return `Envio com erro${em}; vai tentar de novo.`;
+  case 'requires_review':return `Envio esperando revisão${em}.`;
+  case 'pending':return 'Ainda não enviado.';
+ }
+ return '';
+}
+const anuMark=t=>t?`<span class="lst-mark">${esc(t)}</span>`:'';
+// Estoque anúncio: o número (último enviado, já limitado pelo virtual) com " · virtual" e, pulado,
+// " · sem envio". Só no "Vinculado" o número abre o menu do estoque virtual (M-163 item 6).
+function anuStockCell(r){
+ if(anuBusy.get(r.chave_id)==='estoque')return '<td><span class="lst-mark">Gravando…</span></td>';
+ const n=anuNum(r.estoque_anuncio),text=n===null?ANU_DASH:qty(n),tip=anuStockTip(r);
+ const marks=(r.virtual_ligado?' · virtual':'')+(r.estoque_fonte!=='lido'&&r.last_sync_status==='skipped'?' · sem envio':'');
+ const open=anuPop?.tipo==='virtual'&&anuPop.chave_id===r.chave_id,id=esc(r.chave_id);
+ const number=r.situacao==='Vinculado'&&r.link_id
+  ?`<button type="button" class="lst-open" data-lst-virtual="${id}" data-lst-anchor="${id}|virtual" aria-haspopup="dialog" aria-expanded="${open}" aria-label="Estoque virtual: ${esc(text)}">${esc(text)}</button>`
+  :`<span>${esc(text)}</span>`;
+ return `<td class="lst-stock${open?' is-open':''}"${anuTip(tip)}><span class="lst-in">${number}${anuMark(marks)}</span></td>`;
+}
+// SKU do produto (M-163 itens 1, 4 e 5): "Sem vínculo" = "Vincular" (ou "variações não lidas");
+// "Vinculado" = o SKU, que abre o mesmo menu, com " · manual" ou " · SKU diferente".
+function anuSkuCell(r){
+ if(anuBusy.get(r.chave_id)==='sku')return '<td><span class="lst-mark">Gravando…</span></td>';
+ const id=esc(r.chave_id),open=anuPop?.tipo==='vincular'&&anuPop.chave_id===r.chave_id,attrs=`data-lst-vincular="${id}" data-lst-anchor="${id}|vincular" aria-haspopup="dialog" aria-expanded="${open}"`;
+ if(r.situacao!=='Vinculado'){
+  if(r.variacoes_nao_lidas)return '<td title="O DaVinci ainda não leu as variações deste anúncio."><span class="lst-mark">variações não lidas</span></td>';
+  return `<td${open?' class="is-open"':''}><button type="button" class="lst-link" ${attrs}>Vincular</button></td>`;
+ }
+ const sku=String(r.produto_sku||''),mark=r.origem==='manual'?' · manual':r.sku_diferente?' · SKU diferente':'';
+ return `<td class="lst-code${open?' is-open':''}"${anuTip(sku+mark)}><span class="lst-in"><button type="button" class="lst-open" ${attrs}>${sku?esc(sku):ANU_DASH}</button>${anuMark(mark)}</span></td>`;
+}
+function anuCell(c,r){
+ const linked=r.situacao==='Vinculado';
+ switch(c.key){
+  case 'plataforma':return anuText(r.plataforma_nome||ANU_PLATFORMS[r.plataforma]||r.plataforma);
+  case 'conta':return anuText(r.conta);
+  case 'equipe':return anuText(r.equipe);
+  case 'anuncio':return anuText(r.anuncio,'lst-code');
+  case 'variacao':return anuText(r.variacao,'lst-code');
+  case 'nome_anuncio':return anuText(r.nome_anuncio,'lst-name');
+  case 'nome_produto':return anuText(linked?r.produto_nome:'','lst-name');
+  case 'sku_anuncio':return anuText(r.sku_anuncio,'lst-code');
+  case 'sku_produto':return anuSkuCell(r);
+  case 'estoque_anuncio':return anuStockCell(r);
+  case 'estoque_produto':{const n=anuNum(r.estoque_produto);return anuText(n===null?'':qty(n));}
+  case 'situacao':return anuText(r.situacao);
+ }
+ return '<td></td>';
+}
+function anuTable(rows,cols){
+ const head=cols.map(c=>`<th${c.key.startsWith('nome_')?' class="lst-name"':''} data-column="${c.key}">${esc(c.label)}</th>`).join('');
+ const body=!cols.length?empty(1,'Marque ao menos uma coluna no Layout.'):rows.map(r=>`<tr data-lst-row="${esc(r.chave_id)}">${cols.map(c=>anuCell(c,r)).join('')}</tr>`).join('')||empty(cols.length,anuLoading||!anuData&&!anuError?'Carregando os anúncios…':'Nenhum anúncio nesta seleção.');
+ return `<div class="p2-frame p2-list-frame lst-frame" data-lst-frame><table class="p2-grid lst-grid"><colgroup>${cols.map(c=>`<col class="lst-col-${c.key}">`).join('')}</colgroup><thead><tr>${head||'<th></th>'}</tr></thead><tbody>${body}</tbody></table></div>`;
+}
+function anuPager(){
+ const total=Number(anuData?.total||0),from=total?anuOffset+1:0,to=Math.min(anuOffset+ANU_PAGE,total);
+ return `<div class="lst-pager"><span>${qty(from)}–${qty(to)} de ${qty(total)}</span><div><button type="button" class="lst-page" data-lst-page="-1" ${anuOffset<=0?'disabled':''}>Anterior</button><button type="button" class="lst-page" data-lst-page="1" ${anuOffset+ANU_PAGE>=total?'disabled':''}>Próxima</button></div></div>`;
+}
+
+// A barra (M-162 item 3): Buscar | Plataforma | Contas | Equipes | Layout | Excel | Atualizar | N anúncios.
+let anuMenu='',anuContaBusca='',anuLayoutOpen=new Set(),anuExcelBusy=false;
+function anuFilterLabel(key){const n=anuOptions(key).length,on=anuChecked(key).length;return on<n?`${anuFilterNames[key]} (${on})`:anuFilterNames[key];}
+function anuOptionBoxes(key,options){return options.map(([v,t])=>`<label><input type="checkbox" data-lst-option="${key}" value="${esc(v)}" ${anuOff[key].has(v)?'':'checked'}>${esc(t)}</label>`).join('');}
+// Contas, como na Tabela de Preços: um nome por conta ("atlas" vale para a atlas de todas as
+// plataformas), com a busca do próprio menu; "Marcar todas · Limpar" valem para as encontradas.
+function anuContaOptions(){const q=anuContaBusca.trim().toLocaleLowerCase('pt-BR'),all=anuOptions('conta');return q?all.filter(([,t])=>t.toLocaleLowerCase('pt-BR').includes(q)):all;}
+function anuFilterMenu(key){
+ const open=anuMenu===key,options=key==='conta'?anuContaOptions():anuOptions(key);
+ const none=key==='plataforma'?'Nenhuma plataforma com conta.':key==='conta'?(anuContaBusca.trim()?'Nenhuma conta encontrada.':'Nenhuma conta.'):'Nenhuma opção.';
+ const search=key==='conta'?`<label class="lst-menu-search">${catalogBarIcons.search}<input data-lst-contas-q data-lst-focus="contas-q" value="${esc(anuContaBusca)}" placeholder="Buscar conta…" aria-label="Buscar conta" autocomplete="off"></label>`:'';
+ const menu=open?`<div class="catalog-bar-menu lst-menu" data-lst-menu-box="${key}" role="group" aria-label="${anuFilterNames[key]}">${search}<div class="catalog-bar-menu-head"><button type="button" data-lst-all="${key}" data-lst-scope="bar">Marcar todas</button><span aria-hidden="true">·</span><button type="button" data-lst-none="${key}" data-lst-scope="bar">Limpar</button></div><div class="catalog-bar-options">${anuOptionBoxes(key,options)||`<p class="catalog-bar-note">${none}</p>`}</div></div>`:'';
+ return `<div class="catalog-bar-filter" data-lst-menu-wrap><button type="button" class="catalog-bar-button" data-lst-menu="${key}" aria-haspopup="true" aria-expanded="${open}">${esc(anuFilterLabel(key))}${catalogBarIcons.down}</button>${menu}</div>`;
+}
+const anuLayoutFiltered=()=>Object.keys(anuOff).some(anuFilterOn);
+function anuLayoutBox(col){
+ const keys=anuLayoutFilters[col],label=anuColumns.find(c=>c.key===col).label;
+ const group=(key,i)=>{const options=anuOptions(key);return `<div${i?' class="lst-layout-sep"':''} data-lst-layout-group="${key}"><div class="catalog-bar-menu-head"><button type="button" data-lst-all="${key}">Marcar todas</button><span aria-hidden="true">·</span><button type="button" data-lst-none="${key}">Limpar</button></div><div class="p2-layout-values">${anuOptionBoxes(key,options)||'<p class="catalog-bar-note">Nenhuma opção na lista.</p>'}</div></div>`;};
+ return `<div class="p2-layout-filter" data-lst-layout-box="${col}" role="group" aria-label="Filtrar ${esc(label)}">${keys.map(group).join('')}</div>`;
+}
+// Layout (item 8): "Marcar todas · Limpar" (só as colunas), as 12 colunas e o "Filtrar" nas seis do pedido.
+function anuLayoutMenu(){
+ const open=anuMenu==='layout';
+ const row=c=>{
+  const keys=anuLayoutFilters[c.key],on=!!keys&&keys.some(anuFilterOn),expanded=!!keys&&anuLayoutOpen.has(c.key);
+  const link=keys?`<button type="button" class="p2-layout-link${on?' is-on':''}" data-lst-layout-filter="${c.key}" aria-expanded="${expanded}" aria-label="${on?'Filtro ligado':'Filtrar'}: ${esc(c.label)}">${on?'Filtro ligado':'Filtrar'}</button>`:'';
+  return `<div class="p2-layout-row" data-lst-layout-row="${c.key}"><label><input type="checkbox" data-lst-column="${c.key}" ${anuColumnShown(c.key)?'checked':''}>${esc(c.label)}</label>${link}</div>${expanded?anuLayoutBox(c.key):''}`;
+ };
+ const menu=open?`<div class="catalog-bar-menu p2-layout-menu lst-menu" data-lst-menu-box="layout" role="group" aria-label="Layout"><div class="catalog-bar-menu-head"><button type="button" data-lst-layout-all>Marcar todas</button><span aria-hidden="true">·</span><button type="button" data-lst-layout-none>Limpar</button></div><div class="p2-layout-options">${anuColumns.map(row).join('')}</div></div>`:'';
+ return `<div class="catalog-bar-filter" data-lst-menu-wrap><button type="button" class="catalog-bar-button${anuLayoutFiltered()?' is-filtered':''}" data-lst-menu="layout" aria-haspopup="true" aria-expanded="${open}" title="Escolher as colunas que a lista mostra">Layout${catalogBarIcons.down}</button>${menu}</div>`;
+}
+function anuBar(){
+ const count=anuData||anuError?plural(Number(anuData?.total||0),'anúncio','anúncios'):'Carregando…';
+ return `<form id="anuncios-bar" class="catalog-bar" role="search"><label class="catalog-bar-search">${catalogBarIcons.search}<input name="query" data-lst-focus="q" value="${esc(anuQuery)}" placeholder="Buscar por SKU ou nome..." aria-label="Buscar por SKU ou nome" autocomplete="off"></label>${['plataforma','conta','equipe'].map(anuFilterMenu).join('')}${anuLayoutMenu()}<button type="button" class="catalog-bar-button" data-lst-excel ${anuExcelBusy?'disabled':''} title="Baixar a lista inteira como está (Layout, filtros e busca)">${catalogBarIcons.download}Excel</button>${atualizarBotao('anuncios',anuData?.contas_visiveis)}<div class="catalog-bar-end"><span class="catalog-bar-count" data-lst-count>${count}</span></div></form>`;
+}
+function listingsPage(){
+ anuEnsure();
+ const d=anuData,cols=anuVisibleColumns();
+ const aviso=d?.copia?.aviso?`<p class="lst-aviso" role="note">${esc(d.copia.aviso)}</p>`:'';
+ const erro=anuError?`<p class="lst-erro" role="alert">${esc(anuError)} <button type="button" class="lst-link" data-lst-retry>Tentar de novo</button></p>`:'';
+ return `<section class="native-list anuncios-list">${anuBar()}${atualizarFaixa('anuncios')}${aviso}${erro}${anuTable(anuRows(),cols)}${anuPager()}${anuPopHtml()}</section>`;
+}
+
+// M-162 item 10: o Excel leva a lista inteira como está (todas=1 com a busca e os filtros), nas colunas
+// do Layout, com as mudanças feitas agora na tela (a sobreposição); estoques como número.
+function anuExcelValue(key,r){
+ const linked=r.situacao==='Vinculado';
+ if(key==='plataforma')return r.plataforma_nome||ANU_PLATFORMS[r.plataforma]||r.plataforma||'';
+ if(key==='nome_produto')return linked?r.produto_nome||'':'';
+ if(key==='sku_produto')return linked?r.produto_sku||'':'';
+ if(key==='estoque_anuncio'||key==='estoque_produto')return anuNum(r[key]);
+ return r[key]===null||r[key]===undefined?'':String(r[key]);
+}
+async function anuExcel(){
+ if(anuExcelBusy)return;
+ const cols=anuVisibleColumns();
+ if(!cols.length){message('Marque ao menos uma coluna no Layout.',true);return;}
+ if(anuNothing()){message('Nenhum anúncio nesta seleção.',true);return;}
+ anuExcelBusy=true;anuRender();
+ try{
+  const p=anuParams();p.set('todas','1');
+  const r=await fetch('/api/erp-local/anuncios?'+p,{headers:{Accept:'application/json'}}),d=await r.json().catch(()=>null);
+  if(!r.ok||!d||!Array.isArray(d.rows))throw new Error(d?.message||'Não foi possível montar a planilha.');
+  const rows=d.rows.map(anuWithOverlay);
+  if(!rows.length){message('Nenhum anúncio nesta seleção.',true);return;}
+  xlsxDownload(`anuncios-${localDay()}.xlsx`,xlsxWorkbook('Anúncios',cols.map(c=>c.label),rows.map(row=>cols.map(c=>anuExcelValue(c.key,row))),{widths:cols.map(c=>Math.max(8,Math.round(c.width/7)))}));
+  message(`Planilha com ${plural(rows.length,'anúncio','anúncios')} baixada.`);
+ }catch(e){message(e?.message||'Não foi possível montar a planilha.',true);}
+ finally{anuExcelBusy=false;if(anuOnTab())anuRender();}
+}
+
+// ─── Atualizar (M-162 item 4; contrato §5) ───────────────────────────────────────────────────────
+// Funções públicas (a aba Produto x Anúncio usa as mesmas, com as contas visíveis dela):
+//  • atualizarBotao(escopo, visiveis) → HTML do botão azul "Atualizar ▾" e, aberto, do menu "O que
+//    atualizar". Vai dentro do form .catalog-bar da aba. `escopo` = nome curto da aba ('anuncios',
+//    'produto_anuncio'); `visiveis` = as contas que os filtros da aba deixam à vista, no formato do
+//    contas_visiveis do ERP: [{integration_id, conta, plataforma, plataforma_nome, equipe}].
+//    "Geral · todas as visíveis (N contas)" = as visíveis que também vieram em
+//    GET /api/anuncios/atualizar-contas/contas (as que a pessoa pode marcar); "Por conta" = as
+//    marcadas entre elas ("conta · plataforma", A–Z, nenhuma marcada).
+//  • atualizarFaixa(escopo) → HTML da faixa de andamento (sempre um elemento; escondido sem tarefa).
+//    A faixa e o rótulo do botão mudam sozinhos (sem redesenhar a tela) a cada leitura do job.
+//  • atualizarAoTerminar(escopo, fn) → fn() roda quando a cópia nova chegou (ou passou o prazo de
+//    5 min): é ali que a aba relê a lista. Roda para todas as abas registradas (a tarefa é uma só).
+//  • atualizarEstado (só leitura) → {fase: '' | 'tarefa' | 'copia', job_id, job, escopo}.
+//  • atualizarTempos → {tarefa, copia, copiaMax} em ms (os testes encurtam).
+// O caminho: POST /api/anuncios/atualizar-contas {integration_ids, modo} → 201 {job_id} (409 com
+// detail.message: mostrado no menu); GET /api/jobs/{id} até status terminal (barra processed/total,
+// result.em_leitura); POST /api/erp-local/anuncios/releitura; GET /api/erp-local/reference até o
+// snapshot.captured_at passar do finished_at do job ("Lendo a cópia do DaVinci…"); então fn().
+// Os cliques (data-atualizar-…) são tratados aqui; anunciosAfterRender ajusta o menu na janela.
+const atualizarTempos={tarefa:2000,copia:3000,copiaMax:5*60*1000};
+const ATUALIZAR_KEY='erp.produtos2.atualizar',atualizarVisiveis={},atualizarOuvintes={};
+let atualizarAberto='',atualizarMenu=null,atualizarSeq=0,atualizarRetomado=false;
+let atualizarEstado={fase:'',job_id:null,job:null,escopo:''};
+function atualizarAoTerminar(escopo,fn){atualizarOuvintes[escopo]=fn;}
+function atualizarElegiveis(escopo){
+ const pode=new Map((atualizarMenu?.contas?.contas||[]).map(c=>[String(c.integration_id),c])),out=new Map();
+ for(const v of atualizarVisiveis[escopo]||[]){
+  const id=String(v?.integration_id??''),c=pode.get(id);if(!c||out.has(id))continue;
+  out.set(id,{id,rotulo:`${String(v.conta??c.conta??'').trim()} · ${v.plataforma_nome||c.plataforma_nome||ANU_PLATFORMS[v.plataforma]||v.plataforma||''}`});
+ }
+ return [...out.values()].sort((a,b)=>a.rotulo.localeCompare(b.rotulo,'pt-BR'));
+}
+const atualizarRotulo=()=>atualizarEstado.fase?'Atualizando…':'Atualizar';
+function atualizarBotao(escopo,visiveis){
+ atualizarVisiveis[escopo]=Array.isArray(visiveis)?visiveis:[];
+ atualizarRetomar();
+ const open=atualizarAberto===escopo;
+ return `<div class="catalog-bar-filter" data-atualizar-wrap="${esc(escopo)}"><button type="button" class="catalog-bar-button catalog-bar-primary" data-atualizar-menu="${esc(escopo)}" aria-haspopup="true" aria-expanded="${open}" title="Ler os anúncios das lojas e vincular pelo SKU">${catalogBarIcons.refresh}<span data-atualizar-rotulo>${atualizarRotulo()}</span>${catalogBarIcons.down}</button>${open?atualizarMenuHtml(escopo):''}</div>`;
+}
+function atualizarMenuHtml(escopo){
+ const m=atualizarMenu||{},d=m.contas,eleg=atualizarElegiveis(escopo),marcadas=eleg.filter(c=>m.marcadas?.has(c.id)),name=`atualizar-modo-${esc(escopo)}`;
+ const n=m.carregando?'…':qty(eleg.length);
+ const radio=(v,t)=>`<label class="catalog-bar-line"><input type="radio" name="${name}" value="${v}" data-atualizar-modo="${esc(escopo)}" ${m.modo===v?'checked':''}>${t}</label>`;
+ const lista=m.modo==='por_conta'?`<div class="catalog-bar-options lst-atualizar-contas">${eleg.map(c=>`<label><input type="checkbox" data-atualizar-conta="${esc(c.id)}" ${m.marcadas.has(c.id)?'checked':''}>${esc(c.rotulo)}</label>`).join('')||'<p class="catalog-bar-note">Nenhuma conta visível para atualizar.</p>'}</div>`:'';
+ const notas=[];
+ if(m.carregando)notas.push(['nota','Carregando as contas…']);
+ if(m.erro)notas.push(['erro',m.erro]);
+ if(d&&!d.pode_atualizar)notas.push(['erro','Você pode ver, mas não atualizar: falta a permissão de editar Produtos.']);
+ if(atualizarEstado.fase)notas.push(['nota','Já tem uma atualização sua em andamento (a faixa acima mostra).']);
+ else if(d?.em_andamento)notas.push(['erro',d.em_andamento.message||'Já tem outra rodada em andamento. Tente quando terminar.']);
+ const pode=!m.carregando&&!m.enviando&&!!d&&!!d.pode_atualizar&&!atualizarEstado.fase&&!d.em_andamento&&(m.modo==='geral'?eleg.length>0:marcadas.length>0);
+ return `<div class="catalog-bar-menu lst-menu lst-menu-right lst-atualizar" data-atualizar-box="${esc(escopo)}" role="group" aria-label="O que atualizar"><div class="catalog-bar-menu-title">O que atualizar</div><p class="catalog-bar-note">Ler os anúncios das lojas e vincular pelo SKU.</p><div role="radiogroup" aria-label="O que atualizar">${radio('geral',`Geral · todas as visíveis (${n} ${eleg.length===1?'conta':'contas'})`)}${radio('por_conta',`Por conta · ${qty(marcadas.length)} ${marcadas.length===1?'marcada':'marcadas'}`)}</div>${lista}<p class="catalog-bar-note">Pode levar alguns minutos por conta; roda uma leitura por vez.</p>${notas.map(([k,t])=>`<p class="${k==='erro'?'lst-erro':'catalog-bar-note'}"${k==='erro'?' role="alert"':''}>${esc(t)}</p>`).join('')}<div class="catalog-bar-menu-foot"><span></span><button type="button" class="catalog-bar-button catalog-bar-primary" data-atualizar-go="${esc(escopo)}" ${pode?'':'disabled'}>${m.enviando?'Enviando…':'Atualizar'}</button></div></div>`;
+}
+async function atualizarAbrir(escopo){
+ const seq=++atualizarSeq;
+ atualizarAberto=escopo;atualizarMenu={seq,modo:'geral',marcadas:new Set(),contas:null,carregando:true,erro:'',enviando:false};
+ anuRender();
+ let d=null,erro='';
+ try{
+  const r=await fetch('/api/anuncios/atualizar-contas/contas',{credentials:'same-origin',headers:{Accept:'application/json'}});
+  d=await r.json().catch(()=>null);
+  if(!r.ok||!d||!Array.isArray(d.contas)){erro=davinciErrorText(d,r.status,false);d=null;}
+ }catch(_){erro='Sem resposta do DaVinci. Tente de novo.';}
+ if(atualizarMenu?.seq!==seq)return;
+ Object.assign(atualizarMenu,{contas:d,erro,carregando:false});
+ if(atualizarAberto===escopo)anuRender();
+}
+// Fecha sem redesenhar: o mesmo clique ainda segue para o que foi clicado fora do menu.
+function atualizarFechar(){
+ if(!atualizarAberto)return;
+ atualizarAberto='';atualizarMenu=null;atualizarSeq++;
+ document.querySelector('[data-atualizar-box]')?.remove();
+ document.querySelectorAll('[data-atualizar-menu]').forEach(b=>b.setAttribute('aria-expanded','false'));
+}
+async function atualizarIr(escopo){
+ const m=atualizarMenu;if(!m||m.enviando||atualizarEstado.fase)return;
+ const eleg=atualizarElegiveis(escopo),ids=(m.modo==='geral'?eleg:eleg.filter(c=>m.marcadas.has(c.id))).map(c=>c.id);
+ if(!ids.length){m.erro='Marque ao menos uma conta para atualizar.';anuRender();return;}
+ m.enviando=true;m.erro='';anuRender();
+ try{
+  const r=await davinciPost('/api/anuncios/atualizar-contas',{integration_ids:ids,modo:m.modo});
+  const ign=Array.isArray(r.ignoradas)?r.ignoradas.length:Number(r.ignoradas||0),contas=Number(r.contas??ids.length-ign);
+  if(atualizarMenu===m)atualizarFechar();
+  message(`Atualizar começou: ${plural(contas,'conta','contas')}${ign?` (${plural(ign,'ignorada','ignoradas')}: arquivada, do Bling ou fora da sua equipe)`:''}. A lista relê sozinha no fim.`);
+  atualizarSeguir(String(r.job_id),escopo);
+ }catch(e){if(atualizarMenu===m){m.enviando=false;m.erro=e?.message||'O DaVinci não aceitou agora. Tente de novo.';}}
+ anuRender();
+}
+// A tarefa continua no DaVinci se a tela recarregar: o id fica nesta aba do navegador para seguir.
+function atualizarRetomar(){
+ if(atualizarRetomado)return;atualizarRetomado=true;
+ if(atualizarEstado.fase)return;
+ let saved=null;try{saved=JSON.parse(sessionStorage.getItem(ATUALIZAR_KEY)||'null');}catch(_){}
+ if(saved&&saved.job_id)atualizarSeguir(String(saved.job_id),String(saved.escopo||''));
+}
+function atualizarSeguir(jobId,escopo){
+ atualizarEstado={fase:'tarefa',job_id:jobId,job:null,escopo,falhas:0};
+ try{sessionStorage.setItem(ATUALIZAR_KEY,JSON.stringify({job_id:jobId,escopo}));}catch(_){}
+ atualizarDesenhar();atualizarPasso(atualizarEstado);
+}
+const ATUALIZAR_FIM=['succeeded','failed','cancelled'];
+async function atualizarPasso(s){
+ if(atualizarEstado!==s||s.fase!=='tarefa')return;
+ let job=null,status=0;
+ try{const r=await fetch(`/api/jobs/${encodeURIComponent(s.job_id)}`,{credentials:'same-origin',headers:{Accept:'application/json'}});status=r.status;job=r.ok?await r.json().catch(()=>null):null;}catch(_){}
+ if(atualizarEstado!==s)return;
+ if(!job||typeof job!=='object'){
+  if(status===404||++s.falhas>=5){atualizarFim(s,{erro:'Não deu para acompanhar a atualização agora; ela continua no DaVinci.'});return;}
+  setTimeout(()=>atualizarPasso(s),atualizarTempos.tarefa);return;
+ }
+ s.falhas=0;s.job=job;atualizarDesenhar();
+ if(ATUALIZAR_FIM.includes(String(job.status))){atualizarCopia(s);return;}
+ setTimeout(()=>atualizarPasso(s),atualizarTempos.tarefa);
+}
+// Terminou: pede a releitura ao ERP (só lê o DaVinci) e espera a cópia passar da hora do fim.
+async function atualizarCopia(s){
+ s.fase='copia';s.desde=Date.now();s.fim=Date.parse(s.job?.finished_at||'')||Date.now();atualizarDesenhar();
+ let captured=null;
+ try{const r=await fetch('/api/erp-local/anuncios/releitura',{method:'POST',headers:{'Content-Type':'application/json','X-ERP-Local':'1'},body:'{}'});const d=await r.json().catch(()=>null);if(r.ok&&d)captured=d.captured_at||null;}catch(_){}
+ if(atualizarEstado!==s)return;
+ if(captured&&Date.parse(captured)>s.fim){atualizarFim(s,{captured});return;}
+ setTimeout(()=>atualizarCopiaPasso(s),atualizarTempos.copia);
+}
+async function atualizarCopiaPasso(s){
+ if(atualizarEstado!==s)return;
+ let info=null;
+ try{const r=await fetch('/api/erp-local/reference',{headers:{Accept:'application/json'}});info=r.ok?await r.json().catch(()=>null):null;}catch(_){}
+ if(atualizarEstado!==s)return;
+ const captured=info?.snapshot?.captured_at||null;
+ if(info&&state&&typeof info==='object'){state.reference=info;if(typeof updateReferenceAge==='function')updateReferenceAge();}
+ if(captured&&Date.parse(captured)>s.fim){atualizarFim(s,{captured});return;}
+ if(Date.now()-s.desde>=atualizarTempos.copiaMax){atualizarFim(s,{atrasada:true,captured});return;}
+ setTimeout(()=>atualizarCopiaPasso(s),atualizarTempos.copia);
+}
+function atualizarResumo(job){
+ const r=job?.result||{},contas=Number(r.contas??job?.total??0),feitas=Number(r.feitas??job?.processed??0);
+ if(job?.status==='cancelled')return 'A atualização foi cancelada.';
+ if(job?.status==='failed')return `A atualização não terminou: ${String(job.error||'erro no DaVinci').replace(/\.$/,'')}.`;
+ const t=`Atualizar terminou: ${qty(feitas)} de ${plural(contas,'conta','contas')} · ${plural(Number(r.vinculos_criados||0),'vínculo criado','vínculos criados')} · ${plural(Number(r.vinculos_movidos||0),'movido','movidos')}.`;
+ return r.aviso?`${t} ${r.aviso}`:job?.error?`${t} ${job.error}`:t;
+}
+function atualizarFim(s,{erro='',captured=null,atrasada=false}={}){
+ if(atualizarEstado!==s)return;
+ atualizarEstado={fase:'',job_id:null,job:null,escopo:''};
+ try{sessionStorage.removeItem(ATUALIZAR_KEY);}catch(_){}
+ const partes=[erro||atualizarResumo(s.job)];
+ if(!erro)partes.push(atrasada?`A cópia do DaVinci ainda não chegou${captured?` (a lista mostra a de ${anuWhen(captured)})`:''}; ela relê sozinha em até 1 hora.`:'A lista já mostra a leitura nova.');
+ atualizarDesenhar();
+ for(const fn of Object.values(atualizarOuvintes))try{fn();}catch(_){}
+ message(partes.join(' '),!!erro||s.job?.status==='failed');
+}
+function atualizarFaixaTexto(s){
+ if(s.fase==='copia')return '<span>Lendo a cópia do DaVinci…</span>';
+ const j=s.job,r=j?.result||{};
+ if(!j)return '<span>Começando a atualização…</span>';
+ const total=Number(j.total??r.contas??0),feitas=Number(j.processed??r.feitas??0);
+ const lendo=(Array.isArray(r.em_leitura)?r.em_leitura:[]).map(c=>`${String(c.conta??'').trim()} · ${c.plataforma_nome||ANU_PLATFORMS[c.plataforma]||c.plataforma||''}`);
+ const partes=[`Atualizando ${qty(feitas)} de ${plural(total,'conta','contas')}`];
+ if(r.fase==='esperando_flex')partes.push('esperando o robô do Flex');
+ if(lendo.length)partes.push(`lendo ${lendo.join(', ')}`);
+ if(Number(r.anuncios_lidos))partes.push(`${qty(Number(r.anuncios_lidos))} anúncios lidos`);
+ return `<progress max="${Math.max(1,total)}" value="${Math.min(feitas,Math.max(1,total))}" aria-label="Contas atualizadas"></progress><span>${esc(partes.join(' · '))}</span>`;
+}
+function atualizarFaixa(escopo){
+ const on=!!atualizarEstado.fase;
+ return `<div class="lst-faixa" data-atualizar-faixa="${esc(escopo)}" role="status" aria-live="polite"${on?'':' hidden'}>${on?atualizarFaixaTexto(atualizarEstado):''}</div>`;
+}
+// Só a faixa e o rótulo do botão: quem digita na busca ou num menu não perde nada a cada leitura.
+function atualizarDesenhar(){
+ const on=!!atualizarEstado.fase;
+ document.querySelectorAll('[data-atualizar-faixa]').forEach(el=>{el.hidden=!on;el.innerHTML=on?atualizarFaixaTexto(atualizarEstado):'';});
+ document.querySelectorAll('[data-atualizar-rotulo]').forEach(el=>{el.textContent=atualizarRotulo();});
+}
+atualizarAoTerminar('anuncios',()=>{anuKey=null;if(anuOnTab())anuRender();});
+
+// ─── Menus da linha (M-163): Vincular e Estoque virtual ─────────────────────────────────────────
+// Um menu de 256px por vez, preso embaixo da célula e fora da moldura (position:fixed, posto por
+// anuPopPlace depois de cada desenho). Fecham clicando fora, com Esc (o foco volta à célula) e ao
+// rolar a lista. role=dialog: o desenho de cada minuto do modo consulta espera o menu fechar.
+let anuPop=null,anuPopSeq=0,anuPopTyping=0,anuRenderedAt=0;
+const anuPopRow=()=>anuPop?anuRowOf(anuPop.chave_id)||anuPop.row:null;
+function anuPopHtml(){
+ if(!anuPop)return '';
+ return anuPop.tipo==='vincular'?anuVincularHtml(anuPop,anuPopRow()):anuVirtualHtml(anuPop);
+}
+function anuPopClose({focus=false,save=true}={}){
+ const pop=anuPop;if(!pop)return;
+ anuPop=null;anuPopSeq++;clearTimeout(anuPopTyping);
+ document.querySelector('[data-lst-pop]')?.remove();
+ document.querySelectorAll('[data-lst-anchor][aria-expanded=true]').forEach(b=>b.setAttribute('aria-expanded','false'));
+ document.querySelectorAll('.lst-grid td.is-open').forEach(td=>td.classList.remove('is-open'));
+ if(focus)anuRefocus(anuAnchor(pop.chave_id,pop.tipo));
+ if(save&&pop.tipo==='virtual')anuVirtualSave(pop,{focus});
+}
+function anuPopPlace(){
+ const box=document.querySelector('[data-lst-pop]');if(!box||!anuPop)return;
+ const anchor=document.querySelector(anuAnchor(anuPop.chave_id,anuPop.tipo));
+ // A linha saiu da página (outra cópia, outro filtro): o menu fecha logo depois deste desenho.
+ if(!anchor){const pop=anuPop;setTimeout(()=>{if(anuPop===pop)anuPopClose();},0);return;}
+ const r=(anchor.closest('td')||anchor).getBoundingClientRect(),w=document.documentElement.clientWidth||window.innerWidth||0,h=document.documentElement.clientHeight||window.innerHeight||0;
+ const pw=box.offsetWidth||256,ph=box.offsetHeight||0;
+ let left=Math.max(8,Math.min(r.left,w-pw-8)),top=r.bottom+4;
+ if(ph&&h&&top+ph>h-8&&r.top-4-ph>=8)top=r.top-4-ph;
+ box.style.left=`${Math.round(left)}px`;box.style.top=`${Math.round(top)}px`;
+}
+
+// Vincular (itens 1–4): o menu lê do ERP os produtos ATIVOS (GET /api/erp-local/anuncios/produtos),
+// a sugestão e a busca inicial; escolha única: marcar vincula, desmarcar desfaz, e os dois fecham.
+function anuVincularHtml(pop,row){
+ const code=t=>`<span class="lst-code">${esc(t||ANU_DASH)}</span>`;
+ const partes=[`Anúncio ${code(row.anuncio)}`];if(row.variacao)partes.push(`variação ${code(row.variacao)}`);partes.push(`SKU no anúncio: ${code(row.sku_anuncio)}`);
+ const antes=row.antes_sku?String(row.antes_sku):'';
+ const notas=[`<p class="lst-pop-note" data-lst-vinc-anuncio>${partes.join(' · ')}</p>`];
+ if(antes)notas.push(`<p class="lst-pop-note">${esc(/^Antes:/.test(antes)?antes:`Antes: ${antes} (produto excluído).`)}</p>`);
+ if(pop.sugestao?.sku)notas.push(`<p class="lst-pop-note lst-pop-tip" data-lst-vinc-sugestao>Sugestão: ${code(pop.sugestao.sku)} tem o mesmo SKU do anúncio, só muda a pontuação.</p>`);
+ if(row.desfeito_a_mao&&row.situacao!=='Vinculado')notas.push('<p class="lst-pop-note">Para voltar, marque o produto de novo.</p>');
+ return `<div class="lst-pop" data-lst-pop="vincular" role="dialog" aria-label="Vincular a um produto"><div class="lst-pop-title">Vincular a um produto</div>${notas.join('')}<label class="lst-pop-search">${catalogBarIcons.search}<input data-lst-vinc-q data-lst-focus="vinc-q" value="${esc(pop.q)}" placeholder="Buscar por SKU ou nome..." aria-label="Buscar por SKU ou nome" autocomplete="off"></label><div class="lst-pop-list" data-lst-vinc-list>${anuVincularItems(pop,row)}</div><p class="lst-pop-foot" data-lst-vinc-foot>${esc(anuVincularFoot(pop))}</p></div>`;
+}
+// O produto do vínculo fica no alto, marcado, mesmo fora da busca (é desmarcando que se desfaz).
+function anuVincularItems(pop,row){
+ const atual=row?.situacao==='Vinculado'&&row.produto_id?String(row.produto_id):'';
+ let itens=Array.isArray(pop.itens)?[...pop.itens]:[];
+ if(atual&&pop.itens&&!itens.some(i=>String(i.id)===atual))itens=[{id:atual,sku:row.produto_sku,nome:row.produto_nome},...itens];
+ return itens.map(i=>`<label class="lst-pop-item"><input type="checkbox" data-lst-vinc-item="${esc(i.id)}" ${String(i.id)===atual?'checked':''}><span class="lst-pop-sku">${esc(i.sku)}</span><span class="lst-pop-nome"${anuTip(i.nome)}>${esc(i.nome)}</span></label>`).join('');
+}
+function anuVincularFoot(pop){
+ if(pop.erro)return pop.erro;
+ if(!pop.itens)return 'Carregando os produtos…';
+ if(!pop.itens.length)return 'Nenhum produto com essa busca.';
+ return pop.total>pop.mostrando?`Mostrando ${qty(pop.mostrando)} de ${qty(pop.total)} produtos ativos. Digite para achar outro.`:'Só aparecem produtos ativos.';
+}
+function anuVincularPaint(pop){
+ if(anuPop!==pop)return;
+ const row=anuPopRow(),list=document.querySelector('[data-lst-vinc-list]'),foot=document.querySelector('[data-lst-vinc-foot]');
+ if(list)list.innerHTML=anuVincularItems(pop,row);if(foot)foot.textContent=anuVincularFoot(pop);
+ const tip=document.querySelector('[data-lst-vinc-sugestao]');
+ if(pop.sugestao?.sku&&!tip)anuRender();
+}
+function anuVincularOpen(chave){
+ const row=anuRowOf(chave);if(!row)return;
+ anuMenuClose();atualizarFechar();anuPopClose();
+ anuPop={tipo:'vincular',chave_id:chave,row,q:'',itens:null,total:0,mostrando:0,sugestao:null,erro:'',editado:false,seq:0};
+ anuRender();
+ const box=document.querySelector('[data-lst-vinc-q]');if(box)box.focus();
+ anuVincularSearch(anuPop,null,true);
+}
+async function anuVincularSearch(pop,q,first){
+ const seq=++pop.seq,p=new URLSearchParams({chave_id:pop.chave_id});if(q!==null)p.set('q',q);
+ let d=null,erro='';
+ try{
+  const r=await fetch('/api/erp-local/anuncios/produtos?'+p,{headers:{Accept:'application/json'}});d=await r.json().catch(()=>null);
+  if(!r.ok||!d||!Array.isArray(d.itens))throw new Error(d?.message||'Não foi possível ler os produtos.');
+ }catch(e){erro=e?.message||'Não foi possível ler os produtos.';d=null;}
+ if(anuPop!==pop||pop.seq!==seq)return;
+ pop.erro=erro;
+ if(d){
+  if(first){pop.sugestao=d.sugestao&&d.sugestao.sku?d.sugestao:null;pop.busca_inicial=String(d.busca_inicial??'');}
+  // M-163 item 2: a busca já vem com o SKU da sugestão (ou o do anúncio até o primeiro ".", "-",
+  // "+" ou espaço; no "Vinculado", o SKU atual), com o cursor no fim. Quem já digitou não perde.
+  if(first&&!pop.editado&&pop.busca_inicial&&pop.busca_inicial!==(q??'')){
+   pop.q=pop.busca_inicial;
+   const box=document.querySelector('[data-lst-vinc-q]');if(box){box.value=pop.q;box.focus();box.setSelectionRange?.(pop.q.length,pop.q.length);}
+   if(pop.sugestao)anuRender();
+   anuVincularSearch(pop,pop.q,false);return;
+  }
+  pop.itens=d.itens;pop.total=Number(d.total??d.itens.length);pop.mostrando=Number(d.mostrando??d.itens.length);
+ }else if(!pop.itens)pop.itens=[];
+ anuVincularPaint(pop);
+}
+const anuVariation=v=>v===null||v===undefined||v===''?null:String(v);
+// A linha depois da gravação, com o vínculo que a rota devolveu (VinculoOut).
+function anuLinkedFields(row,v){
+ const manual=v.origem==='manual',sku=v.produto_sku??null;
+ return {situacao:v.situacao||(v.produto_situacao==='E'?'Sem vínculo':'Vinculado'),produto_id:v.product_id??null,produto_sku:sku,produto_nome:v.produto_nome??null,produto_situacao:v.produto_situacao??null,
+  link_id:v.id??null,origem:v.origem??null,estoque_anuncio:v.stock??row.estoque_anuncio,estoque_fonte:'enviado',last_sync_status:v.last_sync_status??null,last_sync_at:v.last_sync_at??null,
+  virtual_ligado:v.estoque_virtual_ligado===undefined?!!row.virtual_ligado:!!v.estoque_virtual_ligado,virtual:v.estoque_virtual===undefined?row.virtual:v.estoque_virtual,
+  sku_diferente:!manual&&!!v.external_sku&&!!sku&&String(v.external_sku).trim().toLowerCase()!==String(sku).trim().toLowerCase(),
+  desfeito_a_mao:false,antes_sku:v.produto_situacao==='E'?sku:null,estoque_produto:sku?anuProductStock(sku):null};
+}
+const anuNotes=r=>[...new Set([r?.aviso,...(Array.isArray(r?.avisos)?r.avisos:[])].filter(Boolean).map(String))];
+async function anuLink(row,item,{focus=false}={}){
+ anuBusy.set(row.chave_id,'sku');anuRender();
+ try{
+  const k=row.chave,r=await davinciPost('/api/vinculos/manual',{integration_id:k.integration_id,external_id:k.external_id,variation_id:anuVariation(k.variation_id),product_id:item.id});
+  const v=r.vinculo||{};
+  anuOverlaySet(row,anuLinkedFields(row,v),v.updated_at||v.origem_em);
+  message([`Vinculado a ${v.produto_sku||item.sku}${v.origem==='manual'?' (manual)':''}.`,...anuNotes(r)].join(' '));
+ }catch(e){message(e?.message||'O DaVinci não aceitou agora. Tente de novo.',true);}
+ finally{anuBusy.delete(row.chave_id);if(anuOnTab()){anuRender();if(focus)anuRefocus(anuAnchor(row.chave_id,'vincular'));}}
+}
+async function anuUnlink(row,{focus=false}={}){
+ anuBusy.set(row.chave_id,'sku');anuRender();
+ try{
+  const k=row.chave,r=await davinciPost('/api/vinculos/manual/desfazer',{integration_id:k.integration_id,external_id:k.external_id,variation_id:anuVariation(k.variation_id)});
+  const v=r.vinculo;
+  const campos=v?anuLinkedFields(row,v):{situacao:'Sem vínculo',produto_id:null,produto_sku:null,produto_nome:null,produto_situacao:null,link_id:null,origem:null,sku_diferente:false,virtual_ligado:false,virtual:null,antes_sku:null,estoque_produto:null,
+   estoque_anuncio:r.estoque_no_anuncio??row.estoque_anuncio};
+  campos.situacao=r.situacao||campos.situacao;campos.desfeito_a_mao=!!r.desfeito_a_mao;
+  anuOverlaySet(row,campos,v?.updated_at);
+  const head=r.acao==='ja_sem_vinculo'?'Este anúncio já estava sem vínculo.':r.acao==='voltou_ao_excluido'?`Vínculo desfeito: o anúncio voltou a ${v?.produto_sku||'o produto excluído'} (produto excluído) e recebe 0.`:'Vínculo desfeito.';
+  message([head,...(r.desfeito_a_mao?['Para voltar, marque o produto de novo.']:[]),...anuNotes(r)].join(' '));
+ }catch(e){message(e?.message||'O DaVinci não aceitou agora. Tente de novo.',true);}
+ finally{anuBusy.delete(row.chave_id);if(anuOnTab()){anuRender();if(focus)anuRefocus(anuAnchor(row.chave_id,'vincular'));}}
+}
+
+// Estoque virtual (item 6): a caixinha, o "Número" (88×28, travado até marcar; inteiro, 0 ou mais,
+// aceita "1.000") e as notas. Grava pela rota do DaVinci ao fechar o menu ou com Enter, nunca a cada
+// tecla (cada gravação envia estoque à loja). O X ("sem o virtual") vem da rota: GET ao abrir (a cópia
+// só tem o número limitado) e a resposta da gravação; sem resposta, o último envio, e a nota diz.
+function anuInteger(text){
+ const t=String(text??'').trim().replace(/\s+/g,'');
+ if(!t)return {vazio:true};
+ if(/^-/.test(t))return {erro:'O número não pode ser negativo: informe 0 ou mais.'};
+ const n=/^\d{1,3}(\.\d{3})+$/.test(t)?Number(t.replace(/\./g,'')):/^\d+$/.test(t)?Number(t):null;
+ if(n===null)return {erro:`O número é inteiro, de peças: ${t} não vale.`};
+ if(!Number.isSafeInteger(n)||n>2147483647)return {erro:'O número é grande demais.'};
+ return {n};
+}
+function anuVirtualHtml(pop){
+ return `<div class="lst-pop lst-pop-virtual" data-lst-pop="virtual" role="dialog" aria-label="Estoque virtual"><label class="lst-pop-line"><input type="checkbox" data-lst-virtual-on data-lst-focus="virtual-on" ${pop.ligado?'checked':''}>Estoque virtual</label><label class="lst-pop-number"><span>Número</span><input data-lst-virtual-n data-lst-focus="virtual-n" value="${esc(pop.numero)}" inputmode="numeric" maxlength="13" placeholder="0" autocomplete="off" aria-label="Número do estoque virtual" ${pop.ligado?'':'disabled'}></label><p class="lst-pop-note">O anúncio recebe o menor entre o que receberia e este número.</p><p class="lst-pop-note" data-lst-virtual-x>${esc(anuVirtualText(pop))}</p><p class="lst-pop-note lst-pop-fonte" data-lst-virtual-fonte>${esc(anuVirtualSource(pop))}</p><p class="lst-pop-erro" data-lst-virtual-erro role="alert"${pop.erro?'':' hidden'}>${esc(pop.erro)}</p></div>`;
+}
+function anuVirtualText(pop){
+ if(pop.carregando)return 'Lendo o que o anúncio recebe…';
+ const x=pop.sem===null?ANU_DASH:qty(pop.sem);
+ if(!pop.ligado)return `Hoje o anúncio recebe ${x}.`;
+ const n=anuInteger(pop.numero),y=n.n===undefined||pop.sem===null?ANU_DASH:qty(Math.max(0,Math.min(pop.sem,n.n)));
+ return `Sem o virtual o anúncio recebe ${x}; com ele, recebe ${y}.`;
+}
+function anuVirtualSource(pop){
+ if(pop.carregando)return '';
+ if(pop.fonte==='davinci')return 'O número sem o virtual foi lido agora no DaVinci.';
+ return pop.sem===null?'O DaVinci não respondeu agora: o número sem o virtual aparece ao reabrir.':'O DaVinci não respondeu agora: o número é o do último envio.';
+}
+function anuVirtualPaint(pop){
+ if(anuPop!==pop)return;
+ const x=document.querySelector('[data-lst-virtual-x]'),f=document.querySelector('[data-lst-virtual-fonte]'),n=document.querySelector('[data-lst-virtual-n]'),e=document.querySelector('[data-lst-virtual-erro]');
+ if(x)x.textContent=anuVirtualText(pop);if(f)f.textContent=anuVirtualSource(pop);if(n)n.disabled=!pop.ligado;
+ if(e){e.textContent=pop.erro||'';e.hidden=!pop.erro;}
+}
+function anuVirtualOpen(chave){
+ const row=anuRowOf(chave);if(!row||!row.link_id)return;
+ anuMenuClose();atualizarFechar();anuPopClose();
+ const numero=anuNum(row.virtual);
+ anuPop={tipo:'virtual',chave_id:chave,row,link_id:String(row.link_id),ligado:!!row.virtual_ligado,numero:numero===null?'':String(numero),orig:{ligado:!!row.virtual_ligado,numero},sem:null,fonte:'',carregando:true,erro:'',editado:false};
+ anuRender();
+ document.querySelector(anuPop.ligado?'[data-lst-virtual-n]':'[data-lst-virtual-on]')?.focus();
+ anuVirtualRead(anuPop);
+}
+async function anuVirtualRead(pop){
+ let d=null;
+ try{const r=await fetch(`/api/product-links/${encodeURIComponent(pop.link_id)}/estoque-virtual`,{credentials:'same-origin',headers:{Accept:'application/json'}});d=r.ok?await r.json().catch(()=>null):null;}catch(_){}
+ if(anuPop!==pop)return;
+ pop.carregando=false;
+ if(d&&typeof d==='object'){
+  pop.fonte='davinci';pop.sem=anuNum(d.sem_virtual);
+  pop.orig={ligado:!!d.ligado,numero:anuNum(d.numero)};
+  if(!pop.editado){pop.ligado=!!d.ligado;pop.numero=d.numero===null||d.numero===undefined?'':String(d.numero);const on=document.querySelector('[data-lst-virtual-on]'),n=document.querySelector('[data-lst-virtual-n]');if(on)on.checked=pop.ligado;if(n)n.value=pop.numero;}
+ }else{pop.fonte='copia';pop.sem=pop.row.virtual_ligado?null:anuNum(pop.row.estoque_anuncio);}
+ anuVirtualPaint(pop);
+}
+// {nada} sem mudança; {erro} número que a rota recusaria; {corpo} o que vai à rota.
+function anuVirtualRequest(pop){
+ if(!pop.ligado)return pop.orig.ligado?{corpo:{ligado:false,numero:null}}:{nada:true};
+ const n=anuInteger(pop.numero);
+ if(n.vazio)return {erro:'Para ligar o estoque virtual, informe o número (0 ou mais).'};
+ if(n.erro)return {erro:n.erro};
+ if(pop.orig.ligado&&pop.orig.numero===n.n)return {nada:true};
+ return {corpo:{ligado:true,numero:n.n}};
+}
+async function anuVirtualSave(pop,{enter=false,focus=enter}={}){
+ const ask=anuVirtualRequest(pop);
+ if(ask.nada){if(enter)anuPopClose({focus:true,save:false});return;}
+ if(ask.erro){
+  if(enter&&anuPop===pop){pop.erro=ask.erro;anuVirtualPaint(pop);return;}
+  message(`Estoque virtual não gravado: ${ask.erro}`,true);return;
+ }
+ if(enter&&anuPop===pop)anuPopClose({focus:true,save:false});
+ const row=anuRowOf(pop.chave_id)||pop.row;
+ anuBusy.set(row.chave_id,'estoque');if(anuOnTab())anuRender();
+ try{
+  const r=await davinciPost(`/api/product-links/${encodeURIComponent(pop.link_id)}/estoque-virtual`,ask.corpo);
+  const v=r.vinculo||{},ligado=r.ligado??ask.corpo.ligado;
+  anuOverlaySet(row,{estoque_anuncio:v.stock??row.estoque_anuncio,estoque_fonte:'enviado',last_sync_status:v.last_sync_status??row.last_sync_status,last_sync_at:v.last_sync_at??row.last_sync_at,
+   virtual_ligado:!!ligado,virtual:r.numero??v.estoque_virtual??ask.corpo.numero??row.virtual},v.estoque_virtual_em||v.updated_at);
+  const x=anuNum(r.sem_virtual),y=anuNum(r.com_virtual),fx=x===null?ANU_DASH:qty(x),fy=y===null?ANU_DASH:qty(y);
+  const head=ligado?`Estoque virtual ligado em ${qty(r.numero??ask.corpo.numero)}: sem o virtual o anúncio recebe ${fx}; com ele, recebe ${fy}.`:`Estoque virtual desligado: hoje o anúncio recebe ${fx}.`;
+  message([head,...anuNotes(r)].join(' '));
+ }catch(e){message(`Estoque virtual não gravado: ${e?.message||'o DaVinci não aceitou agora.'}`,true);}
+ finally{anuBusy.delete(row.chave_id);if(anuOnTab()){anuRender();if(focus)anuRefocus(anuAnchor(row.chave_id,'virtual'));}}
+}
+
+// ─── Desenho, foco e eventos ─────────────────────────────────────────────────────────────────────
+// Redesenha mantendo o foco (e o cursor) onde a pessoa estava: um campo (data-lst-focus), uma caixa
+// de um menu ou um botão da aba. A resposta do ERP chega depois e redesenha de novo: o foco fica.
+const ANU_FOCUS_ATTRS=['data-lst-focus','data-lst-option','data-lst-column','data-lst-layout-filter','data-lst-all','data-lst-none','data-lst-layout-all','data-lst-layout-none','data-lst-menu','data-lst-anchor','data-lst-page','data-lst-excel','data-lst-vinc-item','data-atualizar-modo','data-atualizar-conta','data-atualizar-menu','data-atualizar-go'];
+function anuFocusOf(el){
+ if(!el||el===document.body||!el.getAttribute)return '';
+ const attr=ANU_FOCUS_ATTRS.find(a=>el.hasAttribute(a));if(!attr)return '';
+ const value=['data-lst-option','data-atualizar-modo'].includes(attr)?`[value="${anuSel(el.value)}"]`:'';
+ return `[${attr}="${anuSel(el.getAttribute(attr))}"]${value}`;
+}
+function anuRender(){
+ const a=document.activeElement,selector=anuFocusOf(a);let pos=null;
+ if(selector&&a.dataset.lstFocus)try{pos=[a.selectionStart,a.selectionEnd];}catch(_){}
+ render();
+ if(!selector)return;
+ const el=document.querySelector(selector);if(!el||el.disabled)return;
+ el.focus();if(pos&&pos[0]!==null&&pos[0]!==undefined)try{el.setSelectionRange(pos[0],pos[1]);}catch(_){}
+}
+function anuRefocus(selector){if(selector)document.querySelector(selector)?.focus();}
+const anuOpt=(attr,key,value)=>`[${attr}="${key}"]${value===undefined?'':`[value="${anuSel(value)}"]`}`;
+function anuMenuClose(){
+ if(!anuMenu)return;
+ anuMenu='';document.querySelector('[data-lst-menu-box]')?.remove();
+ document.querySelectorAll('[data-lst-menu]').forEach(b=>b.setAttribute('aria-expanded','false'));
+}
+function anuCloseAll(){anuMenuClose();atualizarFechar();anuPopClose();}
+function anuFilterChanged(focus){anuOffset=0;anuRender();anuRefocus(focus);}
+// Depois de cada desenho (app.js render): a largura mínima da tabela (a soma das colunas à vista; a
+// moldura rola para o lado), os menus da barra dentro da janela e o menu da linha embaixo da célula.
+function anunciosAfterRender(){
+ if(page!=='products'||editingProduct||productsView==='products')return;
+ anuRenderedAt=performance.now();
+ const table=document.querySelector('table.lst-grid');if(table)table.style.minWidth=`${anuVisibleColumns().reduce((n,c)=>n+c.width,0)}px`;
+ const box=document.querySelector('[data-lst-menu-box],[data-atualizar-box]');
+ if(box){box.style.transform='';const r=box.getBoundingClientRect(),w=document.documentElement.clientWidth;if(r.width&&w){let dx=0;if(r.right>w-8)dx=w-8-r.right;if(r.left+dx<8)dx=8-r.left;if(dx)box.style.transform=`translateX(${Math.round(dx)}px)`;}}
+ anuPopPlace();
+}
+document.addEventListener('click',e=>{
+ const view=e.target.closest('[data-products-view]');
+ if(view){anuCloseAll();productsView=view.dataset.productsView;render();return;}
+ if(page!=='products'||editingProduct||productsView==='products')return;
+ // Clique fora fecha o que está aberto (sem redesenhar: o clique segue para onde foi).
+ if(anuMenu&&!e.target.closest('[data-lst-menu-wrap]'))anuMenuClose();
+ if(atualizarAberto&&!e.target.closest('[data-atualizar-wrap]'))atualizarFechar();
+ if(anuPop&&!e.target.closest('[data-lst-pop]')&&!e.target.closest(anuAnchor(anuPop.chave_id,anuPop.tipo)))anuPopClose();
+ const atualizar=e.target.closest('[data-atualizar-menu]');
+ if(atualizar){const escopo=atualizar.dataset.atualizarMenu;if(atualizarAberto===escopo){atualizarFechar();return;}anuMenuClose();anuPopClose();atualizarAbrir(escopo);return;}
+ const go=e.target.closest('[data-atualizar-go]');if(go){if(!go.disabled)atualizarIr(go.dataset.atualizarGo);return;}
+ const menu=e.target.closest('[data-lst-menu]');
+ if(menu){
+  const key=menu.dataset.lstMenu;
+  if(anuMenu===key)anuMenu='';
+  else{atualizarFechar();anuPopClose();anuMenu=key;if(key==='layout')anuLayoutOpen=new Set();if(key==='conta')anuContaBusca='';}
+  anuRender();if(anuMenu==='conta')anuRefocus('[data-lst-contas-q]');return;
+ }
+ const all=e.target.closest('[data-lst-all],[data-lst-none]');
+ if(all){
+  const on=all.matches('[data-lst-all]'),key=all.dataset.lstAll||all.dataset.lstNone;
+  const values=(key==='conta'&&all.dataset.lstScope==='bar'?anuContaOptions():anuOptions(key)).map(([v])=>v),off=new Set(anuOff[key]);
+  for(const v of values)if(on)off.delete(v);else off.add(v);
+  anuOff[key]=off;anuFilterChanged(anuOpt(on?'data-lst-all':'data-lst-none',key));return;
+ }
+ const columns=e.target.closest('[data-lst-layout-all],[data-lst-layout-none]');
+ if(columns){const on=columns.matches('[data-lst-layout-all]');anuColumnSet(anuColumns.map(c=>c.key),on);anuRender();anuRefocus(on?'[data-lst-layout-all]':'[data-lst-layout-none]');return;}
+ const filter=e.target.closest('[data-lst-layout-filter]');
+ if(filter){const key=filter.dataset.lstLayoutFilter;if(anuLayoutOpen.has(key))anuLayoutOpen.delete(key);else anuLayoutOpen.add(key);anuRender();anuRefocus(anuOpt('data-lst-layout-filter',key));return;}
+ const pager=e.target.closest('[data-lst-page]');
+ if(pager){if(pager.disabled)return;anuOffset=Math.max(0,anuOffset+ANU_PAGE*Number(pager.dataset.lstPage));anuRender();return;}
+ if(e.target.closest('[data-lst-excel]')){anuExcel();return;}
+ if(e.target.closest('[data-lst-retry]')){anuKey=null;anuError='';anuRender();return;}
+ const link=e.target.closest('[data-lst-vincular]');
+ if(link){const chave=link.dataset.lstVincular;if(anuPop?.tipo==='vincular'&&anuPop.chave_id===chave){anuPopClose();return;}anuVincularOpen(chave);return;}
+ const virtual=e.target.closest('[data-lst-virtual]');
+ if(virtual){const chave=virtual.dataset.lstVirtual;if(anuPop?.tipo==='virtual'&&anuPop.chave_id===chave){anuPopClose();return;}anuVirtualOpen(chave);return;}
+});
+document.addEventListener('change',e=>{
+ if(page!=='products'||editingProduct||productsView==='products')return;
+ const option=e.target.closest('[data-lst-option]');
+ if(option){const key=option.dataset.lstOption,off=new Set(anuOff[key]);if(option.checked)off.delete(option.value);else off.add(option.value);anuOff[key]=off;anuFilterChanged(anuOpt('data-lst-option',key,option.value));return;}
+ const column=e.target.closest('[data-lst-column]');
+ if(column){anuColumnSet([column.dataset.lstColumn],column.checked);anuRender();anuRefocus(anuOpt('data-lst-column',column.dataset.lstColumn));return;}
+ const modo=e.target.closest('[data-atualizar-modo]');
+ if(modo){if(atualizarMenu&&modo.checked){atualizarMenu.modo=modo.value;atualizarMenu.erro='';anuRender();anuRefocus(`[data-atualizar-modo][value="${anuSel(modo.value)}"]`);}return;}
+ const conta=e.target.closest('[data-atualizar-conta]');
+ if(conta){if(atualizarMenu){const id=conta.dataset.atualizarConta;if(conta.checked)atualizarMenu.marcadas.add(id);else atualizarMenu.marcadas.delete(id);atualizarMenu.erro='';anuRender();anuRefocus(anuOpt('data-atualizar-conta',id));}return;}
+ const item=e.target.closest('[data-lst-vinc-item]');
+ if(item&&anuPop?.tipo==='vincular'){
+  const pop=anuPop,row=anuPopRow(),id=item.dataset.lstVincItem,chosen=(pop.itens||[]).find(i=>String(i.id)===id)||{id,sku:row.produto_sku,nome:row.produto_nome};
+  anuPopClose({focus:true,save:false});
+  if(item.checked)anuLink(row,chosen,{focus:true});else anuUnlink(row,{focus:true});
+  return;
+ }
+ const on=e.target.closest('[data-lst-virtual-on]');
+ if(on&&anuPop?.tipo==='virtual'){const pop=anuPop;pop.ligado=on.checked;pop.editado=true;pop.erro='';anuVirtualPaint(pop);if(pop.ligado){const n=document.querySelector('[data-lst-virtual-n]');if(n){n.focus();n.select?.();}}return;}
+});
+let anuTyping=0;
+document.addEventListener('input',e=>{
+ const t=e.target;if(!t?.matches)return;
+ if(t.matches('#anuncios-bar [name=query]')){
+  clearTimeout(anuTyping);const value=t.value;
+  anuTyping=setTimeout(()=>{if(anuQuery===value)return;anuQuery=value;anuOffset=0;if(anuOnTab())anuRender();},250);return;
+ }
+ if(t.matches('[data-lst-contas-q]')){anuContaBusca=t.value;anuRender();return;}
+ if(t.matches('[data-lst-vinc-q]')&&anuPop?.tipo==='vincular'){
+  const pop=anuPop;pop.q=t.value;pop.editado=true;clearTimeout(anuPopTyping);
+  anuPopTyping=setTimeout(()=>anuVincularSearch(pop,pop.q,false),250);return;
+ }
+ if(t.matches('[data-lst-virtual-n]')&&anuPop?.tipo==='virtual'){const pop=anuPop;pop.numero=t.value;pop.editado=true;pop.erro='';anuVirtualPaint(pop);}
+});
+document.addEventListener('submit',e=>{
+ if(e.target.id!=='anuncios-bar')return;
+ e.preventDefault();clearTimeout(anuTyping);
+ const value=e.target.querySelector('[name=query]')?.value??'';
+ if(anuQuery!==value){anuQuery=value;anuOffset=0;anuRender();}
+});
+document.addEventListener('keydown',e=>{
+ if(page!=='products'||editingProduct||productsView==='products')return;
+ if(e.key==='Escape'){
+  if(anuPop){anuPopClose({focus:true});return;}
+  if(anuMenu){const key=anuMenu;anuMenuClose();anuRefocus(anuOpt('data-lst-menu',key));return;}
+  if(atualizarAberto){const escopo=atualizarAberto;atualizarFechar();anuRefocus(anuOpt('data-atualizar-menu',escopo));}
+  return;
+ }
+ if(e.key!=='Enter')return;
+ if(e.target.closest?.('[data-lst-pop="virtual"]')&&anuPop?.tipo==='virtual'){e.preventDefault();anuVirtualSave(anuPop,{enter:true});return;}
+ if(e.target.matches?.('[data-lst-vinc-q],[data-lst-contas-q]'))e.preventDefault();
+});
+// Rolar a lista (ou a página) fecha o menu da linha; rolar dentro do próprio menu, não. Logo depois de
+// um desenho o navegador pode acertar a rolagem sozinho: isso não conta.
+document.addEventListener('scroll',e=>{
+ if(!anuPop)return;
+ const t=e.target;if(t&&t.nodeType===1&&t.closest('[data-lst-pop]'))return;
+ if(performance.now()-anuRenderedAt<150)return;
+ anuPopClose();
+},true);
