@@ -92,6 +92,10 @@ from app.routers import produto_cadastros as produto_cadastros_router
 from app.routers import produto_midias as produto_midias_router
 from app.routers import produto_regras as produto_regras_router
 from app.routers import centros_custo as centros_custo_router
+from app.routers import pedido_alteracoes as pedido_alteracoes_router
+from app.routers import pedido_frete as pedido_frete_router
+from app.routers import pedido_situacoes as pedido_situacoes_router
+from app.routers import pedido_transicoes as pedido_transicoes_router
 from app.routers import anuncios as anuncios_router
 from app.routers import produtos_atualizar as produtos_atualizar_router
 from app.routers import produtos_trocar_tag as produtos_trocar_tag_router
@@ -323,6 +327,12 @@ app.include_router(produto_regras_router.router)
 app.include_router(produto_midias_router.router)
 # M-76: Cadastros › Centro de custo (a aba logo depois de Produtos).
 app.include_router(centros_custo_router.router)
+# M-172…M-180 (29/11/2026, migration 0532): Cadastros › Pedidos transições e o que o Pedidos 2 lê e
+# faz no DaVinci pelo número do pedido (situações, frete, alterações). Um arquivo por frente.
+app.include_router(pedido_transicoes_router.router)
+app.include_router(pedido_situacoes_router.router)
+app.include_router(pedido_alteracoes_router.router)
+app.include_router(pedido_frete_router.router)
 app.include_router(garantias_router.router)
 # Garantias: nada de query de /api/garantias no access log (nome/CPF ficam no corpo).
 garantias_router.mascarar_query_no_access_log()
