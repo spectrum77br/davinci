@@ -7,14 +7,12 @@
 // as mesmas classes (catalog-bar…, p2-grid, p2-layout…), com atributos próprios (data-lst-…,
 // data-atualizar-…) para os cliques de lá não agirem aqui nem os daqui lá.
 
-// Abas em A–Z (M-162 item 1); a lista abre em Produtos. A aba "Produto x Anúncio" (M-164) é de outra
-// frente: aqui ficam o botão e o gancho productAdsPage(), que ela troca.
+// Abas em A–Z (M-162 item 1); a lista abre em Produtos. A aba "Produto x Anúncio" (M-164) mora em
+// produto-anuncio.js (productAdsPage) e usa a mesma barra, o mesmo Layout, o mesmo Excel e o mesmo
+// Atualizar daqui (lstBar, lstLayoutMenu, os cliques data-lst-… e atualizarBotao/atualizarFaixa).
 let productsView='products';
 const productViews=[['listings','Anúncios'],['product_ads','Produto x Anúncio'],['products','Produtos']];
 function productViewTabs(){return `<div id="products-view-tabs" class="reference-tabs products-view-tabs" role="tablist" aria-label="Produtos e anúncios">${productViews.map(([id,label])=>`<button type="button" role="tab" data-products-view="${id}" aria-selected="${productsView===id}" class="${productsView===id?'active':''}">${label}</button>`).join('')}</div>`;}
-// Gancho da M-164: a barra dela usa o mesmo Atualizar (atualizarBotao, atualizarFaixa e
-// atualizarAoTerminar, documentados mais abaixo).
-function productAdsPage(){return '<section class="native-list anuncios-list"><p class="empty">Em construção.</p></section>';}
 
 // Colunas na ordem do pedido (M-162 item 5): chave, nome (no Layout e no cabeçalho) e largura em px
 // (a mesma do .lst-col-<chave> do bling-layout.css). Abre com 9: sem Equipe e sem os dois nomes.

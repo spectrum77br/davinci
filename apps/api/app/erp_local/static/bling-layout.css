@@ -624,3 +624,19 @@ body[data-product-editor=true] header #product-edit-cancel{font-family:ui-sans-s
 .lst-pop-number input{flex:none;width:88px;max-width:none;min-width:0;height:28px;min-height:28px;margin:0;padding:0 6px;border:1px solid rgb(229,231,235);border-radius:4px;background:#fff;color:rgb(15,23,42);font:inherit;font-size:12px;line-height:16px;box-shadow:none;box-sizing:border-box}
 .lst-pop-number input:disabled{background:rgb(249,250,251);color:rgb(156,163,175)}
 @media print{.lst-pop,.lst-faixa{display:none!important}}
+/* M-164 (29/11/2026): a aba Produto x Anúncio (produto-anuncio.js), na grade da aba Anúncios (.lst-grid):
+   as larguras do pedido, o "Nome do produto" fixo à esquerda quando a moldura rola para o lado (a linha
+   dele faz a divisa) e, em cada plataforma, uma linha por conta, conta à esquerda e número à direita
+   (a linha da tabela cresce com as contas). */
+.pxa-grid .pxa-col-nome{width:260px}
+.pxa-grid .pxa-col-cor,.pxa-grid .pxa-col-condicao{width:100px}
+.pxa-grid .pxa-col-sku{width:160px}
+.pxa-grid .pxa-col-categoria,.pxa-grid .pxa-col-categoria_venda{width:140px}
+.pxa-grid .pxa-col-estoque{width:90px}
+.pxa-grid .pxa-col-plat{width:140px}
+.pxa-grid>thead>tr>th.pxa-nome,.pxa-grid>tbody>tr>td.pxa-nome{position:sticky;left:0;z-index:1;box-shadow:inset -1px 0 0 rgb(229,231,235)}
+.pxa-grid>thead>tr>th.pxa-nome+th,.pxa-grid>tbody>tr>td.pxa-nome+td{border-left:0}
+.pxa-grid>tbody>tr>td.pxa-plat{white-space:normal;text-align:left}
+.pxa-conta{display:flex;align-items:baseline;justify-content:space-between;gap:6px;min-width:0;line-height:16px}
+.pxa-conta-nome{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pxa-conta-n{flex:none;font-variant-numeric:tabular-nums}

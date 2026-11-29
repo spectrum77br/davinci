@@ -160,7 +160,7 @@ async function setup(opts={}){
  return e;
 }
 
-test('M-162: tabs in A–Z open on Produtos; Produto x Anúncio is a hook; the Anúncios bar; the Produtos tab stays the same',async()=>{
+test('M-162: tabs in A–Z open on Produtos; Produto x Anúncio has its own tab; the Anúncios bar; the Produtos tab stays the same',async()=>{
  const e=await setup(),d=e.d;
  assert.deepEqual([...d.querySelectorAll('#products-view-tabs [data-products-view]')].map(t=>t.textContent),['Anúncios','Produto x Anúncio','Produtos']);
  assert.equal(d.querySelector('#products-view-tabs .active').dataset.productsView,'products');
@@ -173,7 +173,7 @@ test('M-162: tabs in A–Z open on Produtos; Produto x Anúncio is a hook; the A
  d.querySelector('[data-products-refresh]').click();await settle();
  assert.equal(e.f.calls.filter(c=>c.path==='/api/erp-local/state').length,reads+1);
  d.querySelector('[data-products-view=product_ads]').click();
- assert.match(d.getElementById('content').textContent,/Em construção/);
+ assert.ok(d.getElementById('produto-anuncio-bar'),'a aba Produto x Anúncio (M-164, produto_anuncio.cjs) com a barra dela');
  assert.equal(d.body.dataset.productsTab,'product_ads');
  await e.listings();
  assert.equal(d.body.dataset.productsTab,'listings');

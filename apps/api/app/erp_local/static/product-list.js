@@ -231,7 +231,10 @@ function p2RulesEnsure(){
  })).then(parts=>{if(seq===p2Rules.seq)p2Rules={...p2Rules,state:'ok',produtos:Object.assign({},...parts)};},
   ()=>{if(seq===p2Rules.seq)p2Rules={...p2Rules,state:'erro',produtos:{}};})
   .finally(()=>{
-   if(seq!==p2Rules.seq||page!=='products'||editingProduct||productsView!=='products')return;
+   if(seq!==p2Rules.seq||page!=='products'||editingProduct)return;
+   // M-164: a aba Produto x Anúncio lê Cor, Categoria de venda e Condição daqui (produto-anuncio.js).
+   if(productsView==='product_ads'){if(typeof pxaRulesArrived==='function')pxaRulesArrived();return;}
+   if(productsView!=='products')return;
    // Quem digita na busca ou no número de um filtro não perde o que digita: o próximo desenho mostra.
    if(document.activeElement?.matches?.('#catalog-search [name=query],[data-bar-menu-box] input:not([type=checkbox]):not([type=radio])'))return;
    render();

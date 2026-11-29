@@ -1,0 +1,247 @@
+'use strict';
+// M-164 (Produtos 2, 29/11/2026): a aba "Produto x Anúncio", entre Anúncios e Produtos. Uma linha por
+// produto: o SKU sem o lote de venda de cada peça (dg116.ci + dg116.sp → dg116; dg088.ci+a001.ci +
+// dg088.sp+a001.sp → dg088+a001; kit em linha própria), só os que têm algum lote ativo. Em cada uma das
+// 10 plataformas (A–Z, mesmo sem conta), uma linha por conta com anúncio "Vinculado" de algum lote:
+// a conta à esquerda e, à direita, o Estoque da linha (cada lote uma vez, o número da lista de
+// Produtos; se todos os anúncios da conta nesse produto têm estoque virtual, o maior virtual, até o
+// Estoque). Nunca soma de anúncios.
+// As linhas vêm prontas do ERP, todas de uma vez (GET /api/erp-local/produto-anuncio, a cópia do
+// DaVinci com o catálogo do ERP; contrato da leva §4): a tela filtra, ordena (A–Z por Nome, como vêm) e
+// pagina. Cor, Categoria de venda e Condição vêm da MESMA fonte da lista de Produtos (POST
+// /api/produto-regras/lista no DaVinci: p2RulesEnsure/p2CellsOf do product-list.js), pelo SKU do
+// membro ativo de menor SKU (o que dá o nome à linha). A Categoria é a do ERP (vem na linha).
+// A barra, o Layout, o Excel e o Atualizar são os da aba Anúncios (listings-tab.js: lstBar,
+// lstLayoutMenu, lstPager, os cliques data-lst-… e atualizarBotao/atualizarFaixa/atualizarAoTerminar),
+// com o estado desta aba em pxaTab. A aba só lê; o único pedido que muda alguma coisa é o do Atualizar
+// (o mesmo da aba Anúncios).
+
+const PXA_PAGE=100,PXA_NOME_WIDTH=260,PXA_COLUMNS_KEY='erp.produtos2.produto_anuncio.colunas';
+// As plataformas da tabela de Lojas, A–Z, sem Presencial (M-164 item 3; as mesmas 10 do ERP).
+const PXA_PLATFORMS=Object.entries(ANU_PLATFORMS).sort((a,b)=>a[1].localeCompare(b[1],'pt-BR'));
+// Colunas do Layout, na ordem da tabela, com a largura em px (a mesma do .pxa-col-… do
+// bling-layout.css). "Nome do produto" (260px) fica fora: é sempre a primeira e fica fixa ao rolar.
+const pxaColumns=[
+ ...[['cor','Cor',100],['sku','SKU do anúncio',160],['categoria','Categoria',140],['categoria_venda','Categoria de venda',140],['condicao','Condição',100],['estoque','Estoque',90]].map(([key,label,width])=>({key,label,width})),
+ ...PXA_PLATFORMS.map(([id,label])=>({key:`plat_${id}`,label,width:140,plataforma:id})),
+];
+// Todas abrem marcadas; a escolha fica neste navegador ({chave: true/false}), como na aba Anúncios.
+let pxaColumnChoice=null;
+function pxaColumnShown(key){
+ if(!pxaColumnChoice){pxaColumnChoice={};try{const saved=JSON.parse(localStorage.getItem(PXA_COLUMNS_KEY)||'{}');if(saved&&typeof saved==='object')for(const c of pxaColumns)if(typeof saved[c.key]==='boolean')pxaColumnChoice[c.key]=saved[c.key];}catch(_){}}
+ return pxaColumnChoice[key]??true;
+}
+function pxaColumnSet(keys,shown){
+ pxaColumnShown('');for(const key of keys)pxaColumnChoice[key]=shown;
+ try{localStorage.setItem(PXA_COLUMNS_KEY,JSON.stringify(Object.fromEntries(pxaColumns.map(c=>[c.key,pxaColumnShown(c.key)]))));}catch(_){}
+}
+
+// Filtros: cada um guarda o que foi DESMARCADO (tudo marcado = sem filtro; nada marcado = nenhuma
+// linha). Plataforma, Contas e Equipes são os botões da barra; os outros, o "Filtrar" do Layout: Cor,
+// Categoria, Categoria de venda e Condição (os textos da lista inteira, A–Z, e "(em branco)"), Estoque
+// e, em cada plataforma com conta, Com / Sem anúncio vinculado. Não ficam guardados.
+const pxaFilterNames={plataforma:'Plataforma',conta:'Contas',equipe:'Equipes',cor:'Cor',categoria:'Categoria',categoria_venda:'Categoria de venda',condicao:'Condição',estoque:'Estoque',
+ ...Object.fromEntries(PXA_PLATFORMS.map(([id,label])=>[`vinc_${id}`,label]))};
+const PXA_TEXT_FILTERS=['cor','categoria','categoria_venda','condicao'];
+const pxaOff=Object.fromEntries(Object.keys(pxaFilterNames).map(k=>[k,new Set()]));
+
+let pxaData=null,pxaError='',pxaLoading=false,pxaFrom=null,pxaSeq=0,pxaQuery='',pxaOffset=0;
+const pxaOnTab=()=>page==='products'&&!editingProduct&&productsView==='product_ads';
+const pxaLow=v=>String(v??'').trim().toLowerCase();
+const pxaNorm=v=>String(v??'').normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase();
+const pxaCmp=(a,b)=>a<b?-1:a>b?1:0;
+const pxaPlatformName=id=>ANU_PLATFORMS[id]||String(id||'');
+
+// A lista: lida ao abrir a aba e de novo quando muda o state do ERP (o de cada minuto no modo
+// consulta, o Atualizar do alto) — o Estoque acompanha a lista de Produtos — e no fim do Atualizar.
+function pxaEnsure(){if(pxaFrom===stateAt&&(pxaData||pxaLoading||pxaError))return;pxaLoad();}
+async function pxaLoad(){
+ pxaFrom=stateAt;const seq=++pxaSeq;pxaLoading=true;
+ let d=null,error='';
+ try{
+  const r=await fetch('/api/erp-local/produto-anuncio',{headers:{Accept:'application/json'}});d=await r.json().catch(()=>null);
+  if(!r.ok||!d||!Array.isArray(d.rows))throw new Error(d?.message||d?.detail?.message||(typeof d?.detail==='string'?d.detail:'')||'Não foi possível ler os produtos e anúncios.');
+ }catch(e){error=e?.message||'Não foi possível ler os produtos e anúncios.';d=null;}
+ if(seq!==pxaSeq)return;
+ pxaLoading=false;pxaError=error;if(d)pxaData=d;
+ if(pxaOnTab())anuRender();
+}
+atualizarAoTerminar('produto_anuncio',()=>{pxaFrom=null;if(pxaOnTab())anuRender();});
+// product-list.js chama quando chegam as colunas do DaVinci (Cor, Categoria de venda, Condição).
+function pxaRulesArrived(){if(pxaOnTab())anuRender();}
+
+// O SKU sem o lote de venda de cada peça (a mesma regra do ERP: listings.sku_base). .cd, .us e números
+// (.20, .110, .2l) não são lote.
+const PXA_LOTS=new Set(['ci','pi','ra','sa','sp']);
+function pxaBase(sku){
+ return String(sku??'').trim().toLowerCase().split('+').map(piece=>{
+  piece=piece.trim();const dot=piece.lastIndexOf('.');
+  return dot>0&&PXA_LOTS.has(piece.slice(dot+1))?piece.slice(0,dot):piece;
+ }).filter(Boolean).join('+');
+}
+// O membro do nome de cada linha: o produto ativo de menor SKU com aquela base (como o ERP escolhe o
+// nome). É por ele que a linha lê Cor, Categoria de venda e Condição.
+let pxaMemberMap=new Map(),pxaMemberFrom;
+function pxaMembers(){
+ if(pxaMemberFrom===state?.products)return pxaMemberMap;
+ pxaMemberFrom=state?.products;pxaMemberMap=new Map();
+ const active=(state?.products||[]).filter(p=>p.kind!=='service'&&productStatusOf(p)==='active').sort((a,b)=>pxaCmp(String(a.sku),String(b.sku)));
+ for(const p of active){const base=pxaBase(p.sku);if(base&&!pxaMemberMap.has(base))pxaMemberMap.set(base,p);}
+ return pxaMemberMap;
+}
+// As linhas do ERP com os textos das colunas do DaVinci, guardadas até mudar a resposta do ERP ou o que
+// muda as células da lista de Produtos (p2CellsInputs). Vazio = '' (o "(em branco)" dos filtros).
+let pxaDerived=[],pxaDerivedFrom=[];
+function pxaRows(){
+ const from=[pxaData,...p2CellsInputs()];
+ if(from.every((v,i)=>v===pxaDerivedFrom[i]))return pxaDerived;
+ pxaDerivedFrom=from;
+ const members=pxaMembers();
+ pxaDerived=(pxaData?.rows||[]).map(r=>{
+  const p=members.get(r.base)||null,c=p?p2CellsOf(p):null,condicoes=c?.condicoes||[];
+  const lotes=Array.isArray(r.lotes)?r.lotes.map(String):[];
+  return {...r,lotes,contas:r.contas&&typeof r.contas==='object'?r.contas:{},
+   cor:String(c?.cor||'').trim(),categoria:String(r.categoria??'').trim(),categoria_venda:c&&c.sale_category!=='—'?String(c.sale_category||'').trim():'',
+   condicoes,condicao:condicoes.join(', '),busca:pxaNorm([r.base,...lotes,r.nome].join(' '))};
+ });
+ return pxaDerived;
+}
+const pxaAccounts=()=>Array.isArray(pxaData?.contas)?pxaData.contas:[];
+const pxaWithAccount=()=>new Set(pxaAccounts().map(a=>String(a.plataforma)));
+// Contas, como na aba Anúncios: um nome por conta (sem diferenciar maiúscula), a grafia mais comum.
+let pxaNamesList=[],pxaNamesFrom;
+function pxaNames(){
+ if(pxaNamesFrom===pxaData)return pxaNamesList;
+ pxaNamesFrom=pxaData;
+ const groups=new Map();
+ for(const a of pxaAccounts()){const k=pxaLow(a.conta);if(!k)continue;const m=groups.get(k)||new Map();m.set(String(a.conta).trim(),(m.get(String(a.conta).trim())||0)+1);groups.set(k,m);}
+ pxaNamesList=[...groups.values()].map(m=>[...m.entries()].sort((x,y)=>y[1]-x[1]||pxaCmp(x[0],y[0]))[0][0]).sort((a,b)=>a.localeCompare(b,'pt-BR'));
+ return pxaNamesList;
+}
+const pxaSign=v=>{const n=anuNum(v);return n===null||n===0?'zerado':n<0?'negativo':'positivo';};
+// Em que caixa de um filtro de texto a linha cai ('' = em branco); na Condição, cada uma das dela.
+const pxaTextKeys=(r,key)=>key==='condicao'?(r.condicoes.length?r.condicoes:['']):[r[key]];
+let pxaValues={},pxaValuesFrom;
+function pxaTextOptions(key){
+ const rows=pxaRows();if(pxaValuesFrom!==rows){pxaValues={};pxaValuesFrom=rows;}
+ if(pxaValues[key])return pxaValues[key];
+ const seen=new Set();let blank=false;
+ for(const r of rows)for(const v of pxaTextKeys(r,key))if(v==='')blank=true;else seen.add(v);
+ return pxaValues[key]=[...[...seen].sort((a,b)=>a.localeCompare(b,'pt-BR')).map(v=>[v,v]),...(blank?[['','(em branco)']]:[])];
+}
+function pxaOptions(key){
+ if(key==='plataforma')return PXA_PLATFORMS.map(([id,label])=>[id,label]);
+ if(key==='conta')return pxaNames().map(n=>[n,n]);
+ if(key==='equipe')return (Array.isArray(pxaData?.equipes)?pxaData.equipes:['1','2','3']).map(e=>[String(e),String(e)]);
+ if(key==='estoque')return ANU_STOCK;
+ if(key.startsWith('vinc_'))return pxaWithAccount().has(key.slice(5))?[['com','Com anúncio vinculado'],['sem','Sem anúncio vinculado']]:[];
+ return pxaTextOptions(key);
+}
+
+// As contas à vista: as que passam em Plataforma, Contas e Equipes (com Equipes ligado, a conta sem
+// equipe sai, como na aba Anúncios). São as das células, as do Atualizar e as colunas do Excel.
+function pxaVisible(){
+ const t=pxaTab,on=k=>lstFilterOn(t,k),plats=new Set(lstChecked(t,'plataforma')),names=new Set(lstChecked(t,'conta').map(pxaLow)),teams=new Set(lstChecked(t,'equipe'));
+ return pxaAccounts().filter(a=>(!on('plataforma')||plats.has(String(a.plataforma)))&&(!on('conta')||names.has(pxaLow(a.conta)))&&(!on('equipe')||teams.has(String(a.equipe??''))));
+}
+// Por plataforma, as contas à vista em A–Z (a ordem das linhas na célula e das colunas do Excel).
+function pxaByPlatform(visible){
+ const out=new Map();
+ for(const a of [...visible].sort((x,y)=>String(x.conta).localeCompare(String(y.conta),'pt-BR')||pxaCmp(String(x.integration_id),String(y.integration_id)))){const id=String(a.plataforma);if(!out.has(id))out.set(id,[]);out.get(id).push(a);}
+ return out;
+}
+const pxaLines=(r,plataforma,byPlatform)=>(byPlatform.get(plataforma)||[]).filter(a=>r.contas[a.integration_id]).map(a=>({a,c:r.contas[a.integration_id]}));
+// As colunas à vista: as marcadas no Layout, sem as plataformas desmarcadas em Plataforma.
+function pxaShownColumns(){
+ const platOn=lstFilterOn(pxaTab,'plataforma'),plats=new Set(lstChecked(pxaTab,'plataforma'));
+ return pxaColumns.filter(c=>pxaColumnShown(c.key)&&(!c.plataforma||!platOn||plats.has(c.plataforma)));
+}
+// A lista filtrada, na ordem do ERP (A–Z por Nome do produto). Plataforma, Contas e Equipes deixam só
+// os produtos com anúncio vinculado numa conta à vista — quando eles tiram alguma conta: desmarcar só
+// plataformas sem conta esconde a coluna e não muda as linhas.
+function pxaMatches(visible=pxaVisible(),byPlatform=pxaByPlatform(visible)){
+ const t=pxaTab,rows=pxaRows(),narrowed=visible.length<pxaAccounts().length,ids=new Set(visible.map(a=>String(a.integration_id)));
+ const needle=pxaNorm(pxaQuery.trim());
+ const checks=Object.keys(t.off).filter(k=>!['plataforma','conta','equipe'].includes(k)&&lstFilterOn(t,k)).map(k=>[k,t.off[k]]);
+ return rows.filter(r=>{
+  if(needle&&!r.busca.includes(needle))return false;
+  if(narrowed&&!Object.keys(r.contas).some(id=>ids.has(id)))return false;
+  for(const [key,off] of checks){
+   const keys=key==='estoque'?[pxaSign(r.estoque)]:key.startsWith('vinc_')?[pxaLines(r,key.slice(5),byPlatform).length?'com':'sem']:pxaTextKeys(r,key);
+   if(!keys.some(v=>!off.has(v)))return false;
+  }
+  return true;
+ });
+}
+
+// Células: a grade da aba Anúncios (.lst-grid: centradas, linha à esquerda, códigos em letra de
+// máquina, "…" com a dica, vazio "—"); o Nome do produto à esquerda e fixo ao rolar para o lado.
+function pxaAccountTip(a,c){
+ const n=Number(c.anuncios||0),parts=[`${String(a.conta).trim()} · ${pxaPlatformName(a.plataforma)}: ${plural(n,'anúncio vinculado','anúncios vinculados')}`];
+ if(c.todos_virtual)parts.push(n===1?'com estoque virtual (vale o número dele, até o Estoque)':'todos com estoque virtual (vale o maior, até o Estoque)');
+ return parts.join('; ')+'.';
+}
+function pxaCell(col,r,byPlatform){
+ switch(col.key){
+  case 'sku':return `<td class="lst-code"${anuTip(r.lotes.length?`Lotes: ${r.lotes.join(', ')}`:'')}>${r.base?esc(r.base):ANU_DASH}</td>`;
+  case 'estoque':{const n=anuNum(r.estoque);return anuText(n===null?'':qty(n));}
+  case 'cor':case 'categoria':case 'categoria_venda':case 'condicao':return anuText(r[col.key]);
+ }
+ const lines=pxaLines(r,col.plataforma,byPlatform);
+ if(!lines.length)return `<td>${ANU_DASH}</td>`;
+ return `<td class="pxa-plat">${lines.map(({a,c})=>{const n=anuNum(c.numero);return `<div class="pxa-conta" data-pxa-conta="${esc(a.integration_id)}" title="${esc(pxaAccountTip(a,c))}"><span class="pxa-conta-nome">${esc(String(a.conta).trim())}</span><span class="pxa-conta-n">${n===null?ANU_DASH:qty(n)}</span></div>`;}).join('')}</td>`;
+}
+function pxaTable(rows,cols,byPlatform){
+ const head=`<th class="lst-name pxa-nome" data-column="nome">Nome do produto</th>${cols.map(c=>`<th data-column="${c.key}">${esc(c.label)}</th>`).join('')}`;
+ const body=rows.map(r=>`<tr data-pxa-row="${esc(r.base)}">${anuText(r.nome,'lst-name pxa-nome')}${cols.map(c=>pxaCell(c,r,byPlatform)).join('')}</tr>`).join('')
+  ||empty(cols.length+1,pxaLoading||!pxaData&&!pxaError?'Carregando os produtos…':'Nenhum produto nesta seleção.');
+ return `<div class="p2-frame p2-list-frame lst-frame" data-lst-frame><table class="p2-grid lst-grid pxa-grid"><colgroup><col class="pxa-col-nome">${cols.map(c=>`<col class="pxa-col-${c.plataforma?'plat':c.key}">`).join('')}</colgroup><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
+}
+// As contas à vista no formato do atualizarBotao (o contas_visiveis da aba Anúncios).
+const pxaForAtualizar=visible=>visible.map(a=>({integration_id:a.integration_id,conta:a.conta,plataforma:a.plataforma,plataforma_nome:pxaPlatformName(a.plataforma),equipe:a.equipe??null}));
+function productAdsPage(){
+ pxaEnsure();p2RulesEnsure();
+ const visible=pxaVisible(),byPlatform=pxaByPlatform(visible),cols=pxaShownColumns(),matches=pxaData?pxaMatches(visible,byPlatform):[];
+ // A lista encolheu (outra cópia, outro filtro) e a página passou do fim: a última que existe.
+ if(pxaOffset>0&&pxaOffset>=matches.length)pxaOffset=matches.length?Math.floor((matches.length-1)/PXA_PAGE)*PXA_PAGE:0;
+ const count=pxaData||pxaError?plural(matches.length,'produto','produtos'):'Carregando…';
+ const aviso=pxaData?.copia?.aviso?`<p class="lst-aviso" role="note">${esc(pxaData.copia.aviso)}</p>`:'';
+ const erro=pxaError?`<p class="lst-erro" role="alert">${esc(pxaError)} <button type="button" class="lst-link" data-lst-retry>Tentar de novo</button></p>`:'';
+ return `<section class="native-list produto-anuncio-list">${lstBar(pxaTab,count,atualizarBotao('produto_anuncio',pxaForAtualizar(visible)))}${atualizarFaixa('produto_anuncio')}${aviso}${erro}${pxaTable(matches.slice(pxaOffset,pxaOffset+PXA_PAGE),cols,byPlatform)}${lstPager(pxaOffset,matches.length,PXA_PAGE)}</section>`;
+}
+
+// M-164 item 8: o Excel leva a lista inteira como está (busca, filtros e Layout): uma linha por produto
+// e, depois das colunas do Layout, uma coluna por conta à vista (das plataformas à vista, A–Z) com a
+// quantidade; sem anúncio vinculado na conta, a célula fica vazia.
+function pxaExcelValue(key,r){
+ if(key==='sku')return r.base||'';
+ if(key==='estoque')return anuNum(r.estoque);
+ return r[key]||'';
+}
+function pxaExcel(){
+ if(!pxaData){message(pxaError||'A lista ainda está carregando.',true);return;}
+ const visible=pxaVisible(),byPlatform=pxaByPlatform(visible),matches=pxaMatches(visible,byPlatform);
+ if(!matches.length){message('Nenhum produto nesta seleção.',true);return;}
+ const cols=pxaShownColumns(),fixed=cols.filter(c=>!c.plataforma),accounts=cols.filter(c=>c.plataforma).flatMap(c=>byPlatform.get(c.plataforma)||[]);
+ const header=['Nome do produto',...fixed.map(c=>c.label),...accounts.map(a=>`${String(a.conta).trim()} · ${pxaPlatformName(a.plataforma)}`)];
+ const rows=matches.map(r=>[r.nome||'',...fixed.map(c=>pxaExcelValue(c.key,r)),...accounts.map(a=>{const c=r.contas[a.integration_id];return c?anuNum(c.numero):null;})]);
+ const widths=[Math.round(PXA_NOME_WIDTH/7),...fixed.map(c=>Math.max(8,Math.round(c.width/7))),...accounts.map(()=>20)];
+ xlsxDownload(`produto-x-anuncio-${localDay()}.xlsx`,xlsxWorkbook('Produto x Anúncio',header,rows,{widths}));
+ message(`Planilha com ${plural(matches.length,'produto','produtos')} baixada.`);
+}
+
+// A aba no formato de lstT() (listings-tab.js): a barra, o Layout e os cliques são os da aba Anúncios.
+const pxaTab={
+ escopo:'produto_anuncio',barId:'produto-anuncio-bar',columns:pxaColumns,filterNames:pxaFilterNames,off:pxaOff,
+ // O "Filtrar" do Layout: os textos, o Estoque e as plataformas com conta (sem conta: "—", sem filtro).
+ get layoutFilters(){
+  const out=Object.fromEntries([...PXA_TEXT_FILTERS,'estoque'].map(k=>[k,[k]]));
+  for(const id of pxaWithAccount())if(ANU_PLATFORMS[id])out[`plat_${id}`]=[`vinc_${id}`];
+  return out;
+ },
+ options:pxaOptions,shown:pxaColumnShown,set:pxaColumnSet,
+ query:()=>pxaQuery,search(value){pxaQuery=value;pxaOffset=0;if(pxaOnTab())anuRender();},
+ changed(){pxaOffset=0;},page(step){pxaOffset=Math.max(0,pxaOffset+PXA_PAGE*step);},
+ excel:()=>pxaExcel(),excelBusy:()=>false,excelTitle:'Baixar a lista como está (Layout, filtros e busca): uma linha por produto e uma coluna por conta, com a quantidade',
+ retry(){pxaFrom=null;pxaError='';},minWidth:()=>PXA_NOME_WIDTH+pxaShownColumns().reduce((n,c)=>n+c.width,0),
+};
