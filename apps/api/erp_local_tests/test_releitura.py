@@ -117,6 +117,58 @@ def test_errors_never_stop_the_quick_round(tab):
     }
 
 
+def test_a_copy_that_keeps_failing_after_an_atualizar_waits_5_15_60_minutes_then_stops(tab):
+    """DaVinci slow or down after an Atualizar por conta: the heavy read is tried again after 5,
+    15 and 60 minutes, not every minute; then the hourly round takes over. The screen is still
+    served."""
+    store = ReferenceStore(tab)
+    source = Source(tab, fail=ERPError("source_unavailable", "fora", 502))
+    clock, state = Clock(), {}
+    after = lambda: "2026-11-29T10:30:00+00:00"  # noqa: E731 - after the copy of 10:00
+    start, tried_at = clock.now, []
+    for _ in range(120):  # two hours of quick rounds
+        calls = source.calls
+        service_loop.reference_reread(tab, state, source=source, signal=after, clock=clock)
+        if source.calls > calls:
+            tried_at.append(clock.now - start)
+        clock.now += 61
+    assert len(tried_at) == 4
+    gaps = [b - a for a, b in zip(tried_at, tried_at[1:], strict=False)]
+    waits = zip(gaps, service_loop.REREAD_RETRY_AFTER, strict=True)
+    assert all(w <= g < w + 61 for g, w in waits)
+    with tab.connection() as db:
+        assert db.execute("SELECT count(*) FROM reference_attempts").fetchone()[0] == 4
+    assert service_loop.reference_reread(tab, state, source=source, signal=after, clock=clock) == {
+        "state": "given_up",
+        "tries": 4,
+    }
+    # A request from the screen is still served (with the error), even while the Atualizar waits.
+    store.request_refresh("ana")
+    done = service_loop.reference_reread(tab, state, source=source, signal=after, clock=clock)
+    assert done["reason"] == "pedido" and done["result"] == "source_unavailable"
+    assert store.info()["last_request"]["result"] == "source_unavailable"
+    # Another Atualizar por conta ends: that one is read on the next round.
+    clock.now += 61
+    later = lambda: "2026-11-29T11:45:00+00:00"  # noqa: E731
+    calls = source.calls
+    done = service_loop.reference_reread(tab, state, source=source, signal=later, clock=clock)
+    assert done["reason"] == "atualizar_por_conta" and source.calls == calls + 1
+    clock.now += 61
+    assert service_loop.reference_reread(tab, state, source=source, signal=later, clock=clock) == {
+        "state": "retry_later",
+        "tries": 1,
+    }
+    # DaVinci is back: the next try reads, and the newer copy ends the retries.
+    source.fail = None
+    clock.now += service_loop.REREAD_RETRY_AFTER[0]
+    done = service_loop.reference_reread(tab, state, source=source, signal=later, clock=clock)
+    assert done["result"] == "ok"
+    clock.now += 61
+    assert service_loop.reference_reread(tab, state, source=source, signal=later, clock=clock) == {
+        "state": "fresh"
+    }
+
+
 def test_the_signal_is_one_read_only_query_on_background_jobs(monkeypatch):
     seen = _fake_davinci(monkeypatch, "2026-11-29T10:30:00+00:00")
     assert service_loop.last_update_by_account() == "2026-11-29T10:30:00+00:00"

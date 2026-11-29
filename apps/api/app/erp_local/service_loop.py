@@ -300,6 +300,10 @@ def listing_preview(erp, output, reader=None):
 
 
 REREAD_EVERY = 60
+# The same "Atualizar por conta" that the copy could not follow (DaVinci slow, the read refused):
+# the next tries wait 5, 15 and 60 minutes, then the hourly round takes over. Never the heaviest
+# read of the ERP every minute against a database that is already in trouble.
+REREAD_RETRY_AFTER = (300, 900, 3600)
 # Produtos 2 › Anúncios › Atualizar por conta (M-160) ends here: a job DaVinci finished.
 LAST_UPDATE_SQL = (
     "SELECT max(finished_at) FROM davinci.background_jobs WHERE type='import_listings' "
@@ -342,7 +346,9 @@ def reference_reread(erp, state, *, source=None, signal=last_update_by_account, 
     """M-161 item 6, on the quick round: read DaVinci's copy again when the screen asked for it
     (reference_refresh_requests) or when an "Atualizar por conta" finished after the copy was
     taken. Only the copy; the hourly round still does the rest. At most one read every
-    REREAD_EVERY seconds, and nothing here ever stops the loop."""
+    REREAD_EVERY seconds, and nothing here ever stops the loop. The same Atualizar is tried again
+    only after REREAD_RETRY_AFTER (then never: the hourly round); a request from the screen is
+    always served, with the error when the read fails."""
     from app.erp_local.reference import LocalReference, ReferenceStore
 
     clock = clock or time.monotonic
@@ -355,6 +361,7 @@ def reference_reread(erp, state, *, source=None, signal=last_update_by_account, 
         snapshot = store.info()["snapshot"] or {}
         captured = _moment(snapshot.get("captured_at"))
         reason = "pedido" if pending else None
+        finished, tries = None, 0
         if reason is None:
             try:
                 finished = _moment(signal())
@@ -363,10 +370,18 @@ def reference_reread(erp, state, *, source=None, signal=last_update_by_account, 
                 state["last"] = clock()
                 return {"state": "signal_error"}
             if finished is not None and (captured is None or finished > captured):
+                tried = state.get("tried") or {}
+                tries = tried.get("tries", 0) if tried.get("finished") == finished else 0
+                if tries > len(REREAD_RETRY_AFTER):
+                    return {"state": "given_up", "tries": tries}
+                if tries and clock() - tried["at"] < REREAD_RETRY_AFTER[tries - 1]:
+                    return {"state": "retry_later", "tries": tries}
                 reason = "atualizar_por_conta"
         if reason is None:
             return {"state": "fresh"}
         state["last"] = clock()
+        if reason == "atualizar_por_conta":
+            state["tried"] = {"finished": finished, "tries": tries + 1, "at": state["last"]}
         upto = max((p["id"] for p in pending), default=0)
         try:
             store.refresh()
@@ -375,7 +390,7 @@ def reference_reread(erp, state, *, source=None, signal=last_update_by_account, 
             result = error.code
         if upto:
             store.serve_requests(upto, result)
-        log.info("cópia do DaVinci relida (%s): %s", reason, result)
+        log.info("cópia do DaVinci relida (%s, tentativa %s): %s", reason, tries + 1, result)
         return {"state": "read", "reason": reason, "result": result, "served": len(pending)}
     except Exception as error:  # noqa: BLE001 - the quick round goes on
         state["last"] = clock()
