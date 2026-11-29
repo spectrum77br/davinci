@@ -125,7 +125,11 @@ async def list_listings(
     total = (await session.execute(count_stmt)).scalar_one()
     rows = (
         await session.execute(
-            stmt.order_by(Listing.imported_at.desc())
+            # M-165 (item 5 da M-157): a ordem de hoje (imported_at desc) com o
+            # id como último desempate — sem ele o Postgres devolvia em ordem
+            # qualquer os anúncios de mesmo imported_at e a paginação repetia
+            # uns e pulava outros (28/11: 1.149 itens, 1.145 ids distintos).
+            stmt.order_by(Listing.imported_at.desc(), Listing.id.desc())
             .offset((page - 1) * page_size)
             .limit(page_size)
         )

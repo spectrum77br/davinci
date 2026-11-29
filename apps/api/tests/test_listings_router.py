@@ -153,6 +153,48 @@ async def test_list_listings_filters(
 
 
 @pytest.mark.asyncio
+async def test_list_listings_paginacao_estavel_mesmo_imported_at(
+    client, auth_as, db, user_full
+):
+    """M-165 (item 5 da M-157): com muitos anúncios no MESMO imported_at, ler
+    todas as páginas devolve cada anúncio uma única vez e a soma das páginas é
+    o total — com e sem filtro (unlinked, integration_id, busca)."""
+    from datetime import UTC, datetime
+
+    integ = await _make_integration(db, user_full)
+    mesmo_instante = datetime(2026, 11, 28, 12, 0, tzinfo=UTC)
+    for n in range(450):
+        row = _listing(
+            user_full.id, integ.id, external_id=f"m165-{n:04d}", title=f"m165 {n}"
+        )
+        row.imported_at = mesmo_instante
+        db.add(row)
+    await db.commit()
+
+    auth_as(user_full)
+    for filtro in (
+        "unlinked=true",
+        f"integration_id={integ.id}",
+        "search=m165",
+        "",
+    ):
+        ids: list[str] = []
+        total = None
+        for page in (1, 2, 3):
+            r = await client.get(f"/api/listings?{filtro}&page={page}&page_size=200")
+            assert r.status_code == 200, r.text
+            body = r.json()
+            total = body["total"]
+            ids.extend(i["id"] for i in body["items"])
+        assert total == 450, filtro
+        assert len(ids) == 450, filtro
+        assert len(set(ids)) == 450, filtro
+        # O desempate é o id (desc): no mesmo imported_at, a ordem é a dos ids
+        # (uuid do Postgres compara byte a byte = texto hexadecimal minúsculo).
+        assert ids == sorted(ids, reverse=True), filtro
+
+
+@pytest.mark.asyncio
 async def test_get_listing_404_other_user(
     client, auth_as, db, user_full, other_user
 ):
