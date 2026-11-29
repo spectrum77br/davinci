@@ -97,7 +97,7 @@ defineExpose({ carregar })
     <div v-if="erro" class="rounded-md border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-700">{{ erro }}</div>
 
     <div class="flex flex-wrap gap-2 items-center">
-      <Input v-model="q" placeholder="protocolo, anúncio ou loja…" class="w-60" @keyup.enter="carregar" />
+      <Input v-model="q" placeholder="protocolo, anúncio ou conta…" class="w-60" @keyup.enter="carregar" />
       <select v-model="canal" class="h-9 rounded-md border bg-background px-2 text-sm" @change="carregar">
         <option value="">todos canais</option>
         <option v-for="c in opcoes.canais" :key="c" :value="c">{{ c }}</option>

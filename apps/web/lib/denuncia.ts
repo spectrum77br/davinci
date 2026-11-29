@@ -272,7 +272,7 @@ export const ETIQ_ANATEL: [string, string, string, string][] = [
   ['fila', 'pill-warning', 'na fila', 'na fila'],
   ['falta_print', 'pill-muted', 'na fila', 'na fila'],
   ['esperando_recusa', 'pill-muted', 'esperando recusa', 'esperando recusa'],
-  ['falta_loja', 'pill-muted', 'falta denunciar na loja', 'falta denunciar na loja'],
+  ['falta_loja', 'pill-muted', 'falta denunciar na conta', 'falta denunciar na conta'],
 ]
 // 07/10/2026 (Vinicius: "esse falta print ficou ruim… eu preciso saber assim, respondida, encerrada"): a coluna
 // Anatel por loja conta pela situação NA ANATEL. O que pede ação vem primeiro.

@@ -66,7 +66,7 @@ const processos = computed(() => {
 })
 
 const titulo = computed(() =>
-  anuncioAberto.value ? info.value?.titulo || `Anúncio ${anuncioAberto.value}` : props.loja?.loja || props.loja?.shop_id || 'Loja',
+  anuncioAberto.value ? info.value?.titulo || `Anúncio ${anuncioAberto.value}` : props.loja?.loja || props.loja?.shop_id || 'Conta',
 )
 const subtitulo = computed(() =>
   anuncioAberto.value
@@ -85,7 +85,7 @@ const subtitulo = computed(() =>
     <!-- um anúncio da loja -->
     <template v-if="anuncioAberto">
       <button type="button" class="inline-flex items-center gap-1 text-sm text-primary hover:underline" @click="anuncioAberto = null; info = null">
-        <ArrowLeft class="size-4" /> voltar à loja {{ loja?.loja || '' }}
+        <ArrowLeft class="size-4" /> voltar à conta {{ loja?.loja || '' }}
       </button>
       <DenunciaAnuncioFicha :anuncio-id="anuncioAberto" @info="(v) => (info = v)" @caso="(id) => emit('caso', id)" />
     </template>
@@ -99,7 +99,7 @@ const subtitulo = computed(() =>
           <div class="text-[11px] text-muted-foreground">{{ numero(loja.no_ar) }} ativos · {{ numero(loja.vendas) }} vendas</div>
         </div>
         <div class="rounded-lg border px-3 py-2 space-y-1 min-w-0">
-          <div class="text-[10px] uppercase tracking-wider text-muted-foreground">Na loja</div>
+          <div class="text-[10px] uppercase tracking-wider text-muted-foreground">Na conta</div>
           <div class="flex flex-wrap gap-1">
             <span v-for="e in etiquetas(loja.na_loja, ETIQ_LOJA)" :key="e.k" :class="e.cls">{{ e.texto }}</span>
           </div>
@@ -140,7 +140,7 @@ const subtitulo = computed(() =>
               <div class="mt-1 flex flex-wrap items-center gap-1.5">
                 <span class="font-mono text-[11px] text-muted-foreground mr-1">{{ a.id }} · {{ a.hom || 'sem nº' }} · {{ numero(a.vendas) }} vendas</span>
                 <span v-if="a.grupo" :class="pillGrupo(a.grupo)">{{ nomeGrupo(a.grupo) }}</span>
-                <span v-if="a.loja_st.chave !== 'vazio'" :class="pillTom(a.loja_st.tom)" title="na loja">loja: {{ a.loja_st.rotulo }}</span>
+                <span v-if="a.loja_st.chave !== 'vazio'" :class="pillTom(a.loja_st.tom)" title="na conta">conta: {{ a.loja_st.rotulo }}</span>
                 <span :class="pillTom(a.anatel_st.tom)" title="na Anatel">Anatel: {{ a.anatel_st.rotulo === '—' ? 'não vai' : a.anatel_st.rotulo }}</span>
                 <span :class="pillAtivo(a.situacao)">ativo: {{ ativoSimNao(a.situacao) }}</span>
               </div>

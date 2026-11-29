@@ -192,9 +192,9 @@ async function marcarLido() {
       <div class="grid grid-cols-2 gap-2 sm:grid-cols-3">
         <StatCard compact label="Anúncios novos" :value="numero(rel.numeros.achou.total)" :icon="Search"
                   :hint="`Nosso ${total.achouNosso} · Diversos ${total.achouDiversos}`" />
-        <StatCard compact label="Denúncias nas lojas" :value="numero(rel.numeros.denunciou.total)" :icon="Flag"
+        <StatCard compact label="Denúncias nas contas" :value="numero(rel.numeros.denunciou.total)" :icon="Flag"
                   :hint="rel.numeros.denunciou.replicas ? `${rel.numeros.denunciou.replicas} réplica(s) · Nosso ${total.denNosso} · Diversos ${total.denDiversos}` : rel.numeros.denunciou.de_novo ? `${rel.numeros.denunciou.de_novo} de novo` : `Nosso ${total.denNosso} · Diversos ${total.denDiversos}`" />
-        <StatCard compact label="Anatel (lojas)" :value="numero(rel.numeros.anatel.lojas)" :icon="Landmark"
+        <StatCard compact label="Anatel (contas)" :value="numero(rel.numeros.anatel.lojas)" :icon="Landmark"
                   :hint="`${rel.numeros.anatel.anuncios} anúncio(s) nas petições`" />
         <StatCard compact label="Removidos" :value="numero(total.removidos)" tone="success" :icon="MailCheck"
                   :hint="`recusados ${total.recusados} · sem resposta ${total.semResposta}`" />
@@ -248,17 +248,17 @@ async function marcarLido() {
           </table>
         </div>
         <p class="text-[11px] text-muted-foreground">
-          Achou = anúncios de concorrentes vistos pela 1ª vez no dia (fora {{ rel.numeros.achou.lojas_proprias }} das nossas lojas e
+          Achou = anúncios de concorrentes vistos pela 1ª vez no dia (fora {{ rel.numeros.achou.lojas_proprias }} das nossas contas e
           {{ rel.numeros.achou.descartados }} capas/peças). Respostas = o que as plataformas responderam no dia, de denúncias de qualquer data.
         </p>
       </section>
 
       <!-- Anatel -->
       <section class="space-y-2">
-        <h3 class="text-sm font-semibold">Anatel — {{ rel.numeros.anatel.lojas }} loja(s) peticionada(s)</h3>
+        <h3 class="text-sm font-semibold">Anatel — {{ rel.numeros.anatel.lojas }} conta(s) peticionada(s)</h3>
         <div v-if="rel.numeros.anatel.processos.length" class="table-card overflow-x-auto">
           <table class="w-full min-w-[560px] text-xs">
-            <thead><tr><th>Hora</th><th>Loja</th><th>Site</th><th>Certificado</th><th class="text-right">Anúncios</th><th>Processo SEI</th></tr></thead>
+            <thead><tr><th>Hora</th><th>Conta</th><th>Site</th><th>Certificado</th><th class="text-right">Anúncios</th><th>Processo SEI</th></tr></thead>
             <tbody>
               <tr v-for="p in rel.numeros.anatel.processos" :key="p.processo + p.loja">
                 <td class="tabular-nums">{{ p.hora }}</td>

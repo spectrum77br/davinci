@@ -34,7 +34,7 @@ const visiveis = computed(() => (todas.value ? atuais.value : atuais.value.slice
 const fechados = computed(() =>
   props.agrupar
     ? [
-        { k: 'denuncias', titulo: 'Registros das denúncias na loja', itens: props.provas.filter((p) => p.grupo === 'denuncias') },
+        { k: 'denuncias', titulo: 'Registros das denúncias na conta', itens: props.provas.filter((p) => p.grupo === 'denuncias') },
         { k: 'historico', titulo: 'Histórico — prints antigos e inválidos', itens: props.provas.filter((p) => p.grupo === 'historico') },
       ].filter((g) => g.itens.length)
     : [],

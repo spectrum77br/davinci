@@ -115,7 +115,7 @@ defineExpose({ carregar })
       <Input
         id="respostas-anatel-busca"
         :model-value="filtro"
-        placeholder="protocolo, anúncio ou loja…"
+        placeholder="protocolo, anúncio ou conta…"
         class="w-60"
         @keyup.enter="(e: KeyboardEvent) => (filtro = (e.target as HTMLInputElement).value)"
         @change="(e: Event) => (filtro = (e.target as HTMLInputElement).value)"

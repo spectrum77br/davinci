@@ -163,8 +163,8 @@ async function criarCasos(alvos: { marketplace: string | null; shop_id: string |
   if (!validos.length || criando.value) return
   const nomes = validos.map((x) => `• ${x.loja || x.shop_id}${x.anuncios ? ` (${x.anuncios} anúncio${x.anuncios > 1 ? 's' : ''})` : ''}`)
   const texto = validos.length === 1
-    ? `Criar o caso da loja ${validos[0].loja || validos[0].shop_id}?\nO caso leva todos os anúncios da loja.`
-    : `Criar ${validos.length} casos — um por loja, com todos os anúncios de cada uma?\n\n${nomes.slice(0, 15).join('\n')}${nomes.length > 15 ? `\n… e mais ${nomes.length - 15}` : ''}`
+    ? `Criar o caso da conta ${validos[0].loja || validos[0].shop_id}?\nO caso leva todos os anúncios da conta.`
+    : `Criar ${validos.length} casos — um por conta, com todos os anúncios de cada uma?\n\n${nomes.slice(0, 15).join('\n')}${nomes.length > 15 ? `\n… e mais ${nomes.length - 15}` : ''}`
   if (!window.confirm(texto)) return
   criando.value = true
   try {
@@ -282,16 +282,16 @@ defineExpose({ carregar })
   <div class="space-y-5">
     <!-- números do recorte; clicar filtra -->
     <div v-if="n" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
-      <StatCard compact label="Lojas" :value="numero(n.lojas)" :hint="`${numero(n.anuncios)} anúncios`" />
+      <StatCard compact label="Contas" :value="numero(n.lojas)" :hint="`${numero(n.anuncios)} anúncios`" />
       <button type="button" class="text-left rounded-lg" :class="situacao === 'ativo' ? 'ring-2 ring-primary' : ''" title="filtrar os que estão no ar" @click="porCartao('situacao', 'ativo')">
         <StatCard compact label="Ativos" :value="numero(n.no_ar)" tone="warning" hint="ainda vendendo" />
       </button>
       <button type="button" class="text-left rounded-lg" :class="situacao === 'fora do ar' ? 'ring-2 ring-primary' : ''" title="filtrar os que saíram do ar" @click="porCartao('situacao', 'fora do ar')">
         <StatCard compact label="Não ativos" :value="numero(n.fora_do_ar)" tone="success" hint="saíram do ar depois de vistos" />
       </button>
-      <button type="button" class="text-left rounded-lg" :class="naLoja === 'recusou' ? 'ring-2 ring-primary' : ''" title="filtrar os que a loja recusou" @click="porCartao('naLoja', 'recusou')">
+      <button type="button" class="text-left rounded-lg" :class="naLoja === 'recusou' ? 'ring-2 ring-primary' : ''" title="filtrar os que a conta recusou" @click="porCartao('naLoja', 'recusou')">
         <StatCard
-          compact label="Loja recusou" :value="numero(n.na_loja.recusou)" tone="danger"
+          compact label="Conta recusou" :value="numero(n.na_loja.recusou)" tone="danger"
           :hint="`${numero(n.na_loja.conferindo)} conferindo · ${numero(n.na_loja.aguardando)} aguardando · ${numero(n.na_loja.removido)} removidos`"
         />
       </button>
@@ -310,7 +310,7 @@ defineExpose({ carregar })
 
     <div class="flex items-center gap-1 border-b border-border">
       <button
-        v-for="v in [{ k: 'loja', t: 'Por loja' }, { k: 'anuncio', t: 'Por anúncio' }, { k: 'enviadas', t: 'Denúncias enviadas' }, { k: 'anatel', t: 'Respostas da Anatel' }]"
+        v-for="v in [{ k: 'loja', t: 'Por conta' }, { k: 'anuncio', t: 'Por anúncio' }, { k: 'enviadas', t: 'Denúncias enviadas' }, { k: 'anatel', t: 'Respostas da Anatel' }]"
         :key="v.k"
         type="button"
         class="-mb-px inline-flex h-9 items-center border-b-2 px-3 text-sm font-medium transition-colors"
@@ -331,7 +331,7 @@ defineExpose({ carregar })
         <div v-for="f in falhas" :key="f.id" class="text-xs">• {{ f.texto }} — {{ f.resultado || 'sem resposta' }}</div>
       </div>
       <div class="flex flex-wrap gap-2 items-center">
-        <Input v-model="q" placeholder="anúncio, loja, título, nº Anatel…" class="w-60" @keyup.enter="filtrar" />
+        <Input v-model="q" placeholder="anúncio, conta, título, nº Anatel…" class="w-60" @keyup.enter="filtrar" />
         <select v-model="marketplace" class="h-9 rounded-md border bg-background px-2 text-sm" @change="filtrar">
           <option value="">todos marketplaces</option>
           <option v-for="m in opcoes.marketplaces" :key="m" :value="m">{{ m }}</option>
@@ -347,8 +347,8 @@ defineExpose({ carregar })
           <option value="desconhecido">desconhecido</option>
         </select>
         <select v-model="naLoja" class="h-9 rounded-md border bg-background px-2 text-sm" @change="filtrar">
-          <option value="">na loja: todos</option>
-          <option v-for="o in opcoes.na_loja" :key="o.chave" :value="o.chave">na loja: {{ o.rotulo }}</option>
+          <option value="">na conta: todos</option>
+          <option v-for="o in opcoes.na_loja" :key="o.chave" :value="o.chave">na conta: {{ o.rotulo }}</option>
         </select>
         <select v-model="naAnatel" class="h-9 rounded-md border bg-background px-2 text-sm" @change="filtrar">
           <option value="">na Anatel: todos</option>
@@ -356,8 +356,8 @@ defineExpose({ carregar })
         </select>
         <select v-model="propria" class="h-9 rounded-md border bg-background px-2 text-sm" @change="filtrar">
           <option value="0">concorrentes</option>
-          <option value="1">lojas próprias</option>
-          <option value="todas">todas as lojas</option>
+          <option value="1">contas próprias</option>
+          <option value="todas">todas as contas</option>
         </select>
         <select v-if="visao === 'loja'" v-model="ordemLoja" class="h-9 rounded-md border bg-background px-2 text-sm" @change="filtrar">
           <option value="vendas">mais vendas</option>
@@ -365,12 +365,12 @@ defineExpose({ carregar })
           <option value="recusadas">mais recusadas</option>
           <option value="fila">mais na fila da Anatel</option>
           <option value="recentes">achados mais recentes</option>
-          <option value="nome">nome da loja</option>
+          <option value="nome">nome da conta</option>
         </select>
         <select v-else v-model="ordem" class="h-9 rounded-md border bg-background px-2 text-sm" @change="filtrar">
           <option value="vendas">mais vendas</option>
           <option value="recentes">achados mais recentes</option>
-          <option value="loja">por loja</option>
+          <option value="loja">por conta</option>
         </select>
         <div v-if="visao === 'loja' && podeEditar" class="ml-auto flex items-center gap-2">
           <Button v-if="marcadas.size" size="sm" variant="ghost" class="h-8 text-xs" @click="marcadas = new Set()">limpar</Button>
@@ -379,7 +379,7 @@ defineExpose({ carregar })
             variant="outline"
             class="h-8 text-xs"
             :disabled="!marcadas.size || criando"
-            title="marque as lojas na tabela — um caso por loja, com todos os anúncios dela"
+            title="marque as contas na tabela — um caso por conta, com todos os anúncios dela"
             @click="criarCasos(lojas.filter((l) => marcadas.has(chaveLoja(l))))"
           >
             <Loader2 v-if="criando" class="mr-1 size-3.5 animate-spin" />
@@ -407,14 +407,14 @@ defineExpose({ carregar })
           <thead>
             <tr class="[&>th]:whitespace-nowrap">
               <th class="!px-0 !text-center">
-                <input v-if="podeEditar && marcaveis.length" type="checkbox" class="size-4 align-middle" :checked="todasMarcadas" title="marcar todas as lojas sem caso" @change="marcarTodas">
+                <input v-if="podeEditar && marcaveis.length" type="checkbox" class="size-4 align-middle" :checked="todasMarcadas" title="marcar todas as contas sem caso" @change="marcarTodas">
               </th>
-              <th title="Quando o robô achou o anúncio mais novo desta loja">Último achado</th>
-              <th>Loja</th>
+              <th title="Quando o robô achou o anúncio mais novo desta conta">Último achado</th>
+              <th>Conta</th>
               <th>Certificado</th>
               <th class="text-center">Anúncios</th>
               <th class="text-center">Vendas</th>
-              <th>Na loja</th>
+              <th>Na conta</th>
               <th>Na Anatel</th>
               <th title="Ainda vendendo? (anúncios no ar / total)">Ativo</th>
               <th>Caso</th>
@@ -425,7 +425,7 @@ defineExpose({ carregar })
               <td colspan="10" class="text-center text-muted-foreground py-6">carregando…</td>
             </tr>
             <tr v-else-if="lojas.length === 0">
-              <td colspan="10" class="text-center text-muted-foreground py-6">nenhuma loja neste filtro</td>
+              <td colspan="10" class="text-center text-muted-foreground py-6">nenhuma conta neste filtro</td>
             </tr>
             <template v-for="l in lojas" :key="chaveLoja(l)">
               <tr
@@ -451,7 +451,7 @@ defineExpose({ carregar })
                       <ChevronDown v-if="lojaAberta === chaveLoja(l)" class="size-3.5" />
                       <ChevronRight v-else class="size-3.5" />
                     </button>
-                    <span class="truncate text-sm font-medium" :title="l.loja || ''">{{ l.loja || l.shop_id || 'sem loja' }}</span>
+                    <span class="truncate text-sm font-medium" :title="l.loja || ''">{{ l.loja || l.shop_id || 'sem conta' }}</span>
                   </div>
                   <div class="pl-[18px] text-[11px] text-muted-foreground truncate">
                     {{ l.marketplace || '—' }}<span v-if="l.shop_id" class="font-mono"> · {{ l.shop_id }}</span>
@@ -495,16 +495,16 @@ defineExpose({ carregar })
                     <button v-for="c in l.casos" :key="c.id" type="button" class="pill-info hover:underline" :title="`abrir o ${c.codigo} (${c.status})`" @click.stop="irCaso(c.id)">{{ c.codigo }}</button>
                   </div>
                   <span v-else-if="l.caso_pendente" class="pill-muted whitespace-nowrap" title="pedido ao robô do Mac mini — aparece em alguns segundos"><Loader2 class="size-3 animate-spin" /> criando…</span>
-                  <Button v-else-if="podeCriar(l)" size="sm" variant="outline" class="h-7 px-2.5 text-xs" :disabled="criando" title="criar o caso desta loja (todos os anúncios dela)" @click="criarCasos([l])">criar</Button>
+                  <Button v-else-if="podeCriar(l)" size="sm" variant="outline" class="h-7 px-2.5 text-xs" :disabled="criando" title="criar o caso desta conta (todos os anúncios dela)" @click="criarCasos([l])">criar</Button>
                   <span v-else class="text-xs text-muted-foreground">—</span>
                 </td>
               </tr>
               <template v-if="lojaAberta === chaveLoja(l)">
                 <tr v-if="carregandoLoja">
-                  <td colspan="10" class="bg-muted/20 text-xs text-muted-foreground">carregando os anúncios da loja…</td>
+                  <td colspan="10" class="bg-muted/20 text-xs text-muted-foreground">carregando os anúncios da conta…</td>
                 </tr>
                 <tr v-else-if="!anunciosDaLoja.length">
-                  <td colspan="10" class="bg-muted/20 text-xs text-muted-foreground">nenhum anúncio desta loja neste filtro</td>
+                  <td colspan="10" class="bg-muted/20 text-xs text-muted-foreground">nenhum anúncio desta conta neste filtro</td>
                 </tr>
                 <tr
                   v-for="a in anunciosDaLoja"
@@ -577,10 +577,10 @@ defineExpose({ carregar })
             <tr class="[&>th]:whitespace-nowrap">
               <th title="Quando o robô viu o anúncio pela primeira vez">Achado em</th>
               <th>Anúncio</th>
-              <th>Loja</th>
+              <th>Conta</th>
               <th>Certificado</th>
               <th class="text-center">Vendas</th>
-              <th>Na loja</th>
+              <th>Na conta</th>
               <th>Na Anatel</th>
               <th title="Ainda vendendo?">Ativo</th>
               <th>Caso</th>
@@ -635,7 +635,7 @@ defineExpose({ carregar })
                   <button v-for="c in a.casos" :key="c.id" type="button" class="pill-info hover:underline" :title="`abrir o ${c.codigo} (${c.status})`" @click.stop="irCaso(c.id)">{{ c.codigo }}</button>
                 </div>
                 <span v-else-if="a.caso_pendente" class="pill-muted whitespace-nowrap" title="pedido ao robô do Mac mini — aparece em alguns segundos"><Loader2 class="size-3 animate-spin" /> criando…</span>
-                <Button v-else-if="podeCriar(a)" size="sm" variant="outline" class="h-7 px-2.5 text-xs" :disabled="criando" :title="`criar o caso da loja ${a.loja || ''} (todos os anúncios dela)`" @click="criarDoAnuncio(a)">criar</Button>
+                <Button v-else-if="podeCriar(a)" size="sm" variant="outline" class="h-7 px-2.5 text-xs" :disabled="criando" :title="`criar o caso da conta ${a.loja || ''} (todos os anúncios dela)`" @click="criarDoAnuncio(a)">criar</Button>
                 <span v-else class="text-xs text-muted-foreground">—</span>
               </td>
             </tr>
@@ -644,7 +644,7 @@ defineExpose({ carregar })
       </div>
 
       <div class="flex items-center justify-between text-sm text-muted-foreground">
-        <div v-if="visao === 'loja'">{{ numero(total) }} lojas<span v-if="total > lojas.length"> (mostrando as {{ numero(lojas.length) }} primeiras)</span></div>
+        <div v-if="visao === 'loja'">{{ numero(total) }} contas<span v-if="total > lojas.length"> (mostrando as {{ numero(lojas.length) }} primeiras)</span></div>
         <template v-else>
           <div>{{ numero(total) }} anúncios</div>
           <div class="flex items-center gap-1">

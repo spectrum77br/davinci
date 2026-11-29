@@ -1428,13 +1428,13 @@ async def test_relatorio_conta_o_dia_e_sai_em_excel(client, make_user, auth_as):
     assert r.status_code == 200
     assert f"robo-denuncia-{d}.xlsx" in r.headers["content-disposition"]
     wb = load_workbook(BytesIO(r.content))
-    assert wb.sheetnames == ["Resumo", "Anúncios novos", "Denúncias nas lojas", "Anatel",
+    assert wb.sheetnames == ["Resumo", "Anúncios novos", "Denúncias nas contas", "Anatel",
                              "Respostas", "Saíram do ar", "Robô"]
     assert wb["Anatel"]["B2"].value == "53500.1/2026-17"
     resumo = {row[0]: row for row in wb["Resumo"].iter_rows(values_only=True) if row and row[0]}
     nosso = resumo["Anúncios novos — Nosso"]
     assert nosso[1:5] == (1, 0, 0, 0) and nosso[6] == 1
-    assert resumo["Anatel (SEI): lojas peticionadas"][1] == 1
+    assert resumo["Anatel (SEI): contas peticionadas"][1] == 1
 
     # dia futuro ou muito velho não existe
     assert (await client.get("/api/denuncia/relatorios/2030-01-01")).status_code == 404

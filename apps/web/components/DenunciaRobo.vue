@@ -321,7 +321,7 @@ function tratar(o: Ocorrencia) {
 function nomeComando(c: Comando): string {
   if (c.tipo === 'automatico') return c.dados.ligado ? 'Ligar a rotina automática' : 'Desligar a rotina automática'
   if (c.tipo === 'resolver') return `Tratado: ${c.dados.chave}`
-  if (c.tipo === 'criar_caso') return `Criar o caso da loja ${c.dados.loja || c.dados.shop_id}`
+  if (c.tipo === 'criar_caso') return `Criar o caso da conta ${c.dados.loja || c.dados.shop_id}`
   if (c.tipo === 'excluir_caso') return `Excluir o ${c.dados.codigo || 'caso'}`
   if (c.tipo === 'agenda' && c.dados.janela_noite) {
     const j = c.dados.janela_noite
@@ -781,7 +781,7 @@ function relLido() {
                 <td class="max-w-[380px]">
                   <div class="text-sm font-medium">Relatório do dia {{ diaBr(r.dia) }}</div>
                   <div class="text-[11px] text-muted-foreground">
-                    achou {{ numero(r.achou) }} · denunciou {{ numero(r.denunciou) }} nas lojas · Anatel {{ numero(r.anatel) }} loja(s) · {{ numero(r.removidos) }} removido(s)
+                    achou {{ numero(r.achou) }} · denunciou {{ numero(r.denunciou) }} nas contas · Anatel {{ numero(r.anatel) }} conta(s) · {{ numero(r.removidos) }} removido(s)
                   </div>
                 </td>
                 <td class="text-xs">Abrir e conferir (tem Excel)</td>
@@ -887,7 +887,7 @@ function relLido() {
       contexto="denuncia_relatorio"
       chave="denuncia.relatorio_diario"
       somente-cadastro
-      descricao="Manda no Threema, todo dia a partir das 7h, o relatório do dia anterior: anúncios achados, denúncias nas lojas, Anatel, respostas, prints e o que precisou de alguém — com o link do relatório completo e do Excel aqui no DaVinci. Uma mensagem por dia. Liga e desliga pelo robô 'Relatório da Denúncia' em Ouvidoria › Robôs."
+      descricao="Manda no Threema, todo dia a partir das 7h, o relatório do dia anterior: anúncios achados, denúncias nas contas, Anatel, respostas, prints e o que precisou de alguém — com o link do relatório completo e do Excel aqui no DaVinci. Uma mensagem por dia. Liga e desliga pelo robô 'Relatório da Denúncia' em Ouvidoria › Robôs."
       @close="relatorioThreemaAberto = false"
     />
   </div>
