@@ -1,0 +1,911 @@
+"""M-180 (29/11/2026) — Pedidos 2 › resumo › ALTERAÇÕES e "Alterar" o produto (servidor).
+
+`routers/pedido_alteracoes.py` + `services/pedido_alteracoes.py`. O Bling é FALSO (nada sai
+daqui): registra cada chamada e aplica o PUT no pedido dele, como o de verdade. O exemplo é o do
+pedido do dono: o 310854 (marquezini, Mercado Livre, Em aberto, 2 kits), "Alterar" no kit
+b112.16.20.24 → b111.16.20.24 (Qtd 1 e 639,73 ficam), pela harry potter.
+
+O que estes testes seguram:
+- a troca boa: UM PUT (o item novo sem `id`, a mesma quantidade e o mesmo valor, a linha "TROCA"
+  nas Observações), nenhuma troca de situação, 1 linha gravada com o login e a hora de Brasília,
+  o espelho do item trocado com a situação, a quantidade, o valor e o pino iguais;
+- a situação fora de 6/83955/83962 recusa SEM chamar o Bling (no espelho) e também quando o GET
+  de agora diz outra;
+- nota, fila ou emissão recusam (no banco antes de tudo, no GET ao vivo e logo antes do PUT);
+- erro do Bling (4xx, sem resposta, sem leitura) = nada gravado, frase sem citar o Bling;
+- sem permissão = 403 (quem não vê o Pedidos 2; quem não pode a troca do Atendimento);
+- a chave da tela (Idempotency-Key) e o lock dos robôs da NF e da prioridade.
+"""
+
+from __future__ import annotations
+
+import copy
+import uuid
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+
+import httpx
+import pytest
+from sqlalchemy import func, select, text
+
+import app.db as _db
+from app.config import get_settings
+from app.models import (
+    AtendimentoTroca,
+    BlingOrder,
+    NfCommand,
+    NfFaturamento,
+    NfNota,
+    Product,
+    UserRole,
+)
+from app.models.pedido_situacao import PedidoAlteracao
+from app.services import erp_acesso, nf_auto_enfileirar, prioridade_estoque
+from app.services import pedido_alteracoes as svc
+from app.services.advisory_lock import SYNC_NAMESPACE
+from app.services.atendimento import painel, troca
+
+NUMERO = "310854"
+BLING_ID = 27535295795
+NUMEROLOJA = "2000016301250687"
+ROSA, AZUL_CLARO, SINAL = "b112.16.20.24", "b111.16.20.24", "b115.16.20.24"
+NOME = {
+    ROSA: "Kit Malas Onda P7 tamanho 16.20.24 Polegadas - Rosa",
+    AZUL_CLARO: "Kit Malas Onda P7 tamanho 16.20.24 Polegadas - Azul Claro",
+    SINAL: "Kit Malas sinal P8 tamanho 16.20.24 Polegadas - Azul",
+}
+PID = {ROSA: 9112, AZUL_CLARO: 9111, SINAL: 9115}
+VALOR = {SINAL: 678.88, ROSA: 639.73}
+URL = f"/api/pedidos-venda/{NUMERO}"
+TEXTO_DO_PEDIDO = (
+    "Produto trocado: Kit Malas Onda P7 tamanho 16.20.24 Polegadas - Rosa (b112.16.20.24) → "
+    "Kit Malas Onda P7 tamanho 16.20.24 Polegadas - Azul Claro (b111.16.20.24)"
+)
+# Chaves de lock só deste arquivo (outro processo no mesmo banco pode estar rodando o sweep de
+# verdade): o mecanismo é o mesmo; `test_os_locks_sao_os_dos_robos` confere as de verdade.
+CHAVES_DO_TESTE = ((SYNC_NAMESPACE, 0x616C7431), (SYNC_NAMESPACE, 0x616C7432))
+
+
+def _http(status: int, corpo: str = "{}") -> httpx.HTTPStatusError:
+    req = httpx.Request("PUT", f"https://api.bling.com.br/Api/v3/pedidos/vendas/{BLING_ID}")
+    return httpx.HTTPStatusError(
+        str(status), request=req, response=httpx.Response(status, request=req, text=corpo)
+    )
+
+
+class BlingFalso:
+    """O pedido 310854 no Bling. `falha_put`: None | "4xx" | "timeout" (não aplicou) |
+    "timeout_aplica" (aplicou e não respondeu). `falha_get` = quantos GETs do pedido falham daqui
+    em diante. `antes_do_get` = gancho chamado ANTES de responder o GET."""
+
+    def __init__(self, *, situacao: int = 6, nota: int = 0):
+        self.order = {
+            "id": BLING_ID,
+            "numero": NUMERO,
+            "numeroLoja": NUMEROLOJA,
+            "situacao": {"id": situacao, "valor": 0},
+            "observacoes": "obs antiga do pedido",
+            "contato": {"id": 1, "nome": "Cliente"},
+            "loja": {"id": 203},
+            "notaFiscal": {"id": nota},
+            "transporte": {"frete": 0, "contato": {"id": 0}, "volumes": []},
+            "desconto": {"valor": 3.0, "unidade": "REAL"},
+            "totalProdutos": 1318.61,
+            "total": 1315.61,
+            "itens": [
+                {
+                    "id": 500 + n,
+                    "codigo": sku,
+                    "quantidade": 1,
+                    "valor": VALOR[sku],
+                    "desconto": 0,
+                    "descricao": NOME[sku],
+                    "produto": {"id": PID[sku]},
+                }
+                for n, sku in enumerate((SINAL, ROSA))
+            ],
+        }
+        self.produtos = {
+            sku.lower(): {"id": PID[sku], "sku": sku, "stock": 4, "name": NOME[sku]}
+            for sku in (ROSA, AZUL_CLARO, SINAL)
+        }
+        self.chamadas: list[tuple] = []
+        self.falha_get = 0
+        self.falha_put: str | None = None
+        self.falha_produto = False
+        self.antes_do_get = None
+
+    def puts(self):
+        return [c[1] for c in self.chamadas if c[0] == "PUT"]
+
+    async def get_order(self, bling_id):
+        self.chamadas.append(("GET", bling_id))
+        if self.antes_do_get is not None:
+            await self.antes_do_get()
+        if self.falha_get:
+            self.falha_get -= 1
+            raise httpx.ReadTimeout("o Bling não respondeu")
+        return copy.deepcopy(self.order)
+
+    async def update_order(self, bling_id, body):
+        self.chamadas.append(("PUT", copy.deepcopy(body)))
+        if self.falha_put == "4xx":
+            raise _http(
+                400,
+                '{"error":{"type":"VALIDATION_ERROR","fields":[{"code":67,'
+                '"msg":"Estoque insuficiente do produto"},{"code":1,'
+                '"msg":"Confira no Bling"}]}}',
+            )
+        if self.falha_put in ("429", "503"):  # não aplicou (depois das tentativas do cliente)
+            raise _http(int(self.falha_put))
+        if self.falha_put in (None, "timeout_aplica"):
+            self.order["itens"] = [
+                {**it, "id": it.get("id") or 900 + n} for n, it in enumerate(body["itens"])
+            ]
+            self.order["observacoes"] = body.get("observacoes")
+            self.order["situacao"] = {**self.order["situacao"], **(body.get("situacao") or {})}
+            produtos = sum(float(i["valor"]) * float(i["quantidade"]) for i in body["itens"])
+            self.order["totalProdutos"] = round(produtos, 2)
+            self.order["total"] = round(produtos - float(body["desconto"]["valor"]), 2)
+        if self.falha_put in ("timeout", "timeout_aplica"):
+            raise httpx.ReadTimeout("sem resposta")
+        return {}
+
+    async def update_order_situacao(self, bling_id, situacao_id):  # nunca deve ser chamado
+        self.chamadas.append(("PATCH", situacao_id))
+        return True
+
+    async def find_active_product_by_sku(self, sku, *, estrito=False):
+        self.chamadas.append(("PRODUTO", sku))
+        if self.falha_produto:
+            raise httpx.ReadTimeout("429")
+        p = self.produtos.get(sku.strip().lower())
+        return dict(p) if p else None
+
+
+# ─────────────── as chaves e os falsos ───────────────
+
+
+@pytest.fixture(autouse=True)
+def _ambiente(monkeypatch):
+    s = get_settings()
+    monkeypatch.setattr(s, "atendimento_usuarios", "")
+    monkeypatch.setattr(svc, "ESPERAS_CONFERENCIA_S", (0.0, 0.0, 0.0))
+    monkeypatch.setattr(svc, "ESPERAS_DOS_ROBOS_S", (0.0,))
+    monkeypatch.setattr(svc, "CHAVES_DOS_ROBOS", CHAVES_DO_TESTE)
+    esquecidas: list = []
+
+    async def _esquecer(bling_id):
+        esquecidas.append(bling_id)
+
+    monkeypatch.setattr(painel, "invalidar_observacoes", _esquecer)
+    return esquecidas
+
+
+def _ligar(monkeypatch, bling: BlingFalso | None) -> BlingFalso | None:
+    async def _b(session):
+        return bling
+
+    monkeypatch.setattr(svc, "_cliente_bling", _b)
+    return bling
+
+
+@pytest.fixture
+async def harry(db, make_user, auth_as, monkeypatch):
+    """A harry potter: admin, liberada no ERP (vê o Pedidos 2) e pode a troca do Atendimento."""
+    u = await make_user(role=UserRole.ADMIN, email="harry@davinci-test.com")
+    u.name = "harry potter"
+    await db.commit()
+    await db.refresh(u)
+    monkeypatch.setattr(erp_acesso, "usuarios_liberados", lambda: frozenset({u.email}))
+    auth_as(u)
+    return u
+
+
+async def _pedido(db, *, situacao="6", status="Aprovado"):
+    for n, sku in enumerate((SINAL, ROSA)):
+        db.add(
+            BlingOrder(
+                bling_id=BLING_ID,
+                item_index=n,
+                numero=NUMERO,
+                numeroloja=NUMEROLOJA,
+                situacao=situacao,
+                loja="203",
+                item_id=500 + n,
+                item_codigo=sku,
+                item_produto_id=PID[sku],
+                item_descricao=NOME[sku],
+                item_quantidade=1,
+                itemvalor=VALOR[sku],
+                preco_custo=300.0,
+                totalprodutos=1318.61,
+                total=1315.61,
+                status=status,
+                data=datetime.now(UTC) - timedelta(days=2),
+            )
+        )
+    await db.commit()
+
+
+async def _produtos(db, dono, *, azul_situacao="A"):
+    for sku, situacao, custo in (
+        (ROSA, "A", "301.5"),
+        (AZUL_CLARO, azul_situacao, "312.25"),
+        (SINAL, "A", "320"),
+    ):
+        db.add(
+            Product(
+                user_id=dono.id,
+                sku=sku,
+                name=NOME[sku],
+                situacao=situacao,
+                formato="E",
+                bling_cost_price=Decimal(custo),
+                bling_product_id=PID[sku],
+            )
+        )
+    await db.commit()
+
+
+async def _cenario(db, monkeypatch, dono, *, situacao="6", bling_situacao=6, nota=0):
+    await _pedido(db, situacao=situacao)
+    await _produtos(db, dono)
+    return _ligar(monkeypatch, BlingFalso(situacao=bling_situacao, nota=nota))
+
+
+async def _trocar(client, *, antes=ROSA, depois=AZUL_CLARO, chave=None, numero=NUMERO):
+    return await client.post(
+        f"/api/pedidos-venda/{numero}/trocar-produto",
+        json={"sku_antes": antes, "sku_depois": depois},
+        headers={"Idempotency-Key": chave or str(uuid.uuid4())},
+    )
+
+
+async def _linhas(db) -> list[PedidoAlteracao]:
+    return list((await db.execute(select(PedidoAlteracao))).scalars().all())
+
+
+async def _espelho(db) -> list[tuple]:
+    return [
+        tuple(r)
+        for r in (
+            await db.execute(
+                select(
+                    BlingOrder.item_index,
+                    BlingOrder.situacao,
+                    BlingOrder.item_codigo,
+                    BlingOrder.item_quantidade,
+                    func.round(BlingOrder.itemvalor, 2),
+                    BlingOrder.status,
+                ).order_by(BlingOrder.item_index)
+            )
+        ).all()
+    ]
+
+
+ESPELHO_ANTES = [
+    (0, "6", SINAL, 1, Decimal("678.88"), "Aprovado"),
+    (1, "6", ROSA, 1, Decimal("639.73"), "Aprovado"),
+]
+
+
+def _sem_bling_no_texto(r) -> None:
+    assert "bling" not in r.text.lower()
+
+
+# ─────────────── a troca boa ───────────────
+
+
+async def test_troca_ok_grava_uma_linha_e_nao_muda_situacao_quantidade_valor(
+    client, db, harry, monkeypatch, _ambiente
+):
+    bling = await _cenario(db, monkeypatch, harry)
+    antes = copy.deepcopy(bling.order)
+
+    r = await _trocar(client)
+
+    assert r.status_code == 201, r.text
+    corpo = r.json()
+    a = corpo["alteracao"]
+    assert a["usuario"] == "harry potter"
+    assert a["tipo"] == "produto_trocado"
+    assert a["texto"] == TEXTO_DO_PEDIDO
+    assert (a["sku_antes"], a["nome_antes"], a["sku_depois"], a["nome_depois"]) == (
+        ROSA,
+        NOME[ROSA],
+        AZUL_CLARO,
+        NOME[AZUL_CLARO],
+    )
+    # Hora de Brasília, pronta para a tela.
+    quando = datetime.fromisoformat(a["quando"])
+    assert a["quando"].endswith("-03:00")
+    assert abs(quando - datetime.now(UTC)) < timedelta(minutes=1)
+    assert a["data"] == quando.strftime("%d/%m/%Y") and a["hora"] == quando.strftime("%H:%M")
+    assert corpo["alteracoes"] == [a]
+    assert corpo["pode_alterar"] is True
+
+    # No Bling: o produto, o GET (o último antes do PUT) e UM PUT. Nenhuma troca de situação.
+    assert [c[0] for c in bling.chamadas] == ["PRODUTO", "GET", "PUT"]
+    (body,) = bling.puts()
+    assert body["situacao"] == {"id": 6}
+    assert "total" not in body and "totalProdutos" not in body
+    sinal, novo = body["itens"]
+    assert sinal == antes["itens"][0]  # o outro kit fica como estava (com o id)
+    assert "id" not in novo  # item NOVO: o Bling refaz a composição do kit
+    assert (novo["codigo"], novo["produto"], novo["descricao"]) == (
+        AZUL_CLARO,
+        {"id": PID[AZUL_CLARO]},
+        NOME[AZUL_CLARO],
+    )
+    assert (novo["quantidade"], novo["valor"], novo["desconto"]) == (1, 639.73, 0)
+    hoje = datetime.now(svc._BRT).strftime("%d/%m")
+    assert body["observacoes"] == (
+        f"{hoje} - TROCA {ROSA} -> {AZUL_CLARO} - Pedidos 2/harry potter\nobs antiga do pedido"
+    )
+    # O pedido no Bling: a mesma situação, quantidade, valor e total.
+    assert bling.order["situacao"]["id"] == 6
+    assert (bling.order["totalProdutos"], bling.order["total"]) == (1318.61, 1315.61)
+    assert [(i["quantidade"], i["valor"]) for i in bling.order["itens"]] == [
+        (1, 678.88),
+        (1, 639.73),
+    ]
+
+    # No banco: 1 linha, com o login e o id da sessão; o espelho com o item novo e o resto igual.
+    (linha,) = await _linhas(db)
+    assert (linha.numero, linha.bling_id, linha.usuario_id, linha.usuario_nome) == (
+        NUMERO,
+        BLING_ID,
+        harry.id,
+        "harry potter",
+    )
+    assert linha.texto == TEXTO_DO_PEDIDO
+    assert linha.dados["quantidade"] == 1 and linha.dados["valor"] == 639.73
+    assert linha.dados["situacao"] == "6"
+    espelho = await _espelho(db)
+    assert espelho == [ESPELHO_ANTES[0], (1, "6", AZUL_CLARO, 1, Decimal("639.73"), "Aprovado")]
+    custo, pid, descricao = (
+        await db.execute(
+            select(
+                BlingOrder.preco_custo, BlingOrder.item_produto_id, BlingOrder.item_descricao
+            ).where(BlingOrder.item_index == 1)
+        )
+    ).one()
+    assert (custo, pid, descricao) == (312.25, PID[AZUL_CLARO], NOME[AZUL_CLARO])
+    # Sem a troca do Atendimento (nem o registro dela).
+    assert (await db.scalar(select(func.count()).select_from(AtendimentoTroca))) == 0
+    # O painel do Atendimento esquece as Observações guardadas.
+    assert _ambiente == [BLING_ID]
+
+    # Reabrir: o GET (só banco) traz a alteração e ainda pode alterar.
+    chamadas = len(bling.chamadas)
+    g = await client.get(f"{URL}/alteracoes")
+    assert g.status_code == 200
+    assert g.json() == {
+        "numero": NUMERO,
+        "pode_alterar": True,
+        "motivo": None,
+        "alteracoes": [a],
+    }
+    assert len(bling.chamadas) == chamadas  # o GET não chama o Bling
+
+
+async def test_segunda_troca_vem_no_alto_e_usa_o_item_do_espelho(client, db, harry, monkeypatch):
+    """Depois do Salvar, o produto do pedido é o novo: a próxima troca parte dele e a lista vem
+    da mais nova para a mais velha."""
+    await _cenario(db, monkeypatch, harry)
+    r1 = await _trocar(client)
+    assert r1.status_code == 201, r1.text
+    r2 = await _trocar(client, antes=AZUL_CLARO, depois=ROSA)
+    assert r2.status_code == 201, r2.text
+    ids = [x["id"] for x in r2.json()["alteracoes"]]
+    assert ids == [r2.json()["alteracao"]["id"], r1.json()["alteracao"]["id"]]
+    assert r2.json()["alteracao"]["texto"] == (
+        f"Produto trocado: {NOME[AZUL_CLARO]} ({AZUL_CLARO}) → {NOME[ROSA]} ({ROSA})"
+    )
+    assert await _espelho(db) == ESPELHO_ANTES
+
+
+@pytest.mark.parametrize("situacao", [83955, 83962])
+async def test_aguardando_e_verificar_cancelamento_tambem_trocam_sem_mudar_a_situacao(
+    client, db, harry, monkeypatch, situacao
+):
+    bling = await _cenario(db, monkeypatch, harry, situacao=str(situacao), bling_situacao=situacao)
+    r = await _trocar(client)
+    assert r.status_code == 201, r.text
+    (body,) = bling.puts()
+    assert body["situacao"] == {"id": situacao}
+    assert bling.order["situacao"]["id"] == situacao
+    assert not [c for c in bling.chamadas if c[0] == "PATCH"]
+    assert {e[1] for e in await _espelho(db)} == {str(situacao)}
+
+
+async def test_mesma_chave_devolve_a_mesma_sem_refazer_e_outro_corpo_e_409(
+    client, db, harry, monkeypatch
+):
+    bling = await _cenario(db, monkeypatch, harry)
+    chave = str(uuid.uuid4())
+    r1 = await _trocar(client, chave=chave)
+    assert r1.status_code == 201, r1.text
+    chamadas = list(bling.chamadas)
+
+    r2 = await _trocar(client, chave=chave)
+    assert r2.status_code == 201
+    assert r2.json()["alteracao"] == r1.json()["alteracao"]
+    assert bling.chamadas == chamadas  # nada refeito
+    assert len(await _linhas(db)) == 1
+
+    r3 = await _trocar(client, chave=chave, depois=SINAL)
+    assert r3.status_code == 409
+    assert r3.json()["detail"]["code"] == "idempotency_conflito"
+    assert bling.chamadas == chamadas
+    assert len(await _linhas(db)) == 1
+
+
+async def test_put_sem_resposta_que_aplicou_conta_como_feito(client, db, harry, monkeypatch):
+    bling = await _cenario(db, monkeypatch, harry)
+    bling.falha_put = "timeout_aplica"
+    r = await _trocar(client)
+    assert r.status_code == 201, r.text
+    assert [c[0] for c in bling.chamadas] == ["PRODUTO", "GET", "PUT", "GET"]  # GET confere
+    assert len(bling.puts()) == 1  # nunca repete o PUT
+    assert len(await _linhas(db)) == 1
+
+
+# ─────────────── a situação ───────────────
+
+
+@pytest.mark.parametrize("situacao", ["15", "9", "21", None])
+async def test_situacao_fora_das_tres_recusa_sem_chamar_o_bling(
+    client, db, harry, monkeypatch, situacao
+):
+    bling = await _cenario(db, monkeypatch, harry, situacao=situacao)
+    r = await _trocar(client)
+    assert r.status_code == 409
+    assert r.json()["detail"]["code"] == "situacao_nao_permite"
+    assert (
+        "Em aberto, Aguardando Cancelamento ou Verificar Cancelamento"
+        in (r.json()["detail"]["message"])
+    )
+    _sem_bling_no_texto(r)
+    assert bling.chamadas == []
+    assert await _linhas(db) == []
+    g = (await client.get(f"{URL}/alteracoes")).json()
+    assert g["pode_alterar"] is False
+    assert g["motivo"] == r.json()["detail"]["message"]
+
+
+async def test_situacao_lida_na_hora_vale_mais_que_o_espelho(client, db, harry, monkeypatch):
+    """O espelho diz Em aberto, mas o pedido já foi para Em andamento: recusa sem PUT."""
+    bling = await _cenario(db, monkeypatch, harry, bling_situacao=15)
+    r = await _trocar(client)
+    assert r.status_code == 409
+    assert r.json()["detail"] == {
+        "code": "situacao_nao_permite",
+        "message": "O pedido está em Em andamento. Só dá para alterar o produto com o pedido em "
+        "Em aberto, Aguardando Cancelamento ou Verificar Cancelamento.",
+    }
+    assert [c[0] for c in bling.chamadas] == ["PRODUTO", "GET"]
+    assert await _linhas(db) == []
+    assert await _espelho(db) == ESPELHO_ANTES
+
+
+# ─────────────── nota, fila e emissão ───────────────
+
+
+async def _com_nota(db):
+    db.add(NfNota(chave="3".zfill(44), pedido_bling=NUMERO, numero="4270", xml=b"<nfe/>"))
+    await db.commit()
+
+
+async def _faturamento(db, status):
+    db.add(NfFaturamento(pedido_bling=NUMERO, status_faturamento=status))
+    await db.commit()
+
+
+async def _comando(db, *, action="import_avulsa", status="pending"):
+    db.add(
+        NfCommand(
+            action=action,
+            numeros=[NUMERO],
+            planilha=b"x",
+            nome_arquivo="a.xlsx",
+            status=status,
+            attempts=0,
+            source="auto",
+        )
+    )
+    await db.commit()
+
+
+@pytest.mark.parametrize(
+    ("montar", "code"),
+    [
+        (_com_nota, "tem_nota"),
+        (lambda db: _faturamento(db, "ok"), "tem_nota"),
+        (lambda db: _faturamento(db, "processando"), "nota_na_fila"),
+        (lambda db: _comando(db), "nota_na_fila"),
+        (lambda db: _comando(db, status="claimed"), "nota_na_fila"),
+        (lambda db: _comando(db, action="emitir_nf_upseller"), "nota_na_fila"),
+    ],
+    ids=["nf_nota", "faturamento_ok", "em_emissao", "fila_pending", "fila_claimed", "emissao"],
+)
+async def test_com_nota_ou_na_fila_recusa_sem_chamar_o_bling(
+    client, db, harry, monkeypatch, montar, code
+):
+    bling = await _cenario(db, monkeypatch, harry)
+    await montar(db)
+    r = await _trocar(client)
+    assert r.status_code == 409
+    assert r.json()["detail"] == {"code": code, "message": svc.TEXTOS[code]}
+    _sem_bling_no_texto(r)
+    assert bling.chamadas == []
+    assert await _linhas(db) == []
+    g = (await client.get(f"{URL}/alteracoes")).json()
+    assert (g["pode_alterar"], g["motivo"]) == (False, svc.TEXTOS[code])
+
+
+async def test_marca_de_falta_de_estoque_nao_e_nota(client, db, harry, monkeypatch):
+    """`sem_estoque`/`restricao`/`erro` no faturamento não são nota nem fila."""
+    await _cenario(db, monkeypatch, harry, situacao="83955", bling_situacao=83955)
+    await _faturamento(db, "sem_estoque")
+    r = await _trocar(client)
+    assert r.status_code == 201, r.text
+
+
+async def test_nota_no_pedido_ao_vivo_recusa_sem_put(client, db, harry, monkeypatch):
+    bling = await _cenario(db, monkeypatch, harry, nota=8812)
+    r = await _trocar(client)
+    assert r.status_code == 409
+    assert r.json()["detail"]["code"] == "tem_nota"
+    assert bling.puts() == []
+    assert await _linhas(db) == []
+
+
+async def test_fila_que_aparece_antes_do_put_recusa(client, db, harry, monkeypatch):
+    """O "Enfileirar" à mão entre a leitura e o PUT: a fila é conferida de novo logo antes."""
+    bling = await _cenario(db, monkeypatch, harry)
+
+    async def _enfileirar_a_mao():
+        async with _db.SessionLocal() as s2:
+            await _comando(s2, status="pending")
+
+    bling.antes_do_get = _enfileirar_a_mao
+    r = await _trocar(client)
+    assert r.status_code == 409
+    assert r.json()["detail"]["code"] == "nota_na_fila"
+    assert bling.puts() == []
+    assert await _linhas(db) == []
+    assert await _espelho(db) == ESPELHO_ANTES
+
+
+async def test_troca_do_atendimento_aberta_recusa(client, db, harry, monkeypatch):
+    bling = await _cenario(db, monkeypatch, harry)
+
+    async def _aberta(session, numero):
+        return {"id": str(uuid.uuid4()), "estado": "incerta"} if numero == NUMERO else None
+
+    monkeypatch.setattr(troca, "troca_aberta_do_pedido", _aberta)
+    r = await _trocar(client)
+    assert r.status_code == 409
+    assert r.json()["detail"]["code"] == "troca_em_andamento"
+    assert bling.chamadas == []
+
+
+# ─────────────── erro do Bling = nada gravado ───────────────
+
+
+async def _sem_nada(db, bling: BlingFalso | None, antes: dict | None) -> None:
+    assert await _linhas(db) == []
+    assert await _espelho(db) == ESPELHO_ANTES
+    if bling is not None:
+        assert bling.order["itens"] == antes["itens"]
+        assert bling.order["situacao"] == antes["situacao"]
+
+
+async def test_bling_recusa_o_put_nada_gravado(client, db, harry, monkeypatch):
+    bling = await _cenario(db, monkeypatch, harry)
+    antes = copy.deepcopy(bling.order)
+    bling.falha_put = "4xx"
+    r = await _trocar(client)
+    assert r.status_code == 409
+    assert r.json()["detail"] == {
+        "code": "alteracao_recusada",
+        "message": "A alteração foi recusada: Estoque insuficiente do produto. "
+        "Nada mudou no pedido.",
+    }
+    _sem_bling_no_texto(r)
+    assert len(bling.puts()) == 1
+    await _sem_nada(db, bling, antes)
+
+
+@pytest.mark.parametrize(
+    ("estragar", "code", "puts"),
+    [
+        (lambda b: setattr(b, "falha_put", "timeout"), "indisponivel", 1),
+        (lambda b: setattr(b, "falha_put", "429"), "indisponivel", 1),
+        (lambda b: setattr(b, "falha_put", "503"), "indisponivel", 1),
+        (lambda b: setattr(b, "falha_get", 1), "indisponivel", 0),
+        (lambda b: setattr(b, "falha_produto", True), "indisponivel", 0),
+    ],
+    ids=["put_sem_resposta", "put_429", "put_503", "get_falhou", "produto_sem_leitura"],
+)
+async def test_bling_sem_resposta_nada_gravado(
+    client, db, harry, monkeypatch, estragar, code, puts
+):
+    bling = await _cenario(db, monkeypatch, harry)
+    antes = copy.deepcopy(bling.order)
+    estragar(bling)
+    r = await _trocar(client)
+    assert r.status_code == 409
+    assert r.json()["detail"] == {
+        "code": code,
+        "message": "Não foi possível alterar agora. Tente de novo.",
+    }
+    assert len(bling.puts()) == puts
+    await _sem_nada(db, bling, antes)
+
+
+async def test_put_sem_resposta_e_sem_leitura_fica_incerto_e_nada_gravado(
+    client, db, harry, monkeypatch
+):
+    bling = await _cenario(db, monkeypatch, harry)
+    antes = copy.deepcopy(bling.order)
+    bling.falha_put = "timeout"
+
+    async def _depois_do_put():
+        if any(c[0] == "PUT" for c in bling.chamadas):
+            bling.falha_get = 99
+
+    bling.antes_do_get = _depois_do_put
+    r = await _trocar(client)
+    assert r.status_code == 409
+    assert r.json()["detail"]["code"] == "incerto"
+    _sem_bling_no_texto(r)
+    assert len(bling.puts()) == 1  # nunca repete
+    await _sem_nada(db, bling, antes)
+
+
+async def test_sem_integracao_nada_gravado(client, db, harry, monkeypatch):
+    await _cenario(db, monkeypatch, harry)
+    _ligar(monkeypatch, None)
+    r = await _trocar(client)
+    assert r.status_code == 409
+    assert r.json()["detail"]["code"] == "indisponivel"
+    await _sem_nada(db, None, None)
+
+
+# ─────────────── permissão ───────────────
+
+
+async def test_quem_nao_ve_o_pedidos_2_leva_403(client, db, make_user, auth_as, monkeypatch):
+    bling = _ligar(monkeypatch, BlingFalso())
+    await _pedido(db)
+    fora = await make_user(role=UserRole.ADMIN, email="fora@davinci-test.com")
+    monkeypatch.setattr(erp_acesso, "usuarios_liberados", lambda: frozenset({"outra@x.com"}))
+    auth_as(fora)
+    g = await client.get(f"{URL}/alteracoes")
+    assert g.status_code == 403
+    assert g.json()["detail"] == {"code": "erp_sem_acesso"}
+    r = await _trocar(client)
+    assert r.status_code == 403
+    assert r.json()["detail"] == {"code": "erp_sem_acesso"}
+    assert bling.chamadas == []
+
+
+async def test_sem_a_permissao_da_troca_leva_403(client, db, harry, monkeypatch):
+    bling = await _cenario(db, monkeypatch, harry)
+    monkeypatch.setattr(troca, "pode_escrever", lambda user: False)
+    r = await _trocar(client)
+    assert r.status_code == 403
+    assert r.json()["detail"] == {
+        "code": "sem_permissao_troca",
+        "message": "Você não pode trocar produto neste pedido.",
+    }
+    assert bling.chamadas == []
+    assert await _linhas(db) == []
+    g = await client.get(f"{URL}/alteracoes")
+    assert g.status_code == 200
+    assert (g.json()["pode_alterar"], g.json()["motivo"]) == (
+        False,
+        "Você não pode trocar produto neste pedido.",
+    )
+
+
+async def test_a_permissao_e_a_da_troca_do_atendimento(harry):
+    """`troca.pode_escrever`: na fase de observação, quem responde no Atendimento (admin passa)."""
+    assert troca.pode_escrever(harry) is True
+
+
+# ─────────────── entrada e cadastro ───────────────
+
+
+async def test_entrada_invalida(client, db, harry, monkeypatch):
+    bling = await _cenario(db, monkeypatch, harry)
+    r = await client.get("/api/pedidos-venda/31O854/alteracoes")
+    assert r.status_code == 422
+    r = await client.post(
+        f"{URL}/trocar-produto", json={"sku_antes": ROSA, "sku_depois": AZUL_CLARO}
+    )
+    assert r.status_code == 422
+    assert r.json()["detail"] == {"code": "idempotency_key", "message": "Chave da tela ausente."}
+    r = await _trocar(client, depois="   ")
+    assert r.status_code == 422
+    assert r.json()["detail"]["code"] == "campos_vazios"
+    r = await _trocar(client, numero="999999")
+    assert r.status_code == 404
+    assert r.json()["detail"] == {
+        "code": "pedido_nao_encontrado",
+        "message": "Pedido não encontrado.",
+    }
+    assert bling.chamadas == []
+
+
+@pytest.mark.parametrize(
+    ("antes", "depois", "code"),
+    [
+        (ROSA, ROSA.upper(), "produto_invalido"),  # o mesmo produto
+        (ROSA, "zz999.99", "produto_invalido"),  # fora do cadastro
+        ("b999.16.20.24", AZUL_CLARO, "item_nao_encontrado"),  # não está no pedido
+    ],
+)
+async def test_produto_igual_fora_do_cadastro_ou_item_que_nao_esta_no_pedido(
+    client, db, harry, monkeypatch, antes, depois, code
+):
+    bling = await _cenario(db, monkeypatch, harry)
+    r = await _trocar(client, antes=antes, depois=depois)
+    assert r.status_code == 409
+    assert r.json()["detail"]["code"] == code
+    _sem_bling_no_texto(r)
+    assert bling.chamadas == []
+    assert await _linhas(db) == []
+
+
+async def test_produto_inativo_no_cadastro_recusa(client, db, harry, monkeypatch):
+    await _pedido(db)
+    await _produtos(db, harry, azul_situacao="I")
+    bling = _ligar(monkeypatch, BlingFalso())
+    r = await _trocar(client)
+    assert r.status_code == 409
+    assert r.json()["detail"] == {
+        "code": "produto_invalido",
+        "message": "O produto escolhido não está ativo no cadastro.",
+    }
+    assert bling.chamadas == []
+
+
+async def test_produto_que_nao_esta_ativo_ao_vivo_recusa(client, db, harry, monkeypatch):
+    bling = await _cenario(db, monkeypatch, harry)
+    del bling.produtos[AZUL_CLARO]
+    r = await _trocar(client)
+    assert r.status_code == 409
+    assert r.json()["detail"]["code"] == "produto_invalido"
+    assert [c[0] for c in bling.chamadas] == ["PRODUTO"]
+    assert await _linhas(db) == []
+
+
+async def test_item_que_saiu_do_pedido_ao_vivo_recusa(client, db, harry, monkeypatch):
+    bling = await _cenario(db, monkeypatch, harry)
+    bling.order["itens"][1]["codigo"] = "b113.16.20.24"
+    r = await _trocar(client)
+    assert r.status_code == 409
+    assert r.json()["detail"]["code"] == "item_nao_encontrado"
+    assert bling.puts() == []
+
+
+# ─────────────── os locks ───────────────
+
+
+def test_os_locks_sao_os_dos_robos():
+    assert (svc.CHAVE_ROBO_NF, svc.CHAVE_ROBO_PRIORIDADE) == (
+        (SYNC_NAMESPACE, nf_auto_enfileirar._SWEEP_LOCK_KEY),
+        (SYNC_NAMESPACE, prioridade_estoque._SWEEP_LOCK_KEY),
+    )
+
+
+@pytest.mark.parametrize("qual", [0, 1], ids=["robo_da_nf", "robo_da_prioridade"])
+async def test_com_o_robo_rodando_recusa_sem_chamar_o_bling(client, db, harry, monkeypatch, qual):
+    bling = await _cenario(db, monkeypatch, harry)
+    ns, chave = CHAVES_DO_TESTE[qual]
+    async with _db.SessionLocal() as robo:
+        await robo.execute(
+            text("SELECT pg_advisory_xact_lock(:ns, :key)"), {"ns": ns, "key": chave}
+        )
+        r = await _trocar(client)
+        assert r.status_code == 409
+        assert r.json()["detail"] == {"code": "ocupado", "message": svc.TEXTOS["ocupado"]}
+        assert bling.chamadas == []
+        await robo.rollback()
+    # O robô terminou: agora vai.
+    r = await _trocar(client)
+    assert r.status_code == 201, r.text
+
+
+async def test_o_mesmo_envio_ainda_rodando_responde_em_andamento(client, db, harry, monkeypatch):
+    """O clique repetido com a MESMA chave enquanto o primeiro roda: 409 `em_andamento` (a tela
+    do ERP guarda a chave e repete), sem chamar o Bling; terminado, a repetição recebe a mesma."""
+    bling = await _cenario(db, monkeypatch, harry)
+    chave = str(uuid.uuid4())
+    async with _db.SessionLocal() as primeiro:
+        await primeiro.execute(
+            text("SELECT pg_advisory_xact_lock(hashtext(:k))"),
+            {"k": f"pedido_alteracao_idem:{chave}"},
+        )
+        r = await _trocar(client, chave=chave)
+        assert r.status_code == 409
+        assert r.json()["detail"] == {
+            "code": "em_andamento",
+            "message": svc.TEXTOS["em_andamento"],
+        }
+        assert bling.chamadas == []
+        await primeiro.rollback()
+    r1 = await _trocar(client, chave=chave)
+    r2 = await _trocar(client, chave=chave)
+    assert r1.status_code == r2.status_code == 201
+    assert r1.json()["alteracao"] == r2.json()["alteracao"]
+    assert len(bling.puts()) == 1
+
+
+async def test_a_troca_segura_os_robos_ate_o_commit(client, db, harry, monkeypatch):
+    """Durante o PUT, o robô da NF e o da prioridade não conseguem começar uma volta."""
+    bling = await _cenario(db, monkeypatch, harry)
+    visto: list[bool] = []
+
+    async def _robo_tenta():
+        async with _db.SessionLocal() as robo:
+            for ns, chave in CHAVES_DO_TESTE:
+                visto.append(
+                    bool(
+                        await robo.scalar(
+                            text("SELECT pg_try_advisory_xact_lock(:ns, :key)"),
+                            {"ns": ns, "key": chave},
+                        )
+                    )
+                )
+            await robo.rollback()
+
+    bling.antes_do_get = _robo_tenta
+    r = await _trocar(client)
+    assert r.status_code == 201, r.text
+    assert visto == [False, False]
+    visto.clear()
+    await _robo_tenta()
+    assert visto == [True, True]  # soltou no commit
+
+
+# ─────────────── a lista ───────────────
+
+
+async def test_lista_mais_nova_primeiro_e_numero_sem_pedido(client, db, harry, monkeypatch):
+    _ligar(monkeypatch, BlingFalso())
+    agora = datetime.now(UTC)
+    for n, quando in enumerate((agora - timedelta(hours=2), agora, agora)):
+        db.add(
+            PedidoAlteracao(
+                numero=NUMERO,
+                bling_id=BLING_ID,
+                quando=quando,
+                usuario_nome="harry potter",
+                tipo="produto_trocado",
+                texto=f"Produto trocado: {n}",
+            )
+        )
+    await db.commit()
+    g = (await client.get(f"{URL}/alteracoes")).json()
+    textos = [x["texto"] for x in g["alteracoes"]]
+    assert textos == ["Produto trocado: 2", "Produto trocado: 1", "Produto trocado: 0"]
+    # Sem pedido no sistema: não pode alterar.
+    assert (g["pode_alterar"], g["motivo"]) == (False, "Pedido não encontrado.")
+    vazio = (await client.get("/api/pedidos-venda/123/alteracoes")).json()
+    assert vazio == {
+        "numero": "123",
+        "pode_alterar": False,
+        "motivo": "Pedido não encontrado.",
+        "alteracoes": [],
+    }
+
+
+def test_textos_sem_bling_nem_loja():
+    for frase in svc.TEXTOS.values():
+        assert "bling" not in frase.lower()
+        assert "loja" not in frase.lower()
