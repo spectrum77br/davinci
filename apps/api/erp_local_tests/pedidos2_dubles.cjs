@@ -1,0 +1,98 @@
+// Dublês do Pedidos 2 (M-176…M-180): as vendas dos exemplos do pedido e as respostas das rotas do ERP e
+// do DaVinci nos formatos do contrato (contrato_M172_M182.md §4.3, §5, §7.1–7.5). Usados por pedidos2.cjs;
+// nada aqui chama servidor nenhum.
+const plain=v=>JSON.parse(JSON.stringify(v));
+// As vendas dos exemplos (contrato §3): 311214 (forpaper), 310854 (marquezini, 2 kits), 311299 (vortan),
+// uma cópia da Temu e uma venda ainda sem número do sistema.
+const VORTAN='1f5e1292-d9d3-4085-8397-4e3c4bb29e1a',FORPAPER='d8d14659-e53e-4c62-beac-37c43455546f',MARQUEZINI='95500628-0b3b-4d6d-ae7a-3353a47f1d0e';
+const comp=(sku,nome,quantidade='1')=>({sku,nome,quantidade,por_kit:'1',categoria:'Mala',tag:''});
+const VENDAS=[
+ {number:'2000019863142634',channel:'ml',store_id:FORPAPER,store:'forpaper',plataforma:'Mercado Livre',created_at:'2026-11-29T08:40:00-03:00',status:'ready_to_ship',status_nome:'Pronto para envio',total:'304.00',buyer:'Cliente Forpaper',skus:['b051.24'],bling_skus:['b051.24'],blocked:[],bling_number:'311214',bling_situation:6,equipe:'2',cep:'04567-000',
+  itens:[{sku:'b051.24',nome:'Mala Bordo 24',quantidade:'1',categoria:'Mala',tag:'',kit:false,componentes:[]}],etiqueta:'disponivel',rastreio:null},
+ {number:'2000016301250687',channel:'ml',store_id:MARQUEZINI,store:'marquezini',plataforma:'Mercado Livre',created_at:'2026-11-27T10:00:00-03:00',status:'ready_to_ship',status_nome:'Pronto para envio',total:'1315.61',buyer:'Cliente Marquezini',skus:['b115.16.20.24','b112.16.20.24'],blocked:[],bling_number:'310854',bling_situation:6,equipe:'1',cep:'01310-100',
+  itens:[{sku:'b115.16.20.24',nome:'Kit Malas Onda P7 tamanho 16.20.24 Polegadas - Preto',quantidade:'1',categoria:'Mala Kit',tag:'',kit:true,componentes:[comp('b115.16','Mala 16'),comp('b115.20','Mala 20'),comp('b115.24','Mala 24')]},
+         {sku:'b112.16.20.24',nome:'Kit Malas Onda P7 tamanho 16.20.24 Polegadas - Rosa',quantidade:'2',categoria:'Mala Kit',tag:'',kit:true,componentes:[comp('b112.16','Mala 16 Rosa','2'),comp('b112.20','Mala 20 Rosa','2'),comp('b112.24','Mala 24 Rosa','2')]}],etiqueta:'aguardando',rastreio:'AE117561356BR'},
+ {number:'261130KQCTTCRB',channel:'shopee',store_id:VORTAN,store:'vortan',plataforma:'Shopee',created_at:'2026-11-29T16:00:00-03:00',status:'READY_TO_SHIP',status_nome:'Pronto para envio',total:'3095.00',buyer:'Alex Douglas Oliveira Pinto',skus:['dg090.pi+a001.pi'],blocked:[],bling_number:'311299',bling_situation:6,equipe:'1',cep:'',
+  itens:[{sku:'dg090.pi+a001.pi',nome:'Kit DG090 + A001',quantidade:'1',categoria:'Celular Kit',tag:'.pi',kit:true,componentes:[{sku:'dg090.pi',nome:'Celular DG090',quantidade:'1',por_kit:'1',categoria:'Celular',tag:'.pi'},{sku:'a001.pi',nome:'Carregador A001',quantidade:'1',por_kit:'1',categoria:'Acessórios',tag:'.pi'}]}],etiqueta:'aguardando',rastreio:null},
+ {number:'PO-029-1',channel:'temu',store_id:'205925390',store:'Temu 205925390',plataforma:'Temu',created_at:'2026-11-09',status:'Cópia',total:'47.93',buyer:'',skus:['a076'],blocked:[],bling_number:'303455',bling_situation:15,source:'bling_copy',cep:'',itens:[{sku:'a076',nome:'Fone A076',quantidade:'1',categoria:'',tag:'',kit:false,componentes:[]}],etiqueta:null,rastreio:null},
+ {number:'2611SEMNUMERO',channel:'shopee',store_id:VORTAN,store:'vortan',plataforma:'Shopee',created_at:'2026-11-29',status:'UNPAID',status_nome:'Não pago',total:'10.00',buyer:'Sem Número',skus:['a001.pi'],blocked:[],bling_number:null,bling_situation:null,cep:'',itens:[{sku:'a001.pi',nome:'Carregador A001',quantidade:'1',categoria:'Acessórios',tag:'.pi',kit:false,componentes:[]}],etiqueta:null,rastreio:null},
+];
+const OPCOES={plataformas:[{id:'ml',nome:'Mercado Livre'},{id:'shopee',nome:'Shopee'},{id:'temu',nome:'Temu'}],
+ contas:[{channel:'ml',store_id:FORPAPER,nome:'forpaper',plataforma:'Mercado Livre',equipe:'2'},{channel:'ml',store_id:MARQUEZINI,nome:'marquezini',plataforma:'Mercado Livre',equipe:'1'},
+  {channel:'shopee',store_id:'s-atlas',nome:'atlas',plataforma:'Shopee',equipe:'1'},{channel:'shopee',store_id:VORTAN,nome:'vortan',plataforma:'Shopee',equipe:'1'},{channel:'temu',store_id:'205925390',nome:'Temu 205925390',plataforma:'Temu',equipe:null}],
+ equipes:['1','2','3'],situacoes:[{id:6,nome:'Em aberto'},{id:21,nome:'Em digitação'},{id:15,nome:'Em andamento'}],categorias:['Mala','Mala Kit','Celular','Celular Kit','Acessórios'],tags:['.ci','.pi','.sp']};
+const NOMES={6:'Em aberto',9:'Atendido',12:'Cancelado',15:'Em andamento',21:'Em digitação',83955:'Aguardando Cancelamento'};
+// O cadastro do Produtos 2: os kits de malas (12 "Kit Malas …" ativos, 1 inativo) e as peças.
+const produto=(sku,name,o={})=>({sku,name,kind:o.components?'kit':'simple',components:o.components||[],balances:[],details:{status:o.status||'active'},...o.extra});
+const PRODUTOS=[
+ produto('b111.16.20.24','Kit Malas Onda P7 tamanho 16.20.24 Polegadas - Azul Claro',{components:[{sku:'b111.16',quantity:'1'},{sku:'b111.20',quantity:'1'},{sku:'b111.24',quantity:'1'}]}),
+ produto('b111.16','Mala Onda 16 Azul Claro'),produto('b111.20','Mala Onda 20 Azul Claro'),produto('b111.24','Mala Onda 24 Azul Claro'),
+ produto('b112.16.20.24','Kit Malas Onda P7 tamanho 16.20.24 Polegadas - Rosa',{components:[{sku:'b112.16',quantity:'1'},{sku:'b112.20',quantity:'1'},{sku:'b112.24',quantity:'1'}]}),
+ produto('b115.16.20.24','Kit Malas Onda P7 tamanho 16.20.24 Polegadas - Preto',{components:[{sku:'b115.16',quantity:'1'}]}),
+ ...Array.from({length:10},(_,i)=>produto(`b2${String(i).padStart(2,'0')}.16.20.24`,`Kit Malas Viagem ${String.fromCharCode(65+i)}`)),
+ produto('b299.16.20.24','Kit Malas Inativo',{status:'inactive'}),
+ produto('b051.24','Mala Bordo 24'),produto('dg090.pi+a001.pi','Kit DG090 + A001',{components:[{sku:'dg090.pi',quantity:'1'},{sku:'a001.pi',quantity:'1'}]}),produto('dg090.pi','Celular DG090'),produto('a001.pi','Carregador A001'),produto('a076','Fone A076'),
+];
+// O que o /api/produto-regras/lista devolve (só os campos que a tela usa).
+const REGRAS={'b051.24':{centro_custo:'Mala',condicao_nomes:['Novo']},'b112.16.20.24':{centro_custo:null,centro_custo_herdado:'Mala',condicao_nomes:['Novo','Avulso']},'b115.16.20.24':{centro_custo:'Mala',condicao_nomes:[]},
+ 'dg090.pi+a001.pi':{centro_custo:'Celular',condicao_nomes:['Salvado']},'dg090.pi':{centro_custo:'Celular',condicao_nomes:[]},'a001.pi':{centro_custo:null,condicao_nomes:[]}};
+const CHAMADOS={'311214':{estado:'aberto',chamado:'2611070MEUH6DQQ',origem:'devolucao',origem_nome:'Devolução',pedido_bling:'311214',pedido_marketplace:'2000019863142634'},
+ '306472':{estado:'resolvido',chamado:'X1',origem:'margem',origem_nome:'Margem',pedido_bling:'306472',pedido_marketplace:'2611070MEUH6DQQ'}};
+const TROCAS={'311214':[
+ {id:3,quando:'2026-11-29T09:13:41-03:00',data:'29/11/2026',hora:'09:13',de:{id:9,nome:'Atendido'},para:{id:6,nome:'Em aberto'},usuario:'Robô da Margem',observacao:null,fora_da_tabela:false},
+ {id:2,quando:'2026-11-29T09:13:40-03:00',data:'29/11/2026',hora:'09:13',de:{id:83955,nome:'Aguardando Cancelamento'},para:{id:9,nome:'Atendido'},usuario:'Robô da Margem',observacao:null,fora_da_tabela:false},
+ {id:1,quando:'2026-11-29T08:45:02-03:00',data:'29/11/2026',hora:'08:45',de:{id:6,nome:'Em aberto'},para:{id:83955,nome:'Aguardando Cancelamento'},usuario:'Robô da Margem',observacao:null,fora_da_tabela:false}],
+ '310854':[{id:7,quando:'2026-11-27T17:33:00-03:00',data:'27/11/2026',hora:'17:33',de:{id:6,nome:'Em aberto'},para:{id:6,nome:'Em aberto'},usuario:'PROFESSOR',observacao:'vamos fazer um teste',fora_da_tabela:true}]};
+const RESUMO={'2000016301250687':{number:'2000016301250687',channel:'ml',store_id:MARQUEZINI,store:'marquezini',plataforma:'Mercado Livre',bling_number:'310854',created_at:'2026-11-27T10:00:00-03:00',source:null,
+ cliente:{nome:'Cliente Marquezini',endereco:'Rua X, 123 · apto 4 · Centro',cep:'01310-100',cidade:'São Paulo / SP'},
+ produtos:[{sku:'b112.16.20.24',nome:'Kit Malas Onda P7 tamanho 16.20.24 Polegadas - Rosa',quantidade:'1',valor_total:'639.73',kit:true,componentes:[{sku:'b112.16',nome:'Mala 16 Rosa',quantidade:'1',por_kit:'1'},{sku:'b112.20',nome:'Mala 20 Rosa',quantidade:'1',por_kit:'1'},{sku:'b112.24',nome:'Mala 24 Rosa',quantidade:'1',por_kit:'1'}]},
+  {sku:'b115.16.20.24',nome:'Kit Malas Onda P7 tamanho 16.20.24 Polegadas - Preto',quantidade:'1',valor_total:'678.88',kit:true,componentes:[{sku:'b115.16',nome:'Mala 16',quantidade:'1',por_kit:'1'}]}],
+ totais:{produtos:'1318.61',desconto:'3.00',total:'1315.61'}}};
+const ALTERACAO={id:1,quando:'2026-11-29T17:42:10-03:00',data:'29/11/2026',hora:'17:42',usuario:'harry potter',tipo:'produto_trocado',
+ texto:'Produto trocado: Kit Malas Onda P7 tamanho 16.20.24 Polegadas - Rosa (b112.16.20.24) → Kit Malas Onda P7 tamanho 16.20.24 Polegadas - Azul Claro (b111.16.20.24)',
+ sku_antes:'b112.16.20.24',nome_antes:'Kit Malas Onda P7 tamanho 16.20.24 Polegadas - Rosa',sku_depois:'b111.16.20.24',nome_depois:'Kit Malas Onda P7 tamanho 16.20.24 Polegadas - Azul Claro'};
+
+function fake(opts={}){
+ const consulta=opts.consulta===false?{active:false,read_posts:[]}:{active:true,reason:'automático',message:'Modo consulta: o Bling manda.',
+  read_posts:['/api/erp-local/store-sales/tracking','/api/erp-local/store-sales/lista','/api/erp-local/store-sales/excel',...(opts.labels===false?[]:['/api/erp-local/store-sales/labels'])],writes:[]};
+ const f={calls:[],held:{},total:197,vendas:plain(VENDAS),alt:{},altResp:null,trocarResp:null,resumoResp:null,situacoesResp:null,excelResp:null,labelResp:null};
+ f.state={products:plain(PRODUTOS),deposits:[{id:'geral',name:'Geral'}],orders:[],purchases:[],movements:[],events:[],accounts:[],situations:{names:NOMES,orders:{}},consulta};
+ // Segura a resposta de um caminho até f.release(caminho) (para ver o "Carregando…").
+ f.hold=p=>{let open;const gate=new Promise(r=>{open=r;});f.held[p]={gate,open};};
+ f.release=p=>{const h=f.held[p];delete f.held[p];h?.open();};
+ f.handle=async(url,options={})=>{
+  const u=new URL(url,'http://127.0.0.1:8765'),method=String(options.method||'GET').toUpperCase(),body=options.body?JSON.parse(options.body):null;
+  f.calls.push({path:u.pathname,params:Object.fromEntries(u.searchParams),method,body,headers:options.headers||{},credentials:options.credentials});
+  if(f.held[u.pathname])await f.held[u.pathname].gate;
+  const reply=(status,data,headers={})=>({ok:status<400,status,headers:{get:k=>headers[k]??null},json:async()=>plain(data),blob:async()=>new Blob(['%PDF'])});
+  if(u.pathname==='/api/erp-local/state')return reply(200,f.state);
+  if(/^\/api\/(produto-cadastros|produto-midias)\//.test(u.pathname))return reply(503,{});
+  if(u.pathname==='/api/produto-regras/lista')return f.regrasErro?reply(503,{}):reply(200,{produtos:plain(Object.fromEntries(body.produtos.filter(p=>REGRAS[p.sku]).map(p=>[p.sku,REGRAS[p.sku]]))),ignorados:[]});
+  if(u.pathname==='/api/chamados/por-pedidos')return f.chamadosErro?reply(503,{}):reply(200,{pedidos:plain(CHAMADOS)});
+  if(u.pathname==='/api/erp-local/store-sales/lista'){
+   const items=body.q==='nada'?[]:f.vendas;
+   return reply(200,{items,total:body.q==='nada'?0:f.total,offset:body.offset,limit:body.limit,situations:{6:'Em aberto',15:'Em andamento',21:'Em digitação'},opcoes:OPCOES});
+  }
+  if(u.pathname==='/api/erp-local/store-sales/excel')return f.excelResp?reply(...f.excelResp):reply(200,{}, {'Content-Type':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
+  if(u.pathname==='/api/erp-local/store-sales/labels')return f.labelResp?reply(...f.labelResp):reply(200,{},{'X-Labels-Missing':'0'});
+  if(u.pathname==='/api/erp-local/store-sales/tracking')return reply(200,{tracking_number:'BR123',status:'Postado'});
+  if(u.pathname==='/api/erp-local/store-sales/detail')return reply(200,{number:u.searchParams.get('number'),channel:u.searchParams.get('channel'),store_id:u.searchParams.get('store'),store:'conta',status:'paid',items:[],item_count:0,quantity_sum:0,items_total:'0',freight:null,discount:null,order_total:'0',orders:[u.searchParams.get('number')],fulfilled_by:'MERCHANT',recipient:{},buyer:{},missing:[]});
+  if(u.pathname==='/api/erp-local/store-sales/resumo')return f.resumoResp?reply(...f.resumoResp):RESUMO[u.searchParams.get('number')]?reply(200,RESUMO[u.searchParams.get('number')]):reply(200,{number:u.searchParams.get('number'),cliente:{nome:'',endereco:'',cep:'',cidade:''},produtos:null,totais:{produtos:null,desconto:null,total:null}});
+  const m=u.pathname.match(/^\/api\/pedidos-venda\/(\d+)\/(situacoes|frete|alteracoes|trocar-produto)$/);
+  if(m){
+   const [,n,what]=m;
+   if(what==='situacoes')return f.situacoesResp?reply(...f.situacoesResp):reply(200,{numero:n,trocas:TROCAS[n]||[]});
+   if(what==='frete')return reply(200,{numero:n,frete_plataforma:n==='310854'?135.75:null});
+   if(what==='alteracoes')return f.altResp?reply(...f.altResp):reply(200,{numero:n,pode_alterar:true,motivo:null,alteracoes:f.alt[n]||[]});
+   if(what==='trocar-produto'&&method==='POST'){
+    if(f.trocarResp)return reply(...f.trocarResp);
+    f.alt[n]=[ALTERACAO,...(f.alt[n]||[])];
+    return reply(201,{alteracao:ALTERACAO,alteracoes:f.alt[n],pode_alterar:true});
+   }
+  }
+  return reply(404,{});
+ };
+ return f;
+}
+
+module.exports={VORTAN,FORPAPER,MARQUEZINI,VENDAS,OPCOES,NOMES,PRODUTOS,REGRAS,CHAMADOS,TROCAS,RESUMO,ALTERACAO,fake,plain};
