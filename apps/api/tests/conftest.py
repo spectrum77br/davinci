@@ -426,6 +426,12 @@ async def db() -> AsyncIterator[AsyncSession]:
 
 
 _CLEANUP_TABLES = (
+    # 0532 (M-172/M-173/M-180): o quadro de transições (FK RESTRICT → situacao_bling e SET NULL →
+    # users), o histórico de situação e as alterações do pedido (SET NULL → users): antes das duas.
+    # Teste que precisa das 38 da carga as põe ele mesmo (pedido_situacao.TRANSICOES_INICIAIS).
+    "pedido_transicoes",
+    "pedido_situacao_historico",
+    "pedido_alteracoes",
     # 0522 (M-122): a Condição marcada no produto (FK RESTRICT → produto_cadastros): antes dos
     # nomes.
     "produto_regra_condicoes",

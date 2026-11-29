@@ -163,7 +163,12 @@ EXCLUIDAS = re.compile(
     # Anúncios por variação (M-157, migration 0529): o que a leitura das
     # lojas viu e cada leitura — escritos pela máquina, dezenas de milhares
     # de linhas por dia na varredura das 10h.
-    r"|listing_(variations|leituras)$)"
+    r"|listing_(variations|leituras)$"
+    # Situações dos pedidos (M-173/M-180, migration 0532): o histórico de
+    # situação de cada pedido (~460 trocas por dia, quase todas de robô) e as
+    # alterações dentro do pedido JÁ SÃO a trilha (quem, quando, de, para).
+    # O quadro `pedido_transicoes` (Cadastros, só administrador) fica COM.
+    r"|pedido_(situacao_historico|alteracoes)$)"
     r"|(_bak|bkp|backup)",
     re.I,
 )

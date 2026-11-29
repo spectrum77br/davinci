@@ -49,6 +49,9 @@ ITEM_FKS: dict[str, tuple[str, ...]] = {
     # M-12 (18/11/2026): o Ads é da conta (e do produto nela).
     "pricing_ads_conta": ("pricing_account_id",),
     "pricing_ads_produto": ("pricing_product_id", "pricing_account_id"),
+    # M-172 (29/11/2026, migration 0532): a transição não tem nome; vale o das duas situações
+    # ("Em aberto · Atendido").
+    "pedido_transicoes": ("origem_situacao_id", "destino_situacao_id"),
 }
 
 # Guardados como fração (0,125) e digitados como porcentagem (12,5%).

@@ -70,6 +70,8 @@ PAGINAS: dict[str, str] = {
     "/cadastros/lojas-email": "Cadastros › Lojas e-mail",
     "/cadastros/lojas-servidor": "Cadastros › Lojas servidor",
     "/cadastros/marcas": "Cadastros › Marcas",
+    # M-172 (29/11/2026, migration 0532): o quadro de transições de situação dos pedidos.
+    "/cadastros/pedidos-transicoes": "Cadastros › Pedidos transições",
     "/cadastros/produtos-categoria": "Cadastros › Produtos categoria",
     "/cadastros/produtos-condicoes": "Cadastros › Produtos condições",
     "/cadastros/produtos-cor": "Cadastros › Produtos cor",
@@ -164,6 +166,11 @@ API: dict[str, str] = {
     "/api/imobilizado": "Cadastros › Imobilizado",
     "/api/produto-cadastros": "Cadastros › Produtos",
     "/api/centros-custo": "Cadastros › Centro de custo",
+    # M-172 (29/11/2026): o quadro de transições (Cadastros › Pedidos transições).
+    "/api/pedido-transicoes": "Cadastros › Pedidos transições",
+    # M-173/M-179/M-180 (29/11/2026): o que o Pedidos 2 lê e faz no DaVinci pelo número do
+    # pedido (situações, frete, alterações e o "Alterar" do produto).
+    "/api/pedidos-venda": "Pedidos 2",
     "/api/garantias": "Pós-venda › Garantias",
     "/api/claude-conector": "Tarefas › Conector do Claude",
     "/api/claude-mcp": "Claude (conector)",
@@ -522,6 +529,11 @@ TABELAS: dict[str, str] = {
     "product_links": "Vínculo de anúncio",
     # M-158 (29/11/2026, migration 0530): a chave cujo vínculo foi desfeito à mão.
     "vinculo_desfeito": "Vínculo desfeito à mão",
+    # M-172 (29/11/2026, migration 0532): Cadastros › Pedidos transições. O nome da linha vem
+    # das duas situações (origem_situacao_id e destino_situacao_id, historico/leitura.ITEM_FKS).
+    # O histórico de situação e as alterações do pedido ficam FORA do Histórico
+    # (historico/sql.EXCLUIDAS).
+    "pedido_transicoes": "Transição de situação (Cadastros › Pedidos transições)",
     "listings": "Anúncio",
     "listing_requests": "Solicitação de anúncio",
     "bling_orders": "Pedido",
@@ -748,6 +760,12 @@ CAMPOS: dict[str, str] = {
     "pin_enc": "PIN",
     "inscrito_em": "Inscrito em",
     "registro_tentativas": "Tentativas de registro",
+    # M-172 (29/11/2026, migration 0532): Cadastros › Pedidos transições, com os nomes da tela.
+    "origem_situacao_id": "Situação de origem",
+    "destino_situacao_id": "Situação de destino",
+    "estornar_contas": "Estornar contas",
+    "estornar_estoque": "Estornar estoque",
+    "lancar_estoque": "Lançar estoque",
 }
 # M-93: as 10 posições de margem/frete da conta (services/pricing/posicoes).
 for _i in POSICOES:

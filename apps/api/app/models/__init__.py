@@ -328,6 +328,7 @@ from app.models.product import (
     ProductLink,
     VinculoDesfeito,
 )
+from app.models.pedido_situacao import PedidoAlteracao, PedidoSituacaoHistorico, PedidoTransicao
 from app.models.produto_cadastro import ProdutoCadastro, ProdutoCadastroTipo
 from app.models.produto_regras import (
     ProdutoCondicaoEspecial,
@@ -594,6 +595,9 @@ __all__ = [
     "OrganizarOculto",
     "OrganizarPrevia",
     "CentroCusto",
+    "PedidoAlteracao",
+    "PedidoSituacaoHistorico",
+    "PedidoTransicao",
     "ProdutoCadastro",
     "ProdutoCadastroTipo",
     "ProdutoCondicaoEspecial",
