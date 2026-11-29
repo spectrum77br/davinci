@@ -795,3 +795,140 @@ async def test_sincronizar_anuncio_respeita_manual_e_desfeito(
     links = {(lk.variation_id, lk.product_id) for lk in await _links(db, sp)}
     assert links == {("1", x.id), ("9", x.id)}
     assert zumbi.id in {lk.id for lk in await _links(db, sp)}
+
+
+# --------------------------------------------------------------------------- Carrefour (revisão)
+
+
+def _carrefour_de_verdade(monkeypatch, bling):
+    """O `client_for` do orquestrador devolve o `CarrefourClient` DE VERDADE: o `update_stock`
+    dele só grava a fila do Carrefour no banco (`enqueue_offer_write`); quem manda é o worker, que
+    o teste não roda. Qualquer HTTP quebra o teste: nenhum marketplace é chamado."""
+    import httpx
+
+    from app.services.marketplaces.carrefour import CarrefourClient
+
+    def _client_for(platform, creds, on_token_refresh=None, integration_id=None):  # noqa: ANN001
+        if platform == IntegrationPlatform.BLING:
+            return bling
+        assert platform == IntegrationPlatform.CARREFOUR
+        return CarrefourClient(creds, on_token_refresh, integration_id=integration_id)
+
+    enviar = httpx.AsyncClient.send
+
+    async def _sem_http(self, request, **kw):  # noqa: ANN001
+        # Só o cliente de teste da própria API (http://test) passa.
+        if request.url.host != "test":
+            raise AssertionError(f"chamou a loja: {request.url}")
+        return await enviar(self, request, **kw)
+
+    monkeypatch.setattr("app.services.sync_orchestrator.client_for", _client_for)
+    monkeypatch.setattr(httpx.AsyncClient, "send", _sem_http)
+
+
+async def _conta_carrefour(db, user) -> Integration:
+    from app.services.carrefour_offer_write import STOCK_SCOPE
+
+    integ = Integration(
+        user_id=user.id,
+        platform=IntegrationPlatform.CARREFOUR,
+        name=f"carrefour-{uuid.uuid4().hex[:6]}",
+        credentials=encrypt_json({"api_key": "k", "shop_id": 1, STOCK_SCOPE: True}),
+    )
+    db.add(integ)
+    await db.commit()
+    await db.refresh(integ)
+    return integ
+
+
+async def _fila_carrefour(db, integ) -> dict[str, tuple]:
+    from app.models.carrefour_offer_write import CarrefourOfferWrite
+
+    rows = (
+        await db.execute(
+            select(CarrefourOfferWrite)
+            .where(CarrefourOfferWrite.integration_id == integ.id)
+            .execution_options(populate_existing=True)
+        )
+    ).scalars().all()
+    return {r.offer_id: (r.sku, r.requested_stock, r.status, r.link_id) for r in rows}
+
+
+@pytest.mark.asyncio
+async def test_carrefour_manual_de_sku_diferente_recebe_estoque(
+    db: AsyncSession, client, pessoa, monkeypatch
+):
+    """Revisão da M-158: o vínculo manual existe para o SKU diferente, e o envio do Carrefour
+    exigia `external_sku == products.sku` (`_source_valid`, `carrefour_sku_mismatch` e o
+    recálculo do lote) — todo envio voltava "requires_review" com o motivo do Bling e o estoque
+    nunca chegava. Agora o manual entra na fila com o SKU DA OFERTA (o `shop_sku`, pelo qual a
+    carga e a OF22 acham a oferta) e o recálculo do lote devolve o número; o automático de SKU
+    diferente segue recusado como hoje."""
+    from app.services import carrefour_offer_write as fila
+    from app.services.carrefour_stock_source import refresh_carrefour_stock_target
+
+    bling = _Bling({880: 37, 881: 9})
+    _carrefour_de_verdade(monkeypatch, bling)
+    cf = await _conta_carrefour(db, pessoa)
+    bling_integ = await _conta(db, pessoa, IntegrationPlatform.BLING, "bling")
+    dg088 = await _produto(db, pessoa, "dg088.ci", stock=30, bling_id=880)
+    a001 = await _produto(db, pessoa, "a001.ci", stock=9, bling_id=881)
+    await _vinculo(db, pessoa, bling_integ, dg088, "880", stock=30)
+    await _vinculo(db, pessoa, bling_integ, a001, "881", stock=9)
+    # Oferta 555 lida pela rotina das 02h/14h, SKU da loja "dg088-ci", sem produto.
+    db.add(Listing(user_id=pessoa.id, integration_id=cf.id, platform=IntegrationPlatform.CARREFOUR,
+                   external_id="555", sku="dg088-ci", title="Celular dg088", raw_data={}))
+    # Oferta 556 com vínculo AUTOMÁTICO que funciona hoje (SKU da oferta = SKU do produto).
+    db.add(Listing(user_id=pessoa.id, integration_id=cf.id, platform=IntegrationPlatform.CARREFOUR,
+                   external_id="556", sku="a001.ci", title="Mala a001", raw_data={}))
+    auto_556 = await _vinculo(db, pessoa, cf, a001, "556", sku="a001.ci", stock=9)
+
+    # 1) O exemplo da revisão: a pessoa liga a oferta 555 ao dg088.ci.
+    r = await client.post("/api/vinculos/manual", json={
+        "integration_id": str(cf.id), "external_id": "555", "variation_id": None,
+        "product_id": str(dg088.id)})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert (body["vinculo"]["origem"], body["vinculo"]["external_sku"]) == ("manual", "dg088-ci")
+    # Na fila do Carrefour (o worker manda e confere) — não o "precisa de vínculo no Bling".
+    assert body["envio"]["error_code"] == "carrefour_write_pending", body["envio"]
+    assert bling.lidos == [880]
+    link_555 = uuid.UUID(body["vinculo"]["id"])
+    assert (await _fila_carrefour(db, cf))["555"] == ("dg088-ci", 37, "queued", link_555)
+
+    # 2) O pior caso da revisão: mover pela rota manual o automático que funcionava (556, SKU da
+    # oferta a001.ci) para o dg088.ci — o SKU do vínculo segue o da oferta e o estoque segue indo.
+    r = await client.post("/api/vinculos/manual", json={
+        "integration_id": str(cf.id), "external_id": "556", "variation_id": None,
+        "product_id": str(dg088.id)})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["acao"] == "movido" and body["vinculo"]["id"] == str(auto_556.id)
+    assert (body["vinculo"]["origem"], body["vinculo"]["external_sku"]) == ("manual", "a001.ci")
+    assert body["envio"]["error_code"] == "carrefour_write_pending", body["envio"]
+    assert (await _fila_carrefour(db, cf))["556"][:3] == ("a001.ci", 37, "queued")
+
+    # 3) O recálculo do lote (o worker relê o Bling antes de mandar) também aceita o manual:
+    # devolve o número, não None; e a conferência da origem antes da carga passa.
+    async def _get_produto(self, ident):  # noqa: ANN001
+        assert int(ident) == 880
+        return {"id": 880, "codigo": "dg088.ci", "situacao": "A",
+                "estoque": {"saldoVirtualTotal": 41}}
+
+    async def _cliente_bling(self, integration):  # noqa: ANN001
+        return BlingClient({})
+
+    monkeypatch.setattr(BlingClient, "get_product", _get_produto)
+    monkeypatch.setattr(SyncOrchestrator, "_client", _cliente_bling)
+    for link_id in (link_555, auto_556.id):
+        assert await refresh_carrefour_stock_target(link_id) == 41
+        manual = await db.get(ProductLink, link_id, populate_existing=True)
+        assert await fila._source_valid(db, manual) is True
+
+    # 4) O automático de SKU diferente do produto segue recusado, como hoje.
+    torto = await _vinculo(db, pessoa, cf, dg088, "557", sku="zz.loja")
+    res = await fila.enqueue_offer_write(integration_id=cf.id, link=torto, qty=3)
+    assert res.error_code == "carrefour_bling_source_required"
+    assert await fila._source_valid(db, torto) is False
+    assert await refresh_carrefour_stock_target(torto.id) is None
+    assert "557" not in await _fila_carrefour(db, cf)

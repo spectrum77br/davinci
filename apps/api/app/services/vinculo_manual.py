@@ -329,7 +329,9 @@ async def _produto_ativo(session: AsyncSession, product_id: UUID) -> Product:
 def _sku_do_vinculo(integ: Integration, product: Product, loja: dict[str, Any], atual: str | None):
     """`external_sku` do vínculo: na Magalu, o SKU do produto (é o que o Vincular grava, com os '+'
     do kit — o envio usa o `external_id`); nas outras, o SKU que a loja mostra (o ML re-resolve a
-    variação por ele)."""
+    variação por ele; no Carrefour é o `shop_sku` da oferta, pelo qual a carga e a conferência
+    OF22 acham a oferta — o envio do Carrefour aceita esse SKU diferente do produto só no vínculo
+    manual: `carrefour_offer_write.sku_do_vinculo_vale`)."""
     if integ.platform == IntegrationPlatform.MAGALU:
         return product.sku
     return (loja.get("sku_loja") or "").strip() or atual

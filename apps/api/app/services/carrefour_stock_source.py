@@ -14,6 +14,7 @@ from app import db
 from app.models import Integration, IntegrationPlatform, Product, ProductLink, SyncLog
 from app.models.enums import LinkSyncStatus, SyncLogAction
 from app.services import estoque_familia, estoque_virtual
+from app.services.carrefour_offer_write import sku_do_vinculo_vale
 from app.services.marketplaces.bling import BlingClient
 from app.services.sync_orchestrator import SyncOrchestrator
 
@@ -49,7 +50,14 @@ async def refresh_carrefour_stock_target(link_id: UUID) -> int | None:
         if target is None or target.platform != IntegrationPlatform.CARREFOUR:
             return None
         product = await session.get(Product, target.product_id)
-        if product is None or target.external_sku != product.sku:
+        if product is None:
+            return None
+        # Automático: o SKU do vínculo tem de ser o do produto. Manual (M-158): é o SKU da oferta
+        # na loja, escolhido à mão para este produto (a mesma régua do envio:
+        # `carrefour_offer_write.sku_do_vinculo_vale`; vazio não vale aqui, como sempre).
+        if target.external_sku != product.sku and not (
+            target.external_sku and sku_do_vinculo_vale(target, product.sku)
+        ):
             return None
         products = [product]
         if estoque_familia.familia_ligada(product.sku):

@@ -18,6 +18,7 @@ from app import db
 from app.models import Integration, IntegrationPlatform, Listing, Product, ProductLink, SyncLog
 from app.models.carrefour_offer_write import CarrefourOfferBatch, CarrefourOfferWrite
 from app.models.enums import LinkSyncStatus, SyncLogAction
+from app.models.product import ORIGEM_MANUAL
 from app.security.cipher import decrypt_json
 from app.services.marketplaces.base import SyncResult, SyncStatus
 from app.services.marketplaces.carrefour import CarrefourClient, CarrefourError
@@ -99,6 +100,20 @@ def target_matches(offer, item):
     return price is None or _price(offer.get("price")) == _price(price)
 
 
+def sku_do_vinculo_vale(link, product_sku) -> bool:
+    """O SKU do vínculo vale para mandar à oferta deste produto?
+
+    Vínculo automático: tem de ser o SKU do produto (vazio também passa: a carga usa o do
+    produto). Vínculo manual (M-158, `origem = 'manual'`): a pessoa escolheu à mão o produto da
+    oferta de SKU diferente — o SKU do vínculo é o da OFERTA na loja (é por ele que a carga e a
+    conferência OF22 acham a oferta: `_prepare`/`target_matches` seguem exigindo que ele seja
+    exatamente o `shop_sku` da oferta) e vale como confirmado. Sem isto, todo vínculo manual do
+    Carrefour voltava "requires_review" e o estoque nunca chegava à oferta."""
+    if not link.external_sku or link.external_sku == product_sku:
+        return True
+    return getattr(link, "origem", None) == ORIGEM_MANUAL
+
+
 async def _source_valid(session, link):
     product = (
         await session.execute(
@@ -107,7 +122,7 @@ async def _source_valid(session, link):
     ).first()
     if product is None or product.situacao in {"E", "I"}:
         return False
-    if link.external_sku and link.external_sku != product.sku:
+    if not sku_do_vinculo_vale(link, product.sku):
         return False
     source = await session.scalar(
         select(ProductLink.id)
@@ -182,7 +197,7 @@ async def enqueue_offer_write(*, integration_id, link, qty=None, price=None):
         sku = saved.external_sku or product_sku
         if not offer_id or not isinstance(sku, str) or not sku.strip():
             return _review("carrefour_link_invalid", "O anúncio precisa ter ID e SKU válidos.")
-        if saved.external_sku and product_sku and saved.external_sku != product_sku:
+        if product_sku and not sku_do_vinculo_vale(saved, product_sku):
             return _review("carrefour_sku_mismatch", "O SKU do vínculo difere do produto.")
         uncertain = await session.scalar(
             select(CarrefourOfferBatch.id)
