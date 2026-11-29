@@ -1,0 +1,995 @@
+"""Pedidos 2 › lista das contas (M-175): filtros, colunas novas e a mesma lista para o Excel.
+
+Every sale the list shows (store_sales: read from the accounts, plus the copy's) gains what the
+Pedidos 2 columns show: the marketplace, the account's status in Portuguese, the team, the CEP,
+every item with its catalog name, quantity, category and tag (a kit with its parts), whether a
+label is waiting or ready, and the tracking code. The filters run on the whole list BEFORE it is
+sorted and cut, so `total` is what passes them; without any, the list is the one of always.
+
+Only reads: no situation, stock or label changes here, nothing goes to a store or to DaVinci.
+
+Speed (29/11/2026: 11.4 thousand sales of 30 days, the list was built again on every click): the
+rows are built once and kept per base while nothing they come from changes (`_signature`). An
+account whose readings did not change keeps its parsed sales, so a new reading of one account
+rebuilds only that one. What stops each sale (`blocked`) is worked out only for the page shown.
+"""
+
+import itertools
+import json
+import re
+import sqlite3
+import threading
+import unicodedata
+from datetime import UTC, date, datetime
+from decimal import Decimal, InvalidOperation
+from zoneinfo import ZoneInfo
+
+from app.erp_local import (
+    bling_compat,
+    bling_mirror,
+    ml_shipping,
+    native_ingest,
+    stock_check,
+    stock_families,
+    store_objects,
+    store_sales,
+)
+from app.erp_local.core import ERPError
+from app.erp_local.listings import PLATFORMS
+
+ZONE = ZoneInfo("America/Sao_Paulo")
+LIMIT_MAX = 100
+MAX_LIST = 20000  # numbers or SKUs in one filter (the Chamado filter sends every number)
+OPEN, TYPING = 6, 21
+# The label (M-175 item 3, the preview's rule, final on 29/11/2026):
+# - nothing to print (None): Full (the marketplace ships it), every order of the sale cancelled,
+#   the account says sent, delivered, cancelled, being cancelled, being returned or not paid,
+#   Mercado Livre's shipment already left (ml_shipping.LEFT), an object already posted (the
+#   account's tracking or the system's object), or a situation other than Em aberto, Em digitação
+#   and none;
+# - "disponivel": a tracking code, a label already downloaded, the system's object "Disponível
+#   para envio", Shopee PROCESSED (shipment arranged, label and 3PL tracking number made),
+#   TikTok AWAITING_COLLECTION (label made, waiting for the carrier) or Em digitação;
+# - "aguardando": Em aberto without any of that, or no situation with an object (the sale in the
+#   shipping phase at its account, a label, a tracking reading or the system's object);
+# - else None. A cancelled object does not count.
+LABEL_SITUATIONS = {OPEN, TYPING, None}
+FULL = {"AMAZON", "SHOPEE", "TIKTOK"}  # fulfilled_by when the marketplace ships it
+ML_FULL = "fulfillment"  # Mercado Livre's logistic type of Full (shipment `logistic.type`)
+NO_LABEL = (
+    store_objects.POSTED
+    | store_objects.DELIVERED
+    | native_ingest.CANCELLED
+    | stock_check.UNPAID
+    | {
+        "IN_CANCEL",
+        "PENDING_CANCEL",
+        "TO_RETURN",
+        "RETURNED",
+        "REFUNDED",
+        "PARTIALLY_SHIPPING",
+        "PARTIALLY_SHIPPED",
+        "CLOSED",
+        "RECEIVED",
+        "FINISHED",
+        "INVOICE_UNCONFIRMED",
+        "UNFULFILLABLE",
+        "CONFIRMED",
+        "PARTIALLY_PAID",
+    }
+)
+READY_STATUS = {"shopee": {"PROCESSED"}, "tiktok": {"AWAITING_COLLECTION"}}
+# The system's object situations (bling_objects.STATUS): posted or further on, and ready.
+POSTED_OBJECTS = {0, 1, 2, 3, 4, 7}
+READY_OBJECT = 13
+LABELS = {"aguardando": "Aguardando", "disponivel": "Disponível"}
+NONE_KEY = "sem"
+# The account's status in Portuguese (the hint of "Pedido marketplace"), per marketplace.
+STATUS_PT = {
+    "shopee": {
+        "UNPAID": "Não pago",
+        "READY_TO_SHIP": "Pronto para envio",
+        "PROCESSED": "Processado",
+        "RETRY_SHIP": "Reenvio",
+        "SHIPPED": "Enviado",
+        "TO_CONFIRM_RECEIVE": "Aguardando confirmação",
+        "IN_CANCEL": "Cancelamento em andamento",
+        "CANCELLED": "Cancelado",
+        "TO_RETURN": "Devolução solicitada",
+        "COMPLETED": "Concluído",
+        "INVOICE_PENDING": "Nota pendente",
+    },
+    "tiktok": {
+        "UNPAID": "Não pago",
+        "ON_HOLD": "Em espera",
+        "AWAITING_SHIPMENT": "Aguardando envio",
+        "AWAITING_COLLECTION": "Aguardando coleta",
+        "PARTIALLY_SHIPPING": "Envio parcial",
+        "IN_TRANSIT": "Em trânsito",
+        "DELIVERED": "Entregue",
+        "COMPLETED": "Concluído",
+        "CANCELLED": "Cancelado",
+    },
+    "ml": {
+        "CONFIRMED": "Confirmado",
+        "PAYMENT_REQUIRED": "Aguardando pagamento",
+        "PAYMENT_IN_PROCESS": "Pagamento em processamento",
+        "PARTIALLY_PAID": "Pago em parte",
+        "PAID": "Pago",
+        "PARTIALLY_REFUNDED": "Reembolsado em parte",
+        "PENDING_CANCEL": "Cancelamento pendente",
+        "CANCELLED": "Cancelado",
+    },
+    "amazon": {
+        "PENDING": "Pendente",
+        "PENDING_AVAILABILITY": "Aguardando disponibilidade",
+        "UNSHIPPED": "Não enviado",
+        "PARTIALLY_SHIPPED": "Enviado em parte",
+        "SHIPPED": "Enviado",
+        "CANCELLED": "Cancelado",
+        "UNFULFILLABLE": "Não atendível",
+        "INVOICE_UNCONFIRMED": "Nota não confirmada",
+    },
+    "magalu": {
+        "NEW": "Novo",
+        "APPROVED": "Aprovado",
+        "INVOICED": "Faturado",
+        "SHIPPED": "Enviado",
+        "DELIVERED": "Entregue",
+        "CANCELED": "Cancelado",
+        "CANCELLED": "Cancelado",
+        "FINISHED": "Concluído",
+    },
+    "carrefour": {
+        "STAGING": "Em análise",
+        "WAITING_ACCEPTANCE": "Aguardando aceite",
+        "WAITING_DEBIT": "Aguardando pagamento",
+        "WAITING_DEBIT_PAYMENT": "Aguardando pagamento",
+        "SHIPPING": "Pronto para envio",
+        "SHIPPED": "Enviado",
+        "TO_COLLECT": "Aguardando retirada",
+        "RECEIVED": "Recebido",
+        "CLOSED": "Concluído",
+        "REFUSED": "Recusado",
+        "CANCELED": "Cancelado",
+        "REFUNDED": "Reembolsado",
+    },
+}
+# What the copies say instead of a status: not an account's status (and not a name to show).
+COPY_STATUSES = {"BLING_COPY", "UPSELLER_COPY"}
+# What the rows come from, cheap to ask on every request: counts, last row ids and sums that change
+# whenever a reading is added or replaced (the readings are only added; tracking, labels, objects
+# and buyers are replaced or rewritten), and the mirror itself (rewritten whole every round).
+# An account's sales are parsed again only when its readings or the links to the catalog change
+# (the links are rewritten together, each with the digest of the copy they came from).
+CATALOG_SQL = (
+    "SELECT count(*), max(rowid) FROM products",
+    "SELECT count(*), max(rowid), total(active), max(source_digest) FROM stock_routes",
+)
+RECIPIENTS_SQL = (
+    "SELECT count(*), max(rowid), total(length(data)), total(ready) FROM native_order_recipients",
+    "SELECT count(*), total(purged_at IS NOT NULL) FROM pii_keys",
+)
+# What every row shows from the catalog: names, kits and categories.
+CONTENT_SQL = (
+    "SELECT sku,name,kind,components FROM products",
+    "SELECT sku,category_id FROM own_product_categories",
+    "SELECT id,name FROM own_categories",
+)
+SIGNATURE_SQL = (
+    *CATALOG_SQL,
+    *RECIPIENTS_SQL,
+    "SELECT count(*), max(rowid) FROM native_order_observations",
+    "SELECT count(*), max(rowid), total(length(data)) FROM store_tracking",
+    "SELECT count(*), max(rowid) FROM store_labels",
+    "SELECT count(*), max(updated_at), total(length(data)) FROM store_policies",
+    *CONTENT_SQL,
+    "SELECT data FROM reference_meta WHERE id=1",
+    "SELECT count(*), max(rowid) FROM reference_rows",
+    "SELECT count(*), max(rowid), total(status), total(length(tracking)) FROM bling_objects",
+    "SELECT count(*), max(rowid) FROM bling_object_orders",
+    "SELECT * FROM bling_mirror_orders",
+    "SELECT * FROM bling_mirror_items",
+)
+
+_cache, _lock = {}, threading.Lock()
+_parsings = itertools.count()  # which parsing of an account a sale came from
+
+
+def forget():
+    """Start cold (tests and the measurement)."""
+    with _lock:
+        _cache.clear()
+
+
+def fold(value):
+    """Search key: accents and case do not count."""
+    text = str(value or "")
+    if text.isascii():
+        return text.casefold()
+    text = unicodedata.normalize("NFKD", text)
+    return "".join(c for c in text if not unicodedata.combining(c)).casefold()
+
+
+def _fail(name):
+    return ERPError("filtro_invalido", f"Filtro inválido: {name}.", 422)
+
+
+def _qty(value):
+    return "" if value is None else f"{value.normalize():f}".replace(".", ",")
+
+
+def _decimal(value):
+    try:
+        number = Decimal(str(value))
+    except (InvalidOperation, TypeError, ValueError):
+        return None
+    return number if number.is_finite() else None
+
+
+def _day(moment):
+    """The sale's day in Brasília (a moment without zone is UTC, as the stores send it)."""
+    try:
+        parsed = datetime.fromisoformat(str(moment).replace("Z", "+00:00"))
+    except ValueError:
+        return ""
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=UTC)
+    return parsed.astimezone(ZONE).date().isoformat()
+
+
+def _cep(value):
+    digits = re.sub(r"\D", "", str(value or ""))
+    return f"{digits[:5]}-{digits[5:]}" if len(digits) == 8 else digits
+
+
+def _tag(sku):
+    lots = sorted(
+        {stock_families.lot(p.strip().lower()) for p in str(sku or "").split("+") if p.strip()}
+        - {None}
+    )
+    return " ".join("." + lot for lot in lots)
+
+
+def _status_name(channel, raw):
+    upper = str(raw or "").upper()
+    if upper in COPY_STATUSES:
+        return ""
+    return STATUS_PT.get(channel, {}).get(upper) or str(raw or "")
+
+
+# ---------------------------------------------------------------- what the rows come from
+
+
+def _safe(db, sql, args=()):
+    try:
+        return db.execute(sql, args).fetchall()
+    except sqlite3.OperationalError:  # a table that appears with its first reading
+        return []
+
+
+def _signature(db, queries=SIGNATURE_SQL):
+    return tuple(hash(tuple(tuple(r) for r in _safe(db, sql))) for sql in queries)
+
+
+def _path(db):
+    for row in db.execute("PRAGMA database_list"):
+        if row[1] == "main":
+            return row[2] or ":memory:"
+    return ":memory:"
+
+
+def _catalog(db):
+    products = {
+        r["sku"]: (r["name"], r["kind"], json.loads(r["components"] or "[]"))
+        for r in db.execute("SELECT sku,name,kind,components FROM products")
+    }
+    categories = {
+        r[0]: r[1]
+        for r in _safe(
+            db,
+            "SELECT pc.sku,c.name FROM own_product_categories pc "
+            "JOIN own_categories c ON c.id=pc.category_id",
+        )
+    }
+    return products, categories
+
+
+def _account_sales(db, channel, store):
+    """The sales of one account as read: the parts that do not change until it is read again."""
+    memo, sales, parsed = {}, [], next(_parsings)
+    for key, unit in native_ingest._units(db, channel, store).items():
+        orders = list(unit.values())
+        lines = []
+        for order in orders:
+            for raw in order.get("items") or []:
+                memo_key = (
+                    raw.get("listing_id"),
+                    raw.get("variation_id"),
+                    raw.get("seller_sku"),
+                    raw.get("asin"),
+                )
+                if memo_key not in memo:
+                    memo[memo_key] = native_ingest._resolve(db, store, raw, channel).get("sku")
+                sku = memo[memo_key] or ""
+                lines.append(
+                    {
+                        "sku": sku,
+                        "seller_sku": raw.get("seller_sku") or "",
+                        "quantity": _decimal(native_ingest._quantity(channel, raw)),
+                    }
+                )
+        live = [o for o in orders if not native_ingest._is_cancelled(o)]
+        total = sum(float((o.get("total") or {}).get("amount") or 0) for o in orders)
+        sales.append(
+            {
+                "key": key,
+                "parsed": parsed,
+                "unit": unit,
+                "created_at": min((o.get("created_at") or "") for o in orders),
+                "raw_statuses": sorted({str(o.get("status") or "") for o in orders}),
+                "status": ", ".join(
+                    sorted(
+                        {
+                            store_sales.STATUS_NAMES.get(
+                                o.get("status"), str(o.get("status") or "")
+                            )
+                            for o in orders
+                        }
+                    )
+                ),
+                "live": sorted({str(o.get("status") or "").upper() for o in live}),
+                "fulfilled": {str(o.get("fulfilled_by") or "").upper() for o in orders} - {""},
+                "total": f"{total:.2f}",
+                "skus": sorted(
+                    {i.get("seller_sku") or "" for o in orders for i in o.get("items") or []} - {""}
+                ),
+                "lines": lines,
+            }
+        )
+    return sales
+
+
+def _recipients(db):
+    """Every buyer kept: (channel, store, order) → (ready, buyer's name, CEP)."""
+    from app.erp_local import pii
+
+    out = {}
+    for row in _safe(
+        db, "SELECT channel,store,external_id,ready,data FROM native_order_recipients"
+    ):
+        try:
+            data = pii.open_value(db, json.loads(row["data"]))
+        except (ERPError, ValueError, TypeError):
+            data = None
+        if not isinstance(data, dict):
+            continue
+        out[(row["channel"], row["store"], row["external_id"])] = (
+            bool(row["ready"]),
+            str((data.get("buyer") or {}).get("name") or ""),
+            _cep((data.get("recipient") or {}).get("postal_code")),
+        )
+    return out
+
+
+def _reference(db, kind):
+    return [
+        json.loads(r[0]) for r in _safe(db, "SELECT data FROM reference_rows WHERE kind=?", (kind,))
+    ]
+
+
+def _objects(db):
+    """The system's postage objects of each sale (by the marketplace's number), not cancelled."""
+    out = {}
+    for row in _safe(
+        db,
+        "SELECT r.store_number,o.tracking,o.status,o.description FROM bling_objects o "
+        "JOIN bling_object_orders r ON r.order_id=o.order_id ORDER BY o.rowid",
+    ):
+        if "cancel" in fold(row["description"]):
+            continue
+        out.setdefault(str(row["store_number"] or ""), []).append(
+            (str(row["tracking"] or "").strip(), row["status"])
+        )
+    return out
+
+
+def _parsed(raw, before_raw, before):
+    """JSON texts parsed, reusing the previous build's for the texts that did not change."""
+    return {
+        k: before[k] if before_raw.get(k) == v and k in before else json.loads(v)
+        for k, v in raw.items()
+    }
+
+
+def _sources(db, before=None):
+    """Everything a row shows besides its account's readings. The catalog (and the items made
+    from it) and the unchanged texts come from the previous build."""
+    before = before or {}
+    catalog = _signature(db, CONTENT_SQL)
+    if before.get("catalog") == catalog:
+        products, categories, items = before["products"], before["categories"], before["items"]
+    else:
+        (products, categories), items = _catalog(db), {}
+    teams = {str(t.get("id")): str(t.get("team")) for t in _reference(db, "teams") if t.get("team")}
+    by_code = {
+        str(s.get("bling_store_id")): str(s.get("integration_id"))
+        for s in _reference(db, "stores")
+        if s.get("bling_store_id") and s.get("integration_id")
+    }
+    mirror_raw = dict(_safe(db, "SELECT store_number,items FROM bling_mirror_items"))
+    tracking_raw = {
+        (r["channel"], r["store"], r["number"]): r["data"]
+        for r in _safe(db, "SELECT channel,store,number,data FROM store_tracking")
+    }
+    return {
+        "products": products,
+        "categories": categories,
+        "names": store_sales._names(db),
+        "bling": store_sales._bling_orders(db),
+        "mirror_raw": mirror_raw,
+        "mirror": _parsed(mirror_raw, before.get("mirror_raw", {}), before.get("mirror", {})),
+        "teams": teams,
+        "by_code": by_code,
+        "tracking_raw": tracking_raw,
+        "tracking": _parsed(
+            tracking_raw, before.get("tracking_raw", {}), before.get("tracking", {})
+        ),
+        "labels": {
+            (r[0], r[1], r[2]) for r in _safe(db, "SELECT channel,store,number FROM store_labels")
+        },
+        "objects": _objects(db),
+        "situations": bling_compat.situation_names(db)[0],
+        "items": items,
+        "catalog": catalog,
+    }
+
+
+# ---------------------------------------------------------------- one row
+
+
+def _item(src, sku, name, quantity):
+    """One item as the columns show it; a kit with its parts (quantity = kit × part). With what
+    the filters and the search look at. Kept per build: many sales sell the same thing."""
+    memo_key = (sku, name, quantity)
+    found = src["items"].get(memo_key)
+    if found:
+        return found
+    product = src["products"].get(sku)
+    kit = bool(product and product[1] == "kit")
+    parts = []
+    if kit:
+        for part in product[2]:
+            code = str(part.get("sku") or "")
+            per_kit = _decimal(part.get("quantity"))
+            info = src["products"].get(code)
+            parts.append(
+                {
+                    "sku": code,
+                    "nome": info[0] if info else "",
+                    "quantidade": _qty(
+                        None if quantity is None or per_kit is None else quantity * per_kit
+                    ),
+                    "por_kit": _qty(per_kit),
+                    "categoria": src["categories"].get(code, ""),
+                    "tag": _tag(code),
+                }
+            )
+    item = {
+        "sku": sku,
+        "nome": (product[0] if product else "") or name or "",
+        "quantidade": _qty(quantity),
+        "categoria": src["categories"].get(sku, ""),
+        "tag": _tag(sku),
+        "kit": kit,
+        "componentes": parts,
+    }
+    pieces = [item, *parts]
+    facets = (
+        frozenset(fold(p["sku"]) for p in pieces) - {""},
+        frozenset(p["categoria"] for p in pieces),
+        frozenset(t for p in pieces for t in (p["tag"].split() or [""])),
+        [fold(w) for p in pieces for w in (p["sku"], p["nome"])],
+    )
+    src["items"][memo_key] = found = (item, facets)
+    return found
+
+
+def _label(row, sale, src, has_object):
+    situation = row["bling_situation"]
+    if situation not in LABEL_SITUATIONS:
+        return None
+    channel, key = row["channel"], (row["channel"], row["store_id"], row["number"])
+    track = src["tracking"].get(key) or {}
+    objects = src["objects"].get(row["number"], [])
+    if sale is not None:
+        if sale["fulfilled"] & FULL or str(track.get("carrier") or "").lower() == ML_FULL:
+            return None
+        if not sale["live"] or set(sale["live"]) & NO_LABEL:
+            return None
+    if channel == "ml" and str(track.get("status") or "").lower() in ml_shipping.LEFT:
+        return None
+    if str(track.get("status") or "").upper() in store_objects.POSTED | store_objects.DELIVERED:
+        return None
+    if any(status in POSTED_OBJECTS for _, status in objects):
+        return None
+    ready = sale is not None and set(sale["live"]) & READY_STATUS.get(channel, set())
+    if (
+        row["rastreio"]
+        or key in src["labels"]
+        or any(status == READY_OBJECT for _, status in objects)
+        or ready
+        or situation == TYPING
+    ):
+        return "disponivel"
+    if situation == OPEN or (situation is None and has_object):
+        return "aguardando"
+    return None
+
+
+def _finish(row, src, lines, sale=None):
+    """The new columns of one sale and what the filters look at (keys starting with `_`)."""
+    channel, store = row["channel"], row["store_id"]
+    key = (channel, store, row["number"])
+    made = [
+        _item(src, ln["sku"] or ln.get("seller_sku") or "", ln.get("name"), ln["quantity"])
+        for ln in lines
+    ]
+    items = [m[0] for m in made]
+    track = src["tracking"].get(key) or {}
+    objects = src["objects"].get(row["number"], [])
+    code = str(track.get("tracking_number") or "").strip() or next((t for t, _ in objects if t), "")
+    row["plataforma"] = PLATFORMS.get(channel, channel)
+    if sale is None:
+        row["status_nome"] = ""
+    else:
+        row["status_nome"] = ", ".join(
+            sorted({_status_name(channel, s) for s in sale["raw_statuses"]} - {""})
+        )
+    row["equipe"] = src["teams"].get(store) or src["teams"].get(src["by_code"].get(store, ""))
+    row["itens"] = items
+    row["rastreio"] = code or None
+    in_phase = False
+    if sale is not None:
+        allowed = native_ingest.OPEN_STATUS.get(channel, set())
+        in_phase = bool(set(sale["live"]) & allowed)
+        if (
+            in_phase
+            and channel == "ml"
+            and (str(track.get("status") or "").lower() in ml_shipping.LEFT)
+        ):
+            in_phase = False
+    has_object = bool(in_phase or key in src["labels"] or track or objects)
+    row["etiqueta"] = _label(row, sale, src, has_object)
+    skus, cats, tags, words = set(), set(), set(), []
+    for _, (f_skus, f_cats, f_tags, f_words) in made:
+        skus |= f_skus
+        cats |= f_cats
+        tags |= f_tags
+        words += f_words
+    row["_skus"], row["_cats"], row["_tags"] = skus, cats, tags
+    row["_day"] = _day(row["created_at"])
+    row["_text"] = "\x00".join(
+        [
+            *(
+                fold(w)
+                for w in [
+                    row["number"],
+                    row["bling_number"],
+                    row["buyer"],
+                    row["store"],
+                    *row["skus"],
+                    *row.get("bling_skus", []),
+                ]
+            ),
+            *words,
+        ]
+    )
+    # The search of always (GET /store-sales): the same text it looked in.
+    row["_old_text"] = " ".join(
+        [
+            row["number"],
+            row.get("bling_number") or "",
+            row["store"],
+            row["status"],
+            row["buyer"],
+            *row["skus"],
+            *row.get("bling_skus", []),
+        ]
+    ).casefold()
+    return row
+
+
+def _direct_row(src, recipients, channel, store, sale, before):
+    """One sale read from its account. The row of the previous build is kept when nothing it
+    shows changed (a new reading elsewhere rebuilds only what it touches)."""
+    key = sale["key"]
+    bling = src["bling"].get(key) or {}
+    readings = tuple(recipients.get((channel, store, e)) for e in sale["unit"])
+    memo = (
+        sale["parsed"],
+        bling.get("number"),
+        bling.get("situation"),
+        src["mirror_raw"].get(key),
+        readings,
+        src["tracking_raw"].get((channel, store, key)),
+        (channel, store, key) in src["labels"],
+        tuple(src["objects"].get(key, ())),
+        src["teams"].get(store) or src["teams"].get(src["by_code"].get(store, "")),
+        src["names"].get((channel, store), store),
+        src["catalog"],
+    )
+    kept = before.get((channel, store, key))
+    if kept is not None and kept["_memo"] == memo:
+        return kept
+    buyer, cep = None, ""
+    for reading in readings:
+        if reading and reading[0] and buyer is None:
+            buyer, cep = reading[1], reading[2]
+        if reading and not cep:
+            cep = reading[2]
+    mirror = src["mirror"].get(key) or []
+    row = {
+        "number": key,
+        "channel": channel,
+        "store_id": store,
+        "store": src["names"].get((channel, store), store),
+        "created_at": sale["created_at"],
+        "status": sale["status"],
+        "total": sale["total"],
+        "buyer": buyer or "",
+        "skus": sale["skus"],
+        "bling_skus": sorted({b["sku"] for b in mirror}),
+        "blocked": None,
+        "bling_number": str(bling.get("number") or ""),
+        "bling_situation": store_sales._situation_id(bling.get("situation")),
+        "cep": cep,
+        "_ref": ("unit", channel, store, key),
+        "_unit": sale["unit"],
+        "_memo": memo,
+    }
+    products = src["products"]
+    lines = [
+        {**ln, "name": (products.get(ln["sku"]) or ("",))[0] if ln["sku"] else ""}
+        for ln in sale["lines"]
+    ]
+    if mirror:
+        lines = _with_lots(src, mirror, lines)
+    return _finish(row, src, lines, sale)
+
+
+def _with_lots(src, mirror, lines):
+    """bling_mirror.with_bling_lots with the mirror already read: while the system has the sale,
+    its items show the lot it has, paired by product and quantity (a line split in two lots shows
+    both). Same rule, same result (test_store_sales_lista)."""
+    left = [{"sku": b["sku"], "quantity": Decimal(b["quantity"])} for b in mirror]
+    shown = []
+    for line in lines:
+        mine = bling_mirror.family(line.get("sku") or line.get("seller_sku"))
+        need = line.get("quantity")
+        taken = []
+        for b in left:
+            if not mine or bling_mirror.family(b["sku"]) != mine or b["quantity"] <= 0:
+                continue
+            if need is not None and need <= 0:
+                break
+            use = b["quantity"] if need is None else min(b["quantity"], need)
+            taken.append((b["sku"], use))
+            b["quantity"] -= use
+            if need is not None:
+                need -= use
+        if not taken or (len(taken) == 1 and taken[0][0] == line.get("sku")):
+            shown.append(line)
+            continue
+        if need:
+            taken.append((line.get("sku") or "", need))
+        for sku, quantity in taken:
+            product = src["products"].get(sku)
+            shown.append(
+                {
+                    **line,
+                    "sku": sku,
+                    "name": product[0] if product else line.get("name", ""),
+                    "quantity": quantity,
+                }
+            )
+    return shown
+
+
+def _copy_rows(db, src, recipients):
+    rows = []
+    for order, number, store, channel in store_sales._copied_orders(db):
+        row = store_sales._copy_row(order, number, store, channel, src["bling"])
+        reading = recipients.get((channel, store, number))
+        row["cep"] = reading[2] if reading else ""
+        row["_ref"] = ("copy",)
+        lines = []
+        for item in order.get("items") or []:
+            sku = str(item.get("sku") or "")
+            lines.append(
+                {
+                    "sku": sku,
+                    "seller_sku": sku,
+                    "name": str(item.get("name") or ""),
+                    "quantity": _decimal(item.get("quantity")),
+                }
+            )
+        rows.append(_finish(row, src, lines))
+    return rows
+
+
+def _options(rows, situations):
+    accounts, platforms, teams, found, cats, tags = {}, {}, set(), set(), set(), set()
+    for row in rows:
+        platforms[row["channel"]] = row["plataforma"]
+        accounts.setdefault(
+            (row["channel"], row["store_id"]),
+            {
+                "channel": row["channel"],
+                "store_id": row["store_id"],
+                "nome": row["store"],
+                "plataforma": row["plataforma"],
+                "equipe": row["equipe"],
+            },
+        )
+        if row["equipe"]:
+            teams.add(row["equipe"])
+        if row["bling_situation"] is not None:
+            found.add(row["bling_situation"])
+        cats.update(row["_cats"])
+        tags.update(row["_tags"])
+    return {
+        "plataformas": sorted(
+            ({"id": k, "nome": v} for k, v in platforms.items()), key=lambda p: fold(p["nome"])
+        ),
+        "contas": sorted(
+            accounts.values(), key=lambda a: (fold(a["plataforma"]), fold(a["nome"]), a["store_id"])
+        ),
+        "equipes": sorted(teams),
+        "situacoes": sorted(
+            ({"id": s, "nome": situations.get(str(s)) or f"Situação {s}"} for s in found),
+            key=lambda s: (fold(s["nome"]), s["id"]),
+        ),
+        "categorias": sorted(cats - {""}, key=fold),
+        "tags": sorted(tags - {""}, key=fold),
+    }
+
+
+def _build(db, previous):
+    """All the rows, newest first, and the options of the menus."""
+    catalog_sig = _signature(db, CATALOG_SQL)
+    old_accounts = (previous or {}).get("accounts", {})
+    accounts = {}
+    src = _sources(db, (previous or {}).get("src"))
+    for row in db.execute(
+        "SELECT channel,store,count(*),max(rowid) FROM native_order_observations "
+        "GROUP BY channel,store"
+    ):
+        channel, store = row[0], row[1]
+        sig = (row[2], row[3], catalog_sig)
+        kept = old_accounts.get((channel, store))
+        accounts[(channel, store)] = (
+            kept if kept and kept[0] == sig else (sig, _account_sales(db, channel, store))
+        )
+    recipients_sig = _signature(db, RECIPIENTS_SQL)
+    if previous and previous.get("recipients_sig") == recipients_sig:
+        recipients = previous["recipients"]
+    else:
+        recipients = _recipients(db)
+    before = {r["_ref"][1:]: r for r in (previous or {}).get("rows", []) if r["_ref"][0] == "unit"}
+    rows = []
+    for (channel, store), (_, sales) in accounts.items():
+        for sale in sales:
+            rows.append(_direct_row(src, recipients, channel, store, sale, before))
+    rows = store_sales._one_each(rows)
+    rows.extend(_copy_rows(db, src, recipients))
+    rows.sort(key=lambda s: s["created_at"], reverse=True)
+    return {
+        "src": src,
+        "accounts": accounts,
+        "recipients": recipients,
+        "recipients_sig": recipients_sig,
+        "rows": rows,
+        "options": _options(rows, src["situations"]),
+        "situations": src["situations"],
+    }
+
+
+def rows(db):
+    """The whole list (kept while nothing it comes from changes)."""
+    signature, path = _signature(db), _path(db)
+    with _lock:
+        cached = _cache.get(path)
+        if cached and cached.get("signature") == signature:
+            return cached
+        built = _build(db, cached)
+        built["signature"] = signature
+        _cache[path] = built
+        return built
+
+
+# ---------------------------------------------------------------- filters
+
+
+def _list(body, name, *, items=MAX_LIST):
+    value = body.get(name)
+    if value is None:
+        return None
+    if not isinstance(value, list) or len(value) > items:
+        raise _fail(name)
+    out = []
+    for v in value:
+        if isinstance(v, bool) or not isinstance(v, str | int) or len(str(v)) > 200:
+            raise _fail(name)
+        out.append(str(v).strip())
+    return out
+
+
+def _date(body, name):
+    value = body.get(name)
+    if value in (None, ""):
+        return None
+    try:
+        return date.fromisoformat(str(value)).isoformat()
+    except ValueError:
+        raise _fail(name) from None
+
+
+def filters(body):
+    """The body of POST /store-sales/lista (and of the Excel) as the filters to run.
+
+    Absent or null = no filter; an empty list = nothing passes; filters hold together."""
+    if body is None:
+        body = {}
+    if not isinstance(body, dict):
+        raise _fail("corpo")
+    q = body.get("q")
+    if q is not None and (not isinstance(q, str) or len(q) > 300):
+        raise _fail("busca")
+    f = {"q": fold((q or "").strip())}
+    f["plataformas"] = None if (v := _list(body, "plataformas")) is None else set(v)
+    contas = body.get("contas")
+    if contas is None:
+        f["contas"] = None
+    elif not isinstance(contas, list) or len(contas) > MAX_LIST:
+        raise _fail("contas")
+    else:
+        pairs = set()
+        for c in contas:
+            if not isinstance(c, dict):
+                raise _fail("contas")
+            pairs.add((str(c.get("channel") or ""), str(c.get("store_id") or "")))
+        f["contas"] = pairs
+    f["equipes"] = None if (v := _list(body, "equipes")) is None else set(v)
+    situations = _list(body, "situacoes")
+    if situations is None:
+        f["situacoes"] = None
+    else:
+        chosen = set()
+        for s in situations:
+            if s == NONE_KEY:
+                chosen.add(None)
+            elif s.isdigit():
+                chosen.add(int(s))
+            else:
+                raise _fail("situacoes")
+        f["situacoes"] = chosen
+    f["data_de"], f["data_ate"] = _date(body, "data_de"), _date(body, "data_ate")
+    for name in ("categorias", "tags"):
+        v = _list(body, name)
+        f[name] = None if v is None else {"" if x == NONE_KEY else x for x in v}
+    f["etiqueta"] = None if (v := _list(body, "etiqueta")) is None else set(v)
+    f["rastreio"] = None if (v := _list(body, "rastreio")) is None else set(v)
+    lists = body.get("listas_skus")
+    if lists is not None and not isinstance(lists, dict):
+        raise _fail("listas_skus")
+    f["listas"] = []
+    for name, value in (lists or {}).items():
+        if value is None:
+            continue
+        v = _list(lists, name)
+        f["listas"].append({fold(x) for x in v} - {""} if v else set())
+    chamado = body.get("chamado")
+    if chamado is not None and not isinstance(chamado, dict):
+        raise _fail("chamado")
+    for side in ("incluir", "excluir"):
+        v = _list(chamado or {}, side)
+        f[side] = None if v is None else set(v) - {""}
+    return f
+
+
+def passes(row, f):
+    if f["plataformas"] is not None and row["channel"] not in f["plataformas"]:
+        return False
+    if f["contas"] is not None and (row["channel"], row["store_id"]) not in f["contas"]:
+        return False
+    if f["equipes"] is not None and (row["equipe"] or NONE_KEY) not in f["equipes"]:
+        return False
+    if f["situacoes"] is not None and row["bling_situation"] not in f["situacoes"]:
+        return False
+    if f["data_de"] and not (row["_day"] and row["_day"] >= f["data_de"]):
+        return False
+    if f["data_ate"] and not (row["_day"] and row["_day"] <= f["data_ate"]):
+        return False
+    if f["q"] and f["q"] not in row["_text"]:
+        return False
+    if f["categorias"] is not None and not row["_cats"] & f["categorias"]:
+        return False
+    if f["tags"] is not None and not row["_tags"] & f["tags"]:
+        return False
+    if f["etiqueta"] is not None and row["etiqueta"] not in f["etiqueta"]:
+        return False
+    if f["rastreio"] is not None and ("com" if row["rastreio"] else NONE_KEY) not in f["rastreio"]:
+        return False
+    for chosen in f["listas"]:
+        if not row["_skus"] & chosen:
+            return False
+    numbers = {row["number"], row["bling_number"]} - {""}
+    if f["incluir"] is not None and not numbers & f["incluir"]:
+        return False
+    return not (f["excluir"] is not None and numbers & f["excluir"])
+
+
+def public(row):
+    return {k: v for k, v in row.items() if not k.startswith("_")}
+
+
+def _page(db, chosen, offset, limit):
+    """The page with what stops each sale, worked out only for it (as always)."""
+    out, accounts = [], {}
+    for row in chosen[offset : offset + limit]:
+        sale = public(row)
+        if row["_ref"][0] == "unit":
+            _, channel, store, key = row["_ref"]
+            if (channel, store) not in accounts:
+                try:
+                    accounts[(channel, store)] = dict(native_ingest._account(db, channel, store))
+                except Exception:  # noqa: BLE001 - as the list always did
+                    accounts[(channel, store)] = store_sales.SETTLED
+            reasons = native_ingest._unit_reasons(
+                db, channel, store, accounts[(channel, store)], key, row["_unit"]
+            )
+            sale["blocked"] = [store_sales.REASONS.get(r, r) for r in sorted(reasons)]
+        out.append(sale)
+    return out
+
+
+def lista(db, body=None):
+    """POST /api/erp-local/store-sales/lista: the page, the total and the options of the menus."""
+    f = filters(body)
+    page = body or {}
+    try:
+        offset = int(0 if page.get("offset") is None else page["offset"])
+        limit = int(50 if page.get("limit") is None else page["limit"])
+    except (TypeError, ValueError):
+        raise _fail("página") from None
+    if offset < 0 or not 1 <= limit <= LIMIT_MAX:
+        raise _fail("página")
+    built = rows(db)
+    chosen = [r for r in built["rows"] if passes(r, f)]
+    return {
+        "items": _page(db, chosen, offset, limit),
+        "total": len(chosen),
+        "offset": offset,
+        "limit": limit,
+        "situations": built["situations"],
+        "opcoes": built["options"],
+    }
+
+
+def filtered(db, body=None):
+    """Every row that passes the filters (the Excel), newest first, without the page cut."""
+    f = filters(body)
+    return [r for r in rows(db)["rows"] if passes(r, f)]
+
+
+def old_listing(db, query="", offset=0, limit=50, situation=None):
+    """GET /api/erp-local/store-sales: the search and the one situation of always."""
+    text = (query or "").strip().casefold()
+    chosen = [
+        r
+        for r in rows(db)["rows"]
+        if (not text or text in r["_old_text"])
+        and (situation is None or r["bling_situation"] == situation)
+    ]
+    return {"items": _page(db, chosen, offset, limit), "total": len(chosen), "offset": offset}

@@ -1,0 +1,205 @@
+"""Pedidos 2 › Excel (M-175 item 5): the sales of the list as a spreadsheet, as shown on screen.
+
+The marked sales, or, without any marked, every sale that passes the list's filters (no limit of
+200 as the old CSV). The columns are the ones ticked in Layout, in the screen's order and with its
+names; "Número" always comes first. One row per sale, its items one per line inside the cell.
+
+Centro de custo, Produtos condições and Chamado live in DaVinci: the browser already has them (it
+read them for the list) and sends them along (`por_sku`, `chamados`); the ERP does not read DaVinci
+here. Only reads: nothing changes.
+"""
+
+import io
+from decimal import Decimal, InvalidOperation
+
+from app.erp_local import store_sales_filtros
+from app.erp_local.core import ERPError
+
+COLUMNS = {
+    "numero": ("Número", 12),
+    "data": ("Data", 12),
+    "cliente": ("Cliente", 32),
+    "total": ("Total (R$)", 13),
+    "situacao": ("Situação", 18),
+    "conta": ("Conta", 26),
+    "pedido_marketplace": ("Pedido marketplace", 24),
+    "produtos": ("Produtos", 48),
+    "sku": ("SKU", 26),
+    "produtos_categoria": ("Produtos categoria", 20),
+    "produtos_condicoes": ("Produtos condições", 20),
+    "centro_custo": ("Centro de custo", 20),
+    "tag_envio": ("Tag de envio", 14),
+    "cep": ("CEP", 12),
+    "etiqueta": ("Etiqueta", 13),
+    "rastreamento": ("Rastreamento", 22),
+    "chamado": ("Chamado", 12),
+}
+EMPTY = "—"
+MAX_MARKED = 20000
+MAX_SKUS = 100000
+MEDIA = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+FILENAME = "pedidos-de-venda.xlsx"
+
+
+def _fail(code, message):
+    return ERPError(code, message, 422)
+
+
+def columns(value):
+    """The ticked columns in the screen's order, "numero" first even if the screen left it out."""
+    if value is None:
+        return list(COLUMNS)
+    if not isinstance(value, list) or len(value) > 50:
+        raise _fail("colunas_invalidas", "Colunas do Excel inválidas.")
+    chosen = []
+    for key in value:
+        if not isinstance(key, str) or key not in COLUMNS:
+            raise _fail("coluna_desconhecida", f"Coluna desconhecida no Excel: {key}.")
+        if key not in chosen:
+            chosen.append(key)
+    if "numero" in chosen:
+        chosen.remove("numero")
+    return ["numero", *chosen]
+
+
+def _marked(value):
+    if value is None or value == []:
+        return None
+    if not isinstance(value, list) or len(value) > MAX_MARKED:
+        raise _fail("marcados_invalidos", "Vendas marcadas inválidas.")
+    picked = set()
+    for item in value:
+        if not isinstance(item, dict):
+            raise _fail("marcados_invalidos", "Vendas marcadas inválidas.")
+        fields = tuple(str(item.get(k) or "").strip() for k in ("channel", "store_id", "number"))
+        if not all(fields) or any(len(f) > 120 for f in fields):
+            raise _fail("marcados_invalidos", "Vendas marcadas inválidas.")
+        picked.add(fields)
+    return picked
+
+
+def _texts(value, name, limit):
+    """A map of texts sent by the browser ({SKU or number: text})."""
+    if value is None:
+        return {}
+    if not isinstance(value, dict) or len(value) > limit:
+        raise _fail("excel_invalido", f"Dados do Excel inválidos: {name}.")
+    out = {}
+    for key, text in value.items():
+        if not isinstance(text, str) or len(str(key)) > 120 or len(text) > 200:
+            raise _fail("excel_invalido", f"Dados do Excel inválidos: {name}.")
+        out[store_sales_filtros.fold(str(key).strip())] = text.strip()
+    return out
+
+
+def _times(quantity):
+    try:
+        many = Decimal(str(quantity).replace(",", ".")) > 1
+    except InvalidOperation:
+        many = False
+    return f"{quantity}× " if many else ""
+
+
+def _lines(values):
+    shown = [v or EMPTY for v in values]
+    return "\n".join(shown) if shown else EMPTY
+
+
+def _cells(row, keys, situations, por_sku, chamados):
+    items = row["itens"]
+    cost, terms = por_sku
+
+    def per_item(text_of):
+        return _lines([text_of(i) for i in items])
+
+    situation = row["bling_situation"]
+    day = row["_day"]
+    values = {
+        "numero": lambda: row["bling_number"] or EMPTY,
+        "data": lambda: "/".join(reversed(day.split("-"))) if day else EMPTY,
+        "cliente": lambda: row["buyer"] or EMPTY,
+        "total": lambda: float(row["total"]) if row["total"] not in (None, "") else EMPTY,
+        "situacao": lambda: (
+            EMPTY
+            if situation is None
+            else situations.get(str(situation)) or f"Situação {situation}"
+        ),
+        "conta": lambda: f"{row['plataforma']} · {row['store']}",
+        "pedido_marketplace": lambda: row["number"] or EMPTY,
+        "produtos": lambda: per_item(lambda i: _times(i["quantidade"]) + (i["nome"] or i["sku"])),
+        "sku": lambda: per_item(lambda i: _times(i["quantidade"]) + i["sku"] if i["sku"] else ""),
+        "produtos_categoria": lambda: per_item(lambda i: i["categoria"]),
+        "produtos_condicoes": lambda: per_item(
+            lambda i: terms.get(store_sales_filtros.fold(i["sku"]), "")
+        ),
+        "centro_custo": lambda: per_item(
+            lambda i: cost.get(store_sales_filtros.fold(i["sku"]), "")
+        ),
+        "tag_envio": lambda: per_item(lambda i: i["tag"]),
+        "cep": lambda: row["cep"] or EMPTY,
+        "etiqueta": lambda: store_sales_filtros.LABELS.get(row["etiqueta"], EMPTY),
+        "rastreamento": lambda: row["rastreio"] or EMPTY,
+        "chamado": lambda: (
+            chamados.get(row["bling_number"])
+            or chamados.get(store_sales_filtros.fold(row["number"]))
+            or EMPTY
+        ),
+    }
+    return [values[k]() for k in keys]
+
+
+def workbook(db, body):
+    """The .xlsx of the marked or filtered sales (bytes)."""
+    from openpyxl import Workbook
+    from openpyxl.cell import WriteOnlyCell
+    from openpyxl.styles import Alignment, Font
+    from openpyxl.utils import get_column_letter
+
+    if body is None:
+        body = {}
+    if not isinstance(body, dict):
+        raise _fail("excel_invalido", "Dados do Excel inválidos.")
+    keys = columns(body.get("colunas"))
+    picked = _marked(body.get("marcados"))
+    por_sku = body.get("por_sku") or {}
+    if not isinstance(por_sku, dict):
+        raise _fail("excel_invalido", "Dados do Excel inválidos: por_sku.")
+    maps = (
+        _texts(por_sku.get("centro_custo"), "centro de custo", MAX_SKUS),
+        _texts(por_sku.get("condicoes"), "condições", MAX_SKUS),
+    )
+    chamados = _texts(body.get("chamados"), "chamados", MAX_MARKED * 2)
+    wanted = store_sales_filtros.filters(body)
+    built = store_sales_filtros.rows(db)
+    if picked is None:
+        chosen = [r for r in built["rows"] if store_sales_filtros.passes(r, wanted)]
+    else:  # the marked ones only, the filters do not count (approved by the owner)
+        chosen = [r for r in built["rows"] if (r["channel"], r["store_id"], r["number"]) in picked]
+    situations = built["situations"]
+    book = Workbook(write_only=True)
+    sheet = book.create_sheet("Pedidos de venda")
+    for index, key in enumerate(keys, 1):
+        sheet.column_dimensions[get_column_letter(index)].width = COLUMNS[key][1]
+    sheet.freeze_panes = "B2"
+    bold, wrap = Font(bold=True), Alignment(wrap_text=True, vertical="top")
+    header = []
+    for key in keys:
+        cell = WriteOnlyCell(sheet, value=COLUMNS[key][0])
+        cell.font = bold
+        header.append(cell)
+    sheet.append(header)
+    total_at = keys.index("total") if "total" in keys else None
+    for row in chosen:
+        values = _cells(row, keys, situations, maps, chamados)
+        cells = []
+        for index, value in enumerate(values):
+            cell = WriteOnlyCell(sheet, value=value)
+            if index == total_at and isinstance(value, float):
+                cell.number_format = "#,##0.00"
+            elif isinstance(value, str) and "\n" in value:
+                cell.alignment = wrap
+            cells.append(cell)
+        sheet.append(cells)
+    out = io.BytesIO()
+    book.save(out)
+    return out.getvalue(), len(chosen)

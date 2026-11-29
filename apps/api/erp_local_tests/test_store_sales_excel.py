@@ -1,0 +1,178 @@
+"""Pedidos 2 › Excel (M-175 item 5): marked or filtered sales, Layout columns, no limit of 200."""
+
+# ruff: noqa: F811 - the fixtures come from test_store_sales_lista
+
+import io
+
+import pytest
+from test_store_sales_lista import (  # noqa: F401 - fixtures
+    LOCAL,
+    SEM_EQUIPE,
+    app_with_one_sale,
+    base,
+    cold,
+    one_sale_in,
+    volume,
+)
+
+from app.erp_local import consulta, store_sales_excel, store_sales_filtros
+from app.erp_local.core import ERPError
+
+
+def sheet_of(content):
+    from openpyxl import load_workbook
+
+    book = load_workbook(io.BytesIO(content))
+    return [[c.value for c in row] for row in book["Pedidos de venda"].iter_rows()]
+
+
+def test_excel_has_the_layout_columns_in_the_screen_order(base):
+    body = {
+        "situacoes": [6, 9],
+        "colunas": [
+            "data",
+            "cliente",
+            "total",
+            "situacao",
+            "conta",
+            "pedido_marketplace",
+            "produtos",
+            "sku",
+            "produtos_categoria",
+            "produtos_condicoes",
+            "centro_custo",
+            "tag_envio",
+            "cep",
+            "etiqueta",
+            "rastreamento",
+            "chamado",
+        ],
+        "por_sku": {
+            "centro_custo": {"b112.16.20.24": "Mala"},
+            "condicoes": {"DG090.pi+a001.pi": "Novo"},
+        },
+        "chamados": {"310854": "Resolvido"},
+    }
+    with base.connection() as db:
+        content, count = store_sales_excel.workbook(db, body)
+    rows = sheet_of(content)
+    assert count == 2
+    assert rows[0] == [
+        "Número",
+        "Data",
+        "Cliente",
+        "Total (R$)",
+        "Situação",
+        "Conta",
+        "Pedido marketplace",
+        "Produtos",
+        "SKU",
+        "Produtos categoria",
+        "Produtos condições",
+        "Centro de custo",
+        "Tag de envio",
+        "CEP",
+        "Etiqueta",
+        "Rastreamento",
+        "Chamado",
+    ]
+    assert rows[1] == [
+        "311299",
+        "29/11/2026",
+        "Alex Douglas Oliveira Pinto",
+        3095.0,
+        "Em aberto",
+        "Shopee · vortan",
+        "261130KQCTTCRB",
+        "Kit Celular Doogee 90 com fone",
+        "dg090.pi+a001.pi",
+        "Celular Kit",
+        "Novo",
+        "—",
+        ".pi",
+        "01310-100",
+        "Aguardando",
+        "—",
+        "—",
+    ]
+    assert rows[2] == [
+        "310854",
+        "27/11/2026",
+        "—",
+        3095.0,
+        "Atendido",
+        "Mercado Livre · marquezini",
+        "2000016301250687",
+        "b115.16.20.24\nKit Malas Onda P7 tamanho 16.20.24 Polegadas - Rosa",
+        "b115.16.20.24\nb112.16.20.24",
+        "—\nMala Kit",
+        "—\n—",
+        "—\nMala",
+        "—\n—",
+        "—",
+        "—",
+        "MEL123BR",
+        "Resolvido",
+    ]
+
+
+def test_excel_marked_ones_ignore_filters_and_numero_comes_first(base):
+    body = {
+        "situacoes": [6],
+        "marcados": [{"channel": "shopee", "store_id": SEM_EQUIPE, "number": "V2"}],
+        "colunas": ["sku", "produtos"],
+    }
+    with base.connection() as db:
+        content, count = store_sales_excel.workbook(db, body)
+    assert count == 1
+    assert sheet_of(content) == [
+        ["Número", "SKU", "Produtos"],
+        ["—", "2× b007.20", "2× Mala Escudo tamanho 20 - Preta"],
+    ]
+
+
+def test_excel_without_marked_has_no_limit_of_200(erp, volume):
+    volume(sales=450, seed=3)
+    with erp.connection() as db:
+        content, count = store_sales_excel.workbook(db, {"colunas": ["total"]})
+        listed = store_sales_filtros.lista(db, {})["total"]
+    # 450 read from the accounts, 300 from the copy and 40 of Fioree (20 read twice show once).
+    assert count == listed == 450 + 300 + 40 and len(sheet_of(content)) == count + 1
+
+
+@pytest.mark.parametrize(
+    ("body", "code"),
+    [
+        ({"colunas": ["numero", "loja"]}, "coluna_desconhecida"),
+        ({"colunas": "numero"}, "colunas_invalidas"),
+        ({"marcados": [{"channel": "ml"}]}, "marcados_invalidos"),
+        ({"por_sku": {"centro_custo": ["x"]}}, "excel_invalido"),
+        ({"situacoes": ["x"]}, "filtro_invalido"),
+    ],
+)
+def test_excel_refusals(base, body, code):
+    with base.connection() as db, pytest.raises(ERPError) as refused:
+        store_sales_excel.workbook(db, body)
+    assert refused.value.code == code and refused.value.status == 422
+
+
+def test_excel_writes_nothing(base):
+    with base.connection() as db:
+        before = db.total_changes
+        store_sales_excel.workbook(db, {"colunas": list(store_sales_excel.COLUMNS)})
+        assert db.total_changes == before
+
+
+def test_route_of_the_excel_answers_while_in_consulta(tmp_path, monkeypatch):
+    with app_with_one_sale(tmp_path, monkeypatch) as c:
+        one_sale_in(c)
+        sheet = c.post("/api/erp-local/store-sales/excel", json={"colunas": ["sku"]}, headers=LOCAL)
+        assert sheet.status_code == 200, sheet.text
+        assert sheet.headers["content-type"] == store_sales_excel.MEDIA
+        assert 'filename="pedidos-de-venda.xlsx"' in sheet.headers["content-disposition"]
+        assert sheet_of(sheet.content)[1] == ["—", "dg090.pi+a001.pi"]
+        refused = c.post(
+            "/api/erp-local/store-sales/excel", json={"colunas": ["loja"]}, headers=LOCAL
+        )
+        assert refused.status_code == 422 and refused.json()["code"] == "coluna_desconhecida"
+    assert "/api/erp-local/store-sales/excel" in consulta.READ_POSTS
