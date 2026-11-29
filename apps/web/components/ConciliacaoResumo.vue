@@ -243,7 +243,7 @@ function alternarLojas(key: string) {
 }
 function resumoGrupo(lojas: LojaResumo[]) {
   const n = (f: (l: LojaResumo) => boolean) => lojas.filter(f).length
-  const partes: string[] = [`${lojas.length} loja(s)`]
+  const partes: string[] = [`${lojas.length} conta(s)`]
   const semMov = n((l) => l.dia.status === 'sem_movimento')
   const repasse = n((l) => l.dia.status === 'aguardando_repasse')
   const fechados = n((l) => l.dia.status === 'fechado') + semMov + repasse
@@ -444,7 +444,7 @@ onMounted(() => {
         <button type="button" class="rounded px-1 py-0.5 hover:bg-muted" title="dia seguinte" @click="avancarDia()"><ChevronRight class="size-3.5" /></button>
         <button type="button" class="rounded px-1.5 py-0.5 text-muted-foreground underline" @click="dia = ontemISO()">ontem</button>
       </div>
-      <span v-if="dados" class="text-muted-foreground">{{ dados.lojas.length }} loja(s) na conciliação</span>
+      <span v-if="dados" class="text-muted-foreground">{{ dados.lojas.length }} conta(s) na conciliação</span>
       <button type="button" class="ml-auto inline-flex items-center gap-1 rounded-md border px-2.5 py-1.5 font-semibold hover:bg-muted" :disabled="loading" @click="carregar()">
         <RefreshCw class="size-3.5" :class="loading && 'animate-spin'" /> Recarregar
       </button>
@@ -457,11 +457,11 @@ onMounted(() => {
       <div class="grid grid-cols-2 gap-2 md:grid-cols-3 xl:grid-cols-6">
         <div class="rounded-md border bg-card px-3 py-2">
           <div class="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">Dia de {{ fmtDia(dados.dia + 'T12:00:00') }} fechado</div>
-          <div class="text-lg font-bold" :class="dados.cartoes.dias_fechados === dados.cartoes.lojas ? 'text-emerald-700' : 'text-amber-700'">{{ dados.cartoes.dias_fechados }} de {{ dados.cartoes.lojas }} lojas</div>
+          <div class="text-lg font-bold" :class="dados.cartoes.dias_fechados === dados.cartoes.lojas ? 'text-emerald-700' : 'text-amber-700'">{{ dados.cartoes.dias_fechados }} de {{ dados.cartoes.lojas }} contas</div>
         </div>
         <div class="rounded-md border bg-card px-3 py-2">
           <div class="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">Movimentos sem dono</div>
-          <div class="text-lg font-bold" :class="dados.cartoes.pendentes ? 'text-red-600' : 'text-emerald-700'">{{ dados.cartoes.pendentes }} <span v-if="dados.cartoes.pendentes" class="text-xs font-normal text-muted-foreground">em {{ lojasComPendente }} loja(s)</span></div>
+          <div class="text-lg font-bold" :class="dados.cartoes.pendentes ? 'text-red-600' : 'text-emerald-700'">{{ dados.cartoes.pendentes }} <span v-if="dados.cartoes.pendentes" class="text-xs font-normal text-muted-foreground">em {{ lojasComPendente }} conta(s)</span></div>
         </div>
         <div class="rounded-md border bg-card px-3 py-2">
           <div class="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">Pedidos reabertos</div>
@@ -473,7 +473,7 @@ onMounted(() => {
         </div>
         <div class="rounded-md border bg-card px-3 py-2">
           <div class="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">Extrato atrasado</div>
-          <div class="text-lg font-bold" :class="dados.cartoes.extrato_atrasado ? 'text-red-600' : 'text-emerald-700'">{{ dados.cartoes.extrato_atrasado }} loja(s)</div>
+          <div class="text-lg font-bold" :class="dados.cartoes.extrato_atrasado ? 'text-red-600' : 'text-emerald-700'">{{ dados.cartoes.extrato_atrasado }} conta(s)</div>
         </div>
         <div class="rounded-md border bg-card px-3 py-2">
           <div class="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">Saldo bate</div>
@@ -485,14 +485,14 @@ onMounted(() => {
         <div class="flex min-w-0 flex-col gap-3">
         <div class="flex min-w-0 flex-col rounded-md border bg-card">
           <div class="flex items-center justify-between rounded-t-md bg-[#1f3a5f] px-3 py-1.5 text-xs font-semibold text-white">
-            <span>Lojas — situação de {{ fmtDia(dados.dia + 'T12:00:00') }} e pendências abertas</span>
-            <span class="text-[11px] font-normal text-slate-300">clique na loja abre o extrato do dia dela</span>
+            <span>Contas — situação de {{ fmtDia(dados.dia + 'T12:00:00') }} e pendências abertas</span>
+            <span class="text-[11px] font-normal text-slate-300">clique na conta abre o extrato do dia dela</span>
           </div>
           <div class="overflow-auto">
             <table class="w-full border-collapse text-[11px]">
               <thead class="bg-muted text-[10px] uppercase tracking-wide text-muted-foreground">
                 <tr>
-                  <th class="border-b px-2 py-1 text-left">Loja</th>
+                  <th class="border-b px-2 py-1 text-left">Conta</th>
                   <th class="border-b px-2 py-1 text-right">Movimentos</th>
                   <th class="border-b px-2 py-1 text-right">Sem dono</th>
                   <th class="border-b px-2 py-1 text-right">Pedidos c/ pendência</th>
@@ -516,7 +516,7 @@ onMounted(() => {
                   <tr v-for="l in g.lojas" v-show="abertosLojas[g.key]" :key="l.conta" class="cursor-pointer border-b hover:bg-muted/40" @click="emit('abrir-extrato', l.conta, dados.dia)">
                     <td class="px-2 py-1 font-bold">
                       {{ l.conta }}
-                      <button v-if="canEdit" type="button" class="ml-1 rounded px-1 text-muted-foreground hover:bg-muted hover:text-foreground" :title="l.modo_extrato === 'upload' ? (l.platform === 'temu' ? 'pedir ao robô do Mac mini pra ler a tela da Temu (extrato, previsto e saldo) e enviar' : 'pedir ao robô do Mac mini pra buscar as transações da Amazon e enviar') : 'rodar de novo: fatura, extrato e recálculo desta loja'" @click.stop="l.modo_extrato === 'upload' ? emit('buscar-transacoes', l.conta) : emit('sincronizar', l.conta)"><RefreshCw class="inline size-3" /></button>
+                      <button v-if="canEdit" type="button" class="ml-1 rounded px-1 text-muted-foreground hover:bg-muted hover:text-foreground" :title="l.modo_extrato === 'upload' ? (l.platform === 'temu' ? 'pedir ao robô do Mac mini pra ler a tela da Temu (extrato, previsto e saldo) e enviar' : 'pedir ao robô do Mac mini pra buscar as transações da Amazon e enviar') : 'rodar de novo: fatura, extrato e recálculo desta conta'" @click.stop="l.modo_extrato === 'upload' ? emit('buscar-transacoes', l.conta) : emit('sincronizar', l.conta)"><RefreshCw class="inline size-3" /></button>
                     </td>
                     <td class="px-2 py-1 text-right tabular-nums">{{ l.dia.linhas || '—' }}</td>
                     <td class="px-2 py-1 text-right tabular-nums font-bold" :class="l.dia.pendentes ? 'text-red-600' : ''">{{ l.dia.linhas ? l.dia.pendentes : '—' }}</td>
@@ -540,17 +540,17 @@ onMounted(() => {
                 </template>
                 <tr v-if="faseSeguinte.length" class="bg-muted/60"><td colspan="10" class="border-b px-2 py-1 font-bold">{{ faseSeguinte.join(' · ') }}</td></tr>
                 <tr v-if="faseSeguinte.length" class="text-muted-foreground"><td class="px-2 py-1" colspan="10">fase seguinte — entra depois do Mercado Livre</td></tr>
-                <tr v-if="!dados.lojas.length"><td colspan="10" class="py-8 text-center text-muted-foreground">nenhuma loja ligada na conciliação</td></tr>
+                <tr v-if="!dados.lojas.length"><td colspan="10" class="py-8 text-center text-muted-foreground">nenhuma conta ligada na conciliação</td></tr>
               </tbody>
             </table>
           </div>
           <div class="border-t px-3 py-1.5 text-[11px] text-muted-foreground">
-            "Situação": <b>fechado</b> = alguém fechou (100% das linhas com destino e saldo batendo), ou o extrato foi lido e não teve movimento, ou a TikTok fechou o extrato e ainda não pagou (obs diz qual) · <b>pronto pra fechar</b> = tudo casou, falta só fechar · <b>não fechou</b> = tem linha sem dono ou saldo diferente. Depois do dia fechado, o que aconteceu nele (estornado, reaberto, recebido a menos, vencido) vira <b>obs</b> em cinza; os números continuam nas colunas. Cada marketplace começa escondido; "mostrar" abre as lojas.
+            "Situação": <b>fechado</b> = alguém fechou (100% das linhas com destino e saldo batendo), ou o extrato foi lido e não teve movimento, ou a TikTok fechou o extrato e ainda não pagou (obs diz qual) · <b>pronto pra fechar</b> = tudo casou, falta só fechar · <b>não fechou</b> = tem linha sem dono ou saldo diferente. Depois do dia fechado, o que aconteceu nele (estornado, reaberto, recebido a menos, vencido) vira <b>obs</b> em cinza; os números continuam nas colunas. Cada marketplace começa escondido; "mostrar" abre as contas.
           </div>
         </div>
         <div class="flex min-w-0 flex-col rounded-md border bg-card">
           <div class="flex items-center justify-between rounded-t-md bg-[#1f3a5f] px-3 py-1.5 text-xs font-semibold text-white">
-            <span>Meses — como ficou cada mês das {{ dados.lojas.length }} lojas</span>
+            <span>Meses — como ficou cada mês das {{ dados.lojas.length }} contas</span>
             <span class="text-[10px] font-normal text-white/80">mostrar abre os dias · clique no dia muda a tabela de cima</span>
           </div>
           <div class="overflow-x-auto">
@@ -595,7 +595,7 @@ onMounted(() => {
               </tbody>
             </table>
           </div>
-          <div class="border-t px-3 py-1.5 text-[11px] text-muted-foreground">Na linha do mês, Fechados conta os dias sem pendência; as outras colunas somam os dias. Cada dia mostra quantas lojas fecharam, quantas não tiveram movimento, quantas esperam o repasse da TikTok e quantas ainda têm pendência (linha sem dono, saldo diferente, extrato não lido ou pronto pra fechar). "Como ficou" diz o nome das lojas com pendência e a obs do que aconteceu no dia.</div>
+          <div class="border-t px-3 py-1.5 text-[11px] text-muted-foreground">Na linha do mês, Fechados conta os dias sem pendência; as outras colunas somam os dias. Cada dia mostra quantas contas fecharam, quantas não tiveram movimento, quantas esperam o repasse da TikTok e quantas ainda têm pendência (linha sem dono, saldo diferente, extrato não lido ou pronto pra fechar). "Como ficou" diz o nome das contas com pendência e a obs do que aconteceu no dia.</div>
           </div>
 
           <!-- 19/10 (Vinicius): o que a plataforma tira SEM pedido tem que aparecer em algum lugar -->
@@ -608,7 +608,7 @@ onMounted(() => {
               <table class="w-full text-xs">
                 <thead class="bg-muted text-[10px] uppercase tracking-wide text-muted-foreground">
                   <tr>
-                    <th class="border-b px-2 py-1 text-left">Mês / marketplace / loja</th>
+                    <th class="border-b px-2 py-1 text-left">Mês / marketplace / conta</th>
                     <th class="border-b px-2 py-1 text-right">Publicidade (Ads)</th>
                     <th class="border-b px-2 py-1 text-right">Penalidades e ajustes</th>
                   </tr>
@@ -656,7 +656,7 @@ onMounted(() => {
               <a v-if="linkDe(a)" :href="linkDe(a)!" target="_blank" rel="noopener" title="abre numa aba nova" class="shrink-0 rounded-md bg-primary px-2 py-1 text-[11px] font-semibold text-primary-foreground">{{ rotuloAcao(a) }}</a>
               <button v-else type="button" class="shrink-0 rounded-md bg-primary px-2 py-1 text-[11px] font-semibold text-primary-foreground" @click="agir(a)">{{ rotuloAcao(a) }}</button>
             </div>
-            <div v-if="!dados.agir.length" class="rounded-md border border-emerald-300 bg-emerald-50 px-2.5 py-3 text-center text-xs text-emerald-800 dark:bg-emerald-950/20 dark:text-emerald-300">nada pra agir: dia fechado e sem pendência em todas as lojas<template v-if="dados.esperando?.length"> (só os conferidos esperando, abaixo)</template></div>
+            <div v-if="!dados.agir.length" class="rounded-md border border-emerald-300 bg-emerald-50 px-2.5 py-3 text-center text-xs text-emerald-800 dark:bg-emerald-950/20 dark:text-emerald-300">nada pra agir: dia fechado e sem pendência em todas as contas<template v-if="dados.esperando?.length"> (só os conferidos esperando, abaixo)</template></div>
           </div>
           <div v-if="dados.esperando?.length" class="border-t px-2 py-1.5">
             <button type="button" class="flex w-full items-center justify-between gap-2 text-left text-[11px] font-semibold text-muted-foreground" @click="esperandoAberto = !esperandoAberto">
@@ -679,7 +679,7 @@ onMounted(() => {
           <table class="w-full border-collapse text-[11px]">
             <thead class="bg-muted text-[10px] uppercase tracking-wide text-muted-foreground">
               <tr>
-                <th class="border-b px-2 py-1 text-left">Marketplace / loja</th>
+                <th class="border-b px-2 py-1 text-left">Marketplace / conta</th>
                 <th class="border-b px-2 py-1 text-right">Na conta</th>
                 <th class="border-b px-2 py-1 text-right">A liberar</th>
               </tr>
@@ -691,7 +691,7 @@ onMounted(() => {
                   <td class="whitespace-nowrap px-2 py-1 text-right tabular-nums text-emerald-700">{{ fmtMoney(naContaDe(g.lojas)) }}</td>
                   <td class="whitespace-nowrap px-2 py-1 text-right tabular-nums text-amber-700">{{ fmtMoney(dados.por_plataforma[g.key]?.dinheiro?.a_liberar) }}</td>
                 </tr>
-                <tr v-for="l in g.lojas" v-show="abertos[g.key]" :key="'d' + l.conta" class="cursor-pointer border-b hover:bg-muted/40" title="abre os pedidos desta loja aguardando liberação" @click="emit('ver-pedidos', l.conta, FILTRO_A_LIBERAR)">
+                <tr v-for="l in g.lojas" v-show="abertos[g.key]" :key="'d' + l.conta" class="cursor-pointer border-b hover:bg-muted/40" title="abre os pedidos desta conta aguardando liberação" @click="emit('ver-pedidos', l.conta, FILTRO_A_LIBERAR)">
                   <td class="px-2 py-1 pl-4">
                     <div class="font-bold">{{ l.conta }}</div>
                     <div class="text-[10px] text-muted-foreground"><template v-if="l.platform === 'tiktok'">repassa pro banco em lotes<template v-if="l.dinheiro.a_receber"> · aguardando repasse {{ fmtMoney(l.dinheiro.a_receber) }}</template></template><template v-else-if="l.dinheiro.nota">{{ l.dinheiro.nota }}</template><template v-else>saldo de {{ fmtDiaHora(l.dinheiro.saldo_em) }}</template> · {{ l.dinheiro.a_liberar_pedidos }} pedidos a liberar<template v-if="l.dinheiro.reservado != null"> · reservado {{ fmtMoney(l.dinheiro.reservado) }}</template><template v-if="l.dinheiro.preso != null"> · preso na reserva por entrega {{ fmtMoney(l.dinheiro.preso) }}</template></div>
@@ -702,13 +702,13 @@ onMounted(() => {
               </template>
               <tr v-if="faseSeguinte.length" class="border-b bg-muted/60 font-bold"><td class="px-2 py-1">{{ faseSeguinte.join(' · ') }}</td><td colspan="2" class="px-2 py-1 text-right font-normal text-muted-foreground">fase seguinte</td></tr>
               <tr class="bg-muted/40 font-bold">
-                <td class="px-2 py-1">Empresa <span class="font-normal text-muted-foreground">({{ dados.lojas.length }} loja{{ dados.lojas.length === 1 ? '' : 's' }})</span></td>
+                <td class="px-2 py-1">Empresa <span class="font-normal text-muted-foreground">({{ dados.lojas.length }} conta{{ dados.lojas.length === 1 ? '' : 's' }})</span></td>
                 <td class="whitespace-nowrap px-2 py-1 text-right tabular-nums text-emerald-700">{{ fmtMoney(naContaDe(dados.lojas)) }}</td>
                 <td class="whitespace-nowrap px-2 py-1 text-right tabular-nums text-amber-700">{{ fmtMoney(dados.empresa.dinheiro?.a_liberar) }}</td>
               </tr>
             </tbody>
           </table>
-          <div class="border-t px-3 py-1.5 text-[11px] text-muted-foreground">Na conta = último saldo do extrato, como a plataforma informou (a TikTok não guarda saldo: repassa pro banco em lotes, e o extrato que ela ainda não pagou aparece como "aguardando repasse"; na Amazon é o que já está liberado). A liberar = líquido previsto das vendas ainda não liberadas (na Amazon inclui o que está preso na reserva por entrega). Clique na loja abre os pedidos dela.</div>
+          <div class="border-t px-3 py-1.5 text-[11px] text-muted-foreground">Na conta = último saldo do extrato, como a plataforma informou (a TikTok não guarda saldo: repassa pro banco em lotes, e o extrato que ela ainda não pagou aparece como "aguardando repasse"; na Amazon é o que já está liberado). A liberar = líquido previsto das vendas ainda não liberadas (na Amazon inclui o que está preso na reserva por entrega). Clique no nome da conta abre os pedidos dela.</div>
         </div>
         </div>
       </div>
