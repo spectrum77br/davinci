@@ -87,6 +87,7 @@ ROUTE_AREAS = {
     "/api/erp-local/finance": "financeiro",
     "/api/erp-local/store-sales": "expedicao",
     "/api/erp-local/products/list": "cadastros",
+    "/api/erp-local/anuncios": "cadastros",
     "/api/erp-local/store-objects": "expedicao",
     "/api/erp-local/bling-objects": "expedicao",
     "/api/erp-local/invoices": "fiscal",

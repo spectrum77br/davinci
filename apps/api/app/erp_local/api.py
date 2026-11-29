@@ -610,15 +610,6 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
             erp.product(db, sku)
             return {"sku": sku, "rows": price_table.listings(db, sku)}
 
-    @app.get("/api/erp-local/listings")
-    def listings_overview(state: str = "", q: str = "", offset: int = 0, hidden: bool = False):
-        from app.erp_local import listings
-
-        with erp.connection() as db:
-            return listings.overview(
-                db, state=state, query=q[:100], offset=max(0, offset), hidden=hidden
-            )
-
     @app.post("/api/erp-local/listings/refresh")
     def listings_refresh():
         """Atualizar: read DaVinci's listings and products now, where the server can."""
@@ -691,6 +682,60 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
         from app.erp_local import product_actions
 
         return product_actions.bulk_price(erp, body, _actor(request))
+
+    @app.get("/api/erp-local/anuncios")
+    def anuncios_list(
+        q: str = Query("", max_length=120),
+        plataforma: str = Query("", max_length=200),
+        conta: str = Query("", max_length=4000),
+        equipe: str = Query("", max_length=20),
+        situacao: str = Query("", max_length=40),
+        estoque_anuncio: str = Query("", max_length=40),
+        virtual: str = Query("", max_length=20),
+        estoque_produto: str = Query("", max_length=40),
+        offset: int = Query(0, ge=0),
+        limit: int = Query(100, ge=1),
+        todas: int = Query(0, ge=0, le=1),
+    ):
+        """Produtos 2 › Anúncios (M-161/M-162): one row per listing variation, linked or not,
+        from DaVinci's copy. Read only; `todas=1` brings every filtered row (Excel)."""
+        from app.erp_local import listings
+
+        # Built here (not by FastAPI's encoder): with todas=1 it is every row of the tab.
+        return JSONResponse(
+            listings.anuncios(
+                erp,
+                q=q,
+                plataforma=plataforma,
+                conta=conta,
+                equipe=equipe,
+                situacao=situacao,
+                estoque_anuncio=estoque_anuncio,
+                virtual=virtual,
+                estoque_produto=estoque_produto,
+                offset=offset,
+                limit=limit,
+                todas=bool(todas),
+            )
+        )
+
+    @app.get("/api/erp-local/anuncios/produtos")
+    def anuncios_produtos(
+        q: str | None = Query(None, max_length=120),
+        chave_id: str = Query("", max_length=1000),
+    ):
+        """The products the "Vincular" menu offers (M-163), with the suggestion when only the
+        punctuation of the SKU differs. The link itself is DaVinci's route."""
+        from app.erp_local import listings
+
+        return listings.produtos_para_vincular(erp, q=q, chave_id=chave_id)
+
+    @app.get("/api/erp-local/produto-anuncio")
+    def produto_anuncio():
+        """Produtos 2 › Produto x Anúncio (M-164): every row at once; the screen filters."""
+        from app.erp_local import listings
+
+        return JSONResponse(listings.produto_anuncio(erp))
 
     @app.get("/api/erp-local/catalog/images")
     def catalog_image_library(

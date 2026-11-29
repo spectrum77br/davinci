@@ -1,32 +1,122 @@
-"""Every store listing inside Produtos, with its link to the catalog (Novos procedimentos 8).
+"""Produtos 2 › Anúncios (M-161/M-162) and Produto x Anúncio (M-164), from DaVinci's copy.
 
-The listings are DaVinci's (`reference_rows`, kind `links`). Each one gets a situation against the
-ERP catalog, which is what "Vincular" shows: linked, the listing's SKU differs from the product's,
-the product is not in the ERP, the product is inactive, or the store is archived. "Organizar" hides
-the invalid ones here only, never in a marketplace, in DaVinci or in Bling, and only for an
-administrator; hidden rows stay listed under "Ocultos" and can come back.
+The rows come from the copy (`reference_rows`): one per live link of an account that is not
+archived (Bling out), one more per variation DaVinci read at the store (`variacoes`, M-157) with no
+link on its key, and, while an account has no variation kept yet, its listings read in the last 30
+days with no live link (`sem_vinculo_lista`, stage (a) of M-161). Never the same key twice. Out:
+archived accounts, Bling, dead links and their variations, variations gone from the store
+(`sumiu_em`) with their links, TikTok drafts and failures.
+
+Situação has two values: "Sem vínculo" (no live link, or the product was excluded: the listing
+gets 0) and "Vinculado" (the rest: inactive, outside the ERP and SKU-different ones get stock).
+"Organizar" is gone: `listing_hidden` stays as it is, but hides nothing any more.
+
+Nothing here writes: links and the stock cap are DaVinci's, through its own routes. "Estoque
+produto" is the number of the Produtos list (core.available_total over LocalERP.balances).
 """
 
 import json
+import re
 import sqlite3
+import threading
+import unicodedata
+from collections import Counter, defaultdict
+from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo
 
-from app.erp_local.core import ERPError, text
+from app.erp_local.core import ERPError, available_total
 
 COMMANDS = {"product.listings.organize", "product.listings.show"}
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS listing_hidden (
  id TEXT PRIMARY KEY, reason TEXT NOT NULL, actor TEXT NOT NULL, created_at TEXT NOT NULL);
 """
-STATES = {
-    "linked": "Vinculado",
-    "sku_differs": "SKU do anúncio diferente",
-    "excluded": "Produto excluído no Bling",
-    "not_in_erp": "Produto fora do ERP",
-    "inactive": "Produto inativo",
-    "archived": "Loja arquivada",
+# The platforms of the Lojas table, with the names the owner asked for (M-161 item 4).
+PLATFORMS = {
+    "aliexpress": "AliExpress",
+    "amazon": "Amazon",
+    "carrefour": "Carrefour",
+    "magalu": "Magalu",
+    "ml": "Mercado Livre",
+    "netshoes": "Netshoes",
+    "shein": "Shein",
+    "shopee": "Shopee",
+    "temu": "Temu",
+    "tiktok": "TikTok",
 }
-INVALID = {"excluded", "not_in_erp", "inactive", "archived"}
-PAGE = 100
+LINKED, UNLINKED = "Vinculado", "Sem vínculo"
+SITUATIONS = {"vinculado": LINKED, "sem_vinculo": UNLINKED}
+TEAMS = ["1", "2", "3"]
+DRAFTS = {"DRAFT", "FAILED"}
+PAGE, PAGE_MAX = 100, 500
+STALE = timedelta(hours=2)
+ZONE = ZoneInfo("America/Sao_Paulo")
+# A Shopee link made before the model went to its own column: "item_model".
+LEGACY_SHOPEE = re.compile(r"^(\d+)_(\d+)$")
+# The sale lots (stock_families.SALE_LOTS): .cd, .us and numbers (.20, .110, .2l) are not lots.
+SALE_LOTS = ("ci", "pi", "ra", "sa", "sp")
+KINDS = (
+    "products",
+    "integrations",
+    "teams",
+    "links",
+    "variacoes",
+    "desfeitos",
+    "sem_vinculo_lista",
+)
+
+_cache, _lock = {}, threading.Lock()
+
+
+def _az(value):
+    """A–Z key: accents and case do not count."""
+    text = unicodedata.normalize("NFKD", str(value or ""))
+    return "".join(c for c in text if not unicodedata.combining(c)).casefold()
+
+
+def _plain(value):
+    """The SKU without punctuation, spaces or case (dg088-ci-a001-ci = dg088.ci+a001.ci)."""
+    return re.sub(r"[\W_]+", "", str(value or "").casefold())
+
+
+def _number(value):
+    if value is None:
+        return None
+    return int(value) if value == value.to_integral_value() else float(value)
+
+
+def sku_base(sku):
+    """Produto x Anúncio: each piece of the SKU without its sale lot (dg116.ci → dg116,
+    dg088.sp+a001.sp → dg088+a001). Kits keep the "+": a kit is a row of its own."""
+    pieces = []
+    for piece in str(sku or "").strip().casefold().split("+"):
+        piece = piece.strip()
+        head, dot, lot = piece.rpartition(".")
+        pieces.append(head if dot and head and lot in SALE_LOTS else piece)
+    return "+".join(p for p in pieces if p)
+
+
+def link_key(link):
+    """The key a link is on, as listing_variations keeps it: Shopee without a model is "0" and a
+    legacy "item_model" link is (item, model)."""
+    platform = str(link.get("platform") or "")
+    external = str(link.get("external_id") or "")
+    variation = link.get("variation_id")
+    variation = "" if variation is None else str(variation)
+    if platform == "shopee" and not variation:
+        legacy = LEGACY_SHOPEE.match(external)
+        external, variation = legacy.groups() if legacy else (external, "0")
+    return (str(link.get("integration_id") or ""), platform, external, variation)
+
+
+def stored_key(row):
+    variation = row.get("variation_id")
+    return (
+        str(row.get("integration_id") or ""),
+        str(row.get("platform") or ""),
+        str(row.get("external_id") or ""),
+        "" if variation is None else str(variation),
+    )
 
 
 def _rows(db, kind):
@@ -36,119 +126,624 @@ def _rows(db, kind):
     ]
 
 
-def _catalog(db):
-    status = {}
-    for row in db.execute("SELECT sku FROM products"):
-        status[row[0].lower()] = "active"
-    for row in db.execute("SELECT sku,data FROM product_details"):
-        status[row[0].lower()] = json.loads(row[1]).get("status") or "active"
-    return status
+def _copy(db):
+    try:
+        meta = db.execute("SELECT data FROM reference_meta WHERE id=1").fetchone()
+    except sqlite3.OperationalError:
+        meta = None
+    try:
+        data = {kind: _rows(db, kind) for kind in KINDS}
+    except sqlite3.OperationalError:
+        data = {kind: [] for kind in KINDS}
+    return {"meta": json.loads(meta[0]) if meta else None, **data}
 
 
-def classify(db):
+def _digest(db):
     try:
-        products = {p["id"]: p for p in _rows(db, "products")}
-        stores = {i["id"]: i for i in _rows(db, "integrations")}
-        links = _rows(db, "links")
+        row = db.execute("SELECT data FROM reference_meta WHERE id=1").fetchone()
     except sqlite3.OperationalError:
-        return []
-    try:
-        hidden = {r[0]: r[1] for r in db.execute("SELECT id,reason FROM listing_hidden")}
-    except sqlite3.OperationalError:
-        hidden = {}
-    catalog = _catalog(db)
-    out = []
-    for link in links:
-        if link.get("platform") == "bling":
-            # DaVinci's link of a product to Bling itself, not a store listing.
-            continue
-        product = products.get(link.get("product_id")) or {}
-        sku = str(product.get("sku") or "").strip()
-        store = stores.get(link.get("integration_id")) or {}
-        listing_sku = str(link.get("external_sku") or "").strip()
-        if store.get("archived_at"):
-            state = "archived"
-        elif str(product.get("situacao") or "").upper() == "E":
-            # The listing still points to a product excluded in Bling (5.472 of them on 12/11/2026,
-            # many with stock on the store): nothing to link it to until it is linked again.
-            state = "excluded"
-        elif sku.lower() not in catalog:
-            state = "not_in_erp"
-        elif catalog[sku.lower()] != "active":
-            state = "inactive"
-        elif listing_sku and listing_sku.lower() != sku.lower():
-            state = "sku_differs"
-        else:
-            state = "linked"
-        out.append(
-            {
-                "id": link["id"],
-                "channel": link.get("platform"),
-                "store": store.get("name") or "",
-                "listing": link.get("external_id"),
-                "variation": link.get("variation_id") or "",
-                "listing_sku": listing_sku,
-                "sku": sku,
-                "title": link.get("listing_title") or "",
-                "stock": link.get("stock"),
-                "price": link.get("price"),
-                "state": state,
-                "hidden": link["id"] in hidden,
-            }
-        )
+        return None
+    return json.loads(row[0]).get("digest") if row else None
+
+
+def catalog_version(db):
+    """Changes whenever a command ran (stock, situation, names) or the catalog grew."""
+    seq = db.execute("SELECT max(seq) FROM events").fetchone()[0]
+    count = db.execute("SELECT count(*) FROM products").fetchone()[0]
+    moved = db.execute("SELECT max(id) FROM movements").fetchone()[0]
+    return (seq, count, moved)
+
+
+def erp_stock(erp, db):
+    """Estoque of every ERP product, by lower-case SKU: the same number the Produtos list shows
+    (LocalERP.balances + core.available_total; None = unknown, a service or no deposit)."""
+    from app.erp_local import deposits as depots
+
+    counted = depots.snapshot(db)
+    out = {}
+    for row in db.execute("SELECT sku,kind,components FROM products"):
+        product = {
+            "sku": row["sku"],
+            "kind": row["kind"],
+            "components": json.loads(row["components"]),
+        }
+        out[row["sku"].casefold()] = _number(available_total(erp.balances(db, product, counted)))
     return out
 
 
-def overview(db, *, state="", query="", offset=0, hidden=False):
-    rows = classify(db)
-    counts = dict.fromkeys(STATES, 0)
-    for r in rows:
-        if not r["hidden"]:
-            counts[r["state"]] += 1
-    counts["hidden"] = sum(1 for r in rows if r["hidden"])
-    wanted = [r for r in rows if r["hidden"] == hidden and (not state or r["state"] == state)]
-    if query:
-        needle = query.strip().lower()
-        wanted = [
-            r
-            for r in wanted
-            if needle
-            in " ".join(
-                str(r[k] or "") for k in ("listing", "listing_sku", "sku", "title", "store")
-            ).lower()
+def _accounts(integrations, teams):
+    out = {}
+    for i in integrations:
+        platform = str(i.get("platform") or "")
+        if platform == "bling" or i.get("archived_at") or platform not in PLATFORMS:
+            continue
+        out[str(i["id"])] = {
+            "integration_id": str(i["id"]),
+            "conta": str(i.get("name") or "").strip(),
+            "plataforma": platform,
+            "plataforma_nome": PLATFORMS[platform],
+            "equipe": teams.get(str(i["id"])),
+        }
+    return out
+
+
+def _gone(variation):
+    return bool(variation.get("sumiu_em")) or (
+        str(variation.get("status_loja") or "").upper() in DRAFTS
+    )
+
+
+def _row(account, key, chave, **fields):
+    row = {
+        "chave_id": "|".join(key),
+        "chave": chave,
+        "plataforma": account["plataforma"],
+        "plataforma_nome": account["plataforma_nome"],
+        "integration_id": account["integration_id"],
+        "conta": account["conta"],
+        "equipe": account["equipe"],
+        "anuncio": key[2],
+        "variacao": key[3],
+        "nome_anuncio": "",
+        "sku_anuncio": "",
+        "produto_id": None,
+        "produto_sku": None,
+        "produto_nome": None,
+        "produto_situacao": None,
+        "estoque_anuncio": None,
+        "estoque_fonte": "lido",
+        "last_sync_status": None,
+        "last_sync_at": None,
+        "estoque_produto": None,
+        "situacao": UNLINKED,
+        "link_id": None,
+        "origem": None,
+        "antes_sku": None,
+        "sku_diferente": False,
+        "virtual_ligado": False,
+        "virtual": None,
+        "desfeito_a_mao": False,
+        "variacoes_nao_lidas": False,
+        "status_loja": None,
+    }
+    row.update(fields)
+    if account["plataforma"] == "shopee" and row["variacao"] == "0":
+        row["variacao"] = ""  # Shopee without a model: no variation to show
+    return row
+
+
+def _excluded_sku(product):
+    if product and str(product.get("situacao") or "").upper() == "E":
+        return product.get("sku")
+    return None
+
+
+def build(copy):
+    """Every row of the Anúncios tab, A–Z by Plataforma, Conta and Nome do anúncio (then
+    anúncio, variação and key, so pages never move). Estoque produto is filled per request."""
+    products = {p["id"]: p for p in copy["products"]}
+    teams = {str(t["id"]): t["team"] for t in copy["teams"]}
+    accounts = _accounts(copy["integrations"], teams)
+    variations = {stored_key(v): v for v in copy["variacoes"]}
+    unread = {
+        stored_key(v)[:3]
+        for v in copy["variacoes"]
+        if v.get("variacoes_nao_lidas") and v.get("platform") == "shopee"
+    }
+    undone = {stored_key(d): d for d in copy["desfeitos"]}
+    dead = {link_key(link) for link in copy["links"] if link.get("morto_desde")}
+    rows, seen = [], set()
+    for link in copy["links"]:
+        account = accounts.get(str(link.get("integration_id") or ""))
+        if link.get("morto_desde") or not account or link.get("platform") == "bling":
+            continue
+        key = link_key(link)
+        if key in seen:
+            continue
+        seen.add(key)
+        variation = variations.get(key)
+        if variation and _gone(variation):
+            continue
+        product = products.get(link.get("product_id"))
+        manual = link.get("origem") == "manual"
+        amazon = account["plataforma"] == "amazon"
+        listing_sku = (
+            (variation or {}).get("sku_loja")
+            or (link.get("external_id") if amazon else link.get("external_sku"))
+            or ""
+        )
+        product_sku = (product or {}).get("sku")
+        linked = bool(product) and str(product.get("situacao") or "").upper() != "E"
+        before = _excluded_sku(product)
+        if manual and not before:
+            before = _excluded_sku(products.get(link.get("auto_anterior_product_id")))
+        rows.append(
+            _row(
+                account,
+                key,
+                {
+                    "integration_id": key[0],
+                    "external_id": link.get("external_id"),
+                    "variation_id": link.get("variation_id"),
+                },
+                anuncio=(link.get("variation_id") or "") if amazon else key[2],
+                variacao="" if amazon else key[3],
+                nome_anuncio=(variation or {}).get("titulo") or link.get("listing_title") or "",
+                sku_anuncio=listing_sku,
+                produto_id=(product or {}).get("id"),
+                produto_sku=product_sku,
+                produto_nome=(product or {}).get("name"),
+                produto_situacao=(product or {}).get("situacao"),
+                estoque_anuncio=link.get("stock"),
+                estoque_fonte="enviado",
+                last_sync_status=link.get("last_sync_status"),
+                last_sync_at=link.get("last_sync_at"),
+                situacao=LINKED if linked else UNLINKED,
+                link_id=link.get("id"),
+                origem=link.get("origem"),
+                antes_sku=before,
+                sku_diferente=bool(
+                    linked
+                    and not manual
+                    and listing_sku
+                    and product_sku
+                    and listing_sku.strip().casefold() != product_sku.strip().casefold()
+                ),
+                virtual_ligado=bool(link.get("estoque_virtual_ligado")),
+                virtual=link.get("estoque_virtual"),
+                variacoes_nao_lidas=bool((variation or {}).get("variacoes_nao_lidas"))
+                or key[:3] in unread,
+                status_loja=(variation or {}).get("status_loja"),
+            )
+        )
+    for variation in copy["variacoes"]:
+        account = accounts.get(str(variation.get("integration_id") or ""))
+        key = stored_key(variation)
+        if not account or key in seen or key in dead or _gone(variation):
+            continue
+        seen.add(key)
+        amazon = account["plataforma"] == "amazon"
+        undo = undone.get(key)
+        rows.append(
+            _row(
+                account,
+                key,
+                {
+                    "integration_id": key[0],
+                    "external_id": variation.get("external_id"),
+                    "variation_id": variation.get("variation_id"),
+                },
+                anuncio=(variation.get("asin") or variation.get("variation_id") or "")
+                if amazon
+                else key[2],
+                variacao="" if amazon else key[3],
+                nome_anuncio=variation.get("titulo") or "",
+                sku_anuncio=variation.get("sku_loja")
+                or (variation.get("external_id") if amazon else "")
+                or "",
+                estoque_anuncio=variation.get("estoque_loja"),
+                antes_sku=_excluded_sku(products.get((undo or {}).get("auto_anterior_product_id"))),
+                desfeito_a_mao=undo is not None,
+                variacoes_nao_lidas=bool(variation.get("variacoes_nao_lidas")),
+                status_loja=variation.get("status_loja"),
+            )
+        )
+    dead_listings = {key[:3] for key in dead}
+    read_by_variation = {str(v.get("integration_id") or "") for v in copy["variacoes"]}
+    for listing in copy["sem_vinculo_lista"]:
+        account = accounts.get(str(listing.get("integration_id") or ""))
+        key = (*stored_key(listing)[:3], "")
+        if (
+            not account
+            or account["integration_id"] in read_by_variation
+            or key in seen
+            or key[:3] in dead_listings
+        ):
+            # Stage (a) only while the account has no variation kept; a listing whose links died
+            # is out with them ("vínculos mortos e suas variações").
+            continue
+        seen.add(key)
+        undo = undone.get(key)
+        rows.append(
+            _row(
+                account,
+                key,
+                {
+                    "integration_id": key[0],
+                    "external_id": listing.get("external_id"),
+                    "variation_id": None,
+                },
+                nome_anuncio=listing.get("title") or "",
+                sku_anuncio=listing.get("sku") or "",
+                estoque_anuncio=listing.get("stock"),
+                antes_sku=_excluded_sku(products.get((undo or {}).get("auto_anterior_product_id"))),
+                desfeito_a_mao=undo is not None,
+                # Shopee before the account's first reading by variation: not read yet (M-157).
+                variacoes_nao_lidas=account["plataforma"] == "shopee",
+                status_loja=listing.get("status"),
+            )
+        )
+    rows.sort(
+        key=lambda r: (
+            _az(r["plataforma_nome"]),
+            _az(r["conta"]),
+            _az(r["nome_anuncio"]),
+            str(r["anuncio"]),
+            str(r["variacao"]),
+            r["chave_id"],
+        )
+    )
+    search = [
+        " ".join(
+            str(r[k] or "")
+            for k in ("anuncio", "variacao", "sku_anuncio", "produto_sku", "nome_anuncio")
+        ).casefold()
+        + " "
+        + str(r["produto_nome"] or "").casefold()
+        + " "
+        + str(r["chave"]["external_id"] or "").casefold()
+        for r in rows
+    ]
+    by_key = {r["chave_id"]: r for r in rows}
+    return {"rows": rows, "search": search, "accounts": accounts, "by_key": by_key}
+
+
+def _copy_note(meta):
+    if not meta:
+        return {
+            "captured_at": None,
+            "links_total": None,
+            "links_copiados": 0,
+            "variacoes_total": None,
+            "variacoes_copiadas": 0,
+            "aviso": "Ainda não chegou a cópia do DaVinci: os anúncios aparecem quando ela chegar.",
+        }
+    coverage, counts = meta.get("coverage") or {}, meta.get("counts") or {}
+    note = {
+        "captured_at": meta.get("captured_at"),
+        "links_total": coverage.get("links_total"),
+        "links_copiados": counts.get("links", 0),
+        "variacoes_total": coverage.get("variacoes_total"),
+        "variacoes_copiadas": counts.get("variacoes", 0),
+    }
+    warnings = []
+    for total, copied, name in (
+        (note["links_total"], note["links_copiados"], "vínculos"),
+        (note["variacoes_total"], note["variacoes_copiadas"], "variações"),
+    ):
+        if total is not None and copied < total:
+            amount = f"{copied:,} de {total:,}".replace(",", ".")
+            warnings.append(f"A cópia do DaVinci veio cortada: {amount} {name}.")
+    if "variacoes_total" not in coverage:
+        warnings.append(
+            "A cópia do DaVinci ainda é a de antes (sem as variações); a próxima leitura traz tudo."
+        )
+    try:
+        taken = datetime.fromisoformat(str(meta.get("captured_at")).replace("Z", "+00:00"))
+        if datetime.now(UTC) - taken > STALE:
+            warnings.append(
+                f"A cópia do DaVinci é de {taken.astimezone(ZONE):%d/%m %H:%M}; "
+                "a lista pode estar atrasada."
+            )
+    except (TypeError, ValueError):
+        pass
+    note["aviso"] = " ".join(warnings) or None
+    return note
+
+
+def view(erp):
+    """The rows (refreshed when the copy changes) and the ERP stock and catalog (refreshed when
+    the ERP changes), kept between requests."""
+    with erp.connection() as db:
+        digest, version = _digest(db), catalog_version(db)
+    key = str(erp.database)
+    with _lock:
+        cached = _cache.get(key) or {}
+        if digest is None or cached.get("digest") != digest or "built" not in cached:
+            # A new copy (no digest: rows written without ReferenceStore, never kept).
+            with erp.connection() as db:
+                copy = _copy(db)
+            cached = {"digest": digest, "built": build(copy), "meta": copy["meta"]}
+            cached["copy_products"] = copy["products"]
+            _cache[key] = cached
+        if cached.get("version") != version or "stock" not in cached:
+            with erp.connection() as db:
+                db.execute("BEGIN")
+                cached["stock"] = erp_stock(erp, db)
+                cached["catalog"] = _catalog(db)
+            cached["version"] = version
+            cached.pop("pxa", None)
+            cached.pop("choices", None)
+        return cached
+
+
+def _catalog(db):
+    """The ERP catalog for Produto x Anúncio and the Vincular menu: name, kind, status and the
+    category name of each product."""
+    from app.erp_local import product_details
+
+    try:
+        names = {
+            r[0]: r[1]
+            for r in db.execute(
+                "SELECT p.sku,c.name FROM own_product_categories p "
+                "JOIN own_categories c ON c.id=p.category_id"
+            )
+        }
+    except sqlite3.OperationalError:
+        names = {}
+    return [
+        {
+            "sku": r["sku"],
+            "name": r["name"],
+            "kind": r["kind"],
+            "status": product_details.details(db, r["sku"])["status"],
+            "category": names.get(r["sku"]) or "",
+        }
+        for r in db.execute("SELECT sku,name,kind FROM products ORDER BY sku")
+    ]
+
+
+def _choices(raw):
+    return {p.strip().casefold() for p in str(raw or "").split(",") if p.strip()}
+
+
+def _sign(value):
+    if value is None or value == 0:
+        return "zerado"
+    return "negativo" if value < 0 else "positivo"
+
+
+def _accounts_view(accounts, plataformas, contas, equipes):
+    visible = [
+        a
+        for a in accounts.values()
+        if (not plataformas or a["plataforma"] in plataformas)
+        and (not contas or a["conta"].casefold() in contas)
+        and (not equipes or (a["equipe"] or "") in equipes)
+    ]
+    return sorted(visible, key=lambda a: (_az(a["plataforma_nome"]), _az(a["conta"])))
+
+
+def _platforms(accounts):
+    per = Counter(a["plataforma"] for a in accounts.values())
+    return [
+        {"id": pid, "nome": name, "contas": per.get(pid, 0)}
+        for pid, name in sorted(PLATFORMS.items(), key=lambda p: _az(p[1]))
+    ]
+
+
+def _names(accounts):
+    grouped = defaultdict(list)
+    for a in accounts.values():
+        grouped[a["conta"].casefold()].append(a)
+    out = []
+    for group in grouped.values():
+        spelled = Counter(a["conta"] for a in group)
+        name = min(spelled, key=lambda n: (-spelled[n], n))
+        out.append(
+            {
+                "nome": name,
+                "integration_ids": sorted(a["integration_id"] for a in group),
+                "plataformas": sorted({a["plataforma"] for a in group}),
+            }
+        )
+    return sorted(out, key=lambda c: (_az(c["nome"]), c["nome"]))
+
+
+def anuncios(
+    erp,
+    *,
+    q="",
+    plataforma="",
+    conta="",
+    equipe="",
+    situacao="",
+    estoque_anuncio="",
+    virtual="",
+    estoque_produto="",
+    offset=0,
+    limit=PAGE,
+    todas=False,
+):
+    """GET /api/erp-local/anuncios: one page of the tab (or every filtered row, for the Excel)."""
+    cached = view(erp)
+    built, stock = cached["built"], cached["stock"]
+    plataformas, contas, equipes = _choices(plataforma), _choices(conta), _choices(equipe)
+    situations = {SITUATIONS[s] for s in _choices(situacao) if s in SITUATIONS}
+    listing_signs, product_signs = _choices(estoque_anuncio), _choices(estoque_produto)
+    virtuals = _choices(virtual)
+    needle = str(q or "").strip().casefold()
+    visible = _accounts_view(built["accounts"], plataformas, contas, equipes)
+    allowed = {a["integration_id"] for a in visible}
+
+    def product_stock(row):
+        return stock.get(str(row["produto_sku"]).casefold()) if row["produto_sku"] else None
+
+    matched = []
+    for row, text in zip(built["rows"], built["search"], strict=True):
+        if row["integration_id"] not in allowed or (needle and needle not in text):
+            continue
+        if (situacao and row["situacao"] not in situations) or (
+            listing_signs and _sign(row["estoque_anuncio"]) not in listing_signs
+        ):
+            continue
+        if virtuals and ("com" if row["virtual_ligado"] else "sem") not in virtuals:
+            continue
+        if product_signs and _sign(product_stock(row)) not in product_signs:
+            continue
+        matched.append(row)
+    offset = max(0, int(offset or 0))
+    limit = max(1, min(PAGE_MAX, int(limit or PAGE)))
+    page = matched if todas else matched[offset : offset + limit]
+    return {
+        "rows": [{**row, "estoque_produto": product_stock(row)} for row in page],
+        "total": len(matched),
+        "offset": 0 if todas else offset,
+        "limit": len(matched) if todas else limit,
+        "plataformas": _platforms(built["accounts"]),
+        "contas": _names(built["accounts"]),
+        "equipes": list(TEAMS),
+        "contas_visiveis": visible,
+        "copia": _copy_note(cached["meta"]),
+    }
+
+
+def _active_choices(cached):
+    """Products the Vincular menu offers: active in the ERP and active in DaVinci's copy (the
+    route refuses any other), with DaVinci's id. A–Z by SKU."""
+    if "choices" not in cached:
+        ids = {}
+        for p in cached["copy_products"]:
+            if str(p.get("situacao") or "").upper() == "A" and p.get("sku"):
+                ids.setdefault(str(p["sku"]).strip().casefold(), p["id"])
+        items = [
+            {"id": ids[p["sku"].casefold()], "sku": p["sku"], "nome": p["name"]}
+            for p in cached["catalog"]
+            if p["status"] == "active" and p["sku"].casefold() in ids
         ]
-    wanted.sort(key=lambda r: (r["state"] == "linked", r["store"], str(r["listing"])))
-    return {"counts": counts, "total": len(wanted), "rows": wanted[offset : offset + PAGE]}
+        items.sort(key=lambda p: (_az(p["sku"]), p["sku"]))
+        plain = defaultdict(list)
+        for item in items:
+            plain[_plain(item["sku"])].append(item)
+        search = [(item["sku"].casefold(), _az(item["nome"])) for item in items]
+        cached["choices"] = (items, plain, search)
+    return cached["choices"]
+
+
+def _first_piece(sku):
+    return re.split(r"[.\-+\s]", str(sku or "").strip(), maxsplit=1)[0]
+
+
+def produtos_para_vincular(erp, *, q=None, chave_id="", limit=50):
+    """GET /api/erp-local/anuncios/produtos: the menu "Vincular a um produto" (M-163). Without
+    `q`, the search starts from `busca_inicial`."""
+    cached = view(erp)
+    items, plain, search = _active_choices(cached)
+    row = cached["built"]["by_key"].get(chave_id)
+    suggestion = None
+    if row and row["situacao"] == UNLINKED:
+        targets = {_plain(row["sku_anuncio"])}
+        if row["plataforma"] == "magalu":
+            targets.add(_plain(row["anuncio"]))
+        found = {i["id"]: i for t in targets if t for i in plain.get(t, [])}
+        if len(found) == 1:
+            suggestion = dict(next(iter(found.values())))
+    if row and row["situacao"] == LINKED:
+        start = row["produto_sku"] or ""
+    elif suggestion:
+        start = suggestion["sku"]
+    else:
+        start = _first_piece(row["sku_anuncio"]) if row else ""
+    needle = (start if q is None else str(q)).strip().casefold()
+    name_needle = _az(needle)
+    matched = [
+        item
+        for item, (sku, name) in zip(items, search, strict=True)
+        if not needle or needle in sku or name_needle in name
+    ]
+    shown = matched[:limit]
+    return {
+        "itens": [dict(i) for i in shown],
+        "mostrando": len(shown),
+        "total": len(matched),
+        "sugestao": suggestion,
+        "busca_inicial": start,
+    }
+
+
+def produto_anuncio(erp):
+    """GET /api/erp-local/produto-anuncio (M-164): one row per product without its sale lot."""
+    cached = view(erp)
+    if "pxa" in cached:
+        return cached["pxa"]
+    stock, built = cached["stock"], cached["built"]
+    excluded_in_copy = defaultdict(set)
+    for p in cached["copy_products"]:
+        excluded_in_copy[str(p.get("sku") or "").strip().casefold()].add(
+            str(p.get("situacao") or "").upper()
+        )
+    groups = defaultdict(list)
+    for p in cached["catalog"]:
+        if p["kind"] != "service":
+            groups[sku_base(p["sku"])].append(p)
+    lines = {}
+    for base, members in groups.items():
+        active = sorted((m for m in members if m["status"] == "active"), key=lambda m: m["sku"])
+        if not base or not active:
+            continue
+        kept = [
+            m
+            for m in members
+            if m["status"] != "deleted"
+            and excluded_in_copy.get(m["sku"].casefold(), {"A"}) != {"E"}
+        ]
+        known = [stock.get(m["sku"].casefold()) for m in kept]
+        known = [v for v in known if v is not None]
+        lines[base] = {
+            "base": base,
+            "nome": active[0]["name"],
+            "lotes": sorted(m["sku"] for m in kept),
+            "categoria": active[0]["category"],
+            "estoque": sum(known) if known else None,
+            "contas": {},
+        }
+    listed = defaultdict(list)
+    for row in built["rows"]:
+        if row["situacao"] == LINKED and row["produto_sku"]:
+            line = lines.get(sku_base(row["produto_sku"]))
+            if line:
+                listed[(line["base"], row["integration_id"])].append(row)
+    for (base, integration_id), rows in listed.items():
+        line = lines[base]
+        every = all(r["virtual_ligado"] and r["virtual"] is not None for r in rows)
+        number = line["estoque"]
+        if every and number is not None:
+            number = min(max(r["virtual"] for r in rows), number)
+        line["contas"][integration_id] = {
+            "numero": number,
+            "anuncios": len(rows),
+            "todos_virtual": every,
+        }
+    accounts = sorted(
+        built["accounts"].values(), key=lambda a: (_az(a["plataforma_nome"]), _az(a["conta"]))
+    )
+    cached["pxa"] = {
+        "plataformas": [{"id": p["id"], "nome": p["nome"]} for p in _platforms({})],
+        "contas": [
+            {k: a[k] for k in ("integration_id", "conta", "plataforma", "equipe")} for a in accounts
+        ],
+        "rows": sorted(lines.values(), key=lambda r: (_az(r["nome"]), r["base"])),
+        "copia": _copy_note(cached["meta"]),
+    }
+    return cached["pxa"]
 
 
 def apply(erp, db, key, kind, p):
-    from app.erp_local import access
-
-    actor = db.execute("SELECT actor FROM events WHERE operation_key=?", (key,)).fetchone()
-    person = access.who(db, actor[0] if actor else "") or {}
-    if access.enforced() and not person.get("admin"):
-        raise ERPError("listings_admin", "Só um administrador organiza os anúncios.", 403)
-    db.executescript(SCHEMA)
-    if kind == "product.listings.show":
-        if not isinstance(p, dict) or set(p) != {"ids"} or not isinstance(p["ids"], list):
-            raise ERPError("listings_fields", "Informe os anúncios que voltam à lista.")
-        shown = 0
-        for identifier in p["ids"][:5000]:
-            shown += db.execute(
-                "DELETE FROM listing_hidden WHERE id=?", (text(identifier, "anúncio"),)
-            ).rowcount
-        return {"shown": shown, "external_writes": False}
-    if not isinstance(p, dict) or set(p) != {"states"} or not isinstance(p["states"], list):
-        raise ERPError("listings_fields", "Escolha quais anúncios inválidos ocultar.")
-    states = set(p["states"])
-    if not states or states - INVALID:
-        raise ERPError("listings_fields", "Só anúncios inválidos podem ser ocultados.")
-    hidden = 0
-    for row in classify(db):
-        if row["state"] in states and not row["hidden"]:
-            db.execute(
-                "INSERT INTO listing_hidden VALUES (?,?,?,?)",
-                (row["id"], row["state"], actor[0] if actor else "ERP", erp.now()),
-            )
-            hidden += 1
-    return {"hidden": hidden, "external_writes": False}
+    """The Organizar button left the tab (M-161/M-162): nothing is hidden any more, and the rows
+    already in listing_hidden stay as they are. The commands stay known only to refuse them."""
+    raise ERPError(
+        "listings_organize_gone",
+        "O Organizar saiu da aba Anúncios: nenhum anúncio é ocultado e nada foi alterado.",
+        409,
+    )
