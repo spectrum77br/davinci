@@ -581,13 +581,26 @@ function anuLinkedFields(row,v){
   desfeito_a_mao:false,antes_sku:v.produto_situacao==='E'?sku:null,estoque_produto:sku?anuProductStock(sku):null};
 }
 const anuNotes=r=>[...new Set([r?.aviso,...(Array.isArray(r?.avisos)?r.avisos:[])].filter(Boolean).map(String))];
+// Cada gravação envia o estoque na hora (EnvioOut da rota): fora o "ok", a mensagem diz que o número não
+// foi para a loja agora, e com o detalhe do DaVinci. "falhou" (o vínculo ficou gravado, o envio deu
+// exceção) e erro de envio aparecem como erro.
+const ANU_ENVIO={skipped:'o envio foi pulado',retryable:'o envio deu erro e vai ser tentado de novo',fatal:'o envio deu erro',
+ requires_review:'o envio está esperando revisão',pending:'o envio ainda não saiu',nao_enviado:'o envio não passou por este anúncio'};
+function anuEnvioNote(envio){
+ const status=String(envio?.status||'');if(!status||status==='ok')return null;
+ const detalhe=String(envio.detalhe||'').trim().replace(/\.+$/,'');
+ if(status==='falhou')return {texto:`${detalhe||'O vínculo foi gravado, mas o envio do estoque falhou'}.`,erro:true};
+ const porque=ANU_ENVIO[status]||`o envio voltou com "${status}"`,extra=detalhe&&status!=='nao_enviado'?` (${detalhe})`:'';
+ return {texto:`O estoque não foi enviado à loja agora: ${porque}${extra}.`,erro:status==='retryable'||status==='fatal'};
+}
 async function anuLink(row,item,{focus=false}={}){
  anuBusy.set(row.chave_id,'sku');anuRender();
  try{
   const k=row.chave,r=await davinciPost('/api/vinculos/manual',{integration_id:k.integration_id,external_id:k.external_id,variation_id:anuVariation(k.variation_id),product_id:item.id});
   const v=r.vinculo||{};
   anuOverlaySet(row,anuLinkedFields(row,v),v.updated_at||v.origem_em);
-  message([`Vinculado a ${v.produto_sku||item.sku}${v.origem==='manual'?' (manual)':''}.`,...anuNotes(r)].join(' '));
+  const envio=anuEnvioNote(r.envio);
+  message([`Vinculado a ${v.produto_sku||item.sku}${v.origem==='manual'?' (manual)':''}.`,...anuNotes(r),...(envio?[envio.texto]:[])].join(' '),!!envio?.erro);
  }catch(e){message(e?.message||'O DaVinci não aceitou agora. Tente de novo.',true);}
  finally{anuBusy.delete(row.chave_id);if(anuOnTab()){anuRender();if(focus)anuRefocus(anuAnchor(row.chave_id,'vincular'));}}
 }
@@ -601,7 +614,8 @@ async function anuUnlink(row,{focus=false}={}){
   campos.situacao=r.situacao||campos.situacao;campos.desfeito_a_mao=!!r.desfeito_a_mao;
   anuOverlaySet(row,campos,v?.updated_at);
   const head=r.acao==='ja_sem_vinculo'?'Este anúncio já estava sem vínculo.':r.acao==='voltou_ao_excluido'?`Vínculo desfeito: o anúncio voltou a ${v?.produto_sku||'o produto excluído'} (produto excluído) e recebe 0.`:'Vínculo desfeito.';
-  message([head,...(r.desfeito_a_mao?['Para voltar, marque o produto de novo.']:[]),...anuNotes(r)].join(' '));
+  const envio=anuEnvioNote(r.envio);
+  message([head,...(r.desfeito_a_mao?['Para voltar, marque o produto de novo.']:[]),...anuNotes(r),...(envio?[envio.texto]:[])].join(' '),!!envio?.erro);
  }catch(e){message(e?.message||'O DaVinci não aceitou agora. Tente de novo.',true);}
  finally{anuBusy.delete(row.chave_id);if(anuOnTab()){anuRender();if(focus)anuRefocus(anuAnchor(row.chave_id,'vincular'));}}
 }

@@ -665,3 +665,43 @@ test('M-162: the table is exactly as wide as the visible columns, so the px of t
  assert.equal(table().style.width,'');
  assert.match(table().textContent,/Marque ao menos uma coluna no Layout\./);
 });
+
+// Revisão da leva (29/11): cada gravação envia o estoque na hora; quando o envio não sai (EnvioOut com
+// status que não é "ok"), a mensagem diz isso, com o detalhe do DaVinci, e não só "Vinculado a …".
+test('M-163: Vincular and Desfazer say when the stock was not sent to the store (the envio of the route)',async()=>{
+ const e=await setup(),d=e.d,w=e.w;await e.listings();
+ const notice=d.getElementById('notice'),pop=()=>d.querySelector('[data-lst-pop=vincular]');
+ const vinculo={id:'L9',product_id:'p-kit',integration_id:'i-mg-vr',external_id:'dg088-ci-a001-ci',variation_id:null,stock:0,last_sync_status:'fatal',last_sync_at:'2026-11-29T13:00:00Z',origem:'manual',produto_sku:'dg088.ci+a001.ci',produto_nome:'Kit DG088 + A001',produto_situacao:'A',situacao:'Vinculado',external_sku:'dg088.ci+a001.ci',updated_at:'2026-11-29T13:00:00Z'};
+ const vincular=async envio=>{
+  e.f.vincularResp=[200,{acao:'criado',vinculo,envio,aviso:null,avisos:[]}];
+  e.cell('dg088-ci-a001-ci','SKU do produto').querySelector('[data-lst-vincular]').click();await settle(10);
+  const item=pop().querySelector('[data-lst-vinc-item="p-kit"]');
+  e.change(item,!item.checked);await settle(10);
+ };
+ // "falhou": o vínculo ficou gravado, o envio deu exceção → erro, com o detalhe.
+ await vincular({job_id:'J9',status:'falhou',error_code:'envio_falhou',detalhe:'O vínculo foi gravado, mas o envio do estoque falhou: timeout',enviado:null});
+ assert.equal(e.posts('/api/vinculos/manual').length,1);
+ assert.equal(e.notice(),'Vinculado a dg088.ci+a001.ci (manual). O vínculo foi gravado, mas o envio do estoque falhou: timeout.');
+ assert.ok(notice.classList.contains('error'));
+ assert.equal(e.text('dg088-ci-a001-ci','Situação'),'Vinculado','a linha muda: o vínculo está gravado');
+ // Pulado: aviso comum, com o motivo do DaVinci (a cópia nova traz a linha de volta a "Sem vínculo").
+ e.f.captured='2099-01-01T00:00:00Z';e.w.__anuTeste.reler();await settle();
+ assert.equal(e.text('dg088-ci-a001-ci','SKU do produto'),'Vincular');
+ await vincular({job_id:'J10',status:'skipped',error_code:'vacation_mode',detalhe:'modo férias ativo — push de estoque pausado',enviado:null});
+ assert.equal(e.notice(),'Vinculado a dg088.ci+a001.ci (manual). O estoque não foi enviado à loja agora: o envio foi pulado (modo férias ativo — push de estoque pausado).');
+ assert.ok(!notice.classList.contains('error'));
+ // Enviado: a mensagem de sempre.
+ e.f.captured='2099-01-02T00:00:00Z';e.w.__anuTeste.reler();await settle();
+ await vincular({job_id:'J11',status:'ok',enviado:512});
+ assert.equal(e.notice(),'Vinculado a dg088.ci+a001.ci (manual).');assert.ok(!notice.classList.contains('error'));
+ // Desfazer que volta ao produto excluído envia 0: o envio com erro aparece como erro.
+ const handle=e.f.handle;
+ w.fetch=async(url,o)=>String(url)==='/api/vinculos/manual/desfazer'
+  ?{ok:true,status:200,json:async()=>({acao:'voltou_ao_excluido',vinculo:{...vinculo,id:'L2',product_id:'p-old',produto_sku:'old.sku',produto_nome:'Velho',produto_situacao:'E',situacao:'Sem vínculo',origem:'automatico',stock:1222,last_sync_status:'retryable'},situacao:'Sem vínculo',desfeito_a_mao:false,envio:{job_id:'J12',status:'retryable',error_code:'timeout',detalhe:'A Shopee não respondeu.',enviado:0},estoque_no_anuncio:1222,aviso:null,avisos:[]})}
+  :handle(url,o);
+ e.cell('22499563693','SKU do produto').querySelector('[data-lst-vincular]').click();await settle(10);
+ e.change(pop().querySelector('[data-lst-vinc-item="p-dg088"]'),false);await settle(10);
+ assert.equal(e.notice(),'Vínculo desfeito: o anúncio voltou a old.sku (produto excluído) e recebe 0. O estoque não foi enviado à loja agora: o envio deu erro e vai ser tentado de novo (A Shopee não respondeu).');
+ assert.ok(notice.classList.contains('error'));
+ assert.equal(e.text('22499563693','Situação'),'Sem vínculo');
+});
