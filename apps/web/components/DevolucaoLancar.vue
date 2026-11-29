@@ -407,7 +407,7 @@ async function pedirSenhaDeNovo(c: Cartao) {
   const row = c.salvo
   if (!row || !podePedirSenhaDeNovo(row) || c.ocupado) return
   const plat = platNome(row)
-  if (!confirm(`Pedir de novo a senha ao comprador do pedido ${row.pedido_bling || ''} no chat da ${plat}?\n\nResolva antes o que impediu (ex.: loja deslogada no AdsPower).`)) return
+  if (!confirm(`Pedir de novo a senha ao comprador do pedido ${row.pedido_bling || ''} no chat da ${plat}?\n\nResolva antes o que impediu (ex.: conta deslogada no AdsPower).`)) return
   c.ocupado = 'senha'
   try {
     const updated = await api<DevolutionRow>(
@@ -2462,7 +2462,7 @@ defineExpose({ recarregar, temMudancaNaoSalva, ocupado, gravarLink, anexarFotos,
             type="button"
             class="ml-1 inline-flex items-center rounded border border-current px-1 align-middle text-[10px] font-medium hover:bg-red-50 disabled:opacity-50 dark:hover:bg-red-900/20"
             :disabled="!!c.ocupado"
-            title="Pedir de novo a senha ao comprador (resolva antes o que impediu, ex.: loja deslogada)"
+            title="Pedir de novo a senha ao comprador (resolva antes o que impediu, ex.: conta deslogada)"
             @click="pedirSenhaDeNovo(c)"
           >{{ c.ocupado === 'senha' ? '…' : '↻ pedir de novo' }}</button>
         </div>

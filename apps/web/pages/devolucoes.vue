@@ -1376,7 +1376,7 @@ const lidoHa = computed(() => {
                   <th class="border-b border-l border-l-slate-300 px-1.5 py-1 text-center font-semibold dark:border-l-slate-600" title="Aguardando = o pacote não chegou · Chegou = chegou (falta lançar ou já lançada) · Manutenção = com o técnico · Fraude = não volta pacote, só dinheiro">Etapa</th>
                   <th class="border-b px-1.5 py-1 text-center font-semibold" title="Há quantos dias o pedido está em devolução (desde que caiu em Aguardando Devolução). Não recomeça quando a etapa muda.">Dias</th>
                   <th class="border-b px-1.5 py-1 text-center font-semibold" title="O prazo que está correndo nesta etapa, o mais próximo de vencer. A palavra de baixo diz do que é: disputa, responder, contestar, pacote chegar (45 dias) ou técnico (30 dias).">Prazo</th>
-                  <th class="border-b px-1.5 py-1 text-center font-semibold leading-tight" title="O dinheiro já voltou pro cliente? Sim = a plataforma devolveu e desconta da loja. Não = ainda está com a gente.">Reemb. cliente</th>
+                  <th class="border-b px-1.5 py-1 text-center font-semibold leading-tight" title="O dinheiro já voltou pro cliente? Sim = a plataforma devolveu e desconta da conta. Não = ainda está com a gente.">Reemb. cliente</th>
                   <th class="border-b px-1.5 py-1 text-center font-semibold">Localização</th>
                   <th class="border-b border-l border-l-slate-300 px-1.5 py-1 text-center font-semibold dark:border-l-slate-600" title="Vídeo da expedição do pedido">Envio</th>
                   <th class="border-b px-1.5 py-1 text-center font-semibold" title="Vídeo da abertura do pacote que voltou">Abertura</th>
@@ -1960,7 +1960,7 @@ const lidoHa = computed(() => {
       contexto="devolucoes"
       chave="devolucoes.informar"
       chave-auto="devolucoes.prazo_resposta_loja"
-      descricao="O robô avisa no Threema, sozinho, o prazo de resposta da loja: quando falta menos de 24 h pra loja responder na plataforma (TikTok: confirmar ou recusar o pacote recebido; Shopee: conferir o pacote recebido, enviar evidências, responder à proposta; Mercado Livre: revisar a devolução recebida em 3 dias), e um último aviso faltando 4 h — por caso e por prazo. O pedido de só reembolso tem aviso próprio pela aba Chamados. 'Enviar agora' manda a lista dos pedidos aguardando devolução, com dias parados, última localização e prazo."
+      descricao="O robô avisa no Threema, sozinho, o prazo de resposta da conta: quando falta menos de 24 h pra conta responder na plataforma (TikTok: confirmar ou recusar o pacote recebido; Shopee: conferir o pacote recebido, enviar evidências, responder à proposta; Mercado Livre: revisar a devolução recebida em 3 dias), e um último aviso faltando 4 h — por caso e por prazo. O pedido de só reembolso tem aviso próprio pela aba Chamados. 'Enviar agora' manda a lista dos pedidos aguardando devolução, com dias parados, última localização e prazo."
       @close="informarOpen = false"
     />
   </div>

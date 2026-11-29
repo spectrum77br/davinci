@@ -1321,7 +1321,7 @@ async function testarPagina() {
     assert.match(h, /id="gar-status"/, 'o Status fica na aba Garantia')
     // As 10 colunas de 06/11/2026, na ordem da especificação.
     const ths = [...h.matchAll(/<th[^>]*>([\s\S]*?)<\/th>/g)].map((x) => texto(x[1]))
-    assert.deepEqual(ths, ['Nome', 'Pedido', 'Plataforma', 'Loja', 'Produto', 'Entrega', 'Garantia', 'Prazo de garantia', 'Status do pedido', 'Atendimento'])
+    assert.deepEqual(ths, ['Nome', 'Pedido', 'Plataforma', 'Conta', 'Produto', 'Entrega', 'Garantia', 'Prazo de garantia', 'Status do pedido', 'Atendimento'])
     const tabela = (h.match(/<table[^>]*data-tabela-garantias[\s\S]*?<\/table>/) || [])[0] || ''
     const tds = (k) => [...tabela.matchAll(new RegExp(`<td[^>]*data-${k}[^>]*>([\\s\\S]*?)</td>`, 'g'))].map((x) => texto(x[1]))
     assert.deepEqual(tds('nome'), ['João Silva', 'Maria Souza'], 'o nome sem o apelido')

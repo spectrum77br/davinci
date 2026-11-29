@@ -53,7 +53,7 @@ async function carregar(id: string) {
     const p = await api<PerfilChamado>(`/api/chamados/${encodeURIComponent(id)}/adspower`)
     if (props.chamadoId === id) perfil.value = p
   } catch {
-    if (props.chamadoId === id) erroPerfil.value = 'Não consegui ler o cadastro da loja agora.'
+    if (props.chamadoId === id) erroPerfil.value = 'Não consegui ler o cadastro da conta agora.'
   } finally {
     if (props.chamadoId === id) carregando.value = false
   }
@@ -64,10 +64,10 @@ const url = computed(() => urlIniciar(perfil.value))
 const pagina = computed(() => destinoPermitido(perfil.value?.destino || props.destino))
 const ondeAbre = computed(() => PAGINA_DE[perfil.value?.destino_tipo || 'chamado'] || 'na página do chamado')
 const motivo = computed(() => {
-  if (carregando.value) return 'Procurando o perfil da loja…'
+  if (carregando.value) return 'Procurando o perfil da conta…'
   if (erroPerfil.value) return erroPerfil.value
   if (!perfil.value) return ''
-  if (!url.value) return perfil.value.motivo || 'Esta loja não tem perfil do AdsPower cadastrado: preencha o campo Servidor da loja em Lojas.'
+  if (!url.value) return perfil.value.motivo || 'Esta conta não tem perfil do AdsPower cadastrado: preencha o campo Servidor da conta em Contas.'
   return ''
 })
 const titulo = computed(() => {
@@ -94,7 +94,7 @@ async function abrir() {
     } else {
       const r = await abrirNoAdsPower(u)
       if (r.status === 'erro') toasts.error(r.titulo, r.detalhe)
-      else toasts.info('Abrindo o perfil da loja (AdsPower)', 'Não deu pra montar a página deste chamado (sem link e sem nº do pedido): o perfil abre na página inicial. Se já estava aberto, ele só vem para frente.')
+      else toasts.info('Abrindo o perfil da conta (AdsPower)', 'Não deu pra montar a página deste chamado (sem link e sem nº do pedido): o perfil abre na página inicial. Se já estava aberto, ele só vem para frente.')
     }
   } finally {
     abrindo.value = false

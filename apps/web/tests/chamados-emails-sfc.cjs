@@ -158,7 +158,7 @@ const LISTA = { items: [], total: 0, limit: 100, offset: 0, plataformas: [], con
     assert.ok(!h.includes('href="https://exemplo.com/foto"'), 'o link do e-mail é texto, não clicável')
     assert.ok(h.includes('href="/api/chamados/emails/anexos/a1"'), 'o anexo baixa pela rota nova')
     assert.match(t, /1 link\(s\) de acesso removido\(s\)/)
-    assert.match(t, /sem acesso ao texto — só quem vê o Atendimento desta loja/)
+    assert.match(t, /sem acesso ao texto — só quem vê o Atendimento desta conta/)
     assert.match(t, /Chamado registrado \(origem devolucao\) por Ana/, 'o histórico continua')
     assert.ok(h.includes('<details') && h.includes(' open'), 'até 3 e-mails o bloco vem aberto')
     assert.ok(!h.includes('data-email-suspeito'), 'o e-mail de remetente normal não tem o selo')

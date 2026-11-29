@@ -371,7 +371,7 @@ function flexDaConta(c: FlexConta): { texto: string; cls: string; title: string 
   if (c.flex_ativo === true)
     return {
       texto: loja
-        ? 'Entrega Direta ligada na loja'
+        ? 'Entrega Direta ligada na conta'
         : c.flex_origem_ok === true
           ? `Flex ativo na conta · saída em ${c.flex_origem_cidade || localCidade.value}`
           : 'Flex ativo na conta',
@@ -380,7 +380,7 @@ function flexDaConta(c: FlexConta): { texto: string; cls: string; title: string 
     }
   if (c.flex_ativo === false)
     return {
-      texto: loja ? 'Entrega Direta desligada na loja' : `sem Flex no ML (${c.flex_status || '?'})`,
+      texto: loja ? 'Entrega Direta desligada na conta' : `sem Flex no ML (${c.flex_status || '?'})`,
       cls: 'text-rose-700 dark:text-rose-400 font-medium',
       title:
         (c.flex_motivo || '') +
@@ -424,7 +424,7 @@ const gruposContas = computed<GrupoConta[]>(() => {
     prontas: {
       chave: 'prontas',
       titulo: 'Prontas',
-      acao: `O sistema controla o Flex dos anúncios destas contas: Mercado Livre com a saída do Flex em ${cidade} e lojas da Shopee com a Entrega Direta ligada.`,
+      acao: `O sistema controla o Flex dos anúncios destas contas: Mercado Livre com a saída do Flex em ${cidade} e contas da Shopee com a Entrega Direta ligada.`,
       cor: 'bg-emerald-500',
       contas: [],
     },
@@ -458,8 +458,8 @@ const gruposContas = computed<GrupoConta[]>(() => {
     },
     shopee: {
       chave: 'shopee',
-      titulo: 'Lojas da Shopee sem Entrega Direta',
-      acao: 'Ligue a Entrega Direta na loja, no Seller Center, e clique em Sincronizar Flex.',
+      titulo: 'Contas da Shopee sem Entrega Direta',
+      acao: 'Ligue a Entrega Direta na conta, no Seller Center, e clique em Sincronizar Flex.',
       cor: 'bg-orange-400',
       contas: [],
     },
@@ -541,7 +541,7 @@ const regras = computed<{ forte: string; resto: string; antes?: string }[]>(() =
   out.push({
     antes: 'Só nas ',
     forte: 'contas prontas',
-    resto: `: Shopee com a Entrega Direta ligada na loja; Mercado Livre com a saída do Flex em ${localCidade.value}.`,
+    resto: `: Shopee com a Entrega Direta ligada na conta; Mercado Livre com a saída do Flex em ${localCidade.value}.`,
   })
   out.push(
     c.shopee_escrita
@@ -672,7 +672,7 @@ function erroAparte(a: FlexAnuncio): boolean {
 // 16/11/2026: o sistema preenche sozinho (services/flex_gtin); o que ele não
 // achou vem no fim do erro, depois de " — ", e entra na frase.
 const GTIN_TXT =
-  'A Shopee pede o código de barras (GTIN/EAN) deste anúncio para mudar o envio. O sistema preenche sozinho com o código que o mesmo celular usa nas outras lojas; o que ele não achar fica para preencher no Seller Center (depois clique em Tentar novamente).'
+  'A Shopee pede o código de barras (GTIN/EAN) deste anúncio para mudar o envio. O sistema preenche sozinho com o código que o mesmo celular usa nas outras contas; o que ele não achar fica para preencher no Seller Center (depois clique em Tentar novamente).'
 function faltaGtin(a: FlexAnuncio | null | undefined): boolean {
   return /\bGTIN\b/i.test(a?.ultimo_erro || '')
 }
@@ -1250,7 +1250,7 @@ function contaPronta(a: FlexAnuncio): boolean {
 function motivoConta(a: FlexAnuncio): string {
   const c = (config.value?.contas || []).find((x) => x.id === a.integration_id)
   if (!c || !c.existe) return 'conta fora das liberadas'
-  if (c.plataforma === 'shopee') return c.flex_ativo === false ? 'loja sem Entrega Direta' : 'loja ainda não conferida'
+  if (c.plataforma === 'shopee') return c.flex_ativo === false ? 'conta sem Entrega Direta' : 'conta ainda não conferida'
   if (c.flex_ativo === false) return 'conta sem Flex no ML'
   if (c.flex_ativo === null) return 'conta ainda não conferida'
   if (c.flex_origem_ok === false) return c.flex_origem_cidade ? `conta sai de ${c.flex_origem_cidade}` : 'lendo de onde sai o Flex'
@@ -1375,7 +1375,7 @@ const agirItens = computed<AgirFlex[]>(() => {
   const fora = gruposContas.value.find((g) => g.chave === 'fora')?.contas || []
   if (fora.length) out.push({ chave: 'fora', dot: 'bg-amber-500', titulo: `${fora.length} conta(s) do ML saem de outra cidade`, detalhe: `trocar a saída do Flex para ${localCidade.value} no painel do ML`, acao: 'Ver', fazer: () => abrirGrupoContas('fora') })
   const shopee = gruposContas.value.find((g) => g.chave === 'shopee')?.contas || []
-  if (shopee.length) out.push({ chave: 'shopee', dot: 'bg-slate-400', titulo: `${shopee.length} loja(s) Shopee sem Entrega Direta`, detalhe: 'ligar no Seller Center e clicar Sincronizar Flex', acao: 'Ver', fazer: () => abrirGrupoContas('shopee') })
+  if (shopee.length) out.push({ chave: 'shopee', dot: 'bg-slate-400', titulo: `${shopee.length} conta(s) Shopee sem Entrega Direta`, detalhe: 'ligar no Seller Center e clicar Sincronizar Flex', acao: 'Ver', fazer: () => abrirGrupoContas('shopee') })
   if (r.sem_controle) {
     // Flex ligado em conta que o sistema não controla — hoje, o ML que sai de
     // Piracicaba ("fora do controle" assustava e não dizia o que era).
