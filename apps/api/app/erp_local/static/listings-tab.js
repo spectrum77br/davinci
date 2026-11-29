@@ -56,9 +56,14 @@ function anuOptions(key){
  if(key==='virtual')return [['com','Com virtual'],['sem','Sem virtual']];
  return ANU_STOCK;
 }
-const anuChecked=key=>anuOptions(key).map(([v])=>v).filter(v=>!anuOff[key].has(v));
-const anuFilterOn=key=>anuOff[key].size>0&&anuOptions(key).some(([v])=>anuOff[key].has(v));
-const anuNothing=()=>Object.keys(anuOff).some(k=>anuOptions(k).length>0&&!anuChecked(k).length);
+// As contas das duas abas: lstChecked/lstFilterOn/lstNothing valem para qualquer aba (t = o objeto
+// dela, ver lstT mais abaixo); estas três são as da aba Anúncios.
+const lstChecked=(t,key)=>t.options(key).map(([v])=>v).filter(v=>!t.off[key].has(v));
+const lstFilterOn=(t,key)=>t.off[key].size>0&&t.options(key).some(([v])=>t.off[key].has(v));
+const lstNothing=t=>Object.keys(t.off).some(k=>t.options(k).length>0&&!lstChecked(t,k).length);
+const anuChecked=key=>lstChecked(anuTab,key);
+const anuFilterOn=key=>lstFilterOn(anuTab,key);
+const anuNothing=()=>lstNothing(anuTab);
 // Os parâmetros do contrato (§3): listas separadas por vírgula, só dos filtros ligados.
 function anuParams(){
  const p=new URLSearchParams(),q=anuQuery.trim();if(q)p.set('q',q);
@@ -190,45 +195,74 @@ function anuTable(rows,cols){
  const body=!cols.length?empty(1,'Marque ao menos uma coluna no Layout.'):rows.map(r=>`<tr data-lst-row="${esc(r.chave_id)}">${cols.map(c=>anuCell(c,r)).join('')}</tr>`).join('')||empty(cols.length,anuLoading||!anuData&&!anuError?'Carregando os anúncios…':'Nenhum anúncio nesta seleção.');
  return `<div class="p2-frame p2-list-frame lst-frame" data-lst-frame><table class="p2-grid lst-grid"><colgroup>${cols.map(c=>`<col class="lst-col-${c.key}">`).join('')}</colgroup><thead><tr>${head||'<th></th>'}</tr></thead><tbody>${body}</tbody></table></div>`;
 }
-function anuPager(){
- const total=Number(anuData?.total||0),from=total?anuOffset+1:0,to=Math.min(anuOffset+ANU_PAGE,total);
- return `<div class="lst-pager"><span>${qty(from)}–${qty(to)} de ${qty(total)}</span><div><button type="button" class="lst-page" data-lst-page="-1" ${anuOffset<=0?'disabled':''}>Anterior</button><button type="button" class="lst-page" data-lst-page="1" ${anuOffset+ANU_PAGE>=total?'disabled':''}>Próxima</button></div></div>`;
+// "Anterior" / "Próxima" (100 por página) das duas abas.
+function lstPager(offset,total,size){
+ const from=total?offset+1:0,to=Math.min(offset+size,total);
+ return `<div class="lst-pager"><span>${qty(from)}–${qty(to)} de ${qty(total)}</span><div><button type="button" class="lst-page" data-lst-page="-1" ${offset<=0?'disabled':''}>Anterior</button><button type="button" class="lst-page" data-lst-page="1" ${offset+size>=total?'disabled':''}>Próxima</button></div></div>`;
 }
+function anuPager(){return lstPager(anuOffset,Number(anuData?.total||0),ANU_PAGE);}
 
-// A barra (M-162 item 3): Buscar | Plataforma | Contas | Equipes | Layout | Excel | Atualizar | N anúncios.
+// ─── Barra e Layout das duas abas (M-162 itens 3 e 8; a M-164 usa os mesmos) ─────────────────────
+// Anúncios e Produto x Anúncio (produto-anuncio.js) desenham a barra e o Layout com as MESMAS funções
+// e tratam os mesmos cliques (data-lst-…); só uma das duas está na tela por vez. O que muda fica no
+// objeto da aba, que lstT() devolve (anuTab aqui, pxaTab lá):
+//   escopo e barId; columns [{key,label,width}] do Layout, shown(key) e set(keys,marcadas) (a escolha
+//   fica neste navegador); filterNames, off ({chave: Set do que foi DESMARCADO}), options(chave) →
+//   [[valor,texto]] e layoutFilters ({coluna: [chaves do "Filtrar"]}); query() e search(texto);
+//   changed() (um filtro mudou: volta à 1ª página); page(passo); excel(), excelBusy() e excelTitle;
+//   retry(); minWidth() (a largura mínima da tabela, em px).
+const lstT=()=>productsView==='product_ads'&&typeof pxaTab!=='undefined'?pxaTab:anuTab;
 let anuMenu='',anuContaBusca='',anuLayoutOpen=new Set(),anuExcelBusy=false;
-function anuFilterLabel(key){const n=anuOptions(key).length,on=anuChecked(key).length;return on<n?`${anuFilterNames[key]} (${on})`:anuFilterNames[key];}
-function anuOptionBoxes(key,options){return options.map(([v,t])=>`<label><input type="checkbox" data-lst-option="${key}" value="${esc(v)}" ${anuOff[key].has(v)?'':'checked'}>${esc(t)}</label>`).join('');}
+function lstFilterLabel(t,key){const n=t.options(key).length,on=lstChecked(t,key).length;return on<n?`${t.filterNames[key]} (${on})`:t.filterNames[key];}
+function lstOptionBoxes(t,key,options){return options.map(([v,x])=>`<label><input type="checkbox" data-lst-option="${key}" value="${esc(v)}" ${t.off[key].has(v)?'':'checked'}>${esc(x)}</label>`).join('');}
 // Contas, como na Tabela de Preços: um nome por conta ("atlas" vale para a atlas de todas as
 // plataformas), com a busca do próprio menu; "Marcar todas · Limpar" valem para as encontradas.
-function anuContaOptions(){const q=anuContaBusca.trim().toLocaleLowerCase('pt-BR'),all=anuOptions('conta');return q?all.filter(([,t])=>t.toLocaleLowerCase('pt-BR').includes(q)):all;}
-function anuFilterMenu(key){
- const open=anuMenu===key,options=key==='conta'?anuContaOptions():anuOptions(key);
+function lstContaOptions(t){const q=anuContaBusca.trim().toLocaleLowerCase('pt-BR'),all=t.options('conta');return q?all.filter(([,x])=>x.toLocaleLowerCase('pt-BR').includes(q)):all;}
+function lstFilterMenu(t,key){
+ const open=anuMenu===key,options=key==='conta'?lstContaOptions(t):t.options(key);
  const none=key==='plataforma'?'Nenhuma plataforma com conta.':key==='conta'?(anuContaBusca.trim()?'Nenhuma conta encontrada.':'Nenhuma conta.'):'Nenhuma opção.';
  const search=key==='conta'?`<label class="lst-menu-search">${catalogBarIcons.search}<input data-lst-contas-q data-lst-focus="contas-q" value="${esc(anuContaBusca)}" placeholder="Buscar conta…" aria-label="Buscar conta" autocomplete="off"></label>`:'';
- const menu=open?`<div class="catalog-bar-menu lst-menu" data-lst-menu-box="${key}" role="group" aria-label="${anuFilterNames[key]}">${search}<div class="catalog-bar-menu-head"><button type="button" data-lst-all="${key}" data-lst-scope="bar">Marcar todas</button><span aria-hidden="true">·</span><button type="button" data-lst-none="${key}" data-lst-scope="bar">Limpar</button></div><div class="catalog-bar-options">${anuOptionBoxes(key,options)||`<p class="catalog-bar-note">${none}</p>`}</div></div>`:'';
- return `<div class="catalog-bar-filter" data-lst-menu-wrap><button type="button" class="catalog-bar-button" data-lst-menu="${key}" aria-haspopup="true" aria-expanded="${open}">${esc(anuFilterLabel(key))}${catalogBarIcons.down}</button>${menu}</div>`;
+ const menu=open?`<div class="catalog-bar-menu lst-menu" data-lst-menu-box="${key}" role="group" aria-label="${t.filterNames[key]}">${search}<div class="catalog-bar-menu-head"><button type="button" data-lst-all="${key}" data-lst-scope="bar">Marcar todas</button><span aria-hidden="true">·</span><button type="button" data-lst-none="${key}" data-lst-scope="bar">Limpar</button></div><div class="catalog-bar-options">${lstOptionBoxes(t,key,options)||`<p class="catalog-bar-note">${none}</p>`}</div></div>`:'';
+ return `<div class="catalog-bar-filter" data-lst-menu-wrap><button type="button" class="catalog-bar-button" data-lst-menu="${key}" aria-haspopup="true" aria-expanded="${open}">${esc(lstFilterLabel(t,key))}${catalogBarIcons.down}</button>${menu}</div>`;
 }
-const anuLayoutFiltered=()=>Object.keys(anuOff).some(anuFilterOn);
-function anuLayoutBox(col){
- const keys=anuLayoutFilters[col],label=anuColumns.find(c=>c.key===col).label;
- const group=(key,i)=>{const options=anuOptions(key);return `<div${i?' class="lst-layout-sep"':''} data-lst-layout-group="${key}"><div class="catalog-bar-menu-head"><button type="button" data-lst-all="${key}">Marcar todas</button><span aria-hidden="true">·</span><button type="button" data-lst-none="${key}">Limpar</button></div><div class="p2-layout-values">${anuOptionBoxes(key,options)||'<p class="catalog-bar-note">Nenhuma opção na lista.</p>'}</div></div>`;};
+// O botão Layout acende com qualquer "Filtrar" ligado (na aba Anúncios, também Plataforma, Contas e
+// Equipes, que são os mesmos botões da barra).
+const lstLayoutFiltered=t=>[...new Set(Object.values(t.layoutFilters).flat())].some(k=>lstFilterOn(t,k));
+function lstLayoutBox(t,col){
+ const keys=t.layoutFilters[col],label=t.columns.find(c=>c.key===col).label;
+ const group=(key,i)=>{const options=t.options(key);return `<div${i?' class="lst-layout-sep"':''} data-lst-layout-group="${key}"><div class="catalog-bar-menu-head"><button type="button" data-lst-all="${key}">Marcar todas</button><span aria-hidden="true">·</span><button type="button" data-lst-none="${key}">Limpar</button></div><div class="p2-layout-values">${lstOptionBoxes(t,key,options)||'<p class="catalog-bar-note">Nenhuma opção na lista.</p>'}</div></div>`;};
  return `<div class="p2-layout-filter" data-lst-layout-box="${col}" role="group" aria-label="Filtrar ${esc(label)}">${keys.map(group).join('')}</div>`;
 }
-// Layout (item 8): "Marcar todas · Limpar" (só as colunas), as 12 colunas e o "Filtrar" nas seis do pedido.
-function anuLayoutMenu(){
+// Layout: "Marcar todas · Limpar" (só as colunas), as colunas da aba e o "Filtrar" nas que têm filtro
+// (Anúncios, item 8: as 12 colunas e o "Filtrar" nas seis do pedido).
+function lstLayoutMenu(t){
  const open=anuMenu==='layout';
  const row=c=>{
-  const keys=anuLayoutFilters[c.key],on=!!keys&&keys.some(anuFilterOn),expanded=!!keys&&anuLayoutOpen.has(c.key);
+  const keys=t.layoutFilters[c.key],on=!!keys&&keys.some(k=>lstFilterOn(t,k)),expanded=!!keys&&anuLayoutOpen.has(c.key);
   const link=keys?`<button type="button" class="p2-layout-link${on?' is-on':''}" data-lst-layout-filter="${c.key}" aria-expanded="${expanded}" aria-label="${on?'Filtro ligado':'Filtrar'}: ${esc(c.label)}">${on?'Filtro ligado':'Filtrar'}</button>`:'';
-  return `<div class="p2-layout-row" data-lst-layout-row="${c.key}"><label><input type="checkbox" data-lst-column="${c.key}" ${anuColumnShown(c.key)?'checked':''}>${esc(c.label)}</label>${link}</div>${expanded?anuLayoutBox(c.key):''}`;
+  return `<div class="p2-layout-row" data-lst-layout-row="${c.key}"><label><input type="checkbox" data-lst-column="${c.key}" ${t.shown(c.key)?'checked':''}>${esc(c.label)}</label>${link}</div>${expanded?lstLayoutBox(t,c.key):''}`;
  };
- const menu=open?`<div class="catalog-bar-menu p2-layout-menu lst-menu" data-lst-menu-box="layout" role="group" aria-label="Layout"><div class="catalog-bar-menu-head"><button type="button" data-lst-layout-all>Marcar todas</button><span aria-hidden="true">·</span><button type="button" data-lst-layout-none>Limpar</button></div><div class="p2-layout-options">${anuColumns.map(row).join('')}</div></div>`:'';
- return `<div class="catalog-bar-filter" data-lst-menu-wrap><button type="button" class="catalog-bar-button${anuLayoutFiltered()?' is-filtered':''}" data-lst-menu="layout" aria-haspopup="true" aria-expanded="${open}" title="Escolher as colunas que a lista mostra">Layout${catalogBarIcons.down}</button>${menu}</div>`;
+ const menu=open?`<div class="catalog-bar-menu p2-layout-menu lst-menu" data-lst-menu-box="layout" role="group" aria-label="Layout"><div class="catalog-bar-menu-head"><button type="button" data-lst-layout-all>Marcar todas</button><span aria-hidden="true">·</span><button type="button" data-lst-layout-none>Limpar</button></div><div class="p2-layout-options">${t.columns.map(row).join('')}</div></div>`:'';
+ return `<div class="catalog-bar-filter" data-lst-menu-wrap><button type="button" class="catalog-bar-button${lstLayoutFiltered(t)?' is-filtered':''}" data-lst-menu="layout" aria-haspopup="true" aria-expanded="${open}" title="Escolher as colunas que a lista mostra">Layout${catalogBarIcons.down}</button>${menu}</div>`;
 }
+// A barra: Buscar | Plataforma | Contas | Equipes | Layout | Excel | Atualizar | contador. `atualizar` é
+// o atualizarBotao(escopo, contas visíveis da aba).
+function lstBar(t,count,atualizar){
+ return `<form id="${t.barId}" class="catalog-bar" role="search" data-lst-bar><label class="catalog-bar-search">${catalogBarIcons.search}<input name="query" data-lst-focus="q" value="${esc(t.query())}" placeholder="Buscar por SKU ou nome..." aria-label="Buscar por SKU ou nome" autocomplete="off"></label>${['plataforma','conta','equipe'].map(k=>lstFilterMenu(t,k)).join('')}${lstLayoutMenu(t)}<button type="button" class="catalog-bar-button" data-lst-excel ${t.excelBusy()?'disabled':''} title="${esc(t.excelTitle)}">${catalogBarIcons.download}Excel</button>${atualizar}<div class="catalog-bar-end"><span class="catalog-bar-count" data-lst-count>${count}</span></div></form>`;
+}
+function lstFilterChanged(t,focus){t.changed();anuRender();anuRefocus(focus);}
+// A aba Anúncios no formato de lstT().
+const anuTab={
+ escopo:'anuncios',barId:'anuncios-bar',columns:anuColumns,filterNames:anuFilterNames,layoutFilters:anuLayoutFilters,off:anuOff,
+ options:anuOptions,shown:anuColumnShown,set:anuColumnSet,
+ query:()=>anuQuery,search(value){anuQuery=value;anuOffset=0;if(anuOnTab())anuRender();},
+ changed(){anuOffset=0;},page(step){anuOffset=Math.max(0,anuOffset+ANU_PAGE*step);},
+ excel:()=>anuExcel(),excelBusy:()=>anuExcelBusy,excelTitle:'Baixar a lista inteira como está (Layout, filtros e busca)',
+ retry(){anuKey=null;anuError='';},minWidth:()=>anuVisibleColumns().reduce((n,c)=>n+c.width,0),
+};
 function anuBar(){
  const count=anuData||anuError?plural(Number(anuData?.total||0),'anúncio','anúncios'):'Carregando…';
- return `<form id="anuncios-bar" class="catalog-bar" role="search"><label class="catalog-bar-search">${catalogBarIcons.search}<input name="query" data-lst-focus="q" value="${esc(anuQuery)}" placeholder="Buscar por SKU ou nome..." aria-label="Buscar por SKU ou nome" autocomplete="off"></label>${['plataforma','conta','equipe'].map(anuFilterMenu).join('')}${anuLayoutMenu()}<button type="button" class="catalog-bar-button" data-lst-excel ${anuExcelBusy?'disabled':''} title="Baixar a lista inteira como está (Layout, filtros e busca)">${catalogBarIcons.download}Excel</button>${atualizarBotao('anuncios',anuData?.contas_visiveis)}<div class="catalog-bar-end"><span class="catalog-bar-count" data-lst-count>${count}</span></div></form>`;
+ return lstBar(anuTab,count,atualizarBotao('anuncios',anuData?.contas_visiveis));
 }
 function listingsPage(){
  anuEnsure();
@@ -684,13 +718,15 @@ function anuMenuClose(){
  document.querySelectorAll('[data-lst-menu]').forEach(b=>b.setAttribute('aria-expanded','false'));
 }
 function anuCloseAll(){anuMenuClose();atualizarFechar();anuPopClose();}
-function anuFilterChanged(focus){anuOffset=0;anuRender();anuRefocus(focus);}
-// Depois de cada desenho (app.js render): a largura mínima da tabela (a soma das colunas à vista; a
-// moldura rola para o lado), os menus da barra dentro da janela e o menu da linha embaixo da célula.
+// Depois de cada desenho (app.js render), nas abas Anúncios e Produto x Anúncio: a largura mínima da
+// tabela (a soma das colunas à vista; a moldura rola para o lado), os menus da barra dentro da janela
+// e o menu da linha embaixo da célula.
 function anunciosAfterRender(){
  if(page!=='products'||editingProduct||productsView==='products')return;
  anuRenderedAt=performance.now();
- const table=document.querySelector('table.lst-grid');if(table)table.style.minWidth=`${anuVisibleColumns().reduce((n,c)=>n+c.width,0)}px`;
+ const table=document.querySelector('table.lst-grid');if(table)table.style.minWidth=`${lstT().minWidth()}px`;
+ // A moldura volta à rolagem para o lado em que estava (cada desenho troca a tabela inteira).
+ const frame=document.querySelector('[data-lst-frame]'),left=lstFrameLeft[productsView];if(frame&&left)frame.scrollLeft=left;
  const box=document.querySelector('[data-lst-menu-box],[data-atualizar-box]');
  if(box){box.style.transform='';const r=box.getBoundingClientRect(),w=document.documentElement.clientWidth;if(r.width&&w){let dx=0;if(r.right>w-8)dx=w-8-r.right;if(r.left+dx<8)dx=8-r.left;if(dx)box.style.transform=`translateX(${Math.round(dx)}px)`;}}
  anuPopPlace();
@@ -715,19 +751,19 @@ document.addEventListener('click',e=>{
  }
  const all=e.target.closest('[data-lst-all],[data-lst-none]');
  if(all){
-  const on=all.matches('[data-lst-all]'),key=all.dataset.lstAll||all.dataset.lstNone;
-  const values=(key==='conta'&&all.dataset.lstScope==='bar'?anuContaOptions():anuOptions(key)).map(([v])=>v),off=new Set(anuOff[key]);
+  const t=lstT(),on=all.matches('[data-lst-all]'),key=all.dataset.lstAll||all.dataset.lstNone;
+  const values=(key==='conta'&&all.dataset.lstScope==='bar'?lstContaOptions(t):t.options(key)).map(([v])=>v),off=new Set(t.off[key]);
   for(const v of values)if(on)off.delete(v);else off.add(v);
-  anuOff[key]=off;anuFilterChanged(anuOpt(on?'data-lst-all':'data-lst-none',key));return;
+  t.off[key]=off;lstFilterChanged(t,anuOpt(on?'data-lst-all':'data-lst-none',key));return;
  }
  const columns=e.target.closest('[data-lst-layout-all],[data-lst-layout-none]');
- if(columns){const on=columns.matches('[data-lst-layout-all]');anuColumnSet(anuColumns.map(c=>c.key),on);anuRender();anuRefocus(on?'[data-lst-layout-all]':'[data-lst-layout-none]');return;}
+ if(columns){const t=lstT(),on=columns.matches('[data-lst-layout-all]');t.set(t.columns.map(c=>c.key),on);anuRender();anuRefocus(on?'[data-lst-layout-all]':'[data-lst-layout-none]');return;}
  const filter=e.target.closest('[data-lst-layout-filter]');
  if(filter){const key=filter.dataset.lstLayoutFilter;if(anuLayoutOpen.has(key))anuLayoutOpen.delete(key);else anuLayoutOpen.add(key);anuRender();anuRefocus(anuOpt('data-lst-layout-filter',key));return;}
  const pager=e.target.closest('[data-lst-page]');
- if(pager){if(pager.disabled)return;anuOffset=Math.max(0,anuOffset+ANU_PAGE*Number(pager.dataset.lstPage));anuRender();return;}
- if(e.target.closest('[data-lst-excel]')){anuExcel();return;}
- if(e.target.closest('[data-lst-retry]')){anuKey=null;anuError='';anuRender();return;}
+ if(pager){if(pager.disabled)return;lstT().page(Number(pager.dataset.lstPage));anuRender();return;}
+ if(e.target.closest('[data-lst-excel]')){lstT().excel();return;}
+ if(e.target.closest('[data-lst-retry]')){lstT().retry();anuRender();return;}
  const link=e.target.closest('[data-lst-vincular]');
  if(link){const chave=link.dataset.lstVincular;if(anuPop?.tipo==='vincular'&&anuPop.chave_id===chave){anuPopClose();return;}anuVincularOpen(chave);return;}
  const virtual=e.target.closest('[data-lst-virtual]');
@@ -736,9 +772,9 @@ document.addEventListener('click',e=>{
 document.addEventListener('change',e=>{
  if(page!=='products'||editingProduct||productsView==='products')return;
  const option=e.target.closest('[data-lst-option]');
- if(option){const key=option.dataset.lstOption,off=new Set(anuOff[key]);if(option.checked)off.delete(option.value);else off.add(option.value);anuOff[key]=off;anuFilterChanged(anuOpt('data-lst-option',key,option.value));return;}
+ if(option){const t=lstT(),key=option.dataset.lstOption,off=new Set(t.off[key]);if(option.checked)off.delete(option.value);else off.add(option.value);t.off[key]=off;lstFilterChanged(t,anuOpt('data-lst-option',key,option.value));return;}
  const column=e.target.closest('[data-lst-column]');
- if(column){anuColumnSet([column.dataset.lstColumn],column.checked);anuRender();anuRefocus(anuOpt('data-lst-column',column.dataset.lstColumn));return;}
+ if(column){lstT().set([column.dataset.lstColumn],column.checked);anuRender();anuRefocus(anuOpt('data-lst-column',column.dataset.lstColumn));return;}
  const modo=e.target.closest('[data-atualizar-modo]');
  if(modo){if(atualizarMenu&&modo.checked){atualizarMenu.modo=modo.value;atualizarMenu.erro='';anuRender();anuRefocus(`[data-atualizar-modo][value="${anuSel(modo.value)}"]`);}return;}
  const conta=e.target.closest('[data-atualizar-conta]');
@@ -756,9 +792,9 @@ document.addEventListener('change',e=>{
 let anuTyping=0;
 document.addEventListener('input',e=>{
  const t=e.target;if(!t?.matches)return;
- if(t.matches('#anuncios-bar [name=query]')){
-  clearTimeout(anuTyping);const value=t.value;
-  anuTyping=setTimeout(()=>{if(anuQuery===value)return;anuQuery=value;anuOffset=0;if(anuOnTab())anuRender();},250);return;
+ if(t.matches('form[data-lst-bar] [name=query]')){
+  clearTimeout(anuTyping);const value=t.value,tab=lstT();
+  anuTyping=setTimeout(()=>{if(tab.query()!==value)tab.search(value);},250);return;
  }
  if(t.matches('[data-lst-contas-q]')){anuContaBusca=t.value;anuRender();return;}
  if(t.matches('[data-lst-vinc-q]')&&anuPop?.tipo==='vincular'){
@@ -768,10 +804,10 @@ document.addEventListener('input',e=>{
  if(t.matches('[data-lst-virtual-n]')&&anuPop?.tipo==='virtual'){const pop=anuPop;pop.numero=t.value;pop.editado=true;pop.erro='';anuVirtualPaint(pop);}
 });
 document.addEventListener('submit',e=>{
- if(e.target.id!=='anuncios-bar')return;
+ if(!e.target.matches?.('form[data-lst-bar]'))return;
  e.preventDefault();clearTimeout(anuTyping);
- const value=e.target.querySelector('[name=query]')?.value??'';
- if(anuQuery!==value){anuQuery=value;anuOffset=0;anuRender();}
+ const value=e.target.querySelector('[name=query]')?.value??'',tab=lstT();
+ if(tab.query()!==value)tab.search(value);
 });
 document.addEventListener('keydown',e=>{
  if(page!=='products'||editingProduct||productsView==='products')return;
@@ -787,9 +823,12 @@ document.addEventListener('keydown',e=>{
 });
 // Rolar a lista (ou a página) fecha o menu da linha; rolar dentro do próprio menu, não. Logo depois de
 // um desenho o navegador pode acertar a rolagem sozinho: isso não conta.
+const lstFrameLeft={};
 document.addEventListener('scroll',e=>{
+ const t=e.target;
+ if(t&&t.nodeType===1&&t.matches('[data-lst-frame]'))lstFrameLeft[productsView]=t.scrollLeft;
  if(!anuPop)return;
- const t=e.target;if(t&&t.nodeType===1&&t.closest('[data-lst-pop]'))return;
+ if(t&&t.nodeType===1&&t.closest('[data-lst-pop]'))return;
  if(performance.now()-anuRenderedAt<150)return;
  anuPopClose();
 },true);
