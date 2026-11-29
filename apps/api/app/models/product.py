@@ -156,6 +156,24 @@ class ProductLink(Base, TimestampMixin):
             "origem_por",
             postgresql_where=text("origem_por IS NOT NULL"),
         ),
+        # M-159 (migration 0531): estoque virtual por vínculo.
+        CheckConstraint(
+            "estoque_virtual IS NULL OR estoque_virtual >= 0", name="estoque_virtual"
+        ),
+        CheckConstraint(
+            "NOT estoque_virtual_ligado OR estoque_virtual IS NOT NULL",
+            name="estoque_virtual_ligado",
+        ),
+        Index(
+            "ix_product_links_estoque_virtual_ligado",
+            "integration_id",
+            postgresql_where=text("estoque_virtual_ligado"),
+        ),
+        Index(
+            "ix_product_links_estoque_virtual_por",
+            "estoque_virtual_por",
+            postgresql_where=text("estoque_virtual_por IS NOT NULL"),
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)
@@ -232,6 +250,23 @@ class ProductLink(Base, TimestampMixin):
         PG_UUID(as_uuid=True),
         ForeignKey("products.id", ondelete="SET NULL"),
         nullable=True,
+    )
+    # M-159 (migration 0531): estoque virtual do vínculo. Ligado, o anúncio recebe o menor entre
+    # o que receberia (`saldo_publicavel`) e `estoque_virtual` — em todo caminho de envio, pelo
+    # ponto único `services/estoque_virtual.py`. Desligado (todos nascem assim), nada muda; o
+    # número fica guardado. É da LINHA do vínculo: trocar o produto (mesmo id) o mantém; apagar o
+    # vínculo o leva junto.
+    estoque_virtual_ligado: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    estoque_virtual: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    estoque_virtual_por: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    estoque_virtual_em: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
     )
 
 

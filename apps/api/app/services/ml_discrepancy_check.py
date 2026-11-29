@@ -33,6 +33,7 @@ from app.models import (
     ProductLink,
 )
 from app.security.cipher import decrypt_json, encrypt_json
+from app.services import estoque_virtual
 from app.services.marketplaces.base import SyncStatus
 from app.services.marketplaces.factory import client_for
 from app.services.marketplaces.ml import MercadoLivreClient
@@ -141,7 +142,9 @@ async def _check_integration(
                 stats["skipped"] += 1
                 continue
 
-            expected_stock = product.stock
+            # M-159: a base continua `product.stock`; com o estoque virtual do vínculo ligado,
+            # compara com o limitado (o que o envio manda) e a correção nunca manda mais.
+            expected_stock = estoque_virtual.limitar(product.stock, link)
 
             # Get actual stock from ML
             actual_stock = await _get_ml_stock(client, link.external_id, link.variation_id)

@@ -31,6 +31,15 @@ class ProductLinkOut(BaseModel):
     morto_motivo: str | None = None
     created_at: datetime
     updated_at: datetime
+    # M-159 (migration 0531): estoque virtual do vínculo (o número só vale ligado). Só leitura
+    # aqui; muda pela rota /api/product-links/{id}/estoque-virtual.
+    estoque_virtual_ligado: bool = False
+    estoque_virtual: int | None = None
+
+    @field_validator("estoque_virtual_ligado", mode="before")
+    @classmethod
+    def _ligado_sem_valor_e_desligado(cls, v):  # noqa: ANN001 — vínculo ainda não gravado
+        return bool(v)
 
 
 class ProductOut(BaseModel):

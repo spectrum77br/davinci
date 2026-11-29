@@ -10,7 +10,8 @@ verdade e ninguém percebe.
 
 O vigia olha pelo lado do resultado, não do mecanismo: para cada anúncio das
 linhas com a soma ligada, compara o que ESTÁ publicado (`product_links.stock`,
-o espelho do que foi empurrado) com o que DEVERIA estar (`saldo_publicavel`).
+o espelho do que foi empurrado) com o que DEVERIA estar (`saldo_publicavel`, limitado
+pelo estoque virtual do vínculo quando ligado — M-159).
 Anúncio parado fora da tolerância vira aviso no Threema.
 
 POR QUE A TOLERÂNCIA EM HORAS: logo depois de ligar a soma, ou depois de uma
@@ -44,8 +45,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import get_settings
 from app.db import session_scope
 from app.models import IntegrationPlatform, Product, ProductLink
-from app.services import threema_envios
-from app.services.estoque_familia import chave_familia, familia_ligada, saldo_publicavel
+from app.services import estoque_virtual, threema_envios
+from app.services.estoque_familia import chave_familia, familia_ligada
 from app.services.threema_catalogo import K
 
 logger = structlog.get_logger()
@@ -137,7 +138,11 @@ async def _medir(session: AsyncSession) -> dict:
         if membros.get(chave_familia(produto.sku) or "", 0) < 2:
             continue
         total += 1
-        esperado = await saldo_publicavel(session, produto, cache=cache)
+        # M-159: o que o anúncio DEVE mostrar é o que o envio manda — com o estoque virtual do
+        # vínculo ligado, o limitado (sem isto o vigia acusaria atraso em todo virtual).
+        esperado, _sem_virtual = await estoque_virtual.numero_para_o_anuncio(
+            session, produto, link, cache=cache
+        )
         publicado = int(link.stock) if link.stock is not None else None
         if publicado == esperado:
             certos += 1

@@ -46,9 +46,11 @@ from app.schemas.products import (
     ProductPatch,
     SaudeVinculos,
 )
+from app.schemas.vinculos import EstoqueVirtualIn, EstoqueVirtualOut
 from app.security.cipher import decrypt_json
 from app.services import centros_custo as centros_svc
 from app.services import departamento as dep_svc
+from app.services import estoque_virtual as virtual_svc
 from app.services import organizar, vinculo_saude
 from app.services.marketplaces.bling import (
     BLING_PRODUCTS_PAGE_SIZE,
@@ -678,6 +680,50 @@ async def list_product_links(
         await session.execute(stmt.order_by(ProductLink.updated_at.desc()))
     ).scalars().all()
     return [_to_link_out(link) for link in rows]
+
+
+def _http_virtual(e: virtual_svc.EstoqueVirtualError) -> HTTPException:
+    return HTTPException(e.status, detail={"code": e.code, "message": e.message})
+
+
+@router.get("/product-links/{link_id}/estoque-virtual", response_model=EstoqueVirtualOut)
+async def ver_estoque_virtual(
+    link_id: UUID,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(require_permission("produtos", "view"))],
+) -> dict:
+    """M-159: o estoque virtual de UM vínculo e o X da nota ("Sem o virtual o anúncio recebe X;
+    com ele, recebe Y") com o saldo guardado agora — não envia nada nem lê o Bling. Cerca da
+    equipe: vínculo de conta fora dela responde 404."""
+    try:
+        return await virtual_svc.consultar(session, user, link_id)
+    except virtual_svc.EstoqueVirtualError as e:
+        raise _http_virtual(e) from e
+
+
+@router.api_route(
+    "/product-links/{link_id}/estoque-virtual",
+    methods=["POST", "PATCH"],
+    response_model=EstoqueVirtualOut,
+)
+async def mudar_estoque_virtual(
+    link_id: UUID,
+    body: EstoqueVirtualIn,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(require_permission("produtos", "edit"))],
+) -> dict:
+    """M-159: liga, desliga ou muda o número do estoque virtual de UM vínculo
+    (`{ligado: bool, numero: int|null}`). Ligado, o anúncio recebe o menor entre o que receberia e
+    o número. Grava quem e quando e envia na hora o estoque desse vínculo como o sincronizar
+    individual (modo férias segue congelado; envio pulado ou com erro vale no próximo). POST e
+    PATCH são o mesmo (o `davinciPost` do ERP só faz POST). Recusa (422 `estoque_virtual_invalido`,
+    com o motivo em português): número negativo, fracionado, não-número, ligar sem número."""
+    try:
+        return await virtual_svc.definir(
+            session, user, link_id, ligado=body.ligado, numero=body.numero
+        )
+    except virtual_svc.EstoqueVirtualError as e:
+        raise _http_virtual(e) from e
 
 
 @router.delete("/product-links/{link_id}", status_code=status.HTTP_204_NO_CONTENT)

@@ -670,6 +670,11 @@ CAMPOS: dict[str, str] = {
     "ultimo_product_id": "Produto do vínculo desfeito",
     "desfeito_por": "Desfeito por",
     "desfeito_em": "Desfeito em",
+    # M-159 (29/11/2026, migration 0531): estoque virtual por vínculo (product_links).
+    "estoque_virtual_ligado": "Estoque virtual ligado",
+    "estoque_virtual": "Estoque virtual",
+    "estoque_virtual_por": "Estoque virtual mudado por",
+    "estoque_virtual_em": "Estoque virtual mudado em",
     # M-152 (28/11/2026, migration 0527): as classes do INPI da marca (1 a 45, até 6).
     "classes_inpi": "Classes do INPI",
     # M-126 (28/11/2026, migration 0524): colunas só de produto_midias.

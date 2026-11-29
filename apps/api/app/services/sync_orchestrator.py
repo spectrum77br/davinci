@@ -50,7 +50,7 @@ from app.models import (
 )
 from app.models.alert import ESCOPO_EQUIPE
 from app.security.cipher import decrypt_json, encrypt_json
-from app.services import estoque_familia, vinculo_saude
+from app.services import estoque_familia, estoque_virtual, vinculo_saude
 from app.services.alerts import emit_alert
 from app.services.job_details import append_job_detail
 from app.services.marketplaces.base import SyncResult, SyncStatus
@@ -465,6 +465,8 @@ class SyncOrchestrator:
         qty: int,
         result: SyncResult,
         bling_store_id,
+        *,
+        sem_virtual: int | None = None,
     ) -> SyncResult:
         """O anúncio agora tem outro SKU (trocado dentro do marketplace).
         Se esse SKU é de exatamente um produto, o vínculo MUDA para ele e o
@@ -482,8 +484,9 @@ class SyncOrchestrator:
         if alvo is not None and alvo.id != product.id:
             de = product.sku
             link.product_id = alvo.id
-            qty_novo = await estoque_familia.saldo_publicavel(
-                self.session, alvo, cache=self._familia_cache
+            # M-159: o virtual é da LINHA do vínculo — vale também para o produto novo.
+            qty_novo, sem_virtual_novo = await estoque_virtual.numero_para_o_anuncio(
+                self.session, alvo, link, cache=self._familia_cache
             )
             novo = await client.update_stock(
                 link, qty_novo, bling_store_id=bling_store_id,
@@ -500,6 +503,7 @@ class SyncOrchestrator:
             novo.payload = {
                 **(novo.payload or {}), "sku_novo": alvo.sku, "sku_antigo": de,
                 "requested_stock": qty_novo,
+                **estoque_virtual.marca_no_payload(link, sem_virtual_novo),
             }
             return novo
         # Sem para onde mover: comportamento antigo (estoque do produto do
@@ -519,7 +523,10 @@ class SyncOrchestrator:
                 + ("está em mais de um produto" if self._sku_index and
                    self._sku_index.resolve(sku_atual)[1] == "ambiguo" else "não existe no DaVinci")
             )
-        antigo.payload = {**(antigo.payload or {}), "requested_stock": qty}
+        antigo.payload = {
+            **(antigo.payload or {}), "requested_stock": qty,
+            **estoque_virtual.marca_no_payload(link, sem_virtual),
+        }
         return antigo
 
     async def _atualizar_saude(self, link: ProductLink, result: SyncResult) -> None:
@@ -577,6 +584,7 @@ class SyncOrchestrator:
         store = await self._get_store(link.store_id)
         bling_store_id = store.bling_store_id if store is not None else None  # type: ignore[attr-defined]
         requested_stock: int | None = None
+        marca_virtual: dict[str, int] = {}
 
         async with time_sync(link.platform.value) as bucket:
             if link.platform == IntegrationPlatform.BLING:
@@ -637,10 +645,15 @@ class SyncOrchestrator:
                         # produto nos outros lotes de venda) quando a soma esta
                         # ligada; desligada, e o saldo do proprio produto, igual
                         # a sempre. De onde a peca sai na venda nao muda aqui.
-                        qty = await estoque_familia.saldo_publicavel(
-                            self.session, product, cache=self._familia_cache
+                        # M-159: com o estoque virtual do vínculo ligado, o
+                        # anúncio recebe o menor entre isso e o número escolhido
+                        # (ponto único: services/estoque_virtual.py); desligado,
+                        # `qty` é exatamente o de sempre.
+                        qty, sem_virtual = await estoque_virtual.numero_para_o_anuncio(
+                            self.session, product, link, cache=self._familia_cache
                         )
                         requested_stock = qty
+                        marca_virtual = estoque_virtual.marca_no_payload(link, sem_virtual)
                         # Always push to the marketplace — SSH parity. The earlier
                         # "verify-before-send" optimization (skip when link.stock
                         # equals qty + last_sync_status=OK) was removed because
@@ -683,8 +696,10 @@ class SyncOrchestrator:
                             # The replacement SKU can have a different quantity.
                             # Its result records the quantity actually requested.
                             requested_stock = None
+                            marca_virtual = {}
                             result = await self._tratar_sku_trocado(
-                                client, product, link, qty, result, bling_store_id
+                                client, product, link, qty, result, bling_store_id,
+                                sem_virtual=sem_virtual,
                             )
                 except HTTPException as e:
                     code = "platform_not_implemented" if e.status_code == 501 else "http_error"
@@ -706,6 +721,9 @@ class SyncOrchestrator:
 
         if requested_stock is not None:
             result.payload = {**(result.payload or {}), "requested_stock": requested_stock}
+        if marca_virtual:
+            # Só com o virtual ligado (desligado o payload fica igual ao de hoje).
+            result.payload = {**(result.payload or {}), **marca_virtual}
 
         self._tally(result.status)
         await self._atualizar_saude(link, result)

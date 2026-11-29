@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from decimal import Decimal
+from typing import Any
 from uuid import UUID
 
 from pydantic import BaseModel, Field
@@ -57,6 +58,12 @@ class VinculoOut(BaseModel):
     produto_nome: str | None = None
     produto_situacao: str | None = None
     situacao: str  # 'Vinculado' | 'Sem vínculo' (produto excluído)
+    # … e os da M-159 (estoque virtual da linha; o número só vale ligado).
+    estoque_virtual_ligado: bool = False
+    estoque_virtual: int | None = None
+    estoque_virtual_por: UUID | None = None
+    estoque_virtual_por_nome: str | None = None
+    estoque_virtual_em: datetime | None = None
 
 
 class EnvioOut(BaseModel):
@@ -89,5 +96,29 @@ class DesfazerOut(BaseModel):
     envio: EnvioOut | None = None
     # O último número enviado ao anúncio (o que ele continua mostrando quando o vínculo é apagado).
     estoque_no_anuncio: int | None = None
+    aviso: str | None = None
+    avisos: list[str] = []
+
+
+class EstoqueVirtualIn(BaseModel):
+    """M-159: corpo de POST/PATCH /api/product-links/{id}/estoque-virtual. Tipos soltos de
+    propósito: a validação (em português, 422 `estoque_virtual_invalido`) é do serviço
+    `estoque_virtual.validar` — número negativo, fracionado (1.5, "1,5"), não-número e ligar sem
+    número são recusados com o motivo."""
+
+    ligado: Any = None
+    numero: Any = None
+
+
+class EstoqueVirtualOut(BaseModel):
+    """M-159: o vínculo como ficou e os dois números da nota "Sem o virtual o anúncio recebe X;
+    com ele, recebe Y." (`sem_virtual` = X, `com_virtual` = Y; desligado, Y = X)."""
+
+    vinculo: VinculoOut
+    ligado: bool
+    numero: int | None = None  # o guardado (desligado: o último escolhido, que não vale)
+    sem_virtual: int
+    com_virtual: int
+    envio: EnvioOut | None = None  # só no POST/PATCH (o GET não envia)
     aviso: str | None = None
     avisos: list[str] = []

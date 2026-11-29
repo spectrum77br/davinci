@@ -52,6 +52,7 @@ from app.models import (
     VinculoDesfeito,
 )
 from app.models.product import ORIGEM_AUTOMATICO, ORIGEM_MANUAL
+from app.services.estoque_virtual import apagar_da_linha as apagar_virtual_da_linha
 
 logger = structlog.get_logger()
 
@@ -440,6 +441,9 @@ async def vinculo_out(session: AsyncSession, link: ProductLink) -> dict[str, Any
         else None
     )
     quem = await session.get(User, link.origem_por) if link.origem_por else None
+    quem_virtual = (
+        await session.get(User, link.estoque_virtual_por) if link.estoque_virtual_por else None
+    )
     return {
         "id": link.id,
         "product_id": link.product_id,
@@ -466,6 +470,14 @@ async def vinculo_out(session: AsyncSession, link: ProductLink) -> dict[str, Any
         "origem_em": link.origem_em,
         "auto_anterior_product_id": link.auto_anterior_product_id,
         "auto_anterior_sku": anterior.sku if anterior else None,
+        # M-159: o estoque virtual da linha (o número só vale com `estoque_virtual_ligado`).
+        "estoque_virtual_ligado": bool(link.estoque_virtual_ligado),
+        "estoque_virtual": link.estoque_virtual,
+        "estoque_virtual_por": link.estoque_virtual_por,
+        "estoque_virtual_por_nome": (
+            (quem_virtual.name or quem_virtual.email) if quem_virtual else None
+        ),
+        "estoque_virtual_em": link.estoque_virtual_em,
         "produto_sku": product.sku if product else None,
         "produto_nome": product.name if product else None,
         "produto_situacao": product.situacao if product else None,
@@ -671,6 +683,9 @@ async def desfazer(
         link.origem_em = agora
         link.last_sync_status = LinkSyncStatus.PENDING
         link.last_error = None
+        # M-159 item 5: desfazer o vínculo apaga o estoque virtual dele (aqui o registro fica,
+        # voltando ao automático de produto excluído; nos outros caminhos a linha é apagada).
+        apagar_virtual_da_linha(link, user)
         await session.commit()
         logger.info(
             "vinculo_manual_desfeito",

@@ -13,7 +13,7 @@ from sqlalchemy import func, select
 from app import db
 from app.models import Integration, IntegrationPlatform, Product, ProductLink, SyncLog
 from app.models.enums import LinkSyncStatus, SyncLogAction
-from app.services import estoque_familia
+from app.services import estoque_familia, estoque_virtual
 from app.services.marketplaces.bling import BlingClient
 from app.services.sync_orchestrator import SyncOrchestrator
 
@@ -134,6 +134,9 @@ async def refresh_carrefour_stock_target(link_id: UUID) -> int | None:
                 )
             )
         await session.flush()
-        result = await estoque_familia.saldo_publicavel(session, product)
+        # M-159: o recálculo do cron passa pelo mesmo ponto único do envio normal — com o estoque
+        # virtual do vínculo Carrefour ligado, o lote manda o menor dos dois (sem isto mandaria o
+        # número cheio); desligado, é o saldo_publicavel de sempre.
+        result, _sem_virtual = await estoque_virtual.numero_para_o_anuncio(session, product, target)
         await session.commit()
         return result
