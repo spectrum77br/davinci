@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// M-148 (Harry 28/11/2026): a segunda fileira do grupo Cadastros — as 11 sub-abas de
+// M-148 (Harry 28/11/2026): a segunda fileira do grupo Cadastros — as 12 sub-abas (desde a M-172) de
 // TABS_CADASTROS_GRUPO (lib/navGroups), em A–Z, logo abaixo da primeira fileira
 // (<RouteTabs :tabs="TABS_CADASTROS" />) em cada tela do grupo. Mesmo desenho da primeira
 // fileira (o RouteTabs sem `sub`): o `sub` é a barra sublinhada que as abas de Integrações usam,

@@ -17,7 +17,7 @@ export type RouteTab = {
   soComChave?: 'historico'
   /** Aba que é um grupo de outras abas (17/11/2026: Integrações dentro de
    *  Cadastros, Usuários dentro de Configurações; 28/11/2026, M-148: a aba
-   *  Cadastros, com as 11 sub-abas). Aparece se a pessoa vê alguma delas, leva
+   *  Cadastros, com as 12 sub-abas desde a M-172). Aparece se a pessoa vê alguma delas, leva
    *  à primeira que ela vê e fica marcada em todas. */
   abas?: RouteTab[]
   /** Bolinha vermelha da aba (as pendências que o menu lateral já conta). */
@@ -99,8 +99,9 @@ export function abasEmOrdemAZ(tabs: RouteTab[]): RouteTab[] {
 }
 
 // ── Cadastros como grupo (M-148, Harry 28/11/2026): a aba "Cadastros" da primeira fileira virou
-// um grupo, como Integrações — a segunda fileira com 11 sub-abas, também em A–Z pelo nome (ordenada
-// aqui na hora, como a primeira fileira). Ela fica marcada em todas as sub-abas (e o item Cadastros
+// um grupo, como Integrações — a segunda fileira com 12 sub-abas (11 na M-148 e Pedidos transições
+// na M-172), também em A–Z pelo nome (ordenada aqui na hora, como a primeira fileira). Ela fica
+// marcada em todas as sub-abas (e o item Cadastros
 // do menu lateral também) e o clique leva à primeira sub-aba que a pessoa vê (administrador:
 // Categoria de venda). Marcas, Redes sociais, Produtos e Centro de custo saíram da primeira fileira
 // e vieram para cá; a tela Cadastros de antes virou Lojas e-mail / Lojas celular / Lojas servidor
@@ -111,8 +112,9 @@ export function abasEmOrdemAZ(tabs: RouteTab[]): RouteTab[] {
 // (este em Produtos categoria) levam à sub-aba (nuxt.config.ts, routeRules) e /cadastros, como o
 // clique em Cadastros, à primeira que a pessoa vê (pages/cadastros/index.vue).
 // Permissão = a da tela de onde a sub-aba veio: as três Lojas, a de Cadastros (`cadastro`);
-// Produtos …, Tag de envio, Categoria de venda e Centro de custo, a de Cadastros › Produtos
-// (`cadastro_produtos`; criar, editar e excluir seguem só admin); Marcas e Redes sociais, as delas.
+// Produtos …, Tag de envio, Categoria de venda, Centro de custo e Pedidos transições, a de
+// Cadastros › Produtos (`cadastro_produtos`; criar, editar e excluir seguem só admin); Marcas e
+// Redes sociais, as delas.
 // Precisa vir antes de TABS_CADASTROS, que a usa.
 export const TABS_CADASTROS_GRUPO: RouteTab[] = abasEmOrdemAZ([
   // A tela Cadastros de antes (cadastros de fone, e-mail e servidor das lojas), uma sub-aba por
@@ -136,6 +138,11 @@ export const TABS_CADASTROS_GRUPO: RouteTab[] = abasEmOrdemAZ([
   // Centro de custo (M-76, 25/11/2026): Celular, Eletro, Mala e os novos — a fonte do menu
   // "Centro de custo" das Categorias de venda. Vê quem vê Produtos; mexer, só admin.
   { to: '/cadastros/centro-custo', label: 'Centro de custo', resource: 'cadastro_produtos' },
+  // Pedidos transições (M-172, 29/11/2026): o quadro de transições de situação dos pedidos de
+  // venda (origem → destino, as três ações e o Status), em paralelo ao sistema de hoje — nada é
+  // executado por ele. Vê quem vê Produtos; criar, editar e excluir, só admin. Entra sozinha
+  // entre Marcas e Produtos categoria (abasEmOrdemAZ).
+  { to: '/cadastros/pedidos-transicoes', label: 'Pedidos transições', resource: 'cadastro_produtos' },
 ])
 
 // M-147 (Harry 28/11/2026, regra do dono: "Sempre obedecer a regra de ordenação de A a Z"): a
@@ -150,7 +157,7 @@ export const TABS_CADASTROS: RouteTab[] = abasEmOrdemAZ([
   // 30/09/2026: "é para ficar lá em cadastros, não em nf faturador". Dentro: Emissão
   // de Serviço (NFS-e pela NFE.io) e Compra.
   { to: '/emissao-servico', label: 'Contabilidade', resource: 'emissao_servico' },
-  // M-148: o grupo Cadastros (as 11 sub-abas de TABS_CADASTROS_GRUPO). O `to` é só o ponto de
+  // M-148: o grupo Cadastros (as 12 sub-abas de TABS_CADASTROS_GRUPO). O `to` é só o ponto de
   // partida: para cada pessoa a aba leva à primeira sub-aba que ela vê (allowedTabs).
   { to: '/cadastros', label: 'Cadastros', abas: TABS_CADASTROS_GRUPO },
   { to: '/store-info', label: 'Lojas', resource: 'lojas_info' },
