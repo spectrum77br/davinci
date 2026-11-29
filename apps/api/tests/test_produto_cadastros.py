@@ -117,7 +117,7 @@ async def test_lista_em_ordem_de_tipo_e_nome(client, make_user, auth_as, base):
         ("Categoria", "categoria", "Produtos 2"),
         ("Categoria de venda", "categoria_venda", "Contas"),
         ("Tag de envio", "tag_envio", "Produtos 2"),
-        ("Tipo de conta", "tipo_conta", "Lojas"),
+        ("Tipo de conta", "tipo_conta", "Cadastros › Contas"),
     ]
     assert all(c["centro_custo"] is None and c["ativa"] is True for c in corpo["cadastros"])
     # M-89: Categoria e Tag de envio são do Produtos 2.

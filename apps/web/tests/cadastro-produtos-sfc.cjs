@@ -205,7 +205,7 @@ const TIPOS = [
   { id: 'tcor', nome: 'Cor', chave: 'cor', tabela: 'Produtos 2' },
   { id: 'tmao', nome: 'Material', chave: null, tabela: 'Produtos 2' },
   { id: 't2', nome: 'Tag de envio', chave: 'tag_envio', tabela: 'Produtos 2' },
-  { id: 'tc', nome: 'Tipo de conta', chave: 'tipo_conta', tabela: 'Lojas' },
+  { id: 'tc', nome: 'Tipo de conta', chave: 'tipo_conta', tabela: 'Cadastros › Contas' },
 ]
 const cad = (id, tipo_id, tipo_nome, tipo_chave, nome, over = {}) => ({ id, tipo_id, tipo_nome, tipo_chave, nome, tabela: 'Produtos 2', ...over })
 const venda = (id, nome, centro, over = {}) =>
@@ -222,7 +222,7 @@ const CADS = [
   cad('m1', 'tmao', 'Material', null, 'Couro'),
   cad('c2', 't2', 'Tag de envio', 'tag_envio', '.sp'),
   cad('c4', 't2', 'Tag de envio', 'tag_envio', '.rj'),
-  cad('r-cel', 'tc', 'Tipo de conta', 'tipo_conta', 'Celular', { tabela: 'Lojas' }),
+  cad('r-cel', 'tc', 'Tipo de conta', 'tipo_conta', 'Celular', { tabela: 'Cadastros › Contas' }),
 ]
 const CENTROS = [
   { id: 'r-mala', nome: 'Mala', aceita_categoria: true, tabela: 'Contas Mala' },

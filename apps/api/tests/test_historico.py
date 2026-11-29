@@ -654,7 +654,7 @@ async def test_ver_senha_diz_qual_loja(client, db, make_user):
     loja = r.json()
     r = await client.get(f"/api/pricing/store-info/{loja['id']}/password")
     assert r.status_code == 200, r.text
-    evs = [e for e in await _eventos(db) if e.acao == "viu a senha da loja"]
+    evs = [e for e in await _eventos(db) if e.acao == "viu a senha da conta"]
     assert len(evs) == 1
     assert evs[0].itens_texto == "loja kia"
 

@@ -555,8 +555,8 @@ async function commitEdit() {
     const antes = rotuloEquipeLoja(row.commercial_team)
     const depois = rotuloEquipeLoja(nova)
     const aviso = nova == null
-      ? `Tirar a equipe da loja "${loja}" (${antes})? Os vendedores de equipe deixam de ver esta loja em Pedidos, Produtos, Preços, Logística e Faturamento.\n\nO Atendimento (conversas, e-mails, Garantia) é por pessoa e não muda: ajuste em Usuários › Lojas no atendimento.`
-      : `Mudar a loja "${loja}" de ${antes} para ${depois}? Ela passa a aparecer para a ${depois} e sai da que via antes em Pedidos, Produtos, Preços, Logística e Faturamento.\n\nO Atendimento (conversas, e-mails, Garantia) é por pessoa e não muda: ajuste em Usuários › Lojas no atendimento.`
+      ? `Tirar a equipe da conta "${loja}" (${antes})? Os vendedores de equipe deixam de ver esta conta em Pedidos, Produtos, Preços, Logística e Faturamento.\n\nO Atendimento (conversas, e-mails, Garantia) é por pessoa e não muda: ajuste em Usuários › Contas no atendimento.`
+      : `Mudar a conta "${loja}" de ${antes} para ${depois}? Ela passa a aparecer para a ${depois} e sai da que via antes em Pedidos, Produtos, Preços, Logística e Faturamento.\n\nO Atendimento (conversas, e-mails, Garantia) é por pessoa e não muda: ajuste em Usuários › Contas no atendimento.`
     // Fecha a edição antes do confirm: o blur do select chamaria de novo.
     cancelEdit()
     if (!confirm(aviso)) return
@@ -622,7 +622,7 @@ async function submitNew() {
 
 async function remove(row: StoreInfo) {
   if (!canDelete.value) return
-  if (!confirm(`Excluir loja "${row.account_name || row.platform}"?`)) return
+  if (!confirm(`Excluir conta "${row.account_name || row.platform}"?`)) return
   try {
     await api(`/api/pricing/store-info/${row.id}`, { method: 'DELETE' })
     items.value = items.value.filter((x) => x.id !== row.id)
@@ -640,7 +640,7 @@ const archiveBusy = ref<Set<string>>(new Set())
 
 async function archiveRow(row: StoreInfo) {
   if (!canEdit.value) return
-  if (!confirm(`Arquivar "${row.account_name || row.platform}"? Ela sai de Lojas, Tabela de Preço e Produtos, e o sync para de empurrar estoque/preço. Reversível em "Arquivadas".`)) return
+  if (!confirm(`Arquivar "${row.account_name || row.platform}"? Ela sai de Contas, Tabela de Preço e Produtos, e o sync para de empurrar estoque/preço. Reversível em "Arquivadas".`)) return
   archiveBusy.value.add(row.id)
   try {
     await api(`/api/pricing/store-info/${row.id}/archive`, { method: 'POST' })
@@ -800,12 +800,12 @@ async function toggleDepartment(row: StoreInfo, slug: string, input: HTMLInputEl
     input.checked = row.departments.includes(slug)
     const code = e?.data?.detail?.code
     error.value = code === 'store_info_platform_unsupported'
-      ? 'Esta plataforma ainda não permite configurar o tipo da loja.'
+      ? 'Esta plataforma ainda não permite configurar o tipo da conta.'
       : code === 'invalid_department'
-        ? 'Tipo de loja inválido.'
+        ? 'Tipo de conta inválido.'
         : code === 'departamento_invalido'
-          ? 'Catálogo não é mais tipo de loja: o Catálogo ML agora é ligado na conta, em Tabela de Preços › Contas.'
-          : code || e?.message || 'Não foi possível salvar o tipo da loja.'
+          ? 'Catálogo não é mais tipo de conta: o Catálogo ML agora é ligado em Tabela de Preços › Contas.'
+          : code || e?.message || 'Não foi possível salvar o tipo da conta.'
   } finally {
     tipoBusy.value.delete(key)
   }
@@ -888,18 +888,18 @@ async function copyAddress(row: StoreInfo, field: 'shipping_address' | 'return_a
   <div class="stores-page min-w-0 space-y-4">
     <RouteTabs :tabs="TABS_CADASTROS" />
     <PageHeader
-      title="Lojas"
-      :description="canEdit && mobileTableView ? 'Cadastros completos das lojas — clique em qualquer célula para editar' : 'Cadastros completos das lojas'"
+      title="Contas"
+      :description="canEdit && mobileTableView ? 'Cadastros completos das contas — clique em qualquer célula para editar' : 'Cadastros completos das contas'"
     >
       <template #actions>
-        <select v-model="filterPlatform" aria-label="Filtrar plataforma das lojas" class="border rounded px-2 py-1 text-sm bg-background">
+        <select v-model="filterPlatform" aria-label="Filtrar plataforma das contas" class="border rounded px-2 py-1 text-sm bg-background">
           <option value="all">Todas plataformas</option>
           <option v-for="p in PLATFORMS" :key="p.value" :value="p.value">{{ p.label }}</option>
         </select>
         <input
           v-model="search"
           placeholder="buscar conta, CPF, e-mail, CNPJ…"
-          aria-label="Buscar loja"
+          aria-label="Buscar conta"
           class="border rounded px-2 py-1 text-sm bg-background w-full sm:w-64"
         />
         <Button size="sm" variant="ghost" :disabled="loading" @click="load">
@@ -914,7 +914,7 @@ async function copyAddress(row: StoreInfo, field: 'shipping_address' | 'return_a
           <Archive class="size-4 mr-1" /> {{ archivedView ? 'Ativas' : 'Arquivadas' }}
         </Button>
         <Button v-if="canEdit && !archivedView" size="sm" :disabled="showAdd" @click="mobileTableView = true; openAdd()">
-          <Plus class="size-4 mr-1" /> Nova loja
+          <Plus class="size-4 mr-1" /> Nova conta
         </Button>
       </template>
     </PageHeader>
@@ -924,15 +924,15 @@ async function copyAddress(row: StoreInfo, field: 'shipping_address' | 'return_a
     </div>
 
     <div class="flex flex-wrap items-center justify-between gap-2 lg:hidden">
-      <p class="text-xs text-muted-foreground">{{ sorted.length }} loja{{ sorted.length === 1 ? '' : 's' }}{{ archivedView ? ' arquivada' + (sorted.length === 1 ? '' : 's') : '' }}</p>
-      <div class="inline-flex rounded-lg border p-1" aria-label="Visualização das lojas">
+      <p class="text-xs text-muted-foreground">{{ sorted.length }} conta{{ sorted.length === 1 ? '' : 's' }}{{ archivedView ? ' arquivada' + (sorted.length === 1 ? '' : 's') : '' }}</p>
+      <div class="inline-flex rounded-lg border p-1" aria-label="Visualização das contas">
         <button type="button" class="rounded-md px-3 py-2 text-xs" :class="!mobileTableView ? 'bg-primary text-primary-foreground' : 'text-muted-foreground'" :aria-pressed="!mobileTableView" @click="mobileTableView = false">Cartões</button>
         <button type="button" class="rounded-md px-3 py-2 text-xs" :class="mobileTableView ? 'bg-primary text-primary-foreground' : 'text-muted-foreground'" :aria-pressed="mobileTableView" @click="mobileTableView = true">Tabela</button>
       </div>
     </div>
-    <section v-if="!mobileTableView" class="space-y-4 lg:hidden" aria-label="Lojas por plataforma" :aria-busy="loading">
-      <p v-if="loading && !items.length" class="text-sm text-muted-foreground" role="status">Carregando lojas…</p>
-      <p v-else-if="!sorted.length" class="rounded-lg border p-4 text-sm text-muted-foreground">Nenhuma loja encontrada.</p>
+    <section v-if="!mobileTableView" class="space-y-4 lg:hidden" aria-label="Contas por plataforma" :aria-busy="loading">
+      <p v-if="loading && !items.length" class="text-sm text-muted-foreground" role="status">Carregando contas…</p>
+      <p v-else-if="!sorted.length" class="rounded-lg border p-4 text-sm text-muted-foreground">Nenhuma conta encontrada.</p>
       <div v-for="group in groups" :key="group.platform" class="space-y-2">
         <h2 class="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{{ platformLabel(group.platform) }} · {{ group.count }} conta{{ group.count === 1 ? '' : 's' }}</h2>
         <div class="store-cards grid min-w-0 gap-3">
@@ -941,7 +941,7 @@ async function copyAddress(row: StoreInfo, field: 'shipping_address' | 'return_a
               <div class="min-w-0"><h3 class="break-words text-sm font-semibold">{{ row.account_name || 'Sem nome de conta' }}</h3><p class="mt-1 text-xs text-muted-foreground">{{ platformLabel(row.platform) }} · {{ rotuloEquipeLoja(row.commercial_team) }}</p></div>
               <span v-if="archivedView" class="rounded-md border bg-muted px-2 py-1 text-xs">Arquivada</span>
             </div>
-            <div class="mt-3 flex flex-wrap gap-1.5" aria-label="Tipos da loja"><span v-for="d in tiposEmOrdem(row)" :key="d" class="rounded-md border bg-muted/40 px-2 py-1 text-xs">{{ DEPARTMENTS.find(x => x.value === d)?.label || d }}</span><span v-if="!row.departments.length" class="text-xs text-muted-foreground">Sem tipo</span></div>
+            <div class="mt-3 flex flex-wrap gap-1.5" aria-label="Tipos da conta"><span v-for="d in tiposEmOrdem(row)" :key="d" class="rounded-md border bg-muted/40 px-2 py-1 text-xs">{{ DEPARTMENTS.find(x => x.value === d)?.label || d }}</span><span v-if="!row.departments.length" class="text-xs text-muted-foreground">Sem tipo</span></div>
             <dl class="store-card-data mt-3 grid grid-cols-2 gap-3 text-xs">
               <div><dt>Responsável</dt><dd>{{ row.cpf_name || '—' }}</dd></div>
               <div><dt>Servidor</dt><dd>{{ row.server || '—' }}</dd></div>
@@ -949,7 +949,7 @@ async function copyAddress(row: StoreInfo, field: 'shipping_address' | 'return_a
               <div><dt>Tabela de preços</dt><dd :class="row.has_pricing ? 'text-emerald-600' : 'text-muted-foreground'">{{ row.has_pricing ? 'Sim' : 'Não' }}</dd></div>
             </dl>
             <details class="mt-3 border-t pt-2">
-              <summary class="cursor-pointer py-2 text-xs font-medium">Ver detalhes da loja</summary>
+              <summary class="cursor-pointer py-2 text-xs font-medium">Ver detalhes da conta</summary>
               <dl class="store-card-data grid gap-3 pt-2 text-xs">
                 <div><dt>CNPJ</dt><dd>{{ row.cnpj || '—' }}</dd></div>
                 <div><dt>E-mail</dt><dd>{{ row.email || '—' }}</dd></div>
@@ -985,7 +985,7 @@ async function copyAddress(row: StoreInfo, field: 'shipping_address' | 'return_a
               </dl>
               <div v-if="canEdit || canDelete" class="mt-3 flex flex-wrap gap-2">
                 <Button v-if="canEdit" size="sm" variant="outline" @click="openStoreTable(row)">Editar na tabela</Button>
-                <Button v-if="canEdit" size="sm" variant="outline" :disabled="archiveBusy.has(row.id)" @click="archivedView ? unarchiveRow(row) : archiveRow(row)">{{ archivedView ? 'Ativar loja' : 'Arquivar' }}</Button>
+                <Button v-if="canEdit" size="sm" variant="outline" :disabled="archiveBusy.has(row.id)" @click="archivedView ? unarchiveRow(row) : archiveRow(row)">{{ archivedView ? 'Ativar conta' : 'Arquivar' }}</Button>
                 <Button v-if="canDelete" size="sm" variant="ghost" @click="remove(row)">Excluir</Button>
               </div>
             </details>
@@ -994,19 +994,19 @@ async function copyAddress(row: StoreInfo, field: 'shipping_address' | 'return_a
       </div>
     </section>
     <p v-if="mobileTableView" class="text-xs text-muted-foreground lg:hidden">Modo tabela: deslize para acessar todas as colunas{{ canEdit ? ' de edição' : '' }}.</p>
-    <div class="border rounded-lg overflow-auto max-h-[65dvh] lg:max-h-[calc(100vh-220px)]" :class="mobileTableView ? 'block' : 'hidden lg:block'" role="region" aria-label="Dados das lojas" tabindex="0">
+    <div class="border rounded-lg overflow-auto max-h-[65dvh] lg:max-h-[calc(100vh-220px)]" :class="mobileTableView ? 'block' : 'hidden lg:block'" role="region" aria-label="Dados das contas" tabindex="0">
       <table class="w-full text-sm border-collapse">
         <thead class="sticky top-0 bg-muted z-10">
           <tr>
             <th class="text-left px-2 py-2 font-medium border-b border-border min-w-[110px]">Plataforma</th>
             <th class="text-left px-2 py-2 font-medium border-b border-border min-w-[120px]">Conta</th>
             <th class="text-left px-2 py-2 font-medium border-b border-border min-w-[120px]">Faturador</th>
-            <th class="text-left px-2 py-2 font-medium border-b border-border min-w-[120px]" title="Faturador que emite a NF PRODUTO desta loja (a regra de emissão é programada depois)">Faturador produto</th>
+            <th class="text-left px-2 py-2 font-medium border-b border-border min-w-[120px]" title="Faturador que emite a NF PRODUTO desta conta (a regra de emissão é programada depois)">Faturador produto</th>
             <th class="text-left px-2 py-2 font-medium border-b border-border min-w-[110px]">Etiqueta</th>
-            <th class="text-left px-2 py-2 font-medium border-b border-border min-w-[120px]" title="Horários (BRT) em que as etiquetas desta loja são impressas. Vazio = contínuo.">Horário Etiqueta</th>
+            <th class="text-left px-2 py-2 font-medium border-b border-border min-w-[120px]" title="Horários (BRT) em que as etiquetas desta conta são impressas. Vazio = contínuo.">Horário Etiqueta</th>
             <th class="text-left px-2 py-2 font-medium border-b border-border min-w-[110px]">Impressão</th>
             <th class="text-left px-2 py-2 font-medium border-b border-border min-w-[140px]">Responsável</th>
-            <th class="text-center px-2 py-2 font-medium border-b border-border min-w-[130px]" title="É a equipe que vê a loja: trocar aqui muda quem a vê em Pedidos, Produtos, Preços, Logística e Faturamento. O Atendimento é por pessoa (Usuários › Lojas no atendimento).">Equipe</th>
+            <th class="text-center px-2 py-2 font-medium border-b border-border min-w-[130px]" title="É a equipe que vê a conta: trocar aqui muda quem a vê em Pedidos, Produtos, Preços, Logística e Faturamento. O Atendimento é por pessoa (Usuários › Contas no atendimento).">Equipe</th>
             <th class="text-left px-2 py-2 font-medium border-b border-border min-w-[80px]">Servidor</th>
             <th class="text-left px-2 py-2 font-medium border-b border-border min-w-[140px]">CNPJ</th>
             <th class="text-left px-2 py-2 font-medium border-b border-border min-w-[180px]">E-mail</th>
@@ -1032,7 +1032,7 @@ async function copyAddress(row: StoreInfo, field: 'shipping_address' | 'return_a
             </td>
           </tr>
           <tr v-else-if="!sorted.length && !showAdd">
-            <td colSpan="19" class="text-center py-8 text-muted-foreground">Nenhuma loja cadastrada.</td>
+            <td colSpan="19" class="text-center py-8 text-muted-foreground">Nenhuma conta cadastrada.</td>
           </tr>
 
           <!-- add row -->
@@ -1351,7 +1351,7 @@ async function copyAddress(row: StoreInfo, field: 'shipping_address' | 'return_a
                 v-if="isEditing(row.id, 'commercial_team')"
                 :ref="setEditInputRef"
                 v-model="editValue"
-                aria-label="Equipe da loja"
+                aria-label="Equipe da conta"
                 class="w-full text-xs bg-background outline-none text-center"
                 @blur="commitEdit" @keydown.enter.prevent="commitEdit" @keydown.escape.prevent="cancelEdit"
               >
@@ -1865,7 +1865,7 @@ async function copyAddress(row: StoreInfo, field: 'shipping_address' | 'return_a
           </button>
         </div>
         <p class="text-[11px] text-muted-foreground mb-3">
-          As regras valem pras UFs do campo <b>Restrição</b> da loja
+          As regras valem pras UFs do campo <b>Restrição</b> da conta
           ({{ (openExcRow.uf_restrictions || []).join(', ') || 'nenhuma UF — configure a Restrição' }}).
           Pedido pra essas UFs é <b>barrado</b> — vai pra Aguardando
           Cancelamento com "restrição" nas observações do Bling — e

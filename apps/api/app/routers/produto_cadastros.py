@@ -106,7 +106,7 @@ _view = require_permission("cadastro_produtos", "view")
 # M-89: os nomes da coluna "Tabela".
 TABELA_PRODUTOS2 = "Produtos 2"
 TABELA_CONTAS = "Contas"  # o tipo Categoria de venda; cada linha diz qual: "Contas Celular"…
-TABELA_LOJAS = "Lojas"
+TABELA_LOJAS = "Cadastros › Contas"  # Tipo de conta (M-181: só "Contas" repetiria a de cima)
 
 
 def tabela_contas(centro_nome: str) -> str:

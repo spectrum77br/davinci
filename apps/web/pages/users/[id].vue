@@ -650,7 +650,7 @@ async function removeUser(ignorarImobilizado = false, jaConfirmou = false) {
               <option :value="3">Equipe 3</option>
             </select>
             <p class="text-[11px] text-muted-foreground mt-1">
-              Organiza o usuário por equipe e mantém seus acessos individuais às lojas.
+              Organiza o usuário por equipe e mantém seus acessos individuais às contas.
             </p>
           </div>
           <div class="md:col-span-2">

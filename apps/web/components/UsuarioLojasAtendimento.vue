@@ -96,10 +96,10 @@ export function outrosDaLoja(loja: LojaParaVincular, outros: Record<string, stri
 }
 
 export const ERROS_LOJAS: Record<string, string> = {
-  admin_only: 'Só admin muda as lojas de uma pessoa.',
+  admin_only: 'Só admin muda as contas de uma pessoa.',
   usuario_nao_encontrado: 'Usuário não encontrado. Atualize a página.',
-  chave_invalida: 'Alguma loja veio num formato inválido. Atualize a página e marque de novo.',
-  loja_desconhecida: 'Alguma loja não existe mais. Atualize a página e marque de novo.',
+  chave_invalida: 'Alguma conta veio num formato inválido. Atualize a página e marque de novo.',
+  loja_desconhecida: 'Alguma conta não existe mais. Atualize a página e marque de novo.',
 }
 </script>
 
@@ -137,7 +137,7 @@ async function carregar() {
   carregando.value = true
   erro.value = null
   try { aplicar(await api<LojasDaPessoa>(rota.value)) }
-  catch (e: any) { erro.value = textoDoErro(e, 'Não consegui carregar as lojas.') }
+  catch (e: any) { erro.value = textoDoErro(e, 'Não consegui carregar as contas.') }
   finally { carregando.value = false }
 }
 function alternar(loja: LojaParaVincular, marcar: boolean) {
@@ -161,9 +161,9 @@ async function salvar() {
   mensagem.value = null
   try {
     aplicar(await api<LojasDaPessoa>(rota.value, { method: 'PUT', body: { chaves: paraSalvar.value } }))
-    mensagem.value = 'Lojas no atendimento salvas.'
+    mensagem.value = 'Contas no atendimento salvas.'
   } catch (e: any) {
-    erro.value = textoDoErro(e, 'Não consegui salvar as lojas.')
+    erro.value = textoDoErro(e, 'Não consegui salvar as contas.')
   } finally { salvando.value = false }
 }
 function aoAbrir(event: Event) {
@@ -173,34 +173,34 @@ function aoAbrir(event: Event) {
 
 <template>
   <details class="rounded-lg border bg-card text-card-foreground" data-lojas-atendimento @toggle="aoAbrir">
-    <summary class="cursor-pointer px-6 py-4 font-semibold">Lojas no atendimento</summary>
+    <summary class="cursor-pointer px-6 py-4 font-semibold">Contas no atendimento</summary>
     <div class="px-6 pb-6 space-y-3">
       <p class="text-sm text-muted-foreground">
-        As lojas (plataforma + conta) que esta pessoa vê no Atendimento: as conversas, os números e
-        bolinhas, as caixas de e-mail das lojas na barra da Caixa e a Garantia. Responder e mexer na
-        conversa também só nessas lojas.
+        As contas (plataforma + nome) que esta pessoa vê no Atendimento: as conversas, os números e
+        bolinhas, as caixas de e-mail das contas na barra da Caixa e a Garantia. Responder e mexer na
+        conversa também só nessas contas.
       </p>
       <p class="text-sm font-medium">
-        Sem nenhuma loja marcada, a pessoa não vê nenhuma loja no Atendimento.
+        Sem nenhuma conta marcada, a pessoa não vê nenhuma conta no Atendimento.
       </p>
       <p v-if="isAdminUser" class="text-sm text-muted-foreground" data-aviso-admin>
-        Administradores veem todas as lojas, a aba E-mail e todos os e-mails, independentemente desta seleção.
+        Administradores veem todas as contas, a aba E-mail e todos os e-mails, independentemente desta seleção.
       </p>
-      <p v-if="carregando" class="text-sm text-muted-foreground">Carregando lojas… <Loader2 class="inline size-4 animate-spin" /></p>
+      <p v-if="carregando" class="text-sm text-muted-foreground">Carregando contas… <Loader2 class="inline size-4 animate-spin" /></p>
       <p v-if="erro" class="text-sm text-destructive" role="alert">{{ erro }}</p>
       <Button v-if="!dados && !carregando" type="button" variant="outline" size="sm" data-carregar-lojas @click="carregar">
-        Carregar lojas
+        Carregar contas
       </Button>
       <template v-if="dados">
         <input
           v-model="busca"
           type="search"
-          placeholder="Filtrar loja ou plataforma"
+          placeholder="Filtrar conta ou plataforma"
           class="h-9 w-full max-w-sm rounded-md border bg-background px-3 text-sm"
-          aria-label="Filtrar lojas"
+          aria-label="Filtrar contas"
         />
         <fieldset :disabled="salvando" class="space-y-4 disabled:opacity-60">
-          <legend class="sr-only">Lojas no atendimento</legend>
+          <legend class="sr-only">Contas no atendimento</legend>
           <section v-for="g in grupos" :key="g.plataforma" class="space-y-1" :data-plataforma="g.plataforma">
             <div class="flex items-center gap-3">
               <h3 class="text-sm font-semibold">{{ nomeDaPlataforma(g.plataforma) }}</h3>
@@ -229,17 +229,17 @@ function aoAbrir(event: Event) {
               </label>
             </div>
           </section>
-          <p v-if="!grupos.length" class="text-sm text-muted-foreground">Nenhuma loja com esse filtro.</p>
+          <p v-if="!grupos.length" class="text-sm text-muted-foreground">Nenhuma conta com esse filtro.</p>
         </fieldset>
         <div class="flex flex-wrap items-center justify-between gap-3">
           <p class="text-sm" aria-live="polite">
-            {{ mensagem || (quantas ? `${quantas} loja(s) marcada(s).` : 'Nenhuma loja marcada.') }}
+            {{ mensagem || (quantas ? `${quantas} conta(s) marcada(s).` : 'Nenhuma conta marcada.') }}
           </p>
           <div class="flex items-center gap-2">
             <Button type="button" variant="outline" :disabled="!mudou || salvando" @click="desfazer">Desfazer</Button>
             <Button type="button" :disabled="!mudou || salvando" data-salvar-lojas @click="salvar">
               <Loader2 v-if="salvando" class="size-4 mr-1 animate-spin" /><Save v-else class="size-4 mr-1" />
-              {{ salvando ? 'Salvando…' : 'Salvar lojas no atendimento' }}
+              {{ salvando ? 'Salvando…' : 'Salvar contas no atendimento' }}
             </Button>
           </div>
         </div>

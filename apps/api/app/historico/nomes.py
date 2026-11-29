@@ -66,16 +66,16 @@ PAGINAS: dict[str, str] = {
     # para os registros antigos.
     "/cadastros/categoria-venda": "Cadastros › Categoria de venda",
     "/cadastros/centro-custo": "Cadastros › Centro de custo",
-    "/cadastros/lojas-celular": "Cadastros › Lojas celular",
-    "/cadastros/lojas-email": "Cadastros › Lojas e-mail",
-    "/cadastros/lojas-servidor": "Cadastros › Lojas servidor",
+    "/cadastros/lojas-celular": "Cadastros › Contas celular",
+    "/cadastros/lojas-email": "Cadastros › Contas e-mail",
+    "/cadastros/lojas-servidor": "Cadastros › Contas servidor",
     "/cadastros/marcas": "Cadastros › Marcas",
     "/cadastros/produtos-categoria": "Cadastros › Produtos categoria",
     "/cadastros/produtos-condicoes": "Cadastros › Produtos condições",
     "/cadastros/produtos-cor": "Cadastros › Produtos cor",
     "/cadastros/redes-sociais": "Cadastros › Redes sociais",
     "/cadastros/tag-envio": "Cadastros › Tag de envio",
-    "/store-info": "Cadastros › Lojas",
+    "/store-info": "Cadastros › Contas",
     "/admin/segments": "Cadastros › Segmentos",
     "/marcas": "Cadastros › Marcas",
     "/emissao-servico": "Cadastros › Contabilidade",
@@ -100,7 +100,7 @@ PAGINAS: dict[str, str] = {
 # --- plano B: pelo endereço da API (Claude conectado, pedido sem Referer) ---
 API: dict[str, str] = {
     "/api/celulares": "Admin › Celulares",
-    "/api/pricing/store-info": "Cadastros › Lojas",
+    "/api/pricing/store-info": "Cadastros › Contas",
     "/api/pricing": "Tabela de preços",
     "/api/products": "Produtos",
     # Botões da tela Produtos (17/11/2026): Atualizar e Organizar.
@@ -318,7 +318,7 @@ ACOES: dict[tuple[str, str], str] = {
     # Atendimento (01/10/2026): o botão AdsPower abre o perfil da loja no
     # computador de quem clicou — o DaVinci só fica sabendo pelo aviso da tela
     # (nada muda no banco). O corpo leva só conversa, resultado e código.
-    ("POST", "/api/atendimento/adspower/aberto"): "abriu o perfil da loja no AdsPower",
+    ("POST", "/api/atendimento/adspower/aberto"): "abriu o perfil da conta no AdsPower",
     # Garantias (07/10/2026): as tabelas ficam fora do gatilho (nome/CPF/texto
     # do comprador), então o evento vem daqui — sem o corpo (SEM_CORPO). O
     # detalhe (quem e o quê) fica no log da própria garantia.
@@ -418,7 +418,7 @@ FRASES: dict[tuple[str, str], str] = {
 
 # Ver uma senha ou baixar um certificado: não muda nada, mas precisa ficar.
 REVELACOES: dict[tuple[str, str], str] = {
-    ("GET", "/api/pricing/store-info/{store_info_id}/password"): "viu a senha da loja",
+    ("GET", "/api/pricing/store-info/{store_info_id}/password"): "viu a senha da conta",
     ("GET", "/api/nf-cadastro/faturadores/{faturador_id}/senha"): "viu a senha do faturador de NF",
     ("GET", "/api/marcas/{marca_id}/senha"): "viu a senha da marca",
     ("GET", "/api/redes-sociais/marca/{marca_id}/sac-senha"): "viu a senha do SAC da marca",
@@ -499,7 +499,7 @@ TABELAS: dict[str, str] = {
     # M-12 (18/11/2026, migration 0503): o Ads da aba Contas.
     "pricing_ads_conta": "Ads da conta (Tabela de preços)",
     "pricing_ads_produto": "Ads do produto (Tabela de preços)",
-    "store_info": "Loja",
+    "store_info": "Conta (Cadastros › Contas)",
     "stores": "Conta de marketplace",
     "companies": "Empresa",
     "company_certificates": "Certificado digital",

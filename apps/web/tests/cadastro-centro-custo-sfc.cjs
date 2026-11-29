@@ -34,7 +34,7 @@ const transpile = (source, module = ts.ModuleKind.CommonJS) => ts.transpileModul
   assert.ok(!exp.TABS_CADASTROS.some((t) => t.label === 'Centro de custo'), 'fora da primeira fileira')
   const labels = exp.TABS_CADASTROS_GRUPO.map((t) => t.label)
   const i = labels.indexOf('Centro de custo')
-  assert.deepEqual(labels.slice(i - 1, i + 2), ['Categoria de venda', 'Centro de custo', 'Lojas celular'], 'Centro de custo no lugar da ordem alfabética')
+  assert.deepEqual(labels.slice(i - 1, i + 2), ['Categoria de venda', 'Centro de custo', 'Contas celular'], 'Centro de custo no lugar da ordem alfabética')
   const aba = exp.TABS_CADASTROS_GRUPO[i]
   assert.equal(aba.to, '/cadastros/centro-custo')
   assert.equal(aba.resource, 'cadastro_produtos', 'mesma permissão de Cadastros › Produtos')

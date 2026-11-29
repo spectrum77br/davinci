@@ -54,9 +54,9 @@ const tos = (tabs) => tabs.map((t) => t.to)
 const SUBABAS = [
   ['Categoria de venda', '/cadastros/categoria-venda', 'cadastro_produtos'],
   ['Centro de custo', '/cadastros/centro-custo', 'cadastro_produtos'],
-  ['Lojas celular', '/cadastros/lojas-celular', 'cadastro'],
-  ['Lojas e-mail', '/cadastros/lojas-email', 'cadastro'],
-  ['Lojas servidor', '/cadastros/lojas-servidor', 'cadastro'],
+  ['Contas celular', '/cadastros/lojas-celular', 'cadastro'],
+  ['Contas e-mail', '/cadastros/lojas-email', 'cadastro'],
+  ['Contas servidor', '/cadastros/lojas-servidor', 'cadastro'],
   ['Marcas', '/cadastros/marcas', 'marcas'],
   ['Produtos categoria', '/cadastros/produtos-categoria', 'cadastro_produtos'],
   ['Produtos condições', '/cadastros/produtos-condicoes', 'cadastro_produtos'],
@@ -91,7 +91,7 @@ const SUBABAS = [
   assert.deepEqual(rotulos(nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, ADMIN)), nomes, 'administrador vê as 11')
   const casos = [
     // [permissões, sub-abas que vê]
-    [{ cadastro: v }, ['Lojas celular', 'Lojas e-mail', 'Lojas servidor']],
+    [{ cadastro: v }, ['Contas celular', 'Contas e-mail', 'Contas servidor']],
     [{ cadastro_produtos: v }, ['Categoria de venda', 'Centro de custo', 'Produtos categoria', 'Produtos condições', 'Produtos cor', 'Tag de envio']],
     [{ marcas: v }, ['Marcas']],
     [{ redes_sociais: v }, ['Redes sociais']],
@@ -337,9 +337,9 @@ async function lojas({ aba = 'lojas-email', role = 'admin', permissions = {}, re
 ;(async () => {
   // Cada sub-aba: só as linhas do tipo dela (domínio em nenhuma), título = nome da sub-aba.
   for (const [aba, titulo, codigos] of [
-    ['lojas-email', 'Lojas e-mail', ['sac@marca.com.br', 'vendas@marca.com.br']],
-    ['lojas-celular', 'Lojas celular', ['11987654321', '11912345678', '11900000000']],
-    ['lojas-servidor', 'Lojas servidor', ['101']],
+    ['lojas-email', 'Contas e-mail', ['sac@marca.com.br', 'vendas@marca.com.br']],
+    ['lojas-celular', 'Contas celular', ['11987654321', '11912345678', '11900000000']],
+    ['lojas-servidor', 'Contas servidor', ['101']],
   ]) {
     const { estado, calls, html } = await lojas({ aba })
     assert.deepEqual(calls.map((c) => c.url), ['/api/cadastros/grid', '/api/stores', '/api/companies'], 'os mesmos pedidos de antes')

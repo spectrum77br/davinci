@@ -48,8 +48,8 @@ const rotulos = (tabs) => tabs.map((t) => t.label)
   // M-148: Marcas, Redes Sociais, Produtos e Centro de custo saíram da primeira fileira (foram
   // para o grupo Cadastros; tests/cadastros-grupo-sfc.cjs trava a segunda fileira).
   assert.deepEqual(rotulos(nav.TABS_CADASTROS), [
-    'Cadastros', 'Contabilidade', 'E-mails', 'Empresas', 'Envios Threema', 'Imobilizado',
-    'Integrações', 'Legendas', 'Lojas', 'Segmentos',
+    'Cadastros', 'Contabilidade', 'Contas', 'E-mails', 'Empresas', 'Envios Threema', 'Imobilizado',
+    'Integrações', 'Legendas', 'Segmentos',
   ], 'Cadastros em ordem alfabética')
   const aba = (label) => nav.TABS_CADASTROS.find((t) => t.label === label)
   const [envios, integracoes, cadastrosAba] = ['Envios Threema', 'Integrações', 'Cadastros'].map(aba)
