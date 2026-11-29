@@ -41,9 +41,11 @@ from app.services.bling_situacoes import (
     SITUACAO_CANCELADO,
     SITUACOES_ENVIADO_ETIQUETA_STR,
 )
+from app.services.liberacao_em_aberto import Andamento, liberar_para_em_aberto
 from app.services.margem_audit import record_margem_audit
 from app.services.margem_xlsx import build_margem_xlsx
 from app.services.marketplaces.bling import BlingClient
+from app.services.pedido_situacao_historico import ROBO_MARGEM, quem_fez
 from app.services.produto_regras import sku_base_sql
 from app.services.rentabilidade_xlsx import build_rentabilidade_xlsx
 from app.services.verificar_margem import (
@@ -2036,6 +2038,62 @@ async def _degrau_confirmado_no_bling(client: BlingClient, bling_id: int) -> boo
     return confirmado
 
 
+async def _liberar_direto(client: BlingClient, order: BlingOrder, *, pedido_bling) -> None:
+    """O Aprovar do pedido em Aguardando Cancelamento (M-174): a função única da
+    liberação, com as mensagens da aba conforme o caminho usado. Recusa ou falha
+    do Bling = 502 `bling_patch_failed` (nada local muda; a tela tenta só no
+    DaVinci, como antes); a releitura achou outra situação = 409
+    `situacao_mudou` (a situação não é mexida)."""
+    andamento = Andamento()
+    try:
+        with quem_fez(ROBO_MARGEM):
+            liberacao = await liberar_para_em_aberto(
+                client,
+                int(order.bling_id),
+                pedido=str(pedido_bling),
+                origem="margem_aprovar",
+                andamento=andamento,
+            )
+    except httpx.HTTPStatusError as e:
+        code = e.response.status_code if e.response is not None else 0
+        body = e.response.text[:500] if e.response is not None else ""
+        message = _bling_error_message(e.response) if e.response is not None else None
+        logger.warning(
+            "bling_situacao_patch_failed",
+            bling_id=order.bling_id,
+            situacao_id=andamento.passo,
+            http=code,
+            body=body,
+        )
+        if andamento.passou_por_atendido:
+            message = (
+                "O pedido ficou em Atendido no Bling e não voltou para Em aberto. "
+                f"Aprove de novo. Bling: {message or f'erro {code}'}"
+            )
+        else:
+            message = (
+                "O pedido continua em Aguardando Cancelamento no Bling e não voltou "
+                f"para Em aberto. Aprove de novo. Bling: {message or f'erro {code}'}"
+            )
+        raise HTTPException(
+            502,
+            detail={"code": "bling_patch_failed", "http": code, "message": message},
+        ) from e
+    if not liberacao.ok:
+        sit = liberacao.situacao_lida or "?"
+        raise HTTPException(
+            409,
+            detail={
+                "code": "situacao_mudou",
+                "message": (
+                    f"O pedido não está mais em Aguardando Cancelamento no Bling "
+                    f"(situação {sit}): a situação não foi mexida. Confira o pedido "
+                    "antes de aprovar."
+                ),
+            },
+        )
+
+
 async def _apply_bling_decision_by_pedido(
     session: AsyncSession,
     actor_id: UUID,
@@ -2103,8 +2161,18 @@ async def _apply_bling_decision_by_pedido(
             patch_bling = await _degrau_confirmado_no_bling(client, int(order.bling_id))
 
     if client is not None and patch_bling:
-        if new_status == "Aprovado":
-            steps: list[int] = []
+        # M-174 (29/11/2026): o Aprovar de um pedido em Aguardando Cancelamento
+        # tenta 83955 → Em aberto DIRETO (services/liberacao_em_aberto: recusada,
+        # relê; ainda em 83955 → Atendido → Em aberto; noutra situação, não
+        # mexe). Fora de 83955 o caminho é o de antes: Atendido → Em aberto (o
+        # Atendido sai se já estiver nele).
+        liberar_direto = new_status == "Aprovado" and str(current_situacao_id or "") == str(
+            SITUACAO_REPROVADO
+        )
+        steps: list[int] = []
+        if liberar_direto:
+            await _liberar_direto(client, order, pedido_bling=pedido_bling)
+        elif new_status == "Aprovado":
             if str(current_situacao_id or "") != str(SITUACAO_ATENDIDO):
                 steps.append(SITUACAO_ATENDIDO)
             steps.append(SITUACAO_APROVADO)
@@ -2113,7 +2181,8 @@ async def _apply_bling_decision_by_pedido(
 
         for step_id in steps:
             try:
-                await client.update_order_situacao(int(order.bling_id), step_id)
+                with quem_fez(ROBO_MARGEM):
+                    await client.update_order_situacao(int(order.bling_id), step_id)
             except httpx.HTTPStatusError as e:
                 code = e.response.status_code if e.response is not None else 0
                 body = e.response.text[:500] if e.response is not None else ""

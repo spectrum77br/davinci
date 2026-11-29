@@ -9,8 +9,9 @@ segura o pedido no Bling (situação 83955, que o tira das filas de
 etiqueta/NF) e deixa um recado datado nas Observações com o motivo. A
 decisão continua humana: a linha PERMANECE na aba Pendentes (a listagem abre
 exceção pros segurados — ver o filtro em routers/margens.py) e os botões de
-sempre resolvem — Aprovar devolve o pedido pro fluxo (Atendido → Em aberto),
-Reprovar confirma o cancelamento.
+sempre resolvem — Aprovar devolve o pedido pro fluxo (direto para Em aberto
+desde o M-174; recusada a direta, Atendido → Em aberto), Reprovar confirma o
+cancelamento.
 
 Por que só situação 6: é a janela pré-etiqueta — a mesma trava do botão
 Reprovar. Pedido que já andou (Atendido, Em digitação = etiqueta enviada
@@ -96,7 +97,8 @@ REAVALIACAO_IDADE_MINIMA. Antes de julgar, rebusca o financeiro do pedido na
 plataforma e refresca o snapshot (`_atualizar_financeiro`), pra não depender
 do re-sync de hora em hora. Se a margem oficial agora passa (mínima OU
 Condição Especial) e nada mais pende → libera como o botão Aprovar (recado nas
-Observações, 83955 → Atendido → Em aberto, pino 'Aprovado', auditoria do robô)
+Observações, 83955 → Em aberto — direto desde o M-174, ou → Atendido → Em
+aberto se a direta for recusada —, pino 'Aprovado', auditoria do robô)
 e avisa no Threema (`margem_auto`). Se passa mas sobrou saldo divergente →
 só troca o pino pra 'Pendente' (fica segurado, volta pra aba pra alguém
 decidir). Se continua baixa ou sem margem conhecida → não faz nada e não
@@ -182,9 +184,11 @@ from app.models import (
 )
 from app.security.cipher import decrypt_json
 from app.services import aprovar_link, informar, threema_envios
+from app.services.liberacao_em_aberto import liberar_para_em_aberto
 from app.services.logistica_bling import build_observacoes_put_body, compose_observacoes
 from app.services.margem_audit import record_margem_audit
 from app.services.marketplaces.bling import BlingClient
+from app.services.pedido_situacao_historico import ROBO_MARGEM, quem_fez
 from app.services.threema_catalogo import K
 from app.services.verificar_margem import (
     BLING_ORDERS_TABLE,
@@ -197,8 +201,12 @@ from app.services.verificar_margem import (
 logger = structlog.get_logger()
 
 SITUACAO_EM_ABERTO = 6
-# Degrau obrigatório do Bling pra sair de Aguardando Cancelamento (mesmo
-# caminho do Aprovar da aba: routers/margens._apply_bling_decision_by_pedido).
+# Atendido: o degrau que a liberação usava SEMPRE para sair de Aguardando
+# Cancelamento (o código supunha que o Bling recusa 83955 → 6). Desde o M-174
+# (29/11/2026) a liberação tenta a direta e só passa por aqui se ela for
+# recusada (services/liberacao_em_aberto, a mesma do Aprovar da aba e da troca
+# do Atendimento); o pedido parado aqui por uma tentativa anterior segue com o
+# passo que falta (só o 6).
 SITUACAO_ATENDIDO = 9
 SITUACAO_AGUARDANDO_CANCELAMENTO = 83955
 
@@ -398,7 +406,8 @@ async def _hold_one(
     #    `margens_auto`; só o espelho acompanha o Bling. Entre o GET e o PUT, o
     #    PUT com a situação do GET pode desfazer o 83955 (risco conhecido,
     #    docstring do módulo). `is False` de propósito: None é sucesso.
-    mudou = await client.update_order_situacao(bling_id, SITUACAO_AGUARDANDO_CANCELAMENTO)
+    with quem_fez(ROBO_MARGEM):
+        mudou = await client.update_order_situacao(bling_id, SITUACAO_AGUARDANDO_CANCELAMENTO)
     if mudou is False:
         await _espelhar_situacao(
             session, bling_id=bling_id, situacao=str(SITUACAO_AGUARDANDO_CANCELAMENTO)
@@ -1050,7 +1059,9 @@ async def _liberar_one(
     situação diferente = alguém mexeu no painel do Bling, o robô não toca e
     devolve False. Ordem das escritas igual ao hold: Observações primeiro
     (4xx = validação da venda, recado fica de fora), depois a situação —
-    83955 → Atendido → Em aberto. Falha na situação propaga: NADA local muda
+    83955 → Em aberto direto (M-174; recusada a direta e ainda em 83955,
+    → Atendido → Em aberto; noutra situação, não mexe e devolve False); do
+    degrau Atendido, só o → Em aberto. Falha na situação propaga: NADA local muda
     (o robô nunca aprova só no DaVinci — deixaria a venda presa no Bling com
     pino Aprovado) e a próxima hora tenta de novo."""
     order = await client.get_order(bling_id)
@@ -1084,12 +1095,23 @@ async def _liberar_one(
                 bling=e.response.text[:300],
             )
 
-    steps: list[int] = []
-    if situacao_bling != str(SITUACAO_ATENDIDO):
-        steps.append(SITUACAO_ATENDIDO)
-    steps.append(SITUACAO_EM_ABERTO)
-    for step in steps:
-        await client.update_order_situacao(bling_id, step)
+    with quem_fez(ROBO_MARGEM):
+        if situacao_bling == str(SITUACAO_ATENDIDO):
+            await client.update_order_situacao(bling_id, SITUACAO_EM_ABERTO)
+        else:
+            liberacao = await liberar_para_em_aberto(
+                client, bling_id, pedido=pedido_bling, origem="margem_robo"
+            )
+            if not liberacao.ok:
+                # A direta foi recusada e a releitura achou outra situação: alguém
+                # mexeu no pedido no meio — o robô não toca (como acima).
+                logger.info(
+                    "margem_reavaliar_situacao_inesperada",
+                    pedido_bling=pedido_bling,
+                    bling_id=bling_id,
+                    situacao_bling=liberacao.situacao_lida,
+                )
+                return False
 
     await session.execute(
         update(BlingOrder)

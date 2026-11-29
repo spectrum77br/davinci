@@ -94,7 +94,15 @@ class _FakeBling:
 
 class _FakeBlingRecusa(_FakeBling):
     """Bling recusando a transição — o 400 real de pedidos "Em andamento":
-    "Não há transições definidas para esta entidade"."""
+    "Não há transições definidas para esta entidade". A releitura (M-174: a
+    direta recusada relê o pedido) devolve a situação de `situacao`."""
+
+    def __init__(self, situacao: int = 83955) -> None:
+        super().__init__()
+        self.situacao = situacao
+
+    async def get_order(self, bling_id: int) -> dict:
+        return {"id": bling_id, "situacao": {"id": self.situacao}}
 
     async def update_order_situacao(self, bling_id: int, situacao_id: int) -> None:
         await super().update_order_situacao(bling_id, situacao_id)
@@ -160,11 +168,8 @@ async def test_post_aprova_como_na_aba_margem(
 
     assert r.status_code == 200
     assert "aprovado ✓" in r.text
-    # Mesmos passos da aba: Atendido → Aprovado.
-    assert fake.calls == [
-        (111, margens_router.SITUACAO_ATENDIDO),
-        (111, margens_router.SITUACAO_APROVADO),
-    ]
+    # Mesmos passos da aba: de Aguardando Cancelamento direto para Em aberto (M-174).
+    assert fake.calls == [(111, margens_router.SITUACAO_APROVADO)]
     await db.refresh(order)
     sistema = (
         await db.execute(select(User).where(User.open_id == "system:aprovacao-threema"))
@@ -271,9 +276,12 @@ async def test_post_segurado_com_bling_fora_nao_aprova_local(
 
     assert r.status_code == 502
     assert "Não consegui aprovar" in r.text
-    # Duas tentativas, ambas barradas no 1º passo (Atendido).
+    # Duas tentativas: a direta recusada, a releitura ainda em 83955 e o 9
+    # (Atendido) barrado também.
     assert fake.calls == [
+        (111, margens_router.SITUACAO_APROVADO),
         (111, margens_router.SITUACAO_ATENDIDO),
+        (111, margens_router.SITUACAO_APROVADO),
         (111, margens_router.SITUACAO_ATENDIDO),
     ]
     await db.refresh(order)
@@ -285,8 +293,8 @@ async def test_post_auto_reprovado_aprova_e_solta(
     client: AsyncClient, db: AsyncSession, monkeypatch: pytest.MonkeyPatch
 ):
     """Pedido REPROVADO pelo robô (margem negativa → 83955 + pino Reprovado):
-    o link do aviso tem de desfazer a reprovação por completo — Atendido →
-    Aprovado no Bling, como qualquer segurado."""
+    o link do aviso tem de desfazer a reprovação por completo — de volta a
+    Em aberto no Bling (direto, M-174), como qualquer segurado."""
     order = await _seed_pedido(db, status="Reprovado", situacao="83955")
     fake = _mock_bling(monkeypatch)
 
@@ -294,10 +302,7 @@ async def test_post_auto_reprovado_aprova_e_solta(
 
     assert r.status_code == 200
     assert "aprovado ✓" in r.text
-    assert fake.calls == [
-        (111, margens_router.SITUACAO_ATENDIDO),
-        (111, margens_router.SITUACAO_APROVADO),
-    ]
+    assert fake.calls == [(111, margens_router.SITUACAO_APROVADO)]
     await db.refresh(order)
     assert order.status == "Aprovado"
     assert order.situacao == str(margens_router.SITUACAO_APROVADO)
@@ -318,9 +323,104 @@ async def test_post_auto_reprovado_com_bling_fora_nao_aprova_local(
     assert r.status_code == 502
     assert "Não consegui aprovar" in r.text
     assert fake.calls == [
+        (111, margens_router.SITUACAO_APROVADO),
         (111, margens_router.SITUACAO_ATENDIDO),
+        (111, margens_router.SITUACAO_APROVADO),
         (111, margens_router.SITUACAO_ATENDIDO),
     ]
     await db.refresh(order)
     assert order.status == "Reprovado"  # nada mudou
     assert order.situacao == "83955"
+
+
+# ─────────────── M-174: a liberação direta no Aprovar ───────────────
+
+
+class _FakeBlingRecusaDireta(_FakeBlingRecusa):
+    """Recusa SÓ a direta 83955 → 6 (o resto passa), como um quadro sem essa transição."""
+
+    async def update_order_situacao(self, bling_id: int, situacao_id: int) -> None:
+        self.calls.append((bling_id, situacao_id))
+        if situacao_id == margens_router.SITUACAO_APROVADO and self.situacao == 83955:
+            req = httpx.Request("PATCH", "http://bling.test/situacoes")
+            resp = httpx.Response(
+                400, request=req, json={"error": {"description": "Não há transições definidas"}}
+            )
+            raise httpx.HTTPStatusError("400", request=req, response=resp)
+        self.situacao = situacao_id
+
+
+async def test_post_direta_recusada_volta_aos_dois_passos(
+    client: AsyncClient, db: AsyncSession, monkeypatch: pytest.MonkeyPatch
+):
+    order = await _seed_pedido(db)  # 83955 + Pendente
+    fake = _mock_bling(monkeypatch, _FakeBlingRecusaDireta())
+
+    r = await client.post(f"/api/aprovar/{aprovar_link.gerar_token('291670')}")
+
+    assert r.status_code == 200
+    assert fake.calls == [
+        (111, margens_router.SITUACAO_APROVADO),
+        (111, margens_router.SITUACAO_ATENDIDO),
+        (111, margens_router.SITUACAO_APROVADO),
+    ]
+    await db.refresh(order)
+    assert (order.status, order.situacao) == ("Aprovado", "6")
+
+
+async def test_post_direta_recusada_e_outra_situacao_nao_mexe(
+    client: AsyncClient, db: AsyncSession, monkeypatch: pytest.MonkeyPatch
+):
+    """A direta recusada e a releitura acha o pedido já Cancelado: a situação não é mexida
+    e nada muda no DaVinci (erro na página, sem o fallback local)."""
+    order = await _seed_pedido(db)
+    fake = _FakeBlingRecusaDireta()
+
+    async def _cancelado(bling_id: int) -> dict:
+        return {"id": bling_id, "situacao": {"id": 12}}
+
+    fake.get_order = _cancelado
+    _mock_bling(monkeypatch, fake)
+
+    r = await client.post(f"/api/aprovar/{aprovar_link.gerar_token('291670')}")
+
+    assert r.status_code == 502
+    assert fake.calls == [(111, margens_router.SITUACAO_APROVADO)]
+    await db.refresh(order)
+    assert (order.status, order.situacao) == ("Pendente", "83955")
+
+
+async def test_post_fora_de_83955_faz_9_e_6(
+    client: AsyncClient, db: AsyncSession, monkeypatch: pytest.MonkeyPatch
+):
+    """Aprovar fora de Aguardando Cancelamento segue como antes: Atendido → Em aberto."""
+    order = await _seed_pedido(db, status="Pendente", situacao="21")
+    fake = _mock_bling(monkeypatch)
+
+    r = await client.post(f"/api/aprovar/{aprovar_link.gerar_token('291670')}")
+
+    assert r.status_code == 200
+    assert fake.calls == [
+        (111, margens_router.SITUACAO_ATENDIDO),
+        (111, margens_router.SITUACAO_APROVADO),
+    ]
+    await db.refresh(order)
+    assert order.situacao == "6"
+
+
+async def test_post_chave_desligada_faz_9_e_6(
+    client: AsyncClient, db: AsyncSession, monkeypatch: pytest.MonkeyPatch
+):
+    from app.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "pedido_liberacao_direta", False)
+    await _seed_pedido(db)  # 83955 + Pendente
+    fake = _mock_bling(monkeypatch)
+
+    r = await client.post(f"/api/aprovar/{aprovar_link.gerar_token('291670')}")
+
+    assert r.status_code == 200
+    assert fake.calls == [
+        (111, margens_router.SITUACAO_ATENDIDO),
+        (111, margens_router.SITUACAO_APROVADO),
+    ]

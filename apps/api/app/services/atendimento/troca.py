@@ -6,7 +6,8 @@ falta sai e o parecido entra NO MESMO PEDIDO DO BLING — um PUT, o mesmo
 mecanismo do robô de lote (`prioridade_estoque.aplicar_trocas_nos_itens`,
 SEMPRE com `substituir=True`: item novo sem `id`, o Bling refaz a composição
 do kit) —, a Margem fica aprovada por quem clicou e o pedido volta para Em
-aberto (83955 → 9 → 6), com a NF de volta à fila do sweep.
+aberto (83955 → 6 direto desde o M-174; recusada a direta, 83955 → 9 → 6),
+com a NF de volta à fila do sweep.
 
 QUEM TROCA (Eduardo, 07/10/2026):
   • nível 0 (o MESMO produto em outro lote: dg053.ci → dg053.sp) — o robô
@@ -53,8 +54,11 @@ do banco cai a cada commit — crítica M5):
   4. no banco: o espelho `bling_orders` (com o custo novo), a trilha `sku` e
      — só com pessoa — o pino `Aprovado` (+ trilha `status`), ANTES do
      PATCH para 6: o robô da Margem só pega `Pendente` ou vazio → `item_trocado`;
-  5. GET; 83955 → PATCH 9 (`em_atendido`) → PATCH 6; "já estava" conta como
-     feito; outra situação = `abortada` (`situacao_mudou_no_meio`), com nota.
+  5. GET; 83955 → PATCH 6 direto (M-174, services/liberacao_em_aberto; se
+     a direta for recusada, relê: ainda em 83955 → PATCH 9 (`em_atendido`) →
+     PATCH 6; já em 6 = feito); de 9 (Atendido), só o PATCH 6; "já estava"
+     conta como feito; outra situação = `abortada` (`situacao_mudou_no_meio`),
+     com nota.
      Depois do 6: o espelho e a trilha `situacao` 83955→6 → `em_aberto`;
   6. a marca da NF limpa COM COMPARE-AND-SET (crítica A3: só se ainda é a
      mesma 'sem_estoque'/'restricao' e sem NF nem comando na fila) →
@@ -129,8 +133,11 @@ from app.services.bling_situacoes import (
     SITUACAO_CANCELADO,
     SITUACAO_EM_ABERTO,
 )
+from app.services.liberacao_em_aberto import Andamento, liberar_para_em_aberto
+from app.services.liberacao_em_aberto import passos_previstos as passos_previstos_liberacao
 from app.services.logistica_bling import build_observacoes_put_body, compose_observacoes
 from app.services.margem_audit import record_margem_audit
+from app.services.pedido_situacao_historico import ROBO_TROCA, quem_fez
 from app.services.prioridade_estoque import _tag_de, aplicar_trocas_nos_itens
 from app.services.prioridade_estoque_movimentos import (
     _SITUACOES_MORTAS,
@@ -1327,7 +1334,7 @@ async def previa(
             custo_novo=escolha.custo_novo,
             nivel=escolha.nivel,
         )
-    passos = ["PUT itens + observação no Bling", "83955 → 9 → 6"]
+    passos = ["PUT itens + observação no Bling", passos_previstos_liberacao()]
     passos.append(f"Margem Aprovado por {nome}")
     passos.append("NF volta à fila")
     resposta = {
@@ -1674,7 +1681,8 @@ async def _voltar_para_em_aberto(
     order: Mapping[str, Any] | None = None,
     conferir_shopee: bool = False,
 ) -> bool:
-    """Passo 5: 83955 → 9 → 6 pelo GET de agora. True = chegou em `em_aberto`."""
+    """Passo 5 pelo GET de agora: 83955 → 6 direto (recusada a direta e ainda em
+    83955, → 9 → 6 — M-174); de 9, só o 6. True = chegou em `em_aberto`."""
     if order is None:
         try:
             order = await cliente.get_order(int(troca.bling_id))
@@ -1692,8 +1700,9 @@ async def _voltar_para_em_aberto(
         return False
     sit = _id_situacao(order)
     passos: list[int] = []
+    liberar = False  # 83955: a liberação direta (com a volta por 9 se recusada)
     if sit == SITUACAO_AGUARDANDO_CANCELAMENTO_STR:
-        passos = [SITUACAO_ATENDIDO, SITUACAO_EM_ABERTO]
+        liberar = True
     elif sit == str(SITUACAO_ATENDIDO):
         passos = [SITUACAO_EM_ABERTO]
     elif sit != str(SITUACAO_EM_ABERTO):
@@ -1718,7 +1727,7 @@ async def _voltar_para_em_aberto(
     if _nf_no_bling(order):
         await _abortar_nf_no_bling(session, troca)
         return False
-    if passos:
+    if passos or liberar:
         if conferir_shopee:
             code = await _shopee_ainda_pronta(session, troca)
             if code in ("plataforma_indisponivel",):
@@ -1732,9 +1741,53 @@ async def _voltar_para_em_aberto(
                     f"a troca parou antes de voltar para Em aberto: {TEXTOS.get(code, code)}",
                 )
                 return False
+    if liberar:
+
+        async def _no_atendido() -> None:
+            troca.estado = EM_ATENDIDO
+            _passo(troca, "situacao_9", True, "83955 → 9 (Atendido)")
+            await session.commit()
+
+        andamento = Andamento()
+        try:
+            with quem_fez(ROBO_TROCA):
+                liberacao = await liberar_para_em_aberto(
+                    cliente,
+                    int(troca.bling_id),
+                    pedido=troca.pedido_bling,
+                    origem="atendimento_troca",
+                    andamento=andamento,
+                    ao_passar_por_atendido=_no_atendido,
+                )
+        except Exception:  # noqa: BLE001
+            await _parar(
+                session,
+                troca,
+                f"situacao_{andamento.passo or SITUACAO_EM_ABERTO}",
+                "bling_indisponivel",
+                "O Bling não mudou a situação agora: use Retomar.",
+            )
+            return False
+        if not liberacao.ok:
+            sit_lida = liberacao.situacao_lida or "?"
+            await _abortar(
+                session,
+                troca,
+                "situacao_mudou_no_meio",
+                f"O pedido foi para a situação {sit_lida} no meio da troca (o item já é o "
+                "novo): uma pessoa decide.",
+            )
+            await _nota_segura(
+                session,
+                troca,
+                f"a troca parou: o pedido foi para a situação {sit_lida} no Bling no meio dela "
+                "(o item já é o novo).",
+            )
+            return False
     for alvo in passos:
         try:
-            await cliente.update_order_situacao(int(troca.bling_id), alvo)
+            with quem_fez(ROBO_TROCA):
+                await cliente.update_order_situacao(int(troca.bling_id), alvo)
         except Exception:  # noqa: BLE001
             await _parar(
                 session,
