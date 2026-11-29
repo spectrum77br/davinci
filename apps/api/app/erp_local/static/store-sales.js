@@ -1,5 +1,8 @@
 'use strict';
-let salesView='own',storeSales=null,storeSalesQuery='',storeSalesOffset=0,storeSituation=6;
+// M-176 (29/11/2026): storeSituation é o filtro Situação da barra do Pedidos 2 (pedidos2.js): null =
+// sem filtro; senão a lista dos ids marcados (e "sem"). Abre só em Em aberto. salesView: 'store' é a lista
+// das contas; 'own' (Pedidos próprios) só existe no ERP aberto sozinho fora do modo consulta.
+let salesView='own',storeSales=null,storeSalesQuery='',storeSalesOffset=0,storeSituation=[6];
 const storeLabelPicks=new Map();
 let storeSaleDetail=null;
 const channelNames={ml:'Mercado Livre',shopee:'Shopee',tiktok:'TikTok Shop',amazon:'Amazon',magalu:'Magalu',carrefour:'Carrefour',temu:'Temu',shein:'Shein',aliexpress:'AliExpress'};
@@ -25,22 +28,8 @@ function storeMark(channel){const m=storeMarks[String(channel||'').toLowerCase()
 function firstSales(orders){const seen=new Map();for(const o of orders){const k=o.data.contact?.document||o.data.customer_name||'';if(k)seen.set(k,(seen.get(k)||0)+1);}return o=>{const k=o.data.contact?.document||o.data.customer_name||'';return k&&seen.get(k)===1;};}
 function saleStoreCell(o,isFirst){const flex=o.data.fulfillment_mode==='flex'?'<span class="flex-pin" title="Flex">⚑</span>':'';return `${storeMark(o.data.channel)}<span class="sales-store-name" title="${esc(o.data.store||'')}">${copyText(o.data.external_id||'','número na loja')}</span>${flex}${isFirst(o)?'<span class="first-sale">1ª venda</span>':''}`;}
 function salesTabs(){return `<div class="reference-tabs"><button type="button" class="${salesView==='own'?'active':''}" data-sales-view="own">Pedidos próprios</button><button type="button" class="${salesView==='store'?'active':''}" data-sales-view="store">Lidos das lojas</button></div>`;}
-async function loadStoreSales(){
-  try{const r=await fetch(`/api/erp-local/store-sales?q=${encodeURIComponent(storeSalesQuery)}&offset=${storeSalesOffset}&limit=50${storeSituation===null?'':'&situation='+storeSituation}`);if(r.ok){storeSales=await r.json();if(page==='orders'&&salesView==='store')render();}}catch{}
-}
-function storeSalesPage(){
-  if(storeSaleDetail)return storeSaleDetailPage(storeSaleDetail);
-  if(!storeSales){loadStoreSales();return panel('Lidos das lojas','Carregando as vendas lidas…',salesTabs());}
-  const v=storeSales,day=d=>d?d.slice(0,10).split('-').reverse().join('/'):'Não informada';
-  const names=(state.situations||{}).names||{},pick=s=>esc(JSON.stringify({channel:s.channel,store:s.store_id,number:s.number}));
-  const situation=s=>s.bling_situation?`<span class="badge situation-badge"><span class="situation-dot tone-${situationTone[s.bling_situation]||'other'}"></span>${esc(names[String(s.bling_situation)]||String(s.bling_situation))}</span>`:`<span class="dim" title="Ainda não está no Bling">${esc(s.status)}</span>`;
-  const copied=s=>s.source==='bling_copy';
-  const rows=rowsHtml(v.items.map(s=>[copied(s)?'':`<input type="checkbox" data-label-pick='${pick(s)}' ${storeLabelPicks.has(s.number)?'checked':''} aria-label="Selecionar ${esc(s.number)}">`,copyText(s.bling_number,'número do pedido'),esc(day(s.created_at)),copied(s)?(s.buyer?esc(s.buyer):'<span class="dim">Não guardado</span>'):`<button type="button" class="contact-name" data-store-sale='${pick(s)}' title="Abrir a venda">${s.buyer?esc(s.buyer):'<span class="dim">Não guardado</span>'}</button>`,brl(s.total).replace(/^R\$\s*/,''),`<span class="situation-clock is-off" title="A situação muda no Bling até a troca desta loja">${icon('clock')}</span>${situation(s)}`,`<span class="store-cell">${storeMark(s.channel)}${copyText(s.number,'número na loja')}<small>${esc(s.store)} · ${esc(s.status)}</small>${s.blocked.length?`<span class="store-warn" title="${esc('Para virar pedido próprio: '+s.blocked.join(' · '))}">${icon('info')}</span>`:''}</span>`,copied(s)?'<span class="dim" title="O ERP ainda não lê esta loja direto">Cópia do Bling</span>':`<button type="button" class="action" data-tracking='${pick(s)}'>Rastreio</button>`]));
-  const pager=`<div class="form-footer"><span>${v.total?`${v.offset+1}–${Math.min(v.offset+50,v.total)} de ${v.total}`:'Nenhuma venda lida'}</span><button type="button" class="secondary" data-store-sales-page="-50" ${v.offset?'':'disabled'}>Anterior</button><button type="button" class="secondary" data-store-sales-page="50" ${v.offset+50<v.total?'':'disabled'}>Próxima</button></div>`;
-  const chip=storeSituation===null?'<span class="dim">Todas as situações</span>':`<span class="filter-chip">Situação: ${esc(names[String(storeSituation)]||storeSituation)} <button type="button" data-store-situation="" aria-label="Limpar situação">×</button></span>`;
-  const choose=`<select id="store-situation" aria-label="Situação no Bling"><option value="">Todas as situações</option>${Object.entries(names).map(([id,n])=>`<option value="${esc(id)}" ${Number(id)===storeSituation?'selected':''}>${esc(n)}</option>`).join('')}</select>`;
-  return panel('Lidos das lojas','Vendas como a loja mostra, com o número e a situação que têm no Bling. Só consulta até a troca de cada loja.',`${salesTabs()}<form id="store-sales-search"><div class="forms"><label>Pesquisar<input name="q" value="${esc(storeSalesQuery)}" placeholder="Número, loja, SKU, comprador ou situação"></label><label>Situação${choose}</label></div></form><div class="form-footer"><span>${chip}</span><span>${storeLabelPicks.size} selecionadas</span><button type="button" id="store-labels-print" ${storeLabelPicks.size?'':'disabled'}>Imprimir etiquetas selecionadas</button></div>${table(['','Número','Data','Cliente','Total (R$)','Situação','Loja',''],rows)}${pager}`);
-}
+// A lista das contas (barra, Layout, colunas, Excel) mora em pedidos2.js desde a M-176 (29/11/2026);
+// os painéis de 480px (Situações do pedido e Pedido N), em pedidos2-paineis.js.
 const situationTone={6:'open',9:'done',12:'cancel',15:'progress',21:'typing',83953:'done',83955:'cancel',83962:'warn',84680:'warn',83960:'warn',83966:'warn',84686:'cancel'};
 function situationControl(o){
   const s=state.situations||{names:{},orders:{}},current=s.orders[o.id],label=current?s.names[String(current)]:'';
@@ -76,16 +65,8 @@ document.addEventListener('submit',async e=>{
 });
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&occurrenceView){occurrenceView=null;drawOccurrences();}});
 document.addEventListener('input',e=>{if(e.target.matches('.situation-filter')){const q=e.target.value.toLowerCase();e.target.closest('.situation-list').querySelectorAll('.situation-option').forEach(b=>{b.hidden=!b.dataset.name.includes(q);});}});
-document.addEventListener('change',e=>{const pick=e.target.closest('[data-label-pick]');if(pick){const item=JSON.parse(pick.dataset.labelPick);if(pick.checked)storeLabelPicks.set(item.number,item);else storeLabelPicks.delete(item.number);render();}});
 async function storePost(url,body){return fetch(url,{method:'POST',headers:{'X-ERP-Local':'1','Content-Type':'application/json'},body:JSON.stringify(body)});}
 document.addEventListener('click',async e=>{
-  if(e.target.closest('#store-labels-print')){
-    const r=await storePost('/api/erp-local/store-sales/labels',{items:[...storeLabelPicks.values()]});
-    if(!r.ok){const reply=await r.json();message(reply.message||'Etiquetas indisponíveis.',true);return;}
-    const missing=Number(r.headers.get('X-Labels-Missing')||0),url=URL.createObjectURL(await r.blob()),a=document.createElement('a');
-    a.href=url;a.download='etiquetas.pdf';document.body.append(a);a.click();a.remove();
-    message(missing?`Etiquetas baixadas; ${missing} ainda não disponíveis na loja.`:'Etiquetas baixadas.');
-  }
   if(e.target.closest('#sales-store-data')){
     const ids=(state.orders||[]).filter(o=>salesSelection.has(o.id)).map(o=>o.id);
     if(!ids.length){message('Selecione os pedidos.',true);return;}
@@ -107,9 +88,7 @@ document.addEventListener('click',async e=>{
 document.addEventListener('click',e=>{
   const set=e.target.closest('[data-set-situation]');if(set){set.closest('details')?.removeAttribute('open');command('order.compat_situation',{id:set.dataset.order,situation_id:Number(set.dataset.setSituation)});}
   const tab=e.target.closest('[data-sales-view]');if(tab){salesView=tab.dataset.salesView;storeSaleDetail=null;render();}
-  const step=e.target.closest('[data-store-sales-page]');if(step){storeSalesOffset=Math.max(0,storeSalesOffset+Number(step.dataset.storeSalesPage));storeSales=null;render();}
 });
-document.addEventListener('submit',e=>{if(e.target.getAttribute('id')==='store-sales-search'){e.preventDefault();storeSalesQuery=new FormData(e.target).get('q')||'';storeSalesOffset=0;storeSales=null;render();}});
 
 function salesMoreMenu(){
   const pick=(id,label,ok=true,why='')=>`<button type="button" class="rail-link" ${ok?`data-paper="${id}"`:`disabled title="${esc(why)}"`}>${label}</button>`;
@@ -233,7 +212,5 @@ document.addEventListener('click',async e=>{
   }
 });
 
-document.addEventListener('change',e=>{if(e.target.id==='store-situation'){storeSituation=e.target.value===''?null:Number(e.target.value);storeSalesOffset=0;storeSales=null;render();}});
-document.addEventListener('click',e=>{const c=e.target.closest('[data-store-situation]');if(c){storeSituation=c.dataset.storeSituation===''?null:Number(c.dataset.storeSituation);storeSalesOffset=0;storeSales=null;render();}});
 
 document.addEventListener('change',e=>{if(e.target.id==='objects-lot'){objectsLot=e.target.value;objectsOffset=0;storeObjects=null;render();}});

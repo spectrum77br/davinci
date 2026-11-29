@@ -42,6 +42,9 @@ function railContent(){
   // modos). M-121 (28/11/2026): a frase "Somente consulta…" saiu e, no modo Consulta, o Fechar fica no
   // canto superior direito da página (applyBlingLayout).
   if(page==='products')return '';
+  // M-176 (29/11/2026): o Pedidos 2 (a lista das contas e a janela da venda) também sem o painel da
+  // direita; o que ele tinha foi para a barra (Excel, Atualizar, contagem) ou saiu com o pedido.
+  if(page==='orders'&&salesView==='store')return '';
   const primary=primaryForms[page];
   const consultaOn=!!window.erpConsulta?.active;
   let actions=primary&&!consultaOn?`<button class="rail-primary" data-open-form="${primary[0]}">${icon('plus')}${primary[1]}</button>`:'';
@@ -77,12 +80,16 @@ function applyBlingLayout(){
   document.body.dataset.screen=page;
   document.body.dataset.productEditor=String(page==='products'&&!!editingProduct);
   document.body.dataset.productsTab=page==='products'&&!editingProduct?productsView:'';
+  // M-176: qual das duas vistas de Pedidos está na tela (o CSS do Pedidos 2 vale só na das contas).
+  document.body.dataset.ordersView=page==='orders'?salesView:'';
   document.getElementById('action-rail').innerHTML=railContent();
   document.getElementById('header-store')?.remove();
   document.getElementById('stock-depot')?.remove();
   document.getElementById('finance-bank')?.remove();
   document.getElementById('header-context')?.remove();
-  if(page==='orders'){
+  // M-176: o "Todas as lojas" do título sai do Pedidos 2 (a barra tem Plataforma e Contas); fica nos
+  // Pedidos próprios do ERP aberto sozinho.
+  if(page==='orders'&&salesView!=='store'){
     const stores=[...new Map(state.orders.map(o=>[JSON.stringify([o.data.channel,o.data.store]),o.data])).entries()];
     document.querySelector('header h1').insertAdjacentHTML('beforeend',`<select id="header-store" aria-label="Loja dos pedidos"><option value="">Todas as lojas</option>${stores.map(([id,d])=>`<option value="${esc(id)}" ${id===salesFilters.store?'selected':''}>${esc(d.channel)} · ${esc(d.store)}</option>`).join('')}</select>`);
   }

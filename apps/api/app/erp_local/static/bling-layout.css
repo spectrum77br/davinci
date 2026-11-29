@@ -640,3 +640,66 @@ body[data-product-editor=true] header #product-edit-cancel{font-family:ui-sans-s
 .pxa-conta{display:flex;align-items:baseline;justify-content:space-between;gap:6px;min-width:0;line-height:16px}
 .pxa-conta-nome{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pxa-conta-n{flex:none;font-variant-numeric:tabular-nums}
+/* M-176…M-180 (29/11/2026): Pedidos 2 (a lista das contas, pedidos2.js e pedidos2-paineis.js), no padrão
+   do Produtos 2 — a mesma barra (.catalog-bar…), a mesma grade (.p2-grid) e o mesmo Layout (.p2-layout…).
+   Só na vista das contas (body[data-orders-view=store]): título "Pedidos de venda" 22px/600 (linha
+   27,5px, −0,55px) sem o "…" e sem a frase, sem o Atualizar do canto e sem o painel da direita (a lista
+   usa a largura toda). A faixa do modo sai só dentro do DaVinci; no ERP aberto sozinho ela continua, com
+   o menu lateral, o de cima e o rodapé. */
+body[data-screen=orders][data-orders-view=store] header h1,body.embedded[data-screen=orders] header h1{font-family:ui-sans-serif,system-ui,sans-serif,"Apple Color Emoji","Segoe UI Emoji","Segoe UI Symbol","Noto Color Emoji";font-size:22px;font-weight:600;line-height:27.5px;letter-spacing:-.55px;color:rgb(15,23,41)}
+body[data-screen=orders][data-orders-view=store] header h1:before,body.embedded[data-screen=orders] header h1:before{content:none}
+body[data-screen=orders][data-orders-view=store] #subtitle,body[data-screen=orders][data-orders-view=store] header #refresh,body[data-screen=orders][data-orders-view=store] #action-rail{display:none!important}
+body[data-screen=orders][data-orders-view=store] .workspace header{padding-right:14px}
+body[data-screen=orders][data-orders-view=store] #content{padding-right:14px}
+body[data-screen=orders][data-orders-view=store] #notice{margin-right:14px}
+body[data-screen=orders][data-orders-view=store] footer{padding-right:14px}
+/* Dentro do DaVinci a tela já abre assim (antes do primeiro desenho, sem piscar a faixa nem o título). */
+body.embedded[data-screen=orders] header #refresh,body.embedded[data-screen=orders] #environment,body.embedded[data-screen=orders] #subtitle{display:none!important}
+/* Barra: botões 12px/500, 28px, raio 8px e borda de 0,75px; busca 28px com letra 14px (a do Produtos 2).
+   Menus de 256px com opções de 12px em linhas de 24px e caixa de 16px azul (.lst-menu); Contas com a
+   busca e os grupos por marketplace; Data com De e Até. Filtro ligado: borda azul (.is-filtered). */
+.pv-bar .catalog-bar-button{border-width:.75px}
+.pv-menu-grupo{padding:6px 4px 2px;font-size:11px;font-weight:600;line-height:16px;color:rgb(107,114,128)}
+.pv-menu-grupo:first-child{padding-top:2px}
+.pv-data{border-top:1px solid rgb(229,231,235);padding-top:4px}
+.catalog-bar .pv-data-linha{display:flex;align-items:center;gap:8px;margin:0;padding:4px;font-size:12px;line-height:16px;font-weight:400;color:rgb(15,23,42)}
+.catalog-bar .pv-data-linha span{flex:none;width:28px}
+.catalog-bar .pv-data-linha input{flex:1 1 auto;width:auto;min-width:0;height:28px;min-height:28px;margin:0;padding:0 6px;border:.75px solid rgb(229,231,235);border-radius:4px;background:#fff;color:rgb(15,23,42);font:inherit;font-size:12px;line-height:16px;box-shadow:none}
+.catalog-bar .p2-layout-menu label.pv-sku-busca{display:block;margin:0 0 6px;padding:0;cursor:default}
+.catalog-bar .p2-layout-menu label.pv-sku-busca svg{left:8px}
+.catalog-bar .p2-layout-menu .pv-sku-opcao{align-items:flex-start}
+.pv-sku-textos{display:flex;flex-direction:column;min-width:0}
+.pv-sku-textos>*{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pv-sku-textos small{font-size:11px;line-height:14px;color:rgb(107,114,128)}
+/* Tabela: cabeçalho de 24px, 11px/600, sem maiúsculas, em cinza-claro, recuo de 8px; célula de 12px com
+   recuo de 6px 8px; linhas de 34px (só cresce a linha com vários itens); moldura de 0,75px e raio de 4px.
+   As larguras do pedido (pedidos2.js soma as à vista na largura da tabela); caixinha e Número fixos ao
+   rolar para o lado. */
+.pv-frame{border-width:.75px}
+.pv-list.is-loading .pv-frame{opacity:.7}
+.pv-grid>thead>tr>th{background:rgb(243,244,246);padding:0 8px;font-size:11px;font-weight:600;line-height:14px;text-transform:none;letter-spacing:0}
+.pv-grid>tbody>tr>td{padding:6px 8px}
+.pv-grid .pv-col-pick{width:34px}.pv-grid .pv-col-numero{width:78px}.pv-grid .pv-col-data{width:88px}.pv-grid .pv-col-cliente{width:210px}
+.pv-grid .pv-col-total{width:96px}.pv-grid .pv-col-situacao{width:196px}.pv-grid .pv-col-conta{width:170px}.pv-grid .pv-col-pedido_marketplace{width:190px}
+.pv-grid .pv-col-produtos{width:300px}.pv-grid .pv-col-sku{width:170px}
+.pv-grid .pv-col-produtos_categoria,.pv-grid .pv-col-produtos_condicoes,.pv-grid .pv-col-centro_custo,.pv-grid .pv-col-tag_envio{width:130px}
+.pv-grid .pv-col-cep{width:90px}.pv-grid .pv-col-etiqueta{width:156px}.pv-grid .pv-col-rastreamento{width:170px}.pv-grid .pv-col-chamado{width:104px}
+.pv-grid>thead>tr>.pv-pick,.pv-grid>tbody>tr>.pv-pick{position:sticky;left:0;z-index:2;padding:0;text-align:center}
+.pv-grid>thead>tr>.pv-numero,.pv-grid>tbody>tr>.pv-numero{position:sticky;left:34px;z-index:2;box-shadow:inset -1px 0 0 rgb(229,231,235)}
+.pv-grid .pv-pick input{width:16px;height:16px;min-height:16px;margin:0;vertical-align:middle;accent-color:var(--accent)}
+.pv-grid>thead>tr>.pv-right,.pv-grid>tbody>tr>.pv-right{text-align:right;font-variant-numeric:tabular-nums}
+.pv-grid .pv-mono,.pv-painel .pv-mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px}
+.pv-grid .pv-link,.pv-painel .pv-link{max-width:100%;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin:0;padding:0;border:0;border-radius:0;background:none;font:inherit;color:inherit;text-align:left;cursor:pointer;box-shadow:none;vertical-align:middle}
+.pv-grid .pv-link:hover{text-decoration:underline;filter:none}
+.pv-grid .pv-etiqueta{color:rgb(36,99,235)}
+.pv-conta{display:inline-flex;align-items:center;max-width:100%;min-width:0;vertical-align:middle}
+.pv-conta .store-mark{width:16px;height:16px;margin-right:6px}
+.pv-conta .store-mark svg{width:16px;height:16px}
+.pv-conta-nome{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pv-grid>tbody>tr>td.pv-multi{white-space:normal}
+.pv-grid .pv-linha{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* "Ler na conta": o selo do Rastreio de antes (11px/500, 20px), preenchendo a célula. */
+.pv-grid .pv-selo{display:flex;align-items:center;justify-content:center;width:100%;height:20px;min-height:20px;margin:0;padding:1px 8px;border:.75px solid rgb(186,230,253);border-radius:4px;background:rgb(240,249,255);color:rgb(7,89,133);font:inherit;font-size:11px;font-weight:500;line-height:16px;white-space:nowrap;box-shadow:none;cursor:pointer}
+.pv-grid .pv-selo:hover{background:rgb(224,242,254);filter:none}
+.pv-grid>tbody>tr.pv-vazio>td{height:68px;text-align:center;color:rgb(107,114,128);white-space:normal}
+.pv-pager{margin-top:10px}
