@@ -647,3 +647,21 @@ test('M-162: typing in the bar search never loses letters when the list answer r
  assert.deepEqual(e.lists().map(c=>c.params.q).filter(Boolean),['dg08','dg088x']);
  assert.equal(box().value,'dg088x');
 });
+
+// Revisão da leva (29/11): as larguras do pedido (M-162 item 5) valem em qualquer tela. A tabela tem a
+// largura exata das colunas à vista; sem isso o width:100% do .p2-grid espalhava a sobra por elas.
+test('M-162: the table is exactly as wide as the visible columns, so the px of the request hold on a wide screen',async()=>{
+ const e=await setup(),d=e.d;await e.listings();
+ const table=()=>d.querySelector('table.lst-grid');
+ assert.equal(table().style.width,'1220px','as 9 que abrem: 110+110+140+140+200+200+110+110+100');
+ assert.equal(table().style.minWidth,'1220px');
+ d.querySelector('[data-lst-menu=layout]').click();
+ e.change(d.querySelector('[data-lst-column=equipe]'),true);
+ assert.equal(table().style.width,'1292px','mais a Equipe (72)');
+ e.change(d.querySelector('[data-lst-column=nome_anuncio]'),true);e.change(d.querySelector('[data-lst-column=nome_produto]'),true);
+ assert.equal(table().style.width,'1772px','as 12 colunas');
+ // Nenhuma coluna: a tabela da frase "Marque ao menos uma coluna no Layout." ocupa a moldura.
+ d.querySelector('[data-lst-layout-none]').click();await settle();
+ assert.equal(table().style.width,'');
+ assert.match(table().textContent,/Marque ao menos uma coluna no Layout\./);
+});

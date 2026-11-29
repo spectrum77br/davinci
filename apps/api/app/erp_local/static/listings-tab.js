@@ -723,13 +723,15 @@ function anuMenuClose(){
  document.querySelectorAll('[data-lst-menu]').forEach(b=>b.setAttribute('aria-expanded','false'));
 }
 function anuCloseAll(){anuMenuClose();atualizarFechar();anuPopClose();}
-// Depois de cada desenho (app.js render), nas abas Anúncios e Produto x Anúncio: a largura mínima da
-// tabela (a soma das colunas à vista; a moldura rola para o lado), os menus da barra dentro da janela
-// e o menu da linha embaixo da célula.
+// Depois de cada desenho (app.js render), nas abas Anúncios e Produto x Anúncio: a largura da tabela
+// (a soma das colunas à vista; a moldura rola para o lado), os menus da barra dentro da janela e o menu
+// da linha embaixo da célula. A largura é a exata, não só a mínima: com o width:100% do .p2-grid, em tela
+// larga o navegador espalharia a sobra por todas as colunas e as larguras do pedido não valeriam.
 function anunciosAfterRender(){
  if(page!=='products'||editingProduct||productsView==='products')return;
  anuRenderedAt=performance.now();
- const table=document.querySelector('table.lst-grid');if(table)table.style.minWidth=`${lstT().minWidth()}px`;
+ const table=document.querySelector('table.lst-grid');
+ if(table){const px=lstT().minWidth();table.style.minWidth=`${px}px`;table.style.width=px?`${px}px`:'';}
  // A moldura volta à rolagem para o lado em que estava (cada desenho troca a tabela inteira).
  const frame=document.querySelector('[data-lst-frame]'),left=lstFrameLeft[productsView];if(frame&&left)frame.scrollLeft=left;
  const box=document.querySelector('[data-lst-menu-box],[data-atualizar-box]');

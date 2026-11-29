@@ -493,3 +493,16 @@ test('M-164: typing in the bar search never loses letters when the list or the D
  assert.deepEqual(e.bases(),['dg088','dg088+a001']);
  assert.equal(e.count(),'2 produtos');
 });
+
+// Revisão da leva (29/11): as larguras do pedido (M-164 item 3) valem em qualquer tela, também quando o
+// Layout tira colunas: a tabela tem a largura exata do Nome mais as colunas à vista.
+test('M-164: the table is exactly as wide as Nome plus the visible columns, so the px of the request hold on a wide screen',async()=>{
+ const e=await setup(),d=e.d;await e.open();
+ const table=()=>d.querySelector('table.pxa-grid');
+ assert.equal(table().style.width,`${260+100+160+140+140+100+90+10*140}px`);
+ d.querySelector('[data-lst-menu=layout]').click();
+ d.querySelector('[data-lst-layout-none]').click();await settle();
+ e.change(d.querySelector('[data-lst-column=estoque]'),true);await settle();
+ assert.deepEqual(e.headers(),['Nome do produto','Estoque']);
+ assert.equal(table().style.width,'350px','Nome 260 + Estoque 90, sem espalhar a sobra da moldura');
+});
