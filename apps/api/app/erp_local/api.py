@@ -730,6 +730,12 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
 
         return listings.produtos_para_vincular(erp, q=q, chave_id=chave_id)
 
+    @app.post("/api/erp-local/anuncios/releitura", status_code=202)
+    def anuncios_releitura(request: Request):
+        """Atualizar (M-161 item 6): asks the worker to read DaVinci's copy again on its next
+        quick round. Only DaVinci is read; accepted with consulta on (consulta.READ_POSTS)."""
+        return reference.request_refresh(_actor(request))
+
     @app.get("/api/erp-local/produto-anuncio")
     def produto_anuncio():
         """Produtos 2 › Produto x Anúncio (M-164): every row at once; the screen filters."""

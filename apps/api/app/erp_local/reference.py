@@ -384,6 +384,9 @@ class ReferenceStore:
               kind TEXT, id TEXT, data TEXT NOT NULL, search TEXT NOT NULL, PRIMARY KEY(kind,id));
             CREATE TABLE IF NOT EXISTS reference_attempts (
               id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT, ok INTEGER, code TEXT);
+            CREATE TABLE IF NOT EXISTS reference_refresh_requests (
+              id INTEGER PRIMARY KEY AUTOINCREMENT, requested_at TEXT NOT NULL, actor TEXT,
+              done_at TEXT, result TEXT);
             """)
 
     def replace(self, data):
@@ -421,11 +424,59 @@ class ReferenceStore:
                 raise
         return metadata
 
+    def request_refresh(self, actor=None):
+        """Produtos 2 › Anúncios › Atualizar (M-161 item 6): a request the worker serves on its
+        next quick round (service_loop.reference_reread). The screen never reads DaVinci itself.
+        While one is pending, asking again returns it instead of queueing another."""
+        with self.erp.connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT id,requested_at FROM reference_refresh_requests WHERE done_at IS NULL "
+                "ORDER BY id LIMIT 1"
+            ).fetchone()
+            if row is None:
+                at = datetime.now(UTC).isoformat()
+                cursor = db.execute(
+                    "INSERT INTO reference_refresh_requests(requested_at,actor) VALUES (?,?)",
+                    (at, str(actor)[:120] if actor else None),
+                )
+                row = {"id": cursor.lastrowid, "requested_at": at}
+            meta = db.execute("SELECT data FROM reference_meta WHERE id=1").fetchone()
+            db.commit()
+        return {
+            "pedido_id": row["id"],
+            "pedido_em": row["requested_at"],
+            "captured_at": json.loads(meta[0]).get("captured_at") if meta else None,
+        }
+
+    def pending_requests(self):
+        with self.erp.connection() as db:
+            return [
+                dict(r)
+                for r in db.execute(
+                    "SELECT id,requested_at,actor FROM reference_refresh_requests "
+                    "WHERE done_at IS NULL ORDER BY id"
+                )
+            ]
+
+    def serve_requests(self, upto_id, result):
+        """Marks the requests made up to `upto_id` as answered by one read ("ok" or the error)."""
+        with self.erp.connection() as db:
+            return db.execute(
+                "UPDATE reference_refresh_requests SET done_at=?,result=? "
+                "WHERE done_at IS NULL AND id<=?",
+                (datetime.now(UTC).isoformat(), str(result)[:60], upto_id),
+            ).rowcount
+
     def info(self):
         with self.erp.connection() as db:
             row = db.execute("SELECT data FROM reference_meta WHERE id=1").fetchone()
             last = db.execute(
                 "SELECT at,ok,code FROM reference_attempts ORDER BY id DESC LIMIT 1"
+            ).fetchone()
+            asked = db.execute(
+                "SELECT id,requested_at,done_at,result FROM reference_refresh_requests "
+                "ORDER BY id DESC LIMIT 1"
             ).fetchone()
         return {
             "configured": self.source is not None,
@@ -433,6 +484,8 @@ class ReferenceStore:
             "snapshot": json.loads(row[0]) if row else None,
             "last_attempt": dict(last) if last else None,
             "refreshing": self.lock.locked(),
+            # The last reading asked from Produtos 2 › Anúncios (M-161), served by the worker.
+            "last_request": dict(asked) if asked else None,
         }
 
     def refresh(self):
