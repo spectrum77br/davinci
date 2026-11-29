@@ -14,7 +14,10 @@ ESTRUTURA (só aditiva — nenhuma tabela existente muda):
 - `listing_variations`: uma linha por variação vista na loja, com a MESMA chave do `product_links`
   (conta, plataforma, anúncio, variação; variação vazia quando não há, "0" na Shopee sem modelo)
   para casar com o vínculo. `sumiu_em` é a marca "sumiu da loja": não é o `morto_desde`, não mexe
-  em vínculo nem em envio.
+  em vínculo nem em envio. `faltou_em`: faltou numa leitura inteira em que o sumiço foi grande
+  demais para marcar de uma vez (válvula do coletor); a leitura inteira seguinte confirma — o que
+  segue sem vir ganha o `sumiu_em` (com esta data) — e qualquer leitura em que a linha aparece o
+  apaga. A válvula segura uma leitura, nunca a conta para sempre.
 
 A tabela nasce VAZIA (sem carga da `listings`: a foto de maio traria anúncio velho como "existe")
 e se enche nas leituras que já rodam — a varredura das 10h lê todo dia as contas com leitor de
@@ -105,6 +108,7 @@ def upgrade() -> None:
             primeira_vez_em     timestamptz NOT NULL DEFAULT now(),
             visto_em            timestamptz NOT NULL DEFAULT now(),
             sumiu_em            timestamptz NULL,
+            faltou_em           timestamptz NULL,
             leitura_id          uuid NULL
                 REFERENCES "{SCHEMA}".listing_leituras(id) ON DELETE SET NULL,
             updated_at          timestamptz NOT NULL DEFAULT now(),

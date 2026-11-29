@@ -232,6 +232,10 @@ class ListingVariation(Base):
         DateTime(timezone=True), nullable=False, server_default=text("now()")
     )
     sumiu_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Faltou numa leitura inteira em que o sumiço foi grande demais para marcar
+    # de uma vez (válvula do coletor): a leitura inteira seguinte confirma (o
+    # que segue sem vir ganha `sumiu_em` com esta data); aparecer o apaga.
+    faltou_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     leitura_id: Mapped[UUID | None] = mapped_column(
         PG_UUID(as_uuid=True),
         ForeignKey("listing_leituras.id", ondelete="SET NULL"),

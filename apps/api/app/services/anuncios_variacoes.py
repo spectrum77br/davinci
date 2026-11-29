@@ -24,10 +24,14 @@ COMO FUNCIONA — gravação PASSIVA, ouvindo as leituras que já existem:
   esta tabela (P-119).
 - "Sumiu da loja" (`sumiu_em`) só é marcado quando a leitura se declara
   completa (o leitor diz que foi até o fim, sem erro, timeout nem corte) e a
-  plataforma está em `PLATAFORMAS_MARCA_SUMIU`; com válvula: se o sumiço
-  passar de max(50, 30%) das linhas vivas da conta, ou se a leitura não
-  trouxe nenhum anúncio, nada é marcado. A marca não é o `morto_desde`: não
-  mexe em vínculo nem em envio. Se voltar, sai.
+  plataforma está em `PLATAFORMAS_MARCA_SUMIU`. Válvula de UMA leitura: se o
+  sumiço passar de max(50, 30%) das linhas vivas da conta, ou se a leitura
+  não trouxe nenhum anúncio, essas linhas ganham só o `faltou_em` (a leitura
+  fecha "incompleta", com o motivo) e a leitura inteira SEGUINTE confirma:
+  o que segue sem vir fica "sumiu da loja" com a data em que faltou pela 1ª
+  vez — a válvula segura uma leitura, nunca a conta para sempre. Qualquer
+  leitura em que a linha aparece tira o `faltou_em`. A marca não é o
+  `morto_desde`: não mexe em vínculo nem em envio. Se voltar, sai.
 
 Ids como no `product_links`, para casar com o vínculo: ML item e variação
 (vazia sem variação), Shopee item e modelo ("0" sem modelo, P-103), TikTok
@@ -70,8 +74,9 @@ ORIGENS = frozenset(
 )
 
 LOTE = 500
-# Válvula do "sumiu": mais que isto de uma vez não é marcado (fica para
-# conferir); leitura "inteira" que não trouxe NENHUM anúncio também não marca.
+# Válvula do "sumiu": mais que isto de uma vez (ou leitura "inteira" que não
+# trouxe NENHUM anúncio) não é marcado NESTA leitura — fica com `faltou_em` e
+# a próxima leitura inteira confirma (marca o que seguir sem vir).
 VALVULA_MINIMO = 50
 VALVULA_FRACAO = 0.30
 # O status "em revisão" da Shopee (a passada a mais que só o coletor recebe).
@@ -554,7 +559,8 @@ class ColetorVariacoes:
                             " ON CONFLICT (integration_id, platform, external_id,"
                             " (COALESCE(variation_id, '')))"
                             f" DO UPDATE SET {atualiza}, leitura_id = EXCLUDED.leitura_id,"
-                            " visto_em = now(), sumiu_em = NULL, updated_at = now()"
+                            " visto_em = now(), sumiu_em = NULL, faltou_em = NULL,"
+                            " updated_at = now()"
                             " RETURNING (xmax = 0)"
                         ),
                         params,
@@ -605,6 +611,91 @@ class ColetorVariacoes:
             if isinstance(e, asyncio.CancelledError) and not cancelada:
                 raise
 
+    async def _marcar_sumiu(
+        self, db: Any, s: str, resultado: str, motivo: str | None
+    ) -> tuple[str, str | None, int]:
+        """Leitura inteira: o que não veio fica "sumiu da loja" (pedido, item 3).
+
+        Válvula de UMA leitura: falta grande demais (mais de max(50, 30%) das
+        vivas) ou leitura que não trouxe nenhum anúncio não marca NESTA
+        leitura — as linhas ganham `faltou_em` e a leitura fecha "incompleta".
+        A leitura inteira seguinte confirma: a linha com `faltou_em` que de
+        novo não veio fica "sumiu da loja" com a data em que faltou pela 1ª
+        vez. Qualquer leitura em que ela aparece tira o `faltou_em`. Assim a
+        válvula segura uma leitura (contra uma resposta errada da loja), nunca
+        a conta para sempre."""
+        filtro = (
+            "integration_id = :i AND sumiu_em IS NULL AND visto_em < :inicio"
+            " AND NOT (external_id = ANY(CAST(:prot AS text[])))"
+        )
+        args = {
+            "i": self.integration_id,
+            "inicio": self.iniciou_em,
+            "prot": sorted(self._sem_modelos),
+        }
+        vivas, some, confirmadas = (
+            await db.execute(
+                text(
+                    "SELECT count(*) FILTER (WHERE sumiu_em IS NULL),"
+                    f" count(*) FILTER (WHERE {filtro}),"
+                    f" count(*) FILTER (WHERE {filtro} AND faltou_em IS NOT NULL)"
+                    f' FROM "{s}".listing_variations WHERE integration_id = :i'
+                ),
+                args,
+            )
+        ).one()
+        sumiram = 0
+        if confirmadas:
+            # Faltaram numa leitura inteira anterior (a válvula segurou) e
+            # seguem sem vir: agora é sumiço confirmado.
+            r = await db.execute(
+                text(
+                    f'UPDATE "{s}".listing_variations SET sumiu_em = faltou_em,'
+                    f" faltou_em = NULL, updated_at = now() WHERE {filtro}"
+                    " AND faltou_em IS NOT NULL"
+                ),
+                args,
+            )
+            sumiram += r.rowcount or 0
+        novas = (some or 0) - (confirmadas or 0)
+        if novas <= 0:
+            return resultado, motivo, sumiram
+        teto = max(VALVULA_MINIMO, int(VALVULA_FRACAO * (vivas or 0)))
+        if self.lidas == 0 or novas > teto:
+            await db.execute(
+                text(
+                    f'UPDATE "{s}".listing_variations SET faltou_em = now(),'
+                    f" updated_at = now() WHERE {filtro} AND faltou_em IS NULL"
+                ),
+                args,
+            )
+            if self.lidas == 0:
+                # A loja respondeu "nada" para uma conta que tinha anúncio
+                # (relatório vazio, página vazia): pode não ser sumiço.
+                motivo = (
+                    f"a leitura não trouxe nenhum anúncio ({vivas} guardados) — conferir;"
+                    " nada foi marcado agora: o que seguir sem vir na próxima leitura inteira"
+                    " fica \"sumiu da loja\""
+                )
+            else:
+                motivo = (
+                    f"sumiço grande demais — conferir ({novas} de {vivas} variações"
+                    " não vieram); nada foi marcado agora: o que seguir sem vir na próxima"
+                    " leitura inteira fica \"sumiu da loja\""
+                )
+            if sumiram:
+                motivo += f" ({sumiram} que já tinham faltado antes foram marcadas)"
+            return "incompleta", motivo, sumiram
+        r = await db.execute(
+            text(
+                f'UPDATE "{s}".listing_variations SET sumiu_em = now(),'
+                f" updated_at = now() WHERE {filtro} AND faltou_em IS NULL"
+            ),
+            args,
+        )
+        sumiram += r.rowcount or 0
+        return resultado, motivo, sumiram
+
     async def _fechar_dentro(self, exc: BaseException | None) -> None:
         from app.db import session_scope
 
@@ -629,48 +720,19 @@ class ColetorVariacoes:
                         "sem": sorted(self._sem_modelos),
                     },
                 )
-            if resultado == "lida_inteira" and self.platform in PLATAFORMAS_MARCA_SUMIU:
-                protegidos = sorted(self._sem_modelos)
-                filtro = (
-                    "integration_id = :i AND sumiu_em IS NULL AND visto_em < :inicio"
-                    " AND NOT (external_id = ANY(CAST(:prot AS text[])))"
+            if self._sem_modelos:
+                # O anúncio veio (só os modelos não): as linhas dele foram
+                # vistas — a falta guardada de antes não vale mais.
+                await db.execute(
+                    text(
+                        f'UPDATE "{s}".listing_variations SET faltou_em = NULL'
+                        " WHERE integration_id = :i AND faltou_em IS NOT NULL"
+                        " AND external_id = ANY(CAST(:sem AS text[]))"
+                    ),
+                    {"i": self.integration_id, "sem": sorted(self._sem_modelos)},
                 )
-                args = {"i": self.integration_id, "inicio": self.iniciou_em, "prot": protegidos}
-                vivas, some = (
-                    await db.execute(
-                        text(
-                            "SELECT count(*) FILTER (WHERE sumiu_em IS NULL),"
-                            " count(*) FILTER (WHERE sumiu_em IS NULL AND visto_em < :inicio"
-                            " AND NOT (external_id = ANY(CAST(:prot AS text[]))))"
-                            f' FROM "{s}".listing_variations WHERE integration_id = :i'
-                        ),
-                        args,
-                    )
-                ).one()
-                teto = max(VALVULA_MINIMO, int(VALVULA_FRACAO * (vivas or 0)))
-                if some and self.lidas == 0:
-                    # A loja respondeu "nada" para uma conta que tinha
-                    # anúncio (relatório vazio, página vazia): não é sumiço.
-                    resultado = "incompleta"
-                    motivo = (
-                        f"a leitura não trouxe nenhum anúncio ({vivas} guardados) — conferir;"
-                        " nada foi marcado"
-                    )
-                elif some and some > teto:
-                    resultado = "incompleta"
-                    motivo = (
-                        f"sumiço grande demais — conferir ({some} de {vivas} variações"
-                        " não vieram); nada foi marcado"
-                    )
-                elif some:
-                    r = await db.execute(
-                        text(
-                            f'UPDATE "{s}".listing_variations SET sumiu_em = now(),'
-                            f" updated_at = now() WHERE {filtro}"
-                        ),
-                        args,
-                    )
-                    sumiram = r.rowcount or 0
+            if resultado == "lida_inteira" and self.platform in PLATAFORMAS_MARCA_SUMIU:
+                resultado, motivo, sumiram = await self._marcar_sumiu(db, s, resultado, motivo)
             await db.execute(
                 text(
                     f'UPDATE "{s}".listing_leituras SET terminou_em = now(),'

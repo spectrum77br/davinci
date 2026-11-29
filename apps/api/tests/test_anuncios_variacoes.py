@@ -9,7 +9,8 @@ segurança da leva):
   Carrefour, Amazon com ASIN);
 - "sumiu da loja" só numa leitura inteira; voltar tira a marca; leitura com
   erro, cortada no tempo ou incompleta não marca nada; pausado/em revisão/
-  banido vêm na leitura e nunca "somem"; válvula do sumiço grande;
+  banido vêm na leitura e nunca "somem"; válvula do sumiço grande (segura
+  uma leitura; a inteira seguinte confirma — nunca trava a conta);
 - o coletor não muda o que quem lê recebe, nem vínculo, nem `listings`, nem
   os stats do Vincular — com ou sem coletor, e com o coletor quebrado.
 
@@ -470,29 +471,106 @@ async def test_leitura_que_nao_foi_inteira_nao_marca_sumiu(
         assert ultima["motivo"] == "cortada no limite de tempo"
 
 
+async def _faltou(db: AsyncSession, integ_id) -> dict[tuple[str, str], Any]:
+    rows = (
+        await db.execute(
+            text(
+                "SELECT external_id, COALESCE(variation_id, '') AS v, faltou_em"
+                " FROM listing_variations WHERE integration_id = :i"
+            ),
+            {"i": integ_id},
+        )
+    ).all()
+    return {(r[0], r[1]): r[2] for r in rows}
+
+
 @pytest.mark.asyncio
-async def test_valvula_do_sumico_grande(db: AsyncSession, user: User):
+async def test_valvula_segura_uma_leitura_e_a_seguinte_confirma(db: AsyncSession, user: User):
+    """Revisão da M-157 (item 3): conta Shopee com 100 variações, o vendedor
+    apaga 60 (60 > max(50, 30)). A válvula segura SÓ a leitura em que o sumiço
+    apareceu; a leitura inteira seguinte marca "sumiu da loja", com a data em
+    que faltaram pela 1ª vez, e a conta volta a fechar "lida_inteira"."""
+    integ = await _integ(db, user, P.SHOPEE)
+    todos = [_item(str(n), "0") for n in range(100)]
+    ficaram = todos[:40]
+    await _ler(integ, _Leitor(todos))
+
+    await _ler(integ, _Leitor(ficaram))
+    lv = await _variacoes(db, integ.id)
+    assert all(r["sumiu_em"] is None for r in lv.values())  # nada marcado nesta leitura
+    faltou = await _faltou(db, integ.id)
+    apagados = {(str(n), "0") for n in range(40, 100)}
+    assert {k for k, v in faltou.items() if v is not None} == apagados
+    ultima = (await _leituras(db, integ.id))[-1]
+    assert ultima["resultado"] == "incompleta" and ultima["sumiram"] == 0
+    assert ultima["motivo"].startswith("sumiço grande demais")
+    assert "60 de 100" in ultima["motivo"] and "próxima leitura inteira" in ultima["motivo"]
+
+    # A leitura inteira seguinte confirma: os 60 ficam "sumiu da loja".
+    await _ler(integ, _Leitor(ficaram))
+    lv = await _variacoes(db, integ.id)
+    assert {k for k, r in lv.items() if r["sumiu_em"] is not None} == apagados
+    assert all(lv[k]["sumiu_em"] == faltou[k] for k in apagados)  # a data em que faltaram
+    assert all(v is None for v in (await _faltou(db, integ.id)).values())
+    ultima = (await _leituras(db, integ.id))[-1]
+    assert (ultima["resultado"], ultima["motivo"], ultima["sumiram"]) == ("lida_inteira", None, 60)
+
+    # E dali em diante a conta fecha inteira, sem marcar de novo.
+    await _ler(integ, _Leitor(ficaram))
+    ultima = (await _leituras(db, integ.id))[-1]
+    assert (ultima["resultado"], ultima["sumiram"]) == ("lida_inteira", 0)
+    # Se voltarem, a marca sai (como qualquer sumiço).
+    await _ler(integ, _Leitor(todos))
+    assert all(r["sumiu_em"] is None for r in (await _variacoes(db, integ.id)).values())
+
+
+@pytest.mark.asyncio
+async def test_valvula_o_que_aparece_no_meio_nao_e_confirmado(db: AsyncSession, user: User):
+    """A linha que faltou e apareceu em qualquer leitura depois (mesmo uma
+    cortada) perde o `faltou_em`: só confirma o que faltou em DUAS leituras
+    inteiras seguidas sem aparecer entre elas."""
+    integ = await _integ(db, user, P.SHOPEE)
+    todos = [_item(str(n), "0") for n in range(100)]
+    await _ler(integ, _Leitor(todos))
+    await _ler(integ, _Leitor(todos[:40]))  # segura 60
+    # Uma leitura cortada (não inteira) que trouxe 59 de volta e o anúncio 99
+    # sem os modelos (a Shopee não deu a lista): o anúncio veio, vale como visto.
+    leitor = _Leitor(todos[40:99], inteira=False)
+    leitor.itens_sem_modelos = [{"item_id": 99, "item_name": "x", "item_status": "NORMAL"}]
+    await _ler(integ, leitor)
+    assert all(v is None for v in (await _faltou(db, integ.id)).values())
+    # A próxima inteira sem eles é um sumiço grande NOVO: segura de novo.
+    await _ler(integ, _Leitor(todos[:40]))
+    assert all(r["sumiu_em"] is None for r in (await _variacoes(db, integ.id)).values())
+    ultima = (await _leituras(db, integ.id))[-1]
+    assert ultima["resultado"] == "incompleta" and ultima["sumiram"] == 0
+
+
+@pytest.mark.asyncio
+async def test_valvula_leitura_vazia_e_sumico_pequeno(db: AsyncSession, user: User):
     integ = await _integ(db, user, P.SHOPEE)
     todos = [_item(str(n), "0") for n in range(60)]
     await _ler(integ, _Leitor(todos))
-    # 55 de 60 não vieram (> max(50, 30%)): nada é marcado, fica para conferir.
-    await _ler(integ, _Leitor(todos[:5]))
-    lv = await _variacoes(db, integ.id)
-    assert all(r["sumiu_em"] is None for r in lv.values())
-    ultima = (await _leituras(db, integ.id))[-1]
-    assert ultima["resultado"] == "incompleta"
-    assert ultima["motivo"].startswith("sumiço grande demais")
-    # Leitura "inteira" que não trouxe nada (relatório vazio): não marca.
-    await _ler(integ, _Leitor([]))
-    assert all(r["sumiu_em"] is None for r in (await _variacoes(db, integ.id)).values())
-    ultima = (await _leituras(db, integ.id))[-1]
-    assert ultima["resultado"] == "incompleta" and "nenhum anúncio" in ultima["motivo"]
-    # Sumiço pequeno marca normalmente.
+    # Sumiço pequeno marca na hora.
     await _ler(integ, _Leitor(todos[:58]))
     lv = await _variacoes(db, integ.id)
     assert sorted(k for k, r in lv.items() if r["sumiu_em"] is not None) == [
         ("58", "0"), ("59", "0"),
     ]
+    assert (await _leituras(db, integ.id))[-1]["resultado"] == "lida_inteira"
+    # Leitura "inteira" que não trouxe nada (relatório vazio): não marca nesta.
+    await _ler(integ, _Leitor([]))
+    lv = await _variacoes(db, integ.id)
+    assert sorted(k for k, r in lv.items() if r["sumiu_em"] is not None) == [
+        ("58", "0"), ("59", "0"),
+    ]
+    ultima = (await _leituras(db, integ.id))[-1]
+    assert ultima["resultado"] == "incompleta" and "nenhum anúncio" in ultima["motivo"]
+    # Vazia de novo (a loja apagou tudo): a segunda confirma.
+    await _ler(integ, _Leitor([]))
+    assert all(r["sumiu_em"] is not None for r in (await _variacoes(db, integ.id)).values())
+    ultima = (await _leituras(db, integ.id))[-1]
+    assert (ultima["resultado"], ultima["sumiram"]) == ("lida_inteira", 58)
 
 
 @pytest.mark.asyncio
