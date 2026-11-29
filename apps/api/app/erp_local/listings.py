@@ -675,8 +675,12 @@ def produtos_para_vincular(erp, *, q=None, chave_id="", limit=50):
 def produto_anuncio(erp):
     """GET /api/erp-local/produto-anuncio (M-164): one row per product without its sale lot."""
     cached = view(erp)
-    if "pxa" in cached:
-        return cached["pxa"]
+    if "pxa" not in cached:
+        cached["pxa"] = _produto_anuncio(cached)
+    return {**cached["pxa"], "copia": _copy_note(cached["meta"])}
+
+
+def _produto_anuncio(cached):
     stock, built = cached["stock"], cached["built"]
     excluded_in_copy = defaultdict(set)
     for p in cached["copy_products"]:
@@ -728,15 +732,13 @@ def produto_anuncio(erp):
     accounts = sorted(
         built["accounts"].values(), key=lambda a: (_az(a["plataforma_nome"]), _az(a["conta"]))
     )
-    cached["pxa"] = {
+    return {
         "plataformas": [{"id": p["id"], "nome": p["nome"]} for p in _platforms({})],
         "contas": [
             {k: a[k] for k in ("integration_id", "conta", "plataforma", "equipe")} for a in accounts
         ],
         "rows": sorted(lines.values(), key=lambda r: (_az(r["nome"]), r["base"])),
-        "copia": _copy_note(cached["meta"]),
     }
-    return cached["pxa"]
 
 
 def apply(erp, db, key, kind, p):

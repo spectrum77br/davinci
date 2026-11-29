@@ -4,6 +4,7 @@ DaVinci made here. Nothing is read from or written to DaVinci."""
 import json
 import sys
 import types
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from uuid import UUID, uuid4
 
@@ -331,12 +332,19 @@ def test_the_new_copy_is_checked_field_by_field_with_its_coverage(erp, monkeypat
     with pytest.raises(ERPError, match="variações está incompleta"):
         validate_reference(short)
     # Cut at the limit is accepted and said (copia.aviso), never silent.
-    cut = capture(**scenario())
+    now = datetime.now(UTC)
+    cut = capture(captured_at=now.isoformat(), **scenario())
     cut["coverage"]["links_total"], cut["coverage"]["links_limit"] = 20, len(cut["links"])
     ReferenceStore(erp).replace(cut)
     note = listings.anuncios(erp)["copia"]
     assert note["links_total"] == 20 and note["links_copiados"] == 16
     assert note["aviso"] == "A cópia do DaVinci veio cortada: 16 de 20 vínculos."
+    # Older than 2 hours: said too.
+    ReferenceStore(erp).replace(capture(captured_at=(now - timedelta(hours=3)).isoformat()))
+    note = listings.anuncios(erp)["copia"]
+    assert note["aviso"].endswith("a lista pode estar atrasada.") and "cortada" not in note["aviso"]
+    ReferenceStore(erp).replace(capture(captured_at=now.isoformat()))
+    assert listings.anuncios(erp)["copia"]["aviso"] is None
     # The per-kind limit (400.000, the SQL's LIMIT follows it).
     monkeypatch.setattr(reference, "KIND_LIMIT", 3)
     with pytest.raises(ERPError, match="Volume"):
