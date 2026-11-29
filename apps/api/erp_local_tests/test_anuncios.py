@@ -892,3 +892,25 @@ def test_the_homolog_copy_follows_the_new_copy_into_the_tabs(tmp_path):
     assert any(r["anuncio"] == "MLB999" for r in after["rows"])
     assert after["copia"]["captured_at"] == newer
     assert ReferenceStore(copy).info()["snapshot"]["captured_at"] == newer
+
+
+def test_the_search_takes_a_whole_listing_name_pasted_from_the_tab(tmp_path):
+    """The longest listing name in DaVinci has 189 letters: pasted whole into "Buscar por SKU ou
+    nome...", it finds its row (and the Vincular menu takes as much)."""
+    words = "Kit 3 Malas De Viagem Bordo P M G Rígida Polipropileno Com Rodinhas 360 Cadeado "
+    title = (words * 3)[:189]
+    with TestClient(create_app(tmp_path / "api.sqlite3"), base_url="http://127.0.0.1:8765") as c:
+        erp = c.app.state.erp
+        erp.command("seed", "demo.seed", {})
+        load(
+            erp,
+            products=[product("p1", "dg088.ci")],
+            integrations=[integration("i1", "ml", "atlas")],
+            links=[link("l1", "p1", "i1", "ml", "MLB1", None, listing_title=title)],
+        )
+        found = c.get("/api/erp-local/anuncios", params={"q": title})
+        assert found.status_code == 200 and found.json()["total"] == 1
+        assert found.json()["rows"][0]["nome_anuncio"] == title
+        assert c.get("/api/erp-local/anuncios", params={"q": "x" * 301}).status_code == 422
+        menu = c.get("/api/erp-local/anuncios/produtos", params={"q": title})
+        assert menu.status_code == 200 and menu.json()["itens"] == []

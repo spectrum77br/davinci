@@ -683,9 +683,13 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
 
         return product_actions.bulk_price(erp, body, _actor(request))
 
+    # The search of Anúncios and of the Vincular menu takes a whole listing name pasted from the
+    # "Nome do anúncio" column (the longest in DaVinci has 189 letters); the boxes stop at the same.
+    search_max = 300
+
     @app.get("/api/erp-local/anuncios")
     def anuncios_list(
-        q: str = Query("", max_length=120),
+        q: str = Query("", max_length=search_max),
         plataforma: str = Query("", max_length=200),
         conta: str = Query("", max_length=4000),
         equipe: str = Query("", max_length=20),
@@ -721,7 +725,7 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
 
     @app.get("/api/erp-local/anuncios/produtos")
     def anuncios_produtos(
-        q: str | None = Query(None, max_length=120),
+        q: str | None = Query(None, max_length=search_max),
         chave_id: str = Query("", max_length=1000),
     ):
         """The products the "Vincular" menu offers (M-163), with the suggestion when only the

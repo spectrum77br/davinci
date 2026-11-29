@@ -609,3 +609,23 @@ test('M-163: row menus close on an outside click, with Esc (focus back to the ce
  assert.equal(d.querySelectorAll('[data-lst-pop]').length,1);assert.match(pop().textContent,/Anúncio MLB777/);
  assert.equal(e.posts('/api/vinculos/manual').length+e.posts('/api/vinculos/manual/desfazer').length,0,'abrir e fechar não grava');
 });
+
+// Revisão da leva (29/11): o nome do anúncio inteiro, colado da coluna, na busca da barra e do menu
+// Vincular (o maior do DaVinci tem 189 letras). As duas caixas vão até 300, o mesmo que o ERP aceita.
+test('M-162/M-163: the search takes a whole listing name (up to 300 letters, as the ERP) in the bar and in the Vincular menu',async()=>{
+ const e=await setup(),d=e.d;await e.listings();
+ const name=('Kit 3 Malas De Viagem Bordo P M G Rígida Polipropileno Com Rodinhas 360 Cadeado '.repeat(3)).slice(0,189).trim();
+ const bar=()=>d.querySelector('#anuncios-bar [name=query]');
+ assert.equal(bar().getAttribute('maxlength'),'300');
+ e.type(bar(),name);await wait(300);await settle();
+ assert.equal(e.last().q,name,'o nome inteiro vai ao ERP');
+ assert.equal(d.querySelector('.lst-erro'),null);
+ e.type(bar(),'x'.repeat(400));await wait(300);await settle();
+ assert.equal(e.last().q.length,300,'nunca mais do que o ERP aceita');
+ e.type(bar(),'');await wait(300);await settle();
+ e.cell('dg088-ci-a001-ci','SKU do produto').querySelector('[data-lst-vincular]').click();await settle(10);
+ const search=d.querySelector('[data-lst-pop=vincular] [data-lst-vinc-q]');
+ assert.equal(search.getAttribute('maxlength'),'300');
+ e.type(search,'y'.repeat(400));await wait(300);await settle();
+ assert.equal(e.f.calls.filter(c=>c.path==='/api/erp-local/anuncios/produtos').at(-1).params.q.length,300);
+});

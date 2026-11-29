@@ -64,7 +64,7 @@ const anuFilterOn=key=>lstFilterOn(anuTab,key);
 const anuNothing=()=>lstNothing(anuTab);
 // Os parâmetros do contrato (§3): listas separadas por vírgula, só dos filtros ligados.
 function anuParams(){
- const p=new URLSearchParams(),q=anuQuery.trim();if(q)p.set('q',q);
+ const p=new URLSearchParams(),q=anuQuery.trim().slice(0,LST_QUERY_MAX);if(q)p.set('q',q);
  for(const key of Object.keys(anuOff))if(anuFilterOn(key))p.set(key,anuChecked(key).join(','));
  return p;
 }
@@ -244,9 +244,11 @@ function lstLayoutMenu(t){
  return `<div class="catalog-bar-filter" data-lst-menu-wrap><button type="button" class="catalog-bar-button${lstLayoutFiltered(t)?' is-filtered':''}" data-lst-menu="layout" aria-haspopup="true" aria-expanded="${open}" title="Escolher as colunas que a lista mostra">Layout${catalogBarIcons.down}</button>${menu}</div>`;
 }
 // A barra: Buscar | Plataforma | Contas | Equipes | Layout | Excel | Atualizar | contador. `atualizar` é
-// o atualizarBotao(escopo, contas visíveis da aba).
+// o atualizarBotao(escopo, contas visíveis da aba). A busca vai até 300 letras, o mesmo que o ERP
+// aceita (o nome do anúncio inteiro, colado da coluna, cabe: o maior do DaVinci tem 189).
+const LST_QUERY_MAX=300;
 function lstBar(t,count,atualizar){
- return `<form id="${t.barId}" class="catalog-bar" role="search" data-lst-bar><label class="catalog-bar-search">${catalogBarIcons.search}<input name="query" data-lst-focus="q" value="${esc(t.query())}" placeholder="Buscar por SKU ou nome..." aria-label="Buscar por SKU ou nome" autocomplete="off"></label>${['plataforma','conta','equipe'].map(k=>lstFilterMenu(t,k)).join('')}${lstLayoutMenu(t)}<button type="button" class="catalog-bar-button" data-lst-excel ${t.excelBusy()?'disabled':''} title="${esc(t.excelTitle)}">${catalogBarIcons.download}Excel</button>${atualizar}<div class="catalog-bar-end"><span class="catalog-bar-count" data-lst-count>${count}</span></div></form>`;
+ return `<form id="${t.barId}" class="catalog-bar" role="search" data-lst-bar><label class="catalog-bar-search">${catalogBarIcons.search}<input name="query" data-lst-focus="q" value="${esc(t.query())}" maxlength="${LST_QUERY_MAX}" placeholder="Buscar por SKU ou nome..." aria-label="Buscar por SKU ou nome" autocomplete="off"></label>${['plataforma','conta','equipe'].map(k=>lstFilterMenu(t,k)).join('')}${lstLayoutMenu(t)}<button type="button" class="catalog-bar-button" data-lst-excel ${t.excelBusy()?'disabled':''} title="${esc(t.excelTitle)}">${catalogBarIcons.download}Excel</button>${atualizar}<div class="catalog-bar-end"><span class="catalog-bar-count" data-lst-count>${count}</span></div></form>`;
 }
 function lstFilterChanged(t,focus){t.changed();anuRender();anuRefocus(focus);}
 // A aba Anúncios no formato de lstT().
@@ -515,7 +517,7 @@ function anuVincularHtml(pop,row){
  if(antes)notas.push(`<p class="lst-pop-note">${esc(/^Antes:/.test(antes)?antes:`Antes: ${antes} (produto excluído).`)}</p>`);
  if(pop.sugestao?.sku)notas.push(`<p class="lst-pop-note lst-pop-tip" data-lst-vinc-sugestao>Sugestão: ${code(pop.sugestao.sku)} tem o mesmo SKU do anúncio, só muda a pontuação.</p>`);
  if(row.desfeito_a_mao&&row.situacao!=='Vinculado')notas.push('<p class="lst-pop-note">Para voltar, marque o produto de novo.</p>');
- return `<div class="lst-pop" data-lst-pop="vincular" role="dialog" aria-label="Vincular a um produto"><div class="lst-pop-title">Vincular a um produto</div>${notas.join('')}<label class="lst-pop-search">${catalogBarIcons.search}<input data-lst-vinc-q data-lst-focus="vinc-q" value="${esc(pop.q)}" placeholder="Buscar por SKU ou nome..." aria-label="Buscar por SKU ou nome" autocomplete="off"></label><div class="lst-pop-list" data-lst-vinc-list>${anuVincularItems(pop,row)}</div><p class="lst-pop-foot" data-lst-vinc-foot>${esc(anuVincularFoot(pop))}</p></div>`;
+ return `<div class="lst-pop" data-lst-pop="vincular" role="dialog" aria-label="Vincular a um produto"><div class="lst-pop-title">Vincular a um produto</div>${notas.join('')}<label class="lst-pop-search">${catalogBarIcons.search}<input data-lst-vinc-q data-lst-focus="vinc-q" value="${esc(pop.q)}" maxlength="${LST_QUERY_MAX}" placeholder="Buscar por SKU ou nome..." aria-label="Buscar por SKU ou nome" autocomplete="off"></label><div class="lst-pop-list" data-lst-vinc-list>${anuVincularItems(pop,row)}</div><p class="lst-pop-foot" data-lst-vinc-foot>${esc(anuVincularFoot(pop))}</p></div>`;
 }
 // O produto do vínculo fica no alto, marcado, mesmo fora da busca (é desmarcando que se desfaz).
 function anuVincularItems(pop,row){
@@ -546,7 +548,7 @@ function anuVincularOpen(chave){
  anuVincularSearch(anuPop,null,true);
 }
 async function anuVincularSearch(pop,q,first){
- const seq=++pop.seq,p=new URLSearchParams({chave_id:pop.chave_id});if(q!==null)p.set('q',q);
+ const seq=++pop.seq,p=new URLSearchParams({chave_id:pop.chave_id});if(q!==null)p.set('q',String(q).slice(0,LST_QUERY_MAX));
  let d=null,erro='';
  try{
   const r=await fetch('/api/erp-local/anuncios/produtos?'+p,{headers:{Accept:'application/json'}});d=await r.json().catch(()=>null);
