@@ -153,6 +153,15 @@ def follow(erp, live, *, since=None, reference=False):
                 before = db.total_changes
                 db.execute("INSERT INTO main.reference_rows SELECT * FROM live.reference_rows")
                 added["reference_rows"] = db.total_changes - before
+                # And the copy's metadata with it: its digest is what tells Produtos 2 › Anúncios
+                # and Produto x Anúncio to rebuild, its captured_at what the copy warning says.
+                if _columns(db, "main", "reference_meta") and _columns(
+                    db, "live", "reference_meta"
+                ):
+                    db.execute(
+                        "INSERT OR REPLACE INTO main.reference_meta "
+                        "SELECT * FROM live.reference_meta"
+                    )
             db.commit()
         except Exception:
             db.rollback()

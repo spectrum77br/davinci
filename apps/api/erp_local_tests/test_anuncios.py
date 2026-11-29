@@ -865,3 +865,30 @@ def test_the_routes_answer_from_an_empty_base(tmp_path):
         assert all(r["contas"] == {} for r in pxa["rows"]) and pxa["contas"] == []
         assert c.get("/api/erp-local/anuncios/produtos").json()["itens"] == []
         assert c.get("/api/erp-local/listings").status_code == 404  # the old tab's list left
+
+
+def test_the_homolog_copy_follows_the_new_copy_into_the_tabs(tmp_path):
+    """erp_homolog: the copy that arrives from the real base every 10 min (homolog.follow) reaches
+    Anúncios and Produto x Anúncio, and the copy warning says when it was taken."""
+    from app.erp_local import homolog
+    from app.erp_local.core import LocalERP
+
+    live_path, copy_path = tmp_path / "live.sqlite3", tmp_path / "homolog.sqlite3"
+    live = LocalERP(live_path)
+    live.command("seed", "demo.seed", {})
+    ReferenceStore(live).replace(capture(**scenario()))
+    assert homolog.seed(live_path, copy_path)
+    copy = LocalERP(copy_path)
+    before = listings.anuncios(copy, todas=True)
+    assert before["copia"]["captured_at"] == STAMP
+    assert not any(r["anuncio"] == "MLB999" for r in before["rows"])
+    data = scenario()
+    data["links"].append(link("l99", "p1", ATLAS_M, "ml", "MLB999", None, external_sku="dg088.ci"))
+    newer = "2026-11-29T11:00:00+00:00"
+    ReferenceStore(live).replace(capture(captured_at=newer, **data))
+    homolog.follow(copy, live_path, reference=True)
+    after = listings.anuncios(copy, todas=True)
+    assert after["total"] == before["total"] + 1
+    assert any(r["anuncio"] == "MLB999" for r in after["rows"])
+    assert after["copia"]["captured_at"] == newer
+    assert ReferenceStore(copy).info()["snapshot"]["captured_at"] == newer
