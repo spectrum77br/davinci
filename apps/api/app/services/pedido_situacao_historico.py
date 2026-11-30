@@ -11,7 +11,8 @@ Uma linha por TROCA de situação do pedido (não por item) em `pedido_situacao_
    antiga: se a situação relida for diferente do último `para` (sem histórico: da antiga), a troca
    foi feita FORA do DaVinci (pessoa na tela do Bling ou integração; não se sabe qual) e vira uma
    linha "Fora do DaVinci", na hora da leitura, sem observação. A troca do próprio DaVinci não
-   duplica: ela já é o último `para` quando a releitura chega. Pedido novo não gera linha.
+   duplica: ela já é o último `para` quando a releitura chega (ou, se a releitura chegou antes,
+   assume a linha de fora — ver UMA POR VEZ e LEITURA ATRASADA). Pedido novo não gera linha.
 
 QUEM FEZ (item 2 e 3), nesta ordem: a pessoa dita por quem chama (`quem_fez(usuario_id=…)`), a
 pessoa do clique (`historico.contexto.ator_atual()` num pedido de ESCRITA de pessoa, enquanto ele
@@ -34,9 +35,20 @@ REGRA DE OURO: o histórico e o alerta NUNCA fazem a troca falhar, atrasar muito
 - A linha do DaVinci é gravada numa sessão própria, com commit próprio, teto de 2 s e
   `statement_timeout`/`lock_timeout` curtos; qualquer erro vira o log
   `pedido_situacao_historico_falhou` e a troca segue.
-- A linha de fora é gravada num SAVEPOINT da sessão de quem relê (o erro volta só o savepoint; o
-  pedido é gravado igual); o alerta vai numa sessão própria (a trava do índice do alerta não fica
-  presa na transação longa de uma sincronização).
+- A releitura sem troca (o caso de sempre) só lê, num SAVEPOINT da sessão de quem relê (o erro
+  volta só o savepoint; o pedido é gravado igual). Com troca, a linha de fora vai numa sessão
+  própria, com commit curto, como a do DaVinci — nunca na transação longa do ingest (que só faz o
+  commit no fim, depois do custo e dos jobs de estoque: a gravação do DaVinci não a enxergaria e
+  a mesma troca sairia duas vezes). O alerta também vai numa sessão própria.
+- UMA POR VEZ: as duas gravações do mesmo pedido passam uma depois da outra
+  (`pg_advisory_xact_lock` por pedido, solta no commit curto); cada uma relê a última linha já
+  dentro da trava.
+- LEITURA ATRASADA: o GET da releitura que SAIU antes de uma troca do DaVinci ser gravada pode
+  trazer a situação de antes dela (83955 → 9 → 6: o aviso do 9 ainda lê 9 e a releitura chega
+  depois da gravação do 6; PUT de Observações + PATCH: o aviso do PUT lê a de antes do PATCH).
+  Quem relê diz quando o GET saiu (`lido_em`, o ingest do aviso); se a situação lida é o `de` de
+  uma das últimas linhas do DaVinci gravadas DEPOIS disso, é leitura velha, não troca: não grava.
+  A troca de fora feita depois (o GET dela sai depois da linha do DaVinci) grava como sempre.
 - DISJUNTOR: depois de uma falha, o histórico fica pulado por 60 s no processo (o log leva
   `pausa_s`; na volta, `pedido_situacao_historico_retomado` diz quantas trocas ficaram sem linha).
 """
@@ -86,6 +98,9 @@ _PAUSA_S = 60.0
 # grava a linha "de fora"; a gravação do DaVinci que chega logo depois, com o mesmo destino,
 # assume essa linha (quem fez) em vez de gravar outra.
 _JANELA_ECO = timedelta(minutes=10)
+# Uma gravação por vez por pedido (a do DaVinci e a da releitura): trava de transação, solta no
+# commit da sessão curta. O mesmo molde das travas do worker (hashtext de uma chave em texto).
+_TRAVA = text("SELECT pg_advisory_xact_lock(hashtext(:k))")
 _NUMERO = re.compile(r"^[0-9]{1,20}$")
 _TAM_NOME = 120
 _TAM_OBS = 2000
@@ -259,6 +274,38 @@ async def _ultima(session: AsyncSession, bling_id: int) -> _Ultima | None:
     return _Ultima(int(row[0]), int(row[1]), row[2], row[3]) if row else None
 
 
+async def _sessao_curta(session: AsyncSession, bling_id: int) -> None:
+    """Prazos curtos e a trava do pedido (até o commit desta sessão)."""
+    await session.execute(text("SET LOCAL statement_timeout = '2s'"))
+    await session.execute(text("SET LOCAL lock_timeout = '1s'"))
+    await session.execute(_TRAVA, {"k": f"pedido_situacao:{int(bling_id)}"})
+
+
+async def _leitura_atrasada(
+    session: AsyncSession, bling_id: int, nova: int, lido_em: datetime | None
+) -> bool:
+    """A situação relida é o `de` de uma das últimas linhas do DaVinci (as seguidas) gravadas
+    depois que o GET da releitura saiu (`lido_em`): leitura velha, não troca. Sem `lido_em`
+    (quem relê não sabe quando leu), nunca."""
+    if lido_em is None:
+        return False
+    h = PedidoSituacaoHistorico
+    rows = (
+        await session.execute(
+            select(h.de_id, h.origem)
+            .where(h.bling_id == int(bling_id), h.quando > lido_em)
+            .order_by(h.quando.desc(), h.id.desc())
+            .limit(20)
+        )
+    ).all()
+    for de_id, origem in rows:
+        if origem != ORIGEM_DAVINCI:
+            return False
+        if de_id is not None and int(de_id) == int(nova):
+            return True
+    return False
+
+
 async def _conferir(session: AsyncSession, de: int | None, para: int) -> tuple[bool, dict | None]:
     """(fora_da_tabela, acoes_previstas) pela linha ATIVA de → para do quadro."""
     if de is None:
@@ -337,8 +384,7 @@ async def _gravar_davinci(
     from app.models import BlingOrder
 
     async with _db.session_scope() as s:
-        await s.execute(text("SET LOCAL statement_timeout = '2s'"))
-        await s.execute(text("SET LOCAL lock_timeout = '1s'"))
+        await _sessao_curta(s, bling_id)
         espelho = (
             await s.execute(
                 select(BlingOrder.numero, BlingOrder.situacao)
@@ -419,12 +465,16 @@ async def registrar_troca_fora(
     numero: Any,
     situacao_antiga: Any,
     situacao_nova: Any,
+    lido_em: datetime | None = None,
 ) -> bool:
     """A releitura do pedido (`upsert_order`) viu uma situação que o DaVinci não pediu.
 
     `situacao_antiga` = a do espelho ANTES desta releitura (None = pedido novo: não grava).
-    Grava num SAVEPOINT da sessão de quem relê (o commit é de quem chama). NUNCA levanta; True =
-    gravou uma linha."""
+    `lido_em` = quando o GET desta releitura saiu (ver LEITURA ATRASADA; None = não se sabe).
+    Sem troca (o caso de sempre), só lê, num SAVEPOINT da sessão de quem relê. Com troca, a linha
+    vai numa sessão própria, com commit curto e a trava do pedido (`_gravar_fora`): a gravação do
+    DaVinci a enxerga na hora, mesmo antes do commit de quem relê. NUNCA levanta; True = gravou
+    uma linha."""
     if situacao_antiga is None:
         return False
     nova = _int(situacao_nova)
@@ -435,32 +485,56 @@ async def registrar_troca_fora(
             return False
         async with session.begin_nested():
             ultima = await _ultima(session, int(bling_id))
-            ref = ultima.para_id if ultima is not None else _int(situacao_antiga)
-            if ref == nova:
-                return False
-            fora, acoes = await _conferir(session, ref, nova)
-            num = _numero(numero)
-            await session.execute(
-                insert(PedidoSituacaoHistorico).values(
-                    bling_id=int(bling_id),
-                    numero=num,
-                    de_id=ref,
-                    para_id=nova,
-                    quando=datetime.now(UTC),
-                    usuario_id=None,
-                    usuario_nome=USUARIO_FORA,
-                    observacao=None,
-                    fora_da_tabela=fora,
-                    acoes_previstas=acoes,
-                    origem=ORIGEM_FORA,
-                )
+        ref = ultima.para_id if ultima is not None else _int(situacao_antiga)
+        if ref == nova:
+            return False
+        async with asyncio.timeout(_TIMEOUT_S):
+            gravada = await _gravar_fora(
+                int(bling_id), numero, _int(situacao_antiga), nova, lido_em
             )
     except Exception as exc:  # noqa: BLE001 — o histórico nunca derruba a releitura
         _abrir_disjuntor(exc, "fora", bling_id=bling_id, para=situacao_nova)
         return False
-    if fora and ref is not None:
-        await _alertar(ref, nova, num)
+    if gravada is None:
+        return False
+    de, fora, num = gravada
+    if fora and de is not None:
+        await _alertar(de, nova, num)
     return True
+
+
+async def _gravar_fora(
+    bling_id: int, numero: Any, situacao_antiga: int | None, nova: int, lido_em: datetime | None
+) -> tuple[int | None, bool, str | None] | None:
+    """Grava a linha "Fora do DaVinci" (sessão curta, dentro da trava do pedido). Devolve
+    (de, fora_da_tabela, numero), ou None quando, relida a última linha dentro da trava, não há
+    troca (a gravação do DaVinci chegou antes) ou a leitura é atrasada."""
+    from app import db as _db
+
+    async with _db.session_scope() as s:
+        await _sessao_curta(s, bling_id)
+        ultima = await _ultima(s, bling_id)
+        ref = ultima.para_id if ultima is not None else situacao_antiga
+        if ref == nova or await _leitura_atrasada(s, bling_id, nova, lido_em):
+            return None
+        fora, acoes = await _conferir(s, ref, nova)
+        num = _numero(numero)
+        await s.execute(
+            insert(PedidoSituacaoHistorico).values(
+                bling_id=int(bling_id),
+                numero=num,
+                de_id=ref,
+                para_id=nova,
+                quando=datetime.now(UTC),
+                usuario_id=None,
+                usuario_nome=USUARIO_FORA,
+                observacao=None,
+                fora_da_tabela=fora,
+                acoes_previstas=acoes,
+                origem=ORIGEM_FORA,
+            )
+        )
+    return ref, fora, num
 
 
 # --- a leitura (rota do Pedidos 2) ------------------------------------------------------------

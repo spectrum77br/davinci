@@ -627,6 +627,7 @@ async def upsert_order(
     raw_order: dict[str, Any],
     *,
     client: "BlingClient | None" = None,
+    lido_em: datetime | None = None,
 ) -> int:
     """Persist a Bling order. Strategy:
     - full replace (situacao=6, pedido novo, ou itens diferentes): snapshot
@@ -634,6 +635,9 @@ async def upsert_order(
       pedido que entra carimba o custo, em qualquer situacao.
     - itens inalterados vs. DB (não-6): só UPDATE `situacao` (preserva
       preco_custo, taxas_checked_at, etc.), evitando re-stamp desnecessário.
+
+    `lido_em` = quando saiu o GET que trouxe `raw_order` (o ingest do aviso diz): o histórico de
+    situação (M-173) não toma por troca de fora a leitura que saiu antes de uma troca do DaVinci.
     """
     bling_id = _int(raw_order.get("id"))
     if bling_id is None:
@@ -666,7 +670,9 @@ async def upsert_order(
         # M-173 (29/11/2026): troca feita FORA do DaVinci (pessoa na tela do Bling ou
         # integração) vira uma linha "Fora do DaVinci" no histórico de situação do pedido — a
         # do próprio DaVinci já está lá (update_order_situacao) e não duplica. Pedido novo não
-        # gera linha. SAVEPOINT próprio: erro do histórico nunca derruba esta gravação.
+        # gera linha. Erro do histórico nunca derruba esta gravação: a leitura vai num SAVEPOINT
+        # e a linha de fora numa sessão própria, com commit curto (a troca do DaVinci a enxerga
+        # antes do commit desta transação).
         from app.services.pedido_situacao_historico import registrar_troca_fora
 
         await registrar_troca_fora(
@@ -675,6 +681,7 @@ async def upsert_order(
             numero=raw_order.get("numero"),
             situacao_antiga=situacao_antiga,
             situacao_nova=situacao,
+            lido_em=lido_em,
         )
     data_existente = next((r[1] for r in prev_rows if r[1] is not None), None)
     nova_data = _next_em_andamento_data(
@@ -1058,6 +1065,9 @@ async def run_ingest_bling_order(
         )
         return {"ok": False, "error": "no_bling_integration"}
 
+    # M-173: quando o GET saiu (o histórico de situação reconhece a leitura que saiu antes de
+    # uma troca do DaVinci, ex. o aviso do 9 na volta 83955 → 9 → 6, e não a grava como de fora).
+    lido_em = datetime.now(UTC)
     raw = await client.get_order(bling_order_id)
     if not raw:
         # Fetch vazio num evento de pedido REAL (criação/alteração — exclusão
@@ -1074,7 +1084,7 @@ async def run_ingest_bling_order(
         )
         raise RuntimeError(f"bling_order_empty:{bling_order_id}")
 
-    n = await upsert_order(session, raw, client=client)
+    n = await upsert_order(session, raw, client=client, lido_em=lido_em)
     jobs = await _enqueue_stock_refresh_for_order(
         session, raw_order=raw, user_id=user_id
     )

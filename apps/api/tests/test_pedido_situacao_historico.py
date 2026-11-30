@@ -10,7 +10,8 @@ a linha do DaVinci depois do PATCH aceito. O que estes testes seguram:
 - a conferência no quadro: ações previstas copiadas (nada executado); fora da tabela marca e
   avisa os administradores uma vez por par por dia; sem situação de antes não confere;
 - a releitura (`upsert_order`): troca de fora vira "Fora do DaVinci", a do DaVinci não duplica
-  (nem quando a releitura chega antes da gravação), pedido novo não gera linha;
+  (nem quando a releitura chega antes da gravação, nem antes do commit do ingest, nem ao mesmo
+  tempo, nem com o GET que saiu antes do passo seguinte do DaVinci), pedido novo não gera linha;
 - REGRA DE OURO: com a tabela do histórico quebrada (ou lenta), a troca no Bling segue igual —
   uma chamada, sem erro, sem demora — e a releitura grava o pedido do mesmo jeito;
 - a rota GET do Pedidos 2 pelo Número (mais nova primeiro, Brasília, quem vê o Pedidos 2).
@@ -20,6 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from datetime import UTC, datetime
 from uuid import uuid4
 
 import httpx
@@ -422,6 +424,106 @@ async def test_releitura_antes_da_gravacao_nao_duplica(db, quadro):
     assert await psh.registrar_troca_davinci(BID, 83955, robo=psh.ROBO_MARGEM) is True
     [h] = await _linhas(db)
     assert (h.de_id, h.para_id, h.origem, h.usuario_nome) == (6, 83955, "davinci", "Robô da Margem")
+
+
+async def test_releitura_ainda_sem_commit_nao_duplica(db, bling, quadro):
+    """O ingest de um aviso relê o pedido logo depois de o Bling aplicar o PATCH e só faz o commit
+    no fim (depois do custo e dos jobs de estoque); a gravação do DaVinci, numa sessão própria,
+    chega nesse meio-tempo. A linha "de fora" vai numa sessão própria, com commit curto: a do
+    DaVinci a enxerga e a assume — uma linha só, com quem fez."""
+    await upsert_order(db, _raw(6))
+    await db.commit()
+    bling.situacao[BID] = 6
+    await upsert_order(db, _raw(83955))  # o ingest ainda não fez o commit
+    assert await bling.client.update_order_situacao(BID, 83955) is True
+    await db.commit()
+    hs = await _linhas(db)
+    assert [(h.de_id, h.para_id, h.origem, h.usuario_nome) for h in hs] == [
+        (6, 83955, "davinci", "DaVinci")
+    ]
+
+
+async def test_releitura_e_troca_do_davinci_ao_mesmo_tempo_uma_linha(
+    db, bling, quadro, monkeypatch
+):
+    """As duas gravações do mesmo pedido disputam a última linha do histórico: a trava por pedido
+    põe uma depois da outra (sem ela, cada sessão não vê a linha da outra e a mesma troca sai
+    duas vezes, uma "Fora do DaVinci" e outra no nome de quem fez)."""
+    from app import db as _db
+
+    await upsert_order(db, _raw(6))
+    await db.commit()
+    bling.situacao[BID] = 6
+    conferir = psh._conferir
+
+    async def _devagar(session, de, para):  # as duas no meio da gravação ao mesmo tempo
+        await asyncio.sleep(0.3)
+        return await conferir(session, de, para)
+
+    monkeypatch.setattr(psh, "_conferir", _devagar)
+
+    async def _ingest() -> None:
+        async with _db.session_scope() as s:
+            await upsert_order(s, _raw(83955))
+
+    with psh.quem_fez(psh.ROBO_MARGEM):
+        await asyncio.gather(_ingest(), bling.client.update_order_situacao(BID, 83955))
+    hs = await _linhas(db)
+    assert [(h.de_id, h.para_id, h.origem, h.usuario_nome) for h in hs] == [
+        (6, 83955, "davinci", "Robô da Margem")
+    ]
+
+
+async def test_releitura_atrasada_do_degrau_nao_vira_troca_de_fora(db, bling, quadro, monkeypatch):
+    """A volta 83955 → 9 → 6: o ingest do aviso do 9 relê o pedido — o GET sai, o Bling ainda tem
+    9, e a resposta chega depois de o DaVinci dar o passo seguinte e gravar o 6. A situação lida é
+    uma por onde o DaVinci passou DEPOIS que o GET saiu: leitura velha, não troca — sem linha
+    "Fora do DaVinci" (6 → 9 nem está ativa) e sem alerta. Pelo ingest de verdade (GET dublado)."""
+    from app.services import bling_orders
+
+    await upsert_order(db, _raw(83955))
+    await db.commit()
+    bling.situacao[BID] = 83955
+    antes_do_9 = datetime.now(UTC)  # uma leitura mais velha ainda, que saiu antes do 9
+
+    class _ClienteDoAviso:
+        async def get_order(self, bling_id):  # noqa: ANN001
+            lido = _raw(9)  # o Bling respondeu 9 ...
+            with psh.quem_fez(psh.ROBO_MARGEM):  # ... e o DaVinci deu o passo seguinte
+                await bling.client.update_order_situacao(BID, 6)
+            return lido
+
+    async def _cliente(session, user_id):  # noqa: ANN001
+        return _ClienteDoAviso()
+
+    async def _sem_fila():
+        raise RuntimeError("sem fila nos testes")
+
+    monkeypatch.setattr(bling_orders, "_bling_client_for_user", _cliente)
+    monkeypatch.setattr(bling_orders, "get_arq_financials_pool", _sem_fila)
+    with psh.quem_fez(psh.ROBO_MARGEM):
+        await bling.client.update_order_situacao(BID, 9)
+    await bling_orders.run_ingest_bling_order(
+        db, bling_order_id=BID, user_id=uuid4(), event="order.updated"
+    )
+    await upsert_order(db, _raw(83955), lido_em=antes_do_9)
+    await db.commit()
+    await upsert_order(db, _raw(6), lido_em=datetime.now(UTC))  # o aviso do 6
+    await db.commit()
+    hs = await _linhas(db)
+    assert [(h.de_id, h.para_id, h.origem, h.usuario_nome) for h in hs] == [
+        (83955, 9, "davinci", "Robô da Margem"),
+        (9, 6, "davinci", "Robô da Margem"),
+    ]
+    assert await _alertas(db) == []
+    # O GET que sai depois das linhas do DaVinci e traz 9 é troca de verdade (alguém voltou para
+    # Atendido por fora) — também sem saber quando leu.
+    await upsert_order(db, _raw(9), lido_em=datetime.now(UTC))
+    await db.commit()
+    assert [(h.de_id, h.para_id, h.origem) for h in await _linhas(db)][-1] == (6, 9, "fora")
+    await upsert_order(db, _raw(6))
+    await db.commit()
+    assert [(h.de_id, h.para_id, h.origem) for h in await _linhas(db)][-1] == (9, 6, "fora")
 
 
 # ─────────────── a regra de ouro ───────────────
