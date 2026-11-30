@@ -395,7 +395,9 @@ function pvCell(c,s,key){
    return `<td><button type="button" class="pv-link pv-situacao" data-pv-situacoes="${esc(key)}" title="Clique para ver as situações do pedido">${esc(name||pvDash)}</button></td>`;
   }
   case 'conta':{const plat=s.plataforma||channelNames[s.channel]||s.channel||'';return `<td title="${esc(`${plat} · ${s.store||''}`)}"><span class="pv-conta">${storeMark(s.channel)}<span class="pv-conta-nome">${esc(s.store||pvDash)}</span></span></td>`;}
-  case 'pedido_marketplace':return `<td class="pv-mono" title="${esc(`${s.number}${(s.status_nome||s.status)?` · ${s.status_nome||s.status}`:''}`)}">${esc(s.number||pvDash)}</td>`;
+  // A dica: o número e a situação NA CONTA (status_nome). Nas cópias ela vem vazia de propósito (o status
+  // é "Cópia do Bling"/"Cópia do UpSeller"): só o número.
+  case 'pedido_marketplace':return `<td class="pv-mono" title="${esc(`${s.number}${s.status_nome?` · ${s.status_nome}`:''}`)}">${esc(s.number||pvDash)}</td>`;
   case 'produtos':return pvLines(s,pvProdutoText,{kitTip:true});
   case 'sku':return pvLines(s,i=>i.sku||pvDash,{cls:'pv-mono',kitTip:true});
   case 'produtos_categoria':return pvLines(s,i=>i.categoria||pvDash);

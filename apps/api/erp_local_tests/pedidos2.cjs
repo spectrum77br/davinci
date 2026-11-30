@@ -96,6 +96,13 @@ test('M-176: Pedidos 2 opens on the new bar with Situação (1) and 197 pedidos;
  assert.equal(e.cell('2611SEMNUMERO','Situação').textContent,'—');assert.equal(e.cell('2611SEMNUMERO','Situação').querySelector('button'),null);
  assert.equal(d.querySelector('.pv-pager span').textContent,'1–50 de 197');assert.ok(d.querySelector('[data-pv-page="-1"]').disabled);
  assert.doesNotMatch(d.querySelector('main').textContent,/\blojas?\b|Bling/i);
+ // Nem as dicas: nas cópias o status é "Cópia do Bling" e a situação na conta vem vazia — só o número.
+ const dicas=[...d.querySelectorAll('main [title]')].map(x=>x.title);
+ assert.deepEqual(dicas.filter(t=>/\blojas?\b|Bling/i.test(t)),[]);
+ assert.equal(e.cell('PO-029-1','Pedido marketplace').title,'PO-029-1');
+ e.f.vendas.push(JSON.parse(JSON.stringify(COPIA_LIDA)));d.querySelector('[data-pv-refresh]').click();await settle();
+ assert.equal(e.cell('PO-211-123','Pedido marketplace').title,'PO-211-123');
+ assert.deepEqual([...d.querySelectorAll('main [title]')].map(x=>x.title).filter(t=>/\blojas?\b|Bling/i.test(t)),[]);
  // Busca sem nada achado.
  const box=d.querySelector('#pv-bar [name=query]');box.value='nada';d.getElementById('pv-bar').dispatchEvent(new e.w.Event('submit',{bubbles:true,cancelable:true}));await settle();
  assert.equal(d.querySelector('tr.pv-vazio').textContent,'Nenhum pedido com estes filtros.');assert.equal(d.querySelector('.pv-pager span').textContent,'0–0 de 0');
