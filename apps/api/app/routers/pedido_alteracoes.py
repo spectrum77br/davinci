@@ -26,6 +26,8 @@ Arquivo da frente ALT (o esqueleto e o registro em app/main.py vieram da BASE). 
   POST /api/pedidos-venda/{numero}/tirar-produto     {"sku", "sku_recebe"}
        as mesmas regras do trocar-produto (Idempotency-Key, 201/409/404/422) e, enquanto
        `svc.INCLUIR_TIRAR_PARA_TODOS` for False, SÓ ADMINISTRADOR (senão 403 `so_administrador`).
+       O 201 traz `aviso` (texto, senão null) quando o pedido mudou mas o total ou as parcelas
+       não ficaram como o pago: a alteração fica gravada e a nota não sai sozinha.
 
 O número é o do pedido no sistema (`bling_orders.numero`, só dígitos; fora disso, 422).
 """
@@ -101,6 +103,8 @@ async def _resposta(session: AsyncSession, numero: str, alteracao, user_flags) -
         "pode_incluir": saida["pode_incluir"],
         "pode_tirar": saida["pode_tirar"],
         "estoque": saida["estoque"],
+        # Incluir/Tirar: o PUT valeu, mas o total ou as parcelas mudaram (a nota fica segura).
+        "aviso": svc.aviso_da_alteracao(alteracao),
     }
 
 

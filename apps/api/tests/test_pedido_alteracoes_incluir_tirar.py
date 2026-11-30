@@ -24,7 +24,7 @@ from decimal import Decimal
 
 import httpx
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 
 from app.config import get_settings
 from app.models import BlingOrder, NfCommand, NfFaturamento, NfNota, Product, UserRole
@@ -172,6 +172,22 @@ class PedidoFalso:
             if pid in self.saldos
         ]
         return httpx.Response(200, json={"data": dados}, request=req)
+
+
+@pytest.fixture(autouse=True)
+async def _chave_do_upsert(db):
+    """A UNIQUE (bling_id, item_index) da migration 0111 (o `create_all` não a cria): o espelho
+    sai do `bling_orders.upsert_order` do pedido lido depois do PUT, como o aviso do pedido."""
+    await db.execute(
+        text(
+            "CREATE UNIQUE INDEX IF NOT EXISTS uq_bling_orders_teste_incluir_tirar"
+            " ON bling_orders (bling_id, item_index)"
+        )
+    )
+    await db.commit()
+    yield
+    await db.execute(text("DROP INDEX IF EXISTS uq_bling_orders_teste_incluir_tirar"))
+    await db.commit()
 
 
 @pytest.fixture(autouse=True)
@@ -391,7 +407,8 @@ async def test_incluir_o_exemplo_311290_corpo_exato_total_igual(
         ],
         {"valor": 3.01, "unidade": "REAL"},
     )
-    assert pedido.ordem() == ["PRODUTO", "GET", "PUT"]
+    # O GET depois do PUT: o espelho e a conferência do total saem do pedido como ficou.
+    assert pedido.ordem() == ["PRODUTO", "GET", "PUT", "GET"]
     # O pedido depois: Produtos 546,01, Desconto 3,01, Total 543,00 e as parcelas iguais.
     assert (pedido.order["totalProdutos"], pedido.order["desconto"]["valor"]) == (546.01, 3.01)
     assert pedido.order["total"] == 543.0
@@ -407,15 +424,16 @@ async def test_incluir_o_exemplo_311290_corpo_exato_total_igual(
     assert (a["usuario"], a["sku_depois"], a["nome_depois"]) == ("harry potter", FONE, NOME[FONE])
     assert (a["sku_antes"], a["quantidade"], a["valor"], a["sku_recebe"]) == (None, 1, 0.01, None)
     assert corpo["alteracoes"] == [a]
+    assert corpo["aviso"] is None
     assert (corpo["pode_alterar"], corpo["pode_incluir"], corpo["pode_tirar"]) == (True, True, True)
     assert corpo["estoque"][FONE] == {"disponivel": 107, "falta": False}
 
-    # O espelho: a linha nova no fim, com o pino Aprovado SÓ nela (no nome de quem clicou), e o
-    # totalprodutos de todas +0,01 (o total fica).
+    # O espelho = o pedido lido depois (a linha nova no fim, com o id que o pedido deu), com o pino
+    # Aprovado SÓ nela (no nome de quem clicou); totalprodutos 546,01 e o total 543,00.
     assert await _espelho(db) == [
         (0, ITEM_ID[AZUL], AZUL, 1, Decimal("248.00"), Decimal("546.01"), Decimal("543.00"), None),
         (1, ITEM_ID[ROSA], ROSA, 1, Decimal("298.00"), Decimal("546.01"), Decimal("543.00"), None),
-        (2, None, FONE, 1, Decimal("0.01"), Decimal("546.01"), Decimal("543.00"), "Aprovado"),
+        (2, 902, FONE, 1, Decimal("0.01"), Decimal("546.01"), Decimal("543.00"), "Aprovado"),
     ]
     nova = (await db.execute(select(BlingOrder).where(BlingOrder.item_codigo == FONE))).scalar_one()
     assert (nova.aprovado_por, nova.verificado, nova.preco_custo) == (harry.id, True, 22.5)
@@ -469,7 +487,9 @@ async def test_incluir_recusa_sem_estoque_agora(client, db, harry, monkeypatch):
         "code": "sem_estoque",
         "message": "Sem estoque disponível de a003.sp agora.",
     }
-    assert pedido.ordem() == ["PRODUTO"]
+    # O GET vem antes da recusa: o produto pode já estar no pedido (o PUT de um `incerto` valeu e
+    # levou a última unidade) — aí o clique registra, sem PUT.
+    assert pedido.ordem() == ["PRODUTO", "GET"]
     await _nada_gravado(db, pedido, antes)
 
 
@@ -524,7 +544,8 @@ async def test_tirar_o_exemplo_311290_valor_passa_e_total_igual(client, db, harr
     )
     assert set(corpo["estoque"]) == {AZUL}
 
-    # O espelho: só o b007.20, a 546,00, no índice 0, com o mesmo id; os totais iguais.
+    # O espelho = o pedido lido depois: só o b007.20, a 546,00, no índice 0, com o mesmo id; os
+    # totais iguais.
     assert await _espelho(db) == [
         (0, ITEM_ID[AZUL], AZUL, 1, Decimal("546.00"), Decimal("546.00"), Decimal("543.00"), None)
     ]
@@ -560,7 +581,7 @@ async def test_tirar_com_qtd_maior_que_1_divide_em_centavos_sem_mudar_total(
     espelho = await _espelho(db)
     assert [(e[0], e[1], e[2], e[3], e[4]) for e in espelho] == [
         (0, ITEM_ID[AZUL], AZUL, 1, Decimal("133.33")),
-        (1, None, AZUL, 2, Decimal("133.34")),
+        (1, 901, AZUL, 2, Decimal("133.34")),
     ]
 
 
@@ -954,6 +975,303 @@ def test_textos_novos_sem_bling_nem_loja():
         assert "bling" not in frase.lower() and "loja" not in frase.lower()
 
 
+# ─────────────── revisão (30/11): espelho, total depois do PUT e o `incerto` ───────────────
+
+
+async def _aviso_do_pedido(order) -> None:
+    """O que o worker do aviso do pedido (`run_ingest_bling_order`) faz, numa sessão própria e sem
+    os locks daqui: `upsert_order` do pedido lido e commit."""
+    import app.db as _db
+    from app.services import bling_orders as bling_orders_svc
+
+    async with _db.SessionLocal() as s:
+        await bling_orders_svc.upsert_order(s, copy.deepcopy(order))
+        await s.commit()
+
+
+class PedidoComAvisoNoMeio(PedidoFalso):
+    """O aviso do pedido alterado chega e é gravado ANTES do 1º GET depois do PUT (com ou sem
+    resposta do PUT)."""
+
+    def __init__(self, **kw):
+        super().__init__(**kw)
+        self.avisou = False
+
+    async def get_order(self, bling_id):
+        if self.puts() and not self.avisou:
+            self.avisou = True
+            await _aviso_do_pedido(self.order)
+        return await super().get_order(bling_id)
+
+
+class PedidoQueNaoBaixaODesconto(PedidoFalso):
+    """Aceita o PUT do Incluir, põe a linha e NÃO aplica o desconto novo: o total sobe 0,01."""
+
+    async def update_order(self, bling_id, body):
+        return await super().update_order(
+            bling_id, {**body, "desconto": copy.deepcopy(self.order["desconto"])}
+        )
+
+
+class PedidoQueSomeNaConferencia(PedidoFalso):
+    """O PUT vale e não responde; os 3 GETs da conferência falham (o sistema lento)."""
+
+    async def update_order(self, bling_id, body):
+        try:
+            return await super().update_order(bling_id, body)
+        finally:
+            self.falha_get = 3
+
+
+async def _resumo_do_espelho(db) -> list[tuple]:
+    """(índice, código, quantidade, valor no centavo, status) de cada linha do espelho."""
+    return [
+        (i, c, q, Decimal(str(v)).quantize(Decimal("0.01")), st)
+        for i, _id, c, q, v, _tp, _t, st in await _espelho(db)
+    ]
+
+
+@pytest.mark.parametrize("falha_put", [None, "timeout_aplica"], ids=["respondeu", "sem_resposta"])
+async def test_incluir_com_o_aviso_do_pedido_antes_nao_duplica_a_linha_nem_perde_o_pino(
+    client, db, harry, monkeypatch, falha_put
+):
+    """O aviso do pedido alterado (o worker não usa os locks) grava o pedido novo antes do espelho
+    daqui: a linha do fone fica UMA vez, com o pino, e o totalprodutos é o do pedido (546,01),
+    nunca somado duas vezes. O aviso seguinte não tira o pino."""
+    await _espelho_do_pedido(db)
+    await _cadastro(db, harry)
+    pedido = _ligar(monkeypatch, PedidoComAvisoNoMeio())
+    pedido.falha_put = falha_put
+    r = await _incluir(client)
+    assert r.status_code == 201, r.text
+    assert pedido.avisou
+    esperado = [
+        (0, AZUL, 1, Decimal("248.00"), None),
+        (1, ROSA, 1, Decimal("298.00"), None),
+        (2, FONE, 1, Decimal("0.01"), "Aprovado"),
+    ]
+    assert await _resumo_do_espelho(db) == esperado
+    assert {e[5] for e in await _espelho(db)} == {Decimal("546.01")}
+    await _aviso_do_pedido(pedido.order)
+    assert await _resumo_do_espelho(db) == esperado
+    assert len(await _linhas(db)) == 1
+
+
+async def test_tirar_na_divisao_em_centavos_com_o_aviso_antes_nao_duplica_a_linha_extra(
+    client, db, harry, monkeypatch
+):
+    """b007.20 Qtd 3 a 100,00 recebendo 100,01 (1 × 133,33 + 2 × 133,34) com o aviso no meio: o
+    espelho fica igual ao pedido (3 unidades, 400,01), não 5 unidades."""
+    itens = ((AZUL, 3, 100.0), (ROSA, 1, 100.01))
+    await _espelho_do_pedido(db, itens)
+    await _cadastro(db, harry)
+    pedido = _ligar(monkeypatch, PedidoComAvisoNoMeio(itens=itens))
+    pedido.falha_put = "timeout_aplica"
+    r = await _tirar(client)
+    assert r.status_code == 201, r.text
+    assert pedido.avisou
+    assert await _resumo_do_espelho(db) == [
+        (0, AZUL, 1, Decimal("133.33"), None),
+        (1, AZUL, 2, Decimal("133.34"), None),
+    ]
+    assert {e[5] for e in await _espelho(db)} == {Decimal("400.01")}
+
+
+async def test_incluir_com_o_total_mudado_depois_do_put_avisa_e_segura_a_nota(
+    client, db, harry, monkeypatch
+):
+    """O sistema aceita o PUT e não aplica o desconto novo (543,00 → 543,01). O produto ESTÁ no
+    pedido: a alteração fica (quem e quando), o espelho e o pino também, mas a tela recebe o aviso
+    no lugar do "feito" e a nota não sai sozinha (a marca `erro` do robô da NF, com o motivo)."""
+    await _espelho_do_pedido(db)
+    await _cadastro(db, harry)
+    pedido = _ligar(monkeypatch, PedidoQueNaoBaixaODesconto())
+    chave = str(uuid.uuid4())
+    r = await _incluir(client, chave=chave)
+    assert r.status_code == 201, r.text
+    assert pedido.order["total"] == 543.01
+    aviso = (
+        "Produto incluído, mas o total da venda mudou de 543,00 para 543,01. A nota não sai "
+        "sozinha: confira o pedido antes de emitir a nota."
+    )
+    assert r.json()["aviso"] == aviso
+    assert "bling" not in r.text.lower()
+    (linha,) = await _linhas(db)
+    assert (linha.usuario_id, linha.dados["aviso"]) == (harry.id, aviso)
+    assert (linha.dados["desconto_antes"], linha.dados["desconto_depois"]) == (3.0, 3.0)
+    assert [e[-1] for e in await _espelho(db)] == [None, None, "Aprovado"]
+    assert {e[6] for e in await _espelho(db)} == {Decimal("543.01")}
+    fat = (await db.execute(select(NfFaturamento))).scalar_one()
+    assert (fat.pedido_bling, fat.status_faturamento) == (NUMERO, "erro")
+    assert fat.erro_faturamento == (
+        "Pedidos 2 (Incluir a003.sp): o total da venda mudou de 543,00 para 543,01. Confira o "
+        "pedido antes de emitir a nota."
+    )
+    # A mesma chave devolve a mesma alteração, com o mesmo aviso (sem outro PUT).
+    r2 = await _incluir(client, chave=chave)
+    assert (r2.status_code, r2.json()["aviso"]) == (201, aviso)
+    assert len(pedido.puts()) == 1
+    # A marca `erro` não trava o Pedidos 2 (só `ok`/`processando` travam).
+    assert await svc.conferir_nota(db, NUMERO) is None
+
+
+async def test_tirar_com_o_total_mudado_depois_do_put_avisa_e_segura_a_nota(
+    client, db, harry, monkeypatch
+):
+    class PedidoQueRecalculaOTotal(PedidoFalso):
+        async def update_order(self, bling_id, body):
+            saida = await super().update_order(bling_id, body)
+            self.order["total"] = 245.0
+            return saida
+
+    await _espelho_do_pedido(db)
+    await _cadastro(db, harry)
+    pedido = _ligar(monkeypatch, PedidoQueRecalculaOTotal())
+    r = await _tirar(client)
+    assert r.status_code == 201, r.text
+    assert r.json()["aviso"] == (
+        "Produto tirado, mas o total da venda mudou de 543,00 para 245,00. A nota não sai "
+        "sozinha: confira o pedido antes de emitir a nota."
+    )
+    assert len(pedido.puts()) == 1
+    assert len(await _linhas(db)) == 1
+    fat = (await db.execute(select(NfFaturamento))).scalar_one()
+    assert fat.status_faturamento == "erro" and "Tirar b017.24" in fat.erro_faturamento
+
+
+async def test_a_nota_segura_nunca_por_cima_de_nota_emitida_ou_na_fila(db):
+    db.add(NfFaturamento(pedido_bling=NUMERO, status_faturamento="processando"))
+    await db.commit()
+    await svc._segurar_a_nota(db, NUMERO, "x")
+    await db.commit()
+    fat = (await db.execute(select(NfFaturamento))).scalar_one()
+    assert (fat.status_faturamento, fat.erro_faturamento) == ("processando", None)
+
+
+def test_valores_mudaram_puro():
+    antes = PedidoFalso().order
+    assert svc.valores_mudaram(copy.deepcopy(antes), antes) is None
+    depois = copy.deepcopy(antes)
+    depois["total"] = 543.0000000001  # ruído do float: o centavo é o mesmo
+    assert svc.valores_mudaram(depois, antes) is None
+    depois["parcelas"][0]["valor"] = 542.0
+    assert svc.valores_mudaram(depois, antes) == "as parcelas do pedido mudaram"
+    # Sem o `antes` (o clique seguinte): as parcelas somam o total?
+    assert svc.valores_mudaram(antes) is None
+    assert svc.valores_mudaram(depois) == "as parcelas (542,00) não somam o total da venda (543,00)"
+
+
+@pytest.mark.parametrize("como", ["mesma_chave", "outra_chave", "aviso_antes", "put_respondeu"])
+async def test_incluir_incerto_e_o_clique_seguinte_registra_sem_put(
+    client, db, harry, monkeypatch, como
+):
+    """1º clique: o PUT vale, não responde (ou responde) e os 3 GETs falham → `incerto`, nada
+    gravado. O clique seguinte (a mesma chave, outra chave, ou depois de o aviso do pedido trazer
+    a linha ao espelho) vê a linha de 0,01 no pedido e registra SEM PUT: o espelho, o pino da
+    Margem só nela e a alteração no nome de quem clicou. Depois disso, "já está neste pedido"."""
+    await _espelho_do_pedido(db)
+    await _cadastro(db, harry)
+    pedido = _ligar(monkeypatch, PedidoQueSomeNaConferencia())
+    pedido.falha_put = None if como == "put_respondeu" else "timeout_aplica"
+    chave = str(uuid.uuid4())
+    r1 = await _incluir(client, chave=chave)
+    assert r1.status_code == 409 and r1.json()["detail"]["code"] == "incerto"
+    assert await _linhas(db) == []
+    pedido.falha_put = None
+    if como == "aviso_antes":
+        await _aviso_do_pedido(pedido.order)
+        assert [e[-1] for e in await _espelho(db)] == [None, None, None]
+    r2 = await _incluir(client, chave=None if como == "outra_chave" else chave)
+    assert r2.status_code == 201, r2.text
+    a = r2.json()["alteracao"]
+    assert a["texto"] == (
+        "Produto incluído: Uranyx Fone Bluetooth Branco UFB10 (a003.sp) · Qtd 1 · 0,01"
+    )
+    assert (a["usuario"], a["sku_depois"]) == ("harry potter", FONE)
+    assert r2.json()["aviso"] is None
+    assert len(pedido.puts()) == 1  # o clique seguinte não repete o PUT
+    (linha,) = await _linhas(db)
+    assert (linha.usuario_id, linha.dados["sem_put"]) == (harry.id, True)
+    assert (linha.dados["desconto_antes"], linha.dados["desconto_depois"]) == (3.0, 3.01)
+    assert await _resumo_do_espelho(db) == [
+        (0, AZUL, 1, Decimal("248.00"), None),
+        (1, ROSA, 1, Decimal("298.00"), None),
+        (2, FONE, 1, Decimal("0.01"), "Aprovado"),
+    ]
+    # O aviso seguinte não tira o pino; outro clique = "já está neste pedido".
+    await _aviso_do_pedido(pedido.order)
+    assert [e[-1] for e in await _espelho(db)] == [None, None, "Aprovado"]
+    r3 = await _incluir(client)
+    assert r3.status_code == 409 and r3.json()["detail"]["code"] == "ja_no_pedido"
+    assert len(await _linhas(db)) == 1 and len(pedido.puts()) == 1
+
+
+async def test_incluir_nao_registra_o_que_nao_e_a_linha_do_incluir(client, db, harry, monkeypatch):
+    """O código no pedido a preço cheio, ou a linha de 0,01 do brinde do Atendimento (a linha
+    "BRINDE …" nas Observações): "já está neste pedido", sem PUT e sem registro."""
+    pedido = await _cenario(db, monkeypatch, harry)
+    pedido.order["itens"].append(
+        {"id": 950, "codigo": FONE, "quantidade": 1, "valor": 49.9, "desconto": 0}
+    )
+    r = await _incluir(client)
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "ja_no_pedido"
+    pedido.order["itens"][-1]["valor"] = 0.01
+    pedido.order["observacoes"] = (
+        "30/11 - BRINDE a003.sp (oferta do não pago, por rony)\nobs do pedido"
+    )
+    r = await _incluir(client)
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "ja_no_pedido"
+    assert pedido.puts() == []
+    assert await _linhas(db) == []
+
+
+@pytest.mark.parametrize("como", ["mesma_chave", "outra_chave"])
+async def test_tirar_incerto_e_o_clique_seguinte_registra_sem_put(
+    client, db, harry, monkeypatch, como
+):
+    await _espelho_do_pedido(db)
+    await _cadastro(db, harry)
+    pedido = _ligar(monkeypatch, PedidoQueSomeNaConferencia())
+    pedido.falha_put = "timeout_aplica"
+    chave = str(uuid.uuid4())
+    r1 = await _tirar(client, chave=chave)
+    assert r1.status_code == 409 and r1.json()["detail"]["code"] == "incerto"
+    assert [i["codigo"] for i in pedido.order["itens"]] == [AZUL]
+    pedido.falha_put = None
+    r2 = await _tirar(client, chave=chave if como == "mesma_chave" else None)
+    assert r2.status_code == 201, r2.text
+    a = r2.json()["alteracao"]
+    assert a["texto"] == (
+        "Produto tirado: Mala Listrada M1 tamanho 24 - Rosa (DT - DTLG056 - DT35) (b017.24) · "
+        "Qtd 1 · 298,00; o valor passou para b007.20"
+    )
+    assert (a["usuario"], a["quantidade"], a["valor"], a["sku_recebe"]) == (
+        "harry potter",
+        1,
+        298.0,
+        AZUL,
+    )
+    assert len(pedido.puts()) == 1
+    (linha,) = await _linhas(db)
+    assert linha.dados["sem_put"] is True
+    assert await _resumo_do_espelho(db) == [(0, AZUL, 1, Decimal("546.00"), None)]
+    r3 = await _tirar(client)
+    assert r3.status_code == 409 and r3.json()["detail"]["code"] == "item_nao_encontrado"
+
+
+async def test_tirar_nao_registra_o_produto_que_saiu_sem_o_valor_passar(
+    client, db, harry, monkeypatch
+):
+    """O código saiu do pedido, mas o valor dele NÃO foi para o que fica (tirado à mão, o total
+    caiu): não é o Tirar feito — "não está mais no pedido", sem PUT e sem registro."""
+    pedido = await _cenario(db, monkeypatch, harry)
+    pedido.order["itens"] = [pedido.order["itens"][0]]
+    r = await _tirar(client)
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "item_nao_encontrado"
+    assert pedido.puts() == []
+    assert await _linhas(db) == []
+
+
 # ─────────────── M-189: desconto do pedido em percentual ───────────────
 
 
@@ -990,6 +1308,7 @@ async def test_tirar_com_desconto_em_percentual_passa_o_valor_e_o_total_fica(
     pedido = _ligar(monkeypatch, PedidoComDescontoPercentual())
     resp = await _tirar(client)
     assert resp.status_code == 201, resp.text
+    assert resp.json()["aviso"] is None
     (put,) = pedido.puts()
     assert put["desconto"] == {"valor": 1.0, "unidade": "PERCENTUAL"}
     assert put["itens"] == [_item(AZUL, 546.0)]

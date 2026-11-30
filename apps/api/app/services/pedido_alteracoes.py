@@ -75,11 +75,17 @@ grava se deu certo"):
   valor dela no `sku_recebe` (a linha dele mantém o `id`). O total, as parcelas, o frete e a
   situação ficam (`corpo_so_inclui` / `corpo_so_tira` conferem antes do PUT). SÓ ADMINISTRADOR
   enquanto `INCLUIR_TIRAR_PARA_TODOS` for False.
+  DEPOIS DO PUT, como o Brinde: o GET do pedido como ficou; dele saem o espelho
+  (`bling_orders.upsert_order`, valores absolutos: o aviso do pedido gravado antes não duplica
+  nada) e a conferência do total e das parcelas (`valores_mudaram`; diferente = a alteração fica,
+  a tela recebe o `aviso` e a nota não sai sozinha). Depois de um `incerto`, o clique seguinte vê
+  o pedido já feito (`linha_incluida` / `retirada_feita`) e registra SEM PUT.
 """
 
 from __future__ import annotations
 
 import asyncio
+import copy
 import math
 import unicodedata
 from collections.abc import Callable, Mapping, Sequence
@@ -92,7 +98,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 import structlog
-from sqlalchemy import delete, func, select, text, update
+from sqlalchemy import func, or_, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -215,6 +221,11 @@ TEXTOS: dict[str, str] = {
     "valor_quebrado": (
         "O valor da linha tem fração de centavo: não dá para passar o valor sem mudar o total "
         "da venda."
+    ),
+    # O PUT valeu, mas o total ou as parcelas não ficaram como o comprador pagou
+    # (`valores_mudaram`): a alteração fica gravada e a nota não sai sozinha (`_segurar_a_nota`).
+    "valores_mudaram": (
+        "{acao}, mas {motivo}. A nota não sai sozinha: confira o pedido antes de emitir a nota."
     ),
 }
 
@@ -1416,6 +1427,129 @@ def texto_produto_removido(
     )
 
 
+def _centavos(valor: Any) -> Decimal | None:
+    """O número no centavo (o espelho guarda o float do pedido em Numeric: 0,01 vira
+    0,0100000000000000002…). PURA."""
+    d = _dec(valor)
+    return d.quantize(Decimal("0.01")) if d is not None else None
+
+
+def _valores_das_parcelas(pedido: Mapping[str, Any]) -> list[Decimal]:
+    valores = (
+        _centavos(p.get("valor")) for p in (pedido.get("parcelas") or []) if isinstance(p, Mapping)
+    )
+    return [v for v in valores if v is not None]
+
+
+def valores_mudaram(
+    depois: Mapping[str, Any], antes: Mapping[str, Any] | None = None
+) -> str | None:
+    """O que NÃO ficou como o comprador pagou, ou None — no molde do
+    `brinde.divergencia_de_valores` (a defesa do 1º clique: o PUT do Incluir/Tirar nunca foi
+    testado no sistema de pedidos real), sem citar o sistema.
+
+    Com o `antes` (o GET logo antes do PUT): o total e as parcelas têm de ser os mesmos. Sem ele
+    (o clique seguinte registra o que o PUT de um `incerto` fez): as parcelas têm de somar o
+    total. PURA."""
+    total = _centavos(depois.get("total"))
+    parcelas = _valores_das_parcelas(depois)
+    if antes is not None:
+        total_antes = _centavos(antes.get("total"))
+        if total_antes is not None and total is not None and total_antes != total:
+            return f"o total da venda mudou de {_reais(total_antes)} para {_reais(total)}"
+        if _valores_das_parcelas(antes) != parcelas:
+            return "as parcelas do pedido mudaram"
+        return None
+    soma = sum(parcelas, Decimal(0))
+    if total is not None and parcelas and soma != total:
+        return f"as parcelas ({_reais(soma)}) não somam o total da venda ({_reais(total)})"
+    return None
+
+
+def _e_a_linha_do_incluir(quantidade: Any, valor: Any, desconto: Any) -> bool:
+    return (
+        _dec(quantidade) == 1
+        and _centavos(valor) == VALOR_INCLUIDO
+        and not (_dec(desconto) or Decimal(0))
+    )
+
+
+def linha_incluida(order: Mapping[str, Any], sku: str) -> bool:
+    """O pedido lido já tem o `sku` COMO O INCLUIR O PÕE: uma linha só, Qtd 1 a 0,01, sem
+    desconto — e não é o brinde do Atendimento (a mesma forma, com a linha "BRINDE {sku} (…" nas
+    Observações, `brinde.linha_observacao`). PURA."""
+    from app.services.atendimento import brinde
+
+    linhas = [it for it in _itens(order) if _chave(str(it.get("codigo") or "")) == _chave(sku)]
+    if len(linhas) != 1:
+        return False
+    it = linhas[0]
+    if not _e_a_linha_do_incluir(it.get("quantidade"), it.get("valor"), it.get("desconto")):
+        return False
+    marca = brinde.linha_observacao(sku.strip(), "").split(",")[0].casefold()
+    return marca not in str(order.get("observacoes") or "").casefold()
+
+
+def retirada_feita(
+    antes: Sequence[Mapping[str, Any]], order: Mapping[str, Any], *, sku: str, sku_recebe: str
+) -> Retirada | None:
+    """O pedido lido é o Tirar JÁ FEITO (o PUT de um `incerto` valeu e nada o gravou)? `antes` =
+    as linhas do espelho, ainda com o pedido de antes ({codigo, quantidade, valor, id,
+    descricao}). Bate só quando o `sku` estava lá e saiu do pedido, o `sku_recebe` tem a mesma
+    quantidade e o valor dele subiu EXATAMENTE o valor do `sku`, e as outras linhas estão iguais
+    (código, quantidade e valor, na ordem). Devolve a `Retirada` (para a linha da alteração) ou
+    None. PURA."""
+    k, kr = _chave(sku), _chave(sku_recebe)
+
+    def cod(it: Mapping[str, Any]) -> str:
+        return _chave(str(it.get("codigo") or ""))
+
+    def soma(linhas: Sequence[Mapping[str, Any]]) -> Decimal | None:
+        total = Decimal(0)
+        for it in linhas:
+            q, v = _dec(it.get("quantidade")), _centavos(it.get("valor"))
+            if q is None or v is None:
+                return None
+            total += q * v
+        return total
+
+    def resto(linhas: Sequence[Mapping[str, Any]]) -> list[tuple]:
+        return [
+            (cod(i), _dec(i.get("quantidade")), _centavos(i.get("valor")))
+            for i in linhas
+            if cod(i) not in (k, kr)
+        ]
+
+    depois = _itens(order)
+    if k == kr or any(cod(i) == k for i in depois):
+        return None
+    saem = [i for i in antes if cod(i) == k]
+    recebe_antes = [i for i in antes if cod(i) == kr]
+    recebe_depois = [i for i in depois if cod(i) == kr]
+    if not saem or not recebe_antes or not recebe_depois or resto(antes) != resto(depois):
+        return None
+    tirado, v_antes, v_depois = soma(saem), soma(recebe_antes), soma(recebe_depois)
+    q_saem = [_inteiro(i.get("quantidade")) for i in saem]
+    q_antes = [_inteiro(i.get("quantidade")) for i in recebe_antes]
+    q_depois = [_inteiro(i.get("quantidade")) for i in recebe_depois]
+    if None in (tirado, v_antes, v_depois) or None in (*q_saem, *q_antes, *q_depois):
+        return None
+    if sum(q_antes) != sum(q_depois) or v_depois - v_antes != tirado:
+        return None
+    principal = recebe_depois[0]
+    return Retirada(
+        codigo=str(saem[0].get("codigo") or sku).strip(),
+        quantidade=sum(q_saem),
+        valor=tirado.quantize(Decimal("0.01")),
+        codigo_recebe=str(principal.get("codigo") or sku_recebe).strip(),
+        id_recebe=principal.get("id"),
+        quantidade_recebe=sum(q_antes),
+        unitario=_centavos(principal.get("valor")) or Decimal(0),
+        quantidade_extra=sum(q_depois[1:]),
+        nome=(str(saem[0].get("descricao") or "").strip() or None),
+    )
+
+
 def _repetida_pedido(a: PedidoAlteracao, numero: str, pedido: Mapping[str, str]) -> None:
     """A mesma chave da tela no Incluir/Tirar: só vale com o MESMO pedido e o MESMO corpo."""
     gravado = (a.dados or {}).get("pedido") or {}
@@ -1436,12 +1570,62 @@ async def _travas_do_pedido(session: AsyncSession, numero: str) -> PedidoNoSiste
     return p
 
 
+async def _ultima_do_codigo(session: AsyncSession, numero: str, sku: str) -> PedidoAlteracao | None:
+    """A alteração gravada mais nova do pedido com este código (antes ou depois)."""
+    alvo = _chave(sku)
+    return await session.scalar(
+        select(PedidoAlteracao)
+        .where(
+            PedidoAlteracao.numero == numero,
+            or_(
+                func.lower(func.btrim(PedidoAlteracao.sku_antes)) == alvo,
+                func.lower(func.btrim(PedidoAlteracao.sku_depois)) == alvo,
+            ),
+        )
+        .order_by(PedidoAlteracao.quando.desc(), PedidoAlteracao.id.desc())
+        .limit(1)
+    )
+
+
+async def _ja_registrada(session: AsyncSession, numero: str, tipo: str, sku: str) -> bool:
+    """O Incluir (ou o Tirar) deste código já está gravado: é a última alteração dele."""
+    a = await _ultima_do_codigo(session, numero, sku)
+    if a is None or a.tipo != tipo:
+        return False
+    return _chave(a.sku_depois if tipo == TIPO_PRODUTO_INCLUIDO else a.sku_antes) == _chave(sku)
+
+
+async def _itens_do_espelho(session: AsyncSession, p: PedidoNoSistema) -> list[dict[str, Any]]:
+    """As linhas do espelho no formato dos itens do pedido (para comparar com o pedido lido)."""
+    return [
+        {
+            "id": x.item_id,
+            "codigo": x.item_codigo,
+            "quantidade": x.item_quantidade,
+            "valor": x.itemvalor,
+            "desconto": x.item_desconto,
+            "descricao": x.item_descricao,
+        }
+        for x in await _linhas_do_espelho(session, p)
+    ]
+
+
 async def _travas_incluir(
     session: AsyncSession, numero: str, sku: str
 ) -> tuple[PedidoNoSistema, Product]:
     p = await _travas_do_pedido(session, numero)
     if p.item(sku) is not None:
-        raise AlteracaoRecusada("ja_no_pedido", _frase("ja_no_pedido", p.item(sku)["sku"]))
+        # O espelho já tem o código. Só segue (para a conferência ao vivo) a linha que o Incluir
+        # põe e que nenhuma alteração gravou: o PUT de um `incerto` valeu e o aviso do pedido a
+        # trouxe antes do clique seguinte.
+        linhas = [
+            i for i in await _itens_do_espelho(session, p) if _chave(i["codigo"]) == _chave(sku)
+        ]
+        candidata = len(linhas) == 1 and _e_a_linha_do_incluir(
+            linhas[0]["quantidade"], linhas[0]["valor"], linhas[0]["desconto"]
+        )
+        if not candidata or await _ja_registrada(session, numero, TIPO_PRODUTO_INCLUIDO, sku):
+            raise AlteracaoRecusada("ja_no_pedido", _frase("ja_no_pedido", p.item(sku)["sku"]))
     produto = await _produto_do_cadastro(session, sku)
     if produto is None:
         raise AlteracaoRecusada("produto_invalido")
@@ -1481,9 +1665,10 @@ async def _ler_pedido_ao_vivo(session: AsyncSession, cliente, p: PedidoNoSistema
 
 async def _conferir_put_com(
     cliente, bling_id: int, estado: Callable[[Mapping[str, Any]], str]
-) -> str | None:
-    """Depois de um PUT sem resposta: 'novo' (valeu), 'antigo' (não valeu) ou None (sem leitura).
-    `estado(pedido)` diz qual dos dois o pedido lido mostra (outra coisa = None)."""
+) -> tuple[str | None, dict[str, Any] | None]:
+    """Os GETs depois do PUT: ('novo', o pedido lido) = valeu; ('antigo', None) = não valeu;
+    (None, None) = sem leitura. `estado(pedido)` diz qual dos dois o pedido lido mostra (outra
+    coisa = None)."""
     viu_antigo = False
     for espera in ESPERAS_CONFERENCIA_S:
         if espera:
@@ -1492,13 +1677,14 @@ async def _conferir_put_com(
             order = await cliente.get_order(int(bling_id))
         except Exception:  # noqa: BLE001, S112 — tenta o próximo
             continue
-        visto = estado(order if isinstance(order, Mapping) else {})
+        order = order if isinstance(order, dict) else {}
+        visto = estado(order)
         if visto == "novo":
-            return "novo"
+            return "novo", order
         if visto != "antigo":
-            return None
+            return None, None
         viu_antigo = True
-    return "antigo" if viu_antigo else None
+    return ("antigo" if viu_antigo else None), None
 
 
 async def _um_put(
@@ -1508,12 +1694,15 @@ async def _um_put(
     estado: Callable[[Mapping[str, Any]], str],
     *,
     evento: str,
-) -> None:
-    """UM PUT, nunca repetido: 4xx = recusado (nada mudou); sem resposta = os GETs decidem
-    (`novo` volta; `antigo` = `indisponivel`; sem leitura = `incerto`)."""
+) -> dict[str, Any]:
+    """UM PUT, nunca repetido, e o pedido COMO FICOU (o GET de depois, como o Brinde): o espelho e a
+    conferência do total saem dele. 4xx = recusado (nada mudou). Respondendo ou não, os GETs
+    decidem: `novo` devolve o pedido lido; sem resposta e `antigo` = `indisponivel`; sem leitura
+    (ou o PUT respondeu e nenhum GET mostra o pedido novo) = `incerto` — o clique seguinte confere
+    o pedido e registra sem PUT (`linha_incluida` / `retirada_feita`)."""
+    erro: Exception | None = None
     try:
         await cliente.update_order(int(p.bling_id), body)
-        return
     except httpx.HTTPStatusError as e:
         st = e.response.status_code
         if 400 <= st < 500 and st != 429:
@@ -1523,13 +1712,17 @@ async def _um_put(
                 "alteracao_recusada",
                 f"A alteração foi recusada: {motivos}. Nada mudou no pedido." if motivos else None,
             ) from e
-        erro: Exception = e
+        erro = e
     except Exception as e:  # noqa: BLE001 — 429/503, timeout, rede
         erro = e
-    visto = await _conferir_put_com(cliente, int(p.bling_id), estado)
-    if visto == "novo":
-        logger.info("pedido_alteracao_put_conferido", numero=p.numero, tipo=evento)
-        return
+    visto, depois = await _conferir_put_com(cliente, int(p.bling_id), estado)
+    if visto == "novo" and depois is not None:
+        if erro is not None:
+            logger.info("pedido_alteracao_put_conferido", numero=p.numero, tipo=evento)
+        return depois
+    if erro is None:
+        logger.warning("pedido_alteracao_put_sem_conferencia", numero=p.numero, tipo=evento)
+        raise AlteracaoRecusada("incerto")
     if visto == "antigo":
         logger.info("pedido_alteracao_put_nao_aplicado", numero=p.numero, tipo=evento)
         raise AlteracaoRecusada("indisponivel") from erro
@@ -1537,41 +1730,6 @@ async def _um_put(
         "pedido_alteracao_put_incerto", numero=p.numero, tipo=evento, err=type(erro).__name__
     )
     raise AlteracaoRecusada("incerto") from erro
-
-
-# As colunas do PEDIDO (iguais em toda linha do mesmo `bling_id`), copiadas para a linha nova.
-_COLUNAS_DO_PEDIDO = (
-    "bling_id",
-    "numero",
-    "numeroloja",
-    "numero_documento",
-    "data",
-    "totalprodutos",
-    "total",
-    "situacao",
-    "loja",
-    "store_id",
-    "itens",
-    "valorbase",
-    "custofrete",
-    "taxacomissao",
-    "reembolso",
-    "em_andamento_data",
-    "aguardando_devolucao_data",
-    "marketplace_ship_deadline",
-    "taxas_checked_at",
-    "amazon_taxas_checked_at",
-    "amazon_lookup_applied_at",
-    "nome_destinatario",
-    "documento_destinatario",
-    "cep_destino",
-    "endereco_destino",
-    "numero_destino",
-    "complemento_destino",
-    "bairro_destino",
-    "cidade_destino",
-    "uf_destino",
-)
 
 
 async def _linhas_do_espelho(session: AsyncSession, p: PedidoNoSistema) -> list[BlingOrder]:
@@ -1588,134 +1746,118 @@ async def _linhas_do_espelho(session: AsyncSession, p: PedidoNoSistema) -> list[
     )
 
 
-async def _custo_do_cadastro(session: AsyncSession, sku: str) -> float | None:
-    custo = await session.scalar(
-        select(Product.bling_cost_price)
-        .where(
-            func.lower(func.btrim(Product.sku)) == _chave(sku),
-            Product.bling_cost_price.is_not(None),
-        )
-        .order_by(Product.situacao.is_distinct_from("A"))
-        .limit(1)
-    )
-    return float(custo) if custo is not None else None
-
-
-async def _espelhar_inclusao(
+async def _espelhar_do_pedido(
     session: AsyncSession,
     p: PedidoNoSistema,
+    depois: Mapping[str, Any],
     *,
-    sku: str,
-    produto_id: int,
-    nome: str | None,
-    usuario_id: UUID | None,
+    evento: str,
+    pino_sku: str | None = None,
+    usuario_id: UUID | None = None,
 ) -> None:
-    """M-188 item 8: o espelho ganha a linha nova no fim (Qtd 1, 0,01, o custo e a categoria do
-    cadastro) com o pino `Aprovado` da Margem SÓ NELA, no nome de quem clicou (como a linha do
-    Brinde: sem o pino o robô reprovaria o pedido pela margem de -99,9% da linha de 0,01), e o
-    `totalprodutos` de todas as linhas +0,01 (o `total` fica)."""
+    """M-188/M-189 item 8/7: o espelho a partir do pedido LIDO DEPOIS do PUT, como o Brinde
+    (`brinde._confirmar`): `bling_orders.upsert_order` num SAVEPOINT — valores absolutos por
+    (bling_id, item_index), o mesmo que o aviso do pedido grava. O worker do aviso não usa os
+    locks daqui: se ele gravou o pedido novo antes, o upsert dá no mesmo (nada em dobro, nenhuma
+    soma). Depois, o pino `Aprovado` da Margem SÓ na linha incluída (`pino_sku`), no nome de quem
+    clicou, onde ainda não há decisão: sem ele a linha de 0,01 (margem de -99,9%) entraria no
+    BOOL_OR do robô da Margem e o pedido iria para 83955 (brinde.py). O upsert nunca escreve o
+    `status`, então o aviso seguinte não apaga o pino. Falha aqui não leva a alteração junto."""
     from app.services import bling_orders as bling_orders_svc
-
-    linhas = await _linhas_do_espelho(session, p)
-    if not linhas:
-        return
-    modelo = linhas[0]
-    novo_indice = max(int(r.item_index or 0) for r in linhas) + 1
-    produtos = modelo.totalprodutos
-    novo_total_produtos = Decimal(str(produtos)) + VALOR_INCLUIDO if produtos is not None else None
-    por_id, por_sku = await bling_orders_svc._product_categories_by_item(
-        session, [{"codigo": sku, "produto": {"id": int(produto_id)}}]
-    )
-    categoria = por_id.get(int(produto_id)) or por_sku.get(_chave(sku))
-    valores = {col: getattr(modelo, col) for col in _COLUNAS_DO_PEDIDO}
-    await session.execute(
-        update(BlingOrder)
-        .where(BlingOrder.numero == p.numero, BlingOrder.bling_id == int(p.bling_id))
-        .values(totalprodutos=BlingOrder.totalprodutos + VALOR_INCLUIDO)
-        .execution_options(synchronize_session=False)
-    )
-    valores["totalprodutos"] = novo_total_produtos
-    session.add(
-        BlingOrder(
-            **valores,
-            item_index=novo_indice,
-            item_id=None,
-            item_codigo=sku,
-            item_produto_id=int(produto_id),
-            item_descricao=nome,
-            item_quantidade=1,
-            itemvalor=VALOR_INCLUIDO,
-            item_desconto=0,
-            categoria_id=categoria[0] if categoria else None,
-            categoria_nome=categoria[1] if categoria else None,
-            preco_custo=await _custo_do_cadastro(session, sku),
-            status="Aprovado",
-            aprovado_por=usuario_id,
-            verificado=True,
-        )
-    )
-    await session.flush()
     from app.services.margem_audit import record_margem_audit
 
-    await record_margem_audit(
+    try:
+        async with session.begin_nested():
+            await bling_orders_svc.upsert_order(session, copy.deepcopy(dict(depois)))
+    except Exception as e:  # noqa: BLE001
+        logger.warning(
+            "pedido_alteracao_espelho_falhou", numero=p.numero, tipo=evento, err=type(e).__name__
+        )
+    if not pino_sku:
+        return
+    try:
+        async with session.begin_nested():
+            r = await session.execute(
+                update(BlingOrder)
+                .where(
+                    BlingOrder.numero == p.numero,
+                    BlingOrder.bling_id == int(p.bling_id),
+                    func.lower(func.btrim(BlingOrder.item_codigo)) == _chave(pino_sku),
+                    BlingOrder.status.is_(None),
+                )
+                .values(status="Aprovado", aprovado_por=usuario_id, verificado=True)
+                .execution_options(synchronize_session=False)
+            )
+            if r.rowcount:
+                await record_margem_audit(
+                    session,
+                    acao="status",
+                    pedido_bling=p.numero,
+                    bling_id=int(p.bling_id),
+                    sku=pino_sku,
+                    valor_antigo=None,
+                    valor_novo="Aprovado",
+                    origem=ORIGEM_MARGEM_INCLUIR,
+                    mudado_por=usuario_id,
+                )
+    except Exception as e:  # noqa: BLE001
+        logger.warning("pedido_alteracao_pino_falhou", numero=p.numero, err=type(e).__name__)
+
+
+async def _segurar_a_nota(session: AsyncSession, numero: str, erro: str) -> None:
+    """O total ou as parcelas mudaram: a nota não sai sozinha. É a marca que o próprio robô da NF
+    usa quando não pode seguir (`status_faturamento = 'erro'` + o motivo, que o painel da NF
+    mostra): o robô pula o pedido que já tem `status_faturamento` e o faturador confere e
+    enfileira à mão. Nunca por cima de `ok`/`processando` (a nota já saiu ou está saindo)."""
+    try:
+        async with session.begin_nested():
+            linha = await session.scalar(
+                select(NfFaturamento).where(NfFaturamento.pedido_bling == numero)
+            )
+            atual = ((linha.status_faturamento if linha else None) or "").strip().lower()
+            if atual in ("ok", "processando"):
+                logger.error("pedido_alteracao_nota_nao_segurada", numero=numero, status=atual)
+                return
+            if linha is None:
+                linha = NfFaturamento(pedido_bling=numero)
+                session.add(linha)
+            linha.status_faturamento = "erro"
+            linha.erro_faturamento = erro
+            await session.flush()
+    except Exception as e:  # noqa: BLE001
+        logger.error("pedido_alteracao_nota_nao_segurada", numero=numero, err=type(e).__name__)
+
+
+async def _conferir_valores(
+    session: AsyncSession,
+    alteracao: PedidoAlteracao,
+    depois: Mapping[str, Any],
+    antes: Mapping[str, Any] | None,
+    *,
+    acao: str,
+    rotulo: str,
+    sku: str,
+) -> None:
+    """`valores_mudaram`: com diferença, a alteração fica (o pedido JÁ mudou) com o aviso em
+    `dados["aviso"]` (a rota devolve; a tela mostra no lugar do "feito") e a nota segura."""
+    motivo = valores_mudaram(depois, antes)
+    if motivo is None:
+        return
+    alteracao.dados = {
+        **(alteracao.dados or {}),
+        "aviso": TEXTOS["valores_mudaram"].format(acao=acao, motivo=motivo),
+    }
+    logger.warning("pedido_alteracao_valores_mudaram", numero=alteracao.numero, tipo=rotulo)
+    await _segurar_a_nota(
         session,
-        acao="status",
-        pedido_bling=p.numero,
-        bling_id=int(p.bling_id),
-        sku=sku,
-        valor_antigo=None,
-        valor_novo="Aprovado",
-        origem=ORIGEM_MARGEM_INCLUIR,
-        mudado_por=usuario_id,
+        alteracao.numero,
+        f"Pedidos 2 ({rotulo} {sku}): {motivo}. Confira o pedido antes de emitir a nota.",
     )
 
 
-async def _espelhar_retirada(session: AsyncSession, p: PedidoNoSistema, r: Retirada) -> None:
-    """M-189 item 7: o espelho perde as linhas do código tirado; a do que recebe (a 1ª, pelo id)
-    fica com o preço novo (e, na divisão em centavos, a quantidade menor + uma linha nova igual a
-    ela no fim); os índices refeitos na ordem do pedido (0, 1, …), como a releitura faria."""
-    linhas = await _linhas_do_espelho(session, p)
-    saem = [x for x in linhas if _chave(x.item_codigo) == _chave(r.codigo)]
-    ficam = [x for x in linhas if _chave(x.item_codigo) != _chave(r.codigo)]
-    recebe = next(
-        (x for x in ficam if r.id_recebe and x.item_id and int(x.item_id) == int(r.id_recebe)),
-        None,
-    ) or next((x for x in ficam if _chave(x.item_codigo) == _chave(r.codigo_recebe)), None)
-    if saem:
-        await session.execute(
-            delete(BlingOrder)
-            .where(BlingOrder.id.in_([x.id for x in saem]))
-            .execution_options(synchronize_session=False)
-        )
-    # Os índices, do menor para o maior: o lugar de baixo sempre já está livre.
-    for novo, x in enumerate(ficam):
-        valores: dict[str, Any] = {}
-        if int(x.item_index or 0) != novo:
-            valores["item_index"] = novo
-        if x is recebe:
-            valores["itemvalor"] = r.unitario
-            valores["item_quantidade"] = r.quantidade_recebe - r.quantidade_extra
-        if valores:
-            await session.execute(
-                update(BlingOrder)
-                .where(BlingOrder.id == x.id)
-                .values(**valores)
-                .execution_options(synchronize_session=False)
-            )
-    if r.quantidade_extra and recebe is not None:
-        copia = {
-            c.key: getattr(recebe, c.key)
-            for c in BlingOrder.__table__.columns
-            if c.key not in ("id", "created_at", "updated_at")
-        }
-        copia.update(
-            item_id=None,
-            item_index=len(ficam),
-            item_quantidade=r.quantidade_extra,
-            itemvalor=r.unitario + Decimal("0.01"),
-        )
-        session.add(BlingOrder(**copia))
-    await session.flush()
+def aviso_da_alteracao(a: PedidoAlteracao) -> str | None:
+    """O aviso gravado com a alteração (o total ou as parcelas mudaram), ou None."""
+    return (a.dados or {}).get("aviso")
 
 
 async def _gravar_alteracao(
@@ -1757,6 +1899,72 @@ async def _depois_da_inclusao(session: AsyncSession, numero: str, sku: str, usua
     except Exception as e:  # noqa: BLE001
         await session.rollback()
         logger.warning("pedido_alteracao_snapshot_falhou", numero=numero, err=type(e).__name__)
+
+
+async def _concluir_inclusao(
+    session: AsyncSession,
+    p: PedidoNoSistema,
+    depois: Mapping[str, Any],
+    *,
+    antes: Mapping[str, Any] | None,
+    sku: str,
+    produto_id: int,
+    nome: str | None,
+    pedido: Mapping[str, str],
+    idem_key: str,
+    usuario_id: UUID | None,
+    usuario_nome: str,
+) -> tuple[PedidoAlteracao, bool]:
+    """O produto ESTÁ no pedido lido (`depois`): o espelho e o pino, a conferência do total e a
+    linha da alteração, num commit só. `antes` = o GET logo antes do PUT; None = o clique seguinte
+    registra, sem PUT, o que o PUT de um `incerto` fez."""
+    numero = p.numero
+    await _espelhar_do_pedido(
+        session, p, depois, evento="incluir", pino_sku=sku, usuario_id=usuario_id
+    )
+    d_depois = _desconto_em_reais(depois)
+    if antes is not None:
+        d_antes = _desconto_em_reais(antes)
+    else:
+        d_antes = d_depois - VALOR_INCLUIDO if d_depois is not None else None
+    dados: dict[str, Any] = {
+        "pedido": dict(pedido),
+        "produto_id_depois": int(produto_id),
+        "quantidade": 1,
+        "valor": float(VALOR_INCLUIDO),
+        "desconto_antes": float(d_antes) if d_antes is not None else None,
+        "desconto_depois": float(d_depois) if d_depois is not None else None,
+        "situacao": troca._id_situacao(depois),
+    }
+    if antes is None:
+        dados["sem_put"] = True
+    alteracao = PedidoAlteracao(
+        numero=numero,
+        bling_id=int(p.bling_id),
+        quando=_agora(),
+        usuario_id=usuario_id,
+        usuario_nome=usuario_nome,
+        tipo=TIPO_PRODUTO_INCLUIDO,
+        texto=texto_produto_incluido(nome, sku),
+        sku_depois=sku,
+        nome_depois=nome,
+        dados=dados,
+        idem_key=idem_key,
+    )
+    await _conferir_valores(
+        session, alteracao, depois, antes, acao="Produto incluído", rotulo="Incluir", sku=sku
+    )
+    await _gravar_alteracao(session, alteracao, evento="incluir", numero=numero)
+    logger.info(
+        "pedido_alteracao_produto_incluido",
+        numero=numero,
+        sku=sku,
+        usuario=str(usuario_id) if usuario_id else None,
+        alteracao=int(alteracao.id),
+        sem_put=antes is None,
+    )
+    await _depois_da_inclusao(session, numero, sku, usuario_id)
+    return alteracao, True
 
 
 async def incluir_produto(
@@ -1806,22 +2014,39 @@ async def incluir_produto(
         tem = prod.get("stock") is not None and float(prod["stock"]) >= 1
     except (TypeError, ValueError):
         tem = False
-    if not tem:
-        raise AlteracaoRecusada("sem_estoque", _frase("sem_estoque", sku_novo))
     order = await _ler_pedido_ao_vivo(session, cliente, p)
+    nome = await _nome_no_cadastro(session, sku_novo) or (prod.get("name") or None)
+    contexto = {
+        "sku": sku_novo,
+        "produto_id": int(prod["id"]),
+        "nome": nome,
+        "pedido": pedido,
+        "idem_key": idem_key,
+        "usuario_id": usuario_id,
+        "usuario_nome": usuario_nome,
+    }
     viva = _linha_viva(order, sku_novo)
     if viva is not None:
-        raise AlteracaoRecusada(
-            "ja_no_pedido", _frase("ja_no_pedido", str(viva.get("codigo") or sku_novo).strip())
-        )
-    nome = await _nome_no_cadastro(session, sku_novo) or (prod.get("name") or None)
+        # O pedido já tem o código. A linha que o Incluir põe e que nenhuma alteração gravou = o
+        # PUT de um `incerto` valeu: registra agora, SEM PUT (como o Brinde no clique seguinte),
+        # no nome de quem clicou. Qualquer outra = recusa.
+        if not linha_incluida(order, sku_novo) or await _ja_registrada(
+            session, numero, TIPO_PRODUTO_INCLUIDO, sku_novo
+        ):
+            raise AlteracaoRecusada(
+                "ja_no_pedido", _frase("ja_no_pedido", str(viva.get("codigo") or sku_novo).strip())
+            )
+        logger.info("pedido_alteracao_registrada_sem_put", numero=numero, tipo="incluir")
+        return await _concluir_inclusao(session, p, order, antes=None, **contexto)
+    if not tem:
+        raise AlteracaoRecusada("sem_estoque", _frase("sem_estoque", sku_novo))
 
     # 5. A nota e a fila de novo, logo antes do PUT.
     nota = await conferir_nota(session, numero)
     if nota is not None:
         raise AlteracaoRecusada(nota)
 
-    # 6. O corpo e a conferência dele; 7. UM PUT.
+    # 6. O corpo e a conferência dele; 7. UM PUT e o pedido como ficou.
     body = corpo_para_incluir(order, sku=sku_novo, produto=prod, nome=nome)
     if not corpo_so_inclui(order, body, sku_novo):
         logger.error("pedido_alteracao_corpo_mudaria_o_pedido", numero=numero, tipo="incluir")
@@ -1830,51 +2055,67 @@ async def incluir_produto(
     def _estado(o: Mapping[str, Any]) -> str:
         return "novo" if _linha_viva(o, sku_novo) is not None else "antigo"
 
-    await _um_put(cliente, p, body, _estado, evento="incluir")
+    depois = await _um_put(cliente, p, body, _estado, evento="incluir")
 
-    # 8. Deu certo: o espelho (falha nele não leva a linha junto: a releitura acerta) e a linha.
-    try:
-        async with session.begin_nested():
-            await _espelhar_inclusao(
-                session,
-                p,
-                sku=sku_novo,
-                produto_id=int(prod["id"]),
-                nome=nome,
-                usuario_id=usuario_id,
-            )
-    except Exception as e:  # noqa: BLE001
-        logger.warning("pedido_alteracao_espelho_falhou", numero=numero, err=type(e).__name__)
+    # 8. Deu certo: o espelho do pedido lido, o pino, a conferência do total e a linha.
+    return await _concluir_inclusao(session, p, depois, antes=order, **contexto)
+
+
+async def _concluir_retirada(
+    session: AsyncSession,
+    p: PedidoNoSistema,
+    depois: Mapping[str, Any],
+    r: Retirada,
+    *,
+    antes: Mapping[str, Any] | None,
+    nome: str | None,
+    pedido: Mapping[str, str],
+    idem_key: str,
+    usuario_id: UUID | None,
+    usuario_nome: str,
+) -> tuple[PedidoAlteracao, bool]:
+    """O produto SAIU do pedido lido (`depois`): o espelho, a conferência do total e a linha da
+    alteração, num commit só (`antes` None = registrado sem PUT no clique seguinte)."""
+    numero = p.numero
+    await _espelhar_do_pedido(session, p, depois, evento="tirar")
+    dados: dict[str, Any] = {
+        "pedido": dict(pedido),
+        "quantidade": r.quantidade,
+        "valor": float(r.valor),
+        "sku_recebe": r.codigo_recebe,
+        "recebe_unitario": float(r.unitario),
+        "recebe_quantidade": r.quantidade_recebe,
+        "recebe_linha_nova": r.quantidade_extra,
+        "situacao": troca._id_situacao(depois),
+    }
+    if antes is None:
+        dados["sem_put"] = True
     alteracao = PedidoAlteracao(
         numero=numero,
         bling_id=int(p.bling_id),
         quando=_agora(),
         usuario_id=usuario_id,
         usuario_nome=usuario_nome,
-        tipo=TIPO_PRODUTO_INCLUIDO,
-        texto=texto_produto_incluido(nome, sku_novo),
-        sku_depois=sku_novo,
-        nome_depois=nome,
-        dados={
-            "pedido": pedido,
-            "produto_id_depois": int(prod["id"]),
-            "quantidade": 1,
-            "valor": float(VALOR_INCLUIDO),
-            "desconto_antes": float(_desconto_em_reais(order) or 0),
-            "desconto_depois": float((_desconto_em_reais(order) or 0) + VALOR_INCLUIDO),
-            "situacao": troca._id_situacao(order),
-        },
+        tipo=TIPO_PRODUTO_REMOVIDO,
+        texto=texto_produto_removido(nome, r.codigo, r.quantidade, r.valor, r.codigo_recebe),
+        sku_antes=r.codigo,
+        nome_antes=nome,
+        dados=dados,
         idem_key=idem_key,
     )
-    await _gravar_alteracao(session, alteracao, evento="incluir", numero=numero)
+    await _conferir_valores(
+        session, alteracao, depois, antes, acao="Produto tirado", rotulo="Tirar", sku=r.codigo
+    )
+    await _gravar_alteracao(session, alteracao, evento="tirar", numero=numero)
     logger.info(
-        "pedido_alteracao_produto_incluido",
+        "pedido_alteracao_produto_tirado",
         numero=numero,
-        sku=sku_novo,
+        sku=r.codigo,
+        recebe=r.codigo_recebe,
         usuario=str(usuario_id) if usuario_id else None,
         alteracao=int(alteracao.id),
+        sem_put=antes is None,
     )
-    await _depois_da_inclusao(session, numero, sku_novo, usuario_id)
     return alteracao, True
 
 
@@ -1911,6 +2152,26 @@ async def tirar_produto(
     if cliente is None:
         raise AlteracaoRecusada("indisponivel")
     order = await _ler_pedido_ao_vivo(session, cliente, p)
+    contexto = {
+        "pedido": pedido,
+        "idem_key": idem_key,
+        "usuario_id": usuario_id,
+        "usuario_nome": usuario_nome,
+    }
+    if _linha_viva(order, sku) is None:
+        # O pedido já está sem o código e o espelho ainda tem o de antes. Se é o Tirar feito (o PUT
+        # de um `incerto` valeu: o valor está no `sku_recebe`) e nenhuma alteração o gravou,
+        # registra agora, SEM PUT, no nome de quem clicou. Senão, recusa.
+        feita = None
+        if not await _ja_registrada(session, numero, TIPO_PRODUTO_REMOVIDO, sku):
+            feita = retirada_feita(
+                await _itens_do_espelho(session, p), order, sku=sku, sku_recebe=sku_recebe
+            )
+        if feita is None:
+            raise AlteracaoRecusada("item_nao_encontrado")
+        logger.info("pedido_alteracao_registrada_sem_put", numero=numero, tipo="tirar")
+        nome = await _nome_no_cadastro(session, feita.codigo) or feita.nome
+        return await _concluir_retirada(session, p, order, feita, antes=None, nome=nome, **contexto)
     body, r = corpo_para_tirar(order, sku=sku, sku_recebe=sku_recebe)
     nome = await _nome_no_cadastro(session, r.codigo) or r.nome
 
@@ -1924,42 +2185,5 @@ async def tirar_produto(
     def _estado(o: Mapping[str, Any]) -> str:
         return "antigo" if _linha_viva(o, r.codigo) is not None else "novo"
 
-    await _um_put(cliente, p, body, _estado, evento="tirar")
-
-    try:
-        async with session.begin_nested():
-            await _espelhar_retirada(session, p, r)
-    except Exception as e:  # noqa: BLE001
-        logger.warning("pedido_alteracao_espelho_falhou", numero=numero, err=type(e).__name__)
-    alteracao = PedidoAlteracao(
-        numero=numero,
-        bling_id=int(p.bling_id),
-        quando=_agora(),
-        usuario_id=usuario_id,
-        usuario_nome=usuario_nome,
-        tipo=TIPO_PRODUTO_REMOVIDO,
-        texto=texto_produto_removido(nome, r.codigo, r.quantidade, r.valor, r.codigo_recebe),
-        sku_antes=r.codigo,
-        nome_antes=nome,
-        dados={
-            "pedido": pedido,
-            "quantidade": r.quantidade,
-            "valor": float(r.valor),
-            "sku_recebe": r.codigo_recebe,
-            "recebe_unitario": float(r.unitario),
-            "recebe_quantidade": r.quantidade_recebe,
-            "recebe_linha_nova": r.quantidade_extra,
-            "situacao": troca._id_situacao(order),
-        },
-        idem_key=idem_key,
-    )
-    await _gravar_alteracao(session, alteracao, evento="tirar", numero=numero)
-    logger.info(
-        "pedido_alteracao_produto_tirado",
-        numero=numero,
-        sku=r.codigo,
-        recebe=r.codigo_recebe,
-        usuario=str(usuario_id) if usuario_id else None,
-        alteracao=int(alteracao.id),
-    )
-    return alteracao, True
+    depois = await _um_put(cliente, p, body, _estado, evento="tirar")
+    return await _concluir_retirada(session, p, depois, r, antes=order, nome=nome, **contexto)
