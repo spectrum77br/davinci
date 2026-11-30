@@ -2256,3 +2256,217 @@ async def test_trava_ml_loja_sem_excecao_nao_barra(
     assert summary["restricao_ml"] == 0
     assert fake.chamadas == []
     assert fake.puts == []
+
+
+# ─── CEP da loja × CEP do Bling (dono, 30/11/2026 — pedido 311099) ─────────
+#
+# O cliente mudou o endereço na Shopee depois da compra; o Bling ficou com o
+# CEP antigo e a NF sairia com ele. O shipment check grava o CEP da entrega
+# que a loja diz (`pedido_cep_loja`); aqui, a NF automática: CEP da loja
+# CONHECIDO e diferente do Bling = não enfileira + aviso no sino (um por
+# pedido e par de CEPs); igual ou desconhecido = enfileira; corrigido no Bling
+# = enfileira na passada seguinte.
+
+
+async def _seed_311099(
+    db: AsyncSession, admin: User, *, cep_bling: str = "02730020", cep_loja: str | None = "02849020"
+) -> None:
+    from app.models import PedidoCepLoja
+
+    await _seed_loja(
+        db, admin, plataforma="shopee", bling_store_id="205925313", account_name="barbosa"
+    )
+    await _seed_pedido(db, numero="311099", loja="205925313", sku="a1", bling_id=27544911874)
+    await db.flush()
+    await db.execute(
+        BlingOrder.__table__.update()
+        .where(BlingOrder.numero == "311099")
+        .values(
+            numeroloja="261129H3YNSY25",
+            cep_destino=cep_bling,
+            # O shipment check já leu (prazo gravado na mesma transação do CEP).
+            marketplace_ship_deadline=datetime.now(UTC) + timedelta(days=1),
+        )
+    )
+    if cep_loja is not None:
+        db.add(PedidoCepLoja(bling_id=27544911874, numero="311099", cep=cep_loja))
+    db.add(Product(user_id=admin.id, sku="a1", name="A1", stock=3))
+    await db.commit()
+
+
+async def _alertas_cep(db: AsyncSession) -> list:
+    from app.models import Alert
+
+    db.expire_all()
+    return [
+        a
+        for a in (await db.execute(select(Alert))).scalars().all()
+        if (a.payload or {}).get("origem") == "nf_cep_loja"
+    ]
+
+
+async def _na_fila(db: AsyncSession) -> list[str]:
+    db.expire_all()
+    cmds = (await db.execute(select(NfCommand))).scalars().all()
+    return sorted(n for c in cmds for n in c.numeros)
+
+
+@pytest.mark.asyncio
+async def test_sweep_segura_o_cep_diferente_e_solta_quando_o_bling_bate(
+    db: AsyncSession, admin: User
+):
+    await _seed_311099(db, admin)
+
+    summary = await run_auto_enfileirar_nf()
+    assert summary["candidatos"] == 1
+    assert summary["segurados_cep"] == 1
+    assert summary["avisos_cep"] == 1
+    assert summary["enfileirados"] == 0
+    assert await _na_fila(db) == []
+    # Sem marca: nem 'erro', nem tentativa única gasta — volta sozinho.
+    fats = (await db.execute(select(NfFaturamento.pedido_bling))).scalars().all()
+    assert "311099" not in fats
+    alertas = await _alertas_cep(db)
+    assert len(alertas) == 1
+    assert alertas[0].message == (
+        "Pedido 311099 (barbosa · 261129H3YNSY25): o cliente mudou o endereço na loja — "
+        "CEP da entrega 02849-020 × CEP no Bling 02730-020. Atualize o endereço no Bling; "
+        "a nota sai sozinha quando os dois baterem."
+    )
+    assert alertas[0].payload["cep_loja"] == "02849020"
+    assert alertas[0].payload["cep_bling"] == "02730020"
+
+    # A passada seguinte: continua segurado, o aviso não repete (dedupe).
+    summary = await run_auto_enfileirar_nf()
+    assert summary["segurados_cep"] == 1
+    assert "avisos_cep" not in summary
+    assert len(await _alertas_cep(db)) == 1
+    assert await _na_fila(db) == []
+
+    # Alguém corrigiu o endereço no Bling e o espelho foi relido (com traço,
+    # como o Bling às vezes manda): a passada seguinte enfileira sozinha.
+    await db.execute(
+        BlingOrder.__table__.update()
+        .where(BlingOrder.numero == "311099")
+        .values(cep_destino="02849-020")
+    )
+    await db.commit()
+    summary = await run_auto_enfileirar_nf()
+    assert "segurados_cep" not in summary
+    assert summary["enfileirados"] == 1
+    assert await _na_fila(db) == ["311099"]
+
+
+@pytest.mark.asyncio
+async def test_sweep_cep_igual_ou_desconhecido_enfileira(db: AsyncSession, admin: User):
+    from app.models import PedidoCepLoja
+
+    # Igual (o Bling com traço, a loja sem) e desconhecido (a loja não deu o CEP).
+    await _seed_311099(db, admin, cep_bling="02849-020", cep_loja="02849020")
+    await _seed_loja(db, admin, plataforma="tiktok", bling_store_id="930002")
+    await _seed_pedido(db, numero="830002", loja="930002", sku="a2", bling_id=700002)
+    db.add(Product(user_id=admin.id, sku="a2", name="A2", stock=1))
+    await db.commit()
+    assert (await db.execute(select(PedidoCepLoja.numero))).scalars().all() == ["311099"]
+
+    summary = await run_auto_enfileirar_nf()
+    assert "segurados_cep" not in summary and "esperando_cep" not in summary
+    assert summary["enfileirados"] == 2
+    assert await _na_fila(db) == ["311099", "830002"]
+    assert await _alertas_cep(db) == []
+
+
+@pytest.mark.asyncio
+async def test_sweep_bling_sem_cep_nao_segura(db: AsyncSession, admin: User):
+    """Sem o CEP no Bling não há o que comparar: segue como antes."""
+    await _seed_311099(db, admin)
+    await db.execute(
+        BlingOrder.__table__.update().where(BlingOrder.numero == "311099").values(cep_destino=None)
+    )
+    await db.commit()
+    summary = await run_auto_enfileirar_nf()
+    assert "segurados_cep" not in summary
+    assert await _na_fila(db) == ["311099"]
+
+
+@pytest.mark.asyncio
+async def test_sweep_espera_a_leitura_do_cep_do_pedido_recem_chegado(
+    db: AsyncSession, admin: User, monkeypatch: pytest.MonkeyPatch
+):
+    """A corrida: o pedido Shopee que acabou de cair e o shipment check ainda
+    não leu (sem prazo e sem CEP) espera a leitura — mesmo com a espera do
+    Flex no robô de prioridade desligada (aqui só a de minutos ligada). Lido
+    (prazo e CEP gravados juntos), segue a regra do CEP."""
+    from app.models import PedidoCepLoja
+
+    monkeypatch.setattr(get_settings(), "flex_pedido_no_sp", False)
+    monkeypatch.setattr(get_settings(), "flex_espera_envio_min", 10)
+    await _seed_311099(db, admin, cep_loja=None)
+    await db.execute(
+        BlingOrder.__table__.update()
+        .where(BlingOrder.numero == "311099")
+        .values(marketplace_ship_deadline=None)
+    )
+    await db.commit()
+
+    summary = await run_auto_enfileirar_nf()
+    assert summary["esperando_cep"] == 1
+    assert summary.get("adiados_prioridade", 0) == 0  # quem segurou foi o CEP
+    assert await _na_fila(db) == []
+    assert await _alertas_cep(db) == []
+
+    # O shipment check leu: prazo + CEP (diferente) na mesma transação.
+    await db.execute(
+        BlingOrder.__table__.update()
+        .where(BlingOrder.numero == "311099")
+        .values(marketplace_ship_deadline=datetime.now(UTC) + timedelta(days=1))
+    )
+    db.add(PedidoCepLoja(bling_id=27544911874, numero="311099", cep="02849020"))
+    await db.commit()
+    summary = await run_auto_enfileirar_nf()
+    assert "esperando_cep" not in summary
+    assert summary["segurados_cep"] == 1
+    assert await _na_fila(db) == []
+
+    # Passou da espera sem leitura nenhuma (conta sem API): não segura.
+    await db.execute(delete(PedidoCepLoja))
+    await db.execute(
+        BlingOrder.__table__.update()
+        .where(BlingOrder.numero == "311099")
+        .values(
+            marketplace_ship_deadline=None,
+            created_at=datetime.now(UTC) - timedelta(minutes=30),
+        )
+    )
+    await db.commit()
+    summary = await run_auto_enfileirar_nf()
+    assert "esperando_cep" not in summary and "segurados_cep" not in summary
+    assert await _na_fila(db) == ["311099"]
+
+
+@pytest.mark.asyncio
+async def test_sweep_cep_chave_de_emergencia_desliga(
+    db: AsyncSession, admin: User, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setattr(get_settings(), "nf_segurar_cep_loja", False)
+    await _seed_311099(db, admin)
+    summary = await run_auto_enfileirar_nf()
+    assert "segurados_cep" not in summary
+    assert await _na_fila(db) == ["311099"]
+
+
+@pytest.mark.asyncio
+async def test_sweep_cep_conferencia_quebrada_nao_trava_a_nf(
+    db: AsyncSession, admin: User, monkeypatch: pytest.MonkeyPatch
+):
+    """Falha ao conferir o CEP = como antes (não segura), nunca trava a NF."""
+    from app.services import cep_loja
+
+    async def _quebra(*a, **k):
+        raise RuntimeError("conferência do CEP quebrou")
+
+    monkeypatch.setattr(cep_loja, "conferir_nf", _quebra)
+    await _seed_311099(db, admin)
+    summary = await run_auto_enfileirar_nf()
+    assert summary["enfileirados"] == 1
+    assert await _na_fila(db) == ["311099"]

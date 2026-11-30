@@ -38,6 +38,12 @@ componentes; a peça fica com os pedidos mais ANTIGOS — FIFO, ver
                    volta da varredura de hora em hora, que traz o pedido cujo
                    webhook se perdeu; vencido, decide a regra do físico (com
                    kit sem composição, a do virtual) e fica o warning;
+  - CEP da loja  → pedido ML/Shopee cujo CEP da entrega (o que a loja diz,
+                   lido pelo shipment check) é diferente do CEP do Bling NÃO
+                   entra na fila, sem marca nenhuma: aviso no sino (um por
+                   pedido e par de CEPs) e, corrigido o endereço no Bling, a
+                   passada seguinte enfileira sozinha (services/cep_loja;
+                   chave NF_SEGURAR_CEP_LOJA);
   - adiados      → não ocupam as vagas do tick: o `_candidatos` pula por 5 min
                    quem foi adiado (marca no Redis) e os mais novos entram;
   - com estoque  → gera a planilha por faturador e cria os NfCommand de
@@ -86,7 +92,7 @@ from app.models import (
     StoreInfo,
 )
 from app.redis_client import redis
-from app.services import nf_emissao_gerar, threema, threema_envios
+from app.services import cep_loja, nf_emissao_gerar, threema, threema_envios
 from app.services.advisory_lock import SYNC_NAMESPACE
 from app.services.prioridade_estoque import aplicar_prioridade_estoque
 from app.services.sku_tags import classify_sku_tag
@@ -471,6 +477,45 @@ async def run_auto_enfileirar_nf() -> dict:
                     adiados_prio = adiados - set(prio.get("adiados_envio") or [])
             except Exception:  # noqa: BLE001
                 logger.exception("nf_auto_enfileirar_prioridade_falhou")
+
+        # 1d) CEP da loja × CEP do Bling (dono, 30/11/2026 — pedido 311099: o
+        #     cliente mudou o endereço na Shopee depois da compra, o Bling
+        #     ficou com o CEP antigo e a NF sairia com ele). Pedido cujo CEP
+        #     da entrega (lido pelo shipment check) é CONHECIDO e diferente do
+        #     Bling não entra na fila: sem marca (nem 'erro', nem 83955) — a
+        #     passada seguinte confere de novo e, com o Bling corrigido,
+        #     enfileira sozinha. Um aviso no sino por pedido (dedupe). O
+        #     ML/Shopee recém-chegado que o shipment check ainda não leu (sem
+        #     prazo e sem CEP) espera a leitura, como o tipo de envio do Flex
+        #     (quem a prioridade já adiou acima nem chega aqui).
+        #     CEP desconhecido passa, como antes. Falha aqui nunca trava a NF.
+        if numeros and getattr(get_settings(), "nf_segurar_cep_loja", True):
+            conf_cep = None
+            try:
+                async with session.begin_nested():
+                    conf_cep = await cep_loja.conferir_nf(session, numeros, datetime.now(UTC))
+            except Exception:  # noqa: BLE001
+                logger.exception("nf_auto_enfileirar_cep_loja_falhou")
+            if conf_cep is not None:
+                if conf_cep.segurados:
+                    # Só os números no log — os CEPs ficam no aviso.
+                    summary["segurados_cep"] = len(conf_cep.segurados)
+                    logger.info(
+                        "nf_auto_enfileirar_cep_diferente",
+                        pedidos=sorted(conf_cep.segurados),
+                    )
+                    avisados = await cep_loja.avisar_segurados(
+                        session, conf_cep.segurados.values()
+                    )
+                    if avisados:
+                        summary["avisos_cep"] = avisados
+                if conf_cep.esperando:
+                    summary["esperando_cep"] = len(conf_cep.esperando)
+                    logger.info(
+                        "nf_auto_enfileirar_esperando_cep", pedidos=sorted(conf_cep.esperando)
+                    )
+                fora = set(conf_cep.segurados) | conf_cep.esperando
+                numeros = [n for n in numeros if n not in fora]
 
         # 1) Estoque primeiro: saldo virtual negativo → Aguardando Cancelamento
         #    SÓ pros mais novos que estouram o saldo (FIFO: o antigo já tem a

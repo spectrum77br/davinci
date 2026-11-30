@@ -1050,6 +1050,14 @@ class Settings(BaseSettings):
     # Eduardo.
     nf_auto_temu: bool = True
 
+    # NF automática segura o pedido cujo CEP da ENTREGA (o que a loja ML/Shopee
+    # diz, lido pelo shipment check — services/cep_loja) é diferente do CEP do
+    # Bling (dono, 30/11/2026, pedido 311099: o cliente mudou o endereço na
+    # loja e a NF sairia com o endereço velho). LIGADA por padrão — é chave de
+    # emergência: NF_SEGURAR_CEP_LOJA=false volta ao de antes (a NF não olha o
+    # CEP da loja). A leitura do CEP continua de qualquer jeito.
+    nf_segurar_cep_loja: bool = True
+
     # Conferência de estoque nos marketplaces (ML e Shopee): compara o que o
     # anúncio mostra com o que o DaVinci acha que devia mostrar. Ficou QUEBRADA
     # desde que nasceu (ImportError) — 12 rodadas por dia sem tocar em nada.
