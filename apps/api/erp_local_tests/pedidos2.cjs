@@ -20,7 +20,7 @@ afterEach(()=>{for(const dom of doms)dom.window.close();doms.clear();});
 const settle=async(n=8)=>{for(let i=0;i<n;i++)await new Promise(r=>setImmediate(r));};
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
 
-const {VORTAN,FORPAPER,MARQUEZINI,ALTERACAO,fake}=require('./pedidos2_dubles.cjs');
+const {VORTAN,FORPAPER,MARQUEZINI,ALTERACAO,NOITE,fake}=require('./pedidos2_dubles.cjs');
 
 async function setup(opts={}){
  const address=opts.address||'http://127.0.0.1:8765/erp?embed=1#orders/store';
@@ -99,6 +99,18 @@ test('M-176: Pedidos 2 opens on the new bar with Situação (1) and 197 pedidos;
  // Busca sem nada achado.
  const box=d.querySelector('#pv-bar [name=query]');box.value='nada';d.getElementById('pv-bar').dispatchEvent(new e.w.Event('submit',{bubbles:true,cancelable:true}));await settle();
  assert.equal(d.querySelector('tr.pv-vazio').textContent,'Nenhum pedido com estes filtros.');assert.equal(d.querySelector('.pv-pager span').textContent,'0–0 de 0');
+});
+
+test('M-176: Data is the day of the sale in Brasília, as the server sends it (the Data filter and the Excel use the same) — a sale at 22:30 is not the next day',async()=>{
+ const e=await setup(),d=e.d;
+ e.f.vendas.push(JSON.parse(JSON.stringify(NOITE)));d.querySelector('[data-pv-refresh]').click();await settle();
+ assert.equal(NOITE.created_at,'2026-11-29T01:30:00+00:00','01:30 de 29/11 em UTC = 22:30 de 28/11 aqui');
+ assert.equal(e.cell('261129NOITE','Data').textContent,'28/11/2026');
+ assert.equal(e.cell('261130KQCTTCRB','Data').textContent,'29/11/2026');
+ // O resumo do pedido mostra o mesmo dia.
+ e.cell('261129NOITE','Número').querySelector('[data-pv-resumo]').click();await settle();
+ const venda=[...e.panel().querySelectorAll('.pv-grupo')].find(g=>g.querySelector('h3').textContent==='Venda');
+ assert.match(venda.textContent,/Data\s*28\/11\/2026/);
 });
 
 test('M-176: the bar filters send the contract body (nothing or all checked = no filter), Contas has a search and groups by marketplace, Data has De/Até/Limpar, search waits 250 ms, pages of 50 keep the filters',async()=>{

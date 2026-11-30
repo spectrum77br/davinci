@@ -22,7 +22,9 @@ const pvNorm=t=>String(t??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').to
 const pvAZ=(a,b)=>String(a).localeCompare(String(b),'pt-BR');
 const pvDash='—';
 const pvMoney=v=>v===null||v===undefined||v===''||!Number.isFinite(Number(v))?pvDash:brl(v).replace(/^R\$\s*/,'');
-const pvDay=d=>d?String(d).slice(0,10).split('-').reverse().join('/'):pvDash;
+// O dia da venda em Brasília (dd/mm/aaaa), como o servidor o manda (`data`): o mesmo do filtro Data e
+// do Excel. O created_at vem em UTC (a venda das 22:30 daqui já é o dia seguinte lá): não se corta ele.
+const pvDay=s=>s?.data||pvDash;
 const pvTip=t=>t?` title="${esc(t)}"`:'';
 // Recusa do ERP: o "modo consulta" sem o texto do modo (que cita quem manda hoje).
 function pvReplyText(d,fallback){
@@ -376,7 +378,7 @@ const pvLabel={aguardando:'Aguardando',disponivel:'Disponível'};
 function pvCell(c,s,key){
  const copied=!!s.source;
  switch(c.key){
-  case 'data':return `<td>${esc(pvDay(s.created_at))}</td>`;
+  case 'data':return `<td>${esc(pvDay(s))}</td>`;
   case 'cliente':{
    const buyer=s.buyer?esc(s.buyer):pvDash;
    if(copied)return `<td${pvTip(s.buyer)}>${buyer}</td>`;

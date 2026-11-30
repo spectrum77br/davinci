@@ -569,6 +569,9 @@ def _finish(row, src, lines, sale=None):
         words += f_words
     row["_skus"], row["_cats"], row["_tags"] = skus, cats, tags
     row["_day"] = _day(row["created_at"])
+    # The day the screen shows (dd/mm/aaaa): Brasília's, the one the Data filter and the Excel use
+    # (the stores send the moment in UTC: a sale at 22:30 here is the next day there).
+    row["data"] = "/".join(reversed(row["_day"].split("-"))) if row["_day"] else ""
     row["_text"] = "\x00".join(
         [
             *(

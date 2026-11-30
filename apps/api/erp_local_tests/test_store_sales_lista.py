@@ -499,6 +499,23 @@ def test_each_sale_brings_cep_items_kit_parts_tag_label_and_tracking(base):
     assert two["etiqueta"] == "disponivel"
 
 
+def test_each_sale_brings_its_day_in_brasilia_like_the_filter_and_the_excel(base):
+    """The stores send the moment in UTC: the day the screen shows is the day of Brasília, the same
+    the Data filter and the Excel use (`data`, dd/mm/aaaa) — 01:30 UTC of the 30th is the 29th."""
+    reply = lista(base)
+    assert [(s["number"], s["created_at"], s["data"]) for s in reply["items"]] == [
+        ("V2", "2026-11-30T01:30:00+00:00", "29/11/2026"),
+        ("261130KQCTTCRB", "2026-11-29T19:00:00+00:00", "29/11/2026"),
+        ("2000016301250687", "2026-11-27T13:00:00+00:00", "27/11/2026"),
+        ("V3", "2026-11-20T10:00:00+00:00", "20/11/2026"),
+    ]
+    assert numbers(lista(base, {"data_de": "2026-11-29", "data_ate": "2026-11-29"})) == [
+        "V2",
+        "261130KQCTTCRB",
+    ]
+    assert numbers(lista(base, {"data_de": "2026-11-30"})) == []
+
+
 def test_kit_parts_multiply_the_quantity(erp):
     catalog(erp)
     with erp.connection() as db:
@@ -668,6 +685,7 @@ def test_copies_have_team_by_the_account_linked_to_the_store_code(erp):
     catalog(erp)
     (copy,) = lista(erp, {"equipes": ["3"]})["items"]
     assert copy["source"] == "bling_copy" and copy["equipe"] == "3"
+    assert copy["data"] == "09/11/2026"
     assert copy["plataforma"] == "Temu" and copy["status_nome"] == ""
     assert copy["itens"][0]["nome"] == "Fone Bluetooth A001" and copy["itens"][0]["tag"] == ".pi"
     assert copy["etiqueta"] == "aguardando"
