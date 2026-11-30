@@ -10,8 +10,9 @@ O QUE PODE:
 - Aguardando Cancelamento fica FORA da lista (regra do dono: só ele muda para ela);
 - a situação de agora é LIDA NA HORA no sistema de pedidos (o espelho pode estar atrasado): se
   mudou desde que a tela abriu, recusa e a tela recarrega;
-- não com a nota em emissão agora, nem com troca de produto do Atendimento aberta (ela mesma
-  move a situação);
+- não com a nota em emissão agora (a linha da nota em "processando" mexida nos últimos 30 min:
+  parada há mais tempo é linha esquecida, não emissão), nem com troca de produto do Atendimento
+  aberta (ela mesma move a situação);
 - quem pode é quem pode alterar o produto (a mesma régua do M-180).
 
 UM PATCH, nunca repetido. Recusa do sistema de pedidos = nada mudou, com o motivo dele na frase.
@@ -25,6 +26,7 @@ NADA DISTO FOI USADO NUM PEDIDO DE VERDADE (30/11/2026): os testes usam um falso
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -47,6 +49,10 @@ logger = structlog.get_logger()
 # Só o dono muda para estas (não entram na lista nem passam na rota).
 SO_O_DONO = frozenset({SITUACAO_AGUARDANDO_CANCELAMENTO})
 TAM_OBSERVACAO = 500
+# A nota "processando" só segura a troca enquanto é recente. Em produção (30/11/2026) havia 5
+# linhas paradas em "processando" há mais de 40 dias, de pedidos já entregues: sem este teto eles
+# nunca mais mudariam de situação por aqui.
+EMISSAO_RECENTE = timedelta(minutes=30)
 ORIGEM_AUDITORIA = "pedidos2"
 
 TEXTOS: dict[str, str] = {
@@ -111,10 +117,21 @@ async def destinos_de(session: AsyncSession, de: int | None) -> list[dict[str, A
 
 
 async def _nota_em_emissao(session: AsyncSession, numero: str) -> bool:
-    status = await session.scalar(
-        select(NfFaturamento.status_faturamento).where(NfFaturamento.pedido_bling == numero)
-    )
-    return (status or "").strip().lower() == "processando"
+    linha = (
+        await session.execute(
+            select(NfFaturamento.status_faturamento, NfFaturamento.updated_at).where(
+                NfFaturamento.pedido_bling == numero
+            )
+        )
+    ).first()
+    if linha is None or (linha[0] or "").strip().lower() != "processando":
+        return False
+    mexida = linha[1]
+    if mexida is None:
+        return True
+    if mexida.tzinfo is None:
+        mexida = mexida.replace(tzinfo=UTC)
+    return datetime.now(UTC) - mexida <= EMISSAO_RECENTE
 
 
 async def _motivo(
