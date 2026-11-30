@@ -158,12 +158,13 @@ REQUIRED = {
     "CEP",
 }
 REQUIRED_ORDERS = {"SKU (Armazém)", "Quantidade de Produtos", "Valor do Pedido"}
+# When something happened to the order. "Horário da Retirada" is not one: UpSeller fills it with
+# the ship-by time ("Prazo de Envio", same value on all 5 Shein orders of 30/11/2026), days ahead.
 TIMES = (
     "Hora do Pedido",
     "Hora do Pagamento",
     "Horário de Saída",
     "Hora de Envio",
-    "Horário da Retirada",
 )
 # Words that open a complement ("apto 12", "bl 3", "qd 4 lt 9", "casa", "fundos"). District words
 # (jardim, vila, conjunto, residencial…) are not here: in Brazil they name the district.
@@ -1106,9 +1107,9 @@ def import_sheet(erp, content, platform, filtro="", now=None):
                     continue
                 last = datetime.fromisoformat(previous[0])
                 changed = datetime.fromisoformat(read["updated_at"])
+                # After the previous one even when that was dated ahead (the ship-by time taken
+                # for a change until 30/11/2026); the reading itself stays dated now (validate).
                 read["updated_at"] = max(changed, last + timedelta(seconds=1)).isoformat()
-                if datetime.fromisoformat(read["updated_at"]) > moment:
-                    moment = datetime.fromisoformat(read["updated_at"])
                 summary["atualizados"] += 1
             else:
                 summary["novos"] += 1

@@ -579,6 +579,49 @@ def test_a_pickup_scheduled_ahead_never_dates_the_reading_in_the_future(erp):
     assert newest <= datetime.now(UTC)
 
 
+def test_an_order_saved_dated_ahead_still_takes_its_update(erp):
+    """Shein 30/11/2026: an order saved on 27/11 dated 02/12 (the ship-by time taken for a change)
+    turned every later sheet away. The update comes after it; the reading is dated now."""
+    from datetime import UTC, datetime, timedelta
+
+    from app.erp_local import native_orders
+
+    service_loop.adopt_bling_copy_stores(erp)
+    now = datetime.now(UTC).replace(microsecond=0)
+    ahead = now + timedelta(days=2)
+    order = upseller_import._order_read(PO, [sale()], now)
+    order["updated_at"] = ahead.isoformat()
+    native_orders.import_read(
+        erp,
+        {
+            "version": 1,
+            "source": upseller_import.SOURCE,
+            "read_only": "on",
+            "no_token_refresh": True,
+            "external_business_writes": False,
+            "captured_at": now.isoformat(),
+            "limit_per_account": upseller_import.LIMIT,
+            "accounts": [
+                {
+                    "integration_id": "205925390",
+                    "platform": "temu",
+                    "checked_at": now.isoformat(),
+                    "date_from": order["created_at"],
+                    "date_to": now.isoformat(),
+                    "state": "read_ok",
+                    "orders": [order],
+                    "has_more": False,
+                }
+            ],
+        },
+    )
+    got = upseller_import.import_sheet(erp, sheet([sale(state="Enviado")]), "temu")
+    assert got["atualizados"] == 1
+    newest = max(observations(erp), key=lambda o: o[2]["updated_at"])[2]
+    assert newest["upseller_status"] == "Enviado"
+    assert datetime.fromisoformat(newest["updated_at"]) > ahead
+
+
 def test_a_refused_order_says_where_it_failed_and_nothing_else():
     from datetime import UTC, datetime
 
