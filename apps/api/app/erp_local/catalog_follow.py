@@ -81,7 +81,7 @@ def _status(erp, db, key, p):
         raise ERPError("catalog_follow", "Situação do Bling não reconhecida.")
     if bling_mirror.switched(db):
         raise ERPError(
-            "catalog_follow_stopped", "Há loja trocada para o ERP; o cadastro é do ERP.", 409
+            "catalog_follow_stopped", "Há conta trocada para o ERP; o cadastro é do ERP.", 409
         )
     sku = erp.product(db, p["sku"])["sku"]
     row = db.execute("SELECT data FROM catalog_origin WHERE sku=?", (sku,)).fetchone()
@@ -108,7 +108,7 @@ def _name(erp, db, p):
         raise ERPError("catalog_follow", "Nome do Bling não reconhecido.")
     if bling_mirror.switched(db):
         raise ERPError(
-            "catalog_follow_stopped", "Há loja trocada para o ERP; o cadastro é do ERP.", 409
+            "catalog_follow_stopped", "Há conta trocada para o ERP; o cadastro é do ERP.", 409
         )
     sku = erp.product(db, p["sku"])["sku"]
     name = text(p["name"], "nome", 300)
@@ -132,7 +132,7 @@ def _cost(erp, db, p):
         raise ERPError("catalog_follow", "Custo do Bling não reconhecido.")
     if bling_mirror.switched(db):
         raise ERPError(
-            "catalog_follow_stopped", "Há loja trocada para o ERP; o cadastro é do ERP.", 409
+            "catalog_follow_stopped", "Há conta trocada para o ERP; o cadastro é do ERP.", 409
         )
     sku = erp.product(db, p["sku"])["sku"]
     cost = _decimal(p["cost_price"])
@@ -198,7 +198,7 @@ def _rename(db, p):
         raise ERPError("catalog_follow", "Troca de código não reconhecida.")
     if bling_mirror.switched(db):
         raise ERPError(
-            "catalog_follow_stopped", "Há loja trocada para o ERP; o cadastro é do ERP.", 409
+            "catalog_follow_stopped", "Há conta trocada para o ERP; o cadastro é do ERP.", 409
         )
     old, new = text(p["from"], "código antigo"), text(p["to"], "código novo")
     origin = db.execute("SELECT data FROM catalog_origin WHERE sku=?", (old,)).fetchone()

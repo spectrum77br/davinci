@@ -308,7 +308,7 @@ def apply(erp, db, payload):
             (account["platform"], account["integration_id"]),
         ).fetchone():
             raise ERPError(
-                "native_store_review", "A conta precisa constar no registro próprio de lojas.", 409
+                "native_store_review", "A conta precisa constar no registro próprio de contas.", 409
             )
     digest = hashlib.sha256(dumps(read).encode()).hexdigest()
     db.execute(

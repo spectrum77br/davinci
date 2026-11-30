@@ -32,12 +32,12 @@ def _guess(orders):
     """What a Bling store DaVinci does not know is, from the numbers its sales carry."""
     numbers = [o["store_number"] for o in orders]
     if not any(numbers):
-        return "pedidos digitados no Bling (sem número de loja)"
+        return "pedidos digitados no Bling (sem número no marketplace)"
     if all(n.startswith("PO-") for n in numbers if n):
         return "Temu"
     if all(n.startswith("GSH") for n in numbers if n):
         return "Shein"
-    return "loja sem cadastro no DaVinci"
+    return "conta sem cadastro no DaVinci"
 
 
 def _account_by_number(db, sales):

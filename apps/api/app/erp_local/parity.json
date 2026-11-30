@@ -29,7 +29,7 @@
       "module": "Estoque: entrada, saída e balanço",
       "behavior": "E acrescenta, S retira e B ajusta pela diferença até o saldo informado.",
       "status": "tested_local",
-      "remaining": "Abertura de 05/11 confere com o Bling em 718 de 718 produtos simples. Desde 09/11 o servidor guarda de hora em hora o disponível do Bling e grava por dia a conferência com o que as vendas lidas explicam, por família (conferencia-estoque). Até a troca o saldo do ERP não acompanha as vendas: o Bling é o dono. Prioridade automática com pedidos reais, lotes/séries, segregação por empresa e reservas de pedidos fora das lojas lidas (malas b005.8/b021.8) ainda pendentes.",
+      "remaining": "Abertura de 05/11 confere com o Bling em 718 de 718 produtos simples. Desde 09/11 o servidor guarda de hora em hora o disponível do Bling e grava por dia a conferência com o que as vendas lidas explicam, por família (conferencia-estoque). Até a troca o saldo do ERP não acompanha as vendas: o Bling é o dono. Prioridade automática com pedidos reais, lotes/séries, segregação por empresa e reservas de pedidos fora das contas lidas (malas b005.8/b021.8) ainda pendentes.",
       "assets": [
         {
           "path": "output/bling-validacao-2026-11-05/assets/templates/form.estoque-1793218339.js",
@@ -89,10 +89,10 @@
     },
     {
       "id": "store_events",
-      "module": "Pedidos e situações por loja",
-      "behavior": "Preservar a identificação por loja e a configuração de situação; os mapeamentos não são universais.",
+      "module": "Pedidos e situações por conta",
+      "behavior": "Preservar a identificação por conta e a configuração de situação; os mapeamentos não são universais.",
       "status": "partial",
-      "remaining": "Recepção contínua ligada no servidor (erp_worker) desde 09/11, lendo as 52 contas a cada 5 minutos; conferência diária com o Bling. Situação compatível (relógio do Bling) feita na lista. Falta a troca de autoridade por loja: até lá o Bling continua mudando as situações.",
+      "remaining": "Recepção contínua ligada no servidor (erp_worker) desde 09/11, lendo as 52 contas a cada 5 minutos; conferência diária com o Bling. Situação compatível (relógio do Bling) feita na lista. Falta a troca de autoridade por conta: até lá o Bling continua mudando as situações.",
       "assets": [],
       "tests": [
         "apps/api/erp_local_tests/test_channels.py",
@@ -105,7 +105,7 @@
     {
       "id": "publication",
       "module": "Estoque nos anúncios",
-      "behavior": "O disponível deve refletir as peças compartilhadas e respeitar a configuração de publicação de cada loja.",
+      "behavior": "O disponível deve refletir as peças compartilhadas e respeitar a configuração de publicação de cada conta.",
       "status": "partial",
       "remaining": "Há prévias locais e substituição de prévias antigas, sem envio. Leitura de identidade/catálogo não comprova permissão de publicação. Políticas por canal, confirmação do estoque remoto, preço e troca de autoridade ainda pendentes.",
       "assets": [
@@ -144,7 +144,7 @@
       "module": "Logística e etiquetas",
       "behavior": "Conferência, volumes, objetos, remessas, documentos e rastreio são etapas distintas. O checkout pode registrar início de separação já na primeira leitura; finalizar pode acionar automações fiscais e logísticas.",
       "status": "partial",
-      "remaining": "Conferência, volumes, remessas próprias e rastreio com testes locais. Objetos de postagem das lojas com etiqueta, rastreio e situação vinda da loja; envio do Mercado Livre lido do próprio envio desde 09/11 (o pedido fica pago depois de enviado). Gerar envio na loja pelo ERP, frete, Amazon/Magalu/Carrefour, coleta/reversa e homologação por conta ainda pendentes.",
+      "remaining": "Conferência, volumes, remessas próprias e rastreio com testes locais. Objetos de postagem das contas com etiqueta, rastreio e situação vinda da conta; envio do Mercado Livre lido do próprio envio desde 09/11 (o pedido fica pago depois de enviado). Gerar envio na conta pelo ERP, frete, Amazon/Magalu/Carrefour, coleta/reversa e homologação por conta ainda pendentes.",
       "assets": [
         {
           "path": "output/bling-validacao-2026-11-05/assets/libs/api/v3/logisticas.api-1793218339.js",
@@ -245,7 +245,7 @@
       "module": "Edição de produtos e identificadores",
       "behavior": "Unidade, GTIN, situação, preços, características, descrições, DUN, tags, limites de estoque e tipo são dados distintos, versionados e com histórico; atualização cadastral não altera pedidos anteriores ou custo médio do estoque.",
       "status": "partial",
-      "remaining": "Cadastro, características observadas no Bling (condição, produção, validade, frete grátis, pesos líquido/bruto, dimensões com unidade, volumes, itens por caixa, departamento, DUN, descrições HTML com lista permitida, link, vídeo, observações, tags, categoria no formulário, mínimo/máximo/crossdocking) e serviço sem estoque testados e validados no Chrome em dados fictícios. conversão geral de formato, controle por lote, grupos de tags, painel de validação por loja e migração integral dos metadados reais pendentes. Valor ausente segue desconhecido; não vira zero nem padrão. Variações: não usadas no Bling (0 produtos com variação em 09/11; 893 simples e 1.700 kits ativos).",
+      "remaining": "Cadastro, características observadas no Bling (condição, produção, validade, frete grátis, pesos líquido/bruto, dimensões com unidade, volumes, itens por caixa, departamento, DUN, descrições HTML com lista permitida, link, vídeo, observações, tags, categoria no formulário, mínimo/máximo/crossdocking) e serviço sem estoque testados e validados no Chrome em dados fictícios. conversão geral de formato, controle por lote, grupos de tags, painel de validação por conta e migração integral dos metadados reais pendentes. Valor ausente segue desconhecido; não vira zero nem padrão. Variações: não usadas no Bling (0 produtos com variação em 09/11; 893 simples e 1.700 kits ativos).",
       "assets": [],
       "tests": [
         "apps/api/erp_local_tests/test_product_details.py",
@@ -346,7 +346,7 @@
       "module": "Depósitos e quarentena",
       "behavior": "Desconsiderar saldo altera o somatório geral; quarentena própria bloqueia novas vendas e prévias sem apagar o saldo físico.",
       "status": "partial",
-      "remaining": "Cadastro/edição, padrão, inativação, exclusão do total e quarentena testados. Vínculos operacionais por empresa/loja e conciliação histórica pendentes.",
+      "remaining": "Cadastro/edição, padrão, inativação, exclusão do total e quarentena testados. Vínculos operacionais por empresa/conta e conciliação histórica pendentes.",
       "assets": [
         {
           "path": "output/bling-estoque-producao-2026-11-05/assets/form.depositos-1793218339.js",
@@ -427,7 +427,7 @@
       "module": "Frente de caixa e checkout",
       "behavior": "Digitação e finalização são etapas distintas. Itens, cliente, parcelas, caixa e troco compõem o checkout; fiscal e pagamentos integrados têm conectores próprios.",
       "status": "not_used",
-      "remaining": "Conferido no Bling em 09/11/2026 (só leitura): frente de caixa vazia e 0 NFC-e. A venda presencial (12 pedidos em 30 dias) entra como pedido da loja \"Venda Presencial\". NFC-e só se a operação passar a usar.",
+      "remaining": "Conferido no Bling em 09/11/2026 (só leitura): frente de caixa vazia e 0 NFC-e. A venda presencial (12 pedidos em 30 dias) entra como pedido da conta \"Venda Presencial\". NFC-e só se a operação passar a usar.",
       "assets": [
         {
           "path": "output/bling-pdv-caixa-2026-11-05/assets/form.frente.caixa.js",
@@ -471,10 +471,10 @@
     },
     {
       "id": "native_orders",
-      "module": "Pedidos nativos das lojas",
+      "module": "Pedidos nativos das contas",
       "behavior": "Observação direta, identidade por conta/anúncio e processamento operacional são etapas separadas. A leitura histórica não duplica reservas controladas pelo Bling.",
       "status": "partial",
-      "remaining": "Leitura contínua no servidor nas 52 contas do DaVinci (ML 21, Shopee 14, TikTok 8, Amazon 4, Magalu 3, Carrefour 2) desde 09/11, com conferência diária com o Bling. Fora disso, nos últimos 30 dias o Bling teve 43 pedidos da Temu (Barbosa, Eron, Jlas), 1 Shein e 1 AliExpress: a Temu precisa das credenciais das lojas no DaVinci; Shein e AliExpress podem ser lançados à mão.",
+      "remaining": "Leitura contínua no servidor nas 52 contas do DaVinci (ML 21, Shopee 14, TikTok 8, Amazon 4, Magalu 3, Carrefour 2) desde 09/11, com conferência diária com o Bling. Fora disso, nos últimos 30 dias o Bling teve 43 pedidos da Temu (Barbosa, Eron, Jlas), 1 Shein e 1 AliExpress: a Temu precisa das credenciais das contas no DaVinci; Shein e AliExpress podem ser lançados à mão.",
       "assets": [],
       "tests": [
         "apps/api/erp_local_tests/test_native_orders.py",
@@ -571,7 +571,7 @@
       "module": "API compatível com Bling v3 para o DaVinci",
       "behavior": "Os serviços do DaVinci mantêm o cliente Bling e trocam apenas o endereço base. Ids existentes continuam; toda gravação passa pelos comandos do ERP. Situação sem efeito de estoque é só rótulo; cancelamento libera reserva.",
       "status": "partial",
-      "remaining": "As 24 chamadas que o DaVinci faz ao Bling hoje (conferido no código de 09/11) têm rota no ERP, inclusive objetos logísticos, nota no pedido, saldos e a parcela com o total (usada na conferência do brinde). Os avisos ao DaVinci (pedido.alteracao e estoque.alteracao, assinados) já ficam numa fila. Falta só, na troca de cada loja: endereço e token do ERP no DaVinci e ligar o envio dos avisos.",
+      "remaining": "As 24 chamadas que o DaVinci faz ao Bling hoje (conferido no código de 09/11) têm rota no ERP, inclusive objetos logísticos, nota no pedido, saldos e a parcela com o total (usada na conferência do brinde). Os avisos ao DaVinci (pedido.alteracao e estoque.alteracao, assinados) já ficam numa fila. Falta só, na troca de cada conta: endereço e token do ERP no DaVinci e ligar o envio dos avisos.",
       "assets": [
         {
           "path": "output/bling-rea-2026-11-05/bling-openapi.json",
@@ -591,7 +591,7 @@
       "module": "Prioridade de estoque e Flex",
       "behavior": "Pedido Flex sai do lote SP ou para uma pessoa; pedido com vários itens fica num lote quando um cobre tudo; senão vale a prioridade de cada item; sem saldo no alvo nada muda.",
       "status": "partial",
-      "remaining": "Regras do robô reproduzidas e testadas. Desde 09/11 o ERP lê a Tabela de Preços → Prioridade do DaVinci pela referência (mesma leitura do robô: listas com vírgula, conflitos descartados), mantém as regras iguais e aplica a escolha de lote na conferência diária com o Bling (com a guarda de saldo disponível). Falta o Flex vindo da loja e o pedido num estoque só na conferência; depende da atualização do erp_worker.",
+      "remaining": "Regras do robô reproduzidas e testadas. Desde 09/11 o ERP lê a Tabela de Preços → Prioridade do DaVinci pela referência (mesma leitura do robô: listas com vírgula, conflitos descartados), mantém as regras iguais e aplica a escolha de lote na conferência diária com o Bling (com a guarda de saldo disponível). Falta o Flex vindo da conta e o pedido num estoque só na conferência; depende da atualização do erp_worker.",
       "assets": [],
       "tests": [
         "apps/api/erp_local_tests/test_stock_priority.py"
@@ -599,10 +599,10 @@
     },
     {
       "id": "channel_labels",
-      "module": "Etiquetas emitidas pelas lojas",
+      "module": "Etiquetas emitidas pelas contas",
       "behavior": "Mercado Livre, Shopee e TikTok seguem a sequência documentada, fechados até ligar a chave do servidor. Canal sem conector recusa.",
       "status": "partial",
-      "remaining": "Etiquetas reais baixadas de Mercado Livre, Shopee e TikTok (só download, sem gerar envio), em lote num PDF só, e rastreio lido da loja; envio do ML lido do próprio envio. Amazon (365 pedidos em 30 dias): a etiqueta DBA vem num relatório com dados do comprador e depende do papel restrito no app da Amazon. Magalu (1 pedido em 30 dias) e Carrefour (0) ficam para depois. Gerar o envio pela loja só na troca.",
+      "remaining": "Etiquetas reais baixadas de Mercado Livre, Shopee e TikTok (só download, sem gerar envio), em lote num PDF só, e rastreio lido da conta; envio do ML lido do próprio envio. Amazon (365 pedidos em 30 dias): a etiqueta DBA vem num relatório com dados do comprador e depende do papel restrito no app da Amazon. Magalu (1 pedido em 30 dias) e Carrefour (0) ficam para depois. Gerar o envio pela conta só na troca.",
       "assets": [],
       "tests": [
         "apps/api/erp_local_tests/test_channel_labels.py"
@@ -622,9 +622,9 @@
     {
       "id": "recipient_capture",
       "module": "Comprador e destinatário no pedido",
-      "behavior": "Guarda comprador e destinatário enquanto a loja mostra; leitura mascarada nunca apaga uma completa; pedido sem comprador completo não vira pedido próprio.",
+      "behavior": "Guarda comprador e destinatário enquanto a conta mostra; leitura mascarada nunca apaga uma completa; pedido sem comprador completo não vira pedido próprio.",
       "status": "partial",
-      "remaining": "Compradores reais guardados no servidor: na conferência com o Bling, nome, documento e CEP iguais em 228 de 228 vendas do ML, 77 de 77 da Shopee e 83 de 84 do TikTok. Shopee liberada nas 14 lojas (declaração de dados pessoais). Magalu: o Bling não guarda CEP em 4 de 6; Amazon depende de papel restrito.",
+      "remaining": "Compradores reais guardados no servidor: na conferência com o Bling, nome, documento e CEP iguais em 228 de 228 vendas do ML, 77 de 77 da Shopee e 83 de 84 do TikTok. Shopee liberada nas 14 contas (declaração de dados pessoais). Magalu: o Bling não guarda CEP em 4 de 6; Amazon depende de papel restrito.",
       "assets": [],
       "tests": [
         "apps/api/erp_local_tests/test_recipient_capture.py",
@@ -636,7 +636,7 @@
       "module": "Usuários e perfis",
       "behavior": "Perfis por módulo atrás da porta de acesso; quem não tem perfil não vê nada e módulos bloqueados chegam em branco.",
       "status": "partial",
-      "remaining": "Sem deploy. Filtros por loja e por registro, que o Bling tem em alguns perfis, não foram feitos.",
+      "remaining": "Sem deploy. Filtros por conta e por registro, que o Bling tem em alguns perfis, não foram feitos.",
       "assets": [],
       "tests": [
         "apps/api/erp_local_tests/test_access.py"
@@ -679,9 +679,9 @@
     {
       "id": "multi_company",
       "module": "Multiempresa",
-      "behavior": "22 emissoras lidas das notas, com regime e numeração; cadastro só por decisão de uma pessoa; empresa por loja e tipo de produto; certificado por CNPJ. Nota sempre com valor e item reais.",
+      "behavior": "22 emissoras lidas das notas, com regime e numeração; cadastro só por decisão de uma pessoa; empresa por conta e tipo de produto; certificado por CNPJ. Nota sempre com valor e item reais.",
       "status": "partial",
-      "remaining": "Faltam responsável técnico, certificados e empresa de cada loja. O fluxo de nf_faturador por percentual não é reproduzido.",
+      "remaining": "Faltam responsável técnico, certificados e empresa de cada conta. O fluxo de nf_faturador por percentual não é reproduzido.",
       "assets": [],
       "tests": [
         "apps/api/erp_local_tests/test_multi_company.py"
@@ -700,8 +700,8 @@
     },
     {
       "id": "sale_from_store",
-      "module": "Pedido vindo da loja",
-      "behavior": "Carrinho vira uma venda só, com o número da loja; só entra o que a loja liberou, como configurado no Bling; o valor segue o total informado pela loja; cancelamento na loja vira Verificar Cancelamento, sem soltar estoque sozinho.",
+      "module": "Pedido vindo da conta",
+      "behavior": "Carrinho vira uma venda só, com o número do marketplace; só entra o que a conta liberou, como configurado no Bling; o valor segue o total informado pela conta; cancelamento na conta vira Verificar Cancelamento, sem soltar estoque sozinho.",
       "status": "partial",
       "remaining": "Regra aplicada sobre as leituras guardadas, sem criar pedido real. Mercado Livre: todas as vendas lidas depois de 06/11 têm o total igual ao do Bling (valor pago, com frete e desconto); as 112 diferentes de 09/11 eram leituras antigas sem esse valor e agora aparecem como \"leitura antiga\". Shopee 36 de 627 e TikTok 7 de 200 com total diferente a explicar.",
       "assets": [],

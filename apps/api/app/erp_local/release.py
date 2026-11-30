@@ -24,7 +24,7 @@ PRODUCTION_GAPS = [
     "Conciliar saldos, depósitos, lotes e pedidos anteriores à abertura.",
     "Homologar pedidos, etiquetas, remessas e estoque por conta de cada canal.",
     "Homologar NF-e com certificado, cálculo, autorização, cancelamento e rejeições.",
-    "Validar operação assistida, restauração e troca de autoridade por loja.",
+    "Validar operação assistida, restauração e troca de autoridade por conta.",
 ]
 
 

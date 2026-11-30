@@ -89,7 +89,7 @@ def apply_stock(erp, rows):
     with erp.connection() as db:
         db.executescript(SCHEMA)
         if switched(db):
-            return {"state": "stopped", "reason": "loja já trocada para o ERP"}
+            return {"state": "stopped", "reason": "conta já trocada para o ERP"}
         origin = {}
         for row in db.execute(
             "SELECT o.sku,o.data FROM catalog_origin o JOIN products p ON p.sku=o.sku "
@@ -138,7 +138,7 @@ def apply_command(erp, db, key, p):
     if not isinstance(p, dict) or set(p) != {"sku", "physical", "reserved"}:
         raise ERPError("mirror_fields", "Informe produto, físico e reservado.")
     if switched(db):
-        raise ERPError("mirror_stopped", "Há loja trocada para o ERP; o espelho parou.", 409)
+        raise ERPError("mirror_stopped", "Há conta trocada para o ERP; o espelho parou.", 409)
     sku = text(p["sku"], "SKU")
     physical, reserved = number(p["physical"], zero=True), number(p["reserved"], zero=True)
     old_physical, old_reserved = erp.balance(db, sku, DEPOT)

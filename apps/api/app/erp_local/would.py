@@ -82,11 +82,11 @@ def label_plan(db, channel, store, number):
     allowed = native_ingest.OPEN_STATUS.get(channel) or set()
     statuses = sorted({str(o.get("status") or "").upper() for o in live})
     if unit and not live:
-        plan["would"] = "Não pediria etiqueta: a venda foi cancelada na loja."
+        plan["would"] = "Não pediria etiqueta: a venda foi cancelada na conta."
     elif live and any(s not in allowed for s in statuses):
         plan["would"] = (
-            "Não pediria etiqueta: a loja ainda não liberou o envio "
-            f"(situação na loja: {', '.join(statuses)})."
+            "Não pediria etiqueta: a conta ainda não liberou o envio "
+            f"(situação na conta: {', '.join(statuses)})."
         )
     else:
         try:
@@ -165,7 +165,7 @@ def invoice_plan(db, identifier):
             f"enviaria a nota {row['number']} (série {row['series']}) de R$ {total}"
             f"{', CFOP ' + '/'.join(cfops) if cfops else ''}"
             f"{', para ' + place.group(1) if place else ''}, à SEFAZ de {uf} em produção. "
-            "Depois guardaria o protocolo e mandaria a nota à loja."
+            "Depois guardaria o protocolo e mandaria a nota à conta."
         )
     if not company.get("technical") and row["status"] in {"draft", "sending"}:
         would += " Antes, faltaria informar o responsável técnico da emissão (decisão pendente)."
@@ -273,7 +273,7 @@ def stock_sync(erp):
         f"Mandaria o estoque do ERP a {result['anuncios']} anúncios: {result['iguais']} com o "
         f"mesmo número que o DaVinci manda hoje e {result['diferentes']} com número diferente"
         + (f" ({'; '.join(reasons)})" if reasons else "")
-        + ". Nada foi enviado às lojas."
+        + ". Nada foi enviado às contas."
     )
     detail = {
         k: result[k] for k in ("anuncios", "iguais", "diferentes", "motivos", "fora_da_conta")
@@ -356,7 +356,7 @@ def price_sync(erp):
             if unknown
             else ""
         )
-        + f" Sem preço no ERP: {missing}. Nada foi enviado às lojas."
+        + f" Sem preço no ERP: {missing}. Nada foi enviado às contas."
     )
     record(
         erp,
@@ -382,7 +382,8 @@ def plan_csv(db, kind):
     stream = io.StringIO()
     if rows:
         writer = csv.DictWriter(stream, fieldnames=list(rows[0]), delimiter=";")
-        writer.writeheader()
+        # M-182: na planilha a coluna "loja" (campo interno das linhas) sai como "conta".
+        writer.writerow({k: "conta" if k == "loja" else k for k in rows[0]})
         for row in rows:
             writer.writerow(
                 {
@@ -396,7 +397,7 @@ def plan_csv(db, kind):
 # ---------------------------------------------------------------------------------------------
 # "Enviar dados para loja virtual" and the notice of dispatch: what the store would be told about
 # each order (its authorized NF-e and tracking), recorded for the day, with nothing sent.
-ACTIONS.update({"store_data": "Dados para a loja virtual", "dispatch": "Aviso de despacho à loja"})
+ACTIONS.update({"store_data": "Dados para a loja virtual", "dispatch": "Aviso de despacho à conta"})
 DISPATCHES = {"logistics.dispatch", "logistics.manifest.dispatch"}
 
 
@@ -467,7 +468,7 @@ def store_data(erp, ids):
     return {
         "would": True,
         "plans": plans,
-        "message": f"O que faria: {len(plans)} pedido(s) em O que faria; nada foi enviado à loja.",
+        "message": f"O que faria: {len(plans)} pedido(s) em O que faria; nada foi enviado à conta.",
     }
 
 

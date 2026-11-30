@@ -93,7 +93,7 @@ def test_a_sale_the_store_has_not_released_has_no_label_yet(erp, homolog, monkey
     store_labels.batch(erp, [{"channel": "shopee", "store": "loja", "number": "9"}])
     with erp.connection() as db:
         text = would.listing(db)[0]["detail"]["would"]
-    assert text.startswith("Não pediria etiqueta: a loja ainda não liberou o envio")
+    assert text.startswith("Não pediria etiqueta: a conta ainda não liberou o envio")
     assert "UNPAID" in text
 
 

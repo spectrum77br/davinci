@@ -167,7 +167,7 @@ def require(db, actor, area, *, admin_only=False, role=None, write=False):
         return person
     if write and person.get("read_only"):
         raise ERPError(
-            "access_follow", "Enquanto o Bling cuida das lojas, só administradores lançam.", 403
+            "access_follow", "Enquanto o Bling cuida das contas, só administradores lançam.", 403
         )
     if admin_only or area is None or area not in person["areas"]:
         raise ERPError("access_denied", "Seu perfil não permite esta operação.", 403)

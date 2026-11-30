@@ -67,14 +67,14 @@ CANCELLED = {"CANCELLED", "CANCELED"}
 copied = bling_copy_order_probe.copied
 VERIFY_CANCELLATION = 83962
 PROMOTION_REFUSALS = {
-    "cancelled": "Pedido cancelado na loja.",
-    "bling_copy": "Lido pela cópia do Bling: vira pedido próprio só com o app da loja autorizado.",
-    "not_open": "A loja ainda não liberou este pedido para envio.",
+    "cancelled": "Pedido cancelado na conta.",
+    "bling_copy": "Lido pela cópia do Bling: vira pedido próprio só com o app da conta autorizado.",
+    "not_open": "A conta ainda não liberou este pedido para envio.",
     "cart_waiting": "Carrinho ainda em leitura: aguarde a próxima rodada.",
     "no_items": "Pedido sem itens.",
     "item": "Item sem vínculo exato com o catálogo.",
-    "quantity_unknown": "Quantidade não comprovada pela loja.",
-    "price_unknown": "Preço não comprovado pela loja.",
+    "quantity_unknown": "Quantidade não comprovada pela conta.",
+    "price_unknown": "Preço não comprovado pela conta.",
 }
 NEEDS_PERSON = {
     "auth_denied",
@@ -102,7 +102,7 @@ def apply(erp, db, p):
     if not db.execute(
         "SELECT 1 FROM store_policies WHERE channel=? AND store=?", (channel, store)
     ).fetchone():
-        raise ERPError("ingest_store", "A conta precisa constar no registro próprio de lojas.", 409)
+        raise ERPError("ingest_store", "A conta precisa constar no registro próprio de contas.", 409)
     db.execute(
         "INSERT INTO ingest_accounts(channel,store,enabled,authority,failures,updated_at) "
         "VALUES (?,?,?,'bling',0,?) ON CONFLICT(channel,store) DO UPDATE SET "
@@ -665,7 +665,7 @@ def promote(erp, channel, store, external, *, depot):
         account = _account(db, channel, store)
         if account["authority"] != "own":
             raise ERPError(
-                "ingest_authority_closed", "O Bling segue responsável por esta loja.", 409
+                "ingest_authority_closed", "O Bling segue responsável por esta conta.", 409
             )
         units = _units(db, channel, store)
         key = next((k for k, unit in units.items() if external == k or external in unit), None)
@@ -700,7 +700,7 @@ def promote(erp, channel, store, external, *, depot):
                 ),
                 None,
             )
-        missing = ", ".join((partial or {}).get("missing") or ["sem leitura da loja"])
+        missing = ", ".join((partial or {}).get("missing") or ["sem leitura da conta"])
         raise ERPError("ingest_recipient", f"Comprador incompleto: {missing}.", 409)
     payload = {
         "channel": channel,
@@ -718,7 +718,7 @@ def promote(erp, channel, store, external, *, depot):
         with erp.connection() as db:
             charges = store_charges(db, channel, store, key, live)
         if charges is None:
-            raise ERPError("ingest_total", "Frete ou cupom da loja ainda não lidos.", 409)
+            raise ERPError("ingest_total", "Frete ou cupom da conta ainda não lidos.", 409)
     payload.update(_value_adjustment(live, items, charges))
     if any(
         o.get("logistic_type") in {"self_service", "flex"} or o.get("fulfillment") == "flex"

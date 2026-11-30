@@ -41,7 +41,7 @@ def gates(db):
         },
         {
             "id": "recipient_ml_tiktok_magalu",
-            "area": "Lojas",
+            "area": "Contas",
             "title": "Mercado Livre, TikTok e Magalu entregam CPF e endereço",
             "state": OK,
             "detail": "Provado em paralelo com o Bling (10/11): Mercado Livre com nome, "
@@ -50,16 +50,16 @@ def gates(db):
         },
         {
             "id": "recipient_shopee",
-            "area": "Lojas",
+            "area": "Contas",
             "title": "Shopee entrega nome e endereço (58% dos pedidos)",
             "state": OK,
-            "detail": "Declaração de dados pessoais ligada nas 14 lojas (09/11). Pedidos "
+            "detail": "Declaração de dados pessoais ligada nas 14 contas (09/11). Pedidos "
             "abertos vêm sem máscara (69 de 69) e, na conferência de 10/11, documento "
             "e CEP iguais ao Bling em 123 de 123.",
         },
         {
             "id": "recipient_amazon",
-            "area": "Lojas",
+            "area": "Contas",
             "title": "Amazon entrega nome e endereço (6% dos pedidos)",
             "state": DECISION,
             "detail": "Só vêm cidade, UF, CEP e dados fiscais. Depende de solicitar à Amazon as "
@@ -68,44 +68,44 @@ def gates(db):
         },
         {
             "id": "recipient_carrefour",
-            "area": "Lojas",
+            "area": "Contas",
             "title": "Carrefour entrega CPF e endereço",
             "state": PENDING,
             "detail": "Sem pedido no período da sondagem. Volume recente quase nulo.",
         },
         {
             "id": "ingest",
-            "area": "Lojas",
-            "title": "Entrada contínua de pedidos por loja",
+            "area": "Contas",
+            "title": "Entrada contínua de pedidos por conta",
             "state": OK,
             "detail": "No servidor desde 09/11: ML, Shopee e TikTok lidos a cada minuto e as "
-            "demais contas a cada 5, com releitura diária de 7 dias em todas as lojas (desde "
+            "demais contas a cada 5, com releitura diária de 7 dias em todas as contas (desde "
             "11/11; antes só ML e TikTok, por isso 106 vendas de 04 a 09/11 ficaram de fora), "
             "envio e cupom do ML lidos à parte.",
         },
         {
             "id": "promotion",
-            "area": "Lojas",
+            "area": "Contas",
             "title": "Pedido lido vira pedido próprio com reserva",
             "state": PENDING,
             "detail": "Captura do comprador e criação do pedido prontas e testadas. Depende da "
-            "declaração da Shopee nas lojas, da Amazon e da troca de autoridade.",
+            "declaração da Shopee nas contas, da Amazon e da troca de autoridade.",
         },
         {
             "id": "stock_publish",
-            "area": "Lojas",
-            "title": "Estoque e preço publicados nas lojas",
+            "area": "Contas",
+            "title": "Estoque e preço publicados nas contas",
             "state": PENDING,
             "detail": "O DaVinci já publica pelos próprios clientes; falta homologar saldo do "
             "ERP como fonte, conta a conta.",
         },
         {
             "id": "new_channels",
-            "area": "Lojas",
+            "area": "Contas",
             "title": "Temu, Shein e AliExpress",
             "state": PENDING,
-            "detail": "Temu (cerca de 30 pedidos por mês, 4 lojas): desde 17/11 o ERP lê pedidos e "
-            "comprador pela cópia do Bling, como as outras lojas, enquanto ele estiver ligado; "
+            "detail": "Temu (cerca de 30 pedidos por mês, 4 contas): desde 17/11 o ERP lê pedidos e "
+            "comprador pela cópia do Bling, como as outras contas, enquanto ele estiver ligado; "
             "na troca, o nosso app próprio (Stock Sync Hub) é autorizado e a chave fica no "
             "servidor do ERP. ML Fioree (vende desde 14/11; o ML não deixa a conta criar app): "
             "desde 23/11 lida da mesma forma, pela cópia do Bling, e fica no Bling na troca até "
@@ -188,7 +188,7 @@ def gates(db):
             "state": DECISION,
             "detail": "Empresas lidas das notas, com regime e numeração. Para cadastrar, falta "
             "definir o responsável técnico e, para emitir, os certificados e a "
-            "empresa de cada loja.",
+            "empresa de cada conta.",
         },
         {
             "id": "guides",
@@ -205,7 +205,7 @@ def gates(db):
             "title": "Usuários e perfis por módulo",
             "state": LOCAL,
             "detail": "Perfis prontos e testados. Admin do DaVinci administra; a equipe acompanha "
-            "só lendo enquanto o Bling cuida das lojas e opera pedidos, situações, estoque e "
+            "só lendo enquanto o Bling cuida das contas e opera pedidos, situações, estoque e "
             "expedição depois da troca (fiscal e financeiro por perfil). Falta a etapa 2.",
         },
         {

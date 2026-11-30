@@ -16,7 +16,7 @@ const ownOrder=(id,store,status='reserved')=>({id,status,data:{external_id:id,ch
 test('homologation: "Enviar dados para loja virtual" asks what would be sent, outside it stays off',async()=>{
   const {dom,document:d,requests}=await setup({homolog:{started_at:'2026-11-10T18:13:20+00:00'},orders:[ownOrder('P1','A'),ownOrder('P2','B')]});
   const sent=[];const plain=dom.window.fetch;
-  dom.window.fetch=async (url,options)=>{if(String(url).includes('/homolog/store-data')){sent.push(JSON.parse(options.body));return {ok:true,status:200,json:async()=>({would:true,plans:[],message:'O que faria: 1 pedido(s) em O que faria; nada foi enviado à loja.'})};}return plain(url,options);};
+  dom.window.fetch=async (url,options)=>{if(String(url).includes('/homolog/store-data')){sent.push(JSON.parse(options.body));return {ok:true,status:200,json:async()=>({would:true,plans:[],message:'O que faria: 1 pedido(s) em O que faria; nada foi enviado à conta.'})};}return plain(url,options);};
   d.querySelector('nav [data-page=orders]').click();
   const button=d.getElementById('sales-store-data');
   assert.ok(button&&button.disabled);
@@ -25,7 +25,7 @@ test('homologation: "Enviar dados para loja virtual" asks what would be sent, ou
   d.getElementById('sales-store-data').click();
   await new Promise(r=>setTimeout(r,10));
   assert.equal(sent.length,1);assert.equal(sent[0].ids.length,1);
-  assert.match(d.getElementById('notice').textContent,/nada foi enviado à loja/);
+  assert.match(d.getElementById('notice').textContent,/nada foi enviado à conta/);
   assert.equal(requests.length,0);
   const off=await setup({orders:[ownOrder('P1','A')]});
   off.document.querySelector('nav [data-page=orders]').click();
@@ -5361,7 +5361,7 @@ test('consulta: Integrações says store by store whether the ERP has every sale
   const consulta={active:true,reason:'automático',message:'Modo consulta.',read_posts:[]};
   const bling_coverage={taken_at:'2026-11-23T10:00:00+00:00',from:'2026-11-17',to:'2026-11-23',totals:{},stores:[
     {bling_store:'1',channel:'shopee',store:'s1',name:'Mega',reading:'complete',bling:10,cancelled:0,found:10,missing:0,equal:9,different:1,missing_list:[],different_list:[]},
-    {bling_store:'2',channel:null,store:null,name:'loja sem cadastro no DaVinci',reading:null,bling:3,cancelled:0,found:0,missing:3,equal:0,different:0,missing_list:[],different_list:[]}]};
+    {bling_store:'2',channel:null,store:null,name:'conta sem cadastro no DaVinci',reading:null,bling:3,cancelled:0,found:0,missing:3,equal:0,different:0,missing_list:[],different_list:[]}]};
   const {dom,document:d}=await setup({consulta,bling_coverage});
   d.querySelector('nav [data-page=integrations]').click();
   const text=d.querySelector('main').textContent;

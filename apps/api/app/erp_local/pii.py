@@ -89,7 +89,7 @@ def seal(db, ref, channel, value):
         if channel in REQUIRED:
             raise ERPError(
                 "pii_key_missing",
-                "Dados do comprador desta loja só são guardados cifrados; falta a chave no "
+                "Dados do comprador desta conta só são guardados cifrados; falta a chave no "
                 "servidor.",
                 409,
             )
