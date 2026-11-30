@@ -441,14 +441,18 @@ function pvRow(s){
  // [data-copy] de todas as telas (chrome.js), que não deixa o clique chegar ao número.
  const copy=s.number?`<button type="button" class="pv-copiar" data-copy="${esc(s.number)}" title="Copiar o número do pedido" aria-label="Copiar o número do pedido ${esc(s.number)}">${icon('copy')}</button>`:'';
  const number=`<td class="pv-numero"><span class="pv-pedido"><button type="button" class="pv-link pv-num pv-mono" data-pv-resumo="${esc(key)}" title="${esc(tip)}">${esc(s.number||pvDash)}</button>${copy}</span></td>`;
- return `<tr data-pv-row="${esc(key)}"${open?` class="is-open" data-pv-open="${open}"`:''}>${pick}${number}${pvVisible().map(c=>pvCell(c,s,key)).join('')}</tr>`;
+ return `<tr data-pv-row="${esc(key)}"${open?` class="is-open" data-pv-open="${open}"`:''}>${pick}${number}${pvVisible().map(c=>pvCell(c,s,key)).join('')}${PV_RESTO_TD}</tr>`;
 }
+// 30/11/2026: a coluna do resto. As colunas à vista ficam com as larguras pedidas e esta, vazia e sem
+// largura, leva o que sobrar da moldura: o cabeçalho cinza e as linhas vão até a borda (antes a tabela
+// parava na última coluna e sobrava branco à direita). Em tela estreita ela some (0 px) e a moldura rola.
+const PV_RESTO_TD='<td class="pv-resto" aria-hidden="true"></td>';
 function pvTable(){
  const cols=pvVisible(),rows=storeSales?.items||[],keys=rows.map(pvSaleKey),all=keys.length>0&&keys.every(k=>pvPicks.has(k));
- const head=`<th class="pv-pick"><input type="checkbox" data-pv-pick-all ${all?'checked':''} aria-label="Marcar os pedidos desta página"></th><th class="pv-numero">Pedido marketplace</th>${cols.map(c=>`<th data-column="${c.key}"${['total'].includes(c.key)?' class="pv-right"':''}>${esc(c.label)}</th>`).join('')}`;
+ const head=`<th class="pv-pick"><input type="checkbox" data-pv-pick-all ${all?'checked':''} aria-label="Marcar os pedidos desta página"></th><th class="pv-numero">Pedido marketplace</th>${cols.map(c=>`<th data-column="${c.key}"${['total'].includes(c.key)?' class="pv-right"':''}>${esc(c.label)}</th>`).join('')}<th class="pv-resto" aria-hidden="true"></th>`;
  const vazio=storeSales?'Nenhum pedido com estes filtros.':pvLoad.error?'':'Carregando os pedidos…';
- const body=rows.length?rows.map(pvRow).join(''):`<tr class="pv-vazio"><td colspan="${cols.length+2}">${esc(vazio)}</td></tr>`;
- return `<div class="p2-frame p2-list-frame pv-frame" data-pv-frame><table class="p2-grid pv-grid"><colgroup><col class="pv-col-pick"><col class="pv-col-pedido_marketplace">${cols.map(c=>`<col class="pv-col-${c.key}">`).join('')}</colgroup><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
+ const body=rows.length?rows.map(pvRow).join(''):`<tr class="pv-vazio"><td colspan="${cols.length+3}">${esc(vazio)}</td></tr>`;
+ return `<div class="p2-frame p2-list-frame pv-frame" data-pv-frame><table class="p2-grid pv-grid"><colgroup><col class="pv-col-pick"><col class="pv-col-pedido_marketplace">${cols.map(c=>`<col class="pv-col-${c.key}">`).join('')}<col class="pv-col-resto"></colgroup><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
 }
 function pvPager(){
  const total=Number(storeSales?.total||0),offset=storeSalesOffset,from=total?offset+1:0,to=Math.min(offset+PV_PAGE,total);
@@ -493,13 +497,14 @@ function pvMenuClose(){
  pvMenu='';document.querySelector('[data-pv-menu-box]')?.remove();
  document.querySelectorAll('[data-pv-menu]').forEach(b=>b.setAttribute('aria-expanded','false'));
 }
-// Depois de cada desenho (app.js render): a largura exata da tabela (a soma das colunas à vista; com o
-// width:100% do .p2-grid, em tela larga o navegador espalharia a sobra e as larguras do pedido não
-// valeriam), a rolagem da moldura de volta e o menu aberto dentro da janela.
+// Depois de cada desenho (app.js render): a largura mínima da tabela (a soma das colunas à vista: abaixo
+// dela a moldura rola), a rolagem da moldura de volta e o menu aberto dentro da janela. A tabela ocupa a
+// moldura inteira (o width:100% do .p2-grid) e a sobra vai toda para a coluna do resto, então as larguras
+// pedidas valem em qualquer tela.
 function pvAfterRender(){
  if(salesView!=='store'||storeSaleDetail){if(typeof pvPainelFechar==='function')pvPainelFechar();return;}
  const table=document.querySelector('table.pv-grid');
- if(table){const px=PV_PICK_COL+PV_NUMBER_COL+pvVisible().reduce((n,c)=>n+c.width,0);table.style.minWidth=`${px}px`;table.style.width=`${px}px`;}
+ if(table){const px=PV_PICK_COL+PV_NUMBER_COL+pvVisible().reduce((n,c)=>n+c.width,0);table.style.minWidth=`${px}px`;table.style.width='100%';}
  const frame=document.querySelector('[data-pv-frame]');if(frame&&pvFrameLeft)frame.scrollLeft=pvFrameLeft;
  const box=document.querySelector('[data-pv-menu-box]');
  if(box){box.style.transform='';const r=box.getBoundingClientRect(),w=document.documentElement.clientWidth;if(r.width&&w){let dx=0;if(r.right>w-8)dx=w-8-r.right;if(r.left+dx<8)dx=8-r.left;if(dx)box.style.transform=`translateX(${Math.round(dx)}px)`;}}
