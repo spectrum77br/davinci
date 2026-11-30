@@ -36,11 +36,20 @@ Três peças:
    enfileira sozinha. CEP da loja desconhecido (não lido, Amazon, TikTok,
    conta sem API, leitura que falhou) = não segura, como antes.
    A corrida com a leitura: o pedido ML/Shopee recém-chegado ainda sem nada
-   lido (sem prazo de despacho e sem CEP) espera até
-   `flex_config.espera_envio_min()` — a mesma espera do tipo de envio do Flex
-   (`prioridade_estoque._esperando_tipo_envio`), mas sem depender dela: aquela
-   termina também quando a Logística marca o Flex (sem o CEP) e não roda se o
-   robô de prioridade falhar.
+   lido (sem prazo de despacho e sem CEP) espera até `espera_padrao_min()` —
+   a espera PRÓPRIA da conferência do CEP (`nf_cep_loja_espera_min`, 10 min)
+   ou a do tipo de envio do Flex, a maior. Própria porque a do Flex
+   (`flex_config.espera_envio_min()`) vira 0 com o "pedido Flex no .sp"
+   desligado na tela, e a da prioridade (`_esperando_tipo_envio`) termina
+   também quando a Logística marca o Flex (sem o CEP) e não roda se o robô de
+   prioridade falhar. O shipment check roda de minuto em minuto: na prática a
+   espera acaba na 1ª leitura (o prazo de despacho vem junto).
+   A conferência roda sobre todos os candidatos ANTES do corte das vagas do
+   tick (`nf_auto_enfileirar._conferir_cep_loja`): o segurado, que pode ficar
+   dias, não toma a vaga dos pedidos novos.
+   Onde ver os segurados: o aviso no sino (um por pedido). A NF automática não
+   marca o pedido (nem 'erro' nem 83955), então ele não aparece em lista de
+   pedido parado — continua "Em aberto" no Bling até o endereço bater.
 
 3. TRACKen (`ceps_por_numero`): a aba Flex recebe os dois CEPs; a tela busca
    primeiro com o da loja (é o da etiqueta, que a transportadora importa) e,
@@ -52,7 +61,7 @@ from __future__ import annotations
 import re
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -61,6 +70,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import get_settings
 from app.models import AlertSeverity, AlertType, BlingOrder, PedidoCepLoja, StoreInfo
 
 logger = structlog.get_logger()
@@ -167,10 +177,13 @@ async def registrar(session: AsyncSession, lidos: Iterable[CepLido]) -> int:
 
 @dataclass(frozen=True)
 class CepsDoPedido:
-    """Os dois CEPs de um pedido (8 dígitos; None = não se sabe)."""
+    """Os dois CEPs de um pedido (8 dígitos; None = não se sabe).
+    `nf_segura`: a NF automática do DaVinci está de fato segurando o pedido
+    pelo CEP (só a aba Flex preenche — `nf_automatica_segura`)."""
 
     bling: str | None
     loja: str | None
+    nf_segura: bool = False
 
     @property
     def diferentes(self) -> bool:
@@ -214,6 +227,64 @@ async def ceps_por_numero(
     }
 
 
+async def nf_automatica_segura(session: AsyncSession, numeros: Collection[str]) -> set[str]:
+    """Dos pedidos dados, os que a NF automática do DaVinci confere pelo CEP da
+    loja AGORA — e, com o CEP diferente, segura. A aba Flex só diz "a NF
+    automática segura o pedido" quando é verdade (revisão de 30/11: com
+    NF_AUTO_ML=false em produção, a nota do ML sai pelo robô do Eduardo, fora
+    do `nf_auto_enfileirar`, e o aviso fazia parecer que ela estava segura).
+    Verdade = as duas chaves ligadas (`nf_auto_enfileirar`,
+    `nf_segurar_cep_loja`), pedido "Em aberto" no Bling dentro da janela do
+    sweep, loja ativa com faturador numa plataforma que o sweep varre
+    (`plataformas_do_sweep`) e nenhuma tentativa da NF já registrada — a
+    mesma régua do `nf_auto_enfileirar._candidatos` (sem o horário da loja)."""
+    from app.models import NfFaturamento
+    from app.services.nf_auto_enfileirar import (
+        _CANDIDATE_WINDOW,
+        _SITUACAO_EM_ABERTO,
+        plataformas_do_sweep,
+    )
+
+    s = get_settings()
+    nums = sorted({str(n).strip() for n in numeros if n and str(n).strip()})
+    if not nums or not s.nf_auto_enfileirar or not getattr(s, "nf_segurar_cep_loja", True):
+        return set()
+    plataformas = plataformas_do_sweep(s)
+    if not plataformas:
+        return set()
+    cobertos = set(
+        (
+            await session.execute(
+                select(BlingOrder.numero)
+                .join(StoreInfo, StoreInfo.bling_store_id == BlingOrder.loja)
+                .where(
+                    BlingOrder.numero.in_(nums),
+                    BlingOrder.situacao == _SITUACAO_EM_ABERTO,
+                    BlingOrder.item_index == 0,
+                    BlingOrder.data >= datetime.now(UTC) - _CANDIDATE_WINDOW,
+                    func.lower(StoreInfo.platform).in_(plataformas),
+                    StoreInfo.archived_at.is_(None),
+                    StoreInfo.nf_faturador_id.is_not(None),
+                )
+                .distinct()
+            )
+        ).scalars().all()
+    )
+    if not cobertos:
+        return set()
+    tentados = set(
+        (
+            await session.execute(
+                select(NfFaturamento.pedido_bling).where(
+                    NfFaturamento.pedido_bling.in_(cobertos),
+                    NfFaturamento.status_faturamento.is_not(None),
+                )
+            )
+        ).scalars().all()
+    )
+    return {str(n) for n in cobertos - tentados}
+
+
 # ---- segurar a NF automática ---------------------------------------------------------
 
 
@@ -251,6 +322,19 @@ class _Pedido:
     integration_id: UUID | None = None
 
 
+def espera_padrao_min() -> int:
+    """Minutos que o ML/Shopee recém-chegado espera a 1ª leitura do envio
+    antes da NF automática: o MAIOR entre a espera própria da conferência do
+    CEP (`nf_cep_loja_espera_min`, 10) e a do tipo de envio do Flex
+    (`flex_config.espera_envio_min()`). Revisão de 30/11: só a do Flex vira 0
+    quando o "pedido Flex no .sp" é desligado na tela (o .env de produção não
+    tem FLEX_ESPERA_ENVIO_MIN) — e a NF sairia antes de o CEP ser lido."""
+    from app.services import flex_config
+
+    propria = int(getattr(get_settings(), "nf_cep_loja_espera_min", 0) or 0)
+    return max(flex_config.espera_envio_min(), propria, 0)
+
+
 async def conferir_nf(
     session: AsyncSession,
     numeros: Collection[str],
@@ -261,16 +345,14 @@ async def conferir_nf(
     """Os pedidos desta passada que a NF automática NÃO pode enfileirar agora:
     `segurados` (CEP da loja conhecido e diferente do CEP do Bling) e
     `esperando` (ML/Shopee recém-chegado que o sweep de envio ainda não leu —
-    sem prazo de despacho e sem CEP — por até `espera_min`, de
-    `flex_config.espera_envio_min()` quando não vem). O resto passa."""
+    sem prazo de despacho e sem CEP — por até `espera_min`; quando não vem,
+    `espera_padrao_min()`). O resto passa."""
     out = ConferenciaCep()
     nums = sorted({str(n) for n in numeros if n})
     if not nums:
         return out
     if espera_min is None:
-        from app.services import flex_config
-
-        espera_min = flex_config.espera_envio_min()
+        espera_min = espera_padrao_min()
     rows = (
         await session.execute(
             select(

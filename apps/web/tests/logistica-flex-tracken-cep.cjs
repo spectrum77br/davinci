@@ -143,6 +143,17 @@ async function principal() {
   )
   assert.equal(T.avisoCepDivergente({ cep_divergente: null }), '')
   assert.equal(T.avisoCepDivergente({}), '')
+  // A dica: a frase da NF só quando a NF automática segura DE FATO (revisão de
+  // 30/11: o ML com NF_AUTO_ML=false tem a nota pelo robô do Eduardo).
+  const BASE_DICA = 'O cliente mudou o endereço na loja depois da compra: a etiqueta (e a transportadora) tem o CEP da entrega; o Bling ficou com o antigo.'
+  assert.equal(
+    T.tituloCepDivergente({ cep_divergente: { bling: '02730-020', entrega: '02849-020', nf_segura: true } }),
+    `${BASE_DICA} A NF automática do DaVinci segura este pedido até o endereço ser corrigido no Bling.`,
+  )
+  assert.equal(T.tituloCepDivergente({ cep_divergente: { bling: '02730-020', entrega: '02849-020', nf_segura: false } }), BASE_DICA)
+  assert.equal(T.tituloCepDivergente({ cep_divergente: { bling: '02730-020', entrega: '02849-020' } }), BASE_DICA, 'servidor antigo: sem a frase')
+  assert.doesNotMatch(T.tituloCepDivergente({ cep_divergente: { bling: '1', entrega: '2' } }), /NF automática/)
+  assert.equal(T.tituloCepDivergente({ cep_divergente: null }), '')
 
   // ═══════════════════════ a página: usa a lib e mostra o aviso na célula do Tracken
   const filename = path.resolve(__dirname, '../pages/logistica.vue')
@@ -154,7 +165,8 @@ async function principal() {
   assert.match(setup, /from '~\/lib\/tracken'/)
   assert.doesNotMatch(setup, /const TRACKEN_URL/, 'a consulta mora na lib')
   assert.match(setup, /consultarTrackenDe\(a, \{/)
-  assert.match(setup, /cep_divergente\?: \{ bling: string; entrega: string \} \| null/)
+  assert.match(setup, /cep_divergente\?: \{ bling: string; entrega: string; nf_segura\?: boolean \} \| null/)
+  assert.match(setup, /tituloCepDivergente/)
   // A resposta de uma ação na linha não traz o aviso: fica o que a linha tinha.
   assert.match(setup, /if \(!out\.cep_divergente && velha\?\.cep_divergente\) out = \{ \.\.\.out, cep_divergente: velha\.cep_divergente \}/)
 
@@ -184,6 +196,7 @@ async function principal() {
         fmtDataHora: (x) => x,
         copiarRastreio: () => {},
         avisoCepDivergente: T.avisoCepDivergente,
+        tituloCepDivergente: T.tituloCepDivergente,
       }),
       render: mod.render,
     })
@@ -201,6 +214,12 @@ async function principal() {
   assert.ok(aviso, 'o aviso aparece na linha')
   assert.equal(aviso[1], 'CEP do Bling diferente do da entrega (Bling 02730-020 · entrega 02849-020)')
   assert.match(aviso[0], /text-\[12px\]/)
+  // Sem `nf_segura` (ex.: ML fora da NF automática): a dica não fala da NF.
+  assert.match(aviso[0], /title="O cliente mudou o endereço na loja depois da compra/)
+  assert.doesNotMatch(aviso[0], /NF automática/)
+  const segura = await render({ ...linha, cep_divergente: { ...linha.cep_divergente, nf_segura: true } })
+  const avisoSegura = /<div[^>]*data-cep-divergente[^>]*>/.exec(segura)
+  assert.match(avisoSegura[0], /A NF automática do DaVinci segura este pedido até o endereço ser corrigido no Bling\./)
   assert.match(html, /PEDIDO POSTADO/)
   const semAviso = await render({ ...linha, cep_divergente: null })
   assert.doesNotMatch(semAviso, /data-cep-divergente/, 'CEPs iguais (ou sem o da loja): sem aviso')

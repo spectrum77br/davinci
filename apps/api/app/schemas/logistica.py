@@ -162,10 +162,15 @@ class TrackenAlvoOut(BaseModel):
 
 class CepDivergenteOut(BaseModel):
     """Aba Flex (30/11/2026): o CEP do Bling não é o da entrega que a loja diz
-    (o cliente mudou o endereço na loja depois da compra). "00000-000"."""
+    (o cliente mudou o endereço na loja depois da compra). "00000-000".
+    `nf_segura`: a NF automática do DaVinci está segurando este pedido até o
+    endereço ser corrigido no Bling (False no ML com NF_AUTO_ML=false, no
+    pedido que já passou do "Em aberto" etc. — a dica não promete o que não
+    acontece)."""
 
     bling: str
     entrega: str
+    nf_segura: bool = False
 
 
 class TrackenResultadoItemIn(BaseModel):

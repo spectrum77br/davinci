@@ -104,9 +104,24 @@ export async function consultarUmTracken(a: TrackenAlvo, d: TrackenDeps): Promis
   return { logistica_id: a.logistica_id, lista: [] }
 }
 
+type ComCepDivergente = { cep_divergente?: { bling: string; entrega: string; nf_segura?: boolean } | null }
+
 // O aviso da linha da aba Flex quando o CEP do Bling não é o da entrega.
-export function avisoCepDivergente(c: { cep_divergente?: { bling: string; entrega: string } | null }): string {
+export function avisoCepDivergente(c: ComCepDivergente): string {
   const d = c.cep_divergente
   if (!d?.bling || !d?.entrega) return ''
   return `CEP do Bling diferente do da entrega (Bling ${d.bling} · entrega ${d.entrega})`
+}
+
+// A dica (title) do aviso. A frase da NF só quando o servidor diz que a NF
+// automática do DaVinci está de fato segurando o pedido (`nf_segura`) — o ML
+// com NF_AUTO_ML=false tem a nota pelo robô do Eduardo, fora dela, e a frase
+// faria parecer que a nota está segura (revisão de 30/11).
+export function tituloCepDivergente(c: ComCepDivergente): string {
+  const d = c.cep_divergente
+  if (!d?.bling || !d?.entrega) return ''
+  const base = 'O cliente mudou o endereço na loja depois da compra: a etiqueta (e a transportadora) tem o CEP da entrega; o Bling ficou com o antigo.'
+  return d.nf_segura
+    ? `${base} A NF automática do DaVinci segura este pedido até o endereço ser corrigido no Bling.`
+    : base
 }

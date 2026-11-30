@@ -24,6 +24,7 @@ destinatários que uma aba velha ainda mande é ignorada, também com aviso.
 Gated pelo recurso `logistica`.
 """
 
+import dataclasses
 import hashlib
 from collections.abc import Sequence
 from contextvars import ContextVar
@@ -476,18 +477,26 @@ def _cep_divergente_out(ceps: cep_loja.CepsDoPedido | None) -> CepDivergenteOut 
     bling, entrega = cep_loja.formatar(ceps.bling), cep_loja.formatar(ceps.loja)
     if not bling or not entrega:
         return None
-    return CepDivergenteOut(bling=bling, entrega=entrega)
+    return CepDivergenteOut(bling=bling, entrega=entrega, nf_segura=ceps.nf_segura)
 
 
 async def _ceps_flex_map(
     session: AsyncSession, rows: Sequence[Logistica]
 ) -> dict[str, cep_loja.CepsDoPedido]:
     """Os dois CEPs (Bling × entrega) dos pedidos Flex da página — o aviso da
-    linha na aba Flex. Só quem vê o Flex."""
+    linha na aba Flex. Só quem vê o Flex. `nf_segura` só nos que a NF
+    automática do DaVinci de fato segura (o ML com NF_AUTO_ML=false sai pelo
+    robô do Eduardo: a dica da linha não pode dizer que a nota está segura)."""
     numeros = {(c.pedido_bling or "").strip() for c in rows if c.envio_flex is True} - {""}
     if not numeros or not _ver_flex.get():
         return {}
-    return await cep_loja.ceps_por_numero(session, numeros)
+    ceps = await cep_loja.ceps_por_numero(session, numeros)
+    divergentes = [n for n, c in ceps.items() if c.diferentes]
+    if divergentes:
+        seguros = await cep_loja.nf_automatica_segura(session, divergentes)
+        for n in seguros & set(divergentes):
+            ceps[n] = dataclasses.replace(ceps[n], nf_segura=True)
+    return ceps
 
 
 async def _trackens_map(

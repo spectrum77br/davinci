@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { Plus, RefreshCw, X, Trash2, Search, Send, ImagePlus, ChevronLeft, ChevronRight, Copy, NotebookPen, ArrowLeftRight, MessageCircle, Megaphone, MapPin, Mail, Ban, ExternalLink, Combine, Download, Truck, PackageX } from 'lucide-vue-next'
 import { isoToday } from '~/lib/date'
-import { avisoCepDivergente, consultarUmTracken as consultarTrackenDe, type TrackenAlvo, type TrackenResultado } from '~/lib/tracken'
+import { avisoCepDivergente, consultarUmTracken as consultarTrackenDe, tituloCepDivergente, type TrackenAlvo, type TrackenResultado } from '~/lib/tracken'
 import { AVISO_CONFIGURACAO_ANTIGA_DA_REGRA, CHAVE_MENSAGEM_REGRA, linkDaRegra, quemRecebeDaRegra, textoVaiPara, type QuemRecebeRegras } from '~/lib/enviosThreema'
 import type { FlexPedidoSemPeca } from '~/components/LogisticaFlexPedidosSemPeca.vue'
 
@@ -191,7 +191,7 @@ type Logistica = {
   tracken?: TrackenInfo | null
   // Aba Flex (30/11/2026): só quando o CEP do Bling não é o da entrega que a
   // loja diz (o cliente mudou o endereço depois da compra). "00000-000".
-  cep_divergente?: { bling: string; entrega: string } | null
+  cep_divergente?: { bling: string; entrega: string; nf_segura?: boolean } | null
   postagem_data?: string | null
   // Previsão dos Correios (Bling) e data máxima da Amazon (LatestDeliveryDate).
   previsao_correios?: string | null
@@ -3664,7 +3664,7 @@ async function aplicarStatusBling(c: Logistica) {
                       v-if="avisoCepDivergente(c)"
                       class="mt-0.5 break-words text-[12px] leading-tight text-amber-700 dark:text-amber-400"
                       data-cep-divergente
-                      title="O cliente mudou o endereço na loja depois da compra: a etiqueta (e a transportadora) tem o CEP da entrega; o Bling ficou com o antigo. A NF automática do DaVinci segura o pedido em aberto até o endereço ser corrigido no Bling."
+                      :title="tituloCepDivergente(c)"
                     >{{ avisoCepDivergente(c) }}</div>
                     <!-- O rastreio (17/11/2026): é com ele que se busca o pedido no Tracken à mão. -->
                     <button

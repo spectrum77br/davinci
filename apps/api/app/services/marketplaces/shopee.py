@@ -103,6 +103,25 @@ _AUTH_CODES: frozenset[str] = frozenset(
     }
 )
 
+# O CEP da entrega no lote do shipment check (dono, 30/11/2026): a loja cuja
+# Shopee recusou o campo `recipient_address` — o MESMO lote sem ele deu certo
+# com o MESMO token — fica até este instante (`time.monotonic`) sem pedir o
+# endereço: uma recusa permanente não dobra as chamadas nem os warnings a cada
+# minuto. Por processo (some no restart do worker); o lote segue igual, só sem
+# o CEP.
+_CEP_RECUSADO_ATE: dict[int, float] = {}
+_CEP_RECUSA_PAUSA_S = 3600.0
+
+
+def _cep_recusado(shop_id: int) -> bool:
+    ate = _CEP_RECUSADO_ATE.get(shop_id)
+    if ate is None:
+        return False
+    if time.monotonic() >= ate:
+        _CEP_RECUSADO_ATE.pop(shop_id, None)
+        return False
+    return True
+
 
 def _corpo_json(r: httpx.Response, what: str) -> dict:
     """Corpo da resposta como dict — ou erro LEGÍVEL quando a Shopee responde
@@ -376,6 +395,12 @@ class ShopeeClient:
         pedir só o CEP: o resto do endereço (nome, rua, telefone…) é descartado
         aqui mesmo, antes de devolver — nunca chega ao banco nem ao log (ver
         services/cep_loja e o comentário dos campos do atendimento, abaixo).
+        Pedir o CEP nunca custa o resto: QUALQUER recusa do lote com o
+        endereço (inclusive `error_permission`/`error_auth`, que a Shopee pode
+        dar só pelo campo) faz o mesmo lote ir de novo como sempre foi, sem o
+        CEP — e só essa 2ª tentativa renova o token. Se ela deu certo sem
+        renovar, foi o campo: a loja fica `_CEP_RECUSA_PAUSA_S` sem pedir o
+        endereço (`"cep"` None).
         """
         if not order_sns:
             return {}
@@ -387,16 +412,23 @@ class ShopeeClient:
         # shipping_carrier = o canal de envio (Flex).
         campos = "order_status,update_time,ship_by_date,package_list,shipping_carrier"
 
-        async def _pedir(params: dict) -> tuple[dict | None, Any]:
+        renovacoes = 0
+
+        async def _pedir(
+            params: dict, *, renovar: bool = True, com_endereco: bool = False
+        ) -> tuple[dict | None, Any]:
             """(corpo, None) quando deu certo; (None, código) no erro da API;
-            (None, None) no erro de rede."""
+            (None, None) no erro de rede. `renovar=False`: erro de credencial
+            volta como erro, sem renovar o token (o pedido COM o endereço)."""
+            nonlocal renovacoes
             try:
                 r = await self._request("GET", path, params=params)
             except httpx.HTTPError as e:
                 logger.warning("shopee_get_order_status_http_error", err=str(e)[:200])
                 return None, None
             body = r.json() or {}
-            if body.get("error") in _AUTH_CODES:
+            if renovar and body.get("error") in _AUTH_CODES:
+                renovacoes += 1
                 await self.refresh()
                 try:
                     r = await self._request("GET", path, params=params)
@@ -407,7 +439,7 @@ class ShopeeClient:
             if body.get("error"):
                 logger.warning(
                     "shopee_get_order_status_api_error",
-                    err=body.get("error"), msg=body.get("message"), com_cep=com_cep,
+                    err=body.get("error"), msg=body.get("message"), com_cep=com_endereco,
                 )
                 return None, body.get("error")
             return body, None
@@ -415,18 +447,31 @@ class ShopeeClient:
         for i in range(0, len(order_sns), chunk_size):
             chunk = order_sns[i : i + chunk_size]
             params = {"order_sn_list": ",".join(chunk), "response_optional_fields": campos}
-            com_cep_lote = com_cep
-            if com_cep:
+            com_cep_lote = com_cep and not _cep_recusado(self.shop_id)
+            if com_cep_lote:
                 body, erro = await _pedir(
-                    {**params, "response_optional_fields": f"{campos},recipient_address"}
+                    {**params, "response_optional_fields": f"{campos},recipient_address"},
+                    renovar=False,
+                    com_endereco=True,
                 )
-                if body is None and erro and erro not in _AUTH_CODES:
+                if body is None and erro:
                     # Pedir o CEP nunca pode custar o resto (status, prazo,
-                    # Flex): a Shopee recusou o lote COM o endereço → vai de
-                    # novo como sempre foi, sem o CEP desta vez. (Rede fora ou
-                    # credencial vencida: a 2ª tentativa daria no mesmo.)
+                    # Flex): a Shopee recusou o lote COM o endereço — QUALQUER
+                    # código, inclusive os de credencial (`error_permission`
+                    # pode ser só o campo negado) → vai de novo como sempre
+                    # foi, sem o CEP desta vez; só esta 2ª tentativa renova o
+                    # token. (Rede fora: a 2ª tentativa daria no mesmo.)
                     com_cep_lote = False
-                    body, erro = await _pedir(params)
+                    antes = renovacoes
+                    body, _erro = await _pedir(params)
+                    if body is not None and renovacoes == antes:
+                        # Sem o endereço deu certo com o MESMO token: foi o
+                        # campo. A loja fica um tempo sem pedir o endereço.
+                        _CEP_RECUSADO_ATE[self.shop_id] = time.monotonic() + _CEP_RECUSA_PAUSA_S
+                        logger.warning(
+                            "shopee_cep_recusado_pausa",
+                            shop_id=self.shop_id, err=erro, pausa_s=int(_CEP_RECUSA_PAUSA_S),
+                        )
             else:
                 body, erro = await _pedir(params)
             if body is None:

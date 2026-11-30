@@ -45,6 +45,7 @@ from app.models import (
 from app.security.cipher import encrypt_json
 from app.services import cep_loja
 from app.services import marketplace_shipment_check as check
+from app.services.marketplaces import shopee as shopee_mod
 from app.services.marketplaces.shopee import ShopeeClient
 
 # Dados pessoais de mentira: nenhum pode chegar ao banco nem ao log.
@@ -155,6 +156,15 @@ def _cliente_shopee() -> ShopeeClient:
     )
 
 
+@pytest.fixture(autouse=True)
+def _sem_pausa_do_cep():
+    """A pausa da loja que recusou o endereço é do processo: cada teste começa
+    sem ela."""
+    shopee_mod._CEP_RECUSADO_ATE.clear()
+    yield
+    shopee_mod._CEP_RECUSADO_ATE.clear()
+
+
 @pytest.mark.asyncio
 async def test_shopee_status_map_com_cep_devolve_so_o_cep():
     client = _cliente_shopee()
@@ -218,6 +228,97 @@ async def test_shopee_recusa_o_endereco_e_o_lote_sai_como_sempre():
     assert out["261129H3YNSY25"]["ship_by_date"] == 1764557998
     assert out["261129H3YNSY25"]["logistics_channel_id"] == 90022
     assert out["261129H3YNSY25"]["cep"] is None
+    assert client.shop_id in shopee_mod._CEP_RECUSADO_ATE  # foi o campo: pausa
+
+
+@pytest.mark.parametrize("codigo", ["error_permission", "error_auth"])
+@pytest.mark.asyncio
+async def test_shopee_recusa_o_endereco_como_credencial_e_o_lote_sai_como_sempre(codigo):
+    """Revisão de 30/11: a Shopee pode negar o `recipient_address` com um
+    código que o cliente trata como de credencial (`error_permission`,
+    `error_auth`). Antes: renovava o token, pedia de novo COM o endereço e
+    perdia o lote inteiro (sem status, prazo e Flex da Shopee toda). Agora:
+    o lote vai de novo sem o endereço, sem renovar o token, e a loja fica uma
+    hora sem pedir o endereço (sem dobrar chamada nem warning por minuto)."""
+    client = _cliente_shopee()
+    renovacoes: list[int] = []
+
+    async def _refresh():
+        renovacoes.append(1)
+
+    client.refresh = _refresh  # type: ignore[method-assign]
+    pedido = {k: v for k, v in _SHOPEE_311099.items() if k != "recipient_address"}
+
+    def _responder(request: httpx.Request) -> httpx.Response:
+        if "recipient_address" in request.url.params["response_optional_fields"]:
+            return httpx.Response(200, json={"error": codigo, "message": "no permission"})
+        return httpx.Response(200, json={"error": "", "response": {"order_list": [pedido]}})
+
+    with capture_logs() as logs, respx.mock(base_url=client._base) as router:
+        rota = router.get("/api/v2/order/get_order_detail").mock(side_effect=_responder)
+        out = await client.get_order_status_map(["261129H3YNSY25"], com_cep=True)
+        assert rota.call_count == 2  # com o endereço (recusado) + sem ele
+        assert renovacoes == []  # o token não era o problema
+        assert out["261129H3YNSY25"]["status"] == "READY_TO_SHIP"
+        assert out["261129H3YNSY25"]["ship_by_date"] == 1764557998
+        assert out["261129H3YNSY25"]["logistics_channel_id"] == 90022
+        assert out["261129H3YNSY25"]["cep"] is None
+        assert [e for e in logs if e["event"] == "shopee_cep_recusado_pausa"]
+
+        # A próxima rodada (1 min depois): a loja está na pausa → uma chamada
+        # só, a de sempre, sem o endereço.
+        out2 = await client.get_order_status_map(["261129H3YNSY25"], com_cep=True)
+        assert rota.call_count == 3
+        campos = rota.calls.last.request.url.params["response_optional_fields"]
+        assert "recipient_address" not in campos
+        assert out2["261129H3YNSY25"]["status"] == "READY_TO_SHIP"
+        assert out2["261129H3YNSY25"]["cep"] is None
+
+        # Vencida a pausa, tenta o endereço de novo.
+        shopee_mod._CEP_RECUSADO_ATE[client.shop_id] = time.monotonic() - 1
+        await client.get_order_status_map(["261129H3YNSY25"], com_cep=True)
+        assert rota.call_count == 5
+        assert "recipient_address" in rota.calls[3].request.url.params["response_optional_fields"]
+    assert renovacoes == []
+
+
+@pytest.mark.asyncio
+async def test_shopee_token_vencido_com_o_endereco_renova_e_nao_pausa_o_cep():
+    """Credencial vencida de verdade: o pedido COM o endereço volta
+    `error_auth` (sem renovar), o SEM ele também → renova UMA vez e o lote
+    chega. Não foi o campo: a loja não entra na pausa e a rodada seguinte
+    (token novo) já lê o CEP."""
+    client = _cliente_shopee()
+    estado = {"token_novo": False, "renovacoes": 0}
+
+    async def _refresh():
+        estado["renovacoes"] += 1
+        estado["token_novo"] = True
+
+    client.refresh = _refresh  # type: ignore[method-assign]
+
+    def _responder(request: httpx.Request) -> httpx.Response:
+        if not estado["token_novo"]:
+            return httpx.Response(200, json={"error": "error_auth", "message": "expired"})
+        return httpx.Response(
+            200, json={"error": "", "response": {"order_list": [_SHOPEE_311099]}}
+        )
+
+    with respx.mock(base_url=client._base) as router:
+        rota = router.get("/api/v2/order/get_order_detail").mock(side_effect=_responder)
+        out = await client.get_order_status_map(["261129H3YNSY25"], com_cep=True)
+        # com o endereço (error_auth) + sem (error_auth) → renova + sem de novo
+        assert rota.call_count == 3
+        assert estado["renovacoes"] == 1
+        assert out["261129H3YNSY25"]["status"] == "READY_TO_SHIP"
+        assert out["261129H3YNSY25"]["cep"] is None
+        assert client.shop_id not in shopee_mod._CEP_RECUSADO_ATE
+
+        out2 = await client.get_order_status_map(["261129H3YNSY25"], com_cep=True)
+        assert rota.call_count == 4
+        assert "recipient_address" in rota.calls.last.request.url.params["response_optional_fields"]
+        assert out2["261129H3YNSY25"]["cep"] == "02849020"
+    _sem_dado_pessoal(out2)
 
 
 @pytest.mark.asyncio

@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Callable
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 from httpx import AsyncClient
@@ -91,6 +91,132 @@ async def test_tracken_alvos_com_os_dois_ceps(
 
     # A aba Flex: o aviso só na linha em que os dois diferem.
     lista = {x["id"]: x for x in (await client.get("/api/logistica?envio=flex")).json()}
-    assert lista[str(mudou.id)]["cep_divergente"] == {"bling": "02730-020", "entrega": "02849-020"}
+    # NF automática desligada (o padrão dos testes): a dica não diz que a nota está segura.
+    assert lista[str(mudou.id)]["cep_divergente"] == {
+        "bling": "02730-020",
+        "entrega": "02849-020",
+        "nf_segura": False,
+    }
     for outro in (igual, sem_loja, so_loja):
         assert lista[str(outro.id)]["cep_divergente"] is None
+
+
+async def _flex_completo(
+    db: AsyncSession,
+    admin: User,
+    *,
+    bling: str,
+    bling_id: int,
+    plataforma_loja: str,
+    plataforma_linha: str,
+    loja: str,
+    situacao: str = "6",
+) -> Logistica:
+    """Linha Flex + pedido do Bling numa loja ativa COM faturador (a régua do
+    sweep da NF automática), Bling 02730-020 × loja 02849-020."""
+    from app.models import NfFaturador, StoreInfo
+    from app.security.cipher import encrypt
+
+    fat = NfFaturador(
+        nome=f"faturador {loja}", modo="bling", nf_cheia=True, sku_fonte="principal",
+        nome_fonte="produto", ncm="4202.12.10", ads_power="perfil-A", usuario="user-a",
+        senha_enc=encrypt("segredoA"),
+    )
+    db.add(fat)
+    await db.flush()
+    db.add(
+        StoreInfo(
+            user_id=admin.id, platform=plataforma_loja, account_name=f"conta {loja}",
+            bling_store_id=loja, nf_faturador_id=fat.id,
+        )
+    )
+    linha = Logistica(
+        plataforma=plataforma_linha,
+        pedido_bling=bling,
+        pedido_marketplace=f"MK{bling}",
+        rastreio=f"BR{bling}N",
+        envio_flex=True,
+        data=date.today(),
+        meli_status={"order_status": "PROCESSED"},
+        status_bling="Em aberto",
+    )
+    db.add(linha)
+    db.add(
+        BlingOrder(
+            bling_id=bling_id, numero=bling, numeroloja=f"MK{bling}", cep_destino="02730020",
+            item_index=0, loja=loja, situacao=situacao,
+            data=datetime.now(UTC) - timedelta(days=1),
+        )
+    )
+    db.add(PedidoCepLoja(bling_id=bling_id, numero=bling, cep="02849020"))
+    await db.commit()
+    await db.refresh(linha)
+    return linha
+
+
+@pytest.mark.asyncio
+async def test_aba_flex_so_diz_que_a_nf_segura_quando_e_verdade(
+    client: AsyncClient,
+    db: AsyncSession,
+    admin: User,
+    auth_as: Callable[[User | None], None],
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """Revisão de 30/11: a dica do aviso dizia sempre "a NF automática do
+    DaVinci segura o pedido em aberto", mas em produção NF_AUTO_ML=false — a
+    nota do ML sai pelo robô do Eduardo, fora do nf_auto_enfileirar (12 das 21
+    linhas Flex de 14 dias eram ML). `nf_segura` só quando a NF automática de
+    fato segura: Shopee em aberto numa loja do sweep, sim; ML fora do sweep,
+    não; pedido que já passou do "Em aberto" ou já tentado, não."""
+    from app.config import get_settings
+    from app.models import NfFaturamento
+
+    s = get_settings()
+    monkeypatch.setattr(s, "nf_auto_enfileirar", True)
+    monkeypatch.setattr(s, "nf_auto_ml", False)
+    monkeypatch.setattr(s, "nf_auto_ml_amazon", False)
+    monkeypatch.setattr(s, "nf_segurar_cep_loja", True)
+    shopee = await _flex_completo(
+        db, admin, bling="311099", bling_id=27544911874, plataforma_loja="shopee",
+        plataforma_linha="Shopee", loja="205925313",
+    )
+    ml = await _flex_completo(
+        db, admin, bling="311200", bling_id=27544911900, plataforma_loja="ml",
+        plataforma_linha="Mercado Livre", loja="205925400",
+    )
+    ja_saiu = await _flex_completo(
+        db, admin, bling="311201", bling_id=27544911901, plataforma_loja="shopee",
+        plataforma_linha="Shopee", loja="205925401", situacao="21",
+    )
+    tentado = await _flex_completo(
+        db, admin, bling="311202", bling_id=27544911902, plataforma_loja="shopee",
+        plataforma_linha="Shopee", loja="205925402",
+    )
+    db.add(NfFaturamento(pedido_bling="311202", status_faturamento="erro"))
+    await db.commit()
+
+    auth_as(admin)
+
+    async def _segura() -> dict[str, bool]:
+        r = await client.get("/api/logistica?envio=flex")
+        assert r.status_code == 200, r.text
+        por_id = {x["id"]: x for x in r.json()}
+        out = {}
+        linhas = {"shopee": shopee, "ml": ml, "ja_saiu": ja_saiu, "tentado": tentado}
+        for nome, linha in linhas.items():
+            aviso = por_id[str(linha.id)]["cep_divergente"]
+            # O aviso aparece sempre; só a dica muda.
+            assert (aviso["bling"], aviso["entrega"]) == ("02730-020", "02849-020")
+            out[nome] = aviso["nf_segura"]
+        return out
+
+    assert await _segura() == {"shopee": True, "ml": False, "ja_saiu": False, "tentado": False}
+    # Ligado o automático do ML, a NF dele também passa a segurar.
+    monkeypatch.setattr(s, "nf_auto_ml", True)
+    assert (await _segura())["ml"] is True
+    # Chave de emergência do CEP (ou a NF automática) desligada: ninguém é segurado.
+    monkeypatch.setattr(s, "nf_segurar_cep_loja", False)
+    assert set((await _segura()).values()) == {False}
+    monkeypatch.setattr(s, "nf_segurar_cep_loja", True)
+    monkeypatch.setattr(s, "nf_auto_enfileirar", False)
+    assert set((await _segura()).values()) == {False}
