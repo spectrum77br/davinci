@@ -710,10 +710,14 @@ def _strings(row, columns):
     return {key: _cell(_column(row, column))[:500] for key, column in columns.items()}
 
 
-def _order_read(number, rows):
+def _order_read(number, rows, now=None):
     """The order in the strict shape of a native read (validate)."""
     first = rows[0]
-    times = [m for c in TIMES for r in rows if (m := _moment(r.get(c)))]
+    # A time still ahead (a pickup UpSeller has scheduled) has not happened: it is never the
+    # order's last change. Shein's sheet was turned away from 28/11/2026 08:50 for a reading
+    # dated in the future.
+    limit = now or datetime.now(UTC)
+    times = [m for c in TIMES for r in rows if (m := _moment(r.get(c))) and m <= limit]
     created = _moment(first.get("Hora do Pedido")) or (min(times) if times else None)
     if created is None:
         raise ERPError("upseller_order", f"Pedido {number} sem hora do pedido.")
@@ -1077,7 +1081,7 @@ def import_sheet(erp, content, platform, filtro="", now=None):
                     "Faltam colunas na exportação do UpSeller: " + ", ".join(missing),
                 )
             _ensure_store(db, platform, store, stamp)
-            read = _order_read(number, order["rows"])
+            read = _order_read(number, order["rows"], moment)
             summary["cancelados"] += read["status"] == "CANCELLED"
             known = _known(db, platform, store, number)
             if "bling_copy_v1_read" in known and not switched:

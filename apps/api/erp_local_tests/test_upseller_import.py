@@ -560,6 +560,25 @@ def test_a_sheet_over_256_kb_reaches_the_import_and_a_refusal_is_logged(tmp_path
         assert too_big.status_code == 413
 
 
+def test_a_pickup_scheduled_ahead_never_dates_the_reading_in_the_future(erp):
+    """Shein, 28/11/2026: a time still ahead in the sheet made the reading future-dated, and the
+    whole sheet was turned away every round."""
+    from datetime import UTC, datetime, timedelta
+
+    service_loop.adopt_bling_copy_stores(erp)
+    first = upseller_import.import_sheet(erp, sheet([sale()]), "temu")
+    assert first["novos"] == 1
+    ahead = (datetime.now(UTC) + timedelta(days=2)).strftime("%d/%m/%Y %H:%M:%S")
+    later = sale(state="Enviado")
+    later["Horário da Retirada"] = ahead
+    second = upseller_import.import_sheet(
+        erp, sheet([later], head=[*HEAD, "Horário da Retirada"]), "temu"
+    )
+    assert second["atualizados"] == 1
+    newest = max(datetime.fromisoformat(o["updated_at"]) for _, _, o in observations(erp))
+    assert newest <= datetime.now(UTC)
+
+
 def test_a_refused_order_says_where_it_failed_and_nothing_else():
     from datetime import UTC, datetime
 
