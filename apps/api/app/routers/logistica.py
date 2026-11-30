@@ -70,6 +70,7 @@ from app.schemas.logistica import (
     AnexoOut,
     AtualizarRastreioOut,
     CandidatoOut,
+    CepDivergenteOut,
     ChamadoAbaOut,
     EnviarThreemaIn,
     EnviarThreemaOut,
@@ -120,6 +121,7 @@ from app.schemas.logistica import (
     ThreemaDestinatarioOut,
 )
 from app.services import (
+    cep_loja,
     chamados_melhor_envio_abrir,
     flex_nao_entregue,
     logistica_amazon,
@@ -367,6 +369,7 @@ def _to_out(
     volta: DevolucaoRastreio | None = None,
     tracken_linha: LogisticaTracken | None = None,
     cliente_bling: str | None = None,
+    ceps: cep_loja.CepsDoPedido | None = None,
 ) -> LogisticaOut:
     """`rules` = candidatas da aba Status que casam a chave deste pedido (máquina
     de estados). A regra ATIVA (desambiguada pela situação atual do Bling) alimenta
@@ -407,6 +410,7 @@ def _to_out(
         envio_tipo=c.envio_tipo if _ver_flex.get() else None,
         envio_flex=c.envio_flex if _ver_flex.get() else None,
         tracken=_tracken_out(tracken_linha) if _ver_flex.get() else None,
+        cep_divergente=_cep_divergente_out(ceps) if _ver_flex.get() else None,
         postagem_data=c.postagem_data,
         previsao_correios=c.previsao_correios,
         prazo_entrega_amazon=c.prazo_entrega_amazon,
@@ -463,6 +467,27 @@ def _tracken_out(tk: LogisticaTracken | None) -> TrackenOut | None:
         for t in (out.status, out.ultimo_evento, *(e.descricao for e in out.historico))
     )
     return out
+
+
+def _cep_divergente_out(ceps: cep_loja.CepsDoPedido | None) -> CepDivergenteOut | None:
+    """Aba Flex (30/11/2026): o aviso "CEP do Bling diferente do da entrega"."""
+    if ceps is None or not ceps.diferentes:
+        return None
+    bling, entrega = cep_loja.formatar(ceps.bling), cep_loja.formatar(ceps.loja)
+    if not bling or not entrega:
+        return None
+    return CepDivergenteOut(bling=bling, entrega=entrega)
+
+
+async def _ceps_flex_map(
+    session: AsyncSession, rows: Sequence[Logistica]
+) -> dict[str, cep_loja.CepsDoPedido]:
+    """Os dois CEPs (Bling × entrega) dos pedidos Flex da página — o aviso da
+    linha na aba Flex. Só quem vê o Flex."""
+    numeros = {(c.pedido_bling or "").strip() for c in rows if c.envio_flex is True} - {""}
+    if not numeros or not _ver_flex.get():
+        return {}
+    return await cep_loja.ceps_por_numero(session, numeros)
 
 
 async def _trackens_map(
@@ -1183,6 +1208,8 @@ async def list_logistica(
     trackens_map = await _trackens_map(session, rows)
     # Coluna "Cliente" da aba Flex: o destinatário do pedido no Bling.
     nomes_bling = await _nomes_bling_map(session, rows)
+    # Aba Flex: CEP do Bling × CEP da entrega que a loja diz.
+    ceps_flex = await _ceps_flex_map(session, rows)
     out: list[LogisticaOut] = []
     for c in rows:
         assinatura = logistica_rules.assinatura_para(c.plataforma, c.meli_status or {})
@@ -1202,6 +1229,7 @@ async def list_logistica(
                 volta=voltas_map.get(c.pedido_bling or ""),
                 tracken_linha=trackens_map.get(c.id),
                 cliente_bling=nomes_bling.get((c.pedido_bling or "").strip()),
+                ceps=ceps_flex.get((c.pedido_bling or "").strip()),
             )
         )
     return out
@@ -1239,7 +1267,11 @@ async def tracken_alvos(
     lista = await tracken.alvos(session, datetime.now(UTC), somente, tudo=tudo)
     return [
         TrackenAlvoOut(
-            logistica_id=a.logistica_id, pedido=a.pedido, rastreio=a.rastreio, cep=a.cep
+            logistica_id=a.logistica_id,
+            pedido=a.pedido,
+            rastreio=a.rastreio,
+            cep=a.cep,
+            cep_entrega=a.cep_entrega,
         )
         for a in lista
     ]

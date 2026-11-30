@@ -195,6 +195,8 @@ async def test_alvos_so_flex_com_cep_e_para_depois_de_entregue(
         "pedido": "26111383SWQS3R",
         "rastreio": "BR262058740263A",
         "cep": "06840-050",
+        # A loja ainda não deu o CEP da entrega (30/11/2026): só o do Bling.
+        "cep_entrega": None,
     }
     assert por_id[str(sem_cep.id)]["cep"] is None
     # O botão do Raio-X pede um só — mesmo entregue há dias.
