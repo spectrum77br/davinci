@@ -11,10 +11,10 @@ and no CPF/CNPJ leave this route. Only reads.
 import json
 from decimal import Decimal
 
-from app.erp_local import store_sales, store_sales_docs
+from app.erp_local import bling_old_orders, store_sales, store_sales_docs
 from app.erp_local.core import ERPError
 from app.erp_local.listings import PLATFORMS
-from app.erp_local.store_sales_filtros import _cep, _decimal, _qty
+from app.erp_local.store_sales_filtros import _cep, _decimal, _qty, _reference
 
 NOT_FOUND = ("store_sale_not_found", "Venda não encontrada.")
 
@@ -100,7 +100,46 @@ def _copy(db, channel, store, number):
                 "total": _money(_decimal(order.get("total"))),
             },
         }
-    raise ERPError(*NOT_FOUND, 404)
+    return _old(db, channel, store, number)
+
+
+def _old(db, channel, store, number):
+    """An order of the last 6 months the ERP did not read, as Bling has it (bling_old_orders)."""
+    order = bling_old_orders.one(db, number)
+    account = (
+        bling_old_orders.accounts(db, store_sales._names(db), _reference(db, "stores")).get(
+            order[3]
+        )
+        if order
+        else None
+    )
+    if not account or account[:2] != (channel, store):
+        raise ERPError(*NOT_FOUND, 404)
+    live = store_sales._bling_orders(db).get(number) or {}
+    products, totals = [], []
+    for item in json.loads(order[5]):
+        quantity, price = _decimal(item.get("quantity")), _decimal(item.get("price"))
+        total = None if quantity is None or price is None else quantity * price
+        totals.append(total)
+        named = db.execute("SELECT name FROM products WHERE sku=?", (item["sku"],)).fetchone()
+        products.append(_product(db, item["sku"], named["name"] if named else "", quantity, total))
+    return {
+        "number": number,
+        "channel": channel,
+        "store_id": store,
+        "store": account[2],
+        "plataforma": PLATFORMS.get(channel, channel),
+        "bling_number": str(live.get("number") or order[0]),
+        "created_at": bling_old_orders.moment(order[2]),
+        "source": "bling_copy",
+        "cliente": {"nome": "", "endereco": "", "cep": "", "cidade": ""},
+        "produtos": products,
+        "totais": {
+            "produtos": None if not totals or None in totals else _money(sum(totals, Decimal(0))),
+            "desconto": None,
+            "total": order[4] or None,
+        },
+    }
 
 
 def _head(sale, channel):
@@ -125,7 +164,8 @@ def resumo(db, channel, store, number):
         if error.status != 404:
             raise
         return _copy(db, channel, store, number)
-    bling = store_sales._bling_orders(db).get(number) or {}
+    # Older than the live mirror's 30 days: the number comes from the 6 months' reading.
+    bling = store_sales._bling_orders(db).get(number) or bling_old_orders.link(db, number)
     products = [
         _product(
             db,
