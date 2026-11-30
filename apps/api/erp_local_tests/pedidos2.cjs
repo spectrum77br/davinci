@@ -20,7 +20,7 @@ afterEach(()=>{for(const dom of doms)dom.window.close();doms.clear();});
 const settle=async(n=8)=>{for(let i=0;i<n;i++)await new Promise(r=>setImmediate(r));};
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
 
-const {VORTAN,FORPAPER,MARQUEZINI,ALTERACAO,NOITE,fake}=require('./pedidos2_dubles.cjs');
+const {VORTAN,FORPAPER,MARQUEZINI,ALTERACAO,NOITE,COPIA_LIDA,fake}=require('./pedidos2_dubles.cjs');
 
 async function setup(opts={}){
  const address=opts.address||'http://127.0.0.1:8765/erp?embed=1#orders/store';
@@ -303,6 +303,26 @@ test('M-177: "Disponível" prints that sale\'s label; still missing, refused and
  e=await setup({labels:false});d=e.d;e.columns(['etiqueta']);
  e.cell('2000019863142634','Etiqueta').querySelector('[data-pv-label]').click();await settle();
  assert.equal(e.notice(),'A etiqueta não pode ser impressa no modo consulta.');assert.equal(e.calls('/api/erp-local/store-sales/labels').length,0);
+});
+
+test('M-177/M-180: a sale kept from a copy (Bling\'s or UpSeller\'s, no source) is a copy too: Rastreamento "—", no label to print, no Alterar; the Cliente opens the sale as always',async()=>{
+ const e=await setup({labels:true}),d=e.d;
+ e.f.vendas.push(JSON.parse(JSON.stringify(COPIA_LIDA)));d.querySelector('[data-pv-refresh]').click();await settle();
+ e.columns(['etiqueta','rastreamento']);
+ assert.equal(COPIA_LIDA.source,undefined);assert.equal(COPIA_LIDA.copia,true);
+ const rastreio=e.cell('PO-211-123','Rastreamento');
+ assert.equal(rastreio.textContent,'—');assert.equal(rastreio.querySelector('[data-pv-rastreio]'),null,'sem "Ler na conta": o ERP não lê a Temu');
+ const etiqueta=e.cell('PO-211-123','Etiqueta');
+ assert.equal(etiqueta.textContent,'Disponível');assert.equal(etiqueta.querySelector('[data-pv-label]'),null,'nada a imprimir daqui');
+ assert.ok(e.cell('PO-211-123','Cliente').querySelector('[data-store-sale]'),'o Cliente abre a venda, como hoje');
+ // A venda lida direto, ao lado, continua com o selo e a etiqueta.
+ assert.ok(e.cell('261130KQCTTCRB','Rastreamento').querySelector('[data-pv-rastreio]'));
+ assert.ok(e.cell('2000019863142634','Etiqueta').querySelector('[data-pv-label]'));
+ // O resumo: a rota diz que pode, mas é cópia — sem "Alterar".
+ e.cell('PO-211-123','Número').querySelector('[data-pv-resumo]').click();await settle();
+ assert.equal(e.panel().querySelector('h2').textContent,'Pedido 311500');
+ assert.equal(e.panel().querySelectorAll('[data-pv-alterar]').length,0);
+ assert.deepEqual(e.calls('/api/erp-local/store-sales/tracking'),[]);
 });
 
 test('M-178: the Situação opens "Situações do pedido N" at the right (480px), the list stays as it was; newest first; Esc closes the bar menu first; the same click closes, another order swaps',async()=>{

@@ -547,6 +547,12 @@ def _finish(row, src, lines, sale=None):
             sorted({_status_name(channel, s) for s in sale["raw_statuses"]} - {""})
         )
     row["equipe"] = src["teams"].get(store) or src["teams"].get(src["by_code"].get(store, ""))
+    # A copy: Bling's hourly copy (`source`) or a sale the ERP keeps as read from a copy (Bling's
+    # or UpSeller's export, without `source` as always). The ERP does not read that account: the
+    # screen offers no label, no tracking read and no change on it.
+    row["copia"] = bool(row.get("source")) or (
+        sale is not None and any(str(s).upper() in COPY_STATUSES for s in sale["raw_statuses"])
+    )
     row["itens"] = items
     row["rastreio"] = code or None
     in_phase = False

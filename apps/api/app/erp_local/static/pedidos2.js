@@ -375,13 +375,17 @@ const pvProdutoText=i=>`${pvTimes(i)}${i.nome||i.sku||pvDash}`;
 // O rastreio que a pessoa leu agora no selo "Ler na conta" (até a próxima leitura da lista trazê-lo).
 const pvTracking=new Map();
 const pvLabel={aguardando:'Aguardando',disponivel:'Disponível'};
+// Cópia: a de hora em hora (`source`) e a venda guardada como lida de uma cópia, do Bling ou do UpSeller
+// (`copia`, sem `source`): o ERP não lê essa conta — sem etiqueta para imprimir, sem "Ler na conta" (M-177
+// item 8) e sem "Alterar" (M-180 item 5). O Cliente segue como sempre: só a de hora em hora não abre.
+const pvCopia=s=>!!(s?.source||s?.copia);
 function pvCell(c,s,key){
- const copied=!!s.source;
+ const copied=pvCopia(s);
  switch(c.key){
   case 'data':return `<td>${esc(pvDay(s))}</td>`;
   case 'cliente':{
    const buyer=s.buyer?esc(s.buyer):pvDash;
-   if(copied)return `<td${pvTip(s.buyer)}>${buyer}</td>`;
+   if(s.source)return `<td${pvTip(s.buyer)}>${buyer}</td>`;
    return `<td><button type="button" class="pv-link pv-cliente" data-store-sale='${esc(JSON.stringify({channel:s.channel,store:s.store_id,number:s.number}))}' title="Abrir a venda">${buyer}</button></td>`;
   }
   case 'total':return `<td class="pv-right">${pvMoney(s.total)}</td>`;

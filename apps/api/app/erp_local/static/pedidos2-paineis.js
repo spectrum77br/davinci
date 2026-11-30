@@ -140,7 +140,7 @@ function pvProdutos(p){
  }
  return itens;
 }
-const pvPodeAlterar=p=>!!pvNumeroDe(p.venda)&&!p.venda.source&&p.alt?.estado==='ok'&&p.alt.pode_alterar===true;
+const pvPodeAlterar=p=>!!pvNumeroDe(p.venda)&&!pvCopia(p.venda)&&p.alt?.estado==='ok'&&p.alt.pode_alterar===true;
 function pvProdutosHtml(p){
  const itens=pvProdutos(p),pode=pvPodeAlterar(p),valor=v=>p.resumoEstado==='carregando'&&(v===null||v===undefined)?'…':pvMoney(v);
  const rows=itens.map((i,idx)=>{

@@ -692,6 +692,43 @@ def test_copies_have_team_by_the_account_linked_to_the_store_code(erp):
     assert lista(erp, {"q": "fone"})["total"] == 1
 
 
+def test_sales_kept_from_a_copy_are_copies_too(erp):
+    """A sale the ERP keeps as read from a copy (Bling's — BLING_COPY — or UpSeller's export —
+    UPSELLER_COPY) comes without `source`, as always, but it is a copy: `copia` says so (no label,
+    tracking or change from the ERP: it does not read that account). Bling's hourly copy too."""
+    catalog(erp)
+    account(erp, "shopee", VORTAN, "vortan")
+    sale(erp, "temu", "205925390", "PO-211-123", "BLING_COPY", [("dg090.pi", 1)])
+    mirror(erp, "PO-211-123", "311500", "6")
+    sale(erp, "shein", "998877", "GSH0001", "UPSELLER_COPY", [("a001.pi", 1)])
+    sale(erp, "shopee", VORTAN, "261130KQCTTCRB", "READY_TO_SHIP", [("dg090.pi", 1)])
+    reference(
+        erp,
+        "orders",
+        [
+            {
+                "id": "t1",
+                "number": "303455",
+                "store_number": "PO-029-08888714599033690",
+                "situation": "15",
+                "store": "205925390",
+                "date": "2026-11-09T03:00:00+00:00",
+                "total": "47.93",
+                "items": [{"sku": "a001.pi", "quantity": 1}],
+            }
+        ],
+    )
+    rows = {s["number"]: s for s in lista(erp)["items"]}
+    assert {n: (s.get("source"), s["copia"]) for n, s in rows.items()} == {
+        "PO-211-123": (None, True),
+        "GSH0001": (None, True),
+        "261130KQCTTCRB": (None, False),
+        "PO-029-08888714599033690": ("bling_copy", True),
+    }
+    assert rows["PO-211-123"]["status"] == "Cópia do Bling"
+    assert rows["GSH0001"]["status"] == "Cópia do UpSeller"
+
+
 # ---------------------------------------------------------------- the label rule
 
 
