@@ -78,13 +78,18 @@ test('M-176: Pedidos 2 opens on the new bar with Situação (1) and 197 pedidos;
  // Colunas e larguras do pedido, caixinha e Pedido marketplace fixos (30/11/2026: o pedido é o da conta;
  // o Número do sistema virou coluna do Layout, desmarcada).
  assert.deepEqual(e.headers(),['','Pedido marketplace','Data','Cliente','Total (R$)','Situação','Conta']);
- assert.equal(d.querySelector('table.pv-grid').style.width,`${34+190+88+210+96+196+170}px`);
- assert.deepEqual([...d.querySelectorAll('table.pv-grid col')].map(c=>e.css(c).width),['34px','190px','88px','210px','96px','196px','170px']);
+ assert.equal(d.querySelector('table.pv-grid').style.width,`${34+214+88+210+96+196+170}px`);
+ assert.deepEqual([...d.querySelectorAll('table.pv-grid col')].map(c=>e.css(c).width),['34px','214px','88px','210px','96px','196px','170px']);
  assert.equal(e.css(d.querySelector('td.pv-pick')).position,'sticky');assert.equal(e.css(d.querySelector('td.pv-numero')).left,'34px');
  // A linha do exemplo do dono: 311299, Alex Douglas Oliveira Pinto, 3.095,00, Em aberto, [Shopee] vortan, 261130KQCTTCRB.
  assert.deepEqual([...e.row('261130KQCTTCRB').children].slice(1).map(td=>(td.querySelector('.pv-conta-nome')||td).textContent.trim()),['261130KQCTTCRB','29/11/2026','Alex Douglas Oliveira Pinto','3.095,00','Em aberto','vortan']);
  assert.doesNotMatch(d.querySelector('.pv-grid').textContent,/311299/,'o número do sistema não aparece na lista');
  assert.equal(e.cell('261130KQCTTCRB','Pedido marketplace').querySelector('[data-pv-resumo]').title,'261130KQCTTCRB · Pronto para envio — clique para ver o resumo do pedido');
+ // 30/11/2026: ao lado do número, o botão que copia (o clique no número abre o resumo); copiar não abre nada.
+ const copiar=e.cell('261130KQCTTCRB','Pedido marketplace').querySelector('button.pv-copiar');
+ assert.equal(copiar.dataset.copy,'261130KQCTTCRB');assert.equal(copiar.title,'Copiar o número do pedido');assert.ok(copiar.querySelector('svg'));
+ copiar.click();await settle();assert.equal(e.notice(),'Copiado: 261130KQCTTCRB');assert.equal(e.panel(),null);
+ assert.equal(e.cell('261130KQCTTCRB','Pedido marketplace').textContent,'261130KQCTTCRB');
  assert.ok(e.cell('261130KQCTTCRB','Cliente').querySelector('[data-store-sale]'),'Cliente abre a venda, como hoje');
  assert.ok(e.cell('261130KQCTTCRB','Total (R$)').classList.contains('pv-right'));
  const sit=e.cell('261130KQCTTCRB','Situação');
@@ -183,7 +188,7 @@ test('M-177: Layout has the 16 columns A–Z (the 10 new ones off), shows them i
  d.querySelector('[data-pv-layout-all]').click();await settle();await settle();
  assert.deepEqual(e.headers(),['','Pedido marketplace','Data','Cliente','Total (R$)','Situação','Conta','Número','Produtos','SKU','Produtos categoria','Produtos condições','Centro de custo','Tag de envio','CEP','Etiqueta','Rastreamento','Chamado']);
  assert.deepEqual([...d.querySelectorAll('table.pv-grid col')].slice(7).map(c=>e.css(c).width),['78px','300px','170px','130px','130px','130px','130px','90px','156px','170px','104px']);
- assert.equal(d.querySelector('table.pv-grid').style.width,`${34+190+88+210+96+196+170+78+300+170+130*4+90+156+170+104}px`);
+ assert.equal(d.querySelector('table.pv-grid').style.width,`${34+214+88+210+96+196+170+78+300+170+130*4+90+156+170+104}px`);
  assert.equal(e.cell('261130KQCTTCRB','Número').textContent,'311299','marcado no Layout, o número do sistema aparece');
  assert.equal(JSON.parse(e.w.localStorage.getItem('erp.pedidos2.colunas')).chamado,true,'a escolha fica neste navegador');
  // 310854: dois kits, um por linha, "2× " no de quantidade 2; kit numa linha com os de dentro na dica.
@@ -428,6 +433,7 @@ test('M-179: the Pedido marketplace opens "Pedido N" (N = the order at the accou
  e.cell('2000016301250687','Pedido marketplace').querySelector('[data-pv-resumo]').click();await settle(3);
  const p=e.panel();
  assert.equal(p.querySelector('h2').textContent,'Pedido 2000016301250687','um painel por vez: o resumo troca o quadro de situações');
+ assert.equal(p.querySelector('h2 .pv-copiar').dataset.copy,'2000016301250687');
  assert.equal(p.querySelector('.pv-painel-sub').textContent,'Mercado Livre · marquezini');
  assert.ok(e.row('2000016301250687').classList.contains('is-open'));assert.equal(e.row('2000016301250687').dataset.pvOpen,'resumo');assert.ok(!e.row('2000019863142634').classList.contains('is-open'));
  const campo=r=>[...e.panel().querySelectorAll('.pv-campo')].find(c=>c.querySelector('.pv-rotulo').textContent===r)?.querySelector('.pv-valor').textContent;

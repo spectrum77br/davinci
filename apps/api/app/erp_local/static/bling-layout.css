@@ -680,7 +680,7 @@ body.embedded[data-screen=orders] header #refresh,body.embedded[data-screen=orde
 .pv-grid>thead>tr>th{background:rgb(243,244,246);padding:0 8px;font-size:11px;font-weight:600;line-height:14px;text-transform:none;letter-spacing:0}
 .pv-grid>tbody>tr>td{padding:6px 8px}
 .pv-grid .pv-col-pick{width:34px}.pv-grid .pv-col-numero{width:78px}.pv-grid .pv-col-data{width:88px}.pv-grid .pv-col-cliente{width:210px}
-.pv-grid .pv-col-total{width:96px}.pv-grid .pv-col-situacao{width:196px}.pv-grid .pv-col-conta{width:170px}.pv-grid .pv-col-pedido_marketplace{width:190px}
+.pv-grid .pv-col-total{width:96px}.pv-grid .pv-col-situacao{width:196px}.pv-grid .pv-col-conta{width:170px}.pv-grid .pv-col-pedido_marketplace{width:214px}
 .pv-grid .pv-col-produtos{width:300px}.pv-grid .pv-col-sku{width:170px}
 .pv-grid .pv-col-produtos_categoria,.pv-grid .pv-col-produtos_condicoes,.pv-grid .pv-col-centro_custo,.pv-grid .pv-col-tag_envio{width:130px}
 .pv-grid .pv-col-cep{width:90px}.pv-grid .pv-col-etiqueta{width:156px}.pv-grid .pv-col-rastreamento{width:170px}.pv-grid .pv-col-chamado{width:104px}
@@ -688,6 +688,11 @@ body.embedded[data-screen=orders] header #refresh,body.embedded[data-screen=orde
 .pv-grid>thead>tr>.pv-numero,.pv-grid>tbody>tr>.pv-numero{position:sticky;left:34px;z-index:2;box-shadow:inset -1px 0 0 rgb(229,231,235)}
 .pv-grid .pv-pick input{width:16px;height:16px;min-height:16px;margin:0;vertical-align:middle;accent-color:var(--accent)}
 .pv-grid>thead>tr>.pv-right,.pv-grid>tbody>tr>.pv-right{text-align:right;font-variant-numeric:tabular-nums}
+.pv-pedido{display:flex;align-items:center;gap:4px;min-width:0}
+.pv-copiar{flex:none;display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;margin:0;padding:0;border:0;border-radius:4px;background:none;color:rgb(156,163,175);cursor:pointer;box-shadow:none;vertical-align:middle}
+.pv-copiar:hover,.pv-copiar:focus-visible{color:rgb(36,99,235);background:rgb(239,246,255)}
+.pv-copiar .ui-icon{width:13px;height:13px}
+.pv-painel h2 .pv-copiar{margin-left:6px}
 .pv-grid .pv-mono,.pv-painel .pv-mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px}
 .pv-grid .pv-link,.pv-painel .pv-link{max-width:100%;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin:0;padding:0;border:0;border-radius:0;background:none;font:inherit;color:inherit;text-align:left;cursor:pointer;box-shadow:none;vertical-align:middle}
 .pv-grid .pv-link:hover{text-decoration:underline;filter:none}

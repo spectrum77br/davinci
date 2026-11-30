@@ -43,7 +43,7 @@ const pvColumns=[
  ['produtos_condicoes','Produtos condições',130],['centro_custo','Centro de custo',130],['tag_envio','Tag de envio',130],['cep','CEP',90],
  ['etiqueta','Etiqueta',156],['rastreamento','Rastreamento',170],['chamado','Chamado',104],
 ].map(([key,label,width])=>({key,label,width}));
-const PV_PICK_COL=34,PV_NUMBER_COL=190;
+const PV_PICK_COL=34,PV_NUMBER_COL=214;
 const pvDefault=new Set(['data','cliente','total','situacao','conta']);
 // O Layout em A–Z (pt-BR); as dez novas começam desmarcadas. A escolha fica neste navegador.
 const pvLayoutColumns=()=>[...pvColumns].sort((a,b)=>pvAZ(a.label,b.label));
@@ -437,7 +437,10 @@ function pvRow(s){
  // A dica: o número e a situação NA CONTA (status_nome). Nas cópias ela vem vazia de propósito (o status
  // é "Cópia do Bling"/"Cópia do UpSeller"): só o número.
  const tip=`${s.number}${s.status_nome?` · ${s.status_nome}`:''} — clique para ver o resumo do pedido`;
- const number=`<td class="pv-numero"><button type="button" class="pv-link pv-num pv-mono" data-pv-resumo="${esc(key)}" title="${esc(tip)}">${esc(s.number||pvDash)}</button></td>`;
+ // Ao lado, o botão que copia o número (30/11/2026: o clique no número abre o resumo); a cópia é a do
+ // [data-copy] de todas as telas (chrome.js), que não deixa o clique chegar ao número.
+ const copy=s.number?`<button type="button" class="pv-copiar" data-copy="${esc(s.number)}" title="Copiar o número do pedido" aria-label="Copiar o número do pedido ${esc(s.number)}">${icon('copy')}</button>`:'';
+ const number=`<td class="pv-numero"><span class="pv-pedido"><button type="button" class="pv-link pv-num pv-mono" data-pv-resumo="${esc(key)}" title="${esc(tip)}">${esc(s.number||pvDash)}</button>${copy}</span></td>`;
  return `<tr data-pv-row="${esc(key)}"${open?` class="is-open" data-pv-open="${open}"`:''}>${pick}${number}${pvVisible().map(c=>pvCell(c,s,key)).join('')}</tr>`;
 }
 function pvTable(){
