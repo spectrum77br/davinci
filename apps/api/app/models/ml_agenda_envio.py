@@ -10,8 +10,8 @@ Duas tabelas, as duas escritas pela MÁQUINA (fora do Histórico, `historico/sql
 
   • `ml_agenda_envio` — a última agenda BOA de cada conta, por tipo de logística e dia da
     semana: trabalha?, vendido até (`cutoff`), envie até (`from`), quando foi lida pela última
-    vez e quando mudou. Lida todo dia e quando o robô de envio precisa (cache curto). Falha ao
-    ler não apaga nada: vale a última boa.
+    vez e quando mudou. Lida a cada 15 min por um cron próprio (o robô de envio só lê o
+    banco). Falha ao ler não apaga nada: vale a última boa.
   • `ml_prazo_agenda` — o prazo que o robô de envio calculou pela agenda, por pedido: o momento
     que contou (e de qual campo do ML veio), o SLA cru do ML, o prazo e o "vendido até / envie
     até" do dia do prazo. A tela usa para a dica do "envio dd/mm hh:mm"; serve também de trilha

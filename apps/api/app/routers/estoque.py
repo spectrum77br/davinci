@@ -920,13 +920,21 @@ async def list_estoque_pedidos(
     )
     # Prazo do ML de agência que saiu da AGENDA DA CONTA (dono, 30/11/2026):
     # o "vendido até / envie até" do dia vira a dica do "envio dd/mm hh:mm".
-    # Só quando o prazo gravado no pedido é o mesmo que a agenda deu.
+    # Só quando o prazo gravado no pedido é o mesmo que a agenda deu. A dica é
+    # só texto: num SAVEPOINT, e qualquer falha (a 0536 que não subiu, o banco
+    # ocupado) fica sem dica — nunca derruba a aba Pedidos.
     from app.services import ml_agenda_envio as _ml_agenda
 
-    agenda_por_bling_id = await _ml_agenda.dicas_dos_prazos(
-        session,
-        {o.bling_id: o.marketplace_ship_deadline for o in orders if o.bling_id},
-    )
+    agenda_por_bling_id: dict[int, dict[str, str]] = {}
+    try:
+        async with session.begin_nested():
+            agenda_por_bling_id = await _ml_agenda.dicas_dos_prazos(
+                session,
+                {o.bling_id: o.marketplace_ship_deadline for o in orders if o.bling_id},
+            )
+    except Exception as e:  # noqa: BLE001
+        logger.warning("estoque_pedidos_dica_agenda_falhou", err=type(e).__name__)
+        agenda_por_bling_id = {}
     result: list[dict[str, Any]] = []
     for o in orders:
         check = checks_map.get(str(o.id), {"conferido": False, "observacao": None})

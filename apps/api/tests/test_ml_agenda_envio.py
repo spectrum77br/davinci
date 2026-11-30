@@ -194,7 +194,8 @@ def test_interpreta_ignora_outro_tipo_e_recusa_dia_sem_horario():
     # Janela de outro tipo no mesmo dia: não conta.
     r["schedule"]["monday"]["detail"].insert(0, _detalhe("06:00", "09:00", "cross_docking"))
     assert ag.interpretar(r, "xd_drop_off")[0] == ag.DiaAgenda(True, time(8), time(13))
-    # Duas janelas do tipo: vale a do corte mais cedo (o prazo mais curto).
+    # Duas janelas do tipo: guarda a do corte mais cedo (o vendido entre os cortes volta para o
+    # mesmo dia pelo teto do SLA: ver test_teto_do_sla_*).
     r["schedule"]["tuesday"]["detail"].append(_detalhe("12:00", "17:00"))
     assert ag.interpretar(r, "xd_drop_off")[1] == ag.DiaAgenda(True, time(8), time(13))
     # Dia de trabalho sem "envie até": a agenda não dá para usar.
@@ -294,15 +295,14 @@ async def test_falha_ao_ler_usa_a_ultima_agenda_boa_e_nao_derruba(db: AsyncSessi
     quebrado = _FakeAgendaML(
         {"xd_drop_off": RuntimeError("ml fora do ar"), "drop_off": RuntimeError("idem")}
     )
-    # Guardada com 2 h (> TTL): o robô tenta ler, falha, e segue com a última boa.
-    agendas = await ag.agendas_para_o_robo(integ, quebrado)
-    assert agendas == {"xd_drop_off": _agenda(MARQUEZINI)}
-    assert quebrado.chamadas == ["xd_drop_off", "drop_off"]
-    # Depois da falha, espera um pouco antes de perguntar de novo (não martela o ML).
-    await ag.agendas_para_o_robo(integ, quebrado)
-    assert quebrado.chamadas == ["xd_drop_off", "drop_off"]
+    res = await ag.atualizar_conta(integ, quebrado)
+    assert res == {"xd_drop_off": "falha", "drop_off": "falha"}
+    # O robô segue com a última boa (guardada no banco).
+    assert await ag.agendas_para_o_robo(integ.id) == {"xd_drop_off": _agenda(MARQUEZINI)}
     linhas = await _linhas(db, integ)
     assert len(linhas) == 7 and {r.lida_em for r in linhas} == {velho}  # nada apagado
+    # Depois da falha, a leitura seguinte (cron) espera um pouco antes de perguntar de novo.
+    assert ag._esperando(integ.id, "xd_drop_off")
 
     # Resposta que não dá para usar também não apaga a boa.
     ag._espera.clear()
@@ -314,27 +314,54 @@ async def test_falha_ao_ler_usa_a_ultima_agenda_boa_e_nao_derruba(db: AsyncSessi
     assert res == {"xd_drop_off": "invalida"}
     assert len(await _linhas(db, integ)) == 7
 
-    # Cliente que nem tem o método (ou o banco fora): {} e o robô segue.
-    assert await ag.agendas_para_o_robo(SimpleNamespace(id=None, name="x"), object()) == {}
+    # Sem conta (ou o banco fora): {} e o robô segue como antes.
+    assert await ag.agendas_para_o_robo(None) == {}
 
 
 @pytest.mark.asyncio
-async def test_robo_usa_a_guardada_dentro_do_cache_curto(db: AsyncSession):
+async def test_robo_so_le_o_banco_e_a_leitura_no_ml_tem_limite(db: AsyncSession, monkeypatch):
+    """Revisão de 30/11: a leitura no ML saiu da varredura de envio (cron próprio) e cada
+    chamada tem limite — um ML lento não segura a varredura nem o cron."""
+    import asyncio
+    import time as relogio
+
     integ = await _conta(db)
-    cli = _FakeAgendaML({"xd_drop_off": MARQUEZINI, "drop_off": None})
-    primeira = await ag.agendas_para_o_robo(integ, cli)
-    assert primeira == {"xd_drop_off": _agenda(MARQUEZINI)}
-    assert cli.chamadas == ["xd_drop_off", "drop_off"]
-    # Dentro dos 30 min nada vai ao ML (o drop_off que deu 404 espera horas).
-    assert await ag.agendas_para_o_robo(integ, cli) == primeira
-    assert cli.chamadas == ["xd_drop_off", "drop_off"]
-    # Passou do cache: relê só o que venceu.
-    await db.execute(
-        update(MlAgendaEnvio).values(lida_em=datetime.now(UTC) - ag.TTL_ROBO - timedelta(minutes=1))
+    # Nada guardado: o robô não pergunta ao ML (não recebe nem cliente).
+    assert await ag.agendas_para_o_robo(integ.id) == {}
+    await ag.atualizar_conta(
+        integ, _FakeAgendaML({"xd_drop_off": MARQUEZINI}), tipos=["xd_drop_off"]
     )
-    await db.commit()
-    await ag.agendas_para_o_robo(integ, cli)
-    assert cli.chamadas == ["xd_drop_off", "drop_off", "xd_drop_off"]
+    assert await ag.agendas_para_o_robo(integ.id) == {"xd_drop_off": _agenda(MARQUEZINI)}
+
+    class _Lento:
+        chamadas = 0
+
+        async def get_shipping_schedule(self, tipo: str):
+            _Lento.chamadas += 1
+            await asyncio.sleep(5)  # no ML real: até 30 s de timeout por tentativa
+
+    monkeypatch.setattr(ag, "LIMITE_LEITURA_S", 0.05, raising=False)
+    t0 = relogio.monotonic()
+    res = await ag.atualizar_conta(integ, _Lento())
+    assert relogio.monotonic() - t0 < 2
+    assert res == {"xd_drop_off": "falha", "drop_off": "falha"} and _Lento.chamadas == 2
+    assert await ag.agendas_para_o_robo(integ.id) == {"xd_drop_off": _agenda(MARQUEZINI)}
+
+
+def test_cron_proprio_le_a_agenda_a_cada_15_min():
+    from app import worker
+
+    (job,) = [
+        c for c in worker.WorkerSettingsMarketplace.cron_jobs
+        if c.coroutine is worker.ml_agenda_envio_leitura
+    ]
+    assert job.minute == {14, 29, 44, 59} and job.hour is None
+    # Fora dos minutos dos outros crons com hora marcada do worker de marketplace.
+    outros = set()
+    for c in worker.WorkerSettingsMarketplace.cron_jobs:
+        if c is not job and isinstance(c.minute, set):
+            outros |= c.minute
+    assert not (job.minute & outros)
 
 
 # ─── 2. o prazo ──────────────────────────────────────────────────────────────
@@ -453,6 +480,96 @@ def test_outros_casos_reais_batem_com_o_ml():
     assert p.prazo.astimezone(BRT) == _brt(2026, 12, 2, 13, 0) and p.prazo_sla is None
 
 
+def _pronto(quando: str, *, pago: str | None = None) -> tuple[dict, dict]:
+    """(pedido, envio) de um pedido de agência liberado (ready_to_ship) sem buffering."""
+    pedido = {"payments": [{"status": "approved", "date_approved": pago or quando}]}
+    envio = {
+        "status": "ready_to_ship", "substatus": "ready_to_print", "logistic_type": "xd_drop_off",
+        "status_history": {"date_ready_to_ship": quando},
+        "shipping_option": {"buffering": {"date": None}},
+    }
+    return pedido, envio
+
+
+def test_teto_do_sla_com_hora_nunca_deixa_o_prazo_depois_do_ml():
+    """Revisão de 30/11: o envio liberado traz no /sla a hora que o ML cobra (é por ela que ele
+    marca "delayed"). A agenda guardada nunca deixa o prazo mais folgado que ela."""
+    seg_16h = datetime.fromisoformat("2026-11-30T16:00:00-03:00")
+    seg_13h = datetime.fromisoformat("2026-11-30T13:00:00-03:00")
+    # (a) "vendido até" mudado DEPOIS da venda (atlas 13:30 → 08:00): o pedido pronto seg 10:00
+    # já tinha prazo seg 16:00 no ML; não volta a ficar "no prazo" até terça.
+    pedido, envio = _pronto("2026-11-30T10:00:00.000-03:00")
+    nova = _agenda(_resposta(dict.fromkeys(_SEG_SEX, ("08:00", "16:00"))))
+    p = ag.prazo_do_pedido(nova, "xd_drop_off", pedido=pedido, envio=envio, prazo_sla=seg_16h)
+    assert p.prazo.astimezone(BRT) == _brt(2026, 11, 30, 16, 0)
+    # (b) agenda guardada velha (16:00) e o ML já cobra 13:00 (forpaper 311077/311078, kfa
+    # 311066, Poofy 311079 em 30/11: o ML marcou "delayed" na postagem das 13:19).
+    pedido, envio = _pronto("2026-11-28T20:48:57.000-03:00")
+    velha = _agenda(_resposta(dict.fromkeys(_SEG_SEX, ("09:00", "16:00"))))
+    p = ag.prazo_do_pedido(velha, "xd_drop_off", pedido=pedido, envio=envio, prazo_sla=seg_13h)
+    assert p.prazo.astimezone(BRT) == _brt(2026, 11, 30, 13, 0)
+    # (c) referência diferente da do ML: pago 07:59:40, pronto 08:01:05; o ML cobra seg 13:00.
+    pedido, envio = _pronto(
+        "2026-11-30T08:01:05.000-03:00", pago="2026-11-30T07:59:40.000-03:00"
+    )
+    p = ag.prazo_do_pedido(
+        _agenda(MARQUEZINI), "xd_drop_off", pedido=pedido, envio=envio, prazo_sla=seg_13h
+    )
+    assert p.prazo.astimezone(BRT) == _brt(2026, 11, 30, 13, 0)
+    # O SLA de 23:59 (pending/buffered: só o dia) não é teto: a agenda põe a hora.
+    p = ag.prazo_do_pedido(
+        _agenda(MARQUEZINI), "xd_drop_off", pedido=PEDIDO_311420, envio=ENVIO_311420,
+        prazo_sla=datetime.fromisoformat("2026-12-02T23:59:59-03:00"),
+    )
+    assert p.prazo.astimezone(BRT) == _brt(2026, 12, 2, 13, 0)
+    # SLA com hora DEPOIS da agenda (handling): continua o piso (kfa 311455 → quinta 13:00).
+    p = ag.prazo_do_pedido(
+        _agenda(KFA), "xd_drop_off", pedido={}, envio=ENVIO_311455,
+        prazo_sla=datetime.fromisoformat("2026-12-03T13:00:00-03:00"),
+    )
+    assert p.prazo.astimezone(BRT) == _brt(2026, 12, 3, 13, 0)
+
+
+def test_buffering_com_hora_vale_o_dia():
+    """`buffering.date` com hora depois do corte não empurra para o dia seguinte: é o DIA em que
+    o ML libera a etiqueta (o SLA do buffered diz o mesmo dia, 23:59)."""
+    envio = {
+        **ENVIO_311420,
+        "shipping_option": {"buffering": {"date": "2026-11-30T10:00:00.000-03:00"}},
+    }
+    ref, campo = ag.referencia_do_pedido({}, envio)
+    assert (ref, campo) == (_brt(2026, 11, 30, 0, 0), "liberacao_etiqueta")
+    p = ag.prazo_do_pedido(
+        _agenda(MARQUEZINI), "xd_drop_off", pedido={}, envio=envio,
+        prazo_sla=datetime.fromisoformat("2026-11-30T23:59:59-03:00"),
+    )
+    assert p.prazo.astimezone(BRT) == _brt(2026, 11, 30, 13, 0)
+
+
+def test_teto_do_sla_com_duas_janelas_no_dia():
+    """Duas janelas no dia (08:00→13:00 e 13:00→18:00): o vendido seg 10:00 sai seg 18:00 (a 2ª
+    janela), como o ML cobra — não ter 13:00."""
+    dia = {"work": True, "is_past": False, "date": "",
+           "detail": [_detalhe("08:00", "13:00"), _detalhe("13:00", "18:00")]}
+    r = copy.deepcopy(MARQUEZINI)
+    for nome in _SEG_SEX:
+        r["schedule"][nome] = copy.deepcopy(dia)
+    a = _agenda(r)
+    pedido, envio = _pronto("2026-11-30T10:00:00.000-03:00")
+    p = ag.prazo_do_pedido(
+        a, "xd_drop_off", pedido=pedido, envio=envio,
+        prazo_sla=datetime.fromisoformat("2026-11-30T18:00:00-03:00"),
+    )
+    assert p.prazo.astimezone(BRT) == _brt(2026, 11, 30, 18, 0)
+    # Vendido cedo (antes do 1º corte): a 1ª janela, igual ao ML.
+    pedido, envio = _pronto("2026-11-30T07:30:00.000-03:00")
+    p = ag.prazo_do_pedido(
+        a, "xd_drop_off", pedido=pedido, envio=envio,
+        prazo_sla=datetime.fromisoformat("2026-11-30T13:00:00-03:00"),
+    )
+    assert p.prazo.astimezone(BRT) == _brt(2026, 11, 30, 13, 0)
+
+
 # ─── 3. o robô de envio (passe 2 do ML) ───────────────────────────────────────
 
 
@@ -489,10 +606,14 @@ def _caches_limpos():
     check._ml_pack_real_order.clear()
     check._not_found_until.clear()
     check._ml_sla_cache.clear()
+    getattr(check, "_ml_sla_falha", {}).clear()
     ag._espera.clear()
+    getattr(ag, "_falhas_aviso", {}).clear()
     yield
     check._ml_sla_cache.clear()
+    getattr(check, "_ml_sla_falha", {}).clear()
     ag._espera.clear()
+    getattr(ag, "_falhas_aviso", {}).clear()
 
 
 @pytest.mark.asyncio
@@ -530,13 +651,73 @@ async def test_robo_recalcula_quando_a_agenda_muda():
 
 
 @pytest.mark.asyncio
-async def test_robo_com_sla_fora_do_ar_calcula_so_pela_agenda():
-    prazos: dict[int, datetime] = {}
+async def test_robo_com_sla_fora_do_ar_nunca_puxa_o_prazo_para_antes_do_ml():
+    """Revisão de 30/11: o /sla falhando com a memória vazia (todo deploy) não pode trocar o
+    prazo bom (handling de 48 h: qua 02/12 16:00) por um da agenda sem o piso (seg 30/11)."""
+    pedido = {
+        "date_closed": "2026-11-29T15:00:00.000-03:00",
+        "payments": [{"status": "approved", "date_approved": "2026-11-29T15:00:00.000-03:00"}],
+    }
+    envio = {
+        "status": "ready_to_ship", "substatus": "invoice_pending", "logistic_type": "xd_drop_off",
+        "status_history": {"date_ready_to_ship": "2026-11-29T15:00:03.000-03:00"},
+        "shipping_option": {"buffering": {"date": None}},
+    }
+    bom = _brt(2026, 12, 2, 16, 0)
+    agendas = {"xd_drop_off": _agenda(ATLAS)}
+    cli = _FakeMLEnvio(envio, pedido=pedido, sla=RuntimeError("503 no /sla"))
+    o = _pedido(99, bom)
+    # Sem SLA nenhum (nem lido, nem guardado): o prazo gravado fica como está — e a falha
+    # fica guardada: as passadas seguintes (1/min) não martelam o /sla.
+    for _ in range(3):
+        prazos: dict[int, datetime] = {}
+        await check._ml_shipped_for(cli, o, prazos, agendas=agendas)
+        assert prazos == {}
+    assert cli.sla_calls == 1
+    # Com o último SLA guardado (`ml_prazo_agenda.prazo_sla`): é o piso/teto.
+    prazos = {}
     await check._ml_shipped_for(
-        _FakeMLEnvio(ENVIO_311188, PEDIDO_311188, sla=RuntimeError("sla 500")),
-        _pedido(311188), prazos, agendas={"xd_drop_off": _agenda(FORPAPER)},
+        cli, o, prazos, agendas=agendas, slas_gravados={99: bom.astimezone(UTC)}
     )
-    assert prazos == {311188: _brt(2026, 11, 30, 13, 0).astimezone(UTC)}
+    assert prazos == {99: bom.astimezone(UTC)}
+    # Pedido novo, sem prazo e sem SLA: nada gravado (como antes: o /sla também falhava).
+    prazos = {}
+    check._ml_sla_falha.clear()
+    await check._ml_shipped_for(cli, _pedido(98), prazos, agendas=agendas)
+    assert prazos == {}
+
+
+@pytest.mark.asyncio
+async def test_cache_do_sla_vence_espalhado(monkeypatch):
+    """149 envios lidos na mesma passada (deploy) não vencem todos juntos 30 min depois."""
+    agora = [1000.0]
+    monkeypatch.setattr(check.time, "monotonic", lambda: agora[0])
+
+    class _Cli:
+        n = 0
+
+        async def get_shipment_sla(self, sid):
+            _Cli.n += 1
+            return {"expected_date": "2026-11-30T13:00:00-03:00"}
+
+    cli = _Cli()
+    ids = [str(46_000_000_000 + i * 7919) for i in range(149)]
+
+    async def _passada() -> int:
+        antes = _Cli.n
+        for sid in ids:
+            await check._ml_sla_do_envio(cli, sid, "ready_to_ship/printed")
+        return _Cli.n - antes
+
+    assert await _passada() == 149
+    agora[0] += 60
+    assert await _passada() == 0
+    agora[0] += 30 * 60 - 60  # 30 min depois da 1ª
+    rajada = await _passada()
+    assert 0 < rajada < 149 * 0.8
+    agora[0] += 6 * 60  # 36 min: todos já releram
+    await _passada()
+    assert _Cli.n == 149 * 2
 
 
 @pytest.mark.asyncio
@@ -637,11 +818,13 @@ async def test_aviso_no_sino_quando_o_ml_muda_a_agenda_com_dedupe(db: AsyncSessi
     assert {r.mudou_em for r in linhas if r.trabalha} == {t1}
     assert {r.mudou_em for r in linhas if not r.trabalha} == {t0}  # sáb/dom não mudaram
 
-    # Dois leitores ao mesmo tempo (robô + leitura do dia) acham a MESMA mudança: um aviso só.
+    # Dois leitores ao mesmo tempo (deploy: o worker velho e o novo) acham a MESMA mudança —
+    # o segundo leu a agenda de antes (16:00, valendo desde t0) antes do primeiro gravar: um
+    # aviso só.
     await db.execute(
         update(MlAgendaEnvio)
         .where(MlAgendaEnvio.trabalha.is_(True))
-        .values(envie_ate=time(16))
+        .values(envie_ate=time(16), mudou_em=t0)
     )
     await db.commit()
     await ag.atualizar_conta(
@@ -657,6 +840,83 @@ async def test_aviso_no_sino_quando_o_ml_muda_a_agenda_com_dedupe(db: AsyncSessi
     msgs = [a.message for a in (await db.execute(select(Alert))).scalars().all()]
     assert len(msgs) == 2
     assert any(m.endswith("seg a sex: vendido até 08:00→09:00, envie até 13:00") for m in msgs)
+
+
+@pytest.mark.asyncio
+async def test_a_mesma_mudanca_que_volta_avisa_de_novo(db: AsyncSession):
+    """A→B, B→A, A→B (a sexta fechada no Natal e de novo no Ano-Novo): três mudanças, três
+    avisos — o dedupe é da mudança DESDE a agenda anterior, não para sempre."""
+    integ = await _conta(db)
+    t = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
+    res = []
+    for i, resp in enumerate([MARQUEZINI_16H, MARQUEZINI, MARQUEZINI_16H, MARQUEZINI]):
+        ag._espera.clear()
+        r = await ag.atualizar_conta(
+            integ, _FakeAgendaML({"xd_drop_off": resp}), tipos=["xd_drop_off"],
+            agora=t + timedelta(days=7 * i),
+        )
+        res.append(r["xd_drop_off"])
+    assert res == ["nova", "mudou", "mudou", "mudou"]
+    db.expire_all()
+    msgs = sorted(a.message for a in (await db.execute(select(Alert))).scalars().all())
+    assert len(msgs) == 3
+    assert msgs.count(
+        "ML marquezini: a agenda de envio mudou — seg a sex: vendido até 08:00, "
+        "envie até 16:00→13:00"
+    ) == 2
+
+
+@pytest.mark.asyncio
+async def test_aviso_que_falha_tenta_de_novo_com_a_agenda(db: AsyncSession, monkeypatch):
+    """O aviso e a agenda nova entram juntos: aviso que falha desfaz a agenda nova (o robô segue
+    com a última boa) e a próxima leitura tenta os dois de novo. O sino quebrado de vez não
+    prende a agenda velha: depois de `TENTATIVAS_AVISO`, grava sem o aviso."""
+    from app.services import alerts as alerts_mod
+
+    integ = await _conta(db)
+    t = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
+    await ag.atualizar_conta(
+        integ, _FakeAgendaML({"xd_drop_off": MARQUEZINI_16H}), tipos=["xd_drop_off"], agora=t
+    )
+    original = alerts_mod.emit_alert
+    falhas = {"n": 1}
+
+    async def _emit(*a, **k):
+        if falhas["n"]:
+            falhas["n"] -= 1
+            raise RuntimeError("banco ocupado")
+        return await original(*a, **k)
+
+    monkeypatch.setattr(alerts_mod, "emit_alert", _emit)
+    r1 = await ag.atualizar_conta(
+        integ, _FakeAgendaML({"xd_drop_off": MARQUEZINI}), tipos=["xd_drop_off"],
+        agora=t + timedelta(hours=1),
+    )
+    assert r1 == {"xd_drop_off": "falha_aviso"}
+    assert await ag.agendas_para_o_robo(integ.id) == {"xd_drop_off": _agenda(MARQUEZINI_16H)}
+    ag._espera.clear()
+    r2 = await ag.atualizar_conta(
+        integ, _FakeAgendaML({"xd_drop_off": MARQUEZINI}), tipos=["xd_drop_off"],
+        agora=t + timedelta(hours=2),
+    )
+    assert r2 == {"xd_drop_off": "mudou"}
+    assert await ag.agendas_para_o_robo(integ.id) == {"xd_drop_off": _agenda(MARQUEZINI)}
+    db.expire_all()
+    (alerta,) = (await db.execute(select(Alert))).scalars().all()
+    assert alerta.message.endswith("envie até 16:00→13:00")
+
+    # Sino quebrado de vez: tenta TENTATIVAS_AVISO vezes e grava a agenda sem o aviso.
+    falhas["n"] = 99
+    res = []
+    for i in range(ag.TENTATIVAS_AVISO):
+        ag._espera.clear()
+        r = await ag.atualizar_conta(
+            integ, _FakeAgendaML({"xd_drop_off": FORPAPER}), tipos=["xd_drop_off"],
+            agora=t + timedelta(hours=3 + i),
+        )
+        res.append(r["xd_drop_off"])
+    assert res == ["falha_aviso"] * (ag.TENTATIVAS_AVISO - 1) + ["mudou_sem_aviso"]
+    assert await ag.agendas_para_o_robo(integ.id) == {"xd_drop_off": _agenda(FORPAPER)}
 
 
 # ─── 5. a varredura inteira (uma loja ML, banco de verdade) ───────────────────
@@ -715,13 +975,25 @@ async def _loja_ml(db: AsyncSession, monkeypatch, fake: _FakeMLConta) -> Integra
     return integ
 
 
+async def _guarda_agenda(integ: Integration, resposta: dict, agora: datetime | None = None):
+    """A leitura do cron (a única que fala com o ML) já guardou a agenda da conta."""
+    res = await ag.atualizar_conta(
+        integ, _FakeAgendaML({"xd_drop_off": resposta}), tipos=["xd_drop_off"], agora=agora
+    )
+    assert res["xd_drop_off"] in ("nova", "ok", "mudou")
+
+
 @pytest.mark.asyncio
-async def test_varredura_le_a_agenda_grava_o_prazo_e_a_origem(db: AsyncSession, monkeypatch):
+async def test_varredura_usa_a_agenda_guardada_grava_o_prazo_e_a_origem(
+    db: AsyncSession, monkeypatch
+):
     fake = _FakeMLConta(ENVIO_310351)
     integ = await _loja_ml(db, monkeypatch, fake)
+    await _guarda_agenda(integ, MARQUEZINI)
     summary = await check.run_check_marketplace_shipped_orders()
     assert summary["deadlines_updated"] == 1 and summary["prazos_agenda"] == 1
-    assert fake.agenda_calls == ["xd_drop_off", "drop_off"]
+    # A varredura NÃO fala com a agenda do ML (revisão de 30/11: cron próprio).
+    assert fake.agenda_calls == []
     db.expire_all()
     prazo = (
         await db.execute(
@@ -739,20 +1011,35 @@ async def test_varredura_le_a_agenda_grava_o_prazo_e_a_origem(db: AsyncSession, 
     assert linha.prazo == prazo and linha.prazo_sla == datetime.fromisoformat(SLA_310351)
     assert len(await _linhas(db, integ)) == 7
 
-    # O minuto seguinte: nada regravado e a agenda não vai ao ML de novo (cache).
+    # O minuto seguinte: nada regravado, e o /sla vem do cache.
     summary = await check.run_check_marketplace_shipped_orders()
     assert summary["deadlines_updated"] == 0 and "prazos_agenda" not in summary
-    assert fake.agenda_calls == ["xd_drop_off", "drop_off"]
+    assert fake.agenda_calls == [] and fake.sla_calls == 1
 
 
 @pytest.mark.asyncio
-async def test_varredura_com_a_agenda_fora_do_ar_usa_a_ultima_boa(db: AsyncSession, monkeypatch):
+async def test_varredura_sem_agenda_guardada_nao_pergunta_ao_ml(db: AsyncSession, monkeypatch):
+    """Conta sem agenda no banco (o cron ainda não leu): fica como antes, sem chamada da agenda
+    dentro da varredura (um ML lento somava até 30 s por conta e tipo)."""
+    fake = _FakeMLConta(ENVIO_310351)
+    await _loja_ml(db, monkeypatch, fake)
+    summary = await check.run_check_marketplace_shipped_orders()
+    assert fake.agenda_calls == []
+    assert summary["deadlines_updated"] == 0 and "prazos_agenda" not in summary
+    db.expire_all()
+    prazo = (await db.execute(select(BlingOrder.marketplace_ship_deadline))).scalar_one()
+    assert prazo.astimezone(BRT) == _brt(2026, 11, 30, 23, 59, 59)  # o de antes
+
+
+@pytest.mark.asyncio
+async def test_varredura_com_agenda_guardada_velha_nao_passa_do_sla_do_ml(
+    db: AsyncSession, monkeypatch
+):
+    """A leitura da agenda falhando (vale a última boa, 16:00) e o ML já cobrando 13:00 no SLA do
+    envio liberado: o prazo é 13:00 (o do ML), sem a dica da agenda (a hora não é a dela)."""
     fake = _FakeMLConta(ENVIO_310351, agenda=RuntimeError("503"))
     integ = await _loja_ml(db, monkeypatch, fake)
-    await ag.atualizar_conta(
-        integ, _FakeAgendaML({"xd_drop_off": MARQUEZINI_16H}), tipos=["xd_drop_off"],
-        agora=datetime.now(UTC) - timedelta(days=1),
-    )
+    await _guarda_agenda(integ, MARQUEZINI_16H, datetime.now(UTC) - timedelta(days=1))
     summary = await check.run_check_marketplace_shipped_orders()
     assert summary["errors"] == 0 and summary["deadlines_updated"] == 1
     db.expire_all()
@@ -761,7 +1048,57 @@ async def test_varredura_com_a_agenda_fora_do_ar_usa_a_ultima_boa(db: AsyncSessi
             select(BlingOrder.marketplace_ship_deadline).where(BlingOrder.numero == "310351")
         )
     ).scalar_one()
-    assert prazo.astimezone(BRT) == _brt(2026, 11, 30, 16, 0)  # a última boa (16:00)
+    assert prazo.astimezone(BRT) == _brt(2026, 11, 30, 13, 0)
+    assert await ag.dicas_dos_prazos(db, {27501361193: prazo}) == {}
+
+    # Envio ainda "buffered" (o SLA diz só o dia, 23:59): aí vale a hora da agenda guardada.
+    check._ml_sla_cache.clear()
+    fake.envio = ENVIO_311420
+    fake.pedido = PEDIDO_311420
+    fake.sla = "2026-12-02T23:59:59-03:00"
+    await check.run_check_marketplace_shipped_orders()
+    db.expire_all()
+    prazo = (await db.execute(select(BlingOrder.marketplace_ship_deadline))).scalar_one()
+    assert prazo.astimezone(BRT) == _brt(2026, 12, 2, 16, 0)
+    assert await ag.dicas_dos_prazos(db, {27501361193: prazo}) == {
+        27501361193: {"vendido_ate": "08:00", "envie_ate": "16:00"}
+    }
+
+
+@pytest.mark.asyncio
+async def test_varredura_com_sla_fora_e_memoria_vazia_usa_o_sla_gravado(
+    db: AsyncSession, monkeypatch
+):
+    """Depois de um deploy (memória do /sla vazia) com o /sla dando 503: o piso é o último SLA
+    gravado em `ml_prazo_agenda`; o prazo bom (handling, qua 02/12 16:00) não vira seg 30/11."""
+    envio = {
+        "status": "ready_to_ship", "substatus": "invoice_pending", "logistic_type": "xd_drop_off",
+        "status_history": {"date_ready_to_ship": "2026-11-29T15:00:03.000-03:00"},
+        "shipping_option": {"buffering": {"date": None}},
+    }
+    fake = _FakeMLConta(envio, agenda=ATLAS, sla="2026-12-02T16:00:00-03:00")
+    integ = await _loja_ml(db, monkeypatch, fake)
+    await _guarda_agenda(integ, ATLAS)
+    await check.run_check_marketplace_shipped_orders()
+    db.expire_all()
+    bom = (await db.execute(select(BlingOrder.marketplace_ship_deadline))).scalar_one()
+    assert bom.astimezone(BRT) == _brt(2026, 12, 2, 16, 0)
+    # Deploy: a memória zera; o /sla cai.
+    check._ml_sla_cache.clear()
+    fake.sla = RuntimeError("503")
+    summary = await check.run_check_marketplace_shipped_orders()
+    assert summary["deadlines_updated"] == 0
+    db.expire_all()
+    prazo = (await db.execute(select(BlingOrder.marketplace_ship_deadline))).scalar_one()
+    assert prazo == bom
+    # Sem nem o gravado: o prazo do banco não muda.
+    await db.execute(update(MlPrazoAgenda).values(prazo_sla=None))
+    await db.commit()
+    check._ml_sla_cache.clear()
+    check._ml_sla_falha.clear()
+    await check.run_check_marketplace_shipped_orders()
+    db.expire_all()
+    assert (await db.execute(select(BlingOrder.marketplace_ship_deadline))).scalar_one() == bom
 
 
 @pytest.mark.asyncio
@@ -848,6 +1185,60 @@ async def test_aba_pedidos_manda_a_dica_da_agenda(
     assert datetime.fromisoformat(por["801"]["ship_deadline"]) == prazo
 
 
+@pytest.mark.asyncio
+async def test_aba_pedidos_sem_dica_quando_o_teto_do_sla_deu_outra_hora_e_sem_a_tabela(
+    db: AsyncSession, client: AsyncClient, auth_as: Callable[[User | None], None]
+):
+    """A dica só aparece quando a hora do prazo é o "envie até" da agenda; e a dica é só texto:
+    sem a tabela (a 0536 que não subiu no deploy) a aba Pedidos responde, sem dica."""
+    from sqlalchemy import text
+
+    admin = User(
+        open_id=f"email:agq-{uuid.uuid4().hex[:6]}@davinci-test.com",
+        email=f"agq-{uuid.uuid4().hex[:6]}@davinci-test.com",
+        role=UserRole.ADMIN,
+        status=UserStatus.ACTIVE,
+        permissions={"controle_estoque": {"view": True, "edit": False, "delete": False}},
+    )
+    db.add(admin)
+    hoje = datetime.now(BRT).date()
+    prazo = datetime.combine(hoje, time(13), tzinfo=BRT)  # o SLA do ML (teto)
+    db.add(
+        BlingOrder(
+            bling_id=811, numero="811", item_codigo="a001.ci", item_index=0,
+            situacao="21", em_andamento_data=hoje, marketplace_ship_deadline=prazo,
+        )
+    )
+    db.add(
+        MlPrazoAgenda(
+            bling_id=811, logistic_type="xd_drop_off", referencia=prazo,
+            referencia_campo="pronto_para_envio", prazo=prazo,
+            vendido_ate=time(8), envie_ate=time(16),  # a agenda guardada dizia 16:00
+        )
+    )
+    await db.commit()
+    auth_as(admin)
+    url = f"/api/estoque/pedidos?data_inicio={hoje}&data_fim={hoje}"
+    r = await client.get(url)
+    assert r.status_code == 200, r.text
+    (linha,) = [p for p in r.json()["data"] if p["pedido_bling"] == "811"]
+    assert linha["ship_deadline_agenda"] is None
+    assert datetime.fromisoformat(linha["ship_deadline"]) == prazo
+
+    await db.execute(text("ALTER TABLE ml_prazo_agenda RENAME TO ml_prazo_agenda_fora"))
+    await db.commit()
+    try:
+        r = await client.get(url)
+        assert r.status_code == 200, r.text
+        (linha,) = [p for p in r.json()["data"] if p["pedido_bling"] == "811"]
+        assert linha["ship_deadline_agenda"] is None
+        assert datetime.fromisoformat(linha["ship_deadline"]) == prazo
+    finally:
+        await db.rollback()
+        await db.execute(text("ALTER TABLE ml_prazo_agenda_fora RENAME TO ml_prazo_agenda"))
+        await db.commit()
+
+
 def test_chamado_de_atraso_com_o_prazo_da_agenda():
     """atraso = postagem − prazo. Com o 23:59 + 1 dia, postar na manhã seguinte era "no prazo";
     com o "envie até" 13:00, é atraso de verdade (o que o ML mede)."""
@@ -866,6 +1257,20 @@ def test_chamado_de_atraso_com_o_prazo_da_agenda():
     assert chamados_atraso.classificar(
         corte=antigo, postagem=_brt(2026, 12, 1, 9, 0), etiqueta_gerada=True, hoje=hoje
     )[0] == "no_prazo"
+    # Não postado, SEM etiqueta, prazo HOJE 13:00 (ainda às 09:00): a regra do dono "corte hoje
+    # sem etiqueta = problema para emitir etiqueta" (marcado) passa a valer para o ML de agência
+    # — como já valia para a coleta do ML e para a Shopee. Antes (23:59 + 1 dia) era "corte
+    # futuro". Com etiqueta: "etiqueta_gerada", desmarcado.
+    cedo = _brt(2026, 11, 30, 9, 0)
+    assert chamados_atraso.classificar(
+        corte=prazo, postagem=None, etiqueta_gerada=False, hoje=cedo
+    )[:2] == ("etiqueta", True)
+    assert chamados_atraso.classificar(
+        corte=antigo, postagem=None, etiqueta_gerada=False, hoje=cedo
+    )[:2] == ("corte_futuro", False)
+    assert chamados_atraso.classificar(
+        corte=prazo, postagem=None, etiqueta_gerada=True, hoje=cedo
+    )[:2] == ("etiqueta_gerada", False)
 
 
 @pytest.mark.asyncio

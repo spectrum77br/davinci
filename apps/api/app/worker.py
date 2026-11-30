@@ -4338,17 +4338,18 @@ async def check_marketplace_shipped_orders(ctx: dict) -> None:
         logger.exception("shipment_check_cron_unhandled")
 
 
-async def ml_agenda_envio_diaria(ctx: dict) -> None:
+async def ml_agenda_envio_leitura(ctx: dict) -> None:
     """Lê a agenda de envio de todas as contas ML ativas (dono, 30/11/2026):
     "vendido até" e "envie até" de cada dia, por tipo de agência. Mudou = aviso
-    no sino. O robô de envio também relê quando precisa (cache de 30 min); esta
-    rodada cobre a conta sem pedido aberto. Ver services/ml_agenda_envio."""
+    no sino. É a ÚNICA leitura no ML (revisão de 30/11): o robô de envio só lê
+    a agenda guardada no banco — um ML lento não pesa na varredura de envio.
+    Ver services/ml_agenda_envio."""
     from app.services import ml_agenda_envio
 
     try:
         await ml_agenda_envio.run_ler_agendas()
     except Exception:  # noqa: BLE001
-        logger.exception("ml_agenda_envio_diaria_falhou")
+        logger.exception("ml_agenda_envio_leitura_falhou")
 
 
 async def temu_envio_sweep(ctx: dict) -> None:
@@ -7055,10 +7056,16 @@ class WorkerSettingsMarketplace:
         # AliExpress (27/10): a mesma rodada, com os Correios da etiqueta.
         # :09/:24/:39/:54 também ficam fora dos slots da Logística e da Temu.
         cron(aliexpress_envio_sweep, minute={9, 24, 39, 54}, run_at_startup=False, timeout=600),
-        # Agenda de envio das contas ML (30/11): 06:44 e 12:44 BRT (09:44/15:44
-        # UTC) — antes da separação da manhã e antes do corte da tarde. :44 fica
-        # fora dos slots acima. O robô de envio relê sozinho a cada 30 min.
-        cron(ml_agenda_envio_diaria, hour={9, 15}, minute=44, run_at_startup=False, timeout=300),
+        # Agenda de envio das contas ML (30/11): a cada 15 min (:14/:29/:44/:59,
+        # fora dos slots acima). O robô de envio usa a guardada no banco — nada
+        # de leitura no ML dentro da varredura. Cada chamada tem 20 s de limite
+        # (6 contas × 2 tipos cabem nos 300 s); a guardada sobrevive ao deploy.
+        cron(
+            ml_agenda_envio_leitura,
+            minute={14, 29, 44, 59},
+            run_at_startup=False,
+            timeout=300,
+        ),
     ]
     queue_name = ARQ_MARKETPLACE_QUEUE
     # Concorrência baixa — 1 tick por minuto, serializado pelo advisory

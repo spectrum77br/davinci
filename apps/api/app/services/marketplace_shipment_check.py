@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+import zlib
 from collections import defaultdict
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
@@ -246,38 +247,60 @@ _ml_pack_real_order: dict[str, str] = {}
 # ── Agenda de envio (dono, 30/11/2026) ──────────────────────────────────────
 # Pedido ML de AGÊNCIA (xd_drop_off/drop_off) de conta com agenda conhecida tem
 # o prazo RECALCULADO a cada passada enquanto não sai (services/ml_agenda_envio):
-# vale sempre a agenda atual. O `/sla` do ML entra só como piso (o DIA que o ML
-# dá: fabricação, buffering) e é relido no máximo a cada 30 min por envio — ou
-# antes, quando o estado do envio muda (buffered → pronto: o ML passa da data
-# 23:59 para a hora de verdade). Em memória: zera no restart (1 leitura a mais).
+# vale sempre a agenda atual. A agenda vem do BANCO (o cron `run_ler_agendas`
+# lê no ML a cada 15 min; nada de chamada da agenda aqui dentro). O `/sla` do ML
+# é o piso do dia e, com a hora de verdade (envio liberado), o teto. Relido no
+# máximo a cada ~30 min por envio (25–35 min, espalhado pelo shipment_id: um
+# deploy não faz todos vencerem juntos) — ou antes, quando o estado do envio
+# muda (buffered → pronto: o ML passa da data 23:59 para a hora de verdade).
+# Falha = o último lido (memória; senão o `ml_prazo_agenda.prazo_sla` gravado)
+# e não pergunta de novo por `_ML_SLA_FALHA_S`. Sem nenhum dos dois, o prazo
+# gravado NÃO muda (sem o piso a agenda podia dar dias antes do ML).
 _ML_SLA_TTL_S = 30 * 60
+_ML_SLA_ESPALHA_S = 10 * 60
+_ML_SLA_FALHA_S = 2 * 60
 _ML_SLA_MAX = 5000
-# shipment_id → (relógio monotônico, "status/substatus", expected_date UTC | None)
+# shipment_id → (relógio monotônico até quando vale, "status/substatus", expected_date UTC | None)
 _ml_sla_cache: dict[str, tuple[float, str, datetime | None]] = {}
+# shipment_id → relógio monotônico até quando não perguntar de novo (o /sla falhou)
+_ml_sla_falha: dict[str, float] = {}
+
+
+def _ml_sla_ttl(shipment_id: str) -> float:
+    """O TTL do `/sla` deste envio: 25–35 min, fixo por shipment_id."""
+    espalha = zlib.crc32(shipment_id.encode()) % _ML_SLA_ESPALHA_S
+    return _ML_SLA_TTL_S - _ML_SLA_ESPALHA_S / 2 + espalha
 
 
 async def _ml_sla_do_envio(
     client: MercadoLivreClient, shipment_id: str, estado: str
-) -> datetime | None:
-    """`/shipments/{id}/sla expected_date` (UTC) com cache curto. Falha = o último lido (ou
-    None); nunca levanta."""
+) -> tuple[bool, datetime | None]:
+    """`(conhecido, /shipments/{id}/sla expected_date UTC)` com cache curto. `conhecido` =
+    False quando o /sla falhou e não há nada lido antes (quem chama usa o gravado no banco).
+    Nunca levanta."""
     agora = time.monotonic()
     guardado = _ml_sla_cache.get(shipment_id)
-    if guardado is not None and guardado[1] == estado and agora - guardado[0] < _ML_SLA_TTL_S:
-        return guardado[2]
+    if guardado is not None and guardado[1] == estado and agora < guardado[0]:
+        return True, guardado[2]
+    if agora < _ml_sla_falha.get(shipment_id, 0.0):
+        return (True, guardado[2]) if guardado is not None else (False, None)
     try:
         sla = await client.get_shipment_sla(shipment_id)
         dl = _iso_to_utc_dt(sla.get("expected_date"))
-    except Exception as e:  # noqa: BLE001 — o piso é opcional
+    except Exception as e:  # noqa: BLE001 — quem chama decide sem o SLA novo
         logger.info("shipment_check_ml_sla_failed", shipment_id=shipment_id, err=str(e)[:120])
-        return guardado[2] if guardado is not None else None
+        if len(_ml_sla_falha) >= _ML_SLA_MAX:
+            _ml_sla_falha.clear()
+        _ml_sla_falha[shipment_id] = agora + _ML_SLA_FALHA_S
+        return (True, guardado[2]) if guardado is not None else (False, None)
+    _ml_sla_falha.pop(shipment_id, None)
     if len(_ml_sla_cache) >= _ML_SLA_MAX:
         for chave, _v in sorted(_ml_sla_cache.items(), key=lambda kv: kv[1][0])[
             : _ML_SLA_MAX // 5
         ]:
             _ml_sla_cache.pop(chave, None)
-    _ml_sla_cache[shipment_id] = (agora, estado, dl)
-    return dl
+    _ml_sla_cache[shipment_id] = (agora + _ml_sla_ttl(shipment_id), estado, dl)
+    return True, dl
 
 
 def _operational_ship_date(ship_dt: datetime) -> date:
@@ -1114,10 +1137,19 @@ async def _check_marketplace_shipped(
     elif platform == IntegrationPlatform.ML:
         client = MercadoLivreClient(creds, on_token_refresh=_persist)
         sem = asyncio.Semaphore(_PER_ORDER_CONCURRENCY)
-        # A agenda de envio da conta (guardada; relida no ML quando velha).
-        # ANTES do gather: a leitura pode renovar o token, que grava na sessão.
-        # Nunca levanta — sem agenda o prazo segue como antes.
-        agendas = await ml_agenda_envio.agendas_para_o_robo(integration, client)
+        targets = [
+            o for o in orders
+            if o.numeroloja and o.bling_id and not _skip_not_found(f"ml:{o.numeroloja}")
+        ]
+        # A agenda de envio da conta e o último SLA de cada pedido: só o BANCO
+        # (sessão própria, nunca levanta). A leitura da agenda no ML é o cron
+        # `ml_agenda_envio_leitura` — nenhuma chamada a mais aqui dentro.
+        agendas = await ml_agenda_envio.agendas_para_o_robo(getattr(integration, "id", None))
+        slas_gravados = (
+            await ml_agenda_envio.slas_gravados(int(o.bling_id) for o in targets)
+            if agendas
+            else {}
+        )
 
         async def _one_ml(o: BlingOrder) -> tuple[int, date | None] | None:
             """Estado de envio de UM pedido ML. None = não enviado/erro."""
@@ -1125,12 +1157,9 @@ async def _check_marketplace_shipped(
                 return await _ml_shipped_for(
                     client, o, deadlines, envios=envios, ceps=ceps,
                     agendas=agendas, prazos_agenda=prazos_agenda,
+                    slas_gravados=slas_gravados,
                 )
 
-        targets = [
-            o for o in orders
-            if o.numeroloja and o.bling_id and not _skip_not_found(f"ml:{o.numeroloja}")
-        ]
         results = await asyncio.gather(
             *(_one_ml(o) for o in targets), return_exceptions=True,
         )
@@ -1197,6 +1226,7 @@ async def _ml_shipped_for(
     ceps: dict[int, str] | None = None,
     agendas: dict[str, ml_agenda_envio.Agenda] | None = None,
     prazos_agenda: dict[int, ml_agenda_envio.PrazoAgenda] | None = None,
+    slas_gravados: dict[int, datetime] | None = None,
 ) -> tuple[int, date | None] | None:
     """`(bling_id, data_envio)` se o ML confirma que o pacote saiu; None se
     não saiu (ou se a consulta falhou). Extraído do laço pra rodar N pedidos
@@ -1208,7 +1238,9 @@ async def _ml_shipped_for(
 
     `agendas` = a agenda de envio da conta por tipo de logística (ver
     services/ml_agenda_envio). Pedido de agência NÃO enviado com agenda: o
-    prazo sai dela a cada passada (`prazos_agenda` recebe o cálculo)."""
+    prazo sai dela a cada passada (`prazos_agenda` recebe o cálculo).
+    `slas_gravados` = o último SLA guardado por pedido (o piso/teto quando o
+    `/sla` falha e a memória está vazia)."""
     numeroloja = str(o.numeroloja)
     order_id = _ml_pack_real_order.get(numeroloja, numeroloja)
     via_pack = order_id != numeroloja
@@ -1316,8 +1348,10 @@ async def _ml_shipped_for(
 
     # NÃO enviado, pedido de AGÊNCIA de conta com agenda (dono, 30/11/2026):
     # o prazo é o "envie até" do dia em que o pedido sai pela agenda da conta,
-    # RECALCULADO a cada passada (vale sempre a agenda atual). O `/sla` entra
-    # só como piso do dia (cache curto). Sem como calcular, segue abaixo.
+    # RECALCULADO a cada passada (vale sempre a agenda atual). O `/sla` é o
+    # piso do dia e, com hora (envio liberado), o teto (cache curto). Sem o SLA
+    # (nem lido agora, nem guardado), o prazo gravado fica como está. Sem
+    # agenda, segue abaixo.
     tipo = flex_envio.tipo_envio_ml(ship_data)
     agenda = (
         (agendas or {}).get(tipo)
@@ -1325,9 +1359,13 @@ async def _ml_shipped_for(
         else None
     )
     if deadlines is not None and agenda is not None and o.bling_id:
-        prazo_sla = await _ml_sla_do_envio(
+        conhecido, prazo_sla = await _ml_sla_do_envio(
             client, str(shipment_id), f"{ship_status2}/{substatus}"
         )
+        if not conhecido:
+            prazo_sla = (slas_gravados or {}).get(int(o.bling_id))
+            if prazo_sla is None:
+                return None
         calc = ml_agenda_envio.prazo_do_pedido(
             agenda, str(tipo), pedido=data, envio=ship_data, prazo_sla=prazo_sla
         )
