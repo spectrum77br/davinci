@@ -692,6 +692,35 @@ test('M-189: a gray trash button (24px, 14px icon) in a 28px column on each sold
  assert.equal(lixeiras().length,0);
 });
 
+test('M-189/M-190 (revisão 30/11): the trash only with the account summary read; the box follows the PRODUCT clicked, not its position, when the summary arrives in another order; focus on Cancelar; one aria-label per product',async()=>{
+ const e=await setup(),d=e.d;
+ const open=n=>e.cell(n,'Pedido marketplace').querySelector('[data-pv-resumo]').click();
+ const lixeiras=()=>[...e.panel().querySelectorAll('[data-pv-tirar]')];
+ const codigos=()=>[...e.panel().querySelectorAll('tr.pv-item,tr.pv-trocar')].map(tr=>tr.classList.contains('pv-trocar')?'[caixa]':tr.querySelector('.pv-mono').textContent);
+ // Antes do resumo: a lista da tela (Preto, Rosa); sem lixeira (a pergunta não teria o valor).
+ e.f.altExtra['310854']=PODE_TUDO;e.f.hold('/api/erp-local/store-sales/resumo');
+ open('2000016301250687');await settle();
+ assert.deepEqual(codigos(),['b115.16.20.24','b112.16.20.24']);assert.equal(lixeiras().length,0);
+ // O "Alterar" do Rosa aberto antes do resumo: o resumo chega com o Rosa em 1º e a caixa fica sob o Rosa.
+ e.panel().querySelector('[data-pv-alterar]').click();
+ assert.deepEqual(codigos(),['b115.16.20.24','b112.16.20.24','[caixa]']);
+ e.f.release('/api/erp-local/store-sales/resumo');await settle();
+ assert.deepEqual(codigos(),['b112.16.20.24','[caixa]','b115.16.20.24']);
+ assert.equal(e.panel().querySelector('tr.pv-trocar').previousElementSibling.textContent.trim().startsWith('Mala 24 Rosa'),true,'logo abaixo das composições do Rosa');
+ // Com o resumo: uma lixeira por produto, cada uma com o código no rótulo; a dica é a mesma.
+ assert.deepEqual(lixeiras().map(l=>[l.getAttribute('aria-label'),l.title]),[['Tirar b112.16.20.24 do pedido','Tirar do pedido'],['Tirar b115.16.20.24 do pedido','Tirar do pedido']]);
+ // A lixeira do Preto: a pergunta sob o Preto, o foco no Cancelar (dois Enter não tiram), envia o Preto.
+ lixeiras()[1].click();
+ assert.equal(d.activeElement,e.panel().querySelector('[data-pv-tirar-cancelar]'));
+ assert.deepEqual(codigos(),['b112.16.20.24','b115.16.20.24','[caixa]']);assert.ok(e.panel().querySelector('tr.pv-trocar').classList.contains('pv-tirar'),'só a pergunta (a caixa do Trocar por fechou)');
+ assert.match(e.panel().querySelector('tr.pv-tirar .pv-trocar-aviso').textContent,/^Kit Malas Onda P7 tamanho 16\.20\.24 Polegadas - Preto \(b115\.16\.20\.24\) sai do pedido\. O valor dele \(678,88\) passa para Kit Malas Onda P7 tamanho 16\.20\.24 Polegadas - Rosa:/);
+ e.panel().querySelector('[data-pv-tirar-confirmar]').click();await settle();
+ assert.deepEqual(e.calls('/api/pedidos-venda/310854/tirar-produto').map(c=>c.body),[{sku:'b115.16.20.24',sku_recebe:'b112.16.20.24'}]);
+ // O resumo da conta em erro: sem lixeira (sem o valor da linha), o resto como antes.
+ e.f.alt['310854']=[];e.f.resumoResp=[503,{}];e.key(d.body,'Escape');open('2000016301250687');await settle();
+ assert.equal(lixeiras().length,0);assert.equal(e.panel().querySelectorAll('[data-pv-alterar]').length,1);
+});
+
 test('M-188/M-189: when the order changed but the total or the installments did not stay as paid, the route\'s aviso shows (as an error) instead of "done"; the line still changes',async()=>{
  const e=await setup(),d=e.d;semEspera(e);
  const open=n=>e.cell(n,'Pedido marketplace').querySelector('[data-pv-resumo]').click();

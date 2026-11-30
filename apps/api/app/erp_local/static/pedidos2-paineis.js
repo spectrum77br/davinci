@@ -261,7 +261,11 @@ function pvTotais(p){
 }
 const pvPodeAlterar=p=>!!pvNumeroDe(p.venda)&&!pvCopia(p.venda)&&p.alt?.estado==='ok'&&p.alt.pode_alterar===true;
 const pvPodeIncluir=p=>pvPodeAlterar(p)&&p.alt.pode_incluir===true;
-const pvPodeTirar=(p,itens)=>pvPodeAlterar(p)&&p.alt.pode_tirar===true&&itens.length>=2;
+// A lixeira só com o resumo da conta lido: a pergunta diz o valor da linha (sem ele, "—"), e a lista
+// que vem antes do resumo (a da tela) pode vir em outra ordem.
+const pvPodeTirar=(p,itens)=>pvPodeAlterar(p)&&p.alt.pode_tirar===true&&p.resumoEstado==='ok'&&itens.length>=2;
+// A linha da caixa aberta é achada pelo CÓDIGO guardado ao abrir (a lista muda quando o resumo chega).
+const pvIndiceDe=(itens,sku)=>sku===undefined||sku===null?-1:itens.findIndex(i=>pvMesmo(i.sku,sku));
 // O estoque do produto (M-190): {disponivel, falta} da rota; null = sem leitura (nada após o código).
 function pvEstoqueDe(p,sku){
  const e=p.alt?.estoque;if(!e)return null;
@@ -284,11 +288,12 @@ function pvEstoqueHtml(p,i,idx){
 }
 function pvProdutosHtml(p){
  const itens=pvProdutos(p),lixeira=pvPodeTirar(p,itens),cols=lixeira?4:3,valor=v=>p.resumoEstado==='carregando'&&(v===null||v===undefined)?'…':pvMoney(v);
+ const naTroca=pvIndiceDe(itens,p.trocar?.sku_antes),naLixeira=lixeira?pvIndiceDe(itens,p.tirar?.sku):-1;
  const rows=itens.map((i,idx)=>{
-  const tirar=lixeira?`<td class="pv-lixeira-celula"><button type="button" class="pv-lixeira" data-pv-tirar="${idx}" title="Tirar do pedido" aria-label="Tirar do pedido">${PV_LIXEIRA}</button></td>`:'';
+  const tirar=lixeira?`<td class="pv-lixeira-celula"><button type="button" class="pv-lixeira" data-pv-tirar="${idx}" title="Tirar do pedido" aria-label="Tirar ${esc(i.sku)} do pedido">${PV_LIXEIRA}</button></td>`:'';
   const own=`<tr class="pv-item"><td><span class="pv-item-nome"${pvTip(i.nome||i.sku)}>${esc(i.nome||i.sku||pvDash)}</span><span class="pv-item-sku"><span class="pv-mono">${esc(i.sku||pvDash)}</span>${pvEstoqueHtml(p,i,idx)}</span></td><td class="pv-right">${esc(i.quantidade||pvDash)}</td><td class="pv-right">${valor(i.valor_total)}</td>${tirar}</tr>`;
   const comps=(i.componentes||[]).map(c=>`<tr class="pv-comp"><td><span class="pv-item-nome"${pvTip(c.nome||c.sku)}>${esc(c.nome||c.sku||pvDash)}</span><span class="pv-item-sku"><span class="pv-mono">${esc(c.sku||pvDash)}</span></span></td><td class="pv-right">${esc(c.quantidade||pvDash)}</td><td class="pv-right">${pvDash}</td>${lixeira?'<td></td>':''}</tr>`).join('');
-  return own+comps+(p.trocar&&p.trocar.indice===idx?pvTrocarHtml(p,cols):'')+(p.tirar&&p.tirar.indice===idx?pvTirarHtml(p,itens,cols):'');
+  return own+comps+(idx===naTroca?pvTrocarHtml(p,cols):'')+(idx===naLixeira?pvTirarHtml(p,itens,cols):'');
  }).join('')||`<tr><td colspan="3" class="pv-cinza">${pvDash}</td></tr>`;
  const porque=pvPorQueNaoAltera(p),incluir=p.incluir&&pvPodeIncluir(p)?pvIncluirHtml(p,cols):'';
  return `<div class="pv-moldura"><table class="pv-tabela pv-tabela-produtos"><colgroup><col><col class="pv-c44"><col class="pv-c96">${lixeira?'<col class="pv-c28">':''}</colgroup><thead><tr><th>Produto</th><th class="pv-right">Qtd</th><th class="pv-right">Valor total</th>${lixeira?'<th aria-label="Tirar"></th>':''}</tr></thead><tbody>${rows}${incluir}</tbody></table></div>${porque?`<p class="pv-painel-nota" data-pv-sem-alterar>${esc(porque)}</p>`:''}`;
@@ -331,9 +336,9 @@ const pvEnviando=p=>!!(p.trocar?.enviando||p.incluir?.enviando||p.tirar?.enviand
 function pvTrocarAbrir(idx){
  const p=pvPainel;if(!p||!pvPodeAlterar(p)||pvEnviando(p))return;
  const item=pvProdutos(p)[idx];if(!item||pvEstoqueDe(p,item.sku)?.falta!==true)return;
- if(p.trocar&&p.trocar.indice===idx){pvFecharCaixas(p);pvPainelDesenhar();return;}
+ if(p.trocar&&pvMesmo(p.trocar.sku_antes,item.sku)){pvFecharCaixas(p);pvPainelDesenhar();return;}
  pvFecharCaixas(p);actionKeysPrune();
- p.trocar={indice:idx,sku_antes:String(item.sku),quantidade:pvQtyNumber(item.quantidade)||1,q:'',escolhido:'',enviando:false,escopo:actionUuid(),busca:{estado:'vazio',itens:[],total:0},seq:0};
+ p.trocar={sku_antes:String(item.sku),quantidade:pvQtyNumber(item.quantidade)||1,q:'',escolhido:'',enviando:false,escopo:actionUuid(),busca:{estado:'vazio',itens:[],total:0},seq:0};
  pvPainelDesenhar();
  document.querySelector('#pv-painel [data-pv-trocar-q]')?.focus();
 }
@@ -427,23 +432,24 @@ async function pvIncluirSalvar(){
 function pvTirarAbrir(idx){
  const p=pvPainel;if(!p||pvEnviando(p))return;
  const itens=pvProdutos(p);if(!pvPodeTirar(p,itens)||!itens[idx])return;
- if(p.tirar&&p.tirar.indice===idx){pvFecharCaixas(p);pvPainelDesenhar();return;}
+ if(p.tirar&&pvMesmo(p.tirar.sku,itens[idx].sku)){pvFecharCaixas(p);pvPainelDesenhar();return;}
  pvFecharCaixas(p);actionKeysPrune();
- p.tirar={indice:idx,sku:String(itens[idx].sku),enviando:false,escopo:actionUuid()};
+ p.tirar={sku:String(itens[idx].sku),enviando:false,escopo:actionUuid()};
  pvPainelDesenhar();
- document.querySelector('#pv-painel [data-pv-tirar-confirmar]')?.focus();
+ // O foco no "Cancelar" (como no Mudar situação): dois Enter seguidos não tiram o produto.
+ document.querySelector('#pv-painel [data-pv-tirar-cancelar]')?.focus();
 }
 function pvTirarCancelar(){const p=pvPainel;if(!p?.tirar||p.tirar.enviando)return;pvFecharCaixas(p);pvPainelDesenhar();}
 const pvQueFica=(itens,idx)=>itens.find((_,k)=>k!==idx)||null;
 function pvTirarHtml(p,itens,cols){
- const t=p.tirar,item=itens[t.indice],fica=pvQueFica(itens,t.indice);if(!item||!fica)return '';
+ const t=p.tirar,k=pvIndiceDe(itens,t.sku),item=itens[k],fica=pvQueFica(itens,k);if(!item||!fica)return '';
  const total=pvMoney(pvTotais(p).total??p.venda.total);
  const texto=`${item.nome||item.sku} (${item.sku}) sai do pedido. O valor dele (${pvMoney(item.valor_total)}) passa para ${fica.nome||fica.sku}: o total da venda e a nota continuam ${total}.`;
  return `<tr class="pv-trocar pv-tirar"><td colspan="${cols}"><div class="pv-trocar-caixa" data-idem-scope="${esc(t.escopo)}"><div class="pv-trocar-titulo">Tirar este produto do pedido?</div><p class="pv-trocar-aviso">${esc(texto)}</p><div class="pv-trocar-pe"><button type="button" class="pv-botao" data-pv-tirar-cancelar ${t.enviando?'disabled':''}>Cancelar</button><button type="button" class="pv-botao is-primario" data-pv-tirar-confirmar data-pv-focus="tirar-confirmar" ${t.enviando?'disabled':''}>${t.enviando?'Tirando…':'Tirar'}</button></div></div></td></tr>`;
 }
 async function pvTirarSalvar(){
  const p=pvPainel,t=p?.tirar;if(!t||t.enviando)return;
- const itens=pvProdutos(p),item=itens[t.indice],fica=pvQueFica(itens,t.indice);if(!item||!fica)return;
+ const itens=pvProdutos(p),k=pvIndiceDe(itens,t.sku),item=itens[k],fica=pvQueFica(itens,k);if(!item||!fica||!pvPodeTirar(p,itens))return;
  const n=pvNumeroDe(p.venda);
  t.enviando=true;pvPainelDesenhar();
  try{
