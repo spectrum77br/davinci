@@ -35,6 +35,10 @@ COLUMNS = {
     "chamado": ("Chamado", 12),
 }
 EMPTY = "—"
+# A text that starts like a formula stays text, as it came (a buyer named "=HYPERLINK(…)" comes
+# from the store): the guard of the ERP's other sheets (=, +, - and @), here without the "'" in
+# the text — the cell is written as text and Excel shows it as is (as DaVinci's conciliação).
+FORMULA_START = ("=", "+", "-", "@")
 MAX_MARKED = 20000
 MAX_SKUS = 100000
 MEDIA = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -194,6 +198,9 @@ def workbook(db, body):
         cells = []
         for index, value in enumerate(values):
             cell = WriteOnlyCell(sheet, value=value)
+            if isinstance(value, str) and value.lstrip().startswith(FORMULA_START):
+                cell.data_type = "s"  # openpyxl takes every text starting with "=" as a formula
+                cell.quotePrefix = True
             if index == total_at and isinstance(value, float):
                 cell.number_format = "#,##0.00"
             elif isinstance(value, str) and "\n" in value:

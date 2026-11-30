@@ -156,6 +156,31 @@ def test_excel_refusals(base, body, code):
     assert refused.value.code == code and refused.value.status == 422
 
 
+def test_excel_texts_never_become_formulas(base):
+    """A text from the store that starts like a formula stays text, as it came: a buyer named
+    "=HYPERLINK(…)" must not turn into a clickable formula in the team's sheet (the guard of the
+    ERP's other sheets, for =, +, - and @). The total stays a number."""
+    import zipfile
+
+    from openpyxl import load_workbook
+    from test_store_sales_lista import VORTAN, buyer
+
+    link = '=HYPERLINK("https://exemplo.invalid","Ver pedido")'
+    buyer(base, "shopee", VORTAN, "261130KQCTTCRB", link, "01310100")
+    buyer(base, "shopee", SEM_EQUIPE, "V2", "@cliente +55 -1", "01310100")
+    body = {"q": "", "situacoes": None, "colunas": ["cliente", "total"]}
+    with base.connection() as db:
+        content, _ = store_sales_excel.workbook(db, body)
+    xml = zipfile.ZipFile(io.BytesIO(content)).read("xl/worksheets/sheet1.xml").decode()
+    assert "<f>" not in xml and "HYPERLINK" in xml
+    rows = {r[1].value: r for r in load_workbook(io.BytesIO(content)).active.iter_rows(min_row=2)}
+    for name in (link, "@cliente +55 -1"):
+        cell = rows[name][1]
+        assert (cell.data_type, cell.value, cell.quotePrefix) == ("s", name, True)
+    assert rows[link][2].value == 3095.0 and rows[link][2].data_type == "n"
+    assert rows[link][0].quotePrefix is False  # the other texts as always
+
+
 def test_excel_writes_nothing(base):
     with base.connection() as db:
         before = db.total_changes
