@@ -105,6 +105,9 @@ type PedidoRow = {
   // "Despachar até" prometido ao marketplace (horário de corte do pedido),
   // ISO tz-aware vindo da API de cada plataforma. Null = não capturado.
   ship_deadline: string | null
+  // ML de agência (dono, 30/11/2026): o prazo saiu da AGENDA DA CONTA no ML
+  // ("envie até 13:00 o que foi vendido até 08:00"). Null = outro prazo.
+  ship_deadline_agenda?: { vendido_ate: string; envie_ate: string } | null
   // Chamado de ATRASO NA POSTAGEM aberto em lote pela própria aba (Eduardo,
   // 15/09): nº/protocolo, canal e status da abertura — coluna "Chamado".
   chamado_atraso?: ChamadoAtrasoInfo | null
@@ -1027,7 +1030,14 @@ onMounted(() => {
 onBeforeUnmount(() => {
   if (corteClock !== null) window.clearInterval(corteClock)
 })
-function corteInfo(row: PedidoRow): { label: string; cls: string } | null {
+// A dica do "envio dd/mm hh:mm": de onde veio o horário. ML de agência com
+// agenda (dono, 30/11/2026): o "envie até / vendido até" da conta no ML.
+function corteTitulo(row: PedidoRow): string {
+  const ag = row.ship_deadline_agenda
+  if (ag) return `Agenda da conta no ML: envie até ${ag.envie_ate} o que foi vendido até ${ag.vendido_ate}`
+  return 'Despachar até (prazo do marketplace)'
+}
+function corteInfo(row: PedidoRow): { label: string; cls: string; title: string } | null {
   if (!row.ship_deadline || row.status === 'enviado') return null
   const dl = new Date(row.ship_deadline)
   const hora = _HORA_BRT.format(dl)
@@ -1037,12 +1047,13 @@ function corteInfo(row: PedidoRow): { label: string; cls: string } | null {
   // Sempre só data + hora, sem "falta Xmin"/"estourou" (Vinicius 30/09:
   // "coloca padrão, data e horário"). A urgência fica só na cor.
   const label = `envio ${ddmm} ${hora}`
+  const title = corteTitulo(row)
   // Corte só amanhã ou depois: discreto, sem urgência.
-  if (dia > hoje) return { label, cls: 'text-muted-foreground' }
+  if (dia > hoje) return { label, cls: 'text-muted-foreground', title }
   const faltaMin = Math.floor((dl.getTime() - corteAgoraMs.value) / 60_000)
-  if (faltaMin < 0) return { label, cls: 'text-red-600 dark:text-red-400 font-semibold' }
-  if (faltaMin < 60) return { label, cls: 'text-amber-700 dark:text-amber-400 font-semibold' }
-  return { label, cls: 'text-amber-700 dark:text-amber-400' }
+  if (faltaMin < 0) return { label, cls: 'text-red-600 dark:text-red-400 font-semibold', title }
+  if (faltaMin < 60) return { label, cls: 'text-amber-700 dark:text-amber-400 font-semibold', title }
+  return { label, cls: 'text-amber-700 dark:text-amber-400', title }
 }
 
 // Dia da previsão pelo corte: 'hoje' = corte hoje ou atrasado (sai JÁ);
@@ -1055,7 +1066,10 @@ function previsaoDia(row: PedidoRow): 'hoje' | 'amanha' {
   const dl = new Date(row.ship_deadline)
   const diaCorte = isoDateBrt(dl)
   if (diaCorte <= isoToday()) return 'hoje'
-  // ML de AGÊNCIA: o SLA do ML vem 23:59 e o backend soma +1 dia no corte
+  // Prazo pela AGENDA da conta no ML (30/11/2026): o dia já é o de verdade
+  // ("envie até 13:00" de amanhã é adiantamento) — a folga abaixo não vale.
+  if (row.ship_deadline_agenda) return 'amanha'
+  // ML de AGÊNCIA SEM agenda: o SLA do ML vem 23:59 e o backend soma +1 dia no corte
   // salvo (folga de "posta na manhã seguinte" — vale pro card de atrasados,
   // ver _ml_corte_agencia). Pra SEPARAÇÃO isso invertia o dia: o ML manda
   // enviar hoje/24h e a tela dizia "amanhã" (Eduardo, 2026-08-27: "tem dois
@@ -2893,7 +2907,7 @@ async function conferirTodos() {
         <h2 class="font-mono text-sm font-semibold">{{ group.row.pedido_marketplace || '—' }}</h2>
         <p class="mt-1 text-xs text-muted-foreground">Pedido Bling: <span class="font-mono text-foreground">{{ group.row.pedido_bling || '—' }}</span></p>
         <p class="mt-2 text-xs"><span class="text-muted-foreground">Cliente: </span>{{ group.row.cliente || 'Não informado' }}</p>
-        <p v-if="corteInfo(group.row)" class="mt-2 text-xs" :class="corteInfo(group.row)!.cls">{{ corteInfo(group.row)!.label }}</p>
+        <p v-if="corteInfo(group.row)" class="mt-2 text-xs" :class="corteInfo(group.row)!.cls" :title="corteInfo(group.row)!.title">{{ corteInfo(group.row)!.label }}</p>
         <ul class="mt-3 space-y-3 border-t pt-3">
           <li v-for="item in group.itens" :key="item.id" class="flex items-start justify-between gap-3">
             <div class="min-w-0"><p class="text-sm leading-relaxed">{{ item.produto || 'Produto não informado' }}</p><p class="mt-1 font-mono text-xs text-muted-foreground">{{ item.sku || 'SKU não informado' }}</p></div>
@@ -3024,7 +3038,7 @@ async function conferirTodos() {
                 v-if="corteInfo(row)"
                 class="text-[9px] mt-0.5 whitespace-nowrap"
                 :class="corteInfo(row)!.cls"
-                title="Despachar até (prazo do marketplace)"
+                :title="corteInfo(row)!.title"
               >
                 {{ corteInfo(row)!.label }}
               </div>
