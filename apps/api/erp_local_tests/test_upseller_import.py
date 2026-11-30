@@ -539,6 +539,27 @@ def test_the_route_takes_the_file_in_read_only_mode_and_answers_nothing_personal
         assert [(s["number"], s["status"]) for s in sales] == [(PO, "Cópia do UpSeller")]
 
 
+def test_a_sheet_over_256_kb_reaches_the_import_and_a_refusal_is_logged(tmp_path, caplog):
+    """28-29/11/2026: the general 256 KB limit turned the Amazon sheet away (413) all weekend."""
+    with app_client(tmp_path) as c:
+        big = os.urandom(300_000)
+        reply = c.post(
+            "/api/erp-local/upseller-import",
+            files={"arquivo": ("Export_Order.xlsx", big)},
+            data={"plataforma": "amazon", "filtro": "Amazon, 3 dias"},
+            headers=LOCAL,
+        )
+        assert reply.status_code == 422 and reply.json()["code"] == "upseller_file"
+        assert "upseller recusada: amazon upseller_file" in caplog.text
+        too_big = c.post(
+            "/api/erp-local/upseller-import",
+            files={"arquivo": ("Export_Order.xlsx", b"0" * (11 * 1024 * 1024 + 1))},
+            data={"plataforma": "amazon"},
+            headers=LOCAL,
+        )
+        assert too_big.status_code == 413
+
+
 def test_stores_no_integration_reads_bring_their_whole_orders_and_the_others_are_left_alone(erp):
     """27/11/2026: Amazon Inova and Jlas, Shopee Eron, VR and Sal MG, ML Eron 2 have no
     integration in DaVinci; their whole orders come from UpSeller. Stores read straight from the

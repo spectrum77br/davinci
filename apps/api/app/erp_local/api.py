@@ -255,6 +255,10 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
                 limit = 8 * 1024 * 1024
             elif request.url.path == "/api/erp-local/catalog/images":
                 limit = 3_000_000
+            elif request.url.path == "/api/erp-local/upseller-import":
+                # upseller_import.MAX_BYTES (10 MB) and the form around it. With the general
+                # 256 KB the Amazon sheet of Black Friday (28-29/11/2026) was turned away.
+                limit = 11 * 1024 * 1024
             elif request.url.path.startswith(
                 "/api/erp-local/logistics/"
             ) and request.url.path.endswith("/labels"):
@@ -1163,7 +1167,16 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
         from app.erp_local import upseller_import
 
         content = arquivo.file.read(upseller_import.MAX_BYTES + 1)
-        return upseller_import.import_sheet(erp, content, plataforma.strip().casefold(), filtro)
+        platform = plataforma.strip().casefold()
+        try:
+            return upseller_import.import_sheet(erp, content, platform, filtro)
+        except ERPError as error:
+            # The robot gets the reason in the reply; it stays here too, for whoever looks at
+            # the server (code and message only: never anything about the buyer).
+            logging.getLogger("erp.api").warning(
+                "upseller recusada: %s %s %s", platform, error.code, error.message
+            )
+            raise
 
     @app.post("/api/erp-local/upseller-import/rodada-vazia")
     def upseller_empty_round(plataforma: str = Form(...), filtro: str = Form("")):
