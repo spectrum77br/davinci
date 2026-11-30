@@ -149,12 +149,28 @@ class TrackenOut(BaseModel):
 
 
 class TrackenAlvoOut(BaseModel):
-    """Um pedido Flex que a tela consulta no Tracken (o servidor leva 403)."""
+    """Um pedido Flex que a tela consulta no Tracken (o servidor leva 403).
+    `cep` = o do Bling; `cep_entrega` = o que a loja diz (o da etiqueta) — a
+    tela busca com ele primeiro (services/tracken)."""
 
     logistica_id: UUID
     pedido: str | None = None
     rastreio: str | None = None
     cep: str | None = None
+    cep_entrega: str | None = None
+
+
+class CepDivergenteOut(BaseModel):
+    """Aba Flex (30/11/2026): o CEP do Bling não é o da entrega que a loja diz
+    (o cliente mudou o endereço na loja depois da compra). "00000-000".
+    `nf_segura`: a NF automática do DaVinci está segurando este pedido até o
+    endereço ser corrigido no Bling (False no ML com NF_AUTO_ML=false, no
+    pedido que já passou do "Em aberto" etc. — a dica não promete o que não
+    acontece)."""
+
+    bling: str
+    entrega: str
+    nf_segura: bool = False
 
 
 class TrackenResultadoItemIn(BaseModel):
@@ -225,6 +241,8 @@ class LogisticaOut(BaseModel):
     envio_flex: bool | None = None
     # Coluna "Tracken" da aba Flex (13/11/2026): a transportadora do Flex.
     tracken: TrackenOut | None = None
+    # Aba Flex (30/11/2026): só quando o CEP do Bling difere do da entrega.
+    cep_divergente: CepDivergenteOut | None = None
     postagem_data: date | None = None
     # Previsão de entrega dos Correios (objeto de postagem do Bling) e data
     # máxima de entrega da Amazon (LatestDeliveryDate). Só leitura.

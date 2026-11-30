@@ -146,7 +146,7 @@ async function setup(overrides={},address='http://127.0.0.1:8765') {
     if(options?.method==='POST')requests.push(JSON.parse(options.body));
     return {ok:true,status:200,json:async()=>options?.method==='POST'?(url.endsWith('/price-preview')?snapshot.price_preview:{replayed:false}):url.includes('/reference/')?{items:[],total:0,offset:0,limit:50}:snapshot};
   };
-  dom.window.eval(fs.readFileSync(path.join(assets,'consulta.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'chrome.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'operations.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'fulfillment.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'catalog.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'integrations.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'contacts.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'returns.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'deposits.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'sellers.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'inventory.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'product-characteristics.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'product-details.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'product-list.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'listings-tab.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'produto-anuncio.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'xlsx.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'product-stock.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'price-lists.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'categories.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'production.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'payment-methods.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'cash-register.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'pos.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'proposals.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'sales-form.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'access.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'inbound.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'tax-guides.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'companies.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'store-sales.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'pedidos2.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'pedidos2-paineis.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'app.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'navigation.js'),'utf8'));
+  dom.window.eval(fs.readFileSync(path.join(assets,'consulta.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'chrome.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'operations.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'fulfillment.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'catalog.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'integrations.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'contacts.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'returns.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'deposits.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'sellers.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'inventory.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'product-characteristics.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'product-details.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'product-title.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'product-list.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'listings-tab.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'produto-anuncio.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'xlsx.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'product-stock.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'price-lists.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'categories.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'production.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'payment-methods.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'cash-register.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'pos.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'proposals.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'sales-form.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'access.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'inbound.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'tax-guides.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'companies.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'store-sales.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'pedidos2.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'pedidos2-paineis.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'app.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'navigation.js'),'utf8'));
   await new Promise(r=>setImmediate(r));
   return {dom,requests,document:dom.window.document};
 }
@@ -3455,14 +3455,15 @@ function readXlsx(bytes){
  for(const part of ['[Content_Types].xml','_rels/.rels','xl/workbook.xml','xl/_rels/workbook.xml.rels','xl/worksheets/sheet1.xml','xl/styles.xml'])assert.ok(files[part],part);
  const unxml=t=>t.replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&quot;/g,'"').replace(/&amp;/g,'&');
  const rows=[...files['xl/worksheets/sheet1.xml'].matchAll(/<row r="(\d+)">(.*?)<\/row>/g)].map(([,,cells])=>{
-  const row=Array(7).fill(null);
+  const row=Array(10).fill(null);
   for(const [,col,attrs,text,num] of cells.matchAll(/<c r="([A-Z]+)\d+"([^>]*)>(?:<is><t[^>]*>(.*?)<\/t><\/is>|<v>(.*?)<\/v>)<\/c>/g)){row[col.charCodeAt(0)-65]=text!==undefined?unxml(text):Number(num);if(num!==undefined)assert.doesNotMatch(attrs,/t="/,'número sem tipo de texto');}
   return row;
  });
  return {files,rows};
 }
-async function excelPage(){
- const context=await p2Page();const {dom}=context;context.downloads=[];
+// page: a lista já aberta (ex.: com o DaVinci respondendo Cor e Condição); sem ela, a do p2Page.
+async function excelPage(page){
+ const context=page||await p2Page();const {dom}=context;context.downloads=[];
  dom.window.URL.createObjectURL=blob=>{context.downloads.push({blob});return 'blob:planilha';};dom.window.URL.revokeObjectURL=()=>{};
  dom.window.HTMLAnchorElement.prototype.click=function(){context.downloads.at(-1).name=this.download;context.downloads.at(-1).href=this.href;};
  context.openExcel=()=>{const d=context.document;if(!d.querySelector('[data-bar-menu-box=excel]'))d.querySelector('[data-bar-menu=excel]').click();return d.querySelector('[data-bar-menu-box=excel]');};
@@ -3471,7 +3472,7 @@ async function excelPage(){
  return context;
 }
 
-test('M-41: Excel menu opens all checked, and the whole list comes as a real .xlsx with the seven columns',async()=>{
+test('M-41: Excel menu opens all checked, and the whole list comes as a real .xlsx with the ten columns',async()=>{
  const {dom,document:d,openExcel,download,only,change}=await excelPage();
  const box=openExcel();
  assert.equal(box.querySelector('.catalog-bar-menu-title').textContent,'Baixar em Excel');
@@ -3490,12 +3491,15 @@ test('M-41: Excel menu opens all checked, and the whole list comes as a real .xl
  assert.match(file.name,/^produtos-\d{4}-\d{2}-\d{2}\.xlsx$/);
  assert.equal(file.blob.type,'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
  assert.match(file.files['xl/workbook.xml'],/<sheet name="Produtos"/);
- assert.deepEqual(file.rows[0],['Código','Descrição','Categoria','Tag','Situação','Preço','Estoque']);
+ // Título limpo (30/11/2026): entram Cor e Condição (depois da Descrição) e "Nome no Bling" (no fim).
+ // Aqui o DaVinci não responde: Cor e Condição vazias e a Descrição com o nome inteiro (nada é tirado).
+ assert.deepEqual(file.rows[0],['Código','Descrição','Cor','Condição','Categoria','Tag','Situação','Preço','Estoque','Nome no Bling']);
  assert.deepEqual(file.rows.slice(1).map(r=>r[0]),['dg019.ra','dg019.sp','dg019.ci','dg019.ra+a001.ra','dg108.ra','dg020.sp','a001.sp','z2819','x.serv'],'lista inteira, sem o excluído');
- assert.deepEqual(file.rows[1],['dg019.ra',p2Name,'Celular','.ra','Ativo',800,95]);
- assert.deepEqual(file.rows[3],['dg019.ci','Uranyx F105 CI','Celular','.ci','Inativo',1,2]);
- assert.deepEqual(file.rows[8],['z2819','Sem tag',null,null,'Ativo',null,0],'sem categoria, sem tag, sem preço');
- assert.deepEqual(file.rows[9],['x.serv','Conserto',null,null,'Ativo',40,null],'serviço: Estoque vazio, como o — da lista');
+ assert.deepEqual(file.rows[1],['dg019.ra',p2Name,null,null,'Celular','.ra','Ativo',800,95,p2Name]);
+ assert.deepEqual(file.rows[3],['dg019.ci','Uranyx F105 CI',null,null,'Celular','.ci','Inativo',1,2,'Uranyx F105 CI']);
+ assert.deepEqual(file.rows[8],['z2819','Sem tag',null,null,null,null,'Ativo',null,0,'Sem tag'],'sem categoria, sem tag, sem preço');
+ assert.deepEqual(file.rows[9],['x.serv','Conserto',null,null,null,null,'Ativo',40,null,'Conserto'],'serviço: Estoque vazio, como o — da lista');
+ assert.match(file.files['xl/worksheets/sheet1.xml'],/<c r="H2" s="2"><v>800<\/v><\/c>/,'o formato de dinheiro continua na coluna Preço (agora a H)');
  assert.equal(d.querySelector('[data-bar-menu-box=excel]'),null,'Baixar fecha o menu');
  // Reabre sempre com tudo marcado e a caixa dos selecionados desmarcada.
  only('tag',['.sp']);change(openExcel().querySelector('[data-excel-selected]'),true);
@@ -3509,7 +3513,7 @@ test('M-41: Excel crosses Categoria + Tag + Estoque, and "Só os itens seleciona
  const {document:d,download,only,pick,change,openExcel,downloads}=await excelPage();
  only('category',['Celular']);only('tag',['.sp']);only('stock',['Positivo']);
  let file=await download();
- assert.deepEqual(file.rows.slice(1),[['dg019.sp','Uranyx F105 SP','Celular','.sp','Ativo',560,57]],'só celulares .sp com estoque positivo');
+ assert.deepEqual(file.rows.slice(1),[['dg019.sp','Uranyx F105 SP',null,null,'Celular','.sp','Ativo',560,57,'Uranyx F105 SP']],'só celulares .sp com estoque positivo');
  // Dentro da coluna, qualquer opção marcada.
  only('category',['Celular','Mala']);only('tag',['.sp']);only('stock',['Positivo']);
  file=await download();assert.deepEqual(file.rows.slice(1).map(r=>r[0]),['dg019.sp','a001.sp']);
@@ -3810,7 +3814,7 @@ test('M-116: the filters cover the whole list (back to page 1), stay on Atualiza
 
 test('M-115/M-116: the Excel file is the same with any columns and ignores the Layout filters',async()=>{
  const e=await excelPage(),d=e.document,before=(await e.download()).rows;
- assert.deepEqual(before[0],['Código','Descrição','Categoria','Tag','Situação','Preço','Estoque']);
+ assert.deepEqual(before[0],['Código','Descrição','Cor','Condição','Categoria','Tag','Situação','Preço','Estoque','Nome no Bling']);
  d.querySelector('[data-bar-menu=layout]').click();d.querySelector('[data-bar-menu-box=layout] [data-layout-all]').click();
  d.querySelector('[data-bar-menu-box=layout] [data-layout-filter=tag]').click();d.querySelector('[data-layout-filter-none=tag]').click();
  assert.deepEqual(listed(d),[],'nenhum produto na tela');
@@ -4312,6 +4316,496 @@ test('M-138…M-140: the Excel file ignores the new Layout filters too (Fotos, E
  e.change(d.querySelector('[data-layout-value=stock][value=P]'),false);assert.deepEqual(listed(d),[]);
  d.querySelector('[data-layout-filter-none=photo]').click();
  assert.deepEqual((await e.download()).rows,before,'o arquivo não muda');
+});
+
+// Título limpo (30/11/2026): a Descrição sem a cor e sem AVULSO/SALVADO quando a Cor e a Condição do
+// produto já guardam isso (product-title.js). O nome no ERP e no Bling não muda: é só como a tela
+// escreve. Os títulos são os reais de hoje; a Cor e as Condições vêm de um DaVinci de mentira (POST
+// /api/produto-regras/lista), por código. [código, título no Bling, Cor do campo, Condições, Descrição].
+const tlMala='Mala Lisa M2 tamanho 20 - Cinza Escuro (DT - DTLG014 - DT14) AVULSO SALVADO';
+const tlLote='Lote ABS zABS-03 - 2 Mala 28 + 2 Mala 24 + 1 Frasqueira 12 AVULSO SALVADO';
+const tlBobina='Bobina Stretch 50cmx0,25 micras - 3kg';
+const tlCasos=[
+ ['dg115.sp+a004.sp','Uranyx A17 Pro Max 12.128 - Vermelho + Relogio','Vermelho',['Novo'],'Uranyx A17 Pro Max 12.128 + Relogio'],
+ ['z3001',tlMala,'Cinza Escuro',['Avulso','Salvado'],'Mala Lisa M2 tamanho 20 (DT - DTLG014 - DT14)'],
+ ['z3002','Uranyx C2 4+256 Roxo AVULSO','Roxo',['Avulso'],'Uranyx C2 4+256'],
+ ['z3003','Uranyx F105 12.64 - Preto + cartão 64GB AVULSO SALVADO AVULSO SALVADO','Preto',['Avulso','Salvado'],'Uranyx F105 12.64 + cartão 64GB'],
+ ['z3004','Fone Uranyx UFB10 - Branco AVULSO','Branco',['Avulso'],'Fone Uranyx UFB10'],
+ ['zabs-03',tlLote,'',['Avulso','Salvado'],'Lote ABS zABS-03 - 2 Mala 28 + 2 Mala 24 + 1 Frasqueira 12'],
+ ['dg120.sp','Uranyx A18 Pro Max - S5 Edition 16.128 - Laranja','Laranja',[],'Uranyx A18 Pro Max - S5 Edition 16.128'],
+ ['b019.12.24','Kit Malas Listrada M1 tamanho 12.24 Polegadas - Branca','Branco',[],'Kit Malas Listrada M1 tamanho 12.24 Polegadas'],
+ ['b050.24','Mala Sinal P8 tamanho 24 - Preto (OM - PPB012 - Black - Premium - Extensiva / Roda Removivel)','Preto',[],'Mala Sinal P8 tamanho 24 (OM - PPB012 - Black - Premium - Extensiva / Roda Removivel)'],
+ ['z3005','leite em po danone neoforte 400g AVULSO','',['Avulso'],'leite em po danone neoforte 400g'],
+ ['i001',tlBobina,'',[],tlBobina],
+];
+// O que NÃO pode sair: campo Cor vazio, outra cor no campo, condição não marcada; e o que o campo guarda
+// sem o título dizer (o selo e a busca valem do mesmo jeito). `null` na Cor = o DaVinci não respondeu
+// por esse produto (ignorado).
+const tlOutros=[
+ ['dg116.sp','Uranyx A17 Pro Max 12.128 - Vermelho','',[],'Uranyx A17 Pro Max 12.128 - Vermelho'],
+ ['dg117.sp','Uranyx A17 Pro Max 12.128 - Azul','Azul Escuro',[],'Uranyx A17 Pro Max 12.128 - Azul'],
+ ['z3006','Uranyx C2 16.128 - Dourado AVULSO','Dourado',['Novo'],'Uranyx C2 16.128 AVULSO'],
+ ['z3007','Capa lisa','Preto',['Avulso'],'Capa lisa'],
+ ['z3008','Película de vidro','Azul Índigo',['Salvado'],'Película de vidro'],
+ ['x.semresp','Sem resposta - Preto AVULSO',null,[],'Sem resposta - Preto AVULSO'],
+];
+const tlTodos=[...tlCasos,...tlOutros];
+// casos: outros títulos no lugar dos de sempre; beforeOpen: o que o navegador já guardava (p2Page).
+async function tituloPage({casos=tlTodos,beforeOpen}={}){
+ const none={cor_id:null,condicao_ids:[],margem_min:null,margem_min_herdada:null,centro_custo:null,centro_custo_herdado:null,tem_linha:false,categoria_venda:null,categoria_venda_ativa:null,modelo:null,certificado_numero:null,condicao_resumo:'—',condicao_vigente:false,condicao_piso:null,fotos_count:null,videos_count:null,embalagens_count:null};
+ const regras=Object.fromEntries(casos.filter(c=>c[2]!==null).map(([sku,,cor,condicoes])=>[sku,{...none,sku_base:sku,cor:cor||null,condicao_nomes:condicoes}]));
+ const e=await listPage({products:casos.map(([sku,name],i)=>lp(sku,name,{position:100-i})),categories:[],beforeOpen,
+  routes:{'/api/produto-regras/lista':body=>({body:{produtos:Object.fromEntries(body.produtos.filter(i=>regras[i.sku]).map(i=>[i.sku,regras[i.sku]])),ignorados:body.produtos.filter(i=>!regras[i.sku]).map(i=>i.sku),pode_editar:true}})}});
+ e.desc=sku=>e.document.querySelector(`[data-product-select="${sku}"]`).closest('tr').children[1];
+ e.selos=sku=>[...e.desc(sku).querySelectorAll('[data-p2-condicao]')];
+ return e;
+}
+
+test('Título limpo: the rule — only what the Cor and the Condição already keep leaves the title, on the real titles of today',async()=>{
+ const {dom}=await setup(),limpo=dom.window.eval('tituloLimpo');
+ const lido=(nome,cor,condicoes)=>{const r=limpo(nome,cor,condicoes);return [r.texto,r.tirouCor,r.tirouCondicao];};
+ for(const [,nome,cor,condicoes,esperado] of tlTodos.filter(c=>c[2]!==null))assert.equal(limpo(nome,cor,condicoes).texto,esperado,nome);
+ const a17='Uranyx A17 Pro Max 12.128 - Vermelho + Relogio';
+ assert.deepEqual(lido(a17,'Vermelho',[]),['Uranyx A17 Pro Max 12.128 + Relogio',true,false],'a cor sai; o acessório do kit (depois do " + ") fica');
+ assert.deepEqual(lido(tlMala,'Cinza Escuro',['Avulso','Salvado']),['Mala Lisa M2 tamanho 20 (DT - DTLG014 - DT14)',true,true],'o parêntese do fornecedor fica no fim');
+ assert.deepEqual(lido('leite em po danone neoforte 400g AVULSO','',['Avulso']),['leite em po danone neoforte 400g',false,true]);
+ // Campo Cor vazio ou com OUTRA cor: a cor do título fica (a tela nunca esconde o que o campo não guarda).
+ for(const cor of ['',null,undefined,'Azul','Vermelho Escuro'])assert.deepEqual(lido(a17,cor,[]),[a17,false,false],`Cor = ${cor}`);
+ assert.equal(limpo('Mala X - Azul Escuro','Azul',[]).texto,'Mala X - Azul Escuro');
+ assert.equal(limpo('Mala X - Azul','Azul Escuro',[]).texto,'Mala X - Azul');
+ assert.equal(limpo('Mala X - Prata','Preto',[]).texto,'Mala X - Prata');
+ assert.equal(limpo('Mala Listrada M1 tamanho 12 - Tiffany (DT - DTLG056 - DT32)','Azul Tiffany',[]).texto,'Mala Listrada M1 tamanho 12 - Tiffany (DT - DTLG056 - DT32)','"Tiffany" não é o texto de "Azul Tiffany"');
+ // AVULSO / SALVADO só saem com a condição marcada; a de uma condição não marcada fica onde estava.
+ assert.deepEqual(lido('Uranyx C2 4+256 Roxo AVULSO','Roxo',[]),['Uranyx C2 4+256 AVULSO',true,false]);
+ assert.deepEqual(lido('Uranyx C2 4+256 Roxo AVULSO','Roxo',['Novo','Salvado']),['Uranyx C2 4+256 AVULSO',true,false],'Salvado não tira AVULSO');
+ assert.deepEqual(lido('Fone Uranyx UFB10 - Branco AVULSO','',['Novo']),['Fone Uranyx UFB10 - Branco AVULSO',false,false]);
+ assert.deepEqual(lido(tlMala,'',['Avulso']),['Mala Lisa M2 tamanho 20 - Cinza Escuro (DT - DTLG014 - DT14) SALVADO',false,true]);
+ assert.deepEqual(lido(tlMala,'',['Salvado']),['Mala Lisa M2 tamanho 20 - Cinza Escuro (DT - DTLG014 - DT14) AVULSO',false,true]);
+ assert.deepEqual(lido('Mala Sinal P8 tamanho 24 - Preto AVARIADO','Preto',['Salvado']),['Mala Sinal P8 tamanho 24',true,true],'AVARIADO é do Salvado');
+ assert.deepEqual(lido('Mala Sinal P8 tamanho 24 - Preto AVARIADO','Preto',['Avulso']),['Mala Sinal P8 tamanho 24 AVARIADO',true,false]);
+ assert.deepEqual(lido('Mala X - Preto AVULSO (DT - 1)','Preto',['Avulso']),['Mala X (DT - 1)',true,true],'a palavra antes do parêntese também sai');
+ // O traço que não é cor: o lote só perde AVULSO SALVADO, com qualquer Cor no campo; a bobina, nada.
+ assert.deepEqual(lido(tlLote,'Preto',['Avulso','Salvado']),['Lote ABS zABS-03 - 2 Mala 28 + 2 Mala 24 + 1 Frasqueira 12',false,true]);
+ assert.deepEqual(lido(tlLote,'Preto',[]),[tlLote,false,false]);
+ assert.deepEqual(lido(tlBobina,'Preto',['Avulso','Salvado']),[tlBobina,false,false]);
+ // A mesma cor escrita de outro jeito: feminino, sem acento, maiúsculas — depois do traço ou no fim.
+ for(const [titulo,campo] of [['Branca','Branco'],['Preta','Preto'],['Amarela','Amarelo'],['Vermelha','Vermelho'],['Roxa','Roxo'],['Dourada','Dourado'],['Cinza Escura','Cinza Escuro']]){
+  assert.equal(limpo(`Mala Lisa M2 tamanho 20 - ${titulo}`,campo,[]).texto,'Mala Lisa M2 tamanho 20',titulo);
+  assert.equal(limpo(`Mala Lisa M2 ${titulo} + Frasqueira`,campo,[]).texto,'Mala Lisa M2 + Frasqueira',`${titulo} como última palavra`);
+ }
+ assert.equal(limpo('Kit 6 Malas Mista M5  - Azul Petroleo','Azul Petróleo',[]).texto,'Kit 6 Malas Mista M5');
+ assert.equal(limpo('Mala X - PRETO','preto',[]).texto,'Mala X');
+ // Nada tirado = o nome igualzinho (até os dois espaços); e a regra nunca deixa a Descrição vazia.
+ for(const [nome,cor,condicoes] of [['Kit 6 Malas Lisa M2  - Preto','',[]],['Kit 6 Malas Lisa M2  - Preto','Azul',['Avulso']],['Caixa 390x280x565 ONDA C REF 20  (nova)','Preto',['Avulso','Salvado']],['Preto','Preto',[]],['AVULSO','',['Avulso']],['','Preto',['Avulso']]])
+  assert.deepEqual(lido(nome,cor,condicoes),[nome,false,false],JSON.stringify(nome));
+ assert.equal(limpo(null,'Preto',['Avulso']).texto,'');
+});
+
+test('Título limpo: the list shows the clean Descrição, the full name (the one from Bling) in the tip, and the Avulso / Salvado selo',async()=>{
+ const e=await tituloPage(),d=e.document;
+ assert.deepEqual(e.heads(),['','Descrição','Cor','Código','Custo','Estoque'],'as colunas padrão não mudam');
+ for(const [sku,nome,cor,condicoes,esperado] of tlTodos){
+  const cell=e.desc(sku),name=cell.querySelector('.p2-name');
+  assert.equal(name.textContent,esperado,sku);
+  assert.equal(name.title,nome,`${sku}: a dica do nome é o nome inteiro, como sempre`);assert.equal(name.dataset.editProduct,sku,'o nome continua abrindo o cadastro');
+  // A dica da CÉLULA só existe quando a tela mostra outro texto.
+  if(esperado===nome)assert.equal(cell.hasAttribute('title'),false,`${sku}: sem diferença, sem dica na célula`);else assert.equal(cell.title,nome,sku);
+  assert.equal(e.text(sku,'cor'),cor||'',`${sku}: a cor está na coluna Cor`);
+  // O selo: um por condição Avulso / Salvado marcada (Novo não leva), logo depois do nome.
+  const selos=e.selos(sku);
+  assert.deepEqual(selos.map(s=>s.textContent),condicoes.filter(c=>c!=='Novo'),`${sku}: selos`);
+  assert.ok(selos.every(s=>s.tagName==='SPAN'&&s.className==='p2-list-midia'&&s.parentElement===name.parentElement&&!s.hasAttribute('title')),'a classe do selo de Fotos/Embalagem (M-128), só texto');
+  const filhos=[...name.parentElement.children];
+  assert.ok(filhos.length===selos.length+1&&filhos[0]===name&&selos.every((s,i)=>filhos[i+1]===s),`${sku}: o nome e, logo depois, os selos`);
+ }
+ // Os exemplos, um a um.
+ assert.equal(e.desc('z3001').textContent,'Mala Lisa M2 tamanho 20 (DT - DTLG014 - DT14)AvulsoSalvado');
+ assert.deepEqual(e.selos('z3001').map(s=>s.dataset.p2Condicao),['Avulso','Salvado']);
+ assert.equal(e.selos('zabs-03').length,2,'o lote: só perdeu AVULSO SALVADO, que viraram selo');
+ assert.equal(e.desc('zabs-03').querySelector('.p2-name').textContent,'Lote ABS zABS-03 - 2 Mala 28 + 2 Mala 24 + 1 Frasqueira 12');
+ assert.equal(e.selos('z3007').length,1,'Avulso marcado sem a palavra no título: o selo aparece do mesmo jeito');
+ assert.equal(e.desc('z3006').querySelector('.p2-name').textContent,'Uranyx C2 16.128 AVULSO','Avulso não marcado: a palavra fica (e não há selo)');
+ assert.equal(e.desc('x.semresp').textContent,'Sem resposta - Preto AVULSO','sem resposta do DaVinci: o nome inteiro');
+ assert.equal(d.querySelectorAll('.product-list tbody button:not(.p2-name):not(.p2-stock),.product-list tbody a').length,0,'o selo não é clicável: só o nome e o Estoque abrem algo');
+ // A coluna Condição (desligada no padrão) continua com o texto dela.
+ e.column('condicao',true);
+ assert.equal(e.text('z3001','condicao'),'Avulso, Salvado');assert.equal(e.text('dg115.sp+a004.sp','condicao'),'Novo');
+ // O nome guardado não muda: o cadastro abre com o nome inteiro.
+ e.desc('z3004').querySelector('.p2-name').click();await tick(8);
+ assert.equal(d.querySelector('#product-edit-form [name=name]').value,'Fone Uranyx UFB10 - Branco AVULSO');
+});
+
+test('Título limpo: without the DaVinci answer nothing leaves the title and there is no selo',async()=>{
+ const e=await p2Page({products:tlTodos.map(([sku,name],i)=>lp(sku,name,{position:100-i})),categories:[]}),d=e.document;await tick(8);
+ for(const [sku,nome] of tlTodos){
+  const cell=d.querySelector(`[data-product-select="${sku}"]`).closest('tr').children[1];
+  assert.equal(cell.textContent,nome,sku);assert.equal(cell.hasAttribute('title'),false);assert.equal(cell.querySelector('[data-p2-condicao]'),null);
+ }
+});
+
+test('Título limpo: the bar search still finds by the full name and now by the Cor and the Condição too',async()=>{
+ const e=await tituloPage(),d=e.document,dom=e.dom;
+ const acha=(texto,esperado,nota)=>{searchFor(dom,d,texto);assert.deepEqual(listed(d),esperado,nota||texto);};
+ // "Preto": o título limpo não diz mais, mas o nome inteiro e o campo Cor dizem; a "Capa lisa" só pelo campo.
+ acha('preto',['z3003','b050.24','z3007','x.semresp']);
+ assert.equal(e.desc('z3003').querySelector('.p2-name').textContent,'Uranyx F105 12.64 + cartão 64GB');
+ acha('avulso',['z3001','z3002','z3003','z3004','zabs-03','z3005','z3006','z3007','x.semresp'],'pelo título ou pela condição marcada');
+ acha('salvado',['z3001','z3003','zabs-03','z3008']);
+ acha('novo',['dg115.sp+a004.sp','z3006'],'a condição Novo, que nunca esteve no título');
+ acha('laranja',['dg120.sp']);
+ acha('branco',['z3004','b019.12.24'],'"Branca" no título, Branco no campo');
+ acha('branca',['b019.12.24'],'o nome inteiro continua valendo');
+ acha('vermelho',['dg115.sp+a004.sp','dg116.sp'],'campo vazio: acha pelo título');
+ acha('indigo',['z3008'],'a cor sem acento');acha('Índigo',['z3008']);
+ acha('DTLG014',['z3001'],'o fornecedor do parêntese');acha('z3004',['z3004'],'o código');
+ // Junto com os filtros da barra e do Layout, como antes.
+ acha('avulso',['z3001','z3002','z3003','z3004','zabs-03','z3005','z3006','z3007','x.semresp']);
+ e.only('condicao',['Salvado']);assert.deepEqual(listed(d),['z3001','z3003','zabs-03']);
+ e.all('condicao');acha('',tlTodos.map(c=>c[0]));
+});
+
+test('Título limpo: the Excel has the clean Descrição plus Cor, Condição and "Nome no Bling", whatever the Layout shows',async()=>{
+ const e=await excelPage(await tituloPage());
+ let file=await e.download();
+ assert.deepEqual(file.rows[0],['Código','Descrição','Cor','Condição','Categoria','Tag','Situação','Preço','Estoque','Nome no Bling']);
+ assert.deepEqual(file.rows.slice(1).map(r=>r[0]),tlTodos.map(c=>c[0]),'a lista inteira, na ordem da tela');
+ const linha=sku=>file.rows.find(r=>r[0]===sku);
+ for(const [sku,nome,cor,condicoes,esperado] of tlTodos){
+  const r=linha(sku);
+  assert.deepEqual([r[1],r[2],r[3],r[9]],[esperado,cor||null,condicoes.join(', ')||null,nome],sku);
+ }
+ // Tag de envio pela Condição (30/11/2026): sem tag no código, o Avulso + Salvado sai com "salvado" na coluna Tag.
+ assert.deepEqual(linha('z3001'),['z3001','Mala Lisa M2 tamanho 20 (DT - DTLG014 - DT14)','Cinza Escuro','Avulso, Salvado',null,'salvado','Ativo',1,5,tlMala]);
+ assert.deepEqual(linha('dg120.sp'),['dg120.sp','Uranyx A18 Pro Max - S5 Edition 16.128','Laranja',null,null,'.sp','Ativo',1,5,'Uranyx A18 Pro Max - S5 Edition 16.128 - Laranja']);
+ assert.deepEqual(linha('x.semresp'),['x.semresp','Sem resposta - Preto AVULSO',null,null,null,null,'Ativo',1,5,'Sem resposta - Preto AVULSO'],'sem resposta do DaVinci: o nome inteiro e as duas colunas vazias');
+ // As colunas do arquivo não dependem do Layout: sem a Cor na tela (e com a Condição), o arquivo é o mesmo.
+ const antes=file.rows;
+ e.column('cor',false);e.column('condicao',true);
+ assert.deepEqual(e.heads(),['','Descrição','Código','Condição','Custo','Estoque']);
+ file=await e.download();assert.deepEqual(file.rows,antes);
+});
+
+// Revisão de 30/11, achado 3: com " - " na parte principal, a cor só pode ser o texto depois do ÚLTIMO
+// traço; a regra da última palavra vale só para o título sem traço. Antes, "Relógio Y - Preto Dourado"
+// com Cor = Dourado virava "Relógio Y - Preto" (a tela e o Excel passavam a dizer outra cor).
+// [código, título no Bling, Cor do campo, Condições, Descrição].
+const tlDuasCores=[
+ ['z3101','Relógio Y - Preto Dourado','Dourado',[],'Relógio Y - Preto Dourado'],
+ ['z3102','Mala Xadrez - Preto e Branco','Branco',['Novo'],'Mala Xadrez - Preto e Branco'],
+ ['z3103','Mala Xadrez - Preto e Branca + Frasqueira AVULSO','Branco',['Avulso'],'Mala Xadrez - Preto e Branca + Frasqueira'],
+ ['z3104','Uranyx A18 Pro Max - S5 Edition 16.128 Laranja','Laranja',[],'Uranyx A18 Pro Max - S5 Edition 16.128 Laranja'],
+];
+test('Título limpo: with a dash in the main part only the text after the last dash can be the colour — a two-colour title loses nothing',async()=>{
+ const {dom}=await setup(),limpo=dom.window.eval('tituloLimpo');
+ const lido=(nome,cor,condicoes)=>{const r=limpo(nome,cor,condicoes);return [r.texto,r.tirouCor,r.tirouCondicao];};
+ assert.deepEqual(lido('Relógio Y - Preto Dourado','Dourado',[]),['Relógio Y - Preto Dourado',false,false],'não vira "Relógio Y - Preto"');
+ assert.deepEqual(lido('Mala Xadrez - Preto e Branco','Branco',[]),['Mala Xadrez - Preto e Branco',false,false],'não vira "Mala Xadrez - Preto e"');
+ assert.deepEqual(lido('Mala Xadrez - Preto e Branca','Branco',[]),['Mala Xadrez - Preto e Branca',false,false],'o feminino também não');
+ assert.deepEqual(lido('Mala X - Azul Cinza Escuro','Cinza Escuro',[]),['Mala X - Azul Cinza Escuro',false,false],'cor de duas palavras');
+ for(const [,nome,cor,condicoes,esperado] of tlDuasCores)assert.equal(limpo(nome,cor,condicoes).texto,esperado,nome);
+ // As condições marcadas continuam saindo, com a cor no lugar.
+ assert.deepEqual(lido('Relógio Y - Preto Dourado (DT - 9) AVULSO SALVADO','Dourado',['Avulso','Salvado']),['Relógio Y - Preto Dourado (DT - 9)',false,true]);
+ // O traço dizendo a cor do campo, inteira, continua saindo.
+ assert.deepEqual(lido('Relógio Y - Preto Dourado','Preto Dourado',[]),['Relógio Y',true,false]);
+ assert.deepEqual(lido('Uranyx A18 Pro Max - S5 Edition 16.128 - Laranja','Laranja',[]),['Uranyx A18 Pro Max - S5 Edition 16.128',true,false],'vale o último traço');
+ // Sem " - " na parte principal a última palavra continua valendo: o traço sem espaços (o do código
+ // "zABS-03") e o traço que só aparece depois do " + " não contam.
+ assert.deepEqual(lido('Uranyx C2 4+256 Roxo AVULSO','Roxo',['Avulso']),['Uranyx C2 4+256',true,true]);
+ assert.deepEqual(lido('Mala Lisa M2 Cinza Escuro + Frasqueira','Cinza Escuro',[]),['Mala Lisa M2 + Frasqueira',true,false]);
+ assert.deepEqual(lido('Kit zABS-03 Preto','Preto',[]),['Kit zABS-03',true,false]);
+ assert.deepEqual(lido('Uranyx C2 4+256 Roxo + Capa - Fumê','Roxo',[]),['Uranyx C2 4+256 + Capa - Fumê',true,false]);
+});
+
+test('Título limpo: a two-colour title after the dash shows whole in the list and in the Excel, with the Cor in its own column',async()=>{
+ const e=await excelPage(await tituloPage({casos:tlDuasCores}));
+ for(const [sku,nome,cor,,esperado] of tlDuasCores){
+  const cell=e.desc(sku);
+  assert.equal(cell.querySelector('.p2-name').textContent,esperado,sku);
+  if(esperado===nome)assert.equal(cell.hasAttribute('title'),false,`${sku}: sem diferença, sem dica na célula`);else assert.equal(cell.title,nome,sku);
+  assert.equal(e.text(sku,'cor'),cor,sku);
+ }
+ const file=await e.download();
+ assert.deepEqual(file.rows.slice(1).map(r=>[r[0],r[1],r[2],r[3],r[9]]),tlDuasCores.map(([sku,nome,cor,condicoes,esperado])=>[sku,esperado,cor,condicoes.join(', ')||null,nome]));
+});
+
+// Revisão de 30/11, achado 1: a cor só sai da Descrição com a coluna Cor À VISTA. Com ela desligada no
+// Layout (a escolha fica guardada no navegador; o "Limpar" desliga todas) a cor não apareceria em mais
+// nenhum lugar da linha — então fica no título, como no Bling. AVULSO/SALVADO continuam saindo: o selo
+// aparece sempre. [código, Descrição com a coluna Cor desligada], na ordem do tlTodos.
+const tlSemColunaCor=[
+ ['dg115.sp+a004.sp','Uranyx A17 Pro Max 12.128 - Vermelho + Relogio'],
+ ['z3001','Mala Lisa M2 tamanho 20 - Cinza Escuro (DT - DTLG014 - DT14)'],
+ ['z3002','Uranyx C2 4+256 Roxo'],
+ ['z3003','Uranyx F105 12.64 - Preto + cartão 64GB'],
+ ['z3004','Fone Uranyx UFB10 - Branco'],
+ ['zabs-03','Lote ABS zABS-03 - 2 Mala 28 + 2 Mala 24 + 1 Frasqueira 12'],
+ ['dg120.sp','Uranyx A18 Pro Max - S5 Edition 16.128 - Laranja'],
+ ['b019.12.24','Kit Malas Listrada M1 tamanho 12.24 Polegadas - Branca'],
+ ['b050.24','Mala Sinal P8 tamanho 24 - Preto (OM - PPB012 - Black - Premium - Extensiva / Roda Removivel)'],
+ ['z3005','leite em po danone neoforte 400g'],
+ ['i001',tlBobina],
+ ['dg116.sp','Uranyx A17 Pro Max 12.128 - Vermelho'],
+ ['dg117.sp','Uranyx A17 Pro Max 12.128 - Azul'],
+ ['z3006','Uranyx C2 16.128 - Dourado AVULSO'],
+ ['z3007','Capa lisa'],
+ ['z3008','Película de vidro'],
+ ['x.semresp','Sem resposta - Preto AVULSO'],
+];
+test('Título limpo: with the Cor column off in the Layout the colour stays in the Descrição; AVULSO / SALVADO still leave, they have the selo',async()=>{
+ const e=await tituloPage(),d=e.document,casos=new Map(tlTodos.map(c=>[c[0],c]));
+ const confere=(lista,nota)=>{
+  assert.deepEqual(lista.map(c=>c[0]),tlTodos.map(c=>c[0]),'a lista inteira');
+  for(const [sku,esperado] of lista){
+   const [,nome,,condicoes]=casos.get(sku),cell=e.desc(sku),name=cell.querySelector('.p2-name');
+   assert.equal(name.textContent,esperado,`${nota}: ${sku}`);assert.equal(name.title,nome,`${nota}: ${sku}, a dica do nome`);
+   if(esperado===nome)assert.equal(cell.hasAttribute('title'),false,`${nota}: ${sku} sem diferença, sem dica na célula`);else assert.equal(cell.title,nome,`${nota}: ${sku}`);
+   assert.deepEqual(e.selos(sku).map(s=>s.textContent),condicoes.filter(c=>c!=='Novo'),`${nota}: ${sku}, os selos`);
+  }
+ };
+ const limpa=tlTodos.map(c=>[c[0],c[4]]);
+ confere(limpa,'coluna Cor à vista');
+ e.column('cor',false);
+ assert.deepEqual(e.heads(),['','Descrição','Código','Custo','Estoque']);
+ confere(tlSemColunaCor,'coluna Cor desligada');
+ // De volta à vista, o título limpo de novo; "Limpar" desliga todas as colunas e "Marcar todas" liga.
+ e.column('cor',true);confere(limpa,'coluna Cor de volta');
+ e.layout().querySelector('[data-layout-none]').click();
+ assert.deepEqual(e.heads(),['','Descrição']);confere(tlSemColunaCor,'Limpar');
+ e.layout().querySelector('[data-layout-all]').click();
+ assert.equal(e.heads()[2],'Cor');confere(limpa,'Marcar todas');
+ // A busca não depende da coluna: "preto" acha os mesmos com ela desligada.
+ e.column('cor',false);searchFor(e.dom,d,'preto');
+ assert.deepEqual(listed(d),['z3003','b050.24','z3007','x.semresp']);
+ assert.equal(e.desc('z3003').querySelector('.p2-name').textContent,'Uranyx F105 12.64 - Preto + cartão 64GB');
+});
+
+test('Título limpo: the Cor column saved off in this browser — three colours of one model stay three different lines; the Excel keeps its Cor column',async()=>{
+ const casos=[['dg121.sp','Uranyx A18 Pro Max 16.128 - Laranja','Laranja',[]],['dg122.sp','Uranyx A18 Pro Max 16.128 - Preto','Preto',['Avulso']],['dg123.sp','Uranyx A18 Pro Max 16.128 - Azul','Azul',[]]].map(c=>[...c,'Uranyx A18 Pro Max 16.128']);
+ const e=await tituloPage({casos,beforeOpen:win=>win.localStorage.setItem('erp.produtos2.colunas','{"cor":false,"code":false,"cost":true,"stock":true}')});
+ const nome=sku=>e.desc(sku).querySelector('.p2-name').textContent;
+ assert.deepEqual(e.heads(),['','Descrição','Custo','Estoque']);
+ assert.deepEqual(casos.map(c=>nome(c[0])),casos.map(c=>c[1]),'antes as três linhas saíam iguais: "Uranyx A18 Pro Max 16.128"');
+ assert.deepEqual(e.selos('dg122.sp').map(s=>s.textContent),['Avulso'],'a condição marcada tem selo, com ou sem a coluna');
+ for(const [sku] of casos)assert.equal(e.desc(sku).hasAttribute('title'),false,`${sku}: a tela mostra o nome inteiro, sem dica na célula`);
+ // Ligando a coluna, a cor passa para ela e sai do título (a dica da célula volta a ter o nome inteiro).
+ e.column('cor',true);
+ assert.deepEqual(casos.map(c=>[nome(c[0]),e.text(c[0],'cor'),e.desc(c[0]).title]),casos.map(c=>[c[4],c[2],c[1]]));
+ // O Excel leva sempre a coluna Cor: a Descrição dele continua limpa com a coluna desligada na tela.
+ e.column('cor',false);
+ assert.deepEqual(casos.map(c=>nome(c[0])),casos.map(c=>c[1]));
+ const file=await (await excelPage(e)).download();
+ assert.deepEqual(file.rows.slice(1).map(r=>[r[0],r[1],r[2],r[3],r[9]]),casos.map(c=>[c[0],c[4],c[2],c[3].join(', ')||null,c[1]]));
+});
+
+// Tag de envio pela Condição (30/11/2026): os avulsos e salvados (códigos z criados pela Devolução) não
+// têm tag no código e apareciam com "—" na coluna Tag de envio. Agora, sem tag no código, a lista
+// mostra "salvado" (Condição com Salvado, também o "Avulso, Salvado") ou "avulso" (só Avulso), sem
+// ponto; a tag de verdade continua ganhando. Vale na célula, no Filtrar do Layout, no filtro Tags da
+// barra e no Excel. Nada é gravado: o "Alterar em massa › Tag" e a caixa do cadastro seguem só com as
+// tags reais. [código, título no Bling, Condições no DaVinci (null = ele não respondeu por esse
+// produto), a Tag de envio que a lista mostra].
+const tagCasos=[
+ ['z2823','Uranyx C2 16.128 - Dourado AVULSO',['Avulso'],'avulso'],
+ ['z2817.mala','Mala Lisa M2 tamanho 20 - Cinza AVULSO SALVADO',['Avulso','Salvado'],'salvado'],
+ ['zABS-01','Lote ABS zABS-01 - 2 Mala 28 SALVADO',['Salvado'],'salvado'],
+ ['z2819.sa','Uranyx C68 Plus 24.512 - Azul AVULSO',['Avulso'],'.sa'],
+ ['z2820.sp','Fone Uranyx UFB10 - Branco AVULSO SALVADO',['Avulso','Salvado'],'.sp'],
+ ['z2900','Capa lisa',['Novo'],'—'],
+ ['z2901','Película de vidro',[],'—'],
+ ['z2902','Sem resposta AVULSO',null,'—'],
+ ['dg115.ci','Uranyx A17 Pro Max 12.128 - Vermelho',[],'.ci'],
+];
+const tagOficiais=['.cd','.ci','.pi','.ra','.sa','.sp'];
+// O que a lista mostrava antes (e mostra sem a resposta do DaVinci): a tag do código ou "—".
+const tagAntes=casos=>casos.map(c=>[c[0],c[3].startsWith('.')?c[3]:'—']);
+// lista(body, resposta): no lugar da resposta de sempre do POST /api/produto-regras/lista (uma promessa
+// segura a resposta); e.condicoes muda o que o DaVinci guarda (vale na próxima leitura).
+async function tagCondPage({casos=tagCasos,lista,beforeOpen}={}){
+ const none={cor_id:null,cor:null,condicao_ids:[],margem_min:null,margem_min_herdada:null,centro_custo:null,centro_custo_herdado:null,tem_linha:false,categoria_venda:null,categoria_venda_ativa:null,modelo:null,certificado_numero:null,condicao_resumo:'—',condicao_vigente:false,condicao_piso:null,fotos_count:null,videos_count:null,embalagens_count:null};
+ const condicoes=Object.fromEntries(casos.filter(c=>c[2]!==null).map(c=>[c[0],c[2]]));
+ const resposta=body=>({body:{produtos:Object.fromEntries(body.produtos.filter(i=>condicoes[i.sku]).map(i=>[i.sku,{...none,sku_base:i.sku,condicao_nomes:condicoes[i.sku]}])),ignorados:body.produtos.filter(i=>!condicoes[i.sku]).map(i=>i.sku),pode_editar:true}});
+ const e=await listPage({products:casos.map(([sku,name],i)=>lp(sku,name,{position:100-i})),categories:[],beforeOpen,routes:{
+  '/api/produto-regras/lista':lista?body=>lista(body,resposta):resposta,
+  '/api/produto-regras/*':(_,call)=>{const sku=decodeURIComponent(call.path.slice('/api/produto-regras/'.length)),nomes=condicoes[sku]||[];return {body:regrasDg115({sku,sku_base:sku,condicao_ids:nomes.map(n=>`K-${n.slice(0,2).toUpperCase()}`),condicao_nomes:nomes})};},
+ }});
+ e.condicoes=condicoes;
+ e.tags=()=>casos.map(c=>[c[0],e.text(c[0],'tag')]);
+ return e;
+}
+const tagColunaLigada=win=>win.localStorage.setItem('erp.produtos2.colunas','{"tag":true}');
+
+test('Tag de envio pela Condição: the rule — the real tag first, then Salvado, then Avulso, else "—"; names without accent or case',async()=>{
+ const {dom}=await setup(),tag=dom.window.eval('p2TagShown'),condicao=dom.window.eval('p2TagCondicao');
+ // Os exemplos do pedido, com a lista oficial dada (função pura) e com a de Cadastros › Produtos (a padrão).
+ for(const tags of [tagOficiais,undefined]){
+  assert.equal(tag('z2823',['Avulso'],tags),'avulso','z sem tag + Avulso');
+  assert.equal(tag('z2817.mala',['Avulso','Salvado'],tags),'salvado','avulso salvado vai para salvado');
+  assert.equal(tag('z2817.mala',['Salvado','Avulso'],tags),'salvado','em qualquer ordem');
+  assert.equal(tag('zABS-01',['Salvado'],tags),'salvado');
+  assert.equal(tag('z2819.sa',['Avulso'],tags),'.sa','a tag de verdade ganha');
+  assert.equal(tag('Z2819.SA',['Avulso','Salvado'],tags),'.sa','também do Salvado, e com o código em maiúsculas');
+  assert.equal(tag('z2900',['Novo'],tags),'—','produto Novo sem tag');
+  assert.equal(tag('z2901',[],tags),'—','sem condição');
+  assert.equal(tag('dg115.ci',[],tags),'.ci');assert.equal(tag('dg105.sp+a001.sp',['Novo'],tags),'.sp');
+ }
+ for(const vazio of [null,undefined,'','Avulso',{0:'Avulso'}])assert.equal(tag('z2902',vazio,tagOficiais),'—',`sem lista de condições (${JSON.stringify(vazio)})`);
+ // O nome da condição: sem acento e sem diferenciar maiúsculas; é o NOME inteiro, não um pedaço dele.
+ assert.equal(tag('z1',['AVULSO'],tagOficiais),'avulso');assert.equal(tag('z1',['  salvado '],tagOficiais),'salvado');
+ assert.equal(tag('z1',['Avúlso','Novo'],tagOficiais),'avulso');assert.equal(tag('z1',['Novo','SALVÁDO','avulso'],tagOficiais),'salvado');
+ assert.equal(tag('z1',['Avulsos'],tagOficiais),'—');assert.equal(tag('z1',['Não salvado'],tagOficiais),'—');assert.equal(tag('z1',[null,7,''],tagOficiais),'—');
+ // A lista de tags é a que for dada: com ".us" cadastrada, z2819.us tem tag; sem ela, vale a condição.
+ assert.equal(tag('z2819.us',['Avulso'],['.us']),'.us');assert.equal(tag('z2819.us',['Avulso'],['.sp']),'avulso');assert.equal(tag('z2819.us',['Avulso'],[]),'avulso');
+ // Escritos sem ponto, para não parecer tag de código; e só a condição (o que os filtros usam).
+ assert.deepEqual([condicao(['Avulso']),condicao(['Avulso','Salvado']),condicao(['Novo']),condicao([]),condicao(null)],['avulso','salvado','','','']);
+});
+
+test('Tag de envio pela Condição: the list cell shows "avulso" / "salvado" for a code without tag, the real tag when the code has one, "—" for Novo or no condition',async()=>{
+ const e=await tagCondPage(),d=e.document;
+ assert.deepEqual(e.heads(),['','Descrição','Cor','Código','Custo','Estoque'],'a coluna continua desligada no padrão');
+ e.column('tag',true);
+ assert.deepEqual(e.heads(),['','Descrição','Cor','Código','Tag de envio','Custo','Estoque']);
+ assert.deepEqual(e.tags(),tagCasos.map(c=>[c[0],c[3]]));
+ assert.equal(e.text('z2823','tag'),'avulso','z sem tag + Avulso');
+ assert.equal(e.text('z2817.mala','tag'),'salvado','z sem tag + Avulso e Salvado');
+ assert.equal(e.text('z2819.sa','tag'),'.sa','z2819.sa + Avulso: a tag do código');
+ assert.equal(e.text('z2900','tag'),'—','produto Novo sem tag');assert.equal(e.text('z2901','tag'),'—','sem condição');
+ assert.equal(e.text('z2902','tag'),'—','o DaVinci não respondeu por ele');
+ // Só o texto, centralizado como o Código, com a dica (o "—" não leva dica); sem ponto.
+ for(const sku of ['z2823','z2817.mala','zABS-01']){
+  const cell=e.cell(sku,'tag');
+  assert.ok(cell.classList.contains('p2-num'));assert.equal(cell.querySelector('*'),null);assert.equal(cell.title,cell.textContent);assert.doesNotMatch(cell.textContent,/\./);
+ }
+ assert.equal(e.cell('z2900','tag').hasAttribute('title'),false);
+ // O código não muda, e a coluna Condição continua com o texto dela.
+ assert.equal(e.text('z2823','code'),'z2823');assert.equal(e.text('z2817.mala','code'),'z2817.mala');
+ e.column('condicao',true);
+ assert.deepEqual(['z2823','z2817.mala','z2819.sa','z2900'].map(s=>e.text(s,'condicao')),['Avulso','Avulso, Salvado','Avulso','Novo']);
+});
+
+test('Tag de envio pela Condição: until the DaVinci answers, the cell shows what it showed (the real tag or "—") and then updates; Atualizar keeps it while it reads again',async()=>{
+ const espera=[];
+ const e=await tagCondPage({lista:(body,resposta)=>new Promise(ok=>espera.push(()=>ok(resposta(body)))),beforeOpen:tagColunaLigada}),d=e.document;
+ assert.equal(espera.length,1,'a lista pediu as condições e a resposta ainda não chegou');
+ assert.deepEqual(e.tags(),tagAntes(tagCasos),'primeira etapa: como antes');
+ assert.deepEqual(menuLabels(d,'tag'),[...tagOficiais,'Sem tag']);
+ assert.deepEqual(e.values('tag'),[['—',true],['.ci',true],['.sa',true],['.sp',true]]);
+ espera.shift()();await tick(8);
+ assert.deepEqual(e.tags(),tagCasos.map(c=>[c[0],c[3]]),'a resposta chegou: a lista se acerta sozinha');
+ assert.deepEqual(e.values('tag'),[['—',true],['.ci',true],['.sa',true],['.sp',true],['avulso',true],['salvado',true]]);
+ assert.deepEqual(menuLabels(d,'tag'),[...tagOficiais,'avulso','salvado','Sem tag']);
+ // Atualizar: enquanto relê, fica o que já estava na tela; a resposta nova troca só o que mudou.
+ e.condicoes.z2823=['Avulso','Salvado'];e.condicoes.z2900=['Avulso'];
+ d.querySelector('#catalog-search [data-products-refresh]').click();await tick(10);
+ assert.equal(espera.length,1,'releu');
+ assert.deepEqual(e.tags(),tagCasos.map(c=>[c[0],c[3]]),'lendo de novo: nada pisca');
+ espera.shift()();await tick(8);
+ assert.equal(e.text('z2823','tag'),'salvado');assert.equal(e.text('z2900','tag'),'avulso');assert.equal(e.text('z2819.sa','tag'),'.sa');
+ // Sem o DaVinci (fora do ar ou sem permissão): a tag do código ou "—", e nenhuma opção a mais.
+ for(const status of [403,503]){
+  const off=await tagCondPage({lista:()=>({status,body:{}}),beforeOpen:tagColunaLigada});
+  assert.deepEqual(off.tags(),tagAntes(tagCasos),String(status));
+  assert.deepEqual(menuLabels(off.document,'tag'),[...tagOficiais,'Sem tag']);
+  assert.deepEqual(off.values('tag'),[['—',true],['.ci',true],['.sa',true],['.sp',true]]);
+ }
+});
+
+test('Tag de envio pela Condição: Filtrar in the Layout offers "avulso" and "salvado" when there are such products, and "salvado" brings only the salvados',async()=>{
+ const e=await tagCondPage(),d=e.document,todos=tagCasos.map(c=>c[0]);
+ assert.deepEqual(e.values('tag'),[['—',true],['.ci',true],['.sa',true],['.sp',true],['avulso',true],['salvado',true]],'o que a coluna mostra, em ordem alfabética');
+ e.only('tag',['salvado']);
+ assert.deepEqual(listed(d),['z2817.mala','zABS-01'],'só os salvados (o z2820.sp tem Salvado, mas a tag dele é .sp)');
+ assert.equal(e.pager(),'1–2 de 2');assert.equal(e.link('tag').textContent,'Filtro ligado');assert.ok(d.querySelector('[data-bar-menu=layout]').classList.contains('is-filtered'));
+ assert.equal(e.heads().includes('Tag de envio'),false,'filtra com a coluna desligada');
+ e.only('tag',['avulso']);assert.deepEqual(listed(d),['z2823']);
+ e.only('tag',['avulso','salvado']);assert.deepEqual(listed(d),['z2823','z2817.mala','zABS-01']);
+ e.only('tag',['—']);assert.deepEqual(listed(d),['z2900','z2901','z2902'],'o "—" ficou só com quem não tem tag nem condição Avulso / Salvado');
+ e.only('tag',['.sa','.sp']);assert.deepEqual(listed(d),['z2819.sa','z2820.sp']);
+ // Desmarcar só o "avulso": o z2823 sai e o resto fica; com a Condição do Layout, somam.
+ e.all('tag');e.change(e.filter('tag').querySelector('[data-layout-value=tag][value="avulso"]'),false);
+ assert.deepEqual(listed(d),todos.filter(s=>s!=='z2823'));
+ e.all('tag');e.only('condicao',['Avulso']);e.only('tag',['salvado']);assert.deepEqual(listed(d),['z2817.mala']);
+ e.all('tag');e.all('condicao');assert.deepEqual(listed(d),todos);assert.equal(e.link('tag').textContent,'Filtrar');
+ // Só aparecem quando há produto assim: com um avulso e nenhum salvado, só "avulso".
+ const so=await tagCondPage({casos:[tagCasos[0],tagCasos[8]]});
+ assert.deepEqual(so.values('tag'),[['.ci',true],['avulso',true]]);
+ const nenhum=await tagCondPage({casos:tagCasos.slice(3)});
+ assert.deepEqual(nenhum.values('tag'),[['—',true],['.ci',true],['.sa',true],['.sp',true]],'sem avulso nem salvado sem tag: as opções de sempre');
+});
+
+test('Tag de envio pela Condição: the Tags filter of the bar gains "avulso" and "salvado" only when there are such products; "Sem tag" keeps the rest',async()=>{
+ const e=await tagCondPage(),d=e.document,dom=e.dom;
+ assert.deepEqual(menuLabels(d,'tag'),[...tagOficiais,'avulso','salvado','Sem tag'],'as tags oficiais, as duas a mais e o Sem tag por último');
+ assert.ok([...openMenu(d,'tag').querySelectorAll('input[type=checkbox]')].every(i=>i.checked),'tudo marcado: a lista inteira');
+ assert.deepEqual(listed(d),tagCasos.map(c=>c[0]));assert.equal(barButton(d,'tag').textContent.trim(),'Tags');
+ for(const [labels,expected] of [
+  [['salvado'],['z2817.mala','zABS-01']],
+  [['avulso'],['z2823']],
+  [['Sem tag'],['z2900','z2901','z2902']],
+  [['.sa'],['z2819.sa']],
+  [['.sp','salvado'],['z2817.mala','zABS-01','z2820.sp']],
+ ]){
+  onlyThese(dom,d,'tag',labels);
+  assert.deepEqual(listed(d),expected,labels.join(' + '));
+  assert.equal(barButton(d,'tag').textContent.trim(),`Tags (${labels.length})`);assert.equal(railCount(d),String(expected.length));
+  allOf(d,'tag');
+ }
+ // Limpar = nada passa; com a busca e com o Layout, somam.
+ openMenu(d,'tag').querySelector('[data-catalog-none="tag"]').click();assert.deepEqual(listed(d),[]);assert.equal(barButton(d,'tag').textContent.trim(),'Tags (0)');
+ onlyThese(dom,d,'tag',['salvado']);searchFor(dom,d,'mala');assert.deepEqual(listed(d),['z2817.mala','zABS-01']);
+ searchFor(dom,d,'avulso');assert.deepEqual(listed(d),['z2817.mala'],'a busca pela condição Avulso, dentro dos salvados');
+ searchFor(dom,d,'');allOf(d,'tag');
+ assert.ok(!d.querySelector('[data-bar-menu=layout]').classList.contains('is-filtered'),'o Tags da barra não acende o Layout');
+ // Um avulso e nenhum salvado na lista: "avulso" entra, "salvado" não.
+ const so=await tagCondPage({casos:[tagCasos[0],tagCasos[8]]});
+ assert.deepEqual(menuLabels(so.document,'tag'),[...tagOficiais,'avulso','Sem tag']);
+ onlyThese(so.dom,so.document,'tag',['Sem tag']);assert.deepEqual(listed(so.document),[],'o avulso saiu do Sem tag');
+ // Ninguém avulso ou salvado sem tag: o filtro de sempre (a lista oficial + Sem tag).
+ const nenhum=await tagCondPage({casos:tagCasos.slice(3)});
+ assert.deepEqual(menuLabels(nenhum.document,'tag'),[...tagOficiais,'Sem tag']);
+ onlyThese(nenhum.dom,nenhum.document,'tag',['Sem tag']);assert.deepEqual(listed(nenhum.document),['z2900','z2901','z2902']);
+});
+
+test('Tag de envio pela Condição: the Excel has "salvado" / "avulso" in the Tag column, and its Tag choice offers them too',async()=>{
+ // O `only` do excelPage é o do menu Excel; o do Layout (listPage) fica guardado antes.
+ const page=await tagCondPage(),filtrarLayout=page.only,e=await excelPage(page);
+ let file=await e.download();
+ assert.deepEqual(file.rows[0],['Código','Descrição','Cor','Condição','Categoria','Tag','Situação','Preço','Estoque','Nome no Bling']);
+ // A coluna Tag do arquivo: como a da lista, com a célula vazia no lugar do "—" (como sempre foi).
+ assert.deepEqual(file.rows.slice(1).map(r=>[r[0],r[5]]),tagCasos.map(c=>[c[0],c[3]==='—'?null:c[3]]));
+ assert.deepEqual(file.rows.find(r=>r[0]==='z2817.mala'),['z2817.mala','Mala Lisa M2 tamanho 20 - Cinza',null,'Avulso, Salvado',null,'salvado','Ativo',1,5,'Mala Lisa M2 tamanho 20 - Cinza AVULSO SALVADO']);
+ assert.deepEqual(file.rows.find(r=>r[0]==='z2819.sa').slice(3,6),['Avulso',null,'.sa']);
+ // "Ou escolha o que baixar": a coluna Tag com as mesmas opções do filtro Tags da barra.
+ assert.deepEqual([...e.openExcel().querySelectorAll('[data-excel-column=tag] label')].map(l=>l.textContent.trim()),[...tagOficiais,'avulso','salvado','Sem tag']);
+ e.only('tag',['salvado']);file=await e.download();
+ assert.deepEqual(file.rows.slice(1).map(r=>[r[0],r[5]]),[['z2817.mala','salvado'],['zABS-01','salvado']]);
+ e.only('tag',['avulso','Sem tag']);file=await e.download();
+ assert.deepEqual(file.rows.slice(1).map(r=>[r[0],r[5]]),[['z2823','avulso'],['z2900',null],['z2901',null],['z2902',null]]);
+ // Não depende da tela: com a coluna ligada e filtrada, o arquivo é o mesmo.
+ const inteiro=(await e.download()).rows;
+ e.column('tag',true);filtrarLayout('tag',['.ci']);assert.deepEqual(listed(e.document),['dg115.ci']);
+ assert.deepEqual((await e.download()).rows,inteiro);
+});
+
+test('Tag de envio pela Condição: "Alterar em massa › Tag" and the Tag de envio box of the cadastro keep only the real tags, and nothing is written',async()=>{
+ const e=await tagCondPage({beforeOpen:tagColunaLigada}),d=e.document;
+ assert.equal(e.text('z2823','tag'),'avulso');assert.equal(e.text('z2817.mala','tag'),'salvado');
+ // Alterar em massa › Tag: é troca de CÓDIGO — só a lista oficial, com ou sem itens marcados.
+ const abrir=()=>{if(!d.querySelector('[data-bar-menu-box=config]'))d.querySelector('[data-bar-menu=config]').click();return d.querySelector('[data-bar-menu-box=config]');};
+ const opcoes=()=>[...abrir().querySelectorAll('[data-bulk-field="tag.value"] option')].map(o=>[o.value,o.textContent]);
+ assert.deepEqual(opcoes(),tagOficiais.map(t=>[t,t]));
+ d.body.click();e.pick('z2823');e.pick('z2817.mala');
+ assert.deepEqual(opcoes(),tagOficiais.map(t=>[t,t]));assert.equal(abrir().querySelector('[data-bulk-field="tag.value"]').value,'.cd');
+ assert.doesNotMatch(abrir().textContent,/avulso|salvado/i);
+ d.body.click();
+ // O cadastro do z2823: Condição Avulso e a caixa Tag de envio com "—", como antes.
+ d.querySelector('[data-edit-product="z2823"]').click();await tick(10);
+ const caixa=campo=>d.querySelector(`#product-edit-form [data-campo=${campo}] [data-p2-menu]`);
+ assert.equal(caixa('condicao').textContent,'Avulso');assert.equal(caixa('tag_envio').textContent,'—');
+ d.getElementById('product-edit-cancel').click();await tick(8);
+ assert.equal(e.text('z2823','tag'),'avulso','de volta à lista, igual');
+ // Nada gravado: nenhum comando ao ERP e, no DaVinci, só leituras (a lista é um POST de leitura).
+ assert.equal(e.requests.length,0);
+ assert.deepEqual(e.calls.filter(c=>c.method!=='GET'&&c.path!=='/api/produto-regras/lista').map(c=>[c.method,c.path]),[]);
 });
 
 test('M-42: the stock number opens the product stock on the right, without leaving the list, and says nothing of Bling',async()=>{
@@ -5393,7 +5887,7 @@ test('M-28: Produtos 2 (embed) marks the screen from the first paint; Pedidos 2 
   // Antes do primeiro desenho (sem o state ainda), para a faixa não piscar.
   const dom=new JSDOM(fs.readFileSync(path.join(assets,'index.html'),'utf8'),{url:'http://127.0.0.1:8765/erp?embed=1#products',runScripts:'outside-only'});activeDOMs.add(dom);
   dom.window.fetch=()=>new Promise(()=>{});
-  dom.window.eval(['consulta.js','chrome.js','operations.js','fulfillment.js','catalog.js','integrations.js','contacts.js','returns.js','deposits.js','sellers.js','inventory.js','product-characteristics.js','product-details.js','product-list.js','listings-tab.js','produto-anuncio.js','xlsx.js','product-stock.js','price-lists.js','categories.js','production.js','payment-methods.js','cash-register.js','pos.js','proposals.js','sales-form.js','access.js','inbound.js','tax-guides.js','companies.js','store-sales.js','pedidos2.js','pedidos2-paineis.js','app.js','navigation.js'].filter(f=>fs.existsSync(path.join(assets,f))).map(f=>fs.readFileSync(path.join(assets,f),'utf8')).join('\n'));
+  dom.window.eval(['consulta.js','chrome.js','operations.js','fulfillment.js','catalog.js','integrations.js','contacts.js','returns.js','deposits.js','sellers.js','inventory.js','product-characteristics.js','product-details.js','product-title.js','product-list.js','listings-tab.js','produto-anuncio.js','xlsx.js','product-stock.js','price-lists.js','categories.js','production.js','payment-methods.js','cash-register.js','pos.js','proposals.js','sales-form.js','access.js','inbound.js','tax-guides.js','companies.js','store-sales.js','pedidos2.js','pedidos2-paineis.js','app.js','navigation.js'].filter(f=>fs.existsSync(path.join(assets,f))).map(f=>fs.readFileSync(path.join(assets,f),'utf8')).join('\n'));
   assert.equal(dom.window.document.body.dataset.screen,'products');
   const {document:d}=await setup({consulta},'http://127.0.0.1:8765/erp?embed=1#products');
   assert.equal(d.body.dataset.screen,'products');assert.ok(d.body.classList.contains('embedded'));

@@ -15,6 +15,12 @@
 // lstLayoutMenu, lstPager, os cliques data-lst-… e atualizarBotao/atualizarFaixa/atualizarAoTerminar),
 // com o estado desta aba em pxaTab. A aba só lê; o único pedido que muda alguma coisa é o do Atualizar
 // (o mesmo da aba Anúncios).
+// Título limpo (30/11/2026; product-title.js): o "Nome do produto" da linha aparece sem a cor e sem
+// AVULSO/SALVADO quando a Cor e a Condição que a própria linha MOSTRA já guardam isso — a cor só sai
+// com a coluna Cor à vista no Layout e AVULSO/SALVADO só com a coluna Condição à vista (aqui não há
+// selo); o nome inteiro (o do Bling) fica na dica da célula. A busca e a ordem continuam pelo nome
+// inteiro, e o Excel desta aba leva o nome inteiro (a Cor e a Condição só vão nele se estiverem à vista
+// no Layout).
 
 const PXA_PAGE=100,PXA_NOME_WIDTH=260,PXA_COLUMNS_KEY='erp.produtos2.produto_anuncio.colunas';
 // As plataformas da tabela de Lojas, A–Z, sem Presencial (M-164 item 3; as mesmas 10 do ERP).
@@ -98,10 +104,10 @@ function pxaRows(){
  pxaDerivedFrom=from;
  const members=pxaMembers();
  pxaDerived=(pxaData?.rows||[]).map(r=>{
-  const p=members.get(r.base)||null,c=p?p2CellsOf(p):null,condicoes=c?.condicoes||[];
+  const p=members.get(r.base)||null,c=p?p2CellsOf(p):null,condicoes=c?.condicoes||[],cor=String(c?.cor||'').trim();
   const lotes=Array.isArray(r.lotes)?r.lotes.map(String):[];
   return {...r,lotes,contas:r.contas&&typeof r.contas==='object'?r.contas:{},
-   cor:String(c?.cor||'').trim(),categoria:String(r.categoria??'').trim(),categoria_venda:c&&c.sale_category!=='—'?String(c.sale_category||'').trim():'',
+   cor,categoria:String(r.categoria??'').trim(),categoria_venda:c&&c.sale_category!=='—'?String(c.sale_category||'').trim():'',
    condicoes,condicao:condicoes.join(', '),busca:pxaNorm([r.base,...lotes,r.nome].join(' '))};
  });
  return pxaDerived;
@@ -191,9 +197,17 @@ function pxaCell(col,r,byPlatform){
  if(!lines.length)return `<td>${ANU_DASH}</td>`;
  return `<td class="pxa-plat">${lines.map(({a,c})=>{const n=anuNum(c.numero);return `<div class="pxa-conta" data-pxa-conta="${esc(a.integration_id)}" title="${esc(pxaAccountTip(a,c))}"><span class="pxa-conta-nome">${esc(String(a.conta).trim())}</span><span class="pxa-conta-n">${n===null?ANU_DASH:qty(n)}</span></div>`;}).join('')}</td>`;
 }
+// O Nome do produto: o título limpo pelo que a linha mostra; na dica, o nome inteiro (o do Bling), como
+// sempre foi. comCor / comCondicao = a coluna está à vista no Layout: desligada, a cor (ou AVULSO/
+// SALVADO) não apareceria em mais nenhum lugar da linha, então fica no nome.
+function pxaNameCell(r,comCor,comCondicao){
+ const nome=String(r.nome??'').trim(),titulo=tituloLimpo(nome,comCor?r.cor:'',comCondicao?r.condicoes:[]).texto;
+ return `<td class="lst-name pxa-nome"${anuTip(nome)}>${titulo?esc(titulo):ANU_DASH}</td>`;
+}
 function pxaTable(rows,cols,byPlatform){
+ const comCor=cols.some(c=>c.key==='cor'),comCondicao=cols.some(c=>c.key==='condicao');
  const head=`<th class="lst-name pxa-nome" data-column="nome">Nome do produto</th>${cols.map(c=>`<th data-column="${c.key}">${esc(c.label)}</th>`).join('')}`;
- const body=rows.map(r=>`<tr data-pxa-row="${esc(r.base)}">${anuText(r.nome,'lst-name pxa-nome')}${cols.map(c=>pxaCell(c,r,byPlatform)).join('')}</tr>`).join('')
+ const body=rows.map(r=>`<tr data-pxa-row="${esc(r.base)}">${pxaNameCell(r,comCor,comCondicao)}${cols.map(c=>pxaCell(c,r,byPlatform)).join('')}</tr>`).join('')
   ||empty(cols.length+1,pxaLoading||!pxaData&&!pxaError?'Carregando os produtos…':'Nenhum produto nesta seleção.');
  return `<div class="p2-frame p2-list-frame lst-frame" data-lst-frame><table class="p2-grid lst-grid pxa-grid"><colgroup><col class="pxa-col-nome">${cols.map(c=>`<col class="pxa-col-${c.plataforma?'plat':c.key}">`).join('')}</colgroup><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
 }

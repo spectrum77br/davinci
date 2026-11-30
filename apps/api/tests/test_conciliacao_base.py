@@ -3859,6 +3859,9 @@ async def test_resumo_quadro_cobrancas_da_plataforma_sem_pedido(
         "anteriores_entrou": 500.0,
         "anteriores_saiu": 200.0,
         "anteriores_linhas": 2,
+        # 19/11 (tarefa 14): a linha informativa do rateio de despesa (fora do total)
+        "rateado": 0.0,
+        "rateado_linhas": 0,
     }
     assert corpo["lojas"][0]["cobrancas"] == esperado
     assert corpo["por_plataforma"]["ml"]["cobrancas"] == esperado
@@ -3884,6 +3887,10 @@ async def test_resumo_quadro_cobrancas_da_plataforma_sem_pedido(
         "liberados_reembolso": 0.0,
         "liberados_frete_pago": 0.0,
         "liberados_sobrou": 110.65,
+        # 19/11 (tarefa 14): o rateio de despesa dos liberados e o dos cancelados, à parte
+        "liberados_rateio": 0.0,
+        "cancelados_rateio": 0.0,
+        "cancelados_rateio_pedidos": 0,
     }
     assert (
         corpo["empresa"]["resultado_mes"] == rm

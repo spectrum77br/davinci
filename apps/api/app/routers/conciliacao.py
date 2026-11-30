@@ -780,6 +780,8 @@ _CAMPOS_PEDIDO = (
     "custo_zerado_motivo",
     "reembolso",
     "imposto",
+    # 19/11 (tarefa 14): a parte do pedido nos rateios de despesa ativos
+    "rateio",
     "sobrou",
     "margem",
     "dif_bling_venda",
@@ -1359,6 +1361,9 @@ async def listar_pedidos(
                 # custo de TODOS (6,27% na empresa, número sem sentido) — o custo que
                 # entra na margem é só o dos pedidos que já têm "sobrou"
                 func.sum(sa_case((ped.sobrou.isnot(None), ped.custo), else_=0)),
+                # 19/11 (tarefa 14): rateio de despesa — o total e quantos pedidos têm
+                func.sum(ped.rateio),
+                func.count(ped.rateio),
             ).where(*conds)
         )
     ).one()
@@ -1399,6 +1404,8 @@ async def listar_pedidos(
             if custo_liberados > 0
             else None,
             "liberados": somas[10],
+            "rateio": _num(somas[12] or 0),
+            "com_rateio": somas[13],
             "por_situacao": por_situacao,
             "por_etapa": por_etapa,
         },
@@ -1574,6 +1581,8 @@ async def raio_x(
         ],
         "frete_pago": await _fretes_pagos_do_pedido(session, p),
         "troca": await _troca_do_pedido(session, p),
+        # 19/11 (tarefa 14): os rateios de despesa que deram parte a este pedido
+        "rateios": await _rateios_do_pedido(session, p),
     }
 
 
@@ -2452,6 +2461,12 @@ async def marcar_pedido(
     user: Annotated[User, Depends(_PERM_PAINEL_EDIT)],
 ) -> dict[str, Any]:
     alvo = await _loja_ou_404(session, body.loja, escrita=True)
+    if body.zerar_custo is not None:
+        # 19/11 (tarefa 14, revisão): zerar/devolver o custo grava o Sobrou com a parte do
+        # rateio — fica em fila com ratear/desfazer/rodada e lê o pedido DEPOIS da trava
+        # (senão um desfazer no meio deixava o Sobrou com a parte que já não existe; no
+        # pedido que saiu da loja, para sempre). Observação/conferido não esperam.
+        await _travar_loja(session, alvo.integration_id)
     p = await _pedido_ou_404(session, alvo, pedido)
     agora = datetime.now(UTC)
     quem = (getattr(user, "name", None) or user.email or "?")[:120]
@@ -2565,6 +2580,9 @@ async def _zerar_custo(
         p.venda_frete_pago,
         cancelado=p.situacao == "cancelado",
         imposto=p.imposto,
+        # 19/11 (tarefa 14): a parte nos rateios de despesa (sem ela o Sobrou ficava
+        # errado até a próxima rodada)
+        rateio=p.rateio,
     )
 
 
@@ -2600,6 +2618,7 @@ _COLUNAS_XLSX = [
     ("Custo zerado à mão (motivo)", "custo_zerado_motivo"),
     ("Reembolso", "reembolso"),
     ("ICMS DIFAL (Shopee)", "imposto"),
+    ("Rateio", "rateio"),
     ("Sobrou", "sobrou"),
     ("Margem", "margem"),
     ("Situação", "situacao_label"),
@@ -2708,6 +2727,12 @@ from app.services.conciliacao_calculo import (  # noqa: E402
 )
 from app.services.conciliacao_extrato import TIPOS_RESERVA as TIPOS_RESERVA_SET  # noqa: E402
 from app.services.conciliacao_extrato import bling_store_ids_da_loja  # noqa: E402
+from app.services.conciliacao_rateio import (  # noqa: E402
+    RATEADO,
+    ROTULO_RATEADO,
+    contar_orfaos,
+    origens_ativas,
+)
 
 CLASSIFICACOES = (
     "saque",
@@ -3294,6 +3319,11 @@ async def extrato_do_dia(
         ).scalars()
     }
     reserva_aberta = await _reservas_abertas(session, alvo, movs)
+    # 19/11 (tarefa 14): a linha rateada mostra a caixa do rateio (entre quantos, quem,
+    # quando) no lugar de Vincular/Classificar
+    rateio_da_linha = await _rateio_das_linhas(
+        session, [m.id for m in movs if m.classificacao == RATEADO]
+    )
     linhas: list[dict[str, Any]] = []
     contagem: dict[str, int] = {
         "automatico": 0,
@@ -3337,9 +3367,11 @@ async def extrato_do_dia(
                 "status": st,
                 "vinculado_por": m.vinculado_por,
                 "vinculado_em": m.vinculado_em.isoformat() if m.vinculado_em else None,
-                "classificacao_label": CLASSIFICACAO_LABELS.get(
-                    m.classificacao or "", m.classificacao
-                ),
+                # "rateado" fica fora dos botões (CLASSIFICACAO_LABELS): rótulo à parte
+                "classificacao_label": ROTULO_RATEADO
+                if m.classificacao == RATEADO
+                else CLASSIFICACAO_LABELS.get(m.classificacao or "", m.classificacao),
+                "rateio": rateio_da_linha.get(m.id),
                 "pedido_situacao": ped.situacao if ped else None,
                 "pedido_situacao_label": rotulo_situacao(ped) if ped else None,
                 "pedido_etapa": ped.etapa if ped else None,
@@ -3572,6 +3604,10 @@ async def marcar_movimento(
         raise HTTPException(
             status.HTTP_404_NOT_FOUND, detail={"code": "movimento_nao_encontrado"}
         ) from exc
+    # 19/11 (tarefa 14): linha rateada entre pedidos não se classifica nem se vincula por
+    # cima — a despesa contaria duas vezes (nas partes e no destino novo)
+    if await origens_ativas(session, [m.id]):
+        raise HTTPException(status.HTTP_409_CONFLICT, detail=_ERRO_LINHA_RATEADA)
     agora = datetime.now(UTC)
     quem = (getattr(user, "name", None) or user.email or "?")[:120]
     # Dia fechado não se mexe: reabre primeiro (15/10, Vinicius).
@@ -3929,6 +3965,7 @@ async def _somas_pedidos(
                 # 19/10 (revisão): custo só dos pedidos que já têm "sobrou" — a margem
                 # dividia o sobrou dos liberados pelo custo de todos (6,27% na empresa)
                 func.sum(sa_case((ped.sobrou.isnot(None), ped.custo), else_=0)),
+                func.sum(ped.rateio),
             ).where(*conds)
         )
     ).one()
@@ -3960,6 +3997,7 @@ async def _somas_pedidos(
         "custo": _num(custo),
         "custo_liberados": _num(custo_liberados),
         "reembolso": _num(s[10] or 0),
+        "rateio": _num(s[15] or 0),
         "sobrou": _num(sobrou),
         "margem": _num((sobrou / custo_liberados).quantize(Decimal("0.0001")))
         if custo_liberados > 0
@@ -4191,7 +4229,9 @@ def _soma_dict(destino: dict[str, Any], origem: dict[str, Any]) -> None:
             destino[k] = (destino.get(k) or 0) + v
 
 
-_CLASSIFICACOES_QUE_NAO_SAO_COBRANCA = ("saque", "reserva", "venda_desfeita")
+# 19/11 (tarefa 14): "rateado" saiu pros pedidos (o Sobrou já desconta) — sem isto o Ads
+# da Amazon (tipo publicidade) caía em penalidades e contava duas vezes
+_CLASSIFICACOES_QUE_NAO_SAO_COBRANCA = ("saque", "reserva", "venda_desfeita", "rateado")
 _TIPOS_SEM_PEDIDO_QUE_SAO_COBRANCA = (
     "ajuste_shopee",
     "compensacao_shopee",
@@ -4320,9 +4360,11 @@ async def _resultado_mes(
     """Bloco "Resultado do mês" (maquete aprovada em 19/10; a tela ainda não libera):
     (1) o que entrou de pedidos do mês pela data do movimento (fora reservas, saques e
     o preso da Amazon) e os saques; (2) os pedidos vendidos desde o início que liberaram
-    no mês (pela data da liberação): recebido − custo − reembolso − frete pago fora =
-    sobrou. Cobranças sem pedido e "anteriores ao início" vêm de `_cobrancas_da_plataforma`."""
-    from sqlalchemy import or_
+    no mês (pela data da liberação): recebido − custo − reembolso − frete pago fora −
+    rateio de despesa = sobrou (19/11: a parte no rateio dos cancelados — e de todo pedido
+    que terminou sem liberar, fora aguardando/vencido — vem à parte). Cobranças sem pedido e
+    "anteriores ao início" vêm de `_cobrancas_da_plataforma`."""
+    from sqlalchemy import and_, or_
 
     mov = ConciliacaoMovimento
     ped = ConciliacaoPedido
@@ -4368,11 +4410,37 @@ async def _resultado_mes(
                 func.sum(ped.reembolso),
                 func.sum(ped.venda_frete_pago),
                 func.sum(ped.sobrou),
+                func.sum(ped.rateio),
             ).where(
                 ped.integration_id == loja.integration_id,
                 ped.liberado_em >= ini_dt,
                 ped.liberado_em < fim_dt,
                 ped.situacao != "cancelado",
+            )
+        )
+    ).one()
+    # 19/11 (tarefa 14): o cancelado fica fora da conta acima, mas a parte dele num rateio
+    # de despesa continua nele (a despesa existiu): soma à parte, pela liberação ou, sem
+    # ela, pela data da venda — senão a parte sumia do mês. O mesmo para TODO pedido que
+    # terminou SEM liberação e não espera mais dinheiro (saiu da loja, sem venda, "nada
+    # liberou e saiu/entrou X", compensação da TikTok…: ele nunca entra nos liberados).
+    # Só aguardando/vencido ainda esperam: a parte entra quando liberarem. O que já
+    # liberou está na conta acima (não conta duas vezes).
+    quando = func.coalesce(ped.liberado_em, ped.data_pedido)
+    cancelados = (
+        await session.execute(
+            select(func.count(), func.sum(ped.rateio)).where(
+                ped.integration_id == loja.integration_id,
+                or_(
+                    ped.situacao == "cancelado",
+                    and_(
+                        ped.liberado_em.is_(None),
+                        ped.situacao.notin_(("aguardando", "vencido")),
+                    ),
+                ),
+                ped.rateio.isnot(None),
+                quando >= ini_dt,
+                quando < fim_dt,
             )
         )
     ).one()
@@ -4385,6 +4453,10 @@ async def _resultado_mes(
         "liberados_reembolso": round(float(s[3] or 0), 2),
         "liberados_frete_pago": round(float(s[4] or 0), 2),
         "liberados_sobrou": round(float(s[5] or 0), 2),
+        # já descontado do "liberados_sobrou" (como o frete pago fora)
+        "liberados_rateio": round(float(s[6] or 0), 2),
+        "cancelados_rateio": round(float(cancelados[1] or 0), 2),
+        "cancelados_rateio_pedidos": int(cancelados[0] or 0),
     }
 
 
@@ -4400,8 +4472,16 @@ def _somar_cobrancas(rows: Iterable[Sequence[Any]]) -> dict[str, Any]:
         "anteriores_entrou": 0.0,
         "anteriores_saiu": 0.0,
         "anteriores_linhas": 0,
+        # 19/11 (tarefa 14): linha informativa "Rateado para pedidos" — NÃO soma no total
+        # (a despesa já sai do Sobrou dos pedidos); o dono continua vendo quanto gastou
+        "rateado": 0.0,
+        "rateado_linhas": 0,
     }
     for tipo, classificacao, com_pedido, n, c, d, pago_res in rows:
+        if classificacao == RATEADO and not com_pedido:
+            out["rateado"] += _saiu_da_cobranca(tipo, c, d, pago_res)
+            out["rateado_linhas"] += n
+            continue
         balde = _balde_cobranca(tipo, classificacao, com_pedido)
         if balde is None:
             continue
@@ -4760,6 +4840,9 @@ async def montar_resumo(session: AsyncSession, dia: date | None = None) -> dict[
     por_plataforma: dict[str, dict[str, Any]] = {}
     empresa: dict[str, Any] = {"lojas": 0}
     lojas = await lojas_ativas(session)
+    # 19/11 (tarefa 14): rateio de despesa cuja linha sumiu (ou deixou de ser "rateado")
+    # e o recálculo não conseguiu religar
+    orfaos_rateio = await contar_orfaos(session, [loja.integration_id for loja in lojas])
     for loja in lojas:
         plataforma = getattr(loja.platform, "value", str(loja.platform))
         saldo_ant = await _saldo_anterior(session, loja, dia)
@@ -4996,6 +5079,7 @@ async def montar_resumo(session: AsyncSession, dia: date | None = None) -> dict[
                 "erro": loja.ultimo_erro,
             },
             "mes": mes,
+            "rateio_orfao": orfaos_rateio.get(loja.integration_id, 0),
             "eventos_dia": eventos_dia,
             "obs_dia": obs_dia,
             "problemas_dia": problemas_dia,
@@ -5185,6 +5269,21 @@ async def montar_resumo(session: AsyncSession, dia: date | None = None) -> dict[
                     "detalhe": "recebeu zero ou menos: finalizar decidindo manter ou zerar o custo",
                     "acao": "pedidos",
                     "filtro": {"situacao": "bateu", "etapa": "pendencia"},
+                }
+            )
+        if orfaos_rateio.get(loja.integration_id):
+            n_orfaos = orfaos_rateio[loja.integration_id]
+            agir.append(
+                {
+                    "gravidade": "warn",
+                    "loja": loja.conta,
+                    "titulo": f"{loja.conta} · {n_orfaos} rateio(s) com linha de despesa sumida",
+                    "detalhe": (
+                        "a linha do extrato/fatura que foi rateada sumiu ou mudou: conferir o "
+                        "rateio e desfazer (ou refazer) se for o caso"
+                    ),
+                    "acao": "rateios",
+                    "rateio_orfao": n_orfaos,
                 }
             )
         if dia_status == "pronto":
@@ -7505,3 +7604,1110 @@ async def carga_inicial(
         so_sem_carga=bool(body.get("so_sem_carga", True)),
     )
     return {"lojas": len(plano), "plano": plano}
+
+
+# --- Rateio de despesa entre pedidos (tarefa 14, 19/11/2026) ------------------------
+# Aprovado pelo dono em 19/11 ("pode construir no localhost", lista de 14 pontos). A
+# despesa sem pedido (Product Ads do ML pela fatura, Ads da Amazon, ajustes) é dividida
+# entre pedidos da MESMA loja: a parte de cada um sai só do Sobrou e da margem, como o
+# ICMS DIFAL. Regras puras e robôs em `services/conciliacao_rateio.py`.
+#
+# Momento (decisão 7): ratear e desfazer valem em dia FECHADO sem reabrir — o rateio não
+# muda crédito, débito nem saldo do dia, só o destino de uma linha (carimbo na linha e no
+# cabeçalho). Exceção: o desfazer que devolve a linha SEM destino reabre o dia, como o
+# robô faz. (Precisa do OK do Vinicius antes de publicar.)
+
+from app.deps.auth import require_permission  # noqa: E402
+from app.models import (  # noqa: E402
+    ConciliacaoRateio,
+    ConciliacaoRateioOrigem,
+    ConciliacaoRateioParte,
+)
+from app.services import conciliacao_rateio as rat  # noqa: E402
+from app.services.conciliacao_dias import reabrir_dias  # noqa: E402
+
+# Só Conciliação em editar (a tela pede useCan conciliacao edit; o _PERM_PAINEL_EDIT
+# também aceita Margem em editar). Admin passa sempre.
+_PERM_RATEIO = require_permission("conciliacao", "edit")
+_MAX_LINHAS_RATEIO = 5000
+_MAX_PEDIDOS_RATEIO = 5000
+_ERRO_LINHA_RATEADA = {
+    "code": "linha_rateada",
+    "mensagem": "Esta linha está rateada entre pedidos: desfaça o rateio primeiro.",
+    "message": "Esta linha está rateada entre pedidos: desfaça o rateio primeiro.",
+}
+_TIPO_LABELS_FATURA = {"fatura_publicidade": "Product Ads (fatura do ML)"}
+
+
+def _rotulo_tipo(tipo: str | None) -> str | None:
+    if tipo is None:
+        return None
+    return TIPO_LABELS.get(tipo) or _TIPO_LABELS_FATURA.get(tipo, tipo)
+
+
+def _inicio_do_dia(d: date) -> datetime:
+    return datetime.combine(d, datetime.min.time(), tzinfo=_BRT)
+
+
+def _iso(v: Any) -> str | None:
+    return v.isoformat() if v is not None else None
+
+
+def _erro_rateio(e: rat.RateioInvalido) -> HTTPException:
+    return HTTPException(e.status, detail=e.detalhe())
+
+
+class ParteDigitada(BaseModel):
+    pedido_id: UUID
+    valor: str | float | int
+
+
+class RateioBody(BaseModel):
+    """O pedido de rateio (prévia e gravação): a loja, as linhas de despesa INTEIRAS, a
+    lista FINAL de pedidos (foto) e o critério; `partes` só no digitado."""
+
+    loja: str | None = Field(default=None, max_length=128)
+    movimento_ids: list[UUID] = Field(default_factory=list, max_length=_MAX_LINHAS_RATEIO)
+    pedido_ids: list[UUID] = Field(default_factory=list, max_length=_MAX_PEDIDOS_RATEIO)
+    criterio: str = Field(default=rat.CRITERIO_PADRAO, max_length=20)
+    partes: list[ParteDigitada] | None = Field(default=None, max_length=_MAX_PEDIDOS_RATEIO)
+
+
+class RateioCriar(RateioBody):
+    descricao: str | None = Field(default=None, max_length=200)
+    periodo_de: date | None = None
+    periodo_ate: date | None = None
+    filtro: dict[str, Any] | None = None
+
+
+class RateioDesfazer(BaseModel):
+    motivo: str | None = Field(default=None, max_length=2000)
+
+
+async def _loja_do_rateio(session: AsyncSession, loja: str | None) -> ConciliacaoLoja:
+    """`loja` = o integration_id (o contrato da tela nova) ou o nome da conta (como o
+    resto da Conciliação)."""
+    texto = (loja or "").strip()
+    if not texto:
+        raise HTTPException(422, detail={"code": "informe_a_loja", "mensagem": "informe a conta"})
+    try:
+        iid: UUID | None = UUID(texto)
+    except ValueError:
+        iid = None
+    lojas = await lojas_ativas(session)
+    achada = next(
+        (
+            x
+            for x in lojas
+            if (iid is not None and x.integration_id == iid)
+            or x.conta.strip().lower() == texto.lower()
+        ),
+        None,
+    )
+    if achada is None:
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND, detail={"code": "loja_nao_ligada", "conta": texto}
+        )
+    return achada
+
+
+async def _montar_rateio(
+    session: AsyncSession, loja: ConciliacaoLoja, body: RateioBody
+) -> tuple[
+    list[ConciliacaoMovimento],
+    list[ConciliacaoPedido],
+    list[tuple[rat.Alvo, Decimal]],
+    Decimal,
+]:
+    """Confere as linhas e os pedidos e calcula as partes (sem gravar). Recusa com
+    RateioInvalido (422; 409 na linha já rateada)."""
+    if body.criterio not in rat.CRITERIO_LABELS:
+        raise rat.RateioInvalido(
+            "criterio_invalido",
+            "critério inválido: use proporcional, iguais ou digitado",
+            criterios=list(rat.CRITERIO_LABELS),
+        )
+    # 1. As linhas de despesa: inteiras, da loja, sem pedido, débito, depois do início
+    if not body.movimento_ids:
+        raise rat.RateioInvalido("sem_linhas", "escolha ao menos uma linha de despesa")
+    vezes_linha = Counter(body.movimento_ids)
+    repetidas = sorted(str(i) for i, n in vezes_linha.items() if n > 1)
+    if repetidas:
+        raise rat.RateioInvalido(
+            "linha_repetida", "a mesma linha veio duas vezes", linhas=repetidas
+        )
+    movs_por_id = {
+        m.id: m
+        for m in (
+            await session.execute(
+                select(ConciliacaoMovimento)
+                .where(ConciliacaoMovimento.id.in_(set(body.movimento_ids)))
+                .execution_options(populate_existing=True)
+            )
+        ).scalars()
+    }
+    recusadas: list[dict[str, Any]] = []
+    for i in body.movimento_ids:
+        m = movs_por_id.get(i)
+        if m is None:
+            recusadas.append({"id": str(i), "motivo": "linha não encontrada"})
+        elif m.integration_id != loja.integration_id:
+            recusadas.append({"id": str(i), "motivo": "é de outra conta"})
+    if recusadas:
+        raise rat.RateioInvalido(
+            "linha_nao_rateavel", "há linha que não pode ser rateada", linhas=recusadas
+        )
+    movs = [movs_por_id[i] for i in body.movimento_ids]
+    ja_rateadas = await rat.origens_ativas(session, [m.id for m in movs])
+    if ja_rateadas:
+        raise rat.RateioInvalido(
+            "linha_rateada",
+            _ERRO_LINHA_RATEADA["mensagem"],
+            status=status.HTTP_409_CONFLICT,
+            linhas=[str(i) for i in ja_rateadas],
+            rateios=sorted({str(o.rateio_id) for o in ja_rateadas.values()}),
+        )
+    for m in movs:
+        motivo = rat.motivo_nao_rateavel(m, loja.inicio)
+        if motivo:
+            recusadas.append(
+                {
+                    "id": str(m.id),
+                    "motivo": motivo,
+                    "tipo": m.tipo,
+                    "descricao": m.descricao,
+                    "valor": _num(rat.valor_da_linha(m)),
+                }
+            )
+    if recusadas:
+        raise rat.RateioInvalido(
+            "linha_nao_rateavel", "há linha que não pode ser rateada", linhas=recusadas
+        )
+    total = sum((rat.valor_da_linha(m) for m in movs), rat.ZERO)
+    # 2. Os pedidos: a lista final (foto), da mesma loja, que podem receber parte
+    if not body.pedido_ids:
+        raise rat.RateioInvalido(
+            "sem_pedidos", "nenhum pedido no período — a despesa continua nas Cobranças"
+        )
+    peds_por_id = {
+        p.id: p
+        for p in (
+            await session.execute(
+                select(ConciliacaoPedido).where(ConciliacaoPedido.id.in_(set(body.pedido_ids)))
+            )
+        ).scalars()
+    }
+
+    def _numero(i: UUID) -> str:
+        p = peds_por_id.get(i)
+        return p.pedido_bling if p is not None else str(i)
+
+    repetidos = sorted(
+        {_numero(i) for i, n in Counter(body.pedido_ids).items() if n > 1},
+        key=rat.ordem_do_numero,
+    )
+    if repetidos:
+        raise rat.RateioInvalido(
+            "pedido_repetido", "o mesmo pedido veio duas vezes", pedidos=repetidos
+        )
+    fora = [
+        _numero(i)
+        for i in body.pedido_ids
+        if i not in peds_por_id or peds_por_id[i].integration_id != loja.integration_id
+    ]
+    if fora:
+        raise rat.RateioInvalido(
+            "pedido_nao_encontrado",
+            "pedido que não existe na Conciliação ou é de outra conta",
+            pedidos=fora,
+        )
+    pedidos = [peds_por_id[i] for i in body.pedido_ids]
+    sem_parte = [
+        {"pedido_bling": p.pedido_bling, "situacao": p.situacao, "motivo": motivo}
+        for p in pedidos
+        if (motivo := rat.motivo_do_pedido(p))
+    ]
+    if sem_parte:
+        raise rat.RateioInvalido(
+            "pedido_nao_pode_receber",
+            "pedido que deixou de ser venda (cancelado, devolvido, estornado ou bateu sem "
+            "sobrar dinheiro, saiu da conta ou sem venda lida) não recebe parte",
+            pedidos=[x["pedido_bling"] for x in sem_parte],
+            detalhes=sem_parte,
+        )
+    pedidos.sort(key=lambda p: rat.ordem_do_numero(p.pedido_bling))
+    alvos = [rat.Alvo(p.id, p.pedido_bling, p.bling_total) for p in pedidos]
+    digitadas: dict[Any, Any] | None = None
+    if body.criterio == "digitado" and body.partes:
+        digitadas = {}
+        for pt in body.partes:
+            if pt.pedido_id in digitadas:
+                raise rat.RateioInvalido(
+                    "parte_repetida",
+                    "o mesmo pedido veio duas vezes nas partes",
+                    pedidos=[_numero(pt.pedido_id)],
+                )
+            digitadas[pt.pedido_id] = pt.valor
+    partes = rat.calcular_partes(total, alvos, body.criterio, digitadas)
+    return movs, pedidos, partes, total
+
+
+def _parte_out(alvo: rat.Alvo, valor: Decimal) -> dict[str, Any]:
+    return {
+        "pedido_id": str(alvo.pedido_id),
+        "pedido_bling": alvo.pedido_bling,
+        "base": _num(alvo.base),
+        "valor": _num(valor),
+    }
+
+
+_ERRO_SEM_BLING = (
+    "a conta está sem loja do Bling ligada: o Sobrou dos pedidos não pode ser refeito agora"
+)
+
+
+async def _recalcular_no_rateio(session: AsyncSession, loja: ConciliacaoLoja) -> None:
+    """Ratear e desfazer só valem junto com o recálculo. Sem loja do Bling ligada a
+    rodada volta cedo sem mexer nos pedidos: a despesa sairia das Cobranças sem entrar em
+    pedido nenhum (ou, no desfazer, voltaria às Cobranças com a parte ainda descontada).
+    Desfaz tudo (a trava sai junto) e responde 409 (revisão de 19/11)."""
+    res = await recalcular_loja(session, loja)
+    if res.get("erro"):
+        await session.rollback()
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            detail={
+                "code": "sem_bling",
+                "mensagem": _ERRO_SEM_BLING,
+                "message": _ERRO_SEM_BLING,
+            },
+        )
+
+
+async def _acertar_fora_da_loja(
+    session: AsyncSession, loja: ConciliacaoLoja, numeros: set[str]
+) -> int:
+    """Pedido que saiu da loja não é recalculado pela rodada: a coluna rateio, o Sobrou e
+    a margem dele mudam aqui, na hora (molde do `_zerar_custo`)."""
+    if not numeros:
+        return 0
+    fora = (
+        (
+            await session.execute(
+                select(ConciliacaoPedido).where(
+                    ConciliacaoPedido.integration_id == loja.integration_id,
+                    ConciliacaoPedido.pedido_bling.in_(numeros),
+                    ConciliacaoPedido.situacao == "fora_da_loja",
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if not fora:
+        return 0
+    novos = await rat.rateio_por_pedido(
+        session, loja.integration_id, [p.pedido_bling for p in fora]
+    )
+    n = 0
+    for p in fora:
+        novo = novos.get(p.pedido_bling)
+        if (p.rateio or rat.ZERO) == (novo or rat.ZERO):
+            continue
+        p.sobrou, p.margem = rat.sobrou_com_rateio_novo(p.sobrou, p.custo, p.rateio, novo)
+        p.rateio = novo
+        n += 1
+    if n:
+        await session.flush()
+    return n
+
+
+def _pedido_desfeito(p: ConciliacaoPedido | None) -> bool:
+    """O pedido deixou de ser venda depois do rateio (cancelado, devolvido, saiu da loja):
+    a parte fica nele, mas a tela avisa e oferece "Refazer"."""
+    if p is None:
+        return True
+    # a mesma regra de quem não pode RECEBER parte (decisão 2): o rateio nunca nasce
+    # com o aviso
+    return rat.motivo_do_pedido(p) is not None
+
+
+async def _rateios_out(
+    session: AsyncSession, rateios: Sequence[ConciliacaoRateio]
+) -> list[dict[str, Any]]:
+    """O rateio completo: cabeçalho, linhas (com a marca de órfã), partes (com a situação
+    de AGORA do pedido) e os avisos."""
+    if not rateios:
+        return []
+    ids = [r.id for r in rateios]
+    origens, partes = await rat.partes_por_rateio(session, ids)
+    # As linhas e os pedidos vêm pelo JOIN com as origens/partes dos rateios: o nº de
+    # parâmetros fica nos ids dos rateios (≤ 500), nunca nos nºs das partes — uma lista
+    # de 32.767 nºs num IN derrubava o GET com 500 (revisão de 19/11)
+    movs = {
+        m.id: m
+        for m in (
+            await session.execute(
+                select(ConciliacaoMovimento)
+                .join(
+                    ConciliacaoRateioOrigem,
+                    ConciliacaoRateioOrigem.movimento_id == ConciliacaoMovimento.id,
+                )
+                .where(ConciliacaoRateioOrigem.rateio_id.in_(ids))
+            )
+        ).scalars()
+    }
+    lojas_ids = {r.integration_id for r in rateios}
+    pedidos = {
+        (p.integration_id, p.pedido_bling): p
+        for p in (
+            await session.execute(
+                select(ConciliacaoPedido)
+                .join(
+                    ConciliacaoRateioParte,
+                    sa_and(
+                        ConciliacaoRateioParte.integration_id == ConciliacaoPedido.integration_id,
+                        ConciliacaoRateioParte.pedido_bling == ConciliacaoPedido.pedido_bling,
+                    ),
+                )
+                .where(ConciliacaoRateioParte.rateio_id.in_(ids))
+            )
+        ).scalars()
+    }
+    contas = {
+        loja.integration_id: loja.conta
+        for loja in (
+            await session.execute(
+                select(ConciliacaoLoja).where(ConciliacaoLoja.integration_id.in_(lojas_ids))
+            )
+        ).scalars()
+    }
+    saida = []
+    for r in rateios:
+        ativo = r.desfeito_em is None
+        linhas = []
+        orfao = False
+        for o in origens.get(r.id, []):
+            mov = movs.get(o.movimento_id)
+            orfa = ativo and rat.origem_orfa(o, mov)
+            orfao = orfao or orfa
+            linhas.append(
+                {
+                    "id": str(o.id),
+                    "movimento_id": str(o.movimento_id) if o.movimento_id else None,
+                    "origem": o.origem,
+                    "id_externo": o.id_externo,
+                    "data": _iso(o.data),
+                    "tipo": o.tipo,
+                    "tipo_label": _rotulo_tipo(o.tipo),
+                    "descricao": o.descricao_linha,
+                    "valor": _num(o.valor),
+                    "classificacao_anterior": o.classificacao_anterior,
+                    "vinculado_por_anterior": o.vinculado_por_anterior,
+                    "ativa": o.ativa,
+                    "orfa": orfa,
+                }
+            )
+        lista_partes = []
+        cancelados: list[str] = []
+        for pt in partes.get(r.id, []):
+            ped = pedidos.get((pt.integration_id, pt.pedido_bling))
+            desfeito = _pedido_desfeito(ped)
+            if desfeito and pt.ativa:
+                cancelados.append(pt.pedido_bling)
+            lista_partes.append(
+                {
+                    "id": str(pt.id),
+                    "pedido_id": str(pt.pedido_id) if pt.pedido_id else None,
+                    "pedido_bling": pt.pedido_bling,
+                    "base": _num(pt.base),
+                    "valor": _num(pt.valor),
+                    "ativa": pt.ativa,
+                    "situacao": ped.situacao if ped else None,
+                    "situacao_label": rotulo_situacao(ped) if ped else None,
+                    "etapa": ped.etapa if ped else None,
+                    "sobrou": _num(ped.sobrou) if ped else None,
+                    "cancelado": desfeito,
+                }
+            )
+        tem_cancelado = ativo and bool(cancelados)
+        saida.append(
+            {
+                "id": str(r.id),
+                "integration_id": str(r.integration_id),
+                "loja": contas.get(r.integration_id),
+                "valor_total": _num(r.valor_total),
+                "criterio": r.criterio,
+                "criterio_label": rat.CRITERIO_LABELS.get(r.criterio, r.criterio),
+                "periodo_de": _iso(r.periodo_de),
+                "periodo_ate": _iso(r.periodo_ate),
+                "filtro": r.filtro,
+                "descricao": r.descricao,
+                "criado_por": r.criado_por,
+                "criado_em": _iso(r.criado_em),
+                "desfeito_por": r.desfeito_por,
+                "desfeito_em": _iso(r.desfeito_em),
+                "desfeito_motivo": r.desfeito_motivo,
+                "ativo": ativo,
+                "n_linhas": len(linhas),
+                "n_pedidos": len(lista_partes),
+                "origens": linhas,
+                "partes": lista_partes,
+                "tem_pedido_cancelado": tem_cancelado,
+                "orfao": orfao,
+                "avisos": {
+                    "tem_pedido_cancelado": tem_cancelado,
+                    "pedidos_cancelados": cancelados if ativo else [],
+                    "orfao": orfao,
+                },
+            }
+        )
+    return saida
+
+
+async def _rateio_ou_404(session: AsyncSession, rateio_id: UUID) -> ConciliacaoRateio:
+    r = (
+        await session.execute(
+            select(ConciliacaoRateio)
+            .where(ConciliacaoRateio.id == rateio_id)
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
+    if r is None:
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND,
+            detail={"code": "rateio_nao_encontrado", "mensagem": "rateio não encontrado"},
+        )
+    return r
+
+
+async def _rateios_do_pedido(session: AsyncSession, p: ConciliacaoPedido) -> list[dict[str, Any]]:
+    """Bloco "Rateios recebidos" do Raio-X: os rateios ATIVOS com parte neste pedido."""
+    rows = (
+        await session.execute(
+            select(ConciliacaoRateioParte, ConciliacaoRateio)
+            .join(ConciliacaoRateio, ConciliacaoRateio.id == ConciliacaoRateioParte.rateio_id)
+            .where(
+                ConciliacaoRateioParte.integration_id == p.integration_id,
+                ConciliacaoRateioParte.pedido_bling == p.pedido_bling,
+                ConciliacaoRateioParte.ativa.is_(True),
+            )
+            .order_by(ConciliacaoRateio.criado_em)
+        )
+    ).all()
+    if not rows:
+        return []
+    completos = {x["id"]: x for x in await _rateios_out(session, [r for _, r in rows])}
+    saida = []
+    for parte, r in rows:
+        x = completos[str(r.id)]
+        saida.append(
+            {
+                "rateio_id": x["id"],
+                "valor": _num(parte.valor),
+                "base": _num(parte.base),
+                "valor_total": x["valor_total"],
+                "criterio": x["criterio"],
+                "criterio_label": x["criterio_label"],
+                "descricao": x["descricao"],
+                "criado_por": x["criado_por"],
+                "criado_em": x["criado_em"],
+                "periodo_de": x["periodo_de"],
+                "periodo_ate": x["periodo_ate"],
+                "n_pedidos": x["n_pedidos"],
+                "n_linhas": x["n_linhas"],
+                "origens": [
+                    {
+                        "data": o["data"],
+                        "tipo": o["tipo"],
+                        "tipo_label": o["tipo_label"],
+                        "descricao": o["descricao"],
+                        "valor": o["valor"],
+                    }
+                    for o in x["origens"]
+                ],
+                "tem_pedido_cancelado": x["tem_pedido_cancelado"],
+                "pedidos_cancelados": x["avisos"]["pedidos_cancelados"],
+                # este pedido deixou de ser venda: a tela oferece "Refazer"
+                "este_cancelado": _pedido_desfeito(p),
+                "orfao": x["orfao"],
+            }
+        )
+    return saida
+
+
+async def _rateio_das_linhas(
+    session: AsyncSession, movimento_ids: list[Any]
+) -> dict[Any, dict[str, Any]]:
+    """Por linha rateada do Extrato: o rateio ativo dela (entre quantos pedidos, quem,
+    quando) — a caixa que substitui Vincular/Classificar."""
+    if not movimento_ids:
+        return {}
+    rows = (
+        await session.execute(
+            select(ConciliacaoRateioOrigem.movimento_id, ConciliacaoRateio)
+            .join(ConciliacaoRateio, ConciliacaoRateio.id == ConciliacaoRateioOrigem.rateio_id)
+            .where(
+                ConciliacaoRateioOrigem.movimento_id.in_(movimento_ids),
+                ConciliacaoRateioOrigem.ativa.is_(True),
+            )
+        )
+    ).all()
+    if not rows:
+        return {}
+    n_pedidos = dict(
+        (
+            await session.execute(
+                select(ConciliacaoRateioParte.rateio_id, func.count())
+                .where(
+                    ConciliacaoRateioParte.rateio_id.in_({r.id for _, r in rows}),
+                    ConciliacaoRateioParte.ativa.is_(True),
+                )
+                .group_by(ConciliacaoRateioParte.rateio_id)
+            )
+        ).all()
+    )
+    return {
+        mid: {
+            "id": str(r.id),
+            "valor_total": _num(r.valor_total),
+            "criterio": r.criterio,
+            "criterio_label": rat.CRITERIO_LABELS.get(r.criterio, r.criterio),
+            "descricao": r.descricao,
+            "n_pedidos": int(n_pedidos.get(r.id, 0)),
+            "criado_por": r.criado_por,
+            "criado_em": _iso(r.criado_em),
+        }
+        for mid, r in rows
+    }
+
+
+@router.get("/despesas-sem-pedido")
+async def despesas_sem_pedido(
+    session: Annotated[AsyncSession, Depends(get_session)],
+    _user: Annotated[User, Depends(_PERM_PAINEL)],
+    loja: str | None = None,
+    de: date | None = None,
+    ate: date | None = None,
+) -> dict[str, Any]:
+    """As linhas que podem ser rateadas (decisão 8): da loja, débito, sem pedido, depois
+    do início, sem rateio ativo; do extrato com classificação vazia/publicidade/ajuste/
+    outro (fora saque, reservas, pagamento da fatura e segurado), ou o Product Ads da
+    fatura do ML. Aviso (não bloqueia): débito de ajuste com crédito do MESMO valor no
+    mesmo dia — os "ajustes" da TikTok que se anulam."""
+    alvo = await _loja_do_rateio(session, loja)
+    mov = ConciliacaoMovimento
+    desde = max(de or alvo.inicio, alvo.inicio)
+    tem_origem = (
+        select(ConciliacaoRateioOrigem.id)
+        .where(
+            ConciliacaoRateioOrigem.movimento_id == mov.id,
+            ConciliacaoRateioOrigem.ativa.is_(True),
+        )
+        .exists()
+    )
+    conds: list[Any] = [
+        mov.integration_id == alvo.integration_id,
+        mov.pedido_bling.is_(None),
+        mov.debito - mov.credito > 0,
+        mov.data >= _inicio_do_dia(desde),
+        or_(
+            mov.origem.in_(ORIGENS_EXTRATO),
+            sa_and(mov.origem == ORIGEM_FATURA, mov.tipo == rat.TIPO_ADS_DA_FATURA),
+        ),
+        or_(
+            mov.classificacao.is_(None),
+            mov.classificacao.in_([c for c in rat.CLASSIFICACOES_RATEAVEIS if c]),
+        ),
+        mov.tipo.notin_(tuple(rat.TIPOS_NUNCA | set(TIPOS_RESERVA_SET))),
+        ~tem_origem,
+    ]
+    if ate and ate < date.max:
+        # 31/12/9999 = sem fim (o dia seguinte não existe: OverflowError → 500)
+        conds.append(mov.data < _inicio_do_dia(ate) + timedelta(days=1))
+    linhas = [
+        m
+        for m in (
+            await session.execute(
+                select(mov).where(*conds).order_by(mov.data, mov.id).limit(_MAX_LINHAS_RATEIO)
+            )
+        ).scalars()
+        if rat.motivo_nao_rateavel(m, alvo.inicio) is None
+    ]
+    dias_extrato = {rat.dia_da_linha(m) for m in linhas if rat.e_do_extrato(m.origem)}
+    fechados = (
+        {
+            d
+            for (d,) in (
+                await session.execute(
+                    select(ConciliacaoDia.dia).where(
+                        ConciliacaoDia.integration_id == alvo.integration_id,
+                        ConciliacaoDia.dia.in_(dias_extrato),
+                        ConciliacaoDia.fechado_em.isnot(None),
+                    )
+                )
+            ).all()
+        }
+        if dias_extrato
+        else set()
+    )
+    ajustes = [
+        m
+        for m in linhas
+        if rat.e_do_extrato(m.origem)
+        and ((m.tipo or "").startswith("ajuste") or m.classificacao == "ajuste")
+    ]
+    creditos_iguais: set[tuple[date | None, Decimal]] = set()
+    if ajustes:
+        dias_aj = {rat.dia_da_linha(m) for m in ajustes}
+        ini_aj = _inicio_do_dia(min(d for d in dias_aj if d))
+        fim_aj = _inicio_do_dia(max(d for d in dias_aj if d)) + timedelta(days=1)
+        for c in (
+            await session.execute(
+                select(mov).where(
+                    mov.integration_id == alvo.integration_id,
+                    mov.origem.in_(ORIGENS_EXTRATO),
+                    mov.credito > 0,
+                    mov.credito.in_({rat.valor_da_linha(m) for m in ajustes}),
+                    mov.data >= ini_aj,
+                    mov.data < fim_aj,
+                )
+            )
+        ).scalars():
+            creditos_iguais.add((rat.dia_da_linha(c), rat.centavos(c.credito)))
+    saida = []
+    for m in linhas:
+        dia = rat.dia_da_linha(m)
+        valor = rat.valor_da_linha(m)
+        saida.append(
+            {
+                "id": str(m.id),
+                "origem": m.origem,
+                "tipo": m.tipo,
+                "tipo_label": _rotulo_tipo(m.tipo),
+                "data": _iso(m.data),
+                "dia": _iso(dia),
+                "descricao": m.descricao,
+                "valor": _num(valor),
+                "classificacao": m.classificacao,
+                "classificacao_label": CLASSIFICACAO_LABELS.get(m.classificacao or "")
+                if m.classificacao
+                else None,
+                # linha da fatura do ML não faz parte de dia nenhum
+                "dia_fechado": rat.e_do_extrato(m.origem) and dia in fechados,
+                "tem_credito_igual": m in ajustes and (dia, valor) in creditos_iguais,
+            }
+        )
+    return {
+        "loja": alvo.conta,
+        "integration_id": str(alvo.integration_id),
+        "inicio": alvo.inicio.isoformat(),
+        "de": desde.isoformat(),
+        "ate": _iso(ate),
+        "linhas": saida,
+        "total": len(saida),
+        "valor_total": _num(sum((rat.valor_da_linha(m) for m in linhas), rat.ZERO)),
+    }
+
+
+@router.get("/rateios/pedidos-elegiveis")
+async def pedidos_elegiveis(
+    session: Annotated[AsyncSession, Depends(get_session)],
+    _user: Annotated[User, Depends(_PERM_PAINEL)],
+    loja: str | None = None,
+    de: date | None = None,
+    ate: date | None = None,
+    situacao: str | None = None,
+) -> dict[str, Any]:
+    """Pedidos que podem receber parte: da loja, vendidos no período (data da venda) e
+    que não deixaram de ser venda (cancelado, devolvido, estornado ou "bateu" sem sobrar
+    dinheiro, saiu da loja, venda não lida — rat.pode_receber_parte). Aguardando pode (a
+    parte aparece na coluna Rateio até liberar). `situacao_bling` vai junto: a tela marca
+    quem está em devolução no Bling (metade termina desfeito, metade continua venda)."""
+    alvo = await _loja_do_rateio(session, loja)
+    ped = ConciliacaoPedido
+    conds: list[Any] = [
+        ped.integration_id == alvo.integration_id,
+        rat.pode_receber_parte(ped),
+    ]
+    if de:
+        conds.append(ped.data_pedido >= _inicio_do_dia(de))
+    if ate and ate < date.max:
+        # 31/12/9999 = sem fim (o dia seguinte não existe: OverflowError → 500)
+        conds.append(ped.data_pedido < _inicio_do_dia(ate) + timedelta(days=1))
+    if situacao:
+        conds.append(ped.situacao.in_([x.strip() for x in situacao.split(",") if x.strip()]))
+    rows = (
+        (
+            await session.execute(
+                select(ped)
+                .where(*conds)
+                .order_by(ped.data_pedido.nullslast(), ped.pedido_bling)
+                .limit(_MAX_PEDIDOS_RATEIO + 1)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    cortado = len(rows) > _MAX_PEDIDOS_RATEIO
+    rows = rows[:_MAX_PEDIDOS_RATEIO]
+    return {
+        "loja": alvo.conta,
+        "integration_id": str(alvo.integration_id),
+        "pedidos": [
+            {
+                "id": str(p.id),
+                "pedido_bling": p.pedido_bling,
+                "numeroloja": p.numeroloja,
+                "data_venda": _iso(p.data_pedido),
+                "bling_total": _num(p.bling_total),
+                "situacao": p.situacao,
+                "situacao_label": rotulo_situacao(p),
+                "situacao_bling": p.situacao_bling,
+                "etapa": p.etapa,
+                "etapa_label": ETAPA_LABELS.get(p.etapa, p.etapa),
+                "sobrou": _num(p.sobrou),
+                "rateio": _num(p.rateio),
+            }
+            for p in rows
+        ],
+        "total": len(rows),
+        "cortado": cortado,
+    }
+
+
+@router.post("/rateios/previa")
+async def previa_do_rateio(
+    body: RateioBody,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    _user: Annotated[User, Depends(_PERM_PAINEL)],
+) -> dict[str, Any]:
+    """A conta das partes, sem gravar nada (a tela mostra "Total rateado = R$ X ✔")."""
+    alvo = await _loja_do_rateio(session, body.loja)
+    try:
+        movs, _pedidos, partes, total = await _montar_rateio(session, alvo, body)
+    except rat.RateioInvalido as e:
+        raise _erro_rateio(e) from e
+    soma = sum((v for _, v in partes), rat.ZERO)
+    return {
+        "loja": alvo.conta,
+        "criterio": body.criterio,
+        "linhas": len(movs),
+        "valor_total": _num(total),
+        "partes": [_parte_out(a, v) for a, v in partes],
+        "soma": _num(soma),
+        "confere": soma == total,
+    }
+
+
+@router.post("/rateios")
+async def criar_rateio(
+    body: RateioCriar,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(_PERM_RATEIO)],
+) -> dict[str, Any]:
+    """Grava o rateio: cabeçalho, linhas e partes; cada linha vira "rateado" (quem e
+    quando); recalcula a loja na mesma transação e acerta na hora o pedido que saiu da
+    loja. Vale em dia fechado (o saldo do dia não muda)."""
+    alvo = await _loja_do_rateio(session, body.loja)
+    if body.periodo_de and body.periodo_ate and body.periodo_de > body.periodo_ate:
+        raise HTTPException(
+            422,
+            detail={
+                "code": "periodo_invalido",
+                "mensagem": "o início do período é depois do fim",
+                "message": "o início do período é depois do fim",
+            },
+        )
+    await _travar_loja(session, alvo.integration_id)
+    # as linhas e os pedidos são lidos DEPOIS da trava (a rodada pode ter mexido)
+    try:
+        movs, pedidos, partes, total = await _montar_rateio(session, alvo, body)
+    except rat.RateioInvalido as e:
+        raise _erro_rateio(e) from e
+    agora = datetime.now(UTC)
+    quem = (getattr(user, "name", None) or user.email or "?")[:120]
+    rateio = ConciliacaoRateio(
+        integration_id=alvo.integration_id,
+        valor_total=total,
+        criterio=body.criterio,
+        periodo_de=body.periodo_de,
+        periodo_ate=body.periodo_ate,
+        filtro=body.filtro,
+        descricao=(body.descricao or "").strip() or None,
+        criado_por=quem,
+        criado_em=agora,
+    )
+    session.add(rateio)
+    await session.flush()
+    for m in movs:
+        session.add(
+            ConciliacaoRateioOrigem(
+                rateio_id=rateio.id,
+                integration_id=alvo.integration_id,
+                movimento_id=m.id,
+                origem=m.origem,
+                id_externo=m.id_externo,
+                data=m.data,
+                tipo=m.tipo,
+                descricao_linha=m.descricao,
+                valor=rat.valor_da_linha(m),
+                classificacao_anterior=m.classificacao,
+                vinculado_por_anterior=m.vinculado_por,
+                vinculado_em_anterior=m.vinculado_em,
+            )
+        )
+        m.classificacao = RATEADO
+        m.vinculado_por = quem
+        m.vinculado_em = agora
+    for a, valor in partes:
+        session.add(
+            ConciliacaoRateioParte(
+                rateio_id=rateio.id,
+                integration_id=alvo.integration_id,
+                pedido_bling=a.pedido_bling,
+                pedido_id=a.pedido_id,
+                base=a.base,
+                valor=valor,
+            )
+        )
+    await session.flush()
+    await _recalcular_no_rateio(session, alvo)
+    # A situação conferida acima é a da última rodada; este recálculo lê o Bling de
+    # agora. Pedido que deixou de ser venda desde então não recebe parte (decisão 2):
+    # desfaz tudo (nada foi gravado) e diz qual tirar da lista.
+    virou = (
+        await session.execute(
+            select(
+                ConciliacaoPedido.pedido_bling,
+                ConciliacaoPedido.situacao,
+                ConciliacaoPedido.custo_regra,
+                ConciliacaoPedido.recebido,
+                ConciliacaoPedido.venda_liquido,
+                ConciliacaoPedido.liberado_em,
+            ).where(
+                ConciliacaoPedido.integration_id == alvo.integration_id,
+                ConciliacaoPedido.id.in_([p.id for p in pedidos]),
+                ~rat.pode_receber_parte(ConciliacaoPedido),
+            )
+        )
+    ).all()
+    if virou:
+        nums = sorted((v[0] for v in virou), key=rat.ordem_do_numero)
+        detalhes = [
+            {
+                "pedido_bling": v.pedido_bling,
+                "situacao": v.situacao,
+                "motivo": f"{rat.motivo_do_pedido(v)} (mudou no Bling desde a última rodada)",
+            }
+            for v in sorted(virou, key=lambda x: rat.ordem_do_numero(x.pedido_bling))
+        ]
+        await session.rollback()
+        raise _erro_rateio(
+            rat.RateioInvalido(
+                "pedido_nao_pode_receber",
+                "pedido mudou no Bling desde a última rodada (deixou de ser venda) e não "
+                "recebe parte: tire-o da lista",
+                pedidos=nums,
+                detalhes=detalhes,
+            )
+        )
+    await _acertar_fora_da_loja(session, alvo, {p.pedido_bling for p in pedidos})
+    await session.commit()
+    logger.info(
+        "conciliacao_rateio_criado",
+        loja=alvo.conta,
+        rateio=str(rateio.id),
+        valor=str(total),
+        linhas=len(movs),
+        pedidos=len(partes),
+        por=quem,
+    )
+    return (await _rateios_out(session, [await _rateio_ou_404(session, rateio.id)]))[0]
+
+
+@router.post("/rateios/{rateio_id}/desfazer")
+async def desfazer_rateio(
+    rateio_id: UUID,
+    body: RateioDesfazer,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(_PERM_RATEIO)],
+) -> dict[str, Any]:
+    """Desfaz com motivo (nada é apagado): as linhas voltam à classificação e ao
+    "quem/quando" de antes (só se ainda estão "rateado"), as partes saem dos pedidos e a
+    loja é recalculada. A linha que volta SEM destino num dia fechado reabre o dia."""
+    motivo = (body.motivo or "").strip()
+    r = await _rateio_ou_404(session, rateio_id)
+    if len(motivo) < 3:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={
+                "code": "motivo_obrigatorio",
+                "mensagem": "pra desfazer o rateio, diga o motivo",
+                "message": "pra desfazer o rateio, diga o motivo",
+            },
+        )
+    loja = (
+        await session.execute(
+            select(ConciliacaoLoja).where(ConciliacaoLoja.integration_id == r.integration_id)
+        )
+    ).scalar_one_or_none()
+    if loja is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail={"code": "loja_nao_ligada"})
+    await _travar_loja(session, r.integration_id)
+    r = await _rateio_ou_404(session, rateio_id)  # relido depois da trava
+    if r.desfeito_em is not None:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            detail={
+                "code": "ja_desfeito",
+                "mensagem": f"este rateio já foi desfeito por {r.desfeito_por}",
+                "message": f"este rateio já foi desfeito por {r.desfeito_por}",
+                "por": r.desfeito_por,
+                "em": _iso(r.desfeito_em),
+            },
+        )
+    agora = datetime.now(UTC)
+    quem = (getattr(user, "name", None) or user.email or "?")[:120]
+    origens, partes = await rat.partes_por_rateio(session, [r.id])
+    ids_movs = {o.movimento_id for o in origens.get(r.id, []) if o.movimento_id}
+    movs = (
+        {
+            m.id: m
+            for m in (
+                await session.execute(
+                    select(ConciliacaoMovimento)
+                    .where(ConciliacaoMovimento.id.in_(ids_movs))
+                    .execution_options(populate_existing=True)
+                )
+            ).scalars()
+        }
+        if ids_movs
+        else {}
+    )
+    dias_sem_dono: set[date | None] = set()
+    for o in origens.get(r.id, []):
+        if not o.ativa:
+            continue
+        o.ativa = False
+        m = movs.get(o.movimento_id)
+        if m is None or m.classificacao != RATEADO:
+            continue
+        m.classificacao = o.classificacao_anterior
+        m.vinculado_por = o.vinculado_por_anterior
+        m.vinculado_em = o.vinculado_em_anterior
+        if m.classificacao is None and not m.pedido_bling and rat.e_do_extrato(m.origem):
+            dias_sem_dono.add(rat.dia_da_linha(m))
+    for pt in partes.get(r.id, []):
+        pt.ativa = False
+    r.desfeito_por = quem
+    r.desfeito_em = agora
+    r.desfeito_motivo = motivo
+    await session.flush()
+    # a linha volta sem dono num dia fechado: o dia reabre, como o robô faz
+    dias_reabertos = await reabrir_dias(
+        session,
+        loja,
+        dias_sem_dono,
+        motivo=f"rateio desfeito por {quem}: linha de despesa volta sem dono",
+    )
+    await _recalcular_no_rateio(session, loja)
+    await _acertar_fora_da_loja(session, loja, {pt.pedido_bling for pt in partes.get(r.id, [])})
+    await session.commit()
+    logger.info(
+        "conciliacao_rateio_desfeito",
+        loja=loja.conta,
+        rateio=str(r.id),
+        por=quem,
+        dias_reabertos=dias_reabertos,
+    )
+    return {
+        "ok": True,
+        "dias_reabertos": dias_reabertos,
+        "rateio": (await _rateios_out(session, [await _rateio_ou_404(session, r.id)]))[0],
+    }
+
+
+@router.get("/rateios")
+async def listar_rateios(
+    session: Annotated[AsyncSession, Depends(get_session)],
+    _user: Annotated[User, Depends(_PERM_PAINEL)],
+    loja: str | None = None,
+    de: date | None = None,
+    ate: date | None = None,
+    incluir_desfeitos: bool = False,
+    movimento_id: UUID | None = None,
+    orfao: bool = False,
+) -> dict[str, Any]:
+    """Os rateios da loja (sem `loja`: de todas), com linhas, partes e avisos. `de`/`ate`
+    pegam o rateio cujo período, data de criação ou alguma linha cai no intervalo;
+    `orfao=1` só os que têm linha de despesa sumida (a regra do contador do Resumo).
+    Os filtros vão no SQL, ANTES do corte dos 500 mais novos (senão um rateio mais velho
+    sumia do filtro e do "Ver rateios" enquanto o contador dizia que ele existe)."""
+    if (loja or "").strip():
+        ids = [(await _loja_do_rateio(session, loja)).integration_id]
+    else:
+        ids = [x.integration_id for x in await lojas_ativas(session)]
+    conds: list[Any] = [ConciliacaoRateio.integration_id.in_(ids)]
+    if not incluir_desfeitos:
+        conds.append(ConciliacaoRateio.desfeito_em.is_(None))
+    if movimento_id is not None:
+        conds.append(
+            ConciliacaoRateio.id.in_(
+                select(ConciliacaoRateioOrigem.rateio_id).where(
+                    ConciliacaoRateioOrigem.movimento_id == movimento_id
+                )
+            )
+        )
+    if de or ate:
+        conds.append(_rateio_no_intervalo(de, ate))
+    if orfao:
+        conds.append(rat.rateio_com_origem_orfa())
+    rateios = list(
+        (
+            await session.execute(
+                select(ConciliacaoRateio)
+                .where(*conds)
+                .order_by(ConciliacaoRateio.criado_em.desc())
+                .limit(500)
+            )
+        ).scalars()
+    )
+    saida = await _rateios_out(session, rateios)
+    return {"rateios": saida, "total": len(saida)}
+
+
+def _rateio_no_intervalo(de: date | None, ate: date | None) -> Any:
+    """Rateio criado no intervalo (dia em BRT), OU com o período escolhido cruzando o
+    intervalo, OU com alguma linha de despesa com data no intervalo (dia em BRT)."""
+    rat_t = ConciliacaoRateio
+    origem_t = ConciliacaoRateioOrigem
+
+    def entre(dia: Any) -> list[Any]:
+        return ([dia >= de] if de else []) + ([dia <= ate] if ate else [])
+
+    criado = func.date(func.timezone(_FUSO_SQL, rat_t.criado_em))
+    periodo = [or_(rat_t.periodo_de.isnot(None), rat_t.periodo_ate.isnot(None))]
+    if ate:
+        periodo.append(or_(rat_t.periodo_de.is_(None), rat_t.periodo_de <= ate))
+    if de:
+        periodo.append(or_(rat_t.periodo_ate.is_(None), rat_t.periodo_ate >= de))
+    linha = (
+        select(origem_t.id)
+        .where(
+            origem_t.rateio_id == rat_t.id,
+            origem_t.data.isnot(None),
+            *entre(func.date(func.timezone(_FUSO_SQL, origem_t.data))),
+        )
+        .exists()
+    )
+    return or_(sa_and(*entre(criado)), sa_and(*periodo), linha)
+
+
+@router.get("/rateios/{rateio_id}")
+async def ver_rateio(
+    rateio_id: UUID,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    _user: Annotated[User, Depends(_PERM_PAINEL)],
+) -> dict[str, Any]:
+    return (await _rateios_out(session, [await _rateio_ou_404(session, rateio_id)]))[0]

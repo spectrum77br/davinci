@@ -292,7 +292,9 @@ document.addEventListener('submit',event=>{
 document.getElementById('refresh').addEventListener('click',()=>refresh().then(()=>page==='reference'?loadReference():null).catch(e=>message(e.message,true)));
 let referenceKind='products', referenceQuery='', referenceOffset=0, referenceData=null;
 let catalogQuery='', catalogOffset=0;
-const catalogMatches=()=>sortCatalog(state.products.filter(p=>(p.sku+' '+p.name+' '+(p.details?.gtin||'')+' '+(p.details?.tags||[]).join(' ')).toLowerCase().includes(catalogQuery.toLowerCase())&&productFilterMatches(p)));
+// Título limpo (30/11/2026): a busca acha também pela Cor e pela Condição do produto (p2SearchExtra,
+// product-list.js); o nome inteiro (o do Bling) continua valendo. Sem busca, nada é lido a mais.
+const catalogMatches=()=>{const query=catalogQuery.toLowerCase();return sortCatalog(state.products.filter(p=>(!query||(p.sku+' '+p.name+' '+(p.details?.gtin||'')+' '+(p.details?.tags||[]).join(' ')+' '+p2SearchExtra(p)).toLowerCase().includes(query))&&productFilterMatches(p)));};
 const catalogSlice=()=>catalogMatches().slice(catalogOffset,catalogOffset+100);
 function catalogControls(){
   const count=catalogMatches().length;

@@ -720,7 +720,9 @@ async def _reidentificar_linhas_pobres(
     return trocadas, colisoes
 
 
-async def apagar_duplicatas_pobres(session: AsyncSession, loja: ConciliacaoLoja) -> int:
+async def apagar_duplicatas_pobres(
+    session: AsyncSession, loja: ConciliacaoLoja, *, contagem: dict[str, int] | None = None
+) -> int:
     """Linha do relatório pobre que tem uma gêmea mais completa — mesma hora, pagamento,
     descrição e valores, e a gêmea tem o nº da venda ou o RECORD_TYPE que a pobre não
     tem — é a MESMA linha do Mercado Pago gravada duas vezes (16/10, aguiar: a gêmea
@@ -728,7 +730,15 @@ async def apagar_duplicatas_pobres(session: AsyncSession, loja: ConciliacaoLoja)
     recebido dobrado; os saques também dobraram). Apaga a pobre. A pobre que uma
     pessoa vinculou à mão também some (16/10, revisão: ficar com as duas era recebido
     em dobro) — o vínculo (pedido, quem, quando, classificação) passa pra gêmea
-    completa quando ela não tem."""
+    completa quando ela não tem.
+
+    19/11 (tarefa 14): a pobre RATEADA entre pedidos passa o rateio pra gêmea (a origem
+    aponta pra ela e ela vira "rateado", mesmo já classificada — senão a despesa contava
+    nas Cobranças e nos pedidos); gêmea vinculada a pedido = a pobre sai do mesmo jeito
+    e o rateio fica órfão (o vigia conta e o Resumo manda desfazer; conta também em
+    `contagem["rateio_gemea_com_pedido"]`)."""
+    from app.services.conciliacao_rateio import origens_ativas, passar_rateio_para_gemea
+
     pobre = aliased(ConciliacaoMovimento)
     cheia = aliased(ConciliacaoMovimento)
     pares = (
@@ -765,13 +775,35 @@ async def apagar_duplicatas_pobres(session: AsyncSession, loja: ConciliacaoLoja)
     ).all()
     apagadas: set[Any] = set()
     dias_mexidos: set[date] = set()
+    rateadas = await origens_ativas(session, {i for par in pares for i in (par[0].id, par[1].id)})
     for p, c in pares:
         # a gêmea pode ter sido apagada como pobre de outro par: não some com as duas
         if p.id in apagadas or c.id in apagadas:
             continue
+        origem = rateadas.get(p.id)
+        if origem is not None:
+            feito = passar_rateio_para_gemea(origem, p, c, gemea_ja_rateada=c.id in rateadas)
+            if feito == "gemea_com_pedido":
+                # a pobre sai mesmo assim (senão a despesa ficava em dobro no extrato);
+                # o rateio fica órfão e aparece no Resumo pra ser desfeito
+                if contagem is not None:
+                    contagem["rateio_gemea_com_pedido"] = (
+                        contagem.get("rateio_gemea_com_pedido", 0) + 1
+                    )
+                logger.warning(
+                    "conciliacao_rateio_gemea_com_pedido",
+                    loja=loja.conta,
+                    pobre=str(p.id),
+                    gemea=str(c.id),
+                    pedido=c.pedido_bling,
+                )
+            del rateadas[p.id]
+            if feito == "transferido":
+                rateadas[c.id] = origem
         if p.data is not None:
             dias_mexidos.add(p.data.astimezone(BRT).date())
-        if p.vinculado_por and not c.vinculado_por:
+        # (a pobre rateada já passou quem/quando/classificação junto com o rateio)
+        if origem is None and p.vinculado_por and not c.vinculado_por:
             if p.pedido_bling is None and p.classificacao is None:
                 # a pessoa DESVINCULOU a pobre: a gêmea fica sem dono também (2ª rodada)
                 c.pedido_bling, c.bling_id = None, None

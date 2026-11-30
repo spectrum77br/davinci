@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { Plus, RefreshCw, X, Trash2, Search, Send, ImagePlus, ChevronLeft, ChevronRight, Copy, NotebookPen, ArrowLeftRight, MessageCircle, Megaphone, MapPin, Mail, Ban, ExternalLink, Combine, Download, Truck, PackageX } from 'lucide-vue-next'
 import { isoToday } from '~/lib/date'
+import { avisoCepDivergente, consultarUmTracken as consultarTrackenDe, tituloCepDivergente, type TrackenAlvo, type TrackenResultado } from '~/lib/tracken'
 import { AVISO_CONFIGURACAO_ANTIGA_DA_REGRA, CHAVE_MENSAGEM_REGRA, linkDaRegra, quemRecebeDaRegra, textoVaiPara, type QuemRecebeRegras } from '~/lib/enviosThreema'
 import type { FlexPedidoSemPeca } from '~/components/LogisticaFlexPedidosSemPeca.vue'
 
@@ -188,6 +189,9 @@ type Logistica = {
   // Coluna "Tracken" da aba Flex (13/11/2026): o que a transportadora do Flex
   // (TRACKen) diz do pacote. Só vem para quem vê o Flex.
   tracken?: TrackenInfo | null
+  // Aba Flex (30/11/2026): só quando o CEP do Bling não é o da entrega que a
+  // loja diz (o cliente mudou o endereço depois da compra). "00000-000".
+  cep_divergente?: { bling: string; entrega: string; nf_segura?: boolean } | null
   postagem_data?: string | null
   // Previsão dos Correios (Bling) e data máxima da Amazon (LatestDeliveryDate).
   previsao_correios?: string | null
@@ -525,9 +529,11 @@ type TrackenInfo = {
 // nome do cliente que veio do Bling (coluna Cliente da aba Flex): fica o que a
 // linha já tinha.
 function comTracken(nova: Logistica, velha: Logistica | undefined): Logistica {
-  const out = nova.tracken === undefined || (nova.tracken === null && velha?.tracken)
+  let out = nova.tracken === undefined || (nova.tracken === null && velha?.tracken)
     ? { ...nova, tracken: velha?.tracken ?? null }
     : nova
+  // O aviso do CEP (30/11/2026) também só vem na lista.
+  if (!out.cep_divergente && velha?.cep_divergente) out = { ...out, cep_divergente: velha.cep_divergente }
   return !out.cliente_nome && velha?.cliente_nome ? { ...out, cliente_nome: velha.cliente_nome } : out
 }
 function trackenCor(c: Logistica): string {
@@ -547,9 +553,9 @@ function trackenTitulo(c: Logistica): string {
 // Quem consulta o Tracken é a TELA (13/11/2026): o Tracken fica atrás do
 // Cloudflare e responde 403 ao nosso servidor (fora do Brasil); do navegador
 // responde (CORS liberado; corpo em text/plain = sem preflight). O DaVinci dá a
-// lista (pedido, rastreio, CEP), a tela consulta e devolve a resposta crua, que
+// lista (pedido, rastreio e os dois CEPs: o da entrega e o do Bling — lib/tracken
+// busca primeiro com o da entrega), a tela consulta e devolve a resposta crua, que
 // o servidor interpreta e grava (routers/logistica: /tracken/alvos e /resultado).
-const TRACKEN_URL = 'https://tracken.app.br/tracken/api/getconsulta/rastreio'
 const TRACKEN_INTERVALO_MS = 30 * 60 * 1000
 // O Tracken (Cloudflare) BLOQUEIA o IP de quem consulta rápido demais (16/11/2026:
 // 5 consultas com 3 s entre elas passaram, a 6ª levou 429 "error 1015" e o IP
@@ -568,8 +574,6 @@ const TRACKEN_PAUSA_MS = 130 * 1000
 const TRACKEN_TEMPO_MAX_MS = 20 * 1000
 // Leitura cortada (bloqueio, outra tela lendo): a próxima tentativa sozinha vem antes dos 30 min.
 const TRACKEN_RETOMAR_MS = 4 * 60 * 1000
-type TrackenAlvo = { logistica_id: string; pedido: string | null; rastreio: string | null; cep: string | null }
-type TrackenResultado = { logistica_id: string; lista?: unknown[]; erro?: string }
 let trackenLivreEm = 0
 let trackenFila: Promise<void> = Promise.resolve()
 let trackenParar = false
@@ -585,49 +589,15 @@ function vezDoTracken(): Promise<void> {
   return vez
 }
 // null = o Tracken bloqueou, não respondeu ou a tela fechou: nada a dizer do pedido.
-async function consultarUmTracken(a: TrackenAlvo): Promise<TrackenResultado | null> {
-  if (!a.cep) return { logistica_id: a.logistica_id, erro: 'sem o CEP do cliente no Bling' }
-  const tentativas: Array<[string, string]> = []
-  for (const [campo, v] of [['notafiscal', a.pedido], ['pedidonf', a.rastreio], ['pedidonf', a.pedido]] as const) {
-    const valor = (v || '').trim()
-    if (valor && !tentativas.some(([c, x]) => c === campo && x === valor)) tentativas.push([campo, valor])
-  }
-  if (!tentativas.length) return { logistica_id: a.logistica_id, erro: 'pedido sem número da plataforma e sem rastreio' }
-  for (const [campo, valor] of tentativas) {
-    const corpo = { cpfcnpj: '', notafiscal: '', pedidonf: '', codpedido: '', cepdest: a.cep, [campo]: valor }
-    await vezDoTracken()
-    if (trackenParar) return null
-    let r: Response
-    try {
-      r = await fetch(TRACKEN_URL, {
-        method: 'POST',
-        headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
-        body: JSON.stringify(corpo),
-        credentials: 'omit',
-        signal: AbortSignal.timeout(TRACKEN_TEMPO_MAX_MS),
-      })
-    } catch {
-      trackenLivreEm = Date.now() + TRACKEN_PAUSA_MS
-      return null
-    }
-    // (Hoje o 429 cai no catch acima — vem sem CORS; aqui, se um dia vier com.)
-    if (r.status === 429) {
-      trackenLivreEm = Date.now() + TRACKEN_PAUSA_MS
-      return null
-    }
-    if (!r.ok) return { logistica_id: a.logistica_id, erro: `o Tracken respondeu ${r.status}` }
-    let d: any
-    try {
-      d = await r.json()
-    } catch {
-      return { logistica_id: a.logistica_id, erro: 'resposta inesperada do Tracken' }
-    }
-    if (d?.success && Array.isArray(d.list) && d.list.length) return { logistica_id: a.logistica_id, lista: d.list.slice(0, 20) }
-    const msg = String(d?.error || '')
-    if (d?.success || /nenhum registro/i.test(msg)) continue
-    return { logistica_id: a.logistica_id, erro: msg.slice(0, 250) || 'resposta inesperada do Tracken' }
-  }
-  return { logistica_id: a.logistica_id, lista: [] }
+// Com os dois CEPs, busca primeiro com o da entrega (lib/tracken).
+function consultarUmTracken(a: TrackenAlvo): Promise<TrackenResultado | null> {
+  return consultarTrackenDe(a, {
+    vez: vezDoTracken,
+    parar: () => trackenParar,
+    bloqueou: () => { trackenLivreEm = Date.now() + TRACKEN_PAUSA_MS },
+    fetch: (input, init) => fetch(input, init),
+    tempoMaxMs: TRACKEN_TEMPO_MAX_MS,
+  })
 }
 // Bloqueou: espera a pausa (a vez já está atrás dela) e tenta o pedido mais uma vez.
 async function lerUmTracken(a: TrackenAlvo): Promise<TrackenResultado | null> {
@@ -3689,6 +3659,13 @@ async function aplicarStatusBling(c: Logistica) {
                     </template>
                     <span v-else-if="c.tracken" class="text-muted-foreground">{{ c.tracken.erro || 'ainda não está na transportadora' }}</span>
                     <span v-else class="text-muted-foreground">—</span>
+                    <!-- 30/11/2026 (311099): o cliente mudou o endereço na loja; o Bling ficou com o CEP antigo. -->
+                    <div
+                      v-if="avisoCepDivergente(c)"
+                      class="mt-0.5 break-words text-[12px] leading-tight text-amber-700 dark:text-amber-400"
+                      data-cep-divergente
+                      :title="tituloCepDivergente(c)"
+                    >{{ avisoCepDivergente(c) }}</div>
                     <!-- O rastreio (17/11/2026): é com ele que se busca o pedido no Tracken à mão. -->
                     <button
                       v-if="c.rastreio"

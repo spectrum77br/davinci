@@ -29,7 +29,21 @@ com folga entre elas: o Tracken bloqueia quem consulta rápido demais (ver
 
 Só pedido Flex (`logistica.envio_flex`) da Shopee/ML dos últimos
 `JANELA_DIAS`; depois de entregue, relê por mais um dia (observação/recebedor
-chegam depois) e para. O CEP vem do espelho do Bling (`bling_orders.cep_destino`).
+chegam depois) e para.
+
+OS DOIS CEPs (dono, 30/11/2026 — pedido 311099). O Tracken só acha a remessa
+com o CEP que ELE tem, e ele tem o da ETIQUETA: a transportadora importa a
+remessa da etiqueta que a loja gerou com o endereço de agora. O cliente que
+muda o endereço na loja depois da compra deixa o Bling com o CEP antigo
+(311099: Bling 02730-020, etiqueta 02849-020) e a busca com o CEP do Bling
+dizia "ainda não está na transportadora" com a remessa lá desde as 09:48. Por
+isso `alvos` manda os dois: `cep_entrega` = o que a loja diz
+(`pedido_cep_loja`, lido pelo shipment check — services/cep_loja) e `cep` =
+o do espelho do Bling (`bling_orders.cep_destino`). A tela busca PRIMEIRO com
+o da entrega (é o da etiqueta; quando os dois são iguais, é uma busca só) e,
+sem achar, com o do Bling (o pedido de antes desta leitura, ou loja que não deu
+o CEP). Sem o CEP da loja, só o do Bling, como antes. Quando os dois diferem, a
+linha da aba Flex mostra "CEP do Bling diferente do da entrega".
 """
 
 from __future__ import annotations
@@ -50,8 +64,8 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import redis_client
-from app.models import BlingOrder, Logistica, LogisticaTracken
-from app.services import logistica_rules
+from app.models import Logistica, LogisticaTracken
+from app.services import cep_loja, logistica_rules
 
 logger = structlog.get_logger()
 
@@ -246,20 +260,10 @@ class Alvo:
     logistica_id: UUID
     pedido: str | None  # número na plataforma
     rastreio: str | None
-    cep: str | None
-
-
-async def _ceps(session: AsyncSession, numeros: Collection[str]) -> dict[str, str]:
-    """CEP do cliente por número do pedido no Bling (espelho; uma linha por
-    item — vale o primeiro CEP preenchido)."""
-    if not numeros:
-        return {}
-    rows = await session.execute(
-        select(BlingOrder.numero, func.min(BlingOrder.cep_destino))
-        .where(BlingOrder.numero.in_(list(numeros)), BlingOrder.cep_destino.is_not(None))
-        .group_by(BlingOrder.numero)
-    )
-    return {str(n): str(c) for n, c in rows.all() if n and c}
+    cep: str | None  # o do Bling ("00000-000")
+    # O da entrega, que a loja diz (o da etiqueta). A tela busca com ele
+    # primeiro. None = a loja não deu (ou ainda não foi lido).
+    cep_entrega: str | None = None
 
 
 def _esperar(
@@ -314,16 +318,23 @@ async def alvos(
             if espera is not None and tk.lido_em is not None and tk.lido_em > agora - espera:
                 continue
         linhas.append(log)
-    ceps = await _ceps(session, {str(r.pedido_bling) for r in linhas if r.pedido_bling})
-    return [
-        Alvo(
-            logistica_id=r.id,
-            pedido=(r.pedido_marketplace or "").strip() or None,
-            rastreio=(r.rastreio or "").strip() or None,
-            cep=_cep(ceps.get(str(r.pedido_bling or ""))),
+    ceps = await cep_loja.ceps_por_numero(
+        session, {str(r.pedido_bling).strip() for r in linhas if r.pedido_bling}
+    )
+    sem = cep_loja.CepsDoPedido(bling=None, loja=None)
+    out = []
+    for r in linhas:
+        c = ceps.get(str(r.pedido_bling or "").strip(), sem)
+        out.append(
+            Alvo(
+                logistica_id=r.id,
+                pedido=(r.pedido_marketplace or "").strip() or None,
+                rastreio=(r.rastreio or "").strip() or None,
+                cep=_cep(c.bling),
+                cep_entrega=_cep(c.loja),
+            )
         )
-        for r in linhas
-    ]
+    return out
 
 
 async def gravar(

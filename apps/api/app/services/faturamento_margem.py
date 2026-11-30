@@ -75,8 +75,13 @@ TIPO_DO_PEDIDO = case(
     else_=SEM_VALOR,
 )
 # O Sobrou que entra na Margem: o da Conciliação; sem ele, o previsto (regra b).
+# Tarefa 14 (rateio de despesa, 30/11): o `sobrou` da Conciliação já vem com a parte
+# do rateio descontada (Ads/ajuste dividido entre pedidos). A Margem real desconta o
+# Ads do mês à parte, então a parte do rateio volta aqui — senão o Ads rateado sai
+# duas vezes (e o rateio fica só na Conciliação, como a especificação aprovou). O
+# previsto não tem rateio (a coluna não entra na regra b).
 SOBROU_DO_PEDIDO = case(
-    (_PED.sobrou.isnot(None), _PED.sobrou),
+    (_PED.sobrou.isnot(None), _PED.sobrou + func.coalesce(_PED.rateio, 0)),
     (
         _PED.venda_liquido.isnot(None),
         _PED.venda_liquido

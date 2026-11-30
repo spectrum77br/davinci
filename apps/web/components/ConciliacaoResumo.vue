@@ -3,8 +3,26 @@
 // loja com o dia de ontem (fechou? linha sem dono? saldo bate?), as pendências
 // dos pedidos e a lista "Onde agir hoje" — a mesma que o vigia vai mandar no
 // Threema. O rodapé é o mês até ontem, por marketplace e da empresa inteira.
-import { ChevronLeft, ChevronRight, Loader2, RefreshCw } from 'lucide-vue-next'
-import { fmtDia, fmtDiaHora, fmtHora, fmtMoney, fmtPct, ontemISO, porMes, sinal, somaDias, tituloMes } from '~/lib/conciliacao'
+import { ChevronLeft, ChevronRight, Loader2, RefreshCw, Split } from 'lucide-vue-next'
+import { periodoDoMes } from '~/components/ConciliacaoRateio.vue'
+import {
+  URL_RATEIOS,
+  erroDoRateio,
+  fmtDia,
+  fmtDiaHora,
+  fmtHora,
+  fmtMoney,
+  fmtPct,
+  idDaLoja,
+  listaDeRateios,
+  ontemISO,
+  porMes,
+  rateioOrfao,
+  sinal,
+  somaDias,
+  tituloMes,
+  type Rateio,
+} from '~/lib/conciliacao'
 
 const props = defineProps<{ canEdit: boolean }>()
 const emit = defineEmits<{
@@ -68,6 +86,10 @@ type Cobrancas = {
   anteriores_entrou: number
   anteriores_saiu: number
   anteriores_linhas: number
+  // 19/11 (tarefa 14): despesa rateada entre pedidos no mês — já saiu do Sobrou de cada
+  // pedido e NÃO soma nas colunas (linha informativa "Rateado para pedidos")
+  rateado?: number
+  rateado_linhas?: number
 }
 type CobrancasMes = { mes: string; empresa: Cobrancas; por_plataforma: Record<string, Cobrancas>; lojas: Record<string, Cobrancas> }
 // Coluna "Cobranças extras (sem pedido)" do bloco Dias (19/10): positivo = a plataforma tirou
@@ -82,6 +104,11 @@ type ResultadoMes = {
   liberados_reembolso: number
   liberados_frete_pago: number
   liberados_sobrou: number
+  // 19/11 (tarefa 14): despesa rateada entre pedidos — a dos liberados já saiu do
+  // liberados_sobrou; a dos cancelados vem à parte (a despesa existiu)
+  liberados_rateio?: number
+  cancelados_rateio?: number
+  cancelados_rateio_pedidos?: number
 }
 type DiaResumo = {
   dia: string
@@ -95,6 +122,7 @@ type DiaResumo = {
 }
 type LojaResumo = {
   conta: string
+  integration_id?: string
   platform: string
   inicio: string
   dinheiro: Dinheiro
@@ -104,6 +132,8 @@ type LojaResumo = {
   pedidos: PedidosLoja
   leituras: Leituras
   mes: Mes
+  // 19/11 (tarefa 14): rateios com a linha de despesa sumida (o recálculo não religou)
+  rateio_orfao?: number
   situacao: string
   gravidade: 'ok' | 'warn' | 'bad'
 
@@ -117,9 +147,11 @@ type Agir = {
   loja: string
   titulo: string
   detalhe: string
-  acao: 'extrato' | 'pedidos' | 'sincronizar'
+  // 'rateios' (19/11, tarefa 14): rateio com linha de despesa sumida
+  acao: 'extrato' | 'pedidos' | 'sincronizar' | 'rateios'
   dia?: string
   filtro?: Record<string, string>
+  rateio_orfao?: number
 }
 // 23/11: pedidos conferidos que estão esperando (fora do Onde agir até mudar algo)
 type Esperando = {
@@ -197,11 +229,18 @@ function cobrancasTotal(key: string) {
   const c = cbm(key)
   return (c.publicidade || 0) + (c.penalidades || 0)
 }
-function entrouLiquido(key: string) {
-  return (rm(key).entrou_pedidos_mes || 0) + anterioresLiquido(key) - cobrancasTotal(key)
+// 19/11 (tarefa 14): a despesa rateada saiu das Cobranças, mas saiu da conta do mesmo
+// jeito — o caixa (bloco 1) desconta à parte; o rateio não muda crédito nem débito da linha
+function rateadoDe(key: string) {
+  return cbm(key).rateado || 0
 }
+function entrouLiquido(key: string) {
+  return (rm(key).entrou_pedidos_mes || 0) + anterioresLiquido(key) - cobrancasTotal(key) - rateadoDe(key)
+}
+// 19/11 (tarefa 14): a parte dos cancelados num rateio saiu das Cobranças e não está no
+// sobrou dos liberados — sem tirar aqui, o mês perdia essa despesa
 function resultadoMes(key: string) {
-  return (rm(key).liberados_sobrou || 0) - cobrancasTotal(key)
+  return (rm(key).liberados_sobrou || 0) - (rm(key).cancelados_rateio || 0) - cobrancasTotal(key)
 }
 function margemLiberados(key: string) {
   const r = rm(key)
@@ -270,6 +309,19 @@ function problemasCls(l: LojaResumo) {
 }
 function escolherDia(d: string) {
   dia.value = d
+}
+
+// 19/11 (tarefa 14): "Ratear" na loja do quadro de Cobranças — o caminho do Product Ads
+// do ML (vem na fatura e não aparece no Extrato). Abre o diálogo com a loja e o mês; a
+// pessoa ajusta De/Até. Só com Conciliação › editar.
+const rateio = ref<{ aberto: boolean; loja: string; integrationId: string | null; de: string; ate: string; inicio: string | null }>({ aberto: false, loja: '', integrationId: null, de: '', ate: '', inicio: null })
+function temDespesa(c: Partial<Cobrancas> | undefined) {
+  return (c?.publicidade || 0) > 0.005 || (c?.penalidades || 0) > 0.005
+}
+function abrirRateio(mes: string, l: LojaResumo) {
+  if (!props.canEdit) return
+  const p = periodoDoMes(mes, l.inicio, ontemISO())
+  rateio.value = { aberto: true, loja: l.conta, integrationId: l.integration_id || null, de: p.de, ate: p.ate, inicio: l.inicio || null }
 }
 
 const { api } = useApi()
@@ -367,12 +419,40 @@ function linkEsperando(e: Esperando): string {
   return router.resolve({ path: '/conciliacao', query: { visao: 'pedidos', loja: e.loja, q: e.pedido } }).href
 }
 function agir(a: Agir) {
+  if (a.acao === 'rateios') {
+    void verOrfaos(a.loja)
+    return
+  }
   if (a.acao === 'sincronizar' && props.canEdit) emit('sincronizar', a.loja)
 }
 function rotuloAcao(a: Agir) {
   if (a.acao === 'extrato') return 'Abrir extrato'
   if (a.acao === 'pedidos') return 'Ver pedidos'
+  if (a.acao === 'rateios') return orfaos.value[a.loja] ? 'Esconder' : 'Ver rateios'
   return props.canEdit ? 'Sincronizar' : 'Abrir extrato'
+}
+
+// 19/11 (tarefa 14): "N rateio(s) com linha de despesa sumida". "Ver rateios" abre aqui
+// mesmo a lista dos órfãos da loja, com o link pro Raio-X dos pedidos dela (lá ficam o
+// Desfazer e o Refazer). O rateio nunca some calado: a parte continua nos pedidos.
+const orfaos = ref<Record<string, { lendo: boolean; erro: string; lista: Rateio[] }>>({})
+async function verOrfaos(conta: string) {
+  if (orfaos.value[conta]) {
+    const { [conta]: _fechado, ...resto } = orfaos.value
+    orfaos.value = resto
+    return
+  }
+  orfaos.value = { ...orfaos.value, [conta]: { lendo: true, erro: '', lista: [] } }
+  try {
+    const id = (await idDaLoja(api, conta)) || conta
+    const lista = listaDeRateios(await api(URL_RATEIOS, { query: { loja: id, orfao: 1 } })).filter(rateioOrfao)
+    orfaos.value = { ...orfaos.value, [conta]: { lendo: false, erro: '', lista } }
+  } catch (e: any) {
+    orfaos.value = { ...orfaos.value, [conta]: { lendo: false, erro: erroDoRateio(e, 'Não consegui ler os rateios desta conta.').texto, lista: [] } }
+  }
+}
+function linkPedido(conta: string, pedido: string) {
+  return router.resolve({ path: '/conciliacao', query: { visao: 'pedidos', loja: conta, q: pedido } }).href
 }
 
 // 16/10 (Vinicius): sem movimento com extrato lido e "aguardando o repasse" da TikTok
@@ -621,15 +701,23 @@ onMounted(() => {
                         {{ fmtCob(m.empresa[k]) }}<span v-if="k === 'penalidades' && m.empresa.sem_dono" class="ml-1 rounded bg-amber-100 px-1 text-[10px] text-amber-800 dark:bg-amber-900/40 dark:text-amber-300" title="linhas que ainda ninguém classificou">{{ m.empresa.sem_dono }} sem dono</span>
                       </td>
                     </tr>
+                    <!-- 19/11 (tarefa 14): informação, não soma nas colunas -->
+                    <tr v-if="(m.empresa.rateado || 0) > 0.005" class="border-b text-[11px] text-muted-foreground" data-rateado-mes>
+                      <td class="px-2 py-1 pl-4">Rateado para pedidos <span class="text-[10px]">(<template v-if="m.empresa.rateado_linhas">{{ m.empresa.rateado_linhas }} linha(s); </template>já saiu do Sobrou de cada pedido, marca RAT; não soma aqui)</span></td>
+                      <td colspan="2" class="whitespace-nowrap px-2 py-1 text-right tabular-nums">{{ fmtMoney(m.empresa.rateado) }}</td>
+                    </tr>
                     <template v-for="g in grupos" :key="'c' + m.mes + g.key">
                       <tr v-show="abertosCob[m.mes]" class="border-b font-semibold">
-                        <td class="px-2 py-1 pl-4">{{ g.label }} <button type="button" class="ml-1 font-semibold text-primary underline" @click="alternarCob(m.mes + g.key)">{{ abertosCob[m.mes + g.key] ? 'esconder' : 'mostrar' }}</button></td>
+                        <td class="px-2 py-1 pl-4">{{ g.label }} <button type="button" class="ml-1 font-semibold text-primary underline" @click="alternarCob(m.mes + g.key)">{{ abertosCob[m.mes + g.key] ? 'esconder' : 'mostrar' }}</button><span v-if="(m.por_plataforma[g.key]?.rateado || 0) > 0.005" class="ml-1 text-[10px] font-normal text-muted-foreground">· rateado para pedidos {{ fmtMoney(m.por_plataforma[g.key]?.rateado) }}</span></td>
                         <td v-for="k in COB_COLS" :key="k" class="whitespace-nowrap px-2 py-1 text-right tabular-nums" :class="cobCls(m.por_plataforma[g.key]?.[k])">
                           {{ fmtCob(m.por_plataforma[g.key]?.[k]) }}<span v-if="k === 'penalidades' && m.por_plataforma[g.key]?.sem_dono" class="ml-1 rounded bg-amber-100 px-1 text-[10px] text-amber-800 dark:bg-amber-900/40 dark:text-amber-300" title="linhas que ainda ninguém classificou">{{ m.por_plataforma[g.key]?.sem_dono }} sem dono</span>
                         </td>
                       </tr>
                       <tr v-for="l in g.lojas" v-show="abertosCob[m.mes] && abertosCob[m.mes + g.key]" :key="'c' + m.mes + l.conta" class="border-b">
-                        <td class="px-2 py-1 pl-7">{{ l.conta }}</td>
+                        <td class="px-2 py-1 pl-7">
+                          {{ l.conta }}<span v-if="(m.lojas[l.conta]?.rateado || 0) > 0.005" class="ml-1 text-[10px] text-muted-foreground" data-rateado-loja>· rateado para pedidos {{ fmtMoney(m.lojas[l.conta]?.rateado) }}</span>
+                          <button v-if="canEdit && temDespesa(m.lojas[l.conta])" type="button" class="ml-1 inline-flex items-center gap-0.5 font-semibold text-primary underline" title="dividir a despesa sem pedido desta conta (Ads, ajustes) entre os pedidos dela: sai do Sobrou de cada um" data-ratear-cobranca @click="abrirRateio(m.mes, l)"><Split class="size-3" aria-hidden="true" />Ratear</button>
+                        </td>
                         <td v-for="k in COB_COLS" :key="k" class="whitespace-nowrap px-2 py-1 text-right tabular-nums" :class="cobCls(m.lojas[l.conta]?.[k])">
                           {{ fmtCob(m.lojas[l.conta]?.[k]) }}<span v-if="k === 'penalidades' && m.lojas[l.conta]?.sem_dono" class="ml-1 rounded bg-amber-100 px-1 text-[10px] text-amber-800 dark:bg-amber-900/40 dark:text-amber-300">{{ m.lojas[l.conta]?.sem_dono }} sem dono</span>
                         </td>
@@ -639,7 +727,7 @@ onMounted(() => {
                 </tbody>
               </table>
             </div>
-            <div class="border-t px-3 py-1.5 text-[11px] text-muted-foreground">Vermelho = a plataforma tirou; verde = devolveu. Publicidade o robô classifica sozinho — na Shopee e na Amazon é a recarga de Ads; no ML é o Product Ads de cada dia, que vem na fatura. A fatura do ML não aparece aqui: tarifa, frete, parcelamento, devolução e ICMS DIFAL já saíram de cada venda, e o pagamento dela no saldo é o Ads já contado. O ICMS DIFAL da Shopee vai pro pedido (o nº vem no texto da linha); o de pedido de antes do início aparece como pedido anterior ao início. Penalidades e ajustes ficam sem dono até alguém classificar no Extrato do dia — "N sem dono" é dinheiro que saiu e ninguém olhou (inclui dinheiro segurado pra dívida maior do que a fatura do ML deve).<template v-if="dados.inicio"> A conta começa em {{ fmtDia(dados.inicio + 'T12:00:00') }}.</template></div>
+            <div class="border-t px-3 py-1.5 text-[11px] text-muted-foreground">Vermelho = a plataforma tirou; verde = devolveu. Publicidade o robô classifica sozinho — na Shopee e na Amazon é a recarga de Ads; no ML é o Product Ads de cada dia, que vem na fatura. A fatura do ML não aparece aqui: tarifa, frete, parcelamento, devolução e ICMS DIFAL já saíram de cada venda, e o pagamento dela no saldo é o Ads já contado. O ICMS DIFAL da Shopee vai pro pedido (o nº vem no texto da linha); o de pedido de antes do início aparece como pedido anterior ao início. Penalidades e ajustes ficam sem dono até alguém classificar no Extrato do dia — "N sem dono" é dinheiro que saiu e ninguém olhou (inclui dinheiro segurado pra dívida maior do que a fatura do ML deve). <b>Ratear</b> (ao lado do nome da conta) divide a despesa entre os pedidos da conta: ela sai daqui e vai pro Sobrou de cada pedido (marca RAT na aba Pedidos); "Rateado para pedidos" só informa quanto foi.<template v-if="dados.inicio"> A conta começa em {{ fmtDia(dados.inicio + 'T12:00:00') }}.</template></div>
           </div>
         </div>
 
@@ -648,7 +736,8 @@ onMounted(() => {
         <div class="flex min-w-0 flex-col rounded-md border bg-card">
           <div class="rounded-t-md bg-[#1f3a5f] px-3 py-1.5 text-center text-xs font-semibold text-white">Onde agir hoje</div>
           <div class="space-y-2 p-2">
-            <div v-for="(a, i) in dados.agir" :key="i" class="flex items-start justify-between gap-2 rounded-md border px-2.5 py-2 text-xs" :class="agirCls(a.gravidade)">
+            <template v-for="(a, i) in dados.agir" :key="i">
+            <div class="flex items-start justify-between gap-2 rounded-md border px-2.5 py-2 text-xs" :class="agirCls(a.gravidade)" :data-agir="a.acao">
               <div class="min-w-0">
                 <div class="font-bold">{{ a.titulo }}</div>
                 <div class="text-[11px] text-muted-foreground">{{ a.detalhe }}</div>
@@ -656,6 +745,20 @@ onMounted(() => {
               <a v-if="linkDe(a)" :href="linkDe(a)!" target="_blank" rel="noopener" title="abre numa aba nova" class="shrink-0 rounded-md bg-primary px-2 py-1 text-[11px] font-semibold text-primary-foreground">{{ rotuloAcao(a) }}</a>
               <button v-else type="button" class="shrink-0 rounded-md bg-primary px-2 py-1 text-[11px] font-semibold text-primary-foreground" @click="agir(a)">{{ rotuloAcao(a) }}</button>
             </div>
+            <!-- 19/11 (tarefa 14): os rateios com linha sumida desta loja -->
+            <div v-if="a.acao === 'rateios' && orfaos[a.loja]" class="-mt-1 space-y-1 rounded-md border px-2.5 py-2 text-[11px]" :class="agirCls(a.gravidade)" data-orfaos-rateio>
+              <div v-if="orfaos[a.loja].lendo" class="text-muted-foreground"><Loader2 class="mr-1 inline size-3.5 animate-spin" /> lendo os rateios…</div>
+              <div v-else-if="orfaos[a.loja].erro" class="text-red-700 dark:text-red-300">{{ orfaos[a.loja].erro }}</div>
+              <div v-else-if="!orfaos[a.loja].lista.length" class="text-muted-foreground">nenhum rateio com linha sumida agora (o recálculo pode ter religado)</div>
+              <div v-for="r in orfaos[a.loja].lista" :key="r.id" class="border-b pb-1 last:border-b-0 last:pb-0">
+                <b>{{ r.descricao || 'Despesa rateada entre pedidos' }}</b> · {{ fmtMoney(r.valor_total) }} · por {{ r.criado_por || '—' }} em {{ fmtDiaHora(r.criado_em) }}
+                <div class="text-muted-foreground">
+                  a parte continua nos pedidos; desfaça ou refaça pelo Raio-X de um deles:
+                  <template v-for="(p, k) in (r.partes || []).slice(0, 5)" :key="p.pedido_bling"><template v-if="k">, </template><a :href="linkPedido(a.loja, p.pedido_bling)" target="_blank" rel="noopener" class="font-semibold text-foreground underline">{{ p.pedido_bling }}</a></template><template v-if="(r.partes || []).length > 5"> +{{ (r.partes || []).length - 5 }}</template>
+                </div>
+              </div>
+            </div>
+            </template>
             <div v-if="!dados.agir.length" class="rounded-md border border-emerald-300 bg-emerald-50 px-2.5 py-3 text-center text-xs text-emerald-800 dark:bg-emerald-950/20 dark:text-emerald-300">nada pra agir: dia fechado e sem pendência em todas as contas<template v-if="dados.esperando?.length"> (só os conferidos esperando, abaixo)</template></div>
           </div>
           <div v-if="dados.esperando?.length" class="border-t px-2 py-1.5">
@@ -713,6 +816,19 @@ onMounted(() => {
         </div>
       </div>
 
+      <ConciliacaoRateio
+        v-if="rateio.aberto"
+        v-model:aberto="rateio.aberto"
+        :loja="rateio.loja"
+        :integration-id="rateio.integrationId"
+        :de="rateio.de"
+        :ate="rateio.ate"
+        :inicio="rateio.inicio"
+        :can-edit="canEdit"
+        @rateado="carregar()"
+        @recarregar="carregar()"
+      />
+
       <!-- 19/10: bloco "Resultado do mês" (maquete docs/img/conciliacao-resultado-mes.png) — construído, mas
            ESCONDIDO até o Vinicius liberar ("esse painel do mês não vamos usar ainda"). MOSTRAR_MES liga. -->
       <div v-if="MOSTRAR_MES" class="rounded-md border bg-card">
@@ -733,6 +849,7 @@ onMounted(() => {
               <tr class="border-b"><td class="px-2 py-1">Entrou de pedidos do mês (líquido, já com estornos e mediações)</td><td v-for="c in COLS_MES" :key="c.key" class="whitespace-nowrap px-2 py-1 text-right text-emerald-700">{{ fmtSinal(rm(c.key).entrou_pedidos_mes) }}</td></tr>
               <tr class="border-b"><td class="px-2 py-1">Entrou de pedidos de ANTES do início do painel <span class="block text-[10px] text-muted-foreground">entrou − saiu dessas vendas; não é conferido pedido a pedido e o custo não está no painel</span></td><td v-for="c in COLS_MES" :key="c.key" class="whitespace-nowrap px-2 py-1 text-right" :class="cobCls(-anterioresLiquido(c.key))">{{ fmtSinal(anterioresLiquido(c.key)) }}</td></tr>
               <tr class="border-b"><td class="px-2 py-1">Cobranças sem pedido: Ads, penalidades e ajustes <span class="block text-[10px] text-muted-foreground">o quadro "Cobranças da plataforma"; ao lado, quantas linhas ainda estão sem dono</span></td><td v-for="c in COLS_MES" :key="c.key" class="whitespace-nowrap px-2 py-1 text-right" :class="cobCls(cobrancasTotal(c.key))">{{ fmtCob(cobrancasTotal(c.key)) }}<span v-if="cbm(c.key).sem_dono" class="ml-1 rounded bg-amber-100 px-1 text-[10px] text-amber-800 dark:bg-amber-900/40 dark:text-amber-300">{{ cbm(c.key).sem_dono }} sem dono</span></td></tr>
+              <tr class="border-b" data-caixa-rateado><td class="px-2 py-1">Despesa rateada para pedidos (Ads, ajustes) <span class="block text-[10px] text-muted-foreground">saiu da conta do mesmo jeito; a parte de cada pedido sai do Sobrou dele (bloco 2)</span></td><td v-for="c in COLS_MES" :key="c.key" class="whitespace-nowrap px-2 py-1 text-right" :class="cobCls(rateadoDe(c.key))">{{ fmtCob(rateadoDe(c.key)) }}</td></tr>
               <tr class="border-b text-muted-foreground"><td class="px-2 py-1">Preso na reserva da Amazon (lançado, ainda não liberado — não conta como entrou)</td><td v-for="c in COLS_MES" :key="c.key" class="whitespace-nowrap px-2 py-1 text-right">{{ fmtMoney(presoDe(c.key)) }}</td></tr>
               <tr class="border-b bg-muted/40 font-bold"><td class="px-2 py-1">= Entrou líquido nas plataformas no mês</td><td v-for="c in COLS_MES" :key="c.key" class="whitespace-nowrap px-2 py-1 text-right" :class="cobCls(-entrouLiquido(c.key))">{{ fmtSinal(entrouLiquido(c.key)) }}</td></tr>
               <tr class="border-b text-muted-foreground"><td class="px-2 py-1">Repasses pro banco (saques) no mês — informação, não é ganho</td><td v-for="c in COLS_MES" :key="c.key" class="whitespace-nowrap px-2 py-1 text-right">{{ fmtMoney(rm(c.key).saques) }}</td></tr>
@@ -743,11 +860,13 @@ onMounted(() => {
               <tr class="border-b"><td class="px-2 py-1">− Custo dos produtos (preço de custo do Bling)</td><td v-for="c in COLS_MES" :key="c.key" class="whitespace-nowrap px-2 py-1 text-right text-red-600">{{ fmtSinal(-(rm(c.key).liberados_custo || 0)) }}</td></tr>
               <tr class="border-b"><td class="px-2 py-1">− Reembolsos ao cliente (painel Reembolso)</td><td v-for="c in COLS_MES" :key="c.key" class="whitespace-nowrap px-2 py-1 text-right text-red-600">{{ fmtSinal(-(rm(c.key).liberados_reembolso || 0)) }}</td></tr>
               <tr class="border-b"><td class="px-2 py-1">− Frete pago fora da plataforma (Melhor Envio)</td><td v-for="c in COLS_MES" :key="c.key" class="whitespace-nowrap px-2 py-1 text-right text-red-600">{{ fmtSinal(-(rm(c.key).liberados_frete_pago || 0)) }}</td></tr>
+              <tr class="border-b"><td class="px-2 py-1">− Despesa rateada entre pedidos (Ads, ajustes)</td><td v-for="c in COLS_MES" :key="c.key" class="whitespace-nowrap px-2 py-1 text-right text-red-600">{{ fmtSinal(-(rm(c.key).liberados_rateio || 0)) }}</td></tr>
               <tr class="border-b bg-muted/40 font-bold"><td class="px-2 py-1">= Sobrou dos pedidos liberados <span class="block text-[10px] font-normal text-muted-foreground">margem = sobrou ÷ custo</span></td><td v-for="c in COLS_MES" :key="c.key" class="whitespace-nowrap px-2 py-1 text-right" :class="cobCls(-(rm(c.key).liberados_sobrou || 0))">{{ fmtSinal(rm(c.key).liberados_sobrou) }}<span class="block text-[10px] font-normal text-muted-foreground">margem {{ fmtPct(margemLiberados(c.key)) }}</span></td></tr>
               <tr class="border-b text-muted-foreground"><td class="px-2 py-1">Ainda a liberar: previsto pela plataforma (sem margem — só quando liberar)</td><td v-for="c in COLS_MES" :key="c.key" class="whitespace-nowrap px-2 py-1 text-right">{{ fmtMoney(aLiberarDe(c.key)) }}</td></tr>
 
               <tr class="border-b bg-muted/60 font-bold text-[#1f3a5f] dark:text-slate-200"><td class="px-2 py-1.5" :colspan="COLS_MES.length + 1">3. Resultado real do mês — o que dá pra afirmar hoje</td></tr>
               <tr class="border-b"><td class="px-2 py-1">Sobrou dos pedidos já liberados (bloco 2)</td><td v-for="c in COLS_MES" :key="c.key" class="whitespace-nowrap px-2 py-1 text-right" :class="cobCls(-(rm(c.key).liberados_sobrou || 0))">{{ fmtSinal(rm(c.key).liberados_sobrou) }}</td></tr>
+              <tr class="border-b"><td class="px-2 py-1">− Despesa rateada para pedidos cancelados, que saíram da conta ou que não vão liberar <span class="block text-[10px] text-muted-foreground">a parte ficou no pedido, mas a despesa existiu</span></td><td v-for="c in COLS_MES" :key="c.key" class="whitespace-nowrap px-2 py-1 text-right text-red-600">{{ fmtSinal(-(rm(c.key).cancelados_rateio || 0)) }}</td></tr>
               <tr class="border-b"><td class="px-2 py-1">− Cobranças sem pedido do mês (bloco 1)</td><td v-for="c in COLS_MES" :key="c.key" class="whitespace-nowrap px-2 py-1 text-right" :class="cobCls(cobrancasTotal(c.key))">{{ fmtCob(cobrancasTotal(c.key)) }}</td></tr>
               <tr class="border-b bg-amber-50 font-extrabold dark:bg-amber-950/20"><td class="px-2 py-1.5">= Resultado do mês até {{ fmtDia(dados.dia + 'T12:00:00') }} (pedidos liberados − cobranças)</td><td v-for="c in COLS_MES" :key="c.key" class="whitespace-nowrap px-2 py-1.5 text-right" :class="cobCls(-resultadoMes(c.key))">{{ fmtSinal(resultadoMes(c.key)) }}</td></tr>
               <tr class="border-b text-muted-foreground"><td class="px-2 py-1">+ Entrou de vendas de antes do início (sem custo no painel — à parte, não entra no resultado)</td><td v-for="c in COLS_MES" :key="c.key" class="whitespace-nowrap px-2 py-1 text-right">{{ fmtSinal(anterioresLiquido(c.key)) }}</td></tr>
@@ -755,7 +874,7 @@ onMounted(() => {
             </tbody>
           </table>
         </div>
-        <div class="border-t px-3 py-1.5 text-[11px] text-muted-foreground"><b>1. Caixa</b>: o que entrou e saiu das contas das plataformas no mês, linha por linha do extrato — a mesma conta do Extrato do dia, só somada; reservas e repasses pro banco ficam de fora do "entrou líquido". <b>2. Pedidos liberados</b>: só os pedidos vendidos a partir do início do painel que já liberaram — recebido de verdade − custo − reembolso − frete pago fora = sobrou; é o único número com custo. <b>3. Resultado</b>: sobrou dos liberados − cobranças sem pedido. O que entrou de vendas de antes do início aparece à parte (sem custo); o que ainda vai liberar aparece como previsto (sem margem). A partir do mês seguinte ao início, o mês inteiro cai no bloco 2 e o resultado fecha sozinho.</div>
+        <div class="border-t px-3 py-1.5 text-[11px] text-muted-foreground"><b>1. Caixa</b>: o que entrou e saiu das contas das plataformas no mês, linha por linha do extrato — a mesma conta do Extrato do dia, só somada; reservas e repasses pro banco ficam de fora do "entrou líquido"; a despesa rateada entre pedidos continua no caixa (saiu da conta), numa linha à parte das Cobranças. <b>2. Pedidos liberados</b>: só os pedidos vendidos a partir do início do painel que já liberaram — recebido de verdade − custo − reembolso − frete pago fora − despesa rateada entre pedidos = sobrou; é o único número com custo. <b>3. Resultado</b>: sobrou dos liberados − despesa rateada para pedidos cancelados − cobranças sem pedido (a despesa rateada dos liberados já saiu do sobrou deles). O que entrou de vendas de antes do início aparece à parte (sem custo); o que ainda vai liberar aparece como previsto (sem margem). A partir do mês seguinte ao início, o mês inteiro cai no bloco 2 e o resultado fecha sozinho.</div>
       </div>
     </template>
   </div>

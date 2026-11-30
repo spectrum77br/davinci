@@ -458,6 +458,13 @@ function pvTable(){
  const body=rows.length?rows.map(pvRow).join(''):`<tr class="pv-vazio"><td colspan="${cols.length+3}">${esc(vazio)}</td></tr>`;
  return `<div class="p2-frame p2-list-frame pv-frame" data-pv-frame><table class="p2-grid pv-grid"><colgroup><col class="pv-col-pick"><col class="pv-col-pedido_marketplace">${cols.map(c=>`<col class="pv-col-${c.key}">`).join('')}<col class="pv-col-resto"></colgroup><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
 }
+// 30/11/2026: o pedido buscado pelo número inteiro (o do marketplace ou o do sistema) aparece mesmo fora
+// dos filtros marcados (a lista abre em "Em aberto" e um pedido antigo, já entregue, não era achado). A
+// tela diz quantos vieram assim, para ninguém estranhar a situação diferente da marcada.
+function pvForaDoFiltro(){
+ const n=Number(storeSales?.fora_do_filtro)||0;if(!n)return '';
+ return `<p class="pv-fora-do-filtro" data-pv-fora>${n===1?'1 pedido achado pelo número, fora dos filtros marcados.':`${qty(n)} pedidos achados pelo número, fora dos filtros marcados.`}</p>`;
+}
 function pvPager(){
  const total=Number(storeSales?.total||0),offset=storeSalesOffset,from=total?offset+1:0,to=Math.min(offset+PV_PAGE,total);
  return `<div class="lst-pager pv-pager"><span>${qty(from)}–${qty(to)} de ${qty(total)}</span><div><button type="button" class="lst-page" data-pv-page="-1" ${offset<=0?'disabled':''}>Anterior</button><button type="button" class="lst-page" data-pv-page="1" ${offset+PV_PAGE>=total?'disabled':''}>Próxima</button></div></div>`;
@@ -470,7 +477,7 @@ function storeSalesPage(){
  if(need('centro_custo')||need('produtos_condicoes'))pvRulesEnsure();
  if(need('chamado'))pvChamadosEnsure();
  const erro=pvLoad.error?`<p class="lst-erro" role="alert">${esc(pvLoad.error)} <button type="button" class="lst-link" data-pv-retry>Tentar de novo</button></p>`:'';
- return `<section class="native-list pv-list${(pvLoad.loading||pvLoad.waiting)&&storeSales?' is-loading':''}">${pvOwnTab()?salesTabs():''}${pvBar()}${erro}<div class="pv-split"><div class="pv-split-list">${pvTable()}${pvPager()}</div>${PV_LADO}</div></section>`;
+ return `<section class="native-list pv-list${(pvLoad.loading||pvLoad.waiting)&&storeSales?' is-loading':''}">${pvOwnTab()?salesTabs():''}${pvBar()}${erro}${pvForaDoFiltro()}<div class="pv-split"><div class="pv-split-list">${pvTable()}${pvPager()}</div>${PV_LADO}</div></section>`;
 }
 
 // ─── Desenho, foco e rolagem ─────────────────────────────────────────────────────────────────────

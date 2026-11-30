@@ -1050,6 +1050,22 @@ class Settings(BaseSettings):
     # Eduardo.
     nf_auto_temu: bool = True
 
+    # NF automática segura o pedido cujo CEP da ENTREGA (o que a loja ML/Shopee
+    # diz, lido pelo shipment check — services/cep_loja) é diferente do CEP do
+    # Bling (dono, 30/11/2026, pedido 311099: o cliente mudou o endereço na
+    # loja e a NF sairia com o endereço velho). LIGADA por padrão — é chave de
+    # emergência: NF_SEGURAR_CEP_LOJA=false volta ao de antes (a NF não olha o
+    # CEP da loja). A leitura do CEP continua de qualquer jeito.
+    nf_segurar_cep_loja: bool = True
+    # Com a chave acima ligada: quantos minutos, NO MÍNIMO, o pedido ML/Shopee
+    # recém-chegado espera o shipment check (de minuto em minuto) ler o CEP da
+    # entrega antes da NF automática (services/cep_loja.conferir_nf). Própria
+    # da conferência do CEP — a espera do Flex (`flex_espera_envio_min` / o
+    # "pedido Flex no .sp" da tela) vira 0 quando o .sp é desligado, e a NF
+    # sairia antes de o CEP ser lido (revisão de 30/11). Vale a maior das duas.
+    # Termina antes quando o pedido ganha prazo de despacho ou CEP (1ª leitura).
+    nf_cep_loja_espera_min: int = 10
+
     # Conferência de estoque nos marketplaces (ML e Shopee): compara o que o
     # anúncio mostra com o que o DaVinci acha que devia mostrar. Ficou QUEBRADA
     # desde que nasceu (ImportError) — 12 rodadas por dia sem tocar em nada.

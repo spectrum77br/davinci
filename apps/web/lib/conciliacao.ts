@@ -156,3 +156,265 @@ export function hojeISO() {
 export function diaValido(v: unknown): v is string {
   return typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && somaDias(v, 0) === v
 }
+
+// ---------------------------------------------------------------------------------
+// Rateio de despesa entre pedidos (tarefa 14, aprovada pelo dono em 19/11/2026).
+// A linha de despesa sem pedido (Ads da Amazon, ajuste no extrato; Product Ads do ML
+// na fatura) é dividida entre pedidos da MESMA loja: a parte de cada um sai só do
+// Sobrou e da margem dele (como o ICMS DIFAL e o frete pago fora), sem mexer no
+// recebido nem na situação. A linha fica com a classificação 'rateado', que NÃO é um
+// botão de classificar: só o diálogo do rateio põe e só o Desfazer tira (o servidor
+// recusa o PATCH com 409 `linha_rateada`).
+export const CLASSIFICACAO_RATEADO = 'rateado'
+export const ROTULO_RATEADO = 'Rateada entre pedidos'
+// O rótulo da classificação de uma linha: o servidor não põe 'rateado' na lista de
+// rótulos (ela vira os botões), então a tela garante o nome certo.
+export function rotuloClassificacao(m: { classificacao: string | null; classificacao_label?: string | null }) {
+  if (m.classificacao === CLASSIFICACAO_RATEADO) return ROTULO_RATEADO
+  return m.classificacao_label || m.classificacao || ''
+}
+
+export type CriterioRateio = 'proporcional' | 'iguais' | 'digitado'
+// Os 3 critérios do dono, na ordem dele; o proporcional vem marcado (decisão 1).
+export const CRITERIOS_RATEIO: Array<{ key: CriterioRateio; label: string; dica: string }> = [
+  { key: 'proporcional', label: 'Proporcional ao valor do pedido', dica: 'pedido maior leva parte maior (pelo total do pedido no Bling)' },
+  { key: 'iguais', label: 'Partes iguais', dica: 'o mesmo valor para cada pedido; o centavo que sobra vai para o pedido maior' },
+  { key: 'digitado', label: 'Digitar o valor de cada pedido', dica: 'a soma tem de bater no centavo com o total' },
+]
+export function rotuloCriterio(c: string | null | undefined) {
+  return CRITERIOS_RATEIO.find((x) => x.key === c)?.label || c || ''
+}
+
+// As linhas que o rateio aceita (decisão 8) — o mesmo filtro do servidor, só para a
+// tela decidir se oferece "Ou ratear entre pedidos". Quem decide é o servidor.
+// Nunca: saque, reserva, fatura do ML cobrada do saldo, segurado pra dívida, imposto
+// (o DIFAL vai pro pedido), crédito, linha com pedido, pedido anterior ao início.
+const TIPOS_QUE_NAO_SE_RATEIAM = new Set(['saque', 'saque_confirmado', 'saque_cancelado', 'fatura_cobrada', 'cobranca_divida', 'imposto'])
+const CLASSIFICACOES_QUE_SE_RATEIAM = new Set(['', 'publicidade', 'ajuste', 'outro'])
+export function podeRatear(m: { tipo: string; pedido_bling: string | null; classificacao: string | null; status?: string; debito: number | null; credito: number | null }) {
+  if (m.pedido_bling || m.status === 'anterior') return false
+  if (Math.round(((m.debito || 0) - (m.credito || 0)) * 100) <= 0) return false
+  if (m.tipo.startsWith('reserva_') || TIPOS_QUE_NAO_SE_RATEIAM.has(m.tipo)) return false
+  return CLASSIFICACOES_QUE_SE_RATEIAM.has(m.classificacao || '')
+}
+
+// Uma linha de despesa no diálogo (o GET /despesas-sem-pedido; a linha do Extrato e a
+// origem de um rateio desfeito viram a mesma coisa). `valor` = débito − crédito.
+export type LinhaDespesa = {
+  id: string
+  origem?: string | null
+  tipo: string
+  tipo_label?: string | null
+  data: string | null
+  descricao: string | null
+  valor: number
+  classificacao?: string | null
+  dia_fechado?: boolean
+  // débito de ajuste com crédito de MESMO valor no mesmo dia: provavelmente se anulam (aviso, não bloqueia)
+  tem_credito_igual?: boolean
+}
+export function linhaDoMovimento(m: { id: string; origem?: string | null; tipo: string; tipo_label?: string | null; data: string | null; descricao: string | null; debito: number | null; credito: number | null; classificacao?: string | null }, diaFechado = false): LinhaDespesa {
+  return {
+    id: m.id,
+    origem: m.origem ?? null,
+    tipo: m.tipo,
+    tipo_label: m.tipo_label || tipoMov(m.tipo),
+    data: m.data,
+    descricao: m.descricao,
+    valor: Math.round(((m.debito || 0) - (m.credito || 0)) * 100) / 100,
+    classificacao: m.classificacao ?? null,
+    dia_fechado: diaFechado,
+  }
+}
+
+// O rateio como o servidor devolve (GET /rateios, GET /rateios/{id}, POST /rateios).
+export type ParteRateio = { pedido_id?: string | null; pedido_bling: string; base?: number | null; valor: number; situacao?: string | null; situacao_label?: string | null; ativa?: boolean; cancelado?: boolean }
+// `movimento_id` é a ligação com a linha; o resto é a FOTO da linha na hora do rateio
+export type OrigemRateio = { id?: string; movimento_id?: string | null; origem?: string | null; tipo?: string | null; tipo_label?: string | null; data?: string | null; descricao?: string | null; descricao_linha?: string | null; valor: number; orfa?: boolean }
+export type Rateio = {
+  id: string
+  integration_id?: string | null
+  loja?: string | null
+  ativo?: boolean
+  valor_total: number
+  criterio: CriterioRateio
+  criterio_label?: string | null
+  n_pedidos?: number
+  n_linhas?: number
+  periodo_de?: string | null
+  periodo_ate?: string | null
+  descricao?: string | null
+  criado_por?: string | null
+  criado_em?: string | null
+  desfeito_por?: string | null
+  desfeito_em?: string | null
+  desfeito_motivo?: string | null
+  origens?: OrigemRateio[]
+  partes?: ParteRateio[]
+  avisos?: { tem_pedido_cancelado?: boolean; pedidos_cancelados?: string[]; orfao?: boolean } | null
+  tem_pedido_cancelado?: boolean
+  orfao?: boolean
+}
+// O rateio ativo de uma linha do Extrato (vem junto da linha): a caixa da linha rateada.
+export type RateioDaLinha = {
+  id: string
+  valor_total: number
+  criterio: CriterioRateio
+  criterio_label?: string | null
+  descricao?: string | null
+  n_pedidos?: number
+  criado_por?: string | null
+  criado_em?: string | null
+}
+// O bloco "Rateios recebidos" do Raio-X: a parte DESTE pedido em cada rateio ativo.
+export type RateioRecebido = {
+  rateio_id: string
+  valor: number
+  base?: number | null
+  descricao?: string | null
+  criado_por?: string | null
+  criado_em?: string | null
+  criterio?: CriterioRateio | null
+  criterio_label?: string | null
+  valor_total?: number | null
+  periodo_de?: string | null
+  periodo_ate?: string | null
+  n_pedidos?: number | null
+  n_linhas?: number | null
+  origens?: OrigemRateio[]
+  avisos?: { tem_pedido_cancelado?: boolean; orfao?: boolean } | null
+  tem_pedido_cancelado?: boolean
+  // os nº dos pedidos do rateio que deixaram de ser venda depois
+  pedidos_cancelados?: string[]
+  // ESTE pedido deixou de ser venda depois do rateio
+  este_cancelado?: boolean
+  orfao?: boolean
+}
+// A lista do GET /rateios, venha ela como lista ou dentro de `rateios`/`itens`.
+export function listaDeRateios(r: unknown): Rateio[] {
+  const o = r as Record<string, unknown> | unknown[] | null
+  const l = Array.isArray(o) ? o : o && typeof o === 'object' ? (o.rateios ?? o.itens ?? o.items) : null
+  return Array.isArray(l) ? (l.filter((x) => x && typeof x === 'object' && (x as Rateio).id) as Rateio[]) : []
+}
+// Um pedido do rateio foi cancelado/devolvido/saiu da loja depois (decisão 6): a parte
+// fica nele e a tela oferece Refazer. Nada é redistribuído sozinho.
+export function temPedidoCancelado(r: { tem_pedido_cancelado?: boolean; avisos?: { tem_pedido_cancelado?: boolean } | null } | null | undefined) {
+  return !!(r?.tem_pedido_cancelado || r?.avisos?.tem_pedido_cancelado)
+}
+export function rateioOrfao(r: { orfao?: boolean; avisos?: { orfao?: boolean } | null } | null | undefined) {
+  return !!(r?.orfao || r?.avisos?.orfao)
+}
+// "Rateada entre 3 pedidos por fulana em 19/11 10:30"
+export function textoRateada(n: number | null | undefined, por: string | null | undefined, em: string | null | undefined) {
+  const quantos = n ? `entre ${n} pedido${n === 1 ? '' : 's'}` : 'entre pedidos'
+  return `Rateada ${quantos}${por ? ` por ${por}` : ''}${em ? ` em ${fmtDiaHora(em)}` : ''}`
+}
+// "Publicidade (Ads) 12/11 · Ajuste da Amazon 13/11" (até 3; depois "+N")
+export function resumoOrigens(origens: OrigemRateio[] | null | undefined) {
+  const l = origens || []
+  const partes = l.slice(0, 3).map((o) => [o.tipo_label || (o.tipo ? tipoMov(o.tipo) : 'linha'), o.data ? fmtDia(o.data) : ''].filter(Boolean).join(' '))
+  if (l.length > 3) partes.push(`+${l.length - 3}`)
+  return partes.join(' · ')
+}
+
+// O id da loja pelo nome (o rateio usa o id; o resto da Conciliação, o nome).
+export async function idDaLoja(api: (url: string, opts?: any) => Promise<any>, conta: string): Promise<string | null> {
+  const r = await api('/api/conciliacao/lojas')
+  const lojas: Array<{ conta: string; integration_id: string }> = Array.isArray(r?.lojas) ? r.lojas : []
+  return lojas.find((l) => l.conta === conta)?.integration_id || null
+}
+
+export const URL_RATEIOS = '/api/conciliacao/rateios'
+export function urlRateio(id: string) {
+  return `${URL_RATEIOS}/${encodeURIComponent(id)}`
+}
+export function urlDesfazerRateio(id: string) {
+  return `${urlRateio(id)}/desfazer`
+}
+// Desfazer pede motivo (decisão 5: strip, pelo menos 3 letras; o servidor confere de novo).
+export const MOTIVO_DESFAZER_MIN = 3
+export function problemaDoMotivo(motivo: string | null | undefined): string | null {
+  const t = (motivo || '').trim()
+  if (!t) return 'Escreva o motivo para desfazer o rateio.'
+  if (t.length < MOTIVO_DESFAZER_MIN) return `O motivo precisa de pelo menos ${MOTIVO_DESFAZER_MIN} letras.`
+  return null
+}
+// O aviso depois do Desfazer: a linha que volta sem destino reabre o dia fechado dela.
+export function textoDesfeito(r: { dias_reabertos?: string[] | null } | null | undefined) {
+  const dias = (r?.dias_reabertos || []).filter(Boolean)
+  if (!dias.length) return 'As linhas voltaram como estavam e o Sobrou dos pedidos foi refeito.'
+  const lista = dias.map((d) => fmtDia(`${d}T12:00:00`)).join(', ')
+  return `A linha voltou sem destino e o dia ${lista} foi reaberto: classifique ou vincule para fechar de novo.`
+}
+
+// As recusas do rateio em frase simples (o `detail.code` do servidor). A frase do
+// servidor manda quando vem; esta é a reserva.
+export const ERROS_RATEIO: Record<string, string> = {
+  rodada_em_andamento: 'O robô está recalculando esta conta agora. Espere um minuto e tente de novo.',
+  linha_rateada: 'Esta linha já está rateada entre pedidos (alguém fez agora, ou em outra aba). Leia de novo; para mudar, desfaça o rateio primeiro.',
+  linha_nao_rateavel: 'Uma ou mais linhas escolhidas não podem ser rateadas.',
+  ja_desfeito: 'Este rateio já tinha sido desfeito (talvez por outra pessoa). Leia de novo.',
+  motivo_obrigatorio: 'Escreva o motivo para desfazer (pelo menos 3 letras).',
+  rateio_nao_encontrado: 'Rateio não encontrado: leia de novo.',
+  sem_pedidos: 'Nenhum pedido no período: a despesa continua nas Cobranças.',
+  pedido_nao_pode_receber: 'Um ou mais pedidos deixaram de ser venda (cancelado, devolvido, estornado, saiu da conta ou venda não lida) e não recebem parte.',
+  pedido_nao_encontrado: 'Um ou mais pedidos não existem na Conciliação ou são de outra conta.',
+  pedido_repetido: 'O mesmo pedido apareceu duas vezes na lista.',
+  base_zero: 'Algum pedido não tem valor no Bling: tire o pedido ou use partes iguais.',
+  soma_nao_bate: 'A soma das partes não bate com o total no centavo.',
+  parte_invalida: 'Toda parte tem de ser maior que zero.',
+  forbidden: 'Você não tem permissão para ratear (pede Conciliação › editar).',
+}
+// Nestes a nossa frase diz mais que a do servidor ("rodada em andamento, tente em instantes").
+const FRASE_DA_TELA = new Set(['rodada_em_andamento', 'forbidden'])
+export type ErroRateio = { code: string | null; texto: string; detalhes: string[] }
+function statusDe(e: any): number | null {
+  const s = e?.status ?? e?.statusCode ?? e?.response?.status
+  return typeof s === 'number' ? s : null
+}
+// Um item da lista que vem junto da recusa (linhas ou pedidos com o motivo de cada um).
+function detalheEmTexto(x: unknown): string {
+  if (typeof x === 'string' || typeof x === 'number') return String(x)
+  if (!x || typeof x !== 'object') return ''
+  const o = x as Record<string, unknown>
+  const quem = [o.pedido_bling, o.numero, o.descricao, o.tipo_label, o.data ? fmtDia(String(o.data)) : null].filter((v) => v !== null && v !== undefined && v !== '').join(' ')
+  const porque = o.motivo ?? o.message ?? o.mensagem ?? o.msg
+  return [quem, porque].filter(Boolean).join(': ')
+}
+// Uma linha da recusa (409 linha_rateada manda só o id; 422 linha_nao_rateavel manda
+// {id, motivo, ...}) como ela aparece na tela: o id não aparece em lugar nenhum dela.
+function linhaEmTexto(x: unknown, nomeDaLinha: (id: string) => string | null): string {
+  const o = x && typeof x === 'object' ? (x as Record<string, unknown>) : null
+  const id = typeof x === 'string' || typeof x === 'number' ? String(x) : o && o.id != null ? String(o.id) : null
+  const nome = id ? nomeDaLinha(id) : null
+  if (!nome) return o ? detalheEmTexto(o) : 'uma linha que não está nesta lista'
+  const porque = o ? o.motivo ?? o.message ?? o.mensagem : null
+  return [nome, porque].filter(Boolean).join(': ')
+}
+// O erro da API em frase + a lista do porquê. Com `nomeDaLinha`, as linhas da recusa
+// saem como estão na tela (data, tipo, valor) no lugar do id. PURA.
+export function erroDoRateio(e: any, reserva = 'Não consegui fazer o rateio agora.', nomeDaLinha?: (id: string) => string | null): ErroRateio {
+  const d = e?.data?.detail
+  const st = statusDe(e)
+  // validação do FastAPI (lista de campos)
+  if (Array.isArray(d)) {
+    return { code: null, texto: 'Algum campo foi recusado pelo servidor.', detalhes: d.map(detalheEmTexto).filter(Boolean) }
+  }
+  const obj = d && typeof d === 'object' ? (d as Record<string, unknown>) : null
+  const code = obj && typeof obj.code === 'string' ? obj.code : st === 403 ? 'forbidden' : null
+  const doServidor = obj ? [obj.message, obj.mensagem, obj.detail].find((v) => typeof v === 'string' && v.trim()) as string | undefined : typeof d === 'string' && d.trim() ? d : undefined
+  const detalhes: string[] = []
+  // "detalhes" ([{pedido_bling, motivo}]) diz mais que "pedidos" (só os nºs): vale ele
+  const comDetalhes = Array.isArray(obj?.detalhes)
+  for (const k of ['linhas', comDetalhes ? 'detalhes' : 'pedidos', 'faltando', 'sobrando', 'motivos', 'itens']) {
+    const lista = obj?.[k]
+    if (Array.isArray(lista)) detalhes.push(...lista.map((x) => (k === 'linhas' && nomeDaLinha ? linhaEmTexto(x, nomeDaLinha) : detalheEmTexto(x))).filter(Boolean))
+  }
+  const texto = (code && FRASE_DA_TELA.has(code) ? ERROS_RATEIO[code] : null) || doServidor?.trim() || (code && ERROS_RATEIO[code]) || reserva
+  return { code, texto, detalhes }
+}
+// A resposta não chegou (rede, 5xx): o rateio pode ter sido gravado.
+export function respostaIncerta(e: any) {
+  const st = statusDe(e)
+  return !st || st >= 500
+}

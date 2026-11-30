@@ -38,6 +38,13 @@ componentes; a peça fica com os pedidos mais ANTIGOS — FIFO, ver
                    volta da varredura de hora em hora, que traz o pedido cujo
                    webhook se perdeu; vencido, decide a regra do físico (com
                    kit sem composição, a do virtual) e fica o warning;
+  - CEP da loja  → pedido ML/Shopee cujo CEP da entrega (o que a loja diz,
+                   lido pelo shipment check) é diferente do CEP do Bling NÃO
+                   entra na fila, sem marca nenhuma: aviso no sino (um por
+                   pedido e par de CEPs) e, corrigido o endereço no Bling, a
+                   passada seguinte enfileira sozinha (services/cep_loja;
+                   chave NF_SEGURAR_CEP_LOJA). Conferido ANTES do corte das
+                   vagas do tick: o segurado não toma a vaga dos novos;
   - adiados      → não ocupam as vagas do tick: o `_candidatos` pula por 5 min
                    quem foi adiado (marca no Redis) e os mais novos entram;
   - com estoque  → gera a planilha por faturador e cria os NfCommand de
@@ -86,7 +93,7 @@ from app.models import (
     StoreInfo,
 )
 from app.redis_client import redis
-from app.services import nf_emissao_gerar, threema, threema_envios
+from app.services import cep_loja, nf_emissao_gerar, threema, threema_envios
 from app.services.advisory_lock import SYNC_NAMESPACE
 from app.services.prioridade_estoque import aplicar_prioridade_estoque
 from app.services.sku_tags import classify_sku_tag
@@ -359,7 +366,11 @@ async def run_auto_enfileirar_nf() -> dict:
         except Exception:  # noqa: BLE001
             logger.exception("nf_auto_enfileirar_trava_ml_falhou")
 
-        numeros = await _candidatos(session)
+        # O corte das vagas do tick (`_MAX_POR_TICK`) vem DEPOIS do CEP da
+        # loja (1d): o pedido segurado pelo CEP pode ficar dias esperando o
+        # Bling e não pode tomar a vaga dos novos (revisão de 30/11).
+        numeros = await _candidatos(session, limite=None)
+        numeros = (await _conferir_cep_loja(session, numeros, summary))[:_MAX_POR_TICK]
         summary["candidatos"] = len(numeros)
 
         # Helpers do endpoint manual — mesma regra, mesmo comportamento.
@@ -1714,6 +1725,45 @@ async def _segurados_pelo_brinde(session, numeros: list[str]) -> set[str]:
     except Exception:  # noqa: BLE001
         logger.exception("nf_auto_enfileirar_brinde_trava_falhou")
         return set()
+
+
+async def _conferir_cep_loja(session, numeros: list[str], summary: dict) -> list[str]:
+    """1d) CEP da loja × CEP do Bling (dono, 30/11/2026 — pedido 311099: o
+    cliente mudou o endereço na Shopee depois da compra, o Bling ficou com o
+    CEP antigo e a NF sairia com ele). Devolve `numeros` sem os que não podem
+    entrar agora:
+      • segurados — CEP da entrega (lido pelo shipment check) CONHECIDO e
+        diferente do Bling: sem marca (nem 'erro', nem 83955); a passada
+        seguinte confere de novo e, com o Bling corrigido, enfileira sozinha.
+        Um aviso no sino por pedido (dedupe);
+      • esperando — ML/Shopee recém-chegado que o shipment check ainda não leu
+        (sem prazo e sem CEP): espera a leitura (cep_loja.conferir_nf).
+    Roda sobre TODOS os candidatos, ANTES do corte das vagas do tick (revisão
+    de 30/11): o segurado pode ficar até os 7 dias da janela e, como o adiado e
+    o brinde, não toma a vaga dos novos — os avisos continuam saindo e a
+    conferência, a cada passada. Também vem antes das restrições e da
+    prioridade: com o endereço do Bling errado, a UF que elas olham também
+    está. CEP desconhecido passa, como antes. Falha aqui nunca trava a NF."""
+    if not numeros or not getattr(get_settings(), "nf_segurar_cep_loja", True):
+        return numeros
+    try:
+        async with session.begin_nested():
+            conf = await cep_loja.conferir_nf(session, numeros, datetime.now(UTC))
+    except Exception:  # noqa: BLE001
+        logger.exception("nf_auto_enfileirar_cep_loja_falhou")
+        return numeros
+    if conf.segurados:
+        # Só os números no log — os CEPs ficam no aviso.
+        summary["segurados_cep"] = len(conf.segurados)
+        logger.info("nf_auto_enfileirar_cep_diferente", pedidos=sorted(conf.segurados))
+        avisados = await cep_loja.avisar_segurados(session, conf.segurados.values())
+        if avisados:
+            summary["avisos_cep"] = avisados
+    if conf.esperando:
+        summary["esperando_cep"] = len(conf.esperando)
+        logger.info("nf_auto_enfileirar_esperando_cep", pedidos=sorted(conf.esperando))
+    fora = set(conf.segurados) | conf.esperando
+    return [n for n in numeros if n not in fora]
 
 
 async def _adiados_recentes(numeros: list[str]) -> set[str]:

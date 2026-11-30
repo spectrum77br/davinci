@@ -36,6 +36,8 @@ _ACAO = {
     "extrato": "abrir o Extrato do dia e dar destino às linhas sem dono",
     "sincronizar": "sincronizar a loja e, se continuar, ver o erro da API",
     "pedidos": "abrir a aba Pedidos filtrada e decidir: finalizar com motivo ou abrir chamado",
+    # 19/11 (tarefa 14): rateio de despesa cuja linha sumiu e o recálculo não religou
+    "rateios": "conferir o rateio de despesa com a linha sumida e desfazer (ou refazer)",
 }
 _PLATAFORMA = {
     "ml": "Mercado Livre",

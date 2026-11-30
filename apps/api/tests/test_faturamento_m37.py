@@ -148,6 +148,7 @@ class Cena:
         reembolso=None,
         frete_pago=None,
         imposto=None,
+        rateio=None,
         itens: int = 1,
         faturavel: bool = False,
     ) -> None:
@@ -176,6 +177,7 @@ class Cena:
                 reembolso=dec(reembolso),
                 venda_frete_pago=dec(frete_pago),
                 imposto=dec(imposto),
+                rateio=dec(rateio),
             )
         )
         if loja_bling is None:
@@ -396,6 +398,39 @@ async def test_margem_real_de_novembro(
         2.0,
     )
     assert temu["margem"]["ads_com_dado"] is False
+
+
+@pytest.mark.asyncio
+async def test_ads_rateado_na_conciliacao_nao_sai_duas_vezes(
+    db: AsyncSession,
+    client: AsyncClient,
+    auth_as: Callable[[User | None], None],
+):
+    """Tarefa 14 (30/11): o Ads da fatura rateado entre pedidos já sai do `sobrou` de
+    cada um na Conciliação; a Margem real desconta o Ads do mês à parte — a parte do
+    rateio volta, e a margem fica igual à de antes do rateio (pago, cancelado e
+    previsto, que não tem rateio)."""
+    dono = await _usuario(db)
+    c = Cena(db, dono)
+    i = await c.integ("jlas2", IntegrationPlatform.ML)
+    loja = await c.loja("jlas2", "ml", "3020", i)
+    c.conciliacao(i)
+    await db.flush()
+    nov = _brt("2026-11-10")
+    # pago: sobrou 100 antes do rateio → 70 com parte de 30
+    c.pedido(i, nov, loja_bling="3020", sobrou=70, rateio=30, liquido=300, custo=200)
+    # cancelado: 0 antes → −10 com parte de 10
+    c.pedido(i, nov, loja_bling="3020", situacao="cancelado", sobrou=-10, rateio=10, custo=0)
+    # previsto: 300 − 200 = 100, a coluna rateio não entra na regra b
+    c.pedido(i, nov, loja_bling="3020", situacao="aguardando", liquido=300, custo=200, rateio=20)
+    await c.ads("jlas2 ads", "ml", [(date(2026, 11, 10), "40", None)], integ=i)
+    await db.commit()
+    auth_as(dono)
+    linhas = _por_loja((await client.get("/api/faturamento", params=NOVEMBRO)).json())
+    m = linhas[str(loja.id)]["margem"]
+    assert (m["sobrou"], m["custo"], m["ads"]) == (200.0, 400.0, 40.0)
+    assert m["valor"] == pytest.approx((200 - 40) / 400)
+    assert (m["pagos"], m["cancelados"], m["previstos"]) == (1, 1, 1)
 
 
 @pytest.mark.asyncio

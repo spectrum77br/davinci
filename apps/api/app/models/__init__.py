@@ -288,6 +288,9 @@ from app.models.conciliacao import (
     ConciliacaoMovimento,
     ConciliacaoPedido,
     ConciliacaoPrevisto,
+    ConciliacaoRateio,
+    ConciliacaoRateioOrigem,
+    ConciliacaoRateioParte,
     ConciliacaoSync,
 )
 from app.models.organizar import OrganizarOculto, OrganizarPrevia
@@ -328,6 +331,7 @@ from app.models.product import (
     ProductLink,
     VinculoDesfeito,
 )
+from app.models.pedido_cep_loja import PedidoCepLoja
 from app.models.pedido_situacao import PedidoAlteracao, PedidoSituacaoHistorico, PedidoTransicao
 from app.models.produto_cadastro import ProdutoCadastro, ProdutoCadastroTipo
 from app.models.produto_regras import (
@@ -590,12 +594,16 @@ __all__ = [
     "ConciliacaoMovimento",
     "ConciliacaoPedido",
     "ConciliacaoPrevisto",
+    "ConciliacaoRateio",
+    "ConciliacaoRateioOrigem",
+    "ConciliacaoRateioParte",
     "ConciliacaoSync",
     "ConfiguracaoSegura",
     "OrganizarOculto",
     "OrganizarPrevia",
     "CentroCusto",
     "PedidoAlteracao",
+    "PedidoCepLoja",
     "PedidoSituacaoHistorico",
     "PedidoTransicao",
     "ProdutoCadastro",

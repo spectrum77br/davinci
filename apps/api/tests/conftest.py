@@ -33,6 +33,13 @@ for _var in (
     "ATENDIMENTO_AMAZON_REMETENTE",
 ):
     os.environ[_var] = ""
+# A NF automática espera o pedido ML/Shopee recém-chegado até o shipment check
+# ler o envio e o CEP da entrega (services/cep_loja, 10 min em produção). Os
+# pedidos dos testes acabaram de cair e ninguém lê o envio: sem isto, todo
+# teste que roda o enfileirar com Shopee/ML ficaria esperando. Como a espera do
+# Flex (`flex_espera_envio_min`, 0 de fábrica), a espera do CEP tem teste
+# próprio (test_nf_auto_enfileirar, que liga por monkeypatch).
+os.environ.setdefault("NF_CEP_LOJA_ESPERA_MIN", "0")
 
 from httpx import ASGITransport, AsyncClient  # noqa: E402
 from sqlalchemy import text  # noqa: E402
@@ -635,6 +642,8 @@ _CLEANUP_TABLES = (
     "bling_envio_correcao",
     "bling_envio_evento",
     "bling_orders",
+    # 0535: o CEP da entrega que a loja diz (sem FK; por pedido do Bling).
+    "pedido_cep_loja",
     "situacao_bling",
     "background_job_details",
     "background_jobs",

@@ -716,6 +716,7 @@ body.embedded[data-screen=orders] header #refresh,body.embedded[data-screen=orde
 .pv-grid>tbody>tr.is-open>td.pv-pick{box-shadow:inset 2px 0 0 rgb(36,99,235)}
 .pv-grid>tbody>tr[data-pv-open=situacoes] .pv-situacao,.pv-grid>tbody>tr[data-pv-open=resumo] .pv-num{font-weight:600}
 .pv-pager{margin-top:10px}
+.pv-fora-do-filtro{margin:0 0 8px;font-size:12px;line-height:16px;color:rgb(107,114,128)}
 /* 30/11/2026: a lista no corte do painel também com ele fechado (como a de Produtos guarda a coluna do
    lado): 480px à direita com a dica. Aberto, o #content recua os mesmos 480px e a coluna some: a lista
    não muda de largura. Em tela estreita não guarda lugar (o painel abre por cima). */

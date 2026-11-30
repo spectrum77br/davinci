@@ -19,6 +19,10 @@ Avaliação e decisões em `docs/conciliacao-avaliacao.md`. Aqui só o formato:
   última página da fatura por período e tipo).
 * `conciliacao_dias` — o fechamento do dia por loja (saldo inicial, entradas,
   saídas, saldo final, quem fechou).
+* `conciliacao_rateios` / `_rateio_origens` / `_rateio_partes` — despesa sem pedido
+  (Ads, ajuste) rateada entre pedidos da mesma loja (tarefa 14, 19/11/2026): o
+  cabeçalho, as linhas de despesa e a parte de cada pedido. Nunca se apagam: desfazer
+  só marca (`desfeito_*`, `ativa = false`).
 
 As regras ficam em `services/conciliacao_*.py`.
 """
@@ -32,6 +36,7 @@ from uuid import UUID, uuid4
 from sqlalchemy import (
     BigInteger,
     Boolean,
+    CheckConstraint,
     Date,
     DateTime,
     ForeignKey,
@@ -82,6 +87,9 @@ SITUACOES = (
 # Etapa do pedido (o ciclo): ver docs, seção 12.
 ETAPAS = ("aguardando", "conciliado", "pendencia", "finalizado", "reaberto")
 ETAPA_PELO_ROBO = "robô"
+# Critério do rateio de despesa (tarefa 14): peso = bling_total do pedido, partes iguais
+# ou digitadas à mão. A migration 0534 tem a mesma lista FIXA no CHECK.
+CRITERIOS_RATEIO = ("iguais", "proporcional", "digitado")
 
 
 class ConciliacaoLoja(Base, TimestampMixin):
@@ -262,6 +270,10 @@ class ConciliacaoPedido(Base, TimestampMixin):
     # ICMS DIFAL cobrado à parte do pedido (Shopee, linha da carteira com o nº no texto):
     # entra no Sobrou, não no recebido nem na situação (09/11, mig 0463)
     imposto: Mapped[Decimal | None] = mapped_column(Numeric(14, 2), nullable=True)
+    # Parte do pedido nos rateios de despesa ATIVOS (Ads, ajuste — tarefa 14, 19/11, mig
+    # 0534): entra no Sobrou como o DIFAL, fora do recebido e da situação. Recalculada em
+    # toda rodada a partir de `conciliacao_rateio_partes`; NULL = nenhuma
+    rateio: Mapped[Decimal | None] = mapped_column(Numeric(14, 2), nullable=True)
     sobrou: Mapped[Decimal | None] = mapped_column(Numeric(14, 2), nullable=True)
     margem: Mapped[Decimal | None] = mapped_column(Numeric(10, 4), nullable=True)
     # Conciliação
@@ -403,4 +415,152 @@ class ConciliacaoFretePago(Base, TimestampMixin):
     cancelado_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     raw: Mapped[dict] = mapped_column(
         JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
+    )
+
+
+def _in(coluna: str, valores: tuple[str, ...]) -> str:
+    return f"{coluna} IN ({', '.join(repr(v) for v in valores)})"
+
+
+class ConciliacaoRateio(Base):
+    """Uma despesa sem pedido (linhas inteiras do extrato ou da fatura do ML) rateada entre
+    pedidos da MESMA loja (tarefa 14, aprovada pelo dono em 19/11/2026).
+
+    A parte de cada pedido desconta só do Sobrou e da margem, como o ICMS DIFAL: fica fora
+    do recebido e da situação, e não é vínculo (a linha continua sem `pedido_bling`, com a
+    classificação "rateado"). A lista de pedidos é uma FOTO: pedido que entra no período
+    depois não ganha parte. Nunca se apaga — desfazer preenche `desfeito_*` (motivo
+    obrigatório) e desliga as origens e as partes. Fora do Histórico
+    (`historico/sql.EXCLUIDAS`): a própria tabela é a trilha (quem rateou e quem desfez)."""
+
+    __tablename__ = "conciliacao_rateios"
+    __table_args__ = (
+        CheckConstraint("valor_total > 0", name="valor_total_positivo"),
+        CheckConstraint(_in("criterio", CRITERIOS_RATEIO), name="criterio"),
+        Index("ix_conciliacao_rateios_loja_criado", "integration_id", "criado_em"),
+    )
+
+    id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid4,
+        server_default=text("gen_random_uuid()"),
+    )
+    integration_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("integrations.id", ondelete="CASCADE"), nullable=False
+    )
+    valor_total: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)
+    criterio: Mapped[str] = mapped_column(String(20), nullable=False)
+    # o período e o filtro escolhidos no diálogo: só registro (a lista final é a das partes)
+    periodo_de: Mapped[date | None] = mapped_column(Date, nullable=True)
+    periodo_ate: Mapped[date | None] = mapped_column(Date, nullable=True)
+    filtro: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    descricao: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    criado_por: Mapped[str] = mapped_column(String(120), nullable=False)
+    criado_em: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
+    desfeito_por: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    desfeito_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    desfeito_motivo: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class ConciliacaoRateioOrigem(Base):
+    """Uma linha de despesa do rateio. A ligação é `movimento_id` (o UUID sobrevive à troca
+    do `id_externo`, que 4 rotinas reescrevem); origem/id_externo/data/tipo/descrição são só
+    a FOTO da hora do rateio. FK SET NULL: o robô que apaga a linha nunca leva o rateio junto
+    calado (nem trava a rodada) — a origem sem linha é o "rateio órfão" que o recálculo
+    tenta religar e, se não der, conta no Resumo. `*_anterior` = como a linha estava, pro
+    desfazer devolver."""
+
+    __tablename__ = "conciliacao_rateio_origens"
+    __table_args__ = (
+        # uma linha nunca entra em dois rateios ativos
+        Index(
+            "uq_conciliacao_rateio_origens_movimento_ativa",
+            "movimento_id",
+            unique=True,
+            postgresql_where=text("ativa AND movimento_id IS NOT NULL"),
+        ),
+        Index("ix_conciliacao_rateio_origens_rateio", "rateio_id"),
+        Index(
+            "ix_conciliacao_rateio_origens_loja_ativa",
+            "integration_id",
+            postgresql_where=text("ativa"),
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid4,
+        server_default=text("gen_random_uuid()"),
+    )
+    rateio_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("conciliacao_rateios.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    integration_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    movimento_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("conciliacao_movimentos.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    origem: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    id_externo: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    data: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    tipo: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    descricao_linha: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # débito − crédito da linha na hora do rateio
+    valor: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)
+    classificacao_anterior: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    vinculado_por_anterior: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    vinculado_em_anterior: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    ativa: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=text("true")
+    )
+
+
+class ConciliacaoRateioParte(Base):
+    """A parte de um pedido no rateio. A chave lógica é loja + nº do Bling (o nº se repete
+    entre contas); `pedido_id` só ajuda o join (SET NULL se a linha do pedido sumir)."""
+
+    __tablename__ = "conciliacao_rateio_partes"
+    __table_args__ = (
+        CheckConstraint("valor > 0", name="valor_positivo"),
+        Index(
+            "ix_conciliacao_rateio_partes_pedido_ativa",
+            "integration_id",
+            "pedido_bling",
+            postgresql_where=text("ativa"),
+        ),
+        Index("ix_conciliacao_rateio_partes_rateio", "rateio_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid4,
+        server_default=text("gen_random_uuid()"),
+    )
+    rateio_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("conciliacao_rateios.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    integration_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    pedido_bling: Mapped[str] = mapped_column(String(20), nullable=False)
+    pedido_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("conciliacao_pedidos.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    # o peso usado no proporcional (bling_total na hora)
+    base: Mapped[Decimal | None] = mapped_column(Numeric(14, 2), nullable=True)
+    valor: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)
+    ativa: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=text("true")
     )

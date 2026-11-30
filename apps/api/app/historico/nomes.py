@@ -301,6 +301,13 @@ ACOES: dict[tuple[str, str], str] = {
         "POST",
         "/api/produtos/organizar/reexibir",
     ): "mostrou de novo itens ocultos da tela Produtos (Organizar)",
+    # Conciliação › rateio de despesa (19/11/2026, tarefa 14). As tabelas do rateio
+    # ficam fora do gatilho (o cabeçalho é a trilha): o evento vem daqui.
+    ("POST", "/api/conciliacao/rateios"): "rateou uma despesa entre pedidos (Conciliação)",
+    (
+        "POST",
+        "/api/conciliacao/rateios/{rateio_id}/desfazer",
+    ): "desfez um rateio de despesa entre pedidos (Conciliação)",
     # Desde 25/09 baixar o certificado é POST com a senha dele no corpo.
     (
         "POST",
@@ -483,6 +490,8 @@ ROTAS_DE_ROBO: set[tuple[str, str]] = {
     # NFE.io) e a prévia só monta — não mudam nada que a pessoa fez.
     ("POST", "/api/nfse/emissoes/atualizar"),
     ("POST", "/api/nfse/previa"),
+    # Conciliação (19/11/2026): a prévia do rateio só calcula as partes, não grava nada.
+    ("POST", "/api/conciliacao/rateios/previa"),
 }
 
 # GET que muda coisa e é de pessoa: marca a etiqueta como impressa, o
