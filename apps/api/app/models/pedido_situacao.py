@@ -130,6 +130,10 @@ ACOES_MOTIVO = "o Bling comanda o estoque"
 
 # `pedido_alteracoes.tipo`
 TIPO_PRODUTO_TROCADO = "produto_trocado"
+# M-188/M-189 (30/11/2026): o "Incluir" e a lixeira do resumo do Pedidos 2 (sem migration: o CHECK
+# do tipo é só do formato).
+TIPO_PRODUTO_INCLUIDO = "produto_incluido"
+TIPO_PRODUTO_REMOVIDO = "produto_removido"
 
 CHECK_TIPO = "tipo ~ '^[a-z][a-z_]*$'"
 CHECK_NUMERO = "numero ~ '^[0-9]{1,20}$'"
