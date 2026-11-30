@@ -138,6 +138,11 @@ EXCLUIDAS = re.compile(
     # viraria 7.208 linhas aqui. A prévia guarda só ids por 30 min. A ação
     # continua no Histórico pelo rótulo (historico/nomes.ACOES).
     r"|organizar_(ocultos|previas)$"
+    # Conciliação › rateio de despesa (0504, tarefa 14): o cabeçalho já é a trilha
+    # (quem rateou, quem desfez, quando e por quê); com o gatilho, um rateio semanal do
+    # Ads entre dezenas de pedidos viraria dezenas de linhas aqui. A ação continua no
+    # Histórico pelo rótulo (historico/nomes.ACOES) e pelo recálculo dos pedidos.
+    r"|conciliacao_rateio(s|_origens|_partes)$"
     # Conferência Shopee: rodadas, coletas e saldos lidos pela máquina (a lista
     # de lojas, `conferencia_shopee_conta`, é editada por pessoas: fica COM)
     r"|conferencia_shopee_(execucao|coleta|saldo)$"
@@ -443,5 +448,38 @@ SELECT c.relname
 """
 
 
+# As que JÁ têm o gatilho (mesmo filtro: a partição herda o da mãe e só sai por ela).
+TABELAS_COM_GATILHO = """
+SELECT c.relname
+  FROM pg_class c
+  JOIN pg_namespace n ON n.oid = c.relnamespace
+ WHERE n.nspname = :schema
+   AND c.relkind IN ('r', 'p')
+   AND NOT c.relispartition
+   AND EXISTS (
+     SELECT 1 FROM pg_trigger t WHERE t.tgrelid = c.oid AND t.tgname = :gatilho
+   )
+ ORDER BY c.relname
+"""
+
+
+def remover_gatilho(schema: str, tabela: str) -> str:
+    q = '"' + tabela.replace('"', '""') + '"'
+    return f"DROP TRIGGER IF EXISTS {NOME_GATILHO} ON {schema}.{q}"
+
+
 def a_cobrir(nomes: list[str]) -> list[str]:
     return [n for n in nomes if not EXCLUIDAS.search(n)]
+
+
+# Só as tabelas do rateio (tarefa 14) perdem o gatilho sozinhas. Outras tabelas da
+# EXCLUIDAS que hoje estão com o gatilho na produção (organizar_ocultos/organizar_previas
+# e mail_bridge_identities, conferido no dump de 19/11) ficam como estão: tirar delas
+# muda o Histórico de outra tela e precisa do OK do dono, item a item.
+_TIRAR_GATILHO = re.compile(r"^conciliacao_rateio(s|_origens|_partes)$")
+
+
+def a_descobrir(nomes: list[str]) -> list[str]:
+    """Das tabelas COM o gatilho, as que a EXCLUIDAS manda tirar (por ora, só as do
+    rateio — ver _TIRAR_GATILHO)."""
+    return [n for n in nomes if EXCLUIDAS.search(n) and _TIRAR_GATILHO.search(n)]

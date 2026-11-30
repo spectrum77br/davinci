@@ -44,6 +44,7 @@ from app.services.conciliacao_amazon import recalcular_saldo, transacao_para_mov
 from app.services.conciliacao_dias import reabrir_dias
 from app.services.conciliacao_extrato import bling_store_ids_da_loja, resolver_pedidos_bling
 from app.services.conciliacao_mp_csv import dinheiro
+from app.services.conciliacao_rateio import origens_ativas, passar_rateio_para_gemea
 from app.services.conciliacao_shopee import inserir_movimentos
 
 logger = structlog.get_logger()
@@ -450,6 +451,15 @@ async def ingerir_csv_amazon(
     for ex in existentes.values():
         if ex.sub_tipo == "RELEASED" and ex.pedido_marketplace:
             liberadas_gravadas[_chave_gemea(ex)].append(ex)
+    # 19/11 (tarefa 14): a presa rateada entre pedidos passa o rateio pra liberada (que
+    # vira "rateado"); liberada com pedido = a presa sai do mesmo jeito, o rateio fica
+    # órfão (o Resumo manda desfazer) e conta
+    rateadas = await origens_ativas(
+        session,
+        {p.id for fila in presas.values() for p in fila}
+        | {g.id for fila in liberadas_gravadas.values() for g in fila},
+    )
+    rateio_gemea_com_pedido = 0
     for chave, fila in presas.items():
         for p in fila:
             if p.id in usados or p.id_externo in no_arquivo:
@@ -458,9 +468,28 @@ async def ingerir_csv_amazon(
             if not gemeas:
                 continue
             g = gemeas[0]
-            if p.vinculado_por and not g.vinculado_por:
+            origem = rateadas.get(p.id)
+            if origem is not None:
+                feito = passar_rateio_para_gemea(origem, p, g, gemea_ja_rateada=g.id in rateadas)
+                if feito == "gemea_com_pedido":
+                    rateio_gemea_com_pedido += 1
+                    logger.warning(
+                        "conciliacao_rateio_gemea_com_pedido",
+                        loja=loja.conta,
+                        presa=str(p.id),
+                        liberada=str(g.id),
+                        pedido=g.pedido_bling,
+                    )
+                del rateadas[p.id]
+                if feito == "transferido":
+                    rateadas[g.id] = origem
+            elif p.vinculado_por and not g.vinculado_por:
                 g.vinculado_por, g.vinculado_em = p.vinculado_por, p.vinculado_em
                 g.pedido_bling, g.bling_id = p.pedido_bling, p.bling_id
+                # 19/11: a classificação vai junto — sem ela a linha classificada voltava
+                # sem dono na liberada (e a despesa contava duas vezes nas Cobranças)
+                if p.pedido_bling is None and p.classificacao:
+                    g.classificacao = p.classificacao
             if not g.raw.get("_liberado_em"):
                 g.raw = {**g.raw, "_liberado_em": g.data.isoformat()}
             g.data = min(g.data, p.data)  # fica na data do lançamento, como a liberada normal
@@ -495,6 +524,8 @@ async def ingerir_csv_amazon(
         "por_tipo": por_tipo,
         "saldo_final": str(saldo),
     }
+    if rateio_gemea_com_pedido:
+        stats["rateio_gemea_com_pedido"] = rateio_gemea_com_pedido
     session.add(
         ConciliacaoSync(
             integration_id=loja.integration_id,

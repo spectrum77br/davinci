@@ -16,6 +16,8 @@ Regras (decididas com o Vinicius em 14/10/2026, `docs/conciliacao-avaliacao.md`)
   finalizado) → finalizado de novo.
 * Sobrou = recebido (ou previsto, enquanto não liberou) − custo − reembolso;
   margem = sobrou ÷ custo, a mesma conta da Margem.
+* Rateio de despesa (tarefa 14, 19/11): a parte do pedido nos rateios ativos sai do
+  Sobrou como o ICMS DIFAL — fora do recebido e da situação (`conciliacao_rateio`).
 """
 
 from __future__ import annotations
@@ -63,6 +65,7 @@ from app.services.conciliacao_extrato import (
     resolver_pedidos_bling,
 )
 from app.services.conciliacao_fatura import tipo_do_detalhe
+from app.services.conciliacao_rateio import rateio_por_pedido, vigiar_rateios
 from app.services.devolution_stock_return import ESTOQUE_OK, status_estoque
 
 logger = structlog.get_logger()
@@ -929,10 +932,12 @@ def sobrou_e_margem(
     *,
     cancelado: bool,
     imposto: Decimal | None = None,
+    rateio: Decimal | None = None,
 ) -> tuple[Decimal | None, Decimal | None]:
     """Sobrou = recebido − custo − reembolso − frete pago fora − ICMS DIFAL cobrado à
-    parte (09/11); margem = sobrou ÷ custo."""
-    fora = (frete_pago or ZERO) + (imposto or ZERO)
+    parte (09/11) − parte nos rateios de despesa (19/11, tarefa 14); margem = sobrou ÷
+    custo."""
+    fora = (frete_pago or ZERO) + (imposto or ZERO) + (rateio or ZERO)
     if cancelado:
         return (base or ZERO) - reembolso - fora, None
     sobrou = (base - custo - reembolso - fora) if base is not None else None
@@ -1777,11 +1782,27 @@ async def recalcular_loja(
     if not lojas_bling:
         return {"loja": loja.conta, "erro": "sem loja do Bling ligada a esta conta", "pedidos": 0}
     # 0. Linha do relatório pobre que tem gêmea completa (16/10, aguiar): some antes de
-    # qualquer conta, senão o pedido recebe em dobro.
-    duplicatas_pobres = await apagar_duplicatas_pobres(session, loja)
+    # qualquer conta, senão o pedido recebe em dobro. (19/11: a pobre rateada passa o
+    # rateio pra gêmea; gêmea com pedido = a pobre sai do mesmo jeito, o rateio fica
+    # órfão — o vigia abaixo conta — e o caso conta em `avisos_rateio`.)
+    avisos_rateio: dict[str, int] = {}
+    duplicatas_pobres = await apagar_duplicatas_pobres(session, loja, contagem=avisos_rateio)
     # 0a. (23/11) A mesma linha do MP com dois códigos (SOURCE_ID) — só some quando o
-    # saldo do dia está errado exatamente pelo valor dela.
+    # saldo do dia está errado exatamente pelo valor dela. Só mexe em `cobranca_divida`,
+    # que nunca é rateada (TIPOS_NUNCA da tarefa 14) — não deixa rateio órfão.
     gemeas = await _apagar_gemeas_de_outro_codigo(session, loja, agora)
+    # 0a2. Vigia do rateio de despesa (tarefa 14): origem ativa sem a linha (o robô
+    # apagou, o id mudou) ou com a linha fora de "rateado" — religa ou conta como órfã.
+    # Nunca derruba a rodada (SAVEPOINT: erro do banco aqui não envenena a transação).
+    try:
+        async with session.begin_nested():
+            vigia = await vigiar_rateios(session, loja)
+        if vigia["religados"]:
+            avisos_rateio["rateio_religado"] = vigia["religados"]
+        if vigia["orfaos"]:
+            avisos_rateio["rateio_orfao"] = vigia["orfaos"]
+    except Exception as e:  # noqa: BLE001 — o vigia nunca derruba a rodada
+        logger.warning("conciliacao_rateio_vigia_falhou", loja=loja.conta, erro=str(e)[:300])
     # 0b. Liberação gravada como "outro" antes da regra (19/10, marquezini 301744):
     # linha `release` com crédito, bruto e nº da venda é liberação — renomeia pra que
     # o pedido compare o valor em vez de dizer "nada liberou e entrou X"
@@ -1911,6 +1932,9 @@ async def recalcular_loja(
     for numero, valor in reembolsos:
         if numero and valor:
             reembolso_por_numero[str(numero)] -= _d(valor) or ZERO
+    # 19/11 (tarefa 14): a parte de cada pedido nos rateios de despesa ATIVOS — pela loja
+    # E pelo nº (o nº do Bling se repete entre contas; o reembolso acima busca só pelo nº)
+    rateio_por_numero = await rateio_por_pedido(session, loja.integration_id)
     # 10/11: produto da venda devolvida que voltou ao estoque pelo painel Devoluções
     devolucoes_por_numero: dict[str, list[Devolution]] = defaultdict(list)
     for dev in (
@@ -1960,6 +1984,7 @@ async def recalcular_loja(
         contagem["gemea_de_outro_codigo_apagada"] = gemeas
     if liberacoes_renomeadas:
         contagem["liberacao_renomeada"] = liberacoes_renomeadas
+    contagem.update(avisos_rateio)
     for numero, itens in por_numero.items():
         cab = itens[0]
         numeroloja = str(cab.numeroloja) if cab.numeroloja else None
@@ -2241,6 +2266,9 @@ async def recalcular_loja(
             contagem["custo_zero_manutencao"] += 1
         if regra == "devolvido":
             contagem["custo_zero_devolvido"] += 1
+        # 19/11 (tarefa 14): a parte nos rateios de despesa desconta do Sobrou como o
+        # DIFAL; pedido finalizado NÃO reabre (o rateio é ação de pessoa, já registrada)
+        rateio = rateio_por_numero.get(numero)
         sobrou, margem = sobrou_e_margem(
             base_resultado,
             custo,
@@ -2248,6 +2276,7 @@ async def recalcular_loja(
             frete_pago,
             cancelado=calc["situacao"] == "cancelado",
             imposto=imposto,
+            rateio=rateio,
         )
         # 22/10 (Vinicius): o Bling mudou (Manutenção → Perdimento, por exemplo) e com ele
         # o custo de um pedido finalizado — reabre, como faz quando cai dinheiro novo.
@@ -2410,6 +2439,8 @@ async def recalcular_loja(
             "custo_regra": regra,
             "reembolso": reembolso,
             "imposto": imposto,
+            # aguardando (Sobrou vazio) mantém a parte aqui, à mostra
+            "rateio": rateio,
             "sobrou": sobrou,
             "margem": margem,
             "dif_bling_venda": calc["dif_bling_venda"],

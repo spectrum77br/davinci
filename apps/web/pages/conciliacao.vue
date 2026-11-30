@@ -6,7 +6,34 @@
 // resultado e a situação; o Raio-X
 // do pedido selecionado fica à direita. Extrato do dia e Resumo vêm depois.
 import { Download, KeyRound, Loader2, RefreshCw, Search, Upload, Wand2 } from 'lucide-vue-next'
-import { ETAPAS, SITUACOES, diaValido, etapaCls, fmtDia, fmtDiaHora, fmtMoney, fmtPct, hojeISO, sinal, sitCls, somaDias, tipoMov } from '~/lib/conciliacao'
+import {
+  ETAPAS,
+  SITUACOES,
+  diaValido,
+  erroDoRateio,
+  etapaCls,
+  fmtDia,
+  fmtDiaHora,
+  fmtMoney,
+  fmtPct,
+  hojeISO,
+  problemaDoMotivo,
+  resumoOrigens,
+  rotuloCriterio,
+  sinal,
+  sitCls,
+  somaDias,
+  temPedidoCancelado,
+  textoDesfeito,
+  tipoMov,
+  urlDesfazerRateio,
+  urlRateio,
+  type CriterioRateio,
+  type LinhaDespesa,
+  type Rateio,
+  type RateioRecebido,
+} from '~/lib/conciliacao'
+import { isoDateBrt } from '~/lib/date'
 
 definePageMeta({
   middleware: ['permission'],
@@ -67,6 +94,9 @@ type Pedido = {
   reembolso: number | null
   // ICMS DIFAL da Shopee cobrado à parte do pedido (09/11): entra no Sobrou
   imposto: number | null
+  // 19/11 (tarefa 14): a parte deste pedido nas despesas rateadas entre pedidos (Ads,
+  // ajustes): sai só do Sobrou e da margem, como o DIFAL
+  rateio?: number | null
   sobrou: number | null
   margem: number | null
   dif_bling_venda: number | null
@@ -102,6 +132,9 @@ type Resumo = {
   sobrou: number
   margem: number | null
   liberados: number
+  // 19/11 (tarefa 14): a soma da parte rateada e quantos pedidos têm (marca RAT)
+  rateio?: number
+  com_rateio?: number
   por_situacao: Record<string, number>
   por_etapa: Record<string, number>
 }
@@ -129,7 +162,7 @@ type LinhaComparativo = { chave: string; rotulo: string; previsto: number | null
 type Comparativo = { linhas: LinhaComparativo[]; real_rotulo: string; rodape: string | null; comparar: boolean; nota: string | null; frete_liquido_loja: number | null }
 type FretePago = { fonte: string; servico: string | null; status: string | null; rastreio: string | null; preco: number | null; desconto: number | null; conferencia: number | null; frete_pago: number | null; pago_em: string | null; postado_em: string | null; cancelado_em: string | null }
 type Troca = { papel: 'antigo' | 'novo'; outro: Pedido | null; venda_inteira: number | null; falta_liberar?: boolean }
-type RaioX = { pedido: Pedido; versoes: Record<'bling' | 'venda' | 'fatura' | 'extrato', Versao>; comparativo: Comparativo; movimentos: Movimento[]; frete_pago?: FretePago[]; troca?: Troca | null }
+type RaioX = { pedido: Pedido; versoes: Record<'bling' | 'venda' | 'fatura' | 'extrato', Versao>; comparativo: Comparativo; movimentos: Movimento[]; frete_pago?: FretePago[]; troca?: Troca | null; rateios?: RateioRecebido[] }
 
 const { api } = useApi()
 const canEdit = useCan('conciliacao', 'edit')
@@ -237,6 +270,130 @@ async function confirmarConferido() {
     conferido_ate: conferidoAteDraft.value || undefined,
   })
   if (ok) conferindo.value = false
+}
+
+// ---------------------------------------------------------------------------------
+// Rateio de despesa entre pedidos (tarefa 14, 19/11/2026). No Raio-X, o bloco "Rateios
+// recebidos" mostra a parte deste pedido em cada rateio, com quem fez e as linhas de
+// origem. Desfazer pede motivo. Se um pedido do rateio foi cancelado/devolvido/saiu da
+// loja DEPOIS, a parte fica nele (decisão 6): o aviso aparece e "Refazer" = desfazer com
+// motivo + abrir o diálogo já com as mesmas linhas (o pedido do aviso vem desmarcado; o
+// cancelado, o que saiu da loja e o sem venda nem aparecem). Nada é redistribuído sozinho.
+// Situações em que o pedido deixou de ser venda depois do rateio (o mesmo aviso do servidor).
+// (o estornado só conta sem dinheiro nenhum: isso vem do servidor em este_cancelado)
+const SITUACOES_AVISO_RATEIO = ['cancelado', 'fora_da_loja', 'sem_venda']
+const rateiosDoPedido = computed<RateioRecebido[]>(() => raiox.value?.rateios || [])
+const desfazerRateio = ref<{ id: string; refazer: boolean; motivo: string; erro: string; enviando: boolean } | null>(null)
+type DialogoRateio = {
+  aberto: boolean
+  loja: string
+  integrationId: string | null
+  linhas: LinhaDespesa[]
+  de: string | null
+  ate: string | null
+  inicio: string | null
+  criterio: CriterioRateio
+  descricao: string | null
+  // os pedidos do rateio desfeito que ainda valem (null = não é Refazer)
+  pedidosDeAntes: string[] | null
+}
+const rateioDialogo = ref<DialogoRateio>({ aberto: false, loja: '', integrationId: null, linhas: [], de: null, ate: null, inicio: null, criterio: 'proporcional', descricao: null, pedidosDeAntes: null })
+
+function avisoDoRateio(r: RateioRecebido) {
+  return temPedidoCancelado(r) || !!r.este_cancelado || SITUACOES_AVISO_RATEIO.includes(raiox.value?.pedido.situacao || '')
+}
+function pedirDesfazerRateio(r: RateioRecebido, refazer: boolean) {
+  desfazerRateio.value = { id: r.rateio_id, refazer, motivo: '', erro: '', enviando: false }
+}
+// As linhas de um rateio desfeito viram as linhas do diálogo (só as que ainda existem).
+function linhasDoRateio(r: Rateio): LinhaDespesa[] {
+  return (r.origens || [])
+    .filter((o) => o.movimento_id)
+    .map((o) => ({
+      id: o.movimento_id as string,
+      origem: o.origem ?? null,
+      tipo: o.tipo || 'outro',
+      tipo_label: o.tipo_label || (o.tipo ? tipoMov(o.tipo) : null),
+      data: o.data ?? null,
+      descricao: o.descricao ?? o.descricao_linha ?? null,
+      valor: o.valor,
+    }))
+}
+// O dia de Brasília (AAAA-MM-DD) de uma data da API, que vem em UTC: a linha de 31/10 às
+// 22:30 chega como 01/11 01:30 (cortar a string dava o dia seguinte). Dia puro passa como está.
+function diaBrt(v: string | null | undefined): string {
+  if (!v) return ''
+  if (/^\d{4}-\d{2}-\d{2}$/.test(v)) return v
+  const d = new Date(v)
+  return Number.isNaN(d.getTime()) ? '' : isoDateBrt(d)
+}
+function abrirRefazer(r: Rateio, p: Pedido) {
+  const linhas = linhasDoRateio(r)
+  if (!linhas.length) {
+    toasts.error?.('As linhas deste rateio sumiram do extrato: não dá para refazer com elas.')
+    return
+  }
+  const conta = contaDoPedido(p)
+  // sem o período gravado, vale o das próprias linhas (pelo dia de Brasília, como o servidor)
+  const dias = linhas.map((l) => diaBrt(l.data)).filter(Boolean).sort()
+  // o pedido que o servidor marcou como desfeito (estornado depois, devolvido, bateu sem
+  // dinheiro...) não vem marcado de novo: é ele que disparou o aviso
+  const desfeitos = new Set(r.avisos?.pedidos_cancelados || [])
+  rateioDialogo.value = {
+    aberto: true,
+    loja: conta,
+    integrationId: r.integration_id || p.integration_id,
+    linhas,
+    de: r.periodo_de || dias[0] || null,
+    ate: r.periodo_ate || dias[dias.length - 1] || null,
+    inicio: lojas.value.find((l) => l.conta === conta)?.inicio || null,
+    criterio: r.criterio || 'proporcional',
+    descricao: r.descricao || null,
+    pedidosDeAntes: (r.partes || []).filter((x) => !x.cancelado && !desfeitos.has(x.pedido_bling)).map((x) => x.pedido_bling),
+  }
+}
+async function confirmarDesfazerRateio() {
+  const d = desfazerRateio.value
+  const p = selecionado.value
+  if (!d || !p || !canEdit.value || d.enviando) return
+  const problema = problemaDoMotivo(d.motivo)
+  if (problema) {
+    d.erro = problema
+    return
+  }
+  d.enviando = true
+  d.erro = ''
+  try {
+    // Refazer: lê o rateio inteiro ANTES (linhas, período, critério); se a leitura
+    // falhar, nada foi desfeito
+    const completo = d.refazer ? await api<Rateio>(urlRateio(d.id)) : null
+    // sem linha que ainda exista não há o que refazer: recusa ANTES de desfazer (nada mexido)
+    if (completo && !linhasDoRateio(completo).length) {
+      d.erro = 'As linhas deste rateio sumiram do extrato: não dá para refazer com elas. Use Desfazer.'
+      return
+    }
+    const resp = await api<{ ok: boolean; dias_reabertos?: string[] }>(urlDesfazerRateio(d.id), { method: 'POST', body: { motivo: d.motivo.trim() } })
+    toasts.success?.('Rateio desfeito', textoDesfeito(resp))
+    desfazerRateio.value = null
+    if (completo) abrirRefazer(completo, p)
+    await aposRateio()
+  } catch (e: any) {
+    const er = erroDoRateio(e, 'Não consegui desfazer o rateio agora.')
+    if (er.code === 'ja_desfeito') {
+      toasts.info?.(er.texto)
+      desfazerRateio.value = null
+      await aposRateio()
+      return
+    }
+    d.erro = er.texto
+  } finally {
+    d.enviando = false
+  }
+}
+// O Sobrou dos pedidos mudou: relê a lista e o Raio-X do pedido aberto.
+async function aposRateio() {
+  await carregar()
+  if (selecionado.value) await abrir(selecionado.value)
 }
 
 // Token do Melhor Envio (15/10): a operação cola aqui; fica cifrado no servidor e nunca volta pra tela.
@@ -502,6 +659,7 @@ async function abrir(p: Pedido) {
   perguntaCusto.value = false
   custoMotivoDraft.value = ''
   conferindo.value = false
+  desfazerRateio.value = null
   raioxLoading.value = true
   try {
     const r = await api<RaioX>(`/api/conciliacao/pedidos/${encodeURIComponent(p.pedido_bling)}`, { query: { loja: contaDoPedido(p) } })
@@ -857,7 +1015,7 @@ await carregar()
 
     <ConciliacaoResumo v-if="visao === 'resumo'" :can-edit="canEdit" @abrir-extrato="abrirExtrato" @ver-pedidos="verPedidos" @sincronizar="sincronizarLoja" @buscar-transacoes="buscarTransacoes" />
 
-    <ConciliacaoExtrato v-if="visao === 'extrato'" v-model:dia="extratoDia" :loja="loja" :plataforma="tab" :can-edit="canEdit" @ver-pedido="verPedido" />
+    <ConciliacaoExtrato v-if="visao === 'extrato'" v-model:dia="extratoDia" :loja="loja" :integration-id="lojaAtual?.integration_id" :plataforma="tab" :can-edit="canEdit" @ver-pedido="verPedido" />
 
     <ConciliacaoFechamento v-if="visao === 'fechamento'" v-model:loja="loja" :lojas="lojas" @abrir-extrato="abrirExtrato" />
 
@@ -916,6 +1074,7 @@ await carregar()
         <span class="inline-block h-2.5 w-48 overflow-hidden rounded-full bg-muted"><span class="block h-full bg-emerald-600" :style="{ width: pctBateu + '%' }" /></span>
         <b>{{ (resumo.por_situacao.bateu || 0) + (resumo.por_situacao.cancelado || 0) }} de {{ resumo.pedidos }}</b> fechados
       </span>
+      <span v-if="resumo.com_rateio" class="text-muted-foreground" title="despesa rateada entre pedidos (Ads, ajustes): já sai do Sobrou de cada um" data-resumo-rateio>{{ resumo.com_rateio }} com rateio (RAT) · {{ fmtMoney(resumo.rateio) }}</span>
       <template v-for="s in SITUACOES" :key="s.key">
         <button v-if="resumo.por_situacao[s.key]" type="button" class="rounded px-1.5 py-0.5 font-bold" :class="s.cls" @click="situacao = situacao === s.key ? '' : s.key">
           {{ resumo.por_situacao[s.key] }} {{ s.label.toLowerCase() }}
@@ -972,13 +1131,13 @@ await carregar()
             </thead>
             <tbody>
               <tr v-if="loading && !itens.length">
-                <td colspan="19" class="py-8 text-center text-muted-foreground"><Loader2 class="mr-1 inline size-4 animate-spin" /> carregando…</td>
+                <td colspan="20" class="py-8 text-center text-muted-foreground"><Loader2 class="mr-1 inline size-4 animate-spin" /> carregando…</td>
               </tr>
               <tr v-else-if="erro">
-                <td colspan="19" class="py-8 text-center text-red-600">{{ erro }}</td>
+                <td colspan="20" class="py-8 text-center text-red-600">{{ erro }}</td>
               </tr>
               <tr v-else-if="!itens.length">
-                <td colspan="19" class="py-8 text-center text-muted-foreground">nenhum pedido com esse filtro</td>
+                <td colspan="20" class="py-8 text-center text-muted-foreground">nenhum pedido com esse filtro</td>
               </tr>
               <tr
                 v-for="p in itens"
@@ -1021,7 +1180,7 @@ await carregar()
                 <td class="whitespace-nowrap border-l-2 px-1.5 py-1 text-right tabular-nums">{{ fmtMoney(p.custo) }}</td>
                 <td class="whitespace-nowrap px-1.5 py-1 text-right tabular-nums" :class="p.reembolso && p.reembolso > 0 ? 'text-red-600' : ''">{{ fmtMoney(p.reembolso) }}</td>
                 <td class="whitespace-nowrap px-1.5 py-1 text-right font-bold tabular-nums" :class="[sinal(p.sobrou, { pos: 'text-emerald-700', neg: 'text-red-600' }), !p.liberado_em && 'font-normal text-muted-foreground']">
-{{ fmtMoney(p.sobrou) }}<span v-if="p.imposto" class="ml-1 cursor-help text-[10px] font-normal text-red-600" :title="`ICMS DIFAL cobrado à parte pela Shopee: ${fmtMoney(p.imposto)} (já descontado do Sobrou)`">DIFAL</span>
+{{ fmtMoney(p.sobrou) }}<span v-if="p.imposto" class="ml-1 cursor-help text-[10px] font-normal text-red-600" :title="`ICMS DIFAL cobrado à parte pela Shopee: ${fmtMoney(p.imposto)} (já descontado do Sobrou)`">DIFAL</span><span v-if="p.rateio" class="ml-1 cursor-help text-[10px] font-normal text-red-600" :title="`Despesa rateada entre pedidos (Ads, ajustes): ${fmtMoney(p.rateio)} ${p.sobrou == null ? '(sai do Sobrou quando o dinheiro entrar)' : '(já descontada do Sobrou)'}`" data-marca-rat>RAT</span>
                 </td>
                 <td class="whitespace-nowrap px-1.5 py-1 text-right font-bold tabular-nums" >{{ fmtPct(p.margem) }}</td>
                 <td class="whitespace-nowrap border-l-2 px-1.5 py-1"><span class="rounded px-1.5 py-0.5 text-[10px] font-bold" :class="sitCls(p.situacao)">● {{ p.situacao_label }}</span></td>
@@ -1037,7 +1196,7 @@ await carregar()
           </table>
         </div>
         <div class="flex items-center justify-between border-t px-3 py-1.5 text-[11px] text-muted-foreground">
-          <span>Sobrou = Recebido (ou previsto, em cinza, enquanto não libera) − custo dos produtos − reembolsos do painel Reembolso − frete pago fora da plataforma (Melhor Envio, marcado ME) − ICMS DIFAL cobrado à parte pela Shopee (marcado DIFAL). Margem = Sobrou ÷ custo.</span>
+          <span>Sobrou = Recebido (ou previsto, em cinza, enquanto não libera) − custo dos produtos − reembolsos do painel Reembolso − frete pago fora da plataforma (Melhor Envio, marcado ME) − ICMS DIFAL cobrado à parte pela Shopee (marcado DIFAL) − despesa rateada entre pedidos, como Ads e ajustes (marcado RAT). Margem = Sobrou ÷ custo.</span>
           <span class="inline-flex items-center gap-2">
             <button type="button" class="rounded border px-2 py-0.5 disabled:opacity-40" :disabled="page <= 1" @click="page--">‹</button>
             página {{ page }} de {{ totalPages }}
@@ -1109,6 +1268,36 @@ await carregar()
               <div v-else class="text-amber-700">o Melhor Envio ainda não trouxe o envio deste pedido — por isso ele não está "bateu"</div>
             </div>
           </template>
+          <!-- 19/11 (tarefa 14): a parte deste pedido nas despesas rateadas (molde do Melhor Envio) -->
+          <template v-if="rateiosDoPedido.length || raiox.pedido.rateio">
+            <div class="pt-1 font-bold text-[#1f3a5f] dark:text-slate-200">Rateios recebidos</div>
+            <div class="space-y-1.5 rounded border border-indigo-200 bg-indigo-50/60 px-2 py-1.5 text-[11px] dark:border-indigo-900 dark:bg-indigo-950/30" data-rateios-recebidos>
+              <div v-for="r in rateiosDoPedido" :key="r.rateio_id" class="space-y-0.5 border-b border-indigo-200 pb-1.5 last:border-b-0 last:pb-0 dark:border-indigo-900" data-rateio-recebido :data-rateio="r.rateio_id">
+                <div class="grid grid-cols-[1fr_auto] gap-x-3 tabular-nums"><span class="font-semibold">{{ r.descricao || 'Despesa rateada entre pedidos' }}</span><span class="font-bold text-red-600">− {{ fmtMoney(r.valor) }}</span></div>
+                <div class="text-[10px] text-muted-foreground">
+                  <template v-if="r.valor_total != null">{{ fmtMoney(r.valor_total) }}<template v-if="r.n_pedidos"> entre {{ r.n_pedidos }} pedido{{ r.n_pedidos === 1 ? '' : 's' }}</template> · </template><template v-if="r.criterio">{{ rotuloCriterio(r.criterio).toLowerCase() }} · </template>rateado por {{ r.criado_por || '—' }} em {{ fmtDiaHora(r.criado_em) }}<template v-if="r.origens?.length"> · {{ resumoOrigens(r.origens) }}</template>
+                </div>
+                <div v-if="avisoDoRateio(r)" class="rounded border border-amber-300 bg-amber-50 px-2 py-1 text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200" data-aviso-rateio-cancelado>
+                  <template v-if="r.este_cancelado">Este pedido</template><template v-else-if="r.pedidos_cancelados?.length">{{ r.pedidos_cancelados.length === 1 ? 'O pedido' : 'Os pedidos' }} {{ r.pedidos_cancelados.join(', ') }}</template><template v-else>Um pedido deste rateio</template> deixou de ser venda depois do rateio (cancelado, devolvido, estornado ou saiu da conta): a parte continua nele. Para dividir de novo entre os pedidos que valem, use <b>Refazer</b>.
+                </div>
+                <div v-if="canEdit && desfazerRateio?.id !== r.rateio_id" class="flex flex-wrap gap-1.5 pt-0.5">
+                  <button type="button" class="rounded border bg-card px-2 py-0.5 font-semibold hover:bg-muted" :disabled="salvando" data-desfazer-rateio @click="pedirDesfazerRateio(r, false)">Desfazer</button>
+                  <button type="button" class="rounded border bg-card px-2 py-0.5 font-semibold hover:bg-muted" :disabled="salvando" data-refazer-rateio @click="pedirDesfazerRateio(r, true)">Refazer</button>
+                </div>
+                <div v-if="desfazerRateio && desfazerRateio.id === r.rateio_id" class="space-y-1.5 rounded border border-amber-300 bg-amber-50 px-2 py-1.5 dark:bg-amber-950/20" data-caixa-desfazer-rateio>
+                  <div class="font-semibold">{{ desfazerRateio.refazer ? 'Refazer: o rateio é desfeito e o diálogo abre com as mesmas linhas, para escolher os pedidos de novo.' : 'Desfazer o rateio? As linhas voltam como estavam e o Sobrou dos pedidos é refeito.' }}</div>
+                  <input v-model="desfazerRateio.motivo" placeholder="motivo (obrigatório, ex.: pedido cancelado depois)" class="w-full rounded border bg-background px-2 py-1 text-[11px]" data-motivo-desfazer @keyup.enter="confirmarDesfazerRateio()" />
+                  <div v-if="desfazerRateio.erro" class="text-red-700 dark:text-red-300" role="alert" data-erro-desfazer>{{ desfazerRateio.erro }}</div>
+                  <div class="flex flex-wrap gap-1.5">
+                    <button type="button" class="rounded bg-primary px-2 py-1 font-semibold text-primary-foreground disabled:opacity-50" :disabled="desfazerRateio.enviando" data-confirmar-desfazer @click="confirmarDesfazerRateio()">{{ desfazerRateio.refazer ? 'Desfazer e refazer' : 'Desfazer rateio' }}</button>
+                    <button type="button" class="px-2 py-1 text-muted-foreground hover:underline" :disabled="desfazerRateio.enviando" @click="desfazerRateio = null">cancelar</button>
+                  </div>
+                </div>
+              </div>
+              <div v-if="!rateiosDoPedido.length" class="tabular-nums">{{ fmtMoney(raiox.pedido.rateio) }} de despesa rateada para este pedido</div>
+              <div class="text-[10px] text-muted-foreground">não entra no Recebido nem na situação: sai só do Sobrou e da margem (marca RAT na lista)</div>
+            </div>
+          </template>
           <div class="pt-1 font-bold text-[#1f3a5f] dark:text-slate-200">Movimentos deste pedido</div>
           <div class="max-h-56 overflow-auto rounded border">
             <table class="w-full border-collapse">
@@ -1151,7 +1340,7 @@ await carregar()
           <div class="rounded border px-2 py-1.5" :class="['recebido_a_menos', 'vencido', 'estornado_depois', 'em_disputa'].includes(raiox.pedido.situacao) ? 'border-red-300 bg-red-50 dark:bg-red-950/20' : 'border-emerald-300 bg-emerald-50 dark:bg-emerald-950/20'">
             <b>Previsto {{ fmtMoney(raiox.pedido.venda_liquido) }} · Recebido {{ fmtMoney(raiox.pedido.recebido) }} · Diferença {{ fmtMoney(raiox.pedido.dif_previsto_recebido) }}</b>
             <span v-if="raiox.pedido.motivo"> — {{ raiox.pedido.motivo }}</span><br />
-            <b v-if="raiox.pedido.recebido != null">Sobrou: {{ fmtMoney(raiox.pedido.recebido) }} − custo {{ fmtMoney(raiox.pedido.custo) }} − reembolso {{ fmtMoney(raiox.pedido.reembolso) }}<template v-if="raiox.pedido.venda_frete_pago != null"> − frete pago (Melhor Envio) {{ fmtMoney(raiox.pedido.venda_frete_pago) }}</template><template v-if="raiox.pedido.imposto"> − ICMS DIFAL {{ fmtMoney(raiox.pedido.imposto) }}</template> = {{ fmtMoney(raiox.pedido.sobrou) }} · margem {{ fmtPct(raiox.pedido.margem) }}</b><b v-else class="font-normal text-muted-foreground">Resultado de verdade: só depois que o dinheiro entrar</b>
+            <b v-if="raiox.pedido.sobrou != null">Sobrou: {{ fmtMoney(raiox.pedido.recebido ?? 0) }} − custo {{ fmtMoney(raiox.pedido.custo) }} − reembolso {{ fmtMoney(raiox.pedido.reembolso) }}<template v-if="raiox.pedido.venda_frete_pago != null"> − frete pago (Melhor Envio) {{ fmtMoney(raiox.pedido.venda_frete_pago) }}</template><template v-if="raiox.pedido.imposto"> − ICMS DIFAL {{ fmtMoney(raiox.pedido.imposto) }}</template><template v-if="raiox.pedido.rateio"> − rateio {{ fmtMoney(raiox.pedido.rateio) }}</template> = {{ fmtMoney(raiox.pedido.sobrou) }} · margem {{ fmtPct(raiox.pedido.margem) }}</b><b v-else class="font-normal text-muted-foreground">Resultado de verdade: só depois que o dinheiro entrar<template v-if="raiox.pedido.rateio"> (o rateio de {{ fmtMoney(raiox.pedido.rateio) }} já está guardado e sai do Sobrou)</template></b>
             <div v-if="raiox.pedido.custo_regra === 'manual'" class="mt-1 text-muted-foreground">custo zerado à mão por {{ raiox.pedido.custo_zerado_por }} em {{ fmtDiaHora(raiox.pedido.custo_zerado_em) }}: {{ raiox.pedido.custo_zerado_motivo }}</div>
             <div v-else-if="raiox.pedido.custo_regra === 'manutencao'" class="mt-1 text-muted-foreground">custo zero: Bling em Manutenção (o produto ainda é nosso)</div>
             <div v-else-if="raiox.pedido.custo_regra === 'devolvido'" class="mt-1 text-muted-foreground">custo zero: o produto voltou novo ao estoque (painel Devoluções)</div>
@@ -1268,5 +1457,22 @@ await carregar()
         </div>
       </div>
     </div>
+    <!-- 19/11 (tarefa 14): o Refazer do Raio-X abre o diálogo com as linhas do rateio desfeito -->
+    <ConciliacaoRateio
+      v-if="rateioDialogo.aberto"
+      v-model:aberto="rateioDialogo.aberto"
+      :loja="rateioDialogo.loja"
+      :integration-id="rateioDialogo.integrationId"
+      :linhas="rateioDialogo.linhas"
+      :de="rateioDialogo.de"
+      :ate="rateioDialogo.ate"
+      :inicio="rateioDialogo.inicio"
+      :criterio="rateioDialogo.criterio"
+      :descricao="rateioDialogo.descricao"
+      :pedidos-de-antes="rateioDialogo.pedidosDeAntes"
+      :can-edit="canEdit"
+      @rateado="aposRateio()"
+      @recarregar="aposRateio()"
+    />
   </div>
 </template>

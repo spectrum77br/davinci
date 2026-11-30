@@ -2,10 +2,40 @@
 // Conciliação › Extrato do dia (passo 2c, 14/10/2026). A tela de trabalho da
 // manhã: cada linha do extrato de ontem precisa de um destino — um pedido ou
 // uma classificação — e o dia só fecha com 100%. Prova dos nove no rodapé.
-import { ChevronLeft, ChevronRight, Loader2, Lock, LockOpen, Search } from 'lucide-vue-next'
-import { STATUS_MOV, fmtDia, fmtDiaHora, fmtHora, fmtMoney, ontemISO, sitCls, somaDias, tipoMov } from '~/lib/conciliacao'
+import { ChevronLeft, ChevronRight, Loader2, Lock, LockOpen, Search, Split } from 'lucide-vue-next'
+import { periodoDaSemana } from '~/components/ConciliacaoRateio.vue'
+import {
+  CLASSIFICACAO_RATEADO,
+  ERROS_RATEIO,
+  STATUS_MOV,
+  URL_RATEIOS,
+  erroDoRateio,
+  fmtDia,
+  fmtDiaHora,
+  fmtHora,
+  fmtMoney,
+  linhaDoMovimento,
+  listaDeRateios,
+  ontemISO,
+  podeRatear,
+  problemaDoMotivo,
+  rotuloClassificacao,
+  rotuloCriterio,
+  sitCls,
+  somaDias,
+  temPedidoCancelado,
+  textoDesfeito,
+  textoRateada,
+  tipoMov,
+  urlDesfazerRateio,
+  urlRateio,
+  type LinhaDespesa,
+  type Rateio,
+  type RateioDaLinha,
+} from '~/lib/conciliacao'
 
-const props = defineProps<{ loja: string; canEdit: boolean; dia?: string; plataforma?: string }>()
+// 19/11 (tarefa 14): `integrationId` é a loja que o rateio usa (a página sabe; o extrato só traz o nome)
+const props = defineProps<{ loja: string; canEdit: boolean; dia?: string; plataforma?: string; integrationId?: string | null }>()
 const fonte = computed(() => (props.plataforma === 'shopee' ? 'carteira da Shopee' : props.plataforma === 'tiktok' ? 'extrato diário da TikTok' : props.plataforma === 'amazon' ? 'transações da Amazon' : props.plataforma === 'temu' ? 'extrato da Temu' : 'extrato do Mercado Pago'))
 const quemInforma = computed(() => (props.plataforma === 'shopee' ? 'Shopee' : props.plataforma === 'tiktok' ? 'TikTok' : props.plataforma === 'amazon' ? 'Amazon' : props.plataforma === 'temu' ? 'Temu' : 'Mercado Pago'))
 // TikTok não tem saldo: o extrato do dia começa em 0, cada pedido liquidado sobe e o
@@ -34,6 +64,7 @@ const emit = defineEmits<{ (e: 'ver-pedido', pedido: string): void; (e: 'update:
 
 type Mov = {
   id: string
+  origem?: string | null
   data: string | null
   tipo: string
   tipo_label: string
@@ -64,6 +95,8 @@ type Mov = {
   reserva_aberta?: boolean | null
   // fatura do ML: parte do débito paga com o segurado pra dívida (não saiu do disponível)
   pago_com_reserva?: number | null
+  // linha rateada entre pedidos (tarefa 14): o rateio ativo dela (entre quantos, quem, quando)
+  rateio?: RateioDaLinha | null
 }
 type Totais = {
   linhas: number
@@ -163,7 +196,8 @@ async function carregar() {
 async function buscarSugestoes(m: Mov) {
   const seq = ++sugSeq
   sugestoes.value = []
-  if (!(m.status === 'pendente' || !m.pedido_bling)) {
+  // linha rateada não se vincula (só o Desfazer tira o rateio): sem sugestões
+  if (!(m.status === 'pendente' || !m.pedido_bling) || m.classificacao === CLASSIFICACAO_RATEADO) {
     sugLoading.value = false
     return
   }
@@ -184,7 +218,7 @@ async function buscarSugestoes(m: Mov) {
 async function abrir(m: Mov) {
   selecionado.value = m
   pedidoInput.value = ''
-  await buscarSugestoes(m)
+  await Promise.all([buscarSugestoes(m), lerRateioDaLinha(m)])
 }
 
 async function marcar(body: Record<string, unknown>) {
@@ -204,7 +238,9 @@ async function marcar(body: Record<string, unknown>) {
         ? `pedido ${d.pedido} não é desta conta`
         : d?.code === 'dia_fechado'
           ? `dia ${fmtDia(d.dia + 'T12:00:00')} fechado por ${d.por}: reabra pra mexer`
-          : d?.mensagem || d?.code || 'não consegui salvar',
+          : d?.code === 'linha_rateada'
+            ? d.message || d.mensagem || ERROS_RATEIO.linha_rateada
+            : d?.mensagem || d?.message || d?.code || 'não consegui salvar',
     )
   } finally {
     salvando.value = false
@@ -260,6 +296,115 @@ async function reabrirDia() {
     toasts.error?.(d?.mensagem || d?.code || 'não consegui reabrir o dia')
   } finally {
     fechando.value = false
+  }
+}
+
+// ---------------------------------------------------------------------------------
+// Rateio de despesa entre pedidos (tarefa 14, 19/11/2026). Linha de débito sem pedido
+// (Ads da Amazon, ajuste) pode ser dividida entre pedidos da loja: o "Ou ratear entre
+// pedidos" fica FORA do bloco que some com o dia fechado, porque o rateio não muda o
+// saldo do dia (decisão 7; quase todo dia está fechado). A linha rateada não oferece
+// Vincular nem Classificar: a caixa dela diz entre quantos pedidos, quem e quando, e
+// tem o Desfazer (com motivo).
+const rateioAberto = ref(false)
+const rateioLinhas = ref<LinhaDespesa[]>([])
+const rateioPeriodo = ref<{ de: string; ate: string }>({ de: '', ate: '' })
+const rateioDaLinha = ref<Rateio | null>(null)
+const rateioLendo = ref(false)
+const verPartes = ref(false)
+const desfazendo = ref(false)
+const motivoDesfazer = ref('')
+const erroDesfazer = ref('')
+const enviandoDesfazer = ref(false)
+const linhaRateada = computed(() => selecionado.value?.classificacao === CLASSIFICACAO_RATEADO)
+const podeRatearLinha = computed(() => props.canEdit && !!selecionado.value && podeRatear(selecionado.value))
+// A loja que o rateio usa: o id da página; sem ele, o nome (o servidor resolve).
+const lojaDoRateio = computed(() => props.integrationId || dados.value?.loja || props.loja)
+// O rateio a desfazer: o inteiro lido ou, se a leitura falhou, o resumo que veio na linha.
+const idRateioDaLinha = computed(() => rateioDaLinha.value?.id || selecionado.value?.rateio?.id || null)
+
+function abrirRateio() {
+  const m = selecionado.value
+  if (!m || !dados.value || !podeRatearLinha.value) return
+  rateioLinhas.value = [linhaDoMovimento(m, !!dados.value.fechado)]
+  // a semana que termina no dia da linha; a pessoa ajusta De/Até no diálogo
+  rateioPeriodo.value = periodoDaSemana(dados.value.dia, dados.value.inicio)
+  rateioAberto.value = true
+}
+
+// "Rateada entre N pedidos por X em data": do rateio inteiro, ou do resumo que vem na linha.
+const textoDaRateada = computed(() => {
+  const m = selecionado.value
+  const r = rateioDaLinha.value
+  return textoRateada(r?.n_pedidos ?? r?.partes?.length ?? m?.rateio?.n_pedidos, r?.criado_por || m?.rateio?.criado_por || m?.vinculado_por, r?.criado_em || m?.rateio?.criado_em || m?.vinculado_em)
+})
+// O rateio inteiro da linha selecionada (partes, avisos): pelo id que vem na linha; sem
+// ele, pela linha (GET /rateios?movimento_id=). Só a última leitura vale.
+let rateioSeq = 0
+async function lerRateioDaLinha(m: Mov) {
+  const seq = ++rateioSeq
+  rateioDaLinha.value = null
+  verPartes.value = false
+  desfazendo.value = false
+  motivoDesfazer.value = ''
+  erroDesfazer.value = ''
+  if (m.classificacao !== CLASSIFICACAO_RATEADO) {
+    rateioLendo.value = false
+    return
+  }
+  rateioLendo.value = true
+  try {
+    const r = m.rateio?.id
+      ? await api<Rateio>(urlRateio(m.rateio.id))
+      : listaDeRateios(await api(URL_RATEIOS, { query: { loja: lojaDoRateio.value, movimento_id: m.id } })).find((x) => (x.origens || []).some((o) => o.movimento_id === m.id)) || null
+    if (seq !== rateioSeq) return
+    rateioDaLinha.value = r
+  } catch {
+    if (seq !== rateioSeq) return
+    rateioDaLinha.value = null
+  } finally {
+    if (seq === rateioSeq) rateioLendo.value = false
+  }
+}
+
+async function aposRatear() {
+  await carregar()
+  if (selecionado.value) await Promise.all([buscarSugestoes(selecionado.value), lerRateioDaLinha(selecionado.value)])
+}
+
+function pedirDesfazer() {
+  desfazendo.value = true
+  motivoDesfazer.value = ''
+  erroDesfazer.value = ''
+}
+// Desfazer pede motivo (decisão 5). A linha volta como estava; se voltar sem destino
+// num dia fechado, o servidor reabre o dia e a tela avisa.
+async function confirmarDesfazer() {
+  const id = idRateioDaLinha.value
+  if (!id || !props.canEdit || enviandoDesfazer.value) return
+  const problema = problemaDoMotivo(motivoDesfazer.value)
+  if (problema) {
+    erroDesfazer.value = problema
+    return
+  }
+  enviandoDesfazer.value = true
+  erroDesfazer.value = ''
+  try {
+    const resp = await api<{ ok: boolean; dias_reabertos?: string[] }>(urlDesfazerRateio(id), { method: 'POST', body: { motivo: motivoDesfazer.value.trim() } })
+    toasts.success?.('Rateio desfeito', textoDesfeito(resp))
+    desfazendo.value = false
+    await aposRatear()
+  } catch (e: any) {
+    const er = erroDoRateio(e, 'Não consegui desfazer o rateio agora.')
+    if (er.code === 'ja_desfeito') {
+      toasts.info?.(er.texto)
+      desfazendo.value = false
+      await aposRatear()
+      return
+    }
+    erroDesfazer.value = er.texto
+  } finally {
+    enviandoDesfazer.value = false
   }
 }
 
@@ -379,6 +524,7 @@ onMounted(() => {
                 <td class="whitespace-nowrap px-1.5 py-1"><b>{{ m.tipo_label }}</b><span v-if="m.descricao && m.descricao !== m.tipo" class="ml-1 text-muted-foreground">{{ m.descricao }}</span><span v-if="(m.pago_com_reserva || 0) > 0.005" class="ml-1 rounded bg-amber-100 px-1 text-[10px] font-semibold text-amber-800 dark:bg-amber-900/40 dark:text-amber-300" title="essa parte da fatura foi paga com o dinheiro que o Mercado Pago já tinha segurado pra dívida: não saiu do saldo disponível">{{ fmtMoney(m.pago_com_reserva) }} pagos com o segurado</span></td>
                 <td class="whitespace-nowrap px-1.5 py-1">
                   <button v-if="m.pedido_bling" type="button" class="font-bold underline decoration-dotted" :title="m.pedido_situacao_label || ''" @click.stop="emit('ver-pedido', m.pedido_bling)">{{ m.pedido_bling }}</button>
+                  <span v-else-if="m.classificacao === CLASSIFICACAO_RATEADO" class="text-muted-foreground" title="rateada entre pedidos: a parte de cada um sai do Sobrou dele">rateada</span>
                   <span v-else-if="m.classificacao" class="text-muted-foreground">sem pedido</span>
                   <span v-else class="text-muted-foreground">?</span>
                 </td>
@@ -390,7 +536,7 @@ onMounted(() => {
                 <td class="whitespace-nowrap px-1.5 py-1 text-right tabular-nums text-red-600">{{ m.debito ? fmtMoney(m.debito) : '' }}</td>
                 <td class="whitespace-nowrap px-1.5 py-1 text-right tabular-nums text-emerald-700">{{ m.credito ? fmtMoney(m.credito) : '' }}</td>
                 <td class="whitespace-nowrap px-1.5 py-1 text-right tabular-nums">{{ fmtMoney(m.saldo_apos, '') }}</td>
-                <td class="whitespace-nowrap px-1.5 py-1"><span class="rounded px-1.5 py-0.5 text-[10px] font-bold" :class="statusCls(m.status)">{{ STATUS_MOV[m.status]?.dot || '●' }} {{ statusLabel(m.status) }}<template v-if="m.classificacao && m.status !== 'anterior'"> · {{ m.classificacao_label }}</template></span></td>
+                <td class="whitespace-nowrap px-1.5 py-1"><span class="rounded px-1.5 py-0.5 text-[10px] font-bold" :class="statusCls(m.status)">{{ STATUS_MOV[m.status]?.dot || '●' }} {{ statusLabel(m.status) }}<template v-if="m.classificacao && m.status !== 'anterior'"> · {{ rotuloClassificacao(m) }}</template></span></td>
                 <td class="whitespace-nowrap px-1.5 py-1 text-muted-foreground">
                   <template v-if="m.vinculado_por">{{ m.vinculado_por }} {{ fmtDiaHora(m.vinculado_em) }}</template>
                   <template v-else-if="m.status === 'divergente'">pedido {{ m.pedido_situacao_label }}</template>
@@ -430,7 +576,7 @@ onMounted(() => {
               <span>crédito <b class="text-emerald-700">{{ fmtMoney(selecionado.credito) }}</b></span>
               <span>débito <b class="text-red-600">{{ fmtMoney(selecionado.debito) }}</b></span>
             </div>
-            <div class="mt-1"><span class="rounded px-1.5 py-0.5 font-bold" :class="statusCls(selecionado.status)">{{ statusLabel(selecionado.status) }}<template v-if="selecionado.classificacao && selecionado.status !== 'anterior'"> · {{ selecionado.classificacao_label }}</template></span></div>
+            <div class="mt-1"><span class="rounded px-1.5 py-0.5 font-bold" :class="statusCls(selecionado.status)">{{ statusLabel(selecionado.status) }}<template v-if="selecionado.classificacao && selecionado.status !== 'anterior'"> · {{ rotuloClassificacao(selecionado) }}</template></span></div>
           </div>
 
           <div v-if="selecionado.pedido_bling" class="rounded border px-2 py-1.5">
@@ -443,10 +589,41 @@ onMounted(() => {
             desvinculada à mão por {{ selecionado.vinculado_por }} em {{ fmtDiaHora(selecionado.vinculado_em) }} — o robô não religa; vincule a outro pedido ou classifique
           </div>
 
-          <div v-if="dados?.fechado" class="rounded border bg-muted/60 px-2 py-1.5 text-muted-foreground">
-            <Lock class="mr-1 inline size-3.5" /> dia fechado por {{ dados.fechado.por }} em {{ fmtDiaHora(dados.fechado.em) }}: pra vincular, classificar ou desvincular, clique em Reabrir lá em cima.
+          <!-- 19/11 (tarefa 14): linha rateada entre pedidos — sem Vincular/Classificar; só o Desfazer tira -->
+          <div v-if="linhaRateada" class="space-y-1 rounded border border-indigo-200 bg-indigo-50/60 px-2 py-1.5 dark:border-indigo-900 dark:bg-indigo-950/30" data-linha-rateada>
+            <div class="flex items-start gap-1.5 font-bold"><Split class="mt-px size-3.5 shrink-0" aria-hidden="true" /><span data-texto-rateada>{{ textoDaRateada }}</span></div>
+            <div v-if="rateioLendo" class="text-muted-foreground"><Loader2 class="mr-1 inline size-3.5 animate-spin" /> lendo o rateio…</div>
+            <template v-else-if="rateioDaLinha">
+              <div class="text-muted-foreground">{{ fmtMoney(rateioDaLinha.valor_total) }} · {{ rotuloCriterio(rateioDaLinha.criterio).toLowerCase() }}<template v-if="rateioDaLinha.descricao"> · {{ rateioDaLinha.descricao }}</template> · a parte de cada pedido sai do Sobrou dele</div>
+              <div v-if="temPedidoCancelado(rateioDaLinha)" class="text-amber-800 dark:text-amber-300" data-aviso-pedido-cancelado>um pedido deste rateio deixou de ser venda depois (cancelado, devolvido, estornado ou saiu da conta): a parte continua nele. Para dividir de novo, use Refazer no Raio-X do pedido.</div>
+            </template>
+            <div v-else class="text-muted-foreground">{{ selecionado.rateio ? 'não consegui ler os pedidos deste rateio agora: leia de novo' : 'não achei o rateio desta linha: leia de novo' }}</div>
+            <div v-if="!rateioLendo && (rateioDaLinha || (canEdit && !desfazendo && idRateioDaLinha))" class="flex flex-wrap gap-x-3">
+              <button v-if="rateioDaLinha" type="button" class="underline" data-ver-pedidos-rateio @click="verPartes = !verPartes">{{ verPartes ? 'esconder pedidos' : 'ver pedidos' }}</button>
+              <button v-if="canEdit && !desfazendo && idRateioDaLinha" type="button" class="font-semibold text-red-700 underline dark:text-red-400" data-desfazer-rateio @click="pedirDesfazer()">Desfazer</button>
+            </div>
+            <div v-if="verPartes && rateioDaLinha" class="max-h-40 overflow-auto rounded border bg-card" data-partes-rateio>
+              <div v-for="p in rateioDaLinha.partes || []" :key="p.pedido_bling" class="flex items-center justify-between gap-2 border-b px-2 py-0.5 tabular-nums last:border-b-0">
+                <button type="button" class="font-bold underline decoration-dotted" @click="emit('ver-pedido', p.pedido_bling)">{{ p.pedido_bling }}</button>
+                <span v-if="p.situacao" class="rounded px-1 text-[10px] font-bold" :class="sitCls(p.situacao)">{{ p.situacao_label || p.situacao }}</span>
+                <span class="ml-auto text-red-600">− {{ fmtMoney(p.valor) }}</span>
+              </div>
+            </div>
+            <div v-if="desfazendo" class="space-y-1.5 rounded border border-amber-300 bg-amber-50 px-2 py-1.5 dark:bg-amber-950/20" data-caixa-desfazer>
+              <div class="font-semibold">Desfazer o rateio? A linha volta como estava e o Sobrou dos pedidos é refeito.</div>
+              <input v-model="motivoDesfazer" placeholder="motivo (obrigatório, ex.: rateado no período errado)" class="w-full rounded border bg-background px-2 py-1 text-[11px]" data-motivo-desfazer @keyup.enter="confirmarDesfazer()" />
+              <div v-if="erroDesfazer" class="text-red-700 dark:text-red-300" role="alert" data-erro-desfazer>{{ erroDesfazer }}</div>
+              <div class="flex flex-wrap gap-1.5">
+                <button type="button" class="rounded bg-primary px-2 py-1 font-semibold text-primary-foreground disabled:opacity-50" :disabled="enviandoDesfazer" data-confirmar-desfazer @click="confirmarDesfazer()">Desfazer rateio</button>
+                <button type="button" class="px-2 py-1 text-muted-foreground hover:underline" :disabled="enviandoDesfazer" @click="desfazendo = false">cancelar</button>
+              </div>
+            </div>
           </div>
-          <template v-if="canEdit && !dados?.fechado && !selecionado.pedido_bling">
+
+          <div v-if="dados?.fechado" class="rounded border bg-muted/60 px-2 py-1.5 text-muted-foreground">
+            <Lock class="mr-1 inline size-3.5" /> dia fechado por {{ dados.fechado.por }} em {{ fmtDiaHora(dados.fechado.em) }}: pra vincular, classificar ou desvincular, clique em Reabrir lá em cima.<template v-if="podeRatearLinha || (linhaRateada && canEdit)"> Ratear entre pedidos (e desfazer) pode sem reabrir: não muda o saldo do dia.</template>
+          </div>
+          <template v-if="canEdit && !dados?.fechado && !selecionado.pedido_bling && !linhaRateada">
             <div class="font-bold text-[#1f3a5f] dark:text-slate-200">Vincular a um pedido</div>
             <div class="flex gap-1.5">
               <input v-model="pedidoInput" placeholder="nº do pedido Bling" class="w-full rounded border bg-background px-2 py-1" @keyup.enter="pedidoInput.trim() && marcar({ pedido_bling: pedidoInput.trim() })" />
@@ -475,8 +652,30 @@ onMounted(() => {
             </div>
           </template>
           <div v-else-if="!canEdit && !dados?.fechado" class="text-muted-foreground">você só pode ver; vincular e classificar pede permissão de edição</div>
+          <!-- 19/11 (tarefa 14): fora do bloco de cima, que some com o dia fechado -->
+          <template v-if="podeRatearLinha">
+            <div class="font-bold text-[#1f3a5f] dark:text-slate-200">Ou ratear entre pedidos</div>
+            <div class="flex flex-wrap items-center gap-1.5" data-ratear-linha>
+              <button type="button" class="inline-flex items-center gap-1 rounded border px-2 py-0.5 font-semibold hover:bg-muted" :disabled="salvando" data-abrir-rateio @click="abrirRateio()"><Split class="size-3.5" aria-hidden="true" /> Ratear entre pedidos…</button>
+              <span class="text-muted-foreground">divide {{ fmtMoney((selecionado.debito || 0) - (selecionado.credito || 0)) }} entre pedidos desta conta: a parte de cada um sai do Sobrou dele<template v-if="dados?.fechado"> · pode com o dia fechado</template></span>
+            </div>
+          </template>
         </div>
       </div>
     </div>
+
+    <ConciliacaoRateio
+      v-if="rateioAberto"
+      v-model:aberto="rateioAberto"
+      :loja="dados?.loja || loja"
+      :integration-id="integrationId"
+      :linhas="rateioLinhas"
+      :de="rateioPeriodo.de"
+      :ate="rateioPeriodo.ate"
+      :inicio="dados?.inicio"
+      :can-edit="canEdit"
+      @rateado="aposRatear"
+      @recarregar="aposRatear"
+    />
   </div>
 </template>

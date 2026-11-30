@@ -288,6 +288,9 @@ from app.models.conciliacao import (
     ConciliacaoMovimento,
     ConciliacaoPedido,
     ConciliacaoPrevisto,
+    ConciliacaoRateio,
+    ConciliacaoRateioOrigem,
+    ConciliacaoRateioParte,
     ConciliacaoSync,
 )
 from app.models.organizar import OrganizarOculto, OrganizarPrevia
@@ -590,6 +593,9 @@ __all__ = [
     "ConciliacaoMovimento",
     "ConciliacaoPedido",
     "ConciliacaoPrevisto",
+    "ConciliacaoRateio",
+    "ConciliacaoRateioOrigem",
+    "ConciliacaoRateioParte",
     "ConciliacaoSync",
     "ConfiguracaoSegura",
     "OrganizarOculto",

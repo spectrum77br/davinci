@@ -36,8 +36,26 @@ def ligar() -> None:
 async def garantir_gatilhos(conn, schema: str) -> list[str]:
     """Põe o gatilho em tabela que ainda não tem (criada depois da 0331, ou
     que estava ocupada no deploy). Uma tabela por vez, com lock curto.
-    `conn` é uma AsyncConnection em autocommit. Devolve as tabelas cobertas."""
+    `conn` é uma AsyncConnection em autocommit. Devolve as tabelas cobertas.
+
+    19/11/2026: também TIRA o gatilho das tabelas do rateio (0504), que estão na
+    EXCLUIDAS — um worker com o código velho (que ainda não conhecia a exclusão) põe o
+    gatilho na tabela nova entre a migration e o `up -d`, e antes ele nunca mais saía
+    (foi o que aconteceu com organizar_ocultos/organizar_previas na 0500; essas ficam
+    como estão até o dono decidir — hsql._TIRAR_GATILHO)."""
     await conn.execute(text("SET lock_timeout = '3s'"))
+    com = [
+        r[0]
+        for r in await conn.execute(
+            text(hsql.TABELAS_COM_GATILHO), {"schema": schema, "gatilho": hsql.NOME_GATILHO}
+        )
+    ]
+    for tabela in hsql.a_descobrir(com):
+        try:
+            await conn.execute(text(hsql.remover_gatilho(schema, tabela)))
+            logger.info("historico_gatilho_removido", tabela=tabela)
+        except Exception as e:  # noqa: BLE001 - ocupada agora, tenta amanhã
+            logger.warning("historico_gatilho_remocao_adiada", tabela=tabela, erro=type(e).__name__)
     nomes = [
         r[0]
         for r in await conn.execute(
