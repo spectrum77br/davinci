@@ -62,20 +62,27 @@ const ALTERACAO={id:1,quando:'2026-11-29T17:42:10-03:00',data:'29/11/2026',hora:
  texto:'Produto trocado: Kit Malas Onda P7 tamanho 16.20.24 Polegadas - Rosa (b112.16.20.24) → Kit Malas Onda P7 tamanho 16.20.24 Polegadas - Azul Claro (b111.16.20.24)',
  sku_antes:'b112.16.20.24',nome_antes:'Kit Malas Onda P7 tamanho 16.20.24 Polegadas - Rosa',sku_depois:'b111.16.20.24',nome_depois:'Kit Malas Onda P7 tamanho 16.20.24 Polegadas - Azul Claro'};
 
+// M-188/M-189: as alterações de incluir e tirar como a rota as devolve (o resto vem do pedido no teste).
+const INCLUIDO={id:2,quando:'2026-11-30T10:05:00-03:00',data:'30/11/2026',hora:'10:05',usuario:'harry potter',tipo:'produto_incluido',sku_antes:null,nome_antes:null,quantidade:1,valor:0.01,sku_recebe:null};
+const REMOVIDO={id:3,quando:'2026-11-30T10:10:00-03:00',data:'30/11/2026',hora:'10:10',usuario:'harry potter',tipo:'produto_removido',sku_depois:null,nome_depois:null};
+
 // O modo consulta como o servidor de verdade o manda (consulta.state): a etiqueta fica FORA dos posts de
 // leitura (baixar no Mercado Livre a marca como impressa lá). `labels: true` = a rota liberada (o que só
 // muda com o OK do dono), para os testes da impressão.
 function fake(opts={}){
  const consulta=opts.consulta===false?{active:false,read_posts:[]}:{active:true,reason:'automático',message:'Modo consulta: o Bling manda.',
   read_posts:['/api/erp-local/store-sales/tracking','/api/erp-local/store-sales/lista','/api/erp-local/store-sales/excel',...(opts.labels===true?['/api/erp-local/store-sales/labels']:[])],writes:[]};
- const f={calls:[],held:{},total:197,vendas:plain(VENDAS),alt:{},altResp:null,trocarResp:null,resumoResp:null,situacoesResp:null,excelResp:null,labelResp:null};
+ const f={calls:[],held:{},total:197,vendas:plain(VENDAS),alt:{},altResp:null,trocarResp:null,resumoResp:null,situacoesResp:null,excelResp:null,labelResp:null,
+  // M-188/M-189/M-190: o que a rota das ALTERAÇÕES traz a mais por pedido (pode_incluir, pode_tirar,
+  // estoque) e o que as rotas que gravam devolvem depois (`depois`, que passa a valer no GET também).
+  altExtra:{},depois:{},incluirResp:null,tirarResp:null,buscaResp:null};
  f.state={products:plain(PRODUTOS),deposits:[{id:'geral',name:'Geral'}],orders:[],purchases:[],movements:[],events:[],accounts:[],situations:{names:NOMES,orders:{}},consulta};
  // Segura a resposta de um caminho até f.release(caminho) (para ver o "Carregando…").
  f.hold=p=>{let open;const gate=new Promise(r=>{open=r;});f.held[p]={gate,open};};
  f.release=p=>{const h=f.held[p];delete f.held[p];h?.open();};
  f.handle=async(url,options={})=>{
   const u=new URL(url,'http://127.0.0.1:8765'),method=String(options.method||'GET').toUpperCase(),body=options.body?JSON.parse(options.body):null;
-  f.calls.push({path:u.pathname,params:Object.fromEntries(u.searchParams),method,body,headers:options.headers||{},credentials:options.credentials});
+  f.calls.push({path:u.pathname,params:Object.fromEntries(u.searchParams),search:u.search,method,body,headers:options.headers||{},credentials:options.credentials});
   if(f.held[u.pathname])await f.held[u.pathname].gate;
   const reply=(status,data,headers={})=>({ok:status<400,status,headers:{get:k=>headers[k]??null},json:async()=>plain(data),blob:async()=>new Blob(['%PDF'])});
   if(u.pathname==='/api/erp-local/state')return reply(200,f.state);
@@ -91,16 +98,42 @@ function fake(opts={}){
   if(u.pathname==='/api/erp-local/store-sales/tracking')return reply(200,{tracking_number:'BR123',status:'Postado'});
   if(u.pathname==='/api/erp-local/store-sales/detail')return reply(200,{number:u.searchParams.get('number'),channel:u.searchParams.get('channel'),store_id:u.searchParams.get('store'),store:'conta',status:'paid',items:[],item_count:0,quantity_sum:0,items_total:'0',freight:null,discount:null,order_total:'0',orders:[u.searchParams.get('number')],fulfilled_by:'MERCHANT',recipient:{},buyer:{},missing:[]});
   if(u.pathname==='/api/erp-local/store-sales/resumo')return f.resumoResp?reply(...f.resumoResp):RESUMO[u.searchParams.get('number')]?reply(200,RESUMO[u.searchParams.get('number')]):reply(200,{number:u.searchParams.get('number'),cliente:{nome:'',endereco:'',cep:'',cidade:''},produtos:null,totais:{produtos:null,desconto:null,total:null}});
-  const m=u.pathname.match(/^\/api\/pedidos-venda\/(\d+)\/(situacoes|frete|alteracoes|trocar-produto)$/);
+  const m=u.pathname.match(/^\/api\/pedidos-venda\/(\d+)\/(situacoes|frete|alteracoes|trocar-produto|incluir-produto|tirar-produto|produtos-com-estoque)$/);
   if(m){
    const [,n,what]=m;
    if(what==='situacoes')return f.situacoesResp?reply(...f.situacoesResp):reply(200,{numero:n,trocas:TROCAS[n]||[]});
    if(what==='frete')return reply(200,{numero:n,frete_plataforma:n==='310854'?135.75:null});
-   if(what==='alteracoes')return f.altResp?reply(...f.altResp):reply(200,{numero:n,pode_alterar:true,motivo:null,alteracoes:f.alt[n]||[]});
+   if(what==='alteracoes')return f.altResp?reply(...f.altResp):reply(200,{numero:n,pode_alterar:true,motivo:null,...(f.altExtra[n]||{}),alteracoes:f.alt[n]||[]});
+   // A busca com saldo do DaVinci, sobre o cadastro dos dublês (o Disponível do depósito).
+   if(what==='produtos-com-estoque'){
+    if(f.buscaResp)return reply(...f.buscaResp);
+    const norm=t=>String(t??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+    const q=norm(u.searchParams.get('q')).trim(),quantidade=Number(u.searchParams.get('quantidade')||1),sem=u.searchParams.getAll('sem').map(norm);
+    const disp=x=>(x.balances||[]).reduce((t,b)=>t+Number(b.available||0),0);
+    const achados=q?f.state.products.filter(x=>(x.details?.status||'active')==='active'&&!sem.includes(norm(x.sku))&&(norm(x.name).includes(q)||norm(x.sku).includes(q))&&(x.balances||[]).length&&disp(x)>=quantidade)
+     .sort((a,b)=>String(a.name).localeCompare(String(b.name),'pt-BR')).map(x=>({sku:x.sku,nome:x.name,disponivel:disp(x)})):[];
+    return reply(200,{itens:achados.slice(0,8),total:achados.length});
+   }
+   const gravou=(alteracao)=>{
+    f.alt[n]=[alteracao,...(f.alt[n]||[])];
+    if(f.depois[n])f.altExtra[n]={...(f.altExtra[n]||{}),...f.depois[n]};
+    return reply(201,{alteracao,alteracoes:f.alt[n],pode_alterar:true,motivo:null,...(f.altExtra[n]||{})});
+   };
    if(what==='trocar-produto'&&method==='POST'){
     if(f.trocarResp)return reply(...f.trocarResp);
-    f.alt[n]=[ALTERACAO,...(f.alt[n]||[])];
-    return reply(201,{alteracao:ALTERACAO,alteracoes:f.alt[n],pode_alterar:true});
+    return gravou(ALTERACAO);
+   }
+   if(what==='incluir-produto'&&method==='POST'){
+    if(f.incluirResp)return reply(...f.incluirResp);
+    const prod=f.state.products.find(x=>x.sku===body.sku);
+    return gravou({...INCLUIDO,sku_depois:body.sku,nome_depois:prod?.name||body.sku,texto:`Produto incluído: ${prod?.name||body.sku} (${body.sku}) · Qtd 1 · 0,01`});
+   }
+   if(what==='tirar-produto'&&method==='POST'){
+    if(f.tirarResp)return reply(...f.tirarResp);
+    const item=(RESUMO['2000016301250687'].produtos||[]).find(x=>x.sku===body.sku);
+    const valor=Number(item?.valor_total||0);
+    return gravou({...REMOVIDO,sku_antes:body.sku,nome_antes:item?.nome||body.sku,valor,sku_recebe:body.sku_recebe,quantidade:1,
+     texto:`Produto tirado: ${item?.nome||body.sku} (${body.sku}) · Qtd 1 · ${valor.toFixed(2).replace('.',',')}; o valor passou para ${body.sku_recebe}`});
    }
   }
   return reply(404,{});
@@ -108,4 +141,4 @@ function fake(opts={}){
  return f;
 }
 
-module.exports={VORTAN,FORPAPER,MARQUEZINI,VENDAS,NOITE,COPIA_LIDA,OPCOES,NOMES,PRODUTOS,REGRAS,CHAMADOS,TROCAS,RESUMO,ALTERACAO,fake,plain};
+module.exports={VORTAN,FORPAPER,MARQUEZINI,VENDAS,NOITE,COPIA_LIDA,OPCOES,NOMES,PRODUTOS,REGRAS,CHAMADOS,TROCAS,RESUMO,ALTERACAO,INCLUIDO,REMOVIDO,fake,plain};
