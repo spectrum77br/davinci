@@ -410,7 +410,7 @@ test('M-70: the product editor shows only the clean head and its tabs, without t
   // M-126: "Fotos medidas" na linha do título DIMENSÕES (antes das quatro medidas).
   assert.deepEqual(rows.map(r=>[...r.querySelectorAll('[data-campo]')].map(c=>c.dataset.campo)),[
     ['nome','cor','formato','codigo','situacao'],
-    ['ean','modelo','certificado','numero','validade','fotos_medidas','comprimento','largura','altura','peso'],
+    ['ean','modelo','certificado','numero','validade','garantia','fotos_medidas','comprimento','largura','altura','peso'],
     ['centro_custo','categoria','categoria_venda','tag_envio','condicao','custo','condicao_especial','duimp_padrao']]);
   assert.equal(form.querySelector('.product-head [data-campo=nome] input[name=name]').value,'A17 Preto');
   assert.match(form.querySelector('[data-campo=codigo]').textContent,/Código \(SKU\)/);assert.equal(form.querySelector('[data-campo=codigo] input').value,'dg053.sp');
@@ -522,9 +522,10 @@ test('M-71: the first row reads EAN, model and certificate from the Tabela de Pr
   const fresh=fullProduct();fresh.price_table={...fresh.price_table,certificate_valid_until:'20/02/2028',pricing_id:'7b0c2c1e-8f0e-4c55-9a51-2f0b8a3c1d10'};
   const {dom,document:d,requests}=await open(fresh);
   // M-125: Modelo obrigatório (" *"); o EAN não. M-142: Certificado, Número e Validade deixaram de ser.
-  assert.deepEqual(row(d).map(c=>c.querySelector('label').firstChild.textContent),['EAN','Modelo *','Certificado','Número','Validade']);
+  // M-187: + Garantia (meses) depois de Validade (a da cópia do ERP, sem resposta do DaVinci).
+  assert.deepEqual(row(d).map(c=>c.querySelector('label').firstChild.textContent),['EAN','Modelo *','Certificado','Número','Validade','Garantia (meses)']);
   assert.deepEqual([...d.querySelectorAll('.product-head-row[data-linha="1"]>[data-campo]')].map(c=>c.querySelector('label').firstChild.textContent),['Nome *','Cor','Formato','Código (SKU)','Situação']);
-  assert.deepEqual(values(d),['7908855913175','A17 Pro Max','Anatel','07197-26-18234','20/02/2028']);
+  assert.deepEqual(values(d),['7908855913175','A17 Pro Max','Anatel','07197-26-18234','20/02/2028','12']);
   for(const input of row(d).map(c=>c.querySelector('input')).filter(Boolean)){assert.equal(input.disabled,true);assert.equal(input.name,'');assert.equal(input.placeholder,'');}
   assert.equal(d.querySelector('[data-campo=certificado] [data-p2-menu]').disabled,true);assert.equal(d.querySelector('[data-campo=certificado] [data-p2-menu]').name,'');
   // O EAN da Tabela de Preços é outro campo: o GTIN do cadastro (o da nota) aparece na dica.
@@ -536,10 +537,10 @@ test('M-71: the first row reads EAN, model and certificate from the Tabela de Pr
   for(const k of ['ean','model','certificate','certificate_number','certificate_valid_until','pricing_id'])assert.equal(k in data,false,k);
   // Cópia antiga da Tabela de Preços: sem Validade, a caixa fica vazia.
   const old=await open(fullProduct());
-  assert.deepEqual(values(old.document),['7908855913175','A17 Pro Max','Anatel','07197-26-18234','']);
+  assert.deepEqual(values(old.document),['7908855913175','A17 Pro Max','Anatel','07197-26-18234','','12']);
   // Sem linha na Tabela de Preços (ou sem certificado): tudo vazio, sem "SEM GTIN".
   const none=await open(fullProduct({price_table:null}));
-  assert.deepEqual(values(none.document),['','','—','','']);
+  assert.deepEqual(values(none.document),['','','—','','','']);
   assert.doesNotMatch(none.document.querySelector('.product-head').innerHTML,/SEM GTIN/);
 });
 
@@ -680,6 +681,10 @@ function comoServidorM142(data){
   if(!('certificado' in d))d.certificado={familia:f,origem:null,id:null,rotulo:null,tipo:null,numero:null,validade:null,fim:null,modelo:null,produto:null,garantia_meses:null,kit,dica_kit:kit?`herdado do ${f}; mude no produto`:null,nota:`Escolha uma das certificações de Importação › Certificações. Vale para todos os produtos cujo código começa por ${f} (todas as tags e os kits).`};
   if(!('categoria_venda' in d))d.categoria_venda=categoriaVendaComoServidor(d);
   if(!('avisos' in d))d.avisos=[];
+  // M-186/M-187: o EAN (sem linha com EAN aqui: o que vale é o digitado) e a origem da garantia.
+  if(!('ean_efetivo' in d))Object.assign(d,{ean:d.ean??null,ean_efetivo:d.ean??null,ean_origem:d.ean?'digitado':null});
+  if(!('ean_aviso' in d))d.ean_aviso=null;
+  if(!('garantia_origem' in d))d.garantia_origem=d.linha?'linha':null;
   return d;
 }
 // M-143 item 5, como o servidor: no produto SEM linha, o centro que vale mudou e a guardada não é da
@@ -1678,7 +1683,7 @@ test('M-112: the head grouped by affinity — row 1 without a title, CERTIFICADO
   assert.deepEqual([...rows[0].children].map(c=>c.dataset.campo),['nome','cor','formato','codigo','situacao']);
   // M-126: o título de cada grupo numa faixa (.product-group-head); a de DIMENSÕES leva "Fotos medidas".
   const grupos=row=>[...row.children].map(g=>[g.dataset.grupo,g.querySelector(':scope>.product-group-head>.product-group-title').textContent,[...g.querySelectorAll(':scope>.product-group-head>[data-campo]')].map(c=>c.dataset.campo),[...g.querySelectorAll(':scope>.product-group-cells>[data-campo]')].map(c=>c.dataset.campo)]);
-  assert.deepEqual(grupos(rows[1]),[['certificado','CERTIFICADO',[],['ean','modelo','certificado','numero','validade']],['dimensoes','DIMENSÕES',['fotos_medidas'],['comprimento','largura','altura','peso']]]);
+  assert.deepEqual(grupos(rows[1]),[['certificado','CERTIFICADO',[],['ean','modelo','certificado','numero','validade','garantia']],['dimensoes','DIMENSÕES',['fotos_medidas'],['comprimento','largura','altura','peso']]]);
   assert.deepEqual(grupos(rows[2]),[['venda','VENDA',[],['centro_custo','categoria','categoria_venda','tag_envio','condicao','custo','condicao_especial','duimp_padrao']]]);
   // O começo da aba Características: Fotos | Embalagem e, embaixo, a Descrição curta aberta. M-121: sem
   // o título MARKETING (nem o traço dele), logo abaixo das abas.
@@ -1694,7 +1699,7 @@ test('M-112: the head grouped by affinity — row 1 without a title, CERTIFICADO
   assert.equal(desc.closest('details'),null,'sem a dobra de abrir e fechar');
   assert.equal(head.querySelector('[data-campo=fotos],[data-campo=embalagem],[data-campo=fotos_salvado]'),null);
   // Os rótulos de sempre (M-125: os obrigatórios com " *" — 11 desde a M-142; M-126: + Fotos medidas no título DIMENSÕES).
-  assert.deepEqual([...head.querySelectorAll('[data-campo] label')].filter(l=>l.closest('[data-campo]').parentElement.closest('[data-campo]')===null).map(l=>l.firstChild.textContent),['Nome *','Cor','Formato','Código (SKU)','Situação','EAN','Modelo *','Certificado','Número','Validade','Fotos medidas','Comprimento (cm) *','Largura (cm) *','Altura (cm) *','Peso (kg) *','Centro de custo *','Categoria *','Categoria de venda *','Tag de envio *','Condição','Custo (R$) *','Condição de venda','DUIMP padrão *']);
+  assert.deepEqual([...head.querySelectorAll('[data-campo] label')].filter(l=>l.closest('[data-campo]').parentElement.closest('[data-campo]')===null).map(l=>l.firstChild.textContent),['Nome *','Cor','Formato','Código (SKU)','Situação','EAN','Modelo *','Certificado','Número','Validade','Garantia (meses)','Fotos medidas','Comprimento (cm) *','Largura (cm) *','Altura (cm) *','Peso (kg) *','Centro de custo *','Categoria *','Categoria de venda *','Tag de envio *','Condição','Custo (R$) *','Condição de venda','DUIMP padrão *']);
 });
 
 // M-124…M-126 (28/11/2026): no cadastro, cada medida com as caixas Real e Anúncio; os 14 campos
@@ -2262,6 +2267,190 @@ test('M-142: a product without a line whose family has a certificate (price_tabl
   const e=await mediaEditor(fullProduct({sku:'z2813.mala',price_table:soCertificado}),{media:mediaRow});
   for(const campo of ['fotos','embalagem']){const b=e.selo(campo);assert.equal(b.tagName,'BUTTON');assert.equal(b.disabled,true);assert.equal(b.title,'Produto sem linha na Tabela de Preços');assert.equal(b.textContent,'+ Adicionar');}
   assert.deepEqual(e.asked,[],'não pede as fotos de linha nenhuma');
+});
+
+// M-186 (30/11/2026): EAN liberado para preencher (só o administrador; molde do Modelo da M-142) e M-187
+// (30/11/2026): Garantia (meses) depois de Validade, só leitura. O DaVinci de mentira faz o que o servidor
+// faz (routers/produto_regras + services/produto_ean): confere o EAN com as mesmas mensagens, grava só os
+// algarismos pelo código sem a tag, o que vale = o digitado > o da linha (linhaEan), e devolve o aviso de
+// EAN repetido (`repetidos`: EAN → aviso). A garantia é a da linha (linha.garantia_meses) e a origem.
+const EAN_B026='7908855904746',EAN_DG054='7908855913168';
+const EAN_FORMATO='EAN inválido: use só números, com 8, 12, 13 ou 14 dígitos. Nada foi gravado.';
+const EAN_DIGITO='EAN inválido: o último número (dígito verificador) não confere. Nada foi gravado.';
+const AVISO_B026='Atenção: o mesmo EAN está em b026.24 (Mala Chanfrada M3 tamanho 24 - Prata).';
+function eanComoServidor(v){
+  if(v===null||(typeof v==='string'&&!v.trim()))return {ean:null};
+  if(typeof v!=='string')return {erro:EAN_FORMATO};
+  const t=v.replace(/[\s-]+/g,'');
+  if(!/^[0-9]+$/.test(t)||![8,12,13,14].includes(t.length))return {erro:EAN_FORMATO};
+  const corpo=[...t.slice(0,-1)].reverse(),soma=corpo.reduce((a,c,i)=>a+Number(c)*(i%2===0?3:1),0);
+  return /^0+$/.test(t)||(10-soma%10)%10!==Number(t.at(-1))?{erro:EAN_DIGITO}:{ean:t};
+}
+async function eanEditor(product,{rules,linhaEan=null,repetidos={},consulta,status=200}={}){
+  const ctx=await setup({products:[product],categories:categoriasM73,...(consulta?{consulta}:{})});
+  const w=ctx.dom.window,calls=[];w.HTMLElement.prototype.scrollIntoView=()=>{};
+  const data=JSON.parse(JSON.stringify(rules)),plain=w.fetch,srv={recusa:null};
+  const reply=(st,body)=>({ok:st<400,status:st,json:async()=>JSON.parse(JSON.stringify(body??null))});
+  const resposta=(aviso=null)=>{const ean=data.ean??null;return comoServidorM142({...data,ean,ean_efetivo:ean||linhaEan||null,ean_origem:ean?'digitado':linhaEan?'linha':null,ean_aviso:aviso,avisos:aviso?[aviso]:[]});};
+  w.fetch=async(url,options={})=>{
+    url=String(url);const path=url.split('?')[0],method=options.method||'GET',body=options.body?JSON.parse(options.body):undefined;
+    if(path==='/api/produto-regras/lista')return reply(404,{});
+    if(!['/api/produto-regras/','/api/produto-midias/','/api/pricing/mega/products/'].some(p=>path.startsWith(p)))return plain(url,options);
+    calls.push({url,path,method,body,credentials:options.credentials});
+    if(!path.startsWith('/api/produto-regras/'))return reply(404,{});
+    if(status>=400)return reply(status,{});
+    if(method==='PUT'){
+      if(srv.recusa){const r=srv.recusa;srv.recusa=null;return reply(r.status,r.body);}
+      if('ean' in body){const r=eanComoServidor(body.ean);if(r.erro)return reply(400,{detail:{code:'ean_invalido',message:r.erro}});data.ean=r.ean;return reply(200,resposta(r.ean?repetidos[r.ean]||null:null));}
+    }
+    return reply(200,resposta());
+  };
+  ctx.document.querySelector('nav [data-page=products]').click();ctx.document.querySelector(`[data-edit-product="${product.sku}"]`).click();
+  await ticks();
+  const d=ctx.document,cell=campo=>d.querySelector(`[data-campo=${campo}]`);
+  const change=async(el,value)=>{el.value=value;el.dispatchEvent(new w.Event('change',{bubbles:true}));await ticks();};
+  const key=(el,k)=>{const ev=new w.KeyboardEvent('keydown',{key:k,bubbles:true,cancelable:true});el.dispatchEvent(ev);return ev;};
+  return {...ctx,w,calls,data,srv,cell,change,key,ean:()=>cell('ean').querySelector('input'),garantia:()=>cell('garantia').querySelector('input'),notice:()=>d.getElementById('notice').textContent,erro:()=>d.getElementById('notice').classList.contains('error'),puts:()=>calls.filter(c=>c.method==='PUT')};
+}
+// As linhas do pedido (30/11/2026): A17 Pro Max (dg052,dg053,dg054; EAN do dg054 7908855913168) e C17
+// (dg106,dg107,dg108; garantia 12).
+const linhaA17={...linhaUranyx,id:'LA17',nome:'uranyx A17 pro max 12.128',codigos:['dg052','dg053','dg054'],garantia_meses:12};
+const linhaC17={...linhaUranyx,id:'LC17',nome:'uranyx C17 16.128',codigos:['dg106','dg107','dg108'],garantia_meses:12};
+const dg054=(extra={})=>fullProduct({sku:'dg054.sp',name:'Uranyx A17 Pro Max 12.128 - Branco',category:{version:1,id:'c3',path:[{name:'Celular'}]},price_table:{line:'dg052,dg053,dg054',line_name:'uranyx A17 pro max 12.128',department:'Celular',pricing_id:'LA17',ean:EAN_DG054,certificate:'',certificate_number:'',certificate_valid_until:'',model:'A17 Pro Max',warranty_months:12,priority:'sp',photos_url:'',packaging_url:''},...extra});
+const regrasDg054=(extra={})=>({...regrasVazias,sku:'dg054.sp',sku_base:'dg054',centro_custo_id:null,centro_custo:null,centro_custo_herdado:{id:'CEL',nome:'Celular'},centro_custo_origem:'do departamento da linha da Tabela de Preços',linha:JSON.parse(JSON.stringify(linhaA17)),...extra});
+const dg107=(extra={})=>fullProduct({sku:'dg107.sp',name:'Uranyx C17 16.128 - Laranja',category:{version:1,id:'c3',path:[{name:'Celular'}]},price_table:{line:'dg106,dg107,dg108',line_name:'uranyx C17 16.128',department:'Celular',pricing_id:'LC17',ean:'7908855929169',certificate:'',certificate_number:'',certificate_valid_until:'',model:'',warranty_months:12,priority:'sp',photos_url:'',packaging_url:''},...extra});
+const regrasDg107=(extra={})=>({...regrasVazias,sku:'dg107.sp',sku_base:'dg107',centro_custo_id:null,centro_custo:null,centro_custo_herdado:{id:'CEL',nome:'Celular'},centro_custo_origem:'do departamento da linha da Tabela de Preços',linha:JSON.parse(JSON.stringify(linhaC17)),...extra});
+
+test('M-186: z2813.mala (no line) — the admin types the EAN, also in modo Consulta; the screen checks it like the DaVinci (spaces and hyphens out, 8/12/13/14 digits, GS1 check digit, all zeros refused) and saves only the digits on leaving the box; the repeated EAN warning comes along; Esc, Enter, blank erases; Salvar produto never sends it',async()=>{
+  const e=await eanEditor(z2813(),{rules:regrasZ2813({sku_base:'z2813.mala'}),consulta:{active:true},repetidos:{[EAN_B026]:AVISO_B026}});
+  const d=e.document,label=e.cell('ean').querySelector('label'),gtin=' O GTIN do cadastro, que vai na nota, é 7908855913168.';
+  assert.ok(d.querySelector('#product-edit-form.read-only'));
+  assert.equal(label.firstChild.textContent,'EAN');assert.ok(label.classList.contains('p2-regra'));
+  const i=e.ean();
+  assert.deepEqual([i.value,i.disabled,i.readOnly,i.name,i.maxLength,i.inputMode,i.hasAttribute('data-p2-ean'),i.hasAttribute('data-p2-obrigatorio')],['',false,false,'',20,'numeric',true,false]);
+  assert.equal(i.title,'Nada digitado. Digitado, vale para o código z2813.mala em todas as tags.'+gtin);assert.equal(label.title,i.title);
+  // Branco e digitável no modo Consulta (vence a trava geral do formulário), como o Modelo.
+  withRealCss(d);const css=e.w.getComputedStyle(i);
+  assert.deepEqual([css.pointerEvents,css.backgroundColor],['auto','rgb(255, 255, 255)']);
+  // A tela confere antes: recusado, nada vai ao DaVinci, o motivo em vermelho e a caixa volta ao que era.
+  for(const [ruim,msg] of [['7908855904745',EAN_DIGITO],['0000000000000',EAN_DIGITO],['123',EAN_FORMATO],['79088559O4746',EAN_FORMATO],['790885590474612',EAN_FORMATO],['-',EAN_FORMATO]]){
+    await e.change(e.ean(),ruim);
+    assert.equal(e.puts().length,0,ruim);assert.equal(e.notice(),msg,ruim);assert.ok(e.erro(),ruim);assert.equal(e.ean().value,'',ruim);
+  }
+  // 8, 12, 13 e 14 dígitos com o verificador certo passam (a mesma conta do DaVinci).
+  for(const bom of ['96385074','036000291452',EAN_B026,'10012345678902'])assert.deepEqual({...e.w.p2EanLimpo(bom)},{ean:bom},bom);
+  assert.deepEqual({...e.w.p2EanLimpo('10012345678901')},{erro:EAN_DIGITO});assert.deepEqual({...e.w.p2EanLimpo('  ')},{ean:null});
+  // O exemplo do pedido: digitando 7908855904746 (com espaços e hífens), grava só os algarismos e avisa b026.24.
+  await e.change(e.ean(),' 7908-8559-04746 ');
+  assert.deepEqual(e.puts().map(c=>[c.url,c.body,c.credentials]),[['/api/produto-regras/z2813.mala?categoria=Celular',{ean:EAN_B026},'same-origin']]);
+  assert.equal(e.ean().value,EAN_B026);assert.equal(e.notice(),`EAN de z2813.mala: ${EAN_B026}. ${AVISO_B026}`);assert.equal(e.erro(),false);
+  assert.equal(e.ean().title,'Digitado para este produto. Vale para o código z2813.mala em todas as tags. Em branco apaga o digitado (volta o da linha da Tabela de Preços, se ela tiver).'+gtin);
+  // Sem repetido: só o EAN.
+  const outro='7908855900007';
+  await e.change(e.ean(),outro);assert.equal(e.notice(),`EAN de z2813.mala: ${outro}.`);
+  // Sem mudança (o mesmo, ou os mesmos algarismos com hífen), nada acontece.
+  await e.change(e.ean(),outro);await e.change(e.ean(),'7908855-900007');
+  assert.equal(e.puts().length,2);assert.equal(e.ean().value,outro);
+  // Esc volta ao que era sem chamar o DaVinci; Enter sai da caixa sem enviar o formulário do produto.
+  e.ean().value='7908';e.key(e.ean(),'Escape');
+  assert.equal(e.ean().value,outro);assert.equal(e.puts().length,2);
+  assert.equal(e.key(e.ean(),'Enter').defaultPrevented,true);
+  // O DaVinci recusando: vermelho, com o motivo dele, e a caixa volta ao que era.
+  e.srv.recusa={status:403,body:{detail:'Só administradores podem fazer isso.'}};
+  await e.change(e.ean(),EAN_B026);
+  assert.equal(e.notice(),'Só administradores podem fazer isso.');assert.ok(e.erro());assert.equal(e.ean().value,outro);
+  // Em branco apaga o digitado (sem linha: fica vazio).
+  await e.change(e.ean(),'');
+  assert.deepEqual(e.puts().at(-1).body,{ean:null});assert.equal(e.ean().value,'');
+  assert.equal(e.notice(),'EAN digitado de z2813.mala apagado.');
+  // Em branco de novo, sem nada digitado: nada grava.
+  const antes=e.puts().length;await e.change(e.ean(),' ');assert.equal(e.puts().length,antes);assert.equal(e.ean().value,'');
+  assert.deepEqual(e.requests,[],'nada vai ao ERP');assert.notEqual(d.querySelector('#product-edit-form').dataset.dirty,'true','o EAN grava à parte: o cadastro não fica "sujo"');
+  // Fora do modo Consulta: o "Salvar produto" não leva o EAN; o GTIN (o da nota) continua o de sempre.
+  const f=await eanEditor(z2813(),{rules:regrasZ2813({sku_base:'z2813.mala'})});
+  await f.change(f.ean(),EAN_B026);
+  f.document.querySelector('#product-edit-form').dispatchEvent(new f.w.Event('submit',{bubbles:true,cancelable:true}));await ticks();
+  assert.deepEqual(f.requests.map(r=>r.kind),['product.update']);
+  const salvo=f.requests[0].payload.data;
+  for(const k of ['ean','ean_efetivo','price_table'])assert.equal(k in salvo,false,k);
+  assert.equal(salvo.gtin,'7908855913168');
+});
+
+test('M-186: dg054.sp shows 7908855913168 from the line; blank with nothing typed tells it; typed over it, blank goes back to the line; who is not admin sees it locked; without the DaVinci the ERP copy, locked',async()=>{
+  const e=await eanEditor(dg054(),{rules:regrasDg054(),linhaEan:EAN_DG054});
+  assert.deepEqual(e.calls.filter(c=>c.method==='GET'&&c.path.startsWith('/api/produto-regras/')).map(c=>c.url),['/api/produto-regras/dg054.sp?linha=LA17&categoria=Celular']);
+  assert.deepEqual([e.ean().value,e.ean().disabled],[EAN_DG054,false]);
+  // O GTIN do cadastro é o mesmo: a dica não fala dele.
+  assert.equal(e.ean().title,'O da linha da Tabela de Preços (nada digitado). Digitado, vale para o código dg054 em todas as tags.');
+  await e.change(e.ean(),'');
+  assert.equal(e.puts().length,0);assert.equal(e.ean().value,EAN_DG054);
+  assert.equal(e.notice(),`EAN de dg054: nada digitado; vale o da linha da Tabela de Preços (${EAN_DG054}).`);assert.equal(e.erro(),false);
+  const novo='7908855900007';
+  await e.change(e.ean(),novo);
+  assert.deepEqual(e.puts().at(-1).body,{ean:novo});assert.equal(e.ean().value,novo);assert.equal(e.notice(),`EAN de dg054: ${novo}.`);
+  assert.match(e.ean().title,/^Digitado para este produto\. Vale para o código dg054 em todas as tags\./);
+  assert.match(e.ean().title,/ O GTIN do cadastro, que vai na nota, é 7908855913168\.$/,'GTIN diferente do EAN: na dica');
+  await e.change(e.ean(),'');
+  assert.deepEqual(e.puts().at(-1).body,{ean:null});assert.equal(e.ean().value,EAN_DG054);
+  assert.equal(e.notice(),`EAN digitado de dg054 apagado: vale o da linha da Tabela de Preços (${EAN_DG054}).`);
+  // Quem não é administrador: travado, com a dica; sair da caixa não grava.
+  const v=await eanEditor(dg054(),{rules:regrasDg054({pode_editar:false}),linhaEan:EAN_DG054,consulta:{active:true}});
+  assert.equal(v.ean().disabled,true);assert.equal(v.ean().title,'O da linha da Tabela de Preços (nada digitado). Digitado, vale para o código dg054 em todas as tags.\nSó o administrador altera.');
+  assert.equal(v.cell('ean').querySelector('label').title,v.ean().title,'no rótulo também: a caixa travada não recebe o mouse no modo Consulta');
+  await v.change(v.ean(),novo);assert.equal(v.puts().length,0);
+  // Sem resposta do DaVinci: o da cópia da Tabela de Preços do ERP, travado.
+  const off=await eanEditor(dg054(),{rules:regrasDg054(),status:502});
+  assert.deepEqual([off.ean().value,off.ean().disabled],[EAN_DG054,true]);
+  assert.equal(off.ean().title,'Lido da Tabela de Preços do DaVinci.\nNão consegui ler do DaVinci agora. Feche e abra o produto de novo.');
+  await off.change(off.ean(),novo);assert.equal(off.puts().length,0);
+});
+
+test('M-187: Garantia (meses) right after Validade, read only — the line one (12, 0, empty), the certificate one, none without a line; the hint says where it comes from; without the DaVinci the ERP copy',async()=>{
+  const e=await eanEditor(dg107(),{rules:regrasDg107()});
+  const box=e.cell('garantia');
+  assert.deepEqual([...e.document.querySelectorAll('.product-group[data-grupo=certificado] .product-group-cells>[data-campo]')].map(c=>c.dataset.campo),['ean','modelo','certificado','numero','validade','garantia']);
+  assert.equal(box.querySelector('label').firstChild.textContent,'Garantia (meses)');
+  const g=e.garantia();
+  assert.deepEqual([g.value,g.disabled,g.name,g.hasAttribute('data-p2-obrigatorio')],['12',true,'',false]);
+  const daLinha='Da linha da Tabela de Preços (uranyx C17 16.128): vale para todas as cores da linha. Só leitura; muda em Tabela de Preços › Produtos.';
+  assert.equal(g.title,daLinha);assert.equal(box.querySelector('label').title,daLinha);
+  // Fundo cinza, como Número e Validade.
+  withRealCss(e.document);assert.equal(e.w.getComputedStyle(g).backgroundColor,e.w.getComputedStyle(e.cell('numero').querySelector('input')).backgroundColor);
+  const com=async(linha,extra={})=>(await eanEditor(dg107(),{rules:regrasDg107({linha:{...JSON.parse(JSON.stringify(linhaC17)),...linha},...extra})})).garantia();
+  const zero=await com({garantia_meses:0});
+  assert.deepEqual([zero.value,zero.title],['0','Da linha da Tabela de Preços (uranyx C17 16.128): vale para todas as cores da linha; 0 = sem garantia. Só leitura; muda em Tabela de Preços › Produtos.']);
+  const vazia=await com({garantia_meses:null});
+  assert.deepEqual([vazia.value,vazia.title],['',daLinha]);
+  // O certificado com garantia passa a dele às linhas: a dica fala do certificado (o rótulo do menu).
+  const mb20=certOutM142(certsM142.find(c=>c.id==='F-MB20'));
+  const cert=await com({garantia_meses:12},{garantia_origem:'certificado',certificado:certDoProduto('dg107','coluna_sku',mb20)});
+  assert.deepEqual([cert.value,cert.title],['12','Do certificado mala de bordo — MB-20 — Inmetro 012345/2026: vale para todos os produtos dele. Só leitura; muda em Tabela de Preços › Produtos.']);
+  // Sem linha (o exemplo z2813.mala): vazia.
+  const z=await eanEditor(z2813(),{rules:regrasZ2813({sku_base:'z2813.mala'})});
+  assert.deepEqual([z.garantia().value,z.garantia().title],['','Sem linha na Tabela de Preços: garantia não cadastrada. Só leitura.']);
+  // Sem resposta do DaVinci: a da cópia do ERP (price_table.warranty_months), como Número e Validade.
+  const off=await eanEditor(dg107({price_table:{...dg107().price_table,warranty_months:3}}),{rules:regrasDg107(),status:502});
+  assert.deepEqual([off.garantia().value,off.garantia().title],['3','Lido da Tabela de Preços do DaVinci']);
+  const semLinha=await eanEditor(z2813(),{rules:regrasZ2813(),status:502});
+  assert.equal(semLinha.garantia().value,'');
+});
+
+test('M-187: choosing a Certificado with a warranty refreshes Garantia (meses) with the answer, like Número and Validade',async()=>{
+  const linha={...JSON.parse(JSON.stringify(linhaC17)),garantia_meses:3};
+  const e=await certEditor(dg107(),{rules:regrasDg107({linha})});
+  // O servidor: a certificação com garantia passa a dela às linhas do código (services/certificacao_produto).
+  const plain=e.w.fetch;
+  e.w.fetch=async(url,options={})=>{
+    const r=await plain(url,options);if(options.method!=='PUT')return r;
+    const body=await r.json();const c=body.certificado;
+    if(c?.garantia_meses!==null&&c?.garantia_meses!==undefined&&body.linha){body.linha.garantia_meses=c.garantia_meses;body.garantia_origem='certificado';linha.garantia_meses=c.garantia_meses;}
+    return {ok:r.ok,status:r.status,json:async()=>body};
+  };
+  assert.equal(e.caixa('garantia').value,'3');
+  await e.abrir('certificado');await e.marcar('certificado','mala de bordo — MB-20 — Inmetro 012345/2026');
+  assert.deepEqual(e.valores(),['MB-20','Inmetro','012345/2026','31/03/2027']);
+  assert.equal(e.caixa('garantia').value,'12');
+  assert.equal(e.caixa('garantia').title,'Do certificado mala de bordo — MB-20 — Inmetro 012345/2026: vale para todos os produtos dele. Só leitura; muda em Tabela de Preços › Produtos.');
 });
 
 // M-143 (28/11/2026): Categoria de venda conforme o Centro de custo. O DaVinci de mentira (menusEditor)

@@ -222,7 +222,8 @@ def test_m112_grade_de_nove_colunas_com_os_grupos_e_quebra_em_quatro_e_dois():
         ".product-head-row>.product-group[data-grupo=dimensoes]{grid-column:span 4}",
         ".product-head-row>.product-group[data-grupo=venda]{grid-column:1/-1}",
         ".product-group-cells{display:grid;gap:16px;grid-template-columns:repeat(var(--p2-colunas,9),minmax(0,1fr))}",
-        ".product-group[data-grupo=certificado]>.product-group-cells{--p2-colunas:5}",
+        # M-187 (30/11/2026): + Garantia (meses): 6 caixas iguais no mesmo span 5 de antes.
+        ".product-group[data-grupo=certificado]>.product-group-cells{--p2-colunas:6}",
         ".product-group[data-grupo=dimensoes]>.product-group-cells{--p2-colunas:4}",
         ".product-group[data-grupo=venda] [data-campo=duimp_padrao]{grid-column:span 2}",
         # Título do grupo: maiúsculas, 11px, 700, 0,55px, cinza, fio de 0,75px embaixo. M-126
@@ -650,3 +651,25 @@ def test_m129_estoque_com_400px_e_as_mesmas_alturas():
     assert _regra(css, ".p2-grid .p2-col-qty") == "width:72px"
     celula = _regra(css, f"{GRADE}>tbody>tr>td")
     assert "white-space:nowrap;overflow:hidden;text-overflow:ellipsis" in celula
+
+
+# M-186/M-187 (30/11/2026): o CERTIFICADO com 6 caixas (EAN, Modelo, Certificado, Número, Validade,
+# Garantia) na mesma largura de antes (span 5 da grade de 9) e DIMENSÕES igual; o EAN digitável usa a
+# regra do Modelo (branca e clicável no modo Consulta: classe p2-regra) e grava à parte. O
+# comportamento está em ui.cjs.
+def test_m186_m187_certificado_com_seis_caixas_e_ean_como_o_modelo():
+    css = _css()
+    assert _regra(css, ".product-group[data-grupo=certificado]>.product-group-cells") == "--p2-colunas:6"
+    assert _regra(css, ".product-head-row>.product-group[data-grupo=certificado]") == "grid-column:span 5"
+    assert _regra(css, ".product-group[data-grupo=dimensoes]>.product-group-cells") == "--p2-colunas:4"
+    assert _regra(css, ".product-head-row>.product-group[data-grupo=dimensoes]") == "grid-column:span 4"
+    assert (
+        "#product-edit-form.read-only .p2-regra input:not(:disabled){pointer-events:auto;background:#fff;color:#21314b}"
+    ) in css
+    js = (STATIC / "product-details.js").read_text(encoding="utf-8")
+    caixa = js[js.index("function productEanInput") :]
+    assert '<label class="p2-regra"' in caixa and "data-p2-ean" in caixa and 'inputmode="numeric"' in caixa
+    assert 'maxlength="20"' in caixa and " name=" not in caixa[: caixa.index("</label>")]
+    assert "campos:['ean','modelo','certificado','numero','validade','garantia']" in js
+    carac = (STATIC / "product-characteristics.js").read_text(encoding="utf-8")
+    assert "[data-p2-ean]" in carac[carac.index("const productSavesApart") :].split("\n", 1)[0]
