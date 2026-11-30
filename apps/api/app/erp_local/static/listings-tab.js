@@ -134,11 +134,11 @@ function anuWhen(v){
 }
 // M-162 item 7: a dica do Estoque anúncio pelo last_sync_status do vínculo; sem vínculo, o lido da loja.
 function anuStockTip(r){
- if(r.estoque_fonte==='lido')return 'Estoque lido da loja.';
+ if(r.estoque_fonte==='lido')return 'Estoque lido da conta.';
  const at=anuWhen(r.last_sync_at),em=at?` em ${at}`:'';
  switch(r.last_sync_status){
   case 'ok':return `Enviado${em}.`;
-  case 'skipped':return `Envio pulado${em}: o anúncio está em revisão, pausado ou inativo na loja.`;
+  case 'skipped':return `Envio pulado${em}: o anúncio está em revisão, pausado ou inativo na conta.`;
   case 'retryable':case 'fatal':return `Envio com erro${em}; vai tentar de novo.`;
   case 'requires_review':return `Envio esperando revisão${em}.`;
   case 'pending':return 'Ainda não enviado.';
@@ -338,7 +338,7 @@ function atualizarBotao(escopo,visiveis){
  atualizarVisiveis[escopo]=Array.isArray(visiveis)?visiveis:[];
  atualizarRetomar();
  const open=atualizarAberto===escopo;
- return `<div class="catalog-bar-filter" data-atualizar-wrap="${esc(escopo)}"><button type="button" class="catalog-bar-button catalog-bar-primary" data-atualizar-menu="${esc(escopo)}" aria-haspopup="true" aria-expanded="${open}" title="Ler os anúncios das lojas e vincular pelo SKU">${catalogBarIcons.refresh}<span data-atualizar-rotulo>${atualizarRotulo()}</span>${catalogBarIcons.down}</button>${open?atualizarMenuHtml(escopo):''}</div>`;
+ return `<div class="catalog-bar-filter" data-atualizar-wrap="${esc(escopo)}"><button type="button" class="catalog-bar-button catalog-bar-primary" data-atualizar-menu="${esc(escopo)}" aria-haspopup="true" aria-expanded="${open}" title="Ler os anúncios das contas e vincular pelo SKU">${catalogBarIcons.refresh}<span data-atualizar-rotulo>${atualizarRotulo()}</span>${catalogBarIcons.down}</button>${open?atualizarMenuHtml(escopo):''}</div>`;
 }
 function atualizarMenuHtml(escopo){
  const m=atualizarMenu||{},d=m.contas,eleg=atualizarElegiveis(escopo),marcadas=eleg.filter(c=>m.marcadas?.has(c.id)),name=`atualizar-modo-${esc(escopo)}`;
@@ -352,7 +352,7 @@ function atualizarMenuHtml(escopo){
  if(atualizarEstado.fase)notas.push(['nota','Já tem uma atualização sua em andamento (a faixa acima mostra).']);
  else if(d?.em_andamento)notas.push(['erro',d.em_andamento.message||'Já tem outra rodada em andamento. Tente quando terminar.']);
  const pode=!m.carregando&&!m.enviando&&!!d&&!!d.pode_atualizar&&!atualizarEstado.fase&&!d.em_andamento&&(m.modo==='geral'?eleg.length>0:marcadas.length>0);
- return `<div class="catalog-bar-menu lst-menu lst-menu-right lst-atualizar" data-atualizar-box="${esc(escopo)}" role="group" aria-label="O que atualizar"><div class="catalog-bar-menu-title">O que atualizar</div><p class="catalog-bar-note">Ler os anúncios das lojas e vincular pelo SKU.</p><div role="radiogroup" aria-label="O que atualizar">${radio('geral',`Geral · todas as visíveis (${n} ${eleg.length===1?'conta':'contas'})`)}${radio('por_conta',`Por conta · ${qty(marcadas.length)} ${marcadas.length===1?'marcada':'marcadas'}`)}</div>${lista}<p class="catalog-bar-note">Pode levar alguns minutos por conta; roda uma leitura por vez.</p>${notas.map(([k,t])=>`<p class="${k==='erro'?'lst-erro':'catalog-bar-note'}"${k==='erro'?' role="alert"':''}>${esc(t)}</p>`).join('')}<div class="catalog-bar-menu-foot"><span></span><button type="button" class="catalog-bar-button catalog-bar-primary" data-atualizar-go="${esc(escopo)}" ${pode?'':'disabled'}>${m.enviando?'Enviando…':'Atualizar'}</button></div></div>`;
+ return `<div class="catalog-bar-menu lst-menu lst-menu-right lst-atualizar" data-atualizar-box="${esc(escopo)}" role="group" aria-label="O que atualizar"><div class="catalog-bar-menu-title">O que atualizar</div><p class="catalog-bar-note">Ler os anúncios das contas e vincular pelo SKU.</p><div role="radiogroup" aria-label="O que atualizar">${radio('geral',`Geral · todas as visíveis (${n} ${eleg.length===1?'conta':'contas'})`)}${radio('por_conta',`Por conta · ${qty(marcadas.length)} ${marcadas.length===1?'marcada':'marcadas'}`)}</div>${lista}<p class="catalog-bar-note">Pode levar alguns minutos por conta; roda uma leitura por vez.</p>${notas.map(([k,t])=>`<p class="${k==='erro'?'lst-erro':'catalog-bar-note'}"${k==='erro'?' role="alert"':''}>${esc(t)}</p>`).join('')}<div class="catalog-bar-menu-foot"><span></span><button type="button" class="catalog-bar-button catalog-bar-primary" data-atualizar-go="${esc(escopo)}" ${pode?'':'disabled'}>${m.enviando?'Enviando…':'Atualizar'}</button></div></div>`;
 }
 async function atualizarAbrir(escopo){
  const seq=++atualizarSeq;
@@ -591,7 +591,7 @@ function anuEnvioNote(envio){
  const detalhe=String(envio.detalhe||'').trim().replace(/\.+$/,'');
  if(status==='falhou')return {texto:`${detalhe||'O vínculo foi gravado, mas o envio do estoque falhou'}.`,erro:true};
  const porque=ANU_ENVIO[status]||`o envio voltou com "${status}"`,extra=detalhe&&status!=='nao_enviado'?` (${detalhe})`:'';
- return {texto:`O estoque não foi enviado à loja agora: ${porque}${extra}.`,erro:status==='retryable'||status==='fatal'};
+ return {texto:`O estoque não foi enviado à conta agora: ${porque}${extra}.`,erro:status==='retryable'||status==='fatal'};
 }
 async function anuLink(row,item,{focus=false}={}){
  anuBusy.set(row.chave_id,'sku');anuRender();

@@ -246,7 +246,7 @@ test('event simulation sends only canonical fields and labels prepared stock as 
   const {dom,document:d,requests}=await setup({channels:{routes:1,stores:1,bindings:[{id:'real-account',channel:'ml',name:'Real store'}],inbox_counts:{},provider_reads:[],inbox:[],intents:[{created_at:'2026-11-05T15:00:00Z',operation_key:'local',store_name:'Real store',channel:'ml',external_id:'MLB1',sku:'demo.aparelho',quantity:'7',status:'preview',reason:'store_policy_pending'}]}});
   d.querySelector('nav [data-page=channels]').click();
   assert.match(d.querySelector('main').textContent,/Prévia · não enviada/);
-  assert.match(d.querySelector('main').textContent,/Envio às lojasDesligado/);
+  assert.match(d.querySelector('main').textContent,/Envio às contasDesligado/);
   d.querySelector('#event-store').value='real-account';
   d.querySelector('#event-store').dispatchEvent(new dom.window.Event('change',{bubbles:true}));
   d.querySelector('#channel-event-form').dispatchEvent(new dom.window.Event('submit',{bubbles:true,cancelable:true}));

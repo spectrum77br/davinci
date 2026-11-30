@@ -302,7 +302,7 @@ test('M-162: cells — Situação as plain text, codes in mono, "—" when empty
  assert.match(d.querySelector('.lst-aviso').textContent,/mais de 2 horas/);
  // ML atlas: "1.216 · sem envio" (o dono aprovou o último enviado).
  assert.equal(e.text('MLB5556040565','Estoque anúncio'),'1.216 · sem envio');
- assert.equal(e.cell('MLB5556040565','Estoque anúncio').title,'Envio pulado em 29/11 07:30: o anúncio está em revisão, pausado ou inativo na loja.');
+ assert.equal(e.cell('MLB5556040565','Estoque anúncio').title,'Envio pulado em 29/11 07:30: o anúncio está em revisão, pausado ou inativo na conta.');
  assert.equal(e.text('MLB5556040565','Estoque produto'),'472');
  assert.equal(e.text('MLB5556040565','Situação'),'Vinculado');
  // Shopee barbosa: o enviado, com a dica.
@@ -314,7 +314,7 @@ test('M-162: cells — Situação as plain text, codes in mono, "—" when empty
  const vincular=e.cell('dg088-ci-a001-ci','SKU do produto').querySelector('button');
  assert.equal(vincular.textContent,'Vincular');assert.ok(vincular.classList.contains('lst-link'));
  assert.equal(e.text('dg088-ci-a001-ci','Estoque anúncio'),'—');
- assert.equal(e.cell('dg088-ci-a001-ci','Estoque anúncio').title,'Estoque lido da loja.');
+ assert.equal(e.cell('dg088-ci-a001-ci','Estoque anúncio').title,'Estoque lido da conta.');
  assert.equal(e.cell('dg088-ci-a001-ci','Estoque anúncio').querySelector('button'),null,'sem vínculo: sem o menu do virtual');
  assert.equal(e.text('dg088-ci-a001-ci','Estoque produto'),'—');
  assert.equal(e.text('dg088-ci-a001-ci','Situação'),'Sem vínculo');
@@ -394,7 +394,7 @@ test('M-162: Atualizar geral — the visible accounts the person can mark, follo
  assert.match(menu().textContent,/O que atualizar/);assert.match(menu().textContent,/Carregando as contas…/);
  await settle();
  const contas=e.f.calls.find(c=>c.path==='/api/anuncios/atualizar-contas/contas');assert.equal(contas.credentials,'same-origin');
- assert.deepEqual([...menu().querySelectorAll('.catalog-bar-note')].map(p=>p.textContent),['Ler os anúncios das lojas e vincular pelo SKU.','Pode levar alguns minutos por conta; roda uma leitura por vez.']);
+ assert.deepEqual([...menu().querySelectorAll('.catalog-bar-note')].map(p=>p.textContent),['Ler os anúncios das contas e vincular pelo SKU.','Pode levar alguns minutos por conta; roda uma leitura por vez.']);
  const modes=[...menu().querySelectorAll('[data-atualizar-modo]')];
  assert.deepEqual(modes.map(r=>r.parentElement.textContent),['Geral · todas as visíveis (4 contas)','Por conta · 0 marcadas'],'a kfa é visível, mas não vem em /contas');
  assert.ok(modes[0].checked,'Geral já marcada');
@@ -688,7 +688,7 @@ test('M-163: Vincular and Desfazer say when the stock was not sent to the store 
  e.f.captured='2099-01-01T00:00:00Z';e.w.__anuTeste.reler();await settle();
  assert.equal(e.text('dg088-ci-a001-ci','SKU do produto'),'Vincular');
  await vincular({job_id:'J10',status:'skipped',error_code:'vacation_mode',detalhe:'modo férias ativo — push de estoque pausado',enviado:null});
- assert.equal(e.notice(),'Vinculado a dg088.ci+a001.ci (manual). O estoque não foi enviado à loja agora: o envio foi pulado (modo férias ativo — push de estoque pausado).');
+ assert.equal(e.notice(),'Vinculado a dg088.ci+a001.ci (manual). O estoque não foi enviado à conta agora: o envio foi pulado (modo férias ativo — push de estoque pausado).');
  assert.ok(!notice.classList.contains('error'));
  // Enviado: a mensagem de sempre.
  e.f.captured='2099-01-02T00:00:00Z';e.w.__anuTeste.reler();await settle();
@@ -701,7 +701,7 @@ test('M-163: Vincular and Desfazer say when the stock was not sent to the store 
   :handle(url,o);
  e.cell('22499563693','SKU do produto').querySelector('[data-lst-vincular]').click();await settle(10);
  e.change(pop().querySelector('[data-lst-vinc-item="p-dg088"]'),false);await settle(10);
- assert.equal(e.notice(),'Vínculo desfeito: o anúncio voltou a old.sku (produto excluído) e recebe 0. O estoque não foi enviado à loja agora: o envio deu erro e vai ser tentado de novo (A Shopee não respondeu).');
+ assert.equal(e.notice(),'Vínculo desfeito: o anúncio voltou a old.sku (produto excluído) e recebe 0. O estoque não foi enviado à conta agora: o envio deu erro e vai ser tentado de novo (A Shopee não respondeu).');
  assert.ok(notice.classList.contains('error'));
  assert.equal(e.text('22499563693','Situação'),'Sem vínculo');
 });

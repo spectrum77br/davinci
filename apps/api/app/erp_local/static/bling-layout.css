@@ -241,7 +241,7 @@ body.consulta .extra{display:none!important}
 #product-edit-form.read-only input,#product-edit-form.read-only select,#product-edit-form.read-only textarea{pointer-events:none;background:#f6f7f9;color:#4a5568}
 /* Inside DaVinci ("Produtos 2", "Pedidos 2"): the screen without the ERP's own menus. */
 body.embedded .sidebar,body.embedded .erp-topbar,body.embedded footer,body.embedded #back{display:none!important}body.embedded .workspace{margin-left:0;width:100%}body.embedded #action-rail{top:79px}body.embedded .abertura{display:none!important}
-/* "Produtos 2" no DaVinci: sem a faixa do modo e sem o "Todas as lojas"; título, abas Produtos /
+/* "Produtos 2" no DaVinci: sem a faixa do modo e sem o "Todas as contas"; título, abas Produtos /
    Anúncios e Atualizar com as letras da Tabela de Preços do DaVinci. Só nesta tela embutida. O
    título do editor de produto (o nome do produto) fica como era: só o "Produtos" da lista muda. */
 body.embedded[data-screen=products] #environment,body.embedded[data-screen=products] #header-context{display:none!important}

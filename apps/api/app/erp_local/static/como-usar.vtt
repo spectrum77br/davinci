@@ -6,11 +6,11 @@ Este é o ERP próprio do DaVinci, que vai substituir o Bling. Esta é a tela Co
 
 2
 00:00:13.681 --> 00:00:26.938
-Cada cartão explica uma parte do sistema e tem um atalho para a tela. Enquanto o Bling for o dono das lojas, nada daqui é enviado às lojas, ao Bling ou à SEFAZ.
+Cada cartão explica uma parte do sistema e tem um atalho para a tela. Enquanto o Bling for o dono das contas, nada daqui é enviado às contas, ao Bling ou à SEFAZ.
 
 3
 00:00:27.388 --> 00:00:39.502
-Na Visão geral ficam os números do dia, a conferência com o Bling, loja a loja, e a sombra que compara, de hora em hora, as respostas do Bling e do ERP.
+Na Visão geral ficam os números do dia, a conferência com o Bling, conta a conta, e a sombra que compara, de hora em hora, as respostas do Bling e do ERP.
 
 4
 00:00:40.632 --> 00:00:54.727
@@ -22,7 +22,7 @@ Pedido de celular tem o quadro IMEI dos celulares, com um ou dois IMEIs por apar
 
 6
 00:01:07.894 --> 00:01:20.084
-Em Produtos está o cadastro, igual ao do Bling: produto simples ou com composição. No topo, a aba Anúncios mostra todos os anúncios das lojas.
+Em Produtos está o cadastro, igual ao do Bling: produto simples ou com composição. No topo, a aba Anúncios mostra todos os anúncios das contas.
 
 7
 00:01:20.534 --> 00:01:33.792
@@ -30,11 +30,11 @@ Ao abrir um produto, a aba Tabela de Preços traz o que o DaVinci guarda: depart
 
 8
 00:01:34.242 --> 00:01:43.232
-A aba Vínculos lista os anúncios de cada loja ligados àquele produto, com o estoque e a última sincronização.
+A aba Vínculos lista os anúncios de cada conta ligados àquele produto, com o estoque e a última sincronização.
 
 9
 00:01:43.682 --> 00:02:02.806
-Em Produtos, Anúncios, cada anúncio tem uma situação: vinculado, SKU diferente, produto excluído no Bling, fora do ERP ou loja arquivada. Organizar oculta os inválidos só aqui, nunca na loja.
+Em Produtos, Anúncios, cada anúncio tem uma situação: vinculado, SKU diferente, produto excluído no Bling, fora do ERP ou conta arquivada. Organizar oculta os inválidos só aqui, nunca na conta.
 
 10
 00:02:03.256 --> 00:02:18.875
@@ -46,4 +46,4 @@ No Financeiro, a conta a pagar pede categoria, permite dividir em porcentagem en
 
 12
 00:02:32.423 --> 00:02:54.061
-Enviar estoque e preço aos anúncios, emitir nota e pedir etiqueta ficam desligados até a troca. Na troca, o DaVinci passa a falar com o ERP no lugar do Bling, loja a loja, com volta segura. Em caso de dúvida, volte a esta tela.
+Enviar estoque e preço aos anúncios, emitir nota e pedir etiqueta ficam desligados até a troca. Na troca, o DaVinci passa a falar com o ERP no lugar do Bling, conta a conta, com volta segura. Em caso de dúvida, volte a esta tela.

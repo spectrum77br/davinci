@@ -53,7 +53,7 @@ function orderLink(n){return `<button type="button" class="order-link" data-open
 // As vendas que seguram o Reservado agora, ao lado dele (cada uma abre o pedido).
 function heldOrders(list){return (list||[]).map(o=>`<span class="held-item">${orderLink(o.number)}${Number(o.quantity)>1?`<small>×${qty(o.quantity)}</small>`:''}</span>`).join('');}
 // Abre o pedido: dentro do DaVinci, em Pedidos 2 (o DaVinci troca de tela, components/ErpTelas.vue);
-// no ERP aberto sozinho, na tela Pedidos › Lidos das lojas.
+// no ERP aberto sozinho, na tela Pedidos › Lidos das contas.
 async function openSaleByNumber(number){
  for(let i=0;i<100&&!state;i++)await new Promise(r=>setTimeout(r,100));
  page='orders';salesView='store';storeSalesQuery=String(number);storeSalesOffset=0;storeSituation=null;storeSaleDetail=null;storeSales=null;render();
