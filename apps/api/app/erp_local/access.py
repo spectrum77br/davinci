@@ -97,6 +97,7 @@ ROUTE_AREAS = {
     "/api/erp-local/logistics": "expedicao",
     "/api/erp-local/price-preview": "vendas",
     "/api/erp-local/upseller-import": "integracoes",
+    "/api/erp-local/bling-ocorrencias": "integracoes",
 }
 
 

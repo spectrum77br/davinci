@@ -255,6 +255,9 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
                 limit = 8 * 1024 * 1024
             elif request.url.path == "/api/erp-local/catalog/images":
                 limit = 3_000_000
+            elif request.url.path == "/api/erp-local/bling-ocorrencias":
+                # Up to 400 orders with their occurrences in one post (bling_occurrences).
+                limit = 2 * 1024 * 1024
             elif request.url.path == "/api/erp-local/upseller-import":
                 # upseller_import.MAX_BYTES (10 MB) and the form around it. With the general
                 # 256 KB the Amazon sheet of Black Friday (28-29/11/2026) was turned away.
@@ -859,6 +862,32 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
 
         with erp.connection() as db:
             return store_sales_resumo.resumo(db, channel, store, number)
+
+    @app.get("/api/erp-local/store-sales/ocorrencias")
+    def store_sale_occurrences(numero: str = Query(..., max_length=20)):
+        """Pedidos 2 › Situações do pedido: Bling's own occurrences of the order, as the reader
+        brought them (bling_occurrences)."""
+        from app.erp_local import bling_occurrences
+
+        with erp.connection() as db:
+            return bling_occurrences.for_order(db, numero)
+
+    @app.post("/api/erp-local/bling-ocorrencias")
+    def bling_occurrences_intake(body: dict | None = Body(None)):
+        """The reader (a browser logged into Bling) posts the occurrences it read: the ERP only
+        stores them, nothing goes to Bling (consulta.READ_POSTS)."""
+        from app.erp_local import bling_occurrences
+
+        return bling_occurrences.store(erp, body)
+
+    @app.get("/api/erp-local/bling-ocorrencias/pendentes")
+    def bling_occurrences_pending(limite: int | None = Query(None, ge=1, le=20000)):
+        """Orders whose occurrences the reader still has to read (never read, or the situation
+        changed since)."""
+        from app.erp_local import bling_occurrences
+
+        with erp.connection() as db:
+            return bling_occurrences.pending(db, limite)
 
     @app.get("/api/erp-local/products/list")
     def products_list(

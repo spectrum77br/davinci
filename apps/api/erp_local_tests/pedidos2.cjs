@@ -395,6 +395,32 @@ test('M-178: the Situação opens "Situações do pedido N" at the right (480px)
  d.getElementById('store-sale-back').click();assert.ok(d.querySelector('#pv-bar'));assert.equal(d.querySelector('[data-pv-menu="plataforma"]').textContent.trim(),'Plataforma (1)','a volta mantém os filtros');
 });
 
+test('30/11: Situações do pedido joins the occurrences the reader brought with the changes DaVinci recorded, each change once',async()=>{
+ const e=await setup(),d=e.d;
+ const oc=(id,data,hora,sid,nome,usuario='HEISENBERG',texto='Situação alterada via API v3')=>({id:String(id),data,hora,situacao:{id:String(sid),nome},usuario,texto});
+ // Como o ERP devolve: a mais antiga primeiro. As três de 28/11 são de antes de o DaVinci gravar; as três
+ // de 29/11 são as mesmas trocas que ele gravou; a das 15:02 foi feita fora dele (ele só viu às 15:40).
+ e.f.ocorrencias['311214']=[oc(1,'28/11/2026','09:56',83955,'Aguardando Cancelamento'),oc(2,'28/11/2026','11:14',9,'Atendido'),oc(3,'28/11/2026','11:14',6,'Em aberto'),
+  oc(4,'29/11/2026','08:45',83955,'Aguardando Cancelamento'),oc(5,'29/11/2026','09:13',9,'Atendido'),oc(6,'29/11/2026','09:13',6,'Em aberto'),
+  oc(7,'29/11/2026','15:02',21,'Em digitação','CAIRO','Etiqueta impressa')];
+ const fora={id:4,quando:'2026-11-29T15:40:10-03:00',data:'29/11/2026',hora:'15:40',de:{id:6,nome:'Em aberto'},para:{id:21,nome:'Em digitação'},usuario:'Fora do DaVinci',observacao:null,fora_da_tabela:false};
+ e.f.situacoesResp=[200,{numero:'311214',trocas:[fora,...require('./pedidos2_dubles.cjs').TROCAS['311214']]}];
+ e.cell('2000019863142634','Situação').querySelector('[data-pv-situacoes]').click();await settle();
+ assert.deepEqual(e.calls('/api/erp-local/store-sales/ocorrencias')[0].params,{numero:'311214'});
+ assert.deepEqual(e.panelRows(),[
+  ['29/11/202615:02','Em aberto →Em digitação','CAIRO','Etiqueta impressa'],
+  ['29/11/202609:13','Atendido →Em aberto','Robô da Margem','—'],
+  ['29/11/202609:13','Aguardando Cancelamento →Atendido','Robô da Margem','—'],
+  ['29/11/202608:45','Em aberto →Aguardando Cancelamento','Robô da Margem','—'],
+  ['28/11/202611:14','Atendido →Em aberto','HEISENBERG','Situação alterada via API v3'],
+  ['28/11/202611:14','Aguardando Cancelamento →Atendido','HEISENBERG','Situação alterada via API v3'],
+  ['28/11/202609:56','— →Aguardando Cancelamento','HEISENBERG','Situação alterada via API v3']]);
+ // Sem leitura das ocorrências (ou com ela fora do ar), fica o que o DaVinci gravou.
+ e.key(d.body,'Escape');e.f.ocorrencias={};e.f.situacoesResp=null;
+ e.cell('2000019863142634','Situação').querySelector('[data-pv-situacoes]').click();await settle();
+ assert.equal(e.panelRows().length,3);
+});
+
 test('M-179: the Pedido marketplace opens "Pedido N" (N = the order at the account) with CLIENTE, VENDA, PRODUTOS (each kit with its compositions under it) and TOTAIS with the platform freight; one panel at a time',async()=>{
  const e=await setup(),d=e.d;
  e.cell('2000019863142634','Situação').querySelector('[data-pv-situacoes]').click();await settle();

@@ -79,8 +79,37 @@ const pvNota=t=>`<p class="pv-painel-nota">${esc(t)}</p>`;
 const pvDataHora=(d,h)=>`<span class="pv-duas"><span>${esc(d||pvDash)}</span><span>${esc(h||'')}</span></span>`;
 
 // ─── Situações do pedido (M-178) ─────────────────────────────────────────────────────────────────
+// 30/11/2026: junto das trocas que o DaVinci gravou (desde 29/11/2026) entram as ocorrências do pedido que
+// o leitor trouxe (as de antes e as feitas fora do DaVinci), sem repetir a mesma troca: a que o DaVinci
+// fez fica com quem fez nele; a que ele só viu na releitura ("Fora do DaVinci") fica com a hora e o
+// usuário da ocorrência; as outras entram como vieram, saindo da situação da ocorrência anterior.
+const PV_FORA='Fora do DaVinci';
+const pvMinuto=(data,hora)=>{const d=/^(\d{2})\/(\d{2})\/(\d{4})$/.exec(String(data||'')),h=/^(\d{2}):(\d{2})/.exec(String(hora||''));return d&&h?Date.UTC(+d[3],+d[2]-1,+d[1],+h[1],+h[2])/60000:null;};
+function pvJuntarSituacoes(trocas,ocorrencias){
+ const oc=(ocorrencias||[]).map(o=>({...o,min:pvMinuto(o.data,o.hora)})).filter(o=>o.min!==null&&o.situacao&&o.situacao.id!==undefined);
+ oc.forEach((o,i)=>{o.de=i?oc[i-1].situacao:null;o.seq=i;});
+ const livres=new Set(oc),linhas=[],total=(trocas||[]).length;
+ (trocas||[]).forEach((t,i)=>{
+  const min=pvMinuto(t.data,t.hora),para=String(t.para?.id??''),fora=String(t.usuario||'')===PV_FORA;
+  let par=null;
+  if(min!==null){
+   const perto=[...livres].filter(o=>String(o.situacao.id)===para&&(fora?o.min<=min+2&&min-o.min<=1440:Math.abs(o.min-min)<=2));
+   perto.sort((a,b)=>Math.abs(a.min-min)-Math.abs(b.min-min)||b.seq-a.seq);par=perto[0]||null;
+  }
+  if(par)livres.delete(par);
+  if(par&&fora)linhas.push({min:par.min,seq:par.seq,data:par.data,hora:par.hora,de:t.de||par.de,para:t.para,usuario:par.usuario||t.usuario,observacao:par.texto||t.observacao||null});
+  else linhas.push({...t,min:min??0,seq:par?par.seq:1e6+total-i});
+ });
+ for(const o of livres)linhas.push({min:o.min,seq:o.seq,data:o.data,hora:o.hora,de:o.de,para:o.situacao,usuario:o.usuario,observacao:o.texto||null});
+ return linhas.sort((a,b)=>b.min-a.min||b.seq-a.seq);
+}
 async function pvLerSituacoes(p){
- try{const d=await pvDavinciGet(`/api/pedidos-venda/${encodeURIComponent(pvNumeroDe(p.venda))}/situacoes`);if(!Array.isArray(d.trocas))throw new Error('formato');p.trocas=d.trocas;p.estado='ok';}
+ const n=pvNumeroDe(p.venda);
+ const ocorrencias=(async()=>{
+  try{const r=await fetch(`/api/erp-local/store-sales/ocorrencias?numero=${encodeURIComponent(n)}`,{headers:{Accept:'application/json'}});const d=r.ok?await r.json().catch(()=>null):null;return Array.isArray(d?.ocorrencias)?d.ocorrencias:[];}
+  catch(_){return [];}
+ })();
+ try{const d=await pvDavinciGet(`/api/pedidos-venda/${encodeURIComponent(n)}/situacoes`);if(!Array.isArray(d.trocas))throw new Error('formato');p.trocas=pvJuntarSituacoes(d.trocas,await ocorrencias);p.estado='ok';}
  catch(_){p.estado='erro';}
  if(pvPainel===p)pvPainelDesenhar();
 }
