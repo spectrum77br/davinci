@@ -609,11 +609,13 @@ def _caches_limpos():
     getattr(check, "_ml_sla_falha", {}).clear()
     ag._espera.clear()
     getattr(ag, "_falhas_aviso", {}).clear()
+    getattr(ag, "_sem_tipo", set()).clear()
     yield
     check._ml_sla_cache.clear()
     getattr(check, "_ml_sla_falha", {}).clear()
     ag._espera.clear()
     getattr(ag, "_falhas_aviso", {}).clear()
+    getattr(ag, "_sem_tipo", set()).clear()
 
 
 @pytest.mark.asyncio
@@ -1312,3 +1314,214 @@ async def test_leitura_do_dia_passa_por_todas_as_contas_ativas(db: AsyncSession,
         "ML atlas: a agenda de envio mudou — seg a sex: vendido até 13:30→08:00, "
         "envie até 16:00→13:00"
     )
+
+
+# ─── 7. o aviso de agenda sem leitura ────────────────────────────────────────
+
+
+def _clientes_fixos(monkeypatch, clientes: dict[uuid.UUID, Any]) -> None:
+    """`_cliente_da_conta` → o dublê da conta (exceção = credencial quebrada: nem cliente)."""
+
+    async def _cliente(integ):
+        c = clientes[integ.id]
+        if isinstance(c, BaseException):
+            raise c
+        return c
+
+    monkeypatch.setattr(ag, "_cliente_da_conta", _cliente)
+
+
+async def _avisos_sem_leitura(db: AsyncSession) -> list[Alert]:
+    db.expire_all()
+    return list(
+        (
+            await db.execute(
+                select(Alert)
+                .where(Alert.dedupe_key.like("ml_agenda_sem_leitura:%"))
+                .order_by(Alert.created_at, Alert.conta)
+            )
+        ).scalars().all()
+    )
+
+
+_T0 = datetime(2026, 11, 30, 12, 0, tzinfo=UTC)  # 30/11 09:00 em Brasília
+_MSG_MARQUEZINI = (
+    "O DaVinci não consegue ler a agenda de envio da conta marquezini no Mercado Livre desde "
+    "30/11 09:00. O prazo dos pedidos segue a última agenda lida (seg a sex: vendido até 08:00 "
+    "→ envie até 13:00). Confira a credencial da conta em Integrações."
+)
+
+
+def test_resumo_curto_da_agenda_guardada():
+    assert ag.resumo_agenda(_agenda(MARQUEZINI)) == "seg a sex: vendido até 08:00 → envie até 13:00"
+    assert ag.resumo_agenda(_agenda(KFA)) == (
+        "seg, qui e sex: vendido até 08:00 → envie até 13:00; "
+        "ter e qua: vendido até 10:00 → envie até 13:00"
+    )
+    assert ag.resumo_agenda(_agenda(_resposta({}))) == "sem dia de envio"
+    g = ag.AgendaGuardada(_agenda(ATLAS), _T0, _T0)
+    assert "(drop_off — seg a sex: vendido até 13:30 → envie até 16:00)" in ag.texto_sem_leitura(
+        "x", "drop_off", g
+    )
+
+
+@pytest.mark.asyncio
+async def test_avisa_agenda_sem_leitura_com_25h_e_nao_com_23h(db: AsyncSession, monkeypatch):
+    integ = await _conta(db)
+    await _guarda_agenda(integ, MARQUEZINI, agora=_T0)
+    # O caso de produção: o tipo da conta dá 401 (credencial) e o `drop_off` dá 404.
+    _clientes_fixos(
+        monkeypatch,
+        {integ.id: _FakeAgendaML({"xd_drop_off": RuntimeError("401"), "drop_off": None})},
+    )
+    # 23 h sem leitura: ainda não avisa.
+    resumo = await ag.run_ler_agendas(agora=_T0 + timedelta(hours=23))
+    assert resumo == {"contas": 1, "lidas": 0, "mudaram": 0, "sem_agenda": 1, "falhas": 1}
+    assert await _avisos_sem_leitura(db) == []
+    # 25 h: avisa, no escopo do aviso de mudança.
+    ag._espera.clear()
+    resumo = await ag.run_ler_agendas(agora=_T0 + timedelta(hours=25))
+    assert resumo == {"contas": 1, "lidas": 0, "mudaram": 0, "sem_agenda": 1, "falhas": 1}
+    (a,) = await _avisos_sem_leitura(db)
+    assert a.title == "ML marquezini: agenda de envio sem leitura"
+    assert a.message == _MSG_MARQUEZINI
+    assert (a.escopo, a.integration_id, a.plataforma, a.conta) == (
+        "equipe", integ.id, "ml", "marquezini"
+    )
+    assert a.severity.value == "warning"
+    # A agenda guardada segue valendo para o robô (o aviso não mexe nela).
+    assert await ag.agendas_para_o_robo(integ.id) == {"xd_drop_off": _agenda(MARQUEZINI)}
+
+
+@pytest.mark.asyncio
+async def test_aviso_sem_leitura_um_por_conta_e_por_dia_de_brasilia(
+    db: AsyncSession, monkeypatch
+):
+    integ = await _conta(db)
+    outra = await _conta(db, "atlas")
+    await _guarda_agenda(integ, MARQUEZINI, agora=_T0)
+    await _guarda_agenda(outra, ATLAS, agora=_T0)
+    _clientes_fixos(
+        monkeypatch, {integ.id: RuntimeError("invalid_grant"), outra.id: RuntimeError("401")}
+    )
+    for agora in (
+        _T0 + timedelta(hours=25),  # 01/12 10:00 em Brasília
+        _T0 + timedelta(hours=30),  # 01/12 15:00
+        datetime(2026, 12, 2, 1, 0, tzinfo=UTC),  # 01/12 22:00 (em UTC já é 02/12)
+    ):
+        await ag.run_ler_agendas(agora=agora)
+    avisos = await _avisos_sem_leitura(db)
+    assert sorted(a.conta for a in avisos) == ["atlas", "marquezini"]  # um por conta
+    # Passou da meia-noite em Brasília: avisa de novo.
+    await ag.run_ler_agendas(agora=datetime(2026, 12, 2, 3, 30, tzinfo=UTC))  # 02/12 00:30
+    avisos = await _avisos_sem_leitura(db)
+    assert sorted(a.conta for a in avisos) == ["atlas", "atlas", "marquezini", "marquezini"]
+    assert {a.message for a in avisos if a.conta == "marquezini"} == {_MSG_MARQUEZINI}
+
+    # A credencial voltou: a leitura grava e o aviso para (mesmo no dia seguinte).
+    _clientes_fixos(
+        monkeypatch,
+        {
+            integ.id: _FakeAgendaML({"xd_drop_off": MARQUEZINI, "drop_off": None}),
+            outra.id: _FakeAgendaML({"xd_drop_off": ATLAS, "drop_off": None}),
+        },
+    )
+    ag._espera.clear()
+    resumo = await ag.run_ler_agendas(agora=datetime(2026, 12, 3, 13, 0, tzinfo=UTC))
+    assert resumo["lidas"] == 2
+    assert len(await _avisos_sem_leitura(db)) == 4
+
+
+@pytest.mark.asyncio
+async def test_sem_aviso_para_conta_sem_agenda_guardada_ou_que_da_404(
+    db: AsyncSession, monkeypatch
+):
+    nunca_lida = await _conta(db, "kfa")
+    sem_tipo = await _conta(db, "forpaper")
+    # A forpaper tinha agenda guardada, mas o ML passou a responder 404 (não tem mais o tipo).
+    await _guarda_agenda(sem_tipo, FORPAPER, agora=_T0)
+    cli_404 = _FakeAgendaML({"xd_drop_off": None, "drop_off": None})
+    _clientes_fixos(
+        monkeypatch, {nunca_lida.id: RuntimeError("invalid_grant"), sem_tipo.id: cli_404}
+    )
+    resumo = await ag.run_ler_agendas(agora=_T0 + timedelta(days=3))
+    assert resumo == {"contas": 2, "lidas": 0, "mudaram": 0, "sem_agenda": 2, "falhas": 1}
+    assert await _avisos_sem_leitura(db) == []
+    # Nas leituras seguintes o 404 fica em espera (não pergunta de novo tão cedo) e continua
+    # sem aviso.
+    await ag.run_ler_agendas(agora=_T0 + timedelta(days=4))
+    assert cli_404.chamadas == ["xd_drop_off", "drop_off"]
+    assert await _avisos_sem_leitura(db) == []
+
+    # O tipo voltou (leitura boa): sai do 404 e, se parar de ler de novo, avisa.
+    ag._espera.clear()
+    _clientes_fixos(
+        monkeypatch,
+        {
+            nunca_lida.id: RuntimeError("invalid_grant"),
+            sem_tipo.id: _FakeAgendaML({"xd_drop_off": FORPAPER, "drop_off": None}),
+        },
+    )
+    await ag.run_ler_agendas(agora=_T0 + timedelta(days=5))
+    _clientes_fixos(
+        monkeypatch,
+        {nunca_lida.id: RuntimeError("invalid_grant"), sem_tipo.id: RuntimeError("401")},
+    )
+    await ag.run_ler_agendas(agora=_T0 + timedelta(days=6, hours=1))
+    (a,) = await _avisos_sem_leitura(db)
+    assert a.conta == "forpaper"
+
+
+@pytest.mark.asyncio
+async def test_aviso_sem_leitura_que_falha_nao_derruba_a_leitura(db: AsyncSession, monkeypatch):
+    from app.services import alerts as alerts_mod
+
+    parada = await _conta(db)
+    outra_parada = await _conta(db, "kfa")
+    viva = await _conta(db, "atlas")
+    await _guarda_agenda(parada, MARQUEZINI, agora=_T0)
+    await _guarda_agenda(outra_parada, KFA, agora=_T0)
+    _clientes_fixos(
+        monkeypatch,
+        {
+            parada.id: RuntimeError("401"),
+            outra_parada.id: RuntimeError("401"),
+            viva.id: _FakeAgendaML({"xd_drop_off": ATLAS, "drop_off": None}),
+        },
+    )
+    original = alerts_mod.emit_alert
+
+    async def _emit(*a, **k):
+        if k.get("conta") == "marquezini":
+            raise RuntimeError("sino fora do ar")
+        return await original(*a, **k)
+
+    monkeypatch.setattr(alerts_mod, "emit_alert", _emit)
+    agora = _T0 + timedelta(hours=25)
+    resumo = await ag.run_ler_agendas(agora=agora)
+    assert resumo == {"contas": 3, "lidas": 1, "mudaram": 0, "sem_agenda": 1, "falhas": 2}
+    # A leitura da conta que responde ficou gravada.
+    assert {r.lida_em for r in await _linhas(db, viva)} == {agora}
+    # O aviso que falhou não leva os outros junto.
+    (a,) = await _avisos_sem_leitura(db)
+    assert a.conta == "kfa"
+    assert a.message == (
+        "O DaVinci não consegue ler a agenda de envio da conta kfa no Mercado Livre desde "
+        "30/11 09:00. O prazo dos pedidos segue a última agenda lida (seg, qui e sex: vendido "
+        "até 08:00 → envie até 13:00; ter e qua: vendido até 10:00 → envie até 13:00). "
+        "Confira a credencial da conta em Integrações."
+    )
+    # O sino voltou: a próxima leitura avisa o que faltou (e não repete o que já foi).
+    monkeypatch.setattr(alerts_mod, "emit_alert", original)
+    await ag.run_ler_agendas(agora=agora + timedelta(minutes=15))
+    assert sorted(a.conta for a in await _avisos_sem_leitura(db)) == ["kfa", "marquezini"]
+
+    # Nem o banco fora na hora do aviso derruba a leitura.
+    async def _carregar_quebrado(*a, **k):
+        raise RuntimeError("banco fora")
+
+    monkeypatch.setattr(ag, "carregar", _carregar_quebrado)
+    ag._espera.clear()
+    resumo = await ag.run_ler_agendas(agora=agora + timedelta(days=1))
+    # (a gravação da conta viva também usa o banco: vira falha dela, sem levantar)
+    assert resumo == {"contas": 3, "lidas": 0, "mudaram": 0, "sem_agenda": 1, "falhas": 3}

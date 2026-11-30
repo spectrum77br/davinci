@@ -29,6 +29,14 @@ agenda boa; nada aqui derruba o robô de envio. Agenda que MUDOU = aviso no sino
 de vendas da loja, cujos vendedores têm a permissão Logística), um por conta + mudança; a
 agenda nova e o aviso entram juntos (aviso que falha = tenta de novo na próxima leitura).
 
+AGENDA SEM LEITURA (30/11): a "última agenda boa" vale em silêncio — com a credencial quebrada o
+prazo dos pedidos seguiria uma agenda que ninguém confere. A cada leitura do cron, a conta ML
+ativa (não arquivada) com agenda guardada de agência cuja ÚLTIMA leitura boa (`lida_em`) passou
+de `SEM_LEITURA_APOS` (24 h) ganha um aviso no sino, no mesmo escopo do aviso de mudança, um por
+conta e por dia (Brasília). Conta sem agenda guardada (nunca lida) e tipo que o ML respondeu 404
+na última leitura (a conta não tem esse tipo) não avisam. O aviso que falha nunca derruba a
+leitura (a próxima leitura tenta de novo).
+
 PRAZO DO PEDIDO (`prazo_do_pedido`): vale o momento em que o ML passou a contar o pedido:
 
   1. `shipping_option.buffering.date` — o ML segurou a etiqueta ("buffered") até esse dia; é
@@ -110,6 +118,14 @@ TENTATIVAS_AVISO = 3
 _espera: dict[tuple[UUID, str], float] = {}
 # (integration_id, tipo) → avisos de mudança que falharam em seguida.
 _falhas_aviso: dict[tuple[UUID, str], int] = {}
+# (integration_id, tipo) que o ML respondeu 404 na última leitura: a conta não tem esse tipo e a
+# agenda guardada dele (se houver) não conta para o aviso de agenda sem leitura. Sai na próxima
+# leitura boa. A memória some no deploy, mas a 1ª leitura depois dele pergunta todos os tipos de
+# novo (sem `_espera`) antes de conferir o aviso (com a credencial quebrada não dá para saber o
+# 404 — e aí o aviso da conta é justamente o que se quer).
+_sem_tipo: set[tuple[UUID, str]] = set()
+# A última leitura boa da conta mais velha que isto = aviso no sino (um por conta e por dia).
+SEM_LEITURA_APOS = timedelta(hours=24)
 
 CAMPO_LIBERACAO = "liberacao_etiqueta"
 CAMPO_PRONTO = "pronto_para_envio"
@@ -699,6 +715,7 @@ async def atualizar_conta(
             continue
         if corpo is None:
             _esperar(integration.id, tipo, ESPERA_SEM_AGENDA_S)
+            _sem_tipo.add(chave)
             out[tipo] = "sem_agenda"
             continue
         nova = interpretar(corpo, tipo)
@@ -747,6 +764,7 @@ async def atualizar_conta(
             continue
         _espera.pop(chave, None)
         _falhas_aviso.pop(chave, None)
+        _sem_tipo.discard(chave)
         if out[tipo] == "mudou":
             logger.info("ml_agenda_mudou", conta=_nome_conta(integration), tipo=tipo)
     return out
@@ -776,9 +794,89 @@ async def _cliente_da_conta(integration: Integration) -> Any:
     return await cliente_da_integracao(integration)
 
 
+# ─── o aviso de agenda sem leitura ─────────────────────────────────────────────
+
+
+def resumo_agenda(agenda: Agenda) -> str:
+    """ "seg a sex: vendido até 08:00 → envie até 13:00" (dias com os mesmos horários juntos;
+    kfa: "seg, qui e sex: vendido até 08:00 → envie até 13:00; ter e qua: vendido até 10:00 →
+    envie até 13:00")."""
+    grupos: dict[tuple[str, str], list[int]] = {}
+    for i, d in enumerate(agenda):
+        if d.trabalha:
+            grupos.setdefault((_hm(d.vendido_ate), _hm(d.envie_ate)), []).append(i)
+    if not grupos:
+        return "sem dia de envio"
+    return "; ".join(
+        f"{_dias_txt(dias)}: vendido até {vendido} → envie até {envie}"
+        for (vendido, envie), dias in sorted(grupos.items(), key=lambda kv: kv[1][0])
+    )
+
+
+def texto_sem_leitura(conta: str, tipo: str, guardada: AgendaGuardada) -> str:
+    desde = guardada.lida_em.astimezone(BRT).strftime("%d/%m %H:%M")
+    rotulo = "" if tipo == "xd_drop_off" else f"{tipo} — "
+    return (
+        f"O DaVinci não consegue ler a agenda de envio da conta {conta} no Mercado Livre "
+        f"desde {desde}. O prazo dos pedidos segue a última agenda lida "
+        f"({rotulo}{resumo_agenda(guardada.agenda)}). Confira a credencial da conta em "
+        "Integrações."
+    )
+
+
+def chave_sem_leitura(integration_id: UUID, agora: datetime) -> str:
+    """Um aviso por conta e por dia (Brasília)."""
+    dia = agora.astimezone(BRT).date().isoformat()
+    return f"ml_agenda_sem_leitura:{integration_id}:{dia}"
+
+
+async def avisar_sem_leitura(integration: Integration, *, agora: datetime) -> bool:
+    """A conta usa agência (tem agenda guardada de `xd_drop_off`/`drop_off`) e a ÚLTIMA leitura
+    boa dela (o `lida_em` mais novo entre os tipos) passou de `SEM_LEITURA_APOS` → aviso no
+    sino, no escopo do aviso de mudança (`avisar_mudanca`), um por conta e por dia (Brasília).
+    Sem agenda guardada (nunca lida) e tipo que deu 404 na última leitura (`_sem_tipo`) não
+    contam. Sessão própria; a falha LEVANTA (quem chama segura). True = aviso novo."""
+    from app.models.alert import ESCOPO_EQUIPE
+    from app.services.alerts import emit_alert
+
+    async with _db.session_scope() as s:
+        guardadas = {
+            t: g
+            for t, g in (await carregar(s, integration.id)).items()
+            if t in TIPOS_AGENCIA and (integration.id, t) not in _sem_tipo
+        }
+        if not guardadas:
+            return False
+        tipo, ultima = max(guardadas.items(), key=lambda kv: kv[1].lida_em)
+        if agora - ultima.lida_em <= SEM_LEITURA_APOS:
+            return False
+        conta = _nome_conta(integration)
+        criado = await emit_alert(
+            s,
+            type=AlertType.GENERIC,
+            severity=AlertSeverity.WARNING,
+            title=f"ML {conta}: agenda de envio sem leitura"[:300],
+            message=texto_sem_leitura(conta, tipo, ultima),
+            payload={
+                "origem": "ml_agenda_envio",
+                "aviso": "sem_leitura",
+                "logistic_type": tipo,
+                "lida_em": ultima.lida_em.astimezone(UTC).isoformat(),
+                "agenda": assinatura(ultima.agenda),
+            },
+            dedupe_key=chave_sem_leitura(integration.id, agora),
+            escopo=ESCOPO_EQUIPE,
+            integration_id=integration.id,
+            plataforma="ml",
+            conta=conta,
+        )
+    return criado is not None
+
+
 async def run_ler_agendas(*, agora: datetime | None = None) -> dict[str, int]:
     """A leitura (cron a cada 15 min): todas as contas ML ativas, os tipos de agência (o que
-    deu 404 espera `ESPERA_SEM_AGENDA_S`). Nunca levanta."""
+    deu 404 espera `ESPERA_SEM_AGENDA_S`). Depois das leituras, o aviso de agenda sem leitura
+    (`avisar_sem_leitura`) de cada conta — a falha dele só vai para o log. Nunca levanta."""
     resumo = {"contas": 0, "lidas": 0, "mudaram": 0, "sem_agenda": 0, "falhas": 0}
     try:
         async with _db.session_scope() as s:
@@ -819,5 +917,19 @@ async def run_ler_agendas(*, agora: datetime | None = None) -> dict[str, int]:
                 resumo["sem_agenda"] += 1
             else:
                 resumo["falhas"] += 1
-    logger.info("ml_agenda_leitura", **resumo)
+    # O aviso de agenda sem leitura: depois de TODAS as leituras (a conta que acabou de ler não
+    # avisa; o 404 desta leitura já está em `_sem_tipo`), inclusive da conta cuja credencial
+    # quebrou (sem cliente) ou cujos tipos estão em espera.
+    quando = agora or datetime.now(UTC)
+    avisos = 0
+    for integ in contas:
+        try:
+            if await avisar_sem_leitura(integ, agora=quando):
+                avisos += 1
+        except Exception as e:  # noqa: BLE001 — o aviso nunca derruba a leitura
+            logger.warning(
+                "ml_agenda_aviso_sem_leitura_falhou",
+                conta=_nome_conta(integ), err=type(e).__name__,
+            )
+    logger.info("ml_agenda_leitura", **resumo, avisos_sem_leitura=avisos)
     return resumo
