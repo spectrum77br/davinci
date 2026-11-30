@@ -50,20 +50,23 @@ def _fail(code, message):
 
 
 def columns(value):
-    """The ticked columns in the screen's order, "numero" first even if the screen left it out."""
+    """The ticked columns in the screen's order. The order's number at the account always comes
+    first, even if the screen left it out: since 30/11/2026 it is what names the order; the
+    system's own number goes only when ticked."""
     if value is None:
-        return list(COLUMNS)
-    if not isinstance(value, list) or len(value) > 50:
-        raise _fail("colunas_invalidas", "Colunas do Excel inválidas.")
-    chosen = []
-    for key in value:
-        if not isinstance(key, str) or key not in COLUMNS:
-            raise _fail("coluna_desconhecida", f"Coluna desconhecida no Excel: {key}.")
-        if key not in chosen:
-            chosen.append(key)
-    if "numero" in chosen:
-        chosen.remove("numero")
-    return ["numero", *chosen]
+        chosen = list(COLUMNS)
+    else:
+        if not isinstance(value, list) or len(value) > 50:
+            raise _fail("colunas_invalidas", "Colunas do Excel inválidas.")
+        chosen = []
+        for key in value:
+            if not isinstance(key, str) or key not in COLUMNS:
+                raise _fail("coluna_desconhecida", f"Coluna desconhecida no Excel: {key}.")
+            if key not in chosen:
+                chosen.append(key)
+    if "pedido_marketplace" in chosen:
+        chosen.remove("pedido_marketplace")
+    return ["pedido_marketplace", *chosen]
 
 
 def _marked(value):

@@ -715,7 +715,7 @@ body[data-screen=orders][data-orders-view=store][data-painel-lateral] #notice{ma
 .pv-painel{position:fixed;top:0;right:0;bottom:0;z-index:60;display:flex;flex-direction:column;width:480px;max-width:100vw;background:#fff;border-left:.75px solid rgb(229,231,235);font-family:ui-sans-serif,system-ui,sans-serif,"Apple Color Emoji","Segoe UI Emoji","Segoe UI Symbol","Noto Color Emoji";font-size:12px;line-height:16px;color:rgb(15,23,41)}
 .pv-painel-topo{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:16px 16px 12px}
 .pv-painel-titulos{min-width:0}
-.pv-painel h2{margin:0;font-size:16px;font-weight:600;line-height:24px;color:rgb(15,23,41)}
+.pv-painel h2{margin:0;font-size:16px;font-weight:600;line-height:24px;color:rgb(15,23,41);overflow-wrap:anywhere}
 .pv-painel .pv-painel-sub{margin:2px 0 0;font-size:12px;line-height:16px;color:rgb(107,114,128);overflow-wrap:anywhere}
 .pv-painel-corpo{flex:1 1 auto;min-height:0;overflow-y:auto;padding:0 16px 16px}
 .pv-painel .pv-botao{display:inline-flex;align-items:center;justify-content:center;flex:none;height:28px;min-height:28px;margin:0;padding:0 10px;border:.75px solid rgb(229,231,235);border-radius:8px;background:#fff;color:rgb(15,23,41);font:inherit;font-size:12px;font-weight:500;line-height:16px;white-space:nowrap;box-shadow:none}

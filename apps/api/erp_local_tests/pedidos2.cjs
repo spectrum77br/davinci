@@ -75,33 +75,35 @@ test('M-176: Pedidos 2 opens on the new bar with Situação (1) and 197 pedidos;
  assert.equal(d.querySelector('main .reference-tabs'),null);assert.equal(d.querySelector('#store-labels-print'),null);
  const h1=e.css(d.querySelector('header h1'));
  assert.deepEqual([h1.fontSize,h1.fontWeight,h1.lineHeight,h1.letterSpacing],['22px','600','27.5px','-0.55px']);
- // Colunas e larguras do pedido, caixinha e Número fixos.
- assert.deepEqual(e.headers(),['','Número','Data','Cliente','Total (R$)','Situação','Conta','Pedido marketplace']);
- assert.equal(d.querySelector('table.pv-grid').style.width,`${34+78+88+210+96+196+170+190}px`);
- assert.deepEqual([...d.querySelectorAll('table.pv-grid col')].map(c=>e.css(c).width),['34px','78px','88px','210px','96px','196px','170px','190px']);
+ // Colunas e larguras do pedido, caixinha e Pedido marketplace fixos (30/11/2026: o pedido é o da conta;
+ // o Número do sistema virou coluna do Layout, desmarcada).
+ assert.deepEqual(e.headers(),['','Pedido marketplace','Data','Cliente','Total (R$)','Situação','Conta']);
+ assert.equal(d.querySelector('table.pv-grid').style.width,`${34+190+88+210+96+196+170}px`);
+ assert.deepEqual([...d.querySelectorAll('table.pv-grid col')].map(c=>e.css(c).width),['34px','190px','88px','210px','96px','196px','170px']);
  assert.equal(e.css(d.querySelector('td.pv-pick')).position,'sticky');assert.equal(e.css(d.querySelector('td.pv-numero')).left,'34px');
  // A linha do exemplo do dono: 311299, Alex Douglas Oliveira Pinto, 3.095,00, Em aberto, [Shopee] vortan, 261130KQCTTCRB.
- assert.deepEqual([...e.row('261130KQCTTCRB').children].slice(1).map(td=>(td.querySelector('.pv-conta-nome')||td).textContent.trim()),['311299','29/11/2026','Alex Douglas Oliveira Pinto','3.095,00','Em aberto','vortan','261130KQCTTCRB']);
- assert.equal(e.cell('261130KQCTTCRB','Número').querySelector('[data-pv-resumo]').title,'Clique para ver o resumo do pedido');
+ assert.deepEqual([...e.row('261130KQCTTCRB').children].slice(1).map(td=>(td.querySelector('.pv-conta-nome')||td).textContent.trim()),['261130KQCTTCRB','29/11/2026','Alex Douglas Oliveira Pinto','3.095,00','Em aberto','vortan']);
+ assert.doesNotMatch(d.querySelector('.pv-grid').textContent,/311299/,'o número do sistema não aparece na lista');
+ assert.equal(e.cell('261130KQCTTCRB','Pedido marketplace').querySelector('[data-pv-resumo]').title,'261130KQCTTCRB · Pronto para envio — clique para ver o resumo do pedido');
  assert.ok(e.cell('261130KQCTTCRB','Cliente').querySelector('[data-store-sale]'),'Cliente abre a venda, como hoje');
  assert.ok(e.cell('261130KQCTTCRB','Total (R$)').classList.contains('pv-right'));
  const sit=e.cell('261130KQCTTCRB','Situação');
  assert.equal(sit.querySelector('[data-pv-situacoes]').title,'Clique para ver as situações do pedido');
  assert.equal(sit.querySelector('.situation-clock,.situation-dot,.badge'),null,'só o nome, sem relógio, cor ou selo');
  assert.equal(e.cell('261130KQCTTCRB','Conta').title,'Shopee · vortan');assert.ok(e.cell('261130KQCTTCRB','Conta').querySelector('.store-mark[title="Shopee"]'));
- const pm=e.cell('261130KQCTTCRB','Pedido marketplace');assert.ok(pm.classList.contains('pv-mono'));assert.equal(pm.title,'261130KQCTTCRB · Pronto para envio');
- // Cópia: o Cliente não abre a venda; sem número do sistema: Número "—" (abre o resumo) e Situação "—" sem clique.
+ assert.ok(e.cell('261130KQCTTCRB','Pedido marketplace').querySelector('[data-pv-resumo]').classList.contains('pv-mono'));
+ // Cópia: o Cliente não abre a venda; sem número do sistema: o pedido abre o resumo do mesmo jeito e a Situação é "—" sem clique.
  assert.equal(e.cell('PO-029-1','Cliente').querySelector('button'),null);
- assert.equal(e.cell('2611SEMNUMERO','Número').textContent,'—');assert.ok(e.cell('2611SEMNUMERO','Número').querySelector('[data-pv-resumo]'));
+ assert.equal(e.cell('2611SEMNUMERO','Pedido marketplace').textContent,'2611SEMNUMERO');assert.ok(e.cell('2611SEMNUMERO','Pedido marketplace').querySelector('[data-pv-resumo]'));
  assert.equal(e.cell('2611SEMNUMERO','Situação').textContent,'—');assert.equal(e.cell('2611SEMNUMERO','Situação').querySelector('button'),null);
  assert.equal(d.querySelector('.pv-pager span').textContent,'1–50 de 197');assert.ok(d.querySelector('[data-pv-page="-1"]').disabled);
  assert.doesNotMatch(d.querySelector('main').textContent,/\blojas?\b|Bling/i);
  // Nem as dicas: nas cópias o status é "Cópia do Bling" e a situação na conta vem vazia — só o número.
  const dicas=[...d.querySelectorAll('main [title]')].map(x=>x.title);
  assert.deepEqual(dicas.filter(t=>/\blojas?\b|Bling/i.test(t)),[]);
- assert.equal(e.cell('PO-029-1','Pedido marketplace').title,'PO-029-1');
+ assert.equal(e.cell('PO-029-1','Pedido marketplace').querySelector('[data-pv-resumo]').title,'PO-029-1 — clique para ver o resumo do pedido');
  e.f.vendas.push(JSON.parse(JSON.stringify(COPIA_LIDA)));d.querySelector('[data-pv-refresh]').click();await settle();
- assert.equal(e.cell('PO-211-123','Pedido marketplace').title,'PO-211-123');
+ assert.equal(e.cell('PO-211-123','Pedido marketplace').querySelector('[data-pv-resumo]').title,'PO-211-123 — clique para ver o resumo do pedido');
  assert.deepEqual([...d.querySelectorAll('main [title]')].map(x=>x.title).filter(t=>/\blojas?\b|Bling/i.test(t)),[]);
  // Busca sem nada achado.
  const box=d.querySelector('#pv-bar [name=query]');box.value='nada';d.getElementById('pv-bar').dispatchEvent(new e.w.Event('submit',{bubbles:true,cancelable:true}));await settle();
@@ -115,7 +117,7 @@ test('M-176: Data is the day of the sale in Brasília, as the server sends it (t
  assert.equal(e.cell('261129NOITE','Data').textContent,'28/11/2026');
  assert.equal(e.cell('261130KQCTTCRB','Data').textContent,'29/11/2026');
  // O resumo do pedido mostra o mesmo dia.
- e.cell('261129NOITE','Número').querySelector('[data-pv-resumo]').click();await settle();
+ e.cell('261129NOITE','Pedido marketplace').querySelector('[data-pv-resumo]').click();await settle();
  const venda=[...e.panel().querySelectorAll('.pv-grupo')].find(g=>g.querySelector('h3').textContent==='Venda');
  assert.match(venda.textContent,/Data\s*28\/11\/2026/);
 });
@@ -174,14 +176,15 @@ test('M-177: Layout has the 16 columns A–Z (the 10 new ones off), shows them i
  const e=await setup({labels:true}),d=e.d;
  const box=e.menu('layout');
  assert.deepEqual([...box.querySelectorAll('[data-pv-layout-row]')].map(r=>[r.querySelector('label').textContent,r.querySelector('input').checked]),[
-  ['Centro de custo',false],['CEP',false],['Chamado',false],['Cliente',true],['Conta',true],['Data',true],['Etiqueta',false],['Pedido marketplace',true],['Produtos',false],
+  ['Centro de custo',false],['CEP',false],['Chamado',false],['Cliente',true],['Conta',true],['Data',true],['Etiqueta',false],['Número',false],['Produtos',false],
   ['Produtos categoria',false],['Produtos condições',false],['Rastreamento',false],['Situação',true],['SKU',false],['Tag de envio',false],['Total (R$)',true]]);
  // "Filtrar" nas novas menos CEP; as seis de antes filtram pela barra.
  assert.deepEqual([...box.querySelectorAll('[data-pv-layout-filter]')].map(b=>b.dataset.pvLayoutFilter).sort(),['centro_custo','chamado','etiqueta','produtos','produtos_categoria','produtos_condicoes','rastreamento','sku','tag_envio']);
  d.querySelector('[data-pv-layout-all]').click();await settle();await settle();
- assert.deepEqual(e.headers(),['','Número','Data','Cliente','Total (R$)','Situação','Conta','Pedido marketplace','Produtos','SKU','Produtos categoria','Produtos condições','Centro de custo','Tag de envio','CEP','Etiqueta','Rastreamento','Chamado']);
- assert.deepEqual([...d.querySelectorAll('table.pv-grid col')].slice(8).map(c=>e.css(c).width),['300px','170px','130px','130px','130px','130px','90px','156px','170px','104px']);
- assert.equal(d.querySelector('table.pv-grid').style.width,`${34+78+88+210+96+196+170+190+300+170+130*4+90+156+170+104}px`);
+ assert.deepEqual(e.headers(),['','Pedido marketplace','Data','Cliente','Total (R$)','Situação','Conta','Número','Produtos','SKU','Produtos categoria','Produtos condições','Centro de custo','Tag de envio','CEP','Etiqueta','Rastreamento','Chamado']);
+ assert.deepEqual([...d.querySelectorAll('table.pv-grid col')].slice(7).map(c=>e.css(c).width),['78px','300px','170px','130px','130px','130px','130px','90px','156px','170px','104px']);
+ assert.equal(d.querySelector('table.pv-grid').style.width,`${34+190+88+210+96+196+170+78+300+170+130*4+90+156+170+104}px`);
+ assert.equal(e.cell('261130KQCTTCRB','Número').textContent,'311299','marcado no Layout, o número do sistema aparece');
  assert.equal(JSON.parse(e.w.localStorage.getItem('erp.pedidos2.colunas')).chamado,true,'a escolha fica neste navegador');
  // 310854: dois kits, um por linha, "2× " no de quantidade 2; kit numa linha com os de dentro na dica.
  const prod=e.cell('2000016301250687','Produtos');
@@ -210,9 +213,9 @@ test('M-177: Layout has the 16 columns A–Z (the 10 new ones off), shows them i
  e.cell('261130KQCTTCRB','Rastreamento').querySelector('[data-pv-rastreio]').click();await settle();
  assert.deepEqual(e.calls('/api/erp-local/store-sales/tracking').at(-1).body,{channel:'shopee',store:VORTAN,number:'261130KQCTTCRB'});
  assert.equal(e.cell('261130KQCTTCRB','Rastreamento').textContent,'BR123');assert.match(e.notice(),/Rastreio: BR123 · Postado/);
- // O clique na lista fechou o Layout; Limpar desmarca todas as colunas (Número e a caixinha ficam).
+ // O clique na lista fechou o Layout; Limpar desmarca todas as colunas (Pedido marketplace e a caixinha ficam).
  assert.equal(d.querySelector('[data-pv-menu-box]'),null);
- e.menu('layout');d.querySelector('[data-pv-layout-none]').click();await settle();assert.deepEqual(e.headers(),['','Número']);
+ e.menu('layout');d.querySelector('[data-pv-layout-none]').click();await settle();assert.deepEqual(e.headers(),['','Pedido marketplace']);
 });
 
 test('M-177: "Filtrar" in the Layout sends each filter (categories, tags, label, tracking, cost center and conditions as SKUs, chamado as numbers, Produtos/SKU by search) and lights the Layout even with the column off',async()=>{
@@ -272,7 +275,7 @@ test('M-176: Excel takes the marked (or the filtered) with the Layout columns in
  const e=await setup(),d=e.d;
  d.querySelector('[data-pv-excel]').click();await settle();
  let x=e.calls('/api/erp-local/store-sales/excel').at(-1);
- assert.deepEqual(x.body,{situacoes:[6],colunas:['numero','data','cliente','total','situacao','conta','pedido_marketplace']});
+ assert.deepEqual(x.body,{situacoes:[6],colunas:['pedido_marketplace','data','cliente','total','situacao','conta']});
  assert.equal(x.headers['X-ERP-Local'],'1');
  assert.deepEqual(e.downloads,['pedidos-de-venda.xlsx']);assert.equal(e.notice(),'Planilha com 197 pedidos baixada.');
  // Marcados: só eles (a seleção vale entre páginas); colunas do DaVinci com os valores lidos.
@@ -284,7 +287,7 @@ test('M-176: Excel takes the marked (or the filtered) with the Layout columns in
  d.querySelector('[data-pv-excel]').click();await settle();await settle();
  x=e.calls('/api/erp-local/store-sales/excel').at(-1).body;
  assert.deepEqual(x.marcados,[{channel:'ml',store_id:MARQUEZINI,number:'2000016301250687'},{channel:'shopee',store_id:VORTAN,number:'261130KQCTTCRB'}]);
- assert.deepEqual(x.colunas,['numero','data','cliente','total','situacao','conta','pedido_marketplace','produtos_condicoes','centro_custo','cep','chamado']);
+ assert.deepEqual(x.colunas,['pedido_marketplace','data','cliente','total','situacao','conta','produtos_condicoes','centro_custo','cep','chamado']);
  assert.equal(x.por_sku.centro_custo['b112.16.20.24'],'Mala');assert.equal(x.por_sku.condicoes['b112.16.20.24'],'Novo, Avulso');assert.equal(x.por_sku.condicoes['a001.pi'],undefined);
  assert.deepEqual(x.chamados,{'311214':'Aberto','306472':'Resolvido'});
  assert.equal(e.notice(),'Planilha com 2 pedidos marcados baixada.');
@@ -334,8 +337,8 @@ test('M-177/M-180: a sale kept from a copy (Bling\'s or UpSeller\'s, no source) 
  assert.ok(e.cell('261130KQCTTCRB','Rastreamento').querySelector('[data-pv-rastreio]'));
  assert.ok(e.cell('2000019863142634','Etiqueta').querySelector('[data-pv-label]'));
  // O resumo: a rota diz que pode, mas é cópia — sem "Alterar".
- e.cell('PO-211-123','Número').querySelector('[data-pv-resumo]').click();await settle();
- assert.equal(e.panel().querySelector('h2').textContent,'Pedido 311500');
+ e.cell('PO-211-123','Pedido marketplace').querySelector('[data-pv-resumo]').click();await settle();
+ assert.equal(e.panel().querySelector('h2').textContent,'Pedido PO-211-123');
  assert.equal(e.panel().querySelectorAll('[data-pv-alterar]').length,0);
  assert.deepEqual(e.calls('/api/erp-local/store-sales/tracking'),[]);
 });
@@ -350,8 +353,8 @@ test('M-178: the Situação opens "Situações do pedido N" at the right (480px)
  e.f.hold('/api/pedidos-venda/311214/situacoes');
  e.cell('2000019863142634','Situação').querySelector('[data-pv-situacoes]').click();await settle(2);
  const p=e.panel();
- assert.equal(p.getAttribute('role'),'dialog');assert.equal(p.querySelector('h2').textContent,'Situações do pedido 311214');
- assert.equal(p.querySelector('.pv-painel-sub').textContent,'Mercado Livre · forpaper · 2000019863142634');assert.ok(p.querySelector('.pv-painel-sub .pv-mono'));
+ assert.equal(p.getAttribute('role'),'dialog');assert.equal(p.querySelector('h2').textContent,'Situações do pedido 2000019863142634');
+ assert.equal(p.querySelector('.pv-painel-sub').textContent,'Mercado Livre · forpaper');
  assert.equal(p.querySelector('[data-pv-painel-fechar]').textContent,'× Fechar');
  assert.equal(p.querySelector('.pv-painel-corpo').textContent,'Carregando…');
  e.f.release('/api/pedidos-venda/311214/situacoes');await settle();
@@ -378,7 +381,7 @@ test('M-178: the Situação opens "Situações do pedido N" at the right (480px)
  sitOf('2000019863142634').click();assert.equal(e.panel(),null);
  sitOf('2000019863142634').click();await settle();
  sitOf('2000016301250687').click();await settle();
- assert.equal(e.panel().querySelector('h2').textContent,'Situações do pedido 310854');
+ assert.equal(e.panel().querySelector('h2').textContent,'Situações do pedido 2000016301250687');
  // Origem = destino: o nome uma vez e "só observação"; a observação inteira.
  assert.deepEqual(e.panelRows(),[['27/11/202617:33','Em abertosó observação','PROFESSOR','vamos fazer um teste']]);
  assert.equal(d.querySelectorAll('tr.is-open').length,1);assert.ok(e.row('2000016301250687').classList.contains('is-open'));
@@ -392,14 +395,14 @@ test('M-178: the Situação opens "Situações do pedido N" at the right (480px)
  d.getElementById('store-sale-back').click();assert.ok(d.querySelector('#pv-bar'));assert.equal(d.querySelector('[data-pv-menu="plataforma"]').textContent.trim(),'Plataforma (1)','a volta mantém os filtros');
 });
 
-test('M-179: the Número opens "Pedido N" with CLIENTE, VENDA, PRODUTOS (each kit with its compositions under it) and TOTAIS with the platform freight; one panel at a time',async()=>{
+test('M-179: the Pedido marketplace opens "Pedido N" (N = the order at the account) with CLIENTE, VENDA, PRODUTOS (each kit with its compositions under it) and TOTAIS with the platform freight; one panel at a time',async()=>{
  const e=await setup(),d=e.d;
  e.cell('2000019863142634','Situação').querySelector('[data-pv-situacoes]').click();await settle();
  e.f.hold('/api/erp-local/store-sales/resumo');
- e.cell('2000016301250687','Número').querySelector('[data-pv-resumo]').click();await settle(3);
+ e.cell('2000016301250687','Pedido marketplace').querySelector('[data-pv-resumo]').click();await settle(3);
  const p=e.panel();
- assert.equal(p.querySelector('h2').textContent,'Pedido 310854','um painel por vez: o resumo troca o quadro de situações');
- assert.equal(p.querySelector('.pv-painel-sub').textContent,'Mercado Livre · marquezini · 2000016301250687');
+ assert.equal(p.querySelector('h2').textContent,'Pedido 2000016301250687','um painel por vez: o resumo troca o quadro de situações');
+ assert.equal(p.querySelector('.pv-painel-sub').textContent,'Mercado Livre · marquezini');
  assert.ok(e.row('2000016301250687').classList.contains('is-open'));assert.equal(e.row('2000016301250687').dataset.pvOpen,'resumo');assert.ok(!e.row('2000019863142634').classList.contains('is-open'));
  const campo=r=>[...e.panel().querySelectorAll('.pv-campo')].find(c=>c.querySelector('.pv-rotulo').textContent===r)?.querySelector('.pv-valor').textContent;
  assert.equal(campo('Endereço'),'Carregando…');assert.equal(campo('Cidade'),'Carregando…');assert.equal(campo('Nome'),'Cliente Marquezini');assert.equal(campo('CEP'),'01310-100');
@@ -410,7 +413,7 @@ test('M-179: the Número opens "Pedido N" with CLIENTE, VENDA, PRODUTOS (each ki
  assert.equal(e.css(e.panel().querySelector('.pv-grupo-titulo')).textTransform,'uppercase');assert.equal(e.css(e.panel().querySelector('.pv-rotulo')).width,'128px');
  assert.deepEqual([...e.panel().querySelectorAll('.pv-campo')].map(c=>[c.querySelector('.pv-rotulo').textContent,c.querySelector('.pv-valor').textContent]),[
   ['Nome','Cliente Marquezini'],['Endereço','Rua X, 123 · apto 4 · Centro'],['CEP','01310-100'],['Cidade','São Paulo / SP'],
-  ['Data','27/11/2026'],['Situação','Em aberto'],['Conta','marquezini'],['Marketplace','Mercado Livre'],['Pedido marketplace','2000016301250687'],
+  ['Data','27/11/2026'],['Situação','Em aberto'],['Conta','marquezini'],['Marketplace','Mercado Livre'],['Pedido marketplace','2000016301250687'],['Número','310854'],
   ['Produtos','1.318,61'],['Desconto','3,00'],['Frete da plataforma','135,75'],['Total da venda','1.315,61']]);
  assert.ok([...e.panel().querySelectorAll('.pv-campo')].find(c=>c.textContent.startsWith('Total da venda')).querySelector('strong'));
  assert.ok([...e.panel().querySelectorAll('.pv-campo')].find(c=>c.textContent.startsWith('Conta')).querySelector('.store-mark'));
@@ -424,25 +427,25 @@ test('M-179: the Número opens "Pedido N" with CLIENTE, VENDA, PRODUTOS (each ki
  assert.equal(e.panel().querySelectorAll('.pv-tabela-alteracoes').length,0);assert.match(e.panel().textContent,/Nenhuma alteração neste pedido\./);
  assert.equal(e.css(e.row('2000016301250687').querySelector('.pv-num')).fontWeight,'600');
  // Novo clique no mesmo Número fecha; Esc fecha.
- e.cell('2000016301250687','Número').querySelector('[data-pv-resumo]').click();assert.equal(e.panel(),null);
- e.cell('2000016301250687','Número').querySelector('[data-pv-resumo]').click();await settle();e.key(d.body,'Escape');assert.equal(e.panel(),null);
+ e.cell('2000016301250687','Pedido marketplace').querySelector('[data-pv-resumo]').click();assert.equal(e.panel(),null);
+ e.cell('2000016301250687','Pedido marketplace').querySelector('[data-pv-resumo]').click();await settle();e.key(d.body,'Escape');assert.equal(e.panel(),null);
  // Sem número do sistema: abre, sem frete, sem ALTERAÇÕES e sem chamar o DaVinci; sem comprador, "—".
  const davinci=e.f.calls.filter(c=>c.path.startsWith('/api/pedidos-venda/')).length;
- e.cell('2611SEMNUMERO','Número').querySelector('[data-pv-resumo]').click();await settle();
- assert.equal(e.panel().querySelector('h2').textContent,'Pedido —');
+ e.cell('2611SEMNUMERO','Pedido marketplace').querySelector('[data-pv-resumo]').click();await settle();
+ assert.equal(e.panel().querySelector('h2').textContent,'Pedido 2611SEMNUMERO');
  assert.equal(e.f.calls.filter(c=>c.path.startsWith('/api/pedidos-venda/')).length,davinci);
  assert.equal(campo('Frete da plataforma'),'—');assert.equal(campo('Endereço'),'—');assert.equal(campo('Cidade'),'—');assert.equal(campo('CEP'),'—');
  assert.deepEqual([...e.panel().querySelectorAll('.pv-grupo-titulo')].map(h=>h.textContent),['Cliente','Venda','Produtos','Totais']);
  assert.equal(e.panel().querySelectorAll('[data-pv-alterar]').length,0);
  // Erro do resumo: Endereço e Cidade avisam; o resto vem da lista.
- e.f.resumoResp=[503,{}];e.cell('261130KQCTTCRB','Número').querySelector('[data-pv-resumo]').click();await settle();
+ e.f.resumoResp=[503,{}];e.cell('261130KQCTTCRB','Pedido marketplace').querySelector('[data-pv-resumo]').click();await settle();
  assert.equal(campo('Endereço'),'Não foi possível ler agora.');assert.equal(campo('Cidade'),'Não foi possível ler agora.');assert.equal(campo('Nome'),'Alex Douglas Oliveira Pinto');assert.equal(campo('Total da venda'),'3.095,00');
  assert.match(e.panel().querySelector('.pv-tabela-produtos').textContent,/Kit DG090 \+ A001.*Celular DG090.*Carregador A001/);
 });
 
 test('M-180: " · Alterar" on each sold product (never on compositions or copies) when the route allows; up to 8 active products; Salvar with the Idempotency-Key; the line and ALTERAÇÕES change and stay on reopening',async()=>{
  const e=await setup(),d=e.d;
- const open=n=>e.cell(n,'Número').querySelector('[data-pv-resumo]').click();
+ const open=n=>e.cell(n,'Pedido marketplace').querySelector('[data-pv-resumo]').click();
  open('2000016301250687');await settle();
  let links=[...e.panel().querySelectorAll('[data-pv-alterar]')];
  assert.equal(links.length,2,'um por produto vendido');assert.ok(links.every(l=>l.closest('tr').classList.contains('pv-item')));
@@ -465,7 +468,16 @@ test('M-180: " · Alterar" on each sold product (never on compositions or copies
  // A busca acha também as peças (produtos ativos do cadastro); pelo código, só o kit.
  e.type(busca(),'azul claro');assert.deepEqual(nomes(),['Kit Malas Onda P7 tamanho 16.20.24 Polegadas - Azul Claro','Mala Onda 16 Azul Claro','Mala Onda 20 Azul Claro','Mala Onda 24 Azul Claro']);
  e.type(busca(),'b111.16.20');assert.deepEqual(nomes(),['Kit Malas Onda P7 tamanho 16.20.24 Polegadas - Azul Claro']);
- assert.equal(e.panel().querySelector('.pv-trocar-codigo').textContent,'b111.16.20.24');
+ assert.equal(e.panel().querySelector('.pv-trocar-codigo').textContent,'b111.16.20.24 · Disponível 5');
+ // 30/11/2026: só entra produto com estoque disponível para a quantidade do pedido (o kit pelo menor dos
+ // de dentro, como na lista de Produtos); sem estoque ou sem número conhecido fica de fora, e a nota diz.
+ const nota=()=>e.panel().querySelector('.pv-trocar-nota')?.textContent||'';
+ // (O Atualizar da barra relê os produtos; o painel e a caixa aberta ficam.)
+ const estoque=async v=>{e.f.state.products.find(p=>p.sku==='b111.16.20.24').balances=v;d.querySelector('[data-pv-refresh]').click();await settle();await settle();};
+ await estoque([{deposit_id:'geral',available:0}]);assert.ok(caixa(),'a caixa continua aberta');e.type(busca(),'b111.16.20');
+ assert.deepEqual(nomes(),[]);assert.equal(nota(),'Nada encontrado com estoque disponível. 1 sem estoque disponível ficou de fora.');
+ await estoque([]);e.type(busca(),'b111.16.20');assert.deepEqual(nomes(),[],'sem número conhecido: fora');
+ await estoque([{deposit_id:'geral',available:5}]);e.type(busca(),'b111.16.20');assert.deepEqual(nomes(),['Kit Malas Onda P7 tamanho 16.20.24 Polegadas - Azul Claro']);assert.equal(nota(),'');
  e.change(e.panel().querySelector('[data-pv-trocar-item="b111.16.20.24"]'),true);assert.ok(!salvar().disabled);
  e.change(e.panel().querySelector('[data-pv-trocar-item="b111.16.20.24"]'),false);assert.ok(salvar().disabled,'escolha única: desmarcar apaga o Salvar');
  e.change(e.panel().querySelector('[data-pv-trocar-item="b111.16.20.24"]'),true);
@@ -480,7 +492,7 @@ test('M-180: " · Alterar" on each sold product (never on compositions or copies
  assert.ok(posts.every(c=>c.credentials==='same-origin'&&c.method==='POST'));
  assert.match(posts[1].headers['Idempotency-Key'],/^[0-9a-f-]{36}$/);
  // A linha: o produto novo com as composições do cadastro, a mesma Qtd e o mesmo valor; ALTERAÇÕES no alto.
- assert.equal(caixa(),null);assert.equal(e.notice(),'Produto trocado no pedido 310854.');
+ assert.equal(caixa(),null);assert.equal(e.notice(),'Produto trocado no pedido 2000016301250687.');
  const linhas=()=>[...e.panel().querySelectorAll('.pv-tabela-produtos tbody tr')].map(tr=>[tr.className,...[...tr.children].map(td=>td.textContent.trim())]);
  assert.deepEqual(linhas().slice(0,4),[
   ['pv-item','Kit Malas Onda P7 tamanho 16.20.24 Polegadas - Azul Clarob111.16.20.24 · Alterar','1','639,73'],
@@ -496,7 +508,9 @@ test('M-180: " · Alterar" on each sold product (never on compositions or copies
  // Sem permissão (a rota diz) e venda de cópia: sem "Alterar".
  e.f.altResp=[200,{numero:'311214',pode_alterar:false,motivo:'O pedido não está em aberto.',alteracoes:[]}];
  open('2000019863142634');await settle();assert.equal(e.panel().querySelectorAll('[data-pv-alterar]').length,0);
- e.f.altResp=null;open('PO-029-1');await settle();assert.equal(e.panel().querySelector('h2').textContent,'Pedido 303455');assert.equal(e.panel().querySelectorAll('[data-pv-alterar]').length,0);
+ // 30/11/2026: a tela diz por que não dá para alterar agora (antes só escondia o botão).
+ assert.equal(e.panel().querySelector('[data-pv-sem-alterar]').textContent,'O pedido não está em aberto.');
+ e.f.altResp=null;open('PO-029-1');await settle();assert.equal(e.panel().querySelector('h2').textContent,'Pedido PO-029-1');assert.equal(e.panel().querySelectorAll('[data-pv-alterar]').length,0);assert.equal(e.panel().querySelector('[data-pv-sem-alterar]'),null,'cópia: nem botão nem motivo');
  assert.doesNotMatch(e.panel().textContent,/\blojas?\b|Bling/i);
 });
 

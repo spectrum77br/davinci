@@ -30,12 +30,13 @@ def test_excel_has_the_layout_columns_in_the_screen_order(base):
     body = {
         "situacoes": [6, 9],
         "colunas": [
+            "pedido_marketplace",
             "data",
             "cliente",
             "total",
             "situacao",
             "conta",
-            "pedido_marketplace",
+            "numero",
             "produtos",
             "sku",
             "produtos_categoria",
@@ -58,13 +59,13 @@ def test_excel_has_the_layout_columns_in_the_screen_order(base):
     rows = sheet_of(content)
     assert count == 2
     assert rows[0] == [
-        "Número",
+        "Pedido marketplace",
         "Data",
         "Cliente",
         "Total (R$)",
         "Situação",
         "Conta",
-        "Pedido marketplace",
+        "Número",
         "Produtos",
         "SKU",
         "Produtos categoria",
@@ -77,13 +78,13 @@ def test_excel_has_the_layout_columns_in_the_screen_order(base):
         "Chamado",
     ]
     assert rows[1] == [
-        "311299",
+        "261130KQCTTCRB",
         "29/11/2026",
         "Alex Douglas Oliveira Pinto",
         3095.0,
         "Em aberto",
         "Shopee · vortan",
-        "261130KQCTTCRB",
+        "311299",
         "Kit Celular Doogee 90 com fone",
         "dg090.pi+a001.pi",
         "Celular Kit",
@@ -96,13 +97,13 @@ def test_excel_has_the_layout_columns_in_the_screen_order(base):
         "—",
     ]
     assert rows[2] == [
-        "310854",
+        "2000016301250687",
         "27/11/2026",
         "—",
         3095.0,
         "Atendido",
         "Mercado Livre · marquezini",
-        "2000016301250687",
+        "310854",
         "b115.16.20.24\nKit Malas Onda P7 tamanho 16.20.24 Polegadas - Rosa",
         "b115.16.20.24\nb112.16.20.24",
         "—\nMala Kit",
@@ -116,7 +117,7 @@ def test_excel_has_the_layout_columns_in_the_screen_order(base):
     ]
 
 
-def test_excel_marked_ones_ignore_filters_and_numero_comes_first(base):
+def test_excel_marked_ones_ignore_filters_and_the_account_number_comes_first(base):
     body = {
         "situacoes": [6],
         "marcados": [{"channel": "shopee", "store_id": SEM_EQUIPE, "number": "V2"}],
@@ -126,8 +127,8 @@ def test_excel_marked_ones_ignore_filters_and_numero_comes_first(base):
         content, count = store_sales_excel.workbook(db, body)
     assert count == 1
     assert sheet_of(content) == [
-        ["Número", "SKU", "Produtos"],
-        ["—", "2× b007.20", "2× Mala Escudo tamanho 20 - Preta"],
+        ["Pedido marketplace", "SKU", "Produtos"],
+        ["V2", "2× b007.20", "2× Mala Escudo tamanho 20 - Preta"],
     ]
 
 
@@ -195,7 +196,10 @@ def test_route_of_the_excel_answers_while_in_consulta(tmp_path, monkeypatch):
         assert sheet.status_code == 200, sheet.text
         assert sheet.headers["content-type"] == store_sales_excel.MEDIA
         assert 'filename="pedidos-de-venda.xlsx"' in sheet.headers["content-disposition"]
-        assert sheet_of(sheet.content)[1] == ["—", "dg090.pi+a001.pi"]
+        head, first = sheet_of(sheet.content)[:2]
+        # The order's number at the account names the row; the system's own number is not there.
+        assert head == ["Pedido marketplace", "SKU"]
+        assert first[0] not in ("", "—") and first[1] == "dg090.pi+a001.pi"
         refused = c.post(
             "/api/erp-local/store-sales/excel", json={"colunas": ["loja"]}, headers=LOCAL
         )

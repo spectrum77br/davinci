@@ -32,7 +32,8 @@ const OPCOES={plataformas:[{id:'ml',nome:'Mercado Livre'},{id:'shopee',nome:'Sho
  equipes:['1','2','3'],situacoes:[{id:6,nome:'Em aberto'},{id:21,nome:'Em digitação'},{id:15,nome:'Em andamento'}],categorias:['Mala','Mala Kit','Celular','Celular Kit','Acessórios'],tags:['.ci','.pi','.sp']};
 const NOMES={6:'Em aberto',9:'Atendido',12:'Cancelado',15:'Em andamento',21:'Em digitação',83955:'Aguardando Cancelamento'};
 // O cadastro do Produtos 2: os kits de malas (12 "Kit Malas …" ativos, 1 inativo) e as peças.
-const produto=(sku,name,o={})=>({sku,name,kind:o.components?'kit':'simple',components:o.components||[],balances:[],details:{status:o.status||'active'},...o.extra});
+// 30/11/2026: cada produto com 5 disponíveis no depósito (o "Trocar por" só oferece quem tem estoque).
+const produto=(sku,name,o={})=>({sku,name,kind:o.components?'kit':'simple',components:o.components||[],balances:[{deposit_id:'geral',available:5}],details:{status:o.status||'active'},...o.extra});
 const PRODUTOS=[
  produto('b111.16.20.24','Kit Malas Onda P7 tamanho 16.20.24 Polegadas - Azul Claro',{components:[{sku:'b111.16',quantity:'1'},{sku:'b111.20',quantity:'1'},{sku:'b111.24',quantity:'1'}]}),
  produto('b111.16','Mala Onda 16 Azul Claro'),produto('b111.20','Mala Onda 20 Azul Claro'),produto('b111.24','Mala Onda 24 Azul Claro'),

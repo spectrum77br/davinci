@@ -4859,12 +4859,14 @@ test('Temu sales from the Bling copy show without labels, tracking or detail',as
   d.querySelector('[data-sales-view="store"]').click();
   await new Promise(r=>setTimeout(r,20));
   assert.ok(d.body.textContent.includes('PO-029-1'));
-  assert.ok(d.body.textContent.includes('303455'));
+  // 30/11/2026: o pedido é o da conta; o Número do sistema só aparece se marcado no Layout.
+  assert.ok(!d.querySelector('.pv-grid').textContent.includes('303455'));
   // M-176/M-177: com as colunas Etiqueta e Rastreamento à vista, a cópia não tem etiqueta para imprimir
   // nem o selo "Ler na conta" ("—"), e o Cliente não abre a venda.
   d.querySelector('[data-pv-menu="layout"]').click();
-  for(const key of ['etiqueta','rastreamento']){const box=d.querySelector(`[data-pv-column="${key}"]`);box.checked=true;box.dispatchEvent(new dom.window.Event('change',{bubbles:true}));}
+  for(const key of ['numero','etiqueta','rastreamento']){const box=d.querySelector(`[data-pv-column="${key}"]`);box.checked=true;box.dispatchEvent(new dom.window.Event('change',{bubbles:true}));}
   assert.ok(d.querySelector('th[data-column="etiqueta"]')&&d.querySelector('th[data-column="rastreamento"]'));
+  assert.ok(d.querySelector('th[data-column="numero"]')&&d.querySelector('.pv-grid').textContent.includes('303455'));
   assert.equal(d.querySelector('[data-pv-label]'),null);
   assert.equal(d.querySelector('[data-pv-rastreio]'),null);
   assert.equal(d.querySelector('[data-tracking]'),null);

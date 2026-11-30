@@ -33,16 +33,18 @@ function pvReplyText(d,fallback){
 }
 
 // ─── Colunas (M-176 item 5, M-177 itens 1–2) ─────────────────────────────────────────────────────
-// Caixinha e Número sempre (fixos ao rolar para o lado); as outras na ordem da tela, com a largura do
-// pedido (a mesma do .pv-col-<chave> do bling-layout.css). As chaves são as do Excel (contrato §7.2).
+// Caixinha e Pedido marketplace sempre (fixos ao rolar para o lado; 30/11/2026: o pedido é o da conta, é
+// ele que abre o resumo). O Número do sistema virou coluna do Layout, desmarcada: fica à mão enquanto os
+// dois andam em paralelo. As outras na ordem da tela, com a largura do pedido (a mesma do
+// .pv-col-<chave> do bling-layout.css). As chaves são as do Excel (contrato §7.2).
 const pvColumns=[
  ['data','Data',88],['cliente','Cliente',210],['total','Total (R$)',96],['situacao','Situação',196],['conta','Conta',170],
- ['pedido_marketplace','Pedido marketplace',190],['produtos','Produtos',300],['sku','SKU',170],['produtos_categoria','Produtos categoria',130],
+ ['numero','Número',78],['produtos','Produtos',300],['sku','SKU',170],['produtos_categoria','Produtos categoria',130],
  ['produtos_condicoes','Produtos condições',130],['centro_custo','Centro de custo',130],['tag_envio','Tag de envio',130],['cep','CEP',90],
  ['etiqueta','Etiqueta',156],['rastreamento','Rastreamento',170],['chamado','Chamado',104],
 ].map(([key,label,width])=>({key,label,width}));
-const PV_PICK_COL=34,PV_NUMBER_COL=78;
-const pvDefault=new Set(['data','cliente','total','situacao','conta','pedido_marketplace']);
+const PV_PICK_COL=34,PV_NUMBER_COL=190;
+const pvDefault=new Set(['data','cliente','total','situacao','conta']);
 // O Layout em A–Z (pt-BR); as dez novas começam desmarcadas. A escolha fica neste navegador.
 const pvLayoutColumns=()=>[...pvColumns].sort((a,b)=>pvAZ(a.label,b.label));
 const PV_COLUMNS_KEY='erp.pedidos2.colunas';
@@ -397,9 +399,7 @@ function pvCell(c,s,key){
    return `<td><button type="button" class="pv-link pv-situacao" data-pv-situacoes="${esc(key)}" title="Clique para ver as situações do pedido">${esc(name||pvDash)}</button></td>`;
   }
   case 'conta':{const plat=s.plataforma||channelNames[s.channel]||s.channel||'';return `<td title="${esc(`${plat} · ${s.store||''}`)}"><span class="pv-conta">${storeMark(s.channel)}<span class="pv-conta-nome">${esc(s.store||pvDash)}</span></span></td>`;}
-  // A dica: o número e a situação NA CONTA (status_nome). Nas cópias ela vem vazia de propósito (o status
-  // é "Cópia do Bling"/"Cópia do UpSeller"): só o número.
-  case 'pedido_marketplace':return `<td class="pv-mono" title="${esc(`${s.number}${s.status_nome?` · ${s.status_nome}`:''}`)}">${esc(s.number||pvDash)}</td>`;
+  case 'numero':return `<td>${esc(s.bling_number||pvDash)}</td>`;
   case 'produtos':return pvLines(s,pvProdutoText,{kitTip:true});
   case 'sku':return pvLines(s,i=>i.sku||pvDash,{cls:'pv-mono',kitTip:true});
   case 'produtos_categoria':return pvLines(s,i=>i.categoria||pvDash);
@@ -433,16 +433,19 @@ function pvCell(c,s,key){
 }
 function pvRow(s){
  const key=pvSaleKey(s),open=typeof pvPainel!=='undefined'&&pvPainel&&pvPainel.chave===key?pvPainel.tipo:'';
- const pick=`<td class="pv-pick"><input type="checkbox" data-pv-pick="${esc(key)}" ${pvPicks.has(key)?'checked':''} aria-label="Marcar o pedido ${esc(s.bling_number||s.number)}"></td>`;
- const number=`<td class="pv-numero"><button type="button" class="pv-link pv-num" data-pv-resumo="${esc(key)}" title="Clique para ver o resumo do pedido">${esc(s.bling_number||pvDash)}</button></td>`;
+ const pick=`<td class="pv-pick"><input type="checkbox" data-pv-pick="${esc(key)}" ${pvPicks.has(key)?'checked':''} aria-label="Marcar o pedido ${esc(s.number)}"></td>`;
+ // A dica: o número e a situação NA CONTA (status_nome). Nas cópias ela vem vazia de propósito (o status
+ // é "Cópia do Bling"/"Cópia do UpSeller"): só o número.
+ const tip=`${s.number}${s.status_nome?` · ${s.status_nome}`:''} — clique para ver o resumo do pedido`;
+ const number=`<td class="pv-numero"><button type="button" class="pv-link pv-num pv-mono" data-pv-resumo="${esc(key)}" title="${esc(tip)}">${esc(s.number||pvDash)}</button></td>`;
  return `<tr data-pv-row="${esc(key)}"${open?` class="is-open" data-pv-open="${open}"`:''}>${pick}${number}${pvVisible().map(c=>pvCell(c,s,key)).join('')}</tr>`;
 }
 function pvTable(){
  const cols=pvVisible(),rows=storeSales?.items||[],keys=rows.map(pvSaleKey),all=keys.length>0&&keys.every(k=>pvPicks.has(k));
- const head=`<th class="pv-pick"><input type="checkbox" data-pv-pick-all ${all?'checked':''} aria-label="Marcar os pedidos desta página"></th><th class="pv-numero">Número</th>${cols.map(c=>`<th data-column="${c.key}"${['total'].includes(c.key)?' class="pv-right"':''}>${esc(c.label)}</th>`).join('')}`;
+ const head=`<th class="pv-pick"><input type="checkbox" data-pv-pick-all ${all?'checked':''} aria-label="Marcar os pedidos desta página"></th><th class="pv-numero">Pedido marketplace</th>${cols.map(c=>`<th data-column="${c.key}"${['total'].includes(c.key)?' class="pv-right"':''}>${esc(c.label)}</th>`).join('')}`;
  const vazio=storeSales?'Nenhum pedido com estes filtros.':pvLoad.error?'':'Carregando os pedidos…';
  const body=rows.length?rows.map(pvRow).join(''):`<tr class="pv-vazio"><td colspan="${cols.length+2}">${esc(vazio)}</td></tr>`;
- return `<div class="p2-frame p2-list-frame pv-frame" data-pv-frame><table class="p2-grid pv-grid"><colgroup><col class="pv-col-pick"><col class="pv-col-numero">${cols.map(c=>`<col class="pv-col-${c.key}">`).join('')}</colgroup><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
+ return `<div class="p2-frame p2-list-frame pv-frame" data-pv-frame><table class="p2-grid pv-grid"><colgroup><col class="pv-col-pick"><col class="pv-col-pedido_marketplace">${cols.map(c=>`<col class="pv-col-${c.key}">`).join('')}</colgroup><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
 }
 function pvPager(){
  const total=Number(storeSales?.total||0),offset=storeSalesOffset,from=total?offset+1:0,to=Math.min(offset+PV_PAGE,total);
@@ -501,11 +504,11 @@ function pvAfterRender(){
 document.addEventListener('scroll',e=>{const t=e.target;if(t&&t.nodeType===1&&t.matches('[data-pv-frame]'))pvFrameLeft=t.scrollLeft;},true);
 
 // ─── Excel (contrato §7.2) ───────────────────────────────────────────────────────────────────────
-// Os marcados ou, sem marcados, a lista filtrada; as colunas do Layout na ordem da tela (Número
-// sempre). Centro de custo, condições e chamado vão do navegador (lidos no DaVinci).
+// Os marcados ou, sem marcados, a lista filtrada; as colunas do Layout na ordem da tela (Pedido
+// marketplace sempre). Centro de custo, condições e chamado vão do navegador (lidos no DaVinci).
 async function pvExcel(){
  if(pvExcelBusy)return;
- const cols=['numero',...pvVisible().map(c=>c.key)];
+ const cols=['pedido_marketplace',...pvVisible().map(c=>c.key)];
  pvExcelBusy=true;pvRender();
  try{
   if(cols.includes('centro_custo')||cols.includes('produtos_condicoes')||pvNeedsRulesForList()){

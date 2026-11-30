@@ -1,7 +1,8 @@
 'use strict';
 // M-178/M-179/M-180 (Pedidos 2, 29/11/2026): o painel de 480px à direita, de cima a baixo, um por vez:
-// "Situações do pedido N" (clique na Situação) e "Pedido N", o resumo (clique no Número), com o
-// "Alterar" dos produtos vendidos e o grupo ALTERAÇÕES. A lista segue à esquerda, sem fundo escuro:
+// "Situações do pedido N" (clique na Situação) e "Pedido N", o resumo (clique no Pedido marketplace), com
+// o "Alterar" dos produtos vendidos e o grupo ALTERAÇÕES. Desde 30/11/2026 o N é o número do pedido NA
+// CONTA (é ele que nomeia o pedido; o número do sistema fica só no grupo VENDA). A lista segue à esquerda, sem fundo escuro:
 // encolhe 480px (CSS, body[data-painel-lateral]) e não é redesenhada para abrir ou fechar o painel, então
 // filtros, página, marcados e rolagem ficam. O painel mora fora do #content (o desenho da lista não o
 // apaga); a linha aberta fica marcada também nos desenhos seguintes (pvRow, pedidos2.js).
@@ -70,9 +71,9 @@ function pvPainelDesenhar({topo=false}={}){
  else if(inside&&a?.id&&root.querySelector('#'+a.id))root.querySelector('#'+a.id).focus();
 }
 function pvPainelTopo(p){
- const v=p.venda,n=pvNumeroDe(v)||pvDash,title=p.tipo==='situacoes'?`Situações do pedido ${n}`:`Pedido ${n}`;
+ const v=p.venda,n=v.number||pvDash,title=p.tipo==='situacoes'?`Situações do pedido ${n}`:`Pedido ${n}`;
  const sub=[pvMarketplace(v),v.store].filter(Boolean).map(esc).join(' · ');
- return `<div class="pv-painel-topo"><div class="pv-painel-titulos"><h2 id="pv-painel-titulo">${esc(title)}</h2><p class="pv-painel-sub">${sub}${sub?' · ':''}<span class="pv-mono">${esc(v.number||pvDash)}</span></p></div><button type="button" class="pv-botao" id="pv-painel-fechar" data-pv-painel-fechar>× Fechar</button></div>`;
+ return `<div class="pv-painel-topo"><div class="pv-painel-titulos"><h2 id="pv-painel-titulo">${esc(title)}</h2><p class="pv-painel-sub">${sub}</p></div><button type="button" class="pv-botao" id="pv-painel-fechar" data-pv-painel-fechar>× Fechar</button></div>`;
 }
 const pvNota=t=>`<p class="pv-painel-nota">${esc(t)}</p>`;
 const pvDataHora=(d,h)=>`<span class="pv-duas"><span>${esc(d||pvDash)}</span><span>${esc(h||'')}</span></span>`;
@@ -141,6 +142,8 @@ function pvProdutos(p){
  return itens;
 }
 const pvPodeAlterar=p=>!!pvNumeroDe(p.venda)&&!pvCopia(p.venda)&&p.alt?.estado==='ok'&&p.alt.pode_alterar===true;
+// Por que o "Alterar" não aparece agora (a frase vem da rota; 30/11/2026: a tela só escondia o botão).
+const pvPorQueNaoAltera=p=>pvNumeroDe(p.venda)&&!pvCopia(p.venda)&&p.alt?.estado==='ok'&&p.alt.pode_alterar!==true&&p.alt.motivo?String(p.alt.motivo):'';
 function pvProdutosHtml(p){
  const itens=pvProdutos(p),pode=pvPodeAlterar(p),valor=v=>p.resumoEstado==='carregando'&&(v===null||v===undefined)?'…':pvMoney(v);
  const rows=itens.map((i,idx)=>{
@@ -149,7 +152,8 @@ function pvProdutosHtml(p){
   const comps=(i.componentes||[]).map(c=>`<tr class="pv-comp"><td><span class="pv-item-nome"${pvTip(c.nome||c.sku)}>${esc(c.nome||c.sku||pvDash)}</span><span class="pv-item-sku"><span class="pv-mono">${esc(c.sku||pvDash)}</span></span></td><td class="pv-right">${esc(c.quantidade||pvDash)}</td><td class="pv-right">${pvDash}</td></tr>`).join('');
   return own+comps+(p.trocar&&p.trocar.indice===idx?pvTrocarHtml(p):'');
  }).join('')||`<tr><td colspan="3" class="pv-cinza">${pvDash}</td></tr>`;
- return `<div class="pv-moldura"><table class="pv-tabela pv-tabela-produtos"><colgroup><col><col class="pv-c44"><col class="pv-c96"></colgroup><thead><tr><th>Produto</th><th class="pv-right">Qtd</th><th class="pv-right">Valor total</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+ const porque=pvPorQueNaoAltera(p);
+ return `<div class="pv-moldura"><table class="pv-tabela pv-tabela-produtos"><colgroup><col><col class="pv-c44"><col class="pv-c96"></colgroup><thead><tr><th>Produto</th><th class="pv-right">Qtd</th><th class="pv-right">Valor total</th></tr></thead><tbody>${rows}</tbody></table></div>${porque?`<p class="pv-painel-nota" data-pv-sem-alterar>${esc(porque)}</p>`:''}`;
 }
 function pvResumoHtml(p){
  const v=p.venda,r=p.resumo,c=r?.cliente||{},n=pvNumeroDe(v);
@@ -157,7 +161,7 @@ function pvResumoHtml(p){
  const cep=p.resumoEstado==='ok'?(c.cep||''):(v.cep||'');
  const situacao=v.bling_situation!==null&&v.bling_situation!==undefined&&v.bling_situation!==''?String(pvNames()[String(v.bling_situation)]||v.bling_situation):'';
  const cliente=`<section class="pv-grupo"><h3 class="pv-grupo-titulo">Cliente</h3>${pvCampo('Nome',pvTexto(c.nome||v.buyer))}${pvCampo('Endereço',lido('endereco'))}${pvCampo('CEP',`<span class="pv-mono">${pvTexto(cep)}</span>`)}${pvCampo('Cidade',lido('cidade'))}</section>`;
- const venda=`<section class="pv-grupo"><h3 class="pv-grupo-titulo">Venda</h3>${pvCampo('Data',esc(pvDay(v)))}${pvCampo('Situação',pvTexto(situacao))}${pvCampo('Conta',`<span class="pv-conta">${storeMark(v.channel)}<span class="pv-conta-nome">${pvTexto(v.store)}</span></span>`)}${pvCampo('Marketplace',pvTexto(pvMarketplace(v)))}${pvCampo('Pedido marketplace',`<span class="pv-mono">${pvTexto(v.number)}</span>`)}</section>`;
+ const venda=`<section class="pv-grupo"><h3 class="pv-grupo-titulo">Venda</h3>${pvCampo('Data',esc(pvDay(v)))}${pvCampo('Situação',pvTexto(situacao))}${pvCampo('Conta',`<span class="pv-conta">${storeMark(v.channel)}<span class="pv-conta-nome">${pvTexto(v.store)}</span></span>`)}${pvCampo('Marketplace',pvTexto(pvMarketplace(v)))}${pvCampo('Pedido marketplace',`<span class="pv-mono">${pvTexto(v.number)}</span>`)}${n?pvCampo('Número',esc(n)):''}</section>`;
  const t=r?.totais||{},carregando=p.resumoEstado==='carregando';
  const desconto=t.desconto!==null&&t.desconto!==undefined&&t.desconto!==''&&Number(t.desconto)!==0?pvCampo('Desconto',pvMoney(t.desconto)):'';
  const frete=!n?pvDash:p.freteEstado==='carregando'?'Carregando…':p.freteEstado==='erro'?'Não foi possível ler agora.':pvMoney(p.frete);
@@ -177,29 +181,34 @@ function pvAlteracoesHtml(p){
 
 // ─── Alterar o produto (M-180, tela) ─────────────────────────────────────────────────────────────
 // "Trocar por": até 8 produtos ATIVOS do cadastro com o texto no nome ou no código, menos o atual, em
-// A–Z; escolha única. Salvar chama a rota da troca (com a chave de repetição da caixa aberta) e só com a
+// A–Z; escolha única. Desde 30/11/2026 só entram os que têm estoque disponível para a quantidade do
+// pedido (o Disponível da lista de Produtos; sem número conhecido fica de fora), e o disponível aparece
+// ao lado do código. Salvar chama a rota da troca (com a chave de repetição da caixa aberta) e só com a
 // resposta a linha muda e a alteração entra no alto de ALTERAÇÕES.
 function pvTrocarAbrir(idx){
  const p=pvPainel;if(!p||!pvPodeAlterar(p))return;
  const item=pvProdutos(p)[idx];if(!item)return;
  if(p.trocar){if(p.trocar.enviando)return;actionKeysDrop(p.trocar.escopo);if(p.trocar.indice===idx){p.trocar=null;pvPainelDesenhar();return;}}
  actionKeysPrune();
- p.trocar={indice:idx,sku_antes:String(item.sku),q:'',escolhido:'',enviando:false,escopo:actionUuid()};
+ p.trocar={indice:idx,sku_antes:String(item.sku),quantidade:pvQtyNumber(item.quantidade)||1,q:'',escolhido:'',enviando:false,escopo:actionUuid()};
  pvPainelDesenhar();
  document.querySelector('#pv-painel [data-pv-trocar-q]')?.focus();
 }
 function pvTrocarCancelar(){const p=pvPainel;if(!p?.trocar||p.trocar.enviando)return;actionKeysDrop(p.trocar.escopo);p.trocar=null;pvPainelDesenhar();}
+const pvDisponivel=x=>x.kind==='service'?null:productAvailable(x);
 function pvTrocarAchados(p){
- const t=p.trocar,q=pvNorm(t.q.trim());if(!q)return {itens:[],total:0};
+ const t=p.trocar,q=pvNorm(t.q.trim());if(!q)return {itens:[],total:0,semEstoque:0};
  const atual=t.sku_antes.toLowerCase();
- const hits=(state?.products||[]).filter(x=>productStatusOf(x)==='active'&&String(x.sku).toLowerCase()!==atual&&(pvNorm(x.name).includes(q)||pvNorm(x.sku).includes(q)));
+ const todos=(state?.products||[]).filter(x=>productStatusOf(x)==='active'&&String(x.sku).toLowerCase()!==atual&&(pvNorm(x.name).includes(q)||pvNorm(x.sku).includes(q)));
+ const hits=todos.filter(x=>{const d=pvDisponivel(x);return d!==null&&d>=t.quantidade;});
  hits.sort((a,b)=>pvAZ(a.name||a.sku,b.name||b.sku)||pvAZ(a.sku,b.sku));
- return {itens:hits.slice(0,PV_TROCAR_MAX),total:hits.length};
+ return {itens:hits.slice(0,PV_TROCAR_MAX),total:hits.length,semEstoque:todos.length-hits.length};
 }
 function pvTrocarHtml(p){
- const t=p.trocar,{itens,total}=pvTrocarAchados(p);
- const lista=itens.map(x=>`<label class="pv-trocar-item"><input type="checkbox" data-pv-trocar-item="${esc(x.sku)}" data-pv-focus="trocar-item-${esc(x.sku)}" ${t.escolhido===String(x.sku)?'checked':''} ${t.enviando?'disabled':''}><span class="pv-trocar-textos"><span class="pv-trocar-nome"${pvTip(x.name)}>${esc(x.name||x.sku)}</span><span class="pv-trocar-codigo">${esc(x.sku)}</span></span></label>`).join('');
- const nota=!t.q.trim()?'':!total?'Nada encontrado.':total>itens.length?`Mostrando ${qty(itens.length)} de ${qty(total)}; continue digitando.`:'';
+ const t=p.trocar,{itens,total,semEstoque}=pvTrocarAchados(p);
+ const lista=itens.map(x=>`<label class="pv-trocar-item"><input type="checkbox" data-pv-trocar-item="${esc(x.sku)}" data-pv-focus="trocar-item-${esc(x.sku)}" ${t.escolhido===String(x.sku)?'checked':''} ${t.enviando?'disabled':''}><span class="pv-trocar-textos"><span class="pv-trocar-nome"${pvTip(x.name)}>${esc(x.name||x.sku)}</span><span class="pv-trocar-codigo">${esc(x.sku)} · Disponível ${qty(pvDisponivel(x))}</span></span></label>`).join('');
+ const fora=semEstoque?` ${qty(semEstoque)} sem estoque disponível ${semEstoque===1?'ficou':'ficaram'} de fora.`:'';
+ const nota=!t.q.trim()?'':!total?(semEstoque?`Nada encontrado com estoque disponível.${fora}`:'Nada encontrado.'):total>itens.length?`Mostrando ${qty(itens.length)} de ${qty(total)}; continue digitando.${fora}`:fora.trim();
  return `<tr class="pv-trocar"><td colspan="3"><div class="pv-trocar-caixa" data-idem-scope="${esc(t.escopo)}"><div class="pv-trocar-titulo">Trocar por</div><input class="pv-trocar-busca" data-pv-trocar-q data-pv-focus="trocar-q" value="${esc(t.q)}" maxlength="120" placeholder="Nome ou código do produto..." aria-label="Nome ou código do produto" autocomplete="off" ${t.enviando?'disabled':''}>${lista?`<div class="pv-trocar-lista">${lista}</div>`:''}${nota?`<p class="pv-trocar-nota">${esc(nota)}</p>`:''}<div class="pv-trocar-pe"><button type="button" class="pv-botao" data-pv-trocar-cancelar ${t.enviando?'disabled':''}>Cancelar</button><button type="button" class="pv-botao is-primario" data-pv-trocar-salvar ${t.escolhido&&!t.enviando?'':'disabled'}>${t.enviando?'Salvando…':'Salvar'}</button></div></div></td></tr>`;
 }
 async function pvTrocarSalvar(){
@@ -212,7 +221,7 @@ async function pvTrocarSalvar(){
   p.alt={estado:'ok',alteracoes:lista,pode_alterar:typeof r.pode_alterar==='boolean'?r.pode_alterar:p.alt?.pode_alterar===true,motivo:r.motivo||null};
   actionKeysDrop(t.escopo);p.trocar=null;
   if(pvPainel===p)pvPainelDesenhar();
-  message(`Produto trocado no pedido ${n}.`);
+  message(`Produto trocado no pedido ${p.venda.number||n}.`);
  }catch(e){
   t.enviando=false;
   if(pvPainel===p)pvPainelDesenhar();
