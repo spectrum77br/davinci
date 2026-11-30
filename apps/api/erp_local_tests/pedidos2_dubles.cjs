@@ -75,7 +75,8 @@ function fake(opts={}){
  const f={calls:[],held:{},total:197,vendas:plain(VENDAS),alt:{},altResp:null,trocarResp:null,resumoResp:null,situacoesResp:null,excelResp:null,labelResp:null,
   // M-188/M-189/M-190: o que a rota das ALTERAÇÕES traz a mais por pedido (pode_incluir, pode_tirar,
   // estoque) e o que as rotas que gravam devolvem depois (`depois`, que passa a valer no GET também).
-  altExtra:{},depois:{},incluirResp:null,tirarResp:null,buscaResp:null};
+  // `aviso`: o 201 do Incluir/Tirar com o pedido mudado, mas o total ou as parcelas não (a nota segura).
+  altExtra:{},depois:{},incluirResp:null,tirarResp:null,buscaResp:null,aviso:null};
  f.state={products:plain(PRODUTOS),deposits:[{id:'geral',name:'Geral'}],orders:[],purchases:[],movements:[],events:[],accounts:[],situations:{names:NOMES,orders:{}},consulta};
  // Segura a resposta de um caminho até f.release(caminho) (para ver o "Carregando…").
  f.hold=p=>{let open;const gate=new Promise(r=>{open=r;});f.held[p]={gate,open};};
@@ -117,7 +118,7 @@ function fake(opts={}){
    const gravou=(alteracao)=>{
     f.alt[n]=[alteracao,...(f.alt[n]||[])];
     if(f.depois[n])f.altExtra[n]={...(f.altExtra[n]||{}),...f.depois[n]};
-    return reply(201,{alteracao,alteracoes:f.alt[n],pode_alterar:true,motivo:null,...(f.altExtra[n]||{})});
+    return reply(201,{alteracao,alteracoes:f.alt[n],pode_alterar:true,motivo:null,...(f.altExtra[n]||{}),aviso:f.aviso});
    };
    if(what==='trocar-produto'&&method==='POST'){
     if(f.trocarResp)return reply(...f.trocarResp);

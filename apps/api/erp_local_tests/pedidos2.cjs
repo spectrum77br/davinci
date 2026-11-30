@@ -642,6 +642,27 @@ test('M-189: a gray trash button (24px, 14px icon) in a 28px column on each sold
  assert.equal(lixeiras().length,0);
 });
 
+test('M-188/M-189: when the order changed but the total or the installments did not stay as paid, the route\'s aviso shows (as an error) instead of "done"; the line still changes',async()=>{
+ const e=await setup(),d=e.d;semEspera(e);
+ const open=n=>e.cell(n,'Pedido marketplace').querySelector('[data-pv-resumo]').click();
+ e.f.altExtra['310854']=PODE_TUDO;open('2000016301250687');await settle();
+ e.f.aviso='Produto incluído, mas o total da venda mudou de 1.315,61 para 1.315,62. A nota não sai sozinha: confira o pedido antes de emitir a nota.';
+ e.panel().querySelector('[data-pv-incluir]').click();
+ e.type(e.panel().querySelector('[data-pv-incluir-q]'),'carregador');await settle();
+ e.change(e.panel().querySelector('[data-pv-incluir-item="a001.pi"]'),true);
+ e.panel().querySelector('[data-pv-incluir-salvar]').click();await settle();
+ assert.equal(e.notice(),e.f.aviso);assert.ok(d.getElementById('notice').classList.contains('error'));
+ assert.equal(e.panel().querySelector('tr.pv-incluir'),null);
+ assert.equal(linhasDosProdutos(e).filter(r=>r[0]==='pv-item').at(-1)[1].startsWith('Carregador A001'),true);
+ e.f.aviso='Produto tirado, mas as parcelas do pedido mudaram. A nota não sai sozinha: confira o pedido antes de emitir a nota.';
+ e.panel().querySelector('[data-pv-tirar]').click();e.panel().querySelector('[data-pv-tirar-confirmar]').click();await settle();
+ assert.equal(e.notice(),e.f.aviso);assert.ok(d.getElementById('notice').classList.contains('error'));
+ // Sem aviso: o "feito" de sempre, sem a cor de erro.
+ e.f.aviso=null;e.panel().querySelector('[data-pv-tirar]').click();e.panel().querySelector('[data-pv-tirar-confirmar]').click();await settle();
+ assert.equal(e.notice(),'Produto tirado do pedido 2000016301250687.');assert.ok(!d.getElementById('notice').classList.contains('error'));
+ assert.doesNotMatch(e.notice(),/Bling|\blojas?\b/i);
+});
+
 test('M-176: the ERP opened alone — in modo consulta the same list (its strip stays); outside it the Pedidos próprios tab stays for the local operation',async()=>{
  let e=await setup({address:'http://127.0.0.1:8765/erp#orders'}),d=e.d;
  assert.ok(!d.body.classList.contains('embedded'));assert.equal(d.body.dataset.ordersView,'store');

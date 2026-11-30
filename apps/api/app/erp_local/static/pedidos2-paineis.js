@@ -331,7 +331,8 @@ async function pvIncluirSalvar(){
   pvDepoisDeGravar(p,r);
   actionKeysDrop(t.escopo);p.incluir=null;
   if(pvPainel===p)pvPainelDesenhar();
-  message(`Produto incluído no pedido ${p.venda.number||n}.`);
+  // O pedido mudou, mas o total ou as parcelas não ficaram como o pago: o aviso no lugar do "feito".
+  message(r?.aviso||`Produto incluído no pedido ${p.venda.number||n}.`,!!r?.aviso);
  }catch(e){
   t.enviando=false;
   if(pvPainel===p)pvPainelDesenhar();
@@ -368,7 +369,7 @@ async function pvTirarSalvar(){
   pvDepoisDeGravar(p,r);
   actionKeysDrop(t.escopo);p.tirar=null;
   if(pvPainel===p)pvPainelDesenhar();
-  message(`Produto tirado do pedido ${p.venda.number||n}.`);
+  message(r?.aviso||`Produto tirado do pedido ${p.venda.number||n}.`,!!r?.aviso);
  }catch(e){
   t.enviando=false;
   if(pvPainel===p)pvPainelDesenhar();
