@@ -714,6 +714,14 @@ body.embedded[data-screen=orders] header #refresh,body.embedded[data-screen=orde
 .pv-grid>tbody>tr.is-open>td.pv-pick{box-shadow:inset 2px 0 0 rgb(36,99,235)}
 .pv-grid>tbody>tr[data-pv-open=situacoes] .pv-situacao,.pv-grid>tbody>tr[data-pv-open=resumo] .pv-num{font-weight:600}
 .pv-pager{margin-top:10px}
+/* 30/11/2026: a lista no corte do painel também com ele fechado (como a de Produtos guarda a coluna do
+   lado): 480px à direita com a dica. Aberto, o #content recua os mesmos 480px e a coluna some: a lista
+   não muda de largura. Em tela estreita não guarda lugar (o painel abre por cima). */
+.pv-split{display:grid;grid-template-columns:minmax(0,1fr) 480px;align-items:start}
+.pv-split-list{min-width:0}
+.pv-lado{min-width:0;padding-left:16px}
+body[data-painel-lateral] .pv-split{grid-template-columns:minmax(0,1fr)}
+body[data-painel-lateral] .pv-lado{display:none}
 /* O painel de 480px (M-178/M-179): à direita, de cima a baixo, fundo branco, borda esquerda de 0,75px;
    o corpo rola por dentro. A lista encolhe 480px (14px + 480px de recuo à direita). */
 body[data-screen=orders][data-orders-view=store][data-painel-lateral] #content{padding-right:494px}
@@ -788,5 +796,5 @@ body[data-screen=orders][data-orders-view=store][data-painel-lateral] #notice{ma
 .pv-painel .pv-mudar{margin-bottom:12px}
 .pv-painel .pv-mudar .pv-trocar-caixa{margin-top:6px}
 .pv-painel select.pv-trocar-busca{appearance:auto;padding:0 4px}
-@media(max-width:900px){body[data-screen=orders][data-orders-view=store][data-painel-lateral] #content{padding-right:14px}.pv-painel{box-shadow:0 0 24px rgba(15,23,42,.18)}}
+@media(max-width:900px){body[data-screen=orders][data-orders-view=store][data-painel-lateral] #content{padding-right:14px}.pv-split{grid-template-columns:minmax(0,1fr)}.pv-lado{display:none}.pv-painel{box-shadow:0 0 24px rgba(15,23,42,.18)}}
 @media print{.pv-painel{display:none!important}}

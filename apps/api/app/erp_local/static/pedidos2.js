@@ -446,6 +446,10 @@ function pvRow(s){
 // 30/11/2026: a coluna do resto. As colunas à vista ficam com as larguras pedidas e esta, vazia e sem
 // largura, leva o que sobrar da moldura: o cabeçalho cinza e as linhas vão até a borda (antes a tabela
 // parava na última coluna e sobrava branco à direita). Em tela estreita ela some (0 px) e a moldura rola.
+// 30/11/2026 (pedido do dono): a lista fica sempre no corte do painel, como a de Produtos guarda a coluna
+// do estoque. Com o painel fechado, o lugar dele (480px) mostra a dica; aberto, o painel cobre esse lugar e
+// a lista não muda de largura.
+const PV_LADO='<aside class="pv-lado" aria-label="Detalhes do pedido"><div class="p2-frame p2-side-empty">Clique no pedido ou na situação para ver os detalhes</div></aside>';
 const PV_RESTO_TD='<td class="pv-resto" aria-hidden="true"></td>';
 function pvTable(){
  const cols=pvVisible(),rows=storeSales?.items||[],keys=rows.map(pvSaleKey),all=keys.length>0&&keys.every(k=>pvPicks.has(k));
@@ -466,7 +470,7 @@ function storeSalesPage(){
  if(need('centro_custo')||need('produtos_condicoes'))pvRulesEnsure();
  if(need('chamado'))pvChamadosEnsure();
  const erro=pvLoad.error?`<p class="lst-erro" role="alert">${esc(pvLoad.error)} <button type="button" class="lst-link" data-pv-retry>Tentar de novo</button></p>`:'';
- return `<section class="native-list pv-list${(pvLoad.loading||pvLoad.waiting)&&storeSales?' is-loading':''}">${pvOwnTab()?salesTabs():''}${pvBar()}${erro}${pvTable()}${pvPager()}</section>`;
+ return `<section class="native-list pv-list${(pvLoad.loading||pvLoad.waiting)&&storeSales?' is-loading':''}">${pvOwnTab()?salesTabs():''}${pvBar()}${erro}<div class="pv-split"><div class="pv-split-list">${pvTable()}${pvPager()}</div>${PV_LADO}</div></section>`;
 }
 
 // ─── Desenho, foco e rolagem ─────────────────────────────────────────────────────────────────────

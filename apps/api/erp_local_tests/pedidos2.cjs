@@ -88,6 +88,16 @@ test('M-176: Pedidos 2 opens on the new bar with Situação (1) and 197 pedidos;
  const ultimas=[tabela.querySelector('thead tr'),...tabela.querySelectorAll('tbody tr')].map(tr=>tr.lastElementChild);
  assert.equal(ultimas.length,6);assert.ok(ultimas.every(c=>c.classList.contains('pv-resto')&&c.textContent===''&&c.getAttribute('aria-hidden')==='true'&&e.css(c).paddingLeft==='0px'));
  assert.ok([...tabela.querySelectorAll('tr')].every(tr=>tr.children.length===8),'uma célula por coluna');
+ // 30/11/2026: a lista fica no corte do painel também com ele fechado (como a de Produtos): 480px à direita
+ // com a dica; a barra segue por cima, de ponta a ponta. Aberto o painel, a coluna da dica some (o conteúdo
+ // recua os mesmos 480px) e a lista não muda de largura.
+ const split=d.querySelector('.pv-list > .pv-split'),lado=split.querySelector(':scope > .pv-lado');
+ assert.equal(e.css(split).gridTemplateColumns,'minmax(0,1fr) 480px');assert.ok(split.querySelector(':scope > .pv-split-list > [data-pv-frame]')&&split.querySelector(':scope > .pv-split-list > .pv-pager'));
+ assert.equal(d.getElementById('pv-bar').closest('.pv-split'),null,'a barra fica fora do corte');
+ assert.equal(lado.textContent,'Clique no pedido ou na situação para ver os detalhes');assert.ok(lado.firstElementChild.classList.contains('p2-side-empty'));assert.equal(e.css(lado).display,'block');
+ e.cell('2000019863142634','Situação').querySelector('[data-pv-situacoes]').click();await settle();
+ assert.equal(e.css(d.querySelector('.pv-lado')).display,'none','com o painel aberto, a dica some');assert.equal(e.css(d.querySelector('.pv-split')).gridTemplateColumns,'minmax(0,1fr)');assert.equal(e.css(d.getElementById('content')).paddingRight,'494px');
+ d.querySelector('[data-pv-painel-fechar]').click();assert.equal(e.css(d.querySelector('.pv-lado')).display,'block');
  assert.equal(e.css(d.querySelector('td.pv-pick')).position,'sticky');assert.equal(e.css(d.querySelector('td.pv-numero')).left,'34px');
  // A linha do exemplo do dono: 311299, Alex Douglas Oliveira Pinto, 3.095,00, Em aberto, [Shopee] vortan, 261130KQCTTCRB.
  assert.deepEqual([...e.row('261130KQCTTCRB').children].filter(td=>!td.classList.contains('pv-resto')).slice(1).map(td=>(td.querySelector('.pv-conta-nome')||td).textContent.trim()),['261130KQCTTCRB','29/11/2026','Alex Douglas Oliveira Pinto','3.095,00','Em aberto','vortan']);
@@ -676,6 +686,28 @@ test('30/11: "Mudar situação" in Situações do pedido — only the destinatio
  assert.equal(P().querySelector('[data-pv-sem-mudar]').textContent,'A nota deste pedido está sendo emitida agora. Tente daqui a pouco.');assert.equal(sel(),null);assert.equal(botao(),null);
  open('261130KQCTTCRB');await settle();assert.equal(caixa(),null);
  assert.doesNotMatch(P().textContent,/\blojas?\b|Bling/i);
+});
+
+test('30/11: the summary shows the situation DaVinci has NOW (a robot may have moved the order after the list was read): VENDA and the list cell follow, the list is not read again; the old route changes nothing',async()=>{
+ const e=await setup(),d=e.d,P=()=>e.panel();
+ const open=n=>e.cell(n,'Pedido marketplace').querySelector('[data-pv-resumo]').click();
+ const venda=()=>[...P().querySelectorAll('.pv-grupo')].find(g=>g.querySelector('.pv-grupo-titulo').textContent==='Venda').textContent;
+ // A lista diz Em aberto; o robô já levou o pedido para Em digitação.
+ assert.equal(e.cell('2000019863142634','Situação').textContent.trim(),'Em aberto');
+ e.f.sit['311214']={situacao:{id:21,nome:'Em digitação'},destinos:[],pode_mudar:true,motivo:null};
+ e.f.altResp=[200,{numero:'311214',pode_alterar:false,motivo:'O pedido está em Em digitação. Só dá para alterar o produto com o pedido em Em aberto, Aguardando Cancelamento ou Verificar Cancelamento.',alteracoes:[],acoes:['trocar','incluir','remover']}];
+ const lidas=e.lists().length;
+ open('2000019863142634');await settle();
+ assert.match(venda(),/SituaçãoEm digitação/);assert.doesNotMatch(venda(),/Em aberto/);
+ assert.equal(e.cell('2000019863142634','Situação').textContent.trim(),'Em digitação');assert.equal(e.lists().length,lidas,'a lista não é relida');
+ assert.equal(e.calls('/api/pedidos-venda/311214/situacoes').length,1);assert.ok(e.calls('/api/pedidos-venda/311214/situacoes').every(c=>c.method==='GET'&&c.credentials==='same-origin'));
+ assert.match(P().querySelector('[data-pv-sem-alterar]').textContent,/^O pedido está em Em digitação\./);
+ // A mesma situação da lista: nada muda. Rota de antes (sem `situacao`): fica a da lista.
+ e.f.altResp=null;open('2000016301250687');await settle();assert.match(venda(),/SituaçãoEm aberto/);
+ e.f.situacoesResp=[503,{}];open('261130KQCTTCRB');await settle();assert.match(venda(),/SituaçãoEm aberto/);assert.match(P().textContent,/Produtos/,'o resumo abre mesmo sem essa leitura');
+ // Venda sem número do sistema: nenhuma rota do DaVinci é chamada.
+ const antes=e.f.calls.filter(c=>c.path.startsWith('/api/pedidos-venda/')).length;open('2611SEMNUMERO');await settle();
+ assert.equal(e.f.calls.filter(c=>c.path.startsWith('/api/pedidos-venda/')).length,antes);
 });
 
 test('M-176: the ERP opened alone — in modo consulta the same list (its strip stays); outside it the Pedidos próprios tab stays for the local operation',async()=>{
