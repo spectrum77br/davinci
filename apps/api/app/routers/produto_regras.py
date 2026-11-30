@@ -62,6 +62,20 @@ da tabela de contas do centro de custo que vale no produto; grava na hora e não
 linha, continua a da linha (PATCH /api/pricing/products/{id}). Trocar o centro de um produto sem
 linha apaga a categoria guardada de outra tabela e o PUT devolve o aviso em `avisos`.
 
+M-186 (30/11/2026): o EAN DIGITADO (`ean`, migration 0533; services/produto_ean) entra no mesmo
+GET/PUT, no molde do Modelo da M-142: o GET devolve `ean` (o digitado), `ean_efetivo` (o digitado,
+senão o da linha da Tabela de Preços pela regra do ERP, erp_local/price_table) e `ean_origem`
+("digitado", "linha" ou None). O PUT {ean} grava só os algarismos (tira espaços e hífens; 8, 12, 13
+ou 14 dígitos; dígito verificador GS1; tudo zero recusado — 400 `ean_invalido` com a mensagem da
+tela, nada gravado); null ou vazio apaga. EAN que vale também em OUTRO código (sku_base) grava
+assim mesmo e avisa em `ean_aviso` (e em `avisos`): "Atenção: o mesmo EAN está em b026.24 (…)."
+Só administrador. Não é o GTIN do ERP (o da nota), nem a coluna EAN da Tabela de Preços.
+
+M-187 (30/11/2026): a Garantia (meses) do cadastro, só leitura, é a da linha da Tabela de Preços:
+`linha.garantia_meses` (com o nome da linha em `linha.nome`) e `garantia_origem` ("certificado"
+quando o certificado do produto tem garantia — ele a passa às linhas dele —, "linha" com linha,
+None sem linha). Toda resposta do GET/PUT (também a da escolha do Certificado) traz os dois.
+
 M-114…M-116 (27/11/2026): POST /api/produto-regras/lista — o que a LISTA do Produtos 2 mostra de
 todos os produtos numa chamada só (Cor, Centro de custo, Categoria de venda, Margem mínima,
 Condição especial, Foto, Embalagem), com as mesmas regras do cadastro (services/produto_regras.
@@ -109,6 +123,7 @@ from app.services import categorias_venda
 from app.services import nf_emissao_gerar as nf
 from app.services import produto_categoria_venda as cv
 from app.services import produto_certificado as pc
+from app.services import produto_ean as pe
 from app.services import produto_regras as svc
 from app.services.certificacao_produto import carregar_ligacoes
 from app.services.produto_cadastros import ordem as ordem_nome
@@ -451,6 +466,7 @@ async def _saida(
     linha: str | None = None,
     categoria: str | None = None,
     avisos: list[str] | None = None,
+    ean_aviso: str | None = None,
 ) -> dict:
     regra = await session.get(ProdutoRegra, base, populate_existing=True)
     herdada = await svc.margem_herdada(session, sku)
@@ -480,6 +496,16 @@ async def _saida(
     cert = pc.certificado_do_produto(sku, pp.certificacao_id if pp is not None else None, ligacoes)
     modelo = pc.modelo_do_produto(
         cert.cert, regra.modelo if regra else None, pp.model if pp is not None else None
+    )
+    # M-186: o EAN que vale (o digitado, senão o da linha pela regra do ERP).
+    ean = pe.efetivo(regra.ean if regra else None, pe.ean_da_linha(pp, sku))
+    # M-187: a garantia é a da linha; o certificado com garantia a passa às linhas dele.
+    garantia_origem = (
+        None
+        if pp is None
+        else "certificado"
+        if cert.cert is not None and cert.cert.garantia_meses is not None
+        else "linha"
     )
     # M-143: a categoria de venda (da linha; sem linha, a guardada no produto).
     categoria_venda = (
@@ -537,6 +563,15 @@ async def _saida(
         "modelo_origem": modelo.origem,
         "modelo_travado": modelo.travado,
         "certificado": pc.certificado_out(sku, cert),
+        # M-186: `ean` = o DIGITADO (None = nada digitado); `ean_efetivo` = o que a caixa mostra (o
+        # digitado, senão o da linha da Tabela de Preços); `ean_origem` = "digitado" | "linha" |
+        # None; `ean_aviso` = o aviso de EAN repetido do PUT (None no GET e sem repetido).
+        "ean": regra.ean if regra else None,
+        "ean_efetivo": ean.valor,
+        "ean_origem": ean.origem,
+        "ean_aviso": ean_aviso,
+        # M-187: a Garantia (meses) é `linha.garantia_meses` (o nome da linha em `linha.nome`).
+        "garantia_origem": garantia_origem,
         # M-143: a categoria de venda do cadastro (o caso, a que vale, as opções em A–Z e o texto).
         "categoria_venda": cv.out(categoria_venda),
         # Avisos do PUT (M-143: a categoria de venda apagada ao trocar o centro). [] no GET.
@@ -578,6 +613,7 @@ async def gravar(
         "modelo",  # M-142
         "certificado_id",  # M-142
         "categoria_venda_id",  # M-143
+        "ean",  # M-186
     }
     if sobra:
         raise _erro("campo_desconhecido", f"Campo que não existe aqui: {', '.join(sorted(sobra))}.")
@@ -612,6 +648,11 @@ async def gravar(
     for campo in MEDIDAS_ANUNCIO:  # M-124
         if campo in corpo:
             novos[campo] = _medida(corpo[campo], campo)
+    if "ean" in corpo:  # M-186: só os algarismos; vazio apaga o digitado.
+        try:
+            novos["ean"] = pe.limpar(corpo["ean"])
+        except pe.EanInvalidoError as e:
+            raise _erro("ean_invalido", str(e)) from e
     regra = await session.get(ProdutoRegra, base)
     avisos: list[str] = []
     a_linha = (
@@ -761,7 +802,17 @@ async def gravar(
         if pediu_certificado and "financeiro_suprimento_skus" in str(e.orig):
             raise _erro("certificado_invalido", _MSG_CERTIFICADO) from e
         raise
-    return await _saida(session, sku, base, user, linha, categoria, avisos)
+    # M-186: o EAN que vale também em outro código grava assim mesmo e avisa.
+    ean_aviso = (
+        pe.aviso_repetido(
+            await pe.repetidos(session, base, novos["ean"], await tags_de_envio(session))
+        )
+        if novos.get("ean")
+        else None
+    )
+    if ean_aviso:
+        avisos.append(ean_aviso)
+    return await _saida(session, sku, base, user, linha, categoria, avisos, ean_aviso)
 
 
 @router.get("/{sku}/certificacoes")

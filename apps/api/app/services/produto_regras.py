@@ -379,6 +379,9 @@ def linha_out(linha: LinhaTabela | None) -> dict | None:
         # A posição na raiz (1 a 10 desde a M-93): é o que a coluna "Tabela" da Tabela de Preços
         # manda (o Produtos 2 troca a categoria de venda mandando este número no PATCH).
         "product_type": int(seg.sort_order) + 1 if folha else None,
+        # M-187: a Garantia (meses) da linha (0 a 120; 0 = sem garantia; None = não cadastrada),
+        # a que o módulo Garantias usa no prazo das vendas. O cadastro do Produtos 2 só mostra.
+        "garantia_meses": linha.produto.garantia_meses,
         "opcoes": [
             {"segment_id": str(o.id), "nome": o.name, "product_type": int(o.sort_order) + 1}
             for o in linha.opcoes
