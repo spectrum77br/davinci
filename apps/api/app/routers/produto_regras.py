@@ -73,8 +73,10 @@ Só administrador. Não é o GTIN do ERP (o da nota), nem a coluna EAN da Tabela
 
 M-187 (30/11/2026): a Garantia (meses) do cadastro, só leitura, é a da linha da Tabela de Preços:
 `linha.garantia_meses` (com o nome da linha em `linha.nome`) e `garantia_origem` ("certificado"
-quando o certificado do produto tem garantia — ele a passa às linhas dele —, "linha" com linha,
-None sem linha). Toda resposta do GET/PUT (também a da escolha do Certificado) traz os dois.
+quando o certificado DA LINHA tem garantia — ele a passa às linhas dele; o mesmo certificado de
+pricing._garantia_e_validade_pelo_certificado, pelos códigos da linha —, "linha" com linha, None
+sem linha), com o rótulo desse certificado em `garantia_certificado`. Toda resposta do GET/PUT
+(também a da escolha do Certificado) traz os três.
 
 M-114…M-116 (27/11/2026): POST /api/produto-regras/lista — o que a LISTA do Produtos 2 mostra de
 todos os produtos numa chamada só (Cor, Centro de custo, Categoria de venda, Margem mínima,
@@ -125,7 +127,7 @@ from app.services import produto_categoria_venda as cv
 from app.services import produto_certificado as pc
 from app.services import produto_ean as pe
 from app.services import produto_regras as svc
-from app.services.certificacao_produto import carregar_ligacoes
+from app.services.certificacao_produto import carregar_ligacoes, certificado_efetivo
 from app.services.produto_cadastros import ordem as ordem_nome
 from app.services.sku_tag_envio import tags_de_envio
 
@@ -499,13 +501,21 @@ async def _saida(
     )
     # M-186: o EAN que vale (o digitado, senão o da linha pela regra do ERP).
     ean = pe.efetivo(regra.ean if regra else None, pe.ean_da_linha(pp, sku))
-    # M-187: a garantia é a da linha; o certificado com garantia a passa às linhas dele.
+    # M-187: a garantia é a da linha; o certificado com garantia a passa às linhas dele. O que conta
+    # é o certificado DA LINHA (`certificado_efetivo` pelos códigos dela: o mesmo de
+    # pricing._garantia_e_validade_pelo_certificado e de produtos_do_certificado), não o do produto
+    # pela família (`cert`, o do menu): com os códigos da linha em certificados diferentes na coluna
+    # SKU, o da linha é o gravado nela, e todas as cores da linha têm a mesma origem.
+    cert_da_linha = (
+        certificado_efetivo(pp.certificacao_id, pp.sku, ligacoes)[0] if pp is not None else None
+    )
+    garantia_cert = (
+        cert_da_linha
+        if cert_da_linha is not None and cert_da_linha.garantia_meses is not None
+        else None
+    )
     garantia_origem = (
-        None
-        if pp is None
-        else "certificado"
-        if cert.cert is not None and cert.cert.garantia_meses is not None
-        else "linha"
+        None if pp is None else "certificado" if garantia_cert is not None else "linha"
     )
     # M-143: a categoria de venda (da linha; sem linha, a guardada no produto).
     categoria_venda = (
@@ -570,8 +580,12 @@ async def _saida(
         "ean_efetivo": ean.valor,
         "ean_origem": ean.origem,
         "ean_aviso": ean_aviso,
-        # M-187: a Garantia (meses) é `linha.garantia_meses` (o nome da linha em `linha.nome`).
+        # M-187: a Garantia (meses) é `linha.garantia_meses` (o nome da linha em `linha.nome`);
+        # `garantia_origem` = "certificado" | "linha" | None e `garantia_certificado` = o rótulo
+        # (o do menu Certificado) do certificado da linha que dá a garantia (None fora dele). Pode
+        # não ser o `certificado` do produto: esse é o da família do código.
         "garantia_origem": garantia_origem,
+        "garantia_certificado": pc.rotulo(garantia_cert) if garantia_cert is not None else None,
         # M-143: a categoria de venda do cadastro (o caso, a que vale, as opções em A–Z e o texto).
         "categoria_venda": cv.out(categoria_venda),
         # Avisos do PUT (M-143: a categoria de venda apagada ao trocar o centro). [] no GET.

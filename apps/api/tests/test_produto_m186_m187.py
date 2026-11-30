@@ -7,8 +7,10 @@
   tudo zero recusado), com as mensagens exatas; null ou vazio apaga; só administrador; EAN que vale
   em OUTRO código grava e avisa (até 3, A–Z, " e mais N"); entra no Histórico como "EAN".
 - M-187: a Garantia (meses) do cadastro é a da linha (`linha.garantia_meses`, `linha.nome`) e
-  `garantia_origem` ("certificado" quando o certificado do produto tem garantia, "linha", None sem
-  linha), também na resposta da escolha do Certificado.
+  `garantia_origem` ("certificado" quando o certificado DA LINHA tem garantia — o de
+  pricing._garantia_e_validade_pelo_certificado, pelos códigos da linha —, "linha", None sem
+  linha), com o rótulo dele em `garantia_certificado`, também na resposta da escolha do
+  Certificado.
 - A migration 0533 sobe igual ao modelo, desce e sobe de novo; uma ponta só.
 Os exemplos do pedido: z2813.mala digitando 7908855904746 avisa b026.24; 7908855904745 recusado
 pelo dígito verificador; dg054.sp mostra 7908855913168 da linha; dg107.sp garantia 12; z2813.mala
@@ -416,7 +418,12 @@ async def test_garantia_do_certificado_tambem_na_resposta_da_escolha(
     # Certificado sem garantia: a da linha.
     r = await _put(client, "dg107.sp", {"certificado_id": str(sem.id)}, cena.c17)
     assert r.status_code == 200, r.text
-    assert (r.json()["linha"]["garantia_meses"], r.json()["garantia_origem"]) == (12, "linha")
+    d = r.json()
+    assert (d["linha"]["garantia_meses"], d["garantia_origem"], d["garantia_certificado"]) == (
+        12,
+        "linha",
+        None,
+    )
     # Com garantia: passa às linhas dele e a origem é o certificado — já na resposta do PUT.
     r = await _put(client, "dg107.sp", {"certificado_id": str(com.id)}, cena.c17)
     assert r.status_code == 200, r.text
@@ -424,15 +431,58 @@ async def test_garantia_do_certificado_tambem_na_resposta_da_escolha(
     assert (d["linha"]["garantia_meses"], d["garantia_origem"]) == (6, "certificado")
     assert d["certificado"]["garantia_meses"] == 6
     assert d["certificado"]["rotulo"] == "smartphone 4G — USM011 — Anatel 07197-26-00002"
+    assert d["garantia_certificado"] == "smartphone 4G — USM011 — Anatel 07197-26-00002"
     assert (await _get(client, "dg107.ra", cena.c17))["garantia_origem"] == "certificado"
     # Sem linha, mesmo com o certificado com garantia: vazia (o módulo Garantias lê a linha).
     await certs("mala", "MB1", skus=["z2813"], numero="012345/2026", garantia_meses=12)
     d = await _get(client, "z2813.mala")
-    assert (d["certificado"]["garantia_meses"], d["linha"], d["garantia_origem"]) == (
-        12,
-        None,
-        None,
-    )
+    assert (
+        d["certificado"]["garantia_meses"],
+        d["linha"],
+        d["garantia_origem"],
+        d["garantia_certificado"],
+    ) == (12, None, None, None)
+
+
+async def test_garantia_pelo_certificado_da_linha_nao_o_da_familia(
+    client, auth_as, cena, db: AsyncSession, certs
+):
+    """Revisão de 30/11/2026: a origem da garantia segue o certificado DA LINHA
+    (certificacao_produto.certificado_efetivo pelos códigos dela) — o que passa a garantia às linhas
+    (pricing._garantia_e_validade_pelo_certificado, produtos_do_certificado) — e não o do produto
+    pela família (o do menu). As cores da mesma linha, com o mesmo número, têm a mesma origem."""
+    auth_as(cena.admin)
+    a = await certs("smartphone 4G", "USM020", numero="07197-26-00020", skus=["dg106"])
+    b = await certs("smartphone 4G", "USM021", numero="07197-26-00021", garantia_meses=6)
+    rotulo_b = "smartphone 4G — USM021 — Anatel 07197-26-00021"
+
+    def garantia(d: dict) -> tuple:
+        return d["linha"]["garantia_meses"], d["garantia_origem"], d["garantia_certificado"]
+
+    # 1) dg107 no B (com garantia) e dg106 no A (sem): os códigos da linha C17 em certificados
+    # diferentes na coluna SKU → o da linha é o gravado nela (nenhum) e o B não passa a dele. O
+    # menu de dg107.sp mostra o B, mas a garantia (12) é a da linha.
+    r = await _put(client, "dg107.sp", {"certificado_id": str(b.id)}, cena.c17)
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert (d["certificado"]["id"], d["certificado"]["garantia_meses"]) == (str(b.id), 6)
+    assert garantia(d) == (12, "linha", None)
+    await db.refresh(cena.c17)
+    assert cena.c17.garantia_meses == 12
+    for sku, menu in (("dg107.sp", str(b.id)), ("dg106.sp", str(a.id))):
+        g = await _get(client, sku, cena.c17)
+        assert (g["certificado"]["id"], *garantia(g)) == (menu, 12, "linha", None), sku
+    # 2) dg106 desmarcado: o B é o único da coluna SKU na linha → o da linha é o B, que passa a
+    # garantia dele (6). dg106.sp fica sem certificado no menu, mas a garantia é a do B.
+    r = await _put(client, "dg106.sp", {"certificado_id": None}, cena.c17)
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert (d["certificado"]["id"], d["certificado"]["origem"]) == (None, "nenhum")
+    assert garantia(d) == (6, "certificado", rotulo_b)
+    await db.refresh(cena.c17)
+    assert cena.c17.garantia_meses == 6
+    for sku in ("dg106.sp", "dg107.sp", "dg108.sp"):
+        assert garantia(await _get(client, sku, cena.c17)) == (6, "certificado", rotulo_b), sku
 
 
 # ================================================================ migration 0533

@@ -685,6 +685,7 @@ function comoServidorM142(data){
   if(!('ean_efetivo' in d))Object.assign(d,{ean:d.ean??null,ean_efetivo:d.ean??null,ean_origem:d.ean?'digitado':null});
   if(!('ean_aviso' in d))d.ean_aviso=null;
   if(!('garantia_origem' in d))d.garantia_origem=d.linha?'linha':null;
+  if(!('garantia_certificado' in d))d.garantia_certificado=null;
   return d;
 }
 // M-143 item 5, como o servidor: no produto SEM linha, o centro que vale mudou e a guardada não é da
@@ -2405,7 +2406,7 @@ test('M-186: dg054.sp shows 7908855913168 from the line; blank with nothing type
   await off.change(off.ean(),novo);assert.equal(off.puts().length,0);
 });
 
-test('M-187: Garantia (meses) right after Validade, read only — the line one (12, 0, empty), the certificate one, none without a line; the hint says where it comes from; without the DaVinci the ERP copy',async()=>{
+test('M-187: Garantia (meses) right after Validade, read only — the line one (12, 0, empty), the certificate one (the line\'s, not the menu\'s), none without a line; the hint says where it comes from; without the DaVinci the ERP copy',async()=>{
   const e=await eanEditor(dg107(),{rules:regrasDg107()});
   const box=e.cell('garantia');
   assert.deepEqual([...e.document.querySelectorAll('.product-group[data-grupo=certificado] .product-group-cells>[data-campo]')].map(c=>c.dataset.campo),['ean','modelo','certificado','numero','validade','garantia']);
@@ -2423,8 +2424,19 @@ test('M-187: Garantia (meses) right after Validade, read only — the line one (
   assert.deepEqual([vazia.value,vazia.title],['',daLinha]);
   // O certificado com garantia passa a dele às linhas: a dica fala do certificado (o rótulo do menu).
   const mb20=certOutM142(certsM142.find(c=>c.id==='F-MB20'));
-  const cert=await com({garantia_meses:12},{garantia_origem:'certificado',certificado:certDoProduto('dg107','coluna_sku',mb20)});
-  assert.deepEqual([cert.value,cert.title],['12','Do certificado mala de bordo — MB-20 — Inmetro 012345/2026: vale para todos os produtos dele. Só leitura; muda em Tabela de Preços › Produtos.']);
+  const doMb20='Do certificado mala de bordo — MB-20 — Inmetro 012345/2026: vale para todos os produtos dele. Só leitura; muda em Tabela de Preços › Produtos.';
+  const cert=await com({garantia_meses:12},{garantia_origem:'certificado',garantia_certificado:mb20.rotulo,certificado:certDoProduto('dg107','coluna_sku',mb20)});
+  assert.deepEqual([cert.value,cert.title],['12',doMb20]);
+  // O certificado que dá a garantia é o DA LINHA (garantia_certificado), não o do menu (o da família
+  // do código): com o menu noutro certificado (ou em nenhum), a dica fala do da linha.
+  const outro=await com({garantia_meses:12},{garantia_origem:'certificado',garantia_certificado:mb20.rotulo,certificado:certDoProduto('dg107','coluna_sku',certUSM003)});
+  assert.deepEqual([outro.value,outro.title],['12',doMb20]);
+  const semMenu=await com({garantia_meses:12},{garantia_origem:'certificado',garantia_certificado:mb20.rotulo,certificado:certDoProduto('dg107','nenhum')});
+  assert.equal(semMenu.title,doMb20);
+  // O do menu com garantia, mas a linha em outro (ou em nenhum: códigos da linha em certificados
+  // diferentes): a garantia é a da linha.
+  const daLinhaMesmo=await com({garantia_meses:12},{garantia_origem:'linha',certificado:certDoProduto('dg107','coluna_sku',mb20)});
+  assert.deepEqual([daLinhaMesmo.value,daLinhaMesmo.title],['12',daLinha]);
   // Sem linha (o exemplo z2813.mala): vazia.
   const z=await eanEditor(z2813(),{rules:regrasZ2813({sku_base:'z2813.mala'})});
   assert.deepEqual([z.garantia().value,z.garantia().title],['','Sem linha na Tabela de Preços: garantia não cadastrada. Só leitura.']);
@@ -2443,7 +2455,7 @@ test('M-187: choosing a Certificado with a warranty refreshes Garantia (meses) w
   e.w.fetch=async(url,options={})=>{
     const r=await plain(url,options);if(options.method!=='PUT')return r;
     const body=await r.json();const c=body.certificado;
-    if(c?.garantia_meses!==null&&c?.garantia_meses!==undefined&&body.linha){body.linha.garantia_meses=c.garantia_meses;body.garantia_origem='certificado';linha.garantia_meses=c.garantia_meses;}
+    if(c?.garantia_meses!==null&&c?.garantia_meses!==undefined&&body.linha){body.linha.garantia_meses=c.garantia_meses;body.garantia_origem='certificado';body.garantia_certificado=c.rotulo;linha.garantia_meses=c.garantia_meses;}
     return {ok:r.ok,status:r.status,json:async()=>body};
   };
   assert.equal(e.caixa('garantia').value,'3');

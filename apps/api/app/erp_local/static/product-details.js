@@ -176,7 +176,7 @@ for(const kind of ['input','change'])document.addEventListener(kind,e=>{const in
 // junto (ean_aviso). Quem não é administrador vê travado. Sem name: nunca vai no "Salvar produto";
 // o GTIN do cadastro (o da nota) continua outro campo e aparece na dica quando é diferente.
 // M-187 (30/11/2026): Garantia (meses), só leitura, depois de Validade: a da linha da Tabela de Preços
-// (GET: linha.garantia_meses, linha.nome, garantia_origem); sem resposta do DaVinci, a da cópia do
+// (GET: linha.garantia_meses, linha.nome, garantia_origem, garantia_certificado); sem resposta do DaVinci, a da cópia do
 // ERP (price_table.warranty_months), como Número e Validade.
 const P2_NAO_LEU='Não consegui ler do DaVinci agora. Feche e abra o produto de novo.';
 const productModeloSaving=new Set();
@@ -244,7 +244,10 @@ function productGarantiaState(product){
  const l=d.linha&&typeof d.linha==='object'?d.linha:null,muda='Só leitura; muda em Tabela de Preços › Produtos.';
  if(!l)return {value:'',titulo:'Sem linha na Tabela de Preços: garantia não cadastrada. Só leitura.'};
  const value=p2Meses(l.garantia_meses);
- if(d.garantia_origem==='certificado')return {value,titulo:`Do certificado ${c?.rotulo||c?.tipo||'—'}: vale para todos os produtos dele. ${muda}`};
+ // O certificado que dá a garantia é o DA LINHA (garantia_certificado), que pode não ser o do menu
+ // (c, o da família do código); sem o campo (DaVinci de antes), o do menu.
+ const doCert='garantia_certificado' in d?d.garantia_certificado:(c?.rotulo||c?.tipo);
+ if(d.garantia_origem==='certificado')return {value,titulo:`Do certificado ${doCert||'—'}: vale para todos os produtos dele. ${muda}`};
  return {value,titulo:`Da linha da Tabela de Preços (${l.nome||''}): vale para todas as cores da linha${value==='0'?'; 0 = sem garantia':''}. ${muda}`};
 }
 function productReferenceCells(product){
