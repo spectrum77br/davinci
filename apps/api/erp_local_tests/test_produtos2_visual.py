@@ -171,7 +171,8 @@ def test_arquivos_novos_carregam_antes_do_app():
     html = (STATIC / "index.html").read_text(encoding="utf-8")
     ordem = [
         html.index(f'/assets/{nome}"')
-        for nome in ("product-list.js", "xlsx.js", "product-stock.js", "app.js")
+        # product-title.js (título limpo, 30/11/2026): a regra pura, antes da lista que a usa.
+        for nome in ("product-title.js", "product-list.js", "xlsx.js", "product-stock.js", "app.js")
     ]
     assert ordem == sorted(ordem)
 

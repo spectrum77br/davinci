@@ -10,7 +10,9 @@
   Avulso/Novo/Salvado" entre Categoria de venda e Tag de envio; só administrador inclui; nome
   repetido é recusado; condição em uso não sai nem muda de tipo (409 `condicao_em_uso`, também com
   confirmar=true e também na corrida, pelo RESTRICT) e a lixeira avisa antes (GET /uso bloqueia);
-  RENOMEAR pode e o produto mostra o nome novo; GET /condicoes (o menu) em ordem A–Z.
+  RENOMEAR pode e o produto mostra o nome novo; GET /condicoes (o menu) em ordem A–Z. Desde
+  30/11/2026 esses testes usam condições criadas na tela: Avulso, Novo e Salvado não trocam de
+  nome nem saem (tests/test_produto_condicao_trava.py).
 - GET/PUT /api/produto-regras/{sku}: MAIS DE UMA condição por produto; marcar uma não desmarca a
   outra; pelo código sem a tag (dg019.ra = dg019.sp; o kit tem as suas); A–Z; lista inteira troca;
   recusa id que não é Condição; quem só vê lê e não grava; a Margem mín continua aceita e guardada;
@@ -355,43 +357,50 @@ async def test_nova_condicao_sem_repetir_e_so_administrador(client, auth_as, cen
 
 
 async def test_condicao_em_uso_nao_sai_mas_renomeia_e_o_produto_mostra_o_nome_novo(
-    client, auth_as, cena
+    client, auth_as, cena, db: AsyncSession
 ):
+    """Com condições criadas na tela (Vitrine, Mostruário, Outlet): desde 30/11/2026 Avulso, Novo
+    e Salvado não trocam de nome nem saem, com ou sem uso (tests/test_produto_condicao_trava.py)."""
     auth_as(cena.admin)
-    await _put(client, "dg115.ci", condicao_marcar=str(cena.avulso.id))
-    await _put(client, "a001.sp", condicao_ids=[str(cena.avulso.id), str(cena.novo.id)])
-    uso = (await client.get(f"{CADS}/{cena.avulso.id}/uso")).json()
+    vitrine = ProdutoCadastro(tipo_id=cena.tipo_cond.id, nome="Vitrine")
+    mostruario = ProdutoCadastro(tipo_id=cena.tipo_cond.id, nome="Mostruário")
+    outlet = ProdutoCadastro(tipo_id=cena.tipo_cond.id, nome="Outlet")
+    db.add_all([vitrine, mostruario, outlet])
+    await db.commit()
+    await _put(client, "dg115.ci", condicao_marcar=str(vitrine.id))
+    await _put(client, "a001.sp", condicao_ids=[str(vitrine.id), str(mostruario.id)])
+    uso = (await client.get(f"{CADS}/{vitrine.id}/uso")).json()
     assert uso == {
         "regra": "condicao",
         "produtos": 2,
         "bloqueia": True,
-        "mensagem": "2 produtos usam a condição “Avulso”. Desmarque essa condição nesses "
+        "mensagem": "2 produtos usam a condição “Vitrine”. Desmarque essa condição nesses "
         "produtos antes: nenhum produto pode perder a condição.",
     }
-    um = (await client.get(f"{CADS}/{cena.novo.id}/uso")).json()
+    um = (await client.get(f"{CADS}/{mostruario.id}/uso")).json()
     assert (um["produtos"], um["bloqueia"]) == (1, True)
-    assert um["mensagem"].startswith("1 produto usa a condição “Novo”.")
-    for url in (f"{CADS}/{cena.avulso.id}", f"{CADS}/{cena.avulso.id}?confirmar=true"):
+    assert um["mensagem"].startswith("1 produto usa a condição “Mostruário”.")
+    for url in (f"{CADS}/{vitrine.id}", f"{CADS}/{vitrine.id}?confirmar=true"):
         r = await client.delete(url)
         assert r.status_code == 409, url
         assert r.json()["detail"]["code"] == "condicao_em_uso"
         assert r.json()["detail"]["produtos"] == 2
     # Mudar de tipo (virar Cor) tiraria a condição dos produtos: recusado.
     r = await client.patch(
-        f"{CADS}/{cena.avulso.id}", json={"tipo_id": str(cena.tipo_cor.id), "confirmar": True}
+        f"{CADS}/{vitrine.id}", json={"tipo_id": str(cena.tipo_cor.id), "confirmar": True}
     )
     assert r.status_code == 409 and r.json()["detail"]["code"] == "condicao_em_uso"
     # Renomear pode (o produto guarda o id): o cadastro do produto mostra o nome novo, em A–Z.
-    r = await client.patch(f"{CADS}/{cena.avulso.id}", json={"nome": "Unitário"})
+    r = await client.patch(f"{CADS}/{vitrine.id}", json={"nome": "Unitário"})
     assert r.status_code == 200, r.text
-    assert _cond(await client.get(f"{REGRAS}/a001.ci"))[1] == ["Novo", "Unitário"]
+    assert _cond(await client.get(f"{REGRAS}/a001.ci"))[1] == ["Mostruário", "Unitário"]
     # Condição sem uso sai.
-    assert (await client.get(f"{CADS}/{cena.salvado.id}/uso")).json()["bloqueia"] is False
-    assert (await client.delete(f"{CADS}/{cena.salvado.id}")).status_code == 204
+    assert (await client.get(f"{CADS}/{outlet.id}/uso")).json()["bloqueia"] is False
+    assert (await client.delete(f"{CADS}/{outlet.id}")).status_code == 204
     # Desmarcada nos dois, ela também sai.
-    await _put(client, "dg115.ci", condicao_desmarcar=str(cena.avulso.id))
-    await _put(client, "a001.ci", condicao_ids=[str(cena.novo.id)])
-    assert (await client.delete(f"{CADS}/{cena.avulso.id}")).status_code == 204
+    await _put(client, "dg115.ci", condicao_desmarcar=str(vitrine.id))
+    await _put(client, "a001.ci", condicao_ids=[str(mostruario.id)])
+    assert (await client.delete(f"{CADS}/{vitrine.id}")).status_code == 204
 
 
 async def test_condicao_marcada_na_corrida_da_lixeira_nao_sai(
@@ -399,9 +408,13 @@ async def test_condicao_marcada_na_corrida_da_lixeira_nao_sai(
 ):
     """O RESTRICT da 0522: se a contagem da lixeira não viu a marca (corrida entre a lixeira e o
     cadastro do produto), o banco recusa e a rota responde 409 — nenhum produto perde a
-    condição."""
+    condição. Com uma condição criada na tela: desde 30/11/2026 Avulso, Novo e Salvado nem chegam
+    à contagem (409 `condicao_nome_fixo`, tests/test_produto_condicao_trava.py)."""
     auth_as(cena.admin)
-    await _put(client, "dg115.ci", condicao_marcar=str(cena.novo.id))
+    vitrine = ProdutoCadastro(tipo_id=cena.tipo_cond.id, nome="Vitrine")
+    db.add(vitrine)
+    await db.commit()
+    await _put(client, "dg115.ci", condicao_marcar=str(vitrine.id))
 
     async def nao_viu(session, condicao_id):
         nao_viu.chamadas += 1
@@ -409,12 +422,12 @@ async def test_condicao_marcada_na_corrida_da_lixeira_nao_sai(
 
     nao_viu.chamadas = 0
     monkeypatch.setattr(rotas_cadastros, "produtos_com_condicao", nao_viu)
-    r = await client.delete(f"{CADS}/{cena.novo.id}")
+    r = await client.delete(f"{CADS}/{vitrine.id}")
     assert r.status_code == 409, r.text
     assert r.json()["detail"]["code"] == "condicao_em_uso"
-    assert "condição “Novo”" in r.json()["detail"]["mensagem"]
-    assert await db.get(ProdutoCadastro, cena.novo.id, populate_existing=True) is not None
-    assert await _marcadas(db) == [("dg115", "Novo")]
+    assert "condição “Vitrine”" in r.json()["detail"]["mensagem"]
+    assert await db.get(ProdutoCadastro, vitrine.id, populate_existing=True) is not None
+    assert await _marcadas(db) == [("dg115", "Vitrine")]
 
 
 # ================================================================ a lista do Produtos 2

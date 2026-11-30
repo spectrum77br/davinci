@@ -52,6 +52,41 @@ function productAvailable(p){const rows=(p.balances||[]).filter(b=>b.in_total!==
 // da conferência do servidor no Transferir (mesma numeração, tag diferente).
 function skuTag(sku){const s=String(sku).toLowerCase();return catalogListOf('tags_envio').map(t=>String(t).toLowerCase()).filter(t=>t&&s.endsWith(t)).sort((a,b)=>b.length-a.length)[0]||'';}
 function skuBase(sku){const s=String(sku).toLowerCase(),t=skuTag(s);return t?s.slice(0,-t.length):s;}
+// Tag de envio que a LISTA mostra (30/11/2026): os avulsos e salvados (códigos z criados pela
+// Devolução: z2823, z2817.mala, zABS-01…) não têm tag no código e apareciam com "—". Agora:
+//  1) o código termina numa tag da lista → a tag de verdade, como sempre (z2819.sa continua ".sa");
+//  2) senão, a Condição do produto (a do DaVinci, condicao_nomes) tem Salvado → "salvado" (vale para
+//     o "Avulso, Salvado": avulso salvado vai para salvado);
+//  3) senão, tem Avulso → "avulso";
+//  4) senão "—", como antes.
+// O nome da condição é comparado sem acento e sem diferenciar maiúsculas (tituloNorm, product-title.js).
+// "avulso" e "salvado" vão SEM ponto, para não parecer tag de código, e NÃO entram na lista oficial de
+// tags. Nada é gravado e o código não muda: é só o que a coluna Tag de envio, o filtro dela no Layout, o
+// filtro Tags da barra e o Excel escrevem. O "Alterar em massa › Tag", a caixa Tag de envio do cadastro
+// e o Transferir continuam só com as tags reais (catalogListOf / p2TagOf / skuTag). Sem resposta do
+// DaVinci não há condição: fica a tag real ou "—", e a lista se acerta quando a resposta chega.
+// P2_TAG_CONDICOES na ordem em que valem (Salvado ganha do Avulso).
+const P2_TAG_CONDICOES=['salvado','avulso'];
+function p2TagCondicao(condicoesNomes){
+ const nomes=new Set((Array.isArray(condicoesNomes)?condicoesNomes:[]).map(tituloNorm));
+ return P2_TAG_CONDICOES.find(c=>nomes.has(c))||'';
+}
+// Função pura quando recebe `tags`; sem ela, usa a lista Tag de envio de Cadastros › Produtos.
+function p2TagShown(sku,condicoesNomes,tags=catalogListOf('tags_envio')){return p2TagOf(sku,tags)||p2TagCondicao(condicoesNomes)||'—';}
+// As opções a mais do filtro Tags (e da coluna Tag do menu Excel): "avulso" e "salvado", em A–Z, só
+// quando há produto na lista (sem os excluídos) que cai nelas. Guardadas até mudar a lista de
+// produtos, a resposta do DaVinci ou a lista de tags.
+let catalogTagExtra=[],catalogTagExtraFrom=[];
+function catalogTagExtras(){
+ const from=[state?.products,p2Rules.produtos,catalogLists];
+ if(from.some((v,i)=>v!==catalogTagExtraFrom[i])){
+  catalogTagExtraFrom=from;
+  const seen=new Set();
+  for(const p of state?.products||[])if(productStatusOf(p)!=='deleted')for(const k of productFilterKeys(p,'tag'))seen.add(k);
+  catalogTagExtra=[...P2_TAG_CONDICOES].sort().filter(c=>seen.has(c));
+ }
+ return catalogTagExtra;
+}
 // M-139 (28/11/2026): as palavras do Estoque viraram Negativo / Positivo / Zerado (antes "Menor que
 // zero", "Maior que zero", "Igual a zero") nos três lugares que usam esta lista: o botão Estoque da
 // barra, o "Filtrar" da linha Estoque do Layout e a coluna Estoque do menu Excel. A ordem e as chaves
@@ -59,16 +94,17 @@ function skuBase(sku){const s=String(sku).toLowerCase(),t=skuTag(s);return t?s.s
 function catalogFilterOptions(key){
  if(key==='stock')return [['N','Negativo'],['P','Positivo'],['Z','Zerado']];
  if(key==='situation')return [['active','Ativo'],['inactive','Inativo']];
- if(key==='tag')return [...catalogListOf('tags_envio').map(t=>[t,t]),[CATALOG_NONE,'Sem tag']];
+ if(key==='tag'){const tags=catalogListOf('tags_envio');return [...tags.map(t=>[t,t]),...catalogTagExtras().filter(c=>!tags.includes(c)).map(c=>[c,c]),[CATALOG_NONE,'Sem tag']];}
  return [...catalogListOf('categorias').map(c=>[c,c]),[CATALOG_NONE,'Sem categoria']];
 }
 // Em que fatia de cada filtro o produto cai. Estoque: o número da coluna Estoque; sem número (—,
-// como serviço) conta como zero. Tag: o fim do SKU (dg105.sp e dg105.sp+a001.sp têm .sp). Categoria:
+// como serviço) conta como zero. Tag: o fim do SKU (dg105.sp e dg105.sp+a001.sp têm .sp); sem tag no
+// código, "salvado" ou "avulso" pela Condição do produto (p2TagCondicao), senão Sem tag. Categoria:
 // a que o produto já tem na base do ERP, pelo nome; nome fora da lista = Sem categoria.
 function productFilterKeys(p,key,categoryNames){
  if(key==='stock'){const stock=productAvailable(p);return [stock<0?'N':stock>0?'P':'Z'];}
  if(key==='situation')return [productStatusOf(p)];
- if(key==='tag'){const sku=String(p.sku).toLowerCase(),hits=catalogListOf('tags_envio').filter(t=>t&&sku.endsWith(t.toLowerCase()));return hits.length?hits:[CATALOG_NONE];}
+ if(key==='tag'){const sku=String(p.sku).toLowerCase(),hits=catalogListOf('tags_envio').filter(t=>t&&sku.endsWith(t.toLowerCase()));return hits.length?hits:[p2TagCondicao(p2Rules.produtos[p.sku]?.condicao_nomes)||CATALOG_NONE];}
  const name=String(categoryNames.get(p.category?.id)||'').toLowerCase(),hit=name&&catalogListOf('categorias').find(c=>c.toLowerCase()===name);
  return [hit||CATALOG_NONE];
 }
@@ -144,13 +180,19 @@ function excelProducts(){
  return sortCatalog(excelOnlySelected?live.filter(p=>productSelection.has(p.sku)):live.filter(p=>productPassesSlices(p,excelOff,names)));
 }
 // Colunas do pedido. Estoque = o número da coluna Estoque (serviço e saldo desconhecido: vazio);
-// Tag pela regra do filtro Tags; Categoria = o nome que o produto tem no ERP (vazio se nenhuma).
+// Tag pela regra do filtro Tags (sem tag no código: "salvado" ou "avulso" pela Condição, senão vazio);
+// Categoria = o nome que o produto tem no ERP (vazio se nenhuma).
+// Título limpo (30/11/2026): a Descrição sai limpa (sem a cor e sem AVULSO/SALVADO que os campos já
+// guardam) e entram Cor e Condição (as da lista; vazias sem resposta do DaVinci), logo depois dela, e
+// "Nome no Bling" (o nome inteiro) no fim. Como antes, as colunas do arquivo são sempre as mesmas: não
+// dependem do Layout nem dos filtros da tela — por isso a Descrição do arquivo sai sem a cor mesmo com
+// a coluna Cor desligada na tela (lá a cor fica no nome; aqui a coluna Cor vai sempre).
 function excelDownload(){
  const rows=excelProducts();
  if(!rows.length){message(excelOnlySelected?'Nenhum item marcado na lista.':'Nenhum produto atende a essa escolha.',true);return;}
  const names=catalogCategoryNamesOf(),number=v=>v===null||v===undefined||v===''||!Number.isFinite(Number(v))?null:Number(v);
- const sheet=rows.map(p=>[p.sku,p.name,names.get(p.category?.id)||'',productFilterKeys(p,'tag',names).filter(t=>t!==CATALOG_NONE).join(' '),productStatusOf(p)==='inactive'?'Inativo':'Ativo',number(p.price),p.kind==='service'?null:number(productAvailable(p))]);
- xlsxDownload(`produtos-${localDay()}.xlsx`,xlsxWorkbook('Produtos',['Código','Descrição','Categoria','Tag','Situação','Preço','Estoque'],sheet,{widths:[18,60,16,8,10,12,10],money:[5]}));
+ const sheet=rows.map(p=>{const c=p2CellsOf(p);return [p.sku,c.titulo,c.cor,c.condicao,names.get(p.category?.id)||'',productFilterKeys(p,'tag',names).filter(t=>t!==CATALOG_NONE).join(' '),productStatusOf(p)==='inactive'?'Inativo':'Ativo',number(p.price),p.kind==='service'?null:number(productAvailable(p)),p.name];});
+ xlsxDownload(`produtos-${localDay()}.xlsx`,xlsxWorkbook('Produtos',['Código','Descrição','Cor','Condição','Categoria','Tag','Situação','Preço','Estoque','Nome no Bling'],sheet,{widths:[18,60,14,16,16,8,10,12,10,60],money:[7]}));
  closeProductBarMenu();message(`Planilha com ${plural(rows.length,'produto','produtos')} baixada.`);
 }
 
@@ -268,15 +310,43 @@ function p2CellsOf(p){
   category:productCategoryName(p)||'Sem categoria',
   // M-143: com linha, a da linha; sem linha, a guardada no produto (categoria_venda_origem "produto").
   sale_category:r?(r.categoria_venda?(r.categoria_venda_ativa===false?`${r.categoria_venda} (inativa)`:String(r.categoria_venda)):'—'):'',
-  tag:p2TagOf(p.sku,catalogListOf('tags_envio'))||'—',
+  // 30/11/2026: sem tag no código, "salvado" ou "avulso" pela Condição (p2TagShown); senão "—".
+  tag:p2TagShown(p.sku,condicoes),
   cost_center:r?String(r.centro_custo??r.centro_custo_herdado??'—'):'',
   condicao:condicoes.join(', '),condicoes,
   special:r?String(r.condicao_resumo||'—'):'',specialOn:!!r?.condicao_vigente,specialFloor:r&&has(r.condicao_piso)?p2Pct(r.condicao_piso):null,
   // M-128: as contagens da linha da Tabela de Preços (null = o DaVinci não respondeu: célula vazia).
   midias:r?{fotos:p2Count(r.fotos_count),videos:p2Count(r.videos_count),embalagens:p2Count(r.embalagens_count)}:null,
  };
+ // Título limpo (30/11/2026; product-title.js): a Descrição sem a cor e sem AVULSO/SALVADO quando a Cor
+ // e a Condição do produto já guardam isso; sem resposta do DaVinci (cor e condições vazias), o nome
+ // inteiro. Os selos da Descrição: só Avulso e Salvado (Novo não leva selo), na ordem em que vêm.
+ // `titulo` é o da lista com a coluna Cor à vista e o do Excel (que leva sempre a coluna Cor);
+ // `tituloComCor`, o da lista com a coluna Cor desligada no Layout: só AVULSO/SALVADO saem (p2DescCell).
+ const limpo=tituloLimpo(p.name,c.cor,condicoes);
+ c.titulo=limpo.texto;
+ c.tituloComCor=limpo.tirouCor?tituloLimpo(p.name,'',condicoes).texto:limpo.texto;
+ c.selos=condicoes.filter(n=>Object.hasOwn(TITULO_CONDICOES,tituloNorm(n)));
+ // O que a busca da barra acha além do nome: a Cor e as Condições, como escritas e sem acento.
+ const achar=[c.cor,...condicoes].join(' ').toLowerCase();
+ c.busca=achar?`${achar} ${tituloNorm(achar)}`:'';
  p2CellsCache.set(p,c);return c;
 }
+// Título limpo: a célula Descrição da lista (catalog.js, ownProductsPage). O nome inteiro (o do Bling)
+// continua na dica do nome e, quando a tela mostra outro texto, também na dica da célula; logo depois
+// do nome, o selo de cada condição Avulso / Salvado marcada (a classe do selo de Fotos e Embalagem da
+// M-128, só texto e sem clique), mesmo que o título nunca tenha dito a palavra.
+// A cor só sai do título com a coluna Cor À VISTA: desligada no Layout (a escolha guardada neste
+// navegador, ou o "Limpar"), a cor não apareceria em mais nenhum lugar da linha, então fica no nome,
+// como no Bling. AVULSO/SALVADO saem do mesmo jeito, porque o selo aparece sempre.
+function p2DescCell(p,extra=''){
+ const c=p2CellsOf(p),name=String(p.name??''),titulo=p2ColumnShown('cor')?c.titulo:c.tituloComCor;
+ const selos=c.selos.map(n=>`<span class="p2-list-midia" data-p2-condicao="${esc(n)}">${esc(n)}</span>`).join('');
+ return `<td${titulo!==name?` title="${esc(name)}"`:''}><div class="p2-desc"><button type="button" class="p2-name" data-edit-product="${esc(p.sku)}" title="${esc(name)}">${esc(titulo)}</button>${selos}${extra}</div></td>`;
+}
+// A busca da barra (app.js, catalogMatches) acha também pela Cor e pela Condição: "preto" e "avulso"
+// acham o produto mesmo com o título limpo (e mesmo que o título nunca tenha dito isso).
+const p2SearchExtra=p=>p2CellsOf(p).busca;
 // Custo como o Preço escrevia (vírgula e 2 casas); sem custo, "—" como o Preço sem preço.
 const p2Cost=v=>v===null||v===undefined||v===''||!Number.isFinite(Number(v))?'—':brl(v).replace(/^R\$\s*/,'');
 // Uma célula da lista: texto centralizado como o Código, em uma linha e sem clique (o Estoque
@@ -340,6 +410,8 @@ window.addEventListener('message',e=>{
 // Condição de venda: só quem tem condição vigente com piso ≥ o número ("sem piso" não tem número: não
 // passa). Valem para a lista inteira, com a busca e a barra; não são gravados (zeram ao recarregar)
 // e, como os da barra, continuam no Atualizar e na volta do cadastro.
+// 30/11/2026: na Tag de envio as caixas são o que a célula mostra (p2TagShown): entram "avulso" e
+// "salvado" quando há produto assim, e filtrar por elas vale como por uma tag.
 // M-127 (28/11/2026): Condição, como a Cor, mas com UMA caixa por condição (A–Z; nunca a combinação
 // "Avulso, Salvado"), e o "(em branco)" de quem não tem nenhuma: passa quem tem pelo menos uma das
 // marcadas. O filtro da Margem mínima saiu com a coluna.
