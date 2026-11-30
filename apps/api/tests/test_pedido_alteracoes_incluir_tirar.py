@@ -24,7 +24,7 @@ from decimal import Decimal
 
 import httpx
 import pytest
-from sqlalchemy import func, select, text
+from sqlalchemy import func, select, text, update
 
 from app.config import get_settings
 from app.models import BlingOrder, NfCommand, NfFaturamento, NfNota, Product, UserRole
@@ -1175,7 +1175,11 @@ async def test_incluir_incerto_e_o_clique_seguinte_registra_sem_put(
     pedido.falha_put = None if como == "put_respondeu" else "timeout_aplica"
     chave = str(uuid.uuid4())
     r1 = await _incluir(client, chave=chave)
-    assert r1.status_code == 409 and r1.json()["detail"]["code"] == "incerto"
+    assert r1.status_code == 409 and r1.json()["detail"] == {
+        "code": "incerto",
+        "message": "Não deu para confirmar se o produto foi incluído. Abra o pedido de novo "
+        "antes de tentar outra vez.",
+    }
     assert await _linhas(db) == []
     pedido.falha_put = None
     if como == "aviso_antes":
@@ -1225,20 +1229,35 @@ async def test_incluir_nao_registra_o_que_nao_e_a_linha_do_incluir(client, db, h
     assert await _linhas(db) == []
 
 
-@pytest.mark.parametrize("como", ["mesma_chave", "outra_chave"])
+@pytest.mark.parametrize("como", ["mesma_chave", "outra_chave", "aviso_antes"])
 async def test_tirar_incerto_e_o_clique_seguinte_registra_sem_put(
     client, db, harry, monkeypatch, como
 ):
+    """1º clique: o PUT vale, não responde e os 3 GETs falham → `incerto` ("tirado", não
+    "trocado"). O clique seguinte (a mesma chave, outra chave, ou depois de o aviso do pedido
+    gravar o pedido novo no espelho, que fica com 1 produto e sem o código) vê o Tirar feito e
+    registra SEM PUT, no nome de quem clicou. Antes, com o aviso antes, "não está mais no pedido"
+    para sempre: sem quem e quando, e sem a lixeira (o espelho com 1 produto)."""
     await _espelho_do_pedido(db)
     await _cadastro(db, harry)
     pedido = _ligar(monkeypatch, PedidoQueSomeNaConferencia())
     pedido.falha_put = "timeout_aplica"
     chave = str(uuid.uuid4())
     r1 = await _tirar(client, chave=chave)
-    assert r1.status_code == 409 and r1.json()["detail"]["code"] == "incerto"
+    assert r1.status_code == 409 and r1.json()["detail"] == {
+        "code": "incerto",
+        "message": "Não deu para confirmar se o produto foi tirado. Abra o pedido de novo "
+        "antes de tentar outra vez.",
+    }
     assert [i["codigo"] for i in pedido.order["itens"]] == [AZUL]
     pedido.falha_put = None
-    r2 = await _tirar(client, chave=chave if como == "mesma_chave" else None)
+    if como == "aviso_antes":
+        await _aviso_do_pedido(pedido.order)
+        assert await _resumo_do_espelho(db) == [(0, AZUL, 1, Decimal("546.00"), None)]
+    # O GET: nada nas ALTERAÇÕES (o pendente não é alteração feita) e a lixeira continua.
+    g = (await client.get(f"{URL}/alteracoes")).json()
+    assert (g["alteracoes"], g["pode_tirar"]) == ([], True)
+    r2 = await _tirar(client, chave=None if como == "outra_chave" else chave)
     assert r2.status_code == 201, r2.text
     a = r2.json()["alteracao"]
     assert a["texto"] == (
@@ -1313,3 +1332,235 @@ async def test_tirar_com_desconto_em_percentual_passa_o_valor_e_o_total_fica(
     assert put["desconto"] == {"valor": 1.0, "unidade": "PERCENTUAL"}
     assert put["itens"] == [_item(AZUL, 546.0)]
     assert pedido.order["total"] == 540.54
+
+
+# ─────────────── revisão 2 (30/11): a decisão da Margem de cada linha no Tirar ───────────────
+
+
+async def _decisoes(db) -> list[tuple]:
+    """(código, status, aprovado_por, verificado) de cada linha do espelho, na ordem."""
+    return [
+        tuple(r)
+        for r in (
+            await db.execute(
+                select(
+                    BlingOrder.item_codigo,
+                    BlingOrder.status,
+                    BlingOrder.aprovado_por,
+                    BlingOrder.verificado,
+                )
+                .where(BlingOrder.numero == NUMERO)
+                .order_by(BlingOrder.item_index)
+            )
+        ).all()
+    ]
+
+
+async def test_tirar_a_primeira_linha_nao_passa_o_pino_dela_para_a_que_ficou(
+    client, db, harry, monkeypatch
+):
+    """O espelho grava por POSIÇÃO: a rosa sobe para a posição da azul e fica com a SUA decisão
+    (nenhuma), não com o "Aprovado" da azul; e a linha é a mesma (o id fica: o retrato da Margem
+    aponta para ele). Antes, a rosa herdava o "Aprovado" e ganhava o id da azul."""
+    await _cenario(db, monkeypatch, harry)
+    await db.execute(
+        update(BlingOrder).where(BlingOrder.item_codigo == AZUL).values(status="Aprovado")
+    )
+    await db.commit()
+    rosa_id = await db.scalar(select(BlingOrder.id).where(BlingOrder.item_codigo == ROSA))
+
+    r = await _tirar(client, AZUL, ROSA)
+
+    assert r.status_code == 201, r.text
+    assert await _espelho(db) == [
+        (0, ITEM_ID[ROSA], ROSA, 1, Decimal("546.00"), Decimal("546.00"), Decimal("543.00"), None)
+    ]
+    assert await db.scalar(select(BlingOrder.id).where(BlingOrder.item_codigo == ROSA)) == rosa_id
+
+
+@pytest.mark.parametrize(
+    "falha_put", [None, "timeout_aplica", "aviso_antes"], ids=["respondeu", "sem_resposta", "aviso"]
+)
+async def test_incluir_e_tirar_a_primeira_a_linha_incluida_continua_aprovada(
+    client, db, harry, monkeypatch, falha_put
+):
+    """Incluir o fone (o pino "Aprovado" só nele) e tirar a 1ª linha (a azul, o valor para a rosa):
+    o fone sobe de posição e continua "Aprovado" no nome de quem incluiu — sem o pino, a linha de
+    0,01 entra no robô da Margem e o pedido vai para Aguardando Cancelamento. Também quando o aviso
+    do pedido grava o pedido novo por posição ANTES do espelho daqui (o worker não usa os locks)."""
+    pedido = await _cenario(db, monkeypatch, harry)
+    assert (await _incluir(client)).status_code == 201
+    assert await _decisoes(db) == [
+        (AZUL, None, None, False),
+        (ROSA, None, None, False),
+        (FONE, "Aprovado", harry.id, True),
+    ]
+    if falha_put == "aviso_antes":
+        novo = PedidoComAvisoNoMeio()
+        novo.order = copy.deepcopy(pedido.order)
+        pedido = _ligar(monkeypatch, novo)
+    else:
+        pedido.falha_put = falha_put
+
+    r = await _tirar(client, AZUL, ROSA)
+
+    assert r.status_code == 201, r.text
+    if falha_put == "aviso_antes":
+        assert pedido.avisou
+    assert await _decisoes(db) == [(ROSA, None, None, False), (FONE, "Aprovado", harry.id, True)]
+    assert [(e[2], e[4]) for e in await _espelho(db)] == [
+        (ROSA, Decimal("546.00")),
+        (FONE, Decimal("0.01")),
+    ]
+    # O aviso seguinte não muda nada.
+    await _aviso_do_pedido(pedido.order)
+    assert await _decisoes(db) == [(ROSA, None, None, False), (FONE, "Aprovado", harry.id, True)]
+
+
+async def test_com_o_aviso_antes_a_decisao_da_linha_que_saiu_nao_passa_para_a_que_ficou(
+    client, db, harry, monkeypatch
+):
+    """A azul "Aprovado" e a rosa "Reprovado" com observação; o aviso do pedido grava o pedido
+    novo por posição antes do espelho daqui: a rosa volta a ter a SUA decisão."""
+    await _espelho_do_pedido(db)
+    await _cadastro(db, harry)
+    await db.execute(
+        update(BlingOrder).where(BlingOrder.item_codigo == AZUL).values(status="Aprovado")
+    )
+    await db.execute(
+        update(BlingOrder)
+        .where(BlingOrder.item_codigo == ROSA)
+        .values(status="Reprovado", observacao="margem baixa", verificado=True)
+    )
+    await db.commit()
+    pedido = _ligar(monkeypatch, PedidoComAvisoNoMeio())
+    r = await _tirar(client, AZUL, ROSA)
+    assert r.status_code == 201, r.text
+    assert pedido.avisou
+    linha = (await db.execute(select(BlingOrder).where(BlingOrder.numero == NUMERO))).scalar_one()
+    assert (linha.item_codigo, linha.status, linha.observacao, linha.verificado) == (
+        ROSA,
+        "Reprovado",
+        "margem baixa",
+        True,
+    )
+
+
+async def test_a_decisao_tomada_depois_do_aviso_nao_e_desfeita(db):
+    """`_devolver_as_decisoes` só acerta a decisão HERDADA da posição: se alguém decidiu a linha
+    depois de o aviso gravar o pedido novo, a decisão dele fica."""
+    await _espelho_do_pedido(db, ((AZUL, 1, 248.0), (ROSA, 1, 298.0), (FONE, 1, 0.01)))
+    await db.execute(
+        update(BlingOrder).where(BlingOrder.item_codigo == FONE).values(status="Aprovado")
+    )
+    await db.commit()
+    p = await svc.pedido_no_sistema(db, NUMERO)
+    antes = await svc._decisoes_do_espelho(db, p)
+    # O aviso grava [rosa, fone] por posição: a rosa herda a decisão da azul (nenhuma) e o fone a
+    # da rosa (nenhuma); depois, alguém reprova o fone na Margem.
+    order = PedidoFalso(itens=((ROSA, 1, 546.0), (FONE, 1, 0.01))).order
+    order["itens"][1]["id"] = 602  # o id da linha do fone no pedido não muda
+    await _aviso_do_pedido(order)
+    await db.execute(
+        update(BlingOrder).where(BlingOrder.item_codigo == FONE).values(status="Reprovado")
+    )
+    await db.commit()
+    assert await svc._devolver_as_decisoes(db, p, antes) == 0
+    await db.commit()
+    assert [(c, st) for c, st, _a, _v in await _decisoes(db)] == [(ROSA, None), (FONE, "Reprovado")]
+    # Sem a decisão de alguém, a herdada volta à do item.
+    await db.execute(update(BlingOrder).where(BlingOrder.item_codigo == FONE).values(status=None))
+    await db.commit()
+    assert await svc._devolver_as_decisoes(db, p, antes) == 1
+    await db.commit()
+    assert [(c, st) for c, st, _a, _v in await _decisoes(db)] == [(ROSA, None), (FONE, "Aprovado")]
+
+
+async def test_tirar_refaz_o_retrato_da_margem(client, db, harry, monkeypatch, _ambiente):
+    """Como o Incluir: depois do Tirar, o retrato da Margem é refeito (sem a linha do produto
+    tirado e com o valor novo no que ficou). Antes, ficava o retrato velho até o próximo aviso."""
+    await _cenario(db, monkeypatch, harry)
+    r = await _tirar(client)
+    assert r.status_code == 201, r.text
+    assert _ambiente == [{"pedido_bling": NUMERO}]
+
+
+# ─────────────── revisão 2 (30/11): o Tirar `incerto` com o aviso antes do clique seguinte ──────
+
+
+async def test_tirar_incerto_com_o_total_mudado_e_o_aviso_antes_registra_e_segura_a_nota(
+    client, db, harry, monkeypatch
+):
+    """O PUT vale, MAS o total muda (543,00 → 553,00), os GETs falham e o aviso do pedido grava o
+    pedido novo antes do clique seguinte. O clique seguinte registra (quem e quando), com o aviso
+    do total comparado ao pedido de ANTES do PUT (guardado no pendente), e a nota fica segura.
+    Antes: "não está mais no pedido", nada registrado e a nota livre para sair pelo espelho."""
+
+    class TotalMudaESome(PedidoQueSomeNaConferencia):
+        async def update_order(self, bling_id, body):
+            try:
+                return await super().update_order(bling_id, body)
+            finally:
+                self.order["total"] = round(self.order["total"] + 10.0, 2)
+
+    await _espelho_do_pedido(db)
+    await _cadastro(db, harry)
+    pedido = _ligar(monkeypatch, TotalMudaESome())
+    pedido.falha_put = "timeout_aplica"
+    r1 = await _tirar(client)
+    assert r1.status_code == 409 and r1.json()["detail"]["code"] == "incerto"
+    pedido.falha_put = None
+    await _aviso_do_pedido(pedido.order)
+
+    r2 = await _tirar(client)
+
+    assert r2.status_code == 201, r2.text
+    assert r2.json()["aviso"] == (
+        "Produto tirado, mas o total da venda mudou de 543,00 para 553,00. A nota não sai "
+        "sozinha: confira o pedido antes de emitir a nota."
+    )
+    (linha,) = await _linhas(db)
+    assert (linha.tipo, linha.usuario_id, linha.dados["sem_put"]) == (
+        "produto_removido",
+        harry.id,
+        True,
+    )
+    assert linha.dados["primeiro_clique"]["usuario"] == "harry potter"
+    fat = (await db.execute(select(NfFaturamento))).scalar_one()
+    assert fat.status_faturamento == "erro" and "Tirar b017.24" in fat.erro_faturamento
+    assert len(pedido.puts()) == 1
+
+
+async def test_o_pendente_nao_aparece_e_sai_quando_o_tirar_nao_valeu(
+    client, db, harry, monkeypatch
+):
+    """O pendente (guardado antes do PUT) nunca vai às ALTERAÇÕES e sai quando o PUT é recusado
+    ou não aplicou; o `incerto` o deixa. O clique seguinte que acha o pedido com o código (o PUT
+    não valeu) refaz o Tirar com um PUT só e o pendente sai junto com o registro."""
+    pedido = await _cenario(db, monkeypatch, harry)
+    pedido.falha_put = "4xx"
+    assert (await _tirar(client)).json()["detail"]["code"] == "alteracao_recusada"
+    assert await _linhas(db) == []
+    pedido.falha_put = "timeout"
+    assert (await _tirar(client)).json()["detail"]["code"] == "indisponivel"
+    assert await _linhas(db) == []
+
+    lento = PedidoQueSomeNaConferencia()  # o PUT não aplica e os 3 GETs falham
+    lento.order = copy.deepcopy(pedido.order)
+    pedido = _ligar(monkeypatch, lento)
+    pedido.falha_put = "timeout"
+    r = await _tirar(client)
+    assert r.json()["detail"]["code"] == "incerto"
+    (pendente,) = await _linhas(db)
+    assert pendente.tipo == "produto_removido_pendente" and pendente.idem_key is None
+    assert [i["codigo"] for i in pendente.dados["linhas"]] == [AZUL, ROSA]
+    assert (await client.get(f"{URL}/alteracoes")).json()["alteracoes"] == []
+
+    normal = PedidoFalso()
+    normal.order = copy.deepcopy(lento.order)
+    pedido = _ligar(monkeypatch, normal)
+    r = await _tirar(client)
+    assert r.status_code == 201, r.text
+    (linha,) = await _linhas(db)
+    assert linha.tipo == "produto_removido" and "sem_put" not in linha.dados
+    assert len(pedido.puts()) == 1

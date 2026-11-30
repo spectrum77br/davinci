@@ -134,6 +134,10 @@ TIPO_PRODUTO_TROCADO = "produto_trocado"
 # do tipo é só do formato).
 TIPO_PRODUTO_INCLUIDO = "produto_incluido"
 TIPO_PRODUTO_REMOVIDO = "produto_removido"
+# O Tirar guardado ANTES do PUT (o estado do pedido de antes), apagado quando o Tirar é registrado
+# ou não valeu. Fica só quando o PUT ficou `incerto`: o clique seguinte compara com ele. Nunca vai à
+# tela (`pedido_alteracoes.listar` o deixa de fora).
+TIPO_PRODUTO_REMOVIDO_PENDENTE = "produto_removido_pendente"
 
 CHECK_TIPO = "tipo ~ '^[a-z][a-z_]*$'"
 CHECK_NUMERO = "numero ~ '^[0-9]{1,20}$'"
