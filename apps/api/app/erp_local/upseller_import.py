@@ -897,6 +897,7 @@ def validate(read):
             if not isinstance(item, str) or len(item) > 500:
                 raise ValueError
 
+    where = "leitura"
     try:
         if (
             not isinstance(read, dict)
@@ -921,11 +922,13 @@ def validate(read):
             or not 1 <= len(read["accounts"]) <= 12
         ):
             raise ValueError
+        where = "hora da leitura"
         captured = datetime.fromisoformat(read["captured_at"])
         if captured.tzinfo is None or captured > datetime.now(UTC) + timedelta(minutes=5):
             raise ValueError
         for account in read["accounts"]:
             platform = account.get("platform")
+            where = f"loja {platform}:{account.get('integration_id')}"
             if (
                 set(account)
                 != {
@@ -948,6 +951,7 @@ def validate(read):
                 raise ValueError
             seen = set()
             for order in account["orders"]:
+                where = f"pedido {str(order.get('id'))[:40]}"
                 if set(order) != {
                     "id",
                     "upseller_number",
@@ -963,18 +967,26 @@ def validate(read):
                     "items",
                 }:
                     raise ValueError
+                where += ": número"
                 if not NUMBERS[platform].fullmatch(order["id"]) or order["id"] in seen:
                     raise ValueError
                 seen.add(order["id"])
+                where = where.split(":")[0] + ": situação"
                 if order["status"] not in {"UPSELLER_COPY", "CANCELLED"}:
                     raise ValueError
+                where = where.split(":")[0] + ": horas"
                 created = datetime.fromisoformat(order["created_at"])
                 updated = datetime.fromisoformat(order["updated_at"])
                 if created.tzinfo is None or created > updated:
                     raise ValueError
-                strings(order["values"], VALUES)
-                strings(order["shipping"], SHIPPING)
-                strings(order["invoice"], INVOICE)
+                for part, keys in (
+                    ("values", VALUES),
+                    ("shipping", SHIPPING),
+                    ("invoice", INVOICE),
+                ):
+                    where = where.split(":")[0] + f": {part}"
+                    strings(order[part], keys)
+                where = where.split(":")[0] + ": itens"
                 if not isinstance(order["items"], list) or not 0 < len(order["items"]) <= 200:
                     raise ValueError
                 for item in order["items"]:
@@ -987,12 +999,14 @@ def validate(read):
                         "listing",
                     }:
                         raise ValueError
+                    where = where.split(":")[0] + f": item {str(item.get('line_id'))[:8]}"
                     if type(item["quantity"]) is not int or not 0 <= item["quantity"] <= 1000000:
                         raise ValueError
                     strings(item["listing"], LISTING)
     except (ValueError, KeyError, TypeError, AttributeError):
+        # Where it failed (never a value): the server log says what to fix (Shein, 28/11/2026).
         raise ERPError(
-            "native_read_invalid", "Leitura nativa fora da projeção permitida."
+            "native_read_invalid", f"Leitura nativa fora da projeção permitida ({where})."
         ) from None
 
 

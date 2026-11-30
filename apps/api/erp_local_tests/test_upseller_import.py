@@ -560,6 +560,39 @@ def test_a_sheet_over_256_kb_reaches_the_import_and_a_refusal_is_logged(tmp_path
         assert too_big.status_code == 413
 
 
+def test_a_refused_order_says_where_it_failed_and_nothing_else():
+    from datetime import UTC, datetime
+
+    order = upseller_import._order_read(PO, [sale()])
+    order["shipping"]["label"] = 5
+    now = datetime.now(UTC).isoformat()
+    read = {
+        "version": 1,
+        "source": upseller_import.SOURCE,
+        "read_only": "on",
+        "no_token_refresh": True,
+        "external_business_writes": False,
+        "captured_at": now,
+        "limit_per_account": upseller_import.LIMIT,
+        "accounts": [
+            {
+                "integration_id": "205925390",
+                "platform": "temu",
+                "checked_at": now,
+                "date_from": order["created_at"],
+                "date_to": now,
+                "state": "read_ok",
+                "orders": [order],
+                "has_more": False,
+            }
+        ],
+    }
+    with pytest.raises(ERPError) as refused:
+        upseller_import.validate(read)
+    assert refused.value.code == "native_read_invalid"
+    assert refused.value.message.endswith(f"(pedido {PO}: shipping).")
+
+
 def test_stores_no_integration_reads_bring_their_whole_orders_and_the_others_are_left_alone(erp):
     """27/11/2026: Amazon Inova and Jlas, Shopee Eron, VR and Sal MG, ML Eron 2 have no
     integration in DaVinci; their whole orders come from UpSeller. Stores read straight from the
