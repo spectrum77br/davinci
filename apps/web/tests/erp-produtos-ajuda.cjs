@@ -193,11 +193,20 @@ async function principal() {
     const secaoC = (t) => CADASTRO.conteudo.find((s) => s.titulo === t)
     assert.deepEqual(secaoC('Para que serve').itens, [
       'Mostra tudo do produto em uma tela: identificação, certificado, dimensões, venda e arquivos.',
-      'Os campos de fundo cinza são travados nesta tela (Nome, Código, Situação, Custo, as medidas "Real" e os do grupo Certificado).',
+      'Os campos de fundo cinza são travados nesta tela (Nome, Código, Situação, Custo, as medidas "Real", Número, Validade e Garantia).',
     ])
+    // M-186/M-187: o item "EAN, Modelo, Certificado, Número e Validade" virou 5, na ordem da tela.
     assert.deepEqual(secaoC('Como ler os campos').itens.map((i) => i.termo), ['Asterisco (*)', 'Cor',
-      'EAN, Modelo, Certificado, Número e Validade', 'Dimensões', 'Centro de custo e Categoria', 'Categoria de venda',
-      'Tag de envio', 'Condição', 'Condição de venda', 'DUIMP padrão'])
+      'EAN', 'Modelo', 'Certificado', 'Número e Validade', 'Garantia (meses)', 'Dimensões', 'Centro de custo e Categoria',
+      'Categoria de venda', 'Tag de envio', 'Condição', 'Condição de venda', 'DUIMP padrão'])
+    const item = (termo) => secaoC('Como ler os campos').itens.find((i) => i.termo === termo).texto
+    assert.deepEqual(['EAN', 'Modelo', 'Certificado', 'Número e Validade', 'Garantia (meses)'].map(item), [
+      'o administrador digita; grava ao sair do campo. Em branco, vale o da linha da Tabela de Preços.',
+      'o administrador digita; grava ao sair do campo. Com certificado que tem número, é o do certificado e trava.',
+      'escolha no menu uma das certificações de Importação › Certificações.',
+      'só leitura; vêm do certificado.',
+      'só leitura; é a da linha da Tabela de Preços (vale para todas as cores da linha; 0 = sem garantia). Muda em Tabela de Preços › Produtos.',
+    ])
     assert.deepEqual(secaoC('Arquivos').itens.map((i) => i.termo), ['Fotos e Embalagem', 'Fotos medidas e Fotos salvado', '+ Adicionar'])
     for (const i of [...secaoC('Como ler os campos').itens, ...secaoC('Arquivos').itens]) {
       assert.equal(typeof i.texto, 'string', `${i.termo}: termo em negrito + explicação`)
@@ -215,14 +224,15 @@ async function principal() {
     ])
     assert.deepEqual(secaoC('Observação').itens, [
       'Só mude a Categoria de venda se quiser mudar o preço da linha inteira.',
-      'Cor, Centro de custo, Condição, DUIMP padrão e as medidas de Anúncio valem para o mesmo código em qualquer tag (ex.: dg115.ci e dg115.sp).',
+      'Cor, EAN, Centro de custo, Condição, DUIMP padrão e as medidas de Anúncio valem para o mesmo código em qualquer tag (ex.: dg115.ci e dg115.sp).',
       'Fechar volta para a lista com a busca, os filtros e a página em que você estava.',
       'Com a Ajuda aberta, o botão Fechar fica atrás deste painel; clique no "?" para fechar a Ajuda.',
       'Nos kits, a aba Estrutura mostra os componentes.',
       'Esta tela é só para administradores.',
     ])
     const tudoC = JSON.stringify(CADASTRO)
-    for (const trecho of ['É só um aviso: nada é recusado', 'só leitura; vêm da Tabela de Preços e do certificado do produto',
+    assert.ok(!JSON.stringify(CADASTRO).includes('só leitura; vêm da Tabela de Preços e do certificado do produto'), 'o texto antigo saiu')
+    for (const trecho of ['É só um aviso: nada é recusado', 'Em branco, vale o da linha da Tabela de Preços',
       'fica guardada aqui e grava ao sair do campo', 'pede confirmação, porque muda o preço da linha inteira',
       'Fica travada em produto sem linha ou quando o Centro de custo é de outro departamento',
       '(ex.: dg019.ra vira dg019.sp); mostra uma prévia e pede confirmação', 'aceita mais de uma opção marcada (as de Cadastros › Produtos condições)',
