@@ -171,6 +171,7 @@ class LocalERP:
             multi_company,
             native_ingest,
             native_orders,
+            order_items,
             payment_methods,
             pos,
             price_lists,
@@ -239,6 +240,7 @@ class LocalERP:
                 + integration_registry.SCHEMA
                 + native_orders.SCHEMA
                 + stock_allocation.SCHEMA
+                + order_items.SCHEMA
             )
             version = db.execute("SELECT version FROM erp_local_meta").fetchone()
             if version and version[0] != 1:
@@ -633,6 +635,11 @@ class LocalERP:
 
         if kind in stock_allocation.COMMANDS:
             return stock_allocation.apply(self, db, key, p)
+
+        if kind == "order.items":
+            from app.erp_local import order_items
+
+            return order_items.apply(self, db, key, p)
 
         if kind in product_details.COMMANDS:
             return product_details.apply(self, db, key, p)

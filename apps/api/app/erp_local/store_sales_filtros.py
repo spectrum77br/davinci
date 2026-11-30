@@ -27,6 +27,7 @@ from zoneinfo import ZoneInfo
 from app.erp_local import (
     bling_compat,
     bling_mirror,
+    bling_old_orders,
     ml_shipping,
     native_ingest,
     stock_check,
@@ -190,6 +191,7 @@ SIGNATURE_SQL = (
     "SELECT count(*), max(rowid) FROM bling_object_orders",
     "SELECT * FROM bling_mirror_orders",
     "SELECT * FROM bling_mirror_items",
+    bling_old_orders.SIGNATURE_SQL,
 )
 
 _cache, _lock = {}, threading.Lock()
@@ -418,6 +420,9 @@ def _sources(db, before=None):
         if s.get("bling_store_id") and s.get("integration_id")
     }
     mirror_raw = dict(_safe(db, "SELECT store_number,items FROM bling_mirror_items"))
+    # Bling's orders of the last 6 months (read once an hour): reread only when they changed.
+    old_sig = _signature(db, (bling_old_orders.SIGNATURE_SQL,))
+    old = before["old"] if before.get("old_sig") == old_sig else bling_old_orders.all_orders(db)
     tracking_raw = {
         (r["channel"], r["store"], r["number"]): r["data"]
         for r in _safe(db, "SELECT channel,store,number,data FROM store_tracking")
@@ -427,6 +432,8 @@ def _sources(db, before=None):
         "categories": categories,
         "names": store_sales._names(db),
         "bling": store_sales._bling_orders(db),
+        "old": old,
+        "old_sig": old_sig,
         "mirror_raw": mirror_raw,
         "mirror": _parsed(mirror_raw, before.get("mirror_raw", {}), before.get("mirror", {})),
         "teams": teams,
@@ -609,11 +616,17 @@ def _finish(row, src, lines, sale=None):
     return row
 
 
+def _old_link(src, number):
+    """Bling's number and situation of a sale older than the live mirror's 30 days."""
+    order = src["old"].get(number)
+    return {"number": order[0], "situation": order[1]} if order else {}
+
+
 def _direct_row(src, recipients, channel, store, sale, before):
     """One sale read from its account. The row of the previous build is kept when nothing it
     shows changed (a new reading elsewhere rebuilds only what it touches)."""
     key = sale["key"]
-    bling = src["bling"].get(key) or {}
+    bling = src["bling"].get(key) or _old_link(src, key)
     readings = tuple(recipients.get((channel, store, e)) for e in sale["unit"])
     memo = (
         sale["parsed"],
@@ -727,6 +740,66 @@ def _copy_rows(db, src, recipients):
     return rows
 
 
+def _old_rows(db, src, have, before):
+    """The orders of the last 6 months the ERP did not read (`have`: the numbers it has), as
+    Bling has them: a copy, in the account the store code belongs to. A row of the previous build
+    is kept while nothing it shows changed (the hourly reading changes a few)."""
+    before = before or {}
+    accounts = bling_old_orders.accounts(db, src["names"], _reference(db, "stores"))
+    kept, rows = {}, []
+    for number, order in src["old"].items():
+        account = accounts.get(order[3])
+        if account is None or number in have:
+            continue
+        channel, store, name = account
+        live = src["bling"].get(number) or {}
+        memo = (
+            order,
+            account,
+            live.get("number"),
+            live.get("situation"),
+            src["tracking_raw"].get((channel, store, number)),
+            (channel, store, number) in src["labels"],
+            tuple(src["objects"].get(number, ())),
+            src["teams"].get(store) or src["teams"].get(src["by_code"].get(store, "")),
+            src["catalog"],
+        )
+        row = before.get(number)
+        if row is None or row["_memo"] != memo:
+            items = json.loads(order[5])
+            row = {
+                "number": number,
+                "channel": channel,
+                "store_id": store,
+                "store": name,
+                "created_at": bling_old_orders.moment(order[2]),
+                "status": "Cópia do Bling",
+                "total": order[4] or "0.00",
+                "buyer": "",
+                "skus": sorted({i["sku"] for i in items}),
+                "blocked": [bling_old_orders.NOTE],
+                "bling_number": str(live.get("number") or order[0]),
+                "bling_situation": store_sales._situation_id(live.get("situation") or order[1]),
+                "source": "bling_copy",
+                "cep": "",
+                "_ref": ("copy",),
+                "_memo": memo,
+            }
+            lines = [
+                {
+                    "sku": i["sku"],
+                    "seller_sku": i["sku"],
+                    "name": "",
+                    "quantity": _decimal(i["quantity"]),
+                }
+                for i in items
+            ]
+            row = _finish(row, src, lines)
+        kept[number] = row
+        rows.append(row)
+    return rows, kept
+
+
 def _options(rows, situations):
     accounts, platforms, teams, found, cats, tags = {}, {}, set(), set(), set(), set()
     for row in rows:
@@ -792,9 +865,14 @@ def _build(db, previous):
             rows.append(_direct_row(src, recipients, channel, store, sale, before))
     rows = store_sales._one_each(rows)
     rows.extend(_copy_rows(db, src, recipients))
+    old_rows, old_kept = _old_rows(
+        db, src, {r["number"] for r in rows}, (previous or {}).get("old_rows")
+    )
+    rows.extend(old_rows)
     rows.sort(key=lambda s: s["created_at"], reverse=True)
     return {
         "src": src,
+        "old_rows": old_kept,
         "accounts": accounts,
         "recipients": recipients,
         "recipients_sig": recipients_sig,

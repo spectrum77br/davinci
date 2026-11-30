@@ -537,6 +537,12 @@ def main():
             from app.erp_local import bling_mirror
 
             log.info("espelho do Bling %s", bling_mirror.run(erp))
+            # Bling's orders of the last 6 months (the sales the ERP did not read): once an hour.
+            from app.erp_local import bling_old_orders
+
+            old = bling_old_orders.run(erp)
+            if old is not None:
+                log.info("pedidos antigos do Bling %s", old)
             if today != previewed_on:
                 previewed_on = today
                 listing_preview(erp, args.database.parent / f"previa-anuncios-{today}.json")

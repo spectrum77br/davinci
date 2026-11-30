@@ -16,7 +16,7 @@ import re
 import sqlite3
 from collections import defaultdict
 from datetime import UTC, datetime, timedelta
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
@@ -1283,17 +1283,21 @@ def router(erp):
                 return _error(404, "O pedido não foi encontrado.", code="RESOURCE_NOT_FOUND")
             current = _order_detail(erp, db, doc)
             db.commit()
-        sent = {
-            (i.get("codigo"), float(i.get("quantidade", 0)), float(i.get("valor", 0)))
-            for i in body.get("itens", current["itens"])
-        }
-        held = {(i["codigo"], i["quantidade"], i["valor"]) for i in current["itens"]}
-        if sent != held:
-            return _error(
-                422,
-                "Alterar itens exige a edição do pedido no ERP próprio.",
-                field_code="order_items",
-            )
+        # 30/11/2026: DaVinci changes an order's items by this PUT (the swap and the gift of
+        # Atendimento; Alterar, Incluir and the trash of Pedidos 2). The ERP changes its own
+        # order (order_items): the stock it holds follows, or the change is refused whole.
+        changed = _items_change(body, current)
+        if isinstance(changed, JSONResponse):
+            return changed
+        if changed:
+            try:
+                _command(erp, "order.items", {"id": doc["id"], **changed})
+            except ERPError as error:
+                return _error(
+                    error.status if error.status in (404, 409) else 422,
+                    error.message,
+                    field_code=error.code,
+                )
         _command(
             erp,
             "order.notes",
@@ -1459,6 +1463,49 @@ def router(erp):
     return api
 
 
+def _items_change(body, current):
+    """What a PUT asks to change in the order's items and discount, as the order.items command
+    takes it; None when it asks nothing; an error answer when it cannot be read."""
+    if not isinstance(body, dict):
+        return _error(422, "Corpo do pedido não reconhecido.", field_code="order_items")
+    raw = body.get("itens", current["itens"])
+    if not isinstance(raw, list) or not raw:
+        return _error(422, "O pedido não pode ficar sem itens.", field_code="order_items")
+    items = []
+    for item in raw:
+        if not isinstance(item, dict) or not str(item.get("codigo") or "").strip():
+            return _error(422, "Item sem código.", field_code="order_items")
+        try:
+            quantity, price = Decimal(str(item.get("quantidade"))), Decimal(str(item.get("valor")))
+        except (InvalidOperation, ValueError):
+            return _error(422, "Item sem quantidade ou valor.", field_code="order_items")
+        items.append((str(item["codigo"]).strip(), quantity, price))
+    held = [
+        (i["codigo"], Decimal(str(i["quantidade"])), Decimal(str(i["valor"])))
+        for i in current["itens"]
+    ]
+    change = {}
+    discount = body.get("desconto")
+    if isinstance(discount, dict) and discount.get("valor") is not None:
+        try:
+            value = Decimal(str(discount["valor"]))
+        except (InvalidOperation, ValueError):
+            return _error(422, "Desconto não reconhecido.", field_code="order_discount")
+        if str(discount.get("unidade") or "REAL").upper() != "REAL" and value != 0:
+            return _error(
+                422, "Desconto em percentual não é aceito no pedido.", field_code="order_discount"
+            )
+        if value != Decimal(str(current["desconto"]["valor"])):
+            change["discount"] = str(value)
+    if sorted(items) == sorted(held) and not change:
+        return None
+    return {
+        **change,
+        "items": [{"sku": s, "quantity": str(q), "unit_price": str(p)} for s, q, p in items],
+        "reason": "Itens alterados pelo DaVinci",
+    }
+
+
 def notes_command(erp, db, p):
     if not isinstance(p, dict) or set(p) != {"id", "notes", "internal_notes"}:
         raise ERPError("order_fields", "Informe pedido e observações.")
@@ -1482,6 +1529,7 @@ ORDER_EVENTS = {
     "order.ship",
     "order.return",
     "order.notes",
+    "order.items",
     "order.stock",
     "logistics.dispatch",
 }
