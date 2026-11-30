@@ -952,3 +952,45 @@ def test_textos_novos_sem_bling_nem_loja():
     ):
         frase = svc.TEXTOS[code]
         assert "bling" not in frase.lower() and "loja" not in frase.lower()
+
+
+# ─────────────── M-189: desconto do pedido em percentual ───────────────
+
+
+class PedidoComDescontoPercentual(PedidoFalso):
+    """Desconto de 1% do pedido: o total = produtos × 0,99 (+ frete)."""
+
+    def __init__(self, **kw):
+        super().__init__(desconto={"valor": 1.0, "unidade": "PERCENTUAL"}, **kw)
+        self.order["total"] = 540.54
+        self.order["parcelas"][0]["valor"] = 540.54
+
+    async def update_order(self, bling_id, body):
+        saida = await super().update_order(bling_id, body)
+        produtos = Decimal(str(self.order["totalProdutos"]))
+        self.order["total"] = float((produtos * Decimal("0.99")).quantize(Decimal("0.01")))
+        return saida
+
+
+async def test_tirar_com_desconto_em_percentual_passa_o_valor_e_o_total_fica(
+    client, db, harry, monkeypatch
+):
+    """Tirar só passa o valor de uma linha para outra: a soma dos itens não muda, então o
+    desconto em percentual e o total também não. Antes: "Não foi possível alterar agora. Tente de
+    novo." para sempre."""
+    order = PedidoComDescontoPercentual().order
+    body, r = svc.corpo_para_tirar(order, sku=ROSA, sku_recebe=AZUL)
+    assert svc.corpo_so_tira(order, body, r.codigo, r.codigo_recebe)
+    estragado = copy.deepcopy(body)
+    estragado["desconto"] = {"valor": 1.0, "unidade": "REAL"}
+    assert not svc.corpo_so_tira(order, estragado, r.codigo, r.codigo_recebe)
+
+    await _espelho_do_pedido(db)
+    await _cadastro(db, harry)
+    pedido = _ligar(monkeypatch, PedidoComDescontoPercentual())
+    resp = await _tirar(client)
+    assert resp.status_code == 201, resp.text
+    (put,) = pedido.puts()
+    assert put["desconto"] == {"valor": 1.0, "unidade": "PERCENTUAL"}
+    assert put["itens"] == [_item(AZUL, 546.0)]
+    assert pedido.order["total"] == 540.54

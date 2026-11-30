@@ -1153,6 +1153,19 @@ def _desconto_em_reais(pedido: Mapping[str, Any]) -> Decimal | None:
     return valor
 
 
+def _desconto_como_veio(pedido: Mapping[str, Any]) -> tuple[Decimal, str] | None:
+    """O desconto do pedido como veio (valor e unidade, sem converter), para comparar o corpo do
+    PUT com o pedido; None se ilegível. PURA."""
+    d = pedido.get("desconto")
+    if not isinstance(d, Mapping):
+        valor = Decimal(0) if d in (None, "") else _dec(d)
+        return None if valor is None else (valor, "REAL")
+    valor = _dec(d.get("valor") or 0)
+    if valor is None:
+        return None
+    return valor, str(d.get("unidade") or "REAL").strip().upper()
+
+
 def _parcelas(pedido: Mapping[str, Any]) -> list[tuple]:
     return [
         (_dec(p.get("valor")), str(p.get("dataVencimento") or ""))
@@ -1339,7 +1352,10 @@ def corpo_so_tira(
     é o mesmo). PURA."""
     if not _resto_igual(order, body):
         return False
-    if _desconto_em_reais(order) is None or _desconto_em_reais(order) != _desconto_em_reais(body):
+    # O desconto igual ao que veio (o mesmo valor e a mesma unidade): em reais OU em percentual —
+    # tirar não muda a soma dos itens, então o desconto percentual e o total também não mudam.
+    desconto = _desconto_como_veio(order)
+    if desconto is None or desconto != _desconto_como_veio(body):
         return False
     antes, depois = _itens(order), _itens(body)
     saem = [i for i in antes if _chave(str(i.get("codigo") or "")) == _chave(sku)]
