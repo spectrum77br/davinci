@@ -20,6 +20,7 @@ O que estes testes seguram:
 from __future__ import annotations
 
 import uuid
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import httpx
@@ -647,6 +648,27 @@ async def test_nota_em_emissao_nao_muda_a_situacao(client, db, harry, monkeypatc
     r = await _mudar(client, para=15)
     assert r.status_code == 409 and r.json()["detail"]["code"] == "nota_em_emissao"
     assert bling.chamadas == []
+
+
+async def test_nota_parada_em_processando_ha_horas_nao_segura_a_situacao(
+    client, db, harry, monkeypatch, quadro
+):
+    """Linha esquecida em "processando" (5 em produção em 30/11/2026, de pedidos entregues há mais
+    de 40 dias) não é emissão: depois de 30 min parada, a troca passa."""
+    bling = await _cenario(db, monkeypatch, harry)
+    db.add(NfFaturamento(pedido_bling=NUMERO, status_faturamento="processando"))
+    await db.commit()
+    await db.execute(
+        update(NfFaturamento)
+        .where(NfFaturamento.pedido_bling == NUMERO)
+        .values(updated_at=datetime.now(UTC) - timedelta(minutes=31))
+    )
+    await db.commit()
+    g = (await client.get(f"{URL}/situacoes")).json()
+    assert g["pode_mudar"] is True and g["motivo"] is None
+    r = await _mudar(client, para=83962)
+    assert r.status_code == 200, r.text
+    assert [c for c in bling.chamadas if c[0] == "PATCH"] == [("PATCH", 83962)]
 
 
 async def test_sem_destino_no_quadro_a_tela_nao_oferece(client, db, harry, monkeypatch):

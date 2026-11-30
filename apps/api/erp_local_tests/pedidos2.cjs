@@ -37,7 +37,7 @@ async function setup(opts={}){
  e.lists=()=>f.calls.filter(c=>c.path==='/api/erp-local/store-sales/lista');
  e.last=()=>e.lists().at(-1).body;
  e.calls=p=>f.calls.filter(c=>c.path===p);
- e.headers=()=>[...d.querySelectorAll('table.pv-grid thead th')].map(th=>th.textContent.trim());
+ e.headers=()=>[...d.querySelectorAll('table.pv-grid thead th:not(.pv-resto)')].map(th=>th.textContent.trim());
  e.row=n=>[...d.querySelectorAll('tr[data-pv-row]')].find(tr=>tr.dataset.pvRow.endsWith('|'+n));
  e.cell=(n,label)=>{const i=e.headers().indexOf(label);assert.ok(i>=0,'coluna à vista: '+label);return e.row(n).children[i];};
  e.bar=()=>[...d.querySelectorAll('#pv-bar > .catalog-bar-filter > button, #pv-bar > button')].map(b=>b.textContent.trim());
@@ -78,11 +78,19 @@ test('M-176: Pedidos 2 opens on the new bar with Situação (1) and 197 pedidos;
  // Colunas e larguras do pedido, caixinha e Pedido marketplace fixos (30/11/2026: o pedido é o da conta;
  // o Número do sistema virou coluna do Layout, desmarcada).
  assert.deepEqual(e.headers(),['','Pedido marketplace','Data','Cliente','Total (R$)','Situação','Conta']);
- assert.equal(d.querySelector('table.pv-grid').style.width,`${34+214+88+210+96+196+170}px`);
- assert.deepEqual([...d.querySelectorAll('table.pv-grid col')].map(c=>e.css(c).width),['34px','214px','88px','210px','96px','196px','170px']);
+ // 30/11/2026: a soma das colunas é a largura MÍNIMA (abaixo dela a moldura rola); a tabela ocupa a moldura
+ // inteira e a sobra vai toda para a coluna do resto (a última, vazia e sem largura): o cabeçalho e as
+ // linhas vão até a borda da moldura e as larguras pedidas valem em qualquer tela.
+ const tabela=d.querySelector('table.pv-grid');
+ assert.equal(tabela.style.minWidth,`${34+214+88+210+96+196+170}px`);assert.equal(tabela.style.width,'100%');
+ assert.deepEqual([...tabela.querySelectorAll('col')].map(c=>e.css(c).width),['34px','214px','88px','210px','96px','196px','170px','auto']);
+ assert.equal(tabela.querySelector('col:last-child').className,'pv-col-resto');
+ const ultimas=[tabela.querySelector('thead tr'),...tabela.querySelectorAll('tbody tr')].map(tr=>tr.lastElementChild);
+ assert.equal(ultimas.length,6);assert.ok(ultimas.every(c=>c.classList.contains('pv-resto')&&c.textContent===''&&c.getAttribute('aria-hidden')==='true'&&e.css(c).paddingLeft==='0px'));
+ assert.ok([...tabela.querySelectorAll('tr')].every(tr=>tr.children.length===8),'uma célula por coluna');
  assert.equal(e.css(d.querySelector('td.pv-pick')).position,'sticky');assert.equal(e.css(d.querySelector('td.pv-numero')).left,'34px');
  // A linha do exemplo do dono: 311299, Alex Douglas Oliveira Pinto, 3.095,00, Em aberto, [Shopee] vortan, 261130KQCTTCRB.
- assert.deepEqual([...e.row('261130KQCTTCRB').children].slice(1).map(td=>(td.querySelector('.pv-conta-nome')||td).textContent.trim()),['261130KQCTTCRB','29/11/2026','Alex Douglas Oliveira Pinto','3.095,00','Em aberto','vortan']);
+ assert.deepEqual([...e.row('261130KQCTTCRB').children].filter(td=>!td.classList.contains('pv-resto')).slice(1).map(td=>(td.querySelector('.pv-conta-nome')||td).textContent.trim()),['261130KQCTTCRB','29/11/2026','Alex Douglas Oliveira Pinto','3.095,00','Em aberto','vortan']);
  assert.doesNotMatch(d.querySelector('.pv-grid').textContent,/311299/,'o número do sistema não aparece na lista');
  assert.equal(e.cell('261130KQCTTCRB','Pedido marketplace').querySelector('[data-pv-resumo]').title,'261130KQCTTCRB · Pronto para envio — clique para ver o resumo do pedido');
  // 30/11/2026: ao lado do número, o botão que copia (o clique no número abre o resumo); copiar não abre nada.
@@ -112,7 +120,7 @@ test('M-176: Pedidos 2 opens on the new bar with Situação (1) and 197 pedidos;
  assert.deepEqual([...d.querySelectorAll('main [title]')].map(x=>x.title).filter(t=>/\blojas?\b|Bling/i.test(t)),[]);
  // Busca sem nada achado.
  const box=d.querySelector('#pv-bar [name=query]');box.value='nada';d.getElementById('pv-bar').dispatchEvent(new e.w.Event('submit',{bubbles:true,cancelable:true}));await settle();
- assert.equal(d.querySelector('tr.pv-vazio').textContent,'Nenhum pedido com estes filtros.');assert.equal(d.querySelector('.pv-pager span').textContent,'0–0 de 0');
+ assert.equal(d.querySelector('tr.pv-vazio').textContent,'Nenhum pedido com estes filtros.');assert.equal(d.querySelector('tr.pv-vazio td').colSpan,d.querySelectorAll('table.pv-grid col').length,'o aviso de lista vazia cobre a moldura inteira');assert.equal(d.querySelector('.pv-pager span').textContent,'0–0 de 0');
 });
 
 test('M-176: Data is the day of the sale in Brasília, as the server sends it (the Data filter and the Excel use the same) — a sale at 22:30 is not the next day',async()=>{
@@ -187,8 +195,8 @@ test('M-177: Layout has the 16 columns A–Z (the 10 new ones off), shows them i
  assert.deepEqual([...box.querySelectorAll('[data-pv-layout-filter]')].map(b=>b.dataset.pvLayoutFilter).sort(),['centro_custo','chamado','etiqueta','produtos','produtos_categoria','produtos_condicoes','rastreamento','sku','tag_envio']);
  d.querySelector('[data-pv-layout-all]').click();await settle();await settle();
  assert.deepEqual(e.headers(),['','Pedido marketplace','Data','Cliente','Total (R$)','Situação','Conta','Número','Produtos','SKU','Produtos categoria','Produtos condições','Centro de custo','Tag de envio','CEP','Etiqueta','Rastreamento','Chamado']);
- assert.deepEqual([...d.querySelectorAll('table.pv-grid col')].slice(7).map(c=>e.css(c).width),['78px','300px','170px','130px','130px','130px','130px','90px','156px','170px','104px']);
- assert.equal(d.querySelector('table.pv-grid').style.width,`${34+214+88+210+96+196+170+78+300+170+130*4+90+156+170+104}px`);
+ assert.deepEqual([...d.querySelectorAll('table.pv-grid col')].slice(7).map(c=>e.css(c).width),['78px','300px','170px','130px','130px','130px','130px','90px','156px','170px','104px','auto']);
+ assert.equal(d.querySelector('table.pv-grid').style.minWidth,`${34+214+88+210+96+196+170+78+300+170+130*4+90+156+170+104}px`);assert.equal(d.querySelector('table.pv-grid').style.width,'100%');
  assert.equal(e.cell('261130KQCTTCRB','Número').textContent,'311299','marcado no Layout, o número do sistema aparece');
  assert.equal(JSON.parse(e.w.localStorage.getItem('erp.pedidos2.colunas')).chamado,true,'a escolha fica neste navegador');
  // 310854: dois kits, um por linha, "2× " no de quantidade 2; kit numa linha com os de dentro na dica.
