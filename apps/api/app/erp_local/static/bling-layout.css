@@ -786,15 +786,18 @@ body[data-screen=orders][data-orders-view=store][data-painel-lateral] #notice{ma
 .pv-trocar-codigo{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;line-height:14px;color:rgb(107,114,128)}
 .pv-painel .pv-trocar-nota{margin:0;font-size:12px;line-height:16px;color:rgb(107,114,128)}
 .pv-trocar-pe{display:flex;justify-content:flex-end;gap:8px}
-/* 30/11/2026: Incluir produto, a lixeira do produto e Mudar situação (as mesmas caixas do Trocar por). */
-.pv-grupo-topo{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
-.pv-painel .pv-tirar{display:inline-flex;align-items:center;vertical-align:-3px;color:rgb(107,114,128)}
-.pv-painel .pv-tirar:hover{color:rgb(185,28,28);text-decoration:none}
-.pv-painel .pv-tirar .ui-icon{width:13px;height:13px}
-.pv-trocar-linha{display:flex;align-items:center;gap:8px}
-.pv-trocar-linha>.pv-trocar-busca{flex:1;min-width:0}
-.pv-painel .pv-incluir-qtd{display:flex;align-items:center;gap:6px;margin:0;flex:none;font-size:11px;font-weight:600;line-height:14px;color:rgb(15,23,41)}
-.pv-painel .pv-incluir-qtd .pv-trocar-busca{width:44px;padding:0 6px;text-align:right}
+/* M-188/M-189/M-190 (30/11/2026): "Incluir" à direita do título PRODUTOS; a nota cinza de 11px das caixas;
+   o "estoque N"/"sem estoque" (11px, cinza, letra do sistema) após o código; a lixeira cinza de 14px num
+   botão de 24px sem borda, numa coluna de 28px à direita do Valor total. */
+.pv-grupo-cabeca{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 0 6px}
+.pv-painel .pv-grupo-cabeca .pv-grupo-titulo{margin:0}
+.pv-painel .pv-trocar-aviso{margin:0;font-size:11px;line-height:14px;color:rgb(107,114,128)}
+.pv-estoque{font-family:ui-sans-serif,system-ui,sans-serif;font-size:11px;line-height:14px;color:rgb(107,114,128)}
+.pv-tabela .pv-c28{width:28px}
+.pv-painel .pv-tabela td.pv-lixeira-celula{padding:2px 2px 0;text-align:center}
+.pv-painel .pv-lixeira{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;min-height:24px;margin:0;padding:0;border:0;border-radius:4px;background:none;color:rgb(107,114,128);cursor:pointer;box-shadow:none}
+.pv-painel .pv-lixeira:hover{background:rgb(243,244,246);filter:none}
+/* 30/11/2026: Mudar situação, no painel Situações (as mesmas caixas do Trocar por). */
 .pv-painel .pv-mudar{margin-bottom:12px}
 .pv-painel .pv-mudar .pv-trocar-caixa{margin-top:6px}
 .pv-painel select.pv-trocar-busca{appearance:auto;padding:0 4px}
