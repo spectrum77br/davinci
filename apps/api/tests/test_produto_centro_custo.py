@@ -158,6 +158,8 @@ async def test_get_traz_o_departamento_da_linha_e_as_opcoes_ativas(client, auth_
         "categoria_venda": "Regular",
         "categoria_venda_ativa": True,
         "product_type": 3,
+        # M-187 (30/11/2026): a Garantia (meses) da linha (aqui não cadastrada).
+        "garantia_meses": None,
         # Só as ATIVAS do departamento da linha, na ordem das colunas (Apple inativa fica fora).
         "opcoes": [
             {"segment_id": str(cena.cel[n].id), "nome": n, "product_type": i + 1}

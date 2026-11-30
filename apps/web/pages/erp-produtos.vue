@@ -66,6 +66,10 @@ const AJUDA_LISTA = {
 // (product-details.js): EAN, Modelo, Certificado, Número e Validade só leitura (M-71); a Categoria de
 // venda é a da linha, com as opções do departamento dela (M-73). Quando chegarem o Modelo digitável /
 // Certificado por menu e a Categoria de venda pela tabela de contas, estas frases mudam.
+// M-186/M-187 (30/11/2026): o EAN digitável (como o Modelo da M-142, que estava desatualizado aqui) e a
+// Garantia (meses) só leitura depois de Validade: o item "EAN, Modelo, Certificado, Número e Validade"
+// virou 5 itens, na ordem da tela; o parêntese dos campos cinza e a Observação das tags, com os textos
+// exatos do pedido.
 const AJUDA_CADASTRO = {
   titulo: 'Cadastro do produto',
   conteudo: [
@@ -73,7 +77,7 @@ const AJUDA_CADASTRO = {
       titulo: 'Para que serve',
       itens: [
         'Mostra tudo do produto em uma tela: identificação, certificado, dimensões, venda e arquivos.',
-        'Os campos de fundo cinza são travados nesta tela (Nome, Código, Situação, Custo, as medidas "Real" e os do grupo Certificado).',
+        'Os campos de fundo cinza são travados nesta tela (Nome, Código, Situação, Custo, as medidas "Real", Número, Validade e Garantia).',
       ],
     },
     {
@@ -81,7 +85,11 @@ const AJUDA_CADASTRO = {
       itens: [
         { termo: 'Asterisco (*)', texto: 'campo obrigatório. É só um aviso: nada é recusado.' },
         { termo: 'Cor', texto: 'grava na hora, ao escolher no menu.' },
-        { termo: 'EAN, Modelo, Certificado, Número e Validade', texto: 'só leitura; vêm da Tabela de Preços e do certificado do produto.' },
+        { termo: 'EAN', texto: 'o administrador digita; grava ao sair do campo. Em branco, vale o da linha da Tabela de Preços.' },
+        { termo: 'Modelo', texto: 'o administrador digita; grava ao sair do campo. Com certificado que tem número, é o do certificado e trava.' },
+        { termo: 'Certificado', texto: 'escolha no menu uma das certificações de Importação › Certificações.' },
+        { termo: 'Número e Validade', texto: 'só leitura; vêm do certificado.' },
+        { termo: 'Garantia (meses)', texto: 'só leitura; é a da linha da Tabela de Preços (vale para todas as cores da linha; 0 = sem garantia). Muda em Tabela de Preços › Produtos.' },
         { termo: 'Dimensões', texto: '"Real" é a medida do produto; "Anúncio" é a medida para usar nos anúncios: fica guardada aqui e grava ao sair do campo.' },
         { termo: 'Centro de custo e Categoria', texto: 'gravam na hora, ao escolher no menu.' },
         { termo: 'Categoria de venda', texto: 'é a da linha da Tabela de Preços: pede confirmação, porque muda o preço da linha inteira. Fica travada em produto sem linha ou quando o Centro de custo é de outro departamento.' },
@@ -114,7 +122,7 @@ const AJUDA_CADASTRO = {
       titulo: 'Observação',
       itens: [
         'Só mude a Categoria de venda se quiser mudar o preço da linha inteira.',
-        'Cor, Centro de custo, Condição, DUIMP padrão e as medidas de Anúncio valem para o mesmo código em qualquer tag (ex.: dg115.ci e dg115.sp).',
+        'Cor, EAN, Centro de custo, Condição, DUIMP padrão e as medidas de Anúncio valem para o mesmo código em qualquer tag (ex.: dg115.ci e dg115.sp).',
         'Fechar volta para a lista com a busca, os filtros e a página em que você estava.',
         'Com a Ajuda aberta, o botão Fechar fica atrás deste painel; clique no "?" para fechar a Ajuda.',
         'Nos kits, a aba Estrutura mostra os componentes.',

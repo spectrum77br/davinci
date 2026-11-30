@@ -662,6 +662,8 @@ CAMPOS: dict[str, str] = {
     "description": "Descrição",
     "descricao": "Descrição",
     "model": "Modelo",
+    # Também o EAN digitado no cadastro do Produtos 2 (M-186, 30/11/2026, migration 0533:
+    # produto_regras.ean); o da Tabela de Preços (pricing_products.ean) tem o mesmo nome.
     "ean": "EAN",
     "segment_id": "Segmento",
     "discount": "Desconto",

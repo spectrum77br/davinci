@@ -61,6 +61,12 @@ M-143 (28/11/2026, migration 0526): `produto_regras.categoria_venda_id`, a Categ
 guardada NO PRODUTO, só para produto SEM linha na Tabela de Preços (com linha vale a da linha,
 `pricing_products.segment_id`, e esta não é lida). Nada de preço, conta, margem, DUIMP, nota ou
 envio de preços lê esta coluna: só o cadastro e a lista do Produtos 2.
+
+M-186 (30/11/2026, migration 0533): `produto_regras.ean`, o EAN DIGITADO no cadastro do Produtos 2
+(só os algarismos: 8, 12, 13 ou 14, com o dígito verificador GS1 conferido pela rota;
+services/produto_ean). Vazio = nada digitado: o cadastro mostra o da linha da Tabela de Preços
+(`pricing_products.ean`). Fica só no DaVinci: NÃO é o GTIN do ERP (o da nota), nem a coluna EAN da
+Tabela de Preços, nem o dos anúncios; só o cadastro lê.
 """
 
 from datetime import date, datetime
@@ -115,6 +121,11 @@ def check_medida_anuncio(coluna: str) -> str:
 # M-142 (migration 0525): o Modelo digitado (até 120 letras, como cabe numa etiqueta/nota com folga;
 # o modelo das certificações é texto livre e o maior de hoje tem 11).
 MODELO_MAX = 120
+# M-186 (migration 0533): o EAN digitado, só algarismos (8, 12, 13 ou 14; GTIN-8/12/13/14). A rota
+# confere o dígito verificador; o CHECK só garante o formato. FIXO: a migration 0533 escreve o mesmo
+# texto.
+EAN_MAX = 14
+CHECK_EAN = "ean ~ '^([0-9]{8}|[0-9]{12,14})$'"
 # M-142: o código sem certificado (a família: sem tag, sem voltagem, sem "+"), como a coluna SKU de
 # Importação › Certificações guarda (services/certificacao_produto.familia). FIXO: a migration 0525
 # escreve o mesmo texto.
@@ -134,6 +145,7 @@ class ProdutoRegra(Base):
         CheckConstraint(CHECK_MARGEM_MIN, name="margem_min"),
         CheckConstraint(CHECK_DUIMP, name="duimp_padrao"),
         *(CheckConstraint(check_medida_anuncio(c), name=c) for c in MEDIDAS_ANUNCIO),
+        CheckConstraint(CHECK_EAN, name="ean"),
     )
 
     sku_base: Mapped[str] = mapped_column(Text, primary_key=True)
@@ -187,6 +199,10 @@ class ProdutoRegra(Base):
         nullable=True,
         index=True,
     )
+    # M-186 (migration 0533): o EAN digitado no cadastro (só algarismos). Vazio = nada digitado (o
+    # cadastro mostra o da linha da Tabela de Preços). Não vai para nota, Tabela de Preços nem
+    # anúncio.
+    ean: Mapped[str | None] = mapped_column(String(EAN_MAX), nullable=True)
 
 
 class ProdutoSemCertificado(Base):

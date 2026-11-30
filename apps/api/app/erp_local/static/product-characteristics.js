@@ -91,8 +91,8 @@ document.addEventListener('change',e=>{
  if(e.target.name==='status'&&e.target.type==='checkbox'&&e.target.closest('#product-edit-form'))e.target.closest('label').querySelector('[data-status-label]').textContent=e.target.checked?'Ativado':'Inativo';
 });
 // O que grava na hora, fora do "Salvar produto" (M-73/M-74/M-107: Cor, VENDA; M-124: as caixas Anúncio
-// das medidas; M-142: o Modelo), não deixa o cadastro "sujo".
-const productSavesApart='[data-p2-regra],[data-p2-menu-box],[data-p2-menu],[data-p2-medida-anuncio],[data-p2-modelo]';
+// das medidas; M-142: o Modelo; M-186: o EAN), não deixa o cadastro "sujo".
+const productSavesApart='[data-p2-regra],[data-p2-menu-box],[data-p2-menu],[data-p2-medida-anuncio],[data-p2-modelo],[data-p2-ean]';
 document.addEventListener('input',e=>{const form=e.target.closest('#product-edit-form');if(form&&!e.target.closest(productSavesApart))form.dataset.dirty='true';});
 document.addEventListener('change',e=>{const form=e.target.closest('#product-edit-form');if(form&&!e.target.closest(productSavesApart))form.dataset.dirty='true';});
 // Edições só de clique (pôr ou tirar peça da Estrutura, M-111) não disparam input nem change, e também

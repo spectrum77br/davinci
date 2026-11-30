@@ -478,7 +478,9 @@ body[data-product-editor=true] footer{padding-right:14px}
 .product-group-head{display:flex;align-items:flex-end;justify-content:space-between;gap:8px;height:34px;margin:0 0 8px;padding:0 0 4px;border-bottom:.75px solid rgb(229,231,235)}
 .product-group-title{min-width:0;margin:0;padding:0;font-size:11px;line-height:16px;font-weight:700;letter-spacing:.55px;text-transform:uppercase;color:rgb(107,114,128)}
 .product-group-cells{display:grid;gap:16px;grid-template-columns:repeat(var(--p2-colunas,9),minmax(0,1fr))}
-.product-group[data-grupo=certificado]>.product-group-cells{--p2-colunas:5}
+/* M-187 (30/11/2026): + Garantia (meses) depois de Validade: 6 caixas iguais na mesma largura de 5 colunas
+   da grade (o grupo continua com span 5; DIMENSÕES não muda). */
+.product-group[data-grupo=certificado]>.product-group-cells{--p2-colunas:6}
 .product-group[data-grupo=dimensoes]>.product-group-cells{--p2-colunas:4}
 .product-group[data-grupo=venda] [data-campo=duimp_padrao]{grid-column:span 2}
 .product-group[data-grupo=marketing]{margin-top:16px}

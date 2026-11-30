@@ -105,9 +105,11 @@ function p2AskStructureReason(){
 // M-126 (28/11/2026): na linha do título DIMENSÕES, encostado à direita, o quadro "Fotos medidas"
 // (`cabeca`). Os três títulos (CERTIFICADO, DIMENSÕES, VENDA) ficam numa faixa de 34px
 // (.product-group-head), com o texto embaixo e o traço de sempre, para continuarem iguais.
+// M-187 (30/11/2026): Garantia (meses) depois de Validade: o CERTIFICADO com 6 caixas iguais na mesma
+// largura de antes (bling-layout.css, --p2-colunas:6 só nele; DIMENSÕES não muda).
 const productHeadLayout=[
  [{campos:['nome','cor','formato','codigo','situacao']}],
- [{grupo:'certificado',titulo:'CERTIFICADO',campos:['ean','modelo','certificado','numero','validade']},{grupo:'dimensoes',titulo:'DIMENSÕES',campos:['comprimento','largura','altura','peso'],cabeca:'fotos_medidas'}],
+ [{grupo:'certificado',titulo:'CERTIFICADO',campos:['ean','modelo','certificado','numero','validade','garantia']},{grupo:'dimensoes',titulo:'DIMENSÕES',campos:['comprimento','largura','altura','peso'],cabeca:'fotos_medidas'}],
  [{grupo:'venda',titulo:'VENDA',campos:['centro_custo','categoria','categoria_venda','tag_envio','condicao','custo','condicao_especial','duimp_padrao']}],
 ];
 const productCell=(campo,cells)=>`<div class="product-head-cell" data-campo="${campo}">${cells[campo]||''}</div>`;
@@ -165,8 +167,33 @@ for(const kind of ['input','change'])document.addEventListener(kind,e=>{const in
 //  - Número e Validade: sempre só leitura, os da certificação; sem ela, vazios.
 // Certificado, Número e Validade não são obrigatórios. Sem resposta do DaVinci (carregando ou fora), as
 // caixas mostram o que a cópia da Tabela de Preços do ERP tem (price_table), travadas e sem marca.
+// M-186 (30/11/2026): o EAN deixa de ser só leitura e fica no molde do Modelo: digitado pelo
+// administrador (também no modo Consulta: classe p2-regra), guardado no DaVinci (PUT ean, só os
+// algarismos) pelo código sem a tag, e mostra o que vale (GET: ean, ean_efetivo, ean_origem): o
+// digitado, senão o da linha da Tabela de Preços. Grava ao sair da caixa ou com Enter (só quando
+// mudou); Esc volta ao que era; em branco apaga o digitado. A tela confere antes, com as mesmas
+// mensagens do DaVinci (p2EanLimpo). EAN que vale também em outro código grava e o aviso dele vem
+// junto (ean_aviso). Quem não é administrador vê travado. Sem name: nunca vai no "Salvar produto";
+// o GTIN do cadastro (o da nota) continua outro campo e aparece na dica quando é diferente.
+// M-187 (30/11/2026): Garantia (meses), só leitura, depois de Validade: a da linha da Tabela de Preços
+// (GET: linha.garantia_meses, linha.nome, garantia_origem, garantia_certificado); sem resposta do DaVinci, a da cópia do
+// ERP (price_table.warranty_months), como Número e Validade.
 const P2_NAO_LEU='Não consegui ler do DaVinci agora. Feche e abra o produto de novo.';
 const productModeloSaving=new Set();
+const productEanSaving=new Set();
+const P2_EAN_FORMATO='EAN inválido: use só números, com 8, 12, 13 ou 14 dígitos. Nada foi gravado.';
+const P2_EAN_DIGITO='EAN inválido: o último número (dígito verificador) não confere. Nada foi gravado.';
+// A conta do DaVinci (services/produto_ean.limpar): tira espaços e hífens; só algarismos; 8, 12, 13 ou
+// 14 dígitos; dígito verificador GS1 (pesos 3 e 1 a partir da direita); tudo zero recusado. → {ean}
+// (só os algarismos; null = em branco) ou {erro} (a mensagem da tela).
+function p2EanLimpo(text){
+ const raw=String(text??'');if(!raw.trim())return {ean:null};
+ const t=raw.replace(/[\s-]+/g,'');
+ if(!/^[0-9]+$/.test(t)||![8,12,13,14].includes(t.length))return {erro:P2_EAN_FORMATO};
+ if(/^0+$/.test(t))return {erro:P2_EAN_DIGITO};
+ let soma=0;for(let i=t.length-2,peso=3;i>=0;i--,peso=4-peso)soma+=Number(t[i])*peso;
+ return (10-soma%10)%10===Number(t[t.length-1])?{ean:t}:{erro:P2_EAN_DIGITO};
+}
 function productCertInfo(product){
  const kept=productRulesData[product.sku],d=kept?.state==='ok'?kept.data:null;
  const c=d&&d.certificado&&typeof d.certificado==='object'?d.certificado:null;
@@ -188,26 +215,66 @@ function productModeloInput(product){
  const m=productModeloState(product),title=p2Juntar(m.titulo,m.marca&&P2_DICA_MODELO);
  return `<label class="p2-regra"${m.marca&&title?` title="${esc(title)}"`:''}>Modelo *<input data-p2-modelo maxlength="120" autocomplete="off" aria-label="Modelo" value="${esc(m.value)}" placeholder="${esc(m.placeholder)}" title="${esc(title)}" data-p2-titulo="${esc(m.titulo)}" data-p2-dica="${esc(P2_DICA_MODELO)}"${m.disabled?' disabled':''}${m.busy?' aria-busy="true"':''}${p2Marca(m.marca)}></label>`;
 }
+// M-186: o EAN como o Modelo. A dica: a de cada origem (+ o GTIN do cadastro, quando é outro); quem não é
+// administrador, "Só o administrador altera.". Também no rótulo: a caixa travada não recebe o mouse no
+// modo Consulta.
+function productEanState(product){
+ const {d,t}=productCertInfo(product),kept=productRulesData[product.sku],busy=!kept||kept.state==='loading';
+ const gtin=String((product.details||{}).gtin||''),nota=v=>gtin&&gtin!==v?` O GTIN do cadastro, que vai na nota, é ${gtin}.`:'';
+ if(!d){const value=String(t.ean||''),lido=value||gtin?`Lido da Tabela de Preços do DaVinci.${nota(value)}`:'';return {value,titulo:busy?lido:p2Juntar(lido,P2_NAO_LEU),disabled:true,busy,placeholder:busy&&!value?'…':''};}
+ const value=String(d.ean_efetivo??''),edit=!!d.pode_editar,b=d.sku_base;
+ let titulo;
+ if(d.ean_origem==='digitado')titulo=`Digitado para este produto. Vale para o código ${b} em todas as tags. Em branco apaga o digitado (volta o da linha da Tabela de Preços, se ela tiver).`;
+ else if(d.ean_origem==='linha')titulo=`O da linha da Tabela de Preços (nada digitado). Digitado, vale para o código ${b} em todas as tags.`;
+ else titulo=`Nada digitado. Digitado, vale para o código ${b} em todas as tags.`;
+ titulo+=nota(value);
+ if(!edit)titulo+='\nSó o administrador altera.';
+ return {value,titulo,disabled:!edit,busy:productEanSaving.has(product.sku),placeholder:''};
+}
+function productEanInput(product){
+ const e=productEanState(product),title=e.titulo?` title="${esc(e.titulo)}"`:'';
+ return `<label class="p2-regra"${title}>EAN<input data-p2-ean inputmode="numeric" maxlength="20" autocomplete="off" aria-label="EAN" value="${esc(e.value)}" placeholder="${esc(e.placeholder)}"${title}${e.disabled?' disabled':''}${e.busy?' aria-busy="true"':''}></label>`;
+}
+// M-187: Garantia (meses), só leitura: a da linha (inteiro: "12", "3", "0"); vazia sem linha ou sem
+// prazo. A dica diz de onde vem (a linha, o certificado que tem garantia, ou sem linha).
+const p2Meses=v=>v===null||v===undefined||v===''||!Number.isFinite(Number(v))?'':String(Math.trunc(Number(v)));
+function productGarantiaState(product){
+ const {d,c,t}=productCertInfo(product);
+ if(!d)return {value:p2Meses(t.warranty_months),titulo:'Lido da Tabela de Preços do DaVinci'};
+ const l=d.linha&&typeof d.linha==='object'?d.linha:null,muda='Só leitura; muda em Tabela de Preços › Produtos.';
+ if(!l)return {value:'',titulo:'Sem linha na Tabela de Preços: garantia não cadastrada. Só leitura.'};
+ const value=p2Meses(l.garantia_meses);
+ // O certificado que dá a garantia é o DA LINHA (garantia_certificado), que pode não ser o do menu
+ // (c, o da família do código); sem o campo (DaVinci de antes), o do menu.
+ const doCert='garantia_certificado' in d?d.garantia_certificado:(c?.rotulo||c?.tipo);
+ if(d.garantia_origem==='certificado')return {value,titulo:`Do certificado ${doCert||'—'}: vale para todos os produtos dele. ${muda}`};
+ return {value,titulo:`Da linha da Tabela de Preços (${l.nome||''}): vale para todas as cores da linha${value==='0'?'; 0 = sem garantia':''}. ${muda}`};
+}
 function productReferenceCells(product){
- const {d,c,t}=productCertInfo(product),gtin=(product.details||{}).gtin||'',ean=t.ean||'',from='Lido da Tabela de Preços do DaVinci';
+ const {d,c,t}=productCertInfo(product),from='Lido da Tabela de Preços do DaVinci';
  const read=(label,value,title=from)=>`<label>${label}<input value="${esc(value??'')}" disabled title="${esc(title)}"></label>`;
  const daCert=d?(c?.id?`Da certificação ${c.rotulo||c.tipo||''} (Importação › Certificações). Só leitura.`:'Sem certificado: vazio.'):from;
+ const g=productGarantiaState(product);
  return {
-  ean:read('EAN',ean,ean&&gtin&&ean!==gtin?`${from}. O GTIN do cadastro, que vai na nota, é ${gtin}.`:from),
+  ean:productEanInput(product),
   modelo:productModeloInput(product),
   numero:read('Número',d?c?.numero:t.certificate_number,daCert),
   validade:read('Validade',d?c?.validade:t.certificate_valid_until,daCert),
+  garantia:`<label title="${esc(g.titulo)}">Garantia (meses)<input value="${esc(g.value)}" disabled title="${esc(g.titulo)}"></label>`,
  };
 }
-// Põe no Modelo, no Número e na Validade o que o DaVinci tem agora. O Modelo em que a pessoa está
-// digitando (ou que está gravando) não muda, a não ser o que acabou de gravar (`gravou`).
-function refreshProductReferenceCells(gravou=false){
+// Põe no EAN, no Modelo, no Número, na Validade e na Garantia o que o DaVinci tem agora. O EAN ou o
+// Modelo em que a pessoa está digitando (ou que está gravando) não muda, a não ser o que acabou de
+// gravar (`gravou`: 'ean' ou 'modelo').
+const P2_DIGITAVEIS={ean:['[data-p2-ean]',productEanSaving],modelo:['[data-p2-modelo]',productModeloSaving]};
+function refreshProductReferenceCells(gravou=''){
  const form=document.getElementById('product-edit-form'),product=state?.products?.find(p=>p.sku===editingProduct);
  if(!form||!product)return;
  const cells=productReferenceCells(product);
- for(const campo of ['modelo','numero','validade']){
+ for(const campo of ['ean','modelo','numero','validade','garantia']){
   const box=form.querySelector(`[data-campo=${campo}]`);if(!box)continue;
-  if(campo==='modelo'&&!gravou&&(productModeloSaving.has(product.sku)||document.activeElement===box.querySelector('[data-p2-modelo]')))continue;
+  const dig=P2_DIGITAVEIS[campo];
+  if(dig&&campo!==gravou&&(dig[1].has(product.sku)||document.activeElement===box.querySelector(dig[0])))continue;
   box.innerHTML=cells[campo];
  }
 }
@@ -222,13 +289,37 @@ function saveProductModelo(input){
  rulesRequest('PUT',rulesUrl(sku),{modelo:typed||null})
   .then(data=>{productRulesData[sku]={state:'ok',data};productRulesChanged=true;message(typed?`Modelo de ${data.sku_base}: ${data.modelo_efetivo??typed}.`:`Modelo digitado de ${data.sku_base} apagado${data.modelo_efetivo?`: vale o da linha da Tabela de Preços (${data.modelo_efetivo})`:''}.`);})
   .catch(e=>message(e.message,true))
-  .finally(()=>{productModeloSaving.delete(sku);if(editingProduct===sku)refreshProductReferenceCells(true);});
+  .finally(()=>{productModeloSaving.delete(sku);if(editingProduct===sku)refreshProductReferenceCells('modelo');});
 }
 document.addEventListener('change',e=>{const input=e.target.closest?.('[data-p2-modelo]');if(input)saveProductModelo(input);});
 document.addEventListener('keydown',e=>{
  const input=e.target.closest?.('[data-p2-modelo]');if(!input)return;
  if(e.key==='Enter'){e.preventDefault();input.blur();}
  if(e.key==='Escape'){const d=productRulesData[editingProduct]?.data;if(d&&!productModeloSaving.has(editingProduct)){input.value=String(d.modelo_efetivo??'');p2Remarcar(input);}input.blur();}
+});
+// M-186: grava o EAN ao sair da caixa (só quando mudou). A tela confere antes (p2EanLimpo): recusado, a
+// caixa volta ao que era e o motivo aparece em vermelho, sem chamar o DaVinci.
+function saveProductEan(input){
+ const sku=editingProduct,kept=productRulesData[sku];
+ if(kept?.state!=='ok'||!kept.data.pode_editar||productEanSaving.has(sku))return;
+ const d=kept.data,efetivo=String(d.ean_efetivo??''),typed=input.value.trim();
+ if(typed===efetivo){input.value=efetivo;return;}
+ const limpo=p2EanLimpo(typed);
+ if(limpo.erro){input.value=efetivo;message(limpo.erro,true);return;}
+ if(limpo.ean===efetivo){input.value=efetivo;return;}
+ // Em branco sem nada digitado guardado: não há o que apagar (continua o da linha, se houver).
+ if(limpo.ean===null&&(d.ean??null)===null){input.value=efetivo;if(efetivo)message(`EAN de ${d.sku_base}: nada digitado; vale o da linha da Tabela de Preços (${efetivo}).`);return;}
+ productEanSaving.add(sku);input.setAttribute('aria-busy','true');
+ rulesRequest('PUT',rulesUrl(sku),{ean:limpo.ean})
+  .then(data=>{productRulesData[sku]={state:'ok',data};const aviso=typeof data.ean_aviso==='string'&&data.ean_aviso?' '+data.ean_aviso:'';message(limpo.ean?`EAN de ${data.sku_base}: ${data.ean_efetivo??limpo.ean}.${aviso}`:data.ean_efetivo?`EAN digitado de ${data.sku_base} apagado: vale o da linha da Tabela de Preços (${data.ean_efetivo}).`:`EAN digitado de ${data.sku_base} apagado.`);})
+  .catch(e=>message(e.message,true))
+  .finally(()=>{productEanSaving.delete(sku);if(editingProduct===sku)refreshProductReferenceCells('ean');});
+}
+document.addEventListener('change',e=>{const input=e.target.closest?.('[data-p2-ean]');if(input)saveProductEan(input);});
+document.addEventListener('keydown',e=>{
+ const input=e.target.closest?.('[data-p2-ean]');if(!input)return;
+ if(e.key==='Enter'){e.preventDefault();input.blur();}
+ if(e.key==='Escape'){const d=productRulesData[editingProduct]?.data;if(d&&!productEanSaving.has(editingProduct))input.value=String(d.ean_efetivo??'');input.blur();}
 });
 // M-72 (26/11/2026): Comprimento, Largura, Altura e Peso na linha 3. São os campos de sempre, sem
 // campo novo: Comprimento = Profundidade (length_cm), Largura (width_cm), Altura (height_cm) e Peso =
