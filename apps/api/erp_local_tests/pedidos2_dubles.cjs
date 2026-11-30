@@ -84,7 +84,7 @@ function fake(opts={}){
   if(u.pathname==='/api/chamados/por-pedidos')return f.chamadosErro?reply(503,{}):reply(200,{pedidos:plain(CHAMADOS)});
   if(u.pathname==='/api/erp-local/store-sales/lista'){
    const items=body.q==='nada'?[]:f.vendas;
-   return reply(200,{items,total:body.q==='nada'?0:f.total,offset:body.offset,limit:body.limit,situations:{6:'Em aberto',15:'Em andamento',21:'Em digitação'},opcoes:OPCOES});
+   return reply(200,{items,total:body.q==='nada'?0:f.total,offset:body.offset,limit:body.limit,...(f.fora===undefined?{}:{fora_do_filtro:f.fora}),situations:{6:'Em aberto',15:'Em andamento',21:'Em digitação'},opcoes:OPCOES});
   }
   if(u.pathname==='/api/erp-local/store-sales/excel')return f.excelResp?reply(...f.excelResp):reply(200,{}, {'Content-Type':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
   if(u.pathname==='/api/erp-local/store-sales/labels')return f.labelResp?reply(...f.labelResp):reply(200,{},{'X-Labels-Missing':'0'});

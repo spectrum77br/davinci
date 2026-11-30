@@ -1017,15 +1017,44 @@ def passes(row, f):
     return not (f["excluir"] is not None and numbers & f["excluir"])
 
 
+def _is_number(row, q):
+    """True when the text searched is the sale's whole number, at the marketplace or in the system
+    (the first two texts of `_text`, folded like the search)."""
+    text = row["_text"]
+    end = text.find("\x00")
+    return text[:end] == q or text.startswith(q + "\x00", end + 1)
+
+
+def _chosen(rows, f):
+    """What passes the filters, newest first, and the sales found only by their number.
+
+    30/11/2026: a sale searched by its whole number shows whatever the other filters say. The list
+    opens on "Em aberto" and, with six months of older orders in it, an order searched by its
+    number was not found when it was in another situation. Only the whole number counts (the
+    marketplace's or the system's): no two sales share one (40,449 of 40,449 on 30/11/2026) and
+    none is another's (the system's has 6 digits, the shortest marketplace's has 14)."""
+    chosen = [r for r in rows if passes(r, f)]
+    if not f["q"]:
+        return chosen, frozenset()
+    inside = {id(r) for r in chosen}
+    outside = [r for r in rows if id(r) not in inside and _is_number(r, f["q"])]
+    if not outside:
+        return chosen, frozenset()
+    chosen = sorted(chosen + outside, key=lambda s: s["created_at"], reverse=True)
+    return chosen, frozenset(id(r) for r in outside)
+
+
 def public(row):
     return {k: v for k, v in row.items() if not k.startswith("_")}
 
 
-def _page(db, chosen, offset, limit):
+def _page(db, chosen, offset, limit, outside=frozenset()):
     """The page with what stops each sale, worked out only for it (as always)."""
     out, accounts = [], {}
     for row in chosen[offset : offset + limit]:
         sale = public(row)
+        if id(row) in outside:
+            sale["fora_do_filtro"] = True
         if row["_ref"][0] == "unit":
             _, channel, store, key = row["_ref"]
             if (channel, store) not in accounts:
@@ -1053,10 +1082,12 @@ def lista(db, body=None):
     if offset < 0 or not 1 <= limit <= LIMIT_MAX:
         raise _fail("página")
     built = rows(db)
-    chosen = [r for r in built["rows"] if passes(r, f)]
+    chosen, outside = _chosen(built["rows"], f)
     return {
-        "items": _page(db, chosen, offset, limit),
+        "items": _page(db, chosen, offset, limit, outside),
         "total": len(chosen),
+        # Sales shown only because their whole number was searched (the screen says so).
+        "fora_do_filtro": len(outside),
         "offset": offset,
         "limit": limit,
         "situations": built["situations"],
@@ -1067,7 +1098,7 @@ def lista(db, body=None):
 def filtered(db, body=None):
     """Every row that passes the filters (the Excel), newest first, without the page cut."""
     f = filters(body)
-    return [r for r in rows(db)["rows"] if passes(r, f)]
+    return _chosen(rows(db)["rows"], f)[0]
 
 
 def old_listing(db, query="", offset=0, limit=50, situation=None):

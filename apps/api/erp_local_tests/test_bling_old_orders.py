@@ -269,6 +269,42 @@ def test_copies_of_old_orders_pass_the_filters_and_the_search(base):
     assert "2608NAOLIDO" in found({"contas": [{"channel": "shopee", "store_id": VORTAN}]})
 
 
+def test_a_whole_number_searched_shows_whatever_the_filters_say(base):
+    """The list opens on "Em aberto": an old order, delivered long ago, was not found by its
+    number. Only the whole number does it; a part of one still obeys the filters."""
+    stores(base)
+    read(
+        base,
+        [
+            raw("2608NAOLIDO", "290222", day="2026-08-12"),
+            raw("2607KFA", "280333", situation="12", day="2026-07-03", store=LOJA_VELHA),
+        ],
+    )
+
+    def ask(q, **more):
+        reply = lista(base, {"situacoes": [6], "limit": 50, "q": q, **more})
+        found = [(s["number"], s.get("fora_do_filtro", False)) for s in reply["items"]]
+        return found, reply["total"], reply["fora_do_filtro"]
+
+    assert ask("2608NAOLIDO") == ([("2608NAOLIDO", True)], 1, 1), "the marketplace's number"
+    assert ask(" 2608naolido ") == ([("2608NAOLIDO", True)], 1, 1), "as the search folds it"
+    assert ask("290222") == ([("2608NAOLIDO", True)], 1, 1), "the system's number"
+    assert ask("2608NAOLID") == ([], 0, 0) and ask("29022") == ([], 0, 0), "a part obeys"
+    # A sale the filters already let through is not marked, and nothing comes twice.
+    assert ask("261130KQCTTCRB") == ([("261130KQCTTCRB", False)], 1, 0)
+    assert ask("311299") == ([("261130KQCTTCRB", False)], 1, 0)
+    # Whatever the filters: another account, another date, a label state.
+    other = {"contas": [{"channel": "shopee", "store_id": VORTAN}], "data_de": "2026-11-01"}
+    assert ask("2607KFA", etiqueta=["disponivel"], **other) == ([("2607KFA", True)], 1, 1)
+    # Without a search nothing is added; the Excel takes the same sales as the screen.
+    reply = lista(base, {"situacoes": [6], "limit": 50})
+    assert reply["fora_do_filtro"] == 0
+    assert all("fora_do_filtro" not in s for s in reply["items"])
+    with base.connection() as db:
+        chosen = store_sales_filtros.filtered(db, {"situacoes": [6], "q": "290222"})
+    assert [r["number"] for r in chosen] == ["2608NAOLIDO"]
+
+
 def test_the_live_mirror_and_the_hourly_reading_keep_the_copy_current(base):
     stores(base)
     read(base, [raw("2611COPIA", "311000", situation="6", day="2026-11-10")])

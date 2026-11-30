@@ -710,6 +710,20 @@ test('30/11: the summary shows the situation DaVinci has NOW (a robot may have m
  assert.equal(e.f.calls.filter(c=>c.path.startsWith('/api/pedidos-venda/')).length,antes);
 });
 
+test('30/11: an order found only by its whole number, outside the marked filters, is announced above the list (one or many); nothing is said otherwise or with the old server',async()=>{
+ const e=await setup(),d=e.d;
+ const nota=()=>d.querySelector('[data-pv-fora]')?.textContent||'';
+ const reler=async()=>{d.querySelector('[data-pv-refresh]').click();await settle();await settle();};
+ assert.equal(nota(),'','o servidor de antes não manda a contagem');
+ e.f.fora=0;await reler();assert.equal(nota(),'');
+ e.f.fora=1;await reler();assert.equal(nota(),'1 pedido achado pelo número, fora dos filtros marcados.');
+ const p=d.querySelector('[data-pv-fora]');
+ assert.equal(p.parentElement,d.querySelector('.pv-list'));assert.equal(p.nextElementSibling,d.querySelector('.pv-split'),'entre a barra e a lista');
+ assert.equal(e.css(p).color,'rgb(107, 114, 128)');assert.equal(e.css(p).fontSize,'12px');
+ e.f.fora=3;await reler();assert.equal(nota(),'3 pedidos achados pelo número, fora dos filtros marcados.');
+ assert.doesNotMatch(nota(),/\blojas?\b|Bling/i);
+});
+
 test('M-176: the ERP opened alone — in modo consulta the same list (its strip stays); outside it the Pedidos próprios tab stays for the local operation',async()=>{
  let e=await setup({address:'http://127.0.0.1:8765/erp#orders'}),d=e.d;
  assert.ok(!d.body.classList.contains('embedded'));assert.equal(d.body.dataset.ordersView,'store');
