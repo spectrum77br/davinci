@@ -58,7 +58,7 @@ def test_each_sale_shows_store_status_and_what_stops_it(erp):
     first, cancelled, unlinked = result["items"]
     assert first["store"] == "ML Teste"
     assert first["blocked"] == ["Comprador não guardado", "Frete ou cupom ainda não lidos"]
-    assert cancelled["blocked"] == ["Cancelado na loja"]
+    assert cancelled["blocked"] == ["Cancelado na conta"]
     assert "Item sem vínculo com o catálogo" in unlinked["blocked"]
     assert first["buyer"] == ""
 

@@ -29,10 +29,10 @@ def reference(db, channel, store, number):
     """What the store calls this shipment: Mercado Livre the shipment, the others the order."""
     unit = native_ingest._units(db, channel, store).get(number)
     if not unit:
-        raise ERPError("label_sale", f"Venda {number} não foi lida desta loja.", 404)
+        raise ERPError("label_sale", f"Venda {number} não foi lida desta conta.", 404)
     live = [o for o in unit.values() if not native_ingest._is_cancelled(o)]
     if not live:
-        raise ERPError("label_cancelled", f"Venda {number} cancelada na loja.", 409)
+        raise ERPError("label_cancelled", f"Venda {number} cancelada na conta.", 409)
     if channel == "ml":
         shipment = live[0].get("shipping_id")
         if not shipment:
@@ -129,7 +129,7 @@ def tracking(erp, channel, store, number, reader=None):
     data = got.get(ref) or {}
     if "error" in data:
         raise ERPError(
-            "tracking_unavailable", f"A loja não informou o rastreio: {data['error']}", 409
+            "tracking_unavailable", f"A conta não informou o rastreio: {data['error']}", 409
         )
     with erp.connection() as db:
         db.execute(

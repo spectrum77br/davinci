@@ -96,7 +96,7 @@ def test_sheet_and_addresses_are_semicolon_csv(erp):
     with erp.connection() as db:
         sheet = store_sales_docs.sheet_csv(db, [PICK])
         addresses = store_sales_docs.addresses_csv(db, [PICK])
-    assert sheet.startswith("﻿Número;Data;Loja") and "D1;09/11/2026;ML Teste" in sheet
+    assert sheet.startswith("﻿Número;Data;Conta;Situação na conta") and "D1;09/11/2026;ML Teste" in sheet
     assert "10,00" in sheet
     assert "Destinatário Teste;12345678909;Rua Um;10;;Centro;São Paulo;SP;01001000" in addresses
 

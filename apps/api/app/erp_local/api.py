@@ -1242,7 +1242,7 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
 
         stream = io.StringIO()
         writer = csv.writer(stream, delimiter=";")
-        writer.writerow(["Número", "Canal", "Loja", "Criado em", "Total", "Situação"])
+        writer.writerow(["Número", "Canal", "Conta", "Criado em", "Total", "Situação"])
         for order in erp.snapshot()["orders"]:
             d = order["data"]
             values = [
@@ -1689,7 +1689,7 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
         volumes = e(transport.get("volumes")) or "—"
         when = e(data.get("date"))
         head = (
-            f"<p>Pedido nº {e(number)} · loja {e(data.get('external_id'))} · data {when}</p>"
+            f"<p>Pedido nº {e(number)} · nº no marketplace {e(data.get('external_id'))} · data {when}</p>"
             f"<p>Cliente: {e(data.get('customer_name'))}<br>Entrega: {e(address) or '—'}</p>"
         )
         total = money(data.get("total"))
@@ -1762,7 +1762,7 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
             "<p>Relatório interno da base própria. "
             "Não é documento fiscal ou etiqueta de postagem.</p>"
             "<p>Use Imprimir no navegador para imprimir ou salvar este relatório.</p>"
-            "<table><thead><tr><th>Número</th><th>Canal / loja</th><th>Cliente</th>"
+            "<table><thead><tr><th>Número</th><th>Canal / conta</th><th>Cliente</th>"
             "<th>Itens vendidos</th><th>Total (R$)</th></tr></thead><tbody>"
             + "".join(rows)
             + "</tbody></table></html>",

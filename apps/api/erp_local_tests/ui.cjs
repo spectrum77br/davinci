@@ -5180,7 +5180,7 @@ test('inside DaVinci (embed=1) only the screen shows, and #orders/store opens th
   // M-176 (29/11/2026): a lista das contas, sem as abas (Pedidos próprios sai da tela) e com a barra nova.
   assert.equal(orders.document.body.dataset.ordersView,'store');
   assert.ok(orders.document.querySelector('main #pv-bar'));
-  assert.doesNotMatch(orders.document.querySelector('main').textContent,/Lidos das lojas|Pedidos próprios/);
+  assert.doesNotMatch(orders.document.querySelector('main').textContent,/Lidos das contas|Pedidos próprios/);
   const css=fs.readFileSync(path.join(assets,'bling-layout.css'),'utf8');
   assert.match(css,/body\.embedded \.sidebar,body\.embedded \.erp-topbar/);
 });

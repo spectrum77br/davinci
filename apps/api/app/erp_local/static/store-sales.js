@@ -24,10 +24,10 @@ const storeMarks={
   shein:[square('#111','S'),'Shein'],
   aliexpress:[square('#E62E04','Ae',10.5,16.3),'AliExpress'],
 };
-function storeMark(channel){const m=storeMarks[String(channel||'').toLowerCase()];if(!m)return `<span class="store-mark generic" title="${esc(channel||'Loja')}">${icon('cart')}</span>`;return `<span class="store-mark" title="${m[1]}"><svg viewBox="0 0 24 24" role="img" aria-label="${m[1]}">${m[0]}</svg></span>`;}
+function storeMark(channel){const m=storeMarks[String(channel||'').toLowerCase()];if(!m)return `<span class="store-mark generic" title="${esc(channel||'Conta')}">${icon('cart')}</span>`;return `<span class="store-mark" title="${m[1]}"><svg viewBox="0 0 24 24" role="img" aria-label="${m[1]}">${m[0]}</svg></span>`;}
 function firstSales(orders){const seen=new Map();for(const o of orders){const k=o.data.contact?.document||o.data.customer_name||'';if(k)seen.set(k,(seen.get(k)||0)+1);}return o=>{const k=o.data.contact?.document||o.data.customer_name||'';return k&&seen.get(k)===1;};}
-function saleStoreCell(o,isFirst){const flex=o.data.fulfillment_mode==='flex'?'<span class="flex-pin" title="Flex">⚑</span>':'';return `${storeMark(o.data.channel)}<span class="sales-store-name" title="${esc(o.data.store||'')}">${copyText(o.data.external_id||'','número na loja')}</span>${flex}${isFirst(o)?'<span class="first-sale">1ª venda</span>':''}`;}
-function salesTabs(){return `<div class="reference-tabs"><button type="button" class="${salesView==='own'?'active':''}" data-sales-view="own">Pedidos próprios</button><button type="button" class="${salesView==='store'?'active':''}" data-sales-view="store">Lidos das lojas</button></div>`;}
+function saleStoreCell(o,isFirst){const flex=o.data.fulfillment_mode==='flex'?'<span class="flex-pin" title="Flex">⚑</span>':'';return `${storeMark(o.data.channel)}<span class="sales-store-name" title="${esc(o.data.store||'')}">${copyText(o.data.external_id||'','número no marketplace')}</span>${flex}${isFirst(o)?'<span class="first-sale">1ª venda</span>':''}`;}
+function salesTabs(){return `<div class="reference-tabs"><button type="button" class="${salesView==='own'?'active':''}" data-sales-view="own">Pedidos próprios</button><button type="button" class="${salesView==='store'?'active':''}" data-sales-view="store">Lidos das contas</button></div>`;}
 // A lista das contas (barra, Layout, colunas, Excel) mora em pedidos2.js desde a M-176 (29/11/2026);
 // os painéis de 480px (Situações do pedido e Pedido N), em pedidos2-paineis.js.
 const situationTone={6:'open',9:'done',12:'cancel',15:'progress',21:'typing',83953:'done',83955:'cancel',83962:'warn',84680:'warn',83960:'warn',83966:'warn',84686:'cancel'};
@@ -77,7 +77,7 @@ document.addEventListener('click',async e=>{
   }
   if(e.target.closest('#sales-transport-labels')){
     const items=(state.orders||[]).filter(o=>salesSelection.has(o.id)&&o.data.channel&&o.data.external_id).map(o=>({channel:o.data.channel,store:o.data.store,number:o.data.external_id}));
-    if(!items.length){message('Selecione pedidos vindos das lojas.',true);return;}
+    if(!items.length){message('Selecione pedidos vindos das contas.',true);return;}
     const r=await storePost('/api/erp-local/store-sales/labels',{items});
     if(!r.ok){const reply=await r.json();message(reply.message||'Etiquetas indisponíveis.',true);return;}
     const url=URL.createObjectURL(await r.blob()),a=document.createElement('a');a.href=url;a.download='etiquetas.pdf';document.body.append(a);a.click();a.remove();
@@ -92,7 +92,7 @@ document.addEventListener('click',e=>{
 
 function salesMoreMenu(){
   const pick=(id,label,ok=true,why='')=>`<button type="button" class="rail-link" ${ok?`data-paper="${id}"`:`disabled title="${esc(why)}"`}>${label}</button>`;
-  return `<h4>Gerar</h4>${pick('','NFC-es selecionadas',false,'NFC-e fica para a última etapa')}${pick('','Comprovantes selecionados',false,'Modelo de comprovante ainda pendente')}${pick('','Ordens de produção',false,'Produção própria ainda não usada nas lojas')}<h4>Exportar</h4>${pick('sheet','Dados para planilha')}${pick('addresses','Endereços selecionados')}<a class="rail-link" href="/api/erp-local/orders.csv">Pedidos próprios (todos)</a><h4>Imprimir</h4>${pick('labels','Etiquetas selecionadas')}${pick('production','Relatório de produção')}${pick('declarations','Declarações de conteúdo')}<h4>Outras</h4>${pick('','Faturar pedidos selecionados',false,'Emissão própria de NF-e ainda em homologação')}`;
+  return `<h4>Gerar</h4>${pick('','NFC-es selecionadas',false,'NFC-e fica para a última etapa')}${pick('','Comprovantes selecionados',false,'Modelo de comprovante ainda pendente')}${pick('','Ordens de produção',false,'Produção própria ainda não usada nas contas')}<h4>Exportar</h4>${pick('sheet','Dados para planilha')}${pick('addresses','Endereços selecionados')}<a class="rail-link" href="/api/erp-local/orders.csv">Pedidos próprios (todos)</a><h4>Imprimir</h4>${pick('labels','Etiquetas selecionadas')}${pick('production','Relatório de produção')}${pick('declarations','Declarações de conteúdo')}<h4>Outras</h4>${pick('','Faturar pedidos selecionados',false,'Emissão própria de NF-e ainda em homologação')}`;
 }
 function paperPicks(){
   if(salesView==='store')return storeSaleDetail?[{channel:storeSaleDetail.channel,store:storeSaleDetail.store_id,number:storeSaleDetail.number}]:[...storeLabelPicks.values()];
@@ -105,14 +105,14 @@ function storeSaleDetailPage(d){
   const pickJson=esc(JSON.stringify({channel:d.channel,store:d.store_id,number:d.number}));
     const items=rowsHtml(d.items.map(i=>[esc(i.name||i.seller_sku||'Sem descrição')+(i.linked?'':' <span class="badge warn">sem vínculo</span>'),esc(i.sku||i.seller_sku||'—')+(i.lot_from_bling?' <span class="badge" title="Lote que está no Bling">lote do Bling</span>':''),'UN',esc(i.quantity||'—'),money(i.unit_price),money(i.total)]));
   return `<section class="panel sale-detail"><div class="sale-detail-head"><button type="button" class="secondary" id="store-sale-back">Voltar</button><h2>Pedido de venda - ${esc(d.number)}</h2><span class="store-cell">${storeMark(d.channel)}${esc(d.store)}</span></div>
-<h3>Dados do cliente</h3>${grid([f('Cliente',b.name,true),f('CPF/CNPJ',b.document),f('Loja',d.store),f('Situação na loja',d.status)])}
+<h3>Dados do cliente</h3>${grid([f('Cliente',b.name,true),f('CPF/CNPJ',b.document),f('Conta',d.store),f('Situação na conta',d.status)])}
 <div class="reference-tabs"><button class="active">Itens do pedido de venda</button></div>${table(['Descrição','Código','Un','Quantidade','Preço un','Preço total'],items)}
 <h3>Totais</h3>${grid([f('Nº de itens',d.item_count),f('Soma das quantidades',d.quantity_sum),f('Total dos itens',money(d.items_total)),f('Frete',d.freight===null?'—':money(d.freight)),f('Desconto',d.discount===null?'—':money(d.discount)),f('Total da venda',money(d.order_total))])}
 <h3>Detalhes da venda</h3>${grid([fc('Número do pedido',d.number),f('Data da venda',d.created_at?d.created_at.slice(0,10).split('-').reverse().join('/'):''),fc('Número loja virtual',d.orders.join(', '),true),f('Origem canal venda',channelNames[d.channel]||d.channel)])}
 <h3>Transportador</h3>${grid([f('Logística',d.fulfilled_by.split(', ').map(v=>({MERCHANT:'Envio pelo vendedor',SELLER:'Envio pelo vendedor',FULFILLMENT:'Full (estoque na loja)',FULL:'Full (estoque na loja)',FBA:'Full (estoque na loja)',PLATFORM:'Full (estoque na loja)'}[v.toUpperCase()]||v)).join(', ')),f('Serviço',channelNames[d.channel]?'Logística '+channelNames[d.channel]:'')])}<div class="form-footer"><button type="button" class="secondary" data-tracking='${pickJson}'>Rastreio</button><button type="button" data-detail-label='${pickJson}'>Imprimir etiqueta</button></div>
 <h3>Endereço de entrega</h3>${grid([f('Nome',r.name,true),f('CEP',r.postal_code),f('UF',r.state),f('Cidade',r.city),f('Bairro',r.district),f('Endereço',r.street,true),f('Número',r.number),f('Complemento',r.complement),f('Telefone',r.phone)])}
 <h3>Dados adicionais</h3>${grid([f('Comprador guardado em',d.captured_at?when(d.captured_at):''),f('O que falta na leitura',(d.missing||[]).join(', ')||'Nada',true)])}
-<p class="source-line">Somente consulta. Enquanto o Bling cuida desta loja, mudanças no pedido continuam sendo feitas lá.</p></section>`;
+<p class="source-line">Somente consulta. Enquanto o Bling cuida desta conta, mudanças no pedido continuam sendo feitas lá.</p></section>`;
 }
 async function downloadBlob(r,name){const url=URL.createObjectURL(await r.blob()),a=document.createElement('a');a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),5000);}
 document.addEventListener('click',async e=>{
@@ -120,12 +120,12 @@ document.addEventListener('click',async e=>{
   if(open){const p=JSON.parse(open.dataset.storeSale);const r=await fetch(`/api/erp-local/store-sales/detail?channel=${encodeURIComponent(p.channel)}&store=${encodeURIComponent(p.store)}&number=${encodeURIComponent(p.number)}`);const reply=await r.json();if(!r.ok){message(reply.message||'Venda indisponível.',true);return;}storeSaleDetail=reply;render();window.scrollTo(0,0);}
   if(e.target.closest('#store-sale-back')){storeSaleDetail=null;render();}
   const one=e.target.closest('[data-detail-label]');
-  if(one){const r=await storePost('/api/erp-local/store-sales/labels',{items:[JSON.parse(one.dataset.detailLabel)]});if(!r.ok){const reply=await r.json();message(reply.message||'Etiqueta indisponível.',true);return;}if(Number(r.headers.get('X-Labels-Missing')||0)){message('Etiqueta ainda não disponível na loja.',true);return;}await downloadBlob(r,'etiqueta.pdf');}
+  if(one){const r=await storePost('/api/erp-local/store-sales/labels',{items:[JSON.parse(one.dataset.detailLabel)]});if(!r.ok){const reply=await r.json();message(reply.message||'Etiqueta indisponível.',true);return;}if(Number(r.headers.get('X-Labels-Missing')||0)){message('Etiqueta ainda não disponível na conta.',true);return;}await downloadBlob(r,'etiqueta.pdf');}
   const paper=e.target.closest('[data-paper]');
   if(paper){
     const kind=paper.dataset.paper;
     if(kind==='labels'){document.getElementById(salesView==='store'?'store-labels-print':'sales-transport-labels')?.click();return;}
-    const items=paperPicks();if(!items.length){message('Selecione vendas das lojas.',true);return;}
+    const items=paperPicks();if(!items.length){message('Selecione vendas das contas.',true);return;}
     const file=kind==='sheet'||kind==='addresses',w=file?null:window.open('','_blank');
     const r=await storePost('/api/erp-local/store-sales/papers/'+kind,{items});
     if(!r.ok){w?.close();const reply=await r.json().catch(()=>({}));message(reply.message||'Documento indisponível.',true);return;}
@@ -149,12 +149,12 @@ const objectTone={'Não postado':'warn','Postado':'progress','Entregue':'done','
 function objectsPage(){
   if(!storeObjects){loadObjects();return logisticsTabs()+panel('Objetos de postagem','Carregando os objetos…','');}
   const v=storeObjects,visible=v.items.map(o=>o.channel+'|'+o.store_id+'|'+o.number);
-  const select=`<label>Logística da loja<select id="objects-store"><option value="">Todas as lojas</option>${v.stores.map(s=>`<option value="${esc(s.channel+'|'+s.store)}" ${objectsStore===s.channel+'|'+s.store?'selected':''}>${esc((channelNames[s.channel]||s.channel)+' - '+s.name)}</option>`).join('')}</select></label>`;
-  const search=`<form id="objects-search"><div class="forms">${select}<label>Pesquisar<input name="q" value="${esc(objectsQuery)}" placeholder="Número, cliente, loja ou etiqueta"></label><label>Lote de saída<select id="objects-lot"><option value="">Todos os lotes</option>${['ci','ra','sa','pi','sp','cd'].map(l=>`<option value="${l}" ${objectsLot===l?'selected':''}>.${l}${l==='sp'?' (São Bernardo)':l==='cd'?' (Centro de Distribuição)':''}</option>`).join('')}</select></label></div></form>`;
+  const select=`<label>Logística da conta<select id="objects-store"><option value="">Todas as contas</option>${v.stores.map(s=>`<option value="${esc(s.channel+'|'+s.store)}" ${objectsStore===s.channel+'|'+s.store?'selected':''}>${esc((channelNames[s.channel]||s.channel)+' - '+s.name)}</option>`).join('')}</select></label>`;
+  const search=`<form id="objects-search"><div class="forms">${select}<label>Pesquisar<input name="q" value="${esc(objectsQuery)}" placeholder="Número, cliente, conta ou etiqueta"></label><label>Lote de saída<select id="objects-lot"><option value="">Todos os lotes</option>${['ci','ra','sa','pi','sp','cd'].map(l=>`<option value="${l}" ${objectsLot===l?'selected':''}>.${l}${l==='sp'?' (São Bernardo)':l==='cd'?' (Centro de Distribuição)':''}</option>`).join('')}</select></label></div></form>`;
   const all=visible.length&&visible.every(k=>objectPicks.has(k));
-  const rows=rowsHtml(v.items.map(o=>{const key=o.channel+'|'+o.store_id+'|'+o.number,pick=esc(JSON.stringify({channel:o.channel,store:o.store_id,number:o.number}));return [`<input type="checkbox" data-object-pick='${pick}' ${objectPicks.has(key)?'checked':''} aria-label="Selecionar ${esc(o.number)}">`,`${esc(o.number)} <span class="dim">(Venda)</span>`,'—',o.buyer?esc(o.buyer):'<span class="dim">Não guardado</span>',storeMark(o.channel)+esc(o.service)+(o.lots||[]).map(l=>`<span class="lot-pill">.${esc(l)}</span>`).join(''),o.tracking?esc(o.tracking):'<span class="dim">—</span>',`<span class="situation-badge"><span class="situation-dot tone-${objectTone[o.situation]||'other'}"></span>${esc(o.situation)}</span>`,`<span class="object-flags"><span class="${o.label_at?'flag-on':'flag-off'}" title="${o.label_at?'Etiqueta baixada em '+esc(when(o.label_at)):'Etiqueta não impressa'}">${icon('printer')}</span><button type="button" class="${o.tracking_at?'flag-on':'flag-off'}" data-tracking='${pick}' title="${o.tracking_at?'Rastreio lido da loja':'Código de rastreio não lido'}">${icon('truck')}</button></span>`];}));
+  const rows=rowsHtml(v.items.map(o=>{const key=o.channel+'|'+o.store_id+'|'+o.number,pick=esc(JSON.stringify({channel:o.channel,store:o.store_id,number:o.number}));return [`<input type="checkbox" data-object-pick='${pick}' ${objectPicks.has(key)?'checked':''} aria-label="Selecionar ${esc(o.number)}">`,`${esc(o.number)} <span class="dim">(Venda)</span>`,'—',o.buyer?esc(o.buyer):'<span class="dim">Não guardado</span>',storeMark(o.channel)+esc(o.service)+(o.lots||[]).map(l=>`<span class="lot-pill">.${esc(l)}</span>`).join(''),o.tracking?esc(o.tracking):'<span class="dim">—</span>',`<span class="situation-badge"><span class="situation-dot tone-${objectTone[o.situation]||'other'}"></span>${esc(o.situation)}</span>`,`<span class="object-flags"><span class="${o.label_at?'flag-on':'flag-off'}" title="${o.label_at?'Etiqueta baixada em '+esc(when(o.label_at)):'Etiqueta não impressa'}">${icon('printer')}</span><button type="button" class="${o.tracking_at?'flag-on':'flag-off'}" data-tracking='${pick}' title="${o.tracking_at?'Rastreio lido da conta':'Código de rastreio não lido'}">${icon('truck')}</button></span>`];}));
   const pager=`<div class="form-footer"><span>${v.total?`${v.offset+1}–${Math.min(v.offset+100,v.total)} de ${v.total}`:'Nenhum objeto'}</span><button type="button" class="secondary" data-objects-page="-100" ${v.offset?'':'disabled'}>Anterior</button><button type="button" class="secondary" data-objects-page="100" ${v.offset+100<v.total?'':'disabled'}>Próxima</button></div>`;
-  return logisticsTabs()+panel('Objetos de postagem','Vendas das lojas na fase de envio e as que já têm etiqueta ou rastreio lidos. Só consulta: nada é enviado às lojas.',`${search}${table([`<input type="checkbox" id="objects-all" ${all?'checked':''} aria-label="Selecionar objetos visíveis">`,'Número','Remessa','Cliente','Serviço','Etiqueta','Situação',''],rows)}${pager}`);
+  return logisticsTabs()+panel('Objetos de postagem','Vendas das contas na fase de envio e as que já têm etiqueta ou rastreio lidos. Só consulta: nada é enviado às contas.',`${search}${table([`<input type="checkbox" id="objects-all" ${all?'checked':''} aria-label="Selecionar objetos visíveis">`,'Número','Remessa','Cliente','Serviço','Etiqueta','Situação',''],rows)}${pager}`);
 }
 let blingObjects=null,blingLogistics='',blingObjectsQuery='',blingObjectsOffset=0,blingFrom='',blingTo='';
 const blingTone={'Entregue':'done','Em andamento':'progress','Postada':'progress','Aguardando retirada':'progress','Agendamento programado':'progress','Disponível para envio':'progress','Etiqueta paga':'progress','Vinculado':'progress','Não postado':'warn','Aguardando disponibilidade':'warn','Não entregue':'cancel','Atrasado':'cancel','Suspenso':'cancel'};
@@ -171,12 +171,12 @@ function blingObjectsPage(){
   const rows=rowsHtml(v.items.map(o=>[`${esc(o.number)} <span class="dim">(Venda)</span>`,esc(o.remessa)||'<span class="dim">—</span>',o.client?esc(o.client):'<span class="dim">—</span>',esc(o.service),o.tracking?esc(o.tracking):'<span class="dim">—</span>',`<span class="situation-badge" title="${esc(o.description)}"><span class="situation-dot tone-${blingTone[o.situation]||'other'}"></span>${esc(o.situation)}</span>`]));
   const pager=`<div class="form-footer"><span>${v.total?`${v.offset+1}–${Math.min(v.offset+100,v.total)} de ${v.total}`:'Nenhum objeto'}</span><button type="button" class="secondary" data-bling-objects-page="-100" ${v.offset?'':'disabled'}>Anterior</button><button type="button" class="secondary" data-bling-objects-page="100" ${v.offset+100<v.total?'':'disabled'}>Próxima</button></div>`;
   const when=c?.taken_at?new Date(c.taken_at).toLocaleString('pt-BR',{dateStyle:'short',timeStyle:'short'}):'';
-  const note=c?`Os mesmos objetos do Bling, lidos dele (só consulta; nada vai às lojas). Última leitura ${esc(when)}${c.orders_missing?`; ainda faltam ${c.orders_missing} pedidos dos últimos 30 dias, lidos aos poucos para não atrasar o DaVinci`:''}. Na troca a tela passa a mostrar os objetos do próprio ERP.`:'A cópia dos objetos do Bling ainda não foi lida.';
+  const note=c?`Os mesmos objetos do Bling, lidos dele (só consulta; nada vai às contas). Última leitura ${esc(when)}${c.orders_missing?`; ainda faltam ${c.orders_missing} pedidos dos últimos 30 dias, lidos aos poucos para não atrasar o DaVinci`:''}. Na troca a tela passa a mostrar os objetos do próprio ERP.`:'A cópia dos objetos do Bling ainda não foi lida.';
   return panel('Objetos de postagem',note,`${search}${table(['Número','Remessa','Cliente','Serviço','Etiqueta','Situação'],rows||empty(6,'Nenhum objeto no período.'))}${pager}`);
 }
 function blingObjectsRail(){
   const own=blingObjects?.own_tracking||{},same=Object.values(own).reduce((n,x)=>n+x.same,0),all=Object.values(own).reduce((n,x)=>n+x.bling,0);
-  return `<div class="rail-actions">${railButton('printer','Imprimir etiquetas','disabled title="Em consulta as etiquetas continuam saindo pelo DaVinci e pelo UpSeller"')}${railButton('file','DANFE Simplificado + Etiqueta de transporte','disabled title="As notas são do UpSeller e dos faturadores"')}${railButton('reload','Atualizar listagem','id="bling-objects-refresh"')}</div><div class="rail-info"><h3>Informações</h3><p>Quantidade de objeto</p><strong>${blingObjects?blingObjects.total:'…'}</strong>${all?`<p>Rastreio lido das lojas igual ao do Bling</p><strong>${same} de ${all}</strong>`:''}</div>`;
+  return `<div class="rail-actions">${railButton('printer','Imprimir etiquetas','disabled title="Em consulta as etiquetas continuam saindo pelo DaVinci e pelo UpSeller"')}${railButton('file','DANFE Simplificado + Etiqueta de transporte','disabled title="As notas são do UpSeller e dos faturadores"')}${railButton('reload','Atualizar listagem','id="bling-objects-refresh"')}</div><div class="rail-info"><h3>Informações</h3><p>Quantidade de objeto</p><strong>${blingObjects?blingObjects.total:'…'}</strong>${all?`<p>Rastreio lido das contas igual ao do Bling</p><strong>${same} de ${all}</strong>`:''}</div>`;
 }
 document.addEventListener('change',e=>{if(e.target.id==='bling-objects-logistics'){blingLogistics=e.target.value;blingObjectsOffset=0;blingObjects=null;render();}});
 document.addEventListener('submit',e=>{if(e.target.getAttribute('id')==='bling-objects-search'){e.preventDefault();const f=new FormData(e.target);blingObjectsQuery=String(f.get('q')||'');blingFrom=String(f.get('from')||'');blingTo=String(f.get('to')||'');blingObjectsOffset=0;blingObjects=null;render();}});
@@ -203,12 +203,12 @@ document.addEventListener('click',async e=>{
     const r=await storePost('/api/erp-local/store-sales/labels',{items:[...objectPicks.values()]});
     if(!r.ok){const reply=await r.json();message(reply.message||'Etiquetas indisponíveis.',true);return;}
     const missing=Number(r.headers.get('X-Labels-Missing')||0);await downloadBlob(r,'etiquetas.pdf');
-    message(missing?`Etiquetas baixadas; ${missing} ainda não disponíveis na loja.`:'Etiquetas baixadas.');storeObjects=null;render();
+    message(missing?`Etiquetas baixadas; ${missing} ainda não disponíveis na conta.`:'Etiquetas baixadas.');storeObjects=null;render();
   }
   if(e.target.closest('#objects-sync')){
     const picks=[...objectPicks.values()].slice(0,50);let ok=0,fail=0;
     for(const p of picks){const r=await storePost('/api/erp-local/store-sales/tracking',p);r.ok?ok++:fail++;}
-    message(`Rastreio lido em ${ok} de ${picks.length} objetos${fail?`; ${fail} sem resposta da loja`:''}${objectPicks.size>50?' (máximo de 50 por vez)':''}.`,fail>0&&!ok);storeObjects=null;render();
+    message(`Rastreio lido em ${ok} de ${picks.length} objetos${fail?`; ${fail} sem resposta da conta`:''}${objectPicks.size>50?' (máximo de 50 por vez)':''}.`,fail>0&&!ok);storeObjects=null;render();
   }
 });
 

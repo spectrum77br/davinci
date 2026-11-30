@@ -461,7 +461,7 @@ test('M-176: the ERP opened alone — in modo consulta the same list (its strip 
  assert.equal(e.css(d.getElementById('action-rail')).display,'none');assert.notEqual(e.css(d.querySelector('.sidebar')).display,'none');
  e=await setup({address:'http://127.0.0.1:8765/#orders',consulta:false});d=e.d;
  d.querySelector('nav [data-page=orders]').click();
- assert.equal(d.body.dataset.ordersView,'own');assert.deepEqual([...d.querySelectorAll('[data-sales-view]')].map(b=>b.textContent),['Pedidos próprios','Lidos das lojas']);
+ assert.equal(d.body.dataset.ordersView,'own');assert.deepEqual([...d.querySelectorAll('[data-sales-view]')].map(b=>b.textContent),['Pedidos próprios','Lidos das contas']);
  assert.equal(e.lists().length,0,'os Pedidos próprios não pedem a lista das contas');
  d.querySelector('[data-sales-view=store]').click();await settle();
  assert.equal(d.body.dataset.ordersView,'store');assert.ok(d.querySelector('#pv-bar'));assert.equal(e.lists().length,1);

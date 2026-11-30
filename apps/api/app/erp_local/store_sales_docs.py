@@ -54,7 +54,7 @@ def picks(items):
 def detail(db, channel, store, number):
     unit = native_ingest._units(db, channel, store).get(str(number))
     if not unit:
-        raise ERPError("store_sale_not_found", "Venda da loja não encontrada.", 404)
+        raise ERPError("store_sale_not_found", "Venda da conta não encontrada.", 404)
     orders = list(unit.values())
     names = store_sales._names(db)
     captured = None
@@ -188,8 +188,8 @@ def sheet_csv(db, items):
         [
             "Número",
             "Data",
-            "Loja",
-            "Situação na loja",
+            "Conta",
+            "Situação na conta",
             "Cliente",
             "CPF/CNPJ",
             "Código",
@@ -226,7 +226,7 @@ def addresses_csv(db, items):
     return _csv(
         [
             "Número",
-            "Loja",
+            "Conta",
             "Destinatário",
             "CPF/CNPJ",
             "Endereço",

@@ -29,7 +29,7 @@ def _guard(channel, fmt, *, download_only=False):
     if not download_only and not writes_open():
         raise ERPError(
             "label_writes_closed",
-            "Gerar etiqueta altera o envio na loja e segue desligado até a homologação da conta.",
+            "Gerar etiqueta altera o envio na conta e segue desligado até ela ser homologada.",
             409,
         )
 
@@ -72,7 +72,7 @@ async def shopee_label(
     tracking = await call("GET", "/api/v2/logistics/get_tracking_number", params=order)
     number = tracking.get("tracking_number")
     if not number:
-        raise ERPError("label_pending", "A loja ainda não gerou o rastreio; tente novamente.", 409)
+        raise ERPError("label_pending", "A conta ainda não gerou o rastreio; tente novamente.", 409)
     item = {**order, "tracking_number": number, "shipping_document_type": "NORMAL_AIR_WAYBILL"}
     await call("POST", "/api/v2/logistics/create_shipping_document", json={"order_list": [item]})
     for _ in range(5):
@@ -84,10 +84,10 @@ async def shopee_label(
         if status == "READY":
             break
         if status == "FAILED":
-            raise ERPError("label_failed", "A loja recusou o documento de envio.", 409)
+            raise ERPError("label_failed", "A conta recusou o documento de envio.", 409)
         await sleep(2)
     else:
-        raise ERPError("label_pending", "Documento ainda em geração na loja; tente novamente.", 409)
+        raise ERPError("label_pending", "Documento ainda em geração na conta; tente novamente.", 409)
     body = await call(
         "POST",
         "/api/v2/logistics/download_shipping_document",
@@ -105,7 +105,7 @@ async def tiktok_label(call, package_id, *, fetch_url):
     )
     url = document.get("doc_url")
     if not url:
-        raise ERPError("label_pending", "A loja ainda não gerou a etiqueta; tente novamente.", 409)
+        raise ERPError("label_pending", "A conta ainda não gerou a etiqueta; tente novamente.", 409)
     return {
         "format": "pdf",
         "content": await fetch_url(url),

@@ -9,8 +9,8 @@ import json
 from app.erp_local import bling_copy_order_probe
 
 REASONS = {
-    "cancelled": "Cancelado na loja",
-    "bling_copy": "Pela cópia do Bling: vira pedido próprio só com o app da loja",
+    "cancelled": "Cancelado na conta",
+    "bling_copy": "Pela cópia do Bling: vira pedido próprio só com o app da conta",
     "not_open": "Fora da fase de envio (não pago ou já enviado)",
     "cart_waiting": "Carrinho em leitura",
     "no_items": "Sem itens",
@@ -27,7 +27,7 @@ SETTLED = {"cursor": "9999-12-31T00:00:00+00:00"}
 # Bling owns them: the stores of bling_copy_order_probe (Temu, ML Fioree) and any Temu number. At
 # the switch each store's own app is authorized and its key stays on the ERP server (Bling's key
 # belongs to Bling's app and leaves with it).
-COPY_NOTE = "Pela cópia do Bling: o ERP ainda não lê esta loja direto"
+COPY_NOTE = "Pela cópia do Bling: o ERP ainda não lê esta conta direto"
 STATUS_NAMES = {"BLING_COPY": "Cópia do Bling", "UPSELLER_COPY": "Cópia do UpSeller"}
 
 
