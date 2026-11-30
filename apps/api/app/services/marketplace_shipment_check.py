@@ -47,7 +47,7 @@ from app.db import session_scope
 from app.models import BlingOrder, Integration, IntegrationPlatform
 from app.models.company import Store
 from app.security.cipher import decrypt_json, encrypt_json
-from app.services import flex_config, flex_envio
+from app.services import cep_loja, flex_config, flex_envio
 from app.services.advisory_lock import SYNC_NAMESPACE
 from app.services.amazon_shipment_status import (
     AMAZON_EASYSHIP_SAIU,
@@ -425,6 +425,7 @@ async def run_check_marketplace_shipped_orders() -> dict[str, int]:
             amazon_confirmations: dict[int, AmazonShipmentConfirmation] = {}
             query_errors: list[str] = []
             envios: dict[int, dict[str, Any]] = {}
+            ceps: dict[int, str] = {}
             try:
                 shipped_bling_ids = await _check_marketplace_shipped(
                     session, integration, orders, deadlines,
@@ -432,6 +433,7 @@ async def run_check_marketplace_shipped_orders() -> dict[str, int]:
                     amazon_confirmations=amazon_confirmations,
                     query_errors=query_errors,
                     envios=envios,
+                    ceps=ceps,
                 )
             except Exception as e:  # noqa: BLE001
                 logger.exception(
@@ -459,6 +461,26 @@ async def run_check_marketplace_shipped_orders() -> dict[str, int]:
                 except Exception as e:  # noqa: BLE001
                     logger.warning(
                         "shipment_check_flex_pedido_falhou", loja=loja, err=str(e)[:200]
+                    )
+            # CEP da entrega que a loja diz (ML/Shopee, da MESMA leitura) na
+            # MESMA transação do prazo logo abaixo: a NF automática segura o
+            # pedido cujo CEP da loja difere do Bling e espera o recém-chegado
+            # até ele ter prazo ou CEP (cep_loja.conferir_nf) — com os dois
+            # juntos, "tem prazo e não tem CEP" é "a loja não deu o CEP",
+            # nunca "ainda não gravou". SAVEPOINT: falha aqui não derruba nada
+            # do que a varredura já faz (Flex, prazo, envio). Só o tipo do erro
+            # vai ao log (nunca o CEP).
+            if ceps:
+                try:
+                    async with session.begin_nested():
+                        n_ceps = await cep_loja.registrar(
+                            session, _ceps_lidos(ceps, cand_by_id)
+                        )
+                    if n_ceps:
+                        summary["cep_loja"] = summary.get("cep_loja", 0) + n_ceps
+                except Exception as e:  # noqa: BLE001
+                    logger.warning(
+                        "shipment_check_cep_loja_falhou", loja=loja, err=type(e).__name__
                     )
 
             # Prazo de despacho ("despachar até") capturado nas MESMAS
@@ -676,6 +698,23 @@ def _envios_lidos(
     return out
 
 
+def _ceps_lidos(
+    ceps: dict[int, str], cand_by_id: dict[int, BlingOrder]
+) -> list[cep_loja.CepLido]:
+    """O CEP da entrega de cada pedido lido nesta loja (só o CEP e o número)."""
+    out: list[cep_loja.CepLido] = []
+    for bid, cep in ceps.items():
+        o = cand_by_id.get(int(bid))
+        if o is None or not cep:
+            continue
+        out.append(
+            cep_loja.CepLido(
+                bling_id=int(bid), numero=str(o.numero) if o.numero else None, cep=cep
+            )
+        )
+    return out
+
+
 async def _registrar_flex(lidos: list[flex_envio.EnvioLido], summary: dict[str, int]) -> None:
     """Grava o tipo de envio nas linhas da Logística, numa transação PRÓPRIA
     e curta: a do sweep segura o lock e as chamadas ao Bling por segundos —
@@ -863,6 +902,7 @@ async def _check_marketplace_shipped(
     amazon_confirmations: dict[int, AmazonShipmentConfirmation] | None = None,
     query_errors: list[str] | None = None,
     envios: dict[int, dict[str, Any]] | None = None,
+    ceps: dict[int, str] | None = None,
 ) -> dict[int, date | None]:
     """Returns `{bling_id: real_ship_date_BRT}` for orders the marketplace
     reports as shipped. Value is None when the marketplace surfaced the
@@ -880,7 +920,13 @@ async def _check_marketplace_shipped(
     `envios` (opcional, mutado in-place): `{bling_id: {"envio_tipo",
     "envio_flex"}}` do pedido cujo envio foi lido aqui — Shopee pelo canal do
     lote, ML pelo `/shipments` do passe 2 (pedido que o ML já dá como enviado
-    no próprio `/orders` não tem o envio lido, e não precisa: já saiu)."""
+    no próprio `/orders` não tem o envio lido, e não precisa: já saiu).
+
+    `ceps` (opcional, mutado in-place): `{bling_id: CEP da entrega}` (8
+    dígitos) que a loja informou, das MESMAS respostas — Shopee
+    `recipient_address.zipcode` do lote (pedido com `com_cep`), ML
+    `receiver_address.zip_code` do `/shipments` do passe 2. Só o CEP; ler o
+    CEP nunca muda nada do resto (ver services/cep_loja)."""
     if deadlines is None:
         deadlines = {}
     creds = decrypt_json(integration.credentials)
@@ -949,7 +995,10 @@ async def _check_marketplace_shipped(
     elif platform == IntegrationPlatform.SHOPEE:
         client = ShopeeClient(creds, on_token_refresh=_persist)
         order_sns = [str(o.numeroloja) for o in orders if o.numeroloja]
-        status_map = await client.get_order_status_map(order_sns)
+        if ceps is not None:
+            status_map = await client.get_order_status_map(order_sns, com_cep=True)
+        else:
+            status_map = await client.get_order_status_map(order_sns)
         for o in orders:
             if not o.numeroloja or not o.bling_id:
                 continue
@@ -963,6 +1012,10 @@ async def _check_marketplace_shipped(
                 campos = flex_envio.campos_envio(flex_envio.PLATAFORMA_SHOPEE, info)
                 if campos:
                     envios[int(o.bling_id)] = campos
+            if ceps is not None:
+                cep = cep_loja.normalizar(info.get("cep"))
+                if cep:
+                    ceps[int(o.bling_id)] = cep
             if info.get("status") in _SHOPEE_SHIPPED:
                 shipped[int(o.bling_id)] = _epoch_to_brt_date(info.get("update_time"))
         logger.info(
@@ -1005,7 +1058,7 @@ async def _check_marketplace_shipped(
         async def _one_ml(o: BlingOrder) -> tuple[int, date | None] | None:
             """Estado de envio de UM pedido ML. None = não enviado/erro."""
             async with sem:
-                return await _ml_shipped_for(client, o, deadlines, envios=envios)
+                return await _ml_shipped_for(client, o, deadlines, envios=envios, ceps=ceps)
 
         targets = [
             o for o in orders
@@ -1074,13 +1127,15 @@ async def _ml_shipped_for(
     deadlines: dict[int, datetime] | None = None,
     *,
     envios: dict[int, dict[str, Any]] | None = None,
+    ceps: dict[int, str] | None = None,
 ) -> tuple[int, date | None] | None:
     """`(bling_id, data_envio)` se o ML confirma que o pacote saiu; None se
     não saiu (ou se a consulta falhou). Extraído do laço pra rodar N pedidos
     em paralelo — a lógica de decisão é idêntica à de antes.
 
-    `envios` recebe o tipo de envio (Flex) do `/shipments` que o passe 2 já
-    busca — nenhuma chamada a mais."""
+    `envios` recebe o tipo de envio (Flex) e `ceps` o CEP da entrega
+    (`receiver_address.zip_code`) do `/shipments` que o passe 2 já busca —
+    nenhuma chamada a mais."""
     numeroloja = str(o.numeroloja)
     order_id = _ml_pack_real_order.get(numeroloja, numeroloja)
     via_pack = order_id != numeroloja
@@ -1164,6 +1219,14 @@ async def _ml_shipped_for(
     campos = flex_envio.campos_envio(flex_envio.PLATAFORMA_ML, ship_data)
     if envios is not None and o.bling_id and campos:
         envios[int(o.bling_id)] = campos
+    if ceps is not None and o.bling_id:
+        # Só o CEP sai do envio; nunca atrapalha a decisão de envio abaixo.
+        try:
+            cep = cep_loja.do_envio_ml(ship_data)
+        except Exception:  # noqa: BLE001
+            cep = None
+        if cep:
+            ceps[int(o.bling_id)] = cep
     # Flex não passa por agência: sai de São Bernardo no dia (ou no seguinte,
     # pelo corte que o próprio ML dá). O "+1 dia" de _ml_corte_agencia é só
     # para o pedido que a operação leva à agência na manhã seguinte.

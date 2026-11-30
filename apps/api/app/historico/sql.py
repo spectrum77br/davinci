@@ -173,7 +173,9 @@ EXCLUIDAS = re.compile(
     # situação de cada pedido (~460 trocas por dia, quase todas de robô) e as
     # alterações dentro do pedido JÁ SÃO a trilha (quem, quando, de, para).
     # O quadro `pedido_transicoes` (Cadastros, só administrador) fica COM.
-    r"|pedido_(situacao_historico|alteracoes)$)"
+    # O CEP da entrega que a loja diz (0535, 30/11/2026): escrito pelo
+    # shipment check a cada leitura que muda — máquina, e é dado do cliente.
+    r"|pedido_(situacao_historico|alteracoes|cep_loja)$)"
     r"|(_bak|bkp|backup)",
     re.I,
 )

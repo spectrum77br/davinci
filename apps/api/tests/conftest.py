@@ -635,6 +635,8 @@ _CLEANUP_TABLES = (
     "bling_envio_correcao",
     "bling_envio_evento",
     "bling_orders",
+    # 0535: o CEP da entrega que a loja diz (sem FK; por pedido do Bling).
+    "pedido_cep_loja",
     "situacao_bling",
     "background_job_details",
     "background_jobs",

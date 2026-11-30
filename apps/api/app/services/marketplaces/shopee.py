@@ -40,6 +40,7 @@ import httpx
 import structlog
 
 from app.config import get_settings
+from app.services import cep_loja
 from app.services.marketplaces import flex_api
 from app.services.marketplaces.base import SyncResult, SyncStatus, TestResult
 
@@ -345,7 +346,9 @@ class ShopeeClient:
         response = body.get("response")
         return response if isinstance(response, dict) else {}
 
-    async def get_order_status_map(self, order_sns: list[str]) -> dict[str, dict]:
+    async def get_order_status_map(
+        self, order_sns: list[str], *, com_cep: bool = False
+    ) -> dict[str, dict]:
         """Batch-fetch order_status + update_time for up to 50 order_sns at a time.
 
         Endpoint: GET /api/v2/order/get_order_detail with `order_sn_list`
@@ -366,28 +369,32 @@ class ShopeeClient:
         opcionais. `logistics_channel_id` é o do primeiro pacote que tiver;
         `package_list` guarda só o canal de cada pacote (ver
         services/flex_envio).
+
+        `com_cep` (dono, 30/11/2026 — só o shipment check pede): soma o campo
+        opcional `recipient_address` e devolve SÓ o CEP da entrega em `"cep"`
+        (8 dígitos, ou None quando vem vazio/mascarado). A Shopee não deixa
+        pedir só o CEP: o resto do endereço (nome, rua, telefone…) é descartado
+        aqui mesmo, antes de devolver — nunca chega ao banco nem ao log (ver
+        services/cep_loja e o comentário dos campos do atendimento, abaixo).
         """
         if not order_sns:
             return {}
         out: dict[str, dict] = {}
         chunk_size = 50  # Shopee max per call.
         path = "/api/v2/order/get_order_detail"
-        for i in range(0, len(order_sns), chunk_size):
-            chunk = order_sns[i : i + chunk_size]
-            params = {
-                "order_sn_list": ",".join(chunk),
-                # ship_by_date = "despachar até" (epoch UTC) — vira o horário
-                # de corte do pedido na aba Pedidos do Controle de Estoque.
-                # package_list + shipping_carrier = o canal de envio (Flex).
-                "response_optional_fields": (
-                    "order_status,update_time,ship_by_date,package_list,shipping_carrier"
-                ),
-            }
+        # ship_by_date = "despachar até" (epoch UTC) — vira o horário de corte
+        # do pedido na aba Pedidos do Controle de Estoque. package_list +
+        # shipping_carrier = o canal de envio (Flex).
+        campos = "order_status,update_time,ship_by_date,package_list,shipping_carrier"
+
+        async def _pedir(params: dict) -> tuple[dict | None, Any]:
+            """(corpo, None) quando deu certo; (None, código) no erro da API;
+            (None, None) no erro de rede."""
             try:
                 r = await self._request("GET", path, params=params)
             except httpx.HTTPError as e:
                 logger.warning("shopee_get_order_status_http_error", err=str(e)[:200])
-                continue
+                return None, None
             body = r.json() or {}
             if body.get("error") in _AUTH_CODES:
                 await self.refresh()
@@ -395,13 +402,34 @@ class ShopeeClient:
                     r = await self._request("GET", path, params=params)
                 except httpx.HTTPError as e:
                     logger.warning("shopee_get_order_status_retry_failed", err=str(e)[:200])
-                    continue
+                    return None, None
                 body = r.json() or {}
             if body.get("error"):
                 logger.warning(
                     "shopee_get_order_status_api_error",
-                    err=body.get("error"), msg=body.get("message"),
+                    err=body.get("error"), msg=body.get("message"), com_cep=com_cep,
                 )
+                return None, body.get("error")
+            return body, None
+
+        for i in range(0, len(order_sns), chunk_size):
+            chunk = order_sns[i : i + chunk_size]
+            params = {"order_sn_list": ",".join(chunk), "response_optional_fields": campos}
+            com_cep_lote = com_cep
+            if com_cep:
+                body, erro = await _pedir(
+                    {**params, "response_optional_fields": f"{campos},recipient_address"}
+                )
+                if body is None and erro and erro not in _AUTH_CODES:
+                    # Pedir o CEP nunca pode custar o resto (status, prazo,
+                    # Flex): a Shopee recusou o lote COM o endereço → vai de
+                    # novo como sempre foi, sem o CEP desta vez. (Rede fora ou
+                    # credencial vencida: a 2ª tentativa daria no mesmo.)
+                    com_cep_lote = False
+                    body, erro = await _pedir(params)
+            else:
+                body, erro = await _pedir(params)
+            if body is None:
                 continue
             order_list = ((body.get("response") or {}).get("order_list") or [])
             for o in order_list:
@@ -429,6 +457,11 @@ class ShopeeClient:
                         "package_list": pacotes,
                         "shipping_carrier": o.get("shipping_carrier") or None,
                     }
+                    if com_cep:
+                        # SÓ o CEP: o endereço inteiro não sai daqui.
+                        out[str(sn)]["cep"] = (
+                            cep_loja.do_pedido_shopee(o) if com_cep_lote else None
+                        )
         return out
 
     # ---- listagem de pedidos por período (Ouvidoria › Vigia de importação) --
