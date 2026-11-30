@@ -546,6 +546,130 @@ test('M-180: " · Alterar" on each sold product (never on compositions or copies
  assert.doesNotMatch(e.panel().textContent,/\blojas?\b|Bling/i);
 });
 
+test('30/11: "+ Incluir produto" and the trash on each sold product, only when the route says it can (acoes): Qtd 1–99, only products not in the order and with stock for the quantity, Idempotency-Key; the list and ALTERAÇÕES change and stay; never the last product',async()=>{
+ const e=await setup(),d=e.d,P=()=>e.panel();e.f.acoes=['trocar','incluir','remover'];
+ const open=n=>e.cell(n,'Pedido marketplace').querySelector('[data-pv-resumo]').click();
+ open('2000016301250687');await settle();
+ assert.equal(P().querySelector('.pv-grupo-topo').textContent,'Produtos+ Incluir produto');
+ assert.equal(P().querySelectorAll('[data-pv-tirar]').length,2,'uma lixeira por produto vendido');
+ assert.ok([...P().querySelectorAll('[data-pv-tirar]')].every(b=>b.closest('tr').classList.contains('pv-item')&&b.querySelector('svg')));
+ assert.equal(P().querySelector('[data-pv-tirar]').getAttribute('aria-label'),'Tirar b112.16.20.24 do pedido');
+ // Incluir: a caixa fica no fim dos produtos, com a Qtd ao lado da busca.
+ P().querySelector('[data-pv-incluir]').click();
+ const caixa=()=>P().querySelector('.pv-trocar-caixa'),busca=()=>P().querySelector('[data-pv-trocar-q]'),qtd=()=>P().querySelector('[data-pv-incluir-qtd]'),salvar=()=>P().querySelector('[data-pv-trocar-salvar]');
+ const nota=()=>P().querySelector('.pv-trocar-nota')?.textContent||'',nomes=()=>[...P().querySelectorAll('.pv-trocar-nome')].map(n=>n.textContent);
+ assert.equal(caixa().querySelector('.pv-trocar-titulo').textContent,'Incluir produto');
+ assert.ok(P().querySelector('.pv-tabela-produtos tbody').lastElementChild.classList.contains('pv-trocar'));
+ assert.equal(d.activeElement,busca());assert.equal(qtd().value,'1');assert.ok(salvar().disabled);
+ assert.equal(nota(),'Entra a R$ 0,01 por unidade e o total do pedido não muda.');
+ assert.equal(e.css(qtd()).width,'44px');
+ // Os dois produtos que já estão no pedido ficam de fora (13 kits ativos menos 2).
+ e.type(busca(),'kit malas');assert.equal(nomes().length,8);assert.equal(nota(),'Mostrando 8 de 11; continue digitando.');assert.ok(!nomes().some(n=>/Rosa|Preto|Inativo/.test(n)));
+ e.type(busca(),'bordo');assert.deepEqual(nomes(),['Mala Bordo 24']);assert.equal(P().querySelector('.pv-trocar-codigo').textContent,'b051.24 · Disponível 5');
+ // A quantidade manda no estoque: 6 não tem (5 disponíveis); vazia ou zero não busca nem salva.
+ e.type(qtd(),'6');assert.deepEqual(nomes(),[]);assert.equal(nota(),'Nada encontrado com estoque disponível. 1 sem estoque disponível ficou de fora.');assert.equal(d.activeElement,qtd(),'o foco fica na Qtd');
+ e.type(qtd(),'');assert.equal(nota(),'Informe uma quantidade de 1 a 99.');assert.deepEqual(nomes(),[]);
+ e.type(qtd(),'0');assert.equal(nota(),'Informe uma quantidade de 1 a 99.');
+ e.type(qtd(),'2x');assert.equal(qtd().value,'2','só dígitos');assert.deepEqual(nomes(),['Mala Bordo 24']);
+ e.change(P().querySelector('[data-pv-trocar-item="b051.24"]'),true);assert.ok(!salvar().disabled);
+ // Escolhido e a quantidade passa do estoque: o escolhido sai.
+ e.type(qtd(),'9');assert.ok(salvar().disabled);e.type(qtd(),'2');e.change(P().querySelector('[data-pv-trocar-item="b051.24"]'),true);
+ // Recusa: aviso com o motivo, nada muda, a caixa fica.
+ e.f.incluirResp=[409,{detail:{code:'sem_estoque',message:'O produto escolhido não tem estoque disponível para esta quantidade.'}}];
+ salvar().click();await settle();
+ assert.equal(e.notice(),'O produto escolhido não tem estoque disponível para esta quantidade.');assert.ok(caixa());
+ e.f.incluirResp=null;salvar().click();await settle();
+ const inclui=e.calls('/api/pedidos-venda/310854/incluir-produto');
+ assert.deepEqual(inclui.map(c=>c.body),[{sku:'b051.24',quantidade:2},{sku:'b051.24',quantidade:2}]);
+ assert.ok(inclui.every(c=>c.credentials==='same-origin'&&c.method==='POST'&&/^[0-9a-f-]{36}$/.test(c.headers['Idempotency-Key'])));
+ assert.equal(caixa(),null);assert.equal(e.notice(),'Produto incluído no pedido 2000016301250687.');
+ const itens=()=>[...P().querySelectorAll('.pv-tabela-produtos tbody tr.pv-item')].map(tr=>[...tr.children].map(td=>td.textContent.trim()));
+ assert.deepEqual(itens().map(i=>i[0].replace(/ · Alterar ·$/,'')),['Kit Malas Onda P7 tamanho 16.20.24 Polegadas - Rosab112.16.20.24','Kit Malas Onda P7 tamanho 16.20.24 Polegadas - Pretob115.16.20.24','Mala Bordo 24b051.24']);
+ assert.deepEqual(itens()[2].slice(1),['2','0,02'],'entra a R$ 0,01 por unidade');
+ assert.deepEqual(e.panelRows().at(-1),['30/11/202610:20','harry potter','Produto incluído: Mala Bordo 24 (b051.24) × 2']);
+ // Já no pedido: não aparece mais na busca do Incluir.
+ P().querySelector('[data-pv-incluir]').click();e.type(busca(),'bordo');assert.deepEqual(nomes(),[]);
+ // A lixeira fecha a caixa do Incluir e pede a confirmação na linha do produto; Esc fecha só a caixa.
+ P().querySelector('[data-pv-tirar="0"]').click();
+ assert.equal(P().querySelectorAll('.pv-trocar-caixa').length,1,'uma caixa por vez');assert.equal(caixa().querySelector('.pv-trocar-titulo').textContent,'Tirar este produto do pedido?');
+ assert.equal(nota(),'O total do pedido cai o valor dele e as parcelas ficam como estão: confira antes da nota.');
+ const tirar=()=>P().querySelector('[data-pv-tirar-salvar]');assert.equal(d.activeElement,tirar());assert.equal(tirar().textContent,'Tirar');
+ // A confirmação fica logo abaixo do produto e das composições dele (a Rosa tem 3).
+ assert.ok(P().querySelectorAll('.pv-tabela-produtos tbody tr')[4].classList.contains('pv-trocar'));
+ e.key(tirar(),'Escape');assert.equal(caixa(),null);assert.ok(P());
+ P().querySelector('[data-pv-tirar="0"]').click();P().querySelector('[data-pv-tirar-cancelar]').click();assert.equal(caixa(),null);
+ assert.equal(e.calls('/api/pedidos-venda/310854/remover-produto').length,0,'nada sai sem o Tirar');
+ // Tirar com aviso das parcelas: o aviso é a mensagem (em vermelho), e o produto sai da lista.
+ e.f.aviso='Atenção: as parcelas somam 1315.61 e o total do pedido ficou em 675.88. Confira as parcelas antes da nota.';
+ P().querySelector('[data-pv-tirar="0"]').click();tirar().click();await settle();
+ const tira=e.calls('/api/pedidos-venda/310854/remover-produto');
+ assert.deepEqual(tira.map(c=>c.body),[{sku:'b112.16.20.24'}]);assert.match(tira[0].headers['Idempotency-Key'],/^[0-9a-f-]{36}$/);
+ assert.equal(e.notice(),e.f.aviso);assert.ok(d.getElementById('notice').classList.contains('error'));
+ assert.deepEqual(itens().map(i=>i[0].replace(/ · Alterar ·$/,'')),['Kit Malas Onda P7 tamanho 16.20.24 Polegadas - Pretob115.16.20.24','Mala Bordo 24b051.24']);
+ assert.deepEqual(e.panelRows().at(-2),['30/11/202610:25','harry potter','Produto retirado: Kit Malas Onda P7 tamanho 16.20.24 Polegadas - Rosa (b112.16.20.24)']);
+ // Recusa do tirar: a caixa fica.
+ e.f.aviso=null;e.f.removerResp=[409,{detail:{code:'tem_nota',message:'O pedido já tem nota: o produto não pode mais ser alterado.'}}];
+ P().querySelector('[data-pv-tirar="1"]').click();tirar().click();await settle();
+ assert.equal(e.notice(),'O pedido já tem nota: o produto não pode mais ser alterado.');assert.ok(caixa());assert.equal(itens().length,2);
+ e.f.removerResp=null;tirar().click();await settle();assert.equal(e.notice(),'Produto retirado do pedido 2000016301250687.');
+ // Sobrou um produto: sem lixeira (o pedido não fica sem produto); o Alterar e o Incluir seguem.
+ assert.equal(itens().length,1);assert.equal(P().querySelectorAll('[data-pv-tirar]').length,0);assert.equal(P().querySelectorAll('[data-pv-alterar]').length,1);assert.ok(P().querySelector('[data-pv-incluir]'));
+ // Reabrir: o resumo da conta ainda tem os de antes; a tela sobrepõe pelas alterações gravadas.
+ e.key(d.body,'Escape');assert.equal(P(),null);open('2000016301250687');await settle();
+ assert.deepEqual(itens().map(i=>i[0]),['Kit Malas Onda P7 tamanho 16.20.24 Polegadas - Pretob115.16.20.24 · Alterar']);
+ // Venda de cópia: nem Incluir nem lixeira. Rota de antes (sem `acoes`): só o Alterar.
+ open('PO-029-1');await settle();assert.equal(P().querySelector('[data-pv-incluir]'),null);assert.equal(P().querySelectorAll('[data-pv-tirar]').length,0);
+ assert.doesNotMatch(P().textContent,/\blojas?\b|Bling/i);
+ const v=await setup();v.cell('2000016301250687','Pedido marketplace').querySelector('[data-pv-resumo]').click();await settle();
+ assert.equal(v.panel().querySelector('[data-pv-incluir]'),null);assert.equal(v.panel().querySelectorAll('[data-pv-tirar]').length,0);assert.equal(v.panel().querySelectorAll('[data-pv-alterar]').length,2);
+ assert.equal(v.panel().querySelector('.pv-grupo-topo').textContent,'Produtos');
+});
+
+test('30/11: "Mudar situação" in Situações do pedido — only the destinations the route gives, a confirmation before anything is sent, the history and the list cell follow; refused or not allowed says why; the old route shows no box',async()=>{
+ const e=await setup(),d=e.d,P=()=>e.panel();
+ e.f.sit['311214']={situacao:{id:6,nome:'Em aberto'},destinos:[{id:12,nome:'Cancelado'},{id:15,nome:'Em andamento'},{id:21,nome:'Em digitação'}],pode_mudar:true,motivo:null};
+ const open=n=>e.cell(n,'Situação').querySelector('[data-pv-situacoes]').click();
+ open('2000019863142634');await settle();
+ const caixa=()=>P().querySelector('.pv-mudar'),sel=()=>P().querySelector('[data-pv-mudar-para]'),obs=()=>P().querySelector('[data-pv-mudar-obs]'),botao=()=>P().querySelector('[data-pv-mudar-salvar]');
+ assert.equal(caixa().querySelector('.pv-grupo-titulo').textContent,'Mudar situação');assert.match(caixa().textContent,/Situação atualEm aberto/);
+ assert.equal(P().querySelector('.pv-painel-corpo').firstElementChild,caixa(),'acima do histórico');
+ assert.deepEqual([...sel().options].map(o=>o.textContent),['Escolha a nova situação…','Cancelado','Em andamento','Em digitação']);
+ assert.equal(obs().placeholder,'Observação (opcional)');assert.equal(obs().maxLength,500);assert.ok(botao().disabled);
+ sel().value='15';e.change(sel());assert.ok(!botao().disabled);assert.equal(sel().value,'15');
+ e.type(obs(),'cliente pediu');assert.equal(d.activeElement,obs());
+ // Confirmação: nada sai antes do Confirmar; os campos travam; Cancelar e Esc voltam sem perder o escolhido.
+ botao().click();
+ assert.equal(P().querySelector('[data-pv-mudar-pergunta]').textContent,'Mudar de Em aberto para Em andamento?');
+ assert.ok(sel().disabled&&obs().disabled);assert.equal(botao(),null);
+ assert.equal(e.calls('/api/pedidos-venda/311214/situacao').length,0);
+ P().querySelector('[data-pv-mudar-cancelar]').click();assert.equal(P().querySelector('[data-pv-mudar-pergunta]'),null);assert.equal(sel().value,'15');assert.equal(obs().value,'cliente pediu');
+ botao().click();e.key(d.body,'Escape');assert.ok(P(),'Esc fecha a confirmação, não o painel');assert.equal(P().querySelector('[data-pv-mudar-pergunta]'),null);
+ // Recusa: o motivo no aviso e o painel relê a situação.
+ e.f.mudarResp=[409,{detail:{code:'situacao_mudou',message:'A situação do pedido mudou. Abra o pedido de novo.'}}];
+ botao().click();P().querySelector('[data-pv-mudar-confirmar]').click();await settle();
+ assert.equal(e.notice(),'A situação do pedido mudou. Abra o pedido de novo.');
+ assert.equal(e.calls('/api/pedidos-venda/311214/situacoes').length,2,'releu');assert.equal(P().querySelector('[data-pv-mudar-pergunta]'),null);
+ // Vai: de = a situação que a tela mostrava; a observação junto.
+ e.f.mudarResp=null;const lidas=e.lists().length;
+ botao().click();P().querySelector('[data-pv-mudar-confirmar]').click();await settle();
+ const posts=e.calls('/api/pedidos-venda/311214/situacao');
+ assert.deepEqual(posts.at(-1).body,{de:6,para:15,observacao:'cliente pediu'});assert.equal(posts.at(-1).method,'POST');assert.equal(posts.at(-1).credentials,'same-origin');
+ assert.equal(e.notice(),'Situação do pedido 2000019863142634 mudada para Em andamento.');
+ assert.deepEqual(e.panelRows()[0],['30/11/202610:15','Em aberto →Em andamento','harry potter','cliente pediu']);assert.equal(e.panelRows().length,4);
+ // A caixa volta limpa, com a situação nova e os destinos dela; a lista acompanha sem ser relida.
+ assert.match(caixa().textContent,/Situação atualEm andamento/);assert.equal(sel().value,'');assert.equal(obs().value,'');
+ assert.deepEqual([...sel().options].map(o=>o.textContent),['Escolha a nova situação…','Entregue']);
+ assert.equal(e.cell('2000019863142634','Situação').textContent.trim(),'Em andamento');assert.equal(e.lists().length,lidas);
+ // Sem observação: null. Não pode (a rota diz por quê): só a frase. Rota de antes: sem a caixa.
+ sel().value='83953';e.change(sel());botao().click();P().querySelector('[data-pv-mudar-confirmar]').click();await settle();
+ assert.deepEqual(e.calls('/api/pedidos-venda/311214/situacao').at(-1).body,{de:15,para:83953,observacao:null});
+ e.f.sit['310854']={situacao:{id:6,nome:'Em aberto'},destinos:[],pode_mudar:false,motivo:'A nota deste pedido está sendo emitida agora. Tente daqui a pouco.'};
+ open('2000016301250687');await settle();
+ assert.equal(P().querySelector('[data-pv-sem-mudar]').textContent,'A nota deste pedido está sendo emitida agora. Tente daqui a pouco.');assert.equal(sel(),null);assert.equal(botao(),null);
+ open('261130KQCTTCRB');await settle();assert.equal(caixa(),null);
+ assert.doesNotMatch(P().textContent,/\blojas?\b|Bling/i);
+});
+
 test('M-176: the ERP opened alone — in modo consulta the same list (its strip stays); outside it the Pedidos próprios tab stays for the local operation',async()=>{
  let e=await setup({address:'http://127.0.0.1:8765/erp#orders'}),d=e.d;
  assert.ok(!d.body.classList.contains('embedded'));assert.equal(d.body.dataset.ordersView,'store');

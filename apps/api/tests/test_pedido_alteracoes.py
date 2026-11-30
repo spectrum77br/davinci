@@ -386,6 +386,7 @@ async def test_troca_ok_grava_uma_linha_e_nao_muda_situacao_quantidade_valor(
         "pode_alterar": True,
         "motivo": None,
         "alteracoes": [a],
+        "acoes": ["trocar", "incluir", "remover"],  # 30/11/2026: o que a tela pode oferecer
     }
     assert len(bling.chamadas) == chamadas  # o GET não chama o Bling
 
@@ -902,6 +903,7 @@ async def test_lista_mais_nova_primeiro_e_numero_sem_pedido(client, db, harry, m
         "pode_alterar": False,
         "motivo": "Pedido não encontrado.",
         "alteracoes": [],
+        "acoes": ["trocar", "incluir", "remover"],
     }
 
 

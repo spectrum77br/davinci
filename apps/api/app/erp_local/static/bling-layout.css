@@ -775,5 +775,17 @@ body[data-screen=orders][data-orders-view=store][data-painel-lateral] #notice{ma
 .pv-trocar-codigo{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;line-height:14px;color:rgb(107,114,128)}
 .pv-painel .pv-trocar-nota{margin:0;font-size:12px;line-height:16px;color:rgb(107,114,128)}
 .pv-trocar-pe{display:flex;justify-content:flex-end;gap:8px}
+/* 30/11/2026: Incluir produto, a lixeira do produto e Mudar situação (as mesmas caixas do Trocar por). */
+.pv-grupo-topo{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
+.pv-painel .pv-tirar{display:inline-flex;align-items:center;vertical-align:-3px;color:rgb(107,114,128)}
+.pv-painel .pv-tirar:hover{color:rgb(185,28,28);text-decoration:none}
+.pv-painel .pv-tirar .ui-icon{width:13px;height:13px}
+.pv-trocar-linha{display:flex;align-items:center;gap:8px}
+.pv-trocar-linha>.pv-trocar-busca{flex:1;min-width:0}
+.pv-painel .pv-incluir-qtd{display:flex;align-items:center;gap:6px;margin:0;flex:none;font-size:11px;font-weight:600;line-height:14px;color:rgb(15,23,41)}
+.pv-painel .pv-incluir-qtd .pv-trocar-busca{width:44px;padding:0 6px;text-align:right}
+.pv-painel .pv-mudar{margin-bottom:12px}
+.pv-painel .pv-mudar .pv-trocar-caixa{margin-top:6px}
+.pv-painel select.pv-trocar-busca{appearance:auto;padding:0 4px}
 @media(max-width:900px){body[data-screen=orders][data-orders-view=store][data-painel-lateral] #content{padding-right:14px}.pv-painel{box-shadow:0 0 24px rgba(15,23,42,.18)}}
 @media print{.pv-painel{display:none!important}}

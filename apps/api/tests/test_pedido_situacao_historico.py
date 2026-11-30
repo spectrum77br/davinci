@@ -658,7 +658,15 @@ async def test_rota_sem_trocas_numero_invalido_e_quem_nao_ve(
     liberado("harry@davinci-test.com")
     auth_as(eu)
     r = await client.get("/api/pedidos-venda/999999/situacoes")
-    assert r.status_code == 200 and r.json() == {"numero": "999999", "trocas": []}
+    # 30/11/2026: o GET também diz para onde o pedido pode ir (aqui, pedido que não existe).
+    assert r.status_code == 200 and r.json() == {
+        "numero": "999999",
+        "trocas": [],
+        "situacao": None,
+        "destinos": [],
+        "pode_mudar": False,
+        "motivo": "Pedido não encontrado.",
+    }
     r = await client.get("/api/pedidos-venda/31a214/situacoes")
     assert r.status_code == 422
     assert r.json()["detail"]["code"] == "numero_invalido"

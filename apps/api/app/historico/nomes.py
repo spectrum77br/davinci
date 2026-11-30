@@ -410,6 +410,19 @@ ACOES: dict[tuple[str, str], str] = {
         "POST",
         "/api/pedidos-venda/{numero}/trocar-produto",
     ): "trocou o produto do pedido (Pedidos 2)",
+    # 30/11/2026: incluir e tirar produto e mudar a situação, também no Pedidos 2.
+    (
+        "POST",
+        "/api/pedidos-venda/{numero}/incluir-produto",
+    ): "incluiu um produto no pedido (Pedidos 2)",
+    (
+        "POST",
+        "/api/pedidos-venda/{numero}/remover-produto",
+    ): "tirou um produto do pedido (Pedidos 2)",
+    (
+        "POST",
+        "/api/pedidos-venda/{numero}/situacao",
+    ): "mudou a situação do pedido (Pedidos 2)",
 }
 
 # Só a frase (o evento fica se o banco mudou): GET que carimba e retorno de

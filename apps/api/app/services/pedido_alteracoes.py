@@ -61,6 +61,7 @@ import asyncio
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from decimal import Decimal, InvalidOperation
 from typing import Any
 from uuid import UUID
 from zoneinfo import ZoneInfo
@@ -134,6 +135,9 @@ TEXTOS: dict[str, str] = {
     "item_nao_encontrado": "Este produto não está mais no pedido. Abra o resumo de novo.",
     "produto_igual": "Escolha um produto diferente do atual.",
     "produto_invalido": "O produto escolhido não está ativo no cadastro.",
+    # 30/11/2026 (P-185): o produto novo só entra com estoque disponível para a quantidade.
+    "sem_estoque": "O produto escolhido não tem estoque disponível para esta quantidade.",
+    "estoque_sem_leitura": "Não deu para ler o estoque do produto agora. Tente de novo.",
     "campos_vazios": "Escolha o produto de antes e o produto novo.",
     "ocupado": "Os pedidos estão sendo conferidos agora. Tente de novo em alguns segundos.",
     # O mesmo envio (a mesma chave) ainda está sendo feito: a tela guarda a chave e repete.
@@ -212,6 +216,8 @@ def alteracao_out(a: PedidoAlteracao) -> dict[str, Any]:
         "nome_antes": a.nome_antes,
         "sku_depois": a.sku_depois,
         "nome_depois": a.nome_depois,
+        # 30/11/2026: a tela desenha o produto incluído com a quantidade dele.
+        "quantidade": (a.dados or {}).get("quantidade"),
     }
 
 
@@ -450,6 +456,28 @@ async def _segurar(session: AsyncSession, idem_key: str) -> None:
     raise AlteracaoRecusada("ocupado")
 
 
+def quantidade_da_linha(linha: Mapping[str, Any]) -> Decimal:
+    try:
+        return Decimal(str(linha.get("quantidade") or 0))
+    except InvalidOperation:
+        return Decimal(0)
+
+
+def conferir_estoque(prod: Mapping[str, Any], quantidade: Decimal | int) -> None:
+    """O produto NOVO (o do "Trocar por" e o do "Incluir") só entra com estoque disponível para
+    a quantidade (P-185 §4: o saldo lido ao vivo, que já desconta as reservas; no kit, o do
+    componente mais escasso). Sem leitura do saldo, recusa: nunca no escuro."""
+    saldo = prod.get("stock")
+    if saldo is None:
+        raise AlteracaoRecusada("estoque_sem_leitura")
+    try:
+        disponivel = Decimal(str(saldo))
+    except InvalidOperation as e:
+        raise AlteracaoRecusada("estoque_sem_leitura") from e
+    if disponivel < Decimal(str(quantidade)):
+        raise AlteracaoRecusada("sem_estoque")
+
+
 def _linha_viva(order: Mapping[str, Any], sku: str) -> Mapping[str, Any] | None:
     alvo = _chave(sku)
     return next(
@@ -653,6 +681,8 @@ async def trocar_produto(
     viva = _linha_viva(order, antes)
     if viva is None:
         raise AlteracaoRecusada("item_nao_encontrado")
+    # 30/11/2026 (P-185): o produto novo com estoque disponível para a quantidade da linha.
+    conferir_estoque(prod, quantidade_da_linha(viva))
     codigo_antigo = str(viva.get("codigo") or antes).strip()
     sku_novo = str(prod.get("sku") or depois).strip()
     nome_novo = await _nome_no_cadastro(session, sku_novo) or (prod.get("name") or None)

@@ -30,7 +30,7 @@ const OPCOES={plataformas:[{id:'ml',nome:'Mercado Livre'},{id:'shopee',nome:'Sho
  contas:[{channel:'ml',store_id:FORPAPER,nome:'forpaper',plataforma:'Mercado Livre',equipe:'2'},{channel:'ml',store_id:MARQUEZINI,nome:'marquezini',plataforma:'Mercado Livre',equipe:'1'},
   {channel:'shopee',store_id:'s-atlas',nome:'atlas',plataforma:'Shopee',equipe:'1'},{channel:'shopee',store_id:VORTAN,nome:'vortan',plataforma:'Shopee',equipe:'1'},{channel:'temu',store_id:'205925390',nome:'Temu 205925390',plataforma:'Temu',equipe:null}],
  equipes:['1','2','3'],situacoes:[{id:6,nome:'Em aberto'},{id:21,nome:'Em digitação'},{id:15,nome:'Em andamento'}],categorias:['Mala','Mala Kit','Celular','Celular Kit','Acessórios'],tags:['.ci','.pi','.sp']};
-const NOMES={6:'Em aberto',9:'Atendido',12:'Cancelado',15:'Em andamento',21:'Em digitação',83955:'Aguardando Cancelamento'};
+const NOMES={6:'Em aberto',9:'Atendido',12:'Cancelado',15:'Em andamento',21:'Em digitação',83953:'Entregue',83955:'Aguardando Cancelamento'};
 // O cadastro do Produtos 2: os kits de malas (12 "Kit Malas …" ativos, 1 inativo) e as peças.
 // 30/11/2026: cada produto com 5 disponíveis no depósito (o "Trocar por" só oferece quem tem estoque).
 const produto=(sku,name,o={})=>({sku,name,kind:o.components?'kit':'simple',components:o.components||[],balances:[{deposit_id:'geral',available:5}],details:{status:o.status||'active'},...o.extra});
@@ -68,7 +68,7 @@ const ALTERACAO={id:1,quando:'2026-11-29T17:42:10-03:00',data:'29/11/2026',hora:
 function fake(opts={}){
  const consulta=opts.consulta===false?{active:false,read_posts:[]}:{active:true,reason:'automático',message:'Modo consulta: o Bling manda.',
   read_posts:['/api/erp-local/store-sales/tracking','/api/erp-local/store-sales/lista','/api/erp-local/store-sales/excel',...(opts.labels===true?['/api/erp-local/store-sales/labels']:[])],writes:[]};
- const f={calls:[],held:{},total:197,vendas:plain(VENDAS),alt:{},altResp:null,trocarResp:null,resumoResp:null,situacoesResp:null,excelResp:null,labelResp:null,ocorrencias:{}};
+ const f={calls:[],held:{},total:197,vendas:plain(VENDAS),alt:{},altResp:null,trocarResp:null,incluirResp:null,removerResp:null,mudarResp:null,acoes:null,aviso:null,sit:{},feitas:{},resumoResp:null,situacoesResp:null,excelResp:null,labelResp:null,ocorrencias:{}};
  f.state={products:plain(PRODUTOS),deposits:[{id:'geral',name:'Geral'}],orders:[],purchases:[],movements:[],events:[],accounts:[],situations:{names:NOMES,orders:{}},consulta};
  // Segura a resposta de um caminho até f.release(caminho) (para ver o "Carregando…").
  f.hold=p=>{let open;const gate=new Promise(r=>{open=r;});f.held[p]={gate,open};};
@@ -92,16 +92,34 @@ function fake(opts={}){
   if(u.pathname==='/api/erp-local/store-sales/detail')return reply(200,{number:u.searchParams.get('number'),channel:u.searchParams.get('channel'),store_id:u.searchParams.get('store'),store:'conta',status:'paid',items:[],item_count:0,quantity_sum:0,items_total:'0',freight:null,discount:null,order_total:'0',orders:[u.searchParams.get('number')],fulfilled_by:'MERCHANT',recipient:{},buyer:{},missing:[]});
   if(u.pathname==='/api/erp-local/store-sales/ocorrencias'){const n=u.searchParams.get('numero');return reply(200,{numero:n,lido_em:f.ocorrencias[n]?'2026-11-30T13:00:00+00:00':null,ocorrencias:f.ocorrencias[n]||[]});}
   if(u.pathname==='/api/erp-local/store-sales/resumo')return f.resumoResp?reply(...f.resumoResp):RESUMO[u.searchParams.get('number')]?reply(200,RESUMO[u.searchParams.get('number')]):reply(200,{number:u.searchParams.get('number'),cliente:{nome:'',endereco:'',cep:'',cidade:''},produtos:null,totais:{produtos:null,desconto:null,total:null}});
-  const m=u.pathname.match(/^\/api\/pedidos-venda\/(\d+)\/(situacoes|frete|alteracoes|trocar-produto)$/);
+  const m=u.pathname.match(/^\/api\/pedidos-venda\/(\d+)\/(situacoes|frete|alteracoes|trocar-produto|incluir-produto|remover-produto|situacao)$/);
   if(m){
    const [,n,what]=m;
-   if(what==='situacoes')return f.situacoesResp?reply(...f.situacoesResp):reply(200,{numero:n,trocas:TROCAS[n]||[]});
+   // 30/11/2026: `f.sit[n]` = as chaves novas da rota (situacao, destinos, pode_mudar, motivo); sem elas, a rota de antes.
+   const trocas=()=>[...(f.feitas[n]||[]),...(TROCAS[n]||[])];
+   if(what==='situacoes')return f.situacoesResp?reply(...f.situacoesResp):reply(200,{numero:n,trocas:trocas(),...(f.sit[n]||{})});
+   if(what==='situacao'&&method==='POST'){
+    if(f.mudarResp)return reply(...f.mudarResp);
+    f.feitas[n]=[{id:90+(f.feitas[n]||[]).length,quando:'2026-11-30T10:15:00-03:00',data:'30/11/2026',hora:'10:15',de:{id:body.de,nome:NOMES[body.de]},para:{id:body.para,nome:NOMES[body.para]},usuario:'harry potter',observacao:body.observacao,fora_da_tabela:false},...(f.feitas[n]||[])];
+    f.sit[n]={situacao:{id:body.para,nome:NOMES[body.para]},destinos:[{id:83953,nome:'Entregue'}],pode_mudar:true,motivo:null};
+    return reply(200,{numero:n,trocas:trocas(),...f.sit[n]});
+   }
    if(what==='frete')return reply(200,{numero:n,frete_plataforma:n==='310854'?135.75:null});
-   if(what==='alteracoes')return f.altResp?reply(...f.altResp):reply(200,{numero:n,pode_alterar:true,motivo:null,alteracoes:f.alt[n]||[]});
+   if(what==='alteracoes')return f.altResp?reply(...f.altResp):reply(200,{numero:n,pode_alterar:true,motivo:null,alteracoes:f.alt[n]||[],...(f.acoes?{acoes:f.acoes}:{})});
    if(what==='trocar-produto'&&method==='POST'){
     if(f.trocarResp)return reply(...f.trocarResp);
     f.alt[n]=[ALTERACAO,...(f.alt[n]||[])];
     return reply(201,{alteracao:ALTERACAO,alteracoes:f.alt[n],pode_alterar:true});
+   }
+   // 30/11/2026: incluir e tirar produto (a alteração nasce com o que o servidor grava).
+   if((what==='incluir-produto'||what==='remover-produto')&&method==='POST'){
+    const incluir=what==='incluir-produto',recusa=incluir?f.incluirResp:f.removerResp;if(recusa)return reply(...recusa);
+    const nome=PRODUTOS.find(x=>x.sku===body.sku)?.name||body.sku,id=10+(f.alt[n]||[]).length;
+    const a=incluir
+     ?{id,quando:'2026-11-30T10:20:00-03:00',data:'30/11/2026',hora:'10:20',usuario:'harry potter',tipo:'produto_incluido',texto:`Produto incluído: ${nome} (${body.sku})${body.quantidade!==1?` × ${body.quantidade}`:''}`,sku_antes:null,nome_antes:null,sku_depois:body.sku,nome_depois:nome,quantidade:body.quantidade}
+     :{id,quando:'2026-11-30T10:25:00-03:00',data:'30/11/2026',hora:'10:25',usuario:'harry potter',tipo:'produto_removido',texto:`Produto retirado: ${nome} (${body.sku})`,sku_antes:body.sku,nome_antes:nome,sku_depois:null,nome_depois:null,quantidade:1};
+    f.alt[n]=[a,...(f.alt[n]||[])];
+    return reply(201,{alteracao:a,alteracoes:f.alt[n],pode_alterar:true,aviso:f.aviso});
    }
   }
   return reply(404,{});
