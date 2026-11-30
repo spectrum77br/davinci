@@ -146,7 +146,7 @@ def apply(erp, db, kind, payload):
         raise ERPError("proposal_edit", "Crie nova versão antes de editar proposta encerrada.", 409)
     identity = {k: text(payload.get(k), k) for k in ("number", "channel", "store")}
     if previous and any(old[k] != v for k, v in identity.items()):
-        raise ERPError("proposal_identity", "Número, canal e loja identificam a proposta.", 409)
+        raise ERPError("proposal_identity", "Número, canal e conta identificam a proposta.", 409)
     external_key = dumps([identity[k] for k in ("channel", "store", "number")])
     if (
         not previous
@@ -154,7 +154,7 @@ def apply(erp, db, kind, payload):
             "SELECT 1 FROM commercial_proposals WHERE external_key=?", (external_key,)
         ).fetchone()
     ):
-        raise ERPError("proposal_duplicate", "Já existe proposta com este número nesta loja.", 409)
+        raise ERPError("proposal_duplicate", "Já existe proposta com este número nesta conta.", 409)
     items = erp.items(db, payload["items"]) if payload.get("items") else []
     amounts = {
         k: number(payload.get(k, "0") or "0", money=True, zero=True)

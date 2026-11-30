@@ -122,11 +122,11 @@ def apply(erp, db, kind, p, key=None):
         )
     links = raw.get("links", [])
     if not isinstance(links, list) or len(links) > 100:
-        raise ERPError("category_links", "Vínculos de loja inválidos.")
+        raise ERPError("category_links", "Vínculos de conta inválidos.")
     linked, identities = [], set()
     for link in links:
         if not isinstance(link, dict) or set(link) != {"channel", "store", "external_id"}:
-            raise ERPError("category_links", "Informe canal, loja e categoria externa.")
+            raise ERPError("category_links", "Informe canal, conta e categoria externa.")
         normalized = {k: text(v, k) for k, v in link.items()}
         identity = (normalized["channel"], normalized["store"])
         policy = db.execute(

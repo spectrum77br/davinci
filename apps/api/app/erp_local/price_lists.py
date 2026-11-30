@@ -172,7 +172,7 @@ def quote(erp, db, identifier, skus, raw_context):
     if any(data[k] != ctx[k] for k in scope_keys):
         raise ERPError(
             "price_list_scope",
-            "A lista não se aplica ao cliente, pagamento, região ou loja selecionados.",
+            "A lista não se aplica ao cliente, pagamento, região ou conta selecionados.",
             409,
         )
     prices, bases = {}, {}

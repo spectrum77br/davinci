@@ -194,7 +194,7 @@ def apply(erp, db, key, kind, p, *, pos_cash_id=None):
         if previous and any(old[field] != value for field, value in identifiers.items()):
             raise ERPError(
                 "sale_identity",
-                "Canal, loja e número vinculados ao pedido não podem ser trocados.",
+                "Canal, conta e número vinculados ao pedido não podem ser trocados.",
                 409,
             )
         external_key = dumps([identifiers[f] for f in ("channel", "store", "external_id")])

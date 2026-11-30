@@ -161,11 +161,11 @@ def apply(erp, db, kind, p):
     if kind == "fiscal.company.adopt":
         return _adopt(erp, db, p)
     if set(p) != {"channel", "store", "product_type", "company_id"}:
-        raise ERPError("fiscal_route", "Informe loja, tipo de produto e empresa.")
+        raise ERPError("fiscal_route", "Informe conta, tipo de produto e empresa.")
     product_type = p["product_type"] or ""
     if product_type and product_type not in PRODUCT_TYPES:
         raise ERPError("fiscal_route", "Tipo de produto desconhecido.")
-    channel, store = text(p["channel"], "canal"), text(p["store"], "loja")
+    channel, store = text(p["channel"], "canal"), text(p["store"], "conta")
     if not p["company_id"]:
         db.execute(
             "DELETE FROM fiscal_routes WHERE channel=? AND store=? AND product_type=?",

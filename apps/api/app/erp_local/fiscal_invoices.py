@@ -475,7 +475,7 @@ def _prepare(erp, db, key, p):
 
         routed = multi_company.route_for_order(db, order)
         if not routed:
-            raise ERPError("fiscal_route", "Loja sem empresa emissora definida.", 409)
+            raise ERPError("fiscal_route", "Conta sem empresa emissora definida.", 409)
         p = {**p, "company_id": routed}
     if doc["status"] in {"cancelled", "returned", "draft"}:
         raise ERPError("fiscal_order_status", "Pedido sem situação válida para emitir nota.", 409)

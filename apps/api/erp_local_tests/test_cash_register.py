@@ -142,7 +142,7 @@ def test_sales_cannot_be_counted_in_two_registers_or_a_foreign_store(erp):
     with pytest.raises(ERPError, match="outro caixa"):
         action(erp, second, "cash.attach", order_id=order, order_version=1, tenders=tender)
     foreign = run(erp, "order.save", body(store="outra-loja"))["id"]
-    with pytest.raises(ERPError, match="outra loja"):
+    with pytest.raises(ERPError, match="outra conta"):
         action(erp, first, "cash.attach", order_id=foreign, order_version=1, tenders=tender)
 
 

@@ -108,7 +108,7 @@ test('UpSeller: the last import of Temu and Amazon shows late or on time, and th
   assert.ok(panel,'painel do UpSeller em Integrações');
   const rows=[...panel.querySelectorAll('tbody tr')].map(tr=>tr.textContent);
   assert.match(rows[0],/Temu.*Em dia.*9 pedidos · 2 novos · 1 atualizados · 6 conferidos com o Bling.*1 pedidos diferentes do Bling/);
-  assert.match(rows[1],/Amazon.*Atrasado.*Loja sem cadastro: Amazon Nova · 1 com endereço a conferir/);
+  assert.match(rows[1],/Amazon.*Atrasado.*Conta sem cadastro: Amazon Nova · 1 com endereço a conferir/);
   assert.match(rows[2],/Shein.*Nunca importado/);
   assert.match(rows[4],/Shopee \(Eron, Sal MG\).*Em dia.*Sem pedidos na janela/);
   const sent=[];
@@ -2541,7 +2541,7 @@ test('integration reads show identity limits and never turn an authorization che
   assert.match(d.querySelector('main').textContent,/Leitura confirmada; conferir identidade/);
   d.querySelector('[data-policy-select]').click();
   assert.match(d.querySelector('main').textContent,/não confirmou de forma independente/);
-  assert.match(d.querySelector('main').textContent,/nenhum envio às lojas foi ativado/);
+  assert.match(d.querySelector('main').textContent,/nenhum envio às contas foi ativado/);
   assert.deepEqual(requests,[]);
 });
 
@@ -2780,7 +2780,7 @@ test('native Amazon observations are read-only and remain separate from active o
  const native={accounts:[{integration_id:'account-a',checked_at:'2026-11-05T20:00:00Z',state:'read_ok',http_status:200,has_more:true}],orders:[{channel:'amazon',store:'account-a',revision_conflict:false,data:{id:'701-1234567-1234567',updated_at:'2026-11-05T19:00:00Z',status:'UNSHIPPED',fulfilled_by:'MERCHANT',within_window:true,total:{amount:'20.25',currency:'BRL'},items:[{quantity:2,seller_sku:'kit<img src=x>'}]}}]};
  const {dom,document:d,requests}=await setup({integration_registry:{policies:[p],unbound_profiles:[],observed_profiles:68},native_orders:native});
  d.querySelector('nav [data-page=integrations]').click();d.querySelector('[data-policy-select]').click();
- assert.match(d.querySelector('main').textContent,/Pedidos lidos diretamente da loja/);assert.match(d.querySelector('main').textContent,/701-1234567-1234567/);
+ assert.match(d.querySelector('main').textContent,/Pedidos lidos diretamente da conta/);assert.match(d.querySelector('main').textContent,/701-1234567-1234567/);
  assert.match(d.querySelector('main').textContent,/esta amostra não cobre o período inteiro/);assert.match(d.querySelector('main').textContent,/ainda não reservam peças/);
  assert.equal(d.querySelectorAll('main img').length,0);assert.equal(requests.length,0);
 });
@@ -2790,7 +2790,7 @@ test('Shopee native view keeps a missing detail and zero-quantity item explicit 
  const native={accounts:[{integration_id:'shop-a',platform:'shopee',checked_at:'2026-11-05T20:00:00Z',state:'partial_read',http_status:200,has_more:true,missing_details:1}],orders:[{channel:'shopee',store:'shop-a',local_items:[{line_id:'123:0:0',state:'matched',sku:'demo.kit',kind:'kit'}],data:{id:'261105ABC123',updated_at:'2026-11-05T19:00:00Z',status:'CANCELLED',fulfilled_by:'SHOPEE',within_window:true,total:null,items:[{line_id:'123:0:0',quantity:0,seller_sku:null}]}}]};
  const {dom,document:d,requests}=await setup({integration_registry:{policies:[p],unbound_profiles:[],observed_profiles:68},native_orders:native});
  dom.window.HTMLElement.prototype.scrollIntoView=()=>{};d.querySelector('nav [data-page=integrations]').click();d.querySelector('[data-policy-select]').click();
- const text=d.querySelector('main').textContent;assert.match(text,/Shopee Open API v2/);assert.match(text,/Pedidos sem detalhe retornado: 1/);assert.match(text,/Quantidade zero na loja/);assert.match(text,/Vínculo exato: demo.kit/);assert.equal(requests.length,0);
+ const text=d.querySelector('main').textContent;assert.match(text,/Shopee Open API v2/);assert.match(text,/Pedidos sem detalhe retornado: 1/);assert.match(text,/Quantidade zero na conta/);assert.match(text,/Vínculo exato: demo.kit/);assert.equal(requests.length,0);
 });
 
 test('native observations paginate locally and selecting another account resets the page without writes',async()=>{
@@ -2862,7 +2862,7 @@ test('Carrefour view labels a prior identity cache and keeps tax-mode review dis
  const native={accounts:[{integration_id:'C1',platform:'carrefour',state:'read_ok',has_more:false,pages_read:1,identity_match:true,identity_basis:'server_daily_cache',identity_checked_at:'2026-11-05T12:00:00Z'}],orders:[{channel:'carrefour',store:'C1',local_items:[],data:{id:'ORDER-1-A',status:'SHIPPING',within_window:true,tax_mode:'TAX_EXCLUDED',items:[{line_id:'L1',quantity:2,seller_sku:'demo.kit',unit_price:{amount:'10.125',currency:'BRL'}}]}}]};
  const {dom,document:d,requests}=await setup({integration_registry:{policies:[policy],unbound_profiles:[],observed_profiles:1},native_orders:native});dom.window.HTMLElement.prototype.scrollIntoView=()=>{};
  d.querySelector('nav [data-page=integrations]').click();d.querySelector('[data-policy-select]').click();const text=d.querySelector('main').textContent;
- assert.match(text,/Carrefour · Mirakl OR11/);assert.match(text,/Identidade baseada na verificação anterior/);assert.doesNotMatch(text,/Identidade da loja confirmada nesta consulta/);assert.match(text,/Modo fiscal dos valores retornados a conferir/);assert.match(text,/Preço unitário retornado/);assert.equal(requests.length,0);
+ assert.match(text,/Carrefour · Mirakl OR11/);assert.match(text,/Identidade baseada na verificação anterior/);assert.doesNotMatch(text,/Identidade da conta confirmada nesta consulta/);assert.match(text,/Modo fiscal dos valores retornados a conferir/);assert.match(text,/Preço unitário retornado/);assert.equal(requests.length,0);
 });
 
 test('Magalu native view labels its unfiltered sample without inventing a period or fulfillment',async()=>{
@@ -5254,7 +5254,7 @@ test('a store opened in Integrations asks only for its own orders, which are no 
  const asked=[],before=dom.window.fetch;
  dom.window.fetch=async(url,options)=>{if(String(url).startsWith('/api/erp-local/native-orders?')){asked.push(String(url));return {ok:true,status:200,json:async()=>native};}return before(url,options);};
  d.querySelector('nav [data-page=integrations]').click();d.querySelector('[data-policy-select]').click();
- assert.match(d.querySelector('main').textContent,/Carregando os pedidos lidos desta loja/);
+ assert.match(d.querySelector('main').textContent,/Carregando os pedidos lidos desta conta/);
  for(let i=0;i<5;i++)await new Promise(r=>setImmediate(r));
  assert.deepEqual(asked,['/api/erp-local/native-orders?channel=tiktok&store=TT1']);
  assert.match(d.querySelector('main').textContent,/7000000000000000009/);
@@ -5365,7 +5365,7 @@ test('consulta: Integrações says store by store whether the ERP has every sale
   const {dom,document:d}=await setup({consulta,bling_coverage});
   d.querySelector('nav [data-page=integrations]').click();
   const text=d.querySelector('main').textContent;
-  assert.match(text,/Lojas: igual ao Bling\?/);assert.match(text,/Igual ao Bling/);assert.match(text,/Não lida pelo ERP/);assert.match(text,/1 de 1 lojas lidas/);
+  assert.match(text,/Contas: igual ao Bling\?/);assert.match(text,/Igual ao Bling/);assert.match(text,/Não lida pelo ERP/);assert.match(text,/1 de 1 contas lidas/);
   assert.equal(d.querySelectorAll('.integration-card').length,0);
   dom.window.close();
 });

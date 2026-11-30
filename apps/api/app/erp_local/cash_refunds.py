@@ -63,7 +63,7 @@ def apply(erp, db, kind, payload, row, data, actor):
         return cash_register.persist(erp, db, row, data)
     paid, order_id, order = payment(db, payload.get("payment_id"))
     if (order["channel"], order["store"]) != (data["channel"], data["store"]):
-        raise ERPError("cash_refund_store", "O reembolso pertence a outra loja.", 409)
+        raise ERPError("cash_refund_store", "O reembolso pertence a outra conta.", 409)
     if paid["created_at"] < data["opened_at"]:
         raise ERPError(
             "cash_refund_period",

@@ -176,17 +176,17 @@ def apply(erp, db, kind, payload, actor):
         if payload.get("id") or payload.get("version"):
             raise ERPError("cash_fields", "A abertura cria um novo controle de caixa.")
         register = text(payload.get("register"), "identificação do caixa")
-        channel, store = text(payload.get("channel"), "canal"), text(payload.get("store"), "loja")
+        channel, store = text(payload.get("channel"), "canal"), text(payload.get("store"), "conta")
         if (channel, store) != ("local", "manual") and not db.execute(
             "SELECT 1 FROM store_policies WHERE channel=? AND store=? AND status='shadow'",
             (channel, store),
         ).fetchone():
-            raise ERPError("cash_store", "Escolha uma loja própria identificada.")
+            raise ERPError("cash_store", "Escolha uma conta própria identificada.")
         register_key = dumps([channel, store, register.casefold()])
         if db.execute(
             "SELECT 1 FROM cash_sessions WHERE register_key=? AND status='open'", (register_key,)
         ).fetchone():
-            raise ERPError("cash_already_open", "Este caixa já está aberto nesta loja.", 409)
+            raise ERPError("cash_already_open", "Este caixa já está aberto nesta conta.", 409)
         identifier = str(uuid4())
         data = {
             "register": register,
@@ -337,7 +337,7 @@ def apply(erp, db, kind, payload, actor):
             "SELECT * FROM cash_sales WHERE order_id=?", (order["id"],)
         ).fetchone()
         if (sale["channel"], sale["store"]) != (data["channel"], data["store"]):
-            raise ERPError("cash_sale_store", "A venda pertence a outra loja.", 409)
+            raise ERPError("cash_sale_store", "A venda pertence a outra conta.", 409)
         if existing and existing["session_id"] != row["id"]:
             raise ERPError("cash_sale_duplicate", "A venda está vinculada a outro caixa.", 409)
         if kind == "cash.void":
