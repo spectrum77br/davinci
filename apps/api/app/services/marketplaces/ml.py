@@ -257,6 +257,27 @@ class MercadoLivreClient:
         r.raise_for_status()
         return r.json() or {}
 
+    async def get_shipping_schedule(self, logistic_type: str) -> dict | None:
+        """Agenda de envio da conta para um tipo de logística (dono, 30/11/2026):
+        `GET /users/{seller_id}/shipping/schedule/{logistic_type}` →
+        `schedule.{monday..sunday} = {work, detail: [{cutoff, from, ...}]}`.
+        Na agência (`xd_drop_off`) `cutoff` é o "vendido até" e `from` o "envie
+        até" do painel do ML ("13:00h — Envie o que tiver vendido até as
+        08:00h"). Só leitura.
+
+        None = a conta não tem agenda para esse tipo (o ML responde 404 "Seller
+        does not have the specified logistic type"). Qualquer outra falha
+        levanta: quem chama decide (ver services/ml_agenda_envio)."""
+        uid = await self._id_vendedor()
+        if not uid:
+            raise RuntimeError("conta sem user_id")
+        r = await self._request("GET", f"/users/{uid}/shipping/schedule/{logistic_type}")
+        if r.status_code == 404:
+            return None
+        r.raise_for_status()
+        corpo = r.json()
+        return corpo if isinstance(corpo, dict) else {}
+
     async def get_claim(self, claim_id: str | int) -> dict:
         """Fetch a post-purchase claim/mediation detail.
 

@@ -331,6 +331,7 @@ from app.models.product import (
     ProductLink,
     VinculoDesfeito,
 )
+from app.models.ml_agenda_envio import MlAgendaEnvio, MlPrazoAgenda
 from app.models.pedido_cep_loja import PedidoCepLoja
 from app.models.pedido_situacao import PedidoAlteracao, PedidoSituacaoHistorico, PedidoTransicao
 from app.models.produto_cadastro import ProdutoCadastro, ProdutoCadastroTipo
@@ -603,6 +604,8 @@ __all__ = [
     "OrganizarPrevia",
     "CentroCusto",
     "PedidoAlteracao",
+    "MlAgendaEnvio",
+    "MlPrazoAgenda",
     "PedidoCepLoja",
     "PedidoSituacaoHistorico",
     "PedidoTransicao",

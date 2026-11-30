@@ -4338,6 +4338,19 @@ async def check_marketplace_shipped_orders(ctx: dict) -> None:
         logger.exception("shipment_check_cron_unhandled")
 
 
+async def ml_agenda_envio_diaria(ctx: dict) -> None:
+    """Lê a agenda de envio de todas as contas ML ativas (dono, 30/11/2026):
+    "vendido até" e "envie até" de cada dia, por tipo de agência. Mudou = aviso
+    no sino. O robô de envio também relê quando precisa (cache de 30 min); esta
+    rodada cobre a conta sem pedido aberto. Ver services/ml_agenda_envio."""
+    from app.services import ml_agenda_envio
+
+    try:
+        await ml_agenda_envio.run_ler_agendas()
+    except Exception:  # noqa: BLE001
+        logger.exception("ml_agenda_envio_diaria_falhou")
+
+
 async def temu_envio_sweep(ctx: dict) -> None:
     """Pedido Temu vermelho que a transportadora já coletou → 15 no Bling.
 
@@ -7042,6 +7055,10 @@ class WorkerSettingsMarketplace:
         # AliExpress (27/10): a mesma rodada, com os Correios da etiqueta.
         # :09/:24/:39/:54 também ficam fora dos slots da Logística e da Temu.
         cron(aliexpress_envio_sweep, minute={9, 24, 39, 54}, run_at_startup=False, timeout=600),
+        # Agenda de envio das contas ML (30/11): 06:44 e 12:44 BRT (09:44/15:44
+        # UTC) — antes da separação da manhã e antes do corte da tarde. :44 fica
+        # fora dos slots acima. O robô de envio relê sozinho a cada 30 min.
+        cron(ml_agenda_envio_diaria, hour={9, 15}, minute=44, run_at_startup=False, timeout=300),
     ]
     queue_name = ARQ_MARKETPLACE_QUEUE
     # Concorrência baixa — 1 tick por minuto, serializado pelo advisory

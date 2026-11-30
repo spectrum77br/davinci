@@ -918,6 +918,15 @@ async def list_estoque_pedidos(
         if _flex_config.pode_ver(user)
         else set()
     )
+    # Prazo do ML de agência que saiu da AGENDA DA CONTA (dono, 30/11/2026):
+    # o "vendido até / envie até" do dia vira a dica do "envio dd/mm hh:mm".
+    # Só quando o prazo gravado no pedido é o mesmo que a agenda deu.
+    from app.services import ml_agenda_envio as _ml_agenda
+
+    agenda_por_bling_id = await _ml_agenda.dicas_dos_prazos(
+        session,
+        {o.bling_id: o.marketplace_ship_deadline for o in orders if o.bling_id},
+    )
     result: list[dict[str, Any]] = []
     for o in orders:
         check = checks_map.get(str(o.id), {"conferido": False, "observacao": None})
@@ -1017,6 +1026,12 @@ async def list_estoque_pedidos(
                 o.marketplace_ship_deadline.isoformat()
                 if o.marketplace_ship_deadline
                 else None
+            ),
+            # {"vendido_ate": "08:00", "envie_ate": "13:00"} quando o prazo saiu
+            # da agenda de envio da conta no ML; null nos outros (SLA, outras
+            # plataformas). A tela põe na dica e não aplica a folga do 23:59.
+            "ship_deadline_agenda": (
+                agenda_por_bling_id.get(int(o.bling_id)) if o.bling_id else None
             ),
             # Quando o papel de previsão deste pedido saiu na impressora
             # (null = nunca). A tela mostra "🖨 HH:MM" sob o selo amarelo.

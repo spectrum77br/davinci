@@ -175,7 +175,10 @@ EXCLUIDAS = re.compile(
     # O quadro `pedido_transicoes` (Cadastros, só administrador) fica COM.
     # O CEP da entrega que a loja diz (0535, 30/11/2026): escrito pelo
     # shipment check a cada leitura que muda — máquina, e é dado do cliente.
-    r"|pedido_(situacao_historico|alteracoes|cep_loja)$)"
+    r"|pedido_(situacao_historico|alteracoes|cep_loja)$"
+    # Agenda de envio do ML e o prazo que sai dela (0536, 30/11/2026): lidas e
+    # recalculadas pela máquina (a agenda todo dia, o prazo a cada minuto).
+    r"|ml_(agenda_envio|prazo_agenda)$)"
     r"|(_bak|bkp|backup)",
     re.I,
 )

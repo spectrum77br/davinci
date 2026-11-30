@@ -644,6 +644,10 @@ _CLEANUP_TABLES = (
     "bling_orders",
     # 0535: o CEP da entrega que a loja diz (sem FK; por pedido do Bling).
     "pedido_cep_loja",
+    # 0536: o prazo pela agenda (SET NULL → integrations) e a agenda de envio do ML
+    # (CASCADE → integrations): antes de integrations.
+    "ml_prazo_agenda",
+    "ml_agenda_envio",
     "situacao_bling",
     "background_job_details",
     "background_jobs",

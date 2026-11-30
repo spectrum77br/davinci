@@ -47,7 +47,7 @@ from app.db import session_scope
 from app.models import BlingOrder, Integration, IntegrationPlatform
 from app.models.company import Store
 from app.security.cipher import decrypt_json, encrypt_json
-from app.services import cep_loja, flex_config, flex_envio
+from app.services import cep_loja, flex_config, flex_envio, ml_agenda_envio
 from app.services.advisory_lock import SYNC_NAMESPACE
 from app.services.amazon_shipment_status import (
     AMAZON_EASYSHIP_SAIU,
@@ -243,6 +243,42 @@ def _mark_not_found(key: str) -> None:
 # processo — 1 resolução por pedido por vida do worker.
 _ml_pack_real_order: dict[str, str] = {}
 
+# ── Agenda de envio (dono, 30/11/2026) ──────────────────────────────────────
+# Pedido ML de AGÊNCIA (xd_drop_off/drop_off) de conta com agenda conhecida tem
+# o prazo RECALCULADO a cada passada enquanto não sai (services/ml_agenda_envio):
+# vale sempre a agenda atual. O `/sla` do ML entra só como piso (o DIA que o ML
+# dá: fabricação, buffering) e é relido no máximo a cada 30 min por envio — ou
+# antes, quando o estado do envio muda (buffered → pronto: o ML passa da data
+# 23:59 para a hora de verdade). Em memória: zera no restart (1 leitura a mais).
+_ML_SLA_TTL_S = 30 * 60
+_ML_SLA_MAX = 5000
+# shipment_id → (relógio monotônico, "status/substatus", expected_date UTC | None)
+_ml_sla_cache: dict[str, tuple[float, str, datetime | None]] = {}
+
+
+async def _ml_sla_do_envio(
+    client: MercadoLivreClient, shipment_id: str, estado: str
+) -> datetime | None:
+    """`/shipments/{id}/sla expected_date` (UTC) com cache curto. Falha = o último lido (ou
+    None); nunca levanta."""
+    agora = time.monotonic()
+    guardado = _ml_sla_cache.get(shipment_id)
+    if guardado is not None and guardado[1] == estado and agora - guardado[0] < _ML_SLA_TTL_S:
+        return guardado[2]
+    try:
+        sla = await client.get_shipment_sla(shipment_id)
+        dl = _iso_to_utc_dt(sla.get("expected_date"))
+    except Exception as e:  # noqa: BLE001 — o piso é opcional
+        logger.info("shipment_check_ml_sla_failed", shipment_id=shipment_id, err=str(e)[:120])
+        return guardado[2] if guardado is not None else None
+    if len(_ml_sla_cache) >= _ML_SLA_MAX:
+        for chave, _v in sorted(_ml_sla_cache.items(), key=lambda kv: kv[1][0])[
+            : _ML_SLA_MAX // 5
+        ]:
+            _ml_sla_cache.pop(chave, None)
+    _ml_sla_cache[shipment_id] = (agora, estado, dl)
+    return dl
+
 
 def _operational_ship_date(ship_dt: datetime) -> date:
     """Retorna a data BRT em que o evento aconteceu. Sem cutoff —
@@ -307,7 +343,11 @@ def _ml_corte_agencia(dl: datetime) -> datetime:
     os pacotes às agências na MANHÃ SEGUINTE ao dia em que o pedido cai
     — postar no outro dia não é atraso. Logo, SLA 23:59 de hoje (ou
     passado) ganha +1 dia; data futura fica como veio (o ML já embutiu
-    a folga do próprio corte da agência)."""
+    a folga do próprio corte da agência).
+
+    Desde 30/11/2026 (dono) só vale para conta SEM agenda de envio conhecida:
+    com agenda, o prazo do pedido de agência é o "envie até" do dia em que ele
+    sai (services/ml_agenda_envio) e a folga da manhã seguinte acabou."""
     dl_brt = dl.astimezone(_BRT)
     if (dl_brt.hour, dl_brt.minute) != (23, 59):
         return dl  # coleta/cross-docking: hora real de coleta vale como veio
@@ -426,6 +466,7 @@ async def run_check_marketplace_shipped_orders() -> dict[str, int]:
             query_errors: list[str] = []
             envios: dict[int, dict[str, Any]] = {}
             ceps: dict[int, str] = {}
+            prazos_agenda: dict[int, ml_agenda_envio.PrazoAgenda] = {}
             try:
                 shipped_bling_ids = await _check_marketplace_shipped(
                     session, integration, orders, deadlines,
@@ -434,6 +475,7 @@ async def run_check_marketplace_shipped_orders() -> dict[str, int]:
                     query_errors=query_errors,
                     envios=envios,
                     ceps=ceps,
+                    prazos_agenda=prazos_agenda,
                 )
             except Exception as e:  # noqa: BLE001
                 logger.exception(
@@ -499,6 +541,21 @@ async def run_check_marketplace_shipped_orders() -> dict[str, int]:
                 )
                 if res.rowcount:
                     summary["deadlines_updated"] += 1
+            # De onde saiu o prazo do ML de agência (a agenda: o dia, o "vendido
+            # até / envie até", o SLA cru) — a dica da tela. SAVEPOINT: falha
+            # aqui não derruba o prazo já gravado nem o resto da varredura.
+            if prazos_agenda:
+                try:
+                    async with session.begin_nested():
+                        n_agenda = await ml_agenda_envio.gravar_prazos(
+                            session, integration.id, prazos_agenda
+                        )
+                    if n_agenda:
+                        summary["prazos_agenda"] = summary.get("prazos_agenda", 0) + n_agenda
+                except Exception as e:  # noqa: BLE001
+                    logger.warning(
+                        "shipment_check_prazo_agenda_falhou", loja=loja, err=type(e).__name__
+                    )
 
             if not shipped_bling_ids:
                 continue
@@ -903,6 +960,7 @@ async def _check_marketplace_shipped(
     query_errors: list[str] | None = None,
     envios: dict[int, dict[str, Any]] | None = None,
     ceps: dict[int, str] | None = None,
+    prazos_agenda: dict[int, ml_agenda_envio.PrazoAgenda] | None = None,
 ) -> dict[int, date | None]:
     """Returns `{bling_id: real_ship_date_BRT}` for orders the marketplace
     reports as shipped. Value is None when the marketplace surfaced the
@@ -915,7 +973,9 @@ async def _check_marketplace_shipped(
     `ship_by_date`, TikTok `rts_sla_time`, Amazon `LatestShipDate` (DBA: fim
     da janela da etiqueta / 14:00, ver `_prazo_amazon`), ML
     `/shipments/{id}/sla` (este só quando ainda NULL no banco: custa 1
-    request extra por pedido).
+    request extra por pedido). ML de AGÊNCIA com agenda da conta: o prazo
+    sai da agenda a cada passada (`prazos_agenda` recebe o cálculo, ver
+    services/ml_agenda_envio).
 
     `envios` (opcional, mutado in-place): `{bling_id: {"envio_tipo",
     "envio_flex"}}` do pedido cujo envio foi lido aqui — Shopee pelo canal do
@@ -1054,11 +1114,18 @@ async def _check_marketplace_shipped(
     elif platform == IntegrationPlatform.ML:
         client = MercadoLivreClient(creds, on_token_refresh=_persist)
         sem = asyncio.Semaphore(_PER_ORDER_CONCURRENCY)
+        # A agenda de envio da conta (guardada; relida no ML quando velha).
+        # ANTES do gather: a leitura pode renovar o token, que grava na sessão.
+        # Nunca levanta — sem agenda o prazo segue como antes.
+        agendas = await ml_agenda_envio.agendas_para_o_robo(integration, client)
 
         async def _one_ml(o: BlingOrder) -> tuple[int, date | None] | None:
             """Estado de envio de UM pedido ML. None = não enviado/erro."""
             async with sem:
-                return await _ml_shipped_for(client, o, deadlines, envios=envios, ceps=ceps)
+                return await _ml_shipped_for(
+                    client, o, deadlines, envios=envios, ceps=ceps,
+                    agendas=agendas, prazos_agenda=prazos_agenda,
+                )
 
         targets = [
             o for o in orders
@@ -1128,6 +1195,8 @@ async def _ml_shipped_for(
     *,
     envios: dict[int, dict[str, Any]] | None = None,
     ceps: dict[int, str] | None = None,
+    agendas: dict[str, ml_agenda_envio.Agenda] | None = None,
+    prazos_agenda: dict[int, ml_agenda_envio.PrazoAgenda] | None = None,
 ) -> tuple[int, date | None] | None:
     """`(bling_id, data_envio)` se o ML confirma que o pacote saiu; None se
     não saiu (ou se a consulta falhou). Extraído do laço pra rodar N pedidos
@@ -1135,7 +1204,11 @@ async def _ml_shipped_for(
 
     `envios` recebe o tipo de envio (Flex) e `ceps` o CEP da entrega
     (`receiver_address.zip_code`) do `/shipments` que o passe 2 já busca —
-    nenhuma chamada a mais."""
+    nenhuma chamada a mais.
+
+    `agendas` = a agenda de envio da conta por tipo de logística (ver
+    services/ml_agenda_envio). Pedido de agência NÃO enviado com agenda: o
+    prazo sai dela a cada passada (`prazos_agenda` recebe o cálculo)."""
     numeroloja = str(o.numeroloja)
     order_id = _ml_pack_real_order.get(numeroloja, numeroloja)
     via_pack = order_id != numeroloja
@@ -1241,11 +1314,34 @@ async def _ml_shipped_for(
             ship_data.get("last_updated") or ship_data.get("date_created")
         )
 
-    # NÃO enviado — aproveita que já temos o shipment em mãos pra capturar
-    # o "despachar até" (/sla.expected_date = horário de corte: 13:00 em
-    # coleta, 23:59 em agência — este ganha +1 dia quando cai no próprio
-    # dia, ver _ml_corte_agencia; o Flex nunca). Só quando ainda NULL no banco: custa 1
-    # request extra por pedido, e o ML raramente muda o prazo depois.
+    # NÃO enviado, pedido de AGÊNCIA de conta com agenda (dono, 30/11/2026):
+    # o prazo é o "envie até" do dia em que o pedido sai pela agenda da conta,
+    # RECALCULADO a cada passada (vale sempre a agenda atual). O `/sla` entra
+    # só como piso do dia (cache curto). Sem como calcular, segue abaixo.
+    tipo = flex_envio.tipo_envio_ml(ship_data)
+    agenda = (
+        (agendas or {}).get(tipo)
+        if tipo in ml_agenda_envio.TIPOS_AGENCIA and not eh_flex
+        else None
+    )
+    if deadlines is not None and agenda is not None and o.bling_id:
+        prazo_sla = await _ml_sla_do_envio(
+            client, str(shipment_id), f"{ship_status2}/{substatus}"
+        )
+        calc = ml_agenda_envio.prazo_do_pedido(
+            agenda, str(tipo), pedido=data, envio=ship_data, prazo_sla=prazo_sla
+        )
+        if calc is not None:
+            deadlines[int(o.bling_id)] = calc.prazo
+            if prazos_agenda is not None:
+                prazos_agenda[int(o.bling_id)] = calc
+            return None
+
+    # Sem agenda (coleta, Flex, conta sem agenda): aproveita que já temos o
+    # shipment em mãos pra capturar o "despachar até" (/sla.expected_date =
+    # horário de corte: 13:00 em coleta, 23:59 em agência — este ganha +1 dia
+    # quando cai no próprio dia, ver _ml_corte_agencia; o Flex nunca). Só
+    # quando ainda NULL no banco: custa 1 request extra por pedido.
     if deadlines is not None and o.marketplace_ship_deadline is None:
         try:
             sla = await client.get_shipment_sla(str(shipment_id))
