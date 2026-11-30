@@ -63,6 +63,16 @@ no tipo é recusado; condição em uso (produtos com a marca em `produto_regra_c
 próprio DaVinci) NÃO sai nem muda de tipo (409 `condicao_em_uso`, com quantos usam; o FK RESTRICT
 segura a corrida da lixeira); renomear pode (o produto guarda o id). GET /condicoes: as condições
 (id e nome, A–Z), para o menu de caixinhas do campo Condição — qualquer pessoa logada e ativa.
+
+30/11/2026 (Cor e Condição pelo campo): Avulso, Novo e Salvado passam a ser procurados pelo NOME
+(services/produto_condicao.chave_da_condicao: sem acento, maiúsculas nem espaços nas pontas) — a
+Devolução marca sozinha e o sistema pergunta "é avulso? é salvado?" por eles. Por isso esses três
+não trocam de nome, não saem e não mudam de tipo, com ou sem produto usando (409
+`condicao_nome_fixo`; o GET /uso já avisa a lixeira com `bloqueia`); só a grafia pode mudar
+("avulso" → "Avulso"). E nenhuma outra condição passa a se chamar como um deles com outra grafia
+("Avulsó": 409 `condicao_nome_reservado`). Criar, renomear e excluir as OUTRAS condições continua
+como antes (o molde é o dos nomes procurados da Categoria de venda,
+services/categorias_venda.NOMES_PROCURADOS).
 """
 
 from __future__ import annotations
@@ -97,6 +107,7 @@ from app.models.produto_cadastro import (
 from app.services import categorias_venda as cv
 from app.services import centros_custo
 from app.services import produto_cadastros as svc
+from app.services import produto_condicao as pcond
 from app.services.pricing.custo_total import recalcular_contas_da_raiz
 
 router = APIRouter(prefix="/api/produto-cadastros", tags=["produto_cadastros"])
@@ -410,6 +421,51 @@ def _msg_condicao_em_uso(n: int, nome: str) -> str:
     )
 
 
+def _msg_condicao_fixa(nome: str) -> str:
+    """30/11/2026: por que Avulso, Novo e Salvado não trocam de nome nem saem."""
+    return (
+        f"A condição “{nome}” não pode ser renomeada nem excluída: o sistema usa esta condição "
+        "pelo nome (é por ele que sabe o que é avulso, novo e salvado, e a Devolução marca "
+        "sozinha). Para outro nome, crie uma condição nova."
+    )
+
+
+def _conferir_condicao_fixa(tipo: ProdutoCadastroTipo, nome: str) -> None:
+    """Avulso, Novo e Salvado (services/produto_condicao) não deixam de existir no tipo
+    Condição: excluir, trocar de tipo ou trocar o nome por outro é recusado, com ou sem uso."""
+    if tipo.chave == CHAVE_CONDICAO and pcond.chave_da_condicao(nome):
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            detail={"code": "condicao_nome_fixo", "mensagem": _msg_condicao_fixa(nome)},
+        )
+
+
+async def _conferir_condicao_reservada(
+    session: AsyncSession, tipo: ProdutoCadastroTipo, nome: str, menos: UUID | None = None
+) -> None:
+    """Nenhuma OUTRA condição passa a ter o nome de uma das três com outra grafia ("Avulsó",
+    que o índice único não vê): o sistema acharia duas com a mesma chave. A primeira (num banco
+    sem a carga da 0522) pode ser criada."""
+    chave = pcond.chave_da_condicao(nome) if tipo.chave == CHAVE_CONDICAO else None
+    if chave is None:
+        return
+    q = select(ProdutoCadastro.id, ProdutoCadastro.nome).where(ProdutoCadastro.tipo_id == tipo.id)
+    if menos is not None:
+        q = q.where(ProdutoCadastro.id != menos)
+    for _id, existente in (await session.execute(q)).all():
+        if pcond.chave_da_condicao(existente) == chave:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                detail={
+                    "code": "condicao_nome_reservado",
+                    "mensagem": (
+                        f"Já existe a condição “{existente}”, que o sistema usa pelo nome; "
+                        "escolha outro nome."
+                    ),
+                },
+            )
+
+
 async def _uso(
     tipo: ProdutoCadastroTipo,
     nome: str,
@@ -434,6 +490,12 @@ async def _uso(
     if tipo.chave == CHAVE_CONDICAO and session is not None and cadastro_id is not None:
         # M-122: a condição do produto mora no DaVinci, pelo id (como a cor).
         n = await produtos_com_condicao(session, cadastro_id)
+        if pcond.chave_da_condicao(nome):
+            # 30/11/2026: Avulso, Novo e Salvado não saem nem com zero produtos (a lixeira só
+            # avisa, sem Excluir).
+            return UsoOut(
+                regra=CHAVE_CONDICAO, produtos=n, bloqueia=True, mensagem=_msg_condicao_fixa(nome)
+            )
         return UsoOut(
             regra=CHAVE_CONDICAO,
             produtos=n,
@@ -485,6 +547,8 @@ async def _pode_tirar(
     cadastro_id: UUID | None = None,
 ) -> None:
     """O nome deixa de existir no tipo (excluir, renomear, trocar de tipo): confere o uso."""
+    # 30/11/2026: Avulso, Novo e Salvado não saem (antes do uso: nem vale desmarcar nos produtos).
+    _conferir_condicao_fixa(tipo, nome)
     uso = await _uso(tipo, nome, session, cadastro_id)
     if uso.regra == CHAVE_COR and uso.bloqueia:
         raise HTTPException(
@@ -713,6 +777,7 @@ async def criar(
     tipo = await _tipo(session, body.tipo_id)
     nome = _nome(body.nome, "cadastro")
     await _sem_repetir_nome(session, tipo, nome)
+    await _conferir_condicao_reservada(session, tipo, nome)
     cad = ProdutoCadastro(tipo_id=tipo.id, nome=nome)
     session.add(cad)
     try:
@@ -736,8 +801,13 @@ async def editar(
     nome = _nome(body.nome, "cadastro") if body.nome is not None else cad.nome
     if depois.id == antes.id and nome == cad.nome:
         return _cadastro_out(cad, antes)
-    await _sem_repetir_nome(session, depois, nome, menos=cad.id)
     mudou_tipo = depois.id != antes.id
+    # 30/11/2026: Avulso, Novo e Salvado não trocam de nome nem de tipo (o sistema os procura
+    # pelo nome). Só a grafia passa ("avulso" → "Avulso"): a chave continua a mesma.
+    if mudou_tipo or pcond.chave_da_condicao(nome) != pcond.chave_da_condicao(cad.nome):
+        _conferir_condicao_fixa(antes, cad.nome)
+    await _sem_repetir_nome(session, depois, nome, menos=cad.id)
+    await _conferir_condicao_reservada(session, depois, nome, menos=cad.id)
     # Trocar só maiúsculas ("celular" → "Celular") no mesmo tipo não tira o nome de ninguém.
     # M-107: renomear a cor também não (o produto guarda o id e mostra o nome novo); só sair do
     # tipo Cor confere o uso. M-122: a Condição, igual (o produto guarda o id).

@@ -49,6 +49,14 @@ respondeu 504) — `conferir_entradas_pendentes` procura o movimento no espelho
 pessoa confere no extrato antes de tentar de novo, senão dobra o estoque).
 Enquanto a entrada não está ok, o item NÃO conta como resolvido na situação do
 pedido (o pedido não vai para Resolvido com o produto fora do estoque).
+
+Cor e Condição pelo campo (30/11/2026): o código que a devolução CRIA (z000N,
+z000N.<tag>, base.us) já nasce com a Condição marcada no Produtos 2 — Avulso, e
+também Salvado quando voltou como usado OU quando o produto original já é
+salvado (o nome clonado dele continua dizendo SALVADO) — e com a Cor do produto
+original (`_marcar_condicao_do_criado` → services/produto_condicao). O
+" AVULSO" / " AVULSO SALVADO" no nome continua sendo escrito como sempre. A
+marca é best-effort: falhou, fica só o aviso no log e a volta ao estoque segue.
 """
 
 from __future__ import annotations
@@ -62,6 +70,7 @@ import structlog
 from sqlalchemy import func, or_, select, union
 
 from app.config import get_settings
+from app.db import session_scope
 from app.models import (
     BlingOrder,
     Devolution,
@@ -75,7 +84,7 @@ from app.models import (
 )
 from app.models.enums import AlertSeverity, AlertType, IntegrationPlatform
 from app.security.cipher import decrypt_json, encrypt_json
-from app.services import espelho_situacao
+from app.services import espelho_situacao, produto_condicao
 from app.services.alerts import emit_alert
 from app.services.margem_audit import record_margem_audit
 from app.services.marketplaces.bling import BlingClient, BlingCloudflareError
@@ -1531,6 +1540,75 @@ async def _ensure_local_product(
         )
 
 
+async def _marcar_condicao_do_criado(
+    sku_novo: str,
+    sku_original: str | None,
+    *,
+    salvado: bool,
+    ctx: dict,
+    nome_original: str | None = None,
+) -> None:
+    """Cor e Condição pelo campo (30/11/2026): o código que a devolução acabou de
+    CRIAR ganha a Condição (Avulso; e Salvado quando voltou como usado) e a Cor do
+    produto original, pela chave sku_base (services/produto_condicao).
+
+    `nome_original` = o nome que o código novo clonou do original (sem o sufixo
+    que a devolução acrescenta): original que JÁ é salvado — Salvado no campo ou,
+    sem condição marcada, SALVADO/AVARIAD* nesse nome — faz o código novo nascer
+    Salvado também, mesmo voltando como Novo (o nome dele continua dizendo
+    SALVADO e o campo não pode dizer o contrário).
+
+    Em sessão PRÓPRIA, com commit próprio: a correção manual de estoque não faz
+    commit, e uma falha aqui (banco, condição que não existe mais) não pode sujar
+    a transação de quem chamou. Best-effort como `_ensure_local_product`: NUNCA
+    derruba a volta ao estoque — só avisa no log (a carga
+    scripts/produto_cor_condicao_carga.py marca depois o código que ficou SEM
+    condição nenhuma; o que ficou pela metade ela mostra em "Dúvidas").
+    Dentro do pedido de uma pessoa o Histórico registra sozinho (gatilho do banco)
+    e ela fica como quem marcou; no worker (nova tentativa) fica sem pessoa."""
+    try:
+        from app.historico.contexto import ator_atual
+
+        ator = ator_atual()
+        ator_id = ator.user_id if ator is not None and ator.grava else None
+        async with session_scope() as s:
+            feito = await produto_condicao.marcar_produto_criado(
+                s,
+                sku_novo,
+                sku_original,
+                salvado=salvado,
+                ator=ator_id,
+                nome_original=nome_original,
+            )
+        marcacao, cor = feito.marcacao, feito.cor
+        if feito.mesma_chave:
+            # base.<tag de envio> é o MESMO produto em outra tag: marcar ali marcaria
+            # todas as tags do produto de linha.
+            logger.info("devolution_stock_condicao_mesma_chave", sku_novo=sku_novo, **ctx)
+            return
+        if marcacao is not None and (marcacao.motivo or marcacao.sem_cadastro):
+            # Código que não serve de chave, ou Avulso/Salvado fora de Cadastros › Produtos.
+            logger.warning(
+                "devolution_stock_condicao_incompleta",
+                sku_novo=sku_novo,
+                motivo=marcacao.motivo,
+                sem_cadastro=list(marcacao.sem_cadastro),
+                **ctx,
+            )
+        logger.info(
+            "devolution_stock_condicao_marcada",
+            sku_novo=sku_novo,
+            condicoes=list(marcacao.marcadas) if marcacao is not None else [],
+            salvado_do_original=feito.salvado_do_original,
+            cor=cor.cor if cor is not None and cor.gravou else None,
+            **ctx,
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "devolution_stock_condicao_falhou", sku_novo=sku_novo, error=str(exc), **ctx
+        )
+
+
 async def _create_z_product(
     client: BlingClient, session: AsyncSession, tag: str | None,
     eff_sku: str, eff_condicao: str, row: Devolution, qty: int, obs: str, ctx: dict,
@@ -1583,6 +1661,18 @@ async def _create_z_product(
     # ANTES da entrada (15/10): o webhook de estoque só grava o movimento de
     # produto que já está em products — a conferência precisa dele.
     await _ensure_local_product(session, pid, ctx)
+    # 30/11/2026: o z já nasce Avulso (e Salvado, quando Usado) e com a Cor do
+    # original no Produtos 2. Antes da entrada: se ela falhar, o produto existe
+    # e a nova tentativa entra por "destino existente", que não marca.
+    # `base_name` é o nome clonado: se o original já é salvado (z0050 "… AVULSO
+    # SALVADO" voltando Novo → "… AVULSO SALVADO AVULSO"), o z nasce Salvado.
+    await _marcar_condicao_do_criado(
+        target_sku,
+        eff_sku,
+        salvado=eff_condicao == "Usado",
+        ctx=ctx,
+        nome_original=base_name,
+    )
     await _entrada_em_produto_criado(
         client, pid, qty=qty, obs=obs, cost=cost, sku=target_sku, action="product_created_avulso"
     )
@@ -1634,6 +1724,16 @@ async def _return_with_suffix(
 
     pid = int(product_id)
     await _persist_cost(client, pid, cost, ctx)
+    # 30/11/2026: marca só quando o código criado é OUTRO produto (base.us); com
+    # tag de envio (base.sp) é o mesmo produto em outra tag e nada é marcado
+    # (produto_condicao.marcar_produto_criado decide pela chave).
+    await _marcar_condicao_do_criado(
+        target_sku,
+        eff_sku,
+        salvado=ctx.get("eff_condicao") == "Usado" or suffix == "us",
+        ctx=ctx,
+        nome_original=row.produtos,
+    )
     await _lancar_entrada(
         client, pid, qty=qty, obs=obs, cost=cost, sku=target_sku, action="product_created_suffix"
     )
@@ -1721,6 +1821,8 @@ async def _return_usado(
     pid = int(product_id)
     await _persist_cost(client, pid, cost, ctx)
     await _ensure_local_product(session, pid, ctx)
+    # 30/11/2026: o z do usado nasce Avulso + Salvado e com a Cor do original.
+    await _marcar_condicao_do_criado(z_sku, sku or None, salvado=True, ctx=ctx)
     await _entrada_em_produto_criado(
         client, pid, qty=qty, obs=obs, cost=cost, sku=z_sku, action="product_created_usado"
     )
