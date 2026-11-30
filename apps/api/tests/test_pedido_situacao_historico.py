@@ -290,6 +290,42 @@ async def test_a_pessoa_dita_por_quem_chama(db, bling, quadro, make_user):
     assert (b.usuario_id, b.usuario_nome) == (None, "Robô dos Chamados")
 
 
+async def test_rodar_agora_da_ouvidoria_fica_no_nome_do_robo(
+    db, bling, quadro, make_user, robo_margem, monkeypatch
+):
+    """Ouvidoria › Robô da Margem › "Rodar agora": a varredura roda num BackgroundTask DEPOIS da
+    resposta. É trabalho do robô (o Sistema › Histórico já para de marcar a pessoa: `grava` vira
+    False, `escrita` não) — a troca fica com "Robô da Margem", não com quem clicou. Pela rota de
+    verdade, com o cookie de sessão (o `auth_as` não passa pelo contexto do clique)."""
+    from app.config import get_settings
+    from app.main import app
+    from app.routers import ouvidoria
+    from app.security.jwt import issue_session_token
+
+    await robo_margem()
+    eu = await make_user(role=UserRole.ADMIN, email="harry@davinci-test.com")
+    eu.name = "harry potter"
+    await db.commit()
+    await _pedido(db, situacao="6")
+
+    async def _varredura():  # o que margem_auto_hold._hold_one faz no Bling
+        with psh.quem_fez(psh.ROBO_MARGEM):
+            await bling.client.update_order_situacao(BID, 83955)
+        return {"held": 1}
+
+    monkeypatch.setitem(ouvidoria.RUNNERS, "vigia_margem", lambda: _varredura)
+    token, _, _ = issue_session_token(sub=eu.open_id, role="admin")
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as c:
+        c.cookies.set(get_settings().cookie_name, token)
+        r = await c.post("/api/ouvidoria/robos/vigia_margem/rodar")
+    assert r.status_code == 200, r.text
+    [h] = await _linhas(db)
+    assert (h.de_id, h.para_id) == (6, 83955)
+    assert (h.usuario_id, h.usuario_nome) == (None, "Robô da Margem")
+
+
 async def test_fora_da_tabela_marca_e_avisa_uma_vez_por_dia(db, bling, quadro):
     await _pedido(db, situacao="15")
     # 15 → 6 não está no quadro; 6 → 9 está, mas Inativa.

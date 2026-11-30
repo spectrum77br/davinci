@@ -14,8 +14,9 @@ Uma linha por TROCA de situação do pedido (não por item) em `pedido_situacao_
    duplica: ela já é o último `para` quando a releitura chega. Pedido novo não gera linha.
 
 QUEM FEZ (item 2 e 3), nesta ordem: a pessoa dita por quem chama (`quem_fez(usuario_id=…)`), a
-pessoa do clique (`historico.contexto.ator_atual()` num pedido de ESCRITA de pessoa — o mesmo
-critério do Sistema › Histórico; o login = nome ou e-mail), o nome do robô (parâmetro `robo` ou a
+pessoa do clique (`historico.contexto.ator_atual()` num pedido de ESCRITA de pessoa, enquanto ele
+marca o banco — `ator.grava`, o mesmo critério do Sistema › Histórico: o que roda depois da
+resposta é do robô; o login = nome ou e-mail), o nome do robô (parâmetro `robo` ou a
 marca `quem_fez(ROBO_…)` em volta da chamada) e, sem nada disso, "DaVinci". Hoje todo ponto que
 muda a situação tem o nome do seu robô (ROBO_*, abaixo): "DaVinci" só aparece para um ponto novo
 que nasça sem nome. A marca é uma ContextVar (o mesmo desenho de `threema_registro.envio`):
@@ -217,10 +218,13 @@ async def _quem(
 
     uid, nome = marca.usuario_id, marca.usuario_nome
     if uid is None:
-        # O clique: pedido de ESCRITA de pessoa (o mesmo critério do Sistema › Histórico — o
-        # robô disfarçado de pedido, como o recarregar automático da Margem, não é da pessoa).
+        # O clique: pedido de ESCRITA de pessoa, ENQUANTO ele marca o banco (`grava`, o mesmo
+        # critério do Sistema › Histórico). O robô disfarçado de pedido (o recarregar automático
+        # da Margem) não é da pessoa; o que roda DEPOIS da resposta também não (o "Rodar agora"
+        # da Ouvidoria roda a varredura do Robô da Margem num BackgroundTask: `grava` já é False,
+        # `escrita` continua True).
         ator = ator_atual()
-        if ator is not None and ator.user_id is not None and ator.escrita:
+        if ator is not None and ator.user_id is not None and ator.grava:
             uid, nome = ator.user_id, ator.nome or nome
     if uid is not None:
         # A pessoa tem de existir (FK): o id de quem já saiu do cadastro fica só com o nome.
