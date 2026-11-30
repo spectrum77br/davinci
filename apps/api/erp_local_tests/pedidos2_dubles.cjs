@@ -61,9 +61,12 @@ const ALTERACAO={id:1,quando:'2026-11-29T17:42:10-03:00',data:'29/11/2026',hora:
  texto:'Produto trocado: Kit Malas Onda P7 tamanho 16.20.24 Polegadas - Rosa (b112.16.20.24) → Kit Malas Onda P7 tamanho 16.20.24 Polegadas - Azul Claro (b111.16.20.24)',
  sku_antes:'b112.16.20.24',nome_antes:'Kit Malas Onda P7 tamanho 16.20.24 Polegadas - Rosa',sku_depois:'b111.16.20.24',nome_depois:'Kit Malas Onda P7 tamanho 16.20.24 Polegadas - Azul Claro'};
 
+// O modo consulta como o servidor de verdade o manda (consulta.state): a etiqueta fica FORA dos posts de
+// leitura (baixar no Mercado Livre a marca como impressa lá). `labels: true` = a rota liberada (o que só
+// muda com o OK do dono), para os testes da impressão.
 function fake(opts={}){
  const consulta=opts.consulta===false?{active:false,read_posts:[]}:{active:true,reason:'automático',message:'Modo consulta: o Bling manda.',
-  read_posts:['/api/erp-local/store-sales/tracking','/api/erp-local/store-sales/lista','/api/erp-local/store-sales/excel',...(opts.labels===false?[]:['/api/erp-local/store-sales/labels'])],writes:[]};
+  read_posts:['/api/erp-local/store-sales/tracking','/api/erp-local/store-sales/lista','/api/erp-local/store-sales/excel',...(opts.labels===true?['/api/erp-local/store-sales/labels']:[])],writes:[]};
  const f={calls:[],held:{},total:197,vendas:plain(VENDAS),alt:{},altResp:null,trocarResp:null,resumoResp:null,situacoesResp:null,excelResp:null,labelResp:null};
  f.state={products:plain(PRODUTOS),deposits:[{id:'geral',name:'Geral'}],orders:[],purchases:[],movements:[],events:[],accounts:[],situations:{names:NOMES,orders:{}},consulta};
  // Segura a resposta de um caminho até f.release(caminho) (para ver o "Carregando…").

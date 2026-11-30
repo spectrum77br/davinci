@@ -375,6 +375,8 @@ const pvProdutoText=i=>`${pvTimes(i)}${i.nome||i.sku||pvDash}`;
 // O rastreio que a pessoa leu agora no selo "Ler na conta" (até a próxima leitura da lista trazê-lo).
 const pvTracking=new Map();
 const pvLabel={aguardando:'Aguardando',disponivel:'Disponível'};
+const PV_LABELS_OFF='A etiqueta não pode ser impressa no modo consulta.';
+const pvLabelsOff=()=>typeof window.erpConsultaRefuses==='function'&&window.erpConsultaRefuses('POST','/api/erp-local/store-sales/labels');
 // Cópia: a de hora em hora (`source`) e a venda guardada como lida de uma cópia, do Bling ou do UpSeller
 // (`copia`, sem `source`): o ERP não lê essa conta — sem etiqueta para imprimir, sem "Ler na conta" (M-177
 // item 8) e sem "Alterar" (M-180 item 5). O Cliente segue como sempre: só a de hora em hora não abre.
@@ -406,7 +408,12 @@ function pvCell(c,s,key){
   case 'tag_envio':return pvLines(s,i=>i.tag||pvDash);
   case 'cep':return `<td class="pv-mono">${esc(s.cep||pvDash)}</td>`;
   case 'etiqueta':{
-   if(s.etiqueta==='disponivel'&&!copied)return `<td><button type="button" class="pv-link pv-etiqueta" data-pv-label="${esc(key)}" title="Clique para imprimir a etiqueta">Disponível</button></td>`;
+   if(s.etiqueta==='disponivel'&&!copied){
+    // No modo consulta o servidor recusa a etiqueta (baixar no Mercado Livre a marca como impressa lá):
+    // "Disponível" sem clique, com o motivo na dica, em vez de um clique que sempre recusa.
+    if(pvLabelsOff())return `<td title="${esc(PV_LABELS_OFF)}">Disponível</td>`;
+    return `<td><button type="button" class="pv-link pv-etiqueta" data-pv-label="${esc(key)}" title="Clique para imprimir a etiqueta">Disponível</button></td>`;
+   }
    return `<td>${esc(pvLabel[s.etiqueta]||pvDash)}</td>`;
   }
   case 'rastreamento':{
@@ -527,7 +534,7 @@ const pvSaleOf=key=>(storeSales?.items||[]).find(s=>pvSaleKey(s)===key)||null;
 async function pvEtiqueta(key){
  const s=pvSaleOf(key);if(!s)return;
  let r;try{r=await storePost('/api/erp-local/store-sales/labels',{items:[{channel:s.channel,store:s.store_id,number:s.number}]});}catch(_){message('Sem resposta do ERP. Tente de novo.',true);return;}
- if(!r.ok){const d=await r.json().catch(()=>null);message(d?.code==='consulta'?'A etiqueta não pode ser impressa no modo consulta.':pvReplyText(d,'Etiqueta indisponível.'),true);return;}
+ if(!r.ok){const d=await r.json().catch(()=>null);message(d?.code==='consulta'?PV_LABELS_OFF:pvReplyText(d,'Etiqueta indisponível.'),true);return;}
  if(Number(r.headers?.get?.('X-Labels-Missing')||0)){message('Etiqueta ainda não disponível na conta.',true);return;}
  await downloadBlob(r,'etiqueta.pdf');message('Etiqueta baixada.');
 }

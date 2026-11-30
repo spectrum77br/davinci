@@ -171,7 +171,7 @@ test('M-176: the bar filters send the contract body (nothing or all checked = no
 });
 
 test('M-177: Layout has the 16 columns A–Z (the 10 new ones off), shows them in screen order with the asked widths, and one line per item',async()=>{
- const e=await setup(),d=e.d;
+ const e=await setup({labels:true}),d=e.d;
  const box=e.menu('layout');
  assert.deepEqual([...box.querySelectorAll('[data-pv-layout-row]')].map(r=>[r.querySelector('label').textContent,r.querySelector('input').checked]),[
   ['Centro de custo',false],['CEP',false],['Chamado',false],['Cliente',true],['Conta',true],['Data',true],['Etiqueta',false],['Pedido marketplace',true],['Produtos',false],
@@ -298,7 +298,7 @@ test('M-176: Excel takes the marked (or the filtered) with the Layout columns in
 });
 
 test('M-177: "Disponível" prints that sale\'s label; still missing, refused and the modo consulta say why',async()=>{
- let e=await setup(),d=e.d;e.columns(['etiqueta']);
+ let e=await setup({labels:true}),d=e.d;e.columns(['etiqueta']);
  e.cell('2000019863142634','Etiqueta').querySelector('[data-pv-label]').click();await settle();
  assert.deepEqual(e.calls('/api/erp-local/store-sales/labels').at(-1).body,{items:[{channel:'ml',store:FORPAPER,number:'2000019863142634'}]});
  assert.deepEqual(e.downloads,['etiqueta.pdf']);assert.equal(e.notice(),'Etiqueta baixada.');
@@ -306,10 +306,18 @@ test('M-177: "Disponível" prints that sale\'s label; still missing, refused and
  assert.equal(e.notice(),'Etiqueta ainda não disponível na conta.');assert.equal(e.downloads.length,1);
  e.f.labelResp=[409,{code:'label_shipment',message:'Venda sem envio do Mercado Livre.'}];e.cell('2000019863142634','Etiqueta').querySelector('[data-pv-label]').click();await settle();
  assert.equal(e.notice(),'Venda sem envio do Mercado Livre.');
- // Sem a rota liberada no modo consulta, a recusa vem da própria tela, sem citar quem manda.
- e=await setup({labels:false});d=e.d;e.columns(['etiqueta']);
+ // O modo consulta como o servidor de verdade manda (a etiqueta fora dos posts de leitura): "Disponível"
+ // sem clique e o motivo na dica, sem citar quem manda; nada é pedido.
+ e=await setup();d=e.d;e.columns(['etiqueta']);
+ const cell=e.cell('2000019863142634','Etiqueta');
+ assert.equal(cell.textContent,'Disponível');assert.equal(cell.querySelector('[data-pv-label],button'),null);
+ assert.equal(cell.title,'A etiqueta não pode ser impressa no modo consulta.');
+ cell.click();await settle();assert.equal(e.calls('/api/erp-local/store-sales/labels').length,0);
+ // O ERP aberto fora do modo consulta (banco local): o clique imprime.
+ e=await setup({address:'http://127.0.0.1:8765/#orders',consulta:false});d=e.d;
+ d.querySelector('nav [data-page=orders]').click();d.querySelector('[data-sales-view=store]').click();await settle();e.columns(['etiqueta']);
  e.cell('2000019863142634','Etiqueta').querySelector('[data-pv-label]').click();await settle();
- assert.equal(e.notice(),'A etiqueta não pode ser impressa no modo consulta.');assert.equal(e.calls('/api/erp-local/store-sales/labels').length,0);
+ assert.equal(e.calls('/api/erp-local/store-sales/labels').length,1);assert.equal(e.notice(),'Etiqueta baixada.');
 });
 
 test('M-177/M-180: a sale kept from a copy (Bling\'s or UpSeller\'s, no source) is a copy too: Rastreamento "—", no label to print, no Alterar; the Cliente opens the sale as always',async()=>{
