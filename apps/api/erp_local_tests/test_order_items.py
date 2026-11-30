@@ -186,17 +186,16 @@ def test_only_before_the_stock_leaves(erp):
 DAVINCI = r"""
 import json, sys
 from datetime import date
-from decimal import Decimal
 from app.services.logistica_bling import build_observacoes_put_body, compose_observacoes
 from app.services.prioridade_estoque import aplicar_trocas_nos_itens
-from app.services import pedido_itens
+from app.services import pedido_alteracoes
 ask = json.load(sys.stdin)
 order, what = ask["order"], ask["what"]
-hoje = date(2026, 11, 30)
-body = build_observacoes_put_body(
-    order, compose_observacoes(order.get("observacoes"), what["line"], hoje=hoje)
-)
 if what["kind"] == "trocar":
+    hoje = date(2026, 11, 30)
+    body = build_observacoes_put_body(
+        order, compose_observacoes(order.get("observacoes"), what["line"], hoje=hoje)
+    )
     body["itens"], done = aplicar_trocas_nos_itens(
         body.get("itens") or [],
         [{"antigo": what["antigo"], "alvo": what["sku"], "alvo_id": what["id"],
@@ -205,14 +204,17 @@ if what["kind"] == "trocar":
     )
     assert done
 elif what["kind"] == "incluir":
-    body["itens"] = [*(body.get("itens") or []), {
-        "codigo": what["sku"], "descricao": what["sku"], "unidade": "UN",
-        "quantidade": what["quantidade"], "valor": float(pedido_itens.VALOR_INCLUIDO),
-        "produto": {"id": what["id"]},
-    }]
-    pedido_itens.compensar_desconto(body, pedido_itens.VALOR_INCLUIDO * what["quantidade"])
+    # Pedidos 2 › Incluir (M-188): Qtd 1 a 0,01 e o desconto do pedido +0,01.
+    body = pedido_alteracoes.corpo_para_incluir(
+        order, sku=what["sku"], produto={"id": what["id"]}, nome=what["sku"]
+    )
+    assert pedido_alteracoes.corpo_so_inclui(order, body, what["sku"])
 else:
-    body["itens"] = [i for i in body["itens"] if i["codigo"] != what["sku"]]
+    # Pedidos 2 › lixeira (M-189): a linha sai e o valor dela passa para o `recebe`.
+    body, _ = pedido_alteracoes.corpo_para_tirar(
+        order, sku=what["sku"], sku_recebe=what["recebe"]
+    )
+    assert pedido_alteracoes.corpo_so_tira(order, body, what["sku"], what["recebe"])
 print(json.dumps(body))
 """
 
@@ -255,29 +257,31 @@ def test_davinci_swap_include_and_remove_change_the_own_order(erp, client):
     assert after["observacoes"].startswith("30/11 - TROCA")
     assert held(erp) == (Decimal(0), Decimal(1))
 
-    # 2. Incluir (and the gift): R$ 0,01 a unit, the discount up the same, the total as it was.
+    # 2. Incluir (M-188): Qtd 1 at R$ 0,01, the discount up the same, the total as it was.
     aparelho = go(client.find_active_product_by_sku("demo.aparelho", estrito=True))
-    body = davinci_body(
-        after, kind="incluir", sku="demo.aparelho", id=aparelho["id"], quantidade=2, line="INCLUIDO"
-    )
+    body = davinci_body(after, kind="incluir", sku="demo.aparelho", id=aparelho["id"])
     go(client.update_order(identifier, body))
     included = go(client.get_order(identifier))
     assert [(i["codigo"], i["quantidade"], i["valor"]) for i in included["itens"]] == [
         ("demo.fone", 1.0, 639.73),
-        ("demo.aparelho", 2.0, 0.01),
+        ("demo.aparelho", 1.0, 0.01),
     ]
-    assert included["desconto"] == {"valor": 0.02, "unidade": "REAL"}
-    assert included["total"] == 639.73 and included["totalProdutos"] == 639.75
+    assert included["desconto"] == {"valor": 0.01, "unidade": "REAL"}
+    assert included["total"] == 639.73 and included["totalProdutos"] == 639.74
     assert included["parcelas"][0]["valor"] == 639.73
-    assert held(erp) == (Decimal(2), Decimal(1))
+    assert held(erp) == (Decimal(1), Decimal(1))
 
-    # 3. The trash: the line goes, the total falls and the installment follows it.
-    body = davinci_body(included, kind="tirar", sku="demo.fone", line="RETIRADO")
+    # 3. The trash (M-189): the line goes and its value passes to the one that stays; the
+    #    discount, the total and the installment as they were.
+    body = davinci_body(included, kind="tirar", sku="demo.fone", recebe="demo.aparelho")
     go(client.update_order(identifier, body))
     removed = go(client.get_order(identifier))
-    assert [(i["codigo"], i["quantidade"]) for i in removed["itens"]] == [("demo.aparelho", 2.0)]
-    assert removed["total"] == 0.0 and removed["parcelas"][0]["valor"] == 0.0
-    assert held(erp) == (Decimal(2), Decimal(0))
+    assert [(i["codigo"], i["quantidade"], i["valor"]) for i in removed["itens"]] == [
+        ("demo.aparelho", 1.0, 639.74)
+    ]
+    assert removed["desconto"] == {"valor": 0.01, "unidade": "REAL"}
+    assert removed["total"] == 639.73 and removed["parcelas"][0]["valor"] == 639.73
+    assert held(erp) == (Decimal(1), Decimal(0))
     status, data = doc(erp, created["id"])
     assert status == "reserved" and data["version"] == 3 and data["external_id"] == "LOJA-ITENS"
     with erp.connection() as db:
@@ -289,7 +293,9 @@ def test_davinci_gets_the_refusal_with_the_reason_and_nothing_changes(erp, clien
     identifier = go(client.list_pedidos_vendas(numeros_lojas=["LOJA-RECUSA"]))[0]["id"]
     raw = go(client.get_order(identifier))
     fone = go(client.find_active_product_by_sku("demo.fone", estrito=True))
-    body = davinci_body(raw, kind="incluir", sku="demo.fone", id=fone["id"], quantidade=6, line="X")
+    # Another order holds the 5 fones: Incluir (Qtd 1) finds no free balance.
+    order(erp, external="LOJA-OUTRA", sku="demo.fone", quantity="5")
+    body = davinci_body(raw, kind="incluir", sku="demo.fone", id=fone["id"])
     with pytest.raises(httpx.HTTPStatusError) as refused:
         go(client.update_order(identifier, body))
     assert refused.value.response.status_code == 409
@@ -300,7 +306,7 @@ def test_davinci_gets_the_refusal_with_the_reason_and_nothing_changes(erp, clien
     ]
     assert go(client.get_order(identifier))["itens"] == raw["itens"]
     assert (
-        held(erp) == (Decimal(1), Decimal(0)) and doc(erp, created["id"])[1].get("version", 0) == 0
+        held(erp) == (Decimal(1), Decimal(5)) and doc(erp, created["id"])[1].get("version", 0) == 0
     )
     # An order with no items, a percent discount and a line without a code are refused too.
     for wrong in (
