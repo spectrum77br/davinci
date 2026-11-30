@@ -113,7 +113,7 @@ async function pvLerSituacoes(p){
   try{const r=await fetch(`/api/erp-local/store-sales/ocorrencias?numero=${encodeURIComponent(n)}`,{headers:{Accept:'application/json'}});const d=r.ok?await r.json().catch(()=>null):null;return Array.isArray(d?.ocorrencias)?d.ocorrencias:[];}
   catch(_){return [];}
  })();
- try{const d=await pvDavinciGet(`/api/pedidos-venda/${encodeURIComponent(n)}/situacoes`);if(!Array.isArray(d.trocas))throw new Error('formato');p.ocorrencias=await ocorrencias;p.trocas=pvJuntarSituacoes(d.trocas,p.ocorrencias);p.sit=pvSitDe(d);p.estado='ok';}
+ try{const d=await pvDavinciGet(`/api/pedidos-venda/${encodeURIComponent(n)}/situacoes`);if(!Array.isArray(d.trocas))throw new Error('formato');p.ocorrencias=await ocorrencias;p.trocas=pvJuntarSituacoes(d.trocas,p.ocorrencias);p.sit=pvSitDe(d);pvSituacaoDeAgora(p,d.situacao);p.estado='ok';}
  catch(_){p.estado='erro';}
  if(pvPainel===p)pvPainelDesenhar();
 }
@@ -121,6 +121,14 @@ async function pvLerSituacoes(p){
 // (a tabela de transições) e, se não pode, o motivo; sem essas chaves (rota antiga) a caixa não aparece.
 // Escolher o destino, "Mudar situação" e confirmar: só então sai o pedido de mudança, com a situação que a
 // tela mostrava (se já for outra, a rota recusa e o painel relê).
+// A situação que o DaVinci tem AGORA vale mais que a da lista (lida antes: um robô pode ter mudado o pedido
+// nesse meio-tempo). A venda aberta e a célula da Situação dela acompanham, sem reler a lista.
+function pvSituacaoDeAgora(p,s){
+ if(!s||s.id===undefined||s.id===null||String(p.venda.bling_situation??'')===String(s.id))return;
+ p.venda.bling_situation=s.id;
+ if(storeSales)storeSales.situations={...(storeSales.situations||{}),[String(s.id)]:s.nome||String(s.id)};
+ const celula=document.querySelector(`tr[data-pv-row="${pvSel(p.chave)}"] [data-pv-situacoes]`);if(celula)celula.textContent=s.nome||String(s.id);
+}
 const pvSitDe=d=>typeof d?.pode_mudar==='boolean'?{situacao:d.situacao&&d.situacao.id!==undefined?d.situacao:null,destinos:Array.isArray(d.destinos)?d.destinos.filter(x=>x&&x.id!==undefined):[],pode_mudar:d.pode_mudar,motivo:d.motivo||null}:null;
 function pvMudarHtml(p){
  const s=p.sit;if(!s)return '';
@@ -144,9 +152,7 @@ async function pvMudarConfirmar(){
   p.sit=pvSitDe(r)||p.sit;p.mudar=null;
   // A lista acompanha sem ser relida: a venda aberta e a célula da Situação dela.
   const nova=r.situacao&&r.situacao.id!==undefined?r.situacao:destino;
-  p.venda.bling_situation=nova.id;
-  if(storeSales){storeSales.situations={...(storeSales.situations||{}),[String(nova.id)]:nova.nome||String(nova.id)};}
-  const celula=document.querySelector(`tr[data-pv-row="${pvSel(p.chave)}"] [data-pv-situacoes]`);if(celula)celula.textContent=nova.nome||String(nova.id);
+  pvSituacaoDeAgora(p,nova);
   if(pvPainel===p)pvPainelDesenhar();
   message(`Situação do pedido ${p.venda.number||n} mudada para ${nova.nome||nova.id}.`);
  }catch(e){
@@ -187,7 +193,13 @@ async function pvLerResumo(p){
   catch(_){p.alt={estado:'erro',alteracoes:[],pode_alterar:false};}
   if(pvPainel===p)pvPainelDesenhar();
  })();
- await Promise.all([resumo,frete,alt]);
+ // 30/11/2026: a situação de agora, para o resumo não dizer "Em aberto" de um pedido que o robô já levou
+ // adiante (a frase de por que não dá para alterar já vinha certa; a Situação do grupo VENDA, não).
+ const sit=(async()=>{
+  try{const d=await pvDavinciGet(`/api/pedidos-venda/${encodeURIComponent(n)}/situacoes`);pvSituacaoDeAgora(p,d.situacao);}catch(_){return;}
+  if(pvPainel===p)pvPainelDesenhar();
+ })();
+ await Promise.all([resumo,frete,alt,sit]);
 }
 const pvCampo=(rotulo,valor)=>`<div class="pv-campo"><span class="pv-rotulo">${esc(rotulo)}</span><span class="pv-valor">${valor}</span></div>`;
 const pvTexto=t=>t===null||t===undefined||t===''?pvDash:esc(String(t));
