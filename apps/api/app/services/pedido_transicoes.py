@@ -38,6 +38,9 @@ MSG_MESMA_SITUACAO = "Escolha situações diferentes."
 MSG_SITUACAO_INVALIDA = "Escolha uma situação da lista."
 MSG_REPETIDA = "Essa transição já existe."
 MSG_NAO_ENCONTRADA = "Transição não encontrada."
+# O id de situacao_bling é bigint: fora disso a situação não existe (e o banco nem aceita o valor
+# na consulta — sem esta conferência, o corpo com um id enorme virava erro 500).
+_BIGINT = range(-(2**63), 2**63)
 
 
 class TransicaoRecusada(Exception):  # noqa: N818 — nome do domínio, como TrocaRecusada
@@ -183,6 +186,8 @@ async def _validar(
     origem, destino = int(d.origem_id), int(d.destino_id)
     if origem == destino:
         raise TransicaoRecusada(409, "mesma_situacao", MSG_MESMA_SITUACAO)
+    if origem not in _BIGINT or destino not in _BIGINT:
+        raise TransicaoRecusada(422, "situacao_invalida", MSG_SITUACAO_INVALIDA)
     ja_da_linha: set[int] = set()
     if atual is not None:
         ja_da_linha = {int(atual.origem_situacao_id), int(atual.destino_situacao_id)}

@@ -249,6 +249,29 @@ async def test_par_repetido_na_corrida_vira_409(client, db, make_user, auth_as, 
     assert r.json()["detail"]["code"] == "transicao_repetida"
 
 
+async def test_id_alem_do_bigint_e_situacao_invalida(client, db, make_user, auth_as, carga):
+    """Só um administrador chega aqui (a tela manda os ids da lista): id maior que o bigint do
+    banco é uma situação que não existe — a mesma recusa, não um erro 500."""
+    auth_as(await _admin(make_user))
+    tid = await _id_de(db, 9, 6)
+    enorme = 100000000000000000000
+    for corpo in (
+        {"origem_id": enorme, "destino_id": 6},
+        {"origem_id": 9, "destino_id": -enorme},
+        {"origem_id": 9, "destino_id": 2**63},
+    ):
+        for r in (
+            await client.post("/api/pedido-transicoes", json=corpo),
+            await client.put(f"/api/pedido-transicoes/{tid}", json=corpo),
+        ):
+            assert r.status_code == 422, (corpo, r.text)
+            assert r.json()["detail"] == {
+                "code": "situacao_invalida",
+                "message": "Escolha uma situação da lista.",
+            }
+    assert await db.scalar(select(text("count(*)")).select_from(PedidoTransicao)) == 38
+
+
 # ─────────────── editar e excluir ───────────────
 
 
