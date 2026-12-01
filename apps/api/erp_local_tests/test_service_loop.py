@@ -196,6 +196,39 @@ def test_an_account_stopped_for_its_token_reads_again_once_davinci_renews_it(erp
     assert service_loop.revive_renewed(erp) == []
 
 
+def test_a_token_renewed_seconds_before_the_refusal_turns_the_account_on_again(erp):
+    """Shopee Mega, 01/12/2026: DaVinci renewed the token at 09:00:19 and the round, which had
+    taken the old one at its start, was refused at 09:00:58. The account stayed off until the
+    next renewal, four hours later."""
+    with erp.connection() as db:
+        db.execute(
+            "CREATE TABLE IF NOT EXISTS reference_rows (kind TEXT, id TEXT, data TEXT NOT NULL,"
+            " search TEXT NOT NULL, PRIMARY KEY(kind,id))"
+        )
+        for store, renewed in (("mega", "12:00:19"), ("antiga", "11:40:00")):
+            data = {"id": store, "status": "active", "updated_at": f"2026-12-01T{renewed}+00:00"}
+            db.execute(
+                "INSERT INTO reference_rows VALUES ('integrations',?,?,'')",
+                (store, json.dumps(data)),
+            )
+            db.execute(
+                "INSERT INTO ingest_accounts(channel,store,enabled,authority,failures,last_state,"
+                "updated_at) VALUES ('shopee',?,0,'bling',1,'auth_denied',"
+                "'2026-12-01T12:00:58+00:00')",
+                (store,),
+            )
+    # Renewed 39 s before the refusal: on again. Renewed 21 min before: that token was already
+    # the new one when it was refused, so the renewal explains nothing.
+    assert service_loop.revive_renewed(erp) == ["shopee:mega"]
+    # Refused again with the same token (it really has no access): it stays off, no loop.
+    with erp.connection() as db:
+        db.execute(
+            "UPDATE ingest_accounts SET enabled=0,failures=1,last_state='auth_denied',"
+            "updated_at='2026-12-01T12:11:00+00:00' WHERE store='mega'"
+        )
+    assert service_loop.revive_renewed(erp) == []
+
+
 def test_a_store_in_review_is_linked_once_davinci_names_its_bling_store(erp):
     base = {
         "status": "active",
