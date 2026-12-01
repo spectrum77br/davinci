@@ -383,6 +383,12 @@ class NfEtiquetaArquivo(Base, TimestampMixin):
     impressa_em: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    # Código de rastreio IMPRESSO na etiqueta que o DaVinci não tinha em outro
+    # lugar (01/12/2026, migration 0538): Anjun da Temu sem API (`AJ` + 15) e
+    # Shein (`GC` + 16), lido do PDF CRU na subida
+    # (`services/nf_etiqueta_codigo`). A câmera da bancada abre o pedido por
+    # ele. NULL = etiqueta sem um desses códigos (ou com dois diferentes).
+    rastreio_impresso: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_by: Mapped[UUID | None] = mapped_column(
         PG_UUID(as_uuid=True),
         ForeignKey("users.id", ondelete="SET NULL"),

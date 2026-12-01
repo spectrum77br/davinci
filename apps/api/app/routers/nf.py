@@ -79,6 +79,7 @@ from app.security.cipher import decrypt, encrypt
 from app.services import (
     melhor_envio,
     nf_emissao_gerar,
+    nf_etiqueta_codigo,
     nf_etiqueta_lote,
     nf_etiqueta_temu,
     nf_frete_auto,
@@ -2577,9 +2578,14 @@ async def nf_agent_etiqueta(
     row.content_type = "application/pdf"
     row.size_bytes = len(transformado)
     row.blob = transformado
+    # Código impresso (Anjun/Shein) do PDF CRU: a câmera da bancada abre o
+    # pedido por ele (01/12/2026). Regrava junto do blob — etiqueta nova sem
+    # código apaga o da antiga.
+    row.rastreio_impresso = nf_etiqueta_codigo.codigo_no_pdf(raw)
     await session.commit()
     logger.info(
-        "nf_agent_etiqueta", pedido_bling=pedido_bling, size=len(transformado)
+        "nf_agent_etiqueta", pedido_bling=pedido_bling, size=len(transformado),
+        rastreio_impresso=row.rastreio_impresso,
     )
     return {"ok": True, "pedido_bling": pedido_bling, "size_bytes": len(transformado)}
 
@@ -2845,6 +2851,9 @@ async def nf_agent_etiqueta_lote(
         row.content_type = "application/pdf"
         row.size_bytes = len(transformado)
         row.blob = transformado
+        # Código impresso (Anjun/Shein) da fatia CRUA (01/12/2026), como no
+        # /agent/etiqueta: a câmera da bancada abre o pedido por ele.
+        row.rastreio_impresso = nf_etiqueta_codigo.codigo_no_texto(fatia.texto)
         # Flush pra próxima fatia do mesmo pedido achar a linha no SELECT.
         await session.flush()
         gravadas.append(numero)
