@@ -745,20 +745,10 @@ body.embedded[data-screen=orders] header #refresh,body.embedded[data-screen=orde
 .pv-grid>tbody>tr.is-open>td.pv-pick{box-shadow:inset 2px 0 0 rgb(36,99,235)}
 .pv-grid>tbody>tr[data-pv-open=situacoes] .pv-situacao,.pv-grid>tbody>tr[data-pv-open=status] .pv-status,.pv-grid>tbody>tr[data-pv-open=resumo] .pv-num{font-weight:600}
 .pv-pager{margin-top:10px}
-/* 01/12/2026: os atalhos "Urgentes" entre a barra e a lista: etiquetas de 24px com o nome e a contagem
-   em negrito; a grave (Problemas sem chamado) em vermelho; a ligada em azul; a de zero, apagada. */
-.pv-urgentes{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:0 0 8px;font-size:12px;line-height:16px;color:rgb(15,23,41)}
-.pv-urg-titulo{margin-right:2px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.02em;color:rgb(107,114,128)}
-.pv-urgentes .pv-urg{display:inline-flex;align-items:center;gap:6px;height:24px;min-height:24px;margin:0;padding:0 8px;border:.75px solid rgb(229,231,235);border-radius:12px;background:#fff;color:rgb(15,23,41);font:inherit;font-size:12px;font-weight:500;line-height:16px;white-space:nowrap;cursor:pointer;box-shadow:none}
-.pv-urgentes .pv-urg strong{font-weight:700;font-variant-numeric:tabular-nums}
-.pv-urgentes .pv-urg:hover{background:rgb(243,244,246);filter:none}
-.pv-urgentes .pv-urg.is-grave{border-color:rgb(254,205,211);background:rgb(255,241,242);color:rgb(190,18,60)}
-.pv-urgentes .pv-urg.is-grave:hover{background:rgb(255,228,230)}
-.pv-urgentes .pv-urg.is-on,.pv-urgentes .pv-urg.is-on:hover{border-color:rgb(37,99,235);background:rgb(37,99,235);color:#fff}
-.pv-urgentes .pv-urg:disabled{opacity:.5;cursor:default;background:#fff}
-.pv-urg-nota{margin-left:4px;color:rgb(107,114,128)}
-.pv-urgentes .pv-urg-voltar{height:auto;min-height:0;margin:0;padding:0;border:0;border-radius:0;background:none;color:rgb(36,99,235);font:inherit;font-size:12px;font-weight:500;line-height:16px;cursor:pointer;box-shadow:none}
-.pv-urgentes .pv-urg-voltar:hover{text-decoration:underline;background:none;filter:none}
+/* 01/12/2026: o filtro "Logística" da barra: o grupo grave (Problemas sem chamado) em vermelho e, embaixo
+   das caixinhas, a nota de que os marcados aparecem em qualquer situação. */
+.catalog-bar .lst-menu .catalog-bar-options label.pv-log-grave{color:rgb(190,18,60);font-weight:500}
+.catalog-bar .pv-menu .pv-log-nota{max-width:240px;margin-top:4px;padding:6px 4px 2px;border-top:.75px solid rgb(229,231,235);white-space:normal}
 .pv-fora-do-filtro{margin:0 0 8px;font-size:12px;line-height:16px;color:rgb(107,114,128)}
 /* 30/11/2026: a lista no corte do painel também com ele fechado (como a de Produtos guarda a coluna do
    lado): 480px à direita com a dica. Aberto, o #content recua os mesmos 480px e a coluna some: a lista

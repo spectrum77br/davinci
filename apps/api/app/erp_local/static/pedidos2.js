@@ -74,7 +74,7 @@ const pvVisible=()=>pvColumns.filter(c=>pvShown(c.key));
 // DESMARCADO, como no Produtos 2 (tudo marcado = sem filtro; nada marcado = nenhum pedido). Produtos e
 // SKU: as caixinhas marcadas (nenhuma = sem filtro). Nada disso fica guardado: zera ao recarregar.
 let pvPlataformas=new Set(),pvContas=new Set(),pvEquipes=new Set(),pvDataDe='',pvDataAte='';
-const pvBarNames={plataforma:'Plataforma',conta:'Contas',equipe:'Equipes',situacao:'Situação'};
+const pvBarNames={plataforma:'Plataforma',conta:'Contas',equipe:'Equipes',situacao:'Situação',logistica:'Logística'};
 const PV_LAYOUT_CHECKS=['produtos_categoria','produtos_condicoes','centro_custo','tag_envio','etiqueta','rastreamento','chamado'];
 const PV_LAYOUT_SKUS=['produtos','sku'];
 const PV_FILTERABLE=new Set([...PV_LAYOUT_CHECKS,...PV_LAYOUT_SKUS]);
@@ -109,12 +109,15 @@ function pvOptions(key){
  if(key==='etiqueta')return [['aguardando','Aguardando'],['disponivel','Disponível']];
  if(key==='rastreamento')return [['com','Com código'],['sem','Sem código']];
  if(key==='chamado')return [['aberto','Aberto'],['resolvido','Resolvido'],['sem','Sem chamado']];
+ // Logística: na ordem em que o DaVinci manda (o mais grave primeiro), com quantos pedidos há em cada.
+ if(key==='logistica')return pvUrg.grupos.map(g=>[g.chave,`${g.nome} (${qty(g.pedidos)})`,g.dica]);
  return [];
 }
 function pvBarChecked(key){
  if(key==='plataforma')return pvPlataformas;
  if(key==='conta')return pvContas;
  if(key==='equipe')return pvEquipes;
+ if(key==='logistica')return pvLogistica;
  const s=storeSituation===null||storeSituation===undefined?[]:Array.isArray(storeSituation)?storeSituation:[storeSituation];
  return new Set(s.map(String));
 }
@@ -122,11 +125,14 @@ function pvBarSet(key,checked){
  if(key==='plataforma')pvPlataformas=checked;
  else if(key==='conta')pvContas=checked;
  else if(key==='equipe')pvEquipes=checked;
+ else if(key==='logistica')pvLogistica=checked;
  else storeSituation=checked.size?[...checked].map(v=>v==='sem'?'sem':Number(v)):null;
 }
 // Ligado = alguma marcada, mas não todas as que existem.
 function pvBarOn(key){
  const checked=pvBarChecked(key);if(!checked.size)return false;
+ // Logística: todas marcadas ainda é filtro (os pedidos de todos os grupos, não a lista inteira).
+ if(key==='logistica')return true;
  const options=pvOptions(key);
  return !(options.length&&options.every(([v])=>checked.has(v)));
 }
@@ -248,18 +254,20 @@ function pvStatusEnsure(){
 const pvStatusOf=s=>{const c=s?.bling_number?pvStatus.pedidos[String(s.bling_number)]:null;return c&&typeof c==='object'?c:null;};
 // O texto da célula: o da Logística; sem caso, o que o ERP leu na conta (nas cópias ele vem vazio).
 const pvStatusTexto=s=>String(pvStatusOf(s)?.status||s?.status_nome||'');
-// ─── Urgentes (DaVinci, GET /api/pedidos-venda/logistica/urgentes) ───────────────────────────────
+// ─── Logística (DaVinci, GET /api/pedidos-venda/logistica/urgentes) ──────────────────────────────
 // 01/12/2026 (pedido do dono: "tem alguns que estão em problemas e tem que ter algo pra filtrar eles, por
-// serem urgentes"): uma fileira de atalhos acima da lista, com os grupos que a Logística destaca nos
-// cartões e no "Onde agir hoje" (Problemas sem chamado, Problemas, Sem regra, Divergência, Correios
-// parados, Monitorar) e quantos pedidos há em cada um. O clique mostra só os pedidos do grupo, EM
-// QUALQUER SITUAÇÃO (a lista abre em "Em aberto" e um pedido em Problemas nunca aparecia sem alguém
-// marcar o filtro); os outros filtros da barra seguem valendo. Novo clique, "Voltar à lista" ou mexer no
-// filtro Situação desliga. Os números vêm do DaVinci (uma leitura por leitura do state) e vão à lista do
-// ERP em `numeros`. Sem a rota (API antiga) ou com ela fora do ar, a fileira não aparece.
-// `lendo`: uma leitura em curso. A fileira segue com os grupos da leitura anterior (não pisca a cada
-// minuto); a lista com um atalho ligado espera a nova (não pede com os números velhos e de novo com os novos).
-let pvUrg={from:null,state:'',grupos:[],seq:0,lendo:false},pvUrgente='';
+// serem urgentes"; e, vista a fileira de etiquetas: "fica melhor um Logística ali que abre a checkbox pra
+// marcar essas situações, do lado de Situação"): o filtro "Logística" da barra, logo depois de Situação,
+// com uma caixinha por grupo que a Logística destaca nos cartões e no "Onde agir hoje" (Problemas sem
+// chamado, Problemas, Sem regra, Divergência, Correios parados, Monitorar) e quantos pedidos há em cada.
+// Com alguma marcada a lista mostra os pedidos desses grupos EM QUALQUER SITUAÇÃO (a lista abre em "Em
+// aberto" e um pedido em Problemas nunca aparecia): o filtro Situação fica sem efeito (o botão dele perde o
+// destaque e diz por quê) e mexer nele desmarca a Logística. Os outros filtros da barra seguem valendo.
+// Os números vêm do DaVinci (uma leitura por leitura do state) e vão à lista do ERP em `numeros`. Sem a
+// rota (API antiga) ou com ela fora do ar, o filtro não aparece.
+// `lendo`: uma leitura em curso. O filtro segue com os grupos da leitura anterior; a lista com alguma
+// caixinha marcada espera a nova (não pede com os números velhos e de novo com os novos).
+let pvUrg={from:null,state:'',grupos:[],seq:0,lendo:false},pvLogistica=new Set();
 function pvUrgEnsure({force=false}={}){
  if(!force&&pvUrg.from===stateAt)return;
  pvUrg.from=stateAt;const seq=++pvUrg.seq;pvUrg.lendo=true;if(pvUrg.state!=='ok')pvUrg.state='loading';
@@ -275,21 +283,13 @@ function pvUrgEnsure({force=false}={}){
   .catch(()=>{if(seq===pvUrg.seq)pvUrg={...pvUrg,state:'erro',grupos:[],lendo:false};})
   .finally(()=>{if(seq===pvUrg.seq)pvDepsArrived();});
 }
-const pvUrgenteGrupo=()=>pvUrgente?pvUrg.grupos.find(g=>g.chave===pvUrgente)||null:null;
-function pvUrgentesHtml(){
- if(!pvUrg.grupos.length)return '';
- const chips=pvUrg.grupos.map(g=>{
-  const on=pvUrgente===g.chave;
-  return `<button type="button" class="pv-urg${on?' is-on':''}${g.grave&&g.pedidos?' is-grave':''}" data-pv-urgente="${esc(g.chave)}" aria-pressed="${on}" title="${esc(g.dica)}"${g.pedidos||on?'':' disabled'}>${esc(g.nome)}<strong>${qty(g.pedidos)}</strong></button>`;
- }).join('');
- const on=pvUrgenteGrupo();
- const nota=on?`<span class="pv-urg-nota" data-pv-urg-nota>Só «${esc(on.nome)}», em qualquer situação.</span><button type="button" class="pv-urg-voltar" data-pv-urgente="">Voltar à lista</button>`:'';
- return `<div class="pv-urgentes" data-pv-urgentes role="group" aria-label="Pedidos urgentes"><span class="pv-urg-titulo">Urgentes</span>${chips}${nota}</div>`;
+// Os números dos pedidos dos grupos marcados (sem repetir), ou null sem nenhum marcado.
+function pvLogisticaNumeros(){
+ if(!pvLogistica.size)return null;
+ return [...new Set(pvUrg.grupos.filter(g=>pvLogistica.has(g.chave)).flatMap(g=>g.numeros))].sort();
 }
-function pvUrgenteSet(chave){
- pvUrgente=chave&&chave!==pvUrgente&&pvUrg.grupos.some(g=>g.chave===chave)?chave:'';
- pvChanged();
-}
+const PV_LOGISTICA_NOTA='Os marcados aparecem em qualquer situação.';
+const PV_SITUACAO_SEM_EFEITO='Com a Logística marcada, a lista mostra esses pedidos em qualquer situação. Mexer aqui desmarca a Logística.';
 const pvNeedsRulesForList=()=>pvLayoutOn('centro_custo')||pvLayoutOn('produtos_condicoes');
 const pvNeedsChamadosForList=()=>pvLayoutOn('chamado');
 // Quando o que a tela precisa do DaVinci chega: a lista que esperava sai, e a tela mostra.
@@ -302,8 +302,8 @@ function pvBody(){
  if(pvBarOn('plataforma'))b.plataformas=[...pvPlataformas];
  if(pvBarOn('conta'))b.contas=[...pvContas].map(k=>{const i=k.indexOf('|');return {channel:k.slice(0,i),store_id:k.slice(i+1)};});
  if(pvBarOn('equipe'))b.equipes=[...pvEquipes];
- const urgente=pvUrgenteGrupo();
- if(urgente)b.numeros=urgente.numeros;
+ const daLogistica=pvLogisticaNumeros();
+ if(daLogistica)b.numeros=daLogistica;
  else if(pvBarOn('situacao'))b.situacoes=[...pvBarChecked('situacao')].map(v=>v==='sem'?'sem':Number(v));
  if(pvDataDe)b.data_de=pvDataDe;
  if(pvDataAte)b.data_ate=pvDataAte;
@@ -341,11 +341,12 @@ async function loadStoreSales(){
   if(pvChamados.state==='erro'){pvLoad={...pvLoad,waiting:false,error:'Não foi possível ler os chamados agora.',key:'chamados'};return;}
   if(pvChamados.state!=='ok'){pvLoad.waiting=true;return;}
  }
- if(pvUrgente){
+ if(pvLogistica.size){
   if(pvUrg.from!==stateAt)pvUrgEnsure();
-  if(pvUrg.state==='erro'){pvLoad={...pvLoad,waiting:false,error:'Não foi possível ler os pedidos urgentes agora.',key:'urgentes'};return;}
+  if(pvUrg.state==='erro'){pvLoad={...pvLoad,waiting:false,error:'Não foi possível ler os pedidos da Logística agora.',key:'urgentes'};return;}
   if(pvUrg.lendo||pvUrg.state!=='ok'){pvLoad.waiting=true;return;}
-  if(!pvUrgenteGrupo())pvUrgente='';
+  // Um grupo que o DaVinci deixou de mandar sai das marcadas.
+  for(const k of [...pvLogistica])if(!pvUrg.grupos.some(g=>g.chave===k))pvLogistica.delete(k);
  }
  pvLoad.waiting=false;
  const body={...pvBody(),offset:storeSalesOffset,limit:PV_PAGE},key=pvKeyOf({...body,limit:undefined});
@@ -379,18 +380,29 @@ let pvMenu='',pvContaBusca='',pvLayoutOpen=new Set(),pvExcelBusy=false;
 const pvBox=(attr,key,v,t,checked)=>`<label><input type="checkbox" ${attr}="${key}" value="${esc(v)}" ${checked?'checked':''}>${esc(t)}</label>`;
 function pvContaOptions(){const q=pvNorm(pvContaBusca.trim()),all=pvOptions('conta');return q?all.filter(([,nome])=>pvNorm(nome).includes(q)):all;}
 function pvFilterMenu(key){
- const open=pvMenu===key,checked=pvBarChecked(key),on=pvBarOn(key),name=pvBarNames[key];
- let body='',search='';
+ // Logística sem a leitura do DaVinci (a API antiga, ou fora do ar) e sem nada marcado: o filtro não aparece.
+ if(key==='logistica'&&!pvUrg.grupos.length&&!pvLogistica.size)return '';
+ // Situação sem efeito enquanto a Logística está marcada: sem o destaque e sem a contagem.
+ const semEfeito=key==='situacao'&&pvLogistica.size>0;
+ const open=pvMenu===key,checked=pvBarChecked(key),on=pvBarOn(key)&&!semEfeito,name=pvBarNames[key];
+ let body='',search='',nota='';
  if(open&&key==='conta'){
   search=`<label class="lst-menu-search">${catalogBarIcons.search}<input data-pv-contas-q data-pv-focus="contas-q" value="${esc(pvContaBusca)}" placeholder="Buscar conta..." aria-label="Buscar conta" autocomplete="off"></label>`;
   let group='';
   for(const [v,nome,plat] of pvContaOptions()){if(plat!==group){group=plat;body+=`<div class="pv-menu-grupo">${esc(plat)}</div>`;}body+=pvBox('data-pv-option',key,v,nome,checked.has(v));}
   if(!body)body=`<p class="catalog-bar-note">${pvContaBusca.trim()?'Nenhuma conta encontrada.':'Nenhuma conta.'}</p>`;
+ }else if(open&&key==='logistica'){
+  // Cada grupo com a explicação na dica; o grave (Problemas sem chamado) em vermelho enquanto tiver pedido.
+  body=pvUrg.grupos.map(g=>`<label title="${esc(g.dica)}"${g.grave&&g.pedidos?' class="pv-log-grave"':''}><input type="checkbox" data-pv-option="logistica" value="${esc(g.chave)}" ${checked.has(g.chave)?'checked':''}>${esc(`${g.nome} (${qty(g.pedidos)})`)}</label>`).join('');
+  if(!body)body='<p class="catalog-bar-note">Não foi possível ler agora.</p>';
+  nota=`<p class="catalog-bar-note pv-log-nota">${PV_LOGISTICA_NOTA}</p>`;
  }else if(open){
   body=pvOptions(key).map(([v,t])=>pvBox('data-pv-option',key,v,t,checked.has(v))).join('');
+  if(semEfeito)nota=`<p class="catalog-bar-note pv-log-nota">${PV_SITUACAO_SEM_EFEITO}</p>`;
  }
- const menu=open?`<div class="catalog-bar-menu lst-menu pv-menu" data-pv-menu-box="${key}" role="group" aria-label="${name}">${search}<div class="catalog-bar-menu-head"><button type="button" data-pv-all="${key}">Marcar todas</button><span aria-hidden="true">·</span><button type="button" data-pv-none="${key}">Limpar</button></div><div class="catalog-bar-options">${body}</div></div>`:'';
- return `<div class="catalog-bar-filter" data-pv-menu-wrap><button type="button" class="catalog-bar-button${on?' is-filtered':''}" data-pv-menu="${key}" aria-haspopup="true" aria-expanded="${open}">${esc(on?`${name} (${checked.size})`:name)}${catalogBarIcons.down}</button>${menu}</div>`;
+ const menu=open?`<div class="catalog-bar-menu lst-menu pv-menu" data-pv-menu-box="${key}" role="group" aria-label="${name}">${search}<div class="catalog-bar-menu-head"><button type="button" data-pv-all="${key}">Marcar todas</button><span aria-hidden="true">·</span><button type="button" data-pv-none="${key}">Limpar</button></div><div class="catalog-bar-options">${body}</div>${nota}</div>`:'';
+ const title=semEfeito?` title="${esc(PV_SITUACAO_SEM_EFEITO)}"`:key==='logistica'?' title="Pedidos que a Logística destaca: problemas, sem regra, divergência, Correios parados e monitorar"':'';
+ return `<div class="catalog-bar-filter" data-pv-menu-wrap><button type="button" class="catalog-bar-button${on?' is-filtered':''}" data-pv-menu="${key}" aria-haspopup="true" aria-expanded="${open}"${title}>${esc(on?`${name} (${checked.size})`:name)}${catalogBarIcons.down}</button>${menu}</div>`;
 }
 function pvDataMenu(){
  const open=pvMenu==='data',on=!!(pvDataDe||pvDataAte);
@@ -438,7 +450,7 @@ function pvCount(){
  return `${plural(Number(storeSales.total||0),'pedido','pedidos')} · ${plural(n,'selecionado','selecionados')}${n?'<button type="button" data-pv-picks-clear aria-label="Limpar seleção" title="Limpar seleção">×</button>':''}`;
 }
 function pvBar(){
- return `<form id="pv-bar" class="catalog-bar pv-bar" role="search" data-pv-bar><label class="catalog-bar-search">${catalogBarIcons.search}<input name="query" data-pv-focus="q" value="${esc(storeSalesQuery)}" maxlength="${PV_QUERY_MAX}" placeholder="Buscar por número ou nome..." aria-label="Buscar por número ou nome" title="Número do pedido no sistema ou no marketplace, cliente, conta, SKU ou produto" autocomplete="off"></label>${['plataforma','conta','equipe','situacao'].map(pvFilterMenu).join('')}${pvDataMenu()}${pvLayoutMenu()}<button type="button" class="catalog-bar-button" data-pv-excel ${pvExcelBusy?'disabled':''} title="Baixar os marcados ou, sem marcados, a lista filtrada, nas colunas do Layout">${catalogBarIcons.download}Excel</button><button type="button" class="catalog-bar-button catalog-bar-primary" data-pv-refresh title="Ler de novo os pedidos">${catalogBarIcons.refresh}Atualizar</button><div class="catalog-bar-end"><span class="catalog-bar-count" data-pv-count>${pvCount()}</span></div></form>`;
+ return `<form id="pv-bar" class="catalog-bar pv-bar" role="search" data-pv-bar><label class="catalog-bar-search">${catalogBarIcons.search}<input name="query" data-pv-focus="q" value="${esc(storeSalesQuery)}" maxlength="${PV_QUERY_MAX}" placeholder="Buscar por número ou nome..." aria-label="Buscar por número ou nome" title="Número do pedido no sistema ou no marketplace, cliente, conta, SKU ou produto" autocomplete="off"></label>${['plataforma','conta','equipe','situacao','logistica'].map(pvFilterMenu).join('')}${pvDataMenu()}${pvLayoutMenu()}<button type="button" class="catalog-bar-button" data-pv-excel ${pvExcelBusy?'disabled':''} title="Baixar os marcados ou, sem marcados, a lista filtrada, nas colunas do Layout">${catalogBarIcons.download}Excel</button><button type="button" class="catalog-bar-button catalog-bar-primary" data-pv-refresh title="Ler de novo os pedidos">${catalogBarIcons.refresh}Atualizar</button><div class="catalog-bar-end"><span class="catalog-bar-count" data-pv-count>${pvCount()}</span></div></form>`;
 }
 
 // ─── Tabela ──────────────────────────────────────────────────────────────────────────────────────
@@ -572,12 +584,12 @@ function storeSalesPage(){
  if(pvShown('status'))pvStatusEnsure();
  pvUrgEnsure();
  const erro=pvLoad.error?`<p class="lst-erro" role="alert">${esc(pvLoad.error)} <button type="button" class="lst-link" data-pv-retry>Tentar de novo</button></p>`:'';
- return `<section class="native-list pv-list${(pvLoad.loading||pvLoad.waiting)&&storeSales?' is-loading':''}">${pvOwnTab()?salesTabs():''}${pvBar()}${pvUrgentesHtml()}${erro}${pvForaDoFiltro()}<div class="pv-split"><div class="pv-split-list">${pvTable()}${pvPager()}</div>${PV_LADO}</div></section>`;
+ return `<section class="native-list pv-list${(pvLoad.loading||pvLoad.waiting)&&storeSales?' is-loading':''}">${pvOwnTab()?salesTabs():''}${pvBar()}${erro}${pvForaDoFiltro()}<div class="pv-split"><div class="pv-split-list">${pvTable()}${pvPager()}</div>${PV_LADO}</div></section>`;
 }
 
 // ─── Desenho, foco e rolagem ─────────────────────────────────────────────────────────────────────
 // Redesenha mantendo o foco (e o cursor) onde a pessoa estava, a rolagem da página e a da moldura.
-const PV_FOCUS_ATTRS=['data-pv-focus','data-pv-option','data-pv-column','data-pv-layout-filter','data-pv-all','data-pv-none','data-pv-lall','data-pv-lnone','data-pv-lvalue','data-pv-skuopt','data-pv-menu','data-pv-page','data-pv-pick','data-pv-pick-all','data-pv-layout-all','data-pv-layout-none','data-pv-excel','data-pv-refresh','data-pv-data-clear','data-pv-urgente'];
+const PV_FOCUS_ATTRS=['data-pv-focus','data-pv-option','data-pv-column','data-pv-layout-filter','data-pv-all','data-pv-none','data-pv-lall','data-pv-lnone','data-pv-lvalue','data-pv-skuopt','data-pv-menu','data-pv-page','data-pv-pick','data-pv-pick-all','data-pv-layout-all','data-pv-layout-none','data-pv-excel','data-pv-refresh','data-pv-data-clear'];
 const pvSel=v=>String(v).replace(/["\\]/g,'\\$&');
 function pvFocusOf(el){
  if(!el||el===document.body||!el.getAttribute||!el.closest?.('#content'))return '';
@@ -681,7 +693,7 @@ document.addEventListener('click',e=>{
   const key=all.dataset.pvAll||all.dataset.pvNone,on=all.matches('[data-pv-all]'),checked=new Set(pvBarChecked(key));
   const values=(key==='conta'?pvContaOptions():pvOptions(key)).map(([v])=>v);
   for(const v of values)if(on)checked.add(v);else checked.delete(v);
-  pvBarSet(key,checked);pvChanged();return;
+  pvBarSet(key,checked);if(key==='situacao')pvLogistica=new Set();pvChanged();return;
  }
  if(e.target.closest('[data-pv-data-clear]')){pvDataDe='';pvDataAte='';pvChanged();return;}
  const columns=e.target.closest('[data-pv-layout-all],[data-pv-layout-none]');
@@ -701,14 +713,13 @@ document.addEventListener('click',e=>{
  if(e.target.closest('[data-pv-refresh]')){document.getElementById('refresh')?.click();return;}
  if(e.target.closest('[data-pv-picks-clear]')){pvPicks.clear();pvRender();return;}
  if(e.target.closest('[data-pv-retry]')){pvRetry();return;}
- const urgente=e.target.closest('[data-pv-urgente]');if(urgente){if(!urgente.disabled)pvUrgenteSet(urgente.dataset.pvUrgente);return;}
  const label=e.target.closest('[data-pv-label]');if(label){pvEtiqueta(label.dataset.pvLabel);return;}
  const track=e.target.closest('[data-pv-rastreio]');if(track){pvRastreio(track.dataset.pvRastreio);return;}
 });
 document.addEventListener('change',e=>{
  if(!pvOnList())return;
  const option=e.target.closest('[data-pv-option]');
- if(option){const key=option.dataset.pvOption,checked=new Set(pvBarChecked(key));if(option.checked)checked.add(option.value);else checked.delete(option.value);pvBarSet(key,checked);if(key==='situacao')pvUrgente='';pvChanged();return;}
+ if(option){const key=option.dataset.pvOption,checked=new Set(pvBarChecked(key));if(option.checked)checked.add(option.value);else checked.delete(option.value);pvBarSet(key,checked);if(key==='situacao')pvLogistica=new Set();pvChanged();return;}
  const column=e.target.closest('[data-pv-column]');
  if(column){pvColumnSet([column.dataset.pvColumn],column.checked);pvRender();return;}
  const value=e.target.closest('[data-pv-lvalue]');

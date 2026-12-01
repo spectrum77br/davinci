@@ -993,7 +993,7 @@ def filters(body):
     for side in ("incluir", "excluir"):
         v = _list(chamado or {}, side)
         f[side] = None if v is None else set(v) - {""}
-    # 01/12/2026: only these orders (the "Urgentes" shortcuts: the screen reads from DaVinci the
+    # 01/12/2026: only these orders (the bar's "Logística" filter: the screen reads from DaVinci the
     # orders of the group and sends their numbers, the system's or the marketplace's). It holds
     # together with the Chamado filter, which keeps its own lists.
     v = _list(body, "numeros")

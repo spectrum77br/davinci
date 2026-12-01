@@ -63,7 +63,7 @@ const CASOS={'310854':{plataforma:'Mercado Livre',conta:'marquezini',status:'Pag
  '311299':{plataforma:'Shopee',conta:'vortan',status:'Devolução solicitada',status_linhas:[],status_lido_em:'01/12/2026 09:41',rastreio:'BR2611309999X',localizacao:'Entregue',
   correios:false,localizacao_em:null,rastreio_lido_em:null,servico_envio:null,postagem:null,previsao_transportadora:null,entregar_ate:null,entregue_em:'30/11/2026 15:02',problema:'Destinatário ausente',
   volta:{rastreio:'BR2611RETURN1',localizacao:'A caminho do vendedor',em:'01/12/2026 08:00',grave:true},situacao:'Entregue',divergencia:null,regra:{casou:false,resumo:[],monitorar:false,resolvido:false},chamado:null}};
-// 01/12/2026: os atalhos "Urgentes" (GET /api/pedidos-venda/logistica/urgentes): os grupos da Logística
+// 01/12/2026: o filtro "Logística" da barra (GET /api/pedidos-venda/logistica/urgentes): os grupos da Logística
 // com os números dos pedidos de cada um.
 const URGENTES={lido_em:'2026-12-01T12:40:00+00:00',grupos:[
  {chave:'problemas_sem_chamado',nome:'Problemas sem chamado',dica:'Situação "Problemas" e nenhum chamado aberto: ninguém está olhando.',grave:true,pedidos:1,numeros:['310854']},
@@ -105,7 +105,7 @@ function fake(opts={}){
   mudarResp:null,sit:{},feitas:{},ocorrencias:{}};
  // 01/12/2026: a coluna Status (`logistica`; `logisticaErro` = a rota não existe, a API antiga) e o
  // painel dela (`casos`, `casoResp`).
- // Os atalhos "Urgentes": `urgentes` null = a rota não existe (a API antiga); `urgentesErro` = fora do ar.
+ // O filtro "Logística": `urgentes` null = a rota não existe (a API antiga); `urgentesErro` = fora do ar.
  f.urgentes=opts.urgentes===false?null:plain(URGENTES);f.urgentesErro=false;
  f.logistica=plain(LOGISTICA);f.casos=plain(CASOS);f.logisticaErro=opts.logisticaErro===true;f.casoResp=null;
  f.state={products:plain(PRODUTOS),deposits:[{id:'geral',name:'Geral'}],orders:[],purchases:[],movements:[],events:[],accounts:[],situations:{names:NOMES,orders:{}},consulta};
@@ -124,7 +124,7 @@ function fake(opts={}){
   if(u.pathname==='/api/pedidos-venda/logistica/urgentes')return f.urgentesErro?reply(503,{}):f.urgentes?reply(200,f.urgentes):reply(404,{});
   if(u.pathname==='/api/pedidos-venda/logistica')return f.logisticaErro?reply(404,{}):reply(200,{pedidos:Object.fromEntries(body.numeros.filter(n=>f.logistica[n]).map(n=>[n,f.logistica[n]]))});
   if(u.pathname==='/api/erp-local/store-sales/lista'){
-   // `numeros` (os atalhos "Urgentes"): só os pedidos com um desses números, do sistema ou da conta.
+   // `numeros` (o filtro "Logística"): só os pedidos com um desses números, do sistema ou da conta.
    const so=Array.isArray(body.numeros)?new Set(body.numeros):null;
    const items=body.q==='nada'?[]:so?f.vendas.filter(v=>so.has(String(v.bling_number))||so.has(String(v.number))):f.vendas;
    return reply(200,{items,total:body.q==='nada'?0:so?items.length:f.total,offset:body.offset,limit:body.limit,...(f.fora===undefined?{}:{fora_do_filtro:f.fora}),situations:{6:'Em aberto',15:'Em andamento',21:'Em digitação'},opcoes:OPCOES});

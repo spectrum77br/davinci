@@ -16,8 +16,9 @@ mostrando nas duas". A Logística segue como está; o Pedidos 2 só LÊ o que el
        aba Status, o chamado, o pacote de volta), sem o nome nem o e-mail do comprador.
 
   GET  /api/pedidos-venda/logistica/urgentes
-       os atalhos "Urgentes" acima da lista (pedido do dono, 01/12/2026: "tem alguns que estão em
-       problemas e tem que ter algo pra filtrar eles, por serem urgentes") → 200 {"grupos": [{
+       o filtro "Logística" da barra, ao lado de Situação (pedido do dono, 01/12/2026: "tem
+       alguns que estão em problemas e tem que ter algo pra filtrar eles, por serem urgentes")
+       → 200 {"grupos": [{
        "chave", "nome", "dica", "grave", "pedidos", "numeros"}], "lido_em"}. Os mesmos critérios
        dos cartões e do "Onde agir hoje" da Logística (`web/pages/logistica.vue`, `noCartao` e
        `escondido`), com as funções dela (`logistica_match`), para todas as plataformas juntas:
@@ -72,7 +73,7 @@ _ROTULOS = {"return_destino": "Destino da devolução"}
 _VALORES = {"return_destino": {"seller_address": "endereço da conta", "warehouse": "galpão do ML"}}
 
 
-# Os atalhos "Urgentes", na ordem em que a tela os mostra (o mais grave primeiro).
+# Os grupos do filtro "Logística", na ordem em que a tela os mostra (o mais grave primeiro).
 CORREIOS_PARADO_DIAS = 3  # o LEITURA_VELHA_DIAS da tela da Logística
 GRUPOS = (
     (
