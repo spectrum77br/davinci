@@ -9,7 +9,7 @@ import logging
 import os
 import sqlite3
 import time
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from app.erp_local import channel_recipients, native_ingest, recipient_capture
@@ -144,6 +144,11 @@ def adopt_bling_copy_stores(erp):
 
 # Reading stopped for these by the store's answer, not by a person: new credentials can fix them.
 RENEWABLE = {"auth_denied", "credentials_missing", "credential_unreadable"}
+# A renewal just BEFORE the refusal explains it too: the round takes each account's token at its
+# start and reads the accounts one after the other, so a token DaVinci renewed in between is
+# refused seconds later (Shopee Mega, 01/12/2026: renewed 09:00:19, refused 09:00:58). Without
+# this the account only read again at the next renewal, about four hours later.
+RENEWAL_RACE = timedelta(minutes=10)
 
 
 def revive_renewed(erp):
@@ -177,7 +182,9 @@ def revive_renewed(erp):
         ):
             continue
         renewed = datetime.fromisoformat(str(found["updated_at"]).replace("Z", "+00:00"))
-        if renewed <= datetime.fromisoformat(account["updated_at"]):
+        # After being turned on again the account is touched now: the same renewal, by then
+        # older than the race, does not turn it on a second time.
+        if renewed <= datetime.fromisoformat(account["updated_at"]) - RENEWAL_RACE:
             continue
         native_ingest._save(
             erp, account["channel"], account["store"], enabled=1, failures=0, next_attempt_at=None
