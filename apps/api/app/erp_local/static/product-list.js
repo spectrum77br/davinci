@@ -191,12 +191,14 @@ function excelProducts(){
 // lugar), "Modelo" (o que a coluna Modelo da lista mostra: o nosso, na mala), "Modelo China" e "Cor China"
 // (os da Importação, como estão guardados; vazios fora da mala). A Descrição sai também sem o que essas
 // colunas já dizem do parêntese do fornecedor; o nome inteiro continua em "Nome no Bling".
+// M-212 (01/12/2026): "Modelo" vira "Modelo do certificado" (o da coluna dela: só o do certificado) e, logo
+// antes dela, entra "Produto modelo" (o nome do Produto modelo; vazio sem ele).
 function excelDownload(){
  const rows=excelProducts();
  if(!rows.length){message(excelOnlySelected?'Nenhum item marcado na lista.':'Nenhum produto atende a essa escolha.',true);return;}
  const names=catalogCategoryNamesOf(),number=v=>v===null||v===undefined||v===''||!Number.isFinite(Number(v))?null:Number(v);
- const sheet=rows.map(p=>{const c=p2CellsOf(p);return [p.sku,c.titulo,c.cor,c.condicao,names.get(p.category?.id)||'',productFilterKeys(p,'tag',names).filter(t=>t!==CATALOG_NONE).join(' '),productStatusOf(p)==='inactive'?'Inativo':'Ativo',number(p.price),p.kind==='service'?null:number(productAvailable(p)),p.name,c.model,c.china?.modelo||'',c.china?.cor||''];});
- xlsxDownload(`produtos-${localDay()}.xlsx`,xlsxWorkbook('Produtos',['Código','Descrição','Cor','Condição','Categoria','Tag','Situação','Preço','Estoque','Nome no Bling','Modelo','Modelo China','Cor China'],sheet,{widths:[18,60,14,16,16,8,10,12,10,60,20,16,16],money:[7]}));
+ const sheet=rows.map(p=>{const c=p2CellsOf(p);return [p.sku,c.titulo,c.cor,c.condicao,names.get(p.category?.id)||'',productFilterKeys(p,'tag',names).filter(t=>t!==CATALOG_NONE).join(' '),productStatusOf(p)==='inactive'?'Inativo':'Ativo',number(p.price),p.kind==='service'?null:number(productAvailable(p)),p.name,c.produto_modelo,c.model,c.china?.modelo||'',c.china?.cor||''];});
+ xlsxDownload(`produtos-${localDay()}.xlsx`,xlsxWorkbook('Produtos',['Código','Descrição','Cor','Condição','Categoria','Tag','Situação','Preço','Estoque','Nome no Bling','Produto modelo','Modelo do certificado','Modelo China','Cor China'],sheet,{widths:[18,60,14,16,16,8,10,12,10,60,20,22,16,16],money:[7]}));
  closeProductBarMenu();message(`Planilha com ${plural(rows.length,'produto','produtos')} baixada.`);
 }
 
@@ -222,14 +224,20 @@ function excelDownload(){
 // vê-la; a escolha já guardada neste navegador continua valendo, ligada ou desligada) e fica com 130px no
 // lugar de 90px: cabia "ABS" e "PP", e o modelo nosso da mala é mais comprido ("Brilho Listrada P1").
 // Padrão hoje (M-200 + Modelo da mala): Condição, Cor, Código, Modelo, Custo e Estoque.
+// M-212 (01/12/2026): "Modelo" vira "Modelo do certificado" (cabeçalho, Layout e Excel; a chave model não
+// muda, então a escolha guardada continua valendo), com 156px para o nome caber numa linha, e mostra só o
+// modelo do certificado ("—" sem ele; sem link). Entra "Produto modelo" (chave produto_modelo, 130px, a
+// largura que a Modelo tinha, sem "Filtrar") logo antes da Cor: o Produto modelo do produto ("—" sem ele),
+// com o link da China que era da Modelo. Padrão novo: Condição, Produto modelo, Cor, Código, Modelo do
+// certificado, Custo e Estoque.
 const p2ListColumns=[
- ['condicao','Condição','Condição',110],
- ['cor','Cor','Cor',90],['code','Código (SKU)','Código',130],['model','Modelo','Modelo',130],['number','Número','Número',130],
+ ['condicao','Condição','Condição',110],['produto_modelo','Produto modelo','Produto modelo',130],
+ ['cor','Cor','Cor',90],['code','Código (SKU)','Código',130],['model','Modelo do certificado','Modelo do certificado',156],['number','Número','Número',130],
  ['category','Categoria','Categoria',120],['sale_category','Categoria de venda','Categoria de venda',140],['tag','Tag de envio','Tag de envio',90],
  ['cost_center','Centro de custo','Centro de custo',110],['special','Condição de venda','Condição de venda',170],
  ['cost','Custo','Custo',110],['photo','Fotos','Fotos',90],['packaging','Embalagem','Embalagem',100],['stock','Estoque','Estoque',110],
 ].map(([key,label,head,width])=>({key,label,head,width}));
-const p2ListDefault=new Set(['condicao','cor','code','model','cost','stock']),P2_CHECK_COL=32,P2_DESC_MIN=280;
+const p2ListDefault=new Set(['condicao','produto_modelo','cor','code','model','cost','stock']),P2_CHECK_COL=32,P2_DESC_MIN=280;
 // Guardado como {chave: true/false} das opções que existiam ao gravar: opção nova (ou nunca gravada)
 // segue o padrão. Lido na primeira vez que a lista desenha; sem navegador que guarde, vale o padrão.
 // Só grava quando a pessoa mexe no Layout (uma caixa de coluna, "Marcar todas" ou "Limpar"; p2ColumnSet)
@@ -237,10 +245,14 @@ const p2ListDefault=new Set(['condicao','cor','code','model','cost','stock']),P2
 // então). M-200: quem gravou a escolha depois que a Condição entrou no Layout (M-127, 28/11/2026) tem a
 // Condição gravada — desligada, se não ligou — e continua assim até ligar no Layout; quem gravou antes
 // (entre a M-113 e a M-127, só no começo de 28/11) não tem a chave e passa a ver a Condição pelo padrão novo.
+// M-212 (01/12/2026): quem guardou a escolha antes da "Produto modelo" (sem a chave produto_modelo) recebe
+// ela como a Modelo estava guardada: com a Modelo ligada, ligada — é a Modelo que mostrava o nome do modelo
+// da mala, que agora fica na Produto modelo —; com a Modelo desligada, desligada. Vale só até a pessoa
+// mexer no Layout: aí a chave nova é gravada com o resto e passa a valer a escolha dela.
 const P2_COLUMNS_KEY='erp.produtos2.colunas';
 let p2ColumnChoice=null;
 function p2ColumnShown(key){
- if(!p2ColumnChoice){p2ColumnChoice={};try{const saved=JSON.parse(localStorage.getItem(P2_COLUMNS_KEY)||'{}');if(saved&&typeof saved==='object')for(const c of p2ListColumns)if(typeof saved[c.key]==='boolean')p2ColumnChoice[c.key]=saved[c.key];}catch(_){}}
+ if(!p2ColumnChoice){p2ColumnChoice={};try{const saved=JSON.parse(localStorage.getItem(P2_COLUMNS_KEY)||'{}');if(saved&&typeof saved==='object'){for(const c of p2ListColumns)if(typeof saved[c.key]==='boolean')p2ColumnChoice[c.key]=saved[c.key];if(typeof saved.produto_modelo!=='boolean'&&typeof saved.model==='boolean')p2ColumnChoice.produto_modelo=saved.model;}}catch(_){}}
  return p2ColumnChoice[key]??p2ListDefault.has(key);
 }
 function p2ColumnSet(keys,shown){
@@ -317,6 +329,8 @@ function p2ChinaOf(r){
  const t=v=>String(v??'').trim(),china={modelo:t(c.modelo),cor:t(c.cor),fornecedor:t(c.fornecedor)};
  return china.modelo||china.cor?china:null;
 }
+// M-212: a cópia da Tabela de Preços do ERP (price_table) tem certificado = traz o nome ou o número dele.
+const p2CopiaTemCertificado=t=>!!(t&&(String(t.certificate||'').trim()||String(t.certificate_number||'').trim()));
 function p2CellsOf(p){
  const from=p2CellsInputs();
  if(from.some((v,i)=>v!==p2CellsFrom[i])){p2CellsCache=new Map();p2CellsFrom=from;}
@@ -331,7 +345,11 @@ function p2CellsOf(p){
   // M-142 (28/11/2026): Modelo e Número como o cadastro mostra (modelo = o do certificado com número,
   // senão o digitado, senão o da linha; o número da certificação escolhida), já na resposta da
   // gravação. A cópia do ERP (price_table) só quando o DaVinci não respondeu pelo produto.
-  model:r?String(r.modelo??''):String(p.price_table?.model||''),
+  // M-212 (01/12/2026): é o "Modelo do certificado" — o DaVinci já manda vazio sem certificado (M-210);
+  // na reserva, a cópia do ERP só quando ela tem certificado (nunca o modelo da linha sem certificado).
+  model:r?String(r.modelo??''):p2CopiaTemCertificado(p.price_table)?String(p.price_table.model||''):'',
+  // M-212: o Produto modelo (o nome; vazio sem ele e na reserva).
+  produto_modelo:r?String(r.produto_modelo??'').trim():'',
   // Modelo da mala: os dados da China (a caixinha da célula Modelo) e o modelo da linha da Tabela de
   // Preços (o que a coluna mostrava para a mala: ABS, PP… — "Linha da tabela" na caixinha).
   china:p2ChinaOf(r),modeloLinha:String(r?.modelo_linha??'').trim(),
@@ -369,6 +387,7 @@ function p2CellsOf(p){
 // (comCor), o que os dados da China guardam só sai do parêntese com a coluna Modelo (comModelo) — é na
 // célula dela que a caixinha da China abre — e AVULSO/SALVADO só saem com a coluna Condição (comCondicao,
 // revisão da M-200): sem a coluna, isso não apareceria em mais nenhum lugar da linha.
+// M-212 (01/12/2026): a caixinha da China passou para a coluna Produto modelo: comModelo é ela à vista.
 function p2TituloOf(p,c,comCor,comModelo,comCondicao){
  const k=(comCor?1:0)+(comModelo?2:0)+(comCondicao?4:0);
  return c.titulos[k]??=tituloLimpo(p.name,comCor?c.cor:'',comCondicao?c.condicoes:[],comModelo?c.china:null).texto;
@@ -384,7 +403,7 @@ function p2TituloOf(p,c,comCor,comModelo,comCondicao){
 // Modelo da mala (30/11/2026): o mesmo vale para o parêntese do fornecedor — o modelo e a cor da China só
 // saem dele com a coluna Modelo À VISTA (a caixinha deles abre na célula Modelo).
 function p2DescCell(p,extra=''){
- const c=p2CellsOf(p),name=String(p.name??''),titulo=p2TituloOf(p,c,p2ColumnShown('cor'),p2ColumnShown('model'),p2ColumnShown('condicao'));
+ const c=p2CellsOf(p),name=String(p.name??''),titulo=p2TituloOf(p,c,p2ColumnShown('cor'),p2ColumnShown('produto_modelo'),p2ColumnShown('condicao'));
  return `<td${titulo!==name?` title="${esc(name)}"`:''}><div class="p2-desc"><button type="button" class="p2-name" data-edit-product="${esc(p.sku)}" title="${esc(name)}">${esc(titulo)}</button>${extra}</div></td>`;
 }
 // A busca da barra (app.js, catalogMatches) acha também pela Cor e pela Condição: "preto" e "avulso"
@@ -405,7 +424,9 @@ function p2ListCell(column,p){
  }
  const c=p2CellsOf(p);
  if(key==='photo'||key==='packaging')return p2MidiaCell(key,p,c.midias);
- if(key==='model'&&c.china)return p2ModelCell(p,c);
+ // M-212: o Modelo do certificado só como texto ("—" sem ele); o link da China é do Produto modelo.
+ if(key==='model')return text(c.model||'—');
+ if(key==='produto_modelo')return c.china?p2ModelCell(p,c):text(c.produto_modelo||'—');
  return text(c[key]);
 }
 // Modelo da mala (30/11/2026): a coluna Modelo continua UMA só e mostra o modelo NOSSO (Lisa M2, Mista
@@ -418,14 +439,17 @@ function p2ListCell(column,p){
 // ela fechar). Fecha no clique fora, no Esc (o foco volta ao modelo), quando o foco vai para outro
 // controle da tela (o Tab), ao rolar, ao mudar a janela e em qualquer desenho novo da lista (ela mora
 // dentro da lista e sai com ela). Só leitura.
+// M-212 (01/12/2026): o link e a caixinha saem da coluna do certificado e passam para a "Produto modelo",
+// com o nome do Produto modelo (sem ele, o link "—" e a caixinha com o título "Sem modelo"). O resto da
+// caixinha não muda ("Linha da tabela" quando o modelo da linha é outro texto que o do título).
 function p2ModelCell(p,c){
- const tip=`${c.model?`${c.model}: `:''}ver o modelo e a cor da China`;
- return `<td class="p2-num p2-modelo-cell"><button type="button" class="p2-link p2-modelo" data-p2-china="${esc(p.sku)}" aria-haspopup="dialog" aria-expanded="false" title="${esc(tip)}" aria-label="${esc(`Modelo ${c.model||'—'}: ver o modelo e a cor da China`)}">${esc(c.model||'—')}</button></td>`;
+ const nome=c.produto_modelo,tip=`${nome?`${nome}: `:''}ver o modelo e a cor da China`;
+ return `<td class="p2-num p2-modelo-cell"><button type="button" class="p2-link p2-modelo" data-p2-china="${esc(p.sku)}" aria-haspopup="dialog" aria-expanded="false" title="${esc(tip)}" aria-label="${esc(`Produto modelo ${nome||'—'}: ver o modelo e a cor da China`)}">${esc(nome||'—')}</button></td>`;
 }
 function p2ChinaPopHtml(p,c){
  const row=(label,key,value,code)=>`<dt>${label}</dt><dd data-p2-china-campo="${key}"${code&&value?` class="p2-china-code p2-china-${key}"`:''}>${esc(value||'—')}</dd>`;
- const linha=c.modeloLinha&&tituloNorm(c.modeloLinha)!==tituloNorm(c.model)?row('Linha da tabela','linha',c.modeloLinha):'';
- return `<div class="lst-pop p2-china-pop" id="p2-china-pop" data-p2-china-pop="${esc(p.sku)}" role="dialog" aria-label="${esc(`Modelo e cor da China de ${p.sku}`)}"><div class="lst-pop-title p2-china-title" data-p2-china-campo="titulo">${esc(c.model||'Sem modelo')}</div><dl class="p2-china-rows">${row('Modelo China','modelo',c.china.modelo,true)}${row('Cor China','cor',c.china.cor,true)}${row('Fornecedor','fornecedor',c.china.fornecedor)}${linha}</dl></div>`;
+ const linha=c.modeloLinha&&tituloNorm(c.modeloLinha)!==tituloNorm(c.produto_modelo)?row('Linha da tabela','linha',c.modeloLinha):'';
+ return `<div class="lst-pop p2-china-pop" id="p2-china-pop" data-p2-china-pop="${esc(p.sku)}" role="dialog" aria-label="${esc(`Modelo e cor da China de ${p.sku}`)}"><div class="lst-pop-title p2-china-title" data-p2-china-campo="titulo">${esc(c.produto_modelo||'Sem modelo')}</div><dl class="p2-china-rows">${row('Modelo China','modelo',c.china.modelo,true)}${row('Cor China','cor',c.china.cor,true)}${row('Fornecedor','fornecedor',c.china.fornecedor)}${linha}</dl></div>`;
 }
 const p2ChinaButton=sku=>[...document.querySelectorAll('[data-p2-china]')].find(b=>b.dataset.p2China===sku);
 // Fecha sem redesenhar (o clique de fora segue para onde foi). Devolve se havia caixinha aberta.

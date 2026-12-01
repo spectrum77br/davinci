@@ -375,14 +375,21 @@ def test_m115_larguras_das_colunas_iguais_no_css_e_na_conta_da_largura_minima():
     # M-200 (30/11/2026): a Condição passou a ser a 1ª (logo depois da Descrição); as outras na ordem de antes.
     # Modelo da mala (30/11/2026): Modelo com 130px no lugar de 90px (o modelo nosso da mala, como
     # "Brilho Listrada P1", saía cortado) e dentro das colunas do padrão.
+    # M-212 (01/12/2026): "Produto modelo" (produto_modelo, 130px, a largura que a Modelo tinha) logo antes
+    # da Cor; a Modelo vira "Modelo do certificado" com 156px (o nome numa linha).
     assert [c[0] for c in colunas] == [
-        "condicao", "cor", "code", "model", "number", "category", "sale_category", "tag",
+        "condicao", "produto_modelo", "cor", "code", "model", "number", "category", "sale_category", "tag",
         "cost_center", "special", "cost", "photo", "packaging", "stock",
     ]
-    # M-200 + Modelo da mala: o padrão é Condição, Cor, Código, Modelo, Custo e Estoque.
-    assert "const p2ListDefault=new Set(['condicao','cor','code','model','cost','stock'])" in js
+    assert [c[1:3] for c in colunas if c[0] in ("produto_modelo", "model")] == [
+        ("Produto modelo", "Produto modelo"),
+        ("Modelo do certificado", "Modelo do certificado"),
+    ]
+    # M-212: o padrão é Condição, Produto modelo, Cor, Código, Modelo do certificado, Custo e Estoque.
+    assert "const p2ListDefault=new Set(['condicao','produto_modelo','cor','code','model','cost','stock'])" in js
     pedido = {
-        "cor": 90, "code": 130, "model": 130, "number": 130, "category": 120,
+        "produto_modelo": 130,
+        "cor": 90, "code": 130, "model": 156, "number": 130, "category": 120,
         "sale_category": 140, "tag": 90, "cost_center": 110, "condicao": 110,
         "special": 170, "cost": 110, "photo": 90, "packaging": 100, "stock": 110,
     }

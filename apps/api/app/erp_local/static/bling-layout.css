@@ -359,7 +359,10 @@ body[data-screen=products]:not([data-product-editor=true]):not([data-products-ta
    Descrição nunca fica com menos de 280px; com muitas colunas, a moldura rola para o lado e a página
    não). Custo (era o Preço) e Estoque com os 110px de antes. */
 .p2-grid .p2-col-cor,.p2-grid .p2-col-tag,.p2-grid .p2-col-photo{width:90px}
-.p2-grid .p2-col-model,.p2-grid .p2-col-number{width:130px}
+.p2-grid .p2-col-produto_modelo,.p2-grid .p2-col-number{width:130px}
+/* M-212 (01/12/2026): "Modelo do certificado" (chave model) com 156px, para o nome caber numa linha; a
+   "Produto modelo" nova com os 130px que a Modelo tinha. */
+.p2-grid .p2-col-model{width:156px}
 .p2-grid .p2-col-category{width:120px}
 .p2-grid .p2-col-sale_category{width:140px}
 .p2-grid .p2-col-cost_center,.p2-grid .p2-col-condicao,.p2-grid .p2-col-cost,.p2-grid .p2-col-stock{width:110px}
