@@ -4178,9 +4178,11 @@ test('M-115: Layout right before Excel — one box per column in the table order
  // M-123: a escolha guardada pela chave (special) continua valendo, agora com o nome novo.
  assert.deepEqual(again.heads(),['','Descrição','Cor','Condição de venda','Estoque']);
  // Opção que não estava na escolha guardada segue o padrão; guardado estragado = padrão. M-212: a Produto
- // modelo, que não estava, segue a Modelo guardada (aqui, ligada).
+ // modelo, que não estava, também (ligada), com a Modelo guardada ligada ou desligada.
  const partial=await listPage({beforeOpen:win=>win.localStorage.setItem('erp.produtos2.colunas','{"cor":false,"model":true}')});
  assert.deepEqual(partial.heads(),['','Descrição','Condição','Produto modelo','Código','Modelo do certificado','Custo','Estoque']);
+ const semModelo=await listPage({beforeOpen:win=>win.localStorage.setItem('erp.produtos2.colunas','{"cor":false,"model":false}')});
+ assert.deepEqual(semModelo.heads(),['','Descrição','Condição','Produto modelo','Código','Custo','Estoque']);
  const broken=await listPage({beforeOpen:win=>win.localStorage.setItem('erp.produtos2.colunas','{x')});
  assert.deepEqual(broken.heads(),['','Descrição','Condição','Produto modelo','Cor','Código','Modelo do certificado','Custo','Estoque']);
  // M-200: a escolha guardada ANTES (as 14 chaves, Condição e Modelo desligados, a ordem antiga no texto) continua
@@ -4188,13 +4190,13 @@ test('M-115: Layout right before Excel — one box per column in the table order
  // depois da Descrição, não importa a ordem em que as chaves foram guardadas.
  const antiga=JSON.stringify(Object.fromEntries(['cor','code','model','number','category','sale_category','tag','cost_center','condicao','special','cost','photo','packaging','stock'].map(k=>[k,['cor','code','cost','stock'].includes(k)])));
  const guardou=await listPage({beforeOpen:win=>win.localStorage.setItem('erp.produtos2.colunas',antiga)});
- // M-212: a Modelo estava desligada nessa escolha: a Produto modelo também vem desligada.
- assert.deepEqual(guardou.heads(),['','Descrição','Cor','Código','Custo','Estoque'],'quem já guardou continua com a sua escolha');
+ // M-212: a Produto modelo não estava nessa escolha: vem pelo padrão (ligada), logo antes da Cor.
+ assert.deepEqual(guardou.heads(),['','Descrição','Produto modelo','Cor','Código','Custo','Estoque'],'quem já guardou continua com a sua escolha');
  guardou.column('condicao',true);
- assert.deepEqual(guardou.heads(),['','Descrição','Condição','Cor','Código','Custo','Estoque'],'ligada: logo depois da Descrição');
+ assert.deepEqual(guardou.heads(),['','Descrição','Condição','Produto modelo','Cor','Código','Custo','Estoque'],'ligada: logo depois da Descrição');
  assert.deepEqual(Object.keys(JSON.parse(guardou.dom.window.localStorage.getItem('erp.produtos2.colunas'))),['condicao','produto_modelo','cor','code','model','number','category','sale_category','tag','cost_center','special','cost','photo','packaging','stock']);
  const ligadaAntes=await listPage({beforeOpen:win=>win.localStorage.setItem('erp.produtos2.colunas',antiga.replace('"condicao":false','"condicao":true'))});
- assert.deepEqual(ligadaAntes.heads(),['','Descrição','Condição','Cor','Código','Custo','Estoque'],'guardada ligada na ordem antiga: aparece na ordem nova');
+ assert.deepEqual(ligadaAntes.heads(),['','Descrição','Condição','Produto modelo','Cor','Código','Custo','Estoque'],'guardada ligada na ordem antiga: aparece na ordem nova');
  // Abrir e fechar a lista (e o menu Layout) sem mexer em nenhuma caixa não grava nada.
  const nada=await listPage();nada.layout();nada.document.body.click();
  assert.equal(nada.dom.window.localStorage.getItem('erp.produtos2.colunas'),null,'nada guardado sem mexer no Layout');
@@ -5143,7 +5145,8 @@ test('Título limpo/M-200: the Condição saved off in this browser (the Layout 
  const casos=[['z2819','Uranyx F110L 8.128 - Preto AVULSO SALVADO','Preto',['Salvado'],'Uranyx F110L 8.128'],['z3004','Fone Uranyx UFB10 - Branco AVULSO','Branco',['Avulso'],'Fone Uranyx UFB10']];
  const e=await tituloPage({casos,beforeOpen:win=>win.localStorage.setItem('erp.produtos2.colunas',mmGuardado(['cor','code','cost','stock']))});
  const nome=sku=>e.desc(sku).querySelector('.p2-name').textContent;
- assert.deepEqual(e.heads(),['','Descrição','Cor','Código','Custo','Estoque'],'a Condição gravada desligada continua desligada');
+ // M-212: a Produto modelo não estava na escolha guardada: segue o padrão (ligada).
+ assert.deepEqual(e.heads(),['','Descrição','Produto modelo','Cor','Código','Custo','Estoque'],'a Condição gravada desligada continua desligada');
  // Desligada: o nome sem a cor (a coluna Cor está à vista) e com a condição, como no Bling.
  assert.deepEqual(casos.map(c=>nome(c[0])),['Uranyx F110L 8.128 AVULSO SALVADO','Fone Uranyx UFB10 AVULSO']);
  e.column('condicao',true);
@@ -5377,7 +5380,7 @@ test('Modelo da mala/M-212: the China parenthesis leaves the Descrição only wi
 // Estoque. A Produto modelo (130px, a largura que a Modelo tinha) vem ligada para ninguém perder da tela o
 // nome do modelo da mala; quem guardou a escolha antes dela recebe a Produto modelo como a Modelo estava
 // guardada (ligada → ligada; desligada → desligada), só até mexer no Layout. O Modelo do certificado: 156px.
-test('Modelo da mala/M-212: Produto modelo and Modelo do certificado are on by default — 130px and 156px — and a Layout saved in this browser keeps the choice, the Produto modelo following the saved Modelo the first time',async()=>{
+test('Modelo da mala/M-212: Produto modelo and Modelo do certificado are on by default — 130px and 156px — and a Layout saved in this browser keeps the choice; saved before the Produto modelo existed, it comes on by the new default the first time (Modelo on or off)',async()=>{
  const padrao=await modeloPage(),d=padrao.document;
  assert.deepEqual(padrao.heads(),['','Descrição','Condição','Produto modelo','Cor','Código','Modelo do certificado','Custo','Estoque']);
  assert.equal(padrao.dom.window.localStorage.getItem('erp.produtos2.colunas'),null,'nada guardado: é o padrão');
@@ -5400,17 +5403,26 @@ test('Modelo da mala/M-212: Produto modelo and Modelo do certificado are on by d
  assert.match(link,/(^|;)padding:1px 6px(;|$)/);assert.match(link,/(^|;)margin:0 -6px(;|$)/);assert.match(link,/(^|;)max-width:calc\(100% \+ 12px\)(;|$)/);assert.match(link,/(^|;)text-overflow:ellipsis(;|$)/);
  assert.match(regra('.lst-pop .p2-china-title'),/(^|;)overflow-wrap:anywhere(;|$)/,'um modelo comprido sem espaço não vaza da caixinha');
  assert.match(regra('.p2-china-rows dd'),/(^|;)overflow-wrap:anywhere(;|$)/);
- // Escolha guardada com Modelo DESLIGADA: continua desligada e, M-212, a Produto modelo vem desligada também
- // (a lista como era antes: sem link, o parêntese no nome).
+ // Escolha guardada com Modelo DESLIGADA (antes da M-212, sem a chave produto_modelo): a Modelo do certificado
+ // continua desligada e a Produto modelo, opção nova, vem pelo padrão novo — ligada, com o link e o nome limpo
+ // (revisão de 01/12/2026: o pedido só fala de quem tinha a Modelo ligada; o resto segue o padrão). Sem ela, o
+ // nome do modelo da mala (que a carga tirou do digitado) não apareceria em coluna nenhuma.
  const desligada=await modeloPage({beforeOpen:win=>win.localStorage.setItem('erp.produtos2.colunas',mmGuardado(['cor','code','cost','stock']))});
- assert.deepEqual(desligada.heads(),['','Descrição','Cor','Código','Custo','Estoque']);
- assert.equal(desligada.document.querySelector('[data-p2-china]'),null);
- assert.equal(desligada.nome('b002.18'),'Mala Lisa M2 tamanho 18 (DT - DTLG014 - DT17)');
+ assert.deepEqual(desligada.heads(),['','Descrição','Produto modelo','Cor','Código','Custo','Estoque']);
+ assert.equal(desligada.modelo('b002.18').textContent,'M2 Lisa');
+ assert.equal(desligada.nome('b002.18'),'Mala Lisa M2 tamanho 18');
  assert.equal(desligada.layout().querySelector('[data-layout-column=model]').checked,false);
- assert.equal(desligada.layout().querySelector('[data-layout-column=produto_modelo]').checked,false);
+ assert.equal(desligada.layout().querySelector('[data-layout-column=produto_modelo]').checked,true);
+ assert.equal(desligada.dom.window.localStorage.getItem('erp.produtos2.colunas'),mmGuardado(['cor','code','cost','stock']),'nada gravado sem mexer no Layout');
  // Guardada com outra coluna ligada e Modelo desligada (quem só ligou a Tag de envio): idem.
  const tag=await modeloPage({beforeOpen:win=>win.localStorage.setItem('erp.produtos2.colunas',mmGuardado(['cor','code','tag','cost','stock']))});
- assert.deepEqual(tag.heads(),['','Descrição','Cor','Código','Tag de envio','Custo','Estoque']);
+ assert.deepEqual(tag.heads(),['','Descrição','Produto modelo','Cor','Código','Tag de envio','Custo','Estoque']);
+ // Desligada pela pessoa depois disso, fica desligada.
+ tag.column('produto_modelo',false);
+ const semProdutoModelo=tag.dom.window.localStorage.getItem('erp.produtos2.colunas');
+ assert.equal(JSON.parse(semProdutoModelo).produto_modelo,false);
+ const deNovo=await modeloPage({beforeOpen:win=>win.localStorage.setItem('erp.produtos2.colunas',semProdutoModelo)});
+ assert.deepEqual(deNovo.heads(),['','Descrição','Cor','Código','Tag de envio','Custo','Estoque']);
  // Guardada com Modelo LIGADA (quem já usava a coluna): continua ligada e, M-212, recebe a Produto modelo ligada
  // na primeira vez — com o link e o nome limpo, como quem via o modelo da mala na Modelo.
  const ligada=await modeloPage({beforeOpen:win=>win.localStorage.setItem('erp.produtos2.colunas',mmGuardado(['code','model','stock']))});
@@ -5436,11 +5448,18 @@ test('Modelo da mala/M-212: Produto modelo and Modelo do certificado are on by d
 // "M1 Listrada" (com o link da China) e o Modelo do certificado "—" (mala sem certificado). Os códigos são
 // os do pedido; os dados da China e as cores, de mentira (só aqui).
 const M212_KITS=['b019.12.24','b017.12.24','b015.12.24','b014.12.24','b008.12.24','b007.12.24','b006.12.24','b005.12.24'];
+// A cópia da Tabela de Preços que a LISTA tem de verdade: o produto leve do /state (api.py, light_product) só
+// leva as chaves de LIGHT_PRICE_TABLE, sem as vazias — lidas do próprio api.py, para o teste não montar a
+// lista com um dado que o servidor não manda (revisão de 01/12/2026: o nome do certificado faltava).
+const LIGHT_PRICE_TABLE=(()=>{const src=fs.readFileSync(path.resolve(__dirname,'../app/erp_local/api.py'),'utf8'),m=src.match(/^LIGHT_PRICE_TABLE = \(([^)]*)\)/m);assert.ok(m,'LIGHT_PRICE_TABLE em api.py');return [...m[1].matchAll(/"([^"]+)"/g)].map(x=>x[1]);})();
+const tabelaLeve=t=>Object.fromEntries(LIGHT_PRICE_TABLE.filter(k=>![undefined,null,''].includes(t[k])).map(k=>[k,t[k]]));
 const m212China={modelo:'DT-LG001',cor:'DT02',fornecedor:'DT Luggage'};
 test('M-212: "Listrada M1 tamanho 12.24" finds the 8 kits — Produto modelo "M1 Listrada" with the China link, Modelo do certificado "—"; without the DaVinci both are "—"',async()=>{
   const cores=['Azul','Preto','Rosa','Vinho','Verde','Cinza','Roxa','Branco'];
   const kits=M212_KITS.map((sku,i)=>lp(sku,`Kit Malas Listrada M1 tamanho 12.24 - ${cores[i]}`,{position:50-i,price_table:{department:'Mala',pricing_id:'LB-'+sku,model:'ABS'}}));
-  const outros=[lp('b019.20','Mala Listrada M1 tamanho 20 - Azul',{position:10}),lp('dg115.ci','Uranyx A17 Pro Max 12.128 - Vermelho',{position:9,price_table:{...lineDg115}})];
+  // dg116.ci: certificado Anatel SEM número na cópia (o modelo é o da linha, USM004, como no DaVinci sem número).
+  const dg116=tabelaLeve({line:'dg116',line_name:'Uranyx A18',department:'Celular',pricing_id:'L116',ean:'',certificate:'Anatel',certificate_number:'',certificate_valid_until:'',model:'USM004',warranty_months:12});
+  const outros=[lp('b019.20','Mala Listrada M1 tamanho 20 - Azul',{position:10}),lp('dg115.ci','Uranyx A17 Pro Max 12.128 - Vermelho',{position:9,price_table:tabelaLeve(lineDg115)}),lp('dg116.ci','Uranyx A18 12.128 - Azul',{position:8,price_table:dg116})];
   const none={cor_id:null,condicao_ids:[],condicao_nomes:[],centro_custo:null,centro_custo_herdado:'Mala',tem_linha:true,categoria_venda:null,modelo:null,modelo_origem:null,modelo_linha:'ABS',china:null,certificado_numero:null,condicao_resumo:'—',condicao_vigente:false,condicao_piso:null,fotos_count:null,videos_count:null,embalagens_count:null,produto_modelo:null};
   const regras={...Object.fromEntries(M212_KITS.map((sku,i)=>[sku,{...none,sku_base:sku,cor:cores[i],produto_modelo:'M1 Listrada',produto_modelo_id:'MD-M1',china:m212China}])),
     'b019.20':{...none,sku_base:'b019.20',cor:'Azul',produto_modelo:'M1 Listrada',produto_modelo_id:'MD-M1',china:m212China},
@@ -5471,6 +5490,9 @@ test('M-212: "Listrada M1 tamanho 12.24" finds the 8 kits — Produto modelo "M1
   for(const sku of M212_KITS){assert.deepEqual([off.text(sku,'produto_modelo'),off.text(sku,'model')],['—','—'],sku);assert.equal(off.cell(sku,'produto_modelo').querySelector('button'),null);}
   searchFor(off.dom,off.document,'');
   assert.equal(off.text('dg115.ci','model'),'USM003','com certificado na cópia do ERP, o modelo dele');
+  // Certificado só pelo nome (sem número) na cópia leve: tem certificado, como o cadastro lê (nome ou número).
+  assert.deepEqual(dg116,{department:'Celular',pricing_id:'L116',model:'USM004',certificate:'Anatel'},'o produto leve leva o nome do certificado');
+  assert.equal(off.text('dg116.ci','model'),'USM004','com certificado sem número, o modelo da cópia (o da linha), como o cadastro');
 });
 
 // M-213 (01/12/2026): a lista do Produtos 2 sem a linha vertical entre as colunas, como a Tabela de Preços

@@ -40,7 +40,10 @@ LIGHT_ORIGIN = ("sellable", "stock_state")
 # M-115 (27/11/2026): the list's Modelo and Número columns show what the editor shows (model,
 # certificate_number), and the list asks DaVinci for every product at once with the line id
 # (pricing_id, the `linha` of POST /api/produto-regras/lista). Missing key = none, as above.
-LIGHT_PRICE_TABLE = ("department", "pricing_id", "model", "certificate_number")
+# M-212 (01/12/2026): also the certificate's name — the list's "Modelo do certificado" falls back
+# to this copy (when DaVinci does not answer) only for a product WITH a certificate, the name or
+# the number, exactly as the editor does (product-list.js p2CopiaTemCertificado).
+LIGHT_PRICE_TABLE = ("department", "pricing_id", "model", "certificate", "certificate_number")
 
 
 def light_product(product):

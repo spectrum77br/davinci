@@ -246,13 +246,14 @@ const p2ListDefault=new Set(['condicao','produto_modelo','cor','code','model','c
 // Condição gravada — desligada, se não ligou — e continua assim até ligar no Layout; quem gravou antes
 // (entre a M-113 e a M-127, só no começo de 28/11) não tem a chave e passa a ver a Condição pelo padrão novo.
 // M-212 (01/12/2026): quem guardou a escolha antes da "Produto modelo" (sem a chave produto_modelo) recebe
-// ela como a Modelo estava guardada: com a Modelo ligada, ligada — é a Modelo que mostrava o nome do modelo
-// da mala, que agora fica na Produto modelo —; com a Modelo desligada, desligada. Vale só até a pessoa
-// mexer no Layout: aí a chave nova é gravada com o resto e passa a valer a escolha dela.
+// ela pelo padrão novo, ligada — a regra de toda opção nova; com a Modelo ligada (a que mostrava o nome do
+// modelo da mala, que agora fica na Produto modelo) é o que o pedido manda, e com a Modelo desligada o
+// pedido não diz outra coisa. Vale só até a pessoa mexer no Layout: aí a chave nova é gravada com o resto
+// e passa a valer a escolha dela.
 const P2_COLUMNS_KEY='erp.produtos2.colunas';
 let p2ColumnChoice=null;
 function p2ColumnShown(key){
- if(!p2ColumnChoice){p2ColumnChoice={};try{const saved=JSON.parse(localStorage.getItem(P2_COLUMNS_KEY)||'{}');if(saved&&typeof saved==='object'){for(const c of p2ListColumns)if(typeof saved[c.key]==='boolean')p2ColumnChoice[c.key]=saved[c.key];if(typeof saved.produto_modelo!=='boolean'&&typeof saved.model==='boolean')p2ColumnChoice.produto_modelo=saved.model;}}catch(_){}}
+ if(!p2ColumnChoice){p2ColumnChoice={};try{const saved=JSON.parse(localStorage.getItem(P2_COLUMNS_KEY)||'{}');if(saved&&typeof saved==='object')for(const c of p2ListColumns)if(typeof saved[c.key]==='boolean')p2ColumnChoice[c.key]=saved[c.key];}catch(_){}}
  return p2ColumnChoice[key]??p2ListDefault.has(key);
 }
 function p2ColumnSet(keys,shown){

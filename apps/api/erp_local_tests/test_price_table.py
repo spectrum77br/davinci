@@ -365,11 +365,22 @@ def test_the_list_state_carries_the_line_id_model_and_number(erp):
         "department": "Celular",
         "pricing_id": "l5",
         "model": "A17 Pro Max",
+        "certificate": "Anatel",
         "certificate_number": "07197-26-18234",
     }
     assert "price_table" not in light_product({**product, "price_table": None})
     partial = {"department": "", "pricing_id": "l6", "model": "", "certificate_number": None}
     assert light_product({**product, "price_table": partial})["price_table"] == {"pricing_id": "l6"}
+    # M-212 (01/12/2026): a certificate without a number still goes (by its name): the list's
+    # "Modelo do certificado" falls back to the copy for a product WITH a certificate, as the editor
+    # (which reads the whole product) does — the line's model, like DaVinci without the number.
+    no_number = {**product["price_table"], "certificate_number": ""}
+    assert light_product({**product, "price_table": no_number})["price_table"] == {
+        "department": "Celular",
+        "pricing_id": "l5",
+        "model": "A17 Pro Max",
+        "certificate": "Anatel",
+    }
 
 
 def test_m142_unchecked_family_has_no_certificate_and_a_product_without_line_shows_its_own(erp):
@@ -484,7 +495,11 @@ def test_m142_a_product_without_line_but_with_certificate_is_still_a_gap_and_lig
     reference(erp, pricing=[{**LINE, "id": "l9", "sku": "outra"}], certificate_skus=[cert("demo")])
     product = next(p for p in erp.snapshot()["products"] if p["sku"] == "demo.aparelho")
     assert product["price_table"]["pricing_id"] == "" and product["price_table"]["line"] is None
-    assert light_product(product)["price_table"] == {"model": "M1", "certificate_number": "1"}
+    assert light_product(product)["price_table"] == {
+        "model": "M1",
+        "certificate": "Anatel",
+        "certificate_number": "1",
+    }
     with erp.connection() as db:
         simple = [r[0] for r in db.execute("SELECT sku FROM products WHERE kind='simple'")][:1]
         for sku in simple:
