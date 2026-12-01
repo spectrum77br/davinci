@@ -5473,6 +5473,39 @@ test('M-212: "Listrada M1 tamanho 12.24" finds the 8 kits — Produto modelo "M1
   assert.equal(off.text('dg115.ci','model'),'USM003','com certificado na cópia do ERP, o modelo dele');
 });
 
+// M-213 (01/12/2026): a lista do Produtos 2 sem a linha vertical entre as colunas, como a Tabela de Preços
+// (só o border-left do .p2-num, só na lista); o painel de estoque da direita (Entrada e Saída) fica com o
+// traço. O exemplo do pedido: a busca "Listrada M1 tamanho 12.24", o nome à esquerda e Cor, Código,
+// Categoria e Custo ("181,00") no centro.
+test('M-213: the list has no vertical line between the columns, header and body, still centred and the Descrição on the left; the stock panel keeps its line in Entrada and Saída',async()=>{
+  const kits=M212_KITS.map((sku,i)=>lp(sku,`Kit Malas Listrada M1 tamanho 12.24 - Azul ${i+1}`,{position:50-i,cost_price:'181.0000',category:{id:'kM'}}));
+  const e=await listPage({products:kits,categories:[{id:'kM',name:'Mala Kit',path:'Mala Kit',status:'active'}]}),d=e.document,w=e.dom.window;
+  searchFor(e.dom,d,'Listrada M1 tamanho 12.24');
+  assert.deepEqual(listed(d),M212_KITS);
+  e.column('category',true);
+  withRealCss(d);
+  const css=el=>w.getComputedStyle(el),row=d.querySelector('[data-product-select="b019.12.24"]').closest('tr');
+  const cabecalho=[...d.querySelectorAll('.product-list table.p2-list thead th')],corpo=[...row.children];
+  assert.equal(cabecalho.length,corpo.length);
+  for(const el of [...cabecalho,...corpo])assert.equal(css(el).borderLeftWidth,'0px',`${el.tagName} ${el.dataset.column||el.textContent}: sem a linha vertical`);
+  // As colunas no centro; a Descrição (e a seleção) como antes.
+  for(const key of ['cor','code','category','cost']){
+    assert.equal(css(e.cell('b019.12.24',key)).textAlign,'center',key);
+    assert.equal(css(d.querySelector(`.product-list thead th[data-column="${key}"]`)).textAlign,'center',key);
+  }
+  assert.equal(e.text('b019.12.24','cost'),'181,00');
+  assert.equal(css(corpo[1]).textAlign,'left','a Descrição à esquerda');assert.match(corpo[1].textContent,/^Kit Malas Listrada M1 tamanho 12\.24/);
+  // O traço de cima de cada linha continua (o da Tabela de Preços).
+  assert.equal(css(corpo[2]).borderTopWidth,'1px');assert.equal(css(corpo[2]).borderTopColor,'rgb(229, 231, 235)');
+  // O painel de estoque da direita não muda: Entrada e Saída com o traço de hoje.
+  e.cell('b019.12.24','stock').querySelector('button.p2-stock').click();await tick(4);
+  const lados=[...d.querySelectorAll('.p2-side table.p2-moves thead th.p2-num')];
+  assert.deepEqual(lados.map(th=>th.textContent),['Entrada','Saída']);
+  for(const el of [...lados,...d.querySelectorAll('.p2-side table.p2-moves tbody td.p2-num')]){
+    assert.deepEqual([css(el).borderLeftWidth,css(el).borderLeftStyle,css(el).borderLeftColor],['1px','solid','rgb(229, 231, 235)']);
+  }
+});
+
 test('Modelo da mala: the bar search still finds the suitcase by the China model, the China colour and the supplier that left the name',async()=>{
  const e=await modeloPage(),d=e.document,dom=e.dom;
  const acha=(texto,esperado,nota)=>{searchFor(dom,d,texto);assert.deepEqual(listed(d),esperado,nota||texto);};

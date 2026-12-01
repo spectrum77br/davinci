@@ -349,7 +349,11 @@ body[data-screen=products]:not([data-product-editor=true]):not([data-products-ta
 .p2-grid>tbody>tr{height:34px}
 .p2-grid>thead>tr>th,.p2-grid>tbody>tr>th{padding:0 8px;border:0;background:#fff;font-size:11px;font-weight:600;line-height:14px;color:rgb(15,23,41);text-transform:none;letter-spacing:0;text-align:left;vertical-align:middle;white-space:nowrap}
 .p2-grid>tbody>tr>td{padding:4px 8px;border:0;border-top:1px solid rgb(229,231,235);background:#fff;font-size:12px;font-weight:400;line-height:16px;color:rgb(15,23,41);text-align:left;vertical-align:middle;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.p2-grid>thead>tr>.p2-num,.p2-grid>tbody>tr>.p2-num{text-align:center;border-left:1px solid rgb(229,231,235)}
+/* M-213 (01/12/2026): a lista de produtos (.p2-list) sem a linha vertical entre as colunas, no cabeçalho e
+   no corpo, como a Tabela de Preços; as colunas continuam no centro. O traço fica só nas outras tabelas da
+   grade (o painel de estoque da direita: Entrada, Saída e "Por kit"). */
+.p2-grid>thead>tr>.p2-num,.p2-grid>tbody>tr>.p2-num{text-align:center}
+.p2-grid:not(.p2-list)>thead>tr>.p2-num,.p2-grid:not(.p2-list)>tbody>tr>.p2-num{border-left:1px solid rgb(229,231,235)}
 .p2-grid>thead>tr>.p2-check,.p2-grid>tbody>tr>.p2-check{padding:0;text-align:center}
 .p2-grid .p2-check input{width:15px;height:15px;min-height:15px;margin:0;vertical-align:middle}
 .p2-grid .p2-col-check{width:32px}

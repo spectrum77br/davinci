@@ -116,10 +116,19 @@ def test_m40_grade_com_as_medidas_da_tabela_de_precos():
         f"{GRADE}>tbody>tr>td{{padding:4px 8px;border:0;border-top:1px solid rgb(229,231,235);"
         "background:#fff;font-size:12px;font-weight:400;line-height:16px;color:rgb(15,23,41);"
     ) in css
+    # M-213 (01/12/2026): a lista (.p2-list) sem a linha vertical entre as colunas; centralizadas como
+    # antes; o traço fica só nas outras tabelas da grade (o painel de estoque da direita).
+    assert f"{GRADE}>thead>tr>.p2-num,{GRADE}>tbody>tr>.p2-num{{text-align:center}}" in css
     assert (
-        f"{GRADE}>thead>tr>.p2-num,{GRADE}>tbody>tr>.p2-num{{text-align:center;border-left:1px solid rgb(229,231,235)}}"
+        f"{GRADE}:not(.p2-list)>thead>tr>.p2-num,{GRADE}:not(.p2-list)>tbody>tr>.p2-num{{border-left:1px solid rgb(229,231,235)}}"
         in css
     )
+    sem_comentarios = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+    assert [(sel.strip(), corpo) for sel, corpo in re.findall(r"([^{}]*\.p2-num[^{}]*)\{([^}]*border-left[^}]*)\}", sem_comentarios)] == [
+        (f"{GRADE}:not(.p2-list)>thead>tr>.p2-num,{GRADE}:not(.p2-list)>tbody>tr>.p2-num", "border-left:1px solid rgb(229,231,235)")
+    ], "nenhuma outra regra põe a linha no .p2-num"
+    assert 'class="p2-grid p2-list"' in (STATIC / "catalog.js").read_text(encoding="utf-8")
+    assert 'class="p2-grid p2-moves"' in (STATIC / "product-stock.js").read_text(encoding="utf-8")
     assert f"{GRADE} .p2-col-code{{width:130px}}" in css
     # M-113 (27/11/2026): o Preço virou Custo (mesma largura) e o número do Estoque ficou na letra das
     # outras células (rgb(15,23,41), peso 400), sem fundo; o link das peças do kit continua azul.
