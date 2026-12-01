@@ -331,6 +331,13 @@ class Settings(BaseSettings):
     # via env MARKETING_AGENT_TOKEN on the server AND the same value in the
     # marionete .env to turn the integration on.
     marketing_agent_token: str = ""
+    # YouTube Shopping afiliado (01/12/2026): o robô do Mac marca o anúncio do
+    # Mercado Livre nos Shorts destas contas (conta = redes_sociais.conta,
+    # separadas por vírgula) — só o canal da Charlots está no programa. A loja
+    # preferida é a primeira escolha; outra loja ML só entra com anúncio de
+    # catálogo. Mesmo token do executor (`marketing_agent_token`).
+    youtube_produtos_contas: str = "CharlotsMalas"
+    youtube_produtos_loja_preferida: str = "Poofy"
     # Sistema › Mudanças (17/11/2026): token do robô do Mac que faz e publica as
     # mudanças pedidas pelo Claude (apps/mudancas-robo). Próprio — não é o
     # token do executor. Vazio = rotas do robô fechadas (401).
