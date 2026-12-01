@@ -56,6 +56,7 @@ from app.schemas.pricing import (
     ComissaoMlIn,
     ComissaoMlOut,
     CompetitorPriceRow,
+    CondicaoDoCodigoOut,
     ContaCatalogoIn,
     ContaCatalogoOut,
     EquipeDaConta,
@@ -64,6 +65,7 @@ from app.schemas.pricing import (
     PricingAccountPatch,
     PricingGridCell,
     PricingGridOut,
+    PricingGridProductOut,
     PricingOverrideCellColor,
     PricingOverrideCellStatus,
     PricingOverrideOut,
@@ -113,6 +115,7 @@ from app.services.pricing.anuncios import (
 from app.services.pricing.audit import scan_missing_skus
 from app.services.pricing.calc import CalcOutcome, calculate
 from app.services.pricing.competitor import search_competitors
+from app.services.pricing.condicao_linha import condicao_da_linha, pecas_da_grade
 from app.services.pricing.custo_total import (
     CAMPOS_DA_MARGEM_MINIMA,
     EstadoAds,
@@ -139,6 +142,7 @@ from app.services.pricing.push import (
     push_one,
 )
 from app.services.pricing.sku_match import ml_listing_type_for_account, variants_of
+from app.services.produto_condicao import LeitorProduto, carregar_leitor, nomes_das_condicoes
 from app.services.store_departments import (
     MANUAL_DEPARTMENT_PLATFORMS as _MANUAL_DEPARTMENT_PLATFORMS,
 )
@@ -2111,12 +2115,32 @@ async def get_grid(
             )
 
     names_by_id = await _segment_names_by_id(session)
+    # M-195 (30/11/2026): a coluna Condição — a do Produtos 2 para cada código
+    # da linha, lida UMA vez para a grade (o leitor de sempre, só as peças da
+    # tela) — e a lista do tipo Condição, para o filtro do Layout.
+    leitor = await carregar_leitor(session, pecas_da_grade([p.sku for p in products]))
+    condicoes_cadastradas = await nomes_das_condicoes(session)
     # Sem `equipes` aqui: só a aba Contas (/accounts) mostra a coluna, e a
     # grade é carregada a toda hora (03/11/2026).
     return PricingGridOut(
         accounts=_accounts_out(accounts, roots_by_id, names_by_id, admin=_e_admin(user)),
-        products=[_product_out(p, leaves_by_id) for p in products],
+        products=[_produto_da_grade(p, leaves_by_id, leitor) for p in products],
         cells=cells,
+        condicoes_cadastradas=condicoes_cadastradas,
+    )
+
+
+def _produto_da_grade(
+    row: PricingProduct,
+    leaves_by_id: dict[UUID, tuple[str, int]],
+    leitor: LeitorProduto,
+) -> PricingGridProductOut:
+    """A linha da grade: a mesma do /products + a Condição (M-195)."""
+    cond = condicao_da_linha(leitor, row.sku)
+    return PricingGridProductOut(
+        **_product_out(row, leaves_by_id).model_dump(),
+        condicao_nomes=list(cond.nomes),
+        condicao_codigos=[CondicaoDoCodigoOut(codigo=c, nomes=list(n)) for c, n in cond.codigos],
     )
 
 

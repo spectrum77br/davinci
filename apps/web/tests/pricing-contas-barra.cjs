@@ -397,14 +397,17 @@ assert.match(barra, /data-menu-layout-contas[\s\S]*?v-for="c in opcoesLayoutCont
   const menuContas = menuLayout(/data-menu-layout-contas\b/)
   const menuTabela = menuLayout(/data-menu-layout\s/)
   for (const m of [menuContas, menuTabela]) {
-    assert.doesNotMatch(m, /Fica lembrado|O Excel leva|Esc ou clicar fora|border-t|text-\[11px\]/, 'sem descrição nem rodapé')
+    assert.doesNotMatch(m, /Fica lembrado|O Excel leva|Esc ou clicar fora|border-t/, 'sem descrição nem rodapé')
     assert.doesNotMatch(m, /items-start|mt-0\.5/, 'caixa centralizada na altura do nome')
-    assert.match(m, /<label[^>]*class="flex cursor-pointer items-center gap-2 /)
-    assert.match(m, /class="z-\[70\] w-64 /, 'a largura do menu não muda')
+    assert.match(m, /<label[^>]*class="flex [^"]*cursor-pointer items-center gap-2/)
+    assert.match(m, /class="z-\[70\] w-64 /, 'a largura do menu não muda (256px)')
   }
+  // Contas: sem o 11px. Tabela (M-195/M-196): o 11px é só do "Filtrar".
+  assert.doesNotMatch(menuContas, /text-\[11px\]/)
+  assert.deepEqual([...menuTabela.matchAll(/text-\[11px\]/g)].length, 1, 'só o link Filtrar com 11px')
   assert.match(menuContas, /type="checkbox"[\s\S]*?\/>\s*<span>\{\{ c\.rotulo \}\}<\/span>\s*<\/label>/)
-  assert.match(menuTabela, /data-campo="layout-kit" \/>\s*<span>Kit<\/span>\s*<\/label>/)
-  assert.match(menuTabela, /data-campo="layout-estoque" \/>\s*<span>Estoque<\/span>\s*<\/label>/)
+  // M-195/M-196: os itens da Tabela vêm de itensLayout (A–Z), caixa + nome.
+  assert.match(menuTabela, /v-for="item in itensLayout"[\s\S]*?:data-campo="`layout-\$\{item\.chave\}`"[\s\S]*?\/>\s*<span class="truncate">\{\{ item\.rotulo \}\}<\/span>\s*<\/label>/)
   assert.ok(P.COLUNAS_LAYOUT_CONTAS.every((c) => !('dica' in c)), 'as opções do Layout de Contas não têm mais descrição')
 }
 // Excel: o mesmo botão da Tabela (ícone de download).
