@@ -60,13 +60,20 @@
 //    Categoria, com o exemplo do Nome de cada um e, na Composição, a Estrutura ("ex.: +a001"); o
 //    POST de sempre com `centro_custo_id` (e `estrutura`); no lápis, Tipo e centro travados e o
 //    PATCH de sempre com a `estrutura` (só na Composição); em uso, a lixeira só avisa.
+//  - M-209: a tabela no visual da sub-aba Tabela de Preços (pages/pricing/[tab].vue) nas sete
+//    sub-abas: sem linha vertical (nem no cabeçalho); cabeçalho branco, sem borda, 24px, 11px/600,
+//    linha 14px, no centro; linhas de 34px só com o traço de cima; células 12px/400 no centro,
+//    recuo 4px; a 1ª coluna que aparece (Centro de custo; sem ele, o Nome) à esquerda com recuo de
+//    8px; moldura de 1px com raio de 4px; largura, lápis e lixeira como antes. Conferido também no
+//    HTML de verdade (SSR) de Produtos modelo, Produtos composição e Produtos cor.
 // Só dados FALSOS; nenhuma rede.
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
 const ts = require('typescript')
 const Vue = require('vue')
-const { parse, compileTemplate } = require('vue/compiler-sfc')
+const { parse, compileScript, compileTemplate } = require('vue/compiler-sfc')
+const { renderToString } = require('vue/server-renderer')
 
 const transpile = (source, module = ts.ModuleKind.CommonJS) => ts.transpileModule(source, {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module },
@@ -157,7 +164,19 @@ const script = descriptor.scriptSetup.content
   assert.match(ths[0][0], /<th v-if="abaComCentro"/, 'Centro de custo só na Categoria de venda, na Produtos categoria (M-203), na Produtos composição e na Produtos modelo (M-208)')
   assert.match(ths[2][0], /<th v-if="abaComEstrutura"/, 'Estrutura só na Produtos composição (M-208)')
   for (const m of ths) assert.match(m[0], /text-\[11px\] font-semibold leading-\[14px\]/, 'cabeçalho 11px semibold')
-  assert.match(tpl, /<thead class="sticky top-0 bg-muted z-10">/, 'cabeçalho em fundo cinza-claro')
+  // M-209: cabeçalho branco (como o da Tabela de Preços), sem borda e sem linha vertical.
+  assert.match(tpl, /<thead class="sticky top-0 bg-background z-10">/, 'cabeçalho em fundo branco')
+  for (const m of ths) {
+    assert.match(m[0], /class="h-6 (px-[12] )?py-0 align-middle (text-(left|center) )?text-\[11px\] font-semibold leading-\[14px\] whitespace-nowrap bg-background\b/, `th 24px, 11px/600, linha 14px: ${m[1]}`)
+    assert.doesNotMatch(m[0], /\bborder\b|border-[blr]\b|bg-muted|py-2/, `th sem borda: ${m[1]}`)
+  }
+  assert.match(ths[0][0], /class="h-6 px-2 py-0 align-middle text-left [^"]* w-48"/, 'Centro de custo: 1ª coluna, à esquerda com recuo de 8px (largura de antes)')
+  assert.match(ths[1][0], /:class="abaComCentro \? 'px-1 text-center' : 'px-2 text-left'"/, 'Nome: no centro; sem Centro de custo, é a 1ª coluna (à esquerda, px-2)')
+  assert.match(ths[2][0], /class="h-6 px-1 py-0 align-middle text-center /, 'Estrutura no centro')
+  assert.match(ths[3][0], /class="h-6 px-1 py-0 align-middle text-center [^"]* w-20"/, 'Ações no centro (largura de antes)')
+  // A moldura: 1px cinza-claro com raio de 4px (rounded); a largura não muda (max-w-3xl).
+  assert.match(tpl, /<div class="border rounded overflow-auto max-h-\[calc\(100vh-220px\)\] max-w-3xl">\s*<table class="w-full text-sm border-collapse">/)
+  assert.doesNotMatch(tpl, /rounded-lg overflow-auto/, 'saiu o rounded-lg')
   // M-106: as linhas da tela são as que passam nos filtros do Layout.
   const linha = tpl.slice(tpl.indexOf('<tr v-for="c in cadastrosVisiveis"'), tpl.indexOf('</tr>', tpl.indexOf('<tr v-for="c in cadastrosVisiveis"')))
   assert.ok(linha.length > 0, 'linhas vêm de cadastrosVisiveis')
@@ -178,14 +197,22 @@ const script = descriptor.scriptSetup.content
   // Sub-aba vazia (ex.: Produtos cor, 0 em 28/11/2026): "Nenhum cadastro."
   assert.match(tpl, /<tr v-else-if="!linhasDaAba\.length">\s*<td :colspan="colunas"[^>]*>Nenhum cadastro\.<\/td>/)
   assert.doesNotMatch(tpl, /colspan="\d+"/, 'o número de colunas vem da sub-aba')
-  assert.match(linha, /class="h-8 /, 'linhas da mesma altura')
-  assert.equal((linha.match(/class="border border-border [^"]*text-xs/g) || []).length, 3, 'Centro de custo, Nome e Estrutura em text-xs com borda')
+  // M-209: linhas de 34px só com o traço de cima; células sem borda (sem linha vertical).
+  assert.match(linha, /<tr v-for="c in cadastrosVisiveis" :key="c\.id" class="h-\[34px\] border-t hover:bg-muted\/20"/, 'linhas de 34px com o traço de cima')
+  const tds = [...linha.matchAll(/<td\b[^>]*>/g)].map((m) => m[0])
+  assert.equal(tds.length, 4, 'Centro de custo | Nome | Estrutura | Ações')
+  for (const td of tds) assert.doesNotMatch(td, /\bborder\b|border-border/, `célula sem borda: ${td}`)
+  assert.match(tds[0], /class="px-2 py-1 text-xs"/, 'Centro de custo: à esquerda, recuo de 8px')
+  assert.match(tds[1], /class="py-1 text-xs"\s+:class="\[abaComCentro \? 'px-1 text-center' : 'px-2', \{ 'text-muted-foreground': c\.ativa === false \}\]"/, 'Nome no centro; sem centro, à esquerda')
+  assert.doesNotMatch(linha, /font-medium/, 'células 12px/400')
+  assert.match(tds[2], /class="px-1 py-1 text-center text-xs font-mono"/, 'Estrutura no centro, letra de máquina 12px')
+  assert.match(tds[3], /class="px-1 py-1 text-center"/, 'Ações no centro')
   assert.match(linha, /<td v-if="abaComCentro"[^>]*data-coluna="centro">\{\{ c\.centro_custo \|\| '—' \}\}<\/td>/, 'o nome do centro ("Celular"), na Categoria de venda e na Produtos categoria')
   // M-208: a Estrutura em letra de máquina 12px; vazia, "—".
   assert.match(linha, /<td v-if="abaComEstrutura" class="[^"]*\btext-xs font-mono\b[^"]*" data-coluna="estrutura">\{\{ c\.estrutura \|\| '—' \}\}<\/td>/)
   assert.doesNotMatch(linha, /c\.tabela|c\.tipo_nome|podeMexer|so-ver/, 'sem Tabela, Tipo e o "—" do Tipo de conta')
   assert.match(linha, /<div v-if="isAdmin"[\s\S]*<Pencil[\s\S]*<Trash2/, 'lápis e lixeira, só admin')
-  assert.match(linha, /:class="\{ 'text-muted-foreground': c\.ativa === false \}"[\s\S]*v-if="c\.ativa === false"[\s\S]*>inativa<\/span>/)
+  assert.match(linha, /\{ 'text-muted-foreground': c\.ativa === false \}\]"[\s\S]*v-if="c\.ativa === false"[\s\S]*>inativa<\/span>/)
   const ordemCols = ["{{ c.centro_custo || '—' }}", '{{ c.nome }}', "{{ c.estrutura || '—' }}", '<Pencil'].map((t) => linha.indexOf(t))
   assert.ok(ordemCols.every((i, k) => i > 0 && (k === 0 || i > ordemCols[k - 1])), 'Centro de custo | Nome | Estrutura | Ações')
   // M-148: a janela, sem o menu Tabela. Produtos: Tipo (tiposDoMenu) e Nome. Categoria de venda:
@@ -301,6 +328,50 @@ async function pagina({ role = 'admin', aba = 'produtos-categoria', respostas = 
     [], nav.TABS_CADASTROS_GRUPO, () => '2026-11-28',
   )
   return { p, calls }
+}
+
+// M-209: o HTML de verdade — o <script setup> e o template desta página compilados, num app SSR
+// com o api falso, os ícones e o reka-ui de mentira e os componentes do Nuxt como caixas vazias.
+const paginaSfc = (() => {
+  const sc = compileScript(descriptor, { id: 'cad-prod-ssr' })
+  const tp = compileTemplate({ source: tpl, filename, id: 'cad-prod-ssr', compilerOptions: { isTS: true, bindingMetadata: sc.bindings } })
+  assert.deepEqual(tp.errors, [])
+  const vazio = (nome) => ({ name: nome, inheritAttrs: false, setup: (_, { slots }) => () => Vue.h('span', { 'data-stub': nome }, slots.default?.()) })
+  const icones = new Proxy({}, { get: (_, nome) => ({ name: String(nome), render: () => Vue.h('i', { 'data-icone': String(nome) }) }) })
+  const reka = new Proxy({}, { get: (_, nome) => (nome === 'PopoverPortal' ? { render: () => null } : vazio(String(nome))) })
+  const requerer = (nome) => {
+    if (nome === 'vue') return Vue
+    if (nome === 'lucide-vue-next') return icones
+    if (nome === 'reka-ui') return reka
+    if (nome === '~/lib/navGroups') return nav
+    if (nome === '~/lib/date') return { isoToday: () => '2026-12-01' }
+    throw new Error(`import inesperado: ${nome}`)
+  }
+  const tmod = { exports: {} }
+  new Function('require', 'module', 'exports', transpile(tp.code))(requerer, tmod, tmod.exports)
+  return { codigo: transpile(sc.content), requerer, render: tmod.exports.render, vazio }
+})()
+
+async function paginaHtml({ aba, role = 'admin', extra = [] } = {}) {
+  const api = (url) => Promise.resolve(url === '/api/produto-cadastros'
+    ? { tipos: TIPOS, cadastros: [...CADS, ...extra], centros_custo: CENTROS }
+    : {})
+  const g = {
+    ref: Vue.ref,
+    computed: Vue.computed,
+    definePageMeta: () => {},
+    useApi: () => ({ api }),
+    useAuthStore: () => ({ user: { role } }),
+    useRoute: () => ({ params: { aba } }),
+  }
+  const nomes = Object.keys(g)
+  const mod = { exports: {} }
+  new Function('require', 'module', 'exports', ...nomes, paginaSfc.codigo)(paginaSfc.requerer, mod, mod.exports, ...nomes.map((n) => g[n]))
+  const comp = { ...mod.exports.default, render: paginaSfc.render }
+  const a = Vue.createSSRApp({ render: () => Vue.h(Vue.Suspense, null, { default: () => Vue.h(comp) }) })
+  a.config.warnHandler = () => {}
+  for (const n of ['RouteTabs', 'CadastrosSubAbas', 'PageHeader', 'Button']) a.component(n, paginaSfc.vazio(n))
+  return (await renderToString(a)).replace(/<!--[\s\S]*?-->/g, '')
 }
 
 ;(async () => {
@@ -1098,6 +1169,106 @@ async function pagina({ role = 'admin', aba = 'produtos-categoria', respostas = 
     await p.pedirExclusao(linhaDe('o4'))
     await p.confirmarExclusao()
     assert.deepEqual(calls.filter((c) => c.method === 'DELETE').map((c) => c.url), ['/api/produto-cadastros/o4?confirmar=true'])
+  }
+  // M-209: o HTML de verdade (o setup e o template desta página num app SSR, com o api falso):
+  // Produtos modelo "Mala | M1 Listrada | lápis e lixeira" com "Mala" à esquerda e "M1 Listrada"
+  // no centro; Produtos composição "Celular | Kit 1 | +a001 | …" com "Kit 1" e "+a001" no centro;
+  // tabela sem centro (Produtos cor) com o Nome à esquerda e as Ações no centro. Nenhuma célula
+  // com borda (só o traço de cima da linha).
+  {
+    const classes = (tag) => (/\bclass="([^"]*)"/.exec(tag)?.[1] ?? '').split(/\s+/).filter(Boolean)
+    const tabela = (h) => h.slice(h.indexOf('<table'), h.indexOf('</table>'))
+    const ths = (h) => [...tabela(h).matchAll(/<th\b([^>]*)>([^<]*)<\/th>/g)].map((m) => ({ cls: classes(m[0]), texto: m[2].trim() }))
+    const linhaHtml = (h, nome) => {
+      const i = h.indexOf(`data-cadastro="${nome}"`)
+      assert.ok(i > 0, `linha ${nome}`)
+      const tr = h.slice(h.lastIndexOf('<tr', i), h.indexOf('</tr>', i))
+      return {
+        tr: classes(tr.slice(0, tr.indexOf('>') + 1)),
+        tds: [...tr.matchAll(/<td\b[^>]*>([\s\S]*?)<\/td>/g)].map((m) => ({
+          cls: classes(m[0].slice(0, m[0].indexOf('>') + 1)),
+          texto: m[1].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim(),
+          html: m[1],
+        })),
+      }
+    }
+    const esquerda = (cls) => cls.includes('px-2') && !cls.includes('text-center') && !cls.includes('px-1')
+    const centro = (cls) => cls.includes('px-1') && cls.includes('text-center') && !cls.includes('px-2')
+    const semBorda = (h) => {
+      for (const m of tabela(h).matchAll(/<t[hd]\b[^>]*>/g)) {
+        assert.ok(!classes(m[0]).some((c) => c.startsWith('border')), `sem linha vertical: ${m[0]}`)
+      }
+    }
+    const cab = (h) => {
+      const t = tabela(h)
+      assert.match(t, /<thead class="sticky top-0 bg-background z-10">/)
+      for (const th of ths(h)) {
+        for (const c of ['h-6', 'py-0', 'align-middle', 'text-[11px]', 'font-semibold', 'leading-[14px]', 'whitespace-nowrap', 'bg-background']) {
+          assert.ok(th.cls.includes(c), `${th.texto}: ${c}`)
+        }
+      }
+    }
+
+    // Produtos modelo
+    {
+      const h = await paginaHtml({ aba: 'produtos-modelo' })
+      cab(h)
+      semBorda(h)
+      assert.match(h, /<div class="border rounded overflow-auto max-h-\[calc\(100vh-220px\)\] max-w-3xl">/)
+      const t = ths(h)
+      assert.deepEqual(t.map((x) => x.texto), ['Centro de custo', 'Nome', 'Ações'])
+      assert.ok(esquerda(t[0].cls) && t[0].cls.includes('text-left'), 'Centro de custo à esquerda')
+      assert.ok(centro(t[1].cls) && centro(t[2].cls), 'Nome e Ações no centro')
+      const l = linhaHtml(h, 'M1 Listrada')
+      assert.deepEqual(l.tr, ['h-[34px]', 'border-t', 'hover:bg-muted/20'])
+      assert.deepEqual(l.tds.map((x) => x.texto), ['Mala', 'M1 Listrada', ''])
+      assert.ok(esquerda(l.tds[0].cls), '"Mala" à esquerda')
+      assert.ok(centro(l.tds[1].cls) && l.tds[1].cls.includes('text-xs'), '"M1 Listrada" no centro, 12px')
+      assert.ok(!l.tds[1].cls.includes('font-medium'), '12px/400')
+      assert.ok(centro(l.tds[2].cls), 'Ações no centro')
+      assert.match(l.tds[2].html, /data-acao="editar"[\s\S]*data-acao="excluir"/, 'lápis e lixeira')
+    }
+    // Produtos composição
+    {
+      const h = await paginaHtml({ aba: 'produtos-composicao' })
+      cab(h)
+      semBorda(h)
+      assert.deepEqual(ths(h).map((x) => x.texto), ['Centro de custo', 'Nome', 'Estrutura', 'Ações'])
+      assert.ok(centro(ths(h)[2].cls), 'Estrutura no centro')
+      const l = linhaHtml(h, 'Kit 10')
+      assert.deepEqual(l.tds.map((x) => x.texto), ['Celular', 'Kit 10', '+a003+a019+a020', ''])
+      assert.ok(esquerda(l.tds[0].cls))
+      assert.ok(centro(l.tds[1].cls) && centro(l.tds[2].cls), '"Kit 10" e a estrutura no centro')
+      assert.ok(l.tds[2].cls.includes('font-mono') && l.tds[2].cls.includes('text-xs'), 'letra de máquina 12px')
+      // A ordem das linhas: por centro e nome, com o número na ordem.
+      const nomes = [...h.matchAll(/data-cadastro="([^"]+)"/g)].map((m) => m[1])
+      assert.deepEqual(nomes, ['Kit 1', 'Kit 2', 'Kit 10', 'Kit 1'])
+      const vazia = h.slice(h.lastIndexOf('data-cadastro="Kit 1"'))
+      assert.match(vazia, /data-coluna="estrutura">—<\/td>/, 'sem estrutura: "—"')
+    }
+    // Tabela sem centro (Produtos cor; e Tag de envio, quem só vê): o Nome à esquerda
+    for (const [aba, nome, role] of [['produtos-cor', 'Vermelho', 'admin'], ['tag-envio', '.sp', 'user']]) {
+      const h = await paginaHtml({ aba, role, extra: [cad('k1', 'tcor', 'Cor', 'cor', 'Vermelho')] })
+      cab(h)
+      semBorda(h)
+      const t = ths(h)
+      assert.deepEqual(t.map((x) => x.texto), ['Nome', 'Ações'])
+      assert.ok(esquerda(t[0].cls) && t[0].cls.includes('text-left'), `${aba}: Nome à esquerda`)
+      assert.ok(centro(t[1].cls), `${aba}: Ações no centro`)
+      const l = linhaHtml(h, nome)
+      assert.ok(esquerda(l.tds[0].cls), `${aba}: "${nome}" à esquerda`)
+      assert.ok(centro(l.tds[1].cls), `${aba}: Ações no centro`)
+      if (role === 'user') assert.doesNotMatch(l.tds[1].html, /data-acao/, 'quem só vê: sem lápis e lixeira')
+    }
+    // Categoria de venda: "Queima de estoque" inativa fica cinza, no centro, com a marca
+    {
+      const h = await paginaHtml({ aba: 'categoria-venda' })
+      semBorda(h)
+      const l = linhaHtml(h, 'Queima de estoque')
+      assert.ok(esquerda(l.tds[0].cls) && centro(l.tds[1].cls))
+      assert.ok(l.tds[1].cls.includes('text-muted-foreground'))
+      assert.match(l.tds[1].html, /data-marca="inativa">inativa<\/span>/)
+    }
   }
   // M-106: linha cadastrada depois com valor novo: entra no filtro já marcado
   {

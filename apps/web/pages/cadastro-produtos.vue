@@ -88,6 +88,10 @@
 // +a001"), e manda `centro_custo_id` (e `estrutura`) no POST de sempre. No lápis, Tipo e centro
 // travados; o nome e a estrutura mudam (PATCH de sempre com `estrutura`). Em uso num produto, a
 // lixeira só avisa (o GET /uso bloqueia, como a Cor).
+// M-209 (Harry 01/12/2026): a tabela das sete sub-abas no visual da sub-aba Tabela de Preços da
+// Tabela de Preços — sem linha vertical entre as colunas, cabeçalho branco de 24px, linhas de 34px
+// só com o traço de cima, tudo no centro menos a 1ª coluna (Centro de custo; sem ele, o Nome), à
+// esquerda. Só visual: dados, colunas, ordem, largura, lápis e lixeira como antes.
 import { TABS_CADASTROS, TABS_CADASTROS_GRUPO } from '~/lib/navGroups'
 import { isoToday } from '~/lib/date'
 import { AlertCircle, ChevronDown, Download, Loader2, Pencil, Plus, RefreshCw, Trash2, X } from 'lucide-vue-next'
@@ -727,18 +731,28 @@ async function confirmarExclusao() {
       <AlertCircle class="h-4 w-4" /> {{ error }}
     </div>
 
-    <!-- Letras da Tabela de Preços › Contas: cabeçalho 11px semibold, células 12px,
-         bordas nas células e linhas da mesma altura (h-8). M-148: Nome | Ações; na Categoria
-         de venda (e na Produtos categoria, M-203; na Produtos modelo, M-208), Centro de custo |
-         Nome | Ações; na Produtos composição (M-208), Centro de custo | Nome | Estrutura | Ações. -->
-    <div class="border rounded-lg overflow-auto max-h-[calc(100vh-220px)] max-w-3xl">
+    <!-- M-209 (Harry 01/12/2026): o visual da sub-aba Tabela de Preços da Tabela de Preços
+         (pages/pricing/[tab].vue), sem linha vertical entre as colunas: moldura de 1px cinza-clara
+         com raio de 4px (rounded border); cabeçalho branco, sem borda, 24px, 11px/600, linha de
+         14px, no centro (h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold
+         leading-[14px] whitespace-nowrap bg-background); linhas de 34px só com o traço de cima
+         (h-[34px] border-t); células 12px/400 no centro, recuo de 4px (px-1 py-1 text-center
+         text-xs). A 1ª coluna que aparece fica à esquerda, com recuo de 8px (px-2), no cabeçalho e
+         no corpo: o Centro de custo; sem ele, o Nome. A largura (max-w-3xl), o lápis e a lixeira
+         não mudam. M-148: Nome | Ações; na Categoria de venda (e na Produtos categoria, M-203; na
+         Produtos modelo, M-208), Centro de custo | Nome | Ações; na Produtos composição (M-208),
+         Centro de custo | Nome | Estrutura | Ações. -->
+    <div class="border rounded overflow-auto max-h-[calc(100vh-220px)] max-w-3xl">
       <table class="w-full text-sm border-collapse">
-        <thead class="sticky top-0 bg-muted z-10">
+        <thead class="sticky top-0 bg-background z-10">
           <tr>
-            <th v-if="abaComCentro" class="text-left px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border w-48">Centro de custo</th>
-            <th class="text-left px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border">Nome</th>
-            <th v-if="abaComEstrutura" class="text-left px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border">Estrutura</th>
-            <th class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border w-20">Ações</th>
+            <th v-if="abaComCentro" class="h-6 px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px] whitespace-nowrap bg-background w-48">Centro de custo</th>
+            <th
+              class="h-6 py-0 align-middle text-[11px] font-semibold leading-[14px] whitespace-nowrap bg-background"
+              :class="abaComCentro ? 'px-1 text-center' : 'px-2 text-left'"
+            >Nome</th>
+            <th v-if="abaComEstrutura" class="h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] whitespace-nowrap bg-background">Estrutura</th>
+            <th class="h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] whitespace-nowrap bg-background w-20">Ações</th>
           </tr>
         </thead>
         <tbody>
@@ -754,11 +768,12 @@ async function confirmarExclusao() {
           <tr v-else-if="!cadastrosVisiveis.length" data-aviso="sem-linhas-filtro">
             <td :colspan="colunas" class="text-center py-6 text-xs text-muted-foreground">Nenhum cadastro com esses filtros.</td>
           </tr>
-          <tr v-for="c in cadastrosVisiveis" :key="c.id" class="h-8 hover:bg-accent/30" :data-cadastro="c.nome">
-            <td v-if="abaComCentro" class="border border-border px-2 py-1 text-xs" data-coluna="centro">{{ c.centro_custo || '—' }}</td>
+          <tr v-for="c in cadastrosVisiveis" :key="c.id" class="h-[34px] border-t hover:bg-muted/20" :data-cadastro="c.nome">
+            <td v-if="abaComCentro" class="px-2 py-1 text-xs" data-coluna="centro">{{ c.centro_custo || '—' }}</td>
             <td
-              class="border border-border px-2 py-1 text-xs font-medium"
-              :class="{ 'text-muted-foreground': c.ativa === false }"
+              class="py-1 text-xs"
+              :class="[abaComCentro ? 'px-1 text-center' : 'px-2', { 'text-muted-foreground': c.ativa === false }]"
+              data-coluna="nome"
             >
               {{ c.nome }}
               <span
@@ -768,8 +783,8 @@ async function confirmarExclusao() {
               >inativa</span>
             </td>
             <!-- M-208: a Estrutura da Composição em letra de máquina 12px ("—" vazia). -->
-            <td v-if="abaComEstrutura" class="border border-border px-2 py-1 text-xs font-mono" data-coluna="estrutura">{{ c.estrutura || '—' }}</td>
-            <td class="border border-border px-1 py-1 text-center">
+            <td v-if="abaComEstrutura" class="px-1 py-1 text-center text-xs font-mono" data-coluna="estrutura">{{ c.estrutura || '—' }}</td>
+            <td class="px-1 py-1 text-center" data-coluna="acoes">
               <div v-if="isAdmin" class="flex gap-0.5 justify-center">
                 <button
                   class="p-1 text-muted-foreground hover:text-foreground hover:bg-muted rounded"

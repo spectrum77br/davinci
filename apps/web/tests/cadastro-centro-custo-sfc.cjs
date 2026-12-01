@@ -113,16 +113,26 @@ const script = descriptor.scriptSetup.content
   assert.doesNotMatch(janela, /<select|tabela_contas|Tabela de contas|tabela_precos|Tabela de Preços/, 'centro novo nasce desmarcado (marca-se depois)')
   assert.match(linha, /<div v-if="isAdmin"[\s\S]*<Pencil[\s\S]*<Trash2/, 'lápis e lixeira, só admin')
   for (const m of tpl.matchAll(/colspan="(\d+)"/g)) assert.equal(m[1], '4')
-  // As mesmas letras e o mesmo contorno de Cadastros › Produtos.
+  // O mesmo lápis e a mesma lixeira de Cadastros › Produtos.
   const produtos = fs.readFileSync(path.join(__dirname, '../pages/cadastro-produtos.vue'), 'utf8')
   for (const trecho of [
-    '<div class="border rounded-lg overflow-auto max-h-[calc(100vh-220px)] max-w-3xl">',
-    '<thead class="sticky top-0 bg-muted z-10">',
     'class="p-1 text-muted-foreground hover:text-foreground hover:bg-muted rounded"',
     'class="p-1 text-destructive hover:bg-destructive/10 rounded"',
   ]) {
     assert.ok(tpl.includes(trecho) && produtos.includes(trecho), trecho)
   }
+  // M-209 (01/12/2026): a tabela de Cadastros › Produtos foi para o visual da Tabela de Preços
+  // (moldura rounded, cabeçalho branco); esta sub-aba fica em outro arquivo e NÃO muda: segue com a
+  // moldura rounded-lg e o cabeçalho cinza.
+  for (const trecho of [
+    '<div class="border rounded-lg overflow-auto max-h-[calc(100vh-220px)] max-w-3xl">',
+    '<thead class="sticky top-0 bg-muted z-10">',
+  ]) {
+    assert.ok(tpl.includes(trecho), trecho)
+    assert.ok(!produtos.includes(trecho), `Cadastros › Produtos mudou (M-209): ${trecho}`)
+  }
+  assert.ok(produtos.includes('<div class="border rounded overflow-auto max-h-[calc(100vh-220px)] max-w-3xl">'))
+  assert.ok(produtos.includes('<thead class="sticky top-0 bg-background z-10">'))
   // Lápis de um fixo: o aviso e o campo travado, sem Salvar.
   assert.match(tpl, /v-if="cadEditando\?\.fixo"[\s\S]{0,300}data-aviso="fixo"[\s\S]{0,40}\{\{ MSG_FIXO \}\}/)
   assert.match(tpl, /:disabled="cadEditando\?\.fixo"/)
