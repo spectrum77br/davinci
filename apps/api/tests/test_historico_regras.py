@@ -87,7 +87,8 @@ def test_acoes_listadas_existem():
 def test_sub_abas_de_cadastros_tem_nome():
     """M-148 (28/11/2026): Cadastros virou grupo com 11 sub-abas em /cadastros/<sub-aba>. Cada uma
     tem o nome dela no Histórico (o prefixo mais longo vence o "/cadastros" de antes); os endereços
-    antigos continuam com o nome de antes, para os registros antigos."""
+    antigos continuam com o nome de antes, para os registros antigos. M-208 (01/12/2026): Produtos
+    composição e Produtos modelo."""
     assert {
         caminho: nomes.tela_da_pagina(caminho)
         for caminho in (
@@ -98,8 +99,10 @@ def test_sub_abas_de_cadastros_tem_nome():
             "/cadastros/lojas-servidor",
             "/cadastros/marcas",
             "/cadastros/produtos-categoria",
+            "/cadastros/produtos-composicao",
             "/cadastros/produtos-condicoes",
             "/cadastros/produtos-cor",
+            "/cadastros/produtos-modelo",
             "/cadastros/redes-sociais",
             "/cadastros/tag-envio",
         )
@@ -111,8 +114,10 @@ def test_sub_abas_de_cadastros_tem_nome():
         "/cadastros/lojas-servidor": "Cadastros › Contas servidor",
         "/cadastros/marcas": "Cadastros › Marcas",
         "/cadastros/produtos-categoria": "Cadastros › Produtos categoria",
+        "/cadastros/produtos-composicao": "Cadastros › Produtos composição",
         "/cadastros/produtos-condicoes": "Cadastros › Produtos condições",
         "/cadastros/produtos-cor": "Cadastros › Produtos cor",
+        "/cadastros/produtos-modelo": "Cadastros › Produtos modelo",
         "/cadastros/redes-sociais": "Cadastros › Redes sociais",
         "/cadastros/tag-envio": "Cadastros › Tag de envio",
     }

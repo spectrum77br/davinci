@@ -76,13 +76,25 @@
 // Categoria, o menu "Centro de custo" entre Tipo e Nome ("— escolha —" e TODOS os centros de
 // Cadastros › Centro de custo em A–Z, sem o filtro do centrosDoMenu); vai no POST de sempre com
 // `centro_custo_id`. No lápis da Categoria, o Tipo e o centro aparecem travados: só o nome muda.
+// M-208 (Harry 01/12/2026): duas sub-abas novas, "Produtos composição" (tipo Composição, chave
+// `composicao`; depois de Produtos categoria) e "Produtos modelo" (tipo Modelo, chave `modelo`;
+// depois de Produtos cor), em A–Z. Os dois tipos têm centro de custo obrigatório (o nome é único
+// no centro, o servidor confere) e a Composição tem a Estrutura ("+a001"). Tabelas "Centro de custo
+// | Nome | Estrutura | Ações" e "Centro de custo | Nome | Ações" (Layout e Excel com as mesmas
+// colunas), por centro e nome em A–Z com o número na ordem (Kit 1 … Kit 8; M1 … M6, ME1, ME2,
+// P1 … P8); a Estrutura em letra de máquina 12px ("—" vazia). O menu Tipo do Novo cadastro ganha
+// Composição e Modelo (A–Z); neles a janela pede Centro de custo (o menu da Categoria: todos os
+// centros, A–Z), Nome ("ex.: Kit 1" / "ex.: M1 Listrada") e, só na Composição, Estrutura ("ex.:
+// +a001"), e manda `centro_custo_id` (e `estrutura`) no POST de sempre. No lápis, Tipo e centro
+// travados; o nome e a estrutura mudam (PATCH de sempre com `estrutura`). Em uso num produto, a
+// lixeira só avisa (o GET /uso bloqueia, como a Cor).
 import { TABS_CADASTROS, TABS_CADASTROS_GRUPO } from '~/lib/navGroups'
 import { isoToday } from '~/lib/date'
 import { AlertCircle, ChevronDown, Download, Loader2, Pencil, Plus, RefreshCw, Trash2, X } from 'lucide-vue-next'
 import { PopoverAnchor, PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
 
 definePageMeta({
-  path: '/cadastros/:aba(produtos-categoria|produtos-condicoes|produtos-cor|tag-envio|categoria-venda)',
+  path: '/cadastros/:aba(produtos-categoria|produtos-composicao|produtos-condicoes|produtos-cor|produtos-modelo|tag-envio|categoria-venda)',
   middleware: ['permission'],
   permission: { resource: 'cadastro_produtos', action: 'view' },
 })
@@ -96,6 +108,8 @@ type Cadastro = {
   nome: string
   centro_custo?: string | null
   centro_custo_id?: string | null
+  // M-208: só na Composição ("+a001"; null vazia).
+  estrutura?: string | null
   ativa?: boolean
   tabela?: string | null
 }
@@ -119,23 +133,35 @@ type Uso = {
 }
 const CHAVE_VENDA = 'categoria_venda'
 const CHAVE_CATEGORIA = 'categoria' // M-203: a Categoria também tem centro de custo
+const CHAVE_COMPOSICAO = 'composicao' // M-208
+const CHAVE_MODELO = 'modelo' // M-208
+// Os tipos com centro de custo obrigatório (no Novo cadastro; no lápis só aparece): Categoria
+// (M-203), Composição e Modelo (M-208).
+const CHAVES_COM_CENTRO: string[] = [CHAVE_CATEGORIA, CHAVE_COMPOSICAO, CHAVE_MODELO]
+// M-208: as sub-abas em A–Z com o número na ordem (Kit 2 antes de Kit 10).
+const CHAVES_NUMERO_NA_ORDEM: string[] = [CHAVE_COMPOSICAO, CHAVE_MODELO]
 const ehVenda = (c: { tipo_chave?: string | null; chave?: string | null } | null | undefined) =>
   !!c && (c.tipo_chave === CHAVE_VENDA || c.chave === CHAVE_VENDA)
 
-// M-148: as cinco sub-abas — o caminho (/cadastros/<sub-aba>) → a chave do tipo das linhas.
-// O nome (título) vem de lib/navGroups.
+// M-148: as sub-abas (cinco; sete desde a M-208) — o caminho (/cadastros/<sub-aba>) → a chave do
+// tipo das linhas. O nome (título) vem de lib/navGroups.
 const SUBABAS = {
   'produtos-categoria': 'categoria',
+  'produtos-composicao': CHAVE_COMPOSICAO,
   'produtos-condicoes': 'condicao',
   'produtos-cor': 'cor',
+  'produtos-modelo': CHAVE_MODELO,
   'tag-envio': 'tag_envio',
   'categoria-venda': CHAVE_VENDA,
 } as const
 type SubAba = keyof typeof SUBABAS
-// Os tipos da lista do Produtos 2 (as quatro sub-abas de produtos): o menu Tipo do Novo cadastro
-// e do lápis. Categoria de venda é outro dado (rotas /categorias-venda) e não troca com eles.
-const CHAVES_PRODUTOS: string[] = ['categoria', 'condicao', 'cor', 'tag_envio']
+// Os tipos da lista do Produtos 2 (as sub-abas de produtos; Composição e Modelo desde a M-208): o
+// menu Tipo do Novo cadastro e do lápis. Categoria de venda é outro dado (rotas /categorias-venda)
+// e não troca com eles.
+const CHAVES_PRODUTOS: string[] = ['categoria', CHAVE_COMPOSICAO, 'condicao', 'cor', CHAVE_MODELO, 'tag_envio']
 const az = (a: string, b: string) => a.localeCompare(b, 'pt-BR')
+// M-208: A–Z com o número na ordem (Kit 1 … Kit 10; M1 … M6, ME1, ME2, P1 … P8), como o servidor.
+const azNumero = (a: string, b: string) => a.localeCompare(b, 'pt-BR', { numeric: true })
 
 const { api } = useApi()
 const auth = useAuthStore()
@@ -148,8 +174,13 @@ const subAba = computed<SubAba>(() => {
 })
 const chaveDaAba = computed<string>(() => SUBABAS[subAba.value])
 const abaEhVenda = computed(() => chaveDaAba.value === CHAVE_VENDA)
-// M-203: as sub-abas com a coluna Centro de custo — Categoria de venda e Produtos categoria.
-const abaComCentro = computed(() => abaEhVenda.value || chaveDaAba.value === CHAVE_CATEGORIA)
+// M-203: as sub-abas com a coluna Centro de custo — Categoria de venda e Produtos categoria (e,
+// desde a M-208, Produtos composição e Produtos modelo).
+const abaComCentro = computed(() => abaEhVenda.value || CHAVES_COM_CENTRO.includes(chaveDaAba.value))
+// M-208: a coluna Estrutura, só na Produtos composição.
+const abaComEstrutura = computed(() => chaveDaAba.value === CHAVE_COMPOSICAO)
+// A ordem da sub-aba: A–Z; na Produtos composição e na Produtos modelo, com o número na ordem.
+const ordemDaAba = computed(() => (CHAVES_NUMERO_NA_ORDEM.includes(chaveDaAba.value) ? azNumero : az))
 const titulo = computed(
   () => TABS_CADASTROS_GRUPO.find((t) => t.to === `/cadastros/${subAba.value}`)?.label ?? 'Produtos',
 )
@@ -186,27 +217,38 @@ async function load() {
 await load()
 
 // M-148: as linhas da sub-aba (as do tipo dela), em A–Z — na Categoria de venda (e, desde a
-// M-203, na Produtos categoria), por centro de custo e, dentro dele, por nome. Só a ordem da
-// tela: nada muda no servidor.
+// M-203, na Produtos categoria; desde a M-208, na Produtos composição e na Produtos modelo, com o
+// número na ordem), por centro de custo e, dentro dele, por nome. Só a ordem da tela: nada muda
+// no servidor.
 const linhasDaAba = computed<Cadastro[]>(() => {
   const r = cadastros.value.filter((c) => c.tipo_chave === chaveDaAba.value)
+  const ordem = ordemDaAba.value
   return abaComCentro.value
-    ? r.sort((a, b) => az(a.centro_custo || '', b.centro_custo || '') || az(a.nome, b.nome))
-    : r.sort((a, b) => az(a.nome, b.nome))
+    ? r.sort((a, b) => ordem(a.centro_custo || '', b.centro_custo || '') || ordem(a.nome, b.nome))
+    : r.sort((a, b) => ordem(a.nome, b.nome))
 })
-// Centro de custo | Nome | Ações na Categoria de venda e na Produtos categoria; Nome | Ações nas
-// outras.
-const colunas = computed(() => (abaComCentro.value ? 3 : 2))
+// Centro de custo | Nome | Ações na Categoria de venda, na Produtos categoria e na Produtos
+// modelo; Centro de custo | Nome | Estrutura | Ações na Produtos composição (M-208); Nome | Ações
+// nas outras.
+const colunas = computed(() => (abaComCentro.value ? 1 : 0) + 1 + (abaComEstrutura.value ? 1 : 0) + 1)
 
 // ---------------------------------------------------------------- Excel (M-105)
 // Todas as linhas da sub-aba, na ordem da tela; em cada célula o mesmo texto da tela (a marca
-// "inativa" vem depois do nome, como aparece). A coluna Ações não vai.
+// "inativa" vem depois do nome, como aparece). A coluna Ações não vai. M-208: as colunas da tela
+// (a Estrutura na Produtos composição, "—" vazia).
 function linhasExcel(): string[][] {
   const nome = (c: Cadastro) => (c.ativa === false ? `${c.nome} inativa` : c.nome)
-  if (abaComCentro.value) {
-    return [['Centro de custo', 'Nome'], ...linhasDaAba.value.map((c) => [c.centro_custo || '—', nome(c)])]
-  }
-  return [['Nome'], ...linhasDaAba.value.map((c) => [nome(c)])]
+  const centro = abaComCentro.value
+  const estrutura = abaComEstrutura.value
+  const cabecalho = [...(centro ? ['Centro de custo'] : []), 'Nome', ...(estrutura ? ['Estrutura'] : [])]
+  return [
+    cabecalho,
+    ...linhasDaAba.value.map((c) => [
+      ...(centro ? [c.centro_custo || '—'] : []),
+      nome(c),
+      ...(estrutura ? [c.estrutura || '—'] : []),
+    ]),
+  ]
 }
 
 // O mesmo arquivo do Excel da Tabela de Preços (pages/pricing/[tab].vue, handleExportExcel):
@@ -225,26 +267,34 @@ function baixarExcel() {
 
 // ---------------------------------------------------------------- Layout ▾ (M-106): filtros de linha
 // M-148: um filtro por coluna da sub-aba — Nome; na Categoria de venda (e na Produtos categoria,
-// M-203), Centro de custo e Nome.
-type CampoFiltro = 'centro' | 'nome'
+// M-203; na Produtos modelo, M-208), Centro de custo e Nome; na Produtos composição (M-208),
+// Centro de custo, Nome e Estrutura.
+type CampoFiltro = 'centro' | 'nome' | 'estrutura'
 type Filtro = { campo: CampoFiltro; titulo: string; largura: string }
 const FILTRO_CENTRO: Filtro = { campo: 'centro', titulo: 'Centro de custo', largura: 'sm:w-[170px]' }
 const FILTRO_NOME: Filtro = { campo: 'nome', titulo: 'Nome', largura: 'sm:w-[200px]' }
-const FILTROS_LAYOUT = computed<Filtro[]>(() => (abaComCentro.value ? [FILTRO_CENTRO, FILTRO_NOME] : [FILTRO_NOME]))
+const FILTRO_ESTRUTURA: Filtro = { campo: 'estrutura', titulo: 'Estrutura', largura: 'sm:w-[170px]' }
+const FILTROS_LAYOUT = computed<Filtro[]>(() => [
+  ...(abaComCentro.value ? [FILTRO_CENTRO] : []),
+  FILTRO_NOME,
+  ...(abaComEstrutura.value ? [FILTRO_ESTRUTURA] : []),
+])
 // O valor da linha em cada filtro (o mesmo texto que aparece na célula).
 function valorDoFiltro(c: Cadastro, campo: CampoFiltro): string {
   if (campo === 'centro') return c.centro_custo || '—'
+  if (campo === 'estrutura') return c.estrutura || '—'
   return c.nome
 }
 // Guarda as DESMARCADAS: vazio = tudo marcado (o começo). Assim um valor novo, de linha
 // cadastrada depois, já entra marcado.
-const filtrosDesmarcados = ref<Record<CampoFiltro, string[]>>({ centro: [], nome: [] })
-// As opções de cada filtro: os valores da sub-aba inteira, sem repetir, em ordem alfabética
-// (não dependem do que está marcado nos outros filtros).
+const filtrosDesmarcados = ref<Record<CampoFiltro, string[]>>({ centro: [], nome: [], estrutura: [] })
+// As opções de cada filtro: os valores da sub-aba inteira, sem repetir, na ordem da sub-aba (A–Z;
+// com o número na ordem na Produtos composição e na Produtos modelo) (não dependem do que está
+// marcado nos outros filtros).
 const opcoesFiltro = computed<Record<CampoFiltro, string[]>>(() => {
-  const r = { centro: [], nome: [] } as Record<CampoFiltro, string[]>
+  const r = { centro: [], nome: [], estrutura: [] } as Record<CampoFiltro, string[]>
   for (const f of FILTROS_LAYOUT.value) {
-    r[f.campo] = [...new Set(linhasDaAba.value.map((c) => valorDoFiltro(c, f.campo)))].sort(az)
+    r[f.campo] = [...new Set(linhasDaAba.value.map((c) => valorDoFiltro(c, f.campo)))].sort(ordemDaAba.value)
   }
   return r
 })
@@ -284,12 +334,16 @@ const cadEditando = ref<Cadastro | null>(null)
 const cadTipo = ref('')
 const cadCentro = ref('') // Categoria de venda nova: o id do centro de custo escolhido
 const cadNome = ref('')
+const cadEstrutura = ref('') // M-208: a Estrutura da Composição ("+a001")
 const cadErro = ref<string | null>(null)
 const cadAviso = ref<string | null>(null) // tag em uso: confirmar a troca
 const cadSalvando = ref(false)
 
-// O menu Tipo (sub-abas de produtos): os tipos da lista do Produtos 2, na ordem do servidor (A–Z).
-const tiposDoMenu = computed(() => tipos.value.filter((t) => !!t.chave && CHAVES_PRODUTOS.includes(t.chave)))
+// O menu Tipo (sub-abas de produtos): os tipos da lista do Produtos 2, em A–Z (a ordem do
+// servidor; M-208: Categoria | Composição | Condição | Cor | Modelo | Tag de envio).
+const tiposDoMenu = computed(() =>
+  tipos.value.filter((t) => !!t.chave && CHAVES_PRODUTOS.includes(t.chave)).sort((a, b) => az(a.nome, b.nome)),
+)
 // O menu Centro de custo (Categoria de venda nova): os centros que recebem categoria de venda.
 // Centro novo, sem raiz, não tem tabela na aba Contas e não entra (o servidor também recusa).
 const centrosDoMenu = computed(() =>
@@ -297,25 +351,40 @@ const centrosDoMenu = computed(() =>
 )
 // A janela é de Categoria de venda? (o lápis segue a linha; o Novo cadastro, a sub-aba)
 const cadEhVenda = computed(() => (cadEditando.value ? ehVenda(cadEditando.value) : abaEhVenda.value))
-// M-203: a janela é de Categoria? (o lápis segue a linha; o Novo cadastro, o Tipo escolhido)
-const cadEhCategoria = computed(
-  () =>
-    !cadEhVenda.value &&
-    (cadEditando.value
-      ? cadEditando.value.tipo_chave === CHAVE_CATEGORIA
-      : tipos.value.find((t) => t.id === cadTipo.value)?.chave === CHAVE_CATEGORIA),
+// O tipo da janela (fora a Categoria de venda): o lápis segue a linha; o Novo cadastro, o Tipo
+// escolhido.
+const chaveDaJanela = computed<string | null>(() =>
+  cadEhVenda.value
+    ? null
+    : (cadEditando.value ? cadEditando.value.tipo_chave : tipos.value.find((t) => t.id === cadTipo.value)?.chave) ?? null,
 )
-// M-203: o Tipo da janela. No lápis de um cadastro que não é Categoria, sem "Categoria": toda
-// Categoria tem centro de custo e o lápis não escolhe centro (o servidor recusa com "Escolha o
-// centro de custo."), como a Categoria de venda, que também não está nesse menu.
+// M-203: a janela é de Categoria?
+const cadEhCategoria = computed(() => chaveDaJanela.value === CHAVE_CATEGORIA)
+// M-208: a janela é de um tipo com centro de custo (Categoria, Composição ou Modelo)? Pede o
+// centro no Novo cadastro; no lápis, Tipo e centro travados.
+const cadTemCentro = computed(() => !!chaveDaJanela.value && CHAVES_COM_CENTRO.includes(chaveDaJanela.value))
+// M-208: a janela é de Composição? (o campo Estrutura)
+const cadEhComposicao = computed(() => chaveDaJanela.value === CHAVE_COMPOSICAO)
+// M-203: o Tipo da janela. No lápis de um cadastro sem centro, sem "Categoria" (nem, desde a
+// M-208, "Composição" e "Modelo"): esses tipos têm centro de custo e o lápis não escolhe centro
+// (o servidor recusa com "Escolha o centro de custo."), como a Categoria de venda, que também não
+// está nesse menu.
 const tiposDaJanela = computed(() =>
-  cadEditando.value && !cadEhCategoria.value
-    ? tiposDoMenu.value.filter((t) => t.chave !== CHAVE_CATEGORIA)
+  cadEditando.value && !cadTemCentro.value
+    ? tiposDoMenu.value.filter((t) => !CHAVES_COM_CENTRO.includes(t.chave ?? ''))
     : tiposDoMenu.value,
 )
-// M-203: o menu Centro de custo da Categoria nova — TODOS os centros de Cadastros › Centro de
-// custo, em A–Z (sem o filtro "Tabela de Preços" do centrosDoMenu: Insumos não tem tabela).
+// M-203: o menu Centro de custo da Categoria nova (M-208: também da Composição e do Modelo) —
+// TODOS os centros de Cadastros › Centro de custo, em A–Z (sem o filtro "Tabela de Preços" do
+// centrosDoMenu: Insumos não tem tabela).
 const centrosDaCategoria = computed(() => [...centros.value].sort((a, b) => az(a.nome, b.nome)))
+// O exemplo no campo Nome (M-208: "ex.: Kit 1" na Composição, "ex.: M1 Listrada" no Modelo).
+const exemploNome = computed(() => {
+  if (cadEhVenda.value) return 'ex.: Acessórios'
+  if (chaveDaJanela.value === CHAVE_COMPOSICAO) return 'ex.: Kit 1'
+  if (chaveDaJanela.value === CHAVE_MODELO) return 'ex.: M1 Listrada'
+  return 'ex.: .sp ou Celular'
+})
 
 function abrirCadastro(c: Cadastro | null = null) {
   cadAberto.value = true
@@ -324,6 +393,7 @@ function abrirCadastro(c: Cadastro | null = null) {
   cadTipo.value = c?.tipo_id ?? tiposDoMenu.value.find((t) => t.chave === chaveDaAba.value)?.id ?? ''
   cadCentro.value = ''
   cadNome.value = c?.nome ?? ''
+  cadEstrutura.value = c?.estrutura ?? ''
   cadErro.value = null
   cadAviso.value = null
 }
@@ -343,8 +413,9 @@ async function salvarCadastro(confirmar = false) {
       cadErro.value = 'Digite o nome.'
       return
     }
-  } else if (cadEhCategoria.value && !cadEditando.value && !cadCentro.value) {
-    // M-203: a Categoria nova precisa do centro de custo (no lápis ele não muda).
+  } else if (cadTemCentro.value && !cadEditando.value && !cadCentro.value) {
+    // M-203: a Categoria nova precisa do centro de custo (no lápis ele não muda). M-208: a
+    // Composição e o Modelo também.
     cadErro.value = 'Escolha o centro de custo.'
     return
   } else if (!cadTipo.value || !cadNome.value.trim()) {
@@ -368,15 +439,16 @@ async function salvarCadastro(confirmar = false) {
         })
       }
     } else if (cadEditando.value) {
-      await api(`/api/produto-cadastros/${cadEditando.value.id}`, {
-        method: 'PATCH',
-        body: { tipo_id: cadTipo.value, nome: cadNome.value, confirmar },
-      })
+      // M-208: o lápis da Composição manda também a estrutura (vazia apaga).
+      const body: Record<string, unknown> = { tipo_id: cadTipo.value, nome: cadNome.value, confirmar }
+      if (cadEhComposicao.value) body.estrutura = cadEstrutura.value
+      await api(`/api/produto-cadastros/${cadEditando.value.id}`, { method: 'PATCH', body })
     } else {
-      // M-203: a Categoria vai com o centro de custo escolhido.
-      const body = cadEhCategoria.value
-        ? { tipo_id: cadTipo.value, nome: cadNome.value, centro_custo_id: cadCentro.value }
-        : { tipo_id: cadTipo.value, nome: cadNome.value }
+      // M-203: a Categoria vai com o centro de custo escolhido. M-208: a Composição e o Modelo
+      // também; a Composição, com a estrutura.
+      const body: Record<string, unknown> = { tipo_id: cadTipo.value, nome: cadNome.value }
+      if (cadTemCentro.value) body.centro_custo_id = cadCentro.value
+      if (cadEhComposicao.value) body.estrutura = cadEstrutura.value
       await api('/api/produto-cadastros', { method: 'POST', body })
     }
     fecharCadastro()
@@ -657,13 +729,15 @@ async function confirmarExclusao() {
 
     <!-- Letras da Tabela de Preços › Contas: cabeçalho 11px semibold, células 12px,
          bordas nas células e linhas da mesma altura (h-8). M-148: Nome | Ações; na Categoria
-         de venda (e na Produtos categoria, M-203), Centro de custo | Nome | Ações. -->
+         de venda (e na Produtos categoria, M-203; na Produtos modelo, M-208), Centro de custo |
+         Nome | Ações; na Produtos composição (M-208), Centro de custo | Nome | Estrutura | Ações. -->
     <div class="border rounded-lg overflow-auto max-h-[calc(100vh-220px)] max-w-3xl">
       <table class="w-full text-sm border-collapse">
         <thead class="sticky top-0 bg-muted z-10">
           <tr>
             <th v-if="abaComCentro" class="text-left px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border w-48">Centro de custo</th>
             <th class="text-left px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border">Nome</th>
+            <th v-if="abaComEstrutura" class="text-left px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border">Estrutura</th>
             <th class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border w-20">Ações</th>
           </tr>
         </thead>
@@ -693,6 +767,8 @@ async function confirmarExclusao() {
                 data-marca="inativa"
               >inativa</span>
             </td>
+            <!-- M-208: a Estrutura da Composição em letra de máquina 12px ("—" vazia). -->
+            <td v-if="abaComEstrutura" class="border border-border px-2 py-1 text-xs font-mono" data-coluna="estrutura">{{ c.estrutura || '—' }}</td>
             <td class="border border-border px-1 py-1 text-center">
               <div v-if="isAdmin" class="flex gap-0.5 justify-center">
                 <button
@@ -718,9 +794,10 @@ async function confirmarExclusao() {
       </table>
     </div>
 
-    <!-- + Novo cadastro e lápis. Sub-abas de produtos: Tipo (os quatro da lista do Produtos 2, já
-         no da sub-aba) e Nome. Categoria de venda: Centro de custo (no lápis, só aparece) e Nome.
-         M-203: no tipo Categoria, Tipo | Centro de custo | Nome; no lápis, Tipo e centro travados. -->
+    <!-- + Novo cadastro e lápis. Sub-abas de produtos: Tipo (os da lista do Produtos 2, já no da
+         sub-aba) e Nome. Categoria de venda: Centro de custo (no lápis, só aparece) e Nome.
+         M-203: no tipo Categoria, Tipo | Centro de custo | Nome; no lápis, Tipo e centro travados.
+         M-208: Composição e Modelo como a Categoria; a Composição com a Estrutura depois do Nome. -->
     <div
       v-if="cadAberto"
       class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
@@ -763,14 +840,15 @@ async function confirmarExclusao() {
           <select
             v-model="cadTipo"
             class="mt-1 w-full text-sm border rounded px-2 py-1 bg-background text-foreground disabled:opacity-60"
-            :disabled="!!cadEditando && cadEhCategoria"
+            :disabled="!!cadEditando && cadTemCentro"
             data-campo="cadastro-tipo"
           >
             <option v-for="t in tiposDaJanela" :key="t.id" :value="t.id">{{ t.nome }}</option>
           </select>
         </label>
-        <!-- M-203: o Centro de custo da Categoria, como o da Categoria de venda (no lápis, só aparece). -->
-        <template v-if="cadEhCategoria">
+        <!-- M-203: o Centro de custo da Categoria, como o da Categoria de venda (no lápis, só aparece).
+             M-208: o mesmo na Composição e no Modelo. -->
+        <template v-if="cadTemCentro">
           <label v-if="cadEditando" class="block text-xs text-muted-foreground">
             Centro de custo
             <input
@@ -799,9 +877,22 @@ async function confirmarExclusao() {
             v-model="cadNome"
             type="text"
             maxlength="60"
-            :placeholder="cadEhVenda ? 'ex.: Acessórios' : 'ex.: .sp ou Celular'"
+            :placeholder="exemploNome"
             class="mt-1 w-full text-sm border rounded px-2 py-1 bg-background text-foreground"
             data-campo="cadastro-nome"
+            @keydown.enter="salvarCadastro(false)"
+          />
+        </label>
+        <!-- M-208: só na Composição (texto livre; no lápis também muda). -->
+        <label v-if="cadEhComposicao" class="block text-xs text-muted-foreground">
+          Estrutura
+          <input
+            v-model="cadEstrutura"
+            type="text"
+            maxlength="120"
+            placeholder="ex.: +a001"
+            class="mt-1 w-full text-sm border rounded px-2 py-1 bg-background text-foreground"
+            data-campo="cadastro-estrutura"
             @keydown.enter="salvarCadastro(false)"
           />
         </label>

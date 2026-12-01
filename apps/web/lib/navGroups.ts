@@ -17,8 +17,8 @@ export type RouteTab = {
   soComChave?: 'historico'
   /** Aba que é um grupo de outras abas (17/11/2026: Integrações dentro de
    *  Cadastros, Usuários dentro de Configurações; 28/11/2026, M-148: a aba
-   *  Cadastros, com as 12 sub-abas desde a M-172). Aparece se a pessoa vê alguma delas, leva
-   *  à primeira que ela vê e fica marcada em todas. */
+   *  Cadastros, com as 12 sub-abas desde a M-172 e 14 desde a M-208). Aparece se a pessoa
+   *  vê alguma delas, leva à primeira que ela vê e fica marcada em todas. */
   abas?: RouteTab[]
   /** Bolinha vermelha da aba (as pendências que o menu lateral já conta). */
   ponto?: 'tarefas' | 'faturas'
@@ -99,8 +99,9 @@ export function abasEmOrdemAZ(tabs: RouteTab[]): RouteTab[] {
 }
 
 // ── Cadastros como grupo (M-148, Harry 28/11/2026): a aba "Cadastros" da primeira fileira virou
-// um grupo, como Integrações — a segunda fileira com 12 sub-abas (11 na M-148 e Pedidos transições
-// na M-172), também em A–Z pelo nome (ordenada aqui na hora, como a primeira fileira). Ela fica
+// um grupo, como Integrações — a segunda fileira com 14 sub-abas (11 na M-148, Pedidos transições
+// na M-172 e Produtos composição e Produtos modelo na M-208), também em A–Z pelo nome (ordenada
+// aqui na hora, como a primeira fileira). Ela fica
 // marcada em todas as sub-abas (e o item Cadastros
 // do menu lateral também) e o clique leva à primeira sub-aba que a pessoa vê (administrador:
 // Categoria de venda). Marcas, Redes sociais, Produtos e Centro de custo saíram da primeira fileira
@@ -133,6 +134,11 @@ export const TABS_CADASTROS_GRUPO: RouteTab[] = abasEmOrdemAZ([
   { to: '/cadastros/produtos-categoria', label: 'Produtos categoria', resource: 'cadastro_produtos' },
   { to: '/cadastros/produtos-condicoes', label: 'Produtos condições', resource: 'cadastro_produtos' },
   { to: '/cadastros/produtos-cor', label: 'Produtos cor', resource: 'cadastro_produtos' },
+  // M-208 (01/12/2026): as composições (Kit 1 = +a001 …) e os modelos (M1 Listrada …) de cada
+  // centro de custo, lidos pelo cadastro do Produtos 2. Entram sozinhas depois de Produtos
+  // categoria e de Produtos cor (abasEmOrdemAZ).
+  { to: '/cadastros/produtos-composicao', label: 'Produtos composição', resource: 'cadastro_produtos' },
+  { to: '/cadastros/produtos-modelo', label: 'Produtos modelo', resource: 'cadastro_produtos' },
   { to: '/cadastros/tag-envio', label: 'Tag de envio', resource: 'cadastro_produtos' },
   { to: '/cadastros/categoria-venda', label: 'Categoria de venda', resource: 'cadastro_produtos' },
   // Centro de custo (M-76, 25/11/2026): Celular, Eletro, Mala e os novos — a fonte do menu
@@ -157,7 +163,7 @@ export const TABS_CADASTROS: RouteTab[] = abasEmOrdemAZ([
   // 30/09/2026: "é para ficar lá em cadastros, não em nf faturador". Dentro: Emissão
   // de Serviço (NFS-e pela NFE.io) e Compra.
   { to: '/emissao-servico', label: 'Contabilidade', resource: 'emissao_servico' },
-  // M-148: o grupo Cadastros (as 12 sub-abas de TABS_CADASTROS_GRUPO). O `to` é só o ponto de
+  // M-148: o grupo Cadastros (as 14 sub-abas de TABS_CADASTROS_GRUPO). O `to` é só o ponto de
   // partida: para cada pessoa a aba leva à primeira sub-aba que ela vê (allowedTabs).
   { to: '/cadastros', label: 'Cadastros', abas: TABS_CADASTROS_GRUPO },
   { to: '/store-info', label: 'Contas', resource: 'lojas_info' },

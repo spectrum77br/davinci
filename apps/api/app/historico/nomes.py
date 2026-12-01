@@ -76,8 +76,11 @@ PAGINAS: dict[str, str] = {
     # M-172 (29/11/2026, migration 0532): o quadro de transições de situação dos pedidos.
     "/cadastros/pedidos-transicoes": "Cadastros › Pedidos transições",
     "/cadastros/produtos-categoria": "Cadastros › Produtos categoria",
+    # M-208 (01/12/2026, migration 0538): as composições e os modelos de cada centro de custo.
+    "/cadastros/produtos-composicao": "Cadastros › Produtos composição",
     "/cadastros/produtos-condicoes": "Cadastros › Produtos condições",
     "/cadastros/produtos-cor": "Cadastros › Produtos cor",
+    "/cadastros/produtos-modelo": "Cadastros › Produtos modelo",
     "/cadastros/redes-sociais": "Cadastros › Redes sociais",
     "/cadastros/tag-envio": "Cadastros › Tag de envio",
     "/store-info": "Cadastros › Contas",

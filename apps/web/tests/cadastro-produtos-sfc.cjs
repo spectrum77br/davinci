@@ -52,6 +52,14 @@
 //    juntos), por centro e nome ("—" sem centro); o Novo cadastro do tipo Categoria pede o centro
 //    entre Tipo e Nome (todos os centros, A–Z) e manda `centro_custo_id` no POST de sempre; no
 //    lápis da Categoria, Tipo e centro travados e só o nome vai.
+//  - M-208: sub-abas novas "Produtos composição" (tipo Composição) e "Produtos modelo" (tipo
+//    Modelo) — "Centro de custo | Nome | Estrutura | Ações" e "Centro de custo | Nome | Ações"
+//    (Layout e Excel com as mesmas colunas), por centro e nome em A–Z com o número na ordem (Kit 2
+//    antes de Kit 10; M6 antes de ME1); a Estrutura em letra de máquina 12px ("—" vazia); o menu
+//    Tipo em A–Z com os seis tipos; Composição e Modelo pedem o centro (todos, A–Z) como a
+//    Categoria, com o exemplo do Nome de cada um e, na Composição, a Estrutura ("ex.: +a001"); o
+//    POST de sempre com `centro_custo_id` (e `estrutura`); no lápis, Tipo e centro travados e o
+//    PATCH de sempre com a `estrutura` (só na Composição); em uso, a lixeira só avisa.
 // Só dados FALSOS; nenhuma rede.
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
@@ -67,11 +75,14 @@ const transpile = (source, module = ts.ModuleKind.CommonJS) => ts.transpileModul
 const nav = {}
 new Function('exports', 'require', transpile(fs.readFileSync(path.join(__dirname, '../lib/navGroups.ts'), 'utf8')))(nav, require)
 
-// As cinco sub-abas desta página: caminho, nome e a chave do tipo das linhas.
+// As sete sub-abas desta página (cinco na M-148; Produtos composição e Produtos modelo na M-208):
+// caminho, nome e a chave do tipo das linhas.
 const SUBABAS = [
   ['produtos-categoria', 'Produtos categoria', 'categoria'],
+  ['produtos-composicao', 'Produtos composição', 'composicao'],
   ['produtos-condicoes', 'Produtos condições', 'condicao'],
   ['produtos-cor', 'Produtos cor', 'cor'],
+  ['produtos-modelo', 'Produtos modelo', 'modelo'],
   ['tag-envio', 'Tag de envio', 'tag_envio'],
   ['categoria-venda', 'Categoria de venda', 'categoria_venda'],
 ]
@@ -116,8 +127,8 @@ const tpl = descriptor.template.content
 const script = descriptor.scriptSetup.content
 {
   assert.match(script, /permission: \{ resource: 'cadastro_produtos', action: 'view' \}/)
-  // M-148: uma página para as cinco sub-abas; o caminho diz qual.
-  assert.match(script, /path: '\/cadastros\/:aba\(produtos-categoria\|produtos-condicoes\|produtos-cor\|tag-envio\|categoria-venda\)',/)
+  // M-148: uma página para as sub-abas (sete desde a M-208); o caminho diz qual.
+  assert.match(script, /path: '\/cadastros\/:aba\(produtos-categoria\|produtos-composicao\|produtos-condicoes\|produtos-cor\|produtos-modelo\|tag-envio\|categoria-venda\)',/)
   assert.match(tpl, /<RouteTabs :tabs="TABS_CADASTROS" \/>\s*<CadastrosSubAbas \/>/, 'primeira fileira e, embaixo, a do grupo Cadastros')
   assert.match(tpl, /<PageHeader :title="titulo">/, 'título = nome da sub-aba, sem descrição')
   assert.doesNotMatch(tpl, /<PageHeader[^>]*description/)
@@ -140,9 +151,11 @@ const script = descriptor.scriptSetup.content
   assert.match(acoes, /<button class="btn btn-sm btn-ghost h-7 py-0" :disabled="loading" data-acao="atualizar" @click="load">\s*<RefreshCw[^>]*\/> Atualizar/, 'Atualizar faz o mesmo de antes')
   assert.match(acoes, /<button v-if="isAdmin" class="btn btn-sm btn-primary h-7 py-0" data-acao="novo-cadastro" @click="abrirCadastro\(\)">\s*<Plus /, 'Novo cadastro azul e só admin')
   // M-148: Nome | Ações; na Categoria de venda, Centro de custo | Nome | Ações. Sem Tabela nem Tipo.
+  // M-208: a Estrutura entre Nome e Ações, só na Produtos composição.
   const ths = [...tpl.matchAll(/<th\b[^>]*>([^<]*)<\/th>/g)]
-  assert.deepEqual(ths.map((m) => m[1]), ['Centro de custo', 'Nome', 'Ações'])
-  assert.match(ths[0][0], /<th v-if="abaComCentro"/, 'Centro de custo só na Categoria de venda e na Produtos categoria (M-203)')
+  assert.deepEqual(ths.map((m) => m[1]), ['Centro de custo', 'Nome', 'Estrutura', 'Ações'])
+  assert.match(ths[0][0], /<th v-if="abaComCentro"/, 'Centro de custo só na Categoria de venda, na Produtos categoria (M-203), na Produtos composição e na Produtos modelo (M-208)')
+  assert.match(ths[2][0], /<th v-if="abaComEstrutura"/, 'Estrutura só na Produtos composição (M-208)')
   for (const m of ths) assert.match(m[0], /text-\[11px\] font-semibold leading-\[14px\]/, 'cabeçalho 11px semibold')
   assert.match(tpl, /<thead class="sticky top-0 bg-muted z-10">/, 'cabeçalho em fundo cinza-claro')
   // M-106: as linhas da tela são as que passam nos filtros do Layout.
@@ -166,29 +179,38 @@ const script = descriptor.scriptSetup.content
   assert.match(tpl, /<tr v-else-if="!linhasDaAba\.length">\s*<td :colspan="colunas"[^>]*>Nenhum cadastro\.<\/td>/)
   assert.doesNotMatch(tpl, /colspan="\d+"/, 'o número de colunas vem da sub-aba')
   assert.match(linha, /class="h-8 /, 'linhas da mesma altura')
-  assert.equal((linha.match(/class="border border-border [^"]*text-xs/g) || []).length, 2, 'Centro de custo e Nome em text-xs com borda')
+  assert.equal((linha.match(/class="border border-border [^"]*text-xs/g) || []).length, 3, 'Centro de custo, Nome e Estrutura em text-xs com borda')
   assert.match(linha, /<td v-if="abaComCentro"[^>]*data-coluna="centro">\{\{ c\.centro_custo \|\| '—' \}\}<\/td>/, 'o nome do centro ("Celular"), na Categoria de venda e na Produtos categoria')
+  // M-208: a Estrutura em letra de máquina 12px; vazia, "—".
+  assert.match(linha, /<td v-if="abaComEstrutura" class="[^"]*\btext-xs font-mono\b[^"]*" data-coluna="estrutura">\{\{ c\.estrutura \|\| '—' \}\}<\/td>/)
   assert.doesNotMatch(linha, /c\.tabela|c\.tipo_nome|podeMexer|so-ver/, 'sem Tabela, Tipo e o "—" do Tipo de conta')
   assert.match(linha, /<div v-if="isAdmin"[\s\S]*<Pencil[\s\S]*<Trash2/, 'lápis e lixeira, só admin')
   assert.match(linha, /:class="\{ 'text-muted-foreground': c\.ativa === false \}"[\s\S]*v-if="c\.ativa === false"[\s\S]*>inativa<\/span>/)
-  const ordemCols = ["{{ c.centro_custo || '—' }}", '{{ c.nome }}', '<Pencil'].map((t) => linha.indexOf(t))
-  assert.ok(ordemCols.every((i, k) => i > 0 && (k === 0 || i > ordemCols[k - 1])), 'Centro de custo | Nome | Ações')
+  const ordemCols = ["{{ c.centro_custo || '—' }}", '{{ c.nome }}', "{{ c.estrutura || '—' }}", '<Pencil'].map((t) => linha.indexOf(t))
+  assert.ok(ordemCols.every((i, k) => i > 0 && (k === 0 || i > ordemCols[k - 1])), 'Centro de custo | Nome | Estrutura | Ações')
   // M-148: a janela, sem o menu Tabela. Produtos: Tipo (tiposDoMenu) e Nome. Categoria de venda:
   // Centro de custo (menu no Novo cadastro, travado no lápis) e Nome.
   assert.doesNotMatch(tpl, /data-campo="cadastro-tabela|cadTabela|tabelasDoMenu/, 'saiu o menu Tabela')
   assert.match(tpl, /<template v-if="cadEhVenda">\s*<label v-if="cadEditando"[\s\S]{0,80}Centro de custo[\s\S]{0,80}:value="cadEditando\.centro_custo \|\| '—'"[\s\S]{0,60}disabled[\s\S]{0,200}data-campo="cadastro-centro-fixo"/)
   assert.match(tpl, /<label v-else[\s\S]{0,80}Centro de custo[\s\S]{0,60}<select[\s\S]{0,40}v-model="cadCentro"[\s\S]{0,200}data-campo="cadastro-centro"[\s\S]{0,80}— escolha —[\s\S]{0,80}v-for="r in centrosDoMenu"[^>]*>\{\{ r\.nome \}\}/)
   assert.match(tpl, /<\/template>\s*<label v-else[\s\S]{0,80}Tipo[\s\S]{0,60}<select[\s\S]{0,40}v-model="cadTipo"[\s\S]{0,200}data-campo="cadastro-tipo"[\s\S]{0,60}v-for="t in tiposDaJanela"/)
-  assert.match(tpl, /:placeholder="cadEhVenda \? 'ex\.: Acessórios' : 'ex\.: \.sp ou Celular'"/)
+  // M-208: o exemplo do Nome segue o tipo da janela.
+  assert.match(tpl, /:placeholder="exemploNome"\s+class="[^"]*"\s+data-campo="cadastro-nome"/)
+  assert.match(script, /if \(cadEhVenda\.value\) return 'ex\.: Acessórios'[\s\S]{0,80}return 'ex\.: Kit 1'[\s\S]{0,80}return 'ex\.: M1 Listrada'\s*return 'ex\.: \.sp ou Celular'/)
   // M-203: no tipo Categoria, Centro de custo entre Tipo e Nome (menu no Novo cadastro, travado no
   // lápis, como o da Categoria de venda); no lápis da Categoria o Tipo também fica travado.
-  assert.match(tpl, /:disabled="!!cadEditando && cadEhCategoria"\s+data-campo="cadastro-tipo"/)
-  assert.match(tpl, /<template v-if="cadEhCategoria">\s*<label v-if="cadEditando"[\s\S]{0,80}Centro de custo[\s\S]{0,80}:value="cadEditando\.centro_custo \|\| '—'"[\s\S]{0,60}disabled[\s\S]{0,200}data-campo="cadastro-categoria-centro-fixo"/)
+  // M-208: o mesmo na Composição e no Modelo (cadTemCentro).
+  assert.match(tpl, /:disabled="!!cadEditando && cadTemCentro"\s+data-campo="cadastro-tipo"/)
+  assert.match(tpl, /<template v-if="cadTemCentro">\s*(<!--[\s\S]*?-->\s*)?<label v-if="cadEditando"[\s\S]{0,80}Centro de custo[\s\S]{0,80}:value="cadEditando\.centro_custo \|\| '—'"[\s\S]{0,60}disabled[\s\S]{0,200}data-campo="cadastro-categoria-centro-fixo"/)
   assert.match(tpl, /<label v-else[\s\S]{0,80}Centro de custo[\s\S]{0,60}<select[\s\S]{0,40}v-model="cadCentro"[\s\S]{0,200}data-campo="cadastro-categoria-centro"[\s\S]{0,80}— escolha —[\s\S]{0,80}v-for="r in centrosDaCategoria"[^>]*>\{\{ r\.nome \}\}/)
   const iTipo = tpl.indexOf('data-campo="cadastro-tipo"')
   const iCentroCat = tpl.indexOf('data-campo="cadastro-categoria-centro"')
   const iNome = tpl.indexOf('data-campo="cadastro-nome"')
   assert.ok(iTipo > 0 && iTipo < iCentroCat && iCentroCat < iNome, 'Tipo | Centro de custo | Nome')
+  // M-208: a Estrutura depois do Nome, só na Composição (texto livre, exemplo "ex.: +a001").
+  const iEstrutura = tpl.indexOf('data-campo="cadastro-estrutura"')
+  assert.ok(iEstrutura > iNome, 'Nome | Estrutura')
+  assert.match(tpl, /<label v-if="cadEhComposicao"[^>]*>\s*Estrutura\s*<input\s+v-model="cadEstrutura"\s+type="text"\s+maxlength="120"\s+placeholder="ex\.: \+a001"[\s\S]{0,120}data-campo="cadastro-estrutura"/)
 }
 
 // ---------------------------------------------------------------- script setup com api falso
@@ -199,6 +221,7 @@ const factory = new AsyncFunction(
   transpile(pageScript, ts.ModuleKind.ESNext) + `\nreturn {
     tipos, cadastros, error, load, isAdmin, linhasExcel, baixarExcel,
     subAba, titulo, abaEhVenda, abaComCentro, linhasDaAba, colunas, cadEhCategoria, centrosDaCategoria,
+    abaComEstrutura, cadTemCentro, cadEhComposicao, cadEstrutura, exemploNome,
     cadAberto, cadTipo, cadNome, cadErro, cadAviso, abrirCadastro, salvarCadastro,
     excluindo, excluirUso, excluirErro, pedirExclusao, confirmarExclusao,
     centros, cadCentro, cadEhVenda, tiposDoMenu, tiposDaJanela, centrosDoMenu, cadEditando,
@@ -214,15 +237,23 @@ const factory = new AsyncFunction(
 const TIPOS = [
   { id: 't1', nome: 'Categoria', chave: 'categoria', tabela: 'Produtos 2' },
   { id: 'tv', nome: 'Categoria de venda', chave: 'categoria_venda', tabela: 'Contas' },
+  { id: 'tcomp', nome: 'Composição', chave: 'composicao', tabela: 'Produtos 2' },
   { id: 'tcond', nome: 'Condição', chave: 'condicao', tabela: 'Produtos 2' },
   { id: 'tcor', nome: 'Cor', chave: 'cor', tabela: 'Produtos 2' },
   { id: 'tmao', nome: 'Material', chave: null, tabela: 'Produtos 2' },
+  { id: 'tmod', nome: 'Modelo', chave: 'modelo', tabela: 'Produtos 2' },
   { id: 't2', nome: 'Tag de envio', chave: 'tag_envio', tabela: 'Produtos 2' },
   { id: 'tc', nome: 'Tipo de conta', chave: 'tipo_conta', tabela: 'Cadastros › Contas' },
 ]
 const cad = (id, tipo_id, tipo_nome, tipo_chave, nome, over = {}) => ({ id, tipo_id, tipo_nome, tipo_chave, nome, tabela: 'Produtos 2', ...over })
 const venda = (id, nome, centro, over = {}) =>
   cad(id, 'tv', 'Categoria de venda', 'categoria_venda', nome, { centro_custo: centro, ativa: true, tabela: `Contas ${centro}`, ...over })
+// M-208: Composição e Modelo, com o centro (id e nome) e, na Composição, a estrutura.
+const CENTRO_ID = { Celular: 'r-cel', Mala: 'r-mala' }
+const comp = (id, nome, centro, estrutura) =>
+  cad(id, 'tcomp', 'Composição', 'composicao', nome, { centro_custo: centro, centro_custo_id: CENTRO_ID[centro], estrutura })
+const modelo = (id, nome, centro) =>
+  cad(id, 'tmod', 'Modelo', 'modelo', nome, { centro_custo: centro, centro_custo_id: CENTRO_ID[centro], estrutura: null })
 const CADS = [
   cad('c1', 't1', 'Categoria', 'categoria', 'Celular'),
   cad('c3', 't1', 'Categoria', 'categoria', 'acessórios'),
@@ -236,6 +267,15 @@ const CADS = [
   cad('c2', 't2', 'Tag de envio', 'tag_envio', '.sp'),
   cad('c4', 't2', 'Tag de envio', 'tag_envio', '.rj'),
   cad('r-cel', 'tc', 'Tipo de conta', 'tipo_conta', 'Celular', { tabela: 'Cadastros › Contas' }),
+  // M-208: fora de ordem de propósito (a tela põe o número na ordem: Kit 2 antes de Kit 10).
+  comp('p9', 'Kit 1', 'Mala', null),
+  comp('p3', 'Kit 10', 'Celular', '+a003+a019+a020'),
+  comp('p2', 'Kit 2', 'Celular', '+a003'),
+  comp('p1', 'Kit 1', 'Celular', '+a001'),
+  modelo('o3', 'P1 Brilho Listrada', 'Mala'),
+  modelo('o2', 'ME1 Executivo', 'Mala'),
+  modelo('o4', 'M6 Sorriso', 'Mala'),
+  modelo('o1', 'M1 Listrada', 'Mala'),
 ]
 const CENTROS = [
   { id: 'r-mala', nome: 'Mala', aceita_categoria: true, tabela: 'Contas Mala' },
@@ -269,8 +309,10 @@ async function pagina({ role = 'admin', aba = 'produtos-categoria', respostas = 
   {
     const esperado = {
       'produtos-categoria': ['acessórios', 'Celular'],
+      'produtos-composicao': ['Kit 1', 'Kit 2', 'Kit 10', 'Kit 1'],
       'produtos-condicoes': ['Avulso', 'Salvado'],
       'produtos-cor': [],
+      'produtos-modelo': ['M1 Listrada', 'M6 Sorriso', 'ME1 Executivo', 'P1 Brilho Listrada'],
       'tag-envio': ['.rj', '.sp'],
       'categoria-venda': ['Apple', 'Diversos', 'Queima de estoque', 'Regular'],
     }
@@ -283,10 +325,12 @@ async function pagina({ role = 'admin', aba = 'produtos-categoria', respostas = 
       assert.ok(p.linhasDaAba.value.every((c) => c.tipo_chave === chave))
       assert.deepEqual(p.cadastrosVisiveis.value, p.linhasDaAba.value, 'sem filtro: todas as linhas da sub-aba')
       assert.equal(p.abaEhVenda.value, chave === 'categoria_venda')
-      // M-203: a Produtos categoria também tem a coluna Centro de custo.
-      const comCentro = chave === 'categoria_venda' || chave === 'categoria'
+      // M-203: a Produtos categoria também tem a coluna Centro de custo. M-208: a Produtos
+      // composição e a Produtos modelo também; a Estrutura, só a Produtos composição.
+      const comCentro = ['categoria_venda', 'categoria', 'composicao', 'modelo'].includes(chave)
       assert.equal(p.abaComCentro.value, comCentro)
-      assert.equal(p.colunas.value, comCentro ? 3 : 2)
+      assert.equal(p.abaComEstrutura.value, chave === 'composicao')
+      assert.equal(p.colunas.value, (comCentro ? 3 : 2) + (chave === 'composicao' ? 1 : 0))
       for (const c of p.linhasDaAba.value) vistos.add(c.id)
     }
     assert.ok(!vistos.has('r-cel'), 'sem "Lojas | Tipo de conta"')
@@ -359,7 +403,7 @@ async function pagina({ role = 'admin', aba = 'produtos-categoria', respostas = 
       p.abrirCadastro()
       assert.equal(p.cadEhVenda.value, false)
       assert.equal(p.tiposDoMenu.value.find((t) => t.id === p.cadTipo.value).chave, chave, `${rota}: começa no tipo da sub-aba`)
-      assert.deepEqual(p.tiposDoMenu.value.map((t) => t.nome), ['Categoria', 'Condição', 'Cor', 'Tag de envio'])
+      assert.deepEqual(p.tiposDoMenu.value.map((t) => t.nome), ['Categoria', 'Composição', 'Condição', 'Cor', 'Modelo', 'Tag de envio'])
     }
     const { p, calls } = await pagina({
       aba: 'tag-envio',
@@ -541,11 +585,12 @@ async function pagina({ role = 'admin', aba = 'produtos-categoria', respostas = 
     const { p } = await pagina()
     p.abrirCadastro(linhaDe('c1'))
     assert.equal(p.cadEhVenda.value, false)
-    assert.deepEqual(p.tiposDoMenu.value.map((t) => t.id), ['t1', 'tcond', 'tcor', 't2'])
+    assert.deepEqual(p.tiposDoMenu.value.map((t) => t.id), ['t1', 'tcomp', 'tcond', 'tcor', 'tmod', 't2'])
     assert.equal(p.cadTipo.value, 't1')
   }
   // M-203: no lápis de uma Condição, Cor ou Tag de envio, o Tipo não oferece Categoria (o lápis
-  // não escolhe centro e o servidor recusa); no Novo cadastro e no lápis da Categoria, os quatro
+  // não escolhe centro e o servidor recusa; M-208: nem Composição e Modelo); no Novo cadastro e no
+  // lápis da Categoria, todos
   {
     const azul = cad('z1', 'tcor', 'Cor', 'cor', 'Azul')
     const { p } = await pagina({
@@ -561,9 +606,9 @@ async function pagina({ role = 'admin', aba = 'produtos-categoria', respostas = 
       assert.equal(p.cadTipo.value, linha.tipo_id, `${linha.nome}: o tipo da linha segue marcado`)
     }
     p.abrirCadastro(linhaDe('c1'))
-    assert.deepEqual(p.tiposDaJanela.value.map((t) => t.id), ['t1', 'tcond', 'tcor', 't2'], 'lápis da Categoria (Tipo travado)')
+    assert.deepEqual(p.tiposDaJanela.value.map((t) => t.id), ['t1', 'tcomp', 'tcond', 'tcor', 'tmod', 't2'], 'lápis da Categoria (Tipo travado)')
     p.abrirCadastro()
-    assert.deepEqual(p.tiposDaJanela.value.map((t) => t.id), ['t1', 'tcond', 'tcor', 't2'], 'Novo cadastro: os quatro')
+    assert.deepEqual(p.tiposDaJanela.value.map((t) => t.id), ['t1', 'tcomp', 'tcond', 'tcor', 'tmod', 't2'], 'Novo cadastro: os seis')
   }
   // M-75: lixeira de Categoria de venda — uso pela rota dela; bloqueada (ex.: em uso sem destino
   // possível) não tem Excluir; livre, exclui sem confirmar=true
@@ -874,6 +919,185 @@ async function pagina({ role = 'admin', aba = 'produtos-categoria', respostas = 
     const { p: pv } = await pagina({ aba: 'categoria-venda' })
     pv.abrirCadastro()
     assert.equal(pv.cadEhCategoria.value, false)
+  }
+  // M-208: Produtos composição — Centro de custo | Nome | Estrutura, por centro e nome com o número
+  // na ordem (Kit 2 antes de Kit 10), "—" sem estrutura; Layout e Excel com as mesmas colunas
+  {
+    const { p } = await pagina({ role: 'user', aba: 'produtos-composicao' })
+    assert.equal(p.titulo.value, 'Produtos composição')
+    assert.deepEqual(p.linhasDaAba.value.map((c) => [c.centro_custo, c.nome, c.estrutura]), [
+      ['Celular', 'Kit 1', '+a001'],
+      ['Celular', 'Kit 2', '+a003'],
+      ['Celular', 'Kit 10', '+a003+a019+a020'],
+      ['Mala', 'Kit 1', null],
+    ])
+    assert.deepEqual(p.linhasExcel(), [
+      ['Centro de custo', 'Nome', 'Estrutura'],
+      ['Celular', 'Kit 1', '+a001'],
+      ['Celular', 'Kit 2', '+a003'],
+      ['Celular', 'Kit 10', '+a003+a019+a020'],
+      ['Mala', 'Kit 1', '—'],
+    ])
+    assert.deepEqual(p.FILTROS_LAYOUT.value.map((f) => f.titulo), ['Centro de custo', 'Nome', 'Estrutura'])
+    assert.deepEqual(p.opcoesFiltro.value.centro, ['Celular', 'Mala'])
+    assert.deepEqual(p.opcoesFiltro.value.nome, ['Kit 1', 'Kit 2', 'Kit 10'], 'o número na ordem, sem repetir')
+    assert.deepEqual(p.opcoesFiltro.value.estrutura, ['—', '+a001', '+a003', '+a003+a019+a020'])
+    p.marcarFiltro('estrutura', false)
+    p.alternarFiltro('estrutura', '+a003', true)
+    assert.deepEqual(p.cadastrosVisiveis.value.map((c) => c.id), ['p2'])
+    assert.equal(p.filtroLigado.value, true)
+    p.marcarFiltro('estrutura', true)
+    p.alternarFiltro('nome', 'Kit 1', false)
+    assert.deepEqual(p.cadastrosVisiveis.value.map((c) => c.id), ['p2', 'p3'], 'Kit 1 sai dos dois centros')
+  }
+  // M-208: Produtos modelo — Centro de custo | Nome (M1 … M6, ME1, P1), sem Estrutura
+  {
+    const { p } = await pagina({ role: 'user', aba: 'produtos-modelo' })
+    assert.equal(p.titulo.value, 'Produtos modelo')
+    assert.equal(p.colunas.value, 3)
+    assert.deepEqual(p.linhasExcel(), [
+      ['Centro de custo', 'Nome'],
+      ['Mala', 'M1 Listrada'],
+      ['Mala', 'M6 Sorriso'],
+      ['Mala', 'ME1 Executivo'],
+      ['Mala', 'P1 Brilho Listrada'],
+    ])
+    assert.deepEqual(p.FILTROS_LAYOUT.value.map((f) => f.titulo), ['Centro de custo', 'Nome'])
+    assert.deepEqual(p.opcoesFiltro.value.nome, ['M1 Listrada', 'M6 Sorriso', 'ME1 Executivo', 'P1 Brilho Listrada'])
+    // As sub-abas de antes seguem só A–Z (sem o número na ordem): nada muda nelas.
+    const { p: tag } = await pagina({
+      aba: 'tag-envio',
+      respostas: {
+        'GET /api/produto-cadastros': () => Promise.resolve({
+          tipos: TIPOS,
+          cadastros: ['.a10', '.a2'].map((n, i) => cad(`t${i}`, 't2', 'Tag de envio', 'tag_envio', n)),
+          centros_custo: CENTROS,
+        }),
+      },
+    })
+    assert.deepEqual(tag.linhasDaAba.value.map((c) => c.nome), ['.a10', '.a2'])
+  }
+  // M-208: Novo cadastro na Produtos composição — já no tipo Composição; Centro de custo (todos,
+  // A–Z; começa vazio), Nome ("ex.: Kit 1") e Estrutura; o POST de sempre com o centro e a
+  // estrutura; nome repetido no centro mostra a frase do servidor
+  {
+    const repetido = 'Já existe “Kit 1” em Composição.'
+    let vez = 0
+    const { p, calls } = await pagina({
+      aba: 'produtos-composicao',
+      respostas: {
+        'POST /api/produto-cadastros': () => (vez++ === 0
+          ? Promise.reject(erro(409, { code: 'nome_repetido', mensagem: repetido }))
+          : Promise.resolve({})),
+      },
+    })
+    p.abrirCadastro()
+    assert.equal(p.cadTipo.value, 'tcomp')
+    assert.equal(p.cadTemCentro.value, true)
+    assert.equal(p.cadEhComposicao.value, true)
+    assert.equal(p.cadEhCategoria.value, false)
+    assert.equal(p.exemploNome.value, 'ex.: Kit 1')
+    assert.equal(p.cadCentro.value, '')
+    assert.equal(p.cadEstrutura.value, '')
+    assert.deepEqual(p.centrosDaCategoria.value.map((c) => c.nome), ['Brinquedos', 'Celular', 'Mala'])
+    p.cadNome.value = 'Kit 1'
+    p.cadEstrutura.value = '+a001'
+    await p.salvarCadastro()
+    assert.equal(p.cadErro.value, 'Escolha o centro de custo.')
+    assert.ok(!calls.some((c) => c.method === 'POST'), 'sem centro nada vai ao servidor')
+    p.cadCentro.value = 'r-cel'
+    await p.salvarCadastro()
+    assert.deepEqual(calls.filter((c) => c.method === 'POST').at(-1), {
+      url: '/api/produto-cadastros',
+      method: 'POST',
+      body: { tipo_id: 'tcomp', nome: 'Kit 1', centro_custo_id: 'r-cel', estrutura: '+a001' },
+    })
+    assert.equal(p.cadErro.value, repetido)
+    assert.equal(p.cadAberto.value, true, 'a janela fica aberta com o erro')
+    p.cadNome.value = 'Kit 9'
+    p.cadEstrutura.value = '+a001+a019'
+    await p.salvarCadastro()
+    assert.deepEqual(calls.filter((c) => c.method === 'POST').at(-1).body, {
+      tipo_id: 'tcomp', nome: 'Kit 9', centro_custo_id: 'r-cel', estrutura: '+a001+a019',
+    })
+    assert.equal(p.cadAberto.value, false)
+    // Trocando o Tipo para Cor: sem centro e sem estrutura
+    p.abrirCadastro()
+    p.cadCentro.value = 'r-cel'
+    p.cadEstrutura.value = '+a001'
+    p.cadTipo.value = 'tcor'
+    assert.equal(p.cadTemCentro.value, false)
+    assert.equal(p.cadEhComposicao.value, false)
+    assert.equal(p.exemploNome.value, 'ex.: .sp ou Celular')
+    p.cadNome.value = 'Azul'
+    await p.salvarCadastro()
+    assert.deepEqual(calls.filter((c) => c.method === 'POST').at(-1).body, { tipo_id: 'tcor', nome: 'Azul' })
+  }
+  // M-208: Novo cadastro na Produtos modelo — já no tipo Modelo, com o centro e "ex.: M1 Listrada";
+  // sem Estrutura no POST
+  {
+    const { p, calls } = await pagina({ aba: 'produtos-modelo' })
+    p.abrirCadastro()
+    assert.equal(p.cadTipo.value, 'tmod')
+    assert.equal(p.cadTemCentro.value, true)
+    assert.equal(p.cadEhComposicao.value, false)
+    assert.equal(p.exemploNome.value, 'ex.: M1 Listrada')
+    p.cadCentro.value = 'r-mala'
+    await p.salvarCadastro()
+    assert.equal(p.cadErro.value, 'Escolha o tipo e digite o nome.', 'sem nome nada vai')
+    assert.ok(!calls.some((c) => c.method === 'POST'))
+    p.cadNome.value = 'P9 Nova'
+    p.cadEstrutura.value = '+a001' // sobra de outra janela: o Modelo não manda
+    await p.salvarCadastro()
+    assert.deepEqual(calls.find((c) => c.method === 'POST'), {
+      url: '/api/produto-cadastros',
+      method: 'POST',
+      body: { tipo_id: 'tmod', nome: 'P9 Nova', centro_custo_id: 'r-mala' },
+    })
+  }
+  // M-208: lápis — Tipo e centro travados; na Composição o nome e a estrutura vão no PATCH de
+  // sempre (vazia apaga); no Modelo, só o nome
+  {
+    const { p, calls } = await pagina({ aba: 'produtos-composicao' })
+    const kit2 = linhaDe('p2')
+    p.abrirCadastro(kit2)
+    assert.equal(p.cadTipo.value, 'tcomp')
+    assert.equal(p.cadTemCentro.value, true, 'Tipo travado e o centro só aparece')
+    assert.equal(p.cadEstrutura.value, '+a003', 'a estrutura da linha')
+    assert.deepEqual(p.tiposDaJanela.value.map((t) => t.id), ['t1', 'tcomp', 'tcond', 'tcor', 'tmod', 't2'])
+    p.cadNome.value = 'Kit 2A'
+    p.cadEstrutura.value = ''
+    await p.salvarCadastro()
+    assert.deepEqual(calls.find((c) => c.method === 'PATCH'), {
+      url: '/api/produto-cadastros/p2',
+      method: 'PATCH',
+      body: { tipo_id: 'tcomp', nome: 'Kit 2A', confirmar: false, estrutura: '' },
+    })
+    p.abrirCadastro(linhaDe('p9'))
+    assert.equal(p.cadEstrutura.value, '', 'sem estrutura: campo vazio')
+    p.abrirCadastro(linhaDe('o1'))
+    assert.equal(p.cadTemCentro.value, true)
+    assert.equal(p.cadEhComposicao.value, false)
+    p.cadNome.value = 'M1 Listrada Nova'
+    await p.salvarCadastro()
+    assert.deepEqual(calls.filter((c) => c.method === 'PATCH').at(-1).body, { tipo_id: 'tmod', nome: 'M1 Listrada Nova', confirmar: false })
+  }
+  // M-208: lixeira — composição ou modelo em uso só avisa (sem Excluir); sem uso, DELETE de sempre
+  {
+    const uso = { regra: 'composicao', produtos: 3, bloqueia: true, mensagem: '3 produtos usam a composição “Kit 1”. Troque a composição desses produtos antes: nenhum produto pode perder a composição.' }
+    const { p, calls } = await pagina({
+      aba: 'produtos-composicao',
+      respostas: {
+        'GET /api/produto-cadastros/p1/uso': uso,
+        'GET /api/produto-cadastros/o4/uso': { regra: 'modelo', produtos: 0, bloqueia: false, mensagem: null },
+      },
+    })
+    await p.pedirExclusao(linhaDe('p1'))
+    assert.deepEqual(p.excluirUso.value, uso)
+    assert.ok(!calls.some((c) => c.method === 'DELETE'), 'em uso não é excluída')
+    await p.pedirExclusao(linhaDe('o4'))
+    await p.confirmarExclusao()
+    assert.deepEqual(calls.filter((c) => c.method === 'DELETE').map((c) => c.url), ['/api/produto-cadastros/o4?confirmar=true'])
   }
   // M-106: linha cadastrada depois com valor novo: entra no filtro já marcado
   {
