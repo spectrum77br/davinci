@@ -2,7 +2,7 @@
 
 01/12/2026.
 
-A migration 0538 criou a coluna vazia; dali em diante a subida da etiqueta
+A migration 0541 criou a coluna vazia; dali em diante a subida da etiqueta
 (`/agent/etiqueta`, `/agent/etiqueta-lote`) grava o código impresso (Anjun da Temu
 `AJ` + 15, Shein `GC` + 16 — services/nf_etiqueta_codigo). As etiquetas que subiram
 ANTES ficam vazias até este script, que lê o código no PDF guardado (o transform da

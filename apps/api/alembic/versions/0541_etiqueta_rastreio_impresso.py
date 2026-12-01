@@ -17,8 +17,8 @@ DOWNGRADE: tira a coluna (o código continua no PDF; o backfill refaz).
 
 `SET LOCAL lock_timeout` como na 0518: a regra da casa vale para toda migration.
 
-Revision ID: 0538_etiqueta_rastreio_impresso
-Revises: 0537_produto_cadastros_centro_custo
+Revision ID: 0541_etiqueta_rastreio_impresso
+Revises: 0540_produto_cadastros_nome_por_tipo
 Create Date: 2026-12-01
 """
 
@@ -28,8 +28,8 @@ import sqlalchemy as sa
 
 from alembic import op
 
-revision: str = "0538_etiqueta_rastreio_impresso"
-down_revision: str | None = "0537_produto_cadastros_centro_custo"
+revision: str = "0541_etiqueta_rastreio_impresso"
+down_revision: str | None = "0540_produto_cadastros_nome_por_tipo"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

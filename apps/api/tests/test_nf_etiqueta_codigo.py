@@ -3,7 +3,7 @@
 A câmera da bancada abre o pedido pelo código de barras da etiqueta. Faltavam a Temu
 sem API (Anjun, `AJ` + 15) e a Shein (`GC` + 16): o DaVinci não guardava esses
 códigos. Agora a subida da etiqueta grava `nf_etiqueta_arquivo.rastreio_impresso`
-(lote e por pedido), a 0538 cria a coluna igual ao model e o
+(lote e por pedido), a 0541 cria a coluna igual ao model e o
 `scripts/etiqueta_rastreio_backfill` preenche as etiquetas que já estavam no banco.
 """
 
@@ -178,7 +178,7 @@ async def test_backfill_seco_conta_e_gravar_preenche_so_temu_e_shein(
         ("309040", _anjun(rastreio="AJ261111162691799")),
     ):
         await _upload(client, numero, pdf)
-    # como se tivessem subido antes da 0538: coluna vazia
+    # como se tivessem subido antes da 0541: coluna vazia
     await db.execute(update(NfEtiquetaArquivo).values(rastreio_impresso=None))
     velho = datetime.now(UTC) - timedelta(days=30)
     await db.execute(
@@ -223,18 +223,18 @@ def test_backfill_argumentos():
         backfill._argumentos(["--dias", "0"])
 
 
-# --- migration 0538 ------------------------------------------------------------------------
+# --- migration 0541 ------------------------------------------------------------------------
 
 _MIGRATION = (
     Path(__file__).resolve().parent.parent
     / "alembic"
     / "versions"
-    / "0538_etiqueta_rastreio_impresso.py"
+    / "0541_etiqueta_rastreio_impresso.py"
 )
 
 
 def _carregar():
-    spec = importlib.util.spec_from_file_location("migration_0538", _MIGRATION)
+    spec = importlib.util.spec_from_file_location("migration_0541", _MIGRATION)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
@@ -257,16 +257,16 @@ async def _colunas(db: AsyncSession, schema: str) -> list[tuple]:
 
 
 @pytest.mark.asyncio
-async def test_0538_cria_a_coluna_igual_ao_model_e_desce(db: AsyncSession):
+async def test_0541_cria_a_coluna_igual_ao_model_e_desce(db: AsyncSession):
     mod = _carregar()
-    assert mod.revision == "0538_etiqueta_rastreio_impresso"
-    assert mod.down_revision == "0537_produto_cadastros_centro_custo"
+    assert mod.revision == "0541_etiqueta_rastreio_impresso"
+    assert mod.down_revision == "0540_produto_cadastros_nome_por_tipo"
 
     modelo = Base.metadata.schema
-    rascunho = f"{modelo}_m0538"
+    rascunho = f"{modelo}_m0541"
     await db.execute(text(f'DROP SCHEMA IF EXISTS "{rascunho}" CASCADE'))
     await db.execute(text(f'CREATE SCHEMA "{rascunho}"'))
-    # a tabela como era antes da 0538 (só o que importa aqui)
+    # a tabela como era antes da 0541 (só o que importa aqui)
     await db.execute(
         text(f'CREATE TABLE "{rascunho}".nf_etiqueta_arquivo (pedido_bling text PRIMARY KEY)')
     )
