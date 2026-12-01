@@ -231,12 +231,14 @@ ORIENTACAO: dict[str, str] = {
         "confirma o prazo'. Evidência já enviada: analisar_evidencia; pede outra solução: "
         "excecao."
     ),
+    # "Defeito como a equipe" (o dono, 01/12/2026): primeiro o aparelho e o defeito, ou o passo
+    # simples; o vídeo e a política só depois.
     "defeito": (
-        "Acolha, peça por aqui, uma vez só, um vídeo curto do problema e fotos (sem dados "
-        "pessoais na tela) e diga que a equipe analisa e responde por aqui; se o cliente "
-        "pediu troca, devolução ou reembolso: 'troca, devolução ou reembolso seguem depois da "
-        "análise' (sem escolher um). Não diagnostique nem sugira reset. A evidência já "
-        "chegou: analisar_evidencia."
+        "Etapas: sem o aparelho ou o que acontece, pergunte só isso (caiu? molhou?); de "
+        "sistema: reiniciar, atualizar, depois restaurar (apaga os dados: backup antes); não "
+        "resolveu ou é físico: vídeo curto e fotos, uma vez só, a equipe analisa e responde; "
+        "'troca, devolução ou reembolso seguem depois da análise' (sem escolher um). Sem a "
+        "causa. Evidência: analisar_evidencia."
     ),
     "item_errado_faltando": (
         "Peça desculpas e peça foto do que chegou e da embalagem por fora. Item do kit tem a "
@@ -470,8 +472,8 @@ NOTAS_DA_PLATAFORMA: dict[str, tuple[str, ...]] = {
         # GARANTIA do bloco 1, que não muda — o hash dele é fixo).
         "Garantia/defeito (decisão do dono; vale por cima da seção GARANTIA): como a "
         "equipe — enquanto o app oferece a devolução, «tem garantia, mas a única forma é a "
-        "devolução pela Shopee»; defeito: pergunte qual é e peça um vídeo curto (e fotos), sem "
-        "diagnóstico; a regra «a nossa garantia não cobre aparelho quebrado, molhado ou com mau "
+        "devolução pela Shopee»; defeito: em etapas (o aparelho, o passo simples, o vídeo), sem "
+        "causa; a regra «a nossa garantia não cobre aparelho quebrado, molhado ou com mau "
         "uso» (o caso do cliente, pessoa); garantia estendida: direto com a plataforma; "
         "homologação/Anatel de um Uranyx: «homologado pela Uranyx». Do Uranyx, nunca prazo em "
         "dias, meses ou anos, datas, o app Uranyx, o site nem o SAC; a Apple, o fato da garantia "

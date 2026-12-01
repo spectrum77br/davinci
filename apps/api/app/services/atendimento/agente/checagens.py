@@ -188,6 +188,17 @@ MOTIVO_PERGUNTA_REPETIDA = (
 )
 # O motivo do legado que já cobre o andamento (`ia.conferir_saida`).
 _MOTIVO_DO_LEGADO_ANDAMENTO = "pedido com chamado ou devolução"
+# "Liberar o simples" (o dono, 01/12/2026): o andamento aberto (o chamado, a devolução, a
+# reclamação na plataforma) não segura a resposta SÓ de cortesia — o "de nada", o "bom dia" não
+# falam dele. Em 14 dias: 11 dessas presas, as 11 mandadas iguais pela equipe. Viram aviso
+# (`separar_avisos`); o verificador continua lendo o texto.
+_MOTIVOS_DO_ANDAMENTO = frozenset(
+    {
+        _MOTIVO_DO_LEGADO_ANDAMENTO,
+        "reclamação ou devolução aberta na plataforma",
+        MOTIVO_EM_ANDAMENTO,
+    }
+)
 # Os assuntos em que pedir foto/vídeo e dizer que a equipe analisa é a
 # orientação da spec 6.4 (a evidência vai para pessoa pelo código 10).
 ASSUNTOS_COM_EVIDENCIA = frozenset({"defeito", "item_errado_faltando", "garantia"})
@@ -8796,6 +8807,50 @@ _AGRADECER_DE_VOLTA = re.compile(
 )
 
 
+# As frases de fecho e de oferta de ajuda que a equipe manda igual com o andamento aberto ("Se
+# precisar de algo mais, é só chamar por aqui.", "Como podemos ajudar você?", "Agradecemos a
+# atenção.", "Que bom que gostou do aparelho!") — só para `so_cortesia_no_rascunho`.
+_AJUDA_OU_FECHO = re.compile(
+    r"^(?:(?:se\s+precisar\s+de\s+(?:mais\s+)?(?:algo|alguma\s+coisa|qualquer\s+coisa)(?:\s+mais)?"
+    r"|qualquer\s+(?:coisa|duvida)(?:\s+mais)?)\s*,?\s*(?:e\s+so\s+(?:chamar|falar|escrever"
+    r"|mandar\s+mensagem)|estamos\s+(?:a\s+)?(?:sua\s+)?disposicao|estamos\s+aqui"
+    r"|conte\s+com\s+a\s+gente)(?:\s+(?:por\s+aqui|por\s+este\s+chat|aqui\s+no\s+chat"
+    r"|neste\s+chat|por\s+este\s+canal))?"
+    r"|(?:em\s+que|como)\s+(?:mais\s+)?(?:podemos|posso)\s+(?:te\s+|lhe\s+)?ajud\w*"
+    r"(?:\s+voce)?(?:\s+hoje)?"
+    r"|conte\s+(?:por\s+aqui\s+)?o\s+que\s+(?:voce\s+)?precisa(?:\s+por\s+aqui)?"
+    r"|claro\s*,?\s*podemos\s+ajudar(?:\s*,?\s*sim)?"
+    r"|(?:nos\s+)?agradecemos\s+(?:a\s+|pela\s+|pelo\s+)(?:sua\s+)?(?:atencao|preferencia"
+    r"|confianca|compra|contato|mensagem|carinho|avaliacao))\W*$"
+)
+_QUE_BOM = re.compile(r"^(?:que\s+(?:bom|otimo|maravilha|alegria)|ficamos\s+felizes)\b")
+# O "que bom" que fala do andamento ("Que bom que o reembolso saiu!") não é cortesia.
+_FALA_DO_ANDAMENTO = re.compile(
+    r"reembols|devolu|estorn|troca|garantia|pedido|entreg|envi|post|rastre|cancel|pag|analis"
+    r"|chamado|disputa|reclama|solicita|aprova|valor|dinheiro"
+)
+
+
+def _frase_de_cortesia(frase: str) -> bool:
+    plano = _plano(frase).strip()
+    if not plano or _SO_CORTESIA.search(plano) or _AJUDA_OU_FECHO.search(plano):
+        return True
+    resto = plano
+    for _ in range(3):  # "De nada, nós que agradecemos!": o agradecer de volta em sequência
+        resto = _AGRADECER_DE_VOLTA.sub("", resto).strip(" ,.;:!")
+    if not resto or _SO_CORTESIA.search(resto) or _AJUDA_OU_FECHO.search(resto):
+        return True
+    return bool(_QUE_BOM.search(plano)) and not _FALA_DO_ANDAMENTO.search(plano)
+
+
+def so_cortesia_no_rascunho(texto: str | None) -> bool:
+    """O rascunho é só cortesia — cumprimento, acolhimento, o "de nada", a oferta de ajuda e o
+    fecho ("se precisar, é só chamar")? PURA. Vazio, não; uma frase que fale do pedido, da
+    devolução ou do reembolso, não."""
+    frases = [f for f in _ENTRE_FRASES.split(texto or "") if f.strip()]
+    return bool(frases) and all(_frase_de_cortesia(f) for f in frases)
+
+
 def so_cortesia_de_fechamento(texto: str | None) -> bool:
     """O texto é só a linha curta de cortesia de quem responde a um "obrigada" ("Por
     nada! Qualquer coisa, estamos à disposição.")? PURA (Kia ao vivo, 21/10/2026:
@@ -13767,6 +13822,7 @@ def separar_avisos(
     avisos = list(getattr(conferida, "avisos", None) or [])
     motivos: list[str] = []
     esclarecimento = pergunta_de_esclarecimento(conferida.texto)
+    cortesia = so_cortesia_no_rascunho(conferida.texto)
     for m in conferida.motivos:
         if m == ia_svc.MOTIVO_PERGUNTA_PENDENTE and esclarecimento:
             # an0311 (974d4398): a pergunta que pede o dado que falta ao pedido vago — o
@@ -13778,6 +13834,7 @@ def separar_avisos(
             motivo_e_aviso(m)
             or (regua and motivo_que_a_virada_solta(m))
             or (banco_bateu and motivo_que_o_banco_solta(m))
+            or (cortesia and m in _MOTIVOS_DO_ANDAMENTO)
         ):
             if m not in avisos:
                 avisos.append(m)

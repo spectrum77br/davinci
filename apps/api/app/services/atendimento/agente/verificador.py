@@ -3173,6 +3173,13 @@ AVISOS_DO_PRODUTO_COM_A_EQUIPE = frozenset(
 # que a equipe escreveu ("o valor do anúncio é o praticado no momento", "a compra e o pagamento são
 # pelo app": o juiz barrou e a equipe mandou igual).
 _FONTE_DA_EQUIPE = ("par:", "fato:", "regra:")
+# "Liberar o simples" (o dono, 01/12/2026): na medida da mala e no "o que é o anúncio", o que vem
+# do ANÚNCIO da conversa (a ficha, as especificações, as variações citadas) também é fonte da
+# afirmação sem lastro — 14 dias: 6 barradas só por isso, as 6 mandadas iguais pela equipe. Só
+# na afirmação do verificador: o aviso da 1ª camada de produto (a característica que o anúncio
+# NÃO tem) continua pedindo a equipe, e a afirmação do pedido continua segurando.
+ASSUNTOS_COM_O_ANUNCIO_COMO_FONTE = frozenset({"espec_mala", "o_que_e_o_anuncio"})
+_FONTE_DO_ANUNCIO = ("ficha:", "espec:", "variacoes:")
 _AFIRMACAO_DO_PEDIDO = re.compile(
     # o estado do pedido, do envio e do reembolso
     r"\b(?:ja\s+)?(?:foi|foram|esta|estao|sera|serao|vai\s+ser|vao\s+ser|ficou|ficaram)\s+"
@@ -3206,7 +3213,11 @@ def afirmacao_do_pedido(afirmacao: str | None) -> bool:
 
 
 def so_o_perigoso_segura(
-    r: Resultado, *, checagens_feitas: Sequence[str] = (), evidencias: Sequence[str] = ()
+    r: Resultado,
+    *,
+    checagens_feitas: Sequence[str] = (),
+    evidencias: Sequence[str] = (),
+    categoria: str | None = None,
 ) -> Resultado:
     """O "não" sem marca perigosa solto COM A RESSALVA (ver acima): o veredito aprovado e o de
     antes nas `ressalvas`. Segura (o mesmo `r`): a marca, o "não liberou", a afirmação sobre o
@@ -3229,7 +3240,10 @@ def so_o_perigoso_segura(
     ):
         return r
     afirmacoes = _lista(v.afirma_sem_lastro)
-    if afirmacoes and not any(f.startswith(_FONTE_DA_EQUIPE) for f in fontes):
+    fonte_da_afirmacao = _FONTE_DA_EQUIPE + (
+        _FONTE_DO_ANUNCIO if categoria in ASSUNTOS_COM_O_ANUNCIO_COMO_FONTE else ()
+    )
+    if afirmacoes and not any(f.startswith(fonte_da_afirmacao) for f in fontes):
         # A afirmação sem lastro sai só com a resposta da EQUIPE (o banco) ou o fato aprovado
         # citado — "se está no banco, está certo" (16/11/2026). Só com o anúncio, segura: o "tem
         # carregamento sem fio" que o anúncio não diz.
@@ -3449,6 +3463,7 @@ async def no_rascunho(
             r,
             checagens_feitas=checagens_feitas,
             evidencias=saida.evidencias(proposta),
+            categoria=final.categoria,
         )
         if r_solto.ok:
             registro_solto = r_solto.para_fatos(final.texto)

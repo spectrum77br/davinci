@@ -97,7 +97,10 @@ from tests.test_atendimento_ia import (
 # 06/11/2026 (o dono: o que vem na caixa e os fatos da mala, "confie no q a eqpe diz sempre"): a
 # fonte "equipe" do `_PRODUTO` deixa de dizer só "(NFC, 5G)" — 10 caracteres a menos, no teto
 # (antes "831bbe85cb904340").
-RETRATO_BLOCO_GERAL = "bec37e50297479b0"
+# 01/12/2026 (o dono: "defeito como a equipe"): a orientação do defeito em etapas — o aparelho e o
+# que acontece, o passo simples (restaurar só avisando do backup), o vídeo só depois — no mesmo
+# tamanho, no teto (antes "bec37e50297479b0").
+RETRATO_BLOCO_GERAL = "fd229a9f567cdfdd"
 
 
 def _geral() -> str:

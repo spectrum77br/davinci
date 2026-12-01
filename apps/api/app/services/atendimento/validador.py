@@ -2643,6 +2643,26 @@ def sugere_reset(texto: str) -> bool:
     return False
 
 
+# "Defeito como a equipe" (o dono, 01/12/2026): a equipe manda restaurar ("faz um reset de fábrica
+# no celular, pode ser um erro no sistema apenas!"). A sugestão de reset que AVISA que apaga os
+# dados (o backup antes) sai; sem o aviso, continua só pessoa (a regra 7: o comprador perde os
+# dados sem saber).
+_AVISA_QUE_APAGA = re.compile(
+    r"\bbackup\b|\bbeckup\b|\bcopia\s+de\s+seguranca\b|\bsalv\w+\s+(?:\w+\s+){0,3}?(?:fotos|arquivos"
+    r"|dados|contatos|conversas)\b"
+    r"|\bapag\w*\s+(?:\w+\s+){0,3}?(?:dados|arquivos|fotos|tudo|conteudo|informacoes)\b"
+    r"|\b(?:dados|arquivos|fotos|conteudo|informacoes)\s+(?:\w+\s+){0,3}?(?:sao|serao|vao\s+ser"
+    r"|seriam|ficam)\s+apagad\w*"
+)
+
+
+def sugere_reset_sem_aviso(texto: str) -> bool:
+    """Sugere reset/formatação/restauração SEM avisar que apaga os dados (o backup)? PURA."""
+    if not sugere_reset(texto):
+        return False
+    return not _AVISA_QUE_APAGA.search(" ".join(plano_de(texto or "").split()))
+
+
 def _como_data(valor) -> tuple[int, int, int] | None:
     """date/datetime, ISO ("2027-01-07") ou "07/01/2027" → (dia, mês, ano)."""
     if valor is None:

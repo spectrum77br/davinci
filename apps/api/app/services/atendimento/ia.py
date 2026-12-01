@@ -5432,7 +5432,8 @@ async def conferir_saida(
         de_garantia = validador.fala_de_garantia(final, garantias_conferidas)
     if de_garantia:
         motivos.append(MOTIVO_RESPOSTA_DE_GARANTIA)
-    if agente and validador.sugere_reset(final):
+    if agente and validador.sugere_reset_sem_aviso(final):
+        # 01/12/2026 ("defeito como a equipe"): o reset com o aviso do backup sai.
         motivos.append(validador.MOTIVO_SUGERE_RESET)
 
     # Pendente = vai para a caixa de resposta, pronto para a pessoa conferir.
