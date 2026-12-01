@@ -20,9 +20,10 @@ chave da Margem mín), apontando para o NOME da cor aqui (o id): renomear a cor 
 produtos mostram; cor em uso não sai (a mesma regra da Categoria, routers/produto_cadastros.py).
 
 M-122 (28/11/2026, migration 0522): o tipo "Condição" (chave 'condicao'), na Tabela "Produtos 2",
-que já nasce com Avulso, Novo e Salvado. O produto pode ter mais de uma: cada marca é uma linha de
-`produto_regra_condicoes` (models/produto_regras.py, pela mesma chave sku_base) apontando para o
-id do nome aqui — renomear muda o que os produtos mostram; condição em uso não sai nem muda de tipo.
+que já nasce com Avulso, Novo e Salvado. Desde a M-201 (30/11/2026) o produto tem UMA condição só
+(ou nenhuma): a marca é uma linha de `produto_regra_condicoes` (models/produto_regras.py, pela
+mesma chave sku_base) apontando para o id do nome aqui — renomear muda o que os produtos mostram;
+condição em uso não sai nem muda de tipo.
 """
 
 from uuid import UUID, uuid4

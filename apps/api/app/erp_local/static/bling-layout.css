@@ -103,9 +103,9 @@ body[data-product-editor=true] header h1:before{content:none}
 .p2-menu{position:absolute;top:calc(100% + 4px);left:0;z-index:70;min-width:100%;width:max-content;max-width:min(280px,calc(100vw - 32px));max-height:320px;overflow:auto;padding:6px;border:1px solid rgb(229,231,235);border-radius:8px;background:#fff;box-shadow:0 10px 15px -3px rgba(0,0,0,.1),0 4px 6px -4px rgba(0,0,0,.1)}
 /* M-122 (28/11/2026): o menu da Condição com 280px de largura (na tela estreita, cabe na tela). */
 .p2-menu[data-p2-menu-box=condicao]{width:280px}
-/* M-201 (30/11/2026): a Condição é escolha única, no padrão dos menus: opções com 12px e a caixinha de
-   16px azul. */
-.p2-menu[data-p2-menu-box=condicao] .p2-menu-linha{font-size:12px;line-height:16px}
+/* M-201 (30/11/2026): a Condição é escolha única, no padrão dos menus: opções de 12px em linhas de 24px
+   (4px + 16px + 4px) e a caixinha de 16px azul. */
+.p2-menu[data-p2-menu-box=condicao] .p2-menu-linha{padding:4px 6px;font-size:12px;line-height:16px}
 .p2-menu[data-p2-menu-box=condicao] .p2-menu-linha input[type=checkbox]{accent-color:var(--accent)}
 /* M-142 (28/11/2026): Certificado (grupo CERTIFICADO) é uma caixa de menu como a Cor, e o menu dele tem
    480px com rolagem, uma certificação por linha (o texto que não cabe corta com reticências; a linha

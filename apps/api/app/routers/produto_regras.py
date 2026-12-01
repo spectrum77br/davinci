@@ -556,8 +556,9 @@ async def _saida(
         # M-107: a cor escolhida (vazio = sem cor; não há cor herdada).
         "cor_id": str(cor.id) if cor is not None else None,
         "cor": cor.nome if cor is not None else None,
-        # M-122: as condições marcadas (podem ser várias; lista vazia = nenhuma), em ordem A–Z do
-        # nome; os dois na mesma ordem. Não confundir com `condicoes`/`condicao_resumo` (a
+        # M-122: as condições marcadas (lista vazia = nenhuma; M-201: uma só, mas continua lista —
+        # o produto que ainda tem duas, de antes, mostra as duas), em ordem A–Z do nome; os dois
+        # na mesma ordem. Não confundir com `condicoes`/`condicao_resumo` (a
         # Condição especial, "Condição de venda" na tela).
         "condicao_ids": [str(i) for i, _ in condicoes_produto],
         "condicao_nomes": [n for _, n in condicoes_produto],

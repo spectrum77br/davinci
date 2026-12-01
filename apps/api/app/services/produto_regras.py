@@ -25,8 +25,10 @@ Tudo o que o resto do sistema precisa saber das tabelas `produto_regras` e
   calculado e não copiado — o da linha; sem linha, o da categoria).
 
 * M-107: `cor_id` (a Cor do produto, um nome do tipo "Cor" de Cadastros › Produtos).
-* M-122: a Condição do produto (`produto_regra_condicoes`, várias por produto, nomes do tipo
-  "Condição" de Cadastros › Produtos) — a lista devolve `condicao_ids`/`condicao_nomes` (A–Z).
+* M-122: a Condição do produto (`produto_regra_condicoes`, nomes do tipo "Condição" de
+  Cadastros › Produtos; desde a M-201, uma condição só por produto) — a lista devolve
+  `condicao_ids`/`condicao_nomes` (A–Z; continua lista: o produto que ainda tem duas, de antes,
+  mostra as duas).
 * M-128: a lista devolve também `videos_count` (os vídeos da pasta da linha, para o selo e a dica
   da coluna Fotos).
 * M-142/M-143: a lista devolve também o Modelo e o Certificado que o cadastro mostra

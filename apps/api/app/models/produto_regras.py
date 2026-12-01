@@ -33,11 +33,13 @@ M-107 (27/11/2026, migration 0521): `produto_regras.cor_id`, a Cor do produto (u
 "Cor" de Cadastros › Produtos). Vazio = sem cor: não há cor herdada nem tirada do nome.
 
 M-122 (28/11/2026, migration 0522): `produto_regra_condicoes`, a Condição do produto (nomes do tipo
-"Condição" de Cadastros › Produtos: Avulso, Novo, Salvado…). Diferente da Cor, o produto pode ter
-MAIS DE UMA, então é uma tabela própria (uma linha por produto × condição marcada) e não uma coluna
-de `produto_regras`; a mesma chave `sku_base` (dg019.ra e dg019.sp têm a mesma Condição). Nada vem
-do nome do produto. NÃO é o `condition` do Bling (novo/usado, no ERP) nem a Condição especial
-(`produto_condicoes_especiais`, a "Condição de venda" da tela desde a M-123).
+"Condição" de Cadastros › Produtos: Avulso, Novo, Salvado…). Nasceu aceitando MAIS DE UMA, por isso
+é uma tabela própria (uma linha por produto × condição marcada) e não uma coluna de
+`produto_regras`; desde a M-201 (30/11/2026) é UMA condição só por produto (ou nenhuma) — a regra
+mora no código (services/produto_condicao.gravar_condicoes e marcar_condicao, com a trava por
+produto), não num índice do banco; a mesma chave `sku_base` (dg019.ra e dg019.sp têm a mesma
+Condição). Nada vem do nome do produto. NÃO é o `condition` do Bling (novo/usado, no ERP) nem a
+Condição especial (`produto_condicoes_especiais`, a "Condição de venda" da tela desde a M-123).
 
 M-124 (28/11/2026, migration 0523): as medidas do ANÚNCIO (`comprimento_anuncio_cm`,
 `largura_anuncio_cm`, `altura_anuncio_cm`, `peso_anuncio_kg`), a caixa "Anúncio" ao lado da "Real"

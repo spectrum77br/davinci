@@ -511,6 +511,11 @@ def test_m122_condicao_caixa_de_menu_e_menu_de_280px():
         ".product-head-cell[data-campo=tipo_estoque]{position:relative}"
     ) in css
     assert _regra(css, ".p2-menu[data-p2-menu-box=condicao]") == "width:280px"
+    # M-201 (30/11/2026): menu no padrão — opções de 12px em linhas de 24px (4px + 16px + 4px), como os
+    # outros menus (.lst-menu, .pv-…), e a caixinha de 16px azul.
+    assert _regra(css, ".p2-menu[data-p2-menu-box=condicao] .p2-menu-linha") == (
+        "padding:4px 6px;font-size:12px;line-height:16px"
+    )
     # Na tela estreita, o menu cabe na tela (o teto que todos os menus do cadastro já têm).
     assert "max-width:min(280px,calc(100vw - 32px))" in _regra(css, ".p2-menu")
 

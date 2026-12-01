@@ -12,6 +12,8 @@
   com nomes que dizem condições diferentes).
 - GRAVAR: a cópia (tabela com a data, 'sai'/'fica') antes, a gravação pelo caminho do PUT, sem
   Histórico (carga sem pessoa) e com o criado_por da linha que fica; IDEMPOTENTE.
+- GRAVAR confere JÁ COM A TRAVA (revisão de 30/11, achado 1): o produto que alguém mudou entre a
+  leitura do plano e a trava não é mexido nem copiado e vai para a lista "Mudaram durante a carga".
 Só dados FALSOS; nenhuma rede.
 """
 
@@ -37,6 +39,7 @@ from app.models import (
     UserRole,
 )
 from app.models.produto_cadastro import CHAVE_CONDICAO, CHAVE_TAG_ENVIO
+from app.services import produto_condicao as pcond
 from scripts import produto_condicao_uma_so_carga as carga
 
 TAGS = (".ci", ".ra", ".sp")
@@ -333,3 +336,85 @@ async def test_desfazer_pela_copia_volta_ao_que_era(db: AsyncSession, cena):
     )
     await db.commit()
     assert await _marcadas(db) == antes
+
+
+async def test_gravar_nao_mexe_no_produto_que_mudou_entre_o_plano_e_a_trava(
+    db: AsyncSession, cena, monkeypatch
+):
+    # Revisão de 30/11, achado 1: depois da leitura do plano e antes da vez do z2819, um
+    # administrador desmarca o Salvado no cadastro (o mesmo caminho do PUT condicao_desmarcar, em
+    # outra conexão) e o produto fica só com Avulso. Antes a carga tirava o Avulso e marcava de novo
+    # o Salvado (sem criado_por), desfazendo a escolha da pessoa; a cópia dizia sai=Avulso /
+    # fica=Salvado e o desfazer deixava as duas. Agora: não mexe, não copia e lista.
+    planejar = carga.planejar
+
+    async def planejar_e_alguem_grava(session: AsyncSession) -> carga.Plano:
+        plano = await planejar(session)
+        async with _db.SessionLocal() as outra:
+            assert await pcond.gravar_condicoes(
+                outra, "z2819", ator=cena.dono.id, desmarcar=cena.cond["Salvado"].id
+            )
+            await outra.commit()
+        return plano
+
+    monkeypatch.setattr(carga, "planejar", planejar_e_alguem_grava)
+    saida: list[str] = []
+    plano, feito = await carga.rodar(db, gravar=True, saida=saida.append, dia=DIA)
+    depois = await _marcadas(db)
+    assert depois["z2819"] == ("Avulso",), "a escolha da pessoa fica"
+    assert feito["produtos gravados"] == 7
+    assert feito["linhas na cópia"] == 17 - 2
+    assert feito[carga.ROTULO_MUDARAM] == 1
+    assert [p.base for p in plano.mudaram] == ["z2819"]
+    assert "z2819" not in {p.base for p in plano.mudam} | {p.base for p in plano.ficam}
+    for base, fica in MUDAM.items():
+        if base != "z2819":
+            assert depois[base] == (fica,), base
+    assert (
+        "  z2819 (ativo): o plano viu Avulso, Salvado; na hora de gravar, Avulso — "
+        "Uranyx F110L 8.128 - Preto AVULSO SALVADO"
+    ) in saida
+    assert any(t.startswith("\nMudaram durante a carga — NÃO mexi") for t in saida)
+    # A cópia não tem o z2819: o desfazer não mexe nele.
+    copia = (
+        await db.execute(text(f'SELECT DISTINCT sku_base FROM "{SCHEMA}"."{COPIA}"'))
+    ).scalars()
+    assert set(copia) == set(MUDAM) - {"z2819"}
+    await db.execute(
+        text(
+            f'INSERT INTO "{SCHEMA}".produto_regra_condicoes (sku_base, condicao_id, criado_por, '
+            f'criado_em) SELECT sku_base, condicao_id, criado_por, criado_em FROM "{SCHEMA}".'
+            f"\"{COPIA}\" WHERE acao = 'sai' ON CONFLICT DO NOTHING"
+        )
+    )
+    await db.commit()
+    assert (await _marcadas(db))["z2819"] == ("Avulso",)
+
+
+async def test_gravar_quando_todos_mudaram_no_meio_nao_grava_nada(
+    db: AsyncSession, cena, monkeypatch
+):
+    # Todos os que mudariam foram mexidos por alguém entre o plano e a trava: nada é gravado e
+    # nenhuma cópia é criada.
+    planejar = carga.planejar
+
+    async def planejar_e_alguem_grava(session: AsyncSession) -> carga.Plano:
+        plano = await planejar(session)
+        async with _db.SessionLocal() as outra:
+            for p in plano.mudam:
+                assert await pcond.gravar_condicoes(
+                    outra, p.base, ator=cena.dono.id, lista={p.condicoes[0].id}
+                )
+            await outra.commit()
+        return plano
+
+    monkeypatch.setattr(carga, "planejar", planejar_e_alguem_grava)
+    saida: list[str] = []
+    plano, feito = await carga.rodar(db, gravar=True, saida=saida.append, dia=DIA)
+    assert feito == Counter({carga.ROTULO_MUDARAM: 8})
+    assert {p.base for p in plano.mudaram} == set(MUDAM) and plano.mudam == []
+    assert saida[-1] == "\nNada gravado: todos mudaram durante a carga; nenhuma cópia criada."
+    existe = (
+        await db.execute(text("SELECT to_regclass(:t)"), {"t": f'"{SCHEMA}"."{COPIA}"'})
+    ).scalar()
+    assert existe is None

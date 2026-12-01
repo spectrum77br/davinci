@@ -1664,9 +1664,10 @@ async def _create_z_product(
     # ANTES da entrada (15/10): o webhook de estoque só grava o movimento de
     # produto que já está em products — a conferência precisa dele.
     await _ensure_local_product(session, pid, ctx)
-    # 30/11/2026: o z já nasce Avulso (e Salvado, quando Usado) e com a Cor do
-    # original no Produtos 2. Antes da entrada: se ela falhar, o produto existe
-    # e a nova tentativa entra por "destino existente", que não marca.
+    # 30/11/2026: o z já nasce com UMA condição (M-201: Avulso; só Salvado quando
+    # Usado) e com a Cor do original no Produtos 2. Antes da entrada: se ela
+    # falhar, o produto existe e a nova tentativa entra por "destino existente",
+    # que não marca.
     # `base_name` é o nome clonado: se o original já é salvado (z0050 "… AVULSO
     # SALVADO" voltando Novo → "… AVULSO SALVADO AVULSO"), o z nasce Salvado.
     await _marcar_condicao_do_criado(
@@ -1824,7 +1825,8 @@ async def _return_usado(
     pid = int(product_id)
     await _persist_cost(client, pid, cost, ctx)
     await _ensure_local_product(session, pid, ctx)
-    # 30/11/2026: o z do usado nasce Avulso + Salvado e com a Cor do original.
+    # 30/11/2026: o z do usado nasce só Salvado (M-201: uma condição só) e com a
+    # Cor do original.
     await _marcar_condicao_do_criado(z_sku, sku or None, salvado=True, ctx=ctx)
     await _entrada_em_produto_criado(
         client, pid, qty=qty, obs=obs, cost=cost, sku=z_sku, action="product_created_usado"

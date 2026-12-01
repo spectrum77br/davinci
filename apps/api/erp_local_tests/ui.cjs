@@ -1413,6 +1413,8 @@ test('M-201: z0400 — the Condição is a single choice like the Cor: another o
   const linha=menu.querySelector('label.p2-menu-linha'),caixinha=linha.querySelector('input[type=checkbox]'),css=e.w.getComputedStyle(linha),cx=e.w.getComputedStyle(caixinha);
   // O azul é o --accent da tela (#285be7, o mesmo das caixinhas dos outros menus).
   assert.equal(css.fontSize,'12px');assert.equal(cx.width,'16px');assert.equal(cx.height,'16px');assert.equal(cx.accentColor,'var(--accent)');
+  // Linhas de 24px como as dos outros menus (4px + 16px + 4px; revisão de 30/11: eram 5px + 16px + 5px = 26px).
+  assert.deepEqual([css.paddingTop,css.lineHeight,css.paddingBottom],['4px','16px','4px']);
   assert.equal(e.w.getComputedStyle(e.document.documentElement).getPropertyValue('--accent').trim(),'#285be7');
   // Marca Salvado: grava na hora (a lista com ela) e fecha, como a Cor.
   await e.marcar('condicao','Salvado');

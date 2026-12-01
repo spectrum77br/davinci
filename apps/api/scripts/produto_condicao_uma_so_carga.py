@@ -26,14 +26,21 @@ SIMULAR (o padrão): só lê. A conexão é aberta com `default_transaction_read
 recusa qualquer escrita, mesmo por engano —, e nada é gravado.
 
 GRAVAR (`--gravar`): numa transação só (ou entra tudo, ou nada):
-  a) a CÓPIA das linhas dos produtos que vão mudar (as que saem e a que fica) vai para a tabela
-     `produto_regra_condicoes_backup_m201_<AAAAMMDD>` (criada se não existe; "backup" no nome =
-     fora do gatilho do Histórico), com o nome da condição, quem/quando marcou e `acao` ("sai" ou
-     "fica");
-  b) cada produto grava pelo MESMO caminho do PUT /api/produto-regras/{sku}
+  a) TRAVA e CONFERE: cada produto que vai mudar é travado com a MESMA trava do PUT
+     (`produto_condicao.travar_condicoes`, até o commit) e as condições dele são lidas de novo, já
+     travado. Só segue o produto que está como o plano viu (as mesmas linhas: condição, quem e
+     quando marcou). O que mudou entre a leitura do plano e a trava (uma pessoa trocou no cadastro,
+     a Devolução marcou) NÃO é mexido nem copiado e sai na lista "Mudaram durante a carga" — rodar
+     de novo olha esse produto outra vez. Depois da trava, quem grava no mesmo produto (o PUT, a
+     Devolução) espera o commit da carga;
+  b) a CÓPIA das linhas dos produtos conferidos (as que saem e a que fica, como estão no banco
+     travado) vai para a tabela `produto_regra_condicoes_backup_m201_<AAAAMMDD>` (criada se não
+     existe; "backup" no nome = fora do gatilho do Histórico), com o nome da condição, quem/quando
+     marcou e `acao` ("sai" ou "fica");
+  c) cada produto conferido grava pelo MESMO caminho do PUT /api/produto-regras/{sku}
      (`produto_condicao.gravar_condicoes`, lista = a que fica): a mesma trava por produto e a
      mesma regra de uma só;
-  c) commit no fim.
+  d) commit no fim.
   O Histórico (Sistema › Histórico) NÃO mostra a carga: ele registra pedidos de pessoas, e a
   carga não é um (o mesmo da carga de Cor/Condição de 30/11). "Atualizado por": a Condição não tem
   esse campo; a linha que fica continua com o `criado_por`/`criado_em` de quando foi marcada; a que
@@ -87,6 +94,7 @@ SITUACOES = {
     "-": "fora da tabela",
 }
 PREFIXO_COPIA = "produto_regra_condicoes_backup_m201_"
+ROTULO_MUDARAM = "mudaram durante a carga (não mexi)"
 
 
 @dataclass(frozen=True)
@@ -111,10 +119,17 @@ class Produto:
     fica: Condicao | None = None
     regra: str = ""
     motivo: str = ""
+    # GRAVAR: as linhas lidas JÁ com a trava, quando não são as que o plano viu (alguém gravou no
+    # meio): o produto não é mexido (travar_e_conferir). None = conferido (ou ainda não travado).
+    agora: list[Condicao] | None = None
 
     @property
     def muda(self) -> bool:
-        return self.fica is not None
+        return self.fica is not None and self.agora is None
+
+    @property
+    def mudou_no_meio(self) -> bool:
+        return self.agora is not None
 
     @property
     def situacao(self) -> str:
@@ -144,7 +159,12 @@ class Plano:
 
     @property
     def ficam(self) -> list[Produto]:
-        return [p for p in self.produtos if not p.muda]
+        return [p for p in self.produtos if p.fica is None]
+
+    @property
+    def mudaram(self) -> list[Produto]:
+        """Os que o plano mudaria, mas que alguém gravou entre a leitura do plano e a trava."""
+        return [p for p in self.produtos if p.mudou_no_meio]
 
 
 def _q(nome: str) -> str:
@@ -194,30 +214,47 @@ async def _tem_tabela(session: AsyncSession, schema: str, tabela: str) -> bool:
     return bool(r.scalar())
 
 
+async def _condicoes_gravadas(
+    session: AsyncSession, bases: list[str] | None = None
+) -> dict[str, list[Condicao]]:
+    """As linhas de `produto_regra_condicoes` por chave, com o nome (A–Z): todas, ou só as das
+    `bases`. Uma consulta."""
+    consulta = (
+        select(
+            ProdutoRegraCondicao.sku_base,
+            ProdutoRegraCondicao.condicao_id,
+            ProdutoCadastro.nome,
+            ProdutoCadastroTipo.chave,
+            ProdutoRegraCondicao.criado_por,
+            ProdutoRegraCondicao.criado_em,
+        )
+        .join(ProdutoCadastro, ProdutoCadastro.id == ProdutoRegraCondicao.condicao_id)
+        .join(ProdutoCadastroTipo, ProdutoCadastroTipo.id == ProdutoCadastro.tipo_id)
+        .order_by(ProdutoRegraCondicao.sku_base, ProdutoCadastro.nome)
+    )
+    if bases is not None:
+        consulta = consulta.where(ProdutoRegraCondicao.sku_base.in_(bases))
+    por_base: dict[str, list[Condicao]] = {}
+    for base, cid, nome, tipo, criado_por, criado_em in (await session.execute(consulta)).all():
+        chave = pcond.chave_da_condicao(nome) if tipo == CHAVE_CONDICAO else None
+        por_base.setdefault(base, []).append(Condicao(cid, nome, chave, criado_por, criado_em))
+    return por_base
+
+
+def _mesmas_linhas(a: list[Condicao], b: list[Condicao]) -> bool:
+    """As mesmas linhas gravadas: a mesma condição, marcada pela mesma pessoa na mesma hora."""
+    return {(c.id, c.criado_por, c.criado_em) for c in a} == {
+        (c.id, c.criado_por, c.criado_em) for c in b
+    }
+
+
 async def planejar(session: AsyncSession) -> Plano:
     """Só LEITURA: o que a carga faria. Número fixo de consultas (as tags, as condições gravadas,
     os produtos e, se existir, o products_audit), não importa quantos produtos."""
     cad = await pcond.carregar_cadastros(session)
     schema = get_settings().database_schema
 
-    por_base: dict[str, list[Condicao]] = {}
-    for base, cid, nome, tipo, criado_por, criado_em in (
-        await session.execute(
-            select(
-                ProdutoRegraCondicao.sku_base,
-                ProdutoRegraCondicao.condicao_id,
-                ProdutoCadastro.nome,
-                ProdutoCadastroTipo.chave,
-                ProdutoRegraCondicao.criado_por,
-                ProdutoRegraCondicao.criado_em,
-            )
-            .join(ProdutoCadastro, ProdutoCadastro.id == ProdutoRegraCondicao.condicao_id)
-            .join(ProdutoCadastroTipo, ProdutoCadastroTipo.id == ProdutoCadastro.tipo_id)
-            .order_by(ProdutoRegraCondicao.sku_base, ProdutoCadastro.nome)
-        )
-    ).all():
-        chave = pcond.chave_da_condicao(nome) if tipo == CHAVE_CONDICAO else None
-        por_base.setdefault(base, []).append(Condicao(cid, nome, chave, criado_por, criado_em))
+    por_base = await _condicoes_gravadas(session)
 
     totais: Counter = Counter()
     totais["produtos (chaves) com condição gravada"] = len(por_base)
@@ -261,8 +298,26 @@ async def planejar(session: AsyncSession) -> Plano:
     return Plano(list(produtos.values()), totais)
 
 
+async def travar_e_conferir(session: AsyncSession, plano: Plano) -> list[Produto]:
+    """(a) Trava cada produto que vai mudar com a MESMA trava do PUT (`travar_condicoes`, até o
+    commit; na ordem da chave) e relê as condições deles JÁ travados (uma consulta). Quem não está
+    como o plano viu (`_mesmas_linhas`) ganha `agora` (o que tem no banco) e sai de `plano.mudam`:
+    não é copiado nem gravado. Devolve esses. NÃO faz commit."""
+    alvo = sorted(plano.mudam, key=lambda p: p.base)
+    for p in alvo:
+        await pcond.travar_condicoes(session, p.base)
+    agora = await _condicoes_gravadas(session, [p.base for p in alvo]) if alvo else {}
+    mudaram: list[Produto] = []
+    for p in alvo:
+        atuais = agora.get(p.base, [])
+        if not _mesmas_linhas(atuais, p.condicoes):
+            p.agora = atuais
+            mudaram.append(p)
+    return mudaram
+
+
 async def guardar_copia(session: AsyncSession, plano: Plano, tabela: str) -> int:
-    """(a) Cria (se preciso) a tabela da cópia e guarda nela TODAS as linhas dos produtos que vão
+    """(b) Cria (se preciso) a tabela da cópia e guarda nela TODAS as linhas dos produtos que vão
     mudar, com `acao` 'sai' ou 'fica'. Devolve quantas linhas guardou. NÃO faz commit."""
     schema = get_settings().database_schema
     alvo = f"{_q(schema)}.{_q(tabela)}"
@@ -300,7 +355,7 @@ async def guardar_copia(session: AsyncSession, plano: Plano, tabela: str) -> int
 
 
 async def aplicar(session: AsyncSession, plano: Plano) -> Counter:
-    """(b) Cada produto pelo caminho do PUT (`gravar_condicoes`, lista = a que fica), sem pessoa.
+    """(c) Cada produto pelo caminho do PUT (`gravar_condicoes`, lista = a que fica), sem pessoa.
     NÃO faz commit. Devolve o que mudou de verdade."""
     feito: Counter = Counter()
     for p in plano.mudam:
@@ -317,6 +372,24 @@ def _linha(p: Produto) -> str:
     sit = SITUACOES.get(p.situacao, "sem nome")
     destino = f"→ {p.fica.nome}" if p.fica is not None else "→ não mexo"
     return f"  {p.base} ({sit}): {p.gravadas()} {destino} — {p.nome()}"
+
+
+def _linha_mudou(p: Produto) -> str:
+    sit = SITUACOES.get(p.situacao, "sem nome")
+    agora = ", ".join(c.nome for c in p.agora or []) or "nenhuma"
+    return (
+        f"  {p.base} ({sit}): o plano viu {p.gravadas()}; na hora de gravar, {agora} — {p.nome()}"
+    )
+
+
+def imprimir_mudaram(plano: Plano, saida: Callable[[str], None] = print) -> None:
+    if plano.mudaram:
+        saida(
+            "\nMudaram durante a carga — NÃO mexi (alguém gravou entre a leitura e a trava; "
+            f"rodar de novo olha outra vez) ({len(plano.mudaram)}):"
+        )
+        for p in plano.mudaram:
+            saida(_linha_mudou(p))
 
 
 def imprimir(plano: Plano, *, gravar: bool, saida: Callable[[str], None] = print) -> None:
@@ -361,8 +434,8 @@ async def rodar(
     saida: Callable[[str], None] = print,
     dia: date | None = None,
 ) -> tuple[Plano, Counter]:
-    """Planeja, mostra e — só com `gravar` — guarda a cópia, grava e faz o commit (um só, no fim).
-    Devolve (o plano, o que foi gravado de verdade)."""
+    """Planeja, mostra e — só com `gravar` — trava e confere, guarda a cópia, grava e faz o commit
+    (um só, no fim). Devolve (o plano, o que foi gravado de verdade)."""
     plano = await planejar(session)
     imprimir(plano, gravar=gravar, saida=saida)
     feito: Counter = Counter()
@@ -375,12 +448,22 @@ async def rodar(
         saida("\nNada a gravar (nenhum produto muda): nenhuma cópia criada.")
         return plano, feito
     tabela = tabela_da_copia(dia)
+    mudaram = await travar_e_conferir(session, plano)
+    if not plano.mudam:
+        await session.rollback()
+        imprimir_mudaram(plano, saida)
+        saida("\nNada gravado: todos mudaram durante a carga; nenhuma cópia criada.")
+        feito[ROTULO_MUDARAM] = len(mudaram)
+        return plano, feito
     feito["linhas na cópia"] = await guardar_copia(session, plano, tabela)
     feito.update(await aplicar(session, plano))
+    if mudaram:
+        feito[ROTULO_MUDARAM] = len(mudaram)
     await session.commit()
     saida(f"\nGravado. Cópia das linhas em {tabela} ({feito['linhas na cópia']} linhas).")
     for nome, n in feito.items():
         saida(f"  {nome}: {n}")
+    imprimir_mudaram(plano, saida)
     return plano, feito
 
 
