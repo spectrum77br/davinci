@@ -616,6 +616,18 @@ def test_options_come_from_the_whole_list_a_to_z(base):
             ["V2", "2000016301250687", "V3"],
         ),
         ({"chamado": {"incluir": []}}, []),
+        # 01/12/2026, os atalhos "Urgentes": só estes pedidos (número do sistema ou da conta),
+        # junto com os outros filtros, o do Chamado inclusive; lista vazia = nenhum.
+        (
+            {"numeros": ["311299", "2000016301250687", "999"]},
+            ["261130KQCTTCRB", "2000016301250687"],
+        ),
+        ({"numeros": ["311299", "V2"], "plataformas": ["shopee"]}, ["V2", "261130KQCTTCRB"]),
+        (
+            {"numeros": ["311299", "2000016301250687"], "chamado": {"excluir": ["311299"]}},
+            ["2000016301250687"],
+        ),
+        ({"numeros": []}, []),
         ({"plataformas": ["shopee"], "situacoes": ["sem"], "q": "b007"}, ["V2"]),
     ],
 )

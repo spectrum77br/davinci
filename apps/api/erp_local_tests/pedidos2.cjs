@@ -917,6 +917,73 @@ test('01/12: with an API that does not have the Status route yet, the column sho
  d.querySelector('[data-pv-refresh]').click();await settle();await settle();
  assert.equal(e.calls('/api/pedidos-venda/logistica').length,1);assert.equal(e.headers().includes('Status'),false);
 });
+test('01/12: the "Urgentes" row shows Logística\'s groups with how many orders each has; a click lists only that group, in any situation (the other filters stay), and says so; the same click, "Voltar à lista" or touching Situação turns it off; Atualizar reads the groups again',async()=>{
+ const e=await setup(),d=e.d;
+ const linha=()=>d.querySelector('[data-pv-urgentes]'),chip=k=>d.querySelector(`[data-pv-urgente="${k}"]`),lidas=()=>e.calls('/api/pedidos-venda/logistica/urgentes');
+ const naTela=()=>[...d.querySelectorAll('tr[data-pv-row]')].map(tr=>tr.dataset.pvRow.split('|').pop());
+ assert.deepEqual(lidas().map(c=>[c.method,c.credentials]),[['GET','same-origin']]);
+ // Entre a barra e a lista: o título e uma etiqueta por grupo, com a contagem; a grave em vermelho; a de zero, apagada.
+ assert.equal(linha().previousElementSibling.id,'pv-bar');assert.equal(linha().querySelector('.pv-urg-titulo').textContent,'Urgentes');
+ assert.deepEqual([...linha().querySelectorAll('.pv-urg')].map(b=>[b.firstChild.textContent,b.querySelector('strong').textContent,b.disabled,b.classList.contains('is-grave'),b.getAttribute('aria-pressed')]),
+  [['Problemas sem chamado','1',false,true,'false'],['Problemas','2',false,false,'false'],['Sem regra','0',true,false,'false'],['Divergência','1',false,false,'false'],['Correios parados','1',false,false,'false'],['Monitorar','1',false,false,'false']]);
+ assert.match(chip('problemas_sem_chamado').title,/ninguém está olhando/);assert.doesNotMatch(linha().textContent,/Bling/);
+ assert.equal(d.querySelector('[data-pv-urg-nota]'),null);
+ // Sem atalho ligado, a lista é a de sempre (Situação = Em aberto) e não manda números.
+ assert.deepEqual(e.last().situacoes,[6]);assert.equal('numeros' in e.last(),false);assert.equal(naTela().length,5);
+ // O clique: só os pedidos do grupo, em QUALQUER situação (sem o filtro Situação), da 1ª página.
+ d.querySelector('[data-pv-page="1"]').click();await settle();assert.equal(e.last().offset,50);
+ chip('problemas').click();await settle();
+ assert.deepEqual(e.last().numeros,['303455','310854']);assert.equal('situacoes' in e.last(),false);assert.equal(e.last().offset,0);
+ assert.deepEqual(naTela(),['2000016301250687','PO-029-1']);
+ assert.ok(chip('problemas').classList.contains('is-on'));assert.equal(chip('problemas').getAttribute('aria-pressed'),'true');
+ assert.equal(e.css(chip('problemas')).backgroundColor,'rgb(37, 99, 235)');
+ assert.equal(d.querySelector('[data-pv-urg-nota]').textContent,'Só «Problemas», em qualquer situação.');
+ assert.equal(lidas().length,1,'ligar o atalho não lê os grupos de novo');
+ // Os outros filtros da barra seguem valendo junto.
+ e.menu('plataforma');e.change(e.option('data-pv-option','plataforma','ml'),true);await settle();
+ assert.deepEqual([e.last().plataformas,e.last().numeros],[['ml'],['303455','310854']]);
+ e.change(e.option('data-pv-option','plataforma','ml'),false);await settle();
+ // Outro atalho troca; o mesmo de novo desliga e a Situação volta a valer.
+ chip('divergencia').click();await settle();
+ assert.deepEqual(e.last().numeros,['311299']);assert.deepEqual(naTela(),['261130KQCTTCRB']);assert.equal(chip('problemas').classList.contains('is-on'),false);
+ chip('divergencia').click();await settle();
+ assert.equal('numeros' in e.last(),false);assert.deepEqual(e.last().situacoes,[6]);assert.equal(d.querySelector('[data-pv-urg-nota]'),null);assert.equal(naTela().length,5);
+ // "Voltar à lista" desliga também.
+ chip('monitorar').click();await settle();assert.deepEqual(e.last().numeros,['311214']);
+ d.querySelector('.pv-urg-voltar').click();await settle();
+ assert.equal('numeros' in e.last(),false);assert.equal(d.querySelector('.pv-urg.is-on'),null);
+ // Mexer no filtro Situação desliga o atalho: a pessoa voltou a filtrar por situação.
+ chip('problemas').click();await settle();
+ e.menu('situacao');e.change(e.option('data-pv-option','situacao','21'),true);await settle();
+ assert.equal('numeros' in e.last(),false);assert.deepEqual([...e.last().situacoes].sort((a,b)=>a-b),[6,21]);assert.equal(d.querySelector('.pv-urg.is-on'),null);
+ // O Atualizar relê os grupos; com um atalho ligado, a lista acompanha os números novos. O Excel leva os mesmos.
+ chip('problemas').click();await settle();
+ e.f.urgentes.grupos[1]={...e.f.urgentes.grupos[1],pedidos:1,numeros:['310854']};
+ d.querySelector('[data-pv-refresh]').click();await settle();await settle();
+ assert.equal(lidas().length,2);assert.equal(chip('problemas').querySelector('strong').textContent,'1');
+ assert.deepEqual(e.last().numeros,['310854']);assert.deepEqual(naTela(),['2000016301250687']);
+ d.querySelector('[data-pv-excel]').click();await settle();
+ const x=e.calls('/api/erp-local/store-sales/excel').at(-1).body;assert.deepEqual(x.numeros,['310854']);assert.equal('situacoes' in x,false);
+ // O grupo ligado zerou: a etiqueta fica clicável (para desligar) e a lista diz que não há nenhum.
+ e.f.urgentes.grupos[1]={...e.f.urgentes.grupos[1],pedidos:0,numeros:[]};
+ d.querySelector('[data-pv-refresh]').click();await settle();await settle();
+ assert.deepEqual(e.last().numeros,[]);assert.equal(chip('problemas').disabled,false);assert.match(d.querySelector('tr.pv-vazio').textContent,/Nenhum pedido com estes filtros/);
+ // A rota fora do ar com um atalho ligado: a lista não finge que está sem filtro; avisa, com "Tentar de novo".
+ const listas=e.lists().length;
+ e.f.urgentesErro=true;
+ d.querySelector('[data-pv-refresh]').click();await settle();await settle();
+ assert.equal(linha(),null);assert.match(d.querySelector('.lst-erro').textContent,/Não foi possível ler os pedidos urgentes agora\. Tentar de novo/);assert.equal(e.lists().length,listas);
+ e.f.urgentesErro=false;e.f.urgentes.grupos[1]={...e.f.urgentes.grupos[1],pedidos:1,numeros:['310854']};
+ d.querySelector('[data-pv-retry]').click();await settle();await settle();
+ assert.equal(d.querySelector('.lst-erro'),null);assert.deepEqual(e.last().numeros,['310854']);assert.ok(chip('problemas').classList.contains('is-on'));
+});
+test('01/12: with an API that does not have the Urgentes route yet there is no row and the list works as before',async()=>{
+ const e=await setup({urgentes:false}),d=e.d;
+ assert.equal(e.calls('/api/pedidos-venda/logistica/urgentes').length,1);
+ assert.equal(d.querySelector('[data-pv-urgentes]'),null);assert.equal(d.querySelector('.lst-erro'),null);assert.equal(e.notice(),'');
+ assert.deepEqual(e.last().situacoes,[6]);assert.equal(d.querySelectorAll('tr[data-pv-row]').length,5);
+ assert.equal(d.getElementById('pv-bar').nextElementSibling.classList.contains('pv-split'),true);
+});
 test('M-176: the ERP opened alone — in modo consulta the same list (its strip stays); outside it the Pedidos próprios tab stays for the local operation',async()=>{
  let e=await setup({address:'http://127.0.0.1:8765/erp#orders'}),d=e.d;
  assert.ok(!d.body.classList.contains('embedded'));assert.equal(d.body.dataset.ordersView,'store');

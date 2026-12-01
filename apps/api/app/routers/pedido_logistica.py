@@ -15,6 +15,24 @@ mostrando nas duas". A Logística segue como está; o Pedidos 2 só LÊ o que el
        Logística mostra, montado pelo MESMO código dela (`routers/logistica._to_out`, a regra da
        aba Status, o chamado, o pacote de volta), sem o nome nem o e-mail do comprador.
 
+  GET  /api/pedidos-venda/logistica/urgentes
+       os atalhos "Urgentes" acima da lista (pedido do dono, 01/12/2026: "tem alguns que estão em
+       problemas e tem que ter algo pra filtrar eles, por serem urgentes") → 200 {"grupos": [{
+       "chave", "nome", "dica", "grave", "pedidos", "numeros"}], "lido_em"}. Os mesmos critérios
+       dos cartões e do "Onde agir hoje" da Logística (`web/pages/logistica.vue`, `noCartao` e
+       `escondido`), com as funções dela (`logistica_match`), para todas as plataformas juntas:
+         problemas_sem_chamado  situação "Problemas" e nenhum chamado aberto (ninguém olhando)
+         problemas              todos na situação "Problemas"
+         sem_regra              combinação de status sem regra na aba Status (decidir lá)
+         divergencia            a plataforma e o rastreio dizem coisas diferentes
+         correios_parado        Correios sem movimento há mais de 3 dias, sem entrega
+         monitorar              a regra da aba Status pede acompanhar
+       Divergência e Correios parados deixam de fora o que a Logística esconde em "A acompanhar"
+       (chegou ao fim da cadeia e ninguém pediu para monitorar). `numeros` = o número do pedido
+       no sistema (ou o da plataforma, quando o caso não tem o do sistema): a tela os manda à
+       lista do ERP (`numeros`). `pedidos` conta pedidos da plataforma, não linhas. A conta passa
+       por todos os casos, então fica guardada por URGENTES_TTL segundos em cada processo.
+
 Quem pode: quem vê o Pedidos 2 (`deps.erp.require_erp_pedidos`). SÓ LEITURA, SÓ BANCO: nenhuma
 chamada de fora. Atualizar status, atualizar localização, editar o caso e as ações da regra
 continuam na Logística. O número é o do pedido no sistema (`bling_orders.numero`, só dígitos).
@@ -22,8 +40,10 @@ continuam na Logística. O número é o do pedido no sistema (`bling_orders.nume
 
 from __future__ import annotations
 
+import asyncio
 import re
-from datetime import date, datetime
+import time
+from datetime import UTC, date, datetime, timedelta
 from typing import Annotated, Any
 from zoneinfo import ZoneInfo
 
@@ -50,6 +70,54 @@ _BRT = ZoneInfo("America/Sao_Paulo")
 # Campo extra do Mercado Livre que a Logística mostra com outro nome (a tela dela faz o mesmo).
 _ROTULOS = {"return_destino": "Destino da devolução"}
 _VALORES = {"return_destino": {"seller_address": "endereço da conta", "warehouse": "galpão do ML"}}
+
+
+# Os atalhos "Urgentes", na ordem em que a tela os mostra (o mais grave primeiro).
+CORREIOS_PARADO_DIAS = 3  # o LEITURA_VELHA_DIAS da tela da Logística
+GRUPOS = (
+    (
+        "problemas_sem_chamado",
+        "Problemas sem chamado",
+        'Situação "Problemas" e nenhum chamado aberto: ninguém está olhando.',
+        True,
+    ),
+    ("problemas", "Problemas", 'Todos os pedidos na situação "Problemas".', False),
+    (
+        "sem_regra",
+        "Sem regra",
+        "Combinação de status que nenhuma regra da aba Status da Logística cobre: decidir lá.",
+        False,
+    ),
+    ("divergencia", "Divergência", "A plataforma e o rastreio dizem coisas diferentes.", False),
+    (
+        "correios_parado",
+        "Correios parados",
+        f"Sem movimento nos Correios há mais de {CORREIOS_PARADO_DIAS} dias e ainda sem entrega.",
+        False,
+    ),
+    ("monitorar", "Monitorar", "A regra da aba Status da Logística pede acompanhar.", False),
+)
+URGENTES_TTL = 60.0
+_urgentes: dict[str, Any] = {"em": 0.0, "dados": None}
+_urgentes_trava = asyncio.Lock()
+# Só as colunas que as regras e os grupos olham: são todos os casos, sem montar cada linha.
+_COLUNAS = (
+    Logistica.pedido_bling,
+    Logistica.pedido_marketplace,
+    Logistica.plataforma,
+    Logistica.envio_flex,
+    Logistica.localizacao,
+    Logistica.localizacao_tracken,
+    Logistica.localizacao_at,
+    Logistica.meli_status,
+    Logistica.status_bling,
+    Logistica.chamado,
+    Logistica.threema_enviado_at,
+    Logistica.mensagem_bling_regra_id,
+    Logistica.divergencia,
+    Logistica.rastreio,
+    Logistica.entregue_em,
+)
 
 
 class StatusIn(BaseModel):
@@ -165,6 +233,120 @@ async def _casos(session: AsyncSession, numeros: list[str]) -> dict[str, Logisti
         .all()
     )
     return {(c.pedido_bling or "").strip(): c for c in linhas}
+
+
+def esquecer_urgentes() -> None:
+    """Joga fora a conta guardada (os testes, e quem precisar reler já)."""
+    _urgentes.update(em=0.0, dados=None)
+
+
+def _fuso(valor: datetime) -> datetime:
+    return valor if valor.tzinfo else valor.replace(tzinfo=UTC)
+
+
+def marcas(c: Any, candidatas: list[LogisticaStatus]) -> tuple[bool, bool, bool]:
+    """(casou, monitorar, resolvido) de um caso, como `routers/logistica._to_out` calcula
+    `acao_match`, `acao_monitorar` e `acao_resolvido`."""
+    casou = logistica_match.regra_ativa(candidatas, c.status_bling) is not None
+    monitorar = logistica_match.deve_monitorar(candidatas, c.status_bling)
+    resolvido = logistica_match.estado_resolvido(
+        candidatas,
+        c.status_bling,
+        threema_enviado=c.threema_enviado_at is not None,
+        chamado_aberto=bool((c.chamado or "").strip()),
+        mensagem_bling_regra_id=c.mensagem_bling_regra_id,
+    ) and not logistica_match.devolucao_travada(
+        candidatas,
+        plataforma=c.plataforma,
+        meli_status=c.meli_status or {},
+        status_bling=c.status_bling,
+    )
+    return casou, monitorar, resolvido
+
+
+async def _urgentes_agora(session: AsyncSession) -> dict[str, Any]:
+    linhas = (await session.execute(select(*_COLUNAS))).all()
+    regras = list((await session.execute(select(LogisticaStatus))).scalars().all())
+    # As regras por chave de status: cada caso só olha as da sua (o resultado é o mesmo de
+    # passar todas a `find_matching_rules`, que descarta as de outra chave).
+    por_chave: dict[str, list[LogisticaStatus]] = {}
+    for regra in regras:
+        chave = (regra.status_plataforma or "").strip().lower()
+        por_chave.setdefault(chave, []).append(regra)
+    problemas = [c for c in linhas if (c.status_bling or "").strip().lower() == "problemas"]
+    abas = await tela._chamados_aba_map(
+        session, {(c.pedido_bling or "").strip() for c in problemas} - {""}
+    )
+    limite = datetime.now(UTC) - timedelta(days=CORREIOS_PARADO_DIAS)
+    grupos: dict[str, dict[str, set[str]]] = {
+        chave: {"numeros": set(), "pedidos": set()} for chave, *_ in GRUPOS
+    }
+
+    def entra(chave: str, c: Any, numero: str) -> None:
+        grupos[chave]["numeros"].add(numero)
+        grupos[chave]["pedidos"].add((c.pedido_marketplace or "").strip() or numero)
+
+    for c in linhas:
+        numero = (c.pedido_bling or "").strip() or (c.pedido_marketplace or "").strip()
+        if not numero:
+            continue
+        assinatura = logistica_rules.assinatura_para(c.plataforma, c.meli_status or {})
+        candidatas = logistica_match.find_matching_rules(
+            por_chave.get(assinatura.strip().lower(), []),
+            assinatura=assinatura,
+            plataforma=logistica_match.plataforma_regra_da_linha(c),
+            localizacao=logistica_match.localizacao_da_linha(c),
+        )
+        casou, monitorar, resolvido = marcas(c, candidatas)
+        em_problemas = (c.status_bling or "").strip().lower() == "problemas"
+        sem_chamado = False
+        if em_problemas:
+            aba = abas.get((c.pedido_bling or "").strip())
+            aberto = (not aba.resolvido) if aba else bool((c.chamado or "").strip())
+            sem_chamado = not aberto
+            entra("problemas", c, numero)
+            if sem_chamado:
+                entra("problemas_sem_chamado", c, numero)
+        if assinatura.strip() and not casou and not resolvido:
+            entra("sem_regra", c, numero)
+        if monitorar:
+            entra("monitorar", c, numero)
+        # O que a Logística esconde em "A acompanhar": chegou ao fim e ninguém pediu monitorar.
+        if resolvido and not monitorar and not sem_chamado:
+            continue
+        if (c.divergencia or "").strip():
+            entra("divergencia", c, numero)
+        if (
+            eh_correios(c.rastreio)
+            and c.entregue_em is None
+            and c.localizacao_at is not None
+            and _fuso(c.localizacao_at) < limite
+        ):
+            entra("correios_parado", c, numero)
+    return {
+        "grupos": [
+            {
+                "chave": chave,
+                "nome": nome,
+                "dica": dica,
+                "grave": grave,
+                "pedidos": len(grupos[chave]["pedidos"]),
+                "numeros": sorted(grupos[chave]["numeros"]),
+            }
+            for chave, nome, dica, grave in GRUPOS
+        ],
+        "lido_em": datetime.now(UTC).replace(microsecond=0).isoformat(),
+    }
+
+
+@router.get("/logistica/urgentes")
+async def urgentes(session: Sessao, _user: Quem) -> dict[str, Any]:
+    if _urgentes["dados"] is not None and time.monotonic() - _urgentes["em"] < URGENTES_TTL:
+        return _urgentes["dados"]
+    async with _urgentes_trava:
+        if _urgentes["dados"] is None or time.monotonic() - _urgentes["em"] >= URGENTES_TTL:
+            _urgentes.update(dados=await _urgentes_agora(session), em=time.monotonic())
+        return _urgentes["dados"]
 
 
 @router.post("/logistica")

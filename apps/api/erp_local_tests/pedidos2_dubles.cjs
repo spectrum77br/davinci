@@ -63,6 +63,15 @@ const CASOS={'310854':{plataforma:'Mercado Livre',conta:'marquezini',status:'Pag
  '311299':{plataforma:'Shopee',conta:'vortan',status:'Devolução solicitada',status_linhas:[],status_lido_em:'01/12/2026 09:41',rastreio:'BR2611309999X',localizacao:'Entregue',
   correios:false,localizacao_em:null,rastreio_lido_em:null,servico_envio:null,postagem:null,previsao_transportadora:null,entregar_ate:null,entregue_em:'30/11/2026 15:02',problema:'Destinatário ausente',
   volta:{rastreio:'BR2611RETURN1',localizacao:'A caminho do vendedor',em:'01/12/2026 08:00',grave:true},situacao:'Entregue',divergencia:null,regra:{casou:false,resumo:[],monitorar:false,resolvido:false},chamado:null}};
+// 01/12/2026: os atalhos "Urgentes" (GET /api/pedidos-venda/logistica/urgentes): os grupos da Logística
+// com os números dos pedidos de cada um.
+const URGENTES={lido_em:'2026-12-01T12:40:00+00:00',grupos:[
+ {chave:'problemas_sem_chamado',nome:'Problemas sem chamado',dica:'Situação "Problemas" e nenhum chamado aberto: ninguém está olhando.',grave:true,pedidos:1,numeros:['310854']},
+ {chave:'problemas',nome:'Problemas',dica:'Todos os pedidos na situação "Problemas".',grave:false,pedidos:2,numeros:['303455','310854']},
+ {chave:'sem_regra',nome:'Sem regra',dica:'Combinação de status que nenhuma regra da aba Status da Logística cobre: decidir lá.',grave:false,pedidos:0,numeros:[]},
+ {chave:'divergencia',nome:'Divergência',dica:'A plataforma e o rastreio dizem coisas diferentes.',grave:false,pedidos:1,numeros:['311299']},
+ {chave:'correios_parado',nome:'Correios parados',dica:'Sem movimento nos Correios há mais de 3 dias e ainda sem entrega.',grave:false,pedidos:1,numeros:['310854']},
+ {chave:'monitorar',nome:'Monitorar',dica:'A regra da aba Status da Logística pede acompanhar.',grave:false,pedidos:1,numeros:['311214']}]};
 const TROCAS={'311214':[
  {id:3,quando:'2026-11-29T09:13:41-03:00',data:'29/11/2026',hora:'09:13',de:{id:9,nome:'Atendido'},para:{id:6,nome:'Em aberto'},usuario:'Robô da Margem',observacao:null,fora_da_tabela:false},
  {id:2,quando:'2026-11-29T09:13:40-03:00',data:'29/11/2026',hora:'09:13',de:{id:83955,nome:'Aguardando Cancelamento'},para:{id:9,nome:'Atendido'},usuario:'Robô da Margem',observacao:null,fora_da_tabela:false},
@@ -96,6 +105,8 @@ function fake(opts={}){
   mudarResp:null,sit:{},feitas:{},ocorrencias:{}};
  // 01/12/2026: a coluna Status (`logistica`; `logisticaErro` = a rota não existe, a API antiga) e o
  // painel dela (`casos`, `casoResp`).
+ // Os atalhos "Urgentes": `urgentes` null = a rota não existe (a API antiga); `urgentesErro` = fora do ar.
+ f.urgentes=opts.urgentes===false?null:plain(URGENTES);f.urgentesErro=false;
  f.logistica=plain(LOGISTICA);f.casos=plain(CASOS);f.logisticaErro=opts.logisticaErro===true;f.casoResp=null;
  f.state={products:plain(PRODUTOS),deposits:[{id:'geral',name:'Geral'}],orders:[],purchases:[],movements:[],events:[],accounts:[],situations:{names:NOMES,orders:{}},consulta};
  // Segura a resposta de um caminho até f.release(caminho) (para ver o "Carregando…").
@@ -110,10 +121,13 @@ function fake(opts={}){
   if(/^\/api\/(produto-cadastros|produto-midias)\//.test(u.pathname))return reply(503,{});
   if(u.pathname==='/api/produto-regras/lista')return f.regrasErro?reply(503,{}):reply(200,{produtos:plain(Object.fromEntries(body.produtos.filter(p=>REGRAS[p.sku]).map(p=>[p.sku,REGRAS[p.sku]]))),ignorados:[]});
   if(u.pathname==='/api/chamados/por-pedidos')return f.chamadosErro?reply(503,{}):reply(200,{pedidos:plain(CHAMADOS)});
+  if(u.pathname==='/api/pedidos-venda/logistica/urgentes')return f.urgentesErro?reply(503,{}):f.urgentes?reply(200,f.urgentes):reply(404,{});
   if(u.pathname==='/api/pedidos-venda/logistica')return f.logisticaErro?reply(404,{}):reply(200,{pedidos:Object.fromEntries(body.numeros.filter(n=>f.logistica[n]).map(n=>[n,f.logistica[n]]))});
   if(u.pathname==='/api/erp-local/store-sales/lista'){
-   const items=body.q==='nada'?[]:f.vendas;
-   return reply(200,{items,total:body.q==='nada'?0:f.total,offset:body.offset,limit:body.limit,...(f.fora===undefined?{}:{fora_do_filtro:f.fora}),situations:{6:'Em aberto',15:'Em andamento',21:'Em digitação'},opcoes:OPCOES});
+   // `numeros` (os atalhos "Urgentes"): só os pedidos com um desses números, do sistema ou da conta.
+   const so=Array.isArray(body.numeros)?new Set(body.numeros):null;
+   const items=body.q==='nada'?[]:so?f.vendas.filter(v=>so.has(String(v.bling_number))||so.has(String(v.number))):f.vendas;
+   return reply(200,{items,total:body.q==='nada'?0:so?items.length:f.total,offset:body.offset,limit:body.limit,...(f.fora===undefined?{}:{fora_do_filtro:f.fora}),situations:{6:'Em aberto',15:'Em andamento',21:'Em digitação'},opcoes:OPCOES});
   }
   if(u.pathname==='/api/erp-local/store-sales/excel')return f.excelResp?reply(...f.excelResp):reply(200,{}, {'Content-Type':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
   if(u.pathname==='/api/erp-local/store-sales/labels')return f.labelResp?reply(...f.labelResp):reply(200,{},{'X-Labels-Missing':'0'});
@@ -173,4 +187,4 @@ function fake(opts={}){
  return f;
 }
 
-module.exports={VORTAN,FORPAPER,MARQUEZINI,VENDAS,NOITE,COPIA_LIDA,OPCOES,NOMES,PRODUTOS,REGRAS,CHAMADOS,LOGISTICA,CASOS,TROCAS,RESUMO,ALTERACAO,INCLUIDO,REMOVIDO,fake,plain};
+module.exports={VORTAN,FORPAPER,MARQUEZINI,VENDAS,NOITE,COPIA_LIDA,OPCOES,NOMES,PRODUTOS,REGRAS,CHAMADOS,LOGISTICA,CASOS,URGENTES,TROCAS,RESUMO,ALTERACAO,INCLUIDO,REMOVIDO,fake,plain};

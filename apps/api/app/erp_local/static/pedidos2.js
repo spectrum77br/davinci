@@ -248,6 +248,48 @@ function pvStatusEnsure(){
 const pvStatusOf=s=>{const c=s?.bling_number?pvStatus.pedidos[String(s.bling_number)]:null;return c&&typeof c==='object'?c:null;};
 // O texto da célula: o da Logística; sem caso, o que o ERP leu na conta (nas cópias ele vem vazio).
 const pvStatusTexto=s=>String(pvStatusOf(s)?.status||s?.status_nome||'');
+// ─── Urgentes (DaVinci, GET /api/pedidos-venda/logistica/urgentes) ───────────────────────────────
+// 01/12/2026 (pedido do dono: "tem alguns que estão em problemas e tem que ter algo pra filtrar eles, por
+// serem urgentes"): uma fileira de atalhos acima da lista, com os grupos que a Logística destaca nos
+// cartões e no "Onde agir hoje" (Problemas sem chamado, Problemas, Sem regra, Divergência, Correios
+// parados, Monitorar) e quantos pedidos há em cada um. O clique mostra só os pedidos do grupo, EM
+// QUALQUER SITUAÇÃO (a lista abre em "Em aberto" e um pedido em Problemas nunca aparecia sem alguém
+// marcar o filtro); os outros filtros da barra seguem valendo. Novo clique, "Voltar à lista" ou mexer no
+// filtro Situação desliga. Os números vêm do DaVinci (uma leitura por leitura do state) e vão à lista do
+// ERP em `numeros`. Sem a rota (API antiga) ou com ela fora do ar, a fileira não aparece.
+// `lendo`: uma leitura em curso. A fileira segue com os grupos da leitura anterior (não pisca a cada
+// minuto); a lista com um atalho ligado espera a nova (não pede com os números velhos e de novo com os novos).
+let pvUrg={from:null,state:'',grupos:[],seq:0,lendo:false},pvUrgente='';
+function pvUrgEnsure({force=false}={}){
+ if(!force&&pvUrg.from===stateAt)return;
+ pvUrg.from=stateAt;const seq=++pvUrg.seq;pvUrg.lendo=true;if(pvUrg.state!=='ok')pvUrg.state='loading';
+ fetch('/api/pedidos-venda/logistica/urgentes',{credentials:'same-origin',headers:{Accept:'application/json'}})
+  .then(r=>r.ok?r.json():Promise.reject(new Error(String(r.status))))
+  .then(d=>{
+   if(seq!==pvUrg.seq)return;
+   if(!d||!Array.isArray(d.grupos))throw new Error('formato');
+   const grupos=d.grupos.filter(g=>g&&typeof g.chave==='string'&&g.chave&&Array.isArray(g.numeros))
+    .map(g=>({chave:g.chave,nome:String(g.nome||g.chave),dica:String(g.dica||''),grave:g.grave===true,pedidos:Number(g.pedidos)||0,numeros:g.numeros.map(String)}));
+   pvUrg={...pvUrg,state:'ok',grupos,lendo:false};
+  })
+  .catch(()=>{if(seq===pvUrg.seq)pvUrg={...pvUrg,state:'erro',grupos:[],lendo:false};})
+  .finally(()=>{if(seq===pvUrg.seq)pvDepsArrived();});
+}
+const pvUrgenteGrupo=()=>pvUrgente?pvUrg.grupos.find(g=>g.chave===pvUrgente)||null:null;
+function pvUrgentesHtml(){
+ if(!pvUrg.grupos.length)return '';
+ const chips=pvUrg.grupos.map(g=>{
+  const on=pvUrgente===g.chave;
+  return `<button type="button" class="pv-urg${on?' is-on':''}${g.grave&&g.pedidos?' is-grave':''}" data-pv-urgente="${esc(g.chave)}" aria-pressed="${on}" title="${esc(g.dica)}"${g.pedidos||on?'':' disabled'}>${esc(g.nome)}<strong>${qty(g.pedidos)}</strong></button>`;
+ }).join('');
+ const on=pvUrgenteGrupo();
+ const nota=on?`<span class="pv-urg-nota" data-pv-urg-nota>Só «${esc(on.nome)}», em qualquer situação.</span><button type="button" class="pv-urg-voltar" data-pv-urgente="">Voltar à lista</button>`:'';
+ return `<div class="pv-urgentes" data-pv-urgentes role="group" aria-label="Pedidos urgentes"><span class="pv-urg-titulo">Urgentes</span>${chips}${nota}</div>`;
+}
+function pvUrgenteSet(chave){
+ pvUrgente=chave&&chave!==pvUrgente&&pvUrg.grupos.some(g=>g.chave===chave)?chave:'';
+ pvChanged();
+}
 const pvNeedsRulesForList=()=>pvLayoutOn('centro_custo')||pvLayoutOn('produtos_condicoes');
 const pvNeedsChamadosForList=()=>pvLayoutOn('chamado');
 // Quando o que a tela precisa do DaVinci chega: a lista que esperava sai, e a tela mostra.
@@ -260,7 +302,9 @@ function pvBody(){
  if(pvBarOn('plataforma'))b.plataformas=[...pvPlataformas];
  if(pvBarOn('conta'))b.contas=[...pvContas].map(k=>{const i=k.indexOf('|');return {channel:k.slice(0,i),store_id:k.slice(i+1)};});
  if(pvBarOn('equipe'))b.equipes=[...pvEquipes];
- if(pvBarOn('situacao'))b.situacoes=[...pvBarChecked('situacao')].map(v=>v==='sem'?'sem':Number(v));
+ const urgente=pvUrgenteGrupo();
+ if(urgente)b.numeros=urgente.numeros;
+ else if(pvBarOn('situacao'))b.situacoes=[...pvBarChecked('situacao')].map(v=>v==='sem'?'sem':Number(v));
  if(pvDataDe)b.data_de=pvDataDe;
  if(pvDataAte)b.data_ate=pvDataAte;
  if(pvLayoutOn('produtos_categoria'))b.categorias=pvLayoutChecked('produtos_categoria');
@@ -297,6 +341,12 @@ async function loadStoreSales(){
   if(pvChamados.state==='erro'){pvLoad={...pvLoad,waiting:false,error:'Não foi possível ler os chamados agora.',key:'chamados'};return;}
   if(pvChamados.state!=='ok'){pvLoad.waiting=true;return;}
  }
+ if(pvUrgente){
+  if(pvUrg.from!==stateAt)pvUrgEnsure();
+  if(pvUrg.state==='erro'){pvLoad={...pvLoad,waiting:false,error:'Não foi possível ler os pedidos urgentes agora.',key:'urgentes'};return;}
+  if(pvUrg.lendo||pvUrg.state!=='ok'){pvLoad.waiting=true;return;}
+  if(!pvUrgenteGrupo())pvUrgente='';
+ }
  pvLoad.waiting=false;
  const body={...pvBody(),offset:storeSalesOffset,limit:PV_PAGE},key=pvKeyOf({...body,limit:undefined});
  if(key===pvLoad.key&&(pvLoad.loading||pvLoad.error||storeSales))return;
@@ -318,6 +368,7 @@ async function loadStoreSales(){
 function pvRetry(){
  if(pvLoad.key==='regras')pvRulesEnsure({force:true});
  if(pvLoad.key==='chamados')pvChamadosEnsure({force:true});
+ if(pvLoad.key==='urgentes')pvUrgEnsure({force:true});
  pvLoad={...pvLoad,key:null,error:''};loadStoreSales();pvRender();
 }
 // Filtro, busca ou página mudou: a 1ª página (menos na página), sem perder os marcados.
@@ -519,13 +570,14 @@ function storeSalesPage(){
  if(need('centro_custo')||need('produtos_condicoes'))pvRulesEnsure();
  if(need('chamado'))pvChamadosEnsure();
  if(pvShown('status'))pvStatusEnsure();
+ pvUrgEnsure();
  const erro=pvLoad.error?`<p class="lst-erro" role="alert">${esc(pvLoad.error)} <button type="button" class="lst-link" data-pv-retry>Tentar de novo</button></p>`:'';
- return `<section class="native-list pv-list${(pvLoad.loading||pvLoad.waiting)&&storeSales?' is-loading':''}">${pvOwnTab()?salesTabs():''}${pvBar()}${erro}${pvForaDoFiltro()}<div class="pv-split"><div class="pv-split-list">${pvTable()}${pvPager()}</div>${PV_LADO}</div></section>`;
+ return `<section class="native-list pv-list${(pvLoad.loading||pvLoad.waiting)&&storeSales?' is-loading':''}">${pvOwnTab()?salesTabs():''}${pvBar()}${pvUrgentesHtml()}${erro}${pvForaDoFiltro()}<div class="pv-split"><div class="pv-split-list">${pvTable()}${pvPager()}</div>${PV_LADO}</div></section>`;
 }
 
 // ─── Desenho, foco e rolagem ─────────────────────────────────────────────────────────────────────
 // Redesenha mantendo o foco (e o cursor) onde a pessoa estava, a rolagem da página e a da moldura.
-const PV_FOCUS_ATTRS=['data-pv-focus','data-pv-option','data-pv-column','data-pv-layout-filter','data-pv-all','data-pv-none','data-pv-lall','data-pv-lnone','data-pv-lvalue','data-pv-skuopt','data-pv-menu','data-pv-page','data-pv-pick','data-pv-pick-all','data-pv-layout-all','data-pv-layout-none','data-pv-excel','data-pv-refresh','data-pv-data-clear'];
+const PV_FOCUS_ATTRS=['data-pv-focus','data-pv-option','data-pv-column','data-pv-layout-filter','data-pv-all','data-pv-none','data-pv-lall','data-pv-lnone','data-pv-lvalue','data-pv-skuopt','data-pv-menu','data-pv-page','data-pv-pick','data-pv-pick-all','data-pv-layout-all','data-pv-layout-none','data-pv-excel','data-pv-refresh','data-pv-data-clear','data-pv-urgente'];
 const pvSel=v=>String(v).replace(/["\\]/g,'\\$&');
 function pvFocusOf(el){
  if(!el||el===document.body||!el.getAttribute||!el.closest?.('#content'))return '';
@@ -649,13 +701,14 @@ document.addEventListener('click',e=>{
  if(e.target.closest('[data-pv-refresh]')){document.getElementById('refresh')?.click();return;}
  if(e.target.closest('[data-pv-picks-clear]')){pvPicks.clear();pvRender();return;}
  if(e.target.closest('[data-pv-retry]')){pvRetry();return;}
+ const urgente=e.target.closest('[data-pv-urgente]');if(urgente){if(!urgente.disabled)pvUrgenteSet(urgente.dataset.pvUrgente);return;}
  const label=e.target.closest('[data-pv-label]');if(label){pvEtiqueta(label.dataset.pvLabel);return;}
  const track=e.target.closest('[data-pv-rastreio]');if(track){pvRastreio(track.dataset.pvRastreio);return;}
 });
 document.addEventListener('change',e=>{
  if(!pvOnList())return;
  const option=e.target.closest('[data-pv-option]');
- if(option){const key=option.dataset.pvOption,checked=new Set(pvBarChecked(key));if(option.checked)checked.add(option.value);else checked.delete(option.value);pvBarSet(key,checked);pvChanged();return;}
+ if(option){const key=option.dataset.pvOption,checked=new Set(pvBarChecked(key));if(option.checked)checked.add(option.value);else checked.delete(option.value);pvBarSet(key,checked);if(key==='situacao')pvUrgente='';pvChanged();return;}
  const column=e.target.closest('[data-pv-column]');
  if(column){pvColumnSet([column.dataset.pvColumn],column.checked);pvRender();return;}
  const value=e.target.closest('[data-pv-lvalue]');
