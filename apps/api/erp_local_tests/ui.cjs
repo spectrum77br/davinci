@@ -4430,7 +4430,25 @@ test('Título limpo: the rule — only what the Cor and the Condição already k
  assert.equal(limpo('Mala X - Azul Escuro','Azul',[]).texto,'Mala X - Azul Escuro');
  assert.equal(limpo('Mala X - Azul','Azul Escuro',[]).texto,'Mala X - Azul');
  assert.equal(limpo('Mala X - Prata','Preto',[]).texto,'Mala X - Prata');
- assert.equal(limpo('Mala Listrada M1 tamanho 12 - Tiffany (DT - DTLG056 - DT32)','Azul Tiffany',[]).texto,'Mala Listrada M1 tamanho 12 - Tiffany (DT - DTLG056 - DT32)','"Tiffany" não é o texto de "Azul Tiffany"');
+ // Apelidos da cor (01/12/2026, pedido do dono): "Tiffany" com a Cor "Azul Tiffany" e "Bordo"/"Bordô" com
+ // a Cor "Burgundy" saem (títulos reais de b019, b054, b038 e z0378); só nesse sentido e só esses pares.
+ assert.deepEqual(lido('Mala Listrada M1 tamanho 12 - Tiffany (DT - DTLG056 - DT32)','Azul Tiffany',[]),['Mala Listrada M1 tamanho 12 (DT - DTLG056 - DT32)',true,false],'"Tiffany" é apelido de "Azul Tiffany"');
+ assert.equal(limpo('Kit Malas Listrada M1 tamanho 8.12.20.24 Polegadas - Tiffany + Acessórios','Azul Tiffany',[]).texto,'Kit Malas Listrada M1 tamanho 8.12.20.24 Polegadas + Acessórios');
+ assert.equal(limpo('Mala Sorriso M6 tamanho 20 - Bordo (DT - DTLG115 - DT33)','Burgundy',[]).texto,'Mala Sorriso M6 tamanho 20 (DT - DTLG115 - DT33)');
+ assert.equal(limpo('Mala Sorriso M6 tamanho 20 - Bordo (DT - DTLG115 - DT33) AVULSO SALVADO','Burgundy',['Salvado']).texto,'Mala Sorriso M6 tamanho 20 (DT - DTLG115 - DT33)','z0378');
+ assert.equal(limpo('Kit 6 Malas Sorriso M6 - Bordô','Burgundy',[]).texto,'Kit 6 Malas Sorriso M6','com acento');
+ assert.equal(limpo('Mala Chanfrada M3 tamanho 18 - BORDO','burgundy',[]).texto,'Mala Chanfrada M3 tamanho 18','maiúsculas');
+ assert.equal(limpo('Mala Chanfrada M3 Bordo + Frasqueira','Burgundy',[]).texto,'Mala Chanfrada M3 + Frasqueira','apelido como última palavra');
+ assert.equal(limpo('Mala Listrada M1 Tiffany','Azul Tiffany',[]).texto,'Mala Listrada M1','apelido como última palavra');
+ assert.equal(limpo('Mala Sorriso M6 tamanho 20 - Burgundy','Burgundy',[]).texto,'Mala Sorriso M6 tamanho 20','o nome do campo continua valendo');
+ // O que continua no título: outra cor, o apelido com outra Cor no campo, campo vazio, o sentido contrário.
+ assert.equal(limpo('Kit Malas Mista M5 tamanho 8.18 Polegadas - Verde Tiffany','Azul Tiffany',[]).texto,'Kit Malas Mista M5 tamanho 8.18 Polegadas - Verde Tiffany','"Verde Tiffany" não é "Azul Tiffany"');
+ assert.equal(limpo('Mala X - Tiffany','Verde Tiffany',[]).texto,'Mala X - Tiffany','o apelido é só da Azul Tiffany');
+ assert.equal(limpo('Mala X - Bordo','Vinho',[]).texto,'Mala X - Bordo');
+ assert.equal(limpo('Mala X - Bordo','',[]).texto,'Mala X - Bordo');
+ assert.equal(limpo('Mala X - Azul Tiffany','Tiffany',[]).texto,'Mala X - Azul Tiffany','o sentido contrário não vale');
+ assert.equal(limpo('Mala X - Burgundy','Bordo',[]).texto,'Mala X - Burgundy','o sentido contrário não vale');
+ assert.equal(limpo('Mala X - Bordo Tiffany','Burgundy',[]).texto,'Mala X - Bordo Tiffany','depois do traço é o texto inteiro');
  // AVULSO / SALVADO só saem com a condição marcada; a de uma condição não marcada fica onde estava.
  assert.deepEqual(lido('Uranyx C2 4+256 Roxo AVULSO','Roxo',[]),['Uranyx C2 4+256 AVULSO',true,false]);
  assert.deepEqual(lido('Uranyx C2 4+256 Roxo AVULSO','Roxo',['Novo','Salvado']),['Uranyx C2 4+256 AVULSO',true,false],'Salvado não tira AVULSO');

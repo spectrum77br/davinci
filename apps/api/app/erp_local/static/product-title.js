@@ -36,9 +36,17 @@
 //     Roda Removivel)" → "(Premium - Extensiva / Roda Removivel)"; não sobrou nada, o parêntese sai.
 // Sem o 4º argumento (ou sem modelo e cor nele) o resultado é o de sempre, e quem não o passa não muda.
 // A resposta ganha `tirouChina`.
+// Apelidos da cor (01/12/2026, pedido do dono): o título do Bling às vezes escreve a cor com outro nome
+// que o campo Cor — "Tiffany" com a Cor "Azul Tiffany" (Listrada M1) e "Bordo"/"Bordô" com a Cor
+// "Burgundy" (Sorriso M6, Chanfrada M3). Com o campo nessa cor, o apelido também sai do título, pela mesma
+// regra b (depois do traço é o texto inteiro; sem traço, a(s) última(s) palavra(s)). Só nesse sentido e
+// só esses pares: o campo já guarda a cor, nada se esconde; "Verde Tiffany" continua não sendo "Azul
+// Tiffany", e a Cor "Tiffany" (se um dia existir) não tira "Azul Tiffany" do título.
 const tituloNorm=v=>String(v??'').normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase().replace(/\s+/g,' ').trim();
 // As palavras que cada condição tira do título (a chave é o nome da condição, sem acento e minúsculo).
 const TITULO_CONDICOES={avulso:['AVULSO'],salvado:['SALVADO','AVARIADO']};
+// Chave = a Cor do campo; valores = os outros nomes que o título usa; os dois sem acento e minúsculos.
+const TITULO_COR_APELIDOS={'azul tiffany':['tiffany'],burgundy:['bordo']};
 const TITULO_COND_FIM=/\s+(AVULSO|SALVADO|AVARIADO)$/i,TITULO_PAREN_FIM=/\s*\([^()]*\)$/;
 // Para comparar uma parte do parêntese com o campo: tituloNorm sem espaços e sem hífens.
 const tituloChave=v=>tituloNorm(v).replace(/[\s-]+/g,'');
@@ -92,12 +100,17 @@ function tituloLimpo(nome,corNome,condicoesNomes,china){
  if(cor){
   const mais=t.indexOf(' + '),principal=mais<0?t:t.slice(0,mais),resto=mais<0?'':t.slice(mais),traco=principal.lastIndexOf(' - ');
   let sem=null;
+  // A cor do campo e os apelidos dela (TITULO_COR_APELIDOS), cada um com o próprio número de palavras.
+  const cores=[cor,...(TITULO_COR_APELIDOS[cor]??[])];
   // Com " - " na parte principal a cor é o texto INTEIRO depois do último traço, ou não há cor a tirar
   // (título de duas cores, tamanho, "2 Mala 28"); a última palavra só vale para o título sem traço.
-  if(traco>=0){if(tituloMesmaCor(principal.slice(traco+3),cor))sem=principal.slice(0,traco);}
+  if(traco>=0){if(cores.some(c=>tituloMesmaCor(principal.slice(traco+3),c)))sem=principal.slice(0,traco);}
   else{
-   const palavras=principal.split(' '),n=cor.split(' ').length;
-   if(palavras.length>n&&tituloMesmaCor(palavras.slice(-n).join(' '),cor))sem=palavras.slice(0,-n).join(' ').replace(/[\s-]+$/,'');
+   const palavras=principal.split(' ');
+   for(const c of cores){
+    const n=c.split(' ').length;
+    if(palavras.length>n&&tituloMesmaCor(palavras.slice(-n).join(' '),c)){sem=palavras.slice(0,-n).join(' ').replace(/[\s-]+$/,'');break;}
+   }
   }
   if(sem!==null&&sem.trim()){t=sem.trimEnd()+resto;tirouCor=true;}
  }
