@@ -160,6 +160,38 @@ def test_a_shipment_that_left_is_read_once_more_for_the_promised_day(base):
     assert kept["estimated_delivery"] == "" and asked == [[f"S{number}"]]
 
 
+def test_sales_on_their_way_are_read_before_the_ones_that_left(base, monkeypatch):
+    """One store has more shipments to read than fit in a round: today's open sales go first,
+    the newest ahead; the ones that already left (read again only for the promised day) after."""
+    monkeypatch.setattr(ml_shipping, "PER_STORE", 3)
+    for n, created in enumerate(("2026-11-20", "2026-11-24", "2026-11-28", "2026-11-29")):
+        number = f"VELHO{n}"
+        sale(
+            base,
+            "ml",
+            MARQUEZINI,
+            number,
+            "paid",
+            [("b007.20", 1)],
+            created=f"{created}T10:00:00+00:00",
+        )
+        tracking(base, "ml", MARQUEZINI, number, status="shipped", tracking_number="X", cost="0")
+    for n, created in enumerate(("2026-11-30", "2026-12-01")):
+        sale(
+            base,
+            "ml",
+            MARQUEZINI,
+            f"NOVO{n}",
+            "paid",
+            [("b007.20", 1)],
+            created=f"{created}T10:00:00+00:00",
+        )
+    with base.connection() as db:
+        plan = ml_shipping.due(db)[MARQUEZINI]
+    assert list(plan.values())[:2] == ["NOVO1", "NOVO0"], "on their way, the newest first"
+    assert len(plan) == 3 and list(plan.values())[2] not in {"NOVO0", "NOVO1"}
+
+
 # ---------------------------------------------------------------- the list and the Excel
 
 

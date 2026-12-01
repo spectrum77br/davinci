@@ -52,8 +52,17 @@ def due(db, now=None):
             settled = gone and "cost" in data and "estimated_delivery" in data
             if not shipment or settled or (not gone and read_at > stale):
                 continue
-            wanted.setdefault(store, {})[str(shipment)] = number
-    return {store: dict(list(refs.items())[:PER_STORE]) for store, refs in wanted.items()}
+            # The sales still on their way first, the newest ahead: the ones that already left
+            # (read once more for what older readings did not keep) wait for a free place.
+            wanted.setdefault(store, []).append(
+                (gone, live[0].get("created_at") or "", str(shipment), number)
+            )
+    plan = {}
+    for store, refs in wanted.items():
+        refs.sort(key=lambda r: r[1], reverse=True)
+        refs.sort(key=lambda r: r[0])
+        plan[store] = {shipment: number for _, _, shipment, number in refs[:PER_STORE]}
+    return plan
 
 
 def sync(erp, reader, now=None):
