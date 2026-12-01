@@ -295,7 +295,8 @@ async def test_migration_0539_sobe_igual_ao_modelo_restrict_e_desce(db: AsyncSes
 
     cfg = Config(str(_RAIZ / "alembic.ini"))
     cfg.set_main_option("script_location", str(_RAIZ / "alembic"))
-    assert ScriptDirectory.from_config(cfg).get_heads() == [mod.revision]
+    # Uma ponta só (a 0540, revisão da M-208, vem depois desta).
+    assert len(ScriptDirectory.from_config(cfg).get_heads()) == 1
 
     modelo = Base.metadata.schema
     rascunho = f"{modelo}_m0539"

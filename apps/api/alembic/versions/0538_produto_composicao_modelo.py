@@ -20,8 +20,9 @@ ESTRUTURA (só aditiva, fora o índice do nome):
   Celular e em Eletro). Cor, Condição e Tag de envio (centro vazio): NULLS NOT DISTINCT faz o vazio
   contar como um valor só — nome único POR TIPO, como hoje. Categoria (centro da M-203): o índice
   segura o nome por centro e a rota segue recusando o nome repetido no tipo (o pedido: "nos 4
-  tipos de hoje segue único por tipo"). Os nomes de hoje já cabem no índice novo (o velho era mais
-  estrito).
+  tipos de hoje segue único por tipo"); a 0540 (revisão de 01/12/2026) volta essa garantia ao
+  banco com um índice parcial por tipo fora da Composição e do Modelo. Os nomes de hoje já cabem
+  no índice novo (o velho era mais estrito).
 
 CARGA (aqui mesmo, uma vez; aprovada pelo dono; nada mais é criado — os outros centros nascem
 vazios). Só se o centro existir com o nome exato e só o que ainda não existe no centro (sem olhar

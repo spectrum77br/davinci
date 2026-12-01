@@ -40,7 +40,11 @@ ficar vazia: "+a001", as peças que vêm depois do produto principal no código 
 services/produto_composicao). O índice do nome passou a ser (tipo_id, centro_custo_id,
 lower(nome)) NULLS NOT DISTINCT: nos tipos sem centro (Cor, Condição, Tag de envio) o vazio conta
 como um valor só, então o nome segue único POR TIPO; na Categoria (que tem centro desde a M-203) a
-rota segue recusando o nome repetido no tipo. O produto guarda a escolha em
+rota segue recusando o nome repetido no tipo e, desde a migration 0540 (revisão de 01/12/2026), o
+banco também: índice único PARCIAL `uq_produto_cadastros_tipo_nome_por_tipo` (tipo_id, lower(nome))
+em todo tipo fora da Composição e do Modelo. Esse índice NÃO está declarado aqui (a condição leva
+os ids dos dois tipos, que mudam de um banco para outro; o schema dos testes não o tem — o teste
+da 0540 o sobe). O produto guarda a escolha em
 `produto_regras.composicao_id` / `produto_modelo_id` (M-210, migration 0539), FK RESTRICT: em uso
 não sai.
 """

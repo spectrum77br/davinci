@@ -384,6 +384,181 @@ async def test_migration_0538_tipos_estrutura_indice_carga_e_desce(db: AsyncSess
         await db.commit()
 
 
+# ================================================================ migration 0540
+
+_MIGRATION_0540 = _RAIZ / "alembic" / "versions" / "0540_produto_cadastros_nome_por_tipo.py"
+
+
+async def test_migration_0540_nome_unico_por_tipo_fora_da_composicao_e_do_modelo(
+    db: AsyncSession,
+):
+    """Revisão da M-208 (item 1: "nos 4 tipos de hoje segue único por tipo"): depois da 0538 a
+    Categoria (que tem centro desde a M-203) aceitava no banco o mesmo nome em dois centros — só a
+    rota recusava. A 0540 volta a garantia por tipo em todo tipo fora da Composição e do Modelo
+    (índice parcial com os ids deles), sem mexer no nome por centro desses dois."""
+    spec = importlib.util.spec_from_file_location("migration_0540", _MIGRATION_0540)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    assert (mod.revision, mod.down_revision) == (
+        "0540_produto_cadastros_nome_por_tipo",
+        "0539_produto_regras_composicao_modelo",
+    )
+    assert mod.CHAVES_POR_CENTRO == CHAVES_POR_CENTRO
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
+
+    cfg = Config(str(_RAIZ / "alembic.ini"))
+    cfg.set_main_option("script_location", str(_RAIZ / "alembic"))
+    assert len(ScriptDirectory.from_config(cfg).get_heads()) == 1
+
+    modelo = Base.metadata.schema
+    rascunho = f"{modelo}_m0540"
+    await db.execute(text(f'DROP SCHEMA IF EXISTS "{rascunho}" CASCADE'))
+    await db.execute(text(f'CREATE SCHEMA "{rascunho}"'))
+    # Como a 0539 deixou: produto_cadastros com o índice da 0538 (o do modelo).
+    for t in ("produto_cadastro_tipos", "centros_custo", "produto_cadastros"):
+        await db.execute(text(f'CREATE TABLE "{rascunho}".{t} (LIKE "{modelo}".{t} INCLUDING ALL)'))
+    tipo = {c: uuid.uuid4() for c in ("categoria", "cor", "composicao", "modelo", None)}
+    for chave, tid in tipo.items():
+        await db.execute(
+            text(
+                f'INSERT INTO "{rascunho}".produto_cadastro_tipos (id, nome, chave) '
+                "VALUES (:id, :nome, :chave)"
+            ),
+            {"id": tid, "nome": (chave or "material").title(), "chave": chave},
+        )
+    centro = {n: uuid.uuid4() for n in ("Celular", "Mala")}
+    for nome, cid in centro.items():
+        await db.execute(
+            text(f'INSERT INTO "{rascunho}".centros_custo (id, nome) VALUES (:id, :nome)'),
+            {"id": cid, "nome": nome},
+        )
+
+    async def inserir(chave, nome: str, centro_nome: str | None = None) -> None:
+        await db.execute(
+            text(
+                f'INSERT INTO "{rascunho}".produto_cadastros (tipo_id, nome, centro_custo_id) '
+                "VALUES (:t, :n, :c)"
+            ),
+            {"t": tipo[chave], "n": nome, "c": centro[centro_nome] if centro_nome else None},
+        )
+
+    await inserir("categoria", "Acessorios", "Celular")
+    await inserir("composicao", "Kit 1", "Celular")
+    await inserir("modelo", "M1 Listrada", "Mala")
+    await inserir("cor", "Azul")
+    await inserir(None, "Couro")
+    await db.commit()
+
+    def _rodar(conn, passo: str):
+        ctx = MigrationContext.configure(conn)
+        with Operations.context(ctx):
+            return getattr(mod, passo)()
+
+    mod.SCHEMA = rascunho
+    try:
+        # O buraco de hoje: a mesma Categoria em outro centro passa no banco. (Sem acento: o
+        # lower() do banco de teste, na collation C, não baixa letra acentuada.)
+        await inserir("categoria", "ACESSORIOS", "Mala")
+        await db.commit()
+        # Com o repetido no banco, a 0540 para com a lista e não cria nada.
+        conn = await db.connection()
+        with pytest.raises(RuntimeError, match="Categoria: “(ACESSORIOS|Acessorios)” \\(2×\\)"):
+            await conn.run_sync(_rodar, "upgrade")
+        await db.rollback()
+        await db.execute(
+            text(f"DELETE FROM \"{rascunho}\".produto_cadastros WHERE nome = 'ACESSORIOS'")
+        )
+        await db.commit()
+
+        conn = await db.connection()
+        await conn.run_sync(_rodar, "upgrade")
+        await db.commit()
+        indice = (
+            await db.execute(
+                text(
+                    "SELECT indexdef FROM pg_indexes WHERE schemaname = :s "
+                    "AND indexname = 'uq_produto_cadastros_tipo_nome_por_tipo'"
+                ),
+                {"s": rascunho},
+            )
+        ).scalar_one()
+        assert "(tipo_id, lower((nome)::text))" in indice
+        for chave in CHAVES_POR_CENTRO:
+            assert str(tipo[chave]) in indice, chave
+        # Categoria: o mesmo nome em outro centro (ou com outra grafia) não entra mais.
+        with pytest.raises(IntegrityError, match="uq_produto_cadastros_tipo_nome_por_tipo"):
+            await inserir("categoria", "acessorios", "Mala")
+        await db.rollback()
+        # Tipo criado na tela e a Cor: continuam únicos por tipo. (O LIKE dá outro nome ao índice
+        # da 0538 no rascunho; qualquer um dos dois que pegue serve.)
+        for chave, nome in ((None, "COURO"), ("cor", "azul")):
+            with pytest.raises(IntegrityError, match="duplicate key"):
+                await inserir(chave, nome)
+            await db.rollback()
+        # Composição e Modelo: o mesmo nome em outro centro passa; no mesmo, não (a 0538).
+        await inserir("composicao", "Kit 1", "Mala")
+        await inserir("modelo", "M1 Listrada", "Celular")
+        await db.commit()
+        with pytest.raises(IntegrityError, match="produto_cadastros_tipo_id_centro_custo_id"):
+            await inserir("composicao", "KIT 1", "Celular")
+        await db.rollback()
+
+        conn = await db.connection()
+        await conn.run_sync(_rodar, "downgrade")
+        await db.commit()
+        nomes = (
+            await db.execute(
+                text("SELECT indexname FROM pg_indexes WHERE schemaname = :s ORDER BY 1"),
+                {"s": rascunho},
+            )
+        ).scalars()
+        assert "uq_produto_cadastros_tipo_nome_por_tipo" not in list(nomes)
+    finally:
+        await db.rollback()
+        await db.execute(text(f'DROP SCHEMA IF EXISTS "{rascunho}" CASCADE'))
+        await db.commit()
+
+
+async def test_corrida_da_categoria_cai_no_indice_da_0540_e_responde_nome_repetido(
+    client, make_user, auth_as, cena, db, monkeypatch
+):
+    """As duas gravações passam pela conferência da rota antes de gravar (a corrida): com o índice
+    da 0540 (o schema de teste vem do modelo, que não o tem — sobe aqui com os ids da cena), a
+    segunda Categoria com o mesmo nome em outro centro cai no banco e a rota responde o 409
+    `nome_repetido` de sempre; a Composição segue aceitando o mesmo nome em outro centro."""
+    from app.routers import produto_cadastros as rota
+
+    spec = importlib.util.spec_from_file_location("migration_0540", _MIGRATION_0540)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    schema = Base.metadata.schema
+    ids = [cena["tipo"][c].id for c in CHAVES_POR_CENTRO]
+    await db.execute(
+        text(
+            f'CREATE UNIQUE INDEX {mod.INDICE} ON "{schema}".produto_cadastros '
+            f"(tipo_id, lower(nome)) WHERE {mod.predicado(ids)}"
+        )
+    )
+    await db.commit()
+    try:
+        await _admin(make_user, auth_as)
+
+        async def ja_conferiu(*_a, **_k) -> None:
+            return None
+
+        monkeypatch.setattr(rota, "_sem_repetir_nome", ja_conferiu)
+        r = await _novo(client, cena, "categoria", "CELULAR", "Mala")
+        assert r.status_code == 409, r.text
+        assert r.json()["detail"]["code"] == "nome_repetido"
+        assert (await _novo(client, cena, CHAVE_COMPOSICAO, "Kit 1", "Celular")).status_code == 201
+        assert (await _novo(client, cena, CHAVE_COMPOSICAO, "Kit 1", "Mala")).status_code == 201
+    finally:
+        await db.rollback()
+        await db.execute(text(f'DROP INDEX IF EXISTS "{schema}".{mod.INDICE}'))
+        await db.commit()
+
+
 # ================================================================ criar
 
 
