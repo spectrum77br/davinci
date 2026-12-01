@@ -88,10 +88,32 @@ Categoria de venda (`produto_cadastros.centro_custo_id`, migration 0537 com a ca
 - GET "": `centro_custo` (nome) e `centro_custo_id` em cada Categoria (vazios sem centro);
 - GET /listas: `categorias` segue só os nomes (o ERP lê assim) e entra `categorias_centro` (nome
   da categoria, `centro_custo_id` e `centro_custo`), para o menu do Produtos 2.
+
+M-208 (01/12/2026, migration 0538 com a carga dos 8 kits e dos 16 modelos): os tipos "Composição"
+(chave 'composicao') e "Modelo" (chave 'modelo'), as sub-abas "Produtos composição" e "Produtos
+modelo" (Tabela "Produtos 2"):
+- POST "": `centro_custo_id` obrigatório nos dois (qualquer centro que exista em Cadastros › Centro
+  de custo, mesmo sem a caixinha "Tabela de Preços"), com as recusas da Categoria (422
+  `centro_obrigatorio`, 404 `centro_nao_encontrado`); na Composição, `estrutura` (texto livre,
+  pode ficar vazia; espaços sobrando saem). O nome é único POR CENTRO (409 `nome_repetido`, a
+  mensagem de hoje); nos tipos de antes segue único POR TIPO;
+- PATCH (lápis): troca o nome e, na Composição, a `estrutura` (mandada = troca; vazia = apaga); o
+  centro não muda por aqui. Entrar num desses tipos pelo lápis é recusado como entrar na
+  Categoria (422 `centro_obrigatorio`); renomear pode (o produto vai guardar o id, M-210);
+- a trava de uso (composição ou modelo escolhido num produto não sai) nasce com as colunas do
+  produto, no pedido do servidor do Produtos 2 (M-210);
+- GET "": `centro_custo`, `centro_custo_id` e `estrutura` (só na Composição) em cada linha, por
+  centro e nome em A–Z com o número na ordem (Kit 1 … Kit 8; M1 … M6, ME1, ME2, P1 … P8);
+- GET /composicoes e GET /modelos (os menus do cadastro do Produtos 2, no molde de /cores e
+  /condicoes; qualquer pessoa logada e ativa): `id`, `nome`, `centro_custo_id`, `centro_custo` e
+  `estrutura` de cada um, por centro e nome (A–Z com o número na ordem); `?centro_custo_id=`
+  filtra um centro. GET /listas traz as mesmas duas listas (`composicoes` e `modelos`).
+- Cadastros › Centro de custo: o centro com composição ou modelo ligado não sai (o uso conta).
 """
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import Annotated
 from uuid import UUID
 
@@ -114,14 +136,18 @@ from app.models import (
 )
 from app.models.produto_cadastro import (
     CHAVE_CATEGORIA,
+    CHAVE_COMPOSICAO,
     CHAVE_CONDICAO,
     CHAVE_COR,
     CHAVE_TAG_ENVIO,
+    CHAVES_POR_CENTRO,
+    ESTRUTURA_MAX,
     NOME_MAX,
 )
 from app.services import categorias_venda as cv
 from app.services import centros_custo
 from app.services import produto_cadastros as svc
+from app.services import produto_composicao as pcomp
 from app.services import produto_condicao as pcond
 from app.services.pricing.custo_total import recalcular_contas_da_raiz
 
@@ -160,8 +186,11 @@ class CadastroOut(BaseModel):
     # M-75: só nas linhas de Categoria de venda (nas outras: None / True). M-203: também nas de
     # Categoria (o nome do centro gravado nela; None sem centro).
     centro_custo: str | None = None
-    # M-203: o id do centro da Categoria (None nos outros tipos e na Categoria sem centro).
+    # M-203: o id do centro da Categoria (None nos outros tipos e na Categoria sem centro). M-208:
+    # também na Composição e no Modelo (onde é obrigatório).
     centro_custo_id: UUID | None = None
+    # M-208: a estrutura da Composição ("+a001"; None vazia e nos outros tipos).
+    estrutura: str | None = None
     ativa: bool = True
     # M-89: a coluna "Tabela".
     tabela: str | None = TABELA_PRODUTOS2
@@ -195,12 +224,38 @@ class CategoriaCentroOut(BaseModel):
     centro_custo: str | None = None
 
 
+class CadastroDoCentroOut(BaseModel):
+    """M-208: uma Composição ou um Modelo, com o centro de custo (os menus do Produtos 2)."""
+
+    id: UUID
+    nome: str
+    centro_custo_id: UUID | None = None
+    centro_custo: str | None = None
+    # Só na Composição ("+a001", como foi gravada; None vazia e no Modelo).
+    estrutura: str | None = None
+
+
+class ComposicoesOut(BaseModel):
+    """M-208: as Composições, por centro e nome (A–Z com o número na ordem)."""
+
+    composicoes: list[CadastroDoCentroOut]
+
+
+class ModelosOut(BaseModel):
+    """M-208: os Modelos, por centro e nome (A–Z com o número na ordem)."""
+
+    modelos: list[CadastroDoCentroOut]
+
+
 class ListasFiltroOut(BaseModel):
     categorias: list[str]
     tags_envio: list[str]
     # M-203: as mesmas categorias (A–Z) com o centro de custo de cada uma — o menu Categoria do
     # Produtos 2. `categorias` continua só os nomes (o ERP lê assim).
     categorias_centro: list[CategoriaCentroOut] = []
+    # M-208: as Composições e os Modelos (os mesmos de GET /composicoes e GET /modelos).
+    composicoes: list[CadastroDoCentroOut] = []
+    modelos: list[CadastroDoCentroOut] = []
 
 
 class CorOut(BaseModel):
@@ -263,13 +318,18 @@ class TipoIn(BaseModel):
 class CadastroIn(BaseModel):
     tipo_id: UUID
     nome: str = Field(min_length=1, max_length=200)
-    # M-203: obrigatório no tipo Categoria; ignorado nos outros.
+    # M-203: obrigatório no tipo Categoria; M-208: também na Composição e no Modelo; ignorado nos
+    # outros.
     centro_custo_id: UUID | None = None
+    # M-208: só na Composição (texto livre; vazio = sem estrutura); ignorada nos outros tipos.
+    estrutura: str | None = Field(default=None, max_length=ESTRUTURA_MAX)
 
 
 class CadastroPatch(BaseModel):
     tipo_id: UUID | None = None
     nome: str | None = Field(default=None, min_length=1, max_length=200)
+    # M-208: só na Composição; mandada troca (vazia apaga), não mandada fica como está.
+    estrutura: str | None = Field(default=None, max_length=ESTRUTURA_MAX)
     confirmar: bool = False
 
 
@@ -303,24 +363,51 @@ def _nome(bruto: str, o_que: str) -> str:
     return nome
 
 
+def _tem_centro(t: ProdutoCadastroTipo) -> bool:
+    """Os tipos com centro de custo: Categoria (M-203), Composição e Modelo (M-208)."""
+    return t.chave == CHAVE_CATEGORIA or t.chave in CHAVES_POR_CENTRO
+
+
 def _cadastro_out(
     c: ProdutoCadastro, t: ProdutoCadastroTipo, centro_nome: str | None = None
 ) -> CadastroOut:
-    """M-203: na Categoria, `centro_nome` é o nome do centro gravado nela (None sem centro)."""
-    categoria = t.chave == CHAVE_CATEGORIA
+    """M-203: na Categoria, `centro_nome` é o nome do centro gravado nela (None sem centro). M-208:
+    também na Composição e no Modelo; a `estrutura` só na Composição."""
+    com_centro = _tem_centro(t)
     return CadastroOut(
         id=c.id,
         tipo_id=t.id,
         tipo_nome=t.nome,
         tipo_chave=t.chave,
         nome=c.nome,
-        centro_custo=centro_nome if categoria else None,
-        centro_custo_id=c.centro_custo_id if categoria else None,
+        centro_custo=centro_nome if com_centro else None,
+        centro_custo_id=c.centro_custo_id if com_centro else None,
+        estrutura=c.estrutura if t.chave == CHAVE_COMPOSICAO else None,
     )
 
 
+def _estrutura(bruta: str | None) -> str | None:
+    """M-208: a estrutura da Composição como a pessoa escreveu, sem espaços nas pontas e com um
+    espaço só entre as palavras; vazia → None."""
+    return svc.normalizar(bruta or "") or None
+
+
+def _ordem_da_linha(c: CadastroOut) -> tuple:
+    """A ordem da aba: por tipo; na Composição e no Modelo (M-208), por centro e nome em A–Z com o
+    número na ordem (Kit 2 antes de Kit 10); nos outros, o nome em A–Z, como antes."""
+    if c.tipo_chave in CHAVES_POR_CENTRO:
+        return (
+            svc.ordem(c.tipo_nome),
+            1,
+            pcomp.ordem_natural(c.centro_custo),
+            pcomp.ordem_natural(c.nome),
+        )
+    return (svc.ordem(c.tipo_nome), 0, svc.ordem(c.nome), ())
+
+
 async def _nome_do_centro_da_categoria(session: AsyncSession, cad: ProdutoCadastro) -> str | None:
-    """M-203: o nome do centro de custo gravado na categoria (None sem centro)."""
+    """M-203: o nome do centro de custo gravado na categoria (None sem centro). M-208: o mesmo na
+    Composição e no Modelo."""
     if cad.centro_custo_id is None:
         return None
     centro = await session.get(CentroCusto, cad.centro_custo_id)
@@ -426,11 +513,23 @@ async def _sem_repetir_tipo(session: AsyncSession, nome: str, menos: UUID | None
 
 
 async def _sem_repetir_nome(
-    session: AsyncSession, tipo: ProdutoCadastroTipo, nome: str, menos: UUID | None = None
+    session: AsyncSession,
+    tipo: ProdutoCadastroTipo,
+    nome: str,
+    menos: UUID | None = None,
+    centro_id: UUID | None = None,
 ) -> None:
+    """Nome repetido no tipo (sem olhar maiúsculas). M-208: na Composição e no Modelo, só no
+    mesmo centro de custo (`centro_id`)."""
     q = select(ProdutoCadastro.id).where(
         ProdutoCadastro.tipo_id == tipo.id, func.lower(ProdutoCadastro.nome) == nome.lower()
     )
+    if tipo.chave in CHAVES_POR_CENTRO:
+        q = q.where(
+            ProdutoCadastro.centro_custo_id == centro_id
+            if centro_id is not None
+            else ProdutoCadastro.centro_custo_id.is_(None)
+        )
     if menos is not None:
         q = q.where(ProdutoCadastro.id != menos)
     if (await session.execute(q)).first():
@@ -665,7 +764,8 @@ async def listar(
     tipos = list((await session.execute(select(ProdutoCadastroTipo))).scalars())
     por_id = {t.id: t for t in tipos}
     centros = await cv.centros_do_menu(session)
-    # M-203: o nome do centro de cada Categoria (todos os centros, com ou sem raiz).
+    # M-203: o nome do centro de cada Categoria (todos os centros, com ou sem raiz). M-208: e de
+    # cada Composição e Modelo.
     centro_por_id = {c.id: c.nome for c, _raiz in centros}
     cadastros = [
         _cadastro_out(
@@ -675,7 +775,7 @@ async def listar(
         )
         for c in (await session.execute(select(ProdutoCadastro))).scalars()
     ]
-    cadastros.sort(key=lambda c: (svc.ordem(c.tipo_nome), svc.ordem(c.nome)))
+    cadastros.sort(key=_ordem_da_linha)
     # M-75: Categoria de venda = os segmentos filhos, por centro de custo (Celular, Eletro,
     # Mala) e na ordem das colunas de margem/frete (cv.listar); o sort estável só encaixa o tipo
     # entre os outros. M-89: só as das três tabelas de Contas (raiz ligada a um centro de
@@ -755,11 +855,57 @@ async def listas_dos_filtros(
         for c, n, cid, centro_nome in sorted(linhas, key=lambda r: svc.ordem(r[1]))
         if c == CHAVE_CATEGORIA
     ]
+    catalogo = await pcomp.carregar(session)
     return ListasFiltroOut(
         categorias=de(CHAVE_CATEGORIA),
         tags_envio=de(CHAVE_TAG_ENVIO),
         categorias_centro=categorias_centro,
+        composicoes=_do_centro(catalogo.composicoes.values(), None),
+        modelos=_do_centro(catalogo.modelos.values(), None),
     )
+
+
+def _do_centro(
+    cadastros: Iterable[pcomp.CadastroCentro], centro_id: UUID | None
+) -> list[CadastroDoCentroOut]:
+    """M-208: os cadastros (todos, ou só os do centro `centro_id`), por centro e nome."""
+    return [
+        CadastroDoCentroOut(
+            id=c.id,
+            nome=c.nome,
+            centro_custo_id=c.centro_custo_id,
+            centro_custo=c.centro_custo,
+            estrutura=c.estrutura,
+        )
+        for c in pcomp.ordenados(list(cadastros))
+        if centro_id is None or c.centro_custo_id == centro_id
+    ]
+
+
+@router.get("/composicoes", response_model=ComposicoesOut)
+async def composicoes(
+    _user: Annotated[User, Depends(require_active_user)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+    centro_custo_id: Annotated[UUID | None, Query()] = None,
+) -> ComposicoesOut:
+    """M-208: o menu do campo Composição do cadastro do Produtos 2 — as composições (tipo de chave
+    'composicao'), por centro e nome (A–Z com o número na ordem), lidas agora. Com
+    `centro_custo_id`, só as desse centro."""
+    catalogo = await pcomp.carregar(session)
+    return ComposicoesOut(composicoes=_do_centro(catalogo.composicoes.values(), centro_custo_id))
+
+
+@router.get("/modelos", response_model=ModelosOut)
+async def modelos(
+    _user: Annotated[User, Depends(require_active_user)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+    centro_custo_id: Annotated[UUID | None, Query()] = None,
+) -> ModelosOut:
+    """M-208: o menu do campo Produto modelo do cadastro do Produtos 2 — os modelos (tipo de
+    chave 'modelo'), por centro e nome (A–Z com o número na ordem), lidos agora. Com
+    `centro_custo_id`, só os desse centro."""
+    catalogo = await pcomp.carregar(session)
+    return ModelosOut(modelos=_do_centro(catalogo.modelos.values(), centro_custo_id))
 
 
 @router.get("/cores", response_model=CoresOut)
@@ -865,17 +1011,21 @@ async def criar(
 ) -> CadastroOut:
     tipo = await _tipo(session, body.tipo_id)
     nome = _nome(body.nome, "cadastro")
-    await _sem_repetir_nome(session, tipo, nome)
+    por_centro = tipo.chave in CHAVES_POR_CENTRO
+    # M-208: na Composição e no Modelo o centro vem antes (o nome é único no centro).
+    centro = await _centro_da_nova_categoria(session, body.centro_custo_id) if por_centro else None
+    await _sem_repetir_nome(session, tipo, nome, centro_id=centro.id if centro else None)
     await _conferir_condicao_reservada(session, tipo, nome)
     # M-203: a Categoria nasce com o centro de custo escolhido (os outros tipos, sem centro).
-    centro = (
-        await _centro_da_nova_categoria(session, body.centro_custo_id)
-        if tipo.chave == CHAVE_CATEGORIA
-        else None
-    )
+    if tipo.chave == CHAVE_CATEGORIA:
+        centro = await _centro_da_nova_categoria(session, body.centro_custo_id)
     centro_nome = centro.nome if centro is not None else None
     cad = ProdutoCadastro(
-        tipo_id=tipo.id, nome=nome, centro_custo_id=centro.id if centro is not None else None
+        tipo_id=tipo.id,
+        nome=nome,
+        centro_custo_id=centro.id if centro is not None else None,
+        # M-208: a estrutura só na Composição.
+        estrutura=_estrutura(body.estrutura) if tipo.chave == CHAVE_COMPOSICAO else None,
     )
     session.add(cad)
     try:
@@ -897,35 +1047,47 @@ async def editar(
     antes = await _tipo(session, cad.tipo_id)
     depois = await _tipo(session, body.tipo_id) if body.tipo_id else antes
     nome = _nome(body.nome, "cadastro") if body.nome is not None else cad.nome
-    # M-203: o lápis não muda o centro da Categoria (só o nome).
+    # M-208: o lápis da Composição troca também a estrutura (mandada = troca; vazia apaga).
+    estrutura = (
+        _estrutura(body.estrutura)
+        if "estrutura" in body.model_fields_set and depois.chave == CHAVE_COMPOSICAO
+        else cad.estrutura
+    )
+    # M-203: o lápis não muda o centro da Categoria (só o nome). M-208: nem o da Composição e o
+    # do Modelo.
     centro_nome = await _nome_do_centro_da_categoria(session, cad)
-    if depois.id == antes.id and nome == cad.nome:
+    if depois.id == antes.id and nome == cad.nome and estrutura == cad.estrutura:
         return _cadastro_out(cad, antes, centro_nome)
     mudou_tipo = depois.id != antes.id
     # 30/11/2026: Avulso, Novo e Salvado não trocam de nome nem de tipo (o sistema os procura
     # pelo nome). Só a grafia passa ("avulso" → "Avulso"): a chave continua a mesma.
     if mudou_tipo or pcond.chave_da_condicao(nome) != pcond.chave_da_condicao(cad.nome):
         _conferir_condicao_fixa(antes, cad.nome)
-    await _sem_repetir_nome(session, depois, nome, menos=cad.id)
+    await _sem_repetir_nome(session, depois, nome, menos=cad.id, centro_id=cad.centro_custo_id)
     await _conferir_condicao_reservada(session, depois, nome, menos=cad.id)
     # Trocar só maiúsculas ("celular" → "Celular") no mesmo tipo não tira o nome de ninguém.
     # M-107: renomear a cor também não (o produto guarda o id e mostra o nome novo); só sair do
-    # tipo Cor confere o uso. M-122: a Condição, igual (o produto guarda o id).
-    cor_ou_condicao = antes.chave in (CHAVE_COR, CHAVE_CONDICAO)
+    # tipo Cor confere o uso. M-122: a Condição, igual (o produto guarda o id). M-208: a
+    # Composição e o Modelo, igual.
+    cor_ou_condicao = antes.chave in (CHAVE_COR, CHAVE_CONDICAO, *CHAVES_POR_CENTRO)
     if cor_ou_condicao and mudou_tipo:
         await _pode_tirar(antes, cad.nome, body.confirmar, session, cad.id)
-    if mudou_tipo and depois.chave == CHAVE_CATEGORIA:
+    if mudou_tipo and _tem_centro(depois):
         # M-203: toda Categoria tem centro de custo e o lápis não escolhe centro (só troca o nome):
         # a mesma recusa do Novo cadastro sem centro (sem texto novo). Vem depois da trava de uso
         # da Cor e da Condição (que barra mesmo confirmando: a resposta delas não muda) e antes de
-        # a Tag de envio pedir confirmação (confirmar não adiantaria).
+        # a Tag de envio pedir confirmação (confirmar não adiantaria). M-208: a Composição e o
+        # Modelo também têm centro obrigatório: a mesma recusa.
         await _centro_da_nova_categoria(session, None)
     if not cor_ou_condicao and (mudou_tipo or not svc.igual(nome, cad.nome)):
         await _pode_tirar(antes, cad.nome, body.confirmar)
     cad.tipo_id = depois.id
     cad.nome = nome
-    if depois.chave != CHAVE_CATEGORIA:
+    # M-208: a estrutura fica só na Composição.
+    cad.estrutura = estrutura if depois.chave == CHAVE_COMPOSICAO else None
+    if not _tem_centro(depois):
         # M-203: saiu do tipo Categoria (quando o uso deixou): o centro fica só na Categoria.
+        # M-208: e na Composição e no Modelo.
         cad.centro_custo_id = None
         centro_nome = None
     try:

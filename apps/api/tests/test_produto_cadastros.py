@@ -178,6 +178,9 @@ async def test_listas_dos_filtros_para_qualquer_pessoa_ativa(client, make_user, 
         "categorias_centro": [
             {"nome": n, "centro_custo_id": None, "centro_custo": None} for n in nomes
         ],
+        # M-208: as composições e os modelos (aqui, nenhum).
+        "composicoes": [],
+        "modelos": [],
     }
     # Tipo sem chave (criado na tela) não entra nos filtros.
     auth_as(await make_user(role=UserRole.ADMIN))
@@ -237,11 +240,12 @@ async def test_cria_tipo_e_cadastro_e_recusa_nome_repetido(client, make_user, au
 
 
 async def test_indice_unico_segura_a_corrida(db, base):
-    """Se duas pessoas gravam ao mesmo tempo, o índice (tipo, lower(nome)) recusa a segunda."""
+    """Se duas pessoas gravam ao mesmo tempo, o índice recusa a segunda. M-208 (0538): o índice é
+    (tipo, centro, lower(nome)) NULLS NOT DISTINCT — sem centro, o nome segue único no tipo."""
     from sqlalchemy.exc import IntegrityError
 
     db.add(ProdutoCadastro(tipo_id=base["categoria"], nome="MALA"))
-    with pytest.raises(IntegrityError, match="uq_produto_cadastros_tipo_nome"):
+    with pytest.raises(IntegrityError, match="uq_produto_cadastros_tipo_centro_nome"):
         await db.commit()
     await db.rollback()
 

@@ -31,6 +31,18 @@ Categoria de venda tem o dela. FK RESTRICT para `centros_custo`: centro com cate
 sai (a aba Centro de custo já recusa antes, services/centros_custo.uso_do_centro). O produto sem
 centro escolhido e sem linha na Tabela de Preços herda o centro gravado na categoria dele (a de
 mesmo nome; services/produto_regras.centro_por_categoria).
+
+M-208 (01/12/2026, migration 0538 com a carga dos 8 kits e dos 16 modelos): os tipos "Composição"
+(chave 'composicao') e "Modelo" (chave 'modelo'), as sub-abas "Produtos composição" e "Produtos
+modelo". Neles o `centro_custo_id` é OBRIGATÓRIO (quem garante é a rota) e o nome é único POR
+CENTRO ("Kit 1" em Celular e em Eletro); a Composição tem também a `estrutura` (texto livre, pode
+ficar vazia: "+a001", as peças que vêm depois do produto principal no código do kit; ver
+services/produto_composicao). O índice do nome passou a ser (tipo_id, centro_custo_id,
+lower(nome)) NULLS NOT DISTINCT: nos tipos sem centro (Cor, Condição, Tag de envio) o vazio conta
+como um valor só, então o nome segue único POR TIPO; na Categoria (que tem centro desde a M-203) a
+rota segue recusando o nome repetido no tipo. O produto guarda a escolha em
+`produto_regras.composicao_id` / `produto_modelo_id` (M-210, migration 0539), FK RESTRICT: em uso
+não sai.
 """
 
 from uuid import UUID, uuid4
@@ -45,7 +57,13 @@ CHAVE_CATEGORIA = "categoria"
 CHAVE_TAG_ENVIO = "tag_envio"
 CHAVE_COR = "cor"  # M-107 (migration 0521)
 CHAVE_CONDICAO = "condicao"  # M-122 (migration 0522)
+CHAVE_COMPOSICAO = "composicao"  # M-208 (migration 0538)
+CHAVE_MODELO = "modelo"  # M-208 (migration 0538)
+# M-208: os tipos com centro de custo obrigatório e nome único POR CENTRO.
+CHAVES_POR_CENTRO: tuple[str, ...] = (CHAVE_COMPOSICAO, CHAVE_MODELO)
 NOME_MAX = 60
+# M-208 (migration 0538): a estrutura da Composição ("+a003+a019+a020"), texto livre.
+ESTRUTURA_MAX = 120
 
 
 class ProdutoCadastroTipo(TimestampMixin, Base):
@@ -65,7 +83,16 @@ class ProdutoCadastroTipo(TimestampMixin, Base):
 class ProdutoCadastro(TimestampMixin, Base):
     __tablename__ = "produto_cadastros"
     __table_args__ = (
-        Index("uq_produto_cadastros_tipo_nome", "tipo_id", text("lower(nome)"), unique=True),
+        # M-208 (migration 0538): único por (tipo, centro, nome); o centro vazio conta como um
+        # valor só (NULLS NOT DISTINCT) — nos tipos sem centro, único por tipo, como antes.
+        Index(
+            "uq_produto_cadastros_tipo_centro_nome",
+            "tipo_id",
+            "centro_custo_id",
+            text("lower(nome)"),
+            unique=True,
+            postgresql_nulls_not_distinct=True,
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(
@@ -80,10 +107,12 @@ class ProdutoCadastro(TimestampMixin, Base):
         nullable=False,
     )
     nome: Mapped[str] = mapped_column(String(NOME_MAX), nullable=False)
-    # M-203: o Centro de custo da Categoria (vazio nos outros tipos). RESTRICT: centro com
-    # categoria ligada não sai.
+    # M-203: o Centro de custo da Categoria; M-208: também da Composição e do Modelo, onde é
+    # obrigatório (vazio nos outros tipos). RESTRICT: centro com cadastro ligado não sai.
     centro_custo_id: Mapped[UUID | None] = mapped_column(
         PG_UUID(as_uuid=True),
         ForeignKey("centros_custo.id", ondelete="RESTRICT"),
         nullable=True,
     )
+    # M-208 (migration 0538): a estrutura da Composição ("+a001"; vazia nos outros tipos).
+    estrutura: Mapped[str | None] = mapped_column(String(ESTRUTURA_MAX), nullable=True)

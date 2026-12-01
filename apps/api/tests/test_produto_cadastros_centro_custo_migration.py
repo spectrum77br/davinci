@@ -213,8 +213,13 @@ async def test_migration_0537_igual_ao_modelo_carga_das_8_restrict_e_desce(db: A
             )
         ]
         assert feito["indices"] == []
-        # Igual ao modelo (o que o robô pôs em models/produto_cadastro.py).
-        assert feito == await _catalogo(db, modelo)
+        # Igual ao modelo (o que o robô pôs em models/produto_cadastro.py). Os índices ficam de
+        # fora: desde a M-208 (0538) o índice do nome do modelo leva o centro
+        # (uq_produto_cadastros_tipo_centro_nome), que não é desta migration.
+        do_modelo = await _catalogo(db, modelo)
+        assert {k: v for k, v in feito.items() if k != "indices"} == {
+            k: v for k, v in do_modelo.items() if k != "indices"
+        }
         # A carga: as 8 com o centro do pedido; o resto vazio; nada criado nem apagado.
         assert await _centros() == esperado
         assert await _resto() == antes

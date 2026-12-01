@@ -36,12 +36,14 @@ from app.models import (
     PricingProduct,
     Product,
     ProdutoCadastro,
+    ProdutoCadastroTipo,
     ProdutoRegra,
     Segment,
     StoreInfo,
     User,
 )
 from app.models.centro_custo import NOME_MAX
+from app.models.produto_cadastro import CHAVE_COMPOSICAO, CHAVE_MODELO
 from app.schemas.segments import _slugify
 from app.services.categorias_ordem import posicao_categoria
 from app.services.produto_cadastros import igual, normalizar, ordem
@@ -197,6 +199,10 @@ class UsoCentro:
     # M-203: categorias de produto (Cadastros › Produtos categoria) ligadas ao centro
     # (produto_cadastros.centro_custo_id).
     categorias_produto: int = 0
+    # M-208: composições e modelos (Cadastros › Produtos composição / Produtos modelo) do centro
+    # (a mesma coluna; contados à parte para o aviso dizer o que é cada um).
+    composicoes_produto: int = 0
+    modelos_produto: int = 0
 
     @property
     def produtos(self) -> int:
@@ -204,7 +210,15 @@ class UsoCentro:
 
     @property
     def total(self) -> int:
-        return self.categorias + self.categorias_produto + self.contas + self.lojas + self.produtos
+        return (
+            self.categorias
+            + self.categorias_produto
+            + self.composicoes_produto
+            + self.modelos_produto
+            + self.contas
+            + self.lojas
+            + self.produtos
+        )
 
     def texto(self) -> str:
         partes = []
@@ -214,6 +228,12 @@ class UsoCentro:
             partes.append(
                 _qtd(self.categorias_produto, "categoria de produto", "categorias de produto")
             )
+        if self.composicoes_produto:
+            partes.append(
+                _qtd(self.composicoes_produto, "composição de produto", "composições de produto")
+            )
+        if self.modelos_produto:
+            partes.append(_qtd(self.modelos_produto, "modelo de produto", "modelos de produto"))
         if self.contas:
             partes.append(_qtd(self.contas, "conta", "contas"))
         if self.lojas:
@@ -264,6 +284,7 @@ async def uso_do_centro(session: AsyncSession, centro: CentroCusto, quem: User) 
     do Produtos 2 que ESCOLHERAM o centro (`produto_regras.centro_custo_id`), o que vale até para
     um centro sem raiz ("Brinquedos"). M-203: conta também as categorias de produto (Cadastros ›
     Produtos categoria) ligadas ao centro (`produto_cadastros.centro_custo_id`), com ou sem raiz.
+    M-208: e as composições e os modelos de produto do centro (a mesma coluna).
     O resto depende da raiz: centro sem raiz não tem categoria de venda, conta, loja nem linha da
     Tabela de Preços.
 
@@ -278,17 +299,34 @@ async def uso_do_centro(session: AsyncSession, centro: CentroCusto, quem: User) 
         .select_from(ProdutoRegra)
         .where(ProdutoRegra.centro_custo_id == centro.id)
     )
-    # M-203: as categorias de produto ligadas ao centro (vale também para centro sem raiz).
-    categorias_produto = await conta(
-        select(func.count())
-        .select_from(ProdutoCadastro)
-        .where(ProdutoCadastro.centro_custo_id == centro.id)
-    )
+    # M-203: os cadastros de Cadastros › Produtos ligados ao centro (vale também para centro sem
+    # raiz), por tipo. M-208: as composições e os modelos à parte; o resto (a Categoria) é
+    # "categoria de produto", como antes.
+    por_chave = {
+        chave: int(n)
+        for chave, n in (
+            await session.execute(
+                select(ProdutoCadastroTipo.chave, func.count())
+                .select_from(ProdutoCadastro)
+                .join(ProdutoCadastroTipo, ProdutoCadastroTipo.id == ProdutoCadastro.tipo_id)
+                .where(ProdutoCadastro.centro_custo_id == centro.id)
+                .group_by(ProdutoCadastroTipo.chave)
+            )
+        ).all()
+    }
+    composicoes_produto = por_chave.pop(CHAVE_COMPOSICAO, 0)
+    modelos_produto = por_chave.pop(CHAVE_MODELO, 0)
+    categorias_produto = sum(por_chave.values())
+    cadastros = {
+        "categorias_produto": categorias_produto,
+        "composicoes_produto": composicoes_produto,
+        "modelos_produto": modelos_produto,
+    }
     if centro.segment_id is None:
-        return UsoCentro(0, 0, 0, 0, 0, produtos_centro, categorias_produto)
+        return UsoCentro(0, 0, 0, 0, 0, produtos_centro, **cadastros)
     raiz = await session.get(Segment, centro.segment_id)
     if raiz is None:
-        return UsoCentro(0, 0, 0, 0, 0, produtos_centro, categorias_produto)
+        return UsoCentro(0, 0, 0, 0, 0, produtos_centro, **cadastros)
     diretos, arvore = await _arvore(session, raiz.id)
 
     lojas = list((await session.execute(select(StoreInfo))).scalars())
@@ -306,7 +344,7 @@ async def uso_do_centro(session: AsyncSession, centro: CentroCusto, quem: User) 
             select(func.count(Product.id)).where(Product.segment_id.in_(arvore))
         ),
         produtos_centro=produtos_centro,
-        categorias_produto=categorias_produto,
+        **cadastros,
     )
 
 

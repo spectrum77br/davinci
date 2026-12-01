@@ -126,14 +126,25 @@ async def test_0508_cria_igual_ao_model_com_os_dados_do_pedido_e_desce(db):
         await conn.run_sync(_rodar, "upgrade")
         await db.commit()
         da_migration = await _catalogo(db, rascunho)
-        # O modelo já tem a coluna da M-203 (produto_cadastros.centro_custo_id, com FK), que não é
-        # desta migration: fica de fora da comparação.
+        # O modelo já tem a coluna da M-203 (produto_cadastros.centro_custo_id, com FK) e, desde a
+        # M-208 (0538), a coluna `estrutura` e o índice do nome por centro
+        # (uq_produto_cadastros_tipo_centro_nome) no lugar do índice da 0508
+        # (uq_produto_cadastros_tipo_nome): nada disso é desta migration, fica de fora da
+        # comparação.
         do_model = {
-            k: [x for x in v if "centro_custo" not in str(x)]
+            k: [x for x in v if "centro_custo" not in str(x) and "estrutura" not in str(x)]
             for k, v in (await _catalogo(db, modelo)).items()
         }
+
+        def sem_o_indice_da_0508(cat: dict) -> dict:
+            return {
+                k: [x for x in v if "uq_produto_cadastros_tipo_nome" not in str(x)]
+                for k, v in cat.items()
+            }
+
         assert da_migration["colunas"], "a migration não criou as tabelas"
-        assert da_migration == do_model
+        assert any("uq_produto_cadastros_tipo_nome" in str(x) for x in da_migration["indices"])
+        assert sem_o_indice_da_0508(da_migration) == do_model
 
         linhas = (
             await db.execute(
@@ -196,7 +207,7 @@ async def test_0508_cria_igual_ao_model_com_os_dados_do_pedido_e_desce(db):
         conn = await db.connection()
         await conn.run_sync(_rodar, "upgrade")
         await db.commit()
-        assert await _catalogo(db, rascunho) == do_model
+        assert sem_o_indice_da_0508(await _catalogo(db, rascunho)) == do_model
     finally:
         await db.rollback()
         await db.execute(text(f'DROP SCHEMA IF EXISTS "{rascunho}" CASCADE'))

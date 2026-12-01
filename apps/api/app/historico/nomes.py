@@ -579,7 +579,10 @@ TABELAS: dict[str, str] = {
     "imobilizado": "Item do imobilizado",
     # M-29 (24/11/2026, migration 0508): Cadastros › Produtos.
     "produto_cadastro_tipos": "Tipo (Cadastros › Produtos)",
-    "produto_cadastros": "Categoria, tag, cor ou condição (Cadastros › Produtos)",
+    # M-208 (01/12/2026, migration 0538): também a composição e o modelo.
+    "produto_cadastros": (
+        "Categoria, tag, cor, condição, composição ou modelo (Cadastros › Produtos)"
+    ),
     # M-74 (26/11/2026, migration 0516): Margem mín, DUIMP padrão e Condição especial por
     # produto, no cadastro do Produtos 2. O nome do produto vem da coluna `sku` (= sku_base).
     # M-123 (28/11/2026): a Condição especial do produto passa a se chamar "Condição de venda" na
@@ -712,6 +715,9 @@ CAMPOS: dict[str, str] = {
     # M-143 (28/11/2026, migration 0526): a Categoria de venda guardada no produto sem linha (a FK
     # para segments mostra o nome da categoria).
     "categoria_venda_id": "Categoria de venda",
+    # M-208 (01/12/2026, migration 0538): a estrutura da Composição (Cadastros › Produtos
+    # composição: "+a001").
+    "estrutura": "Estrutura",
     # M-153 (28/11/2026, migration 0528): a caixinha "Tabela de Preços" do Centro de custo.
     "tabela_precos": "Tabela de Preços",
     # M-158 (29/11/2026, migration 0530): vínculo manual (product_links / vinculo_desfeito).
