@@ -48,6 +48,21 @@ const REGRAS={'b051.24':{centro_custo:'Mala',condicao_nomes:['Novo']},'b112.16.2
  'dg090.pi+a001.pi':{centro_custo:'Celular',condicao_nomes:['Salvado']},'dg090.pi':{centro_custo:'Celular',condicao_nomes:[]},'a001.pi':{centro_custo:null,condicao_nomes:[]}};
 const CHAMADOS={'311214':{estado:'aberto',chamado:'2611070MEUH6DQQ',origem:'devolucao',origem_nome:'Devolução',pedido_bling:'311214',pedido_marketplace:'2000019863142634'},
  '306472':{estado:'resolvido',chamado:'X1',origem:'margem',origem_nome:'Margem',pedido_bling:'306472',pedido_marketplace:'2611070MEUH6DQQ'}};
+// 01/12/2026: o que a Logística guarda do pedido. LOGISTICA = a resposta em lote da coluna Status (só os
+// pedidos com caso: o 303455, cópia da Temu, não tem); CASOS = o painel "Status do pedido N", como
+// GET /api/pedidos-venda/{numero}/logistica devolve (routers/pedido_logistica.caso_out).
+const LOGISTICA={'311214':{status:'Pago | Pronto para enviar | Etiqueta impressa',localizacao:'Etiqueta impressa'},
+ '310854':{status:'Pago | Enviado',localizacao:'Objeto em transferência — de Unidade de Tratamento, CAJAMAR/SP para Unidade de Distribuição, SAO PAULO/SP'},
+ '311299':{status:'Pronto p/ envio',localizacao:null}};
+const CASOS={'310854':{plataforma:'Mercado Livre',conta:'marquezini',status:'Pago | Enviado',
+  status_linhas:[{quando:'27/11/2026 10:00',aprox:false,rotulo:'Pagamento',valor:'Pago'},{quando:'28/11/2026 09:12',aprox:true,rotulo:'Envio',valor:'Enviado'},{quando:null,aprox:false,rotulo:'Destino da devolução',valor:'endereço da conta'}],
+  status_lido_em:'01/12/2026 09:40',rastreio:'AE117561356BR',localizacao:'Objeto em transferência — de Unidade de Tratamento, CAJAMAR/SP para Unidade de Distribuição, SAO PAULO/SP',
+  correios:true,localizacao_em:'30/11/2026 22:15',rastreio_lido_em:'01/12/2026 09:31',servico_envio:'SEDEX',postagem:'28/11/2026',previsao_transportadora:'03/12/2026',entregar_ate:null,entregue_em:null,problema:null,
+  volta:null,situacao:'Em andamento',divergencia:'Plataforma diz enviado e a situação ainda é Em aberto',regra:{casou:true,resumo:['Situação: Em andamento','Mensagem Threema'],monitorar:true,resolvido:false},
+  chamado:{protocolo:'2611070MEUH6DQQ',resolvido:false,origem:'devolucao'}},
+ '311299':{plataforma:'Shopee',conta:'vortan',status:'Devolução solicitada',status_linhas:[],status_lido_em:'01/12/2026 09:41',rastreio:'BR2611309999X',localizacao:'Entregue',
+  correios:false,localizacao_em:null,rastreio_lido_em:null,servico_envio:null,postagem:null,previsao_transportadora:null,entregar_ate:null,entregue_em:'30/11/2026 15:02',problema:'Destinatário ausente',
+  volta:{rastreio:'BR2611RETURN1',localizacao:'A caminho do vendedor',em:'01/12/2026 08:00',grave:true},situacao:'Entregue',divergencia:null,regra:{casou:false,resumo:[],monitorar:false,resolvido:false},chamado:null}};
 const TROCAS={'311214':[
  {id:3,quando:'2026-11-29T09:13:41-03:00',data:'29/11/2026',hora:'09:13',de:{id:9,nome:'Atendido'},para:{id:6,nome:'Em aberto'},usuario:'Robô da Margem',observacao:null,fora_da_tabela:false},
  {id:2,quando:'2026-11-29T09:13:40-03:00',data:'29/11/2026',hora:'09:13',de:{id:83955,nome:'Aguardando Cancelamento'},para:{id:9,nome:'Atendido'},usuario:'Robô da Margem',observacao:null,fora_da_tabela:false},
@@ -79,6 +94,9 @@ function fake(opts={}){
   altExtra:{},depois:{},incluirResp:null,tirarResp:null,buscaResp:null,aviso:null,
   // 30/11/2026: o Mudar situação (`sit`, `feitas`, `mudarResp`) e as Ocorrências do pedido.
   mudarResp:null,sit:{},feitas:{},ocorrencias:{}};
+ // 01/12/2026: a coluna Status (`logistica`; `logisticaErro` = a rota não existe, a API antiga) e o
+ // painel dela (`casos`, `casoResp`).
+ f.logistica=plain(LOGISTICA);f.casos=plain(CASOS);f.logisticaErro=opts.logisticaErro===true;f.casoResp=null;
  f.state={products:plain(PRODUTOS),deposits:[{id:'geral',name:'Geral'}],orders:[],purchases:[],movements:[],events:[],accounts:[],situations:{names:NOMES,orders:{}},consulta};
  // Segura a resposta de um caminho até f.release(caminho) (para ver o "Carregando…").
  f.hold=p=>{let open;const gate=new Promise(r=>{open=r;});f.held[p]={gate,open};};
@@ -92,6 +110,7 @@ function fake(opts={}){
   if(/^\/api\/(produto-cadastros|produto-midias)\//.test(u.pathname))return reply(503,{});
   if(u.pathname==='/api/produto-regras/lista')return f.regrasErro?reply(503,{}):reply(200,{produtos:plain(Object.fromEntries(body.produtos.filter(p=>REGRAS[p.sku]).map(p=>[p.sku,REGRAS[p.sku]]))),ignorados:[]});
   if(u.pathname==='/api/chamados/por-pedidos')return f.chamadosErro?reply(503,{}):reply(200,{pedidos:plain(CHAMADOS)});
+  if(u.pathname==='/api/pedidos-venda/logistica')return f.logisticaErro?reply(404,{}):reply(200,{pedidos:Object.fromEntries(body.numeros.filter(n=>f.logistica[n]).map(n=>[n,f.logistica[n]]))});
   if(u.pathname==='/api/erp-local/store-sales/lista'){
    const items=body.q==='nada'?[]:f.vendas;
    return reply(200,{items,total:body.q==='nada'?0:f.total,offset:body.offset,limit:body.limit,...(f.fora===undefined?{}:{fora_do_filtro:f.fora}),situations:{6:'Em aberto',15:'Em andamento',21:'Em digitação'},opcoes:OPCOES});
@@ -102,11 +121,12 @@ function fake(opts={}){
   if(u.pathname==='/api/erp-local/store-sales/detail')return reply(200,{number:u.searchParams.get('number'),channel:u.searchParams.get('channel'),store_id:u.searchParams.get('store'),store:'conta',status:'paid',items:[],item_count:0,quantity_sum:0,items_total:'0',freight:null,discount:null,order_total:'0',orders:[u.searchParams.get('number')],fulfilled_by:'MERCHANT',recipient:{},buyer:{},missing:[]});
   if(u.pathname==='/api/erp-local/store-sales/ocorrencias'){const n=u.searchParams.get('numero');return reply(200,{numero:n,lido_em:f.ocorrencias[n]?'2026-11-30T13:00:00+00:00':null,ocorrencias:f.ocorrencias[n]||[]});}
   if(u.pathname==='/api/erp-local/store-sales/resumo')return f.resumoResp?reply(...f.resumoResp):RESUMO[u.searchParams.get('number')]?reply(200,RESUMO[u.searchParams.get('number')]):reply(200,{number:u.searchParams.get('number'),cliente:{nome:'',endereco:'',cep:'',cidade:''},produtos:null,totais:{produtos:null,desconto:null,total:null}});
-  const m=u.pathname.match(/^\/api\/pedidos-venda\/(\d+)\/(situacoes|frete|alteracoes|trocar-produto|incluir-produto|tirar-produto|produtos-com-estoque|situacao)$/);
+  const m=u.pathname.match(/^\/api\/pedidos-venda\/(\d+)\/(situacoes|frete|alteracoes|trocar-produto|incluir-produto|tirar-produto|produtos-com-estoque|situacao|logistica)$/);
   if(m){
    const [,n,what]=m;
    // 30/11/2026: `f.sit[n]` = as chaves novas da rota (situacao, destinos, pode_mudar, motivo); sem elas, a rota de antes.
    const trocas=()=>[...(f.feitas[n]||[]),...(TROCAS[n]||[])];
+   if(what==='logistica')return f.casoResp?reply(...f.casoResp):reply(200,{numero:n,caso:f.casos[n]||null});
    if(what==='situacoes')return f.situacoesResp?reply(...f.situacoesResp):reply(200,{numero:n,trocas:trocas(),...(f.sit[n]||{})});
    if(what==='situacao'&&method==='POST'){
     if(f.mudarResp)return reply(...f.mudarResp);
@@ -153,4 +173,4 @@ function fake(opts={}){
  return f;
 }
 
-module.exports={VORTAN,FORPAPER,MARQUEZINI,VENDAS,NOITE,COPIA_LIDA,OPCOES,NOMES,PRODUTOS,REGRAS,CHAMADOS,TROCAS,RESUMO,ALTERACAO,INCLUIDO,REMOVIDO,fake,plain};
+module.exports={VORTAN,FORPAPER,MARQUEZINI,VENDAS,NOITE,COPIA_LIDA,OPCOES,NOMES,PRODUTOS,REGRAS,CHAMADOS,LOGISTICA,CASOS,TROCAS,RESUMO,ALTERACAO,INCLUIDO,REMOVIDO,fake,plain};

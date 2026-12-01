@@ -1,6 +1,7 @@
 'use strict';
 // M-178/M-179/M-180 (Pedidos 2, 29/11/2026): o painel de 480px à direita, de cima a baixo, um por vez:
-// "Situações do pedido N" (clique na Situação) e "Pedido N", o resumo (clique no Pedido marketplace), com
+// "Situações do pedido N" (clique na Situação), "Status do pedido N" (clique no Status, 01/12/2026: o que
+// a Logística guarda do pedido, só leitura) e "Pedido N", o resumo (clique no Pedido marketplace), com
 // o "Alterar" dos produtos vendidos e o grupo ALTERAÇÕES. Desde 30/11/2026 o N é o número do pedido NA
 // CONTA (é ele que nomeia o pedido; o número do sistema fica só no grupo VENDA). A lista segue à esquerda, sem fundo escuro:
 // encolhe 480px (CSS, body[data-painel-lateral]) e não é redesenhada para abrir ou fechar o painel, então
@@ -35,11 +36,11 @@ function pvPainelAbrir(tipo,chave){
  if(tipo==='situacoes'&&!pvNumeroDe(venda))return;
  pvMenuClose();
  const p={tipo,chave,venda,seq:++pvPainelSeq};
- if(tipo==='situacoes')p.estado='carregando';
+ if(tipo==='situacoes'||tipo==='status')p.estado='carregando';
  else{p.resumoEstado='carregando';p.freteEstado=pvNumeroDe(venda)?'carregando':'sem';p.alt=pvNumeroDe(venda)?{estado:'carregando'}:null;}
  pvPainel=p;pvPainelDesenhar({topo:true});pvMarcarLinha();
  document.getElementById('pv-painel-fechar')?.focus();
- if(tipo==='situacoes')pvLerSituacoes(p);else pvLerResumo(p);
+ if(tipo==='situacoes')pvLerSituacoes(p);else if(tipo==='status')pvLerStatus(p);else pvLerResumo(p);
 }
 function pvPainelFechar({focus=false}={}){
  const p=pvPainel;if(!p)return;
@@ -48,7 +49,7 @@ function pvPainelFechar({focus=false}={}){
  document.getElementById('pv-painel')?.remove();
  delete document.body.dataset.painelLateral;
  pvMarcarLinha();
- if(focus)document.querySelector(`[data-pv-row="${pvSel(p.chave)}"] ${p.tipo==='situacoes'?'[data-pv-situacoes]':'[data-pv-resumo]'}`)?.focus();
+ if(focus)document.querySelector(`[data-pv-row="${pvSel(p.chave)}"] ${p.tipo==='situacoes'?'[data-pv-situacoes]':p.tipo==='status'?'[data-pv-status]':'[data-pv-resumo]'}`)?.focus();
 }
 // Esc (pedidos2.js, depois do menu da barra): a caixa aberta (Trocar por, Incluir ou a pergunta da
 // lixeira) primeiro, depois a pergunta do Mudar situação, depois o painel. Enviando, nada fecha.
@@ -76,13 +77,13 @@ function pvPainelDesenhar({topo=false}={}){
  if(!root){root=document.createElement('aside');root.id='pv-painel';root.className='pv-painel';root.setAttribute('role','dialog');root.setAttribute('aria-modal','false');root.setAttribute('aria-labelledby','pv-painel-titulo');document.body.append(root);}
  root.dataset.tipo=p.tipo;
  document.body.dataset.painelLateral=p.tipo;
- root.innerHTML=pvPainelTopo(p)+`<div class="pv-painel-corpo">${p.tipo==='situacoes'?pvSituacoesHtml(p):pvResumoHtml(p)}</div>`;
+ root.innerHTML=pvPainelTopo(p)+`<div class="pv-painel-corpo">${p.tipo==='situacoes'?pvSituacoesHtml(p):p.tipo==='status'?pvStatusHtml(p):pvResumoHtml(p)}</div>`;
  const corpo=root.querySelector('.pv-painel-corpo');if(corpo&&!topo)corpo.scrollTop=scroll;
  if(focusKey){const el=root.querySelector(`[data-pv-focus="${pvSel(focusKey)}"]`);if(el&&!el.disabled){el.focus();if(pos)try{el.setSelectionRange(pos[0],pos[1]);}catch(_){}}}
  else if(inside&&a?.id&&root.querySelector('#'+a.id))root.querySelector('#'+a.id).focus();
 }
 function pvPainelTopo(p){
- const v=p.venda,n=v.number||pvDash,title=p.tipo==='situacoes'?`Situações do pedido ${n}`:`Pedido ${n}`;
+ const v=p.venda,n=v.number||pvDash,title=p.tipo==='situacoes'?`Situações do pedido ${n}`:p.tipo==='status'?`Status do pedido ${n}`:`Pedido ${n}`;
  const sub=[pvMarketplace(v),v.store].filter(Boolean).map(esc).join(' · ');
  return `<div class="pv-painel-topo"><div class="pv-painel-titulos"><h2 id="pv-painel-titulo">${esc(title)}${v.number?`<button type="button" class="pv-copiar" data-copy="${esc(v.number)}" title="Copiar o número do pedido" aria-label="Copiar o número do pedido ${esc(v.number)}">${icon('copy')}</button>`:''}</h2><p class="pv-painel-sub">${sub}</p></div><button type="button" class="pv-botao" id="pv-painel-fechar" data-pv-painel-fechar>× Fechar</button></div>`;
 }
@@ -180,6 +181,71 @@ function pvSituacoesHtml(p){
   return `<tr><td>${pvDataHora(t.data,t.hora)}</td><td>${transicao}</td><td class="pv-uma"${pvTip(usuario)}>${esc(usuario)}</td><td class="pv-obs"${pvTip(obs)}>${obs?esc(obs):pvDash}</td></tr>`;
  }).join('');
  return `${mudar}<div class="pv-moldura"><table class="pv-tabela pv-tabela-situacoes"><colgroup><col class="pv-c78"><col class="pv-c186"><col class="pv-c96"><col></colgroup><thead><tr><th>Data e hora</th><th>Transição</th><th>Usuário</th><th>Observação</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+}
+
+// ─── Status do pedido N (01/12/2026) ─────────────────────────────────────────────────────────────
+// O que o Raio-X da Logística mostra do pedido, agora também aqui (a Logística segue igual, por enquanto
+// as duas mostram): o status na plataforma aberto campo a campo, o envio com a localização, a regra da
+// aba Status e o chamado. Vem de GET /api/pedidos-venda/{numero}/logistica, que monta com o mesmo código
+// da Logística. SÓ LEITURA: atualizar status e localização, editar o caso e as ações da regra continuam lá.
+// Pedido sem caso na Logística (cancelado, cópia antiga, venda ainda sem número): só o que o ERP leu.
+async function pvLerStatus(p){
+ const n=pvNumeroDe(p.venda);
+ if(!n){p.caso=null;p.estado='ok';if(pvPainel===p)pvPainelDesenhar();return;}
+ try{const d=await pvDavinciGet(`/api/pedidos-venda/${encodeURIComponent(n)}/logistica`);if(!('caso' in d))throw new Error('formato');p.caso=d.caso&&typeof d.caso==='object'?d.caso:null;p.estado='ok';}
+ catch(_){p.estado='erro';}
+ if(pvPainel===p)pvPainelDesenhar();
+}
+const pvCopiarBotao=(texto,oque)=>`<button type="button" class="pv-copiar" data-copy="${esc(texto)}" title="Copiar ${esc(oque)}" aria-label="Copiar ${esc(oque)}">${icon('copy')}</button>`;
+const PV_APROX='Data aproximada: a plataforma não informa a hora exata deste campo';
+function pvStatusLinhasHtml(c){
+ const linhas=Array.isArray(c.status_linhas)?c.status_linhas.filter(l=>l&&typeof l==='object'):[];
+ if(!linhas.length)return pvCampo('Status',`<strong>${pvTexto(c.status)}</strong>${c.status?pvCopiarBotao(c.status,'a chave do status'):''}`);
+ const rows=linhas.map(l=>`<div class="pv-status-linha"><span class="pv-status-quando"${l.aprox?` title="${esc(PV_APROX)}"`:''}><span class="pv-status-aprox">${l.aprox?'~':''}</span>${esc(l.quando||pvDash)}</span><span class="pv-status-oque"><span class="pv-cinza">${esc(l.rotulo||'')}:</span> ${pvTexto(l.valor)}</span></div>`).join('');
+ return `<div class="pv-status-linhas">${rows}</div>${linhas.some(l=>l.aprox)?`<p class="pv-status-rodape">~ data aproximada: a plataforma não informa a hora exata deste campo.</p>`:''}`;
+}
+function pvStatusHtml(p){
+ if(p.estado==='carregando')return pvNota('Carregando…');
+ if(p.estado==='erro')return pvNota('Não foi possível ler agora.');
+ const v=p.venda,c=p.caso,key=p.chave;
+ const naConta=v.status_nome?pvCampo('Na conta',pvTexto(v.status_nome)):'';
+ const previsao=pvCampo('Previsão de entrega',pvTexto(v.previsao_entrega));
+ const situacaoNome=v.bling_situation!==null&&v.bling_situation!==undefined&&v.bling_situation!==''?String(pvNames()[String(v.bling_situation)]||v.bling_situation):'';
+ if(!c){
+  const rastreio=v.rastreio||pvTracking.get(key)||'';
+  return `<section class="pv-grupo"><h3 class="pv-grupo-titulo">Status na plataforma</h3>${naConta||pvCampo('Na conta',pvDash)}${pvNota('A Logística não acompanha este pedido: sem linha do tempo nem localização.')}</section>`
+   +`<section class="pv-grupo"><h3 class="pv-grupo-titulo">Envio</h3>${pvCampo('Rastreio',rastreio?`<span class="pv-mono">${esc(rastreio)}</span>${pvCopiarBotao(rastreio,'o rastreio')}`:pvDash)}${previsao}</section>`
+   +(situacaoNome?`<section class="pv-grupo"><h3 class="pv-grupo-titulo">Situação</h3>${pvCampo('Situação',esc(situacaoNome))}</section>`:'');
+ }
+ // Status na plataforma: a linha do tempo, a chave (a mesma da aba Status da Logística) e quando foi lido.
+ const temLinhas=Array.isArray(c.status_linhas)&&c.status_linhas.some(l=>l&&typeof l==='object');
+ const chave=c.status&&temLinhas?pvCampo('Chave',`<span>${esc(c.status)}</span>${pvCopiarBotao(c.status,'a chave do status')}`):'';
+ const status=`<section class="pv-grupo"><h3 class="pv-grupo-titulo">Status na plataforma</h3>${pvStatusLinhasHtml(c)}${chave}${c.status_lido_em?pvCampo('Lido em',esc(c.status_lido_em)):''}</section>`;
+ // Envio: a devolução (se houver pacote voltando), o rastreio, a localização e de onde ela veio.
+ const volta=c.volta&&typeof c.volta==='object'?c.volta:null,ida=volta?' (ida)':'';
+ const voltaTexto=volta?[volta.rastreio,volta.localizacao].filter(Boolean).join(' — ')+(volta.em?` (${volta.em})`:''):'';
+ const rastreio=c.rastreio||v.rastreio||pvTracking.get(key)||'';
+ const lido=c.correios?(c.localizacao_em?`Correios · lido em ${c.rastreio_lido_em||c.localizacao_em} · último movimento ${c.localizacao_em}`:'Sem leitura dos Correios ainda.'):c.localizacao?'Pela plataforma: é a situação do envio lá, não o local físico.':'';
+ const envio=`<section class="pv-grupo"><h3 class="pv-grupo-titulo">Envio</h3>`
+  +(volta?pvCampo('Devolução',`<span${volta.grave?' class="pv-grave"':''}>${esc(voltaTexto)}</span>`):'')
+  +pvCampo(`Rastreio${ida}`,rastreio?`<span class="pv-mono">${esc(rastreio)}</span>${pvCopiarBotao(rastreio,'o rastreio')}`:pvDash)
+  +pvCampo(`Localização${ida}`,`<span data-pv-localizacao>${pvTexto(c.localizacao)}</span>`)
+  +(lido?`<p class="pv-status-rodape">${esc(lido)}</p>`:'')
+  +(c.servico_envio?pvCampo('Serviço de envio',esc(c.servico_envio)):'')
+  +(c.postagem?pvCampo('Postagem',esc(c.postagem)):'')
+  +(c.previsao_transportadora?pvCampo('Previsão da transportadora',esc(c.previsao_transportadora)):'')
+  +(c.entregar_ate?pvCampo('Entregar até',esc(c.entregar_ate)):'')
+  +previsao
+  +(c.entregue_em?pvCampo('Entregue em',esc(c.entregue_em)):'')
+  +(c.problema?pvCampo('Problema',`<span class="pv-grave">${esc(c.problema)}</span>`):'')
+  +'</section>';
+ // Situação: a de agora, a divergência que a Logística viu e o que a regra da aba Status dela faria.
+ const r=c.regra&&typeof c.regra==='object'?c.regra:{},resumo=Array.isArray(r.resumo)?r.resumo.filter(Boolean):[];
+ const regra=!r.casou&&!r.resolvido&&c.status?'<strong class="pv-alerta">nenhuma</strong> — combinação nova; decidir na aba Status da Logística.':resumo.length?esc(resumo.join(' · ')):pvDash;
+ const situacao=`<section class="pv-grupo"><h3 class="pv-grupo-titulo">Situação</h3>${pvCampo('Situação',pvTexto(situacaoNome||c.situacao))}${c.divergencia?pvCampo('Divergência',`<span class="pv-alerta">${esc(c.divergencia)}</span>`):''}${pvCampo('Regra da aba Status',`${regra}${r.monitorar?' <span class="pv-etiqueta-azul">monitorar</span>':''}`)}</section>`;
+ const ch=c.chamado&&typeof c.chamado==='object'?c.chamado:null;
+ const chamado=ch?`<section class="pv-grupo"><h3 class="pv-grupo-titulo">Chamado</h3>${pvCampo('Protocolo',ch.protocolo?`<span class="pv-mono">${esc(ch.protocolo)}</span>${pvCopiarBotao(ch.protocolo,'o protocolo')}`:pvDash)}${ch.resolvido===null||ch.resolvido===undefined?'':pvCampo('Estado',ch.resolvido?'Resolvido':'Aberto')}${ch.origem?pvCampo('Origem',esc(ch.origem)):''}</section>`:'';
+ return status+envio+situacao+chamado;
 }
 
 // ─── Pedido N: o resumo (M-179) ──────────────────────────────────────────────────────────────────
@@ -471,6 +537,8 @@ document.addEventListener('click',e=>{
  if(resumo&&pvOnList()){pvPainelAbrir('resumo',resumo.dataset.pvResumo);return;}
  const situacoes=e.target.closest('[data-pv-situacoes]');
  if(situacoes&&pvOnList()){pvPainelAbrir('situacoes',situacoes.dataset.pvSituacoes);return;}
+ const status=e.target.closest('[data-pv-status]');
+ if(status&&pvOnList()){pvPainelAbrir('status',status.dataset.pvStatus);return;}
  if(!pvPainel||!e.target.closest('#pv-painel'))return;
  if(e.target.closest('[data-pv-painel-fechar]')){pvPainelFechar({focus:true});return;}
  const alterar=e.target.closest('[data-pv-alterar]');if(alterar){pvTrocarAbrir(Number(alterar.dataset.pvAlterar));return;}

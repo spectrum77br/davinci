@@ -711,7 +711,7 @@ body.embedded[data-screen=orders] header #refresh,body.embedded[data-screen=orde
 .pv-grid>thead>tr>th{background:rgb(243,244,246);padding:0 8px;font-size:11px;font-weight:600;line-height:14px;text-transform:none;letter-spacing:0}
 .pv-grid>tbody>tr>td{padding:6px 8px}
 .pv-grid .pv-col-pick{width:34px}.pv-grid .pv-col-numero{width:78px}.pv-grid .pv-col-data{width:88px}.pv-grid .pv-col-cliente{width:210px}
-.pv-grid .pv-col-previsao_entrega{width:96px}.pv-grid .pv-col-total{width:96px}.pv-grid .pv-col-situacao{width:196px}.pv-grid .pv-col-conta{width:170px}.pv-grid .pv-col-pedido_marketplace{width:214px}
+.pv-grid .pv-col-status{width:150px}.pv-grid .pv-col-previsao_entrega{width:96px}.pv-grid .pv-col-total{width:96px}.pv-grid .pv-col-situacao{width:196px}.pv-grid .pv-col-conta{width:170px}.pv-grid .pv-col-pedido_marketplace{width:214px}
 .pv-grid .pv-col-produtos{width:300px}.pv-grid .pv-col-sku{width:170px}
 .pv-grid .pv-col-resto{width:auto}.pv-grid>thead>tr>.pv-resto,.pv-grid>tbody>tr>.pv-resto{padding:0}
 .pv-grid .pv-col-produtos_categoria,.pv-grid .pv-col-produtos_condicoes,.pv-grid .pv-col-centro_custo,.pv-grid .pv-col-tag_envio{width:130px}
@@ -743,7 +743,7 @@ body.embedded[data-screen=orders] header #refresh,body.embedded[data-screen=orde
    (Situações do pedido) ou o Número (Pedido N). */
 .pv-grid>tbody>tr.is-open>td{background:rgb(239,246,255)}
 .pv-grid>tbody>tr.is-open>td.pv-pick{box-shadow:inset 2px 0 0 rgb(36,99,235)}
-.pv-grid>tbody>tr[data-pv-open=situacoes] .pv-situacao,.pv-grid>tbody>tr[data-pv-open=resumo] .pv-num{font-weight:600}
+.pv-grid>tbody>tr[data-pv-open=situacoes] .pv-situacao,.pv-grid>tbody>tr[data-pv-open=status] .pv-status,.pv-grid>tbody>tr[data-pv-open=resumo] .pv-num{font-weight:600}
 .pv-pager{margin-top:10px}
 .pv-fora-do-filtro{margin:0 0 8px;font-size:12px;line-height:16px;color:rgb(107,114,128)}
 /* 30/11/2026: a lista no corte do painel também com ele fechado (como a de Produtos guarda a coluna do
@@ -785,6 +785,18 @@ body[data-screen=orders][data-orders-view=store][data-painel-lateral] #notice{ma
 .pv-painel .pv-tabela td.pv-uma{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pv-painel .pv-tabela td.pv-obs{overflow-wrap:anywhere}
 .pv-cinza{color:rgb(107,114,128)}
+/* Status do pedido N (01/12/2026): a linha do tempo do status (data de 118px em cinza, "~" na aproximada),
+   o rodapé cinza de 11px e as cores de alerta (âmbar), grave (vermelho) e o selo azul "monitorar". */
+.pv-status-linhas{display:flex;flex-direction:column;gap:2px;padding:1px 0 4px}
+.pv-status-linha{display:flex;gap:8px;font-size:12px;line-height:16px;color:rgb(15,23,41)}
+.pv-status-quando{flex:none;width:118px;white-space:nowrap;font-variant-numeric:tabular-nums;color:rgb(107,114,128)}
+.pv-status-aprox{display:inline-block;width:8px}
+.pv-status-oque{min-width:0;overflow-wrap:anywhere}
+.pv-painel .pv-status-rodape{margin:0;padding:1px 0 3px;font-size:11px;line-height:14px;color:rgb(107,114,128)}
+.pv-painel .pv-valor .pv-copiar{margin-left:4px;vertical-align:middle}
+.pv-alerta{color:rgb(180,83,9)}
+.pv-grave{font-weight:600;color:rgb(190,18,60)}
+.pv-etiqueta-azul{display:inline-block;padding:0 4px;border-radius:3px;background:rgb(219,234,254);font-size:10.5px;font-weight:600;line-height:16px;color:rgb(30,64,175)}
 /* Pedido N: grupos (11px/700, maiúsculas, cinza), rótulo de 128px (11px/600) e valor de 12px. */
 .pv-grupo{margin-top:16px}
 .pv-grupo:first-child{margin-top:0}

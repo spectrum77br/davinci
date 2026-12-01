@@ -39,6 +39,10 @@ function pvReplyText(d,fallback){
 // .pv-col-<chave> do bling-layout.css). As chaves são as do Excel (contrato §7.2).
 const pvColumns=[
  ['data','Data',88],['cliente','Cliente',210],['total','Total (R$)',96],['situacao','Situação',196],
+ // 01/12/2026: o status do pedido NA PLATAFORMA, o mesmo da coluna "Status Plataforma" da Logística (lido
+ // de lá para os pedidos da página). O clique abre o painel "Status do pedido N", com o envio e a
+ // localização. Só na tela: o Excel não leva esta coluna (PV_SO_NA_TELA).
+ ['status','Status na plataforma',150,'Status'],
  // 01/12/2026: o dia que a loja promete ao comprador (Shopee e Amazon no pedido, Mercado Livre no envio);
  // onde a loja não diz (TikTok, cópias), "—". No cabeçalho vai abreviada (96px: com ela as colunas de
  // sempre ainda cabem na lista ao lado do painel, sem rolar); no Layout e no Excel, o nome inteiro.
@@ -48,7 +52,8 @@ const pvColumns=[
  ['etiqueta','Etiqueta',156],['rastreamento','Rastreamento',170],['chamado','Chamado',104],
 ].map(([key,label,width,head])=>({key,label,width,head:head||label}));
 const PV_PICK_COL=34,PV_NUMBER_COL=214;
-const pvDefault=new Set(['data','cliente','total','situacao','previsao_entrega','conta']);
+const pvDefault=new Set(['data','cliente','total','situacao','status','previsao_entrega','conta']);
+const PV_SO_NA_TELA=new Set(['status']);
 // O Layout em A–Z (pt-BR); as dez novas começam desmarcadas. A escolha fica neste navegador.
 const pvLayoutColumns=()=>[...pvColumns].sort((a,b)=>pvAZ(a.label,b.label));
 const PV_COLUMNS_KEY='erp.pedidos2.colunas';
@@ -219,6 +224,30 @@ function pvChamadosPorNumero(){
  for(const [k,v] of Object.entries(pvChamados.pedidos)){if(!v||typeof v!=='object')continue;const n=String(v.pedido_bling||k),estado=v.estado==='aberto'?'Aberto':'Resolvido';if(out[n]!=='Aberto')out[n]=estado;}
  return out;
 }
+// ─── Status na plataforma (DaVinci, POST /api/pedidos-venda/logistica) ───────────────────────────
+// 01/12/2026: o que a Logística guarda de cada pedido (status na plataforma e localização), lido só para
+// os pedidos da página à vista, a cada leitura do state. Os da leitura anterior ficam na tela até a nova
+// chegar (a célula não pisca a cada minuto). Pedido sem caso lá (cancelado, cópia antiga) mostra o status
+// que o ERP leu na conta; com a rota fora do ar, o mesmo, e a célula não abre painel.
+let pvStatus={key:'',state:'',pedidos:{},seq:0};
+function pvStatusEnsure(){
+ if(typeof davinciPost!=='function'||!storeSales)return;
+ const numeros=[...new Set((storeSales.items||[]).map(s=>String(s.bling_number||'')).filter(n=>/^\d{1,20}$/.test(n)))].sort();
+ const key=`${stateAt?.getTime?.()||''}|${numeros.join(',')}`;
+ if(key===pvStatus.key)return;
+ const seq=++pvStatus.seq;
+ if(!numeros.length){pvStatus={key,state:'ok',pedidos:{},seq};return;}
+ pvStatus={...pvStatus,key,state:pvStatus.state==='ok'?'ok':'loading',seq};
+ davinciPost('/api/pedidos-venda/logistica',{numeros}).then(d=>{
+  if(seq!==pvStatus.seq)return;
+  if(!d||typeof d.pedidos!=='object'||!d.pedidos)throw new Error('formato');
+  pvStatus={...pvStatus,state:'ok',pedidos:d.pedidos};
+ }).catch(()=>{if(seq===pvStatus.seq)pvStatus={...pvStatus,state:'erro',pedidos:{}};})
+ .finally(()=>{if(seq===pvStatus.seq&&pvOnList())pvRender();});
+}
+const pvStatusOf=s=>{const c=s?.bling_number?pvStatus.pedidos[String(s.bling_number)]:null;return c&&typeof c==='object'?c:null;};
+// O texto da célula: o da Logística; sem caso, o que o ERP leu na conta (nas cópias ele vem vazio).
+const pvStatusTexto=s=>String(pvStatusOf(s)?.status||s?.status_nome||'');
 const pvNeedsRulesForList=()=>pvLayoutOn('centro_custo')||pvLayoutOn('produtos_condicoes');
 const pvNeedsChamadosForList=()=>pvLayoutOn('chamado');
 // Quando o que a tela precisa do DaVinci chega: a lista que esperava sai, e a tela mostra.
@@ -398,6 +427,14 @@ function pvCell(c,s,key){
   }
   case 'total':return `<td class="pv-right">${pvMoney(s.total)}</td>`;
   case 'previsao_entrega':return `<td>${s.previsao_entrega?esc(s.previsao_entrega):pvDash}</td>`;
+  case 'status':{
+   const caso=pvStatusOf(s),texto=pvStatusTexto(s);
+   if(!texto&&!caso)return `<td>${pvDash}</td>`;
+   // Sem a rota (API antiga ou fora do ar) não há o que abrir: só o texto.
+   if(pvStatus.state==='erro')return `<td${pvTip(texto)}>${esc(texto)}</td>`;
+   const dica=`${texto||'Sem status'}${caso?.localizacao?` · ${caso.localizacao}`:''} — clique para ver o envio e a localização`;
+   return `<td><button type="button" class="pv-link pv-status" data-pv-status="${esc(key)}" title="${esc(dica)}">${esc(texto||pvDash)}</button></td>`;
+  }
   case 'situacao':{
    const name=s.bling_situation!==null&&s.bling_situation!==undefined&&s.bling_situation!==''?String(pvNames()[String(s.bling_situation)]||s.bling_situation):'';
    if(!s.bling_number)return `<td>${pvDash}</td>`;
@@ -454,7 +491,7 @@ function pvRow(s){
 // 30/11/2026 (pedido do dono): a lista fica sempre no corte do painel, como a de Produtos guarda a coluna
 // do estoque. Com o painel fechado, o lugar dele (480px) mostra a dica; aberto, o painel cobre esse lugar e
 // a lista não muda de largura.
-const PV_LADO='<aside class="pv-lado" aria-label="Detalhes do pedido"><div class="p2-frame p2-side-empty">Clique no pedido ou na situação para ver os detalhes</div></aside>';
+const PV_LADO='<aside class="pv-lado" aria-label="Detalhes do pedido"><div class="p2-frame p2-side-empty">Clique no pedido, na situação ou no status para ver os detalhes</div></aside>';
 const PV_RESTO_TD='<td class="pv-resto" aria-hidden="true"></td>';
 function pvTable(){
  const cols=pvVisible(),rows=storeSales?.items||[],keys=rows.map(pvSaleKey),all=keys.length>0&&keys.every(k=>pvPicks.has(k));
@@ -481,6 +518,7 @@ function storeSalesPage(){
  const need=key=>pvShown(key)||pvMenu==='layout'&&pvLayoutOpen.has(key);
  if(need('centro_custo')||need('produtos_condicoes'))pvRulesEnsure();
  if(need('chamado'))pvChamadosEnsure();
+ if(pvShown('status'))pvStatusEnsure();
  const erro=pvLoad.error?`<p class="lst-erro" role="alert">${esc(pvLoad.error)} <button type="button" class="lst-link" data-pv-retry>Tentar de novo</button></p>`:'';
  return `<section class="native-list pv-list${(pvLoad.loading||pvLoad.waiting)&&storeSales?' is-loading':''}">${pvOwnTab()?salesTabs():''}${pvBar()}${erro}${pvForaDoFiltro()}<div class="pv-split"><div class="pv-split-list">${pvTable()}${pvPager()}</div>${PV_LADO}</div></section>`;
 }
@@ -532,7 +570,7 @@ document.addEventListener('scroll',e=>{const t=e.target;if(t&&t.nodeType===1&&t.
 // marketplace sempre). Centro de custo, condições e chamado vão do navegador (lidos no DaVinci).
 async function pvExcel(){
  if(pvExcelBusy)return;
- const cols=['pedido_marketplace',...pvVisible().map(c=>c.key)];
+ const cols=['pedido_marketplace',...pvVisible().map(c=>c.key).filter(k=>!PV_SO_NA_TELA.has(k))];
  pvExcelBusy=true;pvRender();
  try{
   if(cols.includes('centro_custo')||cols.includes('produtos_condicoes')||pvNeedsRulesForList()){

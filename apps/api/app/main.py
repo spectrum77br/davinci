@@ -94,6 +94,7 @@ from app.routers import produto_regras as produto_regras_router
 from app.routers import centros_custo as centros_custo_router
 from app.routers import pedido_alteracoes as pedido_alteracoes_router
 from app.routers import pedido_frete as pedido_frete_router
+from app.routers import pedido_logistica as pedido_logistica_router
 from app.routers import pedido_situacoes as pedido_situacoes_router
 from app.routers import pedido_transicoes as pedido_transicoes_router
 from app.routers import anuncios as anuncios_router
@@ -332,6 +333,8 @@ app.include_router(centros_custo_router.router)
 app.include_router(pedido_transicoes_router.router)
 app.include_router(pedido_situacoes_router.router)
 app.include_router(pedido_alteracoes_router.router)
+# 01/12/2026: o status na plataforma, o envio e a localização no Pedidos 2 (lê a Logística).
+app.include_router(pedido_logistica_router.router)
 app.include_router(pedido_frete_router.router)
 app.include_router(garantias_router.router)
 # Garantias: nada de query de /api/garantias no access log (nome/CPF ficam no corpo).
