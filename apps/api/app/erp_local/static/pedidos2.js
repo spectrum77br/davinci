@@ -350,6 +350,9 @@ async function loadStoreSales(){
  }
  pvLoad.waiting=false;
  const body={...pvBody(),offset:storeSalesOffset,limit:PV_PAGE},key=pvKeyOf({...body,limit:undefined});
+ // 01/12/2026: a lista pedida ANTES do primeiro estado (junto com ele, para a tela abrir mais cedo) vale
+ // para esse estado: com os mesmos filtros, não é pedida de novo quando ele chega.
+ if(stateAt&&!pvLoad.error&&pvLoad.key===JSON.stringify({...body,limit:undefined})+'|0')pvLoad.key=key;
  if(key===pvLoad.key&&(pvLoad.loading||pvLoad.error||storeSales))return;
  const seq=++pvLoad.seq;pvLoad.key=key;pvLoad.loading=true;pvLoad.error='';
  let d=null,error='';
@@ -600,6 +603,8 @@ function pvFocusOf(el){
 const PV_QUERY_BOX='form[data-pv-bar] [name=query]';
 let pvFrameLeft=0;
 function pvRender(){
+ // A lista pode chegar antes do estado (ela é pedida junto com ele): a tela desenha quando ele chegar.
+ if(!state)return;
  const a=document.activeElement,selector=pvFocusOf(a);let pos=null;
  if(selector&&a.dataset.pvFocus)try{pos=[a.selectionStart,a.selectionEnd];}catch(_){}
  const typed=selector&&a.matches?.(PV_QUERY_BOX)?a.value:null,y=window.scrollY;
