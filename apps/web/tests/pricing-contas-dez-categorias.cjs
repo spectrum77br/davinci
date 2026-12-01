@@ -210,20 +210,22 @@ async function main() {
     const tpl = descriptor.template.content
     const contas = tpl.slice(tpl.indexOf("tab === 'contas'"), tpl.indexOf("tab === 'produtos'"))
     // A tabela rola dentro do próprio quadro (para o lado e para baixo).
-    assert.match(contas, /<div class="border rounded-lg overflow-auto max-h-\[calc\(100vh-320px\)\]">\s*<table class="w-full text-sm border-collapse">\s*<thead class="sticky top-0 bg-muted z-10">/)
+    // M-217: moldura com raio de 4px (rounded) e cabeçalho branco, como a Tabela de Preços.
+    assert.match(contas, /<div class="border rounded overflow-auto max-h-\[calc\(100vh-320px\)\]">\s*<table class="w-full text-sm border-collapse">\s*<thead class="sticky top-0 bg-background z-10">/)
     const cab = contas.slice(0, contas.indexOf('</thead>'))
     const thFixa = (qual) => cab.match(new RegExp(`<th class="([^"]*)" data-coluna-fixa="${qual}">`))?.[1]
     const thPlat = thFixa('plataforma')
     const thConta = thFixa('conta')
     assert.ok(thPlat && thConta, 'Plataforma e Conta marcadas como fixas no cabeçalho')
-    for (const c of ['sticky', 'left-0', 'z-[1]', 'bg-muted', 'w-[100px]', 'min-w-[100px]']) assert.ok(thPlat.split(' ').includes(c), `th Plataforma: ${c}`)
-    for (const c of ['sticky', 'left-[100px]', 'z-[1]', 'bg-muted']) assert.ok(thConta.split(' ').includes(c), `th Conta: ${c}`)
-    // Com border-collapse a borda vertical de célula sticky não anda junto: as linhas das
-    // fixas são before:/after: de 1px (a da direita da Conta separa o que rola por baixo).
-    const LINHA_ESQ = 'before:absolute before:inset-y-0 before:-left-px before:w-px before:bg-border'
-    const LINHA_DIR = 'after:absolute after:inset-y-0 after:-right-px after:w-px after:bg-border'
-    assert.ok(thConta.includes(LINHA_DIR), 'cabeçalho: linha à direita da Conta')
-    assert.ok(!thPlat.includes('before:') && !thPlat.includes('after:'), 'cabeçalho sem linhas verticais, como antes')
+    for (const c of ['sticky', 'left-0', 'z-[1]', 'bg-background', 'w-[100px]', 'min-w-[100px]']) assert.ok(thPlat.split(' ').includes(c), `th Plataforma: ${c}`)
+    for (const c of ['sticky', 'left-[100px]', 'z-[1]', 'bg-background']) assert.ok(thConta.split(' ').includes(c), `th Conta: ${c}`)
+    // M-217: nenhuma linha vertical (nem os before:/after: das fixas) e cabeçalho sem borda.
+    assert.ok(!cab.includes('bg-muted'), 'cabeçalho branco, sem o cinza')
+    assert.ok(!/\bborder(-b)? border-border\b/.test(cab), 'cabeçalho sem borda')
+    assert.ok(!/\b(before|after):/.test(cab), 'cabeçalho sem linhas verticais nas fixas')
+    const corpo = contas.slice(contas.indexOf('<tbody>'), contas.indexOf('</tbody>'))
+    assert.ok(!/class="[^"]*\bborder border-border\b/.test(corpo), 'células sem borda (sem linhas verticais)')
+    assert.ok(!/\b(before|after):(absolute|inset|w-px|-left|-right)/.test(corpo), 'fixas sem as linhas before:/after:')
     // Pares: um por categoria ativa, com o nome e "marg frete" embaixo.
     assert.match(cab, /<th\s+v-for="\(label, i\) in tiposAba"\s+:key="i"\s+colSpan="2"[\s\S]*?<div>\{\{ label \}\}<\/div>\s*<div class="text-muted-foreground flex justify-center gap-3">\s*<span>marg<\/span><span>frete<\/span>/)
 
@@ -235,16 +237,16 @@ async function main() {
       for (const c of ['sticky', 'z-[1]', 'bg-background', qual === 'plataforma' ? 'left-0' : 'left-[100px]']) {
         assert.ok(classes.split(' ').includes(c), `linha nova, ${qual}: ${c}`)
       }
-      assert.ok(classes.includes(LINHA_ESQ), `linha nova, ${qual}: linha da esquerda`)
-      assert.equal(classes.includes(LINHA_DIR), qual === 'conta', `linha nova, ${qual}: linha da direita só na Conta`)
     }
+    assert.match(add, /<tr v-if="showAddAcc" class="border-t bg-blue-50\/40 dark:bg-blue-900\/10">/, 'linha nova: traço de cima')
     assert.match(add, /<td v-for="i in nTiposAba \* 2" :key="i" class="[^"]*">—<\/td>/)
 
     // Linhas das contas.
     const linha = contas.slice(contas.indexOf('<!-- data rows grouped by platform'))
-    assert.match(linha, /<span class="sticky left-3">\{\{ group\.label \}\} · \{\{ group\.rows\.length \}\} CONTA\(S\)<\/span>/,
-      'o nome do grupo acompanha ao rolar')
-    assert.match(linha, /<tr class="group\/linha hover:bg-accent\/30">/)
+    // M-217: sem a linha de subtítulo do grupo; a ordem continua a de accountsGrouped.
+    assert.ok(!contas.includes('{{ group.label }}') && !contas.includes('data-grupo-contas'), 'sem as linhas de grupo')
+    assert.match(linha, /<template v-for="group in accountsGrouped" :key="group\.platform">\s*<template v-for="acc in group\.rows" :key="acc\.id">\s*<tr class="group\/linha border-t hover:bg-accent\/30">/,
+      'as contas na ordem de accountsGrouped, cada linha com o traço de cima')
     const celPlat = linha.slice(linha.indexOf('<td\n'), linha.indexOf('data-coluna-plataforma'))
     assert.match(celPlat, /class="[^"]*\bsticky left-0 z-\[1\] w-\[100px\] min-w-\[100px\][^"]*"/)
     assert.match(celPlat, /isFlashed\(acc\.id, 'platform'\) \? 'bg-emerald-50 dark:bg-emerald-950' : 'bg-background'/,
@@ -256,8 +258,6 @@ async function main() {
     assert.match(celConta, /slotPopoverAccountId === acc\.id \? 'z-\[9\]' : 'z-\[1\]'/, 'a janela de Slots sobe junto')
     assert.match(celConta, /isFlashed\(acc\.id, 'name'\) \? 'bg-emerald-50 dark:bg-emerald-950' : 'bg-background'/)
     assert.ok(celConta.includes('data-coluna-fixa="conta"'))
-    assert.ok(celPlat.includes(LINHA_ESQ) && !celPlat.includes(LINHA_DIR), 'Plataforma: linha da esquerda')
-    assert.ok(celConta.includes(LINHA_ESQ) && celConta.includes(LINHA_DIR), 'Conta: linhas dos dois lados')
     assert.ok(!/class="[^"]*\brelative\b/.test(celConta.slice(0, celConta.indexOf('>'))), 'sticky já posiciona a janela de Slots')
     // Janela de Slots: tantos quantos a conta tem (5 ou até 10), com rolagem própria.
     assert.match(celConta, /<div v-for="i in slotPopoverValues\.length" :key="i">/)

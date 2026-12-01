@@ -267,7 +267,7 @@ for (const fora of ['Desconto até', 'Cupom até', 'Oferta limite']) assert.ok(!
 const celulas = contas.slice(contas.indexOf('<!-- afiliado / desconto / ads / custo total / margem mínima / obs (M-55/M-56/M-85) -->'))
 assert.match(celulas, /^<!-- [^>]*-->\s*<template v-for="f in camposAnotacao" :key="`c-\$\{f\.key\}`">/)
 const proprio = celulas.slice(0, celulas.indexOf('v-else'))
-assert.match(proprio, /<td\s+v-if="f\.tipo"\s+class="relative border border-border px-1 py-1 text-center w-\[62px\] min-w-\[62px\]"/)
+assert.match(proprio, /<td\s+v-if="f\.tipo"\s+class="relative px-1 py-1 text-center w-\[62px\] min-w-\[62px\]"/)
 const input = proprio.slice(proprio.indexOf('<input'), proprio.indexOf('/>'))
 for (const trecho of [
   ':value="textoAnotacao(acc, f)"',
@@ -290,8 +290,8 @@ assert.match(proprio, /v-if="estourouCustoTotal\(acc, f\.key\)"[\s\S]*?data-avis
 const td = celulas.slice(0, celulas.indexOf('</td>'))
 assert.match(td, /v-else-if="avisoAberto\(acc, f\)"[\s\S]*?data-aviso-custo-total-abaixo[\s\S]*?\{\{ avisoAberto\(acc, f\) \}\}[\s\S]*?@click="fecharAvisoCustoTotal\(acc\)"/)
 // Ads: mesma largura da coluna.
-assert.match(celulas, /v-else-if="f\.key === 'ads'"\s+class="border border-border px-1 py-1 text-center w-\[62px\] min-w-\[62px\]"/)
+assert.match(celulas, /v-else-if="f\.key === 'ads'"\s+class="px-1 py-1 text-center w-\[62px\] min-w-\[62px\]"/)
 // Obs continua como antes (clique para editar).
-assert.match(celulas, /<td\s+v-else\s+class="border border-border px-2 py-1\.5 text-xs cursor-pointer text-left max-w-\[260px\]"/)
+assert.match(celulas, /<td\s+v-else\s+class="px-2 py-1\.5 text-xs cursor-pointer text-left max-w-\[260px\]"/)
 console.log('pricing contas anotações: template ok')
 console.log('pricing-contas-anotacoes: ok')

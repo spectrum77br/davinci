@@ -6487,9 +6487,14 @@ watch(department, async () => {
         <AlertCircle class="h-4 w-4" /> {{ accountsErr }}
       </div>
 
-      <div class="border rounded-lg overflow-auto max-h-[calc(100vh-320px)]">
+      <!-- M-217 (01/12/2026): no visual da sub-aba Tabela de Preços (M-198):
+           moldura fina com raio de 4px (rounded), cabeçalho branco, nenhuma
+           linha vertical (nem nas fixas Plataforma e Conta) e cada linha só
+           com o traço de cima (border-t na linha); sem as linhas de grupo
+           ("AMAZON · 5 CONTA(S)") — a coluna Plataforma já diz a plataforma. -->
+      <div class="border rounded overflow-auto max-h-[calc(100vh-320px)]">
         <table class="w-full text-sm border-collapse">
-          <thead class="sticky top-0 bg-muted z-10">
+          <thead class="sticky top-0 bg-background z-10">
             <!-- Cabeçalho no formato da Tabela de Preços (M-9): 11px, peso 600,
                  linha de 14px, centralizado; Plataforma, Conta e Obs à esquerda,
                  como o conteúdo. M-52 (25/11/2026): Plataforma e depois Conta,
@@ -6498,37 +6503,34 @@ watch(department, async () => {
             <!-- M-93: com muitas categorias a tabela rola para o lado dentro do
                  quadro e Plataforma e Conta ficam FIXAS à esquerda (cabeçalho e
                  linhas): sticky com fundo opaco. A Plataforma tem 100px fixos e
-                 a Conta encosta nela (left-[100px]). Com border-collapse a borda
-                 vertical de uma célula sticky não anda com ela (fica uma fresta
-                 de 1px por onde o que rola aparece): nas células fixas as linhas
-                 verticais são desenhadas por before:/after: de 1px (cor da borda),
-                 que andam junto — a da esquerda cobre a fresta e a da direita da
-                 Conta fica em cima da borda da coluna seguinte (sem linha dupla). -->
+                 a Conta encosta nela (left-[100px]). M-217: sem linhas verticais
+                 (saíram as bordas das células e os before:/after: das fixas); o
+                 cabeçalho fica sem borda, como na Tabela de Preços. -->
             <tr>
-              <th class="sticky left-0 z-[1] bg-muted text-left px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border w-[100px] min-w-[100px] max-w-[100px]" data-coluna-fixa="plataforma">Plataforma</th>
-              <th class="sticky left-[100px] z-[1] bg-muted text-left px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border min-w-[120px] after:absolute after:inset-y-0 after:-right-px after:w-px after:bg-border" data-coluna-fixa="conta">Conta</th>
+              <th class="sticky left-0 z-[1] bg-background text-left px-2 py-2 text-[11px] font-semibold leading-[14px] w-[100px] min-w-[100px] max-w-[100px]" data-coluna-fixa="plataforma">Plataforma</th>
+              <th class="sticky left-[100px] z-[1] bg-background text-left px-2 py-2 text-[11px] font-semibold leading-[14px] min-w-[120px]" data-coluna-fixa="conta">Conta</th>
               <!-- Catálogo ML, Equipe, Kit, Comissão e Obs: escondidos pelo
                    Layout ▾ (M-51). Desconto e Custo total ficam sempre. -->
               <th
                 v-if="mostraColunaConta('catalogo')"
-                class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border w-24"
+                class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] w-24"
                 title="Catálogo ML da conta (Clássico e Premium juntos): Ativo = colunas próprias no grupo ML Catálogo da Tabela de Preços, calculadas pela coluna Catálogo dos produtos com a comissão e os fretes desta conta, que mandam preço só para o anúncio de catálogo. Clique para mudar."
               >Catálogo ML</th>
               <th
                 v-if="mostraColunaConta('equipe')"
-                class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border min-w-[70px]"
+                class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] min-w-[70px]"
                 title="Número da equipe que vê esta conta (1, 2 ou 3, a mesma de Cadastros › Contas), pela conta de Cadastros ligada a ela — a que separa o que cada vendedor enxerga."
               >Equipe</th>
               <!-- Kit, Comissão e os pares marg/frete: só ADM (M-10, 18/11/2026). -->
               <template v-if="isAdmin">
-              <th v-if="mostraColunaConta('kit')" class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border w-12" data-coluna-so-admin="kit">Kit</th>
-              <th v-if="mostraColunaConta('comissao')" class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border w-20" title="Comissão da conta. No ML: Clássico · Premium — clique para mudar." data-coluna-so-admin="comissao">Comissão</th>
+              <th v-if="mostraColunaConta('kit')" class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] w-12" data-coluna-so-admin="kit">Kit</th>
+              <th v-if="mostraColunaConta('comissao')" class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] w-20" title="Comissão da conta. No ML: Clássico · Premium — clique para mudar." data-coluna-so-admin="comissao">Comissão</th>
               <!-- Uma dupla marg | frete por categoria ATIVA, na ordem (até 10, M-93). -->
               <th
                 v-for="(label, i) in tiposAba"
                 :key="i"
                 colSpan="2"
-                class="text-center px-1 py-2 text-[11px] font-semibold leading-[14px] border-b border-border"
+                class="text-center px-1 py-2 text-[11px] font-semibold leading-[14px]"
                 data-coluna-so-admin="margem-frete"
               >
                 <div>{{ label }}</div>
@@ -6545,21 +6547,21 @@ watch(department, async () => {
                 v-for="f in camposAnotacao"
                 v-show="f.key !== 'observation' || mostraColunaConta('obs')"
                 :key="`h-${f.key}`"
-                class="px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border"
+                class="px-2 py-2 text-[11px] font-semibold leading-[14px]"
                 :class="f.key === 'observation' ? 'text-left min-w-[120px]' : 'text-center w-[62px] min-w-[62px]'"
                 :title="f.titulo"
                 :data-coluna-anotacao="f.key"
               ><template v-if="f.cabecalho"><span v-for="parte in f.cabecalho" :key="parte" class="block">{{ parte }}</span></template><template v-else>{{ f.label }}</template></th>
-              <th class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border w-16"></th>
+              <th class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] w-16"></th>
             </tr>
           </thead>
           <tbody>
-            <tr v-if="accountsLoading && !accounts.length">
+            <tr v-if="accountsLoading && !accounts.length" class="border-t">
               <td :colspan="colunasContas" class="text-center py-6 text-muted-foreground">
                 <Loader2 class="inline h-4 w-4 animate-spin" /> carregando…
               </td>
             </tr>
-            <tr v-else-if="!accountsFiltered.length && !showAddAcc">
+            <tr v-else-if="!accountsFiltered.length && !showAddAcc" class="border-t">
               <td :colspan="colunasContas" class="text-center py-6 text-muted-foreground">
                 {{ accountsCurrent.length ? 'Nenhuma conta corresponde aos filtros.' : 'Nenhuma conta neste departamento.' }}
               </td>
@@ -6567,14 +6569,15 @@ watch(department, async () => {
 
             <!-- add row: Plataforma e depois Conta (M-52). ML nasce com Clássico
                  e Premium, sem escolher tipo (M-53). -->
-            <tr v-if="showAddAcc" class="bg-blue-50/40 dark:bg-blue-900/10">
-              <!-- M-93: as duas fixas têm fundo opaco com a mesma cor da linha por cima. -->
-              <td class="sticky left-0 z-[1] bg-background [background-image:linear-gradient(rgb(239_246_255/0.4),rgb(239_246_255/0.4))] dark:[background-image:linear-gradient(rgb(30_58_138/0.1),rgb(30_58_138/0.1))] border border-border px-1 py-1 w-[100px] min-w-[100px] max-w-[100px] before:absolute before:inset-y-0 before:-left-px before:w-px before:bg-border" data-coluna-fixa="plataforma">
+            <tr v-if="showAddAcc" class="border-t bg-blue-50/40 dark:bg-blue-900/10">
+              <!-- M-93: as duas fixas têm fundo opaco com a mesma cor da linha por cima.
+                   M-217: sem linhas verticais; só o traço de cima da linha. -->
+              <td class="sticky left-0 z-[1] bg-background [background-image:linear-gradient(rgb(239_246_255/0.4),rgb(239_246_255/0.4))] dark:[background-image:linear-gradient(rgb(30_58_138/0.1),rgb(30_58_138/0.1))] px-1 py-1 w-[100px] min-w-[100px] max-w-[100px]" data-coluna-fixa="plataforma">
                 <select v-model="newAcc.platform" class="w-full text-xs border rounded px-1 py-1 bg-background">
                   <option v-for="p in PLATFORMS" :key="p.value" :value="p.value">{{ p.label }}</option>
                 </select>
               </td>
-              <td class="sticky left-[100px] z-[1] bg-background [background-image:linear-gradient(rgb(239_246_255/0.4),rgb(239_246_255/0.4))] dark:[background-image:linear-gradient(rgb(30_58_138/0.1),rgb(30_58_138/0.1))] border border-border px-1 py-1 before:absolute before:inset-y-0 before:-left-px before:w-px before:bg-border after:absolute after:inset-y-0 after:-right-px after:w-px after:bg-border" data-coluna-fixa="conta">
+              <td class="sticky left-[100px] z-[1] bg-background [background-image:linear-gradient(rgb(239_246_255/0.4),rgb(239_246_255/0.4))] dark:[background-image:linear-gradient(rgb(30_58_138/0.1),rgb(30_58_138/0.1))] px-1 py-1" data-coluna-fixa="conta">
                 <input
                   id="new-acc-name"
                   v-model="newAcc.name"
@@ -6586,10 +6589,10 @@ watch(department, async () => {
                 />
               </td>
               <!-- Catálogo ML e Equipe: definidos depois, na linha criada. -->
-              <td v-if="mostraColunaConta('catalogo')" class="border border-border text-center text-xs text-muted-foreground">—</td>
-              <td v-if="mostraColunaConta('equipe')" class="border border-border text-center text-xs text-muted-foreground">—</td>
+              <td v-if="mostraColunaConta('catalogo')" class="text-center text-xs text-muted-foreground">—</td>
+              <td v-if="mostraColunaConta('equipe')" class="text-center text-xs text-muted-foreground">—</td>
               <template v-if="isAdmin">
-              <td v-if="mostraColunaConta('kit')" class="border border-border px-1 py-1">
+              <td v-if="mostraColunaConta('kit')" class="px-1 py-1">
                 <input
                   v-model.number="newAcc.kit_number"
                   type="text" inputmode="numeric"
@@ -6601,11 +6604,11 @@ watch(department, async () => {
               <template v-if="mostraColunaConta('comissao')">
               <td
                 v-if="newAcc.platform === 'mercadolivre'"
-                class="border border-border px-1 py-1 text-center text-xs text-muted-foreground whitespace-nowrap"
+                class="px-1 py-1 text-center text-xs text-muted-foreground whitespace-nowrap"
                 title="Comissão com que a conta nasce (Clássico · Premium), a usual da categoria. Depois, clique na Comissão da conta para mudar."
                 data-campo="nova-comissao-ml"
               >{{ comissaoPadraoMl(department) }}</td>
-              <td v-else class="border border-border px-1 py-1">
+              <td v-else class="px-1 py-1">
                 <input
                   v-model="newAcc.commission"
                   type="text" inputmode="decimal"
@@ -6616,10 +6619,10 @@ watch(department, async () => {
                 />
               </td>
               </template>
-              <td v-for="i in nTiposAba * 2" :key="i" class="border border-border text-center text-xs text-muted-foreground">—</td>
+              <td v-for="i in nTiposAba * 2" :key="i" class="text-center text-xs text-muted-foreground">—</td>
               </template>
-              <td v-for="i in camposAnotacao.length - (mostraColunaConta('obs') ? 0 : 1)" :key="`obs-${i}`" class="border border-border text-center text-xs text-muted-foreground">—</td>
-              <td class="border border-border px-1 py-1 text-center">
+              <td v-for="i in camposAnotacao.length - (mostraColunaConta('obs') ? 0 : 1)" :key="`obs-${i}`" class="text-center text-xs text-muted-foreground">—</td>
+              <td class="px-1 py-1 text-center">
                 <div class="flex gap-0.5 justify-center">
                   <button class="p-1 text-emerald-600 hover:bg-emerald-50 rounded" :disabled="addingAcc" @click="submitNewAcc">
                     <Loader2 v-if="addingAcc" class="h-3 w-3 animate-spin" />
@@ -6632,23 +6635,20 @@ watch(department, async () => {
               </td>
             </tr>
 
-            <!-- data rows grouped by platform (SSH-style) -->
+            <!-- data rows grouped by platform: a ordem vem de accountsGrouped
+                 (plataformas na ordem fixa, contas A–Z). M-217: sem a linha de
+                 subtítulo do grupo ("AMAZON · 5 CONTA(S)"); cada linha só com o
+                 traço de cima (border-t), de ponta a ponta. -->
             <template v-for="group in accountsGrouped" :key="group.platform">
-              <tr class="bg-muted/40">
-                <td :colspan="colunasContas" class="px-3 py-1.5 text-[11px] font-bold tracking-wider text-muted-foreground uppercase" data-grupo-contas>
-                  <!-- M-93: o nome do grupo acompanha as colunas fixas ao rolar para o lado. -->
-                  <span class="sticky left-3">{{ group.label }} · {{ group.rows.length }} CONTA(S)</span>
-                </td>
-              </tr>
               <template v-for="acc in group.rows" :key="acc.id">
-              <tr class="group/linha hover:bg-accent/30">
+              <tr class="group/linha border-t hover:bg-accent/30">
               <!-- plataforma (M-52: primeira coluna, à esquerda). Conta ML com
                    Clássico e Premium não troca de plataforma por aqui; conta ML
                    sem par (só um tipo) mostra o tipo ao lado de "ML". -->
               <!-- M-93: fixa à esquerda (sticky, 100px); fundo opaco — o verde de
                    "gravado" é o opaco equivalente e o realce da linha vem por cima. -->
               <td
-                class="border border-border px-2 py-1.5 text-xs text-left whitespace-nowrap sticky left-0 z-[1] w-[100px] min-w-[100px] max-w-[100px] before:absolute before:inset-y-0 before:-left-px before:w-px before:bg-border group-hover/linha:[background-image:linear-gradient(hsl(var(--accent)/0.3),hsl(var(--accent)/0.3))]"
+                class="px-2 py-1.5 text-xs text-left whitespace-nowrap sticky left-0 z-[1] w-[100px] min-w-[100px] max-w-[100px] group-hover/linha:[background-image:linear-gradient(hsl(var(--accent)/0.3),hsl(var(--accent)/0.3))]"
                 :class="[
                   isFlashed(acc.id, 'platform') ? 'bg-emerald-50 dark:bg-emerald-950' : 'bg-background',
                   {
@@ -6690,7 +6690,7 @@ watch(department, async () => {
                    (z-[9], abaixo do cabeçalho) para a janela não ficar por baixo
                    das colunas fixas das linhas de baixo. -->
               <td
-                class="border border-border px-2 py-1.5 text-xs text-left sticky left-[100px] before:absolute before:inset-y-0 before:-left-px before:w-px before:bg-border after:absolute after:inset-y-0 after:-right-px after:w-px after:bg-border group-hover/linha:[background-image:linear-gradient(hsl(var(--accent)/0.3),hsl(var(--accent)/0.3))]"
+                class="px-2 py-1.5 text-xs text-left sticky left-[100px] group-hover/linha:[background-image:linear-gradient(hsl(var(--accent)/0.3),hsl(var(--accent)/0.3))]"
                 :class="[
                   slotPopoverAccountId === acc.id ? 'z-[9]' : 'z-[1]',
                   isFlashed(acc.id, 'name') ? 'bg-emerald-50 dark:bg-emerald-950' : 'bg-background',
@@ -6777,7 +6777,7 @@ watch(department, async () => {
                    e, para o ADM, o botão Margens. Nada grava antes do Salvar. -->
               <td
                 v-if="mostraColunaConta('catalogo')"
-                class="border border-border px-1 py-1 text-center text-xs"
+                class="px-1 py-1 text-center text-xs"
                 :class="{ 'bg-emerald-50 dark:bg-emerald-900/20': isFlashed(acc.id, 'catalogo') }"
                 data-coluna-catalogo
               >
@@ -6907,7 +6907,7 @@ watch(department, async () => {
               <!-- equipe: só leitura (vem da equipe de vendas da loja) -->
               <td
                 v-if="mostraColunaConta('equipe')"
-                class="border border-border px-2 py-1.5 text-xs text-center whitespace-nowrap"
+                class="px-2 py-1.5 text-xs text-center whitespace-nowrap"
                 :class="{ 'text-muted-foreground': !equipesDaConta(acc).length }"
                 data-coluna-equipe
               >{{ rotuloEquipes(acc) }}</td>
@@ -6916,7 +6916,7 @@ watch(department, async () => {
               <!-- kit -->
               <td
                 v-if="mostraColunaConta('kit')"
-                class="border border-border px-2 py-1.5 text-xs cursor-pointer text-center"
+                class="px-2 py-1.5 text-xs cursor-pointer text-center"
                 :class="{ 'ring-2 ring-blue-500 ring-inset bg-background': isEditing(acc.id, 'kit_number') }"
                 @click="!isEditing(acc.id, 'kit_number') && startEditAccount(acc, 'kit_number')"
               >
@@ -6936,7 +6936,7 @@ watch(department, async () => {
                    clicar abre a janelinha "ML forpaper" e só grava no Salvar. -->
               <td
                 v-if="mostraColunaConta('comissao') && parDe(acc)"
-                class="border border-border px-1 py-1 text-xs text-center whitespace-nowrap"
+                class="px-1 py-1 text-xs text-center whitespace-nowrap"
                 :class="{ 'bg-emerald-50 dark:bg-emerald-900/20': isFlashed(acc.id, 'commission') }"
                 data-comissao-ml
               >
@@ -7004,7 +7004,7 @@ watch(department, async () => {
               <!-- as outras (e conta ML sem par): clique e digite, como antes -->
               <td
                 v-else-if="mostraColunaConta('comissao')"
-                class="border border-border px-2 py-1.5 text-xs cursor-pointer text-center"
+                class="px-2 py-1.5 text-xs cursor-pointer text-center"
                 :class="{
                   'ring-2 ring-blue-500 ring-inset bg-background': isEditing(acc.id, 'commission'),
                   'bg-emerald-50 dark:bg-emerald-900/20': isFlashed(acc.id, 'commission'),
@@ -7026,7 +7026,7 @@ watch(department, async () => {
               <!-- pares marg/frete: um por tipo ativo da aba -->
               <template v-for="t in nTiposAba" :key="t">
                 <td
-                  class="border border-border px-2 py-1.5 text-xs cursor-pointer text-center"
+                  class="px-2 py-1.5 text-xs cursor-pointer text-center"
                   :class="{
                     'ring-2 ring-blue-500 ring-inset bg-background': isEditing(acc.id, `margin${t}`),
                     'bg-emerald-50 dark:bg-emerald-900/20': isFlashed(acc.id, `margin${t}`),
@@ -7046,7 +7046,7 @@ watch(department, async () => {
                   <span v-else>{{ fmtMargin((acc as any)[`margin${t}`]) }}</span>
                 </td>
                 <td
-                  class="border border-border px-2 py-1.5 text-xs cursor-pointer text-center"
+                  class="px-2 py-1.5 text-xs cursor-pointer text-center"
                   :class="{
                     'ring-2 ring-blue-500 ring-inset bg-background': isEditing(acc.id, `shipping${t}`),
                     'bg-emerald-50 dark:bg-emerald-900/20': isFlashed(acc.id, `shipping${t}`),
@@ -7080,7 +7080,7 @@ watch(department, async () => {
                      alguém corrigir. -->
                 <td
                   v-if="f.tipo"
-                  class="relative border border-border px-1 py-1 text-center w-[62px] min-w-[62px]"
+                  class="relative px-1 py-1 text-center w-[62px] min-w-[62px]"
                   :class="{ 'bg-emerald-50 dark:bg-emerald-900/20': isFlashed(acc.id, f.key) }"
                 >
                   <div class="flex items-center justify-center gap-0.5">
@@ -7144,7 +7144,7 @@ watch(department, async () => {
                      o mesmo da janela); só o texto muda de cor. -->
                 <td
                   v-else-if="f.key === 'ads'"
-                  class="border border-border px-1 py-1 text-center w-[62px] min-w-[62px]"
+                  class="px-1 py-1 text-center w-[62px] min-w-[62px]"
                   :class="{ 'bg-emerald-50 dark:bg-emerald-900/20': isFlashed(acc.id, 'ads') }"
                 >
                   <PopoverRoot @update:open="abrirOuFecharAds">
@@ -7433,7 +7433,7 @@ watch(department, async () => {
                 </td>
                 <td
                   v-else
-                  class="border border-border px-2 py-1.5 text-xs cursor-pointer text-left max-w-[260px]"
+                  class="px-2 py-1.5 text-xs cursor-pointer text-left max-w-[260px]"
                   v-show="f.key !== 'observation' || mostraColunaConta('obs')"
                   :class="{
                     'ring-2 ring-blue-500 ring-inset bg-background': isEditing(acc.id, f.key),
@@ -7457,7 +7457,7 @@ watch(department, async () => {
                 </td>
               </template>
               <!-- actions -->
-              <td class="border border-border px-1 py-1 text-center">
+              <td class="px-1 py-1 text-center">
                 <button
                   v-if="canDeleteContas"
                   class="p-1 text-destructive hover:bg-destructive/10 rounded"

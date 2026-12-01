@@ -596,11 +596,11 @@ function template() {
   const ordem = ['data-coluna-plataforma', '<!-- conta (o nome', 'data-coluna-catalogo', 'data-coluna-equipe']
     .map((t) => linha.indexOf(t))
   assert.ok(ordem.every((i, k) => i > 0 && (k === 0 || i > ordem[k - 1])), `células na ordem do cabeçalho: ${ordem}`)
-  assert.match(linha, /<td\s+class="border border-border px-2 py-1\.5 text-xs text-left whitespace-nowrap sticky left-0 [^"]*"[\s\S]*?data-coluna-plataforma/)
+  assert.match(linha, /<td\s+class="px-2 py-1\.5 text-xs text-left whitespace-nowrap sticky left-0 [^"]*"[\s\S]*?data-coluna-plataforma/)
   assert.match(linha, /data-tipo-conta-solta>\{\{ tipoDaContaSolta\(acc\) \}\}/)
   assert.ok(!contas.includes('definirTipoMl') && !contas.includes('rotuloTipoMl'))
   // T5: a troca de plataforma usa a lista sem ML; o erro do servidor no campo.
-  const celPlat = linha.slice(linha.indexOf('<td\n                class="border border-border px-2 py-1.5 text-xs text-left whitespace-nowrap sticky left-0'), linha.indexOf('<!-- conta (o nome'))
+  const celPlat = linha.slice(linha.indexOf('<td\n                class="px-2 py-1.5 text-xs text-left whitespace-nowrap sticky left-0'), linha.indexOf('<!-- conta (o nome'))
   assert.ok(celPlat.length > 200, 'célula da Plataforma')
   assert.ok(celPlat.includes('<option v-for="p in plataformasDaTroca(acc)" :key="p.value" :value="p.value">{{ p.label }}</option>'))
   assert.match(celPlat, /v-if="erroPlataforma\?\.id === acc\.id"[\s\S]*?role="alert"[\s\S]*?data-erro-plataforma\s*>\{\{ erroPlataforma\?\.mensagem \}\}<\/p>/)
