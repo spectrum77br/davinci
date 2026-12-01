@@ -25,7 +25,10 @@ depois do deploy. O Histórico já cobre
 nomes "Composição" e "Produto modelo" (historico/nomes.py) e o nome do cadastro pela FK.
 
 DOWNGRADE: tira os índices, as FKs e as colunas (a escolha de cada produto se perde; a carga das
-malas tem a cópia dela na tabela de backup do roteiro).
+malas tem a cópia dela na tabela de backup do roteiro). Depois da carga das malas (gravada em
+01/12/2026), ANTES de descer rode o UPDATE de desfazer de scripts/produto_modelo_carga_m210.py
+(volta o Modelo digitado das malas pela cópia produto_regras_backup_m210_20261201): descendo
+primeiro, a tela de antes mostra as malas sem modelo (ver "VOLTA DO CÓDIGO" no roteiro).
 
 `SET LOCAL lock_timeout` como na 0521: `produto_regras` é pequena (2.027 linhas em 01/12), mas a
 regra da casa vale para toda migration.

@@ -2,15 +2,19 @@
 
 Pedido do Eduardo (prévia aprovada em 30/11/2026). A mala traz tudo no nome: "Mala Lisa M2 tamanho
 18 - Roxa (DT - DTLG014 - DT17)" = modelo NOSSO "Lisa M2", tamanho 18, cor Roxa, fornecedor DT
-(dtluggage), modelo da CHINA DTLG014 e cor da CHINA DT17. A lista do Produtos 2 fica com UMA coluna
-Modelo (o nosso) e, clicando nele, abre a caixinha com Modelo China, Cor China e Fornecedor.
+(dtluggage), modelo da CHINA DTLG014 e cor da CHINA DT17. A lista do Produtos 2 mostra o modelo
+nosso numa coluna (desde a M-212, a "Produto modelo"; antes, a Modelo) e, clicando nele, abre a
+caixinha com Modelo China, Cor China e Fornecedor.
 
 * `linha_da_mala(nome)` — o modelo nosso (a "linha": Lisa M2, Mista M5, Seta P5…) lido do NOME do
-  produto. É o que a carga (scripts/produto_modelo_mala_carga) grava no Modelo DIGITADO
-  (`produto_regras.modelo`): a regra de sempre (services/produto_certificado.modelo_do_produto) o
-  mostra com origem "digitado" e a pessoa continua podendo trocar no cadastro. A mala cujo nome
-  não diz a linha ("Kit 4 Malas M4 tamanho…") fica, na carga, com a linha da família dela quando
-  os outros produtos da família concordam (`parece_mala` diz quem é mala pelo nome).
+  produto (`parece_mala` diz quem é mala pelo nome). Foi a base da carga de 30/11
+  (scripts/produto_modelo_mala_carga), que gravava esse nome no Modelo DIGITADO; esse roteiro está
+  APOSENTADO desde a M-210 (01/12/2026: só avisa e não grava nada). Desde então o modelo nosso da
+  mala é o PRODUTO MODELO (`produto_regras.produto_modelo_id`, um nome de Cadastros › Produtos
+  modelo do centro Mala, com a classificação na frente: "M2 Lisa"), gravado pela carga
+  scripts/produto_modelo_carga_m210 (o digitado dos 16 nomes vira o Produto modelo e é
+  esvaziado), e o Modelo da tela é o "Modelo do certificado": sem certificado fica vazio
+  (services/produto_certificado.modelo_do_produto) — não mostra mais o digitado da mala.
 * Os dados da China moram na Importação (`import_products`: fornecedor, modelo_china, cor_china),
   por código. `carregar_china` lê TUDO de uma vez (uma consulta, não uma por produto) e
   `DadosChina.do_produto(sku)` responde:

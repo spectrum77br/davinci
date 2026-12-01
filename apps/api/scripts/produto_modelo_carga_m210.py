@@ -52,6 +52,19 @@ GRAVAR (`--gravar`): numa transação só (ou entra tudo, ou nada):
     UPDATE produto_regras r SET modelo = b.modelo, produto_modelo_id = b.produto_modelo_id,
            atualizado_por = b.atualizado_por, atualizado_em = b.atualizado_em
       FROM produto_regras_backup_m210_<AAAAMMDD> b WHERE b.sku_base = r.sku_base;
+  (Sem o prefixo davinci.: o search_path do usuário davinci é "$user". Para desfazer só alguns
+  códigos, acrescente `AND r.sku_base IN (...)`.)
+
+VOLTA DO CÓDIGO (revisão de 01/12/2026) — a carga GRAVOU na produção em 01/12/2026 (cópia em
+produto_regras_backup_m210_20261201: 932 códigos, o digitado esvaziado em todos). A ORDEM importa:
+  1. PRIMEIRO o UPDATE de desfazer acima (com a cópia de 20261201): volta o digitado ("Listrada
+     M1"…) e tira o Produto modelo;
+  2. SÓ DEPOIS voltar o código (revert dos commits da M-208…M-213, ou um deploy de antes, como o
+     dd576717) e, se for o caso, descer a migration 0539 (`alembic downgrade` até a 0538) — a 0539
+     apaga a coluna `produto_modelo_id`.
+  Na ordem inversa, a tela antiga (que lê o Modelo DIGITADO) mostra as 920 malas ativas sem
+  modelo, e depois da 0539 descida só a cópia guarda o que havia. A cópia não sai com o downgrade
+  (é uma tabela à parte): apague-a só quando o dono disser que não vai mais voltar.
 
 Uso (dentro do container da API, DEPOIS do deploy com as migrations 0538 e 0539):
     docker compose ... exec -T api python -m scripts.produto_modelo_carga_m210
