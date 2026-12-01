@@ -25,7 +25,10 @@ PAGE_SIZE = 100
 MAX_PAGES = 10
 LIMIT = PAGE_SIZE * MAX_PAGES
 DETAIL_LIMIT = 50
-OPTIONAL = "order_status,create_time,update_time,currency,total_amount,item_list,fulfillment_flag"
+# `edt`: the window Shopee tells the buyer the order arrives in (edt_from, edt_to), 01/12/2026.
+OPTIONAL = (
+    "order_status,create_time,update_time,currency,total_amount,item_list,fulfillment_flag,edt"
+)
 
 
 class ReadError(ValueError):
@@ -206,12 +209,17 @@ def project(order, shop_id, start, end):
         if flag == "fulfilled_by_local_seller"
         else None
     )
+    # The day Shopee promises the buyer (the end of its window). It never stops a read: an order
+    # without it, or with something else in its place, simply has no promise.
+    edt = order.get("edt_to") or order.get("edt_from")
+    deliver_by = timestamp(edt) if type(edt) is int and 0 < edt <= 4102444800 else None
     return {
         "id": oid,
         "created_at": created,
         "updated_at": updated,
         "status": status,
         "fulfilled_by": fulfilled,
+        "deliver_by": deliver_by,
         "shop_id": shop_id,
         "total": monetary(order.get("total_amount"), currency),
         "items": items,

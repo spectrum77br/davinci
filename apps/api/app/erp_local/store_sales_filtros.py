@@ -341,6 +341,10 @@ def _account_sales(db, channel, store):
                     )
                 ),
                 "live": sorted({str(o.get("status") or "").upper() for o in live}),
+                # The day the store promises the buyer, where the reader brings it (Shopee, Amazon).
+                "deliver_by": max(
+                    (str(o.get("deliver_by") or "") for o in live or orders), default=""
+                ),
                 "fulfilled": {str(o.get("fulfilled_by") or "").upper() for o in orders} - {""},
                 "total": f"{total:.2f}",
                 "skus": sorted(
@@ -562,6 +566,13 @@ def _finish(row, src, lines, sale=None):
     )
     row["itens"] = items
     row["rastreio"] = code or None
+    # 01/12/2026, the owner: "o previsto de entrega das lojas… de cada pedido". The day each store
+    # promises the buyer, as the store has it: Shopee and Amazon in the order, Mercado Livre in
+    # the shipment. TikTok does not say one (only its deadlines to post and collect); the copies
+    # and the stores read by a sheet have none.
+    promised = (sale or {}).get("deliver_by") or str(track.get("estimated_delivery") or "")
+    promised = _day(promised) if promised else ""
+    row["previsao_entrega"] = "/".join(reversed(promised.split("-"))) if promised else ""
     in_phase = False
     if sale is not None:
         allowed = native_ingest.OPEN_STATUS.get(channel, set())

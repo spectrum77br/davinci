@@ -173,6 +173,16 @@ def project(body, read_plan):
                 }
             )
         grand_total = money((raw.get("proceeds") or {}).get("grandTotal"))
+        # The day Amazon promises the buyer (the end of deliverByWindow), when it sends one. It
+        # never stops a read (01/12/2026).
+        window = fulfillment.get("deliverByWindow")
+        window = window if isinstance(window, dict) else {}
+        try:
+            deliver_by = stamp(
+                window.get("latestDateTime") or window.get("earliestDateTime")
+            ).isoformat()
+        except OrderReadError:
+            deliver_by = None
         orders.append(
             {
                 "id": oid,
@@ -180,6 +190,7 @@ def project(body, read_plan):
                 "updated_at": updated.isoformat(),
                 "status": status,
                 "fulfilled_by": fulfilled_by,
+                "deliver_by": deliver_by,
                 "marketplace_id": MARKETPLACE,
                 "total": grand_total,
                 "items": items,

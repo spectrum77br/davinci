@@ -38,13 +38,17 @@ function pvReplyText(d,fallback){
 // dois andam em paralelo. As outras na ordem da tela, com a largura do pedido (a mesma do
 // .pv-col-<chave> do bling-layout.css). As chaves são as do Excel (contrato §7.2).
 const pvColumns=[
- ['data','Data',88],['cliente','Cliente',210],['total','Total (R$)',96],['situacao','Situação',196],['conta','Conta',170],
+ ['data','Data',88],['cliente','Cliente',210],['total','Total (R$)',96],['situacao','Situação',196],
+ // 01/12/2026: o dia que a loja promete ao comprador (Shopee e Amazon no pedido, Mercado Livre no envio);
+ // onde a loja não diz (TikTok, cópias), "—". No cabeçalho vai abreviada (96px: com ela as colunas de
+ // sempre ainda cabem na lista ao lado do painel, sem rolar); no Layout e no Excel, o nome inteiro.
+ ['previsao_entrega','Previsão de entrega',96,'Prev. entrega'],['conta','Conta',170],
  ['numero','Número',78],['produtos','Produtos',300],['sku','SKU',170],['produtos_categoria','Produtos categoria',130],
  ['produtos_condicoes','Produtos condições',130],['centro_custo','Centro de custo',130],['tag_envio','Tag de envio',130],['cep','CEP',90],
  ['etiqueta','Etiqueta',156],['rastreamento','Rastreamento',170],['chamado','Chamado',104],
-].map(([key,label,width])=>({key,label,width}));
+].map(([key,label,width,head])=>({key,label,width,head:head||label}));
 const PV_PICK_COL=34,PV_NUMBER_COL=214;
-const pvDefault=new Set(['data','cliente','total','situacao','conta']);
+const pvDefault=new Set(['data','cliente','total','situacao','previsao_entrega','conta']);
 // O Layout em A–Z (pt-BR); as dez novas começam desmarcadas. A escolha fica neste navegador.
 const pvLayoutColumns=()=>[...pvColumns].sort((a,b)=>pvAZ(a.label,b.label));
 const PV_COLUMNS_KEY='erp.pedidos2.colunas';
@@ -393,6 +397,7 @@ function pvCell(c,s,key){
    return `<td><button type="button" class="pv-link pv-cliente" data-store-sale='${esc(JSON.stringify({channel:s.channel,store:s.store_id,number:s.number}))}' title="Abrir a venda">${buyer}</button></td>`;
   }
   case 'total':return `<td class="pv-right">${pvMoney(s.total)}</td>`;
+  case 'previsao_entrega':return `<td>${s.previsao_entrega?esc(s.previsao_entrega):pvDash}</td>`;
   case 'situacao':{
    const name=s.bling_situation!==null&&s.bling_situation!==undefined&&s.bling_situation!==''?String(pvNames()[String(s.bling_situation)]||s.bling_situation):'';
    if(!s.bling_number)return `<td>${pvDash}</td>`;
@@ -453,7 +458,7 @@ const PV_LADO='<aside class="pv-lado" aria-label="Detalhes do pedido"><div class
 const PV_RESTO_TD='<td class="pv-resto" aria-hidden="true"></td>';
 function pvTable(){
  const cols=pvVisible(),rows=storeSales?.items||[],keys=rows.map(pvSaleKey),all=keys.length>0&&keys.every(k=>pvPicks.has(k));
- const head=`<th class="pv-pick"><input type="checkbox" data-pv-pick-all ${all?'checked':''} aria-label="Marcar os pedidos desta página"></th><th class="pv-numero">Pedido marketplace</th>${cols.map(c=>`<th data-column="${c.key}"${['total'].includes(c.key)?' class="pv-right"':''}>${esc(c.label)}</th>`).join('')}<th class="pv-resto" aria-hidden="true"></th>`;
+ const head=`<th class="pv-pick"><input type="checkbox" data-pv-pick-all ${all?'checked':''} aria-label="Marcar os pedidos desta página"></th><th class="pv-numero">Pedido marketplace</th>${cols.map(c=>`<th data-column="${c.key}"${['total'].includes(c.key)?' class="pv-right"':''}${c.head!==c.label?` title="${esc(c.label)}"`:''}>${esc(c.head)}</th>`).join('')}<th class="pv-resto" aria-hidden="true"></th>`;
  const vazio=storeSales?'Nenhum pedido com estes filtros.':pvLoad.error?'':'Carregando os pedidos…';
  const body=rows.length?rows.map(pvRow).join(''):`<tr class="pv-vazio"><td colspan="${cols.length+3}">${esc(vazio)}</td></tr>`;
  return `<div class="p2-frame p2-list-frame pv-frame" data-pv-frame><table class="p2-grid pv-grid"><colgroup><col class="pv-col-pick"><col class="pv-col-pedido_marketplace">${cols.map(c=>`<col class="pv-col-${c.key}">`).join('')}<col class="pv-col-resto"></colgroup><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;

@@ -47,8 +47,10 @@ def due(db, now=None):
             shipment = live[0].get("shipping_id")
             data, read_at = known.get((store, number), ({}, ""))
             gone = str(data.get("status") or "").lower() in LEFT
-            # A shipment that left is read once more only to learn the freight the buyer paid.
-            if not shipment or (gone and "cost" in data) or (not gone and read_at > stale):
+            # A shipment that left is read once more only to learn the freight the buyer paid and
+            # (01/12/2026) the day promised to the buyer, which older readings did not keep.
+            settled = gone and "cost" in data and "estimated_delivery" in data
+            if not shipment or settled or (not gone and read_at > stale):
                 continue
             wanted.setdefault(store, {})[str(shipment)] = number
     return {store: dict(list(refs.items())[:PER_STORE]) for store, refs in wanted.items()}
@@ -71,6 +73,9 @@ def sync(erp, reader, now=None):
                 if not data or "error" in data:
                     report["failed"] += 1
                     continue
+                # Read once is read: a reader that says nothing about the promised day leaves it
+                # blank, so the shipment is not asked for again only for that.
+                data = {"estimated_delivery": "", **data}
                 db.execute(
                     "INSERT OR REPLACE INTO store_tracking VALUES ('ml',?,?,?,?)",
                     (store, number, json.dumps(data), erp.now()),

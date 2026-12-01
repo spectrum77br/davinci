@@ -21,6 +21,7 @@ COLUMNS = {
     "cliente": ("Cliente", 32),
     "total": ("Total (R$)", 13),
     "situacao": ("Situação", 18),
+    "previsao_entrega": ("Previsão de entrega", 18),
     "conta": ("Conta", 26),
     "pedido_marketplace": ("Pedido marketplace", 24),
     "produtos": ("Produtos", 48),
@@ -131,6 +132,7 @@ def _cells(row, keys, situations, por_sku, chamados):
             if situation is None
             else situations.get(str(situation)) or f"Situação {situation}"
         ),
+        "previsao_entrega": lambda: row.get("previsao_entrega") or EMPTY,
         "conta": lambda: f"{row['plataforma']} · {row['store']}",
         "pedido_marketplace": lambda: row["number"] or EMPTY,
         "produtos": lambda: per_item(lambda i: _times(i["quantidade"]) + (i["nome"] or i["sku"])),

@@ -212,8 +212,12 @@ def validate(read):
                     "items",
                     "within_window",
                 } | {"shop_id" if is_shopee else "marketplace_id"}
-                if not isinstance(order, dict) or set(order) != order_fields:
+                # `deliver_by` (01/12/2026): the day the store promises the buyer; older reads do
+                # not have it, and an order may come without one.
+                if not isinstance(order, dict) or set(order) - {"deliver_by"} != order_fields:
                     raise ValueError
+                if order.get("deliver_by") is not None:
+                    probe.stamp(order["deliver_by"])
                 pattern = r"[A-Za-z0-9-]{1,64}" if is_shopee else r"\d{3}-\d{7}-\d{7}"
                 if not re.fullmatch(pattern, order["id"]) or order["id"] in seen:
                     raise ValueError

@@ -102,6 +102,10 @@ async def one(client, channel, c, settings, ref, mode):
                 if option.get("list_cost") is not None
                 else "",
                 "base_cost": str(s.get("base_cost")) if s.get("base_cost") is not None else "",
+                # The day Mercado Livre promises the buyer (01/12/2026), in this same answer.
+                "estimated_delivery": str(
+                    (option.get("estimated_delivery_time") or {}).get("date") or ""
+                ),
             }
         return await channel_labels.fetch_label("ml", ref, call=call, download_only=True)
     if channel == "shopee":
