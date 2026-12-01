@@ -272,15 +272,26 @@ async function principal() {
     assert.deepEqual(AJUDA.conteudo.map((s) => s.titulo), ['Para que serve', 'Como ler uma célula', 'Barra de botões', 'Passo a passo', 'Observação'])
     const secao = (t) => AJUDA.conteudo.find((s) => s.titulo === t)
     const termos = (t) => secao(t).itens.map((i) => i.termo)
-    assert.deepEqual(termos('Como ler uma célula'), ['Número', '"—"', 'Aviãozinho', 'Cartão vermelho', '"(!) anúncio 3863 +2"', 'Olho', 'Cor de fundo'])
+    // M-195 (30/11/2026): a Condição na ordem da tela (Produto → Condição), depois do Olho.
+    // M-197 (30/11/2026): saiu o Aviãozinho; o Número diz que clicar envia.
+    assert.deepEqual(termos('Como ler uma célula'), ['Número', '"—"', 'Cartão vermelho', '"(!) anúncio 3863 +2"', 'Olho', 'Condição', 'Cor de fundo'])
+    assert.equal(secao('Como ler uma célula').itens.find((i) => i.termo === 'Número').texto,
+      'é o preço da Tabela; clique nele para enviar ao anúncio (pede confirmação).')
+    assert.deepEqual(secao('Observação').itens, ['Enviar preço exige a permissão de editar a Tabela de Preços.'])
+    assert.equal(secao('Como ler uma célula').itens.find((i) => i.termo === 'Condição').texto,
+      'a mesma do Produtos 2; linha com mais de um código mostra todas; passe o mouse para ver a de cada um.')
     assert.deepEqual(termos('Barra de botões'), ['Buscar', 'Plataforma e Contas', 'Layout', 'Excel', 'Atualizar', 'Reposição (ADM)', 'Margem (ADM)'])
+    // M-196 (30/11/2026): os textos exatos do Layout e do Excel.
+    const texto = (sec, termo) => secao(sec).itens.find((i) => i.termo === termo).texto
+    assert.equal(texto('Barra de botões', 'Layout'), 'mostra ou esconde as colunas (7d, 30d, Condição, Estoque, Kit e Reposição) e filtra as linhas por 7d, 30d, Condição, Estoque, Pendências e Reposição; as colunas ficam lembradas neste navegador.')
+    assert.equal(texto('Barra de botões', 'Excel'), 'baixa todas as colunas e contas; as linhas seguem a busca e os filtros do Layout.')
     assert.equal(secao('Passo a passo').numerada, true)
     assert.equal(secao('Passo a passo').itens.length, 5)
     const tudo = JSON.stringify(AJUDA)
     for (const trecho of ['custo do kit', 'aba Produtos', 'aba Contas', 'conta sem integração', 'sem anúncio vinculado',
       'anúncio pausado/encerrado', 'último envio com erro', 'fora da margem', 'ML, Shopee, Amazon, TikTok', 'Não grava nada',
-      'só a busca filtra', 'Geral ou Por conta', 'muda também a tela Importação', 'Atualizar › Conferir', 'Atualizar anúncio',
-      'permissão de editar a Tabela de Preços', 'fica lembrado neste navegador']) {
+      'as linhas seguem a busca e os filtros do Layout', 'Geral ou Por conta', 'muda também a tela Importação', 'Atualizar › Conferir', 'Atualizar anúncio',
+      'permissão de editar a Tabela de Preços', 'as colunas ficam lembradas neste navegador']) {
       assert.ok(tudo.includes(trecho), `o texto fala de: ${trecho}`)
     }
     // M-59: a ajuda da aba Contas, no mesmo formato.

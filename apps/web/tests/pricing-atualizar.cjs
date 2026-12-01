@@ -333,7 +333,8 @@ function montar({ podeEnviar = true, podeConf = true, colunas = [A, B, C], filtr
   // O rodapé executa o que estiver marcado, na largura do painel.
   assert.match(tagCom('data-acao="atualizar-executar"', 'button'), /w-full[^"]*bg-blue-600/)
   assert.match(barra, /@click="executarAtualizar"/)
-  // O aviãozinho de cada célula continua.
+  // O envio de UMA célula (desde a M-197 pelo clique no número, com a
+  // pergunta antes) continua no mesmo pushCell, com a mesma chave.
   assert.match(setup, /headers: \{ 'Idempotency-Key': `cell:\$\{c\.pricing_product_id\}:\$\{c\.pricing_account_id\}/)
   console.log('pricing-atualizar: ok')
 })().catch((e) => { console.error(e); process.exit(1) })

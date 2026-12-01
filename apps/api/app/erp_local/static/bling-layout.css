@@ -343,8 +343,8 @@ body[data-screen=products]:not([data-product-editor=true]):not([data-products-ta
    mesmas do p2ListColumns de product-list.js, que soma as à vista na largura mínima da tabela: a
    Descrição nunca fica com menos de 280px; com muitas colunas, a moldura rola para o lado e a página
    não). Custo (era o Preço) e Estoque com os 110px de antes. */
-.p2-grid .p2-col-cor,.p2-grid .p2-col-model,.p2-grid .p2-col-tag,.p2-grid .p2-col-photo{width:90px}
-.p2-grid .p2-col-number{width:130px}
+.p2-grid .p2-col-cor,.p2-grid .p2-col-tag,.p2-grid .p2-col-photo{width:90px}
+.p2-grid .p2-col-model,.p2-grid .p2-col-number{width:130px}
 .p2-grid .p2-col-category{width:120px}
 .p2-grid .p2-col-sale_category{width:140px}
 .p2-grid .p2-col-cost_center,.p2-grid .p2-col-condicao,.p2-grid .p2-col-cost,.p2-grid .p2-col-stock{width:110px}
@@ -366,6 +366,24 @@ body[data-screen=products]:not([data-product-editor=true]):not([data-products-ta
 .p2-grid .p2-stock{padding:0;border:0;border-radius:0;background:none;font:inherit;font-weight:400;color:rgb(15,23,41);cursor:pointer;box-shadow:none}
 .p2-grid .p2-link{padding:0;border:0;border-radius:0;background:none;font:inherit;font-weight:500;color:rgb(37,99,235);cursor:pointer;box-shadow:none}
 .p2-grid .p2-stock:hover,.p2-grid .p2-link:hover{text-decoration:underline;filter:none}
+/* Modelo da mala (30/11/2026): na mala, o modelo da coluna Modelo é o link de sempre (.p2-link) e abre a
+   caixinha da China, que é o menu da linha da aba Anúncios (.lst-pop) com o modelo nosso no alto e, em
+   duas colunas, o nome do campo em cinza e o valor: modelo e cor da China em letra de código (o modelo
+   em maiúsculas e a cor com as iniciais maiúsculas, só no desenho: "ppb810" e "grey blue" continuam
+   guardados assim). O modelo aberto fica com o fundo azul claro. A coluna Modelo tem 130px (era 90px:
+   cabia "ABS"; "Brilho Listrada P1" não) e o enchimento lateral do link não tira espaço do texto (a
+   margem negativa o devolve: o texto tem a largura inteira da célula, como o texto comum). O título da
+   caixinha quebra como os valores (um modelo comprido sem espaço não vaza dela). */
+.p2-grid .p2-modelo{max-width:calc(100% + 12px);margin:0 -6px;padding:1px 6px;border-radius:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:middle}
+.p2-grid .p2-modelo[aria-expanded=true]{background:rgb(219,234,254)}
+.lst-pop.p2-china-pop{width:240px;padding:10px 12px}
+.lst-pop .p2-china-title{padding:0 0 6px;font-size:13px;line-height:18px;color:rgb(15,23,42);overflow-wrap:anywhere}
+.p2-china-rows{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:4px 16px;margin:0}
+.p2-china-rows dt{margin:0;font-weight:400;color:rgb(107,114,128);white-space:nowrap}
+.p2-china-rows dd{margin:0;min-width:0;color:rgb(15,23,42);overflow-wrap:anywhere}
+.p2-china-rows .p2-china-code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-weight:600}
+.p2-china-rows .p2-china-modelo{text-transform:uppercase}
+.p2-china-rows .p2-china-cor{text-transform:capitalize}
 /* O número da venda como no Bling: o "V" branco num quadradinho vermelho e o número ao lado. */
 .order-link{display:inline-flex;align-items:center;gap:6px;padding:0;border:0;border-radius:0;background:none;font:inherit;font-weight:500;color:inherit;cursor:pointer;box-shadow:none;white-space:nowrap}
 .order-link:hover{text-decoration:underline;filter:none}
@@ -577,17 +595,20 @@ body[data-product-editor=true] header #product-edit-cancel{font-family:ui-sans-s
 .lst-grid .lst-col-nome_anuncio,.lst-grid .lst-col-nome_produto{width:240px}
 .lst-grid .lst-col-sku_anuncio,.lst-grid .lst-col-sku_produto{width:200px}
 .lst-grid .lst-col-estoque_anuncio,.lst-grid .lst-col-estoque_produto{width:110px}
-.lst-grid .lst-col-situacao{width:100px}
+.lst-grid .lst-col-situacao{width:120px}
 .lst-grid .lst-in{display:inline-flex;align-items:baseline;justify-content:center;max-width:100%;min-width:0;vertical-align:middle}
 .lst-grid .lst-open{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin:0;padding:0;border:0;border-radius:0;background:none;font:inherit;color:inherit;cursor:pointer;box-shadow:none}
 .lst-grid .lst-open:hover{color:rgb(37,99,235);text-decoration:underline;filter:none}
-.lst-grid .lst-link,.lst-erro .lst-link{margin:0;padding:0;border:0;border-radius:0;background:none;font-family:ui-sans-serif,system-ui,sans-serif,"Apple Color Emoji","Segoe UI Emoji","Segoe UI Symbol","Noto Color Emoji";font-size:11px;font-weight:500;line-height:14px;color:rgb(37,99,235);cursor:pointer;box-shadow:none}
-.lst-grid .lst-link:hover,.lst-erro .lst-link:hover{text-decoration:underline;filter:none}
+.lst-grid .lst-link,.lst-erro .lst-link,.lst-fora .lst-link{margin:0;padding:0;border:0;border-radius:0;background:none;font-family:ui-sans-serif,system-ui,sans-serif,"Apple Color Emoji","Segoe UI Emoji","Segoe UI Symbol","Noto Color Emoji";font-size:11px;font-weight:500;line-height:14px;color:rgb(37,99,235);cursor:pointer;box-shadow:none}
+.lst-grid .lst-link:hover,.lst-erro .lst-link:hover,.lst-fora .lst-link:hover{text-decoration:underline;filter:none}
 .lst-mark{flex:none;font-family:ui-sans-serif,system-ui,sans-serif,"Apple Color Emoji","Segoe UI Emoji","Segoe UI Symbol","Noto Color Emoji";font-size:11px;font-weight:400;line-height:14px;color:rgb(107,114,128);white-space:pre}
 .lst-grid>tbody>tr>td.is-open{outline:2px solid rgb(37,99,235);outline-offset:-2px}
-.lst-aviso,.lst-erro{margin:0 0 8px;font-family:ui-sans-serif,system-ui,sans-serif,"Apple Color Emoji","Segoe UI Emoji","Segoe UI Symbol","Noto Color Emoji";font-size:12px;line-height:16px}
+.lst-grid>tbody>tr>td.lst-motivo{white-space:normal}
+.lst-grid .lst-motivo>.lst-mark{display:block;white-space:normal}
+.lst-aviso,.lst-erro,.lst-fora{margin:0 0 8px;font-family:ui-sans-serif,system-ui,sans-serif,"Apple Color Emoji","Segoe UI Emoji","Segoe UI Symbol","Noto Color Emoji";font-size:12px;line-height:16px}
 .lst-aviso{color:rgb(146,64,14)}
 .lst-erro{color:rgb(185,28,28)}
+.lst-fora{color:rgb(107,114,128)}
 .lst-faixa{display:flex;align-items:center;gap:8px;margin:0 0 10px;padding:6px 10px;border:1px solid rgb(191,219,254);border-radius:8px;background:rgb(239,246,255);color:rgb(29,78,216);font-family:ui-sans-serif,system-ui,sans-serif,"Apple Color Emoji","Segoe UI Emoji","Segoe UI Symbol","Noto Color Emoji";font-size:12px;line-height:16px}
 .lst-faixa[hidden]{display:none}
 .lst-faixa progress{flex:none;width:120px;height:6px;accent-color:rgb(37,99,235)}

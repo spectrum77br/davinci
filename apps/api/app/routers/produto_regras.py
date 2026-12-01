@@ -78,6 +78,12 @@ pricing._garantia_e_validade_pelo_certificado, pelos códigos da linha —, "lin
 sem linha), com o rótulo desse certificado em `garantia_certificado`. Toda resposta do GET/PUT
 (também a da escolha do Certificado) traz os três.
 
+Modelo da mala (30/11/2026): o GET/PUT e a lista devolvem também `modelo_linha` (o modelo da linha
+da Tabela de Preços, mesmo quando o digitado ou o certificado vence) e `china` (o modelo, a cor e o
+fornecedor da China que a Importação guarda para o código, ou herdados da família quando todas as
+linhas dela concordam; None quando não há; services/produto_modelo_mala). Só leitura: o Modelo
+NOSSO da mala (Lisa M2…) é o `modelo` digitado de sempre.
+
 M-114…M-116 (27/11/2026): POST /api/produto-regras/lista — o que a LISTA do Produtos 2 mostra de
 todos os produtos numa chamada só (Cor, Centro de custo, Categoria de venda, Margem mínima,
 Condição especial, Foto, Embalagem), com as mesmas regras do cadastro (services/produto_regras.
@@ -126,6 +132,7 @@ from app.services import nf_emissao_gerar as nf
 from app.services import produto_categoria_venda as cv
 from app.services import produto_certificado as pc
 from app.services import produto_ean as pe
+from app.services import produto_modelo_mala as pmm
 from app.services import produto_regras as svc
 from app.services.certificacao_produto import carregar_ligacoes, certificado_efetivo
 from app.services.produto_cadastros import ordem as ordem_nome
@@ -572,6 +579,11 @@ async def _saida(
         "modelo_efetivo": modelo.valor,
         "modelo_origem": modelo.origem,
         "modelo_travado": modelo.travado,
+        # Modelo da mala (30/11/2026): `modelo_linha` = o modelo da linha da Tabela de Preços (o
+        # que a regra acima recebe como o da linha); `china` = {"modelo", "cor", "fornecedor"} da
+        # Importação (do código ou herdado da família) ou None. Os mesmos da lista.
+        "modelo_linha": pc.modelo_linha(pp),
+        "china": (await pmm.carregar_china(session)).do_produto(sku).out(),
         "certificado": pc.certificado_out(sku, cert),
         # M-186: `ean` = o DIGITADO (None = nada digitado); `ean_efetivo` = o que a caixa mostra (o
         # digitado, senão o da linha da Tabela de Preços); `ean_origem` = "digitado" | "linha" |

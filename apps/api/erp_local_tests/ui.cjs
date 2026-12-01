@@ -2698,8 +2698,9 @@ test('seller identity and commission policy save together without creating acces
 test('product totals exclude quarantine without hiding its physical balance from stock history',async()=>{
   const p={sku:'part',name:'Produto local',kind:'simple',components:[],price:'10',cost_price:'2',balances:[{depot:'geral',physical:'8',reserved:'0',available:'8',in_total:true},{depot:'quarantine',physical:'5',reserved:'0',available:'5',in_total:false}]};
   const {document:d}=await setup({products:[p]});d.querySelector('nav [data-page=products]').click();
-  // M-114/M-115/M-200: seleção | Descrição | Condição | Cor | Código | Custo | Estoque (as colunas que o Layout mostra de início).
-  const cells=d.querySelector('.product-list tbody tr').querySelectorAll('td');assert.equal(cells.length,7);assert.equal(cells[6].textContent,'8');
+  // M-114/M-115/M-200: seleção | Descrição | Condição | Cor | Código | Modelo | Custo | Estoque (as colunas que o
+  // Layout mostra de início; Modelo entrou no padrão em 30/11/2026, com o modelo da mala).
+  const cells=d.querySelector('.product-list tbody tr').querySelectorAll('td');assert.equal(cells.length,8);assert.equal(cells[7].textContent,'8');
 });
 
 test('quarantine is not offered for new sales while the depot form keeps its physical purpose explicit',async()=>{
@@ -3399,16 +3400,17 @@ test('M-40/M-113/M-114: Produtos list like the Tabela de Preços grid — Cor, C
  const table=d.querySelector('.product-list .p2-split-list table.p2-grid');
  // M-113: Preço vira Custo (o cost_price do cadastro, no mesmo lugar); M-114: Cor logo depois da Descrição.
  // M-200 (30/11/2026): a Condição vem antes da Cor, logo depois da Descrição, ligada no padrão.
- assert.deepEqual(cellsOf(table.querySelector('thead tr')),['','Descrição','Condição','Cor','Código','Custo','Estoque']);
- assert.deepEqual([...table.querySelectorAll('thead th')].map(th=>th.className),['p2-check','','p2-num','p2-num','p2-num','p2-num','p2-num']);
- assert.deepEqual([...table.querySelectorAll('col')].map(c=>c.className),['p2-col-check','','p2-col-condicao','p2-col-cor','p2-col-code','p2-col-cost','p2-col-stock']);
+ // Modelo da mala (30/11/2026): Modelo entra nas colunas do padrão, depois do Código.
+ assert.deepEqual(cellsOf(table.querySelector('thead tr')),['','Descrição','Condição','Cor','Código','Modelo','Custo','Estoque']);
+ assert.deepEqual([...table.querySelectorAll('thead th')].map(th=>th.className),['p2-check','','p2-num','p2-num','p2-num','p2-num','p2-num','p2-num']);
+ assert.deepEqual([...table.querySelectorAll('col')].map(c=>c.className),['p2-col-check','','p2-col-condicao','p2-col-cor','p2-col-code','p2-col-model','p2-col-cost','p2-col-stock']);
  const row=d.querySelector('[data-product-select="dg019.ra"]').closest('tr');
- assert.deepEqual(cellsOf(row),['',p2Name,'','','dg019.ra','630,00','95'],'sem resposta do DaVinci, a Condição e a Cor ficam vazias; Custo = cost_price');
+ assert.deepEqual(cellsOf(row),['',p2Name,'','','dg019.ra','','630,00','95'],'sem resposta do DaVinci, a Condição, a Cor e o Modelo ficam vazios; Custo = cost_price');
  assert.equal(row.querySelector('.p2-name').dataset.editProduct,'dg019.ra','o nome abre o cadastro');
  assert.equal(row.querySelector('td:last-child button.p2-stock').dataset.stockSide,'dg019.ra','o número do Estoque é o botão do estoque');
  // Inativo sem o "Inativo" embaixo do nome; serviço sem botão; sem a frase do rodapé; o paginador fica.
- assert.deepEqual(cellsOf(d.querySelector('[data-product-select="dg019.ci"]').closest('tr')),['','Uranyx F105 CI','','','dg019.ci','0,00','2'],'custo 0 = 0,00');
- assert.deepEqual(cellsOf(d.querySelector('[data-product-select="dg019.sp"]').closest('tr')).slice(4),['dg019.sp','—','57'],'sem custo: "—", como o Preço sem preço');
+ assert.deepEqual(cellsOf(d.querySelector('[data-product-select="dg019.ci"]').closest('tr')),['','Uranyx F105 CI','','','dg019.ci','','0,00','2'],'custo 0 = 0,00');
+ assert.deepEqual(cellsOf(d.querySelector('[data-product-select="dg019.sp"]').closest('tr')).slice(4),['dg019.sp','','—','57'],'sem custo: "—", como o Preço sem preço');
  assert.equal(d.querySelector('[data-product-select="x.serv"]').closest('tr').querySelector('td:last-child').textContent,'—');
  assert.equal(d.querySelector('[data-product-select="x.serv"]').closest('tr').querySelector('td:last-child button'),null);
  assert.doesNotMatch(d.querySelector('.product-list').textContent,/Inativo|Estoque = disponível próprio|Kit virtual · capacidade/);
@@ -3458,6 +3460,9 @@ function readXlsx(bytes){
  const rows=[...files['xl/worksheets/sheet1.xml'].matchAll(/<row r="(\d+)">(.*?)<\/row>/g)].map(([,,cells])=>{
   const row=Array(10).fill(null);
   for(const [,col,attrs,text,num] of cells.matchAll(/<c r="([A-Z]+)\d+"([^>]*)>(?:<is><t[^>]*>(.*?)<\/t><\/is>|<v>(.*?)<\/v>)<\/c>/g)){row[col.charCodeAt(0)-65]=text!==undefined?unxml(text):Number(num);if(num!==undefined)assert.doesNotMatch(attrs,/t="/,'número sem tipo de texto');}
+  // Modelo da mala (30/11/2026): as colunas depois da décima (Modelo, Modelo China, Cor China) só
+  // aparecem na linha que as tem preenchidas; um buraco antes da última preenchida é célula vazia (null).
+  for(let i=0;i<row.length;i++)if(row[i]===undefined)row[i]=null;
   return row;
  });
  return {files,rows};
@@ -3494,7 +3499,7 @@ test('M-41: Excel menu opens all checked, and the whole list comes as a real .xl
  assert.match(file.files['xl/workbook.xml'],/<sheet name="Produtos"/);
  // Título limpo (30/11/2026): entram Cor e Condição (depois da Descrição) e "Nome no Bling" (no fim).
  // Aqui o DaVinci não responde: Cor e Condição vazias e a Descrição com o nome inteiro (nada é tirado).
- assert.deepEqual(file.rows[0],['Código','Descrição','Cor','Condição','Categoria','Tag','Situação','Preço','Estoque','Nome no Bling']);
+ assert.deepEqual(file.rows[0],['Código','Descrição','Cor','Condição','Categoria','Tag','Situação','Preço','Estoque','Nome no Bling','Modelo','Modelo China','Cor China']);
  assert.deepEqual(file.rows.slice(1).map(r=>r[0]),['dg019.ra','dg019.sp','dg019.ci','dg019.ra+a001.ra','dg108.ra','dg020.sp','a001.sp','z2819','x.serv'],'lista inteira, sem o excluído');
  assert.deepEqual(file.rows[1],['dg019.ra',p2Name,null,null,'Celular','.ra','Ativo',800,95,p2Name]);
  assert.deepEqual(file.rows[3],['dg019.ci','Uranyx F105 CI',null,null,'Celular','.ci','Inativo',1,2,'Uranyx F105 CI']);
@@ -3597,7 +3602,7 @@ async function listPage(options={}){
 
 test('M-113: Custo in place of Preço — cost_price with comma and two places, "—" without; the Estoque number still opens the stock',async()=>{
  const e=await listPage(),d=e.document;
- assert.deepEqual(e.heads(),['','Descrição','Condição','Cor','Código','Custo','Estoque']);
+ assert.deepEqual(e.heads(),['','Descrição','Condição','Cor','Código','Modelo','Custo','Estoque']);
  assert.equal(e.text('dg115.ci','cost'),'630,00','dg115.ci: 630,00 (o price 1,00 não aparece)');
  assert.equal(e.text('dg054.sp+a004.sp+a019.sp','cost'),'717,00');
  assert.equal(e.text('a001.sp','cost'),'95,50');
@@ -3675,15 +3680,16 @@ test('M-115: Layout right before Excel — one box per column in the table order
  assert.deepEqual([...box.querySelectorAll(':scope > .catalog-bar-menu-head button')].map(b=>b.textContent),['Marcar todas','Limpar']);
  const options=()=>[...e.layout().querySelectorAll('[data-layout-column]')].map(i=>[i.closest('label').textContent,i.checked]);
  // M-200: "Condição" é a 1ª caixa (antes de "Cor" e "Código (SKU)") e vem marcada; as demais como antes.
- assert.deepEqual(options(),[['Condição',true],['Cor',true],['Código (SKU)',true],['Modelo',false],['Número',false],['Categoria',false],['Categoria de venda',false],['Tag de envio',false],['Centro de custo',false],['Condição de venda',false],['Custo',true],['Fotos',false],['Embalagem',false],['Estoque',true]]);
- // O teste do pedido: marcar Modelo e Número.
+ assert.deepEqual(options(),[['Condição',true],['Cor',true],['Código (SKU)',true],['Modelo',true],['Número',false],['Categoria',false],['Categoria de venda',false],['Tag de envio',false],['Centro de custo',false],['Condição de venda',false],['Custo',true],['Fotos',false],['Embalagem',false],['Estoque',true]]);
+ // O teste do pedido: marcar Modelo e Número (Modelo já vem marcada desde 30/11/2026: entrou no padrão).
+ assert.deepEqual(e.heads(),['','Descrição','Condição','Cor','Código','Modelo','Custo','Estoque']);
  e.column('model',true);e.column('number',true);
  assert.ok(d.querySelector('[data-bar-menu-box=layout]'),'o menu continua aberto');
  assert.deepEqual(e.heads(),['','Descrição','Condição','Cor','Código','Modelo','Número','Custo','Estoque']);
  assert.equal(e.text('dg115.ci','model'),'USM003');assert.equal(e.text('dg115.ci','number'),'07197-26-18234');
  assert.equal(e.text('a001.sp','model'),'','sem modelo: vazio');
  const table=()=>d.querySelector('.product-list table.p2-list');
- assert.equal(table().style.minWidth,`${32+280+110+90+130+90+130+110+110}px`,'a Descrição nunca com menos de 280px');
+ assert.equal(table().style.minWidth,`${32+280+110+90+130+130+130+110+110}px`,'a Descrição nunca com menos de 280px');
  assert.ok(d.querySelector('.p2-frame.p2-list-frame > table.p2-list'),'rola para o lado dentro da moldura');
  // Todas: cada coluna com o dado do cadastro, centralizada como o Código, em uma linha e sem clique.
  e.layout().querySelector('[data-layout-all]').click();
@@ -3699,10 +3705,11 @@ test('M-115: Layout right before Excel — one box per column in the table order
  assert.ok([...d.querySelectorAll('.product-list thead th')].slice(2).every(th=>th.classList.contains('p2-num')));
  assert.ok([...d.querySelectorAll('.product-list tbody td')].filter((td,i)=>i%16>1).every(td=>td.classList.contains('p2-num')),'todas centralizadas como o Código');
  assert.equal(d.querySelectorAll('.product-list tbody button:not(.p2-name):not(.p2-stock),.product-list tbody a').length,0,'fora da moldura, só o nome e o Estoque abrem algo');
- // As larguras do pedido: Condição 110 (M-127; a 1ª desde a M-200), Cor 90, Código 130, Modelo 90,
- // Número 130, Categoria 120, Categoria de venda 140, Tag 90, Centro 110, Condição de venda 170, Custo
- // 110, Fotos 90 e Embalagem 100 (M-128), Estoque 110.
- assert.equal(table().style.minWidth,`${32+280+[110,90,130,90,130,120,140,90,110,170,110,90,100,110].reduce((a,b)=>a+b,0)}px`);
+ // As larguras do pedido: Condição 110 (M-127; a 1ª desde a M-200), Cor 90, Código 130, Modelo 130 (era 90
+ // até 30/11/2026: o modelo nosso da mala, "Brilho Listrada P1", não cabia), Número 130, Categoria 120,
+ // Categoria de venda 140, Tag 90, Centro 110, Condição de venda 170, Custo 110, Fotos 90 e Embalagem 100
+ // (M-128), Estoque 110.
+ assert.equal(table().style.minWidth,`${32+280+[110,90,130,130,130,120,140,90,110,170,110,90,100,110].reduce((a,b)=>a+b,0)}px`);
  // Limpar: só a seleção e a Descrição ficam.
  e.layout().querySelector('[data-layout-none]').click();
  assert.deepEqual(e.heads(),['','Descrição']);assert.equal(table().style.minWidth,'312px');
@@ -3718,8 +3725,8 @@ test('M-115: Layout right before Excel — one box per column in the table order
  const partial=await listPage({beforeOpen:win=>win.localStorage.setItem('erp.produtos2.colunas','{"cor":false,"model":true}')});
  assert.deepEqual(partial.heads(),['','Descrição','Condição','Código','Modelo','Custo','Estoque']);
  const broken=await listPage({beforeOpen:win=>win.localStorage.setItem('erp.produtos2.colunas','{x')});
- assert.deepEqual(broken.heads(),['','Descrição','Condição','Cor','Código','Custo','Estoque']);
- // M-200: a escolha guardada ANTES (as 14 chaves, Condição desligada, a ordem antiga no texto) continua
+ assert.deepEqual(broken.heads(),['','Descrição','Condição','Cor','Código','Modelo','Custo','Estoque']);
+ // M-200: a escolha guardada ANTES (as 14 chaves, Condição e Modelo desligados, a ordem antiga no texto) continua
  // valendo — a Condição só aparece se a pessoa ligar — e a ordem é sempre a nova: ligada, ela vem logo
  // depois da Descrição, não importa a ordem em que as chaves foram guardadas.
  const antiga=JSON.stringify(Object.fromEntries(['cor','code','model','number','category','sale_category','tag','cost_center','condicao','special','cost','photo','packaging','stock'].map(k=>[k,['cor','code','cost','stock'].includes(k)])));
@@ -3833,7 +3840,7 @@ test('M-116: the filters cover the whole list (back to page 1), stay on Atualiza
 
 test('M-115/M-116: the Excel file is the same with any columns and ignores the Layout filters',async()=>{
  const e=await excelPage(),d=e.document,before=(await e.download()).rows;
- assert.deepEqual(before[0],['Código','Descrição','Cor','Condição','Categoria','Tag','Situação','Preço','Estoque','Nome no Bling']);
+ assert.deepEqual(before[0],['Código','Descrição','Cor','Condição','Categoria','Tag','Situação','Preço','Estoque','Nome no Bling','Modelo','Modelo China','Cor China']);
  d.querySelector('[data-bar-menu=layout]').click();d.querySelector('[data-bar-menu-box=layout] [data-layout-all]').click();
  d.querySelector('[data-bar-menu-box=layout] [data-layout-filter=tag]').click();d.querySelector('[data-layout-filter-none=tag]').click();
  assert.deepEqual(listed(d),[],'nenhum produto na tela');
@@ -3906,8 +3913,9 @@ async function m128Page({embedded=true,consulta,saved}={}){
 
 test('M-127/M-200: "Condição" in the Layout — first and on at first (M-200), the conditions A–Z in one line, blank without, and "Foto" is now "Fotos"',async()=>{
  const e=await m128Page(),d=e.document;
- // M-200 (30/11/2026): quem nunca mexeu no Layout vê Descrição, Condição, Cor, Código, Custo, Estoque.
- assert.deepEqual(e.heads(),['','Descrição','Condição','Cor','Código','Custo','Estoque'],'quem nunca mexeu no Layout vê a Condição logo depois da Descrição');
+ // M-200 (30/11/2026): quem nunca mexeu no Layout vê Descrição, Condição, Cor, Código, Modelo, Custo, Estoque
+ // (o Modelo também é do padrão desde 30/11/2026).
+ assert.deepEqual(e.heads(),['','Descrição','Condição','Cor','Código','Modelo','Custo','Estoque'],'quem nunca mexeu no Layout vê a Condição logo depois da Descrição');
  assert.deepEqual([...e.layout().querySelectorAll('[data-layout-column]')].map(i=>[i.dataset.layoutColumn,i.closest('label').textContent]),[
   ['condicao','Condição'],['cor','Cor'],['code','Código (SKU)'],['model','Modelo'],['number','Número'],['category','Categoria'],['sale_category','Categoria de venda'],['tag','Tag de envio'],
   ['cost_center','Centro de custo'],['special','Condição de venda'],['cost','Custo'],['photo','Fotos'],['packaging','Embalagem'],['stock','Estoque']],
@@ -3915,11 +3923,11 @@ test('M-127/M-200: "Condição" in the Layout — first and on at first (M-200),
  assert.doesNotMatch(e.layout().textContent,/Margem/);
  assert.equal(e.layout().querySelector('[data-layout-column=min_margin],[data-layout-filter=min_margin]'),null);
  e.column('photo',true);
- assert.deepEqual(e.heads(),['','Descrição','Condição','Cor','Código','Custo','Fotos','Estoque']);
+ assert.deepEqual(e.heads(),['','Descrição','Condição','Cor','Código','Modelo','Custo','Fotos','Estoque']);
  assert.ok(d.querySelector('.product-list thead th[data-column=condicao]').classList.contains('p2-num'),'cabeçalho alinhado como o da Cor');
  assert.ok(d.querySelector('.product-list col.p2-col-condicao'));
  assert.equal(d.querySelector('.product-list col:nth-child(3)').className,'p2-col-condicao','logo depois da Descrição');
- assert.equal(d.querySelector('.product-list table.p2-list').style.minWidth,`${32+280+110+90+130+110+90+110}px`,'Condição com 110px, Fotos com 90px');
+ assert.equal(d.querySelector('.product-list table.p2-list').style.minWidth,`${32+280+110+90+130+130+110+90+110}px`,'Condição com 110px, Fotos com 90px');
  // O exemplo do pedido: z0400 com Avulso e Salvado; dg115.ci sem condição (o "Novo" do Bling não entra).
  const z=e.cell('z0400','condicao');
  assert.equal(z.textContent,'Avulso, Salvado');assert.equal(z.title,'Avulso, Salvado','o texto inteiro na dica, se cortar');assert.ok(z.classList.contains('p2-num'));
@@ -3929,7 +3937,7 @@ test('M-127/M-200: "Condição" in the Layout — first and on at first (M-200),
  assert.doesNotMatch(e.text('z0400','condicao'),/piso|30\/11/,'não é a Condição de venda');
  // Desligar tira a coluna; a escolha fica guardada pela chave nova.
  e.column('condicao',false);
- assert.deepEqual(e.heads(),['','Descrição','Cor','Código','Custo','Fotos','Estoque']);
+ assert.deepEqual(e.heads(),['','Descrição','Cor','Código','Modelo','Custo','Fotos','Estoque']);
  const saved=JSON.parse(e.dom.window.localStorage.getItem('erp.produtos2.colunas'));
  assert.equal(saved.condicao,false);assert.equal(saved.photo,true);assert.equal('min_margin' in saved,false);
 });
@@ -3954,8 +3962,9 @@ test('M-127: Filtrar on Condição has one box per condition A–Z (never "Avuls
 
 test('M-127: a choice saved with "Margem mínima" just stops showing it — the other columns stay, and it is gone from the saved choice on the next change',async()=>{
  const e=await m128Page({saved:'{"cor":true,"code":true,"min_margin":true,"special":true,"cost":true,"photo":true,"stock":true}'}),d=e.document;
- // M-200: a Condição não estava na escolha guardada → segue o padrão novo (ligada), logo depois da Descrição.
- assert.deepEqual(e.heads(),['','Descrição','Condição','Cor','Código','Condição de venda','Custo','Fotos','Estoque']);
+ // M-200: a Condição não estava na escolha guardada → segue o padrão novo (ligada), logo depois da
+ // Descrição; o Modelo também não estava: segue o padrão, que desde 30/11/2026 é ligado.
+ assert.deepEqual(e.heads(),['','Descrição','Condição','Cor','Código','Modelo','Condição de venda','Custo','Fotos','Estoque']);
  assert.equal(d.querySelector('.product-list col.p2-col-min_margin,.product-list [data-column=min_margin]'),null);
  assert.deepEqual(listed(d),m128Order,'nenhum filtro escondido');assert.ok(!d.querySelector('[data-bar-menu=layout]').classList.contains('is-filtered'));
  e.column('model',true);
@@ -3967,7 +3976,7 @@ test('M-127: a choice saved with "Margem mínima" just stops showing it — the 
 test('M-128: Fotos and Embalagem show a short selo with the count ("3 fotos", "2 vídeos", "3 arquivos") or "—" in grey without a file',async()=>{
  const e=await m128Page(),d=e.document;
  e.column('photo',true);e.column('packaging',true);
- assert.deepEqual(e.heads(),['','Descrição','Condição','Cor','Código','Custo','Fotos','Embalagem','Estoque']);
+ assert.deepEqual(e.heads(),['','Descrição','Condição','Cor','Código','Modelo','Custo','Fotos','Embalagem','Estoque']);
  // dg115.ci: "3 fotos" (os 4 vídeos só na dica) e Embalagem "—" (sem pasta).
  const f=e.selo('dg115.ci','photo');
  assert.equal(f.tagName,'BUTTON');assert.equal(f.type,'button');assert.equal(f.className,'p2-list-midia');
@@ -4042,7 +4051,7 @@ test('M-128: with the ERP opened at /erp (outside the frame) the selo shows the 
 const layoutRowsOrder=['condicao','cor','code','model','number','category','sale_category','tag','cost_center','special','cost','photo','packaging','stock'];
 test('M-138: Filtrar on Fotos and Embalagem — two fixed boxes each, video only is "Sem fotos", with the columns off, together with the others',async()=>{
  const e=await m128Page(),d=e.document;
- assert.deepEqual(e.heads(),['','Descrição','Condição','Cor','Código','Custo','Estoque'],'as duas colunas escondidas, como no padrão');
+ assert.deepEqual(e.heads(),['','Descrição','Condição','Cor','Código','Modelo','Custo','Estoque'],'as duas colunas escondidas, como no padrão');
  assert.deepEqual([...e.layout().querySelectorAll('[data-layout-row]')].map(r=>r.dataset.layoutRow),layoutRowsOrder,'a ordem das linhas não muda');
  for(const key of ['photo','packaging']){
   const link=e.link(key);
@@ -4426,7 +4435,7 @@ test('Título limpo: the rule — only what the Cor and the Condição already k
 
 test('Título limpo/M-200: the list shows the clean Descrição, the full name (the one from Bling) in the tip, and no Condição selo — the Condição is the column right after it',async()=>{
  const e=await tituloPage(),d=e.document;
- assert.deepEqual(e.heads(),['','Descrição','Condição','Cor','Código','Custo','Estoque'],'M-200: a Condição ligada no padrão, logo depois da Descrição');
+ assert.deepEqual(e.heads(),['','Descrição','Condição','Cor','Código','Modelo','Custo','Estoque'],'M-200: a Condição ligada no padrão, logo depois da Descrição (e o Modelo, desde 30/11/2026)');
  for(const [sku,nome,cor,condicoes,esperado] of tlTodos){
   const cell=e.desc(sku),name=cell.querySelector('.p2-name');
   assert.equal(name.textContent,esperado,sku);
@@ -4486,7 +4495,7 @@ test('Título limpo: the bar search still finds by the full name and now by the 
 test('Título limpo: the Excel has the clean Descrição plus Cor, Condição and "Nome no Bling", whatever the Layout shows',async()=>{
  const e=await excelPage(await tituloPage());
  let file=await e.download();
- assert.deepEqual(file.rows[0],['Código','Descrição','Cor','Condição','Categoria','Tag','Situação','Preço','Estoque','Nome no Bling']);
+ assert.deepEqual(file.rows[0],['Código','Descrição','Cor','Condição','Categoria','Tag','Situação','Preço','Estoque','Nome no Bling','Modelo','Modelo China','Cor China']);
  assert.deepEqual(file.rows.slice(1).map(r=>r[0]),tlTodos.map(c=>c[0]),'a lista inteira, na ordem da tela');
  const linha=sku=>file.rows.find(r=>r[0]===sku);
  for(const [sku,nome,cor,condicoes,esperado] of tlTodos){
@@ -4500,7 +4509,7 @@ test('Título limpo: the Excel has the clean Descrição plus Cor, Condição an
  // As colunas do arquivo não dependem do Layout: sem a Cor e sem a Condição na tela, o arquivo é o mesmo.
  const antes=file.rows;
  e.column('cor',false);e.column('condicao',false);
- assert.deepEqual(e.heads(),['','Descrição','Código','Custo','Estoque']);
+ assert.deepEqual(e.heads(),['','Descrição','Código','Modelo','Custo','Estoque']);
  file=await e.download();assert.deepEqual(file.rows,antes);
 });
 
@@ -4584,7 +4593,7 @@ test('Título limpo: with the Cor column off in the Layout the colour stays in t
  const limpa=tlTodos.map(c=>[c[0],c[4]]);
  confere(limpa,'coluna Cor à vista');
  e.column('cor',false);
- assert.deepEqual(e.heads(),['','Descrição','Condição','Código','Custo','Estoque']);
+ assert.deepEqual(e.heads(),['','Descrição','Condição','Código','Modelo','Custo','Estoque']);
  confere(tlSemColunaCor,'coluna Cor desligada');
  // De volta à vista, o título limpo de novo; "Limpar" desliga todas as colunas e "Marcar todas" liga.
  e.column('cor',true);confere(limpa,'coluna Cor de volta');
@@ -4602,7 +4611,7 @@ test('Título limpo: the Cor column saved off in this browser — three colours 
  const casos=[['dg121.sp','Uranyx A18 Pro Max 16.128 - Laranja','Laranja',[]],['dg122.sp','Uranyx A18 Pro Max 16.128 - Preto','Preto',['Avulso']],['dg123.sp','Uranyx A18 Pro Max 16.128 - Azul','Azul',[]]].map(c=>[...c,'Uranyx A18 Pro Max 16.128']);
  const e=await tituloPage({casos,beforeOpen:win=>win.localStorage.setItem('erp.produtos2.colunas','{"cor":false,"code":false,"cost":true,"stock":true}')});
  const nome=sku=>e.desc(sku).querySelector('.p2-name').textContent;
- assert.deepEqual(e.heads(),['','Descrição','Condição','Custo','Estoque']);
+ assert.deepEqual(e.heads(),['','Descrição','Condição','Modelo','Custo','Estoque'],'Condição e Modelo não estão na escolha guardada: seguem o padrão (ligados)');
  assert.deepEqual(casos.map(c=>nome(c[0])),casos.map(c=>c[1]),'antes as três linhas saíam iguais: "Uranyx A18 Pro Max 16.128"');
  // M-200: sem selo; a escolha guardada (sem a chave condicao) segue o padrão novo, com a Condição ligada.
  assert.equal(e.selos('dg122.sp').length,0,'sem selo ao lado do nome');
@@ -4616,6 +4625,269 @@ test('Título limpo: the Cor column saved off in this browser — three colours 
  assert.deepEqual(casos.map(c=>nome(c[0])),casos.map(c=>c[1]));
  const file=await (await excelPage(e)).download();
  assert.deepEqual(file.rows.slice(1).map(r=>[r[0],r[1],r[2],r[3],r[9]]),casos.map(c=>[c[0],c[4],c[2],c[3].join(', ')||null,c[1]]));
+});
+
+// Modelo da mala (30/11/2026): a mala traz tudo no nome — "Mala Lisa M2 tamanho 18 - Roxa (DT - DTLG014 -
+// DT17)" = modelo NOSSO Lisa M2, fornecedor DT (DT Luggage), modelo da China DTLG014 e cor da China DT17.
+// A lista fica com UMA coluna Modelo (o nosso: o Modelo do cadastro, que a carga preenche pelo nome) e,
+// no produto que tem dados da China (o DaVinci os devolve em `china`, da Importação; o kit herda da mala
+// dele), o modelo vira um link que abre a caixinha com Modelo China, Cor China, Fornecedor e a "Linha da
+// tabela" (o modelo da linha da Tabela de Preços, `modelo_linha`: ABS, PP…). O parêntese do fornecedor
+// perde o que esses campos guardam. Celular, eletro e acessório não mudam. Os títulos são os reais.
+// [código, título no Bling, Cor, modelo que o DaVinci devolve, modelo_linha, china, Descrição com as
+// colunas Cor e Modelo à vista]. `null` na Cor = o DaVinci não respondeu por esse produto.
+const mmLisa={modelo:'DT-LG014',cor:'DT17',fornecedor:'DT Luggage'},mmOnda={modelo:'ppb810',cor:'grey blue',fornecedor:'Omaska'};
+const mmLosangulo={modelo:'DT-XS5426',cor:'DT14',fornecedor:'DT Luggage'},mmMochila={modelo:'mochila',cor:'bege',fornecedor:'Omaska'};
+const mmNomeOnda='Mala Onda P7 tamanho 24 - Azul Claro (OM - PPB810 - Grey Blue - Premium - Extensiva / Roda Removivel)';
+const mmNomeMe2='Mala dt Executivo ME2 tamanho 20 - Preto (LAP-DT2588 - Black - Trava Tripla) tamanho 20';
+const mmCasos=[
+ ['b002.18','Mala Lisa M2 tamanho 18 - Roxa (DT - DTLG014 - DT17)','Roxo','Lisa M2','ABS',mmLisa,'Mala Lisa M2 tamanho 18'],
+ // O kit nunca teve o parêntese no nome: herda os dados da China da mala dele.
+ ['b002.12.18','Kit Malas Lisa M2 tamanho 12.18 Polegadas - Roxa','Roxo','Lisa M2','ABS',mmLisa,'Kit Malas Lisa M2 tamanho 12.18 Polegadas'],
+ ['b111.24',mmNomeOnda,'Azul Claro','Onda P7','PP (expansor e roda removível)',mmOnda,'Mala Onda P7 tamanho 24 (Premium - Extensiva / Roda Removivel)'],
+ // Antes da carga: o modelo ainda é o da linha (ABS). O título escreve o modelo sem a sigla (DT + XS5426).
+ ['b039.20','Mala Losangulo M4 tamanho 20 - Cinza Escuro (DT - XS5426 - DT14)','Cinza Escuro','ABS','ABS',mmLosangulo,'Mala Losangulo M4 tamanho 20'],
+ // Dados da China sem modelo nenhum: o link é o "—".
+ ['bp001','Mochila - Bege','Bege',null,null,mmMochila,'Mochila'],
+ // Mala SEM dados da China na Importação: tudo como sempre (texto sem clique, o parêntese fica).
+ ['b117.20',mmNomeMe2,'Preto','Executivo ME2','Executiva ME2',null,mmNomeMe2],
+ // Só o fornecedor não é dado da China (o DaVinci nunca manda assim; a tela não depende disso): texto.
+ ['b118.20','Mala Executivo ME1 tamanho 20 - Prata (OM - X1)','Prata','Executivo ME1','Executiva ME1',{modelo:'',cor:null,fornecedor:'Omaska'},'Mala Executivo ME1 tamanho 20 (OM - X1)'],
+ ['dg115.ci','Uranyx A17 Pro Max 12.128 - Vermelho','Vermelho','USM003','USM003',null,'Uranyx A17 Pro Max 12.128'],
+ ['a075','Chaveiro Poofy','',null,null,null,'Chaveiro Poofy'],
+ ['x.semresp','Mala Lisa M2 tamanho 24 - Prata (DT - DTLG014 - DT13)',null,null,null,null,'Mala Lisa M2 tamanho 24 - Prata (DT - DTLG014 - DT13)'],
+];
+const mmTemChina=china=>!!(china&&(china.modelo||china.cor)),mmComChina=mmCasos.filter(c=>mmTemChina(c[5])).map(c=>c[0]);
+// A escolha de colunas como o Layout a grava neste navegador: TODAS as chaves, ligadas ou desligadas.
+const mmGuardado=ligadas=>JSON.stringify(Object.fromEntries(['cor','code','model','number','category','sale_category','tag','cost_center','condicao','special','cost','photo','packaging','stock'].map(k=>[k,ligadas.includes(k)])));
+async function modeloPage({beforeOpen}={}){
+ const none={cor_id:null,condicao_ids:[],condicao_nomes:[],margem_min:null,margem_min_herdada:null,centro_custo:null,centro_custo_herdado:null,tem_linha:false,categoria_venda:null,categoria_venda_ativa:null,modelo:null,modelo_origem:null,modelo_linha:null,china:null,certificado_numero:null,condicao_resumo:'—',condicao_vigente:false,condicao_piso:null,fotos_count:null,videos_count:null,embalagens_count:null};
+ const regras=Object.fromEntries(mmCasos.filter(c=>c[2]!==null).map(([sku,,cor,modelo,linha,china])=>[sku,{...none,sku_base:sku,cor:cor||null,modelo,modelo_linha:linha,china}]));
+ // Sem resposta do DaVinci a coluna Modelo cai na cópia do ERP (price_table), como sempre.
+ const e=await listPage({products:mmCasos.map(([sku,name],i)=>lp(sku,name,{position:100-i,...(sku==='x.semresp'?{price_table:{department:'Mala',pricing_id:'L9',model:'ABS'}}:{})})),categories:[],beforeOpen,
+  routes:{'/api/produto-regras/lista':body=>({body:{produtos:Object.fromEntries(body.produtos.filter(i=>regras[i.sku]).map(i=>[i.sku,regras[i.sku]])),ignorados:body.produtos.filter(i=>!regras[i.sku]).map(i=>i.sku),pode_editar:true}})}});
+ const d=e.document;
+ e.desc=sku=>d.querySelector(`[data-product-select="${sku}"]`).closest('tr').children[1];
+ e.nome=sku=>e.desc(sku).querySelector('.p2-name').textContent;
+ e.modelo=sku=>e.cell(sku,'model').querySelector('[data-p2-china]');
+ e.pop=()=>d.querySelector('[data-p2-china-pop]');
+ e.campos=()=>{const dl=e.pop().querySelector('dl');return [...dl.querySelectorAll('dt')].map(dt=>[dt.textContent,dt.nextElementSibling.textContent]);};
+ return e;
+}
+
+test('Modelo da mala: the title rule — only what the China fields already keep leaves the supplier parenthesis; without them nothing changes',async()=>{
+ const {dom}=await setup(),limpo=dom.window.eval('tituloLimpo');
+ const lido=(nome,cor,condicoes,china)=>{const r=limpo(nome,cor,condicoes,china);return [r.texto,r.tirouCor,r.tirouCondicao,r.tirouChina];};
+ const lisa='Mala Lisa M2 tamanho 18 - Roxa (DT - DTLG014 - DT17)';
+ for(const [,nome,cor,,,china,esperado] of mmCasos.filter(c=>c[2]!==null))assert.equal(limpo(nome,cor,[],china).texto,esperado,nome);
+ assert.deepEqual(lido(lisa,'Roxo',[],mmLisa),['Mala Lisa M2 tamanho 18',true,false,true]);
+ assert.deepEqual(lido(lisa,'',[],mmLisa),['Mala Lisa M2 tamanho 18 - Roxa',false,false,true],'só o parêntese: a cor do título fica sem o campo Cor');
+ // Sem o 4º argumento (quem já chamava) e sem modelo nem cor nele: igualzinho a antes.
+ assert.deepEqual(lido(lisa,'Roxo',[]),['Mala Lisa M2 tamanho 18 (DT - DTLG014 - DT17)',true,false,false]);
+ for(const china of [undefined,null,'',{},'DT-LG014',{fornecedor:'DT Luggage'},{modelo:' ',cor:null,fornecedor:'DT Luggage'}]){
+  assert.deepEqual(lido(lisa,'Roxo',[],china),lido(lisa,'Roxo',[]),JSON.stringify(china));
+  assert.deepEqual(lido(lisa,'',[],china),[lisa,false,false,false],JSON.stringify(china));
+ }
+ // A comparação: sem maiúsculas, espaços e hífens — nunca um pedaço.
+ for(const [paren,china] of [['(DT - DTLG014 - DT17)',{modelo:'dt-lg014',cor:'dt 17',fornecedor:'dtluggage'}],['(DT - PPDT804 - DT02)',{modelo:'PP-DT804',cor:'DT02',fornecedor:'DT Luggage'}],['(OM - PPB088 - Grey Blue)',{modelo:'PPB088',cor:'grey blue',fornecedor:'omaska'}],['(OM - ALOB2058 - Black)',{modelo:'AL OB2058',cor:'black',fornecedor:'Omaska'}],['(DT - XS5426 - DT14)',mmLosangulo]])
+  assert.equal(limpo(`Mala X tamanho 20 - Preto ${paren}`,'',[],china).texto,'Mala X tamanho 20 - Preto',paren);
+ assert.equal(limpo('Mala Seta P5 tamanho 16 - Champanhe (OM - PPB088 - Champagn)','Champanhe',[],{modelo:'PPB088',cor:'champagne',fornecedor:'Omaska'}).texto,'Mala Seta P5 tamanho 16 (Champagn)','"Champagn" não é o campo inteiro: fica');
+ assert.equal(limpo('Mala X (DT - DTLG01 - DT1)','',[],mmLisa).texto,'Mala X (DT - DTLG01 - DT1)','um pedaço do modelo ou da cor não é o campo');
+ // Só sai a parte que o campo guarda; a sigla do fornecedor só no começo, com o nome dele começando por
+ // ela, e só se o modelo ou a cor saiu.
+ assert.equal(limpo(lisa,'',[],{modelo:'DT-LG056',cor:'DT17',fornecedor:'DT Luggage'}).texto,'Mala Lisa M2 tamanho 18 - Roxa (DTLG014)','outro modelo no campo: o do título fica');
+ assert.equal(limpo(lisa,'',[],{modelo:'DT-LG014',cor:'DT02',fornecedor:'DT Luggage'}).texto,'Mala Lisa M2 tamanho 18 - Roxa (DT17)','outra cor no campo: a do título fica');
+ assert.deepEqual(lido(lisa,'',[],{modelo:'DT-LG056',cor:'DT02',fornecedor:'DT Luggage'}),[lisa,false,false,false],'nem o modelo nem a cor: a sigla também fica');
+ assert.equal(limpo(lisa,'',[],{...mmLisa,fornecedor:'Omaska'}).texto,'Mala Lisa M2 tamanho 18 - Roxa (DT)','DT não é o começo de Omaska');
+ assert.equal(limpo(lisa,'',[],{modelo:'DT-LG014',cor:'DT17'}).texto,'Mala Lisa M2 tamanho 18 - Roxa (DT)','sem fornecedor no campo, a sigla fica');
+ assert.equal(limpo('Mala X (DTLG014 - DT - DT17)','',[],mmLisa).texto,'Mala X (DT)','a sigla só sai quando é a primeira parte');
+ assert.equal(limpo('Mala X (OM - XS5426 - DT14)','',[],{...mmLosangulo,fornecedor:'Omaska'}).texto,'Mala X (XS5426)','OM + XS5426 não é o modelo DT-XS5426');
+ // O que sobra do parêntese fica nele; o que vem depois (AVULSO / SALVADO) segue a regra de sempre.
+ assert.deepEqual(lido(mmNomeOnda,'Azul Claro',[],mmOnda),['Mala Onda P7 tamanho 24 (Premium - Extensiva / Roda Removivel)',true,false,true]);
+ assert.equal(limpo('Mala Executivo ME1 tamanho 20 - Preto (DT - DTLG197E - DT02 - Duplo)','Preto',[],{modelo:'DT-LG197E',cor:'DT02',fornecedor:'DT Luggage'}).texto,'Mala Executivo ME1 tamanho 20 (Duplo)');
+ const avulsa='Mala Lisa M2 tamanho 20 - Cinza Escuro (DT - DTLG014 - DT14) AVULSO SALVADO',china14={...mmLisa,cor:'DT14'};
+ assert.deepEqual(lido(avulsa,'Cinza Escuro',['Avulso','Salvado'],china14),['Mala Lisa M2 tamanho 20',true,true,true]);
+ assert.deepEqual(lido(avulsa,'',[],china14),['Mala Lisa M2 tamanho 20 - Cinza Escuro AVULSO SALVADO',false,false,true]);
+ assert.deepEqual(lido(avulsa,'',['Avulso'],china14),['Mala Lisa M2 tamanho 20 - Cinza Escuro SALVADO',false,true,true]);
+ // Não é o parêntese do fornecedor, não está no fim ou não há parêntese: nada sai (nem os dois espaços).
+ for(const nome of ['Caixa 360x230x470 ONDA C REF 18 (nova)',mmNomeMe2,'Kit 6 Malas Lisa M2  - Preto','Kit Malas Lisa M2 tamanho 12.18 Polegadas - Roxa','(DT - DTLG014 - DT17)',''])
+  assert.deepEqual(lido(nome,'',[],mmLisa),[nome,false,false,false],JSON.stringify(nome));
+});
+
+test('Modelo da mala: the Modelo cell is a link only for the product with China data, and it opens one small box anchored to the cell',async()=>{
+ const e=await modeloPage(),d=e.document,dom=e.dom;
+ assert.deepEqual(e.heads(),['','Descrição','Condição','Cor','Código','Modelo','Custo','Estoque'],'uma coluna Modelo só, e já no padrão (com a Condição da M-200)');
+ // Com dados da China: o modelo nosso (ou "—") é um botão; sem eles, o texto de sempre.
+ for(const [sku,,,modelo,,china] of mmCasos){
+  const cell=e.cell(sku,'model'),button=e.modelo(sku);
+  if(!mmTemChina(china)){assert.equal(button,null,`${sku}: sem clique`);assert.equal(cell.querySelector('button'),null);continue;}
+  assert.equal(button.tagName,'BUTTON');assert.equal(button.type,'button');assert.equal(button.className,'p2-link p2-modelo');
+  assert.equal(button.textContent,modelo||'—',sku);assert.equal(button.dataset.p2China,sku);
+  assert.equal(button.getAttribute('aria-haspopup'),'dialog');assert.equal(button.getAttribute('aria-expanded'),'false');
+  assert.equal(button.tabIndex,0,'alcançável pelo teclado');assert.match(button.title,/ver o modelo e a cor da China$/);
+ }
+ assert.deepEqual([...d.querySelectorAll('[data-p2-china]')].map(b=>b.dataset.p2China),mmComChina);
+ assert.deepEqual(['b117.20','b118.20','dg115.ci','a075','x.semresp'].map(sku=>[e.text(sku,'model'),e.cell(sku,'model').className,e.cell(sku,'model').title]),[['Executivo ME2','p2-num','Executivo ME2'],['Executivo ME1','p2-num','Executivo ME1'],['USM003','p2-num','USM003'],['','p2-num',''],['ABS','p2-num','ABS']],'celular, acessório, mala sem dados (ou só com o fornecedor) e produto sem resposta: como antes');
+ assert.equal(e.modelo('bp001').getAttribute('aria-label'),'Modelo —: ver o modelo e a cor da China');
+ // O clique abre a caixinha (o menu da linha dos Anúncios, role=dialog) sem redesenhar nem abrir mais nada.
+ const lisa=e.modelo('b002.18');
+ lisa.click();
+ const pop=e.pop();
+ assert.ok(pop&&pop.classList.contains('lst-pop')&&pop.classList.contains('p2-china-pop'));
+ assert.equal(pop.getAttribute('role'),'dialog');assert.equal(pop.dataset.p2ChinaPop,'b002.18');assert.equal(pop.getAttribute('aria-label'),'Modelo e cor da China de b002.18');
+ assert.equal(pop.closest('.product-list')!==null,true,'mora dentro da lista: um desenho novo a leva embora');
+ assert.match(pop.style.left,/^\d+px$/);assert.match(pop.style.top,/^\d+px$/);
+ assert.equal(pop.querySelector('.lst-pop-title').textContent,'Lisa M2','o título é o modelo nosso');
+ assert.deepEqual(e.campos(),[['Modelo China','DT-LG014'],['Cor China','DT17'],['Fornecedor','DT Luggage'],['Linha da tabela','ABS']]);
+ assert.deepEqual([...pop.querySelectorAll('dd')].map(dd=>dd.className),['p2-china-code p2-china-modelo','p2-china-code p2-china-cor','','']);
+ assert.equal(lisa.getAttribute('aria-expanded'),'true');assert.equal(lisa.getAttribute('aria-controls'),pop.id);
+ assert.equal(e.modelo('b002.18'),lisa,'a lista não foi redesenhada');
+ assert.notEqual(d.body.dataset.productEditor,'true','não abre o cadastro');assert.equal(d.querySelector('.p2-stock-cell.is-open'),null,'nem o estoque');
+ assert.equal(pop.querySelectorAll('button,a,input').length,0,'só leitura');
+ // Clicar dentro não fecha; outro modelo troca (uma caixinha por vez).
+ pop.querySelector('dd').click();assert.equal(e.pop(),pop);
+ e.modelo('b111.24').click();
+ assert.equal(d.querySelectorAll('[data-p2-china-pop]').length,1);assert.equal(e.pop().dataset.p2ChinaPop,'b111.24');
+ assert.equal(lisa.getAttribute('aria-expanded'),'false');assert.equal(lisa.hasAttribute('aria-controls'),false);
+ assert.equal(e.pop().querySelector('.lst-pop-title').textContent,'Onda P7');
+ assert.deepEqual(e.campos(),[['Modelo China','ppb810'],['Cor China','grey blue'],['Fornecedor','Omaska'],['Linha da tabela','PP (expansor e roda removível)']],'como a Importação guarda');
+ // O kit herda os dados da mala; o modelo igual ao da linha não repete "Linha da tabela"; sem modelo, "Sem modelo".
+ e.modelo('b002.12.18').click();assert.deepEqual(e.campos(),[['Modelo China','DT-LG014'],['Cor China','DT17'],['Fornecedor','DT Luggage'],['Linha da tabela','ABS']]);
+ e.modelo('b039.20').click();assert.equal(e.pop().querySelector('.lst-pop-title').textContent,'ABS');
+ assert.deepEqual(e.campos(),[['Modelo China','DT-XS5426'],['Cor China','DT14'],['Fornecedor','DT Luggage']]);
+ e.modelo('bp001').click();assert.equal(e.pop().querySelector('.lst-pop-title').textContent,'Sem modelo');
+ assert.deepEqual(e.campos(),[['Modelo China','mochila'],['Cor China','bege'],['Fornecedor','Omaska']]);
+ // Fecha: de novo no mesmo modelo, clique fora, Esc (o foco volta ao modelo), rolar e mudar a janela.
+ const mochila=e.modelo('bp001'),esc=()=>d.dispatchEvent(new dom.window.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+ mochila.click();assert.equal(e.pop(),null);assert.equal(mochila.getAttribute('aria-expanded'),'false');
+ mochila.click();assert.ok(e.pop());d.querySelector('.product-list thead th').click();assert.equal(e.pop(),null,'clique fora');
+ // Esc com o foco no modelo: fecha e o foco fica nele; com o foco em lugar nenhum (o clique dentro da
+ // caixinha tira o foco do botão), o Esc o devolve ao modelo.
+ lisa.focus();lisa.click();assert.ok(e.pop(),'o foco no próprio modelo não fecha');
+ esc();assert.equal(e.pop(),null,'Esc');assert.equal(d.activeElement,lisa);assert.equal(lisa.getAttribute('aria-expanded'),'false');
+ lisa.click();lisa.blur();assert.equal(d.activeElement,d.body,'o foco saiu do botão sem ir para outro controle');assert.ok(e.pop(),'e a caixinha continua aberta');
+ esc();assert.equal(e.pop(),null);assert.equal(d.activeElement,lisa,'o foco volta ao modelo');
+ // Teclado: o Tab leva o foco a outro controle — a caixinha fecha e o Esc seguinte não puxa o foco de volta.
+ const busca=d.querySelector('#catalog-search [name=query]'),estoque=d.querySelector('[data-product-select="b002.18"]').closest('tr').querySelector('button.p2-stock');
+ lisa.focus();lisa.click();estoque.focus();
+ assert.equal(e.pop(),null,'o foco foi para o Estoque: fecha');assert.equal(lisa.getAttribute('aria-expanded'),'false');assert.equal(lisa.hasAttribute('aria-controls'),false);
+ esc();assert.equal(d.activeElement,estoque,'o Esc não tira o foco de onde a pessoa está');
+ // Aberta com o foco já em outro controle (o clique não leva o foco ao botão em todo navegador): o Esc
+ // fecha e deixa o foco onde está.
+ busca.focus();lisa.click();assert.ok(e.pop());
+ esc();assert.equal(e.pop(),null);assert.equal(d.activeElement,busca,'o foco fica na busca');
+ lisa.focus();
+ lisa.click();e.pop().dispatchEvent(new dom.window.Event('scroll'));assert.ok(e.pop(),'rolar dentro da caixinha não fecha');
+ d.querySelector('.p2-list-frame').dispatchEvent(new dom.window.Event('scroll'));assert.equal(e.pop(),null,'rolar a lista');
+ lisa.click();dom.window.dispatchEvent(new dom.window.Event('resize'));assert.equal(e.pop(),null,'mudar a janela');
+ // Com um menu da barra aberto, o clique no modelo fecha o menu e abre a caixinha; qualquer desenho novo
+ // da lista (aqui, abrir o Layout) leva a caixinha embora.
+ e.layout();assert.equal(lisa.isConnected,false,'o Layout redesenha a lista');
+ e.modelo('b002.18').click();assert.equal(d.querySelector('[data-bar-menu-box=layout]'),null);assert.equal(e.pop().dataset.p2ChinaPop,'b002.18');
+ d.querySelector('[data-bar-menu=layout]').click();
+ assert.equal(e.pop(),null,'desenho novo');assert.equal(d.querySelector('[data-p2-china][aria-expanded=true]'),null);
+ d.querySelector('[data-bar-menu=layout]').click();
+ // O nome continua abrindo o cadastro, com o nome inteiro (o do Bling).
+ e.desc('b002.18').querySelector('.p2-name').click();await tick(8);
+ assert.equal(d.querySelector('#product-edit-form [name=name]').value,'Mala Lisa M2 tamanho 18 - Roxa (DT - DTLG014 - DT17)');
+});
+
+test('Modelo da mala: the China parenthesis leaves the Descrição only with the Modelo column on, where the box opens',async()=>{
+ const e=await modeloPage(),d=e.document;
+ // Padrão (Cor e Modelo à vista): a cor sai e o parêntese perde o que a caixinha mostra.
+ for(const [sku,nome,,,,,esperado] of mmCasos){
+  const cell=e.desc(sku),name=cell.querySelector('.p2-name');
+  assert.equal(name.textContent,esperado,sku);assert.equal(name.title,nome,`${sku}: a dica do nome é o nome inteiro (o do Bling)`);
+  if(esperado===nome)assert.equal(cell.hasAttribute('title'),false);else assert.equal(cell.title,nome,sku);
+ }
+ // Sem a coluna Cor: a cor fica no nome e o parêntese continua saindo; sem as duas, o nome inteiro.
+ e.column('cor',false);
+ assert.deepEqual(['b002.18','b002.12.18','b111.24','dg115.ci'].map(e.nome),['Mala Lisa M2 tamanho 18 - Roxa','Kit Malas Lisa M2 tamanho 12.18 Polegadas - Roxa','Mala Onda P7 tamanho 24 - Azul Claro (Premium - Extensiva / Roda Removivel)','Uranyx A17 Pro Max 12.128 - Vermelho']);
+ e.column('model',false);
+ for(const [sku,nome] of mmCasos)assert.equal(e.nome(sku),nome,sku);
+ assert.equal(d.querySelector('[data-p2-china]'),null);
+ // Só a coluna Modelo desligada (a Cor à vista): a cor sai, o parêntese fica inteiro — como era antes.
+ e.column('cor',true);
+ assert.deepEqual(['b002.18','b111.24','b039.20','bp001'].map(e.nome),['Mala Lisa M2 tamanho 18 (DT - DTLG014 - DT17)','Mala Onda P7 tamanho 24 (OM - PPB810 - Grey Blue - Premium - Extensiva / Roda Removivel)','Mala Losangulo M4 tamanho 20 (DT - XS5426 - DT14)','Mochila']);
+});
+
+// Decisão do dono (30/11/2026): a coluna Modelo entra nas colunas do PADRÃO (a imagem aprovada mostra a
+// lista com ela à vista). Quem já guardou uma escolha no Layout deste navegador continua com a dele.
+test('Modelo da mala: the Modelo column is on by default — wide enough for our model names — and a Layout saved in this browser keeps the choice',async()=>{
+ const padrao=await modeloPage(),d=padrao.document;
+ assert.deepEqual(padrao.heads(),['','Descrição','Condição','Cor','Código','Modelo','Custo','Estoque']);
+ assert.equal(padrao.dom.window.localStorage.getItem('erp.produtos2.colunas'),null,'nada guardado: é o padrão');
+ assert.deepEqual([...padrao.layout().querySelectorAll('[data-layout-column]')].filter(i=>i.checked).map(i=>i.dataset.layoutColumn),['condicao','cor','code','model','cost','stock']);
+ assert.equal(padrao.nome('b002.18'),'Mala Lisa M2 tamanho 18');assert.equal(padrao.modelo('b002.18').textContent,'Lisa M2');
+ assert.equal(padrao.text('dg115.ci','model'),'USM003','o celular mostra o modelo dele, em texto');
+ // A largura: 130px na tabela (a soma das colunas à vista) e no CSS, que andam juntos; o enchimento do
+ // link não tira espaço do texto (margem negativa) e o título da caixinha quebra como os valores.
+ assert.equal(d.querySelector('.product-list table.p2-list').style.minWidth,`${32+280+110+90+130+130+110+110}px`);
+ const css=fs.readFileSync(path.join(assets,'bling-layout.css'),'utf8'),regra=sel=>{const i=css.indexOf(sel+'{');assert.ok(i>=0,sel);return css.slice(i+sel.length+1,css.indexOf('}',i));};
+ assert.equal(regra('.p2-grid .p2-col-model,.p2-grid .p2-col-number'),'width:130px');
+ assert.doesNotMatch(regra('.p2-grid .p2-col-cor,.p2-grid .p2-col-tag,.p2-grid .p2-col-photo'),/130/);
+ const link=regra('.p2-grid .p2-modelo');
+ assert.match(link,/(^|;)padding:1px 6px(;|$)/);assert.match(link,/(^|;)margin:0 -6px(;|$)/);assert.match(link,/(^|;)max-width:calc\(100% \+ 12px\)(;|$)/);assert.match(link,/(^|;)text-overflow:ellipsis(;|$)/);
+ assert.match(regra('.lst-pop .p2-china-title'),/(^|;)overflow-wrap:anywhere(;|$)/,'um modelo comprido sem espaço não vaza da caixinha');
+ assert.match(regra('.p2-china-rows dd'),/(^|;)overflow-wrap:anywhere(;|$)/);
+ // Escolha guardada com Modelo DESLIGADA: continua desligada (a lista como era antes: sem link, o parêntese no nome).
+ const desligada=await modeloPage({beforeOpen:win=>win.localStorage.setItem('erp.produtos2.colunas',mmGuardado(['cor','code','cost','stock']))});
+ assert.deepEqual(desligada.heads(),['','Descrição','Cor','Código','Custo','Estoque']);
+ assert.equal(desligada.document.querySelector('[data-p2-china]'),null);
+ assert.equal(desligada.nome('b002.18'),'Mala Lisa M2 tamanho 18 (DT - DTLG014 - DT17)');
+ assert.equal(desligada.layout().querySelector('[data-layout-column=model]').checked,false);
+ // Guardada com outra coluna ligada e Modelo desligada (quem só ligou a Tag de envio): idem.
+ const tag=await modeloPage({beforeOpen:win=>win.localStorage.setItem('erp.produtos2.colunas',mmGuardado(['cor','code','tag','cost','stock']))});
+ assert.deepEqual(tag.heads(),['','Descrição','Cor','Código','Tag de envio','Custo','Estoque']);
+ // Guardada com Modelo LIGADA (quem já usava a coluna): continua ligada, com o link e o nome limpo.
+ const ligada=await modeloPage({beforeOpen:win=>win.localStorage.setItem('erp.produtos2.colunas',mmGuardado(['code','model','stock']))});
+ assert.deepEqual(ligada.heads(),['','Descrição','Código','Modelo','Estoque']);
+ assert.equal(ligada.modelo('b002.18').textContent,'Lisa M2');assert.equal(ligada.nome('b002.18'),'Mala Lisa M2 tamanho 18 - Roxa');
+ // Quem desliga a coluna no padrão fica com a escolha guardada, e ela vale ao recarregar.
+ padrao.column('model',false);
+ const guardado=padrao.dom.window.localStorage.getItem('erp.produtos2.colunas');
+ assert.equal(JSON.parse(guardado).model,false);
+ const depois=await modeloPage({beforeOpen:win=>win.localStorage.setItem('erp.produtos2.colunas',guardado)});
+ assert.deepEqual(depois.heads(),['','Descrição','Condição','Cor','Código','Custo','Estoque']);
+});
+
+test('Modelo da mala: the bar search still finds the suitcase by the China model, the China colour and the supplier that left the name',async()=>{
+ const e=await modeloPage(),d=e.document,dom=e.dom;
+ const acha=(texto,esperado,nota)=>{searchFor(dom,d,texto);assert.deepEqual(listed(d),esperado,nota||texto);};
+ acha('DTLG014',['b002.18','b002.12.18','x.semresp'],'como o título dizia; o kit, que nunca teve isso no nome, acha pelos dados da mala dele');
+ assert.equal(e.nome('b002.18'),'Mala Lisa M2 tamanho 18','a Descrição não diz mais');
+ acha('DT-LG014',['b002.18','b002.12.18'],'como a Importação guarda');acha('dt-lg014',['b002.18','b002.12.18']);
+ acha('DT17',['b002.18','b002.12.18']);acha('dt13',['x.semresp'],'sem resposta do DaVinci: pelo nome inteiro, como sempre');
+ acha('grey blue',['b111.24']);acha('Grey Blue',['b111.24']);acha('ppb810',['b111.24']);acha('PPB810',['b111.24']);
+ acha('xs5426',['b039.20']);acha('DT-XS5426',['b039.20']);acha('dtxs5426',['b039.20']);
+ // Com espaço no lugar do hífen e hífen no lugar do espaço (o campo guarda "DT-LG014" e "grey blue").
+ acha('DT LG014',['b002.18','b002.12.18'],'espaço no lugar do hífen');acha('dt xs5426',['b039.20']);acha('grey-blue',['b111.24'],'hífen no lugar do espaço');acha('DT-Luggage',['b002.18','b002.12.18','b039.20']);
+ acha('lg 014',[],'só troca o separador que o campo tem: não inventa outro');
+ acha('omaska',['b111.24','bp001'],'o fornecedor');acha('DT Luggage',['b002.18','b002.12.18','b039.20']);acha('dtluggage',['b002.18','b002.12.18','b039.20']);
+ acha('lisa m2',['b002.18','b002.12.18','x.semresp']);acha('roxo',['b002.18','b002.12.18'],'a Cor continua achando');
+ acha('lap-dt2588',['b117.20'],'mala sem dados da China: o nome inteiro');acha('usm003',[],'o modelo do certificado nunca foi busca');
+ acha('',mmCasos.map(c=>c[0]));
+});
+
+test('Modelo da mala: the Excel gains Modelo, Modelo China and Cor China after "Nome no Bling", and its Descrição leaves what they say',async()=>{
+ const e=await excelPage(await modeloPage());
+ let file=await e.download();
+ assert.deepEqual(file.rows[0],['Código','Descrição','Cor','Condição','Categoria','Tag','Situação','Preço','Estoque','Nome no Bling','Modelo','Modelo China','Cor China']);
+ assert.deepEqual(file.rows.slice(1).map(r=>r[0]),mmCasos.map(c=>c[0]));
+ const linha=sku=>file.rows.find(r=>r[0]===sku);
+ for(const [sku,nome,cor,modelo,,china,esperado] of mmCasos)
+  assert.deepEqual([linha(sku)[1],linha(sku)[2],linha(sku)[9],linha(sku)[10]??null,linha(sku)[11]??null,linha(sku)[12]??null],[esperado,cor||null,nome,sku==='x.semresp'?'ABS':modelo,mmTemChina(china)?china.modelo:null,mmTemChina(china)?china.cor:null],sku);
+ assert.deepEqual(linha('b002.18'),['b002.18','Mala Lisa M2 tamanho 18','Roxo',null,null,null,'Ativo',1,5,'Mala Lisa M2 tamanho 18 - Roxa (DT - DTLG014 - DT17)','Lisa M2','DT-LG014','DT17']);
+ assert.deepEqual(linha('b111.24').slice(9),[mmNomeOnda,'Onda P7','ppb810','grey blue'],'como a Importação guarda');
+ assert.deepEqual(linha('bp001'),['bp001','Mochila','Bege',null,null,null,'Ativo',1,5,'Mochila - Bege',null,'mochila','bege'],'sem modelo: a coluna Modelo vazia');
+ assert.deepEqual(linha('dg115.ci'),['dg115.ci','Uranyx A17 Pro Max 12.128','Vermelho',null,null,'.ci','Ativo',1,5,'Uranyx A17 Pro Max 12.128 - Vermelho','USM003'],'celular: só o Modelo, o que a coluna da lista mostra');
+ assert.deepEqual(linha('a075'),['a075','Chaveiro Poofy',null,null,null,null,'Ativo',1,5,'Chaveiro Poofy'],'acessório: as três vazias');
+ assert.match(file.files['xl/worksheets/sheet1.xml'],/<col min="13" max="13" width="16" customWidth="1"\/>/);
+ assert.match(file.files['xl/worksheets/sheet1.xml'],/<c r="H2" s="2"><v>1<\/v><\/c>/,'o formato de dinheiro continua na coluna Preço (H)');
+ // As colunas do arquivo não dependem do Layout: sem a coluna Modelo e sem a Cor na tela, o mesmo arquivo.
+ const antes=file.rows;
+ e.column('model',false);e.column('cor',false);
+ file=await e.download();assert.deepEqual(file.rows,antes);
 });
 
 // Tag de envio pela Condição (30/11/2026): os avulsos e salvados (códigos z criados pela Devolução) não
@@ -4682,9 +4954,9 @@ test('Tag de envio pela Condição: the rule — the real tag first, then Salvad
 
 test('Tag de envio pela Condição: the list cell shows "avulso" / "salvado" for a code without tag, the real tag when the code has one, "—" for Novo or no condition',async()=>{
  const e=await tagCondPage(),d=e.document;
- assert.deepEqual(e.heads(),['','Descrição','Condição','Cor','Código','Custo','Estoque'],'a coluna continua desligada no padrão (M-200: a Condição ligada)');
+ assert.deepEqual(e.heads(),['','Descrição','Condição','Cor','Código','Modelo','Custo','Estoque'],'a coluna continua desligada no padrão (M-200: a Condição ligada)');
  e.column('tag',true);
- assert.deepEqual(e.heads(),['','Descrição','Condição','Cor','Código','Tag de envio','Custo','Estoque']);
+ assert.deepEqual(e.heads(),['','Descrição','Condição','Cor','Código','Modelo','Tag de envio','Custo','Estoque']);
  assert.deepEqual(e.tags(),tagCasos.map(c=>[c[0],c[3]]));
  assert.equal(e.text('z2823','tag'),'avulso','z sem tag + Avulso');
  assert.equal(e.text('z2817.mala','tag'),'salvado','z sem tag + Avulso e Salvado');
@@ -4789,7 +5061,7 @@ test('Tag de envio pela Condição: the Excel has "salvado" / "avulso" in the Ta
  // O `only` do excelPage é o do menu Excel; o do Layout (listPage) fica guardado antes.
  const page=await tagCondPage(),filtrarLayout=page.only,e=await excelPage(page);
  let file=await e.download();
- assert.deepEqual(file.rows[0],['Código','Descrição','Cor','Condição','Categoria','Tag','Situação','Preço','Estoque','Nome no Bling']);
+ assert.deepEqual(file.rows[0],['Código','Descrição','Cor','Condição','Categoria','Tag','Situação','Preço','Estoque','Nome no Bling','Modelo','Modelo China','Cor China']);
  // A coluna Tag do arquivo: como a da lista, com a célula vazia no lugar do "—" (como sempre foi).
  assert.deepEqual(file.rows.slice(1).map(r=>[r[0],r[5]]),tagCasos.map(c=>[c[0],c[3]==='—'?null:c[3]]));
  assert.deepEqual(file.rows.find(r=>r[0]==='z2817.mala'),['z2817.mala','Mala Lisa M2 tamanho 20 - Cinza',null,'Avulso, Salvado',null,'salvado','Ativo',1,5,'Mala Lisa M2 tamanho 20 - Cinza AVULSO SALVADO']);

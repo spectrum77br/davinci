@@ -20,7 +20,9 @@ O que mora aqui:
 
 * `carregar_leitor(session)` → `LeitorProduto`: lido UMA vez por operação (três consultas, nunca
   uma por produto) e perguntado quantas vezes for preciso: `condicoes(sku)`, `marcado(sku)`,
-  `cor(sku)`, `eh_avulso(sku, nome)` e `eh_salvado(sku, nome)`.
+  `cor(sku)`, `eh_avulso(sku, nome)` e `eh_salvado(sku, nome)`. Desde a M-195 também
+  `nomes(sku)`: os nomes marcados, A–Z, como o Produtos 2 mostra (a coluna Condição da Tabela de
+  Preços usa este; ele NÃO olha o título, porque a lista do Produtos 2 também não olha).
 
   REGRA DE TRANSIÇÃO (enquanto os campos não estão todos preenchidos — no dia em que isto foi ao
   ar a Condição tinha 0 linhas em produção):
@@ -53,7 +55,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from uuid import UUID
 
 from sqlalchemy import func, select
@@ -62,6 +64,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import ProdutoCadastro, ProdutoCadastroTipo, ProdutoRegra, ProdutoRegraCondicao
 from app.models.produto_cadastro import CHAVE_CONDICAO, CHAVE_COR
+from app.services.produto_cadastros import ordem as ordem_nome
 from app.services.produto_regras import base_valida, sku_base
 from app.services.sku_tag_envio import tags_de_envio
 
@@ -122,6 +125,10 @@ class LeitorProduto:
     marcados: frozenset[str]
     # sku_base → o nome da cor de agora.
     cor_por_base: Mapping[str, str]
+    # M-195 (30/11/2026): sku_base → os NOMES de todas as condições marcadas (também as criadas
+    # na tela), A–Z como o Produtos 2 mostra (`condicao_nomes` do POST /api/produto-regras/lista).
+    # Vem da MESMA consulta das condições: o leitor continua com três consultas.
+    nomes_por_base: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
 
     def base(self, sku: str | None) -> str:
         """A chave do produto (o código sem a tag de envio, em minúsculas)."""
@@ -134,6 +141,11 @@ class LeitorProduto:
     def marcado(self, sku: str | None) -> bool:
         """O produto tem alguma condição marcada? (é o que decide entre o campo e o título)"""
         return self.base(sku) in self.marcados
+
+    def nomes(self, sku: str | None) -> tuple[str, ...]:
+        """Os nomes das condições marcadas no produto, A–Z (só o CAMPO, como o Produtos 2: o
+        título não entra); vazio = nenhuma."""
+        return self.nomes_por_base.get(self.base(sku), ())
 
     def cor(self, sku: str | None) -> str | None:
         """O nome da cor do produto no campo, ou None (nada vem do título)."""
@@ -181,15 +193,34 @@ async def carregar_leitor(
 
     chaves: dict[str, set[str]] = {}
     marcados: set[str] = set()
+    nomes: dict[str, list[str]] = {}
     for base, nome, tipo_chave in (await session.execute(q_cond)).all():
         marcados.add(base)
+        nomes.setdefault(base, []).append(nome)
         chave = chave_da_condicao(nome) if tipo_chave == CHAVE_CONDICAO else None
         if chave:
             chaves.setdefault(base, set()).add(chave)
     cores = dict((await session.execute(q_cor)).tuples().all())
     return LeitorProduto(
-        tags, {b: frozenset(c) for b, c in chaves.items()}, frozenset(marcados), cores
+        tags,
+        {b: frozenset(c) for b, c in chaves.items()},
+        frozenset(marcados),
+        cores,
+        {b: tuple(sorted(n, key=ordem_nome)) for b, n in nomes.items()},
     )
+
+
+async def nomes_das_condicoes(session: AsyncSession) -> list[str]:
+    """M-195: os nomes do tipo Condição de Cadastros › Produtos (Avulso, Novo, Salvado e os
+    criados na tela), A–Z como o Produtos 2 ordena. Uma consulta; só leitura."""
+    nomes = (
+        await session.execute(
+            select(ProdutoCadastro.nome)
+            .join(ProdutoCadastroTipo, ProdutoCadastroTipo.id == ProdutoCadastro.tipo_id)
+            .where(ProdutoCadastroTipo.chave == CHAVE_CONDICAO)
+        )
+    ).scalars()
+    return sorted({n for n in nomes if (n or "").strip()}, key=ordem_nome)
 
 
 # --------------------------------------------------------------- o leitor de título (puro)

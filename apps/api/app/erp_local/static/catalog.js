@@ -43,7 +43,7 @@ function financeLedgerTable(f){
 // Código | Preço | Estoque, linhas de 34px, cabeçalho de 24px, sem imagem, unidade, cubo nem "⋮".
 // O nome abre o cadastro; o número do Estoque abre o estoque do produto à direita (M-42).
 // M-113…M-115 (27/11/2026): Preço vira Custo (cost_price); depois da Descrição, as colunas que o
-// Layout ▾ deixa à vista, na ordem do menu (padrão: Condição | Cor | Código | Custo | Estoque, M-200;
+// Layout ▾ deixa à vista, na ordem do menu (padrão: Condição | Cor | Código | Modelo | Custo | Estoque, M-200;
 // product-list.js).
 // Título limpo (30/11/2026): a Descrição é a do p2DescCell (product-list.js) — o nome sem a cor (só com
 // a coluna Cor à vista) e sem AVULSO/SALVADO que os campos já guardam e o nome inteiro na dica; sem

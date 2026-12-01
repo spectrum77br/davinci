@@ -705,7 +705,8 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
         plataforma: str = Query("", max_length=200),
         conta: str = Query("", max_length=4000),
         equipe: str = Query("", max_length=20),
-        situacao: str = Query("", max_length=40),
+        # The four values together have 44 letters; the screen sends them (30/11).
+        situacao: str = Query("", max_length=80),
         estoque_anuncio: str = Query("", max_length=40),
         virtual: str = Query("", max_length=20),
         estoque_produto: str = Query("", max_length=40),

@@ -404,6 +404,10 @@ async def test_lista_traz_os_campos_do_cadastro_de_todos_de_uma_vez(
         # nem modelo neste cenário; tests/test_produto_m142_m143.py cobre os outros).
         "modelo": None,
         "modelo_origem": None,
+        # Modelo da mala (30/11/2026): o modelo da linha e os dados da China (a linha deste cenário
+        # não tem modelo e a Importação está vazia; tests/test_produto_modelo_mala.py cobre o mais).
+        "modelo_linha": None,
+        "china": None,
         "certificado": None,
         "certificado_numero": None,
         "certificado_validade": None,

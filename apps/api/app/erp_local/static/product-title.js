@@ -18,22 +18,56 @@
 //  d) nada tirado = o nome igualzinho (nem os espaços mudam).
 // A regra de leitura é a do leitor conferido contra os 2.374 produtos ativos em 30/11; a última palavra
 // só sem traço é mais estrita que a dele e, nesses 2.374 títulos, dá o mesmo resultado.
+// Modelo da mala (30/11/2026): tituloLimpo(nome, corNome, condicoesNomes, china) — o 4º argumento,
+// OPCIONAL, são os dados da China do produto ({modelo, cor, fornecedor}, os da Importação que o DaVinci
+// devolve). Com ele, a mesma regra vale para o parêntese do fornecedor, o do fim do título, com as
+// partes separadas por " - ": "(DT - DTLG014 - DT17)". Sai só a parte que o campo JÁ guarda:
+//  e) o modelo da China e a cor da China, comparados sem acento, maiúsculas, espaços e hífens
+//     ("DTLG014" = "DT-LG014", "PPDT804" = "PP-DT804", "Grey Blue" = "grey blue"). A parte tem de ser o
+//     campo INTEIRO: "Champagn" não é "champagne" e fica. Só o modelo vale também quando o título o
+//     escreve sem a sigla do fornecedor, que já é a primeira parte: "(DT - XS5426 - DT14)" com o
+//     modelo "DT-XS5426" (DT + XS5426);
+//  f) a sigla do fornecedor, quando é a PRIMEIRA parte, o nome do fornecedor começa por ela (DT de
+//     DT Luggage, OM de Omaska) e o modelo ou a cor saiu;
+//  g) sobrou alguma parte, o parêntese fica só com ela: "(OM - PPB810 - Black - Premium - Extensiva /
+//     Roda Removivel)" → "(Premium - Extensiva / Roda Removivel)"; não sobrou nada, o parêntese sai.
+// Sem o 4º argumento (ou sem modelo e cor nele) o resultado é o de sempre, e quem não o passa não muda.
+// A resposta ganha `tirouChina`.
 const tituloNorm=v=>String(v??'').normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase().replace(/\s+/g,' ').trim();
 // As palavras que cada condição tira do título (a chave é o nome da condição, sem acento e minúsculo).
 const TITULO_CONDICOES={avulso:['AVULSO'],salvado:['SALVADO','AVARIADO']};
 const TITULO_COND_FIM=/\s+(AVULSO|SALVADO|AVARIADO)$/i,TITULO_PAREN_FIM=/\s*\([^()]*\)$/;
+// Para comparar uma parte do parêntese com o campo: tituloNorm sem espaços e sem hífens.
+const tituloChave=v=>tituloNorm(v).replace(/[\s-]+/g,'');
+// O parêntese do fornecedor sem o que os dados da China já guardam (regras e–g): o texto novo — '' quando
+// não sobra parte nenhuma — ou null quando nada sai (o parêntese fica igualzinho).
+function tituloParenChina(paren,china){
+ const modelo=tituloChave(china?.modelo),cor=tituloChave(china?.cor),fornecedor=tituloChave(china?.fornecedor);
+ const partes=paren.slice(1,-1).split(' - ').map(x=>x.trim()),fica=partes.map(()=>true);
+ const sigla=tituloChave(partes[0]),temSigla=sigla.length>1&&fornecedor.startsWith(sigla);
+ let tirou=false;
+ for(const [campo,comSigla] of [[modelo,temSigla],[cor,false]]){
+  const i=campo?partes.findIndex((x,n)=>fica[n]&&(tituloChave(x)===campo||comSigla&&n>0&&sigla+tituloChave(x)===campo)):-1;
+  if(i>=0){fica[i]=false;tirou=true;}
+ }
+ if(!tirou)return null;
+ if(fica[0]&&temSigla)fica[0]=false;
+ const sobra=partes.filter((_,n)=>fica[n]);
+ return sobra.length?`(${sobra.join(' - ')})`:'';
+}
 // "Branca" é Branco e "Cinza Escura" é Cinza Escuro: palavra a palavra, igual ou com o "a" do feminino
 // no lugar do "o" final. Cores diferentes ("Azul" × "Azul Escuro", "Rosa" × "Rose Gold") nunca casam.
 function tituloMesmaCor(texto,cor){
  const a=tituloNorm(texto).split(' '),b=tituloNorm(cor).split(' ');
  return !!b[0]&&a.length===b.length&&a.every((w,i)=>w===b[i]||(w.length>1&&w.endsWith('a')&&b[i].endsWith('o')&&w.slice(0,-1)===b[i].slice(0,-1)));
 }
-function tituloLimpo(nome,corNome,condicoesNomes){
- const original=String(nome??''),igual={texto:original,tirouCor:false,tirouCondicao:false};
+function tituloLimpo(nome,corNome,condicoesNomes,china){
+ const original=String(nome??''),igual={texto:original,tirouCor:false,tirouCondicao:false,tirouChina:false};
  const cor=tituloNorm(corNome),marcadas=new Set((Array.isArray(condicoesNomes)?condicoesNomes:[]).map(tituloNorm));
  const tira=new Set(Object.keys(TITULO_CONDICOES).filter(k=>marcadas.has(k)).flatMap(k=>TITULO_CONDICOES[k]));
- if(!cor&&!tira.size)return igual;
- let t=original.replace(/\s+/g,' ').trim(),tirouCor=false,tirouCondicao=false,paren=false;
+ const comChina=!!china&&typeof china==='object'&&!!(tituloChave(china.modelo)||tituloChave(china.cor));
+ if(!cor&&!tira.size&&!comChina)return igual;
+ let t=original.replace(/\s+/g,' ').trim(),tirouCor=false,tirouCondicao=false,tirouChina=false,paren=false;
  // O fim do título, de trás para a frente: as palavras de condição ("… (fornecedor) AVULSO SALVADO" ou
  // "… AVULSO (fornecedor)") e UM parêntese. `fim` guarda, na ordem do título, o que volta para o fim.
  const fim=[];
@@ -41,7 +75,13 @@ function tituloLimpo(nome,corNome,condicoesNomes){
   let m=TITULO_COND_FIM.exec(t);
   if(m){if(tira.has(m[1].toUpperCase()))tirouCondicao=true;else fim.unshift(m[1]);t=t.slice(0,m.index);continue;}
   m=paren?null:TITULO_PAREN_FIM.exec(t);
-  if(m){paren=true;fim.unshift(m[0].trim());t=t.slice(0,m.index);continue;}
+  if(m){
+   paren=true;let texto=m[0].trim();
+   const semChina=comChina?tituloParenChina(texto,china):null;
+   if(semChina!==null){tirouChina=true;texto=semChina;}
+   if(texto)fim.unshift(texto);
+   t=t.slice(0,m.index);continue;
+  }
   break;
  }
  if(cor){
@@ -56,6 +96,6 @@ function tituloLimpo(nome,corNome,condicoesNomes){
   }
   if(sem!==null&&sem.trim()){t=sem.trimEnd()+resto;tirouCor=true;}
  }
- if(!tirouCor&&!tirouCondicao||!t.trim())return igual;
- return {texto:[t.trim(),...fim].join(' '),tirouCor,tirouCondicao};
+ if(!tirouCor&&!tirouCondicao&&!tirouChina||!t.trim())return igual;
+ return {texto:[t.trim(),...fim].join(' '),tirouCor,tirouCondicao,tirouChina};
 }

@@ -32,6 +32,9 @@ Tudo o que o resto do sistema precisa saber das tabelas `produto_regras` e
 * M-142/M-143: a lista devolve também o Modelo e o Certificado que o cadastro mostra
   (services/produto_certificado) e, no produto SEM linha, a Categoria de venda guardada nele
   (services/produto_categoria_venda), com as mesmas regras do GET de um produto.
+* Modelo da mala (30/11/2026): a lista devolve também `modelo_linha` (o modelo da linha da Tabela
+  de Preços, o que a coluna Modelo mostrava para a mala) e `china` (modelo, cor e fornecedor da
+  China, da Importação: do próprio código ou herdado da família; services/produto_modelo_mala).
 * M-114…M-116: `lista` — o que a LISTA do Produtos 2 mostra de cada produto (Cor, Centro de
   custo, Categoria de venda, Margem mínima, Condição especial, Foto e Embalagem), para todos os
   produtos numa consulta só (sem uma chamada por produto), com as MESMAS regras do cadastro:
@@ -525,10 +528,12 @@ async def lista(
 
     Consultas fixas (não crescem com a lista): a lista de tags, `produto_regras` + os nomes das
     cores, as condições do produto (M-122), as condições especiais, os centros de custo, os
-    segmentos, as linhas da Tabela de Preços pedidas, a margem herdada em lote e (M-142) as
-    certificações com a coluna SKU e os "nenhum". `escopo_linhas` = o filtro de quem pede nas
-    linhas (`user_scope`, o mesmo da rota de Fotos/Embalagem)."""
+    segmentos, as linhas da Tabela de Preços pedidas, a margem herdada em lote, (M-142) as
+    certificações com a coluna SKU e os "nenhum" e os dados da China da Importação.
+    `escopo_linhas` = o filtro de quem pede nas linhas (`user_scope`, o mesmo da rota de
+    Fotos/Embalagem)."""
     from app.services import produto_certificado as pc
+    from app.services import produto_modelo_mala as pmm
     from app.services.certificacao_produto import carregar_ligacoes
 
     tags = await tags_de_envio(session)
@@ -607,6 +612,7 @@ async def lista(
         )
         linhas = _linhas_em_memoria(produtos, segmentos, centro_da_raiz)
     ligacoes = await carregar_ligacoes(session)  # M-142
+    china = await pmm.carregar_china(session)  # uma consulta para a lista inteira
 
     herdadas = await margens_herdadas(session, [item.sku for item, _ in validos])
     out: dict[str, dict] = {}
@@ -674,6 +680,11 @@ async def lista(
             # M-142: o que as caixas Modelo, Certificado, Número e Validade do cadastro mostram.
             "modelo": modelo.valor,
             "modelo_origem": modelo.origem,
+            # Modelo da mala (30/11/2026): o modelo da linha da Tabela de Preços (o que
+            # `modelo_do_produto` recebe; a caixinha o mostra em "Linha da tabela") e os dados da
+            # China — {"modelo", "cor", "fornecedor"} ou None quando a Importação não sabe.
+            "modelo_linha": pc.modelo_linha(pp),
+            "china": china.do_produto(item.sku).out(),
             "certificado": (pc.tipo(cert) or None) if cert is not None else None,
             "certificado_numero": ((cert.numero or "").strip() or None) if cert else None,
             "certificado_validade": pc.validade(cert) if cert is not None else None,

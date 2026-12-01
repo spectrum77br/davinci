@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {
   Plus, Trash2, RefreshCw, X, AlertCircle, Loader2, Eye,
-  Send, Check, Link2, Copy, Minus,
+  Check, Link2, Copy, Minus,
   Smartphone, Briefcase, Zap, DollarSign, Settings2, Upload, Coins,
   ChevronDown, Download, Search, Tags, Camera, FolderPlus,
 } from 'lucide-vue-next'
@@ -95,12 +95,12 @@ const AJUDA_TABELA = {
     {
       titulo: 'Como ler uma célula',
       itens: [
-        { termo: 'Número', texto: 'é o preço da Tabela.' },
+        { termo: 'Número', texto: 'é o preço da Tabela; clique nele para enviar ao anúncio (pede confirmação).' },
         { termo: '"—"', texto: 'não dá para calcular: falta o custo do produto ou a comissão/margem da conta.' },
-        { termo: 'Aviãozinho', texto: 'envia o preço para o anúncio.' },
         { termo: 'Cartão vermelho', texto: 'passe o mouse para ver o motivo; clique para conferir só aquela célula. Motivos: conta sem integração, sem anúncio vinculado, anúncio pausado/encerrado, último envio com erro ou preço do anúncio fora da margem.' },
         { termo: '"(!) anúncio 3863 +2"', texto: 'o preço desse anúncio e de mais 2 anúncios está fora da margem.' },
         { termo: 'Olho', texto: 'aparece ao passar o mouse no nome do produto e mostra o preço real no ar (ML, Shopee, Amazon, TikTok). Não grava nada.' },
+        { termo: 'Condição', texto: 'a mesma do Produtos 2; linha com mais de um código mostra todas; passe o mouse para ver a de cada um.' },
         { termo: 'Cor de fundo', texto: 'mostra só a plataforma.' },
       ],
     },
@@ -109,8 +109,8 @@ const AJUDA_TABELA = {
       itens: [
         { termo: 'Buscar', texto: 'procura o produto por SKU ou nome.' },
         { termo: 'Plataforma e Contas', texto: 'escolhem quais colunas aparecem.' },
-        { termo: 'Layout', texto: 'mostra ou esconde as colunas de Kit e de Estoque; fica lembrado neste navegador.' },
-        { termo: 'Excel', texto: 'baixa todas as colunas e contas (só a busca filtra).' },
+        { termo: 'Layout', texto: 'mostra ou esconde as colunas (7d, 30d, Condição, Estoque, Kit e Reposição) e filtra as linhas por 7d, 30d, Condição, Estoque, Pendências e Reposição; as colunas ficam lembradas neste navegador.' },
+        { termo: 'Excel', texto: 'baixa todas as colunas e contas; as linhas seguem a busca e os filtros do Layout.' },
         { termo: 'Atualizar', texto: 'planilha, conferir ou atualizar anúncio — Geral ou Por conta.' },
         { termo: 'Reposição (ADM)', texto: 'dias de reposição; muda também a tela Importação.' },
         { termo: 'Margem (ADM)', texto: 'a diferença aceita entre o preço do anúncio e o da Tabela.' },
@@ -207,7 +207,8 @@ const canEditProdutos = useCan('tabela_precos_produtos', 'edit')
 const canDeleteProdutos = useCan('tabela_precos_produtos', 'delete')
 // "Atualizar anúncio" do botão Atualizar ▾ (M-14, 18/11/2026): a mesma regra
 // do envio de sempre (o POST /api/pricing/push pede tabela_precos editar).
-// Sem ela a opção não aparece; o aviãozinho da célula não mudou.
+// Sem ela a opção não aparece. M-197 (30/11/2026): é também quem vê o número
+// da célula clicável (o aviãozinho saiu); sem ela o número é só texto.
 const podeEnviarPreco = useCan('tabela_precos', 'edit')
 // Conferência de preços dos anúncios (02/11/2026): o botão "Margem" é só do
 // administrador. Desde o M-3 (17/11/2026) o resultado — cartão vermelho e
@@ -501,43 +502,85 @@ function kitTitulo(k: number): string {
   return nome ? `Kit ${k} = ${nome}` : `Kit ${k}`
 }
 
-// Colunas fixas da grade (02/11/2026): Produto · Estoque · 7d · 30d ·
-// Reposição · kit 1..8 (celular) ou custo (mala/eletro). A posição (left)
+// Colunas fixas da grade (02/11/2026): Produto · Condição (M-195) · Estoque ·
+// 7d · 30d · Reposição · kit 1..8 (celular) ou custo (mala/eletro). A posição (left)
 // de cada uma sai da soma das larguras anteriores — antes eram números
 // soltos no template. Menu "Layout ▾" da barra (M-2, 17/11/2026; antes era o
-// botão "Mostrar kits"): "Kit" (só celular) mostra os 8 custos de kit e
-// "Estoque" mostra Estoque, 7d, 30d e Reposição. A aba Produtos e o Excel
-// continuam com tudo. A escolha fica lembrada neste navegador.
+// botão "Mostrar kits"): "Kit" (só celular) mostra os 8 custos de kit; desde
+// a M-196 (30/11/2026) Estoque, 7d, 30d e Reposição têm uma caixa cada (antes
+// a "Estoque" mostrava as quatro). A aba Produtos e o Excel continuam com
+// todas as colunas. A escolha fica lembrada neste navegador.
 // Produto: olho 16 + espaço 4 + nome 180 + margens 16.
 const LARGURA_PRODUTO = 216
 const LARGURA_FIXA = 56
 const LARGURA_REPOSICAO = 64
+// Condição (M-195, 30/11/2026): 72px fixos — largura mínima e máxima iguais;
+// o texto que não cabe corta com "…" (o texto inteiro fica na dica).
+const LARGURA_CONDICAO = 72
 const ocultarKits = ref(false)
+// M-196 (30/11/2026): Estoque, 7d, 30d e Reposição viraram caixas separadas
+// no Layout (antes a caixa "Estoque" escondia as quatro).
 const ocultarEstoque = ref(false)
-// As caixas do menu Layout são "mostrar" (marcada = aparece).
-const mostrarKits = computed({
-  get: () => !ocultarKits.value,
-  set: (v: boolean) => { ocultarKits.value = !v },
+const ocultar7d = ref(false)
+const ocultar30d = ref(false)
+const ocultarReposicao = ref(false)
+// M-195: a caixa "Condição" do Layout (começa marcada; lembrada neste navegador).
+const ocultarCondicao = ref(false)
+// As caixas do menu Layout são "mostrar" (marcada = aparece). Itens em A–Z,
+// com "7d" antes de "30d" (M-195/M-196): 7d, 30d, Condição, Estoque, Kit (só
+// Celular), Pendências e Reposição. `coluna` = tem a caixa da coluna
+// (Pendências não tem coluna, só "Filtrar"); `filtro` = tem "Filtrar".
+type ColunaLayout = 'v7' | 'v30' | 'condicao' | 'estoque' | 'kit' | 'reposicao'
+type ItemLayout = { chave: ColunaLayout | 'pendencias'; rotulo: string; coluna: boolean; filtro: FiltroLinha | null }
+const itensLayout = computed<ItemLayout[]>(() => {
+  const itens: ItemLayout[] = [
+    { chave: 'v7', rotulo: '7d', coluna: true, filtro: 'v7' },
+    { chave: 'v30', rotulo: '30d', coluna: true, filtro: 'v30' },
+    { chave: 'condicao', rotulo: 'Condição', coluna: true, filtro: 'condicao' },
+    { chave: 'estoque', rotulo: 'Estoque', coluna: true, filtro: 'estoque' },
+    { chave: 'pendencias', rotulo: 'Pendências', coluna: false, filtro: 'pendencias' },
+    { chave: 'reposicao', rotulo: 'Reposição', coluna: true, filtro: 'reposicao' },
+  ]
+  // Kit só no Celular (Mala e Eletro não têm kits); sem "Filtrar".
+  if (department.value === 'celular') itens.push({ chave: 'kit', rotulo: 'Kit', coluna: true, filtro: null })
+  return itens.sort((a, b) => a.rotulo.localeCompare(b.rotulo, 'pt-BR', { sensitivity: 'base', numeric: true }))
 })
-const mostrarEstoque = computed({
-  get: () => !ocultarEstoque.value,
-  set: (v: boolean) => { ocultarEstoque.value = !v },
-})
+const OCULTAR_COLUNA: Record<ColunaLayout, { value: boolean }> = {
+  v7: ocultar7d,
+  v30: ocultar30d,
+  condicao: ocultarCondicao,
+  estoque: ocultarEstoque,
+  kit: ocultarKits,
+  reposicao: ocultarReposicao,
+}
+function colunaLayoutVisivel(chave: ColunaLayout | 'pendencias'): boolean {
+  return chave !== 'pendencias' && !OCULTAR_COLUNA[chave].value
+}
+function mostrarColunaLayout(chave: ColunaLayout | 'pendencias', mostrar: boolean) {
+  if (chave !== 'pendencias') OCULTAR_COLUNA[chave].value = !mostrar
+}
+// "Marcar todas · Limpar" do alto do menu: só as colunas (não os filtros).
+function marcarColunasLayout(mostrar: boolean) {
+  for (const item of itensLayout.value) if (item.coluna) mostrarColunaLayout(item.chave, mostrar)
+}
+// Fechar o menu fecha também a caixa de opções aberta.
+function aoAbrirFecharLayout(aberto: boolean) {
+  if (!aberto) filtroLayoutAberto.value = null
+}
 const kitsNaGrade = computed(() =>
   department.value === 'celular' && !ocultarKits.value ? kitCount.value : 0,
 )
 const colunasFixas = computed(() => {
   const colunas: [string, number][] = [['produto', LARGURA_PRODUTO]]
-  // Sem as 4 de estoque, os kits (ou o custo) encostam no Produto: o left
-  // de cada um é recalculado aqui, e o template tira os th/td junto.
-  if (!ocultarEstoque.value) {
-    colunas.push(
-      ['estoque', LARGURA_FIXA],
-      ['v7', LARGURA_FIXA],
-      ['v30', LARGURA_FIXA],
-      ['reposicao', LARGURA_REPOSICAO],
-    )
-  }
+  // M-195: Condição logo depois de Produto; as fixas da direita andam 72px.
+  if (!ocultarCondicao.value) colunas.push(['condicao', LARGURA_CONDICAO])
+  // M-196: Estoque, 7d, 30d e Reposição, cada uma com a sua caixa; as que
+  // saem fazem as da direita (kits ou custo) encostar: o left de cada uma é
+  // recalculado aqui, e o template tira os th/td junto.
+  if (!ocultarEstoque.value) colunas.push(['estoque', LARGURA_FIXA])
+  if (!ocultar7d.value) colunas.push(['v7', LARGURA_FIXA])
+  if (!ocultar30d.value) colunas.push(['v30', LARGURA_FIXA])
+  if (!ocultarReposicao.value) colunas.push(['reposicao', LARGURA_REPOSICAO])
   if (department.value === 'celular') {
     for (let k = 1; k <= kitsNaGrade.value; k++) colunas.push([`kit${k}`, LARGURA_FIXA])
   } else {
@@ -551,9 +594,16 @@ const colunasFixas = computed(() => {
   })
 })
 const colunaFixaPorChave = computed(() => new Map(colunasFixas.value.map((c) => [c.chave, c])))
+// As que têm largura exata (Condição, M-195) ganham também width e maxWidth:
+// o conteúdo nunca alarga a coluna (o left das da direita depende disso).
+const COLUNAS_LARGURA_EXATA = new Set(['condicao'])
 function estiloFixa(chave: string): Record<string, string> {
   const c = colunaFixaPorChave.value.get(chave)
-  return c ? { left: `${c.left}px`, minWidth: `${c.largura}px` } : {}
+  if (!c) return {}
+  const largura = `${c.largura}px`
+  return COLUNAS_LARGURA_EXATA.has(chave)
+    ? { left: `${c.left}px`, minWidth: largura, width: largura, maxWidth: largura }
+    : { left: `${c.left}px`, minWidth: largura }
 }
 
 // =========================================================== accounts state
@@ -3313,7 +3363,8 @@ type CatalogoAnuncio = {
 }
 // Também vem na célula de KIT de conta com o catálogo ligado quando o único
 // anúncio que casa é de catálogo (bloqueio 'so_catalogo'): não envia (o
-// aviãozinho fica apagado; o motivo está no balão da célula).
+// número não fica clicável — M-197; antes o aviãozinho ficava apagado —; o
+// motivo está no balão da célula).
 type CatalogoCelula = {
   anuncios: CatalogoAnuncio[]
   // null = pode enviar; 'sem_anuncio' | 'mesmo_anuncio' | 'sincronizado' |
@@ -3332,10 +3383,20 @@ type GridCell = {
   cell_color: CellColor | null
   catalogo?: CatalogoCelula | null
 }
+// M-195 (30/11/2026): a linha da grade traz a Condição (a do Produtos 2) —
+// `condicao_nomes` = as da linha (soma das peças, sem repetir, A–Z) e
+// `condicao_codigos` = as de cada código da linha (a dica). A grade traz
+// também `condicoes_cadastradas` (o tipo Condição de Cadastros › Produtos, A–Z).
+type CondicaoDoCodigo = { codigo: string; nomes: string[] }
+type GridProduct = PricingProduct & {
+  condicao_nomes?: string[]
+  condicao_codigos?: CondicaoDoCodigo[]
+}
 type GridResponse = {
   accounts: Account[]
-  products: PricingProduct[]
+  products: GridProduct[]
   cells: GridCell[]
+  condicoes_cadastradas?: string[]
 }
 type PushResult = {
   pricing_account_id: string
@@ -3463,7 +3524,7 @@ const stockPartes = ref<Record<string, ParteEstoque[]>>({})
 const stockConjunto = ref<Record<string, boolean>>({})
 const salesPecas30d = ref<Record<string, Record<string, number>>>({})
 // A Reposição só é calculada com estoque e vendas carregados: mapa que falhou
-// ou ainda não chegou daria um vermelho falso. O contador descarta a resposta
+// ou ainda não chegou daria um negativo falso. O contador descarta a resposta
 // atrasada de outro departamento. O loadGrid relê os mapas depois de cada
 // edição: no mesmo departamento os números ficam na tela enquanto atualiza
 // (sem piscar "…"), e uma releitura que falha mantém os anteriores.
@@ -3670,7 +3731,7 @@ const tituloPrazos = computed(() => {
   return [
     estado,
     `${formulaReposicao.value}.`,
-    'Negativo, em vermelho = falta estoque para o prazo: é quanto comprar (linha com várias cores ou voltagens: soma só as que faltam).',
+    'Negativo = falta estoque para o prazo: é quanto comprar (linha com várias cores ou voltagens: soma só as que faltam).',
     `Estoque = ${estoque}; 30d = vendas dos últimos 30 dias (sem cancelados; kit e conjunto contam em cada peça).`,
     'Não desconta o que já está em lote aberto na Importação.',
     quem,
@@ -3825,7 +3886,17 @@ type ConferenciaResposta = {
 }
 
 const CHAVE_OCULTAR_KITS = 'precos.ocultarKits'
-const CHAVE_OCULTAR_ESTOQUE = 'precos.ocultarEstoque'
+// Até a M-196 a caixa "Estoque" escondia as quatro colunas: quem a tinha
+// desmarcada ('1') começa com as quatro caixas novas desmarcadas (só leitura;
+// não é mais gravada).
+const CHAVE_OCULTAR_ESTOQUE_ANTIGA = 'precos.ocultarEstoque'
+// M-196: uma chave por coluna ('1' = escondida).
+const CHAVE_OCULTAR_COLUNA_ESTOQUE = 'precos.ocultarColunaEstoque'
+const CHAVE_OCULTAR_COLUNA_7D = 'precos.ocultarColuna7d'
+const CHAVE_OCULTAR_COLUNA_30D = 'precos.ocultarColuna30d'
+const CHAVE_OCULTAR_COLUNA_REPOSICAO = 'precos.ocultarColunaReposicao'
+// M-195: a caixa "Condição" do Layout ('1' = escondida).
+const CHAVE_OCULTAR_CONDICAO = 'precos.ocultarCondicao'
 const conferencia = ref<ConferenciaResposta | null>(null)
 // 'carregando' até a 1ª resposta do departamento; 'erro' se ela falhou (aí o
 // balão do "Conferir anúncios" não diz "ainda não conferido", que levaria a
@@ -4501,6 +4572,131 @@ function liveCellLabel(prod: any, acc: Account): string {
 // coluna (colunaBg). O disquete (preço manual), o ⊘ e os botões NA/SV também
 // saíram: os estados já gravados continuam valendo no servidor.
 
+// ---------- M-197 (30/11/2026): clicar no número envia o preço da célula
+// Saiu o aviãozinho. O número só é clicável quando: quem vê pode enviar
+// (podeEnviarPreco, a mesma permissão do servidor); a célula tem preço (onde
+// hoje não havia aviãozinho — célula sem preço — continua texto) e o texto é
+// um número (não "—", NA, SV nem ∅); e a célula de catálogo não está bloqueada.
+// O clique abre uma pergunta na tela (Cancelar | Enviar); só o "Enviar" chama
+// o pushCell de sempre (mesma rota, travas, aviso, caixa de resultado e
+// Histórico). Cancelar, Esc ou clicar fora fecham sem enviar.
+const ROTULOS_SEM_PRECO = new Set(['—', 'NA', 'SV', '∅'])
+function numeroEnviavel(prod: GridProduct, acc: Account): boolean {
+  if (!podeEnviarPreco.value) return false
+  const c = cellOf(prod.id, acc.id)
+  if (!c || c.price == null) return false
+  if (ROTULOS_SEM_PRECO.has(liveCellLabel(prod, acc))) return false
+  return !catalogoBloqueado(prod.id, acc.id)
+}
+
+// A pergunta aberta (uma por vez): a célula e o número em que ela se apoia.
+type PerguntaEnvio = { prodId: string; accId: string; ancora: HTMLElement }
+const perguntaEnvio = ref<PerguntaEnvio | null>(null)
+
+// O grupo de cada coluna (1ª linha do cabeçalho, ex.: "Amazon kit 1").
+const grupoPorConta = computed(() => {
+  const m = new Map<string, string>()
+  for (const g of accountGroups.value) for (const a of g.accounts) m.set(a.id, g.label)
+  return m
+})
+
+// O texto da pergunta, a partir da célula como está na tela agora:
+// "Enviar {preço} para {conta} ({plataforma})?" e "{produto} · {grupo}".
+// null = a célula saiu da tela ou deixou de ser enviável (a pergunta fecha).
+const perguntaEnvioInfo = computed(() => {
+  const p = perguntaEnvio.value
+  if (!p) return null
+  const prod = filteredGridProducts.value.find((x) => x.id === p.prodId)
+  const acc = gridAccounts.value.find((x) => x.id === p.accId)
+  if (!prod || !acc || !numeroEnviavel(prod, acc)) return null
+  return {
+    preco: liveCellLabel(prod, acc),
+    conta: nomeColuna(acc),
+    plataforma: tipoDe(acc) || platformLabel(acc.platform),
+    produto: prod.name,
+    grupo: grupoPorConta.value.get(acc.id) ?? '',
+  }
+})
+watch(perguntaEnvioInfo, (info) => {
+  if (!info && perguntaEnvio.value) perguntaEnvio.value = null
+})
+
+function perguntaAbertaEm(prodId: string, accId: string): boolean {
+  const p = perguntaEnvio.value
+  return !!p && p.prodId === prodId && p.accId === accId
+}
+
+// Clique no número: abre a pergunta (troca a que estiver aberta). Com um envio
+// em andamento, o clique é ignorado.
+function abrirPerguntaEnvio(prod: GridProduct, acc: Account, ev: MouseEvent) {
+  if (pushing.value || !numeroEnviavel(prod, acc)) return
+  perguntaEnvio.value = { prodId: prod.id, accId: acc.id, ancora: ev.currentTarget as HTMLElement }
+}
+
+function fecharPerguntaEnvio() {
+  perguntaEnvio.value = null
+}
+
+function aoMudarPerguntaEnvio(aberta: boolean) {
+  if (!aberta) fecharPerguntaEnvio()
+}
+
+// Clicar em outro número com a pergunta aberta não é "clicar fora": o clique
+// troca a pergunta (abrirPerguntaEnvio), sem fechar e reabrir.
+let fechouClicandoFora = false
+function aoInteragirForaDaPergunta(ev: Event) {
+  const alvo = ev.target as HTMLElement | null
+  if (alvo?.closest?.('[data-numero-envia]')) ev.preventDefault()
+  else fechouClicandoFora = true
+}
+
+// Fechou com Esc, Cancelar ou Enviar: o foco volta ao número (o teclado não
+// cai no começo da página; Enter nele reabre a pergunta daquele número).
+// As setas da grade NÃO partem do número: andam a partir da célula
+// selecionada (o anel da célula), que o clique no número não muda (M-197,
+// item 6: o clique no número não seleciona). Fechou clicando fora: o foco
+// fica onde a pessoa clicou.
+function aoFecharPerguntaFoco(ev: Event) {
+  ev.preventDefault()
+  const el = ultimaAncoraEnvio
+  if (!fechouClicandoFora && el?.isConnected) el.focus({ preventScroll: true })
+  fechouClicandoFora = false
+}
+let ultimaAncoraEnvio: HTMLElement | null = null
+watch(perguntaEnvio, (p) => {
+  if (p) ultimaAncoraEnvio = p.ancora
+})
+
+// "Enviar": fecha a pergunta e chama o MESMO pushCell de antes. Lê a pergunta
+// e a apaga antes de enviar, e o pushCell liga o `pushing` antes de esperar o
+// servidor: um segundo clique (duplo clique, Enter repetido) não envia de novo.
+async function confirmarEnvio() {
+  const p = perguntaEnvio.value
+  const info = perguntaEnvioInfo.value
+  if (!p || pushing.value || !info) return
+  perguntaEnvio.value = null
+  const c = cellOf(p.prodId, p.accId)
+  if (!c) return
+  await pushCell(c)
+  avisarSePrecoMudou(p, info.preco)
+}
+
+// Revisão (30/11/2026): o número da pergunta é o da tela, mas o servidor
+// recalcula o preço na hora de enviar (a rota /push e o pushCell não mudam).
+// Se a grade ficou velha (custo, comissão ou margem mudaram em outra aba ou
+// por outra pessoa) e o preço enviado não é o que a pessoa confirmou, avisa
+// logo depois — o envio já foi. Compara sem centavos, como a tela mostra.
+function avisarSePrecoMudou(p: { prodId: string; accId: string }, confirmado: string) {
+  const r = lastPushResults.value.find((x) => x.pricing_product_id === p.prodId && x.pricing_account_id === p.accId)
+  if (!r?.ok || r.price == null) return
+  const enviado = Number(r.price).toFixed(0)
+  if (enviado === confirmado) return
+  toast.warning(
+    `Foi enviado ${enviado}, não ${confirmado}`,
+    'O servidor calcula o preço na hora do envio, e o custo, a comissão ou a margem mudaram depois que a tabela carregou. Atualize a planilha para ver os números de agora.',
+  )
+}
+
 async function pushCell(c: GridCell) {
   const bloq = catalogoBloqueado(c.pricing_product_id, c.pricing_account_id)
   if (bloq) {
@@ -4714,9 +4910,12 @@ async function pushItemsBatch(
 }
 
 // "Atualizar anúncio" do Atualizar ▾ (M-14, 18/11/2026; antes "Enviar todas
-// as contas" e "Enviar" de uma conta): manda o preço de cada linha da tela
-// (com a busca) às colunas escolhidas. Pergunta antes, como o Enviar de
-// sempre. false = a pessoa desistiu (aí o resto do Atualizar não roda).
+// as contas" e "Enviar" de uma conta): manda o preço de cada linha da busca
+// (na ordem da tela) às colunas escolhidas. Os filtros do Layout (M-195/M-196)
+// NÃO valem aqui: os pedidos mandam não mexer no envio em lote, então ele
+// continua mandando todas as linhas da busca, mesmo as que o filtro esconde.
+// Pergunta antes, como o Enviar de sempre. false = a pessoa desistiu (aí o
+// resto do Atualizar não roda).
 async function enviarPrecoDasContas(contaIds: string[]): Promise<boolean> {
   if (!grid.value) return false
   const escolhidas = new Set(contaIds)
@@ -4724,7 +4923,7 @@ async function enviarPrecoDasContas(contaIds: string[]): Promise<boolean> {
   // gridAccounts.value carries the visual left-to-right order; iterating
   // products × gridAccounts means the queue walks the table the same way
   // the user reads it, so the per-cell spinners march in a predictable path.
-  for (const p of filteredGridProducts.value) {
+  for (const p of produtosDaBuscaOrdenados.value) {
     for (const a of gridAccounts.value) {
       if (!escolhidas.has(a.id)) continue
       const c = cellOf(p.id, a.id)
@@ -5124,12 +5323,236 @@ const produtosDaBusca = computed(() => {
   return q ? prods.filter((p) => p.sku.toLowerCase().includes(q) || p.name.toLowerCase().includes(q)) : prods
 })
 
-// O filtro "só linhas com (!)" saiu com a faixa da conferência (M-2).
-const filteredGridProducts = computed(() =>
+// ---------- Coluna Condição (M-195, 30/11/2026)
+// O texto da célula: as condições da linha, A–Z, separadas por ", "
+// ("Novo", "Avulso, Novo"); sem nenhuma, "—". A dica: a de cada código da
+// linha ("dg019: Novo; dg020: Avulso"; código sem condição: "—").
+function textoCondicao(prod: GridProduct): string {
+  const nomes = prod.condicao_nomes ?? []
+  return nomes.length ? nomes.join(', ') : '—'
+}
+function tituloCondicao(prod: GridProduct): string {
+  const codigos = prod.condicao_codigos ?? []
+  if (!codigos.length) return '—'
+  return codigos.map((c) => `${c.codigo}: ${c.nomes.length ? c.nomes.join(', ') : '—'}`).join('; ')
+}
+
+// ---------- Filtros de linhas do Layout ▾ (M-195/M-196, 30/11/2026)
+// Cada item com "Filtrar" guarda as opções DESMARCADAS (como Plataforma,
+// Contas e Equipes): vazio = tudo marcado = sem filtro; todas desmarcadas =
+// nenhuma linha. Opções do mesmo item somam (ou); itens diferentes e a busca
+// juntam (e). Vale com a coluna escondida. Só na tela: não ficam lembrados
+// (recarregar ou trocar de departamento volta tudo marcado).
+type FiltroLinha = 'condicao' | 'estoque' | 'v7' | 'v30' | 'reposicao' | 'pendencias'
+type FiltroNumero = 'estoque' | 'v7' | 'v30' | 'reposicao'
+type OpcaoFiltro = { value: string; label: string }
+// "Sem condição" (linha sem nenhuma condição) — fica sempre por último.
+const SEM_CONDICAO = '__sem_condicao__'
+const filtrosLinhas = ref<Partial<Record<FiltroLinha, Set<string>>>>({})
+// O número do "Maior que" de cada item (texto do campo; vazio = 0).
+const filtrosMaiorQue = ref<Partial<Record<FiltroNumero, string>>>({})
+// O item do Layout com as opções abertas (um por vez); null = nenhum.
+const filtroLayoutAberto = ref<FiltroLinha | null>(null)
+
+// M-196: as opções de cada item. Estoque e Reposição: Negativo, Positivo,
+// Zerado e, por último, "Maior que" (com o número); 7d e 30d não têm
+// negativo ("—" conta como zero). Pendências: Com e Sem.
+const OPCAO_MAIOR_QUE = 'maior'
+const OPCOES_ESTOQUE: OpcaoFiltro[] = [
+  { value: 'negativo', label: 'Negativo' },
+  { value: 'positivo', label: 'Positivo' },
+  { value: 'zerado', label: 'Zerado' },
+  { value: OPCAO_MAIOR_QUE, label: 'Maior que' },
+]
+const OPCOES_VENDAS: OpcaoFiltro[] = OPCOES_ESTOQUE.filter((o) => o.value !== 'negativo')
+const OPCOES_PENDENCIAS: OpcaoFiltro[] = [
+  { value: 'com', label: 'Com pendência' },
+  { value: 'sem', label: 'Sem pendência' },
+]
+
+// Opções da Condição: as do tipo Condição de Cadastros › Produtos (Avulso,
+// Novo, Salvado e as criadas na tela) e alguma que só apareça nas linhas, A–Z;
+// por último "Sem condição".
+const opcoesFiltroCondicao = computed<OpcaoFiltro[]>(() => {
+  const nomes = new Set<string>(grid.value?.condicoes_cadastradas ?? [])
+  for (const p of grid.value?.products ?? []) for (const n of p.condicao_nomes ?? []) nomes.add(n)
+  const az = [...nomes].sort((a, b) => a.localeCompare(b, 'pt-BR', { sensitivity: 'base' }))
+  return [...az.map((n) => ({ value: n, label: n })), { value: SEM_CONDICAO, label: 'Sem condição' }]
+})
+
+function opcoesDoFiltro(f: FiltroLinha): OpcaoFiltro[] {
+  switch (f) {
+    case 'condicao': return opcoesFiltroCondicao.value
+    case 'estoque':
+    case 'reposicao': return OPCOES_ESTOQUE
+    case 'v7':
+    case 'v30': return OPCOES_VENDAS
+    case 'pendencias': return OPCOES_PENDENCIAS
+  }
+}
+
+function desmarcadasDoFiltro(f: FiltroLinha): Set<string> {
+  return filtrosLinhas.value[f] ?? new Set()
+}
+
+function opcaoFiltroMarcada(f: FiltroLinha, valor: string): boolean {
+  return !desmarcadasDoFiltro(f).has(valor)
+}
+
+function marcarOpcaoFiltro(f: FiltroLinha, valor: string, marcar: boolean) {
+  const s = new Set(desmarcadasDoFiltro(f))
+  if (marcar) s.delete(valor)
+  else s.add(valor)
+  filtrosLinhas.value = { ...filtrosLinhas.value, [f]: s }
+}
+
+// "Marcar todas · Limpar" de dentro da caixa do filtro.
+function marcarTodasDoFiltro(f: FiltroLinha, marcar: boolean) {
+  filtrosLinhas.value = {
+    ...filtrosLinhas.value,
+    [f]: marcar ? new Set() : new Set(opcoesDoFiltro(f).map((o) => o.value)),
+  }
+}
+
+// Ligado = alguma opção que existe está desmarcada ("Filtro ligado").
+function filtroLinhaLigado(f: FiltroLinha): boolean {
+  const s = desmarcadasDoFiltro(f)
+  return s.size > 0 && opcoesDoFiltro(f).some((o) => s.has(o.value))
+}
+
+const FILTROS_LINHA: FiltroLinha[] = ['condicao', 'estoque', 'v7', 'v30', 'reposicao', 'pendencias']
+// Algum filtro de linha ligado: o botão Layout ganha a borda azul.
+const filtroLayoutLigado = computed(() => FILTROS_LINHA.some((f) => filtroLinhaLigado(f)))
+
+function alternarFiltroLayoutAberto(f: FiltroLinha) {
+  filtroLayoutAberto.value = filtroLayoutAberto.value === f ? null : f
+}
+
+function zerarFiltrosLinhas() {
+  filtrosLinhas.value = {}
+  filtrosMaiorQue.value = {}
+  filtroLayoutAberto.value = null
+}
+
+// O campo do "Maior que" (64px): o que foi digitado; vale como número.
+function textoMaiorQue(f: FiltroLinha): string {
+  return filtrosMaiorQue.value[f as FiltroNumero] ?? ''
+}
+function definirMaiorQue(f: FiltroLinha, texto: string) {
+  filtrosMaiorQue.value = { ...filtrosMaiorQue.value, [f]: texto }
+}
+// "10" ou "10,5" → número; vazio (ou o que não é número) = 0.
+function numeroMaiorQue(f: FiltroNumero): number {
+  const t = (filtrosMaiorQue.value[f] ?? '').trim().replace(',', '.')
+  const n = t ? Number(t) : 0
+  return Number.isFinite(n) ? n : 0
+}
+
+// O valor da linha em cada coluna de número (o mesmo da tela). null = sem
+// número: mapa que não carregou ou Reposição "—" (conjunto, sem prazo).
+// 7d e 30d: "—" na tela é zero (textoVendas), e conta como zero.
+function valorDaLinha(f: FiltroNumero, prodId: string): number | null {
+  switch (f) {
+    case 'estoque': return estoqueEstado.value === 'ok' ? (stockMap.value[prodId] ?? 0) : null
+    case 'v7': return vendas7Estado.value === 'ok' ? (salesMap7d.value[prodId] ?? 0) : null
+    case 'v30': return vendasEstado.value === 'ok' ? (salesMap30d.value[prodId] ?? 0) : null
+    case 'reposicao': return reposicaoDe(prodId)
+  }
+}
+
+// Passa se alguma opção marcada vale para o número ("Maior que 10" não inclui
+// o 10). Sem número (ex.: Reposição "—") não passa com o filtro ligado.
+function passaFiltroNumero(f: FiltroNumero, v: number | null): boolean {
+  if (!filtroLinhaLigado(f)) return true
+  if (v == null) return false
+  const off = desmarcadasDoFiltro(f)
+  return opcoesDoFiltro(f).some((o) => {
+    if (off.has(o.value)) return false
+    switch (o.value) {
+      case 'negativo': return v < 0
+      case 'positivo': return v > 0
+      case 'zerado': return v === 0
+      default: return v > numeroMaiorQue(f)
+    }
+  })
+}
+
+// Pendências (M-196): a linha tem pelo menos um cartão vermelho, de qualquer
+// motivo (inclusive "Conta sem integração"), nas contas da tela (gridAccounts,
+// depois de Plataforma, Contas e Equipes). A regra do cartão não muda.
+function temPendencia(prodId: string): boolean {
+  const mapa = cartoes.value
+  if (!mapa.size) return false
+  return gridAccounts.value.some((a) => mapa.has(`${prodId}::${a.id}`))
+}
+
+// Em que opções da Condição a linha cai: cada condição dela; sem nenhuma,
+// "Sem condição" (como o Produtos 2: product-list.js, p2FilterKeysOf).
+function chavesCondicaoDaLinha(prod: GridProduct): string[] {
+  const nomes = prod.condicao_nomes ?? []
+  return nomes.length ? nomes : [SEM_CONDICAO]
+}
+
+// Revisão (30/11/2026): filtro ligado num número que ainda não chegou ("…")
+// ou que não carregou (vendas que falharam também mostram "—", mas não são
+// zero): nenhuma linha passa — não se sabe o número —, e a tabela vazia diz
+// por quê, depois do "Nenhuma linha com estes filtros.". A Reposição "—" de
+// conjunto ou sem prazo não é erro: sai com o filtro, como o pedido manda.
+const NOMES_FILTRO_NUMERO: Record<FiltroNumero, string> = { v7: '7d', v30: '30d', estoque: 'Estoque', reposicao: 'Reposição' }
+function estadoDoNumero(f: FiltroNumero): EstadoMapa {
+  switch (f) {
+    case 'estoque': return estoqueEstado.value
+    case 'v7': return vendas7Estado.value
+    case 'v30': return vendasEstado.value
+    case 'reposicao': {
+      const tipos = produtosDaBusca.value.map((p) => reposicoes.value.get(p.id)?.tipo)
+      if (tipos.includes('erro')) return 'erro'
+      return tipos.some((t) => !t || t === 'carregando') ? 'carregando' : 'ok'
+    }
+  }
+}
+const avisoFiltroSemNumero = computed(() => {
+  // Na ordem do Layout (A–Z): 7d, 30d, Estoque, Reposição.
+  const ligados = (Object.keys(NOMES_FILTRO_NUMERO) as FiltroNumero[]).filter((f) => filtroLinhaLigado(f))
+  const nomes = (estado: EstadoMapa) => ligados.filter((f) => estadoDoNumero(f) === estado).map((f) => NOMES_FILTRO_NUMERO[f])
+  const juntar = (l: string[]) => (l.length > 1 ? `${l.slice(0, -1).join(', ')} e ${l[l.length - 1]}` : l[0])
+  const erro = nomes('erro')
+  if (erro.length) return `${juntar(erro)} não ${erro.length > 1 ? 'carregaram' : 'carregou'} — recarregue a tabela.`
+  const carregando = nomes('carregando')
+  if (carregando.length) return `${juntar(carregando)} ainda carregando…`
+  return ''
+})
+
+// A linha passa em todos os filtros ligados do Layout (itens diferentes
+// juntam: "e"; as opções de um item somam: "ou").
+function passaFiltrosLayout(prod: GridProduct): boolean {
+  if (filtroLinhaLigado('condicao')) {
+    const off = desmarcadasDoFiltro('condicao')
+    if (!chavesCondicaoDaLinha(prod).some((k) => !off.has(k))) return false
+  }
+  for (const f of ['estoque', 'v7', 'v30', 'reposicao'] as FiltroNumero[]) {
+    if (!passaFiltroNumero(f, filtroLinhaLigado(f) ? valorDaLinha(f, prod.id) : null)) return false
+  }
+  if (filtroLinhaLigado('pendencias')) {
+    const off = desmarcadasDoFiltro('pendencias')
+    if (off.has(temPendencia(prod.id) ? 'com' : 'sem')) return false
+  }
+  return true
+}
+
+// A busca na ordem da tela (nome A–Z), sem os filtros do Layout: é o que o
+// "Atualizar anúncio" envia (o envio em lote não mudou com a M-196/M-197).
+const produtosDaBuscaOrdenados = computed(() =>
   produtosDaBusca.value.slice().sort((a, b) =>
     (a.name || '').localeCompare(b.name || '', 'pt-BR', { sensitivity: 'base' }),
   ),
 )
+
+// O filtro "só linhas com (!)" saiu com a faixa da conferência (M-2). Os
+// filtros do Layout (M-195/M-196) entram aqui, com a busca: a tela, o Excel e
+// as setas seguem estas linhas (o "Atualizar anúncio" não: ele usa
+// produtosDaBuscaOrdenados).
+const filteredGridProducts = computed(() => produtosDaBuscaOrdenados.value.filter(passaFiltrosLayout))
 
 // A seleção (anel azul, setas) é por posição: se a lista visível muda (busca,
 // recarga, filtros Plataforma/Contas), a posição apontaria para outro
@@ -5285,9 +5708,12 @@ function handleExportExcel() {
   // Ordem da tela (catálogo depois dos kits), sem o filtro de marketplace.
   const accs = gridAccountsOrdenadas.value
   const prods = filteredGridProducts.value
-  // Excel leva sempre os 8 kits e as colunas de estoque, mesmo com o Kit ou o
-  // Estoque desmarcados no Layout.
-  const headers = ['SKU', 'Produto', 'Estoque', '7d', '30d', 'Reposição', department.value === 'celular' ? 'Kit1' : 'Custo']
+  // Excel leva sempre os 8 kits e as colunas de estoque, mesmo com o Kit, o
+  // Estoque, 7d, 30d, Reposição ou a Condição desmarcados no Layout; as linhas
+  // são as da tela (busca e filtros do Layout, M-196). M-195: "Condição" logo depois de "Produto",
+  // com o texto da tela (cada valor vai entre aspas: a vírgula de "Avulso,
+  // Novo" não quebra o CSV).
+  const headers = ['SKU', 'Produto', 'Condição', 'Estoque', '7d', '30d', 'Reposição', department.value === 'celular' ? 'Kit1' : 'Custo']
   if (department.value === 'celular') {
     for (let k = 2; k <= 8; k++) headers.push(`Kit${k}`)
   }
@@ -5301,6 +5727,7 @@ function handleExportExcel() {
     const row: string[] = [
       p.sku,
       p.name,
+      textoCondicao(p),
       // Mapa que não carregou sai em branco (não como zero).
       estoqueEstado.value === 'ok' ? String(stockMap.value[p.id] ?? 0) : '',
       vendas7Estado.value === 'ok' ? String(salesMap7d.value[p.id] ?? 0) : '',
@@ -5323,7 +5750,9 @@ function handleExportExcel() {
     return row
   })
   const csv = [headers, ...rows].map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\n')
-  const blob = new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8' })
+  // O BOM (para o Excel abrir em UTF-8) vai pelo escape '\ufeff', nunca o
+  // caractere invisível no código (o robô de Mudanças recusa, M-195).
+  const blob = new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' })
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
   a.href = url
@@ -5678,9 +6107,23 @@ onMounted(() => {
   paginaMontada = true
   talvezCarregarMegaStatus()
   ocultarKits.value = lerPreferencia(CHAVE_OCULTAR_KITS) === '1'
-  ocultarEstoque.value = lerPreferencia(CHAVE_OCULTAR_ESTOQUE) === '1'
+  ocultarCondicao.value = lerPreferencia(CHAVE_OCULTAR_CONDICAO) === '1'
+  // M-196: cada coluna na sua chave; sem ela ainda, vale a caixa "Estoque" antiga.
+  const estoqueAntigo = lerPreferencia(CHAVE_OCULTAR_ESTOQUE_ANTIGA) === '1'
+  const lerColuna = (chave: string) => {
+    const v = lerPreferencia(chave)
+    return v == null ? estoqueAntigo : v === '1'
+  }
+  ocultarEstoque.value = lerColuna(CHAVE_OCULTAR_COLUNA_ESTOQUE)
+  ocultar7d.value = lerColuna(CHAVE_OCULTAR_COLUNA_7D)
+  ocultar30d.value = lerColuna(CHAVE_OCULTAR_COLUNA_30D)
+  ocultarReposicao.value = lerColuna(CHAVE_OCULTAR_COLUNA_REPOSICAO)
   watch(ocultarKits, (v) => gravarPreferencia(CHAVE_OCULTAR_KITS, v ? '1' : '0'))
-  watch(ocultarEstoque, (v) => gravarPreferencia(CHAVE_OCULTAR_ESTOQUE, v ? '1' : '0'))
+  watch(ocultarCondicao, (v) => gravarPreferencia(CHAVE_OCULTAR_CONDICAO, v ? '1' : '0'))
+  watch(ocultarEstoque, (v) => gravarPreferencia(CHAVE_OCULTAR_COLUNA_ESTOQUE, v ? '1' : '0'))
+  watch(ocultar7d, (v) => gravarPreferencia(CHAVE_OCULTAR_COLUNA_7D, v ? '1' : '0'))
+  watch(ocultar30d, (v) => gravarPreferencia(CHAVE_OCULTAR_COLUNA_30D, v ? '1' : '0'))
+  watch(ocultarReposicao, (v) => gravarPreferencia(CHAVE_OCULTAR_COLUNA_REPOSICAO, v ? '1' : '0'))
   // Layout ▾ da aba Contas (M-51): as colunas escondidas, "kit,obs".
   colunasOcultasContas.value = lerColunasOcultasContas(lerPreferencia(CHAVE_COLUNAS_OCULTAS_CONTAS))
   watch(colunasOcultasContas, (v) => gravarPreferencia(CHAVE_COLUNAS_OCULTAS_CONTAS, v.join(',')))
@@ -5732,6 +6175,10 @@ watch(department, async () => {
   equipesDesmarcadas.value = new Set()
   buscaContas.value = ''
   buscaMargemProduto.value = ''
+  // Os filtros de linhas do Layout (M-195/M-196) também voltam tudo marcado.
+  zerarFiltrosLinhas()
+  // M-197: a pergunta de envio aberta era do outro departamento.
+  fecharPerguntaEnvio()
   // Até os mapas, o prazo, a conferência e a margem do departamento novo
   // chegarem, nada do anterior é usado (a Reposição mostra "…", não números
   // trocados; nenhum (!) com a margem de outro departamento).
@@ -8066,11 +8513,22 @@ watch(department, async () => {
           </PopoverPortal>
         </PopoverRoot>
         <!-- Layout ▾ (era "Mostrar kits"): para todos que veem a Tabela. Kit só
-             no Celular (Mala e Eletro não têm kits). Lembrado neste navegador.
-             M-104 (27/11/2026): passou para logo antes do Excel. -->
-        <PopoverRoot>
+             no Celular (Mala e Eletro não têm kits). As colunas ficam
+             lembradas neste navegador. M-104 (27/11/2026): passou para logo
+             antes do Excel. M-195/M-196 (30/11/2026): itens em A–Z, opções
+             12px em linhas de 24px, caixinha azul de 16px; "Filtrar" à direita
+             de quem filtra as linhas (abre logo abaixo, um por vez); com
+             filtro ligado o botão ganha a borda azul. -->
+        <PopoverRoot @update:open="aoAbrirFecharLayout">
           <PopoverTrigger as-child>
-            <button type="button" class="btn btn-sm h-7 py-0" data-acao="layout" title="Escolher as colunas que a grade mostra">
+            <button
+              type="button"
+              class="btn btn-sm h-7 py-0"
+              :class="filtroLayoutLigado ? 'border-primary' : ''"
+              data-acao="layout"
+              :data-filtro-ligado="filtroLayoutLigado ? '1' : undefined"
+              :title="filtroLayoutLigado ? 'Escolher as colunas e filtrar as linhas (há filtro ligado)' : 'Escolher as colunas e filtrar as linhas'"
+            >
               Layout
               <ChevronDown class="h-3 w-3 ml-1" />
             </button>
@@ -8084,18 +8542,82 @@ watch(department, async () => {
               data-menu-layout
               class="z-[70] w-64 max-w-[calc(100vw-16px)] rounded-md border bg-background p-2 shadow-lg"
             >
-              <!-- Só a caixa e o nome (M-61): a explicação fica na Ajuda ("?"). -->
-              <label
-                v-if="department === 'celular'"
-                class="flex cursor-pointer items-center gap-2 rounded px-1 py-1 text-sm hover:bg-muted/50"
-              >
-                <input v-model="mostrarKits" type="checkbox" class="size-4" data-campo="layout-kit" />
-                <span>Kit</span>
-              </label>
-              <label class="flex cursor-pointer items-center gap-2 rounded px-1 py-1 text-sm hover:bg-muted/50">
-                <input v-model="mostrarEstoque" type="checkbox" class="size-4" data-campo="layout-estoque" />
-                <span>Estoque</span>
-              </label>
+              <!-- Só a caixa, o nome e o "Filtrar" (M-61): a explicação fica na Ajuda ("?").
+                   M-196: no alto, "Marcar todas · Limpar" só das colunas. -->
+              <div class="flex h-6 items-center gap-2 px-1 text-xs">
+                <button type="button" class="text-primary hover:underline" data-acao="layout-marcar-todas" @click="marcarColunasLayout(true)">Marcar todas</button>
+                <span class="text-muted-foreground">·</span>
+                <button type="button" class="text-primary hover:underline" data-acao="layout-limpar" @click="marcarColunasLayout(false)">Limpar</button>
+              </div>
+              <template v-for="item in itensLayout" :key="item.chave">
+                <div class="flex h-6 items-center gap-2 rounded px-1 text-xs hover:bg-muted/50" :data-layout-item="item.chave">
+                  <label v-if="item.coluna" class="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
+                    <input
+                      type="checkbox"
+                      class="size-4 shrink-0 accent-primary"
+                      :checked="colunaLayoutVisivel(item.chave)"
+                      :data-campo="`layout-${item.chave}`"
+                      @change="mostrarColunaLayout(item.chave, ($event.target as HTMLInputElement).checked)"
+                    />
+                    <span class="truncate">{{ item.rotulo }}</span>
+                  </label>
+                  <!-- Pendências: sem coluna, só "Filtrar" (o nome alinhado com os outros). -->
+                  <span v-else class="flex min-w-0 flex-1 items-center gap-2">
+                    <span class="size-4 shrink-0" aria-hidden="true" />
+                    <span class="truncate">{{ item.rotulo }}</span>
+                  </span>
+                  <button
+                    v-if="item.filtro"
+                    type="button"
+                    class="ml-auto shrink-0 text-[11px] text-primary hover:underline"
+                    :class="filtroLinhaLigado(item.filtro) ? 'font-bold' : 'font-medium'"
+                    :data-filtrar="item.filtro"
+                    :aria-expanded="filtroLayoutAberto === item.filtro"
+                    @click="alternarFiltroLayoutAberto(item.filtro)"
+                  >
+                    {{ filtroLinhaLigado(item.filtro) ? 'Filtro ligado' : 'Filtrar' }}
+                  </button>
+                </div>
+                <div
+                  v-if="item.filtro && filtroLayoutAberto === item.filtro"
+                  class="mx-1 mb-1 rounded border-[0.75px] bg-gray-50 px-1.5 py-1 dark:bg-muted/40"
+                  :data-caixa-filtro="item.filtro"
+                >
+                  <div class="flex h-6 items-center gap-2 text-xs">
+                    <button type="button" class="text-primary hover:underline" :data-acao="`filtro-${item.filtro}-marcar-todas`" @click="marcarTodasDoFiltro(item.filtro, true)">Marcar todas</button>
+                    <span class="text-muted-foreground">·</span>
+                    <button type="button" class="text-primary hover:underline" :data-acao="`filtro-${item.filtro}-limpar`" @click="marcarTodasDoFiltro(item.filtro, false)">Limpar</button>
+                  </div>
+                  <div
+                    v-for="o in opcoesDoFiltro(item.filtro)"
+                    :key="o.value"
+                    class="flex h-6 items-center gap-2 text-xs"
+                  >
+                    <label class="flex min-w-0 cursor-pointer items-center gap-2">
+                      <input
+                        type="checkbox"
+                        class="size-4 shrink-0 accent-primary"
+                        :checked="opcaoFiltroMarcada(item.filtro, o.value)"
+                        :data-opcao-filtro="`${item.filtro}:${o.value}`"
+                        @change="marcarOpcaoFiltro(item.filtro, o.value, ($event.target as HTMLInputElement).checked)"
+                      />
+                      <span class="truncate">{{ o.label }}</span>
+                    </label>
+                    <!-- M-196: "Maior que" com o número (64px); vazio = 0; não inclui o próprio número. -->
+                    <input
+                      v-if="o.value === OPCAO_MAIOR_QUE"
+                      type="number"
+                      inputmode="decimal"
+                      placeholder="0"
+                      class="h-5 w-16 rounded border bg-background px-1 text-right text-xs"
+                      :value="textoMaiorQue(item.filtro)"
+                      :data-campo="`filtro-${item.filtro}-maior-que`"
+                      :aria-label="`${item.rotulo}: maior que`"
+                      @input="definirMaiorQue(item.filtro, ($event.target as HTMLInputElement).value)"
+                    />
+                  </div>
+                </div>
+              </template>
             </PopoverContent>
           </PopoverPortal>
         </PopoverRoot>
@@ -8263,7 +8785,7 @@ watch(department, async () => {
              departamento — mudar aqui muda lá. Reposição = Estoque − vendas
              30d × Reposição ÷ 30. A explicação da conta está no balão.
              M-7 (18/11/2026): o campo é só do administrador; a coluna
-             Reposição da grade continua para todos (Layout → Estoque). -->
+             Reposição da grade continua para todos (Layout → Reposição). -->
         <label
           v-if="isAdmin"
           class="inline-flex items-center gap-1 text-sm"
@@ -8456,15 +8978,20 @@ watch(department, async () => {
                 class="sticky left-0 bg-background h-6 px-2 py-0 z-30"
                 :colspan="colunasFixas.length"
               />
+              <!-- M-198 (30/11/2026): sem o traço grosso entre os grupos (nenhuma
+                   linha vertical). O nome do grupo não alarga as colunas de 76px:
+                   corta com "…" (largura 0 + mínimo de 100% da célula) e o
+                   texto inteiro fica na dica. -->
               <th
                 v-for="group in accountGroups"
                 :key="`g-${group.label}`"
                 :colspan="group.accounts.length"
-                class="h-6 px-2 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] whitespace-nowrap border-l-[3px] border-gray-500"
+                class="h-6 px-2 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] whitespace-nowrap"
                 :class="grupoHeaderBg(group)"
-                :title="group.catalogo ? 'Preço = coluna Catálogo do produto + frete e comissão da conta de kit; margem da conta de kit, ou a própria do catálogo quando preenchida (aba Contas, botão “% margens” do Catálogo ML). Envia só para o anúncio de catálogo; célula bloqueada não envia (aviãozinho apagado, motivo no balão da célula).' : undefined"
+                :title="group.catalogo ? `${group.label}: preço = coluna Catálogo do produto + frete e comissão da conta de kit; margem da conta de kit, ou a própria do catálogo quando preenchida (aba Contas, botão “% margens” do Catálogo ML). Envia só para o anúncio de catálogo; célula bloqueada não envia (o número não fica clicável; o motivo está no balão da célula).` : group.label"
+                data-cab-grupo
               >
-                {{ group.label }}
+                <div class="w-0 min-w-full truncate">{{ group.label }}</div>
               </th>
             </tr>
             <!-- Row 2: só o nome da conta, centralizado (M-3, 17/11/2026: saíram
@@ -8477,37 +9004,50 @@ watch(department, async () => {
                 class="sticky left-0 bg-background h-6 px-2 py-0 z-30"
                 :colspan="colunasFixas.length"
               />
+              <!-- M-198: colunas de conta com 76px fixos (mínimo = máximo), sem
+                   linha vertical; o nome corta com "…" e a dica tem o inteiro. -->
               <th
                 v-for="acc in gridAccounts"
                 :key="`n-${acc.id}`"
-                class="h-6 min-w-[110px] px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] border-l"
+                class="h-6 w-[76px] min-w-[76px] max-w-[76px] px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px]"
                 :class="colunaHeaderBg(acc)"
                 :title="nomeColuna(acc)"
                 data-cab-conta
               >
-                <div class="truncate">{{ nomeColuna(acc) }}</div>
+                <div class="w-[68px] truncate">{{ nomeColuna(acc) }}</div>
               </th>
             </tr>
             <!-- Row 3: Listing type + cost column headers -->
             <tr>
               <th class="sticky left-0 bg-background h-6 px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px] z-30" :style="estiloFixa('produto')">Produto</th>
-              <!-- Estoque, 7d, 30d e Reposição: somem com "Estoque" desmarcado no
-                   Layout (o left das colunas presas vem de colunasFixas). -->
-              <template v-if="!ocultarEstoque">
-                <th
-                  class="sticky bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] text-green-700 z-30 dark:text-green-400"
-                  :style="estiloFixa('estoque')"
-                  title="Estoque no Bling. Celular: soma de todos os lotes do produto (ci, pi, ra, sa, sp e cd), sem kits e sem usados. Mala/eletro: o SKU de cada cor. Passe o mouse no número para ver as parcelas."
-                >Estoque</th>
-                <th class="sticky bg-blue-50 h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] text-blue-700 z-30 dark:bg-blue-950 dark:text-blue-300" :style="estiloFixa('v7')" :title="tituloVendas('ok', 7)">7d</th>
-                <th class="sticky bg-blue-50 h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] text-blue-700 z-30 dark:bg-blue-950 dark:text-blue-300" :style="estiloFixa('v30')" :title="tituloVendas('ok', 30)">30d</th>
-                <th
-                  class="sticky bg-amber-50 h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] text-amber-800 z-30 dark:bg-amber-950 dark:text-amber-200"
-                  :style="estiloFixa('reposicao')"
-                  :title="`${formulaReposicao}. Negativo (vermelho) = falta: é quanto comprar. Positivo = sobra. Linha com várias cores ou voltagens: conta item a item e soma só as faltas. Linha de conjunto/kit: — (a compra é pelos avulsos). Não desconta o que já está em lote aberto na Importação.`"
-                  data-coluna="reposicao"
-                >Reposição</th>
-              </template>
+              <!-- Condição (M-195, 30/11/2026): logo depois de Produto, 72px
+                   fixos, fundo branco opaco, sem linha vertical, centralizada;
+                   some com "Condição" desmarcada no Layout. -->
+              <th
+                v-if="!ocultarCondicao"
+                class="sticky bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] whitespace-nowrap z-30"
+                :style="estiloFixa('condicao')"
+                title="Condição do produto, a mesma do Produtos 2. Linha com mais de um código mostra todas; passe o mouse na célula para ver a de cada código."
+                data-coluna="condicao"
+              >Condição</th>
+              <!-- Estoque, 7d, 30d e Reposição: cada uma some com a sua caixa
+                   desmarcada no Layout (M-196; o left das colunas presas vem de
+                   colunasFixas). -->
+              <th
+                v-if="!ocultarEstoque"
+                class="sticky bg-teal-50 h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] text-foreground z-30 dark:bg-teal-950"
+                :style="estiloFixa('estoque')"
+                title="Estoque no Bling. Celular: soma de todos os lotes do produto (ci, pi, ra, sa, sp e cd), sem kits e sem usados. Mala/eletro: o SKU de cada cor. Passe o mouse no número para ver as parcelas."
+              >Estoque</th>
+              <th v-if="!ocultar7d" class="sticky bg-teal-50 h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] text-foreground z-30 dark:bg-teal-950" :style="estiloFixa('v7')" :title="tituloVendas('ok', 7)">7d</th>
+              <th v-if="!ocultar30d" class="sticky bg-teal-50 h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] text-foreground z-30 dark:bg-teal-950" :style="estiloFixa('v30')" :title="tituloVendas('ok', 30)">30d</th>
+              <th
+                v-if="!ocultarReposicao"
+                class="sticky bg-teal-50 h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] text-foreground z-30 dark:bg-teal-950"
+                :style="estiloFixa('reposicao')"
+                :title="`${formulaReposicao}. Negativo = falta: é quanto comprar. Positivo = sobra. Linha com várias cores ou voltagens: conta item a item e soma só as faltas. Linha de conjunto/kit: — (a compra é pelos avulsos). Não desconta o que já está em lote aberto na Importação.`"
+                data-coluna="reposicao"
+              >Reposição</th>
               <!-- Celular mostra os 8 kits (pedido do Eduardo 2026-08-24;
                    antes parava no kit 4); "Kit" desmarcado no Layout esconde todos. -->
               <template v-if="department === 'celular'">
@@ -8526,10 +9066,12 @@ watch(department, async () => {
               <th
                 v-for="acc in gridAccounts"
                 :key="`lt-${acc.id}`"
-                class="h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] whitespace-nowrap text-muted-foreground border-l"
+                class="h-6 w-[76px] min-w-[76px] max-w-[76px] px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] whitespace-nowrap text-muted-foreground"
                 :class="colunaHeaderBg(acc)"
+                :title="tipoDe(acc) || platformLabel(acc.platform)"
+                data-cab-tipo
               >
-                {{ tipoDe(acc) || platformLabel(acc.platform) }}
+                <div class="w-[68px] truncate">{{ tipoDe(acc) || platformLabel(acc.platform) }}</div>
               </th>
             </tr>
           </thead>
@@ -8543,7 +9085,9 @@ watch(department, async () => {
               <td colSpan="999" class="p-6 text-center text-muted-foreground">
                 {{ !grid?.products.length
                   ? 'Nenhum produto. Crie/importe produtos na aba Produtos.'
-                  : 'Nenhum produto corresponde à busca.' }}
+                  : produtosDaBusca.length && filtroLayoutLigado
+                    ? 'Nenhuma linha com estes filtros.' + (avisoFiltroSemNumero ? ' ' + avisoFiltroSemNumero : '')
+                    : 'Nenhum produto corresponde à busca.' }}
               </td>
             </tr>
             <!-- Linhas (M-8, 18/11/2026): todas com 34px; o "(!) anúncio X"
@@ -8571,48 +9115,58 @@ watch(department, async () => {
                   </div>
                 </div>
               </td>
-              <!-- Estoque, 7d, 30d e Reposição: somem com "Estoque" desmarcado no Layout -->
-              <template v-if="!ocultarEstoque">
-                <!-- Sticky: Estoque (soma dos lotes no celular; balão com as parcelas) -->
-                <td
-                  class="sticky bg-green-50 px-1 py-1 text-center text-xs font-bold z-10 dark:bg-green-950"
-                  :class="estoqueEstado !== 'ok'
-                    ? 'text-muted-foreground/60'
-                    : (stockMap[prod.id] ?? 0) <= 0 ? 'text-red-600 dark:text-red-400' : 'text-green-700 dark:text-green-400'"
-                  :style="estiloFixa('estoque')"
-                  :title="tituloEstoque(prod.id)"
-                >
-                  {{ estoqueEstado === 'carregando' ? '…' : estoqueEstado === 'erro' ? '—' : stockMap[prod.id] ?? 0 }}
-                </td>
-                <!-- Sticky: 7d sales -->
-                <td
-                  class="sticky bg-blue-50 px-1 py-1 text-center text-xs font-bold z-10 dark:bg-blue-950"
-                  :class="vendas7Estado !== 'ok' || (salesMap7d[prod.id] ?? 0) === 0 ? 'text-muted-foreground/60' : 'text-blue-700 dark:text-blue-300'"
-                  :style="estiloFixa('v7')"
-                  :title="tituloVendas(vendas7Estado, 7)"
-                >
-                  {{ textoVendas(vendas7Estado, salesMap7d[prod.id]) }}
-                </td>
-                <!-- Sticky: 30d sales -->
-                <td
-                  class="sticky bg-blue-50 px-1 py-1 text-center text-xs font-bold z-10 dark:bg-blue-950"
-                  :class="vendasEstado !== 'ok' || (salesMap30d[prod.id] ?? 0) === 0 ? 'text-muted-foreground/60' : 'text-blue-700 dark:text-blue-300'"
-                  :style="estiloFixa('v30')"
-                  :title="tituloVendas(vendasEstado, 30)"
-                >
-                  {{ textoVendas(vendasEstado, salesMap30d[prod.id]) }}
-                </td>
-                <!-- Sticky: Reposição = estoque − vendas 30d × prazo ÷ 30 (negativo em vermelho = comprar) -->
-                <td
-                  class="sticky bg-amber-50 px-1 py-1 text-center text-xs font-bold z-10 dark:bg-amber-950"
-                  :class="(reposicaoDe(prod.id) ?? 0) < 0 ? 'text-red-600 dark:text-red-400' : 'text-muted-foreground'"
-                  :style="estiloFixa('reposicao')"
-                  :title="tituloReposicao(prod.id)"
-                  data-coluna="reposicao"
-                >
-                  {{ textoReposicao(prod.id) }}
-                </td>
-              </template>
+              <!-- Condição (M-195): o texto da linha (A–Z, ", "; sem nenhuma "—")
+                   numa linha só, cortado com "…"; a dica mostra a de cada código. -->
+              <td
+                v-if="!ocultarCondicao"
+                class="sticky bg-background px-1 py-1 text-center text-xs text-foreground z-10"
+                :style="estiloFixa('condicao')"
+                :title="tituloCondicao(prod)"
+                data-coluna="condicao"
+              >
+                <div class="w-16 truncate">{{ textoCondicao(prod) }}</div>
+              </td>
+              <!-- Estoque, 7d, 30d e Reposição: cada uma some com a sua caixa no Layout (M-196).
+                   M-198 (30/11/2026): fundo no verde claro da coluna Shein, opaco
+                   (bg-teal-50/50 sobre branco = #f8fefd; a coluna é fixa) e letra
+                   preta em tudo (0, negativo, "—" e "…" também); o negrito fica. -->
+              <!-- Sticky: Estoque (soma dos lotes no celular; balão com as parcelas) -->
+              <td
+                v-if="!ocultarEstoque"
+                class="sticky bg-[#f8fefd] px-1 py-1 text-center text-xs font-bold text-foreground z-10 dark:bg-teal-950"
+                :style="estiloFixa('estoque')"
+                :title="tituloEstoque(prod.id)"
+              >
+                {{ estoqueEstado === 'carregando' ? '…' : estoqueEstado === 'erro' ? '—' : stockMap[prod.id] ?? 0 }}
+              </td>
+              <!-- Sticky: 7d sales -->
+              <td
+                v-if="!ocultar7d"
+                class="sticky bg-[#f8fefd] px-1 py-1 text-center text-xs font-bold text-foreground z-10 dark:bg-teal-950"
+                :style="estiloFixa('v7')"
+                :title="tituloVendas(vendas7Estado, 7)"
+              >
+                {{ textoVendas(vendas7Estado, salesMap7d[prod.id]) }}
+              </td>
+              <!-- Sticky: 30d sales -->
+              <td
+                v-if="!ocultar30d"
+                class="sticky bg-[#f8fefd] px-1 py-1 text-center text-xs font-bold text-foreground z-10 dark:bg-teal-950"
+                :style="estiloFixa('v30')"
+                :title="tituloVendas(vendasEstado, 30)"
+              >
+                {{ textoVendas(vendasEstado, salesMap30d[prod.id]) }}
+              </td>
+              <!-- Sticky: Reposição = estoque − vendas 30d × prazo ÷ 30 (negativo = comprar) -->
+              <td
+                v-if="!ocultarReposicao"
+                class="sticky bg-[#f8fefd] px-1 py-1 text-center text-xs font-bold text-foreground z-10 dark:bg-teal-950"
+                :style="estiloFixa('reposicao')"
+                :title="tituloReposicao(prod.id)"
+                data-coluna="reposicao"
+              >
+                {{ textoReposicao(prod.id) }}
+              </td>
               <!-- Sticky cost: kits (celular, somem com "Kit" desmarcado no Layout) ou custo -->
               <template v-if="department === 'celular'">
                 <td
@@ -8657,16 +9211,19 @@ watch(department, async () => {
                 </td>
               </template>
               <!-- Account cells (M-3, 17/11/2026): preço sempre em preto + cartão
-                   vermelho + aviãozinho. Saíram o "?", o disquete (preço manual),
-                   o ⊘, o NA, o SV, o cadeado e as cores; fica a linha "(!) anúncio X"
-                   embaixo do preço quando o anúncio está fora da margem. -->
+                   vermelho. Saíram o "?", o disquete (preço manual), o ⊘, o NA, o
+                   SV, o cadeado e as cores; fica a linha "(!) anúncio X" embaixo
+                   do preço quando o anúncio está fora da margem.
+                   M-198 (30/11/2026): 76px fixos (mínimo = máximo), sem linha
+                   vertical; o número no centro e o cartão preso à direita.
+                   M-197 (30/11/2026): saiu o aviãozinho; clicar no número envia
+                   (com a pergunta antes). O resto da célula seleciona, como antes. -->
               <td
                 v-for="(acc, accIdx) in gridAccounts"
                 :key="acc.id"
-                class="px-1 py-1 relative text-foreground"
+                class="w-[76px] min-w-[76px] max-w-[76px] px-1 py-1 relative text-foreground"
                 :class="[
                   colunaBg(acc),
-                  'border-l',
                   selectedCell?.row === rowIdx && selectedCell?.col === accIdx ? 'ring-2 ring-blue-500 ring-inset' : '',
                 ]"
                 :title="tituloCelulaCatalogo(prod.id, acc)"
@@ -8688,15 +9245,30 @@ watch(department, async () => {
                   <X v-else-if="pushStates.get(pushCellKey(prod.id, acc.id)) === 'error'" class="h-3 w-3 text-red-600" />
                   <Minus v-else class="h-3 w-3 text-gray-500" />
                 </div>
-                <div class="flex flex-col gap-0.5">
-                  <div class="flex items-center justify-between gap-1">
-                    <span class="tabular-nums">{{ liveCellLabel(prod, acc) }}</span>
-                    <!-- Cartão e aviãozinho em espaços fixos (sempre reservados):
-                         ficam alinhados em todas as linhas e colunas. -->
-                    <div class="flex shrink-0 items-center gap-0.5">
+                <div class="flex w-[68px] flex-col gap-0.5">
+                  <!-- M-198: o número (também "—", NA, SV e ∅) no centro da
+                       célula; o cartão preso à direita, na altura do número,
+                       fora do fluxo — não empurra o número. -->
+                  <div class="relative flex h-4 items-center justify-center" data-linha-preco>
+                    <!-- M-197: o número clicável (quem pode enviar, célula com
+                         preço, catálogo não bloqueado): mão, sublinhado ao
+                         passar o mouse; com a pergunta aberta, anel azul de 2px.
+                         O clique não seleciona a célula (.stop). -->
+                    <button
+                      v-if="numeroEnviavel(prod, acc)"
+                      type="button"
+                      class="tabular-nums cursor-pointer rounded-sm px-0.5 hover:underline"
+                      :class="perguntaAbertaEm(prod.id, acc.id) ? 'ring-2 ring-primary' : ''"
+                      title="Clique para enviar este preço ao marketplace"
+                      data-numero-envia
+                      @click.stop="abrirPerguntaEnvio(prod, acc, $event)"
+                    >{{ liveCellLabel(prod, acc) }}</button>
+                    <span v-else class="tabular-nums">{{ liveCellLabel(prod, acc) }}</span>
+                    <!-- O cartão num espaço fixo (sempre reservado), preso à direita. -->
+                    <div class="absolute inset-y-0 right-0 flex items-center gap-0.5" data-canto-direito>
                       <!-- M-15: clicar no cartão confere só esta célula; enquanto
                            lê, o indicador girando fica no lugar do cartão (o
-                           espaço é fixo: o preço e o aviãozinho não se mexem). -->
+                           espaço é fixo: o preço não se mexe). -->
                       <span class="inline-flex h-4 w-2.5 items-center justify-center">
                         <Loader2
                           v-if="conferindoCelula(prod.id, acc.id)"
@@ -8724,19 +9296,6 @@ watch(department, async () => {
                         />
                         <span v-else class="invisible block h-[10px] w-[7px]" aria-hidden="true" />
                       </span>
-                      <button
-                        v-if="cellOf(prod.id, acc.id)?.price != null"
-                        class="p-0.5 rounded"
-                        :class="catalogoBloqueado(prod.id, acc.id) ? 'text-muted-foreground opacity-40 cursor-not-allowed' : 'opacity-60 hover:opacity-100 hover:bg-emerald-100 text-emerald-700'"
-                        :title="catalogoBloqueado(prod.id, acc.id)
-                          ? `Envio bloqueado: ${textoBloqueio(catalogoBloqueado(prod.id, acc.id)!)}`
-                          : 'Push esta célula'"
-                        :disabled="pushing || !!catalogoBloqueado(prod.id, acc.id)"
-                        @click.stop="pushCell(cellOf(prod.id, acc.id)!)"
-                      >
-                        <Send class="h-3 w-3" />
-                      </button>
-                      <span v-else class="invisible block h-4 w-4" aria-hidden="true" />
                     </div>
                   </div>
                   <div
@@ -8764,6 +9323,56 @@ watch(department, async () => {
           </tbody>
         </table>
       </div>
+      <!-- M-197 (30/11/2026): a pergunta antes de enviar o preço de UMA
+           célula — uma caixa da tela (não o confirm() do navegador), 6px
+           abaixo do número e centralizada nele, por cima da tabela (fora da
+           rolagem dela, sem ficar cortada). 260px, borda 0,75px, raio 8px,
+           sombra, recuo 10px 12px. Cancelar, Esc ou clique fora fecham sem
+           enviar; clicar em outro número troca a pergunta. -->
+      <PopoverRoot :open="!!perguntaEnvioInfo" @update:open="aoMudarPerguntaEnvio">
+        <PopoverPortal>
+          <PopoverContent
+            v-if="perguntaEnvio && perguntaEnvioInfo"
+            :reference="perguntaEnvio.ancora"
+            side="bottom"
+            align="center"
+            :side-offset="6"
+            :collision-padding="8"
+            hide-when-detached
+            aria-label="Confirmar o envio do preço"
+            data-pergunta-envio
+            class="z-[70] w-[260px] max-w-[calc(100vw-16px)] rounded-[8px] border-[0.75px] border-border bg-background px-3 py-2.5 shadow-lg"
+            @interact-outside="aoInteragirForaDaPergunta"
+            @close-auto-focus="aoFecharPerguntaFoco"
+          >
+            <p class="text-xs font-semibold text-foreground" data-pergunta-envio-titulo>
+              Enviar {{ perguntaEnvioInfo.preco }} para {{ perguntaEnvioInfo.conta }} ({{ perguntaEnvioInfo.plataforma }})?
+            </p>
+            <p class="mt-0.5 text-[11px] text-muted-foreground" data-pergunta-envio-linha>
+              {{ perguntaEnvioInfo.produto }} · {{ perguntaEnvioInfo.grupo }}
+            </p>
+            <div class="mt-2 flex justify-end gap-2">
+              <button
+                type="button"
+                class="h-7 rounded-[8px] border-[0.75px] border-border bg-background px-2.5 text-xs font-medium text-foreground hover:bg-muted"
+                data-acao="envio-cancelar"
+                @click="fecharPerguntaEnvio"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                class="h-7 rounded-[8px] border-[0.75px] border-primary bg-primary px-2.5 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-60"
+                data-acao="envio-confirmar"
+                :disabled="pushing"
+                @click="confirmarEnvio"
+              >
+                Enviar
+              </button>
+            </div>
+          </PopoverContent>
+        </PopoverPortal>
+      </PopoverRoot>
     </section>
 
     <!-- ============================================ FATURAMENTO -->

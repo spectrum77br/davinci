@@ -325,14 +325,16 @@ assert.deepEqual(cartao({
 }).map((m) => m.slice(0, 22)), [NENHUM_A_VENDA.slice(0, 22), 'Anúncio B0Z: inativo n', ERRO_ENVIO.slice(0, 22)])
 console.log('pricing conferencia cartão ok')
 
-// O template: o cartão (à esquerda do aviãozinho, espaço sempre reservado) e
-// o (!) continuam; o "?", o disquete, o ⊘, NA/SV e o cadeado saíram.
+// O template: o cartão (espaço sempre reservado, à direita do número desde a
+// M-198; o aviãozinho saiu na M-197) e o (!) continuam; o "?", o disquete, o
+// ⊘, NA/SV e o cadeado saíram.
 const tpl = descriptor.template.content
 const iCelula = tpl.indexOf('<!-- Account cells')
 assert.ok(iCelula > 0, 'célula de preço no template')
 const celulaTpl = tpl.slice(iCelula, tpl.indexOf('</tbody>', iCelula))
 assert.ok(celulaTpl.includes('data-cartao'), 'cartão na célula')
-assert.ok(celulaTpl.indexOf('data-cartao') < celulaTpl.indexOf("'Push esta célula'"), 'cartão à esquerda do aviãozinho')
+assert.ok(celulaTpl.indexOf('{{ liveCellLabel(prod, acc) }}') < celulaTpl.indexOf('data-cartao'), 'cartão à direita do número')
+assert.ok(!celulaTpl.includes("'Push esta célula'") && !celulaTpl.includes('<Send'), 'o aviãozinho saiu (M-197)')
 assert.match(celulaTpl, /<span v-else class="invisible block h-\[10px\] w-\[7px\]"/, 'espaço do cartão reservado')
 assert.match(celulaTpl, /data-divergencia="1"/)
 for (const fora of ['data-nao-conferida', 'Editar override', 'Desabilitar', "'NA'", "'SV'", '<Lock', 'cellTone']) {

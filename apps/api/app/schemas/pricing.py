@@ -564,10 +564,29 @@ class PricingGridCell(BaseModel):
     catalogo: PricingGridCatalogo | None = None
 
 
+class CondicaoDoCodigoOut(BaseModel):
+    """M-195: um código da linha (peça de `pecas_da_linha`) e as condições dele, como o Produtos 2
+    mostra (A–Z; [] = sem condição)."""
+
+    codigo: str
+    nomes: list[str] = Field(default_factory=list)
+
+
+class PricingGridProductOut(PricingProductOut):
+    """A linha da grade = a do /products + a coluna Condição (M-195, 30/11/2026)."""
+
+    # As condições da linha: soma das peças, sem repetir, A–Z ([] = sem condição).
+    condicao_nomes: list[str] = Field(default_factory=list)
+    # As de cada código da linha, na ordem dela (a dica da célula).
+    condicao_codigos: list[CondicaoDoCodigoOut] = Field(default_factory=list)
+
+
 class PricingGridOut(BaseModel):
     accounts: list[PricingAccountOut]
-    products: list[PricingProductOut]
+    products: list[PricingGridProductOut]
     cells: list[PricingGridCell]
+    # M-195: os nomes do tipo Condição de Cadastros › Produtos, A–Z (as opções do filtro).
+    condicoes_cadastradas: list[str] = Field(default_factory=list)
 
 
 # ----------------------------------------------------------------- audit (9d)
