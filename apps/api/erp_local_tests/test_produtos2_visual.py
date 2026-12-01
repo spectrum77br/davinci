@@ -371,12 +371,15 @@ def test_m115_larguras_das_colunas_iguais_no_css_e_na_conta_da_largura_minima():
     js = LISTA_JS.read_text(encoding="utf-8")
     colunas = re.findall(r"\['([a-z_]+)','([^']+)','([^']+)',(\d+)\]", js)
     # M-127 (28/11/2026): Condição (110px) no lugar da Margem mínima; M-128: Fotos 90px, Embalagem 100px.
+    # Modelo da mala (30/11/2026): Modelo com 130px no lugar de 90px (o modelo nosso da mala, como
+    # "Brilho Listrada P1", saía cortado) e dentro das colunas do padrão.
     assert [c[0] for c in colunas] == [
         "cor", "code", "model", "number", "category", "sale_category", "tag",
         "cost_center", "condicao", "special", "cost", "photo", "packaging", "stock",
     ]
+    assert "const p2ListDefault=new Set(['cor','code','model','cost','stock'])" in js
     pedido = {
-        "cor": 90, "code": 130, "model": 90, "number": 130, "category": 120,
+        "cor": 90, "code": 130, "model": 130, "number": 130, "category": 120,
         "sale_category": 140, "tag": 90, "cost_center": 110, "condicao": 110,
         "special": 170, "cost": 110, "photo": 90, "packaging": 100, "stock": 110,
     }

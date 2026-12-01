@@ -142,6 +142,12 @@ def modelo_do_produto(
     return ModeloDoProduto(None, None, False)
 
 
+def modelo_linha(linha: object | None) -> str | None:
+    """O modelo da linha da Tabela de Preços (`pricing_products.model`) como `modelo_do_produto`
+    o lê: sem espaços nas pontas; sem linha ou vazio → None."""
+    return _texto(getattr(linha, "model", None)) or None
+
+
 def nota_do_menu(f: str) -> str:
     return (
         "Escolha uma das certificações de Importação › Certificações. Vale para todos os "
