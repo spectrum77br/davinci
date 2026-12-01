@@ -442,6 +442,9 @@ _CLEANUP_TABLES = (
     # 0522 (M-122): a Condição marcada no produto (FK RESTRICT → produto_cadastros): antes dos
     # nomes.
     "produto_regra_condicoes",
+    # 0539 (M-210): a Composição e o Produto modelo do produto (FK RESTRICT → produto_cadastros):
+    # as regras do produto também antes dos nomes.
+    "produto_regras",
     # 0508 (M-29): Cadastros › Produtos — os nomes antes dos tipos (FK RESTRICT).
     "produto_cadastros",
     "produto_cadastro_tipos",
@@ -597,7 +600,7 @@ _CLEANUP_TABLES = (
     "pricing_ads_conta",
     # 0513 (M-74): Margem mín, DUIMP padrão e Condição especial por produto (FK SET NULL → users).
     "produto_condicoes_especiais",
-    "produto_regras",
+    # (produto_regras: lá em cima, antes de produto_cadastros — 0539.)
     # 0524 (M-126): os quadros Fotos medidas / Fotos salvado do produto (FK SET NULL → users).
     "produto_midias",
     # 0525 (M-142): os códigos desmarcados no menu Certificado (FK SET NULL → users).

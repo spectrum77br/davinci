@@ -314,10 +314,11 @@ async def test_modelo_digitado_fica_guardado_e_volta_quando_o_certificado_sai(
     r = await _put(client, sku, {"modelo": "  M3-24 "})
     assert r.status_code == 200, r.text
     d = r.json()
+    # M-210 item 5: sem certificado, o Modelo (do certificado) fica vazio; o digitado fica guardado.
     assert (d["modelo"], d["modelo_efetivo"], d["modelo_origem"], d["modelo_travado"]) == (
         "M3-24",
-        "M3-24",
-        "digitado",
+        None,
+        None,
         False,
     )
     assert (await db.get(ProdutoRegra, fam + ".mala", populate_existing=True)).modelo == "M3-24"
@@ -336,13 +337,17 @@ async def test_modelo_digitado_fica_guardado_e_volta_quando_o_certificado_sai(
     assert "smartphone 4G — USM003 — Anatel 07197-26-18234" in r.json()["detail"]["message"]
     # Mandar o mesmo guardado não é mudança (passa).
     assert (await _put(client, sku, {"modelo": "M3-24"})).status_code == 200
-    # O certificado sai: o digitado volta.
+    # O certificado sai: sem certificado, vazio de novo (M-210 item 5); o digitado segue guardado
+    # e volta com um certificado sem número.
     d = (await _put(client, sku, {"certificado_id": None})).json()
-    assert (d["modelo_efetivo"], d["modelo_origem"], d["modelo_travado"]) == (
+    assert (d["modelo"], d["modelo_efetivo"], d["modelo_origem"], d["modelo_travado"]) == (
         "M3-24",
-        "digitado",
+        None,
+        None,
         False,
     )
+    d = (await _put(client, sku, {"certificado_id": str(sem_numero.id)})).json()
+    assert (d["modelo_efetivo"], d["modelo_origem"]) == ("M3-24", "digitado")
     # Recusas e apagar.
     for ruim in ("x" * 121, "a\nb", 5):
         r = await _put(client, sku, {"modelo": ruim})
@@ -437,7 +442,8 @@ async def test_lista_traz_modelo_e_certificado_como_o_cadastro(client, auth_as, 
         "certificado_numero": "07197-26-18234",
         "certificado_validade": "30/07/2028",
     }
-    assert (p[f"{f2}.ci"]["modelo"], p[f"{f2}.ci"]["certificado"]) == ("digitado", None)
+    # M-210 item 5: sem certificado, o Modelo (do certificado) fica vazio, mesmo com o digitado.
+    assert (p[f"{f2}.ci"]["modelo"], p[f"{f2}.ci"]["certificado"]) == (None, None)
     # Sem linha também mostra o certificado da família.
     assert p[f"{f1}.mala"]["certificado_numero"] == "07197-26-18234"
     assert usm.id
@@ -782,6 +788,9 @@ async def test_migration_0525_sobe_igual_ao_modelo_vazia_e_desce(db: AsyncSessio
         )
     )
     await db.execute(text(f'ALTER TABLE "{rascunho}".produto_regras DROP COLUMN modelo'))
+    # As colunas da 0539 (M-210: composicao_id, produto_modelo_id) vêm depois desta migration.
+    for coluna in ("composicao_id", "produto_modelo_id"):
+        await db.execute(text(f'ALTER TABLE "{rascunho}".produto_regras DROP COLUMN {coluna}'))
     await db.execute(
         text(
             f"INSERT INTO \"{rascunho}\".produto_regras (sku_base, duimp_padrao) VALUES ('z1', 'x')"
@@ -793,8 +802,13 @@ async def test_migration_0525_sobe_igual_ao_modelo_vazia_e_desce(db: AsyncSessio
     mod.SCHEMA = rascunho
     try:
         await _passo(db, mod, "upgrade")
-        assert await _estrutura(db, rascunho, "produto_regras", "modelo") == await _estrutura(
-            db, modelo, "produto_regras", "modelo"
+
+        def sem_0539(e: dict) -> dict:
+            """O `produto_modelo_id` da 0539 (M-210) também tem "modelo" no nome: fica de fora."""
+            return {k: [x for x in v if "produto_modelo" not in str(x)] for k, v in e.items()}
+
+        assert await _estrutura(db, rascunho, "produto_regras", "modelo") == sem_0539(
+            await _estrutura(db, modelo, "produto_regras", "modelo")
         )
         feito = await _estrutura(db, rascunho, "produto_sem_certificado")
         assert feito["colunas"] and feito == await _estrutura(db, modelo, "produto_sem_certificado")

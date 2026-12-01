@@ -400,6 +400,18 @@ async def test_lista_traz_os_campos_do_cadastro_de_todos_de_uma_vez(
         "categoria_venda_ativa": True,
         # M-143: a da linha (sem linha, a guardada no produto: tests/test_produto_m142_m143.py).
         "categoria_venda_origem": "linha",
+        # M-210: a Composição e o Produto modelo (sem cadastros neste cenário;
+        # tests/test_produto_composicao_modelo_produto.py cobre o resto).
+        "composicao_id": None,
+        "composicao": None,
+        "composicao_estrutura": None,
+        "composicao_origem": None,
+        "composicao_centro_custo_id": None,
+        "composicao_centro_custo": None,
+        "produto_modelo_id": None,
+        "produto_modelo": None,
+        "produto_modelo_centro_custo_id": None,
+        "produto_modelo_centro_custo": None,
         # M-142: o que o cadastro mostra em Modelo/Certificado/Número/Validade (sem certificação
         # nem modelo neste cenário; tests/test_produto_m142_m143.py cobre os outros).
         "modelo": None,

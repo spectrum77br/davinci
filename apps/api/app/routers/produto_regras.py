@@ -87,6 +87,28 @@ fornecedor da China que a Importação guarda para o código, ou herdados da fam
 linhas dela concordam; None quando não há; services/produto_modelo_mala). Só leitura: o Modelo
 NOSSO da mala (Lisa M2…) é o `modelo` digitado de sempre.
 
+M-210 (01/12/2026, migration 0539): a COMPOSIÇÃO e o PRODUTO MODELO do produto
+(services/produto_composicao), pela mesma chave sku_base (vale para o código em todas as tags):
+- PUT {composicao_id, produto_modelo_id}: um ou nenhum de cada (null ou "" tira a escolha); só
+  administrador, com Histórico, como a Cor. Confere o tipo do cadastro (400 `composicao_invalida` /
+  `produto_modelo_invalido`, "… não encontrada(o)…") e se é do centro de custo que vale no produto
+  (o escolhido — também o que vem no mesmo PUT —, senão o herdado): de outro centro, 400
+  `composicao_outro_centro` "Escolha uma composição do centro de custo X." /
+  `produto_modelo_outro_centro` "Escolha um modelo do centro de custo X."; produto sem centro,
+  400 `composicao_sem_centro` / `produto_modelo_sem_centro` "Escolha o centro de custo antes.".
+  Mandar de novo a que já está gravada passa (nada muda). Trocar o centro NÃO tira a composição
+  nem o modelo de outro centro (a tela avisa);
+- GET e POST /lista devolvem `composicao_id`, `composicao` (nome), `composicao_estrutura` (com a
+  tag do produto principal em cada peça: "+a001.pi"), `composicao_origem` ("escolhida" |
+  "reconhecida" | None), `composicao_centro_custo_id`, `composicao_centro_custo`,
+  `produto_modelo_id`, `produto_modelo` (nome), `produto_modelo_centro_custo_id` e
+  `produto_modelo_centro_custo`; o GET também `composicao_tag` (a tag do produto principal, ".pi";
+  None sem tag) para o menu escrever a estrutura de cada opção com ela. Sem composição escolhida,
+  vale a RECONHECIDA pelo código no centro que vale (regra viva, nunca gravada).
+- Item 5: o MODELO (`modelo_efetivo` no GET, `modelo` na lista) é o "Modelo do certificado": em
+  produto sem certificado fica vazio (services/produto_certificado.modelo_do_produto). O `modelo`
+  DIGITADO continua no GET e no PUT.
+
 M-114…M-116 (27/11/2026): POST /api/produto-regras/lista — o que a LISTA do Produtos 2 mostra de
 todos os produtos numa chamada só (Cor, Centro de custo, Categoria de venda, Margem mínima,
 Condição especial, Foto, Embalagem), com as mesmas regras do cadastro (services/produto_regras.
@@ -133,6 +155,7 @@ from app.services import categorias_venda
 from app.services import nf_emissao_gerar as nf
 from app.services import produto_categoria_venda as cv
 from app.services import produto_certificado as pc
+from app.services import produto_composicao as pcomp
 from app.services import produto_condicao as pcond
 from app.services import produto_ean as pe
 from app.services import produto_modelo_mala as pmm
@@ -489,6 +512,22 @@ async def _saida(
         else None
     )
     condicoes_produto = await _condicoes_do_produto(session, base)
+    # M-210: a Composição (a escolhida; senão a reconhecida pelo código no centro que vale: o
+    # escolhido, senão o herdado) e o Produto modelo.
+    catalogo = await pcomp.carregar(session, await tags_de_envio(session))
+    centro_vale = escolhido if escolhido is not None else herdado.centro
+    composicao = pcomp.composicao_do_produto(
+        sku,
+        base,
+        regra.composicao_id if regra is not None else None,
+        centro_vale.id if centro_vale is not None else None,
+        catalogo,
+    )
+    produto_modelo = (
+        catalogo.modelos.get(regra.produto_modelo_id)
+        if regra is not None and regra.produto_modelo_id is not None
+        else None
+    )
     # M-142: o certificado do produto (pela família; a escolha deste menu, a coluna SKU, o
     # "nenhum" ou o gravado na linha) e o modelo que vale.
     ligacoes = await carregar_ligacoes(session)
@@ -562,11 +601,17 @@ async def _saida(
         # Condição especial, "Condição de venda" na tela).
         "condicao_ids": [str(i) for i, _ in condicoes_produto],
         "condicao_nomes": [n for _, n in condicoes_produto],
+        # M-210: a Composição (`composicao_origem` "escolhida" | "reconhecida" | None; a estrutura
+        # com a tag do produto principal) e o Produto modelo; `composicao_tag` = a tag do produto
+        # principal (".pi"; None sem tag), para o menu escrever a estrutura das opções.
+        **pcomp.campos(composicao, produto_modelo),
+        "composicao_tag": composicao.tag,
         # M-124: as medidas do ANÚNCIO (cm e kg; None = vazio). A medida Real é a do ERP.
         **{c: _f(getattr(regra, c)) if regra else None for c in MEDIDAS_ANUNCIO},
         # M-142: `modelo` = o DIGITADO (None = nada digitado); `modelo_efetivo` = o que a caixa
         # mostra (certificado com número e modelo > digitado > o da linha), `modelo_origem` =
         # "certificado" | "digitado" | "linha" | None e `modelo_travado` = vem do certificado.
+        # M-210 item 5: é o "Modelo do certificado" — sem certificado, `modelo_efetivo` vazio.
         "modelo": regra.modelo if regra else None,
         "modelo_efetivo": modelo.valor,
         "modelo_origem": modelo.origem,
@@ -632,6 +677,8 @@ async def gravar(
         "certificado_id",  # M-142
         "categoria_venda_id",  # M-143
         "ean",  # M-186
+        "composicao_id",  # M-210
+        "produto_modelo_id",  # M-210
     }
     if sobra:
         raise _erro("campo_desconhecido", f"Campo que não existe aqui: {', '.join(sorted(sobra))}.")
@@ -679,9 +726,40 @@ async def gravar(
     avisos: list[str] = []
     a_linha = (
         await svc.linha_da_tabela(session, svc.uuid_ou_none(linha) if linha else None)
-        if {"modelo", "certificado_id", "categoria_venda_id", "centro_custo_id"} & set(corpo)
+        if {
+            "modelo",
+            "certificado_id",
+            "categoria_venda_id",
+            "centro_custo_id",
+            "composicao_id",
+            "produto_modelo_id",
+        }
+        & set(corpo)
         else None
     )
+    # M-210: a composição e o modelo escolhidos, do tipo certo e do centro que vale no produto (o
+    # escolhido — também o deste mesmo PUT —, senão o herdado).
+    escolhas = [c for c in (pcomp.COMPOSICAO, pcomp.MODELO) if c.coluna in corpo]
+    if escolhas:
+        escolhido_depois = novos.get(
+            "centro_custo_id", regra.centro_custo_id if regra is not None else None
+        )
+        centro_vale = (
+            await session.get(CentroCusto, escolhido_depois)
+            if escolhido_depois is not None
+            else (await svc.centro_herdado(session, a_linha, categoria)).centro
+        )
+        for campo in escolhas:
+            try:
+                novos[campo.coluna] = await pcomp.conferir_escolha(
+                    session,
+                    campo,
+                    corpo[campo.coluna],
+                    centro_vale,
+                    getattr(regra, campo.coluna) if regra is not None else None,
+                )
+            except pcomp.EscolhaRecusadaError as e:
+                raise _erro(e.code, e.mensagem) from e
     # M-142: o certificado escolhido (antes do modelo: o modelo trava pelo certificado novo).
     pediu_certificado = "certificado_id" in corpo
     certificado_novo = (
@@ -819,6 +897,9 @@ async def gravar(
             ) from e
         if pediu_certificado and "financeiro_suprimento_skus" in str(e.orig):
             raise _erro("certificado_invalido", _MSG_CERTIFICADO) from e
+        for campo in (pcomp.COMPOSICAO, pcomp.MODELO):  # M-210: saiu de Cadastros no meio
+            if campo.coluna in novos and campo.coluna in str(e.orig):
+                raise _erro(campo.code_invalido, campo.nao_encontrado) from e
         raise
     # M-186: o EAN que vale também em outro código grava assim mesmo e avisa.
     ean_aviso = (

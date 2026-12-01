@@ -24,6 +24,9 @@ obrigatório."
 * O MODELO (`modelo_do_produto`): o do certificado, travado, quando ele tem NÚMERO e modelo; senão
   o digitado (`produto_regras.modelo`, pela chave da Cor); senão o da linha da Tabela de Preços
   (`pricing_products.model`). O digitado fica guardado e volta se o certificado sair.
+  M-210 item 5 (01/12/2026): é o "Modelo do certificado" — PRODUTO SEM CERTIFICADO fica VAZIO (não
+  mostra o digitado nem o modelo da linha); com certificado, como acima. O modelo nosso da mala
+  passou para o Produto modelo (produto_regras.produto_modelo_id, services/produto_composicao).
 """
 
 from __future__ import annotations
@@ -131,9 +134,11 @@ class ModeloDoProduto:
 def modelo_do_produto(
     cert: Certificacao | None, digitado: str | None, modelo_da_linha: str | None
 ) -> ModeloDoProduto:
-    """Certificado com número e modelo > digitado > o da linha da Tabela de Preços."""
+    """Certificado com número e modelo > digitado > o da linha da Tabela de Preços. M-210: sem
+    certificado, vazio (nem o digitado nem o da linha)."""
+    if cert is None:
+        return ModeloDoProduto(None, None, False)
     if tem_numero_e_modelo(cert):
-        assert cert is not None
         return ModeloDoProduto(_texto(cert.modelo), "certificado", True)
     if _texto(digitado):
         return ModeloDoProduto(_texto(digitado), "digitado", False)

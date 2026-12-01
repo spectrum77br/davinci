@@ -69,6 +69,12 @@ M-186 (30/11/2026, migration 0533): `produto_regras.ean`, o EAN DIGITADO no cada
 services/produto_ean). Vazio = nada digitado: o cadastro mostra o da linha da Tabela de Preços
 (`pricing_products.ean`). Fica só no DaVinci: NÃO é o GTIN do ERP (o da nota), nem a coluna EAN da
 Tabela de Preços, nem o dos anúncios; só o cadastro lê.
+
+M-210 (01/12/2026, migration 0539): `produto_regras.composicao_id` e `produto_modelo_id`, a
+Composição ESCOLHIDA e o Produto modelo do produto (nomes dos tipos "Composição" e "Modelo" de
+Cadastros › Produtos, do centro de custo que vale no produto; a rota confere). FK RESTRICT: em uso
+não sai de Cadastros. Sem composição escolhida, vale a reconhecida pelo código, calculada na hora
+(services/produto_composicao) e nunca gravada aqui.
 """
 
 from datetime import date, datetime
@@ -205,6 +211,22 @@ class ProdutoRegra(Base):
     # cadastro mostra o da linha da Tabela de Preços). Não vai para nota, Tabela de Preços nem
     # anúncio.
     ean: Mapped[str | None] = mapped_column(String(EAN_MAX), nullable=True)
+    # M-210 (migration 0539): a Composição ESCOLHIDA (tipo de chave 'composicao'; vazia = vale a
+    # reconhecida pelo código, que não é gravada) e o Produto modelo (tipo de chave 'modelo'). A
+    # rota confere o tipo e o centro de custo. RESTRICT: composição ou modelo em uso não sai (a
+    # aba Cadastros recusa antes, dizendo quantos usam; o RESTRICT segura a corrida).
+    composicao_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("produto_cadastros.id", ondelete="RESTRICT"),
+        nullable=True,
+        index=True,
+    )
+    produto_modelo_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("produto_cadastros.id", ondelete="RESTRICT"),
+        nullable=True,
+        index=True,
+    )
 
 
 class ProdutoSemCertificado(Base):

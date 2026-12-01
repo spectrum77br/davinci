@@ -479,9 +479,9 @@ async def test_migration_0516_view_igual_com_tabela_vazia_e_produto_na_frente(db
             # O modelo já tem as colunas da 0518 (M-73: produto_regras.centro_custo_id), da 0521
             # (M-107: produto_regras.cor_id), com FK e índice, da 0523 (M-124: as medidas do
             # anúncio, com CHECK), da 0525 (M-142: produto_regras.modelo), da 0526 (M-143:
-            # produto_regras.categoria_venda_id, com FK e índice) e da 0533 (M-186:
-            # produto_regras.ean, com CHECK), que não são desta migration: ficam de fora da
-            # comparação.
+            # produto_regras.categoria_venda_id, com FK e índice), da 0533 (M-186:
+            # produto_regras.ean, com CHECK) e da 0539 (M-210: composicao_id e produto_modelo_id,
+            # com FK e índice), que não são desta migration: ficam de fora da comparação.
             modelo = {
                 k: [
                     x
@@ -493,6 +493,8 @@ async def test_migration_0516_view_igual_com_tabela_vazia_e_produto_na_frente(db
                     and "categoria_venda" not in str(x)
                     and "'ean'" not in str(x)
                     and "_ean'" not in str(x)
+                    and "composicao_id" not in str(x)
+                    and "produto_modelo_id" not in str(x)
                 ]
                 for k, v in (await _estrutura(db, TEST_SCHEMA, tabela)).items()
             }

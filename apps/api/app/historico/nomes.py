@@ -718,6 +718,10 @@ CAMPOS: dict[str, str] = {
     # M-208 (01/12/2026, migration 0538): a estrutura da Composição (Cadastros › Produtos
     # composição: "+a001").
     "estrutura": "Estrutura",
+    # M-210 (01/12/2026, migration 0539): a Composição escolhida e o Produto modelo do produto no
+    # cadastro do Produtos 2 (a FK para produto_cadastros mostra o nome, não o id).
+    "composicao_id": "Composição",
+    "produto_modelo_id": "Produto modelo",
     # M-153 (28/11/2026, migration 0528): a caixinha "Tabela de Preços" do Centro de custo.
     "tabela_precos": "Tabela de Preços",
     # M-158 (29/11/2026, migration 0530): vínculo manual (product_links / vinculo_desfeito).

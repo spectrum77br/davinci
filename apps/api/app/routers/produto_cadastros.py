@@ -99,9 +99,12 @@ modelo" (Tabela "Produtos 2"):
   mensagem de hoje); nos tipos de antes segue único POR TIPO;
 - PATCH (lápis): troca o nome e, na Composição, a `estrutura` (mandada = troca; vazia = apaga); o
   centro não muda por aqui. Entrar num desses tipos pelo lápis é recusado como entrar na
-  Categoria (422 `centro_obrigatorio`); renomear pode (o produto vai guardar o id, M-210);
-- a trava de uso (composição ou modelo escolhido num produto não sai) nasce com as colunas do
-  produto, no pedido do servidor do Produtos 2 (M-210);
+  Categoria (422 `centro_obrigatorio`); sair deles confere o uso, como a Cor;
+- M-210 (migration 0539): em uso num produto (`produto_regras.composicao_id` /
+  `produto_modelo_id`, contados no DaVinci) NÃO sai nem muda de tipo (409 `composicao_em_uso` /
+  `modelo_em_uso`, com quantos usam; o GET /uso já avisa a lixeira com `bloqueia`; o FK RESTRICT
+  da 0539 segura a corrida); renomear pode (o produto guarda o id). A composição só RECONHECIDA
+  pelo código não é gravada no produto e não conta como uso;
 - GET "": `centro_custo`, `centro_custo_id` e `estrutura` (só na Composição) em cada linha, por
   centro e nome em A–Z com o número na ordem (Kit 1 … Kit 8; M1 … M6, ME1, ME2, P1 … P8);
 - GET /composicoes e GET /modelos (os menus do cadastro do Produtos 2, no molde de /cores e
@@ -576,6 +579,39 @@ async def produtos_com_condicao(session: AsyncSession, condicao_id: UUID) -> int
     ).scalar_one()
 
 
+async def produtos_com_composicao_ou_modelo(
+    session: AsyncSession, chave: str, cadastro_id: UUID
+) -> int:
+    """M-208/M-210: quantos produtos (códigos sem a tag de envio) ESCOLHERAM esta composição
+    (`produto_regras.composicao_id`) ou este modelo (`produto_regras.produto_modelo_id`)."""
+    coluna = (
+        ProdutoRegra.composicao_id if chave == CHAVE_COMPOSICAO else ProdutoRegra.produto_modelo_id
+    )
+    return (
+        await session.execute(
+            select(func.count()).select_from(ProdutoRegra).where(coluna == cadastro_id)
+        )
+    ).scalar_one()
+
+
+def _msg_composicao_ou_modelo_em_uso(chave: str, n: int, nome: str) -> str:
+    """M-208: a frase da Cor, com a composição ou o modelo."""
+    verbo = "usa" if n == 1 else "usam"
+    if chave == CHAVE_COMPOSICAO:
+        return (
+            f"{_plural(n)} {verbo} a composição “{nome}”. Troque a composição desses produtos "
+            "antes: nenhum produto pode perder a composição."
+        )
+    return (
+        f"{_plural(n)} {verbo} o modelo “{nome}”. Troque o modelo desses produtos antes: nenhum "
+        "produto pode perder o modelo."
+    )
+
+
+def _code_em_uso(chave: str) -> str:
+    return "composicao_em_uso" if chave == CHAVE_COMPOSICAO else "modelo_em_uso"
+
+
 def _msg_condicao_em_uso(n: int, nome: str) -> str:
     return (
         f"{_plural(n)} {'usa' if n == 1 else 'usam'} a condição “{nome}”. Desmarque essa "
@@ -649,6 +685,15 @@ async def _uso(
             if n
             else None,
         )
+    if tipo.chave in CHAVES_POR_CENTRO and session is not None and cadastro_id is not None:
+        # M-208/M-210: a composição e o modelo do produto moram no DaVinci, pelo id (como a cor).
+        n = await produtos_com_composicao_ou_modelo(session, tipo.chave, cadastro_id)
+        return UsoOut(
+            regra=tipo.chave,
+            produtos=n,
+            bloqueia=n > 0,
+            mensagem=_msg_composicao_ou_modelo_em_uso(tipo.chave, n, nome) if n else None,
+        )
     if tipo.chave == CHAVE_CONDICAO and session is not None and cadastro_id is not None:
         # M-122: a condição do produto mora no DaVinci, pelo id (como a cor).
         n = await produtos_com_condicao(session, cadastro_id)
@@ -716,6 +761,15 @@ async def _pode_tirar(
         raise HTTPException(
             status.HTTP_409_CONFLICT,
             detail={"code": "cor_em_uso", "produtos": uso.produtos, "mensagem": uso.mensagem},
+        )
+    if uso.regra in CHAVES_POR_CENTRO and uso.bloqueia:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            detail={
+                "code": _code_em_uso(uso.regra),
+                "produtos": uso.produtos,
+                "mensagem": uso.mensagem,
+            },
         )
     if uso.regra == CHAVE_CONDICAO and uso.bloqueia:
         raise HTTPException(
@@ -1116,6 +1170,18 @@ async def excluir(
         # M-122: a condição foi marcada num produto entre a conferência e a exclusão (o FK
         # RESTRICT da 0522 segura): nada sai.
         await session.rollback()
+        if chave in CHAVES_POR_CENTRO and "produto_regras" in str(e.orig):
+            # M-210: a composição ou o modelo foi escolhido num produto entre a conferência e a
+            # exclusão (o FK RESTRICT da 0539 segura): nada sai.
+            n = await produtos_com_composicao_ou_modelo(session, chave, cadastro_id)
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                detail={
+                    "code": _code_em_uso(chave),
+                    "produtos": n,
+                    "mensagem": _msg_composicao_ou_modelo_em_uso(chave, max(n, 1), nome),
+                },
+            ) from e
         if chave != CHAVE_CONDICAO or "produto_regra_condicoes" not in str(e.orig):
             raise
         n = await produtos_com_condicao(session, cadastro_id)

@@ -37,6 +37,9 @@ Tudo o que o resto do sistema precisa saber das tabelas `produto_regras` e
 * Modelo da mala (30/11/2026): a lista devolve também `modelo_linha` (o modelo da linha da Tabela
   de Preços, o que a coluna Modelo mostrava para a mala) e `china` (modelo, cor e fornecedor da
   China, da Importação: do próprio código ou herdado da família; services/produto_modelo_mala).
+* M-210: a lista devolve também a Composição (a escolhida, senão a reconhecida pelo código) e o
+  Produto modelo (services/produto_composicao), com os mesmos campos do GET de um produto; o
+  `modelo` é o do certificado (vazio sem certificado).
 * M-114…M-116: `lista` — o que a LISTA do Produtos 2 mostra de cada produto (Cor, Centro de
   custo, Categoria de venda, Margem mínima, Condição especial, Foto e Embalagem), para todos os
   produtos numa consulta só (sem uma chamada por produto), com as MESMAS regras do cadastro:
@@ -567,6 +570,7 @@ async def lista(
     `escopo_linhas` = o filtro de quem pede nas linhas (`user_scope`, o mesmo da rota de
     Fotos/Embalagem)."""
     from app.services import produto_certificado as pc
+    from app.services import produto_composicao as pcomp
     from app.services import produto_modelo_mala as pmm
     from app.services.certificacao_produto import carregar_ligacoes
 
@@ -649,6 +653,7 @@ async def lista(
         linhas = _linhas_em_memoria(produtos, segmentos, centro_da_raiz)
     ligacoes = await carregar_ligacoes(session)  # M-142
     china = await pmm.carregar_china(session)  # uma consulta para a lista inteira
+    catalogo = await pcomp.carregar(session, tags)  # M-210: uma consulta para a lista inteira
 
     herdadas = await margens_herdadas(session, [item.sku for item, _ in validos])
     out: dict[str, dict] = {}
@@ -693,6 +698,21 @@ async def lista(
         modelo = pc.modelo_do_produto(
             cert, regra.modelo if regra is not None else None, pp.model if pp is not None else None
         )
+        # M-210: a Composição (a escolhida; senão a reconhecida pelo código no centro que vale) e
+        # o Produto modelo, como o GET de um produto.
+        centro_vale = escolhido if escolhido is not None else herdado.centro
+        composicao = pcomp.composicao_do_produto(
+            item.sku,
+            base,
+            regra.composicao_id if regra is not None else None,
+            centro_vale.id if centro_vale is not None else None,
+            catalogo,
+        )
+        produto_modelo = (
+            catalogo.modelos.get(regra.produto_modelo_id)
+            if regra is not None and regra.produto_modelo_id is not None
+            else None
+        )
         do_produto = conds.get(base, [])
         piso = _piso_vigente(do_produto, hoje)
         resumo = resumo_condicao(do_produto, hoje)
@@ -713,7 +733,10 @@ async def lista(
             "categoria_venda": venda.name if venda is not None else None,
             "categoria_venda_ativa": bool(venda.active) if venda is not None else None,
             "categoria_venda_origem": venda_origem,
+            # M-210: a Composição e o Produto modelo (os mesmos campos do GET de um produto).
+            **pcomp.campos(composicao, produto_modelo),
             # M-142: o que as caixas Modelo, Certificado, Número e Validade do cadastro mostram.
+            # M-210 item 5: é o "Modelo do certificado" — vazio sem certificado.
             "modelo": modelo.valor,
             "modelo_origem": modelo.origem,
             # Modelo da mala (30/11/2026): o modelo da linha da Tabela de Preços (o que
