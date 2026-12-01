@@ -52,12 +52,14 @@ function caixas(html) {
 // M-206: "Modelo" virou "Modelo do certificado" (o valor da coluna não muda).
 const CAB_TUDO = ['Produto', 'Modelo do certificado', 'Nome comercial', 'Certificado', 'Número', 'Valor', 'Validade',
   'Situação oficial', 'PDF do certificado']
-// Os títulos que o Layout mostra/esconde (M-144: com a largura mínima).
+// Os títulos que o Layout mostra/esconde (M-144: com a largura mínima;
+// M-207: cabeçalho da Tabela de Preços, centralizado).
+const CAB = 'h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] whitespace-nowrap bg-background'
 const TH = {
-  modelo: '<th class="text-left min-w-[110px]">Modelo do certificado</th>',
-  numero: '<th class="text-left min-w-[140px]">Número</th>',
-  valor: '<th class="text-right min-w-[92px]">Valor</th>',
-  situacao: '<th class="text-left">Situação oficial</th>',
+  modelo: `<th class="${CAB} min-w-[110px]">Modelo do certificado</th>`,
+  numero: `<th class="${CAB} min-w-[140px]">Número</th>`,
+  valor: `<th class="${CAB} min-w-[92px]">Valor</th>`,
+  situacao: `<th class="${CAB}">Situação oficial</th>`,
 }
 
 async function run() {
@@ -120,9 +122,9 @@ async function run() {
     assert.equal(ls.store['certificacoes.colunasOcultas'], 'valor', 'lembrado no navegador')
     const html = await render(s)
     assert.ok(!html.includes(TH.valor), 'coluna Valor some')
-    assert.doesNotMatch(html, /<input type="number"/, 'célula do Valor some')
-    const controls = html.match(/<(?:input|select)\b[^>]*class="cell-input\b[^"]*"[^>]*>/g)
-    assert.equal(controls.length, 5, 'os 6 campos editáveis menos o Valor')
+    assert.doesNotMatch(html, /data-celula="valor"/, 'célula do Valor some')
+    const celulas = html.match(/<td [^>]*data-celula="\w+"[^>]*>/g)
+    assert.equal(celulas.length, 5, 'os 6 campos editáveis menos o Valor')
     assert.deepEqual(caixas(html), [['modelo', true], ['numero', true], ['valor', false], ['situacao', true]])
     // Marcar de novo volta.
     s.alternarColuna('valor')

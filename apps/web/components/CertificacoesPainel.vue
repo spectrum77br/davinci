@@ -31,6 +31,10 @@
 // em chamada nenhuma: gravar outro campo nunca mexe nos códigos ligados. A
 // garantia continua guardada e a regra que a passa aos produtos não muda. A
 // tabela (não os cartões) ganhou as letras da Tabela de Preços.
+// M-207 (01/12/2026): a tabela ficou no visual da sub-aba Tabela de Preços (sem
+// linhas verticais, cabeçalho branco, tudo centralizado menos Produto) e as
+// células viraram texto simples; clicar abre o campo, que grava ao dar Enter ou
+// sair (Esc desiste) e só quando o valor mudou. O que é gravado não mudou.
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ChevronDown, Download, ExternalLink, Loader2, Paperclip, Plus, RefreshCw, Trash2, X } from 'lucide-vue-next'
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
@@ -312,6 +316,119 @@ function scheduleSave(row: Row, field: keyof Row, value: any) {
   if (row[field] !== value) row.campos_manuais = [...new Set([...(row.campos_manuais || []), field])]
   ;(row as any)[field] = value
   autosave.schedule(row.id, field, value)
+}
+
+// ── Clique para editar (M-207, 01/12/2026) ─────────────────────────────
+// A tabela mostra texto simples (sem caixinha). Clicar na célula abre o campo
+// dela, já com o cursor (o mesmo comportamento da sub-aba Produtos da Tabela
+// de Preços). Enter ou sair do campo grava; Esc desiste e volta o valor de
+// antes. Só grava (e só marca campos_manuais) quando o valor mudou de verdade
+// (10000 e 10000.00 são o mesmo valor). O Certificado segue no menu dele.
+type CampoEditavel = 'produto' | 'modelo' | 'nome_comercial' | 'numero' | 'valor' | 'fim'
+const editando = ref<{ id: string; campo: CampoEditavel } | null>(null)
+const valorEditado = ref<string | number>('')
+// O <input> aberto (para dar o foco e conferir data/número incompleto).
+let campoEdicao: HTMLInputElement | null = null
+
+function estaEditando(row: Row, campo: CampoEditavel): boolean {
+  return editando.value?.id === row.id && editando.value?.campo === campo
+}
+
+function podeEditarLinha(row: Row): boolean {
+  return canEdit.value && !busy.value && !rowBusy[row.id]
+}
+
+// Classe da célula: anel azul com o campo aberto; mãozinha para quem edita.
+function classeCelula(row: Row, campo: CampoEditavel): string {
+  if (estaEditando(row, campo)) return 'ring-2 ring-blue-500 ring-inset bg-background'
+  return podeEditarLinha(row) ? 'cursor-pointer' : ''
+}
+
+// O campo abre com o valor guardado, sem a formatação (vazio abre vazio).
+function abrirEdicao(row: Row, campo: CampoEditavel) {
+  if (!podeEditarLinha(row) || estaEditando(row, campo)) return
+  if (editando.value) gravarEdicao()
+  editando.value = { id: row.id, campo }
+  const atual = row[campo]
+  valorEditado.value = atual == null ? '' : String(atual)
+}
+
+// Ref do <input> aberto: dá o foco e seleciona o texto uma vez, quando ele
+// aparece (o Vue chama de novo a cada letra; aí não mexe).
+function guardarCampo(el: unknown) {
+  const campo = (el as HTMLInputElement | null) || null
+  if (campo && campo !== campoEdicao) {
+    campo.focus?.()
+    try {
+      campo.select?.()
+    } catch {
+      /* data: sem seleção de texto */
+    }
+  }
+  campoEdicao = campo
+}
+
+function cancelarEdicao() {
+  editando.value = null
+  valorEditado.value = ''
+}
+
+// O que vai para o PATCH, igual a antes: Valor vazio = null, senão número;
+// Validade vazia = null; texto como foi digitado.
+function valorDoCampo(campo: CampoEditavel, texto: string): unknown {
+  if (campo === 'valor') return texto.trim() === '' ? null : Number(texto)
+  if (campo === 'fim') return texto || null
+  return texto
+}
+
+function mesmoValor(campo: CampoEditavel, antes: unknown, depois: unknown): boolean {
+  if (campo === 'valor') {
+    const a = antes == null || antes === '' ? null : Number(antes)
+    return a === depois
+  }
+  return (antes ?? '') === (depois ?? '')
+}
+
+function gravarEdicao() {
+  const aberta = editando.value
+  if (!aberta) return
+  const texto = String(valorEditado.value ?? '')
+  // Data incompleta (ou que não existe) e número inválido chegam como "":
+  // não apaga o que está guardado.
+  const invalido = Boolean(campoEdicao?.validity?.badInput)
+  cancelarEdicao()
+  const row = rows.value.find((r) => r.id === aberta.id)
+  if (!row) return
+  if (invalido) {
+    errorText.value = aberta.campo === 'fim'
+      ? 'Data incompleta ou inválida: a Validade não foi alterada.'
+      : 'Número inválido: o Valor não foi alterado.'
+    return
+  }
+  const novo = valorDoCampo(aberta.campo, texto)
+  if (mesmoValor(aberta.campo, row[aberta.campo], novo)) return
+  scheduleSave(row, aberta.campo, novo)
+}
+
+// Texto das células (M-207): vazio = "—"; Valor 10.000,00; Validade dd/mm/aaaa.
+function vazio(valor: unknown): boolean {
+  return valor == null || String(valor).trim() === ''
+}
+
+function textoCelula(valor: string | null | undefined): string {
+  return vazio(valor) ? '—' : String(valor)
+}
+
+function formatValor(valor: number | string | null | undefined): string {
+  if (vazio(valor)) return '—'
+  const n = Number(valor)
+  if (!Number.isFinite(n)) return String(valor)
+  return n.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+}
+
+// Na tabela a Validade vazia é "—" (o formatDate dá "Não informada").
+function formatValidade(valor: string | null | undefined): string {
+  return vazio(valor) ? '—' : formatDate(valor)
 }
 
 // Devolve false quando não deu para salvar as edições pendentes (o Atualizar ▾
@@ -857,50 +974,64 @@ function rowStatusClass(row: Row): string {
       </article>
       <p v-if="!loading && !rows.length" class="py-6 text-center text-sm text-muted-foreground">Nenhuma certificação cadastrada.</p>
     </section>
-    <div class="border overflow-x-auto" :class="mobileTableMode ? '' : 'hidden lg:block'">
+    <div class="border rounded overflow-x-auto" :class="mobileTableMode ? '' : 'hidden lg:block'">
       <!-- M-144: letras da Tabela de Preços só nesta tabela (os cartões ficam
-           como estavam): cabeçalho cinza claro, 11px, peso 600, sem maiúsculas;
-           linhas de 34px; larguras mínimas em Produto, Modelo, Nome comercial,
-           Número e Valor (sem espaço, a tabela rola para o lado). -->
+           como estavam); larguras mínimas em Produto, Modelo, Nome comercial,
+           Número e Valor (sem espaço, a tabela rola para o lado).
+           M-207 (01/12/2026): o visual da sub-aba Tabela de Preços — sem linha
+           vertical entre as colunas; cabeçalho branco de 24px, 11px/600,
+           centralizado; linhas de 34px só com o traço de cima; tudo centralizado
+           menos Produto; moldura fina com raio de 4px. As células mostram texto
+           simples (vazio = "—"); a caixinha só aparece ao clicar para editar. -->
       <table class="grid-table w-full text-xs border-collapse">
         <thead>
-          <tr class="bg-muted text-foreground text-[11px]">
-            <th class="text-left min-w-[150px]">Produto</th>
-            <th v-if="mostraColuna('modelo')" class="text-left min-w-[110px]">Modelo do certificado</th>
-            <th class="text-left min-w-[160px]">Nome comercial</th>
-            <th class="text-center">Certificado</th>
-            <th v-if="mostraColuna('numero')" class="text-left min-w-[140px]">Número</th>
-            <th v-if="mostraColuna('valor')" class="text-right min-w-[92px]">Valor</th>
-            <th class="text-left">Validade</th>
-            <th v-if="mostraColuna('situacao')" class="text-left">Situação oficial</th>
-            <th class="text-left">PDF do certificado</th>
-            <th v-if="canDelete" class="w-8"></th>
+          <tr class="bg-background text-foreground">
+            <th class="h-6 px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px] whitespace-nowrap bg-background min-w-[150px]">Produto</th>
+            <th v-if="mostraColuna('modelo')" class="h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] whitespace-nowrap bg-background min-w-[110px]">Modelo do certificado</th>
+            <th class="h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] whitespace-nowrap bg-background min-w-[160px]">Nome comercial</th>
+            <th class="h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] whitespace-nowrap bg-background">Certificado</th>
+            <th v-if="mostraColuna('numero')" class="h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] whitespace-nowrap bg-background min-w-[140px]">Número</th>
+            <th v-if="mostraColuna('valor')" class="h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] whitespace-nowrap bg-background min-w-[92px]">Valor</th>
+            <th class="h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] whitespace-nowrap bg-background">Validade</th>
+            <th v-if="mostraColuna('situacao')" class="h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] whitespace-nowrap bg-background">Situação oficial</th>
+            <th class="h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] whitespace-nowrap bg-background">PDF do certificado</th>
+            <th v-if="canDelete" class="h-6 px-1 py-0 bg-background w-8"></th>
           </tr>
         </thead>
         <tbody>
           <tr v-if="!loading && rows.length === 0">
-            <td :colspan="totalColunas" class="py-6 text-center text-muted-foreground">
+            <td :colspan="totalColunas" class="px-2 py-6 text-center text-muted-foreground">
               Nenhuma certificação. Clique em "Nova certificação" para começar.
             </td>
           </tr>
           <tr v-for="row in rows" :key="row.id"
-            class="h-[34px] even:bg-muted/10 hover:bg-amber-50/40 dark:hover:bg-amber-900/10"
+            class="h-[34px] border-t hover:bg-amber-50/40 dark:hover:bg-amber-900/10"
             :class="rowStatusClass(row)">
-            <td>
-              <input class="cell-input" :value="row.produto ?? ''" :disabled="!canEdit || busy || rowBusy[row.id]"
-                @input="(e) => scheduleSave(row, 'produto', (e.target as HTMLInputElement).value)" />
+            <!-- M-207: clicar na célula abre o campo (Enter ou sair grava; Esc desiste). -->
+            <td class="px-2 py-1 text-left" :class="classeCelula(row, 'produto')" data-celula="produto"
+              @click="abrirEdicao(row, 'produto')">
+              <input v-if="estaEditando(row, 'produto')" :ref="guardarCampo" v-model="valorEditado" type="text"
+                class="w-full bg-transparent text-xs outline-none" aria-label="Produto"
+                @blur="gravarEdicao" @keydown.enter.prevent="gravarEdicao" @keydown.escape.prevent="cancelarEdicao" />
+              <span v-else :class="{ 'text-muted-foreground': vazio(row.produto) }">{{ textoCelula(row.produto) }}</span>
             </td>
-            <td v-if="mostraColuna('modelo')">
-              <input class="cell-input" :value="row.modelo ?? ''" :disabled="!canEdit || busy || rowBusy[row.id]"
-                :title="row.modelo || ''"
-                @input="(e) => scheduleSave(row, 'modelo', (e.target as HTMLInputElement).value)" />
+            <td v-if="mostraColuna('modelo')" class="px-1 py-1 text-center" :class="classeCelula(row, 'modelo')" data-celula="modelo"
+              :title="row.modelo || undefined" @click="abrirEdicao(row, 'modelo')">
+              <input v-if="estaEditando(row, 'modelo')" :ref="guardarCampo" v-model="valorEditado" type="text"
+                class="w-full bg-transparent text-center text-xs outline-none" aria-label="Modelo"
+                @blur="gravarEdicao" @keydown.enter.prevent="gravarEdicao" @keydown.escape.prevent="cancelarEdicao" />
+              <span v-else :class="{ 'text-muted-foreground': vazio(row.modelo) }">{{ textoCelula(row.modelo) }}</span>
             </td>
-            <td>
-              <input class="cell-input" :value="row.nome_comercial ?? ''" :disabled="!canEdit || busy || rowBusy[row.id]"
-                :title="row.nome_comercial || ''"
-                @input="(e) => scheduleSave(row, 'nome_comercial', (e.target as HTMLInputElement).value)" />
+            <!-- Nome comercial comprido: numa linha, cortado com "…"; o nome inteiro no balão. -->
+            <td class="px-1 py-1 text-center" :class="classeCelula(row, 'nome_comercial')" data-celula="nome_comercial"
+              @click="abrirEdicao(row, 'nome_comercial')">
+              <input v-if="estaEditando(row, 'nome_comercial')" :ref="guardarCampo" v-model="valorEditado" type="text"
+                class="w-full bg-transparent text-center text-xs outline-none" aria-label="Nome comercial"
+                @blur="gravarEdicao" @keydown.enter.prevent="gravarEdicao" @keydown.escape.prevent="cancelarEdicao" />
+              <span v-else class="mx-auto block max-w-[240px] truncate" :class="{ 'text-muted-foreground': vazio(row.nome_comercial) }"
+                :title="row.nome_comercial || undefined">{{ textoCelula(row.nome_comercial) }}</span>
             </td>
-            <td class="text-center">
+            <td class="px-1 py-1 text-center">
               <!-- Certificado (M-68): só o nome; clicar abre as caixas (uma por vez). -->
               <PopoverRoot v-if="canEdit" :open="menuCertificado === row.id" @update:open="(aberto) => abrirMenuCertificado(row, aberto)">
                 <PopoverTrigger as-child>
@@ -933,26 +1064,32 @@ function rowStatusClass(row: Row): string {
                 <span v-else class="text-muted-foreground">—</span>
               </span>
             </td>
-            <td v-if="mostraColuna('numero')">
-              <input class="cell-input" :value="row.numero ?? ''" :disabled="!canEdit || busy || rowBusy[row.id]"
-                :title="fieldSourceTitle(row, 'numero')"
-                @input="(e) => scheduleSave(row, 'numero', (e.target as HTMLInputElement).value)" />
+            <td v-if="mostraColuna('numero')" class="px-1 py-1 text-center" :class="classeCelula(row, 'numero')" data-celula="numero"
+              :title="fieldSourceTitle(row, 'numero') || undefined" @click="abrirEdicao(row, 'numero')">
+              <input v-if="estaEditando(row, 'numero')" :ref="guardarCampo" v-model="valorEditado" type="text"
+                class="w-full bg-transparent text-center text-xs outline-none" aria-label="Número"
+                @blur="gravarEdicao" @keydown.enter.prevent="gravarEdicao" @keydown.escape.prevent="cancelarEdicao" />
+              <span v-else :class="{ 'text-muted-foreground': vazio(row.numero) }">{{ textoCelula(row.numero) }}</span>
             </td>
-            <td v-if="mostraColuna('valor')">
-              <input type="number" step="0.01" class="cell-input text-right"
-                :value="row.valor ?? ''" :disabled="!canEdit || busy || rowBusy[row.id]"
-                @input="(e) => scheduleSave(row, 'valor', (e.target as HTMLInputElement).value === '' ? null : Number((e.target as HTMLInputElement).value))" />
+            <td v-if="mostraColuna('valor')" class="px-1 py-1 text-center" :class="classeCelula(row, 'valor')" data-celula="valor"
+              @click="abrirEdicao(row, 'valor')">
+              <input v-if="estaEditando(row, 'valor')" :ref="guardarCampo" v-model="valorEditado" type="number" step="0.01"
+                class="w-full bg-transparent text-center text-xs outline-none" aria-label="Valor"
+                @blur="gravarEdicao" @keydown.enter.prevent="gravarEdicao" @keydown.escape.prevent="cancelarEdicao" />
+              <span v-else :class="{ 'text-muted-foreground': vazio(row.valor) }">{{ formatValor(row.valor) }}</span>
             </td>
-            <td>
-              <input type="date" class="cell-input" :value="row.fim ?? ''" :disabled="!canEdit || busy || rowBusy[row.id]"
-                :title="fieldSourceTitle(row, 'fim')"
-                @input="(e) => scheduleSave(row, 'fim', (e.target as HTMLInputElement).value || null)" />
+            <td class="px-1 py-1 text-center" :class="classeCelula(row, 'fim')" data-celula="fim"
+              :title="fieldSourceTitle(row, 'fim') || undefined" @click="abrirEdicao(row, 'fim')">
+              <input v-if="estaEditando(row, 'fim')" :ref="guardarCampo" v-model="valorEditado" type="date"
+                class="w-full bg-transparent text-center text-xs outline-none" aria-label="Validade"
+                @blur="gravarEdicao" @keydown.enter.prevent="gravarEdicao" @keydown.escape.prevent="cancelarEdicao" />
+              <span v-else :class="{ 'text-muted-foreground': vazio(row.fim) }">{{ formatValidade(row.fim) }}</span>
             </td>
-            <td v-if="mostraColuna('situacao')" class="official-status-cell">
+            <td v-if="mostraColuna('situacao')" class="official-status-cell px-1 py-1 text-center">
               <!-- M-68: só órgão + situação; clicar abre os dados da fonte. Os
                    avisos da linha viraram selos curtos (texto completo no title).
-                   M-144: tudo numa linha só. -->
-              <div class="flex flex-nowrap items-center gap-1.5">
+                   M-144: tudo numa linha só. M-207: centralizada. -->
+              <div class="flex flex-nowrap items-center justify-center gap-1.5">
                 <button v-if="officialSituation(row)" type="button" class="situacao-link" :class="officialSituationClass(row)"
                   data-situacao-oficial :title="officialSituationTitle(row)"
                   :aria-label="`Ver dados de ${officialSource(row)} de ${row.produto || row.numero}`"
@@ -965,8 +1102,8 @@ function rowStatusClass(row: Row): string {
                   @click="openDetails(row)">observações</button>
               </div>
             </td>
-            <td>
-              <div class="flex items-center gap-2">
+            <td class="px-1 py-1 text-center">
+              <div class="flex items-center justify-center gap-2">
                 <button v-if="row.tem_pdf" class="inline-flex items-center gap-1 text-primary hover:underline disabled:opacity-50"
                   :disabled="busy || rowBusy[row.id]" :title="row.pdf_nome || 'Baixar certificado'"
                   :aria-label="`Baixar PDF de ${row.produto || 'certificado'}`" @click="downloadCertificate(row)">
@@ -984,7 +1121,7 @@ function rowStatusClass(row: Row): string {
                 <span v-else-if="!row.tem_pdf" class="text-muted-foreground">Sem PDF</span>
               </div>
             </td>
-            <td v-if="canDelete" class="text-center">
+            <td v-if="canDelete" class="px-1 py-1 text-center">
               <button v-if="!isLinked(row)" class="text-muted-foreground hover:text-destructive disabled:opacity-50" :disabled="busy || rowBusy[row.id]"
                 aria-label="Excluir certificação" @click="removeRow(row)">
                 <Trash2 class="size-3.5" />
@@ -1056,67 +1193,42 @@ function rowStatusClass(row: Row): string {
 </template>
 
 <style scoped>
-/* Células compactas. M-144: as letras da Tabela de Preços no lugar do visual
-   do Consórcio (cabeçalho verde em maiúsculas e caixas amareladas): cabeçalho
-   cinza claro (bg-muted no <tr>), 11px, peso 600; caixas de 12px e 24px de
-   altura, fundo branco, borda fina e raio de 4px. */
-.grid-table th,
-.grid-table td {
-  border: 1px solid hsl(var(--border));
-  padding: 2px 5px;
+/* M-207 (01/12/2026): o visual da sub-aba Tabela de Preços. Sem linha vertical
+   entre as colunas (nem no cabeçalho): o th não tem borda e o td só tem o traço
+   de cima (rgb(229,231,235) = --border). Recuos, letras e alinhamento vêm das
+   classes de cada th/td. Saíram as caixinhas de cada campo: a célula mostra
+   texto e o campo só aparece ao clicar para editar. */
+.grid-table th {
+  border: 0;
   white-space: nowrap;
 }
-.grid-table thead th {
-  font-weight: 600;
-}
-.cell-input {
-  width: 100%;
-  height: 24px;
-  border: 1px solid hsl(var(--border));
-  border-radius: 4px;
-  background: hsl(var(--background));
-  padding: 0 4px;
-  font-size: 12px;
-  color: inherit;
-}
-.cell-input:focus {
-  outline: 1px solid hsl(var(--primary));
-  background: hsl(var(--background));
-}
-.cell-input:disabled {
-  cursor: not-allowed;
-  opacity: 0.7;
-  background: transparent;
-}
-.cell-input:read-only {
-  background: transparent;
+.grid-table td {
+  border: 0;
+  border-top: 1px solid hsl(var(--border));
+  white-space: nowrap;
 }
 /* Situação oficial: numa linha só (M-144); sem espaço, a tabela rola para o lado. */
 .grid-table .official-status-cell {
   min-width: 170px;
 }
 /* Certificado (M-68): só o nome, centralizado; clicar abre as caixas.
-   M-144: a mesma caixa das outras células. */
+   M-207: sem borda e sem fundo (texto simples, como as outras células). */
 .cert-cell {
   display: flex;
   align-items: center;
   justify-content: center;
   width: 100%;
   height: 24px;
-  border: 1px solid hsl(var(--border));
-  border-radius: 4px;
   padding: 0 4px;
   font-size: 12px;
   color: inherit;
 }
 button.cert-cell {
   cursor: pointer;
-  background: hsl(var(--background));
 }
 button.cert-cell:disabled {
   cursor: not-allowed;
   opacity: 0.7;
-  background: transparent;
 }
 /* Situação oficial (M-68): o texto abre os dados da fonte. */
 .situacao-link {

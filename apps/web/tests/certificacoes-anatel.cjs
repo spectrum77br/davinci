@@ -35,7 +35,9 @@ const exportsForTest = `return {
   officialSituationClass, officialSituationTitle, isLinked, isOfficialField, hasManualOfficialFields, officialSource, officialData,
   isMissingSource, officialAlerts, fieldSourceTitle, openDetails, formatTimestamp, formatDate, formatCnpj,
   COLUNAS_LAYOUT, CHAVE_COLUNAS_OCULTAS, colunasOcultas, mostraColuna, alternarColuna, lerColunasOcultas,
-  totalColunas, linhasExcel, linhaOcupada
+  totalColunas, linhasExcel, linhaOcupada,
+  editando, valorEditado, estaEditando, podeEditarLinha, classeCelula, abrirEdicao, guardarCampo,
+  cancelarEdicao, gravarEdicao, vazio, textoCelula, formatValor, formatValidade
 }`
 
 // `opcoes.localStorage`: o armazenamento falso do navegador (Layout, M-67).
@@ -259,9 +261,11 @@ async function run() {
     assert.doesNotMatch(s.officialSituationClass(saved), /emerald/)
     s.selectedRow.value = saved
     const html = await render(s)
-    const controls = html.match(/<(?:input|select)\b[^>]*class="cell-input\b[^"]*"[^>]*>/g)
-    assert.equal(controls.length, 6, 'Produto, Modelo, Nome comercial, Número, Valor e Validade (M-144: sem SKU e Garantia)')
-    for (const control of controls) assert.doesNotMatch(control, /readonly|disabled/)
+    // M-207: as células são texto (sem caixinha); para quem edita, clicáveis.
+    const celulas = html.match(/<td [^>]*data-celula="\w+"[^>]*>/g)
+    assert.equal(celulas.length, 6, 'Produto, Modelo, Nome comercial, Número, Valor e Validade (M-144: sem SKU e Garantia)')
+    for (const celula of celulas) assert.match(celula, /cursor-pointer/)
+    assert.doesNotMatch(html.slice(html.indexOf('<tbody>'), html.indexOf('</tbody>')), /<input(?![^>]*type="(?:checkbox|file)")/, 'nenhum campo aberto sem clicar')
     const certificado = html.match(/<button[^>]*class="cert-cell"[^>]*data-cert-certificado[^>]*>/)
     assert.ok(certificado, 'Certificado é um botão para quem edita')
     assert.doesNotMatch(certificado[0], /disabled/)
@@ -288,9 +292,12 @@ async function run() {
     assert.match(html, /data-acao="excel-certificacoes"/, 'quem só vê também baixa o Excel (M-67)')
     assert.doesNotMatch(html, /Baixar tabela em PDF/)
     assert.match(html, /Baixar PDF de Telefone/)
-    const controls = html.match(/<(?:input|select)\b[^>]*class="cell-input\b[^"]*"[^>]*>/g)
-    assert.equal(controls.length, 6, 'Produto, Modelo, Nome comercial, Número, Valor e Validade (M-144: sem SKU e Garantia)')
-    for (const control of controls) assert.match(control, /disabled/)
+    // M-207: quem só vê vê o texto; clicar não abre campo.
+    const celulas = html.match(/<td [^>]*data-celula="\w+"[^>]*>/g)
+    assert.equal(celulas.length, 6, 'Produto, Modelo, Nome comercial, Número, Valor e Validade (M-144: sem SKU e Garantia)')
+    for (const celula of celulas) assert.doesNotMatch(celula, /cursor-pointer/)
+    s.abrirEdicao(current, 'produto')
+    assert.equal(s.editando.value, null, 'quem só vê não abre o campo')
     // Quem só vê: o Certificado é só texto, sem menu.
     assert.match(html, /<span class="cert-cell" data-cert-certificado><span>Anatel<\/span><\/span>/)
     assert.doesNotMatch(html, /data-menu-certificado/)
