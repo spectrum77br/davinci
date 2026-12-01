@@ -3524,7 +3524,7 @@ const stockPartes = ref<Record<string, ParteEstoque[]>>({})
 const stockConjunto = ref<Record<string, boolean>>({})
 const salesPecas30d = ref<Record<string, Record<string, number>>>({})
 // A Reposição só é calculada com estoque e vendas carregados: mapa que falhou
-// ou ainda não chegou daria um vermelho falso. O contador descarta a resposta
+// ou ainda não chegou daria um negativo falso. O contador descarta a resposta
 // atrasada de outro departamento. O loadGrid relê os mapas depois de cada
 // edição: no mesmo departamento os números ficam na tela enquanto atualiza
 // (sem piscar "…"), e uma releitura que falha mantém os anteriores.
@@ -3731,7 +3731,7 @@ const tituloPrazos = computed(() => {
   return [
     estado,
     `${formulaReposicao.value}.`,
-    'Negativo, em vermelho = falta estoque para o prazo: é quanto comprar (linha com várias cores ou voltagens: soma só as que faltam).',
+    'Negativo = falta estoque para o prazo: é quanto comprar (linha com várias cores ou voltagens: soma só as que faltam).',
     `Estoque = ${estoque}; 30d = vendas dos últimos 30 dias (sem cancelados; kit e conjunto contam em cada peça).`,
     'Não desconta o que já está em lote aberto na Importação.',
     quem,
@@ -8918,15 +8918,20 @@ watch(department, async () => {
                 class="sticky left-0 bg-background h-6 px-2 py-0 z-30"
                 :colspan="colunasFixas.length"
               />
+              <!-- M-198 (30/11/2026): sem o traço grosso entre os grupos (nenhuma
+                   linha vertical). O nome do grupo não alarga as colunas de 76px:
+                   corta com "…" (largura 0 + mínimo de 100% da célula) e o
+                   texto inteiro fica na dica. -->
               <th
                 v-for="group in accountGroups"
                 :key="`g-${group.label}`"
                 :colspan="group.accounts.length"
-                class="h-6 px-2 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] whitespace-nowrap border-l-[3px] border-gray-500"
+                class="h-6 px-2 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] whitespace-nowrap"
                 :class="grupoHeaderBg(group)"
-                :title="group.catalogo ? 'Preço = coluna Catálogo do produto + frete e comissão da conta de kit; margem da conta de kit, ou a própria do catálogo quando preenchida (aba Contas, botão “% margens” do Catálogo ML). Envia só para o anúncio de catálogo; célula bloqueada não envia (o número não fica clicável; o motivo está no balão da célula).' : undefined"
+                :title="group.catalogo ? `${group.label}: preço = coluna Catálogo do produto + frete e comissão da conta de kit; margem da conta de kit, ou a própria do catálogo quando preenchida (aba Contas, botão “% margens” do Catálogo ML). Envia só para o anúncio de catálogo; célula bloqueada não envia (o número não fica clicável; o motivo está no balão da célula).` : group.label"
+                data-cab-grupo
               >
-                {{ group.label }}
+                <div class="w-0 min-w-full truncate">{{ group.label }}</div>
               </th>
             </tr>
             <!-- Row 2: só o nome da conta, centralizado (M-3, 17/11/2026: saíram
@@ -8939,15 +8944,17 @@ watch(department, async () => {
                 class="sticky left-0 bg-background h-6 px-2 py-0 z-30"
                 :colspan="colunasFixas.length"
               />
+              <!-- M-198: colunas de conta com 76px fixos (mínimo = máximo), sem
+                   linha vertical; o nome corta com "…" e a dica tem o inteiro. -->
               <th
                 v-for="acc in gridAccounts"
                 :key="`n-${acc.id}`"
-                class="h-6 min-w-[110px] px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] border-l"
+                class="h-6 w-[76px] min-w-[76px] max-w-[76px] px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px]"
                 :class="colunaHeaderBg(acc)"
                 :title="nomeColuna(acc)"
                 data-cab-conta
               >
-                <div class="truncate">{{ nomeColuna(acc) }}</div>
+                <div class="w-[68px] truncate">{{ nomeColuna(acc) }}</div>
               </th>
             </tr>
             <!-- Row 3: Listing type + cost column headers -->
@@ -8968,17 +8975,17 @@ watch(department, async () => {
                    colunasFixas). -->
               <th
                 v-if="!ocultarEstoque"
-                class="sticky bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] text-green-700 z-30 dark:text-green-400"
+                class="sticky bg-teal-50 h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] text-foreground z-30 dark:bg-teal-950"
                 :style="estiloFixa('estoque')"
                 title="Estoque no Bling. Celular: soma de todos os lotes do produto (ci, pi, ra, sa, sp e cd), sem kits e sem usados. Mala/eletro: o SKU de cada cor. Passe o mouse no número para ver as parcelas."
               >Estoque</th>
-              <th v-if="!ocultar7d" class="sticky bg-blue-50 h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] text-blue-700 z-30 dark:bg-blue-950 dark:text-blue-300" :style="estiloFixa('v7')" :title="tituloVendas('ok', 7)">7d</th>
-              <th v-if="!ocultar30d" class="sticky bg-blue-50 h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] text-blue-700 z-30 dark:bg-blue-950 dark:text-blue-300" :style="estiloFixa('v30')" :title="tituloVendas('ok', 30)">30d</th>
+              <th v-if="!ocultar7d" class="sticky bg-teal-50 h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] text-foreground z-30 dark:bg-teal-950" :style="estiloFixa('v7')" :title="tituloVendas('ok', 7)">7d</th>
+              <th v-if="!ocultar30d" class="sticky bg-teal-50 h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] text-foreground z-30 dark:bg-teal-950" :style="estiloFixa('v30')" :title="tituloVendas('ok', 30)">30d</th>
               <th
                 v-if="!ocultarReposicao"
-                class="sticky bg-amber-50 h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] text-amber-800 z-30 dark:bg-amber-950 dark:text-amber-200"
+                class="sticky bg-teal-50 h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] text-foreground z-30 dark:bg-teal-950"
                 :style="estiloFixa('reposicao')"
-                :title="`${formulaReposicao}. Negativo (vermelho) = falta: é quanto comprar. Positivo = sobra. Linha com várias cores ou voltagens: conta item a item e soma só as faltas. Linha de conjunto/kit: — (a compra é pelos avulsos). Não desconta o que já está em lote aberto na Importação.`"
+                :title="`${formulaReposicao}. Negativo = falta: é quanto comprar. Positivo = sobra. Linha com várias cores ou voltagens: conta item a item e soma só as faltas. Linha de conjunto/kit: — (a compra é pelos avulsos). Não desconta o que já está em lote aberto na Importação.`"
                 data-coluna="reposicao"
               >Reposição</th>
               <!-- Celular mostra os 8 kits (pedido do Eduardo 2026-08-24;
@@ -8999,10 +9006,12 @@ watch(department, async () => {
               <th
                 v-for="acc in gridAccounts"
                 :key="`lt-${acc.id}`"
-                class="h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] whitespace-nowrap text-muted-foreground border-l"
+                class="h-6 w-[76px] min-w-[76px] max-w-[76px] px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] whitespace-nowrap text-muted-foreground"
                 :class="colunaHeaderBg(acc)"
+                :title="tipoDe(acc) || platformLabel(acc.platform)"
+                data-cab-tipo
               >
-                {{ tipoDe(acc) || platformLabel(acc.platform) }}
+                <div class="w-[68px] truncate">{{ tipoDe(acc) || platformLabel(acc.platform) }}</div>
               </th>
             </tr>
           </thead>
@@ -9057,14 +9066,14 @@ watch(department, async () => {
               >
                 <div class="w-16 truncate">{{ textoCondicao(prod) }}</div>
               </td>
-              <!-- Estoque, 7d, 30d e Reposição: cada uma some com a sua caixa no Layout (M-196) -->
+              <!-- Estoque, 7d, 30d e Reposição: cada uma some com a sua caixa no Layout (M-196).
+                   M-198 (30/11/2026): fundo no verde claro da coluna Shein, opaco
+                   (bg-teal-50/50 sobre branco = #f8fefd; a coluna é fixa) e letra
+                   preta em tudo (0, negativo, "—" e "…" também); o negrito fica. -->
               <!-- Sticky: Estoque (soma dos lotes no celular; balão com as parcelas) -->
               <td
                 v-if="!ocultarEstoque"
-                class="sticky bg-green-50 px-1 py-1 text-center text-xs font-bold z-10 dark:bg-green-950"
-                :class="estoqueEstado !== 'ok'
-                  ? 'text-muted-foreground/60'
-                  : (stockMap[prod.id] ?? 0) <= 0 ? 'text-red-600 dark:text-red-400' : 'text-green-700 dark:text-green-400'"
+                class="sticky bg-[#f8fefd] px-1 py-1 text-center text-xs font-bold text-foreground z-10 dark:bg-teal-950"
                 :style="estiloFixa('estoque')"
                 :title="tituloEstoque(prod.id)"
               >
@@ -9073,8 +9082,7 @@ watch(department, async () => {
               <!-- Sticky: 7d sales -->
               <td
                 v-if="!ocultar7d"
-                class="sticky bg-blue-50 px-1 py-1 text-center text-xs font-bold z-10 dark:bg-blue-950"
-                :class="vendas7Estado !== 'ok' || (salesMap7d[prod.id] ?? 0) === 0 ? 'text-muted-foreground/60' : 'text-blue-700 dark:text-blue-300'"
+                class="sticky bg-[#f8fefd] px-1 py-1 text-center text-xs font-bold text-foreground z-10 dark:bg-teal-950"
                 :style="estiloFixa('v7')"
                 :title="tituloVendas(vendas7Estado, 7)"
               >
@@ -9083,18 +9091,16 @@ watch(department, async () => {
               <!-- Sticky: 30d sales -->
               <td
                 v-if="!ocultar30d"
-                class="sticky bg-blue-50 px-1 py-1 text-center text-xs font-bold z-10 dark:bg-blue-950"
-                :class="vendasEstado !== 'ok' || (salesMap30d[prod.id] ?? 0) === 0 ? 'text-muted-foreground/60' : 'text-blue-700 dark:text-blue-300'"
+                class="sticky bg-[#f8fefd] px-1 py-1 text-center text-xs font-bold text-foreground z-10 dark:bg-teal-950"
                 :style="estiloFixa('v30')"
                 :title="tituloVendas(vendasEstado, 30)"
               >
                 {{ textoVendas(vendasEstado, salesMap30d[prod.id]) }}
               </td>
-              <!-- Sticky: Reposição = estoque − vendas 30d × prazo ÷ 30 (negativo em vermelho = comprar) -->
+              <!-- Sticky: Reposição = estoque − vendas 30d × prazo ÷ 30 (negativo = comprar) -->
               <td
                 v-if="!ocultarReposicao"
-                class="sticky bg-amber-50 px-1 py-1 text-center text-xs font-bold z-10 dark:bg-amber-950"
-                :class="(reposicaoDe(prod.id) ?? 0) < 0 ? 'text-red-600 dark:text-red-400' : 'text-muted-foreground'"
+                class="sticky bg-[#f8fefd] px-1 py-1 text-center text-xs font-bold text-foreground z-10 dark:bg-teal-950"
                 :style="estiloFixa('reposicao')"
                 :title="tituloReposicao(prod.id)"
                 data-coluna="reposicao"
@@ -9148,15 +9154,16 @@ watch(department, async () => {
                    vermelho. Saíram o "?", o disquete (preço manual), o ⊘, o NA, o
                    SV, o cadeado e as cores; fica a linha "(!) anúncio X" embaixo
                    do preço quando o anúncio está fora da margem.
+                   M-198 (30/11/2026): 76px fixos (mínimo = máximo), sem linha
+                   vertical; o número no centro e o cartão preso à direita.
                    M-197 (30/11/2026): saiu o aviãozinho; clicar no número envia
                    (com a pergunta antes). O resto da célula seleciona, como antes. -->
               <td
                 v-for="(acc, accIdx) in gridAccounts"
                 :key="acc.id"
-                class="px-1 py-1 relative text-foreground"
+                class="w-[76px] min-w-[76px] max-w-[76px] px-1 py-1 relative text-foreground"
                 :class="[
                   colunaBg(acc),
-                  'border-l',
                   selectedCell?.row === rowIdx && selectedCell?.col === accIdx ? 'ring-2 ring-blue-500 ring-inset' : '',
                 ]"
                 :title="tituloCelulaCatalogo(prod.id, acc)"
@@ -9178,8 +9185,11 @@ watch(department, async () => {
                   <X v-else-if="pushStates.get(pushCellKey(prod.id, acc.id)) === 'error'" class="h-3 w-3 text-red-600" />
                   <Minus v-else class="h-3 w-3 text-gray-500" />
                 </div>
-                <div class="flex flex-col gap-0.5">
-                  <div class="flex items-center justify-between gap-1">
+                <div class="flex w-[68px] flex-col gap-0.5">
+                  <!-- M-198: o número (também "—", NA, SV e ∅) no centro da
+                       célula; o cartão preso à direita, na altura do número,
+                       fora do fluxo — não empurra o número. -->
+                  <div class="relative flex h-4 items-center justify-center" data-linha-preco>
                     <!-- M-197: o número clicável (quem pode enviar, célula com
                          preço, catálogo não bloqueado): mão, sublinhado ao
                          passar o mouse; com a pergunta aberta, anel azul de 2px.
@@ -9194,8 +9204,8 @@ watch(department, async () => {
                       @click.stop="abrirPerguntaEnvio(prod, acc, $event)"
                     >{{ liveCellLabel(prod, acc) }}</button>
                     <span v-else class="tabular-nums">{{ liveCellLabel(prod, acc) }}</span>
-                    <!-- O cartão num espaço fixo (sempre reservado), à direita. -->
-                    <div class="flex shrink-0 items-center gap-0.5">
+                    <!-- O cartão num espaço fixo (sempre reservado), preso à direita. -->
+                    <div class="absolute inset-y-0 right-0 flex items-center gap-0.5" data-canto-direito>
                       <!-- M-15: clicar no cartão confere só esta célula; enquanto
                            lê, o indicador girando fica no lugar do cartão (o
                            espaço é fixo: o preço não se mexe). -->
