@@ -218,7 +218,8 @@ FONTE = 'font-family:ui-sans-serif,system-ui,sans-serif,"Apple Color Emoji","Seg
 def test_m112_grade_de_nove_colunas_com_os_grupos_e_quebra_em_quatro_e_dois():
     css = _css()
     for regra in (
-        ".product-head-row>[data-campo=nome]{grid-column:span 5}",
+        # M-211 (01/12/2026): o Nome com 3 colunas (eram 5): Composição e Produto modelo antes da Cor.
+        ".product-head-row>[data-campo=nome]{grid-column:span 3}",
         ".product-head-row>.product-group[data-grupo=certificado]{grid-column:span 5}",
         ".product-head-row>.product-group[data-grupo=dimensoes]{grid-column:span 4}",
         ".product-head-row>.product-group[data-grupo=venda]{grid-column:1/-1}",
@@ -589,6 +590,29 @@ def test_m142_certificado_menu_de_480px_e_modelo_digitavel_no_modo_consulta():
     assert '<label class="p2-regra"' in js[js.index("function productModeloInput") :]
 
 
+# M-211 (01/12/2026): 1ª linha Nome (3 colunas) | Composição | Produto modelo | Cor | Formato | Código |
+# Situação; "Modelo do certificado *" numa linha só, depois do Certificado (em tela larga a coluna dele
+# não fica mais estreita que o rótulo); os menus da Composição (280px, com a estrutura em letra de máquina
+# 12px cinza à direita) e do Produto modelo no padrão. O comportamento está em ui.cjs.
+def test_m211_composicao_e_produto_modelo_na_linha_1_e_modelo_do_certificado_numa_linha_so():
+    css = _css()
+    assert _regra(css, ".product-head-row>[data-campo=nome]") == "grid-column:span 3"
+    assert ".product-head-cell[data-campo=composicao],.product-head-cell[data-campo=produto_modelo],.product-head-cell[data-campo=cor]," in css
+    assert _regra(css, ".product-group[data-grupo=certificado] [data-campo=modelo]>label") == "white-space:nowrap"
+    assert (
+        "@media(min-width:1100px){.product-group[data-grupo=certificado]>.product-group-cells{grid-template-columns:"
+        "minmax(0,1fr) minmax(0,1fr) minmax(min-content,1fr) minmax(0,1fr) minmax(0,1fr) minmax(0,1fr)}}"
+    ) in css
+    assert _regra(css, ".p2-menu[data-p2-menu-box=composicao]") == "width:280px"
+    estrutura = _regra(css, ".p2-menu-estrutura")
+    for parte in ("margin-left:auto", "monospace", "font-size:12px", "color:rgb(107,114,128)", "white-space:nowrap"):
+        assert parte in estrutura, parte
+    js = (STATIC / "product-details.js").read_text(encoding="utf-8")
+    assert "[{campos:['nome','composicao','produto_modelo','cor','formato','codigo','situacao']}]" in js
+    caixa = js[js.index("function productModeloInput") :]
+    assert "Modelo do certificado${m.semCert?'':' *'}" in caixa and 'aria-label="Modelo do certificado"' in caixa
+
+
 def test_m126_fotos_medidas_na_faixa_do_titulo_com_o_botao_de_fotos():
     css = _css()
     assert _regra(css, ".product-group-head>[data-campo=fotos_medidas]") == "flex:none"
@@ -681,6 +705,7 @@ def test_m186_m187_certificado_com_seis_caixas_e_ean_como_o_modelo():
     caixa = js[js.index("function productEanInput") :]
     assert '<label class="p2-regra"' in caixa and "data-p2-ean" in caixa and 'inputmode="numeric"' in caixa
     assert 'maxlength="20"' in caixa and " name=" not in caixa[: caixa.index("</label>")]
-    assert "campos:['ean','modelo','certificado','numero','validade','garantia']" in js
+    # M-211: o Modelo (do certificado) depois do Certificado.
+    assert "campos:['ean','certificado','modelo','numero','validade','garantia']" in js
     carac = (STATIC / "product-characteristics.js").read_text(encoding="utf-8")
     assert "[data-p2-ean]" in carac[carac.index("const productSavesApart") :].split("\n", 1)[0]

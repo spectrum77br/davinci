@@ -74,6 +74,9 @@ const AJUDA_LISTA = {
 // virou 5 itens, na ordem da tela; o parêntese dos campos cinza e a Observação das tags, com os textos
 // exatos do pedido.
 // M-201 (30/11/2026): a Condição do cadastro tem um valor só (escolha única, como a Cor).
+// M-211 (01/12/2026): na ordem da tela, Composição e Produto modelo antes da Cor (a 1ª linha é Nome |
+// Composição | Produto modelo | Cor | …) e o "Modelo" vira "Modelo do certificado", depois do
+// Certificado (o CERTIFICADO é EAN | Certificado | Modelo do certificado | Número | Validade | Garantia).
 const AJUDA_CADASTRO = {
   titulo: 'Cadastro do produto',
   conteudo: [
@@ -88,10 +91,12 @@ const AJUDA_CADASTRO = {
       titulo: 'Como ler os campos',
       itens: [
         { termo: 'Asterisco (*)', texto: 'campo obrigatório. É só um aviso: nada é recusado.' },
+        { termo: 'Composição', texto: 'grava na hora; uma só, das cadastradas para o centro de custo do produto (Cadastros › Produtos composição). No kit, vem sozinha quando o código bate com a estrutura.' },
+        { termo: 'Produto modelo', texto: 'grava na hora; um só, dos cadastrados para o centro de custo do produto (Cadastros › Produtos modelo).' },
         { termo: 'Cor', texto: 'grava na hora, ao escolher no menu.' },
         { termo: 'EAN', texto: 'o administrador digita; grava ao sair do campo. Em branco, vale o da linha da Tabela de Preços.' },
-        { termo: 'Modelo', texto: 'o administrador digita; grava ao sair do campo. Com certificado que tem número, é o do certificado e trava.' },
         { termo: 'Certificado', texto: 'escolha no menu uma das certificações de Importação › Certificações.' },
+        { termo: 'Modelo do certificado', texto: 'vem do certificado; sem certificado fica vazio.' },
         { termo: 'Número e Validade', texto: 'só leitura; vêm do certificado.' },
         { termo: 'Garantia (meses)', texto: 'só leitura; é a da linha da Tabela de Preços (vale para todas as cores da linha; 0 = sem garantia). Muda em Tabela de Preços › Produtos.' },
         { termo: 'Dimensões', texto: '"Real" é a medida do produto; "Anúncio" é a medida para usar nos anúncios: fica guardada aqui e grava ao sair do campo.' },

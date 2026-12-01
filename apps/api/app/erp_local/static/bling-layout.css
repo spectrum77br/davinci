@@ -89,7 +89,7 @@ body[data-product-editor=true] header h1:before{content:none}
    4): caixa branca com o valor e uma setinha; o menu abre embaixo, com um checkbox por linha. O valor
    herdado (centro em branco = o departamento) fica em cinza. São trocas na hora (DaVinci e a rota do
    "Alterar categoria"), então continuam clicáveis no modo Consulta, onde o resto do cadastro trava. */
-.product-head-cell[data-campo=cor],.product-head-cell[data-campo=formato],.product-head-cell[data-campo=centro_custo],.product-head-cell[data-campo=categoria],.product-head-cell[data-campo=categoria_venda],.product-head-cell[data-campo=tag_envio],.product-head-cell[data-campo=condicao],.product-head-cell[data-campo=tipo_estoque]{position:relative}
+.product-head-cell[data-campo=composicao],.product-head-cell[data-campo=produto_modelo],.product-head-cell[data-campo=cor],.product-head-cell[data-campo=formato],.product-head-cell[data-campo=centro_custo],.product-head-cell[data-campo=categoria],.product-head-cell[data-campo=categoria_venda],.product-head-cell[data-campo=tag_envio],.product-head-cell[data-campo=condicao],.product-head-cell[data-campo=tipo_estoque]{position:relative}
 .p2-menu-caixa{display:flex;align-items:center;justify-content:space-between;gap:6px;width:100%;height:28px;min-height:28px;padding:0 8px;border:.75px solid rgb(229,231,235);border-radius:4px;background:#fff;color:rgb(15,23,41);font-size:12px;font-weight:400;line-height:16px;text-align:left;box-shadow:none;cursor:pointer}
 .p2-menu-caixa>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .p2-menu-caixa.is-herdado>span{color:#9aa6b8}
@@ -111,6 +111,13 @@ body[data-product-editor=true] header h1:before{content:none}
    aviso do centro de custo no texto pequeno e cinza da nota (.p2-menu-nota), sem cor nova. */
 .p2-menu[data-p2-menu-box=categoria] .p2-menu-linha{padding:4px 6px;font-size:12px;line-height:16px}
 .p2-menu[data-p2-menu-box=categoria] .p2-menu-linha input[type=checkbox]{accent-color:var(--accent)}
+/* M-211 (01/12/2026): Composição e Produto modelo no mesmo padrão (opções 12px, caixinha 16px azul). Na
+   Composição (280px), à direita de cada opção, a estrutura com a tag do produto em letra de máquina 12px
+   cinza; a nota, a frase de vazio e o aviso do centro no texto pequeno e cinza da nota. */
+.p2-menu[data-p2-menu-box=composicao]{width:280px}
+.p2-menu[data-p2-menu-box=composicao] .p2-menu-linha,.p2-menu[data-p2-menu-box=produto_modelo] .p2-menu-linha{padding:4px 6px;font-size:12px;line-height:16px}
+.p2-menu[data-p2-menu-box=composicao] .p2-menu-linha input[type=checkbox],.p2-menu[data-p2-menu-box=produto_modelo] .p2-menu-linha input[type=checkbox]{accent-color:var(--accent)}
+.p2-menu-estrutura{margin-left:auto;padding-left:12px;font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,"Liberation Mono","Courier New",monospace;font-size:12px;line-height:16px;color:rgb(107,114,128);white-space:nowrap}
 /* M-142 (28/11/2026): Certificado (grupo CERTIFICADO) é uma caixa de menu como a Cor, e o menu dele tem
    480px com rolagem, uma certificação por linha (o texto que não cabe corta com reticências; a linha
    inteira fica na dica); a nota do alto quebra como nas outras. Na tela estreita, cabe na tela. */
@@ -493,7 +500,9 @@ body[data-product-editor=true] .workspace header{padding-right:14px}
 body[data-product-editor=true] #content{padding-right:14px}
 body[data-product-editor=true] #notice{margin-right:14px}
 body[data-product-editor=true] footer{padding-right:14px}
-.product-head-row>[data-campo=nome]{grid-column:span 5}
+/* M-211 (01/12/2026): o Nome com 3 colunas (eram 5) para Composição e Produto modelo entrarem antes da
+   Cor: 3 + 6 caixas = as 9 colunas. */
+.product-head-row>[data-campo=nome]{grid-column:span 3}
 .product-group{min-width:0}
 .product-head-row>.product-group[data-grupo=certificado]{grid-column:span 5}
 .product-head-row>.product-group[data-grupo=dimensoes]{grid-column:span 4}
@@ -507,6 +516,10 @@ body[data-product-editor=true] footer{padding-right:14px}
 /* M-187 (30/11/2026): + Garantia (meses) depois de Validade: 6 caixas iguais na mesma largura de 5 colunas
    da grade (o grupo continua com span 5; DIMENSÕES não muda). */
 .product-group[data-grupo=certificado]>.product-group-cells{--p2-colunas:6}
+/* M-211 (01/12/2026): "Modelo do certificado *" (3ª caixa, depois do Certificado) numa linha só; em tela
+   larga a coluna dele não fica mais estreita que o rótulo (as outras cinco dividem o resto). */
+.product-group[data-grupo=certificado] [data-campo=modelo]>label{white-space:nowrap}
+@media(min-width:1100px){.product-group[data-grupo=certificado]>.product-group-cells{grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(min-content,1fr) minmax(0,1fr) minmax(0,1fr) minmax(0,1fr)}}
 .product-group[data-grupo=dimensoes]>.product-group-cells{--p2-colunas:4}
 .product-group[data-grupo=venda] [data-campo=duimp_padrao]{grid-column:span 2}
 .product-group[data-grupo=marketing]{margin-top:16px}

@@ -107,9 +107,13 @@ function p2AskStructureReason(){
 // (.product-group-head), com o texto embaixo e o traço de sempre, para continuarem iguais.
 // M-187 (30/11/2026): Garantia (meses) depois de Validade: o CERTIFICADO com 6 caixas iguais na mesma
 // largura de antes (bling-layout.css, --p2-colunas:6 só nele; DIMENSÕES não muda).
+// M-211 (01/12/2026): a 1ª linha passa a Nome (3 colunas da grade; eram 5) | Composição | Produto modelo
+// | Cor | Formato | Código (SKU) | Situação, e o CERTIFICADO a EAN | Certificado | Modelo do
+// certificado | Número | Validade | Garantia (meses): o "Modelo" virou "Modelo do certificado" e foi
+// para depois do Certificado.
 const productHeadLayout=[
- [{campos:['nome','cor','formato','codigo','situacao']}],
- [{grupo:'certificado',titulo:'CERTIFICADO',campos:['ean','modelo','certificado','numero','validade','garantia']},{grupo:'dimensoes',titulo:'DIMENSÕES',campos:['comprimento','largura','altura','peso'],cabeca:'fotos_medidas'}],
+ [{campos:['nome','composicao','produto_modelo','cor','formato','codigo','situacao']}],
+ [{grupo:'certificado',titulo:'CERTIFICADO',campos:['ean','certificado','modelo','numero','validade','garantia']},{grupo:'dimensoes',titulo:'DIMENSÕES',campos:['comprimento','largura','altura','peso'],cabeca:'fotos_medidas'}],
  [{grupo:'venda',titulo:'VENDA',campos:['centro_custo','categoria','categoria_venda','tag_envio','condicao','custo','condicao_especial','duimp_padrao']}],
 ];
 const productCell=(campo,cells)=>`<div class="product-head-cell" data-campo="${campo}">${cells[campo]||''}</div>`;
@@ -178,6 +182,14 @@ for(const kind of ['input','change'])document.addEventListener(kind,e=>{const in
 // M-187 (30/11/2026): Garantia (meses), só leitura, depois de Validade: a da linha da Tabela de Preços
 // (GET: linha.garantia_meses, linha.nome, garantia_origem, garantia_certificado); sem resposta do DaVinci, a da cópia do
 // ERP (price_table.warranty_months), como Número e Validade.
+// M-211 (01/12/2026): o Modelo vira "Modelo do certificado *" (aria-label "Modelo do certificado"), logo
+// depois do Certificado. Produto SEM certificado (o bloco certificado do DaVinci sem id; o servidor já
+// devolve modelo_efetivo vazio, M-210 item 5): a caixa fica vazia e travada (fundo cinza), sem o " *",
+// sem a marca de obrigatório e com a dica "Sem certificado: vazio." (como Número e Validade). Na reserva
+// de quando o DaVinci não responde, o mesmo quando a cópia da Tabela de Preços do ERP não tem
+// certificado (nunca o modelo da linha). Com certificado: como antes (digitável, travado pelo certificado
+// com número e modelo, obrigatório).
+const P2_SEM_CERTIFICADO='Sem certificado: vazio.';
 const P2_NAO_LEU='Não consegui ler do DaVinci agora. Feche e abra o produto de novo.';
 const productModeloSaving=new Set();
 const productEanSaving=new Set();
@@ -201,7 +213,11 @@ function productCertInfo(product){
 }
 function productModeloState(product){
  const {d,c,busy,t}=productCertInfo(product);
- if(!d){const value=String(t.model||'');return {value,titulo:busy?'':p2Juntar(value&&'Lido da Tabela de Preços do DaVinci',P2_NAO_LEU),disabled:true,busy,marca:null,placeholder:busy&&!value?'…':''};}
+ if(!d){
+  if(!String(t.certificate||'').trim()&&!String(t.certificate_number||'').trim())return {value:'',titulo:busy?'':p2Juntar(P2_SEM_CERTIFICADO,P2_NAO_LEU),disabled:true,busy,marca:null,placeholder:busy?'…':'',semCert:true};
+  const value=String(t.model||'');return {value,titulo:busy?'':p2Juntar(value&&'Lido da Tabela de Preços do DaVinci',P2_NAO_LEU),disabled:true,busy,marca:null,placeholder:busy&&!value?'…':''};
+ }
+ if(!c?.id)return {value:'',titulo:P2_SEM_CERTIFICADO,disabled:true,busy:false,marca:null,placeholder:'',semCert:true};
  const value=String(d.modelo_efetivo??''),edit=!!d.pode_editar,travado=!!d.modelo_travado,todas=`Vale para o código ${d.sku_base} em todas as tags.`;
  let titulo;
  if(travado)titulo=`Vem do certificado (${c?.rotulo||c?.tipo||'—'}): com número, o modelo é o dele e trava. Para digitar, tire o certificado.`;
@@ -213,7 +229,7 @@ function productModeloState(product){
 }
 function productModeloInput(product){
  const m=productModeloState(product),title=p2Juntar(m.titulo,m.marca&&P2_DICA_MODELO);
- return `<label class="p2-regra"${m.marca&&title?` title="${esc(title)}"`:''}>Modelo *<input data-p2-modelo maxlength="120" autocomplete="off" aria-label="Modelo" value="${esc(m.value)}" placeholder="${esc(m.placeholder)}" title="${esc(title)}" data-p2-titulo="${esc(m.titulo)}" data-p2-dica="${esc(P2_DICA_MODELO)}"${m.disabled?' disabled':''}${m.busy?' aria-busy="true"':''}${p2Marca(m.marca)}></label>`;
+ return `<label class="p2-regra"${m.marca&&title?` title="${esc(title)}"`:''}>Modelo do certificado${m.semCert?'':' *'}<input data-p2-modelo maxlength="120" autocomplete="off" aria-label="Modelo do certificado" value="${esc(m.value)}" placeholder="${esc(m.placeholder)}" title="${esc(title)}" data-p2-titulo="${esc(m.titulo)}" data-p2-dica="${esc(P2_DICA_MODELO)}"${m.disabled?' disabled':''}${m.busy?' aria-busy="true"':''}${p2Marca(m.marca)}></label>`;
 }
 // M-186: o EAN como o Modelo. A dica: a de cada origem (+ o GTIN do cadastro, quando é outro); quem não é
 // administrador, "Só o administrador altera.". Também no rótulo: a caixa travada não recebe o mouse no
@@ -280,7 +296,8 @@ function refreshProductReferenceCells(gravou=''){
 }
 function saveProductModelo(input){
  const sku=editingProduct,kept=productRulesData[sku];
- if(kept?.state!=='ok'||!kept.data.pode_editar||kept.data.modelo_travado||productModeloSaving.has(sku))return;
+ // M-211: sem certificado a caixa fica travada (e vazia): nada a gravar.
+ if(kept?.state!=='ok'||!kept.data.pode_editar||kept.data.modelo_travado||!kept.data.certificado?.id||productModeloSaving.has(sku))return;
  const d=kept.data,typed=input.value.trim(),efetivo=String(d.modelo_efetivo??'');
  if(typed===efetivo){input.value=efetivo;p2Remarcar(input);return;}
  // Em branco sem nada digitado guardado: não há o que apagar (continua o da linha).
@@ -753,6 +770,42 @@ document.addEventListener('click',e=>{
 // (bulk-category), o "Alterar categoria" em massa e a lista do Produtos 2 não mudam. Menu no padrão
 // (opções 12px, caixinha 16px azul, bling-layout.css); nota e aviso no texto pequeno e cinza da nota.
 const P2_DICA_CATEGORIA_SEM_CENTRO='Escolha o centro de custo antes.';
+// M-211 (01/12/2026): Composição e Produto modelo, na linha 1 entre Nome e Cor, no molde da Cor: caixa
+// sem seta, escolha única por caixinhas (marcar outra troca, desmarcar tira), grava na hora no DaVinci
+// (PUT /api/produto-regras, composicao_id / produto_modelo_id; a mesma chave sku_base da Cor, também no
+// modo Consulta), vazio "—", só o administrador altera. Os menus mostram só os cadastros do centro de
+// custo que VALE no produto (o escolhido; sem ele, o herdado — p2CentroQueVale), lidos a cada abertura
+// (GET /api/produto-cadastros/composicoes ou /modelos?centro_custo_id=), em A–Z com o número na ordem
+// (Kit 2 antes de Kit 10), com a nota "Só as composições do centro de custo X." / "Só os modelos do
+// centro de custo X.". Na Composição, à direita de cada opção, a estrutura com a tag do produto
+// (composicao_tag do GET: "+a003+a004" vira "+a003.pi+a004.pi"), em letra de máquina 12px cinza. Centro
+// sem cadastro: só a frase "Nenhuma composição cadastrada no centro de custo X." / "Nenhum modelo
+// cadastrado no centro de custo X.". Produto sem centro: a caixa trava com a dica "Escolha o centro de
+// custo antes.". Valor de outro centro (o centro trocou depois): no alto do menu, "A composição atual X
+// é do centro Y." / "O modelo atual X é do centro Y.", sem trocar sozinho.
+// A composição RECONHECIDA pelo código (composicao_origem "reconhecida", o DaVinci calcula) aparece na
+// caixa e marcada no menu: escolher outra grava; desmarcar a escolhida volta à reconhecida (PUT null); a
+// reconhecida marcada de novo, ou desmarcada, não grava nada (ela vem do código). A dica da caixa:
+// "Só as composições do centro de custo X (Cadastros › Produtos composição)." (com composição, começa por
+// "Kit 1: +a001.pi. ") e "Só os modelos do centro de custo X (Cadastros › Produtos modelo).".
+const P2_POR_CENTRO={
+ composicao:{rota:'/api/produto-cadastros/composicoes',lista:'composicoes',id:'composicao_id',nome:'composicao',centroId:'composicao_centro_custo_id',centro:'composicao_centro_custo',aba:'Cadastros › Produtos composição',
+  so:x=>`Só as composições do centro de custo ${x}`,nenhum:x=>`Nenhuma composição cadastrada no centro de custo ${x}.`,atual:(n,y)=>`A composição atual ${n} é do centro ${y}.`,
+  gravou:d=>d.composicao?`Composição de ${d.sku_base}: ${d.composicao}${d.composicao_origem==='reconhecida'?' (reconhecida pelo código)':''}.`:`${d.sku_base} ficou sem composição.`},
+ produto_modelo:{rota:'/api/produto-cadastros/modelos',lista:'modelos',id:'produto_modelo_id',nome:'produto_modelo',centroId:'produto_modelo_centro_custo_id',centro:'produto_modelo_centro_custo',aba:'Cadastros › Produtos modelo',
+  so:x=>`Só os modelos do centro de custo ${x}`,nenhum:x=>`Nenhum modelo cadastrado no centro de custo ${x}.`,atual:(n,y)=>`O modelo atual ${n} é do centro ${y}.`,
+  gravou:d=>d.produto_modelo?`Produto modelo de ${d.sku_base}: ${d.produto_modelo}.`:`${d.sku_base} ficou sem produto modelo.`},
+};
+const p2PorCentro=campo=>Object.hasOwn(P2_POR_CENTRO,String(campo));
+// A–Z com o número na ordem (Kit 1, Kit 2 … Kit 10; M1 … M6, ME1, ME2, P1 … P8), como o DaVinci manda.
+const p2OrdemNatural=(a,b)=>String(a??'').localeCompare(String(b??''),'pt-BR',{numeric:true,sensitivity:'base'});
+// A estrutura de uma composição com a tag do produto em cada peça: "+a003+a004" e ".pi" →
+// "+a003.pi+a004.pi" (peça já com tag perde a dela; sem tag no produto, como está).
+function p2EstruturaComTag(estrutura,tag){
+ const tags=typeof catalogListOf==='function'?catalogListOf('tags_envio'):[],fim=String(tag||'').trim().toLowerCase();
+ const pecas=String(estrutura||'').toLowerCase().split('+').map(s=>s.trim()).filter(Boolean).map(p=>{const t=p2TagOf(p,tags)||(fim&&p.length>fim.length&&p.endsWith(fim)?fim:'');return t?p.slice(0,-t.length):p;});
+ return pecas.map(p=>`+${p}${fim}`).join('');
+}
 // As categorias com o centro de cada uma ([{nome,id,centro}]); null = ainda não lidas, /listas sem o
 // campo novo ou nenhuma categoria com centro (o menu de antes).
 let p2CatCentros=null,p2CatCentrosSku='';
@@ -775,7 +828,7 @@ function loadP2CatCentros(sku){
   .then(d=>{if(p2CatCentrosSku===sku)p2CatCentros=p2CategoriasComCentro(d);},()=>{if(p2CatCentrosSku===sku)p2CatCentros=null;})
   .finally(()=>{if(editingProduct===sku)refreshProductMenuCells();});
 }
-const p2MenuLabels={cor:'Cor',formato:'Formato',certificado:'Certificado',centro_custo:'Centro de custo',categoria:'Categoria',categoria_venda:'Categoria de venda',tag_envio:'Tag de envio',condicao:'Condição',tipo_estoque:'Tipo de estoque'};
+const p2MenuLabels={composicao:'Composição',produto_modelo:'Produto modelo',cor:'Cor',formato:'Formato',certificado:'Certificado',centro_custo:'Centro de custo',categoria:'Categoria',categoria_venda:'Categoria de venda',tag_envio:'Tag de envio',condicao:'Condição',tipo_estoque:'Tipo de estoque'};
 const p2OnlyInform=new Set(['formato','tipo_estoque']);
 const P2_CONDICAO_NOTA='Só as condições cadastradas em Cadastros › Produtos condições.';
 // M-204: `topo` = o aviso no alto (acima das notas) e `nota2` = a nota logo abaixo da nota de hoje;
@@ -783,8 +836,8 @@ const P2_CONDICAO_NOTA='Só as condições cadastradas em Cadastros › Produtos
 const p2MenuVazio=()=>({campo:'',sku:'',state:'',opcoes:[],topo:'',nota:'',nota2:'',vazio:'',error:'',aviso:'',busy:false,atual:''});
 let p2Menu=p2MenuVazio();
 // O cadastro gravou Cor, Condição, DUIMP, Centro de custo, Condição de venda, Modelo, Certificado ou
-// Categoria de venda no DaVinci: a lista (M-114 item 8) relê as colunas ao voltar do cadastro e
-// desliga a marca.
+// Categoria de venda no DaVinci (M-211: também Composição e Produto modelo): a lista (M-114 item 8)
+// relê as colunas ao voltar do cadastro e desliga a marca.
 let productRulesChanged=false;
 const p2Arrow='<svg class="p2-menu-seta" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>';
 // A categoria do produto no ERP, pelo nome (é por ele que os Cadastros e o "Alterar categoria" a acham).
@@ -833,7 +886,7 @@ function p2MenuPopup(campo){
  const m=p2Menu,label=p2MenuLabels[campo];let body;
  if(m.state==='loading')body='<p class="p2-menu-nota">Carregando…</p>';
  else if(m.state==='erro')body=`<p class="p2-menu-nota erro" role="alert">${esc(m.error||'Não consegui ler as opções agora. Tente de novo.')}</p>`;
- else body=(m.topo?`<p class="p2-menu-nota">${esc(m.topo)}</p>`:'')+(m.nota?`<p class="p2-menu-nota">${esc(m.nota)}</p>`:'')+(m.nota2?`<p class="p2-menu-nota">${esc(m.nota2)}</p>`:'')+(m.aviso?`<p class="p2-menu-nota erro" role="alert">${esc(m.aviso)}</p>`:'')+(m.opcoes.length?m.opcoes.map(o=>`<label class="p2-menu-linha${o.disabled?' is-info':''}"${o.title?` title="${esc(o.title)}"`:''}><input type="checkbox" data-p2-menu-opcao="${esc(o.value)}"${o.checked?' checked':''}${m.busy||o.disabled?' disabled':''}><span>${esc(o.label)}</span></label>`).join(''):m.vazio===false?'':`<p class="p2-menu-nota">${esc(m.vazio||'Nenhuma opção cadastrada.')}</p>`)+(m.busy?'<p class="p2-menu-nota" aria-busy="true">Gravando…</p>':'');
+ else body=(m.topo?`<p class="p2-menu-nota">${esc(m.topo)}</p>`:'')+(m.nota?`<p class="p2-menu-nota">${esc(m.nota)}</p>`:'')+(m.nota2?`<p class="p2-menu-nota">${esc(m.nota2)}</p>`:'')+(m.aviso?`<p class="p2-menu-nota erro" role="alert">${esc(m.aviso)}</p>`:'')+(m.opcoes.length?m.opcoes.map(o=>`<label class="p2-menu-linha${o.disabled?' is-info':''}"${o.title?` title="${esc(o.title)}"`:''}><input type="checkbox" data-p2-menu-opcao="${esc(o.value)}"${o.checked?' checked':''}${m.busy||o.disabled?' disabled':''}><span>${esc(o.label)}</span>${o.extra?`<span class="p2-menu-estrutura">${esc(o.extra)}</span>`:''}</label>`).join(''):m.vazio===false?'':`<p class="p2-menu-nota">${esc(m.vazio||'Nenhuma opção cadastrada.')}</p>`)+(m.busy?'<p class="p2-menu-nota" aria-busy="true">Gravando…</p>':'');
  return `<div class="p2-menu" role="dialog" aria-label="${esc(label)}" data-p2-menu-box="${campo}">${body}</div>`;
 }
 // M-142: Certificado. A caixa mostra só o tipo; a dica, a certificação inteira e de onde ela vem. Sem o
@@ -849,6 +902,19 @@ function p2CertificadoValue(product,d,busy){
  if(d){const c=d.certificado&&typeof d.certificado==='object'?d.certificado:null,title=p2CertificadoTitle(c);return c?.tipo?{text:c.tipo,title}:{text:'—',empty:true,title};}
  const t=String(product.price_table?.certificate||'');
  return t?{text:t,title:'Lido da Tabela de Preços do DaVinci'}:{text:busy?'…':'—',empty:true,title:''};
+}
+// M-211: Composição e Produto modelo — o valor ("—" em cinza sem nenhum; enquanto grava, a escolhida),
+// a dica (o centro que vale; sem centro, "Escolha o centro de custo antes.") e a trava sem centro.
+function p2PorCentroBox(campo,product,d,busy,lock){
+ const cfg=P2_POR_CENTRO[campo],m=p2Menu,centro=d?p2CentroQueVale(d):null;
+ let value;
+ if(m.busy&&m.campo===campo&&m.sku===product.sku&&m.escolha)value=m.escolha;
+ else if(!d)value={text:busy?'…':'—',empty:true};
+ else value=d[cfg.nome]?{text:String(d[cfg.nome])}:{text:'—',empty:true};
+ let title='';
+ if(d&&!centro)title=P2_DICA_CATEGORIA_SEM_CENTRO;
+ else if(d){title=`${cfg.so(centro.nome)} (${cfg.aba}).`;if(campo==='composicao'&&d.composicao)title=`${d.composicao}${d.composicao_estrutura?`: ${d.composicao_estrutura}`:''}. ${title}`;}
+ return {...value,title,lock,travada:!!d&&!centro,busy,arrow:false};
 }
 // Sem cor: "—" em cinza. Enquanto grava, a caixa já mostra a escolhida; falhou, volta (p2ChooseCor).
 function p2CorValue(product,d,busy){
@@ -878,6 +944,9 @@ function productMenuCells(product){
  if(product.kind!=='service'&&p2CatCentrosSku!==product.sku)loadP2CatCentros(product.sku);
  const catSemCentro=!!d&&!!p2CatCentros&&!p2CentroQueVale(d);
  return {
+  // M-211: Composição e Produto modelo, entre Nome e Cor.
+  composicao:p2MenuBox('composicao',p2PorCentroBox('composicao',product,d,busy,lock)),
+  produto_modelo:p2MenuBox('produto_modelo',p2PorCentroBox('produto_modelo',product,d,busy,lock)),
   cor:p2MenuBox('cor',{...p2CorValue(product,d,busy),title:'Só as cores cadastradas em Cadastros › Produtos cor.',lock,busy,arrow:false}),
   // M-142: sem " *"; o kit (código com "+") herda o da primeira peça e trava.
   certificado:p2MenuBox('certificado',{...p2CertificadoValue(product,d,busy),lock:lock||(cert?.kit?(cert.dica_kit||'Herdado da primeira peça; mude no produto.'):''),busy,arrow:false}),
@@ -924,6 +993,17 @@ async function p2Options(campo,sku){
   const data=await p2Get('/api/produto-cadastros/cores'),marcada=String(productRulesData[sku]?.data?.cor_id||'');
   const cores=Array.isArray(data?.cores)?data.cores:[];
   return {opcoes:cores.map(c=>({value:String(c.id),label:String(c.nome),checked:String(c.id)===marcada})),vazio:'Nenhuma cor cadastrada.'};
+ }
+ // M-211: Composição e Produto modelo — só os do centro que vale, lidos agora.
+ if(p2PorCentro(campo)){
+  const cfg=P2_POR_CENTRO[campo],d=productRulesData[sku]?.data||{},centro=p2CentroQueVale(d);
+  if(!centro)return {fechar:true};
+  const data=await p2Get(`${cfg.rota}?centro_custo_id=${encodeURIComponent(centro.id)}`),marcada=String(d[cfg.id]||'');
+  const lista=(Array.isArray(data?.[cfg.lista])?data[cfg.lista]:[]).filter(c=>c&&c.id!=null&&String(c.centro_custo_id??'')===centro.id).sort((a,b)=>p2OrdemNatural(a.nome,b.nome));
+  const topo=d[cfg.centroId]&&String(d[cfg.centroId])!==centro.id?cfg.atual(d[cfg.nome],d[cfg.centro]):'';
+  const opcoes=lista.map(c=>({value:String(c.id),label:String(c.nome),checked:String(c.id)===marcada,extra:campo==='composicao'?p2EstruturaComTag(c.estrutura,d.composicao_tag):''}));
+  // Centro sem cadastro: só a frase (sem a nota do alto).
+  return opcoes.length?{opcoes,topo,nota:`${cfg.so(centro.nome)}.`}:{opcoes,topo,vazio:cfg.nenhum(centro.nome)};
  }
  if(campo==='condicao'){
   const data=await p2Get('/api/produto-cadastros/condicoes'),marcadas=new Set((productRulesData[sku]?.data?.condicao_ids||[]).map(String));
@@ -1128,6 +1208,22 @@ async function p2ChooseCor(sku,d,value){
  if(p2Menu.campo==='cor'&&p2Menu.sku===sku)p2Close(false);
  refreshProductMenuCells();refreshProductRulesCells();
 }
+// M-211: Composição e Produto modelo — marcar outra troca; desmarcar a escolhida tira (a Composição volta
+// à reconhecida pelo código, se houver). A composição só reconhecida, marcada de novo ou desmarcada, não
+// grava nada. Grava na hora e fecha o menu: a caixa mostra o que o DaVinci tem (falhou: o que era).
+async function p2ChoosePorCentro(campo,sku,d,value){
+ const cfg=P2_POR_CENTRO[campo],atual=String(d[cfg.id]||''),escolhida=campo==='composicao'?d.composicao_origem==='escolhida':!!atual;
+ if(value===atual&&!escolhida){p2Close();return;}
+ const novo=value===atual?null:value,opt=p2Menu.opcoes.find(o=>o.value===value);
+ p2Menu.escolha=novo===null?{text:campo==='composicao'?'…':'—',empty:true}:{text:opt?.label||'…'};
+ p2Busy(true);
+ try{
+  const data=await rulesRequest('PUT',rulesUrl(sku),{[cfg.id]:novo});productRulesData[sku]={state:'ok',data};productRulesChanged=true;
+  message(cfg.gravou(data));
+ }catch(e){message(e.message,true);}
+ if(p2Menu.campo===campo&&p2Menu.sku===sku)p2Close(false);
+ refreshProductMenuCells();refreshProductRulesCells();
+}
 // Condição (M-201): escolha única, como a Cor — marcar outra troca (condicao_ids com a escolhida);
 // desmarcar a marcada deixa sem condição (no produto que ainda tem duas, de antes, a outra fica). Grava na
 // hora e fecha o menu: a caixa mostra o que o DaVinci tem (a nova, ou a de antes quando falhou).
@@ -1150,6 +1246,7 @@ function p2Choose(value){
  if(p2OnlyInform.has(campo))return;
  if(!campo||sku!==editingProduct||p2Menu.busy||p2Menu.state!=='ok'||!d?.pode_editar)return;
  if(campo==='cor')p2ChooseCor(sku,d,value);
+ else if(p2PorCentro(campo))p2ChoosePorCentro(campo,sku,d,value);
  else if(campo==='certificado')p2ChooseCertificado(sku,d,value);
  else if(campo==='condicao')p2ChooseCondicao(sku,d,value);
  else if(campo==='centro_custo')p2ChooseCentro(sku,d,value);
