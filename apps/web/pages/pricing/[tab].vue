@@ -110,8 +110,8 @@ const AJUDA_TABELA = {
       itens: [
         { termo: 'Buscar', texto: 'procura o produto por SKU ou nome.' },
         { termo: 'Plataforma e Contas', texto: 'escolhem quais colunas aparecem.' },
-        { termo: 'Layout', texto: 'mostra ou esconde as colunas de Kit e de Estoque; fica lembrado neste navegador.' },
-        { termo: 'Excel', texto: 'baixa todas as colunas e contas (só a busca filtra).' },
+        { termo: 'Layout', texto: 'mostra ou esconde as colunas (7d, 30d, Condição, Estoque, Kit e Reposição) e filtra as linhas por 7d, 30d, Condição, Estoque, Pendências e Reposição; as colunas ficam lembradas neste navegador.' },
+        { termo: 'Excel', texto: 'baixa todas as colunas e contas; as linhas seguem a busca e os filtros do Layout.' },
         { termo: 'Atualizar', texto: 'planilha, conferir ou atualizar anúncio — Geral ou Por conta.' },
         { termo: 'Reposição (ADM)', texto: 'dias de reposição; muda também a tela Importação.' },
         { termo: 'Margem (ADM)', texto: 'a diferença aceita entre o preço do anúncio e o da Tabela.' },
@@ -506,9 +506,10 @@ function kitTitulo(k: number): string {
 // 7d · 30d · Reposição · kit 1..8 (celular) ou custo (mala/eletro). A posição (left)
 // de cada uma sai da soma das larguras anteriores — antes eram números
 // soltos no template. Menu "Layout ▾" da barra (M-2, 17/11/2026; antes era o
-// botão "Mostrar kits"): "Kit" (só celular) mostra os 8 custos de kit e
-// "Estoque" mostra Estoque, 7d, 30d e Reposição. A aba Produtos e o Excel
-// continuam com tudo. A escolha fica lembrada neste navegador.
+// botão "Mostrar kits"): "Kit" (só celular) mostra os 8 custos de kit; desde
+// a M-196 (30/11/2026) Estoque, 7d, 30d e Reposição têm uma caixa cada (antes
+// a "Estoque" mostrava as quatro). A aba Produtos e o Excel continuam com
+// todas as colunas. A escolha fica lembrada neste navegador.
 // Produto: olho 16 + espaço 4 + nome 180 + margens 16.
 const LARGURA_PRODUTO = 216
 const LARGURA_FIXA = 56
@@ -517,32 +518,50 @@ const LARGURA_REPOSICAO = 64
 // o texto que não cabe corta com "…" (o texto inteiro fica na dica).
 const LARGURA_CONDICAO = 72
 const ocultarKits = ref(false)
+// M-196 (30/11/2026): Estoque, 7d, 30d e Reposição viraram caixas separadas
+// no Layout (antes a caixa "Estoque" escondia as quatro).
 const ocultarEstoque = ref(false)
+const ocultar7d = ref(false)
+const ocultar30d = ref(false)
+const ocultarReposicao = ref(false)
 // M-195: a caixa "Condição" do Layout (começa marcada; lembrada neste navegador).
 const ocultarCondicao = ref(false)
-// As caixas do menu Layout são "mostrar" (marcada = aparece). Itens em A–Z
-// (M-195/M-196); `filtro` = o item tem "Filtrar" (filtra as linhas).
-type ColunaLayout = 'condicao' | 'estoque' | 'kit'
-type ItemLayout = { chave: ColunaLayout; rotulo: string; filtro: FiltroLinha | null }
+// As caixas do menu Layout são "mostrar" (marcada = aparece). Itens em A–Z,
+// com "7d" antes de "30d" (M-195/M-196): 7d, 30d, Condição, Estoque, Kit (só
+// Celular), Pendências e Reposição. `coluna` = tem a caixa da coluna
+// (Pendências não tem coluna, só "Filtrar"); `filtro` = tem "Filtrar".
+type ColunaLayout = 'v7' | 'v30' | 'condicao' | 'estoque' | 'kit' | 'reposicao'
+type ItemLayout = { chave: ColunaLayout | 'pendencias'; rotulo: string; coluna: boolean; filtro: FiltroLinha | null }
 const itensLayout = computed<ItemLayout[]>(() => {
   const itens: ItemLayout[] = [
-    { chave: 'condicao', rotulo: 'Condição', filtro: 'condicao' },
-    { chave: 'estoque', rotulo: 'Estoque', filtro: null },
+    { chave: 'v7', rotulo: '7d', coluna: true, filtro: 'v7' },
+    { chave: 'v30', rotulo: '30d', coluna: true, filtro: 'v30' },
+    { chave: 'condicao', rotulo: 'Condição', coluna: true, filtro: 'condicao' },
+    { chave: 'estoque', rotulo: 'Estoque', coluna: true, filtro: 'estoque' },
+    { chave: 'pendencias', rotulo: 'Pendências', coluna: false, filtro: 'pendencias' },
+    { chave: 'reposicao', rotulo: 'Reposição', coluna: true, filtro: 'reposicao' },
   ]
-  // Kit só no Celular (Mala e Eletro não têm kits).
-  if (department.value === 'celular') itens.push({ chave: 'kit', rotulo: 'Kit', filtro: null })
-  return itens.sort((a, b) => a.rotulo.localeCompare(b.rotulo, 'pt-BR', { sensitivity: 'base' }))
+  // Kit só no Celular (Mala e Eletro não têm kits); sem "Filtrar".
+  if (department.value === 'celular') itens.push({ chave: 'kit', rotulo: 'Kit', coluna: true, filtro: null })
+  return itens.sort((a, b) => a.rotulo.localeCompare(b.rotulo, 'pt-BR', { sensitivity: 'base', numeric: true }))
 })
 const OCULTAR_COLUNA: Record<ColunaLayout, { value: boolean }> = {
+  v7: ocultar7d,
+  v30: ocultar30d,
   condicao: ocultarCondicao,
   estoque: ocultarEstoque,
   kit: ocultarKits,
+  reposicao: ocultarReposicao,
 }
-function colunaLayoutVisivel(chave: ColunaLayout): boolean {
-  return !OCULTAR_COLUNA[chave].value
+function colunaLayoutVisivel(chave: ColunaLayout | 'pendencias'): boolean {
+  return chave !== 'pendencias' && !OCULTAR_COLUNA[chave].value
 }
-function mostrarColunaLayout(chave: ColunaLayout, mostrar: boolean) {
-  OCULTAR_COLUNA[chave].value = !mostrar
+function mostrarColunaLayout(chave: ColunaLayout | 'pendencias', mostrar: boolean) {
+  if (chave !== 'pendencias') OCULTAR_COLUNA[chave].value = !mostrar
+}
+// "Marcar todas · Limpar" do alto do menu: só as colunas (não os filtros).
+function marcarColunasLayout(mostrar: boolean) {
+  for (const item of itensLayout.value) if (item.coluna) mostrarColunaLayout(item.chave, mostrar)
 }
 // Fechar o menu fecha também a caixa de opções aberta.
 function aoAbrirFecharLayout(aberto: boolean) {
@@ -555,16 +574,13 @@ const colunasFixas = computed(() => {
   const colunas: [string, number][] = [['produto', LARGURA_PRODUTO]]
   // M-195: Condição logo depois de Produto; as fixas da direita andam 72px.
   if (!ocultarCondicao.value) colunas.push(['condicao', LARGURA_CONDICAO])
-  // Sem as 4 de estoque, os kits (ou o custo) encostam no Produto: o left
-  // de cada um é recalculado aqui, e o template tira os th/td junto.
-  if (!ocultarEstoque.value) {
-    colunas.push(
-      ['estoque', LARGURA_FIXA],
-      ['v7', LARGURA_FIXA],
-      ['v30', LARGURA_FIXA],
-      ['reposicao', LARGURA_REPOSICAO],
-    )
-  }
+  // M-196: Estoque, 7d, 30d e Reposição, cada uma com a sua caixa; as que
+  // saem fazem as da direita (kits ou custo) encostar: o left de cada uma é
+  // recalculado aqui, e o template tira os th/td junto.
+  if (!ocultarEstoque.value) colunas.push(['estoque', LARGURA_FIXA])
+  if (!ocultar7d.value) colunas.push(['v7', LARGURA_FIXA])
+  if (!ocultar30d.value) colunas.push(['v30', LARGURA_FIXA])
+  if (!ocultarReposicao.value) colunas.push(['reposicao', LARGURA_REPOSICAO])
   if (department.value === 'celular') {
     for (let k = 1; k <= kitsNaGrade.value; k++) colunas.push([`kit${k}`, LARGURA_FIXA])
   } else {
@@ -3869,7 +3885,15 @@ type ConferenciaResposta = {
 }
 
 const CHAVE_OCULTAR_KITS = 'precos.ocultarKits'
-const CHAVE_OCULTAR_ESTOQUE = 'precos.ocultarEstoque'
+// Até a M-196 a caixa "Estoque" escondia as quatro colunas: quem a tinha
+// desmarcada ('1') começa com as quatro caixas novas desmarcadas (só leitura;
+// não é mais gravada).
+const CHAVE_OCULTAR_ESTOQUE_ANTIGA = 'precos.ocultarEstoque'
+// M-196: uma chave por coluna ('1' = escondida).
+const CHAVE_OCULTAR_COLUNA_ESTOQUE = 'precos.ocultarColunaEstoque'
+const CHAVE_OCULTAR_COLUNA_7D = 'precos.ocultarColuna7d'
+const CHAVE_OCULTAR_COLUNA_30D = 'precos.ocultarColuna30d'
+const CHAVE_OCULTAR_COLUNA_REPOSICAO = 'precos.ocultarColunaReposicao'
 // M-195: a caixa "Condição" do Layout ('1' = escondida).
 const CHAVE_OCULTAR_CONDICAO = 'precos.ocultarCondicao'
 const conferencia = ref<ConferenciaResposta | null>(null)
@@ -4761,7 +4785,8 @@ async function pushItemsBatch(
 
 // "Atualizar anúncio" do Atualizar ▾ (M-14, 18/11/2026; antes "Enviar todas
 // as contas" e "Enviar" de uma conta): manda o preço de cada linha da tela
-// (com a busca) às colunas escolhidas. Pergunta antes, como o Enviar de
+// (com a busca e, desde a M-195/M-196, os filtros do Layout: só o que está à
+// vista) às colunas escolhidas. Pergunta antes, como o Enviar de
 // sempre. false = a pessoa desistiu (aí o resto do Atualizar não roda).
 async function enviarPrecoDasContas(contaIds: string[]): Promise<boolean> {
   if (!grid.value) return false
@@ -5190,13 +5215,32 @@ function tituloCondicao(prod: GridProduct): string {
 // nenhuma linha. Opções do mesmo item somam (ou); itens diferentes e a busca
 // juntam (e). Vale com a coluna escondida. Só na tela: não ficam lembrados
 // (recarregar ou trocar de departamento volta tudo marcado).
-type FiltroLinha = 'condicao'
+type FiltroLinha = 'condicao' | 'estoque' | 'v7' | 'v30' | 'reposicao' | 'pendencias'
+type FiltroNumero = 'estoque' | 'v7' | 'v30' | 'reposicao'
 type OpcaoFiltro = { value: string; label: string }
 // "Sem condição" (linha sem nenhuma condição) — fica sempre por último.
 const SEM_CONDICAO = '__sem_condicao__'
 const filtrosLinhas = ref<Partial<Record<FiltroLinha, Set<string>>>>({})
+// O número do "Maior que" de cada item (texto do campo; vazio = 0).
+const filtrosMaiorQue = ref<Partial<Record<FiltroNumero, string>>>({})
 // O item do Layout com as opções abertas (um por vez); null = nenhum.
 const filtroLayoutAberto = ref<FiltroLinha | null>(null)
+
+// M-196: as opções de cada item. Estoque e Reposição: Negativo, Positivo,
+// Zerado e, por último, "Maior que" (com o número); 7d e 30d não têm
+// negativo ("—" conta como zero). Pendências: Com e Sem.
+const OPCAO_MAIOR_QUE = 'maior'
+const OPCOES_ESTOQUE: OpcaoFiltro[] = [
+  { value: 'negativo', label: 'Negativo' },
+  { value: 'positivo', label: 'Positivo' },
+  { value: 'zerado', label: 'Zerado' },
+  { value: OPCAO_MAIOR_QUE, label: 'Maior que' },
+]
+const OPCOES_VENDAS: OpcaoFiltro[] = OPCOES_ESTOQUE.filter((o) => o.value !== 'negativo')
+const OPCOES_PENDENCIAS: OpcaoFiltro[] = [
+  { value: 'com', label: 'Com pendência' },
+  { value: 'sem', label: 'Sem pendência' },
+]
 
 // Opções da Condição: as do tipo Condição de Cadastros › Produtos (Avulso,
 // Novo, Salvado e as criadas na tela) e alguma que só apareça nas linhas, A–Z;
@@ -5209,7 +5253,14 @@ const opcoesFiltroCondicao = computed<OpcaoFiltro[]>(() => {
 })
 
 function opcoesDoFiltro(f: FiltroLinha): OpcaoFiltro[] {
-  return f === 'condicao' ? opcoesFiltroCondicao.value : []
+  switch (f) {
+    case 'condicao': return opcoesFiltroCondicao.value
+    case 'estoque':
+    case 'reposicao': return OPCOES_ESTOQUE
+    case 'v7':
+    case 'v30': return OPCOES_VENDAS
+    case 'pendencias': return OPCOES_PENDENCIAS
+  }
 }
 
 function desmarcadasDoFiltro(f: FiltroLinha): Set<string> {
@@ -5241,7 +5292,7 @@ function filtroLinhaLigado(f: FiltroLinha): boolean {
   return s.size > 0 && opcoesDoFiltro(f).some((o) => s.has(o.value))
 }
 
-const FILTROS_LINHA: FiltroLinha[] = ['condicao']
+const FILTROS_LINHA: FiltroLinha[] = ['condicao', 'estoque', 'v7', 'v30', 'reposicao', 'pendencias']
 // Algum filtro de linha ligado: o botão Layout ganha a borda azul.
 const filtroLayoutLigado = computed(() => FILTROS_LINHA.some((f) => filtroLinhaLigado(f)))
 
@@ -5251,7 +5302,60 @@ function alternarFiltroLayoutAberto(f: FiltroLinha) {
 
 function zerarFiltrosLinhas() {
   filtrosLinhas.value = {}
+  filtrosMaiorQue.value = {}
   filtroLayoutAberto.value = null
+}
+
+// O campo do "Maior que" (64px): o que foi digitado; vale como número.
+function textoMaiorQue(f: FiltroLinha): string {
+  return filtrosMaiorQue.value[f as FiltroNumero] ?? ''
+}
+function definirMaiorQue(f: FiltroLinha, texto: string) {
+  filtrosMaiorQue.value = { ...filtrosMaiorQue.value, [f]: texto }
+}
+// "10" ou "10,5" → número; vazio (ou o que não é número) = 0.
+function numeroMaiorQue(f: FiltroNumero): number {
+  const t = (filtrosMaiorQue.value[f] ?? '').trim().replace(',', '.')
+  const n = t ? Number(t) : 0
+  return Number.isFinite(n) ? n : 0
+}
+
+// O valor da linha em cada coluna de número (o mesmo da tela). null = sem
+// número: mapa que não carregou ou Reposição "—" (conjunto, sem prazo).
+// 7d e 30d: "—" na tela é zero (textoVendas), e conta como zero.
+function valorDaLinha(f: FiltroNumero, prodId: string): number | null {
+  switch (f) {
+    case 'estoque': return estoqueEstado.value === 'ok' ? (stockMap.value[prodId] ?? 0) : null
+    case 'v7': return vendas7Estado.value === 'ok' ? (salesMap7d.value[prodId] ?? 0) : null
+    case 'v30': return vendasEstado.value === 'ok' ? (salesMap30d.value[prodId] ?? 0) : null
+    case 'reposicao': return reposicaoDe(prodId)
+  }
+}
+
+// Passa se alguma opção marcada vale para o número ("Maior que 10" não inclui
+// o 10). Sem número (ex.: Reposição "—") não passa com o filtro ligado.
+function passaFiltroNumero(f: FiltroNumero, v: number | null): boolean {
+  if (!filtroLinhaLigado(f)) return true
+  if (v == null) return false
+  const off = desmarcadasDoFiltro(f)
+  return opcoesDoFiltro(f).some((o) => {
+    if (off.has(o.value)) return false
+    switch (o.value) {
+      case 'negativo': return v < 0
+      case 'positivo': return v > 0
+      case 'zerado': return v === 0
+      default: return v > numeroMaiorQue(f)
+    }
+  })
+}
+
+// Pendências (M-196): a linha tem pelo menos um cartão vermelho, de qualquer
+// motivo (inclusive "Conta sem integração"), nas contas da tela (gridAccounts,
+// depois de Plataforma, Contas e Equipes). A regra do cartão não muda.
+function temPendencia(prodId: string): boolean {
+  const mapa = cartoes.value
+  if (!mapa.size) return false
+  return gridAccounts.value.some((a) => mapa.has(`${prodId}::${a.id}`))
 }
 
 // Em que opções da Condição a linha cai: cada condição dela; sem nenhuma,
@@ -5261,10 +5365,20 @@ function chavesCondicaoDaLinha(prod: GridProduct): string[] {
   return nomes.length ? nomes : [SEM_CONDICAO]
 }
 
-// A linha passa em todos os filtros ligados do Layout.
+// A linha passa em todos os filtros ligados do Layout (itens diferentes
+// juntam: "e"; as opções de um item somam: "ou").
 function passaFiltrosLayout(prod: GridProduct): boolean {
-  const cond = desmarcadasDoFiltro('condicao')
-  if (cond.size && !chavesCondicaoDaLinha(prod).some((k) => !cond.has(k))) return false
+  if (filtroLinhaLigado('condicao')) {
+    const off = desmarcadasDoFiltro('condicao')
+    if (!chavesCondicaoDaLinha(prod).some((k) => !off.has(k))) return false
+  }
+  for (const f of ['estoque', 'v7', 'v30', 'reposicao'] as FiltroNumero[]) {
+    if (!passaFiltroNumero(f, filtroLinhaLigado(f) ? valorDaLinha(f, prod.id) : null)) return false
+  }
+  if (filtroLinhaLigado('pendencias')) {
+    const off = desmarcadasDoFiltro('pendencias')
+    if (off.has(temPendencia(prod.id) ? 'com' : 'sem')) return false
+  }
   return true
 }
 
@@ -5431,8 +5545,9 @@ function handleExportExcel() {
   // Ordem da tela (catálogo depois dos kits), sem o filtro de marketplace.
   const accs = gridAccountsOrdenadas.value
   const prods = filteredGridProducts.value
-  // Excel leva sempre os 8 kits e as colunas de estoque, mesmo com o Kit ou o
-  // Estoque desmarcados no Layout. M-195: "Condição" logo depois de "Produto",
+  // Excel leva sempre os 8 kits e as colunas de estoque, mesmo com o Kit, o
+  // Estoque, 7d, 30d, Reposição ou a Condição desmarcados no Layout; as linhas
+  // são as da tela (busca e filtros do Layout, M-196). M-195: "Condição" logo depois de "Produto",
   // com o texto da tela (cada valor vai entre aspas: a vírgula de "Avulso,
   // Novo" não quebra o CSV).
   const headers = ['SKU', 'Produto', 'Condição', 'Estoque', '7d', '30d', 'Reposição', department.value === 'celular' ? 'Kit1' : 'Custo']
@@ -5829,11 +5944,23 @@ onMounted(() => {
   paginaMontada = true
   talvezCarregarMegaStatus()
   ocultarKits.value = lerPreferencia(CHAVE_OCULTAR_KITS) === '1'
-  ocultarEstoque.value = lerPreferencia(CHAVE_OCULTAR_ESTOQUE) === '1'
   ocultarCondicao.value = lerPreferencia(CHAVE_OCULTAR_CONDICAO) === '1'
+  // M-196: cada coluna na sua chave; sem ela ainda, vale a caixa "Estoque" antiga.
+  const estoqueAntigo = lerPreferencia(CHAVE_OCULTAR_ESTOQUE_ANTIGA) === '1'
+  const lerColuna = (chave: string) => {
+    const v = lerPreferencia(chave)
+    return v == null ? estoqueAntigo : v === '1'
+  }
+  ocultarEstoque.value = lerColuna(CHAVE_OCULTAR_COLUNA_ESTOQUE)
+  ocultar7d.value = lerColuna(CHAVE_OCULTAR_COLUNA_7D)
+  ocultar30d.value = lerColuna(CHAVE_OCULTAR_COLUNA_30D)
+  ocultarReposicao.value = lerColuna(CHAVE_OCULTAR_COLUNA_REPOSICAO)
   watch(ocultarKits, (v) => gravarPreferencia(CHAVE_OCULTAR_KITS, v ? '1' : '0'))
-  watch(ocultarEstoque, (v) => gravarPreferencia(CHAVE_OCULTAR_ESTOQUE, v ? '1' : '0'))
   watch(ocultarCondicao, (v) => gravarPreferencia(CHAVE_OCULTAR_CONDICAO, v ? '1' : '0'))
+  watch(ocultarEstoque, (v) => gravarPreferencia(CHAVE_OCULTAR_COLUNA_ESTOQUE, v ? '1' : '0'))
+  watch(ocultar7d, (v) => gravarPreferencia(CHAVE_OCULTAR_COLUNA_7D, v ? '1' : '0'))
+  watch(ocultar30d, (v) => gravarPreferencia(CHAVE_OCULTAR_COLUNA_30D, v ? '1' : '0'))
+  watch(ocultarReposicao, (v) => gravarPreferencia(CHAVE_OCULTAR_COLUNA_REPOSICAO, v ? '1' : '0'))
   // Layout ▾ da aba Contas (M-51): as colunas escondidas, "kit,obs".
   colunasOcultasContas.value = lerColunasOcultasContas(lerPreferencia(CHAVE_COLUNAS_OCULTAS_CONTAS))
   watch(colunasOcultasContas, (v) => gravarPreferencia(CHAVE_COLUNAS_OCULTAS_CONTAS, v.join(',')))
@@ -8250,10 +8377,16 @@ watch(department, async () => {
               data-menu-layout
               class="z-[70] w-64 max-w-[calc(100vw-16px)] rounded-md border bg-background p-2 shadow-lg"
             >
-              <!-- Só a caixa, o nome e o "Filtrar" (M-61): a explicação fica na Ajuda ("?"). -->
+              <!-- Só a caixa, o nome e o "Filtrar" (M-61): a explicação fica na Ajuda ("?").
+                   M-196: no alto, "Marcar todas · Limpar" só das colunas. -->
+              <div class="flex h-6 items-center gap-2 px-1 text-xs">
+                <button type="button" class="text-primary hover:underline" data-acao="layout-marcar-todas" @click="marcarColunasLayout(true)">Marcar todas</button>
+                <span class="text-muted-foreground">·</span>
+                <button type="button" class="text-primary hover:underline" data-acao="layout-limpar" @click="marcarColunasLayout(false)">Limpar</button>
+              </div>
               <template v-for="item in itensLayout" :key="item.chave">
                 <div class="flex h-6 items-center gap-2 rounded px-1 text-xs hover:bg-muted/50" :data-layout-item="item.chave">
-                  <label class="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
+                  <label v-if="item.coluna" class="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
                     <input
                       type="checkbox"
                       class="size-4 shrink-0 accent-primary"
@@ -8263,6 +8396,11 @@ watch(department, async () => {
                     />
                     <span class="truncate">{{ item.rotulo }}</span>
                   </label>
+                  <!-- Pendências: sem coluna, só "Filtrar" (o nome alinhado com os outros). -->
+                  <span v-else class="flex min-w-0 flex-1 items-center gap-2">
+                    <span class="size-4 shrink-0" aria-hidden="true" />
+                    <span class="truncate">{{ item.rotulo }}</span>
+                  </span>
                   <button
                     v-if="item.filtro"
                     type="button"
@@ -8285,20 +8423,34 @@ watch(department, async () => {
                     <span class="text-muted-foreground">·</span>
                     <button type="button" class="text-primary hover:underline" :data-acao="`filtro-${item.filtro}-limpar`" @click="marcarTodasDoFiltro(item.filtro, false)">Limpar</button>
                   </div>
-                  <label
+                  <div
                     v-for="o in opcoesDoFiltro(item.filtro)"
                     :key="o.value"
-                    class="flex h-6 cursor-pointer items-center gap-2 text-xs"
+                    class="flex h-6 items-center gap-2 text-xs"
                   >
+                    <label class="flex min-w-0 cursor-pointer items-center gap-2">
+                      <input
+                        type="checkbox"
+                        class="size-4 shrink-0 accent-primary"
+                        :checked="opcaoFiltroMarcada(item.filtro, o.value)"
+                        :data-opcao-filtro="`${item.filtro}:${o.value}`"
+                        @change="marcarOpcaoFiltro(item.filtro, o.value, ($event.target as HTMLInputElement).checked)"
+                      />
+                      <span class="truncate">{{ o.label }}</span>
+                    </label>
+                    <!-- M-196: "Maior que" com o número (64px); vazio = 0; não inclui o próprio número. -->
                     <input
-                      type="checkbox"
-                      class="size-4 shrink-0 accent-primary"
-                      :checked="opcaoFiltroMarcada(item.filtro, o.value)"
-                      :data-opcao-filtro="`${item.filtro}:${o.value}`"
-                      @change="marcarOpcaoFiltro(item.filtro, o.value, ($event.target as HTMLInputElement).checked)"
+                      v-if="o.value === OPCAO_MAIOR_QUE"
+                      type="number"
+                      inputmode="decimal"
+                      placeholder="0"
+                      class="h-5 w-16 rounded border bg-background px-1 text-right text-xs"
+                      :value="textoMaiorQue(item.filtro)"
+                      :data-campo="`filtro-${item.filtro}-maior-que`"
+                      :aria-label="`${item.rotulo}: maior que`"
+                      @input="definirMaiorQue(item.filtro, ($event.target as HTMLInputElement).value)"
                     />
-                    <span class="truncate">{{ o.label }}</span>
-                  </label>
+                  </div>
                 </div>
               </template>
             </PopoverContent>
@@ -8468,7 +8620,7 @@ watch(department, async () => {
              departamento — mudar aqui muda lá. Reposição = Estoque − vendas
              30d × Reposição ÷ 30. A explicação da conta está no balão.
              M-7 (18/11/2026): o campo é só do administrador; a coluna
-             Reposição da grade continua para todos (Layout → Estoque). -->
+             Reposição da grade continua para todos (Layout → Reposição). -->
         <label
           v-if="isAdmin"
           class="inline-flex items-center gap-1 text-sm"
@@ -8706,23 +8858,24 @@ watch(department, async () => {
                 title="Condição do produto, a mesma do Produtos 2. Linha com mais de um código mostra todas; passe o mouse na célula para ver a de cada código."
                 data-coluna="condicao"
               >Condição</th>
-              <!-- Estoque, 7d, 30d e Reposição: somem com "Estoque" desmarcado no
-                   Layout (o left das colunas presas vem de colunasFixas). -->
-              <template v-if="!ocultarEstoque">
-                <th
-                  class="sticky bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] text-green-700 z-30 dark:text-green-400"
-                  :style="estiloFixa('estoque')"
-                  title="Estoque no Bling. Celular: soma de todos os lotes do produto (ci, pi, ra, sa, sp e cd), sem kits e sem usados. Mala/eletro: o SKU de cada cor. Passe o mouse no número para ver as parcelas."
-                >Estoque</th>
-                <th class="sticky bg-blue-50 h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] text-blue-700 z-30 dark:bg-blue-950 dark:text-blue-300" :style="estiloFixa('v7')" :title="tituloVendas('ok', 7)">7d</th>
-                <th class="sticky bg-blue-50 h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] text-blue-700 z-30 dark:bg-blue-950 dark:text-blue-300" :style="estiloFixa('v30')" :title="tituloVendas('ok', 30)">30d</th>
-                <th
-                  class="sticky bg-amber-50 h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] text-amber-800 z-30 dark:bg-amber-950 dark:text-amber-200"
-                  :style="estiloFixa('reposicao')"
-                  :title="`${formulaReposicao}. Negativo (vermelho) = falta: é quanto comprar. Positivo = sobra. Linha com várias cores ou voltagens: conta item a item e soma só as faltas. Linha de conjunto/kit: — (a compra é pelos avulsos). Não desconta o que já está em lote aberto na Importação.`"
-                  data-coluna="reposicao"
-                >Reposição</th>
-              </template>
+              <!-- Estoque, 7d, 30d e Reposição: cada uma some com a sua caixa
+                   desmarcada no Layout (M-196; o left das colunas presas vem de
+                   colunasFixas). -->
+              <th
+                v-if="!ocultarEstoque"
+                class="sticky bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] text-green-700 z-30 dark:text-green-400"
+                :style="estiloFixa('estoque')"
+                title="Estoque no Bling. Celular: soma de todos os lotes do produto (ci, pi, ra, sa, sp e cd), sem kits e sem usados. Mala/eletro: o SKU de cada cor. Passe o mouse no número para ver as parcelas."
+              >Estoque</th>
+              <th v-if="!ocultar7d" class="sticky bg-blue-50 h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] text-blue-700 z-30 dark:bg-blue-950 dark:text-blue-300" :style="estiloFixa('v7')" :title="tituloVendas('ok', 7)">7d</th>
+              <th v-if="!ocultar30d" class="sticky bg-blue-50 h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] text-blue-700 z-30 dark:bg-blue-950 dark:text-blue-300" :style="estiloFixa('v30')" :title="tituloVendas('ok', 30)">30d</th>
+              <th
+                v-if="!ocultarReposicao"
+                class="sticky bg-amber-50 h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] text-amber-800 z-30 dark:bg-amber-950 dark:text-amber-200"
+                :style="estiloFixa('reposicao')"
+                :title="`${formulaReposicao}. Negativo (vermelho) = falta: é quanto comprar. Positivo = sobra. Linha com várias cores ou voltagens: conta item a item e soma só as faltas. Linha de conjunto/kit: — (a compra é pelos avulsos). Não desconta o que já está em lote aberto na Importação.`"
+                data-coluna="reposicao"
+              >Reposição</th>
               <!-- Celular mostra os 8 kits (pedido do Eduardo 2026-08-24;
                    antes parava no kit 4); "Kit" desmarcado no Layout esconde todos. -->
               <template v-if="department === 'celular'">
@@ -8799,48 +8952,50 @@ watch(department, async () => {
               >
                 <div class="w-16 truncate">{{ textoCondicao(prod) }}</div>
               </td>
-              <!-- Estoque, 7d, 30d e Reposição: somem com "Estoque" desmarcado no Layout -->
-              <template v-if="!ocultarEstoque">
-                <!-- Sticky: Estoque (soma dos lotes no celular; balão com as parcelas) -->
-                <td
-                  class="sticky bg-green-50 px-1 py-1 text-center text-xs font-bold z-10 dark:bg-green-950"
-                  :class="estoqueEstado !== 'ok'
-                    ? 'text-muted-foreground/60'
-                    : (stockMap[prod.id] ?? 0) <= 0 ? 'text-red-600 dark:text-red-400' : 'text-green-700 dark:text-green-400'"
-                  :style="estiloFixa('estoque')"
-                  :title="tituloEstoque(prod.id)"
-                >
-                  {{ estoqueEstado === 'carregando' ? '…' : estoqueEstado === 'erro' ? '—' : stockMap[prod.id] ?? 0 }}
-                </td>
-                <!-- Sticky: 7d sales -->
-                <td
-                  class="sticky bg-blue-50 px-1 py-1 text-center text-xs font-bold z-10 dark:bg-blue-950"
-                  :class="vendas7Estado !== 'ok' || (salesMap7d[prod.id] ?? 0) === 0 ? 'text-muted-foreground/60' : 'text-blue-700 dark:text-blue-300'"
-                  :style="estiloFixa('v7')"
-                  :title="tituloVendas(vendas7Estado, 7)"
-                >
-                  {{ textoVendas(vendas7Estado, salesMap7d[prod.id]) }}
-                </td>
-                <!-- Sticky: 30d sales -->
-                <td
-                  class="sticky bg-blue-50 px-1 py-1 text-center text-xs font-bold z-10 dark:bg-blue-950"
-                  :class="vendasEstado !== 'ok' || (salesMap30d[prod.id] ?? 0) === 0 ? 'text-muted-foreground/60' : 'text-blue-700 dark:text-blue-300'"
-                  :style="estiloFixa('v30')"
-                  :title="tituloVendas(vendasEstado, 30)"
-                >
-                  {{ textoVendas(vendasEstado, salesMap30d[prod.id]) }}
-                </td>
-                <!-- Sticky: Reposição = estoque − vendas 30d × prazo ÷ 30 (negativo em vermelho = comprar) -->
-                <td
-                  class="sticky bg-amber-50 px-1 py-1 text-center text-xs font-bold z-10 dark:bg-amber-950"
-                  :class="(reposicaoDe(prod.id) ?? 0) < 0 ? 'text-red-600 dark:text-red-400' : 'text-muted-foreground'"
-                  :style="estiloFixa('reposicao')"
-                  :title="tituloReposicao(prod.id)"
-                  data-coluna="reposicao"
-                >
-                  {{ textoReposicao(prod.id) }}
-                </td>
-              </template>
+              <!-- Estoque, 7d, 30d e Reposição: cada uma some com a sua caixa no Layout (M-196) -->
+              <!-- Sticky: Estoque (soma dos lotes no celular; balão com as parcelas) -->
+              <td
+                v-if="!ocultarEstoque"
+                class="sticky bg-green-50 px-1 py-1 text-center text-xs font-bold z-10 dark:bg-green-950"
+                :class="estoqueEstado !== 'ok'
+                  ? 'text-muted-foreground/60'
+                  : (stockMap[prod.id] ?? 0) <= 0 ? 'text-red-600 dark:text-red-400' : 'text-green-700 dark:text-green-400'"
+                :style="estiloFixa('estoque')"
+                :title="tituloEstoque(prod.id)"
+              >
+                {{ estoqueEstado === 'carregando' ? '…' : estoqueEstado === 'erro' ? '—' : stockMap[prod.id] ?? 0 }}
+              </td>
+              <!-- Sticky: 7d sales -->
+              <td
+                v-if="!ocultar7d"
+                class="sticky bg-blue-50 px-1 py-1 text-center text-xs font-bold z-10 dark:bg-blue-950"
+                :class="vendas7Estado !== 'ok' || (salesMap7d[prod.id] ?? 0) === 0 ? 'text-muted-foreground/60' : 'text-blue-700 dark:text-blue-300'"
+                :style="estiloFixa('v7')"
+                :title="tituloVendas(vendas7Estado, 7)"
+              >
+                {{ textoVendas(vendas7Estado, salesMap7d[prod.id]) }}
+              </td>
+              <!-- Sticky: 30d sales -->
+              <td
+                v-if="!ocultar30d"
+                class="sticky bg-blue-50 px-1 py-1 text-center text-xs font-bold z-10 dark:bg-blue-950"
+                :class="vendasEstado !== 'ok' || (salesMap30d[prod.id] ?? 0) === 0 ? 'text-muted-foreground/60' : 'text-blue-700 dark:text-blue-300'"
+                :style="estiloFixa('v30')"
+                :title="tituloVendas(vendasEstado, 30)"
+              >
+                {{ textoVendas(vendasEstado, salesMap30d[prod.id]) }}
+              </td>
+              <!-- Sticky: Reposição = estoque − vendas 30d × prazo ÷ 30 (negativo em vermelho = comprar) -->
+              <td
+                v-if="!ocultarReposicao"
+                class="sticky bg-amber-50 px-1 py-1 text-center text-xs font-bold z-10 dark:bg-amber-950"
+                :class="(reposicaoDe(prod.id) ?? 0) < 0 ? 'text-red-600 dark:text-red-400' : 'text-muted-foreground'"
+                :style="estiloFixa('reposicao')"
+                :title="tituloReposicao(prod.id)"
+                data-coluna="reposicao"
+              >
+                {{ textoReposicao(prod.id) }}
+              </td>
               <!-- Sticky cost: kits (celular, somem com "Kit" desmarcado no Layout) ou custo -->
               <template v-if="department === 'celular'">
                 <td

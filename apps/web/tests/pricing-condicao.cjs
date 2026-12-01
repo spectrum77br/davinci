@@ -68,7 +68,8 @@ function modulo(nomes, ctx, expor) {
     ['LARGURA_PRODUTO', 'LARGURA_FIXA', 'LARGURA_REPOSICAO', 'LARGURA_CONDICAO', 'colunasFixas', 'colunaFixaPorChave',
       'COLUNAS_LARGURA_EXATA', 'estiloFixa'],
     {
-      ocultarCondicao: ref(oculta), ocultarEstoque: ref(!estoque), department: ref(dept), kitsNaGrade: ref(kits),
+      ocultarCondicao: ref(oculta), ocultarEstoque: ref(!estoque), ocultar7d: ref(!estoque), ocultar30d: ref(!estoque),
+      ocultarReposicao: ref(!estoque), department: ref(dept), kitsNaGrade: ref(kits),
     },
     ['colunasFixas', 'estiloFixa'],
   )
@@ -93,11 +94,17 @@ function montarFiltro(produtos, cadastradas = ['Avulso', 'Novo', 'Salvado']) {
   const ctx = {
     grid: ref({ products: produtos, condicoes_cadastradas: cadastradas }),
     produtosDaBusca: ref(produtos),
+    // Os outros itens do Layout (M-196) ficam sem filtro aqui.
+    estoqueEstado: ref('ok'), vendas7Estado: ref('ok'), vendasEstado: ref('ok'),
+    stockMap: ref({}), salesMap7d: ref({}), salesMap30d: ref({}), reposicaoDe: () => null,
+    cartoes: ref(new Map()), gridAccounts: ref([]),
   }
   return modulo(
-    ['SEM_CONDICAO', 'filtrosLinhas', 'filtroLayoutAberto', 'opcoesFiltroCondicao', 'opcoesDoFiltro', 'desmarcadasDoFiltro',
+    ['SEM_CONDICAO', 'filtrosLinhas', 'filtrosMaiorQue', 'filtroLayoutAberto', 'OPCAO_MAIOR_QUE', 'OPCOES_ESTOQUE', 'OPCOES_VENDAS',
+      'OPCOES_PENDENCIAS', 'opcoesFiltroCondicao', 'opcoesDoFiltro', 'desmarcadasDoFiltro',
       'opcaoFiltroMarcada', 'marcarOpcaoFiltro', 'marcarTodasDoFiltro', 'filtroLinhaLigado', 'FILTROS_LINHA', 'filtroLayoutLigado',
-      'alternarFiltroLayoutAberto', 'zerarFiltrosLinhas', 'chavesCondicaoDaLinha', 'passaFiltrosLayout', 'filteredGridProducts'],
+      'alternarFiltroLayoutAberto', 'zerarFiltrosLinhas', 'textoMaiorQue', 'definirMaiorQue', 'numeroMaiorQue', 'valorDaLinha',
+      'passaFiltroNumero', 'temPendencia', 'chavesCondicaoDaLinha', 'passaFiltrosLayout', 'filteredGridProducts'],
     ctx,
     ['SEM_CONDICAO', 'opcoesDoFiltro', 'marcarOpcaoFiltro', 'marcarTodasDoFiltro', 'filtroLinhaLigado', 'filtroLayoutLigado',
       'opcaoFiltroMarcada', 'filtroLayoutAberto', 'alternarFiltroLayoutAberto', 'zerarFiltrosLinhas', 'filteredGridProducts'],
@@ -169,11 +176,11 @@ function montarFiltro(produtos, cadastradas = ['Avulso', 'Novo', 'Salvado']) {
   const ocultarKits = ref(false)
   const department = ref('celular')
   const m = modulo(['itensLayout', 'OCULTAR_COLUNA', 'colunaLayoutVisivel', 'mostrarColunaLayout'],
-    { ocultarCondicao, ocultarEstoque, ocultarKits, department },
+    { ocultarCondicao, ocultarEstoque, ocultarKits, department, ocultar7d: ref(false), ocultar30d: ref(false), ocultarReposicao: ref(false) },
     ['itensLayout', 'colunaLayoutVisivel', 'mostrarColunaLayout'])
   const rotulos = () => m.itensLayout.value.map((i) => i.rotulo)
   assert.ok(rotulos().includes('Condição'))
-  assert.deepEqual(rotulos(), [...rotulos()].sort((a, b) => a.localeCompare(b, 'pt-BR')), 'A–Z')
+  assert.deepEqual(rotulos(), [...rotulos()].sort((a, b) => a.localeCompare(b, 'pt-BR', { numeric: true })), 'A–Z')
   assert.equal(m.itensLayout.value.find((i) => i.chave === 'condicao').filtro, 'condicao', 'Condição tem "Filtrar"')
   assert.equal(m.colunaLayoutVisivel('condicao'), true, 'começa marcada')
   m.mostrarColunaLayout('condicao', false)
