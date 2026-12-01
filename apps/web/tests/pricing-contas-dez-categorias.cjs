@@ -220,9 +220,12 @@ async function main() {
     for (const c of ['sticky', 'left-0', 'z-[1]', 'bg-background', 'w-[100px]', 'min-w-[100px]']) assert.ok(thPlat.split(' ').includes(c), `th Plataforma: ${c}`)
     for (const c of ['sticky', 'left-[100px]', 'z-[1]', 'bg-background']) assert.ok(thConta.split(' ').includes(c), `th Conta: ${c}`)
     // M-217: nenhuma linha vertical (nem os before:/after: das fixas) e cabeçalho sem borda.
-    assert.ok(!cab.includes('bg-muted'), 'cabeçalho branco, sem o cinza')
-    assert.ok(!/\bborder(-b)? border-border\b/.test(cab), 'cabeçalho sem borda')
-    assert.ok(!/\b(before|after):/.test(cab), 'cabeçalho sem linhas verticais nas fixas')
+    // Só o <thead> e sem os comentários: antes dele, no mesmo bloco, ficam os menus de
+    // filtro (hover:bg-muted/50), e o comentário da M-217 cita os before:/after: que saíram.
+    const soThead = cab.slice(cab.indexOf('<thead')).replace(/<!--[\s\S]*?-->/g, '')
+    assert.ok(!soThead.includes('bg-muted'), 'cabeçalho branco, sem o cinza')
+    assert.ok(!/\bborder(-b)? border-border\b/.test(soThead), 'cabeçalho sem borda')
+    assert.ok(!/\b(before|after):/.test(soThead), 'cabeçalho sem linhas verticais nas fixas')
     const corpo = contas.slice(contas.indexOf('<tbody>'), contas.indexOf('</tbody>'))
     assert.ok(!/class="[^"]*\bborder border-border\b/.test(corpo), 'células sem borda (sem linhas verticais)')
     assert.ok(!/\b(before|after):(absolute|inset|w-px|-left|-right)/.test(corpo), 'fixas sem as linhas before:/after:')

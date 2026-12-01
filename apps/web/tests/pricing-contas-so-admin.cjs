@@ -113,7 +113,8 @@ console.log('pricing contas só ADM: script ok')
 const tpl = descriptor.template.content
 const contas = tpl.slice(tpl.indexOf("tab === 'contas'"), tpl.indexOf("tab === 'produtos'"))
 assert.doesNotMatch(contas, /colSpan="30"/, 'colspan fixo saiu')
-assert.equal((contas.match(/:colspan="colunasContas"/g) || []).length, 3)
+// M-217: saiu a linha de grupo ("AMAZON · 5 CONTA(S)"); ficam a de carregando e a de lista vazia.
+assert.equal((contas.match(/:colspan="colunasContas"/g) || []).length, 2)
 const cab = contas.slice(0, contas.indexOf('</thead>'))
 assert.match(cab, /<template v-if="isAdmin">\s*<th[^>]*data-coluna-so-admin="kit">Kit<\/th>\s*<th[^>]*data-coluna-so-admin="comissao">Comissão<\/th>\s*<!--[^>]*-->\s*<th\s+v-for="\(label, i\) in tiposAba"[\s\S]*?<\/th>\s*<\/template>/)
 // Linha de adicionar conta: kit, comissão e os "—" dos pares, só ADM.
