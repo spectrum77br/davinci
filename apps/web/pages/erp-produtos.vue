@@ -8,6 +8,8 @@ definePageMeta({ middleware: ['admin', 'erp'] })
 // para ler a tela): AJUDA_LISTA. Produto aberto (M-146, em qualquer aba do cadastro): AJUDA_CADASTRO
 // ("Ajuda · Cadastro do produto"); com o painel aberto, só troca o texto (useAjuda). Aba Anúncios:
 // sem "?" por enquanto (o dono aprovou).
+// M-200 (30/11/2026): a Condição virou a 1ª coluna da lista, logo depois da Descrição (sem o selo
+// Avulso/Salvado ao lado do nome): "Como ler a lista" ganha o item dela, logo depois da Descrição.
 const AJUDA_LISTA = {
   titulo: 'Produtos 2',
   conteudo: [
@@ -22,6 +24,7 @@ const AJUDA_LISTA = {
       titulo: 'Como ler a lista',
       itens: [
         { termo: 'Descrição', texto: 'nome do produto; clique para abrir o cadastro.' },
+        { termo: 'Condição', texto: 'fica logo depois da Descrição: Avulso, Novo ou Salvado.' },
         { termo: 'Custo', texto: 'custo do produto; "—" quer dizer sem custo.' },
         { termo: 'Estoque', texto: 'o que está disponível (no kit, quantos kits dá para montar); clique no número para ver os lançamentos no quadro ao lado (no kit, as peças dele).' },
         { termo: 'Abaixo do mínimo', texto: 'aviso embaixo do nome: o estoque está menor que o estoque mínimo do produto.' },

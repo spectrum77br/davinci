@@ -156,7 +156,12 @@ async function principal() {
       'Mostra todos os produtos e kits, com custo e estoque, e abre o cadastro de cada um.',
       'Aqui se consulta o cadastro e se completa o que fica no DaVinci (cor, condição, fotos).',
     ])
-    assert.deepEqual(termos('Como ler a lista'), ['Descrição', 'Custo', 'Estoque', 'Abaixo do mínimo', 'Fotos e Embalagem'])
+    assert.deepEqual(termos('Como ler a lista'), ['Descrição', 'Condição', 'Custo', 'Estoque', 'Abaixo do mínimo', 'Fotos e Embalagem'])
+    // M-200: a Condição, logo depois da Descrição, com o texto exato do pedido; nada de selo Avulso/Salvado
+    // nem de Bling na lista.
+    assert.equal(secao('Como ler a lista').itens.find((i) => i.termo === 'Condição').texto,
+      'fica logo depois da Descrição: Avulso, Novo ou Salvado.')
+    assert.ok(!/selo Avulso|selo "Avulso"|Bling/.test(JSON.stringify(AJUDA)), 'sem o selo ao lado do nome e sem citar o Bling')
     assert.deepEqual(termos('Barra de botões'), ['Buscar', 'Estoque, Tags, Categoria e Situação', 'Layout', 'Excel', 'Atualizar',
       'Configuração', 'Selecionar todos', 'Lixeira'])
     for (const i of [...secao('Como ler a lista').itens, ...secao('Barra de botões').itens]) {

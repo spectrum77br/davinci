@@ -371,9 +371,10 @@ def test_m115_larguras_das_colunas_iguais_no_css_e_na_conta_da_largura_minima():
     js = LISTA_JS.read_text(encoding="utf-8")
     colunas = re.findall(r"\['([a-z_]+)','([^']+)','([^']+)',(\d+)\]", js)
     # M-127 (28/11/2026): Condição (110px) no lugar da Margem mínima; M-128: Fotos 90px, Embalagem 100px.
+    # M-200 (30/11/2026): a Condição passou a ser a 1ª (logo depois da Descrição); as outras na ordem de antes.
     assert [c[0] for c in colunas] == [
-        "cor", "code", "model", "number", "category", "sale_category", "tag",
-        "cost_center", "condicao", "special", "cost", "photo", "packaging", "stock",
+        "condicao", "cor", "code", "model", "number", "category", "sale_category", "tag",
+        "cost_center", "special", "cost", "photo", "packaging", "stock",
     ]
     pedido = {
         "cor": 90, "code": 130, "model": 90, "number": 130, "category": 120,

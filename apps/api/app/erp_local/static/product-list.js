@@ -210,15 +210,23 @@ function excelDownload(){
 // "Margem mínima", que sai do menu, da tabela e dos filtros (só da tela: o DaVinci continua com a
 // margem; a escolha guardada com a chave min_margin é ignorada, como toda chave que não está aqui);
 // "Foto" passa a se chamar "Fotos" (a chave photo continua). M-128: Fotos com 90px e Embalagem com 100px.
+// M-200 (30/11/2026): a Condição (não a Condição de venda) vira a 1ª coluna, logo depois da Descrição, e
+// vem ligada no padrão (Condição, Cor, Código, Custo e Estoque); as outras seguem na ordem de antes. A
+// ordem é sempre a desta lista, também para quem já guardou a sua escolha (o que fica guardado é só
+// ligada/desligada de cada chave); o menu Layout segue a mesma ordem, com o "Filtrar" da Condição junto.
 const p2ListColumns=[
+ ['condicao','Condição','Condição',110],
  ['cor','Cor','Cor',90],['code','Código (SKU)','Código',130],['model','Modelo','Modelo',90],['number','Número','Número',130],
  ['category','Categoria','Categoria',120],['sale_category','Categoria de venda','Categoria de venda',140],['tag','Tag de envio','Tag de envio',90],
- ['cost_center','Centro de custo','Centro de custo',110],['condicao','Condição','Condição',110],['special','Condição de venda','Condição de venda',170],
+ ['cost_center','Centro de custo','Centro de custo',110],['special','Condição de venda','Condição de venda',170],
  ['cost','Custo','Custo',110],['photo','Fotos','Fotos',90],['packaging','Embalagem','Embalagem',100],['stock','Estoque','Estoque',110],
 ].map(([key,label,head,width])=>({key,label,head,width}));
-const p2ListDefault=new Set(['cor','code','cost','stock']),P2_CHECK_COL=32,P2_DESC_MIN=280;
+const p2ListDefault=new Set(['condicao','cor','code','cost','stock']),P2_CHECK_COL=32,P2_DESC_MIN=280;
 // Guardado como {chave: true/false} das opções que existiam ao gravar: opção nova (ou nunca gravada)
 // segue o padrão. Lido na primeira vez que a lista desenha; sem navegador que guarde, vale o padrão.
+// Só grava quando a pessoa mexe no Layout (uma caixa de coluna, "Marcar todas" ou "Limpar"; p2ColumnSet)
+// e aí grava TODAS as chaves, também as que ela não tocou (com o padrão daquele dia): quem já mexeu uma
+// vez fica com a Condição como estava (desligada) até ligar no Layout (M-200).
 const P2_COLUMNS_KEY='erp.produtos2.colunas';
 let p2ColumnChoice=null;
 function p2ColumnShown(key){
@@ -320,29 +328,27 @@ function p2CellsOf(p){
  };
  // Título limpo (30/11/2026; product-title.js): a Descrição sem a cor e sem AVULSO/SALVADO quando a Cor
  // e a Condição do produto já guardam isso; sem resposta do DaVinci (cor e condições vazias), o nome
- // inteiro. Os selos da Descrição: só Avulso e Salvado (Novo não leva selo), na ordem em que vêm.
+ // inteiro. M-200 (30/11/2026): sem selo de Condição ao lado do nome; a Condição é a coluna Condição.
  // `titulo` é o da lista com a coluna Cor à vista e o do Excel (que leva sempre a coluna Cor);
  // `tituloComCor`, o da lista com a coluna Cor desligada no Layout: só AVULSO/SALVADO saem (p2DescCell).
  const limpo=tituloLimpo(p.name,c.cor,condicoes);
  c.titulo=limpo.texto;
  c.tituloComCor=limpo.tirouCor?tituloLimpo(p.name,'',condicoes).texto:limpo.texto;
- c.selos=condicoes.filter(n=>Object.hasOwn(TITULO_CONDICOES,tituloNorm(n)));
  // O que a busca da barra acha além do nome: a Cor e as Condições, como escritas e sem acento.
  const achar=[c.cor,...condicoes].join(' ').toLowerCase();
  c.busca=achar?`${achar} ${tituloNorm(achar)}`:'';
  p2CellsCache.set(p,c);return c;
 }
 // Título limpo: a célula Descrição da lista (catalog.js, ownProductsPage). O nome inteiro (o do Bling)
-// continua na dica do nome e, quando a tela mostra outro texto, também na dica da célula; logo depois
-// do nome, o selo de cada condição Avulso / Salvado marcada (a classe do selo de Fotos e Embalagem da
-// M-128, só texto e sem clique), mesmo que o título nunca tenha dito a palavra.
+// continua na dica do nome e, quando a tela mostra outro texto, também na dica da célula.
 // A cor só sai do título com a coluna Cor À VISTA: desligada no Layout (a escolha guardada neste
 // navegador, ou o "Limpar"), a cor não apareceria em mais nenhum lugar da linha, então fica no nome,
-// como no Bling. AVULSO/SALVADO saem do mesmo jeito, porque o selo aparece sempre.
+// como no Bling. O AVULSO/SALVADO que a Condição já guarda sai com ou sem a coluna: a Condição agora é
+// a coluna Condição, a 1ª depois da Descrição e ligada no padrão (M-200, 30/11/2026: saiu o selo
+// Avulso / Salvado que ficava ao lado do nome).
 function p2DescCell(p,extra=''){
  const c=p2CellsOf(p),name=String(p.name??''),titulo=p2ColumnShown('cor')?c.titulo:c.tituloComCor;
- const selos=c.selos.map(n=>`<span class="p2-list-midia" data-p2-condicao="${esc(n)}">${esc(n)}</span>`).join('');
- return `<td${titulo!==name?` title="${esc(name)}"`:''}><div class="p2-desc"><button type="button" class="p2-name" data-edit-product="${esc(p.sku)}" title="${esc(name)}">${esc(titulo)}</button>${selos}${extra}</div></td>`;
+ return `<td${titulo!==name?` title="${esc(name)}"`:''}><div class="p2-desc"><button type="button" class="p2-name" data-edit-product="${esc(p.sku)}" title="${esc(name)}">${esc(titulo)}</button>${extra}</div></td>`;
 }
 // A busca da barra (app.js, catalogMatches) acha também pela Cor e pela Condição: "preto" e "avulso"
 // acham o produto mesmo com o título limpo (e mesmo que o título nunca tenha dito isso).
