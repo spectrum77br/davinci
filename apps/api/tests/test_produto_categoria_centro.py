@@ -20,7 +20,14 @@ from uuid import UUID
 
 import pytest
 
-from app.models import CentroCusto, ProdutoCadastro, ProdutoCadastroTipo, UserRole
+from app.models import (
+    CentroCusto,
+    ProdutoCadastro,
+    ProdutoCadastroTipo,
+    ProdutoRegra,
+    ProdutoRegraCondicao,
+    UserRole,
+)
 from app.services import produto_cadastros as svc
 from app.services import produto_regras as pr
 
@@ -212,6 +219,67 @@ async def test_lapis_nao_poe_na_categoria_sem_centro(client, make_user, auth_as,
     }
     linha = await db.get(ProdutoCadastro, azul.id, populate_existing=True)
     assert linha.tipo_id == cena["cor"].id
+
+
+async def test_lapis_para_categoria_mantem_a_trava_de_uso_da_cor_e_da_condicao(
+    client, make_user, auth_as, cena, db, monkeypatch
+):
+    """NÃO MEXER (sub-abas Produtos cor, Produtos condições e Tag de envio): a Cor e a Condição em
+    uso seguem com o 409 de antes (mesmo confirmando) ao ir para a Categoria; a recusa do centro só
+    vem depois. Na Tag de envio em uso, a recusa do centro vem antes de pedir confirmação."""
+    await _admin(make_user, auth_as)
+    cond = ProdutoCadastroTipo(nome="Condição", chave="condicao")
+    db.add(cond)
+    await db.flush()
+    vitrine = ProdutoCadastro(tipo_id=cond.id, nome="Vitrine")
+    db.add(vitrine)
+    await db.flush()
+    db.add_all(
+        [
+            ProdutoRegra(sku_base="dg115", cor_id=cena["azul"].id),
+            ProdutoRegraCondicao(sku_base="dg115", condicao_id=vitrine.id),
+        ]
+    )
+    await db.commit()
+    cat = str(cena["cat"].id)
+    for cad, code in ((cena["azul"], "cor_em_uso"), (vitrine, "condicao_em_uso")):
+        for confirmar in (False, True):
+            r = await client.patch(
+                f"{CADS}/{cad.id}", json={"tipo_id": cat, "confirmar": confirmar}
+            )
+            assert r.status_code == 409, r.text
+            assert r.json()["detail"]["code"] == code
+            assert r.json()["detail"]["produtos"] == 1
+    # Sem uso, a recusa do centro (a Cor e a Condição não viram Categoria pelo lápis).
+    await db.execute(ProdutoRegraCondicao.__table__.delete())
+    await db.execute(ProdutoRegra.__table__.delete())
+    await db.commit()
+    for cad in (cena["azul"], vitrine):
+        r = await client.patch(f"{CADS}/{cad.id}", json={"tipo_id": cat})
+        assert r.status_code == 422 and r.json()["detail"]["code"] == "centro_obrigatorio"
+
+    # Tag em uso: confirmar não adiantaria, então nem pergunta.
+    async def em_uso(tags=None):
+        return {"products": 3, "categories": {}, "without_category": 0, "tags": {".sp": 3}}
+
+    monkeypatch.setattr(svc, "uso_no_erp", em_uso)
+    sp = (
+        await db.execute(ProdutoCadastro.__table__.select().where(ProdutoCadastro.nome == ".sp"))
+    ).one()
+    for confirmar in (False, True):
+        r = await client.patch(f"{CADS}/{sp.id}", json={"tipo_id": cat, "confirmar": confirmar})
+        assert r.status_code == 422, r.text
+        assert r.json()["detail"]["code"] == "centro_obrigatorio"
+    # Sair da Tag para a Cor segue pedindo confirmação, como antes.
+    r = await client.patch(f"{CADS}/{sp.id}", json={"tipo_id": str(cena["cor"].id)})
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "tag_em_uso"
+    for cad_id, tipo in (
+        (cena["azul"].id, cena["cor"].id),
+        (vitrine.id, cond.id),
+        (sp.id, cena["tag"].id),
+    ):
+        linha = await db.get(ProdutoCadastro, cad_id, populate_existing=True)
+        assert linha.tipo_id == tipo
 
 
 # ================================================================ Centro de custo

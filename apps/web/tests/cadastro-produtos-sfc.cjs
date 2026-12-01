@@ -178,7 +178,7 @@ const script = descriptor.scriptSetup.content
   assert.doesNotMatch(tpl, /data-campo="cadastro-tabela|cadTabela|tabelasDoMenu/, 'saiu o menu Tabela')
   assert.match(tpl, /<template v-if="cadEhVenda">\s*<label v-if="cadEditando"[\s\S]{0,80}Centro de custo[\s\S]{0,80}:value="cadEditando\.centro_custo \|\| '—'"[\s\S]{0,60}disabled[\s\S]{0,200}data-campo="cadastro-centro-fixo"/)
   assert.match(tpl, /<label v-else[\s\S]{0,80}Centro de custo[\s\S]{0,60}<select[\s\S]{0,40}v-model="cadCentro"[\s\S]{0,200}data-campo="cadastro-centro"[\s\S]{0,80}— escolha —[\s\S]{0,80}v-for="r in centrosDoMenu"[^>]*>\{\{ r\.nome \}\}/)
-  assert.match(tpl, /<\/template>\s*<label v-else[\s\S]{0,80}Tipo[\s\S]{0,60}<select[\s\S]{0,40}v-model="cadTipo"[\s\S]{0,200}data-campo="cadastro-tipo"[\s\S]{0,60}v-for="t in tiposDoMenu"/)
+  assert.match(tpl, /<\/template>\s*<label v-else[\s\S]{0,80}Tipo[\s\S]{0,60}<select[\s\S]{0,40}v-model="cadTipo"[\s\S]{0,200}data-campo="cadastro-tipo"[\s\S]{0,60}v-for="t in tiposDaJanela"/)
   assert.match(tpl, /:placeholder="cadEhVenda \? 'ex\.: Acessórios' : 'ex\.: \.sp ou Celular'"/)
   // M-203: no tipo Categoria, Centro de custo entre Tipo e Nome (menu no Novo cadastro, travado no
   // lápis, como o da Categoria de venda); no lápis da Categoria o Tipo também fica travado.
@@ -201,7 +201,7 @@ const factory = new AsyncFunction(
     subAba, titulo, abaEhVenda, abaComCentro, linhasDaAba, colunas, cadEhCategoria, centrosDaCategoria,
     cadAberto, cadTipo, cadNome, cadErro, cadAviso, abrirCadastro, salvarCadastro,
     excluindo, excluirUso, excluirErro, pedirExclusao, confirmarExclusao,
-    centros, cadCentro, cadEhVenda, tiposDoMenu, centrosDoMenu, cadEditando,
+    centros, cadCentro, cadEhVenda, tiposDoMenu, tiposDaJanela, centrosDoMenu, cadEditando,
     excluirDestino, escolherDestino, precisaDestino, textoTransferencia, textoPrecos, textoTelaProdutos,
     doMeio, textosDoMeio,
     FILTROS_LAYOUT, opcoesFiltro, marcado, alternarFiltro, marcarFiltro, filtroLigado, cadastrosVisiveis,
@@ -543,6 +543,27 @@ async function pagina({ role = 'admin', aba = 'produtos-categoria', respostas = 
     assert.equal(p.cadEhVenda.value, false)
     assert.deepEqual(p.tiposDoMenu.value.map((t) => t.id), ['t1', 'tcond', 'tcor', 't2'])
     assert.equal(p.cadTipo.value, 't1')
+  }
+  // M-203: no lápis de uma Condição, Cor ou Tag de envio, o Tipo não oferece Categoria (o lápis
+  // não escolhe centro e o servidor recusa); no Novo cadastro e no lápis da Categoria, os quatro
+  {
+    const azul = cad('z1', 'tcor', 'Cor', 'cor', 'Azul')
+    const { p } = await pagina({
+      respostas: {
+        'GET /api/produto-cadastros': () => Promise.resolve({ tipos: TIPOS, cadastros: [...CADS, azul], centros_custo: CENTROS }),
+      },
+    })
+    for (const linha of [linhaDe('q1'), azul, linhaDe('c2')]) {
+      p.abrirCadastro(linha)
+      assert.equal(p.cadEditando.value.id, linha.id)
+      assert.equal(p.cadEhCategoria.value, false, linha.nome)
+      assert.deepEqual(p.tiposDaJanela.value.map((t) => t.id), ['tcond', 'tcor', 't2'], `${linha.nome}: sem Categoria`)
+      assert.equal(p.cadTipo.value, linha.tipo_id, `${linha.nome}: o tipo da linha segue marcado`)
+    }
+    p.abrirCadastro(linhaDe('c1'))
+    assert.deepEqual(p.tiposDaJanela.value.map((t) => t.id), ['t1', 'tcond', 'tcor', 't2'], 'lápis da Categoria (Tipo travado)')
+    p.abrirCadastro()
+    assert.deepEqual(p.tiposDaJanela.value.map((t) => t.id), ['t1', 'tcond', 'tcor', 't2'], 'Novo cadastro: os quatro')
   }
   // M-75: lixeira de Categoria de venda — uso pela rota dela; bloqueada (ex.: em uso sem destino
   // possível) não tem Excluir; livre, exclui sem confirmar=true

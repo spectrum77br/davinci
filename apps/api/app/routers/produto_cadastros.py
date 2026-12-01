@@ -82,7 +82,9 @@ Categoria de venda (`produto_cadastros.centro_custo_id`, migration 0537 com a ca
   centro;
 - PATCH: o lápis só troca o nome (o centro não muda por aqui). Sair do tipo Categoria (quando
   permitido) apaga o centro; entrar no tipo Categoria por aqui é recusado com a recusa do Novo
-  cadastro sem centro (422 `centro_obrigatorio`, "Escolha o centro de custo."; sem texto novo);
+  cadastro sem centro (422 `centro_obrigatorio`, "Escolha o centro de custo."; sem texto novo),
+  depois da trava de uso da Cor e da Condição (o 409 `cor_em_uso`/`condicao_em_uso` de antes) e
+  antes de a Tag de envio em uso pedir confirmação. A tela não oferece Categoria nesse lápis;
 - GET "": `centro_custo` (nome) e `centro_custo_id` em cada Categoria (vazios sem centro);
 - GET /listas: `categorias` segue só os nomes (o ERP lê assim) e entra `categorias_centro` (nome
   da categoria, `centro_custo_id` e `centro_custo`), para o menu do Produtos 2.
@@ -904,19 +906,21 @@ async def editar(
     # pelo nome). Só a grafia passa ("avulso" → "Avulso"): a chave continua a mesma.
     if mudou_tipo or pcond.chave_da_condicao(nome) != pcond.chave_da_condicao(cad.nome):
         _conferir_condicao_fixa(antes, cad.nome)
-    if mudou_tipo and depois.chave == CHAVE_CATEGORIA:
-        # M-203: toda Categoria tem centro de custo e o lápis não escolhe centro (só troca o nome):
-        # a mesma recusa do Novo cadastro sem centro (sem texto novo), antes de pedir confirmação.
-        await _centro_da_nova_categoria(session, None)
     await _sem_repetir_nome(session, depois, nome, menos=cad.id)
     await _conferir_condicao_reservada(session, depois, nome, menos=cad.id)
     # Trocar só maiúsculas ("celular" → "Celular") no mesmo tipo não tira o nome de ninguém.
     # M-107: renomear a cor também não (o produto guarda o id e mostra o nome novo); só sair do
     # tipo Cor confere o uso. M-122: a Condição, igual (o produto guarda o id).
-    if antes.chave in (CHAVE_COR, CHAVE_CONDICAO):
-        if mudou_tipo:
-            await _pode_tirar(antes, cad.nome, body.confirmar, session, cad.id)
-    elif mudou_tipo or not svc.igual(nome, cad.nome):
+    cor_ou_condicao = antes.chave in (CHAVE_COR, CHAVE_CONDICAO)
+    if cor_ou_condicao and mudou_tipo:
+        await _pode_tirar(antes, cad.nome, body.confirmar, session, cad.id)
+    if mudou_tipo and depois.chave == CHAVE_CATEGORIA:
+        # M-203: toda Categoria tem centro de custo e o lápis não escolhe centro (só troca o nome):
+        # a mesma recusa do Novo cadastro sem centro (sem texto novo). Vem depois da trava de uso
+        # da Cor e da Condição (que barra mesmo confirmando: a resposta delas não muda) e antes de
+        # a Tag de envio pedir confirmação (confirmar não adiantaria).
+        await _centro_da_nova_categoria(session, None)
+    if not cor_ou_condicao and (mudou_tipo or not svc.igual(nome, cad.nome)):
         await _pode_tirar(antes, cad.nome, body.confirmar)
     cad.tipo_id = depois.id
     cad.nome = nome

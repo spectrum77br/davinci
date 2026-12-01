@@ -305,6 +305,14 @@ const cadEhCategoria = computed(
       ? cadEditando.value.tipo_chave === CHAVE_CATEGORIA
       : tipos.value.find((t) => t.id === cadTipo.value)?.chave === CHAVE_CATEGORIA),
 )
+// M-203: o Tipo da janela. No lápis de um cadastro que não é Categoria, sem "Categoria": toda
+// Categoria tem centro de custo e o lápis não escolhe centro (o servidor recusa com "Escolha o
+// centro de custo."), como a Categoria de venda, que também não está nesse menu.
+const tiposDaJanela = computed(() =>
+  cadEditando.value && !cadEhCategoria.value
+    ? tiposDoMenu.value.filter((t) => t.chave !== CHAVE_CATEGORIA)
+    : tiposDoMenu.value,
+)
 // M-203: o menu Centro de custo da Categoria nova — TODOS os centros de Cadastros › Centro de
 // custo, em A–Z (sem o filtro "Tabela de Preços" do centrosDoMenu: Insumos não tem tabela).
 const centrosDaCategoria = computed(() => [...centros.value].sort((a, b) => az(a.nome, b.nome)))
@@ -758,7 +766,7 @@ async function confirmarExclusao() {
             :disabled="!!cadEditando && cadEhCategoria"
             data-campo="cadastro-tipo"
           >
-            <option v-for="t in tiposDoMenu" :key="t.id" :value="t.id">{{ t.nome }}</option>
+            <option v-for="t in tiposDaJanela" :key="t.id" :value="t.id">{{ t.nome }}</option>
           </select>
         </label>
         <!-- M-203: o Centro de custo da Categoria, como o da Categoria de venda (no lápis, só aparece). -->
