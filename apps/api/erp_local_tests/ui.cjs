@@ -4588,8 +4588,9 @@ test('Título limpo: a two-colour title after the dash shows whole in the list a
 
 // Revisão de 30/11, achado 1: a cor só sai da Descrição com a coluna Cor À VISTA. Com ela desligada no
 // Layout (a escolha fica guardada no navegador; o "Limpar" desliga todas) a cor não apareceria em mais
-// nenhum lugar da linha — então fica no título, como no Bling. AVULSO/SALVADO continuam saindo: o selo
-// aparece sempre. [código, Descrição com a coluna Cor desligada], na ordem do tlTodos.
+// nenhum lugar da linha — então fica no título, como no Bling. AVULSO/SALVADO continuam saindo com a
+// coluna Condição à vista (M-200; desligada, ficam: o teste seguinte). [código, Descrição com a coluna
+// Cor desligada], na ordem do tlTodos.
 const tlSemColunaCor=[
  ['dg115.sp+a004.sp','Uranyx A17 Pro Max 12.128 - Vermelho + Relogio'],
  ['z3001','Mala Lisa M2 tamanho 20 - Cinza Escuro (DT - DTLG014 - DT14)'],
@@ -4609,7 +4610,7 @@ const tlSemColunaCor=[
  ['z3008','Película de vidro'],
  ['x.semresp','Sem resposta - Preto AVULSO'],
 ];
-test('Título limpo: with the Cor column off in the Layout the colour stays in the Descrição; AVULSO / SALVADO still leave (M-200: the Condição column, no selo)',async()=>{
+test('Título limpo: with the Cor column off in the Layout the colour stays in the Descrição; AVULSO / SALVADO still leave while the Condição column shows (M-200: no selo)',async()=>{
  const e=await tituloPage(),d=e.document,casos=new Map(tlTodos.map(c=>[c[0],c]));
  const confere=(lista,nota)=>{
   assert.deepEqual(lista.map(c=>c[0]),tlTodos.map(c=>c[0]),'a lista inteira');
@@ -4627,14 +4628,70 @@ test('Título limpo: with the Cor column off in the Layout the colour stays in t
  confere(tlSemColunaCor,'coluna Cor desligada');
  // De volta à vista, o título limpo de novo; "Limpar" desliga todas as colunas e "Marcar todas" liga.
  e.column('cor',true);confere(limpa,'coluna Cor de volta');
+ // "Limpar" desliga também a Condição: o nome inteiro, como no Bling (revisão da M-200).
  e.layout().querySelector('[data-layout-none]').click();
- assert.deepEqual(e.heads(),['','Descrição']);confere(tlSemColunaCor,'Limpar');
+ assert.deepEqual(e.heads(),['','Descrição']);confere(tlTodos.map(c=>[c[0],c[1]]),'Limpar');
  e.layout().querySelector('[data-layout-all]').click();
  assert.deepEqual(e.heads().slice(2,4),['Condição','Cor']);confere(limpa,'Marcar todas');
  // A busca não depende da coluna: "preto" acha os mesmos com ela desligada.
  e.column('cor',false);searchFor(e.dom,d,'preto');
  assert.deepEqual(listed(d),['z3003','b050.24','z3007','x.semresp']);
  assert.equal(e.desc('z3003').querySelector('.p2-name').textContent,'Uranyx F105 12.64 - Preto + cartão 64GB');
+});
+
+// Revisão da M-200 (30/11/2026): sem o selo, a Condição só aparece na coluna Condição. Com ela DESLIGADA
+// no Layout (o "Limpar", ou a escolha guardada de quem gravou o Layout depois da M-127 sem ligar a
+// Condição), AVULSO/SALVADO ficam no nome, como a cor sem a coluna Cor e como no Produto x Anúncio
+// (pxaNameCell) — antes sumiam da linha inteira. Com a coluna à vista (o padrão), nada muda.
+// [código, Descrição com a coluna Cor à vista e a Condição desligada], na ordem do tlTodos.
+const tlSemColunaCondicao=[
+ ['dg115.sp+a004.sp','Uranyx A17 Pro Max 12.128 + Relogio'],
+ ['z3001','Mala Lisa M2 tamanho 20 (DT - DTLG014 - DT14) AVULSO SALVADO'],
+ ['z3002','Uranyx C2 4+256 AVULSO'],
+ ['z3003','Uranyx F105 12.64 + cartão 64GB AVULSO SALVADO AVULSO SALVADO'],
+ ['z3004','Fone Uranyx UFB10 AVULSO'],
+ ['zabs-03',tlLote],
+ ['dg120.sp','Uranyx A18 Pro Max - S5 Edition 16.128'],
+ ['b019.12.24','Kit Malas Listrada M1 tamanho 12.24 Polegadas'],
+ ['b050.24','Mala Sinal P8 tamanho 24 (OM - PPB012 - Black - Premium - Extensiva / Roda Removivel)'],
+ ['z3005','leite em po danone neoforte 400g AVULSO'],
+ ['i001',tlBobina],
+ ['dg116.sp','Uranyx A17 Pro Max 12.128 - Vermelho'],
+ ['dg117.sp','Uranyx A17 Pro Max 12.128 - Azul'],
+ ['z3006','Uranyx C2 16.128 AVULSO'],
+ ['z3007','Capa lisa'],
+ ['z3008','Película de vidro'],
+ ['x.semresp','Sem resposta - Preto AVULSO'],
+];
+test('Título limpo/M-200: with the Condição column off in the Layout AVULSO / SALVADO stay in the Descrição (no selo and no column would show them); the Excel does not change',async()=>{
+ const e=await excelPage(await tituloPage()),nome=sku=>e.desc(sku).querySelector('.p2-name').textContent;
+ const antes=(await e.download()).rows;
+ e.column('condicao',false);
+ assert.deepEqual(e.heads(),['','Descrição','Cor','Código','Modelo','Custo','Estoque']);
+ assert.deepEqual(tlSemColunaCondicao.map(c=>c[0]),tlTodos.map(c=>c[0]),'a lista inteira');
+ for(const [sku,esperado] of tlSemColunaCondicao){
+  const [,cheio]=tlTodos.find(c=>c[0]===sku);
+  assert.equal(nome(sku),esperado,sku);assert.equal(e.selos(sku).length,0,`${sku}: sem selo`);
+  if(esperado===cheio)assert.equal(e.desc(sku).hasAttribute('title'),false,sku);else assert.equal(e.desc(sku).title,cheio,sku);
+ }
+ // Os exemplos do relato: o z3001 (Avulso e Salvado) e o z3004 (Avulso) não perdem a condição da linha.
+ assert.match(nome('z3001'),/AVULSO SALVADO$/);assert.match(nome('z3004'),/AVULSO$/);assert.match(nome('zabs-03'),/AVULSO SALVADO$/);
+ // De volta à vista, o nome limpo de novo; o Excel é o mesmo com a coluna ligada ou desligada.
+ e.column('condicao',true);
+ for(const [sku,,,,limpo] of tlTodos)assert.equal(nome(sku),limpo,`${sku}: coluna Condição de volta`);
+ e.column('condicao',false);
+ assert.deepEqual((await e.download()).rows,antes,'o arquivo leva sempre a Condição e a Descrição limpa');
+});
+
+test('Título limpo/M-200: the Condição saved off in this browser (the Layout saved after M-127) keeps AVULSO / SALVADO in the name; z2819 with only Salvado',async()=>{
+ const casos=[['z2819','Uranyx F110L 8.128 - Preto AVULSO SALVADO','Preto',['Salvado'],'Uranyx F110L 8.128'],['z3004','Fone Uranyx UFB10 - Branco AVULSO','Branco',['Avulso'],'Fone Uranyx UFB10']];
+ const e=await tituloPage({casos,beforeOpen:win=>win.localStorage.setItem('erp.produtos2.colunas',mmGuardado(['cor','code','cost','stock']))});
+ const nome=sku=>e.desc(sku).querySelector('.p2-name').textContent;
+ assert.deepEqual(e.heads(),['','Descrição','Cor','Código','Custo','Estoque'],'a Condição gravada desligada continua desligada');
+ // Desligada: o nome sem a cor (a coluna Cor está à vista) e com a condição, como no Bling.
+ assert.deepEqual(casos.map(c=>nome(c[0])),['Uranyx F110L 8.128 AVULSO SALVADO','Fone Uranyx UFB10 AVULSO']);
+ e.column('condicao',true);
+ assert.deepEqual(casos.map(c=>[nome(c[0]),e.text(c[0],'condicao')]),[['Uranyx F110L 8.128','Salvado'],['Fone Uranyx UFB10','Avulso']]);
 });
 
 test('Título limpo: the Cor column saved off in this browser — three colours of one model stay three different lines; the Excel keeps its Cor column',async()=>{

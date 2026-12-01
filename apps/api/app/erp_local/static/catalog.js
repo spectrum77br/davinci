@@ -46,8 +46,9 @@ function financeLedgerTable(f){
 // Layout ▾ deixa à vista, na ordem do menu (padrão: Condição | Cor | Código | Modelo | Custo | Estoque, M-200;
 // product-list.js).
 // Título limpo (30/11/2026): a Descrição é a do p2DescCell (product-list.js) — o nome sem a cor (só com
-// a coluna Cor à vista) e sem AVULSO/SALVADO que os campos já guardam e o nome inteiro na dica; sem
-// selo de Condição ao lado do nome (M-200: a Condição é a coluna logo depois da Descrição).
+// a coluna Cor à vista) e sem AVULSO/SALVADO que a Condição já guarda (só com a coluna Condição à
+// vista) e o nome inteiro na dica; sem selo de Condição ao lado do nome (M-200: a Condição é a coluna
+// logo depois da Descrição).
 function ownProductsPage(){
   p2RulesEnsure();
   const matches=catalogMatches(),count=matches.length,columns=p2VisibleColumns();

@@ -233,8 +233,10 @@ const p2ListDefault=new Set(['condicao','cor','code','model','cost','stock']),P2
 // Guardado como {chave: true/false} das opções que existiam ao gravar: opção nova (ou nunca gravada)
 // segue o padrão. Lido na primeira vez que a lista desenha; sem navegador que guarde, vale o padrão.
 // Só grava quando a pessoa mexe no Layout (uma caixa de coluna, "Marcar todas" ou "Limpar"; p2ColumnSet)
-// e aí grava TODAS as chaves, também as que ela não tocou (com o padrão daquele dia): quem já mexeu uma
-// vez fica com a Condição como estava (desligada) até ligar no Layout (M-200).
+// e aí grava todas as chaves que existiam NAQUELE DIA, também as que ela não tocou (com o padrão de
+// então). M-200: quem gravou a escolha depois que a Condição entrou no Layout (M-127, 28/11/2026) tem a
+// Condição gravada — desligada, se não ligou — e continua assim até ligar no Layout; quem gravou antes
+// (entre a M-113 e a M-127, só no começo de 28/11) não tem a chave e passa a ver a Condição pelo padrão novo.
 const P2_COLUMNS_KEY='erp.produtos2.colunas';
 let p2ColumnChoice=null;
 function p2ColumnShown(key){
@@ -348,11 +350,12 @@ function p2CellsOf(p){
  // Título limpo (30/11/2026; product-title.js): a Descrição sem a cor e sem AVULSO/SALVADO quando a Cor
  // e a Condição do produto já guardam isso; sem resposta do DaVinci (cor e condições vazias), o nome
  // inteiro. M-200 (30/11/2026): sem selo de Condição ao lado do nome; a Condição é a coluna Condição.
- // `titulo` é o da lista com as colunas Cor e Modelo à vista e o do Excel (que leva sempre as colunas
- // Cor, Modelo China e Cor China); os das outras combinações de colunas saem do p2TituloOf (p2DescCell).
+ // `titulo` é o da lista com as colunas Cor, Modelo e Condição à vista e o do Excel (que leva sempre as
+ // colunas Cor, Condição, Modelo China e Cor China); os das outras combinações de colunas saem do
+ // p2TituloOf (p2DescCell).
  // Modelo da mala (30/11/2026): com os dados da China, sai também do parêntese do fornecedor o que eles
  // já guardam ("(DT - DTLG014 - DT17)" some; "(OM - PPB810 - Black - Premium - …)" vira "(Premium - …)").
- c.titulos={};c.titulo=p2TituloOf(p,c,true,true);
+ c.titulos={};c.titulo=p2TituloOf(p,c,true,true,true);
  // O que a busca da barra acha além do nome: a Cor e as Condições, como escritas e sem acento; e, na
  // mala, o modelo e a cor da China e o fornecedor, como escritos e também sem espaço nem hífen (o campo
  // guarda "DT-LG014" e o título dizia "DTLG014": os dois acham, também no kit, que nunca teve isso no nome)
@@ -363,23 +366,25 @@ function p2CellsOf(p){
  p2CellsCache.set(p,c);return c;
 }
 // O título da lista conforme as colunas à vista, guardado por combinação: a cor só sai com a coluna Cor
-// (comCor) e o que os dados da China guardam só sai do parêntese com a coluna Modelo (comModelo) — é na
-// célula dela que a caixinha da China abre; sem a coluna, isso não apareceria em mais nenhum lugar da linha.
-function p2TituloOf(p,c,comCor,comModelo){
- const k=(comCor?1:0)+(comModelo?2:0);
- return c.titulos[k]??=tituloLimpo(p.name,comCor?c.cor:'',c.condicoes,comModelo?c.china:null).texto;
+// (comCor), o que os dados da China guardam só sai do parêntese com a coluna Modelo (comModelo) — é na
+// célula dela que a caixinha da China abre — e AVULSO/SALVADO só saem com a coluna Condição (comCondicao,
+// revisão da M-200): sem a coluna, isso não apareceria em mais nenhum lugar da linha.
+function p2TituloOf(p,c,comCor,comModelo,comCondicao){
+ const k=(comCor?1:0)+(comModelo?2:0)+(comCondicao?4:0);
+ return c.titulos[k]??=tituloLimpo(p.name,comCor?c.cor:'',comCondicao?c.condicoes:[],comModelo?c.china:null).texto;
 }
 // Título limpo: a célula Descrição da lista (catalog.js, ownProductsPage). O nome inteiro (o do Bling)
 // continua na dica do nome e, quando a tela mostra outro texto, também na dica da célula.
 // A cor só sai do título com a coluna Cor À VISTA: desligada no Layout (a escolha guardada neste
 // navegador, ou o "Limpar"), a cor não apareceria em mais nenhum lugar da linha, então fica no nome,
-// como no Bling. O AVULSO/SALVADO que a Condição já guarda sai com ou sem a coluna: a Condição agora é
-// a coluna Condição, a 1ª depois da Descrição e ligada no padrão (M-200, 30/11/2026: saiu o selo
-// Avulso / Salvado que ficava ao lado do nome).
+// como no Bling. O AVULSO/SALVADO que a Condição já guarda sai do mesmo jeito, só com a coluna Condição
+// À VISTA (M-200, 30/11/2026: saiu o selo Avulso / Salvado que ficava ao lado do nome e aparecia sempre;
+// agora quem mostra a Condição é a coluna, a 1ª depois da Descrição e ligada no padrão — desligada, o
+// AVULSO/SALVADO fica no nome, como no Bling e como no Produto x Anúncio, produto-anuncio.js pxaNameCell).
 // Modelo da mala (30/11/2026): o mesmo vale para o parêntese do fornecedor — o modelo e a cor da China só
 // saem dele com a coluna Modelo À VISTA (a caixinha deles abre na célula Modelo).
 function p2DescCell(p,extra=''){
- const c=p2CellsOf(p),name=String(p.name??''),titulo=p2TituloOf(p,c,p2ColumnShown('cor'),p2ColumnShown('model'));
+ const c=p2CellsOf(p),name=String(p.name??''),titulo=p2TituloOf(p,c,p2ColumnShown('cor'),p2ColumnShown('model'),p2ColumnShown('condicao'));
  return `<td${titulo!==name?` title="${esc(name)}"`:''}><div class="p2-desc"><button type="button" class="p2-name" data-edit-product="${esc(p.sku)}" title="${esc(name)}">${esc(titulo)}</button>${extra}</div></td>`;
 }
 // A busca da barra (app.js, catalogMatches) acha também pela Cor e pela Condição: "preto" e "avulso"
