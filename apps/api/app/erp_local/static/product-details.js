@@ -778,7 +778,8 @@ function loadP2CatCentros(sku){
 const p2MenuLabels={cor:'Cor',formato:'Formato',certificado:'Certificado',centro_custo:'Centro de custo',categoria:'Categoria',categoria_venda:'Categoria de venda',tag_envio:'Tag de envio',condicao:'Condição',tipo_estoque:'Tipo de estoque'};
 const p2OnlyInform=new Set(['formato','tipo_estoque']);
 const P2_CONDICAO_NOTA='Só as condições cadastradas em Cadastros › Produtos condições.';
-// M-204: `topo` = o aviso no alto (acima das notas) e `nota2` = a nota logo abaixo da nota de hoje.
+// M-204: `topo` = o aviso no alto (acima das notas) e `nota2` = a nota logo abaixo da nota de hoje;
+// `vazio:false` = a lista vazia sem a frase de vazio.
 const p2MenuVazio=()=>({campo:'',sku:'',state:'',opcoes:[],topo:'',nota:'',nota2:'',vazio:'',error:'',aviso:'',busy:false,atual:''});
 let p2Menu=p2MenuVazio();
 // O cadastro gravou Cor, Condição, DUIMP, Centro de custo, Condição de venda, Modelo, Certificado ou
@@ -832,7 +833,7 @@ function p2MenuPopup(campo){
  const m=p2Menu,label=p2MenuLabels[campo];let body;
  if(m.state==='loading')body='<p class="p2-menu-nota">Carregando…</p>';
  else if(m.state==='erro')body=`<p class="p2-menu-nota erro" role="alert">${esc(m.error||'Não consegui ler as opções agora. Tente de novo.')}</p>`;
- else body=(m.topo?`<p class="p2-menu-nota">${esc(m.topo)}</p>`:'')+(m.nota?`<p class="p2-menu-nota">${esc(m.nota)}</p>`:'')+(m.nota2?`<p class="p2-menu-nota">${esc(m.nota2)}</p>`:'')+(m.aviso?`<p class="p2-menu-nota erro" role="alert">${esc(m.aviso)}</p>`:'')+(m.opcoes.length?m.opcoes.map(o=>`<label class="p2-menu-linha${o.disabled?' is-info':''}"${o.title?` title="${esc(o.title)}"`:''}><input type="checkbox" data-p2-menu-opcao="${esc(o.value)}"${o.checked?' checked':''}${m.busy||o.disabled?' disabled':''}><span>${esc(o.label)}</span></label>`).join(''):`<p class="p2-menu-nota">${esc(m.vazio||'Nenhuma opção cadastrada.')}</p>`)+(m.busy?'<p class="p2-menu-nota" aria-busy="true">Gravando…</p>':'');
+ else body=(m.topo?`<p class="p2-menu-nota">${esc(m.topo)}</p>`:'')+(m.nota?`<p class="p2-menu-nota">${esc(m.nota)}</p>`:'')+(m.nota2?`<p class="p2-menu-nota">${esc(m.nota2)}</p>`:'')+(m.aviso?`<p class="p2-menu-nota erro" role="alert">${esc(m.aviso)}</p>`:'')+(m.opcoes.length?m.opcoes.map(o=>`<label class="p2-menu-linha${o.disabled?' is-info':''}"${o.title?` title="${esc(o.title)}"`:''}><input type="checkbox" data-p2-menu-opcao="${esc(o.value)}"${o.checked?' checked':''}${m.busy||o.disabled?' disabled':''}><span>${esc(o.label)}</span></label>`).join(''):m.vazio===false?'':`<p class="p2-menu-nota">${esc(m.vazio||'Nenhuma opção cadastrada.')}</p>`)+(m.busy?'<p class="p2-menu-nota" aria-busy="true">Gravando…</p>':'');
  return `<div class="p2-menu" role="dialog" aria-label="${esc(label)}" data-p2-menu-box="${campo}">${body}</div>`;
 }
 // M-142: Certificado. A caixa mostra só o tipo; a dica, a certificação inteira e de onde ela vem. Sem o
@@ -949,7 +950,9 @@ async function p2Options(campo,sku){
    const centroDe=new Map(comCentro.map(c=>[c.nome.toLowerCase(),c])),daAtual=atual?centroDe.get(atual.toLowerCase()):null;
    const doCentro=names.filter(n=>centroDe.get(n.toLowerCase())?.id===centro.id);
    const topo=daAtual?.id&&daAtual.id!==centro.id?`A categoria atual ${atual} é do centro ${daAtual.centro}.`:'';
-   return {opcoes:doCentro.map(n=>({value:n,label:n,checked:n===hit})),atual,topo,nota,nota2:`Só as categorias do centro de custo ${centro.nome}.`,vazio};
+   // Centro sem categoria: a nota do centro já explica a lista vazia (há categorias, de outros centros;
+   // a frase de vazio diria que não há nenhuma). vazio:false = sem a linha de vazio.
+   return {opcoes:doCentro.map(n=>({value:n,label:n,checked:n===hit})),atual,topo,nota,nota2:`Só as categorias do centro de custo ${centro.nome}.`,vazio:false};
   }
   const tags=(listas?.tags_envio||[]).map(String),atual=p2TagOf(sku,tags);
   const kit=sku.includes('+')?' Kit não troca de tag (regra da troca de tag da Configuração): troque nas peças.':'';

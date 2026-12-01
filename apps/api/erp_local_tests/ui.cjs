@@ -1108,7 +1108,25 @@ test('M-204: the chosen centro wins over the inherited one; a current category o
   const f=await menusEditor(dg115M204(),{rules:regrasDg115M204({centro_custo_herdado:{id:'CEL-2',nome:'Celular'}}),listas:listasM204(),centros:centrosM204});
   const m2=await f.abrir('categoria');
   assert.deepEqual(f.opcoes('categoria'),[]);
-  assert.deepEqual(notasM204(m2),['A categoria atual Celular Kit é do centro Celular.',NOTA_HOJE_M204,'Só as categorias do centro de custo Celular.','Nenhuma categoria em Cadastros › Produtos categoria.']);
+  assert.deepEqual(notasM204(m2),['A categoria atual Celular Kit é do centro Celular.',NOTA_HOJE_M204,'Só as categorias do centro de custo Celular.']);
+});
+
+test('M-204: a centro with no category (a new "Brinquedos" chosen on the product) — empty menu with the centro note and without the false "Nenhuma categoria" line',async()=>{
+  const centros=[...centrosM204,{id:'BRQ',nome:'Brinquedos',fixo:false,segment_id:null}];
+  const e=await menusEditor(dg115M204(),{rules:regrasDg115M204({centro_custo_id:'BRQ',centro_custo:'Brinquedos'}),listas:listasM204(),centros});
+  assert.equal(e.caixa('centro_custo').textContent,'Brinquedos');
+  assert.equal(e.caixa('categoria').disabled,false);assert.equal(e.caixa('categoria').textContent,'Celular Kit');
+  const menu=await e.abrir('categoria');
+  assert.deepEqual(e.opcoes('categoria'),[]);
+  // Há 8 categorias (de outros centros): a frase de vazio de hoje seria falsa; a nota do centro explica.
+  assert.deepEqual(notasM204(menu),['A categoria atual Celular Kit é do centro Celular.',NOTA_HOJE_M204,'Só as categorias do centro de custo Brinquedos.']);
+  assert.doesNotMatch(menu.textContent,/Nenhuma/);
+  assert.equal(e.mine('/api/erp-local/catalog/bulk-category').length,0);
+  // Sem o centro das categorias (o /listas antigo), a frase de vazio de hoje continua no menu vazio.
+  const f=await menusEditor(dg115M204(),{rules:regrasDg115M204(),listas:{...listasM73,categorias:[]},centros:centrosM204});
+  const m2=await f.abrir('categoria');
+  assert.deepEqual(f.opcoes('categoria'),[]);
+  assert.equal(notasM204(m2).at(-1),'Nenhuma categoria em Cadastros › Produtos categoria.');
 });
 
 test('M-204: changing or unchecking the Centro de custo makes the Categoria menu follow the new centro at once, without reloading and without touching the category',async()=>{
