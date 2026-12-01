@@ -204,9 +204,7 @@ class UsoCentro:
 
     @property
     def total(self) -> int:
-        return (
-            self.categorias + self.categorias_produto + self.contas + self.lojas + self.produtos
-        )
+        return self.categorias + self.categorias_produto + self.contas + self.lojas + self.produtos
 
     def texto(self) -> str:
         partes = []

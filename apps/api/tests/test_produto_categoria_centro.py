@@ -204,8 +204,12 @@ async def test_lapis_nao_poe_na_categoria_sem_centro(client, make_user, auth_as,
     await _admin(make_user, auth_as)
     azul = cena["azul"]
     r = await client.patch(f"{CADS}/{azul.id}", json={"tipo_id": str(cena["cat"].id)})
-    assert r.status_code == 409, r.text
-    assert r.json()["detail"]["code"] == "categoria_sem_centro"
+    # A mesma recusa do Novo cadastro sem centro (sem texto novo).
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"] == {
+        "code": "centro_obrigatorio",
+        "mensagem": "Escolha o centro de custo.",
+    }
     linha = await db.get(ProdutoCadastro, azul.id, populate_existing=True)
     assert linha.tipo_id == cena["cor"].id
 

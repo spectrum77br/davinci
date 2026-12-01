@@ -25,12 +25,12 @@ que já nasce com Avulso, Novo e Salvado. Desde a M-201 (30/11/2026) o produto t
 mesma chave sku_base) apontando para o id do nome aqui — renomear muda o que os produtos mostram;
 condição em uso não sai nem muda de tipo.
 
-M-203 (01/12/2026, migration da equipe): `produto_cadastros.centro_custo_id` — o Centro de custo
-de cada CATEGORIA (só o tipo de chave 'categoria'; nos outros fica vazia), como a Categoria de
-venda tem o dela. FK RESTRICT para `centros_custo`: centro com categoria ligada não sai (a aba
-Centro de custo já recusa antes, services/centros_custo.uso_do_centro). O produto sem centro
-escolhido e sem linha na Tabela de Preços herda o centro gravado na categoria dele (a de mesmo
-nome; services/produto_regras.centro_por_categoria).
+M-203 (01/12/2026, migration 0537 com a carga das 8): `produto_cadastros.centro_custo_id` — o
+Centro de custo de cada CATEGORIA (só o tipo de chave 'categoria'; nos outros fica vazia), como a
+Categoria de venda tem o dela. FK RESTRICT para `centros_custo`: centro com categoria ligada não
+sai (a aba Centro de custo já recusa antes, services/centros_custo.uso_do_centro). O produto sem
+centro escolhido e sem linha na Tabela de Preços herda o centro gravado na categoria dele (a de
+mesmo nome; services/produto_regras.centro_por_categoria).
 """
 
 from uuid import UUID, uuid4

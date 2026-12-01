@@ -75,14 +75,14 @@ como antes (o molde é o dos nomes procurados da Categoria de venda,
 services/categorias_venda.NOMES_PROCURADOS).
 
 M-203 (01/12/2026): cada Categoria (tipo de chave 'categoria') pertence a um Centro de custo, como a
-Categoria de venda (`produto_cadastros.centro_custo_id`, migration da equipe):
+Categoria de venda (`produto_cadastros.centro_custo_id`, migration 0537 com a carga das 8):
 - POST "": no tipo Categoria, `centro_custo_id` é obrigatório e precisa existir em Cadastros ›
   Centro de custo (qualquer um: não exige a caixinha "Tabela de Preços" nem raiz — Insumos não
   tem). Nos outros tipos o centro é ignorado (fica vazio). O nome segue único no tipo, não por
   centro;
 - PATCH: o lápis só troca o nome (o centro não muda por aqui). Sair do tipo Categoria (quando
-  permitido) apaga o centro; entrar no tipo Categoria por aqui é recusado (falta o centro: use o
-  Novo cadastro);
+  permitido) apaga o centro; entrar no tipo Categoria por aqui é recusado com a recusa do Novo
+  cadastro sem centro (422 `centro_obrigatorio`, "Escolha o centro de custo."; sem texto novo);
 - GET "": `centro_custo` (nome) e `centro_custo_id` em cada Categoria (vazios sem centro);
 - GET /listas: `categorias` segue só os nomes (o ERP lê assim) e entra `categorias_centro` (nome
   da categoria, `centro_custo_id` e `centro_custo`), para o menu do Produtos 2.
@@ -904,6 +904,10 @@ async def editar(
     # pelo nome). Só a grafia passa ("avulso" → "Avulso"): a chave continua a mesma.
     if mudou_tipo or pcond.chave_da_condicao(nome) != pcond.chave_da_condicao(cad.nome):
         _conferir_condicao_fixa(antes, cad.nome)
+    if mudou_tipo and depois.chave == CHAVE_CATEGORIA:
+        # M-203: toda Categoria tem centro de custo e o lápis não escolhe centro (só troca o nome):
+        # a mesma recusa do Novo cadastro sem centro (sem texto novo), antes de pedir confirmação.
+        await _centro_da_nova_categoria(session, None)
     await _sem_repetir_nome(session, depois, nome, menos=cad.id)
     await _conferir_condicao_reservada(session, depois, nome, menos=cad.id)
     # Trocar só maiúsculas ("celular" → "Celular") no mesmo tipo não tira o nome de ninguém.
@@ -914,18 +918,6 @@ async def editar(
             await _pode_tirar(antes, cad.nome, body.confirmar, session, cad.id)
     elif mudou_tipo or not svc.igual(nome, cad.nome):
         await _pode_tirar(antes, cad.nome, body.confirmar)
-    if mudou_tipo and depois.chave == CHAVE_CATEGORIA:
-        # M-203: toda Categoria tem centro de custo, e o lápis não escolhe centro.
-        raise HTTPException(
-            status.HTTP_409_CONFLICT,
-            detail={
-                "code": "categoria_sem_centro",
-                "mensagem": (
-                    "Toda categoria tem um centro de custo: para pôr este nome na Categoria, "
-                    "use o Novo cadastro na aba Produtos categoria."
-                ),
-            },
-        )
     cad.tipo_id = depois.id
     cad.nome = nome
     if depois.chave != CHAVE_CATEGORIA:
