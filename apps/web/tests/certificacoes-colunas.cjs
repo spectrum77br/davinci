@@ -48,8 +48,9 @@ async function run() {
     s.rows.value = [row()]
     const html = semComentarios(await render(s))
     // M-69: o SKU entrou entre Produto e Modelo; M-144: saíram o SKU e a Garantia (meses).
+    // M-206: "Modelo" virou "Modelo do certificado", no mesmo lugar.
     assert.deepEqual(cabecalhos(html).map(([t]) => t), [
-      'Produto', 'Modelo', 'Nome comercial', 'Certificado', 'Número', 'Valor', 'Validade',
+      'Produto', 'Modelo do certificado', 'Nome comercial', 'Certificado', 'Número', 'Valor', 'Validade',
       'Situação oficial', 'PDF do certificado', '',
     ])
     assert.equal(cabecalhos(html)[3][1], 'text-center', 'título do Certificado centralizado')
@@ -79,9 +80,11 @@ async function run() {
     // Larguras mínimas (sem espaço, a tabela rola para o lado).
     const minimo = Object.fromEntries(cabecalhos(html).map(([t, c]) => [t, (c.match(/min-w-\[(\d+)px\]/) || [])[1]]))
     assert.deepEqual(
-      ['Produto', 'Modelo', 'Nome comercial', 'Número', 'Valor'].map((t) => [t, minimo[t]]),
-      [['Produto', '150'], ['Modelo', '110'], ['Nome comercial', '160'], ['Número', '140'], ['Valor', '92']],
+      ['Produto', 'Modelo do certificado', 'Nome comercial', 'Número', 'Valor'].map((t) => [t, minimo[t]]),
+      [['Produto', '150'], ['Modelo do certificado', '110'], ['Nome comercial', '160'], ['Número', '140'], ['Valor', '92']],
     )
+    // M-206: o título não quebra (th com white-space: nowrap; a coluna alarga).
+    assert.match(regra('.grid-table td'), /white-space: nowrap;/)
     assert.match(template, /<div class="border overflow-x-auto"[^>]*>\s*(<!--[\s\S]*?-->\s*)?<table class="grid-table w-full/, 'a tabela rola para o lado')
     // Linhas de 34px.
     const linhas = html.match(/<tr class="h-\[34px\] [^"]*"/g) || []
@@ -269,6 +272,19 @@ async function run() {
     assert.doesNotMatch(html.replace(/<dialog[\s\S]*<\/dialog>/, ''), /\bFim\b/)
   }
 
-  console.log('PASS: M-68 — Início fora, Validade, Certificado com caixas (Anvisa) e Situação oficial curta')
+  // ---------- M-206: cartão do celular sem modelo; "Dados da fonte" fica como estava
+  {
+    const { state: s } = page()
+    s.rows.value = [row({ id: 'sem', modelo: '' }), row({ id: 'com', modelo: 'USM003' })]
+    const html = semComentarios(await render(s))
+    const cartoes = html.slice(html.indexOf('aria-label="Certificações por produto"'), html.indexOf('</section>'))
+    assert.equal((cartoes.match(/>Modelo do certificado não informado</g) || []).length, 1)
+    assert.doesNotMatch(cartoes, />Modelo não informado</)
+    // O texto dos órgãos na janela "Dados da fonte" não muda.
+    assert.match(template, /<dt>Modelos<\/dt>/)
+    assert.match(template, /<dt>Modelo<\/dt>/)
+  }
+
+  console.log('PASS: M-68 —Início fora, Validade, Certificado com caixas (Anvisa) e Situação oficial curta')
 }
 run().catch((error) => { console.error(error); process.exitCode = 1 })

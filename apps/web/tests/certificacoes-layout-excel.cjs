@@ -49,11 +49,12 @@ function caixas(html) {
 
 // M-68: o Início saiu da tela (e do Excel) e o Fim virou Validade.
 // M-69: o SKU ia logo depois do Produto. M-144: saíram o SKU e a Garantia (meses).
-const CAB_TUDO = ['Produto', 'Modelo', 'Nome comercial', 'Certificado', 'Número', 'Valor', 'Validade',
+// M-206: "Modelo" virou "Modelo do certificado" (o valor da coluna não muda).
+const CAB_TUDO = ['Produto', 'Modelo do certificado', 'Nome comercial', 'Certificado', 'Número', 'Valor', 'Validade',
   'Situação oficial', 'PDF do certificado']
 // Os títulos que o Layout mostra/esconde (M-144: com a largura mínima).
 const TH = {
-  modelo: '<th class="text-left min-w-[110px]">Modelo</th>',
+  modelo: '<th class="text-left min-w-[110px]">Modelo do certificado</th>',
   numero: '<th class="text-left min-w-[140px]">Número</th>',
   valor: '<th class="text-right min-w-[92px]">Valor</th>',
   situacao: '<th class="text-left">Situação oficial</th>',
@@ -88,7 +89,11 @@ async function run() {
     assert.deepEqual(caixas(html), [['modelo', true], ['numero', true], ['valor', true], ['situacao', true]])
     const ini = html.indexOf('data-menu-layout-certificacoes')
     const menu = html.slice(ini, html.indexOf('</div>', ini)).replace(/<[^>]*>/g, '').replace(/^[^>]*>/, '')
-    assert.equal(menu.replace(/\s+/g, ''), 'ModeloNúmeroValorSituação', 'menu sem descrição nem rodapé')
+    assert.equal(menu.replace(/\s+/g, ''), 'ModelodocertificadoNúmeroValorSituação', 'menu sem descrição nem rodapé')
+    // M-206: o nome mudou, a chave guardada ('modelo') não.
+    assert.deepEqual(s.COLUNAS_LAYOUT.map((c) => [c.chave, c.rotulo]), [
+      ['modelo', 'Modelo do certificado'], ['numero', 'Número'], ['valor', 'Valor'], ['situacao', 'Situação'],
+    ])
     for (const th of Object.values(TH)) {
       assert.ok(html.includes(th), th)
     }

@@ -165,8 +165,10 @@ onBeforeUnmount(() => { void autosave.flush().catch(() => {}) })
 // lembrado neste navegador). Produto, Nome comercial, Certificado, Validade
 // e PDF do certificado ficam sempre à mostra (M-144: SKU e Garantia saíram).
 // O menu mostra só a caixa e o nome. O Excel leva só as colunas à mostra.
+// M-206: "Modelo" passa a se chamar "Modelo do certificado" (tabela, Layout,
+// Excel e cartão do celular); a chave continua 'modelo' (a escolha guardada vale).
 const COLUNAS_LAYOUT = [
-  { chave: 'modelo', rotulo: 'Modelo' },
+  { chave: 'modelo', rotulo: 'Modelo do certificado' },
   { chave: 'numero', rotulo: 'Número' },
   { chave: 'valor', rotulo: 'Valor' },
   { chave: 'situacao', rotulo: 'Situação' },
@@ -585,7 +587,7 @@ function linhasExcel(): CelulaPlanilha[][] {
   }
   const data = (v: string | null): CelulaPlanilha => (v ? { data: v } : '')
   const cab: CelulaPlanilha[] = ['Produto']
-  if (mostraColuna('modelo')) cab.push('Modelo')
+  if (mostraColuna('modelo')) cab.push('Modelo do certificado')
   cab.push('Nome comercial', 'Certificado')
   if (mostraColuna('numero')) cab.push('Número')
   if (mostraColuna('valor')) cab.push('Valor')
@@ -829,7 +831,7 @@ function rowStatusClass(row: Row): string {
     <section v-if="!mobileTableMode" class="grid gap-3 sm:grid-cols-2 lg:hidden" aria-label="Certificações por produto">
       <article v-for="row in rows" :key="row.id" class="min-w-0 rounded-xl border p-3" :class="rowStatusClass(row)">
         <div class="flex flex-wrap items-start justify-between gap-2">
-          <div class="min-w-0"><h2 class="break-words text-sm font-semibold">{{ row.produto || 'Produto não informado' }}</h2><p class="mt-1 break-words text-xs text-muted-foreground">{{ row.modelo || 'Modelo não informado' }}</p></div>
+          <div class="min-w-0"><h2 class="break-words text-sm font-semibold">{{ row.produto || 'Produto não informado' }}</h2><p class="mt-1 break-words text-xs text-muted-foreground">{{ row.modelo || 'Modelo do certificado não informado' }}</p></div>
           <span class="rounded-md bg-muted px-2 py-1 text-xs">{{ rotuloCertificado(row.certificado) || 'Não informado' }}</span>
         </div>
         <dl class="mt-3 space-y-2 text-xs">
@@ -864,7 +866,7 @@ function rowStatusClass(row: Row): string {
         <thead>
           <tr class="bg-muted text-foreground text-[11px]">
             <th class="text-left min-w-[150px]">Produto</th>
-            <th v-if="mostraColuna('modelo')" class="text-left min-w-[110px]">Modelo</th>
+            <th v-if="mostraColuna('modelo')" class="text-left min-w-[110px]">Modelo do certificado</th>
             <th class="text-left min-w-[160px]">Nome comercial</th>
             <th class="text-center">Certificado</th>
             <th v-if="mostraColuna('numero')" class="text-left min-w-[140px]">Número</th>
