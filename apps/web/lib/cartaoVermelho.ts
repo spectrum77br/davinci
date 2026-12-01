@@ -239,8 +239,9 @@ export const MOTIVO_ANUNCIO: Record<string, string> = {
 }
 
 // ---------- Cartão vermelho (M-3, 17/11/2026)
-// Retângulo vermelho pequeno, à esquerda do aviãozinho, quando a célula tem
-// algum destes problemas (o balão lista os motivos):
+// Retângulo vermelho pequeno, preso à direita da célula (M-198; o aviãozinho
+// saiu na M-197), quando a célula tem algum destes problemas (o balão lista
+// os motivos):
 //   a) a conta não tem integração no DaVinci (na coluna de catálogo, a conta
 //      de kit dela) — token vencido não conta;
 //   b) não há anúncio vinculado (não repete quando já é o a);

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {
   Plus, Trash2, RefreshCw, X, AlertCircle, Loader2, Eye,
-  Send, Check, Link2, Copy, Minus,
+  Check, Link2, Copy, Minus,
   Smartphone, Briefcase, Zap, DollarSign, Settings2, Upload, Coins,
   ChevronDown, Download, Search, Tags, Camera, FolderPlus,
 } from 'lucide-vue-next'
@@ -95,9 +95,8 @@ const AJUDA_TABELA = {
     {
       titulo: 'Como ler uma célula',
       itens: [
-        { termo: 'Número', texto: 'é o preço da Tabela.' },
+        { termo: 'Número', texto: 'é o preço da Tabela; clique nele para enviar ao anúncio (pede confirmação).' },
         { termo: '"—"', texto: 'não dá para calcular: falta o custo do produto ou a comissão/margem da conta.' },
-        { termo: 'Aviãozinho', texto: 'envia o preço para o anúncio.' },
         { termo: 'Cartão vermelho', texto: 'passe o mouse para ver o motivo; clique para conferir só aquela célula. Motivos: conta sem integração, sem anúncio vinculado, anúncio pausado/encerrado, último envio com erro ou preço do anúncio fora da margem.' },
         { termo: '"(!) anúncio 3863 +2"', texto: 'o preço desse anúncio e de mais 2 anúncios está fora da margem.' },
         { termo: 'Olho', texto: 'aparece ao passar o mouse no nome do produto e mostra o preço real no ar (ML, Shopee, Amazon, TikTok). Não grava nada.' },
@@ -208,7 +207,8 @@ const canEditProdutos = useCan('tabela_precos_produtos', 'edit')
 const canDeleteProdutos = useCan('tabela_precos_produtos', 'delete')
 // "Atualizar anúncio" do botão Atualizar ▾ (M-14, 18/11/2026): a mesma regra
 // do envio de sempre (o POST /api/pricing/push pede tabela_precos editar).
-// Sem ela a opção não aparece; o aviãozinho da célula não mudou.
+// Sem ela a opção não aparece. M-197 (30/11/2026): é também quem vê o número
+// da célula clicável (o aviãozinho saiu); sem ela o número é só texto.
 const podeEnviarPreco = useCan('tabela_precos', 'edit')
 // Conferência de preços dos anúncios (02/11/2026): o botão "Margem" é só do
 // administrador. Desde o M-3 (17/11/2026) o resultado — cartão vermelho e
@@ -3363,7 +3363,8 @@ type CatalogoAnuncio = {
 }
 // Também vem na célula de KIT de conta com o catálogo ligado quando o único
 // anúncio que casa é de catálogo (bloqueio 'so_catalogo'): não envia (o
-// aviãozinho fica apagado; o motivo está no balão da célula).
+// número não fica clicável — M-197; antes o aviãozinho ficava apagado —; o
+// motivo está no balão da célula).
 type CatalogoCelula = {
   anuncios: CatalogoAnuncio[]
   // null = pode enviar; 'sem_anuncio' | 'mesmo_anuncio' | 'sincronizado' |
@@ -4570,6 +4571,108 @@ function liveCellLabel(prod: any, acc: Account): string {
 // precisa de atenção vira o cartão vermelho (cartaoDe). Fica só o fundo da
 // coluna (colunaBg). O disquete (preço manual), o ⊘ e os botões NA/SV também
 // saíram: os estados já gravados continuam valendo no servidor.
+
+// ---------- M-197 (30/11/2026): clicar no número envia o preço da célula
+// Saiu o aviãozinho. O número só é clicável quando: quem vê pode enviar
+// (podeEnviarPreco, a mesma permissão do servidor); a célula tem preço (onde
+// hoje não havia aviãozinho — célula sem preço — continua texto) e o texto é
+// um número (não "—", NA, SV nem ∅); e a célula de catálogo não está bloqueada.
+// O clique abre uma pergunta na tela (Cancelar | Enviar); só o "Enviar" chama
+// o pushCell de sempre (mesma rota, travas, aviso, caixa de resultado e
+// Histórico). Cancelar, Esc ou clicar fora fecham sem enviar.
+const ROTULOS_SEM_PRECO = new Set(['—', 'NA', 'SV', '∅'])
+function numeroEnviavel(prod: GridProduct, acc: Account): boolean {
+  if (!podeEnviarPreco.value) return false
+  const c = cellOf(prod.id, acc.id)
+  if (!c || c.price == null) return false
+  if (ROTULOS_SEM_PRECO.has(liveCellLabel(prod, acc))) return false
+  return !catalogoBloqueado(prod.id, acc.id)
+}
+
+// A pergunta aberta (uma por vez): a célula e o número em que ela se apoia.
+type PerguntaEnvio = { prodId: string; accId: string; ancora: HTMLElement }
+const perguntaEnvio = ref<PerguntaEnvio | null>(null)
+
+// O grupo de cada coluna (1ª linha do cabeçalho, ex.: "Amazon kit 1").
+const grupoPorConta = computed(() => {
+  const m = new Map<string, string>()
+  for (const g of accountGroups.value) for (const a of g.accounts) m.set(a.id, g.label)
+  return m
+})
+
+// O texto da pergunta, a partir da célula como está na tela agora:
+// "Enviar {preço} para {conta} ({plataforma})?" e "{produto} · {grupo}".
+// null = a célula saiu da tela ou deixou de ser enviável (a pergunta fecha).
+const perguntaEnvioInfo = computed(() => {
+  const p = perguntaEnvio.value
+  if (!p) return null
+  const prod = filteredGridProducts.value.find((x) => x.id === p.prodId)
+  const acc = gridAccounts.value.find((x) => x.id === p.accId)
+  if (!prod || !acc || !numeroEnviavel(prod, acc)) return null
+  return {
+    preco: liveCellLabel(prod, acc),
+    conta: nomeColuna(acc),
+    plataforma: tipoDe(acc) || platformLabel(acc.platform),
+    produto: prod.name,
+    grupo: grupoPorConta.value.get(acc.id) ?? '',
+  }
+})
+watch(perguntaEnvioInfo, (info) => {
+  if (!info && perguntaEnvio.value) perguntaEnvio.value = null
+})
+
+function perguntaAbertaEm(prodId: string, accId: string): boolean {
+  const p = perguntaEnvio.value
+  return !!p && p.prodId === prodId && p.accId === accId
+}
+
+// Clique no número: abre a pergunta (troca a que estiver aberta). Com um envio
+// em andamento, o clique é ignorado.
+function abrirPerguntaEnvio(prod: GridProduct, acc: Account, ev: MouseEvent) {
+  if (pushing.value || !numeroEnviavel(prod, acc)) return
+  perguntaEnvio.value = { prodId: prod.id, accId: acc.id, ancora: ev.currentTarget as HTMLElement }
+}
+
+function fecharPerguntaEnvio() {
+  perguntaEnvio.value = null
+}
+
+function aoMudarPerguntaEnvio(aberta: boolean) {
+  if (!aberta) fecharPerguntaEnvio()
+}
+
+// Clicar em outro número com a pergunta aberta não é "clicar fora": o clique
+// troca a pergunta (abrirPerguntaEnvio), sem fechar e reabrir.
+let fechouClicandoFora = false
+function aoInteragirForaDaPergunta(ev: Event) {
+  const alvo = ev.target as HTMLElement | null
+  if (alvo?.closest?.('[data-numero-envia]')) ev.preventDefault()
+  else fechouClicandoFora = true
+}
+
+// Fechou com Esc, Cancelar ou Enviar: o foco volta ao número (as setas da
+// grade continuam dali). Fechou clicando fora: o foco fica onde a pessoa clicou.
+function aoFecharPerguntaFoco(ev: Event) {
+  ev.preventDefault()
+  const el = ultimaAncoraEnvio
+  if (!fechouClicandoFora && el?.isConnected) el.focus({ preventScroll: true })
+  fechouClicandoFora = false
+}
+let ultimaAncoraEnvio: HTMLElement | null = null
+watch(perguntaEnvio, (p) => {
+  if (p) ultimaAncoraEnvio = p.ancora
+})
+
+// "Enviar": fecha a pergunta e chama o MESMO pushCell de antes. Lê a pergunta
+// e a apaga antes de enviar, e o pushCell liga o `pushing` antes de esperar o
+// servidor: um segundo clique (duplo clique, Enter repetido) não envia de novo.
+function confirmarEnvio() {
+  const p = perguntaEnvio.value
+  if (!p || pushing.value || !perguntaEnvioInfo.value) return
+  perguntaEnvio.value = null
+  const c = cellOf(p.prodId, p.accId)
+  if (c) void pushCell(c)
+}
 
 async function pushCell(c: GridCell) {
   const bloq = catalogoBloqueado(c.pricing_product_id, c.pricing_account_id)
@@ -6014,6 +6117,8 @@ watch(department, async () => {
   buscaMargemProduto.value = ''
   // Os filtros de linhas do Layout (M-195/M-196) também voltam tudo marcado.
   zerarFiltrosLinhas()
+  // M-197: a pergunta de envio aberta era do outro departamento.
+  fecharPerguntaEnvio()
   // Até os mapas, o prazo, a conferência e a margem do departamento novo
   // chegarem, nada do anterior é usado (a Reposição mostra "…", não números
   // trocados; nenhum (!) com a margem de outro departamento).
@@ -8819,7 +8924,7 @@ watch(department, async () => {
                 :colspan="group.accounts.length"
                 class="h-6 px-2 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] whitespace-nowrap border-l-[3px] border-gray-500"
                 :class="grupoHeaderBg(group)"
-                :title="group.catalogo ? 'Preço = coluna Catálogo do produto + frete e comissão da conta de kit; margem da conta de kit, ou a própria do catálogo quando preenchida (aba Contas, botão “% margens” do Catálogo ML). Envia só para o anúncio de catálogo; célula bloqueada não envia (aviãozinho apagado, motivo no balão da célula).' : undefined"
+                :title="group.catalogo ? 'Preço = coluna Catálogo do produto + frete e comissão da conta de kit; margem da conta de kit, ou a própria do catálogo quando preenchida (aba Contas, botão “% margens” do Catálogo ML). Envia só para o anúncio de catálogo; célula bloqueada não envia (o número não fica clicável; o motivo está no balão da célula).' : undefined"
               >
                 {{ group.label }}
               </th>
@@ -9040,9 +9145,11 @@ watch(department, async () => {
                 </td>
               </template>
               <!-- Account cells (M-3, 17/11/2026): preço sempre em preto + cartão
-                   vermelho + aviãozinho. Saíram o "?", o disquete (preço manual),
-                   o ⊘, o NA, o SV, o cadeado e as cores; fica a linha "(!) anúncio X"
-                   embaixo do preço quando o anúncio está fora da margem. -->
+                   vermelho. Saíram o "?", o disquete (preço manual), o ⊘, o NA, o
+                   SV, o cadeado e as cores; fica a linha "(!) anúncio X" embaixo
+                   do preço quando o anúncio está fora da margem.
+                   M-197 (30/11/2026): saiu o aviãozinho; clicar no número envia
+                   (com a pergunta antes). O resto da célula seleciona, como antes. -->
               <td
                 v-for="(acc, accIdx) in gridAccounts"
                 :key="acc.id"
@@ -9073,13 +9180,25 @@ watch(department, async () => {
                 </div>
                 <div class="flex flex-col gap-0.5">
                   <div class="flex items-center justify-between gap-1">
-                    <span class="tabular-nums">{{ liveCellLabel(prod, acc) }}</span>
-                    <!-- Cartão e aviãozinho em espaços fixos (sempre reservados):
-                         ficam alinhados em todas as linhas e colunas. -->
+                    <!-- M-197: o número clicável (quem pode enviar, célula com
+                         preço, catálogo não bloqueado): mão, sublinhado ao
+                         passar o mouse; com a pergunta aberta, anel azul de 2px.
+                         O clique não seleciona a célula (.stop). -->
+                    <button
+                      v-if="numeroEnviavel(prod, acc)"
+                      type="button"
+                      class="tabular-nums cursor-pointer rounded-sm px-0.5 hover:underline"
+                      :class="perguntaAbertaEm(prod.id, acc.id) ? 'ring-2 ring-primary' : ''"
+                      title="Clique para enviar este preço ao marketplace"
+                      data-numero-envia
+                      @click.stop="abrirPerguntaEnvio(prod, acc, $event)"
+                    >{{ liveCellLabel(prod, acc) }}</button>
+                    <span v-else class="tabular-nums">{{ liveCellLabel(prod, acc) }}</span>
+                    <!-- O cartão num espaço fixo (sempre reservado), à direita. -->
                     <div class="flex shrink-0 items-center gap-0.5">
                       <!-- M-15: clicar no cartão confere só esta célula; enquanto
                            lê, o indicador girando fica no lugar do cartão (o
-                           espaço é fixo: o preço e o aviãozinho não se mexem). -->
+                           espaço é fixo: o preço não se mexe). -->
                       <span class="inline-flex h-4 w-2.5 items-center justify-center">
                         <Loader2
                           v-if="conferindoCelula(prod.id, acc.id)"
@@ -9107,19 +9226,6 @@ watch(department, async () => {
                         />
                         <span v-else class="invisible block h-[10px] w-[7px]" aria-hidden="true" />
                       </span>
-                      <button
-                        v-if="cellOf(prod.id, acc.id)?.price != null"
-                        class="p-0.5 rounded"
-                        :class="catalogoBloqueado(prod.id, acc.id) ? 'text-muted-foreground opacity-40 cursor-not-allowed' : 'opacity-60 hover:opacity-100 hover:bg-emerald-100 text-emerald-700'"
-                        :title="catalogoBloqueado(prod.id, acc.id)
-                          ? `Envio bloqueado: ${textoBloqueio(catalogoBloqueado(prod.id, acc.id)!)}`
-                          : 'Push esta célula'"
-                        :disabled="pushing || !!catalogoBloqueado(prod.id, acc.id)"
-                        @click.stop="pushCell(cellOf(prod.id, acc.id)!)"
-                      >
-                        <Send class="h-3 w-3" />
-                      </button>
-                      <span v-else class="invisible block h-4 w-4" aria-hidden="true" />
                     </div>
                   </div>
                   <div
@@ -9147,6 +9253,56 @@ watch(department, async () => {
           </tbody>
         </table>
       </div>
+      <!-- M-197 (30/11/2026): a pergunta antes de enviar o preço de UMA
+           célula — uma caixa da tela (não o confirm() do navegador), 6px
+           abaixo do número e centralizada nele, por cima da tabela (fora da
+           rolagem dela, sem ficar cortada). 260px, borda 0,75px, raio 8px,
+           sombra, recuo 10px 12px. Cancelar, Esc ou clique fora fecham sem
+           enviar; clicar em outro número troca a pergunta. -->
+      <PopoverRoot :open="!!perguntaEnvioInfo" @update:open="aoMudarPerguntaEnvio">
+        <PopoverPortal>
+          <PopoverContent
+            v-if="perguntaEnvio && perguntaEnvioInfo"
+            :reference="perguntaEnvio.ancora"
+            side="bottom"
+            align="center"
+            :side-offset="6"
+            :collision-padding="8"
+            hide-when-detached
+            aria-label="Confirmar o envio do preço"
+            data-pergunta-envio
+            class="z-[70] w-[260px] max-w-[calc(100vw-16px)] rounded-[8px] border-[0.75px] border-border bg-background px-3 py-2.5 shadow-lg"
+            @interact-outside="aoInteragirForaDaPergunta"
+            @close-auto-focus="aoFecharPerguntaFoco"
+          >
+            <p class="text-xs font-semibold text-foreground" data-pergunta-envio-titulo>
+              Enviar {{ perguntaEnvioInfo.preco }} para {{ perguntaEnvioInfo.conta }} ({{ perguntaEnvioInfo.plataforma }})?
+            </p>
+            <p class="mt-0.5 text-[11px] text-muted-foreground" data-pergunta-envio-linha>
+              {{ perguntaEnvioInfo.produto }} · {{ perguntaEnvioInfo.grupo }}
+            </p>
+            <div class="mt-2 flex justify-end gap-2">
+              <button
+                type="button"
+                class="h-7 rounded-[8px] border-[0.75px] border-border bg-background px-2.5 text-xs font-medium text-foreground hover:bg-muted"
+                data-acao="envio-cancelar"
+                @click="fecharPerguntaEnvio"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                class="h-7 rounded-[8px] border-[0.75px] border-primary bg-primary px-2.5 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-60"
+                data-acao="envio-confirmar"
+                :disabled="pushing"
+                @click="confirmarEnvio"
+              >
+                Enviar
+              </button>
+            </div>
+          </PopoverContent>
+        </PopoverPortal>
+      </PopoverRoot>
     </section>
 
     <!-- ============================================ FATURAMENTO -->

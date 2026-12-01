@@ -273,7 +273,11 @@ async function principal() {
     const secao = (t) => AJUDA.conteudo.find((s) => s.titulo === t)
     const termos = (t) => secao(t).itens.map((i) => i.termo)
     // M-195 (30/11/2026): a Condição na ordem da tela (Produto → Condição), depois do Olho.
-    assert.deepEqual(termos('Como ler uma célula'), ['Número', '"—"', 'Aviãozinho', 'Cartão vermelho', '"(!) anúncio 3863 +2"', 'Olho', 'Condição', 'Cor de fundo'])
+    // M-197 (30/11/2026): saiu o Aviãozinho; o Número diz que clicar envia.
+    assert.deepEqual(termos('Como ler uma célula'), ['Número', '"—"', 'Cartão vermelho', '"(!) anúncio 3863 +2"', 'Olho', 'Condição', 'Cor de fundo'])
+    assert.equal(secao('Como ler uma célula').itens.find((i) => i.termo === 'Número').texto,
+      'é o preço da Tabela; clique nele para enviar ao anúncio (pede confirmação).')
+    assert.deepEqual(secao('Observação').itens, ['Enviar preço exige a permissão de editar a Tabela de Preços.'])
     assert.equal(secao('Como ler uma célula').itens.find((i) => i.termo === 'Condição').texto,
       'a mesma do Produtos 2; linha com mais de um código mostra todas; passe o mouse para ver a de cada um.')
     assert.deepEqual(termos('Barra de botões'), ['Buscar', 'Plataforma e Contas', 'Layout', 'Excel', 'Atualizar', 'Reposição (ADM)', 'Margem (ADM)'])
