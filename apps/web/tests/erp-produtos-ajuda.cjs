@@ -235,12 +235,15 @@ async function principal() {
       'Nos kits, a aba Estrutura mostra os componentes.',
       'Esta tela é só para administradores.',
     ])
+    // M-201: o texto exato da Condição (uma só); o "aceita mais de uma" saiu.
+    assert.equal(item('Condição'), 'grava na hora; uma só: Avulso, Novo ou Salvado (as de Cadastros › Produtos condições).')
+    assert.ok(!JSON.stringify(CADASTRO).includes('aceita mais de uma'), 'o texto antigo da Condição saiu')
     const tudoC = JSON.stringify(CADASTRO)
     assert.ok(!JSON.stringify(CADASTRO).includes('só leitura; vêm da Tabela de Preços e do certificado do produto'), 'o texto antigo saiu')
     for (const trecho of ['É só um aviso: nada é recusado', 'Em branco, vale o da linha da Tabela de Preços',
       'fica guardada aqui e grava ao sair do campo', 'pede confirmação, porque muda o preço da linha inteira',
       'Fica travada em produto sem linha ou quando o Centro de custo é de outro departamento',
-      '(ex.: dg019.ra vira dg019.sp); mostra uma prévia e pede confirmação', 'aceita mais de uma opção marcada (as de Cadastros › Produtos condições)',
+      '(ex.: dg019.ra vira dg019.sp); mostra uma prévia e pede confirmação', 'uma só: Avulso, Novo ou Salvado (as de Cadastros › Produtos condições)',
       'abre uma janela própria', 'duas linhas também podem dividir uma pasta', 'valem para o mesmo código em qualquer tag.']) {
       assert.ok(tudoC.includes(trecho), `o cadastro fala de: ${trecho}`)
     }

@@ -6,10 +6,13 @@
   última(s) palavra(s); a variante "Branca"; o parêntese do fornecedor que volta no fim; AVULSO/
   SALVADO repetidos no fim) e o que NÃO é cor (o traço do lote, "3kg", cor fora da lista).
 - O leitor (`carregar_leitor`): o campo vence o título; sem campo vale o título (AVULSO; SALVADO
-  ou AVARIAD*, palavra inteira); a chave é o sku_base (dg019.ra e dg019.sp dividem, o kit tem a
-  sua, tamanho de mala não junta); três consultas, não importa quantos produtos.
-- A escrita: `marcar_condicoes` só acrescenta e é idempotente; `gravar_cor_se_vazia` não troca cor
-  que existe e ignora cor fora da lista; dentro de transação marcada o Histórico registra.
+  ou AVARIAD*, palavra inteira; M-201: AVULSO + SALVADO é só Salvado); a chave é o sku_base
+  (dg019.ra e dg019.sp dividem, o kit tem a sua, tamanho de mala não junta); três consultas, não
+  importa quantos produtos.
+- A escrita: `marcar_condicao` só acrescenta, é idempotente e, desde a M-201, deixa uma só (o
+  produto com outra fica como está); `gravar_condicoes` (a do PUT) recusa a segunda;
+  `gravar_cor_se_vazia` não troca cor que existe e ignora cor fora da lista; dentro de transação
+  marcada o Histórico registra.
 Só dados FALSOS (os títulos são os de exemplo do pedido); nenhuma rede.
 """
 
@@ -235,12 +238,21 @@ def test_ler_titulo_ultimas_palavras_a_cor_mais_comprida_primeiro():
     assert (lido.cor, lido.avulso, lido.limpo) == ("Preto", True, "Mala P8 (OM - PPB012)")
 
 
-def test_regra_antiga_pelo_nome_e_palavra_inteira_sem_maiusculas():
+def test_regra_pelo_nome_e_palavra_inteira_sem_maiusculas():
     assert pc.nome_diz_avulso("leite em po danone neoforte 400g AVULSO")
     assert pc.nome_diz_avulso("Fone avulso Uranyx - Branco")  # em qualquer lugar do nome
     assert not pc.nome_diz_avulso("Kit AVULSOS")
     assert not pc.nome_diz_avulso("DESAVULSO")
     assert not pc.nome_diz_avulso(None)
+    # M-201: com SALVADO/AVARIAD* junto, o nome diz só Salvado (a palavra AVULSO continua lá).
+    for nome in ("Uranyx F110L 8.128 - Preto AVULSO SALVADO", "Mala X avulso avariada"):
+        assert not pc.nome_diz_avulso(nome) and pc.nome_tem_avulso(nome), nome
+        assert pc.nome_diz_salvado(nome) and pc.condicao_pelo_nome(nome) == pc.CHAVE_SALVADO
+    assert pc.condicao_pelo_nome("Uranyx C2 16.128 - Dourado AVULSO") == pc.CHAVE_AVULSO
+    assert pc.condicao_pelo_nome("Mala Sinal P8 AVARIADA") == pc.CHAVE_SALVADO
+    # "Novo" nunca sai do nome; sem as palavras, nada.
+    for nome in ("Uranyx A17 Novo - Preto", "Uranyx A17 NOVO", "Kit AVULSOS", "", None):
+        assert pc.condicao_pelo_nome(nome) is None, nome
     assert pc.nome_diz_salvado("Mala Lisa M2 AVULSO SALVADO")
     assert pc.nome_diz_salvado("Mala avariada na alça")
     assert pc.nome_diz_salvado("Mala AVARIADO")
@@ -342,7 +354,9 @@ async def test_sem_campo_vale_o_titulo(db: AsyncSession, cena):
     assert leitor.eh_avulso("z0500", "leite em po danone neoforte 400g AVULSO")
     assert not leitor.eh_salvado("z0500", "leite em po danone neoforte 400g AVULSO")
     minusculas = "Mala Lisa M2 tamanho 20 - Cinza Escuro (DT) avulso salvado"
-    assert leitor.eh_avulso("z0501.sp", minusculas) and leitor.eh_salvado("z0501.sp", minusculas)
+    # M-201: AVULSO + SALVADO no nome = só Salvado (não é mais avulso também).
+    assert not leitor.eh_avulso("z0501.sp", minusculas)
+    assert leitor.eh_salvado("z0501.sp", minusculas)
     assert leitor.eh_salvado("z0502", "Mala Sinal P8 AVARIADA")
     # Sem sinal no título, ou sem título: nem avulso nem salvado.
     assert not leitor.eh_avulso("dg019.ra", "Uranyx A17 Pro Max 12.128 - Vermelho + Relogio")
@@ -354,10 +368,10 @@ async def test_sem_campo_vale_o_titulo(db: AsyncSession, cena):
 
 async def test_a_chave_e_o_sku_base(db: AsyncSession, cena):
     """dg019.ra e dg019.sp dividem; o kit tem a sua; tamanho de mala não junta."""
-    m = await pc.marcar_condicoes(db, "dg019.ra", ["avulso"], None)
+    m = await pc.marcar_condicao(db, "dg019.ra", "avulso", None)
     assert (m.sku_base, m.marcadas) == ("dg019", ("avulso",))
-    await pc.marcar_condicoes(db, "dg019.ra+a020.ra", ["salvado"], None)
-    await pc.marcar_condicoes(db, "b001.12.sp", ["novo"], None)
+    await pc.marcar_condicao(db, "dg019.ra+a020.ra", "salvado", None)
+    await pc.marcar_condicao(db, "b001.12.sp", "novo", None)
     await pc.gravar_cor_se_vazia(db, "DG019.SP", "Vermelho", None)
     await pc.gravar_cor_se_vazia(db, "dg019.ra+a020.ra", "Preto", None)
     await db.commit()
@@ -385,7 +399,7 @@ async def test_a_chave_e_o_sku_base(db: AsyncSession, cena):
 
 async def test_leitor_faz_tres_consultas_nao_importa_quantos_produtos(db: AsyncSession, cena):
     for i in range(40):
-        await pc.marcar_condicoes(db, f"z{i:04d}.sp", ["avulso", "salvado"], None)
+        await pc.marcar_condicao(db, f"z{i:04d}.sp", "avulso", None)
         await pc.gravar_cor_se_vazia(db, f"z{i:04d}", "Preto", None)
     await db.commit()
     with _Contador() as c:
@@ -408,50 +422,80 @@ async def test_leitor_faz_tres_consultas_nao_importa_quantos_produtos(db: AsyncS
     with _Contador() as c:
         um = await pc.carregar_leitor(db, ["z0001.ra"], tags=cad.tags)
     assert c.n == 2, c.n
-    assert um.tags == cad.tags and um.eh_salvado("z0001.sp") and um.cor("z0001") == "Preto"
+    assert um.tags == cad.tags and um.eh_avulso("z0001.sp") and um.cor("z0001") == "Preto"
 
 
 # ================================================================ a escrita
 
 
-async def test_marcar_condicoes_so_acrescenta_e_e_idempotente(db: AsyncSession, cena):
-    um = await pc.marcar_condicoes(db, "z0300.sp", ["avulso"], cena.admin.id)
+async def test_marcar_condicao_so_acrescenta_uma_so_e_e_idempotente(db: AsyncSession, cena):
+    um = await pc.marcar_condicao(db, "z0300.sp", "avulso", cena.admin.id)
     assert um == pc.Marcacao("z0300", marcadas=("avulso",))
     assert um.gravou
-    # De novo: nada gravado. Com outra: a primeira continua.
-    de_novo = await pc.marcar_condicoes(db, "z0300.ra", ["avulso"], cena.admin.id)
+    # De novo: nada gravado.
+    de_novo = await pc.marcar_condicao(db, "z0300.ra", "avulso", cena.admin.id)
     assert de_novo == pc.Marcacao("z0300", ja_tinha=("avulso",)) and not de_novo.gravou
-    dois = await pc.marcar_condicoes(db, "z0300", ["avulso", "salvado", "salvado"], None)
-    assert (dois.marcadas, dois.ja_tinha) == (("salvado",), ("avulso",))
-    # Marcar Novo NÃO desmarca as outras (a escrita nunca tira).
-    await pc.marcar_condicoes(db, "z0300", ["novo"], None)
+    # M-201: uma só — com o Avulso marcado, Salvado e Novo não entram (a que está fica).
+    for outra in ("salvado", "novo"):
+        r = await pc.marcar_condicao(db, "z0300", outra, None)
+        assert r == pc.Marcacao("z0300", motivo=pc.MOTIVO_JA_TEM_OUTRA) and not r.gravou, outra
     await db.commit()
-    assert await _marcadas(db) == [("z0300", "Avulso"), ("z0300", "Novo"), ("z0300", "Salvado")]
-    quem = dict(
-        (
-            await db.execute(
-                select(ProdutoCadastro.nome, ProdutoRegraCondicao.criado_por).join(
-                    ProdutoCadastro, ProdutoCadastro.id == ProdutoRegraCondicao.condicao_id
-                )
-            )
-        ).all()
-    )
-    assert quem == {"Avulso": cena.admin.id, "Salvado": None, "Novo": None}
+    assert await _marcadas(db) == [("z0300", "Avulso")]
+    quem = (await db.execute(select(ProdutoRegraCondicao.criado_por))).scalars().all()
+    assert quem == [cena.admin.id]
+    # Uma condição criada na tela (sem chave) também conta como "outra".
+    await _marcar_direto(db, "z0301", cena.cond["Vitrine"])
+    r = await pc.marcar_condicao(db, "z0301", "avulso", None)
+    assert r.motivo == pc.MOTIVO_JA_TEM_OUTRA
 
 
-async def test_marcar_condicoes_recusa_o_que_nao_serve(db: AsyncSession, cena):
+async def test_marcar_condicao_recusa_o_que_nao_serve(db: AsyncSession, cena):
     for ruim in ("", "   ", "a++b", ".ra"):
-        r = await pc.marcar_condicoes(db, ruim, ["avulso"], None)
+        r = await pc.marcar_condicao(db, ruim, "avulso", None)
         assert (r.sku_base, r.motivo, r.gravou) == (None, "codigo_invalido", False), ruim
     with pytest.raises(ValueError, match="vitrine"):
-        await pc.marcar_condicoes(db, "z0300", ["avulso", "vitrine"], None)
+        await pc.marcar_condicao(db, "z0300", "vitrine", None)
     # A condição saiu de Cadastros › Produtos (banco sem a carga): nada gravado para ela.
     await db.delete(cena.cond["Salvado"])
     await db.commit()
-    r = await pc.marcar_condicoes(db, "z0300", ["avulso", "salvado"], None)
-    assert (r.marcadas, r.sem_cadastro) == (("avulso",), ("salvado",))
+    r = await pc.marcar_condicao(db, "z0300", "salvado", None)
+    assert (r.marcadas, r.sem_cadastro) == ((), ("salvado",))
     await db.commit()
-    assert await _marcadas(db) == [("z0300", "Avulso")]
+    assert await _marcadas(db) == []
+
+
+async def test_gravar_condicoes_uma_so_trava_e_desmarcar_sempre_pode(db: AsyncSession, cena):
+    """A gravação do PUT (M-201): lista com 0 ou 1; marcar por cima de outra é recusado; desmarcar
+    pode, também no produto que tem duas de antes; nada de commit."""
+    av, sv, nv = (cena.cond[n].id for n in ("Avulso", "Salvado", "Novo"))
+    assert await pc.gravar_condicoes(db, "z0400", ator=cena.admin.id, lista={sv})
+    assert not await pc.gravar_condicoes(db, "z0400", ator=None, lista={sv}), "já estava"
+    with pytest.raises(pc.CondicaoUmaSoError, match="Escolha uma condição só."):
+        await pc.gravar_condicoes(db, "z0400", ator=None, lista={sv, av})
+    with pytest.raises(pc.CondicaoUmaSoError):
+        await pc.gravar_condicoes(db, "z0400", ator=None, marcar=av)
+    assert not await pc.gravar_condicoes(db, "z0400", ator=None, marcar=sv), "a mesma: nada"
+    assert await pc.gravar_condicoes(db, "z0400", ator=None, marcar=av, desmarcar=sv)
+    assert await pc.gravar_condicoes(db, "z0400", ator=None, lista={nv})
+    await db.commit()
+    assert await _marcadas(db) == [("z0400", "Novo")]
+    # As duas de antes: desmarcar uma deixa a outra; a lista com uma troca as duas.
+    for c in ("Avulso", "Salvado"):
+        await _marcar_direto(db, "z0401", cena.cond[c])
+        await _marcar_direto(db, "z0402", cena.cond[c])
+    with pytest.raises(pc.CondicaoUmaSoError):
+        await pc.gravar_condicoes(db, "z0401", ator=None, marcar=nv)
+    assert await pc.gravar_condicoes(db, "z0401", ator=None, desmarcar=av)
+    assert await pc.gravar_condicoes(db, "z0402", ator=None, lista={sv})
+    assert await pc.gravar_condicoes(db, "z0402", ator=None, lista=set())
+    await db.rollback()
+    assert await _marcadas(db) == [
+        ("z0400", "Novo"),
+        ("z0401", "Avulso"),
+        ("z0401", "Salvado"),
+        ("z0402", "Avulso"),
+        ("z0402", "Salvado"),
+    ], "não faz commit: quem chama decide"
 
 
 async def test_gravar_cor_se_vazia_nao_troca_e_ignora_cor_fora_da_lista(db: AsyncSession, cena):
@@ -490,7 +534,7 @@ async def test_gravar_cor_preenche_a_linha_que_ja_existe_sem_mexer_no_resto(db: 
 
 
 async def test_escrita_nao_faz_commit_quem_chama_decide(db: AsyncSession, cena):
-    await pc.marcar_condicoes(db, "z0700", ["avulso"], None)
+    await pc.marcar_condicao(db, "z0700", "avulso", None)
     await pc.gravar_cor_se_vazia(db, "z0700", "Preto", None)
     await db.rollback()
     assert await _marcadas(db) == []
@@ -500,11 +544,14 @@ async def test_escrita_nao_faz_commit_quem_chama_decide(db: AsyncSession, cena):
 async def test_dentro_de_transacao_marcada_o_historico_registra(db: AsyncSession, cena):
     """O gatilho do banco é o mesmo do PUT: com a transação marcada (o pedido de uma pessoa) cada
     marca e a cor viram linha do Histórico, com quem fez; sem marca (script, robô) nada."""
-    await pc.marcar_condicoes(db, "z0800", ["avulso"], None)  # sem marca: fora do Histórico
+    await pc.marcar_condicao(db, "z0800", "avulso", None)  # sem marca: fora do Histórico
     await db.commit()
     await db.execute(MARCAR_TRANSACAO, {"ator": str(cena.admin.id), "req": str(uuid4())})
-    await pc.marcar_condicoes(db, "z0801.sp", ["avulso", "salvado"], cena.admin.id)
-    await pc.marcar_condicoes(db, "z0801.sp", ["avulso"], cena.admin.id)  # nada novo
+    await pc.marcar_condicao(db, "z0801.sp", "avulso", cena.admin.id)
+    await pc.marcar_condicao(db, "z0801.sp", "avulso", cena.admin.id)  # nada novo
+    await pc.marcar_condicao(db, "z0801.sp", "salvado", cena.admin.id)  # outra: nada (M-201)
+    # A troca pelo caminho do PUT: sai Avulso, entra Salvado.
+    await pc.gravar_condicoes(db, "z0801", ator=cena.admin.id, lista={cena.cond["Salvado"].id})
     await pc.gravar_cor_se_vazia(db, "z0801.sp", "Preto", cena.admin.id)
     await db.commit()
     alteracoes = (
@@ -514,6 +561,7 @@ async def test_dentro_de_transacao_marcada_o_historico_registra(db: AsyncSession
     )
     assert [(a.tabela, a.operacao, a.rotulo) for a in alteracoes] == [
         ("produto_regra_condicoes", "I", "z0801"),
+        ("produto_regra_condicoes", "D", "z0801"),
         ("produto_regra_condicoes", "I", "z0801"),
         ("produto_regras", "I", "z0801"),
     ]

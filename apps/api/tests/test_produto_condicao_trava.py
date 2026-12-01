@@ -131,11 +131,14 @@ async def test_so_a_grafia_pode_mudar_e_a_chave_continua(client, db: AsyncSessio
     r = await client.patch(f"{CADS}/{cena.fixas['Salvado'].id}", json={"nome": "SALVADO"})
     assert r.status_code == 200, r.text
     assert await _nomes(db, cena.tipo_cond) == ["Avulso", "Novo", "SALVADO"]
-    # O sistema continua achando as três pela chave: a escrita marca com a grafia nova.
-    m = await pc.marcar_condicoes(db, "z0100.sp", ["avulso", "novo", "salvado"], None)
-    assert m.marcadas == ("avulso", "novo", "salvado") and m.sem_cadastro == ()
+    # O sistema continua achando as três pela chave: a escrita marca com a grafia nova (uma por
+    # produto desde a M-201).
+    for i, chave in enumerate(pc.CHAVES):
+        m = await pc.marcar_condicao(db, f"z010{i}.sp", chave, None)
+        assert m.marcadas == (chave,) and m.sem_cadastro == ()
     await db.commit()
-    assert (await pc.carregar_leitor(db)).condicoes("z0100") == frozenset(pc.CHAVES)
+    leitor = await pc.carregar_leitor(db)
+    assert [leitor.condicoes(f"z010{i}") for i in range(3)] == [frozenset({c}) for c in pc.CHAVES]
     # Continua travada depois de mudar a grafia.
     _recusa_fixa(
         await client.patch(f"{CADS}/{cena.fixas['Salvado'].id}", json={"nome": "Usado"}), "SALVADO"

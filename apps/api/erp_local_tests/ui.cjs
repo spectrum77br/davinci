@@ -897,11 +897,16 @@ async function menusEditor(product,{rules=regrasUranyx(),status=200,consulta,cen
       let avisos=[];
       if(method==='PUT'&&'centro_custo_id' in body){avisos=centroComoServidorM143(data,body.centro_custo_id);const c=box.centros.find(c=>c.id===body.centro_custo_id);data.centro_custo_id=c?c.id:null;data.centro_custo=c?c.nome:null;}
       if(method==='PUT'&&'cor_id' in body){if(box.corRecusa)return reply(box.corRecusa.status,box.corRecusa.body);const c=box.cores.find(c=>c.id===body.cor_id);data.cor_id=c?c.id:null;data.cor=c?c.nome:null;}
-      // M-122, como o servidor: marcar uma não desmarca as outras; a resposta em ordem A–Z.
-      if(method==='PUT'&&('condicao_marcar' in body||'condicao_desmarcar' in body)){
+      // M-122/M-201, como o servidor: a lista inteira (condicao_ids) ou uma marca/desmarca; UMA só —
+      // a lista com mais de uma, ou marcar por cima de outra, é recusada; a resposta em ordem A–Z.
+      if(method==='PUT'&&('condicao_marcar' in body||'condicao_desmarcar' in body||'condicao_ids' in body)){
         if(box.segurar)await box.segurar;
         if(box.condicaoRecusa)return reply(box.condicaoRecusa.status,box.condicaoRecusa.body);
-        const ids=new Set(data.condicao_ids||[]);if(body.condicao_marcar)ids.add(body.condicao_marcar);if(body.condicao_desmarcar)ids.delete(body.condicao_desmarcar);
+        const umaSo=()=>reply(400,{detail:{code:'condicao_uma_so',message:'Escolha uma condição só.'}});
+        let ids=new Set(data.condicao_ids||[]);
+        if('condicao_ids' in body){if(new Set(body.condicao_ids).size>1)return umaSo();ids=new Set(body.condicao_ids);}
+        if(body.condicao_desmarcar)ids.delete(body.condicao_desmarcar);
+        if(body.condicao_marcar&&!ids.has(body.condicao_marcar)){if(ids.size)return umaSo();ids.add(body.condicao_marcar);}
         const marcadas=box.condicoes.filter(c=>ids.has(c.id));data.condicao_ids=marcadas.map(c=>c.id);data.condicao_nomes=marcadas.map(c=>c.nome);
       }
       if(leve&&!new URLSearchParams(url.split('?')[1]||'').get('linha'))return reply(200,comoServidorM142({...data,linha:null,centro_custo_herdado:null,centro_custo_origem:null}));
@@ -1356,7 +1361,8 @@ test('M-109: Custo (R$) right after the Condição (M-122) shows cost_price with
 // M-122 (28/11/2026): a Condição do produto (o tipo "Condição" de Cadastros › Produtos: Avulso, Novo,
 // Salvado), no grupo VENDA no lugar da Margem mín (%). Condições de mentira só aqui (o fetch é o do teste).
 const condicoesM122=[{id:'K-AV',nome:'Avulso'},{id:'K-NO',nome:'Novo'},{id:'K-SA',nome:'Salvado'}];
-const notaM122='Só as condições cadastradas em Cadastros › Produtos condições. Pode marcar mais de uma.';
+// M-201: a nota perdeu o "Pode marcar mais de uma." (a Condição tem um valor só).
+const notaM122='Só as condições cadastradas em Cadastros › Produtos condições.';
 const z0400Regras=(extra={})=>regrasDg115({sku:'z0400',sku_base:'z0400',...extra});
 const z0400Produto=(extra={})=>dg115({sku:'z0400',name:'Uranyx C68 Plus 24.512 - Azul AVULSO SALVADO',...extra});
 test('M-122: Condição sits in VENDA where the Margem mín was (between Tag de envio and Custo) — the Cor box without arrow and a 280px menu with the Condição names of Cadastros › Produtos A–Z, read each time it opens',async()=>{
@@ -1394,52 +1400,67 @@ test('M-122: Condição sits in VENDA where the Margem mín was (between Tag de 
   assert.equal(e.requests.length,0);assert.equal(e.calls.filter(c=>c.method!=='GET').length,0);
 });
 
-test('M-122: z0400 — each click marks or unmarks only that condition and saves at once (also in modo Consulta), the others stay and the menu stays open; the box shows "Avulso, Salvado"; a refusal puts it back with the error',async()=>{
-  const e=await menusEditor(z0400Produto(),{rules:z0400Regras(),condicoes:condicoesM122,consulta:{active:true}});
+test('M-201: z0400 — the Condição is a single choice like the Cor: another one swaps, unmarking leaves it empty, saves at once (also in modo Consulta) and closes; the menu in the standard (12px, 16px blue box), A–Z; a refusal puts it back',async()=>{
+  // As opções chegam fora de ordem: a tela mostra em A–Z.
+  const e=await menusEditor(z0400Produto(),{rules:z0400Regras(),condicoes:[condicoesM122[2],condicoesM122[0],condicoesM122[1]],consulta:{active:true}});
   assert.ok(e.document.querySelector('#product-edit-form.read-only'));assert.equal(e.caixa('condicao').disabled,false);
   const puts=()=>e.calls.filter(c=>c.method==='PUT'),aberto=()=>e.cell('condicao').querySelector('[data-p2-menu-box=condicao]');
-  await e.abrir('condicao');
-  // O exemplo do pedido: marca Avulso e Salvado.
-  await e.marcar('condicao','Avulso');
-  assert.deepEqual([puts()[0].path,puts()[0].body,puts()[0].credentials],['/api/produto-regras/z0400',{condicao_marcar:'K-AV'},'same-origin']);
-  assert.ok(aberto(),'o menu continua aberto');assert.deepEqual(e.opcoes('condicao'),[['Avulso',true],['Novo',false],['Salvado',false]]);
-  assert.equal(e.caixa('condicao').textContent,'Avulso');assert.ok(!e.caixa('condicao').classList.contains('is-vazio'));
-  assert.match(e.notice(),/Condição de z0400: Avulso\./);
+  let menu=await e.abrir('condicao');
+  assert.deepEqual(e.opcoes('condicao'),[['Avulso',false],['Novo',false],['Salvado',false]],'A–Z');
+  assert.equal(menu.firstElementChild.textContent,notaM122);assert.doesNotMatch(menu.textContent,/Pode marcar mais de uma/);
+  // O menu no padrão: opções com 12px e a caixinha de 16px azul (o CSS de verdade).
+  withRealCss(e.document);
+  const linha=menu.querySelector('label.p2-menu-linha'),caixinha=linha.querySelector('input[type=checkbox]'),css=e.w.getComputedStyle(linha),cx=e.w.getComputedStyle(caixinha);
+  // O azul é o --accent da tela (#285be7, o mesmo das caixinhas dos outros menus).
+  assert.equal(css.fontSize,'12px');assert.equal(cx.width,'16px');assert.equal(cx.height,'16px');assert.equal(cx.accentColor,'var(--accent)');
+  assert.equal(e.w.getComputedStyle(e.document.documentElement).getPropertyValue('--accent').trim(),'#285be7');
+  // Marca Salvado: grava na hora (a lista com ela) e fecha, como a Cor.
   await e.marcar('condicao','Salvado');
-  assert.deepEqual(puts().at(-1).body,{condicao_marcar:'K-SA'},'marcar uma não desmarca a outra');
-  assert.ok(aberto());assert.deepEqual(e.opcoes('condicao'),[['Avulso',true],['Novo',false],['Salvado',true]]);
-  assert.equal(e.caixa('condicao').textContent,'Avulso, Salvado');assert.match(e.notice(),/Condição de z0400: Avulso, Salvado\./);
-  assert.equal(e.mine('/api/produto-cadastros/condicoes').length,1,'sem fechar o menu, sem reler a lista');
-  // Enquanto grava: a caixinha e a caixa já mostram a troca, o resto do menu espera.
+  assert.deepEqual([puts()[0].path,puts()[0].body,puts()[0].credentials],['/api/produto-regras/z0400',{condicao_ids:['K-SA']},'same-origin']);
+  assert.equal(aberto(),null,'fecha, como a Cor');
+  assert.equal(e.caixa('condicao').textContent,'Salvado');assert.ok(!e.caixa('condicao').classList.contains('is-vazio'));
+  assert.match(e.notice(),/Condição de z0400: Salvado\./);
+  // Marcar outra TROCA (não soma).
+  await e.abrir('condicao');assert.deepEqual(e.opcoes('condicao'),[['Avulso',false],['Novo',false],['Salvado',true]]);
+  // Enquanto grava, a caixa já mostra a escolhida e o menu espera.
   let solta;e.box.segurar=new Promise(r=>{solta=r;});
   const novo=[...aberto().querySelectorAll('[data-p2-menu-opcao]')].find(i=>i.closest('label').textContent==='Novo');novo.click();await ticks();
-  assert.equal(e.caixa('condicao').textContent,'Avulso, Novo, Salvado');
-  assert.deepEqual(e.opcoes('condicao'),[['Avulso',true],['Novo',true],['Salvado',true]]);
+  assert.equal(e.caixa('condicao').textContent,'Novo');
   assert.ok([...aberto().querySelectorAll('input[type=checkbox]')].every(i=>i.disabled));assert.match(aberto().textContent,/Gravando…/);
   e.box.segurar=null;solta();await ticks(10);
-  assert.ok(aberto());assert.equal(e.caixa('condicao').textContent,'Avulso, Novo, Salvado');assert.ok([...aberto().querySelectorAll('input[type=checkbox]')].every(i=>!i.disabled));
-  // Desmarcar tira só aquela.
-  await e.marcar('condicao','Avulso');
-  assert.deepEqual(puts().at(-1).body,{condicao_desmarcar:'K-AV'});
-  assert.deepEqual(e.opcoes('condicao'),[['Avulso',false],['Novo',true],['Salvado',true]]);assert.equal(e.caixa('condicao').textContent,'Novo, Salvado');
-  await e.marcar('condicao','Novo');await e.marcar('condicao','Salvado');
-  assert.deepEqual(puts().slice(-2).map(c=>c.body),[{condicao_desmarcar:'K-NO'},{condicao_desmarcar:'K-SA'}]);
+  assert.deepEqual(puts().at(-1).body,{condicao_ids:['K-NO']});
+  assert.equal(aberto(),null);assert.equal(e.caixa('condicao').textContent,'Novo');assert.match(e.notice(),/Condição de z0400: Novo\./);
+  // Desmarcar a marcada deixa vazio ("—").
+  await e.abrir('condicao');await e.marcar('condicao','Novo');
+  assert.deepEqual(puts().at(-1).body,{condicao_desmarcar:'K-NO'});
   assert.equal(e.caixa('condicao').textContent,'—');assert.ok(e.caixa('condicao').classList.contains('is-vazio'));assert.match(e.notice(),/z0400 ficou sem condição/);
-  // O DaVinci recusa (a condição saiu de Cadastros): volta ao que era, o erro no menu e na tela, o menu aberto.
-  await e.marcar('condicao','Novo');
-  const recusa='Condição não encontrada: ela pode ter sido excluída em Cadastros › Produtos condições. Feche e abra o produto de novo.';
-  e.box.condicaoRecusa={status:400,body:{detail:{code:'condicao_invalida',message:recusa}}};
-  await e.marcar('condicao','Avulso');
-  assert.ok(aberto());assert.deepEqual(e.opcoes('condicao'),[['Avulso',false],['Novo',true],['Salvado',false]]);
-  assert.equal(e.caixa('condicao').textContent,'Novo');
-  assert.equal(aberto().querySelector('[role=alert]').textContent,recusa);
+  // O DaVinci recusa: a caixa volta ao que era e a tela mostra o motivo.
+  await e.abrir('condicao');await e.marcar('condicao','Avulso');
+  assert.equal(e.caixa('condicao').textContent,'Avulso');
+  const recusa='Escolha uma condição só.';
+  e.box.condicaoRecusa={status:400,body:{detail:{code:'condicao_uma_so',message:recusa}}};
+  await e.abrir('condicao');await e.marcar('condicao','Salvado');
+  assert.equal(aberto(),null);assert.equal(e.caixa('condicao').textContent,'Avulso','falhou: volta ao que era');
   assert.equal(e.notice(),recusa);assert.ok(e.document.getElementById('notice').classList.contains('error'));
-  // Só cada marca/desmarca foi ao DaVinci: nada da Margem mín, da Cor, da lista inteira nem do condition do Bling.
-  assert.ok(puts().every(c=>Object.keys(c.body).length===1&&('condicao_marcar' in c.body||'condicao_desmarcar' in c.body)));
+  // Só a Condição foi ao DaVinci (uma escolha por vez): nada da Margem mín, da Cor nem do condition do Bling.
+  assert.ok(puts().every(c=>Object.keys(c.body).length===1&&(c.body.condicao_ids?.length===1||'condicao_desmarcar' in c.body)));
   // Nada passou pelo ERP (o modo Consulta trava o cadastro, não a Condição) nem deixou o cadastro "sujo".
   assert.equal(e.requests.length,0);assert.notEqual(e.document.querySelector('#product-edit-form').dataset.dirty,'true');
-  // Clique fora fecha o menu.
-  e.document.querySelector('header h1').click();await ticks();assert.equal(aberto(),null);
+});
+
+test('M-201: a product that still has two conditions (from before) shows both; unmarking one keeps the other; choosing another swaps both',async()=>{
+  const regras=()=>z0400Regras({condicao_ids:['K-AV','K-SA'],condicao_nomes:['Avulso','Salvado']});
+  const e=await menusEditor(z0400Produto(),{rules:regras(),condicoes:condicoesM122});
+  const puts=()=>e.calls.filter(c=>c.method==='PUT');
+  assert.equal(e.caixa('condicao').textContent,'Avulso, Salvado');
+  await e.abrir('condicao');assert.deepEqual(e.opcoes('condicao'),[['Avulso',true],['Novo',false],['Salvado',true]]);
+  await e.marcar('condicao','Avulso');
+  assert.deepEqual(puts().at(-1).body,{condicao_desmarcar:'K-AV'});
+  assert.equal(e.caixa('condicao').textContent,'Salvado');assert.match(e.notice(),/Condição de z0400: Salvado\./);
+  const t=await menusEditor(z0400Produto(),{rules:regras(),condicoes:condicoesM122});
+  await t.abrir('condicao');await t.marcar('condicao','Novo');
+  assert.deepEqual(t.calls.filter(c=>c.method==='PUT').at(-1).body,{condicao_ids:['K-NO']});
+  assert.equal(t.caixa('condicao').textContent,'Novo');
 });
 
 test('M-122: the condition is by the code without the tag, a kit keeps its own; who is not admin sees it locked; without the DaVinci locked "—"; Salvar produto never sends it and the Bling condition goes back as loaded',async()=>{
@@ -1456,6 +1477,7 @@ test('M-122: the condition is by the code without the tag, a kit keeps its own; 
   // O kit marca pelo código dele (o DaVinci guarda em dg115+a001).
   const k=await menusEditor(dg115({sku:'dg115.ci+a001.ci',kind:'kit',structure:{version:1,mode:'virtual',components:[{sku:'dg115.ci',quantity:'1'}],expanded:[]}}),{rules:regrasDg115({sku:'dg115.ci+a001.ci',sku_base:'dg115+a001'}),condicoes:condicoesM122});
   await k.abrir('condicao');await k.marcar('condicao','Novo');
+  assert.deepEqual(k.calls.filter(c=>c.method==='PUT')[0].body,{condicao_ids:['K-NO']},'M-201: a escolha vai como a lista com ela');
   assert.equal(k.calls.filter(c=>c.method==='PUT')[0].path,'/api/produto-regras/dg115.ci%2Ba001.ci');assert.match(k.notice(),/Condição de dg115\+a001: Novo\./);
   // Quem não é administrador vê as condições, travadas (nem abre o menu).
   const v=await menusEditor(dg115(),{rules:regrasDg115({pode_editar:false,condicao_ids:['K-NO'],condicao_nomes:['Novo']}),condicoes:condicoesM122});
@@ -4412,7 +4434,13 @@ test('Título limpo: the rule — only what the Cor and the Condição already k
  assert.deepEqual(lido('Uranyx C2 4+256 Roxo AVULSO','Roxo',['Novo','Salvado']),['Uranyx C2 4+256 AVULSO',true,false],'Salvado não tira AVULSO');
  assert.deepEqual(lido('Fone Uranyx UFB10 - Branco AVULSO','',['Novo']),['Fone Uranyx UFB10 - Branco AVULSO',false,false]);
  assert.deepEqual(lido(tlMala,'',['Avulso']),['Mala Lisa M2 tamanho 20 - Cinza Escuro (DT - DTLG014 - DT14) SALVADO',false,true]);
- assert.deepEqual(lido(tlMala,'',['Salvado']),['Mala Lisa M2 tamanho 20 - Cinza Escuro (DT - DTLG014 - DT14) AVULSO',false,true]);
+ // M-201 (30/11/2026): "AVULSO SALVADO" é Salvado — com só Salvado marcado, o AVULSO junto do SALVADO
+ // no fim sai também (antes voltava: "… (DT - DTLG014 - DT14) AVULSO"); sozinho, sem SALVADO, fica.
+ assert.deepEqual(lido(tlMala,'',['Salvado']),['Mala Lisa M2 tamanho 20 - Cinza Escuro (DT - DTLG014 - DT14)',false,true]);
+ assert.deepEqual(lido('Uranyx F110L 8.128 - Preto AVULSO SALVADO','Preto',['Salvado']),['Uranyx F110L 8.128',true,true],'z2819 com só Salvado: como na prévia');
+ assert.deepEqual(lido('Uranyx F105 12.64 - Preto + cartão 64GB AVULSO SALVADO AVULSO SALVADO','Preto',['Salvado']),['Uranyx F105 12.64 + cartão 64GB',true,true],'z2814: as palavras repetidas também');
+ assert.deepEqual(lido(tlLote,'',['Salvado']),['Lote ABS zABS-03 - 2 Mala 28 + 2 Mala 24 + 1 Frasqueira 12',false,true]);
+ assert.deepEqual(lido('Mala X - Preto AVULSO (DT - 1) SALVADO','Preto',['Salvado']),['Mala X (DT - 1)',true,true],'o AVULSO antes do parêntese também');
  assert.deepEqual(lido('Mala Sinal P8 tamanho 24 - Preto AVARIADO','Preto',['Salvado']),['Mala Sinal P8 tamanho 24',true,true],'AVARIADO é do Salvado');
  assert.deepEqual(lido('Mala Sinal P8 tamanho 24 - Preto AVARIADO','Preto',['Avulso']),['Mala Sinal P8 tamanho 24 AVARIADO',true,false]);
  assert.deepEqual(lido('Mala X - Preto AVULSO (DT - 1)','Preto',['Avulso']),['Mala X (DT - 1)',true,true],'a palavra antes do parêntese também sai');

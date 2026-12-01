@@ -29,25 +29,34 @@ O que mora aqui:
     - SE o produto tem ALGUMA condição marcada (qualquer uma, também as criadas na tela), vale o
       campo: é avulso só se "Avulso" está marcado, é salvado só se "Salvado" está marcado — o
       título não é olhado;
-    - SE não tem nenhuma, vale a regra antiga pela palavra no nome: AVULSO; SALVADO ou AVARIAD*
-      (avariado, avariada…), palavra inteira, sem diferenciar maiúsculas (`nome_diz_avulso` /
-      `nome_diz_salvado`).
+    - SE não tem nenhuma, vale a regra pelo nome (`condicao_pelo_nome`): SALVADO ou AVARIAD*
+      (avariado, avariada…) = Salvado; AVULSO = Avulso; palavra inteira, sem diferenciar
+      maiúsculas. M-201 (30/11/2026): com AVULSO E SALVADO/AVARIAD* no nome é SÓ Salvado ("não
+      existe condição avulso salvado"); "Novo" nunca sai do nome.
 
 * `ler_titulo(nome, cores)` — leitor PURO do título do Bling (a mesma regra conferida contra os
   2.374 produtos ativos em 30/11): o título sem a cor e sem AVULSO/SALVADO, a cor (o nome oficial
   da lista ou None) e os dois sinais. Nunca trata como cor o que não está na lista.
 
-* `marcar_condicoes` e `gravar_cor_se_vazia` — a escrita, IDEMPOTENTE, com os mesmos comandos do
-  PUT /api/produto-regras/{sku} (routers/produto_regras: `condicao_marcar` e `cor_id`) e as mesmas
-  conferências (a condição tem de ser do tipo Condição; a cor, do tipo Cor). Só ACRESCENTAM:
-  nenhuma condição é desmarcada e nenhuma cor é trocada. NÃO fazem commit — quem chama decide.
+* `gravar_condicoes` — M-201 (30/11/2026): a gravação da Condição do PUT /api/produto-regras/{sku}
+  (routers/produto_regras), num lugar só, para a rota e para as cargas: UMA condição só por produto
+  (ou nenhuma). Trava o produto (pela chave) enquanto confere e grava; a lista inteira com mais de
+  uma, ou marcar uma por cima de outra que continua, é recusada (`CondicaoUmaSoError`, "Escolha uma
+  condição só."). Desmarcar sempre pode (o produto que ainda tem duas, de antes, sai delas assim).
+
+* `marcar_condicao` e `gravar_cor_se_vazia` — a escrita das cargas e da Devolução, IDEMPOTENTE, com
+  os mesmos comandos do PUT e as mesmas conferências (a condição tem de ser do tipo Condição; a
+  cor, do tipo Cor). Só ACRESCENTAM: nenhuma condição é desmarcada nem trocada (produto que já tem
+  OUTRA condição fica como está, `motivo="ja_tem_outra"`) e nenhuma cor é trocada. NÃO fazem
+  commit — quem chama decide.
   O Histórico é o gatilho do banco: registra sozinho quando a gravação acontece dentro do pedido
   de uma pessoa (a transação já vem marcada, historico/banco.py); rodando por script ou robô não
   há pedido, então fica só o `criado_por`/`atualizado_por` (o `ator`, que pode ser None).
 
 * `marcar_produto_criado` — o que a Devolução faz quando cria um código novo
-  (services/devolution_stock_return): marca Avulso (e Salvado: quando voltou como usado OU quando
-  o produto original já é salvado) e copia a Cor do produto original.
+  (services/devolution_stock_return): marca Avulso — ou, desde a M-201, SÓ Salvado quando voltou
+  como usado OU quando o produto original já é salvado (o nome do código novo diz "AVULSO
+  SALVADO", que pela regra do nome é Salvado) — e copia a Cor do produto original.
 """
 
 from __future__ import annotations
@@ -58,7 +67,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -93,20 +102,38 @@ def chave_da_condicao(nome: str | None) -> str | None:
     return k if k in CHAVES else None
 
 
-# --------------------------------------------------------------- a regra antiga (pelo nome)
+# --------------------------------------------------------------- a regra pelo nome
 
 _RE_AVULSO = re.compile(r"\bAVULSO\b", re.IGNORECASE)
 _RE_SALVADO = re.compile(r"\b(?:SALVADO|AVARIAD\w*)\b", re.IGNORECASE)
 
 
-def nome_diz_avulso(nome: str | None) -> bool:
-    """A palavra AVULSO (inteira, em qualquer lugar do nome, sem diferenciar maiúsculas)."""
+def nome_tem_avulso(nome: str | None) -> bool:
+    """Só a PALAVRA AVULSO (inteira, em qualquer lugar do nome, sem diferenciar maiúsculas). Não é a
+    regra: "… AVULSO SALVADO" tem a palavra e é Salvado (`condicao_pelo_nome`)."""
     return bool(_RE_AVULSO.search(nome or ""))
 
 
 def nome_diz_salvado(nome: str | None) -> bool:
     """A palavra SALVADO ou AVARIAD* (avariado, avariada…), inteira, sem diferenciar maiúsculas."""
     return bool(_RE_SALVADO.search(nome or ""))
+
+
+def nome_diz_avulso(nome: str | None) -> bool:
+    """O nome diz Avulso: a palavra AVULSO SEM SALVADO/AVARIAD* (M-201, 30/11/2026: com as duas
+    palavras o produto é só Salvado)."""
+    return nome_tem_avulso(nome) and not nome_diz_salvado(nome)
+
+
+def condicao_pelo_nome(nome: str | None) -> str | None:
+    """A condição que o NOME diz, uma só (M-201): SALVADO ou AVARIAD* → 'salvado' (também com
+    AVULSO junto: "AVULSO SALVADO" é Salvado); só AVULSO → 'avulso'; nenhuma das palavras → None.
+    "Novo" nunca sai do nome."""
+    if nome_diz_salvado(nome):
+        return CHAVE_SALVADO
+    if nome_tem_avulso(nome):
+        return CHAVE_AVULSO
+    return None
 
 
 # --------------------------------------------------------------- o leitor (campo)
@@ -152,7 +179,8 @@ class LeitorProduto:
         return self.cor_por_base.get(self.base(sku))
 
     def eh_avulso(self, sku: str | None, nome: str | None = None) -> bool:
-        """Avulso? Com condição marcada vale o campo; sem nenhuma, a palavra AVULSO no `nome`."""
+        """Avulso? Com condição marcada vale o campo; sem nenhuma, o `nome` (AVULSO sem
+        SALVADO/AVARIAD*: com as duas palavras é só Salvado, M-201)."""
         if self.marcado(sku):
             return CHAVE_AVULSO in self.condicoes(sku)
         return nome_diz_avulso(nome)
@@ -343,7 +371,7 @@ def ler_titulo(nome: str | None, cores: Iterable[str] | CoresDoTitulo) -> Titulo
     return TituloLido(" ".join(limpo.split()), cor, cor_texto, avulso, salvado)
 
 
-# --------------------------------------------------------------- a escrita (só acrescenta)
+# --------------------------------------------------------------- a escrita
 
 
 @dataclass(frozen=True)
@@ -391,11 +419,95 @@ async def carregar_cadastros(session: AsyncSession) -> Cadastros:
     return Cadastros(tags, condicao_ids, cores)
 
 
+# M-201 (30/11/2026): uma condição só por produto (ou nenhuma).
+MSG_UMA_SO = "Escolha uma condição só."
+MOTIVO_JA_TEM_OUTRA = "ja_tem_outra"
+
+
+class CondicaoUmaSoError(ValueError):
+    """O pedido deixaria o produto com mais de uma condição (M-201)."""
+
+    def __init__(self) -> None:
+        super().__init__(MSG_UMA_SO)
+
+
+async def travar_condicoes(session: AsyncSession, base: str) -> None:
+    """Trava a Condição do produto (pela chave) até o fim da transação: duas gravações ao mesmo
+    tempo no mesmo produto (dois cliques, a tela e a Devolução) esperam uma pela outra, e a
+    conferência de "uma só" vale até o commit."""
+    await session.execute(
+        text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"),
+        {"k": f"produto_regra_condicoes:{base}"},
+    )
+
+
+async def condicoes_marcadas(session: AsyncSession, base: str) -> set[UUID]:
+    """Os ids das condições marcadas no produto (pela chave), lidos agora."""
+    return set(
+        (
+            await session.execute(
+                select(ProdutoRegraCondicao.condicao_id).where(
+                    ProdutoRegraCondicao.sku_base == base
+                )
+            )
+        ).scalars()
+    )
+
+
+async def gravar_condicoes(
+    session: AsyncSession,
+    base: str,
+    *,
+    ator: UUID | None,
+    lista: set[UUID] | None = None,
+    marcar: UUID | None = None,
+    desmarcar: UUID | None = None,
+) -> bool:
+    """A gravação da Condição do PUT /api/produto-regras/{sku} (M-201): a `lista` inteira (zero ou
+    uma) OU uma marca (`marcar`) e/ou uma desmarca (`desmarcar`). Devolve se gravou alguma coisa.
+
+    UMA SÓ: a lista com mais de uma, ou marcar uma nova enquanto outra continua marcada, levanta
+    `CondicaoUmaSoError` (nada gravado; quem chama desfaz a transação). Desmarcar sempre pode — o
+    produto que ainda tem duas (de antes da M-201) sai delas desmarcando ou trocando pela lista.
+    Marcar a que já está marcada não grava nada. Os ids já vêm conferidos (tipo Condição) por quem
+    chama. `ator` vai em `criado_por` da linha nova. NÃO faz commit. O Histórico registra quando a
+    transação é de uma pessoa (o gatilho do banco); numa carga, não."""
+    if lista is not None and len(lista) > 1:
+        raise CondicaoUmaSoError
+    await travar_condicoes(session, base)
+    atuais = await condicoes_marcadas(session, base)
+    if lista is not None:
+        a_marcar, a_tirar = lista - atuais, atuais - lista
+    else:
+        a_tirar = {desmarcar} & atuais if desmarcar is not None else set()
+        a_marcar = {marcar} - atuais if marcar is not None else set()
+        if a_marcar and len((atuais - a_tirar) | a_marcar) > 1:
+            raise CondicaoUmaSoError
+    gravou = False
+    if a_tirar:
+        r = await session.execute(
+            delete(ProdutoRegraCondicao).where(
+                ProdutoRegraCondicao.sku_base == base,
+                ProdutoRegraCondicao.condicao_id.in_(a_tirar),
+            )
+        )
+        gravou = bool(r.rowcount)
+    for condicao_id in sorted(a_marcar, key=str):
+        r = await session.execute(
+            pg_insert(ProdutoRegraCondicao)
+            .values(sku_base=base, condicao_id=condicao_id, criado_por=ator)
+            .on_conflict_do_nothing()
+        )
+        gravou = gravou or bool(r.rowcount)
+    return gravou
+
+
 @dataclass(frozen=True)
 class Marcacao:
-    """O resultado de `marcar_condicoes`. `marcadas` = as que entraram AGORA; `ja_tinha` = as que
-    já estavam (nada gravado); `sem_cadastro` = chaves pedidas que não têm o nome em Cadastros ›
-    Produtos (nada gravado para elas); `motivo` = por que nada foi feito (None = fez)."""
+    """O resultado de `marcar_condicao`. `marcadas` = a que entrou AGORA; `ja_tinha` = a que já
+    estava (nada gravado); `sem_cadastro` = a chave pedida sem o nome em Cadastros › Produtos (nada
+    gravado); `motivo` = por que nada foi feito (None = fez): "codigo_invalido" ou, desde a M-201,
+    "ja_tem_outra" (o produto já tem OUTRA condição; uma só por produto, a que está fica)."""
 
     sku_base: str | None
     marcadas: tuple[str, ...] = ()
@@ -408,44 +520,43 @@ class Marcacao:
         return bool(self.marcadas)
 
 
-async def marcar_condicoes(
+async def marcar_condicao(
     session: AsyncSession,
     sku: str | None,
-    chaves: Iterable[str],
+    chave: str,
     ator: UUID | None,
     *,
     cadastros: Cadastros | None = None,
 ) -> Marcacao:
-    """Marca no produto (pela chave `sku_base`) as condições pedidas ('avulso', 'novo',
-    'salvado'). SÓ ACRESCENTA: o que já está marcado continua, nada é desmarcado; marcar de novo
-    não grava nada. O mesmo comando do PUT /api/produto-regras/{sku} (`condicao_marcar`).
+    """Marca no produto (pela chave `sku_base`) a condição pedida ('avulso', 'novo' ou 'salvado')
+    SE ele ainda não tem nenhuma (M-201: uma só por produto). SÓ ACRESCENTA: a que já está fica —
+    a mesma (`ja_tinha`) ou outra (`motivo="ja_tem_outra"`, nada gravado); nada é desmarcado. Com a
+    mesma trava do PUT /api/produto-regras/{sku} (`gravar_condicoes`).
 
     `ator` = o id da pessoa (vai em `criado_por`) ou None. NÃO faz commit. Código que não serve de
     chave (vazio, peça vazia) → `motivo="codigo_invalido"`. Chave que não é uma das três →
     ValueError (erro de quem chamou)."""
-    pedidas = tuple(dict.fromkeys(chaves))
-    estranhas = [c for c in pedidas if c not in CHAVES]
-    if estranhas:
-        raise ValueError(f"condição sem chave fixa: {', '.join(map(str, estranhas))}")
+    if chave not in CHAVES:
+        raise ValueError(f"condição sem chave fixa: {chave}")
     cad = cadastros or await carregar_cadastros(session)
     base = base_valida(sku, cad.tags)
     if base is None:
         return Marcacao(None, motivo="codigo_invalido")
-    marcadas: list[str] = []
-    ja_tinha: list[str] = []
-    sem_cadastro: list[str] = []
-    for chave in pedidas:
-        condicao_id = cad.condicao_ids.get(chave)
-        if condicao_id is None:
-            sem_cadastro.append(chave)
-            continue
-        r = await session.execute(
-            pg_insert(ProdutoRegraCondicao)
-            .values(sku_base=base, condicao_id=condicao_id, criado_por=ator)
-            .on_conflict_do_nothing()
-        )
-        (marcadas if r.rowcount else ja_tinha).append(chave)
-    return Marcacao(base, tuple(marcadas), tuple(ja_tinha), tuple(sem_cadastro))
+    condicao_id = cad.condicao_ids.get(chave)
+    if condicao_id is None:
+        return Marcacao(base, sem_cadastro=(chave,))
+    await travar_condicoes(session, base)
+    atuais = await condicoes_marcadas(session, base)
+    if condicao_id in atuais:
+        return Marcacao(base, ja_tinha=(chave,))
+    if atuais:
+        return Marcacao(base, motivo=MOTIVO_JA_TEM_OUTRA)
+    await session.execute(
+        pg_insert(ProdutoRegraCondicao)
+        .values(sku_base=base, condicao_id=condicao_id, criado_por=ator)
+        .on_conflict_do_nothing()
+    )
+    return Marcacao(base, marcadas=(chave,))
 
 
 # Os motivos de `gravar_cor_se_vazia`.
@@ -541,13 +652,14 @@ async def marcar_produto_criado(
     cadastros: Cadastros | None = None,
 ) -> ProdutoCriadoMarcado:
     """A Devolução acabou de criar `sku_novo` (z0093, z0093.sp…) para a unidade que voltou de
-    `sku_original`: marca a Condição do código novo — Avulso, e também Salvado — e copia a Cor do
-    produto original, se ele tem cor no campo e o novo não.
+    `sku_original`: marca a Condição do código novo — UMA só (M-201, 30/11/2026): Salvado ou, se
+    não, Avulso — e copia a Cor do produto original, se ele tem cor no campo e o novo não.
 
-    Salvado entra quando a unidade voltou como usada (`salvado`) OU quando o produto ORIGINAL já é
-    salvado: a devolução "Novo" de um z salvado continua sendo um salvado (e o nome do código
-    novo, clonado do original, continua dizendo SALVADO — o campo não pode desmentir o nome que a
-    própria devolução escreveu). O original é lido pela REGRA DE TRANSIÇÃO de sempre
+    Salvado (no lugar do Avulso; antes da M-201 eram os dois) quando a unidade voltou como usada
+    (`salvado`) OU quando o produto ORIGINAL já é salvado: a devolução "Novo" de um z salvado
+    continua sendo um salvado (e o nome do código novo, clonado do original, continua dizendo
+    SALVADO — o campo não pode desmentir o nome que a própria devolução escreveu; "AVULSO
+    SALVADO" no nome é Salvado). O original é lido pela REGRA DE TRANSIÇÃO de sempre
     (`LeitorProduto.eh_salvado`): com alguma condição marcada vale o campo dele; sem nenhuma, a
     palavra SALVADO/AVARIAD* em `nome_original` (o nome que o código novo clonou).
 
@@ -572,8 +684,8 @@ async def marcar_produto_criado(
         if original is not None
         else nome_diz_salvado(nome_original)
     )
-    chaves = (CHAVE_AVULSO, CHAVE_SALVADO) if salvado or do_original else (CHAVE_AVULSO,)
-    marcacao = await marcar_condicoes(session, sku_novo, chaves, ator, cadastros=cad)
+    chave = CHAVE_SALVADO if salvado or do_original else CHAVE_AVULSO
+    marcacao = await marcar_condicao(session, sku_novo, chave, ator, cadastros=cad)
     cor: CorGravada | None = None
     nome_cor = original.cor(sku_original) if original is not None else None
     if nome_cor:

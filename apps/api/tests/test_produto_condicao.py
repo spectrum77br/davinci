@@ -13,10 +13,13 @@
   RENOMEAR pode e o produto mostra o nome novo; GET /condicoes (o menu) em ordem A–Z. Desde
   30/11/2026 esses testes usam condições criadas na tela: Avulso, Novo e Salvado não trocam de
   nome nem saem (tests/test_produto_condicao_trava.py).
-- GET/PUT /api/produto-regras/{sku}: MAIS DE UMA condição por produto; marcar uma não desmarca a
-  outra; pelo código sem a tag (dg019.ra = dg019.sp; o kit tem as suas); A–Z; lista inteira troca;
-  recusa id que não é Condição; quem só vê lê e não grava; a Margem mín continua aceita e guardada;
-  o Histórico registra cada marca e desmarca com o nome.
+- GET/PUT /api/produto-regras/{sku}: M-201 (30/11/2026) UMA condição só por produto (ou nenhuma):
+  a lista com mais de uma e marcar uma por cima de outra são recusadas com "Escolha uma condição
+  só." (400 `condicao_uma_so`, nada gravado, nem os outros campos do pedido); a lista com uma troca;
+  desmarcar sempre pode (o produto que tem duas, de antes, sai delas assim); a leitura continua em
+  lista (condicao_ids/condicao_nomes). Pelo código sem a tag (dg019.ra = dg019.sp; o kit tem a
+  sua); recusa id que não é Condição; quem só vê lê e não grava; a Margem mín continua aceita e
+  guardada; o Histórico registra cada marca e desmarca com o nome.
 - POST /api/produto-regras/lista: `condicao_ids`/`condicao_nomes` de cada produto, com número fixo
   de consultas.
 Só dados FALSOS; nenhuma rede.
@@ -140,34 +143,72 @@ async def _marcadas(db: AsyncSession) -> list[tuple[str, str]]:
 # ================================================================ cadastro do produto (GET/PUT)
 
 
-async def test_varias_condicoes_por_produto_marcar_nao_desmarca_a_outra(
+async def test_uma_condicao_so_marcar_outra_por_cima_e_recusado(
     client, auth_as, cena, db: AsyncSession
 ):
+    """M-201: uma condição só. Marcar uma por cima de outra é recusado com o aviso do pedido; a
+    troca vai pela lista inteira (o menu do cadastro manda condicao_ids com a escolhida)."""
     auth_as(cena.admin)
     r = await client.get(f"{REGRAS}/z0400.sp")
     assert r.status_code == 200, r.text
     assert _cond(r) == ([], []), "nenhum produto nasce com condição"
-    # Salvado primeiro, depois Avulso: as duas ficam, em ordem A–Z.
     r = await _put(client, "z0400.sp", condicao_marcar=str(cena.salvado.id))
     assert r.status_code == 200, r.text
     assert _cond(r) == ([str(cena.salvado.id)], ["Salvado"])
-    r = await _put(client, "z0400.sp", condicao_marcar=str(cena.avulso.id))
-    assert _cond(r) == ([str(cena.avulso.id), str(cena.salvado.id)], ["Avulso", "Salvado"])
     assert r.json()["sku_base"] == "z0400"
-    # Marcar a que já está marcada não muda nada (nem duplica).
+    # Marcar outra com o Salvado marcado: recusado, nada muda.
     r = await _put(client, "z0400.sp", condicao_marcar=str(cena.avulso.id))
-    assert _cond(r)[1] == ["Avulso", "Salvado"]
-    assert await _marcadas(db) == [("z0400", "Avulso"), ("z0400", "Salvado")]
+    assert r.status_code == 400, r.text
+    assert r.json()["detail"] == {"code": "condicao_uma_so", "message": "Escolha uma condição só."}
+    assert await _marcadas(db) == [("z0400", "Salvado")]
+    # Marcar a que já está marcada não muda nada (nem duplica).
+    r = await _put(client, "z0400.sp", condicao_marcar=str(cena.salvado.id))
+    assert r.status_code == 200 and _cond(r)[1] == ["Salvado"]
     # Só a condição: a linha de produto_regras (Margem mín, Cor…) não é criada.
     assert await db.get(ProdutoRegra, "z0400") is None
-    # Desmarcar uma deixa a outra; desmarcar a que não está marcada não faz nada.
-    r = await _put(client, "z0400.ci", condicao_desmarcar=str(cena.avulso.id))
-    assert _cond(r) == ([str(cena.salvado.id)], ["Salvado"])
+    # Trocar = a lista inteira com a escolhida (o que o menu do cadastro manda).
+    r = await _put(client, "z0400.ci", condicao_ids=[str(cena.avulso.id)])
+    assert r.status_code == 200 and _cond(r) == ([str(cena.avulso.id)], ["Avulso"])
+    # Trocar pela marca + desmarca da que estava também pode (fica uma só).
+    r = await _put(
+        client,
+        "z0400.ci",
+        condicao_marcar=str(cena.novo.id),
+        condicao_desmarcar=str(cena.avulso.id),
+    )
+    assert r.status_code == 200 and _cond(r)[1] == ["Novo"]
+    # Desmarcar a marcada deixa vazio; desmarcar a que não está marcada não faz nada.
     r = await _put(client, "z0400.ci", condicao_desmarcar=str(cena.novo.id))
-    assert _cond(r)[1] == ["Salvado"]
+    assert _cond(r) == ([], [])
+    r = await _put(client, "z0400.ci", condicao_desmarcar=str(cena.novo.id))
+    assert r.status_code == 200 and _cond(r) == ([], [])
+    assert await _marcadas(db) == []
 
 
-async def test_vale_pelo_codigo_sem_a_tag_e_o_kit_tem_as_suas(client, auth_as, cena):
+async def test_produto_com_duas_de_antes_sai_delas_desmarcando_ou_trocando(
+    client, auth_as, cena, db: AsyncSession
+):
+    """Os produtos que ficaram com Avulso + Salvado (antes da M-201): a leitura mostra as duas, em
+    lista; desmarcar uma deixa a outra; marcar uma terceira é recusado; a lista com uma troca."""
+    auth_as(cena.admin)
+    db.add_all(
+        ProdutoRegraCondicao(sku_base=b, condicao_id=c.id)
+        for b in ("z2819", "z2820")
+        for c in (cena.avulso, cena.salvado)
+    )
+    await db.commit()
+    r = await client.get(f"{REGRAS}/z2819")
+    assert _cond(r)[1] == ["Avulso", "Salvado"], "a leitura continua em lista"
+    r = await _put(client, "z2819", condicao_marcar=str(cena.novo.id))
+    assert r.status_code == 400 and r.json()["detail"]["code"] == "condicao_uma_so"
+    r = await _put(client, "z2819", condicao_desmarcar=str(cena.avulso.id))
+    assert r.status_code == 200 and _cond(r)[1] == ["Salvado"]
+    r = await _put(client, "z2820", condicao_ids=[str(cena.salvado.id)])
+    assert r.status_code == 200 and _cond(r)[1] == ["Salvado"]
+    assert await _marcadas(db) == [("z2819", "Salvado"), ("z2820", "Salvado")]
+
+
+async def test_vale_pelo_codigo_sem_a_tag_e_o_kit_tem_a_sua(client, auth_as, cena):
     auth_as(cena.admin)
     await _put(client, "dg019.ra", condicao_marcar=str(cena.novo.id))
     r = await client.get(f"{REGRAS}/dg019.sp")
@@ -183,12 +224,24 @@ async def test_lista_inteira_troca_e_vai_junto_com_os_outros_campos(
     client, auth_as, cena, db: AsyncSession
 ):
     auth_as(cena.admin)
-    ids = [str(cena.salvado.id), str(cena.novo.id), str(cena.salvado.id)]  # repetido conta 1
+    # M-201: a lista com mais de uma é recusada — e nada do pedido é gravado (nem a margem).
+    ids = [str(cena.salvado.id), str(cena.novo.id)]
+    r = await _put(client, "a001.ci", condicao_ids=ids, margem_min="0.12")
+    assert r.status_code == 400, r.text
+    assert r.json()["detail"] == {"code": "condicao_uma_so", "message": "Escolha uma condição só."}
+    assert await db.get(ProdutoRegra, "a001") is None and await _marcadas(db) == []
+    ids = [str(cena.salvado.id), str(cena.salvado.id)]  # repetido conta 1
     r = await _put(client, "a001.ci", condicao_ids=ids, margem_min="0.12")
     assert r.status_code == 200, r.text
-    assert _cond(r)[1] == ["Novo", "Salvado"]
+    assert _cond(r)[1] == ["Salvado"]
     # A Margem mín sai só da TELA: o servidor continua aceitando, guardando e devolvendo.
     assert r.json()["margem_min"] == 0.12
+    assert (await db.get(ProdutoRegra, "a001", populate_existing=True)).margem_min == Decimal(
+        "0.1200"
+    )
+    # Marcar por cima de outra junto com outro campo: recusado, e o outro campo também não grava.
+    r = await _put(client, "a001.ci", condicao_marcar=str(cena.novo.id), margem_min="0.2")
+    assert r.status_code == 400 and r.json()["detail"]["code"] == "condicao_uma_so"
     assert (await db.get(ProdutoRegra, "a001", populate_existing=True)).margem_min == Decimal(
         "0.1200"
     )
@@ -207,7 +260,7 @@ async def test_lista_inteira_troca_e_vai_junto_com_os_outros_campos(
         condicao_desmarcar=str(cena.avulso.id),
     )
     assert r.status_code == 400
-    # Marcar uma e desmarcar outra no mesmo pedido pode.
+    # Marcar uma e desmarcar a que estava no mesmo pedido pode (fica uma só).
     await _put(client, "a001.ci", condicao_marcar=str(cena.novo.id))
     r = await _put(
         client,
@@ -258,11 +311,12 @@ async def test_historico_registra_cada_marca_e_desmarca_com_o_nome(client, db: A
     client.cookies.set(get_settings().cookie_name, token)
     for corpo in (
         {"condicao_marcar": str(cena.avulso.id)},
-        {"condicao_marcar": str(cena.salvado.id)},
-        {"condicao_marcar": str(cena.salvado.id)},  # já marcada: nada novo no Histórico
-        {"condicao_desmarcar": str(cena.avulso.id)},
+        {"condicao_marcar": str(cena.avulso.id)},  # já marcada: nada novo no Histórico
+        {"condicao_ids": [str(cena.salvado.id)]},  # a troca (M-201): sai Avulso, entra Salvado
     ):
         assert (await _put(client, "z0400.sp", **corpo)).status_code == 200, corpo
+    # Recusada (M-201: uma só): nada no Histórico.
+    assert (await _put(client, "z0400.sp", condicao_marcar=str(cena.novo.id))).status_code == 400
     alteracoes = (
         (
             await db.execute(
@@ -274,7 +328,7 @@ async def test_historico_registra_cada_marca_e_desmarca_com_o_nome(client, db: A
         .scalars()
         .all()
     )
-    assert [a.operacao for a in alteracoes] == ["I", "I", "D"]
+    assert [a.operacao for a in alteracoes] == ["I", "D", "I"]
     assert {a.rotulo for a in alteracoes} == {"z0400"}
     assert {str(a.ator_id) for a in alteracoes} == {str(cena.admin.id)}
     fk = await leitura.nomes_de_fk(db, alteracoes)
@@ -288,13 +342,13 @@ async def test_historico_registra_cada_marca_e_desmarca_com_o_nome(client, db: A
         "antes": None,
         "depois": "Avulso",
     }
-    assert condicao(alteracoes[1])["depois"] == "Salvado"
-    assert condicao(alteracoes[2]) == {
+    assert condicao(alteracoes[1]) == {
         "campo": "condicao_id",
         "nome": "Condição",
         "antes": "Avulso",
         "depois": None,
     }
+    assert condicao(alteracoes[2])["depois"] == "Salvado"
     assert nomes.nome_tabela("produto_regra_condicoes") == "Condição (Produtos 2)"
     # M-123: a Condição especial do produto aparece como "Condição de venda".
     assert nomes.nome_tabela("produto_condicoes_especiais") == "Condição de venda (Produtos 2)"
@@ -368,7 +422,11 @@ async def test_condicao_em_uso_nao_sai_mas_renomeia_e_o_produto_mostra_o_nome_no
     db.add_all([vitrine, mostruario, outlet])
     await db.commit()
     await _put(client, "dg115.ci", condicao_marcar=str(vitrine.id))
-    await _put(client, "a001.sp", condicao_ids=[str(vitrine.id), str(mostruario.id)])
+    # M-201: duas condições no mesmo produto só existem de antes (a rota recusa): direto no banco.
+    db.add_all(
+        ProdutoRegraCondicao(sku_base="a001", condicao_id=c.id) for c in (vitrine, mostruario)
+    )
+    await db.commit()
     uso = (await client.get(f"{CADS}/{vitrine.id}/uso")).json()
     assert uso == {
         "regra": "condicao",
@@ -451,10 +509,16 @@ class _Contador:
 
 
 async def test_lista_traz_as_condicoes_de_cada_produto_sem_consulta_por_produto(
-    client, auth_as, cena
+    client, auth_as, cena, db: AsyncSession
 ):
     auth_as(cena.admin)
-    await _put(client, "z0400.sp", condicao_ids=[str(cena.salvado.id), str(cena.avulso.id)])
+    # M-201: a leitura continua em lista — o produto com duas (de antes; a rota não deixa mais
+    # marcar a segunda) mostra as duas, em A–Z.
+    db.add_all(
+        ProdutoRegraCondicao(sku_base="z0400", condicao_id=c.id)
+        for c in (cena.salvado, cena.avulso)
+    )
+    await db.commit()
     await _put(client, "dg115.ci", condicao_marcar=str(cena.novo.id))
     itens = [{"sku": s} for s in ("z0400.sp", "z0400.ci", "dg115.ra", "a001.ci")]
     r = await client.post(f"{REGRAS}/lista", json={"produtos": itens})

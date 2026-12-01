@@ -51,10 +51,11 @@ Enquanto a entrada não está ok, o item NÃO conta como resolvido na situação
 pedido (o pedido não vai para Resolvido com o produto fora do estoque).
 
 Cor e Condição pelo campo (30/11/2026): o código que a devolução CRIA (z000N,
-z000N.<tag>, base.us) já nasce com a Condição marcada no Produtos 2 — Avulso, e
-também Salvado quando voltou como usado OU quando o produto original já é
-salvado (o nome clonado dele continua dizendo SALVADO) — e com a Cor do produto
-original (`_marcar_condicao_do_criado` → services/produto_condicao). O
+z000N.<tag>, base.us) já nasce com a Condição marcada no Produtos 2 — Avulso, ou
+SÓ Salvado (M-201, 30/11/2026: uma condição só) quando voltou como usado OU quando
+o produto original já é salvado (o nome clonado dele continua dizendo SALVADO) — e
+com a Cor do produto original (`_marcar_condicao_do_criado` →
+services/produto_condicao). O
 " AVULSO" / " AVULSO SALVADO" no nome continua sendo escrito como sempre. A
 marca é best-effort: falhou, fica só o aviso no log e a volta ao estoque segue.
 """
@@ -1549,8 +1550,9 @@ async def _marcar_condicao_do_criado(
     nome_original: str | None = None,
 ) -> None:
     """Cor e Condição pelo campo (30/11/2026): o código que a devolução acabou de
-    CRIAR ganha a Condição (Avulso; e Salvado quando voltou como usado) e a Cor do
-    produto original, pela chave sku_base (services/produto_condicao).
+    CRIAR ganha a Condição (Avulso; ou só Salvado quando voltou como usado — M-201,
+    uma condição só) e a Cor do produto original, pela chave sku_base
+    (services/produto_condicao).
 
     `nome_original` = o nome que o código novo clonou do original (sem o sufixo
     que a devolução acrescenta): original que JÁ é salvado — Salvado no campo ou,
@@ -1587,7 +1589,8 @@ async def _marcar_condicao_do_criado(
             logger.info("devolution_stock_condicao_mesma_chave", sku_novo=sku_novo, **ctx)
             return
         if marcacao is not None and (marcacao.motivo or marcacao.sem_cadastro):
-            # Código que não serve de chave, ou Avulso/Salvado fora de Cadastros › Produtos.
+            # Código que não serve de chave, Avulso/Salvado fora de Cadastros › Produtos ou
+            # (M-201) o código já tinha outra condição: uma só, a que está fica.
             logger.warning(
                 "devolution_stock_condicao_incompleta",
                 sku_novo=sku_novo,

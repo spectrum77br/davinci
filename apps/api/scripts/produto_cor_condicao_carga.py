@@ -10,18 +10,19 @@ condição e nunca troca uma cor que já está no campo.
 O CAMPO VENCE (a mesma regra de transição do leitor): produto que JÁ tem alguma condição marcada
 — pela pessoa, pela Devolução ou por uma rodada anterior — responde pelo campo, e a carga não
 muda essa resposta por conta própria. Se o título ou a devolução dizem uma condição que não está
-no campo, ela NÃO é marcada (senão cada nova rodada desfaria o que a pessoa desmarcou): a linha
-sai em "Dúvidas" e só entra quando o código vem na lista do `--so` (a aprovação do dono). É o
-mesmo tratamento da cor.
+no campo, ela NÃO é marcada (senão cada nova rodada desfaria o que a pessoa escolheu): a linha
+sai em "Dúvidas". M-201 (30/11/2026): UMA condição só por produto — nem o `--so` acrescenta uma
+segunda (a pessoa troca no cadastro). É o mesmo tratamento da cor.
 
-Regras:
+Regras (M-201: uma condição por código, a do nome é `produto_condicao.condicao_pelo_nome`):
   (a) todo código que a Devolução CRIOU (`devolutions.estoque_mov_action` LIKE 'product_created%')
-      recebe Avulso; e Salvado quando a devolução é `condicao_produto = 'Usado'`. Vale também para
-      o código que hoje não está ativo (a Devolução de hoje marca na criação, ativo ou não).
+      recebe Avulso — ou SÓ Salvado quando a devolução é `condicao_produto = 'Usado'`. Vale também
+      para o código que hoje não está ativo (a Devolução de hoje marca na criação, ativo ou não).
       Exceção: código criado com a MESMA chave do produto original (base.<tag de envio>, o modal
       antigo) é o mesmo produto em outra tag — não é marcado e sai em "Dúvidas".
-  (b) produto ATIVO cujo título diz AVULSO recebe Avulso; SALVADO ou AVARIAD* recebe Salvado
-      (palavra inteira, sem diferenciar maiúsculas — a regra antiga do nome).
+  (b) produto ATIVO cujo título diz SALVADO ou AVARIAD* recebe Salvado (também com AVULSO junto:
+      "AVULSO SALVADO" é só Salvado); só AVULSO recebe Avulso (palavra inteira, sem diferenciar
+      maiúsculas). Com (a) e (b) dizendo condições diferentes, Salvado ganha.
   (c) produto ativo sem nenhuma condição e sem sinal: NADA é gravado ("Novo" não é gravado em
       massa; quem marca Novo é a pessoa, no cadastro).
   (d) Cor só para produto ATIVO SEM cor no campo: a do título (`produto_condicao.ler_titulo`, só
@@ -35,8 +36,8 @@ Regras:
       ignorados). É assim que o dono aprova: a lista dos códigos que ele conferiu.
   (f) no fim saem os totais e as linhas com DÚVIDA: código z sem sinal; AVULSO em código que não
       é z; cor do campo diferente da do título (a do campo fica); condição do campo diferente da
-      do título/devolução (a do campo fica; só entra pelo `--so`); e o que este script não marcou
-      por segurança (mesma chave do original; tags do mesmo produto com cores diferentes).
+      do título/devolução (a do campo fica, uma só); e o que este script não marcou por segurança
+      (mesma chave do original; tags do mesmo produto com cores diferentes).
 
 Idempotente: rodar de novo depois de gravar não grava nada.
 
@@ -84,18 +85,16 @@ DUVIDA_MESMA_CHAVE = "a devolução criou outra tag do mesmo produto: não marqu
 DUVIDA_COR_ENTRE_TAGS = "tags do mesmo produto com cores diferentes no título: não gravei"
 DUVIDA_COR_DA_PECA = "peça principal do kit com cores diferentes entre as tags: não gravei"
 DUVIDA_CONDICAO_DIFERENTE = (
-    "condição do campo diferente da do título/devolução: o campo fica, não marquei"
-)
-DUVIDA_CONDICAO_APROVADA = (
-    "condição do campo diferente da do título/devolução: está na lista (--so), acrescento"
+    "condição do campo diferente da do título/devolução: o campo fica (uma só), não marquei"
 )
 TOTAL_CONDICAO_FORA = "condição do título/devolução fora do campo (não marcada)"
 
 
 @dataclass
 class Linha:
-    """O que a carga propõe para um código. `condicoes` = as chaves que FALTAM marcar; `cor` = a
-    cor a gravar (None = nada). `nome` None = o código não é produto ativo."""
+    """O que a carga propõe para um código. `condicoes` = a chave que FALTA marcar (uma só,
+    M-201; vazio = nada); `cor` = a cor a gravar (None = nada). `nome` None = o código não é
+    produto ativo."""
 
     sku: str
     base: str
@@ -248,6 +247,8 @@ async def planejar(session: AsyncSession, so: Iterable[str] | None = None) -> Pl
         linha = Linha(sku=sku, base=base, nome=nome)
         eh_z = codigo.startswith("z")
         chaves: dict[str, str] = {}  # chave → de onde veio (a primeira origem fica)
+        # AVULSO na devolução ou no título (mesmo quando a condição é Salvado): o aviso do não-z.
+        sinal_avulso = nome is not None and pcond.nome_tem_avulso(nome)
 
         # (a) a devolução criou o código
         devolucoes = criados.get(codigo, [])
@@ -257,16 +258,21 @@ async def planejar(session: AsyncSession, so: Iterable[str] | None = None) -> Pl
             }
             if base in originais:
                 linha.duvidas.append(DUVIDA_MESMA_CHAVE)
+            elif any(cond == "Usado" for cond, _, _ in devolucoes):
+                sinal_avulso = True
+                chaves.setdefault(pcond.CHAVE_SALVADO, "devolução: condição Usado")
             else:
+                sinal_avulso = True
                 chaves.setdefault(pcond.CHAVE_AVULSO, "devolução criou o código")
-                if any(cond == "Usado" for cond, _, _ in devolucoes):
-                    chaves.setdefault(pcond.CHAVE_SALVADO, "devolução: condição Usado")
-        # (b) o título do produto ativo
-        if nome is not None:
-            if pcond.nome_diz_avulso(nome):
-                chaves.setdefault(pcond.CHAVE_AVULSO, "título diz AVULSO")
-            if pcond.nome_diz_salvado(nome):
-                chaves.setdefault(pcond.CHAVE_SALVADO, "título diz SALVADO")
+        # (b) o título do produto ativo (M-201: "AVULSO SALVADO" é só Salvado)
+        pelo_nome = pcond.condicao_pelo_nome(nome) if nome is not None else None
+        if pelo_nome == pcond.CHAVE_SALVADO:
+            chaves.setdefault(pcond.CHAVE_SALVADO, "título diz SALVADO")
+        elif pelo_nome == pcond.CHAVE_AVULSO:
+            chaves.setdefault(pcond.CHAVE_AVULSO, "título diz AVULSO")
+        # Uma só (M-201): a devolução e o título dizendo condições diferentes → Salvado ganha.
+        if pcond.CHAVE_SALVADO in chaves:
+            chaves = {pcond.CHAVE_SALVADO: chaves[pcond.CHAVE_SALVADO]}
 
         ja = leitor.condicoes(sku)
         faltam: list[str] = []
@@ -277,22 +283,17 @@ async def planejar(session: AsyncSession, so: Iterable[str] | None = None) -> Pl
                 totais[f"condição {ROTULO[chave]} já marcada"] += 1
             else:
                 faltam.append(chave)
-        # O CAMPO VENCE: produto que já tem ALGUMA condição marcada responde pelo campo. O que o
-        # título/devolução dizem a mais não entra por conta da carga (mudaria a resposta do campo
-        # e desfaria, a cada rodada, o que a pessoa desmarcou) — só com o código no --so.
+        # O CAMPO VENCE: produto que já tem ALGUMA condição marcada responde pelo campo. A do
+        # título/devolução não entra por conta da carga (mudaria a resposta do campo e desfaria, a
+        # cada rodada, o que a pessoa escolheu) — nem com o --so: uma condição só (M-201).
         if faltam and leitor.marcado(sku):
             campo = " + ".join(ROTULO[c] for c in pcond.CHAVES if c in ja) or "outra condição"
             a_mais = ", ".join(f"{ROTULO[c]} [{chaves[c]}]" for c in faltam)
-            if so_set is None:
-                linha.duvidas.append(
-                    f"{DUVIDA_CONDICAO_DIFERENTE} (campo: {campo}; faltaria: {a_mais})"
-                )
-                totais[TOTAL_CONDICAO_FORA] += len(faltam)
-                faltam = []
-            else:  # o dono listou o código: acrescenta, e a linha avisa
-                linha.duvidas.append(
-                    f"{DUVIDA_CONDICAO_APROVADA} (campo: {campo}; acrescento: {a_mais})"
-                )
+            linha.duvidas.append(
+                f"{DUVIDA_CONDICAO_DIFERENTE} (campo: {campo}; faltaria: {a_mais})"
+            )
+            totais[TOTAL_CONDICAO_FORA] += len(faltam)
+            faltam = []
         for chave in faltam:
             linha.condicoes.append(chave)
             linha.origem_condicao.append(chaves[chave])
@@ -302,7 +303,7 @@ async def planejar(session: AsyncSession, so: Iterable[str] | None = None) -> Pl
             totais["produtos ativos sem condição e sem sinal (nada gravado)"] += 1
             if eh_z:
                 linha.duvidas.append(DUVIDA_Z_SEM_SINAL)
-        if pcond.CHAVE_AVULSO in chaves and not eh_z:
+        if sinal_avulso and not eh_z:
             linha.duvidas.append(DUVIDA_AVULSO_NAO_Z)
 
         # (d) a cor: só produto ativo sem cor no campo (decidida por chave, lá em cima)
@@ -357,18 +358,21 @@ async def planejar(session: AsyncSession, so: Iterable[str] | None = None) -> Pl
 
 
 async def aplicar(session: AsyncSession, plano: Plano) -> Counter:
-    """Grava o plano com a escrita de sempre (services/produto_condicao: só acrescenta, não troca
-    cor). NÃO faz commit. Devolve o que entrou de verdade agora."""
+    """Grava o plano com a escrita de sempre (services/produto_condicao: só acrescenta, uma
+    condição só, não troca cor). NÃO faz commit. Devolve o que entrou de verdade agora."""
     cad = await pcond.carregar_cadastros(session)
     feito: Counter = Counter()
     for linha in plano.linhas:
         if linha.condicoes:
-            marcacao = await pcond.marcar_condicoes(
-                session, linha.sku, linha.condicoes, None, cadastros=cad
+            marcacao = await pcond.marcar_condicao(
+                session, linha.sku, linha.condicoes[0], None, cadastros=cad
             )
             for chave in marcacao.marcadas:
                 feito[f"condição {ROTULO[chave]} marcada"] += 1
             feito["produtos com condição marcada agora"] += bool(marcacao.marcadas)
+            # M-201: alguém marcou outra entre o plano e a gravação: a que está fica (uma só).
+            if marcacao.motivo == pcond.MOTIVO_JA_TEM_OUTRA:
+                feito["não marcada: o código já tem outra condição"] += 1
         if linha.cor:
             cor = await pcond.gravar_cor_se_vazia(
                 session, linha.sku, linha.cor, None, cadastros=cad
@@ -409,8 +413,8 @@ def imprimir(plano: Plano, *, commit: bool, saida: Callable[[str], None] = print
     if plano.totais[TOTAL_CONDICAO_FORA]:
         saida(
             "\nCondição do campo diferente da do título/devolução: o produto já tem condição"
-            " marcada e o campo fica. Para acrescentar mesmo assim, ponha o código na lista do"
-            " --so."
+            " marcada e o campo fica (uma condição só por produto). Para trocar, mude no cadastro"
+            " do produto."
         )
     if plano.nao_achados:
         saida(

@@ -73,6 +73,7 @@ const AJUDA_LISTA = {
 // Garantia (meses) só leitura depois de Validade: o item "EAN, Modelo, Certificado, Número e Validade"
 // virou 5 itens, na ordem da tela; o parêntese dos campos cinza e a Observação das tags, com os textos
 // exatos do pedido.
+// M-201 (30/11/2026): a Condição do cadastro tem um valor só (escolha única, como a Cor).
 const AJUDA_CADASTRO = {
   titulo: 'Cadastro do produto',
   conteudo: [
@@ -97,7 +98,7 @@ const AJUDA_CADASTRO = {
         { termo: 'Centro de custo e Categoria', texto: 'gravam na hora, ao escolher no menu.' },
         { termo: 'Categoria de venda', texto: 'é a da linha da Tabela de Preços: pede confirmação, porque muda o preço da linha inteira. Fica travada em produto sem linha ou quando o Centro de custo é de outro departamento.' },
         { termo: 'Tag de envio', texto: 'troca o código do produto (ex.: dg019.ra vira dg019.sp); mostra uma prévia e pede confirmação.' },
-        { termo: 'Condição', texto: 'grava na hora; aceita mais de uma opção marcada (as de Cadastros › Produtos condições).' },
+        { termo: 'Condição', texto: 'grava na hora; uma só: Avulso, Novo ou Salvado (as de Cadastros › Produtos condições).' },
         { termo: 'Condição de venda', texto: 'regra especial de margem do produto; abre uma janela própria.' },
         { termo: 'DUIMP padrão', texto: 'grava ao sair do campo.' },
       ],

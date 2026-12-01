@@ -35,10 +35,13 @@ Margem mín (só administrador; rota do DaVinci, funciona no modo Consulta do ER
 do produto e nada vai ao Bling.
 
 M-122 (28/11/2026): a Condição do produto (Avulso, Novo, Salvado…; tabela `produto_regra_condicoes`,
-migration 0522) entra no mesmo GET/PUT. Diferente da Cor, o produto pode ter MAIS DE UMA: o GET
-devolve `condicao_ids` e `condicao_nomes` (A–Z); o PUT marca uma (`condicao_marcar`), desmarca uma
-(`condicao_desmarcar`) — uma por clique, a outra continua marcada — ou troca a lista inteira
-(`condicao_ids`). Só administrador, a mesma chave sku_base, funciona no modo Consulta. NÃO é o
+migration 0522) entra no mesmo GET/PUT. O GET devolve `condicao_ids` e `condicao_nomes` (A–Z, em
+lista); o PUT marca uma (`condicao_marcar`), desmarca uma (`condicao_desmarcar`) ou troca a lista
+inteira (`condicao_ids`). M-201 (30/11/2026): UMA condição só (ou nenhuma), como a Cor — a lista
+com mais de uma, ou marcar uma enquanto outra continua marcada, é recusada (400
+`condicao_uma_so`, "Escolha uma condição só."); desmarcar sempre pode. A gravação mora em
+services/produto_condicao.gravar_condicoes (a mesma das cargas). O campo e o formato não mudam.
+Só administrador, a mesma chave sku_base, funciona no modo Consulta. NÃO é o
 `condition` do Bling (novo/usado, no ERP) nem a Condição especial (rotas /condicoes abaixo, que
 continuam só dela). A Margem mín sai só da TELA (M-122 item 3): `margem_min` continua no GET/PUT.
 
@@ -104,8 +107,7 @@ from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Response, status
 from pydantic import BaseModel, Field
-from sqlalchemy import delete, func, select
-from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -131,6 +133,7 @@ from app.services import categorias_venda
 from app.services import nf_emissao_gerar as nf
 from app.services import produto_categoria_venda as cv
 from app.services import produto_certificado as pc
+from app.services import produto_condicao as pcond
 from app.services import produto_ean as pe
 from app.services import produto_modelo_mala as pmm
 from app.services import produto_regras as svc
@@ -430,18 +433,6 @@ def _lista_condicoes(v: Any) -> set[UUID]:
     return {_uuid_condicao(x) for x in v}
 
 
-async def _marcadas(session: AsyncSession, base: str) -> set[UUID]:
-    return set(
-        (
-            await session.execute(
-                select(ProdutoRegraCondicao.condicao_id).where(
-                    ProdutoRegraCondicao.sku_base == base
-                )
-            )
-        ).scalars()
-    )
-
-
 async def _condicoes_do_produto(session: AsyncSession, base: str) -> list[tuple[UUID, str]]:
     """As condições marcadas no produto, (id, nome de agora), em ordem A–Z do nome."""
     linhas = (
@@ -643,9 +634,10 @@ async def gravar(
     }
     if sobra:
         raise _erro("campo_desconhecido", f"Campo que não existe aqui: {', '.join(sorted(sobra))}.")
-    # M-122: as condições — a lista inteira OU uma marca/desmarca (não os dois juntos).
-    marcar: set[UUID] = set()
-    desmarcar: set[UUID] = set()
+    # M-122: as condições — a lista inteira OU uma marca/desmarca (não os dois juntos). M-201: uma
+    # só (a lista com mais de uma é recusada aqui; marcar por cima de outra, na gravação).
+    marcar: UUID | None = None
+    desmarcar: UUID | None = None
     lista_nova: set[UUID] | None = None
     if "condicao_ids" in corpo:
         if "condicao_marcar" in corpo or "condicao_desmarcar" in corpo:
@@ -654,14 +646,17 @@ async def gravar(
                 "Mande a lista inteira (condicao_ids) ou uma marca/desmarca, não os dois.",
             )
         lista_nova = _lista_condicoes(corpo["condicao_ids"])
+        if len(lista_nova) > 1:
+            raise _erro("condicao_uma_so", pcond.MSG_UMA_SO)
         await _condicoes_validas(session, lista_nova)
     if "condicao_marcar" in corpo:
-        marcar = {_uuid_condicao(corpo["condicao_marcar"])}
-        await _condicoes_validas(session, marcar)
+        marcar = _uuid_condicao(corpo["condicao_marcar"])
+        await _condicoes_validas(session, {marcar})
     if "condicao_desmarcar" in corpo:
-        desmarcar = {_uuid_condicao(corpo["condicao_desmarcar"])}
-        if marcar & desmarcar:
+        desmarcar = _uuid_condicao(corpo["condicao_desmarcar"])
+        if marcar == desmarcar:
             raise _erro("condicao_invalida", "Marcar e desmarcar a mesma condição de uma vez.")
+    mexe_condicao = lista_nova is not None or marcar is not None or desmarcar is not None
     novos: dict[str, Any] = {}
     if "margem_min" in corpo:
         novos["margem_min"] = _margem(corpo["margem_min"])
@@ -786,38 +781,34 @@ async def gravar(
                 regra.atualizado_em = func.now()
                 gravar_agora = True
         # M-122: só o que muda vira linha (e Histórico): marcar a já marcada ou desmarcar a que
-        # não está marcada não grava nada. Mesma transação dos outros campos.
-        if lista_nova is not None:
-            atuais = await _marcadas(session, base)
-            marcar, desmarcar = lista_nova - atuais, atuais - lista_nova
-        if desmarcar:
-            r = await session.execute(
-                delete(ProdutoRegraCondicao).where(
-                    ProdutoRegraCondicao.sku_base == base,
-                    ProdutoRegraCondicao.condicao_id.in_(desmarcar),
-                )
-            )
-            gravar_agora = gravar_agora or bool(r.rowcount)
-        for condicao_id in sorted(marcar, key=str):
-            r = await session.execute(
-                pg_insert(ProdutoRegraCondicao)
-                .values(sku_base=base, condicao_id=condicao_id, criado_por=user.id)
-                .on_conflict_do_nothing()
-            )
-            gravar_agora = gravar_agora or bool(r.rowcount)
+        # não está marcada não grava nada. Mesma transação dos outros campos. M-201: uma só
+        # (services/produto_condicao.gravar_condicoes; recusa → nada gravado, nem os outros).
+        if mexe_condicao and await pcond.gravar_condicoes(
+            session,
+            base,
+            ator=user.id,
+            lista=lista_nova,
+            marcar=marcar,
+            desmarcar=desmarcar,
+        ):
+            gravar_agora = True
         # M-142: a escolha do certificado (a coluna SKU da Certificações / o "nenhum"), na mesma
         # transação.
         if pediu_certificado and await pc.escolher(session, sku, certificado_novo, user):
             gravar_agora = True
         if gravar_agora:
             await session.commit()
+    except pcond.CondicaoUmaSoError as e:
+        # M-201: ficaria com mais de uma condição (marcar por cima de outra): nada gravado.
+        await session.rollback()
+        raise _erro("condicao_uma_so", pcond.MSG_UMA_SO) from e
     except IntegrityError as e:
         # A cor, a condição, o centro, a categoria de venda ou a certificação saiu entre a
         # conferência e a gravação: nada gravado.
         await session.rollback()
         if "cor_id" in novos and "cor_id" in str(e.orig):
             raise _erro("cor_invalida", _MSG_COR) from e
-        if marcar and "produto_regra_condicoes" in str(e.orig):
+        if (marcar or lista_nova) and "produto_regra_condicoes" in str(e.orig):
             raise _erro("condicao_invalida", _MSG_CONDICAO) from e
         if "categoria_venda_id" in novos and "categoria_venda_id" in str(e.orig):
             raise _erro(

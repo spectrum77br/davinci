@@ -724,6 +724,12 @@ document.addEventListener('click',e=>{
 // menu continua aberto. A caixa mostra as marcadas em ordem A–Z, separadas por vírgula (condicao_nomes);
 // nenhuma = "—". Só o administrador marca; funciona no modo Consulta. Não é o `condition` do Bling
 // (novo/usado, guardado no produto do ERP) nem a Condição de venda (condicoes/condicao_resumo).
+// M-201 (30/11/2026): a Condição passa a ter UM valor só, como a Cor: marcar outra troca (PUT
+// condicao_ids com a escolhida); desmarcar a marcada deixa o produto sem condição (PUT
+// condicao_desmarcar). Grava na hora e fecha o menu; a caixa mostra o nome ou "—". O produto que ainda
+// tem duas (de antes): desmarcar uma deixa a outra; marcar outra troca as duas. O DaVinci recusa mais de
+// uma ("Escolha uma condição só."). As opções em A–Z; o menu no padrão (opções 12px, caixinha 16px azul,
+// bling-layout.css); a nota perdeu o "Pode marcar mais de uma.".
 // M-142 (28/11/2026): Certificado, no grupo CERTIFICADO (entre Modelo e Número). A caixa da Cor, sem
 // seta, mostrando só o tipo ("Anatel"; sem certificado "—"), e um menu de caixinhas de escolha única
 // com 480px e rolagem: TODAS as certificações de Importação › Certificações, uma linha cada
@@ -736,7 +742,7 @@ document.addEventListener('click',e=>{
 // primeira peça. Não é obrigatório.
 const p2MenuLabels={cor:'Cor',formato:'Formato',certificado:'Certificado',centro_custo:'Centro de custo',categoria:'Categoria',categoria_venda:'Categoria de venda',tag_envio:'Tag de envio',condicao:'Condição',tipo_estoque:'Tipo de estoque'};
 const p2OnlyInform=new Set(['formato','tipo_estoque']);
-const P2_CONDICAO_NOTA='Só as condições cadastradas em Cadastros › Produtos condições. Pode marcar mais de uma.';
+const P2_CONDICAO_NOTA='Só as condições cadastradas em Cadastros › Produtos condições.';
 const p2MenuVazio=()=>({campo:'',sku:'',state:'',opcoes:[],nota:'',vazio:'',error:'',aviso:'',busy:false,atual:''});
 let p2Menu=p2MenuVazio();
 // O cadastro gravou Cor, Condição, DUIMP, Centro de custo, Condição de venda, Modelo, Certificado ou
@@ -814,8 +820,9 @@ function p2CorValue(product,d,busy){
  if(d)return d.cor?{text:d.cor}:{text:'—',empty:true};
  return {text:busy?'…':'—',empty:true};
 }
-// Condição: as marcadas na ordem do DaVinci (A–Z), por vírgula; nenhuma = "—" em cinza. Enquanto grava,
-// a caixa já mostra a troca; depois, o que o DaVinci devolveu (falhou: o que era).
+// Condição: a marcada (M-201: uma só; o produto que ainda tem duas, de antes, mostra as duas na ordem do
+// DaVinci, A–Z, por vírgula); nenhuma = "—" em cinza. Enquanto grava, a caixa já mostra a troca; depois,
+// o que o DaVinci devolveu (falhou: o que era).
 function p2CondicaoValue(product,d,busy){
  const m=p2Menu;
  if(m.busy&&m.campo==='condicao'&&m.sku===product.sku&&m.escolha)return m.escolha;
@@ -878,7 +885,8 @@ async function p2Options(campo,sku){
  }
  if(campo==='condicao'){
   const data=await p2Get('/api/produto-cadastros/condicoes'),marcadas=new Set((productRulesData[sku]?.data?.condicao_ids||[]).map(String));
-  const lista=Array.isArray(data?.condicoes)?data.condicoes:[];
+  // M-201: em A–Z (o DaVinci já manda assim; a tela garante).
+  const lista=(Array.isArray(data?.condicoes)?data.condicoes:[]).slice().sort((a,b)=>String(a.nome).localeCompare(String(b.nome),'pt-BR',{sensitivity:'base'}));
   return {opcoes:lista.map(c=>({value:String(c.id),label:String(c.nome),checked:marcadas.has(String(c.id))})),nota:P2_CONDICAO_NOTA,vazio:'Nenhuma condição cadastrada.'};
  }
  if(campo==='centro_custo'){
@@ -1062,27 +1070,21 @@ async function p2ChooseCor(sku,d,value){
  if(p2Menu.campo==='cor'&&p2Menu.sku===sku)p2Close(false);
  refreshProductMenuCells();refreshProductRulesCells();
 }
-// Condição: o clique marca ou desmarca SÓ aquela (as outras continuam) e grava na hora; o menu continua
-// aberto, com as caixinhas do que o DaVinci tem agora. Falhou: volta ao que era, com o erro no menu e na tela.
+// Condição (M-201): escolha única, como a Cor — marcar outra troca (condicao_ids com a escolhida);
+// desmarcar a marcada deixa sem condição (no produto que ainda tem duas, de antes, a outra fica). Grava na
+// hora e fecha o menu: a caixa mostra o que o DaVinci tem (a nova, ou a de antes quando falhou).
 async function p2ChooseCondicao(sku,d,value){
- const antes=new Set((d.condicao_ids||[]).map(String)),marcar=!antes.has(value),depois=new Set(antes);
- if(marcar)depois.add(value);else depois.delete(value);
- for(const o of p2Menu.opcoes)o.checked=depois.has(o.value);
- const nomes=p2Menu.opcoes.filter(o=>o.checked).map(o=>o.label);
- p2Menu.escolha=nomes.length?{text:nomes.join(', ')}:{text:'—',empty:true};p2Menu.aviso='';
+ const antes=(d.condicao_ids||[]).map(String),desmarcar=antes.includes(value);
+ const ficam=desmarcar?p2Menu.opcoes.filter(o=>o.value!==value&&antes.includes(o.value)):p2Menu.opcoes.filter(o=>o.value===value);
+ p2Menu.escolha=ficam.length?{text:ficam.map(o=>o.label).join(', ')}:{text:'—',empty:true};p2Menu.aviso='';
  p2Busy(true);
- let erro='';
  try{
-  const data=await rulesRequest('PUT',rulesUrl(sku),marcar?{condicao_marcar:value}:{condicao_desmarcar:value});
+  const data=await rulesRequest('PUT',rulesUrl(sku),desmarcar?{condicao_desmarcar:value}:{condicao_ids:[value]});
   productRulesData[sku]={state:'ok',data};productRulesChanged=true;
   const agora=Array.isArray(data.condicao_nomes)?data.condicao_nomes:[];
   message(agora.length?`Condição de ${data.sku_base}: ${agora.join(', ')}.`:`${data.sku_base} ficou sem condição.`);
- }catch(e){erro=e.message;message(erro,true);}
- if(p2Menu.campo==='condicao'&&p2Menu.sku===sku){
-  const marcadas=new Set((productRulesData[sku]?.data?.condicao_ids||[]).map(String));
-  for(const o of p2Menu.opcoes)o.checked=marcadas.has(o.value);
-  Object.assign(p2Menu,{busy:false,escolha:null,aviso:erro});
- }
+ }catch(e){message(e.message,true);}
+ if(p2Menu.campo==='condicao'&&p2Menu.sku===sku)p2Close(false);
  refreshProductMenuCells();refreshProductRulesCells();
 }
 function p2Choose(value){
