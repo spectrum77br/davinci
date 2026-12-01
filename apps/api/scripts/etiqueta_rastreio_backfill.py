@@ -14,10 +14,15 @@ SECO POR PADRÃO: sem `--gravar` só conta. Com `--gravar`, grava o código e o
 transação. Retomável: só mexe em etiqueta com a coluna vazia. Só lê o banco do
 DaVinci: nada vai para loja, Bling ou comprador.
 
-Uso (de dentro de apps/api, no servidor, DEPOIS do `alembic upgrade head`):
-    uv run python -m scripts.etiqueta_rastreio_backfill                 # seco: só conta
-    uv run python -m scripts.etiqueta_rastreio_backfill --gravar
-    uv run python -m scripts.etiqueta_rastreio_backfill --gravar --dias 10
+Uso (no servidor, em /opt/davinci, dentro do container da API, DEPOIS do
+`alembic upgrade head`):
+    # seco (só conta):
+    docker compose -f docker-compose.yml -f docker-compose.prod.yml \\
+      exec -T api python -m scripts.etiqueta_rastreio_backfill
+    # grava:
+    docker compose -f docker-compose.yml -f docker-compose.prod.yml \\
+      exec -T api python -m scripts.etiqueta_rastreio_backfill --gravar
+    docker compose ... exec -T api python -m scripts.etiqueta_rastreio_backfill --gravar --dias 10
 
   --gravar      grava (sem ele, só conta).
   --dias N      só etiquetas que subiram/mudaram nos últimos N dias (padrão 7; a
