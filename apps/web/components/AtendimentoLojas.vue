@@ -160,7 +160,8 @@ export type EscolhaEmail = {
 // endereço que RECEBEU o e-mail (sac@ = SAC; admin@ e os outros = Admin). A
 // escolha mora na API (SITES_EMAIL_NA_BARRA_DE_LOJAS e CAIXAS_EMAIL_DO_SITE),
 // que manda `sites_na_barra` em GET …/email/contagens?por_loja=true (só para
-// quem vê todas as equipes: o chamado do site não tem loja). O e-mail abre como
+// quem vê todas as equipes: o chamado do site não tem loja — e, desde 01/12/2026,
+// para quem tem Atendimento › Sites, só com as caixas SAC e Laudo). O e-mail abre como
 // o das lojas: a conversa (o chamado do site) na coluna da conversa, com a
 // resposta pelo mesmo endereço que recebeu; o resto na área principal.
 // `so_email` (27/10/2026: Makisa e 7buyers — "por enquanto só chega os e-mails e
@@ -265,6 +266,18 @@ export function linhaTemCaixas(l: LinhaDaBarra): boolean {
 export function siteDaLinha(sites: readonly SiteDaBarra[] | null | undefined, l: Pick<LinhaDaBarra, 'externo_ref' | 'integration_id'>): SiteDaBarra | null {
   if (l.integration_id || !l.externo_ref || !l.externo_ref.startsWith('site:') || !Array.isArray(sites)) return null
   return sites.find((s) => s && s.externo_ref === l.externo_ref && Array.isArray(s.caixas) && s.caixas.length > 0) || null
+}
+// O que a seta do site mostra, pelas caixas que a API mandou (01/12/2026: quem
+// tem Atendimento › Sites sem ser admin recebe só SAC e Laudo — a Admin não vem).
+const DESCRICAO_DA_CAIXA_DO_SITE: Record<string, string> = {
+  sac: 'SAC (sac@)',
+  admin: 'Admin (admin@ e os outros endereços)',
+}
+export function textoDasCaixasDoSite(s: Pick<SiteDaBarra, 'caixas'>): string {
+  const caixas = (s.caixas || []).map((c) => c.chave)
+  const normais = caixas.filter((k) => k !== 'laudo').map((k) => DESCRICAO_DA_CAIXA_DO_SITE[k] || k)
+  const laudo = caixas.includes('laudo') ? '; Laudo: os pedidos de laudo de mala avariada' : ''
+  return 'A seta mostra os e-mails do site: ' + normais.join(' e ') + laudo
 }
 // As caixas do site como os grupos da barra (o status é o da pasta do site).
 export function gruposDoSite(s: SiteDaBarra | null | undefined): GrupoDaBarra[] {
@@ -729,7 +742,11 @@ const TEXTO_NUMERO_DA_LOJA = 'mensagem(ns) não lida(s) do cliente'
 function motivo(l: LojaBarra): string {
   const partes = [`${plataformaInfo(l.plataforma).nome} · ${l.conta}`]
   if (l.so_email && l.externo_ref) {
-    partes.push('Site só de e-mail (sem carrinho nem chat no DaVinci): o clique mostra os e-mails do site — SAC (sac@) e Admin (admin@ e os outros endereços).')
+    // 01/12/2026: as caixas que a API mandou (quem tem Atendimento › Sites sem
+    // ser admin recebe só o SAC — a frase fixa prometia a Admin).
+    const site = (props.sitesEmail || []).find((x) => x && x.externo_ref === l.externo_ref)
+    const caixas = site ? textoDasCaixasDoSite(site).replace(/^A seta mostra os e-mails do site: /, '') : 'SAC (sac@) e Admin (admin@ e os outros endereços)'
+    partes.push(`Site só de e-mail (sem carrinho nem chat no DaVinci): o clique mostra os e-mails do site — ${caixas}.`)
     return partes.join('\n')
   }
   if (l.so_email) {
@@ -776,10 +793,8 @@ function motivo(l: LojaBarra): string {
   }
   if (l.plataforma === 'site') {
     partes.push('Carrinho abandonado do lojista no site (lido do site, servidor a servidor)')
-    if (siteDaLinha(props.sitesEmail, l)) {
-      const temLaudo = (siteDaLinha(props.sitesEmail, l)?.caixas || []).some((c: { chave: string }) => c.chave === 'laudo')
-      partes.push('A seta mostra os e-mails do site: SAC (sac@) e Admin (admin@ e os outros endereços)' + (temLaudo ? '; Laudo: os pedidos de laudo de mala avariada' : ''))
-    }
+    const site = siteDaLinha(props.sitesEmail, l)
+    if (site) partes.push(textoDasCaixasDoSite(site))
   }
   // O Zap: o número chega pela API oficial da Meta (o webhook); sem as duas
   // chaves de envio ligadas, a resposta continua pelo Duoke.

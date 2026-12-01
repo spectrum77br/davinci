@@ -513,6 +513,12 @@ const agora = useRelogio()
 
 // Pedir a sugestão e avaliá-la: quem mexe e quem só lê (fase de observação).
 const canAvaliar = computed(() => props.canEdit || props.canSugerir === true)
+// Quem MEXE na caixa (`atendimento_mexe`, do /me): o "Agrupar conversas" e o "Não
+// agrupar" do chamado do site são só dele na API (`_mexe`). 01/12/2026: com a
+// área Sites para quem não é admin (`atendimento_sites` editar), o `canEdit`
+// (responde) deixou de bastar — o botão aparecia e dava 403.
+const auth = useAuthStore()
+const mexeNaCaixa = computed(() => auth.user?.atendimento_mexe === true)
 
 // A faixa da conversa da devolução do TikTok (18/11/2026): a decisão (aprovar,
 // recusar, confirmar o pacote) sai pelo bloco da aba Pedido; mensagem ao
@@ -1643,6 +1649,9 @@ function extrasDoEmail(confirmarNaoResponde: boolean) {
 // do chat/pós-venda nunca vira "responder este e-mail" (sairia pelo chat).
 function podeResponderEmail(de: string | null): boolean {
   if (!props.canEdit) return false
+  // A conversa só de leitura (01/12/2026: o chamado do site para quem tem
+  // Atendimento › Sites só de ver) não ganha o "Responder" nos cartões.
+  if (detalhe.value?.conversa.somente_leitura) return false
   if (!de) return ehEmail.value && !respondePorOutra.value
   const r = abaAtual.value?.responde
   return respondePorOutra.value && r?.conversa_id === de && r?.canal === 'email'
@@ -4250,7 +4259,7 @@ watch(() => props.conversaId, (novo, velho) => {
           :key="chamadoNaTela.chamado.conversa_id"
           :chamado="chamadoNaTela.chamado"
           :outros="chamadoNaTela.outros_chamados || []"
-          :pode-mexer="canEdit"
+          :pode-mexer="canEdit && mexeNaCaixa"
           @agrupado="aoAgruparChamado"
           @abrir="(id: string) => emit('abrirConversa', id)"
           @recusado="aoRecusarAgrupar"

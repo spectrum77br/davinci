@@ -518,6 +518,12 @@ async def lease(session: AsyncSession, mailbox: MailMailbox) -> list[dict]:
         # the owner/admin, or whoever has `atendimento_email` view+edit and
         # still sees the mailbox (plain reply 28/10/2026, composer 29/10/2026;
         # composer jobs also recheck `can_compose` below).
+        # 01/12/2026 (Atendimento › Sites, o dono: o "cairo sa" responde o
+        # SAC/Laudo dos sites): passa também a resposta do chamado SAC/Laudo de
+        # site posta na fila por quem não é admin e tem `atendimento_sites`
+        # editar — conferida de novo aqui pelo chamado e pelo e-mail respondido
+        # (a caixa Admin nunca), sem a pessoa virar leitora da caixa inteira.
+        from app.services.atendimento import sites_pessoa
         from app.services.mail_atendimento import administracao as mail_admin
 
         author = await session.get(User, job.author_user_id)
@@ -525,7 +531,10 @@ async def lease(session: AsyncSession, mailbox: MailMailbox) -> list[dict]:
         if (
             author is None
             or author.status.value != "active"
-            or not await mail_admin.pode_responder_caixa(session, mailbox, author)
+            or not (
+                await mail_admin.pode_responder_caixa(session, mailbox, author)
+                or await sites_pessoa.job_do_site_liberado(session, job, author)
+            )
         ):
             job.status = "failed"
             job.error_code = "author_access_revoked"

@@ -103,6 +103,15 @@ class TeamScope:
     # /atendimento (30/10/2026, `services/atendimento/escopo.py`). O escopo
     # por equipe não os conhece: fica vazio aqui.
     canal_ids: set[UUID] = field(default_factory=set)
+    # As caixas de e-mail dos SITES que a pessoa vê sem ser admin (01/12/2026,
+    # a permissão `atendimento_sites`: SAC e Laudo, nunca a Admin —
+    # `acesso.CAIXAS_DOS_SITES_FORA_DO_ADMIN`). Vazio = nenhuma. Os chamados de
+    # e-mail do site entram no escopo por aqui (`routers/atendimento.py`,
+    # `_clausula_escopo`/`_conversa_visivel` — pelos e-mails do chamado, a
+    # régua de `services/atendimento/sites_pessoa.py`) e a árvore dos sites da barra
+    # mostra só estas caixas (`routers/atendimento_email.py`). O escopo por
+    # equipe não as conhece: fica vazio aqui.
+    sites_caixas: frozenset[str] = field(default_factory=frozenset)
     # A leitura das conversas de e-mail tem uma política adicional por pessoa.
     # Mantém o usuário da requisição disponível aos detalhes compartilhados;
     # não muda o escopo comercial nem a igualdade dos escopos existentes.

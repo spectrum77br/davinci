@@ -53,6 +53,7 @@ from app.db import get_session
 from app.models import User
 from app.routers.atendimento import (
     _conversa_ou_404,
+    _exigir_quem_responde_o_site,
     _mensagem_out,
     _nome,
     _quem_le,
@@ -180,6 +181,7 @@ async def criar_nota(
         raise _somente_leitura()
     scope = await escopo_do_atendimento(session, user)
     c = await _conversa_ou_404(session, conversa_id, scope)
+    _exigir_quem_responde_o_site(user, c)
     try:
         m = await painel.criar_nota(session, c, body.texto, user_id=user.id)
     except painel.NotaInvalida as e:

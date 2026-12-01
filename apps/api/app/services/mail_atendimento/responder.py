@@ -747,6 +747,14 @@ async def enfileirar_resposta(
 
     if user is None or origem == ORIGEM_IA:
         raise enviar.EnvioRecusado(enviar.RECUSA_AUTO_DESLIGADO, MOTIVO_IA)
+    # O chamado do SITE por quem não é admin (01/12/2026, `atendimento_sites`): só
+    # com a permissão de editar, só das marcas dos 4 sites e só com TODO e-mail
+    # recebido do chamado no SAC/Laudo (o banco) — a caixa Admin nunca.
+    from app.services.atendimento import sites_pessoa
+
+    recusa_site = await sites_pessoa.recusa_da_resposta_na_fila(session, user, conversa)
+    if recusa_site is not None:
+        raise enviar.EnvioRecusado(enviar.RECUSA_SOMENTE_LEITURA, recusa_site)
     ponto = await session.begin_nested()
     try:
         await enviar.travar_conversa(session, conversa)
@@ -763,6 +771,11 @@ async def enfileirar_resposta(
         p = await previa(session, conversa, mail_message_id=mail_message_id, origem=origem)
         if p.meta is None or p.message is None or not p.de or not p.para:
             raise enviar.EnvioRecusado(RECUSA_SEM_EMAIL, MOTIVO_SEM_EMAIL)
+        # O e-mail escolhido também precisa ser do SAC/Laudo (o que chegou no admin@
+        # dentro do chamado não sai pela mão de quem não é admin).
+        recusa_site = sites_pessoa.recusa_da_resposta(user, conversa, p.meta)
+        if recusa_site is not None:
+            raise enviar.EnvioRecusado(enviar.RECUSA_SOMENTE_LEITURA, recusa_site)
         rascunho = await enviar._rascunho_da_conversa(session, conversa, rascunho_id)
         await enviar._conferir_repetido(session, conversa, normalizado)
         if ultima_vista_id is not None and not confirmar:

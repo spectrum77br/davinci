@@ -23,6 +23,7 @@ as lojas dele (`atendimento_lojas_pessoa`) — sem loja, nenhuma.
 
 from app.config import get_settings
 from app.models import User, UserRole, UserStatus
+from app.services.mail_atendimento import constantes as mail_constantes
 
 
 def usuarios_liberados() -> frozenset[str]:
@@ -154,3 +155,43 @@ def opera_caixa_email(user: User, *, excluir: bool = False) -> bool:
 def responde_email(user: User) -> bool:
     """A concessão nova habilita envio sem reativar permissões antigas."""
     return user.role != UserRole.ADMIN and opera_caixa_email(user)
+
+
+# ── Atendimento › Sites para quem não é admin (01/12/2026) ────────────────
+#
+# O dono, 01/12/2026: o "cairo sa" (não admin) precisa ver no Atendimento a
+# área Sites — o CHAT do carrinho dos sites e os e-mails/chamados dos 4 sites
+# (Charlots, Uranyx, 7buyers, Makisa) nas caixas SAC e Laudo — e RESPONDER o
+# SAC/Laudo. A caixa ADMIN do site NUNCA (tem e-mail interno: renovação, avisos
+# de API). As chaves são as da barra (`mail_atendimento.constantes`: a caixa de
+# cada e-mail sai de `barra_lojas.caixa_do_site` — sac@ = SAC, o tipo laudo =
+# Laudo, o resto = Admin; o chamado entra só com TODO e-mail recebido nestas
+# caixas, `sites_pessoa`). O chat do carrinho continua sem resposta para todos
+# (decisão de produto, `enviar.py`).
+CAIXAS_DOS_SITES_FORA_DO_ADMIN: frozenset[str] = frozenset(
+    {mail_constantes.CAIXA_DO_SITE_SAC, mail_constantes.CAIXA_DO_SITE_LAUDO}
+)
+
+
+def _concessao(user: User, recurso: str) -> dict:
+    grant = (user.permissions or {}).get(recurso)
+    return grant if isinstance(grant, dict) else {}
+
+
+def ve_sites(user: User) -> bool:
+    """Vê a área Sites (o chat do carrinho e o SAC/Laudo dos sites): admin, ou a
+    permissão `atendimento_sites` view — sempre com o usuário ATIVO."""
+    if user.status != UserStatus.ACTIVE:
+        return False
+    return user.role == UserRole.ADMIN or _concessao(user, "atendimento_sites").get("view") is True
+
+
+def responde_sites(user: User) -> bool:
+    """Responde o SAC/Laudo dos sites: admin, ou `atendimento_sites` view + edit (ativo).
+    Só ver não responde; a caixa Admin do site continua fora para quem não é admin."""
+    if user.status != UserStatus.ACTIVE:
+        return False
+    if user.role == UserRole.ADMIN:
+        return True
+    grant = _concessao(user, "atendimento_sites")
+    return grant.get("view") is True and grant.get("edit") is True

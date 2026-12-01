@@ -142,8 +142,8 @@ from app.routers.atendimento import (
     TIPOS_CHAMADO,
     _busca_conversa_sql,
     _clausula_escopo,
-    _conversa_no_escopo,
     _conversa_ou_404,
+    _conversa_visivel,
     _nomes_das_lojas,
     _quem_le,
     _so_admin,
@@ -155,7 +155,15 @@ from app.routers.atendimento import (
 )
 from app.security.cipher import decrypt_bytes, decrypt_json
 from app.services import mail_central
-from app.services.atendimento import abas, acesso, gravar, midia_site, separa_email
+from app.services.atendimento import (
+    abas,
+    acesso,
+    enviar,
+    gravar,
+    midia_site,
+    separa_email,
+    sites_pessoa,
+)
 from app.services.atendimento.constantes import (
     AUTOR_CLIENTE,
     AUTOR_SISTEMA,
@@ -425,7 +433,9 @@ async def _conversa_que_abre(
         return None
     if not scope.unrestricted:
         c = await session.get(AtendimentoConversa, conversa_id)
-        if c is None or not _conversa_no_escopo(scope, c):
+        # 01/12/2026: o chamado SAC/Laudo do site de quem tem `atendimento_sites`
+        # (pelo banco: um e-mail da Admin no chamado o tira) — `_conversa_visivel`.
+        if c is None or not await _conversa_visivel(session, scope, c):
             return None
         # A mesma régua de `_conversa_ou_404`: a de e-mail com um e-mail fora do alcance dele.
         if separa_email.e_conversa_de_email(c) and scope.email_user is not None:
@@ -1632,6 +1642,15 @@ async def _contagens_por_loja(
     }
 
 
+def _caixas_do_site_da_pessoa(scope: TeamScope) -> frozenset[str] | None:
+    """As caixas dos SITES que a pessoa abre: None = todas (quem vê todas as equipes);
+    vazio = nenhuma; senão as de `atendimento_sites` (01/12/2026: SAC e Laudo — a
+    Admin nunca, `acesso.CAIXAS_DOS_SITES_FORA_DO_ADMIN`)."""
+    if scope.unrestricted:
+        return None
+    return frozenset(scope.sites_caixas)
+
+
 async def _contagens_dos_sites(
     session: AsyncSession, scope: TeamScope, visao: administracao.VisaoRapida
 ) -> list[dict[str, Any]]:
@@ -1645,24 +1664,30 @@ async def _contagens_dos_sites(
     mesma régua da lista), e as conversas de e-mail cujo RECEBIDO mais recente
     está na pasta do site, pela caixa dele: `abertas`, `aguardando` (a bolinha)
     e `total`. `status`: o da pasta do site na ponte (o porquê da caixa vazia).
-    Só para quem vê todas as equipes (o chamado do site não tem loja): os outros
-    recebem a lista vazia. Só números e códigos.
+    Para quem vê todas as equipes; quem não é admin e tem `atendimento_sites`
+    (01/12/2026, `scope.sites_caixas`) recebe os sites com SÓ as caixas dele
+    (SAC e Laudo — a Admin nunca), os números contados só nelas; os outros
+    recebem a lista vazia (o chamado do site não tem loja). Só números e códigos.
 
     `so_email` (27/10/2026: Makisa e 7buyers): o site sem a linha do carrinho
     no atendimento — a barra desenha uma linha só de e-mail. O e-mail que o SQL
     não separa (a pasta sem categoria guarda sem o endereço que recebeu; o
     guardado sem a régua de segurança) é contado pelo e-mail decifrado
     (`_classes_no_site`, lembrado), com a mesma régua da lista."""
-    if not scope.unrestricted:
+    caixas = _caixas_do_site_da_pessoa(scope)
+    if caixas is not None and not caixas:
         return []
     pastas = await barra_lojas.pastas_dos_sites(session)
     lista = barra_lojas.sites()
     # `nao_lidas` (27/10/2026): a bolinha vermelha do site — a conversa não lida
     # (`_nao_lida_sql`); `aguardando` continua o "falta responder". As caixas de
-    # cada site (24/11/2026: a Charlots tem a do Laudo).
+    # cada site (24/11/2026: a Charlots tem a do Laudo) — para quem não é admin,
+    # só as permitidas (01/12/2026): a caixa fora delas nem entra na conta.
     numeros = {
         st.chave: {
-            k: {**_conta_vazia(), "nao_lidas": 0} for k, _r in barra_lojas.caixas_do_site(st.chave)
+            k: {**_conta_vazia(), "nao_lidas": 0}
+            for k, _r in barra_lojas.caixas_do_site(st.chave)
+            if caixas is None or k in caixas
         }
         for st in lista
     }
@@ -1764,7 +1789,9 @@ async def _contagens_dos_sites(
             "so_email": st.so_email,
             "status": pastas.status.get(st.chave, barra_lojas.SEM_PASTA),
             "caixas": [
-                {"chave": k, "rotulo": r} for k, r in barra_lojas.caixas_do_site(st.chave)
+                {"chave": k, "rotulo": r}
+                for k, r in barra_lojas.caixas_do_site(st.chave)
+                if caixas is None or k in caixas
             ],
             "emails_30d": sum(g["emails"] for g in numeros[st.chave].values()),
             "grupos": numeros[st.chave],
@@ -1783,8 +1810,11 @@ async def _emails_do_site(
 ):
     """A consulta dos e-mails da caixa de um SITE (ou de um e-mail de qualquer site):
     `barra_lojas.email_do_site_sql`, o filtro de acesso da pessoa e a janela. Quem
-    não vê todas as equipes: nada (o chamado do site não tem loja). As colunas são
-    as da caixa da loja (a meta, o e-mail, a integração e a ficha da meta, a conversa)."""
+    não vê todas as equipes: nada (o chamado do site não tem loja) — fora quem tem
+    `atendimento_sites` (01/12/2026): só as caixas dele (SAC e Laudo; a Admin
+    nunca); o que o SQL não separa vem junto e `_fica_no_site` /
+    `_caixa_liberada_no_site` decidem pelo e-mail decifrado. As colunas são as
+    da caixa da loja (a meta, o e-mail, a integração e a ficha da meta, a conversa)."""
     scope = await escopo_do_atendimento(session, user)
     pastas = await barra_lojas.pastas_dos_sites(session)
     visao = await administracao.visao_rapida(session, user)
@@ -1799,8 +1829,21 @@ async def _emails_do_site(
             visao.filtro_mensagem(m.message_id),
         )
     )
-    if not scope.unrestricted:
-        q = q.where(literal(False))
+    caixas = _caixas_do_site_da_pessoa(scope)
+    if caixas is not None:
+        if not caixas or (caixa is not None and caixa not in caixas):
+            q = q.where(literal(False))
+        elif caixa is None:
+            # Um e-mail de qualquer site (o "abrir por id"): a caixa dele entre as
+            # permitidas — o que precisa ler sai em `_caixa_liberada_no_site`.
+            q = q.where(
+                or_(
+                    barra_lojas.precisa_ler_no_site_sql(m),
+                    barra_lojas.caixa_do_site_sql(m.alias_recebido, m.tipo_caixa).in_(
+                        sorted(caixas)
+                    ),
+                )
+            )
     if message_id is not None:
         q = q.where(m.message_id == message_id)
     else:
@@ -2006,8 +2049,9 @@ async def emails_da_caixa(
 
     `site` (27/10/2026): a caixa de um SITE (`grupo` = `sac` ou `admin`, a
     caixa do endereço que recebeu) — os e-mails da pasta do site
-    (`barra_lojas.email_do_site_sql`), só para quem vê todas as equipes (403
-    `email_do_site_fora_do_escopo` para os outros)."""
+    (`barra_lojas.email_do_site_sql`), para quem vê todas as equipes e, desde
+    01/12/2026, para quem tem `atendimento_sites` nas caixas SAC e Laudo (403
+    `email_do_site_fora_do_escopo` para os outros e para a caixa Admin)."""
     grupo = (grupo or "").strip().lower()
     site = (site or "").strip().lower() or None
     if site is not None:
@@ -2017,7 +2061,9 @@ async def emails_da_caixa(
             raise HTTPException(422, detail={"code": "grupo_email_invalido"})
         if integration_id is not None or store_info_id is not None:
             raise HTTPException(422, detail={"code": "site_ou_loja"})
-        if not (await escopo_do_atendimento(session, user)).unrestricted:
+        scope_do_site = await escopo_do_atendimento(session, user)
+        caixas = _caixas_do_site_da_pessoa(scope_do_site)
+        if caixas is not None and grupo not in caixas:
             raise HTTPException(403, detail={"code": "email_do_site_fora_do_escopo"})
     else:
         if grupo not in barra_lojas.chaves():
@@ -2051,6 +2097,17 @@ async def emails_da_caixa(
     tem_mais = len(linhas) > limite
     linhas = linhas[:limite]
     itens = [await _linha_da_caixa(session, *linha) for linha in linhas]
+    if site is not None and not scope_do_site.unrestricted:
+        # Quem não é admin (01/12/2026, `atendimento_sites`): o e-mail SAC/Laudo de
+        # um chamado que ele NÃO abre (o chamado também tem e-mail da Admin) aparece
+        # como e-mail — sem o link (daria 404), sem a bolinha e sem o estado dele.
+        for i in itens:
+            if i["conversa_id"] and (
+                await _conversa_que_abre(session, scope_do_site, UUID(i["conversa_id"])) is None
+            ):
+                i.update(
+                    conversa_id=None, aguardando_resposta=False, situacao=None, comprador_nome=None
+                )
     if site is not None:
         # A bolinha do site (27/10/2026): a conversa NÃO LIDA (`_nao_lida_sql`).
         ids = {UUID(i["conversa_id"]) for i in itens if i["conversa_id"]}
@@ -2095,17 +2152,55 @@ def _nao_lida_sql(c=AtendimentoConversa):
     return and_(c.aguardando_resposta.is_(True), nova)
 
 
+async def _caixa_liberada_no_site(session: AsyncSession, user: User, linha) -> bool:
+    """A linha da consulta do site (meta, e-mail, …) está numa caixa que a pessoa abre?
+    Admin: sempre. Quem tem `atendimento_sites` (01/12/2026): a caixa do e-mail
+    (pela meta; o que o SQL não separa, pelo e-mail decifrado — `_classes_no_site`)
+    entre as dele. Sem caixa conhecida: fora (falha fechada)."""
+    caixas = _caixas_do_site_da_pessoa(await escopo_do_atendimento(session, user))
+    if caixas is None:
+        return True
+    meta, message = linha[0], linha[1]
+    if meta.alias_recebido is None or meta.estado in barra_lojas.ESTADOS_SEM_A_REGUA:
+        classes = await _classes_no_site(
+            session,
+            [
+                (
+                    meta.message_id,
+                    message.mailbox_id,
+                    meta.estado,
+                    meta.alias_recebido,
+                    meta.tipo_caixa,
+                )
+            ],
+        )
+        caixa, escondido = classes.get(meta.message_id, (None, True))
+        return not escondido and caixa in caixas
+    return barra_lojas.caixa_do_site(meta.alias_recebido, meta.tipo_caixa) in caixas
+
+
+async def _linha_do_site_liberada(session: AsyncSession, user: User, message_id: UUID):
+    """A linha (meta, e-mail, integração, ficha, conversa) do e-mail da caixa de um
+    SITE que a pessoa abre; None = não abre. A caixa de um SITE (27/10/2026): a
+    mesma régua da lista dele. Quem não é admin (01/12/2026, `atendimento_sites`):
+    só nas caixas dele — o e-mail da Admin pelo id dá 404, como o que não existe
+    (o sem endereço que recebeu, Makisa/7buyers, pelo e-mail decifrado)."""
+    q = await _emails_do_site(session, user, site=None, caixa=None, message_id=message_id)
+    achada = (await session.execute(q)).first()
+    if achada is not None and not await _fica_no_site(session, [achada], None):
+        return None
+    if achada is not None and not await _caixa_liberada_no_site(session, user, achada):
+        return None
+    return achada
+
+
 async def _email_da_caixa_ou_404(
     session: AsyncSession, user: User, message_id: UUID
 ) -> tuple[MailMessageMeta, MailMessage, Any, Any]:
     q = await _emails_da_caixa(session, user, grupo=None, message_id=message_id)
     achada = (await session.execute(q)).first()
     if achada is None:
-        # A caixa de um SITE (27/10/2026): a mesma régua da lista dele.
-        q = await _emails_do_site(session, user, site=None, caixa=None, message_id=message_id)
-        achada = (await session.execute(q)).first()
-        if achada is not None and not await _fica_no_site(session, [achada], None):
-            achada = None
+        achada = await _linha_do_site_liberada(session, user, message_id)
     if achada is None:
         raise HTTPException(404, detail={"code": "email_nao_encontrado"})
     meta, message, integ, ficha, _conversa = achada
@@ -2152,7 +2247,11 @@ async def email_da_caixa(
         "recebido_em": gravar._utc(message.received_at),
         "pasta": pasta.nome if pasta is not None else None,
         "loja": loja,
-        "conversa_id": str(meta.conversa_id) if meta.conversa_id else None,
+        # 01/12/2026: o link só para a conversa que a pessoa abre (o chamado do
+        # site com e-mail da Admin não abre para quem tem `atendimento_sites`).
+        "conversa_id": await _conversa_que_abre(
+            session, await escopo_do_atendimento(session, user), meta.conversa_id
+        ),
         "seguranca": meta.estado == ESTADO_SEGURANCA,
         "de": email.de,
         "de_nome": email.de_nome,
@@ -2255,11 +2354,16 @@ async def emails_da_conversa(
             await _so_para_ver(session, scope, cartao, m)
             for cartao, (m, _) in zip(cartoes, linhas, strict=True)
         ]
-    return {
-        "emails": cartoes,
-        "chamado": chamado,
-        "outros_chamados": await chamados.outros_chamados(session, conversa, user=user),
-    }
+    outros = await chamados.outros_chamados(
+        session,
+        conversa,
+        user=user,
+        # Quem não é admin (01/12/2026, `atendimento_sites`): só os chamados que ele
+        # abre (SAC/Laudo, a régua do SQL) — o chamado da Admin da mesma cliente nem
+        # aparece.
+        escopo=_clausula_escopo(scope, AtendimentoConversa.integration_id),
+    )
+    return {"emails": cartoes, "chamado": chamado, "outros_chamados": outros}
 
 
 @router.get("/conversas/{conversa_id}/emails-da-venda")
@@ -2460,9 +2564,22 @@ async def anexo(attachment_id: UUID, session: Session, user: Leitor) -> Response
             raise HTTPException(404, detail={"code": "anexo_nao_encontrado"})
     elif meta.conversa_id is not None:
         conversa = await session.get(AtendimentoConversa, meta.conversa_id)
-        if conversa is None or not _no_escopo(scope, conversa.integration_id):
+        # A conversa no escopo da pessoa (01/12/2026: a régua de `_conversa_ou_404` —
+        # a integração, o canal, a ficha e o chamado SAC/Laudo do site de quem tem
+        # `atendimento_sites`; antes só a integração). Fora dela, o e-mail SAC/Laudo
+        # que a caixa do site mostra a ele (o chamado com e-mail da Admin, que não
+        # abre, ainda mostra o e-mail do SAC).
+        if (
+            conversa is None or not await _conversa_visivel(session, scope, conversa)
+        ) and await _linha_do_site_liberada(session, user, attachment.message_id) is None:
             raise HTTPException(404, detail={"code": "anexo_nao_encontrado"})
-    elif not acesso.pode_mexer(user):
+    elif (
+        not acesso.pode_mexer(user)
+        and await _linha_do_site_liberada(session, user, attachment.message_id) is None
+    ):
+        # Sem conversa: quem mexe; e (01/12/2026) quem tem `atendimento_sites`, no
+        # e-mail SAC/Laudo da caixa do site que ele abre (Makisa/7buyers nunca
+        # viram chamado).
         raise HTTPException(404, detail={"code": "anexo_nao_encontrado"})
     metadata = decrypt_json(attachment.metadata_enc)
     nome = str(metadata.get("filename") or "anexo").replace("\\", "/").rsplit("/", 1)[-1]
@@ -2583,6 +2700,12 @@ async def previa(
     if not ponte.e_conversa_da_ponte(conversa):
         raise HTTPException(409, detail={"code": "nao_e_conversa_de_email"})
     p = await responder.previa(session, conversa, mail_message_id=mail_message_id)
+    # O chamado do SITE por quem não é admin (01/12/2026, `atendimento_sites`): a
+    # mesma trava do envio (`responder.enfileirar_resposta`) — só ver, ou o e-mail
+    # da caixa Admin, não sai.
+    recusa_site = sites_pessoa.recusa_da_resposta(user, conversa, p.meta)
+    if recusa_site is not None:
+        p.bloqueios.insert(0, responder.Bloqueio(enviar.RECUSA_SOMENTE_LEITURA, recusa_site))
     # Quem só vê a aba não lê, na citação, o e-mail de outra loja que caiu na conversa dele.
     if (
         p.message is not None

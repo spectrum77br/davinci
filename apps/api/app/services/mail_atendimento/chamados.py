@@ -194,12 +194,20 @@ def mesma_cliente(a: AtendimentoConversa, b: AtendimentoConversa) -> str | None:
 
 
 async def outros_chamados(
-    session: AsyncSession, conversa: AtendimentoConversa, *, user: User | None = None
+    session: AsyncSession,
+    conversa: AtendimentoConversa,
+    *,
+    user: User | None = None,
+    escopo: ColumnElement[bool] | None = None,
 ) -> list[dict]:
     """Outros chamados ABERTOS da MESMA cliente na MESMA marca (sugestão de agrupar).
 
     A mesma cliente: o mesmo e-mail, o mesmo telefone ou o mesmo pedido
-    citado (`mesma_cliente`). O "Não agrupar" lembrado tira o par da lista."""
+    citado (`mesma_cliente`). O "Não agrupar" lembrado tira o par da lista.
+    `escopo` (01/12/2026, `atendimento_sites`): o WHERE do escopo da pessoa
+    (`_clausula_escopo` sobre as conversas; None = sem filtro) — quem não é admin
+    só vê o chamado que ele abre (SAC/Laudo, a régua dos e-mails) e o da caixa
+    Admin da mesma cliente fica fora, já no SQL (antes do `limit`)."""
     if not e_chamado(conversa):
         return []
     mail = ponte.dados_mail(conversa)
@@ -236,6 +244,7 @@ async def outros_chamados(
                 AtendimentoConversa.dados["fonte"].astext == FONTE_TUTA,
                 AtendimentoConversa.dados[ponte.CHAVE]["marca"].astext == marca,
                 *([administracao.filtro_conversa(user)] if user is not None else []),
+                *([escopo] if escopo is not None else []),
             )
             .order_by(AtendimentoConversa.ultima_mensagem_em.desc().nulls_last())
             .limit(MAX_OUTROS + len(recusados))
@@ -342,8 +351,10 @@ async def pedido_sugerido(
     pedido tem o nome da cliente (True), outro nome (False: pode ser o pedido
     de OUTRA pessoa — o nome dela nunca sai daqui) ou se não dá para saber
     (None). Sai só o nº (Bling e loja) e a data. Quem tem o escopo da equipe
-    restrito não recebe sugestão (a busca é no Bling inteiro; o chamado do
-    site, sem integração, hoje nem abre para essa pessoa)."""
+    restrito não recebe sugestão (a busca é no Bling inteiro). Desde 01/12/2026
+    quem não é admin e tem `atendimento_sites` ABRE o chamado SAC/Laudo do site
+    — e continua SEM a sugestão: liberar a busca no Bling inteiro a quem não é
+    admin é decisão do dono (pendente), não veio no pedido."""
     numero = ponte.dados_mail(conversa).get("pedido_citado")
     if not isinstance(numero, str) or not numero:
         return None

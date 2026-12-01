@@ -15,9 +15,11 @@
        não recuperado → 409 `carrinho_encerrado`. Nada é mandado ao lojista.
 
 A MESMA TRAVA do router do atendimento (`_so_admin`), a mesma permissão
-(`_view` para ler, `_edit` para resolver) e o escopo por equipe (a conversa
-sem integração só aparece para quem vê tudo — `_conversa_ou_404`; o
-carrinho, pela conversa dele). Router à parte; o `main.py` já o inclui.
+(`_view` para ler, `_responde` para resolver) e o escopo da pessoa: a conversa
+do carrinho não tem integração — entra pelo CANAL do site, que o admin vê e,
+desde 01/12/2026, quem tem a permissão `atendimento_sites` também
+(`escopo.escopo_do_atendimento`; `_conversa_ou_404`; o carrinho, pela conversa
+dele). Router à parte; o `main.py` já o inclui.
 """
 
 from __future__ import annotations
@@ -35,8 +37,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db import get_session
 from app.models import AtendimentoCanal, AtendimentoCarrinho, AtendimentoConversa, User
 from app.routers.atendimento import (
+    _conversa_no_escopo,
     _conversa_ou_404,
-    _no_escopo,
     _nome,
     _responde,
     _so_admin,
@@ -294,7 +296,10 @@ async def carrinho_da_conversa(
 async def _carrinho_ou_404(
     session: AsyncSession, carrinho_id: str, user: User
 ) -> AtendimentoCarrinho:
-    """O carrinho, se a pessoa vê a conversa dele (sem integração: só quem vê tudo)."""
+    """O carrinho, se a pessoa vê a conversa dele — a mesma régua de `_conversa_ou_404`
+    (01/12/2026: a conversa do carrinho não tem integração e entra pelo canal do
+    site; antes o canal não ia junto e o "Marcar como resolvido" dava 404 a quem
+    não é admin)."""
     uid = _uuid_ou_404(carrinho_id, "carrinho_nao_encontrado")
     c = await session.get(AtendimentoCarrinho, uid)
     scope = await escopo_do_atendimento(session, user)
@@ -303,8 +308,10 @@ async def _carrinho_ou_404(
         if c is not None and c.conversa_id
         else None
     )
-    integration_id = conversa.integration_id if conversa is not None else None
-    if c is None or not _no_escopo(scope, integration_id):
+    no_escopo = scope.unrestricted or (
+        conversa is not None and _conversa_no_escopo(scope, conversa)
+    )
+    if c is None or not no_escopo:
         raise HTTPException(404, detail={"code": "carrinho_nao_encontrado"})
     return c
 

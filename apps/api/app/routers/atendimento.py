@@ -24,7 +24,9 @@ ESCOPO POR PESSOA (30/10/2026, `services/atendimento/escopo.py`): pela
 da pessoa (`atendimento_lojas_pessoa`, a planilha "Separação de contas" do
 Eduardo). Admin vê tudo; quem não é admin vê só as lojas dele — sem loja
 nenhuma, nenhuma. As DMs do Instagram, os sites, as redes e o Zap não são
-loja da planilha: só aparecem para o admin.
+loja da planilha: só aparecem para o admin — fora o SITE para quem tem a
+permissão `atendimento_sites` (01/12/2026): o chat do carrinho e os chamados de
+e-mail das caixas SAC e Laudo (a Admin nunca; `sites_pessoa`).
 
 A lista mistura as conversas do marketplace com as DMs do Instagram (id
 `ig:<uuid>`, SÓ LEITURA), paginando as duas pela mesma chave
@@ -243,6 +245,7 @@ from app.services.atendimento import (
     respostas_prontas,
     robo,
     separa_email,
+    sites_pessoa,
     zap_entrada,
 )
 from app.services.atendimento import brinde as brinde_svc
@@ -842,11 +845,29 @@ def _conversa_no_escopo(scope: TeamScope, c: AtendimentoConversa) -> bool:
         return True
     if scope.unrestricted or c.integration_id is not None:
         return False
+    # O chamado de e-mail do SITE (01/12/2026, `atendimento_sites`) NÃO entra
+    # aqui: a caixa dele sai dos e-mails da conversa (só o banco sabe) — quem
+    # precisa dele usa `_conversa_visivel` (async). Falha fechada.
     ficha = ((c.dados or {}).get(separa_email.CHAVE_MAIL) or {}).get("store_info_id")
     try:
         return ficha is not None and UUID(str(ficha)) in scope.store_info_ids
     except ValueError:
         return False
+
+
+async def _conversa_visivel(
+    session: AsyncSession, scope: TeamScope, c: AtendimentoConversa
+) -> bool:
+    """`_conversa_no_escopo` + o chamado de e-mail do SITE de quem tem
+    `atendimento_sites` (01/12/2026): só com TODO e-mail recebido nas caixas dele
+    (SAC/Laudo; um e-mail da Admin tira o chamado inteiro) e das marcas dos 4
+    sites — a mesma régua do SQL (`_clausula_escopo`,
+    `sites_pessoa.chamado_nas_caixas_sql`), perguntada ao banco."""
+    if _conversa_no_escopo(scope, c):
+        return True
+    if scope.unrestricted or not scope.sites_caixas:
+        return False
+    return await sites_pessoa.chamado_nas_caixas(session, c, scope.sites_caixas)
 
 
 # Zap do número (decisão do Eduardo, 26/10/2026): SÓ ADMINISTRADOR vê o Zap —
@@ -918,6 +939,13 @@ def _clausula_escopo(scope: TeamScope, coluna):
         ou.append(
             and_(coluna.is_(None), ficha.in_(sorted(str(f) for f in scope.store_info_ids)))
         )
+    # O chamado de e-mail do SITE (01/12/2026, `atendimento_sites`): SÓ na tabela
+    # das conversas (no canal, na integração e nas outras tabelas não vale), só
+    # das marcas dos 4 sites e só com TODO e-mail recebido nas caixas SAC/Laudo
+    # (`scope.sites_caixas`; um e-mail da Admin tira o chamado) — a mesma régua
+    # de `_conversa_visivel`.
+    if classe is AtendimentoConversa and scope.sites_caixas:
+        ou.append(sites_pessoa.chamado_nas_caixas_sql(dono.entity, coluna, scope.sites_caixas))
     if not ou:
         return false()
     return ou[0] if len(ou) == 1 else or_(*ou)
@@ -1011,6 +1039,19 @@ def _somente_leitura() -> HTTPException:
     )
 
 
+def _exigir_quem_responde_o_site(user: User, c: AtendimentoConversa) -> None:
+    """O chamado de e-mail do SITE para quem não é admin (01/12/2026,
+    `atendimento_sites`): só ver não MEXE na conversa (fechar, etiqueta, nota) —
+    a mesma régua do envio (`sites_pessoa.recusa_da_resposta`). O "visto" e o
+    "não lida" continuam de quem vê."""
+    motivo = sites_pessoa.recusa_da_resposta(user, c)
+    if motivo is not None:
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            detail={"code": enviar.RECUSA_SOMENTE_LEITURA, "detail": motivo},
+        )
+
+
 def _uuid_ou_404(texto: str, code: str) -> UUID:
     try:
         return UUID(str(texto))
@@ -1025,7 +1066,7 @@ async def _conversa_ou_404(
     c = await session.get(AtendimentoConversa, uid)
     if (
         c is None
-        or not _conversa_no_escopo(scope, c)
+        or not await _conversa_visivel(session, scope, c)
         or _zap_escondido(scope, c)
     ):
         raise HTTPException(404, detail={"code": "conversa_nao_encontrada"})
@@ -2113,7 +2154,8 @@ async def _canais(session: AsyncSession, scope: TeamScope) -> list[CanalOut]:
 
     OUTER join: o canal das lojas do robô (Temu/AliExpress) e o EXTERNO
     (sites e redes) não têm integração — e, como a conversa sem integração,
-    só aparecem para quem vê tudo.
+    só aparecem para quem vê tudo, para quem tem a loja do robô e, o do SITE,
+    para quem tem `atendimento_sites` (01/12/2026, `scope.canal_ids`).
     """
     consulta = select(AtendimentoCanal, Integration.name).outerjoin(
         Integration, Integration.id == AtendimentoCanal.integration_id
@@ -3721,6 +3763,20 @@ async def detalhe_conversa(
         "visto_ate": lida_svc.visto_ate(mensagens),
         "etiqueta_historico": await _historico_etiqueta(session, c.id),
     }
+    # O chamado de e-mail do SITE para quem não é admin (01/12/2026,
+    # `atendimento_sites`): só ver (sem editar) é só leitura — a tela esconde a
+    # caixa de resposta e as ações, e o envio recusa do mesmo jeito
+    # (`responder.enfileirar_resposta`, `sites_pessoa.recusa_da_resposta`).
+    so_ve_o_site = sites_pessoa.recusa_da_resposta(user, c)
+    if so_ve_o_site is not None:
+        detalhe["conversa"].somente_leitura = True
+        detalhe["envio"] = detalhe["envio"].model_copy(
+            update={
+                "pode_enviar": False,
+                "motivo": so_ve_o_site,
+                "codigo": enviar.RECUSA_SOMENTE_LEITURA,
+            }
+        )
     # Por ÚLTIMO: o cartão pode ir à loja (ML ao vivo, com cache) e, se
     # falhar, nada depois dele depende da sessão.
     detalhe["cliente"] = await _cliente(session, c)
@@ -3843,6 +3899,7 @@ async def trocar_etiqueta(
         raise HTTPException(422, detail={"code": "etiqueta_invalida"})
     scope = await escopo_do_atendimento(session, user)
     c = await _conversa_ou_404(session, conversa_id, scope)
+    _exigir_quem_responde_o_site(user, c)
     # Trava e relê: o recálculo do sync/cron não passa por cima desta troca
     # (e esta não passa por cima do que ele acabou de gravar).
     await _travar_ou_409(session, c, "conversa_ocupada")
@@ -4599,6 +4656,7 @@ async def editar_conversa(
         raise _somente_leitura()
     scope = await escopo_do_atendimento(session, user)
     c = await _conversa_ou_404(session, conversa_id, scope)
+    _exigir_quem_responde_o_site(user, c)
     # Trava e relê: o que o sync gravou até agora (mensagem nova do cliente)
     # entra no recálculo abaixo, e o que ele gravar depois vê o nosso fechar.
     await _travar_ou_409(session, c, "conversa_ocupada")
@@ -4737,12 +4795,15 @@ async def conferir_mensagem(
     scope = await escopo_do_atendimento(session, user)
     m = await session.get(AtendimentoMensagem, mensagem_id)
     c = await session.get(AtendimentoConversa, m.conversa_id) if m is not None else None
-    if m is None or c is None or not _conversa_no_escopo(scope, c):
+    if m is None or c is None or not await _conversa_visivel(session, scope, c):
         raise HTTPException(404, detail={"code": "mensagem_nao_encontrada"})
     if _zap_escondido(scope, c):
         raise HTTPException(404, detail={"code": "mensagem_nao_encontrada"})
     if separa_email.e_conversa_de_email(c):
         await _conversa_ou_404(session, str(c.id), scope)
+    # O chamado do SITE (01/12/2026, `atendimento_sites`): resolver o envio (o job
+    # da Central, a conversa de volta à fila) é de quem RESPONDE — só ver não.
+    _exigir_quem_responde_o_site(user, c)
     await _travar_ou_409(session, c, "conversa_ocupada")
     await session.refresh(m)
     if m.status != MSG_REVISAR or m.origem not in ORIGENS_DAVINCI:
@@ -4815,10 +4876,16 @@ async def apagar_mensagem(
     scope = await escopo_do_atendimento(session, user)
     m = await session.get(AtendimentoMensagem, mensagem_id)
     c = await session.get(AtendimentoConversa, m.conversa_id) if m is not None else None
-    if m is None or c is None or not _conversa_no_escopo(scope, c) or _zap_escondido(scope, c):
+    if (
+        m is None
+        or c is None
+        or not await _conversa_visivel(session, scope, c)
+        or _zap_escondido(scope, c)
+    ):
         raise HTTPException(404, detail={"code": "mensagem_nao_encontrada"})
     if separa_email.e_conversa_de_email(c):
         await _conversa_ou_404(session, str(c.id), scope)
+    _exigir_quem_responde_o_site(user, c)  # 01/12/2026: só ver o site não apaga
     # Trava e relê: o sync pode ter marcado a mesma linha (apagada por fora,
     # barrada) enquanto a pessoa olhava, e duas abas não apagam juntas.
     await _travar_ou_409(session, c, "conversa_ocupada")
@@ -4882,7 +4949,7 @@ async def _rascunho_ou_404(
     if (
         r is None
         or conversa is None
-        or not _conversa_no_escopo(scope, conversa)
+        or not await _conversa_visivel(session, scope, conversa)
         or _zap_escondido(scope, conversa)
     ):
         raise HTTPException(404, detail={"code": "rascunho_nao_encontrado"})
@@ -4922,6 +4989,11 @@ async def descartar_rascunho(
 ) -> RascunhoUnicoOut:
     """A sugestão não serve — e o PORQUÊ fica para a revisão do manual."""
     r = await _rascunho_ou_404(session, rascunho_id, await escopo_do_atendimento(session, user))
+    # O chamado do SITE (01/12/2026, `atendimento_sites`): descartar a sugestão é
+    # de quem RESPONDE — só ver não (a mesma régua do envio).
+    conversa_do_rascunho = await session.get(AtendimentoConversa, r.conversa_id)
+    if conversa_do_rascunho is not None:
+        _exigir_quem_responde_o_site(user, conversa_do_rascunho)
     if r.status not in (RASCUNHO_PENDENTE, RASCUNHO_BLOQUEADO):
         raise HTTPException(409, detail={"code": "rascunho_nao_pendente"})
     r.status = RASCUNHO_DESCARTADO

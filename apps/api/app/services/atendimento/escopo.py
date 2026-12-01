@@ -13,8 +13,13 @@ montado pelas lojas da pessoa:
 
   • admin → vê tudo (`unrestricted`), como sempre;
   • quem não é admin → só as lojas dela; SEM loja nenhuma, não vê nenhuma
-    (o site, as redes, o Direct e o Zap, que não são loja da planilha, ficam
-    só para o admin, como já ficavam para quem tinha equipe).
+    (as redes, o Direct e o Zap, que não são loja da planilha, ficam só para
+    o admin, como já ficavam para quem tinha equipe);
+  • o SITE (01/12/2026, o dono: o "cairo sa" precisa da área Sites): quem tem
+    a permissão `atendimento_sites` view (`acesso.ve_sites`) vê também o chat
+    do carrinho dos sites (os canais "site:*" entram em `canal_ids`) e os
+    chamados/e-mails dos sites só nas caixas SAC e Laudo (`sites_caixas`;
+    a Admin NUNCA). Sem a permissão, o site continua só do admin.
 
 A equipe de vendas (`sales_teams`) deixa de valer AQUI: a divisão de antes
 (101/102/103) não é a da planilha, e a planilha é a regra do atendimento.
@@ -43,7 +48,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.deps.team_scope import TeamScope
 from app.models import AtendimentoCanal, Integration, StoreInfo, User, UserRole
 from app.models.atendimento_lojas_pessoa import PADRAO_CHAVE_LOJA, AtendimentoLojaPessoa
-from app.services.atendimento import canais_externos
+from app.services.atendimento import acesso, canais_externos
 
 INTEGRACAO, FICHA, CANAL = "i", "f", "c"
 _CHAVE = re.compile(PADRAO_CHAVE_LOJA)
@@ -114,6 +119,24 @@ async def _canais_do_zap(session: AsyncSession) -> set[UUID]:
     )
 
 
+async def _canais_dos_sites(session: AsyncSession) -> set[UUID]:
+    """Os canais do CARRINHO dos sites ("site:uranyx", "site:charlots"), sem integração."""
+    from app.services.atendimento.constantes import CANAL_CARRINHO, PLATAFORMA_SITE
+
+    return set(
+        (
+            await session.execute(
+                select(AtendimentoCanal.id).where(
+                    AtendimentoCanal.plataforma == PLATAFORMA_SITE,
+                    AtendimentoCanal.canal == CANAL_CARRINHO,
+                    AtendimentoCanal.integration_id.is_(None),
+                    AtendimentoCanal.externo_ref.like(f"{canais_externos.PREFIXO_SITE}%"),
+                )
+            )
+        ).scalars()
+    )
+
+
 async def pode_o_zap(session: AsyncSession, user: User | None, canal_id: UUID | None) -> bool:
     """A pessoa vê/responde o Zap deste número? Admin sempre; com `ZAP_PARA_TODOS`,
     quem tem alguma loja no atendimento; senão, quem tem o número ("c:")."""
@@ -139,6 +162,11 @@ async def escopo_do_atendimento(session: AsyncSession, user: User) -> TeamScope:
     scope = TeamScope(unrestricted=False, email_user=user, canal_ids=_ids(chaves, CANAL))
     if _zap_para_todos(user) and chaves:
         scope.canal_ids |= await _canais_do_zap(session)
+    if acesso.ve_sites(user):
+        # Atendimento › Sites (01/12/2026): o chat do carrinho dos sites e as
+        # caixas SAC/Laudo dos chamados de e-mail — a Admin nunca.
+        scope.canal_ids |= await _canais_dos_sites(session)
+        scope.sites_caixas = acesso.CAIXAS_DOS_SITES_FORA_DO_ADMIN
     if integracoes or fichas:
         da_integracao = await rotear.integracoes_das_fichas(session)
         integracoes |= {da_integracao[f] for f in fichas if f in da_integracao}

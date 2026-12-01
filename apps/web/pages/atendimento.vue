@@ -252,7 +252,8 @@ const emailPorLoja = ref<EmailsDaLoja[] | null>(null)
 // menu Plataforma (AtendimentoFiltroPlataforma, `extras`).
 const plataformasSoEmail = computed(() => [...new Set((emailPorLoja.value || []).filter((e) => !e.integration_id && e.plataforma).map((e) => e.plataforma as string))])
 const emailGruposNaBarra = ref<GrupoDaBarra[]>([])
-// As caixas SAC e Admin de cada site (27/10/2026: `sites_na_barra`, só para quem vê todas as equipes).
+// As caixas SAC e Admin de cada site (27/10/2026: `sites_na_barra`, só para quem vê todas as equipes;
+// desde 01/12/2026 também para quem tem Atendimento › Sites, só com SAC e Laudo).
 const emailSitesNaBarra = ref<SiteDaBarra[]>([])
 const emailDias = ref(30)
 const emailContagensProntas = ref(false)

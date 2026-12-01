@@ -386,6 +386,15 @@ async function principal() {
     html = await renderizarBarra({ ...base, sitesEmail: SITES })
     assert.match(html, /aria-label="Mostrar os e-mails do site Charlots \(SAC 7 · Admin 2\)"[^>]*data-ampliar-emails="ext:site:charlots"/)
     assert.match(html, /title="Site · Charlots[^"]*A seta mostra os e-mails do site: SAC \(sac@\) e Admin/)
+    // Atendimento › Sites para quem não é admin (01/12/2026): a API manda só SAC e Laudo,
+    // e a barra desenha só essas caixas — a Admin não aparece nem no texto da linha.
+    const SO_SAC_LAUDO = [{ ...SITES[0], caixas: [{ chave: 'sac', rotulo: 'SAC' }, { chave: 'laudo', rotulo: 'Laudo' }], grupos: { sac: conta(7, 2, 3), laudo: conta(1) } }]
+    assert.equal(LJ.textoDasCaixasDoSite(SO_SAC_LAUDO[0]), 'A seta mostra os e-mails do site: SAC (sac@); Laudo: os pedidos de laudo de mala avariada')
+    assert.equal(LJ.textoDasCaixasDoSite(SITES[0]), 'A seta mostra os e-mails do site: SAC (sac@) e Admin (admin@ e os outros endereços)')
+    assert.deepEqual(LJ.gruposDoSite(SO_SAC_LAUDO[0]).map((g) => g.chave), ['sac', 'laudo'])
+    const soSac = await renderizarBarra({ ...base, sitesEmail: SO_SAC_LAUDO, emailsAbertos: ['ext:site:charlots'] })
+    assert.match(soSac, /title="Site · Charlots[^"]*A seta mostra os e-mails do site: SAC \(sac@\); Laudo/)
+    assert.doesNotMatch(soSac, /data-email-grupo="admin"/, 'sem a caixa Admin')
     html = await renderizarBarra({ ...base, sitesEmail: SITES, emailsAbertos: ['ext:site:charlots'], gruposAbertos: ['ext:site:charlots|admin'] })
     const grupo = (html.match(/<div id="emails-loja-ext_site_charlots" role="group" aria-label="E-mails do site Charlots"[\s\S]*?data-email-grupo="admin"[\s\S]*?<\/div>/) || [''])[0]
     assert.ok(grupo, 'as caixas embaixo do site')
@@ -478,6 +487,14 @@ async function principal() {
     assert.doesNotMatch(html, /data-so-email="ext:site:uranyx"|data-so-email="ext:site:charlots"/)
     assert.match(html, /title="Site · Makisa\nSite só de e-mail \(sem carrinho nem chat no DaVinci\): o clique mostra os e-mails do site — SAC \(sac@\) e Admin \(admin@ e os outros endereços\)\."/)
     assert.match(html, /aria-expanded="false"[^>]*data-so-email="ext:site:makisa"/)
+    // Quem tem Atendimento › Sites sem ser admin (01/12/2026): a API manda só o SAC da
+    // Makisa — o título da linha não promete mais a caixa Admin.
+    const soSacMk = await renderizarBarra({ ...base, sitesEmail: SITES.map((x) => (x.so_email ? { ...x, caixas: [{ chave: 'sac', rotulo: 'SAC' }] } : x)) })
+    assert.match(soSacMk, /title="Site · Makisa\nSite só de e-mail \(sem carrinho nem chat no DaVinci\): o clique mostra os e-mails do site — SAC \(sac@\)\."/)
+    // O "Agrupar conversas"/"Não agrupar" do chamado do site é de quem MEXE (a API
+    // chama `_mexe`): quem responde pelo Atendimento › Sites não ganha o botão (01/12/2026).
+    assert.match(web('components/AtendimentoConversa.vue'), /<AtendimentoEmailChamado[\s\S]*?:pode-mexer="canEdit && mexeNaCaixa"/)
+    assert.match(web('components/AtendimentoConversa.vue'), /const mexeNaCaixa = computed\(\(\) => auth\.user\?\.atendimento_mexe === true\)/)
     assert.doesNotMatch(html, /data-ampliar-emails="ext:site:makisa"/, 'o clique na linha já abre')
     // Abertas: SAC e Admin com os números; a 7buyers vazia diz por quê.
     html = await renderizarBarra({ ...base, emailsAbertos: ['ext:site:makisa', 'ext:site:7buyers'], gruposAbertos: ['ext:site:7buyers|sac'] })

@@ -33,6 +33,7 @@ export type Resource =
   | 'atendimento_email_aba'
   | 'atendimento_email_leitura'
   | 'atendimento_email_operacao'
+  | 'atendimento_sites'
   | 'sincronizacoes'
   | 'sync_logs'
   | 'integracoes'
@@ -116,6 +117,11 @@ export const RESOURCE_GROUPS: ResourceGroup[] = [
       'devolucoes', 'devolucoes_mover', 'devolucoes_resolver', 'reembolso', 'logistica', 'notas_fiscais', 'chamados',
       'garantias', 'garantias_atendimento', 'garantias_cpf',
       'atendimento_email', 'atendimento_email_aba', 'atendimento_email_leitura', 'atendimento_email_operacao',
+      // Atendimento › Sites (01/12/2026, o dono: o "cairo sa" não é admin e
+      // precisa da área Sites): view = vê o chat do carrinho e o SAC/Laudo dos
+      // sites (a caixa Admin nunca); edit = responde o SAC/Laudo. Mesmo nome em
+      // apps/api/app/schemas/permissions.py.
+      'atendimento_sites',
     ],
   },
   {
@@ -209,6 +215,7 @@ export const RESOURCE_LABELS: Record<Resource, string> = {
   atendimento_email_aba: 'Atendimento — ver a aba E-mail (só ler, nas contas da pessoa; as ações seguem de admin)',
   atendimento_email_leitura: 'Atendimento — caixa de e-mail (somente leitura)',
   atendimento_email_operacao: 'Atendimento — operar e-mail (editar: enviar; excluir: lixeira local)',
+  atendimento_sites: 'Atendimento › Sites (chat do carrinho e SAC/Laudo dos sites; editar: responde o SAC/Laudo — a caixa Admin dos sites segue só de admin)',
   sincronizacoes: 'Sincronizações',
   sync_logs: 'Sync Logs',
   integracoes: 'Integrações',

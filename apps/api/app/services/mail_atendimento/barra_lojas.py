@@ -398,7 +398,9 @@ async def alias_das_lojas(
 # uma vez só), MENOS o que a ponte segurou como segurança: nas pastas dos
 # sites são os códigos de acesso das contas da marca (o dono só liberou o
 # código nas pastas das lojas). Só para quem vê todas as equipes (a conversa
-# do site não tem loja: é o "site" de sempre).
+# do site não tem loja: é o "site" de sempre) — e, desde 01/12/2026, para quem
+# tem a permissão `atendimento_sites`, só nas caixas SAC e Laudo (a Admin nunca:
+# `acesso.CAIXAS_DOS_SITES_FORA_DO_ADMIN`, `routers/atendimento_email.py`).
 #
 # Makisa e 7buyers (27/10/2026): sites SÓ DE E-MAIL (`Site.so_email` — fora dos
 # SITES do atendimento: sem carrinho nem linha de chat). A web desenha uma

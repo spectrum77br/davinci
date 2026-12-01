@@ -81,6 +81,14 @@ Resource = Literal[
     "atendimento_email_leitura",
     # Operação nas caixas já autorizadas; edit envia, delete permite lixeira local.
     "atendimento_email_operacao",
+    # Atendimento › Sites (01/12/2026, o dono: o "cairo sa", que não é admin,
+    # precisa da área Sites): `view` = vê o CHAT do carrinho dos sites e os
+    # e-mails/chamados dos 4 sites só nas caixas SAC e Laudo — NUNCA a Admin (tem
+    # e-mail interno: renovação, avisos de API); `edit` = responde o SAC/Laudo dos
+    # sites. Admin continua vendo tudo. Lida em services/atendimento/acesso.py
+    # (`ve_sites`, `responde_sites`) e no escopo (`escopo_do_atendimento`);
+    # mesmo nome no useCan.ts.
+    "atendimento_sites",
     # Legacy single-bucket — no longer used by any route after the
     # financeiro_* split below, but kept in the literal so stored
     # permissions JSON containing the old key still validates.
