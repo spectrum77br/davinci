@@ -3,6 +3,7 @@
 import json
 from uuid import uuid4
 
+from app.erp_local import price_table
 from app.erp_local.core import ERPError, dumps, text
 
 SCHEMA = """
@@ -243,11 +244,17 @@ def snapshot(db):
     return result
 
 
-def usage(db, tags=()):
+def usage(db, tags=(), kits=False):
     """How many products (not deleted) use each category name and end with each given tag — what
     DaVinci's Cadastros › Produtos asks before a category or a tag leaves the official list
     (M-29). Read only; DaVinci's API never changes the product → category link (the ERP's own
-    screen does, Produtos 2 › Configuração, M-45)."""
+    screen does, Produtos 2 › Configuração, M-45).
+
+    M-208/M-210 (01/12/2026): with `kits`, also every kit (a SKU with "+", not deleted) with what
+    the Produtos 2 list sends DaVinci for it (POST /api/produto-regras/lista): its Tabela de Preços
+    line id (`pricing_id`, None without a line) and its category name. DaVinci recognizes a kit's
+    Composição from the code in the centro de custo that applies to it, so a Composição a kit
+    shows by its code is in use and does not leave Cadastros."""
     rows = db.execute(
         "SELECT p.sku, d.data AS details, c.name AS category FROM products p "
         "LEFT JOIN product_details d ON d.sku=p.sku "
@@ -256,6 +263,7 @@ def usage(db, tags=()):
     )
     wanted = [t for t in dict.fromkeys(tags) if t]
     names, without, total, ends = {}, 0, 0, dict.fromkeys(wanted, 0)
+    lines, found = None, []
     for row in rows:
         if row["details"] and json.loads(row["details"]).get("status") == "deleted":
             continue
@@ -268,4 +276,18 @@ def usage(db, tags=()):
         for tag in wanted:
             if sku.endswith(tag.casefold()):
                 ends[tag] += 1
-    return {"products": total, "categories": names, "without_category": without, "tags": ends}
+        if kits and "+" in row["sku"]:
+            if lines is None:
+                lines = price_table.index(db)
+            line = price_table.for_sku(lines, row["sku"]) or {}
+            found.append(
+                {
+                    "sku": row["sku"],
+                    "pricing_id": line.get("pricing_id") or None,
+                    "category": row["category"] or None,
+                }
+            )
+    out = {"products": total, "categories": names, "without_category": without, "tags": ends}
+    if kits:
+        out["kits"] = found
+    return out

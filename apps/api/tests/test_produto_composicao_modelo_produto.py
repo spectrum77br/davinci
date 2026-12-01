@@ -159,6 +159,28 @@ async def cena(db: AsyncSession, make_user):
     )
 
 
+@pytest.fixture
+def erp_kits(monkeypatch):
+    """O ERP falso da lixeira de Cadastros (services/produto_cadastros.uso_no_erp): `kits` são os
+    kits que ele lista (código, linha e categoria, como a lista do Produtos 2 manda); `fora` = sem
+    resposta. Guarda as perguntas."""
+    from app.services import produto_cadastros as svc_cads
+
+    estado = SimpleNamespace(kits=[], fora=False, perguntas=[])
+
+    async def falso(tags=None, kits=False):
+        estado.perguntas.append({"tags": tags, "kits": kits})
+        if estado.fora:
+            return None
+        uso = {"products": 0, "categories": {}, "without_category": 0, "tags": {}}
+        if kits:
+            uso["kits"] = [dict(k) for k in estado.kits]
+        return uso
+
+    monkeypatch.setattr(svc_cads, "uso_no_erp", falso)
+    return estado
+
+
 async def _get(client: AsyncClient, sku: str, **q) -> dict:
     r = await client.get(f"{REGRAS}/{sku}", params={k: v for k, v in q.items() if v is not None})
     assert r.status_code == 200, r.text
@@ -706,7 +728,7 @@ async def test_modelo_do_certificado_fica_vazio_sem_certificado(
 
 
 async def test_composicao_ou_modelo_em_uso_nao_sai_nem_muda_de_tipo(
-    client, auth_as, cena, db: AsyncSession
+    client, auth_as, cena, db: AsyncSession, erp_kits
 ):
     auth_as(cena.admin)
     kit4, m1 = cena.kits["Kit 4"], cena.modelos["M1 Listrada"]
@@ -737,10 +759,116 @@ async def test_composicao_ou_modelo_em_uso_nao_sai_nem_muda_de_tipo(
     assert (await _get(client, "dg002.ci+a001.ci", categoria="Celular Kit"))["composicao"] == (
         "Kit Quatro"
     )
-    # A só reconhecida não conta como uso: o Kit 1 sai (e o kit fica sem composição).
+    # Nenhum kit do ERP mostra o Kit 1 reconhecido (a lista falsa está vazia): ele pode sair. Com
+    # kit que o mostra, não sai (test_composicao_reconhecida_conta_como_uso_e_nao_sai).
     assert (await client.get(f"{CADS}/{cena.kits['Kit 1'].id}/uso")).json()["bloqueia"] is False
     # Tirada a escolha nos produtos, sai.
     await _put(client, "dg002.pi+a001.pi", {"composicao_id": None}, categoria="Celular Kit")
     await _put(client, "dg003.pi+a001.pi", {"composicao_id": None}, categoria="Celular Kit")
     assert (await client.delete(f"{CADS}/{kit4.id}")).status_code == 204
     assert await db.get(ProdutoCadastro, kit4.id, populate_existing=True) is None
+
+
+async def test_composicao_reconhecida_conta_como_uso_e_nao_sai(
+    client, auth_as, cena, db: AsyncSession, erp_kits
+):
+    """Revisão de 01/12/2026 (M-208 item 3 / M-210 itens 4 e 7): a composição que o kit mostra
+    RECONHECIDA pelo código (não gravada) é a composição dele — excluir o "Kit 1" deixaria esses
+    kits com Composição "—". Conta como uso, como a Cor: a mesma conta da lista (o centro que vale:
+    o escolhido, senão a linha da Tabela de Preços, senão a categoria), por código sem a tag."""
+    auth_as(cena.admin)
+    kit1, kit2 = cena.kits["Kit 1"], cena.kits["Kit 2"]
+    # Uma linha da Tabela de Preços no departamento Celular (a raiz do centro Celular).
+    raiz = Segment(name="Celular", slug="celular", sort_order=0)
+    db.add(raiz)
+    await db.flush()
+    folha = Segment(name="Celular kit", slug="celular-kit", parent_id=raiz.id, sort_order=0)
+    db.add(folha)
+    cena.cc["Celular"].segment_id = raiz.id
+    await db.flush()
+    linha = PricingProduct(user_id=cena.admin.id, sku="dg010", name="kit", segment_id=folha.id)
+    db.add(linha)
+    await db.commit()
+    # dg004: escolheu o Kit 2; dg006: centro Celular escolhido (a categoria é de Eletro).
+    q = {"categoria": "Celular Kit"}
+    assert (await _put(client, "dg004.pi+a001.pi", {"composicao_id": str(kit2.id)}, **q)).is_success
+    r = await _put(client, "dg006.pi+a001.pi", {"centro_custo_id": str(cena.cc["Celular"].id)})
+    assert r.is_success, r.text
+    erp_kits.kits = [
+        # Reconhecem o Kit 1 de Celular: pela categoria (duas tags do mesmo código contam uma vez),
+        # pela linha (que vence a categoria de Eletro) e pelo centro escolhido.
+        {"sku": "dg002.pi+a001.pi", "pricing_id": None, "category": "Celular Kit"},
+        {"sku": "dg002.ci+a001.ci", "pricing_id": None, "category": "Celular Kit"},
+        {"sku": "dg010.pi+a001.pi", "pricing_id": str(linha.id), "category": "Eletro Kit"},
+        {"sku": "dg006.pi+a001.pi", "pricing_id": None, "category": "Eletro Kit"},
+        # Não contam para o Kit 1 de Celular: o "Kit 1" do centro Eletro, a escolha de outra
+        # composição, sem centro, outra estrutura (nunca "termina com"), sem "+".
+        {"sku": "uaf001.ra+a001.ra", "pricing_id": None, "category": "Eletro Kit"},
+        {"sku": "dg004.pi+a001.pi", "pricing_id": None, "category": "Celular Kit"},
+        {"sku": "dg005.pi+a001.pi", "pricing_id": None, "category": None},
+        {"sku": "dg007.pi+a003.pi+a001.pi", "pricing_id": None, "category": "Celular Kit"},
+        {"sku": "dg008.pi", "pricing_id": None, "category": "Celular Kit"},
+    ]
+    # A mesma conta da lista do Produtos 2: quem mostra o Kit 1 reconhecido.
+    campos = (("sku", "sku"), ("linha", "pricing_id"), ("categoria", "category"))
+    itens = [{k: i[d] for k, d in campos if i[d]} for i in erp_kits.kits]
+    p = (await client.post(f"{REGRAS}/lista", json={"produtos": itens})).json()["produtos"]
+    na_lista = {
+        p[i["sku"]]["sku_base"]
+        for i in itens
+        if p[i["sku"]]["composicao_id"] == str(kit1.id)
+        and p[i["sku"]]["composicao_origem"] == "reconhecida"
+    }
+    assert na_lista == {"dg002+a001", "dg010+a001", "dg006+a001"}
+
+    msg = (
+        "3 produtos usam a composição “Kit 1”. Troque a composição desses produtos antes: nenhum "
+        "produto pode perder a composição."
+    )
+    uso = (await client.get(f"{CADS}/{kit1.id}/uso")).json()
+    assert uso == {"regra": "composicao", "produtos": 3, "bloqueia": True, "mensagem": msg}
+    assert erp_kits.perguntas[-1] == {"tags": None, "kits": True}
+    r = await client.delete(f"{CADS}/{kit1.id}?confirmar=true")
+    assert r.status_code == 409, r.text
+    assert r.json()["detail"] == {"code": "composicao_em_uso", "produtos": 3, "mensagem": msg}
+    r = await client.patch(f"{CADS}/{kit1.id}", json={"tipo_id": str(cena.tipo[CHAVE_COR].id)})
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "composicao_em_uso"
+    assert await db.get(ProdutoCadastro, kit1.id, populate_existing=True) is not None
+    # A escolhida e a reconhecida somam: o Kit 2 (+a003) escolhido no dg004 e reconhecido no dg011.
+    erp_kits.kits.append({"sku": "dg011.sp+a003.sp", "pricing_id": None, "category": "Celular Kit"})
+    assert (await client.get(f"{CADS}/{kit2.id}/uso")).json()["produtos"] == 2
+    # O "Kit 1" de Eletro: só o uaf001 (o dg010 e o dg006 valem em Celular).
+    uso = (await client.get(f"{CADS}/{cena.kit_eletro.id}/uso")).json()
+    assert (uso["produtos"], uso["bloqueia"]) == (1, True)
+
+    # Sem resposta do ERP: não dá para conferir — recusa, como a Categoria (nada sai).
+    erp_kits.fora = True
+    sem = (
+        "Não consegui conferir na base do Produtos 2 quantos produtos usam a composição “Kit 1”. "
+        "Nada foi mudado; tente de novo em instantes."
+    )
+    uso = (await client.get(f"{CADS}/{kit1.id}/uso")).json()
+    assert uso == {"regra": "composicao", "produtos": None, "bloqueia": True, "mensagem": sem}
+    r = await client.delete(f"{CADS}/{kit1.id}")
+    assert r.status_code == 503, r.text
+    assert r.json()["detail"] == {"code": "erp_indisponivel", "mensagem": sem}
+    assert await db.get(ProdutoCadastro, kit1.id, populate_existing=True) is not None
+
+    # Composição sem estrutura não é reconhecida em nenhum kit: nem pergunta ao ERP, e sai.
+    sem_estrutura = ProdutoCadastro(
+        tipo_id=cena.tipo[CHAVE_COMPOSICAO].id, nome="Kit 9", centro_custo_id=cena.cc["Celular"].id
+    )
+    db.add(sem_estrutura)
+    await db.commit()
+    perguntas = len(erp_kits.perguntas)
+    assert (await client.get(f"{CADS}/{sem_estrutura.id}/uso")).json()["bloqueia"] is False
+    assert (await client.delete(f"{CADS}/{sem_estrutura.id}")).status_code == 204
+    assert len(erp_kits.perguntas) == perguntas
+
+    # O ERP volta e os kits passam a escolher outra composição: o Kit 1 sai.
+    erp_kits.fora = False
+    for sku in ("dg002.pi+a001.pi", "dg010.pi+a001.pi", "dg006.pi+a001.pi"):
+        r = await _put(client, sku, {"composicao_id": str(kit2.id)}, **q)
+        assert r.status_code == 200, r.text
+    assert (await client.get(f"{CADS}/{kit1.id}/uso")).json()["bloqueia"] is False
+    assert (await client.delete(f"{CADS}/{kit1.id}")).status_code == 204

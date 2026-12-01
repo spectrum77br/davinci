@@ -132,6 +132,33 @@ def test_usage_counts_category_names_and_sku_endings_without_deleted_products(er
     assert seen["categories"] == {"Celular": 2, "Mala": 1}
     assert seen["without_category"] == 4
     assert seen["tags"] == {".sp": 2, ".pi": 2, ".ra": 0}
+    assert "kits" not in seen, "only when asked"
+
+
+def test_usage_lists_the_kits_with_line_and_category_for_the_recognized_composicao(erp):
+    """M-208/M-210 (01/12/2026): DaVinci's Cadastros asks for the kits before a Composição leaves
+    (a kit shows the Composição its code matches, in the centro of its line or category): each kit
+    not deleted, with the line id the list sends (pricing_id; None without a line) and the
+    category name (None without one). Simple products are not listed."""
+    from test_price_table import reference
+    from test_product_details import batch_items
+
+    celular = save(erp, "Celular Kit")
+    for sku in ("dg002.pi+a001.pi", "dg003.cp+a001.cp", "dg002.pi", "velho.sp+a001.sp"):
+        run(erp, "product.create", {"sku": sku, "name": sku})
+    run(
+        erp,
+        "category.assign",
+        {"items": [{"sku": "dg002.pi+a001.pi", "category_id": celular, "version": 0}]},
+    )
+    run(erp, "product.delete", {"items": batch_items(erp, "velho.sp+a001.sp")})
+    reference(erp, pricing=[{"id": "L2", "sku": "dg002.pi+a001.pi", "department": "celular"}])
+    with erp.connection() as db:
+        seen = categories.usage(db, kits=True)
+    assert sorted(seen["kits"], key=lambda k: k["sku"]) == [
+        {"sku": "dg002.pi+a001.pi", "pricing_id": "L2", "category": "Celular Kit"},
+        {"sku": "dg003.cp+a001.cp", "pricing_id": None, "category": None},
+    ]
 
 
 def test_usage_route_answers_davinci_behind_the_gate_read_only(tmp_path, monkeypatch):

@@ -104,10 +104,12 @@ async def cena(db):
 
 @pytest.fixture
 def erp(monkeypatch):
-    """ERP falso: nenhuma categoria com produto."""
+    """ERP falso: nenhuma categoria com produto e nenhum kit (a lixeira da Composição pede os kits
+    que a mostram reconhecida pelo código)."""
 
-    async def falso(tags=None):
-        return {"products": 0, "categories": {}, "without_category": 0, "tags": {}}
+    async def falso(tags=None, kits=False):
+        uso = {"products": 0, "categories": {}, "without_category": 0, "tags": {}}
+        return {**uso, "kits": []} if kits else uso
 
     monkeypatch.setattr(svc, "uso_no_erp", falso)
 

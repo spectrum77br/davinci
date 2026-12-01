@@ -103,8 +103,14 @@ modelo" (Tabela "Produtos 2"):
 - M-210 (migration 0539): em uso num produto (`produto_regras.composicao_id` /
   `produto_modelo_id`, contados no DaVinci) NÃO sai nem muda de tipo (409 `composicao_em_uso` /
   `modelo_em_uso`, com quantos usam; o GET /uso já avisa a lixeira com `bloqueia`; o FK RESTRICT
-  da 0539 segura a corrida); renomear pode (o produto guarda o id). A composição só RECONHECIDA
-  pelo código não é gravada no produto e não conta como uso;
+  da 0539 segura a corrida); renomear pode (o produto guarda o id). Revisão de 01/12/2026: a
+  composição RECONHECIDA pelo código (não gravada no produto, mas é a que ele mostra) também conta
+  como uso — os kits do ERP (catalog/usage?kits=1: código, linha e categoria, o que a lista manda)
+  que a mostram no centro que vale (services/produto_regras.bases_com_composicao_reconhecida), por
+  código sem a tag, somados aos que a escolheram. Sem resposta do ERP, a lixeira da Composição com
+  estrutura é recusada como a da Categoria (503 `erp_indisponivel`): sem conferir, não dá para
+  garantir que nenhum kit perde a composição. O lápis que troca a estrutura não confere uso (o
+  pedido deixa trocar);
 - GET "": `centro_custo`, `centro_custo_id` e `estrutura` (só na Composição) em cada linha, por
   centro e nome em A–Z com o número na ordem (Kit 1 … Kit 8; M1 … M6, ME1, ME2, P1 … P8);
 - GET /composicoes e GET /modelos (os menus do cadastro do Produtos 2, no molde de /cores e
@@ -152,6 +158,7 @@ from app.services import centros_custo
 from app.services import produto_cadastros as svc
 from app.services import produto_composicao as pcomp
 from app.services import produto_condicao as pcond
+from app.services import produto_regras as pregras
 from app.services.pricing.custo_total import recalcular_contas_da_raiz
 
 router = APIRouter(prefix="/api/produto-cadastros", tags=["produto_cadastros"])
@@ -594,6 +601,39 @@ async def produtos_com_composicao_ou_modelo(
     ).scalar_one()
 
 
+async def produtos_com_composicao_reconhecida(
+    session: AsyncSession, cadastro: ProdutoCadastro
+) -> int | None:
+    """Revisão M-208/M-210 (01/12/2026): quantos produtos (códigos sem a tag de envio) MOSTRAM esta
+    composição reconhecida pelo código (sem escolha gravada). Os kits vêm do ERP (o código, a linha
+    da Tabela de Preços e a categoria de cada um); a conta é a da lista do Produtos 2. Composição
+    sem estrutura não é reconhecida em nenhum (0, sem perguntar ao ERP); sem resposta do ERP, None.
+    """
+    if pcomp.normalizar_estrutura(cadastro.estrutura, ()) is None:
+        return 0
+    uso = await svc.uso_no_erp(kits=True)
+    if uso is None:
+        return None
+    itens = [
+        pregras.ItemLista(
+            sku=str(k["sku"]),
+            linha=str(k["pricing_id"]) if k.get("pricing_id") else None,
+            categoria=str(k["category"]) if k.get("category") else None,
+        )
+        for k in uso["kits"]
+        if isinstance(k, dict) and k.get("sku")
+    ]
+    return len(await pregras.bases_com_composicao_reconhecida(session, itens, cadastro.id))
+
+
+def _msg_composicao_sem_erp(nome: str) -> str:
+    """A frase da Categoria sem resposta do ERP, com a composição."""
+    return (
+        "Não consegui conferir na base do Produtos 2 quantos produtos usam a composição "
+        f"“{nome}”. Nada foi mudado; tente de novo em instantes."
+    )
+
+
 def _msg_composicao_ou_modelo_em_uso(chave: str, n: int, nome: str) -> str:
     """M-208: a frase da Cor, com a composição ou o modelo."""
     verbo = "usa" if n == 1 else "usam"
@@ -688,6 +728,18 @@ async def _uso(
     if tipo.chave in CHAVES_POR_CENTRO and session is not None and cadastro_id is not None:
         # M-208/M-210: a composição e o modelo do produto moram no DaVinci, pelo id (como a cor).
         n = await produtos_com_composicao_ou_modelo(session, tipo.chave, cadastro_id)
+        cad = await session.get(ProdutoCadastro, cadastro_id)
+        if tipo.chave == CHAVE_COMPOSICAO and cad is not None:
+            # Revisão 01/12/2026: e os kits que a mostram reconhecida pelo código (sem escolha).
+            reconhecidos = await produtos_com_composicao_reconhecida(session, cad)
+            if reconhecidos is None:
+                return UsoOut(
+                    regra=tipo.chave,
+                    produtos=None,
+                    bloqueia=True,
+                    mensagem=_msg_composicao_sem_erp(nome),
+                )
+            n += reconhecidos
         return UsoOut(
             regra=tipo.chave,
             produtos=n,
@@ -763,6 +815,12 @@ async def _pode_tirar(
             detail={"code": "cor_em_uso", "produtos": uso.produtos, "mensagem": uso.mensagem},
         )
     if uso.regra in CHAVES_POR_CENTRO and uso.bloqueia:
+        if uso.produtos is None:
+            # Revisão 01/12/2026: a Composição sem resposta do ERP (como a Categoria).
+            raise HTTPException(
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail={"code": "erp_indisponivel", "mensagem": uso.mensagem},
+            )
         raise HTTPException(
             status.HTTP_409_CONFLICT,
             detail={

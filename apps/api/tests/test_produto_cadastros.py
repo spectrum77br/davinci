@@ -403,6 +403,28 @@ async def test_pergunta_ao_erp_pela_rede_interna(monkeypatch):
     assert svc.produtos_com_tag(uso, ".SP") == 639
 
 
+async def test_pergunta_os_kits_ao_erp_e_erp_antigo_sem_a_lista_vira_none():
+    """Revisão M-208/M-210 (01/12/2026): a lixeira da Composição pede também os kits (código,
+    linha e categoria) com `kits=true`; o ERP que ainda não manda a lista (antes do deploy dele)
+    vale como sem resposta — a lixeira recusa em vez de excluir sem conferir."""
+    base_url = get_settings().erp_interno_url.rstrip("/")
+    kits = [{"sku": "dg002.pi+a001.pi", "pricing_id": None, "category": "Celular Kit"}]
+    with respx.mock(assert_all_called=True) as mock:
+        rota = mock.get(f"{base_url}/api/erp-local/catalog/usage").mock(
+            return_value=httpx.Response(200, json={**USO, "kits": kits})
+        )
+        uso = await svc.uso_no_erp(kits=True)
+    assert uso["kits"] == kits
+    assert rota.calls.last.request.url.params.get_list("kits") == ["true"]
+    with respx.mock() as mock:
+        mock.get(f"{base_url}/api/erp-local/catalog/usage").mock(
+            return_value=httpx.Response(200, json=USO)
+        )
+        assert await svc.uso_no_erp(kits=True) is None
+        # Sem pedir os kits, a resposta de sempre serve.
+        assert await svc.uso_no_erp() == USO
+
+
 @pytest.mark.parametrize(
     "resposta",
     [

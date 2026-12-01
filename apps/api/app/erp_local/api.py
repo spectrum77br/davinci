@@ -603,15 +603,17 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
         )
 
     @app.get("/api/erp-local/catalog/usage")
-    def catalog_usage(tag: list[str] = Query(default=[])):
+    def catalog_usage(tag: list[str] = Query(default=[]), kits: bool = False):
         """Products per category name and per SKU ending, for DaVinci's Cadastros › Produtos
-        (M-29): it refuses to drop a category that products still use. Read only."""
+        (M-29): it refuses to drop a category that products still use. M-208/M-210: `kits=1` also
+        lists every kit with its line id and category (the Composição it shows by its code is in
+        use). Read only."""
         from app.erp_local import categories
 
         tags = [t.strip()[:60] for t in tag[:20] if t.strip()]
         with erp.connection() as db:
             db.execute("BEGIN")
-            return categories.usage(db, tags)
+            return categories.usage(db, tags, kits=kits)
 
     @app.get("/api/erp-local/products/{sku}/links")
     def product_links(sku: str):

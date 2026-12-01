@@ -760,3 +760,86 @@ async def lista(
             "embalagens_count": pp.embalagens_count if pp is not None else None,
         }
     return out, ignorados
+
+
+async def bases_com_composicao_reconhecida(
+    session: AsyncSession, itens: Sequence[ItemLista], composicao_id: UUID
+) -> set[str]:
+    """M-208/M-210 (01/12/2026): os códigos (sem a tag de envio) dos kits que MOSTRAM esta
+    composição RECONHECIDA pelo código — a mesma conta da `lista` e do GET de um produto: sem
+    composição escolhida no código, a do centro que vale (o escolhido; senão o herdado — a linha da
+    Tabela de Preços ou a categoria) cuja estrutura é igual a tudo o que vem depois do produto
+    principal, sem as tags (services/produto_composicao.composicao_do_produto). `itens` = os kits do
+    ERP com a linha e a categoria de cada um, como a lista do Produtos 2 manda. Sem escopo de quem
+    pede: é a lixeira de Cadastros (só administrador), que olha todos os produtos."""
+    from app.services import produto_composicao as pcomp
+
+    tags = await tags_de_envio(session)
+    catalogo = await pcomp.carregar(session, tags)
+    alvo = catalogo.composicoes.get(composicao_id)
+    estrutura = pcomp.normalizar_estrutura(alvo.estrutura, tags) if alvo is not None else None
+    if alvo is None or alvo.centro_custo_id is None or estrutura is None:
+        return set()
+    # Só os kits cujo código termina, depois do produto principal, exatamente nesta estrutura.
+    candidatos = [
+        (item, base)
+        for item in itens
+        if (base := base_valida(item.sku, tags)) is not None
+        and pcomp.resto_do_codigo(base) == estrutura
+    ]
+    if not candidatos:
+        return set()
+    bases = sorted({b for _, b in candidatos})
+    regras = {
+        r.sku_base: r
+        for r in (
+            await session.execute(select(ProdutoRegra).where(ProdutoRegra.sku_base.in_(bases)))
+        ).scalars()
+    }
+    centros = list((await session.execute(select(CentroCusto))).scalars())
+    centro_por_id = {c.id: c for c in centros}
+    centro_da_raiz = {c.segment_id: c for c in centros if c.segment_id is not None}
+    gravados = await centros_gravados_nas_categorias(session)
+    linha_ids = sorted(
+        {u for item, _ in candidatos if item.linha and (u := uuid_ou_none(item.linha))}, key=str
+    )
+    linhas: dict[UUID, LinhaTabela] = {}
+    if linha_ids:
+        segmentos = {s.id: s for s in (await session.execute(select(Segment))).scalars()}
+        produtos = list(
+            (
+                await session.execute(
+                    select(PricingProduct).where(PricingProduct.id.in_(linha_ids))
+                )
+            ).scalars()
+        )
+        linhas = _linhas_em_memoria(produtos, segmentos, centro_da_raiz)
+    achados: set[str] = set()
+    for item, base in candidatos:
+        regra = regras.get(base)
+        linha = linhas.get(uuid_ou_none(item.linha)) if item.linha else None
+        herdado = _herdado(
+            linha,
+            None if linha is not None else centro_por_categoria(centros, item.categoria, gravados),
+            item.categoria,
+        )
+        escolhido = (
+            centro_por_id.get(regra.centro_custo_id)
+            if regra is not None and regra.centro_custo_id is not None
+            else None
+        )
+        centro_vale = escolhido if escolhido is not None else herdado.centro
+        composicao = pcomp.composicao_do_produto(
+            item.sku,
+            base,
+            regra.composicao_id if regra is not None else None,
+            centro_vale.id if centro_vale is not None else None,
+            catalogo,
+        )
+        if (
+            composicao.origem == pcomp.ORIGEM_RECONHECIDA
+            and composicao.cadastro is not None
+            and composicao.cadastro.id == composicao_id
+        ):
+            achados.add(base)
+    return achados

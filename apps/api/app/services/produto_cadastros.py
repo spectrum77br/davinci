@@ -43,13 +43,20 @@ def ordem(nome: str) -> tuple[str, str]:
     return (sem_acento.casefold(), nome)
 
 
-async def uso_no_erp(tags: list[str] | None = None) -> dict | None:
+async def uso_no_erp(tags: list[str] | None = None, kits: bool = False) -> dict | None:
     """{"products": N, "categories": {nome: n}, "without_category": n, "tags": {tag: n}} ou None.
 
     Conta os produtos não excluídos da base do ERP, como a lista do Produtos 2 mostra.
+
+    M-208/M-210 (01/12/2026): com `kits`, vem também "kits": [{"sku", "pricing_id", "category"}]
+    — cada kit (código com "+") não excluído, com o que a lista do Produtos 2 manda ao DaVinci por
+    ele (a linha da Tabela de Preços e a categoria). É com isso que a lixeira da Composição conta
+    os kits que a mostram reconhecida pelo código. Um ERP que não manda a lista (antigo) = None.
     """
     url = get_settings().erp_interno_url.rstrip("/") + "/api/erp-local/catalog/usage"
     params = [("tag", t) for t in tags or []]
+    if kits:
+        params.append(("kits", "true"))
     try:
         async with httpx.AsyncClient(timeout=TIMEOUT_ERP) as client:
             r = await client.get(
@@ -65,6 +72,8 @@ async def uso_no_erp(tags: list[str] | None = None) -> dict | None:
         logger.warning("produto_cadastros.erp_fora", erro=type(e).__name__)
         return None
     if not isinstance(dados, dict) or not isinstance(dados.get("categories"), dict):
+        return None
+    if kits and not isinstance(dados.get("kits"), list):
         return None
     return dados
 
