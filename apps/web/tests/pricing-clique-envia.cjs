@@ -31,6 +31,8 @@ const texto = (nome) => {
   assert.ok(st, `${nome} existe na página`)
   return st.getText(source)
 }
+const temDeclaracao = (nome) => source.statements.some((s) => (ts.isFunctionDeclaration(s) && s.name?.text === nome)
+  || (ts.isVariableStatement(s) && s.declarationList.declarations.some((d) => d.name.getText(source) === nome)))
 const ref = (v) => ({ value: v })
 const computed = (fn) => ({ get value() { return fn() } })
 // `watch` de mentira: guarda o callback e roda quando o teste pede (vigiar()).
@@ -53,10 +55,14 @@ const celula = (prod, acc, extra = {}) => ({
   pricing_product_id: prod.id, pricing_account_id: acc.id, price: '998.00', source: 'computed', cell_status: 'auto', ...extra,
 })
 
-function montar({ pode = true, celulas } = {}) {
+// `resposta(c)`: o que o servidor devolve ao pushCell de mentira (padrão: ok,
+// com o preço da célula — o servidor recalcula e, com a grade em dia, dá o mesmo).
+function montar({ pode = true, celulas, resposta } = {}) {
   vigias = []
   const enviados = []
+  const avisos = []
   const pushing = ref(false)
+  const lastPushResults = ref([])
   const cellMap = new Map((celulas ?? [
     celula(C2, KIA),
     celula(C2, ATLAS, { price: '1049.00' }),
@@ -74,20 +80,30 @@ function montar({ pode = true, celulas } = {}) {
     gridAccounts: ref([KIA, ATLAS, CAT]),
     accounts: ref([]),
     grid: ref({ accounts: [KIA, ATLAS, CAT] }),
-    // O pushCell de verdade liga o `pushing` antes de esperar o servidor; o de mentira também.
-    pushCell: (c) => { pushing.value = true; enviados.push(`${c.pricing_product_id}::${c.pricing_account_id}`); return Promise.resolve() },
+    // O pushCell de verdade liga o `pushing` antes de esperar o servidor e
+    // grava a resposta em lastPushResults; o de mentira também.
+    pushCell: async (c) => {
+      pushing.value = true
+      enviados.push(`${c.pricing_product_id}::${c.pricing_account_id}`)
+      lastPushResults.value = resposta ? resposta(c) : [{
+        pricing_product_id: c.pricing_product_id, pricing_account_id: c.pricing_account_id, ok: true, code: 'ok', price: c.price,
+      }]
+    },
+    lastPushResults,
+    toast: { warning: (...a) => avisos.push(a) },
   }
   const m = modulo(
     ['PLATFORMS', 'platformLabel', 'ehCatalogo', 'contasPorId', 'contaBase', 'contaParametros', 'nomeColuna', 'tipoDe',
       'chavePlataforma', 'rotuloPlataforma', 'accountGroups', 'cellLabel', 'liveCellLabel', 'catalogoBloqueado',
       'ROTULOS_SEM_PRECO', 'numeroEnviavel', 'perguntaEnvio', 'grupoPorConta', 'perguntaEnvioInfo', 'perguntaAbertaEm',
       'abrirPerguntaEnvio', 'fecharPerguntaEnvio', 'aoMudarPerguntaEnvio', 'fechouClicandoFora', 'aoInteragirForaDaPergunta',
-      'aoFecharPerguntaFoco', 'ultimaAncoraEnvio', 'watch(perguntaEnvioInfo,', 'watch(perguntaEnvio,', 'confirmarEnvio'],
+      'aoFecharPerguntaFoco', 'ultimaAncoraEnvio', 'watch(perguntaEnvioInfo,', 'watch(perguntaEnvio,',
+      ...['avisarSePrecoMudou'].filter(temDeclaracao), 'confirmarEnvio'],
     ctx,
     ['numeroEnviavel', 'perguntaEnvio', 'perguntaEnvioInfo', 'perguntaAbertaEm', 'abrirPerguntaEnvio', 'fecharPerguntaEnvio',
       'aoMudarPerguntaEnvio', 'aoInteragirForaDaPergunta', 'aoFecharPerguntaFoco', 'confirmarEnvio'],
   )
-  return { ...m, enviados, pushing, ctx, cellMap, vigias }
+  return { ...m, enviados, avisos, pushing, ctx, cellMap, vigias }
 }
 const clique = (el = {}) => ({ currentTarget: el })
 
@@ -205,13 +221,54 @@ const clique = (el = {}) => ({ currentTarget: el })
   console.log('pricing-clique-envia: enviar ok')
 }
 
+// ---------- 4b) revisão (30/11/2026): o número da pergunta é o da tela; o
+// servidor recalcula o preço na hora de enviar (rota /push e pushCell iguais).
+// Se o enviado não é o confirmado (a grade ficou velha: custo, comissão ou
+// margem mudaram em outra aba), avisa logo depois do envio.
+;(async () => {
+  const outro = (preco, extra = {}) => (c) => [{
+    pricing_product_id: c.pricing_product_id, pricing_account_id: c.pricing_account_id, ok: true, code: 'ok', price: preco, ...extra,
+  }]
+  const t = montar({ resposta: outro('1010.00') })
+  t.abrirPerguntaEnvio(C2, KIA, clique())
+  assert.equal(t.perguntaEnvioInfo.value.preco, '998', 'a pergunta diz 998')
+  await t.confirmarEnvio()
+  assert.deepEqual(t.enviados, ['c2::kia'], 'enviou (o envio não muda)')
+  assert.deepEqual(t.avisos, [[
+    'Foi enviado 1010, não 998',
+    'O servidor calcula o preço na hora do envio, e o custo, a comissão ou a margem mudaram depois que a tabela carregou. Atualize a planilha para ver os números de agora.',
+  ]], 'avisa que o preço enviado não é o da pergunta')
+  // O mesmo preço (o caso de sempre): nenhum aviso a mais além do do pushCell.
+  const u = montar()
+  u.abrirPerguntaEnvio(C2, KIA, clique())
+  await u.confirmarEnvio()
+  assert.deepEqual(u.enviados, ['c2::kia'])
+  assert.deepEqual(u.avisos, [])
+  // Centavos que arredondam para o número da tela (997,60 → 998): igual, sem aviso.
+  const v = montar({ resposta: outro('997.60') })
+  v.abrirPerguntaEnvio(C2, KIA, clique())
+  await v.confirmarEnvio()
+  assert.deepEqual(v.avisos, [])
+  // O envio falhou ou foi bloqueado: o pushCell já avisou; nada a mais.
+  const w = montar({ resposta: outro('1010.00', { ok: false, code: 'no_link' }) })
+  w.abrirPerguntaEnvio(C2, KIA, clique())
+  await w.confirmarEnvio()
+  assert.deepEqual(w.avisos, [])
+  // Parcial (parte dos anúncios recebeu) com outro preço: avisa também.
+  const x = montar({ resposta: outro('1010.00', { code: 'partial' }) })
+  x.abrirPerguntaEnvio(C2, ATLAS, clique())
+  await x.confirmarEnvio()
+  assert.deepEqual(x.avisos.map((a) => a[0]), ['Foi enviado 1010, não 1049'])
+  console.log('pricing-clique-envia: preço enviado diferente do confirmado ok')
+})().catch((e) => { console.error(e); process.exit(1) })
+
 // ---------- 5) o caminho do envio é o de sempre
 {
   // Só o Enviar da pergunta chama o pushCell; ele continua com a mesma rota,
   // trava de catálogo, chave anti-repetição, aviso e caixa de resultado.
   const chamadas = [...setup.matchAll(/\bpushCell\(/g)].length
   assert.equal(chamadas, 2, 'a declaração + a chamada do confirmarEnvio')
-  assert.match(texto('confirmarEnvio'), /if \(c\) void pushCell\(c\)/)
+  assert.match(texto('confirmarEnvio'), /if \(!c\) return\s*await pushCell\(c\)\s*avisarSePrecoMudou\(p, info\.preco\)/)
   const push = texto('pushCell')
   assert.match(push, /const bloq = catalogoBloqueado\(c\.pricing_product_id, c\.pricing_account_id\)/)
   assert.match(push, /pushing\.value = true\s*lastPushResults\.value = \[\]/)

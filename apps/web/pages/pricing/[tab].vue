@@ -4650,8 +4650,12 @@ function aoInteragirForaDaPergunta(ev: Event) {
   else fechouClicandoFora = true
 }
 
-// Fechou com Esc, Cancelar ou Enviar: o foco volta ao número (as setas da
-// grade continuam dali). Fechou clicando fora: o foco fica onde a pessoa clicou.
+// Fechou com Esc, Cancelar ou Enviar: o foco volta ao número (o teclado não
+// cai no começo da página; Enter nele reabre a pergunta daquele número).
+// As setas da grade NÃO partem do número: andam a partir da célula
+// selecionada (o anel da célula), que o clique no número não muda (M-197,
+// item 6: o clique no número não seleciona). Fechou clicando fora: o foco
+// fica onde a pessoa clicou.
 function aoFecharPerguntaFoco(ev: Event) {
   ev.preventDefault()
   const el = ultimaAncoraEnvio
@@ -4666,12 +4670,31 @@ watch(perguntaEnvio, (p) => {
 // "Enviar": fecha a pergunta e chama o MESMO pushCell de antes. Lê a pergunta
 // e a apaga antes de enviar, e o pushCell liga o `pushing` antes de esperar o
 // servidor: um segundo clique (duplo clique, Enter repetido) não envia de novo.
-function confirmarEnvio() {
+async function confirmarEnvio() {
   const p = perguntaEnvio.value
-  if (!p || pushing.value || !perguntaEnvioInfo.value) return
+  const info = perguntaEnvioInfo.value
+  if (!p || pushing.value || !info) return
   perguntaEnvio.value = null
   const c = cellOf(p.prodId, p.accId)
-  if (c) void pushCell(c)
+  if (!c) return
+  await pushCell(c)
+  avisarSePrecoMudou(p, info.preco)
+}
+
+// Revisão (30/11/2026): o número da pergunta é o da tela, mas o servidor
+// recalcula o preço na hora de enviar (a rota /push e o pushCell não mudam).
+// Se a grade ficou velha (custo, comissão ou margem mudaram em outra aba ou
+// por outra pessoa) e o preço enviado não é o que a pessoa confirmou, avisa
+// logo depois — o envio já foi. Compara sem centavos, como a tela mostra.
+function avisarSePrecoMudou(p: { prodId: string; accId: string }, confirmado: string) {
+  const r = lastPushResults.value.find((x) => x.pricing_product_id === p.prodId && x.pricing_account_id === p.accId)
+  if (!r?.ok || r.price == null) return
+  const enviado = Number(r.price).toFixed(0)
+  if (enviado === confirmado) return
+  toast.warning(
+    `Foi enviado ${enviado}, não ${confirmado}`,
+    'O servidor calcula o preço na hora do envio, e o custo, a comissão ou a margem mudaram depois que a tabela carregou. Atualize a planilha para ver os números de agora.',
+  )
 }
 
 async function pushCell(c: GridCell) {
