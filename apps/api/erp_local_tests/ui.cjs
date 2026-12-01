@@ -1052,6 +1052,153 @@ test('M-73: after the Categoria changes, the rules are read again with the whole
   assert.equal(e.caixa('categoria_venda').textContent,'Regular');assert.equal(e.caixa('categoria_venda').disabled,false);
 });
 
+// M-204 (01/12/2026): o menu Categoria só com as categorias do centro de custo que vale no produto. O
+// /listas com o campo `categorias_centro` da M-203 (a carga das 8: Acessórios, Celular e Celular Kit =
+// Celular; Eletro e Eletro Kit = Eletro; Insumos = Insumos; Mala e Mala Kit = Mala).
+const centroM204={'Acessórios':'CEL','Celular':'CEL','Celular Kit':'CEL','Eletro':'ELE','Eletro Kit':'ELE','Insumos':'INS','Mala':'MAL','Mala Kit':'MAL'};
+const nomeCentroM204={CEL:'Celular',ELE:'Eletro',INS:'Insumos',MAL:'Mala'};
+const listasM204=()=>({...listasM73,categorias_centro:listasM73.categorias.map(nome=>({nome,centro_custo_id:centroM204[nome],centro_custo:nomeCentroM204[centroM204[nome]]}))});
+const centrosM204=[...centrosM73,{id:'INS',nome:'Insumos',fixo:false,segment_id:null}];
+const NOTA_HOJE_M204='A mesma troca do "Alterar categoria" da Configuração, só para este produto.';
+// O exemplo do pedido: dg115.ci+a004.ci, sem linha, categoria "Celular Kit" → Centro de custo Celular herdado.
+const dg115M204=(categoria='Celular Kit')=>fullProduct({sku:'dg115.ci+a004.ci',name:'Uranyx dg115 + capa a004',price_table:null,category:categoria?{version:1,id:{'Celular Kit':'c2','Celular':'c3'}[categoria]||'c9',path:[{name:categoria}]}:null});
+const regrasDg115M204=(extra={})=>({...regrasVazias,sku:'dg115.ci+a004.ci',sku_base:'dg115+a004',centro_custo_id:null,centro_custo:null,centro_custo_herdado:{id:'CEL',nome:'Celular'},centro_custo_origem:'da categoria Celular Kit',linha:null,...extra});
+const notasM204=menu=>[...menu.querySelectorAll('.p2-menu-nota')].map(p=>p.textContent);
+
+test('M-204: dg115.ci+a004.ci (Celular herdado, "Celular Kit") — the Categoria menu shows only Acessórios, Celular and Celular Kit, with the new note below today\'s, in the menu standard',async()=>{
+  const e=await menusEditor(dg115M204(),{rules:regrasDg115M204(),listas:listasM204(),centros:centrosM204});
+  assert.equal(e.caixa('centro_custo').textContent,'Celular');assert.ok(e.caixa('centro_custo').classList.contains('is-herdado'));
+  // A caixa como hoje: liberada, com a categoria atual e a dica de hoje.
+  assert.equal(e.caixa('categoria').disabled,false);assert.equal(e.caixa('categoria').textContent,'Celular Kit');
+  assert.equal(e.caixa('categoria').title,'A categoria do produto no ERP (a do filtro Categoria e do "Alterar categoria" da Configuração).');
+  // O centro de cada categoria é lido ao abrir o produto (para travar a caixa) e de novo ao abrir o menu.
+  const lidas=e.mine('/api/produto-cadastros/listas');
+  assert.ok(lidas.length>=1);assert.equal(lidas.at(-1).credentials,'same-origin');assert.equal(lidas.at(-1).method,'GET');
+  const menu=await e.abrir('categoria');
+  assert.equal(e.mine('/api/produto-cadastros/listas').length,lidas.length+1,'lida de novo ao abrir');
+  assert.deepEqual(e.opcoes('categoria'),[['Acessórios',false],['Celular',false],['Celular Kit',true]]);
+  // A nota de hoje fica; a nova logo abaixo; sem aviso (a categoria atual é do centro). Cinza pequeno da nota, sem cor nova.
+  assert.deepEqual(notasM204(menu),[NOTA_HOJE_M204,'Só as categorias do centro de custo Celular.']);
+  assert.equal(menu.querySelector('.p2-menu-nota.erro,[role=alert]'),null);
+  // O padrão dos menus (o CSS de verdade): opções de 12px em linhas de 24px, caixinha de 16px azul; a nota no cinza de 11px.
+  withRealCss(e.document);
+  const linha=menu.querySelector('label.p2-menu-linha'),css=e.w.getComputedStyle(linha),cx=e.w.getComputedStyle(linha.querySelector('input[type=checkbox]'));
+  assert.equal(css.fontSize,'12px');assert.deepEqual([css.paddingTop,css.lineHeight,css.paddingBottom],['4px','16px','4px']);
+  assert.equal(cx.width,'16px');assert.equal(cx.height,'16px');assert.equal(cx.accentColor,'var(--accent)');
+  for(const p of menu.querySelectorAll('.p2-menu-nota')){const n=e.w.getComputedStyle(p);assert.deepEqual([n.fontSize,n.color],['11px','rgb(107, 114, 128)']);}
+  // Trocar continua pela rota do "Alterar categoria" (um SKU só).
+  await e.marcar('categoria','Acessórios');
+  assert.deepEqual(e.mine('/api/erp-local/catalog/bulk-category').map(c=>c.body),[{skus:['dg115.ci+a004.ci'],category:'Acessórios'}]);
+});
+
+test('M-204: the chosen centro wins over the inherited one; a current category of another centro gets the notice on top and nothing changes by itself',async()=>{
+  // O exemplo do pedido: centro Celular (escolhido) e categoria Eletro.
+  const e=await menusEditor(dg115M204('Eletro'),{rules:regrasDg115M204({centro_custo_id:'CEL',centro_custo:'Celular',centro_custo_herdado:{id:'ELE',nome:'Eletro'},centro_custo_origem:'da categoria Eletro'}),listas:listasM204(),centros:centrosM204});
+  assert.equal(e.caixa('centro_custo').textContent,'Celular');assert.equal(e.caixa('categoria').textContent,'Eletro');
+  const menu=await e.abrir('categoria');
+  assert.deepEqual(e.opcoes('categoria'),[['Acessórios',false],['Celular',false],['Celular Kit',false]]);
+  // O aviso no alto, acima das notas, no mesmo cinza pequeno (não é o quadro de erro).
+  assert.deepEqual(notasM204(menu),['A categoria atual Eletro é do centro Eletro.',NOTA_HOJE_M204,'Só as categorias do centro de custo Celular.']);
+  assert.equal(menu.firstElementChild.textContent,'A categoria atual Eletro é do centro Eletro.');
+  assert.equal(menu.querySelector('.p2-menu-nota.erro,[role=alert]'),null);
+  // Nada troca sozinho: nenhuma gravação e a caixa segue com a categoria atual.
+  assert.equal(e.mine('/api/erp-local/catalog/bulk-category').length,0);assert.equal(e.calls.filter(c=>c.method!=='GET').length,0);
+  assert.equal(e.caixa('categoria').textContent,'Eletro');
+  // Comparado pelo id: um centro com o mesmo nome e outro id não conta como o do produto.
+  const f=await menusEditor(dg115M204(),{rules:regrasDg115M204({centro_custo_herdado:{id:'CEL-2',nome:'Celular'}}),listas:listasM204(),centros:centrosM204});
+  const m2=await f.abrir('categoria');
+  assert.deepEqual(f.opcoes('categoria'),[]);
+  assert.deepEqual(notasM204(m2),['A categoria atual Celular Kit é do centro Celular.',NOTA_HOJE_M204,'Só as categorias do centro de custo Celular.','Nenhuma categoria em Cadastros › Produtos categoria.']);
+});
+
+test('M-204: changing or unchecking the Centro de custo makes the Categoria menu follow the new centro at once, without reloading and without touching the category',async()=>{
+  const e=await menusEditor(dg115M204(),{rules:regrasDg115M204(),listas:listasM204(),centros:centrosM204});
+  const form=e.document.querySelector('#product-edit-form');
+  await e.abrir('centro_custo');await e.marcar('centro_custo','Mala');
+  assert.deepEqual(e.calls.filter(c=>c.method==='PUT').map(c=>c.body),[{centro_custo_id:'MAL'}]);
+  assert.equal(e.caixa('centro_custo').textContent,'Mala');
+  // A categoria não muda nem some; a caixa segue liberada.
+  assert.equal(e.caixa('categoria').textContent,'Celular Kit');assert.equal(e.caixa('categoria').disabled,false);
+  let menu=await e.abrir('categoria');
+  assert.deepEqual(e.opcoes('categoria'),[['Mala',false],['Mala Kit',false]]);
+  assert.deepEqual(notasM204(menu),['A categoria atual Celular Kit é do centro Celular.',NOTA_HOJE_M204,'Só as categorias do centro de custo Mala.']);
+  // Desmarcar o escolhido volta ao herdado (Celular): o menu volta junto.
+  e.document.body.click();await ticks();
+  await e.abrir('centro_custo');await e.marcar('centro_custo','Mala');
+  assert.deepEqual(e.calls.filter(c=>c.method==='PUT').at(-1).body,{centro_custo_id:null});
+  assert.equal(e.caixa('centro_custo').textContent,'Celular');
+  menu=await e.abrir('categoria');
+  assert.deepEqual(e.opcoes('categoria'),[['Acessórios',false],['Celular',false],['Celular Kit',true]]);
+  assert.deepEqual(notasM204(menu),[NOTA_HOJE_M204,'Só as categorias do centro de custo Celular.']);
+  // Sem recarregar a tela (o mesmo formulário, com o que estava) e sem trocar a categoria.
+  assert.equal(e.document.querySelector('#product-edit-form'),form);assert.ok(form.isConnected);
+  assert.equal(e.mine('/api/erp-local/catalog/bulk-category').length,0);
+  assert.equal(e.caixa('categoria').textContent,'Celular Kit');
+});
+
+test('M-204: a product with no centro (Centro de custo "—") gets the Categoria box locked grey with "Escolha o centro de custo antes." and it does not open; choosing a centro unlocks it',async()=>{
+  const semCentro=regrasDg115M204({sku:'zsc01',sku_base:'zsc01',centro_custo_herdado:null,centro_custo_origem:null});
+  const e=await menusEditor(fullProduct({sku:'zsc01',name:'Sem categoria',price_table:null,category:null}),{rules:semCentro,listas:listasM204(),centros:centrosM204});
+  assert.equal(e.caixa('centro_custo').textContent,'—');
+  const box=e.caixa('categoria');
+  assert.equal(box.textContent,'Sem categoria');assert.equal(box.disabled,true);
+  assert.equal(box.title,'Escolha o centro de custo antes.');
+  // Fundo cinza da caixa travada (o CSS de verdade), como a Categoria de venda travada.
+  withRealCss(e.document);assert.equal(e.w.getComputedStyle(box).backgroundColor,'rgb(246, 247, 249)');
+  assert.equal(e.caixa('categoria_venda').disabled,true);
+  const lidas=e.mine('/api/produto-cadastros/listas').length;
+  box.click();await ticks();
+  assert.equal(e.cell('categoria').querySelector('[data-p2-menu-box]'),null,'não abre');
+  assert.equal(e.mine('/api/produto-cadastros/listas').length,lidas);
+  // Escolheu o centro: a caixa libera na hora e o menu segue o centro escolhido.
+  await e.abrir('centro_custo');await e.marcar('centro_custo','Insumos');
+  assert.equal(e.caixa('categoria').disabled,false);
+  assert.equal(e.caixa('categoria').title,'A categoria do produto no ERP (a do filtro Categoria e do "Alterar categoria" da Configuração).');
+  const menu=await e.abrir('categoria');
+  assert.deepEqual(e.opcoes('categoria'),[['Insumos',false]]);
+  assert.deepEqual(notasM204(menu),[NOTA_HOJE_M204,'Só as categorias do centro de custo Insumos.']);
+  // Desmarcar volta ao "—": trava de novo, sem recarregar.
+  e.document.body.click();await ticks();
+  await e.abrir('centro_custo');await e.marcar('centro_custo','Insumos');
+  assert.equal(e.caixa('centro_custo').textContent,'—');assert.equal(e.caixa('categoria').disabled,true);
+  assert.equal(e.caixa('categoria').title,'Escolha o centro de custo antes.');
+  // Quem não é administrador vê travado como antes, com a dica junto.
+  const f=await menusEditor(fullProduct({sku:'zsc01',name:'Sem categoria',price_table:null,category:null}),{rules:{...semCentro,pode_editar:false},listas:listasM204(),centros:centrosM204});
+  assert.equal(f.caixa('categoria').disabled,true);assert.equal(f.caixa('categoria').title,'Escolha o centro de custo antes.\nSó o administrador altera.');
+});
+
+test('M-204: if the centro of the categories arrives only when the menu opens (no centro on the product), the menu does not open and the box locks with the hint',async()=>{
+  // Ao abrir o produto, o /listas ainda é o antigo (sem o campo); quando o menu abre, já vem com o centro.
+  const semCentro=regrasDg115M204({sku:'zsc02',sku_base:'zsc02',centro_custo_herdado:null,centro_custo_origem:null});
+  const e=await menusEditor(fullProduct({sku:'zsc02',name:'Sem centro',price_table:null,category:null}),{rules:semCentro,listas:listasM73,centros:centrosM204});
+  assert.equal(e.caixa('categoria').disabled,false,'sem o campo novo: como hoje');
+  e.box.listas=listasM204();
+  e.caixa('categoria').click();await ticks();
+  assert.equal(e.cell('categoria').querySelector('[data-p2-menu-box]'),null);
+  assert.equal(e.caixa('categoria').disabled,true);assert.equal(e.caixa('categoria').title,'Escolha o centro de custo antes.');
+});
+
+test('M-204: options without centro (the old /listas, or no category with a centro) — the menu as today: all 8, no new note, no notice, no lock',async()=>{
+  const semCampo=listasM73,semNenhum={...listasM73,categorias_centro:listasM73.categorias.map(nome=>({nome,centro_custo_id:null,centro_custo:null}))};
+  for(const listas of [semCampo,semNenhum]){
+    // Com centro (Eletro escolhido) e categoria de outro centro: nada de filtro, nota nova ou aviso.
+    const e=await menusEditor(dg115M204(),{rules:regrasDg115M204({centro_custo_id:'ELE',centro_custo:'Eletro'}),listas,centros:centrosM204});
+    const menu=await e.abrir('categoria');
+    assert.deepEqual(e.opcoes('categoria'),listasM73.categorias.map(n=>[n,n==='Celular Kit']));
+    assert.deepEqual(notasM204(menu),[NOTA_HOJE_M204]);
+    // Sem centro no produto: sem trava (aqui o item 4 não vale).
+    const s=await menusEditor(fullProduct({sku:'zsc03',name:'Sem centro',price_table:null,category:null}),{rules:regrasDg115M204({sku:'zsc03',sku_base:'zsc03',centro_custo_herdado:null,centro_custo_origem:null}),listas,centros:centrosM204});
+    assert.equal(s.caixa('categoria').disabled,false);
+    assert.equal(s.caixa('categoria').title,'A categoria do produto no ERP (a do filtro Categoria e do "Alterar categoria" da Configuração).');
+    await s.abrir('categoria');
+    assert.deepEqual(s.opcoes('categoria'),listasM73.categorias.map(n=>[n,false]));
+  }
+  // O /listas sem nada ao abrir o produto: também como hoje (sem trava).
+  const semCentro=regrasDg115M204({sku:'zsc04',sku_base:'zsc04',centro_custo_herdado:null,centro_custo_origem:null});
+  const o=await menusEditor(fullProduct({sku:'zsc04',name:'Sem centro',price_table:null,category:null}),{rules:semCentro,listas:null,centros:centrosM204});
+  assert.equal(o.caixa('categoria').disabled,false);
+});
+
 // M-110/M-111 (27/11): as tags e o DUN saíram da tela; sobram as edições só de clique da Estrutura.
 test('M-73: click-only edits (add or remove a part in Estrutura) also hold the Categoria and Tag de envio swaps, which reload the screen',async()=>{
   const comPeca=()=>kitUranyx({kind:'kit',structure:{version:1,mode:'virtual',components:[{sku:'demo.aparelho',quantity:'1'}],expanded:[]}});

@@ -107,6 +107,10 @@ body[data-product-editor=true] header h1:before{content:none}
    (4px + 16px + 4px) e a caixinha de 16px azul. */
 .p2-menu[data-p2-menu-box=condicao] .p2-menu-linha{padding:4px 6px;font-size:12px;line-height:16px}
 .p2-menu[data-p2-menu-box=condicao] .p2-menu-linha input[type=checkbox]{accent-color:var(--accent)}
+/* M-204 (01/12/2026): o menu Categoria no mesmo padrão (opções 12px, caixinha 16px azul); a nota e o
+   aviso do centro de custo no texto pequeno e cinza da nota (.p2-menu-nota), sem cor nova. */
+.p2-menu[data-p2-menu-box=categoria] .p2-menu-linha{padding:4px 6px;font-size:12px;line-height:16px}
+.p2-menu[data-p2-menu-box=categoria] .p2-menu-linha input[type=checkbox]{accent-color:var(--accent)}
 /* M-142 (28/11/2026): Certificado (grupo CERTIFICADO) é uma caixa de menu como a Cor, e o menu dele tem
    480px com rolagem, uma certificação por linha (o texto que não cabe corta com reticências; a linha
    inteira fica na dica); a nota do alto quebra como nas outras. Na tela estreita, cabe na tela. */

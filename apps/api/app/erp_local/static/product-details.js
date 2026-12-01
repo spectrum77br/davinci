@@ -740,10 +740,46 @@ document.addEventListener('click',e=>{
 // pela família do código (z2813 vale para todas as tags e os kits). A resposta já traz o certificado,
 // o Modelo (travado ou não), o Número e a Validade novos. Kit (código com "+"): travado, herdado da
 // primeira peça. Não é obrigatório.
+// M-204 (01/12/2026): o menu Categoria mostra só as categorias do centro de custo que VALE no produto
+// (o escolhido; sem ele, o herdado — comparado pelo id), em A–Z. O centro de cada categoria vem do campo
+// `categorias_centro` de GET /api/produto-cadastros/listas (M-203), lido ao abrir o produto (para
+// travar a caixa) e de novo a cada abertura do menu. Abaixo da nota de hoje (que fica), a nota "Só as
+// categorias do centro de custo X."; categoria atual de outro centro: no alto, acima das notas, "A
+// categoria atual X é do centro Y." (nada troca sozinho: a caixa segue com a categoria atual). Produto
+// sem centro (nem escolhido nem herdado, "—"): a caixa trava (cinza, não abre) com a dica "Escolha o
+// centro de custo antes.". Trocar ou desmarcar o Centro de custo: a caixa e o menu seguem o centro novo
+// na hora (sem recarregar, sem mexer na categoria). Sem o campo (o /listas antigo) ou sem centro em
+// nenhuma categoria: o menu de antes (todas, sem nota nova, sem aviso, sem trava). A rota da troca
+// (bulk-category), o "Alterar categoria" em massa e a lista do Produtos 2 não mudam. Menu no padrão
+// (opções 12px, caixinha 16px azul, bling-layout.css); nota e aviso no texto pequeno e cinza da nota.
+const P2_DICA_CATEGORIA_SEM_CENTRO='Escolha o centro de custo antes.';
+// As categorias com o centro de cada uma ([{nome,id,centro}]); null = ainda não lidas, /listas sem o
+// campo novo ou nenhuma categoria com centro (o menu de antes).
+let p2CatCentros=null,p2CatCentrosSku='';
+function p2CategoriasComCentro(listas){
+ const lista=Array.isArray(listas?.categorias_centro)?listas.categorias_centro:null;
+ if(!lista)return null;
+ const out=lista.filter(c=>c&&c.nome!=null).map(c=>({nome:String(c.nome),id:c.centro_custo_id?String(c.centro_custo_id):'',centro:c.centro_custo?String(c.centro_custo):''}));
+ return out.some(c=>c.id)?out:null;
+}
+// O centro que vale no produto: o escolhido; sem ele, o herdado (null = nenhum, Centro de custo "—").
+function p2CentroQueVale(d){
+ if(d?.centro_custo_id)return {id:String(d.centro_custo_id),nome:String(d.centro_custo||'')};
+ if(d?.centro_custo_herdado?.id)return {id:String(d.centro_custo_herdado.id),nome:String(d.centro_custo_herdado.nome||'')};
+ return null;
+}
+function loadP2CatCentros(sku){
+ p2CatCentrosSku=sku;
+ fetch('/api/produto-cadastros/listas',{credentials:'same-origin',headers:{Accept:'application/json'}})
+  .then(r=>r.ok?r.json():null)
+  .then(d=>{if(p2CatCentrosSku===sku)p2CatCentros=p2CategoriasComCentro(d);},()=>{if(p2CatCentrosSku===sku)p2CatCentros=null;})
+  .finally(()=>{if(editingProduct===sku)refreshProductMenuCells();});
+}
 const p2MenuLabels={cor:'Cor',formato:'Formato',certificado:'Certificado',centro_custo:'Centro de custo',categoria:'Categoria',categoria_venda:'Categoria de venda',tag_envio:'Tag de envio',condicao:'Condição',tipo_estoque:'Tipo de estoque'};
 const p2OnlyInform=new Set(['formato','tipo_estoque']);
 const P2_CONDICAO_NOTA='Só as condições cadastradas em Cadastros › Produtos condições.';
-const p2MenuVazio=()=>({campo:'',sku:'',state:'',opcoes:[],nota:'',vazio:'',error:'',aviso:'',busy:false,atual:''});
+// M-204: `topo` = o aviso no alto (acima das notas) e `nota2` = a nota logo abaixo da nota de hoje.
+const p2MenuVazio=()=>({campo:'',sku:'',state:'',opcoes:[],topo:'',nota:'',nota2:'',vazio:'',error:'',aviso:'',busy:false,atual:''});
 let p2Menu=p2MenuVazio();
 // O cadastro gravou Cor, Condição, DUIMP, Centro de custo, Condição de venda, Modelo, Certificado ou
 // Categoria de venda no DaVinci: a lista (M-114 item 8) relê as colunas ao voltar do cadastro e
@@ -796,7 +832,7 @@ function p2MenuPopup(campo){
  const m=p2Menu,label=p2MenuLabels[campo];let body;
  if(m.state==='loading')body='<p class="p2-menu-nota">Carregando…</p>';
  else if(m.state==='erro')body=`<p class="p2-menu-nota erro" role="alert">${esc(m.error||'Não consegui ler as opções agora. Tente de novo.')}</p>`;
- else body=(m.nota?`<p class="p2-menu-nota">${esc(m.nota)}</p>`:'')+(m.aviso?`<p class="p2-menu-nota erro" role="alert">${esc(m.aviso)}</p>`:'')+(m.opcoes.length?m.opcoes.map(o=>`<label class="p2-menu-linha${o.disabled?' is-info':''}"${o.title?` title="${esc(o.title)}"`:''}><input type="checkbox" data-p2-menu-opcao="${esc(o.value)}"${o.checked?' checked':''}${m.busy||o.disabled?' disabled':''}><span>${esc(o.label)}</span></label>`).join(''):`<p class="p2-menu-nota">${esc(m.vazio||'Nenhuma opção cadastrada.')}</p>`)+(m.busy?'<p class="p2-menu-nota" aria-busy="true">Gravando…</p>':'');
+ else body=(m.topo?`<p class="p2-menu-nota">${esc(m.topo)}</p>`:'')+(m.nota?`<p class="p2-menu-nota">${esc(m.nota)}</p>`:'')+(m.nota2?`<p class="p2-menu-nota">${esc(m.nota2)}</p>`:'')+(m.aviso?`<p class="p2-menu-nota erro" role="alert">${esc(m.aviso)}</p>`:'')+(m.opcoes.length?m.opcoes.map(o=>`<label class="p2-menu-linha${o.disabled?' is-info':''}"${o.title?` title="${esc(o.title)}"`:''}><input type="checkbox" data-p2-menu-opcao="${esc(o.value)}"${o.checked?' checked':''}${m.busy||o.disabled?' disabled':''}><span>${esc(o.label)}</span></label>`).join(''):`<p class="p2-menu-nota">${esc(m.vazio||'Nenhuma opção cadastrada.')}</p>`)+(m.busy?'<p class="p2-menu-nota" aria-busy="true">Gravando…</p>':'');
  return `<div class="p2-menu" role="dialog" aria-label="${esc(label)}" data-p2-menu-box="${campo}">${body}</div>`;
 }
 // M-142: Certificado. A caixa mostra só o tipo; a dica, a certificação inteira e de onde ela vem. Sem o
@@ -836,6 +872,10 @@ function productMenuCells(product){
  const categoria=productCategoryName(product),tags=typeof catalogListOf==='function'?catalogListOf('tags_envio'):[],tag=p2TagOf(product.sku,tags);
  const cv=p2VendaBloco(d),comLinha=cv?.caso==='linha'||cv?.caso==='linha_outro_centro';
  const cert=d?.certificado&&typeof d.certificado==='object'?d.certificado:null;
+ // M-204: o centro de cada categoria, lido ao abrir o produto; sem centro no produto (e com o centro das
+ // categorias lido), a Categoria trava com a dica.
+ if(product.kind!=='service'&&p2CatCentrosSku!==product.sku)loadP2CatCentros(product.sku);
+ const catSemCentro=!!d&&!!p2CatCentros&&!p2CentroQueVale(d);
  return {
   cor:p2MenuBox('cor',{...p2CorValue(product,d,busy),title:'Só as cores cadastradas em Cadastros › Produtos cor.',lock,busy,arrow:false}),
   // M-142: sem " *"; o kit (código com "+") herda o da primeira peça e trava.
@@ -846,7 +886,8 @@ function productMenuCells(product){
   // M-125: o centro herdado (o departamento, em cinza) conta como preenchido; sem o DaVinci, sem marca.
   centro_custo:p2MenuBox('centro_custo',{...centro,lock,busy,falta:d?!d.centro_custo&&!d.centro_custo_herdado:null}),
   // Serviço não tem categoria (como o select antigo de Características, que ficava escondido).
-  categoria:product.kind==='service'?'':p2MenuBox('categoria',{text:categoria||'Sem categoria',grey:!categoria,title:'A categoria do produto no ERP (a do filtro Categoria e do "Alterar categoria" da Configuração).',lock,busy,falta:!categoria}),
+  // M-204: travada sem centro de custo, com a dica (como a Categoria de venda travada mostra a dela).
+  categoria:product.kind==='service'?'':p2MenuBox('categoria',{text:categoria||'Sem categoria',grey:!categoria,title:catSemCentro?P2_DICA_CATEGORIA_SEM_CENTRO:'A categoria do produto no ERP (a do filtro Categoria e do "Alterar categoria" da Configuração).',lock,travada:catSemCentro,busy,falta:!categoria}),
   // M-143: o caso que o DaVinci leu agora (sem linha: a do produto; com linha: a da linha). Fora de
   // "produto" e "linha", travada com a nota do caso na dica. A guardada de outra tabela conta como vazia.
   categoria_venda:p2MenuBox('categoria_venda',{...p2VendaValue(product,d,busy),lock,travada:!!d&&!cv?.editavel,busy,falta:d?!cv?.segment_id:null,dica:comLinha?P2_DICA_LINHA:P2_DICA_VENDA_PRODUTO}),
@@ -899,7 +940,16 @@ async function p2Options(campo,sku){
   const listas=await p2Get('/api/produto-cadastros/listas');
   if(campo==='categoria'){
    const atual=productCategoryName(product),names=(listas?.categorias||[]).map(String),hit=names.find(n=>n.toLowerCase()===atual.toLowerCase());
-   return {opcoes:names.map(n=>({value:n,label:n,checked:n===hit})),atual,nota:'A mesma troca do "Alterar categoria" da Configuração, só para este produto.'+(atual&&!hit?` A categoria atual (${atual}) não está em Cadastros › Produtos categoria.`:''),vazio:'Nenhuma categoria em Cadastros › Produtos categoria.'};
+   const nota='A mesma troca do "Alterar categoria" da Configuração, só para este produto.'+(atual&&!hit?` A categoria atual (${atual}) não está em Cadastros › Produtos categoria.`:''),vazio='Nenhuma categoria em Cadastros › Produtos categoria.';
+   // M-204: só as do centro que vale (pelo id). Sem o centro das categorias: o menu de antes.
+   const comCentro=p2CategoriasComCentro(listas);p2CatCentros=comCentro;p2CatCentrosSku=sku;
+   if(!comCentro)return {opcoes:names.map(n=>({value:n,label:n,checked:n===hit})),atual,nota,vazio};
+   const kept=productRulesData[sku],centro=p2CentroQueVale(kept?.state==='ok'?kept.data:null);
+   if(!centro)return {fechar:true};
+   const centroDe=new Map(comCentro.map(c=>[c.nome.toLowerCase(),c])),daAtual=atual?centroDe.get(atual.toLowerCase()):null;
+   const doCentro=names.filter(n=>centroDe.get(n.toLowerCase())?.id===centro.id);
+   const topo=daAtual?.id&&daAtual.id!==centro.id?`A categoria atual ${atual} é do centro ${daAtual.centro}.`:'';
+   return {opcoes:doCentro.map(n=>({value:n,label:n,checked:n===hit})),atual,topo,nota,nota2:`Só as categorias do centro de custo ${centro.nome}.`,vazio};
   }
   const tags=(listas?.tags_envio||[]).map(String),atual=p2TagOf(sku,tags);
   const kit=sku.includes('+')?' Kit não troca de tag (regra da troca de tag da Configuração): troque nas peças.':'';
@@ -926,7 +976,12 @@ async function p2Open(campo){
  if(p2Menu.busy)return;
  if(p2Menu.campo===campo&&p2Menu.sku===sku){p2Close();return;}
  p2Menu={...p2MenuVazio(),campo,sku,state:'loading'};refreshProductMenuCells();
- try{const o=await p2Options(campo,sku);if(p2Menu.campo!==campo||p2Menu.sku!==sku)return;Object.assign(p2Menu,{state:'ok',...o});}
+ try{
+  const o=await p2Options(campo,sku);if(p2Menu.campo!==campo||p2Menu.sku!==sku)return;
+  // M-204: a Categoria de produto sem centro não abre (a caixa redesenhada já vem travada, com a dica).
+  if(o.fechar){p2Close();return;}
+  Object.assign(p2Menu,{state:'ok',...o});
+ }
  catch(e){if(p2Menu.campo!==campo||p2Menu.sku!==sku)return;Object.assign(p2Menu,{state:'erro',error:e.message});}
  refreshProductMenuCells();
 }
