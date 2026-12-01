@@ -29,6 +29,8 @@ const declaracao = (nome) => {
   assert.ok(st, `${nome} existe na página`)
   return js(st.getText(source))
 }
+const temDeclaracao = (nome) => source.statements.some((s) => (ts.isFunctionDeclaration(s) && s.name?.text === nome)
+  || (ts.isVariableStatement(s) && s.declarationList.declarations.some((d) => d.name.getText(source) === nome)))
 const ref = (v) => ({ value: v })
 const computed = (fn) => ({ get value() { return fn() } })
 function modulo(nomes, ctx, expor, extra = '') {
@@ -144,29 +146,46 @@ assert.deepEqual([ESTOQUE, V7, V30, REPO].map((l) => l.length), [46, 46, 46, 46]
 const PRODS = ESTOQUE.map((_, i) => ({ id: `p${String(i).padStart(2, '0')}`, name: `linha ${String(i).padStart(2, '0')}`, sku: `dg${i}`, condicao_nomes: i < 35 ? ['Novo'] : ['Avulso'] }))
 const mapa = (valores) => Object.fromEntries(PRODS.map((p, i) => [p.id, valores[i]]))
 
-function montarFiltros({ reposicao = REPO, cartoes = new Map(), contas = [], estados = 'ok' } = {}) {
+// `estados`: o mesmo para os três mapas ('ok', 'carregando', 'erro') ou um por
+// mapa ({ v7: 'erro' }). `tipoReposicao`: o estado da Reposição de todas as
+// linhas ('carregando', 'erro'); sem ele, as linhas com número são 'ok' e as
+// sem número, conjunto. `extras`/`expor`: declarações a mais da página.
+function montarFiltros({ reposicao = REPO, cartoes = new Map(), contas = [], estados = 'ok', tipoReposicao = null, extras = [], expor = [] } = {}) {
+  const est = typeof estados === 'string' ? { estoque: estados, v7: estados, v30: estados } : { estoque: 'ok', v7: 'ok', v30: 'ok', ...estados }
+  const perguntas = []
+  const enviados = []
   const ctx = {
     grid: ref({ products: PRODS, condicoes_cadastradas: ['Avulso', 'Novo', 'Salvado'] }),
     produtosDaBusca: ref(PRODS),
-    estoqueEstado: ref(estados), vendas7Estado: ref(estados), vendasEstado: ref(estados),
+    estoqueEstado: ref(est.estoque), vendas7Estado: ref(est.v7), vendasEstado: ref(est.v30),
+    reposicoes: ref(new Map(PRODS.map((p, i) => [p.id,
+      tipoReposicao ? { tipo: tipoReposicao } : reposicao[i] == null ? { tipo: 'conjunto' } : { tipo: 'ok', valor: reposicao[i], titulo: '' }]))),
     // O mapa de vendas não traz quem não vendeu ("—" na tela): conta como zero.
     stockMap: ref(mapa(ESTOQUE)),
     salesMap7d: ref(Object.fromEntries(Object.entries(mapa(V7)).filter(([, v]) => v))),
     salesMap30d: ref(Object.fromEntries(Object.entries(mapa(V30)).filter(([, v]) => v))),
     reposicaoDe: (id) => mapa(reposicao)[id],
     cartoes: ref(cartoes), gridAccounts: ref(contas),
+    // O envio em lote (Atualizar anúncio): toda célula com preço; o confirm()
+    // e o envio de mentira guardam a pergunta e as células.
+    cellOf: () => ({ price: '100.00', source: 'computed' }),
+    separarBloqueadas: (items) => ({ items, bloqueadas: 0 }),
+    confirm: (msg) => { perguntas.push(msg); return true },
+    pushItemsBatch: async (items) => { enviados.push(...items.map((x) => `${x.pricing_product_id}::${x.pricing_account_id}`)) },
   }
-  return modulo(
+  const m = modulo(
     ['SEM_CONDICAO', 'filtrosLinhas', 'filtrosMaiorQue', 'filtroLayoutAberto', 'OPCAO_MAIOR_QUE', 'OPCOES_ESTOQUE', 'OPCOES_VENDAS',
       'OPCOES_PENDENCIAS', 'opcoesFiltroCondicao', 'opcoesDoFiltro', 'desmarcadasDoFiltro', 'opcaoFiltroMarcada', 'marcarOpcaoFiltro',
       'marcarTodasDoFiltro', 'filtroLinhaLigado', 'FILTROS_LINHA', 'filtroLayoutLigado', 'alternarFiltroLayoutAberto',
       'zerarFiltrosLinhas', 'textoMaiorQue', 'definirMaiorQue', 'numeroMaiorQue', 'valorDaLinha', 'passaFiltroNumero', 'temPendencia',
-      'chavesCondicaoDaLinha', 'passaFiltrosLayout', 'filteredGridProducts'],
+      'chavesCondicaoDaLinha', 'passaFiltrosLayout', ...['produtosDaBuscaOrdenados'].filter(temDeclaracao), 'filteredGridProducts',
+      ...extras],
     ctx,
     ['opcoesDoFiltro', 'marcarOpcaoFiltro', 'marcarTodasDoFiltro', 'filtroLinhaLigado', 'filtroLayoutLigado', 'definirMaiorQue',
-      'textoMaiorQue', 'zerarFiltrosLinhas', 'filteredGridProducts', 'filtroLayoutAberto', 'alternarFiltroLayoutAberto', 'ctx'],
-    'const ctx = { produtosDaBusca, cartoes, gridAccounts }',
+      'textoMaiorQue', 'zerarFiltrosLinhas', 'filteredGridProducts', 'filtroLayoutAberto', 'alternarFiltroLayoutAberto', 'ctx', ...expor],
+    'const ctx = { produtosDaBusca, cartoes, gridAccounts, estoqueEstado, vendas7Estado, vendasEstado }',
   )
+  return { ...m, perguntas, enviados }
 }
 // Só as opções dadas marcadas no item.
 const so = (f, item, ...marcadas) => {
@@ -284,6 +303,87 @@ const n = (f) => f.filteredGridProducts.value.length
   assert.equal(n(vazio), 0)
   console.log('pricing-layout-filtros: pendências ok')
 }
+
+// Revisão (30/11/2026): o "Atualizar anúncio" (envio em lote) NÃO segue os
+// filtros do Layout — M-196 e M-197: "NÃO MEXER: o envio em lote". Manda as
+// linhas da BUSCA, na ordem da tela (nome A–Z), como antes; a pergunta
+// (confirm) é a de sempre. Os filtros valem para a tela, o Excel e as setas.
+;(async () => {
+  const contas = [{ id: 'kia' }, { id: 'fiore' }]
+  const f = montarFiltros({ contas, extras: ['enviarPrecoDasContas'], expor: ['enviarPrecoDasContas'] })
+  const todas = PRODS.flatMap((p) => contas.map((a) => `${p.id}::${a.id}`))
+  // A busca chega fora de ordem: o lote anda pela ordem da tela (nome A–Z).
+  f.ctx.produtosDaBusca.value = PRODS.slice().reverse()
+  assert.equal(await f.enviarPrecoDasContas(['kia', 'fiore']), true)
+  assert.deepEqual(f.enviados, todas, 'sem filtro: as 46 linhas × 2 contas, na ordem da tela')
+  assert.deepEqual(f.perguntas, ['Enviar o preço de 92 célula(s) para 2 contas?'])
+  // Estoque › só Positivo: a tela mostra 40 linhas, o lote continua com as 46.
+  so(f, 'estoque', 'positivo')
+  assert.equal(n(f), 40)
+  f.enviados.length = 0; f.perguntas.length = 0
+  await f.enviarPrecoDasContas(['kia', 'fiore'])
+  assert.deepEqual(f.enviados, todas, 'o filtro do Layout não tira linha do lote')
+  assert.deepEqual(f.perguntas, ['Enviar o preço de 92 célula(s) para 2 contas?'], 'a pergunta de sempre')
+  // Pendências › Com pendência sem cartão nenhum: a tela fica vazia, o lote não.
+  so(f, 'pendencias', 'com')
+  assert.equal(n(f), 0)
+  f.enviados.length = 0
+  await f.enviarPrecoDasContas(['kia'])
+  assert.equal(f.enviados.length, 46)
+  // Filtro de 7d com as vendas ainda carregando: nenhuma linha na tela; o lote manda todas.
+  const g = montarFiltros({ contas, estados: { v7: 'carregando' }, extras: ['enviarPrecoDasContas'], expor: ['enviarPrecoDasContas'] })
+  so(g, 'v7', 'positivo', 'zerado')
+  assert.equal(n(g), 0)
+  await g.enviarPrecoDasContas(['kia', 'fiore'])
+  assert.deepEqual(g.enviados, todas)
+  // A busca continua valendo (como sempre).
+  const h = montarFiltros({ contas, extras: ['enviarPrecoDasContas'], expor: ['enviarPrecoDasContas'] })
+  h.ctx.produtosDaBusca.value = PRODS.slice(0, 7)
+  so(h, 'estoque', 'positivo')
+  await h.enviarPrecoDasContas(['kia'])
+  assert.deepEqual(h.enviados, PRODS.slice(0, 7).map((p) => `${p.id}::kia`))
+  console.log('pricing-layout-filtros: Atualizar anúncio sem os filtros do Layout ok')
+})().catch((e) => { console.error(e); process.exit(1) })
+
+// Revisão (30/11/2026): filtro ligado num número que não carregou ou ainda
+// carrega — a linha não passa (não se sabe o número; o "—" de vendas que
+// falharam não é zero) e a tabela vazia diz por quê.
+{
+  const aviso = (opts) => {
+    const f = montarFiltros({ ...opts, extras: ['NOMES_FILTRO_NUMERO', 'estadoDoNumero', 'avisoFiltroSemNumero'], expor: ['avisoFiltroSemNumero'] })
+    return f
+  }
+  // 7d com erro: só "Zerado" marcado — todas mostram "—", mas nenhuma passa; o aviso diz que 7d não carregou.
+  const f = aviso({ estados: { v7: 'erro' } })
+  assert.equal(f.avisoFiltroSemNumero.value, '', 'sem filtro ligado: nada a dizer')
+  so(f, 'v7', 'zerado')
+  assert.equal(n(f), 0)
+  assert.equal(f.avisoFiltroSemNumero.value, '7d não carregou — recarregue a tabela.')
+  // Filtro ligado em mapa que carregou: sem aviso (a tabela vazia é dos filtros mesmo).
+  f.marcarTodasDoFiltro('v7', true)
+  so(f, 'estoque', 'negativo')
+  assert.equal(n(f), 0)
+  assert.equal(f.avisoFiltroSemNumero.value, '')
+  // Dois com erro (ordem do Layout: 7d, 30d, Estoque, Reposição).
+  const g = aviso({ estados: 'erro', tipoReposicao: 'erro' })
+  so(g, 'estoque', 'positivo'); so(g, 'v30', 'positivo')
+  assert.equal(g.avisoFiltroSemNumero.value, '30d e Estoque não carregaram — recarregue a tabela.')
+  so(g, 'reposicao', 'negativo'); so(g, 'v7', 'positivo')
+  assert.equal(g.avisoFiltroSemNumero.value, '7d, 30d, Estoque e Reposição não carregaram — recarregue a tabela.')
+  // Carregando: diz que ainda está carregando.
+  const h = aviso({ estados: { estoque: 'carregando' } })
+  so(h, 'estoque', 'positivo')
+  assert.equal(h.avisoFiltroSemNumero.value, 'Estoque ainda carregando…')
+  // Reposição "—" de conjunto ou sem prazo não é erro: sem aviso (o pedido tira essas linhas).
+  const r = aviso({ reposicao: REPO.map(() => null) })
+  so(r, 'reposicao', 'negativo', 'positivo', 'zerado')
+  assert.equal(n(r), 0)
+  assert.equal(r.avisoFiltroSemNumero.value, '')
+  const rc = aviso({ tipoReposicao: 'carregando' })
+  so(rc, 'reposicao', 'positivo')
+  assert.equal(rc.avisoFiltroSemNumero.value, 'Reposição ainda carregando…')
+  console.log('pricing-layout-filtros: aviso de número que não carregou ok')
+}
 // Vale com a coluna escondida: os filtros não olham ocultar*.
 for (const nome of ['passaFiltrosLayout', 'passaFiltroNumero', 'valorDaLinha', 'temPendencia', 'filteredGridProducts']) {
   assert.doesNotMatch(declaracao(nome), /ocultar/, `${nome} não depende da coluna à mostra`)
@@ -300,7 +400,10 @@ assert.match(setup.slice(setup.indexOf('watch(department, async')), /zerarFiltro
   assert.doesNotMatch(excel, /ocultar/, 'as colunas do Excel não seguem o Layout')
 }
 // Sem linhas pelos filtros: "Nenhuma linha com estes filtros."
-assert.match(tpl, /produtosDaBusca\.length && filtroLayoutLigado\s*\?\s*'Nenhuma linha com estes filtros\.'/)
+assert.match(tpl, /produtosDaBusca\.length && filtroLayoutLigado\s*\?\s*'Nenhuma linha com estes filtros\.' \+ \(avisoFiltroSemNumero \? ' ' \+ avisoFiltroSemNumero : ''\)/)
+// O "Atualizar anúncio" anda pelas linhas da busca (produtosDaBuscaOrdenados), não pelas da tela.
+assert.match(declaracao('enviarPrecoDasContas'), /for \(const p of produtosDaBuscaOrdenados\.value\)/)
+assert.doesNotMatch(declaracao('enviarPrecoDasContas'), /filteredGridProducts/)
 console.log('pricing-layout-filtros: tela ok')
 
 // ---------- 6) template do menu Layout e das colunas
@@ -337,7 +440,7 @@ console.log('pricing-layout-filtros: tela ok')
   const script = compileScript(descriptor, { id: 'pricing-tab', inlineTemplate: false })
   const out = compileTemplate({ source: tpl, filename, id: 'pricing-tab', compilerOptions: { isTS: true, bindingMetadata: script.bindings } })
   assert.deepEqual(out.errors, [], 'template compila')
-  for (const b of ['marcarColunasLayout', 'textoMaiorQue', 'definirMaiorQue', 'OPCAO_MAIOR_QUE', 'ocultar7d', 'ocultar30d', 'ocultarReposicao']) {
+  for (const b of ['marcarColunasLayout', 'textoMaiorQue', 'definirMaiorQue', 'OPCAO_MAIOR_QUE', 'ocultar7d', 'ocultar30d', 'ocultarReposicao', 'avisoFiltroSemNumero']) {
     assert.ok(script.bindings[b], `${b} exposto ao template`)
   }
 }

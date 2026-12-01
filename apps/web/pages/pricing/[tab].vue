@@ -4887,10 +4887,12 @@ async function pushItemsBatch(
 }
 
 // "Atualizar anúncio" do Atualizar ▾ (M-14, 18/11/2026; antes "Enviar todas
-// as contas" e "Enviar" de uma conta): manda o preço de cada linha da tela
-// (com a busca e, desde a M-195/M-196, os filtros do Layout: só o que está à
-// vista) às colunas escolhidas. Pergunta antes, como o Enviar de
-// sempre. false = a pessoa desistiu (aí o resto do Atualizar não roda).
+// as contas" e "Enviar" de uma conta): manda o preço de cada linha da busca
+// (na ordem da tela) às colunas escolhidas. Os filtros do Layout (M-195/M-196)
+// NÃO valem aqui: os pedidos mandam não mexer no envio em lote, então ele
+// continua mandando todas as linhas da busca, mesmo as que o filtro esconde.
+// Pergunta antes, como o Enviar de sempre. false = a pessoa desistiu (aí o
+// resto do Atualizar não roda).
 async function enviarPrecoDasContas(contaIds: string[]): Promise<boolean> {
   if (!grid.value) return false
   const escolhidas = new Set(contaIds)
@@ -4898,7 +4900,7 @@ async function enviarPrecoDasContas(contaIds: string[]): Promise<boolean> {
   // gridAccounts.value carries the visual left-to-right order; iterating
   // products × gridAccounts means the queue walks the table the same way
   // the user reads it, so the per-cell spinners march in a predictable path.
-  for (const p of filteredGridProducts.value) {
+  for (const p of produtosDaBuscaOrdenados.value) {
     for (const a of gridAccounts.value) {
       if (!escolhidas.has(a.id)) continue
       const c = cellOf(p.id, a.id)
@@ -5468,6 +5470,36 @@ function chavesCondicaoDaLinha(prod: GridProduct): string[] {
   return nomes.length ? nomes : [SEM_CONDICAO]
 }
 
+// Revisão (30/11/2026): filtro ligado num número que ainda não chegou ("…")
+// ou que não carregou (vendas que falharam também mostram "—", mas não são
+// zero): nenhuma linha passa — não se sabe o número —, e a tabela vazia diz
+// por quê, depois do "Nenhuma linha com estes filtros.". A Reposição "—" de
+// conjunto ou sem prazo não é erro: sai com o filtro, como o pedido manda.
+const NOMES_FILTRO_NUMERO: Record<FiltroNumero, string> = { v7: '7d', v30: '30d', estoque: 'Estoque', reposicao: 'Reposição' }
+function estadoDoNumero(f: FiltroNumero): EstadoMapa {
+  switch (f) {
+    case 'estoque': return estoqueEstado.value
+    case 'v7': return vendas7Estado.value
+    case 'v30': return vendasEstado.value
+    case 'reposicao': {
+      const tipos = produtosDaBusca.value.map((p) => reposicoes.value.get(p.id)?.tipo)
+      if (tipos.includes('erro')) return 'erro'
+      return tipos.some((t) => !t || t === 'carregando') ? 'carregando' : 'ok'
+    }
+  }
+}
+const avisoFiltroSemNumero = computed(() => {
+  // Na ordem do Layout (A–Z): 7d, 30d, Estoque, Reposição.
+  const ligados = (Object.keys(NOMES_FILTRO_NUMERO) as FiltroNumero[]).filter((f) => filtroLinhaLigado(f))
+  const nomes = (estado: EstadoMapa) => ligados.filter((f) => estadoDoNumero(f) === estado).map((f) => NOMES_FILTRO_NUMERO[f])
+  const juntar = (l: string[]) => (l.length > 1 ? `${l.slice(0, -1).join(', ')} e ${l[l.length - 1]}` : l[0])
+  const erro = nomes('erro')
+  if (erro.length) return `${juntar(erro)} não ${erro.length > 1 ? 'carregaram' : 'carregou'} — recarregue a tabela.`
+  const carregando = nomes('carregando')
+  if (carregando.length) return `${juntar(carregando)} ainda carregando…`
+  return ''
+})
+
 // A linha passa em todos os filtros ligados do Layout (itens diferentes
 // juntam: "e"; as opções de um item somam: "ou").
 function passaFiltrosLayout(prod: GridProduct): boolean {
@@ -5485,14 +5517,19 @@ function passaFiltrosLayout(prod: GridProduct): boolean {
   return true
 }
 
-// O filtro "só linhas com (!)" saiu com a faixa da conferência (M-2). Os
-// filtros do Layout (M-195/M-196) entram aqui, com a busca: o Excel, as
-// setas e o "Atualizar anúncio" seguem as linhas da tela.
-const filteredGridProducts = computed(() =>
-  produtosDaBusca.value.filter(passaFiltrosLayout).sort((a, b) =>
+// A busca na ordem da tela (nome A–Z), sem os filtros do Layout: é o que o
+// "Atualizar anúncio" envia (o envio em lote não mudou com a M-196/M-197).
+const produtosDaBuscaOrdenados = computed(() =>
+  produtosDaBusca.value.slice().sort((a, b) =>
     (a.name || '').localeCompare(b.name || '', 'pt-BR', { sensitivity: 'base' }),
   ),
 )
+
+// O filtro "só linhas com (!)" saiu com a faixa da conferência (M-2). Os
+// filtros do Layout (M-195/M-196) entram aqui, com a busca: a tela, o Excel e
+// as setas seguem estas linhas (o "Atualizar anúncio" não: ele usa
+// produtosDaBuscaOrdenados).
+const filteredGridProducts = computed(() => produtosDaBuscaOrdenados.value.filter(passaFiltrosLayout))
 
 // A seleção (anel azul, setas) é por posição: se a lista visível muda (busca,
 // recarga, filtros Plataforma/Contas), a posição apontaria para outro
@@ -9026,7 +9063,7 @@ watch(department, async () => {
                 {{ !grid?.products.length
                   ? 'Nenhum produto. Crie/importe produtos na aba Produtos.'
                   : produtosDaBusca.length && filtroLayoutLigado
-                    ? 'Nenhuma linha com estes filtros.'
+                    ? 'Nenhuma linha com estes filtros.' + (avisoFiltroSemNumero ? ' ' + avisoFiltroSemNumero : '')
                     : 'Nenhum produto corresponde à busca.' }}
               </td>
             </tr>
