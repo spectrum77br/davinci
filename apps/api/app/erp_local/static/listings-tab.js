@@ -15,11 +15,12 @@ const productViews=[['listings','Anúncios'],['product_ads','Produto x Anúncio'
 function productViewTabs(){return `<div id="products-view-tabs" class="reference-tabs products-view-tabs" role="tablist" aria-label="Produtos e anúncios">${productViews.map(([id,label])=>`<button type="button" role="tab" data-products-view="${id}" aria-selected="${productsView===id}" class="${productsView===id?'active':''}">${label}</button>`).join('')}</div>`;}
 
 // Colunas na ordem do pedido (M-162 item 5): chave, nome (no Layout e no cabeçalho) e largura em px
-// (a mesma do .lst-col-<chave> do bling-layout.css). Abre com 9: sem Equipe e sem os dois nomes.
+// (a mesma do .lst-col-<chave> do bling-layout.css). Abre com 9: sem Equipe e sem os dois nomes. A
+// Situação tem 120 (eram 100) desde 30/11: "Nada a vincular" não cabia inteiro.
 const anuColumns=[
  ['plataforma','Plataforma',110],['conta','Conta',110],['equipe','Equipe',72],['anuncio','Anúncio',140],['variacao','Anúncio variação',140],
  ['nome_anuncio','Nome do anúncio',240],['nome_produto','Nome do produto',240],['sku_anuncio','SKU do anúncio',200],['sku_produto','SKU do produto',200],
- ['estoque_anuncio','Estoque anúncio',110],['estoque_produto','Estoque produto',110],['situacao','Situação',100],
+ ['estoque_anuncio','Estoque anúncio',110],['estoque_produto','Estoque produto',110],['situacao','Situação',120],
 ].map(([key,label,width])=>({key,label,width}));
 const ANU_COLUMNS_KEY='erp.produtos2.anuncios.colunas',anuHiddenByDefault=new Set(['equipe','nome_anuncio','nome_produto']);
 // A escolha de colunas fica neste navegador ({chave: true/false}); sem navegador que guarde, o padrão.
@@ -37,12 +38,22 @@ const anuVisibleColumns=()=>anuColumns.filter(c=>anuColumnShown(c.key));
 // Filtros: cada um guarda o que foi DESMARCADO (tudo marcado = sem filtro; nada marcado = nenhuma
 // linha, sem perguntar ao ERP). Plataforma, Contas e Equipes são os botões da barra e também o
 // "Filtrar" dessas colunas no Layout (o mesmo estado). Não ficam guardados: zeram ao recarregar.
+// Só a Situação tem outro "sem filtro" (ANU_NEUTRO): "Nada a vincular" desmarcado, como a lista abre.
 const anuFilterNames={plataforma:'Plataforma',conta:'Contas',equipe:'Equipes',situacao:'Situação',estoque_anuncio:'Estoque anúncio',virtual:'Estoque virtual',estoque_produto:'Estoque produto'};
 const ANU_STOCK=[['negativo','Negativo'],['positivo','Positivo'],['zerado','Zerado']];
 // O "Filtrar" de cada coluna no Layout; no Estoque anúncio, à parte, Com/Sem virtual (item 8).
 const anuLayoutFilters={plataforma:['plataforma'],conta:['conta'],equipe:['equipe'],estoque_anuncio:['estoque_anuncio','virtual'],estoque_produto:['estoque_produto'],situacao:['situacao']};
 const ANU_PLATFORMS={aliexpress:'AliExpress',amazon:'Amazon',carrefour:'Carrefour',magalu:'Magalu',ml:'Mercado Livre',netshoes:'Netshoes',shein:'Shein',shopee:'Shopee',temu:'Temu',tiktok:'TikTok'};
-let anuOff=Object.fromEntries(Object.keys(anuFilterNames).map(k=>[k,new Set()]));
+// Situação (30/11): quem decide é o ERP. "Avulso" = SKU genérico ("xx" e um número: xx1, xx2…), não é
+// para vincular; "Nada a vincular" = nada a fazer agora (encerrado na loja, não publicado na Magalu, sem
+// código na loja, produto excluído no Bling, nenhum produto ativo com o código; o ERP diz qual no motivo)
+// e, sem o filtro de Situação, fica fora da lista: o ERP só diz quantos (fora_da_lista). Por isso a caixa
+// "Nada a vincular" abre desmarcada: é esse o "sem filtro" da Situação (nada vai ao ERP e o Layout não
+// acende); com as quatro marcadas, as quatro vão ao ERP e a lista (e o Excel) traz tudo.
+const ANU_NADA='Nada a vincular',ANU_NADA_CHAVE='nada_a_vincular';
+const ANU_SITUACOES=[['sem_vinculo','Sem vínculo'],['vinculado','Vinculado'],['avulso','Avulso'],[ANU_NADA_CHAVE,ANU_NADA]];
+const ANU_NEUTRO={situacao:[ANU_NADA_CHAVE]};
+let anuOff=Object.fromEntries(Object.keys(anuFilterNames).map(k=>[k,new Set(ANU_NEUTRO[k]||[])]));
 // As opções de Plataforma/Contas/Equipes vêm da resposta do ERP e ficam até a próxima resposta boa.
 let anuLists={plataformas:[],contas:[],equipes:['1','2','3']};
 const anuAZ=(a,b)=>a[1].localeCompare(b[1],'pt-BR');
@@ -50,14 +61,15 @@ function anuOptions(key){
  if(key==='plataforma')return anuLists.plataformas.filter(p=>Number(p.contas)>0).map(p=>[String(p.id),String(p.nome)]).sort(anuAZ);
  if(key==='conta')return anuLists.contas.map(c=>[String(c.nome),String(c.nome)]).sort(anuAZ);
  if(key==='equipe')return anuLists.equipes.map(e=>[String(e),String(e)]);
- if(key==='situacao')return [['sem_vinculo','Sem vínculo'],['vinculado','Vinculado']];
+ if(key==='situacao')return ANU_SITUACOES;
  if(key==='virtual')return [['com','Com virtual'],['sem','Sem virtual']];
  return ANU_STOCK;
 }
 // As contas das duas abas: lstChecked/lstFilterOn/lstNothing valem para qualquer aba (t = o objeto
-// dela, ver lstT mais abaixo); estas três são as da aba Anúncios.
+// dela, ver lstT mais abaixo); estas três são as da aba Anúncios. Filtro ligado = o desmarcado não é o
+// "sem filtro" da chave: nada desmarcado, ou o t.neutral dela (só a Situação da aba Anúncios tem).
 const lstChecked=(t,key)=>t.options(key).map(([v])=>v).filter(v=>!t.off[key].has(v));
-const lstFilterOn=(t,key)=>t.off[key].size>0&&t.options(key).some(([v])=>t.off[key].has(v));
+const lstFilterOn=(t,key)=>{const off=t.options(key).map(([v])=>v).filter(v=>t.off[key].has(v)),base=t.neutral?.[key]||[];return off.length!==base.length||off.some(v=>!base.includes(v));};
 const lstNothing=t=>Object.keys(t.off).some(k=>t.options(k).length>0&&!lstChecked(t,k).length);
 const anuChecked=key=>lstChecked(anuTab,key);
 const anuFilterOn=key=>lstFilterOn(anuTab,key);
@@ -78,7 +90,7 @@ function anuEnsure(){
  const p=anuParams();p.set('offset',String(anuOffset));p.set('limit',String(ANU_PAGE));
  const key=p.toString();
  if(key===anuKey&&anuFrom===stateAt)return;
- if(anuNothing()){anuKey=key;anuFrom=stateAt;anuSeq++;anuLoading=false;anuError='';anuData={...(anuData||{}),rows:[],total:0,offset:0,contas_visiveis:[]};return;}
+ if(anuNothing()){anuKey=key;anuFrom=stateAt;anuSeq++;anuLoading=false;anuError='';anuData={...(anuData||{}),rows:[],total:0,fora_da_lista:0,offset:0,contas_visiveis:[]};return;}
  anuLoad(key);
 }
 async function anuLoad(key){
@@ -115,6 +127,8 @@ function anuOverlayPrune(captured){
 const anuWithOverlay=r=>{const o=anuOverlay.get(r.chave_id);return o?{...r,...o.campos}:r;};
 const anuRows=()=>(anuData?.rows||[]).map(anuWithOverlay);
 const anuRowOf=chave=>anuRows().find(r=>r.chave_id===chave)||null;
+// A linha como o ERP deu (a cópia), sem o que mudou agora na tela.
+const anuCopyRow=chave=>(anuData?.rows||[]).find(r=>r.chave_id===chave)||null;
 const anuNum=v=>v===null||v===undefined||v===''||!Number.isFinite(Number(v))?null:Number(v);
 const anuSel=v=>String(v).replace(/["\\]/g,'\\$&');
 const anuAnchor=(chave,tipo)=>`[data-lst-anchor="${anuSel(`${chave}|${tipo}`)}"]`;
@@ -158,8 +172,9 @@ function anuStockCell(r){
   :`<span>${esc(text)}</span>`;
  return `<td class="lst-stock${open?' is-open':''}"${anuTip(tip)}><span class="lst-in">${number}${anuMark(marks)}</span></td>`;
 }
-// SKU do produto (M-163 itens 1, 4 e 5): "Sem vínculo" = "Vincular" (ou "variações não lidas");
-// "Vinculado" = o SKU, que abre o mesmo menu, com " · manual" ou " · SKU diferente".
+// SKU do produto (M-163 itens 1, 4 e 5): fora do "Vinculado" ("Sem vínculo", "Avulso", "Nada a vincular") =
+// "Vincular" (ou "variações não lidas"); "Vinculado" = o SKU, que abre o mesmo menu, com " · manual" ou
+// " · SKU diferente".
 function anuSkuCell(r){
  if(anuBusy.get(r.chave_id)==='sku')return '<td><span class="lst-mark">Gravando…</span></td>';
  const id=esc(r.chave_id),open=anuPop?.tipo==='vincular'&&anuPop.chave_id===r.chave_id,attrs=`data-lst-vincular="${id}" data-lst-anchor="${id}|vincular" aria-haspopup="dialog" aria-expanded="${open}"`;
@@ -184,7 +199,8 @@ function anuCell(c,r){
   case 'sku_produto':return anuSkuCell(r);
   case 'estoque_anuncio':return anuStockCell(r);
   case 'estoque_produto':{const n=anuNum(r.estoque_produto);return anuText(n===null?'':qty(n));}
-  case 'situacao':return anuText(r.situacao);
+  // No "Nada a vincular", o motivo que o ERP deu vai escrito embaixo, em letra discreta (e na dica).
+  case 'situacao':return r.situacao===ANU_NADA&&r.motivo?`<td class="lst-motivo"${anuTip(`${r.motivo}.`)}>${esc(r.situacao)}<span class="lst-mark" data-lst-motivo>${esc(r.motivo)}</span></td>`:anuText(r.situacao);
  }
  return '<td></td>';
 }
@@ -206,7 +222,8 @@ function anuPager(){return lstPager(anuOffset,Number(anuData?.total||0),ANU_PAGE
 // objeto da aba, que lstT() devolve (anuTab aqui, pxaTab lá):
 //   escopo e barId; columns [{key,label,width}] do Layout, shown(key) e set(keys,marcadas) (a escolha
 //   fica neste navegador); filterNames, off ({chave: Set do que foi DESMARCADO}), options(chave) →
-//   [[valor,texto]] e layoutFilters ({coluna: [chaves do "Filtrar"]}); query() e search(texto);
+//   [[valor,texto]], layoutFilters ({coluna: [chaves do "Filtrar"]}) e, se a aba tiver, neutral
+//   ({chave: [o desmarcado que vale como "sem filtro"]}); query() e search(texto);
 //   changed() (um filtro mudou: volta à 1ª página); page(passo); excel(), excelBusy() e excelTitle;
 //   retry(); minWidth() (a largura mínima da tabela, em px).
 const lstT=()=>productsView==='product_ads'&&typeof pxaTab!=='undefined'?pxaTab:anuTab;
@@ -253,7 +270,7 @@ function lstBar(t,count,atualizar){
 function lstFilterChanged(t,focus){t.changed();anuRender();anuRefocus(focus);}
 // A aba Anúncios no formato de lstT().
 const anuTab={
- escopo:'anuncios',barId:'anuncios-bar',columns:anuColumns,filterNames:anuFilterNames,layoutFilters:anuLayoutFilters,off:anuOff,
+ escopo:'anuncios',barId:'anuncios-bar',columns:anuColumns,filterNames:anuFilterNames,layoutFilters:anuLayoutFilters,off:anuOff,neutral:ANU_NEUTRO,
  options:anuOptions,shown:anuColumnShown,set:anuColumnSet,
  query:()=>anuQuery,search(value){anuQuery=value;anuOffset=0;if(anuOnTab())anuRender();},
  changed(){anuOffset=0;},page(step){anuOffset=Math.max(0,anuOffset+ANU_PAGE*step);},
@@ -264,12 +281,30 @@ function anuBar(){
  const count=anuData||anuError?plural(Number(anuData?.total||0),'anúncio','anúncios'):'Carregando…';
  return lstBar(anuTab,count,atualizarBotao('anuncios',anuData?.contas_visiveis));
 }
+// Os "Nada a vincular" que a busca e os outros filtros trariam, fora da lista enquanto a Situação não
+// filtra. "Mostrar" deixa só "Nada a vincular" marcado na Situação; aí a mesma linha diz o que a lista
+// mostra e "Voltar à lista" devolve a Situação ao de sempre (o "Filtrar" dela no Layout também muda).
+const anuSoFora=()=>anuChecked('situacao').join()===ANU_NADA_CHAVE;
+function anuFora(){
+ if(anuSoFora())return '<p class="lst-fora" role="note" data-lst-so-fora>Mostrando só os anúncios sem nada a vincular · <button type="button" class="lst-link" data-lst-fora-voltar>Voltar à lista</button></p>';
+ const n=anuFilterOn('situacao')?0:Number(anuData?.fora_da_lista||0);
+ return n>0?`<p class="lst-fora" role="note" data-lst-fora>${plural(n,'anúncio','anúncios')} sem nada a vincular ${n===1?'está':'estão'} fora da lista · <button type="button" class="lst-link" data-lst-fora-mostrar>Mostrar</button></p>`:'';
+}
+function anuForaMostrar(){
+ anuOff.situacao=new Set(ANU_SITUACOES.map(([v])=>v).filter(v=>v!==ANU_NADA_CHAVE));
+ lstFilterChanged(anuTab,'[data-lst-fora-voltar]');
+}
+// A linha do "Mostrar" só volta com a resposta do ERP: até lá o foco fica no Layout.
+function anuForaVoltar(){
+ anuOff.situacao=new Set(ANU_NEUTRO.situacao);
+ lstFilterChanged(anuTab,anuOpt('data-lst-menu','layout'));
+}
 function listingsPage(){
  anuEnsure();
  const d=anuData,cols=anuVisibleColumns();
  const aviso=d?.copia?.aviso?`<p class="lst-aviso" role="note">${esc(d.copia.aviso)}</p>`:'';
  const erro=anuError?`<p class="lst-erro" role="alert">${esc(anuError)} <button type="button" class="lst-link" data-lst-retry>Tentar de novo</button></p>`:'';
- return `<section class="native-list anuncios-list">${anuBar()}${atualizarFaixa('anuncios')}${aviso}${erro}${anuTable(anuRows(),cols)}${anuPager()}${anuPopHtml()}</section>`;
+ return `<section class="native-list anuncios-list">${anuBar()}${atualizarFaixa('anuncios')}${anuFora()}${aviso}${erro}${anuTable(anuRows(),cols)}${anuPager()}${anuPopHtml()}</section>`;
 }
 
 // M-162 item 10: o Excel leva a lista inteira como está (todas=1 com a busca e os filtros), nas colunas
@@ -294,7 +329,9 @@ async function anuExcel(){
   if(!r.ok||!d||!Array.isArray(d.rows))throw new Error(d?.message||'Não foi possível montar a planilha.');
   const rows=d.rows.map(anuWithOverlay);
   if(!rows.length){message('Nenhum anúncio nesta seleção.',true);return;}
-  xlsxDownload(`anuncios-${localDay()}.xlsx`,xlsxWorkbook('Anúncios',cols.map(c=>c.label),rows.map(row=>cols.map(c=>anuExcelValue(c.key,row))),{widths:cols.map(c=>Math.max(8,Math.round(c.width/7)))}));
+  // Com a Situação na planilha e algum "Nada a vincular" nela, o Motivo vai ao lado.
+  const sheet=cols.some(c=>c.key==='situacao')&&rows.some(r=>r.motivo)?[...cols,{key:'motivo',label:'Motivo',width:240}]:cols;
+  xlsxDownload(`anuncios-${localDay()}.xlsx`,xlsxWorkbook('Anúncios',sheet.map(c=>c.label),rows.map(row=>sheet.map(c=>anuExcelValue(c.key,row))),{widths:sheet.map(c=>Math.max(8,Math.round(c.width/7)))}));
   message(`Planilha com ${plural(rows.length,'anúncio','anúncios')} baixada.`);
  }catch(e){message(e?.message||'Não foi possível montar a planilha.',true);}
  finally{anuExcelBusy=false;if(anuOnTab())anuRender();}
@@ -578,7 +615,7 @@ function anuLinkedFields(row,v){
   link_id:v.id??null,origem:v.origem??null,estoque_anuncio:v.stock??row.estoque_anuncio,estoque_fonte:'enviado',last_sync_status:v.last_sync_status??null,last_sync_at:v.last_sync_at??null,
   virtual_ligado:v.estoque_virtual_ligado===undefined?!!row.virtual_ligado:!!v.estoque_virtual_ligado,virtual:v.estoque_virtual===undefined?row.virtual:v.estoque_virtual,
   sku_diferente:!manual&&!!v.external_sku&&!!sku&&String(v.external_sku).trim().toLowerCase()!==String(sku).trim().toLowerCase(),
-  desfeito_a_mao:false,antes_sku:v.produto_situacao==='E'?sku:null,estoque_produto:sku?anuProductStock(sku):null};
+  desfeito_a_mao:false,antes_sku:v.produto_situacao==='E'?sku:null,estoque_produto:sku?anuProductStock(sku):null,motivo:null};
 }
 const anuNotes=r=>[...new Set([r?.aviso,...(Array.isArray(r?.avisos)?r.avisos:[])].filter(Boolean).map(String))];
 // Cada gravação envia o estoque na hora (EnvioOut da rota): fora o "ok", a mensagem diz que o número não
@@ -593,25 +630,39 @@ function anuEnvioNote(envio){
  const porque=ANU_ENVIO[status]||`o envio voltou com "${status}"`,extra=detalhe&&status!=='nao_enviado'?` (${detalhe})`:'';
  return {texto:`O estoque não foi enviado à conta agora: ${porque}${extra}.`,erro:status==='retryable'||status==='fatal'};
 }
+// Vincular num "Nada a vincular": a linha muda na hora, mas a lista de sempre (sem o filtro de Situação)
+// só passa a trazer o anúncio com a cópia nova. A mensagem avisa.
+const ANU_FORA_VINCULADO='O anúncio só entra na lista na próxima leitura da cópia do DaVinci (em até 1 hora); até lá continua contado como sem nada a vincular.';
 async function anuLink(row,item,{focus=false}={}){
+ // A linha da cópia é lida antes de a rota responder: até lá a pessoa pode ter trocado de página.
+ const copia=anuCopyRow(row.chave_id)||row;
  anuBusy.set(row.chave_id,'sku');anuRender();
  try{
   const k=row.chave,r=await davinciPost('/api/vinculos/manual',{integration_id:k.integration_id,external_id:k.external_id,variation_id:anuVariation(k.variation_id),product_id:item.id});
-  const v=r.vinculo||{};
-  anuOverlaySet(row,anuLinkedFields(row,v),v.updated_at||v.origem_em);
+  const v=r.vinculo||{},campos=anuLinkedFields(row,v);
+  // Quem decide a lista é o ERP, pela cópia: até a próxima, este anúncio ainda é "Nada a vincular" para ele.
+  const fora=campos.situacao==='Vinculado'&&copia.situacao===ANU_NADA;
+  anuOverlaySet(row,campos,v.updated_at||v.origem_em);
   const envio=anuEnvioNote(r.envio);
-  message([`Vinculado a ${v.produto_sku||item.sku}${v.origem==='manual'?' (manual)':''}.`,...anuNotes(r),...(envio?[envio.texto]:[])].join(' '),!!envio?.erro);
+  message([`Vinculado a ${v.produto_sku||item.sku}${v.origem==='manual'?' (manual)':''}.`,...anuNotes(r),...(envio?[envio.texto]:[]),...(fora?[ANU_FORA_VINCULADO]:[])].join(' '),!!envio?.erro);
  }catch(e){message(e?.message||'O DaVinci não aceitou agora. Tente de novo.',true);}
  finally{anuBusy.delete(row.chave_id);if(anuOnTab()){anuRender();if(focus)anuRefocus(anuAnchor(row.chave_id,'vincular'));}}
 }
 async function anuUnlink(row,{focus=false}={}){
+ // Lida antes de a rota responder, como no anuLink (a busca só enxerga a página que está na tela).
+ const copia=anuCopyRow(row.chave_id);
  anuBusy.set(row.chave_id,'sku');anuRender();
  try{
   const k=row.chave,r=await davinciPost('/api/vinculos/manual/desfazer',{integration_id:k.integration_id,external_id:k.external_id,variation_id:anuVariation(k.variation_id)});
   const v=r.vinculo;
-  const campos=v?anuLinkedFields(row,v):{situacao:'Sem vínculo',produto_id:null,produto_sku:null,produto_nome:null,produto_situacao:null,link_id:null,origem:null,sku_diferente:false,virtual_ligado:false,virtual:null,antes_sku:null,estoque_produto:null,
+  const campos=v?anuLinkedFields(row,v):{situacao:'Sem vínculo',motivo:null,produto_id:null,produto_sku:null,produto_nome:null,produto_situacao:null,link_id:null,origem:null,sku_diferente:false,virtual_ligado:false,virtual:null,antes_sku:null,estoque_produto:null,
    estoque_anuncio:r.estoque_no_anuncio??row.estoque_anuncio};
   campos.situacao=r.situacao||campos.situacao;campos.desfeito_a_mao=!!r.desfeito_a_mao;
+  // A rota do DaVinci só conhece "Sem vínculo": sem produto vivo de volta, vale a Situação (e o motivo)
+  // que o ERP deu a este anúncio na cópia ("Avulso", "Nada a vincular"), quando ela não era "Vinculado".
+  // Menos o desfeito à mão que a cópia dava como "Nada a vincular": pela regra do ERP ele fica "Sem
+  // vínculo" (é o que a rota respondeu), à vista, para a pessoa marcar o produto de novo.
+  if(campos.situacao!=='Vinculado'&&copia&&copia.situacao&&copia.situacao!=='Vinculado'&&!(campos.desfeito_a_mao&&copia.situacao===ANU_NADA)){campos.situacao=copia.situacao;campos.motivo=copia.motivo??null;}
   anuOverlaySet(row,campos,v?.updated_at);
   const head=r.acao==='ja_sem_vinculo'?'Este anúncio já estava sem vínculo.':r.acao==='voltou_ao_excluido'?`Vínculo desfeito: o anúncio voltou a ${v?.produto_sku||'o produto excluído'} (produto excluído) e recebe 0.`:'Vínculo desfeito.';
   const envio=anuEnvioNote(r.envio);
@@ -709,7 +760,7 @@ async function anuVirtualSave(pop,{enter=false,focus=enter}={}){
 // ─── Desenho, foco e eventos ─────────────────────────────────────────────────────────────────────
 // Redesenha mantendo o foco (e o cursor) onde a pessoa estava: um campo (data-lst-focus), uma caixa
 // de um menu ou um botão da aba. A resposta do ERP chega depois e redesenha de novo: o foco fica.
-const ANU_FOCUS_ATTRS=['data-lst-focus','data-lst-option','data-lst-column','data-lst-layout-filter','data-lst-all','data-lst-none','data-lst-layout-all','data-lst-layout-none','data-lst-menu','data-lst-anchor','data-lst-page','data-lst-excel','data-lst-vinc-item','data-atualizar-modo','data-atualizar-conta','data-atualizar-menu','data-atualizar-go'];
+const ANU_FOCUS_ATTRS=['data-lst-focus','data-lst-option','data-lst-column','data-lst-layout-filter','data-lst-all','data-lst-none','data-lst-layout-all','data-lst-layout-none','data-lst-menu','data-lst-anchor','data-lst-page','data-lst-excel','data-lst-fora-mostrar','data-lst-fora-voltar','data-lst-vinc-item','data-atualizar-modo','data-atualizar-conta','data-atualizar-menu','data-atualizar-go'];
 function anuFocusOf(el){
  if(!el||el===document.body||!el.getAttribute)return '';
  const attr=ANU_FOCUS_ATTRS.find(a=>el.hasAttribute(a));if(!attr)return '';
@@ -785,6 +836,8 @@ document.addEventListener('click',e=>{
  if(pager){if(pager.disabled)return;lstT().page(Number(pager.dataset.lstPage));anuRender();return;}
  if(e.target.closest('[data-lst-excel]')){lstT().excel();return;}
  if(e.target.closest('[data-lst-retry]')){lstT().retry();anuRender();return;}
+ if(e.target.closest('[data-lst-fora-mostrar]')){anuForaMostrar();return;}
+ if(e.target.closest('[data-lst-fora-voltar]')){anuForaVoltar();return;}
  const link=e.target.closest('[data-lst-vincular]');
  if(link){const chave=link.dataset.lstVincular;if(anuPop?.tipo==='vincular'&&anuPop.chave_id===chave){anuPopClose();return;}anuVincularOpen(chave);return;}
  const virtual=e.target.closest('[data-lst-virtual]');

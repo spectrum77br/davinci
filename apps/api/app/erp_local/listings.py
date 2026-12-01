@@ -7,8 +7,16 @@ days with no live link (`sem_vinculo_lista`, stage (a) of M-161). Never the same
 archived accounts, Bling, dead links and their variations, variations gone from the store
 (`sumiu_em`) with their links, TikTok drafts and failures.
 
-Situação has two values: "Sem vínculo" (no live link, or the product was excluded: the listing
-gets 0) and "Vinculado" (the rest: inactive, outside the ERP and SKU-different ones get stock).
+Situação has four values. "Vinculado" is a live link to a product that was not excluded (inactive,
+outside the ERP and SKU-different ones get stock). The rest has no live link, or its product was
+excluded (the listing gets 0), and `_not_linked` says what is left to do with it: "Avulso" (a
+generic SKU of the loose-item listings, "xx" and a number: not meant to be linked), "Sem vínculo"
+(somebody has to look: a person undid its link by hand, an active product has its code, or its
+code is not known yet because its variations were not read) and "Nada a vincular" (nothing to do
+with it now; `motivo` says why: ended at the store, not published at Magalu, no code at the
+store, product excluded in Bling, no active product with that code). "Nada a vincular" stays out
+of the list unless the Situação filter asks for it (`nada_a_vincular`; `sem_produto`, its key
+until 30/11, is still accepted), and `fora_da_lista` counts the ones left out.
 "Organizar" is gone: `listing_hidden` stays as it is, but hides nothing any more.
 
 Nothing here writes: links and the stock cap are DaVinci's, through its own routes. "Estoque
@@ -44,8 +52,29 @@ PLATFORMS = {
     "temu": "Temu",
     "tiktok": "TikTok",
 }
-LINKED, UNLINKED = "Vinculado", "Sem vínculo"
-SITUATIONS = {"vinculado": LINKED, "sem_vinculo": UNLINKED}
+LINKED, UNLINKED, LOOSE, NOTHING = "Vinculado", "Sem vínculo", "Avulso", "Nada a vincular"
+SITUATIONS = {
+    "vinculado": LINKED,
+    "sem_vinculo": UNLINKED,
+    "avulso": LOOSE,
+    "nada_a_vincular": NOTHING,
+}
+# The filter key of "Nada a vincular" while it was called "Sem produto" (until 30/11): still
+# accepted, the screen no longer sends it.
+OLD_SITUATIONS = {"sem_produto": NOTHING}
+# The generic SKUs of the loose-item listings, on the SKU without punctuation: "xx" and a number
+# (owner, 30/11: "xx1 são avulso", then "xx2 a xx13 também são avulso"). Never linked.
+AVULSO_SKU = re.compile(r"xx[0-9]+")
+# What the store itself gives as ended, as auto_link._MORTO_POR_STATUS (the normalized status;
+# TikTok's raw one): such a listing never gets a new link.
+ENDED, TIKTOK_ENDED = "closed", {"DELETED", "FREEZE", "PLATFORM_DEACTIVATED"}
+# Magalu: the only normalized status auto_link links (`not_published` there is the rest).
+PUBLISHED = "active"
+ENDED_REASON = "Anúncio encerrado na loja"
+UNPUBLISHED_REASON = "Anúncio não publicado na Magalu"
+NO_CODE_REASON = "Anúncio sem código na loja"
+EXCLUDED_REASON = "Produto excluído no Bling"
+NO_MATCH_REASON = "Nenhum produto ativo com esse código"
 TEAMS = ["1", "2", "3"]
 DRAFTS = {"DRAFT", "FAILED"}
 PAGE, PAGE_MAX = 100, 500
@@ -216,6 +245,7 @@ def _row(account, key, chave, **fields):
         "last_sync_at": None,
         "estoque_produto": None,
         "situacao": UNLINKED,
+        "motivo": None,
         "link_id": None,
         "origem": None,
         "antes_sku": None,
@@ -238,10 +268,70 @@ def _excluded_sku(product):
     return None
 
 
+def _undo(undone, key, platform):
+    """The mark of a link a person undid by hand, for the row on `key`. Shopee: DaVinci keeps the
+    mark of a listing with no model on model "0" (vinculo_manual.normalizar_chave), and a row with
+    no variation of its own (stage (a), or variations not read yet) is that same listing."""
+    undo = undone.get(key)
+    if undo is None and platform == "shopee" and not key[3]:
+        undo = undone.get((*key[:3], "0"))
+    return undo
+
+
+def _active_codes(products):
+    """The SKUs of the copy's active products: without punctuation, and without the sale lot."""
+    skus = [
+        p["sku"] for p in products if str(p.get("situacao") or "").upper() == "A" and p.get("sku")
+    ]
+    return {_plain(s) for s in skus} - {""}, {sku_base(s) for s in skus} - {""}
+
+
+def _not_linked(active, account, key, sku, read=None, excluded=False, undone=False, unread=False):
+    """(situacao, motivo) of a row with no live product: the first rule that fits, in this order.
+    `read` is what DaVinci read at the store (the variation, or the stage (a) listing, whose only
+    status is the normalized one); `excluded`, a live link whose product was excluded in Bling;
+    `undone`, a link a person undid by hand (the row is `desfeito_a_mao`); `unread`, a row whose
+    variations were not read yet (the row is `variacoes_nao_lidas`).
+    1 A generic SKU is "Avulso": "xx" and only digits once the punctuation is out (xx1, XX-2,
+    xx13; not xx, xx1.ci nor axx1). 2 Undone by hand stays "Sem vínculo" whatever its code: the
+    screen says how to bring it back. 3 Ended at the store: TikTok's three ended statuses count in
+    either status field, in any case. 4 Magalu has not published it (a status that is not
+    "active": "inactive" is blocked, "paused" unpublished): DaVinci links it by itself the day
+    Magalu publishes it; with no status known (a live link with no reading) the next rules decide.
+    5 An active product has its code, or is the same product in another sale lot (`sku_base`: the
+    lot comes after a dot, dg116.sp for dg116.ci; "dg116-sp" is not read as a lot): "Sem
+    vínculo", somebody has to look. 6 No code at all: a SKU with nothing left once the punctuation
+    is out (" - " as ""); Magalu's listing number is a code too. Except while its variations were
+    not read: the code is not known yet, not absent, so the row stays "Sem vínculo" (the screen
+    says "variações não lidas" on it). 7 Nothing to link it to."""
+    plain, bases = active
+    platform, read = account["plataforma"], read or {}
+    code = _plain(sku)
+    if AVULSO_SKU.fullmatch(code):
+        return LOOSE, None
+    if undone:
+        return UNLINKED, None
+    statuses = [str(read.get(k) or "").strip() for k in ("status", "status_loja")]
+    if statuses[0].casefold() == ENDED or (
+        platform == "tiktok" and any(s.upper() in TIKTOK_ENDED for s in statuses)
+    ):
+        return NOTHING, ENDED_REASON
+    if platform == "magalu" and statuses[0] and statuses[0].casefold() != PUBLISHED:
+        return NOTHING, UNPUBLISHED_REASON
+    # Magalu: the listing number is the SKU with "-" (b043-12-20 = b043.12.20).
+    codes = {code, _plain(key[2]) if platform == "magalu" else ""} - {""}
+    if codes & plain or sku_base(sku) in bases:
+        return UNLINKED, None
+    if not codes:
+        return (UNLINKED, None) if unread else (NOTHING, NO_CODE_REASON)
+    return NOTHING, EXCLUDED_REASON if excluded else NO_MATCH_REASON
+
+
 def build(copy):
     """Every row of the Anúncios tab, A–Z by Plataforma, Conta and Nome do anúncio (then
     anúncio, variação and key, so pages never move). Estoque produto is filled per request."""
     products = {p["id"]: p for p in copy["products"]}
+    active = _active_codes(copy["products"])
     teams = {str(t["id"]): t["team"] for t in copy["teams"]}
     accounts = _accounts(copy["integrations"], teams)
     variations = {stored_key(v): v for v in copy["variacoes"]}
@@ -274,6 +364,17 @@ def build(copy):
         )
         product_sku = (product or {}).get("sku")
         linked = bool(product) and str(product.get("situacao") or "").upper() != "E"
+        not_read = bool((variation or {}).get("variacoes_nao_lidas")) or key[:3] in unread
+        # DaVinci drops the mark when the key is linked again: one left on a link with no live
+        # product still counts (rule 2).
+        by_hand = not linked and key in undone
+        situation, reason = (
+            (LINKED, None)
+            if linked
+            else _not_linked(
+                active, account, key, listing_sku, variation, bool(product), by_hand, not_read
+            )
+        )
         before = _excluded_sku(product)
         if manual and not before:
             before = _excluded_sku(products.get(link.get("auto_anterior_product_id")))
@@ -298,7 +399,8 @@ def build(copy):
                 estoque_fonte="enviado",
                 last_sync_status=link.get("last_sync_status"),
                 last_sync_at=link.get("last_sync_at"),
-                situacao=LINKED if linked else UNLINKED,
+                situacao=situation,
+                motivo=reason,
                 link_id=link.get("id"),
                 origem=link.get("origem"),
                 antes_sku=before,
@@ -311,8 +413,8 @@ def build(copy):
                 ),
                 virtual_ligado=bool(link.get("estoque_virtual_ligado")),
                 virtual=link.get("estoque_virtual"),
-                variacoes_nao_lidas=bool((variation or {}).get("variacoes_nao_lidas"))
-                or key[:3] in unread,
+                desfeito_a_mao=by_hand,
+                variacoes_nao_lidas=not_read,
                 status_loja=(variation or {}).get("status_loja"),
             )
         )
@@ -323,7 +425,14 @@ def build(copy):
             continue
         seen.add(key)
         amazon = account["plataforma"] == "amazon"
-        undo = undone.get(key)
+        undo = _undo(undone, key, account["plataforma"])
+        listing_sku = (
+            variation.get("sku_loja") or (variation.get("external_id") if amazon else "") or ""
+        )
+        not_read = bool(variation.get("variacoes_nao_lidas"))
+        situation, reason = _not_linked(
+            active, account, key, listing_sku, variation, undone=undo is not None, unread=not_read
+        )
         rows.append(
             _row(
                 account,
@@ -338,13 +447,13 @@ def build(copy):
                 else key[2],
                 variacao="" if amazon else key[3],
                 nome_anuncio=variation.get("titulo") or "",
-                sku_anuncio=variation.get("sku_loja")
-                or (variation.get("external_id") if amazon else "")
-                or "",
+                sku_anuncio=listing_sku,
                 estoque_anuncio=variation.get("estoque_loja"),
+                situacao=situation,
+                motivo=reason,
                 antes_sku=_excluded_sku(products.get((undo or {}).get("auto_anterior_product_id"))),
                 desfeito_a_mao=undo is not None,
-                variacoes_nao_lidas=bool(variation.get("variacoes_nao_lidas")),
+                variacoes_nao_lidas=not_read,
                 status_loja=variation.get("status_loja"),
             )
         )
@@ -363,7 +472,18 @@ def build(copy):
             # is out with them ("vínculos mortos e suas variações").
             continue
         seen.add(key)
-        undo = undone.get(key)
+        undo = _undo(undone, key, account["plataforma"])
+        # Shopee before the account's first reading by variation: not read yet (M-157).
+        not_read = account["plataforma"] == "shopee"
+        situation, reason = _not_linked(
+            active,
+            account,
+            key,
+            listing.get("sku"),
+            listing,
+            undone=undo is not None,
+            unread=not_read,
+        )
         rows.append(
             _row(
                 account,
@@ -376,10 +496,11 @@ def build(copy):
                 nome_anuncio=listing.get("title") or "",
                 sku_anuncio=listing.get("sku") or "",
                 estoque_anuncio=listing.get("stock"),
+                situacao=situation,
+                motivo=reason,
                 antes_sku=_excluded_sku(products.get((undo or {}).get("auto_anterior_product_id"))),
                 desfeito_a_mao=undo is not None,
-                # Shopee before the account's first reading by variation: not read yet (M-157).
-                variacoes_nao_lidas=account["plataforma"] == "shopee",
+                variacoes_nao_lidas=not_read,
                 status_loja=listing.get("status"),
             )
         )
@@ -566,11 +687,14 @@ def anuncios(
     limit=PAGE,
     todas=False,
 ):
-    """GET /api/erp-local/anuncios: one page of the tab (or every filtered row, for the Excel)."""
+    """GET /api/erp-local/anuncios: one page of the tab (or every filtered row, for the Excel).
+    Without the Situação filter the "Nada a vincular" rows are left out and counted in
+    `fora_da_lista` (the ones the other filters of the request would bring)."""
     cached = view(erp)
     built, stock = cached["built"], cached["stock"]
     plataformas, contas, equipes = _choices(plataforma), _choices(conta), _choices(equipe)
-    situations = {SITUATIONS[s] for s in _choices(situacao) if s in SITUATIONS}
+    known = {**SITUATIONS, **OLD_SITUATIONS}
+    situations = {known[s] for s in _choices(situacao) if s in known}
     listing_signs, product_signs = _choices(estoque_anuncio), _choices(estoque_produto)
     virtuals = _choices(virtual)
     needle = str(q or "").strip().casefold()
@@ -580,7 +704,7 @@ def anuncios(
     def product_stock(row):
         return stock.get(str(row["produto_sku"]).casefold()) if row["produto_sku"] else None
 
-    matched = []
+    matched, left_out = [], 0
     for row, text in zip(built["rows"], built["search"], strict=True):
         if row["integration_id"] not in allowed or (needle and needle not in text):
             continue
@@ -592,6 +716,9 @@ def anuncios(
             continue
         if product_signs and _sign(product_stock(row)) not in product_signs:
             continue
+        if not situacao and row["situacao"] == NOTHING:
+            left_out += 1
+            continue
         matched.append(row)
     offset = max(0, int(offset or 0))
     limit = max(1, min(PAGE_MAX, int(limit or PAGE)))
@@ -599,6 +726,7 @@ def anuncios(
     return {
         "rows": [{**row, "estoque_produto": product_stock(row)} for row in page],
         "total": len(matched),
+        "fora_da_lista": left_out,
         "offset": 0 if todas else offset,
         "limit": len(matched) if todas else limit,
         "plataformas": _platforms(built["accounts"]),
@@ -642,7 +770,7 @@ def produtos_para_vincular(erp, *, q=None, chave_id="", limit=50):
     items, plain, search = _active_choices(cached)
     row = cached["built"]["by_key"].get(chave_id)
     suggestion = None
-    if row and row["situacao"] == UNLINKED:
+    if row and row["situacao"] != LINKED:
         targets = {_plain(row["sku_anuncio"])}
         if row["plataforma"] == "magalu":
             targets.add(_plain(row["anuncio"]))

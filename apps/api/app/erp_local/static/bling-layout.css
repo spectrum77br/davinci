@@ -577,17 +577,20 @@ body[data-product-editor=true] header #product-edit-cancel{font-family:ui-sans-s
 .lst-grid .lst-col-nome_anuncio,.lst-grid .lst-col-nome_produto{width:240px}
 .lst-grid .lst-col-sku_anuncio,.lst-grid .lst-col-sku_produto{width:200px}
 .lst-grid .lst-col-estoque_anuncio,.lst-grid .lst-col-estoque_produto{width:110px}
-.lst-grid .lst-col-situacao{width:100px}
+.lst-grid .lst-col-situacao{width:120px}
 .lst-grid .lst-in{display:inline-flex;align-items:baseline;justify-content:center;max-width:100%;min-width:0;vertical-align:middle}
 .lst-grid .lst-open{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin:0;padding:0;border:0;border-radius:0;background:none;font:inherit;color:inherit;cursor:pointer;box-shadow:none}
 .lst-grid .lst-open:hover{color:rgb(37,99,235);text-decoration:underline;filter:none}
-.lst-grid .lst-link,.lst-erro .lst-link{margin:0;padding:0;border:0;border-radius:0;background:none;font-family:ui-sans-serif,system-ui,sans-serif,"Apple Color Emoji","Segoe UI Emoji","Segoe UI Symbol","Noto Color Emoji";font-size:11px;font-weight:500;line-height:14px;color:rgb(37,99,235);cursor:pointer;box-shadow:none}
-.lst-grid .lst-link:hover,.lst-erro .lst-link:hover{text-decoration:underline;filter:none}
+.lst-grid .lst-link,.lst-erro .lst-link,.lst-fora .lst-link{margin:0;padding:0;border:0;border-radius:0;background:none;font-family:ui-sans-serif,system-ui,sans-serif,"Apple Color Emoji","Segoe UI Emoji","Segoe UI Symbol","Noto Color Emoji";font-size:11px;font-weight:500;line-height:14px;color:rgb(37,99,235);cursor:pointer;box-shadow:none}
+.lst-grid .lst-link:hover,.lst-erro .lst-link:hover,.lst-fora .lst-link:hover{text-decoration:underline;filter:none}
 .lst-mark{flex:none;font-family:ui-sans-serif,system-ui,sans-serif,"Apple Color Emoji","Segoe UI Emoji","Segoe UI Symbol","Noto Color Emoji";font-size:11px;font-weight:400;line-height:14px;color:rgb(107,114,128);white-space:pre}
 .lst-grid>tbody>tr>td.is-open{outline:2px solid rgb(37,99,235);outline-offset:-2px}
-.lst-aviso,.lst-erro{margin:0 0 8px;font-family:ui-sans-serif,system-ui,sans-serif,"Apple Color Emoji","Segoe UI Emoji","Segoe UI Symbol","Noto Color Emoji";font-size:12px;line-height:16px}
+.lst-grid>tbody>tr>td.lst-motivo{white-space:normal}
+.lst-grid .lst-motivo>.lst-mark{display:block;white-space:normal}
+.lst-aviso,.lst-erro,.lst-fora{margin:0 0 8px;font-family:ui-sans-serif,system-ui,sans-serif,"Apple Color Emoji","Segoe UI Emoji","Segoe UI Symbol","Noto Color Emoji";font-size:12px;line-height:16px}
 .lst-aviso{color:rgb(146,64,14)}
 .lst-erro{color:rgb(185,28,28)}
+.lst-fora{color:rgb(107,114,128)}
 .lst-faixa{display:flex;align-items:center;gap:8px;margin:0 0 10px;padding:6px 10px;border:1px solid rgb(191,219,254);border-radius:8px;background:rgb(239,246,255);color:rgb(29,78,216);font-family:ui-sans-serif,system-ui,sans-serif,"Apple Color Emoji","Segoe UI Emoji","Segoe UI Symbol","Noto Color Emoji";font-size:12px;line-height:16px}
 .lst-faixa[hidden]{display:none}
 .lst-faixa progress{flex:none;width:120px;height:6px;accent-color:rgb(37,99,235)}
