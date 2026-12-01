@@ -31,6 +31,8 @@ async function setup(opts={}){
  w.HTMLAnchorElement.prototype.click=function(){downloads.push(this.download);};
  if(opts.css!==false){const st=d.createElement('style');st.textContent=realCss;d.head.append(st);}
  w.fetch=(url,options)=>f.handle(url,options);
+ // `hold`: caminhos cuja resposta fica presa desde a abertura (para ver a tela antes de chegarem).
+ for(const p of opts.hold||[])f.hold(p);
  w.eval(code);
  await settle();
  const e={dom,w,d,f,downloads};
@@ -993,6 +995,39 @@ test('01/12: with an API that does not have the Logística route yet the filter 
  assert.deepEqual(e.bar(),['Plataforma','Contas','Equipes','Situação (1)','Data','Layout','Excel','Atualizar']);
  assert.equal(d.querySelector('[data-pv-menu="logistica"]'),null);assert.equal(d.querySelector('.lst-erro'),null);assert.equal(e.notice(),'');
  assert.deepEqual(e.last().situacoes,[6]);assert.equal(d.querySelectorAll('tr[data-pv-row]').length,5);
+});
+test('01/12: Pedidos 2 draws at once and asks for its list together with the state, once; the table fills when the list comes, with or without the state yet, and the state takes over when it arrives',async()=>{
+ // O estado demora: a barra e a tabela já estão na tela e a lista (pedida junto, com Em aberto) enche a tabela sem ele.
+ const e=await setup({hold:['/api/erp-local/state']}),d=e.d;
+ assert.deepEqual(e.f.calls.slice(0,2).map(c=>c.path),['/api/erp-local/state','/api/erp-local/store-sales/lista']);
+ assert.deepEqual(e.lists().map(c=>c.body),[{situacoes:[6],offset:0,limit:50}]);
+ assert.ok(d.body.classList.contains('embedded'));assert.equal(d.body.dataset.screen,'orders');assert.equal(d.body.dataset.ordersView,'store');
+ assert.equal(d.querySelector('header h1').textContent,'Pedidos de venda');assert.ok(d.getElementById('pv-bar'));
+ assert.equal(d.querySelectorAll('tr[data-pv-row]').length,5,'a lista aparece sem esperar o estado');
+ assert.deepEqual(e.headers(),['','Pedido marketplace','Data','Cliente','Total (R$)','Situação','Status','Prev. entrega','Conta']);
+ assert.equal(d.querySelector('table.pv-grid').style.minWidth,`${34+214+88+210+96+196+150+96+170}px`);
+ assert.equal(e.cell('261130KQCTTCRB','Situação').textContent,'Em aberto','os nomes das situações vêm com a lista');
+ assert.equal(e.cell('2000016301250687','Status').textContent,'Pago | Enviado');assert.equal(e.calls('/api/pedidos-venda/logistica').length,1);
+ assert.equal(e.notice(),'');
+ // Dá para usar antes do estado: o filtro pede a lista de novo e o painel abre.
+ e.menu('plataforma');e.change(e.option('data-pv-option','plataforma','ml'),true);await settle();
+ assert.deepEqual(e.last().plataformas,['ml']);assert.equal(e.lists().length,2);
+ e.change(e.option('data-pv-option','plataforma','ml'),false);await settle();assert.equal(e.lists().length,3);
+ // O estado chega: o desenho de sempre assume com a mesma lista, sem pedir de novo nem reler o status.
+ e.f.release('/api/erp-local/state');await settle();
+ assert.equal(d.querySelectorAll('tr[data-pv-row]').length,5);assert.equal(e.lists().length,3,'a lista não é pedida de novo');
+ assert.equal(e.calls('/api/pedidos-venda/logistica').length,1,'nem o status');
+ assert.equal(e.calls('/api/pedidos-venda/logistica/urgentes').length,1);assert.ok(d.querySelector('[data-pv-menu="logistica"]'));
+ // O Atualizar seguinte relê a lista normalmente.
+ d.querySelector('[data-pv-refresh]').click();await settle();await settle();
+ assert.equal(e.lists().length,4);
+ // A lista demora mais que tudo: a tabela abre dizendo "Carregando os pedidos…" e enche quando ela chega, uma vez só.
+ const g=await setup({hold:['/api/erp-local/store-sales/lista','/api/erp-local/state']});
+ assert.equal(g.lists().length,1);assert.ok(g.d.getElementById('pv-bar'));assert.match(g.d.querySelector('tr.pv-vazio').textContent,/Carregando os pedidos/);
+ g.f.release('/api/erp-local/state');await settle();
+ assert.match(g.d.querySelector('tr.pv-vazio').textContent,/Carregando os pedidos/);assert.equal(g.lists().length,1);
+ g.f.release('/api/erp-local/store-sales/lista');await settle();
+ assert.equal(g.d.querySelectorAll('tr[data-pv-row]').length,5);assert.equal(g.lists().length,1);
 });
 test('M-176: the ERP opened alone — in modo consulta the same list (its strip stays); outside it the Pedidos próprios tab stays for the local operation',async()=>{
  let e=await setup({address:'http://127.0.0.1:8765/erp#orders'}),d=e.d;

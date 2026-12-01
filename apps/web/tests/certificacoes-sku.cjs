@@ -42,7 +42,8 @@ async function run() {
     const thead = html.slice(html.indexOf('<thead>'), html.indexOf('</thead>'))
     const titulos = [...thead.matchAll(/<th[^>]*>([^<]*)<\/th>/g)].map((m) => m[1].trim())
     assert.ok(!titulos.includes('SKU'), 'sem o título SKU')
-    assert.deepEqual(titulos.slice(0, 2), ['Produto', 'Modelo'], 'Modelo logo depois do Produto')
+    // M-206: "Modelo" virou "Modelo do certificado".
+    assert.deepEqual(titulos.slice(0, 2), ['Produto', 'Modelo do certificado'], 'Modelo do certificado logo depois do Produto')
     assert.doesNotMatch(html, /data-col-skus|data-cert-skus|data-cartao-skus|data-aviso-skus/)
     assert.doesNotMatch(html, /dg115/, 'o código ligado não aparece em lugar nenhum da tela')
     assert.doesNotMatch(html, /<dt class="text-muted-foreground">SKU<\/dt>/, 'nem no cartão do celular')
@@ -62,7 +63,7 @@ async function run() {
     await s.exportTable()
     assert.equal(planilhas.length, 1)
     assert.ok(!planilhas[0].linhas[0].includes('SKU'))
-    assert.deepEqual(planilhas[0].linhas[0].slice(0, 2), ['Produto', 'Modelo'])
+    assert.deepEqual(planilhas[0].linhas[0].slice(0, 2), ['Produto', 'Modelo do certificado'])
     for (const linha of planilhas[0].linhas) {
       assert.ok(!linha.some((c) => typeof c === 'string' && /dg01[78]/.test(c)), 'nenhum código ligado no Excel')
     }

@@ -11,6 +11,8 @@
 // as letras da Tabela de Preços (cabeçalho cinza claro de 11px, peso 600, sem
 // maiúsculas; linhas de 34px; caixas de 12px e 24px, fundo branco, borda fina
 // e raio de 4px) e larguras mínimas; Situação oficial numa linha só.
+// M-207 (01/12/2026): visual da sub-aba Tabela de Preços (sem linhas verticais,
+// cabeçalho branco de 24px, tudo centralizado menos Produto, sem caixinhas).
 // Usa o page()/render() de certificacoes-anatel.cjs (o <script setup> de
 // verdade com api falsa).
 const assert = require('node:assert/strict')
@@ -48,15 +50,23 @@ async function run() {
     s.rows.value = [row()]
     const html = semComentarios(await render(s))
     // M-69: o SKU entrou entre Produto e Modelo; M-144: saíram o SKU e a Garantia (meses).
+    // M-206: "Modelo" virou "Modelo do certificado", no mesmo lugar.
     assert.deepEqual(cabecalhos(html).map(([t]) => t), [
-      'Produto', 'Modelo', 'Nome comercial', 'Certificado', 'Número', 'Valor', 'Validade',
+      'Produto', 'Modelo do certificado', 'Nome comercial', 'Certificado', 'Número', 'Valor', 'Validade',
       'Situação oficial', 'PDF do certificado', '',
     ])
-    assert.equal(cabecalhos(html)[3][1], 'text-center', 'título do Certificado centralizado')
+    assert.match(cabecalhos(html)[3][1], /\btext-center\b/, 'título do Certificado centralizado')
     assert.equal(s.totalColunas.value, 10, '9 colunas + lixeira')
     assert.doesNotMatch(html, /<th[^>]*>\s*(Início|Fim)\s*<\/th>/)
-    assert.doesNotMatch(html, /type="date"[^>]*value="2026-07-30"/, 'a data de Início não aparece na tabela')
-    assert.match(html, /type="date"[^>]*value="2028-07-30"/, 'a Validade continua editável')
+    const tabela = html.slice(html.indexOf('<table'))
+    assert.doesNotMatch(tabela, /30\/07\/2026|2026-07-30/, 'a data de Início não aparece na tabela')
+    assert.match(tabela, /data-celula="fim"[^>]*><span[^>]*>30\/07\/2028<\/span>/, 'a Validade aparece como texto')
+    // M-207: clicar abre o campo de data com o valor guardado (continua editável).
+    s.abrirEdicao(s.rows.value[0], 'fim')
+    const aberto = semComentarios(await render(s)).match(/<input[^>]*type="date"[^>]*>/)
+    assert.ok(aberto, 'a Validade continua editável')
+    assert.match(aberto[0], /value="2028-07-30"/)
+    s.cancelarEdicao()
     assert.doesNotMatch(html, /<select/, 'Certificado sem a setinha (não é mais caixa de seleção)')
     // O dado do Início continua na linha (só saiu da tela).
     assert.equal(s.rows.value[0].inicio, '2026-07-30')
@@ -71,37 +81,54 @@ async function run() {
     s.rows.value = [row(), row({ id: 'two', anatel_numero: 'X1', anatel_dados: source({ alertas: ['Modelo repetido.'] }), anatel_encontrado: true })]
     const html = semComentarios(await render(s))
     const thead = html.slice(html.indexOf('<thead>'), html.indexOf('</thead>'))
-    // Cabeçalho: cinza claro (bg-muted), letra rgb(15,23,41) (= --foreground), 11px, sem maiúsculas.
-    assert.match(thead, /<thead><tr class="bg-muted text-foreground text-\[11px\]">/)
-    assert.doesNotMatch(thead, /emerald|text-white|uppercase|tracking-wide|text-\[10px\]/)
-    assert.match(regra('.grid-table thead th'), /font-weight: 600;/)
-    assert.doesNotMatch(regra('.grid-table thead th'), /border-color/, 'a borda branca do cabeçalho verde saiu')
+    // M-207: cabeçalho branco (bg-background), 24px, 11px/600, linha 14px,
+    // sem maiúsculas, centralizado; só Produto à esquerda (recuo 8px).
+    assert.match(thead, /<thead><tr class="bg-background text-foreground">/)
+    assert.doesNotMatch(thead, /emerald|text-white|uppercase|tracking-wide|text-\[10px\]|bg-muted/)
+    for (const [texto, classe] of cabecalhos(html)) {
+      if (!texto) continue
+      for (const c of ['h-6', 'py-0', 'align-middle', 'text-[11px]', 'font-semibold', 'leading-[14px]', 'whitespace-nowrap', 'bg-background']) {
+        assert.ok(classe.split(/\s+/).includes(c), `${texto}: ${c}`)
+      }
+      const alinhamento = texto === 'Produto' ? ['text-left', 'px-2'] : ['text-center', 'px-1']
+      for (const c of alinhamento) assert.ok(classe.split(/\s+/).includes(c), `${texto}: ${c}`)
+    }
+    // Sem linha vertical: th sem borda; td só com o traço de cima.
+    assert.match(regra('.grid-table th'), /border: 0;/)
+    assert.match(regra('.grid-table td'), /border: 0;\s*border-top: 1px solid hsl\(var\(--border\)\);/)
+    assert.doesNotMatch(estilo, /border: 1px solid hsl\(var\(--border\)\)/, 'nenhuma borda em volta de célula ou caixinha')
     // Larguras mínimas (sem espaço, a tabela rola para o lado).
     const minimo = Object.fromEntries(cabecalhos(html).map(([t, c]) => [t, (c.match(/min-w-\[(\d+)px\]/) || [])[1]]))
     assert.deepEqual(
-      ['Produto', 'Modelo', 'Nome comercial', 'Número', 'Valor'].map((t) => [t, minimo[t]]),
-      [['Produto', '150'], ['Modelo', '110'], ['Nome comercial', '160'], ['Número', '140'], ['Valor', '92']],
+      ['Produto', 'Modelo do certificado', 'Nome comercial', 'Número', 'Valor'].map((t) => [t, minimo[t]]),
+      [['Produto', '150'], ['Modelo do certificado', '110'], ['Nome comercial', '160'], ['Número', '140'], ['Valor', '92']],
     )
-    assert.match(template, /<div class="border overflow-x-auto"[^>]*>\s*(<!--[\s\S]*?-->\s*)?<table class="grid-table w-full/, 'a tabela rola para o lado')
-    // Linhas de 34px.
+    // Moldura fina com raio de 4px (rounded); a tabela rola para o lado.
+    assert.match(template, /<div class="border rounded overflow-x-auto"[^>]*>\s*(<!--[\s\S]*?-->\s*)?<table class="grid-table w-full/, 'a tabela rola para o lado')
+    // Linhas de 34px, só com o traço de cima, sem a listra alternada.
     const linhas = html.match(/<tr class="h-\[34px\] [^"]*"/g) || []
     assert.equal(linhas.length, 2, 'todas as linhas com 34px')
-    // Caixas: 12px, 24px, fundo branco (--background), borda fina (--border = rgb(229,231,235)), raio 4px.
-    for (const seletor of ['.cell-input', '.cert-cell']) {
-      const r = regra(seletor)
-      assert.match(r, /height: 24px;/, seletor)
-      assert.match(r, /font-size: 12px;/, seletor)
-      assert.match(r, /border: 1px solid hsl\(var\(--border\)\);/, seletor)
-      assert.match(r, /border-radius: 4px;/, seletor)
+    for (const l of linhas) {
+      assert.match(l, /h-\[34px\] border-t /)
+      assert.doesNotMatch(l, /even:/, 'sem a listra alternada')
     }
-    assert.match(regra('.cell-input'), /background: hsl\(var\(--background\)\);/)
-    assert.match(regra('button.cert-cell'), /background: hsl\(var\(--background\)\);/)
+    // M-207: sem caixinhas. O Certificado é texto (sem borda e sem fundo).
+    assert.doesNotMatch(estilo, /\.cell-input/)
+    assert.doesNotMatch(regra('.cert-cell'), /border|background/)
+    assert.doesNotMatch(regra('button.cert-cell'), /border|background/)
+    assert.match(regra('.cert-cell'), /font-size: 12px;/)
     assert.doesNotMatch(estilo, /rgb\(254 252 232/, 'sem o fundo amarelado')
-    // Situação oficial numa linha só (com o selo ao lado).
+    // Células: 12px/400 centralizadas (recuo 4px); Produto à esquerda (recuo 8px).
+    const tds = Object.fromEntries([...html.matchAll(/<td class="([^"]*)"[^>]*data-celula="(\w+)"/g)].map((m) => [m[2], m[1]]))
+    assert.deepEqual(Object.keys(tds), ['produto', 'modelo', 'nome_comercial', 'numero', 'valor', 'fim'])
+    assert.match(tds.produto, /^px-2 py-1 text-left\b/)
+    for (const campo of ['modelo', 'nome_comercial', 'numero', 'valor', 'fim']) assert.match(tds[campo], /^px-1 py-1 text-center\b/, campo)
+    assert.doesNotMatch(html.slice(html.indexOf('<table'), html.indexOf('</table>')), /text-right/, 'o Valor não fica mais à direita')
+    // Situação oficial numa linha só (com o selo ao lado), centralizada.
     assert.doesNotMatch(regra('.grid-table .official-status-cell'), /white-space: normal|max-width/)
-    const situacao = html.match(/<td class="official-status-cell"><div class="([^"]*)">/g) || []
+    const situacao = html.match(/<td class="official-status-cell px-1 py-1 text-center"><div class="([^"]*)">/g) || []
     assert.equal(situacao.length, 2)
-    for (const d of situacao) assert.match(d, /flex flex-nowrap items-center/)
+    for (const d of situacao) assert.match(d, /flex flex-nowrap items-center justify-center/)
     // Os cartões do celular ficam como estavam.
     assert.match(html, /<article class="min-w-0 rounded-xl border p-3"/)
     assert.match(html, /<span class="rounded-md bg-muted px-2 py-1 text-xs">Anatel<\/span>/)
@@ -126,7 +153,7 @@ async function run() {
       '<span>Inmetro</span>', '<span>Anatel</span>', '<span>Anvisa</span>', '<span>Isento</span>',
       '<span class="text-muted-foreground">—</span>', '<span class="text-muted-foreground">—</span>',
     ])
-    assert.equal((html.match(/<td class="text-center"><div><div as-child><button type="button" class="cert-cell"/g) || []).length, 6,
+    assert.equal((html.match(/<td class="px-1 py-1 text-center"><div><div as-child><button type="button" class="cert-cell"/g) || []).length, 6,
       'a célula é centralizada e o nome é um botão para quem edita')
     assert.equal(s.rotuloCertificado(' ANVISA '), 'Anvisa')
     assert.equal(s.rotuloCertificado(''), '')
@@ -199,7 +226,7 @@ async function run() {
     assert.equal(current.certificado, 'anatel')
     assert.equal(calls.length, 0)
     const html = semComentarios(await render(s))
-    assert.match(html, /<td class="text-center"><span class="cert-cell" data-cert-certificado><span>Anatel<\/span><\/span><\/td>/)
+    assert.match(html, /<td class="px-1 py-1 text-center"><span class="cert-cell" data-cert-certificado><span>Anatel<\/span><\/span><\/td>/)
     assert.doesNotMatch(html, /data-menu-certificado/)
   }
 
@@ -236,7 +263,7 @@ async function run() {
     const html = semComentarios(await render(s))
     assert.doesNotMatch(html, /Manual · sem confirmação automática|Cadastro editado · consultar fonte|Situação não informada na fonte/)
     assert.doesNotMatch(html, />\s*Ver\s*<\/button>/, 'o link "Ver" saiu')
-    const celulas = [...html.matchAll(/<td class="official-status-cell">([\s\S]*?)<\/td>/g)].map((m) => m[1])
+    const celulas = [...html.matchAll(/<td class="official-status-cell px-1 py-1 text-center">([\s\S]*?)<\/td>/g)].map((m) => m[1])
     assert.equal(celulas.length, 8)
     const textoDa = (c) => c.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim()
     assert.deepEqual(celulas.map(textoDa), [
@@ -269,6 +296,19 @@ async function run() {
     assert.doesNotMatch(html.replace(/<dialog[\s\S]*<\/dialog>/, ''), /\bFim\b/)
   }
 
-  console.log('PASS: M-68 — Início fora, Validade, Certificado com caixas (Anvisa) e Situação oficial curta')
+  // ---------- M-206: cartão do celular sem modelo; "Dados da fonte" fica como estava
+  {
+    const { state: s } = page()
+    s.rows.value = [row({ id: 'sem', modelo: '' }), row({ id: 'com', modelo: 'USM003' })]
+    const html = semComentarios(await render(s))
+    const cartoes = html.slice(html.indexOf('aria-label="Certificações por produto"'), html.indexOf('</section>'))
+    assert.equal((cartoes.match(/>Modelo do certificado não informado</g) || []).length, 1)
+    assert.doesNotMatch(cartoes, />Modelo não informado</)
+    // O texto dos órgãos na janela "Dados da fonte" não muda.
+    assert.match(template, /<dt>Modelos<\/dt>/)
+    assert.match(template, /<dt>Modelo<\/dt>/)
+  }
+
+  console.log('PASS: M-68 —Início fora, Validade, Certificado com caixas (Anvisa) e Situação oficial curta')
 }
 run().catch((error) => { console.error(error); process.exitCode = 1 })

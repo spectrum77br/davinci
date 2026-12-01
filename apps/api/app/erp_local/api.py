@@ -1,16 +1,18 @@
 """Separate local entry point; never mounted by app.main."""
 
 import asyncio
+import hashlib
 import json
 import logging
 import os
+import re
 import sqlite3
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from fastapi import Body, FastAPI, File, Form, Query, Request, UploadFile
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.middleware.gzip import GZipMiddleware
@@ -23,6 +25,79 @@ from app.erp_local.parity import parity_status
 from app.erp_local.reference import ReferenceStore
 
 ASSETS = Path(__file__).parent / "static"
+
+# 01/12/2026: the screen's own files (36 scripts, 2 style sheets) were sent with "no-store" like
+# every reply, so each opening of Pedidos 2 or Produtos 2 inside DaVinci downloaded all of them
+# again: 5.2 s measured in production before anything could be drawn (and the opening animation
+# played meanwhile). The page now names each file with a short hash of its content
+# ("app.js?v=…") and a file asked with its current hash may be kept by the browser for good: a
+# changed file gets another name, an unchanged one is not downloaded again, not even after a
+# deploy. Logos and icons, asked by the scripts without a hash, are kept for a day. Everything
+# else, the data above all, stays "no-store".
+ASSET_REFERENCE = re.compile(r'(src|href)="/assets/([^"?#]+)"')
+KEPT_A_DAY = {"png", "svg", "ico", "jpg", "jpeg", "webp", "woff2"}
+# Inside DaVinci (?embed=1) the page comes without the opening animation and with the frame
+# already saying "Carregando…": the animation replayed at every first visit of a screen and, with
+# the files kept by the browser, there is no wait left for it to cover.
+OPENING = re.compile(
+    r'\s*<!-- A abertura do DaVinci.*?-->\s*<div class="abertura".*?</div>(?=\s*</body>)', re.S
+)
+EMPTY_CONTENT = '<main id="content" aria-label="Conteúdo do ERP"></main>'
+WAITING_CONTENT = (
+    '<main id="content" aria-label="Conteúdo do ERP"><section class="native-list">'
+    '<div class="p2-frame embed-espera">Carregando…</div></section></main>'
+)
+_asset_versions: dict[str, tuple[int, str]] = {}
+
+
+def asset_version(name):
+    """A short hash of a screen file's content, read again only when the file changes; None for
+    what is not a file of the static folder."""
+    root = ASSETS.resolve()
+    path = (root / name).resolve()
+    if root not in path.parents or not path.is_file():
+        return None
+    changed = path.stat().st_mtime_ns
+    kept = _asset_versions.get(name)
+    if kept is None or kept[0] != changed:
+        kept = (changed, hashlib.sha256(path.read_bytes()).hexdigest()[:16])
+        _asset_versions[name] = kept
+    return kept[1]
+
+
+def page_html(prefix="", embed=False):
+    """index.html with every file named by its hash; behind the gate (`prefix`) the files come
+    through the route the proxy lets in; `embed`: the page as DaVinci frames it."""
+
+    def named(match):
+        version = asset_version(match[2])
+        return f'{match[1]}="{prefix}/assets/{match[2]}{"?v=" + version if version else ""}"'
+
+    html = ASSET_REFERENCE.sub(named, (ASSETS / "index.html").read_text("utf-8"))
+    if prefix:
+        html = html.replace('"/assets/', f'"{prefix}/assets/')
+        html = html.replace('class="brand" href="/"', f'class="brand" href="{prefix}"')
+    if embed:
+        html = OPENING.sub("", html)
+        html = html.replace("<body>", '<body class="embedded">', 1)
+        html = html.replace(EMPTY_CONTENT, WAITING_CONTENT, 1)
+    return html
+
+
+def cache_control(request, response):
+    """What the browser may keep: a screen file asked with its current hash (for good) and the
+    logos (a day). Nothing else."""
+    path = request.url.path
+    if request.method in {"GET", "HEAD"} and response.status_code in {200, 304}:
+        for start in ("/assets/", "/erp/assets/"):
+            if path.startswith(start):
+                name = path[len(start) :]
+                version = request.query_params.get("v")
+                if version and version == asset_version(name):
+                    return "private, max-age=31536000, immutable"
+                if name.rsplit(".", 1)[-1].lower() in KEPT_A_DAY:
+                    return "private, max-age=86400"
+    return "no-store"
 
 
 class Command(BaseModel):
@@ -275,7 +350,7 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
                     status_code=413,
                 )
         response = await call_next(request)
-        response.headers["Cache-Control"] = "no-store"
+        response.headers["Cache-Control"] = cache_control(request, response)
         response.headers["X-Content-Type-Options"] = "nosniff"
         # frame-ancestors 'self': only DaVinci itself, same site behind the same gate, shows these
         # screens inside its own pages ("Produtos 2", "Pedidos 2"; ?embed=1).
@@ -1896,19 +1971,15 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
         return inspect_database(erp.database)
 
     @app.get("/erp")
-    def erp_page():
+    def erp_page(request: Request):
         # Same page behind the gate: its files come through the route the proxy lets in.
-        html = (
-            (ASSETS / "index.html")
-            .read_text("utf-8")
-            .replace('"/assets/', '"/erp/assets/')
-            .replace('class="brand" href="/"', 'class="brand" href="/erp"')
-        )
+        html = page_html("/erp", embed=request.query_params.get("embed") == "1")
         return Response(html, media_type="text/html; charset=utf-8")
 
     @app.get("/")
-    def index():
-        return FileResponse(ASSETS / "index.html")
+    def index(request: Request):
+        html = page_html(embed=request.query_params.get("embed") == "1")
+        return Response(html, media_type="text/html; charset=utf-8")
 
     from app.erp_local import bling_compat
 

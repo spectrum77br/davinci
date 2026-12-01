@@ -241,6 +241,8 @@ function pvStatusEnsure(){
  const numeros=[...new Set((storeSales.items||[]).map(s=>String(s.bling_number||'')).filter(n=>/^\d{1,20}$/.test(n)))].sort();
  const key=`${stateAt?.getTime?.()||''}|${numeros.join(',')}`;
  if(key===pvStatus.key)return;
+ // Lido antes do primeiro estado (a lista chegou antes dele): vale para ele, não é lido de novo.
+ if(stateAt&&pvStatus.state!=='erro'&&pvStatus.key===`|${numeros.join(',')}`){pvStatus.key=key;return;}
  const seq=++pvStatus.seq;
  if(!numeros.length){pvStatus={key,state:'ok',pedidos:{},seq};return;}
  pvStatus={...pvStatus,key,state:pvStatus.state==='ok'?'ok':'loading',seq};
@@ -350,6 +352,9 @@ async function loadStoreSales(){
  }
  pvLoad.waiting=false;
  const body={...pvBody(),offset:storeSalesOffset,limit:PV_PAGE},key=pvKeyOf({...body,limit:undefined});
+ // 01/12/2026: a lista pedida ANTES do primeiro estado (junto com ele, para a tela abrir mais cedo) vale
+ // para esse estado: com os mesmos filtros, não é pedida de novo quando ele chega.
+ if(stateAt&&!pvLoad.error&&pvLoad.key===JSON.stringify({...body,limit:undefined})+'|0')pvLoad.key=key;
  if(key===pvLoad.key&&(pvLoad.loading||pvLoad.error||storeSales))return;
  const seq=++pvLoad.seq;pvLoad.key=key;pvLoad.loading=true;pvLoad.error='';
  let d=null,error='';
@@ -599,11 +604,21 @@ function pvFocusOf(el){
 }
 const PV_QUERY_BOX='form[data-pv-bar] [name=query]';
 let pvFrameLeft=0;
+// 01/12/2026 (pedido do dono: "aparecer direto as tabelas"): a lista não depende do estado (2,8 MB, de 1
+// a 3 s em produção) para ser desenhada. Antes do primeiro estado ela desenha só o próprio conteúdo: a
+// barra e a tabela aparecem na hora, dizendo "Carregando os pedidos…", e enchem quando a lista chega
+// (~0,5 s). Quando o estado chega, o desenho de sempre (render) assume, com o mesmo conteúdo.
+function pvSemEstado(){
+ if(!pvOnList())return;
+ document.body.dataset.ordersView='store';
+ content.innerHTML=storeSalesPage();
+ pvAfterRender();
+}
 function pvRender(){
  const a=document.activeElement,selector=pvFocusOf(a);let pos=null;
  if(selector&&a.dataset.pvFocus)try{pos=[a.selectionStart,a.selectionEnd];}catch(_){}
  const typed=selector&&a.matches?.(PV_QUERY_BOX)?a.value:null,y=window.scrollY;
- render();
+ if(state)render();else pvSemEstado();
  if(window.scrollY!==y)try{window.scrollTo(0,y);}catch(_){}
  if(!selector)return;
  const el=document.querySelector(selector);if(!el||el.disabled)return;

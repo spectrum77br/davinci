@@ -46,3 +46,9 @@ document.addEventListener('click',e=>{if(e.target.closest('#back')&&navigationIn
 // Inside DaVinci (?embed=1, or framed): only the screen itself, without the ERP's own menus and
 // without the opening animation, which would replay on every click in DaVinci's menu.
 (function(){if(new URLSearchParams(location.search).get('embed')==='1'||window.self!==window.top){document.body.classList.add('embedded');document.body.dataset.screen=page;document.getElementById('abertura')?.remove();const [title,sub]=titles[page]||[];if(title){document.getElementById('title').textContent=title;document.getElementById('subtitle').textContent=sub||'';}}})();
+// 01/12/2026: Pedidos 2 draws right away and asks for its list together with the state (it was drawn
+// and asked only after the state arrived, 1 to 3 s later): the bar and the table show at once and fill
+// when the list comes (pvSemEstado, pedidos2.js); the state takes over when it arrives. Inside DaVinci
+// the Pedidos screen is always that list (pvOwnTab), also when the address is only "#orders" (the
+// page reloaded: the address was rewritten without "/store").
+if(page==='orders'&&(salesView==='store'||document.body.classList.contains('embedded'))&&typeof pvRender==='function'){salesView='store';pvRender();}

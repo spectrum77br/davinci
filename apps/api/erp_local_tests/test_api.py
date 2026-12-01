@@ -13,10 +13,66 @@ def test_serves_ui_and_local_health(tmp_path):
     with client(tmp_path) as c:
         assert "<title>DaVinci ERP</title>" in c.get("/").text
         behind = c.get("/erp").text
-        assert 'href="/erp/assets/style.css"' in behind and 'class="brand" href="/erp"' in behind
+        assert 'href="/erp/assets/style.css?v=' in behind and 'class="brand" href="/erp"' in behind
         assert c.get("/api/health").json()["external_connections"] is False
         assert c.get("/assets/app.js").status_code == 200
         assert c.get("/assets/style.css").status_code == 200
+
+
+def test_screen_files_are_named_by_content_and_kept_by_the_browser(tmp_path):
+    """01/12/2026: every opening of Pedidos 2 downloaded the 36 scripts again (5.2 s). The page
+    names each file with a hash of its content and only a file asked with its current hash may be
+    kept; the data and the page itself are never kept."""
+    import re
+
+    from app.erp_local import api
+
+    with client(tmp_path) as c:
+        page = c.get("/erp")
+        assert page.headers["cache-control"] == "no-store", "the page itself is always read again"
+        files = re.findall(r'(?:src|href)="(/erp/assets/[^"]+)"', page.text)
+        scripts = [f for f in files if ".js?" in f]
+        assert len(scripts) == len(re.findall(r"<script src=", page.text)) >= 30
+        assert all(re.fullmatch(r"/erp/assets/[\w./-]+\?v=[0-9a-f]{16}", f) for f in files), files
+        assert '"/assets/' not in page.text, "behind the gate every file comes through /erp"
+        # The local page names them the same way, through /assets.
+        local = re.findall(r'src="(/assets/[^"]+)"', c.get("/").text)
+        assert [f.replace("/assets/", "/erp/assets/") for f in local if ".js?" in f] == scripts
+        kept = "private, max-age=31536000, immutable"
+        for address in (scripts[0], scripts[-1], local[0], files[0]):
+            reply = c.get(address)
+            assert reply.status_code == 200 and reply.headers["cache-control"] == kept, address
+        name = scripts[0].split("?")[0]
+        assert c.get(name).headers["cache-control"] == "no-store", "without the hash: not kept"
+        assert c.get(name + "?v=0000000000000000").headers["cache-control"] == "no-store"
+        assert c.get("/erp/assets/nao-existe.js?v=1").headers["cache-control"] == "no-store"
+        # Logos, asked by the scripts without a hash: a day. Data: never.
+        logo = c.get("/erp/assets/logos/mercado-livre.png")
+        assert logo.status_code == 200 and logo.headers["cache-control"] == "private, max-age=86400"
+        assert c.get("/api/erp-local/state").headers["cache-control"] == "no-store"
+        assert c.get("/api/health").headers["cache-control"] == "no-store"
+    # A changed file gets another name; nothing outside the static folder has one.
+    assert api.asset_version("app.js") == api.asset_version("app.js")
+    assert api.asset_version("../api.py") is None and api.asset_version("nao-existe.js") is None
+
+
+def test_inside_davinci_the_page_comes_without_the_opening_and_already_waiting(tmp_path):
+    """01/12/2026 (owner: "aparecer direto as tabelas em pedidos e produtos sem a animação do
+    davinci erp de entrada"): with ?embed=1 the page has no opening animation, is already marked
+    as embedded and shows the frame "Carregando…" until the screen draws. Alone it stays as it
+    was."""
+    with client(tmp_path) as c:
+        for address in ("/erp?embed=1", "/?embed=1"):
+            framed = c.get(address).text
+            assert "abertura" not in framed and "DaVinci <span>ERP</span>" not in framed
+            assert '<body class="embedded">' in framed
+            assert '<div class="p2-frame embed-espera">Carregando…</div>' in framed
+            assert framed.rstrip().endswith("</body>\n</html>") and "navigation.js?v=" in framed
+        for address in ("/erp", "/", "/erp?embed=0"):
+            alone = c.get(address).text
+            assert '<div class="abertura" id="abertura"' in alone and "<body>" in alone
+            assert "embed-espera" not in alone
+            assert '<main id="content" aria-label="Conteúdo do ERP"></main>' in alone
 
 
 def test_stock_allocation_read_does_not_mutate_and_cross_origin_is_refused(tmp_path):
