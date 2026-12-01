@@ -64,11 +64,13 @@ from app.models import (
     CentroCusto,
     PricingProduct,
     ProdutoCadastro,
+    ProdutoCadastroTipo,
     ProdutoCondicaoEspecial,
     ProdutoRegra,
     ProdutoRegraCondicao,
     Segment,
 )
+from app.models.produto_cadastro import CHAVE_CATEGORIA
 from app.services import categorias_venda
 from app.services.produto_cadastros import ordem as ordem_nome
 from app.services.sku_tag_envio import numeracao_do_sku, tags_de_envio
@@ -404,10 +406,38 @@ def _chave_nome(texto: str | None) -> str:
     return " ".join(_sem_acento(str(texto or "")).casefold().split())
 
 
+def _chave_categoria(nome: str | None) -> str:
+    """M-203: a chave para achar a Categoria de Cadastros › Produtos pelo nome do ERP — a mesma
+    regra do índice único e da contagem de uso (sem olhar maiúsculas nem espaços sobrando)."""
+    return " ".join(str(nome or "").split()).casefold()
+
+
+async def centros_gravados_nas_categorias(session: AsyncSession) -> dict[str, CentroCusto]:
+    """M-203: {chave do nome da categoria: centro gravado nela} — as Categorias de
+    Cadastros › Produtos (tipo de chave 'categoria') que têm centro de custo."""
+    linhas = (
+        await session.execute(
+            select(ProdutoCadastro.nome, CentroCusto)
+            .join(ProdutoCadastroTipo, ProdutoCadastroTipo.id == ProdutoCadastro.tipo_id)
+            .join(CentroCusto, CentroCusto.id == ProdutoCadastro.centro_custo_id)
+            .where(ProdutoCadastroTipo.chave == CHAVE_CATEGORIA)
+        )
+    ).all()
+    return {_chave_categoria(nome): centro for nome, centro in linhas}
+
+
 def centro_por_categoria(
-    centros: Sequence[CentroCusto], categoria: str | None
+    centros: Sequence[CentroCusto],
+    categoria: str | None,
+    gravados: dict[str, CentroCusto] | None = None,
 ) -> CentroCusto | None:
-    """`centro_da_categoria` sobre os centros já lidos (a lista do Produtos 2 lê uma vez só)."""
+    """`centro_da_categoria` sobre os centros já lidos (a lista do Produtos 2 lê uma vez só).
+    M-203: `gravados` = `centros_gravados_nas_categorias` — o centro gravado na categoria de
+    mesmo nome vence; sem ele, a regra pelo nome (abaixo)."""
+    if gravados:
+        gravado = gravados.get(_chave_categoria(categoria))
+        if gravado is not None:
+            return gravado
     cat = _chave_nome(categoria)
     if not cat:
         return None
@@ -420,14 +450,16 @@ def centro_por_categoria(
 
 
 async def centro_da_categoria(session: AsyncSession, categoria: str | None) -> CentroCusto | None:
-    """O centro de custo de uma CATEGORIA do produto (Cadastros › Produtos): o centro cujo nome é
-    a categoria ou o começo dela ("Celular Kit" → Celular, "Mala" → Mala; "Acessórios" e
-    "Insumos" → nenhum). Lido agora: um centro criado em Cadastros › Centro de custo vale na hora.
-    Se dois servirem, o de nome mais longo."""
+    """O centro de custo de uma CATEGORIA do produto (Cadastros › Produtos). M-203: primeiro o
+    centro GRAVADO na categoria de mesmo nome (Cadastros › Produtos categoria: "Acessórios" →
+    Celular); sem ele, o centro cujo nome é a categoria ou o começo dela ("Celular Kit" → Celular,
+    "Mala" → Mala; "Acessórios" e "Insumos" sem centro gravado → nenhum). Lido agora: um centro
+    criado em Cadastros › Centro de custo vale na hora. Se dois servirem, o de nome mais longo."""
     if not _chave_nome(categoria):
         return None
     centros = list((await session.execute(select(CentroCusto))).scalars())
-    return centro_por_categoria(centros, categoria)
+    gravados = await centros_gravados_nas_categorias(session)
+    return centro_por_categoria(centros, categoria, gravados)
 
 
 @dataclass(frozen=True)
@@ -593,6 +625,8 @@ async def lista(
     centros = list((await session.execute(select(CentroCusto))).scalars())
     centro_por_id = {c.id: c for c in centros}
     centro_da_raiz = {c.segment_id: c for c in centros if c.segment_id is not None}
+    # M-203: o centro gravado em cada Categoria (uma consulta para a lista inteira).
+    gravados = await centros_gravados_nas_categorias(session)
 
     linha_ids = sorted(
         {u for item, _ in validos if item.linha and (u := uuid_ou_none(item.linha))}, key=str
@@ -623,7 +657,7 @@ async def lista(
         linha = linhas.get(uuid_ou_none(item.linha)) if item.linha else None
         herdado = _herdado(
             linha,
-            None if linha is not None else centro_por_categoria(centros, item.categoria),
+            None if linha is not None else centro_por_categoria(centros, item.categoria, gravados),
             item.categoria,
         )
         escolhido = (

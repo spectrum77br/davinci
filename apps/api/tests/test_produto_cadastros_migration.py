@@ -126,7 +126,12 @@ async def test_0508_cria_igual_ao_model_com_os_dados_do_pedido_e_desce(db):
         await conn.run_sync(_rodar, "upgrade")
         await db.commit()
         da_migration = await _catalogo(db, rascunho)
-        do_model = await _catalogo(db, modelo)
+        # O modelo já tem a coluna da M-203 (produto_cadastros.centro_custo_id, com FK), que não é
+        # desta migration: fica de fora da comparação.
+        do_model = {
+            k: [x for x in v if "centro_custo" not in str(x)]
+            for k, v in (await _catalogo(db, modelo)).items()
+        }
         assert da_migration["colunas"], "a migration não criou as tabelas"
         assert da_migration == do_model
 

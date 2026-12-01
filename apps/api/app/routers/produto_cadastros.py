@@ -73,6 +73,19 @@ não trocam de nome, não saem e não mudam de tipo, com ou sem produto usando (
 ("Avulsó": 409 `condicao_nome_reservado`). Criar, renomear e excluir as OUTRAS condições continua
 como antes (o molde é o dos nomes procurados da Categoria de venda,
 services/categorias_venda.NOMES_PROCURADOS).
+
+M-203 (01/12/2026): cada Categoria (tipo de chave 'categoria') pertence a um Centro de custo, como a
+Categoria de venda (`produto_cadastros.centro_custo_id`, migration da equipe):
+- POST "": no tipo Categoria, `centro_custo_id` é obrigatório e precisa existir em Cadastros ›
+  Centro de custo (qualquer um: não exige a caixinha "Tabela de Preços" nem raiz — Insumos não
+  tem). Nos outros tipos o centro é ignorado (fica vazio). O nome segue único no tipo, não por
+  centro;
+- PATCH: o lápis só troca o nome (o centro não muda por aqui). Sair do tipo Categoria (quando
+  permitido) apaga o centro; entrar no tipo Categoria por aqui é recusado (falta o centro: use o
+  Novo cadastro);
+- GET "": `centro_custo` (nome) e `centro_custo_id` em cada Categoria (vazios sem centro);
+- GET /listas: `categorias` segue só os nomes (o ERP lê assim) e entra `categorias_centro` (nome
+  da categoria, `centro_custo_id` e `centro_custo`), para o menu do Produtos 2.
 """
 
 from __future__ import annotations
@@ -142,8 +155,11 @@ class CadastroOut(BaseModel):
     tipo_nome: str
     tipo_chave: str | None
     nome: str
-    # M-75: só nas linhas de Categoria de venda (nas outras: None / True).
+    # M-75: só nas linhas de Categoria de venda (nas outras: None / True). M-203: também nas de
+    # Categoria (o nome do centro gravado nela; None sem centro).
     centro_custo: str | None = None
+    # M-203: o id do centro da Categoria (None nos outros tipos e na Categoria sem centro).
+    centro_custo_id: UUID | None = None
     ativa: bool = True
     # M-89: a coluna "Tabela".
     tabela: str | None = TABELA_PRODUTOS2
@@ -169,9 +185,20 @@ class ListaOut(BaseModel):
     centros_custo: list[CentroCustoOut] = []
 
 
+class CategoriaCentroOut(BaseModel):
+    """M-203: uma Categoria e o centro de custo dela (None sem centro)."""
+
+    nome: str
+    centro_custo_id: UUID | None = None
+    centro_custo: str | None = None
+
+
 class ListasFiltroOut(BaseModel):
     categorias: list[str]
     tags_envio: list[str]
+    # M-203: as mesmas categorias (A–Z) com o centro de custo de cada uma — o menu Categoria do
+    # Produtos 2. `categorias` continua só os nomes (o ERP lê assim).
+    categorias_centro: list[CategoriaCentroOut] = []
 
 
 class CorOut(BaseModel):
@@ -234,6 +261,8 @@ class TipoIn(BaseModel):
 class CadastroIn(BaseModel):
     tipo_id: UUID
     nome: str = Field(min_length=1, max_length=200)
+    # M-203: obrigatório no tipo Categoria; ignorado nos outros.
+    centro_custo_id: UUID | None = None
 
 
 class CadastroPatch(BaseModel):
@@ -272,8 +301,40 @@ def _nome(bruto: str, o_que: str) -> str:
     return nome
 
 
-def _cadastro_out(c: ProdutoCadastro, t: ProdutoCadastroTipo) -> CadastroOut:
-    return CadastroOut(id=c.id, tipo_id=t.id, tipo_nome=t.nome, tipo_chave=t.chave, nome=c.nome)
+def _cadastro_out(
+    c: ProdutoCadastro, t: ProdutoCadastroTipo, centro_nome: str | None = None
+) -> CadastroOut:
+    """M-203: na Categoria, `centro_nome` é o nome do centro gravado nela (None sem centro)."""
+    categoria = t.chave == CHAVE_CATEGORIA
+    return CadastroOut(
+        id=c.id,
+        tipo_id=t.id,
+        tipo_nome=t.nome,
+        tipo_chave=t.chave,
+        nome=c.nome,
+        centro_custo=centro_nome if categoria else None,
+        centro_custo_id=c.centro_custo_id if categoria else None,
+    )
+
+
+async def _nome_do_centro_da_categoria(session: AsyncSession, cad: ProdutoCadastro) -> str | None:
+    """M-203: o nome do centro de custo gravado na categoria (None sem centro)."""
+    if cad.centro_custo_id is None:
+        return None
+    centro = await session.get(CentroCusto, cad.centro_custo_id)
+    return centro.nome if centro is not None else None
+
+
+async def _centro_da_nova_categoria(session: AsyncSession, centro_id: UUID | None) -> CentroCusto:
+    """M-203: o centro escolhido no Novo cadastro de uma Categoria. Obrigatório e precisa existir
+    em Cadastros › Centro de custo (qualquer um: sem exigir a caixinha "Tabela de Preços" nem
+    raiz). As frases são as da Categoria de venda (services/categorias_venda e a tela)."""
+    if centro_id is None:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={"code": "centro_obrigatorio", "mensagem": "Escolha o centro de custo."},
+        )
+    return await centros_custo.obter(session, centro_id)
 
 
 def _venda_out(seg: Segment, raiz: Segment, centro_nome: str | None = None) -> CadastroOut:
@@ -601,8 +662,15 @@ async def listar(
 ) -> ListaOut:
     tipos = list((await session.execute(select(ProdutoCadastroTipo))).scalars())
     por_id = {t.id: t for t in tipos}
+    centros = await cv.centros_do_menu(session)
+    # M-203: o nome do centro de cada Categoria (todos os centros, com ou sem raiz).
+    centro_por_id = {c.id: c.nome for c, _raiz in centros}
     cadastros = [
-        _cadastro_out(c, por_id[c.tipo_id])
+        _cadastro_out(
+            c,
+            por_id[c.tipo_id],
+            centro_por_id.get(c.centro_custo_id) if c.centro_custo_id is not None else None,
+        )
         for c in (await session.execute(select(ProdutoCadastro))).scalars()
     ]
     cadastros.sort(key=lambda c: (svc.ordem(c.tipo_nome), svc.ordem(c.nome)))
@@ -612,7 +680,6 @@ async def listar(
     # custo); as do Catálogo não aparecem aqui (continuam em Cadastros › Segmentos).
     # M-153: só as dos centros marcados na caixinha "Tabela de Preços" (os fixos e os novos
     # marcados, que têm raiz).
-    centros = await cv.centros_do_menu(session)
     nomes = {
         raiz.id: c.nome for c, raiz in centros if raiz is not None and centros_custo.marcado(c)
     }
@@ -658,19 +725,39 @@ async def listas_dos_filtros(
     _user: Annotated[User, Depends(require_active_user)],
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> ListasFiltroOut:
-    """Os nomes dos filtros Categoria e Tags do Produtos 2 (M-30), em ordem alfabética."""
+    """Os nomes dos filtros Categoria e Tags do Produtos 2 (M-30), em ordem alfabética.
+    M-203: `categorias_centro` = as categorias (A–Z) com o centro de custo de cada uma."""
     linhas = (
         await session.execute(
-            select(ProdutoCadastroTipo.chave, ProdutoCadastro.nome)
+            select(
+                ProdutoCadastroTipo.chave,
+                ProdutoCadastro.nome,
+                ProdutoCadastro.centro_custo_id,
+                CentroCusto.nome,
+            )
             .join(ProdutoCadastroTipo, ProdutoCadastroTipo.id == ProdutoCadastro.tipo_id)
+            .outerjoin(CentroCusto, CentroCusto.id == ProdutoCadastro.centro_custo_id)
             .where(ProdutoCadastroTipo.chave.in_((CHAVE_CATEGORIA, CHAVE_TAG_ENVIO)))
         )
     ).all()
 
     def de(chave: str) -> list[str]:
-        return sorted((n for c, n in linhas if c == chave), key=svc.ordem)
+        return sorted((n for c, n, _cid, _cn in linhas if c == chave), key=svc.ordem)
 
-    return ListasFiltroOut(categorias=de(CHAVE_CATEGORIA), tags_envio=de(CHAVE_TAG_ENVIO))
+    categorias_centro = [
+        CategoriaCentroOut(
+            nome=n,
+            centro_custo_id=cid if centro_nome is not None else None,
+            centro_custo=centro_nome,
+        )
+        for c, n, cid, centro_nome in sorted(linhas, key=lambda r: svc.ordem(r[1]))
+        if c == CHAVE_CATEGORIA
+    ]
+    return ListasFiltroOut(
+        categorias=de(CHAVE_CATEGORIA),
+        tags_envio=de(CHAVE_TAG_ENVIO),
+        categorias_centro=categorias_centro,
+    )
 
 
 @router.get("/cores", response_model=CoresOut)
@@ -778,14 +865,23 @@ async def criar(
     nome = _nome(body.nome, "cadastro")
     await _sem_repetir_nome(session, tipo, nome)
     await _conferir_condicao_reservada(session, tipo, nome)
-    cad = ProdutoCadastro(tipo_id=tipo.id, nome=nome)
+    # M-203: a Categoria nasce com o centro de custo escolhido (os outros tipos, sem centro).
+    centro = (
+        await _centro_da_nova_categoria(session, body.centro_custo_id)
+        if tipo.chave == CHAVE_CATEGORIA
+        else None
+    )
+    centro_nome = centro.nome if centro is not None else None
+    cad = ProdutoCadastro(
+        tipo_id=tipo.id, nome=nome, centro_custo_id=centro.id if centro is not None else None
+    )
     session.add(cad)
     try:
         await session.commit()
     except IntegrityError as e:
         await session.rollback()
         raise _repetido(e) from e
-    return _cadastro_out(cad, tipo)
+    return _cadastro_out(cad, tipo, centro_nome)
 
 
 @router.patch("/{cadastro_id}", response_model=CadastroOut)
@@ -799,8 +895,10 @@ async def editar(
     antes = await _tipo(session, cad.tipo_id)
     depois = await _tipo(session, body.tipo_id) if body.tipo_id else antes
     nome = _nome(body.nome, "cadastro") if body.nome is not None else cad.nome
+    # M-203: o lápis não muda o centro da Categoria (só o nome).
+    centro_nome = await _nome_do_centro_da_categoria(session, cad)
     if depois.id == antes.id and nome == cad.nome:
-        return _cadastro_out(cad, antes)
+        return _cadastro_out(cad, antes, centro_nome)
     mudou_tipo = depois.id != antes.id
     # 30/11/2026: Avulso, Novo e Salvado não trocam de nome nem de tipo (o sistema os procura
     # pelo nome). Só a grafia passa ("avulso" → "Avulso"): a chave continua a mesma.
@@ -816,14 +914,30 @@ async def editar(
             await _pode_tirar(antes, cad.nome, body.confirmar, session, cad.id)
     elif mudou_tipo or not svc.igual(nome, cad.nome):
         await _pode_tirar(antes, cad.nome, body.confirmar)
+    if mudou_tipo and depois.chave == CHAVE_CATEGORIA:
+        # M-203: toda Categoria tem centro de custo, e o lápis não escolhe centro.
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            detail={
+                "code": "categoria_sem_centro",
+                "mensagem": (
+                    "Toda categoria tem um centro de custo: para pôr este nome na Categoria, "
+                    "use o Novo cadastro na aba Produtos categoria."
+                ),
+            },
+        )
     cad.tipo_id = depois.id
     cad.nome = nome
+    if depois.chave != CHAVE_CATEGORIA:
+        # M-203: saiu do tipo Categoria (quando o uso deixou): o centro fica só na Categoria.
+        cad.centro_custo_id = None
+        centro_nome = None
     try:
         await session.commit()
     except IntegrityError as e:
         await session.rollback()
         raise _repetido(e) from e
-    return _cadastro_out(cad, depois)
+    return _cadastro_out(cad, depois, centro_nome)
 
 
 @router.delete("/{cadastro_id}", status_code=status.HTTP_204_NO_CONTENT)

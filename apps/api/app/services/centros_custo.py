@@ -35,6 +35,7 @@ from app.models import (
     PricingAccount,
     PricingProduct,
     Product,
+    ProdutoCadastro,
     ProdutoRegra,
     Segment,
     StoreInfo,
@@ -193,6 +194,9 @@ class UsoCentro:
     # M-73: produtos do Produtos 2 com este centro ESCOLHIDO (produto_regras.centro_custo_id). Os
     # em branco usam o departamento, calculado, e não entram aqui.
     produtos_centro: int = 0
+    # M-203: categorias de produto (Cadastros › Produtos categoria) ligadas ao centro
+    # (produto_cadastros.centro_custo_id).
+    categorias_produto: int = 0
 
     @property
     def produtos(self) -> int:
@@ -200,12 +204,18 @@ class UsoCentro:
 
     @property
     def total(self) -> int:
-        return self.categorias + self.contas + self.lojas + self.produtos
+        return (
+            self.categorias + self.categorias_produto + self.contas + self.lojas + self.produtos
+        )
 
     def texto(self) -> str:
         partes = []
         if self.categorias:
             partes.append(_qtd(self.categorias, "categoria de venda", "categorias de venda"))
+        if self.categorias_produto:
+            partes.append(
+                _qtd(self.categorias_produto, "categoria de produto", "categorias de produto")
+            )
         if self.contas:
             partes.append(_qtd(self.contas, "conta", "contas"))
         if self.lojas:
@@ -254,8 +264,10 @@ async def _arvore(session: AsyncSession, raiz_id: UUID) -> tuple[set[UUID], set[
 async def uso_do_centro(session: AsyncSession, centro: CentroCusto, quem: User) -> UsoCentro:
     """Quem USA o centro de custo — o ÚNICO lugar que conta. Desde a M-73 conta também os produtos
     do Produtos 2 que ESCOLHERAM o centro (`produto_regras.centro_custo_id`), o que vale até para
-    um centro sem raiz ("Brinquedos"). O resto depende da raiz: centro sem raiz não tem categoria,
-    conta, loja nem linha da Tabela de Preços.
+    um centro sem raiz ("Brinquedos"). M-203: conta também as categorias de produto (Cadastros ›
+    Produtos categoria) ligadas ao centro (`produto_cadastros.centro_custo_id`), com ou sem raiz.
+    O resto depende da raiz: centro sem raiz não tem categoria de venda, conta, loja nem linha da
+    Tabela de Preços.
 
     `quem` só passa ao services/store_departments (o mesmo das telas Lojas e Faturamento); o
     router manda o administrador, que vê todas as lojas."""
@@ -268,11 +280,17 @@ async def uso_do_centro(session: AsyncSession, centro: CentroCusto, quem: User) 
         .select_from(ProdutoRegra)
         .where(ProdutoRegra.centro_custo_id == centro.id)
     )
+    # M-203: as categorias de produto ligadas ao centro (vale também para centro sem raiz).
+    categorias_produto = await conta(
+        select(func.count())
+        .select_from(ProdutoCadastro)
+        .where(ProdutoCadastro.centro_custo_id == centro.id)
+    )
     if centro.segment_id is None:
-        return UsoCentro(0, 0, 0, 0, 0, produtos_centro)
+        return UsoCentro(0, 0, 0, 0, 0, produtos_centro, categorias_produto)
     raiz = await session.get(Segment, centro.segment_id)
     if raiz is None:
-        return UsoCentro(0, 0, 0, 0, 0, produtos_centro)
+        return UsoCentro(0, 0, 0, 0, 0, produtos_centro, categorias_produto)
     diretos, arvore = await _arvore(session, raiz.id)
 
     lojas = list((await session.execute(select(StoreInfo))).scalars())
@@ -290,6 +308,7 @@ async def uso_do_centro(session: AsyncSession, centro: CentroCusto, quem: User) 
             select(func.count(Product.id)).where(Product.segment_id.in_(arvore))
         ),
         produtos_centro=produtos_centro,
+        categorias_produto=categorias_produto,
     )
 
 

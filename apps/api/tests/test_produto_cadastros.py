@@ -161,18 +161,23 @@ async def test_listas_dos_filtros_para_qualquer_pessoa_ativa(client, make_user, 
     auth_as(await make_user(permissions={}))
     r = await client.get("/api/produto-cadastros/listas")
     assert r.status_code == 200, r.text
+    nomes = [
+        "Acessórios",
+        "Celular",
+        "Celular Kit",
+        "Eletro",
+        "Eletro Kit",
+        "Insumos",
+        "Mala",
+        "Mala Kit",
+    ]
     assert r.json() == {
-        "categorias": [
-            "Acessórios",
-            "Celular",
-            "Celular Kit",
-            "Eletro",
-            "Eletro Kit",
-            "Insumos",
-            "Mala",
-            "Mala Kit",
-        ],
+        "categorias": nomes,
         "tags_envio": [".cd", ".ci", ".pi", ".ra", ".sa", ".sp"],
+        # M-203: as mesmas categorias com o centro de custo (aqui, nenhuma tem centro).
+        "categorias_centro": [
+            {"nome": n, "centro_custo_id": None, "centro_custo": None} for n in nomes
+        ],
     }
     # Tipo sem chave (criado na tela) não entra nos filtros.
     auth_as(await make_user(role=UserRole.ADMIN))

@@ -24,6 +24,13 @@ que já nasce com Avulso, Novo e Salvado. Desde a M-201 (30/11/2026) o produto t
 (ou nenhuma): a marca é uma linha de `produto_regra_condicoes` (models/produto_regras.py, pela
 mesma chave sku_base) apontando para o id do nome aqui — renomear muda o que os produtos mostram;
 condição em uso não sai nem muda de tipo.
+
+M-203 (01/12/2026, migration da equipe): `produto_cadastros.centro_custo_id` — o Centro de custo
+de cada CATEGORIA (só o tipo de chave 'categoria'; nos outros fica vazia), como a Categoria de
+venda tem o dela. FK RESTRICT para `centros_custo`: centro com categoria ligada não sai (a aba
+Centro de custo já recusa antes, services/centros_custo.uso_do_centro). O produto sem centro
+escolhido e sem linha na Tabela de Preços herda o centro gravado na categoria dele (a de mesmo
+nome; services/produto_regras.centro_por_categoria).
 """
 
 from uuid import UUID, uuid4
@@ -73,3 +80,10 @@ class ProdutoCadastro(TimestampMixin, Base):
         nullable=False,
     )
     nome: Mapped[str] = mapped_column(String(NOME_MAX), nullable=False)
+    # M-203: o Centro de custo da Categoria (vazio nos outros tipos). RESTRICT: centro com
+    # categoria ligada não sai.
+    centro_custo_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("centros_custo.id", ondelete="RESTRICT"),
+        nullable=True,
+    )

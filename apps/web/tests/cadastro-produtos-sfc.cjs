@@ -48,6 +48,10 @@
 //    Categoria de venda, o menu Centro de custo); saíram a coluna Tabela (e o menu Tabela da
 //    janela) e as linhas "Lojas | Tipo de conta"; o Layout filtra pelas colunas da sub-aba; o
 //    Excel baixa as linhas da sub-aba. A lixeira e o lápis são os de antes.
+//  - M-203: a Produtos categoria também tem "Centro de custo | Nome | Ações" (Layout e Excel
+//    juntos), por centro e nome ("—" sem centro); o Novo cadastro do tipo Categoria pede o centro
+//    entre Tipo e Nome (todos os centros, A–Z) e manda `centro_custo_id` no POST de sempre; no
+//    lápis da Categoria, Tipo e centro travados e só o nome vai.
 // Só dados FALSOS; nenhuma rede.
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
@@ -138,7 +142,7 @@ const script = descriptor.scriptSetup.content
   // M-148: Nome | Ações; na Categoria de venda, Centro de custo | Nome | Ações. Sem Tabela nem Tipo.
   const ths = [...tpl.matchAll(/<th\b[^>]*>([^<]*)<\/th>/g)]
   assert.deepEqual(ths.map((m) => m[1]), ['Centro de custo', 'Nome', 'Ações'])
-  assert.match(ths[0][0], /<th v-if="abaEhVenda"/, 'Centro de custo só na Categoria de venda')
+  assert.match(ths[0][0], /<th v-if="abaComCentro"/, 'Centro de custo só na Categoria de venda e na Produtos categoria (M-203)')
   for (const m of ths) assert.match(m[0], /text-\[11px\] font-semibold leading-\[14px\]/, 'cabeçalho 11px semibold')
   assert.match(tpl, /<thead class="sticky top-0 bg-muted z-10">/, 'cabeçalho em fundo cinza-claro')
   // M-106: as linhas da tela são as que passam nos filtros do Layout.
@@ -163,7 +167,7 @@ const script = descriptor.scriptSetup.content
   assert.doesNotMatch(tpl, /colspan="\d+"/, 'o número de colunas vem da sub-aba')
   assert.match(linha, /class="h-8 /, 'linhas da mesma altura')
   assert.equal((linha.match(/class="border border-border [^"]*text-xs/g) || []).length, 2, 'Centro de custo e Nome em text-xs com borda')
-  assert.match(linha, /<td v-if="abaEhVenda"[^>]*data-coluna="centro">\{\{ c\.centro_custo \|\| '—' \}\}<\/td>/, 'o nome do centro ("Celular"), só na Categoria de venda')
+  assert.match(linha, /<td v-if="abaComCentro"[^>]*data-coluna="centro">\{\{ c\.centro_custo \|\| '—' \}\}<\/td>/, 'o nome do centro ("Celular"), na Categoria de venda e na Produtos categoria')
   assert.doesNotMatch(linha, /c\.tabela|c\.tipo_nome|podeMexer|so-ver/, 'sem Tabela, Tipo e o "—" do Tipo de conta')
   assert.match(linha, /<div v-if="isAdmin"[\s\S]*<Pencil[\s\S]*<Trash2/, 'lápis e lixeira, só admin')
   assert.match(linha, /:class="\{ 'text-muted-foreground': c\.ativa === false \}"[\s\S]*v-if="c\.ativa === false"[\s\S]*>inativa<\/span>/)
@@ -176,6 +180,15 @@ const script = descriptor.scriptSetup.content
   assert.match(tpl, /<label v-else[\s\S]{0,80}Centro de custo[\s\S]{0,60}<select[\s\S]{0,40}v-model="cadCentro"[\s\S]{0,200}data-campo="cadastro-centro"[\s\S]{0,80}— escolha —[\s\S]{0,80}v-for="r in centrosDoMenu"[^>]*>\{\{ r\.nome \}\}/)
   assert.match(tpl, /<\/template>\s*<label v-else[\s\S]{0,80}Tipo[\s\S]{0,60}<select[\s\S]{0,40}v-model="cadTipo"[\s\S]{0,200}data-campo="cadastro-tipo"[\s\S]{0,60}v-for="t in tiposDoMenu"/)
   assert.match(tpl, /:placeholder="cadEhVenda \? 'ex\.: Acessórios' : 'ex\.: \.sp ou Celular'"/)
+  // M-203: no tipo Categoria, Centro de custo entre Tipo e Nome (menu no Novo cadastro, travado no
+  // lápis, como o da Categoria de venda); no lápis da Categoria o Tipo também fica travado.
+  assert.match(tpl, /:disabled="!!cadEditando && cadEhCategoria"\s+data-campo="cadastro-tipo"/)
+  assert.match(tpl, /<template v-if="cadEhCategoria">\s*<label v-if="cadEditando"[\s\S]{0,80}Centro de custo[\s\S]{0,80}:value="cadEditando\.centro_custo \|\| '—'"[\s\S]{0,60}disabled[\s\S]{0,200}data-campo="cadastro-categoria-centro-fixo"/)
+  assert.match(tpl, /<label v-else[\s\S]{0,80}Centro de custo[\s\S]{0,60}<select[\s\S]{0,40}v-model="cadCentro"[\s\S]{0,200}data-campo="cadastro-categoria-centro"[\s\S]{0,80}— escolha —[\s\S]{0,80}v-for="r in centrosDaCategoria"[^>]*>\{\{ r\.nome \}\}/)
+  const iTipo = tpl.indexOf('data-campo="cadastro-tipo"')
+  const iCentroCat = tpl.indexOf('data-campo="cadastro-categoria-centro"')
+  const iNome = tpl.indexOf('data-campo="cadastro-nome"')
+  assert.ok(iTipo > 0 && iTipo < iCentroCat && iCentroCat < iNome, 'Tipo | Centro de custo | Nome')
 }
 
 // ---------------------------------------------------------------- script setup com api falso
@@ -185,7 +198,7 @@ const factory = new AsyncFunction(
   'ref', 'computed', 'definePageMeta', 'useApi', 'useAuthStore', 'useRoute', 'TABS_CADASTROS', 'TABS_CADASTROS_GRUPO', 'isoToday',
   transpile(pageScript, ts.ModuleKind.ESNext) + `\nreturn {
     tipos, cadastros, error, load, isAdmin, linhasExcel, baixarExcel,
-    subAba, titulo, abaEhVenda, linhasDaAba, colunas,
+    subAba, titulo, abaEhVenda, abaComCentro, linhasDaAba, colunas, cadEhCategoria, centrosDaCategoria,
     cadAberto, cadTipo, cadNome, cadErro, cadAviso, abrirCadastro, salvarCadastro,
     excluindo, excluirUso, excluirErro, pedirExclusao, confirmarExclusao,
     centros, cadCentro, cadEhVenda, tiposDoMenu, centrosDoMenu, cadEditando,
@@ -270,7 +283,10 @@ async function pagina({ role = 'admin', aba = 'produtos-categoria', respostas = 
       assert.ok(p.linhasDaAba.value.every((c) => c.tipo_chave === chave))
       assert.deepEqual(p.cadastrosVisiveis.value, p.linhasDaAba.value, 'sem filtro: todas as linhas da sub-aba')
       assert.equal(p.abaEhVenda.value, chave === 'categoria_venda')
-      assert.equal(p.colunas.value, chave === 'categoria_venda' ? 3 : 2)
+      // M-203: a Produtos categoria também tem a coluna Centro de custo.
+      const comCentro = chave === 'categoria_venda' || chave === 'categoria'
+      assert.equal(p.abaComCentro.value, comCentro)
+      assert.equal(p.colunas.value, comCentro ? 3 : 2)
       for (const c of p.linhasDaAba.value) vistos.add(c.id)
     }
     assert.ok(!vistos.has('r-cel'), 'sem "Lojas | Tipo de conta"')
@@ -715,7 +731,9 @@ async function pagina({ role = 'admin', aba = 'produtos-categoria', respostas = 
   {
     const { p } = await pagina()
     const ids = () => p.cadastrosVisiveis.value.map((c) => c.id)
-    assert.deepEqual(p.FILTROS_LAYOUT.value.map((f) => f.titulo), ['Nome'])
+    // M-203: na Produtos categoria, Centro de custo e Nome (as duas sem centro: "—").
+    assert.deepEqual(p.FILTROS_LAYOUT.value.map((f) => f.titulo), ['Centro de custo', 'Nome'])
+    assert.deepEqual(p.opcoesFiltro.value.centro, ['—'])
     assert.deepEqual(p.opcoesFiltro.value.nome, ['acessórios', 'Celular'], 'só os nomes da sub-aba, em A–Z')
     assert.equal(p.filtroLigado.value, false)
     assert.deepEqual(ids(), ['c3', 'c1'])
@@ -746,6 +764,95 @@ async function pagina({ role = 'admin', aba = 'produtos-categoria', respostas = 
     assert.equal(p.opcoesFiltro.value.nome.length, 4, 'as opções de um filtro não mudam com os outros')
     for (const f of p.FILTROS_LAYOUT.value) p.marcarFiltro(f.campo, true)
     assert.deepEqual(ids(), ['s1', 's4', 's2', 's3'])
+  }
+  // M-203: Produtos categoria — Centro de custo | Nome, por centro e nome ("—" sem centro), também
+  // no Excel e no Layout; o Novo cadastro do tipo Categoria pede o centro (TODOS os centros, A–Z,
+  // até o sem tabela) e manda no POST; outro tipo não pede; o lápis só manda o nome (Tipo travado)
+  {
+    const cats = [
+      cad('k1', 't1', 'Categoria', 'categoria', 'Mala Kit', { centro_custo: 'Mala', centro_custo_id: 'r-mala' }),
+      cad('k2', 't1', 'Categoria', 'categoria', 'Celular', { centro_custo: 'Celular', centro_custo_id: 'r-cel' }),
+      cad('k3', 't1', 'Categoria', 'categoria', 'Acessórios', { centro_custo: 'Celular', centro_custo_id: 'r-cel' }),
+      cad('k4', 't1', 'Categoria', 'categoria', 'Insumos', { centro_custo: 'Insumos', centro_custo_id: 'cc-ins' }),
+      cad('k5', 't1', 'Categoria', 'categoria', 'Sem centro'),
+    ]
+    const { p, calls } = await pagina({
+      respostas: {
+        'GET /api/produto-cadastros': () => Promise.resolve({
+          tipos: TIPOS,
+          cadastros: [...CADS.filter((c) => c.tipo_chave !== 'categoria'), ...cats],
+          centros_custo: CENTROS,
+        }),
+      },
+    })
+    assert.equal(p.abaComCentro.value, true)
+    assert.equal(p.colunas.value, 3)
+    assert.deepEqual(p.linhasDaAba.value.map((c) => [c.centro_custo ?? null, c.nome]), [
+      [null, 'Sem centro'],
+      ['Celular', 'Acessórios'],
+      ['Celular', 'Celular'],
+      ['Insumos', 'Insumos'],
+      ['Mala', 'Mala Kit'],
+    ])
+    assert.deepEqual(p.linhasExcel(), [
+      ['Centro de custo', 'Nome'],
+      ['—', 'Sem centro'],
+      ['Celular', 'Acessórios'],
+      ['Celular', 'Celular'],
+      ['Insumos', 'Insumos'],
+      ['Mala', 'Mala Kit'],
+    ])
+    assert.deepEqual(p.FILTROS_LAYOUT.value.map((f) => f.titulo), ['Centro de custo', 'Nome'])
+    assert.ok(p.opcoesFiltro.value.centro.includes('—'))
+    assert.deepEqual(p.opcoesFiltro.value.centro.filter((v) => v !== '—'), ['Celular', 'Insumos', 'Mala'])
+    p.marcarFiltro('centro', false)
+    p.alternarFiltro('centro', 'Celular', true)
+    assert.deepEqual(p.cadastrosVisiveis.value.map((c) => c.id), ['k3', 'k2'])
+    p.marcarFiltro('centro', true)
+
+    // Novo cadastro: já no tipo Categoria, com o menu Centro de custo (começa vazio)
+    p.abrirCadastro()
+    assert.equal(p.cadTipo.value, 't1')
+    assert.equal(p.cadEhCategoria.value, true)
+    assert.equal(p.cadCentro.value, '')
+    assert.deepEqual(
+      p.centrosDaCategoria.value.map((c) => c.nome),
+      ['Brinquedos', 'Celular', 'Mala'],
+      'todos os centros em A–Z, sem o filtro da Tabela de Preços',
+    )
+    p.cadNome.value = 'Bolsas'
+    await p.salvarCadastro()
+    assert.equal(p.cadErro.value, 'Escolha o centro de custo.')
+    assert.ok(!calls.some((c) => c.method === 'POST'), 'sem centro nada vai ao servidor')
+    p.cadCentro.value = 'cc-brinq'
+    await p.salvarCadastro()
+    assert.deepEqual(calls.find((c) => c.method === 'POST'), {
+      url: '/api/produto-cadastros',
+      method: 'POST',
+      body: { tipo_id: 't1', nome: 'Bolsas', centro_custo_id: 'cc-brinq' },
+    })
+    assert.equal(p.cadAberto.value, false)
+    // Trocando o Tipo para Cor, o centro some e não é pedido
+    p.abrirCadastro()
+    p.cadTipo.value = 'tcor'
+    assert.equal(p.cadEhCategoria.value, false)
+    p.cadNome.value = 'Azul'
+    await p.salvarCadastro()
+    assert.deepEqual(calls.filter((c) => c.method === 'POST').at(-1).body, { tipo_id: 'tcor', nome: 'Azul' })
+    // Lápis: o centro só aparece; só o nome muda (o Tipo vai o mesmo)
+    p.abrirCadastro(cats[2])
+    assert.equal(p.cadEhCategoria.value, true)
+    p.cadNome.value = 'Acessórios Celular'
+    await p.salvarCadastro()
+    assert.deepEqual(calls.find((c) => c.method === 'PATCH'), {
+      url: '/api/produto-cadastros/k3',
+      method: 'PATCH',
+      body: { tipo_id: 't1', nome: 'Acessórios Celular', confirmar: false },
+    })
+    // Na Categoria de venda o menu continua o de antes (centrosDoMenu) e a janela não é de Categoria
+    const { p: pv } = await pagina({ aba: 'categoria-venda' })
+    pv.abrirCadastro()
+    assert.equal(pv.cadEhCategoria.value, false)
   }
   // M-106: linha cadastrada depois com valor novo: entra no filtro já marcado
   {
