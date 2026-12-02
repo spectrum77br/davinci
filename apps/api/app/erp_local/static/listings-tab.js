@@ -11,9 +11,13 @@
 // produto-anuncio.js (productAdsPage) e usa a mesma barra, o mesmo Layout, o mesmo Excel e o mesmo
 // Atualizar daqui (lstBar, lstLayoutMenu, os cliques data-lst-… e atualizarBotao/atualizarFaixa).
 let productsView='products';
-// 02/12/2026: a aba Flex (flex-tab.js), só para quem vê o Flex no DaVinci (GET /api/flex/acesso).
-const productViews=[['listings','Anúncios'],['flex','Flex'],['product_ads','Produto x Anúncio'],['products','Produtos']];
-function productViewTabs(){if(typeof flexAcessoEnsure==='function')flexAcessoEnsure();return `<div id="products-view-tabs" class="reference-tabs products-view-tabs" role="tablist" aria-label="Produtos e anúncios">${productViews.filter(([id])=>id!=='flex'||(typeof flexAcesso!=='undefined'&&flexAcesso.ok)).map(([id,label])=>`<button type="button" role="tab" data-products-view="${id}" aria-selected="${productsView===id}" class="${productsView===id?'active':''}">${label}</button>`).join('')}</div>`;}
+// 02/12/2026: o Flex (flex-tab.js) mora DENTRO da aba Anúncios, numa linha de vistas logo abaixo
+// (Todos os anúncios · Anúncios Flex · Pedidos Flex — flexSubTabs), só para quem vê o Flex no DaVinci
+// (GET /api/flex/acesso). Por dentro as duas vistas do Flex continuam sendo productsView 'flex'; na
+// navegação de cima quem fica marcada é "Anúncios".
+const productViews=[['listings','Anúncios'],['product_ads','Produto x Anúncio'],['products','Produtos']];
+const productViewOn=id=>productsView===id||(id==='listings'&&productsView==='flex');
+function productViewTabs(){if(typeof flexAcessoEnsure==='function')flexAcessoEnsure();return `<div id="products-view-tabs" class="reference-tabs products-view-tabs" role="tablist" aria-label="Produtos e anúncios">${productViews.map(([id,label])=>`<button type="button" role="tab" data-products-view="${id}" aria-selected="${productViewOn(id)}" class="${productViewOn(id)?'active':''}">${label}</button>`).join('')}</div>`;}
 
 // Colunas na ordem do pedido (M-162 item 5): chave, nome (no Layout e no cabeçalho) e largura em px
 // (a mesma do .lst-col-<chave> do bling-layout.css). Abre com 9: sem Equipe e sem os dois nomes. A
@@ -305,7 +309,7 @@ function listingsPage(){
  const d=anuData,cols=anuVisibleColumns();
  const aviso=d?.copia?.aviso?`<p class="lst-aviso" role="note">${esc(d.copia.aviso)}</p>`:'';
  const erro=anuError?`<p class="lst-erro" role="alert">${esc(anuError)} <button type="button" class="lst-link" data-lst-retry>Tentar de novo</button></p>`:'';
- return `<section class="native-list anuncios-list">${anuBar()}${atualizarFaixa('anuncios')}${anuFora()}${aviso}${erro}${anuTable(anuRows(),cols)}${anuPager()}${anuPopHtml()}</section>`;
+ return `<section class="native-list anuncios-list">${typeof flexSubTabs==='function'?flexSubTabs():''}${anuBar()}${atualizarFaixa('anuncios')}${anuFora()}${aviso}${erro}${anuTable(anuRows(),cols)}${anuPager()}${anuPopHtml()}</section>`;
 }
 
 // M-162 item 10: o Excel leva a lista inteira como está (todas=1 com a busca e os filtros), nas colunas

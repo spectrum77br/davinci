@@ -375,7 +375,7 @@ function fpChamadoBotoes(c){
 // Os botões da barra que são desta parte: a transportadora e o Excel.
 function fpBarraAcoes(total){
  const caminhao=lucide(14,'<path d="M14 18V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v11a1 1 0 0 0 1 1h2"/><path d="M15 18H9"/><path d="M19 18h2a1 1 0 0 0 1-1v-3.65a1 1 0 0 0-.22-.624l-3.48-4.35A1 1 0 0 0 17.52 8H14"/><circle cx="17" cy="18" r="2"/><circle cx="7" cy="18" r="2"/>');
- return `<button type="button" class="catalog-bar-button" data-fp-tracken-todos ${fpTkLendo?'disabled':''} title="Consulta agora todos os pedidos Flex no rastreio da transportadora (TRACKen), um por vez — ela bloqueia quem consulta rápido, então leva uns minutos. A aba Flex aberta já consulta sozinha de 30 em 30 min.">${caminhao}<span data-fp-tracken-rotulo>${esc(fpTkRotulo())}</span></button>`
+ return `<button type="button" class="catalog-bar-button" data-fp-tracken-todos ${fpTkLendo?'disabled':''} title="Consulta agora todos os pedidos Flex no rastreio da transportadora (TRACKen), um por vez — ela bloqueia quem consulta rápido, então leva uns minutos. Com o Flex aberto a tela já consulta sozinha de 30 em 30 min.">${caminhao}<span data-fp-tracken-rotulo>${esc(fpTkRotulo())}</span></button>`
   +`<button type="button" class="catalog-bar-button" data-fp-excel ${fpExcelando||fpLoading||!total?'disabled':''} title="Baixa em Excel os ${qty(total)} pedidos que estão aparecendo (todas as páginas, com os filtros da tela)">${catalogBarIcons.download}${fpExcelando?'Gerando…':'Excel'}</button>`;
 }
 

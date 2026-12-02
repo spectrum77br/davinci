@@ -1,12 +1,13 @@
 'use strict';
-// Produtos 2 › aba "Flex" (02/12/2026). Pedido do dono: a parte de Flex da Logística também aqui, "seguindo
+// Produtos 2 › Flex, dentro da aba Anúncios (02/12/2026; nasceu como aba própria na navegação de cima e o
+// dono pediu para testar dentro de Anúncios: a linha de vistas é flexSubTabs). Pedido do dono: a parte de Flex da Logística também aqui, "seguindo
 // o padrão visual da tela mas com a mesma ideia de disposição: Pedidos Flex e Anúncios Flex… preste
 // atenção em cada ponto e ação, pois futuramente o de logística sai e o flex é controlado só pela tela
 // de produto". A Logística segue igual; as duas telas chamam AS MESMAS rotas do DaVinci com o login da
 // pessoa (/api/flex/…, credentials same-origin). Nada aqui chama o Mercado Livre nem a Shopee: tudo passa
 // pelo motor do Flex no servidor, que respeita o modo (em "só observando" nada é escrito nas plataformas).
 //
-// A aba só aparece para quem vê o Flex (GET /api/flex/acesso responde 200); `pode_agir` da mesma rota
+// As vistas do Flex só aparecem para quem vê o Flex (GET /api/flex/acesso responde 200); `pode_agir` da mesma rota
 // (quem edita a Logística) libera os botões que mexem. Duas vistas, como na Logística:
 //   • Pedidos Flex  — flex-pedidos.js
 //   • Anúncios Flex — este arquivo: tudo o que components/LogisticaFlexAnuncios.vue tem.
@@ -37,7 +38,7 @@ function flexAcessoEnsure(){
  flexAcesso.promise=fetch('/api/flex/acesso',{credentials:'same-origin',headers:{Accept:'application/json'}})
   .then(r=>r.ok?r.json():Promise.reject(new Error(String(r.status))))
   .then(d=>{flexAcesso={...flexAcesso,state:'ok',ok:d?.ok===true,cidade:String(d?.cidade||''),lote:String(d?.lote||''),podeAgir:d?.pode_agir===true};})
-  .catch(()=>{flexAcesso={...flexAcesso,state:'sem',ok:false};if(productsView==='flex')productsView='products';})
+  .catch(()=>{flexAcesso={...flexAcesso,state:'sem',ok:false};if(productsView==='flex')productsView='listings';})
   .finally(()=>{if(page==='products'&&!editingProduct&&state)render();});
  return flexAcesso.promise;
 }
@@ -654,17 +655,22 @@ function flexAnunciosPage(){
 }
 
 // ─── A aba ───────────────────────────────────────────────────────────────────────────────────────
+// A linha de vistas da aba Anúncios: a lista de sempre (listingsPage a põe no topo dela) e as duas do Flex
+// (flexPage). Fica DENTRO da seção: o chrome.js sobe as seções com tabela depois de cada desenho. Sem acesso
+// ao Flex ela não aparece e a aba Anúncios fica como era.
 function flexSubTabs(){
+ if(!flexAcesso.ok)return '';
  const n=typeof flexPedidosContagem==='function'?flexPedidosContagem():null;
  // Ao lado de "Anúncios Flex": quantos esperam aprovação (da lista dela, se já lida; senão do resumo que a
  // vista Pedidos Flex pediu).
  const esperando=fxLido?Number(fxResumo.aguardando)||0:typeof fpAguardando!=='undefined'&&fpAguardando?fpAguardando:0;
- const botao=(id,label,title='')=>`<button type="button" role="tab" data-flex-sub="${id}" aria-selected="${flexSub===id}" class="${flexSub===id?'active':''}"${fxTip(title)}>${label}</button>`;
- return `<div class="reference-tabs fx-subtabs" role="tablist" aria-label="Flex">${botao('pedidos',`Pedidos Flex${n===null?'':` <span class="fx-subtab-n">${qty(n)}</span>`}`,'Pedidos Flex a acompanhar')}${botao('anuncios',`Anúncios Flex${esperando?` <span class="fx-subtab-n fx-subtab-espera">${qty(esperando)}</span>`:''}`,esperando?`${esperando} anúncio(s) esperando aprovação`:'')}</div>`;
+ const atual=productsView==='flex'?flexSub:'todos';
+ const botao=(id,label,title='')=>`<button type="button" role="tab" data-flex-sub="${id}" aria-selected="${atual===id}" class="${atual===id?'active':''}"${fxTip(title)}>${label}</button>`;
+ return `<div class="reference-tabs fx-subtabs" role="tablist" aria-label="Vistas dos anúncios">${botao('todos','Todos os anúncios','A lista de anúncios das contas')}${botao('anuncios',`Anúncios Flex${esperando?` <span class="fx-subtab-n fx-subtab-espera">${qty(esperando)}</span>`:''}`,esperando?`${esperando} anúncio(s) esperando aprovação`:'Quais anúncios têm o Flex ligado e quais o sistema quer ligar ou desligar')}${botao('pedidos',`Pedidos Flex${n===null?'':` <span class="fx-subtab-n">${qty(n)}</span>`}`,'Pedidos Flex a acompanhar')}</div>`;
 }
 function flexPage(){
  if(!flexAcesso.ok)return '<section class="native-list flex-list"><p class="fx-nota fx-pad">Carregando…</p></section>';
- // A transportadora do Flex é lida com a aba Flex aberta, em qualquer das duas vistas (como na Logística).
+ // A transportadora do Flex é lida com o Flex aberto, em qualquer das duas vistas (como na Logística).
  if(typeof fpTkEnsure==='function')fpTkEnsure();
  const corpo=flexSub==='anuncios'?flexAnunciosPage():typeof flexPedidosPage==='function'?flexPedidosPage():'';
  return `<section class="native-list flex-list" data-flex-sub-atual="${flexSub}">${flexSubTabs()}${corpo}</section>`;
@@ -685,9 +691,14 @@ function fxRender(){
 function fxFecharMenu(){if(fxMenu){fxMenu='';return true;}return false;}
 
 document.addEventListener('click',e=>{
- if(!flexOnTab())return;
+ // A linha de vistas vale na aba Anúncios inteira: "Todos" volta à lista; as outras duas abrem o Flex.
  const sub=e.target.closest('[data-flex-sub]');
- if(sub){fxMenu='';flexSub=sub.dataset.flexSub;fxRender();return;}
+ if(sub&&page==='products'&&!editingProduct){
+  const v=sub.dataset.flexSub;fxMenu='';if(typeof anuCloseAll==='function')anuCloseAll();
+  if(v==='todos'){productsView='listings';render();return;}
+  productsView='flex';flexSub=v;fxRender();return;
+ }
+ if(!flexOnTab())return;
  if(flexSub!=='anuncios')return;
  const menu=e.target.closest('[data-fx-menu]');
  if(menu){fxMenu=fxMenu===menu.dataset.fxMenu?'':menu.dataset.fxMenu;fxRender();return;}
