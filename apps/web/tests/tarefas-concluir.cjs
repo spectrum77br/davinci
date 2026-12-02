@@ -31,8 +31,10 @@ for (const b of botoes) {
   assert.match(b, /\{\{ t\.data_conclusao \? 'Concluída' : 'Concluir' \}\}/)
   assert.match(b, /Clique para voltar a pendente/)
 }
-assert.match(tpl, /<td v-if="isAdmin" class="px-3 py-2 text-right whitespace-nowrap">\s*<button/, 'última coluna da tabela, só admin')
-assert.match(tpl, /<th v-if="isAdmin" class="px-3 py-2 text-right">Feita\?<\/th>/)
+// M-242 (02/12/2026): a coluna "Feita?" vai para o centro (.tabela-padrao): sem text-right; o
+// cabeçalho segue sem quebrar linha (whitespace-nowrap no próprio th).
+assert.match(tpl, /<td v-if="isAdmin" class="px-3 py-2 whitespace-nowrap">\s*<button/, 'última coluna da tabela, só admin')
+assert.match(tpl, /<th v-if="isAdmin" class="px-3 py-2 whitespace-nowrap">Feita\?<\/th>/)
 assert.match(tpl, /<td :colspan="isAdmin \? 6 : 5"/)
 assert.match(tpl, /<button\s+v-if="isAdmin"\s+type="button"\s+data-concluir/, 'no celular: o botão no canto do cartão, só admin')
 assert.match(tpl, /<span\s+v-else-if="!t\.data_conclusao"[^>]*>pendente<\/span>/, 'quem não é admin continua vendo "pendente"')

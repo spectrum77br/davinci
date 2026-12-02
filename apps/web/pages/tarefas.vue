@@ -323,7 +323,7 @@ function userLabel(u: UserOption) {
     <RouteTabs :tabs="TABS_CONFIGURACOES" />
     <RouteTabs :tabs="TABS_USUARIOS" sub />
     <div class="flex flex-wrap items-center gap-3">
-      <h1 class="text-2xl font-semibold">Tarefas</h1>
+      <h1 class="text-[22px] font-semibold tracking-[-0.55px]">Tarefas</h1>
       <Button size="sm" variant="ghost" :disabled="loading" @click="refresh">
         <RefreshCw class="size-4 mr-1" /> recarregar
       </Button>
@@ -345,24 +345,34 @@ function userLabel(u: UserOption) {
 
     <div v-if="error" class="text-sm text-red-500">erro: {{ error }}</div>
 
-    <!-- Desktop table -->
-    <div class="hidden md:block border rounded-md overflow-x-auto">
-      <table class="w-full text-sm min-w-[900px]">
-        <thead class="bg-muted/40 text-left">
-          <tr class="whitespace-nowrap">
-            <th class="px-3 py-2">Responsável</th>
-            <th class="px-3 py-2">Data início</th>
-            <th class="px-3 py-2">Data conclusão</th>
-            <th class="px-3 py-2">Tarefa</th>
-            <th class="px-3 py-2">Observação</th>
-            <th v-if="isAdmin" class="px-3 py-2 text-right">Feita?</th>
+    <!-- Desktop table
+         M-242 (02/12/2026): tabela no padrão do tema (.tabela-padrao, globals.css): cabeçalho e
+         linha com o mouse na cor do tema, células brancas 12px/400 pretas, tudo no centro; à
+         esquerda só a 1ª coluna (Responsável) e os textos compridos (Tarefa e Observação, no
+         cabeçalho também), sem linha vertical; o cabeçalho não quebra linha, como hoje (o
+         whitespace-nowrap vai em cada th: a classe comum põe white-space: normal direto no th);
+         uma moldura só, a de fora (0,75px, raio 4px). Saíram o fundo cinza e o alinhamento do
+         cabeçalho, o traço e o hover da linha e o cinza/alinhamento à direita das
+         células, que venciam os comuns. Ficam a linha apagada da tarefa feita, o selo "pendente",
+         o botão Concluir/Concluída (verde) e o "nenhuma tarefa". A tabela da janela do Conector
+         do Claude não muda. -->
+    <div class="hidden md:block rounded border-[0.75px] overflow-x-auto">
+      <table class="tabela-padrao w-full text-sm min-w-[900px]">
+        <thead>
+          <tr>
+            <th class="px-3 py-2 whitespace-nowrap">Responsável</th>
+            <th class="px-3 py-2 whitespace-nowrap">Data início</th>
+            <th class="px-3 py-2 whitespace-nowrap">Data conclusão</th>
+            <th class="px-3 py-2 whitespace-nowrap text-left">Tarefa</th>
+            <th class="px-3 py-2 whitespace-nowrap text-left">Observação</th>
+            <th v-if="isAdmin" class="px-3 py-2 whitespace-nowrap">Feita?</th>
           </tr>
         </thead>
         <tbody>
           <tr
             v-for="t in filteredRows"
             :key="t.id"
-            class="border-t hover:bg-muted/20 cursor-pointer"
+            class="cursor-pointer"
             :class="{ 'opacity-60': t.data_conclusao }"
             @click="openEdit(t)"
           >
@@ -372,9 +382,9 @@ function userLabel(u: UserOption) {
               <span v-if="t.data_conclusao">{{ fmtDate(t.data_conclusao) }}</span>
               <span v-else class="text-xs px-2 py-0.5 rounded border border-amber-500 text-amber-400">pendente</span>
             </td>
-            <td class="px-3 py-2">{{ t.tarefa }}</td>
-            <td class="px-3 py-2 text-muted-foreground">{{ t.observacao || '—' }}</td>
-            <td v-if="isAdmin" class="px-3 py-2 text-right whitespace-nowrap">
+            <td class="px-3 py-2 text-left">{{ t.tarefa }}</td>
+            <td class="px-3 py-2 text-left">{{ t.observacao || '—' }}</td>
+            <td v-if="isAdmin" class="px-3 py-2 whitespace-nowrap">
               <button
                 type="button"
                 data-concluir

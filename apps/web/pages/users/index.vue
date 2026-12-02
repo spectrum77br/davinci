@@ -148,7 +148,7 @@ function fmtDate(s: string | null) {
     <RouteTabs :tabs="TABS_CONFIGURACOES" />
     <RouteTabs :tabs="TABS_USUARIOS" sub />
     <div class="flex flex-wrap items-center gap-3">
-      <h1 class="text-2xl font-semibold">Usuários</h1>
+      <h1 class="text-[22px] font-semibold tracking-[-0.55px]">Usuários</h1>
       <Button size="sm" variant="ghost" :disabled="loading" @click="refresh">
         <RefreshCw class="size-4 mr-1" /> recarregar
       </Button>
@@ -162,27 +162,36 @@ function fmtDate(s: string | null) {
 
     <div v-if="error" class="text-sm text-red-500">erro: {{ error }}</div>
 
-    <!-- Desktop table -->
-    <div class="hidden md:block border rounded-md overflow-x-auto">
-      <table class="w-full text-sm min-w-[900px]">
-        <thead class="bg-muted/40 text-left">
-          <tr class="whitespace-nowrap">
-            <th class="px-3 py-2">Nome</th>
-            <th class="px-3 py-2">E-mail</th>
-            <th class="px-3 py-2 hidden lg:table-cell">Tuta</th>
-            <th class="px-3 py-2 hidden lg:table-cell">Upseller</th>
-            <th class="px-3 py-2 hidden xl:table-cell">Bling</th>
-            <th class="px-3 py-2 hidden xl:table-cell">AdsPower</th>
-            <th class="px-3 py-2 hidden xl:table-cell">Duoke</th>
-            <th class="px-3 py-2 hidden xl:table-cell">Threema</th>
-            <th class="px-3 py-2">Role</th>
-            <th class="px-3 py-2">Status</th>
-            <th class="px-3 py-2 hidden lg:table-cell">Último login</th>
-            <th class="px-3 py-2 text-right">Ações</th>
+    <!-- Desktop table
+         M-242 (02/12/2026): tabela no padrão do tema (.tabela-padrao, globals.css): cabeçalho e
+         linha com o mouse na cor do tema, células brancas 12px/400 pretas, tudo no centro e só a
+         1ª coluna (Nome) à esquerda, sem linha vertical; uma moldura só, a de fora (0,75px, raio
+         4px). O cabeçalho não quebra linha, como hoje (o whitespace-nowrap vai em cada th: a classe
+         comum põe white-space: normal direto no th). Saíram o fundo cinza e o alinhamento do
+         cabeçalho, o traço e o hover da linha e o cinza/alinhamento à direita das células, que
+         venciam os comuns: "Último login" e o link "permissões" ficam pretos (o link segue
+         sublinhado). O campo do Threema (lápis) é texto simples, sem caixinha: borda só no foco
+         (o contorno de foco fica). Ficam os selos de Role e Status e o "nenhum usuário". -->
+    <div class="hidden md:block rounded border-[0.75px] overflow-x-auto">
+      <table class="tabela-padrao w-full text-sm min-w-[900px]">
+        <thead>
+          <tr>
+            <th class="px-3 py-2 whitespace-nowrap">Nome</th>
+            <th class="px-3 py-2 whitespace-nowrap">E-mail</th>
+            <th class="px-3 py-2 whitespace-nowrap hidden lg:table-cell">Tuta</th>
+            <th class="px-3 py-2 whitespace-nowrap hidden lg:table-cell">Upseller</th>
+            <th class="px-3 py-2 whitespace-nowrap hidden xl:table-cell">Bling</th>
+            <th class="px-3 py-2 whitespace-nowrap hidden xl:table-cell">AdsPower</th>
+            <th class="px-3 py-2 whitespace-nowrap hidden xl:table-cell">Duoke</th>
+            <th class="px-3 py-2 whitespace-nowrap hidden xl:table-cell">Threema</th>
+            <th class="px-3 py-2 whitespace-nowrap">Role</th>
+            <th class="px-3 py-2 whitespace-nowrap">Status</th>
+            <th class="px-3 py-2 whitespace-nowrap hidden lg:table-cell">Último login</th>
+            <th class="px-3 py-2 whitespace-nowrap">Ações</th>
           </tr>
         </thead>
         <tbody>
-          <tr v-for="u in list?.items || []" :key="u.id" class="border-t hover:bg-muted/20 whitespace-nowrap">
+          <tr v-for="u in list?.items || []" :key="u.id" class="whitespace-nowrap">
             <td class="px-3 py-2">
               <NuxtLink :to="`/users/${u.id}`" class="hover:underline">
                 {{ u.name || '—' }}
@@ -198,7 +207,7 @@ function fmtDate(s: string | null) {
               <Input
                 v-if="editingThreema === u.id"
                 v-model="threemaDraft"
-                class="h-7 w-28 text-xs"
+                class="h-7 w-28 text-xs text-center border-transparent bg-transparent focus:border-input"
                 placeholder="ex. CDSA84BZ"
                 autofocus
                 :disabled="savingThreema"
@@ -227,12 +236,12 @@ function fmtDate(s: string | null) {
                 'border-red-500 text-red-400': u.status === 'suspended',
               }">{{ u.status }}</span>
             </td>
-            <td class="px-3 py-2 text-muted-foreground hidden lg:table-cell">{{ fmtDate(u.last_login_at) }}</td>
-            <td class="px-3 py-2 text-right space-x-2 whitespace-nowrap">
+            <td class="px-3 py-2 hidden lg:table-cell">{{ fmtDate(u.last_login_at) }}</td>
+            <td class="px-3 py-2 space-x-2 whitespace-nowrap">
               <Button v-if="u.status === 'pending'" size="sm" variant="outline" @click="approve(u)">
                 Aprovar
               </Button>
-              <NuxtLink :to="`/users/${u.id}`" class="text-xs underline text-muted-foreground">permissões</NuxtLink>
+              <NuxtLink :to="`/users/${u.id}`" class="text-xs underline">permissões</NuxtLink>
             </td>
           </tr>
           <tr v-if="!loading && (list?.items?.length || 0) === 0">

@@ -208,7 +208,7 @@ function statusOf(f: Fatura): Status {
   <div class="space-y-4">
     <RouteTabs :tabs="TABS_CONFIGURACOES" />
     <div class="flex flex-wrap items-center gap-3">
-      <h1 class="text-2xl font-semibold">Faturas</h1>
+      <h1 class="text-[22px] font-semibold tracking-[-0.55px]">Faturas</h1>
       <Button size="sm" variant="ghost" :disabled="loading" @click="refresh">
         <RefreshCw class="size-4 mr-1" /> recarregar
       </Button>
@@ -224,35 +224,45 @@ function statusOf(f: Fatura): Status {
 
     <div v-if="error" class="text-sm text-red-500">erro: {{ error }}</div>
 
-    <!-- Desktop table -->
-    <div class="hidden md:block border rounded-md overflow-x-auto">
-      <table class="w-full text-sm min-w-[700px] border-collapse [&_th]:border [&_td]:border [&_th]:border-border [&_td]:border-border">
-        <thead class="bg-muted/40 text-left">
-          <tr class="whitespace-nowrap">
-            <th class="px-3 py-2">Serviço</th>
-            <th class="px-3 py-2">Detalhes</th>
-            <th class="px-3 py-2">Plano</th>
-            <th class="px-3 py-2 text-right">Valor</th>
-            <th class="px-3 py-2">Vencimento</th>
-            <th class="px-3 py-2">Status</th>
+    <!-- Desktop table
+         M-242 (02/12/2026): tabela no padrão do tema (.tabela-padrao, globals.css): cabeçalho e
+         linha com o mouse na cor do tema, células brancas 12px/400 pretas (Valor sem mono, Serviço
+         sem negrito), tudo no centro; à esquerda a 1ª coluna (Serviço) e a lista de Detalhes
+         (uma linha por item, cabeçalho também); o cabeçalho não quebra linha, como hoje (o
+         whitespace-nowrap vai em cada th: a classe comum põe white-space: normal direto no th);
+         sem linha vertical
+         (saiu a grade [&_th]:border/[&_td]:border): só o traço horizontal e uma moldura, a de fora
+         (0,75px, raio 4px). Saíram também o fundo cinza e o alinhamento do cabeçalho, o traço e o
+         hover da linha e o cinza das células, que venciam os comuns. Ficam os selos de Status e o
+         "nenhuma fatura". -->
+    <div class="hidden md:block rounded border-[0.75px] overflow-x-auto">
+      <table class="tabela-padrao w-full text-sm min-w-[700px] border-collapse">
+        <thead>
+          <tr>
+            <th class="px-3 py-2 whitespace-nowrap">Serviço</th>
+            <th class="px-3 py-2 whitespace-nowrap text-left">Detalhes</th>
+            <th class="px-3 py-2 whitespace-nowrap">Plano</th>
+            <th class="px-3 py-2 whitespace-nowrap">Valor</th>
+            <th class="px-3 py-2 whitespace-nowrap">Vencimento</th>
+            <th class="px-3 py-2 whitespace-nowrap">Status</th>
           </tr>
         </thead>
         <tbody>
           <tr
             v-for="f in sortedRows"
             :key="f.id"
-            class="border-t hover:bg-muted/20 cursor-pointer"
+            class="cursor-pointer"
             @click="openEdit(f)"
           >
-            <td class="px-3 py-2 whitespace-nowrap font-medium">{{ f.servico }}</td>
-            <td class="px-3 py-2 text-muted-foreground align-top">
+            <td class="px-3 py-2 whitespace-nowrap">{{ f.servico }}</td>
+            <td class="px-3 py-2 text-left align-top">
               <template v-if="splitDetalhes(f.detalhes).length">
                 <div v-for="(d, i) in splitDetalhes(f.detalhes)" :key="i" class="whitespace-nowrap leading-relaxed">{{ d }}</div>
               </template>
               <template v-else>—</template>
             </td>
-            <td class="px-3 py-2 text-muted-foreground">{{ f.plano || '—' }}</td>
-            <td class="px-3 py-2 whitespace-nowrap text-right font-mono">{{ fmtValor(f.valor) }}</td>
+            <td class="px-3 py-2">{{ f.plano || '—' }}</td>
+            <td class="px-3 py-2 whitespace-nowrap">{{ fmtValor(f.valor) }}</td>
             <td class="px-3 py-2 whitespace-nowrap">{{ fmtDate(f.data_vencimento) }}</td>
             <td class="px-3 py-2 whitespace-nowrap">
               <span class="text-xs px-2 py-0.5 rounded border" :class="statusOf(f).cls">{{ statusOf(f).label }}</span>
