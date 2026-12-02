@@ -11,10 +11,14 @@
 //    na barra de filtros (depois do filtro reposição, antes da contagem), e
 //    a conta usa só ele (o tempo de estoque não entra mais);
 //  - Estoque do Celular com as parcelas dos lotes no balão;
-//  - Celular: colunas fixas grudadas com left acumulado e o divisor na
-//    Reposição (sombra interna, que anda com a rolagem; claro e escuro);
-//    rowspan = linhas do cabeçalho; colspan da linha vazia = colunas de
-//    verdade, com o texto grudado à esquerda;
+//  - Celular: colunas fixas grudadas com left acumulado (larguras da M-240,
+//    02/12/2026), sem a sombra depois da Reposição; rowspan = linhas do
+//    cabeçalho; colspan da linha vazia = colunas de verdade, com o texto
+//    grudado à esquerda;
+//  - M-240 (02/12/2026): abas e tabelas no padrão do tema (.abas-padrao,
+//    .aba-padrao, .aba-ativa, .tabela-padrao) e, na origem, sem a grade, as
+//    cores dos lotes, o divisor de 2px, a listra, o hover âmbar, o fundo
+//    amarelo dos campos e as regras do modo escuro;
 //  - o filtro único "reposição" (todos | falta | sobra | sem dado); filtro
 //    sem resultado diz "Nenhum produto com esse filtro." com "Limpar
 //    filtro" (a mensagem de criar produto só com a lista vazia de verdade)
@@ -90,18 +94,90 @@ const botaoLimpar = ELEMENTOS.find((el) => el.tag === 'button' && el.children.so
 assert.ok(botaoLimpar, 'botão Limpar filtro')
 assert.equal(diretiva(botaoLimpar, 'on', 'click')?.exp?.content, 'limparFiltro')
 
-// Divisor do bloco fixo do Celular: sombra interna da própria célula, que anda
-// com o sticky ao rolar (a borda colapsada ficava para trás). No escuro é
-// `.dark .x`: `:global(.dark) .x` compila para `.dark` e iria para o <html>.
+// M-240 (02/12/2026): a sombra depois da Reposição (o divisor do bloco fixo do
+// Celular, .lote-divider-anchor) saiu, no claro e no escuro: a célula fixa fica
+// sem sombra, fundo branco opaco. E nenhuma regra solta de modo escuro.
 const ESCOPO = 'data-v-importacao'
 const CSS = compileStyle({ source: descriptor.styles.map((s) => s.content).join('\n'), filename, id: ESCOPO, scoped: true })
 assert.deepEqual(CSS.errors, [], 'CSS compila')
 const REGRAS = [...CSS.code.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^}]*)\}/g)]
   .map(([, sel, corpo]) => ({ seletores: sel.split(',').map((s) => s.trim()), corpo: corpo.trim() }))
 const corposDe = (seletor) => REGRAS.filter((r) => r.seletores.includes(seletor)).map((r) => r.corpo)
-assert.deepEqual(corposDe(`.lote-divider-anchor[${ESCOPO}]`), ['box-shadow: inset -2px 0 0 hsl(var(--foreground) / 0.7);'])
-assert.deepEqual(corposDe(`.dark .lote-divider-anchor[${ESCOPO}]`), ['box-shadow: inset -2px 0 0 hsl(var(--foreground) / 0.5);'])
+assert.ok(!REGRAS.some((r) => r.seletores.some((x) => x.includes('lote-divider-anchor'))), 'sem a regra da sombra depois da Reposição')
+assert.ok(!REGRAS.some((r) => /box-shadow/.test(r.corpo)), 'nenhuma sombra nas tabelas da Importação')
+assert.ok(!REGRAS.some((r) => r.seletores.some((x) => /^\.dark\b/.test(x))), 'nenhuma regra de modo escuro (.dark)')
 assert.ok(!corposDe('.dark').some((c) => c.includes('box-shadow')), 'nenhuma sombra no <html class="dark">')
+
+// ─── M-240 (02/12/2026): padrão do tema, conferido no fonte ─────────────────
+{
+  const semComentario = (t) => t.replace(/<!--[\s\S]*?-->/g, '').replace(/\/\*[\s\S]*?\*\//g, '')
+  const tpl = semComentario(descriptor.template.content)
+  const estilo = semComentario(descriptor.styles.map((s) => s.content).join('\n'))
+  const codigoFonte = descriptor.scriptSetup.content
+  // Abas (as duas fileiras): classes comuns, sem o fundo cinza em volta.
+  assert.equal((tpl.match(/<div class="abas-padrao">/g) || []).length, 2, 'duas fileiras de abas no padrão')
+  assert.equal((tpl.match(/class="aba-padrao"/g) || []).length, 2)
+  assert.match(tpl, /:class="\{ 'aba-ativa': categoria === cat\.key \}"/)
+  assert.match(tpl, /:class="\{ 'aba-ativa': tab === t \}"/)
+  assert.doesNotMatch(tpl, /bg-muted\/40 p-1|bg-background shadow-sm font-medium|bg-card border hover:bg-muted/, 'sem as abas antigas')
+  assert.match(tpl, /<h1 class="text-\[22px\] font-semibold">Importação<\/h1>/, 'título 22px/600')
+  // As 5 tabelas de dados (Importação, Resumo, Cotação Eletro/Mala, Cotação
+  // Celular, Frete) com a .tabela-padrao e uma moldura só (0,75px, raio 4px).
+  assert.equal((tpl.match(/<table class="tabela-padrao /g) || []).length, 5, '5 tabelas no padrão')
+  assert.equal((tpl.match(/<div class="border-\[0\.75px\] rounded overflow-(x-)?auto"/g) || []).length, 5, 'uma moldura só, a de fora')
+  assert.doesNotMatch(tpl, /class="border rounded-md overflow/, 'sem a moldura antiga')
+  // Na origem: sem listra, hover âmbar, cabeçalho verde, border-l, cor de lote.
+  assert.doesNotMatch(tpl, /even:bg-muted|hover:bg-amber-50|bg-emerald-800|uppercase tracking-wide">/, 'sem listra, hover âmbar e cabeçalho verde')
+  assert.doesNotMatch(tpl, /\bborder-l\b/, 'sem linha vertical por lote ou fabricante')
+  assert.doesNotMatch(tpl + codigoFonte, /loteBgClass\(/, 'lotes sem cor')
+  assert.doesNotMatch(tpl, /lote-divider-anchor/, 'sem a sombra depois da Reposição')
+  const tabelas = [...tpl.matchAll(/<table[\s\S]*?<\/table>/g)].map((m) => m[0]).join('\n')
+  assert.doesNotMatch(tabelas, /class="[^"]*\bcalc\b|font-mono|font-medium">/, 'sem célula cinza nem letra mono nas tabelas')
+  // Lotes: começo marcado por 16px (.lote-inicio / .fab-inicio), rótulos com a
+  // 1ª maiúscula, numa linha só e à direita; dado do lote 11px/400.
+  const rotulos = [...tpl.matchAll(/<td class="lote-label lote-inicio">([^<]+)<\/td>/g)].map((m) => m[1])
+  assert.deepEqual(rotulos, ['Lote', 'DI', 'Abertura', 'Fechamento', 'Previsto', 'Realizado', 'Saldo', 'Prazo', 'Simulação', 'Transportadora', 'Taxa', 'Frete %', 'Adicional'])
+  assert.match(tpl, /<th class="col-quant lote-inicio">Quant<\/th>/)
+  assert.match(tpl, /<th class="col-total">Valor<\/th>[\s\S]*<th class="col-total">Custo<\/th>[\s\S]*<th v-else class="col-total">Total<\/th>/)
+  assert.match(tpl, /<td class="lote-quant-cell lote-inicio"/)
+  assert.match(estilo, /\.grid-table th\.lote-inicio,\s*\.grid-table td\.lote-inicio \{\s*padding-left: 16px;/)
+  assert.match(estilo, /\.cot-table th\.fab-inicio,\s*\.cot-table td\.fab-inicio \{\s*padding-left: 16px;/)
+  assert.match(estilo, /\.lote-label \{\s*text-align: right;\s*white-space: nowrap;\s*\}/, 'rótulo à direita, numa linha só')
+  assert.match(estilo, /\.lote-value \{\s*font-size: 11px;\s*font-weight: 400;/, 'dado do lote 11px/400')
+  assert.doesNotMatch(estilo, /overflow-wrap: anywhere|width: 50px/, 'o rótulo não quebra no meio')
+  // Saldo do lote: vermelho/verde num span (no cabeçalho a cor da célula é a comum).
+  assert.match(tpl, /<span :class="Number\(lote\.saldo\) > 0 \? 'text-red-700' : 'text-emerald-700'">\{\{ fmtMoney\(lote\.saldo\) \}\}<\/span>/)
+  // Fechar e Anexar sublinhados, em preto (sem o hover na cor); lixeira vermelha.
+  assert.match(tpl, /class="ml-2 text-\[10px\] underline" @click="fecharLote\(lote\)">Fechar<\/button>/)
+  assert.match(tpl, /class="cursor-pointer text-\[10px\] underline shrink-0"[\s\S]{0,120}Anexar/)
+  assert.match(tpl, /class="ml-1 text-destructive" @click="removeLote\(lote\)"/)
+  // Campos como texto: sem fundo, sem seta; caixinha só no foco.
+  assert.doesNotMatch(estilo, /rgb\(254 252 232|rgb\(255 253 230|rgb\(120 53 15/, 'sem o fundo amarelo dos campos')
+  assert.match(estilo, /\.cell-input \{[^}]*background: transparent;[^}]*text-align: inherit;/)
+  assert.match(estilo, /-webkit-inner-spin-button[\s\S]*-webkit-appearance: none;/, 'número sem setinhas')
+  assert.match(estilo, /\.cell-input:focus \{\s*outline: 1px solid hsl\(var\(--primary\)\);/)
+  assert.match(estilo, /\.quant-dest-overlay \{/, 'a setinha do destino continua')
+  // Sem edição (só ver): a letra é a preta da célula, sem o cinza de 70%; só o
+  // cursor muda. Campos do lote herdam a cor da célula.
+  assert.match(estilo, /\.cell-input:disabled \{\s*cursor: not-allowed;\s*opacity: 1;/)
+  assert.match(estilo, /\.cot-input:disabled \{\s*cursor: not-allowed;\s*opacity: 1;/)
+  assert.doesNotMatch(estilo, /opacity: 0\.7/, 'campo sem edição sem o cinza de 70%')
+  assert.match(estilo, /\.lote-value input \{\s*color: inherit;\s*\}/)
+  // Cabeçalhos com só a 1ª letra maiúscula também na Cotação do Celular e no Frete.
+  assert.match(tpl, /<th style="width: 130px">Tipo frete<\/th>/)
+  assert.match(tpl, /<th>Valor unit\. \(US\$\)<\/th>/)
+  assert.doesNotMatch(tpl, /Tipo Frete|Valor Unit\./)
+  // Sem grade, fundo, maiúsculas e traço escuro locais.
+  assert.doesNotMatch(estilo, /border: 1px solid|border-left: 2px|!important|text-transform: uppercase|letter-spacing|hsl\(var\(--muted\)|hsl\(var\(--foreground\) \/ 0\.35\)/)
+  assert.doesNotMatch(estilo, /:global\(/, 'nenhum :global(.dark)')
+  // Negativo vermelho sem negrito; negrito só no Total do Resumo.
+  assert.match(codigoFonte, /return r && r\.valor < 0 \? '!text-red-700 dark:!text-red-400' : ''/)
+  assert.deepEqual(tabelas.match(/font-(semibold|bold)/g), ['font-semibold'], 'negrito só numa linha das tabelas')
+  assert.match(tabelas, /<tr class="font-semibold">\s*<td colspan="2" class="text-center">Total<\/td>/, 'a do Total do Resumo')
+  // Botões cheios na cor do tema; "mostrar lotes fechados" com accent-primary.
+  assert.match(tpl, /<input type="checkbox" class="accent-primary" v-model="showClosedLotes" \/> mostrar lotes fechados/)
+  assert.match(tpl, /class="ml-auto inline-flex items-center gap-1 rounded-md bg-primary text-primary-foreground px-2\.5 py-1 hover:opacity-90"\s*@click="openCreateModal"/, 'Criar produto na cor do tema')
+}
 
 const icone = { render: () => Vue.h('i') }
 function requerer(nome) {
@@ -261,9 +337,9 @@ const MSG_VAZIA = {
   mala: 'Nenhum produto. Clique em "Criar produto" para começar.',
   eletro: 'Nenhum produto. Clique em "Criar produto" para começar.',
 }
-// Sub-aba Cotação do Celular: a tabela com Tipo Frete.
+// Sub-aba Cotação do Celular: a tabela com Tipo frete (M-240: só a 1ª maiúscula).
 function cotacaoCelular(doc) {
-  const tabela = [...doc.querySelectorAll('table')].find((t) => texto(t.querySelector('thead')).includes('Tipo Frete'))
+  const tabela = [...doc.querySelectorAll('table')].find((t) => texto(t.querySelector('thead')).includes('Tipo frete'))
   assert.ok(tabela, 'tabela da Cotação do Celular')
   return { linhas: [...tabela.querySelectorAll('tbody > tr')], texto: texto(tabela.querySelector('tbody')) }
 }
@@ -276,7 +352,8 @@ function modalCriar(doc) {
 }
 const DICA_PADRAO = 'Padrão: Mala {produto} tamanho {n após o ponto no SKU} - {cor}'
 const DICA_NOME = { celular: DICA_PADRAO, mala: DICA_PADRAO, eletro: 'Eletro: nome = {produto}' }
-const ROTULOS = ['Produto', 'sku', 'Custo', 'Estoque', '30d', 'Reposição', 'duimp', 'ncm']
+// M-240 (02/12/2026): só a 1ª letra maiúscula; siglas inteiras.
+const ROTULOS = ['Produto', 'SKU', 'Custo', 'Estoque', '30d', 'Reposição', 'DUIMP', 'NCM']
 const FORA = /consumo diário|memória consumo|reposição estoque|saldo reposição|custo realizado|modelo bling|custo bling|estoque bling/i
 const ANTIGOS_NA_TELA = ['98765', '87654', '54.321,99', '4,44', '5,56', '6,67']
 const VERMELHO = '!text-red-700'
@@ -298,23 +375,35 @@ const VERMELHO = '!text-red-700'
     assert.equal(linhasCab.length, 14)
     for (const th of fixas) assert.equal(th.rowSpan, 14, `rowspan ${texto(th)}`)
 
-    // Colunas fixas grudadas: left acumulado e min-width do mapa.
-    const larguras = [300, 130, 60, 66, 56, 76]
+    // Colunas fixas grudadas: left acumulado, width e min-width do mapa (M-240,
+    // 02/12/2026: Produto 284, SKU 74, Custo 56, Estoque 56, 30d 40, Reposição 72).
+    const larguras = [284, 74, 56, 56, 40, 72]
     let left = 0
     larguras.forEach((w, i) => {
       assert.ok(fixas[i].classList.contains('sticky'), `${ROTULOS[i]} sticky`)
       assert.equal(fixas[i].style.left, `${left}px`, `${ROTULOS[i]} left`)
       assert.equal(fixas[i].style.minWidth, `${w}px`, `${ROTULOS[i]} largura`)
+      assert.equal(fixas[i].style.width, `${w}px`, `${ROTULOS[i]} largura fixa`)
+      // M-240: o fundo do cabeçalho é o comum (cor do tema): sem bg próprio.
+      assert.ok(!fixas[i].classList.contains('bg-background'), `${ROTULOS[i]}: cabeçalho sem fundo próprio`)
       for (const tr of corpo) {
         assert.equal(tr.children[i].style.left, `${left}px`)
         assert.ok(tr.children[i].classList.contains('sticky'))
+        // Célula fixa do corpo: fundo branco opaco.
+        assert.ok(tr.children[i].classList.contains('bg-background'))
       }
       left += w
     })
     assert.ok(!fixas[6].classList.contains('sticky'), 'duimp não gruda')
-    // O divisor do bloco grudado fica na Reposição (cabeçalho + cada linha), só nela.
-    assert.ok(fixas[5].classList.contains('lote-divider-anchor'))
-    assert.equal(tabela.querySelectorAll('.lote-divider-anchor').length, 1 + corpo.length)
+    // M-240: a sombra depois da Reposição saiu (nem no cabeçalho nem nas linhas).
+    assert.ok(!fixas[5].classList.contains('lote-divider-anchor'))
+    assert.equal(tabela.querySelectorAll('.lote-divider-anchor').length, 0, 'sem sombra depois da Reposição')
+    assert.ok(tabela.classList.contains('tabela-padrao'), 'tabela no padrão do tema')
+    // Sem listra nem hover próprio nas linhas.
+    for (const tr of corpo) assert.equal(tr.className, '', 'linha sem classe de fundo/hover')
+    // Rótulos do lote com a 1ª maiúscula e o sub-cabeçalho Quant | Valor | Custo.
+    assert.deepEqual([...linhasCab.at(-1).children].map(texto), lotes.flatMap(() => ['Quant', 'Valor', 'Custo']))
+    assert.equal(texto(linhasCab[9].querySelector('.lote-label')), 'Transportadora')
 
     // Toda linha tem o número de colunas do cabeçalho: 6 fixas + duimp/ncm + 3 por lote + bling + excluir.
     assert.equal(colunas, 6 + 2 + lotes.length * 3 + 2)
@@ -491,9 +580,10 @@ const VERMELHO = '!text-red-700'
     assert.doesNotMatch(texto(tabela.querySelector('thead')), FORA)
     assert.equal(linhasCab.length, 10)
     for (const th of fixas) assert.equal(th.rowSpan, 10)
-    // Mala não gruda nada nem tem o divisor do Celular.
+    // Mala não gruda nada; sem sombra depois da Reposição (M-240: nem no Celular).
     assert.equal(tabela.querySelectorAll('.sticky').length, 0)
     assert.equal(tabela.querySelectorAll('.lote-divider-anchor').length, 0)
+    assert.deepEqual([...linhasCab.at(-1).children].map(texto), ['Quant', 'Total'])
     assert.deepEqual(fixas.slice(0, 6).map((th) => th.style.minWidth), ['500px', '130px', '60px', '66px', '56px', '76px'])
     assert.equal(colunas, 6 + 2 + lotes.length * 2 + 2)
     for (const tr of corpo) assert.equal(tr.children.length, colunas)

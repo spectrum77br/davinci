@@ -404,7 +404,9 @@ async function run() {
     assert.doesNotMatch(html, /Recarregar|Atualizar agora|Atualizar Inmetro|Atualização diária|Última consulta bem-sucedida/)
     assert.doesNotMatch(html, /Todos os campos do cadastro podem ser editados/)
     assert.doesNotMatch(html, /data-aviso-falha-consulta/, 'sem falha, sem aviso')
-    assert.match(html, /class="btn btn-sm h-7 py-0 bg-blue-600 text-white hover:bg-blue-700 hover:text-white" data-acao="atualizar"/, 'Atualizar azul, como o da Tabela')
+    // M-240 (02/12/2026): o Atualizar (e o Atualizar do menu) cheio na cor do tema.
+    assert.match(html, /class="btn btn-sm h-7 py-0 bg-primary text-primary-foreground hover:bg-primary\/90 hover:text-primary-foreground" data-acao="atualizar"/, 'Atualizar na cor do tema')
+    assert.doesNotMatch(html, /bg-blue-600|hover:bg-blue-700/, 'sem o azul fixo')
     assert.match(html, /class="btn btn-sm h-7 py-0 btn-primary ml-auto" data-acao="nova-certificacao"/, '+ Nova certificação à direita')
     const ordem = ['data-acao="layout-certificacoes"', 'data-acao="excel-certificacoes"', 'data-acao="atualizar"', 'data-acao="nova-certificacao"']
       .map((m) => html.indexOf(m))

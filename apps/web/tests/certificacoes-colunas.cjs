@@ -81,37 +81,51 @@ async function run() {
     s.rows.value = [row(), row({ id: 'two', anatel_numero: 'X1', anatel_dados: source({ alertas: ['Modelo repetido.'] }), anatel_encontrado: true })]
     const html = semComentarios(await render(s))
     const thead = html.slice(html.indexOf('<thead>'), html.indexOf('</thead>'))
-    // M-207: cabeçalho branco (bg-background), 24px, 11px/600, linha 14px,
-    // sem maiúsculas, centralizado; só Produto à esquerda (recuo 8px).
-    assert.match(thead, /<thead><tr class="bg-background text-foreground">/)
-    assert.doesNotMatch(thead, /emerald|text-white|uppercase|tracking-wide|text-\[10px\]|bg-muted/)
+    // M-207: cabeçalho de 24px, sem maiúsculas, centralizado; só Produto à
+    // esquerda (recuo 8px). M-240 (02/12/2026): a tabela no padrão do tema
+    // (.tabela-padrao): cor do cabeçalho, letra 11px/700, traço e hover vêm de
+    // lá; na origem saíram o fundo branco, o 11px/600 e a linha 14px próprios.
+    assert.match(html, /<table class="tabela-padrao grid-table w-full text-xs border-collapse">/)
+    assert.match(thead, /<thead><tr>/)
+    assert.doesNotMatch(thead, /emerald|text-white|uppercase|tracking-wide|text-\[10px\]|text-\[11px\]|font-semibold|leading-\[14px\]|bg-muted|bg-background|text-foreground/)
     for (const [texto, classe] of cabecalhos(html)) {
       if (!texto) continue
-      for (const c of ['h-6', 'py-0', 'align-middle', 'text-[11px]', 'font-semibold', 'leading-[14px]', 'whitespace-nowrap', 'bg-background']) {
+      for (const c of ['h-6', 'py-0', 'align-middle', 'whitespace-nowrap']) {
         assert.ok(classe.split(/\s+/).includes(c), `${texto}: ${c}`)
       }
       const alinhamento = texto === 'Produto' ? ['text-left', 'px-2'] : ['text-center', 'px-1']
       for (const c of alinhamento) assert.ok(classe.split(/\s+/).includes(c), `${texto}: ${c}`)
     }
-    // Sem linha vertical: th sem borda; td só com o traço de cima.
-    assert.match(regra('.grid-table th'), /border: 0;/)
-    assert.match(regra('.grid-table td'), /border: 0;\s*border-top: 1px solid hsl\(var\(--border\)\);/)
+    // Sem linha vertical: a borda é a da .tabela-padrao (só o traço de baixo);
+    // aqui nenhuma borda própria em th/td, só a linha única.
+    assert.match(regra('.grid-table td'), /^\s*white-space: nowrap;\s*$/)
+    assert.doesNotMatch(estilo, /\bborder(-top)?: /, 'nenhuma borda própria de célula')
     assert.doesNotMatch(estilo, /border: 1px solid hsl\(var\(--border\)\)/, 'nenhuma borda em volta de célula ou caixinha')
+    // M-240 (02/12/2026): o M-240 não mexe na regra escura do selo (selos são
+    // NÃO MEXER); a base do tema (M-236) é quem troca o :global(.dark) dela por
+    // .dark. Fora o selo, nenhum :global(.dark) nesta tela.
+    const seloEscuro = /(?:^|\n)(?::global\(\.dark\)|\.dark) \.selo-aviso \{\s*background: rgb\(120 53 15 \/ 0\.4\);\s*color: rgb\(252 211 77\);\s*\}/
+    assert.match(estilo, seloEscuro, 'selo no escuro continua')
+    assert.doesNotMatch(estilo.replace(seloEscuro, ''), /:global\(/, 'nenhum outro :global(.dark)')
+    // Botões que eram azul fixo: cheios na cor do tema (M-240).
+    assert.doesNotMatch(template, /bg-blue-600|hover:bg-blue-700/)
+    assert.equal((template.match(/bg-primary text-primary-foreground hover:bg-primary\/90 hover:text-primary-foreground/g) || []).length, 3)
     // Larguras mínimas (sem espaço, a tabela rola para o lado).
     const minimo = Object.fromEntries(cabecalhos(html).map(([t, c]) => [t, (c.match(/min-w-\[(\d+)px\]/) || [])[1]]))
     assert.deepEqual(
       ['Produto', 'Modelo do certificado', 'Nome comercial', 'Número', 'Valor'].map((t) => [t, minimo[t]]),
       [['Produto', '150'], ['Modelo do certificado', '110'], ['Nome comercial', '160'], ['Número', '140'], ['Valor', '92']],
     )
-    // Moldura fina com raio de 4px (rounded); a tabela rola para o lado.
-    assert.match(template, /<div class="border rounded overflow-x-auto"[^>]*>\s*(<!--[\s\S]*?-->\s*)?<table class="grid-table w-full/, 'a tabela rola para o lado')
-    // Linhas de 34px, só com o traço de cima, sem a listra alternada.
-    const linhas = html.match(/<tr class="h-\[34px\] [^"]*"/g) || []
+    // Uma moldura só, a de fora (0,75px, raio 4px: rounded); a tabela rola para o lado.
+    assert.match(template, /<div class="border-\[0\.75px\] rounded overflow-x-auto"[^>]*>\s*(<!--[\s\S]*?-->\s*)?<table class="tabela-padrao grid-table w-full/, 'a tabela rola para o lado')
+    // Linhas de 34px, sem a listra alternada e sem o hover âmbar (M-240: o
+    // traço e o hover são os da .tabela-padrao).
+    const linhas = html.match(/<tr class="h-\[34px\][^"]*"/g) || []
     assert.equal(linhas.length, 2, 'todas as linhas com 34px')
     for (const l of linhas) {
-      assert.match(l, /h-\[34px\] border-t /)
-      assert.doesNotMatch(l, /even:/, 'sem a listra alternada')
+      assert.doesNotMatch(l, /even:|hover:|border-t/, 'sem listra, hover e traço próprios')
     }
+    assert.match(template, /class="h-\[34px\]"\s*:class="rowStatusClass\(row\)"/)
     // M-207: sem caixinhas. O Certificado é texto (sem borda e sem fundo).
     assert.doesNotMatch(estilo, /\.cell-input/)
     assert.doesNotMatch(regra('.cert-cell'), /border|background/)
@@ -132,9 +146,10 @@ async function run() {
     // Os cartões do celular ficam como estavam.
     assert.match(html, /<article class="min-w-0 rounded-xl border p-3"/)
     assert.match(html, /<span class="rounded-md bg-muted px-2 py-1 text-xs">Anatel<\/span>/)
-    // Resumo, Cotação e Frete (na Importação) continuam com o cabeçalho verde.
+    // M-240 (02/12/2026): Resumo, Cotação e Frete (na Importação) também no
+    // padrão do tema: saiu o cabeçalho verde.
     const importacao = fs.readFileSync(path.join(__dirname, '../pages/importacao.vue'), 'utf8')
-    assert.equal((importacao.match(/<tr class="bg-emerald-800 text-white text-\[10px\] uppercase tracking-wide">/g) || []).length, 3)
+    assert.equal((importacao.match(/<tr class="bg-emerald-800 text-white text-\[10px\] uppercase tracking-wide">/g) || []).length, 0)
   }
 
   // ---------- Certificado: só o nome, centralizado; vazio = "—" cinza
