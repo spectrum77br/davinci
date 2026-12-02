@@ -1236,13 +1236,21 @@ a.fx-botao{display:inline-flex;align-items:center;text-decoration:none}
    rgb(15,23,41) (era o cinza do .lst-mark). */
 :root[data-tema] .lst-grid .lst-motivo>.lst-mark{font-size:12px;font-weight:400;line-height:16px;color:rgb(15,23,41)}
 /* Cabeçalho inteiro (as colunas fixas também) na cor do cabeçalho, letra preta 11px/700; quebra só entre
-   palavras. */
-:root[data-tema] :is(.p2-list,.lst-grid,.pxa-grid,.pv-grid)>thead>tr>th{background-color:var(--tema-cabecalho);color:var(--tema-cabecalho-texto);font-size:11px;font-weight:700;line-height:14px;text-transform:none;letter-spacing:0;white-space:normal;word-break:normal;overflow-wrap:normal}
+   palavras.
+   M-267 (02/12/2026, pedido do dono: "cabeçalho e linha na mesma cor" em todas as tabelas): esta regra e a
+   da linha com o mouse, logo abaixo, valem também para o .fx-grid, a lista do Anúncios Flex (a caixinha
+   junto), a do Pedidos Flex (que também é .fp-grid) e a do aviso de pedidos sem peça (.fp-sem-peca-grid).
+   Nenhuma outra regra deste bloco pega o .fx-grid; as regras próprias do Flex (cabeçalho cinza-claro, a linha
+   com o mouse rgb(249,250,251) do Pedidos Flex) ficam valendo no /erp aberto sozinho e no papel. */
+:root[data-tema] :is(.p2-list,.lst-grid,.pxa-grid,.pv-grid,.fx-grid)>thead>tr>th{background-color:var(--tema-cabecalho);color:var(--tema-cabecalho-texto);font-size:11px;font-weight:700;line-height:14px;text-transform:none;letter-spacing:0;white-space:normal;word-break:normal;overflow-wrap:normal}
 /* A linha com o mouse INTEIRA na cor do cabeçalho (as colunas fixas e a sobra da direita junto), menos a
    linha aberta, a de "nenhum resultado"/"Carregando…" (td.empty, tr.pv-vazio) e a célula aberta: td.is-open
    (o estoque à direita, os menus do Anúncios) e a do Produto modelo com a caixinha da China aberta (o botão
-   dela fica com aria-expanded=true e o fundo --tema-100; a célula em volta continua branca). */
-:root[data-tema] :is(.p2-list,.lst-grid,.pxa-grid,.pv-grid)>tbody>tr:not(.is-open,.pv-vazio):hover>td:not(.empty,.is-open):not(:has(>.p2-modelo[aria-expanded=true])){background-color:var(--tema-cabecalho)}
+   dela fica com aria-expanded=true e o fundo --tema-100; a célula em volta continua branca).
+   M-267 (02/12/2026): no Flex também, da caixinha à última coluna, as marcadas para ligar/desligar
+   (is-ligar/is-desligar) junto; menos a linha aberta no Raio-X (tr.is-open) e a de "nenhum resultado"/
+   "Carregando…" do Flex (tr.fx-vazio). Só o fundo muda: a letra das células e as barras de 3px ficam. */
+:root[data-tema] :is(.p2-list,.lst-grid,.pxa-grid,.pv-grid,.fx-grid)>tbody>tr:not(.is-open,.pv-vazio,.fx-vazio):hover>td:not(.empty,.is-open):not(:has(>.p2-modelo[aria-expanded=true])){background-color:var(--tema-cabecalho)}
 /* Sem linha vertical nem sombra: só o traço de cima de cada linha, rgb(229,231,235) (a regra do .p2-grid).
    As colunas fixas (Nome do produto; a caixinha e o Pedido marketplace) ficam com fundo opaco: branco no
    corpo e a cor do cabeçalho em cima. A barra de 2px da linha aberta do Pedidos 2 (na caixinha) continua. */

@@ -840,12 +840,14 @@ def test_m186_m187_certificado_com_seis_caixas_e_ean_como_o_modelo():
 # comentário "M-238 (02/12/2026" e o "fim M-238" (o que vier depois dele no arquivo é de outro pedido): as
 # regras de antes continuam (os testes acima) e tudo o que muda a tela vale só dentro do DaVinci
 # (html[data-tema]) e na tela (@media screen) — o /erp aberto sozinho e o papel ficam como sempre.
-LISTAS = ":is(.p2-list,.lst-grid,.pxa-grid,.pv-grid)"
+# M-267 (02/12/2026): o cabeçalho e a linha com o mouse pegam também o .fx-grid (Anúncios Flex, Pedidos Flex e o
+# aviso de pedidos sem peça); na linha com o mouse, a de "nenhum resultado" do Flex (tr.fx-vazio) fica de fora.
+LISTAS = ":is(.p2-list,.lst-grid,.pxa-grid,.pv-grid,.fx-grid)"
 M238_INICIO, M238_FIM = "/* M-238 (02/12/2026", "/* fim M-238 */"
 # A linha com o mouse: menos a linha aberta, a de "nenhum resultado", a célula aberta (td.is-open) e a do
 # Produto modelo com a caixinha da China aberta (marcada pelo botão, não pelo td).
 M238_MOUSE = (
-    f":root[data-tema] {LISTAS}>tbody>tr:not(.is-open,.pv-vazio):hover>td:not(.empty,.is-open)"
+    f":root[data-tema] {LISTAS}>tbody>tr:not(.is-open,.pv-vazio,.fx-vazio):hover>td:not(.empty,.is-open)"
     ":not(:has(>.p2-modelo[aria-expanded=true]))"
 )
 
@@ -991,6 +993,120 @@ def test_m238_anuncios_ate_a_moldura_pedidos2_no_centro_e_fundo_branco():
     if vue.exists():
         quadro = vue.read_text(encoding="utf-8").split(".erp-tela {")[1].split("}")[0]
         assert "background: #fff;" in quadro and "#f7f9fb" not in quadro
+
+
+# M-267 (02/12/2026, ajuste da M-238; pedido do dono: "cabeçalho e linha na mesma cor" em todas as tabelas):
+# Anúncios Flex e Pedidos Flex (e o aviso de pedidos sem peça) com o cabeçalho e a linha com o mouse na cor
+# do tema, como as 4 listas. Só as duas regras da M-238 ganham o .fx-grid (e a do mouse, o tr.fx-vazio):
+# nenhuma outra regra do bloco o pega, e as regras próprias do Flex ficam como estão (valem no /erp aberto
+# sozinho e no papel). A tela de verdade (as 6 cores e o mouse, linha a linha) está em flex.cjs.
+def _virgulas(texto):
+    """Separa por vírgula só no nível de fora (a vírgula de dentro de :is(…)/:not(…) fica)."""
+    partes, prof, atual = [], 0, ""
+    for ch in texto:
+        prof += (ch == "(") - (ch == ")")
+        if ch == "," and prof == 0:
+            partes.append(atual)
+            atual = ""
+        else:
+            atual += ch
+    return [*partes, atual]
+
+
+def _especificidade(seletor):
+    """(ids, classes/atributos/pseudo-classes, tipos) de um seletor; :is/:not/:has contam o argumento mais
+    pesado e :where não conta (a regra do navegador). Só o necessário para os seletores deste arquivo."""
+    a = b = c = 0
+    i = 0
+    while i < len(seletor):
+        ch = seletor[i]
+        if ch == ":" and seletor[i + 1] != ":":
+            nome = re.match(r":([\w-]+)", seletor[i:]).group(1)
+            i += len(nome) + 1
+            if i < len(seletor) and seletor[i] == "(":
+                prof, j = 0, i
+                while True:
+                    prof += (seletor[j] == "(") - (seletor[j] == ")")
+                    if prof == 0:
+                        break
+                    j += 1
+                dentro, i = seletor[i + 1 : j], j + 1
+                if nome in ("is", "not", "has"):
+                    x = max(_especificidade(p.strip()) for p in _virgulas(dentro))
+                    a, b, c = a + x[0], b + x[1], c + x[2]
+                elif nome != "where":
+                    b += 1
+            else:
+                b += 1
+        elif ch == "#":
+            a += 1
+            i += len(re.match(r"#[\w-]+", seletor[i:]).group(0))
+        elif ch == ".":
+            b += 1
+            i += len(re.match(r"\.[\w-]+", seletor[i:]).group(0))
+        elif ch == "[":
+            b += 1
+            i = seletor.index("]", i) + 1
+        elif re.match(r"[A-Za-z]", ch):
+            c += 1
+            i += len(re.match(r"[\w-]+", seletor[i:]).group(0))
+        else:
+            i += 1
+    return (a, b, c)
+
+
+def test_m267_flex_no_cabecalho_e_na_linha_com_o_mouse_das_listas():
+    css, bloco, tela = _m238()
+    cabecalho = f":root[data-tema] {LISTAS}>thead>tr>th"
+    # Só as duas regras ganham o .fx-grid, e a do mouse o tr.fx-vazio (o resto delas como na M-238, conferido
+    # em test_m238_as_quatro_listas_cabecalho_linha_com_o_mouse_sem_linha_vertical).
+    regras = [(s.strip(), corpo) for s, corpo in re.findall(r"([^{}]+)\{([^{}]*)\}", tela)]
+    assert [s for s, _ in regras if ".fx-grid" in s] == [cabecalho, M238_MOUSE]
+    assert [s for s, _ in regras if ".fx-vazio" in s] == [M238_MOUSE]
+    assert LISTAS == ":is(.p2-list,.lst-grid,.pxa-grid,.pv-grid,.fx-grid)"
+    assert ":not(.is-open,.pv-vazio,.fx-vazio):hover>td" in M238_MOUSE
+    # Nada mais do Flex no bloco: sem .fp-grid, sem a moldura, sem as marcas das linhas.
+    for fora in (".fp-grid", ".fp-sem-peca-grid", ".fx-frame", "data-fp-row", "is-ligar", "is-desligar", "is-aguardando", "is-nao-pronta"):
+        assert fora not in re.sub(r"/\*.*?\*/", "", bloco, flags=re.S), fora
+    # As regras próprias do Flex ficam, fora do bloco (o /erp aberto sozinho e o papel): cabeçalho cinza-claro,
+    # as marcadas para ligar/desligar em rgb(249,250,251), a barra laranja da aguardando, o cinza da conta não
+    # pronta, a linha vazia; no Pedidos Flex, a linha com o mouse rgb(249,250,251) e a aberta no Raio-X.
+    fora_do_bloco = css.replace(bloco, "")
+    for antes in (
+        ".fx-grid>thead>tr>th{background:rgb(243,244,246)}",
+        ".fx-grid>tbody>tr.is-ligar>td,.fx-grid>tbody>tr.is-desligar>td{background:rgb(249,250,251)}",
+        ".fx-grid>tbody>tr.is-aguardando>td:first-child{box-shadow:inset 3px 0 0 rgb(245,158,11)}",
+        ".fx-grid>tbody>tr.is-nao-pronta>td{color:rgb(107,114,128)}",
+        ".fx-grid>tbody>tr.fx-vazio>td{height:68px;text-align:center;color:rgb(107,114,128)}",
+        ".fp-grid>tbody>tr[data-fp-row]:hover>td{background:rgb(249,250,251)}",
+        ".fp-grid>tbody>tr.is-open>td{background:var(--tema-50)}",
+        ".fp-grid>tbody>tr.is-open>td:first-child{box-shadow:inset 3px 0 0 var(--tema)}",
+        ".fp-grid>tbody>tr.is-atencao>td:first-child{box-shadow:inset 3px 0 0 rgb(225,29,72)}",
+    ):
+        assert antes in fora_do_bloco, antes
+    # As três tabelas do Flex são .fx-grid; a linha de "nenhum resultado"/"Carregando…" é tr.fx-vazio.
+    tab = (STATIC / "flex-tab.js").read_text(encoding="utf-8")
+    ped = (STATIC / "flex-pedidos.js").read_text(encoding="utf-8")
+    assert '<table class="p2-grid fx-grid">' in tab and '<tr class="fx-vazio">' in tab
+    assert '<table class="p2-grid fx-grid fp-grid">' in ped and '<table class="p2-grid fx-grid fp-sem-peca-grid">' in ped
+    assert '<tr class="fx-vazio">' in ped
+    # Dentro do DaVinci as duas regras passam por cima de toda regra do Flex que pinta o cabeçalho ou a célula
+    # (o mouse do Pedidos Flex, as marcadas para ligar/desligar, o cinza-claro do cabeçalho): pesam mais.
+    assert _especificidade(M238_MOUSE) == (0, 8, 3) and _especificidade(cabecalho) == (0, 3, 3)
+    assert _especificidade(".fp-grid>tbody>tr[data-fp-row]:hover>td") == (0, 3, 3)
+    pintam_flex = [
+        (parte.strip(), corpo)
+        for seletor, corpo in re.findall(r"([^{}@]+)\{([^{}]*)\}", re.sub(r"/\*.*?\*/", "", fora_do_bloco, flags=re.S))
+        for parte in _virgulas(seletor)
+        if re.search(r"\.(fx|fp)-[\w-]*grid\b", parte) and re.search(r">(td|th)(:[\w-]+(\([^)]*\))?)*\s*$", parte)
+    ]
+    assert len(pintam_flex) >= 8
+    for parte, corpo in pintam_flex:
+        if re.search(r"(^|;)background(-color)?:", corpo):
+            alvo = M238_MOUSE if re.search(r">td\b", parte) else cabecalho
+            assert _especificidade(parte) < _especificidade(alvo), parte
+        if parte.endswith(">th") and re.search(r"(^|;)(color|font-size|font-weight):", corpo):
+            assert _especificidade(parte) < _especificidade(cabecalho), parte
 
 
 # M-254 (02/12/2026): o painel de estoque com Entrada, Saída e Transferir no lugar do Incluir, sem o nome
