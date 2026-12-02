@@ -280,7 +280,7 @@ async function principal() {
       'é o preço da Tabela; clique nele para enviar ao anúncio (pede confirmação).')
     assert.deepEqual(secao('Observação').itens, ['Enviar preço exige a permissão de editar a Tabela de Preços.'])
     assert.equal(secao('Como ler uma célula').itens.find((i) => i.termo === 'Condição').texto,
-      'a mesma do Produtos 2; linha com mais de um código mostra todas; passe o mouse para ver a de cada um.')
+      'a mesma da tela Estoque; linha com mais de um código mostra todas; passe o mouse para ver a de cada um.')
     assert.deepEqual(termos('Barra de botões'), ['Buscar', 'Plataforma e Contas', 'Layout', 'Excel', 'Atualizar', 'Reposição (ADM)', 'Margem (ADM)'])
     // M-196 (30/11/2026): os textos exatos do Layout e do Excel.
     const texto = (sec, termo) => secao(sec).itens.find((i) => i.termo === termo).texto

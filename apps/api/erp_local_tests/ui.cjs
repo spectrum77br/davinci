@@ -1376,7 +1376,7 @@ test('M-73: Tag de envio asks the M-46 preview, shows current → new code, swap
   await l.abrir('tag_envio');await l.marcar('tag_envio','.ci');
   l.document.getElementById('p2-tag-produto').querySelector('[data-p2-tag-confirmar]').click();await ticks(12);
   assert.equal(l.document.querySelector('#product-edit-form'),null);
-  assert.equal(l.notice(),'O código mudou: dg053.sp → dg053.ci. O Produtos 2 leva até ~1 hora para mostrar o código novo: abra o produto pela lista depois.');
+  assert.equal(l.notice(),'O código mudou: dg053.sp → dg053.ci. A tela Estoque leva até ~1 hora para mostrar o código novo: abra o produto pela lista depois.');
 });
 
 test('M-73: Tag de envio follows the M-46 rules: a kit is skipped with its reason (no swap), and so is a code that already exists',async()=>{
@@ -6021,7 +6021,7 @@ test('M-45/M-46/M-47: Configuração applies category, then price, then the tag 
  assert.equal(swap.length,1);assert.deepEqual(swap[0].body,{skus:['dg019.ra','z2819','dg019.sp'],tag:'.sa'});assert.match(swap[0].headers['Idempotency-Key'],/^[0-9a-f-]{36}$/);
  assert.equal(dialog.querySelector('h2').textContent,'Resultado da troca de tag');
  assert.deepEqual([...dialog.querySelectorAll('.p2-tag-list li')].map(li=>li.textContent),['dg019.ra → dg019.sa — trocado','z2819 → z2819.sa — falhou: Bling recusou','dg019.sp → dg019.sa — pulado: já existe: use Transferir no estoque']);
- assert.equal(dialog.querySelector('.p2-tag-warning').textContent,'A lista de Produtos 2 leva até ~1 hora para mostrar o código novo.');
+ assert.equal(dialog.querySelector('.p2-tag-warning').textContent,'A lista da tela Estoque leva até ~1 hora para mostrar o código novo.');
  const states=calls.filter(c=>c.path==='/api/erp-local/state').length;
  dialog.querySelector('[data-tag-close]').click();await tick(6);
  assert.equal(d.getElementById('p2-tag-dialog'),null);
@@ -6819,6 +6819,38 @@ test('the product code is changed from the editor, as in Bling, and the editor f
   assert.equal(d.getElementById('product-rename-dialog'),null);
 });
 
+// 02/12/2026 (dono): Produtos liberado para alteração com o Bling ainda sendo lido. O servidor diz quais
+// comandos passam no modo Consulta (state.consulta.commands); a tela deixa de travar o cadastro e só
+// segura o que ainda é do Bling (trocar código, estoque, pedidos).
+test('consulta with the product register released: the strip says so, the editor saves, a new product is sent and the rest stays refused',async()=>{
+  const commands=['product.create','product.update','product.delete','product.restore','product.clone','product.batch','product.price_adjust','category.save','category.assign','price_list.save'];
+  const consulta={active:true,reason:'automático',message:'Modo consulta: o Bling manda em estoque e pedidos até a troca. Faça a alteração no Bling.',read_posts:[],writes:[],commands};
+  const {dom,document:d,requests}=await setup({products:[z0400()],consulta});
+  dom.window.HTMLElement.prototype.scrollIntoView=()=>{};
+  const env=d.getElementById('environment');
+  assert.ok(env.classList.contains('consulta'));
+  assert.match(env.textContent,/^CONSULTA · O Bling manda em estoque e pedidos até a troca · O cadastro de produtos já se altera aqui/);
+  assert.doesNotMatch(env.textContent,/Aqui só se consulta/);
+  const refuses=(kind)=>dom.window.erpConsultaRefuses('POST','/erp/api/erp-local/commands',kind===undefined?undefined:JSON.stringify({operation_key:'k',kind,payload:{}}));
+  for(const kind of commands)assert.equal(refuses(kind),false,kind);
+  for(const kind of ['product.rename','stock.post','depot.create','order.save',''])assert.equal(refuses(kind),true,kind);
+  assert.equal(refuses(undefined),true);
+  assert.equal(dom.window.erpConsultaRefuses('POST','/api/erp-local/store-sales/labels'),true);
+  d.querySelector('nav [data-page=products]').click();d.querySelector('[data-edit-product="z0400"]').click();
+  const form=d.querySelector('#product-edit-form');
+  assert.ok(!form.classList.contains('read-only'));
+  assert.equal(d.querySelector('header #product-edit-cancel'),null);
+  const strip=form.querySelector('.form-footer');
+  assert.deepEqual([...strip.querySelectorAll('button')].map(b=>b.textContent),['Cancelar','Salvar produto']);
+  // O código continua sendo trocado no Bling até a troca.
+  assert.equal(form.querySelector('#product-rename-open'),null);
+  form.querySelector('[name=name]').value='Nome daqui';
+  strip.querySelector('button:not([type=button])').click();await ticks();
+  assert.deepEqual(requests.map(r=>r.kind),['product.update']);
+  assert.equal(requests[0].payload.data.name,'Nome daqui');
+  assert.doesNotMatch(d.getElementById('notice').textContent,/consulta/i);
+});
+
 test('consulta: Objetos de postagem shows Bling\'s own objects, as Bling lists them, and the menu shows it',async()=>{
   const {dom,document:d}=await setup({consulta:{active:true,reason:'automático',message:'Modo consulta.',read_posts:[]}});
   const plain=dom.window.fetch,asked=[];
@@ -7056,6 +7088,48 @@ test('a light product from the screen state opens in the editor after asking for
   assert.deepEqual(asked.filter(u=>u.includes('/full')),['/api/erp-local/products/dg053.sp/full']);
   assert.equal(d.querySelector('#product-edit-form [name=name]').value,'A17');
   assert.equal(d.querySelector('#product-edit-form [name=voltage]'),null);
+  dom.window.close();
+});
+
+// 02/12/2026 (produção, primeiro dia do cadastro liberado): o segundo salvamento do mesmo produto dentro
+// de um minuto era recusado com "O produto mudou", porque a tela repunha a cópia guardada do produto
+// inteiro, com a versão de antes do primeiro salvamento.
+test('saving the same product twice in a row sends the new version: the kept whole product is dropped after a command',async()=>{
+  let server=0;
+  const light=()=>({sku:'dg053.sp',name:'A17',kind:'simple',components:[],balances:[],price:'10',cost_price:'5',light:true,details:{version:server,status:'active'}});
+  const full=()=>({sku:'dg053.sp',name:'A17',kind:'simple',components:[],balances:[],price:'10',cost_price:'5',details:{version:server,unit:'UN',status:'active'},price_table:null});
+  const {dom,document:d}=await setup({products:[light()]});
+  const fetcher=dom.window.fetch,asked=[],sent=[];
+  dom.window.fetch=async(url,options)=>{
+    if(url==='/api/erp-local/products/dg053.sp/full'){asked.push(server);return {ok:true,status:200,json:async()=>full()};}
+    if(url==='/api/erp-local/commands'){
+      const body=JSON.parse(options.body);sent.push([body.kind,body.payload.version]);
+      if(body.payload.version!==server)return {ok:false,status:409,json:async()=>({code:'product_conflict',message:'O produto mudou. Atualize antes de salvar.'})};
+      server++;return {ok:true,status:200,json:async()=>({sku:'dg053.sp',version:server,replayed:false})};
+    }
+    if(url==='/api/erp-local/state'){const s=await (await fetcher(url,options)).json();return {ok:true,status:200,json:async()=>({...s,products:[light()]})};}
+    return fetcher(url,options);
+  };
+  dom.window.HTMLElement.prototype.scrollIntoView=()=>{};
+  const wait=async()=>{for(let i=0;i<12;i++)await new Promise(r=>setImmediate(r));};
+  const save=async()=>{d.querySelector('#product-edit-form').dispatchEvent(new dom.window.Event('submit',{bubbles:true,cancelable:true}));await wait();};
+  d.querySelector('nav [data-page=products]').click();d.querySelector('[data-edit-product]').click();await wait();
+  await save();
+  assert.doesNotMatch(d.getElementById('notice').textContent,/O produto mudou/);
+  await save();
+  assert.deepEqual(sent,[['product.update',0],['product.update',1]]);
+  // Depois de cada comando o produto inteiro é relido, já com a versão nova.
+  assert.deepEqual(asked,[0,1,2]);
+  assert.doesNotMatch(d.getElementById('notice').textContent,/O produto mudou/);
+  // Outra pessoa salvou no meio: o salvamento é recusado, a tela relê na hora o produto de agora e o
+  // salvamento seguinte já vale.
+  server=5;await save();
+  assert.match(d.getElementById('notice').textContent,/O produto mudou/);
+  assert.deepEqual(asked,[0,1,2,5]);
+  await save();
+  assert.deepEqual(sent.slice(2),[['product.update',2],['product.update',5]]);
+  assert.equal(server,6);
+  assert.doesNotMatch(d.getElementById('notice').textContent,/O produto mudou/);
   dom.window.close();
 });
 

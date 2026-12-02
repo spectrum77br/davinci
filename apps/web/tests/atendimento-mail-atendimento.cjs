@@ -629,7 +629,7 @@ async function principal() {
     // A página passa quem mexe, quem vê, as lojas e o "abrir a conversa" — que
     // abre a conversa de e-mail NA aba E-mail (13/10/2026), nunca na Caixa.
     const paginaTpl = sfc('../pages/atendimento.vue').descriptor.template.content
-    assert.match(paginaTpl, /<LazyAtendimentoMail\s+v-show="!emailConversa"\s+:is-admin="isAdmin"\s+:can-operate="mexe && ehAdmin"\s+:can-read-queues="leFilasEmail"\s+:can-manage-queues="podeExcluirNasFilasEmail"\s+:can-view="canSugerir"\s+:stores="resumo\?\.lojas \|\| \[\]"\s+:waiting="emailEsperando"\s+:waiting-ready="emailContagensProntas"\s+:conversation-counts="emailContagens"\s+:refresh-conversation-counts="carregarContagensEmail"\s+:paused="!!emailConversa"\s+:refresh-tick="emailTique"\s+v-model:remembered-section="emailSecao"\s+@open-conversation="abrirConversaDoEmail"\s+\/>/)
+    assert.match(paginaTpl, /<LazyAtendimentoMail\s+v-show="!emailConversa"\s+:is-admin="isAdmin"\s+:is-role-admin="ehAdmin"\s+:can-operate="mexe && ehAdmin"\s+:can-read-queues="leFilasEmail"\s+:can-manage-queues="podeExcluirNasFilasEmail"\s+:can-view="canSugerir"\s+:stores="resumo\?\.lojas \|\| \[\]"\s+:waiting="emailEsperando"\s+:waiting-ready="emailContagensProntas"\s+:conversation-counts="emailContagens"\s+:refresh-conversation-counts="carregarContagensEmail"\s+:paused="!!emailConversa"\s+:refresh-tick="emailTique"\s+v-model:remembered-section="emailSecao"\s+@open-conversation="abrirConversaDoEmail"\s+\/>/)
     // O número da aba E-mail (o e-mail saiu da Caixa Humano): o que falta responder nele.
     assert.match(paginaTpl, /v-if="a\.value === 'mail' && emailNaoLidas"[\s\S]*?data-marca-email\s*>\{\{ emailNaoLidas > 99 \? '99\+' : emailNaoLidas \}\}<\/span>/)
     // (27/10/2026: a aba E-mail só para admin; 28/10: ou a permissão atendimento_email.)
@@ -1526,6 +1526,31 @@ async function principal() {
     m.estado.confirmouNaoResponde = true
     await Vue.nextTick()
     assert.equal(m.estado.trava, '', 'confirmou: a caixa libera')
+    // A ponte indisponível permite enfileirar. A conversa aberta acompanha a volta
+    // da ponte e preserva a seleção e a confirmação feitas pelo atendente.
+    const avisoPonte = 'A ponte está indisponível. A resposta ficará na fila.'
+    let online = false
+    const fila = montar('../components/AtendimentoEmailResposta.vue', { conversaId: 'c4', mailMessageId: 'e1', versao: 1 }, { respostas: {
+      '/api/atendimento/email/conversas/c4/previa': () => ({ ...p, modo: 'real', aguardando_ponte: !online, avisos: online ? [] : [avisoPonte] }),
+    } })
+    await esperar()
+    assert.match(fila.estado.trava, /Endereço não responder/, 'o aviso da ponte preserva a trava do destinatário')
+    fila.estado.confirmouNaoResponde = true
+    await Vue.nextTick()
+    assert.equal(fila.estado.trava, '')
+    assert.match(await fila.html(), /A resposta ficará na fila/)
+    fila.estado.aberta = false
+    assert.match(await fila.html(), /Envio aguardará a ponte/)
+    online = true
+    await fila.estado.revalidar(true)
+    assert.equal(fila.estado.trava, '')
+    assert.equal(fila.estado.confirmouNaoResponde, true)
+    assert.doesNotMatch(await fila.html(), /Envio aguardará a ponte/)
+    await fila.estado.revalidar(true)
+    assert.equal(fila.chamadas.length, 2, 'a conexão saudável dispensa novas consultas periódicas')
+    await fila.estado.revalidar(false)
+    assert.equal(fila.chamadas.length, 3, 'o botão de atualizar confere também a conexão saudável')
+    assert.ok(fila.chamadas.every((c) => c.metodo === 'GET' && c.url.endsWith('mail_message_id=e1')))
     // Outro e-mail escolhido: a confirmação não vale mais, a prévia é a dele.
     m.reativo.mailMessageId = 'e2'
     await Vue.nextTick(); await esperar()
@@ -1541,6 +1566,8 @@ async function principal() {
     await x.html(); await esperar()
     assert.equal(x.estado.trava, null)
     assert.match(await x.html(), /Esta conversa não é de e-mail da ponte\./)
+    await x.estado.revalidar(true)
+    assert.equal(x.chamadas.length, 2, 'tenta novamente quando a primeira prévia falha')
   }
 
   // ------------------------------------------------ o cartão do e-mail
@@ -1778,7 +1805,11 @@ async function principal() {
     assert.equal(C.ehCartaoDeEmail(null), false)
     assert.match(api('services/mail_atendimento/chamados.py'), /payload=\{ponte\.CHAVE: \{"agrupado_de": str\(origem\.id\)\}\}/)
     assert.match(rotas, /payload=\{ponte\.CHAVE: \{"vinculado": True\}\}/)
-    assert.match(tela, /<AtendimentoEmailResposta\s+v-if="ehEmail && canEdit && !conversa\.somente_leitura && !respondePorOutra"\s+v-model:confirmou-nao-responde="confirmouNaoResponde"\s+v-model:trava="travaEmail"/)
+    const componentePrevia = tela.match(/<AtendimentoEmailResposta\b[^>]*\/>/)?.[0] || ''
+    assert.match(componentePrevia, /v-if="ehEmail && canEdit && !conversa\.somente_leitura && !respondePorOutra"/)
+    assert.match(componentePrevia, /ref="previaEmailRef"/)
+    assert.match(componentePrevia, /v-model:confirmou-nao-responde="confirmouNaoResponde"/)
+    assert.match(componentePrevia, /v-model:trava="travaEmail"/)
     const iPrevia = tela.indexOf('<AtendimentoEmailResposta')
     const iCaixa = tela.indexOf('ref="caixa"')
     assert.ok(iPrevia > 0 && iPrevia < iCaixa, 'a prévia fica logo acima da caixa de resposta')
@@ -1821,16 +1852,18 @@ async function principal() {
     assert.match(trecho(setup, 'function limparCaixa', '\n}'), /emailResponder\.value = null;?\s+confirmouNaoResponde\.value = false/)
 
     // A trava da caixa no e-mail (o trecho de verdade com dublês).
-    function bloqueio({ envio, travaEmail, email = true, canEdit = true }) {
+    function bloqueio({ envio, travaEmail, emailResponder = null, email = true, canEdit = true }) {
       const js = trecho(setup, 'const bloqueioEnvio = computed', 'const podeDigitar') + '\nreturn bloqueioEnvio'
-      return new Function('computed', 'detalhe', 'props', 'sellerCenterDe', 'motivoSellerCenter', 'ERROS', 'AVISO_SO_LEITURA', 'avaliacaoDaConversa', 'ehEmail', 'TRAVAS_GERAIS_DO_EMAIL', 'motivoLegivel', 'travaEmail', 'CODIGOS_CONFIRMAVEIS', 'bloqueioLegivel', 'semConta', js)(
+      return new Function('computed', 'detalhe', 'props', 'sellerCenterDe', 'motivoSellerCenter', 'ERROS', 'AVISO_SO_LEITURA', 'avaliacaoDaConversa', 'ehEmail', 'TRAVAS_GERAIS_DO_EMAIL', 'motivoLegivel', 'travaEmail', 'emailResponder', 'CODIGOS_CONFIRMAVEIS', 'bloqueioLegivel', 'semConta', js)(
         Vue.computed, Vue.ref({ conversa: { plataforma: 'ml', somente_leitura: false, situacao: 'aberta' }, envio }), { canEdit, flags: null }, () => false, () => '', P.ERROS, P.AVISO_SO_LEITURA, Vue.ref(null), Vue.ref(email),
-        R.TRAVAS_GERAIS_DO_EMAIL, P.motivoLegivel, Vue.ref(travaEmail), R.CODIGOS_CONFIRMAVEIS, (x) => x, Vue.ref(false),
+        R.TRAVAS_GERAIS_DO_EMAIL, P.motivoLegivel, Vue.ref(travaEmail), Vue.ref(emailResponder), R.CODIGOS_CONFIRMAVEIS, (x) => x, Vue.ref(false),
       ).value
     }
     assert.equal(bloqueio({ envio: { pode_enviar: false, codigo: 'remetente_nao_responde', motivo: 'NR' }, travaEmail: null }), '', 'sem prévia: o "não responder" não trava (confirmável)')
     assert.equal(bloqueio({ envio: { pode_enviar: false, codigo: 'ja_respondido_pela_caixa', motivo: 'JR' }, travaEmail: null }), '', 'sem prévia: o "já respondido pela caixa" também é confirmável')
     assert.equal(bloqueio({ envio: { pode_enviar: false, codigo: 'remetente_nao_responde', motivo: 'NR' }, travaEmail: 'NR — marque' }), 'NR — marque', 'com a prévia: ela manda')
+    assert.match(bloqueio({ envio: { pode_enviar: true }, emailResponder: 'e1', travaEmail: null }), /Aguarde a prévia do e-mail escolhido/)
+    assert.equal(bloqueio({ envio: { pode_enviar: true }, emailResponder: 'e1', travaEmail: '' }), '', 'a prévia do e-mail escolhido autorizou a resposta')
     assert.equal(bloqueio({ envio: { pode_enviar: true }, travaEmail: 'Suspeito.' }), 'Suspeito.', 'o e-mail escolhido pode ter trava que o mais novo não tem')
     assert.equal(bloqueio({ envio: { pode_enviar: false, codigo: 'envio_desligado', motivo: 'O envio pelo DaVinci está desligado.' }, travaEmail: '' }), P.motivoLegivel('O envio pelo DaVinci está desligado.'), 'trava geral vale sempre')
     assert.equal(bloqueio({ envio: { pode_enviar: false, codigo: 'caixa_sem_envio', motivo: 'Caixa sem envio.' }, travaEmail: null }), 'Caixa sem envio.', 'sem prévia: o motivo do envio')
@@ -1842,7 +1875,7 @@ async function principal() {
     const chamadas = []
     const emitidos = []
     const conversa = Vue.ref({ id: 'aberta', canal: 'email', email_da_ponte: true })
-    const detalhe = Vue.ref({ mensagens: [{ email: { tipo: 'recebido', message_id: 'e1' } }] })
+    const detalhe = Vue.ref({ conversa: conversa.value, mensagens: [{ email: { tipo: 'recebido', message_id: 'e1' } }] })
     const linhas = Vue.ref([{ tipo: 'msg', m: { email: { tipo: 'recebido', message_id: 'e1' } }, de: null }])
     const respondePorOutra = Vue.ref(false)
     const abaAtual = Vue.ref(null)
@@ -2499,9 +2532,9 @@ async function principal() {
     const setupConversa = sfc('../components/AtendimentoConversa.vue').descriptor.scriptSetup.content
     assert.match(setupConversa, /if \(ehEmail\.value\) return false\n\s+if \(sellerCenterDe\(d\.conversa\.plataforma\)\) return true/)
     const js = trecho(setupConversa, 'const bloqueioEnvio = computed', 'const podeDigitar') + '\nreturn bloqueioEnvio'
-    const travaDe = (email) => new Function('computed', 'detalhe', 'props', 'sellerCenterDe', 'motivoSellerCenter', 'ERROS', 'AVISO_SO_LEITURA', 'avaliacaoDaConversa', 'ehEmail', 'TRAVAS_GERAIS_DO_EMAIL', 'motivoLegivel', 'travaEmail', 'CODIGOS_CONFIRMAVEIS', 'bloqueioLegivel', 'semConta', js)(
+    const travaDe = (email) => new Function('computed', 'detalhe', 'props', 'sellerCenterDe', 'motivoSellerCenter', 'ERROS', 'AVISO_SO_LEITURA', 'avaliacaoDaConversa', 'ehEmail', 'TRAVAS_GERAIS_DO_EMAIL', 'motivoLegivel', 'travaEmail', 'emailResponder', 'CODIGOS_CONFIRMAVEIS', 'bloqueioLegivel', 'semConta', js)(
       Vue.computed, Vue.ref({ conversa: { plataforma: 'temu', somente_leitura: false, situacao: 'aberta' }, envio: { pode_enviar: true } }), { canEdit: true, flags: null }, P.sellerCenterDe, P.motivoSellerCenter, P.ERROS, P.AVISO_SO_LEITURA, Vue.ref(null), Vue.ref(email),
-      R.TRAVAS_GERAIS_DO_EMAIL, P.motivoLegivel, Vue.ref(''), R.CODIGOS_CONFIRMAVEIS, (x) => x, Vue.ref(false),
+      R.TRAVAS_GERAIS_DO_EMAIL, P.motivoLegivel, Vue.ref(''), Vue.ref(null), R.CODIGOS_CONFIRMAVEIS, (x) => x, Vue.ref(false),
     ).value
     assert.equal(travaDe(true), '', 'e-mail da Temu: a caixa de resposta do e-mail')
     assert.equal(travaDe(false), P.motivoSellerCenter('temu'), 'o chat da Temu: continua no Seller Center')

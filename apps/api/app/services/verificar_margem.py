@@ -286,6 +286,33 @@ async def refresh_silent(
         )
 
 
+async def travar_pedido(
+    session: AsyncSession, *, pedido_bling: str, bling_id: int | None = None
+) -> None:
+    """Trava as linhas do pedido em bling_orders (SELECT … FOR UPDATE) até o
+    fim da transação de quem chama.
+
+    02/12/2026 — o robô da Margem deixou de reprovar sozinho: o pedido
+    segurado fica 'Pendente', o MESMO aviso do Threema leva Aprovar e Reprovar
+    pra várias pessoas e a revisão de hora em hora também pode soltá-lo. Quem
+    DECIDE sobre o pedido (os dois links do celular, o Aprovar/Reprovar/
+    Pendente da aba, a revisão do robô) trava aqui ANTES de ler o estado e só
+    solta no commit — inclusive durante as chamadas ao Bling. Assim o segundo
+    espera o primeiro terminar e lê a decisão dele, em vez de decidir em cima
+    de leitura velha e gravar por cima (ex.: o robô gravar 'Aprovado' sobre um
+    'Reprovado' feito pelo link no meio da liberação). `numero` OU `bling_id`:
+    o robô chega pelo bling_id, as rotas pelo número. ORDER BY id: todos pegam
+    as linhas na mesma ordem (sem deadlock entre eles)."""
+    await session.execute(
+        text(
+            f"SELECT id FROM {BLING_ORDERS_TABLE} "
+            "WHERE numero = :pedido OR bling_id = :bling_id "
+            "ORDER BY id FOR UPDATE"
+        ),
+        {"pedido": str(pedido_bling), "bling_id": bling_id},
+    )
+
+
 async def patch_status_for_pedido(
     session: AsyncSession,
     *,

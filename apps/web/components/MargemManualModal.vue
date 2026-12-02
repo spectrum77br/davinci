@@ -50,19 +50,21 @@ const emit = defineEmits<{ (e: 'close'): void }>()
         <section class="space-y-1">
           <h3 class="font-semibold">De onde vem a margem mínima</h3>
           <ul class="list-disc pl-5 space-y-1 text-muted-foreground">
-            <li>Da <span class="font-medium text-foreground">Margem mín do próprio produto</span>, quando ela está preenchida no cadastro do produto (Produtos 2). Vale para todas as tags do mesmo código (dg019.ra, dg019.sp…); o kit tem a dele.</li>
+            <li>Da <span class="font-medium text-foreground">Margem mín do próprio produto</span>, quando ela está preenchida no cadastro do produto (tela Estoque). Vale para todas as tags do mesmo código (dg019.ra, dg019.sp…); o kit tem a dele.</li>
             <li>Produto em branco → a do <span class="font-medium text-foreground">cadastro do produto</span> na Precificação (segmento / categoria de venda).</li>
             <li>SKU começando com <span class="font-medium text-foreground">"z"</span> sem cadastro = queima de estoque → usa a mínima do segmento <span class="font-medium text-foreground">Queima de estoque</span> (hoje −15%).</li>
             <li>Sem cadastro nenhum → padrão de <span class="font-medium text-foreground">9%</span>.</li>
-            <li><span class="font-medium text-foreground">Condição Especial</span> ativa e margem dentro da regra especial → margem baixa não trava o pedido (aparece o selo na coluna Margem Mín.). A do <span class="font-medium text-foreground">produto</span> (Produtos 2, período pela data do pedido) vale primeiro: se o produto tem condição no dia do pedido, vale só a dele; senão, as do segmento (período, nome do anúncio ou SKU).</li>
+            <li><span class="font-medium text-foreground">Condição Especial</span> ativa e margem dentro da regra especial → margem baixa não trava o pedido (aparece o selo na coluna Margem Mín.). A do <span class="font-medium text-foreground">produto</span> (tela Estoque, período pela data do pedido) vale primeiro: se o produto tem condição no dia do pedido, vale só a dele; senão, as do segmento (período, nome do anúncio ou SKU).</li>
           </ul>
         </section>
 
         <section class="space-y-1">
           <h3 class="font-semibold">O que o robô faz sozinho (a cada 30 min)</h3>
           <ul class="list-disc pl-5 space-y-1 text-muted-foreground">
-            <li>Pedido pendente por <span class="font-medium text-foreground">margem baixa ou problema de saldo</span> → move no Bling pra <span class="font-medium text-foreground">Aguardando Cancelamento</span>, escreve o recado nas Observações da venda e manda aviso no Threema com link de aprovar pelo celular.</li>
-            <li>Margem <span class="font-medium text-foreground">negativa</span> (abaixo de zero e abaixo da mínima) → já grava <span class="font-medium text-foreground">Reprovado</span> direto; o aviso do Threema diz "reprovado automaticamente" e o link desfaz na hora, se quisermos manter a venda.</li>
+            <li>Pedido pendente por <span class="font-medium text-foreground">margem baixa ou problema de saldo</span> → move no Bling pra <span class="font-medium text-foreground">Aguardando Cancelamento</span> e escreve o recado nas Observações da venda ("segurado para análise"). O pedido <span class="font-medium text-foreground">fica na aba Pendentes</span> até alguém decidir.</li>
+            <!-- 02/12/2026 (dono: "precisamos remover essas regra de reprovar automaticamente"): o robô não reprova mais sozinho — segura e pergunta. -->
+            <li>O robô <span class="font-medium text-foreground">não reprova sozinho</span>: na margem abaixo da mínima o aviso do Threema pergunta <span class="font-medium text-foreground">"aprovar ou reprovar?"</span>, com o link de aprovar e o de reprovar pelo celular. Cada link vale 7 dias e só age enquanto o pedido continua segurado sem decisão — se alguém já decidiu, a página só avisa quem.</li>
+            <li>De hora em hora o robô revê os segurados por margem baixa: se o repasse da plataforma melhorou e a margem passou (mínima ou Condição Especial), ele mesmo aprova e avisa.</li>
             <li>Margem <span class="font-medium text-foreground">acima de 60%</span> → só manda um alerta no Threema (geralmente é custo errado no cadastro do produto), quando o alerta está ligado. Não mexe no pedido e avisa uma única vez.</li>
             <li>O robô <span class="font-medium text-foreground">não segura</span>: divergência de <span class="font-medium text-foreground">frete</span> e o "aguardando saldo" de <span class="font-medium text-foreground">ML, Shopee e TikTok</span> — esses só esperam o repasse; quando ele chega, o pedido aprova sozinho ou vira pendente de margem.</li>
           </ul>
@@ -71,8 +73,9 @@ const emit = defineEmits<{ (e: 'close'): void }>()
         <section class="space-y-1">
           <h3 class="font-semibold">Aprovar e Reprovar</h3>
           <ul class="list-disc pl-5 space-y-1 text-muted-foreground">
-            <li><span class="font-medium text-foreground">Aprovar</span> um pedido segurado (ou auto-reprovado) devolve a venda ao fluxo normal no Bling — sai de Aguardando Cancelamento.</li>
-            <li>O <span class="font-medium text-foreground">link do Threema</span> faz exatamente a mesma coisa que aprovar aqui na aba.</li>
+            <li><span class="font-medium text-foreground">Aprovar</span> um pedido segurado (ou um reprovado antigo do robô) devolve a venda ao fluxo normal no Bling — sai de Aguardando Cancelamento.</li>
+            <li><span class="font-medium text-foreground">Reprovar</span> um pedido segurado confirma o cancelamento: ele continua em Aguardando Cancelamento no Bling.</li>
+            <li>Os <span class="font-medium text-foreground">links do Threema</span> (aprovar e reprovar) fazem exatamente a mesma coisa que os botões aqui na aba.</li>
             <li><span class="font-medium text-foreground">Reprovado</span> some da lista de pendentes; pra achar depois, use a aba Buscar pedido.</li>
           </ul>
         </section>
@@ -80,7 +83,7 @@ const emit = defineEmits<{ (e: 'close'): void }>()
         <section class="space-y-1">
           <h3 class="font-semibold">Botões do topo</h3>
           <ul class="list-disc pl-5 space-y-1 text-muted-foreground">
-            <li><span class="font-medium text-foreground">Informar</span> — mostra quem recebe no Threema os avisos automáticos do robô (pedido segurado, reprovado automático, reavaliação e margem alta). O envio é sempre do robô. Quem recebe e o liga/desliga do alerta de margem alta são escolhidos só por admin, em Cadastros › Envios Threema.</li>
+            <li><span class="font-medium text-foreground">Informar</span> — mostra quem recebe no Threema os avisos automáticos do robô (pedido segurado com a pergunta aprovar ou reprovar, reavaliação e margem alta). O envio é sempre do robô. Quem recebe e o liga/desliga do alerta de margem alta são escolhidos só por admin, em Cadastros › Envios Threema.</li>
             <li><span class="font-medium text-foreground">planilha</span> (admins) — baixa a rentabilidade por pedido no período escolhido.</li>
             <li><span class="font-medium text-foreground">atualizar</span> — força a atualização agora. A aba já se atualiza sozinha a cada 1 minuto.</li>
             <li><span class="font-medium text-foreground">Excel</span> — baixa todas as linhas dos filtros escolhidos (não só a página da tela), com as mesmas colunas da tabela.</li>

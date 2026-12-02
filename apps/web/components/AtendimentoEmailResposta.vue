@@ -45,6 +45,7 @@ export type PreviaEmail = {
   pode_mexer: boolean
   bloqueios: BloqueioEmail[]
   avisos: string[]
+  aguardando_ponte?: boolean
   abrir_no_tuta: string | null
 }
 
@@ -131,7 +132,7 @@ export const LIMITE_RESPOSTA_EMAIL = 10_000
 // o Mac, pelo Tuta) — não "saiu" ainda; o balão mostra quando sair ou falhar.
 export const AVISO_EMAIL_NA_FILA = {
   titulo: 'Resposta na fila do e-mail',
-  texto: 'O Mac do escritório manda pelo Tuta em alguns minutos. O balão mostra quando sair (ou se não sair).',
+  texto: 'A resposta ficou salva. Acompanhe o envio pelo Tuta no histórico desta conversa.',
 }
 
 // Os avisos da prévia sem o que o selo "modo de teste" já diz.
@@ -177,7 +178,7 @@ const erro = ref<string | null>(null)
 const verCitacao = ref(false)
 let geracao = 0
 
-async function carregar() {
+async function carregar(revalidacao = false) {
   const g = ++geracao
   carregando.value = true
   erro.value = null
@@ -187,12 +188,19 @@ async function carregar() {
     previa.value = p
   } catch (e: any) {
     if (g !== geracao) return
-    previa.value = null
+    if (!revalidacao) previa.value = null
     erro.value = erroDaApi(e, 'Não consegui montar a prévia do e-mail').texto
   } finally {
     if (g === geracao) carregando.value = false
   }
 }
+async function revalidar(soPonte: boolean) {
+  if (carregando.value) return
+  const acompanharPonte = previa.value?.aguardando_ponte || previa.value?.bloqueios.some((b) => b.codigo === 'mac_desconectado')
+  if (soPonte && !acompanharPonte && !erro.value) return
+  await carregar(true)
+}
+defineExpose({ revalidar })
 // Outra conversa ou outro e-mail: a confirmação do "não responder" não vale mais.
 watch(() => [props.conversaId, props.mailMessageId], () => {
   confirmouNaoResponde.value = false
@@ -247,7 +255,7 @@ const nAvisos = computed(() => travas.value.length + avisos.value.length)
           class="inline-flex items-center gap-0.5 rounded px-1.5 text-[11px] font-normal"
           :class="travas.length ? 'bg-amber-500/20 text-amber-900 dark:text-amber-200' : 'bg-muted text-muted-foreground'"
           data-email-avisos-selo
-        ><Lock v-if="travas.length" class="size-3" aria-hidden="true" /><TriangleAlert v-else class="size-3" aria-hidden="true" />{{ rotuloDosAvisos(nAvisos) }}</span>
+        ><Lock v-if="travas.length" class="size-3" aria-hidden="true" /><TriangleAlert v-else class="size-3" aria-hidden="true" />{{ previa?.aguardando_ponte && !travas.length ? 'Envio aguardará a ponte' : rotuloDosAvisos(nAvisos) }}</span>
       </button>
       <span v-if="previa?.modo === 'teste'" class="inline-flex items-center gap-0.5 rounded bg-violet-500/15 px-1.5 text-[11px] text-violet-800 dark:text-violet-300" :title="rotuloDoModo(previa.modo)"><FlaskConical class="size-3" />modo de teste</span>
       <Loader2 v-if="carregando" class="size-3 animate-spin" />

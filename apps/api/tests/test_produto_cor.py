@@ -252,9 +252,9 @@ async def test_cores_do_menu_em_ordem_e_tipo_cor_na_tabela_produtos2(client, aut
     auth_as(cena.admin)
     corpo = (await client.get(CADS)).json()
     tipo = next(t for t in corpo["tipos"] if t["chave"] == "cor")
-    assert (tipo["nome"], tipo["tabela"]) == ("Cor", "Produtos 2")
+    assert (tipo["nome"], tipo["tabela"]) == ("Cor", "Estoque")
     linhas = [(c["tipo_nome"], c["nome"], c["tabela"]) for c in corpo["cadastros"]]
-    assert ("Cor", "Azul", "Produtos 2") in linhas and ("Cor", "Vermelho", "Produtos 2") in linhas
+    assert ("Cor", "Azul", "Estoque") in linhas and ("Cor", "Vermelho", "Estoque") in linhas
     # Sem nenhuma cor cadastrada: lista vazia (a tela mostra "Nenhuma cor cadastrada.").
     await db.execute(
         ProdutoCadastro.__table__.delete().where(ProdutoCadastro.tipo_id == cena.tipo_cor.id)

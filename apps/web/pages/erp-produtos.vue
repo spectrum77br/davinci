@@ -11,7 +11,7 @@ definePageMeta({ middleware: ['admin', 'erp'] })
 // M-200 (30/11/2026): a Condição virou a 1ª coluna da lista, logo depois da Descrição (sem o selo
 // Avulso/Salvado ao lado do nome): "Como ler a lista" ganha o item dela, logo depois da Descrição.
 const AJUDA_LISTA = {
-  titulo: 'Produtos 2',
+  titulo: 'Estoque',
   conteudo: [
     {
       titulo: 'Para que serve',

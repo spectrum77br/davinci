@@ -4320,7 +4320,9 @@ async def margem_reavaliar_reprovados(ctx: dict) -> None:
     297400: reprovado com repasse provisório da Shopee, margem final passava
     pela Condição Especial). Rebusca o financeiro do pedido, refresca o
     snapshot e, se a margem oficial agora atende, devolve o pedido ao fluxo
-    como o Aprovar faria. Detalhes em services/margem_auto_hold."""
+    como o Aprovar faria. Desde 02/12/2026 (o robô não reprova mais: segura e
+    pergunta) revisita também os que ele SEGUROU por margem baixa (pino
+    'Pendente', sem decisão de pessoa). Detalhes em services/margem_auto_hold."""
     from app.services.margem_auto_hold import reavaliar_reprovados
 
     async with session_scope() as s:
@@ -6746,7 +6748,8 @@ class WorkerSettings:
         # reconstrói e, fora do `desligado`, o robô segura/reprova e o fiscal
         # confere — ver vigia_margem_tick / vigia_margem_sweep.
         cron(vigia_margem_tick, minute={15, 45}, run_at_startup=False),
-        # Reavaliação dos reprovados pelo robô: de hora em hora, em :35 — fora
+        # Reavaliação dos reprovados (e, desde 02/12/2026, dos segurados por
+        # margem baixa) pelo robô: de hora em hora, em :35 — fora
         # do :15/:45 (snapshot + hold), do :10/:40 (retry do financeiro) e do
         # :20 (period sync). Rebusca financeiro + Bling por pedido; poucos
         # candidatos (≈10 reprovações automáticas/dia). Ver margem_auto_hold.

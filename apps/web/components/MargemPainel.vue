@@ -1544,7 +1544,7 @@ const rangeEnd = computed(() => Math.min(page.value * PAGE_SIZE, total.value))
               <span
                 v-if="r.data_especial"
                 class="ml-1 inline-block rounded bg-amber-100 dark:bg-amber-900/40 px-1 py-px text-[10px] font-medium text-amber-800 dark:text-amber-300 align-middle"
-                title="Condição Especial ativa: o pedido casa com a condição cadastrada (período pela DATA DO PEDIDO; na do segmento, também nome do anúncio e/ou SKU) e a margem passa na regra especial — margem abaixo da mínima não trava. A do produto (cadastro do produto no Produtos 2) vale primeiro; sem ela, a do segmento (Cadastros → Segmentos)"
+                title="Condição Especial ativa: o pedido casa com a condição cadastrada (período pela DATA DO PEDIDO; na do segmento, também nome do anúncio e/ou SKU) e a margem passa na regra especial — margem abaixo da mínima não trava. A do produto (cadastro do produto na tela Estoque) vale primeiro; sem ela, a do segmento (Cadastros → Segmentos)"
               >especial</span>
             </td>
             <td class="px-2 py-1 whitespace-nowrap text-muted-foreground border-l-[3px] border-gray-400 dark:border-gray-600">{{ r.situacao || '—' }}</td>
@@ -1654,9 +1654,9 @@ const rangeEnd = computed(() => Math.min(page.value * PAGE_SIZE, total.value))
       contexto="margem"
       chave="margem.pedido_segurado"
       somente-cadastro
-      titulo="Pedido segurado ou reprovado"
+      titulo="Pedido segurado (aprovar ou reprovar?)"
       :chaves-extras="CHAVES_MARGEM_EXTRAS"
-      descricao="Os avisos da Margem são automáticos — o robô manda na hora que segura, reprova (com o link de aprovar pelo celular), revê ou desconfia de um pedido. Só sai aviso com o Robô da Margem ligado em Ouvidoria › Robôs."
+      descricao="Os avisos da Margem são automáticos — o robô manda na hora que segura um pedido para análise (perguntando se aprova ou reprova, com o link de aprovar e o de reprovar pelo celular), revê ou desconfia de um pedido. O robô não reprova sozinho. Só sai aviso com o Robô da Margem ligado em Ouvidoria › Robôs."
       @close="informarMargemOpen = false"
     />
 

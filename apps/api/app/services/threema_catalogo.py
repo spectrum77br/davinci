@@ -493,16 +493,20 @@ def _servidor() -> list[EnvioDef]:
         # alta" é o liga/desliga do 27, gravado direto no robô. Quem vê a
         # Margem pelo botão Informar (admin e o gerente) vê quem recebe.
         E(
-            K.MARGEM_PEDIDO_SEGURADO, "Margem", None, "Pedido segurado ou reprovado",
-            "O Robô da Margem segurou ou reprovou um pedido, com o link de aprovar pelo "
-            "celular. Uma mensagem por pedido.",
+            # 02/12/2026: o robô não reprova mais — segura e pergunta, com os
+            # links de aprovar e de reprovar pelo celular.
+            K.MARGEM_PEDIDO_SEGURADO, "Margem", None, "Pedido segurado (aprovar ou reprovar?)",
+            "O Robô da Margem segurou um pedido para análise e pergunta se aprova ou "
+            "reprova, com o link de aprovar e o de reprovar pelo celular. Uma mensagem "
+            "por pedido.",
             "evento", "na rodada do robô (:15/:45)", "servidor", "margem",
             L(robo="vigia_margem", grupo=G_ROBO_MARGEM), depende_de=(_DEP_ROBO_MARGEM,),
             fatia="F3", leitura="informar:margem_auto", migrado=True,
         ),
         E(
-            K.MARGEM_REAVALIACAO, "Margem", None, "Reavaliação de reprovados",
-            "Pedido reprovado que a revisão liberou ou devolveu para análise.",
+            K.MARGEM_REAVALIACAO, "Margem", None, "Reavaliação de segurados e reprovados",
+            "Pedido segurado ou reprovado pelo robô que a revisão liberou ou devolveu "
+            "para análise.",
             "evento", "na revisão das :35", "servidor", "margem",
             L(robo="vigia_margem", grupo=G_ROBO_MARGEM), depende_de=(_DEP_ROBO_MARGEM,),
             fatia="F3", leitura="informar:margem_auto", migrado=True,

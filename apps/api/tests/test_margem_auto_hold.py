@@ -9,6 +9,12 @@ situação no snapshot ao Aprovar um pedido segurado (sem ele a linha aprovada
 sumia de todas as abas até o próximo rebuild) e a conferência da situação AO
 VIVO antes de segurar (02/10, caso 291997: o robô segurava de novo pedido que
 o Bling já tinha em Aguardando Cancelamento).
+
+02/12/2026 (dono: "precisamos remover essas regra de reprovar
+automaticamente"): margem abaixo da mínima também só SEGURA — pino 'Pendente',
+a linha fica na aba Pendentes, o recado diz "segurado para análise (margem X%
+abaixo da mínima Y%)" e o Threema pergunta "aprovar ou reprovar?" com os dois
+links. Os testes que antes esperavam 'Reprovado' foram trocados para o hold.
 """
 
 from __future__ import annotations
@@ -241,36 +247,41 @@ async def _audits(db: AsyncSession, pedido: str) -> list[dict]:
     ]
 
 
-async def test_reprova_pendente_em_aberto_por_margem_baixa(db: AsyncSession):
-    """Margem baixa POSITIVA (5% < 10%) reprova direto (11/09): recado no
-    Bling, 83955 e pino 'Reprovado' — o segurar-sem-reprovar ('Pendente') fica
-    só pro saldo divergente e pro 'Pendente' gravado na mão."""
+async def test_segura_pendente_em_aberto_por_margem_baixa(db: AsyncSession):
+    """Margem baixa POSITIVA (5% < 10%) SEGURA para análise (02/12/2026; de
+    11/09 a 02/12 reprovava direto): recado no Bling com os números, 83955 e
+    pino 'Pendente' — a linha fica na aba Pendentes pra alguém decidir. Nada
+    de "reprovado automaticamente"."""
     await _seed_pedido(db, pedido="291670", bling_id=111)
     fake = FakeBling(observacoes="obs antiga do pedido")
 
     res = await margem_auto_hold.run(db, client=fake, hoje=HOJE)
 
-    assert res == {"held": 0, "reprovados": 1, "pulados": 0, "failed": 0, "alertas": 0}
+    assert res == {"held": 1, "reprovados": 0, "pulados": 0, "failed": 0, "alertas": 0}
     # Bling: recado datado NO TOPO preservando o texto antigo, depois situação.
     assert fake.get_calls == [111]
     assert len(fake.put_bodies) == 1
     obs = fake.put_bodies[0][1]["observacoes"]
-    assert obs.startswith("21/08 - Margem DaVinci: pedido reprovado automaticamente")
-    assert "margem abaixo do mínimo" in obs
+    assert obs.startswith(
+        "21/08 - Margem DaVinci: pedido segurado para análise "
+        "(margem 5% abaixo da mínima 10%) — situação movida para Aguardando Cancelamento."
+    )
+    assert "reprovado" not in obs
     assert obs.endswith("\nobs antiga do pedido")
     assert fake.situacao_calls == [(111, 83955)]
-    # Espelhos locais: bling_orders + snapshot com o pino 'Reprovado'.
+    # Espelhos locais: bling_orders + snapshot com o pino 'Pendente'.
     order = (
         await db.execute(
             text("SELECT situacao, status FROM bling_orders WHERE bling_id = 111")
         )
     ).one()
-    assert tuple(order) == ("83955", "Reprovado")
+    assert tuple(order) == ("83955", "Pendente")
     snap = await _snapshot(db, "291670")
     assert snap["situacao"] == "83955"
     assert snap["situacao_nome"] == "Aguardando Cancelamento"
-    assert snap["bling_status_margem"] == "Reprovado"
-    # Auditoria: situação E status como ação do robô (mudado_por NULL).
+    assert snap["bling_status_margem"] == "Pendente"
+    # Auditoria: situação E a marca de "segurado por margem" (status →
+    # 'Pendente') como ação do robô (mudado_por NULL).
     audits = sorted(await _audits(db, "291670"), key=lambda a: a["acao"])
     assert audits == [
         {
@@ -283,7 +294,7 @@ async def test_reprova_pendente_em_aberto_por_margem_baixa(db: AsyncSession):
         {
             "acao": "status",
             "valor_antigo": None,
-            "valor_novo": "Reprovado",
+            "valor_novo": "Pendente",
             "origem": "margens_auto",
             "mudado_por": None,
         },
@@ -306,14 +317,12 @@ async def test_segundo_tick_nao_repete(db: AsyncSession):
 async def test_observacao_ja_escrita_hoje_nao_duplica(db: AsyncSession):
     """PUT de ontem OK mas situação falhou → retry do dia só refaz a situação."""
     await _seed_pedido(db, pedido="291670", bling_id=111)
-    linha = f"{HOJE:%d/%m} - " + margem_auto_hold._mensagem(
-        "margem abaixo do mínimo", reprovado=True
-    )
+    linha = f"{HOJE:%d/%m} - " + margem_auto_hold._mensagem("margem 5% abaixo da mínima 10%")
     fake = FakeBling(observacoes=linha)
 
     res = await margem_auto_hold.run(db, client=fake, hoje=HOJE)
 
-    assert res == {"held": 0, "reprovados": 1, "pulados": 0, "failed": 0, "alertas": 0}
+    assert res == {"held": 1, "reprovados": 0, "pulados": 0, "failed": 0, "alertas": 0}
     assert fake.put_bodies == []  # compose idempotente: nada a reescrever
     assert fake.situacao_calls == [(111, 83955)]
 
@@ -402,7 +411,7 @@ async def test_nao_segura_ml_shopee_tiktok_por_saldo(db: AsyncSession):
     (_ATTENTION_SALDO_SQL as exclui) e líquido NULL vira "aguardando saldo da
     plataforma" SÓ na aba (_ATTENTION_SALDO_AGUARDANDO_SQL, excluído no WHERE
     de _candidatos_sql — versão da noite: pendente sem hold, para não repetir
-    os 13 holds à toa). Margem baixa continua entrando (e reprova direto, 11/09)."""
+    os 13 holds à toa). Margem baixa continua entrando (e só segura, 02/12/2026)."""
     await _seed_pedido(
         db, pedido="501", bling_id=501, margem_baixa=False, saldo_gap=True,
         plataforma="ml",
@@ -426,9 +435,9 @@ async def test_nao_segura_ml_shopee_tiktok_por_saldo(db: AsyncSession):
 
     res = await margem_auto_hold.run(db, client=fake, hoje=HOJE)
 
-    assert res == {"held": 0, "reprovados": 1, "pulados": 0, "failed": 0, "alertas": 0}
+    assert res == {"held": 1, "reprovados": 0, "pulados": 0, "failed": 0, "alertas": 0}
     assert fake.situacao_calls == [(503, 83955)]
-    assert "margem abaixo do mínimo" in fake.put_bodies[0][1]["observacoes"]
+    assert "margem 5% abaixo da mínima 10%" in fake.put_bodies[0][1]["observacoes"]
 
 
 async def test_amazon_sem_repasse_decide_pela_margem_do_bling(db: AsyncSession):
@@ -437,15 +446,15 @@ async def test_amazon_sem_repasse_decide_pela_margem_do_bling(db: AsyncSession):
     pedido Amazon era segurado por "aguardando saldo da plataforma" e
     liberado na mão (caso 297371, 15/09). Agora líquido NULL não é pendência
     na Amazon: a margem decide pela âncora Bling (valor_base − frete − taxa
-    + reembolso vs custo) — saudável passa sem hold, abaixo da mínima reprova
-    direto (regra de 11/09). Divergência com repasse REAL presente continua
-    segurando (ramo b)."""
+    + reembolso vs custo) — saudável passa sem hold, abaixo da mínima segura
+    (02/12/2026; de 11/09 a 02/12 reprovava). Divergência com repasse REAL
+    presente continua segurando (ramo b)."""
     # 601: saldo Bling 100, custo 80 → 25% ≥ 10%: passa, sem hold.
     await _seed_pedido(
         db, pedido="601", bling_id=601, margem_null=True, saldo_aguardando=True,
         custo=80,
     )
-    # 602: saldo Bling 100, custo 95 → 5,3% < 10%: reprova direto pelo Bling.
+    # 602: saldo Bling 100, custo 95 → 5,3% < 10%: segura pela margem do Bling.
     await _seed_pedido(
         db, pedido="602", bling_id=602, margem_null=True, saldo_aguardando=True,
         custo=95,
@@ -458,13 +467,13 @@ async def test_amazon_sem_repasse_decide_pela_margem_do_bling(db: AsyncSession):
 
     res = await margem_auto_hold.run(db, client=fake, hoje=HOJE)
 
-    assert res == {"held": 1, "reprovados": 1, "pulados": 0, "failed": 0, "alertas": 0}
+    assert res == {"held": 2, "reprovados": 0, "pulados": 0, "failed": 0, "alertas": 0}
     assert sorted(fake.situacao_calls) == [(602, 83955), (603, 83955)]
     obs = {bid: body["observacoes"] for bid, body in fake.put_bodies}
-    assert "margem abaixo do mínimo" in obs[602]
+    assert "margem 5,3% abaixo da mínima 10%" in obs[602]
     assert "aguardando" not in obs[602]
     assert "saldo divergente" in obs[603]
-    # Só o 602 (reprovado) e o 603 (segurado) mudam de situação no espelho.
+    # Só o 602 e o 603 (os dois segurados) mudam de situação no espelho.
     situacoes = {
         r.numero: r.situacao
         for r in (await db.execute(text("SELECT numero, situacao FROM bling_orders"))).all()
@@ -479,13 +488,13 @@ async def test_magalu_sem_adaptador_decide_pela_margem_do_bling(db: AsyncSession
     Shopee/ML/Amazon/TikTok): o líquido real NUNCA chega, e todo pedido Magalu
     era segurado por "aguardando saldo da plataforma" (caso 299836, 30/09,
     margem Bling de 193%). Agora segue a regra da Amazon: saudável pela âncora
-    Bling passa sem hold, abaixo da mínima reprova direto."""
+    Bling passa sem hold, abaixo da mínima segura (02/12/2026)."""
     # 701: saldo Bling 100, custo 80 → 25% ≥ 10%: passa, sem hold.
     await _seed_pedido(
         db, pedido="701", bling_id=701, margem_null=True, saldo_aguardando=True,
         custo=80, plataforma="magalu",
     )
-    # 702: saldo Bling 100, custo 95 → 5,3% < 10%: reprova direto pelo Bling.
+    # 702: saldo Bling 100, custo 95 → 5,3% < 10%: segura pela margem do Bling.
     await _seed_pedido(
         db, pedido="702", bling_id=702, margem_null=True, saldo_aguardando=True,
         custo=95, plataforma="magalu",
@@ -494,11 +503,11 @@ async def test_magalu_sem_adaptador_decide_pela_margem_do_bling(db: AsyncSession
 
     res = await margem_auto_hold.run(db, client=fake, hoje=HOJE)
 
-    assert res == {"held": 0, "reprovados": 1, "pulados": 0, "failed": 0, "alertas": 0}
+    assert res == {"held": 1, "reprovados": 0, "pulados": 0, "failed": 0, "alertas": 0}
     assert fake.situacao_calls == [(702, 83955)]
     obs = {bid: body["observacoes"] for bid, body in fake.put_bodies}
     assert 701 not in obs
-    assert "margem abaixo do mínimo" in obs[702]
+    assert "margem 5,3% abaixo da mínima 10%" in obs[702]
     assert "aguardando" not in obs[702]
 
 
@@ -506,13 +515,13 @@ async def test_temu_sem_adaptador_decide_pela_margem_do_bling(db: AsyncSession):
     """Temu também não tem adaptador financeiro: o saldo nunca chega e o pedido
     ficava segurado por "aguardando saldo da plataforma" até alguém aprovar na
     mão (305821, 305980). Segue a regra da Magalu: saudável pela âncora Bling
-    passa sem hold, abaixo da mínima reprova direto."""
+    passa sem hold, abaixo da mínima segura (02/12/2026)."""
     # 703: saldo Bling 100, custo 80 → 25% ≥ 10%: passa, sem hold.
     await _seed_pedido(
         db, pedido="703", bling_id=703, margem_null=True, saldo_aguardando=True,
         custo=80, plataforma="temu",
     )
-    # 704: saldo Bling 100, custo 95 → 5,3% < 10%: reprova direto pelo Bling.
+    # 704: saldo Bling 100, custo 95 → 5,3% < 10%: segura pela margem do Bling.
     await _seed_pedido(
         db, pedido="704", bling_id=704, margem_null=True, saldo_aguardando=True,
         custo=95, plataforma="temu",
@@ -521,11 +530,11 @@ async def test_temu_sem_adaptador_decide_pela_margem_do_bling(db: AsyncSession):
 
     res = await margem_auto_hold.run(db, client=fake, hoje=HOJE)
 
-    assert res == {"held": 0, "reprovados": 1, "pulados": 0, "failed": 0, "alertas": 0}
+    assert res == {"held": 1, "reprovados": 0, "pulados": 0, "failed": 0, "alertas": 0}
     assert fake.situacao_calls == [(704, 83955)]
     obs = {bid: body["observacoes"] for bid, body in fake.put_bodies}
     assert 703 not in obs
-    assert "margem abaixo do mínimo" in obs[704]
+    assert "margem 5,3% abaixo da mínima 10%" in obs[704]
     assert "aguardando" not in obs[704]
 
 
@@ -539,13 +548,13 @@ async def test_obs_rejeitada_pelo_bling_ainda_segura_o_pedido(db: AsyncSession):
 
     res = await margem_auto_hold.run(db, client=fake, hoje=HOJE)
 
-    assert res == {"held": 0, "reprovados": 1, "pulados": 0, "failed": 0, "alertas": 0}
+    assert res == {"held": 1, "reprovados": 0, "pulados": 0, "failed": 0, "alertas": 0}
     assert fake.put_bodies == []  # recado rejeitado
     assert fake.situacao_calls == [(444, 83955)]
     snap = await _snapshot(db, "291676")
     assert snap["situacao"] == "83955"
-    assert snap["bling_status_margem"] == "Reprovado"
-    assert len(await _audits(db, "291676")) == 2  # situação + status
+    assert snap["bling_status_margem"] == "Pendente"
+    assert len(await _audits(db, "291676")) == 2  # situação + status (marca da margem)
 
 
 async def test_obs_erro_transiente_nao_segura_e_deixa_pro_retry(db: AsyncSession):
@@ -590,8 +599,9 @@ async def test_robo_desligado_no_painel_nao_mexe_em_nada(db: AsyncSession, robo_
 async def test_robo_silencioso_segura_mas_nao_manda_threema(
     db: AsyncSession, monkeypatch, robo_margem
 ):
-    """`silencioso`: o robô age igual (reprova no Bling), mas NENHUM Threema
-    sai — nem o do link de aprovar pelo celular, mesmo com a lista cheia."""
+    """`silencioso`: o robô age igual (segura no Bling), mas NENHUM Threema
+    sai — nem a pergunta com os links de aprovar e reprovar pelo celular,
+    mesmo com a lista cheia."""
     from app.services import threema
 
     await _seed_pedido(db, pedido="291670", bling_id=111)
@@ -610,9 +620,10 @@ async def test_robo_silencioso_segura_mas_nao_manda_threema(
 
     res = await margem_auto_hold.run(db, client=fake, hoje=HOJE)
 
-    assert res == {"held": 0, "reprovados": 1, "pulados": 0, "failed": 0, "alertas": 0}
+    assert res == {"held": 1, "reprovados": 0, "pulados": 0, "failed": 0, "alertas": 0}
     assert fake.situacao_calls == [(111, 83955)]
     assert enviados == []
+    assert (await _snapshot(db, "291670"))["bling_status_margem"] == "Pendente"
 
 
 async def test_falha_num_pedido_nao_derruba_os_demais(db: AsyncSession):
@@ -622,7 +633,7 @@ async def test_falha_num_pedido_nao_derruba_os_demais(db: AsyncSession):
 
     res = await margem_auto_hold.run(db, client=fake, hoje=HOJE)
 
-    assert res == {"held": 0, "reprovados": 1, "pulados": 0, "failed": 1, "alertas": 0}
+    assert res == {"held": 1, "reprovados": 0, "pulados": 0, "failed": 1, "alertas": 0}
     assert fake.situacao_calls == [(222, 83955)]
     # O que falhou ficou como estava (rollback) e continua candidato.
     snap_fail = await _snapshot(db, "100")
@@ -632,7 +643,7 @@ async def test_falha_num_pedido_nao_derruba_os_demais(db: AsyncSession):
     # O que deu certo foi espelhado + auditado.
     snap_ok = await _snapshot(db, "200")
     assert snap_ok["situacao"] == "83955"
-    assert len(await _audits(db, "200")) == 2  # situação + status (reprovado)
+    assert len(await _audits(db, "200")) == 2  # situação + status (marca da margem)
 
 
 def _margem_permissions() -> dict:
@@ -1002,18 +1013,21 @@ async def test_nao_segura_margem_baixa_em_data_especial(db: AsyncSession):
 
     res = await margem_auto_hold.run(db, client=fake, hoje=HOJE)
 
-    assert res == {"held": 0, "reprovados": 1, "pulados": 0, "failed": 0, "alertas": 0}
+    assert res == {"held": 1, "reprovados": 0, "pulados": 0, "failed": 0, "alertas": 0}
     assert fake.situacao_calls == [(602, 83955)]
     snap_isento = await _snapshot(db, "291690")
     assert snap_isento["situacao"] == "6"
     assert snap_isento["bling_status_margem"] is None
 
 
-async def test_reprovo_avisa_threema_cadastrado(db: AsyncSession, monkeypatch, robo_margem):
+async def test_hold_por_margem_pergunta_no_threema_com_os_dois_links(
+    db: AsyncSession, monkeypatch, robo_margem
+):
     """Com destinatários na lista do Robô da Margem (Ouvidoria — a mesma que
     o modal Informar da Margem edita), o robô manda NA HORA uma mensagem por pedido com
-    conta, motivo, margem vs mínima e lucro — margem baixa positiva já sai
-    como "reprovado automaticamente" (11/09). Sem cadastro, nada é enviado —
+    conta, motivo, margem vs mínima e lucro. Desde 02/12/2026 a margem baixa
+    NÃO é reprovada: o aviso pergunta "aprovar ou reprovar?" e traz os dois
+    links — cada token vale só pra SUA ação. Sem cadastro, nada é enviado —
     coberto pelos demais testes, que rodam sem config e sem fake."""
     from app.services import threema
 
@@ -1041,28 +1055,74 @@ async def test_reprovo_avisa_threema_cadastrado(db: AsyncSession, monkeypatch, r
 
     res = await margem_auto_hold.run(db, client=FakeBling(), hoje=HOJE)
 
-    assert res == {"held": 0, "reprovados": 1, "pulados": 0, "failed": 0, "alertas": 0}
+    assert res == {"held": 1, "reprovados": 0, "pulados": 0, "failed": 0, "alertas": 0}
     assert len(enviados) == 1
     msg, recipients = enviados[0]
     assert recipients == ["AAAA1111", "BBBB2222"]
+    assert "reprovado automaticamente" not in msg
     linhas = msg.splitlines()
-    assert linhas[:6] == [
-        "DaVinci — Margem: pedido reprovado automaticamente",
+    assert linhas[:7] == [
+        "DaVinci — Margem: pedido segurado — aprovar ou reprovar?",
         "Pedido 291670 — ml Loja ML",
+        # 02/12/2026: a pergunta leva o SKU (produto/SKU) — o seed não tem
+        # nome de produto, só o SKU.
+        "SKU: sku-291670",
         "Motivo: margem abaixo do mínimo",
         "Margem: 5% (mínimo 10%)",
         "Lucro: R$ -15,50",
-        "Reprovado por margem abaixo do mínimo — situação movida para Aguardando "
-        "Cancelamento. Se quiser manter a venda, aprove pelo link.",
+        "Segurado para análise por margem abaixo da mínima — situação movida para "
+        "Aguardando Cancelamento. Aprovar devolve o pedido ao fluxo; Reprovar "
+        "confirma o cancelamento.",
     ]
-    # Última linha: link público de aprovação com token que valida de volta
-    # pro MESMO pedido (o exp muda a cada run, então não dá pra fixar a URL).
+    # Os dois links públicos: cada token valida de volta pro MESMO pedido SÓ
+    # na sua ação (o exp muda a cada run, então não dá pra fixar a URL).
     from app.services import aprovar_link
 
-    prefixo = "Aprovar pelo celular: http://localhost:3000/api/aprovar/"
-    assert linhas[6].startswith(prefixo)
-    assert aprovar_link.validar_token(linhas[6].removeprefix(prefixo)) == "291670"
-    assert len(linhas) == 7
+    pre_aprovar = "Aprovar pelo celular: http://localhost:3000/api/aprovar/"
+    pre_reprovar = "Reprovar pelo celular: http://localhost:3000/api/reprovar/"
+    assert linhas[7].startswith(pre_aprovar)
+    assert linhas[8].startswith(pre_reprovar)
+    t_aprovar = linhas[7].removeprefix(pre_aprovar)
+    t_reprovar = linhas[8].removeprefix(pre_reprovar)
+    assert aprovar_link.validar_token(t_aprovar) == "291670"
+    assert aprovar_link.validar_token(t_reprovar, acao="reprovar") == "291670"
+    assert aprovar_link.validar_token(t_aprovar, acao="reprovar") is None
+    assert aprovar_link.validar_token(t_reprovar) is None
+    assert len(linhas) == 9
+
+
+async def test_hold_por_saldo_divergente_mantem_o_aviso_de_antes(
+    db: AsyncSession, monkeypatch, robo_margem
+):
+    """02/12/2026 mexeu só na margem baixa: o hold por saldo divergente segue
+    com o aviso de sempre ("segurado para análise", só o link de aprovar) e
+    sem a marca de margem na auditoria (a revisão de hora em hora não o
+    solta)."""
+    await _seed_pedido(
+        db, pedido="291680", bling_id=180, margem_baixa=False, saldo_gap=True,
+        plataforma="amazon", loja="Amazon kfa",
+    )
+    await robo_margem(lista="AAAA1111")
+    await db.commit()
+    enviados = _capturar_threema(monkeypatch)
+    fake = FakeBling()
+
+    res = await margem_auto_hold.run(db, client=fake, hoje=HOJE)
+
+    assert res == {"held": 1, "reprovados": 0, "pulados": 0, "failed": 0, "alertas": 0}
+    assert "(saldo divergente)" in fake.put_bodies[0][1]["observacoes"]
+    assert await _bling_order(db, 180) == ("83955", "Pendente")
+    assert [a["acao"] for a in await _audits(db, "291680")] == ["situacao"]
+    assert len(enviados) == 1
+    linhas = enviados[0].splitlines()
+    assert linhas[0] == "DaVinci — Margem: pedido segurado para análise"
+    assert linhas[-2] == (
+        "Situação movida para Aguardando Cancelamento. Aprovar devolve o pedido ao fluxo."
+    )
+    assert linhas[-1].startswith("Aprovar pelo celular: http://localhost:3000/api/aprovar/")
+    assert "reprovar" not in enviados[0].lower()
+    # A linha do SKU é só da pergunta da margem baixa: este aviso fica igual.
+    assert "SKU:" not in enviados[0]
 
 
 async def test_hold_falha_no_threema_nao_desfaz_o_hold(
@@ -1086,40 +1146,42 @@ async def test_hold_falha_no_threema_nao_desfaz_o_hold(
 
     res = await margem_auto_hold.run(db, client=FakeBling(), hoje=HOJE)
 
-    assert res == {"held": 0, "reprovados": 1, "pulados": 0, "failed": 0, "alertas": 0}
+    assert res == {"held": 1, "reprovados": 0, "pulados": 0, "failed": 0, "alertas": 0}
     snap = await _snapshot(db, "291670")
     assert snap["situacao"] == "83955"
-    assert snap["bling_status_margem"] == "Reprovado"
+    assert snap["bling_status_margem"] == "Pendente"
 
 
-# ---- margem negativa reprova direto (Eduardo 02/09; desde 11/09 toda margem
-# abaixo da mínima reprova — os testes abaixo seguem valendo) ----
+# ---- margem negativa (Eduardo 02/09: reprovava direto; de 11/09 a 02/12/2026
+# toda margem abaixo da mínima reprovava; desde 02/12/2026 só segura) ----
 
 
-async def test_margem_negativa_reprova_automatico(db: AsyncSession):
-    """Margem NEGATIVA abaixo da mínima → em vez do pino 'Pendente', o robô
-    já grava 'Reprovado' (bling_orders + snapshot): mesmos passos no Bling
-    (recado nas Observações + 83955), e a auditoria registra situação E
-    status como ação do robô."""
+async def test_margem_negativa_tambem_so_segura(db: AsyncSession):
+    """Margem NEGATIVA abaixo da mínima: desde 02/12/2026 é como qualquer
+    margem baixa — pino 'Pendente' (bling_orders + snapshot), recado
+    "segurado para análise" com os números + 83955, e a auditoria registra
+    situação E a marca de margem como ação do robô."""
     await _seed_pedido(db, pedido="291670", bling_id=111, margem=-0.05)
     fake = FakeBling(observacoes="obs antiga")
 
     res = await margem_auto_hold.run(db, client=fake, hoje=HOJE)
 
-    assert res == {"held": 0, "reprovados": 1, "pulados": 0, "failed": 0, "alertas": 0}
+    assert res == {"held": 1, "reprovados": 0, "pulados": 0, "failed": 0, "alertas": 0}
     obs = fake.put_bodies[0][1]["observacoes"]
-    assert obs.startswith("21/08 - Margem DaVinci: pedido reprovado automaticamente")
-    assert "margem abaixo do mínimo" in obs
+    assert obs.startswith(
+        "21/08 - Margem DaVinci: pedido segurado para análise (margem -5% abaixo da mínima 10%)"
+    )
+    assert "reprovado" not in obs
     assert fake.situacao_calls == [(111, 83955)]
     order = (
         await db.execute(
             text("SELECT situacao, status FROM bling_orders WHERE bling_id = 111")
         )
     ).one()
-    assert tuple(order) == ("83955", "Reprovado")
+    assert tuple(order) == ("83955", "Pendente")
     snap = await _snapshot(db, "291670")
     assert snap["situacao"] == "83955"
-    assert snap["bling_status_margem"] == "Reprovado"
+    assert snap["bling_status_margem"] == "Pendente"
     # Auditoria (ordem por ação: os dois registros saem no mesmo commit).
     audits = sorted(await _audits(db, "291670"), key=lambda a: a["acao"])
     assert audits == [
@@ -1133,19 +1195,19 @@ async def test_margem_negativa_reprova_automatico(db: AsyncSession):
         {
             "acao": "status",
             "valor_antigo": None,
-            "valor_novo": "Reprovado",
+            "valor_novo": "Pendente",
             "origem": "margens_auto",
             "mudado_por": None,
         },
     ]
 
 
-async def test_margem_negativa_some_da_listagem_mas_aparece_na_busca(
+async def test_margem_baixa_segurada_fica_na_aba_pendentes(
     client, db: AsyncSession, make_user, auth_as
 ):
-    """Auto-reprovado (83955 + 'Reprovado') sai da listagem como o Reprovar
-    no clique; o resgate na UI é a aba Buscar pedido (lookup sem filtro de
-    situação) — além do link do aviso Threema."""
+    """02/12/2026: o segurado por margem baixa (83955 + 'Pendente') FICA na
+    listagem e na aba Pendentes (antes, reprovado, sumia) — a pessoa decide
+    ali. A aba Buscar pedido continua achando também."""
     user = await make_user(permissions=_margem_permissions())
     auth_as(user)
     await _seed_pedido(db, pedido="291670", bling_id=111, margem=-0.05)
@@ -1153,8 +1215,17 @@ async def test_margem_negativa_some_da_listagem_mas_aparece_na_busca(
 
     response = await client.get("/api/margens/marketplace")
     assert response.status_code == 200
-    pedidos = {item["pedido_bling"] for item in response.json()["items"]}
-    assert "291670" not in pedidos
+    itens = response.json()["items"]
+    assert {item["pedido_bling"] for item in itens} == {"291670"}
+    assert itens[0]["status"] == "Pendente"
+
+    response = await client.get("/api/margens/marketplace?status=Pendente")
+    assert response.status_code == 200
+    assert {item["pedido_bling"] for item in response.json()["items"]} == {"291670"}
+
+    response = await client.get("/api/margens/marketplace?status=Reprovado")
+    assert response.status_code == 200
+    assert response.json()["items"] == []
 
     response = await client.get("/api/margens/marketplace/lookup?pedido=291670")
     assert response.status_code == 200
@@ -1200,27 +1271,28 @@ async def test_filtro_status_reprovado_mostra_o_que_a_triagem_esconde(
     assert "500" not in await pedidos("?status=Reprovado&situacao=all")
 
 
-async def test_margem_negativa_acima_da_minima_negativa_nao_reprova(db: AsyncSession):
+async def test_margem_negativa_acima_da_minima_negativa_nao_segura(db: AsyncSession):
     """Régua da Queima de estoque (mínima -15%): margem -11% ≥ -15% não é
-    pendência nenhuma (nada acontece); -20% < -15% reprova direto."""
+    pendência nenhuma (nada acontece); -20% < -15% segura (02/12/2026)."""
     await _seed_pedido(db, pedido="401", bling_id=401, margem=-0.11, minima=-0.15)
     await _seed_pedido(db, pedido="402", bling_id=402, margem=-0.20, minima=-0.15)
     fake = FakeBling()
 
     res = await margem_auto_hold.run(db, client=fake, hoje=HOJE)
 
-    assert res == {"held": 0, "reprovados": 1, "pulados": 0, "failed": 0, "alertas": 0}
+    assert res == {"held": 1, "reprovados": 0, "pulados": 0, "failed": 0, "alertas": 0}
     assert fake.situacao_calls == [(402, 83955)]
     snap = await _snapshot(db, "401")
     assert snap["situacao"] == "6"
     assert snap["bling_status_margem"] is None
 
 
-async def test_margem_negativa_avisa_threema_reprovado(
+async def test_margem_negativa_avisa_threema_perguntando(
     db: AsyncSession, monkeypatch, robo_margem
 ):
-    """O aviso do auto-reprovo diz que o pedido JÁ foi reprovado e que o link
-    desfaz — com os mesmos números (margem vs mínima, lucro) do hold."""
+    """Margem negativa: o aviso PERGUNTA (02/12/2026) — segurado, aprovar ou
+    reprovar —, com os mesmos números (margem vs mínima, lucro) e os dois
+    links."""
     from app.services import threema
 
     await _seed_pedido(
@@ -1248,23 +1320,29 @@ async def test_margem_negativa_avisa_threema_reprovado(
 
     res = await margem_auto_hold.run(db, client=FakeBling(), hoje=HOJE)
 
-    assert res == {"held": 0, "reprovados": 1, "pulados": 0, "failed": 0, "alertas": 0}
+    assert res == {"held": 1, "reprovados": 0, "pulados": 0, "failed": 0, "alertas": 0}
     linhas = enviados[0].splitlines()
-    assert linhas[:6] == [
-        "DaVinci — Margem: pedido reprovado automaticamente",
+    assert linhas[:7] == [
+        "DaVinci — Margem: pedido segurado — aprovar ou reprovar?",
         "Pedido 291670 — ml Loja ML",
+        "SKU: sku-291670",
         "Motivo: margem abaixo do mínimo",
         "Margem: -5% (mínimo 10%)",
         "Lucro: R$ -61,60",
-        "Reprovado por margem abaixo do mínimo — situação movida para Aguardando "
-        "Cancelamento. Se quiser manter a venda, aprove pelo link.",
+        "Segurado para análise por margem abaixo da mínima — situação movida para "
+        "Aguardando Cancelamento. Aprovar devolve o pedido ao fluxo; Reprovar "
+        "confirma o cancelamento.",
     ]
     from app.services import aprovar_link
 
-    prefixo = "Aprovar pelo celular: http://localhost:3000/api/aprovar/"
-    assert linhas[6].startswith(prefixo)
-    assert aprovar_link.validar_token(linhas[6].removeprefix(prefixo)) == "291670"
-    assert len(linhas) == 7
+    pre_aprovar = "Aprovar pelo celular: http://localhost:3000/api/aprovar/"
+    pre_reprovar = "Reprovar pelo celular: http://localhost:3000/api/reprovar/"
+    assert aprovar_link.validar_token(linhas[7].removeprefix(pre_aprovar)) == "291670"
+    assert (
+        aprovar_link.validar_token(linhas[8].removeprefix(pre_reprovar), acao="reprovar")
+        == "291670"
+    )
+    assert len(linhas) == 9
 
 
 # ---- alerta de margem fora do normal (> 60%, Eduardo 02/09) ----
@@ -1408,7 +1486,7 @@ async def test_nao_segura_se_bling_nao_esta_em_aberto(
     trilha `margens_auto` 6→83955. Agora o GET ao vivo manda: zero PUT, zero
     PATCH, zero trilha e nenhum Threema; bling_orders e snapshot ganham a
     situação do Bling (o pino fica como estava) e o pedido sai dos
-    candidatos. O vizinho em Em aberto no mesmo tick é reprovado normalmente."""
+    candidatos. O vizinho em Em aberto no mesmo tick é segurado normalmente."""
     await _seed_pedido(db, pedido="291997", bling_id=111, status="Pendente")
     await _seed_pedido(db, pedido="291998", bling_id=222)
     await robo_margem(lista="AAAA1111")
@@ -1418,7 +1496,7 @@ async def test_nao_segura_se_bling_nao_esta_em_aberto(
 
     res = await margem_auto_hold.run(db, client=fake, hoje=HOJE)
 
-    assert res == {"held": 0, "reprovados": 1, "pulados": 1, "failed": 0, "alertas": 0}
+    assert res == {"held": 1, "reprovados": 0, "pulados": 1, "failed": 0, "alertas": 0}
     assert fake.get_calls == [111, 222]
     # Nada foi ao Bling pelo 291997: nem recado, nem situação.
     assert [bid for bid, _ in fake.put_bodies] == [222]
@@ -1432,7 +1510,7 @@ async def test_nao_segura_se_bling_nao_esta_em_aberto(
         nome,
         "Pendente",
     )
-    # Threema só do pedido que o robô de fato reprovou.
+    # Threema só do pedido que o robô de fato segurou.
     assert len(enviados) == 1
     assert "Pedido 291998" in enviados[0]
 
@@ -1447,7 +1525,7 @@ async def test_get_sem_situacao_nao_apaga_o_espelho(db: AsyncSession):
     """GET ao vivo sem `situacao` (resposta incompleta): não dá pra afirmar
     que o pedido está Em aberto, então o robô não segura — mas também não
     grava vazio no espelho. Fica tudo como estava e o próximo tick confere de
-    novo (e reprova, se o Bling disser Em aberto)."""
+    novo (e segura, se o Bling disser Em aberto)."""
     await _seed_pedido(db, pedido="291670", bling_id=111)
     fake = FakeBling(situacao=None)
 
@@ -1467,7 +1545,7 @@ async def test_get_sem_situacao_nao_apaga_o_espelho(db: AsyncSession):
 
     fake2 = FakeBling()
     res2 = await margem_auto_hold.run(db, client=fake2, hoje=HOJE)
-    assert res2["reprovados"] == 1
+    assert res2["held"] == 1
     assert fake2.situacao_calls == [(111, 83955)]
 
 

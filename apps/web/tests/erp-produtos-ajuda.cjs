@@ -87,7 +87,7 @@ async function principal() {
     assert.equal(observadores.length, 0, 'o quadro do Pedidos 2 não conta')
     m.aoCarregarQuadro('/erp-produtos')
     assert.equal(observadores.length, 1)
-    assert.equal(observadores[0].alvo, body1, 'lê o <body> do quadro do Produtos 2')
+    assert.equal(observadores[0].alvo, body1, 'lê o <body> do quadro do Estoque')
     assert.deepEqual(observadores[0].opcoes, { attributes: true, attributeFilter: ['data-product-editor', 'data-products-tab'] }, 'só as duas marcas')
     assert.equal(tela.value, 'lista')
 
@@ -148,7 +148,7 @@ async function principal() {
     }
     const AJUDA = constante('AJUDA_LISTA')
     const CADASTRO = constante('AJUDA_CADASTRO')
-    assert.equal(AJUDA.titulo, 'Produtos 2', 'o painel diz "Ajuda · Produtos 2"')
+    assert.equal(AJUDA.titulo, 'Estoque', 'o painel diz "Ajuda · Estoque"')
     assert.deepEqual(AJUDA.conteudo.map((s) => s.titulo), ['Para que serve', 'Como ler a lista', 'Barra de botões', 'Passo a passo', 'Observação'])
     const secao = (t) => AJUDA.conteudo.find((s) => s.titulo === t)
     const termos = (t) => secao(t).itens.map((i) => i.termo)
@@ -268,7 +268,7 @@ async function principal() {
     const telaProdutos = usarTela()
     const pagina = Vue.effectScope()
     pagina.run(() => useAjuda(() => (telaProdutos.value === 'lista' ? AJUDA : telaProdutos.value === 'cadastro' ? CADASTRO : null)))
-    assert.equal(Vue.toRaw(atual.value), AJUDA, 'na lista: o "?" com a Ajuda · Produtos 2')
+    assert.equal(Vue.toRaw(atual.value), AJUDA, 'na lista: o "?" com a Ajuda · Estoque')
     aberta.value = true
     telaProdutos.value = 'cadastro'
     await Vue.nextTick()
@@ -300,7 +300,7 @@ async function principal() {
     telaProdutos.value = 'lista'
     await Vue.nextTick()
     pagina.stop()
-    assert.equal(atual.value, null, 'saiu do Produtos 2: a ajuda sai')
+    assert.equal(atual.value, null, 'saiu do Estoque: a ajuda sai')
 
     // O SFC inteiro continua compilando.
     const script = compileScript(descriptor, { id: 'erp-produtos', inlineTemplate: false })
@@ -308,7 +308,7 @@ async function principal() {
     assert.ok(script.bindings.AJUDA_CADASTRO)
   }
 
-  console.log('PASS: ajuda do Produtos 2 — moldura lê e acompanha as marcas do ERP (lista, cadastro, Anúncios; sem ler = lista), "?" na lista e no cadastro (painel aberto só troca o texto), painel fecha quando o "?" some, textos dos pedidos')
+  console.log('PASS: ajuda do Estoque — moldura lê e acompanha as marcas do ERP (lista, cadastro, Anúncios; sem ler = lista), "?" na lista e no cadastro (painel aberto só troca o texto), painel fecha quando o "?" some, textos dos pedidos')
 }
 
 principal().catch((e) => {

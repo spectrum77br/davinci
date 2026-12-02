@@ -111,6 +111,7 @@ from app.routers import pricing_tarefas as pricing_tarefas_router
 from app.routers import products as products_router
 from app.routers import redes_sociais as redes_sociais_router
 from app.routers import refunds as refunds_router
+from app.routers import reprovar_margem as reprovar_margem_router
 from app.routers import segments as segments_router
 from app.routers import settings as settings_router
 from app.routers import sistema_mudancas as sistema_mudancas_router
@@ -320,6 +321,8 @@ app.include_router(dashboard_router.router)
 app.include_router(metrics_router.router)
 app.include_router(margens_router.router)
 app.include_router(aprovar_margem_router.router)
+# Reprovar pelo celular (02/12/2026): o par do link de aprovar no aviso da Margem.
+app.include_router(reprovar_margem_router.router)
 app.include_router(margem_audit_router.router)
 app.include_router(tarefas_router.router)
 app.include_router(imobilizado_router.router)

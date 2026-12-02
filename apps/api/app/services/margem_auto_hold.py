@@ -37,8 +37,9 @@ plataforma" e liberado na mão (13 em 8 dias; caso 297371). Agora líquido
 NULL não é pendência na Amazon: a margem oficial dos gatilhos
 (routers/margens._MARGEM_OFICIAL_SQL) cai na âncora Bling (valor_base −
 frete − taxa + reembolso, sobre o custo) — saudável passa sem hold, abaixo
-da mínima reprova direto como em qualquer plataforma. Divergência com
-repasse real presente segue segurando.
+da mínima reprova direto como em qualquer plataforma (desde 02/12/2026: segura
+para análise e pergunta no Threema, como em qualquer plataforma — ver "SEGURA E
+PERGUNTA"). Divergência com repasse real presente segue segurando.
 
 Ordem das escritas por pedido: Observações primeiro (GET → compose → PUT,
 a mesma caneta do fluxo Logística — preserva o texto existente e não duplica
@@ -61,7 +62,9 @@ distingue dos 83955 do controle de estoque (status NULL → seguem fora da
 Margem, e fora do aviso Threema de estoque, que filtra pelos seus próprios
 marcados).
 
-MARGEM ABAIXO DA MÍNIMA REPROVA DIRETO (11/09/2026: "margem 16 e mínimo
+MARGEM ABAIXO DA MÍNIMA REPROVA DIRETO (11/09/2026 — SUBSTITUÍDA em
+02/12/2026, ver "SEGURA E PERGUNTA" abaixo; o texto fica como histórico:
+"margem 16 e mínimo
 18, nesse caso ele teria que reprovar o pedido automático" — antes, desde
 02/09, só a margem NEGATIVA reprovava e a baixa positiva virava 'Pendente'
 pra análise humana): toda linha com o gatilho de margem baixa ativo
@@ -75,6 +78,38 @@ link do aviso, ou "Buscar pedido" na aba (o lookup não filtra situação) —
 Aprovar solta o pedido no Bling nos dois caminhos (exceção do segurado em
 routers/margens._apply_bling_decision_by_pedido cobre 'Pendente' E
 'Reprovado').
+
+MARGEM ABAIXO DA MÍNIMA SEGURA E PERGUNTA (02/12/2026, decisão do dono:
+"precisamos remover essas regra de reprovar automaticamente" + "segura para
+analise, mas manda mensagem no threema perguntando se é para reprovar ou
+aprovar igual já faz"): o robô NÃO reprova mais sozinho. A margem baixa
+(marketplace_margem < margem_minima, sem Condição Especial) faz os mesmos
+passos no Bling (recado nas Observações + 83955), mas o pino gravado é
+'Pendente' — o mesmo dos outros gatilhos —, então a linha FICA na aba
+Pendentes até uma pessoa Aprovar ou Reprovar. O recado diz "pedido segurado
+para análise (margem X% abaixo da mínima Y%)", nunca "reprovado
+automaticamente". Por quê: o robô julga com o repasse provisório de 30 min
+depois da venda (caso 297400) e reprovava venda boa; a decisão de cancelar
+volta pra pessoa.
+- O aviso do Threema (`margem.pedido_segurado`, mesma lista de Cadastros ›
+  Envios Threema, mesmos modos ligado/silencioso/desligado) PERGUNTA:
+  "pedido segurado — aprovar ou reprovar?", com o link de aprovar de sempre
+  e o novo de reprovar (routers/reprovar_margem.py; token por ação em
+  services/aprovar_link.py — o de aprovar não reprova e vice-versa). O
+  Reprovar pelo celular faz o mesmo que o Reprovar da aba, só enquanto o
+  pedido continua segurado pelo robô sem decisão.
+- A auditoria do hold por margem baixa ganha a linha acao='status' → 'Pendente'
+  (origem 'margens_auto', autor NULL), no lugar da antiga → 'Reprovado': é a
+  marca de "segurado por MARGEM" (o hold por saldo divergente não a grava e
+  segue igual) que a reavaliação de hora em hora usa pra também revisitar
+  esses pedidos e soltá-los quando a margem oficial passar.
+- Saldo divergente, margem > 60% (só alerta), exclusões de frete e de
+  "aguardando saldo", regra da Amazon, Condição Especial, a conferência da
+  situação ao vivo, as ocorrências de falha na Ouvidoria e os modos do robô
+  NÃO mudam. Os pedidos que o robô já tinha reprovado ficam como estão (nada
+  é migrado) e continuam sendo reavaliados.
+- O contador `reprovados` do `run` fica no retorno (sempre 0) pra quem lê os
+  contadores (o "atualizar" da aba, logs) não quebrar.
 
 MARGEM FORA DO NORMAL (> 60%) SÓ AVISA (Eduardo 02/09): margem alta demais
 costuma ser custo errado no cadastro — o mesmo tick manda UM alerta por
@@ -106,6 +141,28 @@ avisa. Reprovação/aprovação feita por PESSOA nunca é reavaliada
 (bling_orders.aprovado_por preenchido ou auditoria humana posterior), e o
 robô nunca aprova só localmente: se o Bling recusar a situação, o pedido fica
 como está e a próxima hora tenta de novo.
+DESDE 02/12/2026 a mesma revisão também olha os pedidos que o robô SEGUROU
+por margem baixa (pino 'Pendente' + auditoria acao='status' → 'Pendente' do
+robô, ainda em 83955, sem decisão de pessoa): margem oficial passou (mínima
+OU Condição Especial) e nada mais pende → libera como o Aprovar e avisa
+(`margem.reavaliacao`); passou mas o saldo diverge → já está na aba, não faz
+nada; continua baixa → não faz nada. O candidato só entra se o pino ainda é
+o que o robô gravou por último (a última auditoria de status do robô) —
+'Pendente' posto por pessoa, ou qualquer decisão humana, fica de fora.
+TRAVA POR PEDIDO NA REVISÃO (02/12/2026): esses segurados são justamente os
+que as pessoas reprovam pelo link novo ou pela aba, e a liberação leva alguns
+segundos de Bling entre a conferência e o UPDATE. Uma reprovação gravada
+nesse meio era sobrescrita pelo 'Aprovado' do robô (venda seguindo pra NF com
+a página dizendo "reprovado ✓"). Agora a conferência TRAVA as linhas do
+pedido (verificar_margem.travar_pedido, FOR UPDATE até o commit) — como os
+dois links e o seletor de status da aba — e quem chegar depois espera e lê a
+decisão de quem chegou antes. Segunda guarda: o UPDATE da liberação só vale
+sobre o pino do robô sem autor; se não pegar nenhuma linha (alguém gravou sem
+travar), não sobrescreve e vira ocorrência na Ouvidoria (o Bling já foi pra
+Em aberto). O hold também passou a zerar `aprovado_por`/`verificado` junto do
+pino 'Pendente' (segurar = sem decisão): o pedido aprovado e devolvido a
+'Pendente' no seletor da aba guardava o autor e o link de Reprovar do aviso
+novo nunca funcionava.
 
 FALHA DO ROBÔ VIRA OCORRÊNCIA (22/09/2026): quando um pedido não consegue ser
 segurado/reprovado/liberado, o `logger.warning` continua, mas agora o ponto da
@@ -196,6 +253,7 @@ from app.services.verificar_margem import (
     SNAPSHOT_TABLE,
     patch_status_for_pedido,
     qualified_table,
+    travar_pedido,
 )
 
 logger = structlog.get_logger()
@@ -227,13 +285,35 @@ _MARGEM_AUDIT_TABLE = qualified_table("margem_audit")
 _OUVIDORIA_ROBO = "vigia_margem"
 
 
-def _mensagem(motivo: str, *, reprovado: bool = False) -> str:
-    acao = "pedido reprovado automaticamente" if reprovado else "pedido segurado para análise"
+def _mensagem(motivo: str) -> str:
+    # 02/12/2026: um texto só — o robô não reprova mais (ver docstring "SEGURA
+    # E PERGUNTA"); a margem baixa também é "segurado para análise".
     return (
-        f"Margem DaVinci: {acao} ({motivo}) — "
+        f"Margem DaVinci: pedido segurado para análise ({motivo}) — "
         "situação movida para Aguardando Cancelamento. "
         "Aprovar na aba Margem devolve o pedido ao fluxo."
     )
+
+
+def _pct(v: float) -> str:
+    """Percentual em pt-BR como a aba e o Threema (`informar._pct`): inteiro
+    sem casas (`5%`), senão 1 casa (`17,1%`). Arredonda antes de decidir."""
+    v = round(float(v), 1)
+    return f"{int(v)}%" if v == int(v) else f"{v:.1f}%".replace(".", ",")
+
+
+def _motivo_recado(r: Mapping) -> str:
+    """O motivo do RECADO nas Observações do Bling (02/12/2026): na margem
+    baixa vai com os números — "margem 5% abaixo da mínima 10%" —, porque no
+    Bling não há a linha "Margem: X (mínimo Y)" que o Threema tem. Os outros
+    motivos (saldo) ficam iguais ao `_motivo`."""
+    if r["margem_baixa"] and r["margem"] is not None and r["minima"] is not None:
+        partes = [f"margem {_pct(r['margem'])} abaixo da mínima {_pct(r['minima'])}"]
+        resto = _motivo(False, bool(r["saldo_divergente"]), bool(r["saldo_pendente"]))
+        if resto != "pendente de análise":
+            partes.append(resto)
+        return " e ".join(partes)
+    return _motivo(bool(r["margem_baixa"]), bool(r["saldo_divergente"]), bool(r["saldo_pendente"]))
 
 
 def _motivo(margem_baixa: bool, saldo_divergente: bool, saldo_pendente: bool) -> str:
@@ -278,8 +358,9 @@ def _candidatos_sql() -> str:
                MAX(COALESCE(v.plataforma_bling, v.plataforma_financeiro))
                                                 AS plataforma,
                MAX(v.loja_nome)                 AS conta,
-               -- Margem baixa reprova direto em vez de pino 'Pendente'
-               -- (11/09, ver docstring).
+               -- Margem baixa: segura com pino 'Pendente' e o aviso pergunta
+               -- aprovar/reprovar (02/12/2026; de 11/09 a 02/12 reprovava
+               -- direto — ver docstring).
                BOOL_OR({_ATTENTION_MARGEM_SQL}) AS margem_baixa,
                BOOL_OR({_ATTENTION_SALDO_SQL}
                        AND v.marketplace_liquido_base_margem_item IS NOT NULL)
@@ -296,7 +377,11 @@ def _candidatos_sql() -> str:
                    FILTER (WHERE {_ATTENTION_MARGEM_SQL}) * 100 AS minima,
                SUM({_LUCRO_OFICIAL_SQL})        AS lucro,
                string_agg(DISTINCT NULLIF(btrim(v.produto), ''), '; ')
-                                                AS produto
+                                                AS produto,
+               -- SKU(s) do pedido pro aviso que pergunta aprovar/reprovar
+               -- (02/12/2026: "pedido, conta, produto/SKU, margem e mínima").
+               string_agg(DISTINCT NULLIF(btrim(v.sku), ''), '; ')
+                                                AS sku
         FROM {SNAPSHOT_TABLE} v
         WHERE v.situacao = '{SITUACAO_EM_ABERTO}'
           AND v.bling_id IS NOT NULL
@@ -353,11 +438,16 @@ async def _hold_one(
     bling_id: int,
     motivo: str,
     hoje: date | None,
-    reprovar: bool = False,
+    margem_baixa: bool = False,
 ) -> bool:
-    """Segura (ou reprova) um pedido no Bling. True = o robô segurou agora;
-    False = pulou sem pino nem trilha (o Bling já não tinha o pedido em Em
-    aberto, ou o PATCH voltou "já estava"). Erro de Bling propaga."""
+    """Segura um pedido no Bling. True = o robô segurou agora; False = pulou
+    sem pino nem trilha (o Bling já não tinha o pedido em Em aberto, ou o
+    PATCH voltou "já estava"). Erro de Bling propaga.
+
+    `margem_baixa` (02/12/2026; era `reprovar` até então): o pino é 'Pendente'
+    como em qualquer hold — o robô não reprova mais —, mas grava também a
+    auditoria acao='status' → 'Pendente', a marca que a reavaliação de hora em
+    hora usa pra revisitar o pedido segurado por MARGEM (ver docstring)."""
     # 0) Situação AO VIVO (02/10, caso 291997): o candidato vem do snapshot,
     #    que pode estar velho. Só Em aberto é segurado; qualquer outra —
     #    inclusive ausente — não escreve NADA no Bling. A situação que veio
@@ -383,7 +473,7 @@ async def _hold_one(
     #    erro 67, estoque insuficiente) — determinístico, retry não resolve:
     #    loga o corpo do erro e segue pro passo essencial (segurar).
     atual = order.get("observacoes")
-    novo = compose_observacoes(atual, _mensagem(motivo, reprovado=reprovar), hoje=hoje)
+    novo = compose_observacoes(atual, _mensagem(motivo), hoje=hoje)
     if novo != (atual or "").strip():
         try:
             await client.update_order(bling_id, build_observacoes_put_body(order, novo))
@@ -417,19 +507,32 @@ async def _hold_one(
         return False
 
     # 3) Espelhos locais (todas as linhas-item do pedido) + auditoria.
-    #    Pino 'Reprovado' (margem abaixo da mínima) tira a linha da aba Pendentes na
-    #    hora — mesmo efeito do Reprovar no clique; 'Pendente' mantém pra
-    #    análise humana (ver docstring).
-    pino = "Reprovado" if reprovar else "Pendente"
+    #    Pino 'Pendente' SEMPRE (02/12/2026): a linha fica na aba Pendentes pra
+    #    uma pessoa Aprovar ou Reprovar — inclusive a de margem baixa, que de
+    #    11/09 a 02/12 ganhava 'Reprovado' e saía da aba (ver docstring).
+    #    Segurar = "sem decisão" (02/12/2026): zera `aprovado_por` e
+    #    `verificado`, como o `_mark_pedido_pendente_by_pedido` da aba. O pedido
+    #    só é candidato com pino vazio ou 'Pendente' — com autor, é alguém que
+    #    aprovou e depois o devolveu a 'Pendente' no seletor da aba (que não
+    #    limpa o autor). Sem zerar, o link de Reprovar do aviso que sai agora
+    #    nunca funcionava (lê autor = "já decidido") e a revisão de hora em
+    #    hora nunca soltava o pedido.
+    pino = "Pendente"
     await session.execute(
         update(BlingOrder)
         .where(BlingOrder.bling_id == bling_id)
-        .values(situacao=str(SITUACAO_AGUARDANDO_CANCELAMENTO), status=pino)
+        .values(
+            situacao=str(SITUACAO_AGUARDANDO_CANCELAMENTO),
+            status=pino,
+            aprovado_por=None,
+            verificado=False,
+        )
     )
     await session.execute(
         text(
             f"UPDATE {SNAPSHOT_TABLE} "
             "SET situacao = :sit, bling_status_margem = :pino, "
+            "    aprovado_por = NULL, verificado = false, "
             "    situacao_nome = COALESCE("
             f"       (SELECT s.nome FROM {SITUACAO_BLING_TABLE} s"
             "         WHERE s.id::text = :sit), situacao_nome) "
@@ -448,7 +551,10 @@ async def _hold_one(
         origem="margens_auto",
         mudado_por=None,
     )
-    if reprovar:
+    if margem_baixa:
+        # A marca do "segurado por margem" (a reavaliação lê): mesma forma da
+        # antiga linha → 'Reprovado', agora → 'Pendente'. O hold por saldo
+        # divergente não a grava — segue igual e a revisão não o solta.
         await record_margem_audit(
             session,
             acao="status",
@@ -456,7 +562,7 @@ async def _hold_one(
             bling_id=bling_id,
             sku=None,
             valor_antigo=None,
-            valor_novo="Reprovado",
+            valor_novo=pino,
             origem="margens_auto",
             mudado_por=None,
         )
@@ -522,46 +628,56 @@ async def _pode_avisar(session: AsyncSession, chave: str) -> bool:
 
 
 async def _avisar_threema(
-    session: AsyncSession, r: Mapping, motivo: str, *, reprovado: bool = False
+    session: AsyncSession, r: Mapping, motivo: str, *, margem_baixa: bool = False
 ) -> None:
     """Aviso Threema NA HORA do hold (`margem.pedido_segurado`), para quem
     está em Cadastros › Envios Threema (`_pode_avisar`). Uma mensagem
     por pedido, com conta, motivo, margem vs mínima e lucro — pedido do
-    Eduardo (02/09): avisar na hora pra ele decidir do celular. `reprovado`
-    troca cabeçalho e rodapé (o pedido já foi reprovado; o link desfaz).
+    Eduardo (02/09): avisar na hora pra ele decidir do celular.
+    `margem_baixa` (02/12/2026, era `reprovado`): o robô só segurou e o aviso
+    PERGUNTA "aprovar ou reprovar?", com os dois links — o de aprovar de
+    sempre e o de reprovar (routers/reprovar_margem.py). O hold por saldo
+    divergente segue com o aviso de antes (só o link de aprovar).
     Best-effort: desligado ou sem ninguém não manda nada (o aviso se perde:
     o `descarta` do catálogo); falha de envio é logada e NÃO desfaz nem conta
     contra o hold (o essencial é segurar)."""
     if not await _pode_avisar(session, K.MARGEM_PEDIDO_SEGURADO):
         return
-    if reprovado:
-        cabecalho = "DaVinci — Margem: pedido reprovado automaticamente"
-        rodape_acao = (
-            "Reprovado por margem abaixo do mínimo — situação movida para Aguardando "
-            "Cancelamento. Se quiser manter a venda, aprove pelo link.\n"
+    pedido = str(r["pedido_bling"])
+    if margem_baixa:
+        cabecalho = "DaVinci — Margem: pedido segurado — aprovar ou reprovar?"
+        rodape = (
+            "Segurado para análise por margem abaixo da mínima — situação movida para "
+            "Aguardando Cancelamento. Aprovar devolve o pedido ao fluxo; Reprovar "
+            "confirma o cancelamento.\n"
+            # Links públicos assinados, um por ação (services/aprovar_link.py):
+            # abrem a página de confirmação e decidem sem precisar logar.
+            f"Aprovar pelo celular: {aprovar_link.url_aprovar(pedido)}\n"
+            f"Reprovar pelo celular: {aprovar_link.url_reprovar(pedido)}"
         )
     else:
         cabecalho = "DaVinci — Margem: pedido segurado para análise"
-        rodape_acao = (
+        rodape = (
             "Situação movida para Aguardando Cancelamento. Aprovar devolve o pedido ao fluxo.\n"
+            # Link público assinado — abre a página de confirmação e aprova
+            # sem precisar logar (services/aprovar_link.py).
+            f"Aprovar pelo celular: {aprovar_link.url_aprovar(pedido)}"
         )
     msg = informar.mensagem_margem_pedido(
         informar.MargemPedido(
-            pedido=str(r["pedido_bling"]),
+            pedido=pedido,
             loja=_loja(r),
             motivo=motivo,
             margem=None if r["margem"] is None else float(r["margem"]),  # type: ignore[arg-type]
             minima=None if r["minima"] is None else float(r["minima"]),  # type: ignore[arg-type]
             lucro=None if r["lucro"] is None else float(r["lucro"]),  # type: ignore[arg-type]
             produto=r.get("produto"),
+            # Só na pergunta da margem baixa (02/12/2026); o aviso do saldo
+            # divergente fica como era.
+            sku=r.get("sku") if margem_baixa else None,
         ),
         cabecalho=cabecalho,
-        rodape=(
-            rodape_acao
-            # Link público assinado — abre a página de confirmação e aprova
-            # sem precisar logar (services/aprovar_link.py).
-            + f"Aprovar pelo celular: {aprovar_link.url_aprovar(str(r['pedido_bling']))}"
-        ),
+        rodape=rodape,
     )
     try:
         # O remetente ("margem") vem do catálogo.
@@ -811,9 +927,10 @@ async def run(
     client: BlingClient | None = None,
     hoje: date | None = None,
 ) -> dict:
-    """Segura/reprova os pendentes "Em aberto" e alerta margens fora do
-    normal. Retorna contadores p/ log/response (`pulados` = candidatos que o
-    Bling, ao vivo, já não tinha em Em aberto — ver `_hold_one`). Robô da
+    """Segura os pendentes "Em aberto" e alerta margens fora do normal.
+    Retorna contadores p/ log/response (`pulados` = candidatos que o Bling, ao
+    vivo, já não tinha em Em aberto — ver `_hold_one`; `reprovados` fica
+    sempre 0 desde 02/12/2026, o robô não reprova mais). Robô da
     Margem `desligado` na Ouvidoria → não faz nada (vale pro cron, pro
     "atualizar" da aba e pro auto-refresh da página)."""
     if await _modo_do_robo(session) == "desligado":
@@ -827,7 +944,7 @@ async def run(
         }
 
     rows = (await session.execute(text(_candidatos_sql()))).mappings().all()
-    held = reprovados = pulados = failed = 0
+    held = pulados = failed = 0
     skipped: str | None = None
     if rows:
         client = client or await _bling_client(session)
@@ -837,9 +954,9 @@ async def run(
             skipped = "bling_integration_missing"
             rows = []
     for r in rows:
-        # Margem abaixo da mínima → reprova direto (11/09). Saldo divergente
-        # / 'Pendente' gravado na mão → só segura.
-        reprovar = bool(r["margem_baixa"])
+        # Todo gatilho só SEGURA (pino 'Pendente'): a margem abaixo da mínima
+        # deixou de reprovar direto em 02/12/2026 — o aviso pergunta.
+        margem_baixa = bool(r["margem_baixa"])
         motivo = _motivo(
             bool(r["margem_baixa"]),
             bool(r["saldo_divergente"]),
@@ -851,9 +968,10 @@ async def run(
                 client,
                 pedido_bling=str(r["pedido_bling"]),
                 bling_id=int(r["bling_id"]),
-                motivo=motivo,
+                # O recado no Bling leva os números da margem (02/12/2026).
+                motivo=_motivo_recado(r),
                 hoje=hoje,
-                reprovar=reprovar,
+                margem_baixa=margem_baixa,
             )
             if not segurou:
                 # O Bling já não tinha o pedido em Em aberto (ou "já estava"
@@ -862,21 +980,18 @@ async def run(
                 # não foi a operação que deu certo.
                 pulados += 1
                 continue
-            if reprovar:
-                reprovados += 1
-            else:
-                held += 1
+            held += 1
             logger.info(
                 "margem_auto_hold_pedido",
                 pedido_bling=str(r["pedido_bling"]),
                 bling_id=int(r["bling_id"]),
                 motivo=motivo,
-                reprovado=reprovar,
+                margem_baixa=margem_baixa,
             )
             # Deu certo agora: se este pedido tinha uma falha aberta na
             # Ouvidoria (tick anterior), ela fecha aqui.
             await _ouvidoria_falha_resolvida(session, str(r["pedido_bling"]))
-            await _avisar_threema(session, r, motivo, reprovado=reprovar)
+            await _avisar_threema(session, r, motivo, margem_baixa=margem_baixa)
         except Exception as e:  # noqa: BLE001 — um pedido não derruba os demais
             failed += 1
             await session.rollback()
@@ -895,7 +1010,9 @@ async def run(
                 session,
                 pedido_bling=str(r["pedido_bling"]),
                 bling_id=int(r["bling_id"]),
-                operacao="reprovar" if reprovar else "segurar",
+                # Sempre "segurar" desde 02/12/2026 ("reprovar" fica no vigia
+                # pras ocorrências antigas).
+                operacao="segurar",
                 erro=erro,
                 plataforma=r["plataforma"],
                 conta=r["conta"],
@@ -905,7 +1022,9 @@ async def run(
     alertas = await _alertar_margem_alta(session)
     out: dict = {
         "held": held,
-        "reprovados": reprovados,
+        # Sempre 0 desde 02/12/2026 (o robô não reprova mais); a chave fica
+        # pra quem lê os contadores não quebrar.
+        "reprovados": 0,
         "pulados": pulados,
         "failed": failed,
         "alertas": alertas,
@@ -915,44 +1034,59 @@ async def run(
     return out
 
 
-# --- Reavaliação dos reprovados pelo robô (ver docstring do módulo) ---------
+# --- Reavaliação dos reprovados/segurados pelo robô (ver docstring) ---------
+
+# Pinos que a revisão de hora em hora revisita, se foi o ROBÔ quem os gravou
+# por último: 'Reprovado' (regra de 11/09 a 02/12/2026 — os que ainda existem)
+# e 'Pendente' (margem baixa segura e pergunta, desde 02/12/2026; e o
+# reprovado que a própria revisão devolveu pra análise).
+_PINOS_REAVALIADOS = ("Reprovado", "Pendente")
 
 
 def _reavaliacao_candidatos_sql() -> str:
     # Fonte do pino é bling_orders (sobrevive ao rebuild do snapshot). A
-    # ÚLTIMA reprovação automática do pedido vem da auditoria (acao='status',
-    # 'Reprovado', origem margens_auto, mudado_por NULL) — é ela que dá a
-    # idade. `aprovado_por IS NULL`: Aprovar/Reprovar no clique grava o autor
-    # (mesmo quando o Bling não é tocado, ex.: confirmar a reprovação de um
-    # 83955), então autor preenchido = pessoa decidiu, não revisita. O NOT
-    # EXISTS cobre qualquer outra ação humana depois da reprovação.
+    # ÚLTIMA auditoria de status do ROBÔ no pedido (acao='status', origem
+    # margens_auto, mudado_por NULL) diz o que ele gravou por último e dá a
+    # idade; o pedido só entra se esse último pino do robô é 'Reprovado' ou
+    # 'Pendente' E o pino atual ainda é ele (02/12/2026: 'Pendente' posto por
+    # pessoa na aba, ou o pino 'Aprovado' de uma liberação anterior, não
+    # casam). O hold por saldo divergente não grava auditoria de status —
+    # nunca entra. `aprovado_por IS NULL`: Aprovar/Reprovar no clique (e nos
+    # links do Threema) grava o autor (mesmo quando o Bling não é tocado,
+    # ex.: confirmar a reprovação de um 83955), então autor preenchido =
+    # pessoa decidiu, não revisita. O NOT EXISTS cobre qualquer outra ação
+    # humana depois do robô. O recorte da janela dentro da CTE só descarta
+    # auditorias MAIS VELHAS — a última continua sendo a última.
+    pinos = ", ".join(f"'{p}'" for p in _PINOS_REAVALIADOS)
     return f"""
-        WITH reprovo AS (
-            SELECT DISTINCT ON (a.pedido_bling) a.pedido_bling, a.created_at
+        WITH ultima AS (
+            SELECT DISTINCT ON (a.pedido_bling)
+                   a.pedido_bling, a.created_at, a.valor_novo
             FROM {_MARGEM_AUDIT_TABLE} a
             WHERE a.acao = 'status'
-              AND a.valor_novo = 'Reprovado'
               AND a.origem = 'margens_auto'
               AND a.mudado_por IS NULL
+              AND a.created_at >= :inicio_janela
             ORDER BY a.pedido_bling, a.created_at DESC
         )
         SELECT bo.numero            AS pedido_bling,
                MAX(bo.bling_id)     AS bling_id,
-               r.created_at         AS reprovado_em
+               r.created_at         AS robo_em,
+               r.valor_novo         AS pino
         FROM {BLING_ORDERS_TABLE} bo
-        JOIN reprovo r ON r.pedido_bling = bo.numero
+        JOIN ultima r ON r.pedido_bling = bo.numero
         WHERE bo.situacao = '{SITUACAO_AGUARDANDO_CANCELAMENTO}'
-          AND bo.status = 'Reprovado'
+          AND r.valor_novo IN ({pinos})
+          AND bo.status = r.valor_novo
           AND bo.aprovado_por IS NULL
           AND bo.bling_id IS NOT NULL
           AND r.created_at <= :limite
-          AND r.created_at >= :inicio_janela
           AND NOT EXISTS (
                 SELECT 1 FROM {_MARGEM_AUDIT_TABLE} h
                  WHERE h.pedido_bling = bo.numero
                    AND h.mudado_por IS NOT NULL
                    AND h.created_at > r.created_at)
-        GROUP BY bo.numero, r.created_at
+        GROUP BY bo.numero, r.created_at, r.valor_novo
         ORDER BY bo.numero
     """
 
@@ -1035,10 +1169,22 @@ async def _atualizar_financeiro(session: AsyncSession, bling_id: int) -> None:
         logger.warning("margem_reavaliar_financeiro_falhou", bling_id=bling_id, erro=str(e)[:200])
 
 
-def _mensagem_liberado(motivo: str) -> str:
+class DecisaoNoMeioError(RuntimeError):
+    """Uma pessoa decidiu o pedido entre a conferência e o UPDATE da liberação
+    (02/12/2026) — só acontece se alguém gravou sem `travar_pedido`."""
+
+
+def _mensagem_liberado(motivo: str, pino: str = "Reprovado") -> str:
+    # 02/12/2026: o pedido segurado por margem baixa ('Pendente') também é
+    # revisto — o recado diz o que foi revisto, sem falar em reprovação.
+    revisto = (
+        "pedido segurado para análise revisto"
+        if pino == "Pendente"
+        else "reprovação anterior revista"
+    )
     return (
         f"Margem DaVinci: pedido liberado automaticamente ({motivo}) — "
-        "reprovação anterior revista com o repasse atualizado da plataforma; "
+        f"{revisto} com o repasse atualizado da plataforma; "
         "situação devolvida para Em aberto."
     )
 
@@ -1051,8 +1197,11 @@ async def _liberar_one(
     bling_id: int,
     motivo: str,
     hoje: date | None,
+    pino: str = "Reprovado",
 ) -> bool:
-    """Desfaz a reprovação automática como o Aprovar da aba faria.
+    """Desfaz a reprovação automática — ou, desde 02/12/2026, solta o pedido
+    que o robô segurou por margem baixa (`pino`='Pendente') — como o Aprovar
+    da aba faria.
 
     Lê o pedido no Bling e só age se ele AINDA está em Aguardando
     Cancelamento (ou parado no degrau Atendido de uma tentativa anterior):
@@ -1079,7 +1228,7 @@ async def _liberar_one(
         return False
 
     atual = order.get("observacoes")
-    novo = compose_observacoes(atual, _mensagem_liberado(motivo), hoje=hoje)
+    novo = compose_observacoes(atual, _mensagem_liberado(motivo, pino), hoje=hoje)
     if novo != (atual or "").strip():
         try:
             await client.update_order(bling_id, build_observacoes_put_body(order, novo))
@@ -1113,11 +1262,25 @@ async def _liberar_one(
                 )
                 return False
 
-    await session.execute(
+    # Só grava por cima do pino que o robô deixou, sem autor (02/12/2026). A
+    # trava de `_ainda_como_o_robo_deixou` já faz o link/aba esperarem; isto é
+    # a segunda guarda pra quem decidir sem travar. Se uma pessoa decidiu no
+    # meio, o Bling JÁ foi pra Em aberto: não sobrescreve a decisão dela e
+    # levanta — vira ocorrência na Ouvidoria pra alguém conferir o pedido.
+    gravou = await session.execute(
         update(BlingOrder)
-        .where(BlingOrder.bling_id == bling_id)
+        .where(
+            BlingOrder.bling_id == bling_id,
+            BlingOrder.status == pino,
+            BlingOrder.aprovado_por.is_(None),
+        )
         .values(situacao=str(SITUACAO_EM_ABERTO), status="Aprovado")
     )
+    if not gravou.rowcount:
+        raise DecisaoNoMeioError(
+            "uma pessoa decidiu o pedido enquanto o robô o liberava; o Bling já está em "
+            "Em aberto e a decisão dela foi mantida no DaVinci — confira o pedido"
+        )
     await patch_status_for_pedido(
         session,
         pedido_bling=pedido_bling,
@@ -1141,7 +1304,9 @@ async def _liberar_one(
         pedido_bling=pedido_bling,
         bling_id=bling_id,
         sku=None,
-        valor_antigo="Reprovado",
+        # O pino de antes ('Reprovado' ou 'Pendente'): o vigia conta os dois
+        # como "liberado" (vigia_margem._acoes_sql).
+        valor_antigo=pino,
         valor_novo="Aprovado",
         origem="margens_auto",
         mudado_por=None,
@@ -1150,13 +1315,26 @@ async def _liberar_one(
     return True
 
 
-async def _voltar_pendente_one(session: AsyncSession, *, pedido_bling: str, bling_id: int) -> None:
+async def _voltar_pendente_one(session: AsyncSession, *, pedido_bling: str, bling_id: int) -> bool:
     """Margem passou, mas sobrou outra pendência (saldo divergente): o pedido
     continua segurado no Bling, só o pino vira 'Pendente' — a linha volta pra
-    aba Pendentes (exceção do segurado na listagem) pra alguém decidir."""
-    await session.execute(
-        update(BlingOrder).where(BlingOrder.bling_id == bling_id).values(status="Pendente")
+    aba Pendentes (exceção do segurado na listagem) pra alguém decidir.
+
+    False = uma pessoa decidiu no meio (02/12/2026: o UPDATE só vale sobre o
+    'Reprovado' do robô sem autor; a trava de `_ainda_como_o_robo_deixou` já
+    cobre link e aba) — nada é gravado e o Bling não foi tocado."""
+    gravou = await session.execute(
+        update(BlingOrder)
+        .where(
+            BlingOrder.bling_id == bling_id,
+            BlingOrder.status == "Reprovado",
+            BlingOrder.aprovado_por.is_(None),
+        )
+        .values(status="Pendente")
     )
+    if not gravou.rowcount:
+        await session.rollback()
+        return False
     await patch_status_for_pedido(session, pedido_bling=pedido_bling, status="Pendente")
     await record_margem_audit(
         session,
@@ -1170,10 +1348,17 @@ async def _voltar_pendente_one(session: AsyncSession, *, pedido_bling: str, blin
         mudado_por=None,
     )
     await session.commit()
+    return True
 
 
 async def _avisar_threema_reavaliacao(
-    session: AsyncSession, r: Mapping, *, pedido_bling: str, motivo: str, liberado: bool
+    session: AsyncSession,
+    r: Mapping,
+    *,
+    pedido_bling: str,
+    motivo: str,
+    liberado: bool,
+    pino: str = "Reprovado",
 ) -> None:
     """Aviso da reavaliação (`margem.reavaliacao`), para quem está em
     Cadastros › Envios Threema (`_pode_avisar`; a semente copiou a mesma
@@ -1183,8 +1368,15 @@ async def _avisar_threema_reavaliacao(
         return
     if liberado:
         cabecalho = "DaVinci — Margem: pedido liberado automaticamente"
+        # 02/12/2026: o segurado por margem baixa ('Pendente') não foi
+        # reprovado — o texto diz o que foi revisto.
+        revisto = (
+            "Pedido segurado para análise revisto"
+            if pino == "Pendente"
+            else "Reprovação anterior revista"
+        )
         rodape = (
-            "Reprovação anterior revista com o repasse atualizado da plataforma — "
+            f"{revisto} com o repasse atualizado da plataforma — "
             "situação devolvida para Em aberto, o pedido segue o fluxo normal.\n"
         )
     else:
@@ -1223,9 +1415,27 @@ async def _avisar_threema_reavaliacao(
         )
 
 
-async def _ainda_reprovado_pelo_robo(session: AsyncSession, bling_id: int) -> bool:
+async def _soltar(session: AsyncSession) -> None:
+    """Desiste do pedido travado sem gravar nada: o rollback solta a trava
+    (02/12/2026). Nada pendente se perde — o refetch do financeiro já fez o
+    commit dele antes da trava."""
+    await session.rollback()
+
+
+async def _ainda_como_o_robo_deixou(
+    session: AsyncSession, *, pedido_bling: str, bling_id: int, pino: str
+) -> bool:
     """Reconfere o espelho DEPOIS do refetch (que re-sincroniza o pedido): se
-    o Bling já moveu o pedido ou alguém decidiu no meio, não toca."""
+    o Bling já moveu o pedido ou alguém decidiu no meio, não toca. `pino` é o
+    que o robô gravou ('Reprovado' ou, desde 02/12/2026, 'Pendente').
+
+    TRAVA o pedido antes de ler (02/12/2026, verificar_margem.travar_pedido) e
+    a trava fica até o commit da liberação (ou o rollback de quem desiste, no
+    laço de `reavaliar_reprovados`): o segurado 'Pendente' agora é revisto e é
+    justamente o que as pessoas reprovam pelo link ou pela aba. Sem a trava, a
+    reprovação gravada durante as chamadas ao Bling era sobrescrita pelo
+    'Aprovado' do robô; com ela, o link/aba esperam e leem 'Aprovado'."""
+    await travar_pedido(session, pedido_bling=pedido_bling, bling_id=bling_id)
     row = (
         await session.execute(
             select(BlingOrder.situacao, BlingOrder.status, BlingOrder.aprovado_por)
@@ -1237,7 +1447,7 @@ async def _ainda_reprovado_pelo_robo(session: AsyncSession, bling_id: int) -> bo
     return (
         row is not None
         and str(row.situacao or "") == str(SITUACAO_AGUARDANDO_CANCELAMENTO)
-        and (row.status or "") == "Reprovado"
+        and (row.status or "") == pino
         and row.aprovado_por is None
     )
 
@@ -1249,8 +1459,10 @@ async def reavaliar_reprovados(
     hoje: date | None = None,
     agora: datetime | None = None,
 ) -> dict:
-    """Revisita os pedidos reprovados pelo robô ainda em Aguardando
-    Cancelamento (ver docstring do módulo). Retorna contadores p/ log."""
+    """Revisita os pedidos reprovados — e, desde 02/12/2026, os segurados por
+    margem baixa — pelo robô, ainda em Aguardando Cancelamento (ver docstring
+    do módulo). Retorna contadores p/ log (`segue_pendente` = segurado cuja
+    margem passou, mas o saldo diverge: já está na aba, nada a fazer)."""
     if await _modo_do_robo(session) == "desligado":
         return {"avaliados": 0, "liberados": 0, "pendentes": 0, "failed": 0, "skipped": "desligado"}
 
@@ -1274,6 +1486,7 @@ async def reavaliar_reprovados(
         "pendentes": 0,
         "ainda_baixa": 0,
         "sem_margem": 0,
+        "segue_pendente": 0,
         "failed": 0,
     }
     if not rows:
@@ -1282,6 +1495,7 @@ async def reavaliar_reprovados(
     for cand in rows:
         pedido_bling = str(cand["pedido_bling"])
         bling_id = int(cand["bling_id"])
+        pino = str(cand["pino"])
         # Qual operação está em curso quando o `except` pegar. A reavaliação
         # tem dois desfechos — devolver pra aba Pendentes (saldo divergente) e
         # liberar — e a ocorrência precisa dizer qual NÃO deu: é por
@@ -1291,7 +1505,13 @@ async def reavaliar_reprovados(
         operacao = "liberar"
         try:
             await _atualizar_financeiro(session, bling_id)
-            if not await _ainda_reprovado_pelo_robo(session, bling_id):
+            # A partir daqui o pedido está TRAVADO (02/12/2026): todo caminho
+            # que desiste sem gravar faz rollback (`_soltar`) — solta a trava
+            # na hora em vez de segurá-la até o próximo pedido do laço.
+            if not await _ainda_como_o_robo_deixou(
+                session, pedido_bling=pedido_bling, bling_id=bling_id, pino=pino
+            ):
+                await _soltar(session)
                 logger.info("margem_reavaliar_pulou_mexido", pedido_bling=pedido_bling)
                 continue
             r = (
@@ -1300,9 +1520,11 @@ async def reavaliar_reprovados(
                 .one()
             )
             if not r["linhas"] or not r["margem_conhecida"]:
+                await _soltar(session)
                 out["sem_margem"] += 1
                 continue
             if r["margem_baixa"]:
+                await _soltar(session)
                 out["ainda_baixa"] += 1
                 continue
 
@@ -1311,9 +1533,21 @@ async def reavaliar_reprovados(
                 if r["condicao_especial"]
                 else "margem passou a atender o mínimo"
             )
+            if r["saldo_divergente"] and pino == "Pendente":
+                # Segurado (já na aba Pendentes): a margem passou, mas o saldo
+                # diverge — não há o que soltar nem pra onde devolver; a
+                # pessoa decide (02/12/2026). Sem aviso (sem spam por hora).
+                await _soltar(session)
+                out["segue_pendente"] += 1
+                logger.info("margem_reavaliar_segue_pendente", pedido_bling=pedido_bling)
+                continue
             if r["saldo_divergente"]:
                 operacao = "voltar_pendente"
-                await _voltar_pendente_one(session, pedido_bling=pedido_bling, bling_id=bling_id)
+                if not await _voltar_pendente_one(
+                    session, pedido_bling=pedido_bling, bling_id=bling_id
+                ):
+                    logger.info("margem_reavaliar_pulou_mexido", pedido_bling=pedido_bling)
+                    continue
                 out["pendentes"] += 1
                 logger.info("margem_reavaliar_pendente", pedido_bling=pedido_bling, motivo=motivo)
                 # A reavaliação terminou (o pedido voltou pra aba): uma falha
@@ -1326,6 +1560,7 @@ async def reavaliar_reprovados(
 
             client = client or await _bling_client(session)
             if client is None:
+                await _soltar(session)
                 logger.warning("margem_reavaliar_sem_bling", pedido_bling=pedido_bling)
                 out["failed"] += 1
                 out["skipped"] = "bling_integration_missing"
@@ -1337,8 +1572,10 @@ async def reavaliar_reprovados(
                 bling_id=bling_id,
                 motivo=motivo,
                 hoje=hoje,
+                pino=pino,
             )
             if not liberado:
+                await _soltar(session)
                 continue
             out["liberados"] += 1
             logger.info(
@@ -1351,7 +1588,7 @@ async def reavaliar_reprovados(
             )
             await _ouvidoria_falha_resolvida(session, pedido_bling)
             await _avisar_threema_reavaliacao(
-                session, r, pedido_bling=pedido_bling, motivo=motivo, liberado=True
+                session, r, pedido_bling=pedido_bling, motivo=motivo, liberado=True, pino=pino
             )
         except Exception as e:  # noqa: BLE001 — um pedido não derruba os demais
             out["failed"] += 1
@@ -1360,7 +1597,7 @@ async def reavaliar_reprovados(
             if isinstance(e, httpx.HTTPStatusError):
                 erro = f"{erro} | bling: {e.response.text[:300]}"
             logger.warning("margem_reavaliar_falhou", pedido_bling=pedido_bling, erro=erro)
-            # `cand` só traz pedido/bling_id/reprovado_em: plataforma e conta
+            # `cand` só traz pedido/bling_id/robo_em/pino: plataforma e conta
             # vão vazias e o `registrar` não sobrescreve o que já houver.
             await _ouvidoria_falha(
                 session,

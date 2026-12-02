@@ -206,16 +206,32 @@ async def test_travas_do_email(db, cena, client, admin, kw, codigo):
     assert await _jobs(db) == []
 
 
-async def test_caixa_sem_envio_e_mac_desconectado(db, cena, client, admin):
+async def test_caixa_sem_envio_ou_sem_pareamento_recusa(db, cena, client, admin):
     _mid, conversa_id = await _conversa_do_email(db, cena)
     r = await _responder(client, conversa_id)
     assert r.json()["detail"]["code"] == "caixa_sem_envio"
     await _ligar_envio(db, cena.geral)
     caixa = await db.get(MailMailbox, cena.geral.id)
-    caixa.last_seen_at = datetime.now(UTC) - timedelta(minutes=10)
+    caixa.last_seen_at = None
     await db.commit()
     r = await _responder(client, conversa_id)
     assert r.json()["detail"]["code"] == "mac_desconectado"
+    assert await _jobs(db) == []
+
+
+async def test_sinal_vencido_enfileira_texto_e_avisa_prazo(db, cena, client, admin):
+    _mid, conversa_id = await _conversa_do_email(db, cena)
+    await _ligar_envio(db, cena.geral)
+    caixa = await db.get(MailMailbox, cena.geral.id)
+    caixa.last_seen_at = datetime.now(UTC) - timedelta(minutes=10)
+    await db.commit()
+    previa = (await client.get(f"{API}/email/conversas/{conversa_id}/previa")).json()
+    assert previa["aguardando_ponte"] and not previa["bloqueios"]
+    assert any("2 horas" in a for a in previa["avisos"])
+    r = await _responder(client, conversa_id)
+    assert r.status_code == 200 and r.json()["mensagem"]["status"] == "enviando"
+    [job] = await _jobs(db)
+    assert job.status == "queued"
 
 
 async def test_freio_geral_do_env(db, cena, client, admin, monkeypatch):

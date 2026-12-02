@@ -260,10 +260,15 @@ async def test_o_admin_igual_a_antes(db, cena, client, auth_as):
 # ─────────────── responder o SAC/Laudo ───────────────
 
 
-async def test_view_sem_edit_nao_responde(db, cena, client, make_user, auth_as):
+@pytest.mark.parametrize("offline", [False, True])
+async def test_view_sem_edit_nao_responde(db, cena, client, make_user, auth_as, offline):
     ids = await _cena_da_barra(db, cena)
     conversas = await _conversas(db, ids)
     await _ligar_envio(db, cena.geral)
+    caixa = await db.get(MailMailbox, cena.geral.id)
+    if offline:
+        caixa.state, caixa.agent_can_send = "error", False
+        await db.commit()
     auth_as(await _pessoa(db, make_user, cena, VE))
     cid = conversas["sac"]
     detalhe = (await client.get(f"{URL}/conversas/{cid}")).json()
@@ -275,6 +280,7 @@ async def test_view_sem_edit_nao_responde(db, cena, client, make_user, auth_as):
     assert painel.json()["envio_foto"]["pode"] is False
     assert painel.json()["envio_foto"]["codigo"] == "somente_leitura"
     previa = (await client.get(f"{EMAIL}/conversas/{cid}/previa")).json()
+    assert not previa["aguardando_ponte"]
     assert previa["bloqueios"][0]["codigo"] == "somente_leitura"
     r = await _responder(client, cid, texto="Olá, Maria.")
     assert r.status_code == 409 and r.json()["detail"]["code"] == "somente_leitura"
@@ -289,16 +295,22 @@ async def test_view_sem_edit_nao_responde(db, cena, client, make_user, auth_as):
     assert (await client.post(f"{URL}/conversas/{cid}/visto", json={})).status_code == 200
 
 
-async def test_com_edit_responde_o_sac_e_nao_a_admin(db, cena, client, make_user, auth_as):
+@pytest.mark.parametrize("offline", [False, True])
+async def test_com_edit_responde_o_sac_e_nao_a_admin(db, cena, client, make_user, auth_as, offline):
     ids = await _cena_da_barra(db, cena)
     conversas = await _conversas(db, ids)
     await _ligar_envio(db, cena.geral)
+    caixa = await db.get(MailMailbox, cena.geral.id)
+    if offline:
+        caixa.state, caixa.agent_can_send = "error", False
+        await db.commit()
     pessoa = await _pessoa(db, make_user, cena, RESPONDE)
     auth_as(pessoa)
     cid = conversas["sac"]
     detalhe = (await client.get(f"{URL}/conversas/{cid}")).json()
     assert detalhe["conversa"]["somente_leitura"] is False
     previa = (await client.get(f"{EMAIL}/conversas/{cid}/previa")).json()
+    assert previa["aguardando_ponte"] is offline
     assert (previa["de"], previa["para"]) == ("sac@uranyx.com.br", "maria@gmail.com")
     painel = await client.get(f"{URL}/conversas/{cid}/painel")
     assert painel.status_code == 200
@@ -312,7 +324,10 @@ async def test_com_edit_responde_o_sac_e_nao_a_admin(db, cena, client, make_user
     r = await _responder(client, cid, texto="Olá, Maria. Vamos trocar.")
     assert r.status_code == 200, r.text
     [job] = await _jobs(db)
-    assert job.author_user_id == pessoa.id
+    assert job.author_user_id == pessoa.id and job.status == "queued"
+    if offline:
+        assert await mail_central.lease(db, caixa) == []
+        await _ligar_envio(db, cena.geral)
     # O Mac leva a resposta: a pessoa não é leitora da caixa do Tuta nem tem
     # `atendimento_email_operacao` — passa pela régua do chamado SAC do site.
     jobs = await mail_central.lease(db, await db.get(MailMailbox, cena.geral.id))

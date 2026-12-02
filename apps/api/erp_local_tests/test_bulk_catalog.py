@@ -104,19 +104,9 @@ def test_with_consulta_on_only_the_two_bulk_routes_write(tmp_path, monkeypatch):
         assert prices(erp, "z2819", "z2820") == ["800.00", "800.00"]
         assert outbound(erp) == before  # nothing for DaVinci, Bling or any store
 
-        # The same changes through the command route stay refused, and so does everything else.
-        with erp.connection() as db:
-            version = categories.document_snapshot(db, "z2819")["version"]
-        items = [{"sku": "z2819", "version": version, "category_id": None}]
-        refused = change(c, "category.assign", {"items": items})
-        assert refused.status_code == 409 and refused.json()["code"] == "consulta"
-        adjust = {
-            "items": [{"sku": "z2819", "version": 0}],
-            "action": "increase",
-            "mode": "value",
-            "amount": "1",
-        }
-        refused = change(c, "product.price_adjust", adjust)
+        # Everything outside the product register stays refused (the register's own commands pass
+        # since 02/12/2026: test_produtos_liberado).
+        refused = change(c, "depot.create", {"id": "outro", "name": "Outro"})
         assert refused.status_code == 409 and refused.json()["code"] == "consulta"
         for path in (CATEGORY + "/", PRICE + "x", "/api/erp-local/catalog/images"):
             refused = c.post(path, json={}, headers=LOCAL)
@@ -130,8 +120,11 @@ def test_the_exception_is_by_exact_path():
         assert consulta.refuses("POST", path) is False
         assert consulta.refuses("POST", path + "/") is True
         assert access.route_area(path) == "cadastros" and path in access.ADMIN_ROUTES
-    for path in ("/api/erp-local/commands", "/api/erp-local/catalog/images"):
-        assert consulta.refuses("POST", path) is True
+    assert consulta.refuses("POST", "/api/erp-local/catalog/images") is True
+    # The command route is decided by the command: the product register passes, the rest does not.
+    assert consulta.refuses("POST", consulta.COMMANDS_PATH) is False
+    assert consulta.refuses_command("category.assign") is False
+    assert consulta.refuses_command("stock.post") is True
 
 
 def test_without_the_local_header_nothing_changes(tmp_path, monkeypatch):

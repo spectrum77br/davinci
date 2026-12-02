@@ -166,7 +166,7 @@ router = APIRouter(prefix="/api/produto-cadastros", tags=["produto_cadastros"])
 _view = require_permission("cadastro_produtos", "view")
 
 # M-89: os nomes da coluna "Tabela".
-TABELA_PRODUTOS2 = "Produtos 2"
+TABELA_PRODUTOS2 = "Estoque"
 TABELA_CONTAS = "Contas"  # o tipo Categoria de venda; cada linha diz qual: "Contas Celular"…
 TABELA_LOJAS = "Cadastros › Contas"  # Tipo de conta (M-181: só "Contas" repetiria a de cima)
 
@@ -629,7 +629,7 @@ async def produtos_com_composicao_reconhecida(
 def _msg_composicao_sem_erp(nome: str) -> str:
     """A frase da Categoria sem resposta do ERP, com a composição."""
     return (
-        "Não consegui conferir na base do Produtos 2 quantos produtos usam a composição "
+        "Não consegui conferir na base da tela Estoque quantos produtos usam a composição "
         f"“{nome}”. Nada foi mudado; tente de novo em instantes."
     )
 
@@ -769,7 +769,7 @@ async def _uso(
                 produtos=None,
                 bloqueia=True,
                 mensagem=(
-                    "Não consegui conferir na base do Produtos 2 quantos produtos usam a "
+                    "Não consegui conferir na base da tela Estoque quantos produtos usam a "
                     f"categoria “{nome}”. Nada foi mudado; tente de novo em instantes."
                 ),
             )

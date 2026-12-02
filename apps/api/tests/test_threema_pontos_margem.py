@@ -170,8 +170,9 @@ def _envios() -> list[tuple]:
 
 
 async def _hold(db, pedido: str) -> dict:
-    """Item 25: a rodada do robô reprova um pedido com margem abaixo da
-    mínima (o aviso traz o link de aprovar pelo celular)."""
+    """Item 25: a rodada do robô segura um pedido com margem abaixo da
+    mínima (desde 02/12/2026 não reprova: o aviso pergunta, com os links de
+    aprovar e de reprovar pelo celular)."""
     await _seed_pedido(db, pedido=pedido, bling_id=int(pedido))
     return await margem_auto_hold.run(db, client=FakeBling(), hoje=HOJE)
 
@@ -260,11 +261,12 @@ async def test_hold_e_reavaliacao_mandam_pelo_cadastro_com_a_lista_antiga_vazia(
     await semeado(db, K.MARGEM_PEDIDO_SEGURADO, joana, sumido)
     await semeado(db, K.MARGEM_REAVALIACAO, joana)
     res = await _hold(db, "291670")
-    assert res["reprovados"] == 1
+    assert res["held"] == 1 and res["reprovados"] == 0
     assert _envios() == [(K.MARGEM_PEDIDO_SEGURADO, "cadastro", "margem", ["TSTJ0006"])]
     linhas = _Fake.envios[0]["texto"].splitlines()
-    assert linhas[0] == "DaVinci — Margem: pedido reprovado automaticamente"
-    assert linhas[-1].startswith("Aprovar pelo celular: ")
+    assert linhas[0] == "DaVinci — Margem: pedido segurado — aprovar ou reprovar?"
+    assert linhas[-2].startswith("Aprovar pelo celular: ")
+    assert linhas[-1].startswith("Reprovar pelo celular: ")
     _Fake.envios = []
     res = await _reavaliacao(db, "297401")
     assert res["liberados"] == 1
@@ -350,14 +352,14 @@ async def test_sem_semente_segue_a_lista_antiga_exata(db, client, auth_as):
 
 
 async def test_hold_e_reavaliacao_desligados_seguem_sem_aviso(db):
-    """25 e 26 desligados no Cadastro: o robô reprova e libera do mesmo
+    """25 e 26 desligados no Cadastro: o robô segura e libera do mesmo
     jeito; o aviso daquele pedido se perde (o `descarta`), sem registro nem
     sino. A lista antiga tem gente: desligado não cai nela."""
     _admin, joana, _ = await _pessoas(db)
     await _robo(db, lista=ID["harry"])
     await semeado(db, K.MARGEM_PEDIDO_SEGURADO, joana, ativo=False)
     await semeado(db, K.MARGEM_REAVALIACAO, joana, ativo=False)
-    assert (await _hold(db, "291670"))["reprovados"] == 1
+    assert (await _hold(db, "291670"))["held"] == 1
     assert (await _snapshot(db, "291670"))["situacao"] == "83955"
     assert (await _reavaliacao(db, "297401"))["liberados"] == 1
     assert _Fake.envios == []
@@ -438,8 +440,8 @@ async def test_ninguem_valido_no_hold_e_na_reavaliacao_registra_e_acende_o_sino(
     await _robo(db, lista="TSTZ0009")
     await semeado(db, K.MARGEM_PEDIDO_SEGURADO, sumido)
     await semeado(db, K.MARGEM_REAVALIACAO, sumido)
-    assert (await _hold(db, "291670"))["reprovados"] == 1
-    assert (await _hold(db, "291671"))["reprovados"] == 1
+    assert (await _hold(db, "291670"))["held"] == 1
+    assert (await _hold(db, "291671"))["held"] == 1
     assert (await _reavaliacao(db, "297401"))["liberados"] == 1
     assert _Fake.envios == []
     for chave, avisos in ((K.MARGEM_PEDIDO_SEGURADO, 2), (K.MARGEM_REAVALIACAO, 1)):
@@ -449,7 +451,7 @@ async def test_ninguem_valido_no_hold_e_na_reavaliacao_registra_e_acende_o_sino(
             (False, "sem_destinatario_valido", "cadastro", "margem")
         ] * avisos, chave
         assert [(a.user_id, a.escopo) for a in await _sinos(db, chave)] == [(None, "adm")], chave
-    # o hold segue: o pedido foi reprovado no Bling
+    # o hold segue: o pedido foi segurado no Bling
     assert (await _snapshot(db, "291670"))["situacao"] == "83955"
     # acertada a lista, o aviso do pedido seguinte sai
     await semeado(db, K.MARGEM_PEDIDO_SEGURADO, joana)
@@ -524,7 +526,7 @@ async def test_robo_fora_do_ligado_nao_avisa_nem_acende_o_sino(db, modo):
     if modo == "desligado":
         assert res["skipped"] == "desligado"
     else:
-        assert res["reprovados"] == 1  # silencioso age igual
+        assert res["held"] == 1  # silencioso age igual
     await _reavaliacao(db, "297401")
     await _alta(db, "501")
     r = await _resumo(db)

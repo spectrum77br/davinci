@@ -684,10 +684,10 @@ async def test_m126_historico_do_envio(client, db: AsyncSession, cena, mega2: Me
         .all()
     )
     assert alteracoes and alteracoes[0].rotulo == "z0400"
-    assert nomes.nome_tabela("produto_midias") == "Fotos medidas / Fotos salvado (Produtos 2)"
+    assert nomes.nome_tabela("produto_midias") == "Fotos medidas / Fotos salvado (Estoque)"
     assert nomes.nome_campo("pasta_mega") == "Pasta no MEGA"
     assert nomes.tela_da_api(f"{MIDIAS}/z0400/salvado/upload") == (
-        "Produtos 2 › Cadastro do produto"
+        "Estoque › Cadastro do produto"
     )
 
 

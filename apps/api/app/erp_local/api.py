@@ -36,6 +36,8 @@ ASSETS = Path(__file__).parent / "static"
 # else, the data above all, stays "no-store".
 ASSET_REFERENCE = re.compile(r'(src|href)="/assets/([^"?#]+)"')
 KEPT_A_DAY = {"png", "svg", "ico", "jpg", "jpeg", "webp", "woff2"}
+# The only other site these screens may call: the Flex carrier's public tracking (TRACKen).
+FLEX_CARRIER = "https://tracken.app.br"
 # Inside DaVinci (?embed=1) the page comes without the opening animation and with the frame
 # already saying "Carregando…": the animation replayed at every first visit of a screen and, with
 # the files kept by the browser, there is no wait left for it to cover.
@@ -368,9 +370,12 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
         response.headers["X-Content-Type-Options"] = "nosniff"
         # frame-ancestors 'self': only DaVinci itself, same site behind the same gate, shows these
         # screens inside its own pages ("Produtos 2", "Pedidos 2"; ?embed=1).
+        # connect-src: besides this site, only the Flex carrier's public tracking (Produtos 2 › Flex ›
+        # Pedidos Flex): it answers browsers in Brazil and refuses the server, so the page asks it.
         response.headers["Content-Security-Policy"] = (
             "default-src 'self'; script-src 'self'; style-src 'self'; "
-            "connect-src 'self'; img-src 'self' data:; frame-ancestors 'self'; form-action 'self'"
+            f"connect-src 'self' {FLEX_CARRIER}; img-src 'self' data:; "
+            "frame-ancestors 'self'; form-action 'self'"
         )
         return response
 
@@ -1349,6 +1354,14 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
         # Behind the gate, the proxy says who is acting; a direct request cannot claim that.
         forwarded = request.headers.get("x-erp-actor")
         actor = forwarded if forwarded and os.environ.get("ERP_TRUST_PROXY") == "1" else None
+        # Consulta: only the product register's commands pass (consulta.PRODUCT_COMMANDS).
+        if consulta.refuses_command(body.kind):
+            with erp.connection() as db:
+                reading_only = consulta.active(db)
+            if reading_only:
+                return JSONResponse(
+                    {"code": "consulta", "message": consulta.MESSAGE}, status_code=409
+                )
         if actor:
             with erp.connection() as db:
                 access.check_command(db, actor, body.kind, request.headers.get("x-erp-role"))

@@ -287,8 +287,9 @@ ROBOS: dict[str, RoboDef] = {
         },
         modo_padrao="silencioso",
     ),
-    # 25/09/2026: o robô que AGE (margem_auto_hold: segura, reprova, revisa os
-    # reprovados, avisa margem alta) e o fiscal dele viraram um robô só — este
+    # 25/09/2026: o robô que AGE (margem_auto_hold: segura, revisa os
+    # segurados/reprovados, avisa margem alta — reprovar sozinho saiu em
+    # 02/12/2026) e o fiscal dele viraram um robô só — este
     # botão manda nos dois, e a lista do "Avisar" é a mesma do aviso com o
     # link de aprovar pelo celular. É o único robô do painel que mexe em
     # pedido: por isso nasce `ligado` (é o comportamento de sempre da casa) e
@@ -296,11 +297,15 @@ ROBOS: dict[str, RoboDef] = {
     "vigia_margem": RoboDef(
         chave="vigia_margem",
         nome="Robô da Margem",
+        # 02/12/2026: o robô não reprova mais sozinho — segura e pergunta
+        # (links de aprovar e de reprovar pelo celular).
         descricao=(
-            "Segura no Bling o pedido com saldo divergente e reprova o com margem "
-            "abaixo do mínimo (manda o link de aprovar pelo celular), revisa os "
-            "reprovados de hora em hora e avisa margem fora do normal. Cobra o "
-            "pedido segurado que ninguém decidiu e a falha ao mexer no Bling."
+            "Segura no Bling o pedido com margem abaixo do mínimo ou saldo "
+            "divergente e pergunta no Threema se aprova ou reprova (com o link de "
+            "aprovar e o de reprovar pelo celular), revisa de hora em hora os "
+            "segurados por margem e os reprovados antigos e avisa margem fora do "
+            "normal. Cobra o pedido segurado que ninguém decidiu e a falha ao "
+            "mexer no Bling."
         ),
         area="margem",
         cadencia_texto="a cada 30 min (:15/:45)",
@@ -322,15 +327,16 @@ ROBOS: dict[str, RoboDef] = {
         modo_padrao="ligado",
         avisos_modo={
             "desligado": (
-                "O robô para de segurar e de reprovar pedidos com margem baixa: "
+                "O robô para de segurar pedidos com margem baixa: "
                 "eles seguem livres para etiqueta e NF até alguém religar. "
-                "Também para de revisar os reprovados e de cobrar o que ficou "
-                "sem decisão."
+                "Também para de revisar os segurados e reprovados e de cobrar o "
+                "que ficou sem decisão."
             ),
             "silencioso": (
-                "O robô continua segurando e reprovando, mas ninguém recebe o "
-                "Threema — nem o aviso de pedido reprovado com o link de aprovar "
-                "pelo celular. Só a aba Margem e este painel mostram."
+                "O robô continua segurando, mas ninguém recebe o "
+                "Threema — nem o aviso de pedido segurado com o link de aprovar "
+                "e o de reprovar pelo celular. Só a aba Margem e este painel "
+                "mostram."
             ),
         },
     ),

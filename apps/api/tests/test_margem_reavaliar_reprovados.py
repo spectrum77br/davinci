@@ -9,10 +9,15 @@ Cobre: quem é reavaliado (só reprovação DO ROBÔ, ainda em 83955, com mais d
 Atendido → Em aberto + espelhos + auditoria + Threema), o 'Pendente' quando a
 margem passa mas o saldo diverge, e os casos em que NADA muda (margem ainda
 baixa, sem margem, Bling recusa, pedido moveu no Bling, flag desligada).
+
+02/12/2026 (o robô não reprova mais — segura e pergunta): a mesma revisão
+olha também o pedido SEGURADO pelo robô por margem baixa (pino 'Pendente' +
+auditoria de status → 'Pendente' do robô). Seção no fim do arquivo.
 """
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
@@ -213,6 +218,7 @@ async def test_libera_reprovado_cuja_margem_passou_pela_condicao_especial(
         "pendentes": 0,
         "ainda_baixa": 0,
         "sem_margem": 0,
+        "segue_pendente": 0,
         "failed": 0,
     }
     # Financeiro rebuscado ANTES de julgar.
@@ -716,3 +722,464 @@ async def test_chave_desligada_o_robo_faz_9_e_6(db: AsyncSession, monkeypatch):
 
     assert res["liberados"] == 1
     assert fake.situacao_calls == [(722, 9), (722, 6)]
+
+
+# ─────────── 02/12/2026: o segurado por margem baixa também é revisto ───────────
+
+
+async def _seed_segurado_por_margem(
+    db: AsyncSession,
+    *,
+    pedido: str,
+    bling_id: int,
+    margem: float,
+    minima: float = 0.18,
+    ha: timedelta = timedelta(hours=2),
+    saldo_gap: bool = False,
+    plataforma: str = "shopee",
+    marca_de_margem: bool = True,
+) -> None:
+    """Pedido que o robô SEGUROU (regra de 02/12/2026): 83955 + pino 'Pendente'
+    + as auditorias do `_hold_one` — situação 6→83955 e, no hold por margem
+    baixa, a marca status → 'Pendente'. `marca_de_margem=False` = o hold por
+    saldo divergente, que só grava a situação."""
+    await _seed_pedido(
+        db,
+        pedido=pedido,
+        bling_id=bling_id,
+        situacao="83955",
+        status="Pendente",
+        margem=margem,
+        minima=minima,
+        plataforma=plataforma,
+        loja="Shopee ATV",
+        data=DATA_PEDIDO,
+        saldo_gap=saldo_gap,
+    )
+    linhas = [("situacao", "6", "83955")]
+    if marca_de_margem:
+        linhas.append(("status", None, "Pendente"))
+    for acao, antigo, novo in linhas:
+        db.add(
+            MargemAudit(
+                created_at=AGORA - ha,
+                pedido_bling=pedido,
+                bling_id=str(bling_id),
+                acao=acao,
+                valor_antigo=antigo,
+                valor_novo=novo,
+                origem="margens_auto",
+                mudado_por=None,
+            )
+        )
+    await db.commit()
+
+
+async def test_segurado_por_margem_que_passou_e_liberado_como_o_aprovar(
+    db: AsyncSession, monkeypatch, _sem_refetch, robo_margem
+):
+    """O repasse subiu e a margem passou a atender a mínima: o robô solta o
+    pedido que ELE segurou — recado nas Observações (sem falar em
+    reprovação), 83955 → Em aberto, pino 'Aprovado', auditoria do robô
+    'Pendente' → 'Aprovado' e aviso `margem.reavaliacao`."""
+    await _seed_segurado_por_margem(db, pedido="309001", bling_id=9001, margem=0.19)
+    await robo_margem(lista="AAAA1111")
+    await db.commit()
+    enviados = _threema_fake(monkeypatch)
+    fake = FakeBlingComSituacao(
+        observacoes="15/09 - Margem DaVinci: pedido segurado para análise (margem 15% "
+        "abaixo da mínima 18%)"
+    )
+
+    res = await margem_auto_hold.reavaliar_reprovados(db, client=fake, hoje=HOJE, agora=AGORA)
+
+    assert res == {
+        "avaliados": 1,
+        "liberados": 1,
+        "pendentes": 0,
+        "ainda_baixa": 0,
+        "sem_margem": 0,
+        "segue_pendente": 0,
+        "failed": 0,
+    }
+    assert _sem_refetch == [9001]
+    obs = fake.put_bodies[0][1]["observacoes"]
+    assert obs.startswith(
+        "16/09 - Margem DaVinci: pedido liberado automaticamente (margem passou a atender "
+        "o mínimo) — pedido segurado para análise revisto com o repasse atualizado"
+    )
+    assert "reprova" not in obs.splitlines()[0]
+    assert fake.situacao_calls == [(9001, 6)]
+    assert tuple(await _bling_order(db, 9001)) == ("6", "Aprovado", None)
+    snap = await _snapshot(db, "309001")
+    assert (snap["situacao"], snap["bling_status_margem"]) == ("6", "Aprovado")
+    # As duas da liberação saem no mesmo commit (mesmo created_at): ordena por ação.
+    assert sorted((await _audits(db, "309001"))[-2:], key=lambda a: a["acao"]) == [
+        {
+            "acao": "situacao",
+            "valor_antigo": "83955",
+            "valor_novo": "6",
+            "origem": "margens_auto",
+            "mudado_por": None,
+        },
+        {
+            "acao": "status",
+            "valor_antigo": "Pendente",
+            "valor_novo": "Aprovado",
+            "origem": "margens_auto",
+            "mudado_por": None,
+        },
+    ]
+    assert len(enviados) == 1
+    linhas = enviados[0][0].splitlines()
+    assert linhas[0] == "DaVinci — Margem: pedido liberado automaticamente"
+    assert any(
+        linha.startswith("Pedido segurado para análise revisto com o repasse atualizado")
+        for linha in linhas
+    )
+    assert "Reprovação" not in enviados[0][0]
+
+    # Próxima hora: virou 'Aprovado' (o pino do robô de agora) — sai dos candidatos.
+    res2 = await margem_auto_hold.reavaliar_reprovados(
+        db, client=fake, hoje=HOJE, agora=AGORA + timedelta(hours=1)
+    )
+    assert res2["avaliados"] == 0
+
+
+async def test_segurado_por_margem_ainda_baixa_fica_como_esta(
+    db: AsyncSession, monkeypatch, robo_margem
+):
+    """Margem continua abaixo: nada muda (segue na aba Pendentes pra pessoa
+    decidir), sem aviso a cada hora."""
+    await _seed_segurado_por_margem(db, pedido="309002", bling_id=9002, margem=0.15)
+    await robo_margem(lista="AAAA1111")
+    await db.commit()
+    enviados = _threema_fake(monkeypatch)
+    fake = FakeBlingComSituacao()
+
+    res = await margem_auto_hold.reavaliar_reprovados(db, client=fake, hoje=HOJE, agora=AGORA)
+
+    assert (res["avaliados"], res["ainda_baixa"], res["liberados"]) == (1, 1, 0)
+    assert fake.get_calls == [] and fake.situacao_calls == []
+    assert tuple(await _bling_order(db, 9002)) == ("83955", "Pendente", None)
+    assert enviados == []
+
+
+async def test_segurado_por_margem_que_passou_mas_saldo_diverge_fica_na_aba(
+    db: AsyncSession, monkeypatch, robo_margem
+):
+    """A margem passou mas o saldo diverge: o pedido JÁ está na aba Pendentes
+    — não há pra onde devolver nem o que soltar. Nada muda, sem aviso."""
+    await _seed_segurado_por_margem(
+        db, pedido="309003", bling_id=9003, margem=0.19, plataforma="amazon", saldo_gap=True
+    )
+    await robo_margem(lista="AAAA1111")
+    await db.commit()
+    enviados = _threema_fake(monkeypatch)
+    fake = FakeBlingComSituacao()
+
+    res = await margem_auto_hold.reavaliar_reprovados(db, client=fake, hoje=HOJE, agora=AGORA)
+
+    assert (res["segue_pendente"], res["pendentes"], res["liberados"]) == (1, 0, 0)
+    assert fake.get_calls == [] and fake.situacao_calls == []
+    assert tuple(await _bling_order(db, 9003)) == ("83955", "Pendente", None)
+    assert len(await _audits(db, "309003")) == 2  # só as do hold
+    assert enviados == []
+
+
+async def test_hold_por_saldo_divergente_nao_e_revisto(db: AsyncSession, _sem_refetch):
+    """O hold por saldo divergente não grava a marca de margem: mesmo com a
+    margem boa, a revisão não o solta (regra do saldo não mudou)."""
+    await _seed_segurado_por_margem(
+        db, pedido="309004", bling_id=9004, margem=0.30, marca_de_margem=False
+    )
+    fake = FakeBlingComSituacao()
+
+    res = await margem_auto_hold.reavaliar_reprovados(db, client=fake, hoje=HOJE, agora=AGORA)
+
+    assert res["avaliados"] == 0
+    assert _sem_refetch == [] and fake.situacao_calls == []
+
+
+async def test_segurado_por_margem_decidido_por_pessoa_nao_e_revisto(db: AsyncSession):
+    """Decisão de pessoa nunca é revista: (a) Aprovar/Reprovar (aba ou link)
+    grava o autor; (b) qualquer ação humana na auditoria depois do hold."""
+    pessoa = await _pessoa(db)
+    # (a) Reprovado por pessoa (o Reprovar da aba / do link num 83955).
+    await _seed_segurado_por_margem(db, pedido="309005", bling_id=9005, margem=0.19)
+    await db.execute(
+        text(
+            "UPDATE bling_orders SET status = 'Reprovado', aprovado_por = :u, "
+            "verificado = true WHERE bling_id = 9005"
+        ),
+        {"u": str(pessoa.id)},
+    )
+    # (a') 'Pendente' com autor (não deveria existir, mas autor = pessoa).
+    await _seed_segurado_por_margem(db, pedido="309006", bling_id=9006, margem=0.19)
+    await db.execute(
+        text("UPDATE bling_orders SET aprovado_por = :u WHERE bling_id = 9006"),
+        {"u": str(pessoa.id)},
+    )
+    # (b) Edição de saldo por pessoa depois do hold.
+    await _seed_segurado_por_margem(db, pedido="309007", bling_id=9007, margem=0.19)
+    db.add(
+        MargemAudit(
+            created_at=AGORA - timedelta(minutes=30),
+            pedido_bling="309007",
+            bling_id="9007",
+            acao="saldo_final",
+            valor_antigo="100",
+            valor_novo="120",
+            origem="margens",
+            mudado_por=pessoa.id,
+        )
+    )
+    await db.commit()
+    fake = FakeBlingComSituacao()
+
+    res = await margem_auto_hold.reavaliar_reprovados(db, client=fake, hoje=HOJE, agora=AGORA)
+
+    assert res["avaliados"] == 0
+    assert fake.situacao_calls == []
+    assert tuple(await _bling_order(db, 9005))[:2] == ("83955", "Reprovado")
+
+
+async def test_pendente_posto_por_pessoa_num_reprovado_do_robo_nao_e_revisto(db: AsyncSession):
+    """O último pino do ROBÔ foi 'Reprovado' (regra antiga) e alguém marcou
+    'Pendente' na aba (que não grava autor nem auditoria): o pino atual não
+    é o que o robô deixou — fica de fora."""
+    await _seed_reprovado(db, pedido="309008", bling_id=9008, margem=0.19)
+    await db.execute(text("UPDATE bling_orders SET status = 'Pendente' WHERE bling_id = 9008"))
+    await db.commit()
+    fake = FakeBlingComSituacao()
+
+    res = await margem_auto_hold.reavaliar_reprovados(db, client=fake, hoje=HOJE, agora=AGORA)
+
+    assert res["avaliados"] == 0
+    assert fake.situacao_calls == []
+
+
+async def test_hold_de_verdade_e_revisto_e_solto(db: AsyncSession, _sem_refetch):
+    """Ponta a ponta: o `run` segura por margem baixa (15% < 18%) e, 2 h depois,
+    com o repasse corrigido (19%), a revisão solta o MESMO pedido."""
+    await _seed_pedido(
+        db,
+        pedido="309009",
+        bling_id=9009,
+        margem=0.15,
+        minima=0.18,
+        plataforma="shopee",
+        data=DATA_PEDIDO,
+    )
+    res = await margem_auto_hold.run(db, client=FakeBling(), hoje=HOJE)
+    assert res["held"] == 1
+    assert tuple(await _bling_order(db, 9009)) == ("83955", "Pendente", None)
+    # As auditorias do hold nasceram "agora" (relógio do banco); a revisão
+    # julga com `agora` 2 h depois.
+    await db.execute(
+        text("UPDATE margem_audit SET created_at = :t WHERE pedido_bling = '309009'"),
+        {"t": AGORA - timedelta(hours=2)},
+    )
+    await db.execute(
+        text("UPDATE verificar_margem SET marketplace_margem = 0.19 WHERE pedido_bling = '309009'")
+    )
+    await db.commit()
+    fake = FakeBlingComSituacao()
+
+    res = await margem_auto_hold.reavaliar_reprovados(db, client=fake, hoje=HOJE, agora=AGORA)
+
+    assert (res["avaliados"], res["liberados"]) == (1, 1)
+    assert tuple(await _bling_order(db, 9009)) == ("6", "Aprovado", None)
+
+
+async def test_reprovado_antigo_do_robo_continua_sendo_revisto(db: AsyncSession):
+    """Os pedidos que o robô reprovou ATÉ 02/12/2026 ficam como estão (nada é
+    migrado) e a revisão continua soltando os que passaram."""
+    await _seed_reprovado(db, pedido="309010", bling_id=9010, margem=0.19)
+    await _seed_segurado_por_margem(db, pedido="309011", bling_id=9011, margem=0.19)
+    fake = FakeBlingComSituacao()
+
+    res = await margem_auto_hold.reavaliar_reprovados(db, client=fake, hoje=HOJE, agora=AGORA)
+
+    assert (res["avaliados"], res["liberados"]) == (2, 2)
+    novos = {
+        a["valor_antigo"]
+        for pedido in ("309010", "309011")
+        for a in await _audits(db, pedido)
+        if a["acao"] == "status" and a["valor_novo"] == "Aprovado"
+    }
+    assert novos == {"Reprovado", "Pendente"}
+
+
+# ─────────── 02/12/2026: trava por pedido entre a revisão, os links e a aba ───────────
+#
+# Revisão do código: a liberação leva alguns segundos de Bling entre a
+# conferência ("ainda como o robô deixou?") e o UPDATE 'Aprovado'. Uma
+# reprovação de pessoa gravada nesse meio (link novo ou aba) era sobrescrita.
+# Agora quem decide trava as linhas do pedido (verificar_margem.travar_pedido)
+# e o segundo espera o primeiro.
+
+
+class _BlingQueEspera(FakeBlingComSituacao):
+    """Para a liberação no PATCH da situação até o teste mandar seguir — é a
+    janela de Bling entre a conferência e o UPDATE do robô."""
+
+    def __init__(self, *a: object, **k: object) -> None:
+        super().__init__(*a, **k)
+        self.entrou = asyncio.Event()
+        self.seguir = asyncio.Event()
+
+    async def update_order_situacao(self, bling_id: int, situacao_id: int) -> bool | None:
+        self.entrou.set()
+        await self.seguir.wait()
+        return await super().update_order_situacao(bling_id, situacao_id)
+
+
+async def test_reprovar_pelo_link_no_meio_da_liberacao_espera_e_le_aprovado(
+    db: AsyncSession, client
+):
+    """O robô está soltando o segurado (Bling em curso) e alguém toca em
+    Reprovar: o link ESPERA a trava do robô e, depois, lê 'Aprovado' — só
+    informa, nada muda. Antes, o link gravava 'Reprovado' e o robô gravava
+    'Aprovado' por cima (a venda seguia com a página dizendo reprovado)."""
+    from app.services import aprovar_link
+
+    await _seed_segurado_por_margem(db, pedido="309020", bling_id=9020, margem=0.19)
+    fake = _BlingQueEspera()
+    robo = asyncio.create_task(
+        margem_auto_hold.reavaliar_reprovados(db, client=fake, hoje=HOJE, agora=AGORA)
+    )
+    await asyncio.wait_for(fake.entrou.wait(), 5)
+    token = aprovar_link.gerar_token("309020", acao="reprovar")
+    toque = asyncio.create_task(client.post(f"/api/reprovar/{token}"))
+
+    await asyncio.sleep(0.5)
+    # Lê antes de soltar e só confere no fim: se falhar, robô e toque
+    # terminam antes (senão o teste travaria na limpeza do banco).
+    parado = not toque.done()  # parado na trava do robô
+    fake.seguir.set()
+    res = await asyncio.wait_for(robo, 10)
+    r = await asyncio.wait_for(toque, 10)
+
+    assert parado
+    assert res["liberados"] == 1 and res["failed"] == 0
+    assert r.status_code == 200
+    assert "Pedido 309020 já foi aprovado" in r.text and "Nada foi alterado" in r.text
+    assert tuple(await _bling_order(db, 9020)) == ("6", "Aprovado", None)
+
+
+async def test_reprovar_da_aba_no_meio_da_liberacao_decide_sobre_o_estado_novo(
+    db: AsyncSession, client, monkeypatch, make_user, auth_as
+):
+    """O mesmo pela aba: o clique espera o robô e lê o pedido JÁ em Em aberto —
+    o Reprovar vale de verdade (Em aberto → Aguardando Cancelamento no Bling)
+    e a decisão da pessoa é a que fica. Antes, o clique decidia sobre a leitura
+    velha (83955: não toca o Bling) e gravava 'Reprovado' num pedido que o
+    robô já tinha devolvido pra Em aberto."""
+    from app.routers import margens as margens_router
+
+    await _seed_segurado_por_margem(db, pedido="309021", bling_id=9021, margem=0.19)
+    pessoa = await make_user(permissions={"margem": {"view": True, "edit": True}})
+    auth_as(pessoa)
+    bling_da_aba = FakeBlingComSituacao(situacao=6)
+
+    async def _global(session):  # noqa: ANN001, ANN202
+        return bling_da_aba
+
+    monkeypatch.setattr(margens_router, "_global_bling_client", _global)
+    fake = _BlingQueEspera()
+    robo = asyncio.create_task(
+        margem_auto_hold.reavaliar_reprovados(db, client=fake, hoje=HOJE, agora=AGORA)
+    )
+    await asyncio.wait_for(fake.entrou.wait(), 5)
+    clique = asyncio.create_task(
+        client.patch("/api/margens/marketplace/status/309021", json={"status": "Reprovado"})
+    )
+
+    await asyncio.sleep(0.5)
+    parado = not clique.done()  # parado na trava do robô (ver o teste acima)
+    fake.seguir.set()
+    res = await asyncio.wait_for(robo, 10)
+    r = await asyncio.wait_for(clique, 10)
+
+    assert parado
+    assert res["liberados"] == 1
+    assert r.status_code == 200, r.text
+    assert bling_da_aba.situacao_calls == [(9021, 83955)]
+    assert tuple(await _bling_order(db, 9021)) == ("83955", "Reprovado", pessoa.id)
+
+
+async def test_decisao_gravada_sem_trava_no_meio_da_liberacao_nao_e_sobrescrita(
+    db: AsyncSession, monkeypatch
+):
+    """Segunda guarda: se alguém gravar uma decisão SEM pegar a trava, o UPDATE
+    da liberação (só sobre o pino do robô sem autor) não pega a linha — a
+    decisão da pessoa fica e a falha vira ocorrência na Ouvidoria (o Bling já
+    foi pra Em aberto: alguém precisa conferir)."""
+    from sqlalchemy import select
+
+    import app.db as app_db
+    from app.models import OuvidoriaOcorrencia
+    from app.services import ouvidoria
+
+    await ouvidoria.sincronizar_catalogo(db)
+    await db.commit()
+    await _seed_segurado_por_margem(db, pedido="309022", bling_id=9022, margem=0.19)
+    pessoa_id = (await _pessoa(db)).id  # o rollback do robô expira o objeto
+    await db.commit()
+
+    async def _sem_trava(session, **kw):  # noqa: ANN001, ANN003, ANN202
+        return None
+
+    monkeypatch.setattr(margem_auto_hold, "travar_pedido", _sem_trava)
+
+    class _ReprovacaoNoMeio(FakeBlingComSituacao):
+        async def update_order_situacao(self, bling_id: int, situacao_id: int) -> bool | None:
+            async with app_db.SessionLocal() as outra:
+                await outra.execute(
+                    text(
+                        "UPDATE bling_orders SET status = 'Reprovado', aprovado_por = :u, "
+                        "verificado = true WHERE bling_id = :b"
+                    ),
+                    {"u": str(pessoa_id), "b": bling_id},
+                )
+                await outra.commit()
+            return await super().update_order_situacao(bling_id, situacao_id)
+
+    fake = _ReprovacaoNoMeio()
+
+    res = await margem_auto_hold.reavaliar_reprovados(db, client=fake, hoje=HOJE, agora=AGORA)
+
+    assert res["liberados"] == 0 and res["failed"] == 1
+    assert fake.situacao_calls == [(9022, 6)]
+    assert tuple(await _bling_order(db, 9022)) == ("83955", "Reprovado", pessoa_id)
+    status_do_robo = [a for a in await _audits(db, "309022") if a["valor_novo"] == "Aprovado"]
+    assert status_do_robo == []  # nada da liberação foi gravado
+    o = (
+        await db.execute(
+            select(OuvidoriaOcorrencia).where(OuvidoriaOcorrencia.chave == "falha:309022")
+        )
+    ).scalar_one()
+    assert o.dados["operacao"] == "liberar"
+    assert "uma pessoa decidiu o pedido enquanto o robô o liberava" in str(o.dados)
+    await db.execute(text("DELETE FROM ouvidoria_ocorrencias"))
+    await db.execute(text("DELETE FROM ouvidoria_robos"))
+    await db.commit()
+
+
+async def test_voltar_pendente_nao_grava_por_cima_de_decisao_de_pessoa(db: AsyncSession):
+    """A mesma guarda no outro desfecho: devolver pra aba só vale sobre o
+    'Reprovado' do robô sem autor."""
+    pessoa_id = (await _pessoa(db)).id  # o rollback expira o objeto
+    await _seed_reprovado(db, pedido="309023", bling_id=9023, margem=0.19)
+    await db.execute(
+        text("UPDATE bling_orders SET aprovado_por = :u WHERE bling_id = 9023"),
+        {"u": str(pessoa_id)},
+    )
+    await db.commit()
+
+    voltou = await margem_auto_hold._voltar_pendente_one(db, pedido_bling="309023", bling_id=9023)
+
+    assert voltou is False
+    assert tuple(await _bling_order(db, 9023)) == ("83955", "Reprovado", pessoa_id)
+    assert sorted(a["valor_novo"] for a in await _audits(db, "309023")) == ["83955", "Reprovado"]

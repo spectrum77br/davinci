@@ -75,6 +75,21 @@ def test_inside_davinci_the_page_comes_without_the_opening_and_already_waiting(t
             assert '<main id="content" aria-label="Conteúdo do ERP"></main>' in alone
 
 
+def test_the_page_may_call_only_this_site_and_the_flex_carrier(tmp_path):
+    """02/12/2026 (Produtos 2 › Flex › Pedidos Flex): the Flex carrier's public tracking answers
+    browsers and refuses the server, so the page asks it. It is the ONLY other site the screens may
+    call; scripts, styles, forms and frames stay limited to this site."""
+    with client(tmp_path) as c:
+        for address in ("/erp?embed=1", "/assets/app.js", "/api/erp-local/state"):
+            policy = dict(
+                part.strip().split(" ", 1)
+                for part in c.get(address).headers["Content-Security-Policy"].split(";")
+            )
+            assert policy["connect-src"] == "'self' https://tracken.app.br"
+            assert policy["default-src"] == policy["script-src"] == policy["style-src"] == "'self'"
+            assert policy["frame-ancestors"] == policy["form-action"] == "'self'"
+
+
 def test_stock_allocation_read_does_not_mutate_and_cross_origin_is_refused(tmp_path):
     from test_core import run
     from test_stock_allocation import sale

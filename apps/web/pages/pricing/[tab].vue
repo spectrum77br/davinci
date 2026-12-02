@@ -111,7 +111,7 @@ const AJUDA_TABELA = {
         { termo: 'Cartão vermelho', texto: 'passe o mouse para ver o motivo; clique para conferir só aquela célula. Motivos: conta sem integração, sem anúncio vinculado, anúncio pausado/encerrado, último envio com erro ou preço do anúncio fora da margem.' },
         { termo: '"(!) anúncio 3863 +2"', texto: 'o preço desse anúncio e de mais 2 anúncios está fora da margem.' },
         { termo: 'Olho', texto: 'aparece ao passar o mouse no nome do produto e mostra o preço real no ar (ML, Shopee, Amazon, TikTok). Não grava nada.' },
-        { termo: 'Condição', texto: 'a mesma do Produtos 2; linha com mais de um código mostra todas; passe o mouse para ver a de cada um.' },
+        { termo: 'Condição', texto: 'a mesma da tela Estoque; linha com mais de um código mostra todas; passe o mouse para ver a de cada um.' },
         { termo: 'Cor de fundo', texto: 'mostra só a plataforma.' },
       ],
     },
@@ -1366,7 +1366,7 @@ function certValidadeClasse(c: CertificacaoDoProduto | null | undefined): string
 // Importação › Certificações; desde a M-142/M-144 (28/11/2026) é escolhida no
 // cadastro do produto do Produtos 2 (menu Certificado), e as dicas daqui
 // apontam para lá.
-const ONDE_ESCOLHE_CERTIFICADO = 'Produtos 2 › cadastro do produto › Certificado'
+const ONDE_ESCOLHE_CERTIFICADO = 'Estoque › cadastro do produto › Certificado'
 function certTitulo(c: CertificacaoDoProduto | null | undefined): string {
   if (!c) return `Sem certificado. O certificado do produto é escolhido em ${ONDE_ESCOLHE_CERTIFICADO}.`
   const tipo = c.certificado ? ` · ${c.certificado === 'isento' ? 'isento' : c.certificado.toUpperCase()}` : ''
@@ -7749,7 +7749,7 @@ watch(department, async () => {
               <template v-if="mostraCertificado">
                 <th
                   class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border min-w-[90px]"
-                  title="Modelo do certificado: o certificado é escolhido em Produtos 2 › cadastro do produto › Certificado (vale para o SKU sem a tag). O Nº e a Validade vêm junto."
+                  title="Modelo do certificado: o certificado é escolhido em Estoque › cadastro do produto › Certificado (vale para o SKU sem a tag). O Nº e a Validade vêm junto."
                   data-col-cert-modelo
                 >Modelo</th>
                 <th
@@ -7965,7 +7965,7 @@ watch(department, async () => {
               </template>
               <template v-if="mostraCertificado">
                 <!-- Modelo (M-69): só leitura; o certificado é escolhido em
-                     Produtos 2 › cadastro do produto › Certificado (M-142).
+                     Estoque › cadastro do produto › Certificado (M-142).
                      Conflito = os códigos da linha ligados a certificados
                      diferentes: selo laranja com a explicação no balão. -->
                 <td
@@ -9075,7 +9075,7 @@ watch(department, async () => {
                 v-if="!ocultarCondicao"
                 class="sticky bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] whitespace-nowrap z-30"
                 :style="estiloFixa('condicao')"
-                title="Condição do produto, a mesma do Produtos 2. Linha com mais de um código mostra todas; passe o mouse na célula para ver a de cada código."
+                title="Condição do produto, a mesma da tela Estoque. Linha com mais de um código mostra todas; passe o mouse na célula para ver a de cada código."
                 data-coluna="condicao"
               >Condição</th>
               <!-- Estoque, 7d, 30d e Reposição: cada uma some com a sua caixa

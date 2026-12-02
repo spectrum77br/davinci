@@ -12,6 +12,10 @@ passo de cada lançamento em `services/estoque_transferencia.py`.
 O botão "Transferir" do Produtos 2 (M-44, 25/11/2026) usa as mesmas rotas com
 `"mesma_numeracao": true` no corpo: só entre lotes do mesmo produto (mesma
 numeração, tag diferente), conferido aqui. Sem o campo, nada muda.
+
+M-232 (02/12/2026): a linha pode trazer `tag_destino` (".sp"): o servidor monta
+o destino (a001.cd → a001.sp), aceita um produto por vez e grava a observação
+"cd --> sp". Sem `tag_destino` (Controle de Estoque), nada muda.
 """
 
 from __future__ import annotations
@@ -22,7 +26,8 @@ from uuid import UUID
 
 import structlog
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationInfo, field_validator, model_validator
+from pydantic_core import PydanticCustomError
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -41,8 +46,19 @@ Sessao = Annotated[AsyncSession, Depends(get_session)]
 
 class LinhaIn(BaseModel):
     origem: str = Field(..., max_length=80)
-    destino: str = Field(..., max_length=80)
+    # Opcional só com `tag_destino` (M-232): o servidor monta o destino.
+    destino: str | None = Field(None, max_length=80)
     quantidade: int
+    # Produtos 2 › Transferir (M-232): ".sp", "sp" ou ".SP" — o destino é a
+    # origem com esta tag (a001.cd + .sp = a001.sp). Ausente ou null = como antes.
+    tag_destino: str | None = Field(None, max_length=40)
+
+    @model_validator(mode="after")
+    def _destino_sem_tag(self) -> LinhaIn:
+        # Sem tag_destino o destino continua obrigatório, como antes.
+        if self.tag_destino is None and self.destino is None:
+            raise PydanticCustomError("missing", "Field required")
+        return self
 
 
 class ConferirIn(BaseModel):
@@ -54,7 +70,22 @@ class ConferirIn(BaseModel):
 
 
 class TransferirIn(ConferirIn):
-    observacao: str | None = Field(None, max_length=500)
+    # Até 500 letras. Com `tag_destino` quem confere é o serviço (a observação
+    # ganha o "cd --> sp" na frente e a recusa tem texto próprio).
+    observacao: str | None = Field(None, max_length=5000)
+
+    @field_validator("observacao")
+    @classmethod
+    def _limite_observacao(cls, v: str | None, info: ValidationInfo) -> str | None:
+        linhas = info.data.get("linhas") or []
+        com_tag = any(x.tag_destino is not None for x in linhas)
+        if v is not None and not com_tag and len(v) > svc.MAX_OBSERVACAO:
+            raise PydanticCustomError(
+                "string_too_long",
+                "String should have at most {max_length} characters",
+                {"max_length": svc.MAX_OBSERVACAO},
+            )
+        return v
 
 
 class ResolverIn(BaseModel):

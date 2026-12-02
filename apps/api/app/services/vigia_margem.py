@@ -18,6 +18,10 @@ O modo do painel manda em tudo (ver `margem_auto_hold`): `desligado` não
 segura, não reprova, não revisa e não confere; `silencioso` age e confere sem
 Threema; `ligado` avisa — o aviso na hora de cada pedido (com o link de
 aprovar pelo celular) e o resumo das pendências vão pra MESMA lista "Avisar".
+02/12/2026: o robô não reprova mais sozinho — a margem baixa também só é
+segurada ('Pendente') e o aviso pergunta aprovar/reprovar com os dois links;
+o contador "reprovados" da rodada fica (zera daqui pra frente) e o
+"liberados" passa a contar também o segurado que a revisão soltou.
 
 O fiscal, de 22/09 — o que o auto-hold faz e ninguém mais olha:
 
@@ -316,7 +320,7 @@ async def _estado_no_bling(session: AsyncSession, numeros: list[str]) -> dict[st
     """numero do pedido → (situacao, status) do espelho `bling_orders`.
 
     Primeira linha-item de cada pedido, mesma ordenação de
-    `margem_auto_hold._ainda_reprovado_pelo_robo` (o hold escreve situação e
+    `margem_auto_hold._ainda_como_o_robo_deixou` (o hold escreve situação e
     pino em TODAS as linhas do bling_id, então qualquer uma serve — fixar a
     ordem só evita resposta instável)."""
     if not numeros:
@@ -364,8 +368,10 @@ def _acoes_sql() -> str:
                 AND valor_novo = '{SITUACAO_AGUARDANDO_CANCELAMENTO}'
                 AND pedido_bling NOT IN (SELECT pedido_bling FROM reprovados))
                                                     AS segurou,
+            -- 02/12/2026: a revisão também solta o pedido SEGURADO por
+            -- margem baixa (pino 'Pendente' → 'Aprovado'), não só o reprovado.
             (SELECT COUNT(DISTINCT pedido_bling) FROM a
-              WHERE acao = 'status' AND valor_antigo = 'Reprovado'
+              WHERE acao = 'status' AND valor_antigo IN ('Reprovado', 'Pendente')
                 AND valor_novo = 'Aprovado')        AS liberou,
             (SELECT COUNT(DISTINCT pedido_bling) FROM a
               WHERE acao = 'status' AND valor_antigo = 'Reprovado'
@@ -434,9 +440,11 @@ def motivo_do_hold(r: Any) -> str:
     """Por que o pedido está segurado, no tom do `margem_auto_hold._motivo`.
 
     Pino 'Pendente' (é o que esta consulta pega) quer dizer "segurado, não
-    reprovado": margem baixa reprova direto desde 11/09, então na prática o
-    motivo vem do saldo. Ainda assim o gatilho de margem entra na frase — a
-    margem pode ter caído DEPOIS do hold, e quem for decidir precisa ver."""
+    reprovado". De 11/09 a 02/12/2026 a margem baixa reprovava direto e o
+    motivo daqui vinha na prática do saldo; desde 02/12/2026 o robô segura a
+    margem baixa com 'Pendente' (o aviso pergunta aprovar/reprovar), então ela
+    volta a ser o motivo mais comum — e a margem pode também ter caído DEPOIS
+    do hold, quem for decidir precisa ver."""
     partes = []
     if r["margem_baixa"]:
         partes.append("margem abaixo do mínimo")

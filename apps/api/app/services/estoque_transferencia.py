@@ -25,6 +25,9 @@ Regras (decididas com o Eduardo):
   antes de qualquer outra coisa. Recusa certa (limite, conexão que nem abriu,
   4xx) na SAÍDA encerra a linha (nada mudou); na ENTRADA o worker tenta de
   novo sozinho (a saída já saiu).
+- Produtos 2 › Transferir com `tag_destino` (M-232, 02/12/2026): um produto
+  por vez, destino = a origem com a tag escolhida (a001.cd + .sp = a001.sp) e
+  a observação começa com o par de tags ("cd --> sp"). Ver `_conferir_com_tag`.
 """
 
 from __future__ import annotations
@@ -58,7 +61,12 @@ from app.services.devolution_stock_return import (
     _do_post_de_estoque,
     _falha_sem_envio,
 )
-from app.services.sku_tag_envio import numeracao_do_sku, tag_do_sku, tags_de_envio
+from app.services.sku_tag_envio import (
+    codigo_com_tag,
+    numeracao_do_sku,
+    tag_do_sku,
+    tags_de_envio,
+)
 from app.services.sku_tags import SUFFIX_TAGS
 
 logger = structlog.get_logger()
@@ -73,6 +81,7 @@ SEM_CONFIRMACAO = "sem_confirmacao"
 
 MAX_LINHAS = 30
 MAX_QUANTIDADE = 100_000
+MAX_OBSERVACAO = 500
 # Entrada recusada com certeza (a saída já saiu): o worker tenta de novo
 # sozinho — 1,5 / 3 / 6 / 12 / 24 min, como as Devoluções.
 ENTRADA_AUTO_MAX = 5
@@ -271,8 +280,12 @@ async def conferir(
 
     `mesma_numeracao` (botão "Transferir" do Produtos 2, M-44): cada linha só
     passa entre lotes do mesmo produto (`erros_mesma_numeracao`). Sem ele (a
-    tela do Controle de Estoque) a regra é a de sempre."""
-    skus = {norm(x.get("origem")) for x in linhas} | {norm(x.get("destino")) for x in linhas}
+    tela do Controle de Estoque) a regra é a de sempre.
+
+    Linha com `tag_destino` (Produtos 2, M-232): ver `_conferir_com_tag`."""
+    if com_tag_destino(linhas):
+        return await _conferir_com_tag(session, client, linhas)
+    skus ={norm(x.get("origem")) for x in linhas} | {norm(x.get("destino")) for x in linhas}
     produtos = await produtos_por_sku(session, skus)
     kits = await _kits(session, skus)
     tags = await tags_de_envio(session) if mesma_numeracao else []
@@ -358,6 +371,187 @@ async def conferir(
     return out
 
 
+# ── Transferir com a tag de destino (Produtos 2, M-232) ──────────────────
+
+
+def com_tag_destino(linhas: list[dict]) -> bool:
+    """Alguma linha traz `tag_destino` (ausente ou null = como antes)."""
+    return any(x.get("tag_destino") is not None for x in linhas)
+
+
+def par_de_tags(tag_origem: str, tag_destino: str) -> str:
+    """As tags sem o ponto: `.cd` e `.sp` → "cd --> sp"."""
+    return f"{tag_origem.lstrip('.')} --> {tag_destino.lstrip('.')}"
+
+
+def observacao_com_tags(observacao: str | None, par: str) -> str:
+    """Vazia vira "cd --> sp"; a que já começa assim fica como veio; outro
+    texto vira "cd --> sp · texto"."""
+    texto = (observacao or "").strip()
+    if not texto:
+        return par
+    if texto.lower().startswith(par):
+        return texto
+    return f"{par} · {texto}"
+
+
+async def _existentes(session: AsyncSession, skus: set[str]) -> set[str]:
+    """Os SKUs pedidos que existem no cadastro (qualquer situação ou formato)."""
+    chaves = {norm(s) for s in skus if norm(s)}
+    if not chaves:
+        return set()
+    sku = func.lower(func.btrim(Product.sku))
+    return set((await session.execute(select(sku).where(sku.in_(chaves)))).scalars().all())
+
+
+def _linha_com_tag(
+    i: int,
+    origem: str,
+    destino: str,
+    qtd: int,
+    erros: list[str],
+    *,
+    tag: str | None = None,
+    par: str | None = None,
+    po: Product | None = None,
+    pd: Product | None = None,
+    fisico: int | None = None,
+    virtual: int | None = None,
+) -> dict:
+    custo = _custo_do_destino(pd, po) if po is not None and pd is not None else None
+    return {
+        "ordem": i,
+        "origem": origem,
+        "destino": destino,
+        "quantidade": qtd,
+        "tag_destino": tag,
+        "origem_nome": po.name if po is not None else None,
+        "destino_nome": pd.name if pd is not None else None,
+        "saldo_fisico": fisico,
+        "saldo_virtual": virtual,
+        "troca_produto": bool(
+            origem and destino and produto_do_sku(origem) != produto_do_sku(destino)
+        ),
+        "custo": float(custo) if custo is not None else None,
+        "erros": erros,
+        "_origem_id": int(po.bling_product_id) if po is not None else None,
+        "_destino_id": int(pd.bling_product_id) if pd is not None else None,
+        "_par": par,
+    }
+
+
+def _quantidade(x: dict) -> int:
+    try:
+        return int(x.get("quantidade"))
+    except (TypeError, ValueError):
+        return 0
+
+
+async def _conferir_com_tag(session: AsyncSession, client: Any, linhas: list[dict]) -> list[dict]:
+    """Produtos 2 › Transferir com a tag de destino (M-232): um produto por vez;
+    o destino é a origem com a tag escolhida (`codigo_com_tag`: a001.cd + .sp =
+    a001.sp), sempre com a mesma numeração. Se a tela mandar `destino`, tem de
+    ser esse mesmo código. As recusas não citam o Bling."""
+    if len(linhas) > 1:
+        return [
+            _linha_com_tag(
+                i,
+                norm(x.get("origem")),
+                norm(x.get("destino")),
+                _quantidade(x),
+                ["Transfira um produto por vez."],
+            )
+            for i, x in enumerate(linhas)
+        ]
+    x = linhas[0]
+    origem, pedido = norm(x.get("origem")), norm(x.get("destino"))
+    qtd = _quantidade(x)
+    erros: list[str] = []
+    if qtd < 1 or qtd > MAX_QUANTIDADE:
+        erros.append("Quantidade precisa ser um número inteiro maior que zero.")
+
+    tags = await tags_de_envio(session)
+    bruta = str(x.get("tag_destino") or "").strip().lower().lstrip(".")
+    tag = next((t for t in tags if t.lstrip(".") == bruta), None) if bruta else None
+    tag_origem = tag_do_sku(origem, tags) if origem else None
+    destino = ""
+    erros_tag: list[str] = []
+    if not bruta:
+        erros_tag.append("Escolha a tag de destino.")
+    elif tag is None:
+        erros_tag.append(f"A tag .{bruta} não está no cadastro.")
+    elif origem and tag_origem is None:
+        erros_tag.append(f"A tag de {origem} não está no cadastro.")
+    elif origem and tag_origem == tag:
+        erros_tag.append(f"O produto já está na tag .{tag.lstrip('.')}. Escolha outra.")
+    elif origem:
+        destino = norm(codigo_com_tag(origem, tag, tags))
+        if pedido and pedido != destino:
+            erros_tag.append(
+                f"Com a tag .{tag.lstrip('.')}, o destino é {destino}, não {pedido}."
+            )
+
+    kits = await _kits(session, {origem, destino})
+    produtos = await produtos_por_sku(session, {origem, destino})
+    existentes = await _existentes(session, {origem, destino})
+    po = produtos.get(origem) if origem else None
+    pd = produtos.get(destino) if destino else None
+    if not origem:
+        erros.append("Preencha a origem.")
+    elif origem in kits:
+        erros.append(f"{origem} é kit: kit não tem estoque próprio, transfira as peças.")
+    elif po is None:
+        erros.append(
+            f"{origem} não pode transferir estoque."
+            if origem in existentes
+            else f"Não existe {origem}."
+        )
+    if origem not in kits:
+        erros.extend(erros_tag)
+    if destino and origem not in kits:
+        if destino in kits:
+            erros.append(f"{destino} é kit: kit não tem estoque próprio, transfira as peças.")
+        elif destino not in existentes:
+            erros.append(f"Não existe {destino}. Copie o produto primeiro.")
+        elif pd is None:
+            erros.append(f"{destino} não pode receber estoque.")
+
+    fisico = virtual = None
+    if po is not None and not erros:
+        pid = int(po.bling_product_id)
+        saldo = (await saldos_bling(client, {pid})).get(pid)
+        if saldo is None:
+            erros.append(f"Não deu para ler o saldo de {origem} agora.")
+        else:
+            fisico, virtual = saldo
+            if qtd > virtual:
+                erros.append(
+                    f"{origem} tem {virtual} disponível"
+                    + (
+                        f" (físico {fisico}, o resto está reservado para pedidos)"
+                        if fisico != virtual
+                        else ""
+                    )
+                    + f" e a transferência pede {qtd}."
+                )
+    par = par_de_tags(tag_origem, tag) if tag and tag_origem and destino else None
+    return [
+        _linha_com_tag(
+            0,
+            origem,
+            destino or pedido,
+            qtd,
+            erros,
+            tag=tag,
+            par=par,
+            po=po,
+            pd=pd,
+            fisico=fisico,
+            virtual=virtual,
+        )
+    ]
+
+
 async def por_idem(session: AsyncSession, idem_key: str) -> EstoqueTransferencia | None:
     return (
         await session.execute(
@@ -385,6 +579,16 @@ async def criar(
     if existente is not None:
         return existente, False
     conferidas = await conferir(session, client, linhas, mesma_numeracao=mesma_numeracao)
+    obs = (observacao or "").strip()[:MAX_OBSERVACAO] or None
+    if com_tag_destino(linhas):
+        # M-232: a observação leva o par de tags na frente ("cd --> sp").
+        par = conferidas[0].get("_par")
+        obs = observacao_com_tags(observacao, par) if par else (observacao or "").strip()
+        if len(obs) > MAX_OBSERVACAO:
+            conferidas[0]["erros"].append(
+                f"A observação pode ter até {MAX_OBSERVACAO} letras."
+            )
+        obs = obs or None
     if any(c["erros"] for c in conferidas):
         raise TransferenciaInvalidaError(
             [{k: v for k, v in c.items() if not k.startswith("_")} for c in conferidas]
@@ -393,7 +597,7 @@ async def criar(
         idem_key=idem_key,
         criado_por=user_id,
         criado_por_nome=(user_nome or "").strip() or None,
-        observacao=(observacao or "").strip()[:500] or None,
+        observacao=obs,
     )
     session.add(t)
     try:

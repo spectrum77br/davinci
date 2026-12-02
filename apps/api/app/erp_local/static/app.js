@@ -121,6 +121,7 @@ function products() {
   if(editingProduct&&state.products.some(p=>p.sku===editingProduct))return productDetailsForm();
   if(productsView==='listings')return productViewTabs()+listingsPage();
   if(productsView==='product_ads')return productViewTabs()+productAdsPage();
+  if(productsView==='flex'&&typeof flexPage==='function')return productViewTabs()+flexPage();
   return productViewTabs()+ownProductsPage()+panel('Novo produto','Os cadastros e alterações pertencem ao nosso banco; nenhuma gravação é enviada ao Bling.',`<form id="product-form"><div class="forms"><label>SKU<input name="product_sku" required maxlength="100" placeholder="ex.: teste.aparelho"></label><label>Nome<input name="name" required maxlength="120" placeholder="Nome do produto"></label><label>Unidade<input name="unit" maxlength="6" placeholder="UN"></label><label>GTIN / EAN<input name="gtin" maxlength="40"></label><label>GTIN tributário<input name="gtin_tax" maxlength="40"></label><label>Tipo<select name="kind" id="product-kind"><option value="simple">Produto físico</option><option value="service">Serviço · sem estoque</option><option value="kit">Kit virtual</option></select></label><label>Preço de cadastro (R$)<input name="price" type="number" min="0" step="0.0001" value="0"></label><label>Custo inicial (R$)<input name="cost_price" type="number" min="0" step="0.0001" value="0"></label></div><div id="components-block" hidden>${itemsForm(true)}</div><div class="form-footer"><span>O saldo inicial é lançado em Estoque.</span><button>Cadastrar localmente</button></div></form>`)+productDetailsForm();
 }
 
@@ -193,8 +194,8 @@ function render() {
   document.body.classList.toggle('consulta',consulta);
   document.getElementById('environment').classList.toggle('consulta',consulta);
   document.getElementById('environment').classList.toggle('homolog',!consulta&&!!state.homolog);
-  for(const [id,text] of [['foot-title',consulta?'Consulta':state.homolog?'Homologação':'Banco local separado'],['foot-note',consulta?'O Bling manda até a troca; aqui só se consulta':state.homolog?'Pedidos reais a cada minuto; nada sai daqui':'Testes sem movimentar as contas']]){const el=document.getElementById(id);if(el)el.textContent=text;}
-  document.getElementById('environment').textContent=consulta?'CONSULTA · O Bling manda em estoque, pedidos e cadastro até a troca · Aqui só se consulta: alterações são feitas no Bling'+(stateAt?' · Atualizado às '+stateAt.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'}):''):state.homolog?`HOMOLOGAÇÃO · Cópia da base real desde ${homologSince} · Pedidos das contas chegam a cada minuto · Nada sai para contas, Bling ou SEFAZ`:page==='reference'?'REFERÊNCIA REAL · Somente leitura · Bling segue operando':state.catalog_import?'NÚCLEO PRÓPRIO · Carga inicial real · Operações locais sem envio às contas':'SIMULAÇÃO LOCAL · Dados fictícios · Nenhuma conta conectada';
+  for(const [id,text] of [['foot-title',consulta?'Consulta':state.homolog?'Homologação':'Banco local separado'],['foot-note',consulta?(state.consulta.commands?.includes('product.update')?'O Bling manda em estoque e pedidos até a troca; o cadastro de produtos já se altera aqui':'O Bling manda até a troca; aqui só se consulta'):state.homolog?'Pedidos reais a cada minuto; nada sai daqui':'Testes sem movimentar as contas']]){const el=document.getElementById(id);if(el)el.textContent=text;}
+  document.getElementById('environment').textContent=consulta?(state.consulta.commands?.includes('product.update')?'CONSULTA · O Bling manda em estoque e pedidos até a troca · O cadastro de produtos já se altera aqui':'CONSULTA · O Bling manda em estoque, pedidos e cadastro até a troca · Aqui só se consulta: alterações são feitas no Bling')+(stateAt?' · Atualizado às '+stateAt.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'}):''):state.homolog?`HOMOLOGAÇÃO · Cópia da base real desde ${homologSince} · Pedidos das contas chegam a cada minuto · Nada sai para contas, Bling ou SEFAZ`:page==='reference'?'REFERÊNCIA REAL · Somente leitura · Bling segue operando':state.catalog_import?'NÚCLEO PRÓPRIO · Carga inicial real · Operações locais sem envio às contas':'SIMULAÇÃO LOCAL · Dados fictícios · Nenhuma conta conectada';
   document.getElementById('title').textContent=title;
   document.getElementById('subtitle').textContent=sub;
   document.querySelectorAll('nav [data-page]').forEach(b=>b.classList.toggle('active',b.dataset.page===page));
@@ -237,6 +238,14 @@ async function command(kind,payload) {
     const response=await fetch('/api/erp-local/commands',{method:'POST',headers:{'Content-Type':'application/json','X-ERP-Local':'1'},body:JSON.stringify({operation_key,kind,payload})});
     const result=await response.json();
     if(response.ok||response.status<500){delete pending[signature];sessionStorage.setItem('erp-local-pending',JSON.stringify(pending));}
+    // 02/12/2026: o produto inteiro que o cadastro guarda por um minuto (fullProducts) fica velho
+    // depois de qualquer comando respondido. Sem largar a cópia, o estado relido repunha o produto
+    // com a versão antiga e o salvamento seguinte, dentro do minuto, era recusado ("O produto
+    // mudou. Atualize antes de salvar."): visto em produção no primeiro dia do cadastro liberado.
+    if(typeof fullProducts!=='undefined')for(const sku of Object.keys(fullProducts))delete fullProducts[sku];
+    // Recusado porque o produto mudou (outra pessoa salvou no meio): a tela relê na hora, para o
+    // cadastro aberto mostrar o produto de agora e o próximo salvamento valer.
+    if(!response.ok&&result.code==='product_conflict')await refresh().catch(()=>{});
     if(!response.ok)throw new Error(result.message||'Confira os campos da operação.');
     await refresh(); message(result.replayed?'Operação já confirmada; nenhum efeito foi duplicado.':'Operação confirmada no banco local.');return result;
   } catch(error) {message(error.message||'Falha local. Repita a mesma ação para conferir seu resultado.',true);}

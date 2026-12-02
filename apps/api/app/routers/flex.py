@@ -190,11 +190,19 @@ async def _permitidas(session: AsyncSession) -> frozenset[UUID]:
 
 
 @router.get("/acesso")
-async def acesso() -> dict[str, bool | str]:
+async def acesso(
+    user: Annotated[User | None, Depends(get_current_user)],
+) -> dict[str, bool | str]:
     """A tela mostra a aba Flex só quando isto responde 200. Traz também o
-    local de saída (os textos da Logística dizem de onde o Flex sai)."""
+    local de saída (os textos da Logística dizem de onde o Flex sai) e, desde
+    02/12/2026, `pode_agir`: a pessoa edita a Logística (admin ou a permissão
+    `logistica.edit`, a mesma régua das rotas que mexem). A aba Flex do
+    Produtos 2 (o ERP dentro do DaVinci) mostra os botões só com isso; quem
+    manda é sempre a rota, que confere de novo."""
     local = flex_local.atual()
-    return {"ok": True, "cidade": local.cidade, "lote": local.lote}
+    perm = (getattr(user, "permissions", None) or {}).get("logistica") or {}
+    pode_agir = bool(user is not None and (user.role == UserRole.ADMIN or perm.get("edit", False)))
+    return {"ok": True, "cidade": local.cidade, "lote": local.lote, "pode_agir": pode_agir}
 
 
 async def _local_out(session: AsyncSession, local: flex_local.LocalFlex) -> FlexLocalOut:
@@ -285,9 +293,7 @@ async def config(session: Sessao, user: Ver) -> FlexConfigOut:
     s = get_settings()
     cfg = flex_motor.ConfigFlex.das_configuracoes()
     escopo = await _escopo(session, user)
-    ids = sorted(
-        (i for i in flex_config.contas() if escopo is None or i in escopo), key=str
-    )
+    ids = sorted((i for i in flex_config.contas() if escopo is None or i in escopo), key=str)
     permitidas = await flex_motor.integracoes_permitidas(session, ids)
     # O Flex de cada conta como o motor deixou (a tela não chama a plataforma).
     linhas = (
@@ -436,9 +442,7 @@ async def trocar_ajustes(body: FlexAjustesIn, session: Sessao, user: Agir) -> Fl
     contas_mudou = body.contas_antes is not None and set(body.contas_antes) != (
         flex_config.contas() & ativas.keys()
     )
-    if contas_mudou or any(
-        m is not None and m != a for m, a in zip(mostrado, antes, strict=True)
-    ):
+    if contas_mudou or any(m is not None and m != a for m, a in zip(mostrado, antes, strict=True)):
         raise HTTPException(
             status.HTTP_409_CONFLICT,
             detail={
@@ -551,7 +555,7 @@ async def _liberadas(session: AsyncSession, permitidas: frozenset[UUID]) -> froz
 
 
 def _desligar(liberadas: frozenset[UUID]):
-    """"Ligados que deveriam desligar": ligado na plataforma, a regra não quer
+    """ "Ligados que deveriam desligar": ligado na plataforma, a regra não quer
     e o robô mexe na conta (a de Piracicaba fica de fora: o robô não toca)."""
     est = FlexAnuncioEstado
     if not liberadas:
@@ -927,9 +931,7 @@ _ERRO_HTTP = {
 }
 
 
-@router.post(
-    "/anuncios/{integration_id}/{external_id}/aprovar", response_model=FlexAprovarOut
-)
+@router.post("/anuncios/{integration_id}/{external_id}/aprovar", response_model=FlexAprovarOut)
 async def aprovar(
     integration_id: UUID, external_id: str, session: Sessao, user: Agir
 ) -> FlexAprovarOut:
@@ -983,9 +985,7 @@ async def aprovar(
     )
 
 
-@router.post(
-    "/anuncios/{integration_id}/{external_id}/desligar", response_model=FlexDesligarOut
-)
+@router.post("/anuncios/{integration_id}/{external_id}/desligar", response_model=FlexDesligarOut)
 async def desligar(
     integration_id: UUID, external_id: str, session: Sessao, user: Agir
 ) -> FlexDesligarOut:
@@ -1124,9 +1124,7 @@ async def emergencia_ultima(session: Sessao, user: Ver) -> FlexEmergenciaOut | N
 
 
 @router.get("/emergencia/{emergencia_id}", response_model=FlexEmergenciaOut)
-async def emergencia_andamento(
-    emergencia_id: int, session: Sessao, user: Ver
-) -> FlexEmergenciaOut:
+async def emergencia_andamento(emergencia_id: int, session: Sessao, user: Ver) -> FlexEmergenciaOut:
     q = select(FlexEmergencia).where(FlexEmergencia.id == emergencia_id)
     if (f := _emergencias_visiveis(user, await _escopo(session, user))) is not None:
         q = q.where(f)

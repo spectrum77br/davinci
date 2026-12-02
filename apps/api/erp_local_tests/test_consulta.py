@@ -45,6 +45,12 @@ def change(c, kind="category.save", payload=None):
     )
 
 
+def blocked(c):
+    """A change consulta still refuses (the product register's own commands pass since 02/12/2026:
+    test_produtos_liberado)."""
+    return change(c, "depot.create", {"id": "d" + uuid4().hex[:8], "name": "Depósito de teste"})
+
+
 def test_while_bling_owns_every_change_is_refused_and_reads_still_answer(tmp_path, monkeypatch):
     monkeypatch.delenv(consulta.ENV, raising=False)
     with app_client(tmp_path) as c:
@@ -54,7 +60,7 @@ def test_while_bling_owns_every_change_is_refused_and_reads_still_answer(tmp_pat
         before = erp.snapshot()
         state = c.get("/api/erp-local/state").json()
         assert state["consulta"]["active"] is True and state["consulta"]["reason"] == "automático"
-        refused = change(c)
+        refused = blocked(c)
         assert refused.status_code == 409 and refused.json()["code"] == "consulta"
         assert refused.json()["message"].startswith("Modo consulta: o Bling manda")
         for path in ("/api/erp-local/store-sales/labels", "/api/erp-local/listings/refresh"):
@@ -84,19 +90,19 @@ def test_off_in_the_demo_once_a_store_is_switched_and_when_told(tmp_path, monkey
         assert c.get("/api/erp-local/state").json()["consulta"]["active"] is False
         mirrored(erp)
         monkeypatch.setenv(consulta.ENV, "0")
-        assert change(c).status_code == 200
+        assert blocked(c).status_code == 200
         monkeypatch.delenv(consulta.ENV)
-        assert change(c).status_code == 409
+        assert blocked(c).status_code == 409
         switch_a_store(erp)
         assert c.get("/api/erp-local/state").json()["consulta"]["active"] is False
-        assert change(c).status_code == 200
+        assert blocked(c).status_code == 200
 
 
 def test_forced_on_even_in_the_demo(tmp_path, monkeypatch):
     monkeypatch.setenv(consulta.ENV, "1")
     with app_client(tmp_path) as c:
         assert c.get("/api/erp-local/state").json()["consulta"]["reason"] == "forçado"
-        assert change(c).status_code == 409
+        assert blocked(c).status_code == 409
 
 
 def test_the_homologation_copy_keeps_accepting_changes(erp, tmp_path, monkeypatch):
@@ -110,7 +116,7 @@ def test_the_homologation_copy_keeps_accepting_changes(erp, tmp_path, monkeypatc
     assert homolog.seed(erp.database, target) is True
     with TestClient(create_app(target), base_url="http://127.0.0.1:8765") as c:
         assert c.get("/api/erp-local/state").json()["consulta"]["active"] is False
-        assert change(c).status_code == 200
+        assert blocked(c).status_code == 200
 
 
 def test_the_screen_opens_with_the_real_base_shapes(tmp_path):

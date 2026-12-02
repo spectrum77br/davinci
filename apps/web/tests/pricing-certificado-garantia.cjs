@@ -87,7 +87,7 @@ async function run() {
     // M-69: o certificado é o ligado ao código; desde a M-142/M-144 a ligação
     // é escolhida no cadastro do produto do Produtos 2 (a coluna SKU saiu da
     // Importação › Certificações).
-    assert.equal(s.validadeTitulo(produto({ certificacao: null })), 'Sem certificado: o certificado do produto é escolhido em Produtos 2 › cadastro do produto › Certificado.')
+    assert.equal(s.validadeTitulo(produto({ certificacao: null })), 'Sem certificado: o certificado do produto é escolhido em Estoque › cadastro do produto › Certificado.')
     assert.match(s.validadeTitulo(produto()), /^Da Certificações: .*Válido até 30\/07\/2028\..* Clique para mudar a data \(a Validade do certificado\): vale para todos os produtos dele\.$/)
     const leitor = pagina({ podeEditar: false })
     assert.equal(leitor.validadeTitulo(produto()), leitor.certTitulo(cert()), 'quem só vê não recebe o "clique"')
@@ -238,8 +238,8 @@ async function run() {
     })
     await s3._patchProduct('p1', 'garantia_meses', '')
     assert.equal(s3.env.productsErr.value, s3.GARANTIA_DO_CERTIFICADO)
-    assert.equal(s3.erroDoProduto('sem_certificado'), 'Validade: o produto não tem certificado — ele é escolhido em Produtos 2 › cadastro do produto › Certificado')
-    assert.equal(s3.erroDoProduto('certificado_pela_certificacoes'), 'Modelo: o certificado é escolhido em Produtos 2 › cadastro do produto › Certificado')
+    assert.equal(s3.erroDoProduto('sem_certificado'), 'Validade: o produto não tem certificado — ele é escolhido em Estoque › cadastro do produto › Certificado')
+    assert.equal(s3.erroDoProduto('certificado_pela_certificacoes'), 'Modelo: o certificado é escolhido em Estoque › cadastro do produto › Certificado')
     assert.equal(s3.erroDoProduto('sku_exists'), 'sku_exists')
     assert.equal(s3.erroDoProduto(undefined), 'save_failed')
   }
@@ -315,18 +315,18 @@ async function run() {
   // 7b) Modelo (M-69): só leitura, com a dica e o aviso de conflito.
   {
     const s = pagina()
-    assert.equal(s.ONDE_ESCOLHE_CERTIFICADO, 'Produtos 2 › cadastro do produto › Certificado')
+    assert.equal(s.ONDE_ESCOLHE_CERTIFICADO, 'Estoque › cadastro do produto › Certificado')
     assert.equal(s.certModelo(produto()), 'USM003')
     assert.equal(s.certModelo(produto({ certificacao: cert({ modelo: null }) })), 'smartphone 4G')
     assert.equal(s.certModelo(produto({ certificacao: null })), '—')
-    assert.match(s.certModeloTitulo(produto()), /^Modelo do certificado escolhido em Produtos 2 › cadastro do produto › Certificado\. Da Certificações: smartphone 4G · ANATEL\./)
-    assert.equal(s.certModeloTitulo(produto({ certificacao: null })), 'Modelo do certificado escolhido em Produtos 2 › cadastro do produto › Certificado. Este produto não tem certificado.')
-    assert.equal(s.certTitulo(null), 'Sem certificado. O certificado do produto é escolhido em Produtos 2 › cadastro do produto › Certificado.')
+    assert.match(s.certModeloTitulo(produto()), /^Modelo do certificado escolhido em Estoque › cadastro do produto › Certificado\. Da Certificações: smartphone 4G · ANATEL\./)
+    assert.equal(s.certModeloTitulo(produto({ certificacao: null })), 'Modelo do certificado escolhido em Estoque › cadastro do produto › Certificado. Este produto não tem certificado.')
+    assert.equal(s.certTitulo(null), 'Sem certificado. O certificado do produto é escolhido em Estoque › cadastro do produto › Certificado.')
     assert.equal(s.certConflitoTitulo(produto()), '', 'sem conflito, sem aviso')
     assert.equal(s.certConflitoTitulo(produto({ certificacao_conflito: ['USM001'] })), '')
     assert.equal(
       s.certConflitoTitulo(produto({ certificacao_conflito: ['USM001', 'USM003'] })),
-      'Os códigos desta linha estão em certificados diferentes: USM001, USM003. Vale o USM003, que já estava gravado. Para acertar, escolha o mesmo certificado nos códigos desta linha em Produtos 2 › cadastro do produto › Certificado.',
+      'Os códigos desta linha estão em certificados diferentes: USM001, USM003. Vale o USM003, que já estava gravado. Para acertar, escolha o mesmo certificado nos códigos desta linha em Estoque › cadastro do produto › Certificado.',
     )
     assert.match(
       s.certConflitoTitulo(produto({ certificacao: null, certificacao_conflito: ['USM001', 'USM002'] })),
@@ -341,7 +341,7 @@ async function run() {
     assert.match(modelo, /v-if="certConflitoTitulo\(p\)"[\s\S]*?:title="certConflitoTitulo\(p\)"[\s\S]*?>conflito<\/span>/)
     assert.doesNotMatch(setup, /certificacao_pelo_nome|loadCertOpcoes|setCertificacao/)
     const thMod = tpl.slice(tpl.lastIndexOf('<th', tpl.indexOf('data-col-cert-modelo')), tpl.indexOf('</th>', tpl.indexOf('data-col-cert-modelo')))
-    assert.match(thMod, /o certificado é escolhido em Produtos 2 › cadastro do produto › Certificado \(vale para o SKU sem a tag\)/)
+    assert.match(thMod, /o certificado é escolhido em Estoque › cadastro do produto › Certificado \(vale para o SKU sem a tag\)/)
     assert.doesNotMatch(thMod, /código no fim do nome/)
     // M-144: nenhuma dica manda para a coluna SKU nem para a Garantia da
     // Importação › Certificações, que saíram de lá.

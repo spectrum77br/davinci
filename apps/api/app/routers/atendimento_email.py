@@ -2713,6 +2713,9 @@ async def previa(
         and not await session.scalar(select(_email_nas_lojas(scope, p.message.id)))
     ):
         raise HTTPException(404, detail={"code": "email_nao_encontrado"})
+    aguardando_ponte = p.aguardando_ponte and all(b.confirmavel for b in p.bloqueios)
+    if aguardando_ponte:
+        p.avisos.append(responder.AVISO_AGUARDANDO_PONTE)
     response.headers["Cache-Control"] = "no-store"
     return {
         "mail_message_id": str(p.message.id) if p.message else None,
@@ -2731,6 +2734,7 @@ async def previa(
             for b in p.bloqueios
         ],
         "avisos": p.avisos,
+        "aguardando_ponte": aguardando_ponte,
         "abrir_no_tuta": p.abrir_no_tuta,
     }
 

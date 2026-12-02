@@ -266,6 +266,10 @@ def _remove(erp, db, key, p, *, restore):
         # A restored product stays out of new sales until someone activates it again.
         data["status"] = "inactive" if restore else "deleted"
         product_details.store(erp, db, key, sku, current, data)
+        # Decided here by a person: Bling's situation no longer rewrites it (catalog_follow.keep).
+        from app.erp_local import catalog_follow
+
+        catalog_follow.keep(erp, db, sku, "status")
     return {"count": len(p["items"]), "external_writes": False}
 
 

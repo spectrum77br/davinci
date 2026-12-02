@@ -603,7 +603,7 @@ async def test_composicao_grava_a_estrutura_e_o_nome_e_unico_por_centro(
         corpo["centro_custo_id"],
         corpo["estrutura"],
         corpo["tabela"],
-    ) == ("Kit 1", "composicao", "Celular", str(cel.id), "+a001 +a002", "Produtos 2")
+    ) == ("Kit 1", "composicao", "Celular", str(cel.id), "+a001 +a002", "Estoque")
     gravado = await db.get(ProdutoCadastro, UUID(corpo["id"]), populate_existing=True)
     assert (gravado.centro_custo_id, gravado.estrutura) == (cel.id, "+a001 +a002")
     # Estrutura vazia pode (fica vazia).
@@ -696,7 +696,7 @@ async def test_lista_traz_centro_e_estrutura_em_ordem_com_o_numero(
     )
     # Os tipos aparecem em A–Z, com a Tabela "Produtos 2".
     tipos = {x["chave"]: x for x in r.json()["tipos"]}
-    assert tipos[CHAVE_COMPOSICAO]["tabela"] == tipos[CHAVE_MODELO]["tabela"] == "Produtos 2"
+    assert tipos[CHAVE_COMPOSICAO]["tabela"] == tipos[CHAVE_MODELO]["tabela"] == "Estoque"
     # Os tipos de antes seguem como estavam (sem centro e sem estrutura fora da Categoria).
     cor = [c for c in linhas if c["tipo_chave"] == "cor"]
     assert [(c["nome"], c["centro_custo"], c["estrutura"]) for c in cor] == [("Azul", None, None)]

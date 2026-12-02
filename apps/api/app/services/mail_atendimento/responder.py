@@ -17,7 +17,7 @@
                               para o cliente — responder pelo Tuta;
      sem_destinatario, para_e_nosso;
      caixa_sem_envio / mac_desconectado — as chaves da Central (o admin liga
-                              o envio da caixa, o Mac confirma, sinal < 3 min);
+                              o envio da caixa; a entrega requer sinal recente do Mac);
      envio_pausado, fora_da_lista_de_teste, teto_da_hora, teto_do_dia,
      teto_da_conta          — numa caixa `empresa`, a pausa, o modo teste e os
                               tetos (`caixa.trava_de_envio`), NA HORA DE ENFILEIRAR;
@@ -185,8 +185,11 @@ MOTIVO_CAIXA_SEM_ENVIO = (
     "O envio desta caixa está desligado na Central de e-mail (o admin liga em E-mail › Caixas)."
 )
 MOTIVO_MAC_DESCONECTADO = (
-    "O Mac que envia por esta caixa está desconectado (sem sinal há mais de 3 min) ou não "
-    "liberou o envio: a resposta não entra na fila agora."
+    "O Mac desta caixa ainda não confirmou a conexão ou está configurado apenas para leitura."
+)
+AVISO_AGUARDANDO_PONTE = (
+    "A ponte do Tuta está temporariamente indisponível. Você pode deixar a resposta na fila. "
+    "Ela poderá ser enviada se a ponte voltar em até 2 horas."
 )
 MOTIVO_TRAVA = {
     "sending_paused": (RECUSA_PAUSADO, "O envio desta caixa está pausado."),
@@ -222,6 +225,7 @@ _DA_CENTRAL: dict[str, tuple[str, str]] = {
         "O envio pelo DaVinci está desligado (ATENDIMENTO_ENVIO_ATIVO).",
     ),
     "sending_unavailable": (RECUSA_MAC_DESCONECTADO, MOTIVO_MAC_DESCONECTADO),
+    "mailbox_sending_disabled": (RECUSA_CAIXA_SEM_ENVIO, MOTIVO_CAIXA_SEM_ENVIO),
     "message_not_replyable": (RECUSA_PARA_NOSSO, MOTIVO_PARA_NOSSO),
     "form_recipient_not_allowed": (RECUSA_PARA_NOSSO, MOTIVO_PARA_NOSSO),
     "sender_not_authorized": (RECUSA_SEM_ALIAS, MOTIVO_SEM_ALIAS),
@@ -259,6 +263,7 @@ class Previa:
     citacao: str = ""
     bloqueios: list[Bloqueio] = field(default_factory=list)
     avisos: list[str] = field(default_factory=list)
+    aguardando_ponte: bool = False
     modo: str = "caixa"
     abrir_no_tuta: str | None = None
 
@@ -565,8 +570,10 @@ async def previa(
         p.bloqueios.append(Bloqueio(RECUSA_PARA_NOSSO, MOTIVO_PARA_NOSSO))
     if not mailbox.send_enabled:
         p.bloqueios.append(Bloqueio(RECUSA_CAIXA_SEM_ENVIO, MOTIVO_CAIXA_SEM_ENVIO))
-    elif not mail_central.send_ready(mailbox):
+    elif not mail_central.can_queue_atendimento_reply(mailbox):
         p.bloqueios.append(Bloqueio(RECUSA_MAC_DESCONECTADO, MOTIVO_MAC_DESCONECTADO))
+    elif not mail_central.send_ready(mailbox):
+        p.aguardando_ponte = True
     if p.para:
         trava = await config_caixa.trava_de_envio(session, cfg, p.para)
         if trava and trava != "sending_disabled":  # o freio já está acima
@@ -858,6 +865,7 @@ async def enfileirar_resposta(
                     text=p.corpo_texto(normalizado),
                     from_address=p.de,
                 ),
+                wait_for_agent=True,
                 form_recipient=p.para if p.formulario else None,
                 subject_tag=p.tag,
                 html=p.corpo_html(normalizado),

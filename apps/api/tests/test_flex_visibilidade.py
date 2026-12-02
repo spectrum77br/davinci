@@ -63,9 +63,7 @@ def test_pode_ver_cairo_sa_e_churchill():
     assert flex_config.pode_ver(_U(UserRole.USER, name="Churchill ")) is True
     assert flex_config.pode_ver(_U(UserRole.USER, name="cairo", email="outro@tuta.com")) is False
     assert flex_config.pode_ver(_U(UserRole.USER, name="churchil")) is False
-    assert (
-        flex_config.pode_ver(_U(UserRole.USER, UserStatus.SUSPENDED, name="churchill")) is False
-    )
+    assert flex_config.pode_ver(_U(UserRole.USER, UserStatus.SUSPENDED, name="churchill")) is False
 
 
 ROTAS = [
@@ -94,9 +92,7 @@ async def test_quem_nao_e_admin_recebe_404_de_rota_que_nao_existe(
 
 
 @pytest.mark.asyncio
-async def test_admin_ve(
-    client: AsyncClient, db: AsyncSession, make_user, auth_as: Callable
-):
+async def test_admin_ve(client: AsyncClient, db: AsyncSession, make_user, auth_as: Callable):
     # Qualquer admin — não só os nomes da lista velha.
     auth_as(await _pessoa(db, make_user, "joana dark"))
     assert (await client.get("/api/flex/acesso")).json() == {
@@ -104,6 +100,8 @@ async def test_admin_ve(
         # O local de saída (de fábrica): os textos da Logística dizem de onde sai.
         "cidade": "São Bernardo do Campo",
         "lote": "sp",
+        # 02/12/2026: admin edita a Logística, então a aba Flex do Produtos 2 mostra os botões.
+        "pode_agir": True,
     }
     assert (await client.get("/api/flex/config")).status_code == 200
 
@@ -115,8 +113,14 @@ async def test_admin_ve(
 async def test_cairo_sa_e_churchill_veem(
     client: AsyncClient, db: AsyncSession, make_user, auth_as: Callable, nome, email
 ):
-    auth_as(await _pessoa(db, make_user, nome, role=UserRole.USER, email=email))
-    assert (await client.get("/api/flex/acesso")).status_code == 200
+    quem = await _pessoa(db, make_user, nome, role=UserRole.USER, email=email)
+    auth_as(quem)
+    acesso = await client.get("/api/flex/acesso")
+    assert acesso.status_code == 200
+    # `pode_agir` segue a permissão de editar a Logística (a régua das rotas que mexem).
+    assert acesso.json()["pode_agir"] is bool(
+        (quem.permissions or {}).get("logistica", {}).get("edit")
+    )
     assert (await client.get("/api/flex/config")).status_code == 200
     assert (await client.get("/api/flex/anuncios")).status_code == 200
     # Trocar o local de saída continua só para admin.

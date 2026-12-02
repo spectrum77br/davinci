@@ -830,6 +830,33 @@ async def test_rodada_conta_o_que_o_robo_fez_desde_a_rodada_anterior(db: AsyncSe
     )
 
 
+async def test_rodada_conta_o_segurado_por_margem_e_a_liberacao_dele(db: AsyncSession):
+    """02/12/2026: o robô não reprova mais — o hold por margem baixa grava a
+    situação e a marca status → 'Pendente' e conta como SEGURADO (não como
+    reprovado nem como "voltou pra análise"); quando a revisão o solta
+    ('Pendente' → 'Aprovado'), conta como LIBERADO."""
+    db.add(
+        OuvidoriaRodada(
+            robo_chave=ROBO,
+            iniciada_em=AGORA - timedelta(minutes=40),
+            terminada_em=AGORA - timedelta(minutes=40),
+            ok=True,
+            contadores={},
+        )
+    )
+    await db.commit()
+    # segurado por margem baixa: situação 6→83955 + marca status → Pendente
+    await _auditoria(db, pedido="G", acao="situacao", antigo="6", novo="83955")
+    await _auditoria(db, pedido="G", acao="status", novo="Pendente")
+    # segurado por margem que a revisão das :35 soltou
+    await _auditoria(db, pedido="H", acao="situacao", antigo="83955", novo="6")
+    await _auditoria(db, pedido="H", acao="status", antigo="Pendente", novo="Aprovado")
+
+    res = await vm.vigia_margem_run(db, agora=AGORA)
+
+    assert (res["reprovou"], res["segurou"], res["liberou"], res["voltou_analise"]) == (0, 1, 1, 0)
+
+
 async def test_janela_das_acoes_nao_passa_de_2h(db: AsyncSession):
     """Robô que ficou dias desligado: a 1ª rodada de volta não despeja o
     histórico — a janela começa no máximo 2 h antes."""

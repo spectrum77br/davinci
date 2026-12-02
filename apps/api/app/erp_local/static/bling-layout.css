@@ -736,7 +736,7 @@ body.embedded[data-screen=orders] header #refresh,body.embedded[data-screen=orde
 .pv-grid>thead>tr>th{background:rgb(243,244,246);padding:0 8px;font-size:11px;font-weight:600;line-height:14px;text-transform:none;letter-spacing:0}
 .pv-grid>tbody>tr>td{padding:6px 8px}
 .pv-grid .pv-col-pick{width:34px}.pv-grid .pv-col-numero{width:78px}.pv-grid .pv-col-data{width:88px}.pv-grid .pv-col-cliente{width:210px}
-.pv-grid .pv-col-status{width:150px}.pv-grid .pv-col-previsao_entrega{width:96px}.pv-grid .pv-col-total{width:96px}.pv-grid .pv-col-situacao{width:196px}.pv-grid .pv-col-conta{width:170px}.pv-grid .pv-col-pedido_marketplace{width:214px}
+.pv-grid .pv-col-status{width:150px}.pv-grid .pv-col-envio{width:104px}.pv-grid td.pv-envio.is-flex{font-weight:600}.pv-grid td.pv-envio.is-cadastro{color:rgb(100,116,139)}.pv-grid .pv-col-previsao_entrega{width:96px}.pv-grid .pv-col-total{width:96px}.pv-grid .pv-col-situacao{width:196px}.pv-grid .pv-col-conta{width:170px}.pv-grid .pv-col-pedido_marketplace{width:214px}
 .pv-grid .pv-col-produtos{width:300px}.pv-grid .pv-col-sku{width:170px}
 .pv-grid .pv-col-resto{width:auto}.pv-grid>thead>tr>.pv-resto,.pv-grid>tbody>tr>.pv-resto{padding:0}
 .pv-grid .pv-col-produtos_categoria,.pv-grid .pv-col-produtos_condicoes,.pv-grid .pv-col-centro_custo,.pv-grid .pv-col-tag_envio{width:130px}
@@ -874,3 +874,185 @@ body[data-screen=orders][data-orders-view=store][data-painel-lateral] #notice{ma
 .pv-painel select.pv-trocar-busca{appearance:auto;padding:0 4px}
 @media(max-width:900px){body[data-screen=orders][data-orders-view=store][data-painel-lateral] #content{padding-right:14px}.pv-split{grid-template-columns:minmax(0,1fr)}.pv-lado{display:none}.pv-painel{box-shadow:0 0 24px rgba(15,23,42,.18)}}
 @media print{.pv-painel{display:none!important}}
+/* ─── Produtos 2 › aba Flex (02/12/2026) ─────────────────────────────────────────────────────────
+   A parte de Flex da Logística no padrão da tela de Produtos: as duas vistas (Pedidos Flex / Anúncios
+   Flex) em abas menores, a barra de filtros de sempre, os cartões que filtram, a lista na moldura branca
+   e, à direita, as três caixas (Onde agir hoje, Contas, Como o sistema decide). Cor (02/12, a pedido do dono:
+   a aba destoava das outras de Produtos): a tela é branca e cinza como as vizinhas, azul só no que se clica
+   e na seleção; estado normal é texto puro; só o que pede alguém (âmbar) ou é problema (vermelho) ganha um
+   ponto de 6 px, um fio de 3 px na borda da linha ou o texto na cor. Nada de fundo colorido em linha,
+   cartão ou etiqueta. */
+.fx-subtabs{margin:0 0 10px;gap:18px;border-bottom:1px solid rgb(229,231,235)}
+.fx-subtabs button{display:inline-flex;align-items:center;gap:6px;height:auto;min-height:0;margin:0 0 -1px;padding:5px 1px 6px;border:0;border-bottom:2px solid transparent;border-radius:0;background:none;color:rgb(107,114,128);font-size:12px;font-weight:600;line-height:16px;box-shadow:none}
+.fx-subtabs button:hover{background:none;color:rgb(15,23,41);filter:none}
+.fx-subtabs button.active{background:none;color:rgb(15,23,41);border-bottom-color:rgb(37,99,235)}
+.fx-subtab-n{display:inline-block;min-width:18px;padding:0 5px;border-radius:9px;background:rgb(243,244,246);font-size:10.5px;font-weight:600;line-height:16px;color:rgb(75,85,99);text-align:center}
+.fx-bar .fx-limpar{margin:0 2px;padding:0;border:0;background:none;font:inherit;font-size:12px;color:rgb(107,114,128);text-decoration:underline;cursor:pointer;box-shadow:none}
+.catalog-bar .fx-menu .catalog-bar-options label{white-space:nowrap}
+.fx-cartoes{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin:0 0 10px}
+.fx-cartoes .fx-cartao{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-height:52px;margin:0;padding:6px 10px;border:1px solid rgb(229,231,235);border-radius:4px;background:#fff;color:rgb(15,23,41);font:inherit;cursor:pointer;box-shadow:none}
+.fx-cartoes .fx-cartao:hover{background:rgb(249,250,251);filter:none}
+.fx-cartoes .fx-cartao.is-on{border-color:rgb(37,99,235);box-shadow:0 0 0 1px rgb(37,99,235)}
+.fx-cartao-nome{font-size:10px;font-weight:600;line-height:14px;text-transform:uppercase;letter-spacing:.02em;color:rgb(107,114,128);text-align:center}
+.fx-cartoes .fx-cartao-n{font-size:20px;font-weight:600;line-height:24px;font-variant-numeric:tabular-nums;color:rgb(15,23,41)}
+.fx-split{display:grid;grid-template-columns:minmax(0,1fr) 340px;column-gap:16px;align-items:start}
+.fx-split-list{min-width:0}
+.fx-lado{display:flex;flex-direction:column;gap:12px;min-width:0}
+.fx-subtitulo{display:flex;justify-content:space-between;gap:12px;margin:0 0 6px;font-size:12px;font-weight:600;line-height:16px;color:rgb(15,23,41)}
+.fx-subtitulo span{font-weight:400;color:rgb(107,114,128)}
+.fx-frame.is-loading{opacity:.6}
+.fx-grid>thead>tr>th{background:rgb(243,244,246)}
+.fx-grid>tbody>tr{height:auto}
+.fx-grid>tbody>tr>td{padding:6px 8px;white-space:normal;line-height:16px}
+.fx-grid .fx-col-pick{width:34px}.fx-grid .fx-col-conta{width:116px}.fx-grid .fx-col-anuncio{width:250px}.fx-grid .fx-col-familia{width:84px}.fx-grid .fx-col-pecas{width:56px}
+.fx-grid .fx-col-plataforma{width:112px}.fx-grid .fx-col-quer{width:124px}.fx-grid .fx-col-acao{width:150px}.fx-grid .fx-col-porque{width:300px}
+.fx-grid>thead>tr>.fx-pick,.fx-grid>tbody>tr>.fx-pick{padding:0;text-align:center}
+.fx-grid>thead>tr>.fx-centro,.fx-grid>tbody>tr>.fx-centro{text-align:center}
+.fx-grid>tbody>tr.is-aguardando>td:first-child{box-shadow:inset 3px 0 0 rgb(245,158,11)}
+.fx-grid>tbody>tr.is-ligar>td,.fx-grid>tbody>tr.is-desligar>td{background:rgb(249,250,251)}
+.fx-grid>tbody>tr.is-nao-pronta>td{color:rgb(107,114,128)}
+.fx-grid>tbody>tr.fx-vazio>td{height:68px;text-align:center;color:rgb(107,114,128)}
+.fx-conta-nome,.fx-titulo,.fx-extra{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fx-menor{display:block;font-size:10.5px;line-height:14px;color:rgb(107,114,128)}
+.fx-anuncio-id{display:flex;align-items:center;gap:5px;min-width:0;font-size:11px}
+.fx-abrir{display:inline-flex;color:rgb(107,114,128)}.fx-abrir:hover{color:rgb(36,99,235)}
+.fx-selo{padding:0 4px;border:1px solid rgb(209,213,219);border-radius:3px;font-size:10px;line-height:14px;color:rgb(55,65,81)}
+.fx-pecas{font-weight:700;font-variant-numeric:tabular-nums}
+.fx-chip{display:inline-block;max-width:100%;font-size:11px;font-weight:500;line-height:16px;color:rgb(31,41,55);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;vertical-align:middle}
+.fx-chip.is-apagado,.fx-chip.fx-cinza{color:rgb(107,114,128)}
+.fx-chip.fx-vermelho::before,.fx-chip.fx-ambar::before,.fp-situacao::before{content:"";display:inline-block;width:6px;height:6px;margin-right:5px;border-radius:50%;background:rgb(156,163,175);vertical-align:1px}
+.fx-chip.fx-vermelho::before{background:rgb(225,29,72)}.fx-chip.fx-ambar::before{background:rgb(245,158,11)}
+.fx-verde-texto,.fx-azul-texto{color:inherit}.fx-vermelho-texto{color:rgb(185,28,28)}.fx-ambar-texto{color:rgb(146,64,14)}.fx-cinza-texto{color:rgb(107,114,128)}
+.is-forte{font-weight:600}
+.fx-ponto{display:inline-block;flex:none;width:7px;height:7px;border-radius:50%;background:rgb(156,163,175)}
+.fx-verde-fundo{background:rgb(16,185,129)}.fx-vermelho-fundo{background:rgb(225,29,72)}.fx-ambar-fundo{background:rgb(245,158,11)}.fx-laranja-fundo{background:rgb(251,146,60)}.fx-cinza-fundo{background:rgb(156,163,175)}.fx-azul-fundo{background:rgb(37,99,235)}
+.fx-acao-texto{display:inline-flex;align-items:center;gap:6px;font-size:11px}
+.fx-grid .fx-aprovar{display:inline-flex;align-items:center;justify-content:center;height:22px;min-height:22px;margin:0;padding:0 10px;border:1px solid rgb(209,213,219);border-radius:6px;background:#fff;color:rgb(37,99,235);font:inherit;font-size:11px;font-weight:600;line-height:16px;cursor:pointer;box-shadow:none}
+.fx-grid .fx-aprovar:hover{background:rgb(243,244,246);filter:none}
+.fx-grid .fx-aprovar.is-tentar{color:rgb(15,23,41)}
+.fx-grid .fx-aprovar:disabled{opacity:.5;cursor:default}
+.fx-porque-texto{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:11px;line-height:14px}
+.fx-extra{font-size:11px;line-height:14px}
+.fx-pager .fx-legenda{flex:1 1 auto;min-width:0;font-size:11px;line-height:14px;white-space:normal}
+.fx-pager>div{flex:none;margin-left:12px}
+.fx-emergencia{margin:0 0 10px;padding:8px 12px;border:1px solid rgb(229,231,235);border-left:3px solid rgb(225,29,72);border-radius:4px;background:#fff;font-size:12px;color:rgb(185,28,28)}
+.fx-caixa{overflow:visible}
+.fx-caixa-titulo{margin:0;padding:6px 12px;border-bottom:1px solid rgb(229,231,235);border-radius:4px 4px 0 0;background:rgb(243,244,246);font-size:12px;font-weight:600;line-height:16px;color:rgb(15,23,41);text-align:center}
+.fx-agir{display:flex;flex-direction:column;gap:6px;padding:8px}
+.fx-agir-item{display:grid;grid-template-columns:8px minmax(0,1fr) auto;align-items:center;gap:8px;padding:6px 10px;border:1px solid rgb(229,231,235);border-radius:4px;font-size:12px}
+.fx-agir-texto{display:flex;flex-direction:column;min-width:0}
+.fx-agir-texto strong,.fx-agir-texto span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fx-agir-texto strong{font-weight:700}.fx-agir-texto span{font-size:11px;color:rgb(107,114,128)}
+.fx-lado .fx-ver,.fx-lado .fx-botao{display:inline-flex;align-items:center;justify-content:center;height:24px;min-height:24px;margin:0;padding:0 10px;border:1px solid rgb(229,231,235);border-radius:6px;background:#fff;color:rgb(15,23,41);font:inherit;font-size:11px;font-weight:600;line-height:16px;cursor:pointer;box-shadow:none}
+.fx-lado .fx-ver:hover,.fx-lado .fx-botao:hover{background:rgb(243,244,246);filter:none}
+.fx-lado .fx-botao.is-primario{background:rgb(37,99,235);border-color:rgb(37,99,235);color:#fff}
+.fx-lado .fx-botao:disabled{opacity:.5;cursor:default}
+.fx-nada{margin:0;padding:10px;border:1px solid rgb(229,231,235);border-radius:4px;font-size:12px;color:rgb(107,114,128);text-align:center}
+.fx-nota{display:block;margin:0;font-size:10.5px;line-height:14px;color:rgb(107,114,128)}
+.fx-pad{padding:8px 12px}
+.fx-local{padding:6px 12px;border-bottom:1px solid rgb(229,231,235);font-size:12px;line-height:16px}
+.fx-lado .lst-link{margin:0;padding:0;border:0;background:none;font:inherit;font-size:11px;font-weight:500;color:rgb(36,99,235);text-decoration:underline;cursor:pointer;box-shadow:none}
+.fx-form{display:grid;gap:6px;margin-top:6px;padding:8px;border:1px solid rgb(229,231,235);border-radius:4px;background:rgb(249,250,251)}
+.fx-form label{display:grid;gap:2px;font-size:11px;line-height:14px;color:rgb(55,65,81)}
+.fx-form input:not([type=checkbox]),.fx-form select{height:26px;min-height:26px;padding:0 8px;border:1px solid rgb(209,213,219);border-radius:4px;background:#fff;font:inherit;font-size:12px}
+.fx-form .fx-linha-caixa{display:flex;align-items:center;gap:6px}
+.fx-form-botoes{display:flex;gap:6px}
+.fx-grupo{border-bottom:1px solid rgb(229,231,235)}.fx-grupo:last-child{border-bottom:0}
+.fx-grupo.is-destaque{background:rgb(249,250,251);box-shadow:inset 3px 0 0 rgb(37,99,235)}
+.fx-lado .fx-grupo-topo{display:flex;align-items:center;gap:8px;width:100%;margin:0;padding:6px 12px;border:0;border-radius:0;background:none;color:rgb(15,23,41);font:inherit;font-size:12px;line-height:16px;text-align:left;cursor:pointer;box-shadow:none}
+.fx-lado .fx-grupo-topo:hover:not(:disabled){background:rgb(249,250,251);filter:none}
+.fx-lado .fx-grupo-topo:disabled{cursor:default;opacity:1}
+.fx-grupo-nome{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+.fx-seta{display:inline-flex;opacity:.6}.fx-seta.is-aberta{transform:rotate(180deg)}
+.fx-grupo-corpo{display:grid;gap:4px;padding:0 12px 8px;font-size:11px;line-height:14px}
+.fx-grupo-conta{display:flex;gap:8px}.fx-grupo-conta span:first-child{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fx-decide{display:grid;gap:8px;padding:8px 12px;font-size:11.5px;line-height:16px}
+.fx-chaves{display:grid;gap:2px;padding:6px 8px;border:1px solid rgb(229,231,235);border-radius:4px}
+.fx-chaves-topo{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.fx-rotulo{font-size:10px;font-weight:600;line-height:14px;text-transform:uppercase;letter-spacing:.02em;color:rgb(107,114,128)}
+.fx-contas-form{display:grid;gap:4px;padding:6px;border:1px solid rgb(229,231,235);border-radius:4px;background:#fff;font-size:11px}
+.fx-contas-grupo{font-size:10px;font-weight:600;text-transform:uppercase;color:rgb(107,114,128)}
+.fx-contas-opcoes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2px 8px}
+.fx-contas-opcoes span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fx-regras ol{margin:4px 0 0;padding-left:18px}.fx-regras li{margin:0 0 4px}
+.fx-confirma{display:grid;gap:8px;max-width:520px;font-size:13px;line-height:18px}
+.fx-confirma p{margin:0;white-space:pre-line}
+@media(max-width:1100px){.fx-split{grid-template-columns:minmax(0,1fr);row-gap:16px}.fx-cartoes{grid-template-columns:repeat(2,minmax(0,1fr))}}
+/* Pedidos Flex (flex-pedidos.js): a lista com células de mais de uma linha, as etiquetas da situação,
+   o aviso "sem peça", o Raio-X na caixa da direita e o quadro dos pedidos sem peça embaixo da lista. */
+.fp-grid .fp-col-data{width:52px}.fp-grid .fp-col-pedido{width:70px}.fp-grid .fp-col-numero{width:150px}.fp-grid .fp-col-conta{width:92px}.fp-grid .fp-col-cliente{width:140px}
+.fp-grid .fp-col-sku{width:112px}.fp-grid .fp-col-produto{width:210px}.fp-grid .fp-col-status{width:180px}.fp-grid .fp-col-situacao{width:112px}.fp-grid .fp-col-tracken{width:210px}.fp-grid .fp-col-chamado{width:104px}.fp-grid .fp-col-regra{width:104px}
+.fp-grid>tbody>tr[data-fp-row]{cursor:pointer}
+.fp-grid>tbody>tr[data-fp-row]:hover>td{background:rgb(249,250,251)}
+.fp-grid>tbody>tr.is-open>td{background:rgb(239,246,255)}
+.fp-grid>tbody>tr.is-open>td:first-child{box-shadow:inset 3px 0 0 rgb(36,99,235)}
+.fp-grid>tbody>tr.is-atencao>td:first-child{box-shadow:inset 3px 0 0 rgb(225,29,72)}
+.fp-forte{font-weight:700}
+.fp-item{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.fp-item+.fp-item{margin-top:4px}
+.fp-duas-linhas{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;white-space:normal;line-height:14px}
+.fp-plataforma-numero{font-size:10.5px}.fp-plataforma-numero>span{user-select:all}
+.fp-status-texto{display:block;font-size:11px;line-height:14px;overflow-wrap:anywhere}
+.fp-copiar{display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;min-height:16px;margin:0 0 0 3px;padding:0;border:0;border-radius:3px;background:none;color:rgb(156,163,175);cursor:pointer;box-shadow:none;vertical-align:-3px}
+.fp-copiar:hover{color:rgb(36,99,235);background:rgb(239,246,255);filter:none}.fp-copiar:disabled{opacity:.5;cursor:default}
+.fp-situacao{display:inline-block;max-width:100%;font-size:11px;font-weight:500;line-height:16px;color:rgb(31,41,55);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:middle}
+.fp-situacao.fp-vermelho::before{background:rgb(225,29,72)}.fp-situacao.fp-verde::before{background:rgb(16,185,129)}.fp-situacao.fp-azul::before{background:rgb(37,99,235)}
+.fp-situacao.fp-ambar::before{background:rgb(245,158,11)}.fp-situacao.fp-violeta::before{background:rgb(139,92,246)}.fp-situacao.fp-ceu::before{background:rgb(14,165,233)}
+.fx-violeta-fundo{background:rgb(139,92,246)}.fx-ceu-fundo{background:rgb(14,165,233)}
+.fp-tracken{font-size:11px;line-height:14px}.fp-tracken>span{display:block}
+.fp-rastreio{display:flex!important;align-items:center;gap:2px;font-size:10.5px;color:rgb(107,114,128)}
+.fp-sem-peca,.fp-sem-chamado{display:block;font-size:10.5px;font-weight:500;line-height:14px;color:rgb(185,28,28)}
+.fp-etiquetas{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:0 0 10px;padding:6px 10px;border:1px solid rgb(229,231,235);border-radius:4px;background:#fff;font-size:12px;line-height:16px}
+.fp-etiquetas>strong{margin-right:4px;font-weight:600}
+.fp-etiquetas .fp-etiqueta{display:inline-flex;align-items:center;gap:6px;height:22px;min-height:22px;margin:0;padding:0 8px;border:1px solid rgb(229,231,235);border-radius:4px;background:rgb(249,250,251);color:rgb(15,23,41);font:inherit;font-size:12px;font-weight:600;cursor:pointer;box-shadow:none}
+.fp-etiquetas .fp-etiqueta:hover{background:rgb(243,244,246);filter:none}
+.fp-etiquetas .fp-etiqueta.is-on{border-color:rgb(37,99,235);box-shadow:0 0 0 1px rgb(37,99,235)}
+.fp-etiquetas .fx-nota{margin-left:auto}
+.fp-aviso{margin:0 0 10px}
+.fp-aviso .fp-aviso-botao{display:inline-flex;align-items:center;gap:6px;height:26px;min-height:26px;margin:0;padding:0 10px;border:1px solid rgb(229,231,235);border-radius:6px;background:#fff;color:rgb(185,28,28);font:inherit;font-size:12px;font-weight:600;cursor:pointer;box-shadow:none}
+.fp-aviso .fp-aviso-botao:hover{background:rgb(249,250,251);filter:none}
+.fx-caixa-titulo{position:relative}
+.fx-lado .fp-fechar{position:absolute;right:6px;top:3px;width:22px;height:22px;min-height:22px;margin:0;padding:0;border:0;border-radius:4px;background:none;color:rgb(107,114,128);font:inherit;font-size:16px;line-height:1;cursor:pointer;box-shadow:none}
+.fx-lado .fp-fechar:hover{background:rgb(229,231,235);filter:none}
+.fp-raio{display:grid;gap:10px;padding:10px 12px;font-size:12px;line-height:16px}
+.fp-raio-vazio{margin:8px;border:0}
+.fp-raio-topo p,.fp-secao p{margin:2px 0 0}
+.fp-secao h4{margin:0 0 3px;font-size:10px;font-weight:700;line-height:14px;text-transform:uppercase;letter-spacing:.02em;color:rgb(107,114,128)}
+.fp-campo{overflow-wrap:anywhere}
+.fp-produto{display:flex;gap:8px}.fp-produto span:first-child{flex:1 1 auto;min-width:0}
+.fp-raio .pv-status-quando{width:112px}
+.fp-botoes{display:flex;flex-wrap:wrap;gap:6px;margin-top:4px}
+.fp-historico{margin:4px 0 0;padding:0 0 0 8px;border-left:1px solid rgb(229,231,235);list-style:none}.fp-historico li{margin:0 0 2px}
+.fp-sem-peca-quadro{margin-top:16px;overflow:hidden}
+.fp-sem-peca-moldura{overflow-x:auto}
+.fp-sem-peca-grid>tbody>tr>td{text-align:center}.fp-sem-peca-grid>thead>tr>th{text-align:center}
+.fp-sem-peca-grid .lst-link{display:inline;height:auto;min-height:0;margin:0;padding:0;border:0;border-radius:0;background:none;font-size:12px;line-height:16px;color:rgb(36,99,235);cursor:pointer;box-shadow:none}.fp-sem-peca-grid .lst-link:hover{text-decoration:underline;filter:none}
+.fp-sem-peca-grid .fp-falta{max-width:380px;text-align:left}.fp-sem-peca-grid .fp-falta>span{display:block}
+/* Pedidos Flex — as ações (02/12/2026): botões da linha e do Raio-X, e as janelas (Não conseguiu entregar, Editar caso). */
+.fx-botao.is-alerta,.fp-nao-entregou.is-alerta{color:rgb(185,28,28)}
+a.fx-botao{display:inline-flex;align-items:center;text-decoration:none}
+.fp-nao-entregou{display:inline-flex;align-items:center;height:18px;min-height:18px;margin-top:3px;padding:0 6px;border:1px solid rgb(209,213,219);border-radius:4px;background:#fff;color:rgb(107,114,128);font-size:10px;font-weight:600;line-height:16px;white-space:nowrap;cursor:pointer;box-shadow:none}
+.fp-nao-entregou:hover{background:rgb(243,244,246);filter:none}
+.fp-raio-pe{display:flex;gap:6px;padding:8px 10px;border-top:1px solid rgb(229,231,235)}
+.fp-observacao{white-space:pre-line}
+.fp-janela{display:grid;gap:10px;width:100%;min-width:0;font-size:13px;line-height:18px}
+.fp-janela>*{min-width:0}
+.fp-janela-topo,.fp-janela-aviso{display:grid;gap:2px;padding:8px 10px;border:1px solid rgb(229,231,235);border-radius:4px;background:rgb(249,250,251);font-size:12px;line-height:17px}
+.fp-janela-aviso{border-left:3px solid rgb(245,158,11);color:rgb(55,65,81)}
+.fp-janela-aviso.is-grave{border-left-color:rgb(225,29,72)}
+.fp-janela-aviso small,.fp-janela-campo small,.fp-janela-pe small{font-size:11px;line-height:15px;color:rgb(107,114,128)}
+.fp-janela-campo{display:grid;gap:3px;min-width:0}
+.fp-janela-campo>span{font-size:11px;line-height:14px;color:rgb(55,65,81)}
+.fp-janela-campo input,.fp-janela-campo select{height:28px;min-height:28px;padding:0 8px;border:1px solid rgb(209,213,219);border-radius:4px;background:#fff;font:inherit;font-size:12px;min-width:0;width:100%;box-sizing:border-box}
+.fp-janela-campo textarea{min-height:0;padding:6px 8px;border:1px solid rgb(209,213,219);border-radius:4px;background:#fff;font:inherit;font-size:12px;line-height:17px;resize:vertical;width:100%;box-sizing:border-box}
+.fp-janela-check{display:flex;align-items:center;gap:6px}
+.fp-janela-pe{display:flex;justify-content:space-between;gap:10px;font-size:11px;color:rgb(107,114,128)}
+.fp-janela-pe span{white-space:nowrap}
+.fp-janela-grade{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 10px}
+.fp-janela-bloco{display:grid;gap:8px;margin:0;padding:8px 10px;border:1px solid rgb(229,231,235);border-radius:4px;min-width:0}
+.fp-janela-bloco legend{padding:0 4px;font-size:11px;font-weight:700;color:rgb(55,65,81)}
+.fp-janela .lst-erro{margin:0}
+.fp-janela .form-footer .fp-remover{margin-right:auto;color:rgb(190,18,60)}
+.fp-candidatos{display:flex;flex-wrap:wrap;gap:6px}
+.fp-candidato{height:24px;min-height:24px;padding:0 8px;border:1px solid rgb(209,213,219);border-radius:4px;background:#fff;color:rgb(17,24,39);font-size:12px;cursor:pointer;box-shadow:none}
+.fp-candidato:hover{background:rgb(243,244,246);filter:none}.fp-candidato.is-on{border-color:rgb(36,99,235);background:rgb(239,246,255)}
+@media (max-width:640px){.fp-janela-grade{grid-template-columns:minmax(0,1fr)}}
