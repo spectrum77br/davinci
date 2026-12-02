@@ -2957,6 +2957,31 @@ async def produto_troca_tag_tick(ctx: dict) -> None:
         logger.exception("produto_troca_tag_tick_failed")
 
 
+async def produto_copia_tick(ctx: dict) -> None:
+    """A cada 2 min (minutos pares): Produtos 2 › Copiar produto (M-244). A cópia que criou o
+    código e parou antes de a linha antiga do excluído virar a dela termina essa gravação (uma
+    vez só); o código mandado sem resposta há mais de 3 min é procurado no Bling (só GET): o
+    número novo que surgiu é da cópia; não surgiu, os anúncios da linha voltam como estavam. Sem
+    pendência = 1 SELECT, zero Bling."""
+    from app.services import produto_copiar as svc
+
+    try:
+        async with session_scope() as s:
+            if not await svc.ha_limpeza_pendente(s):
+                return
+
+            async def conexao():
+                # A integração lida nesta sessão; o token renovado é gravado pelo próprio
+                # cliente numa sessão dele e só espelhado aqui (obter_conexao).
+                return await svc.obter_conexao(s)
+
+            out = await svc.terminar_limpezas(conexao)
+        if any(out.values()):
+            logger.info("produto_copia_tick", **out)
+    except Exception:  # noqa: BLE001
+        logger.exception("produto_copia_tick_failed")
+
+
 async def devolucao_prazo_sync(ctx: dict) -> None:
     """A cada 30 min: pergunta à Shopee/TikTok até quando dá pra contestar cada
     devolução recente e avisa no Threema quando o motivo ainda está vazio a
@@ -6100,6 +6125,7 @@ class WorkerSettings:
         func(estoque_transferencia_tick, timeout=600),
         func(estoque_entrada_tick, timeout=600),
         func(produto_troca_tag_tick, timeout=600),
+        func(produto_copia_tick, timeout=600),
         # Flex por anúncio (etapa 3): varredura, botão "Sincronizar" e o
         # gancho do pedido Flex. 15 min de teto: até 400 leituras do ML + as
         # escritas da rodada, uma de cada vez.
@@ -6835,6 +6861,14 @@ class WorkerSettings:
         cron(
             produto_troca_tag_tick,
             minute=set(range(1, 60, 2)),
+            run_at_startup=True,
+            timeout=600,
+        ),
+        # "Copiar produto" do Produtos 2 (M-244, 02/12): termina a limpeza da linha antiga do
+        # excluído que parou no meio (uma vez só). Minutos pares; 1 SELECT quando não há nada.
+        cron(
+            produto_copia_tick,
+            minute=set(range(0, 60, 2)),
             run_at_startup=True,
             timeout=600,
         ),

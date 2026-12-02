@@ -337,6 +337,7 @@ from app.models.ml_agenda_envio import MlAgendaEnvio, MlPrazoAgenda
 from app.models.pedido_cep_loja import PedidoCepLoja
 from app.models.pedido_situacao import PedidoAlteracao, PedidoSituacaoHistorico, PedidoTransicao
 from app.models.produto_cadastro import ProdutoCadastro, ProdutoCadastroTipo
+from app.models.produto_copia import ProdutoCopia
 from app.models.produto_regras import (
     ProdutoCondicaoEspecial,
     ProdutoMidia,
@@ -618,6 +619,7 @@ __all__ = [
     "ProdutoRegra",
     "ProdutoRegraCondicao",
     "ProdutoSemCertificado",
+    "ProdutoCopia",
     "ProdutoTrocaTag",
     "ProdutoTrocaTagItem",
     "OuvidoriaOcorrencia",

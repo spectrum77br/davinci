@@ -125,14 +125,23 @@ class TransferenciaOut(BaseModel):
     linhas: list[LinhaOut]
 
 
-async def _client(session: AsyncSession):
+# M-232 item 2: com `tag_destino` (Produtos 2) nenhuma recusa cita o Bling, nem as de antes. Sem a
+# tag (Controle de Estoque), os textos de sempre.
+SEM_SALDO_CONFERIR = "Não deu para ler o saldo agora. Tente de novo."
+SEM_SALDO_LANCAR = "Não deu para ler o saldo agora. Nada foi lançado."
+SEM_BLING = "Bling não conectado."
+
+
+def _com_tag(body: ConferirIn) -> bool:
+    return any(x.tag_destino is not None for x in body.linhas)
+
+
+async def _client(session: AsyncSession, mensagem: str = SEM_BLING):
     from app.services.devolution_stock_return import _get_bling_client
 
     client = await _get_bling_client(session)
     if client is None:
-        raise HTTPException(
-            503, detail={"code": "bling_not_connected", "message": "Bling não conectado."}
-        )
+        raise HTTPException(503, detail={"code": "bling_not_connected", "message": mensagem})
     return client
 
 
@@ -205,7 +214,8 @@ async def buscar_produtos(
 
 @router.post("/conferir")
 async def conferir(body: ConferirIn, session: Sessao, _u: Admin) -> dict:
-    client = await _client(session)
+    com_tag = _com_tag(body)
+    client = await _client(session, SEM_SALDO_CONFERIR if com_tag else SEM_BLING)
     try:
         linhas = await svc.conferir(
             session,
@@ -219,7 +229,9 @@ async def conferir(body: ConferirIn, session: Sessao, _u: Admin) -> dict:
             502,
             detail={
                 "code": "bling_saldo",
-                "message": "Não deu para ler o saldo no Bling agora. Tente de novo.",
+                "message": SEM_SALDO_CONFERIR
+                if com_tag
+                else "Não deu para ler o saldo no Bling agora. Tente de novo.",
             },
         ) from exc
     return {"linhas": [{k: v for k, v in x.items() if not k.startswith("_")} for x in linhas]}
@@ -237,7 +249,8 @@ async def transferir(
         raise HTTPException(
             422, detail={"code": "idempotency_key", "message": "Chave da tela ausente."}
         )
-    client = await _client(session)
+    com_tag = _com_tag(body)
+    client = await _client(session, SEM_SALDO_LANCAR if com_tag else SEM_BLING)
     try:
         t, nova = await svc.criar(
             session,
@@ -260,7 +273,9 @@ async def transferir(
             502,
             detail={
                 "code": "bling_saldo",
-                "message": "Não deu para ler o saldo no Bling agora. Nada foi lançado.",
+                "message": SEM_SALDO_LANCAR
+                if com_tag
+                else "Não deu para ler o saldo no Bling agora. Nada foi lançado.",
             },
         ) from exc
     if nova:

@@ -335,3 +335,52 @@ async def test_sem_tag_destino_continua_igual(
         json={"linhas": [sem, {"origem": "a002.cd", "destino": "a001.sp", "quantidade": 1}]},
     )
     assert [x["erros"] for x in r.json()["linhas"]] == [[], []]
+
+
+async def test_saldo_que_nao_deu_para_ler_nao_cita_o_bling(
+    client: AsyncClient, db: AsyncSession, cenario, bling, admin, monkeypatch
+):
+    """A leitura do saldo com erro (e a falta da integração) com tag_destino: nada é lançado e a
+    frase não cita o Bling. Sem tag_destino (Controle de Estoque), a de sempre."""
+
+    async def fora(*_a, **_kw):
+        raise httpx.ReadTimeout("sem resposta")
+
+    monkeypatch.setattr(bling, "_request", fora)
+    r = await client.post(f"{URL}/conferir", json={"linhas": [_linha()]})
+    assert (r.status_code, r.json()["detail"]["message"]) == (
+        502,
+        "Não deu para ler o saldo agora. Tente de novo.",
+    )
+    r = await client.post(
+        URL, json={"linhas": [_linha()]}, headers={"Idempotency-Key": "chave-tag-sem-saldo"}
+    )
+    assert (r.status_code, r.json()["detail"]["message"]) == (
+        502,
+        "Não deu para ler o saldo agora. Nada foi lançado.",
+    )
+    sem = {"origem": "a001.cd", "destino": "a001.sp", "quantidade": 1}
+    r = await client.post(f"{URL}/conferir", json={"linhas": [sem]})
+    antes = "Não deu para ler o saldo no Bling agora. Tente de novo."
+    assert r.json()["detail"]["message"] == antes  # sem tag_destino: a de sempre
+
+    async def sem_integracao(_session):
+        return None
+
+    monkeypatch.setattr(dsr, "_get_bling_client", sem_integracao)
+    r = await client.post(f"{URL}/conferir", json={"linhas": [_linha()]})
+    assert (r.status_code, r.json()["detail"]["message"]) == (
+        503,
+        "Não deu para ler o saldo agora. Tente de novo.",
+    )
+    r = await client.post(
+        URL, json={"linhas": [_linha()]}, headers={"Idempotency-Key": "chave-tag-sem-integ"}
+    )
+    assert (r.status_code, r.json()["detail"]["message"]) == (
+        503,
+        "Não deu para ler o saldo agora. Nada foi lançado.",
+    )
+    r = await client.post(f"{URL}/conferir", json={"linhas": [sem]})
+    assert r.json()["detail"]["message"] == "Bling não conectado."
+    assert bling.lancamentos == []
+    assert await _n_transferencias(db) == 0

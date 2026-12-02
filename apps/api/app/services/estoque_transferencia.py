@@ -55,6 +55,7 @@ from app.models import (
     Product,
 )
 from app.models.enums import AlertSeverity, AlertType
+from app.models.produto_copia import fora_de_copia
 from app.models.stock_movement import StockMovement
 from app.services.alerts import emit_alert
 from app.services.devolution_stock_return import (
@@ -127,6 +128,9 @@ def _simples_ativo():
         or_(Product.formato == "S", Product.formato.is_(None)),
         ~Product.sku.contains("+"),
         Product.bling_product_id.is_not(None),
+        # M-244: a linha antiga que o Copiar produto está reaproveitando não transfere até a
+        # gravação única (ainda pode ter o número do excluído).
+        fora_de_copia(Product.id),
     ]
 
 

@@ -9,6 +9,8 @@
 // Configuração ▾ e, no fim, "Selecionar todos", a lixeira e "N produtos · N selecionados" (o que
 // morava na linha de ferramentas e no painel da direita, que saíram da tela).
 // M-115/M-116 (27/11/2026): Layout ▾ logo antes do Excel — escolhe as colunas e filtra por coluna.
+// M-231 (02/12/2026): Incluir ▾ entre Configuração e "Selecionar todos", com "Copiar produto" (só
+// administrador); o "Abaixo do mínimo" saiu da lista (catalog.js).
 let catalogUnchecked={stock:new Set(),tag:new Set(),category:new Set(),situation:new Set()},catalogMenu='';
 const CATALOG_NONE='__sem';
 const catalogFilterLabels={stock:'Estoque',tag:'Tags',category:'Categoria',situation:'Situação'};
@@ -122,6 +124,7 @@ const catalogBarIcons={search:'<svg class="catalog-bar-lupa" width="14" height="
  download:lucide(16,'<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/>'),
  refresh:lucide(16,'<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>'),
  gear:lucide(16,'<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>'),
+ plus:lucide(16,'<path d="M5 12h14"/><path d="M12 5v14"/>'),
  trash:lucide(16,'<path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/>')};
 function catalogFilterLabel(key){
  const options=catalogFilterOptions(key),checked=options.filter(([v])=>!catalogUnchecked[key].has(v)).length;
@@ -138,7 +141,7 @@ let productBarMenu='';
 const plural=(n,one,many)=>`${qty(n)} ${n===1?one:many}`;
 function productFilterBar(matches=catalogMatches()){
  if(catalogListsFor!==stateAt)loadCatalogLists();
- return `<form id="catalog-search" class="catalog-bar" role="search"><label class="catalog-bar-search">${catalogBarIcons.search}<input name="query" value="${esc(catalogQuery)}" placeholder="Buscar por SKU ou nome..." aria-label="Buscar por SKU ou nome" autocomplete="off"></label>${['stock','tag','category','situation'].map(catalogFilterMenu).join('')}${productLayoutMenu()}${productExcelMenu()}<button type="button" class="catalog-bar-button catalog-bar-primary" data-products-refresh title="Ler de novo os produtos e o estoque">${catalogBarIcons.refresh}Atualizar</button>${productConfigMenu()}${productSelectionTools(matches)}</form>`;
+ return `<form id="catalog-search" class="catalog-bar" role="search"><label class="catalog-bar-search">${catalogBarIcons.search}<input name="query" value="${esc(catalogQuery)}" placeholder="Buscar por SKU ou nome..." aria-label="Buscar por SKU ou nome" autocomplete="off"></label>${['stock','tag','category','situation'].map(catalogFilterMenu).join('')}${productLayoutMenu()}${productExcelMenu()}<button type="button" class="catalog-bar-button catalog-bar-primary" data-products-refresh title="Ler de novo os produtos e o estoque">${catalogBarIcons.refresh}Atualizar</button>${productConfigMenu()}${productIncludeMenu()}${productSelectionTools(matches)}</form>`;
 }
 // "Selecionar todos" marca os da página (como a caixa da linha de ferramentas que saiu); a seleção
 // vale entre páginas e o × da contagem tira tudo de uma vez.
@@ -151,6 +154,7 @@ function closeCatalogMenu(){catalogMenu='';document.querySelector('[data-catalog
 // O menu aberto cabe na janela: preso pela direita do botão (CSS); se ainda passar de uma borda (barra
 // quebrada numa tela estreita), desliza até ficar a 8px dela. Chamado depois de cada render.
 function fitBarMenu(){
+ p2LayoutScrollBack();
  const box=document.querySelector('[data-bar-menu-box]');if(!box)return;
  box.style.transform='';
  const r=box.getBoundingClientRect(),w=document.documentElement.clientWidth;if(!r.width||!w)return;
@@ -236,6 +240,11 @@ const p2ListColumns=[
  ['category','Categoria','Categoria',120],['sale_category','Categoria de venda','Categoria de venda',140],['tag','Tag de envio','Tag de envio',90],
  ['cost_center','Centro de custo','Centro de custo',110],['special','Condição de venda','Condição de venda',170],
  ['cost','Custo','Custo',110],['photo','Fotos','Fotos',90],['packaging','Embalagem','Embalagem',100],['stock','Estoque','Estoque',110],
+ // M-229 (02/12/2026): depois de Estoque, em A–Z, desligadas no padrão (fora do p2ListDefault: também para
+ // quem já guardou a escolha, que não tem essas chaves). Certificado (o tipo), Composição (o nome),
+ // Dimensões (a Real), DUIMP (Sim/Não), Formato (Composto/Simples) e Garantia (meses).
+ ['certificado','Certificado','Certificado',110],['composicao','Composição','Composição',110],['dimensoes','Dimensões','Dimensões',190],
+ ['duimp','DUIMP','DUIMP',80],['formato','Formato','Formato',100],['garantia','Garantia','Garantia',100],
 ].map(([key,label,head,width])=>({key,label,head,width}));
 const p2ListDefault=new Set(['condicao','produto_modelo','cor','code','model','cost','stock']),P2_CHECK_COL=32,P2_DESC_MIN=280;
 // Guardado como {chave: true/false} das opções que existiam ao gravar: opção nova (ou nunca gravada)
@@ -272,6 +281,7 @@ function p2ListSize(){
 // da lista (todas as páginas) de uma vez, com a linha da Tabela de Preços e a categoria de cada um
 // (as mesmas do GET do cadastro). Lido ao abrir a lista, no Atualizar, ao voltar do cadastro que
 // gravou Cor/Condição/DUIMP/Centro/Condição de venda/Modelo/Certificado/Categoria de venda
+// (M-229: também Composição, Produto modelo e as medidas do Anúncio)
 // (productRulesChanged, product-details.js) e quando a lista de produtos mudou (o state de cada
 // minuto só relê se mudou o que vai na chamada). Sem resposta, sem permissão ou produto ignorado:
 // as células ficam vazias.
@@ -332,6 +342,40 @@ function p2ChinaOf(r){
 }
 // M-212: a cópia da Tabela de Preços do ERP (price_table) tem certificado = traz o nome ou o número dele.
 const p2CopiaTemCertificado=t=>!!(t&&(String(t.certificate||'').trim()||String(t.certificate_number||'').trim()));
+// M-229 (02/12/2026): as colunas e os filtros novos do Layout. Do DaVinci (POST /lista, M-228): Certificado
+// (o tipo), Composição (o nome), DUIMP (duimp_tem), Garantia (garantia_meses) e as medidas do Anúncio; do
+// ERP: Formato (kind) e as medidas Real (details, em texto: "20.000" = 20 cm). Sem resposta do DaVinci (ou
+// sem o campo, ou duimp_tem null): célula vazia e "(em branco)" nas caixinhas — nunca "Não" nem "—".
+// [chave, nome no filtro, Real (details), Anúncio (DaVinci)].
+const P2_MEDIDAS=[['comprimento','Comprimento (cm)','length_cm','comprimento_anuncio_cm'],['largura','Largura (cm)','width_cm','largura_anuncio_cm'],['altura','Altura (cm)','height_cm','altura_anuncio_cm'],['peso','Peso (kg)','gross_weight_kg','peso_anuncio_kg']];
+// Um número ("20.000", 0.5, 12) ou null (vazio ou outra coisa).
+const p2Numero=v=>v===null||v===undefined||v===''||!Number.isFinite(Number(v))?null:Number(v);
+// Até `casas` casas, com vírgula e sem milhar: 20 → "20"; 0.5 → "0,5"; 1.2345 → "1,235" (3 casas).
+const p2Casas=(n,casas)=>String(Math.round(n*10**casas)/10**casas).replace('.',',');
+// "20 × 15 × 8 cm · 0,5 kg": cm até 1 casa, kg até 3; a medida que falta (vazia ou zero) é "—"; sem
+// peso, sem o kg; nada preenchido, "—".
+function p2DimensoesTexto(m){
+ const cm=['comprimento','largura','altura'].map(k=>m[k]>0?p2Casas(m[k],1):'—'),kg=m.peso>0?` · ${p2Casas(m.peso,3)} kg`:'';
+ return cm.every(t=>t==='—')&&!kg?'—':`${cm.join(' × ')} cm${kg}`;
+}
+// Os textos das células novas e em que caixinha o produto cai (`chaves`; '' = "(em branco)"; o serviço
+// não cai em Formato nenhum: só aparece com Composto e Simples marcadas). `garantiaMeses` e as medidas do
+// `anuncio`: undefined = sem resposta (não passa nos filtros deles); null = vazia.
+function p2CellsM229(p,r){
+ const campo=k=>r&&Object.hasOwn(r,k)?r[k]:undefined,texto=v=>String(v??'').trim();
+ const cert=campo('certificado'),comp=campo('composicao'),duimp=campo('duimp_tem'),garantia=campo('garantia_meses');
+ const meses=garantia===undefined?undefined:p2Numero(garantia);
+ const real=Object.fromEntries(P2_MEDIDAS.map(([k,,de])=>[k,p2Numero(p.details?.[de])]));
+ const anuncio=Object.fromEntries(P2_MEDIDAS.map(([k,,,de])=>{const v=campo(de);return [k,v===undefined?undefined:p2Numero(v)];}));
+ const formato=p.kind==='kit'?'Composto':p.kind==='service'?'—':'Simples',duimpTexto=duimp===true?'Sim':duimp===false?'Não':'';
+ return {
+  certificado:cert===undefined?'':texto(cert)||'—',composicao:comp===undefined?'':texto(comp)||'—',
+  dimensoes:p2DimensoesTexto(real),duimp:duimpTexto,formato,
+  garantia:meses===undefined?'':meses>0?`${p2Casas(meses,1)} ${meses===1?'mês':'meses'}`:'—',
+  garantiaMeses:meses,real,anuncio,
+  chaves:{certificado:[cert===undefined?'':texto(cert)?'Sim':'Não'],composicao:[comp===undefined?'':texto(comp)],duimp:[duimpTexto],formato:p.kind==='service'?[]:[formato]},
+ };
+}
 function p2CellsOf(p){
  const from=p2CellsInputs();
  if(from.some((v,i)=>v!==p2CellsFrom[i])){p2CellsCache=new Map();p2CellsFrom=from;}
@@ -365,6 +409,8 @@ function p2CellsOf(p){
   special:r?String(r.condicao_resumo||'—'):'',specialOn:!!r?.condicao_vigente,specialFloor:r&&has(r.condicao_piso)?p2Pct(r.condicao_piso):null,
   // M-128: as contagens da linha da Tabela de Preços (null = o DaVinci não respondeu: célula vazia).
   midias:r?{fotos:p2Count(r.fotos_count),videos:p2Count(r.videos_count),embalagens:p2Count(r.embalagens_count)}:null,
+  // M-229: Certificado, Composição, Dimensões, DUIMP, Formato e Garantia.
+  ...p2CellsM229(p,r),
  };
  // Título limpo (30/11/2026; product-title.js): a Descrição sem a cor e sem AVULSO/SALVADO quando a Cor
  // e a Condição do produto já guardam isso; sem resposta do DaVinci (cor e condições vazias), o nome
@@ -542,19 +588,28 @@ window.addEventListener('message',e=>{
 // M-140: Custo com "Igual a" / "Maior que" / "Menor que" (bolinhas, começa em "Igual a") e um valor
 // em R$, comparado em centavos com o custo arredondado como a célula mostra; "maior" e "menor" não
 // incluem o igual; custo vazio ("—") não passa.
-const P2_CHECK_FILTERS=['cor','category','sale_category','tag','cost_center','condicao','photo','packaging'],P2_NUMBER_FILTERS=['special','cost'],P2_BAR_FILTERS=['stock'];
+// M-229 (02/12/2026): Produto modelo e Composição como a Cor (os nomes em uso, A–Z com número na ordem, e
+// "(em branco)"; no Produto modelo, "Buscar modelo..." só esconde nomes); Certificado (Isento é Sim) e
+// DUIMP com Sim/Não fixas e Formato com Composto/Simples fixas, como Fotos. Garantia e Dimensões têm estado
+// próprio (P2_RANGE_FILTERS): "Maior que" / "Menor que" um número e "Sem garantia" / "Sem preenchimento".
+const P2_CHECK_FILTERS=['cor','category','sale_category','tag','cost_center','condicao','photo','packaging','produto_modelo','certificado','composicao','duimp','formato'],P2_NUMBER_FILTERS=['special','cost'],P2_BAR_FILTERS=['stock'];
 const P2_MIDIA_FILTERS={photo:['Com fotos','Sem fotos'],packaging:['Com embalagem','Sem embalagem']};
+const P2_FIXED_FILTERS={certificado:['Sim','Não'],duimp:['Sim','Não'],formato:['Composto','Simples']},P2_RANGE_FILTERS=['dimensoes','garantia'];
 const P2_COST_OPS=[['eq','Igual a'],['gt','Maior que'],['lt','Menor que']];
 let p2LayoutOff=Object.fromEntries(P2_CHECK_FILTERS.map(k=>[k,new Set()])),p2LayoutNumbers={special:'',cost:''},p2LayoutCostOp='eq';
 let p2LayoutOpen=new Set(),p2LayoutVersion=0;
+// M-229: Garantia começa com "Maior que" marcada e o campo vazio (sem filtro); "Sem garantia" desmarca as
+// bolinhas e esvazia o campo. Dimensões: Real ou Anúncio e, por medida, nenhuma bolinha marcada.
+let p2Garantia={op:'gt',valor:'',sem:false},p2Medidas={base:'real',...Object.fromEntries(P2_MEDIDAS.map(([k])=>[k,{op:'',valor:''}]))},p2ModeloBusca='';
 // M-138: em que caixa de Fotos / Embalagem o produto cai ('' = sem dado: "(em branco)").
 function p2MidiaKey(m,key){
  if(!m)return '';
  const [com,sem]=P2_MIDIA_FILTERS[key];return (key==='photo'?m.fotos:m.embalagens)>0?com:sem;
 }
 // As opções em que o produto cai num filtro de caixas: o texto da célula ou, na Condição, cada uma
-// das condições dele ('' = nenhuma); em Fotos e Embalagem, a caixa fixa (M-138).
-const p2FilterKeysOf=(c,key)=>key==='condicao'?(c.condicoes.length?c.condicoes:['']):P2_MIDIA_FILTERS[key]?[p2MidiaKey(c.midias,key)]:[c[key]];
+// das condições dele ('' = nenhuma); em Fotos e Embalagem, a caixa fixa (M-138). M-229: Certificado,
+// Composição, DUIMP e Formato pelas `chaves` (p2CellsM229); o Produto modelo pelo nome da célula.
+const p2FilterKeysOf=(c,key)=>key==='condicao'?(c.condicoes.length?c.condicoes:['']):P2_MIDIA_FILTERS[key]?[p2MidiaKey(c.midias,key)]:Object.hasOwn(c.chaves,key)?c.chaves[key]:[c[key]];
 const p2LayoutLabel=key=>p2ListColumns.find(c=>c.key===key)?.label||key;
 // M-140: o valor do Custo em centavos. Só dois formatos ("R$" na frente é ignorado): com milhar
 // ("1.000", "1.318", "1.000.000", "1.318,5") ou sem ("630", "630,5", "630.50"); "0" vale.
@@ -578,6 +633,62 @@ function p2LayoutNumber(key){
  const t=String(p2LayoutNumbers[key]||'').trim().replace(/%$/,'').trim().replace(',','.');
  if(!t)return null;const n=Number(t);return Number.isFinite(n)?n:null;
 }
+// M-229: o número da Garantia e de cada medida. Vírgula ou ponto = decimal (o ponto nunca é milhar, ao
+// contrário do Custo): "20", "20,5", "20.5", "1.000" (= 1). Vazio, letra ou negativo = sem filtro, sem aviso.
+function p2RangeNumber(text){const t=String(text??'').trim().replace(',','.');return /^(\d+\.?\d*|\.\d+)$/.test(t)?Number(t):null;}
+// O que vale agora (null = sem filtro). Garantia: {op:'sem'} ou {op:'gt'|'lt', n}. Dimensões: Real ou Anúncio e
+// as medidas com bolinha (e número, menos em "Sem preenchimento"), que valem juntas: {base, medidas:[[chave, op, n]]}.
+function p2GarantiaPlan(){
+ const g=p2Garantia;if(g.sem)return {op:'sem'};
+ const n=p2RangeNumber(g.valor);return g.op&&n!==null?{op:g.op,n}:null;
+}
+function p2MedidasPlan(){
+ const medidas=P2_MEDIDAS.map(([k])=>{const m=p2Medidas[k];if(m.op==='sem')return [k,'sem',null];const n=p2RangeNumber(m.valor);return m.op&&n!==null?[k,m.op,n]:null;}).filter(Boolean);
+ return medidas.length?{base:p2Medidas.base,medidas}:null;
+}
+const p2RangePlan=key=>key==='garantia'?p2GarantiaPlan():p2MedidasPlan();
+// Um valor (undefined = sem resposta do DaVinci: nunca passa). "Sem garantia" / "Sem preenchimento" = vazio ou
+// zero; "Maior que" e "Menor que" não incluem o igual nem trazem vazio ou zero.
+const p2RangePasses=(v,op,n)=>v!==undefined&&(op==='sem'?!(v>0):v>0&&(op==='gt'?v>n:v<n));
+// Mudou a Garantia ou as Dimensões (bolinha, caixinha, Real/Anúncio): o que muda o filtro volta a lista à
+// página 1 e limpa a seleção (p2LayoutChanged, como no Custo); o resto só redesenha o menu.
+function p2RangeSet(key,mudar,focus){
+ const antes=JSON.stringify(p2RangePlan(key));mudar();
+ if(JSON.stringify(p2RangePlan(key))!==antes)p2LayoutChanged(focus);else{render();p2Refocus(focus);}
+}
+// O campo vale enquanto digita (250 ms depois da última tecla, como a Condição de venda e o Custo) e ao sair
+// dele. Digitar sem bolinha marca "Maior que" (na Garantia, desmarca "Sem garantia").
+let p2RangeTyping=0;
+function p2RangeTyped(input,wait){
+ clearTimeout(p2RangeTyping);const campo=input.dataset.layoutRange,typed=input.value,key=campo==='garantia'?'garantia':'dimensoes';
+ const apply=()=>{
+  const s=campo==='garantia'?p2Garantia:p2Medidas[campo];if(!s||s.valor===typed)return;
+  const antes=JSON.stringify(p2RangePlan(key)),marca=!!typed.trim()&&(!s.op||(campo==='garantia'&&p2Garantia.sem)),focus=p2Sel('data-layout-range',campo);
+  s.valor=typed;if(marca){s.op=s.op||'gt';if(campo==='garantia')p2Garantia.sem=false;}
+  if(JSON.stringify(p2RangePlan(key))!==antes)p2LayoutChanged(focus);else if(marca){render();p2Refocus(focus);}
+ };
+ if(wait)p2RangeTyping=setTimeout(apply,wait);else apply();
+}
+// "Buscar modelo..." (Produto modelo): esconde os nomes que não têm o texto (sem diferenciar maiúscula nem
+// acento); não mexe nas marcas, e "Marcar todas" / "Limpar" valem para todos. O "(em branco)" fica.
+const p2BuscaEsconde=(v,q)=>!!q&&v!==''&&!tituloNorm(v).includes(q);
+function p2BuscaApply(input){
+ const q=tituloNorm(p2ModeloBusca);
+ for(const i of input.closest('[data-layout-filter-box]')?.querySelectorAll('[data-layout-value]')||[])i.closest('label').hidden=p2BuscaEsconde(i.value,q);
+}
+// M-229 item 8: o redesenho (um filtro, uma coluna, a lista do DaVinci que chega) não volta o menu Layout nem
+// a lista de caixinhas aberta ao topo: guardado ao desenhar o menu (productLayoutMenu, com o menu de antes
+// ainda na tela) e devolvido depois do desenho (fitBarMenu).
+let p2LayoutScroll=null;
+function p2LayoutScrollKeep(){
+ const box=document.querySelector('[data-bar-menu-box=layout]');
+ p2LayoutScroll=box?{menu:box.scrollTop,valores:Object.fromEntries([...box.querySelectorAll('[data-layout-filter-box]')].map(f=>[f.dataset.layoutFilterBox,f.querySelector('.p2-layout-values')?.scrollTop||0]))}:null;
+}
+function p2LayoutScrollBack(){
+ const s=p2LayoutScroll,box=s&&document.querySelector('[data-bar-menu-box=layout]');p2LayoutScroll=null;if(!box)return;
+ if(s.menu)box.scrollTop=s.menu;
+ for(const f of box.querySelectorAll('[data-layout-filter-box]')){const v=f.querySelector('.p2-layout-values'),top=s.valores[f.dataset.layoutFilterBox];if(v&&top)v.scrollTop=top;}
+}
 // M-139: o filtro de caixas do Layout que mora na barra (Estoque) lê e grava o estado da barra.
 const p2OffOf=key=>P2_BAR_FILTERS.includes(key)?catalogUnchecked[key]:p2LayoutOff[key];
 function p2OffSet(key,off){if(P2_BAR_FILTERS.includes(key))catalogUnchecked[key]=off;else p2LayoutOff[key]=off;}
@@ -590,24 +701,30 @@ function p2FilterValues(key){
  const seen=new Set();let blank=false;
  for(const p of state?.products||[]){if(productStatusOf(p)==='deleted')continue;for(const v of p2FilterKeysOf(p2CellsOf(p),key))if(v==='')blank=true;else seen.add(v);}
  // M-138: as duas caixas fixas aparecem sempre (já em A–Z); "(em branco)" só se houver produto assim.
- if(P2_MIDIA_FILTERS[key])return p2ValuesCache[key]=[...P2_MIDIA_FILTERS[key],...(blank?['']:[])];
- return p2ValuesCache[key]=[...[...seen].sort((a,b)=>a.localeCompare(b,'pt-BR')),...(blank?['']:[])];
+ // M-229: também Sim/Não (Certificado, DUIMP) e Composto/Simples (Formato), nesta ordem.
+ const fixas=P2_MIDIA_FILTERS[key]||P2_FIXED_FILTERS[key];
+ if(fixas)return p2ValuesCache[key]=[...fixas,...(blank?['']:[])];
+ // M-229: Composição e Produto modelo em A–Z com o número na ordem (Kit 2 antes de Kit 10).
+ const numeric=key==='composicao'||key==='produto_modelo';
+ return p2ValuesCache[key]=[...[...seen].sort((a,b)=>a.localeCompare(b,'pt-BR',numeric?{numeric:true}:undefined)),...(blank?['']:[])];
 }
 // As caixas de um filtro do Layout: [valor, texto]. No Estoque, as da barra (M-139).
 const p2FilterOptions=key=>P2_BAR_FILTERS.includes(key)?catalogFilterOptions(key):p2FilterValues(key).map(v=>[v,v===''?'(em branco)':v]);
 function p2FilterOn(key){
  if(P2_NUMBER_FILTERS.includes(key))return p2LayoutNumber(key)!==null;
+ if(P2_RANGE_FILTERS.includes(key))return p2RangePlan(key)!==null;
  const off=p2OffOf(key);return off.size>0&&p2FilterOptions(key).some(([v])=>off.has(v));
 }
 // M-139: o Estoque da barra também acende o Layout (Tags, Categoria e Situação da barra, não).
-const p2LayoutFiltered=()=>[...P2_CHECK_FILTERS,...P2_BAR_FILTERS,...P2_NUMBER_FILTERS].some(p2FilterOn);
+const p2LayoutFiltered=()=>[...P2_CHECK_FILTERS,...P2_BAR_FILTERS,...P2_NUMBER_FILTERS,...P2_RANGE_FILTERS].some(p2FilterOn);
 let p2Plan=null,p2PlanVersion=-1;
 // O Estoque não entra aqui: ele passa por productPassesSlices com os outros filtros da barra.
 function p2LayoutPasses(p){
  if(p2PlanVersion!==p2LayoutVersion){
   p2PlanVersion=p2LayoutVersion;
   const checks=P2_CHECK_FILTERS.filter(k=>p2LayoutOff[k].size).map(k=>[k,p2LayoutOff[k]]),special=p2LayoutNumber('special'),cost=p2LayoutNumber('cost');
-  p2Plan=checks.length||special!==null||cost!==null?{checks,special,cost,op:p2LayoutCostOp}:null;
+  const garantia=p2GarantiaPlan(),medidas=p2MedidasPlan();
+  p2Plan=checks.length||special!==null||cost!==null||garantia||medidas?{checks,special,cost,op:p2LayoutCostOp,garantia,medidas}:null;
  }
  if(!p2Plan)return true;
  const c=p2CellsOf(p);
@@ -617,6 +734,9 @@ function p2LayoutPasses(p){
   const cents=c.costCents===undefined?(c.costCents=p2CostCents(p.cost_price)):c.costCents;
   if(cents===null||(p2Plan.op==='gt'?!(cents>p2Plan.cost):p2Plan.op==='lt'?!(cents<p2Plan.cost):cents!==p2Plan.cost))return false;
  }
+ // M-229: Garantia em meses e as medidas (Real do ERP ou Anúncio do DaVinci), todas juntas.
+ if(p2Plan.garantia&&!p2RangePasses(c.garantiaMeses,p2Plan.garantia.op,p2Plan.garantia.n))return false;
+ if(p2Plan.medidas){const m=p2Plan.medidas.base==='anuncio'?c.anuncio:c.real;for(const [k,op,n] of p2Plan.medidas.medidas)if(!p2RangePasses(m[k],op,n))return false;}
  return true;
 }
 // Filtro mudou: a lista inteira, de novo da primeira página (como os filtros da barra).
@@ -633,16 +753,33 @@ function p2FilterBox(key){
  if(key==='special')body=number('margem a partir de');
  // M-140: as três bolinhas (uma escolha só, A–Z) e, numa linha, "R$" e o valor.
  else if(key==='cost')body=`<div class="p2-layout-ops" role="radiogroup" aria-label="Comparar o ${esc(label)}">${P2_COST_OPS.map(([v,t])=>`<label><input type="radio" name="p2-layout-custo" value="${v}" data-layout-cost-op ${p2LayoutCostOp===v?'checked':''}>${t}</label>`).join('')}</div><label class="p2-layout-number p2-layout-cost"><span>R$</span><input data-layout-number="cost" value="${esc(p2LayoutNumbers.cost)}" inputmode="decimal" maxlength="12" placeholder="0,00" autocomplete="off" aria-label="${esc(label)} em R$"></label>`;
+ // M-229: Garantia — "Maior que" e "Menor que" lado a lado; embaixo, o campo e "meses"; embaixo, "Sem garantia".
+ else if(key==='garantia'){
+  const g=p2Garantia;
+  body=`<div class="p2-layout-ops p2-layout-lado" role="radiogroup" aria-label="Comparar a ${esc(label)}">${P2_COST_OPS.slice(1).map(([v,t])=>`<label><input type="radio" name="p2-layout-garantia" value="${v}" data-layout-garantia-op ${g.op===v?'checked':''}>${t}</label>`).join('')}</div><label class="p2-layout-number"><input data-layout-range="garantia" value="${esc(g.valor)}" inputmode="decimal" maxlength="8" placeholder="0" autocomplete="off" aria-label="${esc(label)} em meses"><span>meses</span></label><label><input type="checkbox" data-layout-garantia-sem ${g.sem?'checked':''}>Sem garantia</label>`;
+ }
+ // M-229: Dimensões — "Real" ou "Anúncio" e, por medida, o campo à direita do nome e, embaixo, as bolinhas
+ // (nenhuma marcada; clicar de novo desmarca). "Sem preenchimento" esvazia e trava o campo.
+ else if(key==='dimensoes'){
+  const base=`<div class="p2-layout-ops p2-layout-lado" role="radiogroup" aria-label="${esc(label)}: Real ou Anúncio">${[['real','Real'],['anuncio','Anúncio']].map(([v,t])=>`<label><input type="radio" name="p2-layout-medidas" value="${v}" data-layout-medidas-base ${p2Medidas.base===v?'checked':''}>${t}</label>`).join('')}</div>`;
+  body=base+P2_MEDIDAS.map(([k,nome])=>{
+   const m=p2Medidas[k],ops=[...P2_COST_OPS.slice(1),['sem','Sem preenchimento']];
+   return `<div class="p2-layout-medida" data-layout-medida="${k}"><label class="p2-layout-number"><span>${esc(nome)}</span><input data-layout-range="${k}" value="${esc(m.valor)}" inputmode="decimal" maxlength="8" placeholder="0" autocomplete="off" aria-label="${esc(nome)}"${m.op==='sem'?' disabled':''}></label><div class="p2-layout-ops p2-layout-lado" role="radiogroup" aria-label="Comparar ${esc(nome)}">${ops.map(([v,t])=>`<label><input type="radio" name="p2-layout-medida-${k}" value="${v}" data-layout-medida-op="${k}" ${m.op===v?'checked':''}>${t}</label>`).join('')}</div></div>`;
+  }).join('');
+ }
  else{
-  const off=p2OffOf(key),options=p2FilterOptions(key);
-  body=`<div class="catalog-bar-menu-head"><button type="button" data-layout-filter-all="${key}">Marcar todas</button><span aria-hidden="true">·</span><button type="button" data-layout-filter-none="${key}">Limpar</button></div><div class="p2-layout-values">${options.length?options.map(([v,t])=>`<label><input type="checkbox" data-layout-value="${key}" value="${esc(v)}" ${off.has(v)?'':'checked'}>${esc(t)}</label>`).join(''):'<p class="catalog-bar-note">Nenhum produto na lista.</p>'}</div>`;
+  const off=p2OffOf(key),options=p2FilterOptions(key),q=key==='produto_modelo'?tituloNorm(p2ModeloBusca):'';
+  // M-229: no Produto modelo, "Buscar modelo..." no alto (só esconde nomes).
+  const busca=key==='produto_modelo'?`<label class="lst-menu-search p2-layout-busca">${catalogBarIcons.search}<input data-layout-busca="${key}" value="${esc(p2ModeloBusca)}" placeholder="Buscar modelo..." aria-label="Buscar modelo" autocomplete="off"></label>`:'';
+  body=`${busca}<div class="catalog-bar-menu-head"><button type="button" data-layout-filter-all="${key}">Marcar todas</button><span aria-hidden="true">·</span><button type="button" data-layout-filter-none="${key}">Limpar</button></div><div class="p2-layout-values">${options.length?options.map(([v,t])=>`<label${p2BuscaEsconde(v,q)?' hidden':''}><input type="checkbox" data-layout-value="${key}" value="${esc(v)}" ${off.has(v)?'':'checked'}>${esc(t)}</label>`).join(''):'<p class="catalog-bar-note">Nenhum produto na lista.</p>'}</div>`;
  }
  return `<div class="p2-layout-filter" data-layout-filter-box="${key}" role="group" aria-label="Filtrar ${esc(label)}">${body}</div>`;
 }
 function productLayoutMenu(){
  const open=productBarMenu==='layout';
+ p2LayoutScrollKeep();
  const row=c=>{
-  const filter=P2_CHECK_FILTERS.includes(c.key)||P2_BAR_FILTERS.includes(c.key)||P2_NUMBER_FILTERS.includes(c.key),on=filter&&p2FilterOn(c.key),expanded=filter&&p2LayoutOpen.has(c.key);
+  const filter=P2_CHECK_FILTERS.includes(c.key)||P2_BAR_FILTERS.includes(c.key)||P2_NUMBER_FILTERS.includes(c.key)||P2_RANGE_FILTERS.includes(c.key),on=filter&&p2FilterOn(c.key),expanded=filter&&p2LayoutOpen.has(c.key);
   const link=filter?`<button type="button" class="p2-layout-link${on?' is-on':''}" data-layout-filter="${c.key}" aria-expanded="${expanded}" aria-label="${on?'Filtro ligado':'Filtrar'}: ${esc(c.label)}">${on?'Filtro ligado':'Filtrar'}</button>`:'';
   return `<div class="p2-layout-row" data-layout-row="${c.key}"><label><input type="checkbox" data-layout-column="${c.key}" ${p2ColumnShown(c.key)?'checked':''}>${esc(c.label)}</label>${link}</div>${expanded?p2FilterBox(c.key):''}`;
  };
@@ -668,6 +805,16 @@ function productConfigMenu(){
   line('price','Preço',select('price.action','Ação no preço',[['set','Novo preço'],['increase','Acrescer'],['decrease','Descontar']],b.price.action)+`<input data-bulk-field="price.amount" value="${esc(b.price.amount)}" inputmode="decimal" placeholder="0,00" aria-label="Valor" autocomplete="off">`+select('price.mode','Tipo do valor',[['value','R$'],['percent','%']],b.price.action==='set'?'value':b.price.mode).replace('<select',`<select ${b.price.action==='set'?'disabled':''}`))
  }<p class="catalog-bar-note">Só muda o que estiver marcado. Vale para todos os itens selecionados.</p><div class="catalog-bar-menu-foot"><button type="button" class="catalog-bar-button catalog-bar-primary" data-bulk-apply ${n&&!bulkBusy?'':'disabled'}>${bulkApplyLabel(n)}</button></div></div>`:'';
  return `<div class="catalog-bar-filter" data-bar-menu-wrap><button type="button" class="catalog-bar-button" data-bar-menu="config" aria-haspopup="true" aria-expanded="${open}">${catalogBarIcons.gear}Configuração${catalogBarIcons.down}</button>${menu}</div>`;
+}
+// M-231 (02/12/2026): Incluir ▾ — "+" na frente e a setinha, como os outros botões da barra. O menu só
+// mostra; abrir não grava nada (o "Copiar produto" abre a janela, vazia). Só administrador: quem a tela
+// sabe que não é (state.me, atrás da porta de acesso) vê o botão desligado com a dica; sem saber quem é,
+// vale a recusa do servidor (403 na janela). Não é o "Incluir" do painel de estoque (product-stock.js).
+const p2CopyAllowed=()=>!state?.me||state.me.admin!==false;
+function productIncludeMenu(){
+ const allowed=p2CopyAllowed(),open=allowed&&productBarMenu==='incluir',tip=allowed?'':' title="Só administrador"';
+ const menu=open?`<div class="catalog-bar-menu catalog-bar-incluir" data-bar-menu-box="incluir" role="group" aria-label="Incluir produto"><div class="catalog-bar-menu-title">Incluir produto</div><button type="button" class="catalog-bar-item" data-copy-open>Copiar produto</button><p class="catalog-bar-note">Cria uma cópia com outra tag de envio.</p></div>`:'';
+ return `<div class="catalog-bar-filter" data-bar-menu-wrap${tip}><button type="button" class="catalog-bar-button" data-bar-menu="incluir" aria-haspopup="true" aria-expanded="${open}"${allowed?'':` disabled${tip}`}>${catalogBarIcons.plus}Incluir${catalogBarIcons.down}</button>${menu}</div>`;
 }
 // "800,00", "1.234,56", "12.5" → "800.00", "1234.56", "12.5"; null se não for número.
 function bulkAmount(text){
@@ -775,6 +922,135 @@ async function bulkTag(skus,tag){
   });
  });
 }
+// M-231 (02/12/2026): Incluir ▾ → "Copiar produto", no molde da janela da troca de tag em massa. Abre
+// vazia. A tela não calcula nada: ao escolher o produto pede a prévia do servidor ({sku}: as tags e o
+// que cada uma já tem) e, ao escolher a tag, a conferência ({sku, tag}: o código novo, as peças do kit e
+// os avisos); a resposta de uma escolha antiga é ignorada (p2Copy.seq). "Criar cópia" só liga com a
+// conferência sem erro e é o único envio que grava: davinciPost com Idempotency-Key (a chave segue o
+// envio, product-stock.js: a mesma ao repetir o MESMO produto e tag nesta janela; outra se mudar o
+// produto ou a tag). Enquanto envia, tudo desligado e o ESC não fecha (data-busy).
+const P2_COPY_SEM_RESPOSTA='Não deu para confirmar. Tente de novo: a cópia não é feita duas vezes.';
+let p2Copy=null;
+const p2CopyNorm=t=>String(t??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+const p2CopyLabel=p=>`${p.sku} · ${p.name??''}`;
+// O prazo_min do servidor: 15 → "em até 15 minutos"; 60 → "em até 1 hora".
+function p2CopyPrazo(min){const n=Number(min)>0?Number(min):60;return n%60===0?`em até ${n/60} ${n===60?'hora':'horas'}`:`em até ${n} ${n===1?'minuto':'minutos'}`;}
+// Os que dá para copiar: ativos e sem serviço (o kit entra), achados pelo SKU ou pelo nome (o texto da
+// opção, "SKU · Nome": apagar uma letra do escolhido ainda acha), em A–Z.
+function p2CopyMatches(query){
+ const q=p2CopyNorm(query).trim();if(!q)return [];
+ return (state?.products||[]).filter(p=>p.kind!=='service'&&productStatusOf(p)==='active'&&p2CopyNorm(p2CopyLabel(p)).includes(q)).sort((a,b)=>String(a.sku).localeCompare(String(b.sku),'pt-BR'));
+}
+function openCopyDialog(){
+ const dialog=openProductDialog('p2-copy-dialog','Copiar produto',`<div class="p2-dialog-form p2-copy-body"><fieldset class="p2-copy-fields" data-copy-fields><label class="p2-copy-field">Produto a copiar<input type="search" data-copy-search placeholder="Buscar por SKU ou nome..." autocomplete="off" role="combobox" aria-autocomplete="list" aria-controls="p2-copy-options" aria-expanded="false"></label><div class="p2-copy-options" id="p2-copy-options" data-copy-options role="listbox" aria-label="Produto a copiar" hidden></div><div class="p2-copy-field" role="radiogroup" aria-labelledby="p2-copy-tag-label"><span id="p2-copy-tag-label">Nova tag de envio</span><div class="p2-copy-tags" data-copy-tags></div><p class="p2-copy-note" data-copy-none hidden>Este produto já existe em todas as tags.</p></div><label class="p2-copy-field">Novo código (SKU)<input data-copy-code readonly tabindex="-1" autocomplete="off"></label></fieldset><div class="p2-copy-kit" data-copy-kit hidden></div><p class="p2-copy-note" data-copy-note hidden></p><div class="p2-copy-avisos" data-copy-avisos></div><p class="p2-dialog-error" role="alert" hidden></p><div class="form-footer"><button type="button" class="secondary" data-copy-cancel>Cancelar</button><button type="button" data-copy-go disabled>Criar cópia</button></div></div>`);
+ const c=p2Copy={dialog,sku:'',label:'',tags:null,tag:'',conferido:null,prazo:null,seq:0,busy:false,waitSeq:0};
+ dialog.addEventListener('input',e=>{if(e.target.matches('[data-copy-search]'))p2CopySearch(c,e.target.value);});
+ dialog.addEventListener('change',e=>{if(e.target.matches('[data-copy-tag]')&&e.target.checked)p2CopyTag(c,e.target.value);});
+ // Setas: da busca para as opções e entre elas; Enter na busca escolhe a primeira.
+ dialog.addEventListener('keydown',e=>{
+  const search=e.target.matches?.('[data-copy-search]'),option=e.target.closest?.('[data-copy-option]');
+  const all=search||option?[...dialog.querySelectorAll('[data-copy-option]')]:[];if(!all.length)return;
+  if(e.key==='ArrowDown'||e.key==='ArrowUp'){
+   e.preventDefault();const i=option?all.indexOf(option):-1,next=e.key==='ArrowDown'?Math.min(i+1,all.length-1):i-1;
+   (next<0?dialog.querySelector('[data-copy-search]'):all[next]).focus();
+  }else if(e.key==='Enter'&&search){e.preventDefault();p2CopyPick(c,all[0].dataset.copyOption);}
+ });
+ dialog.addEventListener('click',e=>{
+  const option=e.target.closest('[data-copy-option]');if(option){p2CopyPick(c,option.dataset.copyOption);return;}
+  // A tag já escolhida, de novo, depois de uma recusa ("Tente de novo"): pede a conferência outra vez.
+  const again=e.target.closest('[data-copy-tag]');
+  if(again&&again.value===c.tag&&!c.conferido&&c.waitSeq!==c.seq&&!c.busy){p2CopyTag(c,c.tag);return;}
+  if(e.target.closest('[data-copy-cancel]')){if(c.busy)return;actionKeysDrop(dialog.dataset.idemScope);dialog.remove();return;}
+  if(e.target.closest('[data-copy-go]'))p2CopyCreate(c);
+ });
+ dialog.querySelector('[data-copy-search]')?.focus();
+ return dialog;
+}
+function p2CopyError(c,text){const box=c.dialog.querySelector('.p2-dialog-error');box.textContent=text;box.hidden=!text;}
+// As opções da busca ("SKU · Nome"); sem texto (ou com o produto escolhido), nenhuma.
+function p2CopyOptions(c,query){
+ const box=c.dialog.querySelector('[data-copy-options]'),rows=p2CopyMatches(query);
+ box.innerHTML=rows.map(p=>`<button type="button" role="option" aria-selected="false" data-copy-option="${esc(p.sku)}">${esc(p2CopyLabel(p))}</button>`).join('');
+ box.hidden=!rows.length;c.dialog.querySelector('[data-copy-search]').setAttribute('aria-expanded',String(rows.length>0));
+}
+// Mudou o texto da busca: o produto escolhido sai (com a tag e a conferência) e a resposta que ainda
+// vier dele é ignorada.
+function p2CopySearch(c,value){
+ if(c.busy)return;
+ if(c.sku&&value!==c.label){c.seq+=1;Object.assign(c,{sku:'',label:'',tags:null,tag:'',conferido:null,prazo:null});p2CopyError(c,'');p2CopyDraw(c);}
+ p2CopyOptions(c,c.sku?'':value);
+}
+async function p2CopyPick(c,sku){
+ const p=(state?.products||[]).find(x=>x.sku===sku);if(!p||c.busy)return;
+ const seq=c.seq+=1;Object.assign(c,{sku:p.sku,label:p2CopyLabel(p),tags:null,tag:'',conferido:null,prazo:null});
+ const search=c.dialog.querySelector('[data-copy-search]');search.value=c.label;search.focus();
+ p2CopyOptions(c,'');p2CopyError(c,'');p2CopyDraw(c);
+ try{
+  const r=await davinciPost('/api/produtos-copiar/previa',{sku:c.sku});
+  if(seq!==c.seq||!c.dialog.isConnected)return;
+  c.tags=(Array.isArray(r.tags)?r.tags:[]).filter(t=>t&&t.tag).slice().sort((a,b)=>String(a.tag).localeCompare(String(b.tag),'pt-BR'));c.prazo=r.prazo_min??null;
+  p2CopyDraw(c);
+ }catch(error){if(seq===c.seq&&c.dialog.isConnected)p2CopyError(c,error.message);}
+}
+async function p2CopyTag(c,tag){
+ if(c.busy||!c.sku)return;
+ const seq=c.seq+=1;c.tag=tag;c.conferido=null;c.waitSeq=seq;p2CopyError(c,'');p2CopyDraw(c);
+ try{
+  const r=await davinciPost('/api/produtos-copiar/previa',{sku:c.sku,tag});
+  if(seq!==c.seq||!c.dialog.isConnected)return;
+  c.waitSeq=0;c.conferido=r||{};if(r?.prazo_min!==undefined)c.prazo=r.prazo_min;p2CopyDraw(c);
+ }catch(error){if(seq===c.seq&&c.dialog.isConnected){c.waitSeq=0;p2CopyError(c,error.message);}}
+}
+// Redesenha o que depende das respostas (as tags só quando a lista muda: o foco fica na bolinha).
+function p2CopyDraw(c){
+ const d=c.dialog,tags=c.tags||[],box=d.querySelector('[data-copy-tags]'),key=JSON.stringify(tags);
+ if(box.dataset.key!==key){
+  box.dataset.key=key;
+  box.innerHTML=tags.map(t=>{const livre=t.situacao==='livre';return `<label class="${livre?'is-livre':'is-off'}"><input type="radio" name="p2-copy-tag" value="${esc(t.tag)}" data-copy-tag ${livre?'':'disabled'}>${esc(livre?t.tag:`${t.tag} · ${t.situacao}`)}</label>`;}).join('');
+ }
+ box.querySelectorAll('[data-copy-tag]').forEach(i=>{i.checked=!!c.tag&&i.value===c.tag;});
+ d.querySelector('[data-copy-none]').hidden=!(c.tags&&!tags.some(t=>t.situacao==='livre'));
+ // O código novo: o da conferência ou, enquanto ela não volta, o que a prévia já trouxe para a tag.
+ d.querySelector('[data-copy-code]').value=c.tag?String(c.conferido?.codigo||tags.find(t=>t.tag===c.tag)?.codigo||''):'';
+ const kit=d.querySelector('[data-copy-kit]'),pecas=c.conferido?.kit&&Array.isArray(c.conferido.pecas)?c.conferido.pecas:[],faltam=pecas.filter(p=>!p.existe).length;
+ kit.hidden=!pecas.length;
+ kit.innerHTML=pecas.length?`<strong>Composição com a nova tag</strong><table><thead><tr><th>Peça de hoje</th><th>Nova peça</th><th>Situação</th></tr></thead><tbody>${pecas.map(p=>`<tr data-copy-peca="${esc(p.nova)}"><td class="p2-code">${esc(p.hoje)}</td><td class="p2-code">${esc(p.nova)}</td><td class="${p.existe?'is-existe':'is-nova'}">${p.existe?'já existe':'será criada'}</td></tr>`).join('')}</tbody></table>${faltam?'<p>As peças que faltam são criadas junto com o kit.</p>':''}`:'';
+ const note=d.querySelector('[data-copy-note]');
+ note.hidden=!c.sku||c.prazo===null;note.textContent=note.hidden?'':`A cópia nasce com estoque 0, sem anúncio e sem EAN próprio. Aparece aqui ${p2CopyPrazo(c.prazo)}. Só administrador.`;
+ d.querySelector('[data-copy-avisos]').innerHTML=(c.conferido?.avisos||[]).map(String).filter(Boolean).map(a=>`<p class="p2-tag-warning">${esc(a)}</p>`).join('');
+ const go=d.querySelector('[data-copy-go]');
+ go.textContent=faltam?`Criar cópia e ${faltam} ${faltam===1?'peça':'peças'}`:'Criar cópia';go.disabled=c.busy||!c.conferido;
+}
+// "Cópia criada: a001.us. Aparece aqui em até 15 minutos." (no kit, as peças criadas antes do prazo);
+// os avisos do servidor no fim.
+function p2CopyDoneText(r){
+ const pecas=(r.pecas_criadas||[]).map(String).filter(Boolean),avisos=(r.avisos||[]).map(String).filter(Boolean);
+ return [`Cópia criada: ${r.codigo}.`,pecas.length?`${pecas.length===1?'Peça criada':'Peças criadas'}: ${pecas.join(', ')}.`:'',`Aparece aqui ${p2CopyPrazo(r.prazo_min)}.`,...avisos].filter(Boolean).join(' ');
+}
+function p2CopyBusy(c,on){
+ const d=c.dialog;c.busy=on;d.dataset.busy=on?'1':'';
+ d.querySelector('[data-copy-fields]').disabled=on;d.querySelector('[data-copy-cancel]').disabled=on;p2CopyDraw(c);
+}
+// Deu certo: fecha e o resultado vai para a faixa de aviso. Erro: a mensagem fica na janela, aberta
+// (403: "Só administrador pode fazer isso."; sem resposta, a frase de repetir). A chave fica em toda
+// recusa (keepKey): repetir o mesmo produto e tag continua a cópia que parou. Se a
+// janela sumiu durante o envio (o navegador fecha no 2º ESC), a resposta vai para a faixa.
+async function p2CopyCreate(c){
+ const d=c.dialog;if(c.busy||!c.conferido||!c.sku||!c.tag)return;
+ const body={sku:c.sku,tag:c.tag};
+ p2CopyError(c,'');p2CopyBusy(c,true);
+ try{
+  const r=await davinciPost('/api/produtos-copiar',body,{idempotent:true,keepKey:true,scope:d.dataset.idemScope});
+  c.busy=false;d.dataset.busy='';
+  if(d.isConnected){actionKeysDrop(d.dataset.idemScope);d.remove();}
+  if(p2Copy===c)p2Copy=null;
+  message(p2CopyDoneText(r||{}));
+ }catch(error){
+  const text=error.uncertain?P2_COPY_SEM_RESPOSTA:error.message;
+  if(!d.isConnected){c.busy=false;d.dataset.busy='';message(text,true);return;}
+  p2CopyBusy(c,false);p2CopyError(c,text);
+ }
+}
 function productBatchItems(skus=[...productSelection]){return skus.map(sku=>({sku,version:state.products.find(p=>p.sku===sku)?.details?.version||0}));}
 // Cada janela aberta tem o seu escopo de chave (data-idem-scope): abrir outra ou fechar esta descarta
 // a chave guardada. Enquanto envia (data-busy), o ESC não fecha.
@@ -793,9 +1069,12 @@ document.addEventListener('click',async e=>{
   const key=barMenu.dataset.barMenu;catalogMenu='';
   if(productBarMenu===key)productBarMenu='';
   // Layout abre com os filtros recolhidos (os ligados continuam ligados).
-  else{productBarMenu=key;if(key==='excel'){excelOnlySelected=false;excelOff={category:new Set(),tag:new Set(),stock:new Set()};}else if(key==='layout')p2LayoutOpen=new Set();else{bulkEdit=bulkDefaults();bulkScope=actionUuid();}}
+  // M-229: e com a busca do Produto modelo vazia (ela só esconde nomes; os filtros continuam).
+  else{productBarMenu=key;if(key==='excel'){excelOnlySelected=false;excelOff={category:new Set(),tag:new Set(),stock:new Set()};}else if(key==='layout'){p2LayoutOpen=new Set();p2ModeloBusca='';}else if(key==='config'){bulkEdit=bulkDefaults();bulkScope=actionUuid();}}
   render();actionKeysPrune();return;
  }
+ // M-231: Incluir ▾ → "Copiar produto" fecha o menu e abre a janela vazia (nada é enviado ao abrir).
+ if(e.target.closest('[data-copy-open]')){closeProductBarMenu();openCopyDialog();return;}
  const all=e.target.closest('[data-catalog-all]');
  if(all){catalogUnchecked[all.dataset.catalogAll]=new Set();catalogFilterChanged();return;}
  const none=e.target.closest('[data-catalog-none]');
@@ -820,6 +1099,13 @@ document.addEventListener('click',async e=>{
  // "Filtrar" abre o filtro logo abaixo da opção; de novo, recolhe (o filtro continua ligado).
  const layoutFilter=e.target.closest('[data-layout-filter]');
  if(layoutFilter){const key=layoutFilter.dataset.layoutFilter;if(p2LayoutOpen.has(key))p2LayoutOpen.delete(key);else p2LayoutOpen.add(key);render();p2Refocus(p2Sel('data-layout-filter',key));return;}
+ // M-229: as bolinhas de cada medida das Dimensões: clicar na marcada desmarca (o clique, não o change, que
+ // não vem quando a bolinha já estava marcada). "Sem preenchimento" esvazia e trava o campo.
+ const medidaOp=e.target.closest('input[data-layout-medida-op]');
+ if(medidaOp){
+  const k=medidaOp.dataset.layoutMedidaOp,v=medidaOp.value,m=p2Medidas[k];if(!m)return;
+  p2RangeSet('dimensoes',()=>{if(m.op===v)m.op='';else{m.op=v;if(v==='sem')m.valor='';}},p2Sel('data-layout-medida-op',k,v));return;
+ }
  const valuesAll=e.target.closest('[data-layout-filter-all],[data-layout-filter-none]');
  if(valuesAll){const key=valuesAll.dataset.layoutFilterAll||valuesAll.dataset.layoutFilterNone,all=!!valuesAll.dataset.layoutFilterAll;p2OffSet(key,all?new Set():new Set(p2FilterOptions(key).map(([v])=>v)));p2LayoutChanged(p2Sel(all?'data-layout-filter-all':'data-layout-filter-none',key));return;}
  const excelAll=e.target.closest('[data-excel-all],[data-excel-none]');
@@ -850,6 +1136,11 @@ document.addEventListener('change',e=>{
  const value=e.target.closest('[data-layout-value]');
  if(value){const key=value.dataset.layoutValue,off=new Set(p2OffOf(key));if(value.checked)off.delete(value.value);else off.add(value.value);p2OffSet(key,off);p2LayoutChanged(p2Sel('data-layout-value',key,value.value));return;}
  if(e.target.matches('[data-layout-number]')){p2LayoutNumberTyped(e.target,0);return;}
+ // M-229: Garantia (bolinha, "Sem garantia" e o campo) e Dimensões (Real/Anúncio e os campos).
+ if(e.target.matches('[data-layout-range]')){p2RangeTyped(e.target,0);return;}
+ if(e.target.matches('[data-layout-garantia-op]')){const v=e.target.value;if(e.target.checked)p2RangeSet('garantia',()=>{p2Garantia.op=v;p2Garantia.sem=false;},`[data-layout-garantia-op][value="${v}"]`);return;}
+ if(e.target.matches('[data-layout-garantia-sem]')){const sem=e.target.checked;p2RangeSet('garantia',()=>{p2Garantia=sem?{op:'',valor:'',sem:true}:{op:'gt',valor:'',sem:false};},'[data-layout-garantia-sem]');return;}
+ if(e.target.matches('[data-layout-medidas-base]')){const v=e.target.value;if(e.target.checked)p2RangeSet('dimensoes',()=>{p2Medidas.base=v;},`[data-layout-medidas-base][value="${v}"]`);return;}
  // M-140: trocar a bolinha só mexe na lista (página 1, seleção limpa) com um valor válido na caixa.
  if(e.target.matches('[data-layout-cost-op]')){
   if(!e.target.checked||p2LayoutCostOp===e.target.value)return;
@@ -889,6 +1180,8 @@ function p2LayoutNumberTyped(input,wait){
 document.addEventListener('input',e=>{
  if(e.target.matches?.('[data-bulk-field]')){bulkField(e.target);return;}
  if(e.target.matches?.('[data-layout-number]')){p2LayoutNumberTyped(e.target,250);return;}
+ if(e.target.matches?.('[data-layout-range]')){p2RangeTyped(e.target,250);return;}
+ if(e.target.matches?.('[data-layout-busca]')){p2ModeloBusca=e.target.value;p2BuscaApply(e.target);return;}
  if(!e.target.matches?.('#catalog-search [name=query]'))return;
  clearTimeout(catalogTyping);const value=e.target.value;
  catalogTyping=setTimeout(()=>{

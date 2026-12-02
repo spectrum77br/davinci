@@ -38,6 +38,7 @@ from app.models import (
     Product,
     Segment,
 )
+from app.models.produto_copia import fora_de_copia
 from app.security.cipher import decrypt_json, encrypt_json
 from app.services.import_product_bling_create import resolve_default_supplier_id
 from app.services.importacao_naming import (
@@ -128,7 +129,12 @@ async def _resolve_component_bling_ids(
         return [], []
     rows = (await session.execute(
         select(Product.sku, Product.bling_product_id, Product.bling_cost_price)
-        .where(Product.sku.in_(skus))
+        .where(
+            Product.sku.in_(skus),
+            # M-244: a linha antiga que o Copiar produto está reaproveitando não entra em kit
+            # até a gravação única (ainda pode ter o número do excluído).
+            fora_de_copia(Product.id),
+        )
     )).all()
     by_sku: dict[str, tuple[int | None, float]] = {
         r.sku.lower(): (r.bling_product_id, float(r.bling_cost_price or 0))

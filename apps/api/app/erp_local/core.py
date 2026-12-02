@@ -543,6 +543,7 @@ class LocalERP:
             "catalog.follow.name",
             "catalog.follow.cost",
             "catalog.follow.rename",
+            "catalog.follow.reuse",
         }:
             from app.erp_local import catalog_follow
 

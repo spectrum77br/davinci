@@ -1,18 +1,20 @@
 """M-228 (02/12/2026): a lista do Produtos 2 (POST /api/produto-regras/lista) traz a Garantia, a
-DUIMP padrão e as medidas do Anúncio de todos os produtos; o state do ERP local traz as medidas Real.
+DUIMP padrão e as medidas do Anúncio de todos os produtos; o state do ERP local traz as medidas
+Real.
 
 - `garantia_meses`: a da linha da Tabela de Preços que a tela manda (12, 0 continua 0, sem prazo e
   sem linha = None).
-- `duimp_tem`: igual ao cadastro (GET /{sku}: `duimp_padrao` ou `duimp_herdada` com texto). A própria
-  (`duimp_padrao`); a herdada (a da categoria de venda, `_texto_segmento_por_sku`, numa chamada só);
+- `duimp_tem`: igual ao cadastro (GET /{sku}: `duimp_padrao` ou `duimp_herdada` com texto). A
+  própria (`duimp_padrao`); a herdada (a da categoria de venda, `_texto_segmento_por_sku`, numa
+  chamada só);
   no kit, basta uma peça ter a herdada, e a própria da peça não vale; a da Importação nunca conta;
   código com maiúscula (zABS-07) acha o mesmo.
 - As medidas do Anúncio, cheias, em parte e vazias (None), como o GET.
 - Número FIXO de consultas (5 e 2.800 códigos), a mesma permissão (403 sem ela).
 - Se só a leitura da DUIMP herdada falhar, a lista responde assim mesmo (savepoint): `duimp_tem` =
   None em quem não tem a própria, e o erro vai para o registro.
-- O state do ERP local: `length_cm`, `width_cm`, `height_cm` e `gross_weight_kg` no produto leve, com
-  o mesmo valor e formato do /full.
+- O state do ERP local: `length_cm`, `width_cm`, `height_cm` e `gross_weight_kg` no produto leve,
+  com o mesmo valor e formato do /full.
 Só dados FALSOS; nenhuma rede.
 """
 

@@ -381,6 +381,12 @@ def test_the_list_state_carries_the_line_id_model_and_number(erp):
         "model": "A17 Pro Max",
         "certificate": "Anatel",
     }
+    # M-228 (02/12/2026): beside them, the Real dimensions as /full has them (text: "20.000" =
+    # 20 cm), for the list's Dimensões; an empty one stays out, as everything else.
+    measures = {"length_cm": "20.000", "width_cm": "15.000", "gross_weight_kg": "0.500"}
+    details = {**product["details"], **measures, "height_cm": None}
+    light = light_product({**product, "details": details})["details"]
+    assert {k: light[k] for k in measures} == measures and "height_cm" not in light
 
 
 def test_m142_unchecked_family_has_no_certificate_and_a_product_without_line_shows_its_own(erp):
@@ -500,6 +506,10 @@ def test_m142_a_product_without_line_but_with_certificate_is_still_a_gap_and_lig
         "certificate": "Anatel",
         "certificate_number": "1",
     }
+    # M-228 (02/12/2026): without a line, the Real dimensions still go (they are the product's).
+    measures = {"length_cm": "20.000", "width_cm": "15.000", "height_cm": "8.000"}
+    measures["gross_weight_kg"] = "0.500"
+    assert light_product({**product, "details": measures})["details"] == measures
     with erp.connection() as db:
         simple = [r[0] for r in db.execute("SELECT sku FROM products WHERE kind='simple'")][:1]
         for sku in simple:

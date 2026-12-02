@@ -377,6 +377,12 @@ body[data-screen=products]:not([data-product-editor=true]):not([data-products-ta
 .p2-grid .p2-col-cost_center,.p2-grid .p2-col-condicao,.p2-grid .p2-col-cost,.p2-grid .p2-col-stock{width:110px}
 .p2-grid .p2-col-special{width:170px}
 .p2-grid .p2-col-packaging{width:100px}
+/* M-229 (02/12/2026): as colunas novas do Layout, no fim (as mesmas larguras do p2ListColumns): Certificado e
+   Composição 110px, Dimensões 190px ("20 × 15 × 8 cm · 0,5 kg"), DUIMP 80px, Formato e Garantia 100px. */
+.p2-grid .p2-col-certificado,.p2-grid .p2-col-composicao{width:110px}
+.p2-grid .p2-col-dimensoes{width:190px}
+.p2-grid .p2-col-duimp{width:80px}
+.p2-grid .p2-col-formato,.p2-grid .p2-col-garantia{width:100px}
 .p2-frame.p2-list-frame{overflow-x:auto}
 /* M-128 (28/11/2026): o selo de Fotos e Embalagem da lista ("3 fotos", "2 vídeos", "3 arquivos"), no
    azul do selo "is-ok" do cadastro: 11px/500, 20px de altura, recuo 1px 8px, borda de 0,75px e raio
@@ -457,6 +463,21 @@ body[data-screen=products]:not([data-product-editor=true]):not([data-products-ta
 .p2-dialog-fixed strong{font-size:13px;font-weight:500;color:rgb(15,23,41)}
 .p2-dialog-error{margin:0;padding:8px 10px;border:1px solid rgb(254,202,202);border-radius:4px;background:rgb(254,242,242);color:rgb(185,28,28);font-size:12px}
 .p2-dialog-error[hidden]{display:none}
+/* M-233 (02/12/2026): Transferir pela tag de destino — o código do "De" em negrito, a nota pequena embaixo
+   da Observação e o quadro "Vai ficar assim" (caixa cinza-clara com borda, como a da composição do Copiar
+   produto): o movimento com a observação à esquerda (longa corta com reticências) e o Saldo atual
+   antes → depois à direita. Só cores que o ERP já tinha. */
+.p2-transfer-from{font-size:13px;font-weight:400;color:rgb(15,23,41)}
+.p2-dialog-fixed .p2-transfer-from strong{font-weight:600}
+.p2-transfer-note{font-size:11px;line-height:14px;font-weight:400;color:rgb(107,114,128)}
+.p2-transfer-preview{display:grid;gap:6px;padding:8px 10px;border:1px solid rgb(229,231,235);border-radius:4px;background:rgb(249,250,251);font-size:12px;line-height:16px;color:rgb(15,23,41)}
+.p2-transfer-preview[hidden]{display:none}
+.p2-transfer-head,.p2-transfer-row{display:flex;align-items:baseline;justify-content:space-between;gap:12px;min-width:0}
+.p2-transfer-head strong{font-size:12px;font-weight:600}
+.p2-transfer-head span{flex:none;font-size:11px;color:rgb(107,114,128)}
+.p2-transfer-what{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.p2-transfer-what strong{font-weight:600}
+.p2-transfer-balance{flex:none;white-space:nowrap;font-variant-numeric:tabular-nums}
 .p2-tag-list{max-height:320px;overflow:auto;margin:8px 0;padding:0;list-style:none;border:1px solid rgb(229,231,235);border-radius:4px}
 .p2-tag-list li{padding:6px 10px;border-top:1px solid rgb(229,231,235);font-size:12px;line-height:16px}
 .p2-tag-list li:first-child{border-top:0}
@@ -465,6 +486,37 @@ body[data-screen=products]:not([data-product-editor=true]):not([data-products-ta
 .p2-tag-list em{font-style:normal}
 .p2-code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
 .p2-tag-warning{margin:8px 0 0;padding:8px 10px;border:1px solid rgb(253,230,138);border-radius:4px;background:rgb(255,251,235);color:rgb(146,64,14);font-size:12px}
+/* M-231 (02/12/2026): Incluir ▾ (o item do menu como as linhas dos outros menus da barra) e a janela "Copiar
+   produto", com as peças e as cores que a tela já tem: o campo só leitura no cinza dos travados do cadastro,
+   a caixa da composição no cinza-claro dos filtros do Layout, "já existe" no verde da mensagem da Condição e
+   "será criada" no laranja do aviso de estoque (.stock-low). Nenhuma cor nova. */
+/* Preso pela direita do botão, como o da Configuração (o Incluir fica no fim da barra). */
+.catalog-bar .catalog-bar-incluir{left:auto;right:0}
+.catalog-bar .catalog-bar-item{display:flex;align-items:center;width:100%;min-height:28px;margin:0;padding:4px;border:0;border-radius:4px;background:none;color:rgb(15,23,42);font:inherit;font-size:14px;line-height:20px;font-weight:400;text-align:left;box-shadow:none}
+.catalog-bar .catalog-bar-item:hover{background:rgb(243,244,246);filter:none}
+.p2-copy-fields{display:grid;gap:12px;min-width:0;margin:0;padding:0;border:0}
+.p2-copy-field{display:grid;gap:7px;margin:0;font-size:11px;color:#5a6d87}
+.p2-copy-field input[readonly]{background:#f6f7f9;color:#4a5568}
+.p2-copy-options{max-height:220px;overflow-y:auto;margin-top:-8px;border:1px solid rgb(229,231,235);border-radius:4px;background:#fff}
+.p2-copy-options[hidden],.p2-copy-kit[hidden],.p2-copy-note[hidden]{display:none}
+.p2-copy-options button{display:block;width:100%;padding:6px 10px;border:0;border-top:1px solid rgb(229,231,235);border-radius:0;background:none;color:rgb(15,23,41);font:inherit;font-size:12px;line-height:16px;font-weight:400;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-shadow:none}
+.p2-copy-options button:first-child{border-top:0}
+.p2-copy-options button:hover,.p2-copy-options button:focus{background:rgb(243,244,246);filter:none;outline:none}
+.p2-copy-tags{display:flex;flex-wrap:wrap;gap:4px 16px;min-height:16px}
+.p2-copy-tags label{display:inline-flex;align-items:center;gap:6px;margin:0;font-size:12px;line-height:16px;font-weight:400;color:rgb(15,23,41);cursor:pointer}
+.p2-copy-tags label.is-off{color:rgb(107,114,128);cursor:default}
+.p2-copy-tags input[type=radio]{width:16px;height:16px;min-height:16px;margin:0;padding:0;flex:none;accent-color:var(--accent)}
+.p2-copy-note{margin:0;font-size:12px;line-height:16px;color:rgb(107,114,128)}
+.p2-copy-kit{display:grid;gap:6px;padding:8px 10px;border:1px solid rgb(229,231,235);border-radius:4px;background:rgb(249,250,251);font-size:12px;color:rgb(15,23,41)}
+.p2-copy-kit strong{font-size:12px;font-weight:600}
+.p2-copy-kit table{background:none}
+.p2-copy-kit th{padding:4px 8px 4px 0;border:0;border-bottom:1px solid rgb(229,231,235);background:none;color:rgb(107,114,128);font-size:11px;font-weight:600;line-height:14px;text-transform:none;letter-spacing:0}
+.p2-copy-kit td{padding:4px 8px 4px 0;border:0;font-size:12px;line-height:16px}
+.p2-copy-kit .is-existe{color:#166534}
+.p2-copy-kit .is-nova{color:#b5541c}
+.p2-copy-kit p{margin:0;color:rgb(107,114,128)}
+.p2-copy-avisos:empty{display:none}
+.p2-copy-avisos .p2-tag-warning:first-child{margin-top:0}
 /* M-113: rodapé de páginas da lista nas letras da Tabela de Preços (só nesta tela: .p2-pager);
    Anterior e Próxima como os botões da barra dela. */
 .product-list .reference-pager.p2-pager{font-family:ui-sans-serif,system-ui,sans-serif,"Apple Color Emoji","Segoe UI Emoji","Segoe UI Symbol","Noto Color Emoji";font-size:12px;font-weight:400;line-height:16px;color:rgb(107,114,128)}
@@ -496,6 +548,18 @@ body[data-screen=products]:not([data-product-editor=true]):not([data-products-ta
    marcar do menu (a mesma regra de label/input acima); a caixa do valor com 88×28px (cabe "32.380,00"). */
 .catalog-bar .p2-layout-menu input[type=radio]{accent-color:rgb(40,91,231)}
 .catalog-bar .p2-layout-menu .p2-layout-number.p2-layout-cost input{width:88px}
+/* M-229: os filtros novos com as peças que já existiam (as bolinhas e o campo do Custo, as caixinhas). Bolinhas
+   lado a lado (a que não cabe desce); em cada medida das Dimensões, o campo à direita do nome (os quatro
+   alinhados, com 56px para caber no menu); a busca do Produto modelo como a das contas do Pedidos 2; e o nome
+   que a busca esconde sai mesmo (o label do menu é flex). */
+.p2-layout-lado{display:flex;flex-wrap:wrap;column-gap:4px}
+.p2-layout-medida{padding-top:4px}
+.catalog-bar .p2-layout-menu .p2-layout-medida .p2-layout-number span{flex:1 1 auto;min-width:0}
+.catalog-bar .p2-layout-menu .p2-layout-medida .p2-layout-number input{width:56px}
+.catalog-bar .p2-layout-menu .p2-layout-number input:disabled{background:rgb(249,250,251);cursor:not-allowed}
+.catalog-bar .p2-layout-menu label.p2-layout-busca{display:block;margin:0 0 6px;padding:0;cursor:default}
+.catalog-bar .p2-layout-menu label.p2-layout-busca svg{left:8px}
+.catalog-bar .p2-layout-menu label[hidden]{display:none}
 @media(max-width:900px){.p2-split{grid-template-columns:minmax(0,1fr);row-gap:16px}.catalog-bar-end{margin-left:0}}
 @media print{.p2-side{display:none!important}}
 

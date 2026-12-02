@@ -405,6 +405,289 @@ def reference_reread(erp, state, *, source=None, signal=last_update_by_account, 
         return {"state": "error", "code": type(error).__name__}
 
 
+# M-230 item 8 (02/12/2026): a copy made in Produtos 2 › Incluir › Copiar produto comes into the
+# catalog on the quick round, not at the hourly read, with the Categoria of the product it copied
+# (DaVinci answers "aparece em até 15 minutos": services/produto_copiar.PRAZO_MIN). At most one
+# read every COPY_FOLLOW_EVERY seconds; a failed read waits COPY_FOLLOW_RETRY. Copies finished in
+# the last COPY_FOLLOW_HOURS are looked at; anything older came in with the hourly round.
+COPY_FOLLOW_EVERY = 60
+COPY_FOLLOW_RETRY = 300
+COPY_FOLLOW_HOURS = 24
+COPY_FOLLOW_ACTOR = "Copiar produto"
+# The ready copies with the rows the catalog read needs, in the shape of the copy
+# (reference.sql): the products each copy created and the parts of a new kit. Read only.
+# M-244: also any copy of the same hours (ready or not) with a code whose old excluded row DaVinci
+# already turned into the copy's ("limpeza": "feita"): that row turns into the copy's here too.
+COPIES_SQL = f"""
+WITH copias AS (
+ SELECT origem_sku, codigo, codigos, estado, coalesce(concluido_em, updated_at) AS quando
+ FROM davinci.produto_copias
+ WHERE (estado='pronta'
+        AND concluido_em >= current_timestamp - interval '{COPY_FOLLOW_HOURS} hours')
+    OR (updated_at >= current_timestamp - interval '{COPY_FOLLOW_HOURS} hours'
+        AND codigos @> '[{{"limpeza": "feita"}}]'::jsonb)
+), ids AS (
+ SELECT DISTINCT (p->>'bling_id')::bigint AS bid
+ FROM copias, jsonb_array_elements(codigos) p
+ WHERE coalesce(p->>'bling_id','') ~ '^[0-9]+$'
+)
+SELECT json_build_object(
+ 'copies',(SELECT coalesce(json_agg(json_build_object(
+   'origem',origem_sku,'codigo',codigo,'codigos',codigos,'estado',estado) ORDER BY quando),'[]')
+   FROM copias),
+ 'products',(SELECT coalesce(json_agg(t),'[]') FROM (
+   SELECT id::text,bling_product_id::text,sku,name,formato,situacao,
+   price::text,cost_price::text,bling_cost_price::text,updated_at
+   FROM davinci.products WHERE bling_product_id IN (SELECT bid FROM ids) ORDER BY sku,id) t),
+ 'components',(SELECT coalesce(json_agg(t),'[]') FROM (
+   SELECT id::text,kit_bling_product_id::text,component_bling_product_id::text,
+   quantidade::text AS quantity,synced_at FROM davinci.bling_kit_components
+   WHERE kit_bling_product_id IN (SELECT bid FROM ids)
+   ORDER BY kit_bling_product_id,component_bling_product_id) t))
+"""  # noqa: S608 - only the constant above, never input
+
+
+def ready_copies():
+    """The copies DaVinci finished lately (COPIES_SQL), read only."""
+    import asyncio
+
+    async def run():
+        from app.db import SessionLocal, engine
+
+        try:
+            async with SessionLocal() as session:
+                connection = await session.connection()
+                await connection.exec_driver_sql("SET TRANSACTION READ ONLY")
+                await connection.exec_driver_sql("SET LOCAL statement_timeout = '10s'")
+                value = (await connection.exec_driver_sql(COPIES_SQL)).scalar_one()
+                await session.rollback()
+                return value
+        finally:
+            await engine.dispose()
+
+    value = asyncio.run(run())
+    return json.loads(value) if isinstance(value, str) else value
+
+
+def _copied_codes(copies):
+    """(new code, the code it was copied from) of every product a ready copy created: the missing
+    parts first, then the kit or the simple product."""
+    out = []
+    for copy in copies:
+        if copy.get("estado", "pronta") != "pronta":
+            continue
+        for step in copy.get("codigos") or []:
+            code = str(step.get("codigo") or "").strip()
+            if code and step.get("criado") and step.get("bling_id"):
+                out.append((code, str(step.get("origem") or "").strip()))
+    return out
+
+
+def _reused_steps(copies):
+    """M-244: the codes whose old excluded row DaVinci already turned into the copy's, with the
+    new Bling id and the code they were copied from (parts first, then the kit)."""
+    out = []
+    for copy in copies:
+        for step in copy.get("codigos") or []:
+            code = str(step.get("codigo") or "").strip()
+            bid = str(step.get("bling_id") or "")
+            if code and bid.isdigit() and step.get("linha") and step.get("limpeza") == "feita":
+                out.append(
+                    {"code": code, "bid": bid, "source": str(step.get("origem") or "").strip()}
+                )
+    return out
+
+
+def _reused_code(step, by_id):
+    """The code as DaVinci's row has it (the copy's code is that row's, as typed)."""
+    return str((by_id.get(step["bid"]) or {}).get("sku") or step["code"]).strip()
+
+
+def _reuse_rows(erp, steps, by_id, components, report, *, kits):
+    """M-244: each old excluded row here with the copy's code turns into the copy's, once
+    (catalog_follow `catalog.follow.reuse`). A row that is not here comes in by the catalog read;
+    one already on the new Bling id is the copy's already. A kit waits for parts not here yet."""
+    done = 0
+    for step in steps:
+        row = by_id.get(step["bid"])
+        if not row or (row.get("formato") == "E") != kits:
+            continue
+        code = _reused_code(step, by_id)
+        key = f"copy-follow-v1:reuse:{step['bid']}"
+        with erp.connection() as db:
+            if not db.execute("SELECT 1 FROM products WHERE sku=?", (code,)).fetchone():
+                continue
+            if db.execute("SELECT 1 FROM events WHERE operation_key=?", (key,)).fetchone():
+                continue
+            origin = erp.origin(db, code) or {}
+            if str(origin.get("bling_product_id") or "") == step["bid"]:
+                continue
+            here = {}
+            for found in db.execute("SELECT sku,data FROM catalog_origin"):
+                source = json.loads(found["data"]).get("bling_product_id")
+                if source:
+                    here[str(source)] = found["sku"]
+        parts, missing = [], False
+        for c in components if kits else []:
+            if str(c.get("kit_bling_product_id")) != step["bid"]:
+                continue
+            part = here.get(str(c.get("component_bling_product_id")))
+            if not part:
+                missing = True
+                break
+            parts.append({"sku": part, "quantity": str(c.get("quantity") or "1")})
+        if missing or (kits and not parts):
+            report["refused"][code] = "peça fora do catálogo"
+            continue
+        try:
+            erp.command(
+                key,
+                "catalog.follow.reuse",
+                {
+                    "sku": code,
+                    "name": row.get("name") or code,
+                    "kit": kits,
+                    "components": parts,
+                    "price": row.get("price"),
+                    "cost_price": row.get("bling_cost_price") or row.get("cost_price"),
+                    "origin": {
+                        "source_id": row.get("id"),
+                        "bling_product_id": row["bling_product_id"],
+                        "sellable": True,
+                        "catalog_state": "ready",
+                        "stock_state": "unknown",
+                        "stock_basis": "catalog_follow",
+                        "source_status": row.get("situacao"),
+                        "source_updated_at": row.get("updated_at"),
+                    },
+                },
+                actor=COPY_FOLLOW_ACTOR,
+            )
+            done += 1
+        except ERPError as error:
+            report["refused"][code] = error.message[:80]
+    return done
+
+
+def _reuse_categories(erp, steps, by_id, report):
+    """M-244: the reused row takes the Categoria of the product it was copied from, once (the old
+    product's goes; with none there, none here, as a new copy); a later choice of a person is
+    never touched: the step runs once even when nothing changes, so a later round never redoes
+    it."""
+    for step in steps:
+        code = _reused_code(step, by_id)
+        key = f"copy-follow-v1:reuse-category:{step['bid']}"
+        with erp.connection() as db:
+            if db.execute("SELECT 1 FROM events WHERE operation_key=?", (key,)).fetchone():
+                continue
+            if not db.execute("SELECT 1 FROM products WHERE sku=?", (code,)).fetchone():
+                continue
+            origin = erp.origin(db, code) or {}
+            if str(origin.get("bling_product_id") or "") != step["bid"]:
+                continue  # not turned into the copy's here yet
+            source = db.execute(
+                "SELECT category_id FROM own_product_categories WHERE sku=?", (step["source"],)
+            ).fetchone()
+            current = db.execute(
+                "SELECT category_id,version FROM own_product_categories WHERE sku=?", (code,)
+            ).fetchone()
+        wanted = source[0] if source and source[0] else None
+        try:
+            erp.command(
+                key,
+                "category.assign",
+                {
+                    "items": [
+                        {
+                            "sku": code,
+                            "version": current[1] if current else 0,
+                            "category_id": wanted,
+                        }
+                    ]
+                },
+                actor=COPY_FOLLOW_ACTOR,
+            )
+            report["categories"] += int(wanted != (current[0] if current else None))
+        except ERPError as error:
+            report["refused"][code] = error.message[:80]
+
+
+def copy_follow(erp, state, *, reader=ready_copies, clock=None):
+    """M-230 item 8, on the quick round: the products a copy created (DaVinci's produto_copias,
+    ready) come into the catalog now, by the same catalog_follow.follow the hourly round runs, with
+    only those rows; then each one with no category yet takes its origin's (once, by
+    category.assign, as Produtos 2 › Configuração does). A category a person chose (or cleared) is
+    never touched. Nothing here ever stops the loop."""
+    from app.erp_local import bling_mirror, catalog_follow
+
+    clock = clock or time.monotonic
+    last = state.get("last")
+    if last is not None and clock() - last < state.get("wait", COPY_FOLLOW_EVERY):
+        return {"state": "waiting"}
+    state["last"], state["wait"] = clock(), COPY_FOLLOW_EVERY
+    try:
+        with erp.connection() as db:
+            if bling_mirror.switched(db):
+                return {"state": "stopped"}
+        found = reader() or {}
+    except Exception as error:  # noqa: BLE001 - the quick round goes on
+        state["wait"] = COPY_FOLLOW_RETRY
+        log.warning("cópias do Produtos 2 não lidas: %s", type(error).__name__)
+        return {"state": "read_error", "code": type(error).__name__}
+    pairs = _copied_codes(found.get("copies") or [])
+    reused = _reused_steps(found.get("copies") or [])
+    if not pairs and not reused:
+        return {"state": "none"}
+    report = {"state": "read", "categories": 0, "refused": {}}
+    products, components = found.get("products") or [], found.get("components") or []
+    by_id = {str(p.get("bling_product_id")): p for p in products if p.get("bling_product_id")}
+    try:
+        # M-244: old rows turned into the copy's — simple ones (parts) before the catalog read, so
+        # a new kit finds them; kits after it, so their new parts are here.
+        if reused:
+            report["reused"] = _reuse_rows(erp, reused, by_id, components, report, kits=False)
+        with erp.connection() as db:
+            here = {r[0] for r in db.execute("SELECT sku FROM products")}
+        # An old row here is the reuse's, never a product to add; one not here comes in fresh.
+        waiting = {s["bid"] for s in reused if _reused_code(s, by_id) in here}
+        if any(code not in here for code, _ in pairs) or len(waiting) < len(reused):
+            report["catalog"] = catalog_follow.follow(
+                erp,
+                [p for p in products if str(p.get("bling_product_id")) not in waiting],
+                components,
+            )
+        if reused:
+            report["reused"] += _reuse_rows(erp, reused, by_id, components, report, kits=True)
+            _reuse_categories(erp, reused, by_id, report)
+        for code, source in pairs:
+            with erp.connection() as db:
+                if not db.execute("SELECT 1 FROM products WHERE sku=?", (code,)).fetchone():
+                    continue
+                if db.execute(
+                    "SELECT 1 FROM own_product_categories WHERE sku=?", (code,)
+                ).fetchone():
+                    continue
+                origin = db.execute(
+                    "SELECT category_id FROM own_product_categories WHERE sku=?", (source,)
+                ).fetchone()
+            if not origin or not origin[0]:
+                continue
+            try:
+                erp.command(
+                    f"copy-follow-v1:category:{code}",
+                    "category.assign",
+                    {"items": [{"sku": code, "version": 0, "category_id": origin[0]}]},
+                    actor=COPY_FOLLOW_ACTOR,
+                )
+                report["categories"] += 1
+            except ERPError as error:
+                report["refused"][code] = error.message[:80]
+    except Exception as error:  # noqa: BLE001 - the quick round goes on
+        log.warning("cópias do Produtos 2 não trazidas: %s", type(error).__name__)
+        return {"state": "error", "code": type(error).__name__}
+    return report
+
+
 def main():
     parser = argparse.ArgumentParser(description="Recepção contínua das lojas")
     parser.add_argument("--database", required=True, type=Path)
@@ -417,13 +700,17 @@ def main():
     erp = LocalERP(args.database)
     log.info("leituras destravadas na partida %s", native_ingest.release_leases(erp))
     rounds, checked_on, previewed_on, last_full = 0, None, None, None
-    reread = {}
+    reread, copies = {}, {}
     while True:
         full = last_full is None or time.monotonic() - last_full >= max(60, args.every)
         if not full:
             if os.environ.get("ERP_READ_TRANSPORT") == "local":
                 # Produtos 2 › Anúncios: the copy read again on request or after an Atualizar.
                 reference_reread(erp, reread)
+                # Produtos 2 › Incluir › Copiar produto (M-230): the copy here within minutes.
+                copied = copy_follow(erp, copies)
+                if (copied.get("catalog") or {}).get("created") or copied.get("categories"):
+                    log.info("cópias do Produtos 2 %s", copied)
             # Between full rounds only the stores whose orders must arrive within minutes.
             for account, result in once(erp, channels=FAST_CHANNELS).items():
                 state = result.get("reception", result).get("state")

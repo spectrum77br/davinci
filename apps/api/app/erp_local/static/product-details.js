@@ -399,7 +399,8 @@ function saveProductAd(input){
  if(typed&&antes!==null&&Number.isFinite(n)&&n===Number(antes)){input.value=p2Medida(antes);return;}
  productAdSaving.add(campo);input.setAttribute('aria-busy','true');
  rulesRequest('PUT',rulesUrl(sku),{[campo]:typed||null})
-  .then(data=>{productRulesData[sku]={state:'ok',data};const v=data[campo];message(v===null||v===undefined?`${nome} de ${data.sku_base} em branco.`:`${nome} de ${data.sku_base}: ${p2Medida(v)}.`);})
+  // M-229: gravou = a lista relê o DaVinci ao voltar (coluna e filtro Dimensões › Anúncio).
+  .then(data=>{productRulesData[sku]={state:'ok',data};productRulesChanged=true;const v=data[campo];message(v===null||v===undefined?`${nome} de ${data.sku_base} em branco.`:`${nome} de ${data.sku_base}: ${p2Medida(v)}.`);})
   .catch(e=>message(e.message,true))
   .finally(()=>{productAdSaving.delete(campo);if(editingProduct===sku)refreshProductAdInputs(campo);});
 }

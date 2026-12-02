@@ -19,6 +19,15 @@ second product, and the product here takes nothing from it (it never gets that B
 name, cost, situation and kit steps never touch it). It is refused in the report ("SKU já
 cadastrado: dg115.ci.") and warned in the service log with both codes; the pass goes on. The same
 holds for a code changed in Bling onto such a code. An identical code is handled as before.
+
+M-244 (02/12/2026): Produtos 2 › Copiar produto may create, in Bling, a product with the code of
+one excluded there (a new Bling id). DaVinci keeps one row per code and turns the old row into the
+copy's; here the old product (same code, the excluded one's Bling id) turns into the copy's once
+(`catalog.follow.reuse`, run by service_loop.copy_follow): catalog_origin with the new id (_add
+and _rename never swap it), active, the copy's name, price, cost and composition, without the old
+EAN, measures, images, suppliers, tax sheet and prices (its prices in the own price lists too);
+balances' history, movements, reservations and orders stay (the mirror sets the stock to the new
+product's on its next round).
 """
 
 import json
@@ -37,6 +46,7 @@ COMMANDS = {
     "catalog.follow.name",
     "catalog.follow.cost",
     "catalog.follow.rename",
+    "catalog.follow.reuse",
 }
 # 02/12/2026: the product register was released for change while Bling is still read (consulta.
 # PRODUCT_COMMANDS). A field a person changed here stops following Bling for that product, or the
@@ -203,7 +213,141 @@ def apply(erp, db, key, kind, p):
         return _cost(erp, db, p)
     if kind == "catalog.follow.rename":
         return _rename(db, p)
+    if kind == "catalog.follow.reuse":
+        return _reuse(erp, db, key, p)
     return _add(erp, db, p)
+
+
+# The reason and author the images' and composition's history show (the copy's own label).
+REUSE_REASON = "Copiar produto"
+
+
+def _reuse(erp, db, key, p):
+    """M-244: the product here with the copy's code is the excluded one's (same code, the old Bling
+    id); it becomes the copy's — the new Bling id, active, the copy's name, price, cost and
+    composition, no old EAN, measures, images, suppliers, tax sheet or prices (as a new copy comes
+    in). Movements, balances' history, reservations and orders stay. Run once per copy (the
+    caller's operation key)."""
+    from app.erp_local import bling_mirror, product_details, product_tax
+
+    wanted = {"sku", "name", "kit", "components", "price", "cost_price", "origin"}
+    if not isinstance(p, dict) or set(p) != wanted or not isinstance(p.get("origin"), dict):
+        raise ERPError("catalog_follow", "Produto do Bling incompleto.")
+    if bling_mirror.switched(db):
+        raise ERPError(
+            "catalog_follow_stopped", "Há conta trocada para o ERP; o cadastro é do ERP.", 409
+        )
+    sku = erp.product(db, p["sku"])["sku"]
+    if sku != p["sku"]:
+        raise ERPError("catalog_follow", "Produto do Bling incompleto.")
+    previous = erp.origin(db, sku) or {}
+    parts = []
+    for part in p["components"] if p["kit"] else []:
+        found = erp.product(db, part["sku"])["sku"]
+        parts.append({"sku": found, "quantity": str(_decimal(part["quantity"]))})
+    if p["kit"] and not parts:
+        raise ERPError("catalog_follow", "kit sem peças no espelho")
+    db.execute(
+        "UPDATE products SET name=?,kind=?,components=? WHERE sku=?",
+        (text(p["name"], "nome", 300), "kit" if p["kit"] else "simple", dumps(parts), sku),
+    )
+    db.execute("INSERT OR REPLACE INTO catalog_origin VALUES (?,?)", (sku, dumps(p["origin"])))
+    db.execute(
+        "INSERT OR REPLACE INTO product_pricing VALUES (?,?,?)", (sku, p["price"], p["cost_price"])
+    )
+    now = erp.now()
+    cleared = []
+    # Details (EAN, measures, the rest of the old product's sheet): empty and active, history kept.
+    current = product_details.details(db, sku)
+    if current["version"]:
+        product_details.store(erp, db, key, sku, current, product_details.empty("active"))
+        cleared.append("details")
+    # Images: none (the files stay in the library and in the history).
+    images = db.execute("SELECT version,data FROM product_images WHERE sku=?", (sku,)).fetchone()
+    if images and json.loads(images["data"] or "[]"):
+        db.execute(
+            "UPDATE product_images SET version=?,data=?,updated_at=? WHERE sku=?",
+            (images["version"] + 1, "[]", now, sku),
+        )
+        db.execute(
+            "INSERT INTO product_image_history VALUES (?,?,?,?,?,?)",
+            (sku, images["version"] + 1, "[]", REUSE_REASON, key, now),
+        )
+        cleared.append("images")
+    # Composition: the copy's (a recipe kept here from the old product goes).
+    structure = db.execute("SELECT version FROM product_structures WHERE sku=?", (sku,)).fetchone()
+    if structure:
+        value = {
+            "mode": "virtual" if p["kit"] else "physical",
+            "components": parts,
+            "expanded": parts,
+            "reason": REUSE_REASON,
+            "actor": REUSE_REASON,
+            "updated_at": now,
+            "cause_sku": sku,
+        }
+        version = structure["version"] + 1
+        db.execute(
+            "UPDATE product_structures SET version=?,data=? WHERE sku=?",
+            (version, dumps(value), sku),
+        )
+        db.execute(
+            "INSERT INTO product_structure_history VALUES (?,?,?,?,?)",
+            (sku, version, dumps({"version": version, **value}), key, now),
+        )
+        cleared.append("structure")
+    # Suppliers (with their purchase and landed prices) and the tax sheet: none, as a new copy
+    # comes in (history kept).
+    suppliers = db.execute(
+        "SELECT version,data FROM product_suppliers WHERE sku=?", (sku,)
+    ).fetchone()
+    if suppliers and json.loads(suppliers["data"] or "[]"):
+        version = suppliers["version"] + 1
+        db.execute(
+            "UPDATE product_suppliers SET version=?,data=?,updated_at=? WHERE sku=?",
+            (version, "[]", now, sku),
+        )
+        db.execute(
+            "INSERT INTO product_supplier_history VALUES (?,?,?,?,?,?)",
+            (sku, version, "[]", REUSE_REASON, key, now),
+        )
+        cleared.append("suppliers")
+    tax = db.execute("SELECT version,data FROM product_tax WHERE sku=?", (sku,)).fetchone()
+    if tax and json.loads(tax["data"] or "{}") != product_tax.empty():
+        version = tax["version"] + 1
+        db.execute(
+            "UPDATE product_tax SET version=?,data=?,updated_at=? WHERE sku=?",
+            (version, dumps(product_tax.empty()), now, sku),
+        )
+        db.execute(
+            "INSERT INTO product_tax_history VALUES (?,?,?,?,?,?)",
+            (sku, version, dumps(product_tax.empty()), REUSE_REASON, key, now),
+        )
+        cleared.append("tax")
+    # The old product's prices in the own price lists go (the lists stay; what each list had for
+    # it is kept in this command's result).
+    removed = []
+    for row in db.execute("SELECT id,version,data FROM own_price_lists ORDER BY id").fetchall():
+        data = json.loads(row["data"])
+        prices = data.get("prices") or {}
+        if sku not in prices:
+            continue
+        removed.append({"id": row["id"], "price": prices.pop(sku)})
+        db.execute(
+            "UPDATE own_price_lists SET version=?,data=?,updated_at=? WHERE id=?",
+            (row["version"] + 1, dumps({**data, "prices": prices}), now, row["id"]),
+        )
+    if removed:
+        cleared.append("price_lists")
+    return {
+        "sku": sku,
+        "from": previous.get("bling_product_id"),
+        "to": p["origin"].get("bling_product_id"),
+        "cleared": cleared,
+        "price_lists": removed,
+        "changed": True,
+        "external_writes": False,
+    }
 
 
 # Tables where a row is a copy of Bling or of a store read, keyed by the code: a row already there

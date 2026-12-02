@@ -155,6 +155,8 @@ API: dict[str, str] = {
     "/api/produto-regras": "Estoque › Cadastro do produto",
     # M-126 (28/11/2026): os quadros "Fotos medidas" e "Fotos salvado" do mesmo cadastro.
     "/api/produto-midias": "Estoque › Cadastro do produto",
+    # M-230 (02/12/2026): Produtos 2 (hoje Estoque) › Incluir › Copiar produto.
+    "/api/produtos-copiar": "Estoque › Copiar produto",
     "/api/nfse/compras": "Cadastros › Contabilidade › Compra",
     "/api/nfse": "Cadastros › Contabilidade",
     "/api/redes-sociais": "Cadastros › Redes Sociais",
@@ -613,6 +615,9 @@ TABELAS: dict[str, str] = {
     # Produtos 2 (fica sem certificado); a escolha de um certificado grava na coluna SKU da
     # Certificações (financeiro_suprimento_skus), que também aparece com nome de gente.
     "produto_sem_certificado": "Sem certificado (Estoque)",
+    # M-230 (02/12/2026, migration 0545): cada cópia do Produtos 2 (hoje Estoque) › Incluir ›
+    # Copiar produto.
+    "produto_copias": "Cópia de produto (Estoque)",
     "financeiro_suprimento_skus": "SKU da certificação (Importação › Certificações)",
     "garantias": "Garantia",
     "garantia_atendimentos": "Atendimento da garantia",

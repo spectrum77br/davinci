@@ -392,6 +392,10 @@ def test_screen_state_sends_light_products_and_the_editor_asks_for_the_whole_one
 
     with client(tmp_path) as c:
         run(c.app.state.erp, "demo.seed", {})
+        # M-228 (02/12/2026): the Real dimensions go in the light product too, for the Produtos 2
+        # list's Dimensões column and filter.
+        dims = {"length_cm": "20", "width_cm": "15", "height_cm": "8", "gross_weight_kg": "0.5"}
+        run(c.app.state.erp, "product.update", {"sku": "demo.aparelho", "version": 0, "data": dims})
         state = c.get("/api/erp-local/state").json()
         product = next(p for p in state["products"] if p["sku"] == "demo.aparelho")
         assert product["light"] is True and product["balances"]
@@ -403,6 +407,10 @@ def test_screen_state_sends_light_products_and_the_editor_asks_for_the_whole_one
             "brand",
             "stock_min",
             "unit",
+            "length_cm",
+            "width_cm",
+            "height_cm",
+            "gross_weight_kg",
         }
         assert set(product.get("tax", {}).get("data", {})) <= {"ncm", "item_type"}
         assert "history" not in product.get("structure", {})
@@ -410,6 +418,9 @@ def test_screen_state_sends_light_products_and_the_editor_asks_for_the_whole_one
         assert "light" not in full and full["sku"] == "demo.aparelho"
         assert len(full["details"]) > len(product["details"]) and "history" not in product
         assert full["balances"] == product["balances"]
+        # Same value and text as /full ("20.000" = 20 cm).
+        assert {k: product["details"][k] for k in dims} == {k: full["details"][k] for k in dims}
+        assert product["details"]["length_cm"] == full["details"]["length_cm"] == "20.000"
         assert c.get("/api/erp-local/products/nao.existe/full").status_code == 404
 
 

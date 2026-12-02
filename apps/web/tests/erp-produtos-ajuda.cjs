@@ -156,18 +156,26 @@ async function principal() {
       'Mostra todos os produtos e kits, com custo e estoque, e abre o cadastro de cada um.',
       'Aqui se consulta o cadastro e se completa o que fica no DaVinci (cor, condição, fotos).',
     ])
-    assert.deepEqual(termos('Como ler a lista'), ['Descrição', 'Condição', 'Custo', 'Estoque', 'Abaixo do mínimo', 'Fotos e Embalagem'])
+    // M-231: o item "Abaixo do mínimo" saiu (a lista não mostra mais o aviso).
+    assert.deepEqual(termos('Como ler a lista'), ['Descrição', 'Condição', 'Custo', 'Estoque', 'Fotos e Embalagem'])
+    assert.ok(!/Abaixo do mínimo|estoque mínimo/.test(JSON.stringify(AJUDA)), 'sem o item e sem o texto dele')
     // M-200: a Condição, logo depois da Descrição, com o texto exato do pedido; nada de selo Avulso/Salvado
     // nem de Bling na lista.
     assert.equal(secao('Como ler a lista').itens.find((i) => i.termo === 'Condição').texto,
       'fica logo depois da Descrição: Avulso, Novo ou Salvado.')
     assert.ok(!/selo Avulso|selo "Avulso"|Bling/.test(JSON.stringify(AJUDA)), 'sem o selo ao lado do nome e sem citar o Bling')
+    // M-231: Incluir logo depois de Configuração, com o texto exato do pedido.
     assert.deepEqual(termos('Barra de botões'), ['Buscar', 'Estoque, Tags, Categoria e Situação', 'Layout', 'Excel', 'Atualizar',
-      'Configuração', 'Selecionar todos', 'Lixeira'])
+      'Configuração', 'Incluir', 'Selecionar todos', 'Lixeira'])
+    assert.equal(secao('Barra de botões').itens.find((i) => i.termo === 'Incluir').texto,
+      'copia um produto ou kit com outra tag de envio. Só administrador.')
     for (const i of [...secao('Como ler a lista').itens, ...secao('Barra de botões').itens]) {
       assert.equal(typeof i.texto, 'string', `${i.termo}: termo em negrito + explicação`)
       assert.equal(i.cartao, undefined)
     }
+    // M-229: o Layout diz que as seis colunas novas começam desmarcadas (o texto exato do pedido).
+    assert.equal(secao('Barra de botões').itens.find((i) => i.termo === 'Layout').texto,
+      'escolhe as colunas (fica lembrado neste navegador) e, em "Filtrar", filtra por coluna. Certificado, Composição, Dimensões, DUIMP, Formato e Garantia começam desmarcadas.')
     assert.equal(secao('Passo a passo').numerada, true)
     assert.deepEqual(secao('Passo a passo').itens, [
       'Busque o produto pelo código ou pelo nome.',
@@ -184,7 +192,7 @@ async function principal() {
     ])
     const tudo = JSON.stringify(AJUDA)
     for (const trecho of ['"—\\" quer dizer sem custo', 'no kit, quantos kits dá para montar', 'no kit, as peças dele',
-      'o estoque está menor que o estoque mínimo do produto', '(\\"3 fotos\\", \\"2 arquivos\\")', 'código (SKU), nome ou EAN',
+      '(\\"3 fotos\\", \\"2 arquivos\\")', 'código (SKU), nome ou EAN',
       'Tags é a tag de envio (o fim do código)', 'fica lembrado neste navegador', 'não segue a busca nem os filtros da tela',
       'não muda os anúncios nem a Tabela de Preços', 'Trocar a Tag muda o código do produto', '(até 100)',
       'a seleção continua ao trocar de página', 'Hoje a exclusão é recusada com um aviso',

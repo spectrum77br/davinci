@@ -39,13 +39,18 @@ const sideReason=reason=>/bling/i.test(String(reason||''))?'Ajuste automático':
 // Reservado), uma linha por pedido, com o número da venda (o "V" vermelho e 310306) que abre o pedido,
 // na hora em que a venda saiu (a mesma do Bling; a cópia vê o saldo uns minutos depois). O que não
 // achou pedido segue numa linha só, como "Ajuste automático".
+// M-233 (02/12/2026): a transferência ligada ao lançamento (transferencias, ao lado de orders, M-232)
+// vira uma linha com a observação dela ("cd --> sp"), como texto, sem "V" nem link, na hora em que o
+// lado foi lançado. No mesmo lançamento: as transferências, depois as vendas e o resto, com a mesma
+// soma. Sem transferencias na resposta, tudo como antes.
 function stockLines(items){
  const out=[];
  for(const m of items||[]){
   const delta=Number(m.physical_delta);if(!delta)continue;
   let left=Math.abs(delta);
-  for(const o of m.orders||[]){const q=Math.min(left,Number(o.quantity)||0);if(q<=0)continue;out.push({...m,physical_delta:String(Math.sign(delta)*q),order:String(o.number),created_at:o.shipped_at||m.created_at});left-=q;}
-  if(left>0)out.push({...m,physical_delta:String(Math.sign(delta)*left),order:''});
+  for(const t of m.transferencias||[]){const q=Math.min(left,Number(t.quantidade)||0);if(q<=0)continue;out.push({...m,physical_delta:String(Math.sign(delta)*q),order:'',transfer:String(t.observacao||''),created_at:t.lancada_em||m.created_at});left-=q;}
+  for(const o of m.orders||[]){const q=Math.min(left,Number(o.quantity)||0);if(q<=0)continue;out.push({...m,physical_delta:String(Math.sign(delta)*q),order:String(o.number),transfer:'',created_at:o.shipped_at||m.created_at});left-=q;}
+  if(left>0)out.push({...m,physical_delta:String(Math.sign(delta)*left),order:'',transfer:''});
  }
  return out.sort((a,b)=>(Date.parse(b.created_at)||0)-(Date.parse(a.created_at)||0));
 }
@@ -74,10 +79,31 @@ document.addEventListener('click',e=>{
 // Pedidos 2 (DaVinci) pede para abrir um pedido nesta tela.
 window.addEventListener('message',e=>{if(e.origin!==location.origin||e.data?.tipo!=='erp-abrir-pedido')return;openSaleByNumber(String(e.data.numero||''));});
 // Destinos do Transferir: simples (sem componentes), ativos, mesma base e tag diferente. O servidor
-// confere de novo (mesma_numeracao).
+// confere de novo (mesma_numeracao). Sem nenhum, o botão fica desligado ("Não há outro lote").
+const transferReceives=p=>p.kind==='simple'&&!hasComposition(p)&&productStatusOf(p)==='active';
 function transferTargets(origin){
  const base=skuBase(origin.sku),tag=skuTag(origin.sku);
- return state.products.filter(p=>p.sku!==origin.sku&&p.kind==='simple'&&!hasComposition(p)&&productStatusOf(p)==='active'&&skuBase(p.sku)===base&&skuTag(p.sku)!==tag).sort((a,b)=>a.sku.localeCompare(b.sku,'pt-BR'));
+ return state.products.filter(p=>p.sku!==origin.sku&&transferReceives(p)&&skuBase(p.sku)===base&&skuTag(p.sku)!==tag).sort((a,b)=>a.sku.localeCompare(b.sku,'pt-BR'));
+}
+// M-233 (02/12/2026): a janela escolhe a TAG de destino. As tags da lista Tag de envio (Cadastros ›
+// Produtos) em A–Z, menos a do produto, cada uma com o código que o servidor monta (codigo_com_tag: a
+// numeração como está + a tag; a001.cd + .sp = a001.sp) e o produto da lista com esse código: o lote
+// que pode receber (o mesmo de transferTargets), o que existe mas não pode (inativo, kit, excluído) ou
+// nenhum. O servidor confere tudo de novo (M-232).
+function transferTagOptions(origin){
+ const own=skuTag(origin.sku),code=String(origin.sku).trim(),stem=own?code.slice(0,-own.length):code;
+ return catalogListOf('tags_envio').filter(t=>String(t).trim().toLowerCase()!==own).map(tag=>{
+  const sku=stem+String(tag).trim().toLowerCase(),same=state.products.filter(p=>String(p.sku).trim().toLowerCase()===sku.toLowerCase());
+  return {tag,sku:same[0]?.sku||sku,target:same.find(transferReceives)||null,exists:same.length>0};
+ });
+}
+// O par de tags sem o ponto (".cd" e ".sp" → "cd --> sp") e a observação que o servidor grava com ele
+// (M-232): vazia = o par; já começa com o par = como veio; outro texto = "par · texto".
+const transferTagName=t=>String(t||'').trim().toLowerCase().replace(/^\.+/,'');
+const transferPar=(from,to)=>transferTagName(from)&&transferTagName(to)?`${transferTagName(from)} --> ${transferTagName(to)}`:'';
+function transferNote(text,par){
+ const t=String(text||'').trim();
+ return !par?t:!t?par:t.toLowerCase().startsWith(par)?t:`${par} · ${t}`;
 }
 function sideStockButtons(product){
  const kit=hasComposition(product),targets=kit?[]:transferTargets(product);
@@ -99,7 +125,7 @@ function sideStockPanel(){
  // O número nunca é cortado: se o quadro ficar estreito, quem encurta (com reticências) é o rótulo.
  const facts=[['Entradas',t.entries],['Saídas',t.exits],['Saldo atual',t.physical],['Reservado',t.reserved],['Disponível',t.available]].map(([k,v])=>`<td class="p2-fact"><div class="p2-fact-box"><span title="${k}">${k}</span><strong>${h||!['Entradas','Saídas'].includes(k)?qty(v):'…'}</strong></div></td>`).join('');
  const held=h?.reserving?.length?`<tr class="p2-held-row"><td colspan="5" class="p2-held"><div class="held-list"><span class="p2-held-label">Reservado em</span>${heldOrders(h.reserving)}</div></td></tr>`:'';
- const moves=h?stockLines(h.items).map(m=>{const delta=Number(m.physical_delta);return `<tr><td>${esc(when(m.created_at).replace(',',''))}</td><td class="p2-num">${delta>0?qty(delta):'—'}</td><td class="p2-num">${delta<0?qty(-delta):'—'}</td><td class="p2-obs">${m.order?orderLink(m.order):esc(sideReason(m.reason))}</td></tr>`;}).join('')||empty(4,'Nenhum lançamento para este produto.'):empty(4,'Carregando os lançamentos…');
+ const moves=h?stockLines(h.items).map(m=>{const delta=Number(m.physical_delta);return `<tr><td>${esc(when(m.created_at).replace(',',''))}</td><td class="p2-num">${delta>0?qty(delta):'—'}</td><td class="p2-num">${delta<0?qty(-delta):'—'}</td><td class="p2-obs">${m.order?orderLink(m.order):esc(m.transfer||sideReason(m.reason))}</td></tr>`;}).join('')||empty(4,'Nenhum lançamento para este produto.'):empty(4,'Carregando os lançamentos…');
  return `<aside class="p2-side" aria-label="Estoque do produto"><div class="p2-frame"><table class="p2-grid p2-facts"><tbody>${title}<tr class="p2-row">${facts}</tr>${held}</tbody></table><table class="p2-grid p2-moves"><colgroup><col class="p2-col-date"><col class="p2-col-qty"><col class="p2-col-qty"><col></colgroup><thead><tr><th>Data</th><th class="p2-num">Entrada</th><th class="p2-num">Saída</th><th>Observação</th></tr></thead><tbody>${moves}</tbody></table></div></aside>`;
 }
 
@@ -154,14 +180,17 @@ function davinciErrorText(data,status,idempotent){
  if(status>=500)return idempotent?actionUncertain:'O DaVinci não respondeu agora. Tente de novo.';
  return 'O DaVinci não aceitou agora. Tente de novo.';
 }
-async function davinciPost(url,body,{idempotent=false,scope=''}={}){
+// `keepKey` (Copiar produto, M-231 item 5): toda repetição do MESMO envio nesta janela leva a mesma
+// chave, qualquer que seja a recusa (a cópia que parou continua de onde parou); só a resposta 2xx a
+// descarta. Fechar a janela, ou mudar o produto ou a tag, dá chave nova.
+async function davinciPost(url,body,{idempotent=false,scope='',keepKey=false}={}){
  const signature=davinciSignature(url,body),headers={'Content-Type':'application/json',Accept:'application/json'};
  if(idempotent)headers['Idempotency-Key']=actionKey(signature,scope);
  let response;
  try{response=await fetch(url,{method:'POST',credentials:'same-origin',headers,body:JSON.stringify(body)});}
  catch(_){throw actionError(idempotent?actionUncertain:'Sem resposta do DaVinci. Tente de novo.',idempotent);}
  let data=null;try{data=await response.json();}catch(_){}
- if(idempotent&&!actionKeyKeeps(response.status,data?.detail?.code))actionKeyDone(signature);
+ if(idempotent&&(keepKey?response.ok:!actionKeyKeeps(response.status,data?.detail?.code)))actionKeyDone(signature);
  if(!response.ok){const text=davinciErrorText(data,response.status,idempotent);throw actionError(text,text===actionUncertain);}
  return data||{};
 }
@@ -219,18 +248,58 @@ async function submitInclude(form){
 
 // M-44 — Transferir entre lotes do mesmo produto: a rota de transferência que já existe, com a regra
 // nova (mesma numeração, tag diferente) conferida no servidor por `mesma_numeracao`.
+// M-233 (02/12/2026): a janela pede a TAG de destino (a linha leva destino, o SKU como antes, e
+// tag_destino). Ao abrir: "Escolha a tag", quantidade e observação vazias e o quadro escondido; nada é
+// enviado antes do Transferir. Escolher a tag põe o par "cd --> sp" na observação vazia (trocar a tag
+// troca só o par). O quadro "Vai ficar assim" mostra a observação que será gravada e o Saldo atual dos
+// dois produtos antes → depois, só com tag e quantidade válida. As mensagens ficam na janela (sem o
+// aviso do navegador: novalidate).
+function transferTagOption(o){
+ if(o.target)return `<option value="${esc(o.tag)}" data-destino="${esc(o.target.sku)}">${esc(o.tag)} (${esc(o.target.sku)} · saldo ${qty(productAvailable(o.target))})</option>`;
+ return `<option value="${esc(o.tag)}" disabled>${esc(o.tag)} (${esc(o.sku)} ${o.exists?'não pode receber':'não existe: copie o produto primeiro'})</option>`;
+}
 function openTransferDialog(product){
- const t=sideTotals(product),targets=transferTargets(product);
- openProductDialog('p2-transfer-dialog','Transferir estoque',`<form id="p2-transfer-form" class="p2-dialog-form" data-sku="${esc(product.sku)}" data-available="${t.available??''}"><p class="p2-dialog-info">Só entre produtos simples com a mesma numeração e tag diferente.</p><div class="p2-dialog-fixed"><span>De</span><strong>${esc(product.sku)} · disponível ${qty(t.available)}</strong></div><label>Para<select name="destino" required>${targets.map(p=>`<option value="${esc(p.sku)}">${esc(p.sku)} · saldo ${qty(productAvailable(p))}</option>`).join('')}</select></label><label>Quantidade<input name="quantidade" type="number" min="1" ${t.available>0?`max="${t.available}"`:''} step="1" inputmode="numeric" required></label><label>Observação<input name="observacao" maxlength="500"></label><p class="p2-dialog-error" role="alert" hidden></p><div class="form-footer"><button type="button" class="secondary" data-dialog-close>Cancelar</button><button>Transferir</button></div></form>`);
- document.querySelector('#p2-transfer-form [name=quantidade]')?.focus();
+ const t=sideTotals(product),tags=transferTagOptions(product);
+ openProductDialog('p2-transfer-dialog','Transferir estoque',`<form id="p2-transfer-form" class="p2-dialog-form" novalidate data-sku="${esc(product.sku)}" data-available="${t.available??''}" data-par=""><div class="p2-dialog-fixed"><span>De</span><span class="p2-transfer-from"><strong>${esc(product.sku)}</strong> · disponível ${qty(t.available)}</span></div><label>Tag de destino<select name="tag_destino"><option value="">Escolha a tag</option>${tags.map(transferTagOption).join('')}</select></label><label>Quantidade<input name="quantidade" type="number" min="1" ${t.available>0?`max="${t.available}"`:''} step="1" inputmode="numeric" required></label><label>Observação<input name="observacao" maxlength="500" autocomplete="off"><small class="p2-transfer-note">A observação já vem preenchida com as duas tags; dá para acrescentar texto.</small></label><div class="p2-transfer-preview" data-transfer-preview hidden></div><p class="p2-dialog-info">Só administrador transfere.</p><p class="p2-dialog-error" role="alert" hidden></p><div class="form-footer"><button type="button" class="secondary" data-dialog-close>Cancelar</button><button>Transferir</button></div></form>`);
+ document.querySelector('#p2-transfer-form [name=tag_destino]')?.focus();
+}
+// A tag escolhida (só a que pode receber) e o SKU do lote dela.
+function transferChosen(form){
+ const select=form.querySelector('[name=tag_destino]'),option=select?.selectedOptions?.[0];
+ return option&&select.value&&!option.disabled&&option.dataset.destino?{tag:select.value,destino:option.dataset.destino}:null;
+}
+const transferAvailable=form=>form.dataset.available===''?null:Number(form.dataset.available);
+// Trocou a tag: a observação vazia vira o par; a que começa com o par da tag anterior troca só o par;
+// outro texto fica como está (o servidor põe o par na frente). "Escolha a tag" não mexe em nada.
+function transferTagChanged(form){
+ const chosen=transferChosen(form),par=chosen&&transferPar(skuTag(form.dataset.sku),chosen.tag);if(!par)return;
+ const field=form.querySelector('[name=observacao]'),text=field.value,rest=text.trimStart(),old=form.dataset.par||'';
+ if(!text.trim())field.value=par;
+ else if(old&&rest.toLowerCase().startsWith(old))field.value=par+rest.slice(old.length);
+ form.dataset.par=par;
+}
+const transferPhysical=sku=>{const p=state?.products?.find(x=>x.sku===sku);return p?sideSum(p.balances||[],'physical'):null;};
+// O quadro "Vai ficar assim": muda enquanto a pessoa digita; sem tag ou sem quantidade válida, some.
+function transferPreview(form){
+ const box=form.querySelector('[data-transfer-preview]');if(!box)return;
+ const chosen=transferChosen(form),[quantidade]=sideQuantity(form,transferAvailable(form));
+ if(!chosen||!quantidade){box.hidden=true;box.innerHTML='';return;}
+ const note=transferNote(form.querySelector('[name=observacao]').value,transferPar(skuTag(form.dataset.sku),chosen.tag));
+ const row=(sku,what,before,sign)=>{
+  const text=`${sku}: ${what} de ${qty(quantidade)}${note?` · ${note}`:''}`;
+  return `<div class="p2-transfer-row"><span class="p2-transfer-what" title="${esc(text)}">${esc(sku)}: ${what} de <strong>${qty(quantidade)}</strong>${note?` · ${esc(note)}`:''}</span><span class="p2-transfer-balance">${qty(before)} → ${qty(before===null?null:before+sign*quantidade)}</span></div>`;
+ };
+ box.innerHTML=`<div class="p2-transfer-head"><strong>Vai ficar assim</strong><span>Saldo atual</span></div>${row(form.dataset.sku,'saída',transferPhysical(form.dataset.sku),-1)}${row(chosen.destino,'entrada',transferPhysical(chosen.destino),1)}`;
+ box.hidden=false;
 }
 async function submitTransfer(form){
  if(sideStockBusy){sideStockWait(form);return;}
- const available=form.dataset.available===''?null:Number(form.dataset.available);
- const [quantidade,problem]=sideQuantity(form,available);if(problem){sideDialogError(form,problem);return;}
- const f=new FormData(form),destino=String(f.get('destino')||'');
- if(!destino){sideDialogError(form,'Escolha o produto de destino.');return;}
- const linhas=[{origem:form.dataset.sku,destino,quantidade}],observacao=String(f.get('observacao')||'').trim()||null;
+ const chosen=transferChosen(form);if(!chosen){sideDialogError(form,'Escolha a tag de destino.');return;}
+ const [quantidade,problem]=sideQuantity(form,transferAvailable(form));if(problem){sideDialogError(form,problem);return;}
+ const f=new FormData(form),text=String(f.get('observacao')||'').trim();
+ // O limite do servidor (500 letras, já com o par na frente): a mesma recusa, sem ir até ele.
+ if([...transferNote(text,transferPar(skuTag(form.dataset.sku),chosen.tag))].length>500){sideDialogError(form,'A observação pode ter até 500 letras.');return;}
+ const linhas=[{origem:form.dataset.sku,destino:chosen.destino,quantidade,tag_destino:chosen.tag}],observacao=text||null;
  const url='/api/estoque/transferencias',body={linhas,observacao,mesma_numeracao:true},dialog=form.closest('dialog'),scope=dialog?.dataset.idemScope;
  sideStockBusy=true;sideDialogBusy(form,true,'Lançando…');
  try{
@@ -259,6 +328,13 @@ document.addEventListener('click',e=>{
  const product=sideStockSku&&state?.products?.find(p=>p.sku===sideStockSku);if(!product)return;
  if(include)openIncludeDialog(product);else openTransferDialog(product);
 });
+// M-233: a tag, a quantidade e a observação redesenham o quadro (nada é enviado).
+document.addEventListener('change',e=>{
+ const form=e.target.closest?.('#p2-transfer-form');if(!form)return;
+ if(e.target.matches('[name=tag_destino]'))transferTagChanged(form);
+ transferPreview(form);
+});
+document.addEventListener('input',e=>{const form=e.target.closest?.('#p2-transfer-form');if(form&&!e.target.matches('[name=tag_destino]'))transferPreview(form);});
 document.addEventListener('submit',e=>{
  const id=e.target.getAttribute('id');
  if(id==='p2-include-form'){e.preventDefault();submitInclude(e.target);}

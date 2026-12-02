@@ -100,6 +100,7 @@ from app.routers import pedido_transicoes as pedido_transicoes_router
 from app.routers import anuncios as anuncios_router
 from app.routers import produtos_atualizar as produtos_atualizar_router
 from app.routers import produtos_trocar_tag as produtos_trocar_tag_router
+from app.routers import produtos_copiar as produtos_copiar_router
 from app.routers import ouvidoria as ouvidoria_router
 from app.routers import denuncia as denuncia_router
 from app.routers import juridico as juridico_router
@@ -272,6 +273,8 @@ app.include_router(produtos_atualizar_router.router)
 app.include_router(anuncios_router.router)
 # Produtos 2 › Configuração › "Tag" (M-46): troca o código no Bling (só admin).
 app.include_router(produtos_trocar_tag_router.router)
+# Produtos 2 › Incluir › Copiar produto (M-230): cria a cópia com outra tag (só admin).
+app.include_router(produtos_copiar_router.router)
 # Estoque só leitura para os sites Charlots/Uranyx (30/09/2026). Fecha
 # sozinha se SITES_ESTOQUE_TOKENS estiver vazio; fora do openapi.
 app.include_router(sites_estoque_router.router)

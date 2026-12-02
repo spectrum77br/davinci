@@ -386,9 +386,16 @@ def test_m115_larguras_das_colunas_iguais_no_css_e_na_conta_da_largura_minima():
     # "Brilho Listrada P1", saía cortado) e dentro das colunas do padrão.
     # M-212 (01/12/2026): "Produto modelo" (produto_modelo, 130px, a largura que a Modelo tinha) logo antes
     # da Cor; a Modelo vira "Modelo do certificado" com 156px (o nome numa linha).
+    # M-229 (02/12/2026): depois de Estoque, em A–Z, Certificado, Composição, Dimensões, DUIMP, Formato e
+    # Garantia (desligadas no padrão).
     assert [c[0] for c in colunas] == [
         "condicao", "produto_modelo", "cor", "code", "model", "number", "category", "sale_category", "tag",
         "cost_center", "special", "cost", "photo", "packaging", "stock",
+        "certificado", "composicao", "dimensoes", "duimp", "formato", "garantia",
+    ]
+    assert [c[1:3] for c in colunas[-6:]] == [
+        ("Certificado", "Certificado"), ("Composição", "Composição"), ("Dimensões", "Dimensões"),
+        ("DUIMP", "DUIMP"), ("Formato", "Formato"), ("Garantia", "Garantia"),
     ]
     assert [c[1:3] for c in colunas if c[0] in ("produto_modelo", "model")] == [
         ("Produto modelo", "Produto modelo"),
@@ -401,6 +408,7 @@ def test_m115_larguras_das_colunas_iguais_no_css_e_na_conta_da_largura_minima():
         "cor": 90, "code": 130, "model": 156, "number": 130, "category": 120,
         "sale_category": 140, "tag": 90, "cost_center": 110, "condicao": 110,
         "special": 170, "cost": 110, "photo": 90, "packaging": 100, "stock": 110,
+        "certificado": 110, "composicao": 110, "dimensoes": 190, "duimp": 80, "formato": 100, "garantia": 100,
     }
     no_css = {}
     sem_comentarios = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
@@ -466,6 +474,31 @@ def test_m140_bolinhas_do_custo_como_as_caixas_do_menu_e_valor_com_88px():
     assert 'data-layout-number="cost"' in js and 'inputmode="decimal" maxlength="12" placeholder="0,00"' in js
     # Sem regra nova de cor: as bolinhas não pintam o "Filtrar" nem o quadro.
     assert css.count("rgb(40,91,231)") == 1
+
+
+# M-229 (02/12/2026): os filtros novos do Layout (Garantia, Dimensões e a busca do Produto modelo) com as
+# peças que já existiam — bolinhas e caixas do menu, o campo do número, a busca das contas do Pedidos 2 — e
+# só regras de lugar: nenhuma cor nova. O comportamento está em ui.cjs.
+def test_m229_filtros_novos_sem_cor_nova_e_bolinhas_lado_a_lado():
+    css = _css()
+    sem_comentarios = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+    assert _regra(css, ".p2-layout-lado") == "display:flex;flex-wrap:wrap;column-gap:4px"
+    assert _regra(css, ".p2-layout-medida") == "padding-top:4px"
+    # Em cada medida, o campo à direita do nome (os quatro alinhados) e com 56px para caber no menu de 256px.
+    assert _regra(css, ".catalog-bar .p2-layout-menu .p2-layout-medida .p2-layout-number span") == "flex:1 1 auto;min-width:0"
+    assert _regra(css, ".catalog-bar .p2-layout-menu .p2-layout-medida .p2-layout-number input") == "width:56px"
+    # "Sem preenchimento" trava o campo: o cinza-claro que o quadro do filtro já usa.
+    assert _regra(css, ".catalog-bar .p2-layout-menu .p2-layout-number input:disabled") == "background:rgb(249,250,251);cursor:not-allowed"
+    assert "background:rgb(249,250,251)" in _regra(css, ".p2-layout-filter")
+    # A busca do Produto modelo como a das contas do Pedidos 2 (lst-menu-search) e o nome escondido sai mesmo.
+    assert _regra(css, ".catalog-bar .p2-layout-menu label.p2-layout-busca") == "display:block;margin:0 0 6px;padding:0;cursor:default"
+    assert _regra(css, ".catalog-bar .p2-layout-menu label[hidden]") == "display:none"
+    js = LISTA_JS.read_text(encoding="utf-8")
+    assert 'class="lst-menu-search p2-layout-busca"' in js and 'placeholder="Buscar modelo..."' in js
+    # Nenhuma cor nova nas regras da M-229 (só as que o CSS já tinha antes).
+    m229 = sem_comentarios[sem_comentarios.index(".p2-layout-lado{") : sem_comentarios.index(".catalog-bar .p2-layout-menu label[hidden]{display:none}")]
+    for cor in re.findall(r"rgb\([^)]*\)|#[0-9a-fA-F]{3,6}\b", m229):
+        assert sem_comentarios.count(cor) > m229.count(cor), cor
 
 
 # M-121 (28/11/2026): no cadastro do produto o Atualizar do canto some (o botão fica na página) e, no

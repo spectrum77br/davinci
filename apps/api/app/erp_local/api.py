@@ -1737,6 +1737,8 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
     def stock_movements(sku: str, depot: str = ""):
         from decimal import Decimal, InvalidOperation
 
+        from app.erp_local import bling_mirror
+
         with erp.connection() as db:
             db.execute("BEGIN")
             erp.product(db, sku)
@@ -1749,15 +1751,26 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
                 (sku, depot, depot),
             ).fetchall()
             # Sales behind each exit, as Bling shows "V <número>", with the moment each one left
-            # (bling_mirror.attribute).
+            # (bling_mirror.attribute). M-232 (02/12/2026): a transfer's side (bling_mirror.
+            # transfers, "T12") goes apart, in transferencias, never as a sale.
             try:
-                linked = {}
+                linked, moved = {}, {}
                 for link in db.execute(
                     "SELECT o.* FROM movement_orders o "
                     "JOIN movements m ON m.id=o.movement_id WHERE m.sku=? ORDER BY o.rowid",
                     (sku,),
                 ):
                     link = dict(link)
+                    if link["source"] == bling_mirror.TRANSFER:
+                        moved.setdefault(link["movement_id"], []).append(
+                            {
+                                "numero": link["number"],
+                                "quantidade": link["quantity"],
+                                "observacao": link.get("note") or "",
+                                "lancada_em": link.get("shipped_at"),
+                            }
+                        )
+                        continue
                     linked.setdefault(link["movement_id"], []).append(
                         {
                             "number": link["number"],
@@ -1766,11 +1779,16 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
                         }
                     )
             except sqlite3.OperationalError:
-                linked = {}
+                linked, moved = {}, {}
             running, items = Decimal(0), []
             for row in rows:
                 running += Decimal(row["physical_delta"])
-                item = {**dict(row), "balance": str(running), "orders": linked.get(row["id"], [])}
+                item = {
+                    **dict(row),
+                    "balance": str(running),
+                    "orders": linked.get(row["id"], []),
+                    "transferencias": moved.get(row["id"], []),
+                }
                 payload = json.loads(item.pop("payload") or "{}")
                 item["purchase_price"] = payload.get("purchase_price") or None
                 try:
@@ -1782,8 +1800,6 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
         deltas = [Decimal(r["physical_delta"]) for r in rows]
         entries = sum((d for d in deltas if d > 0), Decimal(0))
         exits = sum((-d for d in deltas if d < 0), Decimal(0))
-        from app.erp_local import bling_mirror
-
         with erp.connection() as db:
             bling = bling_mirror.stock_of(db, sku)
             # The sales Bling's Reservado is made of, to show beside it.

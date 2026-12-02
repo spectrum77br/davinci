@@ -995,6 +995,40 @@ class BlingClient:
                 return out
         raise RuntimeError(f"bling_codigo_muitos_resultados: {codigo!r}")
 
+    async def produtos_com_codigos(self, codigos: list[str]) -> dict[str, list[dict]]:
+        """Como `produtos_com_codigo`, para vários códigos numa consulta só (`codigos[]`,
+        `criterio=5`): {código em minúsculas: [{"id", "codigo", "situacao"}]}. Para a prévia do
+        Copiar produto (M-244, até 6 códigos). Erro sobe; filtro que não valeu (item cujo código
+        não é nem contém nenhum dos pedidos) ou 100 itens ou mais (a página não prova nada)
+        sobem — quem chama confere um por um."""
+        alvos: dict[str, str] = {}
+        for c in codigos:
+            if (c or "").strip():
+                alvos.setdefault(c.strip().casefold(), c.strip())
+        if not alvos:
+            return {}
+        params: list[tuple[str, str | int]] = [("criterio", 5), ("pagina", 1), ("limite", 100)]
+        params += [("codigos[]", c) for c in alvos.values()]
+        r = await self._request("GET", "/produtos", params=params)
+        r.raise_for_status()
+        items = r.json().get("data") or []
+        if len(items) >= 100:
+            raise RuntimeError("bling_codigos_muitos_resultados")
+        out: dict[str, list[dict]] = {k: [] for k in alvos}
+        for item in items:
+            cod = str(item.get("codigo") or "").strip().casefold()
+            if cod in out:
+                out[cod].append(
+                    {
+                        "id": item.get("id"),
+                        "codigo": item.get("codigo"),
+                        "situacao": item.get("situacao"),
+                    }
+                )
+            elif not any(a in cod for a in alvos):
+                raise RuntimeError("bling_filtro_codigos_ignorado")
+        return out
+
     async def preco_custo_do_produto(self, bling_product_id: int) -> float | None:
         """O preço de custo atual do produto no Bling, lido pelo id
         (`GET /produtos/{id}`). Para o "Incluir" do Produtos 2 (M-43): a

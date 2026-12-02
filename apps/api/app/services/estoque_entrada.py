@@ -42,6 +42,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db import session_scope
 from app.models import BlingKitComponent, EstoqueEntrada, Product
 from app.models.enums import AlertSeverity, AlertType
+from app.models.produto_copia import fora_de_copia
 from app.services import estoque_transferencia as transf
 from app.services.alerts import emit_alert
 from app.services.devolution_stock_return import _falha_sem_envio
@@ -142,7 +143,12 @@ async def produto_para_entrada(session: AsyncSession, sku: str) -> Product:
         (
             await session.execute(
                 select(Product)
-                .where(func.lower(func.btrim(Product.sku)) == chave)
+                .where(
+                    func.lower(func.btrim(Product.sku)) == chave,
+                    # M-244: a linha antiga que o Copiar produto está reaproveitando não recebe
+                    # entrada até a gravação única (ainda pode ter o número do excluído).
+                    fora_de_copia(Product.id),
+                )
                 .order_by((Product.situacao == "A").desc().nullslast())
             )
         )
