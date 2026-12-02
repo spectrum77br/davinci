@@ -43,9 +43,18 @@ document.addEventListener('click',e=>{if(e.target.closest('#back')&&navigationIn
 // "#orders/store" opens a page on one of its views (DaVinci's "Pedidos 2" opens the sales read from the stores);
 // "#orders/store/310306" also opens that order (a "V 310306" clicked in a stock entry).
 (function(){const [asked,view,number]=decodeURIComponent(location.hash.slice(1)).split('/');if(asked&&titles[asked])page=asked;if(page==='orders'&&view==='store'){salesView='store';if(/^\d{1,20}$/.test(number||''))setTimeout(()=>openSaleByNumber(number));}})();
+// Tema do DaVinci (02/12/2026, pedido do dono: "o Pedidos tem que seguir a adaptação de tema"): dentro do
+// DaVinci a tela usa a cor que a pessoa escolheu na engrenagem (M-235). O DaVinci põe a cor no
+// <html data-tema="id"> dele; a tela, que é do mesmo site, lê de lá já na abertura e acompanha a troca,
+// porque fica carregada enquanto a pessoa anda pelo menu. Só os seis nomes do DaVinci valem; fora dele,
+// ou sem conseguir ler, fica o Azul de sempre. As cores estão no fim do bling-layout.css.
+const TEMA_CORES=['amarelo','azul','azul-marinho','rosa','roxo','verde'];
+function temaDoDaVinci(){try{const cor=window.parent.document.documentElement.getAttribute('data-tema')||'';return TEMA_CORES.includes(cor)?cor:'';}catch{return '';}}
+function temaAplicar(){const cor=temaDoDaVinci(),raiz=document.documentElement;if(cor)raiz.setAttribute('data-tema',cor);else raiz.removeAttribute('data-tema');}
+function temaAcompanhar(){if(window.parent===window)return;temaAplicar();try{new MutationObserver(temaAplicar).observe(window.parent.document.documentElement,{attributes:true,attributeFilter:['data-tema']});}catch{/* outro site em volta: fica o Azul */}}
 // Inside DaVinci (?embed=1, or framed): only the screen itself, without the ERP's own menus and
 // without the opening animation, which would replay on every click in DaVinci's menu.
-(function(){if(new URLSearchParams(location.search).get('embed')==='1'||window.self!==window.top){document.body.classList.add('embedded');document.body.dataset.screen=page;document.getElementById('abertura')?.remove();const [title,sub]=titles[page]||[];if(title){document.getElementById('title').textContent=title;document.getElementById('subtitle').textContent=sub||'';}}})();
+(function(){if(new URLSearchParams(location.search).get('embed')==='1'||window.self!==window.top){document.body.classList.add('embedded');document.body.dataset.screen=page;temaAcompanhar();document.getElementById('abertura')?.remove();const [title,sub]=titles[page]||[];if(title){document.getElementById('title').textContent=title;document.getElementById('subtitle').textContent=sub||'';}}})();
 // 01/12/2026: Pedidos 2 draws right away and asks for its list together with the state (it was drawn
 // and asked only after the state arrived, 1 to 3 s later): the bar and the table show at once and fill
 // when the list comes (pvSemEstado, pedidos2.js); the state takes over when it arrives. Inside DaVinci

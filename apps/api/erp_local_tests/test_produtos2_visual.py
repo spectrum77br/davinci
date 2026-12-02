@@ -37,7 +37,7 @@ def test_titulo_abas_e_atualizar_com_as_letras_da_tabela_de_precos():
         "font-size:14px;font-weight:400;line-height:20px;padding:6px 12px;border-radius:8px;"
         "border:1px solid rgb(229,231,235);background:#fff;color:rgb(15,23,41)"
     ) in css
-    assert f"{TELA} #products-view-tabs button.active{{background:rgb(36,99,235)" in css
+    assert f"{TELA} #products-view-tabs button.active{{background:var(--tema)" in css
     assert f"{TELA} header #refresh{{" in css
     assert "font-size:12px;font-weight:500;line-height:16px;height:28px" in css
     assert f"{TELA} #action-rail{{top:50px}}" in css
@@ -138,11 +138,11 @@ def test_m40_grade_com_as_medidas_da_tabela_de_precos():
         in css
     )
     assert (
-        f"{GRADE} .p2-link{{padding:0;border:0;border-radius:0;background:none;font:inherit;font-weight:500;color:rgb(37,99,235);"
+        f"{GRADE} .p2-link{{padding:0;border:0;border-radius:0;background:none;font:inherit;font-weight:500;color:var(--tema-texto);"
         in css
     )
     assert (
-        f"{GRADE}>tbody>tr>td.p2-stock-cell.is-open{{outline:2px solid rgb(37,99,235);outline-offset:-2px}}"
+        f"{GRADE}>tbody>tr>td.p2-stock-cell.is-open{{outline:2px solid var(--tema);outline-offset:-2px}}"
         in css
     )
 
@@ -158,7 +158,7 @@ def test_m42_tela_dividida_e_estoque_com_as_mesmas_linhas():
     assert ".p2-moves>thead>tr{height:34px}" in css
     assert ".p2-fact span{font-size:11px;font-weight:600;line-height:13px}" in css
     assert ".p2-fact strong{font-size:12px;font-weight:400;line-height:14px;color:rgb(15,23,41)}" in css
-    assert ".p2-grid .p2-side-button.is-primary{background:rgb(37,99,235)" in css
+    assert ".p2-grid .p2-side-button.is-primary{background:var(--tema)" in css
     # M-113: os botões do painel de estoque em 12px, peso 500.
     assert "font:inherit;font-size:12px;font-weight:500;line-height:16px" in _regra(css, ".p2-grid .p2-side-button")
 
@@ -166,7 +166,7 @@ def test_m42_tela_dividida_e_estoque_com_as_mesmas_linhas():
 def test_m41_botoes_da_barra_no_tamanho_dos_filtros():
     css = _css()
     assert (
-        ".catalog-bar .catalog-bar-primary{background:rgb(37,99,235);border-color:rgb(37,99,235);color:#fff}"
+        ".catalog-bar .catalog-bar-primary{background:var(--tema);border-color:var(--tema);color:var(--tema-sobre)}"
         in css
     )
     # Excel, Atualizar e Configuração usam a mesma classe dos filtros (28px, 12px, peso 500).
@@ -422,11 +422,11 @@ def test_m115_larguras_das_colunas_iguais_no_css_e_na_conta_da_largura_minima():
 
 def test_m116_layout_com_filtro_ligado_e_letras_do_menu():
     css = _css()
-    assert ".catalog-bar .catalog-bar-button.is-filtered{border-color:rgb(96,165,250)}" in css
+    assert ".catalog-bar .catalog-bar-button.is-filtered{border-color:var(--tema-400)}" in css
     opcoes = _regra(css, ".catalog-bar .p2-layout-menu label")
     assert "font-size:12px;line-height:16px;font-weight:400;" in opcoes
     link = _regra(css, ".catalog-bar .p2-layout-link")
-    assert "color:rgb(36,99,235);" in link
+    assert "color:var(--tema-texto);" in link
     assert "font-size:11px;font-weight:500;" in link
     assert _regra(css, ".catalog-bar .p2-layout-link.is-on") == "font-weight:700"
     quadro = _regra(css, ".p2-layout-filter")
@@ -442,11 +442,13 @@ def test_m116_layout_com_filtro_ligado_e_letras_do_menu():
 # bolinhas no azul, no tamanho e no passo das caixas de marcar do menu e a caixa do valor com 88×28px.
 def test_m140_bolinhas_do_custo_como_as_caixas_do_menu_e_valor_com_88px():
     css = _css()
-    # As caixas de marcar do menu: #285be7 = rgb(40,91,231) (a regra geral do ERP, depois do style.css).
+    # As caixas de marcar do menu: --tema-caixa, que no Azul é #285be7 = rgb(40,91,231) (a regra geral do
+    # ERP, depois do style.css; nas outras cores do tema, a cor escolhida — test_tema_davinci.py).
     assert (
         "input[type=checkbox]{border:1px solid #bfccdf;border-radius:2px;width:15px;height:15px;"
-        "min-height:15px;accent-color:#285be7;margin:0}"
+        "min-height:15px;accent-color:var(--tema-caixa);margin:0}"
     ) in css
+    assert "--tema-caixa:#285be7;" in css
     assert tuple(int("285be7"[i : i + 2], 16) for i in (0, 2, 4)) == (40, 91, 231)
     assert "\n.catalog-bar .p2-layout-menu input[type=radio]{accent-color:rgb(40,91,231)}\n" in css
     # O mesmo tamanho (16px) das caixas, na mesma regra, e o mesmo passo de 24px (4 + 16 + 4) e recuo

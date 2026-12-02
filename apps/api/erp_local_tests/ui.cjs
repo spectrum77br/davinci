@@ -1138,7 +1138,7 @@ test('M-204: dg115.ci+a004.ci (Celular herdado, "Celular Kit") — the Categoria
   withRealCss(e.document);
   const linha=menu.querySelector('label.p2-menu-linha'),css=e.w.getComputedStyle(linha),cx=e.w.getComputedStyle(linha.querySelector('input[type=checkbox]'));
   assert.equal(css.fontSize,'12px');assert.deepEqual([css.paddingTop,css.lineHeight,css.paddingBottom],['4px','16px','4px']);
-  assert.equal(cx.width,'16px');assert.equal(cx.height,'16px');assert.equal(cx.accentColor,'var(--accent)');
+  assert.equal(cx.width,'16px');assert.equal(cx.height,'16px');assert.equal(cx.accentColor,'var(--tema-caixa)');
   for(const p of menu.querySelectorAll('.p2-menu-nota')){const n=e.w.getComputedStyle(p);assert.deepEqual([n.fontSize,n.color],['11px','rgb(107, 114, 128)']);}
   // Trocar continua pela rota do "Alterar categoria" (um SKU só).
   await e.marcar('categoria','Acessórios');
@@ -1630,11 +1630,12 @@ test('M-201: z0400 — the Condição is a single choice like the Cor: another o
   // O menu no padrão: opções com 12px e a caixinha de 16px azul (o CSS de verdade).
   withRealCss(e.document);
   const linha=menu.querySelector('label.p2-menu-linha'),caixinha=linha.querySelector('input[type=checkbox]'),css=e.w.getComputedStyle(linha),cx=e.w.getComputedStyle(caixinha);
-  // O azul é o --accent da tela (#285be7, o mesmo das caixinhas dos outros menus).
-  assert.equal(css.fontSize,'12px');assert.equal(cx.width,'16px');assert.equal(cx.height,'16px');assert.equal(cx.accentColor,'var(--accent)');
+  // A cor é a --tema-caixa da tela (no Azul, #285be7, o --accent; a mesma das caixinhas dos outros menus).
+  assert.equal(css.fontSize,'12px');assert.equal(cx.width,'16px');assert.equal(cx.height,'16px');assert.equal(cx.accentColor,'var(--tema-caixa)');
   // Linhas de 24px como as dos outros menus (4px + 16px + 4px; revisão de 30/11: eram 5px + 16px + 5px = 26px).
   assert.deepEqual([css.paddingTop,css.lineHeight,css.paddingBottom],['4px','16px','4px']);
   assert.equal(e.w.getComputedStyle(e.document.documentElement).getPropertyValue('--accent').trim(),'#285be7');
+  assert.equal(e.w.getComputedStyle(e.document.documentElement).getPropertyValue('--tema-caixa').trim(),'#285be7');
   // Marca Salvado: grava na hora (a lista com ela) e fecha, como a Cor.
   await e.marcar('condicao','Salvado');
   assert.deepEqual([puts()[0].path,puts()[0].body,puts()[0].credentials],['/api/produto-regras/z0400',{condicao_ids:['K-SA']},'same-origin']);

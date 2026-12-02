@@ -31,11 +31,14 @@ async function setup(opts={}){
  w.HTMLAnchorElement.prototype.click=function(){downloads.push(this.download);};
  if(opts.css!==false){const st=d.createElement('style');st.textContent=realCss;d.head.append(st);}
  w.fetch=(url,options)=>f.handle(url,options);
+ // `tema`: a tela dentro de um DaVinci de mentira (a janela em volta), com o <html data-tema="…"> da pessoa.
+ let pai=null;if('tema' in opts){pai=new JSDOM('<!doctype html><html><body></body></html>',{url:'http://127.0.0.1:8765/erp-pedidos'});doms.add(pai);if(opts.tema)pai.window.document.documentElement.setAttribute('data-tema',opts.tema);Object.defineProperty(w,'parent',{value:pai.window,configurable:true});}
  // `hold`: caminhos cuja resposta fica presa desde a abertura (para ver a tela antes de chegarem).
  for(const p of opts.hold||[])f.hold(p);
  w.eval(code);
  await settle();
  const e={dom,w,d,f,downloads};
+ e.pai=pai?pai.window.document.documentElement:null;e.tema=()=>d.documentElement.getAttribute('data-tema');e.cor=nome=>w.getComputedStyle(d.documentElement).getPropertyValue(nome).trim();
  e.lists=()=>f.calls.filter(c=>c.path==='/api/erp-local/store-sales/lista');
  e.last=()=>e.lists().at(-1).body;
  e.calls=p=>f.calls.filter(c=>c.path===p);
@@ -401,7 +404,7 @@ test('M-178: the Situação opens "Situações do pedido N" at the right (480px)
  assert.equal(d.body.dataset.painelLateral,'situacoes');
  assert.equal(e.css(p).position,'fixed');assert.equal(e.css(p).width,'480px');assert.equal(e.css(p).top,'0px');assert.equal(e.css(p).bottom,'0px');
  assert.equal(e.css(d.getElementById('content')).paddingRight,'494px','a lista encolhe 480px');
- assert.equal(e.css(row.querySelector('td')).backgroundColor,'rgb(239, 246, 255)');assert.equal(e.css(row.querySelector('.pv-situacao')).fontWeight,'600');
+ assert.ok(realCss.includes('.pv-grid>tbody>tr.is-open>td{background:var(--tema-50)}'));assert.equal(e.cor('--tema-50'),'rgb(239,246,255)');assert.equal(e.css(row.querySelector('.pv-situacao')).fontWeight,'600');
  assert.equal(e.css(p.querySelector('h2')).fontSize,'16px');
  // Esc com um menu da barra aberto fecha só o menu; o segundo fecha o painel.
  e.menu('equipe');e.key(d.body,'Escape');assert.equal(d.querySelector('[data-pv-menu-box]'),null);assert.ok(e.panel());
@@ -519,7 +522,7 @@ test('M-180/M-190: after each sold product\'s code, "estoque N" or "sem estoque 
  assert.deepEqual(skus(),['b112.16.20.24 · sem estoque · Alterar','b115.16.20.24 · estoque 7']);
  let links=[...e.panel().querySelectorAll('[data-pv-alterar]')];
  assert.equal(links.length,1,'só no produto sem estoque');assert.ok(links[0].closest('tr').classList.contains('pv-item'));
- assert.equal(e.css(links[0]).color,'rgb(36, 99, 235)');assert.equal(e.css(links[0]).fontSize,'11px');
+ assert.equal(e.css(links[0]).color,'var(--tema-texto)');assert.equal(e.cor('--tema-texto'),'rgb(37,99,235)');assert.equal(e.css(links[0]).fontSize,'11px');
  const [semEstoque,comEstoque]=e.panel().querySelectorAll('[data-pv-estoque]');
  assert.equal(semEstoque.title,'Sem estoque disponível para este pedido: dá para trocar por um produto com estoque.');
  assert.equal(comEstoque.title,'Estoque disponível: o produto não precisa ser trocado.');
@@ -1159,4 +1162,33 @@ test('02/12: the "Envio" filter lists every mode the groups read brings (Flex ·
  // Nada do Envio na leitura depois (a rota voltou sem ele): o filtro marcado sai e o botão some.
  delete v.f.urgentes.flex;v.d.querySelector('[data-pv-refresh]').click();await settle();await settle();
  assert.equal('numeros' in v.last(),false);assert.equal(v.d.querySelector('[data-pv-menu="envio"]'),null);
+});
+
+test('02/12 tema: dentro do DaVinci o Pedidos 2 usa a cor da pessoa (Atualizar, aba ligada, filtro ligado) e acompanha a troca na engrenagem; nome desconhecido, sem cor ou fora do DaVinci fica o Azul de sempre',async()=>{
+ // Fora do DaVinci (a janela é a de cima): nada no <html> e os azuis de sempre.
+ const s=await setup();
+ assert.equal(s.tema(),null);assert.equal(s.cor('--tema'),'rgb(37,99,235)');assert.equal(s.cor('--tema-sobre'),'#fff');assert.equal(s.cor('--accent'),'#285be7');
+ // Dentro do DaVinci com o Rosa da pessoa: a tela já abre com ele.
+ const e=await setup({tema:'rosa'});
+ assert.equal(e.tema(),'rosa');assert.equal(e.cor('--tema'),'rgb(219,39,119)');assert.equal(e.cor('--tema-texto'),'rgb(219,39,119)');assert.equal(e.cor('--accent'),'rgb(219,39,119)');
+ assert.ok(e.d.querySelector('[data-pv-refresh]').classList.contains('catalog-bar-primary'),'o Atualizar é o botão cheio');
+ // As três coisas que ficavam azuis na tela: o botão cheio, o fio da aba ligada e a borda do filtro ligado.
+ assert.ok(realCss.includes('.catalog-bar .catalog-bar-primary{background:var(--tema);border-color:var(--tema);color:var(--tema-sobre)}'));
+ assert.ok(realCss.includes('.fx-subtabs button.active{background:none;color:rgb(15,23,41);border-bottom-color:var(--tema)}'));
+ assert.ok(realCss.includes('.catalog-bar .catalog-bar-button.is-filtered{border-color:var(--tema-400)}'));
+ // A pessoa troca a cor na engrenagem com a tela carregada: muda na hora, sem recarregar.
+ const antes=e.lists().length;
+ e.pai.setAttribute('data-tema','verde');await settle();
+ assert.equal(e.tema(),'verde');assert.equal(e.cor('--tema'),'rgb(33,115,70)');
+ e.pai.setAttribute('data-tema','amarelo');await settle();
+ assert.equal(e.tema(),'amarelo');assert.deepEqual([e.cor('--tema'),e.cor('--tema-sobre'),e.cor('--tema-texto')],['rgb(250,204,21)','rgb(15,23,41)','rgb(161,98,7)'],'no Amarelo a letra em cima é preta e a letra solta é mais escura');
+ e.pai.setAttribute('data-tema','azul');await settle();
+ assert.equal(e.tema(),'azul');assert.equal(e.cor('--tema'),'rgb(37,99,235)');assert.equal(e.cor('--accent'),'#285be7');
+ // Um nome que não é do DaVinci, ou o atributo tirado: volta ao Azul (sem o atributo).
+ e.pai.setAttribute('data-tema','laranja" onload="x');await settle();assert.equal(e.tema(),null);
+ e.pai.setAttribute('data-tema','roxo');await settle();assert.equal(e.tema(),'roxo');
+ e.pai.removeAttribute('data-tema');await settle();assert.equal(e.tema(),null);assert.equal(e.cor('--tema'),'rgb(37,99,235)');
+ assert.equal(e.lists().length,antes,'trocar a cor não pede a lista de novo');
+ // O DaVinci sem cor marcada (login, cookie de outro usuário): Azul.
+ const v=await setup({tema:''});assert.equal(v.tema(),null);
 });
