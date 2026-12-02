@@ -760,3 +760,162 @@ def test_m186_m187_certificado_com_seis_caixas_e_ean_como_o_modelo():
     assert "campos:['ean','certificado','modelo','numero','validade','garantia']" in js
     carac = (STATIC / "product-characteristics.js").read_text(encoding="utf-8")
     assert "[data-p2-ean]" in carac[carac.index("const productSavesApart") :].split("\n", 1)[0]
+
+
+# M-238 (02/12/2026, Prévia 68): Produtos 2 (Anúncios, Produto x Anúncio, Produtos) e Pedidos 2 no padrão
+# das tabelas do DaVinci, por cima do tema (o cabeçalho e as cores estão em test_tema_davinci.py; a tela de
+# verdade, em pedidos2.cjs, anuncios.cjs, produto_anuncio.cjs e ui.cjs). Um bloco só, à parte, entre o
+# comentário "M-238 (02/12/2026" e o "fim M-238" (o que vier depois dele no arquivo é de outro pedido): as
+# regras de antes continuam (os testes acima) e tudo o que muda a tela vale só dentro do DaVinci
+# (html[data-tema]) e na tela (@media screen) — o /erp aberto sozinho e o papel ficam como sempre.
+LISTAS = ":is(.p2-list,.lst-grid,.pxa-grid,.pv-grid)"
+M238_INICIO, M238_FIM = "/* M-238 (02/12/2026", "/* fim M-238 */"
+# A linha com o mouse: menos a linha aberta, a de "nenhum resultado", a célula aberta (td.is-open) e a do
+# Produto modelo com a caixinha da China aberta (marcada pelo botão, não pelo td).
+M238_MOUSE = (
+    f":root[data-tema] {LISTAS}>tbody>tr:not(.is-open,.pv-vazio):hover>td:not(.empty,.is-open)"
+    ":not(:has(>.p2-modelo[aria-expanded=true]))"
+)
+
+
+def _m238():
+    """O CSS inteiro, o bloco da M-238 (do comentário de início ao "fim M-238") e as regras de dentro do
+    @media screen dele, sem os comentários."""
+    css = _css()
+    inicio = css.index(M238_INICIO)
+    bloco = css[inicio : css.index(M238_FIM, inicio)]
+    tela = bloco[bloco.index("\n@media screen{\n") + len("\n@media screen{\n") : bloco.index("\n}\n/* No papel")]
+    return css, bloco, re.sub(r"/\*.*?\*/", "", tela, flags=re.S)
+
+
+def test_m238_bloco_a_parte_so_na_tela_e_so_dentro_do_davinci():
+    css, bloco, tela = _m238()
+    # Um começo e um fim só (02/12/2026: o fim marcado deixa outro pedido colar regras depois do bloco).
+    assert css.count(M238_INICIO) == 1 and css.count(M238_FIM) == 1
+    assert css.index(M238_FIM) > css.index(M238_INICIO)
+    regras = re.findall(r"([^{}]+)\{([^{}]*)\}", tela)
+    assert len(regras) >= 15
+    for seletor, _ in regras:
+        for parte in seletor.strip().split(",:root"):
+            assert (parte if parte.startswith(":root") else ":root" + parte).startswith(":root[data-tema]"), seletor
+        # Nunca o .p2-grid inteiro: o estoque à direita (Entrada, Saída, "Por kit") fica como está.
+        assert ".p2-grid" not in seletor, seletor
+    # Fora da tela, só as variáveis (a cor do cabeçalho de cada tema) e o papel (test_tema_davinci.py).
+    sem_comentarios = re.sub(r"/\*.*?\*/", "", bloco, flags=re.S)
+    antes_da_tela, depois_da_tela = sem_comentarios.split("\n@media screen{\n")
+    assert [s.strip() for s, _ in re.findall(r"([^{}]+)\{([^{}]*)\}", antes_da_tela)] == [
+        ":root",
+        ":root[data-tema=amarelo]",
+        ":root[data-tema=azul-marinho]",
+        ":root[data-tema=rosa]",
+        ":root[data-tema=roxo]",
+        ":root[data-tema=verde]",
+    ]
+    papel = depois_da_tela[depois_da_tela.index("\n}\n") + 3 :].strip()
+    assert papel.startswith("@media print{:root[data-tema]{--tema:") and papel.endswith("}}") and papel.count("{") == 2
+    # As regras de antes não mudaram (o /erp aberto sozinho): cabeçalho branco no Produtos e cinza-claro no
+    # Anúncios e no Pedidos 2, linha vertical no Anúncios, sombra nas colunas fixas, filtro ligado na borda.
+    for antes in (
+        ".p2-grid>thead>tr>th,.p2-grid>tbody>tr>th{padding:0 8px;border:0;background:#fff;font-size:11px;font-weight:600;",
+        ".lst-grid>thead>tr>th{background:rgb(243,244,246);text-align:center}",
+        ".lst-grid>thead>tr>th+th,.lst-grid>tbody>tr>td+td{border-left:1px solid rgb(229,231,235)}",
+        "position:sticky;left:0;z-index:1;box-shadow:inset -1px 0 0 rgb(229,231,235)}",
+        "position:sticky;left:34px;z-index:2;box-shadow:inset -1px 0 0 rgb(229,231,235)}",
+        ".pv-grid>thead>tr>th{background:rgb(243,244,246);",
+        ".catalog-bar .catalog-bar-button.is-filtered{border-color:var(--tema-400)}",
+        ":root{--accent:#285be7;--muted:#8a9ab1;--line:#cbd6e5;color:#121b2d;background:#f7f9fb;",
+        "\nbody{background:#f7f9fb}",
+    ):
+        assert antes in css, antes
+
+
+def test_m238_abas_e_filtro_ligado_cheios_na_cor_tambem_com_o_mouse():
+    css, _, tela = _m238()
+    # As abas já estão no padrão: 34px (linha 20 + 6 + 6 + borda 1 + 1), recuo 12px, 14px/400, raio 8px, 8px
+    # entre elas; a ligada na cor (regras de antes).
+    aba = _regra(css, f"{TELA} #products-view-tabs button")
+    for parte in ("font-size:14px;", "font-weight:400;", "line-height:20px;", "padding:6px 12px;", "border-radius:8px;", "border:1px solid rgb(229,231,235);"):
+        assert parte in aba, parte
+    assert _regra(css, f"{TELA} #products-view-tabs") == "gap:8px"
+    assert _regra(css, f"{TELA} #products-view-tabs button.active") == "background:var(--tema);border-color:var(--tema);color:var(--tema-sobre)"
+    # Com o mouse a ligada continua cheia (sem o escurecer do style.css).
+    assert (
+        f":root[data-tema] {TELA} #products-view-tabs button.active:hover"
+        "{background-color:var(--tema);border-color:var(--tema);color:var(--tema-sobre);filter:none}"
+    ) in tela
+    # Filtro ligado (os do Pedidos 2 e o Layout, que acende também com os filtros da M-229): cheio, com e sem o
+    # mouse; a seta acompanha a letra (currentColor).
+    assert (
+        ":root[data-tema] .catalog-bar .catalog-bar-button.is-filtered,:root[data-tema] .catalog-bar .catalog-bar-button.is-filtered:hover"
+        "{background-color:var(--tema);border-color:var(--tema);color:var(--tema-sobre);filter:none}"
+    ) in tela
+    assert 'stroke="currentColor"' in LISTA_JS.read_text(encoding="utf-8").split("const catalogBarIcons=")[0].split("const lucide=")[1]
+    # Caixinhas na cor da caixinha: as bolinhas do Layout (a regra antiga com rgb(40,91,231) fica para o
+    # /erp sozinho, onde a --tema-caixa é o mesmo #285be7) e as tags do Copiar produto (M-231).
+    assert (
+        ":root[data-tema] .catalog-bar .p2-layout-menu input[type=radio],:root[data-tema] .p2-copy-tags input[type=radio]{accent-color:var(--tema-caixa)}"
+    ) in tela
+    # O botão principal das janelas (Incluir/Transferir estoque, Copiar produto…) e do cadastro, na cor;
+    # Cancelar e Fechar (.secondary) ficam brancos.
+    assert (
+        ":root[data-tema] .product-supplier-dialog .form-footer button:not(.secondary),:root[data-tema] #product-edit-form>.form-footer button:not(.secondary)"
+        "{background-color:var(--tema);color:var(--tema-sobre)}"
+    ) in tela
+    assert "{background-color:var(--tema-forte);filter:none}" in tela
+
+
+def test_m238_as_quatro_listas_cabecalho_linha_com_o_mouse_sem_linha_vertical():
+    _, _, tela = _m238()
+    # Cabeçalho inteiro na cor do cabeçalho, letra preta 11px/700, quebra só entre palavras.
+    assert (
+        f":root[data-tema] {LISTAS}>thead>tr>th{{background-color:var(--tema-cabecalho);color:var(--tema-cabecalho-texto);"
+        "font-size:11px;font-weight:700;line-height:14px;text-transform:none;letter-spacing:0;white-space:normal;word-break:normal;overflow-wrap:normal}"
+    ) in tela
+    # A linha com o mouse inteira (tr:hover>td: as fixas também), menos a aberta, a de "nenhum resultado" e a
+    # célula aberta — também a do Produto modelo aberto, cuja marca é o fundo do botão (a regra dele fica).
+    assert M238_MOUSE + "{background-color:var(--tema-cabecalho)}" in tela
+    assert ".p2-grid .p2-modelo[aria-expanded=true]{background:var(--tema-100)}" in _css()
+    # Célula branca, 12px/400, letra do sistema rgb(15,23,41): a regra do .p2-grid (nada a mudar); os códigos
+    # saem da letra de máquina; a 2ª linha da Situação do Anúncios com 12px/400.
+    assert ":root[data-tema] .lst-grid .lst-code,:root[data-tema] .pv-grid .pv-mono{font-family:inherit}" in tela
+    # Na letra das células também (o .lst-mark é cinza, rgb(107,114,128); a 2ª linha, não).
+    assert (
+        ":root[data-tema] .lst-grid .lst-motivo>.lst-mark{font-size:12px;font-weight:400;line-height:16px;color:rgb(15,23,41)}"
+    ) in tela
+    celula = _regra(_css(), f"{GRADE}>tbody>tr>td")
+    assert "background:#fff;font-size:12px;font-weight:400;line-height:16px;color:rgb(15,23,41)" in celula
+    assert "border-top:1px solid rgb(229,231,235)" in celula
+    # Nenhuma regra nova pinta a célula fora o mouse (a linha aberta do Pedidos 2 e as cores das células ficam).
+    pintam = [sel.strip() for sel, corpo in re.findall(r"([^{}]+)\{([^{}]*)\}", tela) if ">td" in sel and "background" in corpo]
+    assert pintam == [M238_MOUSE]
+    # Sem linha vertical nem sombra; colunas fixas com fundo opaco (branco no corpo, a cor do cabeçalho em cima).
+    assert ":root[data-tema] .lst-grid>thead>tr>th+th,:root[data-tema] .lst-grid>tbody>tr>td+td{border-left:0}" in tela
+    assert (
+        ":root[data-tema] .pxa-grid>thead>tr>th.pxa-nome,:root[data-tema] .pxa-grid>tbody>tr>td.pxa-nome,"
+        ":root[data-tema] .pv-grid>thead>tr>.pv-numero,:root[data-tema] .pv-grid>tbody>tr>.pv-numero{box-shadow:none}"
+    ) in tela
+    assert ".pv-grid>tbody>tr.is-open>td.pv-pick{box-shadow:inset 2px 0 0 var(--tema)}" in _css(), "a barra da linha aberta fica"
+    assert "box-shadow:inset" not in tela and "border-right" not in tela
+    # UMA moldura de 0,75px e raio de 4px.
+    assert (
+        ":root[data-tema] .product-list .p2-list-frame,:root[data-tema] .lst-frame,:root[data-tema] .pv-frame"
+        "{border:.75px solid rgb(229,231,235);border-radius:4px}"
+    ) in tela
+
+
+def test_m238_anuncios_ate_a_moldura_pedidos2_no_centro_e_fundo_branco():
+    _, _, tela = _m238()
+    # Anúncios (não o Produto x Anúncio) estica até a moldura; o min-width em px vem do style da tabela.
+    assert ":root[data-tema] .lst-grid:not(.pxa-grid){min-width:100%!important}" in tela
+    assert "table.style.minWidth=`${px}px`" in (STATIC / "listings-tab.js").read_text(encoding="utf-8")
+    # Pedidos 2: cabeçalho e células no centro, o "Pedido marketplace" (.pv-numero) à esquerda.
+    assert ":root[data-tema] .pv-grid>thead>tr>th,:root[data-tema] .pv-grid>tbody>tr>td{text-align:center}" in tela
+    assert ":root[data-tema] .pv-grid>thead>tr>.pv-numero,:root[data-tema] .pv-grid>tbody>tr>.pv-numero{text-align:left}" in tela
+    assert '<th class="pv-numero">Pedido marketplace</th>' in (STATIC / "pedidos2.js").read_text(encoding="utf-8")
+    assert "text-align" not in re.sub(r":root\[data-tema\] \.pv-grid[^{]*\{text-align:(center|left)\}", "", tela)
+    # Fundo da página branco (só dentro do DaVinci) e o do quadro em volta (ErpTelas.vue) também.
+    assert ":root[data-tema],:root[data-tema] body{background:#fff}" in tela
+    vue = (Path(__file__).resolve().parents[2] / "web" / "components" / "ErpTelas.vue")
+    if vue.exists():
+        quadro = vue.read_text(encoding="utf-8").split(".erp-tela {")[1].split("}")[0]
+        assert "background: #fff;" in quadro and "#f7f9fb" not in quadro

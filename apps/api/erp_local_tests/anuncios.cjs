@@ -1169,3 +1169,47 @@ test('Situação 30/11: an undo answered while another page is on screen still g
  d.querySelector('[data-lst-page="-1"]').click();await settle();
  assert.equal(e.text('MLBAV','Situação'),'Avulso');assert.equal(e.text('MLBAV','SKU do produto'),'Vincular');
 });
+
+// M-238 (02/12/2026, Prévia 68): dentro do DaVinci (o navigation.js põe o <html data-tema> da pessoa; aqui,
+// à mão) a lista do Anúncios fica no padrão das tabelas do DaVinci: vai até a moldura, sem linha vertical,
+// cabeçalho na cor do cabeçalho (no Azul, rgb(229,231,235), o exemplo do pedido) com letra preta 11px/700,
+// a linha com o mouse inteira nessa cor, os códigos na letra do sistema e o motivo embaixo da Situação em
+// 12px/400 e na letra das células, rgb(15,23,41) (fora, o cinza de antes). O /erp aberto sozinho (sem
+// data-tema) fica como antes. O mouse não existe no jsdom: a regra é conferida pelo seletor (sem o :hover).
+test('M-238: inside DaVinci the Anúncios list reaches the frame, has no vertical line, the header and the hovered row in the theme header colour, codes in the system font and the motivo in 12px; the /erp alone stays the same',async()=>{
+ const e=await setup({situacoes:true}),d=e.d,w=e.w;await e.listings();
+ d.querySelector('[data-lst-fora-mostrar]').click();await settle();
+ const st=d.createElement('style');st.textContent=['style.css','bling-layout.css'].map(f=>fs.readFileSync(path.join(assets,f),'utf8')).join('\n');d.head.append(st);
+ const css=el=>w.getComputedStyle(el),table=()=>d.querySelector('table.lst-grid'),ths=()=>[...d.querySelectorAll('table.lst-grid thead th')];
+ const regra=fs.readFileSync(path.join(assets,'bling-layout.css'),'utf8').match(/\n(:root\[data-tema\] :is\([^)]*\)>tbody>tr[^{]*:hover[^{]*)\{background-color:var\(--tema-cabecalho\)\}/)[1];
+ const mouse=regra.replace(':hover','');
+ const [anuncio,motivo]=NADA_A_VINCULAR[0],linha=()=>e.row(anuncio);
+ const px=table().style.minWidth;assert.match(px,/^\d+px$/);assert.equal(table().style.width,px);
+ // Fora do DaVinci: a largura exata, a linha vertical, o cabeçalho cinza-claro 600, a letra de máquina, o motivo 11px.
+ assert.equal(css(table()).minWidth,px);
+ assert.deepEqual([css(ths()[1]).borderLeftWidth,css(ths()[1]).backgroundColor,css(ths()[1]).fontWeight],['1px','rgb(243, 244, 246)','600']);
+ assert.equal(css(e.cell(anuncio,'Conta')).borderLeftWidth,'1px');
+ assert.match(css(e.cell(anuncio,'Anúncio')).fontFamily,/^ui-monospace/);
+ const motivoFora=css(e.cell(anuncio,'Situação').querySelector('[data-lst-motivo]'));assert.deepEqual([motivoFora.fontSize,motivoFora.color],['11px','rgb(107, 114, 128)']);
+ assert.equal(linha().children[0].matches(mouse),false,'sem o tema a linha não muda com o mouse');
+ // Dentro do DaVinci, no Azul.
+ d.documentElement.setAttribute('data-tema','azul');
+ assert.equal(css(d.documentElement).getPropertyValue('--tema-cabecalho').trim(),'rgb(229,231,235)');
+ assert.equal(css(table()).minWidth,'100%','até a moldura (a soma das colunas continua no width)');assert.equal(table().style.minWidth,px);
+ for(const th of ths()){const c=css(th);assert.deepEqual([c.backgroundColor,c.color,c.fontSize,c.fontWeight,c.whiteSpace,c.borderLeftWidth],['var(--tema-cabecalho)','var(--tema-cabecalho-texto)','11px','700','normal','0px'],th.textContent);}
+ for(const td of linha().children){const c=css(td);assert.equal(c.borderLeftWidth,'0px');assert.equal(c.backgroundColor,'rgb(255, 255, 255)');assert.equal(c.fontSize,'12px');}
+ const sistema=css(table()).fontFamily;assert.match(sistema,/^ui-sans-serif, system-ui/);
+ assert.equal(css(e.cell(anuncio,'Anúncio')).fontFamily,sistema);assert.equal(css(e.cell(anuncio,'SKU do anúncio')).fontFamily,sistema);
+ const marca=css(e.cell(anuncio,'Situação').querySelector('[data-lst-motivo]'));assert.deepEqual([marca.fontSize,marca.fontWeight,marca.lineHeight,marca.color],['12px','400','16px','rgb(15, 23, 41)'],'a 2ª linha como a 1ª, também na cor');
+ assert.equal(e.cell(anuncio,'Situação').querySelector('[data-lst-motivo]').textContent,motivo);
+ // Alinhamento de antes: no centro, os nomes à esquerda.
+ assert.equal(css(e.cell(anuncio,'Conta')).textAlign,'center');
+ // A linha com o mouse: inteira; a célula aberta (o menu da linha) não muda.
+ assert.ok([...linha().children].every(td=>td.matches(mouse)),'a linha inteira');
+ const aberta=d.createElement('td');aberta.className='is-open';linha().append(aberta);assert.equal(aberta.matches(mouse),false,'a célula aberta fica');aberta.remove();
+ // A de "nenhum anúncio" fica de fora.
+ d.querySelector('[data-lst-menu=plataforma]').click();d.querySelector('[data-lst-none=plataforma]').click();await settle();
+ const vazia=d.querySelector('table.lst-grid tbody td');assert.ok(vazia.classList.contains('empty'));assert.equal(vazia.matches(mouse),false);
+ // Uma moldura de 0,75px e raio de 4px.
+ const m=css(d.querySelector('[data-lst-frame]'));assert.deepEqual([m.borderTopWidth,m.borderTopColor,m.borderRadius],['0.75px','rgb(229, 231, 235)','4px']);
+});

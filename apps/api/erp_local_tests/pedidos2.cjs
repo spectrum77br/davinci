@@ -1192,3 +1192,57 @@ test('02/12 tema: dentro do DaVinci o Pedidos 2 usa a cor da pessoa (Atualizar, 
  // O DaVinci sem cor marcada (login, cookie de outro usuário): Azul.
  const v=await setup({tema:''});assert.equal(v.tema(),null);
 });
+
+// M-238 (02/12/2026, Prévia 68): o Pedidos 2 no padrão das listas do DaVinci, por cima do tema. O exemplo do
+// pedido em Roxo: "Situação (1)" e Atualizar rgb(109,40,217) com letra branca; o cabeçalho e a linha com o
+// mouse rgb(228,220,252). Sem linha vertical nem sombra, tudo no centro menos o "Pedido marketplace", uma
+// moldura de 0,75px e a página branca. Fora do DaVinci (sem data-tema) tudo como antes. O mouse não existe no
+// jsdom: a regra do mouse é conferida pelo seletor (sem o :hover), linha a linha.
+const M238_MOUSE=':root[data-tema] :is(.p2-list,.lst-grid,.pxa-grid,.pv-grid)>tbody>tr:not(.is-open,.pv-vazio):hover>td:not(.empty,.is-open):not(:has(>.p2-modelo[aria-expanded=true])){background-color:var(--tema-cabecalho)}';
+test('M-238: em Roxo, "Situação (1)" cheio na cor, cabeçalho e linha com o mouse na cor do cabeçalho, sem linha vertical nem sombra, no centro menos o Pedido marketplace; fora do DaVinci como antes',async()=>{
+ assert.ok(realCss.includes(M238_MOUSE));
+ const mouse=M238_MOUSE.slice(0,M238_MOUSE.indexOf('{')).replace(':hover','');
+ const e=await setup({tema:'roxo'}),d=e.d;
+ assert.equal(e.tema(),'roxo');assert.deepEqual([e.cor('--tema'),e.cor('--tema-sobre'),e.cor('--tema-cabecalho'),e.cor('--tema-cabecalho-texto')],['rgb(109,40,217)','#fff','rgb(228,220,252)','rgb(15,23,41)']);
+ // Filtro ligado cheio: fundo e borda na cor, letra (e a seta, currentColor) branca.
+ const sit=d.querySelector('[data-pv-menu="situacao"]'),s=e.css(sit);
+ assert.equal(sit.textContent.trim(),'Situação (1)');assert.ok(sit.classList.contains('is-filtered'));
+ assert.deepEqual([s.backgroundColor,s.color],['var(--tema)','var(--tema-sobre)']);
+ assert.equal(sit.querySelector('svg').getAttribute('stroke'),'currentColor');
+ const livre=e.css(d.querySelector('[data-pv-menu="plataforma"]'));assert.equal(livre.backgroundColor,'rgb(255, 255, 255)','filtro desligado continua branco');
+ assert.ok(d.querySelector('[data-pv-refresh]').classList.contains('catalog-bar-primary'),'o Atualizar na cor (regra do tema)');
+ // Cabeçalho: a cor do cabeçalho, letra preta 11px/700, quebra entre palavras; a página e a moldura.
+ const ths=[...d.querySelectorAll('table.pv-grid thead th')];
+ for(const th of ths){const c=e.css(th);assert.deepEqual([c.backgroundColor,c.color,c.fontSize,c.fontWeight,c.whiteSpace,c.boxShadow||'none'],['var(--tema-cabecalho)','var(--tema-cabecalho-texto)','11px','700','normal','none'],th.textContent);}
+ assert.deepEqual(ths.map(th=>e.css(th).textAlign),ths.map(th=>th.classList.contains('pv-numero')?'left':'center'));
+ assert.equal(d.querySelector('th.pv-numero').textContent,'Pedido marketplace');
+ const frame=e.css(d.querySelector('[data-pv-frame]'));assert.deepEqual([frame.borderTopWidth,frame.borderTopStyle,frame.borderTopColor,frame.borderRadius],['0.75px','solid','rgb(229, 231, 235)','4px']);
+ assert.equal(e.css(d.body).backgroundColor,'rgb(255, 255, 255)');assert.equal(e.css(d.documentElement).backgroundColor,'rgb(255, 255, 255)');
+ // Corpo: células brancas, sem linha vertical nem sombra (as fixas com fundo opaco), no centro (o Total
+ // também), o Pedido marketplace à esquerda; o código na letra do sistema.
+ const row=e.row('261130KQCTTCRB'),tds=[...row.children];
+ for(const td of tds){const c=e.css(td);assert.equal(c.backgroundColor,'rgb(255, 255, 255)');assert.equal(c.borderLeftWidth,'0px');assert.equal(c.boxShadow||'none','none',td.className);assert.equal(c.textAlign,td.classList.contains('pv-numero')?'left':'center',td.className);}
+ assert.equal(e.cell('261130KQCTTCRB','Total (R$)').textContent,'3.095,00');
+ const sistema=e.css(d.querySelector('table.pv-grid')).fontFamily;assert.match(sistema,/^ui-sans-serif, system-ui/);
+ assert.equal(e.css(row.querySelector('.pv-num')).fontFamily,sistema,'o número do pedido sai da letra de máquina');
+ // A linha com o mouse: a linha inteira (a caixinha, o Pedido marketplace e a sobra da direita também).
+ assert.ok(tds.every(td=>td.matches(mouse)),'a linha inteira');
+ // Menos a linha aberta (fica no azul-claro do tema, com a barra) …
+ e.cell('261130KQCTTCRB','Situação').querySelector('[data-pv-situacoes]').click();await settle();
+ const aberta=e.row('261130KQCTTCRB');assert.ok(aberta.classList.contains('is-open'));
+ assert.ok([...aberta.children].every(td=>!td.matches(mouse)),'a linha aberta não muda com o mouse');
+ assert.equal(e.css(aberta.querySelector('td.pv-pick')).boxShadow,'inset 2px 0 0 var(--tema)');
+ // … e a de "nenhum pedido".
+ d.querySelector('[data-pv-painel-fechar]').click();
+ const box=d.querySelector('#pv-bar [name=query]');box.value='nada';d.getElementById('pv-bar').dispatchEvent(new e.w.Event('submit',{bubbles:true,cancelable:true}));await settle();
+ const linhaVazia=d.querySelector('table.pv-grid tbody tr');assert.ok(linhaVazia.classList.contains('pv-vazio'));assert.equal(linhaVazia.querySelector('td').matches(mouse),false);
+ // Fora do DaVinci: o cinza-claro de antes no cabeçalho, a sombra da coluna fixa, o Total à direita, o filtro
+ // ligado só na borda e a página no cinza de sempre.
+ const fora=await setup(),f=fora.d;assert.equal(fora.tema(),null);
+ const th=fora.css(f.querySelector('table.pv-grid thead th[data-column="data"]'));assert.deepEqual([th.backgroundColor,th.fontWeight,th.textAlign],['rgb(243, 244, 246)','600','left']);
+ assert.notEqual(fora.css(f.querySelector('td.pv-numero')).boxShadow||'none','none');
+ assert.equal(fora.css(fora.cell('261130KQCTTCRB','Total (R$)')).textAlign,'right');
+ assert.equal(fora.css(f.querySelector('[data-pv-menu="situacao"]')).backgroundColor,'rgb(255, 255, 255)');
+ assert.equal(fora.css(f.body).backgroundColor,'rgb(247, 249, 251)');
+ assert.ok(f.querySelector('table.pv-grid tbody td').matches(mouse)===false,'sem o tema a linha não muda com o mouse');
+});

@@ -5913,6 +5913,70 @@ test('M-213: the list has no vertical line between the columns, header and body,
   }
 });
 
+// M-238 (02/12/2026, Prévia 68): dentro do DaVinci (o navigation.js repete o <html data-tema> da pessoa; aqui,
+// à mão) a lista do Produtos 2 fica no padrão das listas: cabeçalho na cor do cabeçalho com letra preta
+// 11px/700, a linha com o mouse inteira nessa cor, uma moldura de 0,75px e raio de 4px; o Layout aceso fica
+// cheio na cor. O estoque da direita (Entrada e Saída, com o traço) e o /erp sozinho ficam como estão (a M-213,
+// acima, continua valendo). O mouse não existe no jsdom: a regra é conferida pelo seletor (sem o :hover).
+test('M-238: inside DaVinci the Produtos list has the theme header and hovered row and one 0.75px frame, the lit Layout is filled; the stock panel and the /erp alone stay',async()=>{
+  const kits=M212_KITS.map((sku,i)=>lp(sku,`Kit Malas Listrada M1 tamanho 12.24 - Azul ${i+1}`,{position:50-i,cost_price:'181.0000',category:{id:'kM'}}));
+  const e=await listPage({products:kits,categories:[{id:'kM',name:'Mala Kit',path:'Mala Kit',status:'active'}]}),d=e.document,w=e.dom.window;
+  e.column('category',true);d.body.click();
+  withRealCss(d);
+  const css=el=>w.getComputedStyle(el),root=d.documentElement;
+  const regra=fs.readFileSync(path.join(assets,'bling-layout.css'),'utf8').match(/\n(:root\[data-tema\] :is\([^)]*\)>tbody>tr[^{]*:hover[^{]*)\{background-color:var\(--tema-cabecalho\)\}/)[1];
+  const mouse=regra.replace(':hover','');
+  const ths=()=>[...d.querySelectorAll('.product-list table.p2-list thead th')],linha=()=>d.querySelector('[data-product-select="b019.12.24"]').closest('tr');
+  const moldura=()=>css(d.querySelector('.product-list .p2-list-frame'));
+  // Fora do DaVinci: cabeçalho branco 600 e a moldura de 1px, como antes.
+  assert.deepEqual([css(ths()[1]).backgroundColor,css(ths()[1]).fontWeight],['rgb(255, 255, 255)','600']);
+  assert.equal(moldura().borderTopWidth,'1px');assert.equal(linha().children[1].matches(mouse),false);
+  root.setAttribute('data-tema','verde');
+  assert.equal(css(root).getPropertyValue('--tema-cabecalho').trim(),'rgb(214,236,222)');
+  for(const th of ths()){const c=css(th);assert.deepEqual([c.backgroundColor,c.color,c.fontSize,c.fontWeight,c.whiteSpace,c.borderLeftWidth],['var(--tema-cabecalho)','var(--tema-cabecalho-texto)','11px','700','normal','0px'],th.textContent);}
+  // Alinhamento de antes: a Descrição à esquerda, as outras no centro; células brancas 12px/400 com o traço de cima.
+  assert.equal(css(ths()[1]).textAlign,'left');assert.equal(css(d.querySelector('.product-list thead th[data-column="category"]')).textAlign,'center');
+  for(const td of linha().children){const c=css(td);assert.deepEqual([c.backgroundColor,c.fontSize,c.fontWeight,c.borderLeftWidth,c.borderTopColor],['rgb(255, 255, 255)','12px','400','0px','rgb(229, 231, 235)']);}
+  assert.ok([...linha().children].every(td=>td.matches(mouse)),'a linha inteira com o mouse');
+  assert.deepEqual([moldura().borderTopWidth,moldura().borderTopStyle,moldura().borderTopColor,moldura().borderRadius],['0.75px','solid','rgb(229, 231, 235)','4px']);
+  // O Layout aceso (pela barra: só Estoque positivo) cheio na cor; a seta (currentColor) junto.
+  onlyThese(e.dom,d,'stock',['Positivo']);d.body.click();
+  const layout=d.querySelector('[data-bar-menu=layout]');assert.ok(layout.classList.contains('is-filtered'));
+  assert.deepEqual([css(layout).backgroundColor,css(layout).color],['var(--tema)','var(--tema-sobre)']);
+  assert.equal(css(d.querySelector('[data-catalog-menu=stock]')).backgroundColor,'rgb(255, 255, 255)','o botão do filtro continua branco (quem acende é o Layout)');
+  // O estoque à direita não muda: Entrada e Saída com o traço, o cabeçalho dele branco 600, sem a linha do mouse.
+  e.cell('b019.12.24','stock').querySelector('button.p2-stock').click();await tick(4);
+  const lados=[...d.querySelectorAll('.p2-side table.p2-moves thead th.p2-num')];
+  assert.deepEqual(lados.map(th=>th.textContent),['Entrada','Saída']);
+  for(const el of lados){const c=css(el);assert.deepEqual([c.borderLeftWidth,c.backgroundColor,c.fontWeight],['1px','rgb(255, 255, 255)','600']);}
+  for(const td of d.querySelectorAll('.p2-side table tbody td'))assert.equal(td.matches(mouse),false);
+  // A célula aberta (o estoque que está aberto à direita) não muda com o mouse.
+  const aberta=e.cell('b019.12.24','stock');assert.ok(aberta.classList.contains('is-open'));assert.equal(aberta.matches(mouse),false);
+});
+
+// M-238 (02/12/2026, revisão): o Produto modelo aberto (a caixinha da China) é marcado pelo botão
+// (aria-expanded=true, fundo --tema-100), não pelo td. A célula dele também fica de fora da linha com o mouse
+// ("célula aberta: nem com o mouse"); sem isso, no Roxo, a célula rgb(228,220,252) e o botão rgb(233,223,249)
+// quase se confundem e a marca de aberto some. Fechada a caixinha, a célula volta para a linha com o mouse.
+test('M-238: inside DaVinci the cell of the open Produto modelo stays out of the hovered row (the rest of the row still changes); closed, it goes back',async()=>{
+ const e=await modeloPage(),d=e.document,w=e.dom.window;
+ withRealCss(d);d.documentElement.setAttribute('data-tema','roxo');
+ const regra=fs.readFileSync(path.join(assets,'bling-layout.css'),'utf8').match(/\n(:root\[data-tema\] :is\([^)]*\)>tbody>tr[^{]*:hover[^{]*)\{background-color:var\(--tema-cabecalho\)\}/)[1];
+ const mouse=regra.replace(':hover','');
+ const botao=e.modelo('b002.18'),celula=botao.closest('td'),linha=celula.closest('tr'),outra=e.modelo('b111.24').closest('td');
+ assert.ok([...linha.children].every(td=>td.matches(mouse)),'fechada: a linha inteira, o modelo também');
+ botao.click();assert.ok(e.pop());assert.equal(botao.getAttribute('aria-expanded'),'true');
+ assert.equal(celula.matches(mouse),false,'a célula do modelo aberto não muda com o mouse');
+ assert.equal(w.getComputedStyle(celula).backgroundColor,'rgb(255, 255, 255)');
+ // A marca de aberto (o botão) fica: a regra dele (o jsdom não abre o "background:var(…)" em cor) casa.
+ assert.ok(fs.readFileSync(path.join(assets,'bling-layout.css'),'utf8').includes('\n.p2-grid .p2-modelo[aria-expanded=true]{background:var(--tema-100)}'));
+ assert.ok(botao.matches('.p2-grid .p2-modelo[aria-expanded=true]'),'a marca de aberto (o botão) fica');
+ assert.ok([...linha.children].filter(td=>td!==celula).every(td=>td.matches(mouse)),'o resto da linha muda');
+ assert.equal(outra.matches(mouse),true,'o modelo fechado de outra linha muda com a linha dele');
+ botao.click();assert.equal(e.pop(),null);assert.equal(botao.getAttribute('aria-expanded'),'false');
+ assert.equal(celula.matches(mouse),true,'fechada, volta para a linha com o mouse');
+});
+
 test('Modelo da mala: the bar search still finds the suitcase by the China model, the China colour and the supplier that left the name',async()=>{
  const e=await modeloPage(),d=e.document,dom=e.dom;
  const acha=(texto,esperado,nota)=>{searchFor(dom,d,texto);assert.deepEqual(listed(d),esperado,nota||texto);};

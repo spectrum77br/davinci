@@ -171,7 +171,7 @@ test('M-164: columns and widths, Nome do produto fixed and outside the Layout, t
   '.pxa-grid>thead>tr>th.pxa-nome,.pxa-grid>tbody>tr>td.pxa-nome{position:sticky;left:0;'])assert.ok(css.includes(rule),rule);
  // A largura mínima da tabela = Nome (260) + as colunas à vista (a moldura rola para o lado).
  assert.equal(d.querySelector('table.pxa-grid').style.minWidth,`${260+100+160+140+140+100+90+10*140}px`);
- assert.ok(d.querySelector('table.pxa-grid').classList.contains('lst-grid'),'a grade da aba Anúncios (cabeçalho cinza, células 12px)');
+ assert.ok(d.querySelector('table.pxa-grid').classList.contains('lst-grid'),'a grade da aba Anúncios (células 12px; o cabeçalho cinza-claro, e dentro do DaVinci na cor do tema: M-238)');
  const nome=e.cell('dg088','Nome do produto');
  assert.ok(nome.classList.contains('pxa-nome')&&nome.classList.contains('lst-name'));
  assert.equal(nome.textContent,'Celular DG088');assert.equal(nome.title,'Celular DG088');
@@ -583,4 +583,26 @@ test('Título limpo: with Cor and/or Condição off in the Layout, what the colu
  assert.equal(nome('dg088'),inteiro);assert.equal(nome('a015'),fone);assert.equal(e.row('dg088').children[0].title,inteiro);
  d.querySelector('[data-lst-layout-all]').click();await settle();
  assert.equal(nome('dg088'),'Uranyx F105 12.64 + cartão 64GB');assert.equal(nome('a015'),'Fone Uranyx UFB10 - Branco');
+});
+
+// M-238 (02/12/2026, Prévia 68): dentro do DaVinci (o <html data-tema> que o navigation.js repete; aqui, à
+// mão) a grade do Produto x Anúncio fica no padrão das listas: cabeçalho na cor do cabeçalho, sem linha
+// vertical e sem a sombra do "Nome do produto" fixo (que fica com fundo opaco: branco no corpo, a cor do
+// cabeçalho em cima); larguras e alinhamento de antes (esta não estica até a moldura: só o Anúncios). O /erp
+// aberto sozinho fica como antes.
+test('M-238: inside DaVinci the Produto x Anúncio grid has the theme header, no vertical line and no shadow on the fixed Nome do produto (opaque); widths and alignment stay',async()=>{
+ const e=await setup(),d=e.d,w=e.w;await e.open();
+ const st=d.createElement('style');st.textContent=['style.css','bling-layout.css'].map(f=>fs.readFileSync(path.join(assets,f),'utf8')).join('\n');d.head.append(st);
+ const css=el=>w.getComputedStyle(el),table=d.querySelector('table.pxa-grid'),px=table.style.minWidth;
+ const nome=e.cell('dg088','Nome do produto'),cor=e.cell('dg088','Cor'),thNome=d.querySelector('table.pxa-grid thead th.pxa-nome');
+ // Fora do DaVinci: a sombra da coluna fixa e a linha vertical de antes.
+ assert.notEqual(css(nome).boxShadow||'none','none');assert.equal(css(e.cell('dg088','SKU do anúncio')).borderLeftWidth,'1px');
+ d.documentElement.setAttribute('data-tema','roxo');
+ assert.equal(css(d.documentElement).getPropertyValue('--tema-cabecalho').trim(),'rgb(228,220,252)');
+ for(const el of [nome,thNome]){const c=css(el);assert.deepEqual([c.position,c.left,c.boxShadow||'none'],['sticky','0px','none']);}
+ assert.equal(css(nome).backgroundColor,'rgb(255, 255, 255)');assert.equal(css(thNome).backgroundColor,'var(--tema-cabecalho)');
+ for(const td of e.row('dg088').children)assert.equal(css(td).borderLeftWidth,'0px');
+ for(const th of d.querySelectorAll('table.pxa-grid thead th')){const c=css(th);assert.deepEqual([c.backgroundColor,c.fontSize,c.fontWeight,c.borderLeftWidth],['var(--tema-cabecalho)','11px','700','0px'],th.textContent);}
+ // Larguras e alinhamento de antes: a soma das colunas (não estica até a moldura), o nome à esquerda.
+ assert.equal(css(table).minWidth,px);assert.equal(css(nome).textAlign,'left');assert.equal(css(cor).textAlign,'center');
 });

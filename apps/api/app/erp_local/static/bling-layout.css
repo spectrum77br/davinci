@@ -1147,3 +1147,75 @@ a.fx-botao{display:inline-flex;align-items:center;text-decoration:none}
    que acompanha a letra do tema; os botões .action e a borda com o mouse das caixas, também. */
 :where(:root[data-tema]:not([data-tema=azul])) .action{background:var(--tema-50);color:var(--tema-texto)}
 :where(:root[data-tema]:not([data-tema=azul])) :is(.p2-regra-botao,.p2-menu-caixa):not(:disabled):hover{border-color:var(--tema-300)}
+
+/* M-238 (02/12/2026, pedido do dono, Prévia 68: "cabeçalho (sugestão 1 --> cinza com letra preto negrito)
+   mesmo tamanho e formato de letras em todas as tabelas"; "célula de troca e filtros na mesma cor -->
+   cabeçalho e linha na mesma cor"; "nas tabelas que for mexer, tira a listra das colunas, centralize").
+   Produtos 2 (Anúncios, Produto x Anúncio, Produtos) e Pedidos 2 no padrão das tabelas do DaVinci
+   (M-235), por cima do tema do bloco de cima (o navigation.js repete aqui o <html data-tema="id"> do
+   DaVinci). Bloco à parte, só com regras novas: as de cima ficam como estavam. Tudo o que muda a tela
+   vale só com o html[data-tema] (dentro do DaVinci) e na tela (@media screen): o /erp aberto sozinho e
+   o papel ficam como sempre.
+     --tema-cabecalho        o cabeçalho das 4 listas e a linha com o mouse (o --tema-cabecalho do
+                             globals.css de cada cor; no Azul, rgb(229,231,235), o mesmo traço das linhas)
+     --tema-cabecalho-texto  a letra do cabeçalho: preta, rgb(15,23,41), em todas as cores
+   As 4 listas: .p2-list (Produtos), .lst-grid (Anúncios), .pxa-grid (Produto x Anúncio, que também é
+   .lst-grid) e .pv-grid (Pedidos 2). Nunca o .p2-grid inteiro: o estoque à direita do Produtos (Entrada,
+   Saída, "Por kit" e os 5 quadros) continua como está. Não mudam, nem com o mouse: a linha aberta do
+   Pedidos 2 (tr.is-open), a célula aberta (td.is-open; e a do Produto modelo aberto, que é marcada pelo
+   botão .p2-modelo[aria-expanded=true], não pelo td), os selos, o vermelho, o verde e o laranja, os
+   ícones, larguras e colunas (fora o Anúncios até a moldura). O bloco termina no comentário "fim M-238". */
+:root{--tema-cabecalho:rgb(229,231,235);--tema-cabecalho-texto:rgb(15,23,41)}
+:root[data-tema=amarelo]{--tema-cabecalho:rgb(254,249,195)}
+:root[data-tema=azul-marinho]{--tema-cabecalho:rgb(207,226,250)}
+:root[data-tema=rosa]{--tema-cabecalho:rgb(252,216,234)}
+:root[data-tema=roxo]{--tema-cabecalho:rgb(228,220,252)}
+:root[data-tema=verde]{--tema-cabecalho:rgb(214,236,222)}
+@media screen{
+/* Fundo da página branco (o quadro em volta, no DaVinci, também: ErpTelas.vue). */
+:root[data-tema],:root[data-tema] body{background:#fff}
+/* Aba ligada e filtro ligado CHEIOS na cor, também com o mouse em cima: fundo e borda --tema, letra e seta
+   --tema-sobre (a seta é currentColor). Vale para todo filtro ligado da barra (.is-filtered): os do Pedidos 2
+   ("Situação (1)"…) e o Layout (que acende também com os filtros da M-229). As abas já têm 34px (20 + 6 + 6 +
+   a borda), recuo 12px, 14px/400, raio 8px e 8px entre elas (regras do Produtos 2, acima). */
+:root[data-tema] body.embedded[data-screen=products] #products-view-tabs button.active:hover{background-color:var(--tema);border-color:var(--tema);color:var(--tema-sobre);filter:none}
+:root[data-tema] .catalog-bar .catalog-bar-button.is-filtered,:root[data-tema] .catalog-bar .catalog-bar-button.is-filtered:hover{background-color:var(--tema);border-color:var(--tema);color:var(--tema-sobre);filter:none}
+/* Caixinhas na cor da caixinha: as bolinhas do Layout (Custo e as da M-229) e as tags do Copiar produto (M-231). */
+:root[data-tema] .catalog-bar .p2-layout-menu input[type=radio],:root[data-tema] .p2-copy-tags input[type=radio]{accent-color:var(--tema-caixa)}
+/* Botão principal das janelas (Incluir e Transferir estoque, Copiar produto, Trocar tag…) e do cadastro do
+   produto na cor, como o Atualizar; Cancelar/Fechar (.secondary) continuam brancos. */
+:root[data-tema] .product-supplier-dialog .form-footer button:not(.secondary),:root[data-tema] #product-edit-form>.form-footer button:not(.secondary){background-color:var(--tema);color:var(--tema-sobre)}
+:root[data-tema] .product-supplier-dialog .form-footer button:not(.secondary):not(:disabled):hover,:root[data-tema] #product-edit-form>.form-footer button:not(.secondary):not(:disabled):hover{background-color:var(--tema-forte);filter:none}
+/* As 4 listas. A letra é a do sistema, rgb(15,23,41) e 12px/400 nas células brancas (a regra do .p2-grid,
+   acima); os códigos (SKU, anúncio, número do pedido, CEP, rastreio) também na letra do sistema. */
+:root[data-tema] .lst-grid .lst-code,:root[data-tema] .pv-grid .pv-mono{font-family:inherit}
+/* A 2ª linha da célula (o motivo do "Nada a vincular", embaixo da Situação) como a 1ª: 12px/400 e a letra
+   rgb(15,23,41) (era o cinza do .lst-mark). */
+:root[data-tema] .lst-grid .lst-motivo>.lst-mark{font-size:12px;font-weight:400;line-height:16px;color:rgb(15,23,41)}
+/* Cabeçalho inteiro (as colunas fixas também) na cor do cabeçalho, letra preta 11px/700; quebra só entre
+   palavras. */
+:root[data-tema] :is(.p2-list,.lst-grid,.pxa-grid,.pv-grid)>thead>tr>th{background-color:var(--tema-cabecalho);color:var(--tema-cabecalho-texto);font-size:11px;font-weight:700;line-height:14px;text-transform:none;letter-spacing:0;white-space:normal;word-break:normal;overflow-wrap:normal}
+/* A linha com o mouse INTEIRA na cor do cabeçalho (as colunas fixas e a sobra da direita junto), menos a
+   linha aberta, a de "nenhum resultado"/"Carregando…" (td.empty, tr.pv-vazio) e a célula aberta: td.is-open
+   (o estoque à direita, os menus do Anúncios) e a do Produto modelo com a caixinha da China aberta (o botão
+   dela fica com aria-expanded=true e o fundo --tema-100; a célula em volta continua branca). */
+:root[data-tema] :is(.p2-list,.lst-grid,.pxa-grid,.pv-grid)>tbody>tr:not(.is-open,.pv-vazio):hover>td:not(.empty,.is-open):not(:has(>.p2-modelo[aria-expanded=true])){background-color:var(--tema-cabecalho)}
+/* Sem linha vertical nem sombra: só o traço de cima de cada linha, rgb(229,231,235) (a regra do .p2-grid).
+   As colunas fixas (Nome do produto; a caixinha e o Pedido marketplace) ficam com fundo opaco: branco no
+   corpo e a cor do cabeçalho em cima. A barra de 2px da linha aberta do Pedidos 2 (na caixinha) continua. */
+:root[data-tema] .lst-grid>thead>tr>th+th,:root[data-tema] .lst-grid>tbody>tr>td+td{border-left:0}
+:root[data-tema] .pxa-grid>thead>tr>th.pxa-nome,:root[data-tema] .pxa-grid>tbody>tr>td.pxa-nome,:root[data-tema] .pv-grid>thead>tr>.pv-numero,:root[data-tema] .pv-grid>tbody>tr>.pv-numero{box-shadow:none}
+/* UMA moldura de 0,75px e raio de 4px em volta de cada lista. */
+:root[data-tema] .product-list .p2-list-frame,:root[data-tema] .lst-frame,:root[data-tema] .pv-frame{border:.75px solid rgb(229,231,235);border-radius:4px}
+/* Anúncios vai até a moldura (com poucas colunas a sobra se espalha por elas; com muitas, a soma das
+   larguras continua valendo e a moldura rola). O min-width em px vem do listings-tab.js (style da tabela). */
+:root[data-tema] .lst-grid:not(.pxa-grid){min-width:100%!important}
+/* Pedidos 2: cabeçalho e células no centro, só o "Pedido marketplace" à esquerda. As outras 3 listas ficam
+   com o alinhamento de antes. */
+:root[data-tema] .pv-grid>thead>tr>th,:root[data-tema] .pv-grid>tbody>tr>td{text-align:center}
+:root[data-tema] .pv-grid>thead>tr>.pv-numero,:root[data-tema] .pv-grid>tbody>tr>.pv-numero{text-align:left}
+}
+/* No papel, como antes do tema: as cores do tema voltam aos azuis de sempre (os do :root do bloco de cima;
+   o --blue volta à reserva de cada regra) e a cor do cabeçalho, ao cinza. As regras de cima são só da tela. */
+@media print{:root[data-tema]{--tema:rgb(37,99,235)!important;--tema-sobre:#fff!important;--tema-forte:rgb(29,78,216)!important;--tema-texto:rgb(37,99,235)!important;--tema-texto-forte:rgb(29,78,216)!important;--tema-caixa:#285be7!important;--tema-50:rgb(239,246,255)!important;--tema-100:rgb(219,234,254)!important;--tema-200:rgb(191,219,254)!important;--tema-300:rgb(147,197,253)!important;--tema-400:rgb(96,165,250)!important;--accent:#285be7!important;--blue:initial!important;--tema-cabecalho:rgb(229,231,235)!important;--tema-cabecalho-texto:rgb(15,23,41)!important}}
+/* fim M-238 */

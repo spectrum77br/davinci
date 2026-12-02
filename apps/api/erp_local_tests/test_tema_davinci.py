@@ -76,10 +76,12 @@ def _texto(cor: tuple[int, int, int]) -> str:
 
 
 def _do_erp() -> dict[str, dict[str, str]]:
-    return {
-        nome: _variaveis(corpo)
-        for nome, corpo in re.findall(r":root\[data-tema=([a-z-]+)\]\{([^}]*)\}", _css())
-    }
+    # M-238 (02/12/2026): a cor do cabeçalho de cada tema fica num bloco próprio (o bloco das listas,
+    # entre "M-238" e "fim M-238"): as variáveis de uma cor são a soma dos blocos dela.
+    cores: dict[str, dict[str, str]] = {}
+    for nome, corpo in re.findall(r":root\[data-tema=([a-z-]+)\]\{([^}]*)\}", _css()):
+        cores.setdefault(nome, {}).update(_variaveis(corpo))
+    return cores
 
 
 def _do_davinci() -> dict[str, dict[str, str]]:
@@ -121,6 +123,8 @@ def test_as_cores_sao_as_do_davinci():
             "--blue": _texto(letra),
             "--accent": _texto(letra),
             **{k: _mistura(cor, BRANCO, parte) for k, parte in CLAROS.items()},
+            # M-238: o cabeçalho das listas e a linha com o mouse.
+            "--tema-cabecalho": _texto(_rgb(d["--tema-cabecalho"])),
         }
         assert v == esperado, nome
     # Só no Amarelo a letra em cima é preta e a letra solta é mais escura que a cor.
@@ -135,7 +139,10 @@ def test_nenhuma_regra_escreve_o_azul_do_tema_a_mao():
         r"rgb\(3[67],99,235\)|rgb\(29,78,216\)|rgb\(239,246,255\)|rgb\(219,234,254\)|rgb\(191,219,254\)|rgb\(147,197,253\)|rgb\(96,165,250\)|#285be7"
     )
     achadas = []
-    for seletor, corpo in re.findall(r"([^{}]+)\{([^{}]*)\}", css):
+    # M-238 (02/12/2026): no papel as cores voltam aos azuis de sempre — o único lugar, fora do :root,
+    # que repete esses valores (conferido com o :root em test_m238_cabecalho_das_listas_e_no_papel_as_cores_de_sempre).
+    papel = re.search(r"@media print\{(:root\[data-tema\]\{[^}]*\})\}", css).group(1)
+    for seletor, corpo in re.findall(r"([^{}]+)\{([^{}]*)\}", css.replace(papel, "")):
         seletor = re.sub(r"/\*.*?\*/", "", seletor, flags=re.S).strip()
         if seletor == ":root" or seletor.endswith(AZUL_DE_AVISO):
             continue
@@ -197,3 +204,52 @@ def test_a_tela_aceita_so_os_nomes_do_davinci_e_le_do_proprio_site():
         in js
     )
     assert "davinci_tema" not in js and "document.cookie" not in js
+
+
+# M-238 (02/12/2026): a cor do cabeçalho das 4 listas (Produtos, Anúncios, Produto x Anúncio, Pedidos 2) e
+# da linha com o mouse é a --tema-cabecalho do DaVinci; a letra do cabeçalho, a --tema-cabecalho-texto
+# (preta). No papel, como antes do tema: as cores voltam aos azuis de sempre (as regras das listas são só da
+# tela; test_produtos2_visual.py).
+def test_m238_cabecalho_das_listas_e_no_papel_as_cores_de_sempre():
+    css = _css()
+    padrao = _variaveis(re.search(r"\n:root\{(--tema-cabecalho:[^}]*)\}", css).group(1))
+    # Sem tema e no Azul: o cinza do traço das linhas; a letra, o preto das células.
+    assert padrao == {
+        "--tema-cabecalho": "rgb(229,231,235)",
+        "--tema-cabecalho-texto": "rgb(15,23,41)",
+    }
+    erp = _do_erp()
+    # O Roxo é o exemplo do pedido: o cabeçalho e a linha do Pedidos 2 com o mouse em rgb(228,220,252).
+    assert {n: v["--tema-cabecalho"] for n, v in erp.items()} == {
+        "amarelo": "rgb(254,249,195)",
+        "azul-marinho": "rgb(207,226,250)",
+        "rosa": "rgb(252,216,234)",
+        "roxo": "rgb(228,220,252)",
+        "verde": "rgb(214,236,222)",
+    }
+    # A letra do cabeçalho não muda com a cor: nenhum bloco de cor a troca.
+    assert all("--tema-cabecalho-texto" not in v for v in erp.values())
+    # No papel: os mesmos valores do :root (o Azul de sempre), por cima de qualquer cor.
+    papel = _variaveis(re.search(r"\n@media print\{:root\[data-tema\]\{([^}]*)\}\}", css).group(1))
+    assert all(v.endswith("!important") for v in papel.values())
+    assert {k: v.removesuffix("!important") for k, v in papel.items()} == {
+        **AZUL,
+        "--accent": "#285be7",
+        "--blue": "initial",  # o --blue não existe sem tema: cada regra volta à reserva dela
+        **padrao,
+    }
+
+
+@pytest.mark.skipif(not GLOBALS.exists(), reason="sem o apps/web por perto")
+def test_m238_cabecalho_igual_ao_do_davinci():
+    davinci = _do_davinci()
+    raiz = _variaveis(
+        re.search(r":root\s*\{(.*?)\n  \}", GLOBALS.read_text(encoding="utf-8"), re.S).group(1)
+    )
+    css = _css()
+    padrao = _variaveis(re.search(r"\n:root\{(--tema-cabecalho:[^}]*)\}", css).group(1))
+    assert _texto(_rgb(davinci["azul"]["--tema-cabecalho"])) == padrao["--tema-cabecalho"]
+    assert _texto(_rgb(raiz["--tema-cabecalho"])) == padrao["--tema-cabecalho"]
+    assert _texto(_rgb(raiz["--tema-cabecalho-texto"])) == padrao["--tema-cabecalho-texto"]
+    for nome, v in _do_erp().items():
+        assert v["--tema-cabecalho"] == _texto(_rgb(davinci[nome]["--tema-cabecalho"])), nome

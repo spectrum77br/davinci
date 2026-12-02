@@ -265,6 +265,7 @@ onBeforeUnmount(pararDeAcompanhar)
   min-height: 600px;
   border: 0;
   border-radius: 0.5rem;
-  background: #f7f9fb;
+  /* M-238 (02/12/2026): branco, como o fundo da tela de dentro (bling-layout.css, com o tema). */
+  background: #fff;
 }
 </style>
