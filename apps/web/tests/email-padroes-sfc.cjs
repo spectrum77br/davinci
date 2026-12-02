@@ -24,18 +24,22 @@ assert.doesNotMatch(descriptor.template.content + descriptor.scriptSetup.content
   const tpl = descriptor.template.content
   const ths = [...tpl.matchAll(/<th\b[^>]*>([^<]*)<\/th>/g)].map((m) => m[1])
   assert.deepEqual(ths, ['Marca', 'Empresa', 'Site', '{{ tipoLabel(t) }}'], 'Empresa e Site logo depois de Marca, antes de SAC e Admin')
-  assert.equal((tpl.match(/class="px-2 py-2 text-left text-\[11px\] font-semibold leading-\[14px\] text-foreground/g) || []).length, 4, 'cabeçalho 11px/600 na cor do texto, sem maiúsculas')
-  assert.doesNotMatch(tpl.slice(tpl.indexOf('<table'), tpl.indexOf('</table>')), /uppercase/)
-  assert.match(tpl, /class="h-\[34px\] border-t hover:bg-muted\/30"/, 'linhas de 34px')
-  assert.equal((tpl.match(/class="h-6 w-full rounded border border-input bg-background px-2 text-xs"/g) || []).length, 2, 'Site e SAC/Admin com 24px')
-  assert.match(tpl, /placeholder="https:\/\/…"[\s\S]{0,200}@blur="gravarSite\(row\)"/, 'Site grava ao sair do campo')
+  // M-241 (02/12/2026): tabela no padrão do tema (.tabela-padrao): cabeçalho 11px/700 na cor do
+  // tema (no <th> só o recuo e a largura), linha com o mouse inteira na cor do tema, uma moldura
+  // só (0,75px, raio 4px); campos da célula como texto simples, com a borda só no foco.
+  assert.match(tpl, /<div class="rounded border-\[0\.75px\] overflow-auto">\s*<table class="tabela-padrao w-full text-sm border-collapse">\s*<thead><tr>/)
+  assert.equal((tpl.match(/<th (v-for="t in grid\.tipos" :key="t" )?class="px-2 py-2 min-w-\[\d+px\]">/g) || []).length, 4, 'cabeçalho só com o recuo e a largura')
+  assert.doesNotMatch(tpl.slice(tpl.indexOf('<table'), tpl.indexOf('</table>')), /uppercase|text-\[11px\] font-semibold|hover:bg-muted\/30|border-t /)
+  assert.match(tpl, /class="h-\[34px\]" :data-marca/, 'linhas de 34px')
+  assert.equal((tpl.match(/class="h-6 w-full rounded border border-transparent bg-transparent px-2 text-xs text-center focus:border-input focus:outline-none"/g) || []).length, 2, 'Site e SAC/Admin com 24px, texto simples, borda só no foco')
+  assert.match(tpl, /placeholder="https:\/\/…"[\s\S]{0,300}@blur="gravarSite\(row\)"/, 'Site grava ao sair do campo')
   assert.match(tpl, /class="btn btn-sm btn-ghost h-6 py-0"[\s\S]{0,320}padrão/, '"padrão" com 24px')
   assert.match(tpl, /class="btn btn-sm btn-primary h-6 py-0"[^>]*data-acao="salvar"/, '"Salvar" com 24px')
   const menu = tpl.slice(tpl.indexOf('data-menu-empresa'), tpl.indexOf('</PopoverContent>'))
   assert.match(menu, /w-64/, 'menu de 256px')
   assert.match(menu, /rounded-md border bg-background p-2 shadow-lg/, 'recuo 8px, raio 8px, sombra')
   assert.match(menu, /leading-6/, 'opções com linha de 24px')
-  assert.match(menu, /type="checkbox" class="size-4 shrink-0"/, 'caixinha de 16px')
+  assert.match(menu, /type="checkbox" class="size-4 shrink-0 accent-primary"/, 'caixinha de 16px na cor do tema')
   assert.doesNotMatch(menu, /Marcar todas|Limpar/)
   assert.doesNotMatch(tpl.slice(tpl.indexOf('data-coluna="empresa"'), tpl.indexOf('data-coluna="site"')), /Chevron/, 'Empresa sem seta')
   // Fica: a frase do título, o recarregar e os textos de baixo.

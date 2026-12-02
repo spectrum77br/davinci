@@ -473,7 +473,8 @@ function badgeLabel(status: string): string {
     <RouteTabs :tabs="TABS_NF" />
     <div class="flex flex-wrap items-center justify-between gap-2">
       <div>
-        <h1 class="text-xl font-semibold">Painel de Faturamento (NF)</h1>
+        <!-- M-241 (02/12/2026): título da tela 22px/600, −0,55px (como o PageHeader). -->
+        <h1 class="text-[22px] font-semibold tracking-[-0.55px]">Painel de Faturamento (NF)</h1>
         <p class="text-sm text-muted-foreground">
           Status por etapa (faturamento → etiqueta → impressão) dos pedidos das contas com cadastro de NF.
         </p>
@@ -560,28 +561,33 @@ function badgeLabel(status: string): string {
       {{ error }}
     </div>
 
-    <!-- Tabela -->
-    <div class="overflow-x-auto rounded-md border">
-      <table class="min-w-[1000px] w-full text-sm">
-        <thead class="bg-muted/50 text-left">
+    <!-- Tabela. M-241 (02/12/2026): no padrão do tema (.tabela-padrao, globals.css): cabeçalho e
+         linha com o mouse na cor do tema, células brancas 12px/400 pretas, tudo no centro (a Data
+         também: é data) e à esquerda só a caixinha, só o traço horizontal; uma moldura só, a de
+         fora (0,75px, raio 4px); caixinhas na cor do tema (accent-primary). Saíram o fundo, o
+         negrito, o traço e o hover próprios, que venciam os comuns. Os selos das etapas ficam. -->
+    <div class="overflow-x-auto rounded border-[0.75px]">
+      <table class="tabela-padrao min-w-[1000px] w-full text-sm">
+        <thead>
           <tr>
             <th v-if="canEdit" class="px-3 py-2">
               <input
                 type="checkbox"
+                class="accent-primary"
                 :checked="allFilteredSelected"
                 :disabled="!filteredRows.length"
                 @change="toggleAll"
               />
             </th>
-            <th class="px-3 py-2 font-medium">Data</th>
-            <th class="px-3 py-2 font-medium">Pedido Bling</th>
-            <th class="px-3 py-2 font-medium">Pedido Marketplace</th>
-            <th class="px-3 py-2 font-medium">Plataforma</th>
-            <th class="px-3 py-2 font-medium">Conta</th>
-            <th class="px-3 py-2 font-medium">Status Bling</th>
-            <th class="px-3 py-2 font-medium">Faturamento</th>
-            <th class="px-3 py-2 font-medium">Etiqueta</th>
-            <th class="px-3 py-2 font-medium">Impressão</th>
+            <th class="px-3 py-2 text-center">Data</th>
+            <th class="px-3 py-2">Pedido Bling</th>
+            <th class="px-3 py-2">Pedido Marketplace</th>
+            <th class="px-3 py-2">Plataforma</th>
+            <th class="px-3 py-2">Conta</th>
+            <th class="px-3 py-2">Status Bling</th>
+            <th class="px-3 py-2">Faturamento</th>
+            <th class="px-3 py-2">Etiqueta</th>
+            <th class="px-3 py-2">Impressão</th>
           </tr>
         </thead>
         <tbody>
@@ -595,16 +601,17 @@ function badgeLabel(status: string): string {
               Nenhum pedido. As contas precisam ter um cadastro de NF (Faturador/Etiqueta/Impressão) atribuído na tela Contas.
             </td>
           </tr>
-          <tr v-for="r in pagedRows" :key="r.pedido_bling" class="border-t hover:bg-muted/30">
+          <tr v-for="r in pagedRows" :key="r.pedido_bling">
             <td v-if="canEdit" class="px-3 py-2">
               <input
                 type="checkbox"
+                class="accent-primary"
                 :checked="selected.has(r.pedido_bling)"
                 @change="toggle(r.pedido_bling)"
               />
             </td>
-            <td class="whitespace-nowrap px-3 py-2">{{ fmtData(r.data) }}</td>
-            <td class="whitespace-nowrap px-3 py-2 font-medium">{{ r.pedido_bling }}</td>
+            <td class="whitespace-nowrap px-3 py-2 text-center">{{ fmtData(r.data) }}</td>
+            <td class="whitespace-nowrap px-3 py-2">{{ r.pedido_bling }}</td>
             <td class="whitespace-nowrap px-3 py-2">{{ r.pedido_marketplace || '—' }}</td>
             <td class="whitespace-nowrap px-3 py-2">{{ r.plataforma || '—' }}</td>
             <td class="whitespace-nowrap px-3 py-2">{{ r.conta || '—' }}</td>
@@ -779,17 +786,18 @@ function badgeLabel(status: string): string {
             <div v-if="confereRes.prazo_dias != null">Prazo: {{ confereRes.prazo_dias }} dia(s)</div>
             <div v-if="confereRes.diferenca != null">Folga: <strong>{{ fmtBrl(confereRes.diferenca) }}</strong></div>
           </div>
-          <div v-if="confereRes.cotacoes.length" class="overflow-x-auto rounded-md border">
-            <table class="w-full text-xs">
-              <thead class="bg-muted/50 text-left">
+          <!-- M-241 (02/12/2026): as cotações no padrão do tema (.tabela-padrao), moldura única. -->
+          <div v-if="confereRes.cotacoes.length" class="overflow-x-auto rounded border-[0.75px]">
+            <table class="tabela-padrao w-full text-xs">
+              <thead>
                 <tr>
-                  <th class="px-2 py-1 font-medium">Transportadora</th>
-                  <th class="px-2 py-1 font-medium">Preço</th>
-                  <th class="px-2 py-1 font-medium">Prazo</th>
+                  <th class="px-2 py-1">Transportadora</th>
+                  <th class="px-2 py-1">Preço</th>
+                  <th class="px-2 py-1">Prazo</th>
                 </tr>
               </thead>
               <tbody>
-                <tr v-for="(c, i) in confereRes.cotacoes" :key="i" class="border-t">
+                <tr v-for="(c, i) in confereRes.cotacoes" :key="i">
                   <td class="px-2 py-1">{{ c.empresa }} {{ c.servico_nome }}</td>
                   <td class="px-2 py-1">{{ c.erro ? '—' : fmtBrl(c.preco) }}</td>
                   <td class="px-2 py-1">{{ c.erro ? c.erro : (c.prazo_dias != null ? `${c.prazo_dias}d` : '—') }}</td>

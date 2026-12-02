@@ -127,10 +127,14 @@ const duimpValendo = computed(() => props.node.duimp_padrao || props.duimpHerdad
 </script>
 
 <template>
-  <tr class="hover:bg-accent/30">
+  <!-- M-241 (02/12/2026): célula no padrão da .tabela-padrao (globals.css): sem borda, letra,
+       negrito nem alinhamento próprios (tudo no centro; à esquerda o Nome e a DUIMP); o hover é o
+       da tabela (linha inteira na cor do tema). Ficam o contorno azul de edição e o verde ao
+       gravar; a linha nova (azul) fica como está, só sem a linha vertical. -->
+  <tr>
     <!-- name + indent + chevron -->
     <td
-      class="border border-border px-3 py-1.5 text-sm cursor-pointer"
+      class="px-3 py-1.5 cursor-pointer"
       :class="{
         'ring-2 ring-blue-500 ring-inset bg-background': isEditing(node.id, 'name'),
         'bg-emerald-50 dark:bg-emerald-900/20': isFlashed(node.id, 'name'),
@@ -160,7 +164,7 @@ const duimpValendo = computed(() => props.node.duimp_padrao || props.duimpHerdad
           @keydown.enter.prevent="emit('commit-edit')"
           @keydown.escape.prevent="emit('cancel-edit')"
         />
-        <span v-else class="flex-1" :class="{ 'opacity-50': !node.active, 'font-semibold': depth === 0 }">
+        <span v-else class="flex-1" :class="{ 'opacity-50': !node.active }">
           {{ node.name }}
         </span>
 
@@ -170,7 +174,7 @@ const duimpValendo = computed(() => props.node.duimp_padrao || props.duimpHerdad
 
     <!-- min_margin (subtypes only) -->
     <td
-      class="border border-border px-3 py-1.5 text-xs text-right cursor-pointer"
+      class="px-3 py-1.5 cursor-pointer"
       :class="{
         'ring-2 ring-blue-500 ring-inset bg-background': isEditing(node.id, 'min_margin'),
         'bg-emerald-50 dark:bg-emerald-900/20': isFlashed(node.id, 'min_margin'),
@@ -184,7 +188,7 @@ const duimpValendo = computed(() => props.node.duimp_padrao || props.duimpHerdad
         type="number"
         step="0.1"
         placeholder="%"
-        class="w-full text-xs bg-transparent outline-none text-right"
+        class="w-full text-xs bg-transparent outline-none text-center"
         @input="(e: any) => emit('update:edit-value', e.target.value)"
         @blur="emit('commit-edit')"
         @keydown.enter.prevent="emit('commit-edit')"
@@ -203,12 +207,12 @@ const duimpValendo = computed(() => props.node.duimp_padrao || props.duimpHerdad
     <!-- Condição Especial: exceções da margem (segmento + subsegmentos) por
          período, nome e/ou SKU. Clique abre o modal de gerenciamento na página. -->
     <td
-      class="border border-border px-2 py-1.5 text-xs"
-      :class="canEdit ? 'cursor-pointer hover:bg-amber-50/60 dark:hover:bg-amber-900/10' : ''"
+      class="px-2 py-1.5"
+      :class="canEdit ? 'cursor-pointer' : ''"
       :title="canEdit ? 'Gerenciar condições especiais' : undefined"
       @click="canEdit && emit('open-special', node)"
     >
-      <div class="flex flex-wrap items-center gap-1">
+      <div class="flex flex-wrap items-center justify-center gap-1">
         <template v-if="vigentes(node).length <= MAX_CHIPS">
           <span
             v-for="sd in vigentes(node)"
@@ -235,7 +239,7 @@ const duimpValendo = computed(() => props.node.duimp_padrao || props.duimpHerdad
     <td
       v-for="f in dimFields"
       :key="f"
-      class="border border-border px-3 py-1.5 text-xs text-right cursor-pointer"
+      class="px-3 py-1.5 cursor-pointer"
       :class="{
         'ring-2 ring-blue-500 ring-inset bg-background': isEditing(node.id, f),
         'bg-emerald-50 dark:bg-emerald-900/20': isFlashed(node.id, f),
@@ -249,7 +253,7 @@ const duimpValendo = computed(() => props.node.duimp_padrao || props.duimpHerdad
         type="number"
         step="0.001"
         min="0"
-        class="w-full text-xs bg-transparent outline-none text-right"
+        class="w-full text-xs bg-transparent outline-none text-center"
         @input="(e: any) => emit('update:edit-value', e.target.value)"
         @blur="emit('commit-edit')"
         @keydown.enter.prevent="emit('commit-edit')"
@@ -262,7 +266,7 @@ const duimpValendo = computed(() => props.node.duimp_padrao || props.duimpHerdad
 
     <!-- DUIMP padrão (raiz e subsegmentos) -->
     <td
-      class="border border-border px-3 py-1.5 text-xs max-w-64"
+      class="px-3 py-1.5 max-w-64 text-left"
       :class="{
         'cursor-pointer': canEdit,
         'ring-2 ring-blue-500 ring-inset bg-background': isEditing(node.id, 'duimp_padrao'),
@@ -290,7 +294,7 @@ const duimpValendo = computed(() => props.node.duimp_padrao || props.duimpHerdad
     </td>
 
     <!-- active -->
-    <td class="border border-border px-3 py-1.5 text-center">
+    <td class="px-3 py-1.5">
       <button
         v-if="canEdit"
         class="px-2 py-0.5 rounded text-[11px] font-medium"
@@ -308,11 +312,11 @@ const duimpValendo = computed(() => props.node.duimp_padrao || props.duimpHerdad
     </td>
 
     <!-- actions -->
-    <td class="border border-border px-1 py-1 text-center">
+    <td class="px-1 py-1">
       <div class="flex items-center gap-1 justify-center">
         <button
           v-if="canEdit"
-          class="p-1 text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-900/30 rounded"
+          class="p-1 text-primary hover:bg-primary/10 rounded"
           title="Adicionar subsegmento"
           @click="emit('open-add', node.id)"
         >
@@ -332,7 +336,7 @@ const duimpValendo = computed(() => props.node.duimp_padrao || props.duimpHerdad
 
   <!-- add child inline -->
   <tr v-if="addingUnder === node.id" class="bg-blue-50/40 dark:bg-blue-900/10">
-    <td class="border border-border px-3 py-1.5" :style="{ paddingLeft: `${32 + depth * 20}px` }">
+    <td class="px-3 py-1.5" :style="{ paddingLeft: `${32 + depth * 20}px` }">
       <input
         id="seg-new-input"
         :value="newName"
@@ -344,12 +348,12 @@ const duimpValendo = computed(() => props.node.duimp_padrao || props.duimpHerdad
         @keydown.escape="emit('close-add')"
       />
     </td>
-    <td class="border border-border text-xs text-muted-foreground px-3 text-right">—</td>
-    <td class="border border-border text-xs text-muted-foreground px-3">—</td>
-    <td v-for="f in dimFields" :key="f" class="border border-border text-xs text-muted-foreground px-3 text-right">—</td>
-    <td class="border border-border text-xs text-muted-foreground px-3">—</td>
-    <td class="border border-border text-xs text-muted-foreground px-3 text-center">—</td>
-    <td class="border border-border px-1 py-1 text-center">
+    <td class="text-xs text-muted-foreground px-3 text-right">—</td>
+    <td class="text-xs text-muted-foreground px-3">—</td>
+    <td v-for="f in dimFields" :key="f" class="text-xs text-muted-foreground px-3 text-right">—</td>
+    <td class="text-xs text-muted-foreground px-3">—</td>
+    <td class="text-xs text-muted-foreground px-3 text-center">—</td>
+    <td class="px-1 py-1 text-center">
       <div class="flex gap-0.5 justify-center">
         <button class="p-1 text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-900/30 rounded" :disabled="adding" @click="emit('submit-add')">
           <Loader2 v-if="adding" class="h-3.5 w-3.5 animate-spin" />

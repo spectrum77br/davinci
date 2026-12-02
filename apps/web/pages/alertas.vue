@@ -236,7 +236,9 @@ await carregar()
     </PageHeader>
 
     <!-- Barra (M-19): no padrão da Tabela de Preços — campo e botões com 28px
-         (h-7), popovers com caixas e "Marcar todas · Limpar". -->
+         (h-7), popovers com caixas e "Marcar todas · Limpar".
+         M-241 (02/12/2026): nos 3 popovers, caixinhas (accent-primary) e os links
+         "Marcar todas · Limpar" (text-primary) na cor do tema, como em Cadastros. -->
     <div class="flex flex-wrap items-center gap-2">
       <div class="relative flex-1 min-w-[200px] max-w-sm">
         <Search class="absolute left-2 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
@@ -259,15 +261,15 @@ await carregar()
         <PopoverPortal>
           <PopoverContent side="bottom" align="start" :side-offset="4" :collision-padding="8" class="z-[70] w-56 max-w-[calc(100vw-16px)] rounded-md border bg-background p-2 shadow-lg">
             <div class="flex items-center gap-2 px-1 pb-1 text-xs">
-              <button type="button" class="text-blue-700 hover:underline dark:text-blue-300" @click="marcarEquipes(true)">Marcar todas</button>
+              <button type="button" class="text-primary hover:underline" @click="marcarEquipes(true)">Marcar todas</button>
               <span class="text-muted-foreground">·</span>
-              <button type="button" class="text-blue-700 hover:underline dark:text-blue-300" @click="marcarEquipes(false)">Limpar</button>
+              <button type="button" class="text-primary hover:underline" @click="marcarEquipes(false)">Limpar</button>
             </div>
             <div class="max-h-72 overflow-y-auto border-t pt-1">
               <label v-for="v in op.equipes" :key="v" class="flex cursor-pointer items-center gap-2 rounded px-1 py-1 text-sm hover:bg-muted/50">
                 <input
                   type="checkbox"
-                  class="size-4"
+                  class="size-4 accent-primary"
                   :checked="!equipesDesmarcadas.includes(v)"
                   :data-equipe="v"
                   @change="equipesDesmarcadas = alternar(equipesDesmarcadas, v, ($event.target as HTMLInputElement).checked)"
@@ -290,15 +292,15 @@ await carregar()
         <PopoverPortal>
           <PopoverContent side="bottom" align="start" :side-offset="4" :collision-padding="8" class="z-[70] w-56 max-w-[calc(100vw-16px)] rounded-md border bg-background p-2 shadow-lg">
             <div class="flex items-center gap-2 px-1 pb-1 text-xs">
-              <button type="button" class="text-blue-700 hover:underline dark:text-blue-300" @click="marcarPlataformas(true)">Marcar todas</button>
+              <button type="button" class="text-primary hover:underline" @click="marcarPlataformas(true)">Marcar todas</button>
               <span class="text-muted-foreground">·</span>
-              <button type="button" class="text-blue-700 hover:underline dark:text-blue-300" @click="marcarPlataformas(false)">Limpar</button>
+              <button type="button" class="text-primary hover:underline" @click="marcarPlataformas(false)">Limpar</button>
             </div>
             <div class="max-h-72 overflow-y-auto border-t pt-1">
               <label v-for="p in op.plataformas" :key="p" class="flex cursor-pointer items-center gap-2 rounded px-1 py-1 text-sm hover:bg-muted/50">
                 <input
                   type="checkbox"
-                  class="size-4"
+                  class="size-4 accent-primary"
                   :checked="!plataformasDesmarcadas.includes(p)"
                   :data-plataforma="p"
                   @change="plataformasDesmarcadas = alternar(plataformasDesmarcadas, p, ($event.target as HTMLInputElement).checked)"
@@ -326,15 +328,15 @@ await carregar()
               <input v-model="buscaConta" placeholder="Buscar conta…" class="h-7 w-full border rounded pl-7 pr-2 text-sm bg-background" data-campo="contas-busca" />
             </div>
             <div class="flex items-center gap-2 px-1 pb-1 text-xs">
-              <button type="button" class="text-blue-700 hover:underline dark:text-blue-300" @click="marcarContas(true)">Marcar todas</button>
+              <button type="button" class="text-primary hover:underline" @click="marcarContas(true)">Marcar todas</button>
               <span class="text-muted-foreground">·</span>
-              <button type="button" class="text-blue-700 hover:underline dark:text-blue-300" @click="marcarContas(false)">Limpar</button>
+              <button type="button" class="text-primary hover:underline" @click="marcarContas(false)">Limpar</button>
             </div>
             <div class="max-h-72 overflow-y-auto border-t pt-1">
               <label v-for="c in contasBuscadas" :key="c.id" class="flex cursor-pointer items-center gap-2 rounded px-1 py-1 text-sm hover:bg-muted/50">
                 <input
                   type="checkbox"
-                  class="size-4"
+                  class="size-4 accent-primary"
                   :checked="!contasDesmarcadas.includes(c.id)"
                   :data-conta="c.id"
                   @change="contasDesmarcadas = alternar(contasDesmarcadas, c.id, ($event.target as HTMLInputElement).checked)"
@@ -361,15 +363,15 @@ await carregar()
         <PopoverPortal>
           <PopoverContent side="bottom" align="start" :side-offset="4" :collision-padding="8" class="z-[70] w-48 max-w-[calc(100vw-16px)] rounded-md border bg-background p-2 shadow-lg">
             <label class="flex cursor-pointer items-center gap-2 rounded px-1 py-1 text-sm hover:bg-muted/50">
-              <input v-model="layoutTodos" type="checkbox" class="size-4" data-campo="layout-todos" />
+              <input v-model="layoutTodos" type="checkbox" class="size-4 accent-primary" data-campo="layout-todos" />
               Todos
             </label>
             <label class="flex cursor-pointer items-center gap-2 rounded px-1 py-1 text-sm hover:bg-muted/50">
-              <input v-model="mostrarNaoLidos" type="checkbox" class="size-4" data-campo="layout-nao-lidos" />
+              <input v-model="mostrarNaoLidos" type="checkbox" class="size-4 accent-primary" data-campo="layout-nao-lidos" />
               Não lidos
             </label>
             <label class="flex cursor-pointer items-center gap-2 rounded px-1 py-1 text-sm hover:bg-muted/50">
-              <input v-model="mostrarLidos" type="checkbox" class="size-4" data-campo="layout-lidos" />
+              <input v-model="mostrarLidos" type="checkbox" class="size-4 accent-primary" data-campo="layout-lidos" />
               Lidos
             </label>
           </PopoverContent>
@@ -383,35 +385,38 @@ await carregar()
 
     <p v-if="erro" class="text-sm text-red-600">{{ erro }}</p>
 
-    <!-- Tabela (M-19): no padrão da Tabela de Preços — cabeçalho 11px
-         semibold com 24px, linhas de 34px, moldura com rolagem. -->
-    <div class="overflow-auto rounded border max-h-[70vh]">
-      <table class="w-full text-xs border-collapse">
-        <thead class="bg-background sticky top-0 z-10">
-          <tr class="text-[11px] font-semibold leading-[14px]">
+    <!-- Tabela (M-19): cabeçalho com 24px, linhas de 34px, moldura com rolagem.
+         M-241 (02/12/2026): no padrão do tema (.tabela-padrao, globals.css): cabeçalho e linha com
+         o mouse na cor do tema, células brancas 12px/400 pretas, tudo no centro (o Quando também:
+         é data) e à esquerda só o Aviso e o Detalhe (textos compridos), só o traço horizontal;
+         uma moldura só, a de fora (0,75px, raio 4px). O Aviso não lido segue em negrito. -->
+    <div class="overflow-auto rounded border-[0.75px] max-h-[70vh]">
+      <table class="tabela-padrao w-full text-xs border-collapse">
+        <thead class="sticky top-0 z-10">
+          <tr>
             <th class="h-6 w-6 px-2 py-0" aria-label="Gravidade" />
-            <th class="h-6 px-2 py-0 text-left whitespace-nowrap">Quando</th>
-            <th class="h-6 px-2 py-0 text-center">Equipe</th>
-            <th class="h-6 px-2 py-0 text-center">Plataforma</th>
-            <th class="h-6 px-2 py-0 text-left">Conta</th>
-            <th class="h-6 px-2 py-0 text-left">Tipo</th>
+            <th class="h-6 px-2 py-0 whitespace-nowrap">Quando</th>
+            <th class="h-6 px-2 py-0">Equipe</th>
+            <th class="h-6 px-2 py-0">Plataforma</th>
+            <th class="h-6 px-2 py-0">Conta</th>
+            <th class="h-6 px-2 py-0">Tipo</th>
             <th class="h-6 px-2 py-0 text-left">Aviso</th>
             <th class="h-6 px-2 py-0 text-left">Detalhe</th>
             <th class="h-6 w-8 px-2 py-0" aria-label="Marcar lido" />
           </tr>
         </thead>
         <tbody>
-          <tr v-for="a in items" :key="a.id" class="h-[34px] border-t hover:bg-muted/20" data-linha-alerta>
+          <tr v-for="a in items" :key="a.id" class="h-[34px]" data-linha-alerta>
             <td class="px-2 text-center">
               <span class="inline-block size-2 rounded-full" :class="corGravidade(a.severity)" :title="nomeGravidade(a.severity)" />
             </td>
-            <td class="px-2 whitespace-nowrap tabular-nums text-muted-foreground">{{ quando(a.created_at) }}</td>
+            <td class="px-2 whitespace-nowrap tabular-nums">{{ quando(a.created_at) }}</td>
             <td class="px-2 text-center whitespace-nowrap">{{ rotuloEquipe(a) }}</td>
             <td class="px-2 text-center whitespace-nowrap">{{ plataformaDaLinha(a) }}</td>
             <td class="px-2 whitespace-nowrap max-w-[160px] truncate" :title="contaDaLinha(a)">{{ contaDaLinha(a) }}</td>
             <td class="px-2 whitespace-nowrap">{{ a.tipo || '—' }}</td>
-            <td class="px-2 max-w-[320px] truncate" :class="!a.read_at && 'font-semibold'" :title="a.title">{{ a.title }}</td>
-            <td class="px-2 max-w-[420px] truncate text-muted-foreground" :title="a.message || ''">{{ a.message || '—' }}</td>
+            <td class="px-2 max-w-[320px] truncate text-left" :class="!a.read_at && 'font-semibold'" :title="a.title">{{ a.title }}</td>
+            <td class="px-2 max-w-[420px] truncate text-left" :title="a.message || ''">{{ a.message || '—' }}</td>
             <td class="px-2 text-center">
               <button
                 v-if="!a.read_at"

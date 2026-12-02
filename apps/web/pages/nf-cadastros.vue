@@ -322,19 +322,21 @@ await loadFaturadores()
   <div class="space-y-4">
     <RouteTabs :tabs="TABS_NF" />
     <div class="flex flex-wrap items-center gap-3">
-      <h1 class="text-2xl font-semibold">NF — Cadastros</h1>
+      <!-- M-241 (02/12/2026): título da tela 22px/600, −0,55px (como o PageHeader). -->
+      <h1 class="text-[22px] font-semibold tracking-[-0.55px]">NF — Cadastros</h1>
       <Button size="sm" variant="ghost" :disabled="loading" @click="loadCurrent">
         <RefreshCw class="size-4 mr-1" /> recarregar
       </Button>
     </div>
 
-    <!-- Tabs -->
-    <div class="flex gap-1 border-b">
+    <!-- Tabs. M-241 (02/12/2026): no padrão das abas do tema (globals.css: .abas-padrao,
+         .aba-padrao e .aba-ativa): botões de 34px, a ativa na cor do tema; sem o sublinhado. -->
+    <div class="abas-padrao">
       <button
         v-for="t in TABS"
         :key="t.key"
-        class="px-4 py-2 text-sm font-medium border-b-2 -mb-px transition-colors"
-        :class="tab === t.key ? 'border-primary text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground'"
+        class="aba-padrao"
+        :class="{ 'aba-ativa': tab === t.key }"
         @click="tab = t.key"
       >
         {{ t.label }}
@@ -355,38 +357,44 @@ await loadFaturadores()
         </Button>
       </div>
 
-      <div class="hidden md:block border rounded-md overflow-x-auto">
-        <table class="w-full text-sm min-w-[900px] border-collapse [&_th]:border [&_td]:border [&_th]:border-border [&_td]:border-border">
-          <thead class="bg-muted/40 text-left">
+      <!-- M-241 (02/12/2026): as três tabelas (Faturador, Etiqueta, Impressão) no padrão do tema
+           (.tabela-padrao, globals.css): cabeçalho e linha com o mouse na cor do tema, células
+           brancas 12px/400 pretas na letra do sistema (% e NCM sem mono), tudo no centro e à
+           esquerda só a 1ª coluna e a Observação (texto comprido), sem linha vertical; uma
+           moldura só, a de fora (0,75px, raio 4px). Saíram a grade da table, o fundo, o hover, o
+           negrito, o cinza e o alinhamento próprios, que venciam os comuns. -->
+      <div class="hidden md:block rounded border-[0.75px] overflow-x-auto">
+        <table class="tabela-padrao w-full text-sm min-w-[900px] border-collapse">
+          <thead>
             <tr class="whitespace-nowrap">
               <th class="px-3 py-2">Nome</th>
               <th class="px-3 py-2">Modo</th>
-              <th class="px-3 py-2 text-center">NF cheia</th>
-              <th class="px-3 py-2 text-center" title="Sim = a nota leva o número da DUIMP cadastrado na Importação do produto">Obs DUIMP</th>
-              <th class="px-3 py-2 text-right">%</th>
+              <th class="px-3 py-2">NF cheia</th>
+              <th class="px-3 py-2" title="Sim = a nota leva o número da DUIMP cadastrado na Importação do produto">Obs DUIMP</th>
+              <th class="px-3 py-2">%</th>
               <th class="px-3 py-2">SKU</th>
               <th class="px-3 py-2">Nome produto</th>
               <th class="px-3 py-2">NCM</th>
               <th class="px-3 py-2">AdsPower</th>
               <th class="px-3 py-2">Usuário</th>
-              <th class="px-3 py-2 text-center">Senha</th>
+              <th class="px-3 py-2">Senha</th>
             </tr>
           </thead>
           <tbody>
-            <tr v-for="f in sortedFaturadores" :key="f.id" class="border-t hover:bg-muted/20 cursor-pointer" @click="openFatEdit(f)">
-              <td class="px-3 py-2 whitespace-nowrap font-medium">{{ f.nome }}</td>
-              <td class="px-3 py-2 whitespace-nowrap text-muted-foreground">{{ modoLabel(f.modo) }}</td>
+            <tr v-for="f in sortedFaturadores" :key="f.id" class="cursor-pointer" @click="openFatEdit(f)">
+              <td class="px-3 py-2 whitespace-nowrap">{{ f.nome }}</td>
+              <td class="px-3 py-2 whitespace-nowrap">{{ modoLabel(f.modo) }}</td>
               <td class="px-3 py-2 text-center">{{ f.nf_cheia ? 'Sim' : '—' }}</td>
               <td class="px-3 py-2 text-center">{{ f.observacao_duimp ? 'Sim' : '—' }}</td>
-              <td class="px-3 py-2 whitespace-nowrap text-right font-mono">{{ fmtPercentual(f.percentual) }}</td>
-              <td class="px-3 py-2 whitespace-nowrap text-muted-foreground">{{ f.sku_fonte || '—' }}</td>
-              <td class="px-3 py-2 whitespace-nowrap text-muted-foreground">{{ f.nome_fonte || '—' }}</td>
-              <td class="px-3 py-2 whitespace-nowrap text-muted-foreground" :title="f.ncm_fonte === 'importacao' ? 'NCM do produto de importação; padrão como reserva' : undefined">
-                <template v-if="f.ncm_fonte === 'importacao'">produto importação<span v-if="f.ncm" class="font-mono"> ({{ f.ncm }})</span></template>
-                <span v-else class="font-mono">{{ f.ncm || '—' }}</span>
+              <td class="px-3 py-2 whitespace-nowrap">{{ fmtPercentual(f.percentual) }}</td>
+              <td class="px-3 py-2 whitespace-nowrap">{{ f.sku_fonte || '—' }}</td>
+              <td class="px-3 py-2 whitespace-nowrap">{{ f.nome_fonte || '—' }}</td>
+              <td class="px-3 py-2 whitespace-nowrap" :title="f.ncm_fonte === 'importacao' ? 'NCM do produto de importação; padrão como reserva' : undefined">
+                <template v-if="f.ncm_fonte === 'importacao'">produto importação<span v-if="f.ncm"> ({{ f.ncm }})</span></template>
+                <span v-else>{{ f.ncm || '—' }}</span>
               </td>
-              <td class="px-3 py-2 whitespace-nowrap text-muted-foreground">{{ f.ads_power || '—' }}</td>
-              <td class="px-3 py-2 whitespace-nowrap text-muted-foreground">{{ f.usuario || '—' }}</td>
+              <td class="px-3 py-2 whitespace-nowrap">{{ f.ads_power || '—' }}</td>
+              <td class="px-3 py-2 whitespace-nowrap">{{ f.usuario || '—' }}</td>
               <td class="px-3 py-2 text-center">
                 <Lock v-if="f.has_senha" class="size-4 inline text-emerald-500" />
                 <span v-else class="text-muted-foreground">—</span>
@@ -434,22 +442,22 @@ await loadFaturadores()
         </Button>
       </div>
 
-      <div class="hidden md:block border rounded-md overflow-x-auto">
-        <table class="w-full text-sm min-w-[600px] border-collapse [&_th]:border [&_td]:border [&_th]:border-border [&_td]:border-border">
-          <thead class="bg-muted/40 text-left">
+      <div class="hidden md:block rounded border-[0.75px] overflow-x-auto">
+        <table class="tabela-padrao w-full text-sm min-w-[600px] border-collapse">
+          <thead>
             <tr class="whitespace-nowrap">
               <th class="px-3 py-2">Plataforma</th>
               <th class="px-3 py-2">Regra</th>
               <th class="px-3 py-2">AdsPower</th>
-              <th class="px-3 py-2">Observação</th>
+              <th class="px-3 py-2 text-left">Observação</th>
             </tr>
           </thead>
           <tbody>
-            <tr v-for="e in sortedEtiquetas" :key="e.id" class="border-t hover:bg-muted/20 cursor-pointer" @click="openEtqEdit(e)">
-              <td class="px-3 py-2 whitespace-nowrap font-medium">{{ e.plataforma }}</td>
-              <td class="px-3 py-2 whitespace-nowrap text-muted-foreground">{{ etqModoLabel(e.modo) }}</td>
-              <td class="px-3 py-2 whitespace-nowrap text-muted-foreground">{{ e.ads_power || '—' }}</td>
-              <td class="px-3 py-2 text-muted-foreground">{{ e.observacao || '—' }}</td>
+            <tr v-for="e in sortedEtiquetas" :key="e.id" class="cursor-pointer" @click="openEtqEdit(e)">
+              <td class="px-3 py-2 whitespace-nowrap">{{ e.plataforma }}</td>
+              <td class="px-3 py-2 whitespace-nowrap">{{ etqModoLabel(e.modo) }}</td>
+              <td class="px-3 py-2 whitespace-nowrap">{{ e.ads_power || '—' }}</td>
+              <td class="px-3 py-2 text-left">{{ e.observacao || '—' }}</td>
             </tr>
             <tr v-if="!loading && etiquetas.length === 0">
               <td colspan="4" class="px-3 py-6 text-center text-muted-foreground">nenhuma etiqueta</td>
@@ -481,26 +489,26 @@ await loadFaturadores()
         </Button>
       </div>
 
-      <div class="hidden md:block border rounded-md overflow-x-auto">
-        <table class="w-full text-sm min-w-[720px] border-collapse [&_th]:border [&_td]:border [&_th]:border-border [&_td]:border-border">
-          <thead class="bg-muted/40 text-left">
+      <div class="hidden md:block rounded border-[0.75px] overflow-x-auto">
+        <table class="tabela-padrao w-full text-sm min-w-[720px] border-collapse">
+          <thead>
             <tr class="whitespace-nowrap">
               <th class="px-3 py-2">Tipo</th>
-              <th class="px-3 py-2 text-center">Etiqueta</th>
-              <th class="px-3 py-2 text-center">Declaração</th>
-              <th class="px-3 py-2 text-center">Nota</th>
+              <th class="px-3 py-2">Etiqueta</th>
+              <th class="px-3 py-2">Declaração</th>
+              <th class="px-3 py-2">Nota</th>
               <th class="px-3 py-2">Visualização</th>
-              <th class="px-3 py-2">Regra</th>
+              <th class="px-3 py-2 text-left">Regra</th>
             </tr>
           </thead>
           <tbody>
-            <tr v-for="i in sortedImpressoes" :key="i.id" class="border-t hover:bg-muted/20 cursor-pointer" @click="openImpEdit(i)">
-              <td class="px-3 py-2 whitespace-nowrap font-medium">{{ i.tipo }}</td>
+            <tr v-for="i in sortedImpressoes" :key="i.id" class="cursor-pointer" @click="openImpEdit(i)">
+              <td class="px-3 py-2 whitespace-nowrap">{{ i.tipo }}</td>
               <td class="px-3 py-2 text-center">{{ i.usa_etiqueta ? 'x' : '—' }}</td>
               <td class="px-3 py-2 text-center">{{ i.usa_declaracao ? 'x' : '—' }}</td>
               <td class="px-3 py-2 text-center">{{ i.usa_nota ? 'x' : '—' }}</td>
-              <td class="px-3 py-2 text-muted-foreground">{{ i.visualizacao || '—' }}</td>
-              <td class="px-3 py-2 text-muted-foreground">{{ i.observacao || '—' }}</td>
+              <td class="px-3 py-2">{{ i.visualizacao || '—' }}</td>
+              <td class="px-3 py-2 text-left">{{ i.observacao || '—' }}</td>
             </tr>
             <tr v-if="!loading && impressoes.length === 0">
               <td colspan="6" class="px-3 py-6 text-center text-muted-foreground">nenhuma impressão</td>

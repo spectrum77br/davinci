@@ -255,36 +255,42 @@ function dataHoraBR(iso: string | null | undefined): string {
     <p v-if="erro" role="alert" class="text-sm text-destructive flex items-center gap-2"><AlertCircle class="size-4" /> {{ erro }}</p>
     <p v-if="aviso" role="status" class="text-sm text-emerald-600 flex items-center gap-2"><Check class="size-4" /> {{ aviso }}</p>
 
-    <div class="rounded-lg border overflow-auto">
-      <table class="w-full text-sm">
-        <thead class="bg-muted"><tr>
-          <th class="px-3 py-3 text-left whitespace-nowrap">Número</th>
-          <th class="px-3 py-3 text-left min-w-[220px]">Descrição</th>
-          <th class="px-3 py-3 text-right whitespace-nowrap">Valor</th>
-          <th class="px-3 py-3 text-left min-w-[160px]">Responsável</th>
-          <th class="px-3 py-3 text-left">Status</th>
+    <!-- M-241 (02/12/2026): tabela no padrão do tema (.tabela-padrao, globals.css): cabeçalho e
+         linha com o mouse na cor do tema, células brancas 12px/400 pretas na letra do sistema
+         (Número sem mono), tudo no centro (o Número também: é número) e à esquerda só a
+         Descrição (texto comprido), só o traço horizontal; negrito só no total; uma moldura só,
+         a de fora (0,75px, raio 4px). Saíram o fundo, o traço, o hover, o mono e o alinhamento
+         próprios, que venciam os comuns. -->
+    <div class="rounded border-[0.75px] overflow-auto">
+      <table class="tabela-padrao w-full text-sm">
+        <thead><tr>
+          <th class="px-3 py-3 whitespace-nowrap text-center">Número</th>
+          <th class="px-3 py-3 min-w-[220px] text-left">Descrição</th>
+          <th class="px-3 py-3 whitespace-nowrap">Valor</th>
+          <th class="px-3 py-3 min-w-[160px]">Responsável</th>
+          <th class="px-3 py-3">Status</th>
         </tr></thead>
         <tbody>
           <tr v-if="!carregado"><td colspan="5" class="p-8 text-center text-muted-foreground">{{ erro ? 'Não foi possível carregar.' : 'Carregando itens…' }}</td></tr>
           <tr v-else-if="!lista.itens.length"><td colspan="5" class="p-8 text-center text-muted-foreground">Nenhum item encontrado.</td></tr>
           <tr
             v-for="item in lista.itens" :key="item.id" tabindex="0" role="button"
-            class="border-t hover:bg-muted/40 cursor-pointer focus:outline-none focus-visible:bg-muted/40"
+            class="cursor-pointer focus:outline-none focus-visible:bg-muted/40"
             @click="abrir(item)" @keydown.enter="abrir(item)"
           >
-            <td class="px-3 py-2.5 font-mono whitespace-nowrap">{{ item.numero }}</td>
-            <td class="px-3 py-2.5">{{ item.descricao }}</td>
-            <td class="px-3 py-2.5 text-right tabular-nums whitespace-nowrap">{{ formatBRL(item.valor) }}</td>
+            <td class="px-3 py-2.5 whitespace-nowrap text-center">{{ item.numero }}</td>
+            <td class="px-3 py-2.5 text-left">{{ item.descricao }}</td>
+            <td class="px-3 py-2.5 tabular-nums whitespace-nowrap">{{ formatBRL(item.valor) }}</td>
             <td class="px-3 py-2.5">{{ item.responsavel.nome }}</td>
             <td class="px-3 py-2.5">
               <span class="text-xs px-2 py-0.5 rounded border" :class="item.status === 'ativo' ? 'border-emerald-500 text-emerald-600' : 'border-muted-foreground/40 text-muted-foreground'">{{ STATUS_LABELS[item.status] }}</span>
             </td>
           </tr>
         </tbody>
-        <tfoot v-if="carregado" class="bg-muted/50 border-t font-medium">
-          <tr>
+        <tfoot v-if="carregado">
+          <tr class="font-semibold">
             <td colspan="2" class="px-3 py-2.5">{{ lista.quantidade }} {{ lista.quantidade === 1 ? 'item' : 'itens' }}</td>
-            <td class="px-3 py-2.5 text-right tabular-nums whitespace-nowrap">{{ formatBRL(lista.soma) }}</td>
+            <td class="px-3 py-2.5 tabular-nums whitespace-nowrap">{{ formatBRL(lista.soma) }}</td>
             <td colspan="2" />
           </tr>
         </tfoot>

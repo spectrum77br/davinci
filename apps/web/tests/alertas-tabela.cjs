@@ -110,10 +110,13 @@ assert.ok(limpo.includes('class="btn btn-sm h-7 py-0" data-acao="layout"'))
 assert.equal((limpo.match(/>Marcar todas</g) || []).length, 3)
 for (const caixa of ['Todos', 'Não lidos', 'Lidos']) assert.ok(new RegExp(`/> ${caixa} </label>`).test(limpo), caixa)
 assert.ok(limpo.includes('não lidos · {{ total.toLocaleString'))
-assert.ok(limpo.includes('class="overflow-auto rounded border max-h-[70vh]"'))
-assert.ok(limpo.includes('<table class="w-full text-xs border-collapse">'))
-assert.ok(limpo.includes('class="h-[34px] border-t hover:bg-muted/20"'))
-assert.ok(limpo.includes('text-[11px] font-semibold leading-[14px]'))
+// M-241 (02/12/2026): no padrão do tema (.tabela-padrao): uma moldura só (0,75px, raio 4px); o
+// cabeçalho (11px/700 na cor do tema) e a linha com o mouse vêm da classe comum.
+assert.ok(limpo.includes('class="overflow-auto rounded border-[0.75px] max-h-[70vh]"'))
+assert.ok(limpo.includes('<table class="tabela-padrao w-full text-xs border-collapse">'))
+assert.ok(limpo.includes('<thead class="sticky top-0 z-10"> <tr>'))
+assert.ok(limpo.includes('class="h-[34px]" data-linha-alerta'))
+assert.ok(!/text-\[11px\] font-semibold leading-\[14px\]|hover:bg-muted\/20|border-t /.test(limpo.slice(limpo.indexOf('<table'), limpo.indexOf('</table>'))))
 const cabecalhos = [...limpo.matchAll(/<th [^>]*>([^<]*)<\/th>/g)].map((m) => m[1].trim()).filter(Boolean)
 assert.deepEqual(cabecalhos, ['Quando', 'Equipe', 'Plataforma', 'Conta', 'Tipo', 'Aviso', 'Detalhe'])
 // Aviso em negrito se não lido; ✓ só nos não lidos; detalhe numa linha com o texto no title.

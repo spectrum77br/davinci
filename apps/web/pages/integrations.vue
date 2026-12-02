@@ -379,23 +379,22 @@ const tab = ref<'integracoes' | 'automacoes'>(
   <div class="integrations-page min-w-0 space-y-4">
     <RouteTabs :tabs="TABS_CADASTROS" />
     <RouteTabs :tabs="TABS_INTEGRACOES" sub />
-    <h1 class="text-2xl font-semibold">Integrações</h1>
+    <!-- M-241 (02/12/2026): título da tela 22px/600, −0,55px (como o PageHeader) e as abas
+         Integrações | Automações no padrão das abas do tema (globals.css: .abas-padrao,
+         .aba-padrao e .aba-ativa): botões de 34px, a ativa na cor do tema; sem o sublinhado. -->
+    <h1 class="text-[22px] font-semibold tracking-[-0.55px]">Integrações</h1>
 
-    <div class="flex items-center gap-1 border-b border-border">
+    <div class="abas-padrao">
       <button
-        class="px-3 h-9 text-sm font-medium border-b-2 -mb-px transition-colors"
-        :class="tab === 'integracoes'
-          ? 'border-primary text-foreground'
-          : 'border-transparent text-muted-foreground hover:text-foreground'"
+        class="aba-padrao"
+        :class="{ 'aba-ativa': tab === 'integracoes' }"
         @click="tab = 'integracoes'"
       >
         Integrações
       </button>
       <button
-        class="px-3 h-9 text-sm font-medium border-b-2 -mb-px transition-colors"
-        :class="tab === 'automacoes'
-          ? 'border-primary text-foreground'
-          : 'border-transparent text-muted-foreground hover:text-foreground'"
+        class="aba-padrao"
+        :class="{ 'aba-ativa': tab === 'automacoes' }"
         @click="tab = 'automacoes'"
       >
         Automações

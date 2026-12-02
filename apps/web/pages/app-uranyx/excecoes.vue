@@ -150,7 +150,8 @@ async function desfazer(ig: SkuIgnorado) {
 
 <template>
   <div class="space-y-4">
-    <RouteTabs :tabs="TABS_APP_URANYX" />
+    <!-- M-241 (02/12/2026): `legado` = as abas no desenho de antes (o padrão do tema não é desta tela). -->
+    <RouteTabs :tabs="TABS_APP_URANYX" legado />
     <PageHeader
       title="Exceções do catálogo"
       description="Códigos vendidos que não têm produto no app (quem comprou não vê nada), conflitos da cópia do site e o que foi ignorado."

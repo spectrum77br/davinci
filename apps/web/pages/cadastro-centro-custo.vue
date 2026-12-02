@@ -229,26 +229,30 @@ async function confirmarExclusao() {
       <AlertCircle class="h-4 w-4" /> {{ error }}
     </div>
 
-    <!-- As letras de Cadastros › Produtos (as da Tabela de Preços › Contas): cabeçalho 11px
-         semibold, células 12px, bordas nas células e linhas da mesma altura (h-8).
+    <!-- Linhas da mesma altura (h-8).
+         M-241 (02/12/2026): tabela no padrão do tema (.tabela-padrao, globals.css): cabeçalho e
+         linha com o mouse na cor do tema, células brancas 12px/400 pretas, tudo no centro e só o
+         Nome à esquerda, sem linha vertical; uma moldura só, a de fora (0,75px, raio 4px); a
+         caixinha na cor do tema (accent-primary). Saíram a borda, o fundo cinza, o hover, o
+         negrito e o alinhamento próprios das células, que venciam os comuns.
          M-136: "Tabela de contas" (só texto, sem clique) antes de Ações. Vazio (centro sem raiz)
          aparece como "—". M-153: "Tabela de Preços" entre Nome e Tabela de contas, com 144px e a
          caixinha de 16px no meio; Nome e Tabela de contas dividem o resto em partes iguais
          (table-fixed: as colunas sem largura no colgroup ficam com a mesma). -->
-    <div class="border rounded-lg overflow-auto max-h-[calc(100vh-220px)] max-w-3xl">
-      <table class="w-full table-fixed text-sm border-collapse">
+    <div class="rounded border-[0.75px] overflow-auto max-h-[calc(100vh-220px)] max-w-3xl">
+      <table class="tabela-padrao w-full table-fixed text-sm border-collapse">
         <colgroup>
           <col />
           <col class="w-[144px]" data-coluna="tabela-precos" />
           <col />
           <col class="w-20" />
         </colgroup>
-        <thead class="sticky top-0 bg-muted z-10">
+        <thead class="sticky top-0 z-10">
           <tr>
-            <th class="text-left px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border">Nome</th>
-            <th class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border">Tabela de Preços</th>
-            <th class="text-left px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border">Tabela de contas</th>
-            <th class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border">Ações</th>
+            <th class="px-2 py-2">Nome</th>
+            <th class="px-2 py-2">Tabela de Preços</th>
+            <th class="px-2 py-2">Tabela de contas</th>
+            <th class="px-2 py-2">Ações</th>
           </tr>
         </thead>
         <tbody>
@@ -260,12 +264,12 @@ async function confirmarExclusao() {
           <tr v-else-if="!centros.length">
             <td colspan="4" class="text-center py-6 text-xs text-muted-foreground">Nenhum centro de custo.</td>
           </tr>
-          <tr v-for="c in centrosAZ" :key="c.id" class="h-8 hover:bg-accent/30" :data-centro="c.nome">
-            <td class="border border-border px-2 py-1 text-xs font-medium truncate">{{ c.nome }}</td>
-            <td class="border border-border px-2 py-1 text-xs text-center" data-coluna="tabela-precos" :title="tabelaTitulo(c)">
+          <tr v-for="c in centrosAZ" :key="c.id" class="h-8" :data-centro="c.nome">
+            <td class="px-2 py-1 truncate">{{ c.nome }}</td>
+            <td class="px-2 py-1" data-coluna="tabela-precos" :title="tabelaTitulo(c)">
               <input
                 type="checkbox"
-                class="size-4 align-middle"
+                class="size-4 align-middle accent-primary"
                 :checked="!!c.tabela_precos"
                 :disabled="tabelaTravada(c)"
                 :aria-label="`Tabela de Preços: ${c.nome}`"
@@ -273,8 +277,8 @@ async function confirmarExclusao() {
                 @change="alternarTabela(c, $event)"
               />
             </td>
-            <td class="border border-border px-2 py-1 text-xs font-medium text-left truncate" data-coluna="tabela-contas">{{ c.tabela_contas || '—' }}</td>
-            <td class="border border-border px-1 py-1 text-center">
+            <td class="px-2 py-1 truncate" data-coluna="tabela-contas">{{ c.tabela_contas || '—' }}</td>
+            <td class="px-1 py-1">
               <div v-if="isAdmin" class="flex gap-0.5 justify-center">
                 <button
                   class="p-1 text-muted-foreground hover:text-foreground hover:bg-muted rounded"

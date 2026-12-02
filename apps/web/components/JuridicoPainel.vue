@@ -466,17 +466,20 @@ const selectCls = 'h-7 w-full rounded-md border bg-background px-1.5 text-xs dis
 <template>
   <div class="min-w-0 space-y-2.5">
     <div class="flex flex-wrap items-center gap-3 rounded-md border bg-card px-3 py-1.5">
-      <h1 class="text-[15px] font-bold">Jurídico</h1>
-      <div class="flex flex-1 flex-wrap justify-center gap-0.5 text-xs font-semibold">
+      <!-- M-241 (02/12/2026): título da tela 22px/600, −0,55px; as abas no padrão do tema
+           (globals.css: .abas-padrao, .aba-padrao, .aba-ativa): botões de 34px, a ativa na cor do
+           tema com letra branca; o contador na mesma letra da aba ("Todos 12"). -->
+      <h1 class="text-[22px] font-semibold tracking-[-0.55px]">Jurídico</h1>
+      <div class="abas-padrao flex-1 justify-center">
         <button
           v-for="t in [{ k: 'todos', l: 'Todos' }, ...ORIGENS.map((o) => ({ k: o.value, l: o.label }))]"
           :key="t.k"
           type="button"
-          class="border-b-2 px-2.5 py-1"
-          :class="aba === t.k ? 'border-primary text-primary' : 'border-transparent text-muted-foreground hover:text-foreground'"
+          class="aba-padrao"
+          :class="{ 'aba-ativa': aba === t.k }"
           @click="trocarAba(t.k)"
         >
-          {{ t.l }} <span class="font-medium text-muted-foreground">{{ contagemAba[t.k] || 0 }}</span>
+          {{ t.l }} <span>{{ contagemAba[t.k] || 0 }}</span>
         </button>
       </div>
       <div class="ml-auto flex items-center gap-1.5 text-xs font-semibold">
@@ -549,38 +552,47 @@ const selectCls = 'h-7 w-full rounded-md border bg-background px-1.5 text-xs dis
     </div>
 
     <div>
-      <div class="flex min-w-0 flex-col rounded-md border bg-card">
-        <div class="relative flex items-center justify-center rounded-t-md bg-[#1f3a5f] px-3 py-1.5 text-xs font-semibold text-white">
+      <!-- M-241 (02/12/2026): uma moldura só, por fora (0,75px, raio 4px). A barra do nome vira a
+           .nome-tabela (branca, letra preta 16px/600, à esquerda; a dica à direita, em preto). -->
+      <div class="flex min-w-0 flex-col rounded border-[0.75px] bg-card">
+        <div class="nome-tabela relative flex items-center rounded-t px-3 py-1.5">
           <span>Processos — uma linha por processo</span>
-          <span class="absolute right-3 hidden text-[11px] font-normal text-slate-300 2xl:block">clique na linha abre o processo</span>
+          <span class="absolute right-3 hidden text-[11px] font-normal 2xl:block">clique na linha abre o processo</span>
         </div>
         <div class="overflow-auto">
-          <!-- larguras fixas; só a Última movimentação estica (a janela do processo abre no meio) -->
-          <table class="w-full min-w-[1344px] table-fixed border-collapse text-[11.5px]">
+          <!-- larguras fixas; só a Última movimentação estica (a janela do processo abre no meio).
+               M-241 (02/12/2026): tabela no padrão do tema (.tabela-padrao, globals.css): cabeçalho
+               inteiro (as duas linhas) e linha com o mouse na cor do tema, sem maiúsculas; células
+               brancas 12px/400 pretas na letra do sistema (Nº, Pedido e a 2ª linha também), tudo
+               no centro e à esquerda só a Última movimentação (texto comprido); sem linha
+               vertical: no lugar da divisória dos grupos, 16px à esquerda em Autor e Assunto
+               (cabeçalho e corpo; as duas colunas ganham os 10px a mais, nada é cortado). A linha
+               aberta leva aria-selected="true" (fica azul, sem a cor do mouse). -->
+          <table class="tabela-padrao w-full min-w-[1364px] table-fixed border-collapse">
             <colgroup>
               <col class="w-[48px]"><col class="w-[178px]"><col class="w-[130px]"><col class="w-[104px]">
-              <col class="w-[130px]"><col class="w-[170px]"><col class="w-[116px]">
-              <col class="w-[132px]"><col class="w-[92px]"><col class="w-[118px]"><col>
+              <col class="w-[140px]"><col class="w-[170px]"><col class="w-[116px]">
+              <col class="w-[142px]"><col class="w-[92px]"><col class="w-[118px]"><col>
             </colgroup>
-            <thead class="sticky top-0 z-10 bg-muted text-[10px] uppercase tracking-wide text-muted-foreground">
+            <thead class="sticky top-0 z-10">
               <tr>
-                <th class="border-b px-1.5 py-1 text-center font-semibold" colspan="4">Identificação</th>
-                <th class="border-b border-l border-l-slate-300 px-1.5 py-1 text-center font-semibold dark:border-l-slate-600" colspan="3">Partes</th>
-                <th class="border-b border-l border-l-slate-300 px-1.5 py-1 text-center font-semibold dark:border-l-slate-600" colspan="4">Acompanhamento</th>
+                <th class="px-1.5 py-1" colspan="4">Identificação</th>
+                <th class="px-1.5 py-1" colspan="3">Partes</th>
+                <th class="px-1.5 py-1" colspan="4">Acompanhamento</th>
               </tr>
               <tr>
-                <th class="border-b px-1.5 py-1 text-center font-semibold" title="Quando foi encaminhado ao jurídico">Data</th>
-                <th class="border-b px-1.5 py-1 text-center font-semibold">Nº do processo</th>
-                <th class="border-b px-1.5 py-1 text-center font-semibold" title="Denúncia: o caso · Logística: o pedido do Bling · Manual: a referência que digitarem">Pedido / Ref.</th>
-                <th class="border-b px-1.5 py-1 text-left font-semibold">Origem</th>
-                <th class="border-b border-l border-l-slate-300 px-1.5 py-1 text-left font-semibold dark:border-l-slate-600" title="Quem entra com o processo">Autor</th>
-                <th class="border-b px-1.5 py-1 text-left font-semibold" title="Contra quem é o processo">Réu</th>
-                <th class="border-b px-1.5 py-1 text-left font-semibold">Advogado</th>
-                <th class="border-b border-l border-l-slate-300 px-1.5 py-1 text-center font-semibold dark:border-l-slate-600">Assunto</th>
-                <th class="border-b px-1.5 py-1 text-center font-semibold">Jusbrasil</th>
-                <th class="border-b px-1.5 py-1 text-center font-semibold">Situação</th>
+                <th class="px-1.5 py-1" title="Quando foi encaminhado ao jurídico">Data</th>
+                <th class="px-1.5 py-1">Nº do processo</th>
+                <th class="px-1.5 py-1" title="Denúncia: o caso · Logística: o pedido do Bling · Manual: a referência que digitarem">Pedido / Ref.</th>
+                <th class="px-1.5 py-1">Origem</th>
+                <th class="py-1 pl-4 pr-1.5" title="Quem entra com o processo">Autor</th>
+                <th class="px-1.5 py-1" title="Contra quem é o processo">Réu</th>
+                <th class="px-1.5 py-1">Advogado</th>
+                <th class="py-1 pl-4 pr-1.5">Assunto</th>
+                <th class="px-1.5 py-1">Jusbrasil</th>
+                <th class="px-1.5 py-1">Situação</th>
                 <!-- 11/11 (Vinicius): a Última movimentação fica por último -->
-                <th class="border-b px-1.5 py-1 text-left font-semibold">Última movimentação</th>
+                <th class="px-1.5 py-1 text-left">Última movimentação</th>
               </tr>
             </thead>
             <tbody>
@@ -593,36 +605,37 @@ const selectCls = 'h-7 w-full rounded-md border bg-background px-1.5 text-xs dis
               <tr
                 v-for="p in visiveis"
                 :key="p.id"
-                class="h-10 cursor-pointer border-b hover:bg-muted/40"
+                class="h-10 cursor-pointer"
                 :class="[aberto?.id === p.id ? 'bg-blue-50 shadow-[inset_3px_0_0_hsl(var(--primary))] dark:bg-blue-950/30' : '', p.situacao === 'encerrado' ? 'opacity-60' : '']"
+                :aria-selected="aberto?.id === p.id ? 'true' : undefined"
                 @click="abrir(p.id)"
               >
-                <td class="px-1.5 text-center text-muted-foreground" :title="dma(p.encaminhado_em)">{{ dm(p.encaminhado_em) }}</td>
+                <td class="px-1.5 text-center" :title="dma(p.encaminhado_em)">{{ dm(p.encaminhado_em) }}</td>
                 <td class="truncate px-1.5 text-center">
-                  <span v-if="p.numero" class="cursor-text select-all font-mono text-[11px]" :title="p.numero" @click.stop>{{ p.numero }}</span>
+                  <span v-if="p.numero" class="cursor-text select-all" :title="p.numero" @click.stop>{{ p.numero }}</span>
                   <span v-else class="italic text-muted-foreground">aguardando nº</span>
                 </td>
                 <td class="truncate px-1.5 text-center">
-                  <a v-if="p.denuncia_caso_id" :href="casoUrl(p.denuncia_caso_id)" target="_blank" rel="noopener" class="font-medium hover:underline" title="abrir o caso numa nova aba" @click.stop>{{ p.caso_codigo || 'caso' }}</a>
-                  <span v-else-if="p.pedido" class="cursor-text select-all font-mono text-[11px]" :title="p.pedido" @click.stop>{{ p.pedido }}</span>
+                  <a v-if="p.denuncia_caso_id" :href="casoUrl(p.denuncia_caso_id)" target="_blank" rel="noopener" class="hover:underline" title="abrir o caso numa nova aba" @click.stop>{{ p.caso_codigo || 'caso' }}</a>
+                  <span v-else-if="p.pedido" class="cursor-text select-all" :title="p.pedido" @click.stop>{{ p.pedido }}</span>
                   <span v-else class="text-muted-foreground">—</span>
                 </td>
                 <td class="truncate px-1.5">
                   <span class="rounded px-1.5 py-0.5 text-[11px] font-semibold" :class="origemInfo(p.origem).cls">{{ origemInfo(p.origem).label }}</span>
                 </td>
-                <td class="border-l border-l-slate-300 px-1.5 dark:border-l-slate-600">
+                <td class="pl-4 pr-1.5">
                   <div class="truncate" :title="p.autor || ''">{{ p.autor || '—' }}</div>
-                  <div v-if="p.autor_obs" class="truncate text-[10.5px] text-muted-foreground">{{ p.autor_obs }}</div>
+                  <div v-if="p.autor_obs" class="truncate">{{ p.autor_obs }}</div>
                 </td>
                 <td class="px-1.5">
                   <div class="truncate" :title="p.reu || ''">{{ p.reu || '—' }}</div>
-                  <div v-if="p.reu_obs" class="truncate text-[10.5px] text-muted-foreground">{{ p.reu_obs }}</div>
+                  <div v-if="p.reu_obs" class="truncate">{{ p.reu_obs }}</div>
                 </td>
                 <td class="px-1.5">
                   <div class="truncate" :title="p.advogado || ''">{{ p.advogado || '—' }}</div>
-                  <div v-if="p.advogado_escritorio" class="truncate text-[10.5px] text-muted-foreground">{{ p.advogado_escritorio }}</div>
+                  <div v-if="p.advogado_escritorio" class="truncate">{{ p.advogado_escritorio }}</div>
                 </td>
-                <td class="truncate border-l border-l-slate-300 px-1.5 text-center dark:border-l-slate-600" :title="p.assunto || ''">{{ p.assunto || '—' }}</td>
+                <td class="truncate pl-4 pr-1.5" :title="p.assunto || ''">{{ p.assunto || '—' }}</td>
                 <!-- 11/11 (Vinicius: "como vou saber se ele tentou o caso 9 e não conseguiu?"): a última
                      tentativa do robô falhou → vermelho, com a hora e o motivo ao passar o mouse -->
                 <td class="px-1.5 text-center">
@@ -654,10 +667,10 @@ const selectCls = 'h-7 w-full rounded-md border bg-background px-1.5 text-xs dis
                 <td class="px-1.5 text-center">
                   <span class="inline-block w-[104px] rounded py-0.5 text-center text-[11px] font-semibold" :class="situacaoInfo(p.situacao).cls">{{ situacaoInfo(p.situacao).label }}</span>
                 </td>
-                <td class="px-1.5">
+                <td class="px-1.5 text-left">
                   <template v-if="p.ultima_mov">
                     <div class="truncate" :title="p.ultima_mov.texto">{{ p.ultima_mov.texto }}</div>
-                    <div class="truncate text-[10.5px] text-muted-foreground">{{ dm(p.ultima_mov.data) }}{{ p.ultima_mov.fonte === 'djen' ? ' · Diário oficial' : p.ultima_mov.fonte === 'jusbrasil' ? ' · Jusbrasil' : '' }}</div>
+                    <div class="truncate">{{ dm(p.ultima_mov.data) }}{{ p.ultima_mov.fonte === 'djen' ? ' · Diário oficial' : p.ultima_mov.fonte === 'jusbrasil' ? ' · Jusbrasil' : '' }}</div>
                   </template>
                   <span v-else class="text-muted-foreground">—</span>
                 </td>

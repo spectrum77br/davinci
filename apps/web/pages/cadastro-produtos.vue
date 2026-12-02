@@ -645,7 +645,7 @@ async function confirmarExclusao() {
                 <button
                   type="button"
                   class="btn btn-sm h-7 py-0"
-                  :class="{ 'border-blue-400': filtroLigado }"
+                  :class="{ 'border-primary bg-primary text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground': filtroLigado }"
                   data-acao="layout"
                 >
                   Layout
@@ -691,14 +691,14 @@ async function confirmarExclusao() {
                   <div class="flex items-center gap-2 px-1 pb-1 text-[11px]">
                     <button
                       type="button"
-                      class="text-[rgb(36,99,235)] hover:underline dark:text-blue-300"
+                      class="text-primary hover:underline"
                       :data-acao="`${f.campo}-marcar-todas`"
                       @click="marcarFiltro(f.campo, true)"
                     >Marcar todas</button>
                     <span class="text-muted-foreground">·</span>
                     <button
                       type="button"
-                      class="text-[rgb(36,99,235)] hover:underline dark:text-blue-300"
+                      class="text-primary hover:underline"
                       :data-acao="`${f.campo}-limpar`"
                       @click="marcarFiltro(f.campo, false)"
                     >Limpar</button>
@@ -711,7 +711,7 @@ async function confirmarExclusao() {
                     >
                       <input
                         type="checkbox"
-                        class="size-4 shrink-0"
+                        class="size-4 shrink-0 accent-primary"
                         :checked="marcado(f.campo, v)"
                         :data-valor="v"
                         @change="alternarFiltro(f.campo, v, !marcado(f.campo, v))"
@@ -741,18 +741,24 @@ async function confirmarExclusao() {
          no corpo: o Centro de custo; sem ele, o Nome. A largura (max-w-3xl), o lápis e a lixeira
          não mudam. M-148: Nome | Ações; na Categoria de venda (e na Produtos categoria, M-203; na
          Produtos modelo, M-208), Centro de custo | Nome | Ações; na Produtos composição (M-208),
-         Centro de custo | Nome | Estrutura | Ações. -->
-    <div class="border rounded overflow-auto max-h-[calc(100vh-220px)] max-w-3xl">
-      <table class="w-full text-sm border-collapse">
-        <thead class="sticky top-0 bg-background z-10">
+         Centro de custo | Nome | Estrutura | Ações.
+         M-241 (02/12/2026): tabela no padrão do tema (.tabela-padrao, globals.css): cabeçalho e
+         linha com o mouse na cor do tema (o cabeçalho deixa de ser branco), células brancas
+         12px/400 pretas na letra do sistema (Estrutura também, sem mono), tudo no centro e só a
+         1ª coluna à esquerda, só o traço horizontal; uma moldura só, a de fora (0,75px, raio
+         4px). Saíram o fundo, a letra, o alinhamento, o traço de cima e o hover próprios, que
+         venciam os comuns. Alturas (24px e 34px) e recuos de antes. -->
+    <div class="rounded border-[0.75px] overflow-auto max-h-[calc(100vh-220px)] max-w-3xl">
+      <table class="tabela-padrao w-full text-sm border-collapse">
+        <thead class="sticky top-0 z-10">
           <tr>
-            <th v-if="abaComCentro" class="h-6 px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px] whitespace-nowrap bg-background w-48">Centro de custo</th>
+            <th v-if="abaComCentro" class="h-6 px-2 py-0 align-middle whitespace-nowrap w-48">Centro de custo</th>
             <th
-              class="h-6 py-0 align-middle text-[11px] font-semibold leading-[14px] whitespace-nowrap bg-background"
-              :class="abaComCentro ? 'px-1 text-center' : 'px-2 text-left'"
+              class="h-6 py-0 align-middle whitespace-nowrap"
+              :class="abaComCentro ? 'px-1' : 'px-2'"
             >Nome</th>
-            <th v-if="abaComEstrutura" class="h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] whitespace-nowrap bg-background">Estrutura</th>
-            <th class="h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] whitespace-nowrap bg-background w-20">Ações</th>
+            <th v-if="abaComEstrutura" class="h-6 px-1 py-0 align-middle whitespace-nowrap">Estrutura</th>
+            <th class="h-6 px-1 py-0 align-middle whitespace-nowrap w-20">Ações</th>
           </tr>
         </thead>
         <tbody>
@@ -768,11 +774,11 @@ async function confirmarExclusao() {
           <tr v-else-if="!cadastrosVisiveis.length" data-aviso="sem-linhas-filtro">
             <td :colspan="colunas" class="text-center py-6 text-xs text-muted-foreground">Nenhum cadastro com esses filtros.</td>
           </tr>
-          <tr v-for="c in cadastrosVisiveis" :key="c.id" class="h-[34px] border-t hover:bg-muted/20" :data-cadastro="c.nome">
-            <td v-if="abaComCentro" class="px-2 py-1 text-xs" data-coluna="centro">{{ c.centro_custo || '—' }}</td>
+          <tr v-for="c in cadastrosVisiveis" :key="c.id" class="h-[34px]" :data-cadastro="c.nome">
+            <td v-if="abaComCentro" class="px-2 py-1" data-coluna="centro">{{ c.centro_custo || '—' }}</td>
             <td
-              class="py-1 text-xs"
-              :class="[abaComCentro ? 'px-1 text-center' : 'px-2', { 'text-muted-foreground': c.ativa === false }]"
+              class="py-1"
+              :class="[abaComCentro ? 'px-1' : 'px-2', { 'text-muted-foreground': c.ativa === false }]"
               data-coluna="nome"
             >
               {{ c.nome }}
@@ -782,9 +788,9 @@ async function confirmarExclusao() {
                 data-marca="inativa"
               >inativa</span>
             </td>
-            <!-- M-208: a Estrutura da Composição em letra de máquina 12px ("—" vazia). -->
-            <td v-if="abaComEstrutura" class="px-1 py-1 text-center text-xs font-mono" data-coluna="estrutura">{{ c.estrutura || '—' }}</td>
-            <td class="px-1 py-1 text-center" data-coluna="acoes">
+            <!-- M-208: a Estrutura da Composição 12px ("—" vazia); M-241: na letra do sistema. -->
+            <td v-if="abaComEstrutura" class="px-1 py-1" data-coluna="estrutura">{{ c.estrutura || '—' }}</td>
+            <td class="px-1 py-1" data-coluna="acoes">
               <div v-if="isAdmin" class="flex gap-0.5 justify-center">
                 <button
                   class="p-1 text-muted-foreground hover:text-foreground hover:bg-muted rounded"

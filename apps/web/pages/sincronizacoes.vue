@@ -211,31 +211,36 @@ function fmtPayloadHint(j: Job): string {
       </span>
     </div>
 
-    <div class="table-card">
-      <table class="w-full">
+    <!-- M-241 (02/12/2026): sai a .table-card (a moldura fica: uma só, 0,75px, raio 4px) e a tabela
+         vai para o padrão do tema (.tabela-padrao, globals.css): cabeçalho e linha com o mouse na
+         cor do tema, células brancas 12px/400 pretas, tudo no centro e à esquerda só o Tipo e o
+         Erro (texto comprido), só o traço horizontal. Recuos de antes (12px × 10px); o erro segue
+         vermelho e o status no selo. -->
+    <div class="rounded border-[0.75px] bg-card overflow-hidden">
+      <table class="tabela-padrao w-full">
         <thead>
           <tr>
-            <th>Tipo</th>
-            <th>Detalhe</th>
-            <th>Iniciado</th>
-            <th>Duração</th>
-            <th class="text-right">Progresso</th>
-            <th>Status</th>
-            <th>Erro</th>
+            <th class="px-3 py-2.5">Tipo</th>
+            <th class="px-3 py-2.5">Detalhe</th>
+            <th class="px-3 py-2.5">Iniciado</th>
+            <th class="px-3 py-2.5">Duração</th>
+            <th class="px-3 py-2.5">Progresso</th>
+            <th class="px-3 py-2.5">Status</th>
+            <th class="px-3 py-2.5 text-left">Erro</th>
           </tr>
         </thead>
         <tbody>
           <tr v-for="j in items" :key="j.id">
-            <td class="font-medium">{{ fmtType(j.type) }}</td>
-            <td class="text-xs text-muted-foreground">{{ fmtPayloadHint(j) }}</td>
-            <td class="text-muted-foreground text-xs">{{ fmtRelative(j.started_at || j.created_at) }}</td>
-            <td class="text-muted-foreground text-xs tabular-nums">{{ fmtDuration(j) }}</td>
-            <td class="text-right tabular-nums text-xs">
+            <td class="px-3 py-2.5">{{ fmtType(j.type) }}</td>
+            <td class="px-3 py-2.5">{{ fmtPayloadHint(j) }}</td>
+            <td class="px-3 py-2.5">{{ fmtRelative(j.started_at || j.created_at) }}</td>
+            <td class="px-3 py-2.5 tabular-nums">{{ fmtDuration(j) }}</td>
+            <td class="px-3 py-2.5 tabular-nums">
               <span v-if="j.total > 0">{{ j.processed }} / {{ j.total }} links</span>
               <span v-else class="text-muted-foreground">—</span>
             </td>
-            <td><span :class="pillClass(j.status)">{{ j.status }}</span></td>
-            <td class="text-xs text-red-600 max-w-[260px] truncate" :title="j.error || ''">{{ j.error || '' }}</td>
+            <td class="px-3 py-2.5"><span :class="pillClass(j.status)">{{ j.status }}</span></td>
+            <td class="px-3 py-2.5 text-left text-red-600 max-w-[260px] truncate" :title="j.error || ''">{{ j.error || '' }}</td>
           </tr>
           <tr v-if="items.length === 0 && !loading">
             <td colspan="7" class="py-8 text-center text-sm text-muted-foreground">

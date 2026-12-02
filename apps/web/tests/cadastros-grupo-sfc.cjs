@@ -254,16 +254,23 @@ const lojasTpl = lojasSfc.template.content
   assert.match(barra, /<button class="btn btn-sm btn-ghost h-7 py-0" :disabled="loading" data-acao="atualizar" @click="refresh">/)
   assert.match(barra, /<button v-if="canEdit" class="btn btn-sm btn-primary h-7 py-0" data-acao="novo-cadastro" @click="abrirNovo">\s*<Plus /)
   assert.doesNotMatch(barra, /<Button\b|<Input\b|<select/, 'só botões e busca do padrão')
-  // Tabela: cabeçalho 11px semibold em fundo cinza-claro; células 12px (Código mono); linhas h-8.
+  // Tabela (M-241, 02/12/2026): no padrão do tema (.tabela-padrao) — cabeçalho e linha com o mouse
+  // na cor do tema, células 12px/400 pretas na letra do sistema (Código também, sem mono), sem
+  // linha vertical; linhas h-8; uma moldura só, por fora (0,75px, raio 4px).
   const ths = [...lojasTpl.matchAll(/<th\b[^>]*>([\s\S]*?)<\/th>/g)]
   assert.deepEqual(ths.map((m) => m[1].trim()), ['Provedor', 'Código', 'ID', '{{ MARKETPLACE_SHORT[mk] }}', 'Ações'], 'sem a coluna Tipo')
-  for (const m of ths) assert.match(m[0], /text-\[11px\] font-semibold leading-\[14px\]/)
-  assert.match(lojasTpl, /<thead class="sticky top-0 bg-muted z-10">/)
-  assert.match(lojasTpl, /<tr v-for="row in filteredRows"[^>]*class="h-8 hover:bg-accent\/30"/)
-  assert.match(lojasTpl, /<td class="border border-border px-2 py-1 text-xs font-mono">/, 'Código em mono')
+  for (const m of ths) assert.match(m[0], /class="px-2 py-2"/, 'cabeçalho só com o recuo (letra e cor da classe comum)')
+  assert.match(lojasTpl, /<thead class="sticky top-0 z-10">/)
+  assert.match(lojasTpl, /<div class="rounded border-\[0\.75px\] overflow-auto max-h-\[calc\(100vh-220px\)\]">/)
+  assert.match(lojasTpl, /<tr v-for="row in filteredRows"[^>]*class="h-8"/)
+  const corpoLojas = lojasTpl.slice(lojasTpl.indexOf('<tbody>'), lojasTpl.indexOf('</tbody>'))
+  for (const td of corpoLojas.match(/<td\b[^>]*>/g)) {
+    assert.doesNotMatch(td, /border|font-mono|text-left|text-right|hover:/, `sem borda, mono nem alinhamento próprios: ${td}`)
+  }
+  assert.doesNotMatch(corpoLojas, /font-mono/, 'Código na letra do sistema')
   assert.match(lojasTpl, /<td :colspan="colunas"[^>]*>Nenhum cadastro\.<\/td>/)
   // As plataformas com a mesma largura: table-fixed + colgroup com a mesma coluna para todas.
-  assert.match(lojasTpl, /<table class="w-full table-fixed text-sm border-collapse" :style="\{ minWidth: `\$\{larguraTabela\}px` \}">/)
+  assert.match(lojasTpl, /<table class="tabela-padrao w-full table-fixed text-sm border-collapse" :style="\{ minWidth: `\$\{larguraTabela\}px` \}">/)
   assert.match(lojasTpl, /<col v-for="mk in MARKETPLACES" :key="mk" :style="\{ width: `\$\{LARGURAS\.plataforma\}px` \}" data-coluna="plataforma" \/>/)
 }
 

@@ -224,16 +224,21 @@ function alternar(l: Lote) {
 
     <div v-if="erro" class="mb-3 rounded-md border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950/30 dark:text-red-300">{{ erro }}</div>
 
-    <div class="table-card overflow-x-auto">
-      <table class="w-full text-sm">
+    <!-- M-241 (02/12/2026): sai a .table-card (a moldura fica: uma só, 0,75px, raio 4px) e a tabela
+         vai para o padrão do tema (.tabela-padrao, globals.css): cabeçalho e linha com o mouse na
+         cor do tema, células brancas 12px/400 pretas (a 2ª linha também), tudo no centro (o Quando
+         também: é data), só o traço horizontal. Recuos de antes (12px × 10px). A linha aberta (os
+         destinatários) fica como está: é de uma célula só. -->
+    <div class="rounded border-[0.75px] bg-card overflow-x-auto">
+      <table class="tabela-padrao w-full text-sm">
         <thead>
           <tr>
-            <th class="text-left whitespace-nowrap">Quando</th>
-            <th class="text-left">Envio</th>
-            <th class="text-left">Quem disparou</th>
-            <th class="text-left">Para quem</th>
-            <th class="text-left">Resultado</th>
-            <th />
+            <th class="px-3 py-2.5 whitespace-nowrap text-center">Quando</th>
+            <th class="px-3 py-2.5">Envio</th>
+            <th class="px-3 py-2.5">Quem disparou</th>
+            <th class="px-3 py-2.5">Para quem</th>
+            <th class="px-3 py-2.5">Resultado</th>
+            <th class="px-3 py-2.5" />
           </tr>
         </thead>
         <tbody>
@@ -244,22 +249,22 @@ function alternar(l: Lote) {
             </td>
           </tr>
           <template v-for="l in itens" :key="l.lote_id">
-            <tr class="cursor-pointer hover:bg-muted/40" @click="alternar(l)">
-              <td class="whitespace-nowrap text-muted-foreground" :title="fmtCompleta(l.criado_em)">{{ fmtRel(l.criado_em) }}</td>
-              <td>
-                <div class="font-medium">{{ l.envio.nome }}</div>
-                <div class="text-xs text-muted-foreground">
+            <tr class="cursor-pointer" @click="alternar(l)">
+              <td class="px-3 py-2.5 whitespace-nowrap text-center" :title="fmtCompleta(l.criado_em)">{{ fmtRel(l.criado_em) }}</td>
+              <td class="px-3 py-2.5">
+                <div>{{ l.envio.nome }}</div>
+                <div>
                   <span v-if="l.envio.painel">{{ l.envio.painel }}</span>
                   <span v-if="l.titulo" class="ml-1">· {{ l.titulo }}</span>
                 </div>
               </td>
-              <td class="whitespace-nowrap">{{ quem(l) }}</td>
-              <td class="text-muted-foreground">{{ resumoPessoas(l) || '—' }}</td>
-              <td class="whitespace-nowrap">
+              <td class="px-3 py-2.5 whitespace-nowrap">{{ quem(l) }}</td>
+              <td class="px-3 py-2.5">{{ resumoPessoas(l) || '—' }}</td>
+              <td class="px-3 py-2.5 whitespace-nowrap">
                 <span :class="situacao(l).classe">{{ situacao(l).texto }}</span>
                 <div v-if="l.erro_geral" class="mt-0.5 text-xs text-red-700 dark:text-red-400">{{ frase(l.erro_geral) }}</div>
               </td>
-              <td class="text-muted-foreground">
+              <td class="px-3 py-2.5">
                 <ChevronDown v-if="aberto === l.lote_id" class="size-4" />
                 <ChevronRight v-else class="size-4" />
               </td>

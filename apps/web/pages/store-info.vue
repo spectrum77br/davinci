@@ -994,35 +994,42 @@ async function copyAddress(row: StoreInfo, field: 'shipping_address' | 'return_a
       </div>
     </section>
     <p v-if="mobileTableView" class="text-xs text-muted-foreground lg:hidden">Modo tabela: deslize para acessar todas as colunas{{ canEdit ? ' de edição' : '' }}.</p>
-    <div class="border rounded-lg overflow-auto max-h-[65dvh] lg:max-h-[calc(100vh-220px)]" :class="mobileTableView ? 'block' : 'hidden lg:block'" role="region" aria-label="Dados das contas" tabindex="0">
-      <table class="w-full text-sm border-collapse">
-        <thead class="sticky top-0 bg-muted z-10">
+    <!-- M-241 (02/12/2026): tabela no padrão do tema (.tabela-padrao, globals.css): cabeçalho e
+         linha com o mouse na cor do tema, células brancas 12px/400 pretas na letra do sistema
+         (CNPJ, Fone e Senha sem mono; o Sábado da etiqueta também), tudo no centro e à esquerda só
+         a Plataforma e os textos compridos (endereços e Obs), sem linha vertical; uma moldura só,
+         a de fora (0,75px, raio 4px). Saíram a borda, o fundo cinza, o hover e a letra próprios
+         das células, que venciam os comuns. Ficam a linha nova (azul, com os campos dela), o
+         contorno azul de edição, o verde ao gravar, os selos e a linha-título de cada grupo. -->
+    <div class="rounded border-[0.75px] overflow-auto max-h-[65dvh] lg:max-h-[calc(100vh-220px)]" :class="mobileTableView ? 'block' : 'hidden lg:block'" role="region" aria-label="Dados das contas" tabindex="0">
+      <table class="tabela-padrao w-full text-sm border-collapse">
+        <thead class="sticky top-0 z-10">
           <tr>
-            <th class="text-left px-2 py-2 font-medium border-b border-border min-w-[110px]">Plataforma</th>
-            <th class="text-left px-2 py-2 font-medium border-b border-border min-w-[120px]">Conta</th>
-            <th class="text-left px-2 py-2 font-medium border-b border-border min-w-[120px]">Faturador</th>
-            <th class="text-left px-2 py-2 font-medium border-b border-border min-w-[120px]" title="Faturador que emite a NF PRODUTO desta conta (a regra de emissão é programada depois)">Faturador produto</th>
-            <th class="text-left px-2 py-2 font-medium border-b border-border min-w-[110px]">Etiqueta</th>
-            <th class="text-left px-2 py-2 font-medium border-b border-border min-w-[120px]" title="Horários (BRT) em que as etiquetas desta conta são impressas. Vazio = contínuo.">Horário Etiqueta</th>
-            <th class="text-left px-2 py-2 font-medium border-b border-border min-w-[110px]">Impressão</th>
-            <th class="text-left px-2 py-2 font-medium border-b border-border min-w-[140px]">Responsável</th>
-            <th class="text-center px-2 py-2 font-medium border-b border-border min-w-[130px]" title="É a equipe que vê a conta: trocar aqui muda quem a vê em Pedidos, Produtos, Preços, Logística e Faturamento. O Atendimento é por pessoa (Usuários › Contas no atendimento).">Equipe</th>
-            <th class="text-left px-2 py-2 font-medium border-b border-border min-w-[80px]">Servidor</th>
-            <th class="text-left px-2 py-2 font-medium border-b border-border min-w-[140px]">CNPJ</th>
-            <th class="text-left px-2 py-2 font-medium border-b border-border min-w-[180px]">E-mail</th>
-            <th class="text-left px-2 py-2 font-medium border-b border-border min-w-[120px]">Fone</th>
-            <th class="text-left px-2 py-2 font-medium border-b border-border min-w-[120px]">Senha</th>
-            <th class="text-left px-2 py-2 font-medium border-b border-border w-32">End. Envio</th>
-            <th class="text-left px-2 py-2 font-medium border-b border-border w-32">End. Dev.</th>
-            <th class="text-left px-2 py-2 font-medium border-b border-border min-w-[160px]">Obs</th>
-            <th class="text-center px-2 py-2 font-medium border-b border-border min-w-[110px]">Tipo</th>
-            <th class="text-center px-2 py-2 font-medium border-b border-border w-20">Tab. Preço</th>
-            <th class="text-center px-2 py-2 font-medium border-b border-border w-20">Integração</th>
-            <th class="text-left px-2 py-2 font-medium border-b border-border min-w-[110px]">Bling ID</th>
-            <th class="text-center px-2 py-2 font-medium border-b border-border w-20">Upseller</th>
-            <th class="text-left px-2 py-2 font-medium border-b border-border min-w-[140px]">Restrição</th>
-            <th class="text-center px-2 py-2 font-medium border-b border-border min-w-[100px]">Exceções</th>
-            <th class="text-center px-2 py-2 font-medium border-b border-border w-12"></th>
+            <th class="px-2 py-2 min-w-[110px]">Plataforma</th>
+            <th class="px-2 py-2 min-w-[120px]">Conta</th>
+            <th class="px-2 py-2 min-w-[120px]">Faturador</th>
+            <th class="px-2 py-2 min-w-[120px]" title="Faturador que emite a NF PRODUTO desta conta (a regra de emissão é programada depois)">Faturador produto</th>
+            <th class="px-2 py-2 min-w-[110px]">Etiqueta</th>
+            <th class="px-2 py-2 min-w-[120px]" title="Horários (BRT) em que as etiquetas desta conta são impressas. Vazio = contínuo.">Horário Etiqueta</th>
+            <th class="px-2 py-2 min-w-[110px]">Impressão</th>
+            <th class="px-2 py-2 min-w-[140px]">Responsável</th>
+            <th class="px-2 py-2 min-w-[130px]" title="É a equipe que vê a conta: trocar aqui muda quem a vê em Pedidos, Produtos, Preços, Logística e Faturamento. O Atendimento é por pessoa (Usuários › Contas no atendimento).">Equipe</th>
+            <th class="px-2 py-2 min-w-[80px]">Servidor</th>
+            <th class="px-2 py-2 min-w-[140px]">CNPJ</th>
+            <th class="px-2 py-2 min-w-[180px]">E-mail</th>
+            <th class="px-2 py-2 min-w-[120px]">Fone</th>
+            <th class="px-2 py-2 min-w-[120px]">Senha</th>
+            <th class="px-2 py-2 w-32 text-left">End. Envio</th>
+            <th class="px-2 py-2 w-32 text-left">End. Dev.</th>
+            <th class="px-2 py-2 min-w-[160px] text-left">Obs</th>
+            <th class="px-2 py-2 min-w-[110px]">Tipo</th>
+            <th class="px-2 py-2 w-20">Tab. Preço</th>
+            <th class="px-2 py-2 w-20">Integração</th>
+            <th class="px-2 py-2 min-w-[110px]">Bling ID</th>
+            <th class="px-2 py-2 w-20">Upseller</th>
+            <th class="px-2 py-2 min-w-[140px]">Restrição</th>
+            <th class="px-2 py-2 min-w-[100px]">Exceções</th>
+            <th class="px-2 py-2 w-12"></th>
           </tr>
         </thead>
         <tbody>
@@ -1037,12 +1044,12 @@ async function copyAddress(row: StoreInfo, field: 'shipping_address' | 'return_a
 
           <!-- add row -->
           <tr v-if="canEdit && showAdd" class="bg-blue-50/40 dark:bg-blue-900/10">
-            <td class="border border-border px-1 py-1">
+            <td class="px-1 py-1">
               <select v-model="newRow.platform" class="w-full text-xs border rounded px-1 py-1 bg-background">
                 <option v-for="p in PLATFORMS" :key="p.value" :value="p.value">{{ p.label }}</option>
               </select>
             </td>
-            <td class="border border-border px-1 py-1">
+            <td class="px-1 py-1">
               <input
                 id="new-store-account"
                 v-model="newRow.account_name"
@@ -1052,8 +1059,8 @@ async function copyAddress(row: StoreInfo, field: 'shipping_address' | 'return_a
                 @keydown.escape="showAdd = false"
               />
             </td>
-            <td v-for="i in 16" :key="i" class="border border-border text-center text-xs text-muted-foreground">—</td>
-            <td class="border border-border px-1 py-1 text-center">
+            <td v-for="i in 16" :key="i" class="text-center text-xs text-muted-foreground">—</td>
+            <td class="px-1 py-1">
               <div class="flex gap-0.5 justify-center">
                 <button class="p-1 text-emerald-600 hover:bg-emerald-50 rounded" :disabled="adding" @click="submitNew">
                   <Loader2 v-if="adding" class="h-3 w-3 animate-spin" />
@@ -1076,10 +1083,10 @@ async function copyAddress(row: StoreInfo, field: 'shipping_address' | 'return_a
                 </span>
               </td>
             </tr>
-          <tr v-for="row in group.rows" :id="`store-row-${row.id}`" :key="row.id" class="hover:bg-accent/30">
+          <tr v-for="row in group.rows" :id="`store-row-${row.id}`" :key="row.id">
             <!-- platform -->
             <td
-              class="border border-border px-2 py-1.5 text-xs"
+              class="px-2 py-1.5"
               :class="{
                 'cursor-pointer': canEdit, 'select-text': !canEdit,
                 'ring-2 ring-blue-500 ring-inset bg-background': isEditing(row.id, 'platform'),
@@ -1100,7 +1107,7 @@ async function copyAddress(row: StoreInfo, field: 'shipping_address' | 'return_a
             </td>
             <!-- account_name + integration link -->
             <td
-              class="border border-border px-2 py-1.5 text-xs"
+              class="px-2 py-1.5"
               :class="{
                 'cursor-pointer': canEdit, 'select-text': !canEdit,
                 'ring-2 ring-blue-500 ring-inset bg-background': isEditing(row.id, 'account_name'),
@@ -1114,9 +1121,9 @@ async function copyAddress(row: StoreInfo, field: 'shipping_address' | 'return_a
                 class="w-full text-xs bg-transparent outline-none"
                 @blur="commitEdit" @keydown.enter.prevent="commitEdit" @keydown.escape.prevent="cancelEdit"
               />
-              <div v-else class="flex items-center gap-1 group min-w-0">
+              <div v-else class="flex items-center justify-center gap-1 group min-w-0">
                 <span
-                  class="truncate flex-1"
+                  class="truncate flex-1 text-center"
                   :class="{ 'text-muted-foreground': !row.account_name, 'cursor-pointer': canEdit, 'select-text': !canEdit }"
                   :title="row.account_name || ''"
                   @click="startEdit(row, 'account_name')"
@@ -1137,7 +1144,7 @@ async function copyAddress(row: StoreInfo, field: 'shipping_address' | 'return_a
                  antiga coluna "Frete"). Select inline igual ao de plataforma;
                  conta com 2+ tipos abre popover com um select POR TIPO (0228). -->
             <td
-              class="border border-border px-2 py-1.5 text-xs relative"
+              class="px-2 py-1.5 relative"
               :class="{
                 'cursor-pointer': canEdit, 'select-text': !canEdit,
                 'ring-2 ring-blue-500 ring-inset bg-background':
@@ -1149,13 +1156,15 @@ async function copyAddress(row: StoreInfo, field: 'shipping_address' | 'return_a
                 : (!isEditing(row.id, 'nf_faturador_id') && startEdit(row, 'nf_faturador_id'))"
             >
               <template v-if="fatMulti(row)">
+                <!-- M-241 (02/12/2026): uma linha por tipo em 12px pretos, como o resto da célula
+                     (saíram os 11px e o cinza do rótulo do tipo). -->
                 <div v-if="fatTiposDefinidos(row).length" class="space-y-0.5">
                   <div
                     v-for="d in fatTiposDefinidos(row)"
                     :key="d"
-                    class="whitespace-nowrap text-[11px] leading-tight"
+                    class="whitespace-nowrap leading-tight"
                   >
-                    <span class="text-muted-foreground">{{ DEPT_BADGE[d]?.label || d }}:</span>
+                    <span>{{ DEPT_BADGE[d]?.label || d }}:</span>
                     {{ nfLabel(faturadores, row.nf_faturador_por_tipo?.[d] || null) }}
                   </div>
                 </div>
@@ -1226,7 +1235,7 @@ async function copyAddress(row: StoreInfo, field: 'shipping_address' | 'return_a
             <!-- Faturador produto: quem emite a NF PRODUTO da loja (mesma
                  lista de faturadores; a regra de emissão vem depois). -->
             <td
-              class="border border-border px-2 py-1.5 text-xs"
+              class="px-2 py-1.5"
               :class="{
                 'cursor-pointer': canEdit, 'select-text': !canEdit,
                 'ring-2 ring-blue-500 ring-inset bg-background': isEditing(row.id, 'nf_faturador_produto_id'),
@@ -1249,7 +1258,7 @@ async function copyAddress(row: StoreInfo, field: 'shipping_address' | 'return_a
               </span>
             </td>
             <td
-              class="border border-border px-2 py-1.5 text-xs"
+              class="px-2 py-1.5"
               :class="{
                 'cursor-pointer': canEdit, 'select-text': !canEdit,
                 'ring-2 ring-blue-500 ring-inset bg-background': isEditing(row.id, 'nf_etiqueta_id'),
@@ -1273,7 +1282,7 @@ async function copyAddress(row: StoreInfo, field: 'shipping_address' | 'return_a
             </td>
             <!-- Horário Etiqueta — badge com os horários; popover escolhe da lista. -->
             <td
-              class="border border-border px-1 py-1 text-center"
+              class="px-1 py-1"
               :class="{ 'bg-emerald-50 dark:bg-emerald-900/20': isFlashed(row.id, 'etiqueta_horarios') }"
             >
               <component :is="canEdit ? 'button' : 'span'"
@@ -1286,10 +1295,10 @@ async function copyAddress(row: StoreInfo, field: 'shipping_address' | 'return_a
               >
                 {{ row.etiqueta_horarios || 'contínuo' }}
               </component>
-              <p v-if="!canEdit && (row.etiqueta_sabado_horario || row.etiqueta_sabado_tags)" class="mt-1 text-[10px] text-muted-foreground select-text">Sábado: {{ row.etiqueta_sabado_horario || 'Sem horário' }}{{ row.etiqueta_sabado_tags ? ' · ' + row.etiqueta_sabado_tags : '' }}</p>
+              <p v-if="!canEdit && (row.etiqueta_sabado_horario || row.etiqueta_sabado_tags)" class="mt-1 select-text">Sábado: {{ row.etiqueta_sabado_horario || 'Sem horário' }}{{ row.etiqueta_sabado_tags ? ' · ' + row.etiqueta_sabado_tags : '' }}</p>
             </td>
             <td
-              class="border border-border px-2 py-1.5 text-xs"
+              class="px-2 py-1.5"
               :class="{
                 'cursor-pointer': canEdit, 'select-text': !canEdit,
                 'ring-2 ring-blue-500 ring-inset bg-background': isEditing(row.id, 'nf_impressao_id'),
@@ -1317,7 +1326,7 @@ async function copyAddress(row: StoreInfo, field: 'shipping_address' | 'return_a
               :key="f"
             >
               <td
-                class="border border-border px-2 py-1.5 text-xs"
+                class="px-2 py-1.5"
                 :class="{
                   'cursor-pointer': canEdit, 'select-text': !canEdit,
                   'ring-2 ring-blue-500 ring-inset bg-background': isEditing(row.id, f),
@@ -1339,7 +1348,7 @@ async function copyAddress(row: StoreInfo, field: 'shipping_address' | 'return_a
             </template>
             <!-- Equipe da loja (1, 2, 3): decide quem vê a loja. -->
             <td
-              class="border border-border px-2 py-1.5 text-xs text-center"
+              class="px-2 py-1.5"
               :class="{
                 'cursor-pointer': canEdit, 'select-text': !canEdit,
                 'ring-2 ring-blue-500 ring-inset bg-background': isEditing(row.id, 'commercial_team'),
@@ -1368,12 +1377,11 @@ async function copyAddress(row: StoreInfo, field: 'shipping_address' | 'return_a
               :key="f"
             >
               <td
-                class="border border-border px-2 py-1.5 text-xs"
+                class="px-2 py-1.5"
                 :class="{
                   'cursor-pointer': canEdit, 'select-text': !canEdit,
                   'ring-2 ring-blue-500 ring-inset bg-background': isEditing(row.id, f),
                   'bg-emerald-50 dark:bg-emerald-900/20': isFlashed(row.id, f),
-                  'font-mono': f === 'cnpj' || f === 'phone',
                 }"
                 @click="!isEditing(row.id, f) && startEdit(row, f)"
               >
@@ -1381,8 +1389,7 @@ async function copyAddress(row: StoreInfo, field: 'shipping_address' | 'return_a
                   v-if="isEditing(row.id, f)"
                   :ref="setEditInputRef"
                   v-model="editValue" type="text"
-                  class="w-full text-xs bg-transparent outline-none"
-                  :class="{ 'font-mono': f === 'cnpj' || f === 'phone' }"
+                  class="w-full text-xs bg-transparent outline-none text-center"
                   @blur="commitEdit" @keydown.enter.prevent="commitEdit" @keydown.escape.prevent="cancelEdit"
                 />
                 <span v-else :class="{ 'text-muted-foreground': !((row as any)[f]) }">
@@ -1391,10 +1398,10 @@ async function copyAddress(row: StoreInfo, field: 'shipping_address' | 'return_a
               </td>
             </template>
             <!-- password -->
-            <td class="border border-border px-2 py-1.5 text-xs">
-              <div class="flex items-center gap-1 group">
+            <td class="px-2 py-1.5">
+              <div class="flex items-center justify-center gap-1 group">
                 <span
-                  class="truncate flex-1 font-mono"
+                  class="truncate flex-1 text-center"
                   :class="{
                     'cursor-pointer': canEdit, 'select-text': !canEdit,
                     'ring-2 ring-blue-500 ring-inset bg-background': isEditing(row.id, 'password'),
@@ -1407,7 +1414,7 @@ async function copyAddress(row: StoreInfo, field: 'shipping_address' | 'return_a
                     v-if="isEditing(row.id, 'password')"
                     :ref="setEditInputRef"
                     v-model="editValue" type="text"
-                    class="w-full text-xs bg-transparent outline-none font-mono"
+                    class="w-full text-xs bg-transparent outline-none text-center"
                     @blur="commitEdit" @keydown.enter.prevent="commitEdit" @keydown.escape.prevent="cancelEdit"
                   />
                   <template v-else>
@@ -1436,7 +1443,7 @@ async function copyAddress(row: StoreInfo, field: 'shipping_address' | 'return_a
             </td>
             <!-- Full address copy is available to every reader, without opening an editor. -->
             <td
-              class="border border-border px-2 py-1.5 text-xs max-w-[140px]"
+              class="px-2 py-1.5 max-w-[140px] text-left"
               :class="{
                 'cursor-pointer': canEdit, 'select-text': !canEdit,
                 'ring-2 ring-blue-500 ring-inset bg-background': isEditing(row.id, 'shipping_address'),
@@ -1464,7 +1471,7 @@ async function copyAddress(row: StoreInfo, field: 'shipping_address' | 'return_a
             </td>
             <!-- return_address (compact: truncate + tooltip) -->
             <td
-              class="border border-border px-2 py-1.5 text-xs max-w-[140px]"
+              class="px-2 py-1.5 max-w-[140px] text-left"
               :class="{
                 'cursor-pointer': canEdit, 'select-text': !canEdit,
                 'ring-2 ring-blue-500 ring-inset bg-background': isEditing(row.id, 'return_address'),
@@ -1492,7 +1499,7 @@ async function copyAddress(row: StoreInfo, field: 'shipping_address' | 'return_a
             </td>
             <!-- observation -->
             <td
-              class="border border-border px-2 py-1.5 text-xs"
+              class="px-2 py-1.5 text-left"
               :class="{
                 'cursor-pointer': canEdit, 'select-text': !canEdit,
                 'ring-2 ring-blue-500 ring-inset bg-background': isEditing(row.id, 'observation'),
@@ -1513,7 +1520,7 @@ async function copyAddress(row: StoreInfo, field: 'shipping_address' | 'return_a
             </td>
             <!-- Tipo: classificação da loja; clique para selecionar os tipos. -->
             <td
-              class="border border-border px-1 py-1 text-center relative"
+              class="px-1 py-1 relative"
               :class="{ 'ring-2 ring-blue-500 ring-inset bg-background': canEdit && tipoPopoverFor === row.id }"
               :title="canEdit ? 'Vincular departamentos' : ''"
               @click.stop="openTipoPopover(row.id)"
@@ -1545,6 +1552,7 @@ async function copyAddress(row: StoreInfo, field: 'shipping_address' | 'return_a
                 >
                   <input
                     type="checkbox"
+                    class="accent-primary"
                     :checked="row.departments.includes(opt.slug)"
                     :disabled="tipoBusy.has(`${row.id}:${opt.slug}`)"
                     @change="(e) => toggleDepartment(row, opt.slug, e.target as HTMLInputElement)"
@@ -1560,7 +1568,7 @@ async function copyAddress(row: StoreInfo, field: 'shipping_address' | 'return_a
               </div>
             </td>
             <!-- Tab. Preço -->
-            <td class="border border-border px-1 py-1 text-center">
+            <td class="px-1 py-1">
               <span
                 class="inline-block px-1.5 py-0.5 rounded border text-[10px] font-semibold"
                 :class="row.has_pricing
@@ -1571,7 +1579,7 @@ async function copyAddress(row: StoreInfo, field: 'shipping_address' | 'return_a
               </span>
             </td>
             <!-- Integração -->
-            <td class="border border-border px-1 py-1 text-center">
+            <td class="px-1 py-1">
               <span
                 class="inline-block px-1.5 py-0.5 rounded border text-[10px] font-semibold"
                 :class="row.has_integration
@@ -1586,7 +1594,7 @@ async function copyAddress(row: StoreInfo, field: 'shipping_address' | 'return_a
                  but the whole <td> is the click target so a row with no
                  value is still trivially editable. -->
             <td
-              class="border border-border px-2 py-1.5 text-xs"
+              class="px-2 py-1.5"
               :class="{
                 'cursor-pointer': canEdit, 'select-text': !canEdit,
                 'ring-2 ring-blue-500 ring-inset bg-background': isEditing(row.id, 'bling_store_id'),
@@ -1609,7 +1617,7 @@ async function copyAddress(row: StoreInfo, field: 'shipping_address' | 'return_a
             </td>
             <!-- UpseSeller — matches Tab.Preço/Integração badge style. Click cycles
                  null → Sim → Não → null. -->
-            <td class="border border-border px-1 py-1 text-center">
+            <td class="px-1 py-1">
               <component :is="canEdit ? 'button' : 'span'"
                 :type="canEdit ? 'button' : undefined"
                 class="inline-block px-1.5 py-0.5 rounded border text-[10px] font-semibold transition-colors"
@@ -1621,7 +1629,7 @@ async function copyAddress(row: StoreInfo, field: 'shipping_address' | 'return_a
             </td>
             <!-- UF — compact badge showing count; click opens popover anchored
                  to the badge (not inside the cell to avoid clipping). -->
-            <td class="border border-border px-1 py-1 text-center">
+            <td class="px-1 py-1">
               <component :is="canEdit ? 'button' : 'span'"
                 :type="canEdit ? 'button' : undefined"
                 class="inline-block px-1.5 py-0.5 rounded border text-[10px] font-semibold transition-colors"
@@ -1637,7 +1645,7 @@ async function copyAddress(row: StoreInfo, field: 'shipping_address' | 'return_a
               </component>
             </td>
             <!-- Exceções — badge com contagem de regras; popover editor. -->
-            <td class="border border-border px-1 py-1 text-center">
+            <td class="px-1 py-1">
               <component :is="canEdit ? 'button' : 'span'"
                 :type="canEdit ? 'button' : undefined"
                 class="inline-block px-1.5 py-0.5 rounded border text-[10px] font-semibold transition-colors"
@@ -1653,7 +1661,7 @@ async function copyAddress(row: StoreInfo, field: 'shipping_address' | 'return_a
               </component>
             </td>
             <!-- actions: arquivar/ativar + delete -->
-            <td class="border border-border px-1 py-1 text-center whitespace-nowrap">
+            <td class="px-1 py-1 whitespace-nowrap">
               <button
                 v-if="canEdit && archivedView"
                 class="p-1 text-emerald-500 hover:bg-emerald-500/10 rounded disabled:opacity-40"
@@ -1715,6 +1723,7 @@ async function copyAddress(row: StoreInfo, field: 'shipping_address' | 'return_a
           >
             <input
               type="checkbox"
+              class="accent-primary"
               :checked="(openUfRow.uf_restrictions || []).includes(uf)"
               @change="toggleUf(openUfRow, uf, ($event.target as HTMLInputElement).checked)"
             />
@@ -1729,7 +1738,7 @@ async function copyAddress(row: StoreInfo, field: 'shipping_address' | 'return_a
             limpar tudo
           </button>
           <button
-            class="px-2 py-1 rounded bg-blue-600 text-white hover:bg-blue-700"
+            class="px-2 py-1 rounded bg-primary text-primary-foreground hover:bg-primary/90"
             @click="openUfRowId = null"
           >
             fechar
@@ -1819,6 +1828,7 @@ async function copyAddress(row: StoreInfo, field: 'shipping_address' | 'return_a
               >
                 <input
                   type="checkbox"
+                  class="accent-primary"
                   :checked="tagsSabadoDe(openHorRow).includes(t.slug)"
                   @change="toggleTagSabado(openHorRow, t.slug)"
                 >
@@ -1836,7 +1846,7 @@ async function copyAddress(row: StoreInfo, field: 'shipping_address' | 'return_a
             contínuo (limpar)
           </button>
           <button
-            class="px-2 py-1 rounded bg-blue-600 text-white hover:bg-blue-700"
+            class="px-2 py-1 rounded bg-primary text-primary-foreground hover:bg-primary/90"
             @click="openHorRowId = null"
           >
             fechar
@@ -1912,7 +1922,7 @@ async function copyAddress(row: StoreInfo, field: 'shipping_address' | 'return_a
           />
           <div class="flex justify-end">
             <button
-              class="px-2 py-1 rounded bg-blue-600 text-white hover:bg-blue-700"
+              class="px-2 py-1 rounded bg-primary text-primary-foreground hover:bg-primary/90"
               @click="addExcecao(openExcRow)"
             >
               adicionar regra

@@ -442,23 +442,28 @@ async function removeSpecial(sd: SpecialDate) {
       <AlertCircle class="h-4 w-4" /> {{ error }}
     </div>
 
-    <div class="border rounded-lg overflow-auto max-h-[calc(100vh-220px)]">
-      <table class="w-full text-sm border-collapse">
-        <thead class="sticky top-0 bg-muted z-10">
+    <!-- M-241 (02/12/2026): tabela no padrão do tema (.tabela-padrao, globals.css): cabeçalho e
+         linha com o mouse na cor do tema, células brancas 12px/400 pretas, tudo no centro e à
+         esquerda só o Nome e a coluna da DUIMP (texto comprido), sem linha vertical; uma moldura
+         só, a de fora (0,75px, raio 4px). Saíram o fundo, a borda, o negrito, o cinza e o
+         alinhamento próprios do cabeçalho e das células (SegmentRow), que venciam os comuns. -->
+    <div class="rounded border-[0.75px] overflow-auto max-h-[calc(100vh-220px)]">
+      <table class="tabela-padrao w-full text-sm border-collapse">
+        <thead class="sticky top-0 z-10">
           <tr>
-            <th class="text-left px-3 py-2 font-medium border-b border-border min-w-[280px]">Nome</th>
-            <th class="text-right px-3 py-2 font-medium border-b border-border w-28">Margem Mín</th>
-            <th class="text-left px-3 py-2 font-medium border-b border-border w-28">Condição Especial</th>
-            <th class="text-right px-3 py-2 font-medium border-b border-border w-24">Altura <span class="text-muted-foreground font-normal">(cm)</span></th>
-            <th class="text-right px-3 py-2 font-medium border-b border-border w-24">Largura <span class="text-muted-foreground font-normal">(cm)</span></th>
-            <th class="text-right px-3 py-2 font-medium border-b border-border w-28">Comprim. <span class="text-muted-foreground font-normal">(cm)</span></th>
-            <th class="text-right px-3 py-2 font-medium border-b border-border w-24">Peso <span class="text-muted-foreground font-normal">(kg)</span></th>
+            <th class="px-3 py-2 min-w-[280px]">Nome</th>
+            <th class="px-3 py-2 w-28">Margem Mín</th>
+            <th class="px-3 py-2 w-28">Condição Especial</th>
+            <th class="px-3 py-2 w-24">Altura <span>(cm)</span></th>
+            <th class="px-3 py-2 w-24">Largura <span>(cm)</span></th>
+            <th class="px-3 py-2 w-28">Comprim. <span>(cm)</span></th>
+            <th class="px-3 py-2 w-24">Peso <span>(kg)</span></th>
             <th
-              class="text-left px-3 py-2 font-medium border-b border-border w-64"
+              class="px-3 py-2 w-64 text-left"
               title="Vai na nota e na etiqueta (nota cheia) quando o produto não tem DUIMP na Importação nem DUIMP padrão própria (cadastro do produto no Produtos 2). Subsegmento vazio usa o do segmento de cima. Até 75 letras (o que cabe na linha da etiqueta)."
-            >DUIMP / mensagem <span class="text-muted-foreground font-normal">(sem DUIMP)</span></th>
-            <th class="text-center px-3 py-2 font-medium border-b border-border w-20">Ativo</th>
-            <th class="text-center px-3 py-2 font-medium border-b border-border w-32">Ações</th>
+            >DUIMP / mensagem <span>(sem DUIMP)</span></th>
+            <th class="px-3 py-2 w-20">Ativo</th>
+            <th class="px-3 py-2 w-32">Ações</th>
           </tr>
         </thead>
         <tbody>
@@ -502,7 +507,7 @@ async function removeSpecial(sd: SpecialDate) {
 
           <!-- add new root -->
           <tr v-if="addingUnder === null" class="bg-blue-50/40 dark:bg-blue-900/10">
-            <td class="border border-border px-3 py-1.5">
+            <td class="px-3 py-1.5">
               <input
                 id="seg-new-input"
                 v-model="newName"
@@ -513,12 +518,12 @@ async function removeSpecial(sd: SpecialDate) {
                 @keydown.escape="closeAdd"
               />
             </td>
-            <td class="border border-border text-xs text-muted-foreground px-3 text-right">—</td>
-            <td class="border border-border text-xs text-muted-foreground px-3">—</td>
-            <td v-for="f in dimFields" :key="f" class="border border-border text-xs text-muted-foreground px-3 text-right">—</td>
-            <td class="border border-border text-xs text-muted-foreground px-3">—</td>
-            <td class="border border-border text-xs text-muted-foreground px-3 text-center">—</td>
-            <td class="border border-border px-1 py-1 text-center">
+            <td class="text-xs text-muted-foreground px-3 text-right">—</td>
+            <td class="text-xs text-muted-foreground px-3">—</td>
+            <td v-for="f in dimFields" :key="f" class="text-xs text-muted-foreground px-3 text-right">—</td>
+            <td class="text-xs text-muted-foreground px-3">—</td>
+            <td class="text-xs text-muted-foreground px-3 text-center">—</td>
+            <td class="px-1 py-1 text-center">
               <div class="flex gap-0.5 justify-center">
                 <button class="p-1 text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-900/30 rounded" :disabled="adding" @click="submitAdd">
                   <Loader2 v-if="adding" class="h-3.5 w-3.5 animate-spin" />

@@ -297,17 +297,22 @@ async function copiarAssinaturaHtml() {
     </PageHeader>
     <p v-if="error" role="alert" class="text-sm text-destructive flex items-center gap-2"><AlertCircle class="size-4" /> {{ error }}</p>
     <p v-if="success" role="status" class="text-sm text-emerald-600 flex items-center gap-2"><Check class="size-4" /> {{ success }}</p>
-    <!-- M-150: Marca | Empresa | Site | SAC | Admin | botões. Letras do padrão: cabeçalho 11px/600
-         na cor do texto sobre o cinza (sem maiúsculas), células 12px (recuo 4px 8px), linhas de
-         34px; campos SAC, Admin e Site e os botões "padrão" e "Salvar" com 24px. O menu da Empresa
-         vai para o <body> (PopoverPortal): a moldura não o corta. -->
-    <div class="rounded-lg border overflow-auto">
-      <table class="w-full text-sm border-collapse">
-        <thead class="bg-muted"><tr>
-          <th class="px-2 py-2 text-left text-[11px] font-semibold leading-[14px] text-foreground min-w-[150px]">Marca</th>
-          <th class="px-2 py-2 text-left text-[11px] font-semibold leading-[14px] text-foreground min-w-[160px]">Empresa</th>
-          <th class="px-2 py-2 text-left text-[11px] font-semibold leading-[14px] text-foreground min-w-[200px]">Site</th>
-          <th v-for="t in grid.tipos" :key="t" class="px-2 py-2 text-left text-[11px] font-semibold leading-[14px] text-foreground min-w-[220px]">{{ tipoLabel(t) }}</th>
+    <!-- M-150: Marca | Empresa | Site | SAC | Admin | botões. Células com recuo 4px 8px, linhas
+         de 34px; campos SAC, Admin e Site e os botões "padrão" e "Salvar" com 24px. O menu da
+         Empresa vai para o <body> (PopoverPortal): a moldura não o corta.
+         M-241 (02/12/2026): tabela no padrão do tema (.tabela-padrao, globals.css): cabeçalho e
+         linha com o mouse na cor do tema, células brancas 12px/400 pretas, tudo no centro (campos
+         e botões também) e só a Marca à esquerda, só o traço horizontal; uma moldura só, a de
+         fora (0,75px, raio 4px). Os campos Site, SAC e Admin viram texto simples na célula (sem
+         caixinha; a borda aparece só no foco). Saíram o fundo, a letra, o alinhamento, o traço
+         e o hover próprios, que venciam os comuns. -->
+    <div class="rounded border-[0.75px] overflow-auto">
+      <table class="tabela-padrao w-full text-sm border-collapse">
+        <thead><tr>
+          <th class="px-2 py-2 min-w-[150px]">Marca</th>
+          <th class="px-2 py-2 min-w-[160px]">Empresa</th>
+          <th class="px-2 py-2 min-w-[200px]">Site</th>
+          <th v-for="t in grid.tipos" :key="t" class="px-2 py-2 min-w-[220px]">{{ tipoLabel(t) }}</th>
           <th v-if="canEdit" class="px-2 py-2 w-px" />
         </tr></thead>
         <tbody>
@@ -315,17 +320,17 @@ async function copiarAssinaturaHtml() {
           <tr v-else-if="!grid.rows.length"><td :colspan="grid.tipos.length + 4" class="p-8 text-center text-xs text-muted-foreground">
             Nenhuma marca com conta em Redes Sociais. <NuxtLink to="/cadastros/redes-sociais" class="underline">Cadastrar em Redes Sociais</NuxtLink>
           </td></tr>
-          <tr v-for="row in grid.rows" :key="row.marca.id" class="h-[34px] border-t hover:bg-muted/30" :data-marca="row.marca.nome">
-            <td class="px-2 py-1 text-xs"><div class="flex items-center gap-2">
+          <tr v-for="row in grid.rows" :key="row.marca.id" class="h-[34px]" :data-marca="row.marca.nome">
+            <td class="px-2 py-1"><div class="flex items-center gap-2">
               <img v-if="row.marca.has_logo" :src="logoSrc(row.marca)" :alt="`Logo ${row.marca.nome}`" class="size-6 rounded border bg-white object-contain" />
-              <span class="font-medium" :class="{ 'opacity-50': !row.marca.ativo }">{{ row.marca.nome }}</span>
+              <span :class="{ 'opacity-50': !row.marca.ativo }">{{ row.marca.nome }}</span>
             </div></td>
             <!-- Empresa: o nome ("—" sem empresa), sem seta; com edição de Marcas, o clique abre as
                  caixinhas de escolha única (A–Z). -->
-            <td class="px-2 py-1 text-xs" data-coluna="empresa">
+            <td class="px-2 py-1" data-coluna="empresa">
               <PopoverRoot v-if="canEditMarcas" :open="empresaAberta === row.marca.id" @update:open="(v) => abrirEmpresa(row, v)">
                 <PopoverTrigger as-child>
-                  <button type="button" class="block w-full truncate text-left" :class="{ 'text-muted-foreground': !row.marca.empresa_razao_social }"
+                  <button type="button" class="block w-full truncate text-center" :class="{ 'text-muted-foreground': !row.marca.empresa_razao_social }"
                     :disabled="gravandoMarca === row.marca.id" :title="`Empresa da assinatura da ${row.marca.nome}`" data-acao="empresa">
                     {{ row.marca.empresa_razao_social || '—' }}
                   </button>
@@ -336,7 +341,7 @@ async function copiarAssinaturaHtml() {
                     <p v-if="!empresas.length" class="px-1 text-xs leading-6 text-muted-foreground">carregando empresas…</p>
                     <label v-for="c in empresas" :key="c.id"
                       class="flex cursor-pointer items-center gap-2 rounded px-1 text-xs font-normal leading-6 text-foreground hover:bg-muted/50">
-                      <input type="checkbox" class="size-4 shrink-0" :checked="row.marca.company_id === c.id" :data-empresa="c.id"
+                      <input type="checkbox" class="size-4 shrink-0 accent-primary" :checked="row.marca.company_id === c.id" :data-empresa="c.id"
                         @change="escolherEmpresa(row, c.id)" />
                       <span class="truncate">{{ empresaLabel(c) }}</span>
                     </label>
@@ -346,16 +351,16 @@ async function copiarAssinaturaHtml() {
               <span v-else class="block truncate" :class="{ 'text-muted-foreground': !row.marca.empresa_razao_social }">{{ row.marca.empresa_razao_social || '—' }}</span>
             </td>
             <!-- Site: campo na célula (grava ao sair dele); sem edição de Marcas, só o texto. -->
-            <td class="px-2 py-1 text-xs" data-coluna="site">
+            <td class="px-2 py-1" data-coluna="site">
               <input v-if="canEditMarcas" v-model="sites[row.marca.id]" type="text" autocomplete="off" spellcheck="false"
                 placeholder="https://…" :disabled="gravandoMarca === row.marca.id" :aria-label="`Site da ${row.marca.nome}`"
-                class="h-6 w-full rounded border border-input bg-background px-2 text-xs" data-campo="site" @blur="gravarSite(row)" />
+                class="h-6 w-full rounded border border-transparent bg-transparent px-2 text-xs text-center focus:border-input focus:outline-none" data-campo="site" @blur="gravarSite(row)" />
               <span v-else class="break-all" :class="{ 'text-muted-foreground': !row.marca.site }">{{ row.marca.site || '—' }}</span>
             </td>
-            <td v-for="t in grid.tipos" :key="t" class="px-2 py-1 text-xs">
-              <div class="flex items-center gap-1">
+            <td v-for="t in grid.tipos" :key="t" class="px-2 py-1">
+              <div class="flex items-center justify-center gap-1">
                 <input v-if="canEdit" v-model="rascunhos[row.marca.id][t]" type="email" autocomplete="off" spellcheck="false"
-                  class="h-6 w-full rounded border border-input bg-background px-2 text-xs" :placeholder="`ex.: ${sugestao(row.marca, t)}`" :disabled="salvando === row.marca.id"
+                  class="h-6 w-full rounded border border-transparent bg-transparent px-2 text-xs text-center focus:border-input focus:outline-none" :placeholder="`ex.: ${sugestao(row.marca, t)}`" :disabled="salvando === row.marca.id"
                   :aria-label="`E-mail de ${tipoLabel(t)} da ${row.marca.nome}`" @keydown.enter="salvar(row)" />
                 <span v-else class="break-all" :class="{ 'text-muted-foreground': !row.emails[t] }">{{ row.emails[t] || '—' }}</span>
                 <button v-if="row.emails[t]" type="button" class="shrink-0 rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
@@ -364,7 +369,7 @@ async function copiarAssinaturaHtml() {
                 </button>
               </div>
             </td>
-            <td v-if="canEdit" class="px-2 py-1"><div class="flex items-center justify-end gap-1">
+            <td v-if="canEdit" class="px-2 py-1"><div class="flex items-center justify-center gap-1">
               <button v-if="podePreencher(row)" type="button" class="btn btn-sm btn-ghost h-6 py-0" :disabled="salvando === row.marca.id"
                 title="Preencher os vazios com sac@ e admin@ do site da marca" data-acao="padrao" @click="preencher(row)">
                 <Wand2 class="size-3.5 mr-1" /> padrão

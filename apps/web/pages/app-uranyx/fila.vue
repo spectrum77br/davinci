@@ -71,7 +71,8 @@ async function reenviar(item: ItemFila) {
 
 <template>
   <div class="space-y-4">
-    <RouteTabs :tabs="TABS_APP_URANYX" />
+    <!-- M-241 (02/12/2026): `legado` = as abas no desenho de antes (o padrão do tema não é desta tela). -->
+    <RouteTabs :tabs="TABS_APP_URANYX" legado />
     <PageHeader
       title="Fila do SAC"
       description="Chamados abertos no app que ainda não chegaram ao SAC do site. Os que passam de 24 h sem chegar ficam marcados."
