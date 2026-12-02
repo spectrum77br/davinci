@@ -1,5 +1,5 @@
 'use strict';
-// Produtos 2 › Flex › "Pedidos Flex" — AS AÇÕES (02/12/2026). O que na Logística (pages/logistica.vue, aba
+// Pedidos 2 › "Pedidos Flex" — AS AÇÕES (02/12/2026). O que na Logística (pages/logistica.vue, aba
 // Flex) se faz por botão. Tudo pelas MESMAS rotas do DaVinci, com o login da pessoa; o que grava pede
 // confirmação antes (uma janela desta tela, no lugar do confirm do navegador):
 //   Atualizar (o motor)      POST /api/logistica/recarregar · GET /api/logistica/recarregar/{job}
@@ -455,7 +455,7 @@ async function fpAbrirEditar(id){
 }
 
 document.addEventListener('click',e=>{
- if(!flexOnTab()||flexSub!=='pedidos')return;
+ if(!flexOnTab()||flexSubDe()!=='pedidos')return;
  const de=(attr,fn)=>{const b=e.target.closest(`[${attr}]`);if(!b)return false;if(!b.disabled)fn(b.getAttribute(attr));return true;};
  if(e.target.closest('[data-fp-motor]')){if(!e.target.closest('[data-fp-motor]').disabled)fpMotorRodar();return;}
  if(e.target.closest('[data-fp-tracken-todos]')){if(!fpTkLendo)fpTkConsultar();return;}

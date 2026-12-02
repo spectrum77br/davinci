@@ -20,9 +20,11 @@ const wait=ms=>new Promise(r=>setTimeout(r,ms));
 const {fake}=require('./pedidos2_dubles.cjs');
 const {flexFake}=require('./flex_dubles.cjs');
 
-// Abre o Produtos 2 dentro do DaVinci; `aba`: entra em Anúncios › Pedidos Flex e, com 'anuncios', vai a Anúncios Flex.
+// Abre o ERP dentro do DaVinci. `aba:'anuncios'`: Produtos › Anúncios › Anúncios Flex. `aba:'pedidos'`: Pedidos 2 ›
+// Pedidos Flex (02/12/2026: a vista saiu de Anúncios). `tela:'pedidos'`: abre o Pedidos 2 e não clica em nada.
 async function setup(opts={}){
- const dom=new JSDOM(html,{url:'http://127.0.0.1:8765/erp?embed=1#products',runScripts:'outside-only'});doms.add(dom);
+ const nosPedidos=opts.aba==='pedidos'||opts.tela==='pedidos';
+ const dom=new JSDOM(html,{url:`http://127.0.0.1:8765/erp?embed=1#${nosPedidos?'orders/store':'products'}`,runScripts:'outside-only'});doms.add(dom);
  const w=dom.window,d=w.document,fx=flexFake(opts),f=fake({rotas:fx.rotas});
  w.crypto.randomUUID=randomUUID;w.HTMLElement.prototype.scrollIntoView=()=>{};w.scrollTo=()=>{};
  const st=d.createElement('style');st.textContent=realCss;d.head.append(st);
@@ -48,11 +50,13 @@ async function setup(opts={}){
  e.escolher=async(key,valor)=>{const box=e.menu(key),r=[...box.querySelectorAll('input')].find(i=>i.value===valor);r.checked=true;e.change(r);await settle();};
  e.dialogo=()=>d.getElementById('fx-confirma');
  e.confirmar=async(sim=true)=>{const dl=e.dialogo();assert.ok(dl,'a janela de confirmação abriu');dl.querySelector(sim?'[data-fx-sim]':'[data-fx-nao]').click();await settle();};
- if(opts.aba){d.querySelector('[data-products-view="listings"]').click();await settle();d.querySelector('[data-flex-sub="pedidos"]').click();await settle();if(opts.aba==='anuncios'){d.querySelector('[data-flex-sub="anuncios"]').click();await settle();}}
+ e.pedidosFlex=async(n)=>{d.querySelector('[data-pv-vista="flex"]').click();await settle(n);};
+ if(opts.aba==='pedidos')await e.pedidosFlex();
+ else if(opts.aba){d.querySelector('[data-products-view="listings"]').click();await settle();d.querySelector('[data-flex-sub="anuncios"]').click();await settle();}
  return e;
 }
 
-test('Flex lives inside the Anúncios tab, with no tab of its own up top: who sees Flex in DaVinci gets a row of views there (Todos os anúncios · Anúncios Flex · Pedidos Flex)',async()=>{
+test('Flex has no tab of its own up top: who sees Flex in DaVinci gets, in the Anúncios tab, a row of two views (Todos os anúncios · Anúncios Flex); "Pedidos Flex" is not there any more (02/12: it went to Pedidos 2)',async()=>{
  const sem=await setup({acesso:false});
  assert.deepEqual(sem.abas(),['Anúncios','Produto x Anúncio','Produtos']);
  sem.d.querySelector('[data-products-view="listings"]').click();await settle();
@@ -64,23 +68,50 @@ test('Flex lives inside the Anúncios tab, with no tab of its own up top: who se
  assert.deepEqual(e.calls('/api/flex/acesso').map(c=>[c.method,c.credentials]),[['GET','same-origin']]);
  const vistas=()=>[...d.querySelectorAll('.fx-subtabs button')].map(b=>[b.textContent.replace(/\s+/g,' ').trim().replace(/ \d+$/,''),b.getAttribute('aria-selected')]);
  d.querySelector('[data-products-view="listings"]').click();await settle();
- assert.deepEqual(vistas(),[['Todos os anúncios','true'],['Anúncios Flex','false'],['Pedidos Flex','false']]);
+ assert.deepEqual(vistas(),[['Todos os anúncios','true'],['Anúncios Flex','false']]);assert.equal(d.querySelector('[data-flex-sub="pedidos"]'),null);
  assert.equal(d.body.dataset.productsTab,'listings');assert.ok(d.querySelector('.anuncios-list'),'a aba abre na lista de anúncios de sempre');
  assert.equal(d.querySelector('.anuncios-list').firstElementChild,d.querySelector('.fx-subtabs'),'a linha de vistas fica no topo da lista, acima da barra');
- assert.equal(e.calls('/api/flex/anuncios').length,0,'nada do Flex é lido antes de abrir uma vista dele');assert.equal(e.calls('/api/logistica').length,0);
- d.querySelector('[data-flex-sub="pedidos"]').click();await settle();
- assert.equal(d.body.dataset.productsTab,'flex');assert.ok(d.querySelector('[data-products-view="listings"]').classList.contains('active'),'em cima quem fica marcada é Anúncios');
- assert.deepEqual(vistas(),[['Todos os anúncios','false'],['Anúncios Flex','false'],['Pedidos Flex','true']]);
- assert.equal(d.querySelector('.flex-list').dataset.flexSubAtual,'pedidos');assert.equal(d.querySelector('.anuncios-list'),null);
+ assert.equal(e.calls('/api/flex/anuncios').length,0,'nada do Flex é lido antes de abrir a vista dele');
  d.querySelector('[data-flex-sub="anuncios"]').click();await settle();
- assert.equal(d.querySelector('.flex-list').dataset.flexSubAtual,'anuncios');assert.ok(d.getElementById('fx-bar'));
- assert.deepEqual(vistas(),[['Todos os anúncios','false'],['Anúncios Flex','true'],['Pedidos Flex','false']]);
+ assert.equal(d.body.dataset.productsTab,'flex');assert.ok(d.querySelector('[data-products-view="listings"]').classList.contains('active'),'em cima quem fica marcada é Anúncios');
+ assert.deepEqual(vistas(),[['Todos os anúncios','false'],['Anúncios Flex','true']]);
+ assert.equal(d.querySelector('.flex-list').dataset.flexSubAtual,'anuncios');assert.ok(d.getElementById('fx-bar'));assert.equal(d.querySelector('.anuncios-list'),null);
+ assert.equal(e.calls('/api/logistica').length,0,'os pedidos Flex não são lidos em Anúncios');assert.equal(d.querySelector('[data-fp-frame]'),null);
  // "Todos os anúncios" volta à lista; clicar em Anúncios lá em cima também; e a aba Produtos segue funcionando.
  d.querySelector('[data-flex-sub="todos"]').click();await settle();
  assert.equal(d.body.dataset.productsTab,'listings');assert.equal(d.getElementById('fx-bar'),null);assert.ok(d.querySelector('.anuncios-list'));
  d.querySelector('[data-flex-sub="anuncios"]').click();await settle();assert.ok(d.getElementById('fx-bar'));
  d.querySelector('[data-products-view="products"]').click();await settle();assert.equal(d.getElementById('fx-bar'),null);assert.equal(d.querySelector('.fx-subtabs'),null);
  d.querySelector('[data-products-view="listings"]').click();await settle();assert.equal(d.body.dataset.productsTab,'listings');assert.equal(d.getElementById('fx-bar'),null);
+});
+
+test('02/12: "Pedidos Flex" opens inside Pedidos 2, as a view beside "Todos os pedidos"; only who sees Flex gets the row; with the Flex view open the list stands still, and it comes back as it was',async()=>{
+ const sem=await setup({acesso:false,tela:'pedidos'});
+ assert.equal(sem.d.querySelector('.pv-vistas'),null,'sem acesso ao Flex o Pedidos 2 fica como era');assert.ok(sem.d.querySelector('.pv-list'));
+ assert.equal(sem.calls('/api/flex/acesso').length,1);assert.equal(sem.calls('/api/logistica').length,0);
+ const e=await setup({tela:'pedidos'}),d=e.d,listas=()=>e.calls('/api/erp-local/store-sales/lista').length;
+ const vistas=()=>[...d.querySelectorAll('.pv-vistas button')].map(b=>[b.textContent.replace(/\s+/g,' ').trim().replace(/ \d+$/,''),b.getAttribute('aria-selected')]);
+ assert.deepEqual(vistas(),[['Todos os pedidos','true'],['Pedidos Flex','false']]);
+ assert.equal(d.querySelector('.pv-list').firstElementChild,d.querySelector('.pv-vistas'),'a linha de vistas fica no topo, acima da barra');
+ assert.ok(d.getElementById('pv-bar'));assert.ok(d.querySelector('table.pv-grid'));
+ assert.equal(e.calls('/api/logistica').length,0,'nada do Flex é lido antes de abrir a vista dele');assert.equal(e.calls('/api/flex/pedidos').length,0);
+ // O painel do lado aberto fecha ao trocar de vista.
+ d.querySelector('[data-pv-status]').click();await settle();assert.ok(d.getElementById('pv-painel'));assert.ok(d.body.dataset.painelLateral);
+ const antes=listas();
+ await e.pedidosFlex();
+ assert.deepEqual(vistas(),[['Todos os pedidos','false'],['Pedidos Flex','true']]);assert.equal(d.body.dataset.ordersView,'store');
+ assert.equal(d.querySelector('.flex-list').dataset.flexSubAtual,'pedidos');assert.equal(d.querySelector('.flex-list').firstElementChild,d.querySelector('.pv-vistas'));
+ assert.equal(d.getElementById('pv-bar'),null);assert.equal(d.querySelector('table.pv-grid'),null);assert.ok(d.querySelector('[data-fp-frame]'));
+ assert.equal(d.getElementById('pv-painel'),null);assert.equal(d.body.dataset.painelLateral,undefined);
+ assert.deepEqual(e.calls('/api/logistica').map(c=>c.search),['?envio=flex']);
+ assert.match(d.querySelector('[data-pv-vista="flex"]').textContent.replace(/\s+/g,' '),/^Pedidos Flex 5$/);
+ // Um clique no painel Flex funciona aqui (o cartão filtra) e não mexe na lista de pedidos.
+ d.querySelector('[data-fp-cartao]').click();await settle();assert.ok(d.querySelector('[data-fp-frame]'));assert.equal(listas(),antes);
+ // "Todos os pedidos" volta à lista como estava, sem pedir de novo.
+ d.querySelector('[data-pv-vista="todos"]').click();await settle();
+ assert.deepEqual(vistas(),[['Todos os pedidos','true'],['Pedidos Flex','false']]);
+ assert.ok(d.getElementById('pv-bar'));assert.ok(d.querySelector('table.pv-grid'));assert.equal(d.querySelector('[data-fp-frame]'),null);assert.equal(listas(),antes);
+ assert.equal(e.calls('/api/logistica').length,1);
 });
 
 test('Anúncios Flex draws every point of the Logística screen in the Produtos 2 pattern: bar, cards, list (what the system wants × what the platform shows, action and why), Onde agir hoje, Contas and Como o sistema decide',async()=>{
@@ -315,7 +346,7 @@ test('Anúncios Flex for who only sees, in "só observando" and during an emerge
  // Só observando: aprovar registra sem mexer; desligar não é oferecido; o que deveria desligar diz isso.
  const e=await setup(),dd=e.d;
  Object.assign(e.fx.config,{modo:'observar',pode_escrever:false});
- dd.querySelector('[data-products-view="listings"]').click();await settle();dd.querySelector('[data-flex-sub="pedidos"]').click();await settle();dd.querySelector('[data-flex-sub="anuncios"]').click();await settle();
+ dd.querySelector('[data-products-view="listings"]').click();await settle();dd.querySelector('[data-flex-sub="anuncios"]').click();await settle();
  assert.match(dd.querySelector('[data-fx-ajustes]').textContent,/Modo: Só observando/);assert.equal(dd.querySelector('[data-fx-desligar]').disabled,true);
  assert.match(dd.querySelector('[data-fx-desligar]').title,/só observando/);assert.equal(e.row('58223390289').querySelector('[data-fx-marcar]').disabled,true,'Flex ligado não é marcável sem escrita');
  assert.equal(dd.querySelector('[data-fx-regras] li:nth-child(2)').textContent,'Desliga sozinho quando fica com menos de 1 peça (acabou a peça) — no Piloto ou Ativo.');
@@ -329,12 +360,12 @@ test('Anúncios Flex for who only sees, in "só observando" and during an emerge
  // Emergência pedida pela API em andamento: a faixa mostra o progresso (o botão "Desligar tudo" não existe na tela).
  const em=await setup();
  em.fx.emergencia={id:7,status:'rodando',modo:'piloto',escreve:true,erro:null,ja_em_andamento:false,resumo:{alvos:300,processados:120,desligados:118,falhas:2}};
- em.d.querySelector('[data-products-view="listings"]').click();await settle();em.d.querySelector('[data-flex-sub="pedidos"]').click();await settle();em.d.querySelector('[data-flex-sub="anuncios"]').click();await settle();
+ em.d.querySelector('[data-products-view="listings"]').click();await settle();em.d.querySelector('[data-flex-sub="anuncios"]').click();await settle();
  assert.equal(em.d.querySelector('.fx-emergencia').textContent,'Emergência em andamento. Desligando: 120 de 300 anúncio(s) · 118 desligados · 2 falhas');
  assert.doesNotMatch(em.d.querySelector('.flex-list').textContent,/Desligar tudo/);
  // A lista fora do ar: avisa com "Tentar de novo" e não derruba a tela.
  const fora=await setup();fora.fx.anunciosResp=[503,{}];
- fora.d.querySelector('[data-products-view="listings"]').click();await settle();fora.d.querySelector('[data-flex-sub="pedidos"]').click();await settle();fora.d.querySelector('[data-flex-sub="anuncios"]').click();await settle();
+ fora.d.querySelector('[data-products-view="listings"]').click();await settle();fora.d.querySelector('[data-flex-sub="anuncios"]').click();await settle();
  assert.match(fora.d.querySelector('.lst-erro').textContent,/erro 503 Tentar de novo/);fora.fx.anunciosResp=null;
  fora.d.querySelector('.lst-erro [data-fx-atualizar]').click();await settle();assert.equal(fora.d.querySelector('.lst-erro'),null);assert.equal(fora.d.querySelectorAll('tr[data-fx-row]').length,9);
 });
@@ -344,7 +375,7 @@ test('Pedidos Flex reads Logística\'s Flex cases and draws them in the Produtos
  // Leituras: a lista da Logística só com envio=flex, os pedidos sem peça e o resumo dos anúncios (a contagem da outra vista).
  assert.deepEqual(e.calls('/api/logistica').map(c=>[c.method,c.search,c.credentials]),[['GET','?envio=flex','same-origin']]);
  assert.deepEqual(e.calls('/api/flex/pedidos').map(c=>c.search),['?so_alerta=true&abertos=true']);assert.deepEqual(e.calls('/api/flex/anuncios').map(c=>c.search),['?limit=1']);
- assert.deepEqual([...d.querySelectorAll('.fx-subtabs button')].map(b=>b.textContent.replace(/\s+/g,' ').trim()),['Todos os anúncios','Anúncios Flex 2','Pedidos Flex 5']);
+ assert.deepEqual([...d.querySelectorAll('.fx-subtabs button')].map(b=>b.textContent.replace(/\s+/g,' ').trim()),['Todos os pedidos','Pedidos Flex 5']);
  // Barra: busca, quatro menus e a Data, Atualizar e a contagem (de fábrica: só os a acompanhar).
  const bar=d.getElementById('fp-bar');
  assert.equal(bar.querySelector('[data-fp-busca]').placeholder,'Buscar pedido, produto, SKU, conta, rastreio...');
@@ -444,7 +475,7 @@ test('Pedidos Flex filters on the screen as Logística does (Mostrar, Plataforma
  assert.equal(ve.d.querySelector('[data-fp-atualizar-status]'),null);assert.equal(ve.d.querySelector('[data-fp-acertado]'),null);assert.equal(ve.d.querySelectorAll('tr[data-fp-row]').length,5);
  assert.deepEqual([...ve.d.querySelectorAll('[data-fp-sem-peca-quadro] thead th')].map(th=>th.textContent).at(-1),'O que falta');
  // A lista fora do ar: avisa com "Tentar de novo", sem ficar pedindo sozinha.
- const fora=await setup();fora.fx.casosResp=[503,{}];fora.d.querySelector('[data-products-view="listings"]').click();await settle();fora.d.querySelector('[data-flex-sub="pedidos"]').click();await settle();
+ const fora=await setup({tela:'pedidos'});fora.fx.casosResp=[503,{}];await fora.pedidosFlex();
  assert.match(fora.d.querySelector('.lst-erro').textContent,/erro 503 Tentar de novo/);assert.equal(fora.calls('/api/logistica').length,1);
  fora.fx.casosResp=null;fora.d.querySelector('.lst-erro [data-fp-atualizar]').click();await settle();assert.equal(fora.d.querySelector('.lst-erro'),null);assert.equal(fora.d.querySelectorAll('tr[data-fp-row]').length,5);
 });
@@ -537,18 +568,18 @@ test('Pedidos Flex · the carrier (TRACKen) is asked by the browser, one order a
  assert.deepEqual(e.calls('/api/logistica/tracken/alvos').map(c=>c.params),[{ids:'l-2'}]);assert.deepEqual(e.calls('/api/logistica/tracken/resultado','POST').map(c=>c.body.leitura),[null]);
  assert.equal(e.calls('/api/logistica/tracken/fim').length,0);assert.match(e.notice(),/^Tracken: 1 pedido\(s\) Flex conferido\(s\)/);
  // Com a tela à vista, abrir a vista já lê sozinho (sem aviso, só os não lidos há pouco); uma falha não repete em seguida.
- const v=await setup({visivel:true,alvosResp:null});v.fx.alvos=[A2];v.fx.tracken=[200,{success:true,list:[{status:'COLETADO'}]}];
- v.d.querySelector('[data-products-view="listings"]').click();await settle();v.d.querySelector('[data-flex-sub="pedidos"]').click();await settle(60);
+ const v=await setup({visivel:true,alvosResp:null,tela:'pedidos'});v.fx.alvos=[A2];v.fx.tracken=[200,{success:true,list:[{status:'COLETADO'}]}];
+ await v.pedidosFlex(60);
  const auto=v.calls('/api/logistica/tracken/alvos');assert.equal(auto.length,1);assert.equal(auto[0].params.tudo,undefined);assert.ok(auto[0].params.leitura);
  assert.equal(v.calls('/api/logistica/tracken/resultado','POST').length,1);assert.equal(v.notice(),'','a leitura sozinha não avisa');
- v.d.querySelector('[data-flex-sub="anuncios"]').click();await settle();v.d.querySelector('[data-flex-sub="pedidos"]').click();await settle(30);
+ v.d.querySelector('[data-pv-vista="todos"]').click();await settle();await v.pedidosFlex(30);
  assert.equal(v.calls('/api/logistica/tracken/alvos').length,1,'voltar à vista antes dos 30 min não lê de novo');
  // Como na Logística, a leitura sozinha vale para a aba Flex inteira: também com a vista Anúncios Flex aberta.
  const an=await setup({aba:'anuncios'});an.fx.alvos=[A2];assert.equal(an.calls('/api/logistica/tracken/alvos').length,0);
  Object.defineProperty(an.d,'visibilityState',{value:'visible',configurable:true});an.d.querySelector('[data-fx-cartao]').click();await settle(60);
  assert.equal(an.d.querySelector('[data-flex-sub-atual]').dataset.flexSubAtual,'anuncios');assert.equal(an.calls('/api/logistica/tracken/alvos').length,1);assert.equal(an.calls('/api/logistica/tracken/resultado','POST').length,1);
- const f=await setup({visivel:true});f.fx.alvosResp=[500,{}];f.d.querySelector('[data-products-view="listings"]').click();await settle();f.d.querySelector('[data-flex-sub="pedidos"]').click();await settle(40);
- f.d.querySelector('[data-flex-sub="anuncios"]').click();await settle();f.d.querySelector('[data-flex-sub="pedidos"]').click();await settle(30);
+ const f=await setup({visivel:true,tela:'pedidos'});f.fx.alvosResp=[500,{}];await f.pedidosFlex(40);
+ f.d.querySelector('[data-pv-vista="todos"]').click();await settle();await f.pedidosFlex(30);
  assert.equal(f.calls('/api/logistica/tracken/alvos').length,1,'a rota fora do ar não é pedida de novo a cada desenho');
 });
 
@@ -606,7 +637,7 @@ test('Pedidos Flex · the rule of the Status tab is applied from the Raio-X, alw
  ver.querySelector('[data-fp-janela-fechar]').click();assert.equal(so.d.getElementById('fp-editar'),null);assert.equal(mudancas(so).filter(m=>!/sugestao/.test(m[1])).length,0);
  // Rastreio dos Correios (raro no Flex): "Atualizar localização" no Envio do Raio-X, pelo 17track; sem código dos Correios o botão não existe.
  assert.equal(d.querySelector('[data-fp-localizacao]'),null);
- const co=await setup();co.fx.casos[1].rastreio='AB123456789BR';co.d.querySelector('[data-products-view="listings"]').click();await settle();co.d.querySelector('[data-flex-sub="pedidos"]').click();await settle();
+ const co=await setup({tela:'pedidos'});co.fx.casos[1].rastreio='AB123456789BR';await co.pedidosFlex();
  co.d.querySelector('tr[data-fp-row="l-2"]').children[4].click();await settle();const loc=co.d.querySelector('[data-fp-raio] [data-fp-localizacao]');
  assert.equal(loc.textContent,'Atualizar localização');assert.equal(loc.title,'Consultar os Correios agora pelo 17track (pode gastar 1 crédito)');loc.click();await settle();
  assert.deepEqual(mudancas(co),[['POST','/api/logistica/l-2/atualizar-rastreio']]);assert.equal(co.notice(),'Localização atualizada · Objeto em trânsito — CAJAMAR/SP');

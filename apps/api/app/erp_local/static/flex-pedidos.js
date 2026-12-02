@@ -1,5 +1,6 @@
 'use strict';
-// Produtos 2 › Flex › "Pedidos Flex" (02/12/2026): a vista Pedidos Flex da Logística (pages/logistica.vue,
+// Pedidos 2 › "Pedidos Flex" (02/12/2026; nasceu em Produtos › Anúncios e no mesmo dia foi para o Pedidos 2,
+// pedido do dono: pedidos2.js, pvVistas): a vista Pedidos Flex da Logística (pages/logistica.vue,
 // aba Flex) no padrão desta tela. Lê as MESMAS rotas do DaVinci com o login da pessoa:
 //   GET  /api/logistica?envio=flex                        os casos Flex (o que a Logística lista)
 //   GET  /api/flex/pedidos?so_alerta=true&abertos=true    os pedidos Flex sem peça no local de saída
@@ -110,7 +111,7 @@ const fpCarregarTudo=()=>Promise.all([fpCarregar(),fpCarregarAvisos()]);
 function fpEnsure(){
  if(!fpPedida){fpPedida=true;fpCarregarTudo();}
  if(!fpTimer)fpTimer=setInterval(()=>{
-  if(!flexOnTab()||flexSub!=='pedidos'){clearInterval(fpTimer);fpTimer=null;return;}
+  if(!flexOnTab()||flexSubDe()!=='pedidos'){clearInterval(fpTimer);fpTimer=null;return;}
   if(typeof document!=='undefined'&&document.visibilityState&&document.visibilityState!=='visible')return;
   if(fpLoading||fpAtualizando.size||fpAcertando.size||fpFazendo.size||fpMotor||fpMenu||document.querySelector('#fx-confirma,#fp-nao-entregue,#fp-editar'))return;
   fpCarregarTudo();
@@ -295,7 +296,7 @@ function flexPedidosPage(){
 }
 
 document.addEventListener('click',e=>{
- if(!flexOnTab()||flexSub!=='pedidos')return;
+ if(!flexOnTab()||flexSubDe()!=='pedidos')return;
  const menu=e.target.closest('[data-fp-menu]');
  if(menu){fpMenu=fpMenu===menu.dataset.fpMenu?'':menu.dataset.fpMenu;fxRender();return;}
  if(fpMenu&&!e.target.closest('[data-fp-menu-box]')){fpMenu='';fxRender();}
@@ -321,17 +322,17 @@ document.addEventListener('click',e=>{
  if(row&&!e.target.closest('button,a,input')){fpRaio=fpRaio===row.dataset.fpRow?'':row.dataset.fpRow;fxRender();}
 });
 document.addEventListener('change',e=>{
- if(!flexOnTab()||flexSub!=='pedidos')return;
+ if(!flexOnTab()||flexSubDe()!=='pedidos')return;
  const t=e.target;
  if(t.matches?.('[data-fp-opcao]')){fpMenu='';fpFiltrar({[t.dataset.fpOpcao]:t.value});return;}
  if(t.matches?.('[data-fp-data]')){fpFiltrar({[t.dataset.fpData]:t.value});}
 });
 document.addEventListener('input',e=>{
- if(!flexOnTab()||flexSub!=='pedidos'||!e.target.matches?.('[data-fp-busca]'))return;
+ if(!flexOnTab()||flexSubDe()!=='pedidos'||!e.target.matches?.('[data-fp-busca]'))return;
  fpBusca=e.target.value;if(fpBuscaTimer)clearTimeout(fpBuscaTimer);
  fpBuscaTimer=setTimeout(()=>{const v=fpBusca.trim();if(v!==fpF.busca&&flexOnTab())fpFiltrar({busca:v});},250);
 });
 document.addEventListener('keydown',e=>{
- if(e.key!=='Escape'||!flexOnTab()||flexSub!=='pedidos')return;
+ if(e.key!=='Escape'||!flexOnTab()||flexSubDe()!=='pedidos')return;
  if(fpMenu){fpMenu='';fxRender();}else if(fpRaio){fpRaio='';fxRender();}
 });

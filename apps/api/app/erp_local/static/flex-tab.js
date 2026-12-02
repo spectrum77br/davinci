@@ -30,8 +30,12 @@
 
 // ─── Acesso e as duas vistas ─────────────────────────────────────────────────────────────────────
 let flexAcesso={state:'',ok:false,cidade:'',lote:'',podeAgir:false,promise:null};
-let flexSub='pedidos';
-const flexOnTab=()=>page==='products'&&!editingProduct&&productsView==='flex';
+// 02/12/2026 (pedido do dono: "o pedidos flex irá pra pedidos mesmo, só anúncios ficará em anúncios"): a
+// vista "Pedidos Flex" saiu daqui e abre no Pedidos 2 (pedidos2.js: pvVistas, pvNoFlex). Em Anúncios fica
+// só "Anúncios Flex". Qual das duas está à vista é dito pela tela aberta, não por uma escolha guardada.
+const flexNosPedidos=()=>typeof pvNoFlex==='function'&&pvNoFlex();
+const flexSubDe=()=>flexNosPedidos()?'pedidos':'anuncios';
+const flexOnTab=()=>page==='products'&&!editingProduct&&productsView==='flex'||flexNosPedidos();
 function flexAcessoEnsure(){
  if(flexAcesso.promise)return flexAcesso.promise;
  flexAcesso.state='loading';
@@ -39,7 +43,7 @@ function flexAcessoEnsure(){
   .then(r=>r.ok?r.json():Promise.reject(new Error(String(r.status))))
   .then(d=>{flexAcesso={...flexAcesso,state:'ok',ok:d?.ok===true,cidade:String(d?.cidade||''),lote:String(d?.lote||''),podeAgir:d?.pode_agir===true};})
   .catch(()=>{flexAcesso={...flexAcesso,state:'sem',ok:false};if(productsView==='flex')productsView='listings';})
-  .finally(()=>{if(page==='products'&&!editingProduct&&state)render();});
+  .finally(()=>{if(page==='products'&&!editingProduct&&state)render();else if(flexAcesso.ok&&typeof pvVistaChegou==='function')pvVistaChegou();});
  return flexAcesso.promise;
 }
 async function fxApi(url,{method='GET',body}={}){
@@ -132,7 +136,7 @@ function fxLimparFiltros(){fxBusca='';fxF={...FX_FILTRO_PADRAO};fxPagina=1;fxCar
 function fxAnunciosEnsure(){
  if(!fxPedida){fxPedida=true;fxCarregarTudo();fxRetomarEmergencia();}
  if(!fxTimer)fxTimer=setInterval(()=>{
-  if(!flexOnTab()||flexSub!=='anuncios'){clearInterval(fxTimer);fxTimer=null;return;}
+  if(!flexOnTab()||flexSubDe()!=='anuncios'){clearInterval(fxTimer);fxTimer=null;return;}
   if(typeof document!=='undefined'&&document.visibilityState&&document.visibilityState!=='visible')return;
   if(fxLoading||fxAprovando.size||fxLote||fxSincronizando||fxLocalForm||fxAjusteForm||fxMenu||document.getElementById('fx-confirma'))return;
   fxCarregarAnuncios();
@@ -351,7 +355,7 @@ const FX_ERRO_APROVAR={flex_desligado:'O Flex automático está desligado.',cont
 const FX_ERRO_DESLIGAR={nao_escreve:'O sistema está só observando: não mexe nas plataformas.',conta_nao_permitida:'Conta fora das liberadas para o Flex.',conta_nao_pronta:'A conta não está pronta (o sistema não mexe nela): desligue pelo painel da plataforma.',nao_avaliado:'O sistema ainda não conferiu o anúncio.',shopee_so_leitura:'Na Shopee o sistema só confere: desligue à mão no Seller Center.',sem_acesso:'Não deu para acessar a conta na plataforma (reconecte em Integrações).',fora_do_escopo:'A conta não é da sua equipe.'};
 const FX_ERRO_LOCAL={so_admin:'Só um admin troca o local de saída do Flex.',cidade_vazia:'Informe a cidade de onde o motoboy sai.',cidade_longa:'Nome de cidade comprido demais.',cidade_invalida:'Digite só o nome da cidade, como o Mercado Livre mostra (sem vírgula).',lote_invalido:'Escolha um dos lotes da lista.',formulario:'Confira a cidade e o estoque (lote).',local_mudou:'Outra pessoa trocou o local agora há pouco — a tela foi atualizada, confira e tente de novo.'};
 const FX_ERRO_AJUSTES={so_admin:'Só um admin (ou o gerente) troca as chaves do Flex.',ajuste_mudou:'Alguém trocou essas chaves agora há pouco — confira e tente de novo.',conta_invalida:'Só entra no Flex conta do Mercado Livre ou da Shopee que esteja ativa.'};
-const fxDepois=(ms,fn)=>fxRecargas.push(setTimeout(()=>{if(flexOnTab()&&flexSub==='anuncios')fn();},ms));
+const fxDepois=(ms,fn)=>fxRecargas.push(setTimeout(()=>{if(flexOnTab()&&flexSubDe()==='anuncios')fn();},ms));
 function fxTrocarLinha(k,estado){if(!estado)return;const i=fxItens.findIndex(x=>fxChave(x)===k);if(i>=0)fxItens.splice(i,1,estado);}
 async function fxSincronizar(){
  if(!fxPodeAgir()||fxSincronizando||fxModoDesligado())return;
@@ -660,20 +664,18 @@ function flexAnunciosPage(){
 // ao Flex ela não aparece e a aba Anúncios fica como era.
 function flexSubTabs(){
  if(!flexAcesso.ok)return '';
- const n=typeof flexPedidosContagem==='function'?flexPedidosContagem():null;
  // Ao lado de "Anúncios Flex": quantos esperam aprovação (da lista dela, se já lida; senão do resumo que a
  // vista Pedidos Flex pediu).
  const esperando=fxLido?Number(fxResumo.aguardando)||0:typeof fpAguardando!=='undefined'&&fpAguardando?fpAguardando:0;
- const atual=productsView==='flex'?flexSub:'todos';
+ const atual=productsView==='flex'?'anuncios':'todos';
  const botao=(id,label,title='')=>`<button type="button" role="tab" data-flex-sub="${id}" aria-selected="${atual===id}" class="${atual===id?'active':''}"${fxTip(title)}>${label}</button>`;
- return `<div class="reference-tabs fx-subtabs" role="tablist" aria-label="Vistas dos anúncios">${botao('todos','Todos os anúncios','A lista de anúncios das contas')}${botao('anuncios',`Anúncios Flex${esperando?` <span class="fx-subtab-n fx-subtab-espera">${qty(esperando)}</span>`:''}`,esperando?`${esperando} anúncio(s) esperando aprovação`:'Quais anúncios têm o Flex ligado e quais o sistema quer ligar ou desligar')}${botao('pedidos',`Pedidos Flex${n===null?'':` <span class="fx-subtab-n">${qty(n)}</span>`}`,'Pedidos Flex a acompanhar')}</div>`;
+ return `<div class="reference-tabs fx-subtabs" role="tablist" aria-label="Vistas dos anúncios">${botao('todos','Todos os anúncios','A lista de anúncios das contas')}${botao('anuncios',`Anúncios Flex${esperando?` <span class="fx-subtab-n fx-subtab-espera">${qty(esperando)}</span>`:''}`,esperando?`${esperando} anúncio(s) esperando aprovação`:'Quais anúncios têm o Flex ligado e quais o sistema quer ligar ou desligar')}</div>`;
 }
 function flexPage(){
  if(!flexAcesso.ok)return '<section class="native-list flex-list"><p class="fx-nota fx-pad">Carregando…</p></section>';
  // A transportadora do Flex é lida com o Flex aberto, em qualquer das duas vistas (como na Logística).
  if(typeof fpTkEnsure==='function')fpTkEnsure();
- const corpo=flexSub==='anuncios'?flexAnunciosPage():typeof flexPedidosPage==='function'?flexPedidosPage():'';
- return `<section class="native-list flex-list" data-flex-sub-atual="${flexSub}">${flexSubTabs()}${corpo}</section>`;
+ return `<section class="native-list flex-list" data-flex-sub-atual="anuncios">${flexSubTabs()}${flexAnunciosPage()}</section>`;
 }
 // Redesenha mantendo o foco (e o cursor) na busca e nos campos dos formulários, e a rolagem.
 function fxRender(){
@@ -691,15 +693,15 @@ function fxRender(){
 function fxFecharMenu(){if(fxMenu){fxMenu='';return true;}return false;}
 
 document.addEventListener('click',e=>{
- // A linha de vistas vale na aba Anúncios inteira: "Todos" volta à lista; as outras duas abrem o Flex.
+ // A linha de vistas vale na aba Anúncios inteira: "Todos" volta à lista; "Anúncios Flex" abre o Flex.
  const sub=e.target.closest('[data-flex-sub]');
  if(sub&&page==='products'&&!editingProduct){
   const v=sub.dataset.flexSub;fxMenu='';if(typeof anuCloseAll==='function')anuCloseAll();
   if(v==='todos'){productsView='listings';render();return;}
-  productsView='flex';flexSub=v;fxRender();return;
+  productsView='flex';fxRender();return;
  }
  if(!flexOnTab())return;
- if(flexSub!=='anuncios')return;
+ if(flexSubDe()!=='anuncios')return;
  const menu=e.target.closest('[data-fx-menu]');
  if(menu){fxMenu=fxMenu===menu.dataset.fxMenu?'':menu.dataset.fxMenu;fxRender();return;}
  if(fxMenu&&!e.target.closest('[data-fx-menu-box]')){fxMenu='';fxRender();}
@@ -729,7 +731,7 @@ document.addEventListener('click',e=>{
  if(e.target.closest('[data-fx-ajustes-salvar]')){fxSalvarAjustes();}
 });
 document.addEventListener('change',e=>{
- if(!flexOnTab()||flexSub!=='anuncios')return;
+ if(!flexOnTab()||flexSubDe()!=='anuncios')return;
  const t=e.target;
  if(t.matches?.('[data-fx-opcao]')){fxMenu='';fxFiltrar({[t.dataset.fxOpcao]:t.value});return;}
  if(t.matches?.('[data-fx-marcar]')){if(t.checked)fxMarcados.add(t.dataset.fxMarcar);else fxMarcados.delete(t.dataset.fxMarcar);fxRender();return;}
@@ -740,7 +742,7 @@ document.addEventListener('change',e=>{
  if(t.matches?.('[data-fx-ajuste-conta]')&&fxAjusteForm){if(t.checked)fxAjusteForm.contas.add(t.dataset.fxAjusteConta);else fxAjusteForm.contas.delete(t.dataset.fxAjusteConta);}
 });
 document.addEventListener('input',e=>{
- if(!flexOnTab()||flexSub!=='anuncios')return;
+ if(!flexOnTab()||flexSubDe()!=='anuncios')return;
  const t=e.target;
  if(t.matches?.('[data-fx-local-cidade]')&&fxLocalForm){fxLocalForm.cidade=t.value;return;}
  if(t.matches?.('[data-fx-busca]')){

@@ -16,7 +16,13 @@
 // da operação própria.
 const PV_PAGE=50,PV_QUERY_MAX=300,PV_SKU_MAX=150;
 const pvOwnTab=()=>!state?.consulta?.active&&!document.body.classList.contains('embedded');
-const pvOnList=()=>page==='orders'&&salesView==='store'&&!storeSaleDetail;
+// 02/12/2026 (pedido do dono): o Pedidos 2 tem duas vistas, "Todos os pedidos" (a lista) e "Pedidos Flex"
+// (o painel que estava em Produtos › Anúncios: flex-pedidos.js). A segunda só existe para quem vê o Flex
+// no DaVinci (flexAcesso, GET /api/flex/acesso). Com ela à vista, a lista e os cliques dela ficam parados.
+let pvVista='todos';
+const pvNaTela=()=>page==='orders'&&salesView==='store'&&!storeSaleDetail;
+function pvNoFlex(){return pvNaTela()&&pvVista==='flex'&&typeof flexAcesso!=='undefined'&&flexAcesso.ok&&typeof flexPedidosPage==='function';}
+const pvOnList=()=>pvNaTela()&&!pvNoFlex();
 const pvSaleKey=s=>`${s.channel}|${s.store_id}|${s.number}`;
 const pvNorm=t=>String(t??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLocaleLowerCase('pt-BR');
 const pvAZ=(a,b)=>String(a).localeCompare(String(b),'pt-BR');
@@ -613,8 +619,24 @@ function pvPager(){
  const total=Number(storeSales?.total||0),offset=storeSalesOffset,from=total?offset+1:0,to=Math.min(offset+PV_PAGE,total);
  return `<div class="lst-pager pv-pager"><span>${qty(from)}–${qty(to)} de ${qty(total)}</span><div><button type="button" class="lst-page" data-pv-page="-1" ${offset<=0?'disabled':''}>Anterior</button><button type="button" class="lst-page" data-pv-page="1" ${offset+PV_PAGE>=total?'disabled':''}>Próxima</button></div></div>`;
 }
+// A linha de vistas, no topo da tela (como a da aba Anúncios). Sem acesso ao Flex ela não aparece.
+function pvVistas(){
+ if(typeof flexAcessoEnsure!=='function')return '';
+ flexAcessoEnsure();
+ if(!flexAcesso.ok)return '';
+ const n=typeof flexPedidosContagem==='function'?flexPedidosContagem():null,flex=pvNoFlex();
+ const botao=(id,on,label,title)=>`<button type="button" role="tab" data-pv-vista="${id}" aria-selected="${on}" class="${on?'active':''}" title="${esc(title)}">${label}</button>`;
+ return `<div class="reference-tabs fx-subtabs pv-vistas" role="tablist" aria-label="Vistas dos pedidos">${botao('todos',!flex,'Todos os pedidos','A lista de pedidos das contas')}${botao('flex',flex,`Pedidos Flex${n===null?'':` <span class="fx-subtab-n">${qty(n)}</span>`}`,'Pedidos Flex a acompanhar')}</div>`;
+}
+// O acesso ao Flex chegou depois do primeiro desenho: a linha de vistas entra.
+function pvVistaChegou(){if(pvNaTela())pvRender();}
 function storeSalesPage(){
  if(storeSaleDetail)return storeSaleDetailPage(storeSaleDetail);
+ if(pvNoFlex()){
+  // A transportadora do Flex é lida com o Flex aberto (como na Logística).
+  if(typeof fpTkEnsure==='function')fpTkEnsure();
+  return `<section class="native-list flex-list pv-flex" data-flex-sub-atual="pedidos">${pvOwnTab()?salesTabs():''}${pvVistas()}${flexPedidosPage()}</section>`;
+ }
  loadStoreSales();
  // O DaVinci só é lido quando a tela precisa: a coluna à vista ou o filtro dela aberto no Layout.
  const need=key=>pvShown(key)||pvMenu==='layout'&&pvLayoutOpen.has(key);
@@ -623,7 +645,7 @@ function storeSalesPage(){
  if(pvShown('status')||pvShown('envio'))pvStatusEnsure();
  pvUrgEnsure();
  const erro=pvLoad.error?`<p class="lst-erro" role="alert">${esc(pvLoad.error)} <button type="button" class="lst-link" data-pv-retry>Tentar de novo</button></p>`:'';
- return `<section class="native-list pv-list${(pvLoad.loading||pvLoad.waiting)&&storeSales?' is-loading':''}">${pvOwnTab()?salesTabs():''}${pvBar()}${erro}${pvForaDoFiltro()}<div class="pv-split"><div class="pv-split-list">${pvTable()}${pvPager()}</div>${PV_LADO}</div></section>`;
+ return `<section class="native-list pv-list${(pvLoad.loading||pvLoad.waiting)&&storeSales?' is-loading':''}">${pvOwnTab()?salesTabs():''}${pvVistas()}${pvBar()}${erro}${pvForaDoFiltro()}<div class="pv-split"><div class="pv-split-list">${pvTable()}${pvPager()}</div>${PV_LADO}</div></section>`;
 }
 
 // ─── Desenho, foco e rolagem ─────────────────────────────────────────────────────────────────────
@@ -643,7 +665,7 @@ let pvFrameLeft=0;
 // barra e a tabela aparecem na hora, dizendo "Carregando os pedidos…", e enchem quando a lista chega
 // (~0,5 s). Quando o estado chega, o desenho de sempre (render) assume, com o mesmo conteúdo.
 function pvSemEstado(){
- if(!pvOnList())return;
+ if(!pvNaTela())return;
  document.body.dataset.ordersView='store';
  content.innerHTML=storeSalesPage();
  pvAfterRender();
@@ -659,6 +681,15 @@ function pvRender(){
  if(typed!==null&&el.matches(PV_QUERY_BOX))el.value=typed;
  el.focus();if(pos&&pos[0]!==null&&pos[0]!==undefined)try{el.setSelectionRange(pos[0],pos[1]);}catch(_){}
 }
+// Troca de vista: fecha o que estava aberto na que sai (menu, painel do lado) e desenha a outra.
+document.addEventListener('click',e=>{
+ const b=e.target.closest?.('[data-pv-vista]');
+ if(!b||!pvNaTela())return;
+ const nova=b.dataset.pvVista==='flex'?'flex':'todos';if(nova===pvVista)return;
+ pvVista=nova;pvMenu='';if(typeof pvPainelFechar==='function')pvPainelFechar();
+ if(typeof fpMenu!=='undefined')fpMenu='';
+ pvRender();
+});
 function pvMenuClose(){
  if(!pvMenu)return;
  pvMenu='';document.querySelector('[data-pv-menu-box]')?.remove();
