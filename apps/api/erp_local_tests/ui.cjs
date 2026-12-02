@@ -7091,6 +7091,48 @@ test('a light product from the screen state opens in the editor after asking for
   dom.window.close();
 });
 
+// 02/12/2026 (produção, primeiro dia do cadastro liberado): o segundo salvamento do mesmo produto dentro
+// de um minuto era recusado com "O produto mudou", porque a tela repunha a cópia guardada do produto
+// inteiro, com a versão de antes do primeiro salvamento.
+test('saving the same product twice in a row sends the new version: the kept whole product is dropped after a command',async()=>{
+  let server=0;
+  const light=()=>({sku:'dg053.sp',name:'A17',kind:'simple',components:[],balances:[],price:'10',cost_price:'5',light:true,details:{version:server,status:'active'}});
+  const full=()=>({sku:'dg053.sp',name:'A17',kind:'simple',components:[],balances:[],price:'10',cost_price:'5',details:{version:server,unit:'UN',status:'active'},price_table:null});
+  const {dom,document:d}=await setup({products:[light()]});
+  const fetcher=dom.window.fetch,asked=[],sent=[];
+  dom.window.fetch=async(url,options)=>{
+    if(url==='/api/erp-local/products/dg053.sp/full'){asked.push(server);return {ok:true,status:200,json:async()=>full()};}
+    if(url==='/api/erp-local/commands'){
+      const body=JSON.parse(options.body);sent.push([body.kind,body.payload.version]);
+      if(body.payload.version!==server)return {ok:false,status:409,json:async()=>({code:'product_conflict',message:'O produto mudou. Atualize antes de salvar.'})};
+      server++;return {ok:true,status:200,json:async()=>({sku:'dg053.sp',version:server,replayed:false})};
+    }
+    if(url==='/api/erp-local/state'){const s=await (await fetcher(url,options)).json();return {ok:true,status:200,json:async()=>({...s,products:[light()]})};}
+    return fetcher(url,options);
+  };
+  dom.window.HTMLElement.prototype.scrollIntoView=()=>{};
+  const wait=async()=>{for(let i=0;i<12;i++)await new Promise(r=>setImmediate(r));};
+  const save=async()=>{d.querySelector('#product-edit-form').dispatchEvent(new dom.window.Event('submit',{bubbles:true,cancelable:true}));await wait();};
+  d.querySelector('nav [data-page=products]').click();d.querySelector('[data-edit-product]').click();await wait();
+  await save();
+  assert.doesNotMatch(d.getElementById('notice').textContent,/O produto mudou/);
+  await save();
+  assert.deepEqual(sent,[['product.update',0],['product.update',1]]);
+  // Depois de cada comando o produto inteiro é relido, já com a versão nova.
+  assert.deepEqual(asked,[0,1,2]);
+  assert.doesNotMatch(d.getElementById('notice').textContent,/O produto mudou/);
+  // Outra pessoa salvou no meio: o salvamento é recusado, a tela relê na hora o produto de agora e o
+  // salvamento seguinte já vale.
+  server=5;await save();
+  assert.match(d.getElementById('notice').textContent,/O produto mudou/);
+  assert.deepEqual(asked,[0,1,2,5]);
+  await save();
+  assert.deepEqual(sent.slice(2),[['product.update',2],['product.update',5]]);
+  assert.equal(server,6);
+  assert.doesNotMatch(d.getElementById('notice').textContent,/O produto mudou/);
+  dom.window.close();
+});
+
 test('an integration card shows the week of sales the ERP read against Bling',async()=>{
   const p={channel:'amazon',store:'s-amz',status:'shadow',data:{name:'poofy',platform:'amazon',credentials_present:true,authorization_read:{state:'identity_review',current:false,checked_at:'2026-11-05T10:00:00+00:00'}}};
   const bling_coverage={from:'2026-11-17',to:'2026-11-23',stores:[{bling_store:'9',channel:'amazon',store:'s-amz',name:'poofy',bling:43,found:43,missing:0,equal:43,different:0}]};

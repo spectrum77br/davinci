@@ -238,6 +238,14 @@ async function command(kind,payload) {
     const response=await fetch('/api/erp-local/commands',{method:'POST',headers:{'Content-Type':'application/json','X-ERP-Local':'1'},body:JSON.stringify({operation_key,kind,payload})});
     const result=await response.json();
     if(response.ok||response.status<500){delete pending[signature];sessionStorage.setItem('erp-local-pending',JSON.stringify(pending));}
+    // 02/12/2026: o produto inteiro que o cadastro guarda por um minuto (fullProducts) fica velho
+    // depois de qualquer comando respondido. Sem largar a cópia, o estado relido repunha o produto
+    // com a versão antiga e o salvamento seguinte, dentro do minuto, era recusado ("O produto
+    // mudou. Atualize antes de salvar."): visto em produção no primeiro dia do cadastro liberado.
+    if(typeof fullProducts!=='undefined')for(const sku of Object.keys(fullProducts))delete fullProducts[sku];
+    // Recusado porque o produto mudou (outra pessoa salvou no meio): a tela relê na hora, para o
+    // cadastro aberto mostrar o produto de agora e o próximo salvamento valer.
+    if(!response.ok&&result.code==='product_conflict')await refresh().catch(()=>{});
     if(!response.ok)throw new Error(result.message||'Confira os campos da operação.');
     await refresh(); message(result.replayed?'Operação já confirmada; nenhum efeito foi duplicado.':'Operação confirmada no banco local.');return result;
   } catch(error) {message(error.message||'Falha local. Repita a mesma ação para conferir seu resultado.',true);}
