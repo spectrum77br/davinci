@@ -54,9 +54,12 @@ function ownProductsPage(){
   const matches=catalogMatches(),count=matches.length,columns=p2VisibleColumns();
   // M-231 (02/12/2026): sem o aviso de estoque mínimo embaixo do nome (não usam o cadastro de estoque
   // mínimo); o details.stock_min continua chegando e a classe .stock-low continua no CSS.
-  const body=matches.slice(catalogOffset,catalogOffset+100).map(p=>`<tr><td class="p2-check"><input type="checkbox" data-product-select="${esc(p.sku)}" aria-label="Selecionar ${esc(p.sku)}" ${productSelection.has(p.sku)?'checked':''}></td>${p2DescCell(p)}${columns.map(c=>p2ListCell(c,p)).join('')}</tr>`).join('');
+  // M-254 (02/12/2026): a linha do produto aberto no painel de estoque fica azul-clara (is-open no <tr>);
+  // o painel recebe os códigos da página para mostrar o código só quando essa linha não está à vista.
+  const shown=matches.slice(catalogOffset,catalogOffset+100);
+  const body=shown.map(p=>`<tr${p.sku===sideStockSku?' class="is-open"':''}><td class="p2-check"><input type="checkbox" data-product-select="${esc(p.sku)}" aria-label="Selecionar ${esc(p.sku)}" ${productSelection.has(p.sku)?'checked':''}></td>${p2DescCell(p)}${columns.map(c=>p2ListCell(c,p)).join('')}</tr>`).join('');
   const list=`<div class="p2-frame p2-list-frame"><table class="p2-grid p2-list"><colgroup><col class="p2-col-check"><col>${columns.map(c=>`<col class="p2-col-${c.key}">`).join('')}</colgroup><thead><tr><th class="p2-check"></th><th>Descrição</th>${columns.map(c=>`<th class="p2-num" data-column="${c.key}">${esc(c.head)}</th>`).join('')}</tr></thead><tbody>${body||empty(2+columns.length,'Nenhum produto corresponde à pesquisa.')}</tbody></table></div><div class="reference-pager p2-pager"><span>${Math.min(catalogOffset+1,count)}–${Math.min(catalogOffset+100,count)} de ${count}</span><div><button class="action" data-catalog-offset="${Math.max(0,catalogOffset-100)}" ${catalogOffset===0?'disabled':''}>Anterior</button><button class="action" data-catalog-offset="${catalogOffset+100}" ${catalogOffset+100>=count?'disabled':''}>Próxima</button></div></div>`;
-  return `<section class="native-list product-list">${productFilterBar(matches)}<div class="p2-split"><div class="p2-split-list">${list}</div>${sideStockPanel()}</div></section>`;
+  return `<section class="native-list product-list">${productFilterBar(matches)}<div class="p2-split"><div class="p2-split-list">${list}</div>${sideStockPanel(shown.map(p=>p.sku))}</div></section>`;
 }
 async function loadStockHistory(){
   if(!selectedStockSku)return;

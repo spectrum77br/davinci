@@ -50,6 +50,9 @@ AZUL = {
 }
 # Azul de aviso (ponto e etiqueta "azul" ao lado de verde, âmbar e cinza): não é tema.
 AZUL_DE_AVISO = (".fx-azul-fundo", ".pv-etiqueta-azul", ".fp-situacao.fp-azul::before")
+# M-254 (02/12/2026): a linha da lista do Estoque aberta no painel é azul-clara "em todo tema" (o pedido):
+# também não é tema.
+AZUL_FIXO = (".p2-list>tbody>tr.is-open:hover>td",)
 
 
 def _css() -> str:
@@ -144,7 +147,7 @@ def test_nenhuma_regra_escreve_o_azul_do_tema_a_mao():
     papel = re.search(r"@media print\{(:root\[data-tema\]\{[^}]*\})\}", css).group(1)
     for seletor, corpo in re.findall(r"([^{}]+)\{([^{}]*)\}", css.replace(papel, "")):
         seletor = re.sub(r"/\*.*?\*/", "", seletor, flags=re.S).strip()
-        if seletor == ":root" or seletor.endswith(AZUL_DE_AVISO):
+        if seletor == ":root" or seletor.endswith(AZUL_DE_AVISO + AZUL_FIXO):
             continue
         if azul.search(corpo):
             achadas.append(seletor)

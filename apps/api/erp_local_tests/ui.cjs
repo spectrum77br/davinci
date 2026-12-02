@@ -4054,6 +4054,9 @@ async function p2Page({products=p2Rows,categories=p2Categories,consulta,me,route
 }
 const field=(form,name)=>form.querySelector(`[name=${name}]`);
 const cellsOf=row=>[...row.querySelectorAll('th,td')].map(c=>c.textContent.trim());
+// M-255 (02/12/2026): a caixinha "Tabela de estoque" do Layout ligada neste navegador (o quadro da direita
+// sempre à vista, como antes da M-255). Os testes que contam com o quadro sempre à vista começam assim.
+const tabelaEstoqueLigada=win=>win.localStorage.setItem('erp.produtos2.tabela_estoque','1');
 
 test('M-40/M-113/M-114: Produtos list like the Tabela de Preços grid — Cor, Código, Custo and Estoque at first, nothing of the old rail and tools',async()=>{
  const {dom,document:d}=await p2Page();
@@ -6125,9 +6128,11 @@ test('M-213: the list has no vertical line between the columns, header and body,
 // M-238 (02/12/2026, Prévia 68): dentro do DaVinci (o navigation.js repete o <html data-tema> da pessoa; aqui,
 // à mão) a lista do Produtos 2 fica no padrão das listas: cabeçalho na cor do cabeçalho com letra preta
 // 11px/700, a linha com o mouse inteira nessa cor, uma moldura de 0,75px e raio de 4px; o Layout aceso fica
-// cheio na cor. O estoque da direita (Entrada e Saída, com o traço) e o /erp sozinho ficam como estão (a M-213,
-// acima, continua valendo). O mouse não existe no jsdom: a regra é conferida pelo seletor (sem o :hover).
-test('M-238: inside DaVinci the Produtos list has the theme header and hovered row and one 0.75px frame, the lit Layout is filled; the stock panel and the /erp alone stay',async()=>{
+// cheio na cor. O /erp sozinho fica como está (a M-213, acima, continua valendo). O estoque da direita segue a
+// M-254 (item 8 troca de propósito o visual dele da M-238): sem o traço, cabeçalho na cor do cabeçalho, 700, e a
+// linha com o mouse dele pela regra dele, fora do seletor da M-238. O mouse não existe no jsdom: a regra é
+// conferida pelo seletor (sem o :hover).
+test('M-238: inside DaVinci the Produtos list has the theme header and hovered row and one 0.75px frame, the lit Layout is filled; the stock panel follows M-254 and the /erp alone stays',async()=>{
   const kits=M212_KITS.map((sku,i)=>lp(sku,`Kit Malas Listrada M1 tamanho 12.24 - Azul ${i+1}`,{position:50-i,cost_price:'181.0000',category:{id:'kM'}}));
   const e=await listPage({products:kits,categories:[{id:'kM',name:'Mala Kit',path:'Mala Kit',status:'active'}]}),d=e.document,w=e.dom.window;
   e.column('category',true);d.body.click();
@@ -6153,11 +6158,12 @@ test('M-238: inside DaVinci the Produtos list has the theme header and hovered r
   const layout=d.querySelector('[data-bar-menu=layout]');assert.ok(layout.classList.contains('is-filtered'));
   assert.deepEqual([css(layout).backgroundColor,css(layout).color],['var(--tema)','var(--tema-sobre)']);
   assert.equal(css(d.querySelector('[data-catalog-menu=stock]')).backgroundColor,'rgb(255, 255, 255)','o botão do filtro continua branco (quem acende é o Layout)');
-  // O estoque à direita não muda: Entrada e Saída com o traço, o cabeçalho dele branco 600, sem a linha do mouse.
+  // O estoque à direita no padrão da M-254 (item 8): Entrada e Saída sem o traço, o cabeçalho dele na cor do
+  // cabeçalho, 700; a linha com o mouse dele é a regra da M-254, nunca o seletor da M-238.
   e.cell('b019.12.24','stock').querySelector('button.p2-stock').click();await tick(4);
   const lados=[...d.querySelectorAll('.p2-side table.p2-moves thead th.p2-num')];
   assert.deepEqual(lados.map(th=>th.textContent),['Entrada','Saída']);
-  for(const el of lados){const c=css(el);assert.deepEqual([c.borderLeftWidth,c.backgroundColor,c.fontWeight],['1px','rgb(255, 255, 255)','600']);}
+  for(const el of lados){const c=css(el);assert.deepEqual([c.borderLeftWidth,c.backgroundColor,c.fontWeight],['0px','var(--tema-cabecalho,rgb(229,231,235))','700']);}
   for(const td of d.querySelectorAll('.p2-side table tbody td'))assert.equal(td.matches(mouse),false);
   // A célula aberta (o estoque que está aberto à direita) não muda com o mouse.
   const aberta=e.cell('b019.12.24','stock');assert.ok(aberta.classList.contains('is-open'));assert.equal(aberta.matches(mouse),false);
@@ -6440,8 +6446,8 @@ test('Tag de envio pela Condição: "Alterar em massa › Tag" and the Tag de en
  assert.deepEqual(e.calls.filter(c=>c.method!=='GET'&&c.path!=='/api/produto-regras/lista').map(c=>[c.method,c.path]),[]);
 });
 
-test('M-42: the stock number opens the product stock on the right, without leaving the list, and says nothing of Bling',async()=>{
- const {dom,document:d,calls}=await p2Page({routes:{'/api/erp-local/stock-movements':(_,c)=>({body:{...p2Moves,sku:new URL(c.url,'http://x').searchParams.get('sku'),reserving:[{number:'310420',quantity:'2'},{number:'310401',quantity:'1'}]}})}});
+test('M-42/M-254: the stock number opens the product stock on the right, without leaving the list, and says nothing of Bling',async()=>{
+ const {dom,document:d,calls}=await p2Page({beforeOpen:tabelaEstoqueLigada,routes:{'/api/erp-local/stock-movements':(_,c)=>({body:{...p2Moves,sku:new URL(c.url,'http://x').searchParams.get('sku'),reserving:[{number:'310420',quantity:'2'},{number:'310401',quantity:'1'}]}})}});
  const side=()=>d.querySelector('.p2-split > .p2-side');
  assert.equal(side().textContent.trim(),'Clique no estoque de um produto para ver os lançamentos');assert.equal(side().querySelector('table'),null);
  d.querySelector('[data-stock-side="dg019.ra"]').click();await tick();
@@ -6451,9 +6457,11 @@ test('M-42: the stock number opens the product stock on the right, without leavi
  assert.equal(d.querySelector('nav [data-page].active').dataset.page,'products');
  assert.ok(d.querySelector('[data-stock-side="dg019.ra"]').closest('td').classList.contains('is-open'),'contorno azul na célula aberta');
  assert.equal(d.querySelectorAll('.p2-stock-cell.is-open').length,1);
- assert.equal(side().querySelector('.p2-side-name').textContent,`dg019.ra - ${p2Name}`);
- assert.ok(side().querySelector('tr.p2-row-head th .p2-side-name'),'código e nome na linha de 24px');
- assert.deepEqual([...side().querySelectorAll('.p2-side-actions button')].map(b=>[b.textContent,b.disabled,b.classList.contains('is-primary')]),[['Incluir',false,true],['Transferir',false,false]]);
+ // M-254: sem o nome; a linha da lista fica azul-clara e, com ela à vista, o código não aparece.
+ assert.equal(side().querySelector('.p2-side-code'),null);assert.ok(!side().textContent.includes(p2Name),'sem o nome do produto');
+ assert.deepEqual([...d.querySelectorAll('.p2-list tbody tr.is-open')].map(tr=>tr.querySelector('[data-product-select]').dataset.productSelect),['dg019.ra']);
+ assert.ok(side().querySelector('tr.p2-row-head th .p2-side-actions'),'os botões na linha de 24px');
+ assert.deepEqual([...side().querySelectorAll('.p2-side-actions button')].map(b=>[b.textContent,b.disabled,b.classList.contains('is-primary')]),[['Entrada',false,true],['Saída',false,true],['Transferir',false,false]]);
  assert.deepEqual([...side().querySelectorAll('.p2-fact')].map(td=>[td.querySelector('span').textContent,td.querySelector('strong').textContent]),[['Entradas','220'],['Saídas','122'],['Saldo atual','98'],['Reservado','3'],['Disponível','95']]);
  // As vendas que seguram o Reservado, ao lado dele, cada uma com o V e o número que abre o pedido.
  const held=side().querySelector('.p2-held');
@@ -6473,12 +6481,14 @@ test('M-42: the stock number opens the product stock on the right, without leavi
  assert.equal(side().querySelector('select,#stock-depot'),null);
  // O state de cada minuto (e o Atualizar) não fecha o painel nem perde o produto: relê os lançamentos.
  await dom.window.eval('refresh()');await tick();
- assert.equal(side().querySelector('.p2-side-name').textContent,`dg019.ra - ${p2Name}`);
+ assert.deepEqual([...side().querySelectorAll('.p2-fact strong')].map(e=>e.textContent),['220','122','98','3','95']);
  assert.equal(calls.filter(c=>c.path==='/api/erp-local/stock-movements').length,2);
  assert.ok(d.querySelector('[data-stock-side="dg019.ra"]').closest('td').classList.contains('is-open'));
- // Outro produto troca o da direita; a tela Estoque do menu continua a de antes.
+ assert.ok(d.querySelector('[data-stock-side="dg019.ra"]').closest('tr').classList.contains('is-open'));
+ // Outro produto troca o da direita (e a linha azul-clara); a tela Estoque do menu continua a de antes.
  d.querySelector('[data-stock-side="dg019.sp"]').click();await tick();
- assert.equal(side().querySelector('.p2-side-name').textContent,'dg019.sp - Uranyx F105 SP');
+ assert.deepEqual([...d.querySelectorAll('.p2-list tbody tr.is-open')].map(tr=>tr.querySelector('[data-product-select]').dataset.productSelect),['dg019.sp']);
+ assert.equal(calls.filter(c=>c.path==='/api/erp-local/stock-movements').at(-1).url,'/api/erp-local/stock-movements?sku=dg019.sp&depot=');
  d.querySelector('nav [data-page=stock]').click();assert.ok(d.getElementById('stock-query'));assert.equal(d.querySelector('.p2-side'),null);
 });
 
@@ -6506,19 +6516,19 @@ test('M-130: creating a product with a SKU that only differs in case or spaces s
 // M-129 (28/11/2026): só a aparência do quadro do estoque muda (400px, nome em cima e número embaixo,
 // título e Observação com reticências; CSS em test_produtos2_visual.py, medido no Chrome). O que ele
 // mostra, a ordem das linhas e os botões continuam os de antes.
-test('M-129: the narrower stock panel keeps its rows — title with the whole name in the tip and both buttons, the five facts as name over number, the same moves columns',async()=>{
+test('M-129/M-254: the narrower stock panel keeps its rows — the title with the three buttons and no name, the five facts as name over number, the same moves columns',async()=>{
  const long='Uranyx A18 Pro Max 16.128 - Burgundy com um nome bem comprido que não cabe em 400px';
  const rows=[{sku:'dg109.sp',name:long,kind:'simple',position:2,components:[],price:'1',balances:[{depot:'geral',physical:'48',reserved:'0',available:'48'}],details:{version:1,status:'active'}},{sku:'dg109.ci',name:'Outro lote',kind:'simple',position:1,components:[],price:'1',balances:[{depot:'geral',physical:'1',reserved:'0',available:'1'}],details:{version:1,status:'active'}}];
  const moves={...p2Moves,entries:'52',exits:'4',bling:{reserved:'0',available:'48'},items:[{created_at:'2026-11-24T14:44:00Z',physical_delta:'-1',reserved_delta:'0',reason:'Uma observação bem longa que não cabe na coluna e corta com reticências',kind:'stock.post',depot:'geral',unit_cost:null}]};
- const {document:d}=await p2Page({products:rows,routes:{'/api/erp-local/stock-movements':(_,c)=>({body:{...moves,sku:new URL(c.url,'http://x').searchParams.get('sku')}})}});
+ const {document:d}=await p2Page({products:rows,beforeOpen:tabelaEstoqueLigada,routes:{'/api/erp-local/stock-movements':(_,c)=>({body:{...moves,sku:new URL(c.url,'http://x').searchParams.get('sku')}})}});
  const side=()=>d.querySelector('.p2-split > .p2-side');
  assert.equal(side().textContent.trim(),'Clique no estoque de um produto para ver os lançamentos','sem produto: o mesmo conteúdo');
  d.querySelector('[data-stock-side="dg109.sp"]').click();await tick();
  const title=side().querySelector('tr.p2-row-head .p2-side-title');
- assert.deepEqual([...title.children].map(c=>c.className),['p2-side-name','p2-side-actions'],'o nome e, à direita, os dois botões');
- assert.equal(title.querySelector('.p2-side-name').textContent,`dg109.sp - ${long}`);
- assert.equal(title.querySelector('.p2-side-name').title,`dg109.sp - ${long}`,'o nome inteiro na dica');
- assert.deepEqual([...title.querySelectorAll('.p2-side-actions button')].map(b=>[b.textContent,b.disabled]),[['Incluir',false],['Transferir',false]]);
+ // M-254: o nome saiu (nem na dica); a linha à vista na lista: só os três botões.
+ assert.deepEqual([...title.children].map(c=>c.className),['p2-side-actions'],'só os botões');
+ assert.ok(!side().innerHTML.includes(long),'sem o nome, nem na dica');
+ assert.deepEqual([...title.querySelectorAll('.p2-side-actions button')].map(b=>[b.textContent,b.disabled]),[['Entrada',false],['Saída',false],['Transferir',false]]);
  const facts=[...side().querySelectorAll('table.p2-facts td.p2-fact')];
  assert.equal(facts.length,5);assert.equal(facts[0].closest('tr').className,'p2-row');
  assert.deepEqual(facts.map(td=>[...td.querySelector('.p2-fact-box').children].map(c=>[c.tagName,c.textContent])),[
@@ -6528,28 +6538,33 @@ test('M-129: the narrower stock panel keeps its rows — title with the whole na
  assert.deepEqual([...table.querySelectorAll('tbody tr')].map(cellsOf),[['24/11/2026 11:44','—','1',moves.items[0].reason]],'a Observação inteira no texto (a célula corta na tela)');
 });
 
-test('M-42/M-43/M-44: kit shows its parts with both buttons off, and a product without another lot cannot transfer',async()=>{
+test('M-42/M-43/M-44/M-254: kit shows its parts with the three buttons off, and a product without another lot cannot transfer',async()=>{
  const {document:d,calls}=await p2Page({routes:{'/api/erp-local/stock-movements':{body:{...p2Moves,sku:'z2819',items:[]}}}});
  d.querySelector('[data-stock-side="dg019.ra+a001.ra"]').click();await tick();
  const side=d.querySelector('.p2-split > .p2-side');
  assert.equal(calls.filter(c=>c.path==='/api/erp-local/stock-movements').length,0,'kit não tem lançamento próprio');
  assert.match(side.textContent,/A movimentação ocorre nas peças da composição/);
  assert.deepEqual([...side.querySelectorAll('table.p2-parts tbody tr')].map(cellsOf),[['dg019.ra','1','Abrir componente'],['a001.sp','1','Abrir componente']]);
- const [include,transfer]=side.querySelectorAll('.p2-side-actions button');
- assert.ok(include.disabled&&transfer.disabled);
+ const [include,exit,transfer]=side.querySelectorAll('.p2-side-actions button');
+ assert.deepEqual([include,exit,transfer].map(b=>[b.textContent,b.disabled]),[['Entrada',true],['Saída',true],['Transferir',true]]);
  assert.equal(include.closest('.p2-side-tip').title,'Kit não tem estoque próprio: inclua nas peças');
+ assert.equal(exit.closest('.p2-side-tip').title,'Kit não tem estoque próprio: dê saída nas peças');
  assert.equal(transfer.closest('.p2-side-tip').title,'Kit não tem estoque próprio: transfira as peças');
- include.click();transfer.click();assert.equal(d.querySelector('dialog'),null);
+ include.click();exit.click();transfer.click();assert.equal(d.querySelector('dialog'),null);
+ assert.equal(side.querySelector('.p2-side-code'),null,'o kit aberto pela lista, com a linha à vista: sem o código');
  side.querySelector('[data-stock-side="a001.sp"]').click();await tick();
- assert.equal(d.querySelector('.p2-side .p2-side-name').textContent,'a001.sp - Mala SP','o componente abre do lado');
+ // M-254: a peça aberta pelo kit mostra o código (mesmo com a linha dela na lista), sem o nome.
+ assert.equal(d.querySelector('.p2-side .p2-side-code').textContent,'a001.sp','o componente abre do lado');
+ assert.equal(d.querySelector('.p2-side .p2-side-code').title,'a001.sp');assert.ok(!d.querySelector('.p2-side').textContent.includes('Mala SP'));
  d.querySelector('[data-stock-side="z2819"]').click();await tick();
- const [inc,tra]=d.querySelectorAll('.p2-side .p2-side-actions button');
- assert.equal(inc.disabled,false);assert.equal(tra.disabled,true);
+ assert.equal(d.querySelector('.p2-side .p2-side-code'),null,'aberto pelo número da lista: sem o código');
+ const [inc,sai,tra]=d.querySelectorAll('.p2-side .p2-side-actions button');
+ assert.equal(inc.disabled,false);assert.equal(sai.disabled,false);assert.equal(tra.disabled,true);
  assert.equal(tra.closest('.p2-side-tip').title,'Não há outro lote deste produto');
  assert.match(d.querySelector('.p2-side table.p2-moves tbody').textContent,/Nenhum lançamento para este produto/);
 });
 
-test('M-43: Incluir posts the entry to DaVinci with an Idempotency-Key, kept only when the same send is repeated',async()=>{
+test('M-43/M-254: Entrada posts the entry to DaVinci with an Idempotency-Key, kept only when the same send is repeated',async()=>{
  let fail=true;const replies=[];
  const {dom,document:d,calls,submit}=await p2Page({routes:{
   '/api/erp-local/stock-movements':{body:p2Moves},
@@ -6558,10 +6573,12 @@ test('M-43: Incluir posts the entry to DaVinci with an Idempotency-Key, kept onl
  d.querySelector('[data-stock-side="dg019.ra"]').click();await tick();
  d.querySelector('.p2-side [data-stock-include]').click();
  const dialog=d.getElementById('p2-include-dialog');assert.ok(dialog);assert.equal(dialog.getAttribute('role'),'dialog');
- assert.equal(dialog.querySelector('h2').textContent,'Incluir estoque');
- assert.equal(dialog.querySelector('.p2-dialog-info').textContent,`dg019.ra - ${p2Name} · saldo atual 98`);
+ // M-254: o botão Entrada abre a janela de antes: "Entrada de estoque", o código e o saldo (sem o nome) e "Lançar entrada".
+ assert.equal(dialog.querySelector('h2').textContent,'Entrada de estoque');
+ assert.equal(dialog.querySelector('.p2-dialog-info').textContent,'dg019.ra · saldo atual 98');
  assert.deepEqual([...dialog.querySelectorAll('label')].map(l=>l.firstChild.textContent),['Quantidade','Observação']);
- assert.deepEqual([...dialog.querySelectorAll('.form-footer button')].map(b=>b.textContent),['Cancelar','Incluir']);
+ assert.equal(field(dialog,'observacao').placeholder,'ex.: entrada de mercadoria');
+ assert.deepEqual([...dialog.querySelectorAll('.form-footer button')].map(b=>b.textContent),['Cancelar','Lançar entrada']);
  const form=dialog.querySelector('form'),posts=()=>calls.filter(c=>c.path==='/api/estoque/entradas');
  for(const bad of ['0','-2','1.5',''])
  {field(form,'quantidade').value=bad;submit(form);await tick();assert.equal(posts().length,0,bad);assert.match(form.querySelector('.p2-dialog-error').textContent,/inteira maior que zero/);}
@@ -7167,6 +7184,552 @@ test('C11: depois de lançar, a falha ao reler a lista não troca a mensagem do 
  assert.equal(notice.classList.contains('error'),false);
  failState=false;await includeSend(ctx,'1');
  assert.equal(notice.textContent,'Entrada lançada. O saldo atualiza em alguns minutos.');
+});
+
+// M-254 (02/12/2026): no painel de estoque, Entrada e Saída no lugar do Incluir (na cor do tema) e o
+// Transferir, os três numa linha; sem o nome do produto: a linha da lista fica azul-clara e o código só
+// aparece quando a linha não está à vista (página, busca, filtro) ou quando a peça veio do kit. A Saída
+// chama POST /api/estoque/saidas (M-252), aqui respondida pelos testes; os lançamentos manuais
+// (/stock-movements › manuais, M-253) mostram quem lançou.
+const m254Moves=(_,c)=>({body:{...p2Moves,sku:new URL(c.url,'http://x').searchParams.get('sku')}});
+const m254OpenRows=d=>[...d.querySelectorAll('.p2-list tbody tr.is-open')].map(tr=>tr.querySelector('[data-product-select]').dataset.productSelect);
+test('M-254: Entrada and Saída in place of Incluir, then Transferir, in one row; no name; the list row turns light blue and the code shows only when the row is off the list (search, filter) or the piece came from the kit',async()=>{
+ const {dom,document:d}=await p2Page({beforeOpen:tabelaEstoqueLigada,routes:{'/api/erp-local/stock-movements':m254Moves}});
+ const side=()=>d.querySelector('.p2-split > .p2-side'),code=()=>side().querySelector('.p2-side-code');
+ assert.deepEqual(m254OpenRows(d),[],'sem produto no painel: nenhuma linha azul-clara');
+ d.querySelector('[data-stock-side="dg019.ra"]').click();await tick();
+ const title=side().querySelector('tr.p2-row-head .p2-side-title');
+ assert.deepEqual([...title.querySelectorAll('.p2-side-actions > .p2-side-tip > button')].map(b=>[b.textContent,b.className,Object.keys(b.dataset)[0],b.disabled]),[
+  ['Entrada','p2-side-button is-primary','stockInclude',false],['Saída','p2-side-button is-primary','stockSaida',false],['Transferir','p2-side-button','stockTransfer',false]]);
+ assert.equal(code(),null);assert.ok(!side().innerHTML.includes(p2Name),'o nome saiu (nem na dica)');
+ assert.deepEqual(m254OpenRows(d),['dg019.ra'],'a linha aberta fica azul-clara');
+ assert.ok(d.querySelector('[data-stock-side="dg019.ra"]').closest('td').classList.contains('is-open'),'a célula mantém o contorno');
+ // Busca que tira a linha da lista: o código à esquerda dos botões (inteiro na dica); volta a busca, some.
+ searchFor(dom,d,'dg019.sp');await tick();
+ assert.deepEqual(listed(d),['dg019.sp']);assert.deepEqual(m254OpenRows(d),[]);
+ assert.deepEqual([...side().querySelector('.p2-side-title').children].map(c=>c.className),['p2-side-code','p2-side-actions'],'o código à esquerda dos botões');
+ assert.deepEqual([code().textContent,code().title],['dg019.ra','dg019.ra']);
+ assert.ok(!side().innerHTML.includes(p2Name));
+ searchFor(dom,d,'');await tick();
+ assert.equal(code(),null);assert.deepEqual(m254OpenRows(d),['dg019.ra']);
+ // Filtro que tira a linha (Situação: só Inativo): o código de novo; todas marcadas, some.
+ onlyThese(dom,d,'situation',['Inativo']);await tick();
+ assert.deepEqual(listed(d),['dg019.ci']);assert.equal(code().textContent,'dg019.ra');
+ allOf(d,'situation');await tick();
+ assert.equal(code(),null);assert.deepEqual(m254OpenRows(d),['dg019.ra']);
+ // Outro produto: a linha azul-clara passa para ele (só uma).
+ d.querySelector('[data-stock-side="dg019.sp"]').click();await tick();
+ assert.deepEqual(m254OpenRows(d),['dg019.sp']);assert.equal(code(),null);
+ // A peça aberta pelo kit: o código aparece, mesmo com a linha dela à vista e azul-clara.
+ d.querySelector('[data-stock-side="dg019.ra+a001.ra"]').click();await tick();
+ assert.equal(code(),null,'o kit aberto pela lista');assert.deepEqual(m254OpenRows(d),['dg019.ra+a001.ra']);
+ side().querySelector('[data-stock-side="a001.sp"]').click();await tick();
+ assert.equal(code().textContent,'a001.sp');assert.deepEqual(m254OpenRows(d),['a001.sp']);
+ // O state de cada minuto não perde nada disso.
+ await dom.window.eval('refresh()');await tick();
+ assert.equal(code().textContent,'a001.sp');assert.deepEqual(m254OpenRows(d),['a001.sp']);
+ // De novo pelo número da lista: sem o código.
+ d.querySelector('.p2-list [data-stock-side="a001.sp"]').click();await tick();
+ assert.equal(code(),null);
+ assert.doesNotMatch(side().textContent+[...side().querySelectorAll('[title]')].map(e=>e.title).join(' '),/Bling|Incluir/);
+});
+
+test('M-254: the code shows when the open row went to another page, and leaves when it comes back',async()=>{
+ const rows=Array.from({length:101},(_,i)=>({sku:`pg${String(i).padStart(3,'0')}`,name:`Produto ${i}`,kind:'simple',position:200-i,components:[],price:'1',balances:[{depot:'geral',physical:'1',reserved:'0',available:'1'}],details:{version:0,status:'active'},category:{id:'c1'}}));
+ const {document:d}=await p2Page({products:rows,beforeOpen:tabelaEstoqueLigada,routes:{'/api/erp-local/stock-movements':m254Moves}});
+ const first=listed(d)[0],code=()=>d.querySelector('.p2-side .p2-side-code');
+ assert.equal(listed(d).length,100);
+ d.querySelector(`[data-stock-side="${first}"]`).click();await tick();
+ assert.equal(code(),null);assert.deepEqual(m254OpenRows(d),[first]);
+ d.querySelector('.p2-pager [data-catalog-offset="100"]').click();await tick();
+ assert.equal(listed(d).length,1);assert.ok(!listed(d).includes(first));
+ assert.equal(code().textContent,first,'outra página: o código');assert.deepEqual(m254OpenRows(d),[]);
+ d.querySelector('.p2-pager [data-catalog-offset="0"]').click();await tick();
+ assert.equal(code(),null);assert.deepEqual(m254OpenRows(d),[first]);
+});
+
+test('M-254: the Saída window — Saída de estoque, code · disponível, the example, Lançar saída; opening sends nothing; the screen never blocks by the available and shows the server refusal',async()=>{
+ const replies=[];
+ const ctx=await p2Page({routes:{
+  '/api/erp-local/stock-movements':{body:p2Moves},
+  '/api/estoque/saidas':body=>replies.shift()||{body:{id:'s1',sku:body.sku,quantidade:body.quantidade,estado:'ok',texto:'Saída lançada.'}},
+ }});
+ const {document:d,calls,submit}=ctx,posts=()=>calls.filter(c=>c.path==='/api/estoque/saidas');
+ d.querySelector('[data-stock-side="dg019.ra"]').click();await tick();
+ d.querySelector('.p2-side [data-stock-saida]').click();
+ const dialog=d.getElementById('p2-saida-dialog');assert.ok(dialog);
+ assert.deepEqual([dialog.getAttribute('role'),dialog.getAttribute('aria-label'),dialog.querySelector('h2').textContent],['dialog','Saída de estoque','Saída de estoque']);
+ assert.equal(dialog.querySelector('.p2-dialog-info').textContent,'dg019.ra · disponível 95','o disponível do painel, sem o nome');
+ assert.deepEqual([...dialog.querySelectorAll('label')].map(l=>l.firstChild.textContent),['Quantidade','Observação']);
+ assert.equal(field(dialog,'observacao').placeholder,'ex.: perda, avaria, uso interno');assert.equal(field(dialog,'observacao').maxLength,500);
+ assert.deepEqual([...dialog.querySelectorAll('.form-footer button')].map(b=>b.textContent),['Cancelar','Lançar saída']);
+ assert.doesNotMatch(dialog.textContent,/Bling/);
+ assert.deepEqual(calls.filter(c=>c.path.startsWith('/api/estoque/')),[],'abrir não grava');
+ const form=dialog.querySelector('form');
+ for(const bad of ['0','-2','1.5','']){field(form,'quantidade').value=bad;submit(form);await tick();assert.equal(posts().length,0,bad);assert.equal(form.querySelector('.p2-dialog-error').textContent,'Informe uma quantidade inteira maior que zero.');}
+ // Acima do disponível (95): a tela não barra; quem recusa é o servidor, e a janela mostra.
+ replies.push({status:422,body:{detail:{code:'sem_disponivel',message:'Só há 95 disponíveis.'}}});
+ field(form,'quantidade').value='200';field(form,'observacao').value='avaria';submit(form);await tick(8);
+ assert.equal(posts().length,1);assert.deepEqual(posts()[0].body,{sku:'dg019.ra',quantidade:200,observacao:'avaria'});
+ assert.equal(form.querySelector('.p2-dialog-error').textContent,'Só há 95 disponíveis.');assert.ok(d.getElementById('p2-saida-dialog'));
+ assert.deepEqual([...form.querySelectorAll('.form-footer button')].map(b=>[b.disabled,b.textContent]),[[false,'Cancelar'],[false,'Lançar saída']],'os botões voltam');
+ // Outras recusas: a mensagem do servidor; quem não é administrador: 403.
+ replies.push({status:422,body:{detail:{code:'inativo',message:'dg019.ra não pode ter saída de estoque.'}}});
+ field(form,'quantidade').value='2';submit(form);await tick(8);
+ assert.equal(form.querySelector('.p2-dialog-error').textContent,'dg019.ra não pode ter saída de estoque.');
+ replies.push({status:403,body:{detail:{code:'admin_only'}}});
+ submit(form);await tick(8);
+ assert.equal(form.querySelector('.p2-dialog-error').textContent,'Só administrador pode fazer isso.');
+ assert.notEqual(posts()[1].headers['Idempotency-Key'],posts()[0].headers['Idempotency-Key'],'recusa definitiva: chave nova');
+ // Agora vai (sem observação = null): POST com cookie, JSON e a chave; a janela fecha e a lista é relida.
+ const states=calls.filter(c=>c.path==='/api/erp-local/state').length,history=calls.filter(c=>c.path==='/api/erp-local/stock-movements').length;
+ field(form,'observacao').value='  ';submit(form);await tick(8);
+ const sent=posts().at(-1);
+ assert.deepEqual([sent.method,sent.credentials,sent.headers['Content-Type'],sent.headers.Accept],['POST','same-origin','application/json','application/json']);
+ assert.deepEqual(sent.body,{sku:'dg019.ra',quantidade:2,observacao:null});assert.match(sent.headers['Idempotency-Key'],/^[0-9a-f-]{36}$/);
+ assert.equal(d.getElementById('p2-saida-dialog'),null);
+ const notice=d.getElementById('notice');
+ assert.equal(notice.textContent,'Saída lançada. O saldo atualiza em alguns minutos.');assert.equal(notice.classList.contains('error'),false);
+ assert.equal(calls.filter(c=>c.path==='/api/erp-local/state').length,states+1,'relê o state');
+ assert.equal(calls.filter(c=>c.path==='/api/erp-local/stock-movements').length,history+1,'e os lançamentos do painel');
+ // Cancelar fecha sem enviar.
+ const before=posts().length;d.querySelector('.p2-side [data-stock-saida]').click();d.querySelector('#p2-saida-form [data-dialog-close]').click();
+ assert.equal(d.getElementById('p2-saida-dialog'),null);assert.equal(posts().length,before);
+});
+
+test('M-254: Saída — two clicks send once; without answer the window says so and the same send keeps the key; pendente, falhou and sem_confirmacao show the server text (the last two as error) and nothing is sent again',async()=>{
+ const gate=deferred(),replies=[];
+ const ctx=await p2Page({routes:{
+  '/api/erp-local/stock-movements':{body:p2Moves},
+  '/api/estoque/saidas':async body=>{const r=replies.shift();return typeof r==='function'?await r(body):r||{body:{id:'s1',sku:body.sku,quantidade:body.quantidade,estado:'ok',texto:''}};},
+ }});
+ const {dom,document:d,calls,submit}=ctx,posts=()=>calls.filter(c=>c.path==='/api/estoque/saidas'),key=i=>posts()[i].headers['Idempotency-Key'],notice=d.getElementById('notice');
+ const send=async(q,obs='')=>{if(!d.getElementById('p2-saida-dialog'))d.querySelector('.p2-side [data-stock-saida]').click();const form=d.querySelector('#p2-saida-form');field(form,'quantidade').value=q;field(form,'observacao').value=obs;submit(form);await tick(8);return form;};
+ const noAnswer='Não deu para confirmar. Tente de novo sem mudar nada: a saída não é lançada duas vezes.';
+ d.querySelector('[data-stock-side="dg019.ra"]').click();await tick();
+ // Dois cliques no Lançar saída = um envio; enquanto envia, os botões desligados e "Lançando…".
+ replies.push(async body=>{await gate.promise;return {body:{id:'s1',sku:body.sku,quantidade:body.quantidade,estado:'ok',texto:''}};});
+ d.querySelector('.p2-side [data-stock-saida]').click();
+ let form=d.querySelector('#p2-saida-form');field(form,'quantidade').value='2';
+ const go=form.querySelector('.form-footer button:not([type=button])');go.click();go.click();await tick(6);
+ assert.deepEqual([...form.querySelectorAll('.form-footer button')].map(b=>[b.disabled,b.textContent]),[[true,'Cancelar'],[true,'Lançando…']]);
+ assert.equal(posts().length,1,'um envio só');
+ gate.resolve();await tick(10);
+ assert.equal(posts().length,1);assert.equal(d.getElementById('p2-saida-dialog'),null);
+ assert.equal(notice.textContent,'Saída lançada. O saldo atualiza em alguns minutos.');
+ // Sem resposta: a frase na janela; a repetição do MESMO envio leva a MESMA chave.
+ replies.push(new Error('rede'));form=await send('3','avaria');
+ assert.equal(form.querySelector('.p2-dialog-error').textContent,noAnswer);assert.ok(d.getElementById('p2-saida-dialog'),'a janela fica');
+ assert.equal(Object.keys(pendingKeys(dom)).length,1,'a chave fica guardada');
+ replies.push({status:502,body:null});form=await send('3','avaria');
+ assert.equal(key(2),key(1),'mesmo envio, mesma chave');assert.equal(form.querySelector('.p2-dialog-error').textContent,noAnswer,'5xx sem texto: a mesma frase');
+ replies.push({status:503,body:{detail:{code:'saldo_indisponivel',message:'Não consegui conferir o saldo agora. Tente de novo.'}}});form=await send('3','avaria');
+ assert.equal(key(3),key(1));assert.equal(form.querySelector('.p2-dialog-error').textContent,'Não consegui conferir o saldo agora. Tente de novo.','o texto do servidor');
+ // pendente: o texto do servidor, sem erro; a janela fecha e a chave é descartada.
+ replies.push({body:{id:'s2',sku:'dg019.ra',quantidade:3,estado:'pendente',texto:'Saída registrada. O DaVinci termina sozinho e avisa se precisar de alguém.'}});
+ await send('3','avaria');
+ assert.equal(key(4),key(1),'a mesma saída');assert.equal(d.getElementById('p2-saida-dialog'),null);assert.deepEqual(pendingKeys(dom),{});
+ assert.equal(notice.textContent,'Saída registrada. O DaVinci termina sozinho e avisa se precisar de alguém.');assert.equal(notice.classList.contains('error'),false);
+ // falhou e sem_confirmacao: o texto do servidor como erro; nada é reenviado.
+ replies.push({body:{id:'s3',sku:'dg019.ra',quantidade:5,estado:'falhou',texto:'Só há 1 disponível.'}});
+ await send('5');
+ assert.notEqual(key(5),key(4),'envio novo, chave nova');
+ assert.equal(notice.textContent,'Só há 1 disponível.');assert.ok(notice.classList.contains('error'));assert.equal(d.getElementById('p2-saida-dialog'),null);
+ replies.push({body:{id:'s4',sku:'dg019.ra',quantidade:6,estado:'sem_confirmacao',texto:'Não deu para confirmar a saída. Confira o estoque antes de lançar de novo.'}});
+ await send('6');
+ assert.equal(notice.textContent,'Não deu para confirmar a saída. Confira o estoque antes de lançar de novo.');assert.ok(notice.classList.contains('error'));
+ const count=posts().length;await tick(20);await dom.window.eval('refresh()');await tick(8);
+ assert.equal(posts().length,count,'nada é reenviado sozinho');assert.deepEqual(pendingKeys(dom),{});
+ // Sem texto na resposta: as frases do pedido.
+ replies.push({body:{id:'s5',sku:'dg019.ra',quantidade:1,estado:'falhou',texto:''}});await send('1');
+ assert.equal(notice.textContent,'A saída não foi lançada.');assert.ok(notice.classList.contains('error'));
+ // A janela some durante o envio sem resposta: na faixa, sem pedir para repetir.
+ const late=deferred();replies.push(async()=>{await late.promise;return new Error('rede');});
+ d.querySelector('.p2-side [data-stock-saida]').click();const dialog=d.getElementById('p2-saida-dialog');form=dialog.querySelector('form');
+ field(form,'quantidade').value='1';submit(form);await tick(4);
+ dialog.dispatchEvent(new dom.window.Event('close'));assert.equal(d.getElementById('p2-saida-dialog'),null);
+ late.resolve();await tick(10);
+ assert.equal(notice.textContent,'Pode ter sido gravado (a janela foi fechada durante o envio): confira os lançamentos antes de lançar de novo.');
+});
+
+test('M-254: manual entries become lines — "quem · observacao" as text in Entrada or Saída by the tipo, at lancada_em; z2825 = 11, 2, 9, 0, 9; 12 = 10 manual + a sale of 2',async()=>{
+ const base={reserved_delta:'0',reason:'Espelho do Bling',kind:'bling.mirror',depot:'geral',unit_cost:null,orders:[],transferencias:[]};
+ const moves={
+  z2825:[
+   {...base,created_at:'2026-12-02T15:12:00Z',physical_delta:'-2',manuais:[{tipo:'saida',numero:'S1',quantidade:'2',observacao:'avaria',quem:'harry potter',lancada_em:'2026-12-02T15:10:00+00:00'}]},
+   {...base,created_at:'2026-12-02T15:05:00Z',physical_delta:'10',manuais:[{tipo:'entrada',numero:'E3',quantidade:'10',observacao:'compra',quem:'harry potter',lancada_em:'2026-12-02T15:02:00+00:00'}]},
+   {...base,created_at:'2026-11-05T12:00:00Z',physical_delta:'1',reason:'saldo e reserva de abertura',kind:'catalog.bootstrap',unit_cost:'5',manuais:[]},
+  ],
+  'dg019.ra':[
+   {...base,created_at:'2026-12-02T14:12:00Z',physical_delta:'-12',orders:[{number:'310500',quantity:'2',shipped_at:'2026-12-02T14:05:00+00:00'}],manuais:[{tipo:'saida',numero:'S7',quantidade:'10',observacao:'<b>perda</b> "na bancada"',quem:'harry potter',lancada_em:'2026-12-02T14:09:00+00:00'}]},
+   {...base,created_at:'2026-12-01T13:00:00Z',physical_delta:'3',manuais:[{tipo:'entrada',numero:'E4',quantidade:'3',observacao:null,quem:'harry potter',lancada_em:'2026-12-01T12:58:00+00:00'}]},
+   {...base,created_at:'2026-11-30T13:00:00Z',physical_delta:'-1',manuais:[]},
+  ],
+ };
+ const p=m233Row('z2825',9,9,{name:'Uranyx A17 Pro Max 12.128',position:20});
+ const {document:d}=await p2Page({products:[...p2Rows,p],routes:{'/api/erp-local/stock-movements':(_,c)=>{const sku=new URL(c.url,'http://x').searchParams.get('sku');return {body:{...p2Moves,items:moves[sku]||[],...(sku==='z2825'?{entries:'11',exits:'2',bling:{reserved:'0',available:'9'}}:{}),sku}};}}});
+ const rows=()=>[...d.querySelectorAll('.p2-side table.p2-moves tbody tr')];
+ d.querySelector('[data-stock-side="z2825"]').click();await tick();
+ // O exemplo do pedido (foto): Entrada 10 e Saída 2 por harry potter = 11, 2, 9, 0, 9.
+ assert.deepEqual([...d.querySelectorAll('.p2-side .p2-fact strong')].map(e=>e.textContent),['11','2','9','0','9']);
+ assert.deepEqual(rows().map(cellsOf),[
+  ['02/12/2026 12:10','—','2','harry potter · avaria'],
+  ['02/12/2026 12:02','10','—','harry potter · compra'],
+  ['05/11/2026 09:00','1','—','saldo e reserva de abertura'],
+ ]);
+ assert.deepEqual(rows().map(r=>r.querySelector('td.p2-obs').title),['harry potter · avaria','harry potter · compra','saldo e reserva de abertura'],'o texto inteiro na dica');
+ d.querySelector('[data-stock-side="dg019.ra"]').click();await tick();
+ // -12 = 10 da saída manual + a venda de 2; a entrada sem observação: só quem lançou; o resto como antes.
+ assert.deepEqual(rows().map(cellsOf),[
+  ['02/12/2026 11:09','—','10','harry potter · <b>perda</b> "na bancada"'],
+  ['02/12/2026 11:05','—','2','V310500'],
+  ['01/12/2026 09:58','3','—','harry potter'],
+  ['30/11/2026 10:00','—','1','Ajuste automático'],
+ ]);
+ const obs=rows().map(r=>r.querySelector('td.p2-obs'));
+ assert.equal(obs[0].children.length,0,'só texto');assert.equal(obs[0].querySelector('b,button,[data-open-order]'),null);
+ assert.equal(obs[0].innerHTML,'harry potter · &lt;b&gt;perda&lt;/b&gt; "na bancada"');
+ assert.equal(obs[0].title,'harry potter · <b>perda</b> "na bancada"');
+ assert.equal(obs[1].querySelector('[data-open-order]').dataset.openOrder,'310500');assert.equal(obs[1].title,'','a venda tem a dica no botão');
+ assert.doesNotMatch(d.querySelector('.p2-side').textContent,/S7|E4|Bling/,'sem o número do lançamento');
+});
+
+test('M-254: stockLines puts transfers, manual entries, sales and the rest of the same entry, never more than it; the tipo picks the column; without manuais, as before',async()=>{
+ const {dom}=await setup({}),lines=items=>JSON.parse(JSON.stringify(dom.window.eval('stockLines')(items).map(l=>[l.physical_delta,l.order,l.transfer,l.manual??null,l.created_at])));
+ const base={reserved_delta:'0',reason:'Espelho do Bling',created_at:'2026-12-02T14:12:00Z'};
+ const t=(q)=>({numero:'T1',quantidade:q,observacao:'cd --> sp',lancada_em:'2026-12-02T14:12:00Z'});
+ const s=(q,extra={})=>({tipo:'saida',numero:'S1',quantidade:q,observacao:'avaria',quem:'harry potter',lancada_em:'2026-12-02T14:12:00Z',...extra});
+ // Na mesma hora: transferência, manual, venda e o resto, somando o lançamento.
+ assert.deepEqual(lines([{...base,physical_delta:'-15',transferencias:[t('5')],manuais:[s('4')],orders:[{number:'310500',quantity:'3',shipped_at:'2026-12-02T14:12:00Z'}]}]),[
+  ['-5','','cd --> sp',null,'2026-12-02T14:12:00Z'],['-4','','','harry potter · avaria','2026-12-02T14:12:00Z'],['-3','310500','',null,'2026-12-02T14:12:00Z'],['-3','','',null,'2026-12-02T14:12:00Z']]);
+ // O manual maior que o que sobra leva só o resto; o do outro sentido não entra; sem hora, a do lançamento.
+ assert.deepEqual(lines([{...base,physical_delta:'-6',transferencias:[t('4')],manuais:[{...s('9'),lancada_em:null},{...s('1'),tipo:'entrada'}],orders:[{number:'1',quantity:'1'}]}]),[
+  ['-4','','cd --> sp',null,'2026-12-02T14:12:00Z'],['-2','','','harry potter · avaria','2026-12-02T14:12:00Z']]);
+ // Entrada: só quem lançou, ou só a observação (o que houver).
+ assert.deepEqual(lines([{...base,physical_delta:'5',manuais:[{tipo:'entrada',numero:'E1',quantidade:'3',observacao:'',quem:'harry potter',lancada_em:'2026-12-02T14:10:00Z'},{tipo:'entrada',numero:'E2',quantidade:'1',observacao:'compra',quem:null,lancada_em:'2026-12-02T14:11:00Z'}]}]),[
+  ['1','','',null,'2026-12-02T14:12:00Z'],['1','','','compra','2026-12-02T14:11:00Z'],['3','','','harry potter','2026-12-02T14:10:00Z']]);
+ // Sem a chave manuais (resposta de antes): igual a antes.
+ assert.deepEqual(lines([{...base,physical_delta:'-3',orders:[{number:'1',quantity:'1',shipped_at:'2026-12-02T14:10:00Z'}]}]),[
+  ['-2','','',null,'2026-12-02T14:12:00Z'],['-1','1','',null,'2026-12-02T14:10:00Z']]);
+});
+
+test('M-254: inside the DaVinci (html[data-tema]) the panel follows the Prévia 68 tables — no vertical line, centred, header colour 11px/700, Data 116px, Entrada and Saída 52px; without the theme, as before; the open row light blue in every theme',async()=>{
+ const {dom,document:d}=await p2Page({routes:{'/api/erp-local/stock-movements':m254Moves}});
+ withRealCss(d);
+ const css=el=>dom.window.getComputedStyle(el),side=()=>d.querySelector('.p2-side'),moves=()=>side().querySelector('table.p2-moves');
+ d.querySelector('[data-stock-side="dg019.ra"]').click();await tick();
+ const linhas=()=>[...moves().querySelectorAll('thead th.p2-num, tbody td.p2-num'),...side().querySelectorAll('td.p2-fact+td.p2-fact')].map(el=>css(el).borderLeftWidth);
+ const centro=()=>[...side().querySelectorAll('.p2-fact-box'),...moves().querySelectorAll('thead th, tbody td')].map(el=>css(el).textAlign);
+ const cabecalho=()=>[...moves().querySelectorAll('thead th')].map(th=>[css(th).backgroundColor,css(th).color,css(th).fontSize,css(th).fontWeight]);
+ const larguras=()=>[...moves().querySelectorAll('col')].map(c=>css(c).width);
+ const aberta=()=>css(d.querySelector('.p2-list tbody tr.is-open > td:nth-child(2)')).backgroundColor;
+ // Sem tema (o ERP aberto sozinho): como hoje — com o traço, à esquerda, cabeçalho branco 11px/600, 120 e 72px.
+ assert.equal(d.documentElement.getAttribute('data-tema'),null);
+ assert.ok(linhas().every(w=>w==='1px'));
+ assert.deepEqual([...new Set(centro().slice(0,5))],['left']);
+ assert.deepEqual(cabecalho()[0],['rgb(255, 255, 255)','rgb(15, 23, 41)','11px','600']);
+ assert.deepEqual(larguras(),['120px','72px','72px','auto']);
+ assert.equal(aberta(),'rgb(239, 246, 255)','a linha aberta já é azul-clara');
+ for(const tema of ['azul','rosa','amarelo']){
+  d.documentElement.setAttribute('data-tema',tema);
+  assert.ok(linhas().every(w=>w==='0px'),`${tema}: sem linha vertical`);
+  assert.deepEqual([...new Set(centro())],['center'],`${tema}: números, cabeçalho e lançamentos no centro`);
+  assert.deepEqual([...new Set(cabecalho().map(String))],[['var(--tema-cabecalho,rgb(229,231,235))','var(--tema-cabecalho-texto,rgb(15,23,41))','11px','700'].join(',')]);
+  assert.deepEqual(larguras(),['116px','52px','52px','auto']);
+  assert.deepEqual([...new Set([...moves().querySelectorAll('tbody td')].map(td=>css(td).fontSize))],['12px']);
+  assert.equal(css(moves().querySelector('tbody td.p2-obs')).whiteSpace,'nowrap');assert.equal(css(moves().querySelector('tbody td.p2-obs')).textOverflow,'ellipsis');
+  assert.equal(aberta(),'rgb(239, 246, 255)',`${tema}: a linha aberta azul-clara em todo tema`);
+ }
+ // As peças do kit também no centro e sem o traço; o "Por kit" fica com 72px.
+ d.querySelector('[data-stock-side="dg019.ra+a001.ra"]').click();await tick();
+ const parts=side().querySelector('table.p2-parts');
+ assert.deepEqual([...new Set([...parts.querySelectorAll('th,td')].map(el=>css(el).textAlign))],['center']);
+ assert.deepEqual([...new Set([...parts.querySelectorAll('.p2-num')].map(el=>css(el).borderLeftWidth))],['0px']);
+ assert.deepEqual([...parts.querySelectorAll('col')].map(c=>css(c).width),['auto','72px','130px']);
+ // Fora do DaVinci de novo: o traço volta (as regras do CSS estão em test_produtos2_visual.py).
+ d.documentElement.removeAttribute('data-tema');
+ assert.deepEqual([...new Set([...parts.querySelectorAll('.p2-num')].map(el=>css(el).borderLeftWidth))],['1px']);
+});
+
+// M-255 (02/12/2026): "Tabela de estoque" no fim do Layout da aba Produtos. Ligada, o quadro da direita fica
+// sempre (como antes); desligada (o começo de todos), ele abre no número do Estoque e some no 2º clique.
+const m255Key='erp.produtos2.tabela_estoque';
+const m255Side=d=>d.querySelector('.p2-split > .p2-side');
+const m255OpenCells=d=>[...d.querySelectorAll('.p2-stock-cell.is-open [data-stock-side]')].map(b=>b.dataset.stockSide);
+// A caixinha "Tabela de estoque" (abre o Layout se estiver fechado).
+const m255Box=d=>{if(!d.querySelector('[data-bar-menu-box=layout]'))d.querySelector('[data-bar-menu=layout]').click();return d.querySelector('[data-bar-menu-box=layout] [data-layout-tabela-estoque]');};
+const m255Facts=d=>[...m255Side(d).querySelectorAll('.p2-fact strong')].map(e=>e.textContent);
+// O exemplo do pedido: z2825 com 1 e z2826 com 0.
+const m255Rows=()=>[...JSON.parse(JSON.stringify(p2Rows)),
+ {sku:'z2825',name:'Mala avulsa 2825',kind:'simple',position:21,components:[],price:'1',balances:[{depot:'geral',physical:'1',reserved:'0',available:'1'}],details:{version:0,status:'active'},category:{id:'c3'}},
+ {sku:'z2826',name:'Mala avulsa 2826',kind:'simple',position:20,components:[],price:'1',balances:[{depot:'geral',physical:'0',reserved:'0',available:'0'}],details:{version:0,status:'active'},category:{id:'c3'}}];
+const m255Moves=(_,c)=>{const sku=new URL(c.url,'http://x').searchParams.get('sku');
+ if(sku==='z2825')return {body:{items:[{created_at:'2026-12-02T12:00:00Z',physical_delta:'1',reserved_delta:'0',reason:'entrada de mercadoria',kind:'stock.post',depot:'geral',unit_cost:null}],total:1,entries:'1',exits:'0',bling:{reserved:'0',available:'1'},sku,depot:''}};
+ if(sku==='z2826')return {body:{items:[],total:0,entries:'0',exits:'0',bling:{reserved:'0',available:'0'},sku,depot:''}};
+ return {body:{...p2Moves,sku}};};
+
+test('M-255: Tabela de estoque at the end of the Layout — after the six columns of M-229, a thin line and the same box without Filtrar, its own attribute; Marcar todas and Limpar do not touch it, it does not light the Layout, and the columns, erp.produtos2.colunas and the Excel stay the same',async()=>{
+ const e=await excelPage(await listPage()),d=e.document,w=e.dom.window;
+ const before=(await e.download()).rows;
+ const menu=e.layout(),box=m255Box(d);
+ // No fim do menu, depois da lista das colunas (a última é a Garantia, da M-229).
+ assert.equal(menu.lastElementChild.className,'p2-layout-extra');
+ assert.equal(menu.lastElementChild.previousElementSibling.className,'p2-layout-options');
+ assert.equal([...menu.querySelectorAll('[data-layout-row]')].at(-1).dataset.layoutRow,'garantia');
+ assert.deepEqual([...menu.querySelectorAll('[data-layout-column]')].map(i=>i.dataset.layoutColumn),layoutRowsOrder,'as colunas não mudam');
+ // Igual às outras: uma linha com a caixa de marcar dentro do rótulo; sem "Filtrar" e sem data-layout-column.
+ assert.equal(box.closest('label').textContent,'Tabela de estoque');assert.equal(box.type,'checkbox');
+ assert.ok(box.closest('label').parentElement.classList.contains('p2-layout-row'));
+ assert.equal(box.closest('.p2-layout-extra').querySelector('[data-layout-filter],[data-layout-column],[data-layout-row]'),null);
+ assert.equal(box.checked,false,'sem escolha: desligada');
+ // "Marcar todas" e "Limpar" só mexem nas colunas.
+ menu.querySelector('[data-layout-all]').click();assert.equal(m255Box(d).checked,false);
+ d.querySelector('[data-layout-none]').click();assert.equal(m255Box(d).checked,false);
+ assert.equal(w.localStorage.getItem(m255Key),null,'nada guardado na chave dela');
+ e.change(m255Box(d),true);
+ assert.ok(d.querySelector('[data-bar-menu-box=layout]'),'vale na hora, com o menu aberto');
+ assert.equal(m255Box(d).checked,true);assert.equal(d.activeElement,m255Box(d),'o foco continua na caixinha');
+ assert.equal(w.localStorage.getItem(m255Key),'1');
+ d.querySelector('[data-layout-all]').click();assert.equal(m255Box(d).checked,true,'Marcar todas não desliga');
+ const colunas=w.localStorage.getItem('erp.produtos2.colunas');
+ assert.deepEqual(Object.keys(JSON.parse(colunas)),layoutRowsOrder,'fora de erp.produtos2.colunas');
+ e.change(m255Box(d),false);assert.equal(w.localStorage.getItem(m255Key),'0');e.change(m255Box(d),true);
+ assert.equal(w.localStorage.getItem('erp.produtos2.colunas'),colunas,'ligar e desligar não grava as colunas');
+ assert.ok(!d.querySelector('[data-bar-menu=layout]').classList.contains('is-filtered'),'não acende o Layout');
+ assert.ok(!e.heads().includes('Tabela de estoque'));
+ const after=(await e.download()).rows;
+ assert.deepEqual(after,before,'o Excel não muda');
+ // As outras abas (e o Layout delas) não têm a caixinha nem o quadro.
+ for(const view of ['listings','product_ads']){
+  d.querySelector(`[data-products-view=${view}]`).click();await tick();
+  d.querySelector('[data-lst-menu=layout]')?.click();
+  assert.equal(d.querySelector('[data-layout-tabela-estoque],.p2-layout-extra,.p2-side'),null,view);
+ }
+});
+
+test('M-255: the choice — none, "0" or anything else is off (no panel, the list uses the whole width), "1" is on with the empty panel; a browser that does not keep it works until reload, without error',async()=>{
+ const split=d=>[...d.querySelector('.p2-split').children].map(c=>c.className);
+ for(const saved of [null,'0','x','true',' 1']){
+  const {document:d}=await p2Page({beforeOpen:saved===null?undefined:win=>win.localStorage.setItem(m255Key,saved)});
+  assert.deepEqual(split(d),['p2-split-list'],`${saved}: sem o quadro nem o espaço dele`);
+  assert.equal(m255Box(d).checked,false,String(saved));
+ }
+ const on=await p2Page({beforeOpen:tabelaEstoqueLigada});
+ assert.deepEqual(split(on.document),['p2-split-list','p2-side']);
+ assert.equal(m255Side(on.document).textContent.trim(),'Clique no estoque de um produto para ver os lançamentos');
+ assert.equal(m255Box(on.document).checked,true);
+ // Navegador que não guarda (o acesso ao localStorage dá erro): desligada; ligar vale até recarregar.
+ const blocked=win=>Object.defineProperty(win,'localStorage',{configurable:true,get(){throw new win.DOMException('bloqueado','SecurityError');}});
+ const b=await p2Page({beforeOpen:blocked}),bd=b.document;
+ assert.equal(m255Side(bd),null);
+ b.change(m255Box(bd),true);
+ assert.equal(m255Side(bd).textContent.trim(),'Clique no estoque de um produto para ver os lançamentos');
+ assert.equal(bd.getElementById('notice').hidden,true,'sem erro');
+ bd.querySelector('[data-stock-side="dg019.ra"]').click();await tick();
+ bd.querySelector('[data-stock-side="dg019.ra"]').click();await tick();
+ assert.ok(m255Side(bd).querySelector('.p2-fact'),'ligada: o 2º clique não fecha');
+ const reloaded=await p2Page({beforeOpen:blocked});
+ assert.equal(m255Side(reloaded.document),null,'recarregou: desligada de novo');
+});
+
+test('M-255: off — the request example: the list in the whole screen; the 1 of z2825 opens (light-blue row and outline), the 0 of z2826 switches, the 0 of z2826 again closes everything; nothing else moves',async()=>{
+ const {dom,document:d,calls,pick}=await p2Page({products:m255Rows(),routes:{'/api/erp-local/stock-movements':m255Moves}});
+ const w=dom.window,moves=()=>calls.filter(c=>c.path==='/api/erp-local/stock-movements').map(c=>new URL(c.url,'http://x').searchParams.get('sku'));
+ Object.defineProperty(w.HTMLElement.prototype,'scrollLeft',{configurable:true,get(){return this._esquerda||0;},set(v){this._esquerda=v;}});
+ const jumps=[];w.scrollTo=(...a)=>jumps.push(a);
+ assert.equal(m255Side(d),null,'desligada: sem quadro');assert.deepEqual(m254OpenRows(d),[]);
+ // A página, a busca, os filtros, as caixas marcadas e a rolagem da lista não mudam ao abrir e fechar.
+ searchFor(dom,d,'z282');await tick();pick('z2826');
+ const frame=()=>d.querySelector('.product-list .p2-list-frame'),pager=()=>d.querySelector('.p2-pager span').textContent;
+ const keep=()=>[listed(d),pager(),d.querySelector('#catalog-search [name=query]').value,barCount(d),d.querySelector('[data-product-select="z2826"]').checked,frame().scrollLeft];
+ frame().scrollLeft=140;const kept=keep();
+ assert.deepEqual(kept,[['z2825','z2826'],'1–2 de 2','z282','2 produtos · 1 selecionado',true,140]);
+ d.querySelector('[data-stock-side="z2825"]').click();await tick();
+ assert.equal(d.querySelector('[data-stock-side="z2825"]').textContent,'1');
+ assert.deepEqual(m255Facts(d),['1','0','1','0','1'],'Entradas 1, Saídas 0, Saldo atual 1, Reservado 0, Disponível 1');
+ assert.deepEqual(m254OpenRows(d),['z2825'],'a linha azul-clara');assert.deepEqual(m255OpenCells(d),['z2825'],'o contorno na célula');
+ assert.deepEqual(keep(),kept);
+ d.querySelector('[data-stock-side="z2826"]').click();await tick();
+ assert.deepEqual(m255Facts(d),['0','0','0','0','0'],'troca');assert.deepEqual(m254OpenRows(d),['z2826']);
+ assert.deepEqual(keep(),kept);
+ d.querySelector('[data-stock-side="z2826"]').click();await tick();
+ assert.equal(m255Side(d),null,'de novo no mesmo: some');
+ assert.deepEqual([...d.querySelector('.p2-split').children].map(c=>c.className),['p2-split-list']);
+ assert.deepEqual(m254OpenRows(d),[]);assert.deepEqual(m255OpenCells(d),[]);
+ assert.deepEqual(keep(),kept);assert.deepEqual(jumps,[],'a página não pula');
+ assert.deepEqual(moves(),['z2825','z2826'],'fechar não lê nada');
+ // Abre de novo no mesmo número.
+ d.querySelector('[data-stock-side="z2826"]').click();await tick();
+ assert.deepEqual(m254OpenRows(d),['z2826']);assert.deepEqual(m255Facts(d),['0','0','0','0','0']);
+ // Ligada: quadro vazio ao abrir.
+ const on=await p2Page({products:m255Rows(),beforeOpen:tabelaEstoqueLigada});
+ assert.equal(m255Side(on.document).textContent.trim(),'Clique no estoque de um produto para ver os lançamentos');
+});
+
+test('M-255: on — the second click on the same number does not close; turning on keeps the open product, turning off closes at once',async()=>{
+ const c=await p2Page({beforeOpen:tabelaEstoqueLigada,routes:{'/api/erp-local/stock-movements':m255Moves}}),d=c.document,w=c.dom.window;
+ d.querySelector('[data-stock-side="dg019.ra"]').click();await tick();
+ d.querySelector('[data-stock-side="dg019.ra"]').click();await tick();
+ assert.deepEqual(m255Facts(d),['220','122','98','3','95'],'ligada: continua');assert.deepEqual(m254OpenRows(d),['dg019.ra']);
+ d.querySelector('[data-stock-side="dg019.sp"]').click();await tick();
+ assert.deepEqual(m254OpenRows(d),['dg019.sp'],'outro número troca');
+ // Desligar com produto aberto fecha na hora (o menu continua aberto).
+ c.change(m255Box(d),false);
+ assert.equal(m255Side(d),null);assert.deepEqual(m254OpenRows(d),[]);assert.deepEqual(m255OpenCells(d),[]);
+ assert.ok(d.querySelector('[data-bar-menu-box=layout]'));assert.equal(w.localStorage.getItem(m255Key),'0');
+ // Ligar sem produto: o quadro vazio.
+ c.change(m255Box(d),true);
+ assert.equal(m255Side(d).textContent.trim(),'Clique no estoque de um produto para ver os lançamentos');
+ // Desligada, abre; ligar mantém o produto aberto.
+ c.change(m255Box(d),false);d.body.click();
+ d.querySelector('[data-stock-side="dg019.ra"]').click();await tick();
+ c.change(m255Box(d),true);
+ assert.deepEqual(m255Facts(d),['220','122','98','3','95']);assert.deepEqual(m254OpenRows(d),['dg019.ra']);
+ d.body.click();d.querySelector('[data-stock-side="dg019.ra"]').click();await tick();
+ assert.deepEqual(m254OpenRows(d),['dg019.ra'],'e o 2º clique não fecha');
+});
+
+test('M-255: off — closes when there is nowhere left to click: a page, search or filter that takes the row away, or the Estoque column off (also Limpar); one that keeps it does not close',async()=>{
+ const c=await p2Page({routes:{'/api/erp-local/stock-movements':m255Moves}}),{dom,document:d}=c;
+ const open=sku=>{d.querySelector(`.p2-list [data-stock-side="${sku}"]`).click();};
+ open('dg019.ra');await tick();
+ searchFor(dom,d,'dg019');await tick();
+ assert.deepEqual(m254OpenRows(d),['dg019.ra'],'a busca que mantém a linha não fecha');
+ searchFor(dom,d,'dg019.sp');await tick();
+ assert.equal(m255Side(d),null,'a busca que tira a linha fecha');
+ searchFor(dom,d,'');await tick();
+ assert.equal(m255Side(d),null,'e não volta sozinho');assert.deepEqual(m254OpenRows(d),[]);
+ // Busca enquanto digita (a barra de cima da lista).
+ open('dg019.ra');await tick();
+ const query=d.querySelector('#catalog-search [name=query]');query.value='zzz';query.dispatchEvent(new dom.window.Event('input',{bubbles:true}));
+ await new Promise(r=>setTimeout(r,300));
+ assert.equal(m255Side(d),null);
+ const again=d.querySelector('#catalog-search [name=query]');again.value='';again.dispatchEvent(new dom.window.Event('input',{bubbles:true}));await new Promise(r=>setTimeout(r,300));
+ assert.equal(listed(d).length,9);
+ // Filtro da barra que mantém e que tira a linha (Situação: desmarcar Inativo mantém; Ativo tira).
+ open('dg019.ra');await tick();
+ const situation=label=>[...openMenu(d,'situation').querySelectorAll('label')].find(l=>l.textContent.trim()===label).querySelector('input');
+ c.change(situation('Inativo'),false);await tick();
+ assert.deepEqual(listed(d).includes('dg019.ci'),false);assert.deepEqual(m254OpenRows(d),['dg019.ra'],'filtro que mantém');
+ c.change(situation('Ativo'),false);await tick();
+ assert.equal(m255Side(d),null,'filtro que tira');
+ allOf(d,'situation');await tick();d.body.click();
+ // Filtro do Layout (Tag de envio): sem .ci mantém; sem .ra tira.
+ open('dg019.ra');await tick();
+ m255Box(d);d.querySelector('[data-bar-menu-box=layout] [data-layout-filter=tag]').click();
+ const tagValue=v=>[...d.querySelectorAll('[data-layout-value=tag]')].find(i=>i.value===v);
+ c.change(tagValue('.ci'),false);
+ assert.deepEqual(m254OpenRows(d),['dg019.ra'],'filtro do Layout que mantém');
+ c.change(tagValue('.ra'),false);
+ assert.equal(m255Side(d),null,'filtro do Layout que tira');
+ d.querySelector('[data-layout-filter-all=tag]').click();d.body.click();
+ // A coluna Estoque desmarcada fecha; marcar de novo não reabre.
+ open('dg019.sp');await tick();
+ c.change(m255Box(d).closest('[data-bar-menu-box]').querySelector('[data-layout-column=stock]'),false);
+ assert.equal(m255Side(d),null);assert.deepEqual(m254OpenRows(d),[]);
+ c.change(d.querySelector('[data-layout-column=stock]'),true);
+ assert.equal(m255Side(d),null);
+ // "Marcar todas" não fecha; "Limpar" tira a coluna Estoque e fecha.
+ d.body.click();open('dg019.sp');await tick();
+ m255Box(d);d.querySelector('[data-layout-all]').click();
+ assert.deepEqual(m254OpenRows(d),['dg019.sp']);
+ d.querySelector('[data-layout-none]').click();
+ assert.equal(m255Side(d),null);
+ d.querySelector('[data-layout-all]').click();assert.equal(m255Side(d),null);
+ // Página: outra página tira a linha e fecha; voltar não reabre.
+ const rows=Array.from({length:101},(_,i)=>({sku:`pg${String(i).padStart(3,'0')}`,name:`Produto ${i}`,kind:'simple',position:200-i,components:[],price:'1',balances:[{depot:'geral',physical:'1',reserved:'0',available:'1'}],details:{version:0,status:'active'},category:{id:'c1'}}));
+ const p=await p2Page({products:rows,routes:{'/api/erp-local/stock-movements':m254Moves}}),pd=p.document,first=listed(pd)[0];
+ pd.querySelector(`[data-stock-side="${first}"]`).click();await tick();
+ assert.deepEqual(m254OpenRows(pd),[first]);
+ pd.querySelector('.p2-pager [data-catalog-offset="100"]').click();await tick();
+ assert.equal(m255Side(pd),null,'outra página: fecha');
+ pd.querySelector('.p2-pager [data-catalog-offset="0"]').click();await tick();
+ assert.equal(m255Side(pd),null);assert.deepEqual(m254OpenRows(pd),[]);
+});
+
+test('M-255: off — Atualizar, the reading of each minute and a launch do not close, even when the row leaves the page; a late answer of a closed panel is ignored without notice',async()=>{
+ const rows=JSON.parse(JSON.stringify(p2Rows));
+ let hold=null;
+ const c=await p2Page({products:rows,routes:{
+  '/api/erp-local/stock-movements':(body,call)=>hold?hold.then(v=>v||m254Moves(body,call)):m254Moves(body,call),
+  '/api/estoque/entradas':body=>({body:{id:'e1',sku:body.sku,quantidade:body.quantidade,estado:'ok'}}),
+ }}),{dom,document:d}=c;
+ // Estoque: só Positivo; o dg019.sp (57) aberto.
+ onlyThese(dom,d,'stock',['Positivo']);await tick();
+ d.querySelector('[data-stock-side="dg019.sp"]').click();await tick();
+ assert.deepEqual(m254OpenRows(d),['dg019.sp']);
+ d.querySelector('#catalog-search [data-products-refresh]').click();await tick(8);
+ assert.deepEqual(m254OpenRows(d),['dg019.sp'],'Atualizar não fecha');
+ // Lançar uma entrada: a janela fecha, a lista é relida e o quadro continua.
+ d.querySelector('.p2-side [data-stock-include]').click();
+ const form=d.querySelector('#p2-include-form');field(form,'quantidade').value='2';c.submit(form);await tick(10);
+ assert.equal(d.getElementById('notice').textContent,'Entrada lançada. O saldo atualiza em alguns minutos.');
+ assert.deepEqual(m254OpenRows(d),['dg019.sp'],'lançar não fecha');
+ // O saldo do dg019.sp zera: na releitura a linha sai da página (filtro Positivo), e o quadro continua
+ // (com o código, M-254).
+ rows.find(r=>r.sku==='dg019.sp').balances=[{depot:'geral',physical:'0',reserved:'0',available:'0'}];
+ await dom.window.eval('refresh()');await tick(8);
+ assert.ok(!listed(d).includes('dg019.sp'));
+ assert.equal(m255Side(d).querySelector('.p2-side-code').textContent,'dg019.sp','a releitura não fecha');
+ // Agora mudar o filtro: a linha não está na página, fecha.
+ allOf(d,'stock');await tick();
+ assert.deepEqual(m254OpenRows(d),['dg019.sp'],'tudo marcado: a linha voltou, continua');
+ onlyThese(dom,d,'stock',['Positivo']);await tick();
+ assert.equal(m255Side(d),null,'o filtro tira a linha: fecha');
+ // Resposta atrasada de um quadro já fechado: ignorada, sem aviso (a que chega e a que falha).
+ allOf(d,'stock');await tick();
+ for(const outcome of ['chega','falha','recusa']){
+  let release;hold=new Promise((ok,fail)=>{release=()=>outcome==='falha'?fail(new Error('rede')):ok(outcome==='recusa'?{status:500,body:{message:'Não foi possível ler os lançamentos.'}}:null);});
+  d.getElementById('notice').hidden=true;
+  d.querySelector('[data-stock-side="dg019.ra"]').click();await tick();
+  d.querySelector('[data-stock-side="dg019.ra"]').click();await tick();
+  assert.equal(m255Side(d),null);
+  release();await tick(8);
+  assert.equal(m255Side(d),null,outcome);assert.deepEqual(m254OpenRows(d),[]);
+  assert.equal(d.getElementById('notice').hidden,true,`${outcome}: sem aviso`);
+ }
+ hold=null;
+});
+
+test('M-255: off — a kit piece: Abrir componente switches to the piece, the kit number brings back the kit, the piece number in the list closes; tabs, the cadastro and F5',async()=>{
+ const c=await p2Page({routes:{'/api/erp-local/stock-movements':m254Moves}}),{dom,document:d}=c;
+ const code=()=>m255Side(d)?.querySelector('.p2-side-code')?.textContent||'';
+ d.querySelector('.p2-list [data-stock-side="dg019.ra+a001.ra"]').click();await tick();
+ assert.match(m255Side(d).textContent,/A movimentação ocorre nas peças da composição/);
+ m255Side(d).querySelector('[data-stock-side="a001.sp"]').click();await tick();
+ assert.equal(code(),'a001.sp','a peça aberta pelo kit');assert.deepEqual(m254OpenRows(d),['a001.sp']);
+ d.querySelector('.p2-list [data-stock-side="dg019.ra+a001.ra"]').click();await tick();
+ assert.match(m255Side(d).textContent,/A movimentação ocorre nas peças da composição/,'o número do kit volta a ele');
+ assert.deepEqual(m254OpenRows(d),['dg019.ra+a001.ra']);
+ m255Side(d).querySelector('[data-stock-side="a001.sp"]').click();await tick();
+ d.querySelector('.p2-list [data-stock-side="a001.sp"]').click();await tick();
+ assert.equal(m255Side(d),null,'o número da peça na lista fecha tudo');
+ // A peça fora da página (busca só com o kit) fica aberta até a lista mudar.
+ searchFor(dom,d,'Kit F105');await tick();
+ d.querySelector('.p2-list [data-stock-side="dg019.ra+a001.ra"]').click();await tick();
+ m255Side(d).querySelector('[data-stock-side="a001.sp"]').click();await tick();
+ assert.deepEqual(listed(d),['dg019.ra+a001.ra']);assert.equal(code(),'a001.sp');
+ d.querySelector('.p2-list [data-stock-side="dg019.ra+a001.ra"]').click();await tick();
+ assert.deepEqual(m254OpenRows(d),['dg019.ra+a001.ra']);
+ searchFor(dom,d,'');await tick();
+ // Trocar de aba e abrir um cadastro: na volta, como estava.
+ d.querySelector('.p2-list [data-stock-side="dg019.ra"]').click();await tick();
+ d.querySelector('[data-products-view=listings]').click();await tick();
+ assert.equal(m255Side(d),null);
+ d.querySelector('[data-products-view=products]').click();await tick();
+ assert.deepEqual(m254OpenRows(d),['dg019.ra'],'voltou da aba Anúncios');assert.deepEqual(m255Facts(d),['220','122','98','3','95']);
+ d.querySelector('[data-edit-product="dg019.sp"]').click();await tick(8);
+ d.getElementById('product-edit-cancel').click();await tick(8);
+ assert.deepEqual(m254OpenRows(d),['dg019.ra'],'voltou do cadastro');
+ // F5: nenhum produto aberto e a opção como estava.
+ c.change(m255Box(d),true);
+ const saved=dom.window.localStorage.getItem(m255Key);
+ const f5=await p2Page({beforeOpen:win=>win.localStorage.setItem(m255Key,saved)});
+ assert.equal(m255Side(f5.document).textContent.trim(),'Clique no estoque de um produto para ver os lançamentos');
+ assert.deepEqual(m254OpenRows(f5.document),[]);assert.equal(m255Box(f5.document).checked,true);
+ c.change(m255Box(d),false);
+ const f5b=await p2Page({beforeOpen:win=>win.localStorage.setItem(m255Key,dom.window.localStorage.getItem(m255Key))});
+ assert.equal(m255Side(f5b.document),null);
 });
 
 test('C1/C9: preço em massa — o mesmo menu repete com o mesmo operation_key e o replay diz que já tinha sido aplicado; menu aberto não vence, menu novo = chave nova',async()=>{

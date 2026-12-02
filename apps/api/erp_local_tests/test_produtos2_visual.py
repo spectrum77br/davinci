@@ -124,8 +124,15 @@ def test_m40_grade_com_as_medidas_da_tabela_de_precos():
         in css
     )
     sem_comentarios = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+    # M-254 (02/12/2026): a única outra regra é a que TIRA o traço do painel, só dentro do DaVinci
+    # (html[data-tema], Prévia 68); sem tema, o painel fica com ele (os testes da linha valem sem tema).
     assert [(sel.strip(), corpo) for sel, corpo in re.findall(r"([^{}]*\.p2-num[^{}]*)\{([^}]*border-left[^}]*)\}", sem_comentarios)] == [
-        (f"{GRADE}:not(.p2-list)>thead>tr>.p2-num,{GRADE}:not(.p2-list)>tbody>tr>.p2-num", "border-left:1px solid rgb(229,231,235)")
+        (f"{GRADE}:not(.p2-list)>thead>tr>.p2-num,{GRADE}:not(.p2-list)>tbody>tr>.p2-num", "border-left:1px solid rgb(229,231,235)"),
+        (
+            "html[data-tema] .p2-side .p2-grid>thead>tr>.p2-num,html[data-tema] .p2-side .p2-grid>tbody>tr>.p2-num,"
+            "html[data-tema] .p2-side .p2-grid>tbody>tr>td.p2-fact+td.p2-fact",
+            "border-left:0",
+        ),
     ], "nenhuma outra regra põe a linha no .p2-num"
     assert 'class="p2-grid p2-list"' in (STATIC / "catalog.js").read_text(encoding="utf-8")
     assert 'class="p2-grid p2-moves"' in (STATIC / "product-stock.js").read_text(encoding="utf-8")
@@ -181,7 +188,8 @@ def test_arquivos_novos_carregam_antes_do_app():
     ordem = [
         html.index(f'/assets/{nome}"')
         # product-title.js (título limpo, 30/11/2026): a regra pura, antes da lista que a usa.
-        for nome in ("product-title.js", "product-list.js", "xlsx.js", "product-stock.js", "app.js")
+        # M-256: a aba Movimentação (product-movement.js) usa o orderLink do product-stock.js.
+        for nome in ("product-title.js", "product-list.js", "xlsx.js", "product-stock.js", "product-movement.js", "app.js")
     ]
     assert ordem == sorted(ordem)
 
@@ -792,9 +800,10 @@ def test_m129_estoque_com_400px_e_as_mesmas_alturas():
     # As linhas de 24px (título / cabeçalho da lista) e 34px (o resto) continuam as mesmas.
     assert f"{GRADE}>thead>tr,{GRADE}>tbody>tr.p2-row-head{{height:24px}}" in css
     assert ".p2-moves>thead>tr{height:34px}" in css
-    # Título numa linha só, com reticências; Incluir e Transferir inteiros à direita.
-    assert "flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" in _regra(css, ".p2-side-name")
-    assert "flex:none" in _regra(css, ".p2-side-actions")
+    # M-254: sem o nome. O código (quando aparece) numa linha só, com reticências; Entrada, Saída e
+    # Transferir inteiros (test_m254_…).
+    assert "min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" in _regra(css, ".p2-side-code")
+    assert "min-width:max-content" in _regra(css, ".p2-side-tip")
     # Data, Entrada e Saída com as larguras de antes; a Observação fica com o resto (corta, sem quebrar).
     assert _regra(css, ".p2-grid .p2-col-date") == "width:120px"
     assert _regra(css, ".p2-grid .p2-col-qty") == "width:72px"
@@ -982,3 +991,180 @@ def test_m238_anuncios_ate_a_moldura_pedidos2_no_centro_e_fundo_branco():
     if vue.exists():
         quadro = vue.read_text(encoding="utf-8").split(".erp-tela {")[1].split("}")[0]
         assert "background: #fff;" in quadro and "#f7f9fb" not in quadro
+
+
+# M-254 (02/12/2026): o painel de estoque com Entrada, Saída e Transferir no lugar do Incluir, sem o nome
+# do produto, e a linha da lista aberta no painel azul-clara. O padrão da Prévia 68 (como a M-238) só
+# dentro do DaVinci (html[data-tema]) e só na tela (@media screen). O comportamento está em ui.cjs.
+def _bloco_m254(css):
+    sem_comentarios = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+    inicio = sem_comentarios.index("@media screen{\nhtml[data-tema] .p2-side")
+    fim = sem_comentarios.index("\n}\n", inicio)
+    return sem_comentarios, sem_comentarios[inicio : fim + 2]
+
+
+def test_m254_tres_botoes_numa_linha_com_a_mesma_largura_e_sem_o_nome():
+    css = _css()
+    js = (STATIC / "product-stock.js").read_text(encoding="utf-8")
+    # O nome saiu (CSS e tela); o código, quando aparece, é quem encurta.
+    assert ".p2-side-name" not in css and "p2-side-name" not in js
+    assert _regra(css, ".p2-side-code") == (
+        "flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"
+        "font-size:12px;font-weight:400;line-height:16px"
+    )
+    # Os três no painel todo, com a mesma largura (nunca menores que o próprio texto).
+    assert _regra(css, ".p2-side-actions") == "display:flex;align-items:center;gap:4px;flex:1 1 auto;min-width:0"
+    assert _regra(css, ".p2-side-tip") == "display:inline-flex;flex:1 1 0;min-width:max-content"
+    assert _regra(css, ".p2-grid .p2-side-tip>.p2-side-button") == "flex:1 1 auto"
+    # A altura de hoje (20px) e Entrada e Saída na cor do tema (is-primary).
+    assert "height:20px;min-height:20px;" in _regra(css, ".p2-grid .p2-side-button")
+    assert ".p2-grid .p2-side-button.is-primary{background:var(--tema);border-color:var(--tema);color:var(--tema-sobre)}" in css
+    assert "button(' is-primary','data-stock-include','Entrada',include)" in js
+    assert "button(' is-primary','data-stock-saida','Saída',exit)" in js
+    assert "button('','data-stock-transfer','Transferir',transfer)" in js
+
+
+def test_m254_linha_aberta_azul_clara_em_todo_tema_e_com_o_mouse():
+    css = _css()
+    assert ".p2-list>tbody>tr.is-open>td,.p2-list>tbody>tr.is-open:hover>td{background-color:rgb(239,246,255)}" in css
+    # Sem a barra azul; a célula do Estoque continua com o contorno.
+    assert "tr.is-open>td:first-child{box-shadow" not in css.split(".p2-list>tbody>tr.is-open>td")[1].split("@media")[0]
+    assert ".p2-grid>tbody>tr>td.p2-stock-cell.is-open{outline:2px solid var(--tema);outline-offset:-2px}" in css
+    # O <tr> da lista ganha is-open quando é o produto do painel.
+    assert "<tr${p.sku===sideStockSku?' class=\"is-open\"':''}>" in (STATIC / "catalog.js").read_text(encoding="utf-8")
+
+
+def test_m254_previa_68_no_painel_so_com_o_tema_e_na_tela():
+    css = _css()
+    sem_comentarios, bloco = _bloco_m254(css)
+    regras = re.findall(r"([^{}]+)\{([^{}]*)\}", bloco[len("@media screen{") :])
+    # Toda regra do bloco é do painel e só vale com html[data-tema] (dentro do DaVinci).
+    for seletor, _ in regras:
+        for parte in seletor.strip().split(","):
+            assert parte.startswith("html[data-tema] .p2-side "), parte
+    corpo = {seletor.strip(): decl for seletor, decl in regras}
+    assert corpo[
+        "html[data-tema] .p2-side .p2-grid>thead>tr>.p2-num,html[data-tema] .p2-side .p2-grid>tbody>tr>.p2-num,"
+        "html[data-tema] .p2-side .p2-grid>tbody>tr>td.p2-fact+td.p2-fact"
+    ] == "border-left:0"
+    assert corpo["html[data-tema] .p2-side .p2-fact-box"] == "text-align:center"
+    assert corpo["html[data-tema] .p2-side .p2-moves>thead>tr>th,html[data-tema] .p2-side .p2-moves>tbody>tr>td"] == "text-align:center"
+    assert corpo["html[data-tema] .p2-side .p2-moves>thead>tr>th"] == (
+        "background-color:var(--tema-cabecalho,rgb(229,231,235));color:var(--tema-cabecalho-texto,rgb(15,23,41));"
+        "font-size:11px;font-weight:700"
+    )
+    assert corpo["html[data-tema] .p2-side .p2-moves>tbody>tr:hover>td:not(.empty)"] == (
+        "background-color:var(--tema-cabecalho,rgb(229,231,235))"
+    )
+    assert corpo["html[data-tema] .p2-side .p2-moves:not(.p2-parts)>tbody>tr>td"] == "font-size:12px"
+    assert corpo["html[data-tema] .p2-side .p2-moves:not(.p2-parts) .p2-col-date"] == "width:116px"
+    assert corpo["html[data-tema] .p2-side .p2-moves:not(.p2-parts) .p2-col-qty"] == "width:52px"
+    # Nos 116px, a data inteira ("05/11/2026 09:00", medida no Chrome): 4px de recuo de cada lado.
+    assert corpo["html[data-tema] .p2-side .p2-moves:not(.p2-parts)>tbody>tr>td:first-child"] == (
+        "padding-left:4px;padding-right:4px"
+    )
+    # Só cores que o ERP já tinha (o cinza do traço e a letra das células). As variáveis do tema vêm
+    # da M-238 (no :root); o bloco só as usa, não define nenhuma.
+    for cor in set(re.findall(r"rgb\([^)]*\)", bloco)):
+        assert sem_comentarios.count(cor) > bloco.count(cor), f"cor nova: {cor}"
+    assert ":root{--tema-cabecalho:rgb(229,231,235);--tema-cabecalho-texto:rgb(15,23,41)}" in sem_comentarios
+    assert "--tema-cabecalho:" not in bloco and "--tema-cabecalho-texto:" not in bloco
+    # Sem tema, o traço e as larguras de antes continuam (test_m40 / test_m129).
+    assert _regra(css, ".p2-grid .p2-col-date") == "width:120px"
+    assert _regra(css, ".p2-grid .p2-col-qty") == "width:72px"
+    assert ".p2-grid>tbody>tr>td.p2-fact+td.p2-fact{border-left:1px solid rgb(229,231,235)}" in css
+    # A Observação numa linha (reticências na tela) e o texto inteiro na dica.
+    js = (STATIC / "product-stock.js").read_text(encoding="utf-8")
+    assert '<td class="p2-obs"${note?` title="${esc(note)}"`:\'\'}>' in js
+
+
+# M-255 (02/12/2026): "Tabela de estoque" no fim do Layout. Desligada e sem produto aberto, não há quadro
+# de estoque: a lista ocupa a largura toda (o vão e o lugar do quadro também). No menu, o traço fino é o
+# mesmo do alto da lista de colunas (nenhuma cor nova) e a caixinha usa a linha e o rótulo das colunas. O
+# comportamento está em ui.cjs.
+def test_m255_sem_quadro_a_lista_na_largura_toda_e_o_traco_da_tabela_de_estoque():
+    css = _css()
+    sem_comentarios = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+    # Com o quadro, a grade de antes (test_m129); sem ele, a lista é a única filha e passa as duas colunas.
+    assert _regra(css, ".p2-split>.p2-split-list:only-child") == "grid-column:1/-1"
+    assert sem_comentarios.index(".p2-split{") < sem_comentarios.index(".p2-split>.p2-split-list:only-child{")
+    assert "@media(max-width:900px){.p2-split{grid-template-columns:minmax(0,1fr);row-gap:16px}" in css
+    # O traço: 1px rgb(229,231,235), o mesmo de .p2-layout-options; as letras e a linha das caixas das colunas.
+    assert _regra(css, ".p2-layout-extra") == "margin-top:4px;border-top:1px solid rgb(229,231,235);padding-top:4px"
+    assert "border-top:1px solid rgb(229,231,235)" in _regra(css, ".p2-layout-options")
+    js = LISTA_JS.read_text(encoding="utf-8")
+    assert '<div class="p2-layout-extra"><div class="p2-layout-row"><label><input type="checkbox" data-layout-tabela-estoque ' in js
+    assert ">Tabela de estoque</label>" in js
+    # Chave própria, fora das colunas (p2ListColumns) e do Excel.
+    assert "const P2_SIDE_TABLE_KEY='erp.produtos2.tabela_estoque';" in js
+    colunas = js[js.index("const p2ListColumns=[") : js.index("].map(([key,label,head,width])")]
+    excel = js[js.index("const excelColumns=") : js.index("\n", js.index("const excelColumns="))]
+    for trecho in (colunas, excel):
+        assert "tabela" not in trecho.lower() and "Tabela de estoque" not in trecho
+    # Desligada e sem produto: o quadro não é desenhado.
+    estoque = (STATIC / "product-stock.js").read_text(encoding="utf-8")
+    assert "if(!product)return p2SideTableOn()?'<aside class=\"p2-side\" aria-label=\"Estoque do produto\">" in estoque
+
+
+# M-256 (02/12/2026): a aba Movimentação. O comportamento está em movimentacao.cjs; aqui, o CSS dela: um
+# arquivo próprio, carregado logo depois do bling-layout.css (para não mexer nele junto com os outros
+# pedidos do dia), com as larguras do pedido (as mesmas do movColunas do product-movement.js) e só as
+# cores do tema (M-238): nenhum azul escrito à mão.
+MOV_CSS = STATIC / "product-movement.css"
+
+
+def test_m256_css_da_movimentacao_carrega_depois_do_bling_layout():
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    assert '<link rel="stylesheet" href="/assets/bling-layout.css">\n  <link rel="stylesheet" href="/assets/product-movement.css">' in html
+    assert html.count("product-movement.css") == 1 and html.count("product-movement.js") == 1
+
+
+def test_m256_larguras_iguais_no_css_e_no_js():
+    css = MOV_CSS.read_text(encoding="utf-8")
+    js = (STATIC / "product-movement.js").read_text(encoding="utf-8")
+    colunas = dict(re.findall(r"\['(\w+)','[^']*','[^']*',(\d+)\]", js.split("const movColunas=[", 1)[1].split("].map(", 1)[0]))
+    assert colunas == {"produto_modelo": "140", "cor": "110", "code": "150", "entrada": "90", "saida": "90", "saldo": "90", "reserva": "90", "conferido": "100"}
+    for chave, largura in colunas.items():
+        assert re.search(rf"\.mov-grid \.mov-col-{chave}[,{{][^}}]*width:{largura}px", css), chave
+    assert "MOV_DESC_MIN=220" in js, "a Descrição nunca com menos de 220px"
+    assert "const MOV_COLUNAS_KEY='erp.produtos2.movimentacao.colunas'" in js
+
+
+def test_m256_linha_e_numero_abertos_com_as_cores_do_tema_so_na_tela():
+    css = MOV_CSS.read_text(encoding="utf-8")
+    tela = css.split("@media screen{", 1)[1].split("\n}", 1)[0]
+    # A linha: o fundo claro do tema (rgb(239,246,255) no Azul), sem a barra da linha aberta do Pedidos 2.
+    assert ".mov-grid>tbody>tr.is-open>td{background:var(--tema-50)}" in tela
+    assert "inset" not in re.sub(r"/\*.*?\*/", "", css, flags=re.S), "sem a barra azul"
+    # O número: o mesmo contorno do estoque aberto da lista Produtos.
+    aberto = _regra(_css(), ".p2-grid>tbody>tr>td.p2-stock-cell.is-open")
+    assert f".mov-grid>tbody>tr>td.is-open{{{aberto}}}" in tela
+    assert "--tema-50:rgb(239,246,255)" in _css()
+    # Sem cor nova: só as variáveis do tema; nenhum azul do tema escrito à mão (fora dos comentários).
+    regras = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+    for azul in ("rgb(37,99,235)", "rgb(29,78,216)", "#285be7", "rgb(239,246,255)", "rgb(219,234,254)", "rgb(96,165,250)"):
+        assert azul not in regras, azul
+
+
+def test_m256_caixinhas_da_data_como_as_dos_menus_da_barra():
+    css = MOV_CSS.read_text(encoding="utf-8")
+    # "Uma função só" com o Pedidos 2 (M-257): as caixinhas da Data são as do app.js (periodoCaixinhas)
+    # dentro de um .catalog-bar-options.pv-data-atalhos, sem regra própria aqui. No .lst-menu: 16px na cor
+    # do tema, texto 12px, linha de 24px (16 + 4 + 4); o clique no texto também marca (label).
+    assert "data-atalhos" not in css
+    js = (STATIC / "product-movement.js").read_text(encoding="utf-8")
+    assert "<div class=\"catalog-bar-menu lst-menu mov-menu-data\"" in js
+    assert "<div class=\"catalog-bar-options pv-data-atalhos\">${periodoCaixinhas('data-mov-atalho',movAtalho)}</div>" in js
+    tudo = _css()
+    assert _regra(tudo, ".catalog-bar .pv-data-atalhos") == "border-top:0;padding:0 0 4px"
+    caixa = _regra(tudo, ".catalog-bar .lst-menu input[type=checkbox],.catalog-bar .lst-menu input[type=radio]")
+    assert caixa == "width:16px;height:16px;min-height:16px;margin:0;padding:0;flex:none;accent-color:var(--tema-caixa)"
+    assert _regra(tudo, ".catalog-bar .lst-menu .catalog-bar-options label,.catalog-bar .lst-menu .catalog-bar-line") == "font-size:12px;line-height:16px"
+    linha = _regra(tudo, ".catalog-bar .catalog-bar-options label")
+    assert "padding:4px;" in linha and "cursor:pointer" in linha
+    # O quadro de Entradas/Saídas: "Data e hora" com os 120px da .p2-grid .p2-col-date (nos 116px de antes,
+    # "02/12/2026 20:00" saía cortado com "…").
+    assert _regra(css, ".mov-quadro .mov-q-data") == "width:120px" == _regra(tudo, ".p2-grid .p2-col-date")
+    # As páginas iguais às da lista Produtos.
+    for fim in ("", ">div", " .action", " .action:hover", " .action:disabled"):
+        assert _regra(css, f".mov-list .reference-pager.p2-pager{fim}") == _regra(_css(), f".product-list .reference-pager.p2-pager{fim}"), fim

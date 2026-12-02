@@ -10,6 +10,8 @@ definePageMeta({ middleware: ['admin', 'erp'] })
 // sem "?" por enquanto (o dono aprovou).
 // M-200 (30/11/2026): a Condição virou a 1ª coluna da lista, logo depois da Descrição (sem o selo
 // Avulso/Salvado ao lado do nome): "Como ler a lista" ganha o item dela, logo depois da Descrição.
+// M-255 (02/12/2026): o item Layout ganha, no fim, a frase da caixinha "Tabela de estoque" (o quadro de
+// estoque da direita sempre na tela, ou só ao clicar no estoque).
 const AJUDA_LISTA = {
   titulo: 'Estoque',
   conteudo: [
@@ -35,7 +37,7 @@ const AJUDA_LISTA = {
       itens: [
         { termo: 'Buscar', texto: 'procura por código (SKU), nome ou EAN.' },
         { termo: 'Estoque, Tags, Categoria e Situação', texto: 'filtram a lista e podem ser usados juntos. Tags é a tag de envio (o fim do código).' },
-        { termo: 'Layout', texto: 'escolhe as colunas (fica lembrado neste navegador) e, em "Filtrar", filtra por coluna. Certificado, Composição, Dimensões, DUIMP, Formato e Garantia começam desmarcadas.' },
+        { termo: 'Layout', texto: 'escolhe as colunas (fica lembrado neste navegador) e, em "Filtrar", filtra por coluna. Certificado, Composição, Dimensões, DUIMP, Formato e Garantia começam desmarcadas. Tabela de estoque deixa o quadro da direita sempre na tela; desligada, ele aparece ao clicar no estoque e some no segundo clique.' },
         { termo: 'Excel', texto: 'baixa a lista em Excel; o que baixar é escolhido no próprio menu (não segue a busca nem os filtros da tela).' },
         { termo: 'Atualizar', texto: 'lê de novo os produtos, o estoque e as colunas que vêm do DaVinci.' },
         { termo: 'Configuração', texto: 'altera de uma vez, nos produtos marcados, Categoria, Preço ou Tag. O Preço daqui é um preço interno do cadastro: não muda os anúncios nem a Tabela de Preços. Trocar a Tag muda o código do produto.' },
@@ -142,8 +144,22 @@ const AJUDA_CADASTRO = {
     },
   ],
 }
+// M-256 (02/12/2026): a aba Movimentação (data-products-tab="movimentacao") tem a ajuda dela, com as
+// duas frases do pedido.
+const AJUDA_MOVIMENTACAO = {
+  titulo: 'Movimentação',
+  conteudo: [
+    {
+      titulo: 'Como ler a lista',
+      itens: [
+        { termo: 'Entrada e Saída', texto: 'clique para ver quem lançou e os pedidos' },
+        { termo: 'Saldo e Reserva', texto: 'os de agora' },
+      ],
+    },
+  ],
+}
 const telaProdutos = useTelaErpProdutos()
-useAjuda(() => (telaProdutos.value === 'lista' ? AJUDA_LISTA : telaProdutos.value === 'cadastro' ? AJUDA_CADASTRO : null))
+useAjuda(() => (telaProdutos.value === 'lista' ? AJUDA_LISTA : telaProdutos.value === 'cadastro' ? AJUDA_CADASTRO : telaProdutos.value === 'movimentacao' ? AJUDA_MOVIMENTACAO : null))
 </script>
 
 <template>

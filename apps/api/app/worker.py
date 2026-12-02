@@ -2902,7 +2902,20 @@ async def estoque_entrada_tick(ctx: dict) -> None:
     25/11/2026) que ficaram no meio. "conferindo" (o Bling respondeu erro
     depois de receber) é procurada no extrato antes de qualquer coisa;
     "pendente" esquecida (nada foi enviado) é lançada — ou encerrada, se já
-    houver uma igual mais nova. Sem pendência = 1 SELECT, zero Bling."""
+    houver uma igual mais nova. Sem pendência = 1 SELECT, zero Bling.
+
+    M-252 (02/12/2026): termina também as saídas manuais do painel de estoque
+    ("pendente" há 1 min: trava, releitura do disponível e um envio; "enviando"
+    parada vira sem_confirmacao; falha vai ao sino de quem lançou). Sem
+    pendência = mais 1 SELECT. As saídas vêm DEPOIS das entradas, em sessão e
+    try próprios: nada nelas (nem a tabela faltando, se a migration não rodou)
+    para as entradas."""
+    await _estoque_entradas_pendentes()
+    await _estoque_saidas_pendentes()
+
+
+async def _estoque_entradas_pendentes() -> None:
+    """As entradas do estoque_entrada_tick, como eram antes da M-252."""
     from sqlalchemy import select
 
     from app.models import EstoqueEntrada as E
@@ -2929,6 +2942,36 @@ async def estoque_entrada_tick(ctx: dict) -> None:
             logger.info("estoque_entrada_tick", **out)
     except Exception:  # noqa: BLE001
         logger.exception("estoque_entrada_tick_failed")
+
+
+async def _estoque_saidas_pendentes() -> None:
+    """M-252: as saídas manuais paradas no meio, com o seu próprio cliente."""
+    from sqlalchemy import select
+
+    from app.models import EstoqueSaida as S
+    from app.services import estoque_saida as svc_saida
+    from app.services.devolution_stock_return import _get_bling_client
+
+    try:
+        async with session_scope() as s:
+            tem = (
+                await s.execute(
+                    select(S.id)
+                    .where(S.status.in_((svc_saida.PENDENTE, svc_saida.ENVIANDO)))
+                    .limit(1)
+                )
+            ).first()
+            if tem is None:
+                return
+            # Cliente e sessão juntos: a renovação do token grava nesta sessão.
+            client = await _get_bling_client(s)
+            if client is None:
+                return
+            out = await svc_saida.processar_pendentes(client)
+        if any(out.values()):
+            logger.info("estoque_saida_tick", **out)
+    except Exception:  # noqa: BLE001
+        logger.exception("estoque_saida_tick_failed")
 
 
 async def produto_troca_tag_tick(ctx: dict) -> None:
@@ -6848,7 +6891,8 @@ class WorkerSettings:
         ),
         # "Incluir" do Produtos 2 (M-43, 25/11): termina as entradas avulsas
         # paradas (pendente esquecida, conferência no extrato). Minutos ímpares
-        # como a transferência; 1 SELECT quando não há nada.
+        # como a transferência; 1 SELECT quando não há nada. M-252: também as
+        # saídas manuais do painel de estoque (mais 1 SELECT).
         cron(
             estoque_entrada_tick,
             minute=set(range(1, 60, 2)),

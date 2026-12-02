@@ -1,0 +1,771 @@
+"""M-253 (02/12/2026): Estoque › aba Movimentação, o servidor do DaVinci.
+
+GET /api/estoque/movimentacao (a lista), /movimentacao/entradas e /movimentacao/saidas (o detalhe
+de um produto). O ERP é o de verdade (erp_local.api.create_app numa base SQLite temporária),
+ligado por httpx.ASGITransport no lugar da rede interna, com os cabeçalhos e a lista de endereços
+da produção (ERP_TRUST_PROXY=1, ERP_ALLOWED_HOSTS=erp). Nada chama o Bling.
+"""
+
+from __future__ import annotations
+
+import json
+import uuid
+from datetime import UTC, date, datetime, timedelta
+from types import SimpleNamespace
+from zoneinfo import ZoneInfo
+
+import httpx
+import pytest
+import pytest_asyncio
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.erp_local import bling_mirror
+from app.erp_local import movement_report as relatorio
+from app.erp_local.api import create_app
+from app.models import (
+    CentroCusto,
+    EstoqueTransferencia,
+    Product,
+    ProdutoCadastro,
+    ProdutoCadastroTipo,
+    ProdutoRegra,
+    ProdutoRegraCondicao,
+    UserRole,
+)
+from app.models.produto_cadastro import (
+    CHAVE_CONDICAO,
+    CHAVE_COR,
+    CHAVE_MODELO,
+    CHAVE_TAG_ENVIO,
+)
+from app.models.stock_check import StockCheck
+from app.services import estoque_movimentacao as svc
+
+BRT = ZoneInfo("America/Sao_Paulo")
+DIA = "2026-12-01"
+VER = {"controle_estoque": {"view": True, "edit": True, "delete": False}}
+CAMPOS = {
+    "sku",
+    "nome",
+    "produto_modelo",
+    "cor",
+    "categoria",
+    "situacao",
+    "tag",
+    "descricao",
+    "entrada",
+    "saida",
+    "saldo",
+    "reserva",
+    "conferido",
+    "conferido_por",
+    "conferido_em",
+}
+
+
+def brasilia(dia: str, hora: int, minuto: int = 0) -> datetime:
+    return datetime.fromisoformat(f"{dia}T{hora:02d}:{minuto:02d}:00").replace(tzinfo=BRT)
+
+
+def lancar(erp, sku, fisico, quando, reservado=0, motivo=bling_mirror.REASON) -> int:
+    """Um lançamento do ERP como o espelho grava (created_at em UTC)."""
+    with erp.connection() as db:
+        db.execute(
+            "INSERT INTO movements(operation_key,sku,depot,physical_delta,reserved_delta,reason,"
+            "created_at) VALUES (NULL,?,'geral',?,?,?,?)",
+            (sku, str(fisico), str(reservado), motivo, quando.astimezone(UTC).isoformat()),
+        )
+        db.commit()
+        return db.execute("SELECT max(id) FROM movements").fetchone()[0]
+
+
+def ligar(erp, mov, numero, qtd, origem, hora=None, nota=None, quem=None) -> None:
+    """Uma ligação do espelho (venda, transferência ou manual) como bling_mirror grava."""
+    with erp.connection() as db:
+        db.executescript(bling_mirror.SCHEMA)
+        db.execute(
+            "INSERT INTO movement_orders(movement_id,number,quantity,source,shipped_at,note,who)"
+            " VALUES (?,?,?,?,?,?,?)",
+            (
+                mov,
+                numero,
+                str(qtd),
+                origem,
+                hora.astimezone(UTC).isoformat() if hora else None,
+                nota,
+                quem,
+            ),
+        )
+        db.commit()
+
+
+def _host_do_erp() -> str:
+    from urllib.parse import urlsplit
+
+    from app.config import get_settings
+
+    return urlsplit(get_settings().erp_interno_url).hostname or ""
+
+
+@pytest.fixture
+def erp(tmp_path, monkeypatch):
+    """O ERP de verdade, atrás do portão como na produção."""
+    monkeypatch.setenv("ERP_ALLOWED_HOSTS", _host_do_erp())
+    monkeypatch.setenv("ERP_TRUST_PROXY", "1")
+    app = create_app(tmp_path / "erp.sqlite3")
+    base = app.state.erp
+    base.command("seed", "demo.seed", {})
+    for sku, nome, tipo in (
+        ("a001.ci", "Fone Bluetooth A001 - Preto", "simple"),
+        ("a001.pi", "Fone Bluetooth A001 - Preto", "simple"),
+        ("a002.pi", "Fone A002", "simple"),
+        ("z2825", "Uranyx A17 Pro Max 8.256 - Preto AVULSO SALVADO", "simple"),
+        ("frete.ci", "Frete", "service"),
+    ):
+        base.command("criar-" + sku, "product.create", {"sku": sku, "name": nome, "kind": tipo})
+    with base.connection() as db:
+        db.execute("INSERT INTO own_categories VALUES ('c1',NULL,'Fones','active',1,'{}','x')")
+        db.execute("INSERT INTO own_product_categories VALUES ('a001.ci','c1',1,'x')")
+        db.execute(
+            "INSERT INTO product_details VALUES ('a002.pi',1,?,'x')",
+            (json.dumps({"status": "inactive"}),),
+        )
+        db.commit()
+    monkeypatch.setattr(svc, "_TRANSPORTE_ERP", httpx.ASGITransport(app=app))
+    return base
+
+
+@pytest_asyncio.fixture
+async def cena(db: AsyncSession, make_user):
+    admin = await make_user(role=UserRole.ADMIN, permissions=VER)
+    admin.name = "harry potter"
+    tipo = {
+        c: ProdutoCadastroTipo(nome=n, chave=c)
+        for c, n in (
+            (CHAVE_TAG_ENVIO, "Tag de envio"),
+            (CHAVE_COR, "Cor"),
+            (CHAVE_CONDICAO, "Condição"),
+            (CHAVE_MODELO, "Modelo"),
+        )
+    }
+    centro = CentroCusto(nome="Celular")
+    db.add_all([*tipo.values(), centro])
+    await db.flush()
+    db.add_all(
+        ProdutoCadastro(tipo_id=tipo[CHAVE_TAG_ENVIO].id, nome=t)
+        for t in (".cd", ".ci", ".pi", ".ra", ".sa", ".sp")
+    )
+    preto = ProdutoCadastro(tipo_id=tipo[CHAVE_COR].id, nome="Preto")
+    salvado = ProdutoCadastro(tipo_id=tipo[CHAVE_CONDICAO].id, nome="Salvado")
+    modelo = ProdutoCadastro(tipo_id=tipo[CHAVE_MODELO].id, nome="A17", centro_custo_id=centro.id)
+    db.add_all([preto, salvado, modelo])
+    await db.flush()
+    db.add_all(
+        [
+            ProdutoRegra(sku_base="a001", cor_id=preto.id),
+            ProdutoRegra(sku_base="z2825", cor_id=preto.id, produto_modelo_id=modelo.id),
+            ProdutoRegraCondicao(sku_base="z2825", condicao_id=salvado.id),
+        ]
+    )
+    for sku, nome, estoque, reserva, situacao, formato in (
+        ("a001.ci", "Fone A001 (DaVinci)", 422, 1, "A", "S"),
+        ("a001.pi", "Fone A001 (DaVinci)", 5, 0, "A", "S"),
+        ("a002.pi", "Fone A002", 0, 0, "A", "S"),
+        ("z2825", "Uranyx A17", 1, 0, None, None),
+        ("frete.ci", "Frete", 0, 0, "A", "S"),
+        ("b009.pi", "Só no DaVinci", 2, -1, "A", "S"),
+        ("x001.ci", "Inativo", 9, 0, "I", "S"),
+        ("k001.ci", "Kit sem mais", 9, 0, "A", "E"),
+        ("dg001.pi+a001.pi", "Kit", 9, 0, "A", "S"),
+        ("7", "Caixa", 9, 0, "A", "S"),
+    ):
+        db.add(
+            Product(
+                user_id=admin.id,
+                sku=sku,
+                name=nome,
+                stock=estoque,
+                reserved_stock=reserva,
+                min_stock=0,
+                situacao=situacao,
+                formato=formato,
+            )
+        )
+    await db.commit()
+    return SimpleNamespace(admin=admin)
+
+
+async def _pegar(client, rota, **params):
+    return await client.get(f"/api/estoque/movimentacao{rota}", params=params)
+
+
+# --------------------------------------------------------------- lista
+
+
+@pytest.mark.asyncio
+async def test_lista_campos_somas_saldo_e_conferido(db, client, auth_as, erp, cena):
+    lancar(erp, "a001.ci", 500, brasilia(DIA, 7), motivo=relatorio.OPENING)  # abertura: fora
+    lancar(erp, "a001.ci", 0, brasilia(DIA, 8), reservado=1)  # só reserva: fora
+    lancar(erp, "a001.ci", -3, brasilia(DIA, 10))
+    lancar(erp, "a001.ci", 12, brasilia(DIA, 23, 30))  # 02:30 UTC do dia seguinte: conta no dia
+    lancar(erp, "a001.ci", -5, brasilia("2026-12-02", 0, 5))  # dia seguinte: fora
+    lancar(erp, "frete.ci", -1, brasilia(DIA, 10))
+    outro = await _usuario(db, "cairo sa", UserRole.USER)
+    db.add_all(
+        [
+            StockCheck(
+                user_id=outro.id,
+                section="estoque",
+                reference_id="a001.ci",
+                reference_date=date(2026, 11, 30),
+                conferido=True,
+                updated_at=datetime(2026, 11, 30, 15, tzinfo=UTC),
+            ),
+            StockCheck(
+                user_id=cena.admin.id,
+                section="estoque",
+                reference_id="a001.ci",
+                reference_date=date(2026, 12, 1),
+                conferido=True,
+                updated_at=datetime(2026, 12, 1, 13, tzinfo=UTC),
+            ),
+            StockCheck(
+                user_id=outro.id,
+                section="estoque",
+                reference_id="a001.pi",
+                reference_date=date(2026, 12, 1),
+                conferido=False,
+            ),
+        ]
+    )
+    await db.commit()
+    auth_as(cena.admin)
+    r = await _pegar(client, "", de=DIA, ate=DIA)
+    assert r.status_code == 200, r.text
+    corpo = r.json()
+    assert corpo["periodo"] == {"de": DIA, "ate": DIA}
+    linhas = {x["sku"]: x for x in corpo["data"]}
+    # Simples ativos do Controle de Estoque, menos o serviço do ERP; mesmo sem movimento.
+    assert [x["sku"] for x in corpo["data"]] == [
+        "a001.ci",
+        "a001.pi",
+        "a002.pi",
+        "b009.pi",
+        "z2825",
+    ]
+    assert all(set(x) == CAMPOS for x in corpo["data"])
+    a001 = dict(linhas["a001.ci"])
+    assert a001.pop("conferido_em") == "2026-12-01T10:00:00-03:00"
+    assert a001 == {
+        "sku": "a001.ci",
+        "nome": "Fone Bluetooth A001 - Preto",
+        "produto_modelo": None,
+        "cor": "Preto",
+        "categoria": "Fones",
+        "situacao": "Ativo",
+        "tag": ".ci",
+        "descricao": "Fone Bluetooth A001",
+        "entrada": 12,
+        "saida": 3,
+        "saldo": 423,
+        "reserva": 1,
+        "conferido": True,
+        "conferido_por": "harry potter",
+    }
+    # Conferido false não é marca; sem movimento: 0, nunca null.
+    assert linhas["a001.pi"]["conferido"] is False and linhas["a001.pi"]["conferido_por"] is None
+    assert (linhas["a001.pi"]["entrada"], linhas["a001.pi"]["saida"]) == (0, 0)
+    assert linhas["a002.pi"]["situacao"] == "Inativo" and linhas["a002.pi"]["categoria"] is None
+    # Fora do ERP: o nome do DaVinci; a reserva negativa como o Controle de Estoque mostra.
+    b009 = linhas["b009.pi"]
+    assert (b009["nome"], b009["descricao"], b009["situacao"], b009["categoria"]) == (
+        "Só no DaVinci",
+        "Só no DaVinci",
+        "Ativo",
+        None,
+    )
+    assert (b009["saldo"], b009["reserva"], b009["tag"], b009["cor"]) == (1, -1, ".pi", None)
+    z = linhas["z2825"]
+    assert (z["tag"], z["produto_modelo"], z["cor"]) == ("salvado", "A17", "Preto")
+    # Sem a Condição: só a cor sai do título.
+    assert z["descricao"] == "Uranyx A17 Pro Max 8.256 AVULSO SALVADO"
+    # Vários dias: a saída do dia 2 entra; a marca de 30/11 de outra pessoa não é a mais nova.
+    r = await _pegar(client, "", de="2026-11-30", ate="2026-12-02")
+    a001 = next(x for x in r.json()["data"] if x["sku"] == "a001.ci")
+    assert (a001["entrada"], a001["saida"], a001["conferido_por"]) == (12, 8, "harry potter")
+    # Rodar 2x: o mesmo.
+    assert (await _pegar(client, "", de="2026-11-30", ate="2026-12-02")).json() == r.json()
+
+
+async def _usuario(db, nome, papel, tags=None, perms=VER):
+    from app.models import User, UserStatus
+
+    email = f"m253-{uuid.uuid4().hex[:8]}@davinci-test.com"
+    u = User(
+        open_id=f"email:{email}",
+        email=email,
+        name=nome,
+        role=papel,
+        status=UserStatus.ACTIVE,
+        permissions=perms,
+        stock_tags=tags,
+    )
+    db.add(u)
+    await db.commit()
+    await db.refresh(u)
+    return u
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "de,ate",
+    [
+        ("", DIA),
+        (DIA, ""),
+        (None, None),
+        ("2026-02-30", DIA),
+        ("2026-12-02", DIA),
+        ("01/12/2026", DIA),
+        ("2026-12-1", DIA),
+    ],
+)
+async def test_periodo_invalido(client, auth_as, erp, cena, de, ate):
+    auth_as(cena.admin)
+    params = {k: v for k, v in (("de", de), ("ate", ate)) if v is not None}
+    for rota in ("", "/entradas", "/saidas"):
+        r = await client.get(
+            f"/api/estoque/movimentacao{rota}", params={**params, "sku": "a001.ci"}
+        )
+        assert r.status_code == 422, r.text
+        assert r.json()["detail"] == {"code": "periodo", "message": "Período inválido."}
+
+
+# --------------------------------------------------------------- acesso e cerca por tag
+
+
+@pytest.mark.asyncio
+async def test_so_administrador_ate_o_ok_do_acesso(db, client, auth_as, erp, cena):
+    assert svc.SO_ADMINISTRADOR is True
+    com_tag = await _usuario(db, "pi", UserRole.USER, tags=["pi"])
+    sem_permissao = await _usuario(db, "x", UserRole.USER, tags=["pi"], perms={})
+    for rota in ("", "/entradas", "/saidas"):
+        auth_as(com_tag)
+        r = await _pegar(client, rota, sku="a001.pi", de=DIA, ate=DIA)
+        assert (r.status_code, r.json()["detail"]) == (403, {"code": "admin_only"})
+        auth_as(sem_permissao)
+        r = await _pegar(client, rota, sku="a001.pi", de=DIA, ate=DIA)
+        assert r.status_code == 403 and r.json()["detail"]["code"] == "forbidden"
+
+
+@pytest.mark.asyncio
+async def test_cerca_por_tag_quando_o_acesso_abrir(db, client, auth_as, erp, cena, monkeypatch):
+    monkeypatch.setattr(svc, "SO_ADMINISTRADOR", False)
+    lancar(erp, "a001.pi", -2, brasilia(DIA, 10))
+    pi = await _usuario(db, "operador pi", UserRole.USER, tags=["pi"])
+    sem_tag = await _usuario(db, "sem tag", UserRole.USER, tags=[])
+    db.add(
+        StockCheck(
+            user_id=cena.admin.id,
+            section="estoque",
+            reference_id="a001.pi",
+            reference_date=date(2026, 12, 1),
+            conferido=True,
+        )
+    )
+    await db.commit()
+    auth_as(pi)
+    r = await _pegar(client, "", de=DIA, ate=DIA)
+    assert r.status_code == 200, r.text
+    assert [x["sku"] for x in r.json()["data"]] == ["a001.pi", "a002.pi", "b009.pi"]
+    # Quem não vê as conferências de todos só vê as suas.
+    assert r.json()["data"][0]["conferido"] is False
+    r = await _pegar(client, "/saidas", sku="a001.pi", de=DIA, ate=DIA)
+    assert r.status_code == 200 and [x["quantidade"] for x in r.json()] == [2]
+    for sku in ("a001.ci", "nao-existe.pi", "dg001.pi+a001.pi", "", "A001.PI-x"):
+        for rota in ("/entradas", "/saidas"):
+            r = await _pegar(client, rota, sku=sku, de=DIA, ate=DIA)
+            assert (r.status_code, r.json()["detail"]) == (403, {"code": "tag_not_allowed"})
+    auth_as(sem_tag)
+    for rota in ("", "/entradas", "/saidas"):
+        r = await _pegar(client, rota, sku="a001.pi", de=DIA, ate=DIA)
+        assert (r.status_code, r.json()["detail"]) == (403, {"code": "no_stock_tag"})
+    # Administrador: tudo; fora da lista (exista ou não), 404.
+    auth_as(cena.admin)
+    assert len((await _pegar(client, "", de=DIA, ate=DIA)).json()["data"]) == 5
+    for sku in ("nao-existe", "x001.ci", "k001.ci", "frete.ci", "dg001.pi+a001.pi", "7"):
+        r = await _pegar(client, "/saidas", sku=sku, de=DIA, ate=DIA)
+        assert r.status_code == 404, sku
+        assert r.json()["detail"] == {
+            "code": "nao_encontrado",
+            "message": "Produto não encontrado.",
+        }
+
+
+# --------------------------------------------------------------- detalhe
+
+
+@pytest.mark.asyncio
+async def test_saidas_menos_3_sao_2_manuais_e_1_venda_e_a_sem_pedido_e_ajuste(
+    db, client, auth_as, erp, cena
+):
+    m1 = lancar(erp, "a001.ci", -3, brasilia(DIA, 10))
+    ligar(erp, m1, "S7", 2, "saida", brasilia(DIA, 9, 59), "avaria", "harry potter")
+    ligar(erp, m1, "330100", 1, "envio", brasilia(DIA, 9, 58))
+    lancar(erp, "a001.ci", -4, brasilia(DIA, 15))  # saída sem pedido
+    m3 = lancar(erp, "a001.ci", -2, brasilia(DIA, 16))
+    m4 = lancar(erp, "a001.ci", -1, brasilia(DIA, 16, 1))
+    ligar(erp, m3, "330200", 2, "envio", brasilia(DIA, 15, 59))  # um pedido em dois lançamentos
+    ligar(erp, m4, "330200", 1, "envio", brasilia(DIA, 15, 59))
+    m5 = lancar(erp, "a001.ci", -10, brasilia(DIA, 17))
+    ligar(erp, m5, "T12", 10, "transferencia", brasilia(DIA, 16, 59), "ci --> pi")
+    db.add(
+        EstoqueTransferencia(
+            numero=12,
+            idem_key="k-" + uuid.uuid4().hex,
+            criado_por_nome="joana",
+            observacao="ci --> pi",
+        )
+    )
+    await db.commit()
+    auth_as(cena.admin)
+    r = await _pegar(client, "/saidas", sku="a001.ci", de=DIA, ate=DIA)
+    assert r.status_code == 200, r.text
+    assert r.json() == [
+        {
+            "data_hora": "2026-12-01T16:59:00-03:00",
+            "quem": "joana",
+            "quantidade": 10,
+            "observacao": "ci --> pi",
+            "pedido": None,
+        },
+        {
+            "data_hora": "2026-12-01T15:59:00-03:00",
+            "quem": None,
+            "quantidade": 3,
+            "observacao": None,
+            "pedido": "330200",
+        },
+        {
+            "data_hora": "2026-12-01T15:00:00-03:00",
+            "quem": None,
+            "quantidade": 4,
+            "observacao": "Ajuste automático",
+            "pedido": None,
+        },
+        {
+            "data_hora": "2026-12-01T09:59:00-03:00",
+            "quem": "harry potter",
+            "quantidade": 2,
+            "observacao": "avaria",
+            "pedido": None,
+        },
+        {
+            "data_hora": "2026-12-01T09:58:00-03:00",
+            "quem": None,
+            "quantidade": 1,
+            "observacao": None,
+            "pedido": "330100",
+        },
+    ]
+    lista = (await _pegar(client, "", de=DIA, ate=DIA)).json()["data"]
+    assert (
+        next(x for x in lista if x["sku"] == "a001.ci")["saida"]
+        == 20
+        == sum(x["quantidade"] for x in r.json())
+    )
+    assert (await _pegar(client, "/entradas", sku="a001.ci", de=DIA, ate=DIA)).json() == []
+
+
+@pytest.mark.asyncio
+async def test_entradas_mais_12_sao_10_da_entrada_e_2_de_ajuste(db, client, auth_as, erp, cena):
+    m1 = lancar(erp, "a001.ci", 12, brasilia(DIA, 11))
+    ligar(erp, m1, "E3", 10, "entrada", brasilia(DIA, 10, 59), "", "harry potter")
+    lancar(erp, "a001.ci", 500, brasilia(DIA, 6), motivo=relatorio.OPENING)
+    auth_as(cena.admin)
+    r = await _pegar(client, "/entradas", sku="A001.CI", de=DIA, ate=DIA)
+    assert r.status_code == 200, r.text
+    assert r.json() == [
+        {
+            "data_hora": "2026-12-01T11:00:00-03:00",
+            "quem": None,
+            "quantidade": 2,
+            "observacao": "Ajuste automático",
+        },
+        {
+            "data_hora": "2026-12-01T10:59:00-03:00",
+            "quem": "harry potter",
+            "quantidade": 10,
+            "observacao": None,
+        },
+    ]
+
+
+@pytest.mark.asyncio
+async def test_mais_de_100_sem_limite_e_a_soma_da_lista(db, client, auth_as, erp, cena):
+    for n in range(101):
+        lancar(erp, "a001.pi", -1, brasilia(DIA, 9) + timedelta(minutes=n))
+    auth_as(cena.admin)
+    linhas = (await _pegar(client, "/saidas", sku="a001.pi", de=DIA, ate=DIA)).json()
+    assert len(linhas) == 101 and linhas[0]["data_hora"] == "2026-12-01T10:40:00-03:00"
+    assert all(x["observacao"] == "Ajuste automático" for x in linhas)
+    lista = (await _pegar(client, "", de=DIA, ate=DIA)).json()["data"]
+    assert next(x for x in lista if x["sku"] == "a001.pi")["saida"] == 101
+
+
+@pytest.mark.asyncio
+async def test_erp_fora_e_503_nunca_zero(client, auth_as, erp, cena, monkeypatch):
+    auth_as(cena.admin)
+
+    def fora(_request):
+        raise httpx.ConnectError("fora")
+
+    for transporte in (
+        httpx.MockTransport(fora),
+        httpx.MockTransport(lambda _r: httpx.Response(500, json={"code": "x"})),
+        httpx.MockTransport(lambda _r: httpx.Response(200, text="não é json")),
+        httpx.MockTransport(lambda _r: httpx.Response(200, json={"produtos": [{"sku": 1}]})),
+        httpx.MockTransport(
+            lambda _r: httpx.Response(200, json={"lancamentos": [{"fisico": "x"}]})
+        ),
+    ):
+        monkeypatch.setattr(svc, "_TRANSPORTE_ERP", transporte)
+        for rota in ("", "/entradas", "/saidas"):
+            r = await _pegar(client, rota, sku="a001.ci", de=DIA, ate=DIA)
+            if r.status_code == 200:  # a resposta que só serve a uma das rotas
+                continue
+            assert r.status_code == 503, r.text
+            assert r.json()["detail"] == {
+                "code": "movimentacao_indisponivel",
+                "message": "Não foi possível ler a movimentação.",
+            }
+    monkeypatch.setattr(svc, "_TRANSPORTE_ERP", httpx.MockTransport(fora))
+    for rota in ("", "/entradas", "/saidas"):
+        assert (await _pegar(client, rota, sku="a001.ci", de=DIA, ate=DIA)).status_code == 503
+
+
+@pytest.mark.asyncio
+async def test_uma_pergunta_ao_erp_para_a_lista_inteira(client, auth_as, erp, cena, monkeypatch):
+    """Sem consulta por produto: a lista faz UMA leitura do ERP, com cabeçalhos de leitura."""
+    pedidos = []
+    original = svc._TRANSPORTE_ERP
+
+    class Contando(httpx.AsyncBaseTransport):
+        async def handle_async_request(self, request):
+            pedidos.append(request)
+            return await original.handle_async_request(request)
+
+    monkeypatch.setattr(svc, "_TRANSPORTE_ERP", Contando())
+    auth_as(cena.admin)
+    assert (await _pegar(client, "", de="2026-11-02", ate=DIA)).status_code == 200
+    assert len(pedidos) == 1
+    assert pedidos[0].url.path == "/api/erp-local/movimentacao"
+    assert pedidos[0].url.host == _host_do_erp()
+    assert pedidos[0].headers["x-erp-role"] == "user"
+
+
+# --------------------------------------------------------------- a Descrição (título limpo)
+
+# Conferidos contra tituloLimpo de erp_local/static/product-title.js (node, 02/12/2026).
+CASOS_JS = [
+    (("Uranyx A17 Pro Max 8.256 - Preto", "Preto", [], None), "Uranyx A17 Pro Max 8.256"),
+    (("Relógio Y - Preto Dourado", "Dourado", [], None), "Relógio Y - Preto Dourado"),
+    (("Relógio Y - Preto Dourado", "Preto Dourado", [], None), "Relógio Y"),
+    (
+        ("Uranyx F110L 8.128 - Preto AVULSO SALVADO", "Preto", ["Salvado"], None),
+        "Uranyx F110L 8.128",
+    ),
+    (
+        ("Uranyx F110L 8.128 - Preto AVULSO SALVADO", "Preto", [], None),
+        "Uranyx F110L 8.128 AVULSO SALVADO",
+    ),
+    (("Mala Listrada M1 Tiffany", "Azul Tiffany", [], None), "Mala Listrada M1"),
+    (("Mala Sorriso M6 - Bordô", "Burgundy", [], None), "Mala Sorriso M6"),
+    (
+        (
+            "Mala 20 - Branca (DT - DTLG014 - DT17)",
+            "Branco",
+            [],
+            {"modelo": "DT-LG014", "cor": "DT17", "fornecedor": "DT Luggage"},
+        ),
+        "Mala 20",
+    ),
+    (
+        (
+            "Mala (OM - PPB810 - Black - Premium - Extensiva / Roda Removivel)",
+            None,
+            [],
+            {"modelo": "PP-B810", "cor": "Black", "fornecedor": "Omaska"},
+        ),
+        "Mala (Premium - Extensiva / Roda Removivel)",
+    ),
+    (
+        (
+            "Mala (DT - XS5426 - DT14)",
+            "",
+            [],
+            {"modelo": "DT-XS5426", "cor": None, "fornecedor": "DT Luggage"},
+        ),
+        "Mala (DT14)",
+    ),
+    (
+        ("Lote ABS zABS-03 - 2 Mala 28 + Fone", "Preto", [], None),
+        "Lote ABS zABS-03 - 2 Mala 28 + Fone",
+    ),
+    (("Fone Bluetooth Cinza Escura", "Cinza Escuro", [], None), "Fone Bluetooth"),
+    (("  Fone   duplo  ", "Rosa", [], None), "  Fone   duplo  "),
+    (("Preto", "Preto", [], None), "Preto"),
+    (("Kit dg019 - Azul + a020 - Azul", "Azul", [], None), "Kit dg019 + a020 - Azul"),
+    (
+        (
+            "Produto X - Champagn (DT - AB1 - Champagne)",
+            "Champagne",
+            [],
+            {"modelo": "AB1", "cor": "Champagne", "fornecedor": "DT Luggage"},
+        ),
+        "Produto X - Champagn",
+    ),
+    ((None, "Preto", [], None), ""),
+    (
+        (
+            "Mala AVARIADO (DT - X1 - Y)",
+            "",
+            ["salvado"],
+            {"modelo": "X1", "cor": "", "fornecedor": "dtluggage"},
+        ),
+        "Mala (Y)",
+    ),
+]
+
+
+@pytest.mark.parametrize("args,esperado", CASOS_JS)
+def test_titulo_limpo_igual_ao_da_tela(args, esperado):
+    assert svc.titulo_limpo(*args) == esperado
+
+
+def test_periodo_e_hora_com_fuso():
+    assert svc.periodo("2026-11-02", "2026-12-01") == (date(2026, 11, 2), date(2026, 12, 1))
+    assert svc.periodo("2026-12-01", "2026-12-01") == (date(2026, 12, 1), date(2026, 12, 1))
+    for de, ate in (("", ""), ("2026-13-01", "2026-12-01"), ("2026-12-02", "2026-12-01")):
+        assert svc.periodo(de, ate) is None
+    assert svc._iso(datetime(2026, 12, 2, 2, 30, tzinfo=UTC)) == "2026-12-01T23:30:00-03:00"
+
+
+# --------------------------------------------------------------- item 4: a leitura do espelho
+
+
+@pytest.mark.asyncio
+async def test_a_leitura_das_manuais_no_postgres_liga_no_erp(db, erp, cena):
+    """MANUALS_SQL (bling_mirror) no Postgres de verdade: só as com status ok lançadas nas
+    últimas 24 h, entradas e saídas, com quem, observação e as horas com fuso; e o espelho liga
+    cada uma ao lançamento que ela fez (E3 / S7), uma vez só."""
+    from sqlalchemy import text
+
+    from app.models import EstoqueEntrada, EstoqueSaida
+    from tests.conftest import TEST_SCHEMA
+
+    agora = datetime.now(UTC)
+    base = {
+        "bling_product_id": 201,
+        "criado_por": cena.admin.id,
+        "criado_por_nome": "harry potter",
+    }
+    db.add_all(
+        [
+            EstoqueEntrada(
+                numero=3,
+                idem_key="e3-" + uuid.uuid4().hex,
+                sku="a001.ci",
+                quantidade=10,
+                observacao="compra",
+                status="ok",
+                tentativa_at=agora - timedelta(minutes=5),
+                lancada_at=agora - timedelta(minutes=4),
+                **base,
+            ),
+            EstoqueEntrada(
+                numero=4,
+                idem_key="e4-" + uuid.uuid4().hex,
+                sku="a001.ci",
+                quantidade=1,
+                status="ok",
+                tentativa_at=agora - timedelta(hours=26),
+                lancada_at=agora - timedelta(hours=25),
+                **base,
+            ),
+            EstoqueEntrada(
+                numero=5,
+                idem_key="e5-" + uuid.uuid4().hex,
+                sku="a001.ci",
+                quantidade=1,
+                status="falhou",
+                tentativa_at=agora,
+                **base,
+            ),
+            EstoqueSaida(
+                numero=7,
+                idem_key="s7-" + uuid.uuid4().hex,
+                sku="a001.ci",
+                quantidade=2,
+                observacao=None,
+                status="ok",
+                tentativa_at=agora - timedelta(minutes=3),
+                lancada_at=agora - timedelta(minutes=3),
+                **base,
+            ),
+        ]
+    )
+    await db.commit()
+    sql = bling_mirror.MANUALS_SQL.replace("davinci.", f'"{TEST_SCHEMA}".')
+    lidas = (await db.execute(text(sql))).scalar_one()
+    lidas = json.loads(lidas) if isinstance(lidas, str) else lidas
+    lados = {lado["number"]: lado for lado in bling_mirror._manual_sides(lidas, agora)}
+    assert sorted(lados) == ["E3", "S7"]
+    e3, s7 = lados["E3"], lados["S7"]
+    assert (e3["sign"], int(e3["units"]), e3["note"], e3["who"], e3["bling_id"]) == (
+        1,
+        10,
+        "compra",
+        "harry potter",
+        "201",
+    )
+    assert (s7["sign"], int(s7["units"]), s7["note"], s7["source"]) == (-1, 2, "", "saida")
+    # De 2 min antes da tentativa a 30 depois do lançamento, em UTC, seja qual for o fuso lido.
+    assert (e3["first"], e3["moment"], e3["last"]) == (
+        agora - timedelta(minutes=7),
+        agora - timedelta(minutes=4),
+        agora + timedelta(minutes=26),
+    )
+    # O espelho: a001.ci com o id 201 no Bling; +10 e -2 vistos agora.
+    with erp.connection() as banco:
+        banco.execute(
+            "INSERT OR REPLACE INTO catalog_origin VALUES ('a001.ci',?)",
+            (json.dumps({"bling_product_id": "201"}),),
+        )
+        banco.commit()
+    entrada = lancar(erp, "a001.ci", 10, agora - timedelta(minutes=3))
+    saida = lancar(erp, "a001.ci", -2, agora - timedelta(minutes=2))
+    for vez in (1, 2):
+        assert bling_mirror.manuals(erp, lambda _sql: lidas) == {"links": 2 if vez == 1 else 0}
+    with erp.connection() as banco:
+        feitas = sorted(
+            tuple(r)
+            for r in banco.execute(
+                "SELECT movement_id,number,quantity,source,note,who FROM movement_orders"
+            )
+        )
+    assert feitas == [
+        (entrada, "E3", "10", "entrada", "compra", "harry potter"),
+        (saida, "S7", "2", "saida", "", "harry potter"),
+    ]
+    # A migration da saída não rodou: a conferência da tabela e a leitura só das entradas (o
+    # espelho usa as duas só quando MANUALS_SQL falha), no Postgres de verdade.
+    no_teste = f'"{TEST_SCHEMA}".'
+    falta = bling_mirror.EXITS_MISSING_SQL.replace("davinci.", no_teste)
+    assert (await db.execute(text(falta))).scalar_one() is False
+    sumida = bling_mirror.EXITS_MISSING_SQL.replace("davinci.", '"sem_este_schema".')
+    assert (await db.execute(text(sumida))).scalar_one() is True
+    so = (
+        await db.execute(text(bling_mirror.ENTRIES_SQL.replace("davinci.", no_teste)))
+    ).scalar_one()
+    so = json.loads(so) if isinstance(so, str) else so
+    assert [lado["number"] for lado in bling_mirror._manual_sides(so, agora)] == ["E3"]

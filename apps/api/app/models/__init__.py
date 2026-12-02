@@ -323,6 +323,7 @@ from app.models.pricing_conferencia import (
 from app.models.pricing_tarefa import PricingTarefa, PricingTarefaResumo
 from app.models.prioridade_estoque_movimento import PrioridadeEstoqueMovimento
 from app.models.estoque_entrada import EstoqueEntrada
+from app.models.estoque_saida import EstoqueSaida
 from app.models.estoque_transferencia import EstoqueTransferencia, EstoqueTransferenciaLinha
 from app.models.centro_custo import CentroCusto
 from app.models.product import (
@@ -551,6 +552,7 @@ __all__ = [
     "MargemAudit",
     "PrioridadeEstoqueMovimento",
     "EstoqueEntrada",
+    "EstoqueSaida",
     "EstoqueTransferencia",
     "EstoqueTransferenciaLinha",
     "MargemSaldoManual",

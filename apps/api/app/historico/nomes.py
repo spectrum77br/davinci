@@ -157,6 +157,8 @@ API: dict[str, str] = {
     "/api/produto-midias": "Estoque › Cadastro do produto",
     # M-230 (02/12/2026): Produtos 2 (hoje Estoque) › Incluir › Copiar produto.
     "/api/produtos-copiar": "Estoque › Copiar produto",
+    # M-252 (02/12/2026): Estoque (antigo Produtos 2) › painel de estoque › Saída.
+    "/api/estoque/saidas": "Estoque › Saída de estoque",
     "/api/nfse/compras": "Cadastros › Contabilidade › Compra",
     "/api/nfse": "Cadastros › Contabilidade",
     "/api/redes-sociais": "Cadastros › Redes Sociais",
@@ -619,6 +621,8 @@ TABELAS: dict[str, str] = {
     # M-230 (02/12/2026, migration 0545): cada cópia do Produtos 2 (hoje Estoque) › Incluir ›
     # Copiar produto.
     "produto_copias": "Cópia de produto (Estoque)",
+    # M-252 (02/12/2026, migration 0547): cada saída manual do painel de estoque do Estoque.
+    "estoque_saidas": "Saída de estoque (Estoque)",
     "financeiro_suprimento_skus": "SKU da certificação (Importação › Certificações)",
     "garantias": "Garantia",
     "garantia_atendimentos": "Atendimento da garantia",

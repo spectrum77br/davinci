@@ -11,19 +11,69 @@
 // M-129 (28/11/2026): o quadro passou a ter 400px (nunca mais que os 45% de antes; a lista fica com o
 // resto) e os cinco números, o nome em cima e o valor embaixo — só CSS (bling-layout.css): o que ele
 // mostra, as alturas das linhas e os botões continuam os mesmos.
+// M-254 (02/12/2026, pedido do dono: "Coloque 2 botões, entrada e saída"; "Tire o nome do produto"):
+// no lugar do Incluir, Entrada e Saída (na cor do tema) e o Transferir, os três numa linha com a mesma
+// largura. O nome saiu: a linha do produto na lista fica azul-clara (catalog.js, is-open no <tr>) e o
+// código só aparece quando essa linha não está à vista (outra página, busca ou filtro) ou quando a peça
+// foi aberta pelo kit. Os lançamentos manuais (entrada e saída, M-252/M-253) mostram quem lançou.
+// M-255 (02/12/2026, pedido do dono: "Quando ela não estiver ativa, ele só mostra quando clicar no botão e
+// se clicar no botão novamente, ela some"): a caixinha "Tabela de estoque" do Layout (product-list.js,
+// p2SideTableOn). Ligada, tudo como antes: o quadro fica sempre e o 2º clique no mesmo número não fecha.
+// Desligada: sem produto aberto não há quadro (a lista usa a largura toda, bling-layout.css); o número do
+// Estoque abre; de novo no número do produto que o quadro mostra, fecha tudo; outro número troca. Também
+// fecha quando não há mais onde clicar: mudou a página, a busca ou um filtro e a linha não ficou na página,
+// ou a coluna Estoque saiu (sideStockSync). Atualizar, a releitura de cada minuto e lançar não fecham.
 let sideStockSku='',sideStockHistory=null,sideStockBusy=false;
+// O kit cujo "Abrir componente" abriu a peça mostrada ('' = aberta pelo número da lista).
+let sideStockFromKit='';
 async function loadSideStock(){
  const sku=sideStockSku,product=sku&&state?.products?.find(p=>p.sku===sku);
  if(!product||product.kind==='kit')return;
  const response=await fetch(`/api/erp-local/stock-movements?sku=${encodeURIComponent(sku)}&depot=`);
- const data=await response.json();if(!response.ok)throw new Error(data.message||'Não foi possível ler os lançamentos.');
+ const data=await response.json();
+ // M-255: o quadro fechou (ou foi para outro produto) antes da resposta: ela não vale mais, nem a recusa.
  if(sku!==sideStockSku)return;
+ if(!response.ok)throw new Error(data.message||'Não foi possível ler os lançamentos.');
  sideStockHistory={...data,sku};
- if(page==='products'&&!editingProduct&&productsView==='products')render();
+ if(page==='products'&&!editingProduct&&productsView==='products')sideStockRender();
 }
 function openSideStock(sku){
  if(sideStockSku!==sku){sideStockSku=sku;sideStockHistory=null;}
- render();loadSideStock().catch(error=>message(error.message,true));
+ sideStockListAt=sideStockListKey();
+ sideStockRender();
+ // Sem resposta (rede): o aviso só se este produto ainda está no quadro.
+ loadSideStock().catch(error=>{if(sideStockSku===sku)message(error.message,true);});
+}
+function sideStockClose(){sideStockSku='';sideStockHistory=null;sideStockFromKit='';}
+// M-255: abrir, trocar e fechar redesenham a tela sem mexer na rolagem — a da página e a da lista para o
+// lado (a moldura da lista nasce de novo e voltaria ao começo). Página, busca, filtros e caixas marcadas
+// moram fora do desenho e não mudam.
+function sideStockRender(){
+ const frame=document.querySelector('.product-list .p2-list-frame'),left=frame?frame.scrollLeft:0,x=window.scrollX,y=window.scrollY;
+ render();
+ const again=document.querySelector('.product-list .p2-list-frame');if(again&&left)again.scrollLeft=left;
+ if(window.scrollX!==x||window.scrollY!==y)window.scrollTo(x,y);
+}
+// O que decide as linhas da página: a busca, a página e os filtros (os da barra e os do Layout).
+const sideStockListKey=()=>JSON.stringify([catalogQuery,catalogOffset,Object.entries(catalogUnchecked).map(([k,off])=>[k,[...off].sort()]),p2LayoutVersion]);
+let sideStockListAt='';
+// Chamado no começo de cada desenho da lista Produtos (p2RulesEnsure). Desligada a Tabela de estoque e
+// com produto aberto: sem a coluna Estoque, fecha; mudou a busca, a página ou um filtro desde a última
+// conferência e a linha do produto não está na página, fecha. O Atualizar e a releitura não mudam nada
+// disso, então não fecham, mesmo que a linha saia da página (ex.: o filtro Estoque depois de lançar).
+function sideStockSync(){
+ if(!sideStockSku||p2SideTableOn())return;
+ if(!p2ColumnShown('stock')){sideStockClose();return;}
+ const key=sideStockListKey();if(key===sideStockListAt)return;
+ sideStockListAt=key;
+ if(!catalogMatches().slice(catalogOffset,catalogOffset+100).some(p=>p.sku===sideStockSku))sideStockClose();
+}
+// A caixinha do Layout: ligar mantém o que está aberto (sem produto, o quadro vazio aparece); desligar
+// fecha na hora.
+function sideStockTableChanged(on){
+ p2SideTableSet(on);
+ if(!on)sideStockClose();
+ sideStockRender();
 }
 const sideSum=(rows,key)=>!rows.length||rows.some(b=>b[key]===null||b[key]===undefined)?null:rows.reduce((n,b)=>n+Number(b[key]),0);
 // Os números do antigo painel "Informações": entradas e saídas dos lançamentos; saldo físico de todos
@@ -43,12 +93,19 @@ const sideReason=reason=>/bling/i.test(String(reason||''))?'Ajuste automático':
 // vira uma linha com a observação dela ("cd --> sp"), como texto, sem "V" nem link, na hora em que o
 // lado foi lançado. No mesmo lançamento: as transferências, depois as vendas e o resto, com a mesma
 // soma. Sem transferencias na resposta, tudo como antes.
+// M-254 (02/12/2026): a entrada ou saída manual ligada ao lançamento (manuais, M-253: tipo, numero,
+// quantidade, observacao, quem, lancada_em) vira uma linha na hora em que foi lançada, em Entrada ou
+// Saída pelo tipo, com "quem · observacao" (só o que houver) como texto. Ordem no mesmo lançamento:
+// transferências, manuais, vendas e o resto, com a mesma soma. Sem manuais na resposta, como antes.
+const manualNote=x=>[x.quem,x.observacao].map(v=>String(v??'').trim()).filter(Boolean).join(' · ');
 function stockLines(items){
  const out=[];
  for(const m of items||[]){
   const delta=Number(m.physical_delta);if(!delta)continue;
   let left=Math.abs(delta);
   for(const t of m.transferencias||[]){const q=Math.min(left,Number(t.quantidade)||0);if(q<=0)continue;out.push({...m,physical_delta:String(Math.sign(delta)*q),order:'',transfer:String(t.observacao||''),created_at:t.lancada_em||m.created_at});left-=q;}
+  // O tipo diz a coluna; um manual do outro sentido não cabe neste lançamento (a soma ficaria outra).
+  for(const x of m.manuais||[]){const sign=x.tipo==='entrada'?1:x.tipo==='saida'?-1:0,q=Math.min(left,Number(x.quantidade)||0);if(sign!==Math.sign(delta)||q<=0)continue;out.push({...m,physical_delta:String(sign*q),order:'',transfer:'',manual:manualNote(x),created_at:x.lancada_em||m.created_at});left-=q;}
   for(const o of m.orders||[]){const q=Math.min(left,Number(o.quantity)||0);if(q<=0)continue;out.push({...m,physical_delta:String(Math.sign(delta)*q),order:String(o.number),transfer:'',created_at:o.shipped_at||m.created_at});left-=q;}
   if(left>0)out.push({...m,physical_delta:String(Math.sign(delta)*left),order:'',transfer:''});
  }
@@ -105,18 +162,25 @@ function transferNote(text,par){
  const t=String(text||'').trim();
  return !par?t:!t?par:t.toLowerCase().startsWith(par)?t:`${par} · ${t}`;
 }
+// M-254: Entrada (a janela do Incluir de antes) e Saída na cor do tema, depois o Transferir. No kit os
+// três ficam desligados, cada um com a sua dica.
 function sideStockButtons(product){
  const kit=hasComposition(product),targets=kit?[]:transferTargets(product);
  const include=kit?'Kit não tem estoque próprio: inclua nas peças':'';
+ const exit=kit?'Kit não tem estoque próprio: dê saída nas peças':'';
  const transfer=kit?'Kit não tem estoque próprio: transfira as peças':targets.length?'':'Não há outro lote deste produto';
  // A dica fica também no invólucro: botão desligado não mostra o balão em todo navegador.
  const button=(cls,attr,label,tip)=>`<span class="p2-side-tip"${tip?` title="${esc(tip)}"`:''}><button type="button" class="p2-side-button${cls}" ${attr} ${tip?`disabled title="${esc(tip)}"`:''}>${label}</button></span>`;
- return `<span class="p2-side-actions">${button(' is-primary','data-stock-include','Incluir',include)}${button('','data-stock-transfer','Transferir',transfer)}</span>`;
+ return `<span class="p2-side-actions">${button(' is-primary','data-stock-include','Entrada',include)}${button(' is-primary','data-stock-saida','Saída',exit)}${button('','data-stock-transfer','Transferir',transfer)}</span>`;
 }
-function sideStockPanel(){
+// `shown`: os códigos das linhas que a lista mostra agora (a página, depois da busca e dos filtros).
+// Sem a lista (ou fora dela) não há linha azul-clara para dizer qual é o produto: o código aparece.
+function sideStockPanel(shown){
  const product=sideStockSku&&state.products.find(p=>p.sku===sideStockSku);
- if(!product)return '<aside class="p2-side" aria-label="Estoque do produto"><div class="p2-frame p2-side-empty">Clique no estoque de um produto para ver os lançamentos</div></aside>';
- const title=`<tr class="p2-row-head"><th colspan="5"><div class="p2-side-title"><span class="p2-side-name" title="${esc(product.sku)} - ${esc(product.name)}">${esc(product.sku)} - ${esc(product.name)}</span>${sideStockButtons(product)}</div></th></tr>`;
+ // M-255: desligada a Tabela de estoque, sem produto não há quadro (nem o espaço dele).
+ if(!product)return p2SideTableOn()?'<aside class="p2-side" aria-label="Estoque do produto"><div class="p2-frame p2-side-empty">Clique no estoque de um produto para ver os lançamentos</div></aside>':'';
+ const code=sideStockFromKit||!(shown||[]).includes(product.sku)?`<span class="p2-side-code" title="${esc(product.sku)}">${esc(product.sku)}</span>`:'';
+ const title=`<tr class="p2-row-head"><th colspan="5"><div class="p2-side-title">${code}${sideStockButtons(product)}</div></th></tr>`;
  if(product.kind==='kit'){
   const parts=(product.components||[]).map(c=>`<tr><td><button type="button" class="p2-link" data-stock-side="${esc(c.sku)}">${esc(c.sku)}</button></td><td class="p2-num">${qty(c.quantity)}</td><td class="p2-num"><button type="button" class="p2-link" data-stock-side="${esc(c.sku)}">Abrir componente</button></td></tr>`).join('');
   return `<aside class="p2-side" aria-label="Estoque do produto"><div class="p2-frame"><table class="p2-grid p2-facts"><tbody>${title}<tr class="p2-row"><td colspan="5" class="p2-note">A movimentação ocorre nas peças da composição.</td></tr></tbody></table><table class="p2-grid p2-moves p2-parts"><colgroup><col><col class="p2-col-qty"><col class="p2-col-open"></colgroup><thead><tr><th>Componente</th><th class="p2-num">Por kit</th><th class="p2-num"></th></tr></thead><tbody>${parts||empty(3,'Kit sem componentes.')}</tbody></table></div></aside>`;
@@ -125,7 +189,8 @@ function sideStockPanel(){
  // O número nunca é cortado: se o quadro ficar estreito, quem encurta (com reticências) é o rótulo.
  const facts=[['Entradas',t.entries],['Saídas',t.exits],['Saldo atual',t.physical],['Reservado',t.reserved],['Disponível',t.available]].map(([k,v])=>`<td class="p2-fact"><div class="p2-fact-box"><span title="${k}">${k}</span><strong>${h||!['Entradas','Saídas'].includes(k)?qty(v):'…'}</strong></div></td>`).join('');
  const held=h?.reserving?.length?`<tr class="p2-held-row"><td colspan="5" class="p2-held"><div class="held-list"><span class="p2-held-label">Reservado em</span>${heldOrders(h.reserving)}</div></td></tr>`:'';
- const moves=h?stockLines(h.items).map(m=>{const delta=Number(m.physical_delta);return `<tr><td>${esc(when(m.created_at).replace(',',''))}</td><td class="p2-num">${delta>0?qty(delta):'—'}</td><td class="p2-num">${delta<0?qty(-delta):'—'}</td><td class="p2-obs">${m.order?orderLink(m.order):esc(m.transfer||sideReason(m.reason))}</td></tr>`;}).join('')||empty(4,'Nenhum lançamento para este produto.'):empty(4,'Carregando os lançamentos…');
+ // A Observação numa linha só: o texto inteiro fica na dica (a venda tem a dela, no botão).
+ const moves=h?stockLines(h.items).map(m=>{const delta=Number(m.physical_delta),note=m.order?'':m.transfer||m.manual||sideReason(m.reason);return `<tr><td>${esc(when(m.created_at).replace(',',''))}</td><td class="p2-num">${delta>0?qty(delta):'—'}</td><td class="p2-num">${delta<0?qty(-delta):'—'}</td><td class="p2-obs"${note?` title="${esc(note)}"`:''}>${m.order?orderLink(m.order):esc(note)}</td></tr>`;}).join('')||empty(4,'Nenhum lançamento para este produto.'):empty(4,'Carregando os lançamentos…');
  return `<aside class="p2-side" aria-label="Estoque do produto"><div class="p2-frame"><table class="p2-grid p2-facts"><tbody>${title}<tr class="p2-row">${facts}</tr>${held}</tbody></table><table class="p2-grid p2-moves"><colgroup><col class="p2-col-date"><col class="p2-col-qty"><col class="p2-col-qty"><col></colgroup><thead><tr><th>Data</th><th class="p2-num">Entrada</th><th class="p2-num">Saída</th><th>Observação</th></tr></thead><tbody>${moves}</tbody></table></div></aside>`;
 }
 
@@ -226,10 +291,19 @@ function sideQuantity(form,max){
 }
 
 // M-43 — Incluir: entrada no Bling pela rota nova do DaVinci; o administrador não digita custo.
+// M-254: a mesma janela, agora do botão Entrada: "Entrada de estoque", o código e o saldo atual (sem o
+// nome) e "Lançar entrada".
 function openIncludeDialog(product){
  const t=sideTotals(product);
- openProductDialog('p2-include-dialog','Incluir estoque',`<form id="p2-include-form" class="p2-dialog-form" data-sku="${esc(product.sku)}"><p class="p2-dialog-info">${esc(product.sku)} - ${esc(product.name)} · saldo atual ${qty(t.physical)}</p><label>Quantidade<input name="quantidade" type="number" min="1" max="100000" step="1" inputmode="numeric" required></label><label>Observação<input name="observacao" maxlength="500" placeholder="ex.: entrada de mercadoria"></label><p class="p2-dialog-error" role="alert" hidden></p><div class="form-footer"><button type="button" class="secondary" data-dialog-close>Cancelar</button><button>Incluir</button></div></form>`);
+ openProductDialog('p2-include-dialog','Entrada de estoque',`<form id="p2-include-form" class="p2-dialog-form" data-sku="${esc(product.sku)}"><p class="p2-dialog-info">${esc(product.sku)} · saldo atual ${qty(t.physical)}</p><label>Quantidade<input name="quantidade" type="number" min="1" max="100000" step="1" inputmode="numeric" required></label><label>Observação<input name="observacao" maxlength="500" placeholder="ex.: entrada de mercadoria"></label><p class="p2-dialog-error" role="alert" hidden></p><div class="form-footer"><button type="button" class="secondary" data-dialog-close>Cancelar</button><button>Lançar entrada</button></div></form>`);
  document.querySelector('#p2-include-form [name=quantidade]')?.focus();
+}
+// M-254 — Saída: a janela igual à da Entrada, com o disponível do painel. Só o servidor confere o
+// saldo ("Só há N disponíveis." vem dele): a tela não barra antes.
+function openExitDialog(product){
+ const t=sideTotals(product);
+ openProductDialog('p2-saida-dialog','Saída de estoque',`<form id="p2-saida-form" class="p2-dialog-form" data-sku="${esc(product.sku)}"><p class="p2-dialog-info">${esc(product.sku)} · disponível ${qty(t.available)}</p><label>Quantidade<input name="quantidade" type="number" min="1" max="100000" step="1" inputmode="numeric" required></label><label>Observação<input name="observacao" maxlength="500" placeholder="ex.: perda, avaria, uso interno"></label><p class="p2-dialog-error" role="alert" hidden></p><div class="form-footer"><button type="button" class="secondary" data-dialog-close>Cancelar</button><button>Lançar saída</button></div></form>`);
+ document.querySelector('#p2-saida-form [name=quantidade]')?.focus();
 }
 // Um envio ainda rodando (a janela anterior foi fechada à força): a nova espera, e diz por quê.
 const sideStockWait=form=>{sideDialogError(form,'Espere: o envio anterior ainda não terminou.');};
@@ -243,6 +317,24 @@ async function submitInclude(form){
   dialog?.remove();
   await afterStockWrite(r.estado==='ok'?'Entrada lançada. O saldo atualiza em alguns minutos.':r.texto||'Entrada registrada. O DaVinci termina sozinho e avisa se precisar de alguém.',r.estado==='falhou');
  }catch(error){sideStockFailed(form,error);}
+ finally{sideStockBusy=false;}
+}
+// M-254 — Saída: POST /api/estoque/saidas {sku, quantidade, observacao} com a Idempotency-Key da janela
+// (como a Entrada). Com resposta, a janela fecha e a faixa diz o estado: ok, a frase da tela; os outros,
+// o texto do servidor (falhou e sem_confirmacao como erro) — nada é reenviado. Recusa e falta de
+// resposta ficam na janela; sem resposta, repetir o MESMO envio leva a mesma chave.
+const exitUncertain='Não deu para confirmar. Tente de novo sem mudar nada: a saída não é lançada duas vezes.';
+const exitTexts={pendente:'Saída registrada. O DaVinci termina sozinho e avisa se precisar de alguém.',enviando:'Saída registrada. O DaVinci termina sozinho e avisa se precisar de alguém.',falhou:'A saída não foi lançada.',sem_confirmacao:'Não deu para confirmar a saída. Confira o estoque antes de lançar de novo.'};
+async function submitExit(form){
+ if(sideStockBusy){sideStockWait(form);return;}
+ const [quantidade,problem]=sideQuantity(form,null);if(problem){sideDialogError(form,problem);return;}
+ const observacao=String(new FormData(form).get('observacao')||'').trim()||null,dialog=form.closest('dialog');
+ sideStockBusy=true;sideDialogBusy(form,true,'Lançando…');
+ try{
+  const r=await davinciPost('/api/estoque/saidas',{sku:form.dataset.sku,quantidade,observacao},{idempotent:true,scope:dialog?.dataset.idemScope});
+  dialog?.remove();
+  await afterStockWrite(r.estado==='ok'?'Saída lançada. O saldo atualiza em alguns minutos.':r.texto||exitTexts[r.estado]||exitTexts.pendente,['falhou','sem_confirmacao'].includes(r.estado));
+ }catch(error){sideStockFailed(form,error.uncertain?actionError(exitUncertain,true):error);}
  finally{sideStockBusy=false;}
 }
 
@@ -322,11 +414,21 @@ async function submitTransfer(form){
 }
 document.addEventListener('click',e=>{
  const open=e.target.closest('[data-stock-side]');
- if(open){openSideStock(open.dataset.stockSide);return;}
- const include=e.target.closest('[data-stock-include]'),transfer=e.target.closest('[data-stock-transfer]');
- if(!include&&!transfer||(include||transfer).disabled)return;
+ // M-254: o "Abrir componente" (e o código da peça) do kit, no próprio painel, guarda de que kit veio.
+ // M-255: desligada a Tabela de estoque, o número da lista do produto que o quadro mostra fecha tudo (o
+ // quadro, a linha azul-clara e o contorno); outro número troca (com a peça aberta pelo kit, o número do
+ // kit volta a ele).
+ if(open){
+  const inSide=!!open.closest('.p2-side'),sku=open.dataset.stockSide;
+  if(!inSide&&sku===sideStockSku&&!p2SideTableOn()){sideStockClose();sideStockRender();return;}
+  sideStockFromKit=inSide?sideStockSku:'';openSideStock(sku);return;
+ }
+ const button=e.target.closest('[data-stock-include],[data-stock-saida],[data-stock-transfer]');
+ if(!button||button.disabled)return;
  const product=sideStockSku&&state?.products?.find(p=>p.sku===sideStockSku);if(!product)return;
- if(include)openIncludeDialog(product);else openTransferDialog(product);
+ if(button.matches('[data-stock-include]'))openIncludeDialog(product);
+ else if(button.matches('[data-stock-saida]'))openExitDialog(product);
+ else openTransferDialog(product);
 });
 // M-233: a tag, a quantidade e a observação redesenham o quadro (nada é enviado).
 document.addEventListener('change',e=>{
@@ -338,5 +440,6 @@ document.addEventListener('input',e=>{const form=e.target.closest?.('#p2-transfe
 document.addEventListener('submit',e=>{
  const id=e.target.getAttribute('id');
  if(id==='p2-include-form'){e.preventDefault();submitInclude(e.target);}
+ if(id==='p2-saida-form'){e.preventDefault();submitExit(e.target);}
  if(id==='p2-transfer-form'){e.preventDefault();submitTransfer(e.target);}
 });

@@ -136,7 +136,7 @@ const PLAT_NAMES=PLATS.map(([,nome])=>nome);
 
 test('M-164: the tab sits between Anúncios and Produtos, reads every row once and has the Anúncios bar',async()=>{
  const e=await setup(),d=e.d;
- assert.deepEqual([...d.querySelectorAll('#products-view-tabs [data-products-view]')].map(t=>t.textContent),['Anúncios','Produto x Anúncio','Produtos']);
+ assert.deepEqual([...d.querySelectorAll('#products-view-tabs [data-products-view]')].map(t=>t.textContent),['Anúncios','Produto x Anúncio','Produtos','Movimentação']);
  assert.equal(e.reads().length,0,'a aba Produtos não pede o Produto x Anúncio');
  await e.open();
  assert.equal(d.querySelector('#products-view-tabs .active').dataset.productsView,'product_ads');

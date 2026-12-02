@@ -1752,9 +1752,11 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
             ).fetchall()
             # Sales behind each exit, as Bling shows "V <número>", with the moment each one left
             # (bling_mirror.attribute). M-232 (02/12/2026): a transfer's side (bling_mirror.
-            # transfers, "T12") goes apart, in transferencias, never as a sale.
+            # transfers, "T12") goes apart, in transferencias, never as a sale. M-253: an entry or
+            # exit made by hand (bling_mirror.manuals, "E3"/"S7") goes apart too, in manuais,
+            # with who launched it.
             try:
-                linked, moved = {}, {}
+                linked, moved, by_hand = {}, {}, {}
                 for link in db.execute(
                     "SELECT o.* FROM movement_orders o "
                     "JOIN movements m ON m.id=o.movement_id WHERE m.sku=? ORDER BY o.rowid",
@@ -1771,6 +1773,18 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
                             }
                         )
                         continue
+                    if link["source"] in bling_mirror.MANUAL:
+                        by_hand.setdefault(link["movement_id"], []).append(
+                            {
+                                "tipo": link["source"],
+                                "numero": link["number"],
+                                "quantidade": link["quantity"],
+                                "observacao": link.get("note") or "",
+                                "quem": link.get("who") or "",
+                                "lancada_em": link.get("shipped_at"),
+                            }
+                        )
+                        continue
                     linked.setdefault(link["movement_id"], []).append(
                         {
                             "number": link["number"],
@@ -1779,7 +1793,7 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
                         }
                     )
             except sqlite3.OperationalError:
-                linked, moved = {}, {}
+                linked, moved, by_hand = {}, {}, {}
             running, items = Decimal(0), []
             for row in rows:
                 running += Decimal(row["physical_delta"])
@@ -1788,6 +1802,7 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
                     "balance": str(running),
                     "orders": linked.get(row["id"], []),
                     "transferencias": moved.get(row["id"], []),
+                    "manuais": by_hand.get(row["id"], []),
                 }
                 payload = json.loads(item.pop("payload") or "{}")
                 item["purchase_price"] = payload.get("purchase_price") or None
@@ -1814,6 +1829,25 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
             "sku": sku,
             "depot": depot,
         }
+
+    # M-253 (02/12/2026): Estoque › Movimentação. Read only, asked by DaVinci's server over the
+    # internal network: the screen calls DaVinci's /api/estoque/movimentacao*, which fence each
+    # person by tag (this ERP has no tags per person).
+    @app.get("/api/erp-local/movimentacao")
+    def movement_summary(de: str = "", ate: str = ""):
+        from app.erp_local import movement_report
+
+        with erp.connection() as db:
+            db.execute("BEGIN")
+            return movement_report.summary(db, de, ate)
+
+    @app.get("/api/erp-local/movimentacao/lancamentos")
+    def movement_postings(sku: str = "", de: str = "", ate: str = ""):
+        from app.erp_local import movement_report
+
+        with erp.connection() as db:
+            db.execute("BEGIN")
+            return movement_report.postings(db, sku[:120], de, ate)
 
     @app.get("/api/erp-local/orders/{order_id}/print")
     def print_one_order(order_id: str, mode: str = "detail"):

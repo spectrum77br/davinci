@@ -711,8 +711,9 @@ def test_m245_transferencias_is_empty_before_the_first_round_and_on_an_old_links
 
 def test_m245_only_the_mirror_and_the_stock_route_read_the_links():
     """Who reads movement_orders must not take "T12" for a sale: today only the mirror (its
-    sales count a transfer's units as taken) and /stock-movements (transferencias apart). A new
-    reader has to be looked at, and added here."""
+    sales count a transfer's units as taken), /stock-movements (transferencias apart) and, since
+    M-253, the Movimentação's read (movement_report: each link by its source, "E3"/"S7"/"T12"
+    never as a sale). A new reader has to be looked at, and added here."""
     from pathlib import Path
 
     root = Path(bling_mirror.__file__).resolve().parents[1]
@@ -722,4 +723,8 @@ def test_m245_only_the_mirror_and_the_stock_route_read_the_links():
         if path.suffix in {".py", ".js", ".sql", ".html"}
         and "movement_orders" in path.read_text(encoding="utf-8", errors="ignore")
     )
-    assert readers == ["erp_local/api.py", "erp_local/bling_mirror.py"]
+    assert readers == [
+        "erp_local/api.py",
+        "erp_local/bling_mirror.py",
+        "erp_local/movement_report.py",
+    ]

@@ -34,7 +34,7 @@ async function loadCatalogLists(){
  catalogLists=next;
  if(page==='products'&&!editingProduct&&!document.activeElement?.matches?.('#catalog-search [name=query],[data-bar-menu-box] input,[data-bar-menu-box] select'))render();
 }
-window.addEventListener('focus',()=>{if(page==='products'&&state)loadCatalogLists();});
+window.addEventListener('focus',()=>{if(page==='products'&&productsView!=='movimentacao'&&state)loadCatalogLists();}); // M-256: a aba Movimentação não lê /api/produto-*
 // Em ordem alfabética; guardadas até a lista mudar (o filtro passa por milhares de produtos).
 let catalogSorted={},catalogSortedFrom;
 function catalogListOf(key){
@@ -270,6 +270,19 @@ function p2ColumnSet(keys,shown){
  try{localStorage.setItem(P2_COLUMNS_KEY,JSON.stringify(Object.fromEntries(p2ListColumns.map(c=>[c.key,p2ColumnShown(c.key)]))));}catch(_){}
 }
 const p2VisibleColumns=()=>p2ListColumns.filter(c=>p2ColumnShown(c.key));
+// M-255 (02/12/2026): "Tabela de estoque", a caixinha no fim do Layout (depois de todas as colunas). Não é
+// coluna: fica fora de p2ListColumns, do Excel e de erp.produtos2.colunas, "Marcar todas" e "Limpar" não
+// mexem nela e ela não acende o Layout. Ligada, o quadro de estoque da direita fica sempre (como antes);
+// desligada, ele só aparece com um produto aberto (product-stock.js). Guardada neste navegador, na chave
+// própria ("1" ou "0"); sem escolha, valor inválido ou navegador que não guarda: desligada, e o que a
+// pessoa escolher vale até recarregar a página.
+const P2_SIDE_TABLE_KEY='erp.produtos2.tabela_estoque';
+let p2SideTable=null;
+function p2SideTableOn(){
+ if(p2SideTable===null){p2SideTable=false;try{p2SideTable=localStorage.getItem(P2_SIDE_TABLE_KEY)==='1';}catch(_){}}
+ return p2SideTable;
+}
+function p2SideTableSet(on){p2SideTable=!!on;try{localStorage.setItem(P2_SIDE_TABLE_KEY,on?'1':'0');}catch(_){}}
 // Depois de cada desenho (app.js render): a largura mínima da tabela = seleção + 280px de Descrição +
 // as colunas à vista. Pelo CSSOM (a política do ERP não aceita style="" no HTML).
 function p2ListSize(){
@@ -299,6 +312,10 @@ function p2RulesItems(){
  return out;
 }
 function p2RulesEnsure(){
+ // M-255: o começo de cada desenho da lista Produtos (catalog.js, ownProductsPage): antes das linhas, o
+ // quadro de estoque confere se continua aberto (product-stock.js), para a linha azul-clara e o contorno
+ // já saírem certos. A aba Produto x Anúncio também chama esta função: lá não há quadro.
+ if(productsView==='products')sideStockSync();
  if(typeof productRulesChanged!=='undefined'&&productRulesChanged){productRulesChanged=false;p2Rules.stale=true;}
  if(p2RulesSeen===state&&!p2Rules.stale)return;
  p2RulesSeen=state;
@@ -783,7 +800,10 @@ function productLayoutMenu(){
   const link=filter?`<button type="button" class="p2-layout-link${on?' is-on':''}" data-layout-filter="${c.key}" aria-expanded="${expanded}" aria-label="${on?'Filtro ligado':'Filtrar'}: ${esc(c.label)}">${on?'Filtro ligado':'Filtrar'}</button>`:'';
   return `<div class="p2-layout-row" data-layout-row="${c.key}"><label><input type="checkbox" data-layout-column="${c.key}" ${p2ColumnShown(c.key)?'checked':''}>${esc(c.label)}</label>${link}</div>${expanded?p2FilterBox(c.key):''}`;
  };
- const menu=open?`<div class="catalog-bar-menu p2-layout-menu" data-bar-menu-box="layout" role="group" aria-label="Layout"><div class="catalog-bar-menu-head"><button type="button" data-layout-all>Marcar todas</button><span aria-hidden="true">·</span><button type="button" data-layout-none>Limpar</button></div><div class="p2-layout-options">${p2ListColumns.map(row).join('')}</div></div>`:'';
+ // M-255: depois das colunas, um traço fino e a caixinha "Tabela de estoque", igual às das colunas, sem
+ // "Filtrar" e com atributo próprio (não é data-layout-column).
+ const sideTable=open?`<div class="p2-layout-extra"><div class="p2-layout-row"><label><input type="checkbox" data-layout-tabela-estoque ${p2SideTableOn()?'checked':''}>Tabela de estoque</label></div></div>`:'';
+ const menu=open?`<div class="catalog-bar-menu p2-layout-menu" data-bar-menu-box="layout" role="group" aria-label="Layout"><div class="catalog-bar-menu-head"><button type="button" data-layout-all>Marcar todas</button><span aria-hidden="true">·</span><button type="button" data-layout-none>Limpar</button></div><div class="p2-layout-options">${p2ListColumns.map(row).join('')}</div>${sideTable}</div>`:'';
  return `<div class="catalog-bar-filter" data-bar-menu-wrap><button type="button" class="catalog-bar-button${p2LayoutFiltered()?' is-filtered':''}" data-bar-menu="layout" aria-haspopup="true" aria-expanded="${open}" title="Escolher as colunas que a lista mostra">Layout${catalogBarIcons.down}</button>${menu}</div>`;
 }
 
@@ -1133,6 +1153,8 @@ document.addEventListener('change',e=>{
  // Layout: liga/desliga a coluna (lembrado neste navegador); a lista não muda de página.
  const column=e.target.closest('[data-layout-column]');
  if(column){p2ColumnSet([column.dataset.layoutColumn],column.checked);render();p2Refocus(p2Sel('data-layout-column',column.dataset.layoutColumn));return;}
+ // M-255: "Tabela de estoque" vale na hora, com o menu aberto (product-stock.js, sideStockTableChanged).
+ if(e.target.matches('[data-layout-tabela-estoque]')){sideStockTableChanged(e.target.checked);p2Refocus('[data-layout-tabela-estoque]');return;}
  const value=e.target.closest('[data-layout-value]');
  if(value){const key=value.dataset.layoutValue,off=new Set(p2OffOf(key));if(value.checked)off.delete(value.value);else off.add(value.value);p2OffSet(key,off);p2LayoutChanged(p2Sel('data-layout-value',key,value.value));return;}
  if(e.target.matches('[data-layout-number]')){p2LayoutNumberTyped(e.target,0);return;}

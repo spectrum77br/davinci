@@ -23,7 +23,7 @@ CREATE TABLE IF NOT EXISTS bling_mirror_orders (
 CREATE TABLE IF NOT EXISTS bling_mirror_items (store_number TEXT PRIMARY KEY, items TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS movement_orders (
  movement_id INTEGER NOT NULL, number TEXT NOT NULL, quantity TEXT NOT NULL, source TEXT NOT NULL,
- shipped_at TEXT, note TEXT, PRIMARY KEY (movement_id, number));
+ shipped_at TEXT, note TEXT, who TEXT, PRIMARY KEY (movement_id, number));
 """
 STOCK_SQL = (
     "SELECT coalesce(json_agg(t),'[]') FROM (SELECT bling_product_id::text AS id,"
@@ -321,9 +321,10 @@ def _when(value):
 
 def _columns(db):
     """The links table's columns as they are now: shipped_at (25/11/2026) is the moment the sale
-    left, or the moment a transfer's side was launched; note is the transfer's note (M-232)."""
+    left, or the moment a transfer's side was launched; note is the transfer's note (M-232); who
+    (M-253, 02/12/2026) is who launched a hand-made entry or exit ("harry potter")."""
     have = {r[1] for r in db.execute("PRAGMA table_info(movement_orders)")}
-    for column in ("shipped_at", "note"):
+    for column in ("shipped_at", "note", "who"):
         if column not in have:
             db.execute(f"ALTER TABLE movement_orders ADD COLUMN {column} TEXT")
 
@@ -410,12 +411,79 @@ def _erp_skus(db, codes):
     return out
 
 
+def _link_sides(db, sides, sources):
+    """Each side goes to the mirror's movement it made, the M-232/M-245 matching, shared by the
+    transfers and (M-253) the entries and exits made by hand. `sides`: (number, ERP code, sign,
+    units, note, first moment, last moment, moment, who, source). A side already linked (in a
+    links row of one of `sources`) is never looked at again, nor moved. One read of the links and
+    one of the movements, whatever the number of products. Returns how many were linked."""
+    marks = ",".join("?" * len(sources))  # only placeholders: the sources go as parameters
+    done = {
+        (r["number"], r["sku"])
+        for r in db.execute(
+            "SELECT o.number,m.sku FROM movement_orders o JOIN movements m "  # noqa: S608
+            f"ON m.id=o.movement_id WHERE o.source IN ({marks})",
+            tuple(sources),
+        )
+    }
+    sides = [s for s in sides if (s[0], s[1]) not in done]
+    if not sides:
+        return 0
+    skus = {side[1] for side in sides}
+    # Each mirror movement of those products with units still free (a link of a sale or of
+    # another side, from this round or an earlier one, already took the rest):
+    # [id, moment, sign, free]. created_at is UTC text: a minute more on the bound keeps the
+    # text order safe, the exact window is checked on the moments themselves.
+    since = min(side[5] for side in sides) - timedelta(minutes=1)
+    movements = {}
+    for row in db.execute(
+        "SELECT m.id,m.sku,m.created_at,m.physical_delta,(SELECT coalesce(sum(CAST(o.quantity"
+        " AS REAL)),0) FROM movement_orders o WHERE o.movement_id=m.id) AS done FROM "
+        "movements m WHERE m.reason=? AND m.created_at>=?",
+        (REASON, since.isoformat()),
+    ):
+        seen, delta = _when(row["created_at"]), _number(row["physical_delta"])
+        if row["sku"] not in skus or not seen or not delta:
+            continue
+        left = abs(delta) - Decimal(str(row["done"]))
+        if left > 0:
+            movements.setdefault(row["sku"], []).append(
+                [row["id"], seen, 1 if delta > 0 else -1, left]
+            )
+    for sku in movements:
+        movements[sku].sort(key=lambda m: (m[1], m[0]))
+    linked = 0
+    for label, sku, sign, units, note, first, last, moment, who, source in sorted(
+        sides, key=lambda s: (s[7], s[0])
+    ):
+        if (label, sku) in done:
+            continue
+        free = [
+            m for m in movements.get(sku, []) if m[2] == sign and m[3] > 0 and first <= m[1] <= last
+        ]
+        # The same size first; without it the first larger, taking only the side's units.
+        chosen = next((m for m in free if m[3] == units), None)
+        if chosen is None:
+            chosen = next((m for m in free if m[3] > units), None)
+        if chosen is None:
+            continue
+        at = moment.isoformat(timespec="seconds")
+        db.execute(
+            "INSERT INTO movement_orders(movement_id,number,quantity,source,shipped_at,note,who) "
+            "VALUES (?,?,?,?,?,?,?) ON CONFLICT(movement_id,number) DO NOTHING",
+            (chosen[0], label, str(units), source, at, note, who),
+        )
+        chosen[3] -= units
+        done.add((label, sku))
+        linked += 1
+    return linked
+
+
 def transfers(erp, reader=read_local, now=None):
     """Each side of a recent transfer gets the mirror's movement it made (see TRANSFERS_SQL).
     M-245: no read per product; the transfers, the products and the movements are read once."""
     now = now or datetime.fromisoformat(erp.now())
     sides = _sides(reader(TRANSFERS_SQL), now)
-    linked = 0
     with erp.connection() as db:
         db.executescript(SCHEMA)
         db.execute("BEGIN IMMEDIATE")
@@ -423,67 +491,163 @@ def transfers(erp, reader=read_local, now=None):
         if not sides:
             db.commit()
             return {"links": 0}
-        done = {
-            (r["number"], r["sku"])
-            for r in db.execute(
-                "SELECT o.number,m.sku FROM movement_orders o JOIN movements m "
-                "ON m.id=o.movement_id WHERE o.source=?",
-                (TRANSFER,),
-            )
-        }
         codes = _erp_skus(db, {side[1] for side in sides})
-        # Each side links once: one already linked is never looked at again (nor moved).
-        sides = [s for s in sides if codes[s[1]] and (s[0], codes[s[1]]) not in done]
+        ready = [
+            (
+                number,
+                codes[code],
+                sign,
+                units,
+                note,
+                moment - EARLY,
+                moment + LATE,
+                moment,
+                None,
+                TRANSFER,
+            )
+            for number, code, sign, units, note, moment in sides
+            if codes[code]
+        ]
+        linked = _link_sides(db, ready, (TRANSFER,)) if ready else 0
+        db.commit()
+    return {"links": linked}
+
+
+# M-253 (02/12/2026): Estoque › painel de estoque › Entrada (estoque_entradas, "Entrada DaVinci
+# #3") and Saída (estoque_saidas, M-252, "Saída DaVinci #7") are one posting each, made by a
+# person. The mirror sees each only as a change of balance ("Ajuste automático"). After the
+# transfers (the same matching, M-245) and before the sales take their units (attribute), each one
+# launched ("ok") in the last 24 hours goes, once, to one free movement of its product the same
+# way (an entry to an entry, an exit to an exit), seen from 2 minutes before its try to 30 after it
+# was launched: one with exactly its units; without it, the first with more, taking only its
+# units. It is written as "E3" or "S7" (never a sale's number), source 'entrada' or 'saida', with
+# who launched it, the note and the moment it was launched. The product is the one the mirror
+# moves for its Bling id (apply_stock); a code alone only when that id is not in the catalog.
+_ENTRIES_PART = (
+    "SELECT 'entrada' AS tipo, e.numero::text AS numero,"
+    " e.sku AS sku, e.bling_product_id::text AS bling_id, e.quantidade::text AS quantidade,"
+    " e.observacao AS observacao, e.criado_por_nome AS quem, e.tentativa_at AS tentativa_at,"
+    " e.lancada_at AS lancada_at FROM davinci.estoque_entradas e"
+    " WHERE e.status = 'ok' AND e.lancada_at >= now() - interval '24 hours'"
+)
+_EXITS_PART = (
+    "SELECT 'saida', s.numero::text, s.sku, s.bling_product_id::text,"
+    " s.quantidade::text, s.observacao, s.criado_por_nome, s.tentativa_at, s.lancada_at"
+    " FROM davinci.estoque_saidas s"
+    " WHERE s.status = 'ok' AND s.lancada_at >= now() - interval '24 hours'"
+)
+# MANUALS_SQL and ENTRIES_SQL are built only from the fixed parts above (no value from outside).
+MANUALS_SQL = f"SELECT coalesce(json_agg(t),'[]') FROM ({_ENTRIES_PART} UNION ALL {_EXITS_PART}) t"  # noqa: S608
+# The exits' table (M-252) comes with its own migration. If that migration did not run with the
+# deploy, MANUALS_SQL fails on the missing table: then the entries alone are read and the sales
+# are not held (there is no exit made by hand to keep from them). Any other failure of the read
+# still holds the sales for the round.
+ENTRIES_SQL = f"SELECT coalesce(json_agg(t),'[]') FROM ({_ENTRIES_PART}) t"  # noqa: S608
+EXITS_MISSING_SQL = "SELECT to_regclass('davinci.estoque_saidas') IS NULL"
+ENTRY, EXIT = "entrada", "saida"
+MANUAL = (ENTRY, EXIT)
+MANUAL_HOURS = timedelta(hours=24)
+
+
+def _manual_sides(rows, now):
+    """Each entry or exit made by hand still to look at, as read: dicts with the number ("E3",
+    "S7"), the code and the Bling id, the sign, the units, the note, who, the window and the
+    moment it was launched. Anything else in the read is left out."""
+    out = []
+    for row in rows or []:
+        if not isinstance(row, dict) or row.get("tipo") not in MANUAL:
+            continue
+        number = str(row.get("numero") or "").strip()
+        units = _number(row.get("quantidade"))
+        launched = _when(row["lancada_at"]) if row.get("lancada_at") else None
+        tried = _when(row["tentativa_at"]) if row.get("tentativa_at") else None
+        if not number.isdigit() or units is None or units <= 0 or not launched:
+            continue
+        if launched < now - MANUAL_HOURS:
+            continue
+        entry = row["tipo"] == ENTRY
+        out.append(
+            {
+                "number": ("E" if entry else "S") + number,
+                "sku": str(row.get("sku") or "").strip(),
+                "bling_id": str(row.get("bling_id") or "").strip(),
+                "sign": 1 if entry else -1,
+                "units": units,
+                "note": str(row.get("observacao") or "").strip()[:500],
+                "who": str(row.get("quem") or "").strip()[:200] or None,
+                "first": min(tried or launched, launched) - EARLY,
+                "last": launched + LATE,
+                "moment": launched,
+                "source": row["tipo"],
+            }
+        )
+    return out
+
+
+def _simple_by_bling_id(db):
+    """Bling id → the ERP's simple product, as the stock mirror moves it (apply_stock)."""
+    out = {}
+    for row in db.execute(
+        "SELECT o.sku,o.data FROM catalog_origin o JOIN products p ON p.sku=o.sku "
+        "WHERE p.kind='simple'"
+    ):
+        try:
+            data = json.loads(row["data"])
+        except (TypeError, ValueError):
+            continue
+        if isinstance(data, dict) and data.get("bling_product_id"):
+            out[str(data["bling_product_id"])] = row["sku"]
+    return out
+
+
+def _manual_rows(reader):
+    """MANUALS_SQL, one read. Only when it fails and the exits' table is not there (its migration
+    did not run), the entries alone (ENTRIES_SQL); otherwise the failure goes up as it came."""
+    try:
+        return reader(MANUALS_SQL)
+    except ERPError as error:
+        try:
+            missing = reader(EXITS_MISSING_SQL) is True
+        except ERPError:
+            missing = False
+        if not missing:
+            raise error from None
+        return reader(ENTRIES_SQL)
+
+
+def manuals(erp, reader=read_local, now=None):
+    """Each entry or exit made by hand gets the mirror's movement it made (see MANUALS_SQL)."""
+    now = now or datetime.fromisoformat(erp.now())
+    sides = _manual_sides(_manual_rows(reader), now)
+    with erp.connection() as db:
+        db.executescript(SCHEMA)
+        db.execute("BEGIN IMMEDIATE")
+        _columns(db)
         if not sides:
             db.commit()
             return {"links": 0}
-        skus = {codes[side[1]] for side in sides}
-        # Each mirror movement of those products with units still free (a link of a sale or of
-        # another transfer, from this round or an earlier one, already took the rest):
-        # [id, moment, sign, free]. created_at is UTC text: a minute more on the bound keeps the
-        # text order safe, the exact window is checked on the moments themselves.
-        since = min(side[5] for side in sides) - EARLY - timedelta(minutes=1)
-        movements = {}
-        for row in db.execute(
-            "SELECT m.id,m.sku,m.created_at,m.physical_delta,(SELECT coalesce(sum(CAST(o.quantity"
-            " AS REAL)),0) FROM movement_orders o WHERE o.movement_id=m.id) AS done FROM "
-            "movements m WHERE m.reason=? AND m.created_at>=?",
-            (REASON, since.isoformat()),
-        ):
-            seen, delta = _when(row["created_at"]), _number(row["physical_delta"])
-            if row["sku"] not in skus or not seen or not delta:
-                continue
-            left = abs(delta) - Decimal(str(row["done"]))
-            if left > 0:
-                movements.setdefault(row["sku"], []).append(
-                    [row["id"], seen, 1 if delta > 0 else -1, left]
+        by_id = _simple_by_bling_id(db)
+        loose = {s["sku"] for s in sides if s["bling_id"] not in by_id and s["sku"]}
+        codes = _erp_skus(db, loose) if loose else {}
+        ready = []
+        for s in sides:
+            sku = by_id.get(s["bling_id"]) or codes.get(s["sku"])
+            if sku:
+                ready.append(
+                    (
+                        s["number"],
+                        sku,
+                        s["sign"],
+                        s["units"],
+                        s["note"],
+                        s["first"],
+                        s["last"],
+                        s["moment"],
+                        s["who"],
+                        s["source"],
+                    )
                 )
-        for sku in movements:
-            movements[sku].sort(key=lambda m: (m[1], m[0]))
-        for number, code, sign, units, note, moment in sorted(sides, key=lambda s: (s[5], s[0])):
-            sku = codes[code]
-            if (number, sku) in done:
-                continue
-            free = [
-                m
-                for m in movements.get(sku, [])
-                if m[2] == sign and m[3] > 0 and moment - EARLY <= m[1] <= moment + LATE
-            ]
-            # The same size first; without it the first larger, taking only the transfer's units.
-            chosen = next((m for m in free if m[3] == units), None)
-            if chosen is None:
-                chosen = next((m for m in free if m[3] > units), None)
-            if chosen is None:
-                continue
-            at = moment.isoformat(timespec="seconds")
-            db.execute(
-                "INSERT INTO movement_orders(movement_id,number,quantity,source,shipped_at,note) "
-                "VALUES (?,?,?,?,?,?) ON CONFLICT(movement_id,number) DO NOTHING",
-                (chosen[0], number, str(units), TRANSFER, at, note),
-            )
-            chosen[3] -= units
-            done.add((number, sku))
-            linked += 1
+        linked = _link_sides(db, ready, MANUAL) if ready else 0
         db.commit()
     return {"links": linked}
 
@@ -575,8 +739,9 @@ def reserving(db, sku):
 
 def run(erp, reader=read_local):
     """One pass: stock and situations, each on its own so one failing keeps the other; then the
-    transfers take their movements (M-232) and each exit still without its sales gets them (not
-    in a round whose transfers' read failed: those sales wait for the next round)."""
+    transfers take their movements (M-232), then the entries and exits made by hand (M-253), and
+    each exit still without its sales gets them (not in a round whose transfers' or hand-made
+    read failed: those sales wait for the next round)."""
     report = {}
     for name, sql, apply in (
         ("estoque", STOCK_SQL, apply_stock),
@@ -594,6 +759,14 @@ def run(erp, reader=read_local):
         # linked now would keep the transfer's exit for good.
         report["transferencias"] = {"state": error.code}
         report["pedidos"] = {"state": "transferencias"}
+        return report
+    try:
+        report["manuais"] = manuals(erp, reader)
+    except ERPError as error:
+        # M-253, as M-245 item 2: the sales never take the units of an entry or exit made by
+        # hand. Without them this round, the sales wait for the next one.
+        report["manuais"] = {"state": error.code}
+        report["pedidos"] = {"state": "manuais"}
         return report
     try:
         report["pedidos"] = attribute(erp, reader)

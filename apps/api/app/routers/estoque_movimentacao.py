@@ -1,0 +1,109 @@
+"""Estoque (antigo Produtos 2) › aba Movimentação (M-253, dono 02/12/2026) — só leitura.
+
+Pede `controle_estoque` ver e, até o ok do Eduardo ou do Thorfinn (pedido do acesso), só
+administrador (403 admin_only). Por baixo, a cerca do Controle de Estoque (`_resolve_tags`, sem
+parâmetro de tag): administrador vê tudo; os outros, só as suas stock_tags (sem nenhuma, 403
+no_stock_tag); código fora da sua lista, exista ou não, 403 tag_not_allowed (administrador, 404
+nao_encontrado). Nada guardado entre pessoas. Regras e fontes em services/estoque_movimentacao.py.
+
+  GET /api/estoque/movimentacao?de=AAAA-MM-DD&ate=AAAA-MM-DD
+      {"data": [{sku, nome, produto_modelo, cor, categoria, situacao, tag, descricao, entrada,
+      saida, saldo, reserva, conferido, conferido_por, conferido_em}], "periodo": {de, ate}}
+  GET /api/estoque/movimentacao/entradas?sku=&de=&ate=
+      [{data_hora, quem, quantidade, observacao}], mais nova primeiro
+  GET /api/estoque/movimentacao/saidas?sku=&de=&ate=
+      [{data_hora, quem, quantidade, observacao, pedido}], mais nova primeiro
+
+Recusas: 422 periodo "Período inválido." (vazio, inválido ou invertido); 503
+movimentacao_indisponivel "Não foi possível ler a movimentação." (ERP fora: nunca zero).
+"""
+
+from __future__ import annotations
+
+from datetime import date
+from typing import Annotated, Any
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.db import get_session
+from app.deps.auth import require_permission
+from app.models import User
+from app.services import estoque_movimentacao as svc
+
+router = APIRouter(prefix="/api/estoque/movimentacao", tags=["estoque"])
+
+Ver = Annotated[User, Depends(require_permission("controle_estoque", "view"))]
+Sessao = Annotated[AsyncSession, Depends(get_session)]
+
+
+def _erro(code: str, message: str, status: int) -> HTTPException:
+    return HTTPException(status, detail={"code": code, "message": message})
+
+
+def _entrar(user: User, de: str | None, ate: str | None) -> tuple[date, date]:
+    if svc.SO_ADMINISTRADOR and not svc.admin(user):
+        raise HTTPException(403, detail={"code": "admin_only"})
+    dias = svc.periodo(de, ate)
+    if dias is None:
+        raise _erro("periodo", svc.PERIODO_INVALIDO, 422)
+    return dias
+
+
+def _fora(user: User) -> HTTPException:
+    if svc.admin(user):
+        return _erro("nao_encontrado", svc.NAO_ENCONTRADO, 404)
+    return HTTPException(403, detail={"code": "tag_not_allowed"})
+
+
+def _erp_fora() -> HTTPException:
+    return _erro("movimentacao_indisponivel", svc.ERP_FORA, 503)
+
+
+@router.get("")
+async def movimentacao(
+    session: Sessao,
+    user: Ver,
+    de: str | None = Query(None),
+    ate: str | None = Query(None),
+) -> dict[str, Any]:
+    inicio, fim = _entrar(user, de, ate)
+    try:
+        data = await svc.lista(session, user, inicio, fim)
+    except svc.ErpForaError:
+        raise _erp_fora() from None
+    return {"data": data, "periodo": {"de": inicio.isoformat(), "ate": fim.isoformat()}}
+
+
+async def _detalhe(
+    session: AsyncSession, user: User, sku: str | None, de: str | None, ate: str | None, sinal: int
+) -> list[dict]:
+    inicio, fim = _entrar(user, de, ate)
+    try:
+        return await svc.lancamentos(session, user, sku or "", inicio, fim, sinal)
+    except svc.ForaDaListaError:
+        raise _fora(user) from None
+    except svc.ErpForaError:
+        raise _erp_fora() from None
+
+
+@router.get("/entradas")
+async def movimentacao_entradas(
+    session: Sessao,
+    user: Ver,
+    sku: str | None = Query(None),
+    de: str | None = Query(None),
+    ate: str | None = Query(None),
+) -> list[dict]:
+    return await _detalhe(session, user, sku, de, ate, 1)
+
+
+@router.get("/saidas")
+async def movimentacao_saidas(
+    session: Sessao,
+    user: Ver,
+    sku: str | None = Query(None),
+    de: str | None = Query(None),
+    ate: str | None = Query(None),
+) -> list[dict]:
+    return await _detalhe(session, user, sku, de, ate, -1)

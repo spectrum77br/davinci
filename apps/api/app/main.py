@@ -54,6 +54,8 @@ from app.routers import discrepancies as discrepancies_router
 from app.routers import email_padroes as email_padroes_router
 from app.routers import estoque as estoque_router
 from app.routers import estoque_entradas as estoque_entradas_router
+from app.routers import estoque_movimentacao as estoque_movimentacao_router
+from app.routers import estoque_saidas as estoque_saidas_router
 from app.routers import estoque_transferencias as estoque_transferencias_router
 from app.routers import faturamento as faturamento_router
 from app.routers import conciliacao as conciliacao_router
@@ -441,6 +443,10 @@ app.include_router(estoque_router.router)
 app.include_router(estoque_transferencias_router.router)
 # Produtos 2 › estoque do produto › "Incluir" (M-43): entrada avulsa no Bling (só admin).
 app.include_router(estoque_entradas_router.router)
+# Estoque › painel de estoque › "Saída" (M-252): saída manual, até o disponível (só admin).
+app.include_router(estoque_saidas_router.router)
+# Estoque › aba Movimentação (M-253): entrada, saída, saldo e conferido por produto e período.
+app.include_router(estoque_movimentacao_router.router)
 app.include_router(faturamento_router.router)
 app.include_router(financeiro_router.router)
 app.include_router(importacao_router.router)

@@ -1,0 +1,638 @@
+"""Estoque (antigo Produtos 2) › aba Movimentação (M-253, dono 02/12/2026) — o servidor.
+
+"Cada tag vai poder ver apenas a sua movimentação": entrada (quem inseriu, data e hora) e saída
+(todos os pedidos) por produto e período, só produtos simples.
+
+De onde vem cada coisa:
+  * Os produtos: os simples ativos do Controle de Estoque (as mesmas cláusulas do GET
+    /api/estoque/produtos, routers/estoque.py), menos os que o ERP diz que são serviço.
+  * Nome, categoria e situação: os do ERP, como a lista Produtos mostra; Cor, Produto modelo,
+    Condição e os dados da China: os do cadastro do DaVinci (os mesmos de POST
+    /api/produto-regras/lista, sem pedir a permissão da Tabela de Preços).
+  * Entrada e saída: os lançamentos FÍSICOS do ERP (o espelho do Bling), nos dias de Brasília;
+    fora a reserva (físico 0) e o "saldo e reserva de abertura" (05/11). O banco do ERP é outro:
+    o servidor pergunta ao serviço `erp` pela rede interna (settings.erp_interno_url, como
+    services/produto_cadastros.py), em duas rotas só de leitura (erp_local/movement_report.py).
+    Uma pergunta para a lista inteira, nunca uma por produto.
+  * Saldo (físico) e reserva: os de agora do Controle de Estoque (products.stock + reserva).
+  * Conferido: a marca mais nova do período em stock_checks (aba Estoque), com a mesma regra de
+    quem vê do Controle de Estoque; basta um dia.
+  * O detalhe de um produto: cada venda é uma linha por pedido (hora em que saiu, quem vazio);
+    entrada/saída manual (E3/S7, M-252) e transferência (T12, M-245) ligadas pelo espelho
+    trazem a hora, o nome e a observação delas; o resto do lançamento é "Ajuste automático".
+    A soma é sempre a da lista.
+"""
+
+from __future__ import annotations
+
+import re
+import unicodedata
+from dataclasses import dataclass
+from datetime import UTC, date, datetime
+from decimal import Decimal, InvalidOperation
+from typing import Any
+from zoneinfo import ZoneInfo
+
+import httpx
+import structlog
+from sqlalchemy import and_, func, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.config import get_settings
+from app.models import (
+    EstoqueTransferencia,
+    Product,
+    ProdutoCadastro,
+    ProdutoRegra,
+    ProdutoRegraCondicao,
+    User,
+    UserRole,
+)
+from app.models.stock_check import StockCheck
+from app.services import produto_composicao as pcomp
+from app.services import produto_modelo_mala as pmm
+from app.services.produto_cadastros import ordem as ordem_nome
+from app.services.produto_regras import base_valida
+from app.services.sku_tag_envio import tag_do_sku, tags_de_envio
+from app.services.sku_tags import sql_clause_for_tag
+
+logger = structlog.get_logger()
+
+BRT = ZoneInfo("America/Sao_Paulo")
+
+# Até o ok do Eduardo ou do Thorfinn (pedido do acesso), só administrador (403 admin_only). A
+# cerca por tag já vale por baixo: com isto em False, quem tem stock_tags vê só as suas.
+SO_ADMINISTRADOR = True
+
+PERIODO_INVALIDO = "Período inválido."
+ERP_FORA = "Não foi possível ler a movimentação."
+NAO_ENCONTRADO = "Produto não encontrado."
+AJUSTE = "Ajuste automático"
+
+ATOR_ERP = "davinci-api/movimentacao"  # cabeçalho HTTP: só ASCII
+TIMEOUT_ERP = 25.0
+ROTA_LISTA = "/api/erp-local/movimentacao"
+ROTA_LANCAMENTOS = "/api/erp-local/movimentacao/lancamentos"
+
+# Origem de cada ligação no espelho (erp_local/bling_mirror.py).
+VENDA, TRANSFERENCIA, MANUAIS = "envio", "transferencia", ("entrada", "saida")
+
+_DIA = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+# Os testes ligam aqui o próprio app do ERP (httpx.ASGITransport); em produção, a rede.
+_TRANSPORTE_ERP: httpx.AsyncBaseTransport | None = None
+
+
+class ErpForaError(Exception):
+    """O ERP não respondeu, ou respondeu algo que não dá para ler: a tela recebe 503, nunca 0."""
+
+
+def periodo(de: str | None, ate: str | None) -> tuple[date, date] | None:
+    """(de, ate) ou None: vazio, data que não existe, fora de AAAA-MM-DD ou invertido."""
+    dias = []
+    for valor in (de, ate):
+        texto = (valor or "").strip()
+        if not _DIA.match(texto):
+            return None
+        try:
+            dias.append(date.fromisoformat(texto))
+        except ValueError:
+            return None
+    if dias[0] > dias[1]:
+        return None
+    return dias[0], dias[1]
+
+
+async def ler_erp(rota: str, params: dict[str, str]) -> dict:
+    """GET numa rota só de leitura do ERP, pela rede interna. Como services/produto_cadastros.py:
+    o ERP confia em X-ERP-Actor/X-ERP-Role só porque o Caddy os apaga do navegador; aqui a API
+    se apresenta como uma pessoa comum (papel "user"), que só lê."""
+    url = get_settings().erp_interno_url.rstrip("/") + rota
+    try:
+        async with httpx.AsyncClient(timeout=TIMEOUT_ERP, transport=_TRANSPORTE_ERP) as client:
+            r = await client.get(
+                url, params=params, headers={"X-ERP-Actor": ATOR_ERP, "X-ERP-Role": "user"}
+            )
+        if r.status_code != 200:
+            logger.warning("estoque_movimentacao.erp_resposta", rota=rota, status=r.status_code)
+            raise ErpForaError
+        dados = r.json()
+    except (httpx.HTTPError, ValueError) as e:
+        logger.warning("estoque_movimentacao.erp_fora", rota=rota, erro=type(e).__name__)
+        raise ErpForaError from None
+    if not isinstance(dados, dict):
+        raise ErpForaError
+    return dados
+
+
+def _dec(v: Any) -> Decimal:
+    try:
+        d = Decimal(str(v))
+    except (InvalidOperation, TypeError, ValueError):
+        raise ErpForaError from None
+    if not d.is_finite():
+        raise ErpForaError
+    return d
+
+
+def _num(d: Decimal) -> int | float:
+    """Número da resposta: inteiro quando é inteiro (o normal), senão decimal."""
+    return int(d) if d == d.to_integral_value() else float(d)
+
+
+def _iso(momento: datetime) -> str:
+    """Hora ISO com fuso, no de Brasília."""
+    return momento.astimezone(BRT).isoformat(timespec="seconds")
+
+
+def _momento(v: Any) -> datetime | None:
+    try:
+        m = datetime.fromisoformat(str(v))
+    except (TypeError, ValueError):
+        return None
+    return m.astimezone(UTC) if m.tzinfo else None
+
+
+# ------------------------------------------------------------------ título limpo (a Descrição)
+# Porte de erp_local/static/product-title.js (tituloLimpo), a Descrição da lista Produtos: a do
+# p2TituloOf com as colunas Cor e Produto modelo à vista e sem Condição (o nome sem a cor e sem o
+# que os dados da China já guardam no parêntese do fornecedor). As regras estão comentadas lá.
+
+_TITULO_CONDICOES = {"avulso": ("AVULSO",), "salvado": ("SALVADO", "AVARIADO")}
+_TITULO_COR_APELIDOS = {"azul tiffany": ("tiffany",), "burgundy": ("bordo",)}
+_TITULO_COND_FIM = re.compile(r"\s+(AVULSO|SALVADO|AVARIADO)$", re.IGNORECASE)
+_TITULO_PAREN_FIM = re.compile(r"\s*\([^()]*\)$")
+# Tag de envio que a lista mostra sem tag no código (p2TagCondicao), na ordem em que valem.
+_TAG_CONDICOES = ("salvado", "avulso")
+
+
+def titulo_norm(v: Any) -> str:
+    texto = unicodedata.normalize("NFD", "" if v is None else str(v))
+    texto = "".join(c for c in texto if not 0x300 <= ord(c) <= 0x36F)
+    return re.sub(r"\s+", " ", texto.lower()).strip()
+
+
+def _chave(v: Any) -> str:
+    return re.sub(r"[\s-]+", "", titulo_norm(v))
+
+
+def _paren_china(paren: str, china: dict) -> str | None:
+    modelo, cor = _chave(china.get("modelo")), _chave(china.get("cor"))
+    fornecedor = _chave(china.get("fornecedor"))
+    partes = [x.strip() for x in paren[1:-1].split(" - ")]
+    fica = [True] * len(partes)
+    sigla = _chave(partes[0])
+    tem_sigla = len(sigla) > 1 and fornecedor.startswith(sigla)
+    tirou = False
+    for campo, com_sigla in ((modelo, tem_sigla), (cor, False)):
+        if not campo:
+            continue
+        for n, x in enumerate(partes):
+            if fica[n] and (
+                _chave(x) == campo or (com_sigla and n > 0 and sigla + _chave(x) == campo)
+            ):
+                fica[n] = False
+                tirou = True
+                break
+    if not tirou:
+        return None
+    if fica[0] and tem_sigla:
+        fica[0] = False
+    sobra = [x for n, x in enumerate(partes) if fica[n]]
+    return f"({' - '.join(sobra)})" if sobra else ""
+
+
+def _mesma_cor(texto: str, cor: str) -> bool:
+    a, b = titulo_norm(texto).split(" "), titulo_norm(cor).split(" ")
+    return (
+        bool(b[0])
+        and len(a) == len(b)
+        and all(
+            w == b[i]
+            or (len(w) > 1 and w.endswith("a") and b[i].endswith("o") and w[:-1] == b[i][:-1])
+            for i, w in enumerate(a)
+        )
+    )
+
+
+def titulo_limpo(
+    nome: Any, cor_nome: Any = None, condicoes: list[str] | None = None, china: Any = None
+) -> str:
+    """tituloLimpo(nome, corNome, condicoesNomes, china).texto."""
+    original = "" if nome is None else str(nome)
+    cor = titulo_norm(cor_nome)
+    marcadas = {titulo_norm(c) for c in condicoes or []}
+    tira = {w for k, ws in _TITULO_CONDICOES.items() if k in marcadas for w in ws}
+    com_china = isinstance(china, dict) and bool(
+        _chave(china.get("modelo")) or _chave(china.get("cor"))
+    )
+    if not cor and not tira and not com_china:
+        return original
+    t = re.sub(r"\s+", " ", original).strip()
+    tirou_cor = tirou_condicao = tirou_china = tirou_salvado = paren = False
+    fim: list[str] = []
+    while True:
+        m = _TITULO_COND_FIM.search(t)
+        if m:
+            w = m.group(1).upper()
+            if w in tira:
+                tirou_condicao = True
+                if w != "AVULSO":
+                    tirou_salvado = True
+            else:
+                fim.insert(0, m.group(1))
+            t = t[: m.start()]
+            continue
+        m = None if paren else _TITULO_PAREN_FIM.search(t)
+        if m:
+            paren = True
+            texto = m.group(0).strip()
+            sem = _paren_china(texto, china) if com_china else None
+            if sem is not None:
+                tirou_china = True
+                texto = sem
+            if texto:
+                fim.insert(0, texto)
+            t = t[: m.start()]
+            continue
+        break
+    if tirou_salvado:
+        fim = [x for x in fim if not re.fullmatch("AVULSO", x, re.IGNORECASE)]
+    if cor:
+        mais = t.find(" + ")
+        principal, resto = (t, "") if mais < 0 else (t[:mais], t[mais:])
+        traco = principal.rfind(" - ")
+        sem_cor: str | None = None
+        cores = [cor, *_TITULO_COR_APELIDOS.get(cor, ())]
+        if traco >= 0:
+            if any(_mesma_cor(principal[traco + 3 :], c) for c in cores):
+                sem_cor = principal[:traco]
+        else:
+            palavras = principal.split(" ")
+            for c in cores:
+                n = len(c.split(" "))
+                if len(palavras) > n and _mesma_cor(" ".join(palavras[-n:]), c):
+                    sem_cor = re.sub(r"[\s-]+$", "", " ".join(palavras[:-n]))
+                    break
+        if sem_cor is not None and sem_cor.strip():
+            t = sem_cor.rstrip() + resto
+            tirou_cor = True
+    if (not tirou_cor and not tirou_condicao and not tirou_china) or not t.strip():
+        return original
+    return " ".join([t.strip(), *fim])
+
+
+# ------------------------------------------------------------------ cerca e produtos
+
+
+def tags_do_usuario(user: User) -> list[str] | None:
+    """A cerca do Controle de Estoque, sem parâmetro de tag: None = administrador (tudo); senão
+    as stock_tags dele (sem nenhuma: 403 no_stock_tag)."""
+    from app.routers.estoque import _resolve_tags
+
+    return _resolve_tags(user, None)
+
+
+def _onde_produtos(tags: list[str] | None) -> list:
+    """As cláusulas do GET /api/estoque/produtos (simples ativos, sem "+", sem os números de
+    caixa), com a cerca por tag; sem o filtro com/sem estoque."""
+    from app.routers.estoque import _active_simple_product_clauses, _baseline_sku_exclusions
+
+    onde = [
+        *_active_simple_product_clauses(),
+        Product.sku.notlike("%+%"),
+        *_baseline_sku_exclusions(Product.sku),
+    ]
+    if tags is not None:
+        onde.append(or_(*[sql_clause_for_tag(Product.sku, t) for t in tags]))
+    return onde
+
+
+def _no_erp(sku: str, erp: dict[str, dict], minusculos: dict[str, list[str]]) -> dict | None:
+    """O produto como o ERP o guarda: o mesmo código, ou o único que só muda nas maiúsculas
+    (a mesma regra de erp_local/movement_report.code)."""
+    if sku in erp:
+        return erp[sku]
+    achados = minusculos.get(sku.lower(), [])
+    return erp[achados[0]] if len(achados) == 1 else None
+
+
+@dataclass
+class Cadastro:
+    cor: str | None
+    produto_modelo: str | None
+    condicoes: list[str]
+    china: dict | None
+
+
+async def _cadastros(session: AsyncSession, skus: list[str]) -> tuple[dict[str, Cadastro], list]:
+    """Cor, Produto modelo, Condições e dados da China de cada código, como a lista Produtos os
+    recebe de POST /api/produto-regras/lista — uma consulta para a lista inteira por tabela."""
+    tags = await tags_de_envio(session)
+    bases = {sku: b for sku in skus if (b := base_valida(sku, tags))}
+    unicas = sorted(set(bases.values()))
+    regras: dict[str, ProdutoRegra] = {}
+    marcadas: dict[str, list[str]] = {}
+    nomes: dict[Any, str] = {}
+    if unicas:
+        regras = {
+            r.sku_base: r
+            for r in (
+                await session.execute(select(ProdutoRegra).where(ProdutoRegra.sku_base.in_(unicas)))
+            ).scalars()
+        }
+        cor_ids = sorted({r.cor_id for r in regras.values() if r.cor_id}, key=str)
+        if cor_ids:
+            nomes = dict(
+                (
+                    await session.execute(
+                        select(ProdutoCadastro.id, ProdutoCadastro.nome).where(
+                            ProdutoCadastro.id.in_(cor_ids)
+                        )
+                    )
+                ).all()
+            )
+        lidas: dict[str, list[str]] = {}
+        for b, nome in (
+            await session.execute(
+                select(ProdutoRegraCondicao.sku_base, ProdutoCadastro.nome)
+                .join(ProdutoCadastro, ProdutoCadastro.id == ProdutoRegraCondicao.condicao_id)
+                .where(ProdutoRegraCondicao.sku_base.in_(unicas))
+            )
+        ).all():
+            lidas.setdefault(b, []).append(nome)
+        marcadas = {b: sorted(v, key=ordem_nome) for b, v in lidas.items()}
+    catalogo = await pcomp.carregar(session, tags)
+    china = await pmm.carregar_china(session)
+    out: dict[str, Cadastro] = {}
+    for sku in skus:
+        base = bases.get(sku)
+        regra = regras.get(base) if base else None
+        modelo = (
+            catalogo.modelos.get(regra.produto_modelo_id)
+            if regra is not None and regra.produto_modelo_id is not None
+            else None
+        )
+        out[sku] = Cadastro(
+            cor=nomes.get(regra.cor_id) if regra is not None and regra.cor_id else None,
+            produto_modelo=((modelo.nome or "").strip() or None) if modelo is not None else None,
+            condicoes=marcadas.get(base, []) if base else [],
+            china=china.do_produto(sku).out(),
+        )
+    return out, tags
+
+
+def _tag_mostrada(sku: str, tags: list[str], condicoes: list[str]) -> str | None:
+    """p2TagShown: a tag de envio do código; sem ela, "salvado"/"avulso" pela Condição."""
+    tag = tag_do_sku(sku, tags)
+    if tag:
+        return tag
+    nomes = {titulo_norm(c) for c in condicoes}
+    return next((c for c in _TAG_CONDICOES if c in nomes), None)
+
+
+async def _conferidos(
+    session: AsyncSession, user: User, skus: list[str], de: date, ate: date
+) -> dict[str, tuple[str | None, datetime]]:
+    """A marca de conferido mais nova do período por código (aba Estoque): {sku: (quem, quando)}.
+    Quem vê as de todos (administrador ou controle_estoque_see_all) vê a de qualquer pessoa; os
+    outros, só as suas (a regra de routers/estoque.py)."""
+    from app.routers.estoque import _user_sees_all_checks
+
+    if not skus:
+        return {}
+    onde = [
+        StockCheck.section == "estoque",
+        StockCheck.reference_date >= de,
+        StockCheck.reference_date <= ate,
+        StockCheck.conferido.is_(True),
+        StockCheck.reference_id.in_(skus),
+    ]
+    if not _user_sees_all_checks(user):
+        onde.append(StockCheck.user_id == user.id)
+    linhas = (
+        await session.execute(
+            select(StockCheck.reference_id, StockCheck.updated_at, User.name, User.email)
+            .join(User, User.id == StockCheck.user_id)
+            .where(and_(*onde))
+            .order_by(StockCheck.reference_id, StockCheck.updated_at.desc())
+            .distinct(StockCheck.reference_id)
+        )
+    ).all()
+    return {
+        r.reference_id: ((r.name or "").strip() or r.email or None, r.updated_at) for r in linhas
+    }
+
+
+async def lista(session: AsyncSession, user: User, de: date, ate: date) -> list[dict]:
+    """Uma linha por produto (mesmo sem movimento), só os campos do pedido (vazio null, número 0),
+    em ordem de código."""
+    tags = tags_do_usuario(user)
+    produtos = (
+        await session.execute(
+            select(Product.sku, Product.name, Product.stock, Product.reserved_stock)
+            .where(and_(*_onde_produtos(tags)))
+            .order_by(Product.sku)
+        )
+    ).all()
+    dados = await ler_erp(ROTA_LISTA, {"de": de.isoformat(), "ate": ate.isoformat()})
+    linhas_erp = dados.get("produtos")
+    if not isinstance(linhas_erp, list):
+        raise ErpForaError
+    erp: dict[str, dict] = {}
+    minusculos: dict[str, list[str]] = {}
+    for item in linhas_erp:
+        if not isinstance(item, dict) or not isinstance(item.get("sku"), str):
+            raise ErpForaError
+        erp[item["sku"]] = item
+        minusculos.setdefault(item["sku"].lower(), []).append(item["sku"])
+
+    escolhidos = []
+    for p in produtos:
+        if not p.sku:
+            continue
+        no_erp = _no_erp(p.sku, erp, minusculos)
+        if no_erp is not None and no_erp.get("tipo") == "service":
+            continue  # serviço não tem estoque (kind do ERP)
+        escolhidos.append((p, no_erp))
+    skus = [p.sku for p, _ in escolhidos]
+
+    cadastros: dict[str, Cadastro] = {}
+    tags_envio: list[str] = []
+    try:
+        async with session.begin_nested():
+            cadastros, tags_envio = await _cadastros(session, skus)
+    except Exception as e:  # noqa: BLE001 — sem o cadastro, a Descrição é o nome (em dúvida)
+        logger.warning("estoque_movimentacao.cadastro_falhou", erro=type(e).__name__)
+        cadastros = {}
+    conferidos = await _conferidos(session, user, skus, de, ate)
+
+    out: list[dict] = []
+    for p, no_erp in escolhidos:
+        nome = (no_erp or {}).get("nome") or p.name or None
+        c = cadastros.get(p.sku)
+        # p2TituloOf com Cor e Produto modelo à vista, sem Condição; em dúvida, o nome.
+        descricao = (titulo_limpo(nome, c.cor, [], c.china) if c else nome) if nome else None
+        marca = conferidos.get(p.sku)
+        reserva = int(p.reserved_stock or 0)
+        out.append(
+            {
+                "sku": p.sku,
+                "nome": nome,
+                "produto_modelo": c.produto_modelo if c else None,
+                "cor": c.cor if c else None,
+                "categoria": (no_erp or {}).get("categoria") or None,
+                "situacao": (no_erp or {}).get("situacao") or "Ativo",
+                "tag": _tag_mostrada(p.sku, tags_envio, c.condicoes) if c else None,
+                "descricao": descricao or None,
+                "entrada": _num(_dec(no_erp.get("entrada", 0))) if no_erp else 0,
+                "saida": _num(_dec(no_erp.get("saida", 0))) if no_erp else 0,
+                "saldo": int(p.stock or 0) + reserva,
+                "reserva": reserva,
+                "conferido": marca is not None,
+                "conferido_por": marca[0] if marca else None,
+                "conferido_em": _iso(marca[1]) if marca else None,
+            }
+        )
+    return out
+
+
+# ------------------------------------------------------------------ detalhe de um produto
+
+
+class ForaDaListaError(Exception):
+    """O código não está na lista de quem pede (exista ou não)."""
+
+
+async def _produto_da_lista(session: AsyncSession, tags: list[str] | None, sku: str) -> str:
+    """O código como o Controle de Estoque o guarda, se ele está na lista de quem pede."""
+    texto = (sku or "").strip()
+    if not texto or len(texto) > 120:
+        raise ForaDaListaError
+    achados = (
+        (
+            await session.execute(
+                select(Product.sku).where(
+                    and_(*_onde_produtos(tags), func.lower(Product.sku) == texto.lower())
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if texto in achados:
+        return texto
+    if len(achados) == 1:
+        return achados[0]
+    raise ForaDaListaError
+
+
+async def _nomes_das_transferencias(session: AsyncSession, numeros: set[int]) -> dict[int, str]:
+    if not numeros:
+        return {}
+    return {
+        n: nome
+        for n, nome in (
+            await session.execute(
+                select(EstoqueTransferencia.numero, EstoqueTransferencia.criado_por_nome).where(
+                    EstoqueTransferencia.numero.in_(sorted(numeros))
+                )
+            )
+        ).all()
+        if nome
+    }
+
+
+async def lancamentos(
+    session: AsyncSession, user: User, sku: str, de: date, ate: date, sinal: int
+) -> list[dict]:
+    """As entradas (sinal 1) ou as saídas (-1) de um produto no período, mais nova primeiro:
+    [{data_hora, quem, quantidade, observacao}] (+ pedido nas saídas). Levanta ForaDaListaError."""
+    tags = tags_do_usuario(user)
+    codigo = await _produto_da_lista(session, tags, sku)
+    dados = await ler_erp(
+        ROTA_LANCAMENTOS, {"sku": codigo, "de": de.isoformat(), "ate": ate.isoformat()}
+    )
+    postados = dados.get("lancamentos")
+    if not isinstance(postados, list):
+        raise ErpForaError
+    if dados.get("tipo") == "service":
+        raise ForaDaListaError
+
+    linhas: list[dict] = []
+    vendas: dict[str, dict] = {}
+    transferencias: list[tuple[dict, int]] = []
+    for lanc in postados:
+        if not isinstance(lanc, dict):
+            raise ErpForaError
+        fisico = _dec(lanc.get("fisico"))
+        criado = _momento(lanc.get("criado_em"))
+        if criado is None:
+            raise ErpForaError
+        if (fisico > 0) != (sinal > 0):
+            continue
+        total, usado = abs(fisico), Decimal(0)
+        for v in lanc.get("vinculos") or []:
+            if not isinstance(v, dict):
+                raise ErpForaError
+            origem = v.get("origem")
+            if origem not in (VENDA, TRANSFERENCIA, *MANUAIS):
+                continue  # o que não se sabe explicar fica no "Ajuste automático"
+            qtd = _dec(v.get("quantidade"))
+            usado += qtd
+            hora = _momento(v.get("hora")) or criado
+            if origem == VENDA:
+                pedido = str(v.get("numero") or "")
+                venda = vendas.setdefault(
+                    pedido, {"momento": hora, "quantidade": Decimal(0), "pedido": pedido}
+                )
+                venda["quantidade"] += qtd
+                venda["momento"] = max(venda["momento"], hora)
+                continue
+            linha = {
+                "momento": hora,
+                "quem": (v.get("quem") or "").strip() or None,
+                "quantidade": qtd,
+                "observacao": (v.get("observacao") or "").strip() or None,
+            }
+            linhas.append(linha)
+            numero = str(v.get("numero") or "")
+            if origem == TRANSFERENCIA and numero[1:].isdigit():
+                transferencias.append((linha, int(numero[1:])))
+        resto = total - usado
+        if resto > 0:
+            linhas.append(
+                {"momento": criado, "quem": None, "quantidade": resto, "observacao": AJUSTE}
+            )
+
+    # Transferência ligada (M-245): o nome de quem a lançou (T12: da transferência 12).
+    nomes = await _nomes_das_transferencias(session, {n for _, n in transferencias})
+    for linha, numero in transferencias:
+        linha["quem"] = nomes.get(numero)
+
+    for venda in vendas.values():
+        linhas.append(
+            {
+                "momento": venda["momento"],
+                "quem": None,
+                "quantidade": venda["quantidade"],
+                "observacao": None,
+                "pedido": venda["pedido"] or None,
+            }
+        )
+    linhas.sort(key=lambda linha: linha["momento"], reverse=True)
+    out = []
+    for linha in linhas:
+        item = {
+            "data_hora": _iso(linha["momento"]),
+            "quem": linha["quem"],
+            "quantidade": _num(linha["quantidade"]),
+            "observacao": linha["observacao"],
+        }
+        if sinal < 0:
+            item["pedido"] = linha.get("pedido")
+        out.append(item)
+    return out
+
+
+def admin(user: User) -> bool:
+    return user.role == UserRole.ADMIN

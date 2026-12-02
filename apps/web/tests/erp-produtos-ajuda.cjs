@@ -50,6 +50,9 @@ async function principal() {
   assert.equal(telaDasMarcas({ dataset: { productEditor: 'true', productsTab: 'listings' } }), 'cadastro', 'produto aberto vem primeiro')
   assert.equal(telaDasMarcas({ dataset: { productEditor: 'false', productsTab: 'listings' } }), 'anuncios')
   assert.equal(telaDasMarcas({ dataset: { productEditor: 'false', productsTab: 'products' } }), 'lista')
+  // M-256: a aba Movimentação tem a ajuda dela (o produto aberto continua vindo primeiro).
+  assert.equal(telaDasMarcas({ dataset: { productEditor: 'false', productsTab: 'movimentacao' } }), 'movimentacao')
+  assert.equal(telaDasMarcas({ dataset: { productEditor: 'true', productsTab: 'movimentacao' } }), 'cadastro')
   assert.equal(telaDasMarcas({ dataset: {} }), 'lista', 'sem marca: a lista')
   assert.equal(telaDasMarcas({ dataset: { productEditor: 'sim', productsTab: 'outra' } }), 'lista', 'marca estranha: a lista')
   assert.equal(telaDasMarcas(null), 'lista', 'sem <body>: a lista')
@@ -100,6 +103,13 @@ async function principal() {
     body1.dataset.productsTab = 'listings'
     observadores[0].fn()
     assert.equal(tela.value, 'anuncios')
+    // M-256: foi para a Movimentação.
+    body1.dataset.productsTab = 'movimentacao'
+    observadores[0].fn()
+    assert.equal(tela.value, 'movimentacao')
+    body1.dataset.productsTab = 'listings'
+    observadores[0].fn()
+    assert.equal(tela.value, 'anuncios')
 
     // Mesma carga de novo: não abre outro observador.
     m.aoCarregarQuadro('/erp-produtos')
@@ -137,8 +147,8 @@ async function principal() {
     assert.deepEqual(errors, [])
     const setup = descriptor.scriptSetup.content
     assert.match(setup, /definePageMeta\(\{ middleware: \['admin', 'erp'\] \}\)/)
-    assert.match(setup, /\nconst telaProdutos = useTelaErpProdutos\(\)\nuseAjuda\(\(\) => \(telaProdutos\.value === 'lista' \? AJUDA_LISTA : telaProdutos\.value === 'cadastro' \? AJUDA_CADASTRO : null\)\)\n/,
-      'lista (ou marca que não deu para ler) → a da lista; produto aberto → a do cadastro; Anúncios → nada')
+    assert.match(setup, /\nconst telaProdutos = useTelaErpProdutos\(\)\nuseAjuda\(\(\) => \(telaProdutos\.value === 'lista' \? AJUDA_LISTA : telaProdutos\.value === 'cadastro' \? AJUDA_CADASTRO : telaProdutos\.value === 'movimentacao' \? AJUDA_MOVIMENTACAO : null\)\)\n/,
+      'lista (ou marca que não deu para ler) → a da lista; produto aberto → a do cadastro; Movimentação → a dela (M-256); Anúncios → nada')
     const fonte = ts.createSourceFile(filename, setup, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)
     const constante = (nome) => {
       const st = fonte.statements.find((s) => ts.isVariableStatement(s)
@@ -148,6 +158,14 @@ async function principal() {
     }
     const AJUDA = constante('AJUDA_LISTA')
     const CADASTRO = constante('AJUDA_CADASTRO')
+    const MOVIMENTACAO = constante('AJUDA_MOVIMENTACAO')
+    // M-256: a ajuda própria da aba Movimentação, com as duas frases do pedido (o travessão é do painel).
+    assert.equal(MOVIMENTACAO.titulo, 'Movimentação', 'o painel diz "Ajuda · Movimentação"')
+    assert.deepEqual(MOVIMENTACAO.conteudo, [{ titulo: 'Como ler a lista', itens: [
+      { termo: 'Entrada e Saída', texto: 'clique para ver quem lançou e os pedidos' },
+      { termo: 'Saldo e Reserva', texto: 'os de agora' },
+    ] }])
+    assert.ok(!/Bling/.test(JSON.stringify(MOVIMENTACAO)), 'sem citar o Bling')
     assert.equal(AJUDA.titulo, 'Estoque', 'o painel diz "Ajuda · Estoque"')
     assert.deepEqual(AJUDA.conteudo.map((s) => s.titulo), ['Para que serve', 'Como ler a lista', 'Barra de botões', 'Passo a passo', 'Observação'])
     const secao = (t) => AJUDA.conteudo.find((s) => s.titulo === t)
@@ -174,8 +192,9 @@ async function principal() {
       assert.equal(i.cartao, undefined)
     }
     // M-229: o Layout diz que as seis colunas novas começam desmarcadas (o texto exato do pedido).
+    // M-255: e, no fim, a frase da caixinha "Tabela de estoque" (o texto exato do pedido).
     assert.equal(secao('Barra de botões').itens.find((i) => i.termo === 'Layout').texto,
-      'escolhe as colunas (fica lembrado neste navegador) e, em "Filtrar", filtra por coluna. Certificado, Composição, Dimensões, DUIMP, Formato e Garantia começam desmarcadas.')
+      'escolhe as colunas (fica lembrado neste navegador) e, em "Filtrar", filtra por coluna. Certificado, Composição, Dimensões, DUIMP, Formato e Garantia começam desmarcadas. Tabela de estoque deixa o quadro da direita sempre na tela; desligada, ele aparece ao clicar no estoque e some no segundo clique.')
     assert.equal(secao('Passo a passo').numerada, true)
     assert.deepEqual(secao('Passo a passo').itens, [
       'Busque o produto pelo código ou pelo nome.',
@@ -278,7 +297,7 @@ async function principal() {
     const aberta = useAjudaAberta()
     const telaProdutos = usarTela()
     const pagina = Vue.effectScope()
-    pagina.run(() => useAjuda(() => (telaProdutos.value === 'lista' ? AJUDA : telaProdutos.value === 'cadastro' ? CADASTRO : null)))
+    pagina.run(() => useAjuda(() => (telaProdutos.value === 'lista' ? AJUDA : telaProdutos.value === 'cadastro' ? CADASTRO : telaProdutos.value === 'movimentacao' ? MOVIMENTACAO : null)))
     assert.equal(Vue.toRaw(atual.value), AJUDA, 'na lista: o "?" com a Ajuda · Estoque')
     aberta.value = true
     telaProdutos.value = 'cadastro'
@@ -308,6 +327,16 @@ async function principal() {
     await Vue.nextTick()
     assert.equal(atual.value, null, 'aba Anúncios: sem "?"')
     assert.equal(aberta.value, false)
+    // M-256: a aba Movimentação com a ajuda dela; com o painel aberto, ir à lista só troca o texto.
+    telaProdutos.value = 'movimentacao'
+    await Vue.nextTick()
+    assert.equal(Vue.toRaw(atual.value), MOVIMENTACAO, 'aba Movimentação: a Ajuda · Movimentação')
+    aberta.value = true
+    telaProdutos.value = 'lista'
+    await Vue.nextTick()
+    assert.equal(Vue.toRaw(atual.value), AJUDA)
+    assert.equal(aberta.value, true, 'painel aberto: só troca o texto')
+    aberta.value = false
     telaProdutos.value = 'lista'
     await Vue.nextTick()
     pagina.stop()
@@ -317,6 +346,7 @@ async function principal() {
     const script = compileScript(descriptor, { id: 'erp-produtos', inlineTemplate: false })
     assert.ok(script.bindings.AJUDA_LISTA)
     assert.ok(script.bindings.AJUDA_CADASTRO)
+    assert.ok(script.bindings.AJUDA_MOVIMENTACAO)
   }
 
   console.log('PASS: ajuda do Estoque — moldura lê e acompanha as marcas do ERP (lista, cadastro, Anúncios; sem ler = lista), "?" na lista e no cadastro (painel aberto só troca o texto), painel fecha quando o "?" some, textos dos pedidos')

@@ -47,11 +47,10 @@ const when = v => new Intl.DateTimeFormat('pt-BR',{dateStyle:'short',timeStyle:'
 // 02/12/2026 (M-257): os atalhos de período do filtro Data, "Hoje", "Últimos 7 dias" e "Últimos 30 dias"
 // (contando hoje). "Hoje" é o dia de Brasília em qualquer computador (não o localDay() de operations.js,
 // que segue o fuso do computador) e os dias são contados pela data, sem hora. Em 02/12/2026:
-// periodoDoAtalho('7') = {de:'2026-11-26',ate:'2026-12-02'}. Hoje só o Pedidos 2 usa. Uma função só para
-// as telas: a aba Movimentação do Estoque (M-256, outro ramo, ainda não publicada) tem por enquanto uma
-// cópia em product-movement.js (DATA_ATALHOS, diaDeBrasilia, diasAntes, dataAtalhoPeriodo, dataAtalhosHtml);
-// quem publicar por último apaga a sua e usa a outra (o teste "uma função só" do pedidos2.cjs não deixa
-// passar as duas). Daqui, só chamar dentro de funções: product-movement.js carrega antes do app.js.
+// periodoDoAtalho('7') = {de:'2026-11-26',ate:'2026-12-02'}. Uma função só para as telas: usam o Pedidos 2
+// e a aba Movimentação do Estoque (M-256, product-movement.js, que apagou a cópia dela); o teste "uma
+// função só" do pedidos2.cjs e o do movimentacao.cjs não deixam passar outra cópia. Daqui, só chamar
+// dentro de funções: product-movement.js carrega antes do app.js.
 const PERIODO_ATALHOS = [['hoje','Hoje',0],['7','Últimos 7 dias',6],['30','Últimos 30 dias',29]];
 function hojeBrasilia() {
   const p=Object.fromEntries(new Intl.DateTimeFormat('en-US',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date()).map(x=>[x.type,x.value]));
@@ -140,6 +139,8 @@ function products() {
   if(productsView==='listings')return productViewTabs()+listingsPage();
   if(productsView==='product_ads')return productViewTabs()+productAdsPage();
   if(productsView==='flex'&&typeof flexPage==='function')return productViewTabs()+flexPage();
+  // M-256: a aba Movimentação (product-movement.js), só com as rotas do DaVinci.
+  if(productsView==='movimentacao'&&typeof movimentacaoPage==='function')return productViewTabs()+movimentacaoPage();
   return productViewTabs()+ownProductsPage()+panel('Novo produto','Os cadastros e alterações pertencem ao nosso banco; nenhuma gravação é enviada ao Bling.',`<form id="product-form"><div class="forms"><label>SKU<input name="product_sku" required maxlength="100" placeholder="ex.: teste.aparelho"></label><label>Nome<input name="name" required maxlength="120" placeholder="Nome do produto"></label><label>Unidade<input name="unit" maxlength="6" placeholder="UN"></label><label>GTIN / EAN<input name="gtin" maxlength="40"></label><label>GTIN tributário<input name="gtin_tax" maxlength="40"></label><label>Tipo<select name="kind" id="product-kind"><option value="simple">Produto físico</option><option value="service">Serviço · sem estoque</option><option value="kit">Kit virtual</option></select></label><label>Preço de cadastro (R$)<input name="price" type="number" min="0" step="0.0001" value="0"></label><label>Custo inicial (R$)<input name="cost_price" type="number" min="0" step="0.0001" value="0"></label></div><div id="components-block" hidden>${itemsForm(true)}</div><div class="form-footer"><span>O saldo inicial é lançado em Estoque.</span><button>Cadastrar localmente</button></div></form>`)+productDetailsForm();
 }
 
@@ -223,6 +224,8 @@ function render() {
   // M-115: a largura mínima da lista (as colunas à vista do Layout) e o menu aberto dentro da janela.
   // M-162: e, nas abas Anúncios / Produto x Anúncio, a largura da tabela e os menus (listings-tab.js).
   if(page==='products'){p2ListSize();fitBarMenu();anunciosAfterRender();}
+  // M-256: a aba Movimentação acerta largura, menu e foco (e sabe quando a pessoa entra nela).
+  if(typeof movAfterRender==='function')movAfterRender();
   // M-176…M-179: a largura da lista do Pedidos 2 e o menu aberto; fora dela, o painel de 480px fecha.
   if(page==='orders')pvAfterRender();else pvPainelFechar();
 }

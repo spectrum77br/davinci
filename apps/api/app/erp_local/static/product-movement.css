@@ -1,0 +1,47 @@
+/* M-256 (02/12/2026): Estoque (antigo Produtos 2) › aba Movimentação (product-movement.js). Carregado
+   logo depois do bling-layout.css (index.html). As classes visuais são as da lista Produtos
+   (catalog-bar…, p2-grid, p2-list, p2-layout…, p2-split, p2-side, lst-erro); aqui fica só o que é da
+   aba: as larguras das colunas, a linha e o número abertos, o quadro da direita, as páginas e as
+   caixinhas da Data. Sem cor nova: a cor é a do tema de cada pessoa, pelas variáveis da M-238
+   (--tema, --tema-50, --tema-caixa, no fim do bling-layout.css; o navigation.js repete no <html> o
+   data-tema do DaVinci; sem ele, os azuis de sempre). Um arquivo à parte para não mexer no
+   bling-layout.css que outros pedidos do mesmo dia (painel de estoque, Layout da Produtos) mudam. */
+
+/* Colunas do centro (as do movColunas): Produto modelo 140, Cor 110, Código 150, Entrada, Saída, Saldo
+   e Reserva 90, Conferido 100. A Descrição, à esquerda, fica com o resto (a tabela nunca tem menos que
+   220px + as colunas à vista: movAfterRender; abaixo disso a moldura rola para o lado). */
+.mov-grid .mov-col-produto_modelo{width:140px}
+.mov-grid .mov-col-cor{width:110px}
+.mov-grid .mov-col-code{width:150px}
+.mov-grid .mov-col-entrada,.mov-grid .mov-col-saida,.mov-grid .mov-col-saldo,.mov-grid .mov-col-reserva{width:90px}
+.mov-grid .mov-col-conferido{width:100px}
+.mov-grid .mov-conferido input{vertical-align:middle;cursor:pointer}
+.mov-grid .mov-conferido input:disabled{cursor:not-allowed}
+
+/* Só na tela: a linha do quadro aberto com o fundo claro do tema (rgb(239,246,255) no Azul), SEM a
+   barra da linha aberta do Pedidos 2; o número aberto (Entrada ou Saída) com o contorno do estoque
+   aberto da lista Produtos. No papel, a lista sai sem destaque. */
+@media screen{
+.mov-grid>tbody>tr.is-open>td{background:var(--tema-50)}
+.mov-grid>tbody>tr>td.is-open{outline:2px solid var(--tema);outline-offset:-2px}
+}
+
+/* O quadro da direita (no lugar do estoque da lista Produtos: p2-split / p2-side, 400px), só leitura,
+   no visual da lista: "Entradas · 02/12/2026" à esquerda e "Total 7" no canto; Data e hora 120px (a
+   .p2-grid .p2-col-date: cabe "02/12/2026 20:00" sem "…"), Qtd 52px, Pedido 124px (cabe "Ajuste
+   automático"), o resto dividido. */
+.mov-quadro .mov-q-data{width:120px}
+.mov-quadro .mov-q-qtd{width:52px}
+.mov-quadro .mov-q-pedido{width:124px}
+.mov-quadro-titulo{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
+.mov-quadro-titulo>[data-mov-quadro-titulo]{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mov-quadro-titulo>[data-mov-quadro-total]{flex:none}
+.mov-quadro>tbody>tr.mov-quadro-erro>td{white-space:normal}
+.mov-quadro .lst-erro{margin:0}
+
+/* Páginas (Anterior / Próxima), as mesmas da lista Produtos (.product-list .p2-pager). */
+.mov-list .reference-pager.p2-pager{font-family:ui-sans-serif,system-ui,sans-serif,"Apple Color Emoji","Segoe UI Emoji","Segoe UI Symbol","Noto Color Emoji";font-size:12px;font-weight:400;line-height:16px;color:rgb(107,114,128)}
+.mov-list .reference-pager.p2-pager>div{display:inline-flex;align-items:center;gap:8px}
+.mov-list .reference-pager.p2-pager .action{display:inline-flex;align-items:center;justify-content:center;height:28px;min-height:28px;margin:0;padding:0 10px;border:.75px solid rgb(229,231,235);border-radius:8px;background:#fff;color:rgb(15,23,41);font:inherit;font-size:12px;font-weight:500;line-height:16px;box-shadow:none}
+.mov-list .reference-pager.p2-pager .action:hover{background:rgb(243,244,246);filter:none}
+.mov-list .reference-pager.p2-pager .action:disabled{opacity:.5;cursor:default}
