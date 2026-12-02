@@ -141,6 +141,23 @@ mesma permissão do GET de um produto.
 
 O Histórico registra quem mudou, o antes e o depois pelo gatilho do banco (as duas tabelas são
 de negócio). Os nomes que aparecem lá ficam em historico/nomes.py.
+
+M-292 (02/12/2026, migration 0551): a PRIORIDADE DE ESTOQUE do produto (`prioridade_estoque`, a
+tag de venda sem o ponto), pela mesma chave sku_base (.sp gravada no a019.ci vale também no a019.pi
+e no a019.ra); as regras moram em services/produto_prioridade:
+- GET e resposta do PUT: `prioridade_estoque` ("sp"; null sem registro e no produto que já é da
+  tag) e `prioridade_opcoes` (as OUTRAS tags de venda em que o número existe simples e ativo, A–Z:
+  {tag, sku, estoque, ativo}; a guardada sem produto ativo vem com ativo false e estoque null, só
+  para desmarcar). Só produto simples com tag de venda no fim; no resto (kit, z2826, .us, .cd,
+  fora do cadastro), null e [].
+- PUT {prioridade_estoque}: "sp", ".sp" ou "SP" guardam "sp"; null ou "" tiram; só administrador,
+  com Histórico, cria o registro como a Cor. Recusas 400, nada gravado: `prioridade_fora` ("Só
+  produto simples com o mesmo número em outra tag."), `prioridade_tag_invalida` ("Escolha uma tag
+  de venda: .ci, .pi, .ra, .sa ou .sp."), `prioridade_tag_do_produto` ("Escolha uma tag diferente
+  da deste produto.") e `prioridade_sem_ativo` ("Não há dg054.ra ativo no Estoque.").
+- POST /lista: `prioridade_estoque` de cada código pela mesma regra, e null no produto inativo.
+Sozinha NÃO troca item de pedido: até o "Robô da prioridade (servidor)" entrar, vale a da linha da
+Tabela de Preços (`pricing_products.prioridade_estoque`).
 """
 
 from __future__ import annotations
@@ -189,6 +206,7 @@ from app.services import produto_condicao as pcond
 from app.services import produto_ean as pe
 from app.services import produto_modelo_mala as pmm
 from app.services import produto_ncm as pncm
+from app.services import produto_prioridade as pprio
 from app.services import produto_regras as svc
 from app.services.certificacao_produto import carregar_ligacoes, certificado_efetivo
 from app.services.produto_cadastros import ordem as ordem_nome
@@ -703,6 +721,11 @@ async def _saida(
         "garantia_certificado": pc.rotulo(garantia_cert) if garantia_cert is not None else None,
         # M-143: a categoria de venda do cadastro (o caso, a que vale, as opções em A–Z e o texto).
         "categoria_venda": cv.out(categoria_venda),
+        # M-292: a Prioridade de estoque (`prioridade_estoque` "sp" ou None) e as opções
+        # (`prioridade_opcoes`, A–Z); fora do produto simples com tag de venda, None e [].
+        **(
+            await pprio.do_produto(session, sku, regra.prioridade_estoque if regra else None)
+        ).campos(),
         # Avisos do PUT (M-143: a categoria de venda apagada ao trocar o centro). [] no GET.
         "avisos": list(avisos or []),
         "pode_editar": user.role == UserRole.ADMIN,
@@ -743,6 +766,7 @@ async def gravar(
         "certificado_id",  # M-142
         "categoria_venda_id",  # M-143
         "ean",  # M-186
+        "prioridade_estoque",  # M-292
         "composicao_id",  # M-210
         "produto_modelo_id",  # M-210
         "produto_modelo_fabricante",  # M-250
@@ -799,6 +823,13 @@ async def gravar(
             novos["ean"] = pe.limpar(corpo["ean"])
         except pe.EanInvalidoError as e:
             raise _erro("ean_invalido", str(e)) from e
+    if "prioridade_estoque" in corpo:  # M-292: só tag de venda com o número simples e ativo nela.
+        try:
+            novos["prioridade_estoque"] = await pprio.conferir(
+                session, sku, corpo["prioridade_estoque"]
+            )
+        except pprio.PrioridadeRecusadaError as e:
+            raise _erro(e.code, e.mensagem) from e
     regra = await session.get(ProdutoRegra, base)
     avisos: list[str] = []
     a_linha = (

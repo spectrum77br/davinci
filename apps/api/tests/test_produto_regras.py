@@ -489,6 +489,7 @@ async def test_migration_0516_view_igual_com_tabela_vazia_e_produto_na_frente(db
                     x
                     for x in v
                     if "centro_custo" not in str(x)
+                    and "prioridade_estoque" not in str(x)  # 0551 (M-292, 02/12/2026)
                     and "cor_id" not in str(x)
                     and "_anuncio_" not in str(x)
                     and "'modelo'" not in str(x)
