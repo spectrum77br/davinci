@@ -62,9 +62,12 @@ async def _anexar(client, conversa_id, arquivos, legenda="Segue a etiqueta da de
     )
 
 
-async def test_pdf_vai_no_email_da_resposta_como_arquivo_com_o_nome(db, cena, client, admin):
+async def test_pdf_offline_espera_a_ponte_e_vai_no_email_com_o_nome(db, cena, client, admin):
     mid, conversa_id = await _conversa_do_email(db, cena, assunto="Devolução do pedido")
     await _ligar_envio(db, cena.geral)
+    caixa = await db.get(MailMailbox, cena.geral.id)
+    caixa.state, caixa.agent_can_send = "error", False
+    await db.commit()
     pdf = _pdf()
     r = await _anexar(client, conversa_id, [("Etiqueta de devolução.pdf", pdf, PDF)])
     assert r.status_code == 200, r.text
@@ -90,6 +93,15 @@ async def test_pdf_vai_no_email_da_resposta_como_arquivo_com_o_nome(db, cena, cl
     # O Mac pega pelo lease (contrato v1): o job com anexo vai sozinho, com o arquivo.
     agente = f"{MAIL}/agent/{cena.geral.id}"
     cab = {"Authorization": f"Bearer {TOKEN_GERAL}"}
+    r = await client.post(f"{agente}/outbox/lease", json={}, headers=cab)
+    assert r.status_code == 200 and r.json()["jobs"] == []
+    r = await _anexar(client, conversa_id, [("Etiqueta.pdf", pdf, PDF)])
+    assert r.status_code == 409
+    assert len(await _jobs(db)) == 1
+    r = await client.post(
+        f"{agente}/heartbeat", json={"state": "online", "can_send": True}, headers=cab
+    )
+    assert r.status_code == 200, r.text
     r = await client.post(f"{agente}/outbox/lease", json={}, headers=cab)
     assert r.status_code == 200, r.text
     [tarefa] = r.json()["jobs"]
@@ -149,10 +161,11 @@ async def test_sem_texto_nao_sai(db, cena, client, admin):
     assert await _jobs(db) == []
 
 
-async def test_mac_desconectado_recusa_antes_do_arquivo(db, cena, client, admin):
+async def test_mac_apenas_leitura_recusa_antes_do_arquivo(db, cena, client, admin):
     _, conversa_id = await _conversa_do_email(db, cena)
     await _ligar_envio(db, cena.geral)
     caixa = await db.get(MailMailbox, cena.geral.id)
+    caixa.agent_can_send = False
     caixa.last_seen_at = datetime.now(UTC) - timedelta(minutes=10)
     await db.commit()
     r = await _anexar(client, conversa_id, [("a.pdf", _pdf(), PDF)])

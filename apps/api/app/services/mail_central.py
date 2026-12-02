@@ -50,6 +50,16 @@ def send_ready(mailbox: MailMailbox) -> bool:
     )
 
 
+def can_queue_atendimento_reply(mailbox: MailMailbox) -> bool:
+    # A previously paired Mac can pick up queued replies after reconnecting.
+    # An online agent in read-only mode has explicitly declined sending.
+    return bool(
+        mailbox.send_enabled
+        and mailbox.last_seen_at
+        and (mailbox.state != "online" or mailbox.agent_can_send)
+    )
+
+
 def mailbox_view(mailbox: MailMailbox) -> dict:
     config = decrypt_json(mailbox.config_enc)
     return {
@@ -337,6 +347,7 @@ async def queue_reply(
     user: User,
     body: ReplyIn,
     *,
+    wait_for_agent: bool = False,
     form_recipient: str | None = None,
     subject_tag: str | None = None,
     html: str | None = None,
@@ -418,7 +429,12 @@ async def queue_reply(
         return existing
     if not envelope["can_reply"]:
         raise MailError("message_not_replyable")
-    if not send_ready(mailbox):
+    if wait_for_agent:
+        if not mailbox.send_enabled:
+            raise MailError("mailbox_sending_disabled")
+        if not can_queue_atendimento_reply(mailbox):
+            raise MailError("sending_unavailable")
+    elif not send_ready(mailbox):
         raise MailError("sending_unavailable")
     # Company mailboxes: pause, test-mode recipients and rate limits are
     # checked when queueing (private mailboxes keep the rules above).
