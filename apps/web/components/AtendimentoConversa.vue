@@ -738,7 +738,14 @@ function guardar(id: string) {
 usePollingVisivel(async () => {
   if (!props.conversaId || enviando.value || props.ativa === false) return
   atualizacaoFalhou.value = false
-  await carregar(props.conversaId, true)
+  const id = props.conversaId
+  await carregar(id, true)
+  if (id !== props.conversaId || !previaEmailRef.value) return
+  await Promise.all([
+    previaEmailRef.value.revalidar(true),
+    painelDados.value?.envio_foto?.codigo === 'mac_desconectado' && !painelCarregando.value
+      ? carregarPainel(id) : undefined,
+  ])
 }, 15_000)
 
 // ─── marcar como lida ao abrir (14/10/2026) ─────────────────────────────────
@@ -1632,6 +1639,7 @@ const ehEmail = computed(() => ehEmailDaPonte(conversa.value, detalhe.value?.men
 const emailResponder = ref<string | null>(null)
 const confirmouNaoResponde = ref(false)
 const travaEmail = ref<string | null>(null)
+const previaEmailRef = ref<{ revalidar: (soPonte: boolean) => Promise<void> } | null>(null)
 function responderEmail(id: string) {
   if (!id) return
   emailResponder.value = id
@@ -1751,6 +1759,7 @@ const bloqueioEnvio = computed(() => {
     const cod = d.envio.codigo || ''
     if (!d.envio.pode_enviar && TRAVAS_GERAIS_DO_EMAIL.has(cod)) return motivoLegivel(d.envio.motivo) || ERROS[cod] || 'O envio não está liberado para esta conversa.'
     if (travaEmail.value !== null) return travaEmail.value
+    if (emailResponder.value) return 'Aguarde a prévia do e-mail escolhido antes de enviar.'
     if (d.envio.pode_enviar || CODIGOS_CONFIRMAVEIS.has(cod)) return ''
     return motivoLegivel(d.envio.motivo) || 'O envio não está liberado para esta conversa.'
   }
@@ -3062,6 +3071,7 @@ usePollingVisivel(async () => {
   await carregarPainel(props.conversaId)
 }, 120_000)
 function atualizarTudo() {
+  void previaEmailRef.value?.revalidar(false)
   void emailsVendaRef.value?.carregar()
   void carregar(props.conversaId)
   void carregarPainel(props.conversaId, true)
@@ -3455,6 +3465,7 @@ async function enviarFoto(opcoes?: { confirmar?: boolean; so?: number }) {
   let vista = ultimaVista(d)
   let confirmar = opcoes?.confirmar === true
   let saiu = 0
+  let emailNaFila = false
   let repetidas = 0
   let falhou = 0
   let incerta = false
@@ -3490,6 +3501,7 @@ async function enviarFoto(opcoes?: { confirmar?: boolean; so?: number }) {
       if (r.tipo === 'saiu' || r.tipo === 'recusou') vista = r.mensagem?.id && RE_UUID.test(r.mensagem.id) ? r.mensagem.id : vista
       if (r.tipo === 'saiu') {
         for (const a of lote) a.estado = r.incerta ? 'incerta' : 'enviada'
+        emailNaFila = r.mensagem?.status === 'enviando' && r.mensagem.email?.tipo === 'resposta'
         simulada = envioSimulado(r.mensagem, props.flags, d.conversa.plataforma)
         if (r.incerta) { incerta = true; parou = 'Não deu para confirmar se saiu — confira na plataforma antes de mandar o resto.'; break }
         saiu += lote.length
@@ -3528,7 +3540,8 @@ async function enviarFoto(opcoes?: { confirmar?: boolean; so?: number }) {
   if (anexos.value.length && anexos.value.every((a) => a.estado === 'enviada')) {
     descartarFoto()
     const linhas = [...(repetidas ? [`${repetidas === 1 ? 'Um já tinha saído' : `${repetidas} já tinham saído`} há pouco — não foi de novo.`] : []), ...(sim ? [sim] : [])]
-    if (saiu) toasts.success(saiu === 1 ? 'Anexo enviado' : `${saiu} anexos enviados`, linhas.length ? linhas : undefined)
+    if (emailNaFila) toasts.info(AVISO_EMAIL_NA_FILA.titulo, AVISO_EMAIL_NA_FILA.texto)
+    else if (saiu) toasts.success(saiu === 1 ? 'Anexo enviado' : `${saiu} anexos enviados`, linhas.length ? linhas : undefined)
     else toasts.warning('Nada foi enviado de novo', linhas)
   } else if (incerta) {
     toasts.warning('Não deu para confirmar o envio de um anexo — pode ter saído', parou || 'Confira na plataforma e marque no balão se saiu.')
@@ -4884,6 +4897,7 @@ watch(() => props.conversaId, (novo, velho) => {
           <AtendimentoEmailResposta
             v-if="ehEmail && canEdit && !conversa.somente_leitura && !respondePorOutra"
             v-model:confirmou-nao-responde="confirmouNaoResponde"
+            ref="previaEmailRef"
             v-model:trava="travaEmail"
             :conversa-id="conversa.id"
             :mail-message-id="emailResponder"

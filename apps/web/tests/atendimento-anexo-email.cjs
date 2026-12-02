@@ -50,6 +50,10 @@ const envio = trecho(cs, 'async function enviarFoto(', '// ─── "tentar de 
 assert.match(envio, /ehEmail\.value && CODIGOS_CONFIRMAVEIS\.has\(r\.code\)/)
 assert.match(envio, /postarAnexos\(id, lote, legendaDoLote, vista, confirmar, true\)/)
 
+// A fila do Tuta confirma que o anexo ficou salvo. Só o recibo confirma o envio.
+assert.match(envio, /emailNaFila = r\.mensagem\?\.status === 'enviando' && r\.mensagem\.email\?\.tipo === 'resposta'/)
+assert.match(envio, /if \(emailNaFila\) toasts\.info\(AVISO_EMAIL_NA_FILA\.titulo, AVISO_EMAIL_NA_FILA\.texto\)\s+else if \(saiu\) toasts\.success/)
+
 // 3. O texto do e-mail com anexo: textarea só no e-mail; o input de sempre fora dele.
 assert.match(tela, /<textarea\s+v-if="envioFoto\?\.legenda_permitida && ehEmail"[\s\S]*?data-legenda-email/)
 assert.match(tela, /<input\s+v-else-if="envioFoto\?\.legenda_permitida"\s+v-model="legendaFoto"/)

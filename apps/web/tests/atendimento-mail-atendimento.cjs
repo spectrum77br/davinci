@@ -1526,6 +1526,31 @@ async function principal() {
     m.estado.confirmouNaoResponde = true
     await Vue.nextTick()
     assert.equal(m.estado.trava, '', 'confirmou: a caixa libera')
+    // A ponte indisponível permite enfileirar. A conversa aberta acompanha a volta
+    // da ponte e preserva a seleção e a confirmação feitas pelo atendente.
+    const avisoPonte = 'A ponte está indisponível. A resposta ficará na fila.'
+    let online = false
+    const fila = montar('../components/AtendimentoEmailResposta.vue', { conversaId: 'c4', mailMessageId: 'e1', versao: 1 }, { respostas: {
+      '/api/atendimento/email/conversas/c4/previa': () => ({ ...p, modo: 'real', aguardando_ponte: !online, avisos: online ? [] : [avisoPonte] }),
+    } })
+    await esperar()
+    assert.match(fila.estado.trava, /Endereço não responder/, 'o aviso da ponte preserva a trava do destinatário')
+    fila.estado.confirmouNaoResponde = true
+    await Vue.nextTick()
+    assert.equal(fila.estado.trava, '')
+    assert.match(await fila.html(), /A resposta ficará na fila/)
+    fila.estado.aberta = false
+    assert.match(await fila.html(), /Envio aguardará a ponte/)
+    online = true
+    await fila.estado.revalidar(true)
+    assert.equal(fila.estado.trava, '')
+    assert.equal(fila.estado.confirmouNaoResponde, true)
+    assert.doesNotMatch(await fila.html(), /Envio aguardará a ponte/)
+    await fila.estado.revalidar(true)
+    assert.equal(fila.chamadas.length, 2, 'a conexão saudável dispensa novas consultas periódicas')
+    await fila.estado.revalidar(false)
+    assert.equal(fila.chamadas.length, 3, 'o botão de atualizar confere também a conexão saudável')
+    assert.ok(fila.chamadas.every((c) => c.metodo === 'GET' && c.url.endsWith('mail_message_id=e1')))
     // Outro e-mail escolhido: a confirmação não vale mais, a prévia é a dele.
     m.reativo.mailMessageId = 'e2'
     await Vue.nextTick(); await esperar()
@@ -1541,6 +1566,8 @@ async function principal() {
     await x.html(); await esperar()
     assert.equal(x.estado.trava, null)
     assert.match(await x.html(), /Esta conversa não é de e-mail da ponte\./)
+    await x.estado.revalidar(true)
+    assert.equal(x.chamadas.length, 2, 'tenta novamente quando a primeira prévia falha')
   }
 
   // ------------------------------------------------ o cartão do e-mail
