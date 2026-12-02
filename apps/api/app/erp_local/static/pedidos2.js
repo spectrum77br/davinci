@@ -85,6 +85,8 @@ const pvVisible=()=>pvColumns.filter(c=>pvShown(c.key));
 // DESMARCADO, como no Produtos 2 (tudo marcado = sem filtro; nada marcado = nenhum pedido). Produtos e
 // SKU: as caixinhas marcadas (nenhuma = sem filtro). Nada disso fica guardado: zera ao recarregar.
 let pvPlataformas=new Set(),pvContas=new Set(),pvEquipes=new Set(),pvDataDe='',pvDataAte='';
+// M-257 (02/12/2026): o atalho marcado na Data ('hoje', '7', '30' ou nenhum), só na memória, como De e Até.
+let pvDataAtalho='';
 const pvBarNames={plataforma:'Plataforma',conta:'Contas',equipe:'Equipes',situacao:'Situação',logistica:'Logística',envio:'Envio'};
 const PV_LAYOUT_CHECKS=['produtos_categoria','produtos_condicoes','centro_custo','tag_envio','etiqueta','rastreamento','chamado'];
 const PV_LAYOUT_SKUS=['produtos','sku'];
@@ -405,11 +407,14 @@ async function loadStoreSales(){
   for(const k of [...pvEnvio])if(!pvUrg.envio?.opcoes.some(o=>o.chave===k))pvEnvio.delete(k);
  }
  pvLoad.waiting=false;
- const body={...pvBody(),offset:storeSalesOffset,limit:PV_PAGE},key=pvKeyOf({...body,limit:undefined});
+ let body={...pvBody(),offset:storeSalesOffset,limit:PV_PAGE},key=pvKeyOf({...body,limit:undefined});
  // 01/12/2026: a lista pedida ANTES do primeiro estado (junto com ele, para a tela abrir mais cedo) vale
  // para esse estado: com os mesmos filtros, não é pedida de novo quando ele chega.
  if(stateAt&&!pvLoad.error&&pvLoad.key===JSON.stringify({...body,limit:undefined})+'|0')pvLoad.key=key;
  if(key===pvLoad.key&&(pvLoad.loading||pvLoad.error||storeSales))return;
+ // M-257 (02/12/2026): com um atalho da Data marcado, cada leitura refaz De e Até antes (o dia pode ter
+ // virado); se mudaram, a lista volta à 1ª página. Data digitada não muda sozinha.
+ if(pvDataAtalhoRefaz()){body={...pvBody(),offset:storeSalesOffset,limit:PV_PAGE};key=pvKeyOf({...body,limit:undefined});}
  const seq=++pvLoad.seq;pvLoad.key=key;pvLoad.loading=true;pvLoad.error='';
  let d=null,error='';
  try{
@@ -469,11 +474,19 @@ function pvFilterMenu(key){
  const title=semEfeito?` title="${esc(PV_SITUACAO_SEM_EFEITO)}"`:key==='logistica'?' title="Pedidos que a Logística destaca: problemas, sem regra, divergência, Correios parados e monitorar"':key==='envio'?' title="Como o pedido sai: Flex, Agência, Envio próprio ou Correios"':'';
  return `<div class="catalog-bar-filter" data-pv-menu-wrap><button type="button" class="catalog-bar-button${on?' is-filtered':''}" data-pv-menu="${key}" aria-haspopup="true" aria-expanded="${open}"${title}>${esc(on?`${name} (${checked.size})`:name)}${catalogBarIcons.down}</button>${menu}</div>`;
 }
+// M-257 (02/12/2026): Limpar; os atalhos Hoje, Últimos 7 dias e Últimos 30 dias (periodoCaixinhas e
+// periodoDoAtalho, do app.js); o traço; De e Até. O botão segue ligado só por De ou Até preenchido.
 function pvDataMenu(){
  const open=pvMenu==='data',on=!!(pvDataDe||pvDataAte);
  const line=(k,label,value)=>`<label class="pv-data-linha"><span>${label}</span><input type="date" data-pv-data="${k}" data-pv-focus="data-${k}" value="${esc(value)}" aria-label="Data ${label==='De'?'de':'até'}"></label>`;
- const menu=open?`<div class="catalog-bar-menu lst-menu pv-menu pv-menu-data" data-pv-menu-box="data" role="group" aria-label="Data"><div class="catalog-bar-menu-head"><button type="button" data-pv-data-clear>Limpar</button></div><div class="pv-data">${line('de','De',pvDataDe)}${line('ate','Até',pvDataAte)}</div></div>`:'';
+ const menu=open?`<div class="catalog-bar-menu lst-menu pv-menu pv-menu-data" data-pv-menu-box="data" role="group" aria-label="Data"><div class="catalog-bar-menu-head"><button type="button" data-pv-data-clear>Limpar</button></div><div class="catalog-bar-options pv-data-atalhos">${periodoCaixinhas('data-pv-data-atalho',pvDataAtalho)}</div><div class="pv-data">${line('de','De',pvDataDe)}${line('ate','Até',pvDataAte)}</div></div>`:'';
  return `<div class="catalog-bar-filter" data-pv-menu-wrap><button type="button" class="catalog-bar-button${on?' is-filtered':''}" data-pv-menu="data" aria-haspopup="true" aria-expanded="${open}" title="Dia da venda">Data${catalogBarIcons.down}</button>${menu}</div>`;
+}
+// M-257: De e Até de novo pelo atalho marcado (hoje em Brasília); true se mudaram (e a lista volta à 1ª página).
+function pvDataAtalhoRefaz(){
+ const p=pvDataAtalho?periodoDoAtalho(pvDataAtalho):null;
+ if(!p||p.de===pvDataDe&&p.ate===pvDataAte)return false;
+ pvDataDe=p.de;pvDataAte=p.ate;storeSalesOffset=0;return true;
 }
 // Produtos e SKU (M-177 item 5): busca no cadastro por nome ou código; até 150 caixinhas; sem busca,
 // só as marcadas.
@@ -674,7 +687,7 @@ function storeSalesPage(){
 
 // ─── Desenho, foco e rolagem ─────────────────────────────────────────────────────────────────────
 // Redesenha mantendo o foco (e o cursor) onde a pessoa estava, a rolagem da página e a da moldura.
-const PV_FOCUS_ATTRS=['data-pv-focus','data-pv-option','data-pv-column','data-pv-layout-filter','data-pv-all','data-pv-none','data-pv-lall','data-pv-lnone','data-pv-lvalue','data-pv-skuopt','data-pv-menu','data-pv-page','data-pv-pick','data-pv-pick-all','data-pv-layout-all','data-pv-layout-none','data-pv-excel','data-pv-refresh','data-pv-data-clear'];
+const PV_FOCUS_ATTRS=['data-pv-focus','data-pv-option','data-pv-column','data-pv-layout-filter','data-pv-all','data-pv-none','data-pv-lall','data-pv-lnone','data-pv-lvalue','data-pv-skuopt','data-pv-menu','data-pv-page','data-pv-pick','data-pv-pick-all','data-pv-layout-all','data-pv-layout-none','data-pv-excel','data-pv-refresh','data-pv-data-clear','data-pv-data-atalho'];
 const pvSel=v=>String(v).replace(/["\\]/g,'\\$&');
 function pvFocusOf(el){
  if(!el||el===document.body||!el.getAttribute||!el.closest?.('#content'))return '';
@@ -799,7 +812,7 @@ document.addEventListener('click',e=>{
   for(const v of values)if(on)checked.add(v);else checked.delete(v);
   pvBarSet(key,checked);if(key==='situacao')pvLogistica=new Set();pvChanged();return;
  }
- if(e.target.closest('[data-pv-data-clear]')){pvDataDe='';pvDataAte='';pvChanged();return;}
+ if(e.target.closest('[data-pv-data-clear]')){pvDataAtalho='';pvDataDe='';pvDataAte='';pvChanged();return;}
  const columns=e.target.closest('[data-pv-layout-all],[data-pv-layout-none]');
  if(columns){pvColumnSet(pvColumns.map(c=>c.key),columns.matches('[data-pv-layout-all]'));pvRender();return;}
  const filter=e.target.closest('[data-pv-layout-filter]');
@@ -830,8 +843,12 @@ document.addEventListener('change',e=>{
  if(value){const key=value.dataset.pvLvalue,off=new Set(pvOff[key]);if(value.checked)off.delete(value.value);else off.add(value.value);pvOff[key]=off;pvChanged();return;}
  const sku=e.target.closest('[data-pv-skuopt]');
  if(sku){const key=sku.dataset.pvSkuopt,picked=new Set(pvSkuPick[key]);if(sku.checked)picked.add(sku.value);else picked.delete(sku.value);pvSkuPick[key]=picked;pvChanged();return;}
+ // M-257 (02/12/2026): marcar um atalho da Data troca o outro e o que estiver em De e Até; desmarcar
+ // esvazia os dois, como o Limpar. Um clique, uma leitura. Mexer em De ou Até desmarca o atalho.
+ const atalho=e.target.closest('[data-pv-data-atalho]');
+ if(atalho){const p=atalho.checked?periodoDoAtalho(atalho.dataset.pvDataAtalho):null;pvDataAtalho=p?atalho.dataset.pvDataAtalho:'';pvDataDe=p?.de||'';pvDataAte=p?.ate||'';pvChanged();return;}
  const date=e.target.closest('[data-pv-data]');
- if(date){if(date.dataset.pvData==='de')pvDataDe=date.value;else pvDataAte=date.value;pvChanged();return;}
+ if(date){pvDataAtalho='';if(date.dataset.pvData==='de')pvDataDe=date.value;else pvDataAte=date.value;pvChanged();return;}
  const pick=e.target.closest('[data-pv-pick]');
  if(pick){const key=pick.dataset.pvPick,s=pvSaleOf(key);if(pick.checked&&s)pvPicks.set(key,{channel:s.channel,store_id:s.store_id,number:s.number});else pvPicks.delete(key);pvRender();return;}
  if(e.target.matches('[data-pv-pick-all]')){for(const s of storeSales?.items||[]){const key=pvSaleKey(s);if(e.target.checked)pvPicks.set(key,{channel:s.channel,store_id:s.store_id,number:s.number});else pvPicks.delete(key);}pvRender();}

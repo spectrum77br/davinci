@@ -186,8 +186,11 @@ test('M-176: the bar filters send the contract body (nothing or all checked = no
  e.change(e.option('data-pv-option','situacao','21'),true);await settle();
  assert.deepEqual(e.last().situacoes,[6,21]);assert.equal(d.querySelector('[data-pv-menu="situacao"]').textContent.trim(),'Situação (2)');
  d.querySelector('[data-pv-none="situacao"]').click();await settle();assert.equal(e.last().situacoes,undefined);assert.equal(d.querySelector('[data-pv-menu="situacao"]').textContent.trim(),'Situação');
- // Data: De e Até, "Limpar" no alto.
- box=e.menu('data');assert.deepEqual([...box.querySelectorAll('.pv-data-linha span')].map(s=>s.textContent),['De','Até']);
+ // Data: "Limpar" no alto; M-257 (02/12/2026): os atalhos Hoje, Últimos 7 dias e Últimos 30 dias, nada
+ // marcado; o traço; De e Até (o resto dos atalhos no teste da M-257).
+ box=e.menu('data');assert.deepEqual([...box.querySelectorAll('button,label')].map(x=>x.textContent.trim()),['Limpar','Hoje','Últimos 7 dias','Últimos 30 dias','De','Até']);
+ assert.deepEqual([...box.querySelectorAll('[data-pv-data-atalho]')].map(c=>c.checked),[false,false,false]);
+ assert.deepEqual([...box.querySelectorAll('.pv-data-linha span')].map(s=>s.textContent),['De','Até']);
  e.change(Object.assign(d.querySelector('[data-pv-data="de"]'),{value:'2026-10-31'}));await settle();
  e.change(Object.assign(d.querySelector('[data-pv-data="ate"]'),{value:'2026-11-29'}));await settle();
  assert.equal(e.last().data_de,'2026-10-31');assert.equal(e.last().data_ate,'2026-11-29');assert.ok(d.querySelector('[data-pv-menu="data"]').classList.contains('is-filtered'));
@@ -204,6 +207,218 @@ test('M-176: the bar filters send the contract body (nothing or all checked = no
  await wait(280);await settle();
  assert.deepEqual(e.last(),{q:'a001',contas:[{channel:'shopee',store_id:VORTAN}],equipes:['sem'],offset:0,limit:50});
  assert.equal(d.activeElement,d.querySelector('#pv-bar [name=query]'));assert.equal(d.activeElement.value,'a001');
+});
+
+// ─── M-257 (02/12/2026): atalhos da Data ─────────────────────────────────────────────────────────
+// O relógio da tela (a janela de mentira) num instante escolhido, andando com o tempo de verdade (o Atualizar
+// continua lendo de novo). Devolve como acertar a hora depois (o dia virando).
+function relogio(e,iso){
+ const Real=e.w.Date;let base=Real.parse(iso),desde=Real.now();
+ class Relogio extends Real{constructor(...a){if(a.length)super(...a);else super(Relogio.now());}static now(){return base+Real.now()-desde;}}
+ e.w.Date=Relogio;
+ return outro=>{base=Real.parse(outro);desde=Real.now();};
+}
+function dataTela(e){
+ const d=e.d;
+ return {
+  botao:()=>d.querySelector('[data-pv-menu="data"]'),
+  caixa:k=>d.querySelector(`[data-pv-data-atalho="${k}"]`),
+  texto:t=>[...d.querySelectorAll('[data-pv-menu-box="data"] .pv-data-atalhos label')].find(l=>l.textContent===t),
+  campos:()=>[d.querySelector('[data-pv-data="de"]').value,d.querySelector('[data-pv-data="ate"]').value],
+  marcadas:()=>[...d.querySelectorAll('[data-pv-data-atalho]')].filter(c=>c.checked).map(c=>c.dataset.pvDataAtalho),
+  aberto:()=>!!d.querySelector('[data-pv-menu-box="data"]'),
+  abre:()=>{if(!d.querySelector('[data-pv-menu-box="data"]'))d.querySelector('[data-pv-menu="data"]').click();return d.querySelector('[data-pv-menu-box="data"]');},
+  digita:(k,v)=>e.change(Object.assign(d.querySelector(`[data-pv-data="${k}"]`),{value:v})),
+ };
+}
+
+test('M-257: Data has Limpar, Hoje / Últimos 7 dias / Últimos 30 dias, the line, De and Até; a shortcut fills De and Até (today in Brasília), swaps the other, lists at once with the menu open, one call per click; unchecking, typing and Limpar; only data_de/data_ate go to the list and the Excel',async()=>{
+ const e=await setup(),d=e.d,t=dataTela(e);relogio(e,'2026-12-02T10:00:00-03:00');
+ const sem={situacoes:[6],offset:0,limit:50};
+ // Abre como hoje: nada marcado, De e Até vazios, Situação em Em aberto; o botão "Data", apagado, mesma dica.
+ assert.deepEqual(e.lists().map(c=>c.body),[sem]);
+ assert.equal(t.botao().textContent.trim(),'Data');assert.equal(t.botao().title,'Dia da venda');assert.equal(t.botao().classList.contains('is-filtered'),false);
+ let box=t.abre();
+ // A ordem: Limpar; as três caixinhas; o traço (o de cima de De e Até); De e Até.
+ assert.deepEqual([...box.children].map(c=>c.className),['catalog-bar-menu-head','catalog-bar-options pv-data-atalhos','pv-data']);
+ assert.deepEqual([...box.querySelectorAll('button,label')].map(x=>x.textContent.trim()),['Limpar','Hoje','Últimos 7 dias','Últimos 30 dias','De','Até']);
+ assert.deepEqual(t.marcadas(),[]);assert.deepEqual(t.campos(),['','']);
+ assert.doesNotMatch(box.textContent,/Bling|\blojas?\b/i);
+ // As caixinhas das outras da barra: 16px na cor do tema, texto 12px em linhas de 24px (4 + 16 + 4); o
+ // texto faz parte da caixinha (label). O traço só embaixo delas. Sem cor nova.
+ const atalhos=box.querySelector('.pv-data-atalhos'),label=t.texto('Hoje'),caixa=label.querySelector('input');
+ assert.equal(caixa.type,'checkbox');assert.ok(caixa.closest('.lst-menu .catalog-bar-options'),'a regra das caixinhas da barra');
+ assert.deepEqual([e.css(label).fontSize,e.css(label).lineHeight,e.css(label).paddingTop,e.css(label).paddingBottom,e.css(label).display],['12px','16px','4px','4px','flex']);
+ assert.deepEqual([e.css(caixa).width,e.css(caixa).height],['16px','16px']);
+ assert.ok(realCss.includes('.catalog-bar .lst-menu input[type=checkbox],.catalog-bar .lst-menu input[type=radio]{width:16px;height:16px;min-height:16px;margin:0;padding:0;flex:none;accent-color:var(--tema-caixa)}'));
+ assert.ok(realCss.includes('.catalog-bar .pv-data-atalhos{border-top:0;padding:0 0 4px}'),'sem o traço de cima e sem cor');
+ assert.equal(e.css(atalhos).paddingTop,'0px');assert.match(e.css(box.querySelector('.pv-data')).borderTop,/^1px solid/);
+ // Hoje: os dois campos com 02/12/2026; lê na hora, com o menu aberto; um clique, uma leitura.
+ let antes=e.lists().length;
+ caixa.focus();e.change(caixa,true);await settle();
+ assert.equal(e.lists().length,antes+1,'um clique, uma leitura');
+ assert.deepEqual(e.last(),{...sem,data_de:'2026-12-02',data_ate:'2026-12-02'});
+ assert.ok(t.aberto(),'o menu continua aberto');assert.deepEqual(t.marcadas(),['hoje']);assert.deepEqual(t.campos(),['2026-12-02','2026-12-02']);
+ assert.equal(d.activeElement,t.caixa('hoje'),'o foco continua na caixinha');
+ assert.ok(t.botao().classList.contains('is-filtered'));assert.equal(t.botao().textContent.trim(),'Data','sem número');
+ // Últimos 7 dias, clicando no texto: troca a marcada e o que estava em De e Até.
+ antes=e.lists().length;t.texto('Últimos 7 dias').click();await settle();
+ assert.equal(e.lists().length,antes+1);assert.deepEqual(t.marcadas(),['7']);
+ assert.deepEqual(t.campos(),['2026-11-26','2026-12-02']);assert.deepEqual(e.last(),{...sem,data_de:'2026-11-26',data_ate:'2026-12-02'});
+ // Últimos 30 dias: 03/11/2026 a 02/12/2026.
+ antes=e.lists().length;e.change(t.caixa('30'),true);await settle();
+ assert.equal(e.lists().length,antes+1);assert.deepEqual(t.marcadas(),['30']);
+ assert.deepEqual(t.campos(),['2026-11-03','2026-12-02']);assert.deepEqual(e.last(),{...sem,data_de:'2026-11-03',data_ate:'2026-12-02'});
+ // Ao servidor vão só data_de e data_ate: na lista (acima) e no Excel.
+ d.querySelector('[data-pv-excel]').click();await settle();
+ const {colunas,...excel}=e.calls('/api/erp-local/store-sales/excel').at(-1).body;
+ assert.ok(colunas.length);assert.deepEqual(excel,{situacoes:[6],data_de:'2026-11-03',data_ate:'2026-12-02'});
+ // Redesenhar a tela não fecha o menu nem desmarca.
+ t.abre();e.w.eval('render()');assert.ok(t.aberto());assert.deepEqual(t.marcadas(),['30']);assert.deepEqual(t.campos(),['2026-11-03','2026-12-02']);
+ // Desmarcar esvazia De e Até, como o Limpar; o botão apaga.
+ antes=e.lists().length;e.change(t.caixa('30'),false);await settle();
+ assert.equal(e.lists().length,antes+1);assert.deepEqual(t.marcadas(),[]);assert.deepEqual(t.campos(),['','']);
+ assert.deepEqual(e.last(),sem);assert.equal(t.botao().classList.contains('is-filtered'),false);
+ // Mexer em De desmarca a caixinha e vale o digitado; Até fica como está.
+ e.change(t.caixa('7'),true);await settle();
+ antes=e.lists().length;t.digita('de','2026-11-20');await settle();
+ assert.equal(e.lists().length,antes+1);assert.deepEqual(t.marcadas(),[]);assert.deepEqual(t.campos(),['2026-11-20','2026-12-02']);
+ assert.deepEqual(e.last(),{...sem,data_de:'2026-11-20',data_ate:'2026-12-02'});
+ // Em Até também; digitar à mão o período de um atalho não marca a caixinha.
+ e.change(t.caixa('hoje'),true);await settle();
+ t.digita('ate','2026-12-01');await settle();assert.deepEqual(t.marcadas(),[]);assert.deepEqual(t.campos(),['2026-12-02','2026-12-01']);
+ assert.deepEqual(e.last(),{...sem,data_de:'2026-12-02',data_ate:'2026-12-01'},'De depois de Até: vai como está, como hoje');
+ t.digita('de','2026-11-26');await settle();t.digita('ate','2026-12-02');await settle();
+ assert.deepEqual(t.marcadas(),[]);assert.deepEqual(e.last(),{...sem,data_de:'2026-11-26',data_ate:'2026-12-02'});
+ // Só Até preenchido: o botão fica ligado.
+ t.digita('de','');await settle();assert.deepEqual(e.last(),{...sem,data_ate:'2026-12-02'});assert.ok(t.botao().classList.contains('is-filtered'));
+ // Limpar desmarca e esvazia De e Até.
+ e.change(t.caixa('7'),true);await settle();
+ antes=e.lists().length;d.querySelector('[data-pv-data-clear]').click();await settle();
+ assert.equal(e.lists().length,antes+1);assert.deepEqual(t.marcadas(),[]);assert.deepEqual(t.campos(),['','']);
+ assert.deepEqual(e.last(),sem);assert.equal(t.botao().classList.contains('is-filtered'),false);
+ // Nada fica guardado no navegador: recarregar zera tudo.
+ const chaves=s=>Array.from({length:s.length},(_,i)=>s.key(i)).filter(k=>/data|atalho|periodo|dias/i.test(k));
+ assert.deepEqual(chaves(e.w.localStorage),[]);assert.deepEqual(chaves(e.w.sessionStorage),[]);
+ e.change(t.caixa('30'),true);await settle();
+ const r=await setup(),rt=dataTela(r);
+ assert.deepEqual(r.lists().map(c=>c.body),[sem]);rt.abre();
+ assert.deepEqual(rt.marcadas(),[]);assert.deepEqual(rt.campos(),['','']);assert.equal(rt.botao().classList.contains('is-filtered'),false);
+});
+
+test('M-257: "Hoje" is the day in Brasília on any computer — a computer in UTC at 03/12/2026 01:30 (22:30 of 02/12 here) gets 02/12/2026 (localDay() stays as it is); on 05/01/2027 the last 30 days start on 07/12/2026',async()=>{
+ const tz=process.env.TZ;process.env.TZ='UTC';
+ try{
+  const e=await setup(),t=dataTela(e),acerta=relogio(e,'2026-12-03T01:30:00Z');
+  assert.equal(new e.w.Date().getTimezoneOffset(),0,'o computador está em UTC');
+  // O localDay() de operations.js (o dia no fuso do computador, que fica como está) já virou.
+  const localDay=fs.readFileSync(path.join(assets,'operations.js'),'utf8').match(/^const localDay=(.+);$/m)[1];
+  assert.equal(e.w.eval(`(${localDay})()`),'2026-12-03','no fuso do computador o dia já virou');
+  t.abre();e.change(t.caixa('hoje'),true);await settle();
+  assert.deepEqual(t.campos(),['2026-12-02','2026-12-02']);assert.equal(e.last().data_de,'2026-12-02');assert.equal(e.last().data_ate,'2026-12-02');
+  e.change(t.caixa('7'),true);await settle();assert.deepEqual(t.campos(),['2026-11-26','2026-12-02']);
+  e.change(t.caixa('30'),true);await settle();assert.deepEqual(t.campos(),['2026-11-03','2026-12-02']);
+  // A conta é pela data, sem hora, e passa o ano.
+  acerta('2027-01-05T12:00:00-03:00');e.change(t.caixa('7'),true);await settle();assert.deepEqual(t.campos(),['2026-12-30','2027-01-05']);
+  e.change(t.caixa('30'),true);await settle();
+  assert.deepEqual(t.campos(),['2026-12-07','2027-01-05']);assert.deepEqual([e.last().data_de,e.last().data_ate],['2026-12-07','2027-01-05']);
+  assert.equal(e.w.eval("diasAntes('2027-03-01',1)"),'2027-02-28');assert.equal(e.w.eval("diasAntes('2028-03-01',1)"),'2028-02-29');
+ }finally{if(tz===undefined)delete process.env.TZ;else process.env.TZ=tz;}
+});
+
+test('M-257: with a shortcut on, every read of the list redoes De and Até first — the day turned: Atualizar, a filter, a page (back to page 1 if they changed); the Excel takes the De and Até on the screen; typed dates never change by themselves',async()=>{
+ const e=await setup(),d=e.d,t=dataTela(e),acerta=relogio(e,'2026-12-02T23:58:00-03:00');
+ t.abre();e.change(t.caixa('hoje'),true);await settle();
+ assert.deepEqual(e.last(),{situacoes:[6],data_de:'2026-12-02',data_ate:'2026-12-02',offset:0,limit:50});
+ // No mesmo dia a página fica (Próxima e Atualizar).
+ d.querySelector('[data-pv-page="1"]').click();await settle();
+ assert.deepEqual(e.last(),{situacoes:[6],data_de:'2026-12-02',data_ate:'2026-12-02',offset:50,limit:50});
+ d.querySelector('[data-pv-refresh]').click();await settle();
+ assert.deepEqual(e.last(),{situacoes:[6],data_de:'2026-12-02',data_ate:'2026-12-02',offset:50,limit:50});
+ // Virou o dia. O Excel leva o De e Até da tela, sem ler a lista.
+ acerta('2026-12-03T00:01:00-03:00');
+ let antes=e.lists().length;
+ d.querySelector('[data-pv-excel]').click();await settle();
+ assert.equal(e.lists().length,antes);
+ let {colunas,...excel}=e.calls('/api/erp-local/store-sales/excel').at(-1).body;
+ assert.deepEqual(excel,{situacoes:[6],data_de:'2026-12-02',data_ate:'2026-12-02'});
+ // Atualizar: De e Até de hoje, e a 1ª página (mudaram).
+ d.querySelector('[data-pv-refresh]').click();await settle();
+ assert.deepEqual(e.last(),{situacoes:[6],data_de:'2026-12-03',data_ate:'2026-12-03',offset:0,limit:50});
+ assert.equal(d.querySelector('.pv-pager span').textContent,'1–50 de 197');
+ t.abre();assert.deepEqual(t.marcadas(),['hoje']);assert.deepEqual(t.campos(),['2026-12-03','2026-12-03']);
+ d.querySelector('[data-pv-excel]').click();await settle();
+ ({colunas,...excel}=e.calls('/api/erp-local/store-sales/excel').at(-1).body);
+ assert.deepEqual(excel,{situacoes:[6],data_de:'2026-12-03',data_ate:'2026-12-03'},'o Excel leva o dia novo da tela');
+ // Página: a Próxima depois da virada lê o dia novo na 1ª página.
+ d.querySelector('[data-pv-page="1"]').click();await settle();assert.equal(e.last().offset,50);
+ acerta('2026-12-04T00:01:00-03:00');antes=e.lists().length;
+ d.querySelector('[data-pv-page="1"]').click();await settle();
+ assert.equal(e.lists().length,antes+1,'uma leitura só');
+ assert.deepEqual(e.last(),{situacoes:[6],data_de:'2026-12-04',data_ate:'2026-12-04',offset:0,limit:50});
+ assert.equal(d.querySelector('.pv-pager span').textContent,'1–50 de 197');
+ // Outro filtro: lê o dia novo.
+ acerta('2026-12-05T00:01:00-03:00');
+ e.menu('situacao');e.change(e.option('data-pv-option','situacao','21'),true);await settle();
+ assert.deepEqual(e.last(),{situacoes:[6,21],data_de:'2026-12-05',data_ate:'2026-12-05',offset:0,limit:50});
+ // Últimos 7 dias também anda com o dia.
+ t.abre();e.change(t.caixa('7'),true);await settle();assert.deepEqual(t.campos(),['2026-11-29','2026-12-05']);
+ acerta('2026-12-06T08:00:00-03:00');d.querySelector('[data-pv-refresh]').click();await settle();
+ assert.deepEqual([e.last().data_de,e.last().data_ate],['2026-11-30','2026-12-06']);
+ // Data digitada não muda sozinha.
+ t.abre();t.digita('ate','2026-12-06');await settle();assert.deepEqual(t.marcadas(),[]);
+ acerta('2026-12-07T08:00:00-03:00');d.querySelector('[data-pv-refresh]').click();await settle();
+ assert.deepEqual([e.last().data_de,e.last().data_ate],['2026-11-30','2026-12-06']);
+ t.abre();assert.deepEqual(t.campos(),['2026-11-30','2026-12-06']);
+});
+
+test('M-257: the answer of the last click is the one that stays (a slower answer of an earlier click is dropped); a list error shows today\'s message and the shortcut stays checked',async()=>{
+ let lento=null,falha=false;
+ const resposta=(status,data)=>({ok:status<400,status,headers:{get:()=>null},json:async()=>data});
+ const e=await setup({rotas:async({u,body})=>{
+  if(u.pathname!=='/api/erp-local/store-sales/lista')return null;
+  if(falha)return resposta(503,{});
+  if(lento&&body.data_de==='2026-12-02'&&body.data_ate==='2026-12-02'){await lento.gate;return resposta(200,{items:[],total:0,offset:0,limit:50,situations:{},opcoes:{}});}
+  return null;
+ }});
+ const d=e.d,t=dataTela(e);relogio(e,'2026-12-02T10:00:00-03:00');
+ // Hoje (a resposta demora) e logo Últimos 7 dias: vale a do último clique.
+ let abrir;lento={gate:new Promise(r=>{abrir=r;})};
+ t.abre();e.change(t.caixa('hoje'),true);await settle();
+ assert.equal(d.querySelector('section.pv-list').classList.contains('is-loading'),true);
+ e.change(t.caixa('7'),true);await settle();
+ assert.deepEqual(t.campos(),['2026-11-26','2026-12-02']);assert.equal(d.querySelector('[data-pv-count]').textContent,'197 pedidos · 0 selecionados');
+ abrir();await settle();await settle();
+ assert.deepEqual(t.marcadas(),['7']);assert.deepEqual(t.campos(),['2026-11-26','2026-12-02']);
+ assert.equal(d.querySelector('[data-pv-count]').textContent,'197 pedidos · 0 selecionados','a resposta atrasada do Hoje não entra');
+ assert.deepEqual(e.lists().slice(-2).map(c=>[c.body.data_de,c.body.data_ate]),[['2026-12-02','2026-12-02'],['2026-11-26','2026-12-02']]);
+ // Lista com erro: a mensagem de hoje, e o atalho continua marcado.
+ lento=null;falha=true;
+ e.change(t.caixa('30'),true);await settle();
+ assert.match(d.querySelector('.lst-erro').textContent,/^Não foi possível ler os pedidos agora\. Tentar de novo$/);
+ assert.ok(t.aberto());assert.deepEqual(t.marcadas(),['30']);assert.deepEqual(t.campos(),['2026-11-03','2026-12-02']);assert.ok(t.botao().classList.contains('is-filtered'));
+ falha=false;d.querySelector('[data-pv-retry]').click();await settle();
+ assert.equal(d.querySelector('.lst-erro'),null);assert.deepEqual([e.last().data_de,e.last().data_ate],['2026-11-03','2026-12-02']);
+ t.abre();assert.deepEqual(t.marcadas(),['30']);
+});
+
+// M-257 (02/12/2026): "uma função só" com a aba Movimentação do Estoque (M-256): os atalhos da Data e a
+// conta dos dias ficam num arquivo só das telas do ERP (fora os comentários). Quem publicar por último
+// (M-256 ou M-257) apaga a sua cópia e usa a outra.
+function atalhosDaData(arquivos){
+ const semComentario=src=>src.replace(/\/\*[\s\S]*?\*\//g,'').replace(/^\s*\/\/.*$/gm,'');
+ const onde=re=>Object.keys(arquivos).filter(n=>re.test(semComentario(arquivos[n])));
+ return {diasAntes:onde(/\bfunction\s+diasAntes\s*\(|\bdiasAntes\s*=(?!=)/),atalhos:onde(/(['"`])Últimos 30 dias\1/)};
+}
+test('M-257: one function only — the Data shortcuts and the day count are defined in a single file of the ERP screens (whoever publishes second, M-256 or M-257, drops its copy)',()=>{
+ const arquivos=Object.fromEntries(scripts.map(n=>[n,fs.readFileSync(path.join(assets,n),'utf8')]));
+ const hoje=atalhosDaData(arquivos);
+ assert.equal(hoje.diasAntes.length,1,`diasAntes definida em: ${hoje.diasAntes.join(', ')||'nenhum arquivo'}`);
+ assert.deepEqual(hoje.atalhos,hoje.diasAntes,'os atalhos ficam no mesmo arquivo da conta dos dias');
+ // Uma segunda cópia (como a do product-movement.js da M-256) não passa.
+ const copia="const DATA_ATALHOS=[['hoje','Hoje',0],['7','Últimos 7 dias',6],['30','Últimos 30 dias',29]];\nfunction diasAntes(dia,n){return dia;}";
+ const duas=atalhosDaData({...arquivos,'outra-tela.js':copia});
+ assert.equal(duas.diasAntes.length,2);assert.equal(duas.atalhos.length,2);
 });
 
 test('M-177: Layout has the 18 columns A–Z (the 10 of M-177 off; Previsão de entrega and Status na plataforma, of 01/12, on), shows them in screen order with the asked widths, and one line per item',async()=>{

@@ -44,6 +44,24 @@ const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt
 const qty = v => v == null ? '—' : new Intl.NumberFormat('pt-BR',{maximumFractionDigits:6}).format(Number(v));
 const brl = v => new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).format(Number(v));
 const when = v => new Intl.DateTimeFormat('pt-BR',{dateStyle:'short',timeStyle:'short',timeZone:'America/Sao_Paulo'}).format(new Date(v));
+// 02/12/2026 (M-257): os atalhos de período do filtro Data, "Hoje", "Últimos 7 dias" e "Últimos 30 dias"
+// (contando hoje). "Hoje" é o dia de Brasília em qualquer computador (não o localDay() de operations.js,
+// que segue o fuso do computador) e os dias são contados pela data, sem hora. Em 02/12/2026:
+// periodoDoAtalho('7') = {de:'2026-11-26',ate:'2026-12-02'}. Hoje só o Pedidos 2 usa. Uma função só para
+// as telas: a aba Movimentação do Estoque (M-256, outro ramo, ainda não publicada) tem por enquanto uma
+// cópia em product-movement.js (DATA_ATALHOS, diaDeBrasilia, diasAntes, dataAtalhoPeriodo, dataAtalhosHtml);
+// quem publicar por último apaga a sua e usa a outra (o teste "uma função só" do pedidos2.cjs não deixa
+// passar as duas). Daqui, só chamar dentro de funções: product-movement.js carrega antes do app.js.
+const PERIODO_ATALHOS = [['hoje','Hoje',0],['7','Últimos 7 dias',6],['30','Últimos 30 dias',29]];
+function hojeBrasilia() {
+  const p=Object.fromEntries(new Intl.DateTimeFormat('en-US',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date()).map(x=>[x.type,x.value]));
+  return `${p.year}-${p.month}-${p.day}`;
+}
+function diasAntes(dia,n) {const [a,m,d]=String(dia).split('-').map(Number);return new Date(Date.UTC(a,m-1,d-n)).toISOString().slice(0,10);}
+function periodoDoAtalho(chave) {const atalho=PERIODO_ATALHOS.find(a=>a[0]===chave);if(!atalho)return null;const ate=hojeBrasilia();return {de:diasAntes(ate,atalho[2]),ate};}
+// As caixinhas, uma por linha, para ir dentro de um .catalog-bar-options (a regra das outras caixinhas da
+// barra), com o atributo de cada tela (o clique não cai no filtro de outro menu) e no máximo uma marcada.
+const periodoCaixinhas = (attr,marcado) => PERIODO_ATALHOS.map(([chave,texto])=>`<label><input type="checkbox" ${attr}="${chave}" ${marcado===chave?'checked':''}>${esc(texto)}</label>`).join('');
 const badge = status => `<span class="badge ${['reserved','received','paid'].includes(status)?'good':['open','partial'].includes(status)?'warn':'dim'}">${esc(statusNames[status]||status)}</span>`;
 const empty = (columns, message) => `<tr><td colspan="${columns}" class="empty">${esc(message)}</td></tr>`;
 const options = (items, selected) => items.map(i=>`<option value="${esc(i.id||i.sku)}" ${(i.id||i.sku)===selected?'selected':''}>${esc(i.name)}${i.sku?' · '+esc(i.sku):''}</option>`).join('');
