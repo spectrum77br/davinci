@@ -105,9 +105,12 @@ const tp = ler('pages/pricing/[tab].vue')
   assert.doesNotMatch(cg, /HeaderBg|bg-teal-50|dark:bg-teal-950|text-blue-700|text-muted-foreground|whitespace-nowrap|\btruncate\b/)
   assert.equal((cg.match(/overflow-hidden text-ellipsis/g) || []).length, 3, 'grupo, conta e tipo')
   const cgo = corpoDe(grade)
-  assert.match(cgo, /class="h-\[34px\] border-t group"\s*data-linha-grade/, 'a classe group fica (olho)')
+  // M-291 (02/12/2026): a classe group saiu com o olho (só ele a usava); altura e linha iguais.
+  assert.match(cgo, /class="h-\[34px\] border-t"\s*data-linha-grade/, 'linha de 34px com o traço de cima')
   assert.doesNotMatch(cgo, /bg-\[#f8fefd\]|colunaBg|font-bold text-foreground|'text-muted-foreground',/)
-  assert.equal((cgo.match(/class="sticky bg-background px-1 py-1 text-center text-xs text-foreground z-10"/g) || []).length, 5, 'Condição, Estoque, 7d, 30d e Reposição brancos, sem negrito')
+  // M-289 (02/12/2026): + Produto modelo, Categoria de venda e Condição de venda, com as classes da Condição.
+  assert.equal((cgo.match(/class="sticky bg-background px-1 py-1 text-center text-xs text-foreground z-10"/g) || []).length, 8,
+    'Condição, Produto modelo, Categoria de venda, Condição de venda, Estoque, 7d, 30d e Reposição brancos, sem negrito')
   assert.match(cgo, /class="sticky bg-background text-blue-700 font-bold px-1 py-1 text-center text-xs z-10 cursor-pointer"/, 'valor azul do custo fica')
   assert.match(cgo, /'ring-2 ring-blue-500 ring-inset' : ''/, 'anel da célula selecionada fica')
   assert.match(cgo, /'bg-blue-100\/80': pushStates/, 'envio em andamento fica')

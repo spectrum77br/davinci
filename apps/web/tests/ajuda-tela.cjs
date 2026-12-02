@@ -273,24 +273,48 @@ async function principal() {
     assert.deepEqual(AJUDA.conteudo.map((s) => s.titulo), ['Para que serve', 'Como ler uma célula', 'Barra de botões', 'Passo a passo', 'Observação'])
     const secao = (t) => AJUDA.conteudo.find((s) => s.titulo === t)
     const termos = (t) => secao(t).itens.map((i) => i.termo)
-    // M-195 (30/11/2026): a Condição na ordem da tela (Produto → Condição), depois do Olho.
+    // M-195 (30/11/2026): a Condição na ordem da tela (Produto → Condição).
     // M-197 (30/11/2026): saiu o Aviãozinho; o Número diz que clicar envia.
-    assert.deepEqual(termos('Como ler uma célula'), ['Número', '"—"', 'Cartão vermelho', '"(!) anúncio 3863 +2"', 'Olho', 'Condição', 'Cor de fundo'])
+    // M-289 (02/12/2026): Produto modelo, Categoria de venda e Condição de venda (ADM) logo depois da Condição.
+    // M-291 (02/12/2026): saiu o "Olho" (o botão "Comparar com preço real" saiu da tela); o resto igual.
+    assert.deepEqual(termos('Como ler uma célula'), ['Número', '"—"', 'Cartão vermelho', '"(!) anúncio 3863 +2"', 'Condição',
+      'Produto modelo', 'Categoria de venda', 'Condição de venda (ADM)', 'Cor de fundo'])
+    assert.equal(secao('Como ler uma célula').itens.length, 9)
     assert.equal(secao('Como ler uma célula').itens.find((i) => i.termo === 'Número').texto,
       'é o preço da Tabela; clique nele para enviar ao anúncio (pede confirmação).')
+    // M-291: os outros itens da seção com o texto de antes; nenhuma frase da Ajuda cita o olho ou o preço real.
+    assert.equal(secao('Como ler uma célula').itens.find((i) => i.termo === '"—"').texto,
+      'não dá para calcular: falta o custo do produto ou a comissão/margem da conta.')
+    assert.equal(secao('Como ler uma célula').itens.find((i) => i.termo === 'Cartão vermelho').texto,
+      'passe o mouse para ver o motivo; clique para conferir só aquela célula. Motivos: conta sem integração, sem anúncio vinculado, anúncio pausado/encerrado, último envio com erro ou preço do anúncio fora da margem.')
+    assert.equal(secao('Como ler uma célula').itens.find((i) => i.termo === '"(!) anúncio 3863 +2"').texto,
+      'o preço desse anúncio e de mais 2 anúncios está fora da margem.')
+    assert.doesNotMatch(JSON.stringify(AJUDA), /\bolho\b|preço real|real no ar/i)
     assert.deepEqual(secao('Observação').itens, ['Enviar preço exige a permissão de editar a Tabela de Preços.'])
     assert.equal(secao('Como ler uma célula').itens.find((i) => i.termo === 'Condição').texto,
       'a mesma da tela Estoque; linha com mais de um código mostra todas; passe o mouse para ver a de cada um.')
-    assert.deepEqual(termos('Barra de botões'), ['Buscar', 'Plataforma e Contas', 'Layout', 'Excel', 'Atualizar', 'Reposição (ADM)', 'Margem (ADM)'])
+    // M-289: os textos exatos das três colunas novas.
+    for (const [termo, txt] of [['Produto modelo', 'o da tela Estoque; passe o mouse para ver por código.'], ['Categoria de venda', 'a da linha.'],
+      ['Condição de venda (ADM)', 'a da tela Estoque, enquanto vale.']]) {
+      assert.equal(secao('Como ler uma célula').itens.find((i) => i.termo === termo).texto, txt)
+    }
+    assert.equal(secao('Como ler uma célula').itens.find((i) => i.termo === 'Cor de fundo').texto, 'mostra só a plataforma.')
+    // M-290 (02/12/2026): "Filtro por kit (ADM)" logo depois do Layout (para todos verem; o filtro é do ADM).
+    assert.deepEqual(termos('Barra de botões'), ['Buscar', 'Plataforma e Contas', 'Layout', 'Filtro por kit (ADM)', 'Excel', 'Atualizar',
+      'Reposição (ADM)', 'Margem (ADM)'])
     // M-196 (30/11/2026): os textos exatos do Layout e do Excel.
     const texto = (sec, termo) => secao(sec).itens.find((i) => i.termo === termo).texto
-    assert.equal(texto('Barra de botões', 'Layout'), 'mostra ou esconde as colunas (7d, 30d, Condição, Estoque, Kit e Reposição) e filtra as linhas por 7d, 30d, Condição, Estoque, Pendências e Reposição; as colunas ficam lembradas neste navegador.')
+    // M-289 (02/12/2026): as três colunas novas nas duas listas, em A–Z.
+    assert.equal(texto('Barra de botões', 'Layout'), 'mostra ou esconde as colunas (7d, 30d, Categoria de venda, Condição, Condição de venda, Estoque, Kit, Produto modelo e Reposição) e filtra as linhas por 7d, 30d, Categoria de venda, Condição, Condição de venda, Estoque, Pendências, Produto modelo e Reposição; as colunas ficam lembradas neste navegador.')
+    assert.equal(texto('Barra de botões', 'Filtro por kit (ADM)'),
+      'em Layout › Kit › Filtrar, mostra só as contas dos kits marcados (Celular).')
     assert.equal(texto('Barra de botões', 'Excel'), 'baixa todas as colunas e contas; as linhas seguem a busca e os filtros do Layout.')
     assert.equal(secao('Passo a passo').numerada, true)
     assert.equal(secao('Passo a passo').itens.length, 5)
     const tudo = JSON.stringify(AJUDA)
+    // M-291 (02/12/2026): "ML, Shopee, Amazon, TikTok" e "Não grava nada" eram só do item "Olho", que saiu.
     for (const trecho of ['custo do kit', 'aba Produtos', 'aba Contas', 'conta sem integração', 'sem anúncio vinculado',
-      'anúncio pausado/encerrado', 'último envio com erro', 'fora da margem', 'ML, Shopee, Amazon, TikTok', 'Não grava nada',
+      'anúncio pausado/encerrado', 'último envio com erro', 'fora da margem',
       'as linhas seguem a busca e os filtros do Layout', 'Geral ou Por conta', 'muda também a tela Importação', 'Atualizar › Conferir', 'Atualizar anúncio',
       'permissão de editar a Tabela de Preços', 'as colunas ficam lembradas neste navegador']) {
       assert.ok(tudo.includes(trecho), `o texto fala de: ${trecho}`)

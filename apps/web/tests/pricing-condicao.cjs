@@ -65,11 +65,14 @@ function modulo(nomes, ctx, expor) {
 // ---------- 2) colunas fixas: Condição depois de Produto, 72px; as da direita andam 72px
 {
   const montar = ({ oculta = false, estoque = true, dept = 'celular', kits = 8 } = {}) => modulo(
-    ['LARGURA_PRODUTO', 'LARGURA_FIXA', 'LARGURA_REPOSICAO', 'LARGURA_CONDICAO', 'colunasFixas', 'colunaFixaPorChave',
-      'COLUNAS_LARGURA_EXATA', 'estiloFixa'],
+    ['LARGURA_PRODUTO', 'LARGURA_FIXA', 'LARGURA_REPOSICAO', 'LARGURA_CONDICAO', 'LARGURA_MODELO', 'LARGURA_CATEGORIA_VENDA',
+      'LARGURA_CONDICAO_VENDA', 'colunasFixas', 'colunaFixaPorChave', 'COLUNAS_LARGURA_EXATA', 'estiloFixa'],
     {
       ocultarCondicao: ref(oculta), ocultarEstoque: ref(!estoque), ocultar7d: ref(!estoque), ocultar30d: ref(!estoque),
-      ocultarReposicao: ref(!estoque), department: ref(dept), kitsNaGrade: ref(kits),
+      // M-290 (02/12/2026): kitsNaGrade virou a lista dos kits à vista (era a quantidade).
+      ocultarReposicao: ref(!estoque), department: ref(dept), kitsNaGrade: ref(Array.from({ length: kits }, (_, i) => i + 1)),
+      // M-289 (02/12/2026): as três colunas novas escondidas aqui (o teste delas é o pricing-colunas-cadastro.cjs).
+      ocultarModelo: ref(true), ocultarCategoriaVenda: ref(true), condicaoVendaNaGrade: ref(false),
     },
     ['colunasFixas', 'estiloFixa'],
   )
@@ -98,13 +101,19 @@ function montarFiltro(produtos, cadastradas = ['Avulso', 'Novo', 'Salvado']) {
     estoqueEstado: ref('ok'), vendas7Estado: ref('ok'), vendasEstado: ref('ok'),
     stockMap: ref({}), salesMap7d: ref({}), salesMap30d: ref({}), reposicaoDe: () => null,
     cartoes: ref(new Map()), gridAccounts: ref([]),
+    // M-289 (02/12/2026): Produto modelo, Categoria de venda e Condição de venda (sem filtro aqui).
+    isAdmin: ref(true),
   }
   return modulo(
-    ['SEM_CONDICAO', 'filtrosLinhas', 'filtrosMaiorQue', 'filtroLayoutAberto', 'OPCAO_MAIOR_QUE', 'OPCOES_ESTOQUE', 'OPCOES_VENDAS',
-      'OPCOES_PENDENCIAS', 'opcoesFiltroCondicao', 'opcoesDoFiltro', 'desmarcadasDoFiltro',
+    ['SEM_CONDICAO', 'EM_BRANCO', 'OPCAO_EM_BRANCO', 'filtrosLinhas', 'filtrosMaiorQue', 'filtroLayoutAberto', 'OPCAO_MAIOR_QUE',
+      'OPCOES_ESTOQUE', 'OPCOES_VENDAS', 'OPCOES_PENDENCIAS', 'opcoesFiltroCondicao', 'ordenarNomes', 'opcoesFiltroModelo',
+      'opcoesFiltroCategoriaVenda', 'LIMITE_BUSCA_MODELO', 'buscaFiltroModelo', 'ESPERA_PISO_CONDICAO_VENDA', 'textoPisoCondicaoVenda',
+      'pisoCondicaoVendaAplicado', 'timerPisoCondicaoVenda', 'numeroPisoCondicaoVenda', 'pisoCondicaoVendaFiltro',
+      'opcoesDoFiltro', 'desmarcadasDoFiltro',
       'opcaoFiltroMarcada', 'marcarOpcaoFiltro', 'marcarTodasDoFiltro', 'filtroLinhaLigado', 'FILTROS_LINHA', 'filtroLayoutLigado',
       'alternarFiltroLayoutAberto', 'zerarFiltrosLinhas', 'textoMaiorQue', 'definirMaiorQue', 'numeroMaiorQue', 'valorDaLinha',
-      'passaFiltroNumero', 'temPendencia', 'chavesCondicaoDaLinha', 'passaFiltrosLayout', 'produtosDaBuscaOrdenados',
+      'passaFiltroNumero', 'temPendencia', 'chavesCondicaoDaLinha', 'chavesModeloDaLinha', 'chavesCategoriaVendaDaLinha',
+      'passaFiltroDeNomes', 'passaFiltroCondicaoVenda', 'passaFiltrosLayout', 'produtosDaBuscaOrdenados',
       'filteredGridProducts'],
     ctx,
     ['SEM_CONDICAO', 'opcoesDoFiltro', 'marcarOpcaoFiltro', 'marcarTodasDoFiltro', 'filtroLinhaLigado', 'filtroLayoutLigado',
@@ -177,7 +186,11 @@ function montarFiltro(produtos, cadastradas = ['Avulso', 'Novo', 'Salvado']) {
   const ocultarKits = ref(false)
   const department = ref('celular')
   const m = modulo(['itensLayout', 'OCULTAR_COLUNA', 'colunaLayoutVisivel', 'mostrarColunaLayout'],
-    { ocultarCondicao, ocultarEstoque, ocultarKits, department, ocultar7d: ref(false), ocultar30d: ref(false), ocultarReposicao: ref(false) },
+    { ocultarCondicao, ocultarEstoque, ocultarKits, department, ocultar7d: ref(false), ocultar30d: ref(false), ocultarReposicao: ref(false),
+      // M-289 (02/12/2026): as três colunas novas.
+      ocultarModelo: ref(false), ocultarCategoriaVenda: ref(false), ocultarCondicaoVenda: ref(false), isAdmin: ref(false),
+      // M-290 (02/12/2026): sem o "Filtrar" do Kit (equipe).
+      filtroKitExiste: ref(false) },
     ['itensLayout', 'colunaLayoutVisivel', 'mostrarColunaLayout'])
   const rotulos = () => m.itensLayout.value.map((i) => i.rotulo)
   assert.ok(rotulos().includes('Condição'))
@@ -217,21 +230,25 @@ function montarFiltro(produtos, cadastradas = ['Avulso', 'Novo', 'Salvado']) {
     estoqueEstado: ref('ok'), vendas7Estado: ref('ok'), vendasEstado: ref('ok'),
     stockMap: ref({ p1: 3 }), salesMap7d: ref({}), salesMap30d: ref({}),
     reposicaoDe: () => null,
+    // M-289 (02/12/2026): quem não é administrador (a Condição de venda não vai ao Excel).
+    isAdmin: ref(false),
     nomeColuna: (a) => a.name, rotuloTipo: () => '', ehCatalogo: () => false, cellOf: () => undefined,
     isoToday: () => '2026-11-30',
     Blob: class { constructor(partes) { conteudo = partes.join(''); blobs.push(this) } },
     URL: { createObjectURL: () => 'blob:x', revokeObjectURL: () => {} },
     document: { createElement: () => ({ click() {} }) },
   }
-  const m = modulo(['textoCondicao', 'handleExportExcel'], ctx, ['handleExportExcel'])
+  const m = modulo(['textoCondicao', 'textoModelo', 'textoCategoriaVenda', 'textoCondicaoVenda', 'handleExportExcel'], ctx, ['handleExportExcel'])
   ctx.grid.value = { products: ctx.filteredGridProducts.value }
   m.handleExportExcel()
   assert.equal(blobs.length, 1)
   assert.equal(conteudo.charCodeAt(0), 0xfeff, 'o arquivo começa com o BOM')
   const linhas = conteudo.slice(1).split('\n')
-  assert.equal(linhas[0], '"SKU","Produto","Condição","Estoque","7d","30d","Reposição","Custo","Catálogo"')
-  assert.ok(linhas[1].startsWith('"dg019,dg020","Linha ""aspas""","Avulso, Novo","3",'), linhas[1])
-  assert.ok(linhas[2].startsWith('"dg021","Sem","—",'), linhas[2])
+  // M-289 (02/12/2026): "Produto" virou "Descrição"; Produto modelo e Categoria de venda
+  // logo depois de "Condição" ("—" com o /grid sem os campos).
+  assert.equal(linhas[0], '"SKU","Descrição","Condição","Produto modelo","Categoria de venda","Estoque","7d","30d","Reposição","Custo","Catálogo"')
+  assert.ok(linhas[1].startsWith('"dg019,dg020","Linha ""aspas""","Avulso, Novo","—","—","3",'), linhas[1])
+  assert.ok(linhas[2].startsWith('"dg021","Sem","—","—","—",'), linhas[2])
   console.log('pricing-condicao: Excel ok')
 }
 
@@ -240,7 +257,8 @@ function montarFiltro(produtos, cadastradas = ['Avulso', 'Novo', 'Salvado']) {
   const iTabela = tpl.indexOf(`<section v-else-if="tab === 'tabela'"`)
   const tabela = tpl.slice(iTabela, tpl.indexOf('</section>', iTabela))
   const cab = tabela.slice(tabela.indexOf('<thead'), tabela.indexOf('</thead>'))
-  const thProduto = cab.indexOf('>Produto</th>')
+  // M-289 (02/12/2026): o título "Produto" virou "Descrição".
+  const thProduto = cab.indexOf('>Descrição</th>')
   const thCond = cab.indexOf('>Condição</th>')
   assert.ok(thProduto > 0 && thCond > thProduto, 'Condição logo depois de Produto')
   const entre = cab.slice(thProduto, thCond).replace(/<!--[\s\S]*?-->/g, '')
@@ -267,7 +285,8 @@ function montarFiltro(produtos, cadastradas = ['Avulso', 'Novo', 'Salvado']) {
   assert.match(menu, /text-\[11px\] text-primary[^"]*"\s*:class="filtroLinhaLigado\(item\.filtro\) \? 'font-bold' : 'font-medium'"/)
   assert.match(menu, /\{\{ filtroLinhaLigado\(item\.filtro\) \? 'Filtro ligado' : 'Filtrar' \}\}/)
   assert.match(menu, /class="mx-1 mb-1 rounded border-\[0\.75px\] bg-gray-50 /, 'caixa cinza-clara, borda 0,75px, raio 4px')
-  assert.match(menu, /Marcar todas[\s\S]*?Limpar[\s\S]*?v-for="o in opcoesDoFiltro\(item\.filtro\)"/)
+  // M-289: as opções à vista na caixa (o Produto modelo pode ter a busca).
+  assert.match(menu, /Marcar todas[\s\S]*?Limpar[\s\S]*?v-for="o in opcoesNaCaixa\(item\.filtro\)"/)
   // M-237 (02/12/2026): filtro ligado cheio na cor do tema (fundo, borda, letra e seta).
   assert.match(tabela, /:class="filtroLayoutLigado \? 'border-primary bg-primary text-primary-foreground hover:bg-primary hover:text-primary-foreground' : ''"\s*data-acao="layout"/)
   // Sem linhas pelos filtros.

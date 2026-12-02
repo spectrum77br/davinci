@@ -40,21 +40,41 @@ function modulo(nomes, ctx, expor, extra = '') {
 }
 
 // ---------- 1) os itens do Layout, em A–Z, e as caixas das colunas
+// M-289 (02/12/2026): + Produto modelo, Categoria de venda e Condição de venda (esta só ADM).
 const ocultos = () => ({
   ocultarCondicao: ref(false), ocultarEstoque: ref(false), ocultar7d: ref(false), ocultar30d: ref(false),
-  ocultarReposicao: ref(false), ocultarKits: ref(false),
+  ocultarReposicao: ref(false), ocultarKits: ref(false), ocultarModelo: ref(false), ocultarCategoriaVenda: ref(false),
+  ocultarCondicaoVenda: ref(false),
 })
 {
   const o = ocultos()
   const department = ref('celular')
+  const isAdmin = ref(true)
+  // M-290 (02/12/2026): o "Filtrar" do Kit só existe com filtroKitExiste (ADM,
+  // Celular e kits_cadastrados não vazio; o teste dele é o pricing-filtro-kit.cjs).
+  const filtroKitExiste = ref(false)
   const m = modulo(['itensLayout', 'OCULTAR_COLUNA', 'colunaLayoutVisivel', 'mostrarColunaLayout', 'marcarColunasLayout'],
-    { ...o, department }, ['itensLayout', 'colunaLayoutVisivel', 'mostrarColunaLayout', 'marcarColunasLayout'])
-  assert.deepEqual(m.itensLayout.value.map((i) => i.rotulo), ['7d', '30d', 'Condição', 'Estoque', 'Kit', 'Pendências', 'Reposição'])
-  // "Filtrar" em todos menos Kit; Pendências só Filtrar (sem coluna).
+    { ...o, department, isAdmin, filtroKitExiste }, ['itensLayout', 'colunaLayoutVisivel', 'mostrarColunaLayout', 'marcarColunasLayout'])
+  assert.deepEqual(m.itensLayout.value.map((i) => i.rotulo), ['7d', '30d', 'Categoria de venda', 'Condição', 'Condição de venda', 'Estoque',
+    'Kit', 'Pendências', 'Produto modelo', 'Reposição'])
+  // Sem o filtro por kit: "Filtrar" em todos menos Kit; Pendências só Filtrar (sem coluna).
   assert.deepEqual(m.itensLayout.value.filter((i) => !i.filtro).map((i) => i.rotulo), ['Kit'])
+  // M-290: com ele, o Kit também tem "Filtrar" (e a caixinha), no mesmo lugar (entre Estoque e Pendências).
+  filtroKitExiste.value = true
+  assert.deepEqual(m.itensLayout.value.filter((i) => !i.filtro).map((i) => i.rotulo), [])
+  assert.deepEqual(m.itensLayout.value.find((i) => i.chave === 'kit'), { chave: 'kit', rotulo: 'Kit', coluna: true, filtro: 'kit' })
+  assert.deepEqual(m.itensLayout.value.map((i) => i.rotulo), ['7d', '30d', 'Categoria de venda', 'Condição', 'Condição de venda', 'Estoque',
+    'Kit', 'Pendências', 'Produto modelo', 'Reposição'])
+  filtroKitExiste.value = false
   assert.deepEqual(m.itensLayout.value.filter((i) => !i.coluna).map((i) => i.rotulo), ['Pendências'])
+  // M-289: quem não é administrador não tem a Condição de venda.
+  isAdmin.value = false
+  assert.deepEqual(m.itensLayout.value.map((i) => i.rotulo), ['7d', '30d', 'Categoria de venda', 'Condição', 'Estoque', 'Kit',
+    'Pendências', 'Produto modelo', 'Reposição'])
+  isAdmin.value = true
   department.value = 'mala'
-  assert.deepEqual(m.itensLayout.value.map((i) => i.rotulo), ['7d', '30d', 'Condição', 'Estoque', 'Pendências', 'Reposição'])
+  assert.deepEqual(m.itensLayout.value.map((i) => i.rotulo), ['7d', '30d', 'Categoria de venda', 'Condição', 'Condição de venda', 'Estoque',
+    'Pendências', 'Produto modelo', 'Reposição'])
   department.value = 'celular'
   // Uma caixa por coluna.
   m.mostrarColunaLayout('v7', false)
@@ -67,9 +87,9 @@ const ocultos = () => ({
   m.mostrarColunaLayout('pendencias', true)
   // "Marcar todas · Limpar" do alto: só as colunas.
   m.marcarColunasLayout(false)
-  assert.ok(Object.values(o).every((r) => r.value === true), 'Limpar esconde as seis colunas (Kit no Celular)')
+  assert.ok(Object.values(o).every((r) => r.value === true), 'Limpar esconde as nove colunas (Kit no Celular; Condição de venda do ADM)')
   m.marcarColunasLayout(true)
-  assert.ok(Object.values(o).every((r) => r.value === false), 'Marcar todas mostra as seis')
+  assert.ok(Object.values(o).every((r) => r.value === false), 'Marcar todas mostra as nove')
   // Na Mala o Limpar não mexe no Kit (lembrado para o Celular).
   department.value = 'mala'
   m.marcarColunasLayout(false)
@@ -79,9 +99,14 @@ const ocultos = () => ({
 
 // ---------- 2) colunas fixas: cada uma some sozinha e as da direita encostam
 {
+  // M-289 (02/12/2026): as três colunas novas escondidas aqui (o teste delas é o pricing-colunas-cadastro.cjs).
   const montar = (oc) => modulo(
-    ['LARGURA_PRODUTO', 'LARGURA_FIXA', 'LARGURA_REPOSICAO', 'LARGURA_CONDICAO', 'colunasFixas'],
-    { ...ocultos(), ...Object.fromEntries(Object.entries(oc).map(([k, v]) => [k, ref(v)])), department: ref('celular'), kitsNaGrade: ref(1) },
+    ['LARGURA_PRODUTO', 'LARGURA_FIXA', 'LARGURA_REPOSICAO', 'LARGURA_CONDICAO', 'LARGURA_MODELO', 'LARGURA_CATEGORIA_VENDA',
+      'LARGURA_CONDICAO_VENDA', 'condicaoVendaNaGrade', 'colunasFixas'],
+    { ...ocultos(), ocultarModelo: ref(true), ocultarCategoriaVenda: ref(true), ocultarCondicaoVenda: ref(true),
+      // M-290 (02/12/2026): kitsNaGrade é a lista dos kits à vista (era a quantidade).
+      ...Object.fromEntries(Object.entries(oc).map(([k, v]) => [k, ref(v)])), department: ref('celular'), kitsNaGrade: ref([1]),
+      isAdmin: ref(true) },
     ['colunasFixas'],
   ).colunasFixas.value.map((c) => `${c.chave}@${c.left}`)
   assert.deepEqual(montar({}), ['produto@0', 'condicao@216', 'estoque@288', 'v7@344', 'v30@400', 'reposicao@456', 'kit1@520'])
@@ -110,7 +135,8 @@ const ocultos = () => ({
       colunasOcultasContas: ref([]), lerColunasOcultasContas: () => [],
     }
     const m = modulo(['CHAVE_OCULTAR_KITS', 'CHAVE_OCULTAR_ESTOQUE_ANTIGA', 'CHAVE_OCULTAR_COLUNA_ESTOQUE', 'CHAVE_OCULTAR_COLUNA_7D',
-      'CHAVE_OCULTAR_COLUNA_30D', 'CHAVE_OCULTAR_COLUNA_REPOSICAO', 'CHAVE_OCULTAR_CONDICAO', 'CHAVE_COLUNAS_OCULTAS_CONTAS'],
+      'CHAVE_OCULTAR_COLUNA_30D', 'CHAVE_OCULTAR_COLUNA_REPOSICAO', 'CHAVE_OCULTAR_CONDICAO', 'CHAVE_OCULTAR_MODELO',
+      'CHAVE_OCULTAR_CATEGORIA_VENDA', 'CHAVE_OCULTAR_CONDICAO_VENDA', 'CHAVE_COLUNAS_OCULTAS_CONTAS'],
     ctx, ['__montar'], `let paginaMontada = false\n${arrow}`)
     m.__montar()
     return { o, gravadas }
@@ -124,11 +150,20 @@ const ocultos = () => ({
   assert.deepEqual(nomes(rodar({ 'precos.ocultarEstoque': '1', 'precos.ocultarColuna7d': '0', 'precos.ocultarColunaEstoque': '0' }).o),
     ['ocultar30d', 'ocultarReposicao'])
   assert.deepEqual(nomes(rodar({ 'precos.ocultarColunaReposicao': '1' }).o), ['ocultarReposicao'])
+  // M-289 (02/12/2026): uma chave nova por coluna; a antiga do Estoque não mexe nelas.
+  assert.deepEqual(nomes(rodar({ 'precos.ocultarModelo': '1', 'precos.ocultarCategoriaVenda': '1', 'precos.ocultarCondicaoVenda': '1' }).o),
+    ['ocultarCategoriaVenda', 'ocultarCondicaoVenda', 'ocultarModelo'])
+  assert.deepEqual(nomes(rodar({ 'precos.ocultarCategoriaVenda': '1' }).o), ['ocultarCategoriaVenda'])
   // Grava cada uma na sua chave (a antiga não é mais gravada).
   const { o, gravadas } = rodar({})
   o.ocultar30d.__watch(true)
   o.ocultarEstoque.__watch(false)
   assert.deepEqual(gravadas, { 'precos.ocultarColuna30d': '1', 'precos.ocultarColunaEstoque': '0' })
+  o.ocultarModelo.__watch(true)
+  o.ocultarCategoriaVenda.__watch(false)
+  o.ocultarCondicaoVenda.__watch(true)
+  assert.deepEqual(gravadas, { 'precos.ocultarColuna30d': '1', 'precos.ocultarColunaEstoque': '0', 'precos.ocultarModelo': '1',
+    'precos.ocultarCategoriaVenda': '0', 'precos.ocultarCondicaoVenda': '1' })
   assert.ok(!/gravarPreferencia\(CHAVE_OCULTAR_ESTOQUE_ANTIGA/.test(setup))
   console.log('pricing-layout-filtros: chaves ok')
 }
@@ -172,13 +207,19 @@ function montarFiltros({ reposicao = REPO, cartoes = new Map(), contas = [], est
     separarBloqueadas: (items) => ({ items, bloqueadas: 0 }),
     confirm: (msg) => { perguntas.push(msg); return true },
     pushItemsBatch: async (items) => { enviados.push(...items.map((x) => `${x.pricing_product_id}::${x.pricing_account_id}`)) },
+    // M-289 (02/12/2026): Produto modelo, Categoria de venda e Condição de venda (sem filtro aqui).
+    isAdmin: ref(true),
   }
   const m = modulo(
-    ['SEM_CONDICAO', 'filtrosLinhas', 'filtrosMaiorQue', 'filtroLayoutAberto', 'OPCAO_MAIOR_QUE', 'OPCOES_ESTOQUE', 'OPCOES_VENDAS',
-      'OPCOES_PENDENCIAS', 'opcoesFiltroCondicao', 'opcoesDoFiltro', 'desmarcadasDoFiltro', 'opcaoFiltroMarcada', 'marcarOpcaoFiltro',
+    ['SEM_CONDICAO', 'EM_BRANCO', 'OPCAO_EM_BRANCO', 'filtrosLinhas', 'filtrosMaiorQue', 'filtroLayoutAberto', 'OPCAO_MAIOR_QUE',
+      'OPCOES_ESTOQUE', 'OPCOES_VENDAS', 'OPCOES_PENDENCIAS', 'opcoesFiltroCondicao', 'ordenarNomes', 'opcoesFiltroModelo',
+      'opcoesFiltroCategoriaVenda', 'LIMITE_BUSCA_MODELO', 'buscaFiltroModelo', 'ESPERA_PISO_CONDICAO_VENDA', 'textoPisoCondicaoVenda',
+      'pisoCondicaoVendaAplicado', 'timerPisoCondicaoVenda', 'numeroPisoCondicaoVenda', 'pisoCondicaoVendaFiltro',
+      'opcoesDoFiltro', 'desmarcadasDoFiltro', 'opcaoFiltroMarcada', 'marcarOpcaoFiltro',
       'marcarTodasDoFiltro', 'filtroLinhaLigado', 'FILTROS_LINHA', 'filtroLayoutLigado', 'alternarFiltroLayoutAberto',
       'zerarFiltrosLinhas', 'textoMaiorQue', 'definirMaiorQue', 'numeroMaiorQue', 'valorDaLinha', 'passaFiltroNumero', 'temPendencia',
-      'chavesCondicaoDaLinha', 'passaFiltrosLayout', ...['produtosDaBuscaOrdenados'].filter(temDeclaracao), 'filteredGridProducts',
+      'chavesCondicaoDaLinha', 'chavesModeloDaLinha', 'chavesCategoriaVendaDaLinha', 'passaFiltroDeNomes', 'passaFiltroCondicaoVenda',
+      'passaFiltrosLayout', ...['produtosDaBuscaOrdenados'].filter(temDeclaracao), 'filteredGridProducts',
       ...extras],
     ctx,
     ['opcoesDoFiltro', 'marcarOpcaoFiltro', 'marcarTodasDoFiltro', 'filtroLinhaLigado', 'filtroLayoutLigado', 'definirMaiorQue',
@@ -385,7 +426,8 @@ const n = (f) => f.filteredGridProducts.value.length
   console.log('pricing-layout-filtros: aviso de número que não carregou ok')
 }
 // Vale com a coluna escondida: os filtros não olham ocultar*.
-for (const nome of ['passaFiltrosLayout', 'passaFiltroNumero', 'valorDaLinha', 'temPendencia', 'filteredGridProducts']) {
+for (const nome of ['passaFiltrosLayout', 'passaFiltroNumero', 'valorDaLinha', 'temPendencia', 'filteredGridProducts',
+  'passaFiltroDeNomes', 'passaFiltroCondicaoVenda', 'pisoCondicaoVendaFiltro', 'chavesModeloDaLinha', 'chavesCategoriaVendaDaLinha']) {
   assert.doesNotMatch(declaracao(nome), /ocultar/, `${nome} não depende da coluna à mostra`)
 }
 
@@ -396,7 +438,8 @@ assert.match(setup.slice(setup.indexOf('watch(department, async')), /zerarFiltro
 {
   const excel = declaracao('handleExportExcel')
   assert.match(excel, /const prods = filteredGridProducts\.value/)
-  assert.match(excel, /const headers = \['SKU', 'Produto', 'Condição', 'Estoque', '7d', '30d', 'Reposição',/)
+  // M-289 (02/12/2026): "Descrição"; Produto modelo, Categoria de venda e (ADM) Condição de venda depois de "Condição".
+  assert.match(excel, /const headers = \['SKU', 'Descrição', 'Condição', 'Produto modelo', 'Categoria de venda'\];?\s*if \(admin\)\s*headers\.push\('Condição de venda'\);?\s*headers\.push\('Estoque', '7d', '30d', 'Reposição',/)
   assert.doesNotMatch(excel, /ocultar/, 'as colunas do Excel não seguem o Layout')
 }
 // Sem linhas pelos filtros: "Nenhuma linha com estes filtros."
