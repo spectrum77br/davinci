@@ -1068,7 +1068,11 @@ async function p2Open(campo){
  catch(e){if(p2Menu.campo!==campo||p2Menu.sku!==sku)return;Object.assign(p2Menu,{state:'erro',error:e.message});}
  refreshProductMenuCells();
 }
-const p2Dirty=()=>!state.consulta?.active&&document.getElementById('product-edit-form')?.dataset.dirty==='true';
+// 02/12/2026: o cadastro do produto foi liberado para alteração com o Bling ainda sendo lido. O modo
+// Consulta só trava o cadastro se o servidor não disser que aceita product.update
+// (state.consulta.commands, consulta.py PRODUCT_COMMANDS). Trocar o código continua esperando a troca.
+const p2Travado=()=>!!state.consulta?.active&&!(state.consulta.commands||[]).includes('product.update');
+const p2Dirty=()=>!p2Travado()&&document.getElementById('product-edit-form')?.dataset.dirty==='true';
 function p2Busy(on){p2Menu.busy=on;refreshProductMenuCells();}
 async function p2ChooseCentro(sku,d,value){
  const escolhido=d.centro_custo_id||'',herdado=d.centro_custo_herdado?.id||'';
@@ -1278,13 +1282,13 @@ function productDetailsForm(){
  if(!ensureFullProduct(editingProduct))return `<section class="panel"><p class="source-line">Abrindo ${esc(editingProduct)}…</p></section>`;
  const product=state.products.find(p=>p.sku===editingProduct);
  if(!product)return '';
- const d=product.details||{},consulta=!!state.consulta?.active,kit=product.kind==='kit';
+ const d=product.details||{},consulta=p2Travado(),kit=product.kind==='kit';
  // M-109: sem a aba Estoque. M-111: Estrutura só no produto composto. Abriria noutra: Características.
  const tabs=[['characteristics','Características'],...(kit?[['structure','Estrutura']]:[])];if(!tabs.some(([id])=>id===productEditTab))productEditTab='characteristics';
  const menus=productMenuCells(product);
  const cells={
   nome:`<label>Nome *<input name="name" value="${esc(product.name??'')}" type="text" maxlength="120"></label>`,
-  codigo:`<label>Código (SKU)<input value="${esc(product.sku)}" disabled></label>${consulta?'':'<button type="button" class="secondary" id="product-rename-open">Trocar código</button>'}`,
+  codigo:`<label>Código (SKU)<input value="${esc(product.sku)}" disabled></label>${state.consulta?.active?'':'<button type="button" class="secondary" id="product-rename-open">Trocar código</button>'}`,
   situacao:`<label class="product-switch">Situação<span><input type="checkbox" name="status" value="active" ${d.status==='inactive'?'':'checked'}><i></i><small data-status-label>${d.status==='inactive'?'Inativo':'Ativado'}</small></span></label>`,
   ...productReferenceCells(product),
   ...productMeasureCells(product),
@@ -1369,7 +1373,7 @@ function productSavePayload(product,form){
 }
 document.addEventListener('submit',async e=>{
  if(e.target.getAttribute('id')!=='product-edit-form')return;
- e.preventDefault();if(state.consulta?.active){message('Somente consulta: o cadastro continua sendo feito no Bling até a troca.',true);return;}if(document.getElementById('product-rename-dialog')){message('Conclua a edição aberta antes de salvar o produto.',true);return;}
+ e.preventDefault();if(p2Travado()){message('Somente consulta: o cadastro continua sendo feito no Bling até a troca.',true);return;}if(document.getElementById('product-rename-dialog')){message('Conclua a edição aberta antes de salvar o produto.',true);return;}
  const product=state.products.find(p=>p.sku===editingProduct);
  let payload;try{payload=productSavePayload(product,e.target);}catch(error){message(error.message,true);return;}
  if(payload.structure){const reason=await p2AskStructureReason();if(reason===null)return;payload.structure.reason=reason;}

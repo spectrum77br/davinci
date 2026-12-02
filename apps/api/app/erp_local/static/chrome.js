@@ -103,7 +103,7 @@ function applyBlingLayout(){
   if(page==='products'&&editingProduct){
     document.querySelector('header h1').textContent=state.products.find(p=>p.sku===editingProduct)?.name||'Produto';
     document.getElementById('subtitle').textContent='';
-    if(state.consulta?.active&&state.products.some(p=>p.sku===editingProduct))document.querySelector('header .header-actions')?.insertAdjacentHTML('beforeend','<button type="button" class="secondary" id="product-edit-cancel">Fechar</button>');
+    if((typeof p2Travado==='function'?p2Travado():state.consulta?.active)&&state.products.some(p=>p.sku===editingProduct))document.querySelector('header .header-actions')?.insertAdjacentHTML('beforeend','<button type="button" class="secondary" id="product-edit-cancel">Fechar</button>');
   }else if(page==='fiscal'){
     const stores=[...new Map((state.orders||[]).filter(o=>(state.invoicing?.invoices||[]).some(i=>i.order_id===o.id)).map(o=>[invoiceStoreKey(o),o.data])).entries()];
     document.querySelector('header h1').insertAdjacentHTML('beforeend',`<select id="fiscal-store" aria-label="Conta das notas"><option value="">Todas as contas</option>${stores.map(([id,d])=>`<option value="${esc(id)}" ${id===invoiceFilters.store?'selected':''}>${esc(d.channel)} · ${esc(d.store)}</option>`).join('')}</select>`);

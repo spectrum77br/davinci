@@ -23,6 +23,7 @@ holds for a code changed in Bling onto such a code. An identical code is handled
 
 import json
 import logging
+import sqlite3
 from decimal import Decimal, InvalidOperation
 
 from app.erp_local.core import ERPError, dumps, sku_key, sku_taken, text
@@ -37,6 +38,41 @@ COMMANDS = {
     "catalog.follow.cost",
     "catalog.follow.rename",
 }
+# 02/12/2026: the product register was released for change while Bling is still read (consulta.
+# PRODUCT_COMMANDS). A field a person changed here stops following Bling for that product, or the
+# next read would undo the change: name, cost, status (situation) and structure (kit parts).
+# Everything else is followed as before. The table has a `sku` column, so a code change carries
+# its rows along (move_code).
+OWN_FIELDS = (
+    "CREATE TABLE IF NOT EXISTS catalog_own_fields (sku TEXT NOT NULL, field TEXT NOT NULL, "
+    "at TEXT NOT NULL, PRIMARY KEY(sku,field))"
+)
+
+
+def keep(erp, db, sku, *fields):
+    """A person changed these fields of this product here: Bling no longer rewrites them."""
+    db.execute(OWN_FIELDS)
+    for field in fields:
+        db.execute(
+            "INSERT OR IGNORE INTO catalog_own_fields VALUES (?,?,?)", (sku, field, erp.now())
+        )
+
+
+def kept(db, sku=None, field=None):
+    """Whether this field of this product is kept as changed here; with no product, every
+    (sku, field) kept."""
+    try:
+        if sku is None:
+            return {(r[0], r[1]) for r in db.execute("SELECT sku,field FROM catalog_own_fields")}
+        return bool(
+            db.execute(
+                "SELECT 1 FROM catalog_own_fields WHERE sku=? AND field=?", (sku, field)
+            ).fetchone()
+        )
+    except sqlite3.OperationalError:  # nothing changed here yet
+        return set() if sku is None else False
+
+
 # Bling's situation letter → the ERP's product status. Excluded is inactive here: reversible,
 # and the history and balances stay.
 FOLLOWED = {"A": "active", "I": "inactive", "E": "inactive"}
@@ -93,7 +129,7 @@ def _status(erp, db, key, p):
         }
         db.execute("UPDATE catalog_origin SET data=? WHERE sku=?", (dumps(origin), sku))
     current = product_details.details(db, sku)
-    if current["status"] in {"deleted", p["status"]}:
+    if current["status"] in {"deleted", p["status"]} or kept(db, sku, "status"):
         return {"sku": sku, "changed": False, "external_writes": False}
     data = {k: v for k, v in current.items() if k != "version"}
     product_details.store(erp, db, key, sku, current, {**data, "status": p["status"]})
@@ -113,7 +149,7 @@ def _name(erp, db, p):
     sku = erp.product(db, p["sku"])["sku"]
     name = text(p["name"], "nome", 300)
     previous = db.execute("SELECT name FROM products WHERE sku=?", (sku,)).fetchone()[0]
-    if previous == name:
+    if previous == name or kept(db, sku, "name"):
         return {"sku": sku, "changed": False, "external_writes": False}
     db.execute("UPDATE products SET name=? WHERE sku=?", (name, sku))
     return {
@@ -140,7 +176,7 @@ def _cost(erp, db, p):
         raise ERPError("catalog_follow", "Custo do Bling inválido.")
     value = str(cost.quantize(Decimal("0.0001")))
     row = db.execute("SELECT cost_price FROM product_pricing WHERE sku=?", (sku,)).fetchone()
-    if row and _decimal(row[0]) == cost:
+    if (row and _decimal(row[0]) == cost) or kept(db, sku, "cost"):
         return {"sku": sku, "changed": False, "external_writes": False}
     if row:
         db.execute("UPDATE product_pricing SET cost_price=? WHERE sku=?", (value, sku))
@@ -331,6 +367,7 @@ def follow_status(erp, products):
             if source:
                 origin[str(source)] = row["sku"]
         status = {sku: product_details.details(db, sku)["status"] for sku in origin.values()}
+        own = kept(db)
     letters, stamps = {}, {}
     for p in products:
         bid = str(p.get("bling_product_id") or "")
@@ -341,7 +378,7 @@ def follow_status(erp, products):
     for bid, found in sorted(letters.items()):
         letter = "A" if "A" in found else sorted(found)[0]
         sku, wanted = origin[bid], FOLLOWED[letter]
-        if status.get(sku) in {wanted, "deleted"}:
+        if status.get(sku) in {wanted, "deleted"} or (sku, "status") in own:
             continue
         try:
             erp.command(
@@ -377,6 +414,7 @@ def follow_names(erp, products):
             r["sku"]: _decimal(r["cost_price"])
             for r in db.execute("SELECT sku,cost_price FROM product_pricing")
         }
+        own = kept(db)
     wanted = {}
     for p in products:
         bid = str(p.get("bling_product_id") or "")
@@ -390,9 +428,9 @@ def follow_names(erp, products):
         name = (p.get("name") or "").strip()
         cost = _decimal(p.get("bling_cost_price"))
         changes = []
-        if name and len(name) <= 300 and names.get(sku) != name:
+        if name and len(name) <= 300 and names.get(sku) != name and (sku, "name") not in own:
             changes.append(("name", "catalog.follow.name", {"sku": sku, "name": name}, name))
-        if cost is not None and cost >= 0 and costs.get(sku) != cost:
+        if cost is not None and cost >= 0 and costs.get(sku) != cost and (sku, "cost") not in own:
             payload = {"sku": sku, "cost_price": str(cost)}
             changes.append(("cost", "catalog.follow.cost", payload, str(cost)))
         for what, kind, payload, value in changes:
@@ -429,6 +467,7 @@ def follow_structures(erp, products, components):
             if source:
                 origin[str(source)] = row["sku"]
         kits = {r["sku"]: dict(r) for r in db.execute("SELECT * FROM products WHERE kind='kit'")}
+        own = kept(db)
     kits_in_bling = {
         str(p["bling_product_id"])
         for p in products
@@ -439,7 +478,7 @@ def follow_structures(erp, products, components):
         parts_of.setdefault(str(c["kit_bling_product_id"]), []).append(c)
     for bid in sorted(kits_in_bling & set(parts_of)):
         sku = origin.get(bid)
-        if not sku or sku not in kits:
+        if not sku or sku not in kits or (sku, "structure") in own:
             continue
         wanted, unknown = {}, False
         for c in parts_of[bid]:

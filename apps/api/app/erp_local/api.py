@@ -1354,6 +1354,14 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
         # Behind the gate, the proxy says who is acting; a direct request cannot claim that.
         forwarded = request.headers.get("x-erp-actor")
         actor = forwarded if forwarded and os.environ.get("ERP_TRUST_PROXY") == "1" else None
+        # Consulta: only the product register's commands pass (consulta.PRODUCT_COMMANDS).
+        if consulta.refuses_command(body.kind):
+            with erp.connection() as db:
+                reading_only = consulta.active(db)
+            if reading_only:
+                return JSONResponse(
+                    {"code": "consulta", "message": consulta.MESSAGE}, status_code=409
+                )
         if actor:
             with erp.connection() as db:
                 access.check_command(db, actor, body.kind, request.headers.get("x-erp-role"))

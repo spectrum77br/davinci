@@ -6819,6 +6819,38 @@ test('the product code is changed from the editor, as in Bling, and the editor f
   assert.equal(d.getElementById('product-rename-dialog'),null);
 });
 
+// 02/12/2026 (dono): Produtos liberado para alteração com o Bling ainda sendo lido. O servidor diz quais
+// comandos passam no modo Consulta (state.consulta.commands); a tela deixa de travar o cadastro e só
+// segura o que ainda é do Bling (trocar código, estoque, pedidos).
+test('consulta with the product register released: the strip says so, the editor saves, a new product is sent and the rest stays refused',async()=>{
+  const commands=['product.create','product.update','product.delete','product.restore','product.clone','product.batch','product.price_adjust','category.save','category.assign','price_list.save'];
+  const consulta={active:true,reason:'automático',message:'Modo consulta: o Bling manda em estoque e pedidos até a troca. Faça a alteração no Bling.',read_posts:[],writes:[],commands};
+  const {dom,document:d,requests}=await setup({products:[z0400()],consulta});
+  dom.window.HTMLElement.prototype.scrollIntoView=()=>{};
+  const env=d.getElementById('environment');
+  assert.ok(env.classList.contains('consulta'));
+  assert.match(env.textContent,/^CONSULTA · O Bling manda em estoque e pedidos até a troca · O cadastro de produtos já se altera aqui/);
+  assert.doesNotMatch(env.textContent,/Aqui só se consulta/);
+  const refuses=(kind)=>dom.window.erpConsultaRefuses('POST','/erp/api/erp-local/commands',kind===undefined?undefined:JSON.stringify({operation_key:'k',kind,payload:{}}));
+  for(const kind of commands)assert.equal(refuses(kind),false,kind);
+  for(const kind of ['product.rename','stock.post','depot.create','order.save',''])assert.equal(refuses(kind),true,kind);
+  assert.equal(refuses(undefined),true);
+  assert.equal(dom.window.erpConsultaRefuses('POST','/api/erp-local/store-sales/labels'),true);
+  d.querySelector('nav [data-page=products]').click();d.querySelector('[data-edit-product="z0400"]').click();
+  const form=d.querySelector('#product-edit-form');
+  assert.ok(!form.classList.contains('read-only'));
+  assert.equal(d.querySelector('header #product-edit-cancel'),null);
+  const strip=form.querySelector('.form-footer');
+  assert.deepEqual([...strip.querySelectorAll('button')].map(b=>b.textContent),['Cancelar','Salvar produto']);
+  // O código continua sendo trocado no Bling até a troca.
+  assert.equal(form.querySelector('#product-rename-open'),null);
+  form.querySelector('[name=name]').value='Nome daqui';
+  strip.querySelector('button:not([type=button])').click();await ticks();
+  assert.deepEqual(requests.map(r=>r.kind),['product.update']);
+  assert.equal(requests[0].payload.data.name,'Nome daqui');
+  assert.doesNotMatch(d.getElementById('notice').textContent,/consulta/i);
+});
+
 test('consulta: Objetos de postagem shows Bling\'s own objects, as Bling lists them, and the menu shows it',async()=>{
   const {dom,document:d}=await setup({consulta:{active:true,reason:'automático',message:'Modo consulta.',read_posts:[]}});
   const plain=dom.window.fetch,asked=[];

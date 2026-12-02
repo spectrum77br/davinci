@@ -364,9 +364,20 @@ def apply(erp, db, key, p):
             if price
             else None
         )
+    # What a person changes here stops following Bling for this product (catalog_follow.keep).
+    from app.erp_local import catalog_follow
+
+    own = []
+    if name != product["name"]:
+        own.append("name")
+    if catalog_follow._decimal(prices[1]) != catalog_follow._decimal(price[1] if price else None):
+        own.append("cost")
+    if current["status"] != data["status"]:
+        own.append("status")
     if "structure" in p:
         from app.erp_local import product_structures
 
+        parts_before = product_structures.details(db, product)["components"]
         raw_structure = p["structure"]
         if not isinstance(raw_structure, dict) or set(raw_structure) != {
             "version",
@@ -375,6 +386,11 @@ def apply(erp, db, key, p):
         }:
             raise ERPError("structure_fields", "Informe versão, componentes e motivo da estrutura.")
         product_structures.apply(erp, db, key, {**raw_structure, "sku": product["sku"]})
+        parts_after = product_structures.details(db, erp.product(db, product["sku"]))["components"]
+        if parts_after != parts_before:
+            own.append("structure")
+    if own:
+        catalog_follow.keep(erp, db, product["sku"], *own)
     if "suppliers" in p:
         from app.erp_local import product_suppliers
 

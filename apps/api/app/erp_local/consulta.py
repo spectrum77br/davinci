@@ -4,7 +4,9 @@ While the worker mirrors Bling (stock and order situations) and no store has bee
 change made on the screen would be overwritten by the next mirror round or would drift from Bling.
 So the screen only reads: every change is refused with the same message, and the page says why.
 The worker keeps reading and mirroring as before, since it does not go through these routes.
-The only writes let through are the two of CONSULTA_WRITES (Produtos 2 › Configuração).
+The writes let through are the two of CONSULTA_WRITES (Produtos 2 › Configuração) and, since
+02/12/2026, the product register (PRODUCT_COMMANDS): Bling is still read as before, but a product
+is now changed here.
 
 On by itself on the real base while Bling owns it (mirror kept, no store switched). Off in the
 homologation (a copy where every store is the ERP's) and in the demo (no mirror). ERP_CONSULTA=1
@@ -16,8 +18,7 @@ import sqlite3
 
 ENV = "ERP_CONSULTA"
 MESSAGE = (
-    "Modo consulta: o Bling manda em estoque, pedidos e cadastro até a troca. "
-    "Faça a alteração no Bling."
+    "Modo consulta: o Bling manda em estoque e pedidos até a troca. Faça a alteração no Bling."
 )
 # Posts that only read: a price quote, papers made from what the ERP already has, the tracking
 # the store shows and a fresh read of DaVinci's copy of Bling. Labels stay out: downloading one at
@@ -53,6 +54,31 @@ CONSULTA_WRITES = (
     "/api/erp-local/catalog/bulk-category",
     "/api/erp-local/catalog/bulk-price",
 )
+# Produtos (02/12/2026, asked by the owner: "em produtos pode desativar o modo leitura do Bling…
+# qualquer mudança em produtos realmente altera… a leitura fica do jeito que está"). The product
+# register is released for change while Bling is still read. These commands are accepted with
+# consulta on. They write only the ERP's own base: nothing goes to Bling, to a store or to a
+# listing. What a person changes here in name, cost, situation or kit parts stops following Bling
+# for that product (catalog_follow.keep), so the next read does not undo it; everything else is
+# read as before (new products, code changes, stock, the other products).
+# Still refused, each for its own reason:
+# - product.rename (the code): orders and stock still arrive under Bling's code, so it keeps
+#   waiting for the first store switched (its own check says so);
+# - depots, stock moves, orders, fiscal, finance: Bling still owns them;
+# - Bling's compatible API (/bling/v3): it is the door DaVinci will use at the switch.
+PRODUCT_COMMANDS = (
+    "product.create",
+    "product.update",
+    "product.delete",
+    "product.restore",
+    "product.clone",
+    "product.batch",
+    "product.price_adjust",
+    "category.save",
+    "category.assign",
+    "price_list.save",
+)
+COMMANDS_PATH = "/api/erp-local/commands"
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 
 
@@ -92,6 +118,7 @@ def state(db):
         "message": MESSAGE,
         "read_posts": [*READ_POSTS, *READ_PREFIXES],
         "writes": list(CONSULTA_WRITES),
+        "commands": list(PRODUCT_COMMANDS),
     }
 
 
@@ -102,4 +129,12 @@ def refuses(method, path):
         return False
     if path in CONSULTA_WRITES:
         return False
+    if path == COMMANDS_PATH:
+        return False  # decided by the command's kind, in the route (refuses_command)
     return path not in READ_POSTS and not path.startswith(READ_PREFIXES)
+
+
+def refuses_command(kind):
+    """Whether this command is still refused while Bling owns the base: all but the product
+    register's (PRODUCT_COMMANDS)."""
+    return kind not in PRODUCT_COMMANDS
