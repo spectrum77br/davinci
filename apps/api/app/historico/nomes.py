@@ -746,6 +746,10 @@ CAMPOS: dict[str, str] = {
     # M-250 (02/12/2026, migration 0546): o Produto modelo fabricante digitado no cadastro do
     # Produtos 2 (texto livre; não é o Produto modelo acima).
     "produto_modelo_fabricante": "Produto modelo fabricante",
+    # M-273 (02/12/2026, migration 0550): o NCM do produto no cadastro do Estoque
+    # (produto_regras.ncm, só os 8 algarismos); o da Importação (import_products.ncm) tem o mesmo
+    # nome.
+    "ncm": "NCM",
     # M-153 (28/11/2026, migration 0528): a caixinha "Tabela de Preços" do Centro de custo.
     "tabela_precos": "Tabela de Preços",
     # M-158 (29/11/2026, migration 0530): vínculo manual (product_links / vinculo_desfeito).

@@ -119,6 +119,28 @@ function decodePulados(b64: string | null): { numero: string; motivo: string }[]
   }
 }
 
+// Avisos que não travam: o pedido saiu, mas com aviso. M-278: faturador com "NCM do produto" e
+// item sem NCM no produto (saiu com o NCM padrão); M-284, item 8: a DUIMP não coube inteira na
+// observação da nota. Vêm junto dos pulados e no mesmo formato {numero, motivo}: header na
+// planilha, `avisos` no Enfileirar.
+type AvisoPedido = { numero: string; motivo: string }
+function decodeAvisos(b64: string | null): AvisoPedido[] {
+  const v = decodePulados(b64)
+  return Array.isArray(v) ? v : []
+}
+function avisarPedidos(avisos: AvisoPedido[] | undefined) {
+  if (avisos?.length) {
+    toasts.push(
+      {
+        kind: 'warning',
+        title: `${avisos.length} aviso(s) — o pedido saiu`,
+        lines: avisos.map((d) => `${d.numero}: ${d.motivo}`),
+      },
+      15000,
+    )
+  }
+}
+
 async function gerarPlanilha() {
   const numeros = Array.from(selected.value)
   if (!numeros.length) {
@@ -166,6 +188,7 @@ async function gerarPlanilha() {
     } else {
       toasts.success(`Planilha gerada com ${ok} pedido(s)`)
     }
+    avisarPedidos(decodeAvisos(resp.headers.get('X-Pedidos-Avisos-Detalhe')))
   } catch (e: any) {
     toasts.error('Não foi possível gerar a planilha', e?.message || 'erro')
   } finally {
@@ -187,7 +210,7 @@ async function enfileirar() {
   }
   enfileirando.value = true
   try {
-    const res = await api<{ comandos: number; pedidos_ok: number; pulados: { numero: string; motivo: string }[] }>(
+    const res = await api<{ comandos: number; pedidos_ok: number; pulados: { numero: string; motivo: string }[]; avisos?: AvisoPedido[] }>(
       '/api/nf-cadastro/faturamento/enfileirar',
       { method: 'POST', body: { numeros } },
     )
@@ -199,6 +222,7 @@ async function enfileirar() {
     } else {
       toasts.success(`${res.comandos} comando(s) enfileirado(s) com ${res.pedidos_ok} pedido(s)`)
     }
+    avisarPedidos(res.avisos)
     selected.value = new Set()
     await load()
   } catch (e: any) {

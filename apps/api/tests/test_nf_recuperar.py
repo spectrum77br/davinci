@@ -274,12 +274,20 @@ async def test_orfao_faturamento_sem_rastro_regera(
                     numero="830002", motivo="não encontrado no davinci"
                 )
             ],
+            # M-284, item 8: o que sai com aviso segue normal e vai para o registro
+            avisos=[nf_emissao_gerar.PedidoPulado(numero="830001", motivo="a DUIMP não coube")],
         )
 
     monkeypatch.setattr(nf_emissao_gerar, "gerar_por_faturador", _fake_gerar)
 
-    summary = await run_recuperar_nf()
+    from structlog.testing import capture_logs
+
+    with capture_logs() as logs:
+        summary = await run_recuperar_nf()
     assert summary["orfaos_faturamento"] == 1
+    assert [
+        (e["numero"], e["motivo"]) for e in logs if e["event"] == "nf_recuperar_orfao_aviso"
+    ] == [("830001", "a DUIMP não coube")]
 
     db.expire_all()
     cmd = (

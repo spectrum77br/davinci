@@ -65,6 +65,10 @@ class NfFaturador(Base, TimestampMixin):
     # fixo acima; 'importacao' = usa o NCM cadastrado no produto da tela
     # Importação (import_products.ncm), com o `ncm` fixo como RESERVA quando
     # o produto não tem NCM. (Cadastro — a regra de emissão é ligada depois.)
+    # M-278 (02/12/2026): 'produto' = o NCM do produto no Estoque em cada
+    # linha (produto_regras.ncm), o `ncm` fixo quando o produto não tem
+    # (services/nf_ncm). Só ele muda a nota; 'importacao' segue sem efeito.
+    # Texto sem trava no banco: o valor novo não precisou de migration.
     ncm_fonte: Mapped[str | None] = mapped_column(Text, nullable=True)
     ads_power: Mapped[str | None] = mapped_column(Text, nullable=True)
     usuario: Mapped[str | None] = mapped_column(Text, nullable=True)

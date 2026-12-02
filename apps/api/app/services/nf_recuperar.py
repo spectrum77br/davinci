@@ -274,6 +274,14 @@ async def _reenfileirar_orfaos(session, summary: dict) -> None:
                 logger.warning(
                     "nf_recuperar_orfao_pulado", numero=p.numero, motivo=p.motivo
                 )
+            for a in res.avisos:
+                # Sai, mas com aviso (não trava), como no enfileiramento automático:
+                # M-278, item sem NCM no produto (volta à fila com o NCM padrão; sem a
+                # escolha, não há aviso); M-284, item 8, a DUIMP não coube inteira na
+                # observação da nota.
+                logger.warning(
+                    "nf_recuperar_orfao_aviso", numero=a.numero, motivo=a.motivo
+                )
             for bloco in res.blocos:
                 session.add(
                     NfCommand(

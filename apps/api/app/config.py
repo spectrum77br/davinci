@@ -1073,6 +1073,30 @@ class Settings(BaseSettings):
     # Termina antes quando o pedido ganha prazo de despacho ou CEP (1ª leitura).
     nf_cep_loja_espera_min: int = 10
 
+    # M-277 (02/12/2026): de onde vem a DUIMP da nota, da etiqueta e do cinza do cadastro do
+    # produto (services/nf_emissao_gerar.duimp_com_origem). As DUAS nascem DESLIGADAS (= a regra de
+    # antes: a Importação primeiro). Sem botão na tela: a equipe liga no .env (o mesmo da api e dos
+    # workers) as duas juntas ou só a de cima (M-284, item 10: a de baixo já tem o ok do dono),
+    # no dia em que rodar a carga da M-273 de novo e a conferência
+    # (GET /api/nf-cadastro/duimp/conferencia.xlsx) e só com a lista vazia ou com o ok do dono nela.
+    # Desligar volta à regra de antes na hora (recriar api e workers).
+    # Só ligar depois do patch do GET em routers/produto_regras.py (_saida → nf.duimp_do_cadastro,
+    # com o campo duimp_herdada_origem): sem ele, o cinza e a dica do cadastro do produto continuam
+    # na regra de antes e dizem o contrário do que a nota faz. O patch entra no mesmo deploy da
+    # M-273 (~/DaVinci/relatorios/mudancas_02dez/m277_produto_regras_get.patch); com ele, tirar o
+    # xfail de tests/test_nf_duimp_segmento.py::test_m277_get_do_cadastro_segue_a_chave.
+    # NF_DUIMP_PRODUTO_PRIMEIRO: a DUIMP padrão do próprio produto (no kit, a do kit) vence a da
+    # Importação; sem ela, a regra de antes.
+    nf_duimp_produto_primeiro: bool = False
+    # NF_DUIMP_KIT_PELAS_PECAS (só vale com a de cima): o kit sem DUIMP própria vai peça a peça
+    # (a composição), cada peça pela regra do produto simples. Muda a decisão da M-74. M-284
+    # (02/12/2026): o dono deu o ok ("se o produto for composto envie a duimp de todos os
+    # produtos [...]"): as DUIMPs das peças num texto só, a igual uma vez, as diferentes com ", ".
+    # Continua DESLIGADA ao publicar; liga com a de cima, nas mesmas condições (carga, conferência
+    # e o patch do GET). A etiqueta quebra na ", " a linha do kit que não cabe
+    # (nf_etiqueta_transform._linhas_duimp).
+    nf_duimp_kit_pelas_pecas: bool = False
+
     # Conferência de estoque nos marketplaces (ML e Shopee): compara o que o
     # anúncio mostra com o que o DaVinci acha que devia mostrar. Ficou QUEBRADA
     # desde que nasceu (ImportError) — 12 rodadas por dia sem tocar em nada.

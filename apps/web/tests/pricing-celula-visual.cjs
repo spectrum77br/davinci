@@ -103,6 +103,17 @@ console.log('pricing-celula-visual: número e cartão ok')
   // A Condição fica branca, fora do verde.
   assert.match(abre(corpo, "estiloFixa('condicao')", 'td'), /sticky bg-background /)
   assert.match(abre(cab, "estiloFixa('condicao')", 'th'), /sticky bg-background /)
+  // M-289 (02/12/2026): Produto modelo, Categoria de venda e Condição de venda também
+  // (as classes da Condição: branca, letra preta, sem negrito, sem cor pelo valor).
+  for (const chave of ['modelo', 'categoriaVenda', 'condicaoVenda']) {
+    const th = abre(cab, `estiloFixa('${chave}')`, 'th')
+    const td = abre(corpo, `estiloFixa('${chave}')`, 'td')
+    assert.match(th, /\bsticky bg-background\b/, `${chave}: cabeçalho opaco`)
+    assert.match(td, /class="sticky bg-background px-1 py-1 text-center text-xs text-foreground z-10"/, `${chave}: corpo como a Condição`)
+    for (const t of [th, td]) {
+      assert.doesNotMatch(t, /font-bold|border-l|:class=|text-(green|blue|red|amber|emerald|gray)-|bg-(green|blue|amber|teal)/, `${chave}: sem cor nem negrito`)
+    }
+  }
   // As outras fixas não mudaram de cor (Produto e kits).
   assert.match(abre(cab, "estiloFixa('produto')", 'th'), /sticky left-0 bg-background /)
   assert.match(abre(corpo, 'v-for="k in kitsNaGrade" :key="`gridkit-${k}`"', 'td'), /sticky bg-background /)

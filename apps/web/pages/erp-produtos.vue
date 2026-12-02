@@ -79,6 +79,7 @@ const AJUDA_LISTA = {
 // M-211 (01/12/2026): na ordem da tela, Composição e Produto modelo antes da Cor (a 1ª linha é Nome |
 // Composição | Produto modelo | Cor | …) e o "Modelo" vira "Modelo do certificado", depois do
 // Certificado (o CERTIFICADO é EAN | Certificado | Modelo do certificado | Número | Validade | Garantia).
+// M-276 (02/12/2026): o NCM digitado entre Condição de venda e DUIMP padrão, e na Observação das tags.
 const AJUDA_CADASTRO = {
   titulo: 'Cadastro do produto',
   conteudo: [
@@ -109,6 +110,8 @@ const AJUDA_CADASTRO = {
         { termo: 'Tag de envio', texto: 'troca o código do produto (ex.: dg019.ra vira dg019.sp); mostra uma prévia e pede confirmação.' },
         { termo: 'Condição', texto: 'grava na hora; uma só: Avulso, Novo ou Salvado (as de Cadastros › Produtos condições).' },
         { termo: 'Condição de venda', texto: 'regra especial de margem do produto; abre uma janela própria.' },
+        // M-276 (02/12/2026): o NCM digitado, entre Condição de venda e DUIMP padrão (a ordem da tela).
+        { termo: 'NCM', texto: 'o administrador digita os 8 números; grava ao sair do campo e vale em todas as tags. Em branco, mostra em cinza o do cadastro fiscal (só informa). A nota só usa este NCM nos faturadores liberados para isso.' },
         { termo: 'DUIMP padrão', texto: 'grava ao sair do campo.' },
       ],
     },
@@ -135,7 +138,7 @@ const AJUDA_CADASTRO = {
       titulo: 'Observação',
       itens: [
         'Só mude a Categoria de venda se quiser mudar o preço da linha inteira.',
-        'Cor, EAN, Centro de custo, Condição, DUIMP padrão e as medidas de Anúncio valem para o mesmo código em qualquer tag (ex.: dg115.ci e dg115.sp).',
+        'Cor, EAN, Centro de custo, Condição, NCM, DUIMP padrão e as medidas de Anúncio valem para o mesmo código em qualquer tag (ex.: dg115.ci e dg115.sp).',
         'Fechar volta para a lista com a busca, os filtros e a página em que você estava.',
         'Com a Ajuda aberta, o botão Fechar fica atrás deste painel; clique no "?" para fechar a Ajuda.',
         'Nos kits, a aba Estrutura mostra os componentes.',

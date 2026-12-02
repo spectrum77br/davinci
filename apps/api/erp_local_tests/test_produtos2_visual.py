@@ -245,7 +245,6 @@ def test_m112_grade_de_nove_colunas_com_os_grupos_e_quebra_em_quatro_e_dois():
         # M-187 (30/11/2026): + Garantia (meses): 6 caixas iguais no mesmo span 5 de antes.
         ".product-group[data-grupo=certificado]>.product-group-cells{--p2-colunas:6}",
         ".product-group[data-grupo=dimensoes]>.product-group-cells{--p2-colunas:4}",
-        ".product-group[data-grupo=venda] [data-campo=duimp_padrao]{grid-column:span 2}",
         # Título do grupo: maiúsculas, 11px, 700, 0,55px, cinza, fio de 0,75px embaixo. M-126
         # (28/11/2026): numa faixa de 34px (.product-group-head) com o texto embaixo e 8px depois.
         ".product-group-head{display:flex;align-items:flex-end;justify-content:space-between;gap:8px;"
@@ -255,14 +254,15 @@ def test_m112_grade_de_nove_colunas_com_os_grupos_e_quebra_em_quatro_e_dois():
     ):
         assert regra in css, regra
     # Abaixo de 1100px (a área do Produtos 2 no iframe): 4 por linha, o Nome e cada grupo na linha
-    # inteira, o DUIMP com 1 coluna; abaixo de 620px, 2 por linha.
+    # inteira; abaixo de 620px, 2 por linha. M-276 (02/12/2026): a DUIMP padrão tem 1 coluna em qualquer
+    # largura (a regra do "span 2" e a que a desfazia abaixo de 1100px saíram).
     estreita = css[css.index("@media(max-width:1099.98px){\n .product-head-row") :]
     for regra in (
         ".product-head-row,.product-group-cells{grid-template-columns:repeat(4,minmax(0,1fr))}",
         ".product-head-row>[data-campo=nome],.product-head-row>.product-group[data-grupo]{grid-column:1/-1}",
-        ".product-group[data-grupo=venda] [data-campo=duimp_padrao]{grid-column:auto}",
     ):
         assert regra in estreita[: estreita.index("}\n}")], regra
+    assert "[data-campo=duimp_padrao]" not in css
     assert (
         "@media(max-width:619.98px){.product-head-row,.product-group-cells{grid-template-columns:repeat(2,minmax(0,1fr))}}"
         in css
@@ -840,12 +840,14 @@ def test_m186_m187_certificado_com_seis_caixas_e_ean_como_o_modelo():
 # comentário "M-238 (02/12/2026" e o "fim M-238" (o que vier depois dele no arquivo é de outro pedido): as
 # regras de antes continuam (os testes acima) e tudo o que muda a tela vale só dentro do DaVinci
 # (html[data-tema]) e na tela (@media screen) — o /erp aberto sozinho e o papel ficam como sempre.
-LISTAS = ":is(.p2-list,.lst-grid,.pxa-grid,.pv-grid)"
+# M-267 (02/12/2026): o cabeçalho e a linha com o mouse pegam também o .fx-grid (Anúncios Flex, Pedidos Flex e o
+# aviso de pedidos sem peça); na linha com o mouse, a de "nenhum resultado" do Flex (tr.fx-vazio) fica de fora.
+LISTAS = ":is(.p2-list,.lst-grid,.pxa-grid,.pv-grid,.fx-grid)"
 M238_INICIO, M238_FIM = "/* M-238 (02/12/2026", "/* fim M-238 */"
 # A linha com o mouse: menos a linha aberta, a de "nenhum resultado", a célula aberta (td.is-open) e a do
 # Produto modelo com a caixinha da China aberta (marcada pelo botão, não pelo td).
 M238_MOUSE = (
-    f":root[data-tema] {LISTAS}>tbody>tr:not(.is-open,.pv-vazio):hover>td:not(.empty,.is-open)"
+    f":root[data-tema] {LISTAS}>tbody>tr:not(.is-open,.pv-vazio,.fx-vazio):hover>td:not(.empty,.is-open)"
     ":not(:has(>.p2-modelo[aria-expanded=true]))"
 )
 
@@ -991,6 +993,120 @@ def test_m238_anuncios_ate_a_moldura_pedidos2_no_centro_e_fundo_branco():
     if vue.exists():
         quadro = vue.read_text(encoding="utf-8").split(".erp-tela {")[1].split("}")[0]
         assert "background: #fff;" in quadro and "#f7f9fb" not in quadro
+
+
+# M-267 (02/12/2026, ajuste da M-238; pedido do dono: "cabeçalho e linha na mesma cor" em todas as tabelas):
+# Anúncios Flex e Pedidos Flex (e o aviso de pedidos sem peça) com o cabeçalho e a linha com o mouse na cor
+# do tema, como as 4 listas. Só as duas regras da M-238 ganham o .fx-grid (e a do mouse, o tr.fx-vazio):
+# nenhuma outra regra do bloco o pega, e as regras próprias do Flex ficam como estão (valem no /erp aberto
+# sozinho e no papel). A tela de verdade (as 6 cores e o mouse, linha a linha) está em flex.cjs.
+def _virgulas(texto):
+    """Separa por vírgula só no nível de fora (a vírgula de dentro de :is(…)/:not(…) fica)."""
+    partes, prof, atual = [], 0, ""
+    for ch in texto:
+        prof += (ch == "(") - (ch == ")")
+        if ch == "," and prof == 0:
+            partes.append(atual)
+            atual = ""
+        else:
+            atual += ch
+    return [*partes, atual]
+
+
+def _especificidade(seletor):
+    """(ids, classes/atributos/pseudo-classes, tipos) de um seletor; :is/:not/:has contam o argumento mais
+    pesado e :where não conta (a regra do navegador). Só o necessário para os seletores deste arquivo."""
+    a = b = c = 0
+    i = 0
+    while i < len(seletor):
+        ch = seletor[i]
+        if ch == ":" and seletor[i + 1] != ":":
+            nome = re.match(r":([\w-]+)", seletor[i:]).group(1)
+            i += len(nome) + 1
+            if i < len(seletor) and seletor[i] == "(":
+                prof, j = 0, i
+                while True:
+                    prof += (seletor[j] == "(") - (seletor[j] == ")")
+                    if prof == 0:
+                        break
+                    j += 1
+                dentro, i = seletor[i + 1 : j], j + 1
+                if nome in ("is", "not", "has"):
+                    x = max(_especificidade(p.strip()) for p in _virgulas(dentro))
+                    a, b, c = a + x[0], b + x[1], c + x[2]
+                elif nome != "where":
+                    b += 1
+            else:
+                b += 1
+        elif ch == "#":
+            a += 1
+            i += len(re.match(r"#[\w-]+", seletor[i:]).group(0))
+        elif ch == ".":
+            b += 1
+            i += len(re.match(r"\.[\w-]+", seletor[i:]).group(0))
+        elif ch == "[":
+            b += 1
+            i = seletor.index("]", i) + 1
+        elif re.match(r"[A-Za-z]", ch):
+            c += 1
+            i += len(re.match(r"[\w-]+", seletor[i:]).group(0))
+        else:
+            i += 1
+    return (a, b, c)
+
+
+def test_m267_flex_no_cabecalho_e_na_linha_com_o_mouse_das_listas():
+    css, bloco, tela = _m238()
+    cabecalho = f":root[data-tema] {LISTAS}>thead>tr>th"
+    # Só as duas regras ganham o .fx-grid, e a do mouse o tr.fx-vazio (o resto delas como na M-238, conferido
+    # em test_m238_as_quatro_listas_cabecalho_linha_com_o_mouse_sem_linha_vertical).
+    regras = [(s.strip(), corpo) for s, corpo in re.findall(r"([^{}]+)\{([^{}]*)\}", tela)]
+    assert [s for s, _ in regras if ".fx-grid" in s] == [cabecalho, M238_MOUSE]
+    assert [s for s, _ in regras if ".fx-vazio" in s] == [M238_MOUSE]
+    assert LISTAS == ":is(.p2-list,.lst-grid,.pxa-grid,.pv-grid,.fx-grid)"
+    assert ":not(.is-open,.pv-vazio,.fx-vazio):hover>td" in M238_MOUSE
+    # Nada mais do Flex no bloco: sem .fp-grid, sem a moldura, sem as marcas das linhas.
+    for fora in (".fp-grid", ".fp-sem-peca-grid", ".fx-frame", "data-fp-row", "is-ligar", "is-desligar", "is-aguardando", "is-nao-pronta"):
+        assert fora not in re.sub(r"/\*.*?\*/", "", bloco, flags=re.S), fora
+    # As regras próprias do Flex ficam, fora do bloco (o /erp aberto sozinho e o papel): cabeçalho cinza-claro,
+    # as marcadas para ligar/desligar em rgb(249,250,251), a barra laranja da aguardando, o cinza da conta não
+    # pronta, a linha vazia; no Pedidos Flex, a linha com o mouse rgb(249,250,251) e a aberta no Raio-X.
+    fora_do_bloco = css.replace(bloco, "")
+    for antes in (
+        ".fx-grid>thead>tr>th{background:rgb(243,244,246)}",
+        ".fx-grid>tbody>tr.is-ligar>td,.fx-grid>tbody>tr.is-desligar>td{background:rgb(249,250,251)}",
+        ".fx-grid>tbody>tr.is-aguardando>td:first-child{box-shadow:inset 3px 0 0 rgb(245,158,11)}",
+        ".fx-grid>tbody>tr.is-nao-pronta>td{color:rgb(107,114,128)}",
+        ".fx-grid>tbody>tr.fx-vazio>td{height:68px;text-align:center;color:rgb(107,114,128)}",
+        ".fp-grid>tbody>tr[data-fp-row]:hover>td{background:rgb(249,250,251)}",
+        ".fp-grid>tbody>tr.is-open>td{background:var(--tema-50)}",
+        ".fp-grid>tbody>tr.is-open>td:first-child{box-shadow:inset 3px 0 0 var(--tema)}",
+        ".fp-grid>tbody>tr.is-atencao>td:first-child{box-shadow:inset 3px 0 0 rgb(225,29,72)}",
+    ):
+        assert antes in fora_do_bloco, antes
+    # As três tabelas do Flex são .fx-grid; a linha de "nenhum resultado"/"Carregando…" é tr.fx-vazio.
+    tab = (STATIC / "flex-tab.js").read_text(encoding="utf-8")
+    ped = (STATIC / "flex-pedidos.js").read_text(encoding="utf-8")
+    assert '<table class="p2-grid fx-grid">' in tab and '<tr class="fx-vazio">' in tab
+    assert '<table class="p2-grid fx-grid fp-grid">' in ped and '<table class="p2-grid fx-grid fp-sem-peca-grid">' in ped
+    assert '<tr class="fx-vazio">' in ped
+    # Dentro do DaVinci as duas regras passam por cima de toda regra do Flex que pinta o cabeçalho ou a célula
+    # (o mouse do Pedidos Flex, as marcadas para ligar/desligar, o cinza-claro do cabeçalho): pesam mais.
+    assert _especificidade(M238_MOUSE) == (0, 8, 3) and _especificidade(cabecalho) == (0, 3, 3)
+    assert _especificidade(".fp-grid>tbody>tr[data-fp-row]:hover>td") == (0, 3, 3)
+    pintam_flex = [
+        (parte.strip(), corpo)
+        for seletor, corpo in re.findall(r"([^{}@]+)\{([^{}]*)\}", re.sub(r"/\*.*?\*/", "", fora_do_bloco, flags=re.S))
+        for parte in _virgulas(seletor)
+        if re.search(r"\.(fx|fp)-[\w-]*grid\b", parte) and re.search(r">(td|th)(:[\w-]+(\([^)]*\))?)*\s*$", parte)
+    ]
+    assert len(pintam_flex) >= 8
+    for parte, corpo in pintam_flex:
+        if re.search(r"(^|;)background(-color)?:", corpo):
+            alvo = M238_MOUSE if re.search(r">td\b", parte) else cabecalho
+            assert _especificidade(parte) < _especificidade(alvo), parte
+        if parte.endswith(">th") and re.search(r"(^|;)(color|font-size|font-weight):", corpo):
+            assert _especificidade(parte) < _especificidade(cabecalho), parte
 
 
 # M-254 (02/12/2026): o painel de estoque com Entrada, Saída e Transferir no lugar do Incluir, sem o nome
@@ -1168,3 +1284,42 @@ def test_m256_caixinhas_da_data_como_as_dos_menus_da_barra():
     # As páginas iguais às da lista Produtos.
     for fim in ("", ">div", " .action", " .action:hover", " .action:disabled"):
         assert _regra(css, f".mov-list .reference-pager.p2-pager{fim}") == _regra(_css(), f".product-list .reference-pager.p2-pager{fim}"), fim
+
+
+# M-276 (02/12/2026): VENDA com o NCM entre Condição de venda e DUIMP padrão, uma coluna cada: 9 caixas nas
+# 9 colunas da grade (o grupo não muda de largura nem de colunas: nada de --p2-colunas nele). Abaixo de
+# 1100px, as regras de sempre (4 por linha; 2 abaixo de 620px) e o NCM à vista mesmo vazio (a caixa vazia
+# que some é a sem rótulo, :empty; a do NCM sempre tem o rótulo). A caixa é da classe p2-regra: branca e
+# digitável no modo Consulta, cinza travada, o cinza da sugestão no placeholder (sem cor nova). O
+# comportamento está em ui.cjs.
+def test_m276_ncm_em_venda_com_a_duimp_em_uma_coluna():
+    css = _css()
+    assert _regra(css, ".product-head-row>.product-group[data-grupo=venda]") == "grid-column:1/-1"
+    assert ".product-group-cells{display:grid;gap:16px;grid-template-columns:repeat(var(--p2-colunas,9),minmax(0,1fr))}" in css
+    assert "[data-grupo=venda]>.product-group-cells{--p2-colunas" not in css
+    assert "[data-campo=duimp_padrao]" not in css and "[data-campo=ncm]" not in css
+    estreita = css[css.index("@media(max-width:1099.98px){\n .product-head-row") :]
+    estreita = estreita[: estreita.index("}\n}") + 1]
+    assert ".product-head-row>[data-campo]:empty,.product-group-cells>[data-campo]:empty{display:none}" in estreita
+    for regra in (
+        "#product-edit-form.read-only .p2-regra input:not(:disabled){pointer-events:auto;background:#fff;color:#21314b}",
+        ".p2-regra input:disabled{background:#f6f7f9;color:#4a5568}",
+        ".p2-regra input::placeholder{color:#9aa6b8}",
+    ):
+        assert regra in css, regra
+    js = (STATIC / "product-details.js").read_text(encoding="utf-8")
+    assert "campos:['centro_custo','categoria','categoria_venda','tag_envio','condicao','custo','condicao_especial','ncm','duimp_padrao']" in js
+    caixa = js[js.index("function productNcmInput") :]
+    caixa = caixa[: caixa.index("\n}")]
+    assert '<label class="p2-regra"${title}>NCM<input data-p2-ncm maxlength="20" autocomplete="off" aria-label="NCM"' in caixa
+    assert "name=" not in caixa, "fora do Salvar produto"
+    ncm = js[js.index("// M-276 (02/12/2026): NCM no grupo VENDA") : js.index("// A janela da Condição de venda")]
+    # O cadastro fiscal do ERP não muda: o código (fora dos comentários) não usa tax_ncm, product.tax.save
+    # nem comando do ERP; nenhum texto cita o Bling.
+    codigo = "\n".join(linha for linha in ncm.splitlines() if not linha.lstrip().startswith("//"))
+    for proibido in ("tax_ncm", "product.tax.save", "command("):
+        assert proibido not in codigo, proibido
+    assert "rulesRequest('PUT',rulesUrl(sku),{ncm:limpo.ncm})" in codigo
+    assert "Bling" not in ncm and "bling" not in ncm
+    chars = (STATIC / "product-characteristics.js").read_text(encoding="utf-8")
+    assert "[data-p2-ncm]" in chars[chars.index("const productSavesApart") :].split("\n")[0]

@@ -1,0 +1,247 @@
+// Run from apps/web: node tests/nf-cadastros-ncm-produto.cjs
+// M-278 (02/12/2026): NF › Cadastros › Faturador — a escolha nova "NCM do produto" na "NCM da
+// nota". DOM real (jsdom) com a API controlada; nenhum dado real.
+// 1) O ARQUIVO COMO ESTÁ (a trava NCM_PRODUTO_NA_TELA = false, item 7 do pedido): a "NCM da nota"
+//    é a de hoje (as 2 opções, na ordem de hoje), sem frase e sem pergunta; o faturador novo nasce
+//    em "NCM padrão (fixo)"; só quem já está em "produto" (gravado por fora da tela) vê a opção e
+//    pode voltar.
+// 2) A TRAVA LIGADA (o dia do item 7): as 3 opções em ordem A–Z, a frase embaixo da escolha, a
+//    lista ("produto (4202.12.10)"), a pergunta ao salvar a troca para "NCM do produto" (Cancelar
+//    não grava; Ligar grava), quem já está ligado ou vai para outra escolha não é perguntado.
+// E nenhum texto novo cita o Bling.
+const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path')
+const { JSDOM } = require('jsdom')
+const { window } = new JSDOM('<!doctype html><html><body></body></html>', { url: 'https://davinci.invalid/' })
+for (const n of ['window', 'document', 'Document', 'ShadowRoot', 'Element', 'HTMLElement', 'HTMLInputElement', 'HTMLSelectElement', 'HTMLOptionElement', 'SVGElement', 'Node', 'Text', 'Comment', 'Event', 'MouseEvent', 'KeyboardEvent']) globalThis[n] = n === 'window' ? window : window[n]
+const ts = require('typescript'), Vue = require('vue'), { parse, compileScript, compileTemplate } = require('vue/compiler-sfc')
+const transpile = (s) => ts.transpileModule(s, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText
+const icons = new Proxy({}, { get: (_, n) => ({ render: () => Vue.h('i', { 'data-icon': String(n) }) }) })
+
+const ARQUIVO = path.resolve(__dirname, '../pages/nf-cadastros.vue')
+const DICA = 'A nota usa o NCM digitado em cada produto no Estoque. Produto sem NCM sai com o NCM padrão.'
+const PERGUNTA = 'Ligar o NCM do produto neste faturador? Confirme só com o ok do contador.'
+const TRAVA = 'const NCM_PRODUTO_NA_TELA = false'
+const OPCOES_HOJE = [['', 'NCM padrão (fixo)'], ['importacao', 'NCM do produto de importação']]
+const OPCOES_AZ = [['produto', 'NCM do produto'], ['importacao', 'NCM do produto de importação'], ['', 'NCM padrão (fixo)']]
+
+let responder
+function carregar(liberada) {
+  let texto = fs.readFileSync(ARQUIVO, 'utf8')
+  if (liberada) {
+    assert.equal(texto.split(TRAVA).length, 2, 'a trava existe uma vez')
+    texto = texto.replace(TRAVA, 'const NCM_PRODUTO_NA_TELA = true')
+  }
+  const { descriptor, errors } = parse(texto, { filename: ARQUIVO })
+  assert.deepEqual(errors, [])
+  assert.deepEqual(compileTemplate({ source: descriptor.template.content, filename: ARQUIVO, id: 'nfc', compilerOptions: { isTS: true } }).errors, [])
+  const source = compileScript(descriptor, { id: 'nfc', inlineTemplate: true }).content
+  const globals = {
+    definePageMeta: () => {},
+    useApi: () => ({ api: (...a) => responder(...a) }),
+    useCan: () => Vue.computed(() => true),
+  }
+  const mod = { exports: {} }
+  const req = (n) => (n === 'lucide-vue-next' ? icons : n === '~/lib/navGroups' ? { TABS_NF: [] } : require(n))
+  new Function('require', 'module', 'exports', ...Object.keys(globals), transpile(source))(req, mod, mod.exports, ...Object.values(globals))
+  return mod.exports
+}
+
+// Os componentes do shadcn (auto-import do Nuxt) no mínimo: o botão, a caixa e o rótulo.
+const Button = { props: ['variant', 'size'], setup: (_, { slots }) => () => Vue.h('button', { type: 'button' }, slots.default?.()) }
+const Input = {
+  props: ['modelValue'],
+  emits: ['update:modelValue'],
+  setup: (p, { emit }) => () => Vue.h('input', { value: p.modelValue, onInput: (e) => emit('update:modelValue', e.target.value) }),
+}
+const Label = { setup: (_, { slots }) => () => Vue.h('label', null, slots.default?.()) }
+
+const tick = async () => { for (let i = 0; i < 4; i++) { await new Promise((r) => setTimeout(r, 0)); await Vue.nextTick() } }
+const click = async (el) => { assert.ok(el, 'elemento existe'); el.dispatchEvent(new window.MouseEvent('click', { bubbles: true })); await tick() }
+const botao = (raiz, texto) => [...raiz.querySelectorAll('button')].find((b) => b.textContent.trim() === texto)
+const selectNcm = (el) => [...el.querySelectorAll('select')].find((s) => [...s.options].some((o) => o.textContent.trim() === 'NCM padrão (fixo)'))
+const opcoes = (el) => [...selectNcm(el).options].map((o) => [o.value, o.textContent.trim()])
+async function escolher(el, valor) {
+  const s = selectNcm(el); assert.ok(s, 'a escolha "NCM da nota" existe')
+  s.value = valor; s.dispatchEvent(new window.Event('change', { bubbles: true })); await tick()
+}
+async function digitarNome(el, nome) {
+  const i = el.querySelector('input[placeholder="ex: Bling Avulso"]')
+  i.value = nome; i.dispatchEvent(new window.Event('input', { bubbles: true })); await tick()
+}
+
+const fat = (o) => ({ id: 'f', nome: 'x', modo: 'bling', nf_cheia: true, percentual: null, sku_fonte: 'principal', nome_fonte: 'produto', ncm: '4202.12.10', ncm_fonte: null, observacao_duimp: false, ads_power: null, usuario: null, has_senha: false, observacao: null, sort_order: 0, ...o })
+const LISTA = [
+  fat({ id: 'a', nome: 'a padrão' }),
+  fat({ id: 'b', nome: 'b importação', ncm_fonte: 'importacao' }),
+  fat({ id: 'c', nome: 'c produto', ncm_fonte: 'produto' }),
+  fat({ id: 'd', nome: 'd produto sem padrão', ncm_fonte: 'produto', ncm: null }),
+]
+
+async function montar(liberada) {
+  const chamadas = []
+  responder = async (url, opts = {}) => {
+    chamadas.push({ url, method: opts.method || 'GET', body: opts.body })
+    if (url === '/api/nf-cadastro/faturadores' && !opts.method) return LISTA
+    if (opts.method === 'PATCH' || opts.method === 'POST') return {}
+    throw Error(`${opts.method} ${url}`)
+  }
+  const M = carregar(liberada)
+  const el = document.createElement('div'); document.body.appendChild(el)
+  const app = Vue.createApp({ render: () => Vue.h(Vue.Suspense, null, { default: () => Vue.h(M.default) }) })
+  for (const [n, c] of Object.entries({ Button, Input, Label, RouteTabs: { render: () => null } })) app.component(n, c)
+  const avisos = []; app.config.warnHandler = (m) => { if (!/Suspense/.test(m)) avisos.push(m) }
+  app.mount(el); await tick()
+  const linhas = [...el.querySelectorAll('table.tabela-padrao')[0].querySelectorAll('tbody tr')]
+  const fim = () => { assert.deepEqual(avisos, []); app.unmount(); el.remove() }
+  return { el, linhas, gravacoes: () => chamadas.filter((c) => c.method !== 'GET'), fim }
+}
+
+// ── 1) o arquivo como está: a trava desligada, a tela de hoje
+async function travaDesligada() {
+  const { el, linhas, gravacoes, fim } = await montar(false)
+
+  // Editar quem está em "NCM padrão (fixo)": as 2 opções de hoje, sem frase; ir para "importacao"
+  // grava sem pergunta.
+  await click(linhas[0])
+  assert.match(el.textContent, /Editar faturador/)
+  assert.deepEqual(opcoes(el), OPCOES_HOJE)
+  assert.equal(selectNcm(el).value, '')
+  assert.equal(el.querySelector('[data-ncm-produto-dica]'), null)
+  await escolher(el, 'importacao')
+  await click(botao(el, 'Salvar'))
+  assert.equal(el.querySelector('[data-ncm-produto-pergunta]'), null)
+  assert.equal(gravacoes().length, 1); assert.equal(gravacoes()[0].body.ncm_fonte, 'importacao')
+
+  // "importacao": as 2 de hoje.
+  await click(linhas[1])
+  assert.deepEqual(opcoes(el), OPCOES_HOJE)
+  assert.equal(selectNcm(el).value, 'importacao')
+  await click(botao(el, 'cancelar'))
+
+  // Faturador novo: as 2 de hoje, nasce em "NCM padrão (fixo)" e cria sem pergunta.
+  await click(botao(el, 'Novo faturador'))
+  assert.deepEqual(opcoes(el), OPCOES_HOJE)
+  assert.equal(selectNcm(el).value, '')
+  await digitarNome(el, 'novo')
+  await click(botao(el, 'Criar'))
+  assert.equal(el.querySelector('[data-ncm-produto-pergunta]'), null)
+  assert.equal(gravacoes().length, 2)
+  assert.equal(gravacoes()[1].method, 'POST'); assert.equal(gravacoes()[1].body.ncm_fonte, null)
+
+  // Quem já está em "produto" (gravado por fora da tela): vê a escolha, a frase, salva sem pergunta
+  // e pode voltar para "NCM padrão (fixo)".
+  await click(linhas[2])
+  assert.deepEqual(opcoes(el), OPCOES_AZ)
+  assert.equal(selectNcm(el).value, 'produto')
+  assert.equal(el.querySelector('[data-ncm-produto-dica]').textContent.trim(), DICA)
+  await escolher(el, '')
+  await click(botao(el, 'Salvar'))
+  assert.equal(el.querySelector('[data-ncm-produto-pergunta]'), null)
+  assert.equal(gravacoes().length, 3)
+  assert.equal(gravacoes()[2].url, '/api/nf-cadastro/faturadores/c'); assert.equal(gravacoes()[2].body.ncm_fonte, null)
+
+  // Depois de fechar quem está em "produto", o próximo volta às 2 de hoje.
+  await click(linhas[0])
+  assert.deepEqual(opcoes(el), OPCOES_HOJE)
+  await click(botao(el, 'cancelar'))
+  fim()
+}
+
+// ── 2) a trava ligada (o dia do item 7)
+async function travaLigada() {
+  const { el, linhas, gravacoes, fim } = await montar(true)
+
+  // a lista: "produto (4202.12.10)", com a frase no title; o mobile igual
+  const ncmDe = (nome) => linhas.find((t) => t.textContent.includes(nome)).querySelectorAll('td')[7]
+  assert.equal(ncmDe('a padrão').textContent.trim(), '4202.12.10')
+  assert.equal(ncmDe('b importação').textContent.trim(), 'produto importação (4202.12.10)')
+  assert.equal(ncmDe('c produto').textContent.trim(), 'produto (4202.12.10)')
+  assert.equal(ncmDe('c produto').getAttribute('title'), DICA)
+  assert.equal(ncmDe('d produto sem padrão').textContent.trim(), 'produto')
+  const cartoes = el.querySelector('.md\\:hidden').textContent.replace(/\s+/g, ' ')
+  assert.match(cartoes, /c produto.*NCM: produto \(4202\.12\.10\)/)
+  assert.match(cartoes, /d produto sem padrão.*NCM: produtoAdsPower/)
+
+  // editar o "a" (padrão): as 3 opções A–Z, sem frase; trocar para "produto" mostra a frase
+  await click(linhas[0])
+  assert.match(el.textContent, /Editar faturador/)
+  assert.deepEqual(opcoes(el), OPCOES_AZ)
+  assert.equal(selectNcm(el).value, '')
+  assert.equal(el.querySelector('[data-ncm-produto-dica]'), null)
+  await escolher(el, 'produto')
+  assert.equal(el.querySelector('[data-ncm-produto-dica]').textContent.trim(), DICA)
+
+  // Salvar pergunta; Cancelar não grava e deixa o formulário aberto.
+  await click(botao(el, 'Salvar'))
+  const pergunta = el.querySelector('[data-ncm-produto-pergunta]')
+  assert.ok(pergunta, 'a pergunta aparece')
+  assert.equal(pergunta.querySelector('p').textContent.trim(), PERGUNTA)
+  assert.deepEqual([...pergunta.querySelectorAll('button')].map((b) => b.textContent.trim()), ['Cancelar', 'Ligar'])
+  assert.equal(gravacoes().length, 0, 'nada gravado antes da resposta')
+  await click(botao(pergunta, 'Cancelar'))
+  assert.equal(el.querySelector('[data-ncm-produto-pergunta]'), null)
+  assert.equal(gravacoes().length, 0, 'Cancelar não grava')
+  assert.match(el.textContent, /Editar faturador/, 'o formulário continua aberto')
+  // Clicar fora da pergunta também cancela.
+  await click(botao(el, 'Salvar'))
+  await click(el.querySelector('[data-ncm-produto-pergunta]'))
+  assert.equal(el.querySelector('[data-ncm-produto-pergunta]'), null)
+  assert.equal(gravacoes().length, 0)
+  // Ligar grava (o resto do faturador como estava).
+  await click(botao(el, 'Salvar'))
+  await click(botao(el.querySelector('[data-ncm-produto-pergunta]'), 'Ligar'))
+  assert.equal(gravacoes().length, 1)
+  const [patch] = gravacoes()
+  assert.equal(patch.url, '/api/nf-cadastro/faturadores/a'); assert.equal(patch.method, 'PATCH')
+  assert.equal(patch.body.ncm_fonte, 'produto'); assert.equal(patch.body.ncm, '4202.12.10')
+  assert.equal(el.querySelector('[data-ncm-produto-pergunta]'), null)
+  assert.doesNotMatch(el.textContent, /Editar faturador/, 'fecha ao gravar')
+
+  // quem já está em "produto" salva sem pergunta; ir para outra escolha também não pergunta
+  await click(linhas[2])
+  await click(botao(el, 'Salvar'))
+  assert.equal(el.querySelector('[data-ncm-produto-pergunta]'), null)
+  assert.equal(gravacoes().length, 2); assert.equal(gravacoes()[1].body.ncm_fonte, 'produto')
+  await click(linhas[1])
+  await escolher(el, '')
+  await click(botao(el, 'Salvar'))
+  assert.equal(el.querySelector('[data-ncm-produto-pergunta]'), null)
+  assert.equal(gravacoes().length, 3); assert.equal(gravacoes()[2].body.ncm_fonte, null)
+
+  // faturador novo: nasce em "NCM padrão (fixo)"; criar com "produto" pergunta
+  await click(botao(el, 'Novo faturador'))
+  assert.deepEqual(opcoes(el), OPCOES_AZ)
+  assert.equal(selectNcm(el).value, '')
+  await digitarNome(el, 'novo')
+  await escolher(el, 'produto')
+  await click(botao(el, 'Criar'))
+  assert.ok(el.querySelector('[data-ncm-produto-pergunta]'))
+  await click(botao(el.querySelector('[data-ncm-produto-pergunta]'), 'Cancelar'))
+  assert.equal(gravacoes().length, 3, 'Cancelar não cria')
+  await click(botao(el, 'Criar'))
+  await click(botao(el.querySelector('[data-ncm-produto-pergunta]'), 'Ligar'))
+  assert.equal(gravacoes().length, 4)
+  assert.equal(gravacoes()[3].method, 'POST'); assert.equal(gravacoes()[3].body.ncm_fonte, 'produto')
+  // Novo sem mexer na escolha: grava em "NCM padrão (fixo)" sem pergunta.
+  await click(botao(el, 'Novo faturador'))
+  await digitarNome(el, 'outro')
+  await click(botao(el, 'Criar'))
+  assert.equal(el.querySelector('[data-ncm-produto-pergunta]'), null)
+  assert.equal(gravacoes().length, 5); assert.equal(gravacoes()[4].body.ncm_fonte, null)
+  fim()
+}
+
+async function run() {
+  // ── o código: a trava nasce desligada, textos exatos e nada cita o Bling nos textos novos
+  const src = fs.readFileSync(ARQUIVO, 'utf8')
+  assert.ok(src.includes(TRAVA), 'a trava do item 7 nasce desligada')
+  assert.ok(src.includes(`const NCM_PRODUTO_DICA = '${DICA}'`))
+  assert.ok(src.includes(`const NCM_PRODUTO_PERGUNTA = '${PERGUNTA}'`))
+  for (const t of [DICA, PERGUNTA, 'NCM do produto']) assert.doesNotMatch(t, /bling/i)
+  assert.match(src, /M-278 \(02\/12\/2026\)/)
+
+  await travaDesligada()
+  await travaLigada()
+  console.log('ok — nf-cadastros (M-278): trava desligada = a tela de hoje; ligada = 3 opções A–Z, frase, lista, pergunta (Cancelar não grava; Ligar grava)')
+}
+run().catch((e) => { console.error(e); process.exit(1) })

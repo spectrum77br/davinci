@@ -10,6 +10,7 @@ chamador (endpoint) decide o que reportar.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from decimal import Decimal
@@ -89,6 +90,13 @@ class ResultadoGeracao:
     csv: bytes
     pedidos_ok: list[str]
     pulados: list[PedidoPulado]
+    # Pedidos que SAEM, mas com aviso (não trava nada), num campo só: M-278, item
+    # sem NCM no produto (faturador com "NCM do produto", services/nf_ncm: saiu
+    # com o NCM padrão); M-284, item 8, a DUIMP não coube inteira na observação
+    # (ver LIMITE_OBSERVACAO). Um por pedido e motivo, na ordem dos pedidos
+    # (`_avisos`). Quem chama leva junto com os pulados, no mesmo formato
+    # {numero, motivo}.
+    avisos: list[PedidoPulado] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -106,6 +114,8 @@ class BlocoFaturador:
 class ResultadoPorFaturador:
     blocos: list[BlocoFaturador]
     pulados: list[PedidoPulado]
+    # M-278 e M-284, item 8: como em `ResultadoGeracao.avisos`.
+    avisos: list[PedidoPulado] = field(default_factory=list)
 
 
 def _dec(v: object) -> Decimal:
@@ -296,9 +306,101 @@ async def _duimp_da_importacao(
     return mapa
 
 
-async def _duimp_por_sku(session: AsyncSession, skus: set[str]) -> dict[str, str]:
+async def _duimp_por_sku(
+    session: AsyncSession, skus: set[str], regra: RegraDuimp | None = None
+) -> dict[str, str]:
     """Mapa SKU (minúsculo) → texto da DUIMP (ou a mensagem do segmento). SKU
-    sem nada fica de fora.
+    sem nada fica de fora. A regra é a das chaves do servidor (M-277,
+    `regra_duimp_em_vigor`, ou a `regra` que o chamador já leu); desligadas
+    (como nascem), a de antes, letra por letra (`_duimp_de_hoje`). Serve a nota
+    (observação) e a etiqueta (routers/nf._duimp_do_pedido), que juntam os
+    itens do pedido com `juntar_itens`."""
+    com_origem = await duimp_com_origem(session, skus, regra or regra_duimp_em_vigor())
+    return {s: texto for s, (texto, _origem) in com_origem.items()}
+
+
+# ── M-277 (02/12/2026): DUIMP do produto primeiro ─────────────────────────────
+# Dono: "Como o faturador usa essas duas informações [DUIMP e NCM], eles devem
+# buscar essas informações dentro do produto." Duas chaves do servidor
+# (config.py: NF_DUIMP_PRODUTO_PRIMEIRO e NF_DUIMP_KIT_PELAS_PECAS), DESLIGADAS
+# ao publicar e iguais na api e nos workers (o mesmo .env):
+#   - desligadas: a regra de antes (`_duimp_de_hoje`), letra por letra;
+#   - "Produto primeiro": a DUIMP padrão do próprio produto (no kit, a do
+#     próprio kit) vence; sem ela, a regra de antes (Importação, segmento; no
+#     kit, peça a peça como antes);
+#   - "Kit pelas peças" (só com a 1ª): o kit sem DUIMP própria vai peça a peça
+#     (a composição: as peças do código "a+b" ou, sem "+", as do cache
+#     `bling_kit_components`, ex. b002.12.18), cada peça pela regra do produto
+#     simples (a própria da peça, a Importação, o segmento). Kit que não abre
+#     em peças: como na 1ª. Muda a decisão da M-74 (a DUIMP padrão da peça
+#     passa a valer no kit). M-284 (02/12/2026, o ok do dono: "se o produto for
+#     composto envie a duimp de todos os produtos, se a do [DUIMP] for a mesma,
+#     você não repete, mas se for diferente, você vai colocando vírgula e
+#     citando quais são"): as DUIMPs das peças num texto só, na ordem da
+#     composição, a igual uma vez só (`_chave_duimp`: sem diferenciar
+#     maiúscula e espaço, escrita como na 1ª peça) e as diferentes separadas
+#     por ", " (`_juntar_pecas`), sem " | "; peça sem DUIMP não deixa vírgula
+#     sobrando; nenhuma peça com DUIMP: como na 1ª. No pedido, os itens juntam
+#     com " | " como antes, e nenhuma DUIMP sai duas vezes (`juntar_itens`).
+# A mesma regra serve a nota, a etiqueta, o cinza do cadastro do produto
+# (`duimp_do_cadastro`), o "tem DUIMP" da lista do Estoque
+# (`duimp_herdada_da_lista`, onde a da Importação continua sem contar) e a
+# conferência "hoje × depois" (services/nf_duimp_conferencia). O texto sai como
+# está gravado, venha do produto ou da Importação (só sem os espaços das pontas).
+
+ORIGEM_PRODUTO = "Produto"
+ORIGEM_KIT = "Kit"
+ORIGEM_PECAS = "Peças"
+ORIGEM_IMPORTACAO = "Importação"
+ORIGEM_SEGMENTO = "Segmento"
+SEM_ORIGEM = "—"
+
+
+@dataclass(frozen=True)
+class RegraDuimp:
+    """As duas chaves da M-277. `kit_pelas_pecas` só vale com `produto_primeiro`."""
+
+    produto_primeiro: bool = False
+    kit_pelas_pecas: bool = False
+
+    @property
+    def pelas_pecas(self) -> bool:
+        return self.produto_primeiro and self.kit_pelas_pecas
+
+
+REGRA_DE_ANTES = RegraDuimp()
+REGRA_PRODUTO_PRIMEIRO = RegraDuimp(produto_primeiro=True)
+REGRA_KIT_PELAS_PECAS = RegraDuimp(produto_primeiro=True, kit_pelas_pecas=True)
+
+
+def regra_duimp_em_vigor() -> RegraDuimp:
+    """As chaves como estão no servidor agora (lidas a cada chamada)."""
+    s = get_settings()
+    return RegraDuimp(
+        produto_primeiro=bool(s.nf_duimp_produto_primeiro),
+        kit_pelas_pecas=bool(s.nf_duimp_kit_pelas_pecas),
+    )
+
+
+async def duimp_com_origem(
+    session: AsyncSession, skus: set[str], regra: RegraDuimp
+) -> dict[str, tuple[str, str]]:
+    """Mapa SKU → (texto da DUIMP, de onde vem: Produto, Kit, Peças, Importação
+    ou Segmento) pela `regra`. SKU sem nada fica de fora. Lê em lote: o número
+    de consultas não cresce com a lista."""
+    skus = {s for s in skus if s}
+    if not skus:
+        return {}
+    if not regra.produto_primeiro:
+        return await _duimp_de_hoje(session, skus)
+    proprio = await duimp_padrao_dos_produtos(session, skus)
+    return await _duimp_produto_primeiro(session, skus, regra, proprio)
+
+
+async def _duimp_de_hoje(
+    session: AsyncSession, skus: set[str], *, com_proprio: bool = True
+) -> dict[str, tuple[str, str]]:
+    """A regra de antes da M-277 (a das chaves desligadas), com a origem.
 
     SKU simples: Importação (SKU exato, código-base), depois a DUIMP padrão do
     próprio produto (M-74, Produtos 2) e, sem ela, o texto do segmento (0488).
@@ -309,18 +411,21 @@ async def _duimp_por_sku(session: AsyncSession, skus: set[str]) -> dict[str, str
     Margem mín e a Condição especial (pedido M-74: "para kit, usar o valor
     cadastrado no próprio kit e, em branco, o da categoria de venda dele").
     As partes juntam na ordem das peças (revisão de 16/11: antes o kit olhava
-    só o código-base da 1ª peça e o resultado mudava com a ordem das peças)."""
-    skus = {s for s in skus if s}
+    só o código-base da 1ª peça e o resultado mudava com a ordem das peças).
+
+    `com_proprio=False` pula a DUIMP padrão do produto/kit (a "Produto
+    primeiro" já a olhou antes; o cinza do cadastro é o que vale com ela em
+    branco)."""
     if not skus:
         return {}
     kits = {s for s in skus if "+" in s}
-    mapa: dict[str, str] = {}
+    mapa: dict[str, tuple[str, str]] = {}
     if kits:
         # o kit cadastrado inteiro na Importação (hoje nenhum) vale como está
         rows = (
             await session.execute(_DUIMP_SQL, {"skus": sorted(kits)})
         ).mappings().all()
-        mapa.update({r["sku"]: r["duimp"] for r in rows})
+        mapa.update({r["sku"]: (r["duimp"], ORIGEM_IMPORTACAO) for r in rows})
         kits -= set(mapa)
     pecas_de = {k: _pecas_do_sku(k) for k in kits}
     simples = (skus - set(mapa) - kits) | {p for ps in pecas_de.values() for p in ps}
@@ -330,20 +435,219 @@ async def _duimp_por_sku(session: AsyncSession, skus: set[str]) -> dict[str, str
     # sem a tag). No kit, só a do kit, para as peças sem DUIMP na Importação; sem ela, o segmento
     # da peça (a da peça não vale no kit). Ninguém preencheu (o dia em que foi ao ar) → {} e
     # nada muda.
-    produto = await duimp_padrao_dos_produtos(session, sem_importacao | set(pecas_de))
+    produto = (
+        await duimp_padrao_dos_produtos(session, sem_importacao | set(pecas_de))
+        if com_proprio
+        else {}
+    )
     # 4º passo (16/11/2026): quem continua sem DUIMP leva o texto do segmento.
     segmento = await _texto_segmento_por_sku(session, sem_importacao)
 
-    def _de(s: str, kit: str | None = None) -> str | None:
-        return importacao.get(s) or produto.get(kit or s) or segmento.get(s)
+    def _de(s: str, kit: str | None = None) -> tuple[str, str] | None:
+        if t := importacao.get(s):
+            return t, ORIGEM_IMPORTACAO
+        if t := produto.get(kit or s):
+            return t, ORIGEM_KIT if kit else ORIGEM_PRODUTO
+        if t := segmento.get(s):
+            return t, ORIGEM_SEGMENTO
+        return None
 
     for s in skus - set(mapa) - kits:
-        if t := _de(s):
-            mapa[s] = t
+        if d := _de(s):
+            mapa[s] = d
     for k, pecas in pecas_de.items():
-        if t := _juntar_duimps(_de(p, k) for p in pecas):
-            mapa[k] = t
+        partes = [d for p in pecas if (d := _de(p, k))]
+        if t := _juntar_duimps(d[0] for d in partes):
+            mapa[k] = (t, _origem_das_pecas([d[1] for d in partes]))
     return mapa
+
+
+def _origem_das_pecas(origens: list[str]) -> str:
+    """A origem do kit montado peça a peça: a das peças, quando todas vêm do
+    mesmo lugar (Importação, Segmento ou a do Kit); a própria da peça
+    ("Kit pelas peças") ou peças de lugares diferentes → "Peças"."""
+    tipos = set(origens)
+    if len(tipos) == 1 and (o := tipos.pop()) != ORIGEM_PRODUTO:
+        return o
+    return ORIGEM_PECAS if origens else SEM_ORIGEM
+
+
+async def _duimp_produto_primeiro(
+    session: AsyncSession,
+    skus: set[str],
+    regra: RegraDuimp,
+    proprio: dict[str, str],
+) -> dict[str, tuple[str, str]]:
+    """Chave "Produto primeiro" (e, com ela, a "Kit pelas peças"). `proprio` =
+    a DUIMP padrão de cada SKU que tem (o cinza do cadastro passa {}: o que vale
+    com o campo em branco)."""
+    compostos = await _pecas_da_composicao(session, {s for s in skus if "+" not in s})
+    out: dict[str, tuple[str, str]] = {
+        s: (t, ORIGEM_KIT if ("+" in s or s in compostos) else ORIGEM_PRODUTO)
+        for s, t in proprio.items()
+        if s in skus
+    }
+    resto = skus - set(out)
+    pecas_de: dict[str, list[str]] = {}
+    if regra.pelas_pecas:
+        pecas_de = {
+            s: _pecas_do_sku(s) if "+" in s else compostos[s]
+            for s in resto
+            if "+" in s or s in compostos
+        }
+        por_peca = await _duimp_produto_simples(
+            session, {p for ps in pecas_de.values() for p in ps}
+        )
+        for k, pecas in pecas_de.items():
+            partes = [por_peca[p] for p in pecas if p in por_peca]
+            if t := _juntar_pecas(d[0] for d in partes):
+                out[k] = (t, _origem_das_pecas([d[1] for d in partes]))
+    # O resto pela regra de antes, sem a DUIMP padrão (já olhada): o simples, o kit que não abre
+    # em peças e (M-284, "nenhuma peça com DUIMP: como hoje") o kit sem DUIMP em peça nenhuma.
+    out.update(await _duimp_de_hoje(session, resto - set(out), com_proprio=False))
+    return out
+
+
+async def _duimp_produto_simples(
+    session: AsyncSession, skus: set[str]
+) -> dict[str, tuple[str, str]]:
+    """A regra do produto simples com a "Produto primeiro": a DUIMP padrão do
+    produto, a Importação (SKU exato, código-base), o texto do segmento."""
+    if not skus:
+        return {}
+    out = {
+        s: (t, ORIGEM_PRODUTO)
+        for s, t in (await duimp_padrao_dos_produtos(session, skus)).items()
+    }
+    falta = skus - set(out)
+    importacao = await _duimp_da_importacao(session, falta)
+    out.update({s: (t, ORIGEM_IMPORTACAO) for s, t in importacao.items()})
+    segmento = await _texto_segmento_por_sku(session, falta - set(importacao))
+    out.update({s: (t, ORIGEM_SEGMENTO) for s, t in segmento.items()})
+    return out
+
+
+# A composição dos kits (produto composto, formato 'E') no cache que o robô de
+# domingo regrava a partir do Bling (services/kit_components_sync). É de lá que
+# o kit SEM "+" no código (b002.12.18, b011) abre em peças. Só o cadastro que é
+# kit HOJE (formato 'E', ativo ou sem situação): o robô só apaga e regrava as
+# linhas dos kits ativos, e as de um produto que deixou de ser kit, ou de um
+# cadastro excluído, ficam no cache; o mesmo código pode estar em mais de um
+# cadastro (nf_duimp_conferencia._PRODUTOS_SQL), e o simples que reaproveita o
+# código de um kit antigo não pode herdar as peças dele (mesmo filtro de
+# vendas_periodo.pecas_dos_kits_de_base).
+_COMPOSICAO_SQL = text(
+    f"""
+    SELECT DISTINCT
+        lower(btrim(k.sku)) AS kit,
+        lower(btrim(c.sku)) AS peca
+    FROM "{_SCHEMA}".bling_kit_components kc
+    JOIN "{_SCHEMA}".products k ON k.bling_product_id = kc.kit_bling_product_id
+    JOIN "{_SCHEMA}".products c ON c.bling_product_id = kc.component_bling_product_id
+    WHERE lower(btrim(k.sku)) = ANY(:skus)
+      AND k.formato = 'E'
+      AND upper(btrim(coalesce(k.situacao, ''))) IN ('', 'A')
+      AND btrim(coalesce(c.sku, '')) <> ''
+    """  # noqa: S608 — o schema vem de DATABASE_SCHEMA (config)
+)
+
+
+def _ordem_natural(sku: str) -> tuple:
+    """Números em ordem: b002.8 antes de b002.12."""
+    return tuple(
+        (0, int(x), "") if x.isdigit() else (1, 0, x)
+        for x in re.split(r"(\d+)", sku)
+        if x
+    )
+
+
+async def _pecas_da_composicao(
+    session: AsyncSession, skus: set[str]
+) -> dict[str, list[str]]:
+    """Kit (minúsculo) → as peças da composição, sem repetir, em ordem natural.
+    Só os SKUs que abrem em peças; o resto fica de fora."""
+    if not skus:
+        return {}
+    rows = (
+        await session.execute(_COMPOSICAO_SQL, {"skus": sorted(skus)})
+    ).mappings().all()
+    pecas: dict[str, set[str]] = {}
+    for r in rows:
+        if r["peca"] != r["kit"]:
+            pecas.setdefault(r["kit"], set()).add(r["peca"])
+    return {k: sorted(ps, key=_ordem_natural) for k, ps in pecas.items()}
+
+
+@dataclass(frozen=True)
+class DuimpCadastro:
+    """O que o cadastro do produto mostra da DUIMP além da própria
+    (GET /api/produto-regras/{sku}): `herdada` = o cinza; `importacao` = a da
+    Importação que a dica diz que vai na nota no lugar da DUIMP padrão;
+    `origem` = de onde vem o cinza (Segmento, Importação ou Peças; None sem
+    cinza), para a dica da caixa não atribuir à categoria de venda o cinza que
+    vem de outro lugar (product-details.js, `duimp_herdada_origem`). A origem
+    fica fora da comparação: dois cadastros com os mesmos textos são iguais."""
+
+    herdada: str | None
+    importacao: str | None
+    origem: str | None = field(default=None, compare=False)
+
+
+async def duimp_do_cadastro(session: AsyncSession, sku: str) -> DuimpCadastro:
+    """O cinza do cadastro e a da Importação, pela regra em vigor.
+
+    Chaves desligadas: como antes — o cinza é o texto do segmento (a
+    categoria de venda) e a da Importação vem à parte, peça a peça.
+    Com a "Produto primeiro": o cinza é sempre o texto que a nota usa com o
+    campo em branco (a Importação, o segmento; com a "Kit pelas peças", o das
+    peças) e a da Importação vem vazia (ela não passa mais por cima da DUIMP
+    padrão; quando vale, já está no cinza)."""
+    chave = (sku or "").strip().lower()
+    regra = regra_duimp_em_vigor()
+    if not regra.produto_primeiro:
+        herdada = (await _texto_segmento_por_sku(session, {chave})).get(chave)
+        pecas = _pecas_do_sku(chave)
+        importacao = await _duimp_da_importacao(session, set(pecas))
+        return DuimpCadastro(
+            herdada,
+            _juntar_duimps(importacao.get(p) for p in pecas),
+            ORIGEM_SEGMENTO if herdada else None,
+        )
+    if not chave:
+        return DuimpCadastro(None, None)
+    vale = (await _duimp_produto_primeiro(session, {chave}, regra, {})).get(chave)
+    return DuimpCadastro(str(vale[0]), None, vale[1]) if vale else DuimpCadastro(None, None)
+
+
+async def duimp_herdada_da_lista(
+    session: AsyncSession, skus: set[str]
+) -> dict[str, str]:
+    """A DUIMP herdada do "tem DUIMP" da lista do Estoque (M-228), pela regra
+    em vigor. A da Importação nunca conta. Desligadas e com só a "Produto
+    primeiro": o texto do segmento, como antes. Com a "Kit pelas peças": o kit
+    que abre em peças herda das peças (a própria de cada peça ou, sem ela, o
+    segmento dela), juntas como na nota (M-284, `_juntar_pecas`); nenhuma peça
+    com texto: o segmento do próprio kit, como antes (e como a nota)."""
+    skus = {s.strip().lower() for s in skus if s and s.strip()}
+    if not regra_duimp_em_vigor().pelas_pecas:
+        return await _texto_segmento_por_sku(session, skus)
+    compostos = await _pecas_da_composicao(session, {s for s in skus if "+" not in s})
+    pecas_de = {
+        s: _pecas_do_sku(s) if "+" in s else compostos[s]
+        for s in skus
+        if "+" in s or s in compostos
+    }
+    todas = {p for ps in pecas_de.values() for p in ps}
+    proprio = await duimp_padrao_dos_produtos(session, todas)
+    # Os kits também: o que não recebe texto de peça nenhuma fica com o segmento dele, como hoje
+    # (a nota faz o mesmo: `_duimp_produto_primeiro` → `_duimp_de_hoje`, M-284 item 4). No kit
+    # "a+b" o segmento dele é o das peças (já olhadas); no sem "+" (b002.12.18), o do próprio kit.
+    segmento = await _texto_segmento_por_sku(session, skus | (todas - set(proprio)))
+    out = {s: t for s, t in segmento.items() if s in skus and s not in pecas_de}
+    for k, pecas in pecas_de.items():
+        if t := _juntar_pecas(proprio.get(p) or segmento.get(p) for p in pecas) or segmento.get(k):
+            out[k] = t
+    return out
 
 
 # ── DUIMP padrão do segmento (migration 0488) ────────────────────────────────
@@ -422,6 +726,123 @@ def _juntar_duimps(textos) -> str | None:
             if p and p not in partes:
                 partes.append(p)
     return " | ".join(partes) or None
+
+
+# ── M-284 (02/12/2026): o kit pelas peças, com vírgula ────────────────────────
+# Só com as duas chaves da M-277 ligadas (`RegraDuimp.pelas_pecas`); sem elas,
+# nada daqui entra e a nota e a etiqueta ficam letra por letra como antes.
+SEPARADOR_PECAS = ", "  # entre as DUIMPs diferentes das peças do kit
+SEPARADOR_ITENS = " | "  # entre os itens do pedido, como antes (e a linha da etiqueta)
+
+
+def _chave_duimp(texto: str) -> str:
+    """Igual, na M-284: o mesmo texto sem diferenciar maiúscula e espaço (das
+    pontas ou dobrado) — "produto importado Duimp 26BR0001731042-4" e
+    " produto  importado duimp 26BR0001731042-4" são a mesma."""
+    return " ".join(texto.split()).casefold()
+
+
+class DuimpDasPecas(str):
+    """O texto do kit montado pelas peças ("a, b": `_juntar_pecas`). É o
+    próprio texto (str) e guarda as DUIMPs das peças (`partes`), para o pedido
+    juntar os itens sem repetir nenhuma delas (`juntar_itens`)."""
+
+    partes: tuple[str, ...]
+
+    def __new__(cls, partes) -> DuimpDasPecas:
+        partes = tuple(partes)
+        obj = super().__new__(cls, SEPARADOR_PECAS.join(partes))
+        obj.partes = partes
+        return obj
+
+    def __getnewargs__(self) -> tuple[tuple[str, ...]]:
+        # copy, deepcopy e pickle recriam pelo `__new__` com isto: as partes, não o texto (o
+        # padrão da str passaria o texto, e `tuple(texto)` viraria uma tupla de letras).
+        return (self.partes,)
+
+
+def _juntar_pecas(textos) -> DuimpDasPecas | None:
+    """As DUIMPs das peças do kit num texto só (M-284), na ordem das peças:
+    cada uma inteira, como está guardada (só sem os espaços das pontas); a
+    igual (`_chave_duimp`) uma vez só, escrita como na 1ª peça; as diferentes
+    separadas por ", ", sem " | ". Peça sem DUIMP (None ou vazio) não deixa
+    vírgula sobrando. Nenhuma → None."""
+    partes: list[str] = []
+    vistas: set[str] = set()
+    for t in textos:
+        t = str(t or "").strip()
+        if t and (k := _chave_duimp(t)) not in vistas:
+            vistas.add(k)
+            partes.append(t)
+    return DuimpDasPecas(partes) if partes else None
+
+
+def _itens_sem_repetir(textos) -> list[tuple[str, list[str]]]:
+    """Os itens do pedido com a "Kit pelas peças" (M-284, item 7): um item =
+    um texto. O kit montado pelas peças traz as DUIMPs delas
+    (`DuimpDasPecas.partes`, com ", " entre elas); o resto entra parte a
+    parte por " | ", como antes. Uma DUIMP que já saiu num item anterior
+    (igual = `_chave_duimp`) não sai de novo, nem dentro de um kit; item sem
+    nada novo some. → [(separador do item, DUIMPs que ele leva)]."""
+    vistas: set[str] = set()
+    itens: list[tuple[str, list[str]]] = []
+    for t in textos:
+        if not t:
+            continue
+        if isinstance(t, DuimpDasPecas):
+            partes, sep = t.partes, SEPARADOR_PECAS
+        else:
+            partes, sep = str(t).split(SEPARADOR_ITENS), SEPARADOR_ITENS
+        novas: list[str] = []
+        for p in partes:
+            p = p.strip()
+            if p and (k := _chave_duimp(p)) not in vistas:
+                vistas.add(k)
+                novas.append(p)
+        if novas:
+            itens.append((sep, novas))
+    return itens
+
+
+def _texto_dos_itens(itens: list[tuple[str, list[str]]]) -> str | None:
+    return SEPARADOR_ITENS.join(sep.join(ps) for sep, ps in itens if ps) or None
+
+
+def juntar_itens(textos, regra: RegraDuimp | None = None) -> str | None:
+    """A DUIMP de cada item do pedido (na ordem dos itens) num texto só: a
+    observação da nota (`_observacao_no_limite`) e a linha da etiqueta
+    (routers/nf._duimp_do_pedido) — o mesmo texto nas duas. Sem a "Kit pelas
+    peças" (as chaves desligadas, como nascem, ou só a "Produto primeiro"):
+    `_juntar_duimps`, letra por letra como antes. Com ela (M-284): " | " entre
+    os itens, como antes, e nenhuma DUIMP sai duas vezes
+    (`_itens_sem_repetir`)."""
+    regra = regra or regra_duimp_em_vigor()
+    if not regra.pelas_pecas:
+        return _juntar_duimps(textos)
+    return _texto_dos_itens(_itens_sem_repetir(textos))
+
+
+# M-284, item 8: o tamanho da observação no destino da nota. A coluna "Observações" da venda no
+# Bling aceita até 5.000 letras (o ERP local repete a regra do Bling: erp_local/bling_compat.py,
+# "Observações precisam ser texto de até 5000 caracteres") e o Bling a copia para as Informações
+# Complementares da NF-e (infCpl, até 5.000 no leiaute da SEFAZ), DEPOIS do texto dele (IBPT:
+# `_observacao_pedido`). O Upseller emite a mesma NF-e; o modelo da planilha dele não diz limite
+# para a "Observação". Por isso a conta deixa 500 letras para o texto do Bling: a observação que o
+# DaVinci manda vai até 4.500. Passou (só com a "Kit pelas peças"): saem só as DUIMPs INTEIRAS que
+# cabem, nunca um número pela metade, e a emissão avisa (`_PedidoMontado.avisos`, o log
+# "nf_observacao_duimp_passou_do_limite" e `avisos` do resultado, junto com os do NCM do produto
+# da M-278, que vão por onde já vão os pulados: os cabeçalhos X-Pedidos-Avisos* da planilha
+# avulsa, `avisos` da resposta do Enfileirar e o resumo e o registro do automático e da
+# recuperação; a tela, com o item 6 da M-278). A conferência "hoje × depois"
+# marca o produto cujo texto sozinho já passa (services/nf_duimp_conferencia). As DUIMPs do
+# exemplo do pedido (Importação, 02/12) têm de 40 a 59 letras cada.
+LIMITE_OBSERVACAO_DESTINO = 5000
+FOLGA_TEXTO_DO_BLING = 500
+LIMITE_OBSERVACAO = LIMITE_OBSERVACAO_DESTINO - FOLGA_TEXTO_DO_BLING
+
+
+def _cabe_na_observacao(observacao: str | None) -> bool:
+    return len(observacao or "") <= LIMITE_OBSERVACAO
 
 
 async def _texto_segmento_por_sku(
@@ -512,12 +933,37 @@ async def _texto_segmento_por_sku(
     return out
 
 
-def _observacao_duimp(duimp_por_sku: dict[str, str], itens_rows: list) -> str | None:
-    """Observação da nota: as DUIMPs dos itens do pedido, sem repetir e na ordem
-    dos itens. Nenhum item importado → None (nota sai sem observação)."""
-    return _juntar_duimps(
-        duimp_por_sku.get((r["sku"] or "").strip().lower()) for r in itens_rows
-    )
+def _observacao_no_limite(
+    plataforma: str | None,
+    numeroloja: str | None,
+    duimp_por_sku: dict[str, str],
+    itens_rows: list,
+    regra: RegraDuimp,
+) -> tuple[str | None, int]:
+    """A observação da venda com a DUIMP (`_observacao_pedido`) e quantas
+    DUIMPs ficaram de fora por não caber no destino (M-284, item 8). A DUIMP
+    são as dos itens do pedido, sem repetir e na ordem dos itens — o mesmo
+    texto da etiqueta (`juntar_itens`). Nenhum item importado → só o "Pedido"
+    do ML, ou None (nota sai sem observação).
+
+    Sem a "Kit pelas peças": como antes, inteira, sem conta (0). Com ela: se
+    passa de `LIMITE_OBSERVACAO`, tira DUIMPs INTEIRAS do fim (a última do
+    último item primeiro) até caber — o texto nunca é cortado no meio de um
+    número; quem chama avisa."""
+    textos = [duimp_por_sku.get((r["sku"] or "").strip().lower()) for r in itens_rows]
+    if not regra.pelas_pecas:
+        return _observacao_pedido(plataforma, numeroloja, _juntar_duimps(textos)), 0
+    itens = _itens_sem_repetir(textos)
+    fora = 0
+    while itens and not _cabe_na_observacao(
+        _observacao_pedido(plataforma, numeroloja, _texto_dos_itens(itens))
+    ):
+        _sep, partes = itens[-1]
+        partes.pop()
+        fora += 1
+        if not partes:
+            itens.pop()
+    return _observacao_pedido(plataforma, numeroloja, _texto_dos_itens(itens)), fora
 
 
 def _observacao_pedido(
@@ -701,6 +1147,19 @@ class _PedidoMontado:
     # que divide o trabalho entre os executores no /agent/lease — por isso entra
     # no agrupamento: um comando NUNCA mistura plataformas.
     plataforma: str | None = None
+    # Os avisos deste pedido, que não travam (`ResultadoGeracao.avisos`): os do
+    # NCM do produto (M-278, services/nf_ncm, um por código, sem repetir) e o da
+    # DUIMP que não coube inteira na observação (M-284, item 8: o pedido sai com
+    # as DUIMPs inteiras que cabem). Vazio = nada a avisar.
+    avisos: list[str] = field(default_factory=list)
+
+
+def _avisos(montados: list[_PedidoMontado]) -> list[PedidoPulado]:
+    """Os avisos dos pedidos montados (NCM, M-278, e DUIMP, M-284) no formato dos
+    pulados: um por pedido e motivo, na ordem dos pedidos."""
+    return list(
+        dict.fromkeys(PedidoPulado(m.numero, a) for m in montados for a in m.avisos)
+    )
 
 
 def _linhas_upseller(m: _PedidoMontado) -> list:
@@ -748,17 +1207,29 @@ async def _montar_pedidos(
     modelos_por_base = await _modelos_por_base(session, bases_mala)
 
     # DUIMP dos produtos importados (mala/airfryer). Só carrega se algum
-    # faturador dos pedidos pedir a observação.
+    # faturador dos pedidos pedir a observação. As chaves da M-277 lidas uma vez
+    # para a leitura e a junção dos itens.
+    regra_duimp = regra_duimp_em_vigor()
     duimp_por_sku: dict[str, str] = {}
     if any(f.observacao_duimp for f in faturadores.values()):
         duimp_por_sku = await _duimp_por_sku(
-            session, {(r["sku"] or "").strip().lower() for r in rows if r["sku"]}
+            session,
+            {(r["sku"] or "").strip().lower() for r in rows if r["sku"]},
+            regra_duimp,
         )
 
     # Cliente Bling best-effort pra enriquecer o destinatário (endereço/CEP/UF/
     # tipo de pessoa) que a bling_orders não persiste — obrigatório pra NF-e no
     # Upseller. None se não houver integração: segue com o que já tem.
     client = await _bling_client_opt(session)
+
+    # M-278: o NCM do produto do Estoque (services/nf_ncm), em lote, só se algum faturador
+    # dos pedidos ligou "NCM do produto"; sem nenhum, nem consulta e a nota sai como hoje.
+    from app.services import nf_ncm
+
+    ncm_produto = await nf_ncm.carregar(
+        session, faturadores.values(), (r["sku"] for r in rows)
+    )
 
     montados: list[_PedidoMontado] = []
     pulados: list[PedidoPulado] = []
@@ -784,12 +1255,34 @@ async def _montar_pedidos(
                     regra, catalogo_mala, modelos_por_base, r
                 )
                 * fator,
-                ncm=None,
+                # M-278: com "NCM do produto", o do produto vendido (pelo código do
+                # pedido sem a tag; o kit, o dele); sem a escolha, None como sempre.
+                ncm=ncm_produto.do_item(regra, r["sku"]),
             )
             for r in itens_rows
         ]
         linhas = nf_emissao.transformar_pedido(regra, itens)
         cab = itens_rows[0]
+        # M-278: item sem NCM no produto (só com "NCM do produto"); M-284: a DUIMP que não coube.
+        avisos = ncm_produto.avisos(regra, (r["sku"] for r in itens_rows))
+        if regra.observacao_duimp:
+            observacao, fora = _observacao_no_limite(
+                cab["plataforma"], cab["numeroloja"], duimp_por_sku, itens_rows, regra_duimp
+            )
+            if fora:
+                avisos.append(
+                    f"a DUIMP não coube inteira na observação da nota (até "
+                    f"{LIMITE_OBSERVACAO} letras): {fora} DUIMP(s) ficaram de fora,"
+                    " sem cortar número"
+                )
+                logger.warning(
+                    "nf_observacao_duimp_passou_do_limite",
+                    numero=numero,
+                    limite=LIMITE_OBSERVACAO,
+                    de_fora=fora,
+                )
+        else:
+            observacao = _observacao_pedido(cab["plataforma"], cab["numeroloja"], None)
         base = {
             "numero": numero,
             "data": cab["data"],
@@ -804,13 +1297,7 @@ async def _montar_pedidos(
             "documento": cab["documento"],
             # Conta de marketplace = Loja no Upseller (o CSV do Bling ignora).
             "loja": _clean(cab["conta"]),
-            "observacao": _observacao_pedido(
-                cab["plataforma"],
-                cab["numeroloja"],
-                _observacao_duimp(duimp_por_sku, itens_rows)
-                if regra.observacao_duimp
-                else None,
-            ),
+            "observacao": observacao,
         }
         info = await _montar_info(client, base, cab["bling_id"])
         montados.append(
@@ -823,6 +1310,7 @@ async def _montar_pedidos(
                 [r["categoria"] for r in itens_rows],
                 nf_upseller.usa_catalogo_mala(cab["conta"], cab["plataforma"]),
                 (cab["plataforma"] or "").strip().lower() or None,
+                avisos=avisos,
             )
         )
 
@@ -851,6 +1339,7 @@ async def gerar_planilha(
         csv=csv_bytes,
         pedidos_ok=[m.numero for m in montados],
         pulados=pulados,
+        avisos=_avisos(montados),
     )
 
 
@@ -958,7 +1447,7 @@ async def gerar_por_faturador(
         pedidos_ok=len(montados),
         pulados=len(pulados),
     )
-    return ResultadoPorFaturador(blocos=blocos, pulados=pulados)
+    return ResultadoPorFaturador(blocos=blocos, pulados=pulados, avisos=_avisos(montados))
 
 
 async def gerar_etiqueta_upseller(

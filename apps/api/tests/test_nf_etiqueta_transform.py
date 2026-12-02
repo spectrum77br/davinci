@@ -396,3 +396,144 @@ def test_duimp_com_acento_tambem_cabe():
     spans = _spans_duimp(out)
     assert len(spans) == 1
     assert spans[0]["bbox"][2] <= page.rect.width - 5
+
+
+# ── M-284 (02/12/2026): o kit com as DUIMPs das peças separadas por ", " ─────────────────────
+# Com a "Kit pelas peças" ligada, a etiqueta recebe o mesmo texto da nota; a linha do kit que
+# não cabe nem a 5,5 pt quebra na ", " (uma DUIMP por linha, cada uma começando com "DUIMP: ").
+# Sem a chave (`quebrar_na_virgula=False`, como nasce): letra por letra como antes.
+
+_D_DG115 = "produto importado duimp 26BR0001329175-1 e 26BR0001193241-5"
+_D_A003 = "produto importado duimp 26BR0001252270-9"
+_D_A019 = "produto importado Duimp 26BR0001731042-4"
+_D_A020 = "produto importado duimp 26BR0001726130-0"
+
+
+def _linhas_e_fontes(pdf: bytes) -> list[tuple[str, float, float, float]]:
+    """(texto, tamanho, x final, baseline) de cada linha DUIMP, de cima para baixo."""
+    return sorted(
+        ((s["text"], round(s["size"], 1), s["bbox"][2], s["origin"][1]) for s in _spans_duimp(pdf)),
+        key=lambda t: t[3],
+    )
+
+
+def _pagina(pdf: bytes) -> list:
+    """O que a 1ª página desenha (texto, fonte, tamanho e posição de cada trecho): o PDF muda
+    o /ID a cada `tobytes`, então a comparação é pelo conteúdo."""
+    page = fitz.open(stream=pdf, filetype="pdf")[0]
+    return [
+        (s["text"], s["font"], round(s["size"], 2), tuple(round(v, 2) for v in s["origin"]))
+        for b in page.get_text("dict")["blocks"]
+        for line in b.get("lines", [])
+        for s in line["spans"]
+    ]
+
+
+def test_m284_separadores_iguais_aos_da_nota():
+    from app.services import nf_emissao_gerar as g
+    from app.services import nf_etiqueta_transform as t
+
+    assert (t._SEP_ITENS, t._SEP_PECAS) == (g.SEPARADOR_ITENS, g.SEPARADOR_PECAS)
+
+
+def test_m284_kit_que_nao_cabe_quebra_na_virgula():
+    """O exemplo do pedido: "dg115…, a003…" mede 316 pt a 5,5 pt e a etiqueta tem 288 pt úteis.
+    Com a chave, duas linhas inteiras, cada uma dentro da etiqueta; sem ela, a linha de antes."""
+    raw = _etiqueta_sintetica()
+    kit = f"{_D_DG115}, {_D_A003}"
+    out = transformar_etiqueta(raw, "Fulano De Tal", duimp=kit, quebrar_na_virgula=True)
+    largura = fitz.open(stream=out, filetype="pdf")[0].rect.width
+    linhas = _linhas_e_fontes(out)
+    assert [t for t, *_ in linhas] == [f"DUIMP: {_D_DG115}", f"DUIMP: {_D_A003}"]
+    assert all(x <= largura - 5 for _t, _fs, x, _y in linhas)
+    assert linhas[1][1] == 9.0  # a que cabe inteira continua 9 pt
+    # sem a chave: uma linha só, encolhida até 5,5 pt, e o 2º número sai cortado na borda (a
+    # página só mostra até "…26BR00012") — como antes; por isso a chave não liga sem a quebra
+    antes = _linhas_e_fontes(transformar_etiqueta(raw, "Fulano De Tal", duimp=kit))
+    assert len(antes) == 1 and antes[0][1] == 5.5
+    assert f"DUIMP: {kit}".startswith(antes[0][0]) and "26BR0001252270-9" not in antes[0][0]
+
+
+def test_m284_kit_que_cabe_fica_numa_linha():
+    """Um item = um texto: "a019…, a020…" cabe a 5,5 pt e sai numa linha só, igual sem a chave."""
+    raw = _etiqueta_sintetica()
+    kit = f"{_D_A019}, {_D_A020}"
+    com = transformar_etiqueta(raw, "Fulano De Tal", duimp=kit, quebrar_na_virgula=True)
+    sem = transformar_etiqueta(raw, "Fulano De Tal", duimp=kit)
+    assert _pagina(com) == _pagina(sem)
+    assert [t for t, *_ in _linhas_e_fontes(com)] == [f"DUIMP: {kit}"]
+
+
+def test_m284_pedido_com_dois_itens_uma_linha_por_item_e_o_kit_quebrado():
+    raw = _etiqueta_sintetica()
+    texto = f"{_D_A019} | {_D_DG115}, {_D_A020}"
+    out = transformar_etiqueta(raw, "Fulano De Tal", duimp=texto, quebrar_na_virgula=True)
+    largura = fitz.open(stream=out, filetype="pdf")[0].rect.width
+    linhas = _linhas_e_fontes(out)
+    assert [t for t, *_ in linhas] == [
+        f"DUIMP: {_D_A019}", f"DUIMP: {_D_DG115}", f"DUIMP: {_D_A020}"
+    ]
+    assert all(x <= largura - 5 for _t, _fs, x, _y in linhas)
+
+
+def test_m284_mais_de_tres_linhas_junta_com_virgula_sem_perder_nenhuma():
+    """Cinco DUIMPs curtas (uma por item) passariam de 3 linhas: juntam com ", " no menor número
+    de linhas que cabem, na ordem, sem nenhuma ficar de fora."""
+    from structlog.testing import capture_logs
+
+    raw = _etiqueta_sintetica()
+    d = [f"produto importado duimp 26BR000000000{i}-{i}" for i in range(1, 6)]
+    with capture_logs() as logs:
+        out = transformar_etiqueta(
+            raw, "Fulano De Tal", duimp=" | ".join(d), quebrar_na_virgula=True
+        )
+    largura = fitz.open(stream=out, filetype="pdf")[0].rect.width
+    linhas = _linhas_e_fontes(out)
+    assert [t for t, *_ in linhas] == [
+        f"DUIMP: {d[0]}, {d[1]}", f"DUIMP: {d[2]}, {d[3]}", f"DUIMP: {d[4]}"
+    ]
+    assert all(x <= largura - 5 for _t, _fs, x, _y in linhas)
+    assert not [e for e in logs if e["event"] == "nf_etiqueta_duimp_nao_coube"]
+
+
+def test_m284_o_que_nao_cabe_nem_junto_sai_inteiro_e_vai_para_o_registro():
+    """Cinco DUIMPs longas (nenhuma cabe ao lado de outra): as 3 primeiras, inteiras; as outras
+    ficam de fora e o registro conta quantas (nunca calado, nunca um número pela metade)."""
+    from structlog.testing import capture_logs
+
+    raw = _etiqueta_sintetica()
+    d = [f"produto importado duimp 26BR000000000{i}-{i} e 26BR000000001{i}-{i}" for i in range(5)]
+    with capture_logs() as logs:
+        out = transformar_etiqueta(
+            raw, "Fulano De Tal", duimp=", ".join(d), quebrar_na_virgula=True, pedido="85299"
+        )
+    assert [t for t, *_ in _linhas_e_fontes(out)] == [f"DUIMP: {x}" for x in d[:3]]
+    aviso = [e for e in logs if e["event"] == "nf_etiqueta_duimp_nao_coube"]
+    assert aviso == [{
+        "event": "nf_etiqueta_duimp_nao_coube", "log_level": "warning",
+        "pedido": "85299", "linhas": 3, "de_fora": 2,
+    }]
+
+
+def test_m284_sem_a_chave_letra_por_letra_como_antes():
+    """`quebrar_na_virgula=False` (como nasce): as mesmas linhas da regra de antes (uma por
+    " | ", até 3, nada contado) e a mesma página que a chamada sem o parâmetro."""
+    from app.services.nf_etiqueta_transform import _linhas_duimp
+
+    textos = [
+        "26BR00012345678",
+        "26BR00012345678 | 26BR00098765432",
+        f"{_D_DG115}, {_D_A003}",
+        f"{_D_A019} | {_D_DG115}, {_D_A020}",
+        " | ".join(f"x{i}, y{i}" for i in range(5)),
+        " | ",
+        "a |  | b",
+    ]
+    for texto in textos:
+        antes = [t.strip() for t in texto.split(" | ") if t.strip()][:3] or [texto]
+        assert _linhas_duimp(texto, 271.5, False) == (antes, 0), texto
+    raw = _etiqueta_sintetica()
+    for texto in textos[:5]:
+        assert _pagina(transformar_etiqueta(raw, "Fulano De Tal", duimp=texto)) == _pagina(
+            transformar_etiqueta(raw, "Fulano De Tal", duimp=texto, quebrar_na_virgula=False)
+        ), texto

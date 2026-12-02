@@ -81,6 +81,15 @@ fabricante" digitado no cadastro do Produtos 2 (texto livre, até 60 letras, sem
 pontas; vazio = NULL). Só o administrador grava (PUT /api/produto-regras/{sku}). NÃO é o Produto
 modelo (`produto_modelo_id`, o menu de Cadastros), nem o Modelo do certificado, nem o modelo da
 China da Importação (`china.modelo`, só leitura): nada é copiado de lá.
+
+M-273 (02/12/2026, migration 0550): `produto_regras.ncm`, o NCM do produto (só os 8 algarismos,
+não todos zero; CHECK no banco; vazio = NULL). Só o administrador grava (PUT
+/api/produto-regras/{sku}, services/produto_ncm). Vale em todas as tags; o kit tem o seu e não
+herda das peças. Nada lê esta coluna por enquanto (nem a nota, nem a etiqueta, nem a lista do
+Estoque): a nota continua com o NCM do faturador. A carga única da Importação
+(services/produto_ncm_carga) só preenche o vazio.
+M-278: a nota passa a ler esta coluna só no faturador com "NCM do produto" (desligado em todos ao
+publicar) e na conferência do contador — services/nf_ncm, a única porta.
 """
 
 from datetime import date, datetime
@@ -143,6 +152,10 @@ PRODUTO_MODELO_FABRICANTE_MAX = 60
 # texto.
 EAN_MAX = 14
 CHECK_EAN = "ean ~ '^([0-9]{8}|[0-9]{12,14})$'"
+# M-273 (migration 0550): o NCM do produto, só os 8 algarismos e não todos zero (a rota tira pontos,
+# espaços e hífens). FIXO: a migration 0550 escreve o mesmo texto.
+NCM_TAMANHO = 8
+CHECK_NCM = "ncm ~ '^[0-9]{8}$' AND ncm <> '00000000'"
 # M-142: o código sem certificado (a família: sem tag, sem voltagem, sem "+"), como a coluna SKU de
 # Importação › Certificações guarda (services/certificacao_produto.familia). FIXO: a migration 0525
 # escreve o mesmo texto.
@@ -163,6 +176,7 @@ class ProdutoRegra(Base):
         CheckConstraint(CHECK_DUIMP, name="duimp_padrao"),
         *(CheckConstraint(check_medida_anuncio(c), name=c) for c in MEDIDAS_ANUNCIO),
         CheckConstraint(CHECK_EAN, name="ean"),
+        CheckConstraint(CHECK_NCM, name="ncm"),
     )
 
     sku_base: Mapped[str] = mapped_column(Text, primary_key=True)
@@ -241,6 +255,9 @@ class ProdutoRegra(Base):
     produto_modelo_fabricante: Mapped[str | None] = mapped_column(
         String(PRODUTO_MODELO_FABRICANTE_MAX), nullable=True
     )
+    # M-273 (migration 0550): o NCM do produto (8 algarismos; vazio = NULL). A nota só o lê no
+    # faturador com "NCM do produto" (M-278, services/nf_ncm); nos outros, o NCM do faturador.
+    ncm: Mapped[str | None] = mapped_column(String(NCM_TAMANHO), nullable=True)
 
 
 class ProdutoSemCertificado(Base):

@@ -120,6 +120,19 @@ quebra de linha nem tabulação.", o critério do Modelo digitado). Não
 é o Produto modelo (menu), nem o Modelo do certificado, nem o `china.modelo` da Importação (que
 continua como está; nada é copiado de lá). A lista (POST /lista) e o Excel não o têm.
 
+M-273 (02/12/2026, migration 0550): o NCM do produto (`ncm`), pela mesma chave sku_base (vale para
+o código em todas as tags, dg053.ci = dg053.sp; o kit tem o seu e não herda das peças). O GET e a
+resposta do PUT devolvem só os 8 algarismos ("85171300") ou null (também sem registro). O PUT grava
+a chave (texto ou null), só administrador, com Histórico ("NCM"), pela regra de
+services/produto_ncm: tira pontos, espaços e hífens; têm de sobrar 8 algarismos, não todos zero;
+"" ou null apagam; o resto (7 ou 9 números, letra, zeros, número em vez de texto) é recusado — 400
+`ncm_invalido`, "NCM inválido: use os 8 números, com ou sem pontos (ex.: 8517.13.00). Nada foi
+gravado." — e nada do mesmo PUT é gravado. Sem a chave, o NCM fica. Nada lê o campo por enquanto
+(nem a nota, que continua com o NCM do faturador, nem a etiqueta); a lista (POST /lista), a busca,
+o Layout e o Excel do Estoque não o têm. A carga única da Importação é
+services/produto_ncm_carga (só preenche o vazio). M-278: a nota só o lê no faturador com "NCM do
+produto" (desligado em todos ao publicar), por services/nf_ncm.
+
 M-114…M-116 (27/11/2026): POST /api/produto-regras/lista — o que a LISTA do Produtos 2 mostra de
 todos os produtos numa chamada só (Cor, Centro de custo, Categoria de venda, Margem mínima,
 Condição especial, Foto, Embalagem), com as mesmas regras do cadastro (services/produto_regras.
@@ -175,6 +188,7 @@ from app.services import produto_composicao as pcomp
 from app.services import produto_condicao as pcond
 from app.services import produto_ean as pe
 from app.services import produto_modelo_mala as pmm
+from app.services import produto_ncm as pncm
 from app.services import produto_regras as svc
 from app.services.certificacao_produto import carregar_ligacoes, certificado_efetivo
 from app.services.produto_cadastros import ordem as ordem_nome
@@ -538,10 +552,9 @@ async def _saida(
 ) -> dict:
     regra = await session.get(ProdutoRegra, base, populate_existing=True)
     herdada = await svc.margem_herdada(session, sku)
-    chave = sku.strip().lower()
-    duimp_seg = (await nf._texto_segmento_por_sku(session, {chave})).get(chave)
-    pecas = nf._pecas_do_sku(chave)
-    importacao = await nf._duimp_da_importacao(session, set(pecas))
+    # M-277: o cinza (duimp_herdada) e a da Importação pela regra das chaves da DUIMP do faturador
+    # (nf_emissao_gerar.duimp_do_cadastro; desligadas, como antes).
+    duimp = await nf.duimp_do_cadastro(session, sku)
     hoje = _hoje()
     conds = await svc.condicoes(session, base)
     a_linha = await svc.linha_da_tabela(session, svc.uuid_ou_none(linha) if linha else None)
@@ -623,8 +636,11 @@ async def _saida(
         "margem_min_herdada": float(herdada.valor),
         "margem_min_origem": herdada.origem,
         "duimp_padrao": regra.duimp_padrao if regra else None,
-        "duimp_herdada": duimp_seg,
-        "duimp_importacao": nf._juntar_duimps(importacao.get(p) for p in pecas),
+        "duimp_herdada": duimp.herdada,
+        "duimp_importacao": duimp.importacao,
+        # M-277: de onde vem o cinza (Segmento, Importação ou Peças; None sem cinza). A dica da
+        # caixa só diz "a da categoria de venda" quando é do Segmento (product-details.js).
+        "duimp_herdada_origem": duimp.origem,
         "condicoes": [svc.condicao_out(c, hoje) for c in conds],
         "condicao_resumo": svc.resumo_condicao(conds, hoje),
         # M-73: o centro escolhido (vazio = o herdado, que vem sempre junto, como a margem).
@@ -654,6 +670,8 @@ async def _saida(
         # M-250: o Produto modelo fabricante digitado (None = vazio ou sem registro). Nunca o
         # modelo da Importação (`china.modelo`, abaixo, que a tela mostra em cinza como sugestão).
         "produto_modelo_fabricante": regra.produto_modelo_fabricante if regra else None,
+        # M-273: o NCM do produto, só os 8 algarismos (None = vazio ou sem registro). Nada lê.
+        "ncm": regra.ncm if regra else None,
         # M-124: as medidas do ANÚNCIO (cm e kg; None = vazio). A medida Real é a do ERP.
         **{c: _f(getattr(regra, c)) if regra else None for c in MEDIDAS_ANUNCIO},
         # M-142: `modelo` = o DIGITADO (None = nada digitado); `modelo_efetivo` = o que a caixa
@@ -728,6 +746,7 @@ async def gravar(
         "composicao_id",  # M-210
         "produto_modelo_id",  # M-210
         "produto_modelo_fabricante",  # M-250
+        "ncm",  # M-273
     }
     if sobra:
         raise _erro("campo_desconhecido", f"Campo que não existe aqui: {', '.join(sorted(sobra))}.")
@@ -770,6 +789,11 @@ async def gravar(
         novos["produto_modelo_fabricante"] = _produto_modelo_fabricante(
             corpo["produto_modelo_fabricante"]
         )
+    if "ncm" in corpo:  # M-273: só os 8 algarismos; "" ou null apaga.
+        try:
+            novos["ncm"] = pncm.limpar(corpo["ncm"])
+        except pncm.NcmInvalidoError as e:
+            raise _erro("ncm_invalido", str(e)) from e
     if "ean" in corpo:  # M-186: só os algarismos; vazio apaga o digitado.
         try:
             novos["ean"] = pe.limpar(corpo["ean"])

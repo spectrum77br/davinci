@@ -565,12 +565,16 @@ async def _duimps_herdadas(session: AsyncSession, skus: Sequence[str]) -> dict[s
     """M-228: a DUIMP herdada (o texto da categoria de venda) de todos os códigos numa chamada só,
     a MESMA do GET de um produto (`duimp_herdada`): {SKU minúsculo: texto}. O kit é aberto lá
     dentro, peça a peça, juntando com " | ". Lida num savepoint: se falhar, o erro vai para o
-    registro, as outras leituras da lista continuam e a resposta é None (não deu para ler)."""
+    registro, as outras leituras da lista continuam e a resposta é None (não deu para ler).
+    M-277: pela regra das chaves do faturador (`duimp_herdada_da_lista`; desligadas, o texto do
+    segmento como antes; com a "Kit pelas peças", o kit herda também a DUIMP padrão das peças).
+    A da Importação continua sem contar, mesmo com a "Produto primeiro" ligada, quando o cinza do
+    GET passa a mostrá-la (o texto que a nota usa com o campo em branco)."""
     from app.services import nf_emissao_gerar as nf
 
     try:
         async with session.begin_nested():
-            return await nf._texto_segmento_por_sku(
+            return await nf.duimp_herdada_da_lista(
                 session, {s.strip().lower() for s in skus if s and s.strip()}
             )
     except Exception as e:  # noqa: BLE001 — a DUIMP herdada nunca derruba a lista

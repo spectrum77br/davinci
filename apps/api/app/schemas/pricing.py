@@ -572,13 +572,42 @@ class CondicaoDoCodigoOut(BaseModel):
     nomes: list[str] = Field(default_factory=list)
 
 
+class ModeloDoCodigoOut(BaseModel):
+    """M-288 (02/12/2026): um código da linha (a mesma peça e a mesma ordem de `condicao_codigos`)
+    e o Produto modelo dele (`produto_regras.produto_modelo_id`; [] = sem modelo)."""
+
+    codigo: str
+    nomes: list[str] = Field(default_factory=list)
+
+
+class CondicaoVendaDoCodigoOut(BaseModel):
+    """M-288 (02/12/2026): um código da linha com Condição de venda que vale e o resumo dele, o
+    mesmo do Estoque ("até 31/12 · piso 5%"). Só para o administrador."""
+
+    codigo: str
+    resumo: str
+
+
 class PricingGridProductOut(PricingProductOut):
-    """A linha da grade = a do /products + a coluna Condição (M-195, 30/11/2026)."""
+    """A linha da grade = a do /products + a coluna Condição (M-195, 30/11/2026) + Produto modelo,
+    Categoria de venda e Condição de venda (M-288, 02/12/2026; services/pricing/cadastro_linha)."""
 
     # As condições da linha: soma das peças, sem repetir, A–Z ([] = sem condição).
     condicao_nomes: list[str] = Field(default_factory=list)
     # As de cada código da linha, na ordem dela (a dica da célula).
     condicao_codigos: list[CondicaoDoCodigoOut] = Field(default_factory=list)
+    # M-288: os Produtos modelo das peças, sem repetir, A–Z (número na ordem); [] = nenhum.
+    modelo_nomes: list[str] = Field(default_factory=list)
+    # M-288: um por código da linha, na ordem de `condicao_codigos` (a dica).
+    modelo_codigos: list[ModeloDoCodigoOut] = Field(default_factory=list)
+    # M-288: o NOME da categoria de venda da linha (`segment_id`), mesmo inativa; None = sem.
+    categoria_venda: str | None = None
+    # M-288, só administrador ([] e None para os outros): a Condição de venda das peças que
+    # valem — os resumos sem repetir, na ordem das peças; cada código com o seu; e o MAIOR piso,
+    # em % (número: 5 = 5%; 0 é piso; None = nenhuma tem piso).
+    condicao_venda_resumos: list[str] = Field(default_factory=list)
+    condicao_venda_codigos: list[CondicaoVendaDoCodigoOut] = Field(default_factory=list)
+    condicao_venda_piso: float | None = None
 
 
 class PricingGridOut(BaseModel):
@@ -587,6 +616,13 @@ class PricingGridOut(BaseModel):
     cells: list[PricingGridCell]
     # M-195: os nomes do tipo Condição de Cadastros › Produtos, A–Z (as opções do filtro).
     condicoes_cadastradas: list[str] = Field(default_factory=list)
+    # M-288 (02/12/2026), só com departamento, sem repetir, A–Z com o número na ordem:
+    # Cadastros › Produtos modelo do centro de custo do departamento ([] sem centro);
+    modelos_cadastrados: list[str] = Field(default_factory=list)
+    # Cadastros › Produtos composição do mesmo centro — só administrador ([] para os outros);
+    kits_cadastrados: list[str] = Field(default_factory=list)
+    # as categorias de venda ATIVAS do departamento (os filhos ativos da raiz).
+    categorias_venda_cadastradas: list[str] = Field(default_factory=list)
 
 
 # ----------------------------------------------------------------- audit (9d)

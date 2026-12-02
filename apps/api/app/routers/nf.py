@@ -36,7 +36,7 @@ from sqlalchemy.orm import aliased
 
 from app.config import get_settings
 from app.db import get_session
-from app.deps.auth import require_permission
+from app.deps.auth import require_admin, require_permission
 from app.models import (
     BlingKitComponent,
     BlingOrder,
@@ -78,6 +78,7 @@ from app.schemas.nf import (
 from app.security.cipher import decrypt, encrypt
 from app.services import (
     melhor_envio,
+    nf_duimp_conferencia,
     nf_emissao_gerar,
     nf_etiqueta_codigo,
     nf_etiqueta_lote,
@@ -158,11 +159,13 @@ def _clean(v: str | None) -> str | None:
 
 def _clean_ncm_fonte(v: str | None) -> str | None:
     """Normaliza a fonte do NCM: NULL/''/'padrao' = NCM padrão (fixo);
-    'importacao' = NCM do produto de importação (padrão como reserva)."""
+    'importacao' = NCM do produto de importação (só cadastro: a nota sai com o
+    NCM padrão); 'produto' = NCM do produto (M-278, services/nf_ncm: o NCM do
+    Estoque em cada linha, o padrão quando o produto não tem). Outro valor: 422."""
     v = _clean(v)
     if v == "padrao":
         v = None
-    if v not in (None, "importacao"):
+    if v not in (None, "importacao", "produto"):
         raise HTTPException(422, detail={"code": "invalid_ncm_fonte"})
     return v
 
@@ -297,6 +300,33 @@ async def reveal_faturador_senha(
     if f is None:
         raise HTTPException(404, detail={"code": "nf_faturador_not_found"})
     return {"senha": decrypt(f.senha_enc) if f.senha_enc else ""}
+
+
+@router.get("/faturadores/{faturador_id}/conferencia-ncm")
+async def conferencia_ncm_faturador(
+    faturador_id: UUID,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    _admin: Annotated[User, Depends(require_admin)],
+) -> Response:
+    """M-278: o Excel do faturador para o contador conferir ANTES de ligar o "NCM
+    do produto" (services/nf_ncm): todos os produtos ativos (simples e kits), A–Z
+    pelo código, com o NCM padrão, o do produto, o que sairia e a situação. Só
+    administrador; só leitura (não grava nada)."""
+    from app.services import nf_ncm
+
+    f = (
+        await session.execute(select(NfFaturador).where(NfFaturador.id == faturador_id))
+    ).scalar_one_or_none()
+    if f is None:
+        raise HTTPException(404, detail={"code": "nf_faturador_not_found"})
+    linhas = await nf_ncm.conferencia(session, f.ncm)
+    return Response(
+        content=nf_ncm.planilha(linhas),
+        media_type=nf_ncm.XLSX_MEDIA,
+        headers={
+            "Content-Disposition": f'attachment; filename="{nf_ncm.nome_arquivo(f.nome)}"'
+        },
+    )
 
 
 @router.delete("/faturadores/{faturador_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -715,20 +745,28 @@ async def gerar_planilha_faturamento(
     # Motivo tem acento → header precisa ser ASCII-safe (base64 do JSON).
     pulados_b64 = base64.b64encode(json.dumps(pulados).encode("utf-8")).decode("ascii")
     fname = nf_emissao_gerar.nome_arquivo()
-    return StreamingResponse(
-        iter([res.csv]),
-        media_type=nf_relatorio.CSV_MEDIA,
-        headers={
-            "Content-Disposition": f'attachment; filename="{fname}"',
-            "X-Pedidos-Ok": str(len(res.pedidos_ok)),
-            "X-Pedidos-Pulados": str(len(res.pulados)),
-            "X-Pedidos-Pulados-Detalhe": pulados_b64,
-            "Access-Control-Expose-Headers": (
-                "Content-Disposition, X-Pedidos-Ok, X-Pedidos-Pulados, "
-                "X-Pedidos-Pulados-Detalhe"
-            ),
-        },
-    )
+    headers = {
+        "Content-Disposition": f'attachment; filename="{fname}"',
+        "X-Pedidos-Ok": str(len(res.pedidos_ok)),
+        "X-Pedidos-Pulados": str(len(res.pulados)),
+        "X-Pedidos-Pulados-Detalhe": pulados_b64,
+        "Access-Control-Expose-Headers": (
+            "Content-Disposition, X-Pedidos-Ok, X-Pedidos-Pulados, "
+            "X-Pedidos-Pulados-Detalhe"
+        ),
+    }
+    if res.avisos:
+        # Pedidos que ESTÃO no arquivo, mas com aviso (não trava): M-278, item sem NCM no
+        # produto (saiu com o NCM padrão); M-284, item 8, a DUIMP não coube inteira na
+        # observação. Os dois no mesmo par de cabeçalhos, no formato dos pulados. Só aparecem
+        # quando há aviso: sem ele, os cabeçalhos são os de antes.
+        avisos = [{"numero": a.numero, "motivo": a.motivo} for a in res.avisos]
+        headers["X-Pedidos-Avisos"] = str(len(avisos))
+        headers["X-Pedidos-Avisos-Detalhe"] = base64.b64encode(
+            json.dumps(avisos).encode("utf-8")
+        ).decode("ascii")
+        headers["Access-Control-Expose-Headers"] += ", X-Pedidos-Avisos, X-Pedidos-Avisos-Detalhe"
+    return StreamingResponse(iter([res.csv]), media_type=nf_relatorio.CSV_MEDIA, headers=headers)
 
 
 @router.post("/faturamento/conferir-frete/auto", response_model=ConferirFreteAutoOut)
@@ -910,6 +948,11 @@ class EnfileirarOut(BaseModel):
     comandos: int
     pedidos_ok: int
     pulados: list[dict]
+    # Pedidos enfileirados, mas com aviso (não trava): [{numero, motivo}], como os pulados.
+    # M-278: item sem NCM no produto (saiu com o NCM padrão); M-284, item 8: a DUIMP não coube
+    # inteira na observação da nota. Vazio sem aviso (sempre, com o "NCM do produto" e as
+    # chaves da M-277 desligados). A tela mostra os dois juntos (item 6 da M-278).
+    avisos: list[dict] = Field(default_factory=list)
 
 
 async def _marcar_faturamento(
@@ -2044,16 +2087,20 @@ async def enfileirar_importacao(
         )
         total_ok += len(bloco.numeros)
     await session.commit()
+    avisos = [{"numero": a.numero, "motivo": a.motivo} for a in res.avisos]
     logger.info(
         "nf_importacao_enfileirada",
         comandos=len(res.blocos),
         pedidos_ok=total_ok,
         sem_estoque=len(sem_estoque),
     )
+    if avisos:
+        logger.warning("nf_importacao_enfileirada_avisos", avisos=avisos)
     return EnfileirarOut(
         comandos=len(res.blocos),
         pedidos_ok=total_ok,
         pulados=pulados,
+        avisos=avisos,
     )
 
 
@@ -2401,9 +2448,14 @@ async def nf_agent_command_result(
 
 
 async def _duimp_do_pedido(session: AsyncSession, numero: str | None) -> str | None:
-    """DUIMPs dos itens do pedido (mesma fonte da observação da NF 100%:
-    `import_products.duimp` por SKU e, sem ela, o texto do segmento — 0488),
-    sem repetir, na ordem dos itens. Nada → None (etiqueta sai sem a linha)."""
+    """DUIMPs dos itens do pedido (mesma fonte da observação da NF 100%,
+    `nf_emissao_gerar._duimp_por_sku`: com as chaves da M-277 desligadas,
+    `import_products.duimp` por SKU, a DUIMP padrão do produto e, sem elas, o
+    texto do segmento — 0488; com a "Produto primeiro", a do produto antes),
+    sem repetir, na ordem dos itens, juntas como na observação
+    (`nf_emissao_gerar.juntar_itens`; com a "Kit pelas peças", M-284, o kit com
+    as DUIMPs das peças separadas por ", "). Nada → None (etiqueta sai sem a
+    linha)."""
     if not numero:
         return None
     # 15/09: só faturador de nota cheia (observacao_duimp) leva DUIMP na etiqueta;
@@ -2420,8 +2472,44 @@ async def _duimp_do_pedido(session: AsyncSession, numero: str | None) -> str | N
     skus = [(s or "").strip().lower() for s in rows if (s or "").strip()]
     if not skus:
         return None
-    mapa = await nf_emissao_gerar._duimp_por_sku(session, set(skus))
-    return nf_emissao_gerar._juntar_duimps(mapa.get(sku) for sku in skus)
+    regra = nf_emissao_gerar.regra_duimp_em_vigor()
+    mapa = await nf_emissao_gerar._duimp_por_sku(session, set(skus), regra)
+    return nf_emissao_gerar.juntar_itens((mapa.get(sku) for sku in skus), regra)
+
+
+def _duimp_quebra_na_virgula() -> bool:
+    """M-284: a etiqueta quebra na ", " a linha do kit que não cabe
+    (`nf_etiqueta_transform._linhas_duimp`) só com a "Kit pelas peças" ligada
+    (as duas chaves da M-277), quando o kit vem com as DUIMPs das peças
+    separadas por ", ". Desligada (como nasce), a etiqueta fica como antes."""
+    return nf_emissao_gerar.regra_duimp_em_vigor().pelas_pecas
+
+
+@router.get("/duimp/conferencia.xlsx")
+async def duimp_conferencia(
+    session: Annotated[AsyncSession, Depends(get_session)],
+    _u: Annotated[User, Depends(require_admin)],
+) -> StreamingResponse:
+    """M-277: conferência "hoje × depois" da DUIMP da nota, só administrador e
+    SÓ LEITURA (transação somente-leitura, desfeita no fim): Excel com as abas
+    "Produto primeiro" e "Kit pelas peças" — a regra em vigor × cada chave
+    ligada, só os produtos que mudam (services/nf_duimp_conferencia). Rodar
+    antes de ligar cada chave (config.py: NF_DUIMP_PRODUTO_PRIMEIRO e
+    NF_DUIMP_KIT_PELAS_PECAS)."""
+    await session.execute(text("SET TRANSACTION READ ONLY"))
+    try:
+        abas = await nf_duimp_conferencia.conferir(session)
+    finally:
+        await session.rollback()
+    buf = nf_duimp_conferencia.planilha(abas)
+    agora = datetime.now(UTC).astimezone(_TZ_BRT).strftime("%Y-%m-%d_%H%M")
+    return StreamingResponse(
+        buf,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={
+            "Content-Disposition": f'attachment; filename="duimp_conferencia_{agora}.xlsx"'
+        },
+    )
 
 
 def _declaracao_do_bling(
@@ -2544,6 +2632,8 @@ async def nf_agent_etiqueta(
             raw,
             (destinatario_nome or "").strip() or None,
             duimp=await _duimp_do_pedido(session, pedido_bling),
+            quebrar_na_virgula=_duimp_quebra_na_virgula(),
+            pedido=pedido_bling,
         )
     except EtiquetaTransformError as exc:
         raise HTTPException(422, detail={"code": "nf_etiqueta_invalida", "erro": str(exc)}) from exc
@@ -2817,6 +2907,8 @@ async def nf_agent_etiqueta_lote(
                 fatia.pdf,
                 (nome or "").strip() or None,
                 duimp=await _duimp_do_pedido(session, numero),
+                quebrar_na_virgula=_duimp_quebra_na_virgula(),
+                pedido=numero,
             )
         except EtiquetaTransformError as exc:
             falhas.append({"numero": numero, "erro": str(exc)})

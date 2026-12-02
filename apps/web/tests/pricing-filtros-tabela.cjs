@@ -1,7 +1,7 @@
 // Run from apps/web: node tests/pricing-filtros-tabela.cjs
 // Tabela de Preços (M-8, 18/11/2026): filtros Plataforma ▾ e Contas ▾ com
 // caixas de marcar, cabeçalho igual (11px, 600, 14px, 24px por linha, só
-// "Produto" à esquerda), sem o aviãozinho no nome da conta e linhas de 34px.
+// "Produto" — "Descrição" desde a M-289 — à esquerda), sem o aviãozinho no nome da conta e linhas de 34px.
 // Executa as funções e computeds reais da página, sem API nem DOM, e compila
 // o SFC inteiro.
 const assert = require('node:assert/strict')
@@ -99,9 +99,15 @@ function montar(contas, { contasDaAba = [], admin = true } = {}) {
   const chavesEquipeDaColuna = new Function('equipesPorConta',
     `${funcao('chavesEquipeDaColuna')}\nreturn chavesEquipeDaColuna`)(equipesPorConta)
   const gridEquipeOptions = comp('gridEquipeOptions', { isAdmin, accounts, EQUIPES_DO_FILTRO })
+  // M-290 (02/12/2026): o filtro por kit (Layout › Kit) também entra no
+  // gridAccounts; aqui ele começa desligado (null) — o teste dele é o
+  // pricing-filtro-kit.cjs. O kit da coluna, com a conta de kit de verdade.
+  const kitsMarcadosFiltro = ref(null)
+  const { contaNoFiltroKit } = new Function('contaParametros',
+    `${funcao('kitDaColuna')}\n${funcao('contaNoFiltroKit')}\nreturn { contaNoFiltroKit }`)((a) => a)
   const base = { chavePlataforma, rotuloPlataforma, chaveConta, nomeColuna, platformLabel, ehCatalogo,
     plataformasDesmarcadas, contasDesmarcadas, equipesDesmarcadas, buscaContas, gridAccountsOrdenadas,
-    gridEquipeOptions, chavesEquipeDaColuna }
+    gridEquipeOptions, chavesEquipeDaColuna, kitsMarcadosFiltro, contaNoFiltroKit }
   const gridAccounts = comp('gridAccounts', base)
   const gridPlatformOptions = comp('gridPlatformOptions', base)
   const gridContaOptions = comp('gridContaOptions', base)
@@ -114,7 +120,7 @@ function montar(contas, { contasDaAba = [], admin = true } = {}) {
       'return { alternarFiltro, marcarContas, marcarPlataformas, marcarEquipes }',
     ].join('\n'))(plataformasDesmarcadas, contasDesmarcadas, equipesDesmarcadas,
     gridContaOptionsBuscadas, gridPlatformOptions, gridEquipeOptions)
-  return { plataformasDesmarcadas, contasDesmarcadas, equipesDesmarcadas, buscaContas, gridAccounts,
+  return { plataformasDesmarcadas, contasDesmarcadas, equipesDesmarcadas, kitsMarcadosFiltro, buscaContas, gridAccounts,
     gridPlatformOptions, gridContaOptions, gridContaOptionsBuscadas, rotuloContas, gridEquipeOptions,
     rotuloFiltroEquipes, ...acoes }
 }
@@ -221,6 +227,23 @@ const semEquipe = montar(ordenadas, { contasDaAba: [], admin: false })
 assert.deepEqual(semEquipe.gridEquipeOptions.value.map((o) => o.label), ['1', '2', '3'])
 console.log('pricing filtros: equipes ok')
 
+// ---------- 2c) M-290 (02/12/2026): o Kit soma com Plataforma, Contas e Equipes
+// (as opções desses três menus não mudam). Aqui todas as contas são do kit 1.
+{
+  const k = montar(ordenadas)
+  const idsK = () => k.gridAccounts.value.map((a) => a.id)
+  k.kitsMarcadosFiltro.value = new Set([1])
+  assert.deepEqual(idsK(), ['a1', 'a2', 'a3', 'a4', 'a5', 'a6'], 'só o Kit 1 marcado: todas (são do kit 1)')
+  k.kitsMarcadosFiltro.value = new Set([2])
+  assert.deepEqual(idsK(), [], 'só o Kit 2: nenhuma conta')
+  k.kitsMarcadosFiltro.value = new Set([1])
+  k.alternarFiltro('plataforma', 'shopee', false)
+  assert.deepEqual(idsK(), ['a1', 'a2', 'a3', 'a4'], 'Kit E Plataforma')
+  assert.deepEqual(k.gridPlatformOptions.value.map((o) => o.label), ['Amazon', 'Magalu', 'ML Kit', 'ML Catálogo', 'Shopee'])
+  assert.deepEqual(k.gridContaOptions.value.map((o) => o.label), ['atlas', 'kia', 'vita'])
+  console.log('pricing filtros: kit soma com os outros ok')
+}
+
 // ---------- 3) script: não é lembrado (recarregar volta tudo marcado), a troca
 // de departamento limpa, e o "Enviar todas" usa só as colunas visíveis.
 assert.doesNotMatch(setup, /gridPlatformFilter/)
@@ -297,7 +320,13 @@ for (const th of ths) {
 }
 const esquerda = ths.filter((th) => th.includes('text-left'))
 assert.equal(esquerda.length, 1)
-assert.match(cab, /text-left[^>]*>Produto<\/th>/)
+// M-289 (02/12/2026): o título "Produto" virou "Descrição" (como a tabela Estoque).
+assert.match(cab, /text-left[^>]*>Descrição<\/th>/)
+assert.doesNotMatch(cab, />Produto<\/th>/)
+// M-289: Produto modelo, Categoria de venda e Condição de venda em até 2 linhas de 12px (no div de dentro).
+for (const r of ['Produto modelo', 'Categoria de venda', 'Condição de venda']) {
+  assert.ok(cab.includes(`><div class="line-clamp-2 leading-[12px]">${r}</div></th>`), r)
+}
 assert.match(cab, /:colspan="group\.accounts\.length"/)
 
 // Linhas de 34px e o (!) no pé da célula, fora do fluxo.

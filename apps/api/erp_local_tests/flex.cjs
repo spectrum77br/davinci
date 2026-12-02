@@ -27,6 +27,9 @@ async function setup(opts={}){
  const dom=new JSDOM(html,{url:`http://127.0.0.1:8765/erp?embed=1#${nosPedidos?'orders/store':'products'}`,runScripts:'outside-only'});doms.add(dom);
  const w=dom.window,d=w.document,fx=flexFake(opts),f=fake({rotas:fx.rotas});
  w.crypto.randomUUID=randomUUID;w.HTMLElement.prototype.scrollIntoView=()=>{};w.scrollTo=()=>{};
+ // M-267 (02/12/2026) `tema`: a tela dentro de um DaVinci de mentira (a janela em volta), com o <html data-tema="…">
+ // da pessoa, que o navigation.js repete aqui (como no pedidos2.cjs). Sem `tema`, o /erp aberto sozinho.
+ let pai=null;if('tema' in opts){pai=new JSDOM('<!doctype html><html><body></body></html>',{url:'http://127.0.0.1:8765/erp-flex'});doms.add(pai);if(opts.tema)pai.window.document.documentElement.setAttribute('data-tema',opts.tema);Object.defineProperty(w,'parent',{value:pai.window,configurable:true});}
  const st=d.createElement('style');st.textContent=realCss;d.head.append(st);
  w.fetch=(url,options)=>f.handle(url,options);
  // `visivel`: a tela à vista (é quando a leitura sozinha da transportadora roda); as esperas vão a zero.
@@ -35,6 +38,7 @@ async function setup(opts={}){
  // (No mesmo eval: em modo estrito as variáveis das telas só existem dentro dele.)
  w.eval(code+'\n;fpTkEspaco=0;fpTkPausa=0;fpMotorEspera=0;');await settle();
  const e={dom,w,d,f,fx};
+ e.pai=pai?pai.window.document.documentElement:null;e.tema=()=>d.documentElement.getAttribute('data-tema');e.cor=nome=>w.getComputedStyle(d.documentElement).getPropertyValue(nome).trim();
  e.calls=(p,method)=>f.calls.filter(c=>c.path===p&&(!method||c.method===method));
  // As leituras da lista de anúncios (sem a de "limit=1", que é só o resumo pedido pela vista Pedidos Flex).
  e.lista=()=>e.calls('/api/flex/anuncios').map(c=>c.search.slice(1)).filter(q=>q!=='limit=1');
@@ -700,3 +704,100 @@ test('Pedidos Flex · "Atualizar" runs Logística\'s engine after a confirmation
  assert.match(j.querySelector('[data-fp-ed-volta]').textContent,/^Devolução \(pacote de volta\)Objeto não localizado no fluxo postalCódigo da volta: BR261116VOLTA · último evento em .*Ocorrência grave/);assert.match(j.textContent,/Rastreio \(ida\)/);
 });
 
+
+// M-267 (02/12/2026, ajuste da M-238; pedido do dono: "cabeçalho e linha na mesma cor" e "mesmo tamanho e
+// formato de letras em todas as tabelas"): dentro do DaVinci o Anúncios Flex e o Pedidos Flex (e o aviso de
+// pedidos sem peça) têm o cabeçalho inteiro na cor do cabeçalho do tema, letra preta 11px/700, e a linha com o
+// mouse inteira nessa cor, como as 4 listas da M-238 (as duas regras de lá ganharam o .fx-grid). Nas 6 cores,
+// sempre pela variável. Ficam como estão: a linha aberta no Raio-X, a linha vazia, a letra das células, as
+// barras de 3px; e o /erp aberto sozinho (cinza-claro 600; no Pedidos Flex, o mouse rgb(249,250,251)). O mouse
+// não existe no jsdom: a regra é conferida pelo seletor (sem o :hover), linha a linha.
+const M267_CORES={amarelo:'rgb(254,249,195)',azul:'rgb(229,231,235)','azul-marinho':'rgb(207,226,250)',rosa:'rgb(252,216,234)',roxo:'rgb(228,220,252)',verde:'rgb(214,236,222)'};
+const M267_CABECALHO=':root[data-tema] :is(.p2-list,.lst-grid,.pxa-grid,.pv-grid,.fx-grid)>thead>tr>th{background-color:var(--tema-cabecalho);color:var(--tema-cabecalho-texto);font-size:11px;font-weight:700;line-height:14px;text-transform:none;letter-spacing:0;white-space:normal;word-break:normal;overflow-wrap:normal}';
+const M267_MOUSE=':root[data-tema] :is(.p2-list,.lst-grid,.pxa-grid,.pv-grid,.fx-grid)>tbody>tr:not(.is-open,.pv-vazio,.fx-vazio):hover>td:not(.empty,.is-open):not(:has(>.p2-modelo[aria-expanded=true])){background-color:var(--tema-cabecalho)}';
+const m267Mouse=M267_MOUSE.slice(0,M267_MOUSE.indexOf('{')).replace(':hover','');
+// O que não pode mudar na célula (dentro × fora do DaVinci): a letra, o alinhamento, a barra de 3px e os traços.
+const m267Celula=(e,el)=>{const c=e.css(el);return [c.color,c.fontSize,c.fontWeight,c.lineHeight,c.textAlign,c.whiteSpace,c.boxShadow||'none',c.borderTopWidth,c.borderLeftWidth,c.paddingLeft].join(' | ');};
+// O cabeçalho em cada uma das 6 cores (a troca na engrenagem do DaVinci chega pelo <html data-tema> de fora).
+async function m267Cabecalho(e,seletor){
+ const ths=()=>[...e.d.querySelectorAll(seletor)];assert.ok(ths().length>=6,seletor);
+ for(const [cor,rgb] of Object.entries(M267_CORES)){
+  e.pai.setAttribute('data-tema',cor);await settle();
+  assert.equal(e.tema(),cor);assert.equal(e.cor('--tema-cabecalho'),rgb,cor);assert.equal(e.cor('--tema-cabecalho-texto'),'rgb(15,23,41)',cor);
+  for(const th of ths()){const c=e.css(th);assert.deepEqual([c.backgroundColor,c.color,c.fontSize,c.fontWeight,c.whiteSpace],['var(--tema-cabecalho)','var(--tema-cabecalho-texto)','11px','700','normal'],`${cor} · ${seletor} · ${th.textContent}`);}
+ }
+}
+
+test('M-267: inside DaVinci the Anúncios Flex header (the checkbox column too) and the whole hovered row (also the ones marked to turn on/off) take the theme header colour in the 6 colours; the empty row, the cell letters and the 3px bar stay; the /erp alone stays the same',async()=>{
+ assert.ok(realCss.includes(M267_CABECALHO));assert.ok(realCss.includes(M267_MOUSE));
+ const fora=await setup({aba:'anuncios'}),e=await setup({aba:'anuncios',tema:'amarelo'}),d=e.d;
+ assert.equal(fora.tema(),null);assert.equal(e.tema(),'amarelo');
+ // Fora do DaVinci: o cinza-claro 600 de antes no cabeçalho e nada muda com o mouse.
+ const thFora=fora.d.querySelectorAll('table.fx-grid thead th');assert.equal(thFora.length,10);
+ for(const th of thFora)assert.deepEqual([fora.css(th).backgroundColor,fora.css(th).fontWeight],['rgb(243, 244, 246)','600'],th.textContent);
+ assert.ok([...fora.d.querySelectorAll('table.fx-grid tbody td')].every(td=>!td.matches(m267Mouse)),'sem o tema a linha não muda com o mouse');
+ // Cabeçalho: "", Conta, Anúncio, Família… (a caixinha e a sobra da direita junto) na cor do cabeçalho, nas 6 cores.
+ assert.deepEqual([...d.querySelectorAll('table.fx-grid thead th')].map(th=>th.classList.contains('fx-pick')?'fx-pick':th.classList.contains('pv-resto')?'pv-resto':th.textContent.trim()),['fx-pick','Conta','Anúncio','Família','Peças','Na plataforma','Sistema quer','Ação','Por quê','pv-resto']);
+ await m267Cabecalho(e,'table.fx-grid thead th');
+ e.pai.setAttribute('data-tema','amarelo');await settle();
+ // A linha com o mouse: inteira, da caixinha à última coluna, em toda linha (a da conta não pronta e a
+ // aguardando também); sem o mouse, branca.
+ const ids=['58223390289','MLB5577868417','58273765472','MLB111222333','MLB222333444'];
+ for(const id of ids){const tds=[...e.row(id).children];assert.equal(tds.length,10);assert.ok(tds.every(td=>td.matches(m267Mouse)),id);assert.ok(tds.every(td=>e.css(td).backgroundColor==='rgb(255, 255, 255)'),id);}
+ // A letra das células, o alinhamento, a barra laranja da aguardando e os traços: iguais aos de fora.
+ for(const id of ids)assert.deepEqual([...e.row(id).children].map(td=>m267Celula(e,td)),[...fora.row(id).children].map(td=>m267Celula(fora,td)),id);
+ assert.match(e.css(e.row('MLB5577868417').children[0]).boxShadow,/^inset 3px 0 0 rgb\(245, ?158, ?11\)$/);
+ assert.equal(e.css(e.row('MLB111222333').children[1]).color,'rgb(107, 114, 128)','o cinza da conta não pronta');
+ // As marcadas para ligar/desligar: sem o mouse rgb(249,250,251), como hoje; com o mouse, a linha inteira na cor.
+ e.change(d.querySelector('[data-fx-marcar-todos]'),true);await settle();
+ for(const [id,cls] of [['58273765472','is-ligar'],['58223390289','is-desligar']]){
+  const tds=[...e.row(id).children];assert.ok(e.row(id).classList.contains(cls));
+  assert.ok(tds.every(td=>td.matches(m267Mouse)),id);assert.ok(tds.every(td=>e.css(td).backgroundColor==='rgb(249, 250, 251)'),id);
+ }
+ // A linha vazia ("nenhum resultado"/"Carregando…") fica como está, com e sem o mouse.
+ e.fx.resumo.com_peca=0;e.fx.anuncios=[];d.querySelector('[data-fx-atualizar]').click();await settle();
+ const vazia=d.querySelector('table.fx-grid tbody tr');assert.ok(vazia.classList.contains('fx-vazio'));
+ assert.equal(vazia.querySelector('td').matches(m267Mouse),false);assert.deepEqual([e.css(vazia.querySelector('td')).height,e.css(vazia.querySelector('td')).textAlign],['68px','center']);
+});
+
+test('M-267: inside DaVinci the Pedidos Flex header and the whole hovered row take the theme header colour in the 6 colours, and the "sem peça" warning table too; the row open in the Raio-X and the empty row stay; the /erp alone keeps its own grey hover',async()=>{
+ assert.ok(realCss.includes('.fp-grid>tbody>tr[data-fp-row]:hover>td{background:rgb(249,250,251)}'),'a regra do Flex fica para o /erp sozinho');
+ const fora=await setup({aba:'pedidos'}),e=await setup({aba:'pedidos',tema:'amarelo'}),d=e.d,linha=(x,id)=>x.d.querySelector(`tr[data-fp-row="${id}"]`);
+ assert.equal(fora.tema(),null);assert.equal(e.tema(),'amarelo');
+ // Fora do DaVinci: o cinza-claro 600 de antes e, com o mouse, só a regra do Flex (rgb(249,250,251)).
+ for(const th of fora.d.querySelectorAll('table.fx-grid thead th'))assert.deepEqual([fora.css(th).backgroundColor,fora.css(th).fontWeight],['rgb(243, 244, 246)','600'],th.textContent);
+ assert.ok([...fora.d.querySelectorAll('table.fx-grid tbody td')].every(td=>!td.matches(m267Mouse)),'sem o tema a linha não muda com o mouse');
+ assert.ok([...linha(fora,'l-1').children].every(td=>td.matches('.fp-grid>tbody>tr[data-fp-row]>td')));
+ // Cabeçalho da lista (Data, Pedido, Nº na plataforma… e a sobra) e o do aviso de pedidos sem peça, nas 6 cores.
+ assert.deepEqual([...d.querySelectorAll('table.fp-grid thead th')].map(th=>th.textContent).slice(0,3),['Data','Pedido','Nº na plataforma']);
+ await m267Cabecalho(e,'table.fp-grid thead th');
+ await m267Cabecalho(e,'table.fp-sem-peca-grid thead th');
+ e.pai.setAttribute('data-tema','amarelo');await settle();
+ // A linha com o mouse: a do 311698 (01/12) inteira, as outras também, e as do aviso sem peça; sem o mouse,
+ // brancas. A barra vermelha da sem regra (is-atencao), a letra e o alinhamento ficam.
+ assert.equal(linha(e,'l-1').children[1].textContent,'311698');
+ for(const id of ['l-1','l-2','l-3','l-4','l-6']){
+  const tds=[...linha(e,id).children];assert.equal(tds.length,13);assert.ok(tds.every(td=>td.matches(m267Mouse)),id);assert.ok(tds.every(td=>e.css(td).backgroundColor==='rgb(255, 255, 255)'),id);
+  assert.deepEqual(tds.map(td=>m267Celula(e,td)),[...linha(fora,id).children].map(td=>m267Celula(fora,td)),id);
+ }
+ assert.match(e.css(linha(e,'l-1').children[0]).boxShadow,/^inset 3px 0 0 rgb\(225, ?29, ?72\)$/);
+ const semPeca=[...d.querySelectorAll('table.fp-sem-peca-grid tbody tr')];assert.equal(semPeca.length,2);
+ for(const tr of semPeca)assert.ok([...tr.children].every(td=>td.matches(m267Mouse)),tr.dataset.fpSemPeca);
+ // A linha aberta no Raio-X fica como hoje: sem o mouse o fundo --tema-50, com o mouse o rgb(249,250,251)
+ // da regra do Flex, e a barra de 3px nos dois casos.
+ linha(e,'l-3').children[4].click();await settle();
+ const aberta=linha(e,'l-3');assert.ok(aberta.classList.contains('is-open'));
+ assert.ok([...aberta.children].every(td=>!td.matches(m267Mouse)),'a linha aberta não muda com o mouse');
+ // (o jsdom não abre o atalho background com var(): a regra do Flex é conferida pelo seletor)
+ assert.ok(realCss.includes('.fp-grid>tbody>tr.is-open>td{background:var(--tema-50)}'));assert.ok([...aberta.children].every(td=>td.matches('.fp-grid>tbody>tr.is-open>td')));assert.equal(e.css(aberta.children[0]).boxShadow,'inset 3px 0 0 var(--tema)');
+ // 02/12/2026 (M-267, revisão): com o mouse vale a regra do Flex, que pesa (0,3,3) e vence a do is-open (0,2,3).
+ // O jsdom não simula o :hover, então confere o seletor sem o :hover e a ordem do peso.
+ assert.ok([...aberta.children].every(td=>td.matches('.fp-grid>tbody>tr[data-fp-row]>td')),'com o mouse, a linha aberta pega o rgb(249,250,251) do Flex');
+ assert.ok([...linha(e,'l-1').children].every(td=>td.matches(m267Mouse)),'as outras continuam');
+ e.dom.window.document.dispatchEvent(new e.w.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));await settle();
+ assert.ok([...linha(e,'l-3').children].every(td=>td.matches(m267Mouse)),'fechada, volta a mudar com o mouse');
+ // A linha vazia ("Nenhum pedido com esses filtros.") fica como está.
+ e.type(d.querySelector('[data-fp-busca]'),'zzz-nada');await wait(300);await settle();
+ const vazia=d.querySelector('table.fp-grid tbody tr');assert.ok(vazia.classList.contains('fx-vazio'));assert.equal(vazia.textContent,'Nenhum pedido com esses filtros.');
+ assert.equal(vazia.querySelector('td').matches(m267Mouse),false);
+});

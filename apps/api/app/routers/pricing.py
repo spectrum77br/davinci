@@ -59,9 +59,11 @@ from app.schemas.pricing import (
     ComissaoMlOut,
     CompetitorPriceRow,
     CondicaoDoCodigoOut,
+    CondicaoVendaDoCodigoOut,
     ContaCatalogoIn,
     ContaCatalogoOut,
     EquipeDaConta,
+    ModeloDoCodigoOut,
     PricingAccountCreate,
     PricingAccountOut,
     PricingAccountPatch,
@@ -115,6 +117,11 @@ from app.services.pricing.anuncios import (
     separar_anuncios_disputados,
 )
 from app.services.pricing.audit import scan_missing_skus
+from app.services.pricing.cadastro_linha import (
+    LeitorCadastro,
+    carregar_cadastro,
+    categoria_da_linha,
+)
 from app.services.pricing.calc import CalcOutcome, calculate
 from app.services.pricing.competitor import search_competitors
 from app.services.pricing.condicao_linha import condicao_da_linha, pecas_da_grade
@@ -2120,15 +2127,30 @@ async def get_grid(
     # M-195 (30/11/2026): a coluna Condição — a do Produtos 2 para cada código
     # da linha, lida UMA vez para a grade (o leitor de sempre, só as peças da
     # tela) — e a lista do tipo Condição, para o filtro do Layout.
-    leitor = await carregar_leitor(session, pecas_da_grade([p.sku for p in products]))
+    pecas = pecas_da_grade([p.sku for p in products])
+    leitor = await carregar_leitor(session, pecas)
     condicoes_cadastradas = await nomes_das_condicoes(session)
+    # M-288 (02/12/2026): Produto modelo, Condição de venda (só ADM) e as listas
+    # de Cadastros do centro do departamento — até 4 consultas para a grade
+    # inteira, cada uma num savepoint (services/pricing/cadastro_linha). ADM =
+    # a mesma checagem da M-10 (o kit da conta): os outros não leem a Condição
+    # de venda nem os kits. As tags são as que o leitor da Condição já leu.
+    admin = _e_admin(user)
+    cadastro = await carregar_cadastro(
+        session, pecas, tags=leitor.tags, raiz_id=rid, admin=admin
+    )
     # Sem `equipes` aqui: só a aba Contas (/accounts) mostra a coluna, e a
     # grade é carregada a toda hora (03/11/2026).
     return PricingGridOut(
-        accounts=_accounts_out(accounts, roots_by_id, names_by_id, admin=_e_admin(user)),
-        products=[_produto_da_grade(p, leaves_by_id, leitor) for p in products],
+        accounts=_accounts_out(accounts, roots_by_id, names_by_id, admin=admin),
+        products=[
+            _produto_da_grade(p, leaves_by_id, leitor, cadastro, names_by_id) for p in products
+        ],
         cells=cells,
         condicoes_cadastradas=condicoes_cadastradas,
+        modelos_cadastrados=list(cadastro.modelos_cadastrados),
+        kits_cadastrados=list(cadastro.kits_cadastrados),
+        categorias_venda_cadastradas=list(cadastro.categorias_venda_cadastradas),
     )
 
 
@@ -2136,13 +2158,25 @@ def _produto_da_grade(
     row: PricingProduct,
     leaves_by_id: dict[UUID, tuple[str, int]],
     leitor: LeitorProduto,
+    cadastro: LeitorCadastro,
+    names_by_id: dict[UUID, str],
 ) -> PricingGridProductOut:
-    """A linha da grade: a mesma do /products + a Condição (M-195)."""
+    """A linha da grade: a mesma do /products + a Condição (M-195) + Produto
+    modelo, Categoria de venda e Condição de venda (M-288, 02/12/2026)."""
     cond = condicao_da_linha(leitor, row.sku)
+    cad = cadastro.linha(row.sku)
     return PricingGridProductOut(
         **_product_out(row, leaves_by_id).model_dump(),
         condicao_nomes=list(cond.nomes),
         condicao_codigos=[CondicaoDoCodigoOut(codigo=c, nomes=list(n)) for c, n in cond.codigos],
+        modelo_nomes=list(cad.modelo_nomes),
+        modelo_codigos=[ModeloDoCodigoOut(codigo=c, nomes=list(n)) for c, n in cad.modelo_codigos],
+        categoria_venda=categoria_da_linha(row.segment_id, leaves_by_id, names_by_id),
+        condicao_venda_resumos=list(cad.condicao_venda_resumos),
+        condicao_venda_codigos=[
+            CondicaoVendaDoCodigoOut(codigo=c, resumo=r) for c, r in cad.condicao_venda_codigos
+        ],
+        condicao_venda_piso=cad.condicao_venda_piso,
     )
 
 
