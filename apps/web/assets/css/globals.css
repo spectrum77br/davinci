@@ -313,6 +313,11 @@
   .tabela-padrao > :last-child > tr:last-child > :is(th, td):not(:only-child) {
     border-bottom-width: 0; /* a última linha encosta na moldura */
   }
+  /* Cabeçalho de 2+ linhas = um bloco só: o traço ENTRE as linhas dele na cor do cabeçalho.
+     O rótulo que desce até o corpo (rowspan) mantém o traço cinza de baixo (M-268). */
+  .tabela-padrao > thead > tr:not(:last-child) > :is(th, td):not([rowspan]) {
+    border-bottom-color: hsl(var(--tema-cabecalho));
+  }
   /* Cabeçalho inteiro (todas as linhas e as colunas fixas) na cor do tema. */
   .tabela-padrao > thead > tr > :is(th, td) {
     background-color: hsl(var(--tema-cabecalho));
@@ -364,6 +369,12 @@
     .tabela-padrao > tbody > tr:hover:not([aria-selected="true"], [class*="bg-red-"], [class*="bg-rose-"], [class*="bg-emerald-"], [class*="bg-blue-"]) > :is(td, th):not(:only-child, [aria-selected="true"], [class*="bg-red-"], [class*="bg-rose-"], [class*="bg-emerald-"], [class*="bg-blue-"]),
     .tabela-padrao > tbody > tr:not([aria-selected="true"], [class*="bg-red-"], [class*="bg-rose-"], [class*="bg-emerald-"], [class*="bg-blue-"]):has(+ tr:hover:not([aria-selected="true"], [class*="bg-red-"], [class*="bg-rose-"], [class*="bg-emerald-"], [class*="bg-blue-"])) > [rowspan="2"]:not([aria-selected="true"], [class*="bg-red-"], [class*="bg-rose-"], [class*="bg-emerald-"], [class*="bg-blue-"]) {
       background-color: hsl(var(--tema-cabecalho));
+    }
+    /* Linha de uma célula só (aviso, carregando, título de grupo) em 12px, só o tamanho (M-268).
+       :where: o tamanho próprio da célula vence; min: quem herda menos de 12px não aumenta;
+       :has: painel aberto com formulário ou tabela fica como está. No papel não muda. */
+    :where(.tabela-padrao > :is(tbody, tfoot) > tr > :is(th, td):only-child:not(:has(table, form, input, select, textarea))) {
+      font-size: min(1em, 12px);
     }
   }
 

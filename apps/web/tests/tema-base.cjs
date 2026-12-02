@@ -221,6 +221,18 @@ async function tailwindReal() {
     assert.ok(mouse.seletor.split(fora).length - 1 >= 5, `mouse não pinta ${fora} (linha e célula)`)
   }
   assert.doesNotMatch(css.replace(blocoMedia(css, 'screen'), ''), /tabela-padrao[^{}]*:hover/, 'mouse só na tela')
+  // M-268: cabeçalho de 2+ linhas = um bloco só (traço entre as linhas na cor do cabeçalho; o
+  // rótulo de rowspan e a última linha mantêm o cinza com o corpo).
+  const entreLinhas = corpoDe(tudo, '.tabela-padrao > thead > tr:not(:last-child) > :is(th, td):not([rowspan])')
+  assert.equal(decl(entreLinhas, 'border-bottom-color'), 'hsl(var(--tema-cabecalho))', 'traço entre as linhas do cabeçalho na cor dele')
+  assert.ok(css.indexOf('.tabela-padrao > thead > tr:not(:last-child)') > css.indexOf('border-bottom: 1px solid rgb(229, 231, 235)'), 'depois do traço cinza (vence)')
+  // M-268: linha de uma célula só em 12px, só na tela, peso zero e sem aumentar quem é menor.
+  const umaSoSel = ':where(.tabela-padrao > :is(tbody, tfoot) > tr > :is(th, td):only-child:not(:has(table, form, input, select, textarea)))'
+  const umaSo = tela.find((r) => r.seletor === umaSoSel)
+  assert.ok(umaSo, 'linha de uma célula só: regra dentro de @media screen')
+  assert.equal(decl(umaSo.corpo, 'font-size'), 'min(1em, 12px)')
+  for (const p of ['color', 'background-color', 'text-align', 'border', 'font-weight']) assert.equal(decl(umaSo.corpo, p), undefined, `uma célula só: não mexe em ${p}`)
+  assert.ok(!css.replace(blocoMedia(css, 'screen'), '').includes(':only-child:not(:has(table, form'), 'no papel não muda')
   const nome = corpoDe(tudo, '.nome-tabela')
   for (const [p, v] of [['background-color', '#fff'], ['color', 'rgb(15, 23, 41)'], ['font-size', '16px'], ['font-weight', '600'], ['text-align', 'left']]) {
     assert.equal(decl(nome, p), v, `.nome-tabela ${p}`)

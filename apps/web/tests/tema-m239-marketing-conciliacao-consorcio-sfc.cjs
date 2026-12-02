@@ -170,6 +170,12 @@ assert.match(tplDe('components/ConciliacaoResumo.vue'), /:aria-selected="d\.dia 
   assert.ok(!rowCls.includes('amber'), 'pendente sem âmbar')
   assert.match(rowCls, /if \(m\.status === 'divergente'\) return 'bg-red-50 dark:bg-red-950\/20'/)
   assert.match(tplDe('components/ConciliacaoExtrato.vue'), /:aria-selected="selecionado\?\.id === m\.id"/)
+  // M-268: faixa de totais (Saldo inicial … Diferença) sem listra vertical; o traço de cima fica.
+  const t = tplDe('components/ConciliacaoExtrato.vue')
+  const faixa = t.slice(t.indexOf('<div v-if="dados" class="grid grid-cols-3 border-t'), t.indexOf('{{ notaRodape }}'))
+  assert.ok(faixa.includes('Diferença') && faixa.includes('rodape.inicial'), 'achou a faixa de totais')
+  assert.ok(!/\bborder-(r|l|x)\b|divide-x/.test(faixa), 'totais do Extrato sem listra vertical')
+  assert.equal(conta(faixa, /class="px-2 py-1\.5"/g), 7, 'mesmo espaço nos 7 quadros')
 }
 
 // ------------------------------------------------------------------ Margem (só embutida)
@@ -255,6 +261,8 @@ assert.match(tplDe('components/ConciliacaoResumo.vue'), /:aria-selected="d\.dia 
       assert.match(t2, /<th class="text-center">Crédito<\/th>\s*<th>Emp<\/th>/, 'Crédito no centro; sem maiúsculas digitadas')
       assert.match(t2, /<th>NF<\/th>/, 'NF fica')
       assert.match(t2, /<td class="text-left">[\s\S]*?<input class="cell-input text-left" style="min-width: 10rem" :value="row\.obs/, 'Obs à esquerda')
+      assert.match(t2, /<th>Fundo reserva<\/th>\s*<th class="text-left">Obs<\/th>/, 'M-268: cabeçalho Obs à esquerda, em cima do texto')
+      assert.equal(conta(t2, /<th class="text-left">/g), 1, 'M-268: só o Obs vai para a esquerda')
       const css2 = semComentario(estiloDe(rel2))
       assert.ok(!/:global\(\.dark\)|\.dark\b/.test(css2), 'sem o escuro próprio')
       assert.ok(!/td\.calc|254 252 232|border: 1px solid hsl\(var\(--border\)\)|font-weight: 600/.test(css2), 'sem cinza, creme, grade e negrito')

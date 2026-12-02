@@ -551,12 +551,12 @@ onMounted(() => {
           </table>
         </div>
         <div v-if="dados" class="grid grid-cols-3 border-t text-[11px] md:grid-cols-6">
-          <div class="border-r px-2 py-1.5"><div class="text-muted-foreground">{{ rodape.inicial }}</div><b class="text-xs tabular-nums">{{ fmtMoney(dados.totais.saldo_inicial) }}</b></div>
-          <div class="border-r px-2 py-1.5"><div class="text-muted-foreground">{{ rodape.creditos }}</div><b class="text-xs tabular-nums text-emerald-700">+ {{ fmtMoney(dados.totais.creditos) }}</b></div>
-          <div class="border-r px-2 py-1.5"><div class="text-muted-foreground">{{ rodape.debitos }}</div><b class="text-xs tabular-nums text-red-600">− {{ fmtMoney(dados.totais.debitos) }}</b></div>
-          <div v-if="(dados.totais.fatura_paga_com_reserva || 0) > 0.005" class="border-r px-2 py-1.5" title="a fatura do ML foi cobrada (está nas saídas), mas essa parte foi paga com o dinheiro que o Mercado Pago já tinha segurado pra dívida — não saiu do saldo disponível"><div class="text-muted-foreground">Fatura paga com o segurado</div><b class="text-xs tabular-nums text-amber-700">+ {{ fmtMoney(dados.totais.fatura_paga_com_reserva) }}</b></div>
-          <div class="border-r px-2 py-1.5"><div class="text-muted-foreground">{{ rodape.final }}</div><b class="text-xs tabular-nums">{{ fmtMoney(dados.totais.saldo_final) }}</b></div>
-          <div class="border-r px-2 py-1.5"><div class="text-muted-foreground">{{ rodape.informado }}</div><b class="text-xs tabular-nums">{{ fmtMoney(dados.totais.saldo_informado) }}</b></div>
+          <div class="px-2 py-1.5"><div class="text-muted-foreground">{{ rodape.inicial }}</div><b class="text-xs tabular-nums">{{ fmtMoney(dados.totais.saldo_inicial) }}</b></div>
+          <div class="px-2 py-1.5"><div class="text-muted-foreground">{{ rodape.creditos }}</div><b class="text-xs tabular-nums text-emerald-700">+ {{ fmtMoney(dados.totais.creditos) }}</b></div>
+          <div class="px-2 py-1.5"><div class="text-muted-foreground">{{ rodape.debitos }}</div><b class="text-xs tabular-nums text-red-600">− {{ fmtMoney(dados.totais.debitos) }}</b></div>
+          <div v-if="(dados.totais.fatura_paga_com_reserva || 0) > 0.005" class="px-2 py-1.5" title="a fatura do ML foi cobrada (está nas saídas), mas essa parte foi paga com o dinheiro que o Mercado Pago já tinha segurado pra dívida — não saiu do saldo disponível"><div class="text-muted-foreground">Fatura paga com o segurado</div><b class="text-xs tabular-nums text-amber-700">+ {{ fmtMoney(dados.totais.fatura_paga_com_reserva) }}</b></div>
+          <div class="px-2 py-1.5"><div class="text-muted-foreground">{{ rodape.final }}</div><b class="text-xs tabular-nums">{{ fmtMoney(dados.totais.saldo_final) }}</b></div>
+          <div class="px-2 py-1.5"><div class="text-muted-foreground">{{ rodape.informado }}</div><b class="text-xs tabular-nums">{{ fmtMoney(dados.totais.saldo_informado) }}</b></div>
           <div class="px-2 py-1.5"><div class="text-muted-foreground">Diferença</div><b class="text-xs tabular-nums" :class="dados.totais.diferenca === null ? '' : Math.abs(dados.totais.diferenca) <= 0.05 ? 'text-emerald-700' : 'text-red-600'">{{ fmtMoney(dados.totais.diferenca) }}<span v-if="dados.totais.diferenca !== null && Math.abs(dados.totais.diferenca) <= 0.05"> ✔ bate</span></b></div>
         </div>
         <div class="border-t px-3 py-1.5 text-[11px] text-muted-foreground">{{ notaRodape }}</div>

@@ -428,7 +428,7 @@ await load()
             <th>Finalizado</th>
             <th>Crédito líq.</th>
             <th>Fundo reserva</th>
-            <th>Obs</th>
+            <th class="text-left">Obs</th>
             <th v-if="canDelete" class="w-8"></th>
           </tr>
         </thead>
