@@ -416,7 +416,7 @@ async function confirmarExclusao() {
                 <button
                   type="button"
                   class="btn btn-sm h-7 py-0"
-                  :class="{ 'border-blue-400': filtroLigado }"
+                  :class="{ 'border-primary bg-primary text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground': filtroLigado }"
                   data-acao="layout"
                 >
                   Layout
@@ -463,14 +463,14 @@ async function confirmarExclusao() {
                   <div class="flex items-center gap-2 px-1 pb-1 text-[11px]">
                     <button
                       type="button"
-                      class="text-[rgb(36,99,235)] hover:underline dark:text-blue-300"
+                      class="text-primary hover:underline"
                       :data-acao="`${f.campo}-marcar-todas`"
                       @click="marcarFiltro(f.campo, true)"
                     >Marcar todas</button>
                     <span class="text-muted-foreground">·</span>
                     <button
                       type="button"
-                      class="text-[rgb(36,99,235)] hover:underline dark:text-blue-300"
+                      class="text-primary hover:underline"
                       :data-acao="`${f.campo}-limpar`"
                       @click="marcarFiltro(f.campo, false)"
                     >Limpar</button>
@@ -483,7 +483,7 @@ async function confirmarExclusao() {
                     >
                       <input
                         type="checkbox"
-                        class="size-4 shrink-0"
+                        class="size-4 shrink-0 accent-primary"
                         :checked="marcado(f.campo, v)"
                         :data-valor="v"
                         @change="alternarFiltro(f.campo, v, !marcado(f.campo, v))"
@@ -503,15 +503,19 @@ async function confirmarExclusao() {
       <AlertCircle class="h-4 w-4" /> {{ error }}
     </div>
 
-    <!-- As letras do molde: cabeçalho 11px semibold em fundo cinza-claro, células 12px, bordas nas
-         células e linhas da mesma altura (h-8 = 32px). Simetria (table-fixed + colgroup): as duas
+    <!-- Linhas da mesma altura (h-8 = 32px). Simetria (table-fixed + colgroup): as duas
          situações dividem o resto em partes iguais; as três ações têm a mesma largura (112px), com
          a caixinha de 16px no meio. A caixinha é só de ver, mas com a cor de sempre (a "disabled"
          fica apagada demais para ler a tabela): não recebe clique nem foco. A tabela não encolhe
          abaixo de 840px (cada situação com pelo menos 176px; em tela estreita, rola dentro da
-         moldura). -->
-    <div class="border rounded-lg overflow-auto max-h-[calc(100vh-220px)] max-w-5xl" data-tabela-transicoes>
-      <table class="w-full min-w-[840px] table-fixed text-sm border-collapse">
+         moldura).
+         M-241 (02/12/2026): tabela no padrão do tema (.tabela-padrao, globals.css): cabeçalho e
+         linha com o mouse na cor do tema, células brancas 12px/400 pretas, tudo no centro e só a
+         Situação de origem à esquerda, sem linha vertical; uma moldura só, a de fora (0,75px, raio
+         4px); as caixinhas na cor do tema (accent-primary). Saíram a borda, o fundo cinza, o
+         hover e o alinhamento próprios das células, que venciam os comuns. -->
+    <div class="rounded border-[0.75px] overflow-auto max-h-[calc(100vh-220px)] max-w-5xl" data-tabela-transicoes>
+      <table class="tabela-padrao w-full min-w-[840px] table-fixed text-sm border-collapse">
         <colgroup>
           <col data-coluna="origem" />
           <col data-coluna="destino" />
@@ -521,15 +525,15 @@ async function confirmarExclusao() {
           <col class="w-[80px]" data-coluna="status" />
           <col class="w-20" data-coluna="acoes" />
         </colgroup>
-        <thead class="sticky top-0 bg-muted z-10">
+        <thead class="sticky top-0 z-10">
           <tr>
-            <th class="text-left px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border">Situação de origem</th>
-            <th class="text-left px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border">Situação de destino</th>
-            <th class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border">Estornar contas</th>
-            <th class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border">Estornar estoque</th>
-            <th class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border">Lançar estoque</th>
-            <th class="text-left px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border">Status</th>
-            <th class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border">Ações</th>
+            <th class="px-2 py-2">Situação de origem</th>
+            <th class="px-2 py-2">Situação de destino</th>
+            <th class="px-2 py-2">Estornar contas</th>
+            <th class="px-2 py-2">Estornar estoque</th>
+            <th class="px-2 py-2">Lançar estoque</th>
+            <th class="px-2 py-2">Status</th>
+            <th class="px-2 py-2">Ações</th>
           </tr>
         </thead>
         <tbody>
@@ -549,16 +553,16 @@ async function confirmarExclusao() {
           <tr
             v-for="t in transicoesVisiveis"
             :key="t.id"
-            class="h-8 hover:bg-accent/30"
+            class="h-8"
             :title="dicaUsos(t)"
             :data-transicao="`${t.origem.nome} → ${t.destino.nome}`"
           >
-            <td class="border border-border px-2 py-1 text-xs truncate" data-coluna="origem">{{ t.origem.nome }}</td>
-            <td class="border border-border px-2 py-1 text-xs truncate" data-coluna="destino">{{ t.destino.nome }}</td>
-            <td class="border border-border px-2 py-1 text-xs text-center" data-coluna="estornar_contas">
+            <td class="px-2 py-1 truncate" data-coluna="origem">{{ t.origem.nome }}</td>
+            <td class="px-2 py-1 truncate" data-coluna="destino">{{ t.destino.nome }}</td>
+            <td class="px-2 py-1" data-coluna="estornar_contas">
               <input
                 type="checkbox"
-                class="size-4 align-middle pointer-events-none"
+                class="size-4 align-middle pointer-events-none accent-primary"
                 :checked="t.estornar_contas"
                 tabindex="-1"
                 aria-disabled="true"
@@ -566,10 +570,10 @@ async function confirmarExclusao() {
                 @click.prevent
               />
             </td>
-            <td class="border border-border px-2 py-1 text-xs text-center" data-coluna="estornar_estoque">
+            <td class="px-2 py-1" data-coluna="estornar_estoque">
               <input
                 type="checkbox"
-                class="size-4 align-middle pointer-events-none"
+                class="size-4 align-middle pointer-events-none accent-primary"
                 :checked="t.estornar_estoque"
                 tabindex="-1"
                 aria-disabled="true"
@@ -577,10 +581,10 @@ async function confirmarExclusao() {
                 @click.prevent
               />
             </td>
-            <td class="border border-border px-2 py-1 text-xs text-center" data-coluna="lancar_estoque">
+            <td class="px-2 py-1" data-coluna="lancar_estoque">
               <input
                 type="checkbox"
-                class="size-4 align-middle pointer-events-none"
+                class="size-4 align-middle pointer-events-none accent-primary"
                 :checked="t.lancar_estoque"
                 tabindex="-1"
                 aria-disabled="true"
@@ -589,11 +593,11 @@ async function confirmarExclusao() {
               />
             </td>
             <td
-              class="border border-border px-2 py-1 text-xs"
+              class="px-2 py-1"
               :class="{ 'text-muted-foreground': !t.ativa }"
               data-coluna="status"
             >{{ statusTexto(t) }}</td>
-            <td class="border border-border px-1 py-1 text-center">
+            <td class="px-1 py-1">
               <div v-if="podeEditar" class="flex gap-0.5 justify-center">
                 <button
                   class="p-1 text-muted-foreground hover:text-foreground hover:bg-muted rounded"

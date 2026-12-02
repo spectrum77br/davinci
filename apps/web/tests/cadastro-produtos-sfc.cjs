@@ -163,19 +163,20 @@ const script = descriptor.scriptSetup.content
   assert.deepEqual(ths.map((m) => m[1]), ['Centro de custo', 'Nome', 'Estrutura', 'Ações'])
   assert.match(ths[0][0], /<th v-if="abaComCentro"/, 'Centro de custo só na Categoria de venda, na Produtos categoria (M-203), na Produtos composição e na Produtos modelo (M-208)')
   assert.match(ths[2][0], /<th v-if="abaComEstrutura"/, 'Estrutura só na Produtos composição (M-208)')
-  for (const m of ths) assert.match(m[0], /text-\[11px\] font-semibold leading-\[14px\]/, 'cabeçalho 11px semibold')
-  // M-209: cabeçalho branco (como o da Tabela de Preços), sem borda e sem linha vertical.
-  assert.match(tpl, /<thead class="sticky top-0 bg-background z-10">/, 'cabeçalho em fundo branco')
+  // M-241 (02/12/2026): cabeçalho da .tabela-padrao (globals.css: 11px/700 na cor do tema, no
+  // centro e a 1ª coluna à esquerda); no <th> só a altura de 24px, o recuo e a largura de antes,
+  // sem fundo, letra, borda nem alinhamento próprios.
+  assert.match(tpl, /<thead class="sticky top-0 z-10">/, 'thead sem fundo próprio')
   for (const m of ths) {
-    assert.match(m[0], /class="h-6 (px-[12] )?py-0 align-middle (text-(left|center) )?text-\[11px\] font-semibold leading-\[14px\] whitespace-nowrap bg-background\b/, `th 24px, 11px/600, linha 14px: ${m[1]}`)
-    assert.doesNotMatch(m[0], /\bborder\b|border-[blr]\b|bg-muted|py-2/, `th sem borda: ${m[1]}`)
+    assert.match(m[0], /class="h-6 (px-[12] )?py-0 align-middle whitespace-nowrap\b/, `th 24px: ${m[1]}`)
+    assert.doesNotMatch(m[0], /\bborder\b|border-[blr]\b|bg-muted|bg-background|py-2|text-\[11px\]|font-semibold|text-left|text-center/, `th sem borda, fundo, letra nem alinhamento: ${m[1]}`)
   }
-  assert.match(ths[0][0], /class="h-6 px-2 py-0 align-middle text-left [^"]* w-48"/, 'Centro de custo: 1ª coluna, à esquerda com recuo de 8px (largura de antes)')
-  assert.match(ths[1][0], /:class="abaComCentro \? 'px-1 text-center' : 'px-2 text-left'"/, 'Nome: no centro; sem Centro de custo, é a 1ª coluna (à esquerda, px-2)')
-  assert.match(ths[2][0], /class="h-6 px-1 py-0 align-middle text-center /, 'Estrutura no centro')
-  assert.match(ths[3][0], /class="h-6 px-1 py-0 align-middle text-center [^"]* w-20"/, 'Ações no centro (largura de antes)')
-  // A moldura: 1px cinza-claro com raio de 4px (rounded); a largura não muda (max-w-3xl).
-  assert.match(tpl, /<div class="border rounded overflow-auto max-h-\[calc\(100vh-220px\)\] max-w-3xl">\s*<table class="w-full text-sm border-collapse">/)
+  assert.match(ths[0][0], /class="h-6 px-2 py-0 align-middle whitespace-nowrap w-48"/, 'Centro de custo: 1ª coluna, recuo de 8px (largura de antes)')
+  assert.match(ths[1][0], /:class="abaComCentro \? 'px-1' : 'px-2'"/, 'Nome: sem Centro de custo, é a 1ª coluna (px-2)')
+  assert.match(ths[2][0], /class="h-6 px-1 py-0 align-middle whitespace-nowrap"/, 'Estrutura')
+  assert.match(ths[3][0], /class="h-6 px-1 py-0 align-middle whitespace-nowrap w-20"/, 'Ações (largura de antes)')
+  // A moldura: uma só, por fora (0,75px, raio 4px); a largura não muda (max-w-3xl).
+  assert.match(tpl, /<div class="rounded border-\[0\.75px\] overflow-auto max-h-\[calc\(100vh-220px\)\] max-w-3xl">\s*<table class="tabela-padrao w-full text-sm border-collapse">/)
   assert.doesNotMatch(tpl, /rounded-lg overflow-auto/, 'saiu o rounded-lg')
   // M-106: as linhas da tela são as que passam nos filtros do Layout.
   const linha = tpl.slice(tpl.indexOf('<tr v-for="c in cadastrosVisiveis"'), tpl.indexOf('</tr>', tpl.indexOf('<tr v-for="c in cadastrosVisiveis"')))
@@ -183,33 +184,39 @@ const script = descriptor.scriptSetup.content
   {
     const iLayout = acoes.indexOf('data-acao="layout"')
     assert.ok(iLayout > 0 && iLayout < acoes.indexOf('data-acao="excel"') && iLayout < acoes.indexOf('data-acao="atualizar"'), 'Layout | Excel | Atualizar | Novo cadastro (M-105 + M-106)')
-    assert.match(acoes, /<button\s+type="button"\s+class="btn btn-sm h-7 py-0"\s+:class="\{ 'border-blue-400': filtroLigado \}"\s+data-acao="layout"\s*>\s*Layout\s*<ChevronDown class="h-3 w-3 ml-1" \/>\s*<\/button>/)
+    // M-241 (02/12/2026): filtro ligado CHEIO na cor da aba ativa (fundo e borda --primary, letra
+    // --primary-foreground), não mais só a borda azul.
+    assert.match(acoes, /<button\s+type="button"\s+class="btn btn-sm h-7 py-0"\s+:class="\{ 'border-primary bg-primary text-primary-foreground hover:bg-primary\/90 hover:text-primary-foreground': filtroLigado \}"\s+data-acao="layout"\s*>\s*Layout\s*<ChevronDown class="h-3 w-3 ml-1" \/>\s*<\/button>/)
+    assert.doesNotMatch(acoes, /border-blue-400/)
     assert.match(acoes, /<PopoverAnchor as-child>/, 'menu ancorado na barra')
     assert.match(acoes, /align="end"/, 'alinhado à direita da barra')
     assert.match(acoes, /data-menu-layout[\s\S]{0,40}class="z-\[70\] max-w-\[calc\(100vw-16px\)\][^"]*rounded-md border bg-background p-2 shadow-lg"/)
     assert.match(acoes, /class="flex flex-col gap-3 sm:flex-row"/, 'sem largura, um embaixo do outro')
     assert.match(acoes, /class="px-1 pb-1 text-\[11px\] font-semibold">\{\{ f\.titulo \}\}/)
-    assert.equal((acoes.match(/text-\[rgb\(36,99,235\)\]/g) || []).length, 2, 'Marcar todas · Limpar em azul')
+    // M-241: Marcar todas · Limpar na cor do tema (text-primary = --tema-texto), não no azul fixo.
+    assert.equal((acoes.match(/class="text-primary hover:underline"/g) || []).length, 2, 'Marcar todas · Limpar na cor do tema')
+    assert.doesNotMatch(acoes, /rgb\(36,99,235\)/)
     assert.match(acoes, /class="max-h-60 overflow-y-auto border-t pt-1"/, 'lista com rolagem própria')
-    assert.match(acoes, /text-xs font-normal[\s\S]{0,200}type="checkbox"\s+class="size-4 shrink-0"/)
+    assert.match(acoes, /text-xs font-normal[\s\S]{0,200}type="checkbox"\s+class="size-4 shrink-0 accent-primary"/, 'caixinha na cor do tema')
     assert.match(tpl, /<tr v-else-if="!cadastrosVisiveis\.length"[^>]*>\s*<td :colspan="colunas"[^>]*>Nenhum cadastro com esses filtros\.<\/td>/)
   }
   // Sub-aba vazia (ex.: Produtos cor, 0 em 28/11/2026): "Nenhum cadastro."
   assert.match(tpl, /<tr v-else-if="!linhasDaAba\.length">\s*<td :colspan="colunas"[^>]*>Nenhum cadastro\.<\/td>/)
   assert.doesNotMatch(tpl, /colspan="\d+"/, 'o número de colunas vem da sub-aba')
-  // M-209: linhas de 34px só com o traço de cima; células sem borda (sem linha vertical).
-  assert.match(linha, /<tr v-for="c in cadastrosVisiveis" :key="c\.id" class="h-\[34px\] border-t hover:bg-muted\/20"/, 'linhas de 34px com o traço de cima')
+  // M-209: linhas de 34px; células sem borda (sem linha vertical). M-241: o traço horizontal e o
+  // hover são os da .tabela-padrao (saíram o border-t e o hover próprio).
+  assert.match(linha, /<tr v-for="c in cadastrosVisiveis" :key="c\.id" class="h-\[34px\]"/, 'linhas de 34px')
   const tds = [...linha.matchAll(/<td\b[^>]*>/g)].map((m) => m[0])
   assert.equal(tds.length, 4, 'Centro de custo | Nome | Estrutura | Ações')
   for (const td of tds) assert.doesNotMatch(td, /\bborder\b|border-border/, `célula sem borda: ${td}`)
-  assert.match(tds[0], /class="px-2 py-1 text-xs"/, 'Centro de custo: à esquerda, recuo de 8px')
-  assert.match(tds[1], /class="py-1 text-xs"\s+:class="\[abaComCentro \? 'px-1 text-center' : 'px-2', \{ 'text-muted-foreground': c\.ativa === false \}\]"/, 'Nome no centro; sem centro, à esquerda')
-  assert.doesNotMatch(linha, /font-medium/, 'células 12px/400')
-  assert.match(tds[2], /class="px-1 py-1 text-center text-xs font-mono"/, 'Estrutura no centro, letra de máquina 12px')
-  assert.match(tds[3], /class="px-1 py-1 text-center"/, 'Ações no centro')
+  assert.match(tds[0], /class="px-2 py-1"/, 'Centro de custo: 1ª coluna, recuo de 8px')
+  assert.match(tds[1], /class="py-1"\s+:class="\[abaComCentro \? 'px-1' : 'px-2', \{ 'text-muted-foreground': c\.ativa === false \}\]"/, 'Nome: a letra e o alinhamento da classe comum; inativa segue cinza')
+  assert.doesNotMatch(linha, /font-medium|text-xs|font-mono|text-center|text-left/, 'células 12px/400 na letra do sistema, alinhamento da classe comum')
+  assert.match(tds[2], /class="px-1 py-1"/, 'Estrutura')
+  assert.match(tds[3], /class="px-1 py-1"/, 'Ações')
   assert.match(linha, /<td v-if="abaComCentro"[^>]*data-coluna="centro">\{\{ c\.centro_custo \|\| '—' \}\}<\/td>/, 'o nome do centro ("Celular"), na Categoria de venda e na Produtos categoria')
-  // M-208: a Estrutura em letra de máquina 12px; vazia, "—".
-  assert.match(linha, /<td v-if="abaComEstrutura" class="[^"]*\btext-xs font-mono\b[^"]*" data-coluna="estrutura">\{\{ c\.estrutura \|\| '—' \}\}<\/td>/)
+  // M-208: a Estrutura; vazia, "—". M-241: na letra do sistema (sem mono).
+  assert.match(linha, /<td v-if="abaComEstrutura" class="px-1 py-1" data-coluna="estrutura">\{\{ c\.estrutura \|\| '—' \}\}<\/td>/)
   assert.doesNotMatch(linha, /c\.tabela|c\.tipo_nome|podeMexer|so-ver/, 'sem Tabela, Tipo e o "—" do Tipo de conta')
   assert.match(linha, /<div v-if="isAdmin"[\s\S]*<Pencil[\s\S]*<Trash2/, 'lápis e lixeira, só admin')
   assert.match(linha, /\{ 'text-muted-foreground': c\.ativa === false \}\]"[\s\S]*v-if="c\.ativa === false"[\s\S]*>inativa<\/span>/)
@@ -1192,8 +1199,11 @@ async function paginaHtml({ aba, role = 'admin', extra = [] } = {}) {
         })),
       }
     }
-    const esquerda = (cls) => cls.includes('px-2') && !cls.includes('text-center') && !cls.includes('px-1')
-    const centro = (cls) => cls.includes('px-1') && cls.includes('text-center') && !cls.includes('px-2')
+    // M-241 (02/12/2026): o alinhamento vem da .tabela-padrao (1ª coluna à esquerda, o resto no
+    // centro); a célula não traz text-left/text-center próprios. A 1ª coluna tem recuo de 8px.
+    const semAlinhar = (cls) => !cls.some((c) => /^text-(left|center|right)$/.test(c))
+    const esquerda = (cls) => cls.includes('px-2') && !cls.includes('px-1') && semAlinhar(cls)
+    const centro = (cls) => cls.includes('px-1') && !cls.includes('px-2') && semAlinhar(cls)
     const semBorda = (h) => {
       for (const m of tabela(h).matchAll(/<t[hd]\b[^>]*>/g)) {
         assert.ok(!classes(m[0]).some((c) => c.startsWith('border')), `sem linha vertical: ${m[0]}`)
@@ -1201,10 +1211,14 @@ async function paginaHtml({ aba, role = 'admin', extra = [] } = {}) {
     }
     const cab = (h) => {
       const t = tabela(h)
-      assert.match(t, /<thead class="sticky top-0 bg-background z-10">/)
+      assert.match(h, /<table class="tabela-padrao w-full text-sm border-collapse">/)
+      assert.match(t, /<thead class="sticky top-0 z-10">/)
       for (const th of ths(h)) {
-        for (const c of ['h-6', 'py-0', 'align-middle', 'text-[11px]', 'font-semibold', 'leading-[14px]', 'whitespace-nowrap', 'bg-background']) {
+        for (const c of ['h-6', 'py-0', 'align-middle', 'whitespace-nowrap']) {
           assert.ok(th.cls.includes(c), `${th.texto}: ${c}`)
+        }
+        for (const c of ['text-[11px]', 'font-semibold', 'bg-background']) {
+          assert.ok(!th.cls.includes(c), `${th.texto}: sem ${c} (vem da .tabela-padrao)`)
         }
       }
     }
@@ -1214,16 +1228,16 @@ async function paginaHtml({ aba, role = 'admin', extra = [] } = {}) {
       const h = await paginaHtml({ aba: 'produtos-modelo' })
       cab(h)
       semBorda(h)
-      assert.match(h, /<div class="border rounded overflow-auto max-h-\[calc\(100vh-220px\)\] max-w-3xl">/)
+      assert.match(h, /<div class="rounded border-\[0\.75px\] overflow-auto max-h-\[calc\(100vh-220px\)\] max-w-3xl">/)
       const t = ths(h)
       assert.deepEqual(t.map((x) => x.texto), ['Centro de custo', 'Nome', 'Ações'])
-      assert.ok(esquerda(t[0].cls) && t[0].cls.includes('text-left'), 'Centro de custo à esquerda')
+      assert.ok(esquerda(t[0].cls), 'Centro de custo à esquerda')
       assert.ok(centro(t[1].cls) && centro(t[2].cls), 'Nome e Ações no centro')
       const l = linhaHtml(h, 'M1 Listrada')
-      assert.deepEqual(l.tr, ['h-[34px]', 'border-t', 'hover:bg-muted/20'])
+      assert.deepEqual(l.tr, ['h-[34px]'])
       assert.deepEqual(l.tds.map((x) => x.texto), ['Mala', 'M1 Listrada', ''])
       assert.ok(esquerda(l.tds[0].cls), '"Mala" à esquerda')
-      assert.ok(centro(l.tds[1].cls) && l.tds[1].cls.includes('text-xs'), '"M1 Listrada" no centro, 12px')
+      assert.ok(centro(l.tds[1].cls) && !l.tds[1].cls.includes('text-xs'), '"M1 Listrada" no centro, 12px da classe comum')
       assert.ok(!l.tds[1].cls.includes('font-medium'), '12px/400')
       assert.ok(centro(l.tds[2].cls), 'Ações no centro')
       assert.match(l.tds[2].html, /data-acao="editar"[\s\S]*data-acao="excluir"/, 'lápis e lixeira')
@@ -1239,7 +1253,7 @@ async function paginaHtml({ aba, role = 'admin', extra = [] } = {}) {
       assert.deepEqual(l.tds.map((x) => x.texto), ['Celular', 'Kit 10', '+a003+a019+a020', ''])
       assert.ok(esquerda(l.tds[0].cls))
       assert.ok(centro(l.tds[1].cls) && centro(l.tds[2].cls), '"Kit 10" e a estrutura no centro')
-      assert.ok(l.tds[2].cls.includes('font-mono') && l.tds[2].cls.includes('text-xs'), 'letra de máquina 12px')
+      assert.ok(!l.tds[2].cls.includes('font-mono') && !l.tds[2].cls.includes('text-xs'), 'letra do sistema 12px (M-241)')
       // A ordem das linhas: por centro e nome, com o número na ordem.
       const nomes = [...h.matchAll(/data-cadastro="([^"]+)"/g)].map((m) => m[1])
       assert.deepEqual(nomes, ['Kit 1', 'Kit 2', 'Kit 10', 'Kit 1'])
@@ -1253,7 +1267,7 @@ async function paginaHtml({ aba, role = 'admin', extra = [] } = {}) {
       semBorda(h)
       const t = ths(h)
       assert.deepEqual(t.map((x) => x.texto), ['Nome', 'Ações'])
-      assert.ok(esquerda(t[0].cls) && t[0].cls.includes('text-left'), `${aba}: Nome à esquerda`)
+      assert.ok(esquerda(t[0].cls), `${aba}: Nome à esquerda`)
       assert.ok(centro(t[1].cls), `${aba}: Ações no centro`)
       const l = linhaHtml(h, nome)
       assert.ok(esquerda(l.tds[0].cls), `${aba}: "${nome}" à esquerda`)

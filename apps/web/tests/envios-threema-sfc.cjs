@@ -230,7 +230,10 @@ const LISTA = {
     assert.match(html, /1\/2 — falhou: sem crédito no Threema \(402\)/)
     assert.match(html, /o Mac ainda não registra aqui/)
     // a coluna Ações tem título e fica presa à direita; o nome também abre
-    assert.match(html, /<th class="coluna-acoes text-right"[^>]*>Ações<\/th>/)
+    // M-241 (02/12/2026): sem a .table-card; .tabela-padrao com uma moldura só, por fora.
+    assert.match(html, /<th class="coluna-acoes px-3 py-2\.5"[^>]*>Ações<\/th>/)
+    assert.doesNotMatch(html, /table-card/)
+    assert.match(html, /<div class="rounded border-\[0\.75px\] overflow-x-auto"[^>]*><table class="tabela-padrao w-full text-sm"/)
     assert.equal([...html.matchAll(/<td class="coluna-acoes /g)].length, 4)
     assert.equal([...html.matchAll(/data-abrir-nome/g)].length, 4)
     // informativo em cinza; Editar só no editável

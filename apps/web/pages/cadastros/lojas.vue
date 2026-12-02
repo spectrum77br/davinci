@@ -443,11 +443,15 @@ async function submitResolve() {
       <AlertCircle class="h-4 w-4" /> {{ error }}
     </div>
 
-    <!-- Letras de Cadastros › Produtos: cabeçalho 11px semibold, células 12px (Código em mono),
-         bordas nas células e linhas da mesma altura (h-8). table-fixed + as larguras do colgroup:
-         as 11 plataformas ficam com a mesma largura, tenha a célula o nome que tiver. -->
-    <div class="border rounded-lg overflow-auto max-h-[calc(100vh-220px)]">
-      <table class="w-full table-fixed text-sm border-collapse" :style="{ minWidth: `${larguraTabela}px` }">
+    <!-- Linhas da mesma altura (h-8). table-fixed + as larguras do colgroup: as 11 plataformas
+         ficam com a mesma largura, tenha a célula o nome que tiver.
+         M-241 (02/12/2026): tabela no padrão do tema (.tabela-padrao, globals.css): cabeçalho e
+         linha com o mouse na cor do tema, células brancas 12px/400 pretas na letra do sistema
+         (Código também), tudo no centro e só a 1ª coluna à esquerda, sem linha vertical; uma
+         moldura só, a de fora (0,75px, raio 4px). Saíram daqui a borda, o fundo cinza, o hover,
+         o mono e a letra própria das células, que venciam as comuns. -->
+    <div class="rounded border-[0.75px] overflow-auto max-h-[calc(100vh-220px)]">
+      <table class="tabela-padrao w-full table-fixed text-sm border-collapse" :style="{ minWidth: `${larguraTabela}px` }">
         <colgroup>
           <col :style="{ width: `${LARGURAS.provedor}px` }" />
           <col :style="{ width: `${LARGURAS.codigo}px` }" />
@@ -455,15 +459,15 @@ async function submitResolve() {
           <col v-for="mk in MARKETPLACES" :key="mk" :style="{ width: `${LARGURAS.plataforma}px` }" data-coluna="plataforma" />
           <col v-if="canEdit" :style="{ width: `${LARGURAS.acoes}px` }" />
         </colgroup>
-        <thead class="sticky top-0 bg-muted z-10">
+        <thead class="sticky top-0 z-10">
           <tr>
-            <th class="text-left px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border">Provedor</th>
-            <th class="text-left px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border">Código</th>
-            <th class="text-left px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border">ID</th>
-            <th v-for="mk in MARKETPLACES" :key="mk" class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border">
+            <th class="px-2 py-2">Provedor</th>
+            <th class="px-2 py-2">Código</th>
+            <th class="px-2 py-2">ID</th>
+            <th v-for="mk in MARKETPLACES" :key="mk" class="px-2 py-2">
               {{ MARKETPLACE_SHORT[mk] }}
             </th>
-            <th v-if="canEdit" class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border">Ações</th>
+            <th v-if="canEdit" class="px-2 py-2">Ações</th>
           </tr>
         </thead>
         <tbody>
@@ -472,13 +476,13 @@ async function submitResolve() {
               <Loader2 class="inline h-4 w-4 animate-spin" /> carregando…
             </td>
           </tr>
-          <tr v-for="row in filteredRows" :key="row.cadastro.id" class="h-8 hover:bg-accent/30" :data-cadastro="row.cadastro.codigo">
-            <td class="border border-border px-2 py-1 text-xs">
+          <tr v-for="row in filteredRows" :key="row.cadastro.id" class="h-8" :data-cadastro="row.cadastro.codigo">
+            <td class="px-2 py-1">
               <input
                 v-if="isEditingCell(row.cadastro, 'provedor')"
                 v-model="cellDraft"
                 v-focus
-                class="h-6 w-full border rounded px-1 bg-background text-xs"
+                class="h-6 w-full rounded border border-transparent bg-transparent px-1 text-xs focus:border-input focus:outline-none"
                 @blur="saveCellEdit(row.cadastro)"
                 @keydown.enter.prevent="saveCellEdit(row.cadastro)"
                 @keydown.esc.prevent="cancelCellEdit"
@@ -490,12 +494,12 @@ async function submitResolve() {
                 @dblclick="startCellEdit(row.cadastro, 'provedor')"
               >{{ row.cadastro.provedor || '—' }}</span>
             </td>
-            <td class="border border-border px-2 py-1 text-xs font-mono">
+            <td class="px-2 py-1">
               <input
                 v-if="isEditingCell(row.cadastro, 'codigo')"
                 v-model="cellDraft"
                 v-focus
-                class="h-6 w-full border rounded px-1 bg-background text-xs font-mono"
+                class="h-6 w-full rounded border border-transparent bg-transparent px-1 text-xs focus:border-input focus:outline-none text-center"
                 @blur="saveCellEdit(row.cadastro)"
                 @keydown.enter.prevent="saveCellEdit(row.cadastro)"
                 @keydown.esc.prevent="cancelCellEdit"
@@ -507,12 +511,12 @@ async function submitResolve() {
                 @dblclick="startCellEdit(row.cadastro, 'codigo')"
               >{{ row.cadastro.codigo }}</span>
             </td>
-            <td class="border border-border px-2 py-1 text-xs">
+            <td class="px-2 py-1">
               <input
                 v-if="isEditingCell(row.cadastro, 'label')"
                 v-model="cellDraft"
                 v-focus
-                class="h-6 w-full border rounded px-1 bg-background text-xs"
+                class="h-6 w-full rounded border border-transparent bg-transparent px-1 text-xs focus:border-input focus:outline-none text-center"
                 @blur="saveCellEdit(row.cadastro)"
                 @keydown.enter.prevent="saveCellEdit(row.cadastro)"
                 @keydown.esc.prevent="cancelCellEdit"
@@ -524,7 +528,7 @@ async function submitResolve() {
                 @dblclick="startCellEdit(row.cadastro, 'label')"
               >{{ row.cadastro.label || '—' }}</span>
             </td>
-            <td v-for="mk in MARKETPLACES" :key="mk" class="border border-border px-2 py-1 text-xs text-center">
+            <td v-for="mk in MARKETPLACES" :key="mk" class="px-2 py-1">
               <div v-if="row.cells[mk]?.length" class="space-y-0.5">
                 <div
                   v-for="(cell, idx) in row.cells[mk]"
@@ -554,7 +558,7 @@ async function submitResolve() {
                 </div>
               </div>
             </td>
-            <td v-if="canEdit" class="border border-border px-1 py-1 text-center whitespace-nowrap">
+            <td v-if="canEdit" class="px-1 py-1 whitespace-nowrap">
               <div class="flex gap-0.5 justify-center">
                 <button
                   type="button"

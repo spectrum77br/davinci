@@ -105,7 +105,7 @@ for (const p of PAGINAS) {
   let meta
   new Function('definePageMeta', chamadas[0])((m) => { meta = m })
   assert.deepEqual(meta, { middleware: ['admin', 'app-uranyx'] }, `${p}: middleware admin + app-uranyx`)
-  assert.match(descritores[p].template.content, /<RouteTabs :tabs="TABS_APP_URANYX" \/>/, `${p}: abas do módulo`)
+  assert.match(descritores[p].template.content, /<RouteTabs :tabs="TABS_APP_URANYX" legado \/>/, `${p}: abas do módulo`)
   assert.match(descritores[p].template.content, /<AppUranyxIndisponivel v-if="indisponivel"/, `${p}: tela de API fora do ar`)
   // Nada de armazenamento do navegador nem de CPF na URL.
   assert.ok(!/localStorage|sessionStorage|document\.cookie/.test(src), `${p}: sem armazenamento do navegador`)

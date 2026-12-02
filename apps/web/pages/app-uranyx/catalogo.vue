@@ -135,7 +135,8 @@ function aoSalvar(p: ProdutoCatalogo) {
 
 <template>
   <div class="space-y-4">
-    <RouteTabs :tabs="TABS_APP_URANYX" />
+    <!-- M-241 (02/12/2026): `legado` = as abas no desenho de antes (o padrão do tema não é desta tela). -->
+    <RouteTabs :tabs="TABS_APP_URANYX" legado />
     <PageHeader
       title="Catálogo do app"
       description="Os produtos que o app mostra a quem comprou. Nome, foto, linha e SKUs vêm do site; aqui ficam os prazos de garantia, a voltagem, a logo, a foto travada e os manuais."

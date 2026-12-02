@@ -129,10 +129,17 @@ assert.match(tpl, /@click\.stop="startEdit\(row, 'whatsapp_verificacao_status'\)
   assert.ok(!/Ações/.test(thead), 'sem coluna Ações')
   assert.match(thead, /sticky left-0/, 'Marca sticky')
   assert.ok(!/Função|>\s*Tipo\s*</.test(thead), 'M-149: sem as colunas Função e Tipo')
-  // Cabeçalho no padrão da Tabela de Preços (Cadastros › Produtos): 11px, semibold, linha 14px.
+  // M-241 (02/12/2026): cabeçalho da .tabela-padrao (11px/700 na cor do tema): no <th> só o recuo
+  // e a largura, sem letra, fundo, borda nem alinhamento próprios — menos a Obs (texto comprido),
+  // que fica à esquerda no cabeçalho como no corpo.
   const ths = thead.match(/<th[\s>][\s\S]*?>/g) || []
   assert.equal(ths.length, 6, 'seis <th> no molde (Marca, Fone, Usuário, Senha, redes, Obs)')
-  for (const th of ths) assert.match(th, /text-\[11px\] font-semibold leading-\[14px\]/, `cabeçalho no padrão: ${th}`)
+  for (const th of ths) {
+    assert.match(th, /class="px-2 py-2/, `cabeçalho no padrão: ${th}`)
+    const obs = /MARCA_TEXT_COLS/.test(th)
+    assert.doesNotMatch(th, obs ? /text-\[11px\]|font-semibold|bg-muted|border-b|text-center/ : /text-\[11px\]|font-semibold|bg-muted|border-b|text-left|text-center/, `sem letra nem fundo próprios: ${th}`)
+    if (obs) assert.match(th, /class="px-2 py-2 text-left"/, 'Obs à esquerda, cabeçalho junto com o corpo')
+  }
   // As seis colunas de rede com a mesma largura.
   assert.match(thead, /v-for="p in PLATAFORMAS"[\s\S]*?w-\[128px\] min-w-\[128px\]/, 'colunas de rede com a mesma largura')
 }
@@ -168,8 +175,18 @@ assert.match(tpl, /@click\.stop="startEdit\(row, 'whatsapp_verificacao_status'\)
   assert.match(celula, /text-muted-foreground italic">sem conta/, '"sem conta" cinza itálico')
   assert.match(celula, /BadgeCheck v-if="r\.verificacao_status === 'verificado'"/, 'verificado depois do @')
   assert.match(celula, /class="absolute right-0\.5 top-0\.5 opacity-0/, '+ no canto direito, por cima')
-  assert.match(tpl, /class="h-8 hover:bg-accent\/30 align-top"/, 'linhas de 32px')
-  assert.match(tpl, /class="border rounded overflow-auto/, 'moldura com raio de 4px')
+  // M-241 (02/12/2026): sem o hover próprio da linha (o da .tabela-padrao pinta a linha inteira,
+  // a Marca fixa também) e uma moldura só, por fora (0,75px, raio 4px).
+  assert.match(tpl, /class="h-8 align-top"/, 'linhas de 32px')
+  assert.match(tpl, /class="rounded border-\[0\.75px\] overflow-auto/, 'moldura de 0,75px com raio de 4px')
+  assert.match(tpl, /<table class="tabela-padrao w-full text-xs border-collapse">/)
+  assert.match(tpl, /<th class="px-2 py-2 min-w-\[150px\] sticky left-0 z-20">Marca<\/th>/, 'Marca fixa, fundo da classe comum')
+  assert.match(tpl, /<td class="px-2 py-1\.5 sticky left-0 z-\[1\] bg-background">/, 'Marca fixa e opaca')
+  const corpoRedes = tpl.slice(tpl.indexOf('<tbody>'), tpl.indexOf('</tbody>'))
+  for (const td of corpoRedes.match(/<td\b[^>]*>/g).filter((t) => !t.includes(':colspan'))) {
+    assert.doesNotMatch(td, /border-border|hover:|font-mono|font-medium|text-center/, `sem borda, hover, mono nem letra própria: ${td}`)
+  }
+  assert.doesNotMatch(corpoRedes, /font-mono|text-\[10px\] truncate/, 'Senha e 2ª linha na letra comum')
 }
 
 // Conta que o token enxerga mas não dá pra escolher precisa DIZER por quê —

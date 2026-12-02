@@ -1484,24 +1484,28 @@ await load()
       <AlertCircle class="h-4 w-4" /> {{ error }}
     </div>
 
-    <!-- M-149: letras da Tabela de Preços (classes de Cadastros › Produtos): cabeçalho 11px
-         semibold com linha de 14px, células 12px com borda, linhas de 32px (h-8), moldura com
-         raio de 4px. As seis colunas de rede têm a mesma largura. -->
-    <div class="border rounded overflow-auto max-h-[calc(100vh-220px)]" data-tabela-redes>
-      <table class="w-full text-xs border-collapse">
-        <thead class="sticky top-0 bg-muted text-foreground z-10">
+    <!-- M-149: linhas de 32px (h-8). As seis colunas de rede têm a mesma largura.
+         M-241 (02/12/2026): tabela no padrão do tema (.tabela-padrao, globals.css): cabeçalho
+         inteiro e linha com o mouse na cor do tema (a coluna Marca, fixa, também, e segue
+         opaca), células brancas 12px/400 pretas na letra do sistema (Senha e a 2ª linha também),
+         tudo no centro e à esquerda só a Marca e a Obs (texto comprido), sem linha vertical; uma
+         moldura só, a de fora (0,75px, raio 4px). Saíram a borda, o fundo cinza, o hover da
+         linha, o negrito, o mono e o alinhamento próprios, que venciam os comuns. -->
+    <div class="rounded border-[0.75px] overflow-auto max-h-[calc(100vh-220px)]" data-tabela-redes>
+      <table class="tabela-padrao w-full text-xs border-collapse">
+        <thead class="sticky top-0 z-10">
           <tr>
             <!-- primeira coluna fixa na rolagem horizontal (companies/index.vue) -->
-            <th class="text-left px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border min-w-[150px] sticky left-0 bg-muted z-20">Marca</th>
-            <th class="text-left px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border w-[130px] min-w-[130px]">Fone / WhatsApp</th>
-            <th class="text-left px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border min-w-[110px]">
-              Usuário <span class="font-normal text-muted-foreground">(e-mail)</span>
+            <th class="px-2 py-2 min-w-[150px] sticky left-0 z-20">Marca</th>
+            <th class="px-2 py-2 w-[130px] min-w-[130px]">Fone / WhatsApp</th>
+            <th class="px-2 py-2 min-w-[110px]">
+              Usuário <span>(e-mail)</span>
             </th>
-            <th class="text-left px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border w-[90px] min-w-[90px]">Senha</th>
+            <th class="px-2 py-2 w-[90px] min-w-[90px]">Senha</th>
             <th
               v-for="p in PLATAFORMAS"
               :key="p"
-              class="px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border w-[128px] min-w-[128px] text-center"
+              class="px-2 py-2 w-[128px] min-w-[128px]"
               data-col-rede
             >
               {{ PLATAFORMA_LABELS[p] }}
@@ -1509,7 +1513,7 @@ await load()
             <th
               v-for="col in MARCA_TEXT_COLS"
               :key="col.key"
-              class="text-left px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border"
+              class="px-2 py-2 text-left"
               :class="col.th"
             >
               {{ col.label }}
@@ -1539,11 +1543,11 @@ await load()
             </td>
           </tr>
           <!-- M-149: linha de 32px (h-8); só cresce a que tem mais de uma conta numa célula. -->
-          <tr v-for="row in filteredRows" :key="row.marca.id" class="h-8 hover:bg-accent/30 align-top">
+          <tr v-for="row in filteredRows" :key="row.marca.id" class="h-8 align-top">
             <!-- marca (sticky) + miniatura do logo (20px de altura, cabe na linha de 32px).
                  z-[1]: as células de rede agora são `relative` e passariam por cima dela
                  na rolagem horizontal. -->
-            <td class="border border-border px-2 py-1.5 sticky left-0 z-[1] bg-background">
+            <td class="px-2 py-1.5 sticky left-0 z-[1] bg-background">
               <div class="flex items-center gap-1.5 group">
                 <img
                   v-if="row.marca.has_logo"
@@ -1552,7 +1556,7 @@ await load()
                   class="h-5 w-auto max-w-[36px] object-contain rounded shrink-0"
                 />
                 <span
-                  class="font-medium flex-1 truncate max-w-[160px]"
+                  class="flex-1 truncate max-w-[160px]"
                   :class="{ 'opacity-50': !row.marca.ativo }"
                   :title="row.marca.ativo ? row.marca.nome : `${row.marca.nome} (inativa)`"
                 >
@@ -1572,10 +1576,10 @@ await load()
             <!-- fone/whatsapp: número inline; ao lado, pontinho do status do
                  Meta Verified do Zap (clique → select inline); abaixo, obs
                  da verificação (protocolo/data) quando há pedido -->
-            <td class="border border-border px-2 py-1.5">
-              <div class="flex items-center gap-1">
+            <td class="px-2 py-1.5">
+              <div class="flex items-center justify-center gap-1">
                 <span
-                  class="flex-1 min-w-0 truncate px-0.5"
+                  class="flex-1 min-w-0 truncate px-0.5 text-center"
                   :class="inlineClass(row.marca.id, 'sac_fone', !row.marca.sac_fone)"
                   :title="canEdit ? 'clique para editar' : undefined"
                   @click="startEdit(row, 'sac_fone')"
@@ -1587,7 +1591,7 @@ await load()
                     type="text"
                     inputmode="tel"
                     placeholder="só dígitos"
-                    class="w-full text-xs bg-transparent outline-none"
+                    class="w-full text-xs bg-transparent outline-none text-center"
                     @blur="commitEdit"
                     @keydown.enter.prevent="commitEdit"
                     @keydown.escape.prevent="cancelEdit"
@@ -1598,7 +1602,7 @@ await load()
                   v-if="isEditing(row.marca.id, 'whatsapp_verificacao_status')"
                   :ref="setEditInputRef"
                   v-model="editValue"
-                  class="text-[11px] border rounded bg-background max-w-[100px] shrink-0"
+                  class="text-xs rounded border border-transparent bg-transparent appearance-none max-w-[100px] shrink-0 focus:border-input focus:outline-none"
                   @click.stop
                   @change="commitEdit"
                   @blur="commitEdit"
@@ -1626,7 +1630,7 @@ await load()
               </div>
               <div
                 v-if="row.marca.whatsapp_verificacao_status !== 'nao_solicitado' || isEditing(row.marca.id, 'whatsapp_verificacao_obs')"
-                class="mt-0.5 text-[10px] truncate max-w-[130px] px-0.5"
+                class="mx-auto mt-0.5 truncate max-w-[130px] px-0.5"
                 :class="inlineClass(row.marca.id, 'whatsapp_verificacao_obs', !row.marca.whatsapp_verificacao_obs)"
                 :title="row.marca.whatsapp_verificacao_obs || (canEdit ? 'obs da verificação (protocolo / data / etapa)' : undefined)"
                 @click="startEdit(row, 'whatsapp_verificacao_obs')"
@@ -1637,7 +1641,7 @@ await load()
                   v-model="editValue"
                   type="text"
                   placeholder="protocolo / data"
-                  class="w-full text-[10px] bg-transparent outline-none"
+                  class="w-full text-xs bg-transparent outline-none text-center"
                   @blur="commitEdit"
                   @keydown.enter.prevent="commitEdit"
                   @keydown.escape.prevent="cancelEdit"
@@ -1647,9 +1651,9 @@ await load()
             </td>
 
             <!-- usuário = e-mail do SAC (inline; truncate + title) -->
-            <td class="border border-border px-2 py-1.5">
+            <td class="px-2 py-1.5">
               <div
-                class="max-w-[170px] truncate px-0.5"
+                class="mx-auto max-w-[170px] truncate px-0.5"
                 :class="inlineClass(row.marca.id, 'sac_email', !row.marca.sac_email)"
                 :title="row.marca.sac_email || (canEdit ? 'clique para editar' : undefined)"
                 @click="startEdit(row, 'sac_email')"
@@ -1660,7 +1664,7 @@ await load()
                   v-model="editValue"
                   type="email"
                   autocomplete="off"
-                  class="w-full text-xs bg-transparent outline-none"
+                  class="w-full text-xs bg-transparent outline-none text-center"
                   @blur="commitEdit"
                   @keydown.enter.prevent="commitEdit"
                   @keydown.escape.prevent="cancelEdit"
@@ -1670,10 +1674,10 @@ await load()
             </td>
 
             <!-- senha da marca: mascarada; olho/copiar/lápis no hover (edit) -->
-            <td class="border border-border px-2 py-1.5">
-              <div class="flex items-center gap-1 group">
+            <td class="px-2 py-1.5">
+              <div class="flex items-center justify-center gap-1 group">
                 <span
-                  class="flex-1 font-mono whitespace-nowrap"
+                  class="flex-1 whitespace-nowrap text-center"
                   :class="{ 'text-muted-foreground': !row.marca.has_sac_senha }"
                 >
                   {{ row.marca.has_sac_senha ? (revealed.has(row.marca.id) ? (revealedSenhas.get(row.marca.id) || '••••') : '••••') : '—' }}
@@ -1715,7 +1719,7 @@ await load()
                  fundo, arredondado nem recuo), uma conta por linha, sem quebrar; ao passar o
                  mouse, sublinhado. A caixa de 112px deixa as seis colunas com a mesma largura
                  (128px com o recuo). O "+" fica no canto direito, por cima, sem ocupar espaço. -->
-            <td v-for="p in PLATAFORMAS" :key="p" class="relative border border-border px-2 py-1.5 text-center group" data-celula-rede>
+            <td v-for="p in PLATAFORMAS" :key="p" class="relative px-2 py-1.5 group" data-celula-rede>
               <div class="mx-auto flex w-[112px] flex-col items-center">
                 <button
                   v-for="r in row.cells[p] || []"
@@ -1759,7 +1763,7 @@ await load()
             </td>
 
             <!-- obs (da marca; inline). M-149: Função e Tipo saíram da tela. -->
-            <td v-for="col in MARCA_TEXT_COLS" :key="col.key" class="border border-border px-2 py-1.5">
+            <td v-for="col in MARCA_TEXT_COLS" :key="col.key" class="px-2 py-1.5 text-left">
               <div
                 class="px-0.5"
                 :class="[col.truncate ? `${col.truncate} truncate` : '', inlineClass(row.marca.id, col.key, !row.marca[col.key])]"

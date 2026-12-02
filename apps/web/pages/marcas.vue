@@ -116,8 +116,8 @@ const COLS: Col[] = [
   { kind: 'text', key: 'dominio', label: 'Domínio', th: 'min-w-[140px]', truncate: true },
   { kind: 'text', key: 'dono_dominio', label: 'Dono' },
   { kind: 'validade', key: 'dominio_validade', label: 'Validade domínio', th: 'whitespace-nowrap' },
-  { kind: 'ativo', key: 'ativo', label: 'Ativo', th: 'text-center w-16' },
-  { kind: 'acoes', key: 'acoes', label: '', th: 'w-20 text-right whitespace-nowrap' },
+  { kind: 'ativo', key: 'ativo', label: 'Ativo', th: 'w-16' },
+  { kind: 'acoes', key: 'acoes', label: '', th: 'w-20 whitespace-nowrap' },
 ]
 
 const { api } = useApi()
@@ -797,18 +797,23 @@ async function removeLogo() {
       <AlertCircle class="h-4 w-4" /> {{ error }}
     </div>
 
-    <!-- Letras de Cadastros › Produtos (P-135): cabeçalho 11px semibold na cor do texto sobre o
-         cinza, células 12px (recuo 6px 8px), linhas de 32px e moldura com raio 4px. Os menus do
-         INPI e da Classe vão para o <body> (PopoverPortal): a moldura não os corta; o botão da célula
-         é a âncora (o menu abre 6px abaixo dele = logo abaixo da célula). -->
-    <div class="border rounded overflow-auto max-h-[calc(100vh-220px)]">
-      <table class="w-full text-sm border-collapse">
-        <thead class="sticky top-0 bg-muted z-10">
+    <!-- Células com recuo 6px 8px, linhas de 32px. Os menus do INPI e da Classe vão para o <body>
+         (PopoverPortal): a moldura não os corta; o botão da célula é a âncora (o menu abre 6px
+         abaixo dele = logo abaixo da célula).
+         M-241 (02/12/2026): tabela no padrão do tema (.tabela-padrao, globals.css): cabeçalho e
+         linha com o mouse na cor do tema, células brancas 12px/400 pretas (Senha sem mono), tudo
+         no centro e só a 1ª coluna (Marca) à esquerda, sem linha vertical; uma moldura só, a de
+         fora (0,75px, raio 4px). Saíram a borda, o fundo cinza, o hover, o negrito, o cinza e o
+         alinhamento próprios das células, que venciam os comuns. Ficam o contorno azul de
+         edição, o verde ao gravar, a validade vermelha/âmbar e os selos de Ativo. -->
+    <div class="rounded border-[0.75px] overflow-auto max-h-[calc(100vh-220px)]">
+      <table class="tabela-padrao w-full text-sm border-collapse">
+        <thead class="sticky top-0 z-10">
           <tr>
             <th
               v-for="col in COLS"
               :key="col.key"
-              class="text-left px-2 py-2 text-[11px] font-semibold leading-[14px] text-foreground border-b border-border"
+              class="px-2 py-2"
               :class="col.th"
             >{{ col.label }}</th>
           </tr>
@@ -825,12 +830,12 @@ async function removeLogo() {
             </td>
           </tr>
 
-          <tr v-for="row in filtered" :key="row.id" class="h-8 hover:bg-accent/30" :data-marca="row.nome">
+          <tr v-for="row in filtered" :key="row.id" class="h-8" :data-marca="row.nome">
             <template v-for="col in COLS" :key="col.key">
               <!-- texto editável inline (nome, usuário, e-mail, domínios, dono) -->
               <td
                 v-if="col.kind === 'text'"
-                class="border border-border px-2 py-1.5 text-xs"
+                class="px-2 py-1.5"
                 :class="[
                   col.truncate ? 'max-w-[240px]' : '',
                   canEdit ? 'cursor-pointer' : '',
@@ -848,10 +853,11 @@ async function removeLogo() {
                   :ref="setEditInputRef"
                   v-model="editValue" type="text"
                   class="w-full text-xs bg-transparent outline-none"
+                  :class="col.key === 'nome' ? undefined : 'text-center'"
                   @blur="commitEdit" @keydown.enter.prevent="commitEdit" @keydown.escape.prevent="cancelEdit"
                 />
                 <!-- Marca: miniatura do logo antes do nome (só quando tem; 20px para a linha ficar em 32px) -->
-                <span v-else-if="col.key === 'nome'" class="flex items-center gap-1.5 font-medium">
+                <span v-else-if="col.key === 'nome'" class="flex items-center gap-1.5">
                   <img
                     v-if="row.has_logo"
                     :src="logoSrc(row)"
@@ -872,7 +878,7 @@ async function removeLogo() {
                    cor. Com edit, o clique abre logo abaixo da célula as duas caixinhas (escolha única). -->
               <td
                 v-else-if="col.kind === 'inpi'"
-                class="border border-border px-2 py-1.5 text-xs font-normal text-foreground"
+                class="px-2 py-1.5"
                 :class="{
                   'ring-2 ring-blue-500 ring-inset': inpiAberto === row.id,
                   'bg-emerald-50 dark:bg-emerald-900/20': isFlashed(row.id, 'inpi_status'),
@@ -881,7 +887,7 @@ async function removeLogo() {
               >
                 <PopoverRoot v-if="canEdit" :open="inpiAberto === row.id" @update:open="(v) => abrirInpi(row, v)">
                   <PopoverTrigger as-child>
-                    <button type="button" class="block w-full text-left font-normal" :title="`INPI de ${row.nome}`" data-acao="inpi">
+                    <button type="button" class="block w-full text-center" :title="`INPI de ${row.nome}`" data-acao="inpi">
                       {{ inpiTexto(row.inpi_status) }}
                     </button>
                   </PopoverTrigger>
@@ -901,7 +907,7 @@ async function removeLogo() {
                       >
                         <input
                           type="checkbox"
-                          class="size-4 shrink-0"
+                          class="size-4 shrink-0 accent-primary"
                           :checked="row.inpi_status === o.valor"
                           :data-valor="o.valor"
                           @change="escolherInpi(row, o.valor)"
@@ -918,7 +924,7 @@ async function removeLogo() {
                    quebrar linha. Com edit, o clique abre a grade 1–45 (até 6); cada caixinha grava. -->
               <td
                 v-else-if="col.kind === 'classes'"
-                class="border border-border px-2 py-1.5 text-xs font-normal text-foreground whitespace-nowrap"
+                class="px-2 py-1.5 whitespace-nowrap"
                 :class="{
                   'ring-2 ring-blue-500 ring-inset': classesAberto === row.id,
                   'bg-emerald-50 dark:bg-emerald-900/20': isFlashed(row.id, 'classes_inpi'),
@@ -927,7 +933,7 @@ async function removeLogo() {
               >
                 <PopoverRoot v-if="canEdit" :open="classesAberto === row.id" @update:open="(v) => abrirClasses(row, v)">
                   <PopoverTrigger as-child>
-                    <button type="button" class="block w-full text-left font-normal whitespace-nowrap" :title="`Classes do INPI de ${row.nome}`" data-acao="classes">
+                    <button type="button" class="block w-full text-center whitespace-nowrap" :title="`Classes do INPI de ${row.nome}`" data-acao="classes">
                       {{ classesTexto(row.classes_inpi) }}
                     </button>
                   </PopoverTrigger>
@@ -952,7 +958,7 @@ async function removeLogo() {
                         >
                           <input
                             type="checkbox"
-                            class="size-4 shrink-0"
+                            class="size-4 shrink-0 accent-primary"
                             :checked="(row.classes_inpi ?? []).includes(n)"
                             :disabled="classeTravada(row, n)"
                             :data-classe="n"
@@ -968,10 +974,10 @@ async function removeLogo() {
               </td>
 
               <!-- senha: nunca inline; olho/copiar só com edit (GET /senha exige edit) -->
-              <td v-else-if="col.kind === 'senha'" class="border border-border px-2 py-1.5 text-xs">
-                <div class="flex items-center gap-1 group">
+              <td v-else-if="col.kind === 'senha'" class="px-2 py-1.5">
+                <div class="flex items-center justify-center gap-1 group">
                   <span
-                    class="truncate flex-1 font-mono"
+                    class="truncate flex-1 text-center"
                     :class="{ 'text-muted-foreground': !row.has_senha }"
                   >
                     {{ row.has_senha ? (revealed.has(row.id) ? (revealedPasswords.get(row.id) || '••••') : '••••••••') : '—' }}
@@ -1002,7 +1008,7 @@ async function removeLogo() {
               <!-- validade do domínio: vermelho vencida, âmbar < 90 dias; edita no modal -->
               <td
                 v-else-if="col.kind === 'validade'"
-                class="border border-border px-2 py-1.5 text-xs whitespace-nowrap"
+                class="px-2 py-1.5 whitespace-nowrap"
                 :class="validadeClass(row.dominio_validade)"
                 :title="row.dominio_validade ? `${daysUntil(row.dominio_validade)} dia(s)` : ''"
               >
@@ -1010,7 +1016,7 @@ async function removeLogo() {
               </td>
 
               <!-- ativo: botão-pill do SegmentRow (toggle PATCH {ativo}) -->
-              <td v-else-if="col.kind === 'ativo'" class="border border-border px-2 py-1.5 text-center">
+              <td v-else-if="col.kind === 'ativo'" class="px-2 py-1.5">
                 <button
                   v-if="canEdit"
                   type="button"
@@ -1030,7 +1036,7 @@ async function removeLogo() {
               </td>
 
               <!-- ações: lápis abre o modal, lixeira exclui (cascateia nas redes sociais e nos e-mails) -->
-              <td v-else-if="col.kind === 'acoes'" class="border border-border px-1 py-1 text-right whitespace-nowrap">
+              <td v-else-if="col.kind === 'acoes'" class="px-1 py-1 whitespace-nowrap">
                 <button
                   v-if="canEdit"
                   type="button"

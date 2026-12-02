@@ -158,7 +158,9 @@ const script = descriptor.scriptSetup.content
   const botoes = [...barra.matchAll(/<button\b[^>]*>/g)].map((m) => m[0])
   assert.equal(botoes.length, 4)
   for (const b of botoes) assert.match(b, /class="btn btn-sm (btn-ghost |btn-primary )?h-7 py-0"/, 'btn btn-sm h-7 py-0 (12px/500, 28px)')
-  assert.match(barra, /<button\s+type="button"\s+class="btn btn-sm h-7 py-0"\s+:class="\{ 'border-blue-400': filtroLigado \}"\s+data-acao="layout"\s*>\s*Layout\s*<ChevronDown class="h-3 w-3 ml-1" \/>/, 'Layout ▾ com a borda azul quando filtra')
+  // M-241 (02/12/2026): filtro ligado CHEIO na cor da aba ativa (fundo e borda --primary).
+  assert.match(barra, /<button\s+type="button"\s+class="btn btn-sm h-7 py-0"\s+:class="\{ 'border-primary bg-primary text-primary-foreground hover:bg-primary\/90 hover:text-primary-foreground': filtroLigado \}"\s+data-acao="layout"\s*>\s*Layout\s*<ChevronDown class="h-3 w-3 ml-1" \/>/, 'Layout ▾ cheio na cor do tema quando filtra')
+  assert.doesNotMatch(barra, /border-blue-400/)
   assert.match(barra, /<button\s+class="btn btn-sm h-7 py-0"\s+:disabled="!linhas\.length"\s+title="Baixar todas as informações desta tabela"\s+data-acao="excel"\s+@click="baixarExcel"\s*>\s*<Download class="h-4 w-4 mr-1" \/> Excel/)
   assert.match(barra, /<button class="btn btn-sm btn-ghost h-7 py-0" :disabled="loading" data-acao="atualizar" @click="load">\s*<RefreshCw[^>]*\/> Atualizar/)
   assert.match(barra, /<button v-if="podeEditar" class="btn btn-sm btn-primary h-7 py-0" data-acao="novo-cadastro" @click="abrirCadastro\(\)">\s*<Plus /, '+ Novo cadastro azul, só para quem mexe')
@@ -167,19 +169,23 @@ const script = descriptor.scriptSetup.content
   assert.match(acoes, /align="end"/)
   assert.match(acoes, /data-menu-layout[\s\S]{0,40}class="z-\[70\] max-w-\[calc\(100vw-16px\)\][^"]*rounded-md border bg-background p-2 shadow-lg"/)
   assert.match(acoes, /class="px-1 pb-1 text-\[11px\] font-semibold">\{\{ f\.titulo \}\}/)
-  assert.equal((acoes.match(/text-\[rgb\(36,99,235\)\]/g) || []).length, 2, 'Marcar todas · Limpar em azul')
+  // M-241: Marcar todas · Limpar na cor do tema (text-primary = --tema-texto); caixinhas accent-primary.
+  assert.equal((acoes.match(/class="text-primary hover:underline"/g) || []).length, 2, 'Marcar todas · Limpar na cor do tema')
+  assert.doesNotMatch(acoes, /rgb\(36,99,235\)/)
+  assert.match(acoes, /type="checkbox"\s+class="size-4 shrink-0 accent-primary"\s+:checked="marcado\(f\.campo, v\)"/)
   assert.match(acoes, />Marcar todas<\/button>\s*<span class="text-muted-foreground">·<\/span>\s*<button[\s\S]{0,400}>Limpar<\/button>/)
-  // A tabela: cabeçalho 11px/600 em cinza-claro; as colunas do pedido, nesta ordem.
+  // A tabela: as colunas do pedido, nesta ordem. M-241 (02/12/2026): no padrão do tema
+  // (.tabela-padrao): cabeçalho e linha com o mouse na cor do tema, tudo no centro e só a 1ª
+  // coluna à esquerda, sem linha vertical, uma moldura só (0,75px, raio 4px).
   const ths = [...tpl.matchAll(/<th\b[^>]*>([^<]*)<\/th>/g)]
   assert.deepEqual(ths.map((m) => m[1]), [
     'Situação de origem', 'Situação de destino', 'Estornar contas', 'Estornar estoque', 'Lançar estoque', 'Status', 'Ações',
   ])
-  for (const m of ths) assert.match(m[0], /text-\[11px\] font-semibold leading-\[14px\]/, 'cabeçalho 11px/600')
-  for (const m of ths.slice(2, 5)) assert.match(m[0], /class="text-center /, 'as ações centralizadas')
-  assert.match(tpl, /<thead class="sticky top-0 bg-muted z-10">/, 'fundo cinza-claro')
-  assert.match(tpl, /<div class="border rounded-lg overflow-auto max-h-\[calc\(100vh-220px\)\] max-w-5xl" data-tabela-transicoes>/, 'a moldura do molde')
+  for (const m of ths) assert.match(m[0], /<th class="px-2 py-2">/, 'cabeçalho só com o recuo (letra, cor e alinhamento da classe comum)')
+  assert.match(tpl, /<thead class="sticky top-0 z-10">/, 'sem o fundo cinza')
+  assert.match(tpl, /<div class="rounded border-\[0\.75px\] overflow-auto max-h-\[calc\(100vh-220px\)\] max-w-5xl" data-tabela-transicoes>/, 'uma moldura só, por fora')
   // Simetria: table-fixed; as duas situações sem largura (dividem o resto); as três ações iguais.
-  assert.match(tpl, /<table class="w-full min-w-\[840px\] table-fixed text-sm border-collapse">/)
+  assert.match(tpl, /<table class="tabela-padrao w-full min-w-\[840px\] table-fixed text-sm border-collapse">/)
   const cols = [...tpl.matchAll(/<col\b([^>]*)\/>/g)].map((m) => m[1].trim())
   assert.deepEqual(cols, [
     'data-coluna="origem"', 'data-coluna="destino"',
@@ -188,15 +194,16 @@ const script = descriptor.scriptSetup.content
   ])
   const linha = tpl.slice(tpl.indexOf('<tr\n            v-for="t in transicoesVisiveis"'), tpl.indexOf('</tr>', tpl.indexOf('v-for="t in transicoesVisiveis"')))
   assert.ok(linha.length > 0, 'as linhas vêm de transicoesVisiveis')
-  assert.match(linha, /class="h-8 hover:bg-accent\/30"/, 'linha de 32px')
+  assert.match(linha, /class="h-8"\s/, 'linha de 32px, sem hover próprio')
   assert.match(linha, /:title="dicaUsos\(t\)"/, 'a dica da linha')
-  assert.equal((linha.match(/class="border border-border px-2 py-1 text-xs/g) || []).length, 6, 'células 12px com borda')
+  assert.equal((linha.match(/<td\s+class="px-[12] py-1[ "]/g) || []).length, 7, 'células só com o recuo')
+  for (const td of linha.match(/<td\b[^>]*>/g)) assert.doesNotMatch(td, /border|text-xs|text-center|text-left/, td)
   const caixas = [...linha.matchAll(/<input\b[^>]*>/g)].map((m) => m[0])
   assert.equal(caixas.length, 3, 'uma caixinha por ação')
   for (const [k, campo] of ['estornar_contas', 'estornar_estoque', 'lancar_estoque'].entries()) {
-    assert.match(caixas[k], new RegExp(`type="checkbox"\\s+class="size-4 align-middle pointer-events-none"\\s+:checked="t\\.${campo}"\\s+tabindex="-1"\\s+aria-disabled="true"[\\s\\S]*@click\\.prevent`), `${campo}: caixinha de 16px só de ver (sem clique nem foco)`)
+    assert.match(caixas[k], new RegExp(`type="checkbox"\\s+class="size-4 align-middle pointer-events-none accent-primary"\\s+:checked="t\\.${campo}"\\s+tabindex="-1"\\s+aria-disabled="true"[\\s\\S]*@click\\.prevent`), `${campo}: caixinha de 16px só de ver (sem clique nem foco)`)
   }
-  assert.equal((linha.match(/class="border border-border px-2 py-1 text-xs text-center" data-coluna="(estornar_contas|estornar_estoque|lancar_estoque)"/g) || []).length, 3, 'no meio da célula')
+  assert.equal((linha.match(/class="px-2 py-1" data-coluna="(estornar_contas|estornar_estoque|lancar_estoque)"/g) || []).length, 3, 'no meio da célula (centro da .tabela-padrao)')
   assert.match(linha, /data-coluna="status"\s*>\{\{ statusTexto\(t\) \}\}<\/td>/, 'Status em texto')
   assert.match(linha, /<div v-if="podeEditar" class="flex gap-0\.5 justify-center">[\s\S]*title="Editar"[\s\S]*<Pencil[\s\S]*title="Excluir"[\s\S]*<Trash2/, 'lápis e lixeira, só para quem mexe')
   assert.match(tpl, /<tr v-else-if="!transicoesVisiveis\.length" data-aviso="sem-linhas-filtro">\s*<td colspan="7"[^>]*>Nenhuma transição com estes filtros\.<\/td>/)
@@ -311,25 +318,25 @@ const tabelaDe = (h) => h.slice(h.indexOf('data-tabela-transicoes'), h.indexOf('
     assert.match(h, /<h1 class="page-header-title text-xl sm:text-\[22px\] font-semibold[^"]*">Pedidos transições<\/h1>/, 'título 22px/600')
     assert.doesNotMatch(h, /page-header-description/, 'sem frase')
     const tab = tabelaDe(h)
-    const linhasHtml = [...tab.matchAll(/<tr class="h-8 hover:bg-accent\/30"[^>]*data-transicao="([^"]+)"/g)].map((m) => m[1].replace(/&gt;/g, '>'))
+    const linhasHtml = [...tab.matchAll(/<tr class="h-8"[^>]*data-transicao="([^"]+)"/g)].map((m) => m[1].replace(/&gt;/g, '>'))
     assert.deepEqual(linhasHtml, pares(estado.linhas), 'as 38 na tela, na ordem')
     // Os números da carga: 36 Ativas, 1 Estornar contas, 9 Estornar estoque, 6 Lançar estoque.
-    const marcadas = (campo) => (tab.match(new RegExp(`data-coluna="${campo}"><input type="checkbox" class="size-4 align-middle pointer-events-none" checked tabindex="-1" aria-disabled="true"`, 'g')) || []).length
+    const marcadas = (campo) => (tab.match(new RegExp(`data-coluna="${campo}"><input type="checkbox" class="size-4 align-middle pointer-events-none accent-primary" checked tabindex="-1" aria-disabled="true"`, 'g')) || []).length
     assert.equal(marcadas('estornar_contas'), 1)
     assert.equal(marcadas('estornar_estoque'), 9)
     assert.equal(marcadas('lancar_estoque'), 6)
-    assert.equal((tab.match(/<input type="checkbox" class="size-4 align-middle pointer-events-none"( checked)? tabindex="-1" aria-disabled="true"/g) || []).length, 38 * 3, 'todas só de ver')
+    assert.equal((tab.match(/<input type="checkbox" class="size-4 align-middle pointer-events-none accent-primary"( checked)? tabindex="-1" aria-disabled="true"/g) || []).length, 38 * 3, 'todas só de ver')
     assert.equal((tab.match(/data-coluna="status">Ativa<\/td>/g) || []).length, 36)
-    assert.equal((tab.match(/class="border border-border px-2 py-1 text-xs text-muted-foreground" data-coluna="status">Inativa<\/td>/g) || []).length, 2)
+    assert.equal((tab.match(/class="px-2 py-1 text-muted-foreground" data-coluna="status">Inativa<\/td>/g) || []).length, 2)
     const semAcao = estado.linhas.filter((t) => !t.estornar_contas && !t.estornar_estoque && !t.lancar_estoque)
     assert.equal(semAcao.length, 23, '23 sem ação')
     assert.match(tab, /aria-label="Estornar contas: Sim"/)
     // A dica pelo histórico.
-    assert.match(tab, /<tr class="h-8 hover:bg-accent\/30" title="Usada 455 vezes de 15\/10\/2026 a 29\/11\/2026" data-transicao="Aguardando Cancelamento → Atendido"/)
+    assert.match(tab, /<tr class="h-8" title="Usada 455 vezes de 15\/10\/2026 a 29\/11\/2026" data-transicao="Aguardando Cancelamento → Atendido"/)
     assert.match(tab, /title="Usada 1 vez, em 02\/11\/2026" data-transicao="Aguardando Cancelamento → Em aberto"/)
     assert.match(tab, /title="Usada 1\.462 vezes de 15\/10\/2026 a 29\/11\/2026" data-transicao="Atendido → Em aberto"/)
     assert.match(tab, /title="Usada 3 vezes em 28\/11\/2026" data-transicao="Aguardando Devolução → Manutenção"/)
-    assert.match(tab, /<tr class="h-8 hover:bg-accent\/30" data-transicao="Cancelado → Atendido"/, 'sem uso, sem dica')
+    assert.match(tab, /<tr class="h-8" data-transicao="Cancelado → Atendido"/, 'sem uso, sem dica')
     // Quem mexe: lápis e lixeira em cada linha e o + Novo cadastro.
     assert.equal((tab.match(/data-acao="editar"/g) || []).length, 38)
     assert.equal((tab.match(/data-acao="excluir"/g) || []).length, 38)
@@ -424,9 +431,9 @@ const tabelaDe = (h) => h.slice(h.indexOf('data-tabela-transicoes'), h.indexOf('
     // Status: só as Inativas.
     estado.alternarFiltro('status', 'Ativa', false)
     assert.deepEqual(vis(), ['Em aberto → Atendido', 'Em andamento → Em digitação'])
-    assert.equal(estado.filtroLigado, true, 'filtrado: borda azul')
+    assert.equal(estado.filtroLigado, true, 'filtrado: cheio na cor do tema')
     let h = await html()
-    assert.match(h, /class="btn btn-sm h-7 py-0 border-blue-400" data-acao="layout"/)
+    assert.match(h, /class="btn btn-sm h-7 py-0 border-primary bg-primary text-primary-foreground hover:bg-primary\/90 hover:text-primary-foreground" data-acao="layout"/)
     // + Lançar estoque "Sim": as duas Inativas, só a que lança estoque.
     estado.alternarFiltro('lancar_estoque', 'Não', false)
     assert.deepEqual(vis(), ['Em aberto → Atendido'])

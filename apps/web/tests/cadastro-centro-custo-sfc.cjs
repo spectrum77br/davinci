@@ -78,11 +78,12 @@ const script = descriptor.scriptSetup.content
   const ths = [...tpl.matchAll(/<th\b[^>]*>([^<]*)<\/th>/g)]
   // M-136: "Tabela de contas" antes de Ações, sem a coluna Tipo. M-153: "Tabela de Preços" entre Nome e ela.
   assert.deepEqual(ths.map((m) => m[1]), ['Nome', 'Tabela de Preços', 'Tabela de contas', 'Ações'], 'sem a coluna Tipo')
-  for (const m of ths) assert.match(m[0], /text-\[11px\] font-semibold leading-\[14px\]/, 'cabeçalho 11px semibold')
-  assert.match(ths[1][0], /class="text-center /, 'Tabela de Preços com o cabeçalho centralizado')
+  // M-241 (02/12/2026): cabeçalho da .tabela-padrao (11px/700 na cor do tema, no centro e o Nome à
+  // esquerda): no <th> só o recuo.
+  for (const m of ths) assert.match(m[0], /<th class="px-2 py-2">/, 'cabeçalho só com o recuo')
   // Larguras: table-fixed; Tabela de Preços com 144px; Nome e Tabela de contas sem largura (dividem o
   // resto em partes iguais); Ações com 80px.
-  assert.match(tpl, /<table class="w-full table-fixed text-sm border-collapse">/)
+  assert.match(tpl, /<table class="tabela-padrao w-full table-fixed text-sm border-collapse">/)
   const cols = [...tpl.matchAll(/<col\b([^>]*)\/>/g)].map((m) => m[1].trim())
   assert.deepEqual(cols, ['', 'class="w-[144px]" data-coluna="tabela-precos"', '', 'class="w-20"'])
   const thClasse = (i) => ths[i][0].match(/class="([^"]*)"/)[1]
@@ -90,13 +91,14 @@ const script = descriptor.scriptSetup.content
   for (const m of ths) assert.doesNotMatch(m[0], /\bw-/, 'as larguras ficam no colgroup')
   const linha = tpl.slice(tpl.indexOf('<tr v-for="c in centrosAZ"'), tpl.indexOf('</tr>', tpl.indexOf('<tr v-for="c in centrosAZ"')))
   assert.ok(linha.length > 0, 'as linhas em A–Z (centrosAZ)')
-  assert.match(linha, /class="h-8 /, 'linhas da mesma altura')
-  assert.equal((linha.match(/class="border border-border [^"]*text-xs/g) || []).length, 3, 'Nome, Tabela de Preços e Tabela de contas em text-xs com borda')
+  assert.match(linha, /class="h-8" /, 'linhas da mesma altura, sem hover próprio')
+  // M-241: sem borda, letra, negrito nem alinhamento próprios nas células (os da .tabela-padrao).
+  for (const td of linha.match(/<td\b[^>]*>/g)) assert.doesNotMatch(td, /border|text-xs|font-medium|text-left|text-center/, td)
   // M-153: a caixinha de 16px no meio da célula; travada nos fixos, para quem não é admin e enquanto grava.
   const caixa = linha.match(/<td [^>]*data-coluna="tabela-precos"[^>]*>([\s\S]*?)<\/td>/)
   assert.ok(caixa, 'célula da Tabela de Preços')
-  assert.match(caixa[0], /class="border border-border px-2 py-1 text-xs text-center"/)
-  assert.match(caixa[1], /type="checkbox"\s+class="size-4 align-middle"/)
+  assert.match(caixa[0], /class="px-2 py-1"/)
+  assert.match(caixa[1], /type="checkbox"\s+class="size-4 align-middle accent-primary"/, 'caixinha na cor do tema')
   assert.match(caixa[1], /:checked="!!c\.tabela_precos"/)
   assert.match(caixa[1], /:disabled="tabelaTravada\(c\)"/)
   assert.match(caixa[1], /@change="alternarTabela\(c, \$event\)"/)
@@ -105,7 +107,7 @@ const script = descriptor.scriptSetup.content
   const celula = linha.match(/<td [^>]*data-coluna="tabela-contas"[^>]*>([\s\S]*?)<\/td>/)
   assert.ok(celula, 'célula da Tabela de contas')
   assert.equal(celula[1], "{{ c.tabela_contas || '—' }}")
-  assert.match(celula[0], /class="border border-border px-2 py-1 text-xs font-medium text-left truncate"/, 'as letras da coluna Nome')
+  assert.match(celula[0], /class="px-2 py-1 truncate"/, 'a letra comum, no centro')
   assert.doesNotMatch(celula[0], /@click|<input|<select|<a |NuxtLink|v-model/)
   // + Novo cadastro e lápis continuam só com o nome.
   const janela = tpl.slice(tpl.indexOf('data-janela="cadastro"'), tpl.indexOf('data-janela="excluir"'))
@@ -121,18 +123,16 @@ const script = descriptor.scriptSetup.content
   ]) {
     assert.ok(tpl.includes(trecho) && produtos.includes(trecho), trecho)
   }
-  // M-209 (01/12/2026): a tabela de Cadastros › Produtos foi para o visual da Tabela de Preços
-  // (moldura rounded, cabeçalho branco); esta sub-aba fica em outro arquivo e NÃO muda: segue com a
-  // moldura rounded-lg e o cabeçalho cinza.
+  // M-241 (02/12/2026): esta tabela e a de Cadastros › Produtos no mesmo padrão do tema: uma
+  // moldura só, por fora (0,75px, raio 4px), e o thead sem fundo próprio (o cabeçalho vem da
+  // .tabela-padrao).
   for (const trecho of [
-    '<div class="border rounded-lg overflow-auto max-h-[calc(100vh-220px)] max-w-3xl">',
-    '<thead class="sticky top-0 bg-muted z-10">',
+    '<div class="rounded border-[0.75px] overflow-auto max-h-[calc(100vh-220px)] max-w-3xl">',
+    '<thead class="sticky top-0 z-10">',
   ]) {
     assert.ok(tpl.includes(trecho), trecho)
-    assert.ok(!produtos.includes(trecho), `Cadastros › Produtos mudou (M-209): ${trecho}`)
+    assert.ok(produtos.includes(trecho), `Cadastros › Produtos: ${trecho}`)
   }
-  assert.ok(produtos.includes('<div class="border rounded overflow-auto max-h-[calc(100vh-220px)] max-w-3xl">'))
-  assert.ok(produtos.includes('<thead class="sticky top-0 bg-background z-10">'))
   // Lápis de um fixo: o aviso e o campo travado, sem Salvar.
   assert.match(tpl, /v-if="cadEditando\?\.fixo"[\s\S]{0,300}data-aviso="fixo"[\s\S]{0,40}\{\{ MSG_FIXO \}\}/)
   assert.match(tpl, /:disabled="cadEditando\?\.fixo"/)

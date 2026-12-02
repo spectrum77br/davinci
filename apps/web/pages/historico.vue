@@ -288,16 +288,18 @@ async function mudarAcesso(p: PessoaAcesso, ev: Event) {
       </template>
     </PageHeader>
 
+    <!-- M-241 (02/12/2026): Alterações | Envios Threema no padrão das abas do tema (globals.css:
+         .abas-padrao, .aba-padrao e .aba-ativa): botões de 34px, a ativa na cor do tema. -->
     <div class="mb-3">
-      <div class="inline-flex rounded-md border p-px text-sm" role="tablist" aria-label="O que mostrar no Histórico">
+      <div class="abas-padrao" role="tablist" aria-label="O que mostrar no Histórico">
         <button
           v-for="o in ([['alteracoes', 'Alterações'], ['threema', 'Envios Threema']] as const)"
           :key="o[0]"
           type="button"
           role="tab"
-          class="rounded px-3 py-1.5"
+          class="aba-padrao"
           :aria-selected="ver === o[0]"
-          :class="ver === o[0] ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:text-foreground'"
+          :class="{ 'aba-ativa': ver === o[0] }"
           @click="trocarVer(o[0])"
         >
           {{ o[1] }}
@@ -345,16 +347,21 @@ async function mudarAcesso(p: PessoaAcesso, ev: Event) {
 
     <div v-if="erro" class="mb-3 rounded-md border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-700">{{ erro }}</div>
 
-    <div class="table-card overflow-x-auto">
-      <table class="w-full text-sm">
+    <!-- M-241 (02/12/2026): sai a .table-card (a moldura fica: uma só, 0,75px, raio 4px) e a tabela
+         vai para o padrão do tema (.tabela-padrao, globals.css): cabeçalho e linha com o mouse na
+         cor do tema, células brancas 12px/400 pretas (a 2ª linha também), tudo no centro (o Quando
+         também: é data) e à esquerda o O que e o Antes → Depois (textos compridos), só o traço
+         horizontal. Recuos de antes (12px × 10px). O antes riscado e as cores do verbo ficam. -->
+    <div class="rounded border-[0.75px] bg-card overflow-x-auto">
+      <table class="tabela-padrao w-full text-sm">
         <thead>
           <tr>
-            <th class="text-left whitespace-nowrap">Quando</th>
-            <th class="text-left">Quem</th>
-            <th class="text-left">Tela</th>
-            <th class="text-left">O que</th>
-            <th class="text-left">Antes → Depois</th>
-            <th />
+            <th class="px-3 py-2.5 whitespace-nowrap text-center">Quando</th>
+            <th class="px-3 py-2.5">Quem</th>
+            <th class="px-3 py-2.5">Tela</th>
+            <th class="px-3 py-2.5 text-left">O que</th>
+            <th class="px-3 py-2.5 text-left">Antes → Depois</th>
+            <th class="px-3 py-2.5" />
           </tr>
         </thead>
         <tbody>
@@ -367,33 +374,33 @@ async function mudarAcesso(p: PessoaAcesso, ev: Event) {
           <tr
             v-for="e in itens"
             :key="e.id"
-            class="cursor-pointer hover:bg-muted/40"
+            class="cursor-pointer"
             @click="abrir(e)"
           >
-            <td class="whitespace-nowrap text-muted-foreground" :title="fmtCompleta(e.criado_em)">{{ fmtRel(e.criado_em) }}</td>
-            <td class="whitespace-nowrap">
+            <td class="px-3 py-2.5 whitespace-nowrap text-center" :title="fmtCompleta(e.criado_em)">{{ fmtRel(e.criado_em) }}</td>
+            <td class="px-3 py-2.5 whitespace-nowrap">
               {{ e.ator || '—' }}
               <span v-if="e.via === 'claude'" class="pill-muted ml-1" title="Pelo Claude conectado, em nome desta pessoa">via Claude</span>
             </td>
-            <td class="whitespace-nowrap text-muted-foreground">{{ e.tela || '—' }}</td>
-            <td>
+            <td class="px-3 py-2.5 whitespace-nowrap">{{ e.tela || '—' }}</td>
+            <td class="px-3 py-2.5 text-left">
               <span :class="corVerbo(e.alteracoes[0]?.operacao)">{{ oQue(e) }}</span>
-              <span v-if="item(e)" class="ml-1.5 font-medium">{{ item(e) }}</span>
+              <span v-if="item(e)" class="ml-1.5">{{ item(e) }}</span>
               <span v-if="mais(e) > 0" class="ml-1.5 text-xs text-muted-foreground">+{{ mais(e) }} {{ mais(e) === 1 ? 'alteração' : 'alterações' }}</span>
               <span v-if="e.status >= 400" class="pill-warning ml-1.5" title="A ação terminou com erro depois de já ter mudado algo — confira o detalhe">terminou com erro</span>
             </td>
-            <td>
-              <div v-for="c in resumoCampos(e)" :key="c.campo" class="flex flex-wrap items-center gap-1 text-xs">
+            <td class="px-3 py-2.5 text-left">
+              <div v-for="c in resumoCampos(e)" :key="c.campo" class="flex flex-wrap items-center gap-1">
                 <span class="text-muted-foreground">{{ c.nome }}:</span>
                 <span class="line-through decoration-muted-foreground/50 text-muted-foreground max-w-[14rem] truncate">{{ c.antes }}</span>
                 <ArrowRight class="size-3 text-muted-foreground" />
-                <span class="font-medium max-w-[14rem] truncate">{{ c.depois }}</span>
+                <span class="max-w-[14rem] truncate">{{ c.depois }}</span>
               </div>
               <span v-if="resumoCampos(e).length && (e.alteracoes[0]?.campos.length || 0) > 2" class="text-xs text-muted-foreground">…e mais campos</span>
               <span v-else-if="e.alteracoes[0]?.operacao === 'I'" class="text-xs text-muted-foreground">registro novo</span>
               <span v-else-if="e.alteracoes[0]?.operacao === 'D'" class="text-xs text-muted-foreground">registro apagado</span>
             </td>
-            <td class="text-muted-foreground">›</td>
+            <td class="px-3 py-2.5">›</td>
           </tr>
         </tbody>
       </table>

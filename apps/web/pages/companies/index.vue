@@ -1453,7 +1453,8 @@ async function toggleMarketplaceEnabled(row: GridRow, mk: Marketplace) {
     <SenhaExtraTrava v-if="!trava.token.value" titulo="Empresas" :trava="trava" />
     <template v-else>
     <div class="flex items-center gap-2 lg:gap-3 flex-wrap">
-      <h1 class="text-xl lg:text-2xl font-semibold">Empresas</h1>
+      <!-- M-241 (02/12/2026): título da tela 22px/600, −0,55px (como o PageHeader). -->
+      <h1 class="text-xl lg:text-[22px] font-semibold tracking-[-0.55px]">Empresas</h1>
       <Button size="sm" variant="ghost" :disabled="loading" @click="refresh">
         <RefreshCw class="size-4 mr-1" /> recarregar
       </Button>
@@ -1541,11 +1542,20 @@ async function toggleMarketplaceEnabled(row: GridRow, mk: Marketplace) {
       </article>
     </section>
     <p v-if="mobileTableView" class="text-xs text-muted-foreground lg:hidden">Modo tabela: deslize para acessar todas as colunas de edição.</p>
-    <div class="companies-table min-w-0 border rounded-md overflow-auto overscroll-x-contain max-h-[calc(100vh-220px)]" :class="mobileTableView ? 'block' : 'hidden lg:block'" role="region" aria-label="Empresas e marketplaces" tabindex="0">
-      <table class="w-full text-sm">
-        <thead class="bg-muted text-left sticky top-0 z-10 shadow-[inset_0_-1px_0_var(--border)]">
+    <!-- M-241 (02/12/2026): tabela no padrão do tema (.tabela-padrao, globals.css): cabeçalho
+         inteiro e linha com o mouse na cor do tema (a Empresa, fixa, também, e segue opaca),
+         células brancas 12px/400 pretas na letra do sistema (CNPJ e IP sem mono), tudo no centro
+         e à esquerda só a Empresa e a Obs (texto comprido), sem maiúsculas no cabeçalho (siglas
+         ficam), sem linha vertical nem sombra; uma moldura só, a de fora (0,75px, raio 4px).
+         Saíram o fundo, a sombra, o traço, o hover da linha e das células, o negrito e o mono
+         próprios, que venciam os comuns. Ficam o sublinhado azul de edição, o IP repetido em
+         vermelho e os selos das plataformas. Os campos de edição das colunas do centro também
+         escrevem no centro (o texto não pula para a esquerda ao editar). -->
+    <div class="companies-table min-w-0 rounded border-[0.75px] overflow-auto overscroll-x-contain max-h-[calc(100vh-220px)]" :class="mobileTableView ? 'block' : 'hidden lg:block'" role="region" aria-label="Empresas e marketplaces" tabindex="0">
+      <table class="tabela-padrao w-full text-sm">
+        <thead class="sticky top-0 z-10">
           <tr>
-            <th class="px-3 py-2 sticky left-0 bg-muted z-20">EMPRESA</th>
+            <th class="px-3 py-2 sticky left-0 z-20">Empresa</th>
             <th class="px-3 py-2">UF</th>
             <th class="px-3 py-2">CNPJ</th>
             <th class="px-3 py-2">I.E.</th>
@@ -1556,24 +1566,24 @@ async function toggleMarketplaceEnabled(row: GridRow, mk: Marketplace) {
             <th class="px-3 py-2 whitespace-nowrap" :title="`${PCT_EMPRESA_DICA} (Emissão de Serviço)`">Porcentagem</th>
             <th class="px-3 py-2" title="IP de saída da empresa nos marketplaces — cada empresa tem o seu, sem repetir">IP</th>
             <th v-if="isAdmin" class="px-3 py-2 whitespace-nowrap">certificado digital</th>
-            <th v-for="mk in MARKETPLACES" :key="mk" class="px-2 py-2 text-center">
+            <th v-for="mk in MARKETPLACES" :key="mk" class="px-2 py-2">
               {{ MARKETPLACE_SHORT[mk] }}
             </th>
-            <th class="px-3 py-2">obs</th>
+            <th class="px-3 py-2 text-left">obs</th>
           </tr>
         </thead>
         <tbody>
-          <tr v-for="row in filteredRows" :id="`company-row-${row.company.id}`" :key="row.company.id" class="border-t hover:bg-muted/20">
+          <tr v-for="row in filteredRows" :id="`company-row-${row.company.id}`" :key="row.company.id">
             <td
               class="px-3 py-2 sticky left-0 z-10 bg-background"
-              :class="{ 'cursor-pointer hover:bg-accent/30': canEdit && !isEditingCell(row, 'razao_social') }"
+              :class="{ 'cursor-pointer': canEdit && !isEditingCell(row, 'razao_social') }"
               @click="canEdit && !isEditingCell(row, 'razao_social') && startEditCell(row, 'razao_social')"
             >
               <input
                 v-if="isEditingCell(row, 'razao_social')"
                 v-model="editCellValue"
                 type="text"
-                class="w-full text-sm bg-transparent outline-none border-b border-blue-500 font-medium"
+                class="w-full text-sm bg-transparent outline-none border-b border-blue-500"
                 :disabled="editCellSaving"
                 autofocus
                 @blur="commitEditCell(row, 'razao_social')"
@@ -1581,7 +1591,7 @@ async function toggleMarketplaceEnabled(row: GridRow, mk: Marketplace) {
                 @keydown.escape.prevent="cancelEditCell"
               />
               <div v-else class="flex items-center gap-1 group">
-                <span class="company-name min-w-0 font-medium flex-1 truncate" :title="row.company.razao_social">
+                <span class="company-name min-w-0 flex-1 truncate" :title="row.company.razao_social">
                   {{ row.company.razao_social }}
                 </span>
                 <NuxtLink
@@ -1604,7 +1614,7 @@ async function toggleMarketplaceEnabled(row: GridRow, mk: Marketplace) {
             </td>
             <td
               class="px-3 py-2"
-              :class="{ 'cursor-pointer hover:bg-accent/30': canEdit && !isEditingCell(row, 'uf') }"
+              :class="{ 'cursor-pointer': canEdit && !isEditingCell(row, 'uf') }"
               @click="canEdit && !isEditingCell(row, 'uf') && startEditCell(row, 'uf')"
             >
               <input
@@ -1612,7 +1622,7 @@ async function toggleMarketplaceEnabled(row: GridRow, mk: Marketplace) {
                 v-model="editCellValue"
                 type="text"
                 maxlength="2"
-                class="w-12 text-sm bg-transparent outline-none border-b border-blue-500 uppercase"
+                class="w-12 text-sm bg-transparent outline-none border-b border-blue-500 uppercase text-center"
                 :disabled="editCellSaving"
                 autofocus
                 @blur="commitEditCell(row, 'uf')"
@@ -1622,15 +1632,15 @@ async function toggleMarketplaceEnabled(row: GridRow, mk: Marketplace) {
               <span v-else :class="{ 'text-muted-foreground': !row.company.uf }">{{ row.company.uf || '—' }}</span>
             </td>
             <td
-              class="px-3 py-2 font-mono text-xs"
-              :class="{ 'cursor-pointer hover:bg-accent/30': canEdit && !isEditingCell(row, 'cnpj') }"
+              class="px-3 py-2"
+              :class="{ 'cursor-pointer': canEdit && !isEditingCell(row, 'cnpj') }"
               @click="canEdit && !isEditingCell(row, 'cnpj') && startEditCell(row, 'cnpj')"
             >
               <input
                 v-if="isEditingCell(row, 'cnpj')"
                 v-model="editCellValue"
                 type="text"
-                class="w-full text-xs font-mono bg-transparent outline-none border-b border-blue-500"
+                class="w-full text-xs bg-transparent outline-none border-b border-blue-500 text-center"
                 :disabled="editCellSaving"
                 autofocus
                 @blur="commitEditCell(row, 'cnpj')"
@@ -1641,14 +1651,14 @@ async function toggleMarketplaceEnabled(row: GridRow, mk: Marketplace) {
             </td>
             <td
               class="px-3 py-2"
-              :class="{ 'cursor-pointer hover:bg-accent/30': canEdit && !isEditingCell(row, 'inscricao_estadual') }"
+              :class="{ 'cursor-pointer': canEdit && !isEditingCell(row, 'inscricao_estadual') }"
               @click="canEdit && !isEditingCell(row, 'inscricao_estadual') && startEditCell(row, 'inscricao_estadual')"
             >
               <input
                 v-if="isEditingCell(row, 'inscricao_estadual')"
                 v-model="editCellValue"
                 type="text"
-                class="w-full text-sm bg-transparent outline-none border-b border-blue-500"
+                class="w-full text-sm bg-transparent outline-none border-b border-blue-500 text-center"
                 :disabled="editCellSaving"
                 autofocus
                 @blur="commitEditCell(row, 'inscricao_estadual')"
@@ -1661,14 +1671,14 @@ async function toggleMarketplaceEnabled(row: GridRow, mk: Marketplace) {
             </td>
             <td
               class="px-3 py-2"
-              :class="{ 'cursor-pointer hover:bg-accent/30': canEdit && !isEditingCell(row, 'apelido') }"
+              :class="{ 'cursor-pointer': canEdit && !isEditingCell(row, 'apelido') }"
               @click="canEdit && !isEditingCell(row, 'apelido') && startEditCell(row, 'apelido')"
             >
               <input
                 v-if="isEditingCell(row, 'apelido')"
                 v-model="editCellValue"
                 type="text"
-                class="w-full text-sm bg-transparent outline-none border-b border-blue-500"
+                class="w-full text-sm bg-transparent outline-none border-b border-blue-500 text-center"
                 :disabled="editCellSaving"
                 autofocus
                 @blur="commitEditCell(row, 'apelido')"
@@ -1678,9 +1688,9 @@ async function toggleMarketplaceEnabled(row: GridRow, mk: Marketplace) {
               <span v-else>{{ row.company.apelido }}</span>
             </td>
             <td
-              class="px-3 py-2 text-xs max-w-40"
+              class="px-3 py-2 max-w-40"
               :class="{
-                'cursor-pointer hover:bg-accent/30': canEdit && editingResp !== row.company.id,
+                'cursor-pointer': canEdit && editingResp !== row.company.id,
               }"
               :title="row.company.responsavel_nome || ''"
               @click="canEdit && editingResp !== row.company.id && startEditResp(row)"
@@ -1690,7 +1700,7 @@ async function toggleMarketplaceEnabled(row: GridRow, mk: Marketplace) {
                 v-model="respValue"
                 type="text"
                 list="resp-nomes"
-                class="w-full text-xs bg-transparent outline-none border-b border-blue-500"
+                class="w-full text-xs bg-transparent outline-none border-b border-blue-500 text-center"
                 :disabled="respSaving"
                 autofocus
                 @blur="commitEditResp(row)"
@@ -1706,8 +1716,8 @@ async function toggleMarketplaceEnabled(row: GridRow, mk: Marketplace) {
               </span>
             </td>
             <td
-              class="px-3 py-2 text-xs max-w-40"
-              :class="{ 'cursor-pointer hover:bg-accent/30': canEdit && !isEditingCell(row, 'operacao') }"
+              class="px-3 py-2 max-w-40"
+              :class="{ 'cursor-pointer': canEdit && !isEditingCell(row, 'operacao') }"
               :title="row.company.operacao || ''"
               @click="canEdit && !isEditingCell(row, 'operacao') && startEditCell(row, 'operacao')"
             >
@@ -1715,7 +1725,7 @@ async function toggleMarketplaceEnabled(row: GridRow, mk: Marketplace) {
                 v-if="isEditingCell(row, 'operacao')"
                 v-model="editCellValue"
                 type="text"
-                class="w-full text-xs bg-transparent outline-none border-b border-blue-500"
+                class="w-full text-xs bg-transparent outline-none border-b border-blue-500 text-center"
                 :disabled="editCellSaving"
                 autofocus
                 @blur="commitEditCell(row, 'operacao')"
@@ -1727,8 +1737,8 @@ async function toggleMarketplaceEnabled(row: GridRow, mk: Marketplace) {
               </span>
             </td>
             <td
-              class="px-3 py-2 text-xs max-w-40"
-              :class="{ 'cursor-pointer hover:bg-accent/30': canEdit && !isEditingCell(row, 'contabilidade') }"
+              class="px-3 py-2 max-w-40"
+              :class="{ 'cursor-pointer': canEdit && !isEditingCell(row, 'contabilidade') }"
               :title="row.company.contabilidade || ''"
               @click="canEdit && !isEditingCell(row, 'contabilidade') && startEditCell(row, 'contabilidade')"
             >
@@ -1736,7 +1746,7 @@ async function toggleMarketplaceEnabled(row: GridRow, mk: Marketplace) {
                 v-if="isEditingCell(row, 'contabilidade')"
                 v-model="editCellValue"
                 type="text"
-                class="w-full text-xs bg-transparent outline-none border-b border-blue-500"
+                class="w-full text-xs bg-transparent outline-none border-b border-blue-500 text-center"
                 :disabled="editCellSaving"
                 autofocus
                 @blur="commitEditCell(row, 'contabilidade')"
@@ -1748,8 +1758,8 @@ async function toggleMarketplaceEnabled(row: GridRow, mk: Marketplace) {
               </span>
             </td>
             <td
-              class="px-3 py-2 text-xs whitespace-nowrap tabular-nums"
-              :class="{ 'cursor-pointer hover:bg-accent/30': canEdit && !isEditingCell(row, 'percentual_servico') }"
+              class="px-3 py-2 whitespace-nowrap tabular-nums"
+              :class="{ 'cursor-pointer': canEdit && !isEditingCell(row, 'percentual_servico') }"
               :title="PCT_EMPRESA_DICA"
               @click="canEdit && !isEditingCell(row, 'percentual_servico') && startEditCell(row, 'percentual_servico')"
             >
@@ -1776,8 +1786,8 @@ async function toggleMarketplaceEnabled(row: GridRow, mk: Marketplace) {
               </span>
             </td>
             <td
-              class="px-3 py-2 text-xs font-mono whitespace-nowrap"
-              :class="{ 'cursor-pointer hover:bg-accent/30': (row.company.proxy_configurado ? isAdmin : canEdit) && !isEditingCell(row, 'ip') }"
+              class="px-3 py-2 whitespace-nowrap"
+              :class="{ 'cursor-pointer': (row.company.proxy_configurado ? isAdmin : canEdit) && !isEditingCell(row, 'ip') }"
               :title="ipRepetido(row) ? 'Esse IP aparece em mais de uma empresa' : (row.company.ip || 'sem IP')"
               @click="cliqueNoIp(row)"
             >
@@ -1788,7 +1798,7 @@ async function toggleMarketplaceEnabled(row: GridRow, mk: Marketplace) {
                 autocapitalize="off"
                 spellcheck="false"
                 placeholder="72.60.155.3"
-                class="w-32 text-xs font-mono bg-transparent outline-none border-b border-blue-500"
+                class="w-32 text-xs bg-transparent outline-none border-b border-blue-500 text-center"
                 :disabled="editCellSaving"
                 autofocus
                 @blur="commitEditCell(row, 'ip')"
@@ -1822,7 +1832,7 @@ async function toggleMarketplaceEnabled(row: GridRow, mk: Marketplace) {
               <button
                 v-if="isAdmin && !isEditingCell(row, 'ip') && row.company.proxy_configurado"
                 type="button"
-                class="ml-0.5 inline-flex rounded p-0.5 align-middle font-sans text-blue-600 hover:bg-accent"
+                class="ml-0.5 inline-flex rounded p-0.5 align-middle font-sans text-primary hover:bg-accent"
                 title="Usar este IP no celular"
                 :aria-label="`Usar o IP de ${row.company.apelido} no celular`"
                 @click.stop="abrirIpCelular(row)"
@@ -1831,7 +1841,7 @@ async function toggleMarketplaceEnabled(row: GridRow, mk: Marketplace) {
               </button>
 
             </td>
-            <td v-if="isAdmin" class="px-3 py-2 text-xs whitespace-nowrap">
+            <td v-if="isAdmin" class="px-3 py-2 whitespace-nowrap">
               <button
                 type="button"
                 class="rounded px-1.5 py-0.5 hover:bg-accent/40"
@@ -2134,7 +2144,7 @@ async function toggleMarketplaceEnabled(row: GridRow, mk: Marketplace) {
               </div>
               </Teleport>
             </td>
-            <td v-for="mk in MARKETPLACES" :key="mk" class="px-2 py-2 text-center relative">
+            <td v-for="mk in MARKETPLACES" :key="mk" class="px-2 py-2 relative">
               <template v-if="row.stores[mk]">
                 <button
                   v-if="canEdit"
@@ -2231,8 +2241,8 @@ async function toggleMarketplaceEnabled(row: GridRow, mk: Marketplace) {
               >+</button>
             </td>
             <td
-              class="px-3 py-2 text-xs max-w-48"
-              :class="{ 'cursor-pointer hover:bg-accent/30': canEdit && editingObs !== row.company.id }"
+              class="px-3 py-2 max-w-48 text-left"
+              :class="{ 'cursor-pointer': canEdit && editingObs !== row.company.id }"
               :title="row.company.obs || ''"
               @click="canEdit && editingObs !== row.company.id && startEditObs(row)"
             >
@@ -2536,11 +2546,11 @@ async function toggleMarketplaceEnabled(row: GridRow, mk: Marketplace) {
               </div>
               <div v-if="proxyDados.tem_senha" class="flex flex-wrap items-center gap-3 text-xs">
                 <template v-if="!proxySenhaVista">
-                  <button type="button" class="text-blue-600 hover:underline" @click="verSenhaProxy()">ver a senha guardada</button>
+                  <button type="button" class="text-primary hover:underline" @click="verSenhaProxy()">ver a senha guardada</button>
                 </template>
                 <template v-else>
                   <span class="font-mono select-all">{{ proxySenhaVista }}</span>
-                  <button type="button" class="text-blue-600 hover:underline" @click="proxySenhaVista = null">ocultar</button>
+                  <button type="button" class="text-primary hover:underline" @click="proxySenhaVista = null">ocultar</button>
                 </template>
                 <label class="inline-flex items-center gap-1.5 text-red-600">
                   <input v-model="proxyApagarSenha" type="checkbox" class="size-3.5" /> apagar a senha guardada

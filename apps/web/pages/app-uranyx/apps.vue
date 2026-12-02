@@ -113,7 +113,8 @@ function aoMudarApp() {
 
 <template>
   <div class="space-y-4">
-    <RouteTabs :tabs="TABS_APP_URANYX" />
+    <!-- M-241 (02/12/2026): `legado` = as abas no desenho de antes (o padrão do tema não é desta tela). -->
+    <RouteTabs :tabs="TABS_APP_URANYX" legado />
     <PageHeader
       title="Apps recomendados"
       description="Categorias e apps da aba Descobrir do app. O botão abre a Play Store pelo pacote; só apps oficiais."

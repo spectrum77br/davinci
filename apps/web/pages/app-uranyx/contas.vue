@@ -138,7 +138,8 @@ async function tentarDeNovo() {
 
 <template>
   <div class="space-y-4">
-    <RouteTabs :tabs="TABS_APP_URANYX" />
+    <!-- M-241 (02/12/2026): `legado` = as abas no desenho de antes (o padrão do tema não é desta tela). -->
+    <RouteTabs :tabs="TABS_APP_URANYX" legado />
     <PageHeader
       title="Contas do app"
       description="Busque pelo CPF ou CNPJ completo. Dá para congelar uma conta (derruba as sessões) e ver os acessos. Abaixo, os pedidos de &quot;Não fui eu&quot;."

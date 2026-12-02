@@ -213,13 +213,15 @@ function fechar() {
 
       <div v-if="erro" class="rounded-md border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950/30 dark:text-red-300">{{ erro }}</div>
 
-      <nav class="flex gap-4 border-b" aria-label="Seções de Envios Threema">
+      <!-- M-241 (02/12/2026): as seções no padrão das abas do tema (globals.css: .abas-padrao,
+           .aba-padrao e .aba-ativa): botões de 34px, a ativa na cor do tema; sem o sublinhado. -->
+      <nav class="abas-padrao" aria-label="Seções de Envios Threema">
         <button
           v-for="[k, rotulo] in ABAS"
           :key="k"
           type="button"
-          class="-mb-px border-b-2 px-1 py-2 text-sm"
-          :class="aba === k ? 'border-primary font-medium' : 'border-transparent text-muted-foreground hover:text-foreground'"
+          class="aba-padrao"
+          :class="{ 'aba-ativa': aba === k }"
           :aria-current="aba === k ? 'page' : undefined"
           @click="trocarAba(k)"
         >{{ rotulo }}</button>
@@ -283,17 +285,22 @@ function fechar() {
 
         <section v-for="g in porPainel" :key="g.painel" class="space-y-2">
           <h2 class="text-sm font-semibold text-muted-foreground">{{ g.painel }}</h2>
-          <div class="table-card overflow-x-auto">
-            <table class="w-full text-sm">
+          <!-- M-241 (02/12/2026): sai a .table-card (a moldura fica: uma só, 0,75px, raio 4px) e a
+               tabela vai para o padrão do tema (.tabela-padrao, globals.css): cabeçalho e linha com
+               o mouse na cor do tema (a coluna Ações, fixa, também, e segue opaca, sem o traço do
+               lado), células brancas 12px/400 pretas (a 2ª linha também), tudo no centro e só o
+               Envio à esquerda. Recuos de antes (12px × 10px). A linha não gerenciada segue cinza. -->
+          <div class="rounded border-[0.75px] overflow-x-auto">
+            <table class="tabela-padrao w-full text-sm">
               <thead>
                 <tr>
-                  <th class="text-left min-w-[18rem]">Envio</th>
-                  <th class="text-left">Frequência</th>
-                  <th class="text-left min-w-[12rem]">Quem recebe</th>
-                  <th class="text-left">Depende de</th>
-                  <th class="text-left">Ativo</th>
-                  <th class="text-left whitespace-nowrap">Último envio</th>
-                  <th class="coluna-acoes text-right">Ações</th>
+                  <th class="px-3 py-2.5 min-w-[18rem]">Envio</th>
+                  <th class="px-3 py-2.5">Frequência</th>
+                  <th class="px-3 py-2.5 min-w-[12rem]">Quem recebe</th>
+                  <th class="px-3 py-2.5">Depende de</th>
+                  <th class="px-3 py-2.5">Ativo</th>
+                  <th class="px-3 py-2.5 whitespace-nowrap">Último envio</th>
+                  <th class="coluna-acoes px-3 py-2.5">Ações</th>
                 </tr>
               </thead>
               <tbody>
@@ -304,11 +311,11 @@ function fechar() {
                   class="align-top"
                   :class="{ 'text-muted-foreground bg-muted/20': !e.gerenciado }"
                 >
-                  <td>
-                    <button type="button" class="text-left font-medium hover:underline" data-abrir-nome @click="abrir(e)">
+                  <td class="px-3 py-2.5">
+                    <button type="button" class="text-left hover:underline" data-abrir-nome @click="abrir(e)">
                       {{ e.nome }}<span v-if="e.aba" class="font-normal text-muted-foreground"> · {{ e.aba }}</span>
                     </button>
-                    <div class="text-xs text-muted-foreground">
+                    <div>
                       <span :class="abertas.has(e.chave) ? '' : 'line-clamp-2'">{{ e.descricao }}</span>
                       <button
                         v-if="e.descricao.length > 140"
@@ -317,7 +324,7 @@ function fechar() {
                         @click="alternarDescricao(e.chave)"
                       >{{ abertas.has(e.chave) ? 'ver menos' : 'ver mais' }}</button>
                     </div>
-                    <div v-if="e.ultimo?.titulo" class="mt-0.5 text-xs text-muted-foreground">
+                    <div v-if="e.ultimo?.titulo" class="mt-0.5">
                       última mensagem: {{ e.ultimo.titulo }}
                     </div>
                     <ul v-if="e.faixas.length" class="mt-1 space-y-1">
@@ -330,21 +337,21 @@ function fechar() {
                       >{{ f.texto }}</li>
                     </ul>
                   </td>
-                  <td class="whitespace-nowrap">
+                  <td class="px-3 py-2.5 whitespace-nowrap">
                     <span class="pill-muted">{{ FREQUENCIA[e.frequencia_tipo] }}</span>
-                    <div class="mt-0.5 text-xs text-muted-foreground whitespace-normal max-w-[12rem]">{{ e.frequencia_texto }}</div>
-                    <div class="text-xs text-muted-foreground">{{ ONDE_RODA[e.onde_roda] }}</div>
+                    <div class="mx-auto mt-0.5 whitespace-normal max-w-[12rem]">{{ e.frequencia_texto }}</div>
+                    <div>{{ ONDE_RODA[e.onde_roda] }}</div>
                   </td>
-                  <td>
+                  <td class="px-3 py-2.5">
                     <span
                       v-if="e.gerenciado && !e.quem_recebe.nomes.length"
                       class="text-xs"
                       :class="e.onde_roda === 'mac' || roboDesligado(e) ? 'text-muted-foreground' : 'text-red-700 font-medium dark:text-red-400'"
                     >{{ e.onde_roda === 'mac' ? 'a lista do próprio Mac' : roboDesligado(e) ? 'ninguém (robô desligado)' : 'ninguém' }}</span>
                     <span v-else>{{ e.quem_recebe.por_regra?.regras ? `padrão: ${quemRecebeTexto(e)}` : quemRecebeTexto(e) }}</span>
-                    <div v-if="porRegraTexto(e)" class="text-xs text-muted-foreground" data-por-regra>{{ porRegraTexto(e) }}</div>
+                    <div v-if="porRegraTexto(e)" data-por-regra>{{ porRegraTexto(e) }}</div>
                   </td>
-                  <td class="text-xs">
+                  <td class="px-3 py-2.5">
                     <ul v-if="e.depende_de.length" class="space-y-0.5">
                       <li v-for="d in e.depende_de" :key="d.alvo" :class="d.ok ? 'text-muted-foreground' : 'text-amber-700 dark:text-amber-400'">
                         <template v-if="d.ok">✓ {{ d.texto }}</template>
@@ -353,15 +360,15 @@ function fechar() {
                     </ul>
                     <span v-else class="text-muted-foreground">—</span>
                   </td>
-                  <td class="text-xs">
+                  <td class="px-3 py-2.5">
                     <span :class="e.ativo ? '' : 'text-muted-foreground'">{{ e.ativo_texto }}</span>
                   </td>
-                  <td class="text-xs min-w-[7rem] max-w-[12rem]">
+                  <td class="px-3 py-2.5 min-w-[7rem] max-w-[12rem]">
                     <span
-                      :class="e.ultimo && (e.ultimo.falhas || !e.ultimo.total) ? 'text-red-700 dark:text-red-400' : 'text-muted-foreground'"
+                      :class="e.ultimo && (e.ultimo.falhas || !e.ultimo.total) ? 'text-red-700 dark:text-red-400' : ''"
                     >{{ ultimoEnvioTexto(e.ultimo, undefined, e) }}</span>
                   </td>
-                  <td class="coluna-acoes whitespace-nowrap text-right">
+                  <td class="coluna-acoes px-3 py-2.5 whitespace-nowrap">
                     <button
                       type="button"
                       class="h-8 rounded-md border px-2 text-xs hover:bg-muted"
@@ -389,18 +396,22 @@ function fechar() {
 
 <style scoped>
 /* A coluna Ações fica presa à direita: na tabela larga (e no celular) o
-   botão continua à vista sem arrastar o cartão para o lado. O fundo é
-   imagem para cobrir o que rola por baixo (o hover da linha só pinta cor). */
+   botão continua à vista sem arrastar o cartão para o lado. Fundo opaco para
+   cobrir o que rola por baixo.
+   M-241 (02/12/2026): o fundo é COR (não mais imagem), para a linha com o mouse
+   da .tabela-padrao pintar a célula fixa também; saiu o traço do lado (sem
+   linha vertical). No cabeçalho, a cor do cabeçalho do tema — só na tela: no papel
+   impresso o cabeçalho inteiro sai branco (regra de impressão da .tabela-padrao), e
+   esta regra, mais forte, deixaria a célula "Ações" cinza (M-241, 02/12/2026). */
 .coluna-acoes {
   position: sticky;
   right: 0;
   z-index: 1;
-  background-image: linear-gradient(hsl(var(--card)), hsl(var(--card)));
-  box-shadow: inset 1px 0 0 hsl(var(--border));
+  background-color: hsl(var(--card));
 }
-thead .coluna-acoes {
-  background-image:
-    linear-gradient(hsl(var(--muted) / 0.4), hsl(var(--muted) / 0.4)),
-    linear-gradient(hsl(var(--card)), hsl(var(--card)));
+@media screen {
+  thead .coluna-acoes {
+    background-color: hsl(var(--tema-cabecalho));
+  }
 }
 </style>

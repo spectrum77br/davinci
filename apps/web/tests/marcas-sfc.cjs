@@ -59,10 +59,19 @@ new Function('exports', 'require', transpile(compiled.code))({}, require)
   assert.equal((barra.match(/class="btn btn-sm[^"]*h-7 py-0"/g) || []).length, 3, 'os três botões btn-sm de 28px')
   assert.match(barra, /class="btn btn-sm btn-primary h-7 py-0"[^>]*data-acao="nova-marca"/, '+ Nova marca no azul principal')
   assert.ok(barra.indexOf('Atualizar') > barra.indexOf('Nova marca'), 'Atualizar no fim')
-  // Cabeçalho 11px/600 na cor do texto; moldura com raio 4px; linhas de 32px.
-  assert.match(tpl, /class="text-left px-2 py-2 text-\[11px\] font-semibold leading-\[14px\] text-foreground border-b border-border"/)
-  assert.match(tpl, /<div class="border rounded overflow-auto max-h-\[calc\(100vh-220px\)\]">/)
-  assert.match(tpl, /class="h-8 hover:bg-accent\/30" :data-marca="row\.nome"/)
+  // M-241 (02/12/2026): tabela no padrão do tema (.tabela-padrao): o cabeçalho só com o recuo
+  // (letra, cor e fundo vêm da classe comum); uma moldura só, por fora (0,75px, raio 4px);
+  // linhas de 32px sem hover próprio (o da classe comum pinta a linha inteira).
+  assert.match(tpl, /<table class="tabela-padrao w-full text-sm border-collapse">/)
+  assert.match(tpl, /<thead class="sticky top-0 z-10">/, 'sem o fundo cinza no thead')
+  assert.match(tpl, /<th\s+v-for="col in COLS"\s+:key="col\.key"\s+class="px-2 py-2"\s+:class="col\.th"/)
+  assert.match(tpl, /<div class="rounded border-\[0\.75px\] overflow-auto max-h-\[calc\(100vh-220px\)\]">/)
+  assert.match(tpl, /class="h-8" :data-marca="row\.nome"/)
+  const corpo = tpl.slice(tpl.indexOf('<tbody>'), tpl.indexOf('</tbody>'))
+  for (const td of corpo.match(/<td\b[^>]*>/g)) {
+    assert.doesNotMatch(td, /border-border|hover:|font-mono|font-medium|font-normal|text-left|text-right|text-foreground/, `sem borda, hover, mono, letra nem alinhamento próprios: ${td}`)
+  }
+  assert.doesNotMatch(corpo, /font-mono/, 'Senha na letra do sistema')
   assert.match(tpl, /class="h-5 max-w-\[64px\] rounded object-contain shrink-0"/, 'logo de 20px: a linha fica em 32px')
   // A janela: nenhum dos campos que saíram.
   const janela = tpl.slice(tpl.indexOf('<!-- modal Nova marca'))
@@ -77,12 +86,13 @@ new Function('exports', 'require', transpile(compiled.code))({}, require)
   const tpl = descriptor.template.content
   const inpi = tpl.slice(tpl.indexOf("col.kind === 'inpi'"), tpl.indexOf("col.kind === 'classes'"))
   assert.doesNotMatch(inpi, /pill|inpiPill|rounded-full/, 'INPI sem selo nem cor')
-  assert.match(inpi, /class="border border-border px-2 py-1\.5 text-xs font-normal text-foreground"/, 'INPI em texto 12px/400')
+  assert.match(inpi, /class="px-2 py-1\.5"/, 'INPI em texto 12px/400 (da .tabela-padrao)')
+  assert.match(inpi, /class="block w-full text-center"/, 'INPI no centro')
   assert.match(inpi, /<PopoverPortal>/, 'o menu vai para o <body> (a moldura não corta)')
   assert.match(inpi, /side="bottom"/)
   assert.match(inpi, /class="z-\[70\] w-64 max-w-\[calc\(100vw-16px\)\] rounded-md border bg-background p-2 shadow-lg"/, 'menu de 256px, recuo 8px, raio 8px, sombra')
   assert.match(inpi, /class="flex cursor-pointer items-center gap-2 rounded px-1 text-xs font-normal leading-6 text-foreground hover:bg-muted\/50"/, 'opções 12px, linha 24px')
-  assert.match(inpi, /type="checkbox"\s+class="size-4 shrink-0"/, 'caixinha de 16px')
+  assert.match(inpi, /type="checkbox"\s+class="size-4 shrink-0 accent-primary"/, 'caixinha de 16px na cor do tema (M-241)')
   assert.doesNotMatch(inpi, /Marcar todas|Limpar/, 'escolha única: sem Marcar todas · Limpar')
   assert.match(inpi, /<span v-else>\{\{ inpiTexto\(row\.inpi_status\) \}\}<\/span>/, 'sem editar: só o texto')
   const cls = tpl.slice(tpl.indexOf("col.kind === 'classes'"), tpl.indexOf("col.kind === 'senha'"))
