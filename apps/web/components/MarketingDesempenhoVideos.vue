@@ -215,11 +215,12 @@ async function confirmarTirar() {
   <div class="min-w-0 space-y-2">
     <div class="flex flex-wrap items-center gap-2 text-xs">
       <span class="text-muted-foreground">Ordenar por:</span>
-      <div class="flex max-w-full flex-wrap gap-1 rounded-md bg-muted/40 p-1">
+      <!-- 02/12/2026 (M-239): abas no padrão do tema (.abas-padrao/.aba-padrao/.aba-ativa, globals.css) -->
+      <div class="abas-padrao">
         <button
           v-for="o in opcoesOrdem" :key="o.chave"
-          class="rounded px-2.5 py-0.5 transition-colors"
-          :class="ordemEfetiva === o.chave ? 'bg-background shadow-sm font-medium' : 'hover:bg-background/60 text-muted-foreground'"
+          class="aba-padrao"
+          :class="ordemEfetiva === o.chave && 'aba-ativa'"
           :aria-pressed="ordemEfetiva === o.chave"
           @click="ordem = o.chave"
         >

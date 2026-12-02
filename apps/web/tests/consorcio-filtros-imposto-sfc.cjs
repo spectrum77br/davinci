@@ -223,7 +223,8 @@ const centavos = (n) => Math.round(n * 100) / 100
   assert.equal(p.errorText.value, null)
 
   // ── Tela ──
-  assert.match(tpl, /<th class="text-right">Imposto 7%<\/th>\s*<th class="text-right" data-coluna-imposto1>Imposto 1%<\/th>/)
+  // 02/12/2026 (M-239): cabeçalho no padrão do tema (.tabela-padrao): tudo no centro, sem alinhamento próprio.
+  assert.match(tpl, /<th>Imposto 7%<\/th>\s*<th data-coluna-imposto1>Imposto 1%<\/th>/)
   // A célula do 1% é editável: em branco mostra o automático em cinza (placeholder).
   const celula = tpl.slice(tpl.indexOf('data-imposto1'), tpl.indexOf('</td>', tpl.indexOf('data-imposto1')))
   assert.match(celula, /:value="row\.imposto1_manual \?\? ''"/)

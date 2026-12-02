@@ -477,9 +477,10 @@ onMounted(() => {
         <span v-if="salvando > 0" class="inline-flex items-center gap-1 text-xs text-muted-foreground">
           <Loader2 class="size-3.5 animate-spin" /> salvando…
         </span>
+        <!-- 02/12/2026 (M-239): abas no padrão do tema (.abas-padrao/.aba-padrao/.aba-ativa, globals.css) -->
         <div
           v-if="contas.length > 0"
-          class="flex w-fit max-w-full gap-1 overflow-x-auto rounded-md bg-muted/40 p-1"
+          class="abas-padrao"
           role="tablist"
           aria-label="Segmento das contas"
         >
@@ -489,8 +490,8 @@ onMounted(() => {
             type="button"
             role="tab"
             :aria-selected="segmento === s.chave"
-            class="whitespace-nowrap rounded px-3 py-1 text-sm transition-colors"
-            :class="segmento === s.chave ? 'bg-background font-medium shadow-sm' : 'text-muted-foreground hover:bg-background/60'"
+            class="aba-padrao"
+            :class="segmento === s.chave && 'aba-ativa'"
             @click="escolherSegmento(s.chave)"
           >
             {{ s.rotulo }}

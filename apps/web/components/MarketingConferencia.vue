@@ -674,13 +674,14 @@ const informarAberto = ref(false)
 
 <template>
   <div class="conferencia min-w-0 space-y-5">
-    <!-- qual marketplace: um relatório por marketplace (07/10/2026) -->
-    <div class="flex w-fit max-w-full gap-1 overflow-x-auto rounded-md bg-muted/40 p-1" role="tablist" aria-label="Marketplace da conferência">
+    <!-- qual marketplace: um relatório por marketplace (07/10/2026). 02/12/2026 (M-239):
+         abas no padrão do tema (.abas-padrao/.aba-padrao/.aba-ativa, globals.css). -->
+    <div class="abas-padrao" role="tablist" aria-label="Marketplace da conferência">
       <button
         v-for="p in PLATAFORMAS" :key="p.chave"
         role="tab" :aria-selected="plataforma === p.chave"
-        class="whitespace-nowrap rounded px-3 py-1 text-sm transition-colors"
-        :class="plataforma === p.chave ? 'bg-background font-medium shadow-sm' : 'text-muted-foreground hover:bg-background/60'"
+        class="aba-padrao"
+        :class="plataforma === p.chave && 'aba-ativa'"
         @click="trocarPlataforma(p.chave)"
       >
         {{ p.rotulo }}
@@ -853,8 +854,9 @@ const informarAberto = ref(false)
         <div class="h-1.5 overflow-hidden rounded-full bg-muted">
           <div class="h-full rounded-full bg-primary transition-all" :style="{ width: `${pctConcluidas}%` }" />
         </div>
-        <div class="table-card overflow-x-auto">
-          <table class="w-full min-w-[560px] text-xs">
+        <!-- 02/12/2026 (M-239): tabela no padrão do tema (.tabela-padrao) com UMA moldura, a de fora -->
+        <div class="overflow-x-auto rounded border-[0.75px]">
+          <table class="tabela-padrao apoio w-full min-w-[560px]">
             <thead>
               <tr>
                 <th>Conta</th>
@@ -868,7 +870,7 @@ const informarAberto = ref(false)
                 <td colspan="4" class="py-4 text-center text-muted-foreground">Nenhuma conta nesta conferência.</td>
               </tr>
               <tr v-for="c in coletas" :key="c.id">
-                <td class="font-medium">{{ c.nome }}</td>
+                <td>{{ c.nome }}</td>
                 <td>{{ ROTULO_GRUPO[c.grupo] ?? c.grupo }}</td>
                 <td>
                   <span :class="PILL_TOM[tomStatusColeta(c.status)]">
@@ -876,7 +878,7 @@ const informarAberto = ref(false)
                     {{ rotuloStatusColeta(c.status, plataformaAberta) }}
                   </span>
                 </td>
-                <td class="max-w-[24rem] text-muted-foreground">
+                <td class="max-w-[24rem] text-left">
                   <span class="line-clamp-2 break-words" :title="detalheColeta(c)">{{ detalheColeta(c) || '—' }}</span>
                 </td>
               </tr>
@@ -912,8 +914,8 @@ const informarAberto = ref(false)
              desse jeito"): categoria + sub-rótulo, cada semana (da mais velha pra mais
              nova) com Celular · Eletro · Mala · Geral (M-23), e a Variação no fim.
              Larga: rola pro lado com as duas colunas de rótulo paradas. -->
-        <div v-if="planilha" class="planilha overflow-x-auto rounded-xl border">
-          <table class="text-xs" aria-label="Resumo da conferência por semana e grupo">
+        <div v-if="planilha" class="planilha overflow-x-auto rounded border-[0.75px]">
+          <table class="tabela-padrao" aria-label="Resumo da conferência por semana e grupo">
             <thead>
               <tr>
                 <th class="rotulo-cab" colspan="2" rowspan="2" scope="col">Métrica</th>
@@ -1036,8 +1038,8 @@ const informarAberto = ref(false)
           <span>Não consegui carregar as contas ({{ contasErro }}).</span>
           <button class="btn btn-xs" @click="carregarContas">Tentar de novo</button>
         </div>
-        <div v-else-if="contas" class="table-card overflow-x-auto">
-          <table class="w-full text-xs" :class="contasPorIntegracao ? 'min-w-[760px]' : 'min-w-[640px]'">
+        <div v-else-if="contas" class="overflow-x-auto rounded border-[0.75px]">
+          <table class="tabela-padrao apoio w-full" :class="contasPorIntegracao ? 'min-w-[760px]' : 'min-w-[640px]'">
             <thead>
               <tr>
                 <th>Nome no relatório</th>
@@ -1061,7 +1063,7 @@ const informarAberto = ref(false)
                 <td>
                   <input
                     v-model="nomes[c.id]"
-                    class="h-8 w-40 rounded-md border bg-background px-2 text-sm text-foreground"
+                    class="campo-celula h-8 w-40 px-2 text-left"
                     maxlength="60"
                     aria-label="Nome no relatório"
                     :disabled="salvandoConta === c.id"
@@ -1072,7 +1074,7 @@ const informarAberto = ref(false)
                 <td>
                   <select
                     :value="c.grupo"
-                    class="h-8 rounded-md border bg-background px-2 text-sm text-foreground"
+                    class="campo-celula h-8 px-2"
                     aria-label="Grupo"
                     :disabled="salvandoConta === c.id"
                     @change="(e) => salvarConta(c, { grupo: (e.target as HTMLSelectElement).value as 'mala' | 'celular' })"
@@ -1088,7 +1090,7 @@ const informarAberto = ref(false)
                     :title="semVinculo(c) && !c.ativo ? 'Falta ligar a integração do DaVinci e a loja do Bling: sem elas não tem de onde ler os números' : undefined"
                   >
                     <input
-                      type="checkbox" class="size-4"
+                      type="checkbox" class="size-4 accent-primary"
                       :checked="c.ativo"
                       :disabled="salvandoConta === c.id || (semVinculo(c) && !c.ativo)"
                       @change="salvarConta(c, { ativo: !c.ativo })"
@@ -1103,7 +1105,7 @@ const informarAberto = ref(false)
                     <select
                       v-if="integracoes"
                       :value="c.integration_id ?? ''"
-                      class="h-8 w-56 max-w-full rounded-md border bg-background px-2 text-sm text-foreground"
+                      class="campo-celula h-8 w-56 max-w-full px-2"
                       aria-label="Integração no DaVinci"
                       :disabled="salvandoConta === c.id"
                       @change="(e) => salvarIntegracao(c, (e.target as HTMLSelectElement).value)"
@@ -1128,7 +1130,7 @@ const informarAberto = ref(false)
                   <td>
                     <input
                       v-model="lojas[c.id]"
-                      class="h-8 w-28 rounded-md border bg-background px-2 font-mono text-xs text-foreground"
+                      class="campo-celula h-8 w-28 px-2"
                       inputmode="numeric" maxlength="20" placeholder="id da loja"
                       aria-label="Id da loja no Bling"
                       :disabled="salvandoConta === c.id"
@@ -1138,8 +1140,8 @@ const informarAberto = ref(false)
                   </td>
                 </template>
                 <template v-else>
-                  <td class="whitespace-nowrap font-mono text-[11px] text-muted-foreground">{{ c.adspower_user_id || '—' }}</td>
-                  <td class="text-muted-foreground">{{ c.conta_key || '—' }}</td>
+                  <td class="whitespace-nowrap">{{ c.adspower_user_id || '—' }}</td>
+                  <td>{{ c.conta_key || '—' }}</td>
                 </template>
               </tr>
             </tbody>
@@ -1162,74 +1164,48 @@ const informarAberto = ref(false)
 </template>
 
 <style scoped>
-/* Visual de planilha (pedidos de 07/10/2026: "deixa no formato de excel … tá muito
-   branco, não tem azul, as colunas separadas" e "mais ou menos desse jeito"). Mesma
-   paleta do Excel exportado e da planilha antiga do dono: azul 1F3864 no
-   cabeçalho, bege DDD9C4 nos rótulos e no Geral, grade BFBFBF. Sem @layer: ganha
-   do .table-card global (que está em @layer components). */
+/* Planilha do Resumo (07/10/2026: categoria + sub-rótulo, semanas lado a lado, as duas
+   colunas de rótulo paradas ao rolar pro lado).
+   02/12/2026 (M-239): no padrão do tema (.tabela-padrao, globals.css): cabeçalho e linha com
+   o mouse na cor do tema, células brancas, sem linha vertical (no lugar da de grupo, 16px no
+   início de cada semana) e UMA moldura, a de fora. Saíram o azul-marinho do cabeçalho, o bege
+   dos rótulos e do Geral, a grade, a listra, o hover próprio e o escuro (o conteúdo não fica
+   mais escuro). Aqui só ficou o que a classe comum não faz: colunas paradas, recuo, largura. */
 .conferencia {
-  --conf-azul: #1f3864;
-  --conf-azul-txt: #ffffff;
-  --conf-grade: #bfbfbf;
-  --conf-zebra: #f3f6fb;
-  --conf-hover: #e8eef8;
-  --conf-bege: #ddd9c4;
-  --conf-celula: #ffffff;
   /* largura da coluna da categoria = onde a 2ª coluna parada começa */
   --conf-cat-w: 6.5rem;
   /* largura da 2ª coluna parada: cat + sub = onde a data da semana gruda */
   --conf-sub-w: 11rem;
 }
-/* ".dark .conferencia", não ":global(.dark) .conferencia": o Vue compila o
-   :global(...) seguido de mais seletor para só ".dark" — as variáveis escuras
-   iam pro <html> e as claras do .conferencia ganhavam (célula branca com texto
-   claro no modo escuro). Com o scoped, só o .conferencia ganha o data-v. */
-.dark .conferencia {
-  --conf-azul: #1f3864;
-  --conf-azul-txt: #f1f5fb;
-  --conf-grade: #3a4556;
-  --conf-zebra: rgba(255, 255, 255, 0.035);
-  --conf-hover: rgba(68, 114, 196, 0.14);
-  /* bege escurecido: continua "a coluna bege" e o texto claro se lê em cima */
-  --conf-bege: #3b3829;
-  --conf-celula: hsl(var(--card));
-}
 @media (max-width: 639px) {
   .conferencia { --conf-cat-w: 5.75rem; --conf-sub-w: 6.5rem; }
 }
 
-/* ── grade das tabelas de apoio (lojas coletando, contas) ── */
-.table-card { border-color: var(--conf-grade); }
-.table-card table { border-collapse: collapse; }
-.table-card thead th {
-  background: var(--conf-azul);
-  color: var(--conf-azul-txt);
-  font-weight: 600;
+/* ── tabelas de apoio (lojas coletando, contas): só o recuo das células ── */
+.apoio > thead > tr > th { padding: 0.45rem 0.6rem; }
+.apoio > tbody > tr > td { padding: 0.4rem 0.6rem; }
+
+/* campo dentro da tabela (contas): texto simples, sem seta, caixinha só no foco */
+.campo-celula {
+  appearance: none;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 0.375rem;
+  color: inherit;
+  font-size: 12px;
   text-align: center;
-  border: 1px solid var(--conf-grade);
-  border-top: 0;
-  padding: 0.45rem 0.6rem;
+  text-align-last: center;
 }
-.table-card tbody td {
-  border: 1px solid var(--conf-grade);
-  padding: 0.4rem 0.6rem;
-  font-size: 0.75rem;
+.campo-celula.text-left { text-align-last: left; }
+.campo-celula:focus {
+  background: #fff;
+  border-color: hsl(var(--ring));
+  outline: none;
 }
-.table-card thead th:first-child,
-.table-card tbody td:first-child { border-left: 0; }
-.table-card thead th:last-child,
-.table-card tbody td:last-child { border-right: 0; }
-.table-card tbody tr:last-child > td { border-bottom: 0; }
-.table-card tbody tr:nth-child(even) > td { background: var(--conf-zebra); }
-.table-card tbody tr:hover > td { background: var(--conf-hover); }
 
 /* ── a planilha do Resumo ──
-   border-collapse: separate (cada célula com a sua borda à direita e embaixo):
-   com "collapse" a borda das colunas paradas fica pra trás ao rolar pro lado. */
-.planilha {
-  border-color: var(--conf-grade);
-  background: var(--conf-celula);
-}
+   border-collapse: separate (cada célula com a sua borda embaixo): com "collapse" a borda
+   das colunas paradas fica pra trás ao rolar pro lado. */
 .planilha table {
   border-collapse: separate;
   border-spacing: 0;
@@ -1237,60 +1213,45 @@ const informarAberto = ref(false)
 }
 .planilha th,
 .planilha td {
-  border-right: 1px solid var(--conf-grade);
-  border-bottom: 1px solid var(--conf-grade);
   padding: 0.4rem 0.6rem;
   white-space: nowrap;
 }
-.planilha tr > :last-child { border-right: 0; }
-.planilha tbody tr:last-child > *,
-.planilha tbody .cat.ultima { border-bottom: 0; }
-
-/* cabeçalho: as duas linhas em azul, texto branco em negrito */
-.planilha thead th {
-  background: var(--conf-azul);
-  color: var(--conf-azul-txt);
-  font-weight: 700;
-  text-align: center;
+/* a última categoria (2 linhas) encosta na moldura: sem o traço de baixo */
+.planilha tbody .cat.ultima { border-bottom-width: 0; }
+/* 16px no início de cada semana (e da Variação), no lugar da linha de grupo: no cabeçalho
+   a data e o 1º grupo; no corpo a 1ª de cada 4 células de número (os rótulos são th) */
+.planilha thead th.semana-cab,
+.planilha thead tr:nth-child(2) > th:nth-of-type(4n + 1),
+.planilha tbody td:nth-of-type(4n + 1) {
+  padding-left: calc(0.6rem + 16px);
 }
 
-/* corpo: números à direita, variação no centro, Geral e rótulos em bege */
-.planilha td { background: var(--conf-celula); }
-.planilha td.num {
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-}
-.planilha td.var {
-  text-align: center;
-  font-variant-numeric: tabular-nums;
-}
-/* métrica que o marketplace não dá: a pílula cinza no meio da célula */
-.planilha td.estado { text-align: center; }
-.planilha td.geral {
-  background: var(--conf-bege);
-  font-weight: 600;
-}
-.planilha tbody th {
-  background: var(--conf-bege);
-  text-align: left;
-}
-.planilha tbody th.cat {
-  font-weight: 700;
-  vertical-align: middle;
-}
-.planilha tbody th.sub { font-weight: 500; }
+/* corpo: números no centro; negrito só na coluna Geral */
+.planilha td.num,
+.planilha td.var { font-variant-numeric: tabular-nums; }
+.planilha td.geral { font-weight: 700; }
+/* "Métrica" e os rótulos à esquerda */
+.planilha thead th.rotulo-cab,
+.planilha tbody th { text-align: left; }
+.planilha tbody th.cat { vertical-align: middle; }
 
-/* as duas colunas de rótulo ficam paradas ao rolar pro lado */
+/* as duas colunas de rótulo ficam paradas ao rolar pro lado: sem sombra, fundo branco
+   opaco (o que passa por baixo não aparece) e, com o mouse, a cor do tema como a linha
+   (o rótulo de 2 linhas pinta com o mouse em qualquer uma das duas) */
 .planilha .rotulo-cab,
 .planilha .cat,
 .planilha .sub {
   position: sticky;
   z-index: 1;
 }
+.planilha tbody th { background-color: #fff; }
+.planilha tbody tr:hover > th,
+.planilha tbody tr:has(+ tr:hover) > th[rowspan="2"] {
+  background-color: hsl(var(--tema-cabecalho));
+}
 .planilha .rotulo-cab {
   left: 0;
   z-index: 2;
-  text-align: left;
 }
 .planilha .cat {
   left: 0;
@@ -1305,8 +1266,6 @@ const informarAberto = ref(false)
   width: var(--conf-sub-w);
   min-width: var(--conf-sub-w);
   max-width: var(--conf-sub-w);
-  /* separa as colunas paradas do que passa por baixo delas */
-  box-shadow: 2px 0 0 var(--conf-grade);
 }
 /* A data da semana (e o "Variação (…)") fica à vista enquanto o bloco dela
    estiver na tela: gruda logo depois das 2 colunas paradas e não passa da
@@ -1323,7 +1282,9 @@ const informarAberto = ref(false)
      duas colunas paradas não comerem a tela dos números */
   .planilha th,
   .planilha td { padding: 0.35rem 0.45rem; }
-  .planilha tbody th { font-size: 0.6875rem; }
+  .planilha thead th.semana-cab,
+  .planilha thead tr:nth-child(2) > th:nth-of-type(4n + 1),
+  .planilha tbody td:nth-of-type(4n + 1) { padding-left: calc(0.45rem + 16px); }
   .planilha .sub { white-space: normal; }
   /* data à esquerda, grudada só pela esquerda, e o "Variação (…)" quebrando em
      linhas: mais largo que o que sobra da tela, ele escorregava pra baixo das

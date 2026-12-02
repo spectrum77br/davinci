@@ -100,11 +100,12 @@ function mostrarMais() {
 <template>
   <div class="min-w-0 space-y-2">
     <div class="flex flex-wrap items-center gap-2 text-xs">
-      <div class="flex w-fit gap-1 rounded-md bg-muted/40 p-1">
+      <!-- 02/12/2026 (M-239): abas no padrão do tema (.abas-padrao/.aba-padrao/.aba-ativa, globals.css) -->
+      <div class="abas-padrao">
         <button
           v-for="j in JANELAS" :key="j.chave"
-          class="rounded px-3 py-1 text-sm transition-colors"
-          :class="janela === j.chave ? 'bg-background shadow-sm font-medium' : 'hover:bg-background/60 text-muted-foreground'"
+          class="aba-padrao"
+          :class="janela === j.chave && 'aba-ativa'"
           :aria-pressed="janela === j.chave"
           @click="janela = j.chave"
         >

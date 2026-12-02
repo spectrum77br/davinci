@@ -151,27 +151,38 @@ for (const fora of [
 assert.match(script, /const FORMATOS_NA_TELA = FORMATOS\.filter\(\(f\) => f\.fmt === 'xlsx'\)/)
 // Celular: tabelas largas sempre dentro de rolagem horizontal.
 const tabelas = tpl.match(/<table /g).length
-const rolagens = tpl.match(/(?:table-card|planilha)[^"]*overflow-x-auto|overflow-x-auto[^"]*table-card/g).length
+const rolagens = tpl.match(/(?:table-card|planilha)[^"]*overflow-x-auto|overflow-x-auto[^"]*(?:table-card|rounded border-\[0\.75px\])/g).length
 assert.equal(rolagens, tabelas, 'toda tabela dentro de overflow-x-auto')
-// Estilo de planilha: azul no cabeçalho, bege nos rótulos e no Geral, grade fina,
-// as duas colunas de rótulo paradas, e o escuro com as mesmas cores (bege escurecido).
+// Estilo de planilha (02/12/2026, M-239): no padrão do tema (.tabela-padrao do globals.css):
+// saíram o azul-marinho do cabeçalho, o bege dos rótulos e do Geral, a grade, a listra e o
+// escuro próprio; ficam as duas colunas de rótulo paradas (brancas, opacas, sem sombra).
 {
   const estilo = fs.readFileSync(path.join(__dirname, '../components/MarketingConferencia.vue'), 'utf8').split('<style scoped>')[1]
-  assert.match(estilo, /--conf-azul: #1f3864;/)
-  assert.match(estilo, /--conf-bege: #ddd9c4;/)
-  assert.match(estilo, /--conf-grade: #bfbfbf;/)
-  assert.match(estilo, /\n\.dark \.conferencia \{[^}]*--conf-azul: #1f3864;[^}]*--conf-bege: #[0-9a-f]{6};/, 'escuro mantém o azul e tem um bege próprio')
+  const semComentario = estilo.replace(/\/\*[\s\S]*?\*\//g, '')
+  for (const fora of ['--conf-azul', '--conf-bege', '--conf-grade', '--conf-zebra', '--conf-hover', '--conf-celula', '#1f3864', '#ddd9c4', '#bfbfbf', '.table-card', 'nth-child(even)', 'box-shadow']) {
+    assert.ok(!semComentario.includes(fora), `saiu da planilha: ${fora}`)
+  }
+  assert.ok(!/\.dark\b/.test(semComentario), 'sem escuro próprio (o conteúdo não fica mais escuro)')
+  assert.ok(!/border(-right|-left):\s*1px|border:\s*1px solid var/.test(semComentario), 'sem linha vertical nem grade própria')
   // ":global(.dark) .conferencia" o Vue compila para só ".dark" (as variáveis claras do
   // .conferencia ganhavam e o escuro saía com célula branca e texto claro).
   assert.ok(!/:global\(\.dark\)/.test(estilo.replace(/\/\*[\s\S]*?\*\//g, '')), 'escuro sem :global(.dark) (vira só ".dark")')
   {
     const { compileStyle } = require('vue/compiler-sfc')
-    const css = compileStyle({ source: estilo.split('</style>')[0], filename: 'x.vue', id: 'data-v-teste', scoped: true }).code
-    assert.match(css, /\.dark \.conferencia\[data-v-teste\] \{[^}]*--conf-bege: #3b3829/, 'o escuro compila preso ao .conferencia')
+    const r = compileStyle({ source: estilo.split('</style>')[0], filename: 'x.vue', id: 'data-v-teste', scoped: true })
+    assert.deepEqual(r.errors, [], 'estilo compila')
+    // rótulo parado com o mouse: a linha inteira e o rótulo de 2 linhas na cor do tema
+    assert.match(r.code, /\.planilha tbody tr:hover > th\[data-v-teste\],\s*\.planilha tbody tr:has\(\+ tr:hover\) > th\[rowspan="2"\]\[data-v-teste\] \{\s*background-color: hsl\(var\(--tema-cabecalho\)\);/)
   }
-  assert.match(estilo, /\.planilha thead th \{[^}]*background: var\(--conf-azul\);[^}]*color: var\(--conf-azul-txt\);[^}]*font-weight: 700;/)
-  assert.match(estilo, /\.planilha td\.geral \{[^}]*background: var\(--conf-bege\);/)
-  assert.match(estilo, /\.planilha tbody th \{[^}]*background: var\(--conf-bege\);/)
+  // cabeçalho e células sem cor própria (vem da .tabela-padrao); a coluna Geral só em negrito
+  assert.ok(!/\.planilha thead th[^{]*\{[^}]*background/.test(semComentario), 'cabeçalho sem fundo próprio')
+  assert.ok(!/\.planilha td[^{]*\{[^}]*background/.test(semComentario), 'célula sem fundo próprio (o mouse pinta)')
+  assert.match(estilo, /\.planilha td\.geral \{ font-weight: 700; \}/)
+  assert.match(estilo, /\.planilha tbody th \{ background-color: #fff; \}/, 'rótulo parado branco e opaco')
+  assert.match(estilo, /\.planilha thead th\.rotulo-cab,\s*\.planilha tbody th \{ text-align: left; \}/, '"Métrica" e rótulos à esquerda')
+  assert.ok(!/text-align: right/.test(semComentario), 'números no centro')
+  // 16px no início de cada semana, no lugar da linha de grupo
+  assert.match(estilo, /\.planilha thead th\.semana-cab,\s*\.planilha thead tr:nth-child\(2\) > th:nth-of-type\(4n \+ 1\),\s*\.planilha tbody td:nth-of-type\(4n \+ 1\) \{\s*padding-left: calc\(0\.6rem \+ 16px\);/)
   assert.match(estilo, /\.planilha \.rotulo-cab,\s*\.planilha \.cat,\s*\.planilha \.sub \{\s*position: sticky;/, 'colunas de rótulo paradas')
   assert.match(estilo, /\.planilha \.sub \{[^}]*left: var\(--conf-cat-w\);/, 'a 2ª para depois da 1ª')
   assert.match(estilo, /\.planilha \.cat \{[^}]*left: 0;[^}]*width: var\(--conf-cat-w\);/)
@@ -227,8 +238,14 @@ for (const m of tpl.matchAll(/(?<!dark:)\btext-(?:emerald|red|amber)-\d00\b(?![^
   assert.match(t, /<MarketingRoteiros\s+v-else-if="aba === 'roteiros' && canCriativos"\s+ref="roteirosEl"\s+:foco="focoRoteiro"/)
   assert.match(t, /<MarketingDesempenho v-else-if="aba === 'desempenho' && canCriativos" \/>/)
   assert.match(t, /<div v-if="canConferencia \|\| canCriativos" class="flex max-w-full">/, 'barra de abas pra quem vê alguma')
-  // Celular: a barra de abas rola pro lado em vez de estourar a tela.
-  assert.match(t, /class="flex w-fit max-w-full gap-1 overflow-x-auto rounded-md bg-muted\/40 p-1"/)
+  // 02/12/2026 (M-239): abas no padrão do tema (.abas-padrao quebra a fileira no celular),
+  // cada uma .aba-padrao e a aberta .aba-ativa; sem o fundo cinza em volta. Título 22px/600.
+  assert.match(t, /<div class="abas-padrao">/)
+  assert.ok(!t.includes('bg-muted/40') && !t.includes('bg-background shadow-sm'), 'sem o fundo cinza nem a aba branca antiga')
+  for (const a of ['conferencia', 'criativos', 'roteiros', 'desempenho', 'lives']) {
+    assert.match(t, new RegExp(`class="aba-padrao"\\s+:class="aba === '${a}' && 'aba-ativa'"\\s+@click="aba = '${a}'"`), `aba ${a}`)
+  }
+  assert.match(t, /<h1 class="text-\[22px\] font-semibold">Marketing<\/h1>/)
 
   // abaDaUrl e abaPadrao de verdade, com permissões falsas.
   const ini = s.indexOf('function abaDaUrl')
@@ -622,7 +639,9 @@ async function run() {
     const pctHtml = celulas(linhasHtml[8])
     assert.match(pctHtml[19][0], /text-emerald-600/, '% caindo em verde')
     assert.ok(celulas(linhasHtml[2]).every((c) => c[1] === '—'), 'Impressões de afiliados: "—" em tudo')
-    assert.match(html, /class="planilha overflow-x-auto rounded-xl border"/)
+    // 02/12/2026 (M-239): .tabela-padrao e UMA moldura, a de fora (0,75px, raio 4px)
+    assert.match(html, /class="planilha overflow-x-auto rounded border-\[0\.75px\]"/)
+    assert.match(html, /<table class="tabela-padrao" aria-label="Resumo da conferência/)
 
     // Avisos curtos
     assert.equal(s.semDadosTxt.value, 'Beta (perfil Firefox, o robô não abre)')
@@ -1003,7 +1022,7 @@ const TODOS = { ...DET, ...DET_PLAT }
 
 // A tabela das contas, renderizada com o estado da tela (SSR).
 const renderContas = (() => {
-  const ini = tpl.indexOf('<table class="w-full text-xs" :class="contasPorIntegracao ? \'min-w-[760px]\' : \'min-w-[640px]\'">')
+  const ini = tpl.indexOf('<table class="tabela-padrao apoio w-full" :class="contasPorIntegracao ? \'min-w-[760px]\' : \'min-w-[640px]\'">')
   assert.ok(ini > 0, 'template tem a tabela das contas')
   const trecho = tpl.slice(ini, tpl.indexOf('</table>', ini) + '</table>'.length)
   const c = compileTemplate({ source: trecho, filename: 'contas.vue', id: 'contas-check' })

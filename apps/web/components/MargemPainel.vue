@@ -1133,23 +1133,27 @@ const rangeEnd = computed(() => Math.min(page.value * PAGE_SIZE, total.value))
       <span class="font-medium">Margem atualizada.</span>
     </div>
 
-    <div class="flex items-center gap-1 border-b">
+    <!-- 02/12/2026 (M-239): dentro da Conciliação (embutido), abas no padrão do tema
+         (.abas-padrao/.aba-padrao/.aba-ativa); fora dela (/margem) ficam como estavam. -->
+    <div :class="embutido ? 'abas-padrao' : 'flex items-center gap-1 border-b'">
       <button
         type="button"
-        class="px-3 py-1.5 text-sm border-b-2 -mb-px transition-colors"
-        :class="tab === 'list'
-          ? 'border-primary text-foreground font-medium'
-          : 'border-transparent text-muted-foreground hover:text-foreground'"
+        :class="embutido
+          ? ['aba-padrao', tab === 'list' && 'aba-ativa']
+          : ['px-3 py-1.5 text-sm border-b-2 -mb-px transition-colors', tab === 'list'
+            ? 'border-primary text-foreground font-medium'
+            : 'border-transparent text-muted-foreground hover:text-foreground']"
         @click="switchTab('list')"
       >
         Pendentes (30d)
       </button>
       <button
         type="button"
-        class="px-3 py-1.5 text-sm border-b-2 -mb-px transition-colors"
-        :class="tab === 'lookup'
-          ? 'border-primary text-foreground font-medium'
-          : 'border-transparent text-muted-foreground hover:text-foreground'"
+        :class="embutido
+          ? ['aba-padrao', tab === 'lookup' && 'aba-ativa']
+          : ['px-3 py-1.5 text-sm border-b-2 -mb-px transition-colors', tab === 'lookup'
+            ? 'border-primary text-foreground font-medium'
+            : 'border-transparent text-muted-foreground hover:text-foreground']"
         @click="switchTab('lookup')"
       >
         Buscar pedido
@@ -1335,55 +1339,63 @@ const rangeEnd = computed(() => Math.min(page.value * PAGE_SIZE, total.value))
     </div>
 
     <div>
-    <div v-if="embutido" class="flex items-center rounded-t-md bg-slate-800 px-3 py-1.5 text-xs font-semibold text-white">
+    <!-- 02/12/2026 (M-239): só dentro da Conciliação (embutido): a barra escura virou o nome da
+         tabela (.nome-tabela: branco, preto, à esquerda; o texto da direita preto) e a tabela segue o
+         padrão do tema (.tabela-padrao, UMA moldura de 0,75px): sem a linha grossa entre grupos, sem
+         a cor de plataforma na linha e sem a cor de cada grupo de colunas (células brancas; o mouse
+         pinta a linha inteira na cor do tema). Também só fora dela: o alinhamento à esquerda/direita,
+         o cinza e o meio-negrito das células; dentro, tudo no centro e preto (Data também), e à
+         esquerda só Produto e Observação (texto comprido). Número vermelho/verde e avisos ficam.
+         Fora da Conciliação (/margem) nada muda. -->
+    <div v-if="embutido" class="nome-tabela flex items-center rounded-t border-[0.75px] border-b-0 px-3 py-1.5">
       Margem — uma linha por pedido do Bling, antes de enviar
-      <span class="ml-auto font-normal text-slate-300">aprovar, reprovar ou inverter; o que entrou de fato está em Pedidos</span>
+      <span class="ml-auto text-[11px] font-normal">aprovar, reprovar ou inverter; o que entrou de fato está em Pedidos</span>
     </div>
-    <div class="overflow-auto rounded border max-h-[75vh] focus:outline-none" :class="embutido && 'rounded-t-none border-t-0'" tabindex="0">
-      <table class="margem-tabela text-xs border-collapse">
+    <div class="overflow-auto max-h-[75vh] focus:outline-none" :class="embutido ? 'rounded-b border-[0.75px]' : 'rounded border'" tabindex="0">
+      <table class="margem-tabela text-xs border-collapse" :class="embutido && 'tabela-padrao'">
         <thead class="bg-background sticky top-0 z-20">
           <tr>
-            <th class="px-2 py-1 text-left text-[11px] font-semibold border-b" colspan="3">Identificação</th>
-            <th class="px-2 py-1 text-left text-[11px] font-semibold border-b border-l-[3px] border-gray-400 dark:border-gray-600" colspan="5">Anúncio</th>
-            <th class="px-2 py-1 text-right text-[11px] font-semibold border-b border-l-[3px] border-gray-400 dark:border-gray-600" colspan="2">Item</th>
-            <th class="px-2 py-1 text-center text-[11px] font-semibold border-b border-l-[3px] border-gray-400 dark:border-gray-600 bg-amber-50 dark:bg-amber-900/20" :colspan="canSeeFreteResultado ? 4 : 3">Frete</th>
-            <th class="px-2 py-1 text-center text-[11px] font-semibold border-b border-l-[3px] border-gray-400 dark:border-gray-600 bg-emerald-50 dark:bg-emerald-900/20" colspan="4">Saldo</th>
-            <th v-if="!embutido" class="px-2 py-1 text-center text-[11px] font-semibold border-b border-l-[3px] border-gray-400 dark:border-gray-600 bg-orange-50 dark:bg-orange-900/20" colspan="1">Reembolsos</th>
-            <th class="px-2 py-1 text-center text-[11px] font-semibold border-b border-l-[3px] border-gray-400 dark:border-gray-600 bg-blue-50 dark:bg-blue-900/20" :colspan="isAdmin ? 3 : 2">Margem</th>
-            <th class="px-2 py-1 text-center text-[11px] font-semibold border-b border-l-[3px] border-gray-400 dark:border-gray-600" colspan="1">Situação</th>
-            <th class="px-2 py-1 text-left text-[11px] font-semibold border-b border-l-[3px] border-gray-400 dark:border-gray-600" colspan="2">Aprovação</th>
+            <th class="px-2 py-1 text-[11px] border-b" :class="!embutido && 'text-left font-semibold'" colspan="3">Identificação</th>
+            <th class="px-2 py-1 text-[11px] border-b" :class="!embutido && 'text-left font-semibold border-l-[3px] border-gray-400 dark:border-gray-600'" colspan="5">Anúncio</th>
+            <th class="px-2 py-1 text-[11px] border-b" :class="!embutido && 'text-right font-semibold border-l-[3px] border-gray-400 dark:border-gray-600'" colspan="2">Item</th>
+            <th class="px-2 py-1 text-center text-[11px] border-b" :class="!embutido && 'font-semibold border-l-[3px] border-gray-400 dark:border-gray-600 bg-amber-50 dark:bg-amber-900/20'" :colspan="canSeeFreteResultado ? 4 : 3">Frete</th>
+            <th class="px-2 py-1 text-center text-[11px] border-b" :class="!embutido && 'font-semibold border-l-[3px] border-gray-400 dark:border-gray-600 bg-emerald-50 dark:bg-emerald-900/20'" colspan="4">Saldo</th>
+            <th v-if="!embutido" class="px-2 py-1 text-center text-[11px] border-b" :class="!embutido && 'font-semibold border-l-[3px] border-gray-400 dark:border-gray-600 bg-orange-50 dark:bg-orange-900/20'" colspan="1">Reembolsos</th>
+            <th class="px-2 py-1 text-center text-[11px] border-b" :class="!embutido && 'font-semibold border-l-[3px] border-gray-400 dark:border-gray-600 bg-blue-50 dark:bg-blue-900/20'" :colspan="isAdmin ? 3 : 2">Margem</th>
+            <th class="px-2 py-1 text-center text-[11px] border-b" :class="!embutido && 'font-semibold border-l-[3px] border-gray-400 dark:border-gray-600'" colspan="1">Situação</th>
+            <th class="px-2 py-1 text-[11px] border-b" :class="!embutido && 'text-left font-semibold border-l-[3px] border-gray-400 dark:border-gray-600'" colspan="2">Aprovação</th>
           </tr>
           <tr class="border-b">
-            <th class="px-2 py-1 text-left font-semibold text-[11px] text-muted-foreground whitespace-nowrap min-w-[80px]">Data</th>
-            <th class="px-2 py-1 text-left font-semibold text-[11px] text-muted-foreground whitespace-nowrap min-w-[110px]">Pedido Bling</th>
-            <th class="px-2 py-1 text-left font-semibold text-[11px] text-muted-foreground whitespace-nowrap min-w-[140px]">Pedido Marketplace</th>
-            <th class="px-2 py-1 text-left font-semibold text-[11px] text-muted-foreground whitespace-nowrap min-w-[90px] border-l-[3px] border-gray-400 dark:border-gray-600">Plataforma</th>
-            <th class="px-2 py-1 text-left font-semibold text-[11px] text-muted-foreground whitespace-nowrap min-w-[130px]">Conta</th>
-            <th class="px-2 py-1 text-left font-semibold text-[11px] text-muted-foreground whitespace-nowrap min-w-[140px]">Segmento</th>
-            <th class="px-2 py-1 text-left font-semibold text-[11px] text-muted-foreground whitespace-nowrap min-w-[110px]">SKU</th>
-            <th class="px-2 py-1 text-left font-semibold text-[11px] text-muted-foreground min-w-[240px]">Produto</th>
-            <th class="px-2 py-1 text-right font-semibold text-[11px] text-muted-foreground whitespace-nowrap min-w-[60px] border-l-[3px] border-gray-400 dark:border-gray-600">Quantidade</th>
-            <th class="px-2 py-1 text-right font-semibold text-[11px] text-muted-foreground whitespace-nowrap min-w-[90px]">Custo</th>
-            <th class="px-2 py-1 text-right font-semibold text-[11px] text-muted-foreground whitespace-nowrap min-w-[110px] bg-amber-50 dark:bg-amber-900/20 border-l-[3px] border-gray-400 dark:border-gray-600">Plataforma</th>
-            <th class="px-2 py-1 text-right font-semibold text-[11px] text-muted-foreground whitespace-nowrap min-w-[110px] bg-amber-50 dark:bg-amber-900/20">Anúncio</th>
+            <th class="px-2 py-1 text-[11px] whitespace-nowrap min-w-[80px]" :class="!embutido && 'text-left font-semibold text-muted-foreground'">Data</th>
+            <th class="px-2 py-1 text-[11px] whitespace-nowrap min-w-[110px]" :class="!embutido && 'text-left font-semibold text-muted-foreground'">Pedido Bling</th>
+            <th class="px-2 py-1 text-[11px] whitespace-nowrap min-w-[140px]" :class="!embutido && 'text-left font-semibold text-muted-foreground'">Pedido Marketplace</th>
+            <th class="px-2 py-1 text-[11px] whitespace-nowrap min-w-[90px]" :class="!embutido && 'text-left font-semibold text-muted-foreground border-l-[3px] border-gray-400 dark:border-gray-600'">Plataforma</th>
+            <th class="px-2 py-1 text-[11px] whitespace-nowrap min-w-[130px]" :class="!embutido && 'text-left font-semibold text-muted-foreground'">Conta</th>
+            <th class="px-2 py-1 text-[11px] whitespace-nowrap min-w-[140px]" :class="!embutido && 'text-left font-semibold text-muted-foreground'">Segmento</th>
+            <th class="px-2 py-1 text-[11px] whitespace-nowrap min-w-[110px]" :class="!embutido && 'text-left font-semibold text-muted-foreground'">SKU</th>
+            <th class="px-2 py-1 text-left text-[11px] min-w-[240px]" :class="!embutido && 'font-semibold text-muted-foreground'">Produto</th>
+            <th class="px-2 py-1 text-[11px] whitespace-nowrap min-w-[60px]" :class="!embutido && 'text-right font-semibold text-muted-foreground border-l-[3px] border-gray-400 dark:border-gray-600'">Quantidade</th>
+            <th class="px-2 py-1 text-[11px] whitespace-nowrap min-w-[90px]" :class="!embutido && 'text-right font-semibold text-muted-foreground'">Custo</th>
+            <th class="px-2 py-1 text-[11px] whitespace-nowrap min-w-[110px]" :class="!embutido && 'text-right font-semibold text-muted-foreground border-l-[3px] border-gray-400 dark:border-gray-600 bg-amber-50 dark:bg-amber-900/20'">Plataforma</th>
+            <th class="px-2 py-1 text-[11px] whitespace-nowrap min-w-[110px]" :class="!embutido && 'text-right font-semibold text-muted-foreground bg-amber-50 dark:bg-amber-900/20'">Anúncio</th>
             <!-- Frete "Projetado" = a REGRA de frete cadastrada por conta (R$26
                  Shopee, R$10 TikTok, ...) + ⚠ de conta sem cadastro. Retirada
                  em 01/09 por interpretação errada do "e o frete tbm"; Eduardo
                  corrigiu em 02/09 ("as regras não está aparecendo") — o que ele
                  pediu para tirar era SÓ o ≈ do Saldo. Restaurada. -->
-            <th class="px-2 py-1 text-right font-semibold text-[11px] text-muted-foreground whitespace-nowrap min-w-[110px] bg-amber-50 dark:bg-amber-900/20">Projetado</th>
-            <th v-if="canSeeFreteResultado" class="px-2 py-1 text-right font-semibold text-[11px] text-muted-foreground whitespace-nowrap min-w-[110px] bg-amber-50 dark:bg-amber-900/20">Resultado</th>
-            <th class="px-2 py-1 text-right font-semibold text-[11px] text-muted-foreground whitespace-nowrap min-w-[110px] bg-emerald-50 dark:bg-emerald-900/20 border-l-[3px] border-gray-400 dark:border-gray-600">Plataforma</th>
-            <th class="px-2 py-1 text-right font-semibold text-[11px] text-muted-foreground whitespace-nowrap min-w-[100px] bg-emerald-50 dark:bg-emerald-900/20">Bling</th>
-            <th class="px-2 py-1 text-right font-semibold text-[11px] text-muted-foreground whitespace-nowrap min-w-[140px] bg-emerald-50 dark:bg-emerald-900/20">Efetivo</th>
-            <th class="px-2 py-1 text-center font-semibold text-[11px] text-muted-foreground whitespace-nowrap bg-emerald-50 dark:bg-emerald-900/20">Raio-X</th>
-            <th v-if="!embutido" class="px-2 py-1 text-right font-semibold text-[11px] text-muted-foreground whitespace-nowrap min-w-[100px] bg-orange-50 dark:bg-orange-900/20 border-l-[3px] border-gray-400 dark:border-gray-600">&nbsp;</th>
-            <th v-if="isAdmin" class="px-2 py-1 text-right font-semibold text-[11px] text-muted-foreground whitespace-nowrap min-w-[90px] bg-blue-50 dark:bg-blue-900/20 border-l-[3px] border-gray-400 dark:border-gray-600">Lucro</th>
-            <th class="px-2 py-1 text-right font-semibold text-[11px] text-muted-foreground whitespace-nowrap min-w-[80px] bg-blue-50 dark:bg-blue-900/20" :class="!isAdmin && 'border-l-[3px] border-gray-400 dark:border-gray-600'">Final</th>
-            <th class="px-2 py-1 text-right font-semibold text-[11px] text-muted-foreground whitespace-nowrap min-w-[100px] bg-blue-50 dark:bg-blue-900/20">Mínima</th>
-            <th class="px-2 py-1 text-left font-semibold text-[11px] text-muted-foreground whitespace-nowrap min-w-[140px] border-l-[3px] border-gray-400 dark:border-gray-600">&nbsp;</th>
-            <th class="px-2 py-1 text-left font-semibold text-[11px] text-muted-foreground whitespace-nowrap min-w-[120px] border-l-[3px] border-gray-400 dark:border-gray-600">Status</th>
-            <th class="px-2 py-1 text-left font-semibold text-[11px] text-muted-foreground whitespace-nowrap min-w-[180px]">Observação</th>
+            <th class="px-2 py-1 text-[11px] whitespace-nowrap min-w-[110px]" :class="!embutido && 'text-right font-semibold text-muted-foreground bg-amber-50 dark:bg-amber-900/20'">Projetado</th>
+            <th v-if="canSeeFreteResultado" class="px-2 py-1 text-[11px] whitespace-nowrap min-w-[110px]" :class="!embutido && 'text-right font-semibold text-muted-foreground bg-amber-50 dark:bg-amber-900/20'">Resultado</th>
+            <th class="px-2 py-1 text-[11px] whitespace-nowrap min-w-[110px]" :class="!embutido && 'text-right font-semibold text-muted-foreground border-l-[3px] border-gray-400 dark:border-gray-600 bg-emerald-50 dark:bg-emerald-900/20'">Plataforma</th>
+            <th class="px-2 py-1 text-[11px] whitespace-nowrap min-w-[100px]" :class="!embutido && 'text-right font-semibold text-muted-foreground bg-emerald-50 dark:bg-emerald-900/20'">Bling</th>
+            <th class="px-2 py-1 text-[11px] whitespace-nowrap min-w-[140px]" :class="!embutido && 'text-right font-semibold text-muted-foreground bg-emerald-50 dark:bg-emerald-900/20'">Efetivo</th>
+            <th class="px-2 py-1 text-center text-[11px] whitespace-nowrap" :class="!embutido && 'font-semibold text-muted-foreground bg-emerald-50 dark:bg-emerald-900/20'">Raio-X</th>
+            <th v-if="!embutido" class="px-2 py-1 text-[11px] whitespace-nowrap min-w-[100px]" :class="!embutido && 'text-right font-semibold text-muted-foreground border-l-[3px] border-gray-400 dark:border-gray-600 bg-orange-50 dark:bg-orange-900/20'">&nbsp;</th>
+            <th v-if="isAdmin" class="px-2 py-1 text-[11px] whitespace-nowrap min-w-[90px]" :class="!embutido && 'text-right font-semibold text-muted-foreground border-l-[3px] border-gray-400 dark:border-gray-600 bg-blue-50 dark:bg-blue-900/20'">Lucro</th>
+            <th class="px-2 py-1 text-[11px] whitespace-nowrap min-w-[80px]" :class="[!embutido && !isAdmin && 'border-l-[3px] border-gray-400 dark:border-gray-600', !embutido && 'text-right font-semibold text-muted-foreground bg-blue-50 dark:bg-blue-900/20']">Final</th>
+            <th class="px-2 py-1 text-[11px] whitespace-nowrap min-w-[100px]" :class="!embutido && 'text-right font-semibold text-muted-foreground bg-blue-50 dark:bg-blue-900/20'">Mínima</th>
+            <th class="px-2 py-1 text-[11px] whitespace-nowrap min-w-[140px]" :class="!embutido && 'text-left font-semibold text-muted-foreground border-l-[3px] border-gray-400 dark:border-gray-600'">&nbsp;</th>
+            <th class="px-2 py-1 text-[11px] whitespace-nowrap min-w-[120px]" :class="!embutido && 'text-left font-semibold text-muted-foreground border-l-[3px] border-gray-400 dark:border-gray-600'">Status</th>
+            <th class="px-2 py-1 text-left text-[11px] whitespace-nowrap min-w-[180px]" :class="!embutido && 'font-semibold text-muted-foreground'">Observação</th>
           </tr>
         </thead>
         <tbody>
@@ -1412,10 +1424,9 @@ const rangeEnd = computed(() => Math.min(page.value * PAGE_SIZE, total.value))
           <tr
             v-for="r in items"
             :key="r.bling_order_item_id"
-            class="border-t hover:brightness-95 dark:hover:brightness-110"
-            :class="platformRowBg(r.plataforma)"
+            :class="!embutido && ['border-t hover:brightness-95 dark:hover:brightness-110', platformRowBg(r.plataforma)]"
           >
-            <td class="px-2 py-1 whitespace-nowrap text-muted-foreground">
+            <td class="px-2 py-1 whitespace-nowrap" :class="embutido ? 'text-center' : 'text-muted-foreground'">
               {{ fmtDate(r.data) }}
               <span
                 v-if="fmtHora(r.pedido_entrou_em)"
@@ -1423,9 +1434,9 @@ const rangeEnd = computed(() => Math.min(page.value * PAGE_SIZE, total.value))
                 :title="fmtHoraTitulo(r.pedido_entrou_em)"
               >{{ fmtHora(r.pedido_entrou_em) }}</span>
             </td>
-            <td class="px-2 py-1 tabular-nums font-medium whitespace-nowrap">{{ r.pedido_bling ?? '—' }}</td>
-            <td class="px-2 py-1 tabular-nums text-muted-foreground whitespace-nowrap">{{ r.pedido_marketplace ?? '—' }}</td>
-            <td class="px-2 py-1 uppercase whitespace-nowrap border-l-[3px] border-gray-400 dark:border-gray-600">{{ r.plataforma || '—' }}</td>
+            <td class="px-2 py-1 tabular-nums whitespace-nowrap" :class="!embutido && 'font-medium'">{{ r.pedido_bling ?? '—' }}</td>
+            <td class="px-2 py-1 tabular-nums whitespace-nowrap" :class="!embutido && 'text-muted-foreground'">{{ r.pedido_marketplace ?? '—' }}</td>
+            <td class="px-2 py-1 uppercase whitespace-nowrap" :class="!embutido && 'border-l-[3px] border-gray-400 dark:border-gray-600'">{{ r.plataforma || '—' }}</td>
             <td
               class="px-2 py-1 whitespace-nowrap cursor-help"
               :class="!r.pricing_account_name && !r.pricing_leaf_segment_name ? 'text-red-400' : ''"
@@ -1441,39 +1452,39 @@ const rangeEnd = computed(() => Math.min(page.value * PAGE_SIZE, total.value))
               <template v-else-if="r.conta"><span class="text-muted-foreground">{{ r.conta }}</span></template>
               <template v-else><span class="text-amber-500">sem account</span></template>
             </td>
-            <td class="px-2 py-1 whitespace-nowrap text-muted-foreground">{{ r.pricing_leaf_segment_name || '—' }}</td>
+            <td class="px-2 py-1 whitespace-nowrap" :class="!embutido && 'text-muted-foreground'">{{ r.pricing_leaf_segment_name || '—' }}</td>
             <td class="px-2 py-1 font-mono whitespace-nowrap">{{ r.sku || '—' }}</td>
-            <td class="px-2 py-1 max-w-[260px] truncate" :title="r.produto || ''">{{ r.produto || '—' }}</td>
-            <td class="px-2 py-1 text-right tabular-nums border-l-[3px] border-gray-400 dark:border-gray-600">{{ r.quantidade ?? '—' }}</td>
-            <td class="px-2 py-1 text-right tabular-nums text-muted-foreground whitespace-nowrap">{{ brl(r.custo_produto) }}</td>
-            <td class="px-2 py-1 text-right tabular-nums whitespace-nowrap bg-amber-50/40 dark:bg-amber-900/10 border-l-[3px] border-gray-400 dark:border-gray-600">{{ brl(r.frete_plataforma) }}</td>
-            <td class="px-2 py-1 text-right tabular-nums whitespace-nowrap bg-amber-50/40 dark:bg-amber-900/10">{{ brl(r.frete_anuncio) }}</td>
+            <td class="px-2 py-1 max-w-[260px] truncate" :class="embutido && 'text-left'" :title="r.produto || ''">{{ r.produto || '—' }}</td>
+            <td class="px-2 py-1 tabular-nums" :class="!embutido && 'text-right border-l-[3px] border-gray-400 dark:border-gray-600'">{{ r.quantidade ?? '—' }}</td>
+            <td class="px-2 py-1 tabular-nums whitespace-nowrap" :class="!embutido && 'text-right text-muted-foreground'">{{ brl(r.custo_produto) }}</td>
+            <td class="px-2 py-1 tabular-nums whitespace-nowrap" :class="!embutido && 'text-right border-l-[3px] border-gray-400 dark:border-gray-600 bg-amber-50/40 dark:bg-amber-900/10'">{{ brl(r.frete_plataforma) }}</td>
+            <td class="px-2 py-1 tabular-nums whitespace-nowrap" :class="!embutido && 'text-right bg-amber-50/40 dark:bg-amber-900/10'">{{ brl(r.frete_anuncio) }}</td>
             <!-- Frete Projetado (restaurado 02/09 — ver comentário no th): a
                  regra de frete da conta; ⚠ vermelho = conta sem cadastro. -->
             <td
-              class="px-2 py-1 text-right tabular-nums bg-amber-50/40 dark:bg-amber-900/10 cursor-help whitespace-nowrap"
-              :class="r.frete_projetado == null
+              class="px-2 py-1 tabular-nums cursor-help whitespace-nowrap"
+              :class="[r.frete_projetado == null
                 ? (!r.pricing_leaf_segment_name ? 'text-red-500' : 'text-amber-500')
-                : ''"
+                : '', !embutido && 'text-right bg-amber-50/40 dark:bg-amber-900/10']"
               :title="freteProjMissingReason(r) || ''"
             >
               {{ r.frete_projetado != null ? brl(r.frete_projetado) : (!r.pricing_leaf_segment_name ? '⚠️' : '—') }}
             </td>
             <td
               v-if="canSeeFreteResultado"
-              class="px-2 py-1 text-right tabular-nums whitespace-nowrap bg-amber-50/40 dark:bg-amber-900/10 font-medium"
-              :class="r.resultado_frete != null ? (r.resultado_frete > 0 ? 'text-red-600 dark:text-red-400' : 'text-emerald-600 dark:text-emerald-400') : ''"
+              class="px-2 py-1 tabular-nums whitespace-nowrap"
+              :class="[r.resultado_frete != null ? (r.resultado_frete > 0 ? 'text-red-600 dark:text-red-400' : 'text-emerald-600 dark:text-emerald-400') : '', !embutido && 'text-right font-medium bg-amber-50/40 dark:bg-amber-900/10']"
             >
               {{ brl(r.resultado_frete) }}
             </td>
-            <td class="px-2 py-1 text-right tabular-nums whitespace-nowrap bg-emerald-50/40 dark:bg-emerald-900/10 border-l-[3px] border-gray-400 dark:border-gray-600">
+            <td class="px-2 py-1 tabular-nums whitespace-nowrap" :class="!embutido && 'text-right border-l-[3px] border-gray-400 dark:border-gray-600 bg-emerald-50/40 dark:bg-emerald-900/10'">
               <!-- Só o repasse REAL do marketplace; sem projeção ≈ (01/09 à
                    noite) — em branco até o financeiro sincronizar. -->
               {{ brl(r.saldo_plataforma) }}
             </td>
-            <td class="px-2 py-1 text-right tabular-nums whitespace-nowrap bg-emerald-50/40 dark:bg-emerald-900/10 text-muted-foreground">{{ brl(r.saldo_bling) }}</td>
-            <td class="px-2 py-1 whitespace-nowrap bg-emerald-50/40 dark:bg-emerald-900/10 font-medium">
-              <div v-if="editingSaldoEfetivo === r.bling_order_item_id" class="flex items-center justify-end">
+            <td class="px-2 py-1 tabular-nums whitespace-nowrap" :class="!embutido && 'text-right text-muted-foreground bg-emerald-50/40 dark:bg-emerald-900/10'">{{ brl(r.saldo_bling) }}</td>
+            <td class="px-2 py-1 whitespace-nowrap" :class="!embutido && 'font-medium bg-emerald-50/40 dark:bg-emerald-900/10'">
+              <div v-if="editingSaldoEfetivo === r.bling_order_item_id" class="flex items-center" :class="embutido ? 'justify-center' : 'justify-end'">
                 <input
                   v-model="saldoEfetivoDraft"
                   type="text"
@@ -1485,7 +1496,7 @@ const rangeEnd = computed(() => Math.min(page.value * PAGE_SIZE, total.value))
                   @blur="saveSaldoEfetivo(r)"
                 />
               </div>
-              <div v-else class="flex items-center justify-end gap-2">
+              <div v-else class="flex items-center gap-2" :class="embutido ? 'justify-center' : 'justify-end'">
                 <button
                   type="button"
                   class="flex items-center justify-end gap-1 text-right tabular-nums hover:text-foreground disabled:cursor-default"
@@ -1514,7 +1525,7 @@ const rangeEnd = computed(() => Math.min(page.value * PAGE_SIZE, total.value))
                 </button>
               </div>
             </td>
-            <td class="px-2 py-1 text-center whitespace-nowrap bg-emerald-50/40 dark:bg-emerald-900/10">
+            <td class="px-2 py-1 text-center whitespace-nowrap" :class="!embutido && 'bg-emerald-50/40 dark:bg-emerald-900/10'">
               <button
                 type="button"
                 class="px-1.5 py-0.5 text-[11px] rounded border bg-background hover:border-primary/50 disabled:opacity-40 disabled:cursor-default"
@@ -1525,21 +1536,21 @@ const rangeEnd = computed(() => Math.min(page.value * PAGE_SIZE, total.value))
                 Ver saldo
               </button>
             </td>
-            <td v-if="!embutido" class="px-2 py-1 text-right tabular-nums whitespace-nowrap bg-orange-50/40 dark:bg-orange-900/10 border-l-[3px] border-gray-400 dark:border-gray-600">{{ brl(r.ajustes) }}</td>
+            <td v-if="!embutido" class="px-2 py-1 tabular-nums whitespace-nowrap" :class="!embutido && 'text-right border-l-[3px] border-gray-400 dark:border-gray-600 bg-orange-50/40 dark:bg-orange-900/10'">{{ brl(r.ajustes) }}</td>
             <td
               v-if="isAdmin"
-              class="px-2 py-1 text-right tabular-nums whitespace-nowrap bg-blue-50/40 dark:bg-blue-900/10 font-medium border-l-[3px] border-gray-400 dark:border-gray-600"
-              :class="lucroFinalCls(r)"
+              class="px-2 py-1 tabular-nums whitespace-nowrap"
+              :class="[lucroFinalCls(r), !embutido && 'text-right font-medium border-l-[3px] border-gray-400 dark:border-gray-600 bg-blue-50/40 dark:bg-blue-900/10']"
             >
               {{ brl(lucroFinal(r)) }}
             </td>
             <td
-              class="px-2 py-1 text-right tabular-nums whitespace-nowrap bg-blue-50/40 dark:bg-blue-900/10 font-medium"
-              :class="[margemFinalCls(r), !isAdmin && 'border-l-[3px] border-gray-400 dark:border-gray-600']"
+              class="px-2 py-1 tabular-nums whitespace-nowrap"
+              :class="[[margemFinalCls(r), !embutido && !isAdmin && 'border-l-[3px] border-gray-400 dark:border-gray-600'], !embutido && 'text-right font-medium bg-blue-50/40 dark:bg-blue-900/10']"
             >
               {{ pct(margemFinal(r)) }}
             </td>
-            <td class="px-2 py-1 text-right tabular-nums whitespace-nowrap bg-blue-50/40 dark:bg-blue-900/10 text-muted-foreground">
+            <td class="px-2 py-1 tabular-nums whitespace-nowrap" :class="!embutido && 'text-right text-muted-foreground bg-blue-50/40 dark:bg-blue-900/10'">
               {{ pct(r.margem_minima) }}
               <span
                 v-if="r.data_especial"
@@ -1547,8 +1558,8 @@ const rangeEnd = computed(() => Math.min(page.value * PAGE_SIZE, total.value))
                 title="Condição Especial ativa: o pedido casa com a condição cadastrada (período pela DATA DO PEDIDO; na do segmento, também nome do anúncio e/ou SKU) e a margem passa na regra especial — margem abaixo da mínima não trava. A do produto (cadastro do produto no Produtos 2) vale primeiro; sem ela, a do segmento (Cadastros → Segmentos)"
               >especial</span>
             </td>
-            <td class="px-2 py-1 whitespace-nowrap text-muted-foreground border-l-[3px] border-gray-400 dark:border-gray-600">{{ r.situacao || '—' }}</td>
-            <td class="px-2 py-1 border-l-[3px] border-gray-400 dark:border-gray-600">
+            <td class="px-2 py-1 whitespace-nowrap" :class="!embutido && 'text-muted-foreground border-l-[3px] border-gray-400 dark:border-gray-600'">{{ r.situacao || '—' }}</td>
+            <td class="px-2 py-1" :class="!embutido && 'border-l-[3px] border-gray-400 dark:border-gray-600'">
               <select
                 :value="r.status ?? 'Pendente'"
                 :disabled="!canEdit || !r.pedido_bling || cancelado(r)"
@@ -1560,7 +1571,7 @@ const rangeEnd = computed(() => Math.min(page.value * PAGE_SIZE, total.value))
                 <option v-for="s in STATUS_OPTIONS" :key="s" :value="s">{{ s }}</option>
               </select>
             </td>
-            <td class="px-2 py-1 max-w-[200px]">
+            <td class="px-2 py-1 max-w-[200px]" :class="embutido && 'text-left'">
               <div v-if="editingObs === r.bling_order_item_id" class="flex items-center gap-1">
                 <input
                   v-model="obsDraft"
@@ -1670,36 +1681,14 @@ const rangeEnd = computed(() => Math.min(page.value * PAGE_SIZE, total.value))
   .margem-export { width: 100%; }
   .margem-export input { min-width: 0; flex: 1 1 8rem; }
 }
-/* Aba Margem dentro da Conciliação (16/10): visual sóbrio da Conciliação — sem os fundos
-   coloridos por grupo e com separadores finos; só na tabela e nos filtros (as janelas
-   abertas de dentro dela não herdam). */
-.margem-embutida :deep(.margem-tabela th.bg-amber-50),
-.margem-embutida :deep(.margem-tabela th.bg-emerald-50),
-.margem-embutida :deep(.margem-tabela th.bg-orange-50),
-.margem-embutida :deep(.margem-tabela th.bg-blue-50),
-.margem-embutida :deep(.margem-tabela td.bg-amber-50\/40),
-.margem-embutida :deep(.margem-tabela td.bg-emerald-50\/40),
-.margem-embutida :deep(.margem-tabela td.bg-orange-50\/40),
-.margem-embutida :deep(.margem-tabela td.bg-blue-50\/40) {
-  background-color: transparent !important;
-}
-.margem-embutida :deep(.margem-tabela .border-l-\[3px\]) {
-  border-left-width: 1px !important;
-  border-color: hsl(var(--border)) !important;
-}
-.margem-embutida :deep(.margem-tabela thead tr:first-child th) {
-  background-color: hsl(var(--muted) / 0.5) !important;
-}
-.margem-embutida :deep(.margem-tabela thead tr:last-child th) {
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
-  font-size: 9.5px;
-}
-.margem-embutida :deep(.margem-tabela) { font-size: 11px; }
+/* Aba Margem dentro da Conciliação (16/10): visual sóbrio da Conciliação; só na tabela e nos
+   filtros (as janelas abertas de dentro dela não herdam).
+   02/12/2026 (M-239): a tabela embutida segue a .tabela-padrao (globals.css): as cores de grupo,
+   a linha grossa e a tinta por plataforma nem entram na tabela embutida (no template, só fora da
+   Conciliação), e saíram daqui o fundo do cabeçalho, as maiúsculas, o tamanho da letra e a linha
+   de grupo fina. Ficam só o recuo e a largura. */
 .margem-embutida :deep(.margem-tabela th), .margem-embutida :deep(.margem-tabela td) { padding-top: 4px !important; padding-bottom: 4px !important; }
 .margem-embutida :deep(.margem-tabela th[class*="min-w-"]), .margem-embutida :deep(.margem-tabela td[class*="min-w-"]) { min-width: 0 !important; }
-/* sem a tinta por plataforma nas linhas (a Conciliação só pinta por situação) */
-.margem-embutida :deep(.margem-tabela tbody tr[class*="bg-"]) { background-color: transparent !important; }
 /* filtros no tamanho da barra da Conciliação */
 .margem-embutida :deep(.margem-filtros select), .margem-embutida :deep(.margem-filtros input) { font-size: 12px !important; padding-top: 4px !important; padding-bottom: 4px !important; }
 </style>

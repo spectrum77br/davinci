@@ -563,25 +563,29 @@ onMounted(() => {
 
       <div class="grid gap-3 xl:grid-cols-[1fr_400px]">
         <div class="flex min-w-0 flex-col gap-3">
-        <div class="flex min-w-0 flex-col rounded-md border bg-card">
-          <div class="flex items-center justify-between rounded-t-md bg-[#1f3a5f] px-3 py-1.5 text-xs font-semibold text-white">
+        <!-- 02/12/2026 (M-239): barras azul-marinho → nome da tabela (.nome-tabela: branco, preto, à
+             esquerda; o texto da direita preto); tabelas no padrão do tema (.tabela-padrao): sem
+             borda, fundo, hover, maiúsculas nem negrito próprios (negrito só nas linhas de total);
+             UMA moldura, a de fora (0,75px, raio 4px). O dia escolhido segue âmbar (aria-selected). -->
+        <div class="flex min-w-0 flex-col rounded border-[0.75px] bg-card">
+          <div class="flex items-center justify-between nome-tabela rounded-t px-3 py-1.5">
             <span>Contas — situação de {{ fmtDia(dados.dia + 'T12:00:00') }} e pendências abertas</span>
-            <span class="text-[11px] font-normal text-slate-300">clique na conta abre o extrato do dia dela</span>
+            <span class="text-[11px] font-normal">clique na conta abre o extrato do dia dela</span>
           </div>
           <div class="overflow-auto">
-            <table class="w-full border-collapse text-[11px]">
-              <thead class="bg-muted text-[10px] uppercase tracking-wide text-muted-foreground">
+            <table class="tabela-padrao w-full border-collapse">
+              <thead>
                 <tr>
-                  <th class="border-b px-2 py-1 text-left">Conta</th>
-                  <th class="border-b px-2 py-1 text-right">Movimentos</th>
-                  <th class="border-b px-2 py-1 text-right">Sem dono</th>
-                  <th class="border-b px-2 py-1 text-right">Pedidos c/ pendência</th>
-                  <th class="border-b px-2 py-1 text-right">Reabertos</th>
-                  <th class="border-b px-2 py-1 text-right">Não liberados</th>
-                  <th class="border-b px-2 py-1 text-left">Saldo</th>
-                  <th class="whitespace-nowrap border-b px-2 py-1 text-left">Extrato lido</th>
-                  <th class="whitespace-nowrap border-b px-2 py-1 text-left">Fatura ML</th>
-                  <th class="border-b px-2 py-1 text-left">Situação</th>
+                  <th class="px-2 py-1">Conta</th>
+                  <th class="px-2 py-1">Movimentos</th>
+                  <th class="px-2 py-1">Sem dono</th>
+                  <th class="px-2 py-1">Pedidos c/ pendência</th>
+                  <th class="px-2 py-1">Reabertos</th>
+                  <th class="px-2 py-1">Não liberados</th>
+                  <th class="px-2 py-1">Saldo</th>
+                  <th class="whitespace-nowrap px-2 py-1">Extrato lido</th>
+                  <th class="whitespace-nowrap px-2 py-1">Fatura ML</th>
+                  <th class="px-2 py-1">Situação</th>
                 </tr>
               </thead>
               <tbody>
@@ -593,16 +597,16 @@ onMounted(() => {
                       <button type="button" class="ml-2 font-semibold text-primary underline" @click="alternarLojas(g.key)">{{ abertosLojas[g.key] ? 'esconder' : 'mostrar' }}</button>
                     </td>
                   </tr>
-                  <tr v-for="l in g.lojas" v-show="abertosLojas[g.key]" :key="l.conta" class="cursor-pointer border-b hover:bg-muted/40" @click="emit('abrir-extrato', l.conta, dados.dia)">
-                    <td class="px-2 py-1 font-bold">
+                  <tr v-for="l in g.lojas" v-show="abertosLojas[g.key]" :key="l.conta" class="cursor-pointer" @click="emit('abrir-extrato', l.conta, dados.dia)">
+                    <td class="px-2 py-1">
                       {{ l.conta }}
                       <button v-if="canEdit" type="button" class="ml-1 rounded px-1 text-muted-foreground hover:bg-muted hover:text-foreground" :title="l.modo_extrato === 'upload' ? (l.platform === 'temu' ? 'pedir ao robô do Mac mini pra ler a tela da Temu (extrato, previsto e saldo) e enviar' : 'pedir ao robô do Mac mini pra buscar as transações da Amazon e enviar') : 'rodar de novo: fatura, extrato e recálculo desta conta'" @click.stop="l.modo_extrato === 'upload' ? emit('buscar-transacoes', l.conta) : emit('sincronizar', l.conta)"><RefreshCw class="inline size-3" /></button>
                     </td>
-                    <td class="px-2 py-1 text-right tabular-nums">{{ l.dia.linhas || '—' }}</td>
-                    <td class="px-2 py-1 text-right tabular-nums font-bold" :class="l.dia.pendentes ? 'text-red-600' : ''">{{ l.dia.linhas ? l.dia.pendentes : '—' }}</td>
-                    <td class="px-2 py-1 text-right tabular-nums font-bold" :class="l.pedidos.pendencia ? 'text-red-600' : ''" @click.stop="emit('ver-pedidos', l.conta, { etapa: 'pendencia' })">{{ l.pedidos.pendencia }}<span v-if="l.pedidos.esperando" class="ml-1 text-[10px] font-normal text-muted-foreground" title="conferidos, esperando: fora da conta até mudar algo">+{{ l.pedidos.esperando }} esp.</span></td>
-                    <td class="px-2 py-1 text-right tabular-nums font-bold" :class="l.pedidos.reabertos ? 'text-violet-700' : ''" @click.stop="emit('ver-pedidos', l.conta, { etapa: 'reaberto' })">{{ l.pedidos.reabertos }}</td>
-                    <td class="px-2 py-1 text-right tabular-nums font-bold" :class="l.pedidos.vencidos ? 'text-amber-700' : ''" @click.stop="emit('ver-pedidos', l.conta, { situacao: 'vencido' })">{{ l.pedidos.vencidos }}</td>
+                    <td class="px-2 py-1 tabular-nums">{{ l.dia.linhas || '—' }}</td>
+                    <td class="px-2 py-1 tabular-nums" :class="l.dia.pendentes ? 'text-red-600' : ''">{{ l.dia.linhas ? l.dia.pendentes : '—' }}</td>
+                    <td class="px-2 py-1 tabular-nums" :class="l.pedidos.pendencia ? 'text-red-600' : ''" @click.stop="emit('ver-pedidos', l.conta, { etapa: 'pendencia' })">{{ l.pedidos.pendencia }}<span v-if="l.pedidos.esperando" class="ml-1 text-[10px] font-normal text-muted-foreground" title="conferidos, esperando: fora da conta até mudar algo">+{{ l.pedidos.esperando }} esp.</span></td>
+                    <td class="px-2 py-1 tabular-nums" :class="l.pedidos.reabertos ? 'text-violet-700' : ''" @click.stop="emit('ver-pedidos', l.conta, { etapa: 'reaberto' })">{{ l.pedidos.reabertos }}</td>
+                    <td class="px-2 py-1 tabular-nums" :class="l.pedidos.vencidos ? 'text-amber-700' : ''" @click.stop="emit('ver-pedidos', l.conta, { situacao: 'vencido' })">{{ l.pedidos.vencidos }}</td>
                     <td class="px-2 py-1">
                       <span v-if="l.dia.saldo_bate === true" class="rounded bg-emerald-100 px-1.5 py-0.5 font-bold text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300">✔ bate</span>
                       <span v-else-if="l.dia.saldo_bate === false" class="rounded bg-red-100 px-1.5 py-0.5 font-bold text-red-800 dark:bg-red-900/40 dark:text-red-300">✖ {{ fmtMoney(l.dia.diferenca) }}</span>
@@ -628,42 +632,42 @@ onMounted(() => {
             "Situação": <b>fechado</b> = alguém fechou (100% das linhas com destino e saldo batendo), ou o extrato foi lido e não teve movimento, ou a TikTok fechou o extrato e ainda não pagou (obs diz qual) · <b>pronto pra fechar</b> = tudo casou, falta só fechar · <b>não fechou</b> = tem linha sem dono ou saldo diferente. Depois do dia fechado, o que aconteceu nele (estornado, reaberto, recebido a menos, vencido) vira <b>obs</b> em cinza; os números continuam nas colunas. Cada marketplace começa escondido; "mostrar" abre as contas.
           </div>
         </div>
-        <div class="flex min-w-0 flex-col rounded-md border bg-card">
-          <div class="flex items-center justify-between rounded-t-md bg-[#1f3a5f] px-3 py-1.5 text-xs font-semibold text-white">
+        <div class="flex min-w-0 flex-col rounded border-[0.75px] bg-card">
+          <div class="flex items-center justify-between nome-tabela rounded-t px-3 py-1.5">
             <span>Meses — como ficou cada mês das {{ dados.lojas.length }} contas</span>
-            <span class="text-[10px] font-normal text-white/80">mostrar abre os dias · clique no dia muda a tabela de cima</span>
+            <span class="text-[10px] font-normal">mostrar abre os dias · clique no dia muda a tabela de cima</span>
           </div>
           <div class="overflow-x-auto">
-            <table class="w-full text-xs">
-              <thead class="bg-muted text-[10px] uppercase tracking-wide text-muted-foreground">
+            <table class="tabela-padrao w-full border-collapse">
+              <thead>
                 <tr>
-                  <th class="border-b px-2 py-1 text-left">Mês / dia</th>
-                  <th class="border-b px-2 py-1 text-right">Fechados</th>
-                  <th class="border-b px-2 py-1 text-right" title="já contados em Fechados">dos quais sem movimento</th>
-                  <th class="border-b px-2 py-1 text-right" title="já contados em Fechados">dos quais aguard. repasse</th>
-                  <th class="border-b px-2 py-1 text-right">Com pendência</th>
-                  <th class="border-b px-2 py-1 text-left">Como ficou</th>
+                  <th class="px-2 py-1">Mês / dia</th>
+                  <th class="px-2 py-1">Fechados</th>
+                  <th class="px-2 py-1" title="já contados em Fechados">dos quais sem movimento</th>
+                  <th class="px-2 py-1" title="já contados em Fechados">dos quais aguard. repasse</th>
+                  <th class="px-2 py-1">Com pendência</th>
+                  <th class="px-2 py-1">Como ficou</th>
                 </tr>
               </thead>
               <tbody>
                 <template v-for="m in mesesDoResumo" :key="m.mes">
-                <tr class="border-b bg-muted/60 font-bold">
+                <tr class="font-bold">
                   <td class="whitespace-nowrap px-2 py-1">{{ tituloMes(m.mes) }} <button type="button" class="ml-1 font-semibold text-primary underline" @click="alternarMes(m.mes)">{{ abertosMes[m.mes] ? 'esconder' : 'mostrar' }}</button></td>
-                  <td class="px-2 py-1 text-right tabular-nums">{{ m.dias.length - diasComPendencia(m.dias) }} de {{ m.dias.length }} dias</td>
-                  <td class="px-2 py-1 text-right tabular-nums">{{ somaDosDias(m.dias, (d) => d.sem_movimento) }}</td>
-                  <td class="px-2 py-1 text-right tabular-nums">{{ somaDosDias(m.dias, (d) => d.aguardando_repasse) }}</td>
-                  <td class="px-2 py-1 text-right tabular-nums" :class="diasComPendencia(m.dias) ? 'text-amber-700' : ''">{{ somaDosDias(m.dias, (d) => d.com_pendencia) }}</td>
+                  <td class="px-2 py-1 tabular-nums">{{ m.dias.length - diasComPendencia(m.dias) }} de {{ m.dias.length }} dias</td>
+                  <td class="px-2 py-1 tabular-nums">{{ somaDosDias(m.dias, (d) => d.sem_movimento) }}</td>
+                  <td class="px-2 py-1 tabular-nums">{{ somaDosDias(m.dias, (d) => d.aguardando_repasse) }}</td>
+                  <td class="px-2 py-1 tabular-nums" :class="diasComPendencia(m.dias) ? 'text-amber-700' : ''">{{ somaDosDias(m.dias, (d) => d.com_pendencia) }}</td>
                   <td class="px-2 py-1">
                     <span v-if="diasComPendencia(m.dias)" class="inline-block rounded bg-amber-100 px-1.5 py-0.5 font-semibold text-amber-800 dark:bg-amber-900/40 dark:text-amber-300">{{ diasComPendencia(m.dias) }} {{ diasComPendencia(m.dias) === 1 ? 'dia' : 'dias' }} com pendência</span>
                     <span v-else class="inline-block rounded bg-emerald-100 px-1.5 py-0.5 font-semibold text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300">todos fechados</span>
                   </td>
                 </tr>
-                <tr v-for="d in m.dias" v-show="abertosMes[m.mes]" :key="d.dia" class="cursor-pointer border-b hover:bg-muted/40" :class="d.dia === dados.dia && 'bg-amber-50 dark:bg-amber-950/20'" @click="escolherDia(d.dia)">
-                  <td class="whitespace-nowrap px-2 py-1 pl-4 font-bold">{{ fmtDia(d.dia + 'T12:00:00') }}<span v-if="d.dia === ontemISO()" class="font-normal text-muted-foreground"> (ontem)</span></td>
-                  <td class="px-2 py-1 text-right tabular-nums">{{ d.fechados }}</td>
-                  <td class="px-2 py-1 text-right tabular-nums">{{ d.sem_movimento }}</td>
-                  <td class="px-2 py-1 text-right tabular-nums">{{ d.aguardando_repasse }}</td>
-                  <td class="px-2 py-1 text-right tabular-nums font-bold" :class="d.com_pendencia ? 'text-amber-700' : ''">{{ d.com_pendencia }}</td>
+                <tr v-for="d in m.dias" v-show="abertosMes[m.mes]" :key="d.dia" class="cursor-pointer" :aria-selected="d.dia === dados.dia" :class="d.dia === dados.dia && 'bg-amber-50 dark:bg-amber-950/20'" @click="escolherDia(d.dia)">
+                  <td class="whitespace-nowrap px-2 py-1 pl-4">{{ fmtDia(d.dia + 'T12:00:00') }}<span v-if="d.dia === ontemISO()" class="font-normal text-muted-foreground"> (ontem)</span></td>
+                  <td class="px-2 py-1 tabular-nums">{{ d.fechados }}</td>
+                  <td class="px-2 py-1 tabular-nums">{{ d.sem_movimento }}</td>
+                  <td class="px-2 py-1 tabular-nums">{{ d.aguardando_repasse }}</td>
+                  <td class="px-2 py-1 tabular-nums" :class="d.com_pendencia ? 'text-amber-700' : ''">{{ d.com_pendencia }}</td>
                   <td class="px-2 py-1">
                     <span v-if="d.com_pendencia" class="mr-1 inline-block rounded bg-amber-100 px-1.5 py-0.5 font-semibold text-amber-800 dark:bg-amber-900/40 dark:text-amber-300">{{ d.com_pendencia }} com pendência</span>
                     <span v-else class="mr-1 inline-block rounded bg-emerald-100 px-1.5 py-0.5 font-semibold text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300">todos fechados</span>
@@ -679,46 +683,46 @@ onMounted(() => {
           </div>
 
           <!-- 19/10 (Vinicius): o que a plataforma tira SEM pedido tem que aparecer em algum lugar -->
-          <div class="flex min-w-0 flex-col rounded-md border bg-card">
-            <div class="flex items-center justify-between rounded-t-md bg-[#1f3a5f] px-3 py-1.5 text-xs font-semibold text-white">
+          <div class="flex min-w-0 flex-col rounded border-[0.75px] bg-card">
+            <div class="flex items-center justify-between nome-tabela rounded-t px-3 py-1.5">
               <span>Cobranças da plataforma sem pedido — por mês<template v-if="dados.dias[0]"> até {{ fmtDia(dados.dias[0].dia + 'T12:00:00') }}</template></span>
-              <span class="text-[10px] font-normal text-white/80">pela data do movimento · não entra no resultado dos pedidos</span>
+              <span class="text-[10px] font-normal">pela data do movimento · não entra no resultado dos pedidos</span>
             </div>
             <div class="overflow-x-auto">
-              <table class="w-full text-xs">
-                <thead class="bg-muted text-[10px] uppercase tracking-wide text-muted-foreground">
+              <table class="tabela-padrao w-full border-collapse">
+                <thead>
                   <tr>
-                    <th class="border-b px-2 py-1 text-left">Mês / marketplace / conta</th>
-                    <th class="border-b px-2 py-1 text-right">Publicidade (Ads)</th>
-                    <th class="border-b px-2 py-1 text-right">Penalidades e ajustes</th>
+                    <th class="px-2 py-1">Mês / marketplace / conta</th>
+                    <th class="px-2 py-1">Publicidade (Ads)</th>
+                    <th class="px-2 py-1">Penalidades e ajustes</th>
                   </tr>
                 </thead>
                 <tbody>
                   <template v-for="m in dados.cobrancas_meses || []" :key="'c' + m.mes">
-                    <tr class="border-b bg-muted/60 font-bold">
+                    <tr class="font-bold">
                       <td class="px-2 py-1">{{ tituloMes(m.mes) }} <button type="button" class="ml-1 font-semibold text-primary underline" @click="alternarCob(m.mes)">{{ abertosCob[m.mes] ? 'esconder' : 'mostrar' }}</button></td>
-                      <td v-for="k in COB_COLS" :key="k" class="whitespace-nowrap px-2 py-1 text-right tabular-nums" :class="cobCls(m.empresa[k])">
+                      <td v-for="k in COB_COLS" :key="k" class="whitespace-nowrap px-2 py-1 tabular-nums" :class="cobCls(m.empresa[k])">
                         {{ fmtCob(m.empresa[k]) }}<span v-if="k === 'penalidades' && m.empresa.sem_dono" class="ml-1 rounded bg-amber-100 px-1 text-[10px] text-amber-800 dark:bg-amber-900/40 dark:text-amber-300" title="linhas que ainda ninguém classificou">{{ m.empresa.sem_dono }} sem dono</span>
                       </td>
                     </tr>
                     <!-- 19/11 (tarefa 14): informação, não soma nas colunas -->
                     <tr v-if="(m.empresa.rateado || 0) > 0.005" class="border-b text-[11px] text-muted-foreground" data-rateado-mes>
                       <td class="px-2 py-1 pl-4">Rateado para pedidos <span class="text-[10px]">(<template v-if="m.empresa.rateado_linhas">{{ m.empresa.rateado_linhas }} linha(s); </template>já saiu do Sobrou de cada pedido, marca RAT; não soma aqui)</span></td>
-                      <td colspan="2" class="whitespace-nowrap px-2 py-1 text-right tabular-nums">{{ fmtMoney(m.empresa.rateado) }}</td>
+                      <td colspan="2" class="whitespace-nowrap px-2 py-1 tabular-nums">{{ fmtMoney(m.empresa.rateado) }}</td>
                     </tr>
                     <template v-for="g in grupos" :key="'c' + m.mes + g.key">
-                      <tr v-show="abertosCob[m.mes]" class="border-b font-semibold">
+                      <tr v-show="abertosCob[m.mes]" class="font-semibold">
                         <td class="px-2 py-1 pl-4">{{ g.label }} <button type="button" class="ml-1 font-semibold text-primary underline" @click="alternarCob(m.mes + g.key)">{{ abertosCob[m.mes + g.key] ? 'esconder' : 'mostrar' }}</button><span v-if="(m.por_plataforma[g.key]?.rateado || 0) > 0.005" class="ml-1 text-[10px] font-normal text-muted-foreground">· rateado para pedidos {{ fmtMoney(m.por_plataforma[g.key]?.rateado) }}</span></td>
-                        <td v-for="k in COB_COLS" :key="k" class="whitespace-nowrap px-2 py-1 text-right tabular-nums" :class="cobCls(m.por_plataforma[g.key]?.[k])">
+                        <td v-for="k in COB_COLS" :key="k" class="whitespace-nowrap px-2 py-1 tabular-nums" :class="cobCls(m.por_plataforma[g.key]?.[k])">
                           {{ fmtCob(m.por_plataforma[g.key]?.[k]) }}<span v-if="k === 'penalidades' && m.por_plataforma[g.key]?.sem_dono" class="ml-1 rounded bg-amber-100 px-1 text-[10px] text-amber-800 dark:bg-amber-900/40 dark:text-amber-300" title="linhas que ainda ninguém classificou">{{ m.por_plataforma[g.key]?.sem_dono }} sem dono</span>
                         </td>
                       </tr>
-                      <tr v-for="l in g.lojas" v-show="abertosCob[m.mes] && abertosCob[m.mes + g.key]" :key="'c' + m.mes + l.conta" class="border-b">
+                      <tr v-for="l in g.lojas" v-show="abertosCob[m.mes] && abertosCob[m.mes + g.key]" :key="'c' + m.mes + l.conta">
                         <td class="px-2 py-1 pl-7">
                           {{ l.conta }}<span v-if="(m.lojas[l.conta]?.rateado || 0) > 0.005" class="ml-1 text-[10px] text-muted-foreground" data-rateado-loja>· rateado para pedidos {{ fmtMoney(m.lojas[l.conta]?.rateado) }}</span>
                           <button v-if="canEdit && temDespesa(m.lojas[l.conta])" type="button" class="ml-1 inline-flex items-center gap-0.5 font-semibold text-primary underline" title="dividir a despesa sem pedido desta conta (Ads, ajustes) entre os pedidos dela: sai do Sobrou de cada um" data-ratear-cobranca @click="abrirRateio(m.mes, l)"><Split class="size-3" aria-hidden="true" />Ratear</button>
                         </td>
-                        <td v-for="k in COB_COLS" :key="k" class="whitespace-nowrap px-2 py-1 text-right tabular-nums" :class="cobCls(m.lojas[l.conta]?.[k])">
+                        <td v-for="k in COB_COLS" :key="k" class="whitespace-nowrap px-2 py-1 tabular-nums" :class="cobCls(m.lojas[l.conta]?.[k])">
                           {{ fmtCob(m.lojas[l.conta]?.[k]) }}<span v-if="k === 'penalidades' && m.lojas[l.conta]?.sem_dono" class="ml-1 rounded bg-amber-100 px-1 text-[10px] text-amber-800 dark:bg-amber-900/40 dark:text-amber-300">{{ m.lojas[l.conta]?.sem_dono }} sem dono</span>
                         </td>
                       </tr>
@@ -733,8 +737,8 @@ onMounted(() => {
 
 
         <div class="flex min-w-0 flex-col gap-3">
-        <div class="flex min-w-0 flex-col rounded-md border bg-card">
-          <div class="rounded-t-md bg-[#1f3a5f] px-3 py-1.5 text-center text-xs font-semibold text-white">Onde agir hoje</div>
+        <div class="flex min-w-0 flex-col rounded border-[0.75px] bg-card">
+          <div class="nome-tabela rounded-t px-3 py-1.5">Onde agir hoje</div>
           <div class="space-y-2 p-2">
             <template v-for="(a, i) in dados.agir" :key="i">
             <div class="flex items-start justify-between gap-2 rounded-md border px-2.5 py-2 text-xs" :class="agirCls(a.gravidade)" :data-agir="a.acao">
@@ -777,37 +781,38 @@ onMounted(() => {
         </div>
 
         <!-- Dinheiro nas plataformas (opção B de 15/10): estreito, embaixo do "Onde agir" -->
-        <div class="flex min-w-0 flex-col rounded-md border bg-card">
-          <div class="rounded-t-md bg-[#1f3a5f] px-3 py-1.5 text-center text-xs font-semibold text-white">Dinheiro nas plataformas</div>
-          <table class="w-full border-collapse text-[11px]">
-            <thead class="bg-muted text-[10px] uppercase tracking-wide text-muted-foreground">
+        <div class="flex min-w-0 flex-col rounded border-[0.75px] bg-card">
+          <div class="nome-tabela rounded-t px-3 py-1.5">Dinheiro nas plataformas</div>
+          <table class="tabela-padrao w-full border-collapse">
+            <thead>
               <tr>
-                <th class="border-b px-2 py-1 text-left">Marketplace / conta</th>
-                <th class="border-b px-2 py-1 text-right">Na conta</th>
-                <th class="border-b px-2 py-1 text-right">A liberar</th>
+                <th class="px-2 py-1">Marketplace / conta</th>
+                <th class="px-2 py-1">Na conta</th>
+                <th class="px-2 py-1">A liberar</th>
               </tr>
             </thead>
             <tbody>
               <template v-for="g in grupos" :key="'d' + g.key">
-                <tr class="border-b bg-muted/60 font-bold">
+                <tr class="font-bold">
                   <td class="px-2 py-1">{{ g.label }} <button type="button" class="ml-1 font-semibold text-primary underline" @click="alternar(g.key)">{{ abertos[g.key] ? 'esconder' : 'mostrar' }}</button></td>
-                  <td class="whitespace-nowrap px-2 py-1 text-right tabular-nums text-emerald-700">{{ fmtMoney(naContaDe(g.lojas)) }}</td>
-                  <td class="whitespace-nowrap px-2 py-1 text-right tabular-nums text-amber-700">{{ fmtMoney(dados.por_plataforma[g.key]?.dinheiro?.a_liberar) }}</td>
+                  <td class="whitespace-nowrap px-2 py-1 tabular-nums text-emerald-700">{{ fmtMoney(naContaDe(g.lojas)) }}</td>
+                  <td class="whitespace-nowrap px-2 py-1 tabular-nums text-amber-700">{{ fmtMoney(dados.por_plataforma[g.key]?.dinheiro?.a_liberar) }}</td>
                 </tr>
-                <tr v-for="l in g.lojas" v-show="abertos[g.key]" :key="'d' + l.conta" class="cursor-pointer border-b hover:bg-muted/40" title="abre os pedidos desta conta aguardando liberação" @click="emit('ver-pedidos', l.conta, FILTRO_A_LIBERAR)">
+                <tr v-for="l in g.lojas" v-show="abertos[g.key]" :key="'d' + l.conta" class="cursor-pointer" title="abre os pedidos desta conta aguardando liberação" @click="emit('ver-pedidos', l.conta, FILTRO_A_LIBERAR)">
                   <td class="px-2 py-1 pl-4">
-                    <div class="font-bold">{{ l.conta }}</div>
+                    <div>{{ l.conta }}</div>
                     <div class="text-[10px] text-muted-foreground"><template v-if="l.platform === 'tiktok'">repassa pro banco em lotes<template v-if="l.dinheiro.a_receber"> · aguardando repasse {{ fmtMoney(l.dinheiro.a_receber) }}</template></template><template v-else-if="l.dinheiro.nota">{{ l.dinheiro.nota }}</template><template v-else>saldo de {{ fmtDiaHora(l.dinheiro.saldo_em) }}</template> · {{ l.dinheiro.a_liberar_pedidos }} pedidos a liberar<template v-if="l.dinheiro.reservado != null"> · reservado {{ fmtMoney(l.dinheiro.reservado) }}</template><template v-if="l.dinheiro.preso != null"> · preso na reserva por entrega {{ fmtMoney(l.dinheiro.preso) }}</template></div>
                   </td>
-                  <td class="whitespace-nowrap px-2 py-1 text-right tabular-nums text-emerald-700">{{ fmtMoney(l.dinheiro.na_conta) }}</td>
-                  <td class="whitespace-nowrap px-2 py-1 text-right tabular-nums text-amber-700">{{ fmtMoney(l.dinheiro.a_liberar) }}</td>
+                  <td class="whitespace-nowrap px-2 py-1 tabular-nums text-emerald-700">{{ fmtMoney(l.dinheiro.na_conta) }}</td>
+                  <td class="whitespace-nowrap px-2 py-1 tabular-nums text-amber-700">{{ fmtMoney(l.dinheiro.a_liberar) }}</td>
                 </tr>
               </template>
-              <tr v-if="faseSeguinte.length" class="border-b bg-muted/60 font-bold"><td class="px-2 py-1">{{ faseSeguinte.join(' · ') }}</td><td colspan="2" class="px-2 py-1 text-right font-normal text-muted-foreground">fase seguinte</td></tr>
-              <tr class="bg-muted/40 font-bold">
+              <!-- 02/12/2026 (M-239): sem negrito (não é total; negrito só nas somas e na Empresa) -->
+              <tr v-if="faseSeguinte.length"><td class="px-2 py-1">{{ faseSeguinte.join(' · ') }}</td><td colspan="2" class="px-2 py-1 font-normal text-muted-foreground">fase seguinte</td></tr>
+              <tr class="font-bold">
                 <td class="px-2 py-1">Empresa <span class="font-normal text-muted-foreground">({{ dados.lojas.length }} conta{{ dados.lojas.length === 1 ? '' : 's' }})</span></td>
-                <td class="whitespace-nowrap px-2 py-1 text-right tabular-nums text-emerald-700">{{ fmtMoney(naContaDe(dados.lojas)) }}</td>
-                <td class="whitespace-nowrap px-2 py-1 text-right tabular-nums text-amber-700">{{ fmtMoney(dados.empresa.dinheiro?.a_liberar) }}</td>
+                <td class="whitespace-nowrap px-2 py-1 tabular-nums text-emerald-700">{{ fmtMoney(naContaDe(dados.lojas)) }}</td>
+                <td class="whitespace-nowrap px-2 py-1 tabular-nums text-amber-700">{{ fmtMoney(dados.empresa.dinheiro?.a_liberar) }}</td>
               </tr>
             </tbody>
           </table>
@@ -831,46 +836,46 @@ onMounted(() => {
 
       <!-- 19/10: bloco "Resultado do mês" (maquete docs/img/conciliacao-resultado-mes.png) — construído, mas
            ESCONDIDO até o Vinicius liberar ("esse painel do mês não vamos usar ainda"). MOSTRAR_MES liga. -->
-      <div v-if="MOSTRAR_MES" class="rounded-md border bg-card">
-        <div class="flex items-center justify-between rounded-t-md bg-[#1f3a5f] px-3 py-1.5 text-xs font-semibold text-white">
+      <div v-if="MOSTRAR_MES" class="rounded border-[0.75px] bg-card">
+        <div class="flex items-center justify-between nome-tabela rounded-t px-3 py-1.5">
           <span>Resultado do mês — {{ nomeMes(dados.mes) }} (1º a {{ fmtDia(dados.dia + 'T12:00:00') }})</span>
-          <span class="text-[10px] font-normal text-white/80">uma coluna por marketplace; "Empresa" soma tudo · pela data em que o dinheiro se mexeu, menos onde diz "vendas de {{ nomeMes(dados.mes) }}"</span>
+          <span class="text-[10px] font-normal">uma coluna por marketplace; "Empresa" soma tudo · pela data em que o dinheiro se mexeu, menos onde diz "vendas de {{ nomeMes(dados.mes) }}"</span>
         </div>
         <div class="overflow-auto">
-          <table class="w-full border-collapse text-[11px]">
-            <thead class="bg-muted text-[10px] uppercase tracking-wide text-muted-foreground">
+          <table class="tabela-padrao w-full border-collapse">
+            <thead>
               <tr>
-                <th class="border-b px-2 py-1 text-left">o que</th>
-                <th v-for="c in COLS_MES" :key="c.key" class="border-b px-2 py-1 text-right">{{ c.label }}</th>
+                <th class="px-2 py-1">o que</th>
+                <th v-for="c in COLS_MES" :key="c.key" class="px-2 py-1">{{ c.label }}</th>
               </tr>
             </thead>
             <tbody class="tabular-nums">
               <tr class="border-b bg-muted/60 font-bold text-[#1f3a5f] dark:text-slate-200"><td class="px-2 py-1.5" :colspan="COLS_MES.length + 1">1. Caixa do mês — o que se mexeu nas contas das plataformas (pela data do movimento)</td></tr>
-              <tr class="border-b"><td class="px-2 py-1">Entrou de pedidos do mês (líquido, já com estornos e mediações)</td><td v-for="c in COLS_MES" :key="c.key" class="whitespace-nowrap px-2 py-1 text-right text-emerald-700">{{ fmtSinal(rm(c.key).entrou_pedidos_mes) }}</td></tr>
-              <tr class="border-b"><td class="px-2 py-1">Entrou de pedidos de ANTES do início do painel <span class="block text-[10px] text-muted-foreground">entrou − saiu dessas vendas; não é conferido pedido a pedido e o custo não está no painel</span></td><td v-for="c in COLS_MES" :key="c.key" class="whitespace-nowrap px-2 py-1 text-right" :class="cobCls(-anterioresLiquido(c.key))">{{ fmtSinal(anterioresLiquido(c.key)) }}</td></tr>
-              <tr class="border-b"><td class="px-2 py-1">Cobranças sem pedido: Ads, penalidades e ajustes <span class="block text-[10px] text-muted-foreground">o quadro "Cobranças da plataforma"; ao lado, quantas linhas ainda estão sem dono</span></td><td v-for="c in COLS_MES" :key="c.key" class="whitespace-nowrap px-2 py-1 text-right" :class="cobCls(cobrancasTotal(c.key))">{{ fmtCob(cobrancasTotal(c.key)) }}<span v-if="cbm(c.key).sem_dono" class="ml-1 rounded bg-amber-100 px-1 text-[10px] text-amber-800 dark:bg-amber-900/40 dark:text-amber-300">{{ cbm(c.key).sem_dono }} sem dono</span></td></tr>
-              <tr class="border-b" data-caixa-rateado><td class="px-2 py-1">Despesa rateada para pedidos (Ads, ajustes) <span class="block text-[10px] text-muted-foreground">saiu da conta do mesmo jeito; a parte de cada pedido sai do Sobrou dele (bloco 2)</span></td><td v-for="c in COLS_MES" :key="c.key" class="whitespace-nowrap px-2 py-1 text-right" :class="cobCls(rateadoDe(c.key))">{{ fmtCob(rateadoDe(c.key)) }}</td></tr>
-              <tr class="border-b text-muted-foreground"><td class="px-2 py-1">Preso na reserva da Amazon (lançado, ainda não liberado — não conta como entrou)</td><td v-for="c in COLS_MES" :key="c.key" class="whitespace-nowrap px-2 py-1 text-right">{{ fmtMoney(presoDe(c.key)) }}</td></tr>
-              <tr class="border-b bg-muted/40 font-bold"><td class="px-2 py-1">= Entrou líquido nas plataformas no mês</td><td v-for="c in COLS_MES" :key="c.key" class="whitespace-nowrap px-2 py-1 text-right" :class="cobCls(-entrouLiquido(c.key))">{{ fmtSinal(entrouLiquido(c.key)) }}</td></tr>
-              <tr class="border-b text-muted-foreground"><td class="px-2 py-1">Repasses pro banco (saques) no mês — informação, não é ganho</td><td v-for="c in COLS_MES" :key="c.key" class="whitespace-nowrap px-2 py-1 text-right">{{ fmtMoney(rm(c.key).saques) }}</td></tr>
+              <tr><td class="px-2 py-1">Entrou de pedidos do mês (líquido, já com estornos e mediações)</td><td v-for="c in COLS_MES" :key="c.key" class="whitespace-nowrap px-2 py-1 text-emerald-700">{{ fmtSinal(rm(c.key).entrou_pedidos_mes) }}</td></tr>
+              <tr><td class="px-2 py-1">Entrou de pedidos de ANTES do início do painel <span class="block text-[10px] text-muted-foreground">entrou − saiu dessas vendas; não é conferido pedido a pedido e o custo não está no painel</span></td><td v-for="c in COLS_MES" :key="c.key" class="whitespace-nowrap px-2 py-1" :class="cobCls(-anterioresLiquido(c.key))">{{ fmtSinal(anterioresLiquido(c.key)) }}</td></tr>
+              <tr><td class="px-2 py-1">Cobranças sem pedido: Ads, penalidades e ajustes <span class="block text-[10px] text-muted-foreground">o quadro "Cobranças da plataforma"; ao lado, quantas linhas ainda estão sem dono</span></td><td v-for="c in COLS_MES" :key="c.key" class="whitespace-nowrap px-2 py-1" :class="cobCls(cobrancasTotal(c.key))">{{ fmtCob(cobrancasTotal(c.key)) }}<span v-if="cbm(c.key).sem_dono" class="ml-1 rounded bg-amber-100 px-1 text-[10px] text-amber-800 dark:bg-amber-900/40 dark:text-amber-300">{{ cbm(c.key).sem_dono }} sem dono</span></td></tr>
+              <tr data-caixa-rateado><td class="px-2 py-1">Despesa rateada para pedidos (Ads, ajustes) <span class="block text-[10px] text-muted-foreground">saiu da conta do mesmo jeito; a parte de cada pedido sai do Sobrou dele (bloco 2)</span></td><td v-for="c in COLS_MES" :key="c.key" class="whitespace-nowrap px-2 py-1" :class="cobCls(rateadoDe(c.key))">{{ fmtCob(rateadoDe(c.key)) }}</td></tr>
+              <tr class="text-muted-foreground"><td class="px-2 py-1">Preso na reserva da Amazon (lançado, ainda não liberado — não conta como entrou)</td><td v-for="c in COLS_MES" :key="c.key" class="whitespace-nowrap px-2 py-1">{{ fmtMoney(presoDe(c.key)) }}</td></tr>
+              <tr class="font-bold"><td class="px-2 py-1">= Entrou líquido nas plataformas no mês</td><td v-for="c in COLS_MES" :key="c.key" class="whitespace-nowrap px-2 py-1" :class="cobCls(-entrouLiquido(c.key))">{{ fmtSinal(entrouLiquido(c.key)) }}</td></tr>
+              <tr class="text-muted-foreground"><td class="px-2 py-1">Repasses pro banco (saques) no mês — informação, não é ganho</td><td v-for="c in COLS_MES" :key="c.key" class="whitespace-nowrap px-2 py-1">{{ fmtMoney(rm(c.key).saques) }}</td></tr>
 
               <tr class="border-b bg-muted/60 font-bold text-[#1f3a5f] dark:text-slate-200"><td class="px-2 py-1.5" :colspan="COLS_MES.length + 1">2. Pedidos já liberados no mês — o resultado conferido pedido a pedido (só pedidos vendidos a partir do início do painel)</td></tr>
-              <tr class="border-b"><td class="px-2 py-1">Pedidos liberados (bateu, a menos, a mais, estornado depois)</td><td v-for="c in COLS_MES" :key="c.key" class="whitespace-nowrap px-2 py-1 text-right">{{ (rm(c.key).liberados || 0).toLocaleString('pt-BR') }} pedidos</td></tr>
-              <tr class="border-b"><td class="px-2 py-1">Recebido (o que entrou de verdade desses pedidos)</td><td v-for="c in COLS_MES" :key="c.key" class="whitespace-nowrap px-2 py-1 text-right text-emerald-700">{{ fmtSinal(rm(c.key).liberados_recebido) }}</td></tr>
-              <tr class="border-b"><td class="px-2 py-1">− Custo dos produtos (preço de custo do Bling)</td><td v-for="c in COLS_MES" :key="c.key" class="whitespace-nowrap px-2 py-1 text-right text-red-600">{{ fmtSinal(-(rm(c.key).liberados_custo || 0)) }}</td></tr>
-              <tr class="border-b"><td class="px-2 py-1">− Reembolsos ao cliente (painel Reembolso)</td><td v-for="c in COLS_MES" :key="c.key" class="whitespace-nowrap px-2 py-1 text-right text-red-600">{{ fmtSinal(-(rm(c.key).liberados_reembolso || 0)) }}</td></tr>
-              <tr class="border-b"><td class="px-2 py-1">− Frete pago fora da plataforma (Melhor Envio)</td><td v-for="c in COLS_MES" :key="c.key" class="whitespace-nowrap px-2 py-1 text-right text-red-600">{{ fmtSinal(-(rm(c.key).liberados_frete_pago || 0)) }}</td></tr>
-              <tr class="border-b"><td class="px-2 py-1">− Despesa rateada entre pedidos (Ads, ajustes)</td><td v-for="c in COLS_MES" :key="c.key" class="whitespace-nowrap px-2 py-1 text-right text-red-600">{{ fmtSinal(-(rm(c.key).liberados_rateio || 0)) }}</td></tr>
-              <tr class="border-b bg-muted/40 font-bold"><td class="px-2 py-1">= Sobrou dos pedidos liberados <span class="block text-[10px] font-normal text-muted-foreground">margem = sobrou ÷ custo</span></td><td v-for="c in COLS_MES" :key="c.key" class="whitespace-nowrap px-2 py-1 text-right" :class="cobCls(-(rm(c.key).liberados_sobrou || 0))">{{ fmtSinal(rm(c.key).liberados_sobrou) }}<span class="block text-[10px] font-normal text-muted-foreground">margem {{ fmtPct(margemLiberados(c.key)) }}</span></td></tr>
-              <tr class="border-b text-muted-foreground"><td class="px-2 py-1">Ainda a liberar: previsto pela plataforma (sem margem — só quando liberar)</td><td v-for="c in COLS_MES" :key="c.key" class="whitespace-nowrap px-2 py-1 text-right">{{ fmtMoney(aLiberarDe(c.key)) }}</td></tr>
+              <tr><td class="px-2 py-1">Pedidos liberados (bateu, a menos, a mais, estornado depois)</td><td v-for="c in COLS_MES" :key="c.key" class="whitespace-nowrap px-2 py-1">{{ (rm(c.key).liberados || 0).toLocaleString('pt-BR') }} pedidos</td></tr>
+              <tr><td class="px-2 py-1">Recebido (o que entrou de verdade desses pedidos)</td><td v-for="c in COLS_MES" :key="c.key" class="whitespace-nowrap px-2 py-1 text-emerald-700">{{ fmtSinal(rm(c.key).liberados_recebido) }}</td></tr>
+              <tr><td class="px-2 py-1">− Custo dos produtos (preço de custo do Bling)</td><td v-for="c in COLS_MES" :key="c.key" class="whitespace-nowrap px-2 py-1 text-red-600">{{ fmtSinal(-(rm(c.key).liberados_custo || 0)) }}</td></tr>
+              <tr><td class="px-2 py-1">− Reembolsos ao cliente (painel Reembolso)</td><td v-for="c in COLS_MES" :key="c.key" class="whitespace-nowrap px-2 py-1 text-red-600">{{ fmtSinal(-(rm(c.key).liberados_reembolso || 0)) }}</td></tr>
+              <tr><td class="px-2 py-1">− Frete pago fora da plataforma (Melhor Envio)</td><td v-for="c in COLS_MES" :key="c.key" class="whitespace-nowrap px-2 py-1 text-red-600">{{ fmtSinal(-(rm(c.key).liberados_frete_pago || 0)) }}</td></tr>
+              <tr><td class="px-2 py-1">− Despesa rateada entre pedidos (Ads, ajustes)</td><td v-for="c in COLS_MES" :key="c.key" class="whitespace-nowrap px-2 py-1 text-red-600">{{ fmtSinal(-(rm(c.key).liberados_rateio || 0)) }}</td></tr>
+              <tr class="font-bold"><td class="px-2 py-1">= Sobrou dos pedidos liberados <span class="block text-[10px] font-normal text-muted-foreground">margem = sobrou ÷ custo</span></td><td v-for="c in COLS_MES" :key="c.key" class="whitespace-nowrap px-2 py-1" :class="cobCls(-(rm(c.key).liberados_sobrou || 0))">{{ fmtSinal(rm(c.key).liberados_sobrou) }}<span class="block text-[10px] font-normal text-muted-foreground">margem {{ fmtPct(margemLiberados(c.key)) }}</span></td></tr>
+              <tr class="text-muted-foreground"><td class="px-2 py-1">Ainda a liberar: previsto pela plataforma (sem margem — só quando liberar)</td><td v-for="c in COLS_MES" :key="c.key" class="whitespace-nowrap px-2 py-1">{{ fmtMoney(aLiberarDe(c.key)) }}</td></tr>
 
               <tr class="border-b bg-muted/60 font-bold text-[#1f3a5f] dark:text-slate-200"><td class="px-2 py-1.5" :colspan="COLS_MES.length + 1">3. Resultado real do mês — o que dá pra afirmar hoje</td></tr>
-              <tr class="border-b"><td class="px-2 py-1">Sobrou dos pedidos já liberados (bloco 2)</td><td v-for="c in COLS_MES" :key="c.key" class="whitespace-nowrap px-2 py-1 text-right" :class="cobCls(-(rm(c.key).liberados_sobrou || 0))">{{ fmtSinal(rm(c.key).liberados_sobrou) }}</td></tr>
-              <tr class="border-b"><td class="px-2 py-1">− Despesa rateada para pedidos cancelados, que saíram da conta ou que não vão liberar <span class="block text-[10px] text-muted-foreground">a parte ficou no pedido, mas a despesa existiu</span></td><td v-for="c in COLS_MES" :key="c.key" class="whitespace-nowrap px-2 py-1 text-right text-red-600">{{ fmtSinal(-(rm(c.key).cancelados_rateio || 0)) }}</td></tr>
-              <tr class="border-b"><td class="px-2 py-1">− Cobranças sem pedido do mês (bloco 1)</td><td v-for="c in COLS_MES" :key="c.key" class="whitespace-nowrap px-2 py-1 text-right" :class="cobCls(cobrancasTotal(c.key))">{{ fmtCob(cobrancasTotal(c.key)) }}</td></tr>
-              <tr class="border-b bg-amber-50 font-extrabold dark:bg-amber-950/20"><td class="px-2 py-1.5">= Resultado do mês até {{ fmtDia(dados.dia + 'T12:00:00') }} (pedidos liberados − cobranças)</td><td v-for="c in COLS_MES" :key="c.key" class="whitespace-nowrap px-2 py-1.5 text-right" :class="cobCls(-resultadoMes(c.key))">{{ fmtSinal(resultadoMes(c.key)) }}</td></tr>
-              <tr class="border-b text-muted-foreground"><td class="px-2 py-1">+ Entrou de vendas de antes do início (sem custo no painel — à parte, não entra no resultado)</td><td v-for="c in COLS_MES" :key="c.key" class="whitespace-nowrap px-2 py-1 text-right">{{ fmtSinal(anterioresLiquido(c.key)) }}</td></tr>
-              <tr class="text-muted-foreground"><td class="px-2 py-1">Vendas ainda não liberadas (previsto; a sobra só aparece quando liberar)</td><td v-for="c in COLS_MES" :key="c.key" class="whitespace-nowrap px-2 py-1 text-right">{{ fmtMoney(aLiberarDe(c.key)) }}</td></tr>
+              <tr><td class="px-2 py-1">Sobrou dos pedidos já liberados (bloco 2)</td><td v-for="c in COLS_MES" :key="c.key" class="whitespace-nowrap px-2 py-1" :class="cobCls(-(rm(c.key).liberados_sobrou || 0))">{{ fmtSinal(rm(c.key).liberados_sobrou) }}</td></tr>
+              <tr><td class="px-2 py-1">− Despesa rateada para pedidos cancelados, que saíram da conta ou que não vão liberar <span class="block text-[10px] text-muted-foreground">a parte ficou no pedido, mas a despesa existiu</span></td><td v-for="c in COLS_MES" :key="c.key" class="whitespace-nowrap px-2 py-1 text-red-600">{{ fmtSinal(-(rm(c.key).cancelados_rateio || 0)) }}</td></tr>
+              <tr><td class="px-2 py-1">− Cobranças sem pedido do mês (bloco 1)</td><td v-for="c in COLS_MES" :key="c.key" class="whitespace-nowrap px-2 py-1" :class="cobCls(cobrancasTotal(c.key))">{{ fmtCob(cobrancasTotal(c.key)) }}</td></tr>
+              <tr class="font-extrabold"><td class="px-2 py-1.5">= Resultado do mês até {{ fmtDia(dados.dia + 'T12:00:00') }} (pedidos liberados − cobranças)</td><td v-for="c in COLS_MES" :key="c.key" class="whitespace-nowrap px-2 py-1.5" :class="cobCls(-resultadoMes(c.key))">{{ fmtSinal(resultadoMes(c.key)) }}</td></tr>
+              <tr class="text-muted-foreground"><td class="px-2 py-1">+ Entrou de vendas de antes do início (sem custo no painel — à parte, não entra no resultado)</td><td v-for="c in COLS_MES" :key="c.key" class="whitespace-nowrap px-2 py-1">{{ fmtSinal(anterioresLiquido(c.key)) }}</td></tr>
+              <tr class="text-muted-foreground"><td class="px-2 py-1">Vendas ainda não liberadas (previsto; a sobra só aparece quando liberar)</td><td v-for="c in COLS_MES" :key="c.key" class="whitespace-nowrap px-2 py-1">{{ fmtMoney(aLiberarDe(c.key)) }}</td></tr>
             </tbody>
           </table>
         </div>

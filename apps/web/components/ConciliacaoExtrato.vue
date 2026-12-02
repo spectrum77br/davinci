@@ -414,8 +414,8 @@ function statusCls(s: string) {
 function statusLabel(s: string) {
   return STATUS_MOV[s]?.label || s
 }
+// 02/12/2026 (M-239): a linha âmbar (pendente) virou branca, como as outras; a vermelha fica.
 function rowCls(m: Mov) {
-  if (m.status === 'pendente') return 'bg-amber-50/70 dark:bg-amber-950/10'
   if (m.status === 'divergente') return 'bg-red-50 dark:bg-red-950/20'
   return ''
 }
@@ -482,29 +482,32 @@ onMounted(() => {
     </div>
 
     <div class="grid gap-3 xl:grid-cols-[1fr_420px]">
-      <div class="flex min-h-0 min-w-0 flex-col rounded-md border bg-card">
-        <div class="flex items-center justify-between rounded-t-md bg-[#1f3a5f] px-3 py-1.5 text-xs font-semibold text-white">
+      <!-- 02/12/2026 (M-239): barra azul-marinho → nome da tabela (.nome-tabela); tabela no padrão
+           do tema (.tabela-padrao): sem borda, fundo, hover, maiúsculas nem negrito próprios; UMA
+           moldura, a de fora (0,75px, raio 4px); a linha escolhida com aria-selected -->
+      <div class="flex min-h-0 min-w-0 flex-col rounded border-[0.75px] bg-card">
+        <div class="flex items-center justify-between nome-tabela rounded-t px-3 py-1.5">
           <span>Movimentos do dia — {{ fonte }}</span>
-          <span class="text-[11px] font-normal text-slate-300">cada linha precisa de um destino: um pedido ou uma classificação</span>
+          <span class="text-[11px] font-normal">cada linha precisa de um destino: um pedido ou uma classificação</span>
         </div>
         <div class="max-h-[62vh] overflow-auto">
-          <table class="w-full border-collapse text-[11px]">
-            <thead class="sticky top-0 z-10 bg-muted text-[10px] uppercase tracking-wide text-muted-foreground">
+          <table class="tabela-padrao w-full border-collapse">
+            <thead class="sticky top-0 z-10">
               <tr>
-                <th class="border-b px-1.5 py-1 text-left">Hora</th>
-                <th class="border-b px-1.5 py-1 text-left">Nº pagamento</th>
-                <th class="border-b px-1.5 py-1 text-left">Tipo</th>
-                <th class="border-b px-1.5 py-1 text-left">Pedido Bling</th>
-                <th class="border-b px-1.5 py-1 text-left">{{ props.plataforma === 'temu' ? 'Pedido Temu' : 'Venda ML' }}</th>
-                <th class="border-b px-1.5 py-1 text-right">Bruto</th>
-                <th class="border-b px-1.5 py-1 text-right">Tarifa</th>
-                <th class="border-b px-1.5 py-1 text-right">Frete</th>
-                <th class="border-b px-1.5 py-1 text-right">Parc.</th>
-                <th class="border-b px-1.5 py-1 text-right">Débito</th>
-                <th class="border-b px-1.5 py-1 text-right">Crédito</th>
-                <th class="border-b px-1.5 py-1 text-right">Saldo</th>
-                <th class="border-b px-1.5 py-1 text-left">Conciliação</th>
-                <th class="border-b px-1.5 py-1 text-left">Quem / quando</th>
+                <th class="px-1.5 py-1">Hora</th>
+                <th class="px-1.5 py-1">Nº pagamento</th>
+                <th class="px-1.5 py-1">Tipo</th>
+                <th class="px-1.5 py-1">Pedido Bling</th>
+                <th class="px-1.5 py-1">{{ props.plataforma === 'temu' ? 'Pedido Temu' : 'Venda ML' }}</th>
+                <th class="px-1.5 py-1">Bruto</th>
+                <th class="px-1.5 py-1">Tarifa</th>
+                <th class="px-1.5 py-1">Frete</th>
+                <th class="px-1.5 py-1">Parc.</th>
+                <th class="px-1.5 py-1">Débito</th>
+                <th class="px-1.5 py-1">Crédito</th>
+                <th class="px-1.5 py-1">Saldo</th>
+                <th class="px-1.5 py-1">Conciliação</th>
+                <th class="px-1.5 py-1">Quem / quando</th>
               </tr>
             </thead>
             <tbody>
@@ -514,30 +517,31 @@ onMounted(() => {
               <tr
                 v-for="m in movimentosVisiveis"
                 :key="m.id"
-                class="cursor-pointer border-b hover:bg-muted/60"
+                class="cursor-pointer"
+                :aria-selected="selecionado?.id === m.id"
                 :class="[rowCls(m), selecionado?.id === m.id && 'outline outline-2 -outline-offset-2 outline-primary']"
                 @click="abrir(m)"
               >
-                <td class="whitespace-nowrap px-1.5 py-1 tabular-nums">{{ fmtHora(m.data) }}</td>
+                <td class="whitespace-nowrap px-1.5 py-1 text-center tabular-nums">{{ fmtHora(m.data) }}</td>
                 <!-- reserva da Temu: o "pagamento" é o nº do saque (31 letras), que empurrava os valores pra fora da tela; ele aparece no detalhe da linha -->
-                <td class="whitespace-nowrap px-1.5 py-1 text-muted-foreground" :title="m.pagamento_id || undefined">{{ m.tipo === 'reserva_temu' ? '' : m.pagamento_id }}</td>
-                <td class="whitespace-nowrap px-1.5 py-1"><b>{{ m.tipo_label }}</b><span v-if="m.descricao && m.descricao !== m.tipo" class="ml-1 text-muted-foreground">{{ m.descricao }}</span><span v-if="(m.pago_com_reserva || 0) > 0.005" class="ml-1 rounded bg-amber-100 px-1 text-[10px] font-semibold text-amber-800 dark:bg-amber-900/40 dark:text-amber-300" title="essa parte da fatura foi paga com o dinheiro que o Mercado Pago já tinha segurado pra dívida: não saiu do saldo disponível">{{ fmtMoney(m.pago_com_reserva) }} pagos com o segurado</span></td>
+                <td class="whitespace-nowrap px-1.5 py-1" :title="m.pagamento_id || undefined">{{ m.tipo === 'reserva_temu' ? '' : m.pagamento_id }}</td>
+                <td class="whitespace-nowrap px-1.5 py-1">{{ m.tipo_label }}<span v-if="m.descricao && m.descricao !== m.tipo" class="ml-1 text-muted-foreground">{{ m.descricao }}</span><span v-if="(m.pago_com_reserva || 0) > 0.005" class="ml-1 rounded bg-amber-100 px-1 text-[10px] font-semibold text-amber-800 dark:bg-amber-900/40 dark:text-amber-300" title="essa parte da fatura foi paga com o dinheiro que o Mercado Pago já tinha segurado pra dívida: não saiu do saldo disponível">{{ fmtMoney(m.pago_com_reserva) }} pagos com o segurado</span></td>
                 <td class="whitespace-nowrap px-1.5 py-1">
-                  <button v-if="m.pedido_bling" type="button" class="font-bold underline decoration-dotted" :title="m.pedido_situacao_label || ''" @click.stop="emit('ver-pedido', m.pedido_bling)">{{ m.pedido_bling }}</button>
+                  <button v-if="m.pedido_bling" type="button" class="underline decoration-dotted" :title="m.pedido_situacao_label || ''" @click.stop="emit('ver-pedido', m.pedido_bling)">{{ m.pedido_bling }}</button>
                   <span v-else-if="m.classificacao === CLASSIFICACAO_RATEADO" class="text-muted-foreground" title="rateada entre pedidos: a parte de cada um sai do Sobrou dele">rateada</span>
                   <span v-else-if="m.classificacao" class="text-muted-foreground">sem pedido</span>
                   <span v-else class="text-muted-foreground">?</span>
                 </td>
-                <td class="whitespace-nowrap px-1.5 py-1 text-muted-foreground">{{ m.pedido_marketplace || '—' }}<span v-if="m.pack_id"> · pack</span></td>
-                <td class="whitespace-nowrap px-1.5 py-1 text-right tabular-nums">{{ fmtMoney(m.bruto, '') }}</td>
-                <td class="whitespace-nowrap px-1.5 py-1 text-right tabular-nums">{{ m.tarifa ? fmtMoney(Math.abs(m.tarifa)) : '' }}</td>
-                <td class="whitespace-nowrap px-1.5 py-1 text-right tabular-nums">{{ m.frete ? fmtMoney(Math.abs(m.frete)) : '' }}</td>
-                <td class="whitespace-nowrap px-1.5 py-1 text-right tabular-nums">{{ m.parcelamento ? fmtMoney(Math.abs(m.parcelamento)) : '' }}</td>
-                <td class="whitespace-nowrap px-1.5 py-1 text-right tabular-nums text-red-600">{{ m.debito ? fmtMoney(m.debito) : '' }}</td>
-                <td class="whitespace-nowrap px-1.5 py-1 text-right tabular-nums text-emerald-700">{{ m.credito ? fmtMoney(m.credito) : '' }}</td>
-                <td class="whitespace-nowrap px-1.5 py-1 text-right tabular-nums">{{ fmtMoney(m.saldo_apos, '') }}</td>
+                <td class="whitespace-nowrap px-1.5 py-1">{{ m.pedido_marketplace || '—' }}<span v-if="m.pack_id"> · pack</span></td>
+                <td class="whitespace-nowrap px-1.5 py-1 tabular-nums">{{ fmtMoney(m.bruto, '') }}</td>
+                <td class="whitespace-nowrap px-1.5 py-1 tabular-nums">{{ m.tarifa ? fmtMoney(Math.abs(m.tarifa)) : '' }}</td>
+                <td class="whitespace-nowrap px-1.5 py-1 tabular-nums">{{ m.frete ? fmtMoney(Math.abs(m.frete)) : '' }}</td>
+                <td class="whitespace-nowrap px-1.5 py-1 tabular-nums">{{ m.parcelamento ? fmtMoney(Math.abs(m.parcelamento)) : '' }}</td>
+                <td class="whitespace-nowrap px-1.5 py-1 tabular-nums text-red-600">{{ m.debito ? fmtMoney(m.debito) : '' }}</td>
+                <td class="whitespace-nowrap px-1.5 py-1 tabular-nums text-emerald-700">{{ m.credito ? fmtMoney(m.credito) : '' }}</td>
+                <td class="whitespace-nowrap px-1.5 py-1 tabular-nums">{{ fmtMoney(m.saldo_apos, '') }}</td>
                 <td class="whitespace-nowrap px-1.5 py-1"><span class="rounded px-1.5 py-0.5 text-[10px] font-bold" :class="statusCls(m.status)">{{ STATUS_MOV[m.status]?.dot || '●' }} {{ statusLabel(m.status) }}<template v-if="m.classificacao && m.status !== 'anterior'"> · {{ rotuloClassificacao(m) }}</template></span></td>
-                <td class="whitespace-nowrap px-1.5 py-1 text-muted-foreground">
+                <td class="whitespace-nowrap px-1.5 py-1">
                   <template v-if="m.vinculado_por">{{ m.vinculado_por }} {{ fmtDiaHora(m.vinculado_em) }}</template>
                   <template v-else-if="m.status === 'divergente'">pedido {{ m.pedido_situacao_label }}</template>
                   <template v-else-if="m.pedido_bling || m.classificacao">robô</template>
@@ -558,10 +562,11 @@ onMounted(() => {
         <div class="border-t px-3 py-1.5 text-[11px] text-muted-foreground">{{ notaRodape }}</div>
       </div>
 
-      <div class="flex min-h-0 min-w-0 flex-col rounded-md border bg-card">
-        <div class="flex items-center justify-between rounded-t-md bg-[#1f3a5f] px-3 py-1.5 text-xs font-semibold text-white">
+      <!-- 02/12/2026 (M-239): barra azul-marinho → .nome-tabela (branco, preto, à esquerda) -->
+      <div class="flex min-h-0 min-w-0 flex-col rounded border-[0.75px] bg-card">
+        <div class="flex items-center justify-between nome-tabela rounded-t px-3 py-1.5">
           <span>{{ selecionado ? 'Movimento' : 'Vincular / classificar' }}</span>
-          <span class="text-[11px] font-normal text-slate-300">o destino de cada linha</span>
+          <span class="text-[11px] font-normal">o destino de cada linha</span>
         </div>
         <div v-if="!selecionado" class="p-6 text-center text-xs text-muted-foreground">clique numa linha pra ver o detalhe, vincular a um pedido ou classificar</div>
         <div v-else class="space-y-2 p-2.5 text-[11px]">

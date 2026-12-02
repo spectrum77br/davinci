@@ -724,32 +724,32 @@ async function recusarPedido(r: Requisicao) {
     <input ref="pImgInput" type="file" accept=".jpg,.jpeg,.png,.webp,.gif" multiple class="hidden" @change="onArquivoEscolhido">
     <input ref="pVozInput" type="file" accept=".mp3,.m4a,.wav,.aac,.ogg" class="hidden" @change="onArquivoEscolhido">
 
-    <!-- seções -->
+    <!-- seções. 02/12/2026 (M-239): abas no padrão do tema (.abas-padrao/.aba-padrao/.aba-ativa, globals.css): ícone e contador na letra da aba -->
     <div class="flex flex-wrap items-center gap-2">
-      <div class="inline-flex rounded-lg bg-muted p-0.5">
+      <div class="abas-padrao">
         <button
-          class="rounded-md px-3 py-1 text-xs transition-colors"
-          :class="secao === 'roteiros' ? 'bg-background shadow-sm font-medium' : 'text-muted-foreground hover:bg-background/60'"
+          class="aba-padrao"
+          :class="secao === 'roteiros' && 'aba-ativa'"
           @click="secao = 'roteiros'"
         >
-          <NotebookPen class="mr-1 inline size-3.5" /> Roteiros
+          <NotebookPen class="size-3.5" /> Roteiros
         </button>
         <button
-          class="rounded-md px-3 py-1 text-xs transition-colors"
-          :class="secao === 'personagens' ? 'bg-background shadow-sm font-medium' : 'text-muted-foreground hover:bg-background/60'"
+          class="aba-padrao"
+          :class="secao === 'personagens' && 'aba-ativa'"
           @click="secao = 'personagens'"
         >
-          <Users class="mr-1 inline size-3.5" /> Personagens
+          <Users class="size-3.5" /> Personagens
         </button>
         <button
-          class="rounded-md px-3 py-1 text-xs transition-colors"
-          :class="secao === 'pedidos' ? 'bg-background shadow-sm font-medium' : 'text-muted-foreground hover:bg-background/60'"
+          class="aba-padrao"
+          :class="secao === 'pedidos' && 'aba-ativa'"
           @click="secao = 'pedidos'"
         >
-          <Inbox class="mr-1 inline size-3.5" /> Pedidos
+          <Inbox class="size-3.5" /> Pedidos
           <span
             v-if="requisicoes.length + conceitos.length"
-            class="ml-1 rounded-full bg-primary px-1.5 py-px text-[10px] font-medium text-primary-foreground"
+            class="tabular-nums"
           >{{ requisicoes.length + conceitos.length }}</span>
         </button>
       </div>
