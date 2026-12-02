@@ -71,7 +71,7 @@ from app.schemas.atendimento_painel import (
     NotaOut,
     PainelOut,
 )
-from app.services.atendimento import danfe, enviar, foto, instagram, painel, video
+from app.services.atendimento import danfe, enviar, foto, instagram, painel, sites_pessoa, video
 from app.services.atendimento.constantes import (
     PLATAFORMA_SITE,
     PLATAFORMA_WHATSAPP,
@@ -159,6 +159,20 @@ async def painel_do_pedido(
     c = await _conversa_ou_404(session, conversa_id, scope)
     if c.plataforma == PLATAFORMA_WHATSAPP:
         return await _painel_do_zap(session, c)
+    if c.plataforma == PLATAFORMA_SITE and foto.e_email_da_ponte(c):
+        # O SAC do site responde pelo e-mail da ponte. O carrinho usa o painel externo.
+        recusa = sites_pessoa.recusa_da_resposta(user, c)
+        if recusa is not None:
+            envio_foto = {"pode": False, "motivo": recusa, "codigo": enviar.RECUSA_SOMENTE_LEITURA}
+        else:
+            envio_foto = await painel.situacao_da_foto(session, c)
+        return PainelOut(
+            adspower={
+                "motivo": "E-mail do site: não há perfil de loja no AdsPower.",
+                "codigo": "sem_perfil",
+            },
+            envio_foto=envio_foto,
+        )
     if c.plataforma in PLATAFORMAS_EXTERNAS:
         return _painel_externo(c.plataforma)
     dados = await painel.painel_da_conversa(session, c, user=user, forcar_observacoes=atualizar)

@@ -270,6 +270,10 @@ async def test_view_sem_edit_nao_responde(db, cena, client, make_user, auth_as):
     assert detalhe["conversa"]["somente_leitura"] is True
     assert detalhe["envio"]["pode_enviar"] is False
     assert detalhe["envio"]["codigo"] == "somente_leitura"
+    painel = await client.get(f"{URL}/conversas/{cid}/painel")
+    assert painel.status_code == 200
+    assert painel.json()["envio_foto"]["pode"] is False
+    assert painel.json()["envio_foto"]["codigo"] == "somente_leitura"
     previa = (await client.get(f"{EMAIL}/conversas/{cid}/previa")).json()
     assert previa["bloqueios"][0]["codigo"] == "somente_leitura"
     r = await _responder(client, cid, texto="Olá, Maria.")
@@ -296,6 +300,12 @@ async def test_com_edit_responde_o_sac_e_nao_a_admin(db, cena, client, make_user
     assert detalhe["conversa"]["somente_leitura"] is False
     previa = (await client.get(f"{EMAIL}/conversas/{cid}/previa")).json()
     assert (previa["de"], previa["para"]) == ("sac@uranyx.com.br", "maria@gmail.com")
+    painel = await client.get(f"{URL}/conversas/{cid}/painel")
+    assert painel.status_code == 200
+    anexo = painel.json()["envio_foto"]
+    assert anexo["pode"] is True, anexo
+    assert anexo["pdf"] == "arquivo"
+    assert anexo["legenda_obrigatoria"] is True and anexo["max_anexos"] == 5
     assert not any(b["codigo"] == "somente_leitura" for b in previa["bloqueios"])
     r = await client.post(f"{URL}/conversas/{cid}/notas", json={"texto": "ligar amanhã"})
     assert r.status_code == 201, r.text
@@ -387,6 +397,10 @@ async def test_o_chat_do_carrinho_segue_sem_resposta(db, client, make_user, auth
     auth_as(await _pessoa(db, make_user, cena, RESPONDE))
     detalhe = (await client.get(f"{URL}/conversas/{c.conversa_id}")).json()
     assert detalhe["envio"]["pode_enviar"] is False
+    painel = await client.get(f"{URL}/conversas/{c.conversa_id}/painel")
+    assert painel.status_code == 200
+    assert painel.json()["envio_foto"]["pode"] is False
+    assert painel.json()["envio_foto"]["codigo"] == "somente_leitura"
     r = await _responder(client, c.conversa_id, texto="Oi")
     assert r.status_code == 409
 
