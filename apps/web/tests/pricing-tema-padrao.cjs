@@ -90,11 +90,12 @@ const tp = ler('pages/pricing/[tab].vue')
   assert.match(cpo, /class="h-\[33px\] whitespace-nowrap" :class="\{ 'opacity-50': !p\.is_active \}"/)
   assert.match(cpo, /class="px-2 py-1\.5 text-xs text-left cursor-pointer"\s*:class="\{ 'ring-2 ring-blue-500 ring-inset bg-background': isEditing\(p\.id, 'name'\)/)
   assert.match(cpo, /class="px-2 py-1\.5 text-xs text-left cursor-pointer"\s*:class="\{ 'ring-2 ring-blue-500 ring-inset bg-background': isEditing\(p\.id, 'description'\)/)
-  assert.match(cpo, /class="appearance-none text-xs border border-transparent rounded px-1 py-0\.5 bg-transparent text-center cursor-pointer focus:border-input focus:bg-background"/)
   assert.doesNotMatch(cpo, /'text-muted-foreground': !p\.certificacao|'text-muted-foreground': p\.(preco_catalogo|garantia_meses)|font-semibold text-amber-700|border-amber-400/)
-  // Prioridade escolhida: a letra âmbar fica (cor de estado), sem negrito nem borda;
-  // no select (quem edita) e no texto (quem só vê).
-  assert.equal((cpo.match(/:class="p\.prioridade_estoque \? 'text-amber-700 dark:text-amber-400' : ''"/g) || []).length, 2, 'âmbar da prioridade no select e no texto')
+  // M-296 (02/12/2026): a Prioridade virou texto só leitura (a prioridade do produto no
+  // Estoque): saem o menu (a classe dele) e as 2 cores âmbar (select e texto).
+  assert.doesNotMatch(cpo, /appearance-none text-xs border border-transparent rounded px-1 py-0\.5 bg-transparent text-center cursor-pointer/, 'sem o menu da Prioridade')
+  assert.doesNotMatch(cpo, /p\.prioridade_estoque|text-amber-700 dark:text-amber-400/, 'sem o âmbar da Prioridade')
+  assert.match(cpo, /<td class="px-1 py-1 text-center text-xs" data-celula-prioridade>/, 'Prioridade na letra das outras células')
   assert.match(cpo, /p\.certificacao\?\.fim \? certValidadeClasse\(p\.certificacao\) : ''/, 'vencido/vencendo continuam coloridos')
   assert.match(tpl, /<div class="border rounded overflow-auto max-h-\[calc\(100vh-320px\)\]">\s*<table class="tabela-padrao w-full text-sm border-collapse">\s*<thead class="sticky top-0 bg-muted z-10">/)
   assert.match(tpl, /:class="filtroMidias \? 'border-primary bg-primary font-medium text-primary-foreground' : 'bg-background text-foreground'"/, 'Mídias ligado cheio')

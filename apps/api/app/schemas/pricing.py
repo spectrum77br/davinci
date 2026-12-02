@@ -407,6 +407,13 @@ class PricingProductOut(PricingProductBase):
     # coluna SKU: os nomes deles (Modelo, senão Nome comercial, Número,
     # Produto). O sistema não escolhe sozinho: vale o gravado e a tela avisa.
     certificacao_conflito: list[str] = Field(default_factory=list)
+    # M-296 (02/12/2026): a coluna Prioridade da aba Produtos, só leitura — a prioridade do
+    # produto no Estoque (produto_regras.prioridade_estoque, pelo número sem a tag) para os números
+    # da linha, como texto pronto: ".sp", ".sp (2 de 4)", ".ci (1 de 4) · .sp (2 de 4)"; None =
+    # nenhum (a tela mostra "—"). Só saída (services/pricing/prioridade_linha). A grade não lê
+    # (fica None; a aba Tabela não mostra a coluna). A `prioridade_estoque` acima é a coluna
+    # antiga da linha, que a tela não usa mais.
+    prioridade_produto: str | None = None
 
 
 class PricingProductImportItem(BaseModel):

@@ -1375,7 +1375,11 @@ type PricingProduct = {
   embalagens_path: string | null
   embalagens_count: number | null
   midias_contadas_em: string | null
-  prioridade_estoque: string | null
+  // Coluna Prioridade, só leitura (M-296, 02/12/2026): a prioridade do produto
+  // no Estoque para os números da linha, texto pronto do servidor (".sp",
+  // ".sp (2 de 4)", ".ci (1 de 4) · .sp (2 de 4)"); null ou sem a chave = "—".
+  // A prioridade é escolhida no Estoque, dentro do produto: a tela não grava.
+  prioridade_produto?: string | null
   // Colunas Modelo / Nº do certificado / Validade (05/11/2026). Desde a M-69
   // (26/11/2026): o certificado ligado ao código sem a tag (desde a M-142,
   // escolhido em Produtos 2 › cadastro do produto › Certificado; sem ligação,
@@ -1404,11 +1408,6 @@ type CertificacaoDoProduto = {
   // Garantia (meses) do produto vem dele; null = o produto tem a dele.
   garantia_meses?: number | null
 }
-
-// Tags de estoque válidas pra coluna Prioridade (mesmo conjunto dos sufixos
-// de SKU: dg053.ci, dg053.sp…). Eduardo (2026-08-27): "a tag que eu colocar
-// la, o sku com a tag, ja deve trocar, porque a prioridade e ele".
-const TAGS_PRIORIDADE = ['ci', 'pi', 'ra', 'sa', 'sp', 'us', 'cd'] as const
 
 // Certificado na aba Produtos (Celular e Eletro; Mala não tem certificado).
 // O servidor acha a linha da Certificações pelos códigos ligados a ela (M-69;
@@ -1510,9 +1509,6 @@ function erroDoProduto(code: string | undefined): string {
   if (code === 'garantia_do_certificado') return GARANTIA_DO_CERTIFICADO
   if (code === 'sem_certificado') return `Validade: o produto não tem certificado — ele é escolhido em ${ONDE_ESCOLHE_CERTIFICADO}`
   if (code === 'certificado_pela_certificacoes') return `Modelo: o certificado é escolhido em ${ONDE_ESCOLHE_CERTIFICADO}`
-  // M-293 (02/12/2026): o PATCH com a Prioridade é recusado para todos (routers/pricing,
-  // produto_prioridade.MSG_PELO_ESTOQUE) — a frase do servidor, não o código.
-  if (code === 'prioridade_pelo_estoque') return 'A prioridade agora é escolhida no Estoque, dentro do produto. Nada foi gravado.'
   return code ?? 'save_failed'
 }
 // Validade digitada (input de data, AAAA-MM-DD): vazio apaga a data (null);
@@ -3312,25 +3308,6 @@ async function _patchProduct(id: string, field: string, raw: string) {
     // Revert the optimistic update on failure by re-fetching.
     if (grid.value) await loadGrid()
     else await loadProducts()
-  }
-}
-
-// Coluna Prioridade: define a tag de estoque prioritária do produto. O robô
-// troca o SKU do pedido "Em aberto" pra essa tag ANTES da margem/NF, desde
-// que o SKU alvo exista no Bling com saldo suficiente. Vazio = nada muda.
-async function setPrioridade(p: PricingProduct, v: string) {
-  const antes = p.prioridade_estoque
-  p.prioridade_estoque = v || null // otimista
-  try {
-    const updated = await api<PricingProduct>(`/api/pricing/products/${p.id}`, {
-      method: 'PATCH',
-      body: { prioridade_estoque: v || null },
-    })
-    Object.assign(p, updated)
-    flash(p.id, 'prioridade_estoque')
-  } catch (e: any) {
-    p.prioridade_estoque = antes
-    productsErr.value = erroDoProduto(e?.data?.detail?.code)
   }
 }
 
@@ -8080,7 +8057,8 @@ watch(department, async () => {
               <th class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] w-24">Tabela</th>
               <th
                 class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] w-20"
-                title="Tag de estoque prioritária: venda que sair em outra tag é trocada pra esta ANTES da nota fiscal (só se o SKU com a tag existir no Bling e tiver saldo). Vazio = nada muda."
+                title="A prioridade é escolhida no Estoque, dentro do produto. Aqui é só leitura."
+                data-col-prioridade
               >Prioridade</th>
               <th class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] w-12"></th>
             </tr>
@@ -8158,7 +8136,7 @@ watch(department, async () => {
                   </option>
                 </select>
               </td>
-              <!-- Prioridade: define depois, na linha criada. -->
+              <!-- Prioridade: só leitura (M-296); escolhida no Estoque, aparece na linha criada. -->
               <td class="px-1 py-1 text-center text-xs text-muted-foreground">—</td>
               <td class="px-1 py-1 text-center">
                 <div class="flex gap-0.5 justify-center">
@@ -8442,35 +8420,13 @@ watch(department, async () => {
                   {{ tabelaName(p) }}
                 </span>
               </td>
-              <!-- Prioridade de estoque: select direto (sem modo edição) —
-                   troca o SKU do pedido pra esta tag antes da NF.
-                   M-237 (02/12/2026): sem caixinha, seta, negrito e cinza; a letra âmbar
-                   da prioridade escolhida fica (cor de estado, como a da Validade). -->
-              <td
-                class="px-1 py-1 text-center"
-                :class="{ 'bg-emerald-50 dark:bg-emerald-900/20': isFlashed(p.id, 'prioridade_estoque') }"
-              >
-                <select
-                  v-if="canEditProdutos"
-                  class="appearance-none text-xs border border-transparent rounded px-1 py-0.5 bg-transparent text-center cursor-pointer focus:border-input focus:bg-background"
-                  :class="p.prioridade_estoque ? 'text-amber-700 dark:text-amber-400' : ''"
-                  :value="p.prioridade_estoque || ''"
-                  :title="p.prioridade_estoque
-                    ? `Prioridade ${p.prioridade_estoque.toUpperCase()}: venda em outra tag é trocada pra .${p.prioridade_estoque} antes da NF (se existir no Bling com saldo)`
-                    : 'Sem prioridade — escolha uma tag pra trocar as vendas deste produto pra ela'"
-                  @change="setPrioridade(p, ($event.target as HTMLSelectElement).value)"
-                >
-                  <option value="" :selected="!p.prioridade_estoque">—</option>
-                  <option
-                    v-for="t in TAGS_PRIORIDADE"
-                    :key="t"
-                    :value="t"
-                    :selected="t === p.prioridade_estoque"
-                  >{{ t.toUpperCase() }}</option>
-                </select>
-                <span v-else class="text-xs" :class="p.prioridade_estoque ? 'text-amber-700 dark:text-amber-400' : ''">
-                  {{ p.prioridade_estoque ? p.prioridade_estoque.toUpperCase() : '—' }}
-                </span>
+              <!-- Prioridade (M-296, 02/12/2026): só leitura, para todos (administrador
+                   também) — a prioridade do produto no Estoque para os números da linha,
+                   texto pronto do servidor. Sem menu, seta, caixinha, âmbar nem clique;
+                   12px, centralizado, na cor das outras células. Não cabe: "…" e o texto
+                   inteiro ao passar o mouse (a altura da linha não muda). -->
+              <td class="px-1 py-1 text-center text-xs" data-celula-prioridade>
+                <span class="block max-w-[72px] mx-auto truncate" :title="p.prioridade_produto || undefined">{{ p.prioridade_produto || '—' }}</span>
               </td>
               <td class="px-1 py-1 text-center">
                 <button

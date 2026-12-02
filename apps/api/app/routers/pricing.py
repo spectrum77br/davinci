@@ -143,6 +143,11 @@ from app.services.pricing.posicoes import (
     MAX_CATEGORIAS_VENDA,
     POSICOES,
 )
+from app.services.pricing.prioridade_linha import (
+    LeitorPrioridade,
+    carregar_prioridades,
+    prioridade_da_linha,
+)
 from app.services.pricing.push import (
     bases_com_catalogo_ligado,
     integracoes_com_marca_lida,
@@ -893,11 +898,17 @@ def _product_out(
     row: PricingProduct,
     leaves_by_id: dict[UUID, tuple[str, int]],
     ligacoes: Ligacoes | None = None,
+    prioridades: LeitorPrioridade | None = None,
 ) -> PricingProductOut:
     out = PricingProductOut.model_validate(row)
     pair = leaves_by_id.get(row.segment_id)
     if pair:
         out.department, out.product_type = pair
+    # M-296 (02/12/2026): a coluna Prioridade (só leitura) = a prioridade do produto no Estoque
+    # para os números da linha, lida UMA vez por resposta (`carregar_prioridades`). A grade não
+    # passa o leitor e fica sem (None).
+    if prioridades is not None:
+        out.prioridade_produto = prioridade_da_linha(prioridades, row.sku)
     # Aba Produtos (05/11/2026): Modelo / Nº do certificado / Validade vêm da
     # Certificações. Desde a M-69 (26/11/2026): pela coluna SKU da
     # Certificações; com dois ou mais certificados para os códigos da linha
@@ -1277,7 +1288,8 @@ async def list_products(
     )
     rows = (await session.execute(stmt)).scalars().all()
     ligacoes = await carregar_ligacoes(session)
-    return [_product_out(r, leaves_by_id, ligacoes) for r in rows]
+    prioridades = await carregar_prioridades(session, [r.sku for r in rows])
+    return [_product_out(r, leaves_by_id, ligacoes, prioridades) for r in rows]
 
 
 @router.post(
@@ -1331,7 +1343,9 @@ async def create_product(
         raise
     await session.refresh(row)
     _, leaves_by_id, _ = await _segment_index(session)
-    return _product_out(row, leaves_by_id, await carregar_ligacoes(session))
+    # M-296: a linha devolvida traz a Prioridade (só leitura) como a da lista.
+    prioridades = await carregar_prioridades(session, [row.sku])
+    return _product_out(row, leaves_by_id, await carregar_ligacoes(session), prioridades)
 
 
 @router.patch("/products/{product_id}", response_model=PricingProductOut)
@@ -1480,7 +1494,9 @@ async def patch_product(
         raise
     await session.refresh(row)
     _, leaves_by_id, _ = await _segment_index(session)
-    return _product_out(row, leaves_by_id, await carregar_ligacoes(session))
+    # M-296: a linha devolvida traz a Prioridade (só leitura) como a da lista.
+    prioridades = await carregar_prioridades(session, [row.sku])
+    return _product_out(row, leaves_by_id, await carregar_ligacoes(session), prioridades)
 
 
 async def _garantia_e_validade_pelo_certificado(
