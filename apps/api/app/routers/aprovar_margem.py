@@ -14,12 +14,31 @@ Threema pra quem estiver nas listas do Informar. A aprovação fica atribuída
 ao usuário-sistema "Aprovação via Threema" (não dá pra saber quem tocou no
 link). Pedido já aprovado só informa (idempotente); outras falhas viram
 página de erro amigável sem mudar nada.
+
+DOIS LINKS NO MESMO AVISO (02/12/2026): o robô deixou de reprovar sozinho por
+margem baixa e o aviso pergunta "aprovar ou reprovar?" com os dois links
+(routers/reprovar_margem.py é o par deste). Com a mesma mensagem indo pra
+várias pessoas, uma pode tocar em Reprovar e outra em Aprovar depois: a
+PRIMEIRA resposta à pergunta vale — o pedido reprovado PELO LINK (autor =
+usuário-sistema "Reprovação via Threema") só informa aqui e nada muda;
+desfazer é pela aba Margem. Fora isso o link de aprovar segue como sempre
+foi (inclusive os tokens já enviados): aprova o que não está aprovado —
+também o reprovado na aba e o reprovado pelo ROBÔ na regra antiga (pino
+'Reprovado' sem autor). Recusar também a reprovação feita na aba seria
+mudança de regra do link de aprovar que o dono não pediu (fica a pergunta
+pra ele).
+O POST trava as linhas do pedido (verificar_margem.travar_pedido) ANTES de
+ler o estado e só solta no commit, como o de reprovar e a revisão do robô: um
+toque em Reprovar no mesmo instante espera esta aprovação terminar e lê
+"já aprovado", em vez de as duas decidirem em cima da mesma leitura velha.
 """
 
 from __future__ import annotations
 
 import html as html_mod
+from dataclasses import dataclass
 from typing import Annotated
+from uuid import UUID
 
 import structlog
 from fastapi import APIRouter, Depends, HTTPException
@@ -31,6 +50,7 @@ from app.db import get_session
 from app.historico.contexto import identificar
 from app.models import User, UserRole, UserStatus
 from app.services import aprovar_link
+from app.services.verificar_margem import travar_pedido
 
 logger = structlog.get_logger()
 
@@ -50,6 +70,28 @@ _CODES_FALLBACK_LOCAL = {"bling_patch_failed", "bling_integration_missing"}
 _OPEN_ID_SISTEMA = "system:aprovacao-threema"
 _EMAIL_SISTEMA = "aprovacao-threema@hadken.com"
 _NOME_SISTEMA = "Aprovação via Threema"
+
+
+@dataclass(frozen=True)
+class Sistema:
+    """Identidade de um usuário-sistema dos links do Threema (sem senha)."""
+
+    open_id: str
+    email: str
+    nome: str
+
+
+SISTEMA_APROVACAO = Sistema(_OPEN_ID_SISTEMA, _EMAIL_SISTEMA, _NOME_SISTEMA)
+
+# Usuário-sistema que assina as reprovações feitas pelo link de reprovar
+# (routers/reprovar_margem.py, 02/12/2026). Mora aqui porque o link de aprovar
+# precisa reconhecê-lo (a primeira resposta ao aviso vale) e o reprovar já
+# importa deste módulo — evita import circular.
+SISTEMA_REPROVACAO = Sistema(
+    open_id="system:reprovacao-threema",
+    email="reprovacao-threema@hadken.com",
+    nome="Reprovação via Threema",
+)
 
 
 def _pagina(titulo: str, corpo: str, *, status_code: int = 200) -> HTMLResponse:
@@ -109,30 +151,69 @@ async def _dados_pedido(session: AsyncSession, pedido: str) -> dict | None:
         "status": order.status,
         "situacao": str(order.situacao or ""),
         "loja": loja,
+        # Quem decidiu (02/12/2026): Aprovar/Reprovar da aba e dos links
+        # gravam o autor; NULL = ninguém decidiu (ou foi o robô).
+        "aprovado_por": order.aprovado_por,
     }
 
 
-async def _usuario_sistema(session: AsyncSession) -> User:
-    """Get-or-create do usuário-sistema (sem senha → ninguém loga com ele)."""
+async def _nome_de(session: AsyncSession, user_id: UUID | None) -> str | None:
+    """Nome de quem decidiu, pra página dizer "reprovado por Fulano"."""
+    if user_id is None:
+        return None
+    u = await session.get(User, user_id)
+    if u is None:
+        return None
+    return u.name or u.email
+
+
+async def reprovado_pelo_link(session: AsyncSession, dados: dict) -> bool:
+    """Reprovado PELO LINK do aviso (autor = "Reprovação via Threema")?
+
+    02/12/2026: é a única reprovação que o link de aprovar respeita — os dois
+    links vão na mesma mensagem e a primeira resposta vale. A reprovação da
+    aba e a do robô (regra antiga) continuam sendo aprovadas pelo link, como
+    antes."""
+    if dados["status"] != "Reprovado" or dados["aprovado_por"] is None:
+        return False
+    autor = await session.get(User, dados["aprovado_por"])
+    return autor is not None and autor.open_id == SISTEMA_REPROVACAO.open_id
+
+
+async def _usuario_sistema(session: AsyncSession, sistema: Sistema = SISTEMA_APROVACAO) -> User:
+    """Get-or-create do usuário-sistema (sem senha → ninguém loga com ele).
+
+    Sem migração: nasce na primeira decisão pelo link. Desde 02/12/2026 serve
+    também o "Reprovação via Threema" (routers/reprovar_margem.py)."""
     u = (
-        await session.execute(select(User).where(User.open_id == _OPEN_ID_SISTEMA))
+        await session.execute(select(User).where(User.open_id == sistema.open_id))
     ).scalar_one_or_none()
     if u is None:
         u = User(
-            open_id=_OPEN_ID_SISTEMA,
-            email=_EMAIL_SISTEMA,
-            name=_NOME_SISTEMA,
+            open_id=sistema.open_id,
+            email=sistema.email,
+            name=sistema.nome,
             role=UserRole.USER,
             status=UserStatus.ACTIVE,
         )
         session.add(u)
         await session.flush()
-    elif u.email != _EMAIL_SISTEMA:
+    elif u.email != sistema.email:
         # Auto-conserto: linha antiga com "@davinci.local" quebrava o
         # /api/users (500) — atualiza pro e-mail válido na passada.
-        u.email = _EMAIL_SISTEMA
+        u.email = sistema.email
         await session.flush()
     return u
+
+
+def _pagina_ja_reprovado(pedido: str) -> HTMLResponse:
+    """Já reprovado pelo link do mesmo aviso (02/12/2026): só informa."""
+    return _pagina(
+        "Já reprovado",
+        f"<p class='erro'>Pedido {_e(pedido)} já foi reprovado por "
+        f"{_e(SISTEMA_REPROVACAO.nome)} (o link de reprovar do mesmo aviso).</p>"
+        "<p>Nada foi alterado. Para mudar a decisão, use a aba Margem do DaVinci.</p>",
+    )
 
 
 _PAGINA_LINK_INVALIDO = (
@@ -159,6 +240,8 @@ async def confirmar_aprovacao(
     quem = f"Pedido {_e(pedido)}" + (f" — {_e(dados['loja'])}" if dados["loja"] else "")
     if dados["status"] == "Aprovado":
         return _pagina("Já aprovado", f"<p class='ok'>{quem} já está aprovado. Nada a fazer.</p>")
+    if await reprovado_pelo_link(session, dados):
+        return _pagina_ja_reprovado(pedido)
     # Texto honesto por situação: só quem está segurado em Aguardando
     # Cancelamento "sai" de algum lugar no Bling; os demais são só análise.
     if dados["situacao"] == _SITUACAO_AGUARDANDO:
@@ -187,18 +270,28 @@ async def aprovar(
     pedido = aprovar_link.validar_token(token)
     if pedido is None:
         return _pagina("Link inválido", _PAGINA_LINK_INVALIDO, status_code=404)
+    # Trava as linhas do pedido ANTES de ler o estado e segura até o commit
+    # (inclusive durante a chamada ao Bling) — 02/12/2026: o link de reprovar
+    # do mesmo aviso, o Reprovar da aba e a revisão do robô travam igual, então
+    # quem chegar depois lê esta decisão em vez de gravar por cima dela.
+    await travar_pedido(session, pedido_bling=pedido)
     dados = await _dados_pedido(session, pedido)
     if dados is None:
+        await session.rollback()  # solta a trava; nada foi escrito
         return _pagina(
             "Pedido não encontrado",
             f"<p class='erro'>Não achei o pedido {_e(pedido)}.</p>",
             status_code=404,
         )
     if dados["status"] == "Aprovado":
+        await session.rollback()
         return _pagina(
             "Já aprovado",
             f"<p class='ok'>Pedido {_e(pedido)} já está aprovado. Nada a fazer.</p>",
         )
+    if await reprovado_pelo_link(session, dados):
+        await session.rollback()
+        return _pagina_ja_reprovado(pedido)
 
     usuario = await _usuario_sistema(session)
     # Histórico: quem aprovou pelo celular aparece como "Aprovação via Threema"
@@ -223,6 +316,7 @@ async def aprovar(
         await _aprovar(update_bling=True)
     except HTTPException as e:
         if _codigo(e) not in _CODES_FALLBACK_LOCAL:
+            await session.rollback()  # solta a trava sem gravar nada
             logger.warning("aprovar_link_falhou", pedido_bling=pedido, detail=e.detail)
             return _pagina(
                 "Falha ao aprovar",
@@ -240,6 +334,7 @@ async def aprovar(
         try:
             await _aprovar(update_bling=False)
         except HTTPException as e2:
+            await session.rollback()
             logger.warning("aprovar_link_falhou", pedido_bling=pedido, detail=e2.detail)
             return _pagina(
                 "Falha ao aprovar",

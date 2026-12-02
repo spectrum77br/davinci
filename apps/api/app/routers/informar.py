@@ -20,8 +20,9 @@ Contextos:
   botao informar igual, na margem".
 
 Há ainda um quarto cadastro SEM envio manual: `margem_auto`, quem recebe o
-aviso automático que o robô da Margem manda NA HORA em que segura, reprova
-(com o link de aprovar pelo celular) ou desconfia de um pedido
+aviso automático que o robô da Margem manda NA HORA em que segura (desde
+02/12/2026 perguntando aprovar ou reprovar, com os dois links pelo celular —
+o robô não reprova mais sozinho) ou desconfia de um pedido
 (services/margem_auto_hold._avisar_threema). Ele aceita GET/PUT como os
 demais, mas `/enviar` não existe pra ele — quem envia é o robô. Desde
 25/09/2026 ele NÃO tem linha própria: GET/PUT leem e gravam a lista "Avisar"

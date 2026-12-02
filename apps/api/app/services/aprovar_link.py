@@ -1,14 +1,23 @@
-"""Token do link "Aprovar pelo celular" (aviso automático da Margem).
+"""Tokens dos links "Aprovar/Reprovar pelo celular" (aviso automático da Margem).
 
-O aviso que o auto-hold manda no Threema traz um link público
-`{APP_URL}/api/aprovar/{token}`; abrir mostra a página de confirmação e o
-botão Aprovar dispara o mesmo fluxo da aba Margem (routers/aprovar_margem.py).
+O aviso que o auto-hold manda no Threema traz links públicos
+`{APP_URL}/api/aprovar/{token}` e, desde 02/12/2026, `{APP_URL}/api/reprovar/
+{token}`; abrir mostra a página de confirmação e o botão dispara o mesmo
+fluxo da aba Margem (routers/aprovar_margem.py e routers/reprovar_margem.py).
 
 O token é HMAC-SHA256 (chave = jwt_secret, truncado a 128 bits) sobre
-"aprovar-margem:{pedido}:{exp}" — sem estado no banco: vale VALIDADE_S
-segundos e aprovar de novo um pedido já aprovado só informa (idempotente).
+"{ação}-margem:{pedido}:{exp}" — sem estado no banco: vale VALIDADE_S
+segundos e repetir a ação num pedido já decidido só informa (idempotente).
 Só circula dentro do Threema (criptografado) pra quem estiver na lista do
 aviso automático.
+
+TOKEN POR AÇÃO (02/12/2026): o robô deixou de reprovar sozinho por margem
+baixa ("precisamos remover essas regra de reprovar automaticamente") e o aviso
+passou a PERGUNTAR — dois links na mesma mensagem. A ação entra no texto
+assinado ("aprovar-margem:" / "reprovar-margem:"), então o token de aprovar não
+reprova e o de reprovar não aprova: a assinatura de um não confere na rota do
+outro. O de aprovar continua com o MESMO texto assinado de antes — os links já
+enviados seguem valendo até vencer.
 """
 
 from __future__ import annotations
@@ -17,12 +26,22 @@ import base64
 import hashlib
 import hmac
 import time
+from typing import Literal
 
 from app.config import get_settings
 
 # 7 dias — folga pro pedido segurado ser decidido; depois o link "vence" e a
-# aprovação volta a ser só pela aba Margem.
+# decisão volta a ser só pela aba Margem.
 VALIDADE_S = 7 * 24 * 3600
+
+Acao = Literal["aprovar", "reprovar"]
+
+# Prefixo do texto assinado por ação. "aprovar-margem" é o de sempre (não
+# mudar: invalidaria os links de aprovar já enviados).
+_PREFIXO: dict[str, str] = {
+    "aprovar": "aprovar-margem",
+    "reprovar": "reprovar-margem",
+}
 
 
 def _b64e(raw: bytes) -> str:
@@ -33,21 +52,22 @@ def _b64d(s: str) -> bytes:
     return base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
 
 
-def _assinar(payload: str) -> bytes:
+def _assinar(payload: str, acao: Acao = "aprovar") -> bytes:
     chave = get_settings().jwt_secret.encode()
-    msg = f"aprovar-margem:{payload}".encode()
+    msg = f"{_PREFIXO[acao]}:{payload}".encode()
     return hmac.new(chave, msg, hashlib.sha256).digest()[:16]
 
 
-def gerar_token(pedido: str, *, agora: int | None = None) -> str:
-    """Token "payload.assinatura" (base64url sem padding) pro pedido."""
+def gerar_token(pedido: str, *, agora: int | None = None, acao: Acao = "aprovar") -> str:
+    """Token "payload.assinatura" (base64url sem padding) pro pedido e a ação."""
     exp = (int(time.time()) if agora is None else agora) + VALIDADE_S
     payload = f"{pedido}:{exp}"
-    return f"{_b64e(payload.encode())}.{_b64e(_assinar(payload))}"
+    return f"{_b64e(payload.encode())}.{_b64e(_assinar(payload, acao))}"
 
 
-def validar_token(token: str) -> str | None:
-    """Devolve o pedido se o token é autêntico e não venceu; senão None."""
+def validar_token(token: str, *, acao: Acao = "aprovar") -> str | None:
+    """Devolve o pedido se o token é autêntico PARA ESTA AÇÃO e não venceu;
+    senão None (token de outra ação = assinatura não confere)."""
     try:
         payload_b64, sig_b64 = token.split(".", 1)
         payload = _b64d(payload_b64).decode()
@@ -56,7 +76,7 @@ def validar_token(token: str) -> str | None:
         exp = int(exp_s)
     except (ValueError, UnicodeDecodeError):
         return None
-    if not hmac.compare_digest(sig, _assinar(payload)):
+    if not hmac.compare_digest(sig, _assinar(payload, acao)):
         return None
     if time.time() > exp:
         return None
@@ -66,6 +86,13 @@ def validar_token(token: str) -> str | None:
 def url_aprovar(pedido: str) -> str:
     base = get_settings().app_url.rstrip("/")
     return f"{base}/api/aprovar/{gerar_token(pedido)}"
+
+
+def url_reprovar(pedido: str) -> str:
+    """Link "Reprovar pelo celular" (02/12/2026) — par do `url_aprovar` no
+    aviso do pedido segurado por margem baixa."""
+    base = get_settings().app_url.rstrip("/")
+    return f"{base}/api/reprovar/{gerar_token(pedido, acao='reprovar')}"
 
 
 def url_margem(pedido: str) -> str:

@@ -1397,8 +1397,9 @@ def observacoes_sem_margem(observacoes: dict | None) -> dict | None:
     """As Observações do Bling para quem NÃO vê a Margem: sem o recado do robô. PURA.
 
     O robô da Margem escreve o porquê nas Observações do pedido ("dd/mm -
-    Margem DaVinci: pedido reprovado automaticamente (margem abaixo do
-    mínimo)…", `margem_auto_hold._mensagem`): mostrar o bloco cru furaria a
+    Margem DaVinci: pedido segurado para análise (margem 5% abaixo da mínima
+    10%)…" desde 02/12/2026; antes, "pedido reprovado automaticamente…",
+    `margem_auto_hold._mensagem`): mostrar o bloco cru furaria a
     máscara do cartão (`mascarar_motivo`). Só as linhas do recado saem; o
     resto (a equipe, a troca, o robô de lote) fica.
     """

@@ -109,6 +109,10 @@ class MargemPedido(NamedTuple):
     minima: float | None = None
     lucro: float | None = None
     produto: str | None = None
+    # 02/12/2026: o aviso que PERGUNTA aprovar/reprovar (margem baixa segurada
+    # pelo robô) leva também o(s) SKU(s) — "pedido, conta, produto/SKU, margem
+    # e mínima". Os demais avisos não passam e ficam iguais.
+    sku: str | None = None
 
 
 def _pct(v: float) -> str:
@@ -143,6 +147,8 @@ def mensagem_margem_pedido(
     linhas.append(titulo)
     if (p.produto or "").strip():
         linhas.append(f"Produto: {p.produto.strip()}")
+    if (p.sku or "").strip():
+        linhas.append(f"SKU: {p.sku.strip()}")
     linhas.append(f"Motivo: {p.motivo}")
     if p.margem is not None:
         margem = f"Margem: {_pct(p.margem)}"

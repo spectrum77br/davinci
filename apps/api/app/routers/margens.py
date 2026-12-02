@@ -66,6 +66,9 @@ from app.services.verificar_margem import (
 from app.services.verificar_margem import (
     refresh_for_pedido as _refresh_verificar_margem_for_pedido,
 )
+from app.services.verificar_margem import (
+    travar_pedido as _travar_pedido,
+)
 from app.worker_pool import get_arq_financials_pool
 
 logger = structlog.get_logger()
@@ -1896,6 +1899,17 @@ async def patch_marketplace_status(
     new_status = body.status
     if new_status not in ALLOWED_STATUS:
         raise HTTPException(400, detail={"code": "invalid_status"})
+
+    # Trava as linhas do pedido ANTES de ler o estado e segura até o commit
+    # (02/12/2026): o pedido segurado por margem baixa fica 'Pendente' e pode
+    # ser decidido ao mesmo tempo pelos links do Threema e solto pela revisão
+    # de hora em hora do robô — todos travam aqui (verificar_margem.
+    # travar_pedido). Sem isso, um Reprovar da aba no meio da liberação do
+    # robô gravava 'Reprovado' por cima de um pedido que o Bling já tinha
+    # devolvido pra Em aberto (venda seguindo pra NF com a aba dizendo
+    # reprovado). Com a trava, o clique espera o robô e decide sobre o estado
+    # novo (ex.: reprovar um Em aberto move pra Aguardando Cancelamento).
+    await _travar_pedido(session, pedido_bling=pedido_bling)
 
     if new_status in ("Aprovado", "Reprovado"):
         await _apply_bling_decision_by_pedido(

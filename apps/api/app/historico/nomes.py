@@ -447,6 +447,8 @@ FRASES: dict[tuple[str, str], str] = {
     ("GET", "/api/integrations/shopee/callback/{state}"): "conectou conta da Shopee",
     ("GET", "/api/oauth/{provider}/callback"): "conectou conta de marketplace",
     ("POST", "/api/aprovar/{token}"): "aprovou o pedido pelo celular (Threema)",
+    # 02/12/2026: o par do link de aprovar no aviso da Margem (o robô não reprova mais sozinho).
+    ("POST", "/api/reprovar/{token}"): "reprovou o pedido pelo celular (Threema)",
     # Reembolso ao cliente pela conversa (Novos procedimentos 3/6, 17/11/2026). O corpo
     # não fica (SEM_CORPO: leva os dados do Pix); a linha nova, sim (o Pix vai cifrado).
     (
@@ -511,6 +513,9 @@ GET_QUE_GRAVA = re.compile(
 SEM_CORPO = re.compile(
     r"^/api/(auth/|pricing/mega/login|companies/unlock|financeiro/valuation/unlock|nfse/unlock"
     r"|claude-mcp/|webhooks/|aprovar/|atendimento/(conversas|rascunhos|mensagens)/"
+    # 02/12/2026: o link de reprovar pelo celular é o par do de aprovar (token
+    # no caminho) — mesma regra.
+    r"|reprovar/"
     # Zap (19/10/2026, docs/zap/desenho.md §4.3): o corpo leva os parâmetros
     # do modelo, a busca do vínculo por CPF e o pedido de exclusão LGPD.
     r"|atendimento/zap/(conversas|contatos)/)"
