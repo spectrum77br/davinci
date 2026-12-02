@@ -231,9 +231,10 @@ async function principal() {
     // M-211: na ordem da tela, Composição e Produto modelo antes da Cor (1ª linha: Nome | Composição |
     // Produto modelo | Cor | …) e o Modelo vira "Modelo do certificado", depois do Certificado.
     // M-251: o Produto modelo fabricante depois do Produto modelo (a ordem da tela).
+    // M-276: o NCM entre Condição de venda e DUIMP padrão (a ordem da tela).
     assert.deepEqual(secaoC('Como ler os campos').itens.map((i) => i.termo), ['Asterisco (*)', 'Composição', 'Produto modelo', 'Produto modelo fabricante', 'Cor',
       'EAN', 'Certificado', 'Modelo do certificado', 'Número e Validade', 'Garantia (meses)', 'Dimensões', 'Centro de custo e Categoria',
-      'Categoria de venda', 'Tag de envio', 'Condição', 'Condição de venda', 'DUIMP padrão'])
+      'Categoria de venda', 'Tag de envio', 'Condição', 'Condição de venda', 'NCM', 'DUIMP padrão'])
     const item = (termo) => secaoC('Como ler os campos').itens.find((i) => i.termo === termo).texto
     assert.deepEqual(['EAN', 'Certificado', 'Modelo do certificado', 'Número e Validade', 'Garantia (meses)'].map(item), [
       'o administrador digita; grava ao sair do campo. Em branco, vale o da linha da Tabela de Preços.',
@@ -249,6 +250,9 @@ async function principal() {
     ])
     // M-251: o texto exato do pedido.
     assert.equal(item('Produto modelo fabricante'), 'o administrador digita; grava ao sair do campo e vale em todas as tags. Na mala, em branco, mostra em cinza o modelo da Importação (só sugestão).')
+    // M-276: o texto exato do pedido; a DUIMP padrão continua igual.
+    assert.equal(item('NCM'), 'o administrador digita os 8 números; grava ao sair do campo e vale em todas as tags. Em branco, mostra em cinza o do cadastro fiscal (só informa). A nota só usa este NCM nos faturadores liberados para isso.')
+    assert.equal(item('DUIMP padrão'), 'grava ao sair do campo.')
     assert.equal(secaoC('Como ler os campos').itens.find((i) => i.termo === 'Modelo'), undefined, 'o "Modelo" virou "Modelo do certificado"')
     assert.ok(!JSON.stringify(CADASTRO).includes('Com certificado que tem número, é o do certificado e trava'), 'o texto antigo do Modelo saiu')
     assert.ok(!/Bling/.test(JSON.stringify(CADASTRO)), 'sem citar o Bling')
@@ -269,7 +273,7 @@ async function principal() {
     ])
     assert.deepEqual(secaoC('Observação').itens, [
       'Só mude a Categoria de venda se quiser mudar o preço da linha inteira.',
-      'Cor, EAN, Centro de custo, Condição, DUIMP padrão e as medidas de Anúncio valem para o mesmo código em qualquer tag (ex.: dg115.ci e dg115.sp).',
+      'Cor, EAN, Centro de custo, Condição, NCM, DUIMP padrão e as medidas de Anúncio valem para o mesmo código em qualquer tag (ex.: dg115.ci e dg115.sp).',
       'Fechar volta para a lista com a busca, os filtros e a página em que você estava.',
       'Com a Ajuda aberta, o botão Fechar fica atrás deste painel; clique no "?" para fechar a Ajuda.',
       'Nos kits, a aba Estrutura mostra os componentes.',

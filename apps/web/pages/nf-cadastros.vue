@@ -55,10 +55,40 @@ const MODO_OPTIONS = [
 ]
 // De onde vem o NCM da nota ('' = padrão fixo). Quando é o da importação e o
 // produto não tem NCM cadastrado, o padrão entra como reserva.
+// M-278 (02/12/2026): "NCM do produto" ('produto') = a nota usa o NCM digitado em cada produto
+// no Estoque (o padrão quando o produto não tem; services/nf_ncm). Nasce desligada (o faturador
+// novo continua em "NCM padrão (fixo)") e só liga com o ok do contador: salvar a troca para ela
+// pergunta antes. Opções em ordem A–Z.
+// TRAVA (item 7 do pedido): a opção só entra na tela quando o NCM de cada linha chegar à nota (o
+// robô da nota, equipe). Até lá fica false e a "NCM da nota" é a de hoje (as 2 opções, na ordem de
+// hoje); o servidor já aceita 'produto' e, sem ninguém ligado, a nota sai igual. Quem já estiver em
+// 'produto' (gravado por fora da tela) vê a própria escolha e pode voltar.
+const NCM_PRODUTO_NA_TELA = false
+const NCM_FONTE_PRODUTO = 'produto'
 const NCM_FONTE_OPTIONS = [
+  { value: NCM_FONTE_PRODUTO, label: 'NCM do produto' },
+  { value: 'importacao', label: 'NCM do produto de importação' },
+  { value: '', label: 'NCM padrão (fixo)' },
+]
+const NCM_FONTE_OPTIONS_HOJE = [
   { value: '', label: 'NCM padrão (fixo)' },
   { value: 'importacao', label: 'NCM do produto de importação' },
 ]
+const ncmFonteOptions = computed(() =>
+  NCM_PRODUTO_NA_TELA || fatEditing.value?.ncm_fonte === NCM_FONTE_PRODUTO ? NCM_FONTE_OPTIONS : NCM_FONTE_OPTIONS_HOJE)
+const NCM_PRODUTO_DICA = 'A nota usa o NCM digitado em cada produto no Estoque. Produto sem NCM sai com o NCM padrão.'
+const NCM_PRODUTO_PERGUNTA = 'Ligar o NCM do produto neste faturador? Confirme só com o ok do contador.'
+// A pergunta aberta: o que fazer no "Ligar" (gravar). Cancelar fecha sem gravar.
+const ncmPergunta = ref<null | (() => Promise<void>)>(null)
+function ligaNcmDoProduto(antes: string | null | undefined, depois: string) {
+  return depois === NCM_FONTE_PRODUTO && (antes || '') !== NCM_FONTE_PRODUTO
+}
+function ncmCancelar() { ncmPergunta.value = null }
+async function ncmLigar() {
+  const gravar = ncmPergunta.value
+  ncmPergunta.value = null
+  if (gravar) await gravar()
+}
 const SKU_FONTE_OPTIONS = [
   { value: '', label: '—' },
   { value: 'principal', label: 'SKU do produto (principal)' },
@@ -124,8 +154,9 @@ function openFatEdit(f: Faturador) {
   }
   saveErr.value = null
 }
-async function createFat() {
+async function createFat(confirmado = false) {
   if (!fatForm.value.nome.trim()) { saveErr.value = 'preencha o nome'; return }
+  if (confirmado !== true && ligaNcmDoProduto('', fatForm.value.ncm_fonte)) { ncmPergunta.value = () => createFat(true); return }
   saving.value = true; saveErr.value = null
   try {
     const body: any = buildFatBody(fatForm.value)
@@ -134,8 +165,9 @@ async function createFat() {
     fatShowNew.value = false; await loadFaturadores()
   } catch (e: any) { saveErr.value = errCode(e) } finally { saving.value = false }
 }
-async function saveFat() {
+async function saveFat(confirmado = false) {
   if (!fatEditing.value) return
+  if (confirmado !== true && ligaNcmDoProduto(fatEditing.value.ncm_fonte, fatForm.value.ncm_fonte)) { ncmPergunta.value = () => saveFat(true); return }
   saving.value = true; saveErr.value = null
   try {
     const body: any = buildFatBody(fatForm.value)
@@ -389,8 +421,9 @@ await loadFaturadores()
               <td class="px-3 py-2 whitespace-nowrap">{{ fmtPercentual(f.percentual) }}</td>
               <td class="px-3 py-2 whitespace-nowrap">{{ f.sku_fonte || '—' }}</td>
               <td class="px-3 py-2 whitespace-nowrap">{{ f.nome_fonte || '—' }}</td>
-              <td class="px-3 py-2 whitespace-nowrap" :title="f.ncm_fonte === 'importacao' ? 'NCM do produto de importação; padrão como reserva' : undefined">
+              <td class="px-3 py-2 whitespace-nowrap" :title="f.ncm_fonte === 'importacao' ? 'NCM do produto de importação; padrão como reserva' : f.ncm_fonte === NCM_FONTE_PRODUTO ? NCM_PRODUTO_DICA : undefined">
                 <template v-if="f.ncm_fonte === 'importacao'">produto importação<span v-if="f.ncm"> ({{ f.ncm }})</span></template>
+                <template v-else-if="f.ncm_fonte === NCM_FONTE_PRODUTO">produto<span v-if="f.ncm"> ({{ f.ncm }})</span></template>
                 <span v-else>{{ f.ncm || '—' }}</span>
               </td>
               <td class="px-3 py-2 whitespace-nowrap">{{ f.ads_power || '—' }}</td>
@@ -422,7 +455,7 @@ await loadFaturadores()
             <div><span class="text-muted-foreground">%:</span> {{ fmtPercentual(f.percentual) }}</div>
             <div><span class="text-muted-foreground">SKU:</span> {{ f.sku_fonte || '—' }}</div>
             <div><span class="text-muted-foreground">Nome:</span> {{ f.nome_fonte || '—' }}</div>
-            <div><span class="text-muted-foreground">NCM:</span> {{ f.ncm_fonte === 'importacao' ? 'produto importação' : (f.ncm || '—') }}</div>
+            <div><span class="text-muted-foreground">NCM:</span> {{ f.ncm_fonte === 'importacao' ? 'produto importação' : f.ncm_fonte === NCM_FONTE_PRODUTO ? (f.ncm ? `produto (${f.ncm})` : 'produto') : (f.ncm || '—') }}</div>
             <div><span class="text-muted-foreground">AdsPower:</span> {{ f.ads_power || '—' }}</div>
           </div>
         </div>
@@ -569,12 +602,15 @@ await loadFaturadores()
             <div><Label>NCM padrão</Label><Input v-model="fatForm.ncm" placeholder="ex: 4202.12.10" /></div>
             <div><Label>NCM da nota</Label>
               <select v-model="fatForm.ncm_fonte" class="w-full rounded-md border bg-background px-2 py-1.5 text-sm">
-                <option v-for="o in NCM_FONTE_OPTIONS" :key="o.value" :value="o.value">{{ o.label }}</option>
+                <option v-for="o in ncmFonteOptions" :key="o.value" :value="o.value">{{ o.label }}</option>
               </select>
             </div>
           </div>
           <p v-if="fatForm.ncm_fonte === 'importacao'" class="text-xs text-muted-foreground -mt-1">
             usa o NCM cadastrado na Importação do produto; se o produto não tiver NCM, entra o NCM padrão como reserva
+          </p>
+          <p v-else-if="fatForm.ncm_fonte === NCM_FONTE_PRODUTO" class="text-xs text-muted-foreground -mt-1" data-ncm-produto-dica>
+            {{ NCM_PRODUTO_DICA }}
           </p>
           <div class="grid grid-cols-2 gap-3">
             <div><Label>AdsPower</Label><Input v-model="fatForm.ads_power" placeholder="perfil AdsPower" /></div>
@@ -616,6 +652,17 @@ await loadFaturadores()
           <Button v-if="fatEditing && canDelete" variant="ghost" :disabled="saving" class="text-red-500 mr-auto" @click="removeFat"><Trash2 class="size-4 mr-1" /> remover</Button>
           <Button variant="ghost" :disabled="saving" @click="fatShowNew = false; fatEditing = null">{{ canEdit ? 'cancelar' : 'fechar' }}</Button>
           <Button v-if="canEdit" :disabled="saving" @click="fatEditing ? saveFat() : createFat()">{{ saving ? 'salvando…' : (fatEditing ? 'Salvar' : 'Criar') }}</Button>
+        </div>
+      </div>
+    </div>
+
+    <!-- M-278: salvar a troca para "NCM do produto" pergunta antes (Cancelar não grava). -->
+    <div v-if="ncmPergunta" class="fixed inset-0 bg-black/60 flex items-center justify-center z-[60] p-4" data-ncm-produto-pergunta @click.self="ncmCancelar">
+      <div class="bg-background border rounded-lg w-full max-w-sm p-5 space-y-4" role="alertdialog" aria-modal="true">
+        <p class="text-sm">{{ NCM_PRODUTO_PERGUNTA }}</p>
+        <div class="flex justify-end gap-2">
+          <Button variant="ghost" data-ncm-produto-cancelar @click="ncmCancelar">Cancelar</Button>
+          <Button data-ncm-produto-ligar @click="ncmLigar">Ligar</Button>
         </div>
       </div>
     </div>

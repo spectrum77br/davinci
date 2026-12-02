@@ -115,10 +115,13 @@ function p2AskStructureReason(){
 // modelo fabricante | Cor | Formato | Código (SKU) | Situação. "Fotos medidas" sai da faixa do título
 // DIMENSÕES (o título e o traço continuam na altura dos do CERTIFICADO e as caixas não saem do lugar) e
 // vira a 4ª caixa de Características, depois de "Fotos salvado" (product-characteristics.js).
+// M-276 (02/12/2026): VENDA passa a Centro de custo | Categoria | Categoria de venda | Tag de envio |
+// Condição | Custo (R$) | Condição de venda | NCM | DUIMP padrão, uma coluna cada (a DUIMP perdeu a 2ª):
+// 9 caixas nas 9 colunas (bling-layout.css). O NCM é do DaVinci, como a DUIMP padrão (productNcmInput).
 const productHeadLayout=[
  [{campos:['nome','composicao','produto_modelo','produto_modelo_fabricante','cor','formato','codigo','situacao']}],
  [{grupo:'certificado',titulo:'CERTIFICADO',campos:['ean','certificado','modelo','numero','validade','garantia']},{grupo:'dimensoes',titulo:'DIMENSÕES',campos:['comprimento','largura','altura','peso']}],
- [{grupo:'venda',titulo:'VENDA',campos:['centro_custo','categoria','categoria_venda','tag_envio','condicao','custo','condicao_especial','duimp_padrao']}],
+ [{grupo:'venda',titulo:'VENDA',campos:['centro_custo','categoria','categoria_venda','tag_envio','condicao','custo','condicao_especial','ncm','duimp_padrao']}],
 ];
 const productCell=(campo,cells)=>`<div class="product-head-cell" data-campo="${campo}">${cells[campo]||''}</div>`;
 function productGroup(grupo,titulo,inner,cabeca=''){return `<section class="product-group" data-grupo="${grupo}"><div class="product-group-head"><h3 class="product-group-title">${titulo}</h3>${cabeca}</div><div class="product-group-cells">${inner}</div></section>`;}
@@ -635,17 +638,29 @@ function loadProductRules(sku,force=false){
 // 0,125 → "12,5"; vazio → "".
 const rulePct=frac=>frac===null||frac===undefined||frac===''?'':String(Math.round(Number(frac)*10000)/100).replace('.',',');
 const ruleDate=iso=>{const [y,m,d]=String(iso||'').split('-');return d?`${d}/${m}/${y}`:'';};
+// M-277 (item 4): com a chave "Produto primeiro" do faturador ligada, o cinza da DUIMP padrão é o que a nota
+// usa com a caixa em branco e pode vir da Importação ou das peças (duimp_herdada_origem do GET: Segmento,
+// Importação ou Peças; com a "Kit pelas peças", M-284, o kit com as DUIMPs das peças separadas por ", "). A dica
+// e o aviso de "em branco" dizem de onde vem, pela regra em vigor: "a da Importação", "a das peças" ou, quando
+// o cinza é do segmento ou o DaVinci não diz de onde vem (chaves desligadas, ou DaVinci de antes), "a da
+// categoria de venda", como sempre. Outra origem: só que vai na nota (sem dizer de onde).
+const P2_DUIMP_DE={'Importação':'a da Importação','Peças':'a das peças'};
+const p2DuimpDe=d=>!d?.duimp_herdada||!d.duimp_herdada_origem||d.duimp_herdada_origem==='Segmento'?'a da categoria de venda':P2_DUIMP_DE[d.duimp_herdada_origem]||'';
 function productRulesCells(product){
  const sku=product.sku;loadProductRules(sku);
  const kept=productRulesData[sku],ok=kept?.state==='ok',d=ok?kept.data:null,edit=!!d?.pode_editar;
  const off=!edit?' disabled':'',busy=kept?.state==='loading';
  const naoLeu='Não consegui ler do DaVinci agora. Feche e abra o produto de novo.',todas=d?`Vale para o código ${d.sku_base} em todas as tags.`:'',so=d&&!edit?'\nSó o administrador altera.':'';
- const duimpTitle=!d?(busy?'':naoLeu):`${d.duimp_herdada?`Em branco, vai na nota a da categoria de venda: ${d.duimp_herdada}`:'Em branco, a nota não leva DUIMP padrão.'}${d.duimp_importacao?`\nEste produto tem DUIMP na Importação, que vai na nota no lugar desta: ${d.duimp_importacao}`:''}\n${todas}${so}`;
+ // M-276: a DUIMP padrão em 1 coluna corta o texto; a dica começa pelo texto inteiro (o guardado ou o
+ // cinza) e depois vem a de sempre.
+ const duimpTexto=d?String(d.duimp_padrao||d.duimp_herdada||''):'';
+ const duimpTitle=!d?(busy?'':naoLeu):`${duimpTexto?`${duimpTexto}\n`:''}${d.duimp_herdada?`Em branco, vai na nota${p2DuimpDe(d)?` ${p2DuimpDe(d)}`:''}: ${d.duimp_herdada}`:'Em branco, a nota não leva DUIMP padrão.'}${d.duimp_importacao?`\nEste produto tem DUIMP na Importação, que vai na nota no lugar desta: ${d.duimp_importacao}`:''}\n${todas}${so}`;
  const resumo=d?d.condicao_resumo:(busy?'…':'—');
  // M-125: DUIMP padrão obrigatória; a herdada da categoria de venda (em cinza) conta como preenchida.
  const duimpMarca=d?`${p2Marca(!d.duimp_padrao&&!d.duimp_herdada)}${d.duimp_herdada?' data-p2-herdado="1"':''}`:'';
  return {
   condicao_especial:`<label class="p2-regra">Condição de venda<button type="button" class="p2-regra-botao${resumo==='—'?' is-vazio':''}" data-p2-condicao title="${esc(d?`${edit?'Clique para ver, incluir ou remover':'Clique para ver'} a condição de venda deste produto.\n${todas}`:busy?'':naoLeu)}"${d?'':' disabled'}>${esc(resumo)}</button></label>`,
+  ncm:productNcmInput(product),
   duimp_padrao:`<label class="p2-regra">DUIMP padrão *<input data-p2-regra="duimp_padrao" maxlength="75" autocomplete="off" value="${esc(d?.duimp_padrao||'')}" placeholder="${esc(d?d.duimp_herdada||'':busy?'…':'')}" title="${esc(duimpTitle)}"${off}${busy?' aria-busy="true"':''}${duimpMarca}></label>`,
  };
 }
@@ -654,8 +669,74 @@ function refreshProductRulesCells(){
  if(!form||!product)return;
  const cells=productRulesCells(product);
  for(const campo of ['condicao_especial','duimp_padrao']){const box=form.querySelector(`[data-campo=${campo}]`);if(box)box.innerHTML=cells[campo];}
+ refreshProductNcmCell();
  refreshProductAdInputs();refreshProductReferenceCells();
 }
+// M-276 (02/12/2026): NCM no grupo VENDA, entre Condição de venda e DUIMP padrão. É do PRODUTO e mora no
+// DaVinci, como a DUIMP padrão (GET/PUT /api/produto-regras, chave ncm: os 8 algarismos ou null), pelo
+// código sem a tag (dg053.ci = dg053.sp); o kit tem o seu (não herda das peças). Caixa de texto igual às
+// vizinhas, digitável também no modo Consulta (classe p2-regra), sem name (fora do "Salvar produto") e sem
+// deixar o cadastro "sujo" (productSavesApart). Mostra 8517.13.00. Vazia: em cinza (placeholder) o NCM do
+// cadastro fiscal que a tela já carrega (tax.data.ncm, com 8 números), no mesmo formato; sem ele, em branco.
+// O cinza só informa: sair sem digitar não grava; digitar igual a ele grava. Grava ao sair da caixa ou com
+// Enter (PUT só com ncm, só quando mudou: pontos não contam); Esc desfaz; em branco manda null (o cinza
+// volta). A tela confere antes, com a regra do DaVinci (p2NcmLimpo): sem 8 números, ou tudo zero, não
+// envia, a caixa volta ao que era e o aviso sai em vermelho. Trava (cinza) como a DUIMP padrão: quem não é
+// administrador, carregando ou sem ler do DaVinci; DaVinci de antes (GET sem a chave ncm): travada, sem
+// erro. O cadastro fiscal do ERP (tax_ncm, product.tax.save) não muda. Nada disto vai na lista.
+const P2_NCM_INVALIDO='NCM inválido: use os 8 números, com ou sem pontos (ex.: 8517.13.00). Nada foi gravado.';
+const productNcmSaving=new Set();
+const p2NcmDigitos=v=>String(v??'').replace(/[.\s-]+/g,'');
+// "85171300" → "8517.13.00"; o que não tem 8 algarismos fica como veio.
+const p2NcmTexto=v=>{const t=String(v??'');return /^[0-9]{8}$/.test(t)?`${t.slice(0,4)}.${t.slice(4,6)}.${t.slice(6)}`:t;};
+// A conta do DaVinci: tira pontos, espaços e hífens; têm de sobrar 8 algarismos, não todos zero. →
+// {ncm} (os 8 algarismos; null = em branco) ou {erro} (a mensagem da tela).
+function p2NcmLimpo(text){
+ const t=p2NcmDigitos(text);if(!t)return {ncm:null};
+ return /^[0-9]{8}$/.test(t)&&!/^0+$/.test(t)?{ncm:t}:{erro:P2_NCM_INVALIDO};
+}
+// O NCM do cadastro fiscal deste produto no ERP (só para o cinza): só quando tem 8 números.
+function p2NcmFiscal(product){const t=p2NcmDigitos(product?.tax?.data?.ncm);return /^[0-9]{8}$/.test(t)?t:'';}
+function productNcmState(product){
+ const kept=productRulesData[product.sku],d=kept?.state==='ok'?kept.data:null,busy=!kept||kept.state==='loading';
+ if(!d)return {value:'',placeholder:busy?'…':'',titulo:busy?'':P2_NAO_LEU,disabled:true,busy};
+ if(!Object.hasOwn(d,'ncm'))return {value:'',placeholder:'',titulo:'',disabled:true,busy:false};
+ const value=d.ncm===null||d.ncm===undefined?'':p2NcmTexto(p2NcmDigitos(d.ncm)),fiscal=p2NcmFiscal(product),edit=!!d.pode_editar;
+ const como=value?'Guardado neste produto. Em branco apaga.':fiscal?'Em cinza, o NCM do cadastro fiscal (só informa).':'Nada digitado.';
+ const titulo=`${como} O digitado vale para o código ${d.sku_base} em todas as tags. A nota só usa este NCM nos faturadores liberados para isso.${edit?'':'\nSó o administrador altera.'}`;
+ return {value,placeholder:fiscal?p2NcmTexto(fiscal):'',titulo,disabled:!edit,busy:productNcmSaving.has(product.sku)};
+}
+function productNcmInput(product){
+ const n=productNcmState(product),title=n.titulo?` title="${esc(n.titulo)}"`:'';
+ return `<label class="p2-regra"${title}>NCM<input data-p2-ncm maxlength="20" autocomplete="off" aria-label="NCM" value="${esc(n.value)}" placeholder="${esc(n.placeholder)}"${title}${n.disabled?' disabled':''}${n.busy?' aria-busy="true"':''}></label>`;
+}
+// Põe na caixa do NCM o que o DaVinci tem agora; a caixa em que a pessoa está digitando (ou que está
+// gravando) não muda, a não ser logo depois de gravar (`gravou`). Só ela: gravar o NCM não redesenha a
+// DUIMP padrão nem a Condição de venda.
+function refreshProductNcmCell(gravou=false){
+ const form=document.getElementById('product-edit-form'),product=state?.products?.find(p=>p.sku===editingProduct);
+ const box=form?.querySelector('[data-campo=ncm]');if(!box||!product)return;
+ if(!gravou&&(productNcmSaving.has(product.sku)||document.activeElement===box.querySelector('[data-p2-ncm]')))return;
+ box.innerHTML=productNcmInput(product);
+}
+function saveProductNcm(input){
+ const sku=editingProduct,kept=productRulesData[sku];
+ if(kept?.state!=='ok'||!kept.data.pode_editar||!Object.hasOwn(kept.data,'ncm')||productNcmSaving.has(sku))return;
+ const d=kept.data,guardado=d.ncm===null||d.ncm===undefined?null:p2NcmDigitos(d.ncm),antes=p2NcmTexto(guardado??''),limpo=p2NcmLimpo(input.value);
+ if(limpo.erro){input.value=antes;message(limpo.erro,true);return;}
+ if(limpo.ncm===guardado){input.value=antes;return;}
+ productNcmSaving.add(sku);input.setAttribute('aria-busy','true');
+ rulesRequest('PUT',rulesUrl(sku),{ncm:limpo.ncm})
+  .then(data=>{productRulesData[sku]={state:'ok',data};const v=Object.hasOwn(data,'ncm')?data.ncm:limpo.ncm;message(v?`NCM de ${data.sku_base}: ${p2NcmTexto(p2NcmDigitos(v))}.`:`NCM de ${data.sku_base} apagado.`);})
+  .catch(e=>message(e.message,true))
+  .finally(()=>{productNcmSaving.delete(sku);if(editingProduct===sku)refreshProductNcmCell(true);});
+}
+document.addEventListener('change',e=>{const input=e.target.closest?.('[data-p2-ncm]');if(input)saveProductNcm(input);});
+document.addEventListener('keydown',e=>{
+ const input=e.target.closest?.('[data-p2-ncm]');if(!input)return;
+ if(e.key==='Enter'){e.preventDefault();input.blur();}
+ if(e.key==='Escape'){const d=productRulesData[editingProduct]?.data;if(d&&!productNcmSaving.has(editingProduct))input.value=p2NcmTexto(d.ncm===null||d.ncm===undefined?'':p2NcmDigitos(d.ncm));input.blur();}
+});
 async function rulesRequest(method,url,body){
  const r=await fetch(url,{method,credentials:'same-origin',headers:{'Content-Type':'application/json',Accept:'application/json'},body:body===undefined?undefined:JSON.stringify(body)});
  const data=r.status===204?null:await r.json().catch(()=>null);
@@ -683,7 +764,7 @@ function saveProductRule(input){
  const value=typed||null;
  input.setAttribute('aria-busy','true');
  rulesRequest('PUT',rulesUrl(sku),{duimp_padrao:value})
-  .then(data=>{productRulesData[sku]={state:'ok',data};productRulesChanged=true;message(value===null?`DUIMP padrão de ${data.sku_base} em branco: volta a usar a da categoria de venda.`:`DUIMP padrão de ${data.sku_base} gravada.`);})
+  .then(data=>{productRulesData[sku]={state:'ok',data};productRulesChanged=true;message(value===null?`DUIMP padrão de ${data.sku_base} em branco: volta a usar ${p2DuimpDe(data)||'a que está em cinza'}.`:`DUIMP padrão de ${data.sku_base} gravada.`);})
   .catch(e=>message(e.message,true))
   .finally(refreshProductRulesCells);
 }

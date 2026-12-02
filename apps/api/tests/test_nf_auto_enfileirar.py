@@ -1805,6 +1805,51 @@ async def test_sweep_pulado_vira_erro(
 
 
 @pytest.mark.asyncio
+async def test_sweep_aviso_da_duimp_vai_ao_resumo_sem_travar(
+    db: AsyncSession, admin: User, monkeypatch: pytest.MonkeyPatch
+):
+    """M-284, item 8: pedido que sai com a DUIMP cortada (não coube inteira na observação) é
+    enfileirado normalmente, sem virar 'erro'; o aviso vai para o resumo e o registro, como os
+    pulados."""
+    from structlog.testing import capture_logs
+
+    await _seed_loja(db, admin, plataforma="shopee", bling_store_id="930001")
+    await _seed_pedido(db, numero="830001", loja="930001", sku="a1")
+    await db.commit()
+    fat_id = await _faturador_id(db, "930001")
+    motivo = "a DUIMP não coube inteira na observação da nota (até 4500 letras): 1 DUIMP(s)"
+
+    async def _fake_gerar(_session, _numeros):
+        return nf_emissao_gerar.ResultadoPorFaturador(
+            blocos=[
+                nf_emissao_gerar.BlocoFaturador(
+                    faturador_id=fat_id, numeros=["830001"], planilha=b"csv",
+                    nome_arquivo="nf_avulsa_1.csv",
+                )
+            ],
+            pulados=[],
+            avisos=[nf_emissao_gerar.PedidoPulado(numero="830001", motivo=motivo)],
+        )
+
+    monkeypatch.setattr(nf_emissao_gerar, "gerar_por_faturador", _fake_gerar)
+
+    with capture_logs() as logs:
+        summary = await run_auto_enfileirar_nf()
+    assert summary["enfileirados"] == 1 and summary["pulados"] == 0
+    assert summary["avisos"] == 1
+    assert [e["avisos"] for e in logs if e["event"] == "nf_auto_enfileirar_avisos"] == [
+        [{"numero": "830001", "motivo": motivo}]
+    ]
+    db.expire_all()
+    fat = (
+        await db.execute(
+            select(NfFaturamento).where(NfFaturamento.pedido_bling == "830001")
+        )
+    ).scalar_one()
+    assert fat.status_faturamento == "processando"
+
+
+@pytest.mark.asyncio
 async def test_sweep_restricao_apple_rj_bloqueia(
     db: AsyncSession, admin: User, monkeypatch: pytest.MonkeyPatch
 ):

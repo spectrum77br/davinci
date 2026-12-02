@@ -598,7 +598,7 @@ html[data-tema] .p2-side .p2-moves:not(.p2-parts) .p2-col-qty{width:52px}
    da Tabela de Preços, só nesta tela (body[data-product-editor=true]).
    Tela larga (1100px ou mais): grade de 9 colunas, 16px entre os campos. Linha 1 sem título: Nome (5
    colunas) | Cor | Formato | Código (SKU) | Situação. Linha 2: CERTIFICADO (5) e DIMENSÕES (4). Linha 3:
-   VENDA (9), com o DUIMP padrão em 2. Fotos | Embalagem e a Descrição curta abrem a aba Características
+   VENDA (9), com o DUIMP padrão em 2 (M-276: em 1, com o NCM antes). Fotos | Embalagem e a Descrição curta abrem a aba Características
    (M-121: sem o título MARKETING). Abaixo de 1100px: o Nome na linha inteira, cada grupo na linha inteira, 4 campos por
    linha (2 abaixo de 620px). M-110: sem o painel da direita, o cadastro usa a largura toda. */
 body[data-product-editor=true] #content,body[data-product-editor=true] header,body[data-product-editor=true] #notice,body[data-product-editor=true] dialog{font-family:ui-sans-serif,system-ui,sans-serif,"Apple Color Emoji","Segoe UI Emoji","Segoe UI Symbol","Noto Color Emoji"}
@@ -639,7 +639,10 @@ body[data-product-editor=true] footer{padding-right:14px}
 .product-group[data-grupo=certificado] [data-campo=modelo]>label{white-space:nowrap}
 @media(min-width:1100px){.product-group[data-grupo=certificado]>.product-group-cells{grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(min-content,1fr) minmax(0,1fr) minmax(0,1fr) minmax(0,1fr)}}
 .product-group[data-grupo=dimensoes]>.product-group-cells{--p2-colunas:4}
-.product-group[data-grupo=venda] [data-campo=duimp_padrao]{grid-column:span 2}
+/* M-276 (02/12/2026): VENDA com o NCM entre Condição de venda e DUIMP padrão, uma coluna cada (a DUIMP
+   perdeu a 2ª): 9 caixas nas 9 colunas. Abaixo de 1100px, as regras de sempre (4 por linha; 2 abaixo de
+   620px), com o NCM à vista mesmo vazio (tem o rótulo). Se entrar outro campo em VENDA: --p2-colunas:10
+   só neste grupo. */
 .product-group[data-grupo=marketing]{margin-top:16px}
 .product-descricao-curta{margin-top:16px}
 #product-edit-form .product-head-cell>label,#product-edit-form .product-descricao-curta>.field-title{font-size:11px;line-height:16px;font-weight:600;color:rgb(15,23,41)}
@@ -658,7 +661,6 @@ body[data-product-editor=true] header #product-edit-cancel{font-family:ui-sans-s
 @media(max-width:1099.98px){
  .product-head-row,.product-group-cells{grid-template-columns:repeat(4,minmax(0,1fr))}
  .product-head-row>[data-campo=nome],.product-head-row>.product-group[data-grupo]{grid-column:1/-1}
- .product-group[data-grupo=venda] [data-campo=duimp_padrao]{grid-column:auto}
  .product-head-row>[data-campo]:empty,.product-group-cells>[data-campo]:empty{display:none}
 }
 @media(max-width:619.98px){.product-head-row,.product-group-cells{grid-template-columns:repeat(2,minmax(0,1fr))}}

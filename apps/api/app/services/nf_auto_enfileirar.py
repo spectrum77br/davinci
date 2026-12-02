@@ -632,6 +632,19 @@ async def run_auto_enfileirar_nf() -> dict:
                 "nf_auto_enfileirar_pulados",
                 pulados=[{"numero": p.numero, "motivo": p.motivo} for p in res.pulados],
             )
+        # Pedido que SAI, mas com aviso (não trava nem muda o status), num campo só
+        # (`ResultadoPorFaturador.avisos`): M-278, item sem NCM no produto (faturador com
+        # "NCM do produto"; segue na fila com o NCM padrão); M-284, item 8, a DUIMP não
+        # coube inteira na observação da nota. Vai para o resumo e o registro, como os
+        # pulados (o painel não mostra), e repete enquanto o backlog pendente é remontado
+        # a cada passada. Antes de ligar o "NCM do produto" ou a "Kit pelas peças": decidir
+        # onde a equipe vê este aviso e gerá-lo só para os números novos (`restantes`).
+        if res.avisos:
+            summary["avisos"] = len(res.avisos)
+            logger.warning(
+                "nf_auto_enfileirar_avisos",
+                avisos=[{"numero": a.numero, "motivo": a.motivo} for a in res.avisos],
+            )
 
         # 3) Anti-churn: bloco idêntico a UM pending do mesmo faturador reusa
         #    o comando antigo (não deleta/recria a cada tick). O resto do

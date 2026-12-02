@@ -413,7 +413,7 @@ test('M-70: the product editor shows only the clean head and its tabs, without t
   assert.deepEqual(rows.map(r=>[...r.querySelectorAll('[data-campo]')].map(c=>c.dataset.campo)),[
     ['nome','composicao','produto_modelo','produto_modelo_fabricante','cor','formato','codigo','situacao'],
     ['ean','certificado','modelo','numero','validade','garantia','comprimento','largura','altura','peso'],
-    ['centro_custo','categoria','categoria_venda','tag_envio','condicao','custo','condicao_especial','duimp_padrao']]);
+    ['centro_custo','categoria','categoria_venda','tag_envio','condicao','custo','condicao_especial','ncm','duimp_padrao']]);
   assert.equal(form.querySelector('.product-head [data-campo=nome] input[name=name]').value,'A17 Preto');
   assert.match(form.querySelector('[data-campo=codigo]').textContent,/Código \(SKU\)/);assert.equal(form.querySelector('[data-campo=codigo] input').value,'dg053.sp');
   assert.equal(form.querySelector('[data-campo=situacao] [name=status]').checked,true);
@@ -423,7 +423,8 @@ test('M-70: the product editor shows only the clean head and its tabs, without t
   assert.deepEqual(['centro_custo','categoria','categoria_venda','tag_envio'].map(campo=>form.querySelector(`[data-campo=${campo}] label`).firstChild.textContent),['Centro de custo *','Categoria *','Categoria de venda *','Tag de envio *']);
   // M-73: o select de Categoria saiu de Características (foi para a linha 2).
   assert.equal(form.querySelector('[name=product_category]'),null);
-  assert.deepEqual(['condicao','custo','condicao_especial','duimp_padrao'].map(campo=>form.querySelector(`[data-campo=${campo}] label`).firstChild.textContent),['Condição','Custo (R$) *','Condição de venda','DUIMP padrão *']);
+  // M-276: o NCM (sem asterisco) entre a Condição de venda e a DUIMP padrão.
+  assert.deepEqual(['condicao','custo','condicao_especial','ncm','duimp_padrao'].map(campo=>form.querySelector(`[data-campo=${campo}] label`).firstChild.textContent),['Condição','Custo (R$) *','Condição de venda','NCM','DUIMP padrão *']);
   assert.equal(form.querySelector('[data-campo=margem_min]'),null);assert.doesNotMatch(form.textContent,/Margem mín/);
   const characteristics=form.querySelector('[data-product-section=characteristics]');
   assert.equal(characteristics.querySelector('.product-grid'),null);
@@ -741,9 +742,10 @@ test('M-74/M-122/M-123: VENDA shows Condição de venda and DUIMP padrão from t
   assert.deepEqual(e.calls,[{url:'/api/produto-regras/dg053.sp?categoria=Malas',method:'GET',body:undefined,credentials:'same-origin'}]);
   // M-122: no grupo VENDA, a Condição no lugar da Margem mín; depois o Custo (R$) da M-109.
   const row=[...e.document.querySelectorAll('.product-group[data-grupo=venda] [data-campo]')];
-  assert.deepEqual(row.map(c=>c.dataset.campo),['centro_custo','categoria','categoria_venda','tag_envio','condicao','custo','condicao_especial','duimp_padrao']);
+  // M-276: + NCM entre a Condição de venda e a DUIMP padrão.
+  assert.deepEqual(row.map(c=>c.dataset.campo),['centro_custo','categoria','categoria_venda','tag_envio','condicao','custo','condicao_especial','ncm','duimp_padrao']);
   assert.deepEqual(row.slice(0,4).map(c=>c.querySelector('label').firstChild.textContent),['Centro de custo *','Categoria *','Categoria de venda *','Tag de envio *']);
-  assert.deepEqual([4,6,7].map(i=>row[i].querySelector('label').firstChild.textContent),['Condição','Condição de venda','DUIMP padrão *']);
+  assert.deepEqual([4,6,7,8].map(i=>row[i].querySelector('label').firstChild.textContent),['Condição','Condição de venda','NCM','DUIMP padrão *']);
   assert.equal(e.cell('margem_min'),null);assert.equal(e.document.querySelector('[data-p2-regra=margem_min]'),null);
   assert.doesNotMatch(e.document.querySelector('#product-edit-form').textContent,/Margem mín|Condição especial/);
   const duimp=e.input('duimp_padrao'),botao=e.cell('condicao_especial').querySelector('button');
@@ -1589,7 +1591,7 @@ const z0400Produto=(extra={})=>dg115({sku:'z0400',name:'Uranyx C68 Plus 24.512 -
 test('M-122: Condição sits in VENDA where the Margem mín was (between Tag de envio and Custo) — the Cor box without arrow and a 280px menu with the Condição names of Cadastros › Produtos A–Z, read each time it opens',async()=>{
   const e=await menusEditor(z0400Produto(),{rules:z0400Regras()});
   const venda=[...e.document.querySelectorAll('.product-group[data-grupo=venda] [data-campo]')].map(c=>c.dataset.campo);
-  assert.deepEqual(venda,['centro_custo','categoria','categoria_venda','tag_envio','condicao','custo','condicao_especial','duimp_padrao']);
+  assert.deepEqual(venda,['centro_custo','categoria','categoria_venda','tag_envio','condicao','custo','condicao_especial','ncm','duimp_padrao']);
   assert.equal(e.cell('margem_min'),null,'a Margem mín (%) saiu');
   const cell=e.cell('condicao');assert.ok(cell.classList.contains('product-head-cell'));
   assert.equal(cell.querySelector('label.p2-menu-cell').firstChild.textContent,'Condição');
@@ -1932,7 +1934,8 @@ test('M-112: the head grouped by affinity — row 1 without a title, CERTIFICADO
   // medidas" (só o título, como as outras).
   const grupos=row=>[...row.children].map(g=>[g.dataset.grupo,g.querySelector(':scope>.product-group-head>.product-group-title').textContent,[...g.querySelectorAll(':scope>.product-group-head>[data-campo]')].map(c=>c.dataset.campo),[...g.querySelectorAll(':scope>.product-group-cells>[data-campo]')].map(c=>c.dataset.campo)]);
   assert.deepEqual(grupos(rows[1]),[['certificado','CERTIFICADO',[],['ean','certificado','modelo','numero','validade','garantia']],['dimensoes','DIMENSÕES',[],['comprimento','largura','altura','peso']]]);
-  assert.deepEqual(grupos(rows[2]),[['venda','VENDA',[],['centro_custo','categoria','categoria_venda','tag_envio','condicao','custo','condicao_especial','duimp_padrao']]]);
+  // M-276: + NCM entre a Condição de venda e a DUIMP padrão.
+  assert.deepEqual(grupos(rows[2]),[['venda','VENDA',[],['centro_custo','categoria','categoria_venda','tag_envio','condicao','custo','condicao_especial','ncm','duimp_padrao']]]);
   // O começo da aba Características: Fotos | Embalagem e, embaixo, a Descrição curta aberta. M-121: sem
   // o título MARKETING (nem o traço dele), logo abaixo das abas.
   const mk=d.querySelector('[data-product-section=characteristics]').firstElementChild;
@@ -1948,8 +1951,9 @@ test('M-112: the head grouped by affinity — row 1 without a title, CERTIFICADO
   assert.equal(desc.closest('details'),null,'sem a dobra de abrir e fechar');
   assert.equal(head.querySelector('[data-campo=fotos],[data-campo=embalagem],[data-campo=fotos_salvado],[data-campo=fotos_medidas]'),null);
   // Os rótulos de sempre (M-125: os obrigatórios com " *" — 11 desde a M-142; M-251: + Produto modelo
-  // fabricante na 1ª linha, sem asterisco; o Fotos medidas saiu do título DIMENSÕES).
-  assert.deepEqual([...head.querySelectorAll('[data-campo] label')].filter(l=>l.closest('[data-campo]').parentElement.closest('[data-campo]')===null).map(l=>l.firstChild.textContent),['Nome *','Composição','Produto modelo','Produto modelo fabricante','Cor','Formato','Código (SKU)','Situação','EAN','Certificado','Modelo do certificado *','Número','Validade','Garantia (meses)','Comprimento (cm) *','Largura (cm) *','Altura (cm) *','Peso (kg) *','Centro de custo *','Categoria *','Categoria de venda *','Tag de envio *','Condição','Custo (R$) *','Condição de venda','DUIMP padrão *']);
+  // fabricante na 1ª linha, sem asterisco; o Fotos medidas saiu do título DIMENSÕES; M-276: + NCM, sem
+  // asterisco, antes da DUIMP padrão).
+  assert.deepEqual([...head.querySelectorAll('[data-campo] label')].filter(l=>l.closest('[data-campo]').parentElement.closest('[data-campo]')===null).map(l=>l.firstChild.textContent),['Nome *','Composição','Produto modelo','Produto modelo fabricante','Cor','Formato','Código (SKU)','Situação','EAN','Certificado','Modelo do certificado *','Número','Validade','Garantia (meses)','Comprimento (cm) *','Largura (cm) *','Altura (cm) *','Peso (kg) *','Centro de custo *','Categoria *','Categoria de venda *','Tag de envio *','Condição','Custo (R$) *','Condição de venda','NCM','DUIMP padrão *']);
 });
 
 // M-124…M-126 (28/11/2026): no cadastro, cada medida com as caixas Real e Anúncio; os 14 campos
@@ -2149,7 +2153,8 @@ test('M-125/M-141: the required fields (11 since M-142) get " *" and the empty m
   const rotulos=[...b.document.querySelectorAll('.product-head [data-campo] label')].filter(l=>l.closest('[data-campo]').parentElement.closest('[data-campo]')===null).map(l=>l.firstChild.textContent.trim());
   assert.equal(b.cell('modelo').querySelector('label').firstChild.textContent,'Modelo do certificado');assert.equal(dg.cell('modelo').querySelector('label').firstChild.textContent,'Modelo do certificado *');
   assert.deepEqual(rotulos.filter(t=>t.endsWith(' *')),['Nome *','Comprimento (cm) *','Largura (cm) *','Altura (cm) *','Peso (kg) *','Centro de custo *','Categoria *','Categoria de venda *','Tag de envio *','Custo (R$) *','DUIMP padrão *']);
-  for(const campo of ['ean','cor','formato','codigo','situacao','certificado','numero','validade','condicao','condicao_especial'])assert.equal(b.cell(campo).querySelector('[data-p2-obrigatorio]'),null,campo);
+  // M-276: o NCM também não é obrigatório.
+  for(const campo of ['ean','cor','formato','codigo','situacao','certificado','numero','validade','condicao','condicao_especial','ncm'])assert.equal(b.cell(campo).querySelector('[data-p2-obrigatorio]'),null,campo);
   // A caixa Anúncio nunca é marcada, nem vazia.
   for(const c of MEDIDAS)assert.equal(z.anuncio(c).hasAttribute('data-p2-obrigatorio'),false);
   // Sem o atributo required do HTML em lugar nenhum.
@@ -3189,6 +3194,313 @@ test('M-251: a late answer of another product does not touch the open one; the v
   assert.ok(srv.caixa());assert.equal(srv.caixa().disabled,false);
   assert.equal(srv.document.querySelector('[data-campo=fotos_medidas]'),null);
   assert.ok(srv.document.querySelector('[data-product-section=characteristics] [data-campo=fotos_salvado] .p2-midia'));
+});
+
+// M-276 (02/12/2026): o NCM digitado no grupo VENDA, entre Condição de venda e DUIMP padrão (que passa a
+// 1 coluna). O DaVinci de mentira faz o que o servidor da M-273 faz (GET/PUT /api/produto-regras, chave
+// ncm): guarda os 8 algarismos pelo código sem a tag (sku_base; o kit tem o seu); o PUT tira pontos,
+// espaços e hífens, aceita 8 algarismos não todos zero, ""/null apagam, o resto é recusado com 422 e a
+// mensagem do pedido (nada gravado); sem a chave, o NCM fica; só o administrador grava.
+const MSG_NCM='NCM inválido: use os 8 números, com ou sem pontos (ex.: 8517.13.00). Nada foi gravado.';
+const FIM_NCM='O digitado vale para o código dg053 em todas as tags. A nota só usa este NCM nos faturadores liberados para isso.';
+function ncmComoServidor(v){
+  if(v===null)return {v:null};
+  if(typeof v!=='string')return {erro:MSG_NCM};
+  const t=v.replace(/[.\s-]/g,'');if(!t)return {v:null};
+  return /^[0-9]{8}$/.test(t)&&!/^0+$/.test(t)?{v:t}:{erro:MSG_NCM};
+}
+// `regras` = as respostas do GET por código; `guardado` = o ncm por sku_base; `semChave` = o DaVinci de
+// antes (o GET sem a chave ncm). `srv.segurar` segura a resposta do próximo PUT; `srv.segurarGet` a do
+// próximo GET; `srv.recusa` = a recusa do próximo PUT.
+async function ncmEditor(products,{regras,guardado={},consulta,status=200,semChave=false,abrir}={}){
+  products=Array.isArray(products)?products:[products];
+  const ctx=await setup({products,categories:categoriasM73,...(consulta?{consulta}:{})});
+  const w=ctx.dom.window,calls=[],srv={recusa:null,segurar:null,segurarGet:null};w.HTMLElement.prototype.scrollIntoView=()=>{};
+  const banco={...guardado},duimps={},plain=w.fetch;
+  const reply=(st,body)=>({ok:st<400,status:st,json:async()=>JSON.parse(JSON.stringify(body??null))});
+  const resposta=sku=>{
+    const r=comoServidorM142(regras[sku]);
+    if(r.sku_base in duimps)r.duimp_padrao=duimps[r.sku_base];
+    if(!semChave)r.ncm=banco[r.sku_base]??null;
+    return r;
+  };
+  w.fetch=async(url,options={})=>{
+    url=String(url);const path=url.split('?')[0],method=options.method||'GET',body=options.body?JSON.parse(options.body):undefined;
+    if(path==='/api/produto-regras/lista')return reply(404,{});
+    if(!path.startsWith('/api/produto-regras/'))return plain(url,options);
+    calls.push({url,path,method,body,credentials:options.credentials});
+    const sku=decodeURIComponent(path.split('/').at(-1));
+    if(status>=400||!regras[sku])return reply(status>=400?status:503,{});
+    if(method==='PUT'){
+      if(srv.segurar){const h=srv.segurar;srv.segurar=null;await h;}
+      if(srv.recusa){const r=srv.recusa;srv.recusa=null;return reply(r.status,r.body);}
+      if(!regras[sku].pode_editar)return reply(403,{detail:'Só administradores podem fazer isso.'});
+      const base=regras[sku].sku_base;
+      if('ncm' in body){
+        const r=ncmComoServidor(body.ncm);
+        if(r.erro)return reply(422,{detail:{code:'ncm_invalido',message:r.erro}});
+        banco[base]=r.v;
+      }
+      if('duimp_padrao' in body)duimps[base]=body.duimp_padrao;
+    }else if(srv.segurarGet){const h=srv.segurarGet;srv.segurarGet=null;await h;}
+    return reply(200,resposta(sku));
+  };
+  const d=ctx.document,cell=campo=>d.querySelector(`[data-campo=${campo}]`);
+  const abre=async sku=>{d.querySelector('#product-edit-cancel')?.click();d.querySelector('nav [data-page=products]').click();d.querySelector(`[data-edit-product="${sku}"]`).click();await ticks();};
+  await abre(abrir||products[0].sku);
+  const change=async(el,value)=>{el.value=value;el.dispatchEvent(new w.Event('change',{bubbles:true}));await ticks();};
+  const key=(el,k)=>{const ev=new w.KeyboardEvent('keydown',{key:k,bubbles:true,cancelable:true});el.dispatchEvent(ev);return ev;};
+  return {...ctx,w,calls,srv,banco,duimps,cell,abre,change,key,caixa:()=>cell('ncm').querySelector('input'),rotulo:()=>cell('ncm').querySelector('label'),duimp:()=>cell('duimp_padrao').querySelector('input'),
+    notice:()=>d.getElementById('notice').textContent,erro:()=>d.getElementById('notice').classList.contains('error'),puts:()=>calls.filter(c=>c.method==='PUT').map(c=>[c.url,c.body])};
+}
+// Os exemplos do pedido (02/12/2026): dg053.ci (cadastro fiscal 9503.00.80; depois da carga, 8517.13.00) e
+// o kit dg115.sp+a003.sp+a004.sp (sem NCM no cadastro fiscal: em branco, sem cinza).
+const DUIMP_DG053='produto importado duimp 26BR0001329175-1 e 26BR0001193241-5';
+const fiscalNcm=ncm=>({version:3,data:{origin:'1',ncm,cest:'',item_type:'00'}});
+const dg053ci=(extra={})=>fullProduct({sku:'dg053.ci',name:'Uranyx A17 Pro Max 12.128 - Preto',category:{version:1,id:'c3',path:[{name:'Celular'}]},price_table:null,tax:fiscalNcm('95030080'),...extra});
+const regrasDg053=(extra={})=>({...regrasVazias,sku:'dg053.ci',sku_base:'dg053',centro_custo_herdado:{id:'CEL',nome:'Celular'},centro_custo_origem:'da categoria Celular',linha:null,...extra});
+const pecasDg115=[{sku:'dg115.sp',quantity:'1.000'},{sku:'a003.sp',quantity:'1.000'},{sku:'a004.sp',quantity:'1.000'}];
+const kitDg115=(extra={})=>fullProduct({sku:'dg115.sp+a003.sp+a004.sp',name:'Uranyx A17 Pro Max 12.128 - Vermelho + Fone + Capa',kind:'kit',category:{version:1,id:'c2',path:[{name:'Celular Kit'}]},price_table:null,tax:fiscalNcm(''),components:pecasDg115,structure:{version:1,mode:'virtual',components:pecasDg115,expanded:[]},...extra});
+const dg115sp=(extra={})=>fullProduct({sku:'dg115.sp',name:'Uranyx A17 Pro Max 12.128 - Vermelho',category:{version:1,id:'c3',path:[{name:'Celular'}]},price_table:null,tax:fiscalNcm('85171300'),...extra});
+const ncmRegras=()=>({'dg053.ci':regrasDg053(),'dg053.sp':regrasDg053({sku:'dg053.sp'}),'dg115.sp+a003.sp+a004.sp':regrasDg053({sku:'dg115.sp+a003.sp+a004.sp',sku_base:'dg115+a003+a004'}),'dg115.sp':regrasDg053({sku:'dg115.sp',sku_base:'dg115'})});
+
+test('M-276: dg053.ci — NCM between Condição de venda and DUIMP padrão, typable in modo Consulta; the fiscal NCM 9503.00.80 in grey and leaving without typing saves nothing; Enter saves 8517.13.00 once without the cadastro; with and without dots; no change sends nothing; Esc; blank erases and the grey comes back; typed equal to the grey saves',async()=>{
+  const e=await ncmEditor(dg053ci(),{regras:ncmRegras(),consulta:{active:true}});
+  const d=e.document;
+  assert.ok(d.querySelector('#product-edit-form.read-only'));
+  const venda=[...d.querySelectorAll('.product-group[data-grupo=venda]>.product-group-cells>[data-campo]')];
+  assert.deepEqual(venda.map(c=>c.dataset.campo),['centro_custo','categoria','categoria_venda','tag_envio','condicao','custo','condicao_especial','ncm','duimp_padrao']);
+  assert.deepEqual(venda.slice(6).map(c=>c.querySelector('label').firstChild.textContent),['Condição de venda','NCM','DUIMP padrão *']);
+  const label=e.rotulo(),i=e.caixa();
+  assert.ok(label.classList.contains('p2-regra'));assert.ok(e.cell('ncm').classList.contains('product-head-cell'));
+  assert.deepEqual([i.value,i.placeholder,i.disabled,i.readOnly,i.name,i.maxLength,i.type,i.getAttribute('aria-label'),i.hasAttribute('data-p2-obrigatorio'),i.hasAttribute('data-p2-regra')],['','9503.00.80',false,false,'',20,'text','NCM',false,false]);
+  assert.equal(i.title,`Em cinza, o NCM do cadastro fiscal (só informa). ${FIM_NCM}`);assert.equal(label.title,i.title);
+  // Branca e digitável no modo Consulta (vence a trava geral do formulário), como a DUIMP padrão; o cinza é o placeholder.
+  withRealCss(d);const css=e.w.getComputedStyle(i);
+  assert.deepEqual([css.pointerEvents,css.backgroundColor],['auto','rgb(255, 255, 255)']);
+  // O cinza só informa: sair sem digitar (ou só com espaços) não manda nada.
+  await e.change(e.caixa(),'');await e.change(e.caixa(),'   ');
+  assert.deepEqual(e.puts(),[]);assert.deepEqual([e.caixa().value,e.caixa().placeholder],['','9503.00.80']);
+  // Enter sai da caixa sem enviar o formulário; grava UMA vez (o "change" do Enter e o da saída da caixa).
+  e.caixa().value=' 8517.13.00 ';
+  assert.equal(e.key(e.caixa(),'Enter').defaultPrevented,true);
+  const caixa=e.caixa();caixa.dispatchEvent(new e.w.Event('change',{bubbles:true}));caixa.dispatchEvent(new e.w.Event('change',{bubbles:true}));await ticks();
+  assert.deepEqual(e.puts(),[['/api/produto-regras/dg053.ci?categoria=Celular',{ncm:'85171300'}]]);
+  assert.equal(e.calls.find(c=>c.method==='PUT').credentials,'same-origin');
+  assert.equal(e.banco.dg053,'85171300');
+  assert.equal(e.caixa().value,'8517.13.00');assert.equal(e.notice(),'NCM de dg053: 8517.13.00.');assert.equal(e.erro(),false);
+  assert.equal(e.caixa().title,`Guardado neste produto. Em branco apaga. ${FIM_NCM}`);assert.equal(e.rotulo().title,e.caixa().title);
+  assert.equal(e.caixa().placeholder,'9503.00.80','o cinza continua atrás do valor');
+  // Sem mudança (pontos, espaços e hífens não contam): nada é enviado e a caixa mostra com os pontos.
+  for(const igual of ['8517.13.00','85171300','8517.1300',' 8517 13 00 ','8517-13-00']){
+    await e.change(e.caixa(),igual);
+    assert.equal(e.puts().length,1,igual);assert.equal(e.caixa().value,'8517.13.00',igual);
+  }
+  // Esc volta ao guardado sem chamar o DaVinci.
+  e.caixa().value='9999';e.key(e.caixa(),'Escape');
+  assert.equal(e.caixa().value,'8517.13.00');assert.equal(e.puts().length,1);
+  // Aceita 85171300, 8517.1300 e 8517.13.00 (e com hífens): vai só com os 8 algarismos.
+  await e.change(e.caixa(),'85171231');
+  assert.deepEqual(e.puts().at(-1),['/api/produto-regras/dg053.ci?categoria=Celular',{ncm:'85171231'}]);
+  assert.equal(e.caixa().value,'8517.12.31');assert.equal(e.notice(),'NCM de dg053: 8517.12.31.');
+  await e.change(e.caixa(),'8517.1300');
+  assert.deepEqual(e.puts().at(-1)[1],{ncm:'85171300'});assert.equal(e.caixa().value,'8517.13.00');
+  await e.change(e.caixa(),'8517-62-77');
+  assert.deepEqual(e.puts().at(-1)[1],{ncm:'85176277'});assert.equal(e.caixa().value,'8517.62.77');
+  // Apagar tudo manda null e o cinza volta.
+  await e.change(e.caixa(),' ');
+  assert.deepEqual(e.puts().at(-1)[1],{ncm:null});assert.equal(e.banco.dg053,null);
+  assert.deepEqual([e.caixa().value,e.caixa().placeholder],['','9503.00.80']);
+  assert.equal(e.notice(),'NCM de dg053 apagado.');
+  assert.equal(e.caixa().title,`Em cinza, o NCM do cadastro fiscal (só informa). ${FIM_NCM}`);
+  // Já em branco: apagar de novo não manda nada.
+  const antes=e.puts().length;await e.change(e.caixa(),'');assert.equal(e.puts().length,antes);
+  // Digitar igual ao cinza grava (o cinza só informava).
+  await e.change(e.caixa(),'9503.00.80');
+  assert.deepEqual(e.puts().at(-1)[1],{ncm:'95030080'});assert.equal(e.banco.dg053,'95030080');
+  assert.equal(e.caixa().value,'9503.00.80');assert.equal(e.notice(),'NCM de dg053: 9503.00.80.');
+  // Grava à parte: o cadastro não fica "sujo" e nada vai ao ERP (nem o cadastro fiscal).
+  assert.notEqual(d.querySelector('#product-edit-form').dataset.dirty,'true');assert.deepEqual(e.requests,[]);
+  // Fora do modo Consulta: o "Salvar produto" não leva o NCM nem o cadastro fiscal.
+  const f=await ncmEditor(dg053ci(),{regras:ncmRegras()});
+  await f.change(f.caixa(),'8517.13.00');
+  assert.notEqual(f.document.querySelector('#product-edit-form').dataset.dirty,'true');
+  assert.equal(f.document.querySelector('#product-edit-form [name=tax_ncm]'),null);
+  f.document.querySelector('#product-edit-form').dispatchEvent(new f.w.Event('submit',{bubbles:true,cancelable:true}));await ticks();
+  assert.deepEqual(f.requests.map(r=>r.kind),['product.update']);
+  for(const k of ['ncm','tax','tax_ncm'])assert.equal(k in f.requests[0].payload.data,false,k);
+  assert.deepEqual(f.puts(),[['/api/produto-regras/dg053.ci?categoria=Celular',{ncm:'85171300'}]]);
+});
+
+test('M-276: an invalid NCM (7 or 9 numbers, a letter, all zeros) is not sent — the box goes back to what it was and the red message; another refusal of the DaVinci shows its message and the box goes back',async()=>{
+  const e=await ncmEditor(dg053ci(),{regras:ncmRegras(),guardado:{dg053:'85171300'}});
+  assert.equal(e.caixa().value,'8517.13.00');
+  for(const errado of ['8517.13.0','8517.13.000','8517130','851713000','8517.13.0A','abc','0000.00.00','00000000','8517/13/00']){
+    await e.change(e.caixa(),errado);
+    assert.deepEqual(e.puts(),[],errado);
+    assert.equal(e.caixa().value,'8517.13.00',errado);assert.equal(e.notice(),MSG_NCM,errado);assert.ok(e.erro(),errado);
+  }
+  assert.equal(e.banco.dg053,'85171300');
+  // Sem nada guardado, a caixa volta a vazia (com o cinza).
+  const v=await ncmEditor(dg053ci(),{regras:ncmRegras()});
+  await v.change(v.caixa(),'1234');
+  assert.deepEqual(v.puts(),[]);assert.deepEqual([v.caixa().value,v.caixa().placeholder],['','9503.00.80']);assert.equal(v.notice(),MSG_NCM);assert.ok(v.erro());
+  // A recusa do DaVinci (o mesmo 422 do servidor): a mensagem dele, em vermelho, e a caixa volta ao guardado.
+  e.srv.recusa={status:422,body:{detail:{code:'ncm_invalido',message:MSG_NCM}}};
+  await e.change(e.caixa(),'8517.13.01');
+  assert.deepEqual(e.puts(),[['/api/produto-regras/dg053.ci?categoria=Celular',{ncm:'85171301'}]]);
+  assert.equal(e.notice(),MSG_NCM);assert.ok(e.erro());assert.equal(e.caixa().value,'8517.13.00');
+  // Outro erro: a mensagem do servidor; sem mensagem, a frase de sempre. A caixa volta.
+  e.srv.recusa={status:403,body:{detail:'Só administradores podem fazer isso.'}};
+  await e.change(e.caixa(),'8517.13.02');
+  assert.equal(e.notice(),'Só administradores podem fazer isso.');assert.ok(e.erro());assert.equal(e.caixa().value,'8517.13.00');
+  e.srv.recusa={status:500,body:null};
+  await e.change(e.caixa(),'8517.13.03');
+  assert.equal(e.notice(),'Não consegui gravar no DaVinci agora. Tente de novo.');assert.ok(e.erro());assert.equal(e.caixa().value,'8517.13.00');
+  assert.equal(e.banco.dg053,'85171300');
+  // Depois da recusa, grava normalmente.
+  await e.change(e.caixa(),'8517.13.04');
+  assert.equal(e.banco.dg053,'85171304');assert.equal(e.caixa().value,'8517.13.04');assert.equal(e.erro(),false);
+});
+
+test('M-276: locks like the DUIMP padrão — who is not admin, loading, without the DaVinci; an old DaVinci without the key locks without error; the three hints; the box shows even empty',async()=>{
+  // Quem não é administrador: travada (fundo cinza), com a dica também no rótulo; o guardado e o cinza continuam.
+  const v=await ncmEditor(dg053ci(),{regras:{'dg053.ci':regrasDg053({pode_editar:false})},guardado:{dg053:'85171300'},consulta:{active:true}});
+  assert.deepEqual([v.caixa().value,v.caixa().disabled,v.caixa().placeholder],['8517.13.00',true,'9503.00.80']);
+  assert.equal(v.caixa().title,`Guardado neste produto. Em branco apaga. ${FIM_NCM}\nSó o administrador altera.`);
+  assert.equal(v.rotulo().title,v.caixa().title);
+  withRealCss(v.document);assert.equal(v.w.getComputedStyle(v.caixa()).backgroundColor,'rgb(246, 247, 249)');
+  await v.change(v.caixa(),'8517.12.31');assert.deepEqual(v.puts(),[]);
+  // Carregando: travada, "…" em cinza, sem dica (como a DUIMP padrão); quando chega, destrava.
+  let solta;const c=await ncmEditor([dg115sp(),dg053ci()],{regras:ncmRegras()});
+  c.srv.segurarGet=new Promise(r=>{solta=r;});await c.abre('dg053.ci');
+  assert.deepEqual([c.caixa().disabled,c.caixa().placeholder,c.caixa().title,c.caixa().getAttribute('aria-busy')],[true,'…','','true']);
+  assert.equal(c.duimp().disabled,true);assert.equal(c.cell('ncm').matches(':empty'),false);
+  solta();await ticks();
+  assert.deepEqual([c.caixa().disabled,c.caixa().placeholder,c.caixa().hasAttribute('aria-busy')],[false,'9503.00.80',false]);
+  // Sem ler do DaVinci: travada, com a frase de sempre; o cinza do cadastro fiscal não aparece.
+  const off=await ncmEditor(dg053ci(),{regras:ncmRegras(),status:503});
+  assert.deepEqual([off.caixa().disabled,off.caixa().value,off.caixa().placeholder,off.caixa().title],[true,'','','Não consegui ler do DaVinci agora. Feche e abra o produto de novo.']);
+  assert.equal(off.cell('ncm').matches(':empty'),false);
+  await off.change(off.caixa(),'8517.13.00');assert.deepEqual(off.puts(),[]);
+  // DaVinci de antes (GET sem a chave ncm): travada, sem erro e sem dica.
+  const velho=await ncmEditor(dg053ci(),{regras:ncmRegras(),semChave:true});
+  assert.deepEqual([velho.caixa().disabled,velho.caixa().value,velho.caixa().placeholder,velho.caixa().title,velho.rotulo().hasAttribute('title')],[true,'','','',false]);
+  assert.equal(velho.erro(),false);assert.equal(velho.notice(),'');assert.equal(velho.cell('ncm').matches(':empty'),false);
+  await velho.change(velho.caixa(),'8517.13.00');assert.deepEqual(velho.puts(),[]);
+  // Sem nada guardado e sem NCM no cadastro fiscal (ou só com 2 números): em branco, sem cinza, "Nada digitado.".
+  for(const fiscal of ['','85',null]){
+    const n=await ncmEditor(dg053ci({tax:fiscalNcm(fiscal)}),{regras:ncmRegras()});
+    assert.deepEqual([n.caixa().value,n.caixa().placeholder,n.caixa().disabled],['','',false],String(fiscal));
+    assert.equal(n.caixa().title,`Nada digitado. ${FIM_NCM}`);
+  }
+  const semTax=await ncmEditor(dg053ci({tax:undefined}),{regras:ncmRegras()});
+  assert.deepEqual([semTax.caixa().placeholder,semTax.caixa().title],['',`Nada digitado. ${FIM_NCM}`]);
+  // O NCM nunca é obrigatório (sem " *" e sem a marca).
+  assert.equal(semTax.caixa().hasAttribute('data-p2-obrigatorio'),false);assert.doesNotMatch(semTax.rotulo().textContent,/\*/);
+});
+
+test('M-276: a late answer of another product does not touch the open one; the NCM is by the code without the tag (dg053.ci = dg053.sp) and comes back when reopening; the kit has its own (no grey, nothing from the pieces)',async()=>{
+  const e=await ncmEditor([dg053ci(),dg053ci({sku:'dg053.sp',name:'Uranyx A17 Pro Max 12.128 - Preto'}),kitDg115(),dg115sp()],{regras:ncmRegras(),guardado:{dg115:'85171300'}});
+  // A resposta do dg053.ci chega depois de abrir o kit: o kit não muda.
+  let solta;e.srv.segurar=new Promise(r=>{solta=r;});
+  e.caixa().value='8517.13.00';e.caixa().dispatchEvent(new e.w.Event('change',{bubbles:true}));await ticks();
+  assert.equal(e.caixa().getAttribute('aria-busy'),'true');
+  await e.abre('dg115.sp+a003.sp+a004.sp');
+  const kitVazio=['','',false,false];
+  const estado=()=>[e.caixa().value,e.caixa().placeholder,e.caixa().disabled,e.caixa().hasAttribute('aria-busy')];
+  assert.deepEqual(estado(),kitVazio);
+  solta();await ticks();
+  assert.deepEqual(estado(),kitVazio);assert.equal(e.banco.dg053,'85171300');
+  // O kit: em branco e sem cinza (o cadastro fiscal dele não tem NCM; o da peça dg115.sp não vale aqui).
+  assert.equal(e.caixa().title,'Nada digitado. O digitado vale para o código dg115+a003+a004 em todas as tags. A nota só usa este NCM nos faturadores liberados para isso.');
+  // Pelo código sem a tag: o dg053.sp mostra o do dg053.ci; reabrir o dg053.ci também.
+  await e.abre('dg053.sp');assert.equal(e.caixa().value,'8517.13.00');assert.match(e.caixa().title,/código dg053 em todas as tags/);
+  await e.abre('dg053.ci');assert.equal(e.caixa().value,'8517.13.00');
+  // A peça dg115.sp tem o dela (e o cinza do cadastro fiscal dela).
+  await e.abre('dg115.sp');assert.deepEqual([e.caixa().value,e.caixa().placeholder],['8517.13.00','8517.13.00']);
+  // O kit grava o seu, pelo código dele, e não muda a peça.
+  await e.abre('dg115.sp+a003.sp+a004.sp');
+  await e.change(e.caixa(),'8517.62.77');
+  assert.deepEqual(e.puts().at(-1),['/api/produto-regras/dg115.sp%2Ba003.sp%2Ba004.sp?categoria=Celular+Kit',{ncm:'85176277'}]);
+  assert.equal(e.banco['dg115+a003+a004'],'85176277');assert.equal(e.notice(),'NCM de dg115+a003+a004: 8517.62.77.');
+  await e.abre('dg115.sp');assert.equal(e.caixa().value,'8517.13.00');
+  await e.abre('dg115.sp+a003.sp+a004.sp');assert.equal(e.caixa().value,'8517.62.77');
+});
+
+test('M-276: DUIMP padrão in one column — the hint starts with the whole text (the stored or the grey) and then the one of today; the rest of the DUIMP does not change; saving one of the two does not redraw the other being typed',async()=>{
+  const herdada='celular importado pela duimp 26BR0003333333-3',fim='Vale para o código dg053 em todas as tags.';
+  // dg053.ci antes da carga: o cinza (a da categoria de venda).
+  const e=await ncmEditor(dg053ci(),{regras:ncmRegras()});
+  assert.deepEqual([e.duimp().value,e.duimp().placeholder,e.duimp().maxLength,e.duimp().disabled,e.duimp().name],['',herdada,75,false,'']);
+  assert.equal(e.duimp().title,`${herdada}\nEm branco, vai na nota a da categoria de venda: ${herdada}\n${fim}`);
+  assert.equal(e.cell('duimp_padrao').querySelector('label').firstChild.textContent,'DUIMP padrão *');
+  // Depois da carga: o texto guardado (em letra escura) primeiro; a dica de hoje depois.
+  const g=await ncmEditor(dg053ci(),{regras:{'dg053.ci':regrasDg053({duimp_padrao:DUIMP_DG053,duimp_importacao:DUIMP_DG053})},guardado:{dg053:'85171300'}});
+  assert.equal(g.duimp().value,DUIMP_DG053);assert.equal(g.caixa().value,'8517.13.00');
+  assert.equal(g.duimp().title,`${DUIMP_DG053}\nEm branco, vai na nota a da categoria de venda: ${herdada}\nEste produto tem DUIMP na Importação, que vai na nota no lugar desta: ${DUIMP_DG053}\n${fim}`);
+  // Sem texto nenhum: a dica de hoje, igual.
+  const s=await ncmEditor(dg053ci(),{regras:{'dg053.ci':regrasDg053({duimp_herdada:null})}});
+  assert.equal(s.duimp().title,`Em branco, a nota não leva DUIMP padrão.\n${fim}`);
+  // Quem não é administrador: o texto e, no fim, "Só o administrador altera.".
+  const v=await ncmEditor(dg053ci(),{regras:{'dg053.ci':regrasDg053({pode_editar:false})}});
+  assert.equal(v.duimp().title,`${herdada}\nEm branco, vai na nota a da categoria de venda: ${herdada}\n${fim}\nSó o administrador altera.`);
+  // Gravar o NCM não redesenha a DUIMP em que a pessoa já está digitando (nem manda a DUIMP).
+  let solta;e.srv.segurar=new Promise(r=>{solta=r;});
+  await e.change(e.caixa(),'8517.13.00');
+  const duimp=e.duimp();duimp.focus();duimp.value='digitando';
+  solta();await ticks();
+  assert.equal(e.duimp(),duimp);assert.equal(e.duimp().value,'digitando');assert.equal(e.caixa().value,'8517.13.00');
+  assert.deepEqual(e.puts(),[['/api/produto-regras/dg053.ci?categoria=Celular',{ncm:'85171300'}]]);
+  // Gravar a DUIMP padrão manda só ela e não muda o NCM; o NCM em que a pessoa está digitando fica.
+  e.srv.segurar=new Promise(r=>{solta=r;});
+  await e.change(e.duimp(),DUIMP_DG053);
+  assert.deepEqual(e.puts().at(-1)[1],{duimp_padrao:DUIMP_DG053});
+  const ncm=e.caixa();ncm.focus();ncm.value='8517.12';
+  solta();await ticks();
+  assert.equal(e.caixa(),ncm);assert.equal(e.caixa().value,'8517.12');assert.equal(e.banco.dg053,'85171300');
+  assert.equal(e.duimp().value,DUIMP_DG053);assert.match(e.duimp().title,new RegExp(`^${DUIMP_DG053}\\n`));
+  // Sair do NCM sem completar: inválido, volta ao guardado.
+  await e.change(e.caixa(),'8517.12');
+  assert.equal(e.caixa().value,'8517.13.00');assert.equal(e.notice(),MSG_NCM);assert.equal(e.puts().length,2);
+  // Sem foco nele, o NCM acompanha o que o DaVinci devolve ao gravar a DUIMP.
+  e.caixa().blur();e.banco.dg053='84713012';
+  await e.change(e.duimp(),'outra duimp');
+  assert.equal(e.caixa().value,'8471.30.12');
+});
+
+test('M-277 (item 4): the DUIMP padrão hint and the "em branco" notice say where the grey comes from by the rule in force — "a da categoria de venda" (the segment, or the DaVinci does not say: as always), "a da Importação" or "a das peças" (M-284: the kit with the pieces\' DUIMPs separated by ", "); another origin: only that it goes on the invoice',async()=>{
+  const herdada='celular importado pela duimp 26BR0003333333-3',fim='Vale para o código dg053 em todas as tags.';
+  const dica=(e,cinza,de)=>assert.equal(e.duimp().title,`${cinza}\nEm branco, vai na nota${de}: ${cinza}\n${fim}`);
+  // Chaves desligadas (o DaVinci diz "Segmento") e DaVinci de antes (sem a origem): a dica de sempre, letra por letra.
+  dica(await ncmEditor(dg053ci(),{regras:{'dg053.ci':regrasDg053({duimp_herdada_origem:'Segmento'})}}),herdada,' a da categoria de venda');
+  dica(await ncmEditor(dg053ci(),{regras:{'dg053.ci':regrasDg053()}}),herdada,' a da categoria de venda');
+  // 1ª chave ligada: o cinza do dg053.ci é o da Importação (o que a nota usa com a caixa em branco).
+  const imp=await ncmEditor(dg053ci(),{regras:{'dg053.ci':regrasDg053({duimp_herdada:DUIMP_DG053,duimp_herdada_origem:'Importação'})}});
+  assert.equal(imp.duimp().placeholder,DUIMP_DG053);
+  dica(imp,DUIMP_DG053,' a da Importação');
+  assert.doesNotMatch(imp.duimp().title,/categoria de venda|no lugar desta/);
+  // 2ª chave (M-284): o kit com as DUIMPs das peças, a igual uma vez, as diferentes com ", ".
+  const pecas='produto importado duimp 26BR0001329175-1 e 26BR0001193241-5, produto importado duimp 26BR0001252270-9';
+  const kit=await ncmEditor(dg053ci(),{regras:{'dg053.ci':regrasDg053({duimp_herdada:pecas,duimp_herdada_origem:'Peças'})}});
+  assert.equal(kit.duimp().placeholder,pecas);
+  dica(kit,pecas,' a das peças');
+  // Outra origem (o DaVinci não manda hoje): só que vai na nota, sem atribuir à categoria de venda.
+  dica(await ncmEditor(dg053ci(),{regras:{'dg053.ci':regrasDg053({duimp_herdada:DUIMP_DG053,duimp_herdada_origem:'Kit'})}}),DUIMP_DG053,'');
+  // O aviso de apagar a DUIMP padrão segue a mesma regra.
+  const g=await ncmEditor(dg053ci(),{regras:{'dg053.ci':regrasDg053({duimp_padrao:'a do produto',duimp_herdada:DUIMP_DG053,duimp_herdada_origem:'Importação'})}});
+  await g.change(g.duimp(),'');
+  assert.deepEqual(g.puts().at(-1)[1],{duimp_padrao:null});
+  assert.equal(g.notice(),'DUIMP padrão de dg053 em branco: volta a usar a da Importação.');
+  const p=await ncmEditor(dg053ci(),{regras:{'dg053.ci':regrasDg053({duimp_padrao:'a do produto',duimp_herdada:pecas,duimp_herdada_origem:'Peças'})}});
+  await p.change(p.duimp(),'');
+  assert.equal(p.notice(),'DUIMP padrão de dg053 em branco: volta a usar a das peças.');
+  const k=await ncmEditor(dg053ci(),{regras:{'dg053.ci':regrasDg053({duimp_padrao:'a do produto',duimp_herdada:DUIMP_DG053,duimp_herdada_origem:'Kit'})}});
+  await k.change(k.duimp(),'');
+  assert.equal(k.notice(),'DUIMP padrão de dg053 em branco: volta a usar a que está em cinza.');
+  const s=await ncmEditor(dg053ci(),{regras:{'dg053.ci':regrasDg053({duimp_padrao:'a do produto',duimp_herdada_origem:'Segmento'})}});
+  await s.change(s.duimp(),'');
+  assert.equal(s.notice(),'DUIMP padrão de dg053 em branco: volta a usar a da categoria de venda.');
 });
 
 test('product editing sends metadata with the current version and preserves GTIN as text',async()=>{

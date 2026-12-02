@@ -134,3 +134,47 @@ def test_piso_com_quantidade_e_o_que_nao_muda():
     # Quem já dá 1 centavo ou mais não muda.
     linha = nf_emissao.transformar_item(r, _item(unit="1000"))
     assert (linha.valor_unitario, linha.valor_total) == (Decimal("20.00"), Decimal("20.00"))
+
+
+# ── M-278 (02/12/2026): "NCM do produto" (ncm_fonte = 'produto') ─────────────────────────────
+
+
+@dataclass
+class _RegraNcm(_Regra):
+    ncm_fonte: str | None = None
+
+
+def test_m278_vazio_e_importacao_iguais_a_hoje():
+    """Sem 'produto' a regra de sempre: o NCM padrão vence o do item; sem padrão, o do item. O
+    objeto sem o campo (o _Regra de antes) também."""
+    for regra in (
+        _Regra(ncm="4202.12.10"),
+        _RegraNcm(ncm="4202.12.10"),
+        _RegraNcm(ncm="4202.12.10", ncm_fonte="importacao"),
+        _RegraNcm(ncm="4202.12.10", ncm_fonte=""),
+    ):
+        assert not nf_emissao.usa_ncm_do_produto(regra)
+        assert nf_emissao.transformar_item(regra, _item(ncm="8517.13.00")).ncm == "4202.12.10"
+        assert nf_emissao.transformar_item(regra, _item()).ncm == "4202.12.10"
+    sem_padrao = _RegraNcm(ncm=None, ncm_fonte="importacao")
+    assert nf_emissao.transformar_item(sem_padrao, _item()).ncm is None
+
+
+def test_m278_produto_usa_o_do_item_e_o_padrao_de_reserva():
+    r = _RegraNcm(ncm="4202.12.10", ncm_fonte="produto", sku_fonte="a001")
+    assert nf_emissao.usa_ncm_do_produto(r)
+    linha = nf_emissao.transformar_item(r, _item(ncm="8517.13.00"))
+    assert (linha.sku, linha.ncm) == ("a001", "8517.13.00")  # o SKU fixo não muda o NCM
+    assert nf_emissao.transformar_item(r, _item(ncm=None)).ncm == "4202.12.10"
+    assert nf_emissao.transformar_item(r, _item(ncm="  ")).ncm == "4202.12.10"
+    # Sem padrão: o do produto; os dois em branco, vazio (como hoje).
+    sem_padrao = _RegraNcm(ncm=None, ncm_fonte="produto")
+    assert nf_emissao.transformar_item(sem_padrao, _item(ncm="8517.13.00")).ncm == "8517.13.00"
+    assert nf_emissao.transformar_item(sem_padrao, _item()).ncm is None
+    # O resto da linha não muda com a escolha.
+    a = nf_emissao.transformar_item(r, _item(qtd=2, unit="500", ncm="8517.13.00"))
+    antes = _RegraNcm(ncm="4202.12.10", sku_fonte="a001")
+    b = nf_emissao.transformar_item(antes, _item(qtd=2, unit="500"))
+    assert (a.sku, a.nome, a.quantidade, a.valor_unitario, a.valor_total) == (
+        b.sku, b.nome, b.quantidade, b.valor_unitario, b.valor_total
+    )

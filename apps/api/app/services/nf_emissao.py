@@ -14,6 +14,10 @@ Regras da spec (aba NF, áudios 25/07):
 - `nome_fonte`: 'embalagem' usa o nome fixo "embalagem"; senão o nome do produto.
 - `ncm`: o NCM da regra sobrepõe o do item (4202.12.10 na maioria; 3923.21.10
   nos upseller de mala). Vazio na regra = mantém o NCM do item.
+  M-278 (02/12/2026): com `ncm_fonte = 'produto'` ("NCM do produto") é o
+  contrário — o do item (o NCM do produto vendido, que a camada de banco põe,
+  services/nf_ncm) e, em branco, o da regra (o NCM padrão). Vazio e
+  'importacao' seguem a regra de cima, como sempre.
 - valor da linha:
   - `nf_cheia=True`  → valor integral do item (avulso).
   - `nf_cheia=False` → `percentual` % do valor do item (exclusivo 0,1%,
@@ -32,6 +36,8 @@ from typing import Protocol
 _CENT = Decimal("0.01")
 _SKU_FONTE_PRINCIPAL = "principal"
 _NOME_FIXO_EMBALAGEM = "embalagem"
+# M-278: o valor de `nf_faturador.ncm_fonte` que liga o "NCM do produto".
+NCM_FONTE_PRODUTO = "produto"
 
 
 class _RegraFaturador(Protocol):
@@ -43,6 +49,14 @@ class _RegraFaturador(Protocol):
     sku_fonte: str | None
     nome_fonte: str | None
     ncm: str | None
+    # M-278: opcional no duck-typing (objeto sem o campo = NCM padrão).
+    ncm_fonte: str | None
+
+
+def usa_ncm_do_produto(regra: object) -> bool:
+    """M-278: o faturador ligou "NCM do produto" (`ncm_fonte = 'produto'`).
+    Vazio, 'importacao' ou objeto sem o campo = NCM padrão, como sempre."""
+    return (getattr(regra, "ncm_fonte", None) or "").strip() == NCM_FONTE_PRODUTO
 
 
 @dataclass(frozen=True)
@@ -102,7 +116,11 @@ def transformar_item(regra: _RegraFaturador, item: ItemPedido) -> NfLinha:
         if (regra.nome_fonte or "").strip().lower() == _NOME_FIXO_EMBALAGEM
         else (item.nome or "").strip()
     )
-    ncm = (regra.ncm or "").strip() or (item.ncm or "").strip() or None
+    if usa_ncm_do_produto(regra):
+        # M-278: o NCM do produto vendido; em branco, o NCM padrão; os dois, vazio.
+        ncm = (item.ncm or "").strip() or (regra.ncm or "").strip() or None
+    else:
+        ncm = (regra.ncm or "").strip() or (item.ncm or "").strip() or None
 
     qtd = int(item.quantidade or 0)
     base_total = _dec(item.valor_unitario) * Decimal(qtd)

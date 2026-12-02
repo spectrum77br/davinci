@@ -461,6 +461,89 @@ async def test_duimp_vai_na_observacao_do_upseller(db: AsyncSession, admin: User
 
 
 @pytest.mark.asyncio
+async def test_m277_produto_primeiro_na_observacao_do_upseller(
+    db: AsyncSession, admin: User, monkeypatch
+):
+    """M-277: com a chave "Produto primeiro" (NF_DUIMP_PRODUTO_PRIMEIRO) a DUIMP
+    padrão do produto vence a da Importação no .xlsx do Upseller; desligada (como
+    nasce), a da Importação, como antes. O item sem DUIMP no produto segue com a
+    da Importação."""
+    from app.config import get_settings
+    from app.models import ProdutoRegra
+    from app.services import nf_emissao_gerar as g
+
+    fat = NfFaturador(nome="upseller 2%", modo="upseller", nf_cheia=False,
+                      percentual="2", sku_fonte="principal", nome_fonte="produto",
+                      observacao_duimp=True)
+    db.add(fat)
+    await db.flush()
+    db.add(StoreInfo(user_id=admin.id, platform="shopee", account_name="poofy",
+                     bling_store_id="940277", nf_faturador_id=fat.id))
+    _seed_duimp(db)
+    db.add(ProdutoRegra(sku_base="b001.20", duimp_padrao="mala 20 pela duimp 26BR0002020202-0"))
+    await db.flush()
+    await _seed_pedido(db, admin, fat, numero="84277", loja="940277", itens=[
+        {"sku": "b001.20", "nome": "Mala Lisa M2 20", "qtd": 1, "unit": 300},
+        {"sku": "uaf001m1.220", "nome": "Air Fryer", "qtd": 1, "unit": 400},
+    ])
+    await db.commit()
+
+    async def observacao() -> list:
+        res = await g.gerar_por_faturador(db, ["84277"])
+        ws = load_workbook(io.BytesIO(res.blocos[0].planilha)).active
+        col = nf_upseller._HEADERS.index("Observação") + 1
+        return [ws.cell(row=r, column=col).value for r in (4, 5)]
+
+    assert not get_settings().nf_duimp_produto_primeiro  # nasce desligada
+    assert await observacao() == [f"{_DUIMP_MALA} | {_DUIMP_AIRFRYER}"] * 2
+    monkeypatch.setattr(get_settings(), "nf_duimp_produto_primeiro", True)
+    assert await observacao() == [
+        f"mala 20 pela duimp 26BR0002020202-0 | {_DUIMP_AIRFRYER}"
+    ] * 2
+
+
+@pytest.mark.asyncio
+async def test_m284_kit_pelas_pecas_com_virgula_na_observacao_do_upseller(
+    db: AsyncSession, admin: User, monkeypatch
+):
+    """M-284: com as duas chaves da M-277 ligadas, o kit leva a DUIMP de todas as peças num
+    texto só, as diferentes com ", " e a igual uma vez; o outro item do pedido vem depois de
+    " | " sem repetir a que já saiu. Desligadas (como nascem): como antes, " | " em tudo."""
+    from app.config import get_settings
+    from app.services import nf_emissao_gerar as g
+
+    fat = NfFaturador(nome="upseller 2%", modo="upseller", nf_cheia=False,
+                      percentual="2", sku_fonte="principal", nome_fonte="produto",
+                      observacao_duimp=True)
+    db.add(fat)
+    await db.flush()
+    db.add(StoreInfo(user_id=admin.id, platform="shopee", account_name="poofy",
+                     bling_store_id="940284", nf_faturador_id=fat.id))
+    _seed_duimp(db)
+    db.add(ImportProduct(categoria="mala", sku="b001.24", custo_bling=Decimal("0"),
+                         duimp=_DUIMP_MALA.upper()))
+    await db.flush()
+    await _seed_pedido(db, admin, fat, numero="84284", loja="940284", itens=[
+        {"sku": "b001.20+uaf001m1.220+b001.24", "nome": "Kit", "qtd": 1, "unit": 700},
+        {"sku": "b001.20", "nome": "Mala Lisa M2 20", "qtd": 1, "unit": 300},
+    ])
+    await db.commit()
+
+    async def observacao() -> list:
+        res = await g.gerar_por_faturador(db, ["84284"])
+        ws = load_workbook(io.BytesIO(res.blocos[0].planilha)).active
+        col = nf_upseller._HEADERS.index("Observação") + 1
+        return [ws.cell(row=r, column=col).value for r in (4, 5)]
+
+    hoje = f"{_DUIMP_MALA} | {_DUIMP_AIRFRYER} | {_DUIMP_MALA.upper()}"
+    assert await observacao() == [hoje] * 2
+    monkeypatch.setattr(get_settings(), "nf_duimp_produto_primeiro", True)
+    assert await observacao() == [hoje] * 2
+    monkeypatch.setattr(get_settings(), "nf_duimp_kit_pelas_pecas", True)
+    assert await observacao() == [f"{_DUIMP_MALA}, {_DUIMP_AIRFRYER}"] * 2
+
+
+@pytest.mark.asyncio
 async def test_duimp_vai_na_coluna_observacoes_do_csv(db: AsyncSession, admin: User):
     """Mesma regra no caminho Bling (ML): a DUIMP cai na coluna "Observações"
     do CSV de Importação de Vendas."""

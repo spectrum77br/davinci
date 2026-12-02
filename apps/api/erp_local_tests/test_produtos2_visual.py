@@ -245,7 +245,6 @@ def test_m112_grade_de_nove_colunas_com_os_grupos_e_quebra_em_quatro_e_dois():
         # M-187 (30/11/2026): + Garantia (meses): 6 caixas iguais no mesmo span 5 de antes.
         ".product-group[data-grupo=certificado]>.product-group-cells{--p2-colunas:6}",
         ".product-group[data-grupo=dimensoes]>.product-group-cells{--p2-colunas:4}",
-        ".product-group[data-grupo=venda] [data-campo=duimp_padrao]{grid-column:span 2}",
         # Título do grupo: maiúsculas, 11px, 700, 0,55px, cinza, fio de 0,75px embaixo. M-126
         # (28/11/2026): numa faixa de 34px (.product-group-head) com o texto embaixo e 8px depois.
         ".product-group-head{display:flex;align-items:flex-end;justify-content:space-between;gap:8px;"
@@ -255,14 +254,15 @@ def test_m112_grade_de_nove_colunas_com_os_grupos_e_quebra_em_quatro_e_dois():
     ):
         assert regra in css, regra
     # Abaixo de 1100px (a área do Produtos 2 no iframe): 4 por linha, o Nome e cada grupo na linha
-    # inteira, o DUIMP com 1 coluna; abaixo de 620px, 2 por linha.
+    # inteira; abaixo de 620px, 2 por linha. M-276 (02/12/2026): a DUIMP padrão tem 1 coluna em qualquer
+    # largura (a regra do "span 2" e a que a desfazia abaixo de 1100px saíram).
     estreita = css[css.index("@media(max-width:1099.98px){\n .product-head-row") :]
     for regra in (
         ".product-head-row,.product-group-cells{grid-template-columns:repeat(4,minmax(0,1fr))}",
         ".product-head-row>[data-campo=nome],.product-head-row>.product-group[data-grupo]{grid-column:1/-1}",
-        ".product-group[data-grupo=venda] [data-campo=duimp_padrao]{grid-column:auto}",
     ):
         assert regra in estreita[: estreita.index("}\n}")], regra
+    assert "[data-campo=duimp_padrao]" not in css
     assert (
         "@media(max-width:619.98px){.product-head-row,.product-group-cells{grid-template-columns:repeat(2,minmax(0,1fr))}}"
         in css
@@ -1284,3 +1284,42 @@ def test_m256_caixinhas_da_data_como_as_dos_menus_da_barra():
     # As páginas iguais às da lista Produtos.
     for fim in ("", ">div", " .action", " .action:hover", " .action:disabled"):
         assert _regra(css, f".mov-list .reference-pager.p2-pager{fim}") == _regra(_css(), f".product-list .reference-pager.p2-pager{fim}"), fim
+
+
+# M-276 (02/12/2026): VENDA com o NCM entre Condição de venda e DUIMP padrão, uma coluna cada: 9 caixas nas
+# 9 colunas da grade (o grupo não muda de largura nem de colunas: nada de --p2-colunas nele). Abaixo de
+# 1100px, as regras de sempre (4 por linha; 2 abaixo de 620px) e o NCM à vista mesmo vazio (a caixa vazia
+# que some é a sem rótulo, :empty; a do NCM sempre tem o rótulo). A caixa é da classe p2-regra: branca e
+# digitável no modo Consulta, cinza travada, o cinza da sugestão no placeholder (sem cor nova). O
+# comportamento está em ui.cjs.
+def test_m276_ncm_em_venda_com_a_duimp_em_uma_coluna():
+    css = _css()
+    assert _regra(css, ".product-head-row>.product-group[data-grupo=venda]") == "grid-column:1/-1"
+    assert ".product-group-cells{display:grid;gap:16px;grid-template-columns:repeat(var(--p2-colunas,9),minmax(0,1fr))}" in css
+    assert "[data-grupo=venda]>.product-group-cells{--p2-colunas" not in css
+    assert "[data-campo=duimp_padrao]" not in css and "[data-campo=ncm]" not in css
+    estreita = css[css.index("@media(max-width:1099.98px){\n .product-head-row") :]
+    estreita = estreita[: estreita.index("}\n}") + 1]
+    assert ".product-head-row>[data-campo]:empty,.product-group-cells>[data-campo]:empty{display:none}" in estreita
+    for regra in (
+        "#product-edit-form.read-only .p2-regra input:not(:disabled){pointer-events:auto;background:#fff;color:#21314b}",
+        ".p2-regra input:disabled{background:#f6f7f9;color:#4a5568}",
+        ".p2-regra input::placeholder{color:#9aa6b8}",
+    ):
+        assert regra in css, regra
+    js = (STATIC / "product-details.js").read_text(encoding="utf-8")
+    assert "campos:['centro_custo','categoria','categoria_venda','tag_envio','condicao','custo','condicao_especial','ncm','duimp_padrao']" in js
+    caixa = js[js.index("function productNcmInput") :]
+    caixa = caixa[: caixa.index("\n}")]
+    assert '<label class="p2-regra"${title}>NCM<input data-p2-ncm maxlength="20" autocomplete="off" aria-label="NCM"' in caixa
+    assert "name=" not in caixa, "fora do Salvar produto"
+    ncm = js[js.index("// M-276 (02/12/2026): NCM no grupo VENDA") : js.index("// A janela da Condição de venda")]
+    # O cadastro fiscal do ERP não muda: o código (fora dos comentários) não usa tax_ncm, product.tax.save
+    # nem comando do ERP; nenhum texto cita o Bling.
+    codigo = "\n".join(linha for linha in ncm.splitlines() if not linha.lstrip().startswith("//"))
+    for proibido in ("tax_ncm", "product.tax.save", "command("):
+        assert proibido not in codigo, proibido
+    assert "rulesRequest('PUT',rulesUrl(sku),{ncm:limpo.ncm})" in codigo
+    assert "Bling" not in ncm and "bling" not in ncm
+    chars = (STATIC / "product-characteristics.js").read_text(encoding="utf-8")
+    assert "[data-p2-ncm]" in chars[chars.index("const productSavesApart") :].split("\n")[0]
