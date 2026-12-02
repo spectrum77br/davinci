@@ -87,32 +87,35 @@ definePageMeta({
   <div class="space-y-5">
     <div class="flex items-center gap-2">
       <BarChart3 class="h-6 w-6 text-primary" />
-      <h1 class="text-2xl font-semibold">Marketing</h1>
+      <!-- 02/12/2026 (M-239): título da tela 22px/600 -->
+      <h1 class="text-[22px] font-semibold">Marketing</h1>
     </div>
 
     <!-- Abas: cada uma aparece conforme a permissão (marketing / marketing_criativos). -->
+    <!-- 02/12/2026 (M-239): abas no padrão do tema (.abas-padrao/.aba-padrao/.aba-ativa,
+         globals.css): botões de 34px, a ativa na cor do tema, sem o fundo cinza em volta. -->
     <div v-if="canConferencia || canCriativos" class="flex max-w-full">
-      <div class="flex w-fit max-w-full gap-1 overflow-x-auto rounded-md bg-muted/40 p-1">
+      <div class="abas-padrao">
         <!-- Conferência: o relatório semanal Celular · Eletro · Mala de segunda e
              quarta, um por marketplace (Shopee | Mercado Livre | Amazon lá dentro),
              com os horários dos anúncios da Shopee e do Mercado Livre embaixo. -->
         <button v-if="canConferencia"
-          class="px-3 py-1.5 rounded text-sm whitespace-nowrap transition-colors inline-flex items-center gap-1.5"
-          :class="aba === 'conferencia' ? 'bg-background shadow-sm font-medium' : 'hover:bg-background/60 text-muted-foreground'"
+          class="aba-padrao"
+          :class="aba === 'conferencia' && 'aba-ativa'"
           @click="aba = 'conferencia'">
           <ClipboardCheck class="size-3.5" />
           Conferência
         </button>
         <button v-if="canCriativos"
-          class="px-3 py-1.5 rounded text-sm whitespace-nowrap transition-colors inline-flex items-center gap-1.5"
-          :class="aba === 'criativos' ? 'bg-background shadow-sm font-medium' : 'hover:bg-background/60 text-muted-foreground'"
+          class="aba-padrao"
+          :class="aba === 'criativos' && 'aba-ativa'"
           @click="aba = 'criativos'">
           <Clapperboard class="size-3.5" />
           Criativos
         </button>
         <button v-if="canCriativos"
-          class="px-3 py-1.5 rounded text-sm whitespace-nowrap transition-colors inline-flex items-center gap-1.5"
-          :class="aba === 'roteiros' ? 'bg-background shadow-sm font-medium' : 'hover:bg-background/60 text-muted-foreground'"
+          class="aba-padrao"
+          :class="aba === 'roteiros' && 'aba-ativa'"
           @click="aba = 'roteiros'">
           <NotebookPen class="size-3.5" />
           Roteiros
@@ -121,16 +124,16 @@ definePageMeta({
              mesma permissão de Criativos — quem vê o que foi publicado vê o
              que rendeu. -->
         <button v-if="canCriativos"
-          class="px-3 py-1.5 rounded text-sm whitespace-nowrap transition-colors inline-flex items-center gap-1.5"
-          :class="aba === 'desempenho' ? 'bg-background shadow-sm font-medium' : 'hover:bg-background/60 text-muted-foreground'"
+          class="aba-padrao"
+          :class="aba === 'desempenho' && 'aba-ativa'"
           @click="aba = 'desempenho'">
           <TrendingUp class="size-3.5" />
           Desempenho
         </button>
         <!-- Lives: o cadastro das lives que o robô do Mac grava. -->
         <button v-if="canCriativos"
-          class="px-3 py-1.5 rounded text-sm whitespace-nowrap transition-colors inline-flex items-center gap-1.5"
-          :class="aba === 'lives' ? 'bg-background shadow-sm font-medium' : 'hover:bg-background/60 text-muted-foreground'"
+          class="aba-padrao"
+          :class="aba === 'lives' && 'aba-ativa'"
           @click="aba = 'lives'">
           <Radio class="size-3.5" />
           Lives

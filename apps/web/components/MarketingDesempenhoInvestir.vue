@@ -113,11 +113,12 @@ const rodape = computed(() => {
 <template>
   <div class="min-w-0 space-y-2">
     <div class="flex flex-wrap items-center gap-2">
-      <div class="flex max-w-full flex-wrap gap-1 rounded-md bg-muted/40 p-1 w-fit">
+      <!-- 02/12/2026 (M-239): abas no padrão do tema (.abas-padrao/.aba-padrao/.aba-ativa, globals.css) -->
+      <div class="abas-padrao">
         <button
           v-for="d in DIMENSOES" :key="d.chave"
-          class="rounded px-3 py-1 text-sm transition-colors"
-          :class="dim === d.chave ? 'bg-background shadow-sm font-medium' : 'hover:bg-background/60 text-muted-foreground'"
+          class="aba-padrao"
+          :class="dim === d.chave && 'aba-ativa'"
           :aria-pressed="dim === d.chave"
           @click="dim = d.chave"
         >
@@ -126,11 +127,11 @@ const rodape = computed(() => {
       </div>
       <div class="flex flex-wrap items-center gap-2 text-xs">
         <span class="text-muted-foreground">Ordenar por:</span>
-        <div class="flex max-w-full flex-wrap gap-1 rounded-md bg-muted/40 p-1">
+        <div class="abas-padrao">
           <button
             v-for="o in ORDENS" :key="o.chave"
-            class="rounded px-2.5 py-0.5 transition-colors"
-            :class="ordem === o.chave ? 'bg-background shadow-sm font-medium' : 'hover:bg-background/60 text-muted-foreground'"
+            class="aba-padrao"
+            :class="ordem === o.chave && 'aba-ativa'"
             :aria-pressed="ordem === o.chave"
             @click="ordem = o.chave"
           >

@@ -944,15 +944,18 @@ await carregar()
   <div class="space-y-3">
     <div class="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-card px-3 py-2">
       <div class="flex flex-wrap items-center gap-3">
-        <h1 class="text-base font-bold">Conciliação</h1>
-        <div class="flex gap-0.5 border-b">
+        <!-- 02/12/2026 (M-239): título da tela 22px/600; as duas fileiras de abas no padrão do
+             tema (.abas-padrao/.aba-padrao/.aba-ativa, globals.css), na mesma linha, 28px entre elas -->
+        <h1 class="text-[22px] font-semibold">Conciliação</h1>
+        <div class="flex flex-wrap items-center gap-x-[28px] gap-y-2">
+        <div class="abas-padrao">
           <button
             v-for="m in marketplacesVisiveis"
             :key="m.key"
             type="button"
-            class="px-3 py-1.5 text-xs font-semibold border-b-2 -mb-px"
+            class="aba-padrao"
             :class="[
-              !semMarketplace && tab === m.key ? 'border-primary text-primary' : 'border-transparent text-muted-foreground',
+              !semMarketplace && tab === m.key && 'aba-ativa',
               !m.ativo && 'opacity-50 cursor-not-allowed',
             ]"
             :disabled="!m.ativo"
@@ -962,19 +965,20 @@ await carregar()
             {{ m.label }}
           </button>
         </div>
-        <div class="inline-flex overflow-hidden rounded-md border text-xs">
+        <div class="abas-padrao">
           <button
             v-for="v in visoesVisiveis"
             :key="v.key"
             type="button"
-            class="px-3 py-1 font-semibold"
-            :class="[visao === v.key ? 'bg-primary text-primary-foreground' : 'text-muted-foreground', !v.ativo && 'opacity-50 cursor-not-allowed']"
+            class="aba-padrao"
+            :class="[visao === v.key && 'aba-ativa', !v.ativo && 'opacity-50 cursor-not-allowed']"
             :disabled="!v.ativo"
             :title="v.ativo ? '' : 'próxima fase'"
             @click="visao = v.key"
           >
             {{ v.label }}
           </button>
+        </div>
         </div>
       </div>
       <div class="flex flex-wrap items-center gap-1.5 text-xs">
@@ -1039,8 +1043,8 @@ await carregar()
       </label>
       <div class="inline-flex items-center gap-2 rounded-md border bg-card px-2 py-1">
         <span class="font-semibold text-muted-foreground">Data</span>
-        <label class="inline-flex items-center gap-1"><input v-model="dataFiltro" type="radio" value="pedido" /> do pedido</label>
-        <label class="inline-flex items-center gap-1"><input v-model="dataFiltro" type="radio" value="liberacao" /> da liberação</label>
+        <label class="inline-flex items-center gap-1"><input v-model="dataFiltro" type="radio" value="pedido" class="accent-primary" /> do pedido</label>
+        <label class="inline-flex items-center gap-1"><input v-model="dataFiltro" type="radio" value="liberacao" class="accent-primary" /> da liberação</label>
       </div>
       <label class="inline-flex items-center gap-1 rounded-md border bg-card px-2 py-1">
         <span class="font-semibold text-muted-foreground">Situação</span>
@@ -1090,43 +1094,47 @@ await carregar()
     </div>
 
     <div class="grid gap-3 xl:grid-cols-[1fr_460px]">
-      <div class="flex min-h-0 min-w-0 flex-col rounded-md border bg-card">
-        <div class="flex items-center justify-between rounded-t-md bg-[#1f3a5f] px-3 py-1.5 text-xs font-semibold text-white">
+      <!-- 02/12/2026 (M-239): a barra azul-marinho virou o nome da tabela (.nome-tabela: branco,
+           preto, à esquerda; o texto da direita preto); a tabela no padrão do tema (.tabela-padrao)
+           com UMA moldura, a de fora. Recuo lateral 4px (9px no início de grupo, no lugar da linha
+           de grupo): o selo da Conciliação cabe inteiro na largura de hoje. -->
+      <div class="flex min-h-0 min-w-0 flex-col rounded border-[0.75px] bg-card">
+        <div class="nome-tabela flex items-center justify-between rounded-t px-3 py-1.5">
           <span>Pedidos — uma linha por pedido do Bling</span>
-          <span class="text-[11px] font-normal text-slate-300">o que a conta deveria receber × o que entrou de fato × quanto sobrou</span>
+          <span class="text-[11px] font-normal">o que a conta deveria receber × o que entrou de fato × quanto sobrou</span>
         </div>
         <div class="max-h-[64vh] overflow-auto">
-          <table class="w-full border-collapse text-[11px]">
-            <thead class="sticky top-0 z-10 bg-muted text-[10px] uppercase tracking-wide text-muted-foreground">
-              <tr class="text-center normal-case">
-                <th colspan="4" class="border-b px-1.5 py-1 text-left">Identificação</th>
-                <th colspan="5" class="border-b border-l-2 px-1.5 py-1">{{ nomeVenda }}</th>
-                <th colspan="2" class="border-b border-l-2 px-1.5 py-1">Extrato (entrou de fato)</th>
-                <th class="border-b border-l-2 px-1.5 py-1">Conc.</th>
-                <th colspan="4" class="border-b border-l-2 px-1.5 py-1">Resultado de verdade</th>
-                <th colspan="4" class="border-b border-l-2 px-1.5 py-1">Situação</th>
+          <table class="tabela-padrao w-full border-collapse">
+            <thead class="sticky top-0 z-10">
+              <tr>
+                <th colspan="4" class="px-1 py-1">Identificação</th>
+                <th colspan="5" class="pl-[9px] pr-1 py-1">{{ nomeVenda }}</th>
+                <th colspan="2" class="pl-[9px] pr-1 py-1">Extrato (entrou de fato)</th>
+                <th class="pl-[9px] pr-1 py-1">Conc.</th>
+                <th colspan="4" class="pl-[9px] pr-1 py-1">Resultado de verdade</th>
+                <th colspan="4" class="pl-[9px] pr-1 py-1">Situação</th>
               </tr>
               <tr>
-                <th class="border-b px-1.5 py-1 text-left">Data</th>
-                <th class="border-b px-1.5 py-1 text-left">Pedido</th>
-                <th class="border-b px-1.5 py-1 text-left">Nº na plataforma</th>
-                <th class="border-b px-1.5 py-1 text-left">Conta</th>
-                <th class="border-b border-l-2 px-1.5 py-1 text-right">Valor</th>
-                <th class="border-b px-1.5 py-1 text-right">Tarifa</th>
-                <th class="border-b px-1.5 py-1 text-right">Frete</th>
-                <th class="border-b px-1.5 py-1 text-right" title="cupom da conta, parcelamento e qualquer outro desconto antes de liberar: valor − tarifa − frete − líquido">Extras</th>
-                <th class="border-b px-1.5 py-1 text-right">Líq. previsto</th>
-                <th class="border-b border-l-2 px-1.5 py-1 text-left">Liberado em</th>
-                <th class="border-b px-1.5 py-1 text-right">Recebido</th>
-                <th class="border-b border-l-2 px-1.5 py-1 text-right">Dif.</th>
-                <th class="border-b border-l-2 px-1.5 py-1 text-right">Custo</th>
-                <th class="border-b px-1.5 py-1 text-right">Reembolso</th>
-                <th class="border-b px-1.5 py-1 text-right">Sobrou</th>
-                <th class="border-b px-1.5 py-1 text-right">Margem</th>
-                <th class="border-b border-l-2 px-1.5 py-1 text-left">Conciliação</th>
-                <th class="border-b px-1.5 py-1 text-left">Motivo</th>
-                <th class="border-b px-1.5 py-1 text-left" title="situação do pedido no Bling">Status Bling</th>
-                <th class="border-b px-1.5 py-1 text-left">Etapa</th>
+                <th class="px-1 py-1">Data</th>
+                <th class="px-1 py-1">Pedido</th>
+                <th class="px-1 py-1">Nº na plataforma</th>
+                <th class="px-1 py-1">Conta</th>
+                <th class="pl-[9px] pr-1 py-1">Valor</th>
+                <th class="px-1 py-1">Tarifa</th>
+                <th class="px-1 py-1">Frete</th>
+                <th class="px-1 py-1" title="cupom da conta, parcelamento e qualquer outro desconto antes de liberar: valor − tarifa − frete − líquido">Extras</th>
+                <th class="px-1 py-1">Líq. previsto</th>
+                <th class="pl-[9px] pr-1 py-1">Liberado em</th>
+                <th class="px-1 py-1">Recebido</th>
+                <th class="pl-[9px] pr-1 py-1">Dif.</th>
+                <th class="pl-[9px] pr-1 py-1">Custo</th>
+                <th class="px-1 py-1">Reembolso</th>
+                <th class="px-1 py-1">Sobrou</th>
+                <th class="px-1 py-1">Margem</th>
+                <th class="pl-[9px] pr-1 py-1">Conciliação</th>
+                <th class="px-1 py-1">Motivo</th>
+                <th class="px-1 py-1" title="situação do pedido no Bling">Status Bling</th>
+                <th class="px-1 py-1">Etapa</th>
               </tr>
             </thead>
             <tbody>
@@ -1142,27 +1150,27 @@ await carregar()
               <tr
                 v-for="p in itens"
                 :key="p.id"
-                class="cursor-pointer border-b hover:bg-muted/60"
+                class="cursor-pointer"
+                :aria-selected="selecionado?.pedido_bling === p.pedido_bling"
                 :class="[
                   selecionado?.pedido_bling === p.pedido_bling && 'outline outline-2 -outline-offset-2 outline-primary',
                   ['recebido_a_menos', 'vencido', 'estornado_depois', 'em_disputa'].includes(p.situacao) && 'bg-red-50 dark:bg-red-950/20',
-                  ['aguardando', 'recebido_a_mais'].includes(p.situacao) && 'bg-amber-50/60 dark:bg-amber-950/10',
                 ]"
                 @click="abrir(p)"
               >
-                <td class="whitespace-nowrap px-1.5 py-1">{{ fmtDia(p.data_pedido) }}</td>
-                <td class="whitespace-nowrap px-1.5 py-1 font-bold">{{ p.pedido_bling }}</td>
-                <td class="whitespace-nowrap px-1.5 py-1">{{ p.numeroloja }}<span v-if="p.pack_id" class="ml-1 text-muted-foreground">pack</span></td>
-                <td class="whitespace-nowrap px-1.5 py-1">{{ p.conta }}</td>
-                <td class="whitespace-nowrap border-l-2 px-1.5 py-1 text-right tabular-nums">{{ fmtMoney(p.venda_valor) }}</td>
-                <td class="whitespace-nowrap px-1.5 py-1 text-right tabular-nums">{{ fmtMoney(p.venda_tarifa) }}</td>
-                <td class="whitespace-nowrap px-1.5 py-1 text-right tabular-nums">
+                <td class="whitespace-nowrap px-1 py-1 text-center">{{ fmtDia(p.data_pedido) }}</td>
+                <td class="whitespace-nowrap px-1 py-1">{{ p.pedido_bling }}</td>
+                <td class="whitespace-nowrap px-1 py-1">{{ p.numeroloja }}<span v-if="p.pack_id" class="ml-1 text-muted-foreground">pack</span></td>
+                <td class="whitespace-nowrap px-1 py-1">{{ p.conta }}</td>
+                <td class="whitespace-nowrap pl-[9px] pr-1 py-1 tabular-nums">{{ fmtMoney(p.venda_valor) }}</td>
+                <td class="whitespace-nowrap px-1 py-1 tabular-nums">{{ fmtMoney(p.venda_tarifa) }}</td>
+                <td class="whitespace-nowrap px-1 py-1 tabular-nums">
                   <template v-if="(p.venda_frete || 0) > 0 || p.venda_frete_pago == null">{{ fmtMoney(p.venda_frete) }}</template>
                   <span v-else title="frete pago no Melhor Envio (fora da plataforma): entra no Sobrou, não no Líquido">{{ fmtMoney(p.venda_frete_pago) }} <span class="text-[9px] font-semibold text-muted-foreground">ME</span></span>
                 </td>
-                <td class="whitespace-nowrap px-1.5 py-1 text-right tabular-nums" :title="extrasTitulo(p)">{{ fmtMoney(p.venda_extras) }}</td>
-                <td class="whitespace-nowrap px-1.5 py-1 text-right font-bold tabular-nums">{{ fmtMoney(p.venda_liquido) }}</td>
-                <td class="whitespace-nowrap border-l-2 px-1.5 py-1" :class="!p.liberado_em && 'text-muted-foreground'">
+                <td class="whitespace-nowrap px-1 py-1 tabular-nums" :title="extrasTitulo(p)">{{ fmtMoney(p.venda_extras) }}</td>
+                <td class="whitespace-nowrap px-1 py-1 tabular-nums">{{ fmtMoney(p.venda_liquido) }}</td>
+                <td class="whitespace-nowrap pl-[9px] pr-1 py-1" :class="!p.liberado_em && 'text-muted-foreground'">
                   <template v-if="p.liberado_em">{{ fmtDia(p.liberado_em) }}</template>
                   <template v-else-if="p.situacao === 'vencido'"><span class="text-red-600">venceu {{ fmtDia(p.previsao_liberacao) }}</span></template>
                   <template v-else-if="p.situacao === 'cancelado'">—</template>
@@ -1170,23 +1178,23 @@ await carregar()
                   <template v-else-if="p.previsao_liberacao">prev. {{ fmtDia(p.previsao_liberacao) }}</template>
                   <template v-else>—</template>
                 </td>
-                <td class="whitespace-nowrap px-1.5 py-1 text-right font-bold tabular-nums" :class="!p.liberado_em && 'font-normal text-muted-foreground'">
+                <td class="whitespace-nowrap px-1 py-1 tabular-nums" :class="!p.liberado_em && 'text-muted-foreground'">
                   {{ fmtMoney(p.recebido) }}<span v-if="p.saidas_depois" class="ml-1 cursor-help font-bold text-red-600" :title="`entrou ${fmtMoney(p.liberado_valor)} · saiu depois ${fmtMoney(p.saidas_depois)} (estorno) · ficou ${fmtMoney(p.recebido)}`">↩</span>
                 </td>
-                <td class="whitespace-nowrap border-l-2 px-1.5 py-1 text-right font-bold tabular-nums" :class="sinal(p.dif_previsto_recebido, { pos: 'text-emerald-700', neg: 'text-red-600' })">
+                <td class="whitespace-nowrap pl-[9px] pr-1 py-1 tabular-nums" :class="sinal(p.dif_previsto_recebido, { pos: 'text-emerald-700', neg: 'text-red-600' })">
                   <template v-if="p.dif_previsto_recebido !== null">{{ p.dif_previsto_recebido > 0 ? '+ ' : '' }}{{ fmtMoney(p.dif_previsto_recebido) }}</template>
                   <template v-else>—</template>
                 </td>
-                <td class="whitespace-nowrap border-l-2 px-1.5 py-1 text-right tabular-nums">{{ fmtMoney(p.custo) }}</td>
-                <td class="whitespace-nowrap px-1.5 py-1 text-right tabular-nums" :class="p.reembolso && p.reembolso > 0 ? 'text-red-600' : ''">{{ fmtMoney(p.reembolso) }}</td>
-                <td class="whitespace-nowrap px-1.5 py-1 text-right font-bold tabular-nums" :class="[sinal(p.sobrou, { pos: 'text-emerald-700', neg: 'text-red-600' }), !p.liberado_em && 'font-normal text-muted-foreground']">
+                <td class="whitespace-nowrap pl-[9px] pr-1 py-1 tabular-nums">{{ fmtMoney(p.custo) }}</td>
+                <td class="whitespace-nowrap px-1 py-1 tabular-nums" :class="p.reembolso && p.reembolso > 0 ? 'text-red-600' : ''">{{ fmtMoney(p.reembolso) }}</td>
+                <td class="whitespace-nowrap px-1 py-1 tabular-nums" :class="[sinal(p.sobrou, { pos: 'text-emerald-700', neg: 'text-red-600' }), !p.liberado_em && 'text-muted-foreground']">
 {{ fmtMoney(p.sobrou) }}<span v-if="p.imposto" class="ml-1 cursor-help text-[10px] font-normal text-red-600" :title="`ICMS DIFAL cobrado à parte pela Shopee: ${fmtMoney(p.imposto)} (já descontado do Sobrou)`">DIFAL</span><span v-if="p.rateio" class="ml-1 cursor-help text-[10px] font-normal text-red-600" :title="`Despesa rateada entre pedidos (Ads, ajustes): ${fmtMoney(p.rateio)} ${p.sobrou == null ? '(sai do Sobrou quando o dinheiro entrar)' : '(já descontada do Sobrou)'}`" data-marca-rat>RAT</span>
                 </td>
-                <td class="whitespace-nowrap px-1.5 py-1 text-right font-bold tabular-nums" >{{ fmtPct(p.margem) }}</td>
-                <td class="whitespace-nowrap border-l-2 px-1.5 py-1"><span class="rounded px-1.5 py-0.5 text-[10px] font-bold" :class="sitCls(p.situacao)">● {{ p.situacao_label }}</span></td>
-                <td class="max-w-[220px] truncate px-1.5 py-1 text-muted-foreground" :title="p.motivo || ''">{{ p.motivo }}</td>
-                <td class="whitespace-nowrap px-1.5 py-1 text-muted-foreground">{{ p.situacao_bling || '—' }}</td>
-                <td class="whitespace-nowrap px-1.5 py-1">
+                <td class="whitespace-nowrap px-1 py-1 tabular-nums" >{{ fmtPct(p.margem) }}</td>
+                <td class="whitespace-nowrap pl-[9px] pr-1 py-1"><span class="rounded px-1.5 py-0.5 text-[10px] font-bold" :class="sitCls(p.situacao)">● {{ p.situacao_label }}</span></td>
+                <td class="max-w-[220px] truncate px-1 py-1 text-left" :title="p.motivo || ''">{{ p.motivo }}</td>
+                <td class="whitespace-nowrap px-1 py-1">{{ p.situacao_bling || '—' }}</td>
+                <td class="whitespace-nowrap px-1 py-1">
                   <span class="rounded px-1.5 py-0.5 text-[10px] font-bold" :class="etapaCls(p.etapa)">{{ p.etapa === 'finalizado' ? '■' : p.etapa === 'reaberto' ? '↺' : '●' }} {{ p.etapa_label }}</span>
                   <span v-if="p.conferido" class="ml-1 text-emerald-700" :title="`conferido por ${p.conferido_por} em ${fmtDiaHora(p.conferido_em)}${p.conferido_motivo ? ': ' + p.conferido_motivo : ''}`">✓</span>
                   <span v-if="p.esperando" class="ml-1 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-300" :title="p.conferido_motivo || 'conferido, esperando'">esperando<template v-if="p.conferido_ate"> até {{ fmtDia(p.conferido_ate + 'T12:00:00') }}</template></span>
@@ -1205,10 +1213,11 @@ await carregar()
         </div>
       </div>
 
-      <div class="flex min-h-0 min-w-0 flex-col rounded-md border bg-card">
-        <div class="flex items-center justify-between rounded-t-md bg-[#1f3a5f] px-3 py-1.5 text-xs font-semibold text-white">
+      <!-- 02/12/2026 (M-239): barra azul-marinho → .nome-tabela (branco, preto, à esquerda) -->
+      <div class="flex min-h-0 min-w-0 flex-col rounded border-[0.75px] bg-card">
+        <div class="nome-tabela flex items-center justify-between rounded-t px-3 py-1.5">
           <span>Raio-X {{ selecionado ? 'do pedido ' + selecionado.pedido_bling : '' }}</span>
-          <span class="text-[11px] font-normal text-slate-300">o que a venda prometeu × o que entrou de fato</span>
+          <span class="text-[11px] font-normal">o que a venda prometeu × o que entrou de fato</span>
         </div>
         <div v-if="!selecionado" class="p-6 text-center text-xs text-muted-foreground">clique num pedido pra ver as quatro versões do dinheiro e cada movimento dele</div>
         <div v-else-if="raioxLoading" class="p-6 text-center text-xs text-muted-foreground"><Loader2 class="mr-1 inline size-4 animate-spin" /> carregando…</div>
@@ -1233,22 +1242,25 @@ await carregar()
             </template>
             <div v-else>O ML criou um pedido novo para esta troca, mas ele ainda não está no painel.</div>
           </div>
-          <table class="w-full border-collapse">
-            <thead class="bg-muted text-[10px] uppercase text-muted-foreground">
-              <tr><th class="px-1.5 py-1 text-left"></th><th class="px-1.5 py-1 text-right">Previsto<br><span class="normal-case font-normal">({{ nomeVenda.toLowerCase() }})</span></th><th class="px-1.5 py-1 text-right">Real<br><span class="normal-case font-normal">({{ raiox.comparativo.real_rotulo }})</span></th><th class="px-1.5 py-1 text-right">Dif.</th></tr>
+          <!-- 02/12/2026 (M-239): .tabela-padrao, UMA moldura (a de fora); negrito só no total -->
+          <div class="overflow-hidden rounded border-[0.75px]">
+          <table class="tabela-padrao w-full border-collapse">
+            <thead>
+              <tr><th class="px-1.5 py-1"></th><th class="px-1.5 py-1">Previsto<br><span class="font-normal">({{ nomeVenda.toLowerCase() }})</span></th><th class="px-1.5 py-1">Real<br><span class="font-normal">({{ raiox.comparativo.real_rotulo }})</span></th><th class="px-1.5 py-1">Dif.</th></tr>
             </thead>
             <tbody class="tabular-nums">
-              <tr v-for="l in raiox.comparativo.linhas" :key="l.chave" class="border-b" :class="[l.estilo === 'bold' && 'bg-muted/40 font-bold', l.estilo === 'muted' && 'text-muted-foreground', raiox.comparativo.comparar && l.dif != null && Math.abs(l.dif) > 0.05 && 'bg-red-50 dark:bg-red-950/20']">
+              <tr v-for="l in raiox.comparativo.linhas" :key="l.chave" :class="[l.estilo === 'bold' && 'font-bold', l.estilo === 'muted' && 'text-muted-foreground', raiox.comparativo.comparar && l.dif != null && Math.abs(l.dif) > 0.05 && 'bg-red-50 dark:bg-red-950/20']">
                 <td class="px-1.5 py-1">{{ l.rotulo }}</td>
-                <td class="px-1.5 py-1 text-right" :class="l.previsto == null && 'text-muted-foreground'">{{ fmtMoney(l.previsto) }}</td>
-                <td class="px-1.5 py-1 text-right" :class="l.real == null && 'text-muted-foreground'">{{ fmtMoney(l.real) }}</td>
-                <td class="whitespace-nowrap px-1.5 py-1 text-right" :class="[l.dif == null && 'text-muted-foreground', raiox.comparativo.comparar && l.dif != null && (Math.abs(l.dif) > 0.05 ? 'font-bold text-red-600' : 'text-emerald-700')]">
+                <td class="px-1.5 py-1" :class="l.previsto == null && 'text-muted-foreground'">{{ fmtMoney(l.previsto) }}</td>
+                <td class="px-1.5 py-1" :class="l.real == null && 'text-muted-foreground'">{{ fmtMoney(l.real) }}</td>
+                <td class="whitespace-nowrap px-1.5 py-1" :class="[l.dif == null && 'text-muted-foreground', raiox.comparativo.comparar && l.dif != null && (Math.abs(l.dif) > 0.05 ? 'font-bold text-red-600' : 'text-emerald-700')]">
                   <template v-if="l.dif == null || !raiox.comparativo.comparar">—</template>
                   <template v-else>{{ fmtMoney(l.dif) }} {{ Math.abs(l.dif) > 0.05 ? '✖' : '✔' }}</template>
                 </td>
               </tr>
             </tbody>
           </table>
+          </div>
           <div class="pt-0.5 text-[10px] text-muted-foreground">
             <span v-if="raiox.comparativo.nota">{{ raiox.comparativo.nota }}</span>
             <span v-else-if="raiox.comparativo.rodape">{{ raiox.comparativo.rodape }}</span>
@@ -1298,10 +1310,11 @@ await carregar()
               <div class="text-[10px] text-muted-foreground">não entra no Recebido nem na situação: sai só do Sobrou e da margem (marca RAT na lista)</div>
             </div>
           </template>
-          <div class="pt-1 font-bold text-[#1f3a5f] dark:text-slate-200">Movimentos deste pedido</div>
-          <div class="max-h-56 overflow-auto rounded border">
-            <table class="w-full border-collapse">
-              <thead class="bg-muted text-[10px] uppercase text-muted-foreground"><tr><th class="px-1.5 py-1 text-left">Data</th><th class="px-1.5 py-1 text-left">Origem</th><th class="px-1.5 py-1 text-left">O que foi</th><th class="px-1.5 py-1 text-right">Valor</th><th class="px-1 py-1"></th></tr></thead>
+          <!-- 02/12/2026 (M-239): nome da tabela (.nome-tabela) e .tabela-padrao, UMA moldura (a de fora) -->
+          <div class="nome-tabela pt-1">Movimentos deste pedido</div>
+          <div class="max-h-56 overflow-auto rounded border-[0.75px]">
+            <table class="tabela-padrao w-full border-collapse">
+              <thead><tr><th class="px-1.5 py-1">Data</th><th class="px-1.5 py-1">Origem</th><th class="px-1.5 py-1">O que foi</th><th class="px-1.5 py-1">Valor</th><th class="px-1 py-1"></th></tr></thead>
               <tbody class="tabular-nums">
                 <tr v-if="!raiox.movimentos.length"><td colspan="5" class="px-1.5 py-2 text-center text-muted-foreground">nenhum movimento ainda</td></tr>
                 <tr v-if="reservasEscondidas || reservasRetidas" class="border-b bg-muted/30">
@@ -1313,12 +1326,12 @@ await carregar()
                   </td>
                 </tr>
                 <template v-for="m in movimentosVisiveis" :key="m.id">
-                  <tr class="border-b" :class="m.reserva_aberta === true ? 'font-semibold text-red-700 dark:text-red-400' : m.tipo.startsWith('reserva_') && 'text-muted-foreground'">
-                    <td class="whitespace-nowrap px-1.5 py-1 text-muted-foreground">{{ fmtDiaHora(m.data) }}</td>
+                  <tr :class="m.reserva_aberta === true ? 'font-semibold text-red-700 dark:text-red-400' : m.tipo.startsWith('reserva_') && 'text-muted-foreground'">
+                    <td class="whitespace-nowrap px-1.5 py-1 text-center">{{ fmtDiaHora(m.data) }}</td>
                     <td class="whitespace-nowrap px-1.5 py-1">{{ m.origem === 'ml_fatura' ? 'fatura' : m.origem === 'shopee_carteira' ? 'carteira' : 'extrato' }}<span v-if="pagamentosDoPedido > 1 && m.pagamento_id" class="ml-1 text-[10px] text-muted-foreground" :title="'pagamento ' + m.pagamento_id">pag. …{{ String(m.pagamento_id).slice(-4) }}</span></td>
                     <td class="px-1.5 py-1">{{ tipoMov(m.tipo) }}<span v-if="m.descontado_da_venda === false && !(m.tipo === 'fatura_frete' && ((raiox.versoes.extrato.frete as number) || 0) > 0)" class="ml-1 text-muted-foreground">(cobrada à parte)</span></td>
-                    <td class="whitespace-nowrap px-1.5 py-1 text-right font-bold" :class="(m.credito || 0) > 0 ? 'text-emerald-700' : 'text-red-600'">{{ (m.credito || 0) > 0 ? '+ ' + fmtMoney(m.credito) : '− ' + fmtMoney(m.debito) }}</td>
-                    <td class="px-1 py-1 text-right">
+                    <td class="whitespace-nowrap px-1.5 py-1" :class="(m.credito || 0) > 0 ? 'text-emerald-700' : 'text-red-600'">{{ (m.credito || 0) > 0 ? '+ ' + fmtMoney(m.credito) : '− ' + fmtMoney(m.debito) }}</td>
+                    <td class="px-1 py-1">
                       <button type="button" class="rounded border px-1 text-[10px] text-muted-foreground hover:bg-muted" :title="m.origem === 'ml_fatura' ? 'o detalhe original da fatura do ML' : 'a linha original como veio da plataforma'" @click="originalAberto = originalAberto === m.id ? null : m.id">{{ originalAberto === m.id ? 'fechar' : 'original' }}</button>
                     </td>
                   </tr>

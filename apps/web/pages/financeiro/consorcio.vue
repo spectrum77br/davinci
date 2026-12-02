@@ -282,7 +282,8 @@ await load()
   <div class="space-y-3 p-4">
     <div class="flex flex-wrap items-center gap-3">
       <div class="flex items-center gap-2">
-        <h1 class="text-xl font-semibold">Consórcio</h1>
+        <!-- 02/12/2026 (M-239): título da tela 22px/600 -->
+        <h1 class="text-[22px] font-semibold">Consórcio</h1>
         <span class="text-xs text-muted-foreground" data-contagem>
           <template v-if="filtrando">{{ linhasVisiveis.length }} de </template>{{ totalRows }} {{ totalRows === 1 ? 'linha' : 'linhas' }}
         </span>
@@ -361,14 +362,14 @@ await load()
                 :key="e"
                 class="flex cursor-pointer items-center gap-2 rounded px-1 py-1 text-sm hover:bg-muted/50"
               >
-                <input type="checkbox" class="size-4" :checked="filtroEmpresas.includes(e)" @change="alternarEmpresa(e)" />
+                <input type="checkbox" class="size-4 accent-primary" :checked="filtroEmpresas.includes(e)" @change="alternarEmpresa(e)" />
                 {{ e }}
               </label>
               <label
                 v-if="opcoesEmpresa.semEmpresa"
                 class="flex cursor-pointer items-center gap-2 rounded px-1 py-1 text-sm hover:bg-muted/50"
               >
-                <input type="checkbox" class="size-4" :checked="filtroEmpresas.includes(SEM_VALOR)" @change="alternarEmpresa(SEM_VALOR)" />
+                <input type="checkbox" class="size-4 accent-primary" :checked="filtroEmpresas.includes(SEM_VALOR)" @change="alternarEmpresa(SEM_VALOR)" />
                 Sem empresa
               </label>
               <div class="mt-1 border-t px-1 pt-1 text-[11px] text-muted-foreground">
@@ -393,8 +394,11 @@ await load()
 
     <div v-if="errorText" class="text-sm text-destructive">erro: {{ errorText }}</div>
 
-    <div class="border overflow-x-auto">
-      <table class="grid-table w-full text-xs border-collapse">
+    <!-- 02/12/2026 (M-239): tabela no padrão do tema (.tabela-padrao): saíram o verde do cabeçalho,
+         a grade, a listra, o creme dos campos e o cinza das calculadas; tudo no centro (Obs à
+         esquerda); UMA moldura, a de fora (0,75px, raio 4px; hoje era dupla). -->
+    <div class="rounded border-[0.75px] overflow-x-auto">
+      <table class="grid-table tabela-padrao w-full border-collapse">
         <colgroup>
           <!-- Larguras explícitas: EMP/Grupo/Cota são identificadores
                curtos (até 4 chars) então recebem o mínimo confortável;
@@ -407,24 +411,24 @@ await load()
           <col style="width: 140px" /> <!-- Alienação -->
         </colgroup>
         <thead>
-          <tr class="bg-emerald-800 text-white text-[10px] uppercase tracking-wide">
-            <th class="text-right">Crédito</th>
-            <th class="text-left">EMP</th>
-            <th class="text-right">Grupo</th>
-            <th class="text-right">Cota</th>
-            <th class="text-left">Alienação</th>
-            <th class="text-left">NF</th>
-            <th class="text-right">Parc a pagar</th>
-            <th class="text-right">Lance</th>
-            <th class="text-right">Imposto 7%</th>
-            <th class="text-right" data-coluna-imposto1>Imposto 1%</th>
-            <th class="text-right">Valor parc.</th>
-            <th class="text-right">Devedor</th>
-            <th class="text-left">Atualizado</th>
-            <th class="text-left">Finalizado</th>
-            <th class="text-right">Crédito líq.</th>
-            <th class="text-left">Fundo reserva</th>
-            <th class="text-left">Obs</th>
+          <tr>
+            <th class="text-center">Crédito</th>
+            <th>Emp</th>
+            <th>Grupo</th>
+            <th>Cota</th>
+            <th>Alienação</th>
+            <th>NF</th>
+            <th>Parc a pagar</th>
+            <th>Lance</th>
+            <th>Imposto 7%</th>
+            <th data-coluna-imposto1>Imposto 1%</th>
+            <th>Valor parc.</th>
+            <th>Devedor</th>
+            <th>Atualizado</th>
+            <th>Finalizado</th>
+            <th>Crédito líq.</th>
+            <th>Fundo reserva</th>
+            <th>Obs</th>
             <th v-if="canDelete" class="w-8"></th>
           </tr>
         </thead>
@@ -439,9 +443,9 @@ await load()
               Nenhuma linha com esses filtros.
             </td>
           </tr>
-          <tr v-for="row in linhasVisiveis" :key="row.id" class="even:bg-muted/10 hover:bg-amber-50/40 dark:hover:bg-amber-900/10">
-            <td>
-              <input type="number" step="0.01" class="cell-input text-right" style="min-width: 5.5rem"
+          <tr v-for="row in linhasVisiveis" :key="row.id">
+            <td class="text-center">
+              <input type="number" step="0.01" class="cell-input" style="min-width: 5.5rem"
                 :value="row.credito ?? ''" :disabled="!canEdit"
                 @input="(e) => { const v = valorNumerico(e); if (v !== undefined) scheduleSave(row, 'credito', Number(v) || null) }" />
             </td>
@@ -450,12 +454,12 @@ await load()
                 @input="(e) => scheduleSave(row, 'emp', (e.target as HTMLInputElement).value)" />
             </td>
             <td>
-              <input type="number" class="cell-input text-right"
+              <input type="number" class="cell-input"
                 :value="row.grupo ?? ''" :disabled="!canEdit"
                 @input="(e) => { const v = valorNumerico(e); if (v !== undefined) scheduleSave(row, 'grupo', Number(v) || null) }" />
             </td>
             <td>
-              <input type="number" class="cell-input text-right"
+              <input type="number" class="cell-input"
                 :value="row.cota ?? ''" :disabled="!canEdit"
                 @input="(e) => { const v = valorNumerico(e); if (v !== undefined) scheduleSave(row, 'cota', Number(v) || null) }" />
             </td>
@@ -475,19 +479,19 @@ await load()
                 @input="(e) => scheduleSave(row, 'nf', (e.target as HTMLInputElement).value)" />
             </td>
             <td>
-              <input type="number" class="cell-input text-right"
+              <input type="number" class="cell-input"
                 :value="row.parc_a_pagar ?? ''" :disabled="!canEdit"
                 @input="(e) => { const v = valorNumerico(e); if (v !== undefined) scheduleSave(row, 'parc_a_pagar', Number(v) || null) }" />
             </td>
             <td>
-              <input type="number" step="0.01" class="cell-input text-right" style="min-width: 5.5rem"
+              <input type="number" step="0.01" class="cell-input" style="min-width: 5.5rem"
                 :value="row.lance ?? ''" :disabled="!canEdit"
                 @input="(e) => { const v = valorNumerico(e); if (v !== undefined) scheduleSave(row, 'lance', Number(v) || null) }" />
             </td>
-            <td class="calc text-right">{{ fmtMoney(imposto7(row)) }}</td>
+            <td>{{ fmtMoney(imposto7(row)) }}</td>
             <td>
               <!-- Em branco = automático (o 1% aparece em cinza); 0 ou outro valor = digitado. -->
-              <input type="number" step="0.01" min="0" class="cell-input text-right" style="min-width: 5.5rem" data-imposto1
+              <input type="number" step="0.01" min="0" class="cell-input" style="min-width: 5.5rem" data-imposto1
                 :value="row.imposto1_manual ?? ''" :placeholder="fmtMoney(imposto1Automatico(row))"
                 :disabled="!canEdit" title="Em branco: 1% do crédito, automático. Digite 0 para zerar."
                 @input="(e) => {
@@ -497,27 +501,27 @@ await load()
                 }" />
             </td>
             <td>
-              <input type="number" step="0.01" class="cell-input text-right"
+              <input type="number" step="0.01" class="cell-input"
                 :value="row.valor_parc ?? ''" :disabled="!canEdit"
                 @input="(e) => { const v = valorNumerico(e); if (v !== undefined) scheduleSave(row, 'valor_parc', Number(v) || null) }" />
             </td>
-            <td class="calc text-right">{{ fmtMoney(devedor(row)) }}</td>
+            <td>{{ fmtMoney(devedor(row)) }}</td>
             <td>
               <input type="date" class="cell-input" :value="row.atualizado ?? ''" :disabled="!canEdit"
                 @input="(e) => scheduleSave(row, 'atualizado', (e.target as HTMLInputElement).value || null)" />
             </td>
-            <td class="calc">{{ finalizado(row) ?? '—' }}</td>
-            <td class="calc text-right">{{ fmtMoney(creditoLiquido(row)) }}</td>
+            <td>{{ finalizado(row) ?? '—' }}</td>
+            <td>{{ fmtMoney(creditoLiquido(row)) }}</td>
             <td>
               <input class="cell-input" :value="row.fundo_reserva ?? ''" :disabled="!canEdit"
                 placeholder="ex: 2.5%"
                 @input="(e) => scheduleSave(row, 'fundo_reserva', (e.target as HTMLInputElement).value)" />
             </td>
-            <td>
+            <td class="text-left">
               <!-- Largura mínima (aqui, na NF, no Crédito e no Lance): com a coluna
                    Imposto 1% as células editáveis encolhiam e cortavam o texto
                    ("1% = 1141,80 pago 27/10", "NF87 254"). Tela estreita rola para o lado. -->
-              <input class="cell-input" style="min-width: 10rem" :value="row.obs ?? ''" :disabled="!canEdit"
+              <input class="cell-input text-left" style="min-width: 10rem" :value="row.obs ?? ''" :disabled="!canEdit"
                 @input="(e) => scheduleSave(row, 'obs', (e.target as HTMLInputElement).value)" />
             </td>
             <td v-if="canDelete" class="text-center">
@@ -533,42 +537,43 @@ await load()
 </template>
 
 <style scoped>
-/* Visual de planilha — header verde escuro, zebra leve, células
-   compactas. As "calc" são as 4 colunas amarela-cinza que o usuário
-   não pode editar (Imposto 7%, Devedor, Finalizado, Crédito líq.). */
+/* Visual de planilha: células compactas.
+   02/12/2026 (M-239): no padrão do tema (.tabela-padrao, globals.css): saíram o verde do
+   cabeçalho, a grade, a listra, o hover âmbar, o creme dos campos (.cell-input), o cinza das
+   calculadas (.calc) e o escuro próprio. Digitado e calculado em preto 12px; o Imposto 1%
+   calculado sozinho segue cinza (é o placeholder do campo: a nota acima da tabela cita). */
 .grid-table th,
 .grid-table td {
-  border: 1px solid hsl(var(--border));
   padding: 2px 5px;
   white-space: nowrap;
 }
-.grid-table thead th {
-  border-color: rgba(255, 255, 255, 0.15);
-  font-weight: 600;
-}
-.grid-table td.calc {
-  background-color: hsl(var(--muted) / 0.5);
-  color: hsl(var(--muted-foreground));
-}
-/* Inputs editáveis em fundo amarelo claro (estilo Excel). */
+/* Campo: texto simples, no centro, sem seta; a caixinha só aparece no foco. */
 .cell-input {
   width: 100%;
-  border: 0;
-  background: rgb(254 252 232 / 0.6); /* yellow-50/60 */
+  border: 1px solid transparent;
+  border-radius: 2px;
+  background: transparent;
   padding: 2px 4px;
-  font-size: 11px;
+  font-size: 12px;
   color: inherit;
+  text-align: center;
+  text-align-last: center;
+  appearance: none;
+  -moz-appearance: textfield;
 }
-.dark .cell-input {
-  background: rgb(120 53 15 / 0.15); /* amber-900 leve */
+.cell-input.text-left { text-align: left; text-align-last: left; }
+.cell-input::-webkit-inner-spin-button,
+.cell-input::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
 }
 .cell-input:focus {
-  outline: 1px solid hsl(var(--primary));
-  background: hsl(var(--background));
+  outline: none;
+  border-color: hsl(var(--ring));
+  background: #fff;
 }
 .cell-input:disabled {
   cursor: not-allowed;
-  opacity: 0.7;
   background: transparent;
 }
 </style>

@@ -367,13 +367,14 @@ const nadaPublicado = computed(() => {
   <div class="desempenho min-w-0 space-y-4">
     <!-- barra de cima: marca, período, recarregar e "Atualizar agora" -->
     <div class="flex flex-wrap items-center gap-2">
+      <!-- 02/12/2026 (M-239): abas no padrão do tema (.abas-padrao/.aba-padrao/.aba-ativa, globals.css) -->
       <div
         v-if="dados?.marcas_disponiveis.length"
-        class="flex max-w-full gap-1 overflow-x-auto rounded-md bg-muted/40 p-1"
+        class="abas-padrao"
       >
         <button
-          class="shrink-0 whitespace-nowrap rounded px-3 py-1 text-sm transition-colors"
-          :class="marcaId === null ? 'bg-background shadow-sm font-medium' : 'hover:bg-background/60 text-muted-foreground'"
+          class="aba-padrao"
+          :class="marcaId === null && 'aba-ativa'"
           :aria-pressed="marcaId === null"
           @click="marcaId = null"
         >
@@ -381,20 +382,20 @@ const nadaPublicado = computed(() => {
         </button>
         <button
           v-for="m in dados.marcas_disponiveis" :key="m.id"
-          class="shrink-0 whitespace-nowrap rounded px-3 py-1 text-sm transition-colors"
-          :class="marcaId === m.id ? 'bg-background shadow-sm font-medium' : 'hover:bg-background/60 text-muted-foreground'"
+          class="aba-padrao"
+          :class="marcaId === m.id && 'aba-ativa'"
           :aria-pressed="marcaId === m.id"
           @click="marcaId = m.id"
         >
           {{ m.nome }}
         </button>
       </div>
-      <div class="flex w-fit items-center gap-1 rounded-md bg-muted/40 p-1" title="O período vale pro Resumo e pros “+” da tabela Por marca">
+      <div class="abas-padrao" title="O período vale pro Resumo e pros “+” da tabela Por marca">
         <span class="px-1.5 text-xs text-muted-foreground">Resumo:</span>
         <button
           v-for="d in [7, 30, 90]" :key="d"
-          class="px-3 py-1 rounded text-sm transition-colors"
-          :class="dias === d ? 'bg-background shadow-sm font-medium' : 'hover:bg-background/60 text-muted-foreground'"
+          class="aba-padrao"
+          :class="dias === d && 'aba-ativa'"
           :aria-pressed="dias === d"
           @click="dias = d"
         >

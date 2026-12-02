@@ -1899,12 +1899,14 @@ function onFilaDragEnd() {
 // Linha-alvo do arraste: a borda mostra onde o item vai cair — em cima de
 // quem estava lá quando sobe, embaixo quando desce. Vai nas CÉLULAS: com
 // border-collapse a borda do <tr> perde pra das células e não aparece.
+// 02/12/2026 (M-239): com !important, porque a .tabela-padrao (globals.css) zera a borda de cima
+// e põe o traço cinza de 1px embaixo das células, e sem isso o traço do arraste sumia.
 function filaDropClass(i: number): string {
   const de = arrastando.value
   if (de === null || arrastoAlvo.value !== i || de === i) return ''
   return de > i
-    ? '[&>td]:border-t-2 [&>td]:border-t-primary'
-    : '[&>td]:border-b-2 [&>td]:border-b-primary'
+    ? '[&>td]:!border-t-2 [&>td]:!border-t-primary'
+    : '[&>td]:!border-b-2 [&>td]:!border-b-primary'
 }
 </script>
 
@@ -1945,8 +1947,8 @@ function filaDropClass(i: number): string {
         v-if="statusFilter !== 'fila'"
         v-model="equipeFiltro"
         title="Equipe que enviou o vídeo"
-        class="h-8 rounded-md border bg-background px-2 text-xs outline-none focus:ring-2 focus:ring-ring"
-        :class="{ 'border-primary text-primary': equipeFiltro !== null }"
+        class="h-8 rounded-md border px-2 text-xs outline-none focus:ring-2 focus:ring-ring"
+        :class="equipeFiltro !== null ? 'border-primary bg-primary text-primary-foreground' : 'bg-background'"
       >
         <option :value="null">todas as equipes</option>
         <option v-for="e in equipeOpcoes" :key="`eqo-${e.chave}`" :value="e.chave">{{ e.nome }}</option>
@@ -2023,19 +2025,21 @@ function filaDropClass(i: number): string {
       </button>
     </div>
 
-    <div v-if="statusFilter !== 'fila'" class="border rounded-lg overflow-auto max-h-[calc(100vh-300px)]">
-      <table class="w-full text-sm border-collapse">
-        <thead class="sticky top-0 bg-muted z-10">
+    <!-- 02/12/2026 (M-239): tabelas no padrão do tema (.tabela-padrao): cabeçalho e linha com o
+         mouse na cor do tema, células brancas e sem borda, UMA moldura (a de fora) -->
+    <div v-if="statusFilter !== 'fila'" class="rounded border-[0.75px] overflow-auto max-h-[calc(100vh-300px)]">
+      <table class="tabela-padrao w-full border-collapse">
+        <thead class="sticky top-0 z-10">
           <tr>
-            <th class="text-left px-2 py-2 font-medium border-b border-border min-w-[120px]">Modelo</th>
-            <th class="text-left px-2 py-2 font-medium border-b border-border min-w-[95px]">Marca</th>
-            <th class="text-left px-2 py-2 font-medium border-b border-border min-w-[90px]">Equipe</th>
-            <th class="text-left px-2 py-2 font-medium border-b border-border w-28 min-w-[80px]">SKU</th>
-            <th class="text-left px-2 py-2 font-medium border-b border-border min-w-[150px]">Roteiro</th>
-            <th class="text-left px-2 py-2 font-medium border-b border-border min-w-[200px]">Arquivos</th>
-            <th class="text-center px-2 py-2 font-medium border-b border-border w-24">Aprovado</th>
-            <th class="text-left px-2 py-2 font-medium border-b border-border min-w-[190px]">Publicação</th>
-            <th class="text-center px-2 py-2 font-medium border-b border-border w-12"></th>
+            <th class="text-center px-2 py-2 min-w-[120px]">Modelo</th>
+            <th class="px-2 py-2 min-w-[95px]">Marca</th>
+            <th class="px-2 py-2 min-w-[90px]">Equipe</th>
+            <th class="px-2 py-2 w-28 min-w-[80px]">SKU</th>
+            <th class="px-2 py-2 min-w-[150px]">Roteiro</th>
+            <th class="px-2 py-2 min-w-[200px]">Arquivos</th>
+            <th class="text-center px-2 py-2 w-24">Aprovado</th>
+            <th class="px-2 py-2 min-w-[190px]">Publicação</th>
+            <th class="text-center px-2 py-2 w-12"></th>
           </tr>
         </thead>
         <tbody>
@@ -2059,48 +2063,48 @@ function filaDropClass(i: number): string {
         <tbody>
           <!-- add row: em cima, junto dos mais novos (a linha nova entra no dia de hoje, logo abaixo) -->
           <tr v-if="canEdit" class="bg-blue-50/40 dark:bg-blue-900/10">
-            <td class="border border-border px-1 py-1">
+            <td class="px-1 py-1">
               <select
                 v-model="newRow.modelo"
-                class="w-full text-xs border rounded px-1.5 py-1 bg-background"
+                class="w-full appearance-none rounded border border-transparent bg-transparent px-1.5 py-1 text-center [text-align-last:center] focus:border-ring focus:bg-white focus:outline-none"
                 :class="{ 'text-muted-foreground': !newRow.modelo }"
               >
                 <option value="" disabled>modelo…</option>
                 <option v-for="o in MODELO_OPTIONS" :key="o" :value="o" :title="MODELO_HINTS[o]">{{ o }}</option>
               </select>
             </td>
-            <td class="border border-border px-1 py-1">
+            <td class="px-1 py-1">
               <select
                 v-model="newRow.marca"
-                class="w-full text-xs border rounded px-1.5 py-1 bg-background"
+                class="w-full appearance-none rounded border border-transparent bg-transparent px-1.5 py-1 text-center [text-align-last:center] focus:border-ring focus:bg-white focus:outline-none"
                 :class="{ 'text-muted-foreground': !newRow.marca }"
               >
                 <option value="">marca —</option>
                 <option v-for="o in marcaOptions" :key="o.value" :value="o.value">{{ o.label }}</option>
               </select>
             </td>
-            <td class="border border-border px-1 py-1">
+            <td class="px-1 py-1">
               <select
                 v-model="newRow.equipe"
-                class="w-full text-xs border rounded px-1.5 py-1 bg-background"
+                class="w-full appearance-none rounded border border-transparent bg-transparent px-1.5 py-1 text-center [text-align-last:center] focus:border-ring focus:bg-white focus:outline-none"
                 :class="{ 'text-muted-foreground': !newRow.equipe }"
               >
                 <option value="">equipe —</option>
                 <option v-for="o in equipeOptions" :key="o" :value="o">{{ o }}</option>
               </select>
             </td>
-            <td class="border border-border px-1 py-1">
+            <td class="px-1 py-1">
               <input
                 v-model="newRow.sku"
                 type="text" placeholder="SKU"
-                class="w-full text-xs border rounded px-1.5 py-1 bg-background font-mono"
+                class="w-full appearance-none rounded border border-transparent bg-transparent px-1.5 py-1 text-center [text-align-last:center] focus:border-ring focus:bg-white focus:outline-none"
                 @keydown.enter="addRow"
               />
             </td>
-            <td colspan="4" class="border border-border px-2 py-1 text-[11px] text-muted-foreground align-middle">
+            <td colspan="4" class="px-2 py-1 text-[11px] text-muted-foreground align-middle">
               Arquivos e roteiro você preenche na linha, depois de adicionar.
             </td>
-            <td class="border border-border px-1 py-1 text-center">
+            <td class="px-1 py-1 text-center">
               <button
                 class="inline-flex items-center justify-center rounded bg-primary text-primary-foreground p-1.5 disabled:opacity-50"
                 title="Adicionar linha"
@@ -2118,14 +2122,14 @@ function filaDropClass(i: number): string {
           <tr class="bg-muted/50">
             <td
               colspan="9"
-              class="border border-border px-2 py-1 text-[11px] font-medium text-muted-foreground"
+              class="border-b px-2 py-1 text-[11px] font-medium text-muted-foreground"
               :title="g.dia ? `Criativos que chegaram em ${diaRotulo(g.dia)} (horário de Brasília)` : 'Linhas sem data de criação'"
             >{{ grupoResumo(g) }}</td>
           </tr>
-          <tr v-for="r in g.rows" :key="r.id" class="hover:bg-accent/30 align-top">
+          <tr v-for="r in g.rows" :key="r.id" class="align-top">
             <!-- modelo -->
             <td
-              class="border border-border px-2 py-1.5 text-xs"
+              class="px-2 py-1.5 text-center"
               :class="{
                 'cursor-pointer': canEdit,
                 'ring-2 ring-blue-500 ring-inset bg-background': isEditing(r.id, 'modelo'),
@@ -2146,11 +2150,11 @@ function filaDropClass(i: number): string {
                 >{{ editValue }}</option>
                 <option v-for="o in MODELO_OPTIONS" :key="o" :value="o" :title="MODELO_HINTS[o]">{{ o }}</option>
               </select>
-              <span v-else class="font-medium" :title="MODELO_HINTS[r.modelo]">{{ r.modelo }}</span>
+              <span v-else :title="MODELO_HINTS[r.modelo]">{{ r.modelo }}</span>
             </td>
             <!-- marca -->
             <td
-              class="border border-border px-2 py-1.5 text-xs"
+              class="px-2 py-1.5"
               :class="{
                 'cursor-pointer': canEdit,
                 'ring-2 ring-blue-500 ring-inset bg-background': isEditing(r.id, 'marca'),
@@ -2176,7 +2180,7 @@ function filaDropClass(i: number): string {
             </td>
             <!-- equipe -->
             <td
-              class="border border-border px-2 py-1.5 text-xs"
+              class="px-2 py-1.5"
               :class="{
                 'cursor-pointer': canEdit,
                 'ring-2 ring-blue-500 ring-inset bg-background': isEditing(r.id, 'equipe'),
@@ -2202,7 +2206,7 @@ function filaDropClass(i: number): string {
             </td>
             <!-- sku -->
             <td
-              class="border border-border px-2 py-1.5 text-xs font-mono"
+              class="px-2 py-1.5"
               :class="{
                 'cursor-pointer': canEdit,
                 'ring-2 ring-blue-500 ring-inset bg-background': isEditing(r.id, 'sku'),
@@ -2220,7 +2224,7 @@ function filaDropClass(i: number): string {
               <span v-else class="break-all">{{ r.sku || '—' }}</span>
             </td>
             <!-- roteiro: ponteiro pra aba Roteiros (o texto saiu daqui) -->
-            <td class="border border-border px-2 py-1.5 text-xs">
+            <td class="px-2 py-1.5 text-left">
               <div class="flex flex-col items-start gap-1">
                 <button
                   v-if="r.roteiro_id"
@@ -2267,7 +2271,7 @@ function filaDropClass(i: number): string {
               </div>
             </td>
             <!-- arquivos -->
-            <td class="border border-border px-2 py-1.5 text-xs">
+            <td class="px-2 py-1.5 text-left">
               <div class="space-y-1">
                 <div v-for="f in r.files" :key="f.id" class="flex items-center gap-1">
                   <button
@@ -2318,7 +2322,7 @@ function filaDropClass(i: number): string {
               </div>
             </td>
             <!-- aprovado -->
-            <td class="border border-border px-2 py-1.5 text-center">
+            <td class="px-2 py-1.5 text-center">
               <div v-if="isAdmin" class="inline-flex items-center gap-1">
                 <button
                   class="rounded p-1 border transition-colors disabled:opacity-50"
@@ -2349,7 +2353,7 @@ function filaDropClass(i: number): string {
               <span v-else class="pill-muted">pendente</span>
             </td>
             <!-- publicação (robô de postagem — Cadastros › Redes Sociais) -->
-            <td class="border border-border px-2 py-1.5 text-xs">
+            <td class="px-2 py-1.5 text-left">
               <div class="space-y-1">
                 <div v-for="p in postagensDe(r)" :key="p.id" class="flex items-center gap-1">
                   <a
@@ -2448,7 +2452,7 @@ function filaDropClass(i: number): string {
               </div>
             </td>
             <!-- ações -->
-            <td class="border border-border px-1 py-1.5 text-center">
+            <td class="px-1 py-1.5 text-center">
               <button
                 v-if="canEdit && (!r.pushed_at || isAdmin)"
                 class="p-1 text-muted-foreground hover:text-destructive hover:bg-destructive/10 rounded"
@@ -2472,19 +2476,19 @@ function filaDropClass(i: number): string {
         — o que você move e os de cima dele ficam fixos; os de baixo continuam pela data. Cada conta pula
         o que já saiu nela, e o robô pula o vídeo com aviso em vermelho e segue pro próximo.
       </p>
-      <div class="border rounded-lg overflow-auto max-h-[calc(100vh-300px)]">
-        <table class="w-full text-sm border-collapse">
-          <thead class="sticky top-0 bg-muted z-10">
+      <div class="rounded border-[0.75px] overflow-auto max-h-[calc(100vh-300px)]">
+        <table class="tabela-padrao w-full border-collapse">
+          <thead class="sticky top-0 z-10">
             <tr>
-              <th class="px-2 py-2 font-medium border-b border-border w-20"></th>
-              <th class="text-right px-2 py-2 font-medium border-b border-border w-10">#</th>
-              <th class="text-left px-2 py-2 font-medium border-b border-border min-w-[140px]">Criativo</th>
-              <th class="text-left px-2 py-2 font-medium border-b border-border min-w-[240px]">Vídeo · falta sair em</th>
+              <th class="px-2 py-2 w-20"></th>
+              <th class="px-2 py-2 w-10">#</th>
+              <th class="px-2 py-2 min-w-[140px]">Criativo</th>
+              <th class="px-2 py-2 min-w-[240px]">Vídeo · falta sair em</th>
               <th
-                class="text-left px-2 py-2 font-medium border-b border-border w-28"
+                class="px-2 py-2 w-28"
                 title="Dia em que a linha foi criada — é por ele que o robô ordena quem não furou a fila (o mais recente primeiro). O dia em que cada vídeo chegou fica ao lado do nome do arquivo."
               >Criado</th>
-              <th class="text-center px-2 py-2 font-medium border-b border-border w-28">Prioridade</th>
+              <th class="text-center px-2 py-2 w-28">Prioridade</th>
             </tr>
           </thead>
           <tbody>
@@ -2512,7 +2516,7 @@ function filaDropClass(i: number): string {
               <tr
                 v-for="(e, i) in fila"
                 :key="e.creative_id"
-                class="align-top hover:bg-accent/30"
+                class="align-top"
                 :class="[filaDropClass(i), { 'opacity-50': arrastando === i }]"
                 :draggable="canEdit && !filaSaving"
                 @dragstart="onFilaDragStart(i, $event)"
@@ -2521,7 +2525,7 @@ function filaDropClass(i: number): string {
                 @dragend="onFilaDragEnd"
               >
                 <!-- alça + ↑/↓ (teclado e celular, onde o arraste nativo não vai) -->
-                <td class="border border-border px-1 py-1.5">
+                <td class="px-1 py-1.5">
                   <div class="flex items-center gap-0.5">
                     <span
                       class="select-none px-1 font-mono text-base leading-none text-muted-foreground"
@@ -2553,16 +2557,16 @@ function filaDropClass(i: number): string {
                     </template>
                   </div>
                 </td>
-                <td class="border border-border px-2 py-1.5 text-right text-xs font-medium tabular-nums">{{ i + 1 }}</td>
-                <td class="border border-border px-2 py-1.5 text-xs">
-                  <div class="font-medium">{{ e.modelo }}</div>
-                  <div class="text-muted-foreground">
-                    <span v-if="e.sku" class="font-mono">{{ e.sku }}</span>
+                <td class="px-2 py-1.5 tabular-nums">{{ i + 1 }}</td>
+                <td class="px-2 py-1.5">
+                  <div>{{ e.modelo }}</div>
+                  <div>
+                    <span v-if="e.sku">{{ e.sku }}</span>
                     <span v-if="e.sku && e.equipe"> · </span>
                     <span v-if="e.equipe">{{ e.equipe }}</span>
                   </div>
                 </td>
-                <td class="border border-border px-2 py-1.5 text-xs">
+                <td class="px-2 py-1.5 text-left">
                   <div class="space-y-1.5">
                     <div v-for="a in e.arquivos" :key="a.file_id" class="space-y-0.5">
                       <div class="flex items-center gap-1">
@@ -2598,10 +2602,10 @@ function filaDropClass(i: number): string {
                     </div>
                   </div>
                 </td>
-                <td class="border border-border px-2 py-1.5 text-xs text-muted-foreground" :title="fmtBrtLongo(e.created_at)">
+                <td class="px-2 py-1.5" :title="fmtBrtLongo(e.created_at)">
                   {{ fmtBrtCurto(e.created_at) }}
                 </td>
-                <td class="border border-border px-2 py-1.5 text-center text-xs">
+                <td class="px-2 py-1.5 text-center">
                   <span
                     v-if="e.fila_posicao != null"
                     class="pill-info whitespace-nowrap"
@@ -2766,7 +2770,7 @@ function filaDropClass(i: number): string {
             <div class="mb-1 font-medium">Arquivo</div>
             <div v-if="pubFiles.length > 1" class="space-y-1">
               <label v-for="f in pubFiles" :key="f.id" class="flex cursor-pointer items-center gap-1.5">
-                <input v-model="pubFileId" type="radio" :value="f.id" @change="loadContas" />
+                <input class="accent-primary" v-model="pubFileId" type="radio" :value="f.id" @change="loadContas" />
                 <Film v-if="f.file_mime?.startsWith('video/')" class="size-3.5 shrink-0 text-muted-foreground" />
                 <ImageIcon v-else-if="f.file_mime?.startsWith('image/')" class="size-3.5 shrink-0 text-muted-foreground" />
                 <FileIcon v-else class="size-3.5 shrink-0 text-muted-foreground" />
@@ -2818,7 +2822,7 @@ function filaDropClass(i: number): string {
                 :class="c.pode_postar ? 'cursor-pointer' : 'opacity-60'"
               >
                 <input
-                  type="checkbox"
+                  type="checkbox" class="accent-primary"
                   :disabled="!c.pode_postar"
                   :checked="pubSel.includes(c.id)"
                   @change="toggleConta(c)"
@@ -2883,11 +2887,11 @@ function filaDropClass(i: number): string {
           <div>
             <div class="mb-1 font-medium">Quando</div>
             <label class="flex cursor-pointer items-center gap-1.5">
-              <input v-model="pubQuando" type="radio" value="agora" />
+              <input class="accent-primary" v-model="pubQuando" type="radio" value="agora" />
               publicar agora (no próximo ciclo do robô)
             </label>
             <label class="mt-1 flex cursor-pointer flex-wrap items-center gap-1.5">
-              <input v-model="pubQuando" type="radio" value="agendar" />
+              <input class="accent-primary" v-model="pubQuando" type="radio" value="agendar" />
               agendar para
               <input
                 v-model="pubDataHora"
@@ -2901,7 +2905,7 @@ function filaDropClass(i: number): string {
 
           <!-- opções da plataforma -->
           <label v-if="pubTemInstagram" class="flex cursor-pointer items-center gap-1.5">
-            <input v-model="pubShareToFeed" type="checkbox" />
+            <input class="accent-primary" v-model="pubShareToFeed" type="checkbox" />
             mostrar o Reel também no feed do Instagram
           </label>
 
