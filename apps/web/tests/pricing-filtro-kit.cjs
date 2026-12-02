@@ -455,7 +455,8 @@ const grupos = (f) => f.accountGroups.value.map((g) => `${g.label}: ${g.accounts
   assert.equal((tabela.match(/v-for="k in kitsNaGrade"/g) || []).length, 2)
   assert.match(tabela, /:style="estiloFixa\(`kit\$\{k\}`\)"/)
   // As 2 linhas de cima: colspan = as fixas à vista.
-  assert.equal((tabela.match(/:colspan="colunasFixas\.length"/g) || []).length, 2)
+  // (tela estreita, 02/12/2026: só a Descrição presa — pricing-fixas-tela-estreita.cjs)
+  assert.equal((tabela.match(/:colspan="fixasSoltas \? 1 : colunasFixas\.length"/g) || []).length, 2)
   // Colunas de conta e grupos: gridAccounts e accountGroups.
   assert.match(tabela, /v-for="group in accountGroups"/)
   assert.ok((tabela.match(/v-for="(\(acc, accIdx\)|acc) in gridAccounts"/g) || []).length >= 3)

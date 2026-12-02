@@ -125,6 +125,7 @@ function colunas({ admin = true, dept = 'celular' } = {}) {
   const ctx = {
     ocultarCondicao: ref(false), ocultarEstoque: ref(false), ocultar7d: ref(false), ocultar30d: ref(false), ocultarReposicao: ref(false),
     ocultarModelo: ref(false), ocultarCategoriaVenda: ref(false), ocultarCondicaoVenda: ref(false),
+    fixasSoltas: ref(false), // tela larga (a estreita: pricing-fixas-tela-estreita.cjs)
     isAdmin: ref(admin), department: ref(dept), kitsNaGrade: ref(dept === 'celular' ? [1, 2, 3, 4, 5, 6, 7, 8] : []),
   }
   const nomes = ['LARGURA_PRODUTO', 'LARGURA_FIXA', 'LARGURA_REPOSICAO', 'LARGURA_CONDICAO', 'LARGURA_MODELO', 'LARGURA_CATEGORIA_VENDA',

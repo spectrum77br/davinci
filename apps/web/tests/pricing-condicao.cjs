@@ -42,6 +42,7 @@ const declaracao = (nome) => {
 const ref = (v) => ({ value: v })
 const computed = (fn) => (typeof fn === 'function' ? { get value() { return fn() } } : { get value() { return fn.get() }, set value(v) { fn.set(v) } })
 function modulo(nomes, ctx, expor) {
+  ctx = { fixasSoltas: ref(false), ...ctx } // tela larga (a estreita: pricing-fixas-tela-estreita.cjs)
   const chaves = ['ref', 'computed', ...Object.keys(ctx)]
   const corpo = nomes.map(declaracao).join('\n')
   return new Function(...chaves, `${corpo}\nreturn { ${expor.join(', ')} }`)(ref, computed, ...Object.values(ctx))
@@ -278,7 +279,7 @@ function montarFiltro(produtos, cadastradas = ['Avulso', 'Novo', 'Salvado']) {
   assert.doesNotMatch(td, /border-l|font-bold|font-semibold|rounded|bg-(green|blue|amber|teal)/, 'sem negrito nem selo, branca')
   assert.ok(corpo.indexOf('{{ textoCondicao(prod) }}') < corpo.indexOf("estiloFixa('estoque')"), 'antes do Estoque no corpo')
   // Os colspan das 2 linhas de cima seguem colunasFixas (que conta a Condição).
-  assert.equal((cab.match(/:colspan="colunasFixas\.length"/g) || []).length, 2)
+  assert.equal((cab.match(/:colspan="fixasSoltas \? 1 : colunasFixas\.length"/g) || []).length, 2)
   // Layout: o "Filtrar" (11px, peso 500, azul) vira "Filtro ligado" (negrito); a borda azul no botão.
   const iMenu = tabela.indexOf('data-menu-layout')
   const menu = tabela.slice(iMenu, tabela.indexOf('</PopoverContent>', iMenu))

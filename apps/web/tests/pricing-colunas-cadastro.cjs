@@ -33,6 +33,7 @@ const declaracao = (nome) => {
 const ref = (v) => ({ value: v })
 const computed = (fn) => ({ get value() { return fn() } })
 function modulo(nomes, ctx, expor, extra = '') {
+  ctx = { fixasSoltas: ref(false), ...ctx } // tela larga (a estreita: pricing-fixas-tela-estreita.cjs)
   const chaves = ['ref', 'computed', ...Object.keys(ctx)]
   const corpo = nomes.map(declaracao).join('\n')
   return new Function(...chaves, `${corpo}\n${extra}\nreturn { ${expor.join(', ')} }`)(ref, computed, ...Object.values(ctx))
@@ -572,7 +573,7 @@ assert.equal(prodsMala.filter((p) => p.modelo_nomes.length).length, 32)
     assert.ok(td.includes(`<div class="${largura} truncate">`), `td ${chave}: ${largura} truncate`)
   }
   // Os colspan das 2 linhas de cima seguem colunasFixas (as visíveis).
-  assert.equal((cab.match(/:colspan="colunasFixas\.length"/g) || []).length, 2)
+  assert.equal((cab.match(/:colspan="fixasSoltas \? 1 : colunasFixas\.length"/g) || []).length, 2)
   // Menu Layout: rola se não couber; caixa da Condição de venda só com o número; Produto modelo com busca e lista de 120px.
   const iMenu = tabela.indexOf('data-menu-layout')
   const menu = tabela.slice(iMenu, tabela.indexOf('</PopoverContent>', iMenu))

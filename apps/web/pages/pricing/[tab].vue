@@ -693,6 +693,30 @@ const colunasFixas = computed(() => {
   })
 })
 const colunaFixaPorChave = computed(() => new Map(colunasFixas.value.map((c) => [c.chave, c])))
+// Tela estreita (02/12/2026, junto da M-289): com as colunas novas marcadas a
+// parte fixa chega a 1.268px e, num notebook de 1366–1470px, cobria todas as
+// colunas de conta — nem rolando dava para ver um preço. Quando sobra menos que
+// 2 colunas de conta (152px) ao lado das fixas, só a Descrição continua presa;
+// as outras fixas rolam junto com as contas. Tela larga: igual a antes.
+const gradeScroll = ref<HTMLElement | null>(null)
+const larguraGrade = ref(0)
+let observadorGrade: ResizeObserver | null = null
+watch(gradeScroll, (el) => {
+  observadorGrade?.disconnect()
+  observadorGrade = null
+  if (!el || typeof ResizeObserver === 'undefined') return
+  observadorGrade = new ResizeObserver(() => { larguraGrade.value = el.clientWidth })
+  observadorGrade.observe(el)
+  larguraGrade.value = el.clientWidth
+})
+onBeforeUnmount(() => observadorGrade?.disconnect())
+const fixasSoltas = computed(() => {
+  if (larguraGrade.value <= 0) return false
+  const total = colunasFixas.value.reduce((soma, c) => soma + c.largura, 0)
+  return total > larguraGrade.value - 152
+})
+// Linhas 1 e 2 do cabeçalho na tela estreita: a parte vazia sobre as fixas soltas.
+const restoFixasSoltas = computed(() => (fixasSoltas.value ? colunasFixas.value.length - 1 : 0))
 // As que têm largura exata (Condição, M-195; as três da M-289) ganham também
 // width e maxWidth: o conteúdo nunca alarga a coluna (o left das da direita
 // depende disso).
@@ -701,9 +725,12 @@ function estiloFixa(chave: string): Record<string, string> {
   const c = colunaFixaPorChave.value.get(chave)
   if (!c) return {}
   const largura = `${c.largura}px`
+  // Tela estreita: a fixa (menos a Descrição) deixa de ficar presa.
+  const solta = fixasSoltas.value && chave !== 'produto'
+  const posicao: Record<string, string> = solta ? { position: 'static' } : { left: `${c.left}px` }
   return COLUNAS_LARGURA_EXATA.has(chave)
-    ? { left: `${c.left}px`, minWidth: largura, width: largura, maxWidth: largura }
-    : { left: `${c.left}px`, minWidth: largura }
+    ? { ...posicao, minWidth: largura, width: largura, maxWidth: largura }
+    : { ...posicao, minWidth: largura }
 }
 
 // =========================================================== accounts state
@@ -9306,6 +9333,7 @@ watch(department, async () => {
       </div>
 
       <div
+        ref="gradeScroll"
         class="overflow-auto rounded border max-h-[70vh] focus:outline-none"
         tabindex="0"
         @keydown="handleGridKeyDown"
@@ -9327,8 +9355,9 @@ watch(department, async () => {
             <tr>
               <th
                 class="sticky left-0 bg-background h-6 px-2 py-0 z-30"
-                :colspan="colunasFixas.length"
+                :colspan="fixasSoltas ? 1 : colunasFixas.length"
               />
+              <th v-if="restoFixasSoltas" class="bg-background h-6 px-2 py-0" :colspan="restoFixasSoltas" />
               <!-- M-198 (30/11/2026): sem o traço grosso entre os grupos (nenhuma
                    linha vertical). O nome do grupo não alarga as colunas de 76px:
                    corta com "…" (largura 0 + mínimo de 100% da célula) e o
@@ -9353,8 +9382,9 @@ watch(department, async () => {
             <tr>
               <th
                 class="sticky left-0 bg-background h-6 px-2 py-0 z-30"
-                :colspan="colunasFixas.length"
+                :colspan="fixasSoltas ? 1 : colunasFixas.length"
               />
+              <th v-if="restoFixasSoltas" class="bg-background h-6 px-2 py-0" :colspan="restoFixasSoltas" />
               <!-- M-198: colunas de conta com 76px fixos (mínimo = máximo), sem
                    linha vertical; o nome corta com "…" e a dica tem o inteiro. -->
               <th
