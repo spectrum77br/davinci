@@ -72,6 +72,13 @@ const URGENTES={lido_em:'2026-12-01T12:40:00+00:00',grupos:[
  {chave:'divergencia',nome:'Divergência',dica:'A plataforma e o rastreio dizem coisas diferentes.',grave:false,pedidos:1,numeros:['311299']},
  {chave:'correios_parado',nome:'Correios parados',dica:'Sem movimento nos Correios há mais de 3 dias e ainda sem entrega.',grave:false,pedidos:1,numeros:['310854']},
  {chave:'monitorar',nome:'Monitorar',dica:'A regra da aba Status da Logística pede acompanhar.',grave:false,pedidos:1,numeros:['311214']}]};
+// 02/12/2026: a coluna "Envio" (a chave `envios` da leitura em lote) e o filtro "Envio › Flex" (a chave
+// `flex` da leitura dos grupos, só para quem vê o Flex: opção `flex` do setup).
+const ENVIOS={'311214':{modo:'flex',nome:'Flex',detalhe:'self_service',fonte:'plataforma'},
+ '310854':{modo:'agencia',nome:'Agência',detalhe:'xd_drop_off',fonte:'plataforma'},
+ '311299':{modo:'correios',nome:'Correios',detalhe:'90006 · Correios',fonte:'plataforma'},
+ '303455':{modo:'agencia',nome:'Agência',detalhe:null,fonte:'cadastro'}};
+const FLEX={pedidos:2,numeros:['310854','311214']};
 const TROCAS={'311214':[
  {id:3,quando:'2026-11-29T09:13:41-03:00',data:'29/11/2026',hora:'09:13',de:{id:9,nome:'Atendido'},para:{id:6,nome:'Em aberto'},usuario:'Robô da Margem',observacao:null,fora_da_tabela:false},
  {id:2,quando:'2026-11-29T09:13:40-03:00',data:'29/11/2026',hora:'09:13',de:{id:83955,nome:'Aguardando Cancelamento'},para:{id:9,nome:'Atendido'},usuario:'Robô da Margem',observacao:null,fora_da_tabela:false},
@@ -106,7 +113,7 @@ function fake(opts={}){
  // 01/12/2026: a coluna Status (`logistica`; `logisticaErro` = a rota não existe, a API antiga) e o
  // painel dela (`casos`, `casoResp`).
  // O filtro "Logística": `urgentes` null = a rota não existe (a API antiga); `urgentesErro` = fora do ar.
- f.urgentes=opts.urgentes===false?null:plain(URGENTES);f.urgentesErro=false;
+ f.urgentes=opts.urgentes===false?null:plain(opts.flex?{...URGENTES,flex:FLEX}:URGENTES);f.urgentesErro=false;f.envios=opts.envios===false?null:plain(ENVIOS);
  f.logistica=plain(LOGISTICA);f.casos=plain(CASOS);f.logisticaErro=opts.logisticaErro===true;f.casoResp=null;
  f.state={products:plain(PRODUTOS),deposits:[{id:'geral',name:'Geral'}],orders:[],purchases:[],movements:[],events:[],accounts:[],situations:{names:NOMES,orders:{}},consulta};
  // Segura a resposta de um caminho até f.release(caminho) (para ver o "Carregando…").
@@ -125,7 +132,7 @@ function fake(opts={}){
   if(u.pathname==='/api/produto-regras/lista')return f.regrasErro?reply(503,{}):reply(200,{produtos:plain(Object.fromEntries(body.produtos.filter(p=>REGRAS[p.sku]).map(p=>[p.sku,REGRAS[p.sku]]))),ignorados:[]});
   if(u.pathname==='/api/chamados/por-pedidos')return f.chamadosErro?reply(503,{}):reply(200,{pedidos:plain(CHAMADOS)});
   if(u.pathname==='/api/pedidos-venda/logistica/urgentes')return f.urgentesErro?reply(503,{}):f.urgentes?reply(200,f.urgentes):reply(404,{});
-  if(u.pathname==='/api/pedidos-venda/logistica')return f.logisticaErro?reply(404,{}):reply(200,{pedidos:Object.fromEntries(body.numeros.filter(n=>f.logistica[n]).map(n=>[n,f.logistica[n]]))});
+  if(u.pathname==='/api/pedidos-venda/logistica')return f.logisticaErro?reply(404,{}):reply(200,{...(f.envios?{envios:Object.fromEntries(body.numeros.filter(n=>f.envios[n]).map(n=>[n,f.envios[n]]))}:{}),pedidos:Object.fromEntries(body.numeros.filter(n=>f.logistica[n]).map(n=>[n,f.logistica[n]]))});
   if(u.pathname==='/api/erp-local/store-sales/lista'){
    // `numeros` (o filtro "Logística"): só os pedidos com um desses números, do sistema ou da conta.
    const so=Array.isArray(body.numeros)?new Set(body.numeros):null;

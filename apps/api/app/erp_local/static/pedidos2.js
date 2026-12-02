@@ -43,6 +43,11 @@ const pvColumns=[
  // de lá para os pedidos da página). O clique abre o painel "Status do pedido N", com o envio e a
  // localização. Só na tela: o Excel não leva esta coluna (PV_SO_NA_TELA).
  ['status','Status na plataforma',150,'Status'],
+ // 02/12/2026 (pedido do dono: "terá uma nova coluna envio e nela estará se é flex ou se é agência ou
+ // envio próprio ou correios, para todos esses tipos de pedidos"): como o pedido sai. Vem com o Status
+ // (a mesma leitura do DaVinci): o que a plataforma disse e, onde ela não diz, a Impressão cadastrada
+ // na conta (em cinza, e a dica diz que veio do cadastro). Só na tela, como o Status.
+ ['envio','Envio',104],
  // 01/12/2026: o dia que a loja promete ao comprador (Shopee e Amazon no pedido, Mercado Livre no envio);
  // onde a loja não diz (TikTok, cópias), "—". No cabeçalho vai abreviada (96px: com ela as colunas de
  // sempre ainda cabem na lista ao lado do painel, sem rolar); no Layout e no Excel, o nome inteiro.
@@ -52,8 +57,8 @@ const pvColumns=[
  ['etiqueta','Etiqueta',156],['rastreamento','Rastreamento',170],['chamado','Chamado',104],
 ].map(([key,label,width,head])=>({key,label,width,head:head||label}));
 const PV_PICK_COL=34,PV_NUMBER_COL=214;
-const pvDefault=new Set(['data','cliente','total','situacao','status','previsao_entrega','conta']);
-const PV_SO_NA_TELA=new Set(['status']);
+const pvDefault=new Set(['data','cliente','total','situacao','status','envio','previsao_entrega','conta']);
+const PV_SO_NA_TELA=new Set(['status','envio']);
 // O Layout em A–Z (pt-BR); as dez novas começam desmarcadas. A escolha fica neste navegador.
 const pvLayoutColumns=()=>[...pvColumns].sort((a,b)=>pvAZ(a.label,b.label));
 const PV_COLUMNS_KEY='erp.pedidos2.colunas';
@@ -74,7 +79,7 @@ const pvVisible=()=>pvColumns.filter(c=>pvShown(c.key));
 // DESMARCADO, como no Produtos 2 (tudo marcado = sem filtro; nada marcado = nenhum pedido). Produtos e
 // SKU: as caixinhas marcadas (nenhuma = sem filtro). Nada disso fica guardado: zera ao recarregar.
 let pvPlataformas=new Set(),pvContas=new Set(),pvEquipes=new Set(),pvDataDe='',pvDataAte='';
-const pvBarNames={plataforma:'Plataforma',conta:'Contas',equipe:'Equipes',situacao:'Situação',logistica:'Logística'};
+const pvBarNames={plataforma:'Plataforma',conta:'Contas',equipe:'Equipes',situacao:'Situação',logistica:'Logística',envio:'Envio'};
 const PV_LAYOUT_CHECKS=['produtos_categoria','produtos_condicoes','centro_custo','tag_envio','etiqueta','rastreamento','chamado'];
 const PV_LAYOUT_SKUS=['produtos','sku'];
 const PV_FILTERABLE=new Set([...PV_LAYOUT_CHECKS,...PV_LAYOUT_SKUS]);
@@ -111,6 +116,8 @@ function pvOptions(key){
  if(key==='chamado')return [['aberto','Aberto'],['resolvido','Resolvido'],['sem','Sem chamado']];
  // Logística: na ordem em que o DaVinci manda (o mais grave primeiro), com quantos pedidos há em cada.
  if(key==='logistica')return pvUrg.grupos.map(g=>[g.chave,`${g.nome} (${qty(g.pedidos)})`,g.dica]);
+ // Envio: por enquanto só o Flex (os pedidos Flex que o DaVinci conhece, com quantos são).
+ if(key==='envio')return pvUrg.flex?[['flex','Flex',PV_ENVIO_FLEX_DICA]]:[];
  return [];
 }
 function pvBarChecked(key){
@@ -118,6 +125,7 @@ function pvBarChecked(key){
  if(key==='conta')return pvContas;
  if(key==='equipe')return pvEquipes;
  if(key==='logistica')return pvLogistica;
+ if(key==='envio')return pvEnvio;
  const s=storeSituation===null||storeSituation===undefined?[]:Array.isArray(storeSituation)?storeSituation:[storeSituation];
  return new Set(s.map(String));
 }
@@ -126,13 +134,14 @@ function pvBarSet(key,checked){
  else if(key==='conta')pvContas=checked;
  else if(key==='equipe')pvEquipes=checked;
  else if(key==='logistica')pvLogistica=checked;
+ else if(key==='envio')pvEnvio=checked;
  else storeSituation=checked.size?[...checked].map(v=>v==='sem'?'sem':Number(v)):null;
 }
 // Ligado = alguma marcada, mas não todas as que existem.
 function pvBarOn(key){
  const checked=pvBarChecked(key);if(!checked.size)return false;
  // Logística: todas marcadas ainda é filtro (os pedidos de todos os grupos, não a lista inteira).
- if(key==='logistica')return true;
+ if(key==='logistica'||key==='envio')return true;
  const options=pvOptions(key);
  return !(options.length&&options.every(([v])=>checked.has(v)));
 }
@@ -235,7 +244,7 @@ function pvChamadosPorNumero(){
 // os pedidos da página à vista, a cada leitura do state. Os da leitura anterior ficam na tela até a nova
 // chegar (a célula não pisca a cada minuto). Pedido sem caso lá (cancelado, cópia antiga) mostra o status
 // que o ERP leu na conta; com a rota fora do ar, o mesmo, e a célula não abre painel.
-let pvStatus={key:'',state:'',pedidos:{},seq:0};
+let pvStatus={key:'',state:'',pedidos:{},envios:{},seq:0};
 function pvStatusEnsure(){
  if(typeof davinciPost!=='function'||!storeSales)return;
  const numeros=[...new Set((storeSales.items||[]).map(s=>String(s.bling_number||'')).filter(n=>/^\d{1,20}$/.test(n)))].sort();
@@ -244,18 +253,21 @@ function pvStatusEnsure(){
  // Lido antes do primeiro estado (a lista chegou antes dele): vale para ele, não é lido de novo.
  if(stateAt&&pvStatus.state!=='erro'&&pvStatus.key===`|${numeros.join(',')}`){pvStatus.key=key;return;}
  const seq=++pvStatus.seq;
- if(!numeros.length){pvStatus={key,state:'ok',pedidos:{},seq};return;}
+ if(!numeros.length){pvStatus={key,state:'ok',pedidos:{},envios:{},seq};return;}
  pvStatus={...pvStatus,key,state:pvStatus.state==='ok'?'ok':'loading',seq};
  davinciPost('/api/pedidos-venda/logistica',{numeros}).then(d=>{
   if(seq!==pvStatus.seq)return;
   if(!d||typeof d.pedidos!=='object'||!d.pedidos)throw new Error('formato');
-  pvStatus={...pvStatus,state:'ok',pedidos:d.pedidos};
- }).catch(()=>{if(seq===pvStatus.seq)pvStatus={...pvStatus,state:'erro',pedidos:{}};})
+  pvStatus={...pvStatus,state:'ok',pedidos:d.pedidos,envios:d.envios&&typeof d.envios==='object'?d.envios:{}};
+ }).catch(()=>{if(seq===pvStatus.seq)pvStatus={...pvStatus,state:'erro',pedidos:{},envios:{}};})
  .finally(()=>{if(seq===pvStatus.seq&&pvOnList())pvRender();});
 }
 const pvStatusOf=s=>{const c=s?.bling_number?pvStatus.pedidos[String(s.bling_number)]:null;return c&&typeof c==='object'?c:null;};
 // O texto da célula: o da Logística; sem caso, o que o ERP leu na conta (nas cópias ele vem vazio).
 const pvStatusTexto=s=>String(pvStatusOf(s)?.status||s?.status_nome||'');
+// O modo de envio do pedido ({modo, nome, detalhe, fonte}), ou null quando ninguém disse.
+const pvEnvioOf=s=>{const e=s?.bling_number?pvStatus.envios?.[String(s.bling_number)]:null;return e&&typeof e==='object'&&e.nome?e:null;};
+const pvEnvioDica=e=>e.fonte==='cadastro'?`${e.nome}: pelo cadastro da conta (a plataforma não informa o envio deste pedido)`:`${e.nome}${e.detalhe?`: a plataforma informa "${e.detalhe}"`:''}`;
 // ─── Logística (DaVinci, GET /api/pedidos-venda/logistica/urgentes) ──────────────────────────────
 // 01/12/2026 (pedido do dono: "tem alguns que estão em problemas e tem que ter algo pra filtrar eles, por
 // serem urgentes"; e, vista a fileira de etiquetas: "fica melhor um Logística ali que abre a checkbox pra
@@ -269,7 +281,12 @@ const pvStatusTexto=s=>String(pvStatusOf(s)?.status||s?.status_nome||'');
 // rota (API antiga) ou com ela fora do ar, o filtro não aparece.
 // `lendo`: uma leitura em curso. O filtro segue com os grupos da leitura anterior; a lista com alguma
 // caixinha marcada espera a nova (não pede com os números velhos e de novo com os novos).
-let pvUrg={from:null,state:'',grupos:[],seq:0,lendo:false},pvLogistica=new Set();
+// 02/12/2026: a mesma leitura traz os pedidos Flex (`flex`: quantos e os números), para o filtro
+// "Envio" (pedido do dono: "talvez seria interessante adicionar um filtro de flex também, para ver
+// esses pedidos em específico"). Diferente da Logística, ele vale JUNTO com a Situação e os outros.
+let pvUrg={from:null,state:'',grupos:[],flex:null,seq:0,lendo:false},pvLogistica=new Set(),pvEnvio=new Set();
+const PV_ENVIO_FLEX_DICA='Pedidos que a plataforma mandou pelo Flex (Mercado Livre e Shopee Entrega Direta).';
+const PV_ENVIO_NOTA='Vale junto com a Situação e os outros filtros.';
 function pvUrgEnsure({force=false}={}){
  if(!force&&pvUrg.from===stateAt)return;
  pvUrg.from=stateAt;const seq=++pvUrg.seq;pvUrg.lendo=true;if(pvUrg.state!=='ok')pvUrg.state='loading';
@@ -280,9 +297,10 @@ function pvUrgEnsure({force=false}={}){
    if(!d||!Array.isArray(d.grupos))throw new Error('formato');
    const grupos=d.grupos.filter(g=>g&&typeof g.chave==='string'&&g.chave&&Array.isArray(g.numeros))
     .map(g=>({chave:g.chave,nome:String(g.nome||g.chave),dica:String(g.dica||''),grave:g.grave===true,pedidos:Number(g.pedidos)||0,numeros:g.numeros.map(String)}));
-   pvUrg={...pvUrg,state:'ok',grupos,lendo:false};
+   const flex=d.flex&&Array.isArray(d.flex.numeros)?{pedidos:Number(d.flex.pedidos)||0,numeros:d.flex.numeros.map(String)}:null;
+   pvUrg={...pvUrg,state:'ok',grupos,flex,lendo:false};
   })
-  .catch(()=>{if(seq===pvUrg.seq)pvUrg={...pvUrg,state:'erro',grupos:[],lendo:false};})
+  .catch(()=>{if(seq===pvUrg.seq)pvUrg={...pvUrg,state:'erro',grupos:[],flex:null,lendo:false};})
   .finally(()=>{if(seq===pvUrg.seq)pvDepsArrived();});
 }
 // Os números dos pedidos dos grupos marcados (sem repetir), ou null sem nenhum marcado.
@@ -290,6 +308,8 @@ function pvLogisticaNumeros(){
  if(!pvLogistica.size)return null;
  return [...new Set(pvUrg.grupos.filter(g=>pvLogistica.has(g.chave)).flatMap(g=>g.numeros))].sort();
 }
+// Os números dos pedidos Flex com o filtro "Envio › Flex" marcado, ou null sem ele.
+const pvEnvioNumeros=()=>pvEnvio.has('flex')?[...(pvUrg.flex?.numeros||[])].sort():null;
 const PV_LOGISTICA_NOTA='Os marcados aparecem em qualquer situação.';
 const PV_SITUACAO_SEM_EFEITO='Com a Logística marcada, a lista mostra esses pedidos em qualquer situação. Mexer aqui desmarca a Logística.';
 const pvNeedsRulesForList=()=>pvLayoutOn('centro_custo')||pvLayoutOn('produtos_condicoes');
@@ -304,9 +324,11 @@ function pvBody(){
  if(pvBarOn('plataforma'))b.plataformas=[...pvPlataformas];
  if(pvBarOn('conta'))b.contas=[...pvContas].map(k=>{const i=k.indexOf('|');return {channel:k.slice(0,i),store_id:k.slice(i+1)};});
  if(pvBarOn('equipe'))b.equipes=[...pvEquipes];
- const daLogistica=pvLogisticaNumeros();
- if(daLogistica)b.numeros=daLogistica;
- else if(pvBarOn('situacao'))b.situacoes=[...pvBarChecked('situacao')].map(v=>v==='sem'?'sem':Number(v));
+ const daLogistica=pvLogisticaNumeros(),doEnvio=pvEnvioNumeros();
+ // Os dois marcados: só os pedidos que estão nos dois.
+ if(daLogistica&&doEnvio){const flex=new Set(doEnvio);b.numeros=daLogistica.filter(n=>flex.has(n));}
+ else if(daLogistica||doEnvio)b.numeros=daLogistica||doEnvio;
+ if(!daLogistica&&pvBarOn('situacao'))b.situacoes=[...pvBarChecked('situacao')].map(v=>v==='sem'?'sem':Number(v));
  if(pvDataDe)b.data_de=pvDataDe;
  if(pvDataAte)b.data_ate=pvDataAte;
  if(pvLayoutOn('produtos_categoria'))b.categorias=pvLayoutChecked('produtos_categoria');
@@ -343,12 +365,14 @@ async function loadStoreSales(){
   if(pvChamados.state==='erro'){pvLoad={...pvLoad,waiting:false,error:'Não foi possível ler os chamados agora.',key:'chamados'};return;}
   if(pvChamados.state!=='ok'){pvLoad.waiting=true;return;}
  }
- if(pvLogistica.size){
+ if(pvLogistica.size||pvEnvio.size){
   if(pvUrg.from!==stateAt)pvUrgEnsure();
   if(pvUrg.state==='erro'){pvLoad={...pvLoad,waiting:false,error:'Não foi possível ler os pedidos da Logística agora.',key:'urgentes'};return;}
   if(pvUrg.lendo||pvUrg.state!=='ok'){pvLoad.waiting=true;return;}
   // Um grupo que o DaVinci deixou de mandar sai das marcadas.
   for(const k of [...pvLogistica])if(!pvUrg.grupos.some(g=>g.chave===k))pvLogistica.delete(k);
+  // Sem os pedidos Flex na leitura (quem não vê o Flex, API antiga): o filtro sai.
+  if(!pvUrg.flex)pvEnvio.clear();
  }
  pvLoad.waiting=false;
  const body={...pvBody(),offset:storeSalesOffset,limit:PV_PAGE},key=pvKeyOf({...body,limit:undefined});
@@ -387,6 +411,8 @@ function pvContaOptions(){const q=pvNorm(pvContaBusca.trim()),all=pvOptions('con
 function pvFilterMenu(key){
  // Logística sem a leitura do DaVinci (a API antiga, ou fora do ar) e sem nada marcado: o filtro não aparece.
  if(key==='logistica'&&!pvUrg.grupos.length&&!pvLogistica.size)return '';
+ // Envio: só para quem recebe os pedidos Flex do DaVinci.
+ if(key==='envio'&&!pvUrg.flex&&!pvEnvio.size)return '';
  // Situação sem efeito enquanto a Logística está marcada: sem o destaque e sem a contagem.
  const semEfeito=key==='situacao'&&pvLogistica.size>0;
  const open=pvMenu===key,checked=pvBarChecked(key),on=pvBarOn(key)&&!semEfeito,name=pvBarNames[key];
@@ -401,12 +427,16 @@ function pvFilterMenu(key){
   body=pvUrg.grupos.map(g=>`<label title="${esc(g.dica)}"${g.grave&&g.pedidos?' class="pv-log-grave"':''}><input type="checkbox" data-pv-option="logistica" value="${esc(g.chave)}" ${checked.has(g.chave)?'checked':''}>${esc(`${g.nome} (${qty(g.pedidos)})`)}</label>`).join('');
   if(!body)body='<p class="catalog-bar-note">Não foi possível ler agora.</p>';
   nota=`<p class="catalog-bar-note pv-log-nota">${PV_LOGISTICA_NOTA}</p>`;
+ }else if(open&&key==='envio'){
+  body=pvOptions(key).map(([v,t,dica])=>`<label title="${esc(dica)}"><input type="checkbox" data-pv-option="envio" value="${esc(v)}" ${checked.has(v)?'checked':''}>${esc(t)}</label>`).join('');
+  if(!body)body='<p class="catalog-bar-note">Não foi possível ler agora.</p>';
+  nota=`<p class="catalog-bar-note pv-log-nota">${PV_ENVIO_NOTA}</p>`;
  }else if(open){
   body=pvOptions(key).map(([v,t])=>pvBox('data-pv-option',key,v,t,checked.has(v))).join('');
   if(semEfeito)nota=`<p class="catalog-bar-note pv-log-nota">${PV_SITUACAO_SEM_EFEITO}</p>`;
  }
  const menu=open?`<div class="catalog-bar-menu lst-menu pv-menu" data-pv-menu-box="${key}" role="group" aria-label="${name}">${search}<div class="catalog-bar-menu-head"><button type="button" data-pv-all="${key}">Marcar todas</button><span aria-hidden="true">·</span><button type="button" data-pv-none="${key}">Limpar</button></div><div class="catalog-bar-options">${body}</div>${nota}</div>`:'';
- const title=semEfeito?` title="${esc(PV_SITUACAO_SEM_EFEITO)}"`:key==='logistica'?' title="Pedidos que a Logística destaca: problemas, sem regra, divergência, Correios parados e monitorar"':'';
+ const title=semEfeito?` title="${esc(PV_SITUACAO_SEM_EFEITO)}"`:key==='logistica'?' title="Pedidos que a Logística destaca: problemas, sem regra, divergência, Correios parados e monitorar"':key==='envio'?' title="Como o pedido sai: por enquanto, só os do Flex"':'';
  return `<div class="catalog-bar-filter" data-pv-menu-wrap><button type="button" class="catalog-bar-button${on?' is-filtered':''}" data-pv-menu="${key}" aria-haspopup="true" aria-expanded="${open}"${title}>${esc(on?`${name} (${checked.size})`:name)}${catalogBarIcons.down}</button>${menu}</div>`;
 }
 function pvDataMenu(){
@@ -455,7 +485,7 @@ function pvCount(){
  return `${plural(Number(storeSales.total||0),'pedido','pedidos')} · ${plural(n,'selecionado','selecionados')}${n?'<button type="button" data-pv-picks-clear aria-label="Limpar seleção" title="Limpar seleção">×</button>':''}`;
 }
 function pvBar(){
- return `<form id="pv-bar" class="catalog-bar pv-bar" role="search" data-pv-bar><label class="catalog-bar-search">${catalogBarIcons.search}<input name="query" data-pv-focus="q" value="${esc(storeSalesQuery)}" maxlength="${PV_QUERY_MAX}" placeholder="Buscar por número ou nome..." aria-label="Buscar por número ou nome" title="Número do pedido no sistema ou no marketplace, cliente, conta, SKU ou produto" autocomplete="off"></label>${['plataforma','conta','equipe','situacao','logistica'].map(pvFilterMenu).join('')}${pvDataMenu()}${pvLayoutMenu()}<button type="button" class="catalog-bar-button" data-pv-excel ${pvExcelBusy?'disabled':''} title="Baixar os marcados ou, sem marcados, a lista filtrada, nas colunas do Layout">${catalogBarIcons.download}Excel</button><button type="button" class="catalog-bar-button catalog-bar-primary" data-pv-refresh title="Ler de novo os pedidos">${catalogBarIcons.refresh}Atualizar</button><div class="catalog-bar-end"><span class="catalog-bar-count" data-pv-count>${pvCount()}</span></div></form>`;
+ return `<form id="pv-bar" class="catalog-bar pv-bar" role="search" data-pv-bar><label class="catalog-bar-search">${catalogBarIcons.search}<input name="query" data-pv-focus="q" value="${esc(storeSalesQuery)}" maxlength="${PV_QUERY_MAX}" placeholder="Buscar por número ou nome..." aria-label="Buscar por número ou nome" title="Número do pedido no sistema ou no marketplace, cliente, conta, SKU ou produto" autocomplete="off"></label>${['plataforma','conta','equipe','situacao','logistica','envio'].map(pvFilterMenu).join('')}${pvDataMenu()}${pvLayoutMenu()}<button type="button" class="catalog-bar-button" data-pv-excel ${pvExcelBusy?'disabled':''} title="Baixar os marcados ou, sem marcados, a lista filtrada, nas colunas do Layout">${catalogBarIcons.download}Excel</button><button type="button" class="catalog-bar-button catalog-bar-primary" data-pv-refresh title="Ler de novo os pedidos">${catalogBarIcons.refresh}Atualizar</button><div class="catalog-bar-end"><span class="catalog-bar-count" data-pv-count>${pvCount()}</span></div></form>`;
 }
 
 // ─── Tabela ──────────────────────────────────────────────────────────────────────────────────────
@@ -502,6 +532,10 @@ function pvCell(c,s,key){
    if(pvStatus.state==='erro')return `<td${pvTip(texto)}>${esc(texto)}</td>`;
    const dica=`${texto||'Sem status'}${caso?.localizacao?` · ${caso.localizacao}`:''} — clique para ver o envio e a localização`;
    return `<td><button type="button" class="pv-link pv-status" data-pv-status="${esc(key)}" title="${esc(dica)}">${esc(texto||pvDash)}</button></td>`;
+  }
+  case 'envio':{
+   const e=pvEnvioOf(s);if(!e)return `<td>${pvDash}</td>`;
+   return `<td class="pv-envio${e.modo==='flex'?' is-flex':''}${e.fonte==='cadastro'?' is-cadastro':''}" title="${esc(pvEnvioDica(e))}">${esc(e.nome)}</td>`;
   }
   case 'situacao':{
    const name=s.bling_situation!==null&&s.bling_situation!==undefined&&s.bling_situation!==''?String(pvNames()[String(s.bling_situation)]||s.bling_situation):'';
@@ -586,7 +620,7 @@ function storeSalesPage(){
  const need=key=>pvShown(key)||pvMenu==='layout'&&pvLayoutOpen.has(key);
  if(need('centro_custo')||need('produtos_condicoes'))pvRulesEnsure();
  if(need('chamado'))pvChamadosEnsure();
- if(pvShown('status'))pvStatusEnsure();
+ if(pvShown('status')||pvShown('envio'))pvStatusEnsure();
  pvUrgEnsure();
  const erro=pvLoad.error?`<p class="lst-erro" role="alert">${esc(pvLoad.error)} <button type="button" class="lst-link" data-pv-retry>Tentar de novo</button></p>`:'';
  return `<section class="native-list pv-list${(pvLoad.loading||pvLoad.waiting)&&storeSales?' is-loading':''}">${pvOwnTab()?salesTabs():''}${pvBar()}${erro}${pvForaDoFiltro()}<div class="pv-split"><div class="pv-split-list">${pvTable()}${pvPager()}</div>${PV_LADO}</div></section>`;
