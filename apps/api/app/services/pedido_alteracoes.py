@@ -2162,7 +2162,7 @@ async def _conferir_valores(
     await _segurar_a_nota(
         session,
         alteracao.numero,
-        f"Pedidos 2 ({rotulo} {sku}): {motivo}. Confira o pedido antes de emitir a nota.",
+        f"Pedidos ({rotulo} {sku}): {motivo}. Confira o pedido antes de emitir a nota.",
     )
 
 

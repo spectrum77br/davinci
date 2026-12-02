@@ -1104,7 +1104,7 @@ async def test_incluir_com_o_total_mudado_depois_do_put_avisa_e_segura_a_nota(
     fat = (await db.execute(select(NfFaturamento))).scalar_one()
     assert (fat.pedido_bling, fat.status_faturamento) == (NUMERO, "erro")
     assert fat.erro_faturamento == (
-        "Pedidos 2 (Incluir a003.sp): o total da venda mudou de 543,00 para 543,01. Confira o "
+        "Pedidos (Incluir a003.sp): o total da venda mudou de 543,00 para 543,01. Confira o "
         "pedido antes de emitir a nota."
     )
     # A mesma chave devolve a mesma alteração, com o mesmo aviso (sem outro PUT).

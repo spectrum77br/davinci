@@ -367,7 +367,7 @@ def test_nomes_no_historico():
         "Cadastros › Pedidos transições"
     )
     assert hnomes.tela_da_api("/api/pedido-transicoes/abc") == "Cadastros › Pedidos transições"
-    assert hnomes.tela_da_api("/api/pedidos-venda/311214/situacoes") == "Pedidos 2"
+    assert hnomes.tela_da_api("/api/pedidos-venda/311214/situacoes") == "Pedidos"
     assert hnomes.nome_tabela("pedido_transicoes") == (
         "Transição de situação (Cadastros › Pedidos transições)"
     )

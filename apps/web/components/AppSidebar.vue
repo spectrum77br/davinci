@@ -7,7 +7,7 @@ import {
   ClipboardList, ChevronDown, ChevronLeft, ChevronRight, Warehouse,
   Coins, Ship, Landmark, Headset,
   ReceiptText, MessagesSquare, Radar, Flag, Inbox, Smartphone, ShieldCheck, X, Scale, Gavel,
-  GitPullRequest, Boxes, ShoppingCart,
+  GitPullRequest, ShoppingCart,
 } from 'lucide-vue-next'
 import { allowedTabs, tabRoutes, TABS_CADASTROS, TABS_CONFIGURACOES, TABS_NF } from '~/lib/navGroups'
 
@@ -192,7 +192,8 @@ const sections = computed<Section[]>(() => [
       // quem entra no ERP. O ERP continua com as telas dele por enquanto.
       // 02/12/2026 (pedido do dono): "Produtos 2" passou a se chamar "Estoque" (só o nome; a tela é a mesma).
       { to: '/erp-produtos', label: 'Estoque', icon: Package, adminOnly: true, erpOnly: true },
-      { to: '/erp-pedidos', label: 'Pedidos 2', icon: ShoppingCart, adminOnly: true, erpOnly: true },
+      // 02/12/2026 (pedido do dono): "Pedidos 2" passou a se chamar "Pedidos" (só o nome; a tela é a mesma).
+      { to: '/erp-pedidos', label: 'Pedidos', icon: ShoppingCart, adminOnly: true, erpOnly: true },
       { to: '/marketing', label: 'Marketing', icon: BarChart3, featureFlag: 'marketing' },
       // 13/11/2026: o Faturamento saiu do menu e virou o botão "Faturamento" da
       // Tabela de Preços (/pricing/faturamento; /faturamento redireciona). O
@@ -202,8 +203,8 @@ const sections = computed<Section[]>(() => [
       // Margem continua chegando por aqui (a página aceita conciliacao OU margem).
       { to: '/conciliacao', label: 'Conciliação', icon: Scale, resource: 'conciliacao', tambemCom: ['margem'], soComPermissao: true },
       { to: '/controle-estoque', label: 'Controle de Estoque', icon: Warehouse, resource: 'controle_estoque' },
-      // ERP próprio (18/11/2026): v1 em modo consulta (o Bling manda em tudo), só admin.
-      { to: '/erp', label: 'DaVinci ERP', icon: Boxes, adminOnly: true, erpOnly: true, external: true },
+      // 02/12/2026 (pedido do dono): o item "DaVinci ERP" saiu do menu. As telas dele que se usam
+      // estão aqui dentro (Estoque e Pedidos); o endereço /erp continua abrindo para quem entra no ERP.
     ],
   },
   {

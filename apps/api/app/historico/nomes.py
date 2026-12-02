@@ -178,7 +178,8 @@ API: dict[str, str] = {
     "/api/pedido-transicoes": "Cadastros › Pedidos transições",
     # M-173/M-179/M-180 (29/11/2026): o que o Pedidos 2 lê e faz no DaVinci pelo número do
     # pedido (situações, frete, alterações e o "Alterar" do produto).
-    "/api/pedidos-venda": "Pedidos 2",
+    # 02/12/2026: o menu passou a chamar a tela de "Pedidos" (era "Pedidos 2").
+    "/api/pedidos-venda": "Pedidos",
     "/api/garantias": "Pós-venda › Garantias",
     "/api/claude-conector": "Tarefas › Conector do Claude",
     "/api/claude-mcp": "Claude (conector)",
@@ -421,21 +422,21 @@ ACOES: dict[tuple[str, str], str] = {
     (
         "POST",
         "/api/pedidos-venda/{numero}/trocar-produto",
-    ): "trocou o produto do pedido (Pedidos 2)",
+    ): "trocou o produto do pedido (Pedidos)",
     # M-188/M-189 (30/11/2026): o "Incluir" e a lixeira do mesmo resumo.
     (
         "POST",
         "/api/pedidos-venda/{numero}/incluir-produto",
-    ): "incluiu produto no pedido (Pedidos 2)",
+    ): "incluiu produto no pedido (Pedidos)",
     (
         "POST",
         "/api/pedidos-venda/{numero}/tirar-produto",
-    ): "tirou produto do pedido (Pedidos 2)",
+    ): "tirou produto do pedido (Pedidos)",
     # 30/11/2026: mudar a situação pelo resumo do pedido, também no Pedidos 2.
     (
         "POST",
         "/api/pedidos-venda/{numero}/situacao",
-    ): "mudou a situação do pedido (Pedidos 2)",
+    ): "mudou a situação do pedido (Pedidos)",
 }
 
 # Só a frase (o evento fica se o banco mudou): GET que carimba e retorno de
