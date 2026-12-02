@@ -767,7 +767,7 @@ onMounted(() => {
           <button
             type="button"
             class="btn btn-sm h-7 py-0"
-            :class="{ 'border-blue-400 font-medium': plataformasDesmarcadas.length }"
+            :class="{ 'border-primary bg-primary font-medium text-primary-foreground hover:bg-primary hover:text-primary-foreground': plataformasDesmarcadas.length }"
             data-filtro-plataforma
           >
             Plataforma
@@ -784,9 +784,9 @@ onMounted(() => {
             class="z-[70] w-64 max-w-[calc(100vw-16px)] rounded-md border bg-background p-2 shadow-lg"
           >
             <div class="flex items-center gap-2 px-1 pb-1 text-xs">
-              <button type="button" class="text-blue-700 hover:underline dark:text-blue-300" @click="plataformasDesmarcadas = []">Marcar todas</button>
+              <button type="button" class="text-primary hover:underline" @click="plataformasDesmarcadas = []">Marcar todas</button>
               <span class="text-muted-foreground">·</span>
-              <button type="button" class="text-blue-700 hover:underline dark:text-blue-300" @click="plataformasDesmarcadas = [...opcoesFiltroPlataforma]">Limpar</button>
+              <button type="button" class="text-primary hover:underline" @click="plataformasDesmarcadas = [...opcoesFiltroPlataforma]">Limpar</button>
             </div>
             <div class="max-h-72 overflow-y-auto border-t pt-1">
               <label
@@ -796,7 +796,7 @@ onMounted(() => {
               >
                 <input
                   type="checkbox"
-                  class="size-4"
+                  class="size-4 accent-primary"
                   :checked="!plataformasDesmarcadas.includes(p)"
                   @change="plataformasDesmarcadas = alternarNaLista(plataformasDesmarcadas, p)"
                 />
@@ -811,7 +811,7 @@ onMounted(() => {
           <button
             type="button"
             class="btn btn-sm h-7 py-0"
-            :class="{ 'border-blue-400 font-medium': nomesDesmarcados.length }"
+            :class="{ 'border-primary bg-primary font-medium text-primary-foreground hover:bg-primary hover:text-primary-foreground': nomesDesmarcados.length }"
             data-filtro-contas
           >
             {{ rotuloFiltroContas }}
@@ -828,9 +828,9 @@ onMounted(() => {
             class="z-[70] w-64 max-w-[calc(100vw-16px)] rounded-md border bg-background p-2 shadow-lg"
           >
             <div class="flex items-center gap-2 px-1 pb-1 text-xs">
-              <button type="button" class="text-blue-700 hover:underline dark:text-blue-300" @click="nomesDesmarcados = []">Marcar todas</button>
+              <button type="button" class="text-primary hover:underline" @click="nomesDesmarcados = []">Marcar todas</button>
               <span class="text-muted-foreground">·</span>
-              <button type="button" class="text-blue-700 hover:underline dark:text-blue-300" @click="nomesDesmarcados = opcoesFiltroContas.map((o) => o.valor)">Limpar</button>
+              <button type="button" class="text-primary hover:underline" @click="nomesDesmarcados = opcoesFiltroContas.map((o) => o.valor)">Limpar</button>
             </div>
             <div class="max-h-72 overflow-y-auto border-t pt-1">
               <label
@@ -840,7 +840,7 @@ onMounted(() => {
               >
                 <input
                   type="checkbox"
-                  class="size-4"
+                  class="size-4 accent-primary"
                   :checked="!nomesDesmarcados.includes(o.valor)"
                   @change="nomesDesmarcados = alternarNaLista(nomesDesmarcados, o.valor)"
                 />
@@ -912,11 +912,14 @@ onMounted(() => {
     </div>
 
     <!-- Visual da sub-aba Tabela de Preços: moldura fina (rounded), cabeçalho
-         branco de 24px (11px, peso 600, linha de 14px), linhas de 34px só com o
-         traço de cima, 12px, sem linha vertical. Plataforma (110px) e Tarefa à
-         esquerda; as outras no centro. -->
+         de 24px, linhas de 34px só com o traço de cima, 12px, sem linha vertical.
+         Plataforma (110px) e Tarefa à esquerda; as outras no centro.
+         M-237 (02/12/2026): .tabela-padrao (globals.css): cabeçalho e linha com o
+         mouse na cor do tema, letra preta de 11px/700 no cabeçalho e 12px/400 nas
+         células; saíram o hover próprio e a letra cinza do "—" (a linha nova
+         continua como era). -->
     <div class="border rounded overflow-auto max-h-[calc(100vh-320px)]">
-      <table class="w-full text-xs border-collapse" data-tabela-tarefas>
+      <table class="tabela-padrao w-full text-xs border-collapse" data-tabela-tarefas>
         <thead class="sticky top-0 bg-background z-10">
           <tr>
             <th class="h-6 px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px] w-[110px] min-w-[110px] max-w-[110px]" data-coluna="plataforma">Plataforma</th>
@@ -938,7 +941,7 @@ onMounted(() => {
             v-for="l in linhas"
             :key="l.id"
             class="h-[34px] border-t"
-            :class="l.nova ? 'bg-blue-50/40 dark:bg-blue-900/10' : 'hover:bg-muted/20'"
+            :class="l.nova ? 'bg-blue-50/40 dark:bg-blue-900/10' : ''"
             :data-linha-tarefa="l.nova ? 'nova' : l.id"
           >
             <!-- Plataforma: várias; as que têm conta no departamento, A–Z. -->
@@ -956,7 +959,7 @@ onMounted(() => {
                   <button
                     type="button"
                     class="block w-full truncate text-left"
-                    :class="{ 'text-muted-foreground': !l.plataformas.length }"
+                    :class="{ 'text-muted-foreground': l.nova && !l.plataformas.length }"
                     :title="tituloPlataformas(l.plataformas)"
                     data-celula="plataformas"
                   >{{ textoPlataformas(l.plataformas, vazioDa(l)) }}</button>
@@ -1013,7 +1016,7 @@ onMounted(() => {
                   <button
                     type="button"
                     class="block w-full truncate text-center"
-                    :class="{ 'text-muted-foreground': !l.contas.length }"
+                    :class="{ 'text-muted-foreground': l.nova && !l.contas.length }"
                     :title="tituloContas(l.plataformas, l.contas)"
                     data-celula="contas"
                   >{{ textoContas(l.plataformas, l.contas, vazioDa(l)) }}</button>
@@ -1108,7 +1111,7 @@ onMounted(() => {
                   <button
                     type="button"
                     class="block w-full truncate text-center"
-                    :class="{ 'text-muted-foreground': !l.vezes }"
+                    :class="{ 'text-muted-foreground': l.nova && !l.vezes }"
                     :title="textoFrequencia(l.vezes, l.fimDeSemana, '') || undefined"
                     data-celula="frequencia"
                   >{{ textoFrequencia(l.vezes, l.fimDeSemana, vazioDa(l)) }}</button>
@@ -1174,7 +1177,7 @@ onMounted(() => {
                   <button
                     type="button"
                     class="block w-full truncate text-center"
-                    :class="{ 'text-muted-foreground': !l.cobrancaTipo }"
+                    :class="{ 'text-muted-foreground': l.nova && !l.cobrancaTipo }"
                     :title="textoCobranca(l.cobrancaTipo, l.cobrancaUsuario, '') || undefined"
                     data-celula="cobranca"
                   >{{ textoCobranca(l.cobrancaTipo, l.cobrancaUsuario, vazioDa(l)) }}</button>

@@ -16,7 +16,7 @@
 // Layout: Erro (com "Filtrar": Não / Sim), Melhoria e Resumo, no molde do
 // Layout da sub-aba Tabela de Preços (M-195/M-196). As colunas ficam lembradas
 // neste navegador; o filtro NÃO: a tela sempre abre com Erro = Sim ("Não"
-// desmarcado → "Filtro ligado" e o Layout com a borda azul), e trocar de
+// desmarcado → "Filtro ligado" e o Layout cheio na cor do tema), e trocar de
 // departamento volta para Erro = Sim (zerarFiltrosResumo, o zerar daqui; não é
 // o zerarFiltrosLinhas da Tabela).
 //
@@ -256,7 +256,7 @@ function filtroLinhaLigado(f: FiltroResumo): boolean {
   const s = filtrosLinhas.value[f]
   return OPCOES_FILTRO[f].some((o) => s.has(o.value))
 }
-// Algum filtro ligado: o botão Layout ganha a borda azul.
+// Algum filtro ligado: o botão Layout fica cheio na cor do tema (M-237).
 const filtroLayoutLigado = computed(() => ITENS_LAYOUT.some((i) => i.filtro !== null && filtroLinhaLigado(i.filtro)))
 
 function alternarFiltroLayoutAberto(f: FiltroResumo) {
@@ -601,7 +601,7 @@ onMounted(() => {
           <button
             type="button"
             class="btn btn-sm h-7 py-0"
-            :class="{ 'border-blue-400 font-medium': plataformasPresentes.some((o) => plataformasDesmarcadas.includes(o.valor)) }"
+            :class="{ 'border-primary bg-primary font-medium text-primary-foreground hover:bg-primary hover:text-primary-foreground': plataformasPresentes.some((o) => plataformasDesmarcadas.includes(o.valor)) }"
             data-filtro-plataforma
           >
             Plataforma
@@ -618,9 +618,9 @@ onMounted(() => {
             class="z-[70] w-64 max-w-[calc(100vw-16px)] rounded-md border bg-background p-2 shadow-lg"
           >
             <div class="flex items-center gap-2 px-1 pb-1 text-xs">
-              <button type="button" class="text-blue-700 hover:underline dark:text-blue-300" data-acao="plataforma-marcar-todas" @click="plataformasDesmarcadas = []">Marcar todas</button>
+              <button type="button" class="text-primary hover:underline" data-acao="plataforma-marcar-todas" @click="plataformasDesmarcadas = []">Marcar todas</button>
               <span class="text-muted-foreground">·</span>
-              <button type="button" class="text-blue-700 hover:underline dark:text-blue-300" data-acao="plataforma-limpar" @click="plataformasDesmarcadas = plataformasPresentes.map((o) => o.valor)">Limpar</button>
+              <button type="button" class="text-primary hover:underline" data-acao="plataforma-limpar" @click="plataformasDesmarcadas = plataformasPresentes.map((o) => o.valor)">Limpar</button>
             </div>
             <div class="max-h-72 overflow-y-auto border-t pt-1">
               <label
@@ -630,7 +630,7 @@ onMounted(() => {
               >
                 <input
                   type="checkbox"
-                  class="size-4"
+                  class="size-4 accent-primary"
                   :checked="!plataformasDesmarcadas.includes(o.valor)"
                   :data-plataforma="o.valor"
                   @change="plataformasDesmarcadas = alternarNaLista(plataformasDesmarcadas, o.valor)"
@@ -647,7 +647,7 @@ onMounted(() => {
           <button
             type="button"
             class="btn btn-sm h-7 py-0"
-            :class="{ 'border-blue-400 font-medium': contasPresentes.some((o) => contasDesmarcadas.includes(o.valor)) }"
+            :class="{ 'border-primary bg-primary font-medium text-primary-foreground hover:bg-primary hover:text-primary-foreground': contasPresentes.some((o) => contasDesmarcadas.includes(o.valor)) }"
             data-filtro-contas
           >
             {{ rotuloContas }}
@@ -673,9 +673,9 @@ onMounted(() => {
               />
             </div>
             <div class="flex items-center gap-2 px-1 pb-1 text-xs">
-              <button type="button" class="text-blue-700 hover:underline dark:text-blue-300" data-acao="contas-marcar-todas" @click="marcarContas(true)">Marcar todas</button>
+              <button type="button" class="text-primary hover:underline" data-acao="contas-marcar-todas" @click="marcarContas(true)">Marcar todas</button>
               <span class="text-muted-foreground">·</span>
-              <button type="button" class="text-blue-700 hover:underline dark:text-blue-300" data-acao="contas-limpar" @click="marcarContas(false)">Limpar</button>
+              <button type="button" class="text-primary hover:underline" data-acao="contas-limpar" @click="marcarContas(false)">Limpar</button>
             </div>
             <div class="max-h-72 overflow-y-auto border-t pt-1">
               <label
@@ -685,7 +685,7 @@ onMounted(() => {
               >
                 <input
                   type="checkbox"
-                  class="size-4"
+                  class="size-4 accent-primary"
                   :checked="!contasDesmarcadas.includes(o.valor)"
                   :data-conta="o.valor"
                   @change="contasDesmarcadas = alternarNaLista(contasDesmarcadas, o.valor)"
@@ -705,7 +705,7 @@ onMounted(() => {
           <button
             type="button"
             class="btn btn-sm h-7 py-0"
-            :class="{ 'border-blue-400 font-medium': equipesPresentes.some((o) => equipesDesmarcadas.includes(o.valor)) }"
+            :class="{ 'border-primary bg-primary font-medium text-primary-foreground hover:bg-primary hover:text-primary-foreground': equipesPresentes.some((o) => equipesDesmarcadas.includes(o.valor)) }"
             data-filtro-equipe
           >
             Equipes
@@ -722,9 +722,9 @@ onMounted(() => {
             class="z-[70] w-64 max-w-[calc(100vw-16px)] rounded-md border bg-background p-2 shadow-lg"
           >
             <div class="flex items-center gap-2 px-1 pb-1 text-xs">
-              <button type="button" class="text-blue-700 hover:underline dark:text-blue-300" data-acao="equipes-marcar-todas" @click="equipesDesmarcadas = []">Marcar todas</button>
+              <button type="button" class="text-primary hover:underline" data-acao="equipes-marcar-todas" @click="equipesDesmarcadas = []">Marcar todas</button>
               <span class="text-muted-foreground">·</span>
-              <button type="button" class="text-blue-700 hover:underline dark:text-blue-300" data-acao="equipes-limpar" @click="equipesDesmarcadas = equipesPresentes.map((o) => o.valor)">Limpar</button>
+              <button type="button" class="text-primary hover:underline" data-acao="equipes-limpar" @click="equipesDesmarcadas = equipesPresentes.map((o) => o.valor)">Limpar</button>
             </div>
             <div class="max-h-72 overflow-y-auto border-t pt-1">
               <label
@@ -734,7 +734,7 @@ onMounted(() => {
               >
                 <input
                   type="checkbox"
-                  class="size-4"
+                  class="size-4 accent-primary"
                   :checked="!equipesDesmarcadas.includes(o.valor)"
                   :data-equipe="o.valor"
                   @change="equipesDesmarcadas = alternarNaLista(equipesDesmarcadas, o.valor)"
@@ -752,7 +752,7 @@ onMounted(() => {
           <button
             type="button"
             class="btn btn-sm h-7 py-0"
-            :class="{ 'border-blue-400 font-medium': escolhaData !== 'todas' }"
+            :class="{ 'border-primary bg-primary font-medium text-primary-foreground hover:bg-primary hover:text-primary-foreground': escolhaData !== 'todas' }"
             data-filtro-data
           >
             Data
@@ -774,7 +774,7 @@ onMounted(() => {
                 <label class="flex cursor-pointer items-center gap-2 rounded px-1 py-1 text-sm hover:bg-muted/50">
                   <input
                     type="checkbox"
-                    class="size-4"
+                    class="size-4 accent-primary"
                     :checked="escolhaData === o.valor"
                     :data-data="o.valor"
                     @change="escolherData(o.valor, $event)"
@@ -800,13 +800,14 @@ onMounted(() => {
       <!-- Layout ▾ (molde do Layout da sub-aba Tabela de Preços, M-195/M-196):
            "Marcar todas · Limpar" das colunas; Erro (com "Filtrar"), Melhoria e
            Resumo; opções 12px em linhas de 24px, caixinha azul de 16px. Com
-           filtro ligado (a tela abre com Erro = Sim) o botão tem a borda azul. -->
+           filtro ligado (a tela abre com Erro = Sim) o botão fica cheio na cor do
+           tema (M-237, 02/12/2026: fundo e borda; antes só a borda azul). -->
       <PopoverRoot @update:open="aoAbrirFecharLayout">
         <PopoverTrigger as-child>
           <button
             type="button"
             class="btn btn-sm h-7 py-0"
-            :class="filtroLayoutLigado ? 'border-primary' : ''"
+            :class="filtroLayoutLigado ? 'border-primary bg-primary text-primary-foreground hover:bg-primary hover:text-primary-foreground' : ''"
             data-acao="layout-resumo"
             :data-filtro-ligado="filtroLayoutLigado ? '1' : undefined"
             :title="filtroLayoutLigado ? 'Escolher as colunas e filtrar as linhas (há filtro ligado)' : 'Escolher as colunas e filtrar as linhas'"
@@ -904,9 +905,12 @@ onMounted(() => {
     <!-- Tabela no visual da sub-aba Tabela de Preços (M-198): moldura fina com
          raio de 4px, cabeçalho branco, nenhuma linha vertical e cada linha só
          com o traço de cima. Larguras fixas (table-fixed); Tarefa e Resumo
-         dividem o resto e cortam com "…" (inteiro ao passar o mouse). -->
+         dividem o resto e cortam com "…" (inteiro ao passar o mouse).
+         M-237 (02/12/2026): .tabela-padrao (globals.css): cabeçalho e linha com o
+         mouse na cor do tema, letra preta (11px/700 no cabeçalho, 12px/400 nas
+         células); saiu o hover próprio. "Escreva a melhoria" continua cinza. -->
     <div class="border rounded overflow-auto max-h-[calc(100vh-320px)]" :aria-busy="carregando" data-tabela-resumo>
-      <table class="w-full min-w-[1000px] table-fixed text-xs border-collapse">
+      <table class="tabela-padrao w-full min-w-[1000px] table-fixed text-xs border-collapse">
         <thead class="sticky top-0 bg-background z-10">
           <!-- Cabeçalho: 24px (h-6), 11px, peso 600, linha de 14px; Plataforma,
                Tarefa, Resumo e Melhoria à esquerda, como o conteúdo; as outras no centro. -->
@@ -926,7 +930,7 @@ onMounted(() => {
           <tr
             v-for="l in linhasFiltradas"
             :key="l.id"
-            class="h-[34px] border-t hover:bg-muted/20"
+            class="h-[34px] border-t"
             data-linha-resumo
           >
             <td class="px-2 py-1 text-left">

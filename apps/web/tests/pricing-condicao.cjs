@@ -268,7 +268,8 @@ function montarFiltro(produtos, cadastradas = ['Avulso', 'Novo', 'Salvado']) {
   assert.match(menu, /\{\{ filtroLinhaLigado\(item\.filtro\) \? 'Filtro ligado' : 'Filtrar' \}\}/)
   assert.match(menu, /class="mx-1 mb-1 rounded border-\[0\.75px\] bg-gray-50 /, 'caixa cinza-clara, borda 0,75px, raio 4px')
   assert.match(menu, /Marcar todas[\s\S]*?Limpar[\s\S]*?v-for="o in opcoesDoFiltro\(item\.filtro\)"/)
-  assert.match(tabela, /:class="filtroLayoutLigado \? 'border-primary' : ''"\s*data-acao="layout"/)
+  // M-237 (02/12/2026): filtro ligado cheio na cor do tema (fundo, borda, letra e seta).
+  assert.match(tabela, /:class="filtroLayoutLigado \? 'border-primary bg-primary text-primary-foreground hover:bg-primary hover:text-primary-foreground' : ''"\s*data-acao="layout"/)
   // Sem linhas pelos filtros.
   assert.match(tabela, /'Nenhuma linha com estes filtros\.'/)
   console.log('pricing-condicao: template ok')

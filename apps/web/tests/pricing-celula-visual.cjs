@@ -1,8 +1,8 @@
 // Run from apps/web: node tests/pricing-celula-visual.cjs
 // Tabela de Preços — M-198 (30/11/2026): número no centro da célula e cartão
 // preso à direita; colunas de conta com 76px fixos; nenhuma linha vertical
-// (nem o traço grosso entre os grupos); Estoque, 7d, 30d e Reposição no verde
-// claro da coluna Shein com letra preta; Condição branca. Confere o template
+// (nem o traço grosso entre os grupos); Estoque, 7d, 30d e Reposição brancos com
+// letra preta (M-237, 02/12/2026: saíram o verde e o negrito); Condição branca. Confere o template
 // (Celular, Eletro e Mala usam o mesmo) e compila o SFC inteiro.
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
@@ -45,13 +45,15 @@ const L76 = 'w-[76px] min-w-[76px] max-w-[76px]'
     assert.ok(t.includes(L76), `${nome}: ${L76}`)
     assert.doesNotMatch(t, /min-w-\[110px\]/, `${nome}: sem os 110px`)
   }
-  // Nome e tipo cortados com "…" (conteúdo de 68px = 76 − 2×4 de recuo) e a dica com o texto inteiro.
-  assert.match(cab, /:title="nomeColuna\(acc\)"\s*data-cab-conta\s*>\s*<div class="w-\[68px\] truncate">\{\{ nomeColuna\(acc\) \}\}<\/div>/)
-  assert.match(cab, /:title="tipoDe\(acc\) \|\| platformLabel\(acc\.platform\)"\s*data-cab-tipo\s*>\s*<div class="w-\[68px\] truncate">\{\{ tipoDe\(acc\) \|\| platformLabel\(acc\.platform\) \}\}<\/div>/)
+  // Nome e tipo em 68px (76 − 2×4 de recuo) e a dica com o texto inteiro. M-237
+  // (02/12/2026): quebram entre palavras; a palavra maior que a coluna corta com "…".
+  assert.match(cab, /:title="nomeColuna\(acc\)"\s*data-cab-conta\s*>\s*<div class="w-\[68px\] overflow-hidden text-ellipsis">\{\{ nomeColuna\(acc\) \}\}<\/div>/)
+  assert.match(cab, /:title="tipoDe\(acc\) \|\| platformLabel\(acc\.platform\)"\s*data-cab-tipo\s*>\s*<div class="w-\[68px\] overflow-hidden text-ellipsis">\{\{ tipoDe\(acc\) \|\| platformLabel\(acc\.platform\) \}\}<\/div>/)
+  assert.doesNotMatch(cab, /\btruncate\b|whitespace-nowrap/, 'cabeçalho quebra entre palavras')
   // O nome do grupo (colspan) não alarga as colunas: largura 0 + mínimo de 100%, cortado, com dica.
   const thGrupo = abre(cab, 'data-cab-grupo', 'th')
   assert.match(thGrupo, /:title="group\.catalogo \? `\$\{group\.label\}: [^`]*` : group\.label"/, 'dica do grupo (a do catálogo continua)')
-  assert.match(cab, /data-cab-grupo\s*>\s*<div class="w-0 min-w-full truncate">\{\{ group\.label \}\}<\/div>/)
+  assert.match(cab, /data-cab-grupo\s*>\s*<div class="w-0 min-w-full overflow-hidden text-ellipsis">\{\{ group\.label \}\}<\/div>/)
   // O corpo da célula também tem 68px de conteúdo (o número não alarga).
   assert.match(corpo, /<div class="flex w-\[68px\] flex-col gap-0\.5">/)
 }
@@ -79,24 +81,21 @@ console.log('pricing-celula-visual: 76px ok')
 }
 console.log('pricing-celula-visual: número e cartão ok')
 
-// ---------- 4) Estoque, 7d, 30d e Reposição: verde claro da Shein e letra preta
+// ---------- 4) Estoque, 7d, 30d e Reposição: M-237 (02/12/2026) sem o verde claro
+// da Shein e sem negrito: branco opaco (bg-background, a coluna é fixa) e letra
+// preta; o cabeçalho na cor do tema vem da .tabela-padrao.
 {
-  // teal-50 = rgb(240,253,250); bg-teal-50/50 sobre branco = (247.5, 254, 252.5) → #f8fefd.
-  const sobreBranco = [240, 253, 250].map((c) => Math.round((c + 255) / 2))
-  assert.equal(`#${sobreBranco.map((c) => c.toString(16).padStart(2, '0')).join('')}`, '#f8fefd')
-  assert.match(setup, /case 'shein': return 'bg-teal-50\/50'/, 'a cor da coluna Shein (corpo)')
+  assert.doesNotMatch(setup, /function (platformBg|colunaBg)\b/, 'saiu a cor de plataforma das colunas')
   for (const chave of ['estoque', 'v7', 'v30', 'reposicao']) {
     const th = abre(cab, `estiloFixa('${chave}')`, 'th')
     const td = abre(corpo, `estiloFixa('${chave}')`, 'td')
-    assert.match(th, /\bbg-teal-50\b/, `${chave}: cabeçalho bg-teal-50`)
+    assert.match(th, /\bsticky bg-background\b/, `${chave}: cabeçalho opaco`)
     assert.match(th, /\btext-foreground\b/, `${chave}: nome do cabeçalho preto`)
-    assert.match(th, /dark:bg-teal-950/)
-    assert.match(td, /\bbg-\[#f8fefd\]/, `${chave}: corpo #f8fefd (opaco: a coluna é fixa)`)
+    assert.match(td, /\bsticky bg-background\b/, `${chave}: corpo branco opaco (a coluna é fixa)`)
     assert.match(td, /\btext-foreground\b/)
-    assert.match(td, /\bfont-bold\b/, `${chave}: o negrito fica`)
-    assert.match(td, /dark:bg-teal-950/)
     for (const t of [th, td]) {
-      assert.doesNotMatch(t, /text-(green|blue|red|amber|emerald|gray)-|text-muted-foreground|bg-(green|blue|amber|background)\b|bg-(green|blue|amber)-|dark:bg-(green|blue|amber)-950|dark:text-/,
+      assert.doesNotMatch(t, /bg-teal|#f8fefd|dark:bg-|font-bold/, `${chave}: sem verde e sem negrito`)
+      assert.doesNotMatch(t, /text-(green|blue|red|amber|emerald|gray)-|text-muted-foreground|bg-(green|blue|amber)\b|bg-(green|blue|amber)-|dark:bg-(green|blue|amber)-950|dark:text-/,
         `${chave}: sem verde, azul, vermelho, âmbar ou cinza`)
       assert.doesNotMatch(t, /:class=/, `${chave}: a cor não depende do valor (0, negativo, "—")`)
     }

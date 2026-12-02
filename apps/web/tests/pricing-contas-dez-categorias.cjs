@@ -211,7 +211,8 @@ async function main() {
     const contas = tpl.slice(tpl.indexOf("tab === 'contas'"), tpl.indexOf("tab === 'produtos'"))
     // A tabela rola dentro do próprio quadro (para o lado e para baixo).
     // M-217: moldura com raio de 4px (rounded) e cabeçalho branco, como a Tabela de Preços.
-    assert.match(contas, /<div class="border rounded overflow-auto max-h-\[calc\(100vh-320px\)\]">\s*<table class="w-full text-sm border-collapse">\s*<thead class="sticky top-0 bg-background z-10">/)
+    // M-237 (02/12/2026): .tabela-padrao (cabeçalho e linha com o mouse na cor do tema).
+    assert.match(contas, /<div class="border rounded overflow-auto max-h-\[calc\(100vh-320px\)\]">\s*<table class="tabela-padrao w-full text-sm border-collapse">\s*<thead class="sticky top-0 bg-background z-10">/)
     const cab = contas.slice(0, contas.indexOf('</thead>'))
     const thFixa = (qual) => cab.match(new RegExp(`<th class="([^"]*)" data-coluna-fixa="${qual}">`))?.[1]
     const thPlat = thFixa('plataforma')
@@ -229,8 +230,9 @@ async function main() {
     const corpo = contas.slice(contas.indexOf('<tbody>'), contas.indexOf('</tbody>'))
     assert.ok(!/class="[^"]*\bborder border-border\b/.test(corpo), 'células sem borda (sem linhas verticais)')
     assert.ok(!/\b(before|after):(absolute|inset|w-px|-left|-right)/.test(corpo), 'fixas sem as linhas before:/after:')
-    // Pares: um por categoria ativa, com o nome e "marg frete" embaixo.
-    assert.match(cab, /<th\s+v-for="\(label, i\) in tiposAba"\s+:key="i"\s+colSpan="2"[\s\S]*?<div>\{\{ label \}\}<\/div>\s*<div class="text-muted-foreground flex justify-center gap-3">\s*<span>marg<\/span><span>frete<\/span>/)
+    // Pares: um por categoria ativa, com o nome e "marg frete" embaixo (M-237: na
+    // letra preta do cabeçalho, sem o cinza).
+    assert.match(cab, /<th\s+v-for="\(label, i\) in tiposAba"\s+:key="i"\s+colSpan="2"[\s\S]*?<div>\{\{ label \}\}<\/div>\s*<div class="flex justify-center gap-3">\s*<span>marg<\/span><span>frete<\/span>/)
 
     // Linha de adicionar: as duas fixas com fundo opaco; os pares com "—".
     const add = contas.slice(contas.indexOf('<!-- add row'), contas.indexOf('<!-- data rows grouped'))
@@ -248,8 +250,8 @@ async function main() {
     const linha = contas.slice(contas.indexOf('<!-- data rows grouped by platform'))
     // M-217: sem a linha de subtítulo do grupo; a ordem continua a de accountsGrouped.
     assert.ok(!contas.includes('{{ group.label }}') && !contas.includes('data-grupo-contas'), 'sem as linhas de grupo')
-    assert.match(linha, /<template v-for="group in accountsGrouped" :key="group\.platform">\s*<template v-for="acc in group\.rows" :key="acc\.id">\s*<tr class="group\/linha border-t hover:bg-accent\/30">/,
-      'as contas na ordem de accountsGrouped, cada linha com o traço de cima')
+    assert.match(linha, /<template v-for="group in accountsGrouped" :key="group\.platform">\s*<template v-for="acc in group\.rows" :key="acc\.id">\s*<tr class="group\/linha border-t">/,
+      'as contas na ordem de accountsGrouped, cada linha com o traço de cima (M-237: sem o hover próprio)')
     const celPlat = linha.slice(linha.indexOf('<td\n'), linha.indexOf('data-coluna-plataforma'))
     assert.match(celPlat, /class="[^"]*\bsticky left-0 z-\[1\] w-\[100px\] min-w-\[100px\][^"]*"/)
     assert.match(celPlat, /isFlashed\(acc\.id, 'platform'\) \? 'bg-emerald-50 dark:bg-emerald-950' : 'bg-background'/,

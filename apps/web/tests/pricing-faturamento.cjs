@@ -68,11 +68,12 @@ assert.ok(iDepts > 0 && iFat > iDepts, 'Faturamento comes after the department b
 const botao = linha.slice(linha.lastIndexOf('<button', iFat), linha.indexOf('</button>', iFat))
 assert.match(botao, /v-if="podeFaturamento"/)
 assert.match(botao, /<Coins class="h-4 w-4" \/>\s*Faturamento\s*$/, 'just the name, no count')
-assert.match(botao, /tab === 'faturamento'\s*\? 'bg-primary text-primary-foreground border-primary'/, 'same pill style as the departments')
+// M-237 (02/12/2026): abas do tema (.aba-padrao; a escolhida, .aba-ativa).
+assert.match(botao, /class="aba-padrao"\s*:class="tab === 'faturamento' \? 'aba-ativa' : ''"/, 'same tab style as the departments')
 assert.match(linha, /:class="tab !== 'faturamento' && department === d\.value/, 'no department lit while Faturamento is open')
 assert.match(linha, /<template v-if="podePrecos">/, 'departments are for whoever sees the Tabela de Preços')
 // As sub-abas somem no Faturamento; a tela é a de antes.
-assert.match(tpl, /<!-- ============================================ Sub-tabs -->[\s\S]*?<div v-if="tab !== 'faturamento'" class="flex flex-wrap gap-1 rounded-md bg-muted\/40 p-1 w-fit">/)
+assert.match(tpl, /<!-- ============================================ Sub-tabs -->[\s\S]*?<div v-if="tab !== 'faturamento'" class="abas-padrao">/)
 assert.match(tpl, /<\/section>\s*(<!--[\s\S]*?-->\s*)*<FaturamentoPainel v-else-if="tab === 'faturamento'" embutido \/>/,
   'Faturamento panel closes the v-if chain of the sections')
 // Escolher um departamento com o Faturamento aberto volta para a Tabela.

@@ -244,7 +244,8 @@ async function principal() {
   for (const f of ['periodo', 'plataforma', 'contas', 'equipes']) {
     assert.match(barra, new RegExp(`<button type="button" class="btn btn-sm h-7 py-0" data-filtro="${f}"`), `${f}: botão da Tabela`)
   }
-  assert.match(barra, /class="btn btn-sm h-7 py-0 bg-blue-600 text-white hover:bg-blue-700 hover:text-white" data-acao="atualizar"/, 'Atualizar azul, como o da Tabela')
+  // M-237 (02/12/2026): o azul fixo virou a cor do tema (bg-primary), como o da Tabela.
+  assert.match(barra, /class="btn btn-sm h-7 py-0 bg-primary text-primary-foreground hover:bg-primary\/90 hover:text-primary-foreground" data-acao="atualizar"/, 'Atualizar na cor do tema, como o da Tabela')
   assert.match(texto(barra), /Período: [a-z]{3}\/\d{4}/, 'o botão mostra o período ("Período: nov/2026")')
   assert.match(barra, />4 contas<\/span>/, '"N contas" à direita')
   assert.doesNotMatch(html, /Recarregar|Pedidos faturáveis|faturamento-tipo|Todos os tipos|<select\b|<h1\b|<h2\b/,
@@ -264,18 +265,23 @@ async function principal() {
   const periodo = menu(html, 'periodo')
   assert.deepEqual([...periodo.matchAll(/data-campo="(periodo-[a-z]+)"/g)].map((m) => m[1]),
     ['periodo-mes', 'periodo-personalizado', 'periodo-de', 'periodo-ate'])
-  assert.match(periodo, /<input type="checkbox" class="size-4" checked data-campo="periodo-mes"/)
+  assert.match(periodo, /<input type="checkbox" class="size-4 accent-primary" checked data-campo="periodo-mes"/)
   assert.doesNotMatch(periodo, /checked data-campo="periodo-personalizado"/)
 
   // ---------------------------------------------------------------- a tabela
   assert.deepEqual(cabecalho(html), ['Conta', 'Plataforma', 'Equipe', 'Tipo', 'Pedidos', 'Faturamento', 'Ticket médio',
     'Pendências', 'Investimento', '% Investimento', 'Margem'])
-  assert.match(html, /<div class="border rounded-lg overflow-auto max-h-\[calc\(100vh-240px\)\]"/, 'moldura da aba Contas')
+  // M-237 (02/12/2026): .tabela-padrao; uma moldura só (a de fora, raio 4px), sem
+  // linha vertical (células sem border border-border), R$ no centro e Total
+  // branco em negrito.
+  assert.match(html, /<div class="border rounded overflow-auto max-h-\[calc\(100vh-240px\)\]"/, 'uma moldura, raio 4px')
+  assert.match(html, /<table class="tabela-padrao w-full text-sm border-collapse">/)
   assert.match(html, /<thead class="sticky top-0 bg-muted z-10">/, 'cabeçalho fixo')
-  assert.match(html, /<tfoot class="sticky bottom-0 z-10 bg-muted font-semibold" data-total>/, 'Total fixo embaixo')
-  assert.match(html, /<th class="text-left px-2 py-2 text-\[11px\] font-semibold leading-\[14px\] border-b border-border min-w-\[140px\]">Conta<\/th>/)
-  assert.match(html, /<td class="border border-border px-2 py-1 text-xs text-left font-medium">mega<\/td>/, 'nome à esquerda')
-  assert.match(html, /<td class="border border-border px-2 py-1 text-xs text-right tabular-nums font-medium">R\$/, 'R$ à direita')
+  assert.match(html, /<tfoot class="sticky bottom-0 z-10 bg-background" data-total><tr class="h-\[33px\] font-semibold">/, 'Total fixo embaixo, branco e em negrito')
+  assert.match(html, /<th class="text-left px-2 py-2 text-\[11px\] font-semibold leading-\[14px\] min-w-\[140px\]">Conta<\/th>/)
+  assert.match(html, /<td class="px-2 py-1 text-xs text-left">mega<\/td>/, 'nome à esquerda')
+  assert.match(html, /<td class="px-2 py-1 text-xs text-center tabular-nums">R\$/, 'R$ no centro')
+  assert.doesNotMatch(html, /class="border border-border px-|text-right|hover:bg-accent/, 'sem linha vertical, sem à direita, sem o hover próprio')
   const [mega, forpaper, vita, orfa] = linhas(html)
   assert.deepEqual(mega, ['mega', 'Shopee', '2', 'Celular Eletro', '316', brl(340373.63), brl(1077.13), '5', brl(8430.57), '2,48%', '25,2%'],
     'o exemplo do pedido (Tipo em Celular, Eletro, Mala); % Investimento = investimento ÷ faturamento, 2 casas')
@@ -290,7 +296,7 @@ async function principal() {
     assert.ok(m, `balão ${attr}`)
     return m[1].replace(/\u00a0/g, ' ').replace(/&quot;/g, '"')
   }
-  assert.match(html, /data-investimento>R\$[^<]*<span class="text-muted-foreground" data-parcial>\*<\/span>/)
+  assert.match(html, /data-investimento>R\$[^<]*<span data-parcial>\*<\/span>/, 'o "*" sem cinza (M-237)')
   assert.match(html, /title="Afiliados \+ Ads, do Marketing, no período\. Passe o mouse na conta para ver as duas partes\. — = sem dado\.">Investimento<\/th>/,
     'a dica do cabeçalho diz afiliados + Ads, do Marketing')
   assert.doesNotMatch(html, /Ads ou afiliados|afiliados ainda não entra|o DaVinci não a coleta/)
@@ -308,15 +314,15 @@ async function principal() {
   assert.match(tr('mega'), new RegExp(`data-pendencias>${grade}<span class="block h-\\[10px\\] w-\\[7px\\] rotate-12 rounded-\\[1px\\] bg-red-600 shadow-sm" aria-hidden="true" data-cartao></span><span class="text-left">5</span></span>`),
     'o cartãozinho vermelho na coluna dele + número à esquerda na coluna ao lado')
   assert.doesNotMatch(tr('vita'), /data-cartao/)
-  assert.match(tr('vita'), new RegExp(`data-pendencias>${grade}<span aria-hidden="true"></span><span class="text-left text-muted-foreground">—</span></span>`),
+  assert.match(tr('vita'), new RegExp(`data-pendencias>${grade}<span aria-hidden="true"></span><span class="text-left">—</span></span>`),
     'sem cartão: o lugar dele fica vazio e o "—" fica na coluna dos números')
   const rodapeHtml = html.match(/<tfoot\b[^>]*>([\s\S]*?)<\/tfoot>/)[1]
   assert.match(rodapeHtml, new RegExp(`${grade}<span class="block h-\\[10px\\] w-\\[7px\\] rotate-12 rounded-\\[1px\\] bg-red-600 shadow-sm" aria-hidden="true" data-cartao></span><span class="text-left">7</span></span>`),
     'a linha Total usa a mesma grade')
-  // M-35: Ticket médio com a mesma letra do Faturamento (font-medium, à direita, tabular-nums).
-  assert.equal((tr('mega').match(/<td class="border border-border px-2 py-1 text-xs text-right tabular-nums font-medium">R\$/g) || []).length, 2,
+  // M-35: Ticket médio com a mesma letra do Faturamento (M-237: 12px/400, no centro, tabular-nums).
+  assert.equal((tr('mega').match(/<td class="px-2 py-1 text-xs text-center tabular-nums">R\$/g) || []).length, 2,
     'Faturamento e Ticket médio com o mesmo peso')
-  // M-37: a Margem — 1 casa, negativa em vermelho, "—" cinza, o balão com a
+  // M-37: a Margem — 1 casa, negativa em vermelho, "—" preto (M-237), o balão com a
   // conta do pedido e, embaixo, o que explica o Ads ou o "—".
   const tdMargem = (trecho) => trecho.match(/<td\b[^>]*data-margem\b[^>]*>/)[0]
   assert.match(html, /title="Margem real da Conciliação: \(sobrou de todos os pedidos − Ads\) ÷ custo\. Passe o mouse na conta para ver a conta\. — = fora da Conciliação\.">Margem<\/th>/)
@@ -329,7 +335,7 @@ async function principal() {
   assert.match(tdMargem(tr('forpaper')), /class="[^"]*text-red-600[^"]*"/, 'negativa em vermelho')
   assert.equal(balao(tr('forpaper'), 'data-margem'),
     `Sobrou ${brl(100)} − Ads ${brl(150)} ÷ custo ${brl(1000)} · 10 pedidos: 6 pagos, 3 com valor previsto, 1 cancelados, 0 sem valor de venda`)
-  assert.match(tdMargem(tr('vita')), /class="[^"]*text-muted-foreground[^"]*"/)
+  assert.doesNotMatch(tdMargem(tr('vita')), /text-muted-foreground|text-red-600/)
   assert.equal(balao(tr('vita'), 'data-margem'), 'Conta fora da Conciliação.')
   assert.equal(balao(tr('Sem cadastro \\(999\\)'), 'data-margem'),
     `Sobrou ${brl(10)} − Ads ${brl(0)} ÷ custo ${brl(20)} · 2 pedidos: 1 pagos, 0 com valor previsto, 0 cancelados, 1 sem valor de venda\n`

@@ -490,13 +490,17 @@ const campo = (valor, dados) => ({ target: { value: valor, dataset: dados } })
     'data-acao="ads"',
     // M-60: o botão é "flex" com a largura da célula, para a caixinha vazia
     // ficar na mesma altura das vizinhas (e a linha não crescer).
-    'class="flex w-full items-center justify-center gap-0.5"',
+    // M-237 (02/12/2026): "group/ads" para a borda aparecer com o mouse no botão.
+    'class="group/ads flex w-full items-center justify-center gap-0.5"',
     // M-55: a caixinha de 34×24px com o % Geral e o "%" ao lado; vazia sem %.
     // M-99: conta em Produto mostra "(!)" vermelho e negrito no lugar do número.
-    'class="inline-flex h-6 w-[34px] items-center justify-center rounded border bg-background text-xs hover:bg-muted"',
+    // M-237 (02/12/2026): texto simples como os outros % (borda transparente, sem
+    // fundo branco); borda com o mouse no botão, caixinha só com a janela aberta.
+    'class="inline-flex h-6 w-[34px] items-center justify-center rounded border border-transparent bg-transparent text-xs group-hover/ads:border-input group-data-[state=open]/ads:border-input group-data-[state=open]/ads:bg-background"',
     ":class=\"{ 'font-bold text-red-600 dark:text-red-400': ads && modoAds(adsDa(acc.id)) === 'produto' }\"",
     "{{ ads && modoAds(adsDa(acc.id)) === 'produto' ? '(!)' : ads && pctGeralAds(adsDa(acc.id)) != null ? fmtPct(pctGeralAds(adsDa(acc.id))!) : '' }}",
-    '<span class="text-xs text-muted-foreground">%</span>',
+    // M-237 (02/12/2026): o "%" na letra preta da tabela (sem cinza).
+    '<span class="text-xs">%</span>',
     'data-menu-ads',
     // M-57: "Amazon kfa", 12px negrito.
     '<div class="px-1 pb-1 text-xs font-bold" data-ads-titulo>{{ tituloConta(acc) }}</div>',
@@ -544,8 +548,9 @@ const campo = (valor, dados) => ({ target: { value: valor, dataset: dados } })
   // Geral = o % Geral (vazia sem %); sem Ads ou Ads não carregado = vazia.
   const caixa = /<span\s+class="([^"]*)"\s+:class="([^"]*)"\s+data-ads-caixa\s*>\{\{ ([\s\S]*?) \}\}<\/span>/.exec(celula)
   assert.ok(caixa, 'caixinha Ads: class, :class e o texto (sem title próprio)')
-  assert.equal(caixa[1], 'inline-flex h-6 w-[34px] items-center justify-center rounded border bg-background text-xs hover:bg-muted',
-    'tamanho, borda, fundo e letra da caixinha não mudam')
+  // M-237 (02/12/2026): mesmo tamanho e letra; borda transparente e sem fundo branco.
+  assert.equal(caixa[1], 'inline-flex h-6 w-[34px] items-center justify-center rounded border border-transparent bg-transparent text-xs group-hover/ads:border-input group-data-[state=open]/ads:border-input group-data-[state=open]/ads:bg-background',
+    'tamanho e letra da caixinha não mudam; sem caixinha branca (M-237)')
   for (const fora of ['data-divergencia', 'divergenciaDe', 'tituloDivergencia', 'cursor-help', 'absolute', 'text-[9px]', 'ads_por_produto_ligada']) {
     assert.ok(!caixa[0].includes(fora), `caixinha Ads sem ${fora}`)
   }

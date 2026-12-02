@@ -273,10 +273,13 @@ for (const trecho of [
   ':value="textoAnotacao(acc, f)"',
   'maxlength="6"',
   ':readonly="anotacaoTravada(acc, f)"',
-  'class="h-6 w-[34px] min-w-0 rounded border px-0.5 text-center text-xs"',
-  "anotacaoTravada(acc, f) ? 'bg-transparent cursor-default' : 'bg-background'",
-  "'text-muted-foreground': calculadoPelaMargemMinima(acc, f),",
-  "'border-destructive ring-1 ring-destructive': estourouCustoTotal(acc, f.key) || avisoNoCampo(acc, f),",
+  // M-237 (02/12/2026): texto simples (sem caixinha nem cinza); a caixinha só ao
+  // clicar (foco) em quem pode mudar; a borda vermelha da recusa fica.
+  'class="h-6 w-[34px] min-w-0 rounded border bg-transparent px-0.5 text-center text-xs"',
+  "anotacaoTravada(acc, f) ? 'cursor-default' : 'focus:bg-background'",
+  "estourouCustoTotal(acc, f.key) || avisoNoCampo(acc, f)",
+  "? 'border-destructive ring-1 ring-destructive'",
+  ": anotacaoTravada(acc, f) ? 'border-transparent' : 'border-transparent focus:border-input',",
   ':title="tituloAnotacao(acc, f)"',
   ':data-campo="`conta-${f.key}`"',
   '@blur="gravarAnotacao(acc, f, $event)"',
@@ -284,7 +287,8 @@ for (const trecho of [
   '@keydown.escape.prevent="desfazerAnotacao(acc, f, $event)"',
 ]) assert.ok(input.includes(trecho), `input tem ${trecho}`)
 assert.doesNotMatch(input, /v-if/, 'campo sempre à mostra, mesmo vazio')
-assert.match(proprio, /<span class="text-xs text-muted-foreground">%<\/span>/)
+assert.doesNotMatch(input, /text-muted-foreground/, 'sem letra cinza (M-237)')
+assert.match(proprio, /<span class="text-xs">%<\/span>/)
 assert.match(proprio, /v-if="estourouCustoTotal\(acc, f\.key\)"[\s\S]*?data-aviso-custo-total[\s\S]*?\{\{ estourouCustoTotal\(acc, f\.key\) \}\}/)
 // M-86 item 7: o aviso do Custo total abaixo da soma, com o X que só fecha a caixinha.
 const td = celulas.slice(0, celulas.indexOf('</td>'))

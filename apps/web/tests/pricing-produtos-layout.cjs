@@ -1,6 +1,6 @@
 // Run from apps/web: node tests/pricing-produtos-layout.cjs
 // Aba Produtos (M-9, 18/11/2026): cabeçalho no formato da Tabela de Preços
-// (11px, peso 600, linha 14px), SKU/Produto/EAN à esquerda e o resto
+// (11px, peso 600, linha 14px), SKU/Produto/Descrição à esquerda (M-237; antes EAN) e o resto
 // centralizado, colunas de kit de ~98px com a descrição em até 2 linhas, e
 // todas as linhas com 33px (nada quebra linha; nome longo com reticências;
 // "3 fotos" e "2 vídeos" lado a lado). Compila o SFC inteiro no fim.
@@ -35,9 +35,12 @@ for (const th of abreTh) {
   assert.match(th, /text-\[11px\] font-semibold leading-\[14px\]/, `formato do cabeçalho: ${th.slice(0, 80)}`)
   assert.doesNotMatch(th, /font-medium|text-right/)
 }
+// M-237 (02/12/2026): no centro, menos a 1ª coluna e a do nome (SKU e Produto) e o
+// texto comprido (Descrição, da Mala); o EAN foi para o centro.
 const aEsquerda = abreTh.filter((th) => /\btext-left\b/.test(th))
-assert.equal(aEsquerda.length, 3, 'só SKU, Produto e EAN à esquerda')
-for (const nome of ['SKU', 'Produto', 'EAN']) assert.match(cab, new RegExp(`text-left[^>]*>${nome}</th>`))
+assert.equal(aEsquerda.length, 3, 'só SKU, Produto e Descrição à esquerda')
+for (const nome of ['SKU', 'Produto', 'Descrição']) assert.match(cab, new RegExp(`text-left[^>]*>${nome}</th>`))
+assert.match(cab, /text-center[^>]*>EAN<\/th>/)
 for (const th of abreTh.filter((t) => !/\btext-left\b/.test(t))) assert.match(th, /\btext-center\b/)
 
 // 2) Colunas de kit: ~98px; "Kit N" e a descrição em 11px, descrição em até 2 linhas.
@@ -47,9 +50,10 @@ assert.match(thKit, /w-\[98px\] min-w-\[98px\]/)
 assert.match(cab, /<span v-if="kitNome\(k\)" class="[^"]*\btext-\[11px\][^"]*\bline-clamp-2\b[^"]*">\{\{ kitNome\(k\) \}\}<\/span>/)
 assert.doesNotMatch(cab, /text-\[9px\]/)
 
-// 3) Linhas: 33px, sem quebra; valores centralizados (fora SKU/Produto/EAN).
+// 3) Linhas: 33px, sem quebra; valores centralizados (fora SKU/Produto/Descrição).
 const corpo = tpl.slice(tpl.indexOf('<!-- data rows -->'), tpl.indexOf('</tbody>', tpl.indexOf('<!-- data rows -->')))
-assert.match(corpo, /<tr v-for="p in productsCurrent" :key="p\.id" class="h-\[33px\] whitespace-nowrap /)
+// M-237: sem o hover próprio (a linha com o mouse vem da .tabela-padrao).
+assert.match(corpo, /<tr v-for="p in productsCurrent" :key="p\.id" class="h-\[33px\] whitespace-nowrap"/)
 assert.match(corpo, /<span v-else class="block max-w-\[320px\] truncate" :title="p\.name">\{\{ p\.name \}\}<\/span>/,
   'nome longo cortado com reticências (completo no balão)')
 assert.doesNotMatch(corpo, /text-right/, 'nenhum valor alinhado à direita')

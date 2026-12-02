@@ -298,7 +298,9 @@ function montar({ podeEnviar = true, podeConf = true, colunas = [A, B, C], filtr
     return barra.slice(barra.lastIndexOf(`<${tag}`, i), barra.indexOf('>', i) + 1)
   }
   const botao = tagCom('data-acao="atualizar"', 'button')
-  assert.match(botao, /bg-blue-600/, 'Atualizar azul')
+  // M-237 (02/12/2026): o azul fixo virou a cor do tema.
+  assert.match(botao, /bg-primary text-primary-foreground hover:bg-primary\/90 hover:text-primary-foreground/, 'Atualizar na cor do tema')
+  assert.doesNotMatch(botao, /bg-blue-600/)
   assert.match(botao, /\bh-7\b/, '28px')
   assert.match(barra, /data-acao="atualizar"[\s\S]*?<RefreshCw[\s\S]*?\{\{ rotuloAtualizar \}\}[\s\S]*?<ChevronDown/)
   assert.match(barra, /data-menu-atualizar\s+class="[^"]*w-\[300px\]/, 'painel de 300px')
@@ -331,7 +333,7 @@ function montar({ podeEnviar = true, podeConf = true, colunas = [A, B, C], filtr
   assert.match(barra, /data-motivo-atualizar\s*>\s*\{\{ motivoAtualizarBloqueado \}\}[\s\S]*?data-acao="atualizar-executar"/)
   assert.match(setup, /watch\(conferenciaRodando, \(rodando\) => \{\s*if \(rodando\) atualizarConferir\.value = false/)
   // O rodapé executa o que estiver marcado, na largura do painel.
-  assert.match(tagCom('data-acao="atualizar-executar"', 'button'), /w-full[^"]*bg-blue-600/)
+  assert.match(tagCom('data-acao="atualizar-executar"', 'button'), /w-full[^"]*bg-primary text-primary-foreground/)
   assert.match(barra, /@click="executarAtualizar"/)
   // O envio de UMA célula (desde a M-197 pelo clique no número, com a
   // pergunta antes) continua no mesmo pushCell, com a mesma chave.

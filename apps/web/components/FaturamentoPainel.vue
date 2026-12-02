@@ -531,9 +531,11 @@ function fmtMargem(m: MargemReal | null | undefined): string {
   if (pct == null) return '—'
   return `${pct.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%`
 }
+// M-237 (02/12/2026): o "—" saiu do cinza (letra preta da .tabela-padrao);
+// a margem negativa continua vermelha.
 function classeMargem(m: MargemReal | null | undefined): string {
   const pct = pctMargem(m)
-  if (pct == null) return 'text-muted-foreground'
+  if (pct == null) return ''
   return pct < 0 ? 'text-red-600' : ''
 }
 function dataDM(iso: string | null | undefined): string {
@@ -651,7 +653,7 @@ const colunas = computed(() => (isAdmin.value ? 11 : 10))
             class="z-[70] w-72 max-w-[calc(100vw-16px)] rounded-md border bg-background p-2 shadow-lg"
           >
             <label class="flex cursor-pointer items-center gap-2 rounded px-1 py-1 text-sm hover:bg-muted/50">
-              <input type="checkbox" class="size-4" :checked="mode === 'month'" data-campo="periodo-mes" @change="escolherModo('month', $event)" />
+              <input type="checkbox" class="size-4 accent-primary" :checked="mode === 'month'" data-campo="periodo-mes" @change="escolherModo('month', $event)" />
               Por mês
             </label>
             <div class="flex items-center gap-1 pb-1 pl-7" :class="{ 'opacity-50': mode !== 'month' }">
@@ -664,7 +666,7 @@ const colunas = computed(() => (isAdmin.value ? 11 : 10))
               </button>
             </div>
             <label class="flex cursor-pointer items-center gap-2 rounded border-t px-1 py-1 pt-2 text-sm hover:bg-muted/50">
-              <input type="checkbox" class="size-4" :checked="mode === 'custom'" data-campo="periodo-personalizado" @change="escolherModo('custom', $event)" />
+              <input type="checkbox" class="size-4 accent-primary" :checked="mode === 'custom'" data-campo="periodo-personalizado" @change="escolherModo('custom', $event)" />
               Personalizado
             </label>
             <div class="flex flex-wrap items-center gap-1 pl-7 text-xs" :class="{ 'opacity-50': mode !== 'custom' }">
@@ -696,9 +698,9 @@ const colunas = computed(() => (isAdmin.value ? 11 : 10))
             class="z-[70] w-64 max-w-[calc(100vw-16px)] rounded-md border bg-background p-2 shadow-lg"
           >
             <div class="flex items-center gap-2 px-1 pb-1 text-xs">
-              <button type="button" class="text-blue-700 hover:underline dark:text-blue-300" data-acao="plataforma-marcar-todas" @click="marcarTodas('plataforma', true)">Marcar todas</button>
+              <button type="button" class="text-primary hover:underline" data-acao="plataforma-marcar-todas" @click="marcarTodas('plataforma', true)">Marcar todas</button>
               <span class="text-muted-foreground">·</span>
-              <button type="button" class="text-blue-700 hover:underline dark:text-blue-300" data-acao="plataforma-limpar" @click="marcarTodas('plataforma', false)">Limpar</button>
+              <button type="button" class="text-primary hover:underline" data-acao="plataforma-limpar" @click="marcarTodas('plataforma', false)">Limpar</button>
             </div>
             <div class="max-h-72 overflow-y-auto border-t pt-1">
               <label
@@ -708,7 +710,7 @@ const colunas = computed(() => (isAdmin.value ? 11 : 10))
               >
                 <input
                   type="checkbox"
-                  class="size-4"
+                  class="size-4 accent-primary"
                   :checked="!plataformasDesmarcadas.has(o.value)"
                   :data-plataforma="o.value"
                   @change="alternarFiltro('plataforma', o.value, ($event.target as HTMLInputElement).checked)"
@@ -747,9 +749,9 @@ const colunas = computed(() => (isAdmin.value ? 11 : 10))
               />
             </div>
             <div class="flex items-center gap-2 px-1 pb-1 text-xs">
-              <button type="button" class="text-blue-700 hover:underline dark:text-blue-300" data-acao="contas-marcar-todas" @click="marcarTodas('conta', true)">Marcar todas</button>
+              <button type="button" class="text-primary hover:underline" data-acao="contas-marcar-todas" @click="marcarTodas('conta', true)">Marcar todas</button>
               <span class="text-muted-foreground">·</span>
-              <button type="button" class="text-blue-700 hover:underline dark:text-blue-300" data-acao="contas-limpar" @click="marcarTodas('conta', false)">Limpar</button>
+              <button type="button" class="text-primary hover:underline" data-acao="contas-limpar" @click="marcarTodas('conta', false)">Limpar</button>
             </div>
             <div class="max-h-72 overflow-y-auto border-t pt-1">
               <label
@@ -759,7 +761,7 @@ const colunas = computed(() => (isAdmin.value ? 11 : 10))
               >
                 <input
                   type="checkbox"
-                  class="size-4"
+                  class="size-4 accent-primary"
                   :checked="!contasDesmarcadas.has(o.value)"
                   :data-conta="o.value"
                   @change="alternarFiltro('conta', o.value, ($event.target as HTMLInputElement).checked)"
@@ -791,9 +793,9 @@ const colunas = computed(() => (isAdmin.value ? 11 : 10))
             class="z-[70] w-64 max-w-[calc(100vw-16px)] rounded-md border bg-background p-2 shadow-lg"
           >
             <div class="flex items-center gap-2 px-1 pb-1 text-xs">
-              <button type="button" class="text-blue-700 hover:underline dark:text-blue-300" data-acao="equipes-marcar-todas" @click="marcarTodas('equipe', true)">Marcar todas</button>
+              <button type="button" class="text-primary hover:underline" data-acao="equipes-marcar-todas" @click="marcarTodas('equipe', true)">Marcar todas</button>
               <span class="text-muted-foreground">·</span>
-              <button type="button" class="text-blue-700 hover:underline dark:text-blue-300" data-acao="equipes-limpar" @click="marcarTodas('equipe', false)">Limpar</button>
+              <button type="button" class="text-primary hover:underline" data-acao="equipes-limpar" @click="marcarTodas('equipe', false)">Limpar</button>
             </div>
             <div class="max-h-72 overflow-y-auto border-t pt-1">
               <label
@@ -803,7 +805,7 @@ const colunas = computed(() => (isAdmin.value ? 11 : 10))
               >
                 <input
                   type="checkbox"
-                  class="size-4"
+                  class="size-4 accent-primary"
                   :checked="!equipesDesmarcadas.has(o.value)"
                   :data-equipe="o.value"
                   @change="alternarFiltro('equipe', o.value, ($event.target as HTMLInputElement).checked)"
@@ -818,7 +820,7 @@ const colunas = computed(() => (isAdmin.value ? 11 : 10))
       <!-- Atualizar: relê os dados (o que o Recarregar fazia), no estilo do Atualizar da Tabela. -->
       <button
         type="button"
-        class="btn btn-sm h-7 py-0 bg-blue-600 text-white hover:bg-blue-700 hover:text-white"
+        class="btn btn-sm h-7 py-0 bg-primary text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground"
         data-acao="atualizar"
         :disabled="loading"
         title="Relê os números (os pedidos chegam sozinhos do Bling)"
@@ -835,22 +837,27 @@ const colunas = computed(() => (isAdmin.value ? 11 : 10))
 
     <div v-if="error" class="rounded border border-destructive/50 bg-destructive/10 px-3 py-2 text-sm text-destructive">{{ error }}</div>
 
-    <!-- Tabela no padrão da aba Contas (M-22): cabeçalho e Total fixos. -->
-    <div class="border rounded-lg overflow-auto max-h-[calc(100vh-240px)]" :aria-busy="loading" data-faturamento-tabela>
-      <table class="w-full text-sm border-collapse">
+    <!-- Tabela no padrão da aba Contas (M-22): cabeçalho e Total fixos.
+         M-237 (02/12/2026): .tabela-padrao (globals.css): uma moldura só (a de fora,
+         raio 4px; saiu o border border-border das células, que fazia a linha
+         vertical e a moldura dupla), cabeçalho e linha com o mouse na cor do
+         tema, células brancas com letra preta de 12px/400 no centro (saiu o
+         alinhamento à direita); Conta à esquerda; Total branco em negrito. -->
+    <div class="border rounded overflow-auto max-h-[calc(100vh-240px)]" :aria-busy="loading" data-faturamento-tabela>
+      <table class="tabela-padrao w-full text-sm border-collapse">
         <thead class="sticky top-0 bg-muted z-10">
           <tr>
-            <th class="text-left px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border min-w-[140px]">Conta</th>
-            <th class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border min-w-[100px]">Plataforma</th>
-            <th class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border w-16" title="A equipe de vendas da conta (1, 2 ou 3), como na aba Contas.">Equipe</th>
-            <th class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border min-w-[120px]">Tipo</th>
-            <th class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border w-20">Pedidos</th>
-            <th class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border min-w-[120px]">Faturamento</th>
-            <th class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border min-w-[100px]">Ticket médio</th>
-            <th class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border w-24" title="Cartões vermelhos da conta na Tabela de Preços (Celular, Eletro e Mala).">Pendências</th>
-            <th class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border min-w-[110px]" title="Afiliados + Ads, do Marketing, no período. Passe o mouse na conta para ver as duas partes. — = sem dado.">Investimento</th>
-            <th class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border whitespace-nowrap">% Investimento</th>
-            <th v-if="isAdmin" class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border min-w-[110px]" data-coluna-so-admin="margem" title="Margem real da Conciliação: (sobrou de todos os pedidos − Ads) ÷ custo. Passe o mouse na conta para ver a conta. — = fora da Conciliação.">Margem</th>
+            <th class="text-left px-2 py-2 text-[11px] font-semibold leading-[14px] min-w-[140px]">Conta</th>
+            <th class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] min-w-[100px]">Plataforma</th>
+            <th class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] w-16" title="A equipe de vendas da conta (1, 2 ou 3), como na aba Contas.">Equipe</th>
+            <th class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] min-w-[120px]">Tipo</th>
+            <th class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] w-20">Pedidos</th>
+            <th class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] min-w-[120px]">Faturamento</th>
+            <th class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] min-w-[100px]">Ticket médio</th>
+            <th class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] w-24" title="Cartões vermelhos da conta na Tabela de Preços (Celular, Eletro e Mala).">Pendências</th>
+            <th class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] min-w-[110px]" title="Afiliados + Ads, do Marketing, no período. Passe o mouse na conta para ver as duas partes. — = sem dado.">Investimento</th>
+            <th class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px]">% Investimento</th>
+            <th v-if="isAdmin" class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] min-w-[110px]" data-coluna-so-admin="margem" title="Margem real da Conciliação: (sobrou de todos os pedidos − Ads) ÷ custo. Passe o mouse na conta para ver a conta. — = fora da Conciliação.">Margem</th>
           </tr>
         </thead>
         <tbody>
@@ -866,11 +873,11 @@ const colunas = computed(() => (isAdmin.value ? 11 : 10))
               <span v-if="!isAdmin" class="block">Você vê apenas contas das suas equipes de vendas.</span>
             </td>
           </tr>
-          <tr v-for="r in linhasFiltradas" :key="r.store_id" class="h-[33px] hover:bg-accent/30" data-linha-faturamento>
-            <td class="border border-border px-2 py-1 text-xs text-left font-medium">{{ r.loja || '—' }}</td>
-            <td class="border border-border px-2 py-1 text-xs text-center">{{ platformLabel(r.tipo) }}</td>
-            <td class="border border-border px-2 py-1 text-xs text-center tabular-nums">{{ numeroEquipe(r.equipe) }}</td>
-            <td class="border border-border px-2 py-1 text-xs text-center">
+          <tr v-for="r in linhasFiltradas" :key="r.store_id" class="h-[33px]" data-linha-faturamento>
+            <td class="px-2 py-1 text-xs text-left">{{ r.loja || '—' }}</td>
+            <td class="px-2 py-1 text-xs text-center">{{ platformLabel(r.tipo) }}</td>
+            <td class="px-2 py-1 text-xs text-center tabular-nums">{{ numeroEquipe(r.equipe) }}</td>
+            <td class="px-2 py-1 text-xs text-center">
               <div v-if="r.departments?.length" class="flex flex-wrap justify-center gap-1">
                 <span
                   v-for="slug in tiposDaLoja(r)"
@@ -878,49 +885,49 @@ const colunas = computed(() => (isAdmin.value ? 11 : 10))
                   class="inline-block rounded border border-border bg-muted px-1.5 py-0.5 text-[11px] leading-none text-muted-foreground"
                 >{{ departmentLabel(slug) }}</span>
               </div>
-              <span v-else class="text-muted-foreground">—</span>
+              <span v-else>—</span>
             </td>
-            <td class="border border-border px-2 py-1 text-xs text-center tabular-nums">{{ fmtInt(r.pedidos) }}</td>
-            <td class="border border-border px-2 py-1 text-xs text-right tabular-nums font-medium">{{ fmtBRL(r.faturamento) }}</td>
-            <td class="border border-border px-2 py-1 text-xs text-right tabular-nums font-medium">{{ fmtBRL(r.ticket_medio) }}</td>
+            <td class="px-2 py-1 text-xs text-center tabular-nums">{{ fmtInt(r.pedidos) }}</td>
+            <td class="px-2 py-1 text-xs text-center tabular-nums">{{ fmtBRL(r.faturamento) }}</td>
+            <td class="px-2 py-1 text-xs text-center tabular-nums">{{ fmtBRL(r.ticket_medio) }}</td>
             <!-- Pendências em grade de 2 colunas (cartão | número): o lugar do
                  cartão fica reservado mesmo sem cartão, para os cartões e os
                  números ficarem um embaixo do outro em todas as linhas. -->
-            <td class="border border-border px-2 py-1 text-xs text-center tabular-nums" :title="tituloPendencias(pendenciasDe(r))" data-pendencias>
+            <td class="px-2 py-1 text-xs text-center tabular-nums" :title="tituloPendencias(pendenciasDe(r))" data-pendencias>
               <span class="inline-grid grid-cols-[7px_2.4em] items-center gap-x-[6px]">
                 <span v-if="pendenciasEstado === 'ok' && (pendenciasDe(r) ?? 0) > 0" class="block h-[10px] w-[7px] rotate-12 rounded-[1px] bg-red-600 shadow-sm" aria-hidden="true" data-cartao />
                 <span v-else aria-hidden="true" />
-                <span class="text-left" :class="{ 'text-muted-foreground': ['—', '…'].includes(textoPendencias(pendenciasDe(r))) }">{{ textoPendencias(pendenciasDe(r)) }}</span>
+                <span class="text-left">{{ textoPendencias(pendenciasDe(r)) }}</span>
               </span>
             </td>
-            <td class="border border-border px-2 py-1 text-xs text-right tabular-nums" :title="tituloInvestimento(r)" data-investimento>
-              <template v-if="r.investimento != null">{{ fmtBRL(r.investimento) }}<span v-if="r.investimento_parcial" class="text-muted-foreground" data-parcial>*</span></template>
-              <span v-else class="text-muted-foreground">—</span>
+            <td class="px-2 py-1 text-xs text-center tabular-nums" :title="tituloInvestimento(r)" data-investimento>
+              <template v-if="r.investimento != null">{{ fmtBRL(r.investimento) }}<span v-if="r.investimento_parcial" data-parcial>*</span></template>
+              <span v-else>—</span>
             </td>
-            <td class="border border-border px-2 py-1 text-xs text-center tabular-nums">{{ fmtPctInvestimento(r.investimento, r.faturamento) }}</td>
-            <td v-if="isAdmin" class="border border-border px-2 py-1 text-xs text-center tabular-nums" :class="classeMargem(r.margem)" :title="tituloMargem(r.margem)" data-margem>{{ fmtMargem(r.margem) }}</td>
+            <td class="px-2 py-1 text-xs text-center tabular-nums">{{ fmtPctInvestimento(r.investimento, r.faturamento) }}</td>
+            <td v-if="isAdmin" class="px-2 py-1 text-xs text-center tabular-nums" :class="classeMargem(r.margem)" :title="tituloMargem(r.margem)" data-margem>{{ fmtMargem(r.margem) }}</td>
           </tr>
         </tbody>
-        <tfoot v-if="linhasFiltradas.length" class="sticky bottom-0 z-10 bg-muted font-semibold" data-total>
-          <tr class="h-[33px]">
-            <td class="border border-border px-2 py-1 text-xs text-left">Total</td>
-            <td class="border border-border px-2 py-1" colspan="3"></td>
-            <td class="border border-border px-2 py-1 text-xs text-center tabular-nums">{{ fmtInt(total.pedidos) }}</td>
-            <td class="border border-border px-2 py-1 text-xs text-right tabular-nums">{{ fmtBRL(total.faturamento) }}</td>
-            <td class="border border-border px-2 py-1 text-xs text-right tabular-nums">{{ fmtBRL(total.ticket) }}</td>
-            <td class="border border-border px-2 py-1 text-xs text-center tabular-nums" :title="tituloPendencias(total.pendencias)">
+        <tfoot v-if="linhasFiltradas.length" class="sticky bottom-0 z-10 bg-background" data-total>
+          <tr class="h-[33px] font-semibold">
+            <td class="px-2 py-1 text-xs text-left">Total</td>
+            <td class="px-2 py-1" colspan="3"></td>
+            <td class="px-2 py-1 text-xs text-center tabular-nums">{{ fmtInt(total.pedidos) }}</td>
+            <td class="px-2 py-1 text-xs text-center tabular-nums">{{ fmtBRL(total.faturamento) }}</td>
+            <td class="px-2 py-1 text-xs text-center tabular-nums">{{ fmtBRL(total.ticket) }}</td>
+            <td class="px-2 py-1 text-xs text-center tabular-nums" :title="tituloPendencias(total.pendencias)">
               <span class="inline-grid grid-cols-[7px_2.4em] items-center gap-x-[6px]">
                 <span v-if="pendenciasEstado === 'ok' && (total.pendencias ?? 0) > 0" class="block h-[10px] w-[7px] rotate-12 rounded-[1px] bg-red-600 shadow-sm" aria-hidden="true" data-cartao />
                 <span v-else aria-hidden="true" />
                 <span class="text-left">{{ textoPendencias(total.pendencias) }}</span>
               </span>
             </td>
-            <td class="border border-border px-2 py-1 text-xs text-right tabular-nums" :title="tituloInvestimentoTotal" data-investimento-total>
-              <template v-if="total.investimento != null">{{ fmtBRL(total.investimento) }}<span v-if="total.parcial" class="text-muted-foreground">*</span></template>
+            <td class="px-2 py-1 text-xs text-center tabular-nums" :title="tituloInvestimentoTotal" data-investimento-total>
+              <template v-if="total.investimento != null">{{ fmtBRL(total.investimento) }}<span v-if="total.parcial">*</span></template>
               <template v-else>—</template>
             </td>
-            <td class="border border-border px-2 py-1 text-xs text-center tabular-nums">{{ fmtPctInvestimento(total.investimento, total.faturamento) }}</td>
-            <td v-if="isAdmin" class="border border-border px-2 py-1 text-xs text-center tabular-nums" :class="classeMargem(total.margem)" :title="tituloMargemTotal" data-margem-total>{{ fmtMargem(total.margem) }}</td>
+            <td class="px-2 py-1 text-xs text-center tabular-nums">{{ fmtPctInvestimento(total.investimento, total.faturamento) }}</td>
+            <td v-if="isAdmin" class="px-2 py-1 text-xs text-center tabular-nums" :class="classeMargem(total.margem)" :title="tituloMargemTotal" data-margem-total>{{ fmtMargem(total.margem) }}</td>
           </tr>
         </tfoot>
       </table>
