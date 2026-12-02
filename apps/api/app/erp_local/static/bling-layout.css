@@ -577,15 +577,26 @@ body[data-product-editor=true] #content{padding-right:14px}
 body[data-product-editor=true] #notice{margin-right:14px}
 body[data-product-editor=true] footer{padding-right:14px}
 /* M-211 (01/12/2026): o Nome com 3 colunas (eram 5) para Composição e Produto modelo entrarem antes da
-   Cor: 3 + 6 caixas = as 9 colunas. */
-.product-head-row>[data-campo=nome]{grid-column:span 3}
+   Cor. M-251 (02/12/2026): com 2 colunas, para o Produto modelo fabricante entrar entre Produto modelo e
+   Cor: 2 + 7 caixas = as 9 colunas. Em tela larga, o rótulo que não cabe ("Produto modelo fabricante",
+   sem asterisco) quebra entre palavras e as caixas da linha continuam alinhadas: cada campo da 1ª linha
+   divide com os vizinhos (subgrade) a faixa do rótulo (o texto embaixo, junto da caixa), a da caixa e a
+   de baixo (o "Trocar código"). Abaixo de 1100px, as regras de sempre. */
+.product-head-row>[data-campo=nome]{grid-column:span 2}
+@media(min-width:1100px){
+ .product-head-row[data-linha="1"]{row-gap:0}
+ .product-head-row[data-linha="1"]>.product-head-cell{display:grid;grid-row:span 3;grid-template-rows:subgrid;grid-template-columns:minmax(0,1fr)}
+ .product-head-row[data-linha="1"]>.product-head-cell>label{grid-row:span 2;grid-template-rows:subgrid;align-items:end}
+ .product-head-row[data-linha="1"]>.product-head-cell>:not(label){justify-self:start}
+}
 .product-group{min-width:0}
 .product-head-row>.product-group[data-grupo=certificado]{grid-column:span 5}
 .product-head-row>.product-group[data-grupo=dimensoes]{grid-column:span 4}
 .product-head-row>.product-group[data-grupo=venda]{grid-column:1/-1}
 .product-group:not(:has(label,a,button)){display:none}
 /* M-126 (28/11/2026): o título do grupo numa faixa de 34px (texto embaixo, o traço de 0,75px e 8px
-   depois), igual em CERTIFICADO, DIMENSÕES e VENDA; a de DIMENSÕES leva o "Fotos medidas" à direita. */
+   depois), igual em CERTIFICADO, DIMENSÕES e VENDA. M-251 (02/12/2026): o "Fotos medidas" saiu da faixa
+   de DIMENSÕES (é a 4ª caixa de Características: Fotos | Embalagem | Fotos salvado | Fotos medidas). */
 .product-group-head{display:flex;align-items:flex-end;justify-content:space-between;gap:8px;height:34px;margin:0 0 8px;padding:0 0 4px;border-bottom:.75px solid rgb(229,231,235)}
 .product-group-title{min-width:0;margin:0;padding:0;font-size:11px;line-height:16px;font-weight:700;letter-spacing:.55px;text-transform:uppercase;color:rgb(107,114,128)}
 .product-group-cells{display:grid;gap:16px;grid-template-columns:repeat(var(--p2-colunas,9),minmax(0,1fr))}
@@ -670,11 +681,9 @@ body[data-product-editor=true] header #product-edit-cancel{font-family:ui-sans-s
 /* M-125 (28/11/2026) e M-141 (28/11/2026): o obrigatório vazio não tem mais borda vermelha — a caixa fica
    igual à de um campo não obrigatório, em qualquer estado; o " *" no rótulo, a marca
    data-p2-obrigatorio e as dicas continuam (product-details.js). */
-/* M-126 (28/11/2026): "Fotos medidas" encostado à direita na linha do título DIMENSÕES: o rótulo
-   (11px/600) e, 8px depois, o botão de 28px igual ao de Fotos. "Fotos salvado" é o terceiro quadro da
-   linha de Fotos e Embalagem (as mesmas regras deles). */
-.product-group-head>[data-campo=fotos_medidas]{flex:none}
-#product-edit-form .product-group-head .p2-midia-titulo{display:flex;align-items:center;gap:8px;white-space:nowrap}
+/* M-126 (28/11/2026): "Fotos salvado" é o terceiro quadro da linha de Fotos e Embalagem (as mesmas regras
+   deles). M-251 (02/12/2026): "Fotos medidas" saiu da linha do título DIMENSÕES e é o quarto quadro dessa
+   linha (p2-midia-cell, as mesmas regras); as regras dela no título saíram. */
 /* M-162/M-163 (29/11/2026): a aba Anúncios refeita (listings-tab.js), no padrão da lista de Produtos —
    a mesma barra (.catalog-bar…), a mesma grade (.p2-grid: célula 12px, linha 34px, cabeçalho 11px/600) e
    o mesmo Layout (.p2-layout…). Aqui só o que é dela: cabeçalho em cinza-claro, tudo centrado com a

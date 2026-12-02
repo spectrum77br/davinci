@@ -211,7 +211,8 @@ async function principal() {
     // M-186/M-187: o item "EAN, Modelo, Certificado, Número e Validade" virou 5, na ordem da tela.
     // M-211: na ordem da tela, Composição e Produto modelo antes da Cor (1ª linha: Nome | Composição |
     // Produto modelo | Cor | …) e o Modelo vira "Modelo do certificado", depois do Certificado.
-    assert.deepEqual(secaoC('Como ler os campos').itens.map((i) => i.termo), ['Asterisco (*)', 'Composição', 'Produto modelo', 'Cor',
+    // M-251: o Produto modelo fabricante depois do Produto modelo (a ordem da tela).
+    assert.deepEqual(secaoC('Como ler os campos').itens.map((i) => i.termo), ['Asterisco (*)', 'Composição', 'Produto modelo', 'Produto modelo fabricante', 'Cor',
       'EAN', 'Certificado', 'Modelo do certificado', 'Número e Validade', 'Garantia (meses)', 'Dimensões', 'Centro de custo e Categoria',
       'Categoria de venda', 'Tag de envio', 'Condição', 'Condição de venda', 'DUIMP padrão'])
     const item = (termo) => secaoC('Como ler os campos').itens.find((i) => i.termo === termo).texto
@@ -227,6 +228,8 @@ async function principal() {
       'grava na hora; uma só, das cadastradas para o centro de custo do produto (Cadastros › Produtos composição). No kit, vem sozinha quando o código bate com a estrutura.',
       'grava na hora; um só, dos cadastrados para o centro de custo do produto (Cadastros › Produtos modelo).',
     ])
+    // M-251: o texto exato do pedido.
+    assert.equal(item('Produto modelo fabricante'), 'o administrador digita; grava ao sair do campo e vale em todas as tags. Na mala, em branco, mostra em cinza o modelo da Importação (só sugestão).')
     assert.equal(secaoC('Como ler os campos').itens.find((i) => i.termo === 'Modelo'), undefined, 'o "Modelo" virou "Modelo do certificado"')
     assert.ok(!JSON.stringify(CADASTRO).includes('Com certificado que tem número, é o do certificado e trava'), 'o texto antigo do Modelo saiu')
     assert.ok(!/Bling/.test(JSON.stringify(CADASTRO)), 'sem citar o Bling')

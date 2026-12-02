@@ -407,11 +407,12 @@ test('M-70: the product editor shows only the clean head and its tabs, without t
   assert.deepEqual([...form.querySelectorAll('[data-product-edit-tab]')].map(b=>b.textContent),['Características']);
   assert.deepEqual([...form.querySelectorAll('[data-product-section]')].map(s=>s.dataset.productSection),['characteristics']);
   const rows=[...form.querySelectorAll('.product-head-row')];
-  // M-126: "Fotos medidas" na linha do título DIMENSÕES (antes das quatro medidas).
   // M-211: Composição e Produto modelo entre Nome e Cor; o Modelo (do certificado) depois do Certificado.
+  // M-251: o Produto modelo fabricante entre Produto modelo e Cor; "Fotos medidas" saiu da linha do título
+  // DIMENSÕES (é a 4ª caixa de Características).
   assert.deepEqual(rows.map(r=>[...r.querySelectorAll('[data-campo]')].map(c=>c.dataset.campo)),[
-    ['nome','composicao','produto_modelo','cor','formato','codigo','situacao'],
-    ['ean','certificado','modelo','numero','validade','garantia','fotos_medidas','comprimento','largura','altura','peso'],
+    ['nome','composicao','produto_modelo','produto_modelo_fabricante','cor','formato','codigo','situacao'],
+    ['ean','certificado','modelo','numero','validade','garantia','comprimento','largura','altura','peso'],
     ['centro_custo','categoria','categoria_venda','tag_envio','condicao','custo','condicao_especial','duimp_padrao']]);
   assert.equal(form.querySelector('.product-head [data-campo=nome] input[name=name]').value,'A17 Preto');
   assert.match(form.querySelector('[data-campo=codigo]').textContent,/Código \(SKU\)/);assert.equal(form.querySelector('[data-campo=codigo] input').value,'dg053.sp');
@@ -526,7 +527,8 @@ test('M-71: the first row reads EAN, model and certificate from the Tabela de Pr
   // M-187: + Garantia (meses) depois de Validade (a da cópia do ERP, sem resposta do DaVinci).
   // M-211: "Modelo do certificado *" depois do Certificado; Composição e Produto modelo na linha 1.
   assert.deepEqual(row(d).map(c=>c.querySelector('label').firstChild.textContent),['EAN','Certificado','Modelo do certificado *','Número','Validade','Garantia (meses)']);
-  assert.deepEqual([...d.querySelectorAll('.product-head-row[data-linha="1"]>[data-campo]')].map(c=>c.querySelector('label').firstChild.textContent),['Nome *','Composição','Produto modelo','Cor','Formato','Código (SKU)','Situação']);
+  // M-251: + "Produto modelo fabricante" (sem asterisco) entre Produto modelo e Cor.
+  assert.deepEqual([...d.querySelectorAll('.product-head-row[data-linha="1"]>[data-campo]')].map(c=>c.querySelector('label').firstChild.textContent),['Nome *','Composição','Produto modelo','Produto modelo fabricante','Cor','Formato','Código (SKU)','Situação']);
   assert.deepEqual(values(d),['7908855913175','Anatel','A17 Pro Max','07197-26-18234','20/02/2028','12']);
   for(const input of row(d).map(c=>c.querySelector('input')).filter(Boolean)){assert.equal(input.disabled,true);assert.equal(input.name,'');assert.equal(input.placeholder,'');}
   assert.equal(d.querySelector('[data-campo=certificado] [data-p2-menu]').disabled,true);assert.equal(d.querySelector('[data-campo=certificado] [data-p2-menu]').name,'');
@@ -557,8 +559,8 @@ test('M-72: the third row edits the stored measures in cm and keeps the untouche
   const cells=[...d.querySelectorAll('.product-group[data-grupo=dimensoes] .product-group-cells>[data-campo]')];
   assert.deepEqual(cells.map(c=>[c.querySelector('label').firstChild.textContent,c.querySelector('input').name,c.querySelector('input').value]),
     [['Comprimento (cm) *','length_cm','17'],['Largura (cm) *','width_cm','9'],['Altura (cm) *','height_cm','5'],['Peso (kg) *','gross_weight_kg','0.45']]);
-  // M-126: o terceiro quadro, Fotos salvado, logo depois de Embalagem.
-  assert.deepEqual([...d.querySelectorAll('[data-product-section=characteristics] .product-group[data-grupo=marketing] [data-campo]')].map(c=>c.dataset.campo),['fotos','embalagem','fotos_salvado']);
+  // M-126: o terceiro quadro, Fotos salvado, logo depois de Embalagem. M-251: Fotos medidas, o quarto.
+  assert.deepEqual([...d.querySelectorAll('[data-product-section=characteristics] .product-group[data-grupo=marketing] [data-campo]')].map(c=>c.dataset.campo),['fotos','embalagem','fotos_salvado','fotos_medidas']);
   assert.equal(d.querySelector('.product-head [data-campo=fotos],.product-head [data-campo=embalagem],[data-campo=vazio]'),null);
   assert.equal(d.querySelector('[name=net_weight_kg]'),null);
   const form=d.querySelector('#product-edit-form');
@@ -1440,7 +1442,7 @@ const linha1=d=>[...d.querySelectorAll('.product-head-row[data-linha="1"]>[data-
 
 test('M-107: Cor comes right before Formato in row 1 — a menu box without the arrow, only the colours of Cadastros › Produtos, read each time it opens',async()=>{
   const e=await menusEditor(dg115(),{rules:regrasDg115()});
-  assert.deepEqual(linha1(e.document),['nome','composicao','produto_modelo','cor','formato','codigo','situacao']);
+  assert.deepEqual(linha1(e.document),['nome','composicao','produto_modelo','produto_modelo_fabricante','cor','formato','codigo','situacao']);
   const cell=e.cell('cor');assert.ok(cell.classList.contains('product-head-cell'));
   assert.equal(cell.querySelector('label.p2-menu-cell').firstChild.textContent,'Cor');
   const box=e.caixa('cor');
@@ -1791,8 +1793,8 @@ test('M-121: z0400 in Produtos 2 (modo Consulta) — on the product line only th
   assert.deepEqual([...form.querySelectorAll('.product-group-title')].filter(shown).map(t=>t.textContent),['CERTIFICADO','DIMENSÕES','VENDA']);
   const aba=form.querySelector('[data-product-section=characteristics]');
   assert.doesNotMatch(aba.textContent,/MARKETING/i);
-  // M-126: + Fotos salvado, o terceiro quadro da linha.
-  assert.deepEqual([...aba.querySelectorAll('[data-campo]')].map(c=>c.dataset.campo),['fotos','embalagem','fotos_salvado']);
+  // M-126: + Fotos salvado, o terceiro quadro da linha. M-251: + Fotos medidas, o quarto.
+  assert.deepEqual([...aba.querySelectorAll('[data-campo]')].map(c=>c.dataset.campo),['fotos','embalagem','fotos_salvado','fotos_medidas']);
   assert.ok(aba.querySelector('.product-group-cells').nextElementSibling.classList.contains('product-descricao-curta'));
   assert.deepEqual([...form.querySelectorAll('[data-product-edit-tab]')].map(b=>b.textContent),['Características']);
   // O clique faz o mesmo de antes: volta à lista (com a busca), sem sobrar Fechar no alto.
@@ -1925,10 +1927,11 @@ test('M-112: the head grouped by affinity — row 1 without a title, CERTIFICADO
   const rows=[...head.querySelectorAll(':scope>.product-head-row')];
   assert.equal(rows.length,3);
   assert.equal(rows[0].querySelector('.product-group-title'),null);
-  assert.deepEqual([...rows[0].children].map(c=>c.dataset.campo),['nome','composicao','produto_modelo','cor','formato','codigo','situacao']);
-  // M-126: o título de cada grupo numa faixa (.product-group-head); a de DIMENSÕES leva "Fotos medidas".
+  assert.deepEqual([...rows[0].children].map(c=>c.dataset.campo),['nome','composicao','produto_modelo','produto_modelo_fabricante','cor','formato','codigo','situacao']);
+  // M-126: o título de cada grupo numa faixa (.product-group-head). M-251: a de DIMENSÕES sem o "Fotos
+  // medidas" (só o título, como as outras).
   const grupos=row=>[...row.children].map(g=>[g.dataset.grupo,g.querySelector(':scope>.product-group-head>.product-group-title').textContent,[...g.querySelectorAll(':scope>.product-group-head>[data-campo]')].map(c=>c.dataset.campo),[...g.querySelectorAll(':scope>.product-group-cells>[data-campo]')].map(c=>c.dataset.campo)]);
-  assert.deepEqual(grupos(rows[1]),[['certificado','CERTIFICADO',[],['ean','certificado','modelo','numero','validade','garantia']],['dimensoes','DIMENSÕES',['fotos_medidas'],['comprimento','largura','altura','peso']]]);
+  assert.deepEqual(grupos(rows[1]),[['certificado','CERTIFICADO',[],['ean','certificado','modelo','numero','validade','garantia']],['dimensoes','DIMENSÕES',[],['comprimento','largura','altura','peso']]]);
   assert.deepEqual(grupos(rows[2]),[['venda','VENDA',[],['centro_custo','categoria','categoria_venda','tag_envio','condicao','custo','condicao_especial','duimp_padrao']]]);
   // O começo da aba Características: Fotos | Embalagem e, embaixo, a Descrição curta aberta. M-121: sem
   // o título MARKETING (nem o traço dele), logo abaixo das abas.
@@ -1936,15 +1939,17 @@ test('M-112: the head grouped by affinity — row 1 without a title, CERTIFICADO
   assert.equal(mk.dataset.grupo,'marketing');assert.equal(mk.querySelector('.product-group-title,h3'),null);
   assert.ok(mk.firstElementChild.classList.contains('product-group-cells'));
   assert.doesNotMatch(d.querySelector('[data-product-section=characteristics]').textContent,/MARKETING/i);
-  assert.deepEqual([...mk.querySelectorAll('.product-group-cells>[data-campo]')].map(c=>[c.dataset.campo,c.querySelector('label').firstChild.textContent]),[['fotos','Fotos'],['embalagem','Embalagem'],['fotos_salvado','Fotos salvado']]);
+  // M-251: + Fotos medidas, a 4ª caixa.
+  assert.deepEqual([...mk.querySelectorAll('.product-group-cells>[data-campo]')].map(c=>[c.dataset.campo,c.querySelector('label').firstChild.textContent]),[['fotos','Fotos'],['embalagem','Embalagem'],['fotos_salvado','Fotos salvado'],['fotos_medidas','Fotos medidas']]);
   assert.equal(e.selo('fotos').textContent,'3 fotos1 vídeo');
   const desc=mk.querySelector('.product-descricao-curta');
   assert.equal(desc.querySelector('.field-title').textContent,'Descrição curta');
   assert.ok(desc.querySelector('[data-rich-editor=short_description_html] [data-rich-body]'));
   assert.equal(desc.closest('details'),null,'sem a dobra de abrir e fechar');
-  assert.equal(head.querySelector('[data-campo=fotos],[data-campo=embalagem],[data-campo=fotos_salvado]'),null);
-  // Os rótulos de sempre (M-125: os obrigatórios com " *" — 11 desde a M-142; M-126: + Fotos medidas no título DIMENSÕES).
-  assert.deepEqual([...head.querySelectorAll('[data-campo] label')].filter(l=>l.closest('[data-campo]').parentElement.closest('[data-campo]')===null).map(l=>l.firstChild.textContent),['Nome *','Composição','Produto modelo','Cor','Formato','Código (SKU)','Situação','EAN','Certificado','Modelo do certificado *','Número','Validade','Garantia (meses)','Fotos medidas','Comprimento (cm) *','Largura (cm) *','Altura (cm) *','Peso (kg) *','Centro de custo *','Categoria *','Categoria de venda *','Tag de envio *','Condição','Custo (R$) *','Condição de venda','DUIMP padrão *']);
+  assert.equal(head.querySelector('[data-campo=fotos],[data-campo=embalagem],[data-campo=fotos_salvado],[data-campo=fotos_medidas]'),null);
+  // Os rótulos de sempre (M-125: os obrigatórios com " *" — 11 desde a M-142; M-251: + Produto modelo
+  // fabricante na 1ª linha, sem asterisco; o Fotos medidas saiu do título DIMENSÕES).
+  assert.deepEqual([...head.querySelectorAll('[data-campo] label')].filter(l=>l.closest('[data-campo]').parentElement.closest('[data-campo]')===null).map(l=>l.firstChild.textContent),['Nome *','Composição','Produto modelo','Produto modelo fabricante','Cor','Formato','Código (SKU)','Situação','EAN','Certificado','Modelo do certificado *','Número','Validade','Garantia (meses)','Comprimento (cm) *','Largura (cm) *','Altura (cm) *','Peso (kg) *','Centro de custo *','Categoria *','Categoria de venda *','Tag de envio *','Condição','Custo (R$) *','Condição de venda','DUIMP padrão *']);
 });
 
 // M-124…M-126 (28/11/2026): no cadastro, cada medida com as caixas Real e Anúncio; os 14 campos
@@ -2228,22 +2233,24 @@ test('M-125: the mark follows the value at once (fill → gone, empty → back),
   assert.ok(!('model' in data)&&!('certificate' in data)&&!('duimp_padrao' in data));
 });
 
-test('M-126: z0400 without a line — Fotos and Embalagem stay off; Fotos medidas (on the DIMENSÕES title line, at the right) and Fotos salvado (after Embalagem) are on with "+ Adicionar" and open the same window by the code',async()=>{
+test('M-126/M-251: z0400 without a line — Fotos and Embalagem stay off; Fotos salvado (after Embalagem) and Fotos medidas (M-251: the 4th box of Características, no longer on the DIMENSÕES title line) are on with "+ Adicionar" and open the same window by the code',async()=>{
   const e=await cadastroM124(z0400M125(),{rules:regrasZ0400M125(),midias:midiasM126('z0400','z0400'),consulta:{active:true}});
   const d=e.document;
   // Uma chamada ao abrir o produto traz os dois quadros, com o login da pessoa.
   assert.deepEqual(e.calls.filter(c=>c.url.startsWith('/api/produto-midias/')).map(c=>[c.url,c.method,c.credentials]),[['/api/produto-midias/z0400','GET','same-origin']]);
   for(const campo of ['fotos','embalagem']){const b=e.selo(campo);assert.equal(b.disabled,true);assert.equal(b.title,'Produto sem linha na Tabela de Preços');}
-  // Fotos medidas: na faixa do título DIMENSÕES, depois do título, rótulo e botão.
+  // M-251: a faixa do título DIMENSÕES só com o título; Fotos medidas é a 4ª caixa de Características,
+  // com o rótulo e o botão das vizinhas.
   const head=d.querySelector('.product-group[data-grupo=dimensoes]>.product-group-head');
-  assert.deepEqual([...head.children].map(c=>c.tagName==='H3'?c.textContent:c.dataset.campo),['DIMENSÕES','fotos_medidas']);
+  assert.deepEqual([...head.children].map(c=>c.tagName==='H3'?c.textContent:c.dataset.campo),['DIMENSÕES']);
   const medidas=e.selo('fotos_medidas');
   assert.equal(e.cell('fotos_medidas').querySelector('label').firstChild.textContent,'Fotos medidas');
   assert.equal(medidas.tagName,'BUTTON');assert.equal(medidas.type,'button');assert.equal(medidas.disabled,false);assert.ok(medidas.classList.contains('is-vazio'));assert.equal(medidas.textContent,'+ Adicionar');
   assert.match(medidas.title,/Enviar as primeiras fotos de Fotos medidas\. Vale para o código z0400 em todas as tags\./);
-  // Fotos salvado: o terceiro quadro da linha, também em produto que não é salvado.
+  // Fotos salvado: o terceiro quadro da linha, também em produto que não é salvado. M-251: Fotos medidas, o
+  // quarto, igual aos vizinhos.
   const mk=d.querySelector('[data-product-section=characteristics] .product-group[data-grupo=marketing]>.product-group-cells');
-  assert.deepEqual([...mk.children].map(c=>[c.dataset.campo,c.querySelector('label').firstChild.textContent,c.querySelector('label').className]),[['fotos','Fotos','p2-midia-cell'],['embalagem','Embalagem','p2-midia-cell'],['fotos_salvado','Fotos salvado','p2-midia-cell']]);
+  assert.deepEqual([...mk.children].map(c=>[c.dataset.campo,c.querySelector('label').firstChild.textContent,c.querySelector('label').className]),[['fotos','Fotos','p2-midia-cell'],['embalagem','Embalagem','p2-midia-cell'],['fotos_salvado','Fotos salvado','p2-midia-cell'],['fotos_medidas','Fotos medidas','p2-midia-cell']]);
   const salvado=e.selo('fotos_salvado');assert.equal(salvado.tagName,'BUTTON');assert.equal(salvado.textContent,'+ Adicionar');assert.ok(salvado.classList.contains('is-vazio'));
   // Clicar pede à moldura a janela pelo código e pelo quadro (não pela linha); nada vai ao ERP.
   salvado.click();medidas.click();
@@ -2297,8 +2304,10 @@ test('M-126: the selos follow the Fotos rule (Ver pasta, Pasta vazia, fotos and 
   const faixas=[...e.document.querySelectorAll('.product-head .product-group-head')];
   assert.deepEqual(faixas.map(f=>f.querySelector('h3').textContent),['CERTIFICADO','DIMENSÕES','VENDA']);
   for(const f of faixas){const s=e.w.getComputedStyle(f);assert.deepEqual([s.height,s.display,s.alignItems,s.borderBottomWidth,s.borderBottomColor,s.marginBottom],['34px','flex','flex-end','0.75px','rgb(229, 231, 235)','8px']);}
-  const rotulo=e.w.getComputedStyle(e.cell('fotos_medidas').querySelector('label'));
-  assert.deepEqual([rotulo.display,rotulo.gap,rotulo.fontSize,rotulo.fontWeight],['flex','8px','11px','600']);
+  // M-251: o rótulo e o botão de Fotos medidas iguais aos de Fotos salvado (p2-midia-cell).
+  const estilo=campo=>{const r=e.w.getComputedStyle(e.cell(campo).querySelector('label'));return [r.display,r.gap,r.fontSize,r.fontWeight,r.gridTemplateRows];};
+  assert.deepEqual(estilo('fotos_medidas'),estilo('fotos_salvado'));
+  assert.deepEqual(estilo('fotos_medidas').slice(0,4),['grid','4px','11px','600']);
   assert.equal(e.w.getComputedStyle(e.selo('fotos_medidas')).height,'28px');
 });
 
@@ -2565,7 +2574,8 @@ test('M-211: row 1 is Nome (3 columns) | Composição | Produto modelo | Cor | F
   // certificado vazio e travado, sem asterisco.
   const b=await menusEditor(b019(),{rules:regrasB019(),composicoes:kitsM208,modelos:modelosM208});
   const d=b.document;
-  assert.deepEqual(linha1(d),['nome','composicao','produto_modelo','cor','formato','codigo','situacao']);
+  // M-251: + Produto modelo fabricante entre Produto modelo e Cor.
+  assert.deepEqual(linha1(d),['nome','composicao','produto_modelo','produto_modelo_fabricante','cor','formato','codigo','situacao']);
   assert.deepEqual([...d.querySelectorAll('.product-group[data-grupo=certificado] .product-group-cells>[data-campo]')].map(c=>c.dataset.campo),['ean','certificado','modelo','numero','validade','garantia']);
   assert.deepEqual(['composicao','produto_modelo'].map(c=>b.cell(c).querySelector('label.p2-menu-cell').firstChild.textContent),['Composição','Produto modelo']);
   for(const c of ['composicao','produto_modelo']){
@@ -2980,6 +2990,205 @@ test('M-143: the cost center decides the table — Mala lists the Mala categorie
   assert.equal(t.caixa('categoria_venda').title,'A linha da Tabela de Preços é do Celular: a categoria de venda é a da linha. Para mudar, volte o centro de custo para Celular.');
   // Com linha, trocar o centro não apaga nada (nem aviso).
   await t.abrir('centro_custo');await t.marcar('centro_custo','Mala');assert.doesNotMatch(t.notice(),/apagada/);
+});
+
+// M-251 (02/12/2026): "Produto modelo fabricante" no cadastro (1ª linha, entre Produto modelo e Cor) e
+// "Fotos medidas" como a 4ª caixa de Características. O DaVinci de mentira faz o que o servidor da M-250
+// faz (routers/produto_regras._produto_modelo_fabricante): guarda pelo código sem a tag (sku_base), sem os
+// espaços das pontas; vazio, só espaços ou null apagam; mais de 60 letras ou o que não é texto recusa.
+const MSG_FABRICANTE_60='O texto pode ter até 60 letras.';
+function fabricanteComoServidor(v){
+  if(v===null)return {v:null};
+  if(typeof v!=='string')return {erro:'O Produto modelo fabricante precisa ser um texto.'};
+  const t=v.trim();if(!t)return {v:null};
+  return [...t].length>60?{erro:MSG_FABRICANTE_60}:{v:t};
+}
+// `regras` = as respostas do GET por código; `guardado` = o produto_modelo_fabricante por sku_base;
+// `semChave` = o DaVinci de antes (o GET sem a chave). `srv.segurar` segura a resposta do próximo PUT;
+// `srv.segurarGet` a do próximo GET; `srv.recusa` = a recusa do próximo PUT.
+async function fabricanteEditor(products,{regras,guardado={},midias={},consulta,status=200,semChave=false,abrir}={}){
+  products=Array.isArray(products)?products:[products];
+  const ctx=await setup({products,categories:categoriasM73,...(consulta?{consulta}:{})});
+  const w=ctx.dom.window,calls=[],posted=[],srv={recusa:null,segurar:null,segurarGet:null};w.HTMLElement.prototype.scrollIntoView=()=>{};
+  const parent={postMessage:(m,origin)=>posted.push([JSON.parse(JSON.stringify(m)),origin])};
+  Object.defineProperty(w,'parent',{configurable:true,get:()=>parent});w.document.body.classList.add('embedded');
+  const banco={...guardado},plain=w.fetch;
+  const reply=(st,body)=>({ok:st<400,status:st,json:async()=>JSON.parse(JSON.stringify(body??null))});
+  const resposta=sku=>{const r=comoServidorM142(regras[sku]);if(!semChave)r.produto_modelo_fabricante=banco[r.sku_base]??null;return r;};
+  w.fetch=async(url,options={})=>{
+    url=String(url);const path=url.split('?')[0],method=options.method||'GET',body=options.body?JSON.parse(options.body):undefined;
+    if(path==='/api/produto-regras/lista')return reply(404,{});
+    if(!['/api/produto-regras/','/api/produto-midias/','/api/pricing/mega/products/'].some(p=>path.startsWith(p)))return plain(url,options);
+    calls.push({url,path,method,body,credentials:options.credentials});
+    const sku=decodeURIComponent(path.split('/').at(-1));
+    if(path.startsWith('/api/produto-midias/'))return midias[sku]?reply(200,midias[sku]):reply(503,{});
+    if(path.startsWith('/api/pricing/mega/products/'))return reply(404,{});
+    if(status>=400||!regras[sku])return reply(status>=400?status:503,{});
+    if(method==='PUT'){
+      if(srv.segurar){const h=srv.segurar;srv.segurar=null;await h;}
+      if(srv.recusa){const r=srv.recusa;srv.recusa=null;return reply(r.status,r.body);}
+      if('produto_modelo_fabricante' in body){
+        const r=fabricanteComoServidor(body.produto_modelo_fabricante);
+        if(r.erro)return reply(400,{detail:{code:'produto_modelo_fabricante_invalido',message:r.erro}});
+        banco[regras[sku].sku_base]=r.v;
+      }
+    }else if(srv.segurarGet){const h=srv.segurarGet;srv.segurarGet=null;await h;}
+    return reply(200,resposta(sku));
+  };
+  const d=ctx.document,cell=campo=>d.querySelector(`[data-campo=${campo}]`);
+  const abre=async sku=>{d.querySelector('#product-edit-cancel')?.click();d.querySelector('nav [data-page=products]').click();d.querySelector(`[data-edit-product="${sku}"]`).click();await ticks();};
+  await abre(abrir||products[0].sku);
+  const change=async(el,value)=>{el.value=value;el.dispatchEvent(new w.Event('change',{bubbles:true}));await ticks();};
+  const key=(el,k)=>{const ev=new w.KeyboardEvent('keydown',{key:k,bubbles:true,cancelable:true});el.dispatchEvent(ev);return ev;};
+  return {...ctx,w,calls,srv,banco,posted,cell,abre,change,key,caixa:()=>cell('produto_modelo_fabricante').querySelector('input'),rotulo:()=>cell('produto_modelo_fabricante').querySelector('label'),
+    notice:()=>d.getElementById('notice').textContent,erro:()=>d.getElementById('notice').classList.contains('error'),puts:()=>calls.filter(c=>c.method==='PUT').map(c=>[c.url,c.body])};
+}
+// Os exemplos do pedido (02/12/2026): b001.8 (Mala Lisa M2 tamanho 8 - Branca, Produto modelo "M2 Lisa",
+// china.modelo "DT-LG014") e z2826 (Uranyx C3 16.128, sem centro de custo e sem modelo da China).
+const b0018=(extra={})=>fullProduct({sku:'b001.8',name:'Mala Lisa M2 tamanho 8 - Branca (DT - DTLG014 - DT16)',category:{version:1,id:'c1',path:[{name:'Malas'}]},price_table:null,...extra});
+const regrasB0018=(extra={})=>({...regrasVazias,sku:'b001.8',sku_base:'b001.8',centro_custo_id:null,centro_custo:null,centro_custo_herdado:{id:'MAL',nome:'Mala'},centro_custo_origem:'da categoria Malas',linha:null,produto_modelo_id:'MD-M2',produto_modelo:'M2 Lisa',produto_modelo_centro_custo_id:'MAL',produto_modelo_centro_custo:'Mala',china:{modelo:'DT-LG014',cor:'DT16',fornecedor:'DT Luggage'},...extra});
+const z2826=(extra={})=>fullProduct({sku:'z2826',name:'Uranyx C3 16.128',category:{version:1,id:'c3',path:[{name:'Celular'}]},price_table:null,...extra});
+const regrasZ2826=(extra={})=>({...regrasVazias,sku:'z2826',sku_base:'z2826',centro_custo_id:null,centro_custo:null,centro_custo_herdado:null,centro_custo_origem:null,linha:null,china:null,...extra});
+const fabricanteRegras=()=>({'b001.8':regrasB0018(),'z2826':regrasZ2826()});
+
+test('M-251: b001.8 — "Produto modelo fabricante" between Produto modelo and Cor, typable also in modo Consulta; empty shows DT-LG014 in grey and leaving without typing saves nothing; Enter saves once without the cadastro; no change sends nothing; typed equal to the suggestion counts; Esc; blank erases and the grey comes back',async()=>{
+  const e=await fabricanteEditor(b0018(),{regras:fabricanteRegras(),consulta:{active:true}});
+  const d=e.document;
+  assert.ok(d.querySelector('#product-edit-form.read-only'));
+  assert.deepEqual(linha1(d),['nome','composicao','produto_modelo','produto_modelo_fabricante','cor','formato','codigo','situacao']);
+  assert.equal(e.cell('produto_modelo').querySelector('[data-p2-menu]').textContent,'M2 Lisa');
+  const label=e.rotulo(),i=e.caixa();
+  assert.equal(label.firstChild.textContent,'Produto modelo fabricante','sem asterisco');assert.ok(label.classList.contains('p2-regra'));
+  assert.deepEqual([i.value,i.placeholder,i.disabled,i.readOnly,i.name,i.maxLength,i.type,i.getAttribute('aria-label'),i.hasAttribute('data-p2-obrigatorio')],['','DT-LG014',false,false,'',60,'text','Produto modelo fabricante',false]);
+  assert.equal(i.title,'Vale para o código b001.8 em todas as tags. Em branco, mostra em cinza o modelo da Importação (só sugestão: não grava).');assert.equal(label.title,i.title);
+  // Branca e digitável no modo Consulta (vence a trava geral do formulário), como o Modelo e o EAN; o cinza é o placeholder.
+  withRealCss(d);const css=e.w.getComputedStyle(i);
+  assert.deepEqual([css.pointerEvents,css.backgroundColor],['auto','rgb(255, 255, 255)']);
+  // A sugestão não grava: sair sem digitar (ou só com espaços) não manda nada.
+  await e.change(e.caixa(),'');await e.change(e.caixa(),'   ');
+  assert.deepEqual(e.puts(),[]);assert.equal(e.caixa().value,'');assert.equal(e.caixa().placeholder,'DT-LG014');
+  // Enter sai da caixa sem enviar o formulário; grava UMA vez (o "change" do Enter e o da saída da caixa).
+  e.caixa().value=' DT-LG014 B ';
+  assert.equal(e.key(e.caixa(),'Enter').defaultPrevented,true);
+  const caixa=e.caixa();caixa.dispatchEvent(new e.w.Event('change',{bubbles:true}));caixa.dispatchEvent(new e.w.Event('change',{bubbles:true}));await ticks();
+  assert.deepEqual(e.puts(),[['/api/produto-regras/b001.8?categoria=Malas',{produto_modelo_fabricante:'DT-LG014 B'}]]);
+  assert.equal(e.calls.find(c=>c.method==='PUT').credentials,'same-origin');
+  assert.equal(e.caixa().value,'DT-LG014 B');assert.equal(e.notice(),'Produto modelo fabricante de b001.8: DT-LG014 B.');assert.equal(e.erro(),false);
+  await e.change(e.caixa(),'DT-LG014 B');assert.equal(e.puts().length,1,'gravado: o change que sobrou não grava de novo');
+  // Sem mudança (fora os espaços das pontas): nada é enviado.
+  await e.change(e.caixa(),'  DT-LG014 B ');
+  assert.equal(e.puts().length,1);assert.equal(e.caixa().value,'DT-LG014 B');
+  // Esc volta ao guardado sem chamar o DaVinci.
+  e.caixa().value='outro';e.key(e.caixa(),'Escape');
+  assert.equal(e.caixa().value,'DT-LG014 B');assert.equal(e.puts().length,1);
+  // O digitado vale por cima, mesmo igual à sugestão.
+  await e.change(e.caixa(),'DT-LG014');
+  assert.deepEqual(e.puts().at(-1),['/api/produto-regras/b001.8?categoria=Malas',{produto_modelo_fabricante:'DT-LG014'}]);
+  assert.equal(e.caixa().value,'DT-LG014');assert.equal(e.notice(),'Produto modelo fabricante de b001.8: DT-LG014.');
+  // Apagar tudo manda null e o cinza volta.
+  await e.change(e.caixa(),' ');
+  assert.deepEqual(e.puts().at(-1)[1],{produto_modelo_fabricante:null});assert.equal(e.banco['b001.8'],null);
+  assert.deepEqual([e.caixa().value,e.caixa().placeholder],['','DT-LG014']);
+  assert.equal(e.notice(),'Produto modelo fabricante de b001.8 apagado.');
+  // Grava à parte: o cadastro não fica "sujo" e nada vai ao ERP.
+  assert.notEqual(d.querySelector('#product-edit-form').dataset.dirty,'true');assert.deepEqual(e.requests,[]);
+  // Fora do modo Consulta: o "Salvar produto" não leva o campo.
+  const f=await fabricanteEditor(b0018(),{regras:fabricanteRegras()});
+  await f.change(f.caixa(),'DT-LG014 B');
+  f.document.querySelector('#product-edit-form').dispatchEvent(new f.w.Event('submit',{bubbles:true,cancelable:true}));await ticks();
+  assert.deepEqual(f.requests.map(r=>r.kind),['product.update']);
+  for(const k of ['produto_modelo_fabricante','china','model'])assert.equal(k in f.requests[0].payload.data,false,k);
+  assert.equal(f.puts().length,1);
+});
+
+test('M-251: z2826 (Uranyx C3, without cost center) — white empty box without suggestion that saves anyway (it does not depend on the cost center); Fotos medidas is the 4th box of Características with "+ Adicionar"; quotes and < saved and shown as text',async()=>{
+  const e=await fabricanteEditor(z2826(),{regras:fabricanteRegras(),midias:{z2826:midiasM126('z2826','z2826')}});
+  const d=e.document;
+  assert.deepEqual([e.caixa().value,e.caixa().placeholder,e.caixa().disabled],['','',false]);
+  assert.equal(e.caixa().title,'Vale para o código z2826 em todas as tags.');
+  // Composição e Produto modelo travam sem centro; esta caixa, não.
+  for(const c of ['composicao','produto_modelo'])assert.equal(e.cell(c).querySelector('[data-p2-menu]').disabled,true,c);
+  await e.change(e.caixa(),'C3 16.128');
+  assert.deepEqual(e.puts(),[['/api/produto-regras/z2826?categoria=Celular',{produto_modelo_fabricante:'C3 16.128'}]]);
+  assert.equal(e.notice(),'Produto modelo fabricante de z2826: C3 16.128.');
+  // Aspas e "<" vão como digitados e voltam como texto (nada vira HTML).
+  const texto='Modelo "X" <b>1</b> & \'2\'';
+  await e.change(e.caixa(),texto);
+  assert.deepEqual(e.puts().at(-1)[1],{produto_modelo_fabricante:texto});
+  assert.equal(e.caixa().value,texto);assert.equal(e.cell('produto_modelo_fabricante').querySelector('b'),null);
+  assert.equal(e.notice(),`Produto modelo fabricante de z2826: ${texto}.`);
+  // Fotos medidas: a 4ª caixa de Características, "+ Adicionar", e abre a janela pelo código.
+  const mk=d.querySelector('[data-product-section=characteristics] .product-group[data-grupo=marketing]>.product-group-cells');
+  assert.deepEqual([...mk.children].map(c=>[c.dataset.campo,c.querySelector('label').firstChild.textContent,c.querySelector('label').className]),[['fotos','Fotos','p2-midia-cell'],['embalagem','Embalagem','p2-midia-cell'],['fotos_salvado','Fotos salvado','p2-midia-cell'],['fotos_medidas','Fotos medidas','p2-midia-cell']]);
+  const medidas=e.cell('fotos_medidas').querySelector('.p2-midia');
+  assert.deepEqual([medidas.tagName,medidas.textContent,medidas.classList.contains('is-vazio')],['BUTTON','+ Adicionar',true]);
+  medidas.click();assert.deepEqual(e.posted.at(-1)[0],{tipo:'erp-abrir-midias',sku:'z2826',quadro:'medidas'});
+  assert.equal(d.querySelector('.product-head [data-campo=fotos_medidas]'),null,'fora da linha do título DIMENSÕES');
+  assert.deepEqual([...d.querySelector('.product-group[data-grupo=dimensoes]>.product-group-head').children].map(c=>c.textContent),['DIMENSÕES']);
+});
+
+test('M-251: locks like the Produto modelo — who is not admin, loading, without the DaVinci; an old DaVinci without the key locks without error; a refusal shows the DaVinci message and the box goes back to the stored value',async()=>{
+  // Quem não é administrador: travada (fundo cinza), com a dica também no rótulo; o cinza da sugestão continua.
+  const v=await fabricanteEditor(b0018(),{regras:{'b001.8':regrasB0018({pode_editar:false})},guardado:{'b001.8':'DT-LG014 B'},consulta:{active:true}});
+  assert.deepEqual([v.caixa().value,v.caixa().disabled,v.caixa().placeholder],['DT-LG014 B',true,'DT-LG014']);
+  assert.equal(v.caixa().title,'Vale para o código b001.8 em todas as tags. Em branco, mostra em cinza o modelo da Importação (só sugestão: não grava).\nSó o administrador altera.');
+  assert.equal(v.rotulo().title,v.caixa().title);
+  withRealCss(v.document);assert.equal(v.w.getComputedStyle(v.caixa()).backgroundColor,'rgb(246, 247, 249)');
+  await v.change(v.caixa(),'outro');assert.deepEqual(v.puts(),[]);
+  // Carregando: travada, "…" em cinza e a dica do Produto modelo; quando chega, destrava.
+  let solta;const c=await fabricanteEditor([z2826(),b0018()],{regras:fabricanteRegras()});
+  c.srv.segurarGet=new Promise(r=>{solta=r;});await c.abre('b001.8');
+  assert.deepEqual([c.caixa().disabled,c.caixa().placeholder,c.caixa().title],[true,'…','Carregando…']);
+  assert.equal(c.cell('produto_modelo').querySelector('[data-p2-menu]').disabled,true);
+  solta();await ticks();
+  assert.deepEqual([c.caixa().disabled,c.caixa().placeholder],[false,'DT-LG014']);
+  // Sem ler do DaVinci: travada, com a frase de sempre.
+  const off=await fabricanteEditor(b0018(),{regras:fabricanteRegras(),status:503});
+  assert.deepEqual([off.caixa().disabled,off.caixa().value,off.caixa().placeholder,off.caixa().title],[true,'','','Não consegui ler do DaVinci agora. Feche e abra o produto de novo.']);
+  await off.change(off.caixa(),'x');assert.deepEqual(off.puts(),[]);
+  // DaVinci de antes (GET sem a chave): travada, sem erro e sem dica.
+  const velho=await fabricanteEditor(b0018(),{regras:fabricanteRegras(),semChave:true});
+  assert.deepEqual([velho.caixa().disabled,velho.caixa().value,velho.caixa().placeholder,velho.caixa().title],[true,'','','']);
+  assert.equal(velho.erro(),false);await velho.change(velho.caixa(),'x');assert.deepEqual(velho.puts(),[]);
+  // A recusa do DaVinci: a mensagem dele, em vermelho, e a caixa volta ao guardado.
+  const e=await fabricanteEditor(b0018(),{regras:fabricanteRegras(),guardado:{'b001.8':'DT-LG014 B'}});
+  await e.change(e.caixa(),'x'.repeat(61));
+  assert.deepEqual(e.puts().at(-1)[1],{produto_modelo_fabricante:'x'.repeat(61)});
+  assert.equal(e.notice(),MSG_FABRICANTE_60);assert.ok(e.erro());assert.equal(e.caixa().value,'DT-LG014 B');assert.equal(e.banco['b001.8'],'DT-LG014 B');
+  e.srv.recusa={status:403,body:{detail:'Só administradores podem fazer isso.'}};
+  await e.change(e.caixa(),'novo');
+  assert.equal(e.notice(),'Só administradores podem fazer isso.');assert.ok(e.erro());assert.equal(e.caixa().value,'DT-LG014 B');
+  // 60 letras grava.
+  await e.change(e.caixa(),'y'.repeat(60));assert.equal(e.caixa().value,'y'.repeat(60));assert.equal(e.erro(),false);
+});
+
+test('M-251: a late answer of another product does not touch the open one; the value is by the code without the tag (dg115.ci = dg115.sp) and comes back when reopening; the kit has its own; a service shows the box but not Fotos medidas',async()=>{
+  const dg115sp=dg115({sku:'dg115.sp'}),regras={...fabricanteRegras(),'dg115.ci':regrasDg115(),'dg115.sp':regrasDg115({sku:'dg115.sp'}),'dg019.ra+a020.ra':regrasUranyx(),'dg019.ra':regrasUranyx({sku:'dg019.ra',sku_base:'dg019'})};
+  const e=await fabricanteEditor([dg115(),dg115sp,b0018(),kitUranyx(),fullProduct({sku:'dg019.ra',name:'Uranyx F105 12.64 - Preto',category:{version:1,id:'c3',path:[{name:'Celular'}]},price_table:null})],{regras});
+  // A resposta do dg115.ci chega depois de abrir o b001.8: o b001.8 não muda.
+  let solta;e.srv.segurar=new Promise(r=>{solta=r;});
+  e.caixa().value='C3 16.128';e.caixa().dispatchEvent(new e.w.Event('change',{bubbles:true}));await ticks();
+  assert.equal(e.caixa().getAttribute('aria-busy'),'true');
+  await e.abre('b001.8');
+  assert.deepEqual([e.caixa().value,e.caixa().placeholder,e.caixa().disabled,e.caixa().hasAttribute('aria-busy')],['','DT-LG014',false,false]);
+  solta();await ticks();
+  assert.deepEqual([e.caixa().value,e.caixa().placeholder,e.caixa().disabled],['','DT-LG014',false]);
+  assert.equal(e.banco.dg115,'C3 16.128');
+  // Pelo código sem a tag: o dg115.sp mostra o do dg115.ci; reabrir o dg115.ci também.
+  await e.abre('dg115.sp');assert.equal(e.caixa().value,'C3 16.128');
+  assert.match(e.caixa().title,/^Vale para o código dg115 em todas as tags\.$/);
+  await e.abre('dg115.ci');assert.equal(e.caixa().value,'C3 16.128');
+  // O kit tem o seu (a chave do kit, pelo código dele) e não muda a peça.
+  await e.abre('dg019.ra+a020.ra');assert.equal(e.caixa().value,'');
+  await e.change(e.caixa(),'F105 kit');
+  assert.deepEqual(e.puts().at(-1),['/api/produto-regras/dg019.ra%2Ba020.ra?linha=L19&categoria=Celular+Kit',{produto_modelo_fabricante:'F105 kit'}]);
+  assert.equal(e.banco['dg019+a020'],'F105 kit');
+  await e.abre('dg019.ra');assert.equal(e.caixa().value,'');
+  // Serviço: a caixa aparece (todo tipo de produto); Fotos medidas não, Fotos salvado sim.
+  const srv=await fabricanteEditor(fullProduct({sku:'srv.1',name:'Conserto',kind:'service',price_table:null}),{regras:{'srv.1':{...regrasVazias,sku:'srv.1',sku_base:'srv.1'}},midias:{'srv.1':midiasM126('srv.1','srv.1')}});
+  assert.ok(srv.caixa());assert.equal(srv.caixa().disabled,false);
+  assert.equal(srv.document.querySelector('[data-campo=fotos_medidas]'),null);
+  assert.ok(srv.document.querySelector('[data-product-section=characteristics] [data-campo=fotos_salvado] .p2-midia'));
 });
 
 test('product editing sends metadata with the current version and preserves GTIN as text',async()=>{

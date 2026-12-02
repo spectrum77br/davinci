@@ -111,9 +111,13 @@ function p2AskStructureReason(){
 // | Cor | Formato | Código (SKU) | Situação, e o CERTIFICADO a EAN | Certificado | Modelo do
 // certificado | Número | Validade | Garantia (meses): o "Modelo" virou "Modelo do certificado" e foi
 // para depois do Certificado.
+// M-251 (02/12/2026): a 1ª linha passa a Nome (2 colunas da grade) | Composição | Produto modelo | Produto
+// modelo fabricante | Cor | Formato | Código (SKU) | Situação. "Fotos medidas" sai da faixa do título
+// DIMENSÕES (o título e o traço continuam na altura dos do CERTIFICADO e as caixas não saem do lugar) e
+// vira a 4ª caixa de Características, depois de "Fotos salvado" (product-characteristics.js).
 const productHeadLayout=[
- [{campos:['nome','composicao','produto_modelo','cor','formato','codigo','situacao']}],
- [{grupo:'certificado',titulo:'CERTIFICADO',campos:['ean','certificado','modelo','numero','validade','garantia']},{grupo:'dimensoes',titulo:'DIMENSÕES',campos:['comprimento','largura','altura','peso'],cabeca:'fotos_medidas'}],
+ [{campos:['nome','composicao','produto_modelo','produto_modelo_fabricante','cor','formato','codigo','situacao']}],
+ [{grupo:'certificado',titulo:'CERTIFICADO',campos:['ean','certificado','modelo','numero','validade','garantia']},{grupo:'dimensoes',titulo:'DIMENSÕES',campos:['comprimento','largura','altura','peso']}],
  [{grupo:'venda',titulo:'VENDA',campos:['centro_custo','categoria','categoria_venda','tag_envio','condicao','custo','condicao_especial','duimp_padrao']}],
 ];
 const productCell=(campo,cells)=>`<div class="product-head-cell" data-campo="${campo}">${cells[campo]||''}</div>`;
@@ -251,6 +255,30 @@ function productEanInput(product){
  const e=productEanState(product),title=e.titulo?` title="${esc(e.titulo)}"`:'';
  return `<label class="p2-regra"${title}>EAN<input data-p2-ean inputmode="numeric" maxlength="20" autocomplete="off" aria-label="EAN" value="${esc(e.value)}" placeholder="${esc(e.placeholder)}"${title}${e.disabled?' disabled':''}${e.busy?' aria-busy="true"':''}></label>`;
 }
+// M-251 (02/12/2026): "Produto modelo fabricante" (1ª linha, entre Produto modelo e Cor), no molde do
+// Modelo digitado da M-142: caixa de texto igual às vizinhas (até 60 letras, em todo tipo de produto) com
+// o produto_modelo_fabricante do DaVinci (GET /api/produto-regras: pelo código sem a tag, em todas as
+// tags; o kit tem o seu). Vazia, mostra em cinza (placeholder) o china.modelo do mesmo GET, como vem (só
+// malas têm; sem ele, em branco): é só sugestão — sair sem digitar não grava; o digitado vale por cima,
+// mesmo igual a ela. Grava ao sair da caixa ou com Enter (saveProductFabricante). Digitável no modo
+// Consulta (classe p2-regra), sem name (fora do "Salvar produto") e sem deixar o cadastro "sujo"
+// (productSavesApart). Trava (fundo cinza) como o Produto modelo: quem não é administrador ("Só o
+// administrador altera."), carregando ou sem ler do DaVinci; NÃO depende do centro de custo. DaVinci de
+// antes (GET sem a chave): travada, sem erro. A dica também no rótulo (a caixa travada não recebe o mouse
+// no modo Consulta).
+const productFabricanteSaving=new Set();
+function productFabricanteState(product){
+ const {d,busy,lock}=productMenuInfo(product);
+ if(!d)return {value:'',placeholder:busy?'…':'',titulo:lock,disabled:true,busy};
+ if(!Object.hasOwn(d,'produto_modelo_fabricante'))return {value:'',placeholder:'',titulo:'',disabled:true,busy:false};
+ const china=d.china&&typeof d.china==='object'&&d.china.modelo!=null?String(d.china.modelo):'';
+ const titulo=p2Juntar(`Vale para o código ${d.sku_base} em todas as tags.${china?' Em branco, mostra em cinza o modelo da Importação (só sugestão: não grava).':''}`,lock);
+ return {value:String(d.produto_modelo_fabricante??''),placeholder:china,titulo,disabled:!!lock,busy:productFabricanteSaving.has(product.sku)};
+}
+function productFabricanteInput(product){
+ const f=productFabricanteState(product),title=f.titulo?` title="${esc(f.titulo)}"`:'';
+ return `<label class="p2-regra"${title}>Produto modelo fabricante<input data-p2-fabricante maxlength="60" autocomplete="off" aria-label="Produto modelo fabricante" value="${esc(f.value)}" placeholder="${esc(f.placeholder)}"${title}${f.disabled?' disabled':''}${f.busy?' aria-busy="true"':''}></label>`;
+}
 // M-187: Garantia (meses), só leitura: a da linha (inteiro: "12", "3", "0"); vazia sem linha ou sem
 // prazo. A dica diz de onde vem (a linha, o certificado que tem garantia, ou sem linha).
 const p2Meses=v=>v===null||v===undefined||v===''||!Number.isFinite(Number(v))?'':String(Math.trunc(Number(v)));
@@ -277,17 +305,19 @@ function productReferenceCells(product){
   numero:read('Número',d?c?.numero:t.certificate_number,daCert),
   validade:read('Validade',d?c?.validade:t.certificate_valid_until,daCert),
   garantia:`<label title="${esc(g.titulo)}">Garantia (meses)<input value="${esc(g.value)}" disabled title="${esc(g.titulo)}"></label>`,
+  // M-251: fica na 1ª linha, mas é digitável como o EAN e o Modelo e renova junto com eles.
+  produto_modelo_fabricante:productFabricanteInput(product),
  };
 }
-// Põe no EAN, no Modelo, no Número, na Validade e na Garantia o que o DaVinci tem agora. O EAN ou o
-// Modelo em que a pessoa está digitando (ou que está gravando) não muda, a não ser o que acabou de
-// gravar (`gravou`: 'ean' ou 'modelo').
-const P2_DIGITAVEIS={ean:['[data-p2-ean]',productEanSaving],modelo:['[data-p2-modelo]',productModeloSaving]};
+// Põe no EAN, no Modelo, no Número, na Validade e na Garantia (M-251: e no Produto modelo fabricante) o
+// que o DaVinci tem agora. A caixa digitável em que a pessoa está digitando (ou que está gravando) não
+// muda, a não ser a que acabou de gravar (`gravou`: 'ean', 'modelo' ou 'produto_modelo_fabricante').
+const P2_DIGITAVEIS={ean:['[data-p2-ean]',productEanSaving],modelo:['[data-p2-modelo]',productModeloSaving],produto_modelo_fabricante:['[data-p2-fabricante]',productFabricanteSaving]};
 function refreshProductReferenceCells(gravou=''){
  const form=document.getElementById('product-edit-form'),product=state?.products?.find(p=>p.sku===editingProduct);
  if(!form||!product)return;
  const cells=productReferenceCells(product);
- for(const campo of ['ean','modelo','numero','validade','garantia']){
+ for(const campo of ['ean','modelo','numero','validade','garantia','produto_modelo_fabricante']){
   const box=form.querySelector(`[data-campo=${campo}]`);if(!box)continue;
   const dig=P2_DIGITAVEIS[campo];
   if(dig&&campo!==gravou&&(dig[1].has(product.sku)||document.activeElement===box.querySelector(dig[0])))continue;
@@ -313,6 +343,26 @@ document.addEventListener('keydown',e=>{
  const input=e.target.closest?.('[data-p2-modelo]');if(!input)return;
  if(e.key==='Enter'){e.preventDefault();input.blur();}
  if(e.key==='Escape'){const d=productRulesData[editingProduct]?.data;if(d&&!productModeloSaving.has(editingProduct)){input.value=String(d.modelo_efetivo??'');p2Remarcar(input);}input.blur();}
+});
+// M-251: grava o Produto modelo fabricante ao sair da caixa (Enter sai da caixa): PUT só com essa chave e
+// só quando mudou (fora os espaços das pontas); em branco manda null (apaga, e o cinza volta). Recusa do
+// DaVinci: a mensagem dele, em vermelho, e a caixa volta ao guardado.
+function saveProductFabricante(input){
+ const sku=editingProduct,kept=productRulesData[sku];
+ if(kept?.state!=='ok'||!kept.data.pode_editar||!Object.hasOwn(kept.data,'produto_modelo_fabricante')||productFabricanteSaving.has(sku))return;
+ const d=kept.data,guardado=String(d.produto_modelo_fabricante??''),typed=input.value.trim();
+ if(typed===guardado){input.value=guardado;return;}
+ productFabricanteSaving.add(sku);input.setAttribute('aria-busy','true');
+ rulesRequest('PUT',rulesUrl(sku),{produto_modelo_fabricante:typed||null})
+  .then(data=>{productRulesData[sku]={state:'ok',data};const v=data.produto_modelo_fabricante;message(v?`Produto modelo fabricante de ${data.sku_base}: ${v}.`:`Produto modelo fabricante de ${data.sku_base} apagado.`);})
+  .catch(e=>message(e.message,true))
+  .finally(()=>{productFabricanteSaving.delete(sku);if(editingProduct===sku)refreshProductReferenceCells('produto_modelo_fabricante');});
+}
+document.addEventListener('change',e=>{const input=e.target.closest?.('[data-p2-fabricante]');if(input)saveProductFabricante(input);});
+document.addEventListener('keydown',e=>{
+ const input=e.target.closest?.('[data-p2-fabricante]');if(!input)return;
+ if(e.key==='Enter'){e.preventDefault();input.blur();}
+ if(e.key==='Escape'){const d=productRulesData[editingProduct]?.data;if(d&&!productFabricanteSaving.has(editingProduct))input.value=String(d.produto_modelo_fabricante??'');input.blur();}
 });
 // M-186: grava o EAN ao sair da caixa (só quando mudou). A tela confere antes (p2EanLimpo): recusado, a
 // caixa volta ao que era e o motivo aparece em vermelho, sem chamar o DaVinci.
@@ -509,15 +559,17 @@ function productQuadroSelo(product,quadro){
  const url=safeFolderUrl(p.fotos_url);
  return url&&label.tone!=='vazio'?`<a class="p2-midia is-${label.tone}" href="${esc(url)}" target="_blank" rel="noopener noreferrer" title="Abrir a pasta">${text}</a>`:none;
 }
-// "Fotos medidas" mora na linha do título DIMENSÕES (o grupo não existe no serviço).
-const productQuadroMedidas=product=>product.kind==='service'?'':`<label class="p2-midia-titulo">Fotos medidas${productQuadroSelo(product,'medidas')}</label>`;
+// M-251 (02/12/2026): "Fotos medidas" saiu da linha do título DIMENSÕES e é a 4ª caixa de Características,
+// depois de "Fotos salvado", igual às vizinhas (p2-midia-cell). No serviço continua sem aparecer (vazio:
+// a caixa nem entra na aba; Fotos salvado aparece).
+const productQuadroMedidas=product=>product.kind==='service'?'':`<label class="p2-midia-cell">Fotos medidas${productQuadroSelo(product,'medidas')}</label>`;
 function productMediaCells(product){
- return {fotos:`<label class="p2-midia-cell">Fotos${productMediaSelo(product,'fotos')}</label>`,embalagem:`<label class="p2-midia-cell">Embalagem${productMediaSelo(product,'embalagens')}</label>`,fotos_salvado:`<label class="p2-midia-cell">Fotos salvado${productQuadroSelo(product,'salvado')}</label>`};
+ return {fotos:`<label class="p2-midia-cell">Fotos${productMediaSelo(product,'fotos')}</label>`,embalagem:`<label class="p2-midia-cell">Embalagem${productMediaSelo(product,'embalagens')}</label>`,fotos_salvado:`<label class="p2-midia-cell">Fotos salvado${productQuadroSelo(product,'salvado')}</label>`,fotos_medidas:productQuadroMedidas(product)};
 }
 function refreshProductMediaCells(){
  const form=document.getElementById('product-edit-form'),product=state?.products?.find(p=>p.sku===editingProduct);
  if(!form||!product)return;
- const cells={...productMediaCells(product),fotos_medidas:productQuadroMedidas(product)};
+ const cells=productMediaCells(product);
  for(const campo of ['fotos','embalagem','fotos_salvado','fotos_medidas']){const box=form.querySelector(`[data-campo=${campo}]`);if(box)box.innerHTML=cells[campo];}
 }
 document.addEventListener('click',e=>{
@@ -1296,7 +1348,6 @@ function productDetailsForm(){
   ...productRulesCells(product),
   custo:productCostCell(product,consulta),
   ...menus,
-  fotos_medidas:productQuadroMedidas(product),
  };
  // M-110 (27/11/2026): sem a frase do rodapé ("Pedidos registrados preservam…"); fora do modo Consulta
  // o botão de salvar de baixo continua.

@@ -75,6 +75,12 @@ Composição ESCOLHIDA e o Produto modelo do produto (nomes dos tipos "Composiç
 Cadastros › Produtos, do centro de custo que vale no produto; a rota confere). FK RESTRICT: em uso
 não sai de Cadastros. Sem composição escolhida, vale a reconhecida pelo código, calculada na hora
 (services/produto_composicao) e nunca gravada aqui.
+
+M-250 (02/12/2026, migration 0546): `produto_regras.produto_modelo_fabricante`, o "Produto modelo
+fabricante" digitado no cadastro do Produtos 2 (texto livre, até 60 letras, sem os espaços das
+pontas; vazio = NULL). Só o administrador grava (PUT /api/produto-regras/{sku}). NÃO é o Produto
+modelo (`produto_modelo_id`, o menu de Cadastros), nem o Modelo do certificado, nem o modelo da
+China da Importação (`china.modelo`, só leitura): nada é copiado de lá.
 """
 
 from datetime import date, datetime
@@ -129,6 +135,9 @@ def check_medida_anuncio(coluna: str) -> str:
 # M-142 (migration 0525): o Modelo digitado (até 120 letras, como cabe numa etiqueta/nota com folga;
 # o modelo das certificações é texto livre e o maior de hoje tem 11).
 MODELO_MAX = 120
+# M-250 (migration 0546): o Produto modelo fabricante digitado (até 60 letras, sem contar os espaços
+# das pontas, que a rota tira).
+PRODUTO_MODELO_FABRICANTE_MAX = 60
 # M-186 (migration 0533): o EAN digitado, só algarismos (8, 12, 13 ou 14; GTIN-8/12/13/14). A rota
 # confere o dígito verificador; o CHECK só garante o formato. FIXO: a migration 0533 escreve o mesmo
 # texto.
@@ -226,6 +235,11 @@ class ProdutoRegra(Base):
         ForeignKey("produto_cadastros.id", ondelete="RESTRICT"),
         nullable=True,
         index=True,
+    )
+    # M-250 (migration 0546): o Produto modelo fabricante, texto livre digitado no cadastro (vazio =
+    # NULL). Não é o Produto modelo acima nem o modelo da China da Importação (nada é copiado).
+    produto_modelo_fabricante: Mapped[str | None] = mapped_column(
+        String(PRODUTO_MODELO_FABRICANTE_MAX), nullable=True
     )
 
 

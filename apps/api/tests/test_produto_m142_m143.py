@@ -788,8 +788,9 @@ async def test_migration_0525_sobe_igual_ao_modelo_vazia_e_desce(db: AsyncSessio
         )
     )
     await db.execute(text(f'ALTER TABLE "{rascunho}".produto_regras DROP COLUMN modelo'))
-    # As colunas da 0539 (M-210: composicao_id, produto_modelo_id) vêm depois desta migration.
-    for coluna in ("composicao_id", "produto_modelo_id"):
+    # As colunas da 0539 (M-210: composicao_id, produto_modelo_id) e a da 0546 (M-250, 02/12/2026:
+    # produto_modelo_fabricante, que também tem "modelo" no nome) vêm depois desta migration.
+    for coluna in ("composicao_id", "produto_modelo_id", "produto_modelo_fabricante"):
         await db.execute(text(f'ALTER TABLE "{rascunho}".produto_regras DROP COLUMN {coluna}'))
     await db.execute(
         text(

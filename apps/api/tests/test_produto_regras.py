@@ -480,8 +480,9 @@ async def test_migration_0516_view_igual_com_tabela_vazia_e_produto_na_frente(db
             # (M-107: produto_regras.cor_id), com FK e índice, da 0523 (M-124: as medidas do
             # anúncio, com CHECK), da 0525 (M-142: produto_regras.modelo), da 0526 (M-143:
             # produto_regras.categoria_venda_id, com FK e índice), da 0533 (M-186:
-            # produto_regras.ean, com CHECK) e da 0539 (M-210: composicao_id e produto_modelo_id,
-            # com FK e índice), que não são desta migration: ficam de fora da comparação.
+            # produto_regras.ean, com CHECK), da 0539 (M-210: composicao_id e produto_modelo_id,
+            # com FK e índice) e da 0546 (M-250, 02/12/2026: produto_modelo_fabricante), que não
+            # são desta migration: ficam de fora da comparação.
             modelo = {
                 k: [
                     x
@@ -495,6 +496,7 @@ async def test_migration_0516_view_igual_com_tabela_vazia_e_produto_na_frente(db
                     and "_ean'" not in str(x)
                     and "composicao_id" not in str(x)
                     and "produto_modelo_id" not in str(x)
+                    and "produto_modelo_fabricante" not in str(x)
                 ]
                 for k, v in (await _estrutura(db, TEST_SCHEMA, tabela)).items()
             }
@@ -708,6 +710,8 @@ async def test_put_recusa_valor_fora_da_regra(client, auth_as, cenario, db: Asyn
         ({"duimp_padrao": "duimp 1 | duimp 2"}, "duimp_padrao_sem_barra"),
         ({"duimp_padrao": "x" * 76}, "duimp_padrao_muito_longo"),
         ({"preco": 10}, "campo_desconhecido"),
+        # M-250 (02/12/2026): só a chave produto_modelo_fabricante entrou; a parecida continua fora.
+        ({"modelo_fabricante": "x"}, "campo_desconhecido"),
     ]
     for corpo, code in casos:
         r = await _put(client, "dg019.ra", **corpo)

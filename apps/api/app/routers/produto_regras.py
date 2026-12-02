@@ -109,6 +109,17 @@ M-210 (01/12/2026, migration 0539): a COMPOSIÇÃO e o PRODUTO MODELO do produto
   produto sem certificado fica vazio (services/produto_certificado.modelo_do_produto). O `modelo`
   DIGITADO continua no GET e no PUT.
 
+M-250 (02/12/2026, migration 0546): o PRODUTO MODELO FABRICANTE (`produto_modelo_fabricante`),
+texto livre pela mesma chave sku_base (vale para o código em todas as tags; o kit tem o seu). O GET
+e a resposta do PUT devolvem o texto guardado (null sem texto ou sem registro); o PUT grava a chave
+(texto ou null), só administrador, com Histórico, como a Cor: sem os espaços das pontas; vazio, só
+espaços ou null apagam; até 60 letras (mais: 400 `produto_modelo_fabricante_invalido`, "O texto
+pode ter até 60 letras.", nada gravado); o que não é texto nem null é recusado do mesmo jeito, e
+também quebra de linha, tabulação ou outro caractere de controle no meio ("O texto não pode ter
+quebra de linha nem tabulação.", o critério do Modelo digitado). Não
+é o Produto modelo (menu), nem o Modelo do certificado, nem o `china.modelo` da Importação (que
+continua como está; nada é copiado de lá). A lista (POST /lista) e o Excel não o têm.
+
 M-114…M-116 (27/11/2026): POST /api/produto-regras/lista — o que a LISTA do Produtos 2 mostra de
 todos os produtos numa chamada só (Cor, Centro de custo, Categoria de venda, Margem mínima,
 Condição especial, Foto, Embalagem), com as mesmas regras do cadastro (services/produto_regras.
@@ -149,7 +160,12 @@ from app.models import (
     UserRole,
 )
 from app.models.produto_cadastro import CHAVE_CONDICAO, CHAVE_COR
-from app.models.produto_regras import MEDIDA_ANUNCIO_CASAS, MEDIDA_ANUNCIO_MAX, MEDIDAS_ANUNCIO
+from app.models.produto_regras import (
+    MEDIDA_ANUNCIO_CASAS,
+    MEDIDA_ANUNCIO_MAX,
+    MEDIDAS_ANUNCIO,
+    PRODUTO_MODELO_FABRICANTE_MAX,
+)
 from app.schemas.segments import _limpar_duimp_padrao
 from app.services import categorias_venda
 from app.services import nf_emissao_gerar as nf
@@ -273,6 +289,35 @@ def _medida(v: Any, campo: str) -> Decimal | None:
     if d > MEDIDA_ANUNCIO_MAX:
         raise _erro("medida_invalida", f"{nome}: o máximo é 9.999.999.")
     return d
+
+
+def _produto_modelo_fabricante(v: Any) -> str | None:
+    """M-250: o Produto modelo fabricante como a pessoa digitou, sem os espaços das pontas; vazio,
+    só espaços ou null → None (apaga). Até 60 letras sem contar as pontas; o que não é texto nem
+    null é recusado (400, nada gravado). 02/12/2026: caractere de controle no meio (quebra de linha,
+    tabulação, NUL…) também é recusado, com o mesmo critério do Modelo digitado (pc.limpar_modelo) —
+    o NUL virava erro 500 no Postgres."""
+    if v is None:
+        return None
+    if not isinstance(v, str):
+        raise _erro(
+            "produto_modelo_fabricante_invalido",
+            "O Produto modelo fabricante precisa ser um texto.",
+        )
+    texto = v.strip()
+    if not texto:
+        return None
+    if pc._CONTROLE.search(texto):
+        raise _erro(
+            "produto_modelo_fabricante_invalido",
+            "O texto não pode ter quebra de linha nem tabulação.",
+        )
+    if len(texto) > PRODUTO_MODELO_FABRICANTE_MAX:
+        raise _erro(
+            "produto_modelo_fabricante_invalido",
+            f"O texto pode ter até {PRODUTO_MODELO_FABRICANTE_MAX} letras.",
+        )
+    return texto
 
 
 _MSG_CERTIFICADO = (
@@ -606,6 +651,9 @@ async def _saida(
         # principal (".pi"; None sem tag), para o menu escrever a estrutura das opções.
         **pcomp.campos(composicao, produto_modelo),
         "composicao_tag": composicao.tag,
+        # M-250: o Produto modelo fabricante digitado (None = vazio ou sem registro). Nunca o
+        # modelo da Importação (`china.modelo`, abaixo, que a tela mostra em cinza como sugestão).
+        "produto_modelo_fabricante": regra.produto_modelo_fabricante if regra else None,
         # M-124: as medidas do ANÚNCIO (cm e kg; None = vazio). A medida Real é a do ERP.
         **{c: _f(getattr(regra, c)) if regra else None for c in MEDIDAS_ANUNCIO},
         # M-142: `modelo` = o DIGITADO (None = nada digitado); `modelo_efetivo` = o que a caixa
@@ -679,6 +727,7 @@ async def gravar(
         "ean",  # M-186
         "composicao_id",  # M-210
         "produto_modelo_id",  # M-210
+        "produto_modelo_fabricante",  # M-250
     }
     if sobra:
         raise _erro("campo_desconhecido", f"Campo que não existe aqui: {', '.join(sorted(sobra))}.")
@@ -717,6 +766,10 @@ async def gravar(
     for campo in MEDIDAS_ANUNCIO:  # M-124
         if campo in corpo:
             novos[campo] = _medida(corpo[campo], campo)
+    if "produto_modelo_fabricante" in corpo:  # M-250: texto livre; vazio apaga.
+        novos["produto_modelo_fabricante"] = _produto_modelo_fabricante(
+            corpo["produto_modelo_fabricante"]
+        )
     if "ean" in corpo:  # M-186: só os algarismos; vazio apaga o digitado.
         try:
             novos["ean"] = pe.limpar(corpo["ean"])

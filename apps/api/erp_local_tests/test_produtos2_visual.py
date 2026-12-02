@@ -228,7 +228,8 @@ def test_m112_grade_de_nove_colunas_com_os_grupos_e_quebra_em_quatro_e_dois():
     css = _css()
     for regra in (
         # M-211 (01/12/2026): o Nome com 3 colunas (eram 5): Composição e Produto modelo antes da Cor.
-        ".product-head-row>[data-campo=nome]{grid-column:span 3}",
+        # M-251 (02/12/2026): com 2, para o Produto modelo fabricante entrar entre Produto modelo e Cor.
+        ".product-head-row>[data-campo=nome]{grid-column:span 2}",
         ".product-head-row>.product-group[data-grupo=certificado]{grid-column:span 5}",
         ".product-head-row>.product-group[data-grupo=dimensoes]{grid-column:span 4}",
         ".product-head-row>.product-group[data-grupo=venda]{grid-column:1/-1}",
@@ -647,7 +648,8 @@ def test_m142_certificado_menu_de_480px_e_modelo_digitavel_no_modo_consulta():
 # 12px cinza à direita) e do Produto modelo no padrão. O comportamento está em ui.cjs.
 def test_m211_composicao_e_produto_modelo_na_linha_1_e_modelo_do_certificado_numa_linha_so():
     css = _css()
-    assert _regra(css, ".product-head-row>[data-campo=nome]") == "grid-column:span 3"
+    # M-251 (02/12/2026): o Nome passou a 2 colunas (test_m251_…).
+    assert _regra(css, ".product-head-row>[data-campo=nome]") == "grid-column:span 2"
     assert ".product-head-cell[data-campo=composicao],.product-head-cell[data-campo=produto_modelo],.product-head-cell[data-campo=cor]," in css
     assert _regra(css, ".product-group[data-grupo=certificado] [data-campo=modelo]>label") == "white-space:nowrap"
     assert (
@@ -659,19 +661,80 @@ def test_m211_composicao_e_produto_modelo_na_linha_1_e_modelo_do_certificado_num
     for parte in ("margin-left:auto", "monospace", "font-size:12px", "color:rgb(107,114,128)", "white-space:nowrap"):
         assert parte in estrutura, parte
     js = (STATIC / "product-details.js").read_text(encoding="utf-8")
-    assert "[{campos:['nome','composicao','produto_modelo','cor','formato','codigo','situacao']}]" in js
+    # M-251: + produto_modelo_fabricante entre produto_modelo e cor.
+    assert (
+        "[{campos:['nome','composicao','produto_modelo','produto_modelo_fabricante','cor','formato','codigo','situacao']}]"
+        in js
+    )
     caixa = js[js.index("function productModeloInput") :]
     assert "Modelo do certificado${m.semCert?'':' *'}" in caixa and 'aria-label="Modelo do certificado"' in caixa
 
 
-def test_m126_fotos_medidas_na_faixa_do_titulo_com_o_botao_de_fotos():
+def test_m126_m251_fotos_medidas_na_linha_de_caracteristicas_com_o_botao_de_fotos():
+    # M-251 (02/12/2026): "Fotos medidas" saiu da faixa do título DIMENSÕES e é a 4ª caixa de
+    # Características (p2-midia-cell, como Fotos salvado): as regras dela no título saíram (nada mais as
+    # usa) e a faixa dos títulos continua a mesma nos três grupos.
     css = _css()
-    assert _regra(css, ".product-group-head>[data-campo=fotos_medidas]") == "flex:none"
-    assert _regra(css, "#product-edit-form .product-group-head .p2-midia-titulo") == (
-        "display:flex;align-items:center;gap:8px;white-space:nowrap"
+    assert ".product-group-head>[data-campo=fotos_medidas]" not in css
+    assert "p2-midia-titulo" not in css
+    js = "".join(
+        (STATIC / f).read_text(encoding="utf-8")
+        for f in ("product-details.js", "product-characteristics.js")
+    )
+    assert "p2-midia-titulo" not in js and "cabeca:'fotos_medidas'" not in js
+    assert '`<label class="p2-midia-cell">Fotos medidas${' in js
+    assert (
+        _regra(css, ".p2-midia-cell") == "grid-template-rows:auto 28px;align-items:center;justify-items:start"
     )
     # O botão é o mesmo do quadro Fotos (28px, raio 8px, 12px/500).
     assert "min-width:5.5rem;height:28px;padding:0 10px;border:1px solid;border-radius:8px;" in css
+
+
+# M-251 (02/12/2026): a 1ª linha Nome (2 colunas) | Composição | Produto modelo | Produto modelo fabricante
+# | Cor | Formato | Código (SKU) | Situação. Em tela larga (1100px ou mais), o rótulo que não cabe quebra
+# entre palavras e as caixas continuam alinhadas (subgrade: a faixa do rótulo, com o texto embaixo, a da
+# caixa e a do "Trocar código"); abaixo de 1100px, as regras de sempre (4 por linha, o Nome na linha
+# inteira; a caixa nova aparece mesmo vazia, porque tem o rótulo). A caixa é da classe p2-regra: branca e
+# digitável no modo Consulta, cinza travada. Conferido também num Chrome de verdade (1100, 1440 e 1920px:
+# as 8 caixas da linha 1 na mesma altura, com o rótulo novo em 2 ou 3 linhas). O comportamento está em
+# ui.cjs.
+def test_m251_produto_modelo_fabricante_na_linha_1_com_as_caixas_alinhadas():
+    css = _css()
+    assert _regra(css, ".product-head-row>[data-campo=nome]") == "grid-column:span 2"
+    larga = css[css.index("@media(min-width:1100px){\n .product-head-row[data-linha=\"1\"]") :]
+    larga = larga[: larga.index("\n}")]
+    for regra in (
+        '.product-head-row[data-linha="1"]{row-gap:0}',
+        '.product-head-row[data-linha="1"]>.product-head-cell{display:grid;grid-row:span 3;'
+        "grid-template-rows:subgrid;grid-template-columns:minmax(0,1fr)}",
+        '.product-head-row[data-linha="1"]>.product-head-cell>label{grid-row:span 2;'
+        "grid-template-rows:subgrid;align-items:end}",
+        '.product-head-row[data-linha="1"]>.product-head-cell>:not(label){justify-self:start}',
+    ):
+        assert regra in larga, regra
+    # Abaixo de 1100px, as regras de hoje: nada da subgrade, o Nome na linha inteira, 4 e 2 por linha; a
+    # caixa vazia que some é a sem rótulo (:empty), e a nova sempre tem o rótulo.
+    estreita = css[css.index("@media(max-width:1099.98px){\n .product-head-row") :]
+    estreita = estreita[: estreita.index("}\n}") + 1]
+    assert "subgrid" not in estreita
+    assert ".product-head-row>[data-campo]:empty,.product-group-cells>[data-campo]:empty{display:none}" in estreita
+    assert css.count("subgrid") == 2
+    # Branca e digitável no modo Consulta; travada, cinza (as regras da p2-regra, sem cor nova).
+    assert (
+        "#product-edit-form.read-only .p2-regra input:not(:disabled){pointer-events:auto;background:#fff;color:#21314b}"
+        in css
+    )
+    assert ".p2-regra input:disabled{background:#f6f7f9;color:#4a5568}" in css
+    assert ".p2-regra input::placeholder{color:#9aa6b8}" in css
+    js = (STATIC / "product-details.js").read_text(encoding="utf-8")
+    caixa = js[js.index("function productFabricanteInput") :]
+    caixa = caixa[: caixa.index("\n}")]
+    assert '<label class="p2-regra"${title}>Produto modelo fabricante<input data-p2-fabricante maxlength="60"' in caixa
+    assert "name=" not in caixa, "fora do Salvar produto"
+    for texto in ("Bling", "bling"):
+        assert texto not in caixa
+    chars = (STATIC / "product-characteristics.js").read_text(encoding="utf-8")
+    assert "[data-p2-fabricante]" in chars[chars.index("const productSavesApart") :].split("\n")[0]
 
 
 # M-127/M-128 (28/11/2026): a coluna Condição na letra das outras (o comportamento está em ui.cjs) e o
