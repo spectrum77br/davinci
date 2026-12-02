@@ -1373,10 +1373,10 @@ async function principal() {
   {
     const js = trecho(setup, 'const motivoSemFoto = computed', 'const fotoInput = ref') + '\nreturn motivoSemFoto'
     const emVoo = { pode: false, codigo: 'envio_em_andamento', motivo: 'Há uma resposta sendo enviada nesta conversa.', max_anexos: 4 }
-    const motivo = ({ envioFoto = emVoo, fila = [], retencao = null, enviando = false, vale = true } = {}) => new Function(
-      'computed', 'detalhe', 'props', 'AVISO_SO_LEITURA', 'sellerCenterDe', 'bloqueioEnvio', 'envioFoto', 'painelCarregando', 'filaDaConversa', 'retencoes', 'MOTIVO_ANEXO_COM_FILA', 'filaVale', 'enviando', 'ERROS', 'bloqueioLegivel', 'motivoLegivel', js,
+    const motivo = ({ envioFoto = emVoo, fila = [], retencao = null, enviando = false, vale = true, email = false, bloqueio = '' } = {}) => new Function(
+      'computed', 'detalhe', 'props', 'AVISO_SO_LEITURA', 'sellerCenterDe', 'bloqueioEnvio', 'envioFoto', 'painelCarregando', 'filaDaConversa', 'retencoes', 'MOTIVO_ANEXO_COM_FILA', 'filaVale', 'enviando', 'ERROS', 'bloqueioLegivel', 'motivoLegivel', 'ehEmail', 'CODIGOS_CONFIRMAVEIS', js,
     )(
-      Vue.computed, Vue.ref({ conversa: { plataforma: 'shopee', somente_leitura: false } }), { canEdit: true, conversaId: 'A' }, '', () => null, Vue.ref(''), Vue.ref(envioFoto), Vue.ref(false), Vue.ref(fila), new Map(retencao ? [['A', retencao]] : []), F.MOTIVO_ANEXO_COM_FILA, Vue.ref(vale), Vue.ref(enviando), P.ERROS, (t) => t, (t) => t,
+      Vue.computed, Vue.ref({ conversa: { plataforma: 'shopee', somente_leitura: false } }), { canEdit: true, conversaId: 'A' }, '', () => null, Vue.ref(bloqueio), Vue.ref(envioFoto), Vue.ref(false), Vue.ref(fila), new Map(retencao ? [['A', retencao]] : []), F.MOTIVO_ANEXO_COM_FILA, Vue.ref(vale), Vue.ref(enviando), P.ERROS, (t) => t, (t) => t, Vue.ref(email), new Set(['remetente_nao_responde']),
     ).value
     assert.equal(motivo(), '', 'a fila esvaziou: o código velho não trava')
     assert.equal(motivo({ enviando: true }), P.ERROS.envio_em_andamento, 'com envio no ar nesta conversa, trava')
@@ -1385,6 +1385,12 @@ async function principal() {
     assert.equal(motivo({ fila: [{ id: 'fila:1' }], retencao: { tipo: 'anexo', motivo: 'x' } }), '', 'o texto esperando o reenvio deste anexo')
     assert.equal(motivo({ envioFoto: { pode: false, codigo: 'envio_desligado', motivo: 'y' } }), P.ERROS.envio_desligado, 'as outras travas continuam')
     assert.equal(motivo({ envioFoto: { pode: true, max_anexos: 4 } }), '')
+    // E-mail da ponte (02/12/2026): o anexo vai no e-mail da resposta — as travas são as do
+    // texto (`bloqueioEnvio`, a prévia do e-mail escolhido); a confirmável não trava.
+    assert.equal(motivo({ email: true, bloqueio: 'Mac desligado', envioFoto: { pode: true } }), 'Mac desligado')
+    assert.equal(motivo({ email: true, envioFoto: { pode: false, codigo: 'remetente_nao_responde', motivo: 'nao responder' } }), '')
+    assert.equal(motivo({ email: true, envioFoto: { pode: false, codigo: 'sem_codigo_conhecido', motivo: 'outra trava' } }), 'outra trava')
+    assert.equal(motivo({ envioFoto: { pode: false, codigo: 'remetente_nao_responde', motivo: 'nao responder' } }), 'nao responder', 'fora do e-mail, como sempre')
   }
 
   // Saiu da conta ou entrou outra pessoa, sem recarregar a página.

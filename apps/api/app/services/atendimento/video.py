@@ -231,6 +231,9 @@ def motivo_sem_video(conversa: AtendimentoConversa) -> str | None:
     sem_anexo = foto.motivo_sem_foto(conversa)
     if sem_anexo:
         return sem_anexo
+    if foto.e_email_da_ponte(conversa):
+        # 02/12/2026: no e-mail vão PDF e foto (o anexo da resposta); vídeo não.
+        return "No e-mail o vídeo não sai pelo DaVinci: anexe PDF ou foto (JPG/PNG)."
     par = (conversa.plataforma, conversa.canal)
     if par in CAIXAS_COM_VIDEO:
         return None

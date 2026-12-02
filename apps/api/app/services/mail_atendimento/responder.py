@@ -53,10 +53,13 @@ Texto (do cliente e o nosso) nunca vai para o log: só ids, estados e códigos.
 
 from __future__ import annotations
 
+import base64
 import html
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from typing import Any
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
@@ -737,16 +740,26 @@ async def enfileirar_resposta(
     confirmar: bool = False,
     confirmar_nao_responde: bool = False,
     mail_message_id: UUID | None = None,
+    anexos: Sequence[Any] = (),
+    nf_chave: str | None = None,
 ) -> AtendimentoMensagem:
     """A resposta na FILA da Central: travas, mensagem `enviando` + job + ligação.
 
     Commita uma vez (tudo junto). Recusa = `EnvioRecusado` (nada gravado; a
     trava da conversa solta na hora). Quem envia é o Mac.
+
+    `anexos` (02/12/2026, o PDF da etiqueta de devolução): as `foto.Foto` já
+    conferidas pela rota (PDF, JPG ou PNG) — vão NO MESMO e-mail, no job da
+    fila (`attachments`, o formato do compositor da Central), com o texto da
+    pessoa. A linha vira `arquivo` (PDF) ou `imagem`, com a marca de cada um
+    (`payload.foto`/`fotos`, a trava de repetida) e a chave da NF do botão
+    "NF" (`payload.nf`). Sem anexo, a resposta de sempre.
     """
     from app.services.atendimento import enviar
 
     if user is None or origem == ORIGEM_IA:
         raise enviar.EnvioRecusado(enviar.RECUSA_AUTO_DESLIGADO, MOTIVO_IA)
+    arquivos = _conferir_anexos(anexos)
     # O chamado do SITE por quem não é admin (01/12/2026, `atendimento_sites`): só
     # com a permissão de editar, só das marcas dos 4 sites e só com TODO e-mail
     # recebido do chamado no SAC/Laudo (o banco) — a caixa Admin nunca.
@@ -777,19 +790,34 @@ async def enfileirar_resposta(
         if recusa_site is not None:
             raise enviar.EnvioRecusado(enviar.RECUSA_SOMENTE_LEITURA, recusa_site)
         rascunho = await enviar._rascunho_da_conversa(session, conversa, rascunho_id)
-        await enviar._conferir_repetido(session, conversa, normalizado)
+        if arquivos:
+            # Com anexo, a repetida é a do ARQUIVO (como a foto do ML): o mesmo
+            # texto com o PDF que faltou na primeira resposta pode sair.
+            for f in arquivos:
+                await enviar._conferir_foto_repetida(session, conversa, f.sha256)
+        else:
+            await enviar._conferir_repetido(session, conversa, normalizado)
         if ultima_vista_id is not None and not confirmar:
             await enviar._conferir_mudou(session, conversa, ultima_vista_id)
         await enviar.aposentar_envios_presos(session, conversa_id=conversa.id)
+        marcas = [{"sha256": f.sha256, "mime": f.mime, "bytes": f.tamanho} for f in arquivos]
         mensagem = AtendimentoMensagem(
             conversa_id=conversa.id,
             externo_id=None,
             autor=AUTOR_LOJA,
             origem=origem,
             autor_user_id=user.id,
-            tipo="texto",
+            tipo=_tipo_da_linha(arquivos),
             texto=normalizado,
-            anexos=[],
+            anexos=[
+                {
+                    "tipo": "arquivo" if f.mime == PDF else "imagem",
+                    "nome": f.nome,
+                    "mime": f.mime,
+                    "tamanho": f.tamanho,
+                }
+                for f in arquivos
+            ],
             enviada_em=None,
             status=MSG_ENVIANDO,
             rascunho_id=rascunho.id if rascunho is not None else None,
@@ -800,7 +828,11 @@ async def enfileirar_resposta(
                     "assunto": p.assunto,
                     "message_id": str(p.message.id),
                     "modo": p.modo,
-                }
+                },
+                **({"foto": marcas[0]} if marcas else {}),
+                **({"fotos": marcas} if len(marcas) > 1 else {}),
+                # A NF do botão "NF": o agente nunca a repete (`nf_automatica.ja_enviada`).
+                **({"nf": {"chave": nf_chave, "automatica": False}} if nf_chave else {}),
             },
         )
         await session.flush()
@@ -829,6 +861,15 @@ async def enfileirar_resposta(
                 form_recipient=p.para if p.formulario else None,
                 subject_tag=p.tag,
                 html=p.corpo_html(normalizado),
+                attachments=[
+                    {
+                        "filename": f.nome,
+                        "content_type": f.mime,
+                        "data_base64": base64.b64encode(f.conteudo).decode("ascii"),
+                    }
+                    for f in arquivos
+                ]
+                or None,
             )
         except mail_central.MailError as erro:
             if erro.code == "reply_already_pending":
@@ -865,8 +906,61 @@ async def enfileirar_resposta(
         mensagem_id=str(mensagem.id),
         job_id=str(job.id),
         modo=p.modo,
+        anexos=len(arquivos),
+        bytes=sum(f.tamanho for f in arquivos),
     )
     return mensagem
+
+
+# ── O anexo da resposta (02/12/2026) ──────────────────────────────────────
+
+PDF = "application/pdf"  # o mesmo de `foto.PDF` (sem importar o módulo aqui em cima)
+MOTIVO_ANEXO_VIDEO = "No e-mail o vídeo não sai pelo DaVinci: anexe PDF ou foto (JPG/PNG)."
+
+
+def _conferir_anexos(anexos: Sequence[Any]) -> list[Any]:
+    """Os arquivos da resposta, conferidos: PDF/JPG/PNG, quantos e quanto somam.
+
+    A rota já conferiu cada um (`foto.validar_foto`: os bytes, o PDF abre,
+    10 MB); aqui o que é do e-mail: vídeo não, até `MAX_ANEXOS_NUMA_MENSAGEM`,
+    nenhum repetido e o total até `MAX_BYTES_EMAIL_PONTE` (o do compositor).
+    """
+    from app.services.atendimento import enviar
+    from app.services.atendimento import foto as foto_mod
+
+    arquivos = list(anexos or ())
+    if not arquivos:
+        return []
+    if any(not isinstance(f, foto_mod.Foto) for f in arquivos):
+        raise enviar.EnvioRecusado(enviar.RECUSA_FOTO_INVALIDA, MOTIVO_ANEXO_VIDEO)
+    if any(f.mime not in foto_mod.TIPOS_ACEITOS for f in arquivos):
+        raise enviar.EnvioRecusado(
+            enviar.RECUSA_FOTO_INVALIDA, "No e-mail vão PDF e foto (JPG ou PNG)."
+        )
+    if len(arquivos) > foto_mod.MAX_ANEXOS_NUMA_MENSAGEM:
+        raise enviar.EnvioRecusado(
+            enviar.RECUSA_FOTO_INVALIDA,
+            f"Cabem até {foto_mod.MAX_ANEXOS_NUMA_MENSAGEM} anexos num e-mail.",
+        )
+    if len({f.sha256 for f in arquivos}) < len(arquivos):
+        raise enviar.EnvioRecusado(
+            enviar.RECUSA_FOTO_INVALIDA, "O mesmo arquivo foi anexado duas vezes — tire o repetido."
+        )
+    total = sum(f.tamanho for f in arquivos)
+    if total > foto_mod.MAX_BYTES_EMAIL_PONTE:
+        raise enviar.EnvioRecusado(
+            enviar.RECUSA_FOTO_INVALIDA,
+            f"Os anexos juntos passam de {foto_mod.MAX_BYTES_EMAIL_PONTE // (1024 * 1024)} MB "
+            "— mande menos ou menores.",
+        )
+    return arquivos
+
+
+def _tipo_da_linha(arquivos: Sequence[Any]) -> str:
+    """`arquivo` com PDF, `imagem` só com fotos, `texto` sem anexo."""
+    if not arquivos:
+        return "texto"
+    return "arquivo" if any(f.mime == PDF for f in arquivos) else "imagem"
 
 
 # ── A fila viva (o `enviar` não aposenta) e a conferência por pessoa ──────

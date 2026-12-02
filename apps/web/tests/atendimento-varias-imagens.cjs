@@ -71,7 +71,7 @@ class FD {
 
 // A caixa oferece o "anexar" à foto da oferta de troca (03/11/2026): o provide.
 const CHAVE_ANEXAR = Symbol('anexarNaCaixa')
-function montar({ envio, respostas = [], confirmar = true, modo = 'responder' }) {
+function montar({ envio, respostas = [], confirmar = true, modo = 'responder', email = false }) {
   const chamadas = []
   const providos = new Map()
   const fins = []
@@ -87,7 +87,8 @@ function montar({ envio, respostas = [], confirmar = true, modo = 'responder' })
   }
   const nomes = ['ref', 'computed', 'onBeforeUnmount', 'envioFoto', 'motivoSemFoto', 'MAX_FOTO', 'TIPOS_FOTO', 'escolherAnexos', 'toasts', 'modoCaixa', 'respondePorOutra', 'canalExterno', 'props', 'detalhe',
     'tituloDaNf', 'painelCarregando', 'LEGENDA_NF', 'erroDaApi', 'api', 'destinosReclamacao', 'destinoCaixa', 'rolarProFim', 'erroEnvioLegivel', 'statusDoErro', 'ultimaVista', 'RE_UUID', 'aberta', 'enviandoIds', 'envioSimulado', 'carregar', 'confirm', 'FormData',
-    'provide', 'CHAVE_ANEXAR_NA_CAIXA', 'fimDoEnvioDeAnexos', 'andarFila', 'opcoesDeVideo', 'ehVideoArquivo']
+    'provide', 'CHAVE_ANEXAR_NA_CAIXA', 'fimDoEnvioDeAnexos', 'andarFila', 'opcoesDeVideo', 'ehVideoArquivo',
+    'ehEmail', 'extrasDoEmail', 'CODIGOS_CONFIRMAVEIS']
   const valores = [Vue.ref, Vue.computed, () => {}, Vue.ref({ pode: true, max_bytes: 10 * 1024 * 1024, ...envio }), Vue.ref(''), 10 * 1024 * 1024, TIPOS, C.escolherAnexos,
     { success: (t) => toasts.ok.push(t), error: (t, l) => toasts.erro.push([t, l]), warning: (t, l) => toasts.aviso.push([t, l]) },
     Vue.ref(modo), Vue.ref(false), Vue.ref(false), { canEdit: true, flags: null }, detalhe,
@@ -96,13 +97,40 @@ function montar({ envio, respostas = [], confirmar = true, modo = 'responder' })
     api, Vue.ref([]), Vue.ref(''), () => {}, (e) => `recusou: ${e}`, (e) => e?.status ?? null,
     (d) => d.mensagens[d.mensagens.length - 1].id, /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
     (id) => id === 'c1', new Set(), () => false, async () => {}, () => confirmar, FD,
-    (k, v) => providos.set(k, v), CHAVE_ANEXAR, (_, __, resultado) => fins.push(resultado), () => { andou++ }, C.opcoesDeVideo, C.ehVideoArquivo]
+    (k, v) => providos.set(k, v), CHAVE_ANEXAR, (_, __, resultado) => fins.push(resultado), () => { andou++ }, C.opcoesDeVideo, C.ehVideoArquivo,
+    // E-mail da ponte (02/12/2026): qual e-mail responder e o "enviar mesmo assim", como no texto.
+    Vue.ref(email), (confirmarNaoResponde) => ({ ...(email ? { mail_message_id: 'mail-1' } : {}), ...(confirmarNaoResponde ? { confirmar_nao_responde: true } : {}) }),
+    new Set(['remetente_nao_responde'])]
   const t = new Function(...nomes, js)(...valores)
   return { t, chamadas, toasts, detalhe, providos, fins, andou: () => andou }
 }
 const fotos = (n) => Array.from({ length: n }, (_, i) => ({ name: `f${i + 1}.jpg`, type: 'image/jpeg', size: 500 + i, lastModified: i }))
 
 async function principal() {
+  // E-mail da ponte (02/12/2026): o PDF vai NO e-mail da resposta — um POST com o
+  // texto, o e-mail escolhido; o "não responder" pergunta e reenvia confirmando.
+  {
+    const pdf = { name: 'etiqueta.pdf', type: 'application/pdf', size: 900, lastModified: 1 }
+    const erro = { data: { detail: { code: 'remetente_nao_responde', detail: 'É um endereço não responder.' } }, status: 409 }
+    const m = montar({ email: true, envio: { max_anexos: 5, numa_mensagem: true, legenda_obrigatoria: true, legenda_permitida: true }, respostas: [{ erro }, { status: 'enviando' }] })
+    m.t.adicionarAnexos([pdf])
+    m.t.legendaFoto.value = 'Segue a etiqueta.'
+    await m.t.enviarFoto()
+    assert.equal(m.chamadas.length, 2, 'perguntou e mandou de novo, confirmando')
+    assert.deepEqual(m.chamadas[0].fd.todos('arquivo'), ['etiqueta.pdf'])
+    assert.equal(m.chamadas[0].fd.um('legenda'), 'Segue a etiqueta.')
+    assert.equal(m.chamadas[0].fd.um('mail_message_id'), 'mail-1')
+    assert.equal(m.chamadas[0].fd.um('confirmar_nao_responde'), undefined)
+    assert.equal(m.chamadas[1].fd.um('confirmar_nao_responde'), 'true')
+    assert.equal(m.t.anexos.value.length, 0, 'saiu: a lista some')
+  }
+  // Fora do e-mail, nada disso vai no POST.
+  {
+    const m = montar({ envio: { max_anexos: 10, numa_mensagem: false } })
+    m.t.adicionarAnexos(fotos(1))
+    await m.t.enviarFoto()
+    assert.equal(m.chamadas[0].fd.um('mail_message_id'), undefined)
+  }
   // Shopee (chat): 3 imagens → 3 POSTs, UMA por vez, na ordem; a próxima vai
   // com a última que saiu como "vista" (senão o servidor recusaria
   // `conversa_mudou` pela imagem anterior).

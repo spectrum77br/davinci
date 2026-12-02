@@ -3197,6 +3197,12 @@ const motivoSemFoto = computed(() => {
   // Texto na fila: o anexo sai pelo caminho dele, sem fila, e passaria na frente. A
   // não ser que o texto esteja esperando justamente este anexo: aí a ordem é essa.
   if (filaDaConversa.value.length && retencoes.get(props.conversaId)?.tipo !== 'anexo') return MOTIVO_ANEXO_COM_FILA
+  // E-mail da ponte (02/12/2026): o anexo vai NO e-mail da resposta — as travas são as
+  // do texto (a prévia do e-mail escolhido); as confirmáveis perguntam no envio.
+  if (ehEmail.value) {
+    if (bloqueioEnvio.value) return bloqueioEnvio.value
+    if (ef.pode || CODIGOS_CONFIRMAVEIS.has(ef.codigo || '')) return ''
+  }
   if (ef.pode) return ''
   // O painel lido com uma linha `enviando` guarda este código, e ele envelhece: a fila
   // esvazia e o painel só é relido em 2 min. Sem nada no ar nesta conversa ele não vale
@@ -3395,7 +3401,7 @@ type ResultadoAnexo =
   | { tipo: 'recusou'; mensagem: Mensagem; erro: string }
   | { tipo: 'trava'; code: string; texto: string; motivos: string[]; seguir: boolean }
   | { tipo: 'sem_resposta' }
-async function postarAnexos(id: string, itens: Anexo[], legenda: string, vista: string | null, confirmar: boolean): Promise<ResultadoAnexo> {
+async function postarAnexos(id: string, itens: Anexo[], legenda: string, vista: string | null, confirmar: boolean, confirmarNaoResponde = false): Promise<ResultadoAnexo> {
   const fd = new FormData()
   for (const f of itens) fd.append('arquivo', f.arquivo, f.arquivo.name)
   // A NF do botão "NF" (uma só na lista: `temNfAnexada`).
@@ -3406,6 +3412,11 @@ async function postarAnexos(id: string, itens: Anexo[], legenda: string, vista: 
   if (destinosReclamacao.value.length && destinoCaixa.value) fd.append('para', destinoCaixa.value)
   if (vista) fd.append('ultima_vista_id', vista)
   if (confirmar) fd.append('confirmar', 'true')
+  // E-mail da ponte (02/12/2026): o PDF/foto vai NO e-mail da resposta — qual
+  // e-mail responder e o "enviar mesmo assim" do "não responder", como no texto.
+  const extras = extrasDoEmail(confirmarNaoResponde)
+  if (extras.mail_message_id) fd.append('mail_message_id', extras.mail_message_id)
+  if (extras.confirmar_nao_responde) fd.append('confirmar_nao_responde', 'true')
   try {
     const r = await api<{ mensagem: Mensagem }>(`/api/atendimento/conversas/${encodeURIComponent(id)}/foto`, { method: 'POST', body: fd })
     const m = r?.mensagem ?? null
@@ -3467,6 +3478,14 @@ async function enviarFoto(opcoes?: { confirmar?: boolean; so?: number }) {
         }
         confirmar = true
         r = await postarAnexos(id, lote, legendaDoLote, vista, true)
+      }
+      if (r.tipo === 'trava' && ehEmail.value && CODIGOS_CONFIRMAVEIS.has(r.code)) {
+        // E-mail: o "não responder"/já respondido/outro destinatário — a pessoa decide.
+        if (!aberta(id) || !confirm(`${r.texto}\n\n${r.motivos.join('\n')}\n\nMandar o e-mail com ${todos.length > 1 ? 'os anexos' : 'o anexo'} mesmo assim?`)) {
+          for (const a of lote) a.estado = 'pendente'
+          break
+        }
+        r = await postarAnexos(id, lote, legendaDoLote, vista, confirmar, true)
       }
       if (r.tipo === 'saiu' || r.tipo === 'recusou') vista = r.mensagem?.id && RE_UUID.test(r.mensagem.id) ? r.mensagem.id : vista
       if (r.tipo === 'saiu') {
@@ -3530,7 +3549,8 @@ function podeTentarDeNovo(m: Mensagem): boolean {
   const d = detalhe.value
   if (!d || !props.canEdit || observacao.value || !d.envio.pode_enviar) return false
   // A foto e o vídeo (19/11/2026) com legenda não: o de novo mandaria só o texto.
-  if (m.status !== 'falhou' || lado(m) !== 'loja' || !m.texto || m.tipo === 'imagem' || m.tipo === 'video') return false
+  // O PDF com texto (pós-venda do ML, e-mail — 02/12/2026) também não: sairia sem o arquivo.
+  if (m.status !== 'falhou' || lado(m) !== 'loja' || !m.texto || m.tipo === 'imagem' || m.tipo === 'video' || m.tipo === 'arquivo') return false
   // A apagada (03/11/2026) saiu e foi apagada de propósito: mandar de novo não.
   if (m.apagada) return false
   if (m.origem !== 'davinci_humano' && m.origem !== 'davinci_ia') return false
@@ -4626,7 +4646,7 @@ watch(() => props.conversaId, (novo, velho) => {
               </li>
             </ul>
             <div class="text-muted-foreground">
-              {{ anexos.length === 1 ? `${anexos[0].arquivo.name} · ${tamanhoLegivel(anexos[0].arquivo.size)} · ` : `${anexos.length} anexos · ` }}{{ envioFoto?.legenda_obrigatoria ? (anexos.length > 1 ? 'vão todos numa mensagem, junto do texto abaixo' : 'vai junto do texto abaixo') : anexos.length > 1 ? `cada um vai numa mensagem, na ordem${envioFoto?.legenda_permitida ? ' (a legenda vai com o último)' : ''}` : envioFoto?.legenda_permitida ? 'pode ir com uma legenda (opcional)' : anexos[0].video ? 'vai sozinho (o texto vai pela caixa, separado)' : 'vai sozinha (o texto vai pela caixa, separado)' }}
+              {{ anexos.length === 1 ? `${anexos[0].arquivo.name} · ${tamanhoLegivel(anexos[0].arquivo.size)} · ` : `${anexos.length} anexos · ` }}{{ ehEmail ? (anexos.length > 1 ? 'vão todos no mesmo e-mail, junto do texto abaixo' : 'vai no e-mail, junto do texto abaixo') : envioFoto?.legenda_obrigatoria ? (anexos.length > 1 ? 'vão todos numa mensagem, junto do texto abaixo' : 'vai junto do texto abaixo') : anexos.length > 1 ? `cada um vai numa mensagem, na ordem${envioFoto?.legenda_permitida ? ' (a legenda vai com o último)' : ''}` : envioFoto?.legenda_permitida ? 'pode ir com uma legenda (opcional)' : anexos[0].video ? 'vai sozinho (o texto vai pela caixa, separado)' : 'vai sozinha (o texto vai pela caixa, separado)' }}
             </div>
             <div v-if="anexos.some((a) => a.pdf)" class="text-muted-foreground" data-pdf-como>{{ envioFoto?.pdf === 'imagem' ? 'Este chat não aceita PDF: o PDF vai como IMAGEM (as páginas, até 3).' : 'Vai como arquivo PDF.' }}</div>
             <div v-if="anexos.some((a) => a.video && a.estado !== 'enviada')" class="text-muted-foreground" data-video-como>O vídeo vai como MP4 (até 720p, até {{ Math.round((envioFoto?.video_max_s || 180) / 60) }} min): o DaVinci prepara antes de sair — pode levar alguns segundos.</div>
@@ -4644,8 +4664,20 @@ watch(() => props.conversaId, (novo, velho) => {
                 >reenviar</button>
               </li>
             </ul>
+            <!-- E-mail (02/12/2026): o texto é o CORPO do e-mail que leva o anexo — várias linhas;
+                 a assinatura e a citação entram sozinhas, como na resposta de texto. -->
+            <textarea
+              v-if="envioFoto?.legenda_permitida && ehEmail"
+              v-model="legendaFoto"
+              rows="4"
+              :maxlength="envioFoto?.legenda_max || limite || LIMITE_RESPOSTA_EMAIL"
+              class="w-full resize-y rounded-md border bg-background px-2 py-1 text-xs"
+              placeholder="Texto do e-mail que vai junto do anexo (obrigatório) — a assinatura e a citação entram sozinhas"
+              aria-label="texto do e-mail que vai junto do anexo"
+              data-legenda-email
+            />
             <input
-              v-if="envioFoto?.legenda_permitida"
+              v-else-if="envioFoto?.legenda_permitida"
               v-model="legendaFoto"
               :maxlength="envioFoto?.legenda_max || limite || 350"
               class="h-7 w-full rounded-md border bg-background px-2 text-xs"

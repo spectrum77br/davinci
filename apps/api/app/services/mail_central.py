@@ -340,6 +340,7 @@ async def queue_reply(
     form_recipient: str | None = None,
     subject_tag: str | None = None,
     html: str | None = None,
+    attachments: list[dict] | None = None,
 ) -> MailOutbox:
     from app.services.mail_atendimento import administracao as mail_admin
 
@@ -360,6 +361,11 @@ async def queue_reply(
     # built by the Atendimento layer from escaped text plus the brand
     # signature (logo); the agent sends it instead of the text-as-HTML. The
     # raw /reply route never passes it, so a person cannot inject HTML.
+    # `attachments` (also internal-only, 02/12/2026: the PDF/photo of the
+    # Atendimento reply, e.g. the return label): the same items as the
+    # composer job (`filename`, `content_type`, `data_base64`), already
+    # checked and capped by the Atendimento layer; the lease hands them to
+    # the agent exactly as it does for composer jobs.
     existing = await session.scalar(
         select(MailOutbox).where(
             MailOutbox.mailbox_id == mailbox.id,
@@ -446,6 +452,15 @@ async def queue_reply(
     payload["references"] = [value for value in payload["references"] if value]
     if html:
         payload["html"] = html
+    if attachments:
+        payload["attachments"] = [
+            {
+                "filename": item["filename"],
+                "content_type": item["content_type"],
+                "data_base64": item["data_base64"],
+            }
+            for item in attachments
+        ]
     job = MailOutbox(
         id=job_id,
         mailbox_id=mailbox.id,
@@ -473,6 +488,16 @@ def outbox_view(job: MailOutbox) -> dict:
         "from_address": content["from_address"],
         "created_at": job.created_at,
         "error_code": job.error_code,
+        # The reply's files (02/12/2026, the Atendimento PDF): names only.
+        "attachments": [
+            {
+                "filename": item["filename"],
+                "content_type": item["content_type"],
+                "size": len(item["data_base64"]) * 3 // 4
+                - (len(item["data_base64"]) - len(item["data_base64"].rstrip("="))),
+            }
+            for item in content.get("attachments") or []
+        ],
     }
 
 

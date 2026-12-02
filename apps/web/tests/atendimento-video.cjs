@@ -103,7 +103,8 @@ function montar({ envio, respostas = [] }) {
   }
   const nomes = ['ref', 'computed', 'onBeforeUnmount', 'envioFoto', 'motivoSemFoto', 'MAX_FOTO', 'TIPOS_FOTO', 'escolherAnexos', 'toasts', 'modoCaixa', 'respondePorOutra', 'canalExterno', 'props', 'detalhe',
     'tituloDaNf', 'painelCarregando', 'LEGENDA_NF', 'erroDaApi', 'api', 'destinosReclamacao', 'destinoCaixa', 'rolarProFim', 'erroEnvioLegivel', 'statusDoErro', 'ultimaVista', 'RE_UUID', 'aberta', 'enviandoIds', 'envioSimulado', 'carregar', 'confirm', 'FormData',
-    'provide', 'CHAVE_ANEXAR_NA_CAIXA', 'fimDoEnvioDeAnexos', 'andarFila', 'opcoesDeVideo', 'ehVideoArquivo']
+    'provide', 'CHAVE_ANEXAR_NA_CAIXA', 'fimDoEnvioDeAnexos', 'andarFila', 'opcoesDeVideo', 'ehVideoArquivo',
+    'ehEmail', 'extrasDoEmail', 'CODIGOS_CONFIRMAVEIS']
   const valores = [Vue.ref, Vue.computed, () => {}, Vue.ref({ pode: true, max_bytes: 10 * MB, ...envio }), Vue.ref(''), 10 * MB, TIPOS, C.escolherAnexos,
     { success: (t) => toasts.ok.push(t), error: (t, l) => toasts.erro.push([t, l]), warning: (t, l) => toasts.aviso.push([t, l]) },
     Vue.ref('responder'), Vue.ref(false), Vue.ref(false), { canEdit: true, flags: null }, detalhe,
@@ -112,7 +113,9 @@ function montar({ envio, respostas = [] }) {
     api, Vue.ref([]), Vue.ref(''), () => {}, (e) => `recusou: ${e}`, (e) => e?.status ?? null,
     (d) => d.mensagens[d.mensagens.length - 1].id, /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
     (id) => id === 'c1', new Set(), () => false, async () => {}, () => true, FD,
-    () => {}, Symbol('x'), () => {}, () => {}, C.opcoesDeVideo, C.ehVideoArquivo]
+    () => {}, Symbol('x'), () => {}, () => {}, C.opcoesDeVideo, C.ehVideoArquivo,
+    // Fora do e-mail da ponte (02/12/2026): nenhum extra do e-mail no POST.
+    Vue.ref(false), () => ({}), new Set()]
   return { t: new Function(...nomes, js)(...valores), chamadas, toasts }
 }
 
@@ -171,7 +174,8 @@ assert.match(template, /data-video-como>O vídeo vai como MP4/)
 assert.match(template, /<video v-else-if="pc\.tipo === 'video' && !fotoFalhou\[pc\.chave\]" :src="pc\.url" controls preload="none" playsinline[^>]*data-midia="video" @error="fotoFalhou\[pc\.chave\] = true"/)
 assert.match(setup, /if \(url && \(tipo === 'video' \|\| tipo\.startsWith\('video\/'\)\)\) return \{ chave, tipo: 'video', url, nome \}/)
 // "Tentar de novo" (só texto) nunca no vídeo com legenda: mandaria só a legenda.
-assert.match(setup, /m\.tipo === 'imagem' \|\| m\.tipo === 'video'\) return false/)
+// 02/12/2026: o PDF com texto (pós-venda do ML, e-mail) também não — sairia sem o arquivo.
+assert.match(setup, /m\.tipo === 'imagem' \|\| m\.tipo === 'video' \|\| m\.tipo === 'arquivo'\) return false/)
 
 // ─── o contrato com a API ───────────────────────────────────────────────────
 const api = (rel) => fs.readFileSync(path.resolve(__dirname, '../../api/app', rel), 'utf8')

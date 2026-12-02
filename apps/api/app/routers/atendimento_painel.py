@@ -205,8 +205,14 @@ async def enviar_foto(
     confirmar: Annotated[bool, Form()] = False,
     para: Annotated[Literal["comprador", "mediador"] | None, Form()] = None,
     nf_chave: Annotated[str | None, Form(max_length=64)] = None,
+    mail_message_id: Annotated[UUID | None, Form()] = None,
+    confirmar_nao_responde: Annotated[bool, Form()] = False,
 ) -> ResponderOut:
     """Manda UMA foto ao comprador (Shopee, TikTok, pós-venda do ML e o Zap do número).
+
+    E-mail da ponte (02/12/2026): PDF e foto vão no e-mail da resposta, com a
+    `legenda` como texto; `mail_message_id` (qual e-mail responder) e
+    `confirmar_nao_responde` como no /responder.
 
     Na reclamação do ML (28/10/2026), a foto/PDF vai na mensagem da reclamação,
     `para` o comprador ou o mediador (como o /responder).
@@ -231,7 +237,18 @@ async def enviar_foto(
         raise _somente_leitura()
     scope = await escopo_do_atendimento(session, user)
     c = await _conversa_ou_404(session, conversa_id, scope)
-    recusa = await enviar.motivo_para_nao_enviar(session, c, para=para)
+    if foto.e_email_da_ponte(c):
+        # As travas do e-mail ESCOLHIDO (e o "enviar mesmo assim"), como no texto.
+        from app.services.mail_atendimento import responder as mail_responder
+
+        recusa = await mail_responder.motivo_sem_envio(
+            session,
+            c,
+            mail_message_id=mail_message_id,
+            confirmar_nao_responde=confirmar_nao_responde,
+        )
+    else:
+        recusa = await enviar.motivo_para_nao_enviar(session, c, para=para)
     if recusa is not None:
         raise _recusa_http(recusa)
     motivo = foto.motivo_sem_foto(c)
@@ -295,6 +312,8 @@ async def enviar_foto(
             para=para,
             # Só a chave de 44 dígitos (o anexo do botão "NF"); o resto é ignorado.
             nf_chave=nf_chave if nf_chave and re.fullmatch(r"\d{44}", nf_chave) else None,
+            mail_message_id=mail_message_id,
+            confirmar_nao_responde=confirmar_nao_responde,
         )
     except EnvioRecusado as e:
         logger.info(

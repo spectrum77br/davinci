@@ -2606,6 +2606,8 @@ async def enviar_foto(
     confirmar: bool = False,
     para: str | None = None,
     nf_chave: str | None = None,
+    mail_message_id: UUID | None = None,
+    confirmar_nao_responde: bool = False,
 ) -> AtendimentoMensagem:
     """Envia UMA foto (já conferida: `foto.validar_foto`) na conversa; devolve a mensagem.
 
@@ -2618,7 +2620,29 @@ async def enviar_foto(
     antes de falar com a plataforma e depois. Só pessoa manda foto (a IA
     nunca). `legenda` no ML (obrigatória) e no Zap (opcional, até 1.024);
     Shopee/TikTok: foto sozinha.
+
+    E-MAIL DA PONTE (02/12/2026): os arquivos vão no e-mail da resposta, com a
+    `legenda` como o texto dele — `responder.enfileirar_resposta` (as travas
+    do e-mail, `mail_message_id` e `confirmar_nao_responde` como no texto).
     """
+    from app.services.mail_atendimento.ponte import e_conversa_da_ponte
+
+    if e_conversa_da_ponte(conversa):
+        from app.services.mail_atendimento import responder
+
+        return await responder.enfileirar_resposta(
+            session,
+            conversa,
+            legenda or "",
+            user=user,
+            origem=ORIGEM_HUMANO,
+            ultima_vista_id=ultima_vista_id,
+            confirmar=confirmar,
+            confirmar_nao_responde=confirmar_nao_responde,
+            mail_message_id=mail_message_id,
+            anexos=list(foto) if isinstance(foto, list | tuple) else [foto],
+            nf_chave=nf_chave,
+        )
     if (
         conversa.canal == CANAL_ZAP
         and conversa.plataforma == PLATAFORMA_WHATSAPP

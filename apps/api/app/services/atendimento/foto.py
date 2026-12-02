@@ -44,6 +44,18 @@ Por plataforma (a resposta é a do chat da conversa):
                       (obrigatório, como no ML). Ajuda da Amazon: PDF, JPG e PNG,
                       a mensagem inteira até 10 MB. Só a conversa com comprador
                       (o e-mail informativo da Central não tem para quem mandar).
+  E-mail da PONTE     02/12/2026, o Eduardo: "nos e-mails, o atendimento tem que
+  (Tuta)              deixar anexar arquivo PDF" (a etiqueta de postagem da
+                      devolução). A conversa de e-mail que a ponte da Central
+                      criou (`ponte.e_conversa_da_ponte`, de qualquer loja ou
+                      site) leva o PDF e a foto COMO ARQUIVO, no MESMO e-mail da
+                      resposta, com o texto (obrigatório, como na Amazon): o
+                      `enviar.enviar_foto` entrega ao
+                      `responder.enfileirar_resposta`, que põe os arquivos no
+                      job da fila da Central (`attachments`, o formato do
+                      compositor) — quem envia é o Mac. Todos numa mensagem, até
+                      `MAX_ANEXOS_NUMA_MENSAGEM`, somando até
+                      `MAX_BYTES_EMAIL_PONTE`. Vídeo não.
   Magalu, Temu, AliExpress, Instagram: sem foto pelo DaVinci (por enquanto) —
   `motivo_sem_foto` diz à pessoa o caminho de cada plataforma.
 
@@ -84,6 +96,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import unicodedata
 from collections.abc import Sequence
 from dataclasses import dataclass
 from types import SimpleNamespace
@@ -162,6 +175,10 @@ MAX_BYTES_PDF_PLATAFORMA: dict[str, int] = {
 }
 # O anexo da RECLAMAÇÃO do ML tem teto próprio (doc: 5 MB, foto ou PDF).
 MAX_BYTES_RECLAMACAO_ML = 5_000_000
+# E-mail da PONTE (02/12/2026): os arquivos JUNTOS, o mesmo teto do compositor
+# da Central (`mail_composer.MAX_ATTACHMENT_BYTES`, 15 MB) — o lease entrega um
+# job com anexo por vez, dentro do limite do corpo do agente.
+MAX_BYTES_EMAIL_PONTE = 15 * 1024 * 1024
 # PDF que vira imagem: até 3 páginas empilhadas (a DANFE costuma ter 1); a
 # resolução sai do teto de pixels abaixo (A4 a ~150 dpi por página).
 MAX_PAGINAS_IMAGEM = 3
@@ -265,8 +282,13 @@ _RE_NOME = re.compile(r"[^A-Za-z0-9._-]+")
 
 
 def _nome_limpo(nome: str | None, mime: str) -> str:
-    """Nome curto e sem caminho/acento, com a extensão do tipo de verdade."""
+    """Nome curto e sem caminho/acento, com a extensão do tipo de verdade.
+
+    O acento vira a letra sem ele ("devolução" → "devolucao", 02/12/2026: o
+    nome do PDF chega ao cliente no e-mail) em vez de um "_" no meio da palavra.
+    """
     base = (nome or "").replace("\\", "/").rsplit("/", 1)[-1]
+    base = "".join(c for c in unicodedata.normalize("NFKD", base) if not unicodedata.combining(c))
     base = _RE_NOME.sub("_", base).strip("._")[:60] or "foto"
     raiz = base.rsplit(".", 1)[0] if "." in base else base
     return f"{raiz or 'foto'}{TIPOS_ACEITOS[mime]}"
@@ -337,8 +359,20 @@ _SEM_ANEXO: dict[str, str] = {
 }
 
 
+def e_email_da_ponte(conversa: AtendimentoConversa) -> bool:
+    """A conversa de e-mail da PONTE (Tuta): o anexo vai no e-mail da resposta."""
+    if not isinstance(getattr(conversa, "dados", None), dict):
+        return False  # sem `dados` não é da ponte (e o dublê dos testes nem tem)
+    from app.services.mail_atendimento.ponte import e_conversa_da_ponte
+
+    return e_conversa_da_ponte(conversa)
+
+
 def motivo_sem_foto(conversa: AtendimentoConversa) -> str | None:
     """Por que esta conversa não aceita anexo pelo DaVinci (e o caminho); None = aceita."""
+    if e_email_da_ponte(conversa):
+        # As travas do e-mail (Mac, caixa, remetente…) vêm do envio, como no texto.
+        return None
     par = (conversa.plataforma, conversa.canal)
     if conversa.plataforma == "amazon" and par in CAIXAS_COM_FOTO:
         from app.services.atendimento import amazon_email
@@ -359,8 +393,8 @@ def motivo_sem_foto(conversa: AtendimentoConversa) -> str | None:
 
 
 def aceita_pdf(conversa: AtendimentoConversa) -> bool:
-    """O PDF chega como ARQUIVO nesta caixa (pós-venda do ML)? Senão vira imagem."""
-    return (conversa.plataforma, conversa.canal) in CAIXAS_COM_PDF
+    """O PDF chega como ARQUIVO nesta caixa (pós-venda do ML, e-mail)? Senão vira imagem."""
+    return (conversa.plataforma, conversa.canal) in CAIXAS_COM_PDF or e_email_da_ponte(conversa)
 
 
 def como_vai_o_pdf(conversa: AtendimentoConversa) -> str | None:
@@ -450,8 +484,8 @@ def validar_para_a_caixa(
 
 
 def legenda_obrigatoria(conversa: AtendimentoConversa) -> bool:
-    """No ML a foto vai dentro de uma mensagem com texto."""
-    return (conversa.plataforma, conversa.canal) in CAIXAS_COM_LEGENDA
+    """No ML (e no e-mail) a foto vai dentro de uma mensagem com texto."""
+    return (conversa.plataforma, conversa.canal) in CAIXAS_COM_LEGENDA or e_email_da_ponte(conversa)
 
 
 def legenda_permitida(conversa: AtendimentoConversa) -> bool:
@@ -467,8 +501,10 @@ def limite_da_legenda(conversa: AtendimentoConversa) -> int | None:
 
 
 def numa_mensagem(conversa: AtendimentoConversa) -> bool:
-    """Vários anexos vão numa mensagem só (o ML, com o texto)? Senão, um por mensagem."""
-    return (conversa.plataforma, conversa.canal) in CAIXAS_NUMA_MENSAGEM
+    """Vários anexos vão numa mensagem só (o ML e o e-mail, com o texto)? Senão, um por mensagem."""
+    return (conversa.plataforma, conversa.canal) in CAIXAS_NUMA_MENSAGEM or e_email_da_ponte(
+        conversa
+    )
 
 
 def max_anexos(conversa: AtendimentoConversa) -> int:
