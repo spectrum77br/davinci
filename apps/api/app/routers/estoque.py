@@ -30,6 +30,7 @@ Scoping:
 """
 from __future__ import annotations
 
+import re
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Annotated, Any
 from uuid import UUID
@@ -39,7 +40,7 @@ import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
-from sqlalchemy import Date, and_, cast, exists, false, func, or_, select
+from sqlalchemy import Date, and_, case, cast, exists, false, func, or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -856,9 +857,10 @@ async def list_estoque_pedidos(
             n for n, ts in tags_por_pedido.items() if len(ts) >= 2
         }
 
-    # Vídeo da embalagem (Vinicius, 18/09): pedido com MAIS DE 1 UNIDADE pede
-    # vídeo — soma dos itens do pedido INTEIRO (2 do mesmo SKU ou 2 produtos
-    # diferentes na mesma caixa), sem a cerca de tag, como o compartilhado.
+    # Vídeo da embalagem: pedido com MAIS DE 1 APARELHO pede vídeo — soma
+    # dos itens do pedido INTEIRO (2 do mesmo SKU ou 2 produtos diferentes na
+    # mesma caixa), sem a cerca de tag, como o compartilhado. Acessório
+    # (fone/brinde do kit) não conta: ver `unidades_de_aparelho`.
     # O link salvo pelo botão "Vídeo" da aba fica em estoque_pedido_video.
     unidades_por_pedido: dict[str, int] = {}
     video_por_pedido: dict[str, dict[str, Any]] = {}
@@ -867,7 +869,7 @@ async def list_estoque_pedidos(
             await session.execute(
                 select(
                     BlingOrder.numero,
-                    func.sum(func.coalesce(BlingOrder.item_quantidade, 1)),
+                    unidades_de_aparelho(),
                 )
                 .where(BlingOrder.numero.in_(numeros))
                 .group_by(BlingOrder.numero)
@@ -1003,7 +1005,11 @@ async def list_estoque_pedidos(
             # já salvo (null = ainda sem vídeo). Grão de pedido: todas as
             # linhas do mesmo pedido mostram o mesmo.
             "pede_video": pede_video(
-                unidades_por_pedido.get(o.numero or "", o.item_quantidade or 1)
+                unidades_por_pedido[o.numero]
+                if o.numero in unidades_por_pedido
+                else 0
+                if eh_acessorio(o.item_codigo, o.item_descricao)
+                else o.item_quantidade or 1
             ),
             "video": video_por_pedido.get(o.numero) if o.numero else None,
             "etiqueta_em": (
@@ -2920,8 +2926,41 @@ async def responder_video_pendente(
 # Devoluções pede depois pelo `videos-pendentes`.
 # ---------------------------------------------------------------------------
 
-# Quantidade mínima de unidades no pedido (soma dos itens) pra exigir vídeo.
+# Quantidade mínima de APARELHOS no pedido (soma dos itens) pra exigir vídeo.
 VIDEO_MIN_UNIDADES = 2
+
+# Joana (02/12/2026): "o vídeo deve ser solicitado apenas quando for mais de
+# 1 un de aparelho". O kit celular + fone chega em 2 linhas (dg054.sp e
+# a001.sp a R$ 1) e contava como 2 unidades — 108 pedidos em 10 dias pediam
+# vídeo só por causa do brinde. Acessório não conta: SKU da família "a"
+# (a001 fone, a003 fone bluetooth, a004 relógio do kit, a006 rodinhas, a019
+# tag…) e o fone avulso da família "z" (z0217/z0218 "Fone … AVULSO", R$ 1).
+# Kit numa linha só ("dg054.sp+a001.sp") conta pelo começo do SKU (o
+# aparelho). Malas, celulares, eletro e o resto continuam contando.
+_SKU_ACESSORIO = r"^a[0-9]"
+_SKU_AVULSO = r"^z[0-9]"
+
+
+def eh_acessorio(sku: str | None, descricao: str | None = None) -> bool:
+    s = (sku or "").strip().lower()
+    if re.match(_SKU_ACESSORIO, s):
+        return True
+    return bool(re.match(_SKU_AVULSO, s)) and (descricao or "").strip().lower().startswith("fone")
+
+
+def unidades_de_aparelho():
+    """SUM das unidades que contam para o vídeo (acessório = 0)."""
+    sku = func.lower(func.trim(func.coalesce(BlingOrder.item_codigo, "")))
+    acessorio = or_(
+        sku.op("~")(_SKU_ACESSORIO),
+        and_(
+            sku.op("~")(_SKU_AVULSO),
+            func.lower(func.trim(func.coalesce(BlingOrder.item_descricao, ""))).like("fone%"),
+        ),
+    )
+    return func.sum(
+        case((acessorio, 0), else_=func.coalesce(BlingOrder.item_quantidade, 1))
+    )
 _VIDEOS_DIA_VAZIO: dict[str, Any] = {
     "necessarios": 0, "feitos": 0, "pendentes": [], "status": "nenhum",
 }
@@ -2971,8 +3010,8 @@ async def _videos_por_pedido(
 
 
 async def _videos_por_dia(session: AsyncSession, ledger_where: list) -> dict[str, dict[str, Any]]:
-    """Por shipping_day: quantos pedidos pedem vídeo (mais de 1 unidade,
-    somando os itens do pedido INTEIRO), quantos já têm link e quais faltam.
+    """Por shipping_day: quantos pedidos pedem vídeo (mais de 1 aparelho,
+    somando os itens do pedido INTEIRO; acessório não conta), quantos já têm link e quais faltam.
     `ledger_where` = a mesma janela/cerca de tag da contagem de envios."""
     ev = (
         select(BlingEnvioEvento.shipping_day, BlingEnvioEvento.bling_id)
@@ -2980,7 +3019,7 @@ async def _videos_por_dia(session: AsyncSession, ledger_where: list) -> dict[str
         .distinct()
         .subquery("ev")
     )
-    unidades = func.sum(func.coalesce(BlingOrder.item_quantidade, 1))
+    unidades = unidades_de_aparelho()
     ped = (
         select(ev.c.shipping_day.label("dia"), BlingOrder.numero.label("numero"))
         .join(BlingOrder, BlingOrder.bling_id == ev.c.bling_id)

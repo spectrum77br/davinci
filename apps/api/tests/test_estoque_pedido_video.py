@@ -48,16 +48,17 @@ async def admin_edit(db: AsyncSession) -> User:
 
 
 async def _pedido(
-    db: AsyncSession, bling_id: int, *itens: tuple[str, int | None], situacao: str = "83953"
+    db: AsyncSession, bling_id: int, *itens: tuple, situacao: str = "83953"
 ) -> str:
-    """Pedido verde no dia _DIA com os itens (sku, quantidade). 83953 (Entregue)
-    não dispara o trigger do ledger — o evento é semeado à parte com o dia
-    controlado (`_evento`)."""
-    for i, (sku, qtd) in enumerate(itens):
+    """Pedido verde no dia _DIA com os itens (sku, quantidade[, descrição]).
+    83953 (Entregue) não dispara o trigger do ledger — o evento é semeado à
+    parte com o dia controlado (`_evento`)."""
+    for i, (sku, qtd, *desc) in enumerate(itens):
         db.add(
             BlingOrder(
                 bling_id=bling_id, numero=str(bling_id), item_codigo=sku, item_index=i,
                 item_quantidade=qtd, situacao=situacao, em_andamento_data=_DIA,
+                item_descricao=desc[0] if desc else None,
             )
         )
     await db.commit()
@@ -190,3 +191,53 @@ async def test_envios_videos_do_dia(
     assert (v["feitos"], v["pendentes"], v["status"]) == (2, [], "feito")
     # pedido de 1 unidade nunca entra na conta
     assert v["necessarios"] == 2 and c not in v["pendentes"]
+
+
+async def test_acessorio_do_kit_nao_conta_para_o_video(
+    db: AsyncSession, client: AsyncClient, auth_as: Callable[[User | None], None], admin_edit: User,
+):
+    """Joana (02/12/2026): só pede vídeo com MAIS DE 1 APARELHO. O kit celular
+    + fone vem em 2 linhas (311512: dg054.sp + a001.sp a R$ 1) e pedia vídeo."""
+    auth_as(admin_edit)
+    fone = ("a001.sp", 1, "Uranyx Fone com fio UFF001")
+    cel = ("dg054.sp", 1, "Uranyx A17 Pro Max 12.128 - Branco")
+    cel_fone = await _pedido(db, 960031, cel, fone)
+    cel_fone_relogio = await _pedido(db, 960032, ("dg054.sp", 1), ("a003.sp", 1), ("A004.SP", 1))
+    cel_fone_avulso = await _pedido(
+        db, 960033, ("dg056.ci", 1), ("z0217", 1, "Fone com fio Uranyx UFF001 AVULSO")
+    )
+    dois_cel = await _pedido(db, 960034, ("dg054.sp", 1), ("dg091.sp", 1), fone)
+    cel_x2 = await _pedido(db, 960035, ("dg054.sp", 2), fone)
+    kit_uma_linha = await _pedido(db, 960036, ("dg054.sp+a001.sp", 1))
+    duas_malas = await _pedido(db, 960037, ("b108.20", 1), ("b100.24", 1))
+    rodinhas = await _pedido(db, 960038, ("a006", 2, "Kit 2 Rodinha Dtluggage"))
+    avulso_cel = await _pedido(
+        db, 960039, ("dg052.ci", 1), ("z0394", 1, "Uranyx A17 Pro Max 12.128 - Branco AVULSO")
+    )
+    acessorio_sem_qtd = await _pedido(db, 960040, ("dg054.sp", 1), ("a001.sp", None))
+
+    rows = await _pedidos(client)
+    pede = {n: [p["pede_video"] for p in rows[n]] for n in rows}
+    # 1 aparelho + acessório(s): nenhuma linha pede vídeo
+    assert pede[cel_fone] == [False, False]
+    assert pede[cel_fone_relogio] == [False, False, False]
+    assert pede[cel_fone_avulso] == [False, False]
+    assert pede[kit_uma_linha] == [False]
+    assert pede[rodinhas] == [False]
+    assert pede[acessorio_sem_qtd] == [False, False]
+    # mais de 1 aparelho continua pedindo (todas as linhas do pedido)
+    assert pede[dois_cel] == [True, True, True]
+    assert pede[cel_x2] == [True, True]
+    assert pede[duas_malas] == [True, True]
+    # celular AVULSO da família z é aparelho (só o FONE avulso não conta)
+    assert pede[avulso_cel] == [True, True]
+
+    # aba Envios: a mesma conta
+    for n, skus in (
+        (960031, ("dg054.sp", "a001.sp")), (960034, ("dg054.sp", "dg091.sp", "a001.sp")),
+        (960033, ("dg056.ci", "z0217")), (960037, ("b108.20", "b100.24")),
+    ):
+        await _evento(db, n, *skus)
+    v = await _videos_do_dia(client)
+    assert v["pendentes"] == [dois_cel, duas_malas]
+    assert v["necessarios"] == 2
