@@ -864,7 +864,7 @@ function rowStatusClass(row: Row): string {
         <PopoverTrigger as-child>
           <button
             type="button"
-            class="btn btn-sm h-7 py-0 bg-blue-600 text-white hover:bg-blue-700 hover:text-white"
+            class="btn btn-sm h-7 py-0 bg-primary text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground"
             data-acao="atualizar"
             :disabled="busy || linhaOcupada"
             title="Consultar a Anatel e o Inmetro e reler a lista"
@@ -898,7 +898,7 @@ function rowStatusClass(row: Row): string {
             <div class="mt-1 border-t px-3 pb-1 pt-2">
               <button
                 type="button"
-                class="btn btn-sm h-7 w-full py-0 bg-blue-600 text-white hover:bg-blue-700 hover:text-white"
+                class="btn btn-sm h-7 w-full py-0 bg-primary text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground"
                 data-acao="atualizar-executar"
                 :disabled="busy || linhaOcupada"
                 title="Consulta os órgãos marcados e relê a lista"
@@ -913,7 +913,7 @@ function rowStatusClass(row: Row): string {
       <button
         v-else
         type="button"
-        class="btn btn-sm h-7 py-0 bg-blue-600 text-white hover:bg-blue-700 hover:text-white"
+        class="btn btn-sm h-7 py-0 bg-primary text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground"
         data-acao="atualizar"
         :disabled="busy || linhaOcupada"
         title="Reler a lista"
@@ -974,28 +974,32 @@ function rowStatusClass(row: Row): string {
       </article>
       <p v-if="!loading && !rows.length" class="py-6 text-center text-sm text-muted-foreground">Nenhuma certificação cadastrada.</p>
     </section>
-    <div class="border rounded overflow-x-auto" :class="mobileTableMode ? '' : 'hidden lg:block'">
+    <div class="border-[0.75px] rounded overflow-x-auto" :class="mobileTableMode ? '' : 'hidden lg:block'">
       <!-- M-144: letras da Tabela de Preços só nesta tabela (os cartões ficam
            como estavam); larguras mínimas em Produto, Modelo, Nome comercial,
            Número e Valor (sem espaço, a tabela rola para o lado).
-           M-207 (01/12/2026): o visual da sub-aba Tabela de Preços — sem linha
-           vertical entre as colunas; cabeçalho branco de 24px, 11px/600,
-           centralizado; linhas de 34px só com o traço de cima; tudo centralizado
-           menos Produto; moldura fina com raio de 4px. As células mostram texto
-           simples (vazio = "—"); a caixinha só aparece ao clicar para editar. -->
-      <table class="grid-table w-full text-xs border-collapse">
+           M-207 (01/12/2026): sem linha vertical entre as colunas; cabeçalho de
+           24px, centralizado; linhas de 34px; tudo centralizado menos Produto.
+           As células mostram texto simples (vazio = "—"); a caixinha só aparece
+           ao clicar para editar.
+           M-240 (02/12/2026): no padrão do tema (.tabela-padrao, globals.css):
+           cabeçalho na cor do tema, 11px/700; célula branca 12px/400; só o traço
+           de baixo rgb(229,231,235); linha com o mouse na cor do cabeçalho (a
+           vencida continua vermelha; a a vencer, âmbar, pega a cor do tema).
+           Uma moldura só, a de fora (0,75px, raio 4px). -->
+      <table class="tabela-padrao grid-table w-full text-xs border-collapse">
         <thead>
-          <tr class="bg-background text-foreground">
-            <th class="h-6 px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px] whitespace-nowrap bg-background min-w-[150px]">Produto</th>
-            <th v-if="mostraColuna('modelo')" class="h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] whitespace-nowrap bg-background min-w-[110px]">Modelo do certificado</th>
-            <th class="h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] whitespace-nowrap bg-background min-w-[160px]">Nome comercial</th>
-            <th class="h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] whitespace-nowrap bg-background">Certificado</th>
-            <th v-if="mostraColuna('numero')" class="h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] whitespace-nowrap bg-background min-w-[140px]">Número</th>
-            <th v-if="mostraColuna('valor')" class="h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] whitespace-nowrap bg-background min-w-[92px]">Valor</th>
-            <th class="h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] whitespace-nowrap bg-background">Validade</th>
-            <th v-if="mostraColuna('situacao')" class="h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] whitespace-nowrap bg-background">Situação oficial</th>
-            <th class="h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] whitespace-nowrap bg-background">PDF do certificado</th>
-            <th v-if="canDelete" class="h-6 px-1 py-0 bg-background w-8"></th>
+          <tr>
+            <th class="h-6 px-2 py-0 align-middle text-left whitespace-nowrap min-w-[150px]">Produto</th>
+            <th v-if="mostraColuna('modelo')" class="h-6 px-1 py-0 align-middle text-center whitespace-nowrap min-w-[110px]">Modelo do certificado</th>
+            <th class="h-6 px-1 py-0 align-middle text-center whitespace-nowrap min-w-[160px]">Nome comercial</th>
+            <th class="h-6 px-1 py-0 align-middle text-center whitespace-nowrap">Certificado</th>
+            <th v-if="mostraColuna('numero')" class="h-6 px-1 py-0 align-middle text-center whitespace-nowrap min-w-[140px]">Número</th>
+            <th v-if="mostraColuna('valor')" class="h-6 px-1 py-0 align-middle text-center whitespace-nowrap min-w-[92px]">Valor</th>
+            <th class="h-6 px-1 py-0 align-middle text-center whitespace-nowrap">Validade</th>
+            <th v-if="mostraColuna('situacao')" class="h-6 px-1 py-0 align-middle text-center whitespace-nowrap">Situação oficial</th>
+            <th class="h-6 px-1 py-0 align-middle text-center whitespace-nowrap">PDF do certificado</th>
+            <th v-if="canDelete" class="h-6 px-1 py-0 w-8"></th>
           </tr>
         </thead>
         <tbody>
@@ -1005,7 +1009,7 @@ function rowStatusClass(row: Row): string {
             </td>
           </tr>
           <tr v-for="row in rows" :key="row.id"
-            class="h-[34px] border-t hover:bg-amber-50/40 dark:hover:bg-amber-900/10"
+            class="h-[34px]"
             :class="rowStatusClass(row)">
             <!-- M-207: clicar na célula abre o campo (Enter ou sair grava; Esc desiste). -->
             <td class="px-2 py-1 text-left" :class="classeCelula(row, 'produto')" data-celula="produto"
@@ -1193,18 +1197,13 @@ function rowStatusClass(row: Row): string {
 </template>
 
 <style scoped>
-/* M-207 (01/12/2026): o visual da sub-aba Tabela de Preços. Sem linha vertical
-   entre as colunas (nem no cabeçalho): o th não tem borda e o td só tem o traço
-   de cima (rgb(229,231,235) = --border). Recuos, letras e alinhamento vêm das
-   classes de cada th/td. Saíram as caixinhas de cada campo: a célula mostra
-   texto e o campo só aparece ao clicar para editar. */
-.grid-table th {
-  border: 0;
-  white-space: nowrap;
-}
+/* M-207 (01/12/2026): saíram as caixinhas de cada campo: a célula mostra
+   texto e o campo só aparece ao clicar para editar. Recuos e alinhamento vêm
+   das classes de cada th/td.
+   M-240 (02/12/2026): borda, fundo, letra e hover vêm da .tabela-padrao (só o
+   traço de baixo, sem linha vertical); aqui fica só a linha única. */
+.grid-table th,
 .grid-table td {
-  border: 0;
-  border-top: 1px solid hsl(var(--border));
   white-space: nowrap;
 }
 /* Situação oficial: numa linha só (M-144); sem espaço, a tabela rola para o lado. */

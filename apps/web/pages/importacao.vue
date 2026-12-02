@@ -94,13 +94,16 @@ const showMalaCols = computed(() => !isEletro.value && !isCelular.value)
 // renderização no DOM — qualquer reordenação aqui precisa bater com
 // o template. Desde 02/11/2026: Produto, SKU, Custo, Estoque, 30d e
 // Reposição (as mesmas colunas fixas da Mala/Eletro, que só não grudam).
+// M-240 (02/12/2026): larguras da prévia do padrão novo (cabem 3 lotes,
+// Enviar e a lixeira sem rolar): Produto 284, SKU 74, Custo 56, Estoque 56,
+// 30d 40, Reposição 72; o left de cada uma é a soma das anteriores.
 const STICKY_WIDTHS_CELULAR: Record<string, number> = {
-  modelo_bling: 300,
-  sku: 130,
-  custo_bling: 60,
-  estoque_bling: 66,
-  vendas_30d: 56,
-  reposicao: 76,
+  modelo_bling: 284,
+  sku: 74,
+  custo_bling: 56,
+  estoque_bling: 56,
+  vendas_30d: 40,
+  reposicao: 72,
 }
 function stickyLeftCelular(key: string): string {
   let left = 0
@@ -111,9 +114,12 @@ function stickyLeftCelular(key: string): string {
   return '0px'
 }
 // left + min-width da coluna fixa, os dois tirados do mapa acima: o
-// offset da próxima coluna nunca descasa da largura desta.
+// offset da próxima coluna nunca descasa da largura desta. M-240: com
+// `width` também, para a sobra de largura da tabela não ir para as fixas
+// (o left das seguintes ficaria para trás).
 function stickyStyleCelular(key: string): Record<string, string> {
-  return { left: stickyLeftCelular(key), minWidth: `${STICKY_WIDTHS_CELULAR[key]}px` }
+  const w = `${STICKY_WIDTHS_CELULAR[key]}px`
+  return { left: stickyLeftCelular(key), width: w, minWidth: w }
 }
 // Linhas do cabeçalho da grade — as colunas fixas ocupam todas (rowspan):
 // 9 do lote (lote, DI, abertura, fechamento, previsto, realizado, saldo,
@@ -725,10 +731,12 @@ function textoReposicao(row: Product): string {
   if (!r) return '—'
   return r.valor < 0 ? `−${-r.valor}` : String(r.valor)
 }
-// `!` porque a regra .grid-table td.calc (texto cinza) ganha da classe de cor.
+// O `!` vem de quando a regra .grid-table td.calc pintava o texto de cinza;
+// a regra saiu (M-240, 02/12/2026) e o `!` ficou, inofensivo. M-240: negativo
+// em vermelho, sem negrito (o negrito ficou só no Total).
 function classeReposicao(row: Product): string {
   const r = reposicaoDe(row)
-  return r && r.valor < 0 ? '!text-red-700 dark:!text-red-400 font-semibold' : ''
+  return r && r.valor < 0 ? '!text-red-700 dark:!text-red-400' : ''
 }
 function tituloReposicao(row: Product): string {
   if (row.vendas_30d == null) return 'Sem as vendas dos últimos 30 dias.'
@@ -1545,20 +1553,9 @@ function loteTotal(prod: Product, loteId: string): number {
   return q * Number(prod.custo_bling || 0)
 }
 
-// Cor de fundo alternada por paridade do número do lote (ML25, ML26, …).
-// Ímpar = bege amber-100; par = cinza slate-200. Cobre header (8 rows)
-// + body (quant/total). `!bg-*` é OBRIGATÓRIO — o CSS scoped da página
-// seta `background:` direto em .lote-label/.lote-value/.col-quant/etc,
-// e classes Tailwind sem `!important` perdem na cascata pra essas
-// regras. Strings inteiras (não interpoladas) pra não cair no purge.
-function loteBgClass(loteName: string | null | undefined): string {
-  const m = (loteName || '').match(/(\d+)/)
-  if (!m) return ''
-  const n = parseInt(m[1], 10)
-  return n % 2 === 0
-    ? '!bg-slate-200 !text-slate-700 dark:!bg-slate-700/60 dark:!text-slate-100'
-    : '!bg-amber-100 !text-amber-900 dark:!bg-amber-900/40 dark:!text-amber-100'
-}
+// M-240 (02/12/2026): saiu a cor de fundo alternada dos lotes (loteBgClass,
+// bege/cinza pela paridade do número). Os lotes ficam sem cor; o começo de
+// cada lote é marcado por 16px de espaço (.lote-inicio), sem linha.
 
 // ── Cotação: handlers ─────────────────────────────────────────────
 // Autosave pattern mirrors the Mala tab: 500ms debounce per (row, field).
@@ -1708,15 +1705,16 @@ onScopeDispose(() => {
 
 <template>
   <div class="space-y-3 p-4">
-    <!-- Selector top-level de categoria (Celular / Eletro / Mala — M-23) -->
-    <div class="flex flex-wrap gap-2">
+    <!-- Selector top-level de categoria (Celular / Eletro / Mala — M-23).
+         M-240 (02/12/2026): abas no padrão do tema (.abas-padrao/.aba-padrao/
+         .aba-ativa, do globals.css); ícone e contador na letra da aba. -->
+    <div class="abas-padrao">
       <button
         v-for="cat in CATEGORIAS"
         :key="cat.key"
-        class="inline-flex items-center gap-2 rounded-md px-4 py-2 text-sm font-medium transition-colors"
-        :class="categoria === cat.key
-          ? 'bg-primary text-primary-foreground'
-          : 'bg-card border hover:bg-muted'"
+        type="button"
+        class="aba-padrao"
+        :class="{ 'aba-ativa': categoria === cat.key }"
         @click="setCategoria(cat.key)"
       >
         <component :is="cat.icon" class="size-4" />
@@ -1724,15 +1722,17 @@ onScopeDispose(() => {
       </button>
     </div>
 
-    <!-- Header + tab nav -->
+    <!-- Header + tab nav. M-240 (02/12/2026): título 22px/600 e as sub-abas
+         no padrão do tema, sem o fundo cinza em volta. -->
     <div class="flex flex-wrap items-center gap-3">
-      <h1 class="text-xl font-semibold">Importação</h1>
-      <div class="flex gap-1 rounded-md bg-muted/40 p-1 w-fit">
+      <h1 class="text-[22px] font-semibold">Importação</h1>
+      <div class="abas-padrao">
         <button
           v-for="t in availableSubtabs"
           :key="t"
-          class="px-3 py-1.5 rounded text-sm transition-colors"
-          :class="tab === t ? 'bg-background shadow-sm font-medium' : 'hover:bg-background/60 text-muted-foreground'"
+          type="button"
+          class="aba-padrao"
+          :class="{ 'aba-ativa': tab === t }"
           @click="tab = t"
         >
           {{ subtabLabel(t) }}
@@ -1785,7 +1785,7 @@ onScopeDispose(() => {
           />
         </div>
         <label class="inline-flex items-center gap-1 cursor-pointer">
-          <input type="checkbox" v-model="showClosedLotes" /> mostrar lotes fechados
+          <input type="checkbox" class="accent-primary" v-model="showClosedLotes" /> mostrar lotes fechados
         </label>
         <label
           class="inline-flex items-center gap-1"
@@ -1842,9 +1842,11 @@ onScopeDispose(() => {
            pra tabela. Sem isso, position:sticky nas células do cabeçalho
            não tem âncora (overflow-x:auto sozinho não estabelece um
            contexto de scroll vertical funcional). 100vh − 220px deixa
-           espaço pro header da página + barra de parâmetros. -->
-      <div class="border rounded-md overflow-auto" style="max-height: calc(100vh - 220px)">
-        <table class="grid-table estoque-grid text-xs border-collapse">
+           espaço pro header da página + barra de parâmetros.
+           M-240 (02/12/2026): tabela no padrão do tema (.tabela-padrao) e uma
+           moldura só, a de fora (0,75px, raio 4px). -->
+      <div class="border-[0.75px] rounded overflow-auto" style="max-height: calc(100vh - 220px)">
+        <table class="tabela-padrao grid-table estoque-grid text-xs border-collapse">
           <thead class="thead-sticky">
             <!-- Header multi-row (10 rows na Mala, 14 no Celular).
                  Fixed left columns use rowspan pra ocupar a altura
@@ -1869,44 +1871,46 @@ onScopeDispose(() => {
                    foram removidos da exibição — o Produto já vem
                    consolidado do Bling. Campos seguem no DB (sync ainda
                    grava) e no modal "Criar produto". -->
+              <!-- M-240 (02/12/2026): o cabeçalho inteiro vem da .tabela-padrao
+                   (cor do tema, 11px/700, no centro); só a 1ª letra maiúscula,
+                   siglas inteiras (SKU, DUIMP, NCM, DI). As fixas do Celular
+                   não têm mais fundo próprio nem a sombra depois da Reposição. -->
               <th
                 :rowspan="rowspanCabecalho"
-                class="col-head text-left"
-                :class="isCelular ? 'sticky bg-background z-30' : ''"
+                class="col-head"
+                :class="isCelular ? 'sticky z-30' : ''"
                 :style="isCelular ? stickyStyleCelular('modelo_bling') : { minWidth: '500px' }"
               >Produto</th>
               <th
                 :rowspan="rowspanCabecalho"
-                class="col-head text-left"
-                :class="isCelular ? 'sticky bg-background z-30' : ''"
+                class="col-head"
+                :class="isCelular ? 'sticky z-30' : ''"
                 :style="isCelular ? stickyStyleCelular('sku') : { minWidth: '130px' }"
-              >sku</th>
+              >SKU</th>
               <th
                 :rowspan="rowspanCabecalho"
-                class="col-head text-right"
-                :class="isCelular ? 'sticky bg-background z-30' : ''"
+                class="col-head"
+                :class="isCelular ? 'sticky z-30' : ''"
                 :style="isCelular ? stickyStyleCelular('custo_bling') : { minWidth: '60px' }"
               >Custo</th>
               <th
                 :rowspan="rowspanCabecalho"
-                class="col-head text-right"
-                :class="isCelular ? 'sticky bg-background z-30' : ''"
+                class="col-head"
+                :class="isCelular ? 'sticky z-30' : ''"
                 :style="isCelular ? stickyStyleCelular('estoque_bling') : { minWidth: '66px' }"
                 :title="tituloColunaEstoque"
               >Estoque</th>
               <th
                 :rowspan="rowspanCabecalho"
-                class="col-head text-right"
-                :class="isCelular ? 'sticky bg-background z-30' : ''"
+                class="col-head"
+                :class="isCelular ? 'sticky z-30' : ''"
                 :style="isCelular ? stickyStyleCelular('vendas_30d') : { minWidth: '56px' }"
                 title="Vendas dos últimos 30 dias (unidades). Kit e conjunto contam em cada peça."
               >30d</th>
-              <!-- Última fixa: no Celular leva o divisor grosso do bloco
-                   grudado (lote-divider-anchor). -->
               <th
                 :rowspan="rowspanCabecalho"
-                class="col-head text-right"
-                :class="isCelular ? 'sticky bg-background z-30 lote-divider-anchor' : ''"
+                class="col-head"
+                :class="isCelular ? 'sticky z-30' : ''"
                 :style="isCelular ? stickyStyleCelular('reposicao') : { minWidth: '76px' }"
                 :title="tituloColunaReposicao"
               >Reposição</th>
@@ -1915,16 +1919,16 @@ onScopeDispose(() => {
                    Vale nas três categorias. No Celular vem DEPOIS do bloco
                    sticky — é coluna comum, senão o `left` acumulado das
                    colunas fixas sairia do lugar. -->
-              <th :rowspan="rowspanCabecalho" class="col-head text-left" style="min-width: 140px">duimp</th>
+              <th :rowspan="rowspanCabecalho" class="col-head" style="min-width: 140px">DUIMP</th>
               <!-- NCM por produto (migration 0226): digitado à mão, depois da
                    DUIMP. Usado pelo faturador com "NCM do produto de
                    importação" — a regra de emissão é programada depois. -->
-              <th :rowspan="rowspanCabecalho" class="col-head text-left" style="min-width: 110px">ncm</th>
+              <th :rowspan="rowspanCabecalho" class="col-head" style="min-width: 76px">NCM</th>
               <template v-for="lote in visibleLotes" :key="`lote-r1-${lote.id}`">
-                <td class="lote-label border-l" :class="loteBgClass(lote.nome)">lote</td>
-                <td class="lote-value" :colspan="isCelular ? 2 : 1" :class="loteBgClass(lote.nome)">
-                  <span class="font-semibold uppercase">{{ lote.nome }}</span>
-                  <button v-if="canEdit && lote.is_aberto" class="ml-2 text-[10px] underline hover:text-primary" @click="fecharLote(lote)">fechar</button>
+                <td class="lote-label lote-inicio">Lote</td>
+                <td class="lote-value" :colspan="isCelular ? 2 : 1">
+                  <span class="uppercase">{{ lote.nome }}</span>
+                  <button v-if="canEdit && lote.is_aberto" class="ml-2 text-[10px] underline" @click="fecharLote(lote)">Fechar</button>
                   <button v-if="canDelete" class="ml-1 text-destructive" @click="removeLote(lote)" :title="`Excluir ${lote.nome}`">
                     <Trash2 class="size-3 inline" />
                   </button>
@@ -1961,25 +1965,25 @@ onScopeDispose(() => {
                   </span>
                 </td>
               </template>
-              <th :rowspan="rowspanCabecalho" v-if="canEdit" class="col-head text-center">bling</th>
-              <th :rowspan="rowspanCabecalho" v-if="canDelete" class="col-head w-8"></th>
+              <th :rowspan="rowspanCabecalho" v-if="canEdit" class="col-head" style="width: 84px; min-width: 84px">Bling</th>
+              <th :rowspan="rowspanCabecalho" v-if="canDelete" class="col-head" style="width: 30px; min-width: 30px"></th>
             </tr>
             <!-- DI (nº manual, PDF anexado, pagamento Bling) logo abaixo do
                  nome do lote. Migration 0214. -->
             <tr>
               <template v-for="lote in visibleLotes" :key="`lote-rdi-${lote.id}`">
-                <td class="lote-label border-l" :class="loteBgClass(lote.nome)">DI</td>
-                <td class="lote-value editable" :colspan="isCelular ? 2 : 1" :class="loteBgClass(lote.nome)">
+                <td class="lote-label lote-inicio">DI</td>
+                <td class="lote-value editable" :colspan="isCelular ? 2 : 1">
                   <div class="flex items-center gap-1.5">
                     <input type="text" :value="lote.di_numero ?? ''" :disabled="!canEdit" placeholder="nº DI"
                       class="w-14 min-w-0 flex-1 bg-transparent border-0 p-0 text-[11px]"
                       @input="(e) => schedulePatchLote(lote, 'di_numero', (e.target as HTMLInputElement).value || null)" />
                     <label
                       v-if="canEdit"
-                      class="cursor-pointer text-[10px] underline hover:text-primary shrink-0"
+                      class="cursor-pointer text-[10px] underline shrink-0"
                       :title="`Anexar PDF da DI ao lote ${lote.nome}`"
                     >
-                      anexar
+                      Anexar
                       <input type="file" accept="application/pdf" class="hidden" @change="(e) => anexarDi(lote, e)" />
                     </label>
                     <button
@@ -2012,8 +2016,8 @@ onScopeDispose(() => {
             </tr>
             <tr>
               <template v-for="lote in visibleLotes" :key="`lote-r2-${lote.id}`">
-                <td class="lote-label border-l" :class="loteBgClass(lote.nome)">abertura</td>
-                <td class="lote-value editable" :colspan="isCelular ? 2 : 1" :class="loteBgClass(lote.nome)">
+                <td class="lote-label lote-inicio">Abertura</td>
+                <td class="lote-value editable" :colspan="isCelular ? 2 : 1">
                   <input type="date" :value="lote.abertura" :disabled="!canEdit"
                     class="w-full bg-transparent border-0 p-0 text-[11px]"
                     @input="(e) => schedulePatchLote(lote, 'abertura', (e.target as HTMLInputElement).value)" />
@@ -2022,8 +2026,8 @@ onScopeDispose(() => {
             </tr>
             <tr>
               <template v-for="lote in visibleLotes" :key="`lote-r3-${lote.id}`">
-                <td class="lote-label border-l" :class="loteBgClass(lote.nome)">fechamento</td>
-                <td class="lote-value editable" :colspan="isCelular ? 2 : 1" :class="loteBgClass(lote.nome)">
+                <td class="lote-label lote-inicio">Fechamento</td>
+                <td class="lote-value editable" :colspan="isCelular ? 2 : 1">
                   <input type="date" :value="lote.fechamento ?? ''" :disabled="!canEdit"
                     class="w-full bg-transparent border-0 p-0 text-[11px]"
                     @input="(e) => schedulePatchLote(lote, 'fechamento', (e.target as HTMLInputElement).value || null)" />
@@ -2032,14 +2036,14 @@ onScopeDispose(() => {
             </tr>
             <tr>
               <template v-for="lote in visibleLotes" :key="`lote-r4-${lote.id}`">
-                <td class="lote-label border-l" :class="loteBgClass(lote.nome)">previsto</td>
-                <td class="lote-value calculated" :colspan="isCelular ? 2 : 1" :class="loteBgClass(lote.nome)">{{ fmtMoney(lote.previsto) }}</td>
+                <td class="lote-label lote-inicio">Previsto</td>
+                <td class="lote-value calculated" :colspan="isCelular ? 2 : 1">{{ fmtMoney(lote.previsto) }}</td>
               </template>
             </tr>
             <tr>
               <template v-for="lote in visibleLotes" :key="`lote-r5-${lote.id}`">
-                <td class="lote-label border-l" :class="loteBgClass(lote.nome)">realizado</td>
-                <td class="lote-value editable" :colspan="isCelular ? 2 : 1" :class="loteBgClass(lote.nome)">
+                <td class="lote-label lote-inicio">Realizado</td>
+                <td class="lote-value editable" :colspan="isCelular ? 2 : 1">
                   <input type="number" step="0.01" :value="lote.realizado" :disabled="!canEdit"
                     class="w-full bg-transparent border-0 p-0 text-[11px] text-right"
                     @input="(e) => schedulePatchLote(lote, 'realizado', Number((e.target as HTMLInputElement).value) || 0)" />
@@ -2048,24 +2052,23 @@ onScopeDispose(() => {
             </tr>
             <tr>
               <template v-for="lote in visibleLotes" :key="`lote-r6-${lote.id}`">
-                <td class="lote-label border-l" :class="loteBgClass(lote.nome)">saldo</td>
-                <td class="lote-value calculated" :colspan="isCelular ? 2 : 1"
-                  :class="[loteBgClass(lote.nome), Number(lote.saldo) > 0 ? 'text-red-700' : 'text-emerald-700']">
-                  {{ fmtMoney(lote.saldo) }}
+                <td class="lote-label lote-inicio">Saldo</td>
+                <td class="lote-value calculated" :colspan="isCelular ? 2 : 1">
+                  <span :class="Number(lote.saldo) > 0 ? 'text-red-700' : 'text-emerald-700'">{{ fmtMoney(lote.saldo) }}</span>
                 </td>
               </template>
             </tr>
             <tr>
               <template v-for="lote in visibleLotes" :key="`lote-r7-${lote.id}`">
-                <td class="lote-label border-l" :class="loteBgClass(lote.nome)">prazo</td>
-                <td class="lote-value calculated" :colspan="isCelular ? 2 : 1" :class="loteBgClass(lote.nome)">{{ lote.prazo != null ? lote.prazo + 'd' : '—' }}</td>
+                <td class="lote-label lote-inicio">Prazo</td>
+                <td class="lote-value calculated" :colspan="isCelular ? 2 : 1">{{ lote.prazo != null ? lote.prazo + 'd' : '—' }}</td>
               </template>
             </tr>
             <!-- Simulação (PDF anexado pela antiga tela Simulação, que saiu em 05/11/2026). Migration 0214. -->
             <tr>
               <template v-for="lote in visibleLotes" :key="`lote-rsim-${lote.id}`">
-                <td class="lote-label border-l" :class="loteBgClass(lote.nome)">simulação</td>
-                <td class="lote-value" :colspan="isCelular ? 2 : 1" :class="loteBgClass(lote.nome)">
+                <td class="lote-label lote-inicio">Simulação</td>
+                <td class="lote-value" :colspan="isCelular ? 2 : 1">
                   <button
                     v-if="lote.tem_simulacao_pdf"
                     class="text-[10px] underline hover:text-primary inline-flex items-center gap-1"
@@ -2082,8 +2085,8 @@ onScopeDispose(() => {
                  frete %, adicional). Mala ignora. -->
             <tr v-if="isCelular">
               <template v-for="lote in visibleLotes" :key="`lote-r8c-${lote.id}`">
-                <td class="lote-label border-l" :class="loteBgClass(lote.nome)">transportadora</td>
-                <td class="lote-value editable" colspan="2" :class="loteBgClass(lote.nome)">
+                <td class="lote-label lote-inicio">Transportadora</td>
+                <td class="lote-value editable" colspan="2">
                   <input type="text" :value="lote.transportadora ?? ''" :disabled="!canEdit"
                     class="w-full bg-transparent border-0 p-0 text-[11px]"
                     @input="(e) => schedulePatchLote(lote, 'transportadora', (e.target as HTMLInputElement).value || null)" />
@@ -2092,8 +2095,8 @@ onScopeDispose(() => {
             </tr>
             <tr v-if="isCelular">
               <template v-for="lote in visibleLotes" :key="`lote-r9c-${lote.id}`">
-                <td class="lote-label border-l" :class="loteBgClass(lote.nome)">taxa</td>
-                <td class="lote-value editable" colspan="2" :class="loteBgClass(lote.nome)">
+                <td class="lote-label lote-inicio">Taxa</td>
+                <td class="lote-value editable" colspan="2">
                   <input inputmode="decimal" :value="lote.taxa == null ? '' : formatBRNumber(Number(lote.taxa), 4)" :disabled="!canEdit"
                     class="w-full bg-transparent border-0 p-0 text-[11px] text-right" placeholder="5,08"
                     @change="(e) => schedulePatchLote(lote, 'taxa', parseBRNumber((e.target as HTMLInputElement).value))" />
@@ -2102,8 +2105,8 @@ onScopeDispose(() => {
             </tr>
             <tr v-if="isCelular">
               <template v-for="lote in visibleLotes" :key="`lote-r10c-${lote.id}`">
-                <td class="lote-label border-l" :class="loteBgClass(lote.nome)">frete %</td>
-                <td class="lote-value editable" colspan="2" :class="loteBgClass(lote.nome)">
+                <td class="lote-label lote-inicio">Frete %</td>
+                <td class="lote-value editable" colspan="2">
                   <input inputmode="decimal" :value="lote.frete_pct == null ? '' : formatPercent(Number(lote.frete_pct), 2)" :disabled="!canEdit"
                     class="w-full bg-transparent border-0 p-0 text-[11px] text-right" placeholder="14"
                     @change="(e) => onFretePctChange(lote, (e.target as HTMLInputElement).value)" />
@@ -2112,8 +2115,8 @@ onScopeDispose(() => {
             </tr>
             <tr v-if="isCelular">
               <template v-for="lote in visibleLotes" :key="`lote-r11c-${lote.id}`">
-                <td class="lote-label border-l" :class="loteBgClass(lote.nome)">adicional</td>
-                <td class="lote-value editable" colspan="2" :class="loteBgClass(lote.nome)">
+                <td class="lote-label lote-inicio">Adicional</td>
+                <td class="lote-value editable" colspan="2">
                   <input inputmode="decimal" :value="lote.adicional == null ? '' : formatBRNumber(Number(lote.adicional), 2)" :disabled="!canEdit"
                     class="w-full bg-transparent border-0 p-0 text-[11px] text-right" placeholder="12,50"
                     @change="(e) => schedulePatchLote(lote, 'adicional', parseBRNumber((e.target as HTMLInputElement).value))" />
@@ -2125,12 +2128,12 @@ onScopeDispose(() => {
                    cells do body. Mala: quant | total. Celular: quant |
                    valor | custo (3 cols por lote). -->
               <template v-for="lote in visibleLotes" :key="`lote-rh-${lote.id}`">
-                <th class="col-quant border-l" :class="loteBgClass(lote.nome)">quant</th>
+                <th class="col-quant lote-inicio">Quant</th>
                 <template v-if="isCelular">
-                  <th class="col-total" :class="loteBgClass(lote.nome)">valor</th>
-                  <th class="col-total" :class="loteBgClass(lote.nome)">custo</th>
+                  <th class="col-total">Valor</th>
+                  <th class="col-total">Custo</th>
                 </template>
-                <th v-else class="col-total" :class="loteBgClass(lote.nome)">total</th>
+                <th v-else class="col-total">Total</th>
               </template>
             </tr>
           </thead>
@@ -2159,7 +2162,11 @@ onScopeDispose(() => {
                 </div>
               </td>
             </tr>
-            <tr v-for="row in filteredProducts" :key="row.id" class="even:bg-muted/10 hover:bg-amber-50/40">
+            <!-- M-240 (02/12/2026): sem listra e sem hover próprio; a linha inteira
+                 com o mouse (fixas, lotes e campos) vem da .tabela-padrao. As
+                 fixas do Celular ficam com fundo branco opaco (bg-background),
+                 sem sombra; tudo no centro, menos o Produto (1ª coluna). -->
+            <tr v-for="row in filteredProducts" :key="row.id">
               <td
                 :class="isCelular ? 'sticky bg-background z-10' : ''"
                 :style="isCelular ? stickyStyleCelular('modelo_bling') : { minWidth: '500px' }"
@@ -2168,7 +2175,6 @@ onScopeDispose(() => {
                   @input="(e) => scheduleSave(row, 'modelo_bling', (e.target as HTMLInputElement).value)" />
               </td>
               <td
-                class="font-mono"
                 :class="isCelular ? 'sticky bg-background z-10' : ''"
                 :style="isCelular ? stickyStyleCelular('sku') : undefined"
               >
@@ -2179,7 +2185,7 @@ onScopeDispose(() => {
                 :class="isCelular ? 'sticky bg-background z-10' : ''"
                 :style="isCelular ? stickyStyleCelular('custo_bling') : undefined"
               >
-                <input type="number" step="0.01" class="cell-input text-right" :value="row.custo_bling" :disabled="!canEdit"
+                <input type="number" step="0.01" class="cell-input" :value="row.custo_bling" :disabled="!canEdit"
                   @input="(e) => scheduleSave(row, 'custo_bling', Number((e.target as HTMLInputElement).value) || 0)" />
               </td>
               <!-- Estoque e 30d vêm da API, só leitura: Estoque =
@@ -2189,7 +2195,6 @@ onScopeDispose(() => {
                    da barra de filtros, feita aqui (reposicaoDe); negativa
                    em vermelho. -->
               <td
-                class="calc text-right"
                 :class="isCelular ? 'sticky bg-background z-10' : ''"
                 :style="isCelular ? stickyStyleCelular('estoque_bling') : undefined"
                 :title="tituloEstoque(row)"
@@ -2197,15 +2202,13 @@ onScopeDispose(() => {
                 {{ row.estoque_bling ?? '—' }}
               </td>
               <td
-                class="calc text-right"
                 :class="isCelular ? 'sticky bg-background z-10' : ''"
                 :style="isCelular ? stickyStyleCelular('vendas_30d') : undefined"
               >
                 {{ row.vendas_30d ?? '—' }}
               </td>
               <td
-                class="calc text-right"
-                :class="[classeReposicao(row), isCelular ? 'sticky bg-background z-10 lote-divider-anchor' : '']"
+                :class="[classeReposicao(row), isCelular ? 'sticky bg-background z-10' : '']"
                 :style="isCelular ? stickyStyleCelular('reposicao') : undefined"
                 :title="tituloReposicao(row)"
               >
@@ -2222,11 +2225,11 @@ onScopeDispose(() => {
                    3 cells (quant + valor USD editável + custo BRL
                    computed via custoBRL(prod, lote)). -->
               <template v-for="lote in visibleLotes" :key="`cell-${row.id}-${lote.id}`">
-                <td class="border-l lote-quant-cell" :class="[loteBgClass(lote.nome), { 'lote-quant-cell-cel': isCelular }]">
+                <td class="lote-quant-cell lote-inicio" :class="{ 'lote-quant-cell-cel': isCelular }">
                   <div class="quant-cell-wrap">
                     <input
                       type="number"
-                      class="cell-input text-right"
+                      class="cell-input"
                       :class="{ 'quant-input-cel': isCelular && row.lote_item_ids?.[lote.id] && (row.lote_quantidades[lote.id] || 0) > 0 }"
                       :value="row.lote_quantidades[lote.id] ?? ''"
                       :disabled="!canEdit"
@@ -2256,9 +2259,9 @@ onScopeDispose(() => {
                   </div>
                 </td>
                 <template v-if="isCelular">
-                  <td :class="loteBgClass(lote.nome)">
+                  <td>
                     <input
-                      type="number" step="0.01" class="cell-input text-right"
+                      type="number" step="0.01" class="cell-input"
                       :value="row.lote_valores_usd?.[lote.id] ?? ''"
                       :disabled="!canEdit"
                       @change="(e) => scheduleLoteItemValor(row, lote.id, (e.target as HTMLInputElement).value)"
@@ -2268,22 +2271,21 @@ onScopeDispose(() => {
                        digitado manual. Senão → calculado via fórmula. -->
                   <td
                     v-if="lote.taxa != null && lote.frete_pct != null"
-                    class="calc text-right"
-                    :class="loteBgClass(lote.nome)"
+                    class="whitespace-nowrap"
                   >
                     {{ fmtMoney(custoBRL(row, lote)) }}
                   </td>
-                  <td v-else :class="loteBgClass(lote.nome)">
+                  <td v-else>
                     <input
                       inputmode="decimal"
-                      class="cell-input text-right" placeholder="0,00"
+                      class="cell-input" placeholder="0,00"
                       :value="row.lote_custos_manuais?.[lote.id] == null ? '' : formatBRNumber(Number(row.lote_custos_manuais?.[lote.id]), 2)"
                       :disabled="!canEdit"
                       @change="(e) => scheduleLoteItemCustoManual(row, lote.id, (e.target as HTMLInputElement).value)"
                     />
                   </td>
                 </template>
-                <td v-else class="calc text-right" :class="loteBgClass(lote.nome)">{{ fmtMoney(loteTotal(row, lote.id)) }}</td>
+                <td v-else class="whitespace-nowrap">{{ fmtMoney(loteTotal(row, lote.id)) }}</td>
               </template>
               <td v-if="canEdit" class="text-center whitespace-nowrap">
                 <button
@@ -2347,36 +2349,39 @@ onScopeDispose(() => {
         </div>
       </div>
 
-      <div class="border rounded-md overflow-x-auto">
-        <table class="grid-table w-full text-xs border-collapse">
+      <!-- M-240 (02/12/2026): .tabela-padrao (cabeçalho na cor do tema, célula
+           branca 12px/400, sem listra nem linha vertical) e uma moldura só.
+           Tudo no centro; Obs (texto comprido) à esquerda; negrito só no Total. -->
+      <div class="border-[0.75px] rounded overflow-x-auto">
+        <table class="tabela-padrao grid-table w-full text-xs border-collapse">
           <thead>
-            <tr class="bg-emerald-800 text-white text-[10px] uppercase tracking-wide">
-              <th class="text-left w-32">Data</th>
-              <th class="text-left w-28">Lote</th>
-              <th class="text-right w-40">Saldo (R$)</th>
+            <tr>
+              <th class="text-center w-32">Data</th>
+              <th class="w-28">Lote</th>
+              <th class="w-40">Saldo (R$)</th>
               <th class="text-left">Obs</th>
               <th v-if="canDelete" class="w-8"></th>
             </tr>
           </thead>
           <tbody>
-            <tr v-for="row in resumo.items" :key="row.id" class="even:bg-muted/10">
-              <td>{{ row.data }}</td>
-              <td class="font-mono">{{ row.lote_nome || '—' }}</td>
-              <td class="text-right" :class="Number(row.saldo) < 0 ? 'text-emerald-700 font-semibold' : ''">
+            <tr v-for="row in resumo.items" :key="row.id">
+              <td class="text-center">{{ row.data }}</td>
+              <td>{{ row.lote_nome || '—' }}</td>
+              <td class="whitespace-nowrap" :class="Number(row.saldo) < 0 ? 'text-emerald-700' : ''">
                 {{ fmtMoney(row.saldo) }}
               </td>
-              <td>{{ row.obs || '' }}</td>
-              <td v-if="canDelete" class="text-center">
+              <td class="text-left">{{ row.obs || '' }}</td>
+              <td v-if="canDelete">
                 <button class="text-muted-foreground hover:text-destructive" @click="removeResumo(row)">
                   <Trash2 class="size-3" />
                 </button>
               </td>
             </tr>
           </tbody>
-          <tfoot class="bg-muted/40 font-semibold">
-            <tr>
-              <td colspan="2" class="text-right">TOTAL</td>
-              <td class="text-right">{{ fmtMoney(resumo.total) }}</td>
+          <tfoot>
+            <tr class="font-semibold">
+              <td colspan="2" class="text-center">Total</td>
+              <td class="whitespace-nowrap">{{ fmtMoney(resumo.total) }}</td>
               <td :colspan="canDelete ? 2 : 1"></td>
             </tr>
           </tfoot>
@@ -2416,17 +2421,20 @@ onScopeDispose(() => {
         </button>
       </div>
 
-      <div class="border rounded-md overflow-x-auto">
-        <table class="cot-table text-xs border-collapse">
+      <!-- M-240 (02/12/2026): .tabela-padrao e uma moldura só; sem border-l
+           por fabricante (o começo de cada um é marcado por 16px de espaço,
+           .fab-inicio); nome do fabricante sem maiúsculas forçadas. -->
+      <div class="border-[0.75px] rounded overflow-x-auto">
+        <table class="tabela-padrao cot-table text-xs border-collapse">
           <thead>
             <!-- Row 1: nome do fabricante -->
             <tr>
-              <th rowspan="6" class="cot-prod-head text-left">Produto</th>
+              <th rowspan="6" class="cot-prod-head">Produto</th>
               <template v-for="fab in cotacao.fabricantes" :key="`fab-head-${fab.id}`">
-                <th colspan="3" class="cot-fab-name border-l">
+                <th colspan="3" class="cot-fab-name fab-inicio">
                   <div class="flex items-center gap-1">
                     <input
-                      class="cot-input font-semibold uppercase text-center flex-1"
+                      class="cot-input text-center flex-1"
                       :value="fab.nome"
                       :disabled="!canEdit"
                       placeholder="nome do fabricante"
@@ -2443,12 +2451,12 @@ onScopeDispose(() => {
                   </div>
                 </th>
               </template>
-              <th v-if="canDelete" rowspan="6" class="cot-actions-head w-8"></th>
+              <th v-if="canDelete" rowspan="6" class="w-8"></th>
             </tr>
             <!-- Rows 2..5: obs1..obs4 -->
             <tr v-for="i in 4" :key="`obs-row-${i}`">
               <template v-for="fab in cotacao.fabricantes" :key="`fab-obs${i}-${fab.id}`">
-                <td colspan="3" class="cot-fab-obs border-l">
+                <td colspan="3" class="cot-fab-obs fab-inicio text-left">
                   <input
                     class="cot-input"
                     :value="(fab as any)[`obs${i}`] ?? ''"
@@ -2462,7 +2470,7 @@ onScopeDispose(() => {
             <!-- Row 6: sub-headers -->
             <tr>
               <template v-for="fab in cotacao.fabricantes" :key="`fab-subh-${fab.id}`">
-                <th class="cot-sub-head border-l">capacidade</th>
+                <th class="cot-sub-head fab-inicio">Capacidade</th>
                 <th class="cot-sub-head">R$</th>
                 <th class="cot-sub-head">USD</th>
               </template>
@@ -2474,7 +2482,7 @@ onScopeDispose(() => {
                 Nenhum produto. Clique em "Incluir Produto" para começar.
               </td>
             </tr>
-            <tr v-for="prod in cotacao.produtos" :key="prod.id" class="even:bg-muted/10 hover:bg-amber-50/40">
+            <tr v-for="prod in cotacao.produtos" :key="prod.id">
               <td class="cot-prod-cell">
                 <input
                   class="cot-input"
@@ -2485,7 +2493,7 @@ onScopeDispose(() => {
                 />
               </td>
               <template v-for="fab in cotacao.fabricantes" :key="`cell-${prod.id}-${fab.id}`">
-                <td class="border-l">
+                <td class="fab-inicio">
                   <input
                     class="cot-input"
                     :value="getCotCell(prod.id, fab.id).capacidade"
@@ -2497,7 +2505,7 @@ onScopeDispose(() => {
                   <input
                     type="number"
                     step="0.01"
-                    class="cot-input text-right"
+                    class="cot-input"
                     :value="getCotCell(prod.id, fab.id).valor_real"
                     :disabled="!canEdit"
                     @input="(e) => scheduleCotCell(prod.id, fab.id, 'valor_real', (e.target as HTMLInputElement).value)"
@@ -2507,14 +2515,14 @@ onScopeDispose(() => {
                   <input
                     type="number"
                     step="0.01"
-                    class="cot-input text-right"
+                    class="cot-input"
                     :value="getCotCell(prod.id, fab.id).valor_usd"
                     :disabled="!canEdit"
                     @input="(e) => scheduleCotCell(prod.id, fab.id, 'valor_usd', (e.target as HTMLInputElement).value)"
                   />
                 </td>
               </template>
-              <td v-if="canDelete" class="text-center">
+              <td v-if="canDelete">
                 <button class="text-muted-foreground hover:text-destructive" @click="removeCotProduto(prod)" :title="`Excluir ${prod.nome || 'produto'}`">
                   <Trash2 class="size-3" />
                 </button>
@@ -2584,16 +2592,18 @@ onScopeDispose(() => {
         </div>
       </div>
 
-      <div class="border rounded-md overflow-auto" style="max-height: calc(100vh - 320px)">
-        <table class="grid-table w-full text-xs border-collapse">
+      <!-- M-240 (02/12/2026): .tabela-padrao e uma moldura só; tudo no centro,
+           menos o Produto (1ª coluna); campos como texto. -->
+      <div class="border-[0.75px] rounded overflow-auto" style="max-height: calc(100vh - 320px)">
+        <table class="tabela-padrao grid-table w-full text-xs border-collapse">
           <thead class="thead-sticky">
-            <tr class="bg-emerald-800 text-white text-[10px] uppercase tracking-wide">
-              <th class="text-left">Produto</th>
-              <th class="text-left" style="width: 130px">SKU</th>
-              <th class="text-right" style="width: 120px">Valor (R$)</th>
-              <th class="text-right" style="width: 100px">USD</th>
-              <th class="text-left" style="width: 130px">Tipo Frete</th>
-              <th class="text-right" style="width: 130px">Previsto (R$)</th>
+            <tr>
+              <th>Produto</th>
+              <th style="width: 130px">SKU</th>
+              <th style="width: 120px">Valor (R$)</th>
+              <th style="width: 100px">USD</th>
+              <th style="width: 130px">Tipo frete</th>
+              <th style="width: 130px">Previsto (R$)</th>
             </tr>
           </thead>
           <tbody>
@@ -2604,19 +2614,19 @@ onScopeDispose(() => {
                 Nenhum produto na categoria celular.
               </td>
             </tr>
-            <tr v-for="prod in products" :key="prod.id" class="even:bg-muted/10">
-              <td class="font-medium">{{ prod.modelo_bling || '—' }}</td>
-              <td class="text-[10px] text-muted-foreground font-mono">{{ prod.sku }}</td>
+            <tr v-for="prod in products" :key="prod.id">
+              <td>{{ prod.modelo_bling || '—' }}</td>
+              <td>{{ prod.sku }}</td>
               <td>
                 <input
-                  type="number" step="0.01" class="cell-input text-right"
+                  type="number" step="0.01" class="cell-input"
                   :value="prod.valor_brl_realizado ?? ''" :disabled="!canEdit"
                   @change="(e) => scheduleSaveCotacaoProduto(prod, 'valor_brl_realizado', (e.target as HTMLInputElement).value)"
                 />
               </td>
               <td>
                 <input
-                  type="number" step="0.01" class="cell-input text-right"
+                  type="number" step="0.01" class="cell-input"
                   :value="prod.valor_usd ?? ''" :disabled="!canEdit"
                   @change="(e) => scheduleSaveCotacaoProduto(prod, 'valor_usd', (e.target as HTMLInputElement).value)"
                 />
@@ -2632,7 +2642,7 @@ onScopeDispose(() => {
                   <option value="acessorios">Acessórios</option>
                 </select>
               </td>
-              <td class="text-right font-semibold">
+              <td class="whitespace-nowrap">
                 {{ fmtMoney(calcularPrevisto(prod)) }}
               </td>
             </tr>
@@ -2779,7 +2789,7 @@ onScopeDispose(() => {
           </select>
         </label>
         <label class="inline-flex items-center gap-1 ml-2">
-          <input type="checkbox" v-model="freteOcultaPagos" @change="reloadFrete" />
+          <input type="checkbox" class="accent-primary" v-model="freteOcultaPagos" @change="reloadFrete" />
           <span>oculta pagos</span>
         </label>
         <button
@@ -2791,22 +2801,24 @@ onScopeDispose(() => {
         </button>
       </div>
 
-      <div class="border rounded-md overflow-auto" style="max-height: calc(100vh - 360px)">
-        <table class="grid-table w-full text-xs border-collapse">
+      <!-- M-240 (02/12/2026): .tabela-padrao e uma moldura só; tudo no centro,
+           menos Transportadora (1ª coluna, nome) e Modelo (texto comprido). -->
+      <div class="border-[0.75px] rounded overflow-auto" style="max-height: calc(100vh - 360px)">
+        <table class="tabela-padrao grid-table w-full text-xs border-collapse">
           <thead class="thead-sticky">
-            <tr class="bg-emerald-800 text-white text-[10px] uppercase tracking-wide">
-              <th class="text-left">Transportadora</th>
-              <th class="text-left">Lote</th>
-              <th class="text-left">Abertura</th>
-              <th class="text-left">Fechamento</th>
+            <tr>
+              <th>Transportadora</th>
+              <th>Lote</th>
+              <th>Abertura</th>
+              <th>Fechamento</th>
               <th class="text-left">Modelo</th>
-              <th class="text-right">Qtd</th>
-              <th class="text-right">Valor Unit. (US$)</th>
-              <th class="text-right">Total (US$)</th>
-              <th class="text-right">Frete %</th>
-              <th class="text-right">Saldo (US$)</th>
-              <th class="text-center">Pago</th>
-              <th class="text-center">Ações</th>
+              <th>Qtd</th>
+              <th>Valor unit. (US$)</th>
+              <th>Total (US$)</th>
+              <th>Frete %</th>
+              <th>Saldo (US$)</th>
+              <th>Pago</th>
+              <th>Ações</th>
             </tr>
           </thead>
           <tbody>
@@ -2815,45 +2827,51 @@ onScopeDispose(() => {
                 Nenhum item — crie um lote (aba Importação) ou um ajuste manual.
               </td>
             </tr>
-            <tr v-for="r in frete.rows" :key="`${r.kind}-${r.id}`"
-              :class="r.kind === 'ajuste' ? 'bg-amber-50/40 dark:bg-amber-900/10' : 'even:bg-muted/10'">
+            <!-- M-240 (02/12/2026): sem listra e sem o fundo âmbar do ajuste
+                 (célula branca). O ajuste se distingue pelo "—" no Pago e pelos
+                 botões de Ações (só para quem edita); a coluna Lote só diz
+                 "(ajuste)" quando o ajuste vem sem lote (com lote, mostra o nome
+                 do lote, como um item). -->
+            <tr v-for="r in frete.rows" :key="`${r.kind}-${r.id}`">
               <td>{{ r.transportadora || '—' }}</td>
               <td>{{ r.lote_nome || (r.kind === 'ajuste' ? '(ajuste)' : '—') }}</td>
               <td>{{ r.abertura || '—' }}</td>
               <td>{{ r.fechamento || (r.kind === 'item' ? 'Pendente' : '—') }}</td>
-              <td>
+              <td class="text-left">
                 <span v-if="r.modelo_bling">{{ r.modelo_bling }}</span>
-                <span v-else class="italic text-muted-foreground">{{ r.obs || '(sem modelo)' }}</span>
+                <span v-else>{{ r.obs || '(sem modelo)' }}</span>
               </td>
-              <td class="text-right">{{ r.quantidade ?? '—' }}</td>
-              <td class="text-right">{{ r.valor_unit == null ? '—' : fmtUsd(r.valor_unit) }}</td>
-              <td class="text-right">{{ r.total == null ? '—' : fmtUsd(r.total) }}</td>
-              <td class="text-right">
+              <td>{{ r.quantidade ?? '—' }}</td>
+              <td class="whitespace-nowrap">{{ r.valor_unit == null ? '—' : fmtUsd(r.valor_unit) }}</td>
+              <td class="whitespace-nowrap">{{ r.total == null ? '—' : fmtUsd(r.total) }}</td>
+              <td>
                 <span v-if="r.frete_pct != null">{{ (Number(r.frete_pct) * 100).toFixed(1) }}%</span>
                 <span v-else>—</span>
               </td>
               <!-- Saldo aparece como projeção (lote aberto) ou débito
-                   (fechado + !pago). Vermelho bold SÓ pra dívida real
+                   (fechado + !pago). Vermelho SÓ pra dívida real
                    — abertos e pagos ficam em cor neutra pra não dar
-                   falsa impressão de débito. -->
+                   falsa impressão de débito. M-240 (02/12/2026): sem
+                   negrito; a cor neutra é a preta da célula. -->
               <td
+                class="whitespace-nowrap"
                 :class="r.saldo != null && r.fechamento != null && !r.pago && Number(r.saldo) > 0
-                  ? 'text-right font-semibold text-red-700'
-                  : 'text-right text-muted-foreground'"
+                  ? 'text-red-700'
+                  : ''"
               >
                 {{ r.saldo == null ? 'Pendente' : fmtUsd(r.saldo) }}
               </td>
-              <td class="text-center">
+              <td>
                 <input
                   v-if="r.kind === 'item'"
                   type="checkbox" :checked="r.pago" :disabled="!canEdit"
                   @change="toggleFretePago(r)"
                 />
-                <span v-else class="text-muted-foreground text-[10px]">—</span>
+                <span v-else class="text-muted-foreground">—</span>
               </td>
               <!-- Ações: só em ajustes manuais (linhas de item já têm
                    o checkbox Pago e são gerenciadas pela aba Importação). -->
-              <td class="text-center">
+              <td>
                 <div v-if="r.kind === 'ajuste' && canEdit" class="inline-flex items-center gap-1">
                   <button
                     class="rounded p-1 hover:bg-muted text-muted-foreground hover:text-foreground"
@@ -2870,7 +2888,7 @@ onScopeDispose(() => {
                     <Trash2 class="size-3.5" />
                   </button>
                 </div>
-                <span v-else class="text-muted-foreground text-[10px]">—</span>
+                <span v-else class="text-muted-foreground">—</span>
               </td>
             </tr>
           </tbody>
@@ -2998,6 +3016,14 @@ onScopeDispose(() => {
 </template>
 
 <style scoped>
+/* M-240 (02/12/2026): Importação no padrão novo das tabelas. Cabeçalho (cor do
+ * tema, 11px/700, no centro, quebra entre palavras), célula branca 12px/400
+ * preta, traço horizontal rgb(229,231,235), sem linha vertical e a linha
+ * inteira com o mouse vêm da .tabela-padrao (globals.css, M-235). Aqui saíram,
+ * na origem, a grade em toda célula, o fundo cinza/amarelo das células, as
+ * cores e o divisor de 2px dos lotes, a sombra depois da Reposição, o traço
+ * escuro entre as linhas e as regras do modo escuro. Fica só o que é desta
+ * tela: larguras, recuos, alinhamentos e os campos como texto. */
 .grid-table {
   /* width:auto + min-width keeps horizontal scroll natural when there
    * are many columns. Sem isso (w-full sozinho), as colunas dos lotes
@@ -3007,33 +3033,25 @@ onScopeDispose(() => {
   width: auto;
   min-width: 100%;
 }
+/* Recuo lateral de 3px; a borda é a da .tabela-padrao (só o traço de baixo). */
 .grid-table th,
 .grid-table td {
-  border: 1px solid hsl(var(--border));
-  padding: 2px 4px;
+  padding: 2px 3px;
   vertical-align: middle;
 }
-.grid-table td.calc {
-  background: hsl(var(--muted) / 0.5);
-  color: hsl(var(--muted-foreground));
-}
-/* Sticky horizontal nas colunas fixas (aba Importação Celular).
- * `.calc` (Estoque, 30d, Reposição) aplica bg semi-transparente —
- * hsl/0.5 — que vence o utility `bg-background` por especificidade.
- * Sem essa regra, cells de lote vazam atrás das colunas fixas durante
- * o scroll horizontal.
- * Specificity (0,2,2) > .grid-table td.calc (0,2,1). Header (.col-head)
- * já é opaco, não precisa override. */
-.grid-table tbody td.sticky {
-  background: hsl(var(--background));
+/* Começo de cada lote (rótulos, Quant do sub-cabeçalho e Quant do corpo):
+ * 16px de espaço no lugar da linha vertical. */
+.grid-table th.lote-inicio,
+.grid-table td.lote-inicio {
+  padding-left: 16px;
 }
 /* Sticky <thead>: cabeçalho inteiro (8 linhas + lotes) fica fixo no topo
  * ao rolar. Substitui o sticky por-célula que existia em .col-head — o
  * thead inteiro viaja junto agora, então as 8 linhas dos lotes
  * (abertura/fechamento/previsto/realizado/saldo/prazo/quant) ficam
- * sempre visíveis. Cada <th>/<td> já tem background-color próprio
- * (col-head, lote-label, lote-value, col-quant/col-total), então não
- * fica transparente sobre o body. */
+ * sempre visíveis. O fundo opaco de cada <th>/<td> é o do cabeçalho da
+ * .tabela-padrao, então não fica transparente sobre o body. As colunas
+ * fixas do corpo (Celular) têm fundo branco opaco pelo bg-background. */
 .thead-sticky {
   position: sticky;
   top: 0;
@@ -3042,25 +3060,51 @@ onScopeDispose(() => {
    * da Tabela de Preços (thead z-20, corpo z-10). */
   z-index: 20;
 }
+/* Campos da tabela como texto simples: sem fundo, sem borda e sem seta; a
+ * letra e o alinhamento são os da célula (12px, no centro; o Produto à
+ * esquerda). A caixinha só aparece no foco. */
 .cell-input {
   width: 100%;
   border: 0;
-  background: rgb(254 252 232 / 0.6);
-  padding: 2px 4px;
-  font-size: 11px;
+  background: transparent;
+  padding: 2px 3px;
+  font-size: inherit;
   color: inherit;
+  text-align: inherit;
 }
-:global(.dark) .cell-input {
-  background: rgb(120 53 15 / 0.15);
+select.cell-input {
+  -webkit-appearance: none;
+  -moz-appearance: none;
+  appearance: none;
+  text-align-last: center;
+  cursor: pointer;
 }
 .cell-input:focus {
   outline: 1px solid hsl(var(--primary));
   background: hsl(var(--background));
 }
+/* Sem edição (só ver): mesma letra preta da célula (M-240, 02/12/2026: sem o
+ * cinza de 70%); só o cursor diz que não edita. A permissão não muda. */
 .cell-input:disabled {
   cursor: not-allowed;
-  opacity: 0.7;
+  opacity: 1;
   background: transparent;
+}
+/* Sem as setinhas dos campos de número (tabela, lote e Cotação). */
+.cell-input::-webkit-outer-spin-button,
+.cell-input::-webkit-inner-spin-button,
+.cot-input::-webkit-outer-spin-button,
+.cot-input::-webkit-inner-spin-button,
+.lote-value input::-webkit-outer-spin-button,
+.lote-value input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+.cell-input[type='number'],
+.cot-input[type='number'],
+.lote-value input[type='number'] {
+  -moz-appearance: textfield;
+  appearance: textfield;
 }
 
 /* ── 8-row Excel-style header ──────────────────────────────────────
@@ -3068,85 +3112,60 @@ onScopeDispose(() => {
  * Per-lote metadata: label/value pairs that stack down the same
  * 8 thead rows. Row 8 holds the actual data sub-headers
  * (quant | total) so they line up with the body inputs.
- */
+ * M-240: cor, letra (11px/700), centro e quebra só entre palavras vêm da
+ * .tabela-padrao. */
 .col-head {
   vertical-align: middle;
-  text-align: center;
-  font-size: 11px;
-  font-weight: 600;
-  background: hsl(var(--muted));
-  padding: 4px;
-  /* Quebra só em espaços (entre palavras), nunca no meio.
-   * `word-break: break-word` foi removido — não-padrão, partia a
-   * palavra do cabeçalho no meio. */
-  white-space: normal;
-  word-break: normal;
-  overflow-wrap: normal;
-  line-height: 1.15;
 }
+/* Rótulos do lote (Lote a Adicional): o negrito do cabeçalho comum, à
+ * direita, numa linha só ("Transportadora" inteira, sem largura fixa). */
 .lote-label {
-  background: hsl(var(--muted) / 0.5);
-  font-size: 11px;
-  font-weight: 600;
   text-align: right;
-  padding: 2px 4px;
-  /* width antigo 80px forçava a sub-col QUANT a ser sempre 80px (pra
-   * caber "transportadora" nowrap). Reduzindo pra 50px + permitindo
-   * wrap, QUANT vira ~50px e cada lote fica mais estreito (~150px),
-   * cabendo mais lotes por tela. "transportadora" quebra em 2 linhas,
-   * row da transportadora fica um pouco mais alta — trade aceito. */
-  white-space: normal;
-  word-break: normal;
-  overflow-wrap: anywhere;
-  line-height: 1.1;
-  width: 50px;
-  color: hsl(var(--muted-foreground));
+  white-space: nowrap;
 }
+/* Dado do lote: 11px/400 (vence o negrito do cabeçalho comum), no
+ * alinhamento de hoje (à esquerda; os números dos campos à direita).
+ * min-width antigo 110px expandia cols sticky do lote (valor+custo =
+ * 50+50 = 100) puxando cada lote pra ~170px; 100 mantém o lote compacto. */
 .lote-value {
   font-size: 11px;
+  font-weight: 400;
   text-align: left;
-  padding: 2px 6px;
-  /* min-width antigo 110px expandia cols sticky do lote (valor+custo =
-   * 50+50 = 100) puxando cada lote pra ~170px. 100 bate exato com
-   * 2× col-total e mantém cada lote compacto (~130px). */
   min-width: 100px;
+}
+/* Campos do lote: texto simples (sem fundo já pelo bg-transparent), sem o
+ * calendário fora do foco; a caixinha só no foco. */
+.lote-value input[type='date']:not(:focus)::-webkit-calendar-picker-indicator {
+  display: none;
+}
+/* M-240 (02/12/2026): a letra dos campos do lote é a da célula, também sem
+ * edição (o preflight do Tailwind já herda a cor; aqui fica explícito para o
+ * cinza do navegador no campo desabilitado não voltar). */
+.lote-value input {
+  color: inherit;
+}
+.lote-value input:focus {
+  outline: 1px solid hsl(var(--primary));
   background: hsl(var(--background));
 }
-.lote-value.calculated {
-  font-weight: 600;
-}
-.lote-value.editable {
-  background: rgb(255 253 230 / 0.7);
-}
-:global(.dark) .lote-value.editable {
-  background: rgb(120 53 15 / 0.15);
-}
+/* Sub-cabeçalho do lote (Quant | Valor | Custo; Mala/Eletro: Quant | Total),
+ * no centro. width + min-width juntos: em table-layout:auto o browser pode
+ * comprimir colunas sem `width` explícito, deixando a tabela mais curta que a
+ * soma dos `min-width` e travando o scroll antes do último lote (Celular tem
+ * 15 lotes × 3 sub-cells = 45 colunas). Mesmo padrão da .cot-prod-head.
+ * M-240: no Celular, Valor + Custo = 114px (57 cada); Quant = 108px no corpo
+ * (.lote-quant-cell-cel). Mala (poucos lotes) não sente diferença. */
 .col-quant,
 .col-total {
   text-align: center;
-  font-size: 10px;
-  font-weight: 700;
-  background: hsl(var(--muted));
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  padding: 3px;
 }
-/* width + min-width juntos: em table-layout:auto o browser pode comprimir
- * colunas sem `width` explícito, deixando a tabela mais curta que a soma
- * dos `min-width` e travando o scroll antes do último lote (Celular tem
- * 15 lotes × 3 sub-cells = 45 colunas). Mesmo padrão da .cot-prod-head.
- *
- * Larguras compactas pra caber MAIS lotes simultaneamente no Celular —
- * operador prefere ver ~7 lotes por tela em vez de ~5. Valores grandes
- * tipo "R$ 256.000,00" no `previsto` (colspan=2 ⇒ 100px) ficam apertados
- * mas legíveis no font 11px. Mala (poucos lotes) não sente diferença. */
 .col-quant {
   width: 32px;
   min-width: 32px;
 }
 .col-total {
-  width: 50px;
-  min-width: 50px;
+  width: 57px;
+  min-width: 57px;
 }
 
 /* Célula de quantidade do body. O input de qty ocupa a célula inteira; o
@@ -3154,57 +3173,11 @@ onScopeDispose(() => {
  * direito — clica no número e abre a lista de destinos sem deslocar o
  * layout (native select evita clipping do overflow da tabela). Mala
  * continua compacto (sem .lote-quant-cell-cel). */
-/* Divisor entre lotes: a 1ª célula de cada grupo de lote leva `border-l`
- * (Tailwind 1px) — fraco e some no meio da grade. Reforça pra 2px sólido
- * numa cor BEM escura (quase preta) pra destacar onde um lote termina e o
- * próximo começa, alinhado em todas as linhas (header + body). O cinza do
- * tema sumia no fundo claro. */
-.lote-label.border-l,
-.col-quant.border-l,
-.col-total.border-l,
-.lote-quant-cell.border-l {
-  border-left: 2px solid hsl(var(--foreground) / 0.7) !important;
-}
-:global(.dark) .lote-label.border-l,
-:global(.dark) .col-quant.border-l,
-:global(.dark) .col-total.border-l,
-:global(.dark) .lote-quant-cell.border-l {
-  border-left-color: hsl(var(--foreground) / 0.5) !important;
-}
-/* Divisor grosso do bloco fixo do Celular (Produto…Reposição): fica na
- * última coluna grudada (Reposição, z-30 no header / z-10 no body), onde
- * começa a parte que rola (duimp, ncm, lotes). Mesma espessura e cor do
- * divisor de lote acima. É sombra interna da própria célula, não
- * border-right: com border-collapse a borda é pintada pela tabela e fica
- * para trás ao rolar na horizontal (o divisor sumia); a sombra anda junto
- * com a célula sticky. Mala/Eletro não grudam colunas nem usam a classe.
- * No escuro é `.dark .x` e não `:global(.dark) .x`: o compilador troca
- * esse seletor inteiro por `.dark`, e a sombra iria para o <html>. */
-.lote-divider-anchor {
-  box-shadow: inset -2px 0 0 hsl(var(--foreground) / 0.7);
-}
-.dark .lote-divider-anchor {
-  box-shadow: inset -2px 0 0 hsl(var(--foreground) / 0.5);
-}
-/* Divisores HORIZONTAIS entre linhas (produtos). O `--border` do tema é
- * cinza claro e some no fundo branco — operador não enxerga onde uma linha
- * termina e outra começa, principalmente na área dos lotes. Escurece a
- * borda inferior de cada célula do corpo (foreground/0.35) só nesta grade
- * (Celular/Mala/Eletro), sem afetar cotação/kit. */
-.estoque-grid tbody td {
-  border-bottom-color: hsl(var(--foreground) / 0.35) !important;
-}
-:global(.dark) .estoque-grid tbody td {
-  border-bottom-color: hsl(var(--foreground) / 0.3) !important;
-}
-.lote-quant-cell {
-  padding: 2px 3px;
-  vertical-align: middle;
-}
 .lote-quant-cell-cel {
-  /* largura fixa pra todas as colunas quant do Celular ficarem iguais. */
-  width: 56px;
-  min-width: 56px;
+  /* largura fixa pra todas as colunas quant do Celular ficarem iguais
+   * (108px com os 16px do começo do lote: cabe "Transportadora"). */
+  width: 108px;
+  min-width: 108px;
 }
 .quant-cell-wrap {
   position: relative;
@@ -3220,7 +3193,8 @@ onScopeDispose(() => {
 }
 /* seletor sobreposto: invisível exceto pelo caret no canto direito.
  * appearance:none + texto transparente → só o caret (background) aparece;
- * o select cobre só a faixa do caret pra não bloquear a edição do número. */
+ * o select cobre só a faixa do caret pra não bloquear a edição do número.
+ * M-240: a setinha do destino continua (é o menu, não a seta do campo). */
 .quant-dest-overlay {
   position: absolute;
   top: 0;
@@ -3255,6 +3229,9 @@ onScopeDispose(() => {
 }
 
 /* ── Cotação table ─────────────────────────────────────────────── */
+/* M-240 (02/12/2026): cabeçalho, letra, traço e hover da .tabela-padrao; sem
+ * border-l por fabricante (16px de espaço no começo de cada um, .fab-inicio)
+ * e sem fundo próprio (nome, obs, sub-cabeçalho e Produto). */
 .cot-table {
   /* width:auto + min-width keeps horizontal scroll natural when there
    * are many fabricantes; the parent .overflow-x-auto handles the
@@ -3265,28 +3242,26 @@ onScopeDispose(() => {
 }
 .cot-table th,
 .cot-table td {
-  border: 1px solid hsl(var(--border));
   padding: 2px 4px;
   vertical-align: middle;
 }
+.cot-table th.fab-inicio,
+.cot-table td.fab-inicio {
+  padding-left: 16px;
+}
 .cot-prod-head {
-  background: hsl(var(--muted));
-  font-weight: 700;
-  font-size: 11px;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
   width: 200px;
   min-width: 200px;
-  padding: 6px 8px;
   /* Sticky left so the produto column stays visible when scrolling
-   * horizontally through many fabricantes. */
+   * horizontally through many fabricantes. Fundo opaco: o do cabeçalho
+   * da .tabela-padrao. */
   position: sticky;
   left: 0;
   z-index: 2;
 }
 .cot-prod-cell {
+  /* fixa: fundo branco opaco (a linha com o mouse pinta por cima) */
   background: hsl(var(--background));
-  font-weight: 500;
   width: 200px;
   min-width: 200px;
   position: sticky;
@@ -3294,45 +3269,33 @@ onScopeDispose(() => {
   z-index: 1;
 }
 .cot-fab-name {
-  background: hsl(var(--muted) / 0.7);
-  padding: 4px 6px;
   min-width: 240px;
 }
+/* obs do fabricante: dado (400), sem fundo, à esquerda (texto comprido). */
 .cot-fab-obs {
-  background: rgb(255 253 230 / 0.6);
-  padding: 2px 4px;
-}
-:global(.dark) .cot-fab-obs {
-  background: rgb(120 53 15 / 0.15);
+  font-weight: 400;
 }
 .cot-sub-head {
-  background: hsl(var(--muted));
-  font-size: 10px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
   text-align: center;
-  padding: 3px 4px;
   min-width: 80px;
-}
-.cot-actions-head {
-  background: hsl(var(--muted) / 0.7);
 }
 .cot-input {
   width: 100%;
   border: 0;
   background: transparent;
   padding: 2px 4px;
-  font-size: 11px;
+  font-size: inherit;
   color: inherit;
+  text-align: inherit;
 }
 .cot-input:focus {
   outline: 1px solid hsl(var(--primary));
   background: hsl(var(--background));
 }
+/* Sem edição: letra preta da célula (M-240, 02/12/2026: sem o cinza de 70%). */
 .cot-input:disabled {
   cursor: not-allowed;
-  opacity: 0.7;
+  opacity: 1;
 }
 .cot-input::placeholder {
   color: hsl(var(--muted-foreground));

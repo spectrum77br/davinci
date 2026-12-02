@@ -53,8 +53,10 @@ function caixas(html) {
 const CAB_TUDO = ['Produto', 'Modelo do certificado', 'Nome comercial', 'Certificado', 'Número', 'Valor', 'Validade',
   'Situação oficial', 'PDF do certificado']
 // Os títulos que o Layout mostra/esconde (M-144: com a largura mínima;
-// M-207: cabeçalho da Tabela de Preços, centralizado).
-const CAB = 'h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] whitespace-nowrap bg-background'
+// M-207: centralizado). M-240 (02/12/2026): a cor, a letra (11px/700) e a
+// linha vêm da .tabela-padrao; saíram text-[11px] font-semibold
+// leading-[14px] bg-background.
+const CAB = 'h-6 px-1 py-0 align-middle text-center whitespace-nowrap'
 const TH = {
   modelo: `<th class="${CAB} min-w-[110px]">Modelo do certificado</th>`,
   numero: `<th class="${CAB} min-w-[140px]">Número</th>`,
