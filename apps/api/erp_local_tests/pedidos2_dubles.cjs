@@ -116,6 +116,9 @@ function fake(opts={}){
   const u=new URL(url,'http://127.0.0.1:8765'),method=String(options.method||'GET').toUpperCase(),body=options.body?JSON.parse(options.body):null;
   f.calls.push({path:u.pathname,params:Object.fromEntries(u.searchParams),search:u.search,method,body,headers:options.headers||{},credentials:options.credentials});
   if(f.held[u.pathname])await f.held[u.pathname].gate;
+  // `rotas` (opção): outras rotas de quem usa estes dublês (a aba Flex, flex_dubles.cjs); o que ela
+  // devolver vale; sem resposta, seguem as daqui.
+  if(typeof opts.rotas==='function'){const extra=await opts.rotas({u,method,body,f});if(extra)return extra;}
   const reply=(status,data,headers={})=>({ok:status<400,status,headers:{get:k=>headers[k]??null},json:async()=>plain(data),blob:async()=>new Blob(['%PDF'])});
   if(u.pathname==='/api/erp-local/state')return reply(200,f.state);
   if(/^\/api\/(produto-cadastros|produto-midias)\//.test(u.pathname))return reply(503,{});

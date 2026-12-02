@@ -11,8 +11,9 @@
 // produto-anuncio.js (productAdsPage) e usa a mesma barra, o mesmo Layout, o mesmo Excel e o mesmo
 // Atualizar daqui (lstBar, lstLayoutMenu, os cliques data-lst-… e atualizarBotao/atualizarFaixa).
 let productsView='products';
-const productViews=[['listings','Anúncios'],['product_ads','Produto x Anúncio'],['products','Produtos']];
-function productViewTabs(){return `<div id="products-view-tabs" class="reference-tabs products-view-tabs" role="tablist" aria-label="Produtos e anúncios">${productViews.map(([id,label])=>`<button type="button" role="tab" data-products-view="${id}" aria-selected="${productsView===id}" class="${productsView===id?'active':''}">${label}</button>`).join('')}</div>`;}
+// 02/12/2026: a aba Flex (flex-tab.js), só para quem vê o Flex no DaVinci (GET /api/flex/acesso).
+const productViews=[['listings','Anúncios'],['flex','Flex'],['product_ads','Produto x Anúncio'],['products','Produtos']];
+function productViewTabs(){if(typeof flexAcessoEnsure==='function')flexAcessoEnsure();return `<div id="products-view-tabs" class="reference-tabs products-view-tabs" role="tablist" aria-label="Produtos e anúncios">${productViews.filter(([id])=>id!=='flex'||(typeof flexAcesso!=='undefined'&&flexAcesso.ok)).map(([id,label])=>`<button type="button" role="tab" data-products-view="${id}" aria-selected="${productsView===id}" class="${productsView===id?'active':''}">${label}</button>`).join('')}</div>`;}
 
 // Colunas na ordem do pedido (M-162 item 5): chave, nome (no Layout e no cabeçalho) e largura em px
 // (a mesma do .lst-col-<chave> do bling-layout.css). Abre com 9: sem Equipe e sem os dois nomes. A
@@ -793,7 +794,7 @@ function anuCloseAll(){anuMenuClose();atualizarFechar();anuPopClose();}
 // da linha embaixo da célula. A largura é a exata, não só a mínima: com o width:100% do .p2-grid, em tela
 // larga o navegador espalharia a sobra por todas as colunas e as larguras do pedido não valeriam.
 function anunciosAfterRender(){
- if(page!=='products'||editingProduct||productsView==='products')return;
+ if(page!=='products'||editingProduct||productsView==='products'||productsView==='flex')return;
  anuRenderedAt=performance.now();
  const table=document.querySelector('table.lst-grid');
  if(table){const px=lstT().minWidth();table.style.minWidth=`${px}px`;table.style.width=px?`${px}px`:'';}
@@ -806,7 +807,7 @@ function anunciosAfterRender(){
 document.addEventListener('click',e=>{
  const view=e.target.closest('[data-products-view]');
  if(view){anuCloseAll();productsView=view.dataset.productsView;render();return;}
- if(page!=='products'||editingProduct||productsView==='products')return;
+ if(page!=='products'||editingProduct||productsView==='products'||productsView==='flex')return;
  // Clique fora fecha o que está aberto (sem redesenhar: o clique segue para onde foi).
  if(anuMenu&&!e.target.closest('[data-lst-menu-wrap]'))anuMenuClose();
  if(atualizarAberto&&!e.target.closest('[data-atualizar-wrap]'))atualizarFechar();
@@ -844,7 +845,7 @@ document.addEventListener('click',e=>{
  if(virtual){const chave=virtual.dataset.lstVirtual;if(anuPop?.tipo==='virtual'&&anuPop.chave_id===chave){anuPopClose();return;}anuVirtualOpen(chave);return;}
 });
 document.addEventListener('change',e=>{
- if(page!=='products'||editingProduct||productsView==='products')return;
+ if(page!=='products'||editingProduct||productsView==='products'||productsView==='flex')return;
  const option=e.target.closest('[data-lst-option]');
  if(option){const t=lstT(),key=option.dataset.lstOption,off=new Set(t.off[key]);if(option.checked)off.delete(option.value);else off.add(option.value);t.off[key]=off;lstFilterChanged(t,anuOpt('data-lst-option',key,option.value));return;}
  const column=e.target.closest('[data-lst-column]');
@@ -884,7 +885,7 @@ document.addEventListener('submit',e=>{
  if(tab.query()!==value)tab.search(value);
 });
 document.addEventListener('keydown',e=>{
- if(page!=='products'||editingProduct||productsView==='products')return;
+ if(page!=='products'||editingProduct||productsView==='products'||productsView==='flex')return;
  if(e.key==='Escape'){
   if(anuPop){anuPopClose({focus:true});return;}
   if(anuMenu){const key=anuMenu;anuMenuClose();anuRefocus(anuOpt('data-lst-menu',key));return;}

@@ -874,3 +874,108 @@ body[data-screen=orders][data-orders-view=store][data-painel-lateral] #notice{ma
 .pv-painel select.pv-trocar-busca{appearance:auto;padding:0 4px}
 @media(max-width:900px){body[data-screen=orders][data-orders-view=store][data-painel-lateral] #content{padding-right:14px}.pv-split{grid-template-columns:minmax(0,1fr)}.pv-lado{display:none}.pv-painel{box-shadow:0 0 24px rgba(15,23,42,.18)}}
 @media print{.pv-painel{display:none!important}}
+/* ─── Produtos 2 › aba Flex (02/12/2026) ─────────────────────────────────────────────────────────
+   A parte de Flex da Logística no padrão da tela de Produtos: as duas vistas (Pedidos Flex / Anúncios
+   Flex) em abas menores, a barra de filtros de sempre, os cartões que filtram, a lista na moldura branca
+   e, à direita, as três caixas (Onde agir hoje, Contas, Como o sistema decide). Cores: verde = pode/ligado,
+   âmbar = espera alguém, vermelho = problema, cinza = sem efeito, azul = à mão na plataforma. */
+.fx-subtabs{margin:0 0 10px;gap:6px}
+.fx-subtabs button{display:inline-flex;align-items:center;gap:6px}
+.fx-subtab-n{display:inline-block;min-width:18px;padding:0 5px;border-radius:9px;background:rgba(15,23,41,.12);font-size:10.5px;font-weight:700;line-height:16px;text-align:center}
+.fx-subtabs button.active .fx-subtab-n{background:rgba(255,255,255,.28)}
+.fx-bar .fx-limpar{margin:0 2px;padding:0;border:0;background:none;font:inherit;font-size:12px;color:rgb(107,114,128);text-decoration:underline;cursor:pointer;box-shadow:none}
+.catalog-bar .fx-botao-ligar:not(:disabled){background:rgb(5,150,105);border-color:rgb(5,150,105);color:#fff}
+.catalog-bar .fx-botao-desligar:not(:disabled){border-color:rgb(252,165,165);color:rgb(185,28,28)}
+.catalog-bar .fx-menu .catalog-bar-options label{white-space:nowrap}
+.fx-cartoes{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin:0 0 10px}
+.fx-cartoes .fx-cartao{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-height:52px;margin:0;padding:6px 10px;border:1px solid rgb(229,231,235);border-radius:4px;background:#fff;color:rgb(15,23,41);font:inherit;cursor:pointer;box-shadow:none}
+.fx-cartoes .fx-cartao:hover{background:rgb(249,250,251);filter:none}
+.fx-cartoes .fx-cartao.is-on{border-color:rgb(37,99,235);box-shadow:0 0 0 1px rgb(37,99,235)}
+.fx-cartao-nome{font-size:10px;font-weight:600;line-height:14px;text-transform:uppercase;letter-spacing:.02em;color:rgb(107,114,128);text-align:center}
+.fx-cartao-n{font-size:20px;font-weight:700;line-height:24px;font-variant-numeric:tabular-nums}
+.fx-split{display:grid;grid-template-columns:minmax(0,1fr) 340px;column-gap:16px;align-items:start}
+.fx-split-list{min-width:0}
+.fx-lado{display:flex;flex-direction:column;gap:12px;min-width:0}
+.fx-subtitulo{display:flex;justify-content:space-between;gap:12px;margin:0 0 6px;font-size:12px;font-weight:600;line-height:16px;color:rgb(15,23,41)}
+.fx-subtitulo span{font-weight:400;color:rgb(107,114,128)}
+.fx-frame.is-loading{opacity:.6}
+.fx-grid>thead>tr>th{background:rgb(243,244,246)}
+.fx-grid>tbody>tr{height:auto}
+.fx-grid>tbody>tr>td{padding:6px 8px;white-space:normal;line-height:16px}
+.fx-grid .fx-col-pick{width:34px}.fx-grid .fx-col-conta{width:116px}.fx-grid .fx-col-anuncio{width:270px}.fx-grid .fx-col-familia{width:84px}.fx-grid .fx-col-pecas{width:56px}
+.fx-grid .fx-col-plataforma{width:112px}.fx-grid .fx-col-quer{width:124px}.fx-grid .fx-col-acao{width:150px}.fx-grid .fx-col-porque{width:320px}
+.fx-grid>thead>tr>.fx-pick,.fx-grid>tbody>tr>.fx-pick{padding:0;text-align:center}
+.fx-grid>thead>tr>.fx-centro,.fx-grid>tbody>tr>.fx-centro{text-align:center}
+.fx-grid>tbody>tr.is-aguardando>td{background:rgb(255,251,235)}
+.fx-grid>tbody>tr.is-ligar>td{background:rgb(236,253,245)}
+.fx-grid>tbody>tr.is-desligar>td{background:rgb(255,241,242)}
+.fx-grid>tbody>tr.is-nao-pronta>td{color:rgb(107,114,128)}
+.fx-grid>tbody>tr.fx-vazio>td{height:68px;text-align:center;color:rgb(107,114,128)}
+.fx-conta-nome,.fx-titulo,.fx-extra{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fx-menor{display:block;font-size:10.5px;line-height:14px;color:rgb(107,114,128)}
+.fx-anuncio-id{display:flex;align-items:center;gap:5px;min-width:0;font-size:11px}
+.fx-abrir{display:inline-flex;color:rgb(107,114,128)}.fx-abrir:hover{color:rgb(36,99,235)}
+.fx-selo{padding:0 4px;border:1px solid rgb(209,213,219);border-radius:3px;font-size:10px;line-height:14px;color:rgb(55,65,81)}
+.fx-pecas{font-weight:700;font-variant-numeric:tabular-nums}
+.fx-chip{display:inline-block;max-width:100%;padding:1px 8px;border:1px solid rgb(209,213,219);border-radius:4px;background:rgb(249,250,251);font-size:10.5px;font-weight:600;line-height:16px;color:rgb(55,65,81);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;vertical-align:middle}
+.fx-chip.is-apagado{opacity:.6}
+.fx-chip.fx-verde{border-color:rgb(110,231,183);background:rgb(236,253,245);color:rgb(6,95,70)}
+.fx-chip.fx-vermelho{border-color:rgb(253,164,175);background:rgb(255,241,242);color:rgb(159,18,57)}
+.fx-chip.fx-ambar{border-color:rgb(252,211,77);background:rgb(255,251,235);color:rgb(146,64,14)}
+.fx-chip.fx-azul{border-color:rgb(147,197,253);background:rgb(219,234,254);color:rgb(30,64,175)}
+.fx-verde-texto{color:rgb(4,120,87)}.fx-vermelho-texto{color:rgb(190,18,60)}.fx-ambar-texto{color:rgb(180,83,9)}.fx-azul-texto{color:rgb(29,78,216)}.fx-cinza-texto{color:rgb(107,114,128)}
+.is-forte{font-weight:600}
+.fx-ponto{display:inline-block;flex:none;width:7px;height:7px;border-radius:50%;background:rgb(156,163,175)}
+.fx-verde-fundo{background:rgb(16,185,129)}.fx-vermelho-fundo{background:rgb(225,29,72)}.fx-ambar-fundo{background:rgb(245,158,11)}.fx-laranja-fundo{background:rgb(251,146,60)}.fx-cinza-fundo{background:rgb(156,163,175)}.fx-azul-fundo{background:rgb(37,99,235)}
+.fx-acao-texto{display:inline-flex;align-items:center;gap:6px;font-size:11px}
+.fx-grid .fx-aprovar{display:inline-flex;align-items:center;justify-content:center;height:22px;min-height:22px;margin:0;padding:0 10px;border:1px solid rgb(52,211,153);border-radius:6px;background:#fff;color:rgb(6,95,70);font:inherit;font-size:11px;font-weight:600;line-height:16px;cursor:pointer;box-shadow:none}
+.fx-grid .fx-aprovar:hover{background:rgb(236,253,245);filter:none}
+.fx-grid .fx-aprovar.is-tentar{border-color:rgb(251,191,36);background:rgb(255,251,235);color:rgb(146,64,14)}
+.fx-grid .fx-aprovar:disabled{opacity:.5;cursor:default}
+.fx-porque-texto{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:11px;line-height:14px}
+.fx-extra{font-size:11px;line-height:14px}
+.fx-pager .fx-legenda{flex:1 1 auto;min-width:0;font-size:11px;line-height:14px;white-space:normal}
+.fx-pager>div{flex:none;margin-left:12px}
+.fx-emergencia{margin:0 0 10px;padding:8px 12px;border:1px solid rgb(253,164,175);border-radius:4px;background:rgb(255,241,242);font-size:12px;color:rgb(136,19,55)}
+.fx-caixa{overflow:visible}
+.fx-caixa-titulo{margin:0;padding:6px 12px;border-bottom:1px solid rgb(229,231,235);border-radius:4px 4px 0 0;background:rgb(243,244,246);font-size:12px;font-weight:600;line-height:16px;color:rgb(15,23,41);text-align:center}
+.fx-agir{display:flex;flex-direction:column;gap:6px;padding:8px}
+.fx-agir-item{display:grid;grid-template-columns:8px minmax(0,1fr) auto;align-items:center;gap:8px;padding:6px 10px;border:1px solid rgb(229,231,235);border-radius:4px;font-size:12px}
+.fx-agir-texto{display:flex;flex-direction:column;min-width:0}
+.fx-agir-texto strong,.fx-agir-texto span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fx-agir-texto strong{font-weight:700}.fx-agir-texto span{font-size:11px;color:rgb(107,114,128)}
+.fx-lado .fx-ver,.fx-lado .fx-botao{display:inline-flex;align-items:center;justify-content:center;height:24px;min-height:24px;margin:0;padding:0 10px;border:1px solid rgb(229,231,235);border-radius:6px;background:#fff;color:rgb(15,23,41);font:inherit;font-size:11px;font-weight:600;line-height:16px;cursor:pointer;box-shadow:none}
+.fx-lado .fx-ver:hover,.fx-lado .fx-botao:hover{background:rgb(243,244,246);filter:none}
+.fx-lado .fx-botao.is-primario{background:rgb(37,99,235);border-color:rgb(37,99,235);color:#fff}
+.fx-lado .fx-botao:disabled{opacity:.5;cursor:default}
+.fx-nada{margin:0;padding:10px;border:1px solid rgb(229,231,235);border-radius:4px;font-size:12px;color:rgb(107,114,128);text-align:center}
+.fx-nota{display:block;margin:0;font-size:10.5px;line-height:14px;color:rgb(107,114,128)}
+.fx-pad{padding:8px 12px}
+.fx-local{padding:6px 12px;border-bottom:1px solid rgb(229,231,235);font-size:12px;line-height:16px}
+.fx-lado .lst-link{margin:0;padding:0;border:0;background:none;font:inherit;font-size:11px;font-weight:500;color:rgb(36,99,235);text-decoration:underline;cursor:pointer;box-shadow:none}
+.fx-form{display:grid;gap:6px;margin-top:6px;padding:8px;border:1px solid rgb(229,231,235);border-radius:4px;background:rgb(249,250,251)}
+.fx-form label{display:grid;gap:2px;font-size:11px;line-height:14px;color:rgb(55,65,81)}
+.fx-form input:not([type=checkbox]),.fx-form select{height:26px;min-height:26px;padding:0 8px;border:1px solid rgb(209,213,219);border-radius:4px;background:#fff;font:inherit;font-size:12px}
+.fx-form .fx-linha-caixa{display:flex;align-items:center;gap:6px}
+.fx-form-botoes{display:flex;gap:6px}
+.fx-grupo{border-bottom:1px solid rgb(229,231,235)}.fx-grupo:last-child{border-bottom:0}
+.fx-grupo.is-destaque{background:rgb(255,251,235);box-shadow:inset 0 0 0 2px rgb(251,191,36)}
+.fx-lado .fx-grupo-topo{display:flex;align-items:center;gap:8px;width:100%;margin:0;padding:6px 12px;border:0;border-radius:0;background:none;color:rgb(15,23,41);font:inherit;font-size:12px;line-height:16px;text-align:left;cursor:pointer;box-shadow:none}
+.fx-lado .fx-grupo-topo:hover:not(:disabled){background:rgb(249,250,251);filter:none}
+.fx-lado .fx-grupo-topo:disabled{cursor:default;opacity:1}
+.fx-grupo-nome{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+.fx-seta{display:inline-flex;opacity:.6}.fx-seta.is-aberta{transform:rotate(180deg)}
+.fx-grupo-corpo{display:grid;gap:4px;padding:0 12px 8px;font-size:11px;line-height:14px}
+.fx-grupo-conta{display:flex;gap:8px}.fx-grupo-conta span:first-child{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fx-decide{display:grid;gap:8px;padding:8px 12px;font-size:11.5px;line-height:16px}
+.fx-chaves{display:grid;gap:2px;padding:6px 8px;border:1px solid rgb(229,231,235);border-radius:4px}
+.fx-chaves-topo{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.fx-rotulo{font-size:10px;font-weight:600;line-height:14px;text-transform:uppercase;letter-spacing:.02em;color:rgb(107,114,128)}
+.fx-contas-form{display:grid;gap:4px;padding:6px;border:1px solid rgb(229,231,235);border-radius:4px;background:#fff;font-size:11px}
+.fx-contas-grupo{font-size:10px;font-weight:600;text-transform:uppercase;color:rgb(107,114,128)}
+.fx-contas-opcoes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2px 8px}
+.fx-contas-opcoes span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fx-regras ol{margin:4px 0 0;padding-left:18px}.fx-regras li{margin:0 0 4px}
+.fx-confirma{display:grid;gap:8px;max-width:520px;font-size:13px;line-height:18px}
+.fx-confirma p{margin:0;white-space:pre-line}
+@media(max-width:1100px){.fx-split{grid-template-columns:minmax(0,1fr);row-gap:16px}.fx-cartoes{grid-template-columns:repeat(2,minmax(0,1fr))}}
