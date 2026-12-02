@@ -4,7 +4,8 @@
   `altura_anuncio_cm`, `peso_anuncio_kg`, migration 0523). Vazias em todos; GET/PUT
   /api/produto-regras/{sku} pelo código sem a tag (dg019.ra = dg019.sp); só administrador grava;
   vírgula, maior ou igual a zero, vazio apaga, texto que não é número não grava; o Histórico mostra
-  "Comprimento anúncio (cm)"; a lista NÃO devolve o Anúncio (nada lê). Migration: sobe igual ao
+  "Comprimento anúncio (cm)"; desde a M-228 (02/12/2026) a lista devolve o Anúncio, como o GET
+  (vazio = None), para as colunas e os filtros do Layout. Migration: sobe igual ao
   modelo, não mexe no que já existe, desce e sobe de novo.
 - M-126: os quadros "Fotos medidas" e "Fotos salvado" POR PRODUTO (`produto_midias`, migration
   0524) e as rotas /api/produto-midias: funcionam em produto sem linha na Tabela de Preços; a
@@ -222,11 +223,12 @@ async def test_m124_historico_mostra_o_nome_claro(client, db: AsyncSession, cena
     )
 
 
-async def test_m124_m128_lista_nao_le_o_anuncio_e_traz_os_videos(
+async def test_m124_m128_m228_lista_traz_o_anuncio_e_os_videos(
     client, auth_as, cena, db: AsyncSession
 ):
-    """Item 8 da M-124: por enquanto nada lê o Anúncio (a lista também não). M-128: a lista traz
-    os vídeos da pasta da linha; sem linha, None."""
+    """Item 8 da M-124 dizia que nada lia o Anúncio; a M-228 (02/12/2026) passou a lista a
+    trazê-lo, como o GET de um produto (vazio = None). M-128: a lista traz os vídeos da pasta da
+    linha; sem linha, None."""
     auth_as(cena.admin)
     await _put(client, "dg115.ci", comprimento_anuncio_cm="100")
     linha = PricingProduct(
@@ -245,7 +247,13 @@ async def test_m124_m128_lista_nao_le_o_anuncio_e_traz_os_videos(
     r = await client.post(f"{REGRAS}/lista", json={"produtos": itens})
     assert r.status_code == 200, r.text
     p = r.json()["produtos"]
-    assert not any(c in p["dg115.ci"] for c in MEDIDAS)
+    assert {c: p["dg115.ci"][c] for c in MEDIDAS} == {
+        "comprimento_anuncio_cm": 100.0,
+        "largura_anuncio_cm": None,
+        "altura_anuncio_cm": None,
+        "peso_anuncio_kg": None,
+    }
+    assert all(p["z2823"][c] is None for c in MEDIDAS)
     assert (p["dg115.ci"]["fotos_count"], p["dg115.ci"]["videos_count"]) == (3, 4)
     assert p["dg115.ci"]["foto"] is True and p["dg115.ci"]["embalagens_count"] == 0
     assert (p["z2823"]["fotos_count"], p["z2823"]["videos_count"]) == (None, None)

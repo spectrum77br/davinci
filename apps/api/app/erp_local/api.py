@@ -110,7 +110,21 @@ class Command(BaseModel):
 # The screen's product list carries only what the lists, filters and forms read; the editor asks
 # for the whole product (/products/{sku}/full). On the real base this took the state from 7.3 MB
 # to about 2 MB (23/11).
-LIGHT_DETAILS = ("version", "status", "gtin", "tags", "brand", "stock_min", "unit")
+# M-228 (02/12/2026): also the Real dimensions (as /full sends them, text: "20.000" = 20 cm), for
+# the Produtos 2 list's columns and filters (comprimento, largura, altura, peso).
+LIGHT_DETAILS = (
+    "version",
+    "status",
+    "gtin",
+    "tags",
+    "brand",
+    "stock_min",
+    "unit",
+    "length_cm",
+    "width_cm",
+    "height_cm",
+    "gross_weight_kg",
+)
 LIGHT_ORIGIN = ("sellable", "stock_state")
 # M-115 (27/11/2026): the list's Modelo and Número columns show what the editor shows (model,
 # certificate_number), and the list asks DaVinci for every product at once with the line id

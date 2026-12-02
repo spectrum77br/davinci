@@ -40,6 +40,9 @@ Tudo o que o resto do sistema precisa saber das tabelas `produto_regras` e
 * M-210: a lista devolve também a Composição (a escolhida, senão a reconhecida pelo código) e o
   Produto modelo (services/produto_composicao), com os mesmos campos do GET de um produto; o
   `modelo` é o do certificado (vazio sem certificado).
+* M-228: a lista devolve também `garantia_meses` (a da linha da Tabela de Preços), `duimp_tem`
+  (tem DUIMP padrão, a própria ou a herdada da categoria de venda, como o cadastro) e as medidas
+  do Anúncio, para as colunas e os filtros do Layout.
 * M-114…M-116: `lista` — o que a LISTA do Produtos 2 mostra de cada produto (Cor, Centro de
   custo, Categoria de venda, Margem mínima, Condição especial, Foto e Embalagem), para todos os
   produtos numa consulta só (sem uma chamada por produto), com as MESMAS regras do cadastro:
@@ -59,6 +62,7 @@ from datetime import date
 from decimal import Decimal
 from uuid import UUID
 
+import structlog
 from sqlalchemy import ColumnElement, select, text, true
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -74,9 +78,12 @@ from app.models import (
     Segment,
 )
 from app.models.produto_cadastro import CHAVE_CATEGORIA
+from app.models.produto_regras import MEDIDAS_ANUNCIO
 from app.services import categorias_venda
 from app.services.produto_cadastros import ordem as ordem_nome
 from app.services.sku_tag_envio import numeracao_do_sku, tags_de_envio
+
+logger = structlog.get_logger()
 
 _SCHEMA = get_settings().database_schema
 _T = f'"{_SCHEMA}"'
@@ -554,6 +561,38 @@ def _piso_vigente(condicoes: list[ProdutoCondicaoEspecial], hoje: date) -> Decim
     return vigentes[0].piso if vigentes else None
 
 
+async def _duimps_herdadas(session: AsyncSession, skus: Sequence[str]) -> dict[str, str] | None:
+    """M-228: a DUIMP herdada (o texto da categoria de venda) de todos os códigos numa chamada só,
+    a MESMA do GET de um produto (`duimp_herdada`): {SKU minúsculo: texto}. O kit é aberto lá
+    dentro, peça a peça, juntando com " | ". Lida num savepoint: se falhar, o erro vai para o
+    registro, as outras leituras da lista continuam e a resposta é None (não deu para ler)."""
+    from app.services import nf_emissao_gerar as nf
+
+    try:
+        async with session.begin_nested():
+            return await nf._texto_segmento_por_sku(
+                session, {s.strip().lower() for s in skus if s and s.strip()}
+            )
+    except Exception as e:  # noqa: BLE001 — a DUIMP herdada nunca derruba a lista
+        logger.warning(
+            "produto_lista_duimp_herdada_falhou", err=type(e).__name__, msg=str(e)[:200]
+        )
+        return None
+
+
+def _duimp_tem(
+    regra: ProdutoRegra | None, herdadas: dict[str, str] | None, sku: str
+) -> bool | None:
+    """M-228: tem DUIMP padrão — a do produto (`duimp_padrao`; no kit, só a do kit) ou a herdada,
+    como o cadastro (`duimp_padrao` ou `duimp_herdada` com texto). A da Importação não conta.
+    None = sem a própria e a herdada não pôde ser lida."""
+    if regra is not None and regra.duimp_padrao:
+        return True
+    if herdadas is None:
+        return None
+    return bool(herdadas.get(sku.strip().lower()))
+
+
 async def lista(
     session: AsyncSession,
     itens: Sequence[ItemLista],
@@ -566,7 +605,8 @@ async def lista(
     Consultas fixas (não crescem com a lista): a lista de tags, `produto_regras` + os nomes das
     cores, as condições do produto (M-122), as condições especiais, os centros de custo, os
     segmentos, as linhas da Tabela de Preços pedidas, a margem herdada em lote, (M-142) as
-    certificações com a coluna SKU e os "nenhum" e os dados da China da Importação.
+    certificações com a coluna SKU e os "nenhum" e os dados da China da Importação; (M-228) a
+    DUIMP herdada, até 3 consultas para a lista inteira, num savepoint.
     `escopo_linhas` = o filtro de quem pede nas linhas (`user_scope`, o mesmo da rota de
     Fotos/Embalagem)."""
     from app.services import produto_certificado as pc
@@ -654,6 +694,8 @@ async def lista(
     ligacoes = await carregar_ligacoes(session)  # M-142
     china = await pmm.carregar_china(session)  # uma consulta para a lista inteira
     catalogo = await pcomp.carregar(session, tags)  # M-210: uma consulta para a lista inteira
+    # M-228: a DUIMP herdada de todos numa chamada só (até 3 consultas, não cresce com a lista).
+    duimps = await _duimps_herdadas(session, [item.sku for item, _ in validos])
 
     herdadas = await margens_herdadas(session, [item.sku for item, _ in validos])
     out: dict[str, dict] = {}
@@ -758,6 +800,13 @@ async def lista(
             "foto": bool(pp is not None and (pp.fotos_count or 0) > 0),
             "embalagem": bool(pp is not None and (pp.embalagens_path or "").strip()),
             "embalagens_count": pp.embalagens_count if pp is not None else None,
+            # M-228 (02/12/2026), para as colunas e os filtros do Layout: a Garantia (meses) da
+            # linha da Tabela de Preços (0 é 0; sem linha ou sem prazo = None); se tem DUIMP padrão
+            # (a própria ou a herdada, como o cadastro; None = a herdada não pôde ser lida); e as
+            # medidas do Anúncio (cm e kg; None = vazio), como o GET de um produto.
+            "garantia_meses": pp.garantia_meses if pp is not None else None,
+            "duimp_tem": _duimp_tem(regra, duimps, item.sku),
+            **{c: _f(getattr(regra, c)) if regra is not None else None for c in MEDIDAS_ANUNCIO},
         }
     return out, ignorados
 

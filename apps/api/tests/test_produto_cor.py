@@ -432,6 +432,15 @@ async def test_lista_traz_os_campos_do_cadastro_de_todos_de_uma_vez(
         "foto": True,
         "embalagem": False,
         "embalagens_count": None,
+        # M-228: a garantia da linha (sem prazo neste cenário), a DUIMP padrão (nenhum segmento
+        # com texto aqui) e as medidas do Anúncio (vazias); tests/test_produto_lista_m228.py cobre
+        # o resto.
+        "garantia_meses": None,
+        "duimp_tem": False,
+        "comprimento_anuncio_cm": None,
+        "largura_anuncio_cm": None,
+        "altura_anuncio_cm": None,
+        "peso_anuncio_kg": None,
     }
     # A mesma chave: o dg115.sp mostra o mesmo que o dg115.ci.
     assert p["dg115.sp"] == p["dg115.ci"]
