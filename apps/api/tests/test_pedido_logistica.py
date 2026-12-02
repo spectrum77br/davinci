@@ -10,9 +10,9 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from sqlalchemy import update
 
-from app.models import Chamado, Logistica, UserRole
+from app.models import BlingOrder, Chamado, Logistica, NfImpressao, StoreInfo, UserRole
 from app.routers import pedido_logistica
-from app.services import erp_acesso
+from app.services import envio_modo, erp_acesso, flex_config
 
 TIKTOK = {
     "return_type": "REFUND",
@@ -66,7 +66,8 @@ async def test_a_coluna_recebe_o_status_de_cada_pedido_da_pagina(client, db, har
     assert pedidos["311432"]["status"] and pedidos["311432"]["localizacao"] is None
     # Vazio e limite.
     assert (await client.post("/api/pedidos-venda/logistica", json={"numeros": []})).json() == {
-        "pedidos": {}
+        "envios": {},
+        "pedidos": {},
     }
     muitos = [str(n) for n in range(201)]
     assert (
@@ -321,7 +322,9 @@ async def test_os_urgentes_sao_os_mesmos_dos_cartoes_da_logistica(client, db, ha
     assert grupos["correios_parado"]["numeros"] == ["311440"]
     assert "311450" not in r.text
     # Nada do comprador nem do caso além dos números.
-    assert set(corpo) == {"grupos", "lido_em"}
+    # (02/12/2026: mais os números dos pedidos Flex, para o filtro "Envio"; aqui não há nenhum.)
+    assert set(corpo) == {"grupos", "flex", "lido_em"}
+    assert corpo["flex"] == {"pedidos": 0, "numeros": []}
     assert set(corpo["grupos"][0]) == {"chave", "nome", "dica", "grave", "pedidos", "numeros"}
 
 
@@ -340,3 +343,132 @@ async def test_os_urgentes_ficam_guardados_por_um_minuto_e_so_para_quem_ve_o_ped
     auth_as(await make_user(role=UserRole.ADMIN, email="outro@davinci-test.com"))
     r = await client.get("/api/pedidos-venda/logistica/urgentes")
     assert r.status_code == 403 and r.json()["detail"] == {"code": "erp_sem_acesso"}
+
+
+# ─── 02/12/2026: a coluna "Envio" (Flex, Agência, Correios, Envio próprio) e o filtro Flex ───
+
+
+def test_o_modo_de_envio_que_cada_plataforma_diz():
+    m = envio_modo.modo_da_plataforma
+    ml, shopee = "Mercado Livre", "Shopee"
+    assert m(ml, envio_tipo="self_service", envio_flex=True) == ("flex", "self_service")
+    assert m(ml, envio_tipo="xd_drop_off", envio_flex=False) == ("agencia", "xd_drop_off")
+    assert m(ml, envio_tipo="drop_off", envio_flex=False) == ("correios", "drop_off")
+    # Os que a operação não usa hoje são ditos como são, não forçados num dos quatro.
+    assert m(ml, envio_tipo="cross_docking", envio_flex=False) == ("coleta", "cross_docking")
+    assert m(ml, envio_tipo="fulfillment", envio_flex=False) == ("full", "fulfillment")
+    # "Não sei" nunca vira um modo.
+    assert m(ml) == (None, None)
+    assert m(ml, envio_tipo="tipo_que_nao_existia", envio_flex=False) == (None, None)
+    flex = "90022 · Entrega Direta"
+    assert m(shopee, envio_tipo=flex, envio_flex=True) == ("flex", flex)
+    assert m(shopee, envio_tipo="91003 · Shopee Xpress", envio_flex=False)[0] == "agencia"
+    assert m(shopee, envio_tipo="90024 · Retirada pelo Comprador", envio_flex=False)[0] == "agencia"
+    assert m(shopee, envio_tipo="91006 · Expresso Aéreo", envio_flex=False)[0] == "agencia"
+    assert m(shopee, envio_tipo="90006 · Correios", envio_flex=False) == (
+        "correios",
+        "90006 · Correios",
+    )
+    assert m(shopee) == (None, None)
+    assert m("Amazon", amazon_canal="proprio", servico_envio="SEDEX") == ("proprio", "SEDEX")
+    assert m("Amazon", amazon_canal="dba", servico_envio="Logistica Amazon Dba") == (
+        "agencia",
+        "Logistica Amazon Dba",
+    )
+    # Sem o canal gravado, o que a assinatura da Amazon já diz.
+    assert m("Amazon", meli_status={"easyship_status": "PendingPickUp"}) == ("agencia", None)
+    assert m("Amazon", meli_status={"fulfillment_channel": "MFN"}) == ("proprio", None)
+    assert m("Amazon") == (None, None)
+    assert m("TikTok", envio_tipo="qualquer") == (None, None)
+    assert envio_modo.modo_do_cadastro(" Agencia ") == "agencia"
+    assert envio_modo.modo_do_cadastro("proprio") == "proprio"
+    assert (
+        envio_modo.modo_do_cadastro("outro") is None and envio_modo.modo_do_cadastro(None) is None
+    )
+    assert set(envio_modo.ROTULOS) >= envio_modo.DO_CADASTRO | {"flex"}
+
+
+async def _pedidos_de_cada_envio(client, db, harry):
+    """Um pedido por modo que a plataforma diz, um que só o cadastro diz (com e sem caso) e um
+    que ninguém diz."""
+    await _caso(client, "311431", plataforma="Mercado Livre", pedido_marketplace="ML-1")
+    await _caso(client, "311432", plataforma="Mercado Livre", pedido_marketplace="ML-2")
+    await _caso(client, "311433", plataforma="Shopee", pedido_marketplace="SH-1")
+    await _caso(client, "311434", plataforma="Amazon", pedido_marketplace="AM-1")
+    await _caso(client, "311435", pedido_marketplace="TT-1")  # TikTok: a plataforma não diz
+    for numero, campos in {
+        "311431": {"envio_tipo": "self_service", "envio_flex": True},
+        "311432": {"envio_tipo": "xd_drop_off", "envio_flex": False},
+        "311433": {"envio_tipo": "90006 · Correios", "envio_flex": False},
+        "311434": {"amazon_canal": "proprio", "servico_envio": "SEDEX"},
+    }.items():
+        await db.execute(update(Logistica).where(Logistica.pedido_bling == numero).values(**campos))
+    correios = NfImpressao(tipo="correios", usa_etiqueta=True, usa_nota=True)
+    agencia = NfImpressao(tipo="agencia", usa_etiqueta=True, usa_declaracao=True)
+    db.add_all([correios, agencia])
+    await db.flush()
+    db.add_all(
+        [
+            # A mesma loja arquivada com outra Impressão: vale a conta ativa.
+            StoreInfo(
+                user_id=harry.id,
+                platform="tiktok",
+                account_name="mini velha",
+                bling_store_id="204",
+                nf_impressao_id=agencia.id,
+                archived_at=datetime.now(UTC),
+            ),
+            StoreInfo(
+                user_id=harry.id,
+                platform="tiktok",
+                account_name="mini",
+                bling_store_id="204",
+                nf_impressao_id=correios.id,
+            ),
+            StoreInfo(user_id=harry.id, platform="temu", account_name="sem", bling_store_id="205"),
+            BlingOrder(bling_id=1, numero="311435", item_codigo="a", item_index=0, loja="204"),
+            BlingOrder(bling_id=1, numero="311435", item_codigo="b", item_index=1, loja="204"),
+            BlingOrder(bling_id=2, numero="311436", item_codigo="a", item_index=0, loja="204"),
+            BlingOrder(bling_id=3, numero="311437", item_codigo="a", item_index=0, loja="205"),
+        ]
+    )
+    await db.commit()
+    return ["311431", "311432", "311433", "311434", "311435", "311436", "311437", "311438"]
+
+
+async def test_a_coluna_envio_diz_o_modo_da_plataforma_ou_o_do_cadastro(
+    client, db, harry, monkeypatch
+):
+    numeros = await _pedidos_de_cada_envio(client, db, harry)
+
+    r = await client.post("/api/pedidos-venda/logistica", json={"numeros": numeros})
+
+    assert r.status_code == 200, r.text
+    da_plataforma = {
+        "311431": ("flex", "Flex", "self_service"),
+        "311432": ("agencia", "Agência", "xd_drop_off"),
+        "311433": ("correios", "Correios", "90006 · Correios"),
+        "311434": ("proprio", "Envio próprio", "SEDEX"),
+    }
+    esperado = {
+        n: {"modo": modo, "nome": nome, "detalhe": detalhe, "fonte": "plataforma"}
+        for n, (modo, nome, detalhe) in da_plataforma.items()
+    }
+    # TikTok não diz: a Impressão da conta ATIVA do pedido, com caso (311435) ou sem (311436).
+    do_cadastro = {"modo": "correios", "nome": "Correios", "detalhe": None, "fonte": "cadastro"}
+    esperado |= {"311435": do_cadastro, "311436": do_cadastro}
+    # Conta sem Impressão (311437) e pedido que não existe (311438): sem modo, nada inventado.
+    assert r.json()["envios"] == esperado
+    # A coluna Status segue como era: só os pedidos com caso.
+    assert set(r.json()["pedidos"]) == {"311431", "311432", "311433", "311434", "311435"}
+
+    # O filtro "Envio › Flex": os pedidos Flex, os mesmos da lista "Pedidos Flex".
+    urgentes = (await client.get("/api/pedidos-venda/logistica/urgentes")).json()
+    assert urgentes["flex"] == {"pedidos": 1, "numeros": ["311431"]}
+
+    # Quem não vê o Flex não recebe "Flex" (nem na coluna nem no filtro); o resto continua.
+    monkeypatch.setattr(flex_config, "pode_ver", lambda _user: False)
+    sem = (await client.post("/api/pedidos-venda/logistica", json={"numeros": numeros})).json()
+    assert "311431" not in sem["envios"] and sem["envios"]["311432"]["modo"] == "agencia"
+    urgentes = (await client.get("/api/pedidos-venda/logistica/urgentes")).json()
+    assert "flex" not in urgentes and urgentes["grupos"]

@@ -10,6 +10,11 @@ mostrando nas duas". A Logística segue como está; o Pedidos 2 só LÊ o que el
        a coluna Status de uma página da lista → 200 {"pedidos": {numero: {"status",
        "localizacao"}}} só com os números que têm caso. `status` é a mesma chave da coluna
        "Status Plataforma" da Logística (`logistica_rules.assinatura_para`).
+       02/12/2026: e `"envios": {numero: {"modo", "nome", "detalhe", "fonte"}}`, a coluna
+       "Envio" (pedido do dono: "terá uma nova coluna envio e nela estará se é flex ou se é
+       agência ou envio próprio ou correios"). O modo é o que a plataforma disse (o caso da
+       Logística: `services/envio_modo`) e, onde ela não diz, a Impressão cadastrada na conta do
+       pedido (`fonte` = "cadastro"). Pedido sem um nem outro não entra.
   GET  /api/pedidos-venda/{numero}/logistica
        o painel "Status do pedido" → 200 {"numero", "caso": {…} | null}: o que o Raio-X da
        Logística mostra, montado pelo MESMO código dela (`routers/logistica._to_out`, a regra da
@@ -33,6 +38,9 @@ mostrando nas duas". A Logística segue como está; o Pedidos 2 só LÊ o que el
        no sistema (ou o da plataforma, quando o caso não tem o do sistema): a tela os manda à
        lista do ERP (`numeros`). `pedidos` conta pedidos da plataforma, não linhas. A conta passa
        por todos os casos, então fica guardada por URGENTES_TTL segundos em cada processo.
+       02/12/2026: e `"flex": {"pedidos", "numeros"}`, os pedidos que saem pelo Flex (os mesmos
+       da lista "Pedidos Flex": casos com `envio_flex`), para o filtro "Envio › Flex" da barra.
+       Só para quem vê o Flex (`flex_config.pode_ver`).
 
 Quem pode: quem vê o Pedidos 2 (`deps.erp.require_erp_pedidos`). SÓ LEITURA, SÓ BANCO: nenhuma
 chamada de fora. Atualizar status, atualizar localização, editar o caso e as ações da regra
@@ -55,10 +63,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_session
 from app.deps.erp import require_erp_pedidos
-from app.models import Logistica, LogisticaStatus, User
+from app.models import BlingOrder, Logistica, LogisticaStatus, NfImpressao, StoreInfo, User
 from app.routers import logistica as tela
 from app.schemas.logistica import LogisticaOut
-from app.services import logistica_match, logistica_rules
+from app.services import envio_modo, flex_config, logistica_match, logistica_rules
 
 router = APIRouter(prefix="/api/pedidos-venda", tags=["pedidos"])
 
@@ -282,6 +290,7 @@ async def _urgentes_agora(session: AsyncSession) -> dict[str, Any]:
     grupos: dict[str, dict[str, set[str]]] = {
         chave: {"numeros": set(), "pedidos": set()} for chave, *_ in GRUPOS
     }
+    flex: dict[str, set[str]] = {"numeros": set(), "pedidos": set()}
 
     def entra(chave: str, c: Any, numero: str) -> None:
         grupos[chave]["numeros"].add(numero)
@@ -291,6 +300,9 @@ async def _urgentes_agora(session: AsyncSession) -> dict[str, Any]:
         numero = (c.pedido_bling or "").strip() or (c.pedido_marketplace or "").strip()
         if not numero:
             continue
+        if c.envio_flex is True:
+            flex["numeros"].add(numero)
+            flex["pedidos"].add((c.pedido_marketplace or "").strip() or numero)
         assinatura = logistica_rules.assinatura_para(c.plataforma, c.meli_status or {})
         candidatas = logistica_match.find_matching_rules(
             por_chave.get(assinatura.strip().lower(), []),
@@ -336,32 +348,79 @@ async def _urgentes_agora(session: AsyncSession) -> dict[str, Any]:
             }
             for chave, nome, dica, grave in GRUPOS
         ],
+        "flex": {"pedidos": len(flex["pedidos"]), "numeros": sorted(flex["numeros"])},
         "lido_em": datetime.now(UTC).replace(microsecond=0).isoformat(),
     }
 
 
+def _para(user: User, dados: dict[str, Any]) -> dict[str, Any]:
+    """A conta guardada serve a todos; os pedidos Flex só vão a quem vê o Flex."""
+    if flex_config.pode_ver(user):
+        return dados
+    return {k: v for k, v in dados.items() if k != "flex"}
+
+
 @router.get("/logistica/urgentes")
-async def urgentes(session: Sessao, _user: Quem) -> dict[str, Any]:
+async def urgentes(session: Sessao, user: Quem) -> dict[str, Any]:
     if _urgentes["dados"] is not None and time.monotonic() - _urgentes["em"] < URGENTES_TTL:
-        return _urgentes["dados"]
+        return _para(user, _urgentes["dados"])
     async with _urgentes_trava:
         if _urgentes["dados"] is None or time.monotonic() - _urgentes["em"] >= URGENTES_TTL:
             _urgentes.update(dados=await _urgentes_agora(session), em=time.monotonic())
-        return _urgentes["dados"]
+        return _para(user, _urgentes["dados"])
+
+
+async def _envios(
+    session: AsyncSession, numeros: list[str], casos: dict[str, Logistica], *, ver_flex: bool
+) -> dict[str, dict[str, Any]]:
+    """O modo de envio de cada pedido: o que a plataforma disse (o caso da Logística) e, sem
+    isso, a Impressão cadastrada na conta do pedido. Quem não vê o Flex não recebe "Flex"."""
+    out: dict[str, dict[str, Any]] = {}
+    for numero, c in casos.items():
+        modo, detalhe = envio_modo.modo_da_plataforma(
+            c.plataforma,
+            envio_tipo=c.envio_tipo,
+            envio_flex=c.envio_flex,
+            amazon_canal=c.amazon_canal,
+            meli_status=c.meli_status,
+            servico_envio=c.servico_envio,
+        )
+        if modo and (ver_flex or modo != envio_modo.FLEX):
+            out[numero] = envio_modo.envio_out(modo, detalhe, envio_modo.FONTE_PLATAFORMA)
+    faltam = [n for n in numeros if n not in out]
+    if faltam:
+        linhas = (
+            await session.execute(
+                select(BlingOrder.numero, NfImpressao.tipo)
+                .join(StoreInfo, StoreInfo.bling_store_id == BlingOrder.loja)
+                .join(NfImpressao, NfImpressao.id == StoreInfo.nf_impressao_id)
+                .where(BlingOrder.numero.in_(faltam))
+                # A conta arquivada primeiro: a ativa, lida depois, é a que fica.
+                .order_by(StoreInfo.archived_at.is_(None))
+            )
+        ).all()
+        for numero, tipo in linhas:
+            modo = envio_modo.modo_do_cadastro(tipo)
+            if modo:
+                out[str(numero).strip()] = envio_modo.envio_out(
+                    modo, None, envio_modo.FONTE_CADASTRO
+                )
+    return out
 
 
 @router.post("/logistica")
-async def status_dos_pedidos(body: StatusIn, session: Sessao, _user: Quem) -> dict[str, Any]:
+async def status_dos_pedidos(body: StatusIn, session: Sessao, user: Quem) -> dict[str, Any]:
     numeros = sorted({n.strip() for n in body.numeros if _NUMERO.fullmatch(n.strip())})
     casos = await _casos(session, numeros)
     return {
+        "envios": await _envios(session, numeros, casos, ver_flex=flex_config.pode_ver(user)),
         "pedidos": {
             numero: {
                 "status": logistica_rules.assinatura_para(c.plataforma, c.meli_status or {}),
                 "localizacao": (c.localizacao or "").strip() or None,
             }
             for numero, c in casos.items()
-        }
+        },
     }
 
 
