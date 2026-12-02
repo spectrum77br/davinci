@@ -78,6 +78,14 @@ NO_MATCH_REASON = "Nenhum produto ativo com esse código"
 TEAMS = ["1", "2", "3"]
 DRAFTS = {"DRAFT", "FAILED"}
 PAGE, PAGE_MAX = 100, 500
+# The filters by Código do anúncio and Código do produto (M-269): one code per line (a code may
+# have a comma or a "+"), "(em branco)" travels as BLANK. With both lists at the cap the address
+# has a little over 8 thousand letters before the encoding (%0A, %2B).
+BLANK = "__branco__"
+CODE_MODES = ("so", "menos")
+CODE_COLUMNS = ("anuncio", "produto")
+CODES_MAX = 4000
+CODES_SHOWN = 50
 STALE = timedelta(hours=2)
 ZONE = ZoneInfo("America/Sao_Paulo")
 # A Shopee link made before the model went to its own column: "item_model".
@@ -586,6 +594,8 @@ def view(erp):
                 copy = _copy(db)
             cached = {"digest": digest, "built": build(copy), "meta": copy["meta"]}
             cached["copy_products"] = copy["products"]
+            # The codes of the filter's list (M-269) come from the rows only: a new copy, new ones.
+            cached["codigos"] = _code_index(cached["built"]["rows"])
             _cache[key] = cached
         if cached.get("version") != version or "stock" not in cached:
             with erp.connection() as db:
@@ -672,6 +682,93 @@ def _names(accounts):
     return sorted(out, key=lambda c: (_az(c["nome"]), c["nome"]))
 
 
+def _row_code(row, coluna):
+    """The code of a row in the column, without the spaces at the ends nor case; "" is em branco.
+    Anúncio: sku_anuncio ("-" is a code). Produto: only a "Vinculado" row has one (the SKU of an
+    excluded product is em branco)."""
+    if coluna == "anuncio":
+        return str(row["sku_anuncio"] or "").strip().casefold()
+    if row["situacao"] != LINKED:
+        return ""
+    return str(row["produto_sku"] or "").strip().casefold()
+
+
+def _code_list(raw):
+    """The codes of a filter: one per line, without the spaces at the ends nor case; BLANK is ""
+    (em branco); an empty line is left out. Never split on commas."""
+    codes = set()
+    for line in str(raw or "").split("\n"):
+        code = line.strip().casefold()
+        if code:
+            codes.add("" if code == BLANK else code)
+    return codes
+
+
+def _code_filters(*filters):
+    """(coluna, keep_listed, codes) of each filter with a mode; without a mode, no filter."""
+    out = []
+    for coluna, mode, raw in filters:
+        mode = str(mode or "").strip()
+        if not mode:
+            continue
+        if mode not in CODE_MODES:
+            raise ERPError("anuncios_codigo_modo", "Filtro de código: o modo é so ou menos.", 422)
+        if len(str(raw or "")) > CODES_MAX:
+            raise ERPError(
+                "anuncios_codigo_lista",
+                f"Filtro de código: a lista passa de {CODES_MAX:,} letras.".replace(",", "."),
+                422,
+            )
+        out.append((coluna, mode == "so", _code_list(raw)))
+    return out
+
+
+def _natural(code):
+    """A–Z with the numbers in order: 3x, 10x, a001.cd (accents and case do not count)."""
+    parts = re.split(r"([0-9]+)", code)
+    return tuple(int(p) if i % 2 else _az(p) for i, p in enumerate(parts))
+
+
+def _most_common(spelling):
+    return (-spelling[1], spelling[0])
+
+
+def _code_index(rows):
+    """Per column, its codes once each (case and the spaces at the ends do not count), in the
+    spelling most rows have, A–Z with the numbers in order; and how many rows are em branco.
+    Anúncio: every row with a code, "Nada a vincular" too. Produto: only "Vinculado"."""
+    index = {}
+    for coluna in CODE_COLUMNS:
+        spelled, blank = defaultdict(Counter), 0
+        for row in rows:
+            code = _row_code(row, coluna)
+            if not code:
+                blank += 1
+                continue
+            raw = row["sku_anuncio"] if coluna == "anuncio" else row["produto_sku"]
+            spelled[code][str(raw).strip()] += 1
+        codes = [
+            (code, min(spellings.items(), key=_most_common)[0])
+            for code, spellings in spelled.items()
+        ]
+        codes.sort(key=lambda c: (_natural(c[1]), c[1]))
+        index[coluna] = {"codigos": codes, "em_branco": blank}
+    return index
+
+
+def codigos(erp, *, coluna="", q="", limite=CODES_SHOWN):
+    """GET /api/erp-local/anuncios/codigos (M-269): the list of the filter by Código do anúncio or
+    Código do produto. `total` counts the codes with `q` in them; `em_branco`, the rows em branco
+    of the column (with or without `q`). The other filters of the tab do not count."""
+    if coluna not in CODE_COLUMNS:
+        raise ERPError("anuncios_codigos_coluna", "Coluna do código: anuncio ou produto.", 422)
+    limite = max(1, min(CODES_SHOWN, int(limite or CODES_SHOWN)))
+    index = view(erp)["codigos"][coluna]
+    needle = str(q or "").strip().casefold()
+    found = [shown for code, shown in index["codigos"] if needle in code]
+    return {"itens": found[:limite], "total": len(found), "em_branco": index["em_branco"]}
+
+
 def anuncios(
     erp,
     *,
@@ -683,13 +780,23 @@ def anuncios(
     estoque_anuncio="",
     virtual="",
     estoque_produto="",
+    codigo_anuncio_modo="",
+    codigo_anuncio="",
+    codigo_produto_modo="",
+    codigo_produto="",
     offset=0,
     limit=PAGE,
     todas=False,
 ):
     """GET /api/erp-local/anuncios: one page of the tab (or every filtered row, for the Excel).
     Without the Situação filter the "Nada a vincular" rows are left out and counted in
-    `fora_da_lista` (the ones the other filters of the request would bring)."""
+    `fora_da_lista` (the ones the other filters of the request would bring).
+    Código do anúncio / Código do produto (M-269): "so" keeps only the codes of the list (an
+    empty list, no row), "menos" every row but those (an empty list, every row)."""
+    code_filters = _code_filters(
+        ("anuncio", codigo_anuncio_modo, codigo_anuncio),
+        ("produto", codigo_produto_modo, codigo_produto),
+    )
     cached = view(erp)
     built, stock = cached["built"], cached["stock"]
     plataformas, contas, equipes = _choices(plataforma), _choices(conta), _choices(equipe)
@@ -715,6 +822,8 @@ def anuncios(
         if virtuals and ("com" if row["virtual_ligado"] else "sem") not in virtuals:
             continue
         if product_signs and _sign(product_stock(row)) not in product_signs:
+            continue
+        if any((_row_code(row, c) in codes) != keep for c, keep, codes in code_filters):
             continue
         if not situacao and row["situacao"] == NOTHING:
             left_out += 1
@@ -763,9 +872,36 @@ def _first_piece(sku):
     return re.split(r"[.\-+\s]", str(sku or "").strip(), maxsplit=1)[0]
 
 
-def produtos_para_vincular(erp, *, q=None, chave_id="", limit=50):
+def _exact(cached, items, q):
+    """(item, motivo) of `exato=1` (M-269): the product the menu offers whose code is `q` (the
+    spaces at the ends and case do not count; of two that differ only in case, the one spelled as
+    typed). With none, why: inativo (it exists, not active in the ERP or in the copy), sem_copia
+    (active in the ERP, not in the copy yet), excluido (it exists only excluded) or nao_cadastrado.
+    An empty `q`: no item and no motivo."""
+    typed = str(q or "").strip()
+    code = typed.casefold()
+    if not code:
+        return None, None
+    same = [i for i in items if i["sku"].strip().casefold() == code]
+    if same:
+        return next((i for i in same if i["sku"].strip() == typed), same[0]), None
+    in_erp = {p["status"] for p in cached["catalog"] if p["sku"].strip().casefold() == code}
+    in_copy = {
+        str(p.get("situacao") or "").upper()
+        for p in cached["copy_products"]
+        if str(p.get("sku") or "").strip().casefold() == code
+    }
+    if "active" in in_erp and not in_copy:
+        return None, "sem_copia"
+    if (in_erp - {"deleted"}) or (in_copy - {"E"}):
+        return None, "inativo"
+    return None, "excluido" if in_erp or in_copy else "nao_cadastrado"
+
+
+def produtos_para_vincular(erp, *, q=None, chave_id="", limit=50, exato=False):
     """GET /api/erp-local/anuncios/produtos: the menu "Vincular a um produto" (M-163). Without
-    `q`, the search starts from `busca_inicial`."""
+    `q`, the search starts from `busca_inicial`. `exato` (M-269): at most the one product whose
+    code is `q`, with `motivo` when there is none (_exact)."""
     cached = view(erp)
     items, plain, search = _active_choices(cached)
     row = cached["built"]["by_key"].get(chave_id)
@@ -783,7 +919,18 @@ def produtos_para_vincular(erp, *, q=None, chave_id="", limit=50):
         start = suggestion["sku"]
     else:
         start = _first_piece(row["sku_anuncio"]) if row else ""
-    needle = (start if q is None else str(q)).strip().casefold()
+    if exato:
+        item, reason = _exact(cached, items, q)
+        shown = [dict(item)] if item else []
+        return {
+            "itens": shown,
+            "mostrando": len(shown),
+            "total": len(shown),
+            "sugestao": suggestion,
+            "busca_inicial": start,
+            "motivo": reason,
+        }
+    needle =(start if q is None else str(q)).strip().casefold()
     name_needle = _az(needle)
     matched = [
         item

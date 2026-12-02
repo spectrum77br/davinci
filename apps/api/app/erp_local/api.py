@@ -797,6 +797,9 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
     # The search of Anúncios and of the Vincular menu takes a whole listing name pasted from the
     # "Nome do anúncio" column (the longest in DaVinci has 189 letters); the boxes stop at the same.
     search_max = 300
+    # Each list of the filters by code (M-269); the two at the cap stay well under the address
+    # limit of the server in front.
+    codes_max = 4000
 
     @app.get("/api/erp-local/anuncios")
     def anuncios_list(
@@ -809,6 +812,12 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
         estoque_anuncio: str = Query("", max_length=40),
         virtual: str = Query("", max_length=20),
         estoque_produto: str = Query("", max_length=40),
+        # Código do anúncio / Código do produto (M-269): "so" or "menos" (listings refuses any
+        # other with 422) and the codes, one per line, "__branco__" for "(em branco)".
+        codigo_anuncio_modo: str = Query("", max_length=10),
+        codigo_anuncio: str = Query("", max_length=codes_max),
+        codigo_produto_modo: str = Query("", max_length=10),
+        codigo_produto: str = Query("", max_length=codes_max),
         offset: int = Query(0, ge=0),
         limit: int = Query(100, ge=1),
         todas: int = Query(0, ge=0, le=1),
@@ -829,6 +838,10 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
                 estoque_anuncio=estoque_anuncio,
                 virtual=virtual,
                 estoque_produto=estoque_produto,
+                codigo_anuncio_modo=codigo_anuncio_modo,
+                codigo_anuncio=codigo_anuncio,
+                codigo_produto_modo=codigo_produto_modo,
+                codigo_produto=codigo_produto,
                 offset=offset,
                 limit=limit,
                 todas=bool(todas),
@@ -839,12 +852,26 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
     def anuncios_produtos(
         q: str | None = Query(None, max_length=search_max),
         chave_id: str = Query("", max_length=1000),
+        exato: int = Query(0, ge=0, le=1),
     ):
         """The products the "Vincular" menu offers (M-163), with the suggestion when only the
-        punctuation of the SKU differs. The link itself is DaVinci's route."""
+        punctuation of the SKU differs. `exato=1` (M-269): only the product whose code is `q`,
+        or `motivo`. The link itself is DaVinci's route."""
         from app.erp_local import listings
 
-        return listings.produtos_para_vincular(erp, q=q, chave_id=chave_id)
+        return listings.produtos_para_vincular(erp, q=q, chave_id=chave_id, exato=bool(exato))
+
+    @app.get("/api/erp-local/anuncios/codigos")
+    def anuncios_codigos(
+        coluna: str = Query("", max_length=20),
+        q: str = Query("", max_length=search_max),
+        limite: int = Query(50, ge=1, le=50),
+    ):
+        """The codes of the filter by Código do anúncio or Código do produto (M-269), from the
+        rows of DaVinci's copy. Read only; the permission is the one of GET /anuncios."""
+        from app.erp_local import listings
+
+        return listings.codigos(erp, coluna=coluna, q=q, limite=limite)
 
     @app.post("/api/erp-local/anuncios/releitura", status_code=202)
     def anuncios_releitura(request: Request):
