@@ -1434,9 +1434,9 @@ function productDetailsForm(){
  // o botão de salvar de baixo continua.
  // M-121 (28/11/2026): no modo Consulta a faixa do alto saiu inteira — sem a frase "Somente consulta…"
  // e sem o Fechar, que foi para o canto superior direito da página (applyBlingLayout, chrome.js); os
- // campos continuam travados (form.read-only). Fora do modo Consulta, Cancelar e Salvar produto
- // continuam na faixa, dentro do formulário.
- const top=consulta?'':'<div class="form-footer"><button type="button" class="secondary" id="product-edit-cancel">Cancelar</button><button>Salvar produto</button></div>';
+ // campos continuam travados (form.read-only). Fora do modo Consulta, Fechar e Salvar produto
+ // continuam na faixa, dentro do formulário (M-297, 02/12/2026: o "Cancelar" virou "Fechar", só o nome).
+ const top=consulta?'':'<div class="form-footer"><button type="button" class="secondary" id="product-edit-cancel">Fechar</button><button>Salvar produto</button></div>';
  return panel(`Produto · ${esc(product.sku)}`,'',`<form id="product-edit-form"${consulta?' class="read-only"':''}>${top}<div class="product-head">${productHead(cells)}</div><div class="reference-tabs" role="tablist" aria-label="Dados do produto">${tabs.map(([id,label])=>`<button type="button" role="tab" data-product-edit-tab="${id}" aria-selected="${productEditTab===id}" class="${productEditTab===id?'active':''}">${label}</button>`).join('')}</div><section data-product-section="characteristics" ${productEditTab==='characteristics'?'':'hidden'}>${productCharacteristics(product)}</section>${kit?`<section data-product-section="structure" ${productEditTab==='structure'?'':'hidden'}>${productStructureEditor(product,consulta,menus.tipo_estoque)}</section>`:''}${consulta?'':'<div class="form-footer"><button>Salvar alterações do produto</button></div>'}</form>`);
 }
 document.addEventListener('click',e=>{

@@ -1740,8 +1740,8 @@ test('M-110/M-121: the product screen has no right panel and no Histórico do ca
     }else{
       // Fora do modo Consulta não muda: Cancelar e Salvar produto na faixa, dentro do formulário; nada de Fechar no alto.
       const strip=form.firstElementChild;assert.ok(strip.classList.contains('form-footer'));
-      assert.deepEqual([...strip.querySelectorAll('button')].map(b=>[b.textContent,b.type]),[['Cancelar','button'],['Salvar produto','submit']]);
-      assert.equal(strip.querySelector('#product-edit-cancel').textContent,'Cancelar');
+      assert.deepEqual([...strip.querySelectorAll('button')].map(b=>[b.textContent,b.type]),[['Fechar','button'],['Salvar produto','submit']]);
+      assert.equal(strip.querySelector('#product-edit-cancel').textContent,'Fechar');
       assert.equal(actions.querySelector('#product-edit-cancel'),null);assert.equal(d.querySelectorAll('#product-edit-cancel').length,1);
     }
     // Ao fechar, a lista volta sem nenhum Fechar no alto, e as outras telas voltam com o painel.
@@ -1818,7 +1818,7 @@ test('M-121: outside modo Consulta the Atualizar is also hidden with the product
   d.querySelector('nav [data-page=products]').click();d.querySelector('[data-edit-product="z0400"]').click();
   assert.equal(css(d.getElementById('refresh')).display,'none');assert.equal(d.querySelector('header #product-edit-cancel'),null);
   const strip=d.querySelector('#product-edit-form>.form-footer:first-child');
-  assert.deepEqual([...strip.querySelectorAll('button')].filter(shown).map(b=>b.textContent),['Cancelar','Salvar produto']);
+  assert.deepEqual([...strip.querySelectorAll('button')].filter(shown).map(b=>b.textContent),['Fechar','Salvar produto']);
   // "Salvar produto" continua sendo o envio do formulário.
   strip.querySelector('button:not([type=button])').click();await ticks();
   assert.deepEqual(requests.map(r=>r.kind),['product.update']);
@@ -8874,7 +8874,7 @@ test('consulta with the product register released: the strip says so, the editor
   assert.ok(!form.classList.contains('read-only'));
   assert.equal(d.querySelector('header #product-edit-cancel'),null);
   const strip=form.querySelector('.form-footer');
-  assert.deepEqual([...strip.querySelectorAll('button')].map(b=>b.textContent),['Cancelar','Salvar produto']);
+  assert.deepEqual([...strip.querySelectorAll('button')].map(b=>b.textContent),['Fechar','Salvar produto']);
   // O código continua sendo trocado no Bling até a troca.
   assert.equal(form.querySelector('#product-rename-open'),null);
   form.querySelector('[name=name]').value='Nome daqui';
