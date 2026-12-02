@@ -56,7 +56,7 @@ function flexFake(opts={}){
   // As ações dos Pedidos Flex (flex-pedidos-acoes.js). `tracken`: o que o site da transportadora responde
   // a cada consulta ([status, corpo] ou uma função do corpo enviado); `alvos`: o que a tela deve consultar.
   alvos:[],alvosResp:null,tracken:null,resultadoResp:null,avisados:0,nePreview:{},nePreviewResp:null,neResp:null,situacaoPrev:{},situacaoResp:null,
-  mensagemPrev:null,mensagemResp:null,threemaResp:null,chamadoMlResp:null,motorResp:null,motorStatus:[],opcoesResp:null,sugestaoResp:null,salvarResp:null,removerResp:null,excelResp:null};
+  mensagemPrev:null,mensagemResp:null,threemaResp:null,rastreioResp:null,chamadoMlResp:null,motorResp:null,motorStatus:[],opcoesResp:null,sugestaoResp:null,salvarResp:null,removerResp:null,excelResp:null};
  const n=()=>st.config.n_liga;
  const filtra=q=>st.anuncios.filter(a=>{
   if(q.get('plataforma')&&a.plataforma!==q.get('plataforma'))return false;
@@ -87,7 +87,7 @@ function flexFake(opts={}){
   if(p==='/api/logistica/opcoes')return st.opcoesResp?reply(...st.opcoesResp):reply(200,{field_order:['status','ship_status','order_status'],field_labels:{status:'Pagamento',ship_status:'Envio',order_status:'Pedido'},field_options:{status:['Pago','Cancelado'],ship_status:['Pronto p/ envio','Entregue','Não entregue'],order_status:['Aguardando confirmação','Cancelado']},status_bling_options:['Em aberto','Em andamento','Problemas','Entregue']});
   if(p==='/api/logistica/sugestao'&&method==='POST')return st.sugestaoResp?reply(...st.sugestaoResp):reply(200,{candidatos:body.meli_status?.ship_status==='Não entregue'?[{status_bling:'Problemas',matches:12},{status_bling:'Em andamento',matches:3}]:body.meli_status?.order_status?[{status_bling:'Em andamento',matches:40}]:[]});
   if(p==='/api/logistica/export.xlsx'&&method==='POST')return st.excelResp?reply(...st.excelResp):reply(200,{});
-  const acao=p.match(/^\/api\/logistica\/([^/]+)\/(flex-nao-entregue|alterar-status-bling\/preview|alterar-status-bling|mensagem-bling\/preview|mensagem-bling|enviar-threema|enviar-chamado)$/);
+  const acao=p.match(/^\/api\/logistica\/([^/]+)\/(flex-nao-entregue|alterar-status-bling\/preview|alterar-status-bling|mensagem-bling\/preview|mensagem-bling|enviar-threema|enviar-chamado|atualizar-rastreio)$/);
   if(acao){
    const c=st.casos.find(x=>x.id===decodeURIComponent(acao[1]));if(!c)return reply(404,{detail:{code:'nao_encontrado'}});
    const ml=/mercado/i.test(c.plataforma);
@@ -102,6 +102,7 @@ function flexFake(opts={}){
    if(acao[2]==='alterar-status-bling'){if(st.situacaoResp)return reply(...st.situacaoResp);c.status_bling='Problemas';return reply(200,{ok:true});}
    if(acao[2]==='mensagem-bling/preview')return st.mensagemPrev?reply(...st.mensagemPrev):reply(200,{observacoes_novo:'[02/12] Flex: tentativa sem entrega — chamado aberto.\nobservação antiga'});
    if(acao[2]==='mensagem-bling')return st.mensagemResp?reply(...st.mensagemResp):reply(200,{ok:true});
+   if(acao[2]==='atualizar-rastreio'){if(st.rastreioResp)return reply(...st.rastreioResp);c.localizacao='Objeto em trânsito — CAJAMAR/SP';return reply(200,{resultado:'atualizado',detalhe:null,linha:{...c,tracken:null,cep_divergente:null}});}
    if(acao[2]==='enviar-threema')return st.threemaResp?reply(...st.threemaResp):reply(200,{sent:['Eduardo','Jesse'],failed:[]});
    if(st.chamadoMlResp)return reply(...st.chamadoMlResp);
    c.chamado='ML-5001';return reply(200,{...c,tracken:null,cep_divergente:null});

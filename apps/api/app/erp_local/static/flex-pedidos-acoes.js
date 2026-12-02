@@ -6,13 +6,15 @@
 //   Atualizar Tracken        GET /api/logistica/tracken/alvos · POST …/tracken/resultado · POST …/tracken/fim
 //                            Quem consulta a transportadora é o NAVEGADOR (tracken.app.br recusa o servidor,
 //                            que fica fora do Brasil): um pedido por vez, 13 s entre dois, pausa de 130 s
-//                            se ela bloquear. Sozinho ao abrir a vista e de 30 em 30 min, com a tela à vista.
+//                            se ela bloquear. Sozinho ao abrir a aba Flex (qualquer das duas vistas) e de 30
+//                            em 30 min, com a tela à vista.
+//   Atualizar localização    POST /api/logistica/{id}/atualizar-rastreio (só rastreio dos Correios; raro no Flex)
 //   Não conseguiu entregar   GET e POST /api/logistica/{id}/flex-nao-entregue (os dois textos conferidos antes)
 //   Aplicar situação         POST /api/logistica/{id}/alterar-status-bling/preview e …/alterar-status-bling
 //   Mensagem no pedido       POST /api/logistica/{id}/mensagem-bling/preview e …/mensagem-bling
 //   Avisar no Threema        POST /api/logistica/{id}/enviar-threema
 //   Enviar chamado ao ML     POST /api/logistica/{id}/enviar-chamado
-//   Editar caso              GET /api/logistica/opcoes · POST /api/logistica/sugestao · PATCH e DELETE /api/logistica/{id}
+//   Editar / Ver caso        GET /api/logistica/opcoes · POST /api/logistica/sugestao · PATCH e DELETE /api/logistica/{id}
 //   Excel                    POST /api/logistica/export.xlsx (as mesmas colunas e o mesmo nome de arquivo)
 // Ficaram só na Logística, por não serem do Flex: "novo caso" (o caso criado à mão aparece na aba da
 // plataforma, nunca na lista Flex) e "Informar" (a lista do painel inteiro pelo Threema, só admin).
@@ -158,9 +160,10 @@ async function fpTkConsultar(ids,silencioso=false){
   if(flexOnTab())fxRender();
  }
 }
-// A leitura sozinha: ao abrir a vista e de 30 em 30 min, só com a tela à vista.
+// A leitura sozinha: com a aba Flex aberta (Pedidos ou Anúncios), ao abrir e de 30 em 30 min, só com a
+// tela à vista. É chamada a cada desenho da aba: quem decide se lê é o relógio da última leitura.
 function fpTkAuto(){
- if(!flexOnTab()||flexSub!=='pedidos'||!flexAcesso.ok)return;
+ if(!flexOnTab()||!flexAcesso.ok||fpTkLendo)return;
  if(typeof document!=='undefined'&&document.visibilityState&&document.visibilityState!=='visible')return;
  if(Date.now()-fpTkUltima<FP_TK_INTERVALO)return;
  fpTkConsultar(undefined,true);
@@ -310,6 +313,28 @@ function fpEnviarChamadoMl(id){
   catch(e){fxAviso('Não foi possível enviar o chamado',fpErroDe(e,FP_CHAMADO_ERROS),true);}
  });
 }
+// Rastreio dos Correios (termina em BR): consulta agora pelo 17track. No Flex é raro — o pacote vai de motoboy.
+function fpAtualizarLocalizacao(id){
+ const c=fpRows.find(x=>x.id===id);if(!c||!fxPodeAgir()||!fpCorreios(c.rastreio))return;
+ return fpFazer(`localizacao:${id}`,async()=>{
+  try{
+   const r=await fxApi(`/api/logistica/${encodeURIComponent(id)}/atualizar-rastreio`,{method:'POST'});fpTrocarLinha(r?.linha);
+   switch(r?.resultado){
+    case 'atualizado':fxAviso('Localização atualizada',r.linha?.localizacao||'');break;
+    case 'consultando':fxAviso('Consultando os Correios','O 17track foi acionado agora. A linha atualiza sozinha em instantes.');break;
+    case 'encerrado':fxAviso('Rastreio encerrado','O 17track já fechou este rastreio (entregue ou expirado); não virá leitura nova.');break;
+    case 'sem_quota':fxAviso('Correios sem saldo no 17track','Os Correios pararam de atualizar: a conta do 17track está sem saldo. Para voltar ao normal é preciso comprar créditos em 17track.net (entrar na conta → Quota).',true);break;
+    case 'recusado':fxAviso('O 17track recusou este número',r.detalhe||'Confira se o rastreio está certo.',true);break;
+    case 'sem_rastreio_no_bling':fxAviso('Pedido ainda sem código','O Bling ainda não tem o código dos Correios deste pedido.');break;
+    default:fxAviso('17track fora do ar',r?.detalhe||'Tente de novo em instantes.',true);
+   }
+  }catch(e){
+   if(fxCodigo(e)==='logistica_bling_erro')fxAviso('Bling não respondeu','Não deu para ler o pedido no Bling agora. Tente de novo em instantes.',true);
+   else fxAviso('Não foi possível atualizar a localização',fpErroDe(e),true);
+  }
+ });
+}
+const fpEnvioBotoes=c=>fxPodeAgir()&&fpCorreios(c.rastreio)?`<div class="fp-botoes">${fpBotao('data-fp-localizacao',c.id,'Atualizar localização','Consultar os Correios agora pelo 17track (pode gastar 1 crédito)',{ocupado:fpFazendo.has(`localizacao:${c.id}`)})}</div>`:'';
 // O que a aba Chamados diz do pedido quando a linha não tem protocolo.
 function fpChamadoAbaTexto(c){
  if(c.chamado||!c.chamado_aba)return '';
@@ -333,7 +358,7 @@ function fpRegraBotoes(c){
  if(c.pedido_marketplace&&fpTemAcao(c,'Mensagem Threema'))b.push(fpBotao('data-fp-threema',c.id,'Avisar no Threema','Envia o aviso Threema deste pedido, com pedido e conta (pede confirmação)',{ocupado:fpFazendo.has(`threema:${c.id}`)}));
  return b.length?`<div class="fp-botoes" data-fp-regra-botoes>${b.join('')}</div>`:'';
 }
-const FP_NE_NOTA='Automático: quando a transportadora registra tentativa sem entrega, o sistema já abre o chamado e avisa o cliente (com esta vista aberta). O botão é para mandar à mão.';
+const FP_NE_NOTA='Automático: quando a transportadora registra tentativa sem entrega, o sistema já abre o chamado e avisa o cliente (com a aba Flex aberta). O botão é para mandar à mão.';
 function fpTrackenBotoes(c){
  const lendo=fpTkIds.has(c.id);
  return `<div class="fp-botoes">${fpBotao('data-fp-tracken-um',c.id,lendo?'Consultando…':'Atualizar','Consulta agora o rastreio da transportadora do Flex deste pedido',{ocupado:lendo})}`
@@ -350,7 +375,7 @@ function fpChamadoBotoes(c){
 // Os botões da barra que são desta parte: a transportadora e o Excel.
 function fpBarraAcoes(total){
  const caminhao=lucide(14,'<path d="M14 18V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v11a1 1 0 0 0 1 1h2"/><path d="M15 18H9"/><path d="M19 18h2a1 1 0 0 0 1-1v-3.65a1 1 0 0 0-.22-.624l-3.48-4.35A1 1 0 0 0 17.52 8H14"/><circle cx="17" cy="18" r="2"/><circle cx="7" cy="18" r="2"/>');
- return `<button type="button" class="catalog-bar-button" data-fp-tracken-todos ${fpTkLendo?'disabled':''} title="Consulta agora todos os pedidos Flex no rastreio da transportadora (TRACKen), um por vez — ela bloqueia quem consulta rápido, então leva uns minutos. Esta vista aberta já consulta sozinha de 30 em 30 min.">${caminhao}<span data-fp-tracken-rotulo>${esc(fpTkRotulo())}</span></button>`
+ return `<button type="button" class="catalog-bar-button" data-fp-tracken-todos ${fpTkLendo?'disabled':''} title="Consulta agora todos os pedidos Flex no rastreio da transportadora (TRACKen), um por vez — ela bloqueia quem consulta rápido, então leva uns minutos. A aba Flex aberta já consulta sozinha de 30 em 30 min.">${caminhao}<span data-fp-tracken-rotulo>${esc(fpTkRotulo())}</span></button>`
   +`<button type="button" class="catalog-bar-button" data-fp-excel ${fpExcelando||fpLoading||!total?'disabled':''} title="Baixa em Excel os ${qty(total)} pedidos que estão aparecendo (todas as páginas, com os filtros da tela)">${catalogBarIcons.download}${fpExcelando?'Gerando…':'Excel'}</button>`;
 }
 
@@ -376,7 +401,9 @@ async function fpBaixarExcel(){
 
 // ─── Editar caso ─────────────────────────────────────────────────────────────────────────────────
 async function fpAbrirEditar(id){
- const c=fpRows.find(x=>x.id===id);if(!c||!fxPodeAgir())return;
+ const c=fpRows.find(x=>x.id===id);if(!c)return;
+ // Quem só vê abre o mesmo formulário para LER ("Ver caso"): campos travados, sem Salvar nem Remover.
+ const le=!fxPodeAgir();
  // Sem as opções o formulário ainda funciona (as listas ficam só com o que o caso já tem).
  if(!fpOpcoes){try{fpOpcoes=await fxApi('/api/logistica/opcoes');}catch(_){fpOpcoes=null;}}
  if(!fpRows.some(x=>x.id===id))return;
@@ -384,15 +411,15 @@ async function fpAbrirEditar(id){
  const campo=(nome,rotulo,valor,extra='')=>`<label class="fp-janela-campo"><span>${esc(rotulo)}</span><input data-fp-ed="${nome}" value="${esc(valor||'')}" ${extra}></label>`;
  const lista=f=>{const ops=[...(op.field_options?.[f]||[])],v=meli[f]||'';if(v&&!ops.includes(v))ops.push(v);return `<label class="fp-janela-campo"><span>${esc(op.field_labels?.[f]||f)}</span><select data-fp-ed-status="${esc(f)}"><option value="">—</option>${ops.map(o=>`<option value="${esc(o)}" ${o===v?'selected':''}>${esc(o)}</option>`).join('')}</select></label>`;};
  const volta=temVolta?`<div class="fp-janela-aviso${c.volta_grave?' is-grave':''}" data-fp-ed-volta><strong>Devolução (pacote de volta)</strong><div>${esc(c.volta_localizacao||'sem movimentação ainda')}</div><small>${c.volta_rastreio?`Código da volta: ${esc(c.volta_rastreio)}`:''}${c.volta_localizacao_em?`${c.volta_rastreio?' · ':''}último evento em ${esc(fxDataHora(c.volta_localizacao_em))}`:''}</small>${c.volta_grave?'<small class="fx-vermelho-texto">Ocorrência grave: o produto pode estar perdido — veja a devolução na plataforma.</small>':''}</div>`:'';
- const d=openProductDialog('fp-editar',`Editar caso · ${esc(fpNumero(c))}`,`<div class="fp-janela fp-janela-larga" data-fp-ed-caixa><div class="fp-janela-grade">${campo('data','Data',c.data,'type="date"')}${campo('pedido_bling','Pedido',c.pedido_bling)}${campo('pedido_marketplace','Nº na plataforma',c.pedido_marketplace)}${campo('plataforma','Plataforma',c.plataforma,'placeholder="ex: Mercado Livre"')}${campo('conta','Conta',c.conta)}${campo('rastreio',temVolta?'Rastreio (ida)':'Rastreio',c.rastreio,'placeholder="número de rastreio"')}${campo('localizacao',temVolta?'Localização (ida)':'Localização',c.localizacao,'placeholder="ex: em trânsito"')}${campo('chamado','Chamado',c.chamado,'placeholder="nº / referência do chamado"')}</div>${volta}`
+ const d=openProductDialog('fp-editar',`${le?'Ver':'Editar'} caso · ${esc(fpNumero(c))}`,`<div class="fp-janela fp-janela-larga" data-fp-ed-caixa><div class="fp-janela-grade">${campo('data','Data',c.data,'type="date"')}${campo('pedido_bling','Pedido',c.pedido_bling)}${campo('pedido_marketplace','Nº na plataforma',c.pedido_marketplace)}${campo('plataforma','Plataforma',c.plataforma,'placeholder="ex: Mercado Livre"')}${campo('conta','Conta',c.conta)}${campo('rastreio',temVolta?'Rastreio (ida)':'Rastreio',c.rastreio,'placeholder="número de rastreio"')}${campo('localizacao',temVolta?'Localização (ida)':'Localização',c.localizacao,'placeholder="ex: em trânsito"')}${campo('chamado','Chamado',c.chamado,'placeholder="nº / referência do chamado"')}</div>${volta}`
   +(ordem.length?`<fieldset class="fp-janela-bloco"><legend>Status na plataforma</legend><div class="fp-janela-grade">${ordem.map(lista).join('')}</div></fieldset>`:'')
   +`<fieldset class="fp-janela-bloco"><legend>Situação</legend><div class="fp-candidatos" data-fp-ed-candidatos></div><label class="fp-janela-campo"><span>Situação (final)</span><input data-fp-ed="status_bling" list="fp-ed-situacoes" value="${esc(c.status_bling||'')}" placeholder="clique num candidato ou digite"><datalist id="fp-ed-situacoes">${(op.status_bling_options||[]).map(s=>`<option value="${esc(s)}"></option>`).join('')}</datalist></label></fieldset>`
   +`<label class="fp-janela-campo"><span>Observação</span><textarea data-fp-ed="observacao" rows="2">${esc(c.observacao||'')}</textarea></label><p class="lst-erro" role="alert" data-fp-ed-erro hidden></p>`
-  +'<div class="form-footer"><button type="button" class="secondary fp-remover" data-fp-ed-remover>Remover</button><button type="button" class="secondary" data-fp-janela-fechar>Cancelar</button><button type="button" data-fp-ed-salvar>Salvar</button></div></div>');
+  +(le?FP_JANELA_FECHAR:'<div class="form-footer"><button type="button" class="secondary fp-remover" data-fp-ed-remover>Remover</button><button type="button" class="secondary" data-fp-janela-fechar>Cancelar</button><button type="button" data-fp-ed-salvar>Salvar</button></div>')+'</div>');
  const q=s=>d.querySelector(s),todos=s=>[...d.querySelectorAll(s)],situacao=q('[data-fp-ed="status_bling"]'),erro=q('[data-fp-ed-erro]'),salvar=q('[data-fp-ed-salvar]');
  const lerStatus=()=>{const m={};for(const s of todos('[data-fp-ed-status]')){const v=s.value.trim();if(v)m[s.dataset.fpEdStatus]=v;}return m;};
  let candidatos=[],seq=0,relogio=null,ocupado=false;
- const pintarCandidatos=()=>{q('[data-fp-ed-candidatos]').innerHTML=candidatos.length?candidatos.map(k=>`<button type="button" class="fp-candidato${situacao.value===k.status_bling?' is-on':''}" data-fp-ed-candidato="${esc(k.status_bling)}">${esc(k.status_bling)} <span class="fx-cinza-texto">(${qty(k.matches)})</span></button>`).join(''):`<span class="fx-nota">${ordem.length?'preencha o status na plataforma acima para ver os candidatos':'sem sugestão para este caso'}</span>`;};
+ const pintarCandidatos=()=>{q('[data-fp-ed-candidatos]').innerHTML=candidatos.length?candidatos.map(k=>`<button type="button" class="fp-candidato${situacao.value===k.status_bling?' is-on':''}" data-fp-ed-candidato="${esc(k.status_bling)}" ${le?'disabled':''}>${esc(k.status_bling)} <span class="fx-cinza-texto">(${qty(k.matches)})</span></button>`).join(''):`<span class="fx-nota">${ordem.length?'preencha o status na plataforma acima para ver os candidatos':'sem sugestão para este caso'}</span>`;};
  const sugerir=async()=>{
   const m=lerStatus(),meu=++seq;
   if(!Object.keys(m).length){candidatos=[];pintarCandidatos();return;}
@@ -400,12 +427,14 @@ async function fpAbrirEditar(id){
   if(meu===seq&&d.isConnected)pintarCandidatos();
  };
  const travar=v=>{ocupado=v;d.dataset.busy=v?'1':'';salvar.textContent=v?'salvando…':'Salvar';for(const el of todos('button,input,select,textarea'))el.disabled=v;};
+ if(le)for(const el of todos('input,select,textarea'))el.disabled=true;
  const falhou=e=>{erro.textContent=fpErroDe(e);erro.hidden=false;};
  const texto=k=>{const v=q(`[data-fp-ed="${k}"]`).value.trim();return v||null;};
  d.addEventListener('change',e=>{if(e.target.matches?.('[data-fp-ed-status]')){if(relogio)clearTimeout(relogio);relogio=setTimeout(sugerir,250);}});
  situacao.addEventListener('input',pintarCandidatos);
  d.addEventListener('click',async e=>{
   if(e.target.closest('[data-fp-janela-fechar]')){fpFecharJanela(d);return;}
+  if(le)return;
   const cand=e.target.closest('[data-fp-ed-candidato]');if(cand){situacao.value=cand.dataset.fpEdCandidato;pintarCandidatos();return;}
   if(e.target.closest('[data-fp-ed-salvar]')){
    if(ocupado)return;
@@ -437,5 +466,6 @@ document.addEventListener('click',e=>{
  if(de('data-fp-aplicar-mensagem',fpAplicarMensagem))return;
  if(de('data-fp-threema',fpAvisarThreema))return;
  if(de('data-fp-chamado-ml',fpEnviarChamadoMl))return;
+ if(de('data-fp-localizacao',fpAtualizarLocalizacao))return;
  de('data-fp-editar',fpAbrirEditar);
 });

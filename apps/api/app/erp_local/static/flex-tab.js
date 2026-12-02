@@ -664,6 +664,8 @@ function flexSubTabs(){
 }
 function flexPage(){
  if(!flexAcesso.ok)return '<section class="native-list flex-list"><p class="fx-nota fx-pad">Carregando…</p></section>';
+ // A transportadora do Flex é lida com a aba Flex aberta, em qualquer das duas vistas (como na Logística).
+ if(typeof fpTkEnsure==='function')fpTkEnsure();
  const corpo=flexSub==='anuncios'?flexAnunciosPage():typeof flexPedidosPage==='function'?flexPedidosPage():'';
  return `<section class="native-list flex-list" data-flex-sub-atual="${flexSub}">${flexSubTabs()}${corpo}</section>`;
 }

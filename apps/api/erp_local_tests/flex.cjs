@@ -336,7 +336,7 @@ test('Pedidos Flex reads Logística\'s Flex cases and draws them in the Produtos
  const bar=d.getElementById('fp-bar');
  assert.equal(bar.querySelector('[data-fp-busca]').placeholder,'Buscar pedido, produto, SKU, conta, rastreio...');
  assert.deepEqual([...bar.querySelectorAll('[data-fp-menu]')].map(b=>b.textContent.trim()),['Plataforma','Conta','Mostrar: a acompanhar','Situação','Data']);
- assert.equal(bar.querySelector('[data-fp-count]').textContent,'5 de 6 pedidos');assert.ok(bar.querySelector('[data-fp-motor]').classList.contains('catalog-bar-primary'));
+ assert.equal(bar.querySelector('[data-fp-count]').textContent,'5 de 6 pedidos');assert.ok(bar.querySelector('[data-fp-motor]').classList.contains('catalog-bar-primary'));assert.match(bar.querySelector('[data-fp-motor]').title,/a tela também se atualiza sozinha a cada 30 s/);assert.match(code,/FP_RELER_MS=30000/);
  assert.equal(d.querySelector('[data-fp-ir-sem-peca]').textContent,'2 pedido(s) Flex sem peça em São Bernardo do Campo');
  // Cartões e etiquetas da situação.
  assert.deepEqual([...d.querySelectorAll('.fx-cartoes [data-fp-cartao]')].map(c=>[c.querySelector('.fx-cartao-nome').textContent,c.querySelector('.fx-cartao-n').textContent,c.classList.contains('is-on')]),
@@ -530,6 +530,10 @@ test('Pedidos Flex · the carrier (TRACKen) is asked by the browser, one order a
  assert.equal(v.calls('/api/logistica/tracken/resultado','POST').length,1);assert.equal(v.notice(),'','a leitura sozinha não avisa');
  v.d.querySelector('[data-flex-sub="anuncios"]').click();await settle();v.d.querySelector('[data-flex-sub="pedidos"]').click();await settle(30);
  assert.equal(v.calls('/api/logistica/tracken/alvos').length,1,'voltar à vista antes dos 30 min não lê de novo');
+ // Como na Logística, a leitura sozinha vale para a aba Flex inteira: também com a vista Anúncios Flex aberta.
+ const an=await setup({aba:'anuncios'});an.fx.alvos=[A2];assert.equal(an.calls('/api/logistica/tracken/alvos').length,0);
+ Object.defineProperty(an.d,'visibilityState',{value:'visible',configurable:true});an.d.querySelector('[data-fx-cartao]').click();await settle(60);
+ assert.equal(an.d.querySelector('[data-flex-sub-atual]').dataset.flexSubAtual,'anuncios');assert.equal(an.calls('/api/logistica/tracken/alvos').length,1);assert.equal(an.calls('/api/logistica/tracken/resultado','POST').length,1);
  const f=await setup({visivel:true});f.fx.alvosResp=[500,{}];f.d.querySelector('[data-products-view="flex"]').click();await settle(40);
  f.d.querySelector('[data-flex-sub="anuncios"]').click();await settle();f.d.querySelector('[data-flex-sub="pedidos"]').click();await settle(30);
  assert.equal(f.calls('/api/logistica/tracken/alvos').length,1,'a rota fora do ar não é pedida de novo a cada desenho');
@@ -581,7 +585,19 @@ test('Pedidos Flex · the rule of the Status tab is applied from the Raio-X, alw
  raio=await abrir('l-2');assert.deepEqual([...raio.querySelectorAll('.fp-secao h4')].map(h=>h.textContent).at(-1),'Observação');assert.match(raio.textContent,/Cliente pediu para entregar à tarde\./);
  // Quem só vê: nenhum botão que grava (a transportadora e o Excel continuam).
  const so=await setup({aba:'pedidos',podeAgir:false});so.d.querySelector('tr[data-fp-row="l-3"]').children[4].click();await settle();
- for(const sel of ['[data-fp-regra-botoes]','[data-fp-nao-entregue]','[data-fp-chamado-ml]','[data-fp-editar]','[data-fp-motor]'])assert.equal(so.d.querySelector(sel),null,sel);
+ for(const sel of ['[data-fp-regra-botoes]','[data-fp-nao-entregue]','[data-fp-chamado-ml]','[data-fp-localizacao]','[data-fp-motor]'])assert.equal(so.d.querySelector(sel),null,sel);
+ // …e abre o caso só para LER ("Ver caso"): campos travados, sem Salvar nem Remover, nada é gravado.
+ assert.equal(so.d.querySelector('[data-fp-editar]').textContent,'Ver caso');so.d.querySelector('[data-fp-editar]').click();await settle(20);
+ const ver=so.d.getElementById('fp-editar');assert.equal(ver.querySelector('h2').textContent,'Ver caso · 311099');assert.ok([...ver.querySelectorAll('input,select,textarea')].every(x=>x.disabled));
+ assert.equal(ver.querySelector('[data-fp-ed-salvar]'),null);assert.equal(ver.querySelector('[data-fp-ed-remover]'),null);assert.deepEqual([...ver.querySelectorAll('.form-footer button')].map(b=>b.textContent),['Fechar']);
+ ver.querySelector('[data-fp-janela-fechar]').click();assert.equal(so.d.getElementById('fp-editar'),null);assert.equal(mudancas(so).filter(m=>!/sugestao/.test(m[1])).length,0);
+ // Rastreio dos Correios (raro no Flex): "Atualizar localização" no Envio do Raio-X, pelo 17track; sem código dos Correios o botão não existe.
+ assert.equal(d.querySelector('[data-fp-localizacao]'),null);
+ const co=await setup();co.fx.casos[1].rastreio='AB123456789BR';co.d.querySelector('[data-products-view="flex"]').click();await settle();
+ co.d.querySelector('tr[data-fp-row="l-2"]').children[4].click();await settle();const loc=co.d.querySelector('[data-fp-raio] [data-fp-localizacao]');
+ assert.equal(loc.textContent,'Atualizar localização');assert.equal(loc.title,'Consultar os Correios agora pelo 17track (pode gastar 1 crédito)');loc.click();await settle();
+ assert.deepEqual(mudancas(co),[['POST','/api/logistica/l-2/atualizar-rastreio']]);assert.equal(co.notice(),'Localização atualizada · Objeto em trânsito — CAJAMAR/SP');
+ co.fx.rastreioResp=[200,{resultado:'sem_quota',detalhe:null,linha:co.fx.casos[1]}];co.d.querySelector('[data-fp-localizacao]').click();await settle();assert.match(co.notice(),/^Correios sem saldo no 17track · /);
  assert.ok(so.d.querySelector('[data-fp-raio-tracken] [data-fp-tracken-um]'));assert.ok(so.d.querySelector('[data-fp-tracken-todos]'));assert.ok(so.d.querySelector('[data-fp-excel]'));assert.ok(so.d.querySelector('#fp-bar [data-fp-atualizar]'));
 });
 
