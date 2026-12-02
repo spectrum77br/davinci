@@ -628,6 +628,15 @@ def test_options_come_from_the_whole_list_a_to_z(base):
             ["2000016301250687"],
         ),
         ({"numeros": []}, []),
+        # 02/12/2026, o filtro "Envio" com "Agência" marcada: todos MENOS estes (número do sistema
+        # ou da conta), junto com os outros; com `numeros`, valem os dois; lista vazia = sem efeito.
+        ({"numeros_fora": ["311299", "2000016301250687", "999"]}, ["V2", "V3"]),
+        ({"numeros_fora": ["V2"], "plataformas": ["shopee"]}, ["261130KQCTTCRB", "V3"]),
+        (
+            {"numeros": ["311299", "2000016301250687"], "numeros_fora": ["311299"]},
+            ["2000016301250687"],
+        ),
+        ({"numeros_fora": []}, ["V2", "261130KQCTTCRB", "2000016301250687", "V3"]),
         ({"plataformas": ["shopee"], "situacoes": ["sem"], "q": "b007"}, ["V2"]),
     ],
 )

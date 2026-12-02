@@ -79,6 +79,12 @@ const ENVIOS={'311214':{modo:'flex',nome:'Flex',detalhe:'self_service',fonte:'pl
  '311299':{modo:'correios',nome:'Correios',detalhe:'90006 · Correios',fonte:'plataforma'},
  '303455':{modo:'agencia',nome:'Agência',detalhe:null,fonte:'cadastro'}};
 const FLEX={pedidos:2,numeros:['310854','311214']};
+// O filtro inteiro (a chave `envio`): cada modo com os números dele; a Agência é o resto.
+const ENVIO={opcoes:[
+ {chave:'flex',nome:'Flex',dica:'Pedidos que a plataforma mandou pelo Flex (Mercado Livre e Shopee Entrega Direta).',numeros:['310854','311214']},
+ {chave:'agencia',nome:'Agência',dica:'Os demais pedidos: os que não saíram por Flex, envio próprio nem Correios.',resto:true},
+ {chave:'proprio',nome:'Envio próprio',dica:'Pedidos da Amazon com envio próprio (etiqueta pelo Melhor Envio).',numeros:[]},
+ {chave:'correios',nome:'Correios',dica:'Pedidos que a plataforma mandou pelos Correios.',numeros:['311299']}],fora:[]};
 const TROCAS={'311214':[
  {id:3,quando:'2026-11-29T09:13:41-03:00',data:'29/11/2026',hora:'09:13',de:{id:9,nome:'Atendido'},para:{id:6,nome:'Em aberto'},usuario:'Robô da Margem',observacao:null,fora_da_tabela:false},
  {id:2,quando:'2026-11-29T09:13:40-03:00',data:'29/11/2026',hora:'09:13',de:{id:83955,nome:'Aguardando Cancelamento'},para:{id:9,nome:'Atendido'},usuario:'Robô da Margem',observacao:null,fora_da_tabela:false},
@@ -113,7 +119,7 @@ function fake(opts={}){
  // 01/12/2026: a coluna Status (`logistica`; `logisticaErro` = a rota não existe, a API antiga) e o
  // painel dela (`casos`, `casoResp`).
  // O filtro "Logística": `urgentes` null = a rota não existe (a API antiga); `urgentesErro` = fora do ar.
- f.urgentes=opts.urgentes===false?null:plain(opts.flex?{...URGENTES,flex:FLEX}:URGENTES);f.urgentesErro=false;f.envios=opts.envios===false?null:plain(ENVIOS);
+ f.urgentes=opts.urgentes===false?null:plain(opts.flex==='antiga'?{...URGENTES,flex:FLEX}:opts.flex?{...URGENTES,flex:FLEX,envio:ENVIO}:URGENTES);f.urgentesErro=false;f.envios=opts.envios===false?null:plain(ENVIOS);
  f.logistica=plain(LOGISTICA);f.casos=plain(CASOS);f.logisticaErro=opts.logisticaErro===true;f.casoResp=null;
  f.state={products:plain(PRODUTOS),deposits:[{id:'geral',name:'Geral'}],orders:[],purchases:[],movements:[],events:[],accounts:[],situations:{names:NOMES,orders:{}},consulta};
  // Segura a resposta de um caminho até f.release(caminho) (para ver o "Carregando…").
@@ -136,8 +142,10 @@ function fake(opts={}){
   if(u.pathname==='/api/erp-local/store-sales/lista'){
    // `numeros` (o filtro "Logística"): só os pedidos com um desses números, do sistema ou da conta.
    const so=Array.isArray(body.numeros)?new Set(body.numeros):null;
-   const items=body.q==='nada'?[]:so?f.vendas.filter(v=>so.has(String(v.bling_number))||so.has(String(v.number))):f.vendas;
-   return reply(200,{items,total:body.q==='nada'?0:so?items.length:f.total,offset:body.offset,limit:body.limit,...(f.fora===undefined?{}:{fora_do_filtro:f.fora}),situations:{6:'Em aberto',15:'Em andamento',21:'Em digitação'},opcoes:OPCOES});
+   // `numeros_fora` (o filtro "Envio" com a Agência marcada): todos menos os pedidos com um desses números.
+   const fora=Array.isArray(body.numeros_fora)?new Set(body.numeros_fora):null,passa=v=>!fora||!(fora.has(String(v.bling_number))||fora.has(String(v.number)));
+   const items=body.q==='nada'?[]:(so?f.vendas.filter(v=>so.has(String(v.bling_number))||so.has(String(v.number))):f.vendas).filter(passa);
+   return reply(200,{items,total:body.q==='nada'?0:so||fora?items.length:f.total,offset:body.offset,limit:body.limit,...(f.fora===undefined?{}:{fora_do_filtro:f.fora}),situations:{6:'Em aberto',15:'Em andamento',21:'Em digitação'},opcoes:OPCOES});
   }
   if(u.pathname==='/api/erp-local/store-sales/excel')return f.excelResp?reply(...f.excelResp):reply(200,{}, {'Content-Type':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
   if(u.pathname==='/api/erp-local/store-sales/labels')return f.labelResp?reply(...f.labelResp):reply(200,{},{'X-Labels-Missing':'0'});

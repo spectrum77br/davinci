@@ -115,6 +115,9 @@ _COLUNAS = (
     Logistica.pedido_marketplace,
     Logistica.plataforma,
     Logistica.envio_flex,
+    Logistica.envio_tipo,
+    Logistica.amazon_canal,
+    Logistica.servico_envio,
     Logistica.localizacao,
     Logistica.localizacao_tracken,
     Logistica.localizacao_at,
@@ -291,6 +294,8 @@ async def _urgentes_agora(session: AsyncSession) -> dict[str, Any]:
         chave: {"numeros": set(), "pedidos": set()} for chave, *_ in GRUPOS
     }
     flex: dict[str, set[str]] = {"numeros": set(), "pedidos": set()}
+    # O filtro "Envio": os números de cada modo que a plataforma disse, menos a Agência (o resto).
+    por_modo: dict[str, set[str]] = {}
 
     def entra(chave: str, c: Any, numero: str) -> None:
         grupos[chave]["numeros"].add(numero)
@@ -303,6 +308,16 @@ async def _urgentes_agora(session: AsyncSession) -> dict[str, Any]:
         if c.envio_flex is True:
             flex["numeros"].add(numero)
             flex["pedidos"].add((c.pedido_marketplace or "").strip() or numero)
+        modo, _detalhe = envio_modo.modo_da_plataforma(
+            c.plataforma,
+            envio_tipo=c.envio_tipo,
+            envio_flex=c.envio_flex,
+            amazon_canal=c.amazon_canal,
+            meli_status=c.meli_status,
+            servico_envio=c.servico_envio,
+        )
+        if modo and modo != envio_modo.AGENCIA:
+            por_modo.setdefault(modo, set()).add(numero)
         assinatura = logistica_rules.assinatura_para(c.plataforma, c.meli_status or {})
         candidatas = logistica_match.find_matching_rules(
             por_chave.get(assinatura.strip().lower(), []),
@@ -349,15 +364,21 @@ async def _urgentes_agora(session: AsyncSession) -> dict[str, Any]:
             for chave, nome, dica, grave in GRUPOS
         ],
         "flex": {"pedidos": len(flex["pedidos"]), "numeros": sorted(flex["numeros"])},
+        "envio_modos": {modo: sorted(numeros) for modo, numeros in por_modo.items()},
         "lido_em": datetime.now(UTC).replace(microsecond=0).isoformat(),
     }
 
 
 def _para(user: User, dados: dict[str, Any]) -> dict[str, Any]:
-    """A conta guardada serve a todos; os pedidos Flex só vão a quem vê o Flex."""
-    if flex_config.pode_ver(user):
-        return dados
-    return {k: v for k, v in dados.items() if k != "flex"}
+    """A conta guardada serve a todos; os pedidos Flex só vão a quem vê o Flex. `envio` são as
+    opções do filtro "Envio" para esta pessoa (`envio_modo.filtro_out`); `flex` fica para a tela
+    de antes, que só conhecia essa opção."""
+    ver_flex = flex_config.pode_ver(user)
+    saida = {k: v for k, v in dados.items() if k not in ("flex", "envio_modos")}
+    saida["envio"] = envio_modo.filtro_out(dados.get("envio_modos") or {}, ver_flex=ver_flex)
+    if ver_flex:
+        saida["flex"] = dados["flex"]
+    return saida
 
 
 @router.get("/logistica/urgentes")

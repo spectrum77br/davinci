@@ -323,8 +323,16 @@ async def test_os_urgentes_sao_os_mesmos_dos_cartoes_da_logistica(client, db, ha
     assert "311450" not in r.text
     # Nada do comprador nem do caso além dos números.
     # (02/12/2026: mais os números dos pedidos Flex, para o filtro "Envio"; aqui não há nenhum.)
-    assert set(corpo) == {"grupos", "flex", "lido_em"}
+    assert set(corpo) == {"grupos", "flex", "envio", "lido_em"}
     assert corpo["flex"] == {"pedidos": 0, "numeros": []}
+    # Sem pedido nenhum, o filtro "Envio" já traz as quatro opções (Coleta e Full só com pedido).
+    assert [(o["chave"], o.get("numeros"), o.get("resto")) for o in corpo["envio"]["opcoes"]] == [
+        ("flex", [], None),
+        ("agencia", None, True),
+        ("proprio", [], None),
+        ("correios", [], None),
+    ]
+    assert corpo["envio"]["fora"] == []
     assert set(corpo["grupos"][0]) == {"chave", "nome", "dica", "grave", "pedidos", "numeros"}
 
 
@@ -465,6 +473,16 @@ async def test_a_coluna_envio_diz_o_modo_da_plataforma_ou_o_do_cadastro(
     # O filtro "Envio › Flex": os pedidos Flex, os mesmos da lista "Pedidos Flex".
     urgentes = (await client.get("/api/pedidos-venda/logistica/urgentes")).json()
     assert urgentes["flex"] == {"pedidos": 1, "numeros": ["311431"]}
+    # O filtro "Envio" inteiro: os números de cada modo que a PLATAFORMA disse; a Agência é o
+    # resto (sem números: a tela pede "todos menos os dos outros").
+    assert [(o["chave"], o["nome"], o.get("numeros")) for o in urgentes["envio"]["opcoes"]] == [
+        ("flex", "Flex", ["311431"]),
+        ("agencia", "Agência", None),
+        ("proprio", "Envio próprio", ["311434"]),
+        ("correios", "Correios", ["311433"]),
+    ]
+    assert urgentes["envio"]["opcoes"][1]["resto"] is True and urgentes["envio"]["fora"] == []
+    assert all(o["dica"] for o in urgentes["envio"]["opcoes"])
 
     # Quem não vê o Flex não recebe "Flex" (nem na coluna nem no filtro); o resto continua.
     monkeypatch.setattr(flex_config, "pode_ver", lambda _user: False)
@@ -472,3 +490,6 @@ async def test_a_coluna_envio_diz_o_modo_da_plataforma_ou_o_do_cadastro(
     assert "311431" not in sem["envios"] and sem["envios"]["311432"]["modo"] == "agencia"
     urgentes = (await client.get("/api/pedidos-venda/logistica/urgentes")).json()
     assert "flex" not in urgentes and urgentes["grupos"]
+    # No filtro, o Flex deixa de ser opção e os números dele vão em `fora` (fora da Agência).
+    assert [o["chave"] for o in urgentes["envio"]["opcoes"]] == ["agencia", "proprio", "correios"]
+    assert urgentes["envio"]["fora"] == ["311431"]

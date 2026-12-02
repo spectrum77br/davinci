@@ -998,6 +998,10 @@ def filters(body):
     # together with the Chamado filter, which keeps its own lists.
     v = _list(body, "numeros")
     f["numeros"] = None if v is None else set(v) - {""}
+    # 02/12/2026: every order BUT these (the bar's "Envio" filter with "Agência" marked: the
+    # screen sends the numbers of the modes left unmarked, Flex, Correios, envio próprio).
+    v = _list(body, "numeros_fora")
+    f["numeros_fora"] = None if v is None else set(v) - {""}
     return f
 
 
@@ -1029,6 +1033,8 @@ def passes(row, f):
             return False
     numbers = {row["number"], row["bling_number"]} - {""}
     if f["numeros"] is not None and not numbers & f["numeros"]:
+        return False
+    if f["numeros_fora"] is not None and numbers & f["numeros_fora"]:
         return False
     if f["incluir"] is not None and not numbers & f["incluir"]:
         return False

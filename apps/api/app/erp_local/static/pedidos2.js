@@ -123,7 +123,7 @@ function pvOptions(key){
  // Logística: na ordem em que o DaVinci manda (o mais grave primeiro), com quantos pedidos há em cada.
  if(key==='logistica')return pvUrg.grupos.map(g=>[g.chave,`${g.nome} (${qty(g.pedidos)})`,g.dica]);
  // Envio: por enquanto só o Flex (os pedidos Flex que o DaVinci conhece, com quantos são).
- if(key==='envio')return pvUrg.flex?[['flex','Flex',PV_ENVIO_FLEX_DICA]]:[];
+ if(key==='envio')return pvUrg.envio?pvUrg.envio.opcoes.map(o=>[o.chave,o.nome,o.dica]):[];
  return [];
 }
 function pvBarChecked(key){
@@ -290,7 +290,20 @@ const pvEnvioDica=e=>e.fonte==='cadastro'?`${e.nome}: pelo cadastro da conta (a 
 // 02/12/2026: a mesma leitura traz os pedidos Flex (`flex`: quantos e os números), para o filtro
 // "Envio" (pedido do dono: "talvez seria interessante adicionar um filtro de flex também, para ver
 // esses pedidos em específico"). Diferente da Logística, ele vale JUNTO com a Situação e os outros.
-let pvUrg={from:null,state:'',grupos:[],flex:null,seq:0,lendo:false},pvLogistica=new Set(),pvEnvio=new Set();
+// `envio`: as opções do filtro "Envio" ({chave, nome, dica, numeros} de cada modo; a Agência vem com
+// `resto` e sem números: é "todos menos os dos outros") e `fora`, os números que não são de nenhuma
+// opção desta pessoa. A API de antes só mandava os pedidos Flex (`flex`): fica só essa opção.
+let pvUrg={from:null,state:'',grupos:[],envio:null,seq:0,lendo:false},pvLogistica=new Set(),pvEnvio=new Set();
+function pvEnvioDe(d){
+ const lista=a=>Array.isArray(a)?a.map(String):[];
+ if(d.envio&&Array.isArray(d.envio.opcoes)){
+  const opcoes=d.envio.opcoes.filter(o=>o&&typeof o.chave==='string'&&o.chave&&(o.resto===true||Array.isArray(o.numeros)))
+   .map(o=>({chave:o.chave,nome:String(o.nome||o.chave),dica:String(o.dica||''),resto:o.resto===true,numeros:lista(o.numeros)}));
+  return opcoes.length?{opcoes,fora:lista(d.envio.fora)}:null;
+ }
+ if(d.flex&&Array.isArray(d.flex.numeros))return {opcoes:[{chave:'flex',nome:'Flex',dica:PV_ENVIO_FLEX_DICA,resto:false,numeros:lista(d.flex.numeros)}],fora:[]};
+ return null;
+}
 const PV_ENVIO_FLEX_DICA='Pedidos que a plataforma mandou pelo Flex (Mercado Livre e Shopee Entrega Direta).';
 const PV_ENVIO_NOTA='Vale junto com a Situação e os outros filtros.';
 function pvUrgEnsure({force=false}={}){
@@ -303,10 +316,9 @@ function pvUrgEnsure({force=false}={}){
    if(!d||!Array.isArray(d.grupos))throw new Error('formato');
    const grupos=d.grupos.filter(g=>g&&typeof g.chave==='string'&&g.chave&&Array.isArray(g.numeros))
     .map(g=>({chave:g.chave,nome:String(g.nome||g.chave),dica:String(g.dica||''),grave:g.grave===true,pedidos:Number(g.pedidos)||0,numeros:g.numeros.map(String)}));
-   const flex=d.flex&&Array.isArray(d.flex.numeros)?{pedidos:Number(d.flex.pedidos)||0,numeros:d.flex.numeros.map(String)}:null;
-   pvUrg={...pvUrg,state:'ok',grupos,flex,lendo:false};
+   pvUrg={...pvUrg,state:'ok',grupos,envio:pvEnvioDe(d),lendo:false};
   })
-  .catch(()=>{if(seq===pvUrg.seq)pvUrg={...pvUrg,state:'erro',grupos:[],flex:null,lendo:false};})
+  .catch(()=>{if(seq===pvUrg.seq)pvUrg={...pvUrg,state:'erro',grupos:[],envio:null,lendo:false};})
   .finally(()=>{if(seq===pvUrg.seq)pvDepsArrived();});
 }
 // Os números dos pedidos dos grupos marcados (sem repetir), ou null sem nenhum marcado.
@@ -314,8 +326,18 @@ function pvLogisticaNumeros(){
  if(!pvLogistica.size)return null;
  return [...new Set(pvUrg.grupos.filter(g=>pvLogistica.has(g.chave)).flatMap(g=>g.numeros))].sort();
 }
-// Os números dos pedidos Flex com o filtro "Envio › Flex" marcado, ou null sem ele.
-const pvEnvioNumeros=()=>pvEnvio.has('flex')?[...(pvUrg.flex?.numeros||[])].sort():null;
+// O filtro "Envio" em números, ou null sem nada marcado. Sem a Agência entre os marcados: `numeros`,
+// os pedidos dos modos marcados. Com a Agência: `fora`, os pedidos dos modos DESMARCADOS (e os que não
+// são de nenhuma opção), que a lista deixa de mostrar; tudo marcado e nada de fora = sem filtro.
+function pvEnvioFiltro(){
+ if(!pvEnvio.size||!pvUrg.envio)return null;
+ const {opcoes,fora}=pvUrg.envio,de=lista=>[...new Set(lista.flatMap(o=>o.numeros))];
+ if(opcoes.some(o=>o.resto&&pvEnvio.has(o.chave))){
+  const tirar=[...new Set([...de(opcoes.filter(o=>!o.resto&&!pvEnvio.has(o.chave))),...fora])].sort();
+  return tirar.length?{fora:tirar}:null;
+ }
+ return {numeros:de(opcoes.filter(o=>pvEnvio.has(o.chave))).sort()};
+}
 const PV_LOGISTICA_NOTA='Os marcados aparecem em qualquer situação.';
 const PV_SITUACAO_SEM_EFEITO='Com a Logística marcada, a lista mostra esses pedidos em qualquer situação. Mexer aqui desmarca a Logística.';
 const pvNeedsRulesForList=()=>pvLayoutOn('centro_custo')||pvLayoutOn('produtos_condicoes');
@@ -330,10 +352,12 @@ function pvBody(){
  if(pvBarOn('plataforma'))b.plataformas=[...pvPlataformas];
  if(pvBarOn('conta'))b.contas=[...pvContas].map(k=>{const i=k.indexOf('|');return {channel:k.slice(0,i),store_id:k.slice(i+1)};});
  if(pvBarOn('equipe'))b.equipes=[...pvEquipes];
- const daLogistica=pvLogisticaNumeros(),doEnvio=pvEnvioNumeros();
- // Os dois marcados: só os pedidos que estão nos dois.
- if(daLogistica&&doEnvio){const flex=new Set(doEnvio);b.numeros=daLogistica.filter(n=>flex.has(n));}
- else if(daLogistica||doEnvio)b.numeros=daLogistica||doEnvio;
+ const daLogistica=pvLogisticaNumeros(),doEnvio=pvEnvioFiltro();
+ // Logística e Envio marcados: só os pedidos da Logística que passam no Envio.
+ if(daLogistica&&doEnvio){const s=new Set(doEnvio.numeros||doEnvio.fora);b.numeros=daLogistica.filter(n=>doEnvio.numeros?s.has(n):!s.has(n));}
+ else if(daLogistica)b.numeros=daLogistica;
+ else if(doEnvio?.numeros)b.numeros=doEnvio.numeros;
+ else if(doEnvio?.fora)b.numeros_fora=doEnvio.fora;
  if(!daLogistica&&pvBarOn('situacao'))b.situacoes=[...pvBarChecked('situacao')].map(v=>v==='sem'?'sem':Number(v));
  if(pvDataDe)b.data_de=pvDataDe;
  if(pvDataAte)b.data_ate=pvDataAte;
@@ -377,8 +401,8 @@ async function loadStoreSales(){
   if(pvUrg.lendo||pvUrg.state!=='ok'){pvLoad.waiting=true;return;}
   // Um grupo que o DaVinci deixou de mandar sai das marcadas.
   for(const k of [...pvLogistica])if(!pvUrg.grupos.some(g=>g.chave===k))pvLogistica.delete(k);
-  // Sem os pedidos Flex na leitura (quem não vê o Flex, API antiga): o filtro sai.
-  if(!pvUrg.flex)pvEnvio.clear();
+  // Uma opção que o DaVinci deixou de mandar (o Flex para quem não o vê mais) sai das marcadas.
+  for(const k of [...pvEnvio])if(!pvUrg.envio?.opcoes.some(o=>o.chave===k))pvEnvio.delete(k);
  }
  pvLoad.waiting=false;
  const body={...pvBody(),offset:storeSalesOffset,limit:PV_PAGE},key=pvKeyOf({...body,limit:undefined});
@@ -418,7 +442,7 @@ function pvFilterMenu(key){
  // Logística sem a leitura do DaVinci (a API antiga, ou fora do ar) e sem nada marcado: o filtro não aparece.
  if(key==='logistica'&&!pvUrg.grupos.length&&!pvLogistica.size)return '';
  // Envio: só para quem recebe os pedidos Flex do DaVinci.
- if(key==='envio'&&!pvUrg.flex&&!pvEnvio.size)return '';
+ if(key==='envio'&&!pvUrg.envio&&!pvEnvio.size)return '';
  // Situação sem efeito enquanto a Logística está marcada: sem o destaque e sem a contagem.
  const semEfeito=key==='situacao'&&pvLogistica.size>0;
  const open=pvMenu===key,checked=pvBarChecked(key),on=pvBarOn(key)&&!semEfeito,name=pvBarNames[key];
@@ -442,7 +466,7 @@ function pvFilterMenu(key){
   if(semEfeito)nota=`<p class="catalog-bar-note pv-log-nota">${PV_SITUACAO_SEM_EFEITO}</p>`;
  }
  const menu=open?`<div class="catalog-bar-menu lst-menu pv-menu" data-pv-menu-box="${key}" role="group" aria-label="${name}">${search}<div class="catalog-bar-menu-head"><button type="button" data-pv-all="${key}">Marcar todas</button><span aria-hidden="true">·</span><button type="button" data-pv-none="${key}">Limpar</button></div><div class="catalog-bar-options">${body}</div>${nota}</div>`:'';
- const title=semEfeito?` title="${esc(PV_SITUACAO_SEM_EFEITO)}"`:key==='logistica'?' title="Pedidos que a Logística destaca: problemas, sem regra, divergência, Correios parados e monitorar"':key==='envio'?' title="Como o pedido sai: por enquanto, só os do Flex"':'';
+ const title=semEfeito?` title="${esc(PV_SITUACAO_SEM_EFEITO)}"`:key==='logistica'?' title="Pedidos que a Logística destaca: problemas, sem regra, divergência, Correios parados e monitorar"':key==='envio'?' title="Como o pedido sai: Flex, Agência, Envio próprio ou Correios"':'';
  return `<div class="catalog-bar-filter" data-pv-menu-wrap><button type="button" class="catalog-bar-button${on?' is-filtered':''}" data-pv-menu="${key}" aria-haspopup="true" aria-expanded="${open}"${title}>${esc(on?`${name} (${checked.size})`:name)}${catalogBarIcons.down}</button>${menu}</div>`;
 }
 function pvDataMenu(){

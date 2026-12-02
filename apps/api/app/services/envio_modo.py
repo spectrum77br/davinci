@@ -53,6 +53,21 @@ DO_CADASTRO = frozenset({AGENCIA, CORREIOS, PROPRIO})
 FONTE_PLATAFORMA = "plataforma"
 FONTE_CADASTRO = "cadastro"
 
+# O filtro "Envio" do Pedidos 2 (02/12/2026, pedido do dono: todas as categorias, não só o Flex), na
+# ordem em que ele as disse. A Agência é "o resto": quase todo pedido é dela (11 de 12 mil casos
+# com modo), então a tela não recebe os números dela: recebe os dos OUTROS modos e pede "todos
+# menos estes". Coleta e Full só entram no filtro quando existe algum pedido assim.
+ORDEM_FILTRO = (FLEX, AGENCIA, PROPRIO, CORREIOS, COLETA, FULL)
+SO_COM_PEDIDO = frozenset({COLETA, FULL})
+DICAS_FILTRO = {
+    FLEX: "Pedidos que a plataforma mandou pelo Flex (Mercado Livre e Shopee Entrega Direta).",
+    AGENCIA: "Os demais pedidos: os que não saíram por Flex, envio próprio nem Correios.",
+    PROPRIO: "Pedidos da Amazon com envio próprio (etiqueta pelo Melhor Envio).",
+    CORREIOS: "Pedidos que a plataforma mandou pelos Correios.",
+    COLETA: "Pedidos do Mercado Livre com coleta no endereço da loja.",
+    FULL: "Pedidos que saem do estoque da própria plataforma (Full, FBA).",
+}
+
 _ML = {
     flex_envio.ML_TIPO_FLEX: FLEX,
     "xd_drop_off": AGENCIA,
@@ -109,6 +124,25 @@ def modo_do_cadastro(tipo_impressao: str | None) -> str | None:
     """O tipo da Impressão cadastrada na conta, quando é um dos modos."""
     tipo = _texto(tipo_impressao).lower()
     return tipo if tipo in DO_CADASTRO else None
+
+
+def filtro_out(numeros_por_modo: Mapping[str, list[str]], *, ver_flex: bool) -> dict[str, Any]:
+    """As opções do filtro "Envio" para uma pessoa: cada modo com os números dos pedidos dele (a
+    Agência sem números: é o resto) e, em `fora`, os números que não são de nenhuma opção dela (os
+    do Flex para quem não vê o Flex), para a Agência não os mostrar."""
+    opcoes: list[dict[str, Any]] = []
+    fora: set[str] = set()
+    for modo in ORDEM_FILTRO:
+        base = {"chave": modo, "nome": ROTULOS[modo], "dica": DICAS_FILTRO[modo]}
+        if modo == AGENCIA:
+            opcoes.append({**base, "resto": True})
+            continue
+        numeros = list(numeros_por_modo.get(modo) or [])
+        if modo == FLEX and not ver_flex:
+            fora.update(numeros)
+        elif numeros or modo not in SO_COM_PEDIDO:
+            opcoes.append({**base, "numeros": numeros})
+    return {"opcoes": opcoes, "fora": sorted(fora)}
 
 
 def envio_out(modo: str, detalhe: str | None, fonte: str) -> dict[str, Any]:

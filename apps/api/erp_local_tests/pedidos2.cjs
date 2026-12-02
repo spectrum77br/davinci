@@ -1094,39 +1094,69 @@ test('02/12: the "Envio" column says how each order ships: what the platform sai
  assert.equal(v.cell('2000019863142634','Envio').textContent,'—');assert.equal(v.cell('2000016301250687','Status').textContent,'Pago | Enviado');
 });
 
-test('02/12: the "Envio" filter appears only when the groups read brings the Flex orders (who sees Flex); ticking Flex lists them together with Situação and the other filters; with Logística too, only the orders in both',async()=>{
- // Sem `flex` na leitura (quem não vê o Flex; a API de antes): sem o filtro.
+test('02/12: the "Envio" filter lists every mode the groups read brings (Flex · Agência · Envio próprio · Correios); a marked mode lists its orders together with Situação and the other filters; Agência is "all but the others"; with Logística too, only the orders that pass both; the read of before (only the Flex orders) keeps the single Flex option',async()=>{
+ // Sem nada do Envio na leitura (a API de antes do filtro): sem o botão.
  const sem=await setup();assert.equal(sem.d.querySelector('[data-pv-menu="envio"]'),null);
  const e=await setup({flex:true}),d=e.d;
  const botao=k=>d.querySelector(`[data-pv-menu="${k}"]`),caixa=(k,v)=>e.option('data-pv-option',k,v);
- const naTela=()=>[...d.querySelectorAll('tr[data-pv-row]')].map(tr=>tr.dataset.pvRow.split('|').pop());
+ const naTela=()=>[...d.querySelectorAll('tr[data-pv-row]')].map(tr=>tr.dataset.pvRow.split('|').pop()).sort();
  const abre=k=>{if(!d.querySelector(`[data-pv-menu-box="${k}"]`))botao(k).click();return d.querySelector(`[data-pv-menu-box="${k}"]`);};
+ const marca=async(v,on)=>{abre('envio');e.change(caixa('envio',v),on);await settle();};
  assert.deepEqual(e.bar(),['Plataforma','Contas','Equipes','Situação (1)','Logística','Envio','Data','Layout','Excel','Atualizar']);
+ assert.match(botao('envio').title,/Flex, Agência, Envio próprio ou Correios/);
  assert.equal(e.calls('/api/pedidos-venda/logistica/urgentes').length,1,'a mesma leitura do filtro Logística');
  const box=abre('envio');
- assert.deepEqual([...box.querySelectorAll('.catalog-bar-options label')].map(l=>[l.textContent,l.querySelector('input').checked]),[['Flex',false]]);
- assert.match(box.querySelector('label').title,/mandou pelo Flex/);
+ assert.deepEqual([...box.querySelectorAll('.catalog-bar-options label')].map(l=>[l.textContent,l.querySelector('input').checked]),[['Flex',false],['Agência',false],['Envio próprio',false],['Correios',false]]);
+ assert.match(box.querySelector('label').title,/mandou pelo Flex/);assert.match(box.querySelectorAll('label')[1].title,/Os demais pedidos/);
  assert.equal(box.querySelector('.pv-log-nota').textContent,'Vale junto com a Situação e os outros filtros.');assert.doesNotMatch(box.textContent,/Bling/);
- // Marcar: os pedidos Flex, e a Situação continua valendo (e marcada).
- e.change(caixa('envio','flex'),true);await settle();
- assert.deepEqual(e.last().numeros,['310854','311214']);assert.deepEqual(e.last().situacoes,[6]);
- assert.deepEqual(naTela().sort(),['2000016301250687','2000019863142634']);
+ // Flex: os pedidos Flex, e a Situação continua valendo (e marcada).
+ await marca('flex',true);
+ assert.deepEqual(e.last().numeros,['310854','311214']);assert.deepEqual(e.last().situacoes,[6]);assert.equal('numeros_fora' in e.last(),false);
+ assert.deepEqual(naTela(),['2000016301250687','2000019863142634']);
  assert.equal(botao('envio').textContent.trim(),'Envio (1)');assert.ok(botao('envio').classList.contains('is-filtered'));
  assert.equal(botao('situacao').textContent.trim(),'Situação (1)');assert.ok(d.querySelector('[data-pv-menu-box="envio"]'),'o menu não fecha ao marcar');
  assert.equal(e.calls('/api/pedidos-venda/logistica/urgentes').length,1,'marcar não lê de novo');
+ // Flex e Correios: os pedidos dos dois modos.
+ await marca('correios',true);
+ assert.deepEqual(e.last().numeros,['310854','311214','311299']);assert.equal(botao('envio').textContent.trim(),'Envio (2)');
  // Mexer na Situação não desmarca o Envio.
  abre('situacao');e.change(caixa('situacao','21'),true);await settle();
- assert.deepEqual(e.last().numeros,['310854','311214']);assert.deepEqual([...e.last().situacoes].sort((a,b)=>a-b),[6,21]);
- // Com a Logística marcada junto: só os pedidos que estão nos dois (e, como sempre com ela, em qualquer situação).
+ assert.deepEqual(e.last().numeros,['310854','311214','311299']);assert.deepEqual([...e.last().situacoes].sort((a,b)=>a-b),[6,21]);
+ // Só a Agência: todos MENOS os pedidos dos outros modos (a lista não recebe os números da Agência).
+ await marca('flex',false);await marca('correios',false);await marca('agencia',true);
+ assert.equal('numeros' in e.last(),false);assert.deepEqual(e.last().numeros_fora,['310854','311214','311299']);
+ assert.deepEqual(naTela(),['2611SEMNUMERO','PO-029-1']);
+ // Agência e Flex: ficam de fora só os dos modos desmarcados.
+ await marca('flex',true);
+ assert.deepEqual(e.last().numeros_fora,['311299']);assert.deepEqual(naTela(),['2000016301250687','2000019863142634','2611SEMNUMERO','PO-029-1']);
+ // Tudo marcado: nada fica de fora, é a lista sem o filtro.
+ abre('envio').querySelector('[data-pv-all="envio"]').click();await settle();
+ assert.equal('numeros' in e.last(),false);assert.equal('numeros_fora' in e.last(),false);assert.equal(botao('envio').textContent.trim(),'Envio (4)');
+ // Com a Logística marcada junto (e, como sempre com ela, em qualquer situação): os pedidos dela que passam no Envio.
+ abre('envio').querySelector('[data-pv-none="envio"]').click();await settle();await marca('flex',true);
  abre('logistica');e.change(caixa('logistica','problemas'),true);await settle();
  assert.deepEqual(e.last().numeros,['310854']);assert.equal('situacoes' in e.last(),false);assert.deepEqual(naTela(),['2000016301250687']);
+ await marca('flex',false);await marca('agencia',true);
+ assert.deepEqual(e.last().numeros,['303455']);assert.equal('numeros_fora' in e.last(),false);assert.deepEqual(naTela(),['PO-029-1']);
  // Limpar o Envio: ficam os da Logística; limpar a Logística: a lista de sempre.
  abre('envio').querySelector('[data-pv-none="envio"]').click();await settle();
  assert.deepEqual(e.last().numeros,['303455','310854']);assert.equal(botao('envio').textContent.trim(),'Envio');
  abre('logistica').querySelector('[data-pv-none="logistica"]').click();await settle();
  assert.equal('numeros' in e.last(),false);
- // O Flex deixou de vir na leitura (a pessoa perdeu o acesso): o filtro marcado sai com o Atualizar.
- abre('envio');e.change(caixa('envio','flex'),true);await settle();assert.deepEqual(e.last().numeros,['310854','311214']);
- delete e.f.urgentes.flex;d.querySelector('[data-pv-refresh]').click();await settle();await settle();
- assert.equal('numeros' in e.last(),false);assert.equal(botao('envio'),null);
+ // A pessoa deixou de ver o Flex: a opção some, a marca dela sai com o Atualizar, e os pedidos Flex vêm em
+ // `fora`, para a Agência não os mostrar.
+ await marca('flex',true);await marca('agencia',true);assert.deepEqual(e.last().numeros_fora,['311299']);
+ e.f.urgentes.envio={opcoes:e.f.urgentes.envio.opcoes.filter(o=>o.chave!=='flex'),fora:['310854','311214']};delete e.f.urgentes.flex;
+ d.querySelector('[data-pv-refresh]').click();await settle();await settle();
+ assert.deepEqual(e.last().numeros_fora,['310854','311214','311299']);assert.equal(botao('envio').textContent.trim(),'Envio (1)');
+ assert.deepEqual([...abre('envio').querySelectorAll('.catalog-bar-options label')].map(l=>l.textContent),['Agência','Envio próprio','Correios']);
+ // A leitura de antes (só os pedidos Flex): uma opção só, e marcar manda os números dela.
+ const v=await setup({flex:'antiga'});
+ v.d.querySelector('[data-pv-menu="envio"]').click();
+ assert.deepEqual([...v.d.querySelectorAll('[data-pv-menu-box="envio"] .catalog-bar-options label')].map(l=>l.textContent),['Flex']);
+ v.change(v.option('data-pv-option','envio','flex'),true);await settle();
+ assert.deepEqual(v.last().numeros,['310854','311214']);
+ // Nada do Envio na leitura depois (a rota voltou sem ele): o filtro marcado sai e o botão some.
+ delete v.f.urgentes.flex;v.d.querySelector('[data-pv-refresh]').click();await settle();await settle();
+ assert.equal('numeros' in v.last(),false);assert.equal(v.d.querySelector('[data-pv-menu="envio"]'),null);
 });
