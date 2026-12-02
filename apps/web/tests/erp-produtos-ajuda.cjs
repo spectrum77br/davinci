@@ -193,8 +193,9 @@ async function principal() {
     }
     // M-229: o Layout diz que as seis colunas novas começam desmarcadas (o texto exato do pedido).
     // M-255: e, no fim, a frase da caixinha "Tabela de estoque" (o texto exato do pedido).
+    // M-294: a Prioridade entra nas que começam desmarcadas.
     assert.equal(secao('Barra de botões').itens.find((i) => i.termo === 'Layout').texto,
-      'escolhe as colunas (fica lembrado neste navegador) e, em "Filtrar", filtra por coluna. Certificado, Composição, Dimensões, DUIMP, Formato e Garantia começam desmarcadas. Tabela de estoque deixa o quadro da direita sempre na tela; desligada, ele aparece ao clicar no estoque e some no segundo clique.')
+      'escolhe as colunas (fica lembrado neste navegador) e, em "Filtrar", filtra por coluna. Certificado, Composição, Dimensões, DUIMP, Formato, Garantia e Prioridade começam desmarcadas. Tabela de estoque deixa o quadro da direita sempre na tela; desligada, ele aparece ao clicar no estoque e some no segundo clique.')
     assert.equal(secao('Passo a passo').numerada, true)
     assert.deepEqual(secao('Passo a passo').itens, [
       'Busque o produto pelo código ou pelo nome.',
@@ -232,9 +233,10 @@ async function principal() {
     // Produto modelo | Cor | …) e o Modelo vira "Modelo do certificado", depois do Certificado.
     // M-251: o Produto modelo fabricante depois do Produto modelo (a ordem da tela).
     // M-276: o NCM entre Condição de venda e DUIMP padrão (a ordem da tela).
+    // M-294: a Prioridade depois da Tag de envio (a ordem da tela).
     assert.deepEqual(secaoC('Como ler os campos').itens.map((i) => i.termo), ['Asterisco (*)', 'Composição', 'Produto modelo', 'Produto modelo fabricante', 'Cor',
       'EAN', 'Certificado', 'Modelo do certificado', 'Número e Validade', 'Garantia (meses)', 'Dimensões', 'Centro de custo e Categoria',
-      'Categoria de venda', 'Tag de envio', 'Condição', 'Condição de venda', 'NCM', 'DUIMP padrão'])
+      'Categoria de venda', 'Tag de envio', 'Prioridade', 'Condição', 'Condição de venda', 'NCM', 'DUIMP padrão'])
     const item = (termo) => secaoC('Como ler os campos').itens.find((i) => i.termo === termo).texto
     assert.deepEqual(['EAN', 'Certificado', 'Modelo do certificado', 'Número e Validade', 'Garantia (meses)'].map(item), [
       'o administrador digita; grava ao sair do campo. Em branco, vale o da linha da Tabela de Preços.',
@@ -248,6 +250,8 @@ async function principal() {
       'grava na hora; uma só, das cadastradas para o centro de custo do produto (Cadastros › Produtos composição). No kit, vem sozinha quando o código bate com a estrutura.',
       'grava na hora; um só, dos cadastrados para o centro de custo do produto (Cadastros › Produtos modelo).',
     ])
+    // M-294: a Prioridade logo depois da Tag de envio (a ordem da tela), com o texto exato do pedido.
+    assert.equal(item('Prioridade'), 'o sistema envia primeiro a tag escolhida, se tiver estoque, e troca o produto nos pedidos Em aberto. Só em produto simples com o mesmo número em outra tag; vale para o número inteiro.')
     // M-251: o texto exato do pedido.
     assert.equal(item('Produto modelo fabricante'), 'o administrador digita; grava ao sair do campo e vale em todas as tags. Na mala, em branco, mostra em cinza o modelo da Importação (só sugestão).')
     // M-276: o texto exato do pedido; a DUIMP padrão continua igual.

@@ -12,6 +12,7 @@ definePageMeta({ middleware: ['admin', 'erp'] })
 // Avulso/Salvado ao lado do nome): "Como ler a lista" ganha o item dela, logo depois da Descrição.
 // M-255 (02/12/2026): o item Layout ganha, no fim, a frase da caixinha "Tabela de estoque" (o quadro de
 // estoque da direita sempre na tela, ou só ao clicar no estoque).
+// M-294 (02/12/2026): o item Layout diz que a coluna Prioridade também começa desmarcada.
 const AJUDA_LISTA = {
   titulo: 'Estoque',
   conteudo: [
@@ -37,7 +38,7 @@ const AJUDA_LISTA = {
       itens: [
         { termo: 'Buscar', texto: 'procura por código (SKU), nome ou EAN.' },
         { termo: 'Estoque, Tags, Categoria e Situação', texto: 'filtram a lista e podem ser usados juntos. Tags é a tag de envio (o fim do código).' },
-        { termo: 'Layout', texto: 'escolhe as colunas (fica lembrado neste navegador) e, em "Filtrar", filtra por coluna. Certificado, Composição, Dimensões, DUIMP, Formato e Garantia começam desmarcadas. Tabela de estoque deixa o quadro da direita sempre na tela; desligada, ele aparece ao clicar no estoque e some no segundo clique.' },
+        { termo: 'Layout', texto: 'escolhe as colunas (fica lembrado neste navegador) e, em "Filtrar", filtra por coluna. Certificado, Composição, Dimensões, DUIMP, Formato, Garantia e Prioridade começam desmarcadas. Tabela de estoque deixa o quadro da direita sempre na tela; desligada, ele aparece ao clicar no estoque e some no segundo clique.' },
         { termo: 'Excel', texto: 'baixa a lista em Excel; o que baixar é escolhido no próprio menu (não segue a busca nem os filtros da tela).' },
         { termo: 'Atualizar', texto: 'lê de novo os produtos, o estoque e as colunas que vêm do DaVinci.' },
         { termo: 'Configuração', texto: 'altera de uma vez, nos produtos marcados, Categoria, Preço ou Tag. O Preço daqui é um preço interno do cadastro: não muda os anúncios nem a Tabela de Preços. Trocar a Tag muda o código do produto.' },
@@ -108,6 +109,8 @@ const AJUDA_CADASTRO = {
         { termo: 'Centro de custo e Categoria', texto: 'gravam na hora, ao escolher no menu.' },
         { termo: 'Categoria de venda', texto: 'é a da linha da Tabela de Preços: pede confirmação, porque muda o preço da linha inteira. Fica travada em produto sem linha ou quando o Centro de custo é de outro departamento.' },
         { termo: 'Tag de envio', texto: 'troca o código do produto (ex.: dg019.ra vira dg019.sp); mostra uma prévia e pede confirmação.' },
+        // M-294 (02/12/2026): a Prioridade, logo depois da Tag de envio (a ordem da tela).
+        { termo: 'Prioridade', texto: 'o sistema envia primeiro a tag escolhida, se tiver estoque, e troca o produto nos pedidos Em aberto. Só em produto simples com o mesmo número em outra tag; vale para o número inteiro.' },
         { termo: 'Condição', texto: 'grava na hora; uma só: Avulso, Novo ou Salvado (as de Cadastros › Produtos condições).' },
         { termo: 'Condição de venda', texto: 'regra especial de margem do produto; abre uma janela própria.' },
         // M-276 (02/12/2026): o NCM digitado, entre Condição de venda e DUIMP padrão (a ordem da tela).

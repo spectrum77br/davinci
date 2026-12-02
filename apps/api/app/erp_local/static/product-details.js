@@ -116,12 +116,14 @@ function p2AskStructureReason(){
 // DIMENSÕES (o título e o traço continuam na altura dos do CERTIFICADO e as caixas não saem do lugar) e
 // vira a 4ª caixa de Características, depois de "Fotos salvado" (product-characteristics.js).
 // M-276 (02/12/2026): VENDA passa a Centro de custo | Categoria | Categoria de venda | Tag de envio |
-// Condição | Custo (R$) | Condição de venda | NCM | DUIMP padrão, uma coluna cada (a DUIMP perdeu a 2ª):
-// 9 caixas nas 9 colunas (bling-layout.css). O NCM é do DaVinci, como a DUIMP padrão (productNcmInput).
+// Condição | Custo (R$) | Condição de venda | NCM | DUIMP padrão, uma coluna cada (a DUIMP perdeu a 2ª).
+// O NCM é do DaVinci, como a DUIMP padrão (productNcmInput).
+// M-294 (02/12/2026): "Prioridade" no grupo VENDA, logo depois da Tag de envio (p2PrioridadeBox): 10 caixas
+// nas 10 colunas, só neste grupo (bling-layout.css).
 const productHeadLayout=[
  [{campos:['nome','composicao','produto_modelo','produto_modelo_fabricante','cor','formato','codigo','situacao']}],
  [{grupo:'certificado',titulo:'CERTIFICADO',campos:['ean','certificado','modelo','numero','validade','garantia']},{grupo:'dimensoes',titulo:'DIMENSÕES',campos:['comprimento','largura','altura','peso']}],
- [{grupo:'venda',titulo:'VENDA',campos:['centro_custo','categoria','categoria_venda','tag_envio','condicao','custo','condicao_especial','ncm','duimp_padrao']}],
+ [{grupo:'venda',titulo:'VENDA',campos:['centro_custo','categoria','categoria_venda','tag_envio','prioridade','condicao','custo','condicao_especial','ncm','duimp_padrao']}],
 ];
 const productCell=(campo,cells)=>`<div class="product-head-cell" data-campo="${campo}">${cells[campo]||''}</div>`;
 function productGroup(grupo,titulo,inner,cabeca=''){return `<section class="product-group" data-grupo="${grupo}"><div class="product-group-head"><h3 class="product-group-title">${titulo}</h3>${cabeca}</div><div class="product-group-cells">${inner}</div></section>`;}
@@ -962,12 +964,13 @@ function loadP2CatCentros(sku){
   .then(d=>{if(p2CatCentrosSku===sku)p2CatCentros=p2CategoriasComCentro(d);},()=>{if(p2CatCentrosSku===sku)p2CatCentros=null;})
   .finally(()=>{if(editingProduct===sku)refreshProductMenuCells();});
 }
-const p2MenuLabels={composicao:'Composição',produto_modelo:'Produto modelo',cor:'Cor',formato:'Formato',certificado:'Certificado',centro_custo:'Centro de custo',categoria:'Categoria',categoria_venda:'Categoria de venda',tag_envio:'Tag de envio',condicao:'Condição',tipo_estoque:'Tipo de estoque'};
+const p2MenuLabels={composicao:'Composição',produto_modelo:'Produto modelo',cor:'Cor',formato:'Formato',certificado:'Certificado',centro_custo:'Centro de custo',categoria:'Categoria',categoria_venda:'Categoria de venda',tag_envio:'Tag de envio',prioridade:'Prioridade',condicao:'Condição',tipo_estoque:'Tipo de estoque'};
 const p2OnlyInform=new Set(['formato','tipo_estoque']);
 const P2_CONDICAO_NOTA='Só as condições cadastradas em Cadastros › Produtos condições.';
 // M-204: `topo` = o aviso no alto (acima das notas) e `nota2` = a nota logo abaixo da nota de hoje;
-// `vazio:false` = a lista vazia sem a frase de vazio.
-const p2MenuVazio=()=>({campo:'',sku:'',state:'',opcoes:[],topo:'',nota:'',nota2:'',vazio:'',error:'',aviso:'',busy:false,atual:''});
+// `vazio:false` = a lista vazia sem a frase de vazio. M-294: `rodape` = a nota cinza do fim, com o traço em
+// cima; `extraClasse` (em cada opção) = a classe do texto da direita (sem ela, a da estrutura da Composição).
+const p2MenuVazio=()=>({campo:'',sku:'',state:'',opcoes:[],topo:'',nota:'',nota2:'',vazio:'',error:'',aviso:'',busy:false,atual:'',rodape:''});
 let p2Menu=p2MenuVazio();
 // O cadastro gravou Cor, Condição, DUIMP, Centro de custo, Condição de venda, Modelo, Certificado ou
 // Categoria de venda no DaVinci (M-211: também Composição e Produto modelo): a lista (M-114 item 8)
@@ -1020,7 +1023,7 @@ function p2MenuPopup(campo){
  const m=p2Menu,label=p2MenuLabels[campo];let body;
  if(m.state==='loading')body='<p class="p2-menu-nota">Carregando…</p>';
  else if(m.state==='erro')body=`<p class="p2-menu-nota erro" role="alert">${esc(m.error||'Não consegui ler as opções agora. Tente de novo.')}</p>`;
- else body=(m.topo?`<p class="p2-menu-nota">${esc(m.topo)}</p>`:'')+(m.nota?`<p class="p2-menu-nota">${esc(m.nota)}</p>`:'')+(m.nota2?`<p class="p2-menu-nota">${esc(m.nota2)}</p>`:'')+(m.aviso?`<p class="p2-menu-nota erro" role="alert">${esc(m.aviso)}</p>`:'')+(m.opcoes.length?m.opcoes.map(o=>`<label class="p2-menu-linha${o.disabled?' is-info':''}"${o.title?` title="${esc(o.title)}"`:''}><input type="checkbox" data-p2-menu-opcao="${esc(o.value)}"${o.checked?' checked':''}${m.busy||o.disabled?' disabled':''}><span>${esc(o.label)}</span>${o.extra?`<span class="p2-menu-estrutura">${esc(o.extra)}</span>`:''}</label>`).join(''):m.vazio===false?'':`<p class="p2-menu-nota">${esc(m.vazio||'Nenhuma opção cadastrada.')}</p>`)+(m.busy?'<p class="p2-menu-nota" aria-busy="true">Gravando…</p>':'');
+ else body=(m.topo?`<p class="p2-menu-nota">${esc(m.topo)}</p>`:'')+(m.nota?`<p class="p2-menu-nota">${esc(m.nota)}</p>`:'')+(m.nota2?`<p class="p2-menu-nota">${esc(m.nota2)}</p>`:'')+(m.aviso?`<p class="p2-menu-nota erro" role="alert">${esc(m.aviso)}</p>`:'')+(m.opcoes.length?m.opcoes.map(o=>`<label class="p2-menu-linha${o.disabled?' is-info':''}"${o.title?` title="${esc(o.title)}"`:''}><input type="checkbox" data-p2-menu-opcao="${esc(o.value)}"${o.checked?' checked':''}${m.busy||o.disabled?' disabled':''}><span>${esc(o.label)}</span>${o.extra?`<span class="${o.extraClasse||'p2-menu-estrutura'}">${esc(o.extra)}</span>`:''}</label>`).join(''):m.vazio===false?'':`<p class="p2-menu-nota">${esc(m.vazio||'Nenhuma opção cadastrada.')}</p>`)+(m.busy?'<p class="p2-menu-nota" aria-busy="true">Gravando…</p>':'')+(m.rodape?`<p class="p2-menu-rodape">${esc(m.rodape)}</p>`:'');
  return `<div class="p2-menu" role="dialog" aria-label="${esc(label)}" data-p2-menu-box="${campo}">${body}</div>`;
 }
 // M-142: Certificado. A caixa mostra só o tipo; a dica, a certificação inteira e de onde ela vem. Sem o
@@ -1096,6 +1099,8 @@ function productMenuCells(product){
   // "produto" e "linha", travada com a nota do caso na dica. A guardada de outra tabela conta como vazia.
   categoria_venda:p2MenuBox('categoria_venda',{...p2VendaValue(product,d,busy),lock,travada:!!d&&!cv?.editavel,busy,falta:d?!cv?.segment_id:null,dica:comLinha?P2_DICA_LINHA:P2_DICA_VENDA_PRODUTO}),
   tag_envio:p2MenuBox('tag_envio',{text:tag||'—',grey:!tag,title:'O fim do código do produto. Trocar a tag troca o código (como a troca de tag da Configuração).',lock,busy,falta:!tag}),
+  // M-294: logo depois da Tag de envio, a mesma caixa, sem asterisco.
+  prioridade:p2MenuBox('prioridade',p2PrioridadeBox(product,d,busy,lock)),
   condicao:p2MenuBox('condicao',{...p2CondicaoValue(product,d,busy),title:P2_CONDICAO_NOTA,lock,busy,arrow:false}),
  };
 }
@@ -1172,6 +1177,8 @@ async function p2Options(campo,sku){
   const kit=sku.includes('+')?' Kit não troca de tag (regra da troca de tag da Configuração): troque nas peças.':'';
   return {opcoes:tags.map(t=>({value:t,label:t,checked:t.toLowerCase()===atual})),atual,nota:`Trocar a tag troca o código do produto: antes, mostra o código atual → o novo e pede confirmação.${kit}`,vazio:'Nenhuma tag em Cadastros › Tag de envio.'};
  }
+ // M-294: Prioridade — as opções relidas agora no DaVinci (p2PrioridadeOpcoes).
+ if(campo==='prioridade')return p2PrioridadeOpcoes(sku);
  // M-142: Certificado — todas as certificações e a marcada, lidas agora.
  if(campo==='certificado'){
   const data=await p2Get(rulesUrl(sku,'/certificacoes'));
@@ -1379,6 +1386,61 @@ async function p2ChooseCondicao(sku,d,value){
  if(p2Menu.campo==='condicao'&&p2Menu.sku===sku)p2Close(false);
  refreshProductMenuCells();refreshProductRulesCells();
 }
+// M-294 (02/12/2026): Prioridade, no grupo VENDA logo depois da Tag de envio — a tag que o sistema envia
+// primeiro (o robô da prioridade troca o produto dos pedidos Em aberto por ela, se tiver estoque). É do
+// PRODUTO e mora no DaVinci (GET/PUT /api/produto-regras, chave prioridade_estoque: "sp", sem o ponto), pelo
+// número sem a tag: vale para o número inteiro (.ci marcada no dg054.sp troca a .sp, e o dg054.ci passa a
+// "—"). A caixa é a da Tag de envio (com a seta), sem asterisco: a tag (".sp") ou "—" (sem prioridade, ou
+// o produto que já é da tag escolhida: o DaVinci devolve null). O menu, de caixinhas e escolha única, é
+// lido ao abrir (o GET de novo; prioridade_opcoes = as OUTRAS tags de venda em que o número existe), em
+// A–Z, com o estoque à direita em cinza ("155 em estoque"; com 0 também marca); a tag guardada que ficou
+// sem produto ativo (ativo: false) aparece só com a tag, para desmarcar. Rodapé cinza com o traço em cima.
+// Grava na hora, como a Cor (PUT só com prioridade_estoque; null ao desmarcar), e a lista relê ao voltar.
+// Travada ("—", cinza) com prioridade_opcoes vazia (kit, simples sem outra tag de venda, .us e .cd), com a
+// dica P2_PRIORIDADE_TRAVA. Quem não é administrador vê o valor, travado; carregando, sem ler do DaVinci ou
+// DaVinci de antes (GET sem os dois campos): travada como as vizinhas, sem erro. Funciona no modo Consulta.
+const P2_PRIORIDADE_DICA='O sistema envia primeiro a tag escolhida';
+const P2_PRIORIDADE_TRAVA='Só produto simples com o mesmo número em outra tag';
+const P2_PRIORIDADE_RODAPE='Só aparecem as tags que este produto tem. Desmarcar deixa sem prioridade.';
+// "sp", ".sp" ou "SP" → ".sp"; vazio ou null → "". Também na coluna Prioridade da lista (product-list.js).
+const p2PrioridadeTag=v=>{const t=String(v??'').trim().toLowerCase().replace(/^\.+/,'');return t?'.'+t:'';};
+// 155 → "155 em estoque"; 1227 → "1.227 em estoque"; 0 → "0 em estoque"; sem número → "".
+const p2PrioridadeEstoque=v=>v===null||v===undefined||v===''||!Number.isFinite(Number(v))?'':`${Number(v).toLocaleString('pt-BR',{maximumFractionDigits:3})} em estoque`;
+const p2PrioridadeTem=d=>!!d&&Object.hasOwn(d,'prioridade_estoque')&&Object.hasOwn(d,'prioridade_opcoes');
+function p2PrioridadeBox(product,d,busy,lock){
+ const m=p2Menu;
+ if(m.busy&&m.campo==='prioridade'&&m.sku===product.sku&&m.escolha)return {...m.escolha,title:P2_PRIORIDADE_DICA,lock,busy};
+ if(!d)return {text:busy?'…':'—',grey:true,lock,busy};
+ if(!p2PrioridadeTem(d))return {text:'—',grey:true,travada:true};
+ if(!Array.isArray(d.prioridade_opcoes)||!d.prioridade_opcoes.length)return {text:'—',grey:true,title:P2_PRIORIDADE_TRAVA,lock,travada:true};
+ const tag=p2PrioridadeTag(d.prioridade_estoque);
+ return {text:tag||'—',grey:!tag,title:P2_PRIORIDADE_DICA,lock,busy};
+}
+async function p2PrioridadeOpcoes(sku){
+ const data=await p2Get(rulesUrl(sku));productRulesData[sku]={state:'ok',data};
+ const lista=p2PrioridadeTem(data)&&Array.isArray(data.prioridade_opcoes)?data.prioridade_opcoes.filter(o=>o&&p2PrioridadeTag(o.tag)):[];
+ // Sem opção (ou DaVinci de antes): não abre; a caixa redesenhada já vem travada.
+ if(!lista.length)return {fechar:true};
+ if(!data.pode_editar)throw new Error('Só o administrador altera.');
+ const marcada=p2PrioridadeTag(data.prioridade_estoque),vistas=new Set();
+ const opcoes=lista.map(o=>({...o,tag:p2PrioridadeTag(o.tag)})).filter(o=>!vistas.has(o.tag)&&vistas.add(o.tag)).sort((a,b)=>a.tag.localeCompare(b.tag,'pt-BR'))
+  .map(o=>{const ativo=o.ativo!==false,checked=o.tag===marcada;return {value:o.tag,label:o.tag,checked,extra:ativo?p2PrioridadeEstoque(o.estoque):'',extraClasse:'p2-menu-estoque',disabled:!ativo&&!checked};});
+ return {opcoes,rodape:P2_PRIORIDADE_RODAPE};
+}
+// Marcar outra troca; desmarcar a marcada deixa o número sem prioridade. Grava na hora e fecha o menu: a
+// caixa mostra o que o DaVinci tem (a nova, ou a de antes quando falhou, com a mensagem dele).
+async function p2ChoosePrioridade(sku,d,value){
+ const atual=p2PrioridadeTag(d.prioridade_estoque),novo=value===atual?null:p2PrioridadeTag(value);
+ p2Menu.escolha=novo?{text:novo}:{text:'—',grey:true};
+ p2Busy(true);
+ try{
+  const data=await rulesRequest('PUT',rulesUrl(sku),{prioridade_estoque:novo?novo.slice(1):null});productRulesData[sku]={state:'ok',data};productRulesChanged=true;
+  const agora=Object.hasOwn(data,'prioridade_estoque')?p2PrioridadeTag(data.prioridade_estoque):novo,base=data.sku_base||d.sku_base;
+  message(agora?`Prioridade de ${base}: ${agora}.`:`${base} ficou sem prioridade.`);
+ }catch(e){message(e.message,true);}
+ if(p2Menu.campo==='prioridade'&&p2Menu.sku===sku)p2Close(false);
+ refreshProductMenuCells();refreshProductRulesCells();
+}
 function p2Choose(value){
  const campo=p2Menu.campo,sku=p2Menu.sku,d=productRulesData[sku]?.data;
  if(p2OnlyInform.has(campo))return;
@@ -1391,6 +1453,7 @@ function p2Choose(value){
  else if(campo==='categoria')p2ChooseCategoria(sku,value);
  else if(campo==='categoria_venda')p2ChooseVenda(sku,d,value);
  else if(campo==='tag_envio')p2ChooseTag(sku,value);
+ else if(campo==='prioridade')p2ChoosePrioridade(sku,d,value);
 }
 document.addEventListener('click',e=>{
  const opt=e.target.closest?.('[data-p2-menu-opcao]');

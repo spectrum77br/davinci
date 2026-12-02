@@ -417,7 +417,7 @@ test('M-70: the product editor shows only the clean head and its tabs, without t
   assert.deepEqual(rows.map(r=>[...r.querySelectorAll('[data-campo]')].map(c=>c.dataset.campo)),[
     ['nome','composicao','produto_modelo','produto_modelo_fabricante','cor','formato','codigo','situacao'],
     ['ean','certificado','modelo','numero','validade','garantia','comprimento','largura','altura','peso'],
-    ['centro_custo','categoria','categoria_venda','tag_envio','condicao','custo','condicao_especial','ncm','duimp_padrao']]);
+    ['centro_custo','categoria','categoria_venda','tag_envio','prioridade','condicao','custo','condicao_especial','ncm','duimp_padrao']]);
   assert.equal(form.querySelector('.product-head [data-campo=nome] input[name=name]').value,'A17 Preto');
   assert.match(form.querySelector('[data-campo=codigo]').textContent,/Código \(SKU\)/);assert.equal(form.querySelector('[data-campo=codigo] input').value,'dg053.sp');
   assert.equal(form.querySelector('[data-campo=situacao] [name=status]').checked,true);
@@ -746,10 +746,10 @@ test('M-74/M-122/M-123: VENDA shows Condição de venda and DUIMP padrão from t
   assert.deepEqual(e.calls,[{url:'/api/produto-regras/dg053.sp?categoria=Malas',method:'GET',body:undefined,credentials:'same-origin'}]);
   // M-122: no grupo VENDA, a Condição no lugar da Margem mín; depois o Custo (R$) da M-109.
   const row=[...e.document.querySelectorAll('.product-group[data-grupo=venda] [data-campo]')];
-  // M-276: + NCM entre a Condição de venda e a DUIMP padrão.
-  assert.deepEqual(row.map(c=>c.dataset.campo),['centro_custo','categoria','categoria_venda','tag_envio','condicao','custo','condicao_especial','ncm','duimp_padrao']);
+  // M-276: + NCM entre a Condição de venda e a DUIMP padrão. M-294: + Prioridade logo depois da Tag de envio.
+  assert.deepEqual(row.map(c=>c.dataset.campo),['centro_custo','categoria','categoria_venda','tag_envio','prioridade','condicao','custo','condicao_especial','ncm','duimp_padrao']);
   assert.deepEqual(row.slice(0,4).map(c=>c.querySelector('label').firstChild.textContent),['Centro de custo *','Categoria *','Categoria de venda *','Tag de envio *']);
-  assert.deepEqual([4,6,7,8].map(i=>row[i].querySelector('label').firstChild.textContent),['Condição','Condição de venda','NCM','DUIMP padrão *']);
+  assert.deepEqual([4,5,7,8,9].map(i=>row[i].querySelector('label').firstChild.textContent),['Prioridade','Condição','Condição de venda','NCM','DUIMP padrão *']);
   assert.equal(e.cell('margem_min'),null);assert.equal(e.document.querySelector('[data-p2-regra=margem_min]'),null);
   assert.doesNotMatch(e.document.querySelector('#product-edit-form').textContent,/Margem mín|Condição especial/);
   const duimp=e.input('duimp_padrao'),botao=e.cell('condicao_especial').querySelector('button');
@@ -1595,7 +1595,7 @@ const z0400Produto=(extra={})=>dg115({sku:'z0400',name:'Uranyx C68 Plus 24.512 -
 test('M-122: Condição sits in VENDA where the Margem mín was (between Tag de envio and Custo) — the Cor box without arrow and a 280px menu with the Condição names of Cadastros › Produtos A–Z, read each time it opens',async()=>{
   const e=await menusEditor(z0400Produto(),{rules:z0400Regras()});
   const venda=[...e.document.querySelectorAll('.product-group[data-grupo=venda] [data-campo]')].map(c=>c.dataset.campo);
-  assert.deepEqual(venda,['centro_custo','categoria','categoria_venda','tag_envio','condicao','custo','condicao_especial','ncm','duimp_padrao']);
+  assert.deepEqual(venda,['centro_custo','categoria','categoria_venda','tag_envio','prioridade','condicao','custo','condicao_especial','ncm','duimp_padrao']);
   assert.equal(e.cell('margem_min'),null,'a Margem mín (%) saiu');
   const cell=e.cell('condicao');assert.ok(cell.classList.contains('product-head-cell'));
   assert.equal(cell.querySelector('label.p2-menu-cell').firstChild.textContent,'Condição');
@@ -1938,8 +1938,8 @@ test('M-112: the head grouped by affinity — row 1 without a title, CERTIFICADO
   // medidas" (só o título, como as outras).
   const grupos=row=>[...row.children].map(g=>[g.dataset.grupo,g.querySelector(':scope>.product-group-head>.product-group-title').textContent,[...g.querySelectorAll(':scope>.product-group-head>[data-campo]')].map(c=>c.dataset.campo),[...g.querySelectorAll(':scope>.product-group-cells>[data-campo]')].map(c=>c.dataset.campo)]);
   assert.deepEqual(grupos(rows[1]),[['certificado','CERTIFICADO',[],['ean','certificado','modelo','numero','validade','garantia']],['dimensoes','DIMENSÕES',[],['comprimento','largura','altura','peso']]]);
-  // M-276: + NCM entre a Condição de venda e a DUIMP padrão.
-  assert.deepEqual(grupos(rows[2]),[['venda','VENDA',[],['centro_custo','categoria','categoria_venda','tag_envio','condicao','custo','condicao_especial','ncm','duimp_padrao']]]);
+  // M-276: + NCM entre a Condição de venda e a DUIMP padrão. M-294: + Prioridade logo depois da Tag de envio.
+  assert.deepEqual(grupos(rows[2]),[['venda','VENDA',[],['centro_custo','categoria','categoria_venda','tag_envio','prioridade','condicao','custo','condicao_especial','ncm','duimp_padrao']]]);
   // O começo da aba Características: Fotos | Embalagem e, embaixo, a Descrição curta aberta. M-121: sem
   // o título MARKETING (nem o traço dele), logo abaixo das abas.
   const mk=d.querySelector('[data-product-section=characteristics]').firstElementChild;
@@ -1956,8 +1956,8 @@ test('M-112: the head grouped by affinity — row 1 without a title, CERTIFICADO
   assert.equal(head.querySelector('[data-campo=fotos],[data-campo=embalagem],[data-campo=fotos_salvado],[data-campo=fotos_medidas]'),null);
   // Os rótulos de sempre (M-125: os obrigatórios com " *" — 11 desde a M-142; M-251: + Produto modelo
   // fabricante na 1ª linha, sem asterisco; o Fotos medidas saiu do título DIMENSÕES; M-276: + NCM, sem
-  // asterisco, antes da DUIMP padrão).
-  assert.deepEqual([...head.querySelectorAll('[data-campo] label')].filter(l=>l.closest('[data-campo]').parentElement.closest('[data-campo]')===null).map(l=>l.firstChild.textContent),['Nome *','Composição','Produto modelo','Produto modelo fabricante','Cor','Formato','Código (SKU)','Situação','EAN','Certificado','Modelo do certificado *','Número','Validade','Garantia (meses)','Comprimento (cm) *','Largura (cm) *','Altura (cm) *','Peso (kg) *','Centro de custo *','Categoria *','Categoria de venda *','Tag de envio *','Condição','Custo (R$) *','Condição de venda','NCM','DUIMP padrão *']);
+  // asterisco, antes da DUIMP padrão; M-294: + Prioridade, sem asterisco, depois da Tag de envio).
+  assert.deepEqual([...head.querySelectorAll('[data-campo] label')].filter(l=>l.closest('[data-campo]').parentElement.closest('[data-campo]')===null).map(l=>l.firstChild.textContent),['Nome *','Composição','Produto modelo','Produto modelo fabricante','Cor','Formato','Código (SKU)','Situação','EAN','Certificado','Modelo do certificado *','Número','Validade','Garantia (meses)','Comprimento (cm) *','Largura (cm) *','Altura (cm) *','Peso (kg) *','Centro de custo *','Categoria *','Categoria de venda *','Tag de envio *','Prioridade','Condição','Custo (R$) *','Condição de venda','NCM','DUIMP padrão *']);
 });
 
 // M-124…M-126 (28/11/2026): no cadastro, cada medida com as caixas Real e Anúncio; os 14 campos
@@ -3273,8 +3273,9 @@ test('M-276: dg053.ci — NCM between Condição de venda and DUIMP padrão, typ
   const d=e.document;
   assert.ok(d.querySelector('#product-edit-form.read-only'));
   const venda=[...d.querySelectorAll('.product-group[data-grupo=venda]>.product-group-cells>[data-campo]')];
-  assert.deepEqual(venda.map(c=>c.dataset.campo),['centro_custo','categoria','categoria_venda','tag_envio','condicao','custo','condicao_especial','ncm','duimp_padrao']);
-  assert.deepEqual(venda.slice(6).map(c=>c.querySelector('label').firstChild.textContent),['Condição de venda','NCM','DUIMP padrão *']);
+  // M-294 (02/12/2026): com a Prioridade logo depois da Tag de envio, 10 caixas em VENDA.
+  assert.deepEqual(venda.map(c=>c.dataset.campo),['centro_custo','categoria','categoria_venda','tag_envio','prioridade','condicao','custo','condicao_especial','ncm','duimp_padrao']);
+  assert.deepEqual(venda.slice(7).map(c=>c.querySelector('label').firstChild.textContent),['Condição de venda','NCM','DUIMP padrão *']);
   const label=e.rotulo(),i=e.caixa();
   assert.ok(label.classList.contains('p2-regra'));assert.ok(e.cell('ncm').classList.contains('product-head-cell'));
   assert.deepEqual([i.value,i.placeholder,i.disabled,i.readOnly,i.name,i.maxLength,i.type,i.getAttribute('aria-label'),i.hasAttribute('data-p2-obrigatorio'),i.hasAttribute('data-p2-regra')],['','9503.00.80',false,false,'',20,'text','NCM',false,false]);
@@ -4484,13 +4485,13 @@ test('M-41: Excel menu opens all checked, and the whole list comes as a real .xl
  assert.match(file.files['xl/workbook.xml'],/<sheet name="Produtos"/);
  // Título limpo (30/11/2026): entram Cor e Condição (depois da Descrição) e "Nome no Bling" (no fim).
  // Aqui o DaVinci não responde: Cor e Condição vazias e a Descrição com o nome inteiro (nada é tirado).
- assert.deepEqual(file.rows[0],['Código','Descrição','Cor','Condição','Categoria','Tag','Situação','Preço','Estoque','Nome no Bling','Produto modelo','Modelo do certificado','Modelo China','Cor China']);
+ assert.deepEqual(file.rows[0],['Código','Descrição','Cor','Condição','Categoria','Tag','Prioridade','Situação','Preço','Estoque','Nome no Bling','Produto modelo','Modelo do certificado','Modelo China','Cor China']);
  assert.deepEqual(file.rows.slice(1).map(r=>r[0]),['dg019.ra','dg019.sp','dg019.ci','dg019.ra+a001.ra','dg108.ra','dg020.sp','a001.sp','z2819','x.serv'],'lista inteira, sem o excluído');
- assert.deepEqual(file.rows[1],['dg019.ra',p2Name,null,null,'Celular','.ra','Ativo',800,95,p2Name]);
- assert.deepEqual(file.rows[3],['dg019.ci','Uranyx F105 CI',null,null,'Celular','.ci','Inativo',1,2,'Uranyx F105 CI']);
- assert.deepEqual(file.rows[8],['z2819','Sem tag',null,null,null,null,'Ativo',null,0,'Sem tag'],'sem categoria, sem tag, sem preço');
- assert.deepEqual(file.rows[9],['x.serv','Conserto',null,null,null,null,'Ativo',40,null,'Conserto'],'serviço: Estoque vazio, como o — da lista');
- assert.match(file.files['xl/worksheets/sheet1.xml'],/<c r="H2" s="2"><v>800<\/v><\/c>/,'o formato de dinheiro continua na coluna Preço (agora a H)');
+ assert.deepEqual(file.rows[1],['dg019.ra',p2Name,null,null,'Celular','.ra',null,'Ativo',800,95,p2Name]);
+ assert.deepEqual(file.rows[3],['dg019.ci','Uranyx F105 CI',null,null,'Celular','.ci',null,'Inativo',1,2,'Uranyx F105 CI']);
+ assert.deepEqual(file.rows[8],['z2819','Sem tag',null,null,null,null,null,'Ativo',null,0,'Sem tag'],'sem categoria, sem tag, sem preço');
+ assert.deepEqual(file.rows[9],['x.serv','Conserto',null,null,null,null,null,'Ativo',40,null,'Conserto'],'serviço: Estoque vazio, como o — da lista');
+ assert.match(file.files['xl/worksheets/sheet1.xml'],/<c r="I2" s="2"><v>800<\/v><\/c>/,'o formato de dinheiro continua na coluna Preço (agora a I, depois da Prioridade)');
  assert.equal(d.querySelector('[data-bar-menu-box=excel]'),null,'Baixar fecha o menu');
  // Reabre sempre com tudo marcado e a caixa dos selecionados desmarcada.
  only('tag',['.sp']);change(openExcel().querySelector('[data-excel-selected]'),true);
@@ -4504,7 +4505,7 @@ test('M-41: Excel crosses Categoria + Tag + Estoque, and "Só os itens seleciona
  const {document:d,download,only,pick,change,openExcel,downloads}=await excelPage();
  only('category',['Celular']);only('tag',['.sp']);only('stock',['Positivo']);
  let file=await download();
- assert.deepEqual(file.rows.slice(1),[['dg019.sp','Uranyx F105 SP',null,null,'Celular','.sp','Ativo',560,57,'Uranyx F105 SP']],'só celulares .sp com estoque positivo');
+ assert.deepEqual(file.rows.slice(1),[['dg019.sp','Uranyx F105 SP',null,null,'Celular','.sp',null,'Ativo',560,57,'Uranyx F105 SP']],'só celulares .sp com estoque positivo');
  // Dentro da coluna, qualquer opção marcada.
  only('category',['Celular','Mala']);only('tag',['.sp']);only('stock',['Positivo']);
  file=await download();assert.deepEqual(file.rows.slice(1).map(r=>r[0]),['dg019.sp','a001.sp']);
@@ -4671,7 +4672,7 @@ test('M-115: Layout right before Excel — one box per column in the table order
  // M-200: "Condição" é a 1ª caixa (antes de "Cor" e "Código (SKU)") e vem marcada; as demais como antes.
  // M-212: "Produto modelo" (marcada) logo antes de "Cor"; "Modelo" virou "Modelo do certificado".
  // M-229: depois de Estoque, em A–Z e desmarcadas, Certificado, Composição, Dimensões, DUIMP, Formato e Garantia.
- assert.deepEqual(options(),[['Condição',true],['Produto modelo',true],['Cor',true],['Código (SKU)',true],['Modelo do certificado',true],['Número',false],['Categoria',false],['Categoria de venda',false],['Tag de envio',false],['Centro de custo',false],['Condição de venda',false],['Custo',true],['Fotos',false],['Embalagem',false],['Estoque',true],['Certificado',false],['Composição',false],['Dimensões',false],['DUIMP',false],['Formato',false],['Garantia',false]]);
+ assert.deepEqual(options(),[['Condição',true],['Produto modelo',true],['Cor',true],['Código (SKU)',true],['Modelo do certificado',true],['Número',false],['Categoria',false],['Categoria de venda',false],['Tag de envio',false],['Prioridade',false],['Centro de custo',false],['Condição de venda',false],['Custo',true],['Fotos',false],['Embalagem',false],['Estoque',true],['Certificado',false],['Composição',false],['Dimensões',false],['DUIMP',false],['Formato',false],['Garantia',false]]);
  // O teste do pedido: marcar Modelo e Número (Modelo já vem marcada desde 30/11/2026: entrou no padrão).
  assert.deepEqual(e.heads(),['','Descrição','Condição','Produto modelo','Cor','Código','Modelo do certificado','Custo','Estoque']);
  e.column('model',true);e.column('number',true);
@@ -4686,26 +4687,26 @@ test('M-115: Layout right before Excel — one box per column in the table order
  e.layout().querySelector('[data-layout-all]').click();
  // M-127: Condição no lugar da Margem mínima; "Foto" virou "Fotos". M-200: a Condição é a 1ª.
  // M-229: as seis novas no fim, nessa ordem.
- assert.deepEqual(e.heads(),['','Descrição','Condição','Produto modelo','Cor','Código','Modelo do certificado','Número','Categoria','Categoria de venda','Tag de envio','Centro de custo','Condição de venda','Custo','Fotos','Embalagem','Estoque','Certificado','Composição','Dimensões','DUIMP','Formato','Garantia']);
- assert.deepEqual([...d.querySelectorAll('.product-list col')].map(c=>c.className).slice(2),['condicao','produto_modelo','cor','code','model','number','category','sale_category','tag','cost_center','special','cost','photo','packaging','stock','certificado','composicao','dimensoes','duimp','formato','garantia'].map(k=>'p2-col-'+k));
+ assert.deepEqual(e.heads(),['','Descrição','Condição','Produto modelo','Cor','Código','Modelo do certificado','Número','Categoria','Categoria de venda','Tag de envio','Prioridade','Centro de custo','Condição de venda','Custo','Fotos','Embalagem','Estoque','Certificado','Composição','Dimensões','DUIMP','Formato','Garantia']);
+ assert.deepEqual([...d.querySelectorAll('.product-list col')].map(c=>c.className).slice(2),['condicao','produto_modelo','cor','code','model','number','category','sale_category','tag','prioridade','cost_center','special','cost','photo','packaging','stock','certificado','composicao','dimensoes','duimp','formato','garantia'].map(k=>'p2-col-'+k));
  const rowOf=sku=>cellsOf(d.querySelector(`[data-product-select="${sku}"]`).closest('tr')).slice(2);
  // M-128: Fotos e Embalagem com a contagem (fora da moldura, sem clique) ou "—".
  // M-212: Produto modelo e Modelo do certificado com "—" quando vazios.
  // M-229: Certificado (o tipo), Composição, Dimensões (a Real; aqui nenhuma), DUIMP, Formato e Garantia.
- assert.deepEqual(rowOf('dg115.ci'),['','—','','dg115.ci','USM003','07197-26-18234','Sem categoria','Regular','.ci','Celular','—','630,00','3 fotos','—','5','Anatel','—','—','Sim','Simples','12 meses'],'dg115.ci como no pedido');
- assert.deepEqual(rowOf('dg054.sp+a004.sp+a019.sp'),['Avulso, Salvado','—','Azul','dg054.sp+a004.sp+a019.sp','—','','Celular Kit','—','.sp','Mala','até 30/11 · piso 5%','717,00','—','—','3','—','Kit 7','—','Não','Composto','—']);
- assert.deepEqual(rowOf('a001.sp'),['Novo','—','','a001.sp','—','','Mala','Queima (inativa)','.sp','Mala','01/12 a 05/12 · sem piso','95,50','2 vídeos','2 arquivos','5','Isento','—','—','Não','Simples','—'],'garantia 0: "—"');
- assert.deepEqual(rowOf('x.serv'),['','—','','x.serv','—','','Sem categoria','—','—','—','—','—','—','—','—','—','—','—','Não','—','—'],'sem condição: em branco, como a Cor; serviço: Formato "—"');
- assert.deepEqual(rowOf('z2819').slice(15),['','','—','','Simples',''],'M-229: sem resposta do DaVinci, vazias (menos Dimensões, a Real, e Formato)');
+ assert.deepEqual(rowOf('dg115.ci'),['','—','','dg115.ci','USM003','07197-26-18234','Sem categoria','Regular','.ci','','Celular','—','630,00','3 fotos','—','5','Anatel','—','—','Sim','Simples','12 meses'],'dg115.ci como no pedido');
+ assert.deepEqual(rowOf('dg054.sp+a004.sp+a019.sp'),['Avulso, Salvado','—','Azul','dg054.sp+a004.sp+a019.sp','—','','Celular Kit','—','.sp','','Mala','até 30/11 · piso 5%','717,00','—','—','3','—','Kit 7','—','Não','Composto','—']);
+ assert.deepEqual(rowOf('a001.sp'),['Novo','—','','a001.sp','—','','Mala','Queima (inativa)','.sp','','Mala','01/12 a 05/12 · sem piso','95,50','2 vídeos','2 arquivos','5','Isento','—','—','Não','Simples','—'],'garantia 0: "—"');
+ assert.deepEqual(rowOf('x.serv'),['','—','','x.serv','—','','Sem categoria','—','—','','—','—','—','—','—','—','—','—','—','Não','—','—'],'sem condição: em branco, como a Cor; serviço: Formato "—"');
+ assert.deepEqual(rowOf('z2819').slice(16),['','','—','','Simples',''],'M-229: sem resposta do DaVinci, vazias (menos Dimensões, a Real, e Formato)');
  assert.ok([...d.querySelectorAll('.product-list thead th')].slice(2).every(th=>th.classList.contains('p2-num')));
- assert.ok([...d.querySelectorAll('.product-list tbody td')].filter((td,i)=>i%23>1).every(td=>td.classList.contains('p2-num')),'todas centralizadas como o Código');
+ assert.ok([...d.querySelectorAll('.product-list tbody td')].filter((td,i)=>i%24>1).every(td=>td.classList.contains('p2-num')),'todas centralizadas como o Código');
  assert.equal(d.querySelectorAll('.product-list tbody button:not(.p2-name):not(.p2-stock),.product-list tbody a').length,0,'fora da moldura, só o nome e o Estoque abrem algo');
  // As larguras do pedido: Condição 110 (M-127; a 1ª desde a M-200), Cor 90, Código 130, Modelo 130 (era 90
  // até 30/11/2026: o modelo nosso da mala, "Brilho Listrada P1", não cabia), Número 130, Categoria 120,
  // Categoria de venda 140, Tag 90, Centro 110, Condição de venda 170, Custo 110, Fotos 90 e Embalagem 100
  // (M-128), Estoque 110. M-212: Produto modelo 130 (a largura que a Modelo tinha) e Modelo do certificado 156.
  // M-229: Certificado 110, Composição 110, Dimensões 190, DUIMP 80, Formato 100 e Garantia 100.
- assert.equal(table().style.minWidth,`${32+280+[110,130,90,130,156,130,120,140,90,110,170,110,90,100,110,110,110,190,80,100,100].reduce((a,b)=>a+b,0)}px`);
+ assert.equal(table().style.minWidth,`${32+280+[110,130,90,130,156,130,120,140,90,84,110,170,110,90,100,110,110,110,190,80,100,100].reduce((a,b)=>a+b,0)}px`);
  // Limpar: só a seleção e a Descrição ficam.
  e.layout().querySelector('[data-layout-none]').click();
  assert.deepEqual(e.heads(),['','Descrição']);assert.equal(table().style.minWidth,'312px');
@@ -4713,7 +4714,7 @@ test('M-115: Layout right before Excel — one box per column in the table order
  // Guardado no navegador; recarregar a página volta igual.
  e.column('cor',true);e.column('special',true);e.column('stock',true);
  const saved=w.localStorage.getItem('erp.produtos2.colunas');
- assert.deepEqual(JSON.parse(saved),Object.fromEntries(['condicao','produto_modelo','cor','code','model','number','category','sale_category','tag','cost_center','special','cost','photo','packaging','stock','certificado','composicao','dimensoes','duimp','formato','garantia'].map(k=>[k,['cor','special','stock'].includes(k)])));
+ assert.deepEqual(JSON.parse(saved),Object.fromEntries(['condicao','produto_modelo','cor','code','model','number','category','sale_category','tag','prioridade','cost_center','special','cost','photo','packaging','stock','certificado','composicao','dimensoes','duimp','formato','garantia'].map(k=>[k,['cor','special','stock'].includes(k)])));
  const again=await listPage({beforeOpen:win=>win.localStorage.setItem('erp.produtos2.colunas',saved)});
  // M-123: a escolha guardada pela chave (special) continua valendo, agora com o nome novo.
  assert.deepEqual(again.heads(),['','Descrição','Cor','Condição de venda','Estoque']);
@@ -4734,7 +4735,7 @@ test('M-115: Layout right before Excel — one box per column in the table order
  assert.deepEqual(guardou.heads(),['','Descrição','Produto modelo','Cor','Código','Custo','Estoque'],'quem já guardou continua com a sua escolha');
  guardou.column('condicao',true);
  assert.deepEqual(guardou.heads(),['','Descrição','Condição','Produto modelo','Cor','Código','Custo','Estoque'],'ligada: logo depois da Descrição');
- assert.deepEqual(Object.keys(JSON.parse(guardou.dom.window.localStorage.getItem('erp.produtos2.colunas'))),['condicao','produto_modelo','cor','code','model','number','category','sale_category','tag','cost_center','special','cost','photo','packaging','stock','certificado','composicao','dimensoes','duimp','formato','garantia']);
+ assert.deepEqual(Object.keys(JSON.parse(guardou.dom.window.localStorage.getItem('erp.produtos2.colunas'))),['condicao','produto_modelo','cor','code','model','number','category','sale_category','tag','prioridade','cost_center','special','cost','photo','packaging','stock','certificado','composicao','dimensoes','duimp','formato','garantia']);
  const ligadaAntes=await listPage({beforeOpen:win=>win.localStorage.setItem('erp.produtos2.colunas',antiga.replace('"condicao":false','"condicao":true'))});
  assert.deepEqual(ligadaAntes.heads(),['','Descrição','Condição','Produto modelo','Cor','Código','Custo','Estoque'],'guardada ligada na ordem antiga: aparece na ordem nova');
  // Abrir e fechar a lista (e o menu Layout) sem mexer em nenhuma caixa não grava nada.
@@ -4754,7 +4755,7 @@ test('M-116: Filtrar in the Layout menu — the request example: Tag .ci keeps d
  const box=e.layout();
  // M-200: o "Filtrar" da Condição vai junto com ela, na 1ª linha (a ordem da tela, não A–Z).
  // M-229: Produto modelo ganha o dele; as seis colunas novas também têm, depois de Estoque.
- assert.deepEqual([...box.querySelectorAll('[data-layout-filter]')].map(b=>[b.closest('[data-layout-row]').dataset.layoutRow,b.textContent]),[['condicao','Filtrar'],['produto_modelo','Filtrar'],['cor','Filtrar'],['category','Filtrar'],['sale_category','Filtrar'],['tag','Filtrar'],['cost_center','Filtrar'],['special','Filtrar'],['cost','Filtrar'],['photo','Filtrar'],['packaging','Filtrar'],['stock','Filtrar'],['certificado','Filtrar'],['composicao','Filtrar'],['dimensoes','Filtrar'],['duimp','Filtrar'],['formato','Filtrar'],['garantia','Filtrar']],'M-138…M-140: Custo, Fotos, Embalagem e Estoque também, na ordem das linhas');
+ assert.deepEqual([...box.querySelectorAll('[data-layout-filter]')].map(b=>[b.closest('[data-layout-row]').dataset.layoutRow,b.textContent]),[['condicao','Filtrar'],['produto_modelo','Filtrar'],['cor','Filtrar'],['category','Filtrar'],['sale_category','Filtrar'],['tag','Filtrar'],['prioridade','Filtrar'],['cost_center','Filtrar'],['special','Filtrar'],['cost','Filtrar'],['photo','Filtrar'],['packaging','Filtrar'],['stock','Filtrar'],['certificado','Filtrar'],['composicao','Filtrar'],['dimensoes','Filtrar'],['duimp','Filtrar'],['formato','Filtrar'],['garantia','Filtrar']],'M-138…M-140: Custo, Fotos, Embalagem e Estoque também, na ordem das linhas');
  assert.ok([...box.querySelectorAll('[data-layout-filter]')].every(b=>b.classList.contains('p2-layout-link')&&b.closest('.p2-layout-row').querySelector('label')));
  // Abre logo abaixo da opção; de novo, recolhe.
  const tag=e.filter('tag');
@@ -4786,7 +4787,7 @@ test('M-116: Filtrar in the Layout menu — the request example: Tag .ci keeps d
  e.number('special','');e.all('tag');
  assert.deepEqual(listed(d),listOrder);assert.equal(e.pager(),'1–6 de 6');
  assert.ok(!d.querySelector('[data-bar-menu=layout]').classList.contains('is-filtered'));
- assert.deepEqual([...e.layout().querySelectorAll('[data-layout-filter]')].map(b=>b.textContent),Array(18).fill('Filtrar'));
+ assert.deepEqual([...e.layout().querySelectorAll('[data-layout-filter]')].map(b=>b.textContent),Array(19).fill('Filtrar'));
 });
 
 test('M-116: each filter by the rules — boxes with "(em branco)", the Condição de venda floor, with the search and the bar',async()=>{
@@ -4833,7 +4834,7 @@ test('M-116: the filters cover the whole list (back to page 1), stay on Atualiza
  // Não vão para o navegador: só a escolha das colunas fica guardada.
  assert.equal(w.localStorage.getItem('erp.produtos2.colunas'),null,'nada guardado: ninguém mexeu nas colunas');
  e.column('tag',true);
- assert.deepEqual(Object.keys(JSON.parse(w.localStorage.getItem('erp.produtos2.colunas'))).length,21);
+ assert.deepEqual(Object.keys(JSON.parse(w.localStorage.getItem('erp.produtos2.colunas'))).length,22);
  assert.ok(Object.values(JSON.parse(w.localStorage.getItem('erp.produtos2.colunas'))).every(v=>typeof v==='boolean'));
  const reloaded=await listPage({products:[...listRows(),...more],beforeOpen:win=>win.localStorage.setItem('erp.produtos2.colunas',w.localStorage.getItem('erp.produtos2.colunas'))});
  assert.equal(reloaded.pager(),'1–100 de 136','recarregar zera os filtros');assert.ok(reloaded.heads().includes('Tag de envio'),'e mantém as colunas');
@@ -4841,7 +4842,7 @@ test('M-116: the filters cover the whole list (back to page 1), stay on Atualiza
 
 test('M-115/M-116: the Excel file is the same with any columns and ignores the Layout filters',async()=>{
  const e=await excelPage(),d=e.document,before=(await e.download()).rows;
- assert.deepEqual(before[0],['Código','Descrição','Cor','Condição','Categoria','Tag','Situação','Preço','Estoque','Nome no Bling','Produto modelo','Modelo do certificado','Modelo China','Cor China']);
+ assert.deepEqual(before[0],['Código','Descrição','Cor','Condição','Categoria','Tag','Prioridade','Situação','Preço','Estoque','Nome no Bling','Produto modelo','Modelo do certificado','Modelo China','Cor China']);
  d.querySelector('[data-bar-menu=layout]').click();d.querySelector('[data-bar-menu-box=layout] [data-layout-all]').click();
  d.querySelector('[data-bar-menu-box=layout] [data-layout-filter=tag]').click();d.querySelector('[data-layout-filter-none=tag]').click();
  assert.deepEqual(listed(d),[],'nenhum produto na tela');
@@ -4918,7 +4919,7 @@ test('M-127/M-200: "Condição" in the Layout — first and on at first (M-200),
  // (o Modelo também é do padrão desde 30/11/2026). M-212: + Produto modelo antes da Cor; Modelo do certificado.
  assert.deepEqual(e.heads(),['','Descrição','Condição','Produto modelo','Cor','Código','Modelo do certificado','Custo','Estoque'],'quem nunca mexeu no Layout vê a Condição logo depois da Descrição');
  assert.deepEqual([...e.layout().querySelectorAll('[data-layout-column]')].map(i=>[i.dataset.layoutColumn,i.closest('label').textContent]),[
-  ['condicao','Condição'],['produto_modelo','Produto modelo'],['cor','Cor'],['code','Código (SKU)'],['model','Modelo do certificado'],['number','Número'],['category','Categoria'],['sale_category','Categoria de venda'],['tag','Tag de envio'],
+  ['condicao','Condição'],['produto_modelo','Produto modelo'],['cor','Cor'],['code','Código (SKU)'],['model','Modelo do certificado'],['number','Número'],['category','Categoria'],['sale_category','Categoria de venda'],['tag','Tag de envio'],['prioridade','Prioridade'],
   ['cost_center','Centro de custo'],['special','Condição de venda'],['cost','Custo'],['photo','Fotos'],['packaging','Embalagem'],['stock','Estoque'],
   ['certificado','Certificado'],['composicao','Composição'],['dimensoes','Dimensões'],['duimp','DUIMP'],['formato','Formato'],['garantia','Garantia']],
   'Condição na 1ª linha (M-200); Fotos no lugar de Foto (a chave photo continua)');
@@ -4973,7 +4974,7 @@ test('M-127: a choice saved with "Margem mínima" just stops showing it — the 
  e.column('model',true);
  const saved=JSON.parse(e.dom.window.localStorage.getItem('erp.produtos2.colunas'));
  assert.equal('min_margin' in saved,false);assert.equal(saved.model,true);assert.equal(saved.special,true);assert.equal(saved.condicao,true);assert.equal(saved.produto_modelo,true);
- assert.equal(Object.keys(saved).length,21);
+ assert.equal(Object.keys(saved).length,22);
 });
 
 test('M-128: Fotos and Embalagem show a short selo with the count ("3 fotos", "2 vídeos", "3 arquivos") or "—" in grey without a file',async()=>{
@@ -5052,7 +5053,7 @@ test('M-128: with the ERP opened at /erp (outside the frame) the selo shows the 
 // exemplos dos pedidos. Os filtros que já existiam (M-116/M-127) ficam como eram.
 // M-200: a Condição é a 1ª linha (e a 1ª coluna depois da Descrição).
 // M-229: + Certificado, Composição, Dimensões, DUIMP, Formato e Garantia, depois de Estoque.
-const layoutRowsOrder=['condicao','produto_modelo','cor','code','model','number','category','sale_category','tag','cost_center','special','cost','photo','packaging','stock','certificado','composicao','dimensoes','duimp','formato','garantia'];
+const layoutRowsOrder=['condicao','produto_modelo','cor','code','model','number','category','sale_category','tag','prioridade','cost_center','special','cost','photo','packaging','stock','certificado','composicao','dimensoes','duimp','formato','garantia'];
 test('M-138: Filtrar on Fotos and Embalagem — two fixed boxes each, video only is "Sem fotos", with the columns off, together with the others',async()=>{
  const e=await m128Page(),d=e.document;
  assert.deepEqual(e.heads(),['','Descrição','Condição','Produto modelo','Cor','Código','Modelo do certificado','Custo','Estoque'],'as duas colunas escondidas, como no padrão');
@@ -5895,17 +5896,17 @@ test('Título limpo: the bar search still finds by the full name and now by the 
 test('Título limpo: the Excel has the clean Descrição plus Cor, Condição and "Nome no Bling", whatever the Layout shows',async()=>{
  const e=await excelPage(await tituloPage());
  let file=await e.download();
- assert.deepEqual(file.rows[0],['Código','Descrição','Cor','Condição','Categoria','Tag','Situação','Preço','Estoque','Nome no Bling','Produto modelo','Modelo do certificado','Modelo China','Cor China']);
+ assert.deepEqual(file.rows[0],['Código','Descrição','Cor','Condição','Categoria','Tag','Prioridade','Situação','Preço','Estoque','Nome no Bling','Produto modelo','Modelo do certificado','Modelo China','Cor China']);
  assert.deepEqual(file.rows.slice(1).map(r=>r[0]),tlTodos.map(c=>c[0]),'a lista inteira, na ordem da tela');
  const linha=sku=>file.rows.find(r=>r[0]===sku);
  for(const [sku,nome,cor,condicoes,esperado] of tlTodos){
   const r=linha(sku);
-  assert.deepEqual([r[1],r[2],r[3],r[9]],[esperado,cor||null,condicoes.join(', ')||null,nome],sku);
+  assert.deepEqual([r[1],r[2],r[3],r[10]],[esperado,cor||null,condicoes.join(', ')||null,nome],sku);
  }
  // Tag de envio pela Condição (30/11/2026): sem tag no código, o Avulso + Salvado sai com "salvado" na coluna Tag.
- assert.deepEqual(linha('z3001'),['z3001','Mala Lisa M2 tamanho 20 (DT - DTLG014 - DT14)','Cinza Escuro','Avulso, Salvado',null,'salvado','Ativo',1,5,tlMala]);
- assert.deepEqual(linha('dg120.sp'),['dg120.sp','Uranyx A18 Pro Max - S5 Edition 16.128','Laranja',null,null,'.sp','Ativo',1,5,'Uranyx A18 Pro Max - S5 Edition 16.128 - Laranja']);
- assert.deepEqual(linha('x.semresp'),['x.semresp','Sem resposta - Preto AVULSO',null,null,null,null,'Ativo',1,5,'Sem resposta - Preto AVULSO'],'sem resposta do DaVinci: o nome inteiro e as duas colunas vazias');
+ assert.deepEqual(linha('z3001'),['z3001','Mala Lisa M2 tamanho 20 (DT - DTLG014 - DT14)','Cinza Escuro','Avulso, Salvado',null,'salvado',null,'Ativo',1,5,tlMala]);
+ assert.deepEqual(linha('dg120.sp'),['dg120.sp','Uranyx A18 Pro Max - S5 Edition 16.128','Laranja',null,null,'.sp',null,'Ativo',1,5,'Uranyx A18 Pro Max - S5 Edition 16.128 - Laranja']);
+ assert.deepEqual(linha('x.semresp'),['x.semresp','Sem resposta - Preto AVULSO',null,null,null,null,null,'Ativo',1,5,'Sem resposta - Preto AVULSO'],'sem resposta do DaVinci: o nome inteiro e as duas colunas vazias');
  // As colunas do arquivo não dependem do Layout: sem a Cor e sem a Condição na tela, o arquivo é o mesmo.
  const antes=file.rows;
  e.column('cor',false);e.column('condicao',false);
@@ -5953,7 +5954,7 @@ test('Título limpo: a two-colour title after the dash shows whole in the list a
   assert.equal(e.text(sku,'cor'),cor,sku);
  }
  const file=await e.download();
- assert.deepEqual(file.rows.slice(1).map(r=>[r[0],r[1],r[2],r[3],r[9]]),tlDuasCores.map(([sku,nome,cor,condicoes,esperado])=>[sku,esperado,cor,condicoes.join(', ')||null,nome]));
+ assert.deepEqual(file.rows.slice(1).map(r=>[r[0],r[1],r[2],r[3],r[10]]),tlDuasCores.map(([sku,nome,cor,condicoes,esperado])=>[sku,esperado,cor,condicoes.join(', ')||null,nome]));
 });
 
 // Revisão de 30/11, achado 1: a cor só sai da Descrição com a coluna Cor À VISTA. Com ela desligada no
@@ -6082,7 +6083,7 @@ test('Título limpo: the Cor column saved off in this browser — three colours 
  e.column('cor',false);
  assert.deepEqual(casos.map(c=>nome(c[0])),casos.map(c=>c[1]));
  const file=await (await excelPage(e)).download();
- assert.deepEqual(file.rows.slice(1).map(r=>[r[0],r[1],r[2],r[3],r[9]]),casos.map(c=>[c[0],c[4],c[2],c[3].join(', ')||null,c[1]]));
+ assert.deepEqual(file.rows.slice(1).map(r=>[r[0],r[1],r[2],r[3],r[10]]),casos.map(c=>[c[0],c[4],c[2],c[3].join(', ')||null,c[1]]));
 });
 
 // Modelo da mala (30/11/2026): a mala traz tudo no nome — "Mala Lisa M2 tamanho 18 - Roxa (DT - DTLG014 -
@@ -6529,23 +6530,23 @@ test('Modelo da mala: the bar search still finds the suitcase by the China model
 test('Modelo da mala/M-212: the Excel has Produto modelo, Modelo do certificado, Modelo China and Cor China after "Nome no Bling", and its Descrição leaves what they say',async()=>{
  const e=await excelPage(await modeloPage());
  let file=await e.download();
- assert.deepEqual(file.rows[0],['Código','Descrição','Cor','Condição','Categoria','Tag','Situação','Preço','Estoque','Nome no Bling','Produto modelo','Modelo do certificado','Modelo China','Cor China']);
+ assert.deepEqual(file.rows[0],['Código','Descrição','Cor','Condição','Categoria','Tag','Prioridade','Situação','Preço','Estoque','Nome no Bling','Produto modelo','Modelo do certificado','Modelo China','Cor China']);
  assert.deepEqual(file.rows.slice(1).map(r=>r[0]),mmCasos.map(c=>c[0]));
  const linha=sku=>file.rows.find(r=>r[0]===sku);
  // M-212: "Produto modelo" (col. 11) logo antes de "Modelo do certificado" (col. 12), o que as colunas da
  // lista mostram, vazias no lugar do "—" (como a Tag); Modelo China e Cor China depois.
  for(const [sku,nome,cor,modelo,,china,esperado] of mmCasos)
-  assert.deepEqual([linha(sku)[1],linha(sku)[2],linha(sku)[9],linha(sku)[10]??null,linha(sku)[11]??null,linha(sku)[12]??null,linha(sku)[13]??null],[esperado,cor||null,nome,modelo,mmCertificado[sku]||null,mmTemChina(china)?china.modelo:null,mmTemChina(china)?china.cor:null],sku);
- assert.deepEqual(linha('b002.18'),['b002.18','Mala Lisa M2 tamanho 18','Roxo',null,null,null,'Ativo',1,5,'Mala Lisa M2 tamanho 18 - Roxa (DT - DTLG014 - DT17)','M2 Lisa',null,'DT-LG014','DT17']);
- assert.deepEqual(linha('b111.24').slice(9),[mmNomeOnda,'P7 Onda',null,'ppb810','grey blue'],'como a Importação guarda');
- assert.deepEqual(linha('bp001'),['bp001','Mochila','Bege',null,null,null,'Ativo',1,5,'Mochila - Bege',null,null,'mochila','bege'],'sem modelo: as duas colunas vazias');
- assert.deepEqual(linha('dg115.ci'),['dg115.ci','Uranyx A17 Pro Max 12.128','Vermelho',null,null,'.ci','Ativo',1,5,'Uranyx A17 Pro Max 12.128 - Vermelho',null,'USM003'],'celular: só o Modelo do certificado, o que a coluna da lista mostra');
- assert.deepEqual(linha('x.semresp').slice(10),[],'sem resposta do DaVinci: sem Produto modelo e sem o ABS da linha no Modelo do certificado');
- assert.deepEqual(linha('a075'),['a075','Chaveiro Poofy',null,null,null,null,'Ativo',1,5,'Chaveiro Poofy'],'acessório: as quatro vazias');
- assert.match(file.files['xl/worksheets/sheet1.xml'],/<col min="11" max="11" width="20" customWidth="1"\/>/);
- assert.match(file.files['xl/worksheets/sheet1.xml'],/<col min="12" max="12" width="22" customWidth="1"\/>/);
- assert.match(file.files['xl/worksheets/sheet1.xml'],/<col min="14" max="14" width="16" customWidth="1"\/>/);
- assert.match(file.files['xl/worksheets/sheet1.xml'],/<c r="H2" s="2"><v>1<\/v><\/c>/,'o formato de dinheiro continua na coluna Preço (H)');
+  assert.deepEqual([linha(sku)[1],linha(sku)[2],linha(sku)[10],linha(sku)[11]??null,linha(sku)[12]??null,linha(sku)[13]??null,linha(sku)[14]??null],[esperado,cor||null,nome,modelo,mmCertificado[sku]||null,mmTemChina(china)?china.modelo:null,mmTemChina(china)?china.cor:null],sku);
+ assert.deepEqual(linha('b002.18'),['b002.18','Mala Lisa M2 tamanho 18','Roxo',null,null,null,null,'Ativo',1,5,'Mala Lisa M2 tamanho 18 - Roxa (DT - DTLG014 - DT17)','M2 Lisa',null,'DT-LG014','DT17']);
+ assert.deepEqual(linha('b111.24').slice(10),[mmNomeOnda,'P7 Onda',null,'ppb810','grey blue'],'como a Importação guarda');
+ assert.deepEqual(linha('bp001'),['bp001','Mochila','Bege',null,null,null,null,'Ativo',1,5,'Mochila - Bege',null,null,'mochila','bege'],'sem modelo: as duas colunas vazias');
+ assert.deepEqual(linha('dg115.ci'),['dg115.ci','Uranyx A17 Pro Max 12.128','Vermelho',null,null,'.ci',null,'Ativo',1,5,'Uranyx A17 Pro Max 12.128 - Vermelho',null,'USM003'],'celular: só o Modelo do certificado, o que a coluna da lista mostra');
+ assert.deepEqual(linha('x.semresp').slice(11),[],'sem resposta do DaVinci: sem Produto modelo e sem o ABS da linha no Modelo do certificado');
+ assert.deepEqual(linha('a075'),['a075','Chaveiro Poofy',null,null,null,null,null,'Ativo',1,5,'Chaveiro Poofy'],'acessório: as quatro vazias');
+ assert.match(file.files['xl/worksheets/sheet1.xml'],/<col min="12" max="12" width="20" customWidth="1"\/>/);
+ assert.match(file.files['xl/worksheets/sheet1.xml'],/<col min="13" max="13" width="22" customWidth="1"\/>/);
+ assert.match(file.files['xl/worksheets/sheet1.xml'],/<col min="15" max="15" width="16" customWidth="1"\/>/);
+ assert.match(file.files['xl/worksheets/sheet1.xml'],/<c r="I2" s="2"><v>1<\/v><\/c>/,'o formato de dinheiro continua na coluna Preço (I, depois da Prioridade)');
  // As colunas do arquivo não dependem do Layout: sem as colunas dos modelos e sem a Cor na tela, o mesmo arquivo.
  const antes=file.rows;
  e.column('model',false);e.column('produto_modelo',false);e.column('cor',false);
@@ -6723,10 +6724,10 @@ test('Tag de envio pela Condição: the Excel has "salvado" / "avulso" in the Ta
  // O `only` do excelPage é o do menu Excel; o do Layout (listPage) fica guardado antes.
  const page=await tagCondPage(),filtrarLayout=page.only,e=await excelPage(page);
  let file=await e.download();
- assert.deepEqual(file.rows[0],['Código','Descrição','Cor','Condição','Categoria','Tag','Situação','Preço','Estoque','Nome no Bling','Produto modelo','Modelo do certificado','Modelo China','Cor China']);
+ assert.deepEqual(file.rows[0],['Código','Descrição','Cor','Condição','Categoria','Tag','Prioridade','Situação','Preço','Estoque','Nome no Bling','Produto modelo','Modelo do certificado','Modelo China','Cor China']);
  // A coluna Tag do arquivo: como a da lista, com a célula vazia no lugar do "—" (como sempre foi).
  assert.deepEqual(file.rows.slice(1).map(r=>[r[0],r[5]]),tagCasos.map(c=>[c[0],c[3]==='—'?null:c[3]]));
- assert.deepEqual(file.rows.find(r=>r[0]==='z2817.mala'),['z2817.mala','Mala Lisa M2 tamanho 20 - Cinza',null,'Avulso, Salvado',null,'salvado','Ativo',1,5,'Mala Lisa M2 tamanho 20 - Cinza AVULSO SALVADO']);
+ assert.deepEqual(file.rows.find(r=>r[0]==='z2817.mala'),['z2817.mala','Mala Lisa M2 tamanho 20 - Cinza',null,'Avulso, Salvado',null,'salvado',null,'Ativo',1,5,'Mala Lisa M2 tamanho 20 - Cinza AVULSO SALVADO']);
  assert.deepEqual(file.rows.find(r=>r[0]==='z2819.sa').slice(3,6),['Avulso',null,'.sa']);
  // "Ou escolha o que baixar": a coluna Tag com as mesmas opções do filtro Tags da barra.
  assert.deepEqual([...e.openExcel().querySelectorAll('[data-excel-column=tag] label')].map(l=>l.textContent.trim()),[...tagOficiais,'avulso','salvado','Sem tag']);
@@ -8138,7 +8139,7 @@ test('M-300 itens 1, 2 e 7: Saída ok — na hora, a lista 0 e o painel 54, 54, 
  // A linha é só da tela: o state guarda o do ERP, e a planilha leva o dele.
  assert.equal(c.win.__erp("productAvailable(state.products.find(p=>p.sku==='mala.sucata'))"),54);
  const x=await excelPage(c),file=await x.download();
- assert.equal(String(file.rows.find(r=>r[0]==='mala.sucata')[8]),'54','fora do Excel');
+ assert.equal(String(file.rows.find(r=>r[0]==='mala.sucata')[file.rows[0].indexOf('Estoque')]),'54','fora do Excel');
  // Uma por Idempotency-Key, guardada na sessão.
  const key=c.called('/api/estoque/saidas')[0].headers['Idempotency-Key'];
  assert.deepEqual(Object.keys(c.saved().entries),[key]);
@@ -8512,6 +8513,367 @@ test('M-300 item 6: a janela da Saída mostra o disponível ao vivo ("…" lendo
  assert.equal(info('p2-saida'),'mala.sucata · disponível 54','6 s: o do painel');
  slow.resolve();await tick(10);assert.equal(info('p2-saida'),'mala.sucata · disponível 54','a atrasada não vale');
  c.win.setTimeout=orig;
+});
+
+// M-294 (02/12/2026): a Prioridade do produto — no cadastro (grupo VENDA, logo depois da Tag de envio) e na
+// lista (coluna do Layout com "Filtrar", e o Excel). O DaVinci de mentira faz o que a M-292 combinou: GET
+// /api/produto-regras/{sku} com prioridade_estoque ("sp", sem o ponto) e prioridade_opcoes (as OUTRAS tags de
+// venda do número); PUT só com prioridade_estoque, guardada pelo número sem a tag; POST /lista com
+// prioridade_estoque em cada código (null no kit, no inativo e no produto da própria tag). Nada sai daqui.
+const tagM294=sku=>{const s=String(sku).toLowerCase();return s.includes('+')?null:['.ci','.pi','.ra','.sa','.sp'].find(t=>s.length>t.length&&s.endsWith(t))||null;};
+const produtoM294=(sku,extra={})=>fullProduct({sku,name:`Uranyx ${sku}`,category:{version:1,id:'c3',path:[{name:'Celular'}]},price_table:null,...extra});
+const regrasM294=(sku,extra={})=>({...regrasVazias,sku,sku_base:String(sku).split('+').map(p=>p.replace(/\.(cd|ci|pi|ra|sa|sp|us)$/,'')).join('+'),centro_custo_id:null,centro_custo:null,centro_custo_herdado:{id:'CEL',nome:'Celular'},centro_custo_origem:'da categoria Celular',linha:null,cor_id:null,cor:null,prioridade_estoque:null,prioridade_opcoes:[],...extra});
+const opcaoM294=(tag,sku,estoque,ativo=true)=>({tag,sku,estoque,ativo});
+// A ordem de VENDA com a Prioridade e o NCM da M-276 (entre Condição de venda e DUIMP padrão): 10 caixas
+// (03/12/2026, no merge). Perder a Prioridade (ou pôr o NCM em outro lugar) falha aqui; as listas de VENDA
+// dos testes de antes (M-70, M-74, M-122, M-112) e as da M-276 são as mesmas.
+const VENDA_M294=['centro_custo','categoria','categoria_venda','tag_envio','prioridade','condicao','custo','condicao_especial','ncm','duimp_padrao'];
+// O cadastro (menusEditor) com o PUT da prioridade como o servidor: guarda a escolha (sem o ponto) e devolve
+// null no produto da própria tag. `recusa` = a recusa do PUT; `segurar` / `segurarPut` = uma promessa que os
+// GETs / o PUT esperam.
+async function prioridadeEditor(product,rules,{consulta,others}={}){
+  const e=await menusEditor(product,{rules,consulta,others});
+  const inner=e.w.fetch;Object.assign(e,{puts:[],recusa:null,segurar:null,segurarPut:null});
+  e.w.fetch=async(url,options={})=>{
+    const path=String(url).split('?')[0],method=options.method||'GET';
+    if(path.startsWith('/api/produto-regras/')&&path!=='/api/produto-regras/lista'){
+      if(method==='GET'&&e.segurar)await e.segurar;
+      const body=options.body?JSON.parse(options.body):{};
+      if(method==='PUT'&&'prioridade_estoque' in body){
+        e.puts.push({path,body});
+        if(e.segurarPut)await e.segurarPut;
+        if(e.recusa)return {ok:false,status:e.recusa.status,json:async()=>JSON.parse(JSON.stringify(e.recusa.body))};
+        const g=body.prioridade_estoque?String(body.prioridade_estoque).replace(/^\./,'').toLowerCase():null,atual=decodeURIComponent(path.slice('/api/produto-regras/'.length));
+        e.data.prioridade_estoque=g&&tagM294(atual)==='.'+g?null:g;
+      }
+    }
+    return inner(url,options);
+  };
+  e.gets=()=>e.calls.filter(c=>c.method==='GET'&&c.path.startsWith('/api/produto-regras/')).length;
+  // [tag, o texto da direita, marcada, desligada]
+  e.tags=()=>[...e.cell('prioridade').querySelectorAll('[data-p2-menu-opcao]')].map(i=>[i.closest('label').querySelector('span').textContent,i.closest('label').querySelector('.p2-menu-estoque')?.textContent??null,i.checked,i.disabled]);
+  e.marcarTag=async tag=>{const i=[...e.cell('prioridade').querySelectorAll('[data-p2-menu-opcao]')].find(i=>i.dataset.p2MenuOpcao===tag);assert.ok(i,`opção ${tag}`);i.click();await ticks(10);};
+  return e;
+}
+
+test('M-294: Prioridade right after Tag de envio — the Tag de envio box without the asterisk, ".sp" from the GET, "—" in the product of the tag itself; the menu read again when it opens, A–Z with the stock in grey and the footer',async()=>{
+  const e=await prioridadeEditor(produtoM294('dg054.ci'),regrasM294('dg054.ci',{prioridade_estoque:'sp',prioridade_opcoes:[opcaoM294('.sp','dg054.sp',155)]}));
+  const venda=[...e.document.querySelectorAll('.product-group[data-grupo=venda] .product-group-cells>[data-campo]')].map(c=>c.dataset.campo);
+  assert.deepEqual(venda,VENDA_M294);
+  const cell=e.cell('prioridade');assert.ok(cell.classList.contains('product-head-cell'));
+  assert.equal(cell.querySelector('label.p2-menu-cell').firstChild.textContent,'Prioridade','sem asterisco');
+  const box=e.caixa('prioridade');
+  assert.ok(box.classList.contains('p2-menu-caixa'));assert.equal(box.type,'button');assert.equal(box.name,'','fora do "Salvar produto"');
+  assert.ok(box.querySelector('svg.p2-menu-seta'),'a seta, como a Tag de envio');
+  assert.equal(box.hasAttribute('data-p2-obrigatorio'),false,'não é obrigatório');
+  assert.equal(box.textContent,'.sp');assert.ok(!box.classList.contains('is-herdado'));assert.equal(box.disabled,false);
+  assert.equal(box.title,'O sistema envia primeiro a tag escolhida');
+  // O menu relê o GET agora (o estoque de agora) e mostra as outras tags do número, com o rodapé.
+  const antes=e.gets(),menu=await e.abrir('prioridade');
+  assert.equal(e.gets(),antes+1,'lido ao abrir');
+  assert.equal(menu.getAttribute('data-p2-menu-box'),'prioridade');
+  assert.deepEqual(e.tags(),[['.sp','155 em estoque',true,false]]);
+  const rodape=menu.querySelector('.p2-menu-rodape');
+  assert.equal(rodape.textContent,'Só aparecem as tags que este produto tem. Desmarcar deixa sem prioridade.');
+  assert.equal(rodape,menu.lastElementChild,'no fim do menu');
+  assert.equal(menu.querySelector('input:not([type=checkbox]),textarea'),null);
+  e.caixa('prioridade').click();await ticks();assert.equal(e.document.querySelector('[data-p2-menu-box]'),null,'de novo, fecha');
+  assert.equal(e.puts.length,0,'abrir não grava');
+  // dg054.sp: a .sp é a dele, então "—" (o DaVinci devolve null) e o menu com a .ci.
+  const sp=await prioridadeEditor(produtoM294('dg054.sp'),regrasM294('dg054.sp',{prioridade_estoque:null,prioridade_opcoes:[opcaoM294('.ci','dg054.ci',117)]}));
+  assert.equal(sp.caixa('prioridade').textContent,'—');assert.ok(sp.caixa('prioridade').classList.contains('is-herdado'),'em cinza, como a Tag de envio sem tag');
+  assert.equal(sp.caixa('prioridade').disabled,false);
+  await sp.abrir('prioridade');assert.deepEqual(sp.tags(),[['.ci','117 em estoque',false,false]]);
+});
+
+test('M-294: mark, swap and unmark — saved at once with only prioridade_estoque, for the whole number; stock 0 can be marked, thousands with a dot, A–Z',async()=>{
+  const e=await prioridadeEditor(produtoM294('a001.pi'),regrasM294('a001.pi',{prioridade_opcoes:[opcaoM294('.sp','a001.sp',1227),opcaoM294('.ci','a001.ci',0),opcaoM294('.ra','a001.ra',8)]}));
+  assert.equal(e.caixa('prioridade').textContent,'—');
+  await e.abrir('prioridade');
+  assert.deepEqual(e.tags(),[['.ci','0 em estoque',false,false],['.ra','8 em estoque',false,false],['.sp','1.227 em estoque',false,false]],'A–Z, com 0 também marcável e milhar com ponto');
+  await e.marcarTag('.ci');
+  assert.deepEqual(e.puts,[{path:'/api/produto-regras/a001.pi',body:{prioridade_estoque:'ci'}}],'só a chave dela, sem o ponto');
+  const put=e.calls.find(c=>c.method==='PUT');assert.equal(put.credentials,'same-origin');assert.equal(put.url,'/api/produto-regras/a001.pi?categoria=Celular');
+  assert.equal(e.caixa('prioridade').textContent,'.ci');assert.equal(e.document.querySelector('[data-p2-menu-box]'),null,'fecha depois de gravar');
+  assert.equal(e.notice(),'Prioridade de a001: .ci.');assert.ok(!e.document.getElementById('notice').classList.contains('error'));
+  // Marcar outra troca (escolha única).
+  await e.abrir('prioridade');assert.deepEqual(e.tags().map(t=>[t[0],t[2]]),[['.ci',true],['.ra',false],['.sp',false]]);
+  // Enquanto grava, a caixa já mostra a escolhida e o menu diz "Gravando…".
+  let solta;e.segurarPut=new Promise(r=>{solta=r;});
+  e.cell('prioridade').querySelector('[data-p2-menu-opcao=".sp"]').click();await ticks();
+  assert.equal(e.caixa('prioridade').textContent,'.sp');assert.equal(e.caixa('prioridade').getAttribute('aria-busy'),null);
+  assert.match(e.cell('prioridade').querySelector('[data-p2-menu-box]').textContent,/Gravando…/);
+  assert.ok([...e.cell('prioridade').querySelectorAll('[data-p2-menu-opcao]')].every(i=>i.disabled),'as caixinhas travam enquanto grava');
+  e.segurarPut=null;solta();await ticks(10);
+  assert.deepEqual(e.puts.at(-1).body,{prioridade_estoque:'sp'});assert.equal(e.caixa('prioridade').textContent,'.sp');assert.equal(e.notice(),'Prioridade de a001: .sp.');
+  // Desmarcar a marcada: sem prioridade.
+  await e.abrir('prioridade');await e.marcarTag('.sp');
+  assert.deepEqual(e.puts.at(-1).body,{prioridade_estoque:null});
+  assert.equal(e.caixa('prioridade').textContent,'—');assert.ok(e.caixa('prioridade').classList.contains('is-herdado'));
+  assert.equal(e.notice(),'a001 ficou sem prioridade.');
+  assert.equal(e.puts.length,3);assert.equal(e.requests.length,0,'nada no ERP');
+});
+
+test('M-294: a tag kept without an active product shows only the tag, to be unmarked; an inactive one not marked cannot be chosen',async()=>{
+  const e=await prioridadeEditor(produtoM294('dg054.ci'),regrasM294('dg054.ci',{prioridade_estoque:'ra',prioridade_opcoes:[opcaoM294('.sp','dg054.sp',155),opcaoM294('.ra','dg054.ra',null,false)]}));
+  assert.equal(e.caixa('prioridade').textContent,'.ra');
+  await e.abrir('prioridade');
+  assert.deepEqual(e.tags(),[['.ra',null,true,false],['.sp','155 em estoque',false,false]],'a .ra só com a tag, marcada, para desmarcar');
+  await e.marcarTag('.ra');
+  assert.deepEqual(e.puts.map(p=>p.body),[{prioridade_estoque:null}]);assert.equal(e.caixa('prioridade').textContent,'—');
+  const outra=await prioridadeEditor(produtoM294('dg054.ci'),regrasM294('dg054.ci',{prioridade_estoque:'sp',prioridade_opcoes:[opcaoM294('.sp','dg054.sp',155),opcaoM294('.ra','dg054.ra',null,false)]}));
+  await outra.abrir('prioridade');
+  assert.deepEqual(outra.tags(),[['.ra',null,false,true],['.sp','155 em estoque',true,false]]);
+  assert.ok(outra.cell('prioridade').querySelector('[data-p2-menu-opcao=".ra"]').closest('label').classList.contains('is-info'));
+});
+
+test('M-294: locked (grey, "—", the hint) with no options — kit, simple without another sales tag, .cd; who is not admin sees the value locked; not read or an older DaVinci: locked like the neighbours, without error',async()=>{
+  const trava='Só produto simples com o mesmo número em outra tag';
+  for(const [sku,kind] of [['dg010.pi+a020.pi','kit'],['z2826','simple'],['a019.cd','simple']]){
+    const e=await prioridadeEditor(produtoM294(sku,{kind}),regrasM294(sku,{prioridade_estoque:null,prioridade_opcoes:[]}));
+    const box=e.caixa('prioridade');
+    assert.equal(box.textContent,'—',sku);assert.ok(box.disabled,sku);assert.ok(box.classList.contains('is-herdado'));
+    assert.equal(box.title,trava,sku);
+    const antes=e.gets();box.click();await ticks();
+    assert.equal(e.document.querySelector('[data-p2-menu-box]'),null,`${sku}: não abre`);assert.equal(e.gets(),antes);
+  }
+  // Quem não é administrador: vê a tag, travada, com a dica e o "Só o administrador altera.".
+  const leitor=await prioridadeEditor(produtoM294('dg054.ci'),regrasM294('dg054.ci',{pode_editar:false,prioridade_estoque:'sp',prioridade_opcoes:[opcaoM294('.sp','dg054.sp',155)]}));
+  assert.equal(leitor.caixa('prioridade').textContent,'.sp');assert.ok(leitor.caixa('prioridade').disabled);
+  assert.equal(leitor.caixa('prioridade').title,'O sistema envia primeiro a tag escolhida\nSó o administrador altera.');
+  // Sem ler do DaVinci: travada como as vizinhas, sem aviso de erro.
+  const fora=await menusEditor(produtoM294('dg054.ci'),{rules:regrasM294('dg054.ci'),status:503});
+  assert.equal(fora.caixa('prioridade').textContent,'—');assert.ok(fora.caixa('prioridade').disabled);
+  assert.equal(fora.caixa('prioridade').title,fora.caixa('cor').title.split('\n').at(-1),'a mesma trava da Cor');
+  assert.equal(fora.document.getElementById('notice').classList.contains('error'),false);
+  // DaVinci de antes (GET sem os dois campos): travada, sem dica e sem erro.
+  const velho=regrasM294('dg054.ci');delete velho.prioridade_estoque;delete velho.prioridade_opcoes;
+  const antigo=await prioridadeEditor(produtoM294('dg054.ci'),velho);
+  assert.equal(antigo.caixa('prioridade').textContent,'—');assert.ok(antigo.caixa('prioridade').disabled);assert.equal(antigo.caixa('prioridade').title,'');
+  assert.equal(antigo.document.getElementById('notice').classList.contains('error'),false);
+});
+
+test('M-294: works in modo Consulta; a refusal shows the DaVinci message and the box goes back',async()=>{
+  const e=await prioridadeEditor(produtoM294('dg054.ci'),regrasM294('dg054.ci',{prioridade_estoque:'sp',prioridade_opcoes:[opcaoM294('.sp','dg054.sp',155),opcaoM294('.ra','dg054.ra',3)]}),{consulta:{active:true}});
+  assert.ok(e.document.querySelector('#product-edit-form.read-only'));assert.equal(e.caixa('prioridade').disabled,false);
+  e.recusa={status:400,body:{detail:{code:'prioridade_sem_produto',message:'Não há dg054.ra ativo no Estoque.'}}};
+  await e.abrir('prioridade');await e.marcarTag('.ra');
+  assert.deepEqual(e.puts.map(p=>p.body),[{prioridade_estoque:'ra'}]);
+  assert.equal(e.notice(),'Não há dg054.ra ativo no Estoque.');assert.ok(e.document.getElementById('notice').classList.contains('error'));
+  assert.equal(e.caixa('prioridade').textContent,'.sp','a caixa volta ao que era');assert.equal(e.document.querySelector('[data-p2-menu-box]'),null);
+  // Sem recusa, grava no modo Consulta (rota do DaVinci).
+  e.recusa=null;await e.abrir('prioridade');await e.marcarTag('.ra');
+  assert.equal(e.caixa('prioridade').textContent,'.ra');assert.equal(e.notice(),'Prioridade de dg054: .ra.');
+});
+
+test('M-294: a late answer — the menu closed (or another product opened) while the options were read stays closed and touches nothing',async()=>{
+  const a=produtoM294('dg054.ci'),b=produtoM294('dg115.ci');
+  const e=await prioridadeEditor(a,regrasM294('dg054.ci',{prioridade_estoque:'sp',prioridade_opcoes:[opcaoM294('.sp','dg054.sp',155)]}),{others:[b]});
+  let solta;e.segurar=new Promise(r=>{solta=r;});
+  e.caixa('prioridade').click();await ticks();
+  assert.match(e.cell('prioridade').querySelector('[data-p2-menu-box]').textContent,/Carregando/);
+  e.document.body.click();await ticks();assert.equal(e.document.querySelector('[data-p2-menu-box]'),null,'clique fora fecha');
+  solta();await ticks(10);
+  assert.equal(e.document.querySelector('[data-p2-menu-box]'),null,'a resposta atrasada não reabre');assert.equal(e.puts.length,0);
+  assert.equal(e.caixa('prioridade').textContent,'.sp');
+  // Abriu outro produto com a leitura do menu ainda pendente: o menu não abre nele.
+  e.segurar=new Promise(r=>{solta=r;});
+  e.caixa('prioridade').click();await ticks();
+  e.document.getElementById('product-edit-cancel').click();await ticks();
+  e.document.querySelector('[data-edit-product="dg115.ci"]').click();await ticks();
+  assert.equal(e.caixa('prioridade').textContent,'…','o outro produto ainda lendo: travada, com "…"');assert.ok(e.caixa('prioridade').disabled);
+  solta();await ticks(10);
+  assert.equal(e.document.querySelector('[data-p2-menu-box]'),null);assert.equal(e.puts.length,0);
+  assert.equal(e.document.querySelector('[data-campo=codigo] input').value,'dg115.ci');
+});
+
+// A lista: o número guarda a prioridade (dg052, dg053, dg054 e dg115 com .sp, como no exemplo), um kit, um
+// inativo, a z2826 sem tag (ignorada pelo DaVinci: sem resposta) e o dg010 sem prioridade.
+const lpM294=(sku,stock,extra={})=>lp(sku,`Uranyx ${sku}`,{balances:[{depot:'geral',physical:String(stock),reserved:'0',available:String(stock)}],...extra});
+const rowsM294=()=>[
+ lpM294('dg052.ci',4,{position:20}),lpM294('dg052.sp',2,{position:19}),lpM294('dg053.ci',40,{position:18}),lpM294('dg053.sp',0,{position:17}),
+ lpM294('dg054.ci',117,{position:16}),lpM294('dg054.sp',155,{position:15}),lpM294('dg115.ci',9,{position:14}),lpM294('dg115.sp',30,{position:13}),
+ lpM294('dg010.pi',26,{position:12}),lpM294('dg010.sp',16,{position:11}),
+ lp('dg010.pi+a020.pi','Uranyx F105 + Óculos',{kind:'kit',position:10,components:[{sku:'dg010.pi',quantity:'1'},{sku:'a020.pi',quantity:'1'}]}),
+ lpM294('dg099.ci',0,{position:9,details:{version:1,status:'inactive'}}),lpM294('dg099.sp',1,{position:8}),
+ lpM294('z2826',0,{position:7}),
+];
+const ordemM294=['dg052.ci','dg052.sp','dg053.ci','dg053.sp','dg054.ci','dg054.sp','dg115.ci','dg115.sp','dg010.pi','dg010.sp','dg010.pi+a020.pi','dg099.ci','dg099.sp','z2826'];
+function servidorM294(rows,{semCampo=false}={}){
+ const guardada={dg052:'sp',dg053:'sp',dg054:'sp',dg115:'sp',dg099:'sp'},ativo=p=>(p.details?.status||'active')==='active';
+ const base=sku=>String(sku).split('+').map(p=>p.replace(/\.(cd|ci|pi|ra|sa|sp|us)$/,'')).join('+');
+ const prioridade=sku=>{
+  const p=rows.find(x=>x.sku===sku),t=tagM294(sku);if(!p||!t||!ativo(p))return {prioridade_estoque:null,prioridade_opcoes:[]};
+  const b=base(sku),g=guardada[b]||null;
+  const opcoes=rows.filter(x=>x.sku!==sku&&tagM294(x.sku)&&ativo(x)&&base(x.sku)===b).map(x=>({tag:tagM294(x.sku),sku:x.sku,estoque:Number(x.balances[0].available),ativo:true}));
+  return {prioridade_estoque:g&&'.'+g!==t&&opcoes.length?g:null,prioridade_opcoes:opcoes};
+ };
+ const s={guardada,lists:[],puts:[],listStatus:200,routes:{
+  '/api/produto-regras/lista':body=>{
+   s.lists.push(body);if(s.listStatus!==200)return {status:s.listStatus,body:{}};
+   const vale=body.produtos.filter(i=>i.sku!=='z2826');
+   return {body:{produtos:Object.fromEntries(vale.map(i=>[i.sku,{sku_base:base(i.sku),cor:null,condicao_nomes:[],...(semCampo?{}:{prioridade_estoque:prioridade(i.sku).prioridade_estoque})}])),ignorados:['z2826'],pode_editar:true}};
+  },
+  '/api/produto-regras/*':(body,call)=>{
+   const sku=decodeURIComponent(call.path.slice('/api/produto-regras/'.length));
+   if(call.method==='PUT'){s.puts.push([sku,body]);if('prioridade_estoque' in body)guardada[base(sku)]=body.prioridade_estoque||null;}
+   return {body:regrasM294(sku,prioridade(sku))};
+  },
+  '/api/pricing/*':{status:404,body:{}},
+ }};
+ return s;
+}
+async function prioridadeLista({semCampo=false,listStatus=200}={}){
+ const rows=rowsM294(),s=servidorM294(rows,{semCampo});s.listStatus=listStatus;
+ const e=await listPage({products:rows,categories:[],routes:s.routes});
+ e.s=s;e.textos=key=>ordemM294.map(sku=>e.text(sku,key));
+ return e;
+}
+
+test('M-294: Prioridade in the Layout after Tag de envio, off for everyone at first, 84px and centred — ".sp", "—" (kit, inactive, the tag itself) and empty without an answer',async()=>{
+ const e=await prioridadeLista(),d=e.document;
+ assert.ok(!e.heads().includes('Prioridade'),'começa desligada');
+ const rows=[...e.layout().querySelectorAll('[data-layout-row]')].map(r=>r.dataset.layoutRow);
+ assert.equal(rows[rows.indexOf('tag')+1],'prioridade','logo depois da Tag de envio');
+ assert.equal(e.layout().querySelector('[data-layout-column=prioridade]').closest('label').textContent,'Prioridade');
+ assert.equal(e.layout().querySelector('[data-layout-column=prioridade]').checked,false);
+ assert.equal(e.link('prioridade').textContent,'Filtrar');
+ e.column('tag',true);e.column('prioridade',true);
+ const heads=e.heads();assert.equal(heads[heads.indexOf('Tag de envio')+1],'Prioridade');
+ assert.ok(d.querySelector('.product-list col.p2-col-prioridade'));
+ assert.ok(e.cell('dg054.ci','prioridade').classList.contains('p2-num'),'centralizada');
+ assert.deepEqual(e.textos('prioridade'),['.sp','—','.sp','—','.sp','—','.sp','—','—','—','—','—','—','']);
+ assert.equal(e.cell('dg054.ci','prioridade').title,'.sp');assert.equal(e.cell('dg054.ci','prioridade').querySelector('button,a,input'),null,'só o texto');
+ assert.equal(d.querySelector('.product-list table.p2-list').style.minWidth,`${32+280+[110,130,90,130,156,90,84,110,110].reduce((a,b)=>a+b,0)}px`,'84px na conta da largura');
+ // DaVinci de antes (a lista sem o campo) e sem resposta: tudo vazio.
+ for(const opcoes of [{semCampo:true},{listStatus:503}]){
+  const v=await prioridadeLista(opcoes);v.column('prioridade',true);
+  assert.deepEqual(v.textos('prioridade'),ordemM294.map(()=>''),JSON.stringify(opcoes));
+ }
+});
+
+test('M-294: Filtrar on Prioridade — "Com prioridade" with the sales tags inside, "Sem prioridade" and "(em branco)"; only .sp keeps dg052.ci, dg053.ci, dg054.ci and dg115.ci; the Layout lights up',async()=>{
+ const e=await prioridadeLista(),d=e.document;
+ const box=e.filter('prioridade');
+ assert.deepEqual([...box.querySelectorAll(':scope>.catalog-bar-menu-head button')].map(b=>b.textContent),['Marcar todas','Limpar']);
+ const linhas=()=>[...e.filter('prioridade').querySelectorAll('.p2-layout-values>label')].map(l=>[l.textContent,l.querySelector('input').checked,l.classList.contains('p2-layout-sub')]);
+ // As tags de venda que o Estoque tem (.ci, .pi, .sp; a .cd e as que nenhum produto tem, não), A–Z, dentro de "Com prioridade".
+ assert.deepEqual(linhas(),[['Com prioridade',true,false],['.ci',true,true],['.pi',true,true],['.sp',true,true],['Sem prioridade',true,false],['(em branco)',true,false]]);
+ e.only('prioridade',['.sp']);
+ assert.deepEqual(listed(d),['dg052.ci','dg053.ci','dg054.ci','dg115.ci'],'o exemplo do pedido');
+ assert.equal(e.link('prioridade').textContent,'Filtro ligado');assert.ok(d.querySelector('[data-bar-menu=layout]').classList.contains('is-filtered'));
+ assert.deepEqual(linhas()[0],['Com prioridade',true,false],'com uma tag marcada, fica marcada');
+ // "Com prioridade" desmarca todas as tags; de novo, marca todas.
+ e.change(e.filter('prioridade').querySelector('[data-layout-prioridade-com]'),false);
+ assert.deepEqual(linhas().slice(0,4).map(l=>l[1]),[false,false,false,false]);assert.deepEqual(listed(d),[]);
+ e.change(e.filter('prioridade').querySelector('[data-layout-prioridade-com]'),true);
+ assert.deepEqual(linhas().map(l=>l[1]),[true,true,true,true,false,false]);
+ assert.deepEqual(listed(d),['dg052.ci','dg053.ci','dg054.ci','dg115.ci']);
+ // "Sem prioridade" = as linhas "—"; "(em branco)" = sem resposta do DaVinci.
+ e.only('prioridade',['Sem prioridade']);
+ assert.deepEqual(listed(d),['dg052.sp','dg053.sp','dg054.sp','dg115.sp','dg010.pi','dg010.sp','dg010.pi+a020.pi','dg099.ci','dg099.sp']);
+ assert.equal(linhas()[0][1],false);
+ e.only('prioridade',['(em branco)']);assert.deepEqual(listed(d),['z2826']);
+ e.all('prioridade');assert.deepEqual(listed(d),ordemM294);
+ assert.equal(e.link('prioridade').textContent,'Filtrar');assert.ok(!d.querySelector('[data-bar-menu=layout]').classList.contains('is-filtered'));
+ // Sem resposta do DaVinci: as tags, "Sem prioridade" e "(em branco)" (todos caem nele).
+ const fora=await prioridadeLista({listStatus:503});
+ assert.deepEqual([...fora.filter('prioridade').querySelectorAll('.p2-layout-values>label')].map(l=>l.textContent),['Com prioridade','.ci','.pi','.sp','Sem prioridade','(em branco)']);
+ fora.only('prioridade',['(em branco)']);assert.deepEqual(listed(fora.document),ordemM294);
+});
+
+test('M-294: marking .ci in dg054.sp swaps the .sp for the whole number — back in the list, dg054.ci is "—" and dg054.sp ".ci"; the Excel has Prioridade after Tag',async()=>{
+ const e=await prioridadeLista(),d=e.document;
+ e.column('prioridade',true);
+ d.querySelector('[data-edit-product="dg054.sp"]').click();await tick(8);
+ const caixa=()=>d.querySelector('[data-campo=prioridade] [data-p2-menu]');
+ assert.equal(caixa().textContent,'—','dg054.sp: a .sp é a dele');
+ caixa().click();await tick(8);
+ assert.deepEqual([...d.querySelectorAll('[data-campo=prioridade] [data-p2-menu-opcao]')].map(i=>i.closest('label').textContent),['.ci117 em estoque']);
+ d.querySelector('[data-campo=prioridade] [data-p2-menu-opcao=".ci"]').click();await tick(10);
+ assert.deepEqual(e.s.puts,[['dg054.sp',{prioridade_estoque:'ci'}]]);
+ assert.equal(caixa().textContent,'.ci');assert.equal(d.getElementById('notice').textContent,'Prioridade de dg054: .ci.');
+ d.getElementById('product-edit-cancel').click();await tick(8);
+ assert.equal(e.s.lists.length,2,'gravou: a lista relê ao voltar');
+ assert.equal(e.text('dg054.ci','prioridade'),'—');assert.equal(e.text('dg054.sp','prioridade'),'.ci');
+ const x=await excelPage(e),file=await x.download();
+ assert.deepEqual(file.rows[0].slice(4,9),['Categoria','Tag','Prioridade','Situação','Preço']);
+ const linha=sku=>file.rows.find(r=>r[0]===sku);
+ assert.deepEqual(['dg054.ci','dg054.sp','dg053.ci','dg010.pi+a020.pi','dg099.ci','z2826'].map(sku=>linha(sku).slice(5,9)),[
+  ['.ci',null,'Ativo',1],['.sp','.ci','Ativo',1],['.ci','.sp','Ativo',1],['.pi',null,'Ativo',1],['.ci',null,'Inativo',1],[null,null,'Ativo',1]],'a tag ou vazia ("—" e sem resposta)');
+ assert.match(file.files['xl/worksheets/sheet1.xml'],/<c r="I2" s="2"><v>1<\/v><\/c>/,'o Preço andou uma coluna, com o formato de dinheiro');
+});
+
+// M-294 (02/12/2026), item 1: a DUIMP padrão em 1 coluna (perdeu a 2ª) corta o texto longo; a dica começa
+// pelo texto inteiro — o guardado ou, em branco, o cinza — e depois vem a de sempre (o mesmo trecho da
+// M-276, item 2: depois do merge, estas dicas não mudam).
+test('M-294: DUIMP padrão in one column — a long DUIMP is cut in the box, so the hint starts with the whole text (the stored or the grey) and then the hint of today',async()=>{
+  const longa='celular importado pela duimp 26BR0001398015-8 e lote 26BR0004444444',herdada=regrasVazias.duimp_herdada,fim='Vale para o código dg053 em todas as tags.';
+  assert.equal(longa.length,67);
+  // Guardada (67 letras): primeiro ela inteira; depois a dica de hoje.
+  const g=await rulesEditor(fullProduct(),{rules:{...regrasVazias,duimp_padrao:longa}});
+  assert.equal(g.input('duimp_padrao').value,longa);
+  assert.equal(g.input('duimp_padrao').title,`${longa}\nEm branco, vai na nota a da categoria de venda: ${herdada}\n${fim}`);
+  // Em branco: o cinza (a da categoria de venda) inteiro primeiro.
+  const c=await rulesEditor(fullProduct());
+  assert.equal(c.input('duimp_padrao').placeholder,herdada);
+  assert.equal(c.input('duimp_padrao').title,`${herdada}\nEm branco, vai na nota a da categoria de venda: ${herdada}\n${fim}`);
+  // Com a da Importação: o guardado primeiro; a da Importação na linha dela, como hoje.
+  const imp='produto importado pela duimp 26BR0001398015-8';
+  const i=await rulesEditor(fullProduct(),{rules:{...regrasVazias,duimp_padrao:longa,duimp_importacao:imp}});
+  assert.equal(i.input('duimp_padrao').title,`${longa}\nEm branco, vai na nota a da categoria de venda: ${herdada}\nEste produto tem DUIMP na Importação, que vai na nota no lugar desta: ${imp}\n${fim}`);
+  // Sem texto nenhum: a dica de hoje, igual.
+  const s=await rulesEditor(fullProduct(),{rules:{...regrasVazias,duimp_herdada:null}});
+  assert.equal(s.input('duimp_padrao').title,`Em branco, a nota não leva DUIMP padrão.\n${fim}`);
+  // Quem não é administrador: o texto e, no fim, "Só o administrador altera.".
+  const v=await rulesEditor(fullProduct(),{rules:{...regrasVazias,duimp_padrao:longa,pode_editar:false}});
+  assert.equal(v.input('duimp_padrao').title,`${longa}\nEm branco, vai na nota a da categoria de venda: ${herdada}\n${fim}\nSó o administrador altera.`);
+  // Sem ler do DaVinci: a dica de sempre, sem texto.
+  const off=await rulesEditor(fullProduct(),{status:502});
+  assert.equal(off.input('duimp_padrao').title,'Não consegui ler do DaVinci agora. Feche e abra o produto de novo.');
+  // Gravou outra: a dica passa a começar por ela; em branco, volta a começar pelo cinza.
+  g.change(g.input('duimp_padrao'),'outra duimp');await ticks();
+  assert.equal(g.input('duimp_padrao').title,`outra duimp\nEm branco, vai na nota a da categoria de venda: ${herdada}\n${fim}`);
+  g.change(g.input('duimp_padrao'),'');await ticks();
+  assert.equal(g.input('duimp_padrao').title,`${herdada}\nEm branco, vai na nota a da categoria de venda: ${herdada}\n${fim}`);
+});
+
+// M-294 (02/12/2026), TESTES "9 e 10 colunas; 1100px": a grade de VENDA com o CSS de verdade. Com o NCM da
+// M-276 (antes da DUIMP padrão) são 10 caixas: a regra :has da 10ª liga --p2-colunas:10, só neste grupo,
+// nenhuma com 2 colunas. Sem a 10ª (o NCM tirado só no teste), as 9 colunas de sempre (--p2-colunas sem
+// valor = 9). Abaixo de 1100px, as regras de 4 por linha (2 abaixo de 620px) põem a grade sem a variável:
+// valem com 9 ou 10. A medida em pixels (1440, 1100, 1099 e 800px) foi conferida num Chrome de verdade em
+// 02/12/2026.
+test('M-294: VENDA grid with the real CSS — the 10 boxes (Prioridade + the NCM of M-276) turn on --p2-colunas:10 only in this group, none with 2; without the 10th, the 9 columns of always; the 4 and 2 per line rules under 1100px do not use it',async()=>{
+  const e=await prioridadeEditor(produtoM294('dg054.ci'),regrasM294('dg054.ci',{prioridade_estoque:'sp',prioridade_opcoes:[opcaoM294('.sp','dg054.sp',155)]}));
+  const d=e.document,w=d.defaultView;withRealCss(d);
+  const SEL='.product-group[data-grupo=venda]>.product-group-cells:has(>[data-campo]:nth-child(10))';
+  const grupo=g=>d.querySelector(`.product-group[data-grupo=${g}]>.product-group-cells`),venda=grupo('venda');
+  const colunas=el=>w.getComputedStyle(el).getPropertyValue('--p2-colunas').trim();
+  const caixas=()=>[...venda.children].filter(c=>c.matches('[data-campo]'));
+  const umaColuna=()=>{for(const c of caixas())assert.ok(['','auto'].includes(w.getComputedStyle(c).gridColumn),`${c.dataset.campo}: uma coluna (a DUIMP padrão perdeu a 2ª)`);};
+  // As 10 caixas do cadastro (a 10ª é a DUIMP padrão, depois do NCM): 10 colunas, só em VENDA.
+  assert.deepEqual(caixas().map(c=>c.dataset.campo),VENDA_M294);
+  assert.equal(venda.matches(SEL),true);assert.equal(colunas(venda),'10');
+  umaColuna();
+  assert.deepEqual([colunas(grupo('certificado')),colunas(grupo('dimensoes'))],['6','4'],'os outros grupos não mudam');
+  // Sem o NCM (só no teste), 9 caixas: a grade de sempre.
+  const ncm=venda.querySelector(':scope>[data-campo=ncm]');assert.ok(ncm,'o NCM da M-276 está em VENDA');ncm.remove();
+  assert.deepEqual(caixas().map(c=>c.dataset.campo),VENDA_M294.filter(c=>c!=='ncm'));
+  assert.equal(venda.matches(SEL),false);
+  assert.equal(colunas(venda),'','9 caixas: a grade de sempre, repeat(var(--p2-colunas,9))');
+  assert.equal(w.getComputedStyle(venda).gridTemplateColumns,'repeat(var(--p2-colunas,9),minmax(0,1fr))');
+  umaColuna();
+  // Abaixo de 1100px e de 620px: 4 e 2 por linha em .product-group-cells, sem a variável; nenhuma regra
+  // dessas larguras mexe em VENDA (a volta da DUIMP a 1 coluna saiu junto com o span 2).
+  const media=[...d.styleSheets].flatMap(s=>[...s.cssRules]).filter(r=>r.media);
+  const regraEm=(largura,sel)=>media.filter(m=>m.media.mediaText.replace(/\s/g,'')===largura).flatMap(m=>[...m.cssRules]).find(r=>(r.selectorText||'').split(',').map(s=>s.trim()).includes(sel));
+  assert.equal(regraEm('(max-width:1099.98px)','.product-group-cells')?.style.getPropertyValue('grid-template-columns'),'repeat(4,minmax(0,1fr))');
+  assert.equal(regraEm('(max-width:619.98px)','.product-group-cells')?.style.getPropertyValue('grid-template-columns'),'repeat(2,minmax(0,1fr))');
+  assert.deepEqual(media.flatMap(m=>[...m.cssRules]).filter(r=>/data-grupo=venda|duimp_padrao/.test(r.selectorText||'')).map(r=>r.selectorText),[]);
+  // O NCM de volta: 10 de novo.
+  venda.insertBefore(ncm,venda.querySelector(':scope>[data-campo=duimp_padrao]'));
+  assert.deepEqual(caixas().map(c=>c.dataset.campo),VENDA_M294);assert.equal(colunas(venda),'10');
 });
 
 test('C1/C9: preço em massa — o mesmo menu repete com o mesmo operation_key e o replay diz que já tinha sido aplicado; menu aberto não vence, menu novo = chave nova',async()=>{

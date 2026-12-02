@@ -201,8 +201,9 @@ function excelDownload(){
  const rows=excelProducts();
  if(!rows.length){message(excelOnlySelected?'Nenhum item marcado na lista.':'Nenhum produto atende a essa escolha.',true);return;}
  const names=catalogCategoryNamesOf(),number=v=>v===null||v===undefined||v===''||!Number.isFinite(Number(v))?null:Number(v);
- const sheet=rows.map(p=>{const c=p2CellsOf(p);return [p.sku,c.titulo,c.cor,c.condicao,names.get(p.category?.id)||'',productFilterKeys(p,'tag',names).filter(t=>t!==CATALOG_NONE).join(' '),productStatusOf(p)==='inactive'?'Inativo':'Ativo',number(p.price),p.kind==='service'?null:number(productAvailable(p)),p.name,c.produto_modelo,c.model,c.china?.modelo||'',c.china?.cor||''];});
- xlsxDownload(`produtos-${localDay()}.xlsx`,xlsxWorkbook('Produtos',['Código','Descrição','Cor','Condição','Categoria','Tag','Situação','Preço','Estoque','Nome no Bling','Produto modelo','Modelo do certificado','Modelo China','Cor China'],sheet,{widths:[18,60,14,16,16,8,10,12,10,60,20,22,16,16],money:[7]}));
+ // M-294 (02/12/2026): "Prioridade" logo depois de "Tag" (a tag, ".sp", ou vazia): o Preço passa à 9ª coluna.
+ const sheet=rows.map(p=>{const c=p2CellsOf(p);return [p.sku,c.titulo,c.cor,c.condicao,names.get(p.category?.id)||'',productFilterKeys(p,'tag',names).filter(t=>t!==CATALOG_NONE).join(' '),c.prioridade===P2_SEM_PRIORIDADE?'':c.prioridade,productStatusOf(p)==='inactive'?'Inativo':'Ativo',number(p.price),p.kind==='service'?null:number(productAvailable(p)),p.name,c.produto_modelo,c.model,c.china?.modelo||'',c.china?.cor||''];});
+ xlsxDownload(`produtos-${localDay()}.xlsx`,xlsxWorkbook('Produtos',['Código','Descrição','Cor','Condição','Categoria','Tag','Prioridade','Situação','Preço','Estoque','Nome no Bling','Produto modelo','Modelo do certificado','Modelo China','Cor China'],sheet,{widths:[18,60,14,16,16,8,10,10,12,10,60,20,22,16,16],money:[8]}));
  closeProductBarMenu();message(`Planilha com ${plural(rows.length,'produto','produtos')} baixada.`);
 }
 
@@ -234,10 +235,12 @@ function excelDownload(){
 // largura que a Modelo tinha, sem "Filtrar") logo antes da Cor: o Produto modelo do produto ("—" sem ele),
 // com o link da China que era da Modelo. Padrão novo: Condição, Produto modelo, Cor, Código, Modelo do
 // certificado, Custo e Estoque.
+// M-294 (02/12/2026): "Prioridade" (chave prioridade, 84px, com "Filtrar") logo depois da Tag de envio,
+// desligada no padrão (fora do p2ListDefault: também para quem já guardou a escolha, que não tem a chave).
 const p2ListColumns=[
  ['condicao','Condição','Condição',110],['produto_modelo','Produto modelo','Produto modelo',130],
  ['cor','Cor','Cor',90],['code','Código (SKU)','Código',130],['model','Modelo do certificado','Modelo do certificado',156],['number','Número','Número',130],
- ['category','Categoria','Categoria',120],['sale_category','Categoria de venda','Categoria de venda',140],['tag','Tag de envio','Tag de envio',90],
+ ['category','Categoria','Categoria',120],['sale_category','Categoria de venda','Categoria de venda',140],['tag','Tag de envio','Tag de envio',90],['prioridade','Prioridade','Prioridade',84],
  ['cost_center','Centro de custo','Centro de custo',110],['special','Condição de venda','Condição de venda',170],
  ['cost','Custo','Custo',110],['photo','Fotos','Fotos',90],['packaging','Embalagem','Embalagem',100],['stock','Estoque','Estoque',110],
  // M-229 (02/12/2026): depois de Estoque, em A–Z, desligadas no padrão (fora do p2ListDefault: também para
@@ -428,7 +431,10 @@ function p2CellsOf(p){
   midias:r?{fotos:p2Count(r.fotos_count),videos:p2Count(r.videos_count),embalagens:p2Count(r.embalagens_count)}:null,
   // M-229: Certificado, Composição, Dimensões, DUIMP, Formato e Garantia.
   ...p2CellsM229(p,r),
+  // M-294: a Prioridade do número (".sp"; "—" sem ela, no kit, no inativo e no produto da própria tag).
+  prioridade:p2PrioridadeCelula(r),
  };
+ c.chaves.prioridade=[c.prioridade];
  // Título limpo (30/11/2026; product-title.js): a Descrição sem a cor e sem AVULSO/SALVADO quando a Cor
  // e a Condição do produto já guardam isso; sem resposta do DaVinci (cor e condições vazias), o nome
  // inteiro. M-200 (30/11/2026): sem selo de Condição ao lado do nome; a Condição é a coluna Condição.
@@ -609,7 +615,8 @@ window.addEventListener('message',e=>{
 // "(em branco)"; no Produto modelo, "Buscar modelo..." só esconde nomes); Certificado (Isento é Sim) e
 // DUIMP com Sim/Não fixas e Formato com Composto/Simples fixas, como Fotos. Garantia e Dimensões têm estado
 // próprio (P2_RANGE_FILTERS): "Maior que" / "Menor que" um número e "Sem garantia" / "Sem preenchimento".
-const P2_CHECK_FILTERS=['cor','category','sale_category','tag','cost_center','condicao','photo','packaging','produto_modelo','certificado','composicao','duimp','formato'],P2_NUMBER_FILTERS=['special','cost'],P2_BAR_FILTERS=['stock'];
+// M-294 (02/12/2026): Prioridade com caixas (p2PrioridadeOptions / p2PrioridadeValores).
+const P2_CHECK_FILTERS=['cor','category','sale_category','tag','cost_center','condicao','photo','packaging','produto_modelo','certificado','composicao','duimp','formato','prioridade'],P2_NUMBER_FILTERS=['special','cost'],P2_BAR_FILTERS=['stock'];
 const P2_MIDIA_FILTERS={photo:['Com fotos','Sem fotos'],packaging:['Com embalagem','Sem embalagem']};
 const P2_FIXED_FILTERS={certificado:['Sim','Não'],duimp:['Sim','Não'],formato:['Composto','Simples']},P2_RANGE_FILTERS=['dimensoes','garantia'];
 const P2_COST_OPS=[['eq','Igual a'],['gt','Maior que'],['lt','Menor que']];
@@ -725,8 +732,33 @@ function p2FilterValues(key){
  const numeric=key==='composicao'||key==='produto_modelo';
  return p2ValuesCache[key]=[...[...seen].sort((a,b)=>a.localeCompare(b,'pt-BR',numeric?{numeric:true}:undefined)),...(blank?['']:[])];
 }
-// As caixas de um filtro do Layout: [valor, texto]. No Estoque, as da barra (M-139).
-const p2FilterOptions=key=>P2_BAR_FILTERS.includes(key)?catalogFilterOptions(key):p2FilterValues(key).map(v=>[v,v===''?'(em branco)':v]);
+// M-294 (02/12/2026): a célula Prioridade, pela prioridade_estoque que o POST /lista devolve em cada código
+// (a do número; null no kit, no inativo e no produto da própria tag): ".sp", ou "—" sem ela. Sem resposta
+// do DaVinci, ou DaVinci de antes (sem o campo): vazia — e "(em branco)" no filtro, como a DUIMP.
+function p2PrioridadeCelula(r){
+ if(!r||typeof r!=='object'||!Object.hasOwn(r,'prioridade_estoque'))return '';
+ return p2PrioridadeTag(r.prioridade_estoque)||P2_SEM_PRIORIDADE;
+}
+// O filtro: "Com prioridade" e, dentro (recuo de 26px), as tags de venda (as de Cadastros › Tag de envio
+// que são de venda — .ci, .pi, .ra, .sa, .sp — e que algum produto da lista tem, mais alguma que a lista do
+// DaVinci tenha devolvido), em A–Z; "Sem prioridade" (as linhas "—") sempre; "(em branco)" só se houver
+// produto sem resposta. "Com prioridade" marca ou desmarca todas as tags e fica marcada com uma marcada.
+const P2_PRIORIDADE_VENDA=['.ci','.pi','.ra','.sa','.sp'],P2_SEM_PRIORIDADE='—';
+function p2PrioridadeOptions(){
+ const vistos=p2FilterValues('prioridade');
+ return p2ValuesCache.prioridade_opcoes??=(()=>{
+  const venda=catalogListOf('tags_envio').map(t=>String(t).trim().toLowerCase()).filter(t=>P2_PRIORIDADE_VENDA.includes(t)),tags=new Set(vistos.filter(v=>v&&v!==P2_SEM_PRIORIDADE));
+  for(const p of state?.products||[])if(productStatusOf(p)!=='deleted'){const t=p2TagOf(p.sku,venda);if(t)tags.add(t);}
+  return [...[...tags].sort((a,b)=>a.localeCompare(b,'pt-BR')).map(t=>[t,t]),[P2_SEM_PRIORIDADE,'Sem prioridade'],...(vistos.includes('')?[['','(em branco)']]:[])];
+ })();
+}
+const p2PrioridadeTags=options=>options.filter(([v])=>v&&v!==P2_SEM_PRIORIDADE);
+function p2PrioridadeValores(off,options){
+ const linha=([v,t],sub)=>`<label${sub?' class="p2-layout-sub"':''}><input type="checkbox" data-layout-value="prioridade" value="${esc(v)}" ${off.has(v)?'':'checked'}>${esc(t)}</label>`,tags=p2PrioridadeTags(options);
+ return `<label><input type="checkbox" data-layout-prioridade-com ${tags.some(([v])=>!off.has(v))?'checked':''}>Com prioridade</label>${tags.map(o=>linha(o,true)).join('')}${options.filter(([v])=>!v||v===P2_SEM_PRIORIDADE).map(o=>linha(o,false)).join('')}`;
+}
+// As caixas de um filtro do Layout: [valor, texto]. No Estoque, as da barra (M-139). M-294: na Prioridade, as dela.
+const p2FilterOptions=key=>P2_BAR_FILTERS.includes(key)?catalogFilterOptions(key):key==='prioridade'?p2PrioridadeOptions():p2FilterValues(key).map(v=>[v,v===''?'(em branco)':v]);
 function p2FilterOn(key){
  if(P2_NUMBER_FILTERS.includes(key))return p2LayoutNumber(key)!==null;
  if(P2_RANGE_FILTERS.includes(key))return p2RangePlan(key)!==null;
@@ -788,7 +820,7 @@ function p2FilterBox(key){
   const off=p2OffOf(key),options=p2FilterOptions(key),q=key==='produto_modelo'?tituloNorm(p2ModeloBusca):'';
   // M-229: no Produto modelo, "Buscar modelo..." no alto (só esconde nomes).
   const busca=key==='produto_modelo'?`<label class="lst-menu-search p2-layout-busca">${catalogBarIcons.search}<input data-layout-busca="${key}" value="${esc(p2ModeloBusca)}" placeholder="Buscar modelo..." aria-label="Buscar modelo" autocomplete="off"></label>`:'';
-  body=`${busca}<div class="catalog-bar-menu-head"><button type="button" data-layout-filter-all="${key}">Marcar todas</button><span aria-hidden="true">·</span><button type="button" data-layout-filter-none="${key}">Limpar</button></div><div class="p2-layout-values">${options.length?options.map(([v,t])=>`<label${p2BuscaEsconde(v,q)?' hidden':''}><input type="checkbox" data-layout-value="${key}" value="${esc(v)}" ${off.has(v)?'':'checked'}>${esc(t)}</label>`).join(''):'<p class="catalog-bar-note">Nenhum produto na lista.</p>'}</div>`;
+  body=`${busca}<div class="catalog-bar-menu-head"><button type="button" data-layout-filter-all="${key}">Marcar todas</button><span aria-hidden="true">·</span><button type="button" data-layout-filter-none="${key}">Limpar</button></div><div class="p2-layout-values">${key==='prioridade'?p2PrioridadeValores(off,options):options.length?options.map(([v,t])=>`<label${p2BuscaEsconde(v,q)?' hidden':''}><input type="checkbox" data-layout-value="${key}" value="${esc(v)}" ${off.has(v)?'':'checked'}>${esc(t)}</label>`).join(''):'<p class="catalog-bar-note">Nenhum produto na lista.</p>'}</div>`;
  }
  return `<div class="p2-layout-filter" data-layout-filter-box="${key}" role="group" aria-label="Filtrar ${esc(label)}">${body}</div>`;
 }
@@ -1155,6 +1187,8 @@ document.addEventListener('change',e=>{
  if(column){p2ColumnSet([column.dataset.layoutColumn],column.checked);render();p2Refocus(p2Sel('data-layout-column',column.dataset.layoutColumn));return;}
  // M-255: "Tabela de estoque" vale na hora, com o menu aberto (product-stock.js, sideStockTableChanged).
  if(e.target.matches('[data-layout-tabela-estoque]')){sideStockTableChanged(e.target.checked);p2Refocus('[data-layout-tabela-estoque]');return;}
+ // M-294: "Com prioridade" marca (ou desmarca) todas as tags do filtro Prioridade.
+ if(e.target.matches('[data-layout-prioridade-com]')){const off=new Set(p2OffOf('prioridade'));for(const [v] of p2PrioridadeTags(p2FilterOptions('prioridade'))){if(e.target.checked)off.delete(v);else off.add(v);}p2OffSet('prioridade',off);p2LayoutChanged('[data-layout-prioridade-com]');return;}
  const value=e.target.closest('[data-layout-value]');
  if(value){const key=value.dataset.layoutValue,off=new Set(p2OffOf(key));if(value.checked)off.delete(value.value);else off.add(value.value);p2OffSet(key,off);p2LayoutChanged(p2Sel('data-layout-value',key,value.value));return;}
  if(e.target.matches('[data-layout-number]')){p2LayoutNumberTyped(e.target,0);return;}

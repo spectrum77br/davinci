@@ -245,6 +245,9 @@ def test_m112_grade_de_nove_colunas_com_os_grupos_e_quebra_em_quatro_e_dois():
         # M-187 (30/11/2026): + Garantia (meses): 6 caixas iguais no mesmo span 5 de antes.
         ".product-group[data-grupo=certificado]>.product-group-cells{--p2-colunas:6}",
         ".product-group[data-grupo=dimensoes]>.product-group-cells{--p2-colunas:4}",
+        # M-294 (02/12/2026): VENDA com a Prioridade e o NCM da M-276, uma coluna por caixa (a DUIMP padrão
+        # perdeu a 2ª): 10 caixas nas 10 colunas, só neste grupo.
+        ".product-group[data-grupo=venda]>.product-group-cells:has(>[data-campo]:nth-child(10)){--p2-colunas:10}",
         # Título do grupo: maiúsculas, 11px, 700, 0,55px, cinza, fio de 0,75px embaixo. M-126
         # (28/11/2026): numa faixa de 34px (.product-group-head) com o texto embaixo e 8px depois.
         ".product-group-head{display:flex;align-items:flex-end;justify-content:space-between;gap:8px;"
@@ -263,6 +266,9 @@ def test_m112_grade_de_nove_colunas_com_os_grupos_e_quebra_em_quatro_e_dois():
     ):
         assert regra in estreita[: estreita.index("}\n}")], regra
     assert "[data-campo=duimp_padrao]" not in css
+    # M-294: as 10 colunas de VENDA só fora das regras de 4 e 2 por linha (abaixo de 1100px não mudam).
+    sem_comentarios = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+    assert "--p2-colunas:10" in sem_comentarios.split("@media(max-width:1099.98px){\n .product-head-row")[0]
     assert (
         "@media(max-width:619.98px){.product-head-row,.product-group-cells{grid-template-columns:repeat(2,minmax(0,1fr))}}"
         in css
@@ -397,9 +403,10 @@ def test_m115_larguras_das_colunas_iguais_no_css_e_na_conta_da_largura_minima():
     # da Cor; a Modelo vira "Modelo do certificado" com 156px (o nome numa linha).
     # M-229 (02/12/2026): depois de Estoque, em A–Z, Certificado, Composição, Dimensões, DUIMP, Formato e
     # Garantia (desligadas no padrão).
+    # M-294 (02/12/2026): "Prioridade" (84px) logo depois da Tag de envio, desligada no padrão.
     assert [c[0] for c in colunas] == [
         "condicao", "produto_modelo", "cor", "code", "model", "number", "category", "sale_category", "tag",
-        "cost_center", "special", "cost", "photo", "packaging", "stock",
+        "prioridade", "cost_center", "special", "cost", "photo", "packaging", "stock",
         "certificado", "composicao", "dimensoes", "duimp", "formato", "garantia",
     ]
     assert [c[1:3] for c in colunas[-6:]] == [
@@ -415,7 +422,7 @@ def test_m115_larguras_das_colunas_iguais_no_css_e_na_conta_da_largura_minima():
     pedido = {
         "produto_modelo": 130,
         "cor": 90, "code": 130, "model": 156, "number": 130, "category": 120,
-        "sale_category": 140, "tag": 90, "cost_center": 110, "condicao": 110,
+        "sale_category": 140, "tag": 90, "prioridade": 84, "cost_center": 110, "condicao": 110,
         "special": 170, "cost": 110, "photo": 90, "packaging": 100, "stock": 110,
         "certificado": 110, "composicao": 110, "dimensoes": 190, "duimp": 80, "formato": 100, "garantia": 100,
     }
@@ -508,6 +515,39 @@ def test_m229_filtros_novos_sem_cor_nova_e_bolinhas_lado_a_lado():
     m229 = sem_comentarios[sem_comentarios.index(".p2-layout-lado{") : sem_comentarios.index(".catalog-bar .p2-layout-menu label[hidden]{display:none}")]
     for cor in re.findall(r"rgb\([^)]*\)|#[0-9a-fA-F]{3,6}\b", m229):
         assert sem_comentarios.count(cor) > m229.count(cor), cor
+
+
+# M-294 (02/12/2026): a Prioridade — no cadastro, a caixa da Tag de envio (grupo VENDA) e o menu no padrão
+# dos vizinhos, com o estoque à direita em cinza e o rodapé com o traço em cima; na lista, a coluna de
+# 84px e, no "Filtrar", as tags com recuo de 26px dentro de "Com prioridade". Sem cor nova. O comportamento
+# está em ui.cjs.
+def test_m294_prioridade_menu_coluna_e_recuo_sem_cor_nova():
+    css = _css()
+    sem_comentarios = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+    assert _regra(css, ".product-head-cell[data-campo=prioridade]") == "position:relative"
+    assert _regra(css, ".p2-menu[data-p2-menu-box=prioridade]") == "width:280px"
+    # As opções e a caixinha como as da Condição (M-201): 12px em linhas de 24px, na cor do tema.
+    assert _regra(css, ".p2-menu[data-p2-menu-box=prioridade] .p2-menu-linha") == _regra(css, ".p2-menu[data-p2-menu-box=condicao] .p2-menu-linha")
+    assert _regra(css, ".p2-menu[data-p2-menu-box=prioridade] .p2-menu-linha input[type=checkbox]") == "accent-color:var(--tema-caixa)"
+    # O estoque: à direita, 12px, no cinza da nota (a estrutura da Composição, sem a letra de máquina).
+    assert _regra(css, ".p2-menu-estoque") == "margin-left:auto;padding-left:12px;font-size:12px;line-height:16px;color:rgb(107,114,128);white-space:nowrap"
+    rodape = _regra(css, ".p2-menu-rodape")
+    assert "border-top:1px solid rgb(229,231,235);" in rodape and "font-size:11px;line-height:15px;color:rgb(107,114,128);" in rodape
+    assert _regra(css, ".p2-grid .p2-col-prioridade") == "width:84px"
+    assert _regra(css, ".catalog-bar .p2-layout-menu label.p2-layout-sub") == "padding-left:26px"
+    # Nenhuma cor nova nas regras da M-294 (só as que o CSS já tinha antes).
+    m294 = "".join(
+        f"{s}{{{_regra(css, s)}}}"
+        for s in (".p2-menu-estoque", ".p2-menu-rodape", ".p2-menu[data-p2-menu-box=prioridade] .p2-menu-linha")
+    )
+    for cor in re.findall(r"rgb\([^)]*\)|#[0-9a-fA-F]{3,6}\b", m294):
+        assert sem_comentarios.count(cor) > m294.count(cor), cor
+    detalhes = (STATIC / "product-details.js").read_text(encoding="utf-8")
+    assert '<p class="p2-menu-rodape">' in detalhes and "extraClasse:'p2-menu-estoque'" in detalhes
+    assert "'Só aparecem as tags que este produto tem. Desmarcar deixa sem prioridade.'" in detalhes
+    # Nenhum texto da Prioridade cita o Bling.
+    trecho = detalhes[detalhes.index("// M-294 (02/12/2026): Prioridade, no grupo VENDA") : detalhes.index("function p2Choose(value){")]
+    assert "Bling" not in trecho
 
 
 # M-121 (28/11/2026): no cadastro do produto o Atualizar do canto some (o botão fica na página) e, no
@@ -1286,9 +1326,9 @@ def test_m256_caixinhas_da_data_como_as_dos_menus_da_barra():
         assert _regra(css, f".mov-list .reference-pager.p2-pager{fim}") == _regra(_css(), f".product-list .reference-pager.p2-pager{fim}"), fim
 
 
-# M-276 (02/12/2026): VENDA com o NCM entre Condição de venda e DUIMP padrão, uma coluna cada: 9 caixas nas
-# 9 colunas da grade (o grupo não muda de largura nem de colunas: nada de --p2-colunas nele). Abaixo de
-# 1100px, as regras de sempre (4 por linha; 2 abaixo de 620px) e o NCM à vista mesmo vazio (a caixa vazia
+# M-276 (02/12/2026): VENDA com o NCM entre Condição de venda e DUIMP padrão, uma coluna cada (o grupo não
+# muda de largura). M-294 (02/12/2026): com a Prioridade, 10 caixas nas 10 colunas (só a regra :has da 10ª
+# caixa; nada de --p2-colunas fixo no grupo). Abaixo de 1100px, as regras de sempre (4 por linha; 2 abaixo de 620px) e o NCM à vista mesmo vazio (a caixa vazia
 # que some é a sem rótulo, :empty; a do NCM sempre tem o rótulo). A caixa é da classe p2-regra: branca e
 # digitável no modo Consulta, cinza travada, o cinza da sugestão no placeholder (sem cor nova). O
 # comportamento está em ui.cjs.
@@ -1308,7 +1348,7 @@ def test_m276_ncm_em_venda_com_a_duimp_em_uma_coluna():
     ):
         assert regra in css, regra
     js = (STATIC / "product-details.js").read_text(encoding="utf-8")
-    assert "campos:['centro_custo','categoria','categoria_venda','tag_envio','condicao','custo','condicao_especial','ncm','duimp_padrao']" in js
+    assert "campos:['centro_custo','categoria','categoria_venda','tag_envio','prioridade','condicao','custo','condicao_especial','ncm','duimp_padrao']" in js
     caixa = js[js.index("function productNcmInput") :]
     caixa = caixa[: caixa.index("\n}")]
     assert '<label class="p2-regra"${title}>NCM<input data-p2-ncm maxlength="20" autocomplete="off" aria-label="NCM"' in caixa

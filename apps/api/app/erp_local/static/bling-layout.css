@@ -118,6 +118,15 @@ body[data-product-editor=true] header h1:before{content:none}
 .p2-menu[data-p2-menu-box=composicao] .p2-menu-linha,.p2-menu[data-p2-menu-box=produto_modelo] .p2-menu-linha{padding:4px 6px;font-size:12px;line-height:16px}
 .p2-menu[data-p2-menu-box=composicao] .p2-menu-linha input[type=checkbox],.p2-menu[data-p2-menu-box=produto_modelo] .p2-menu-linha input[type=checkbox]{accent-color:var(--tema-caixa)}
 .p2-menu-estrutura{margin-left:auto;padding-left:12px;font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,"Liberation Mono","Courier New",monospace;font-size:12px;line-height:16px;color:rgb(107,114,128);white-space:nowrap}
+/* M-294 (02/12/2026): Prioridade (grupo VENDA, depois da Tag de envio) com a caixa da Tag de envio e o menu
+   no padrão dos vizinhos (280px, opções 12px, caixinha 16px na cor do tema); à direita de cada tag, o
+   estoque em 12px cinza; no fim, o rodapé no texto pequeno e cinza da nota, com o traço de cima. */
+.product-head-cell[data-campo=prioridade]{position:relative}
+.p2-menu[data-p2-menu-box=prioridade]{width:280px}
+.p2-menu[data-p2-menu-box=prioridade] .p2-menu-linha{padding:4px 6px;font-size:12px;line-height:16px}
+.p2-menu[data-p2-menu-box=prioridade] .p2-menu-linha input[type=checkbox]{accent-color:var(--tema-caixa)}
+.p2-menu-estoque{margin-left:auto;padding-left:12px;font-size:12px;line-height:16px;color:rgb(107,114,128);white-space:nowrap}
+.p2-menu-rodape{margin:4px 0 0;padding:6px 6px 2px;border-top:1px solid rgb(229,231,235);font-size:11px;line-height:15px;color:rgb(107,114,128);white-space:normal}
 /* M-142 (28/11/2026): Certificado (grupo CERTIFICADO) é uma caixa de menu como a Cor, e o menu dele tem
    480px com rolagem, uma certificação por linha (o texto que não cabe corta com reticências; a linha
    inteira fica na dica); a nota do alto quebra como nas outras. Na tela estreita, cabe na tela. */
@@ -386,6 +395,8 @@ body[data-screen=products]:not([data-product-editor=true]):not([data-products-ta
 .p2-grid .p2-col-dimensoes{width:190px}
 .p2-grid .p2-col-duimp{width:80px}
 .p2-grid .p2-col-formato,.p2-grid .p2-col-garantia{width:100px}
+/* M-294 (02/12/2026): Prioridade (".sp" ou "—"), logo depois da Tag de envio, com 84px (a mesma do p2ListColumns). */
+.p2-grid .p2-col-prioridade{width:84px}
 .p2-frame.p2-list-frame{overflow-x:auto}
 /* M-128 (28/11/2026): o selo de Fotos e Embalagem da lista ("3 fotos", "2 vídeos", "3 arquivos"), no
    azul do selo "is-ok" do cadastro: 11px/500, 20px de altura, recuo 1px 8px, borda de 0,75px e raio
@@ -591,6 +602,8 @@ html[data-tema] .p2-side .p2-moves:not(.p2-parts) .p2-col-qty{width:52px}
 .catalog-bar .p2-layout-menu label.p2-layout-busca{display:block;margin:0 0 6px;padding:0;cursor:default}
 .catalog-bar .p2-layout-menu label.p2-layout-busca svg{left:8px}
 .catalog-bar .p2-layout-menu label[hidden]{display:none}
+/* M-294 (02/12/2026): no "Filtrar" da Prioridade, as tags ficam dentro de "Com prioridade", com recuo de 26px. */
+.catalog-bar .p2-layout-menu label.p2-layout-sub{padding-left:26px}
 @media(max-width:900px){.p2-split{grid-template-columns:minmax(0,1fr);row-gap:16px}.catalog-bar-end{margin-left:0}}
 @media print{.p2-side{display:none!important}}
 
@@ -640,9 +653,11 @@ body[data-product-editor=true] footer{padding-right:14px}
 @media(min-width:1100px){.product-group[data-grupo=certificado]>.product-group-cells{grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(min-content,1fr) minmax(0,1fr) minmax(0,1fr) minmax(0,1fr)}}
 .product-group[data-grupo=dimensoes]>.product-group-cells{--p2-colunas:4}
 /* M-276 (02/12/2026): VENDA com o NCM entre Condição de venda e DUIMP padrão, uma coluna cada (a DUIMP
-   perdeu a 2ª): 9 caixas nas 9 colunas. Abaixo de 1100px, as regras de sempre (4 por linha; 2 abaixo de
-   620px), com o NCM à vista mesmo vazio (tem o rótulo). Se entrar outro campo em VENDA: --p2-colunas:10
-   só neste grupo. */
+   perdeu a 2ª). M-294 (02/12/2026): + a Prioridade entre Tag de envio e Condição: 10 caixas, uma coluna
+   por caixa, nas 10 colunas só deste grupo (a regra :has liga com a 10ª caixa; os outros grupos não mudam).
+   Abaixo de 1100px, as regras de sempre (4 por linha; 2 abaixo de 620px), com o NCM à vista mesmo vazio
+   (tem o rótulo). */
+.product-group[data-grupo=venda]>.product-group-cells:has(>[data-campo]:nth-child(10)){--p2-colunas:10}
 .product-group[data-grupo=marketing]{margin-top:16px}
 .product-descricao-curta{margin-top:16px}
 #product-edit-form .product-head-cell>label,#product-edit-form .product-descricao-curta>.field-title{font-size:11px;line-height:16px;font-weight:600;color:rgb(15,23,41)}
