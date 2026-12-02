@@ -37,7 +37,7 @@ function sfc(rel) {
   const selo = margem.slice(margem.lastIndexOf('<span', margem.indexOf('>especial</span>')), margem.indexOf('>especial</span>'))
   assert.match(selo, /v-if="r\.data_especial"/)
   assert.doesNotMatch(selo, /Condição Especial do segmento ativa/)
-  assert.match(selo, /A do produto \(cadastro do produto no Produtos 2\) vale primeiro; sem ela, a do segmento \(Cadastros → Segmentos\)/)
+  assert.match(selo, /A do produto \(cadastro do produto na tela Estoque\) vale primeiro; sem ela, a do segmento \(Cadastros → Segmentos\)/)
 }
 
 // ---------------------------------------------------------------- página
@@ -50,13 +50,13 @@ const pagina = sfc('pages/admin/segments.vue')
   assert.ok(tpl.includes('DUIMP / mensagem'), 'cabeçalho da coluna')
   // M-74: a janela de Condição Especial avisa que a do produto (Produtos 2) vale primeiro.
   assert.ok(
-    tpl.replace(/\s+/g, ' ').includes('Se o produto tiver Condição especial própria (Produtos 2) no dia do pedido, vale só a dele.'),
+    tpl.replace(/\s+/g, ' ').includes('Se o produto tiver Condição especial própria (tela Estoque) no dia do pedido, vale só a dele.'),
     'ajuda da Condição Especial cita a do produto',
   )
   // M-74: a dica do cabeçalho "DUIMP / mensagem" diz que a DUIMP padrão do produto vem antes.
   {
     const th = tpl.slice(tpl.lastIndexOf('<th', tpl.indexOf('DUIMP / mensagem')), tpl.indexOf('DUIMP / mensagem'))
-    assert.match(th, /title="Vai na nota e na etiqueta \(nota cheia\) quando o produto não tem DUIMP na Importação nem DUIMP padrão própria \(cadastro do produto no Produtos 2\)\./, 'dica do cabeçalho com a ordem nova')
+    assert.match(th, /title="Vai na nota e na etiqueta \(nota cheia\) quando o produto não tem DUIMP na Importação nem DUIMP padrão própria \(cadastro do produto na tela Estoque\)\./, 'dica do cabeçalho com a ordem nova')
   }
   for (const m of tpl.matchAll(/colspan="(\d+)"/g)) assert.equal(m[1], String(ths), 'colspan acompanha o cabeçalho')
   // linha "adicionar raiz": uma <td> por coluna

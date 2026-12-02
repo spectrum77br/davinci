@@ -349,9 +349,9 @@ async def test_historico_registra_cada_marca_e_desmarca_com_o_nome(client, db: A
         "depois": None,
     }
     assert condicao(alteracoes[2])["depois"] == "Salvado"
-    assert nomes.nome_tabela("produto_regra_condicoes") == "Condição (Produtos 2)"
+    assert nomes.nome_tabela("produto_regra_condicoes") == "Condição (Estoque)"
     # M-123: a Condição especial do produto aparece como "Condição de venda".
-    assert nomes.nome_tabela("produto_condicoes_especiais") == "Condição de venda (Produtos 2)"
+    assert nomes.nome_tabela("produto_condicoes_especiais") == "Condição de venda (Estoque)"
     assert nomes.nome_campo("pedido_de") == "Condição de venda: de (data do pedido)"
     assert nomes.nome_campo("piso") == "Condição de venda: margem mínima (%)"
 
@@ -373,12 +373,12 @@ async def test_tipo_condicao_na_lista_e_o_menu_em_ordem(client, auth_as, cena, d
     auth_as(cena.admin)
     corpo = (await client.get(CADS)).json()
     tipo = next(t for t in corpo["tipos"] if t["chave"] == "condicao")
-    assert (tipo["nome"], tipo["tabela"]) == ("Condição", "Produtos 2")
+    assert (tipo["nome"], tipo["tabela"]) == ("Condição", "Estoque")
     linhas = [(c["tabela"], c["tipo_nome"], c["nome"]) for c in corpo["cadastros"]]
     tres = [
-        ("Produtos 2", "Condição", "Avulso"),
-        ("Produtos 2", "Condição", "Novo"),
-        ("Produtos 2", "Condição", "Salvado"),
+        ("Estoque", "Condição", "Avulso"),
+        ("Estoque", "Condição", "Novo"),
+        ("Estoque", "Condição", "Salvado"),
     ]
     i = linhas.index(tres[0])
     assert linhas[i : i + 3] == tres, "as três juntas, em ordem A–Z"

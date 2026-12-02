@@ -268,7 +268,7 @@ const duimpValendo = computed(() => props.node.duimp_padrao || props.duimpHerdad
         'ring-2 ring-blue-500 ring-inset bg-background': isEditing(node.id, 'duimp_padrao'),
         'bg-emerald-50 dark:bg-emerald-900/20': isFlashed(node.id, 'duimp_padrao'),
       }"
-      :title="duimpValendo ? `Vai na nota quando o produto não tem DUIMP na Importação nem DUIMP padrão própria (cadastro do produto no Produtos 2):\n${duimpValendo}` : (canEdit ? 'Clique para escrever a DUIMP/mensagem do segmento' : undefined)"
+      :title="duimpValendo ? `Vai na nota quando o produto não tem DUIMP na Importação nem DUIMP padrão própria (cadastro do produto na tela Estoque):\n${duimpValendo}` : (canEdit ? 'Clique para escrever a DUIMP/mensagem do segmento' : undefined)"
       @click="!isEditing(node.id, 'duimp_padrao') && emit('start-edit', node, 'duimp_padrao')"
     >
       <input

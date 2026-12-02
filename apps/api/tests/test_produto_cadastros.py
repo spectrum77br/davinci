@@ -114,14 +114,14 @@ async def test_lista_em_ordem_de_tipo_e_nome(client, make_user, auth_as, base):
     # M-75: "Categoria de venda" (os segmentos filhos) entre Categoria e Tag de envio.
     # M-89: a coluna Tabela e o "Tipo de conta" (tabela Lojas) no fim.
     assert [(t["nome"], t["chave"], t["tabela"]) for t in corpo["tipos"]] == [
-        ("Categoria", "categoria", "Produtos 2"),
+        ("Categoria", "categoria", "Estoque"),
         ("Categoria de venda", "categoria_venda", "Contas"),
-        ("Tag de envio", "tag_envio", "Produtos 2"),
+        ("Tag de envio", "tag_envio", "Estoque"),
         ("Tipo de conta", "tipo_conta", "Cadastros › Contas"),
     ]
     assert all(c["centro_custo"] is None and c["ativa"] is True for c in corpo["cadastros"])
     # M-89: Categoria e Tag de envio são do Produtos 2.
-    assert {c["tabela"] for c in corpo["cadastros"]} == {"Produtos 2"}
+    assert {c["tabela"] for c in corpo["cadastros"]} == {"Estoque"}
     assert corpo["centros_custo"] == []
 
 
@@ -320,7 +320,7 @@ async def test_renomear_o_tipo_categoria_mantem_a_regra(client, make_user, auth_
         "id": str(base["categoria"]),
         "nome": "Categorias",
         "chave": "categoria",
-        "tabela": "Produtos 2",
+        "tabela": "Estoque",
     }
     r = await client.patch(
         f"/api/produto-cadastros/tipos/{base['categoria']}", json={"nome": "tag DE envio"}

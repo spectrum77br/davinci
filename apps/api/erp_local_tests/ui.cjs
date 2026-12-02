@@ -1376,7 +1376,7 @@ test('M-73: Tag de envio asks the M-46 preview, shows current → new code, swap
   await l.abrir('tag_envio');await l.marcar('tag_envio','.ci');
   l.document.getElementById('p2-tag-produto').querySelector('[data-p2-tag-confirmar]').click();await ticks(12);
   assert.equal(l.document.querySelector('#product-edit-form'),null);
-  assert.equal(l.notice(),'O código mudou: dg053.sp → dg053.ci. O Produtos 2 leva até ~1 hora para mostrar o código novo: abra o produto pela lista depois.');
+  assert.equal(l.notice(),'O código mudou: dg053.sp → dg053.ci. A tela Estoque leva até ~1 hora para mostrar o código novo: abra o produto pela lista depois.');
 });
 
 test('M-73: Tag de envio follows the M-46 rules: a kit is skipped with its reason (no swap), and so is a code that already exists',async()=>{
@@ -6021,7 +6021,7 @@ test('M-45/M-46/M-47: Configuração applies category, then price, then the tag 
  assert.equal(swap.length,1);assert.deepEqual(swap[0].body,{skus:['dg019.ra','z2819','dg019.sp'],tag:'.sa'});assert.match(swap[0].headers['Idempotency-Key'],/^[0-9a-f-]{36}$/);
  assert.equal(dialog.querySelector('h2').textContent,'Resultado da troca de tag');
  assert.deepEqual([...dialog.querySelectorAll('.p2-tag-list li')].map(li=>li.textContent),['dg019.ra → dg019.sa — trocado','z2819 → z2819.sa — falhou: Bling recusou','dg019.sp → dg019.sa — pulado: já existe: use Transferir no estoque']);
- assert.equal(dialog.querySelector('.p2-tag-warning').textContent,'A lista de Produtos 2 leva até ~1 hora para mostrar o código novo.');
+ assert.equal(dialog.querySelector('.p2-tag-warning').textContent,'A lista da tela Estoque leva até ~1 hora para mostrar o código novo.');
  const states=calls.filter(c=>c.path==='/api/erp-local/state').length;
  dialog.querySelector('[data-tag-close]').click();await tick(6);
  assert.equal(d.getElementById('p2-tag-dialog'),null);

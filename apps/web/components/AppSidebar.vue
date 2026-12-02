@@ -190,7 +190,8 @@ const sections = computed<Section[]>(() => [
       { to: '/produtos', label: 'Produtos', icon: Package, resource: 'produtos', match: ['/produtos', '/anuncios'] },
       // 23/11/2026 (Marco): as tabelas de produtos e pedidos do DaVinci ERP aqui dentro, só para
       // quem entra no ERP. O ERP continua com as telas dele por enquanto.
-      { to: '/erp-produtos', label: 'Produtos 2', icon: Package, adminOnly: true, erpOnly: true },
+      // 02/12/2026 (pedido do dono): "Produtos 2" passou a se chamar "Estoque" (só o nome; a tela é a mesma).
+      { to: '/erp-produtos', label: 'Estoque', icon: Package, adminOnly: true, erpOnly: true },
       { to: '/erp-pedidos', label: 'Pedidos 2', icon: ShoppingCart, adminOnly: true, erpOnly: true },
       { to: '/marketing', label: 'Marketing', icon: BarChart3, featureFlag: 'marketing' },
       // 13/11/2026: o Faturamento saiu do menu e virou o botão "Faturamento" da

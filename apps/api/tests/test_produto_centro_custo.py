@@ -292,7 +292,7 @@ async def test_uso_do_centro_conta_os_produtos_e_barra_a_exclusao(
     uso = (await client.get(f"/api/centros-custo/{brinq.id}/uso")).json()
     assert uso["produtos_centro"] == 2 and uso["produtos"] == 2 and uso["bloqueia"] is True
     esperado = (
-        "“Brinquedos” está em uso: 2 produtos com este centro no Produtos 2. Só dá para excluir "
+        "“Brinquedos” está em uso: 2 produtos com este centro na tela Estoque. Só dá para excluir "
         "um centro de custo que ninguém usa."
     )
     assert uso["mensagem"] == esperado
@@ -303,7 +303,7 @@ async def test_uso_do_centro_conta_os_produtos_e_barra_a_exclusao(
     # O fixo conta também (entra no texto do "não pode ser excluído").
     await client.put(f"{ROTA}/z2821", json={"centro_custo_id": str(cena.cc["Mala"].id)})
     msg = (await client.get(f"/api/centros-custo/{cena.cc['Mala'].id}/uso")).json()["mensagem"]
-    assert msg.endswith("Hoje usam: 1 produto com este centro no Produtos 2.")
+    assert msg.endswith("Hoje usam: 1 produto com este centro na tela Estoque.")
     # Voltando os dois ao departamento, o centro novo sai.
     for sku in ("dg019.sp", "b001.12"):
         await client.put(f"{ROTA}/{sku}", json={"centro_custo_id": None})

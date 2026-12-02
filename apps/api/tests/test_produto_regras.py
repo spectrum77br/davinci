@@ -1,4 +1,4 @@
-"""M-74 (26/11/2026): Margem mín, Condição especial e DUIMP padrão POR PRODUTO (Produtos 2).
+"""M-74 (26/11/2026): Margem mín, Condição especial e DUIMP padrão POR PRODUTO (Estoque).
 
 - A chave do produto (`sku_base`) = cada peça sem a TAG DE ENVIO do fim (lista de Cadastros ›
   Produtos; correção do coordenador de 26/11): os exemplos do contrato; Python e SQL dão o mesmo
@@ -863,11 +863,11 @@ async def test_historico_registra_quem_mudou_antes_e_depois(client, db: AsyncSes
     # Os nomes que aparecem na tela do Histórico.
     assert nomes.nome_campo("margem_min") == "Margem mín (%)"
     assert nomes.nome_campo("duimp_padrao") == "DUIMP padrão"
-    assert nomes.nome_tabela("produto_condicoes_especiais") == "Condição de venda (Produtos 2)"
-    assert nomes.nome_tabela("produto_regras") == "Regras do produto (Produtos 2)"
+    assert nomes.nome_tabela("produto_condicoes_especiais") == "Condição de venda (Estoque)"
+    assert nomes.nome_tabela("produto_regras") == "Regras do produto (Estoque)"
     assert leitura.fmt(0.12, "margem_min") == "12%"
     assert leitura.fmt(0.05, "piso") == "5%"
-    assert nomes.tela_da_api("/api/produto-regras/dg019.ra") == "Produtos 2 › Cadastro do produto"
+    assert nomes.tela_da_api("/api/produto-regras/dg019.ra") == "Estoque › Cadastro do produto"
 
 
 # =========================================================== Margem: Condição especial

@@ -254,8 +254,8 @@ class UsoCentro:
             partes.append(
                 _qtd(
                     self.produtos_centro,
-                    "produto com este centro no Produtos 2",
-                    "produtos com este centro no Produtos 2",
+                    "produto com este centro na tela Estoque",
+                    "produtos com este centro na tela Estoque",
                 )
             )
         return _lista(partes) if partes else "nada"

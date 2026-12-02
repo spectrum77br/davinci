@@ -766,7 +766,7 @@ async function bulkTag(skus,tag){
      return;
     }
     dialog.querySelector('h2').textContent='Resultado da troca de tag';
-    dialog.querySelector('.p2-tag-body').innerHTML=`<p class="p2-tag-summary"><strong>${plural(ok,'alterado','alterados')} · ${plural(skipped,'pulado','pulados')} · ${qty(failed)} com falha</strong></p>${tagDialogList(r.itens||[],i=>`<li class="is-${esc(i.estado)}" data-tag-result="${esc(i.sku)}"><span class="p2-code">${esc(i.sku)}</span>${i.novo?` → <span class="p2-code">${esc(i.novo)}</span>`:''} — ${esc(word[i.estado]||i.estado)}${i.motivo?`: ${esc(i.motivo)}`:''}</li>`)}<p class="p2-tag-warning">A lista de Produtos 2 leva até ~1 hora para mostrar o código novo.</p><div class="form-footer"><button type="button" data-tag-close>Fechar</button></div>`;
+    dialog.querySelector('.p2-tag-body').innerHTML=`<p class="p2-tag-summary"><strong>${plural(ok,'alterado','alterados')} · ${plural(skipped,'pulado','pulados')} · ${qty(failed)} com falha</strong></p>${tagDialogList(r.itens||[],i=>`<li class="is-${esc(i.estado)}" data-tag-result="${esc(i.sku)}"><span class="p2-code">${esc(i.sku)}</span>${i.novo?` → <span class="p2-code">${esc(i.novo)}</span>`:''} — ${esc(word[i.estado]||i.estado)}${i.motivo?`: ${esc(i.motivo)}`:''}</li>`)}<p class="p2-tag-warning">A lista da tela Estoque leva até ~1 hora para mostrar o código novo.</p><div class="form-footer"><button type="button" data-tag-close>Fechar</button></div>`;
    }catch(error){
     dialog.dataset.busy='';
     if(!dialog.isConnected){finish({refresh:true,error:true,note:error.uncertain?'Troca de tag: pode ter sido gravada (a janela foi fechada durante o envio): confira os códigos na lista antes de trocar de novo.':`Troca de tag: ${error.message}`});return;}

@@ -115,9 +115,9 @@ API: dict[str, str] = {
     "/api/produtos": "Produtos",
     "/api/product-links": "Produtos",
     # M-158 (29/11/2026): vínculo manual por variação, chamado da aba Anúncios do Produtos 2.
-    "/api/vinculos": "Produtos 2 › Anúncios",
+    "/api/vinculos": "Estoque › Anúncios",
     # M-160 (29/11/2026): Atualizar por conta, chamado das abas do Produtos 2.
-    "/api/anuncios": "Produtos 2 › Anúncios",
+    "/api/anuncios": "Estoque › Anúncios",
     "/api/anuncio": "Produtos",
     "/api/sync": "Produtos",
     "/api/jobs": "Integrações › Sincronizações",
@@ -152,9 +152,9 @@ API: dict[str, str] = {
     "/api/marcas": "Cadastros › Marcas",
     # M-74 (26/11/2026): chamadas do cadastro do produto do Produtos 2 (a página do ERP, /erp, é
     # a mesma do Pedidos 2, então o nome vem do endereço da API).
-    "/api/produto-regras": "Produtos 2 › Cadastro do produto",
+    "/api/produto-regras": "Estoque › Cadastro do produto",
     # M-126 (28/11/2026): os quadros "Fotos medidas" e "Fotos salvado" do mesmo cadastro.
-    "/api/produto-midias": "Produtos 2 › Cadastro do produto",
+    "/api/produto-midias": "Estoque › Cadastro do produto",
     "/api/nfse/compras": "Cadastros › Contabilidade › Compra",
     "/api/nfse": "Cadastros › Contabilidade",
     "/api/redes-sociais": "Cadastros › Redes Sociais",
@@ -229,7 +229,7 @@ ACOES: dict[tuple[str, str], str] = {
     (
         "POST",
         "/api/anuncios/atualizar-contas",
-    ): "disparou o Atualizar por conta do Produtos 2 (lê os anúncios e vincula pelo SKU)",
+    ): "disparou o Atualizar por conta da tela Estoque (lê os anúncios e vincula pelo SKU)",
     ("POST", "/api/jobs/auto-import-link"): "disparou a importação automática de vínculos",
     ("POST", "/api/jobs/sync-all"): "disparou a sincronização geral de estoque",
     ("POST", "/api/jobs/backfill-ml-stock"): "disparou o reparo de estoque do Mercado Livre",
@@ -595,19 +595,19 @@ TABELAS: dict[str, str] = {
     # tela; o nome é montado na hora de mostrar, então os registros antigos também aparecem com o
     # nome novo (nada é reescrito). A "Condição Especial" do SEGMENTO (segment_special_dates,
     # Cadastros › Segmentos) é outra e não muda.
-    "produto_regras": "Regras do produto (Produtos 2)",
-    "produto_condicoes_especiais": "Condição de venda (Produtos 2)",
+    "produto_regras": "Regras do produto (Estoque)",
+    "produto_condicoes_especiais": "Condição de venda (Estoque)",
     # M-122 (28/11/2026, migration 0522): a Condição do produto (Avulso, Novo, Salvado…); cada
     # marca é uma linha nova e cada desmarca apaga a linha (o nome vem da FK para
     # produto_cadastros; o produto, da coluna `sku`).
-    "produto_regra_condicoes": "Condição (Produtos 2)",
+    "produto_regra_condicoes": "Condição (Estoque)",
     # M-126 (28/11/2026, migration 0524): os quadros "Fotos medidas" e "Fotos salvado" do produto
     # (a pasta no MEGA, o link e a contagem; o produto vem da coluna `sku`).
-    "produto_midias": "Fotos medidas / Fotos salvado (Produtos 2)",
+    "produto_midias": "Fotos medidas / Fotos salvado (Estoque)",
     # M-142 (28/11/2026, migration 0525): o código desmarcado no menu Certificado do cadastro do
     # Produtos 2 (fica sem certificado); a escolha de um certificado grava na coluna SKU da
     # Certificações (financeiro_suprimento_skus), que também aparece com nome de gente.
-    "produto_sem_certificado": "Sem certificado (Produtos 2)",
+    "produto_sem_certificado": "Sem certificado (Estoque)",
     "financeiro_suprimento_skus": "SKU da certificação (Importação › Certificações)",
     "garantias": "Garantia",
     "garantia_atendimentos": "Atendimento da garantia",

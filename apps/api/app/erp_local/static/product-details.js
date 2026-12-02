@@ -1196,7 +1196,7 @@ async function p2Renamed(from,to){
  editingProduct=to;await refresh().catch(()=>{});
  if(editingProduct===to&&state.products.some(p=>p.sku===to)){message(`O código mudou: ${from} → ${to}. O cadastro foi aberto pelo código novo.`);return;}
  if(editingProduct===to){editingProduct='';render();}
- message(`O código mudou: ${from} → ${to}. O Produtos 2 leva até ~1 hora para mostrar o código novo: abra o produto pela lista depois.`);
+ message(`O código mudou: ${from} → ${to}. A tela Estoque leva até ~1 hora para mostrar o código novo: abra o produto pela lista depois.`);
 }
 // Cor: marcar outra troca; desmarcar a marcada deixa o produto sem cor. Grava na hora.
 async function p2ChooseCor(sku,d,value){
