@@ -13,15 +13,59 @@
 // V1 caveats:
 //   * Estoque (estoque_bling) e 30d (vendas_30d) vêm do Bling pela API,
 //     só leitura; a Reposição é calculada aqui (utils/reposicao.ts).
-//   * Tabela vazia por padrão — operador adiciona produtos via UI.
-import { computed, onScopeDispose, reactive, ref, watch } from 'vue'
+//
+// M-279 (02/12/2026): as linhas da sub-aba Importação vêm do Estoque (o
+// servidor cria a que falta, M-270): Descrição, Produto modelo, Produto
+// modelo fabricante, Cor, Código e Custo são só leitura; saíram o "Criar
+// produto", a coluna Bling (Enviar), a lixeira do produto e o Recarregar.
+// O cabeçalho tem 2 linhas (nome do lote | Quant…); o resto dos dados do
+// lote fica no painel do lote (M-275), que o nome do lote abre e fecha. A
+// tela se relê sozinha a cada 60 s (releituraAutomatica).
+//
+// M-281 (02/12/2026): barra nova da sub-aba Importação — [Buscar por SKU ou
+// nome...] [Estoque ▾] [Layout ▾] [Excel ▾] "Reposição [N] dias" "68 produtos
+// · 3 lotes" e, à direita, [+ Criar lote]. O Layout esconde colunas (fica
+// neste navegador) e tem "Filtrar" por Produto modelo, Produto modelo
+// fabricante, Cor, Custo, Estoque, 30d e Reposição (as regras em
+// lib/importacaoFiltros.ts; as caixas em components/ImportacaoCaixas.vue). O
+// Excel ▾ baixa a lista da tela (.xlsx feito aqui) ou um lote (o de antes).
+// Saíram "mostrar lotes fechados", "reposição:" e, do alto, "Exportar lote…"
+// e "Excel".
+//
+// M-275 (02/12/2026): o painel do lote (components/ImportacaoLotePainel.vue), à
+// direita da grade, abre e fecha pelo nome do lote no cabeçalho. Lá estão os
+// dados e as funções do lote que estavam no cabeçalho (DUIMP e o PDF dela,
+// datas, Fechar lote/Reabrir, valores, Simulação, Transportadora…Adicional,
+// pagamento, entrada de estoque e Excluir lote), com as janelas do PDF
+// (ImportacaoLotePdf.vue) e do pagamento (ImportacaoLotePagamento.vue). A página
+// só abre e fecha o painel e põe na lista o que ele devolve.
+//
+// M-280 (02/12/2026): aba "Lote (14)" à direita de Mala, com o resumo de todos
+// os lotes (Celular, Eletro e Mala) em components/ImportacaoLotes.vue (título
+// "Lote", barra, tabela com o Total e o painel do lote). Endereço ?cat=lote, sem
+// ser departamento: nenhuma rota recebe categoria=lote (abaLote). O número da aba
+// é o totais.lotes de GET /lotes/resumo, lido com os outros contadores (sem
+// número se falhar); com a aba aberta, quem lê é o componente.
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import {
-  Pencil, Plus, RefreshCw, Trash2, Save, Search, Download, X, AlertCircle,
-  Send, CheckCircle2, Clock, Briefcase, Zap, Smartphone,
+  Pencil, Plus, Trash2, Search, Download, X, AlertCircle,
+  Briefcase, Zap, Smartphone, ChevronDown, Package,
 } from 'lucide-vue-next'
+import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
 import { ordenarCategorias } from '~/lib/categorias'
 import { isoToday } from '~/lib/date'
-import { parseBRNumber, formatBRNumber, formatPercent } from '~/lib/number'
+import { parseBRNumber, formatBRNumber } from '~/lib/number'
+import { tituloLimpo } from '~/lib/tituloLimpo'
+import { gerarXlsx, TIPO_XLSX, type CelulaPlanilha } from '~/lib/planilhaXlsx'
+import {
+  CHAVE_COLUNAS_OCULTAS, COLUNAS_LAYOUT, COMPARACOES, FILTROS_CAIXAS, FILTROS_NOMES,
+  OPCOES_ESTOQUE, OPCOES_REPOSICAO, PLACEHOLDER_BUSCA, ROTULO_NUMERO,
+  caixasLigado, chaveEstoque, chaveNome, chaveReposicao, lerColunasOcultas, nomeArquivoLista,
+  numeroLigado, numeroOuVazio, opcoesDeNomes, passaBusca, passaCaixas, passaNumero, textoContagem,
+  type ChaveFiltro, type ChaveLayout, type Comparacao, type FiltroCaixas, type FiltroDeNumero,
+  type FiltroNomes, type FiltroNumero, type OpcaoFiltro,
+} from '~/lib/importacaoFiltros'
+import { lerNumero, stockPending, stockProcessed, type LoteImportacao } from '~/lib/importacaoLote'
 import { calcularReposicao, explicarReposicao, type ResultadoReposicao } from '~/utils/reposicao'
 
 definePageMeta({
@@ -29,7 +73,24 @@ definePageMeta({
   permission: { resource: 'importacao', action: 'view' },
 })
 
-const { api, url } = useApi()
+const { api: apiNuxt, url } = useApi()
+// M-279 (02/12/2026): toda gravação (POST, PATCH, PUT, DELETE) passa por aqui
+// e é contada enquanto está no ar — a releitura automática espera ela voltar
+// (senão a leitura podia chegar antes e mostrar o valor velho por um minuto).
+// O `unknown` evita o TS comparar o tipo das rotas do $fetch (estoura a pilha).
+const apiBase = apiNuxt as unknown as (path: string, opts?: any) => Promise<any>
+let gravacoesEmVoo = 0
+// 02/12/2026: quantas gravações já começaram (só sobe). A releitura que viu o
+// número mudar enquanto lia joga a resposta fora: uma gravação que começou e
+// terminou durante a leitura (Criar lote, Fechar lote no painel…) não é
+// apagada pela resposta velha.
+let gravacoesIniciadas = 0
+function api<T>(path: string, opts: any = {}): Promise<T> {
+  if (String(opts?.method || 'GET').toUpperCase() === 'GET') return apiBase(path, opts)
+  gravacoesEmVoo++
+  gravacoesIniciadas++
+  return apiBase(path, opts).finally(() => { gravacoesEmVoo-- })
+}
 const auth = useAuthStore()
 const canEdit = computed(() => {
   if (auth.isAdmin) return true
@@ -77,57 +138,60 @@ const categoria = ref<Categoria>(
     ? (route.query.cat as Categoria)
     : 'celular',
 )
+// M-280 (02/12/2026): a aba "Lote" (?cat=lote) não é departamento: `categoria`
+// fica no último departamento aberto (Celular ao entrar direto pela aba Lote) e
+// nada é lido dele enquanto ela está aberta. totalLotes = o número da aba (null
+// = sem número: ainda não leu ou a leitura falhou).
+const abaLote = ref(route.query.cat === 'lote')
+const totalLotes = ref<number | null>(null)
+// 02/12/2026: os produtos e a quantidade de cada lote (id), do mesmo resumo
+// (aplicarResumoLotes): o rodapé do painel de lote fechado (quantidadesDoPainel).
+type NumerosDoLote = { produtos: number; quantidade: number }
+const numerosDosLotes = ref<Record<string, NumerosDoLote>>({})
 const isEletro = computed(() => categoria.value === 'eletro')
 const isCelular = computed(() => categoria.value === 'celular')
-const isMala = computed(() => categoria.value === 'mala')
-// Colunas que só existem em Mala (Eletro e Celular não usam). Mala
-// continua mostrando exatamente o que mostrava — só ocultamos quando
-// muda pra Eletro ou Celular. Mantém isEletro como flag separada pra
-// preservar o invariante de zero regressão.
-const showMalaCols = computed(() => !isEletro.value && !isCelular.value)
+// 02/12/2026: saíram isMala e showMalaCols (as colunas só de Mala acabaram
+// na M-279; ninguém mais lia as duas).
 
-// Colunas fixas com sticky horizontal (Celular). Mesmo padrão da aba
-// Tabela de Preços (pricing/[tab].vue): position: sticky + left: Xpx
-// + bg opaco + z-index alto. Largura de cada coluna = offset acumulado
-// pra próxima. Mantém o offset visualmente alinhado com o min-width
-// declarado em cada <th>/<td> sticky abaixo. Ordem é a ordem de
-// renderização no DOM — qualquer reordenação aqui precisa bater com
-// o template. Desde 02/11/2026: Produto, SKU, Custo, Estoque, 30d e
-// Reposição (as mesmas colunas fixas da Mala/Eletro, que só não grudam).
-// M-240 (02/12/2026): larguras da prévia do padrão novo (cabem 3 lotes,
-// Enviar e a lixeira sem rolar): Produto 284, SKU 74, Custo 56, Estoque 56,
-// 30d 40, Reposição 72; o left de cada uma é a soma das anteriores.
-const STICKY_WIDTHS_CELULAR: Record<string, number> = {
-  modelo_bling: 284,
-  sku: 74,
-  custo_bling: 56,
-  estoque_bling: 56,
-  vendas_30d: 40,
-  reposicao: 72,
+// Colunas da esquerda da grade da sub-aba Importação — M-279 (02/12/2026),
+// as mesmas nos 3 departamentos, nesta ordem, com a largura da prévia (px).
+// Só a Descrição gruda ao rolar para o lado (position: sticky, left 0,
+// fundo opaco), em Celular, Eletro e Mala; as outras rolam. Descrição,
+// Produto modelo, Produto modelo fabricante, Cor, Código e Custo vêm do
+// Estoque (GET /products, M-270) e são só leitura; Estoque, 30d e Reposição
+// como antes. Depois delas, DUIMP e NCM (até o pedido que as tira) e os
+// lotes. Saíram Produto e SKU digitados (eram modelo_bling e sku).
+const COLUNAS_ESQUERDA = [
+  { chave: 'descricao', rotulo: 'Descrição', largura: 230 },
+  { chave: 'produto_modelo', rotulo: 'Produto modelo', largura: 92 },
+  { chave: 'produto_modelo_fabricante', rotulo: 'Produto modelo fabricante', largura: 112 },
+  { chave: 'cor', rotulo: 'Cor', largura: 92 },
+  { chave: 'codigo', rotulo: 'Código', largura: 84 },
+  { chave: 'custo', rotulo: 'Custo', largura: 62 },
+  { chave: 'estoque', rotulo: 'Estoque', largura: 60 },
+  { chave: 'vendas_30d', rotulo: '30d', largura: 44 },
+  { chave: 'reposicao', rotulo: 'Reposição', largura: 74 },
+] as const
+type ChaveColuna = (typeof COLUNAS_ESQUERDA)[number]['chave']
+// width + min-width juntos: em table-layout:auto a sobra de largura da
+// tabela não vai para estas colunas.
+function larguraColuna(px: number): Record<string, string> {
+  return { width: `${px}px`, minWidth: `${px}px` }
 }
-function stickyLeftCelular(key: string): string {
-  let left = 0
-  for (const k of Object.keys(STICKY_WIDTHS_CELULAR)) {
-    if (k === key) return `${left}px`
-    left += STICKY_WIDTHS_CELULAR[k]
-  }
-  return '0px'
+// Texto das colunas só de leitura: cortado com "…" na largura da coluna
+// (menos os 3px de cada lado da célula), numa linha só (a linha tem 27px).
+function corteColuna(px: number): Record<string, string> {
+  return { maxWidth: `${px - 6}px` }
 }
-// left + min-width da coluna fixa, os dois tirados do mapa acima: o
-// offset da próxima coluna nunca descasa da largura desta. M-240: com
-// `width` também, para a sobra de largura da tabela não ir para as fixas
-// (o left das seguintes ficaria para trás).
-function stickyStyleCelular(key: string): Record<string, string> {
-  const w = `${STICKY_WIDTHS_CELULAR[key]}px`
-  return { left: stickyLeftCelular(key), width: w, minWidth: w }
-}
-// Linhas do cabeçalho da grade — as colunas fixas ocupam todas (rowspan):
-// 9 do lote (lote, DI, abertura, fechamento, previsto, realizado, saldo,
-// prazo, simulação) + a dos sub-cabeçalhos (quant | total). O Celular
-// tem mais 4: transportadora, taxa, frete %, adicional.
-const LINHAS_CABECALHO = 10
-const LINHAS_CABECALHO_CELULAR = LINHAS_CABECALHO + 4
-const rowspanCabecalho = computed(() => (isCelular.value ? LINHAS_CABECALHO_CELULAR : LINHAS_CABECALHO))
+// M-281 (02/12/2026): as que o Layout ▾ deixa à vista (a Descrição nunca sai).
+const colunasEsquerdaVisiveis = computed(() =>
+  COLUNAS_ESQUERDA.filter((c) => c.chave === 'descricao' || mostraColuna(c.chave)))
+// Cabeçalho em 2 linhas (M-279): na 1ª, as colunas da esquerda (ocupam as
+// duas) e o nome de cada lote; na 2ª, Quant | Valor | Custo (Celular) ou
+// Quant | Total (Eletro e Mala). Sem lote, uma linha só, com as da esquerda.
+// DI, Abertura…Adicional, Fechar, a lixeira e o selo do lote saíram daqui:
+// estão no painel do lote (M-275).
+const rowspanCabecalho = computed(() => (visibleLotes.value.length ? 2 : undefined))
 const podeVerCertificacoes = computed(() =>
   auth.isAdmin || Boolean(auth.user?.permissions?.financeiro_suprimentos?.view))
 const availableSubtabs = computed(() =>
@@ -189,6 +253,17 @@ type Product = {
   // `lote_item_ids` pareado pra o PATCH no dropdown.
   lote_target_skus?: Record<string, string | null>
   lote_item_ids?: Record<string, string>
+  // M-270/M-279 (02/12/2026): o que o Estoque diz da linha (só o GET
+  // /products manda; vazio = null). codigo_estoque = o código do produto do
+  // Estoque (Código); nome_estoque = o nome dele (a Descrição sai dele pelo
+  // tituloLimpo); cor = a Cor do Estoque; china = os dados da China
+  // ({modelo, cor, fornecedor}); centro_custo = o do produto ou o herdado.
+  codigo_estoque?: string | null
+  nome_estoque?: string | null
+  china?: { modelo: string | null; cor: string | null; fornecedor: string | null } | null
+  produto_modelo?: string | null
+  produto_modelo_fabricante?: string | null
+  centro_custo?: string | null
 }
 type CotacaoParams = {
   categoria: string
@@ -226,6 +301,8 @@ type FreteList = {
 }
 type Lote = {
   id: string
+  // O departamento do lote (o painel do lote é pelo departamento dele; M-275).
+  categoria?: string | null
   nome: string
   abertura: string         // YYYY-MM-DD
   fechamento: string | null
@@ -372,13 +449,18 @@ async function deleteAjuste(r: FreteRow) {
   }
 }
 
-async function reloadFrete() {
-  if (categoria.value !== 'celular') return
+// O endereço da leitura da aba Frete com os filtros dela (a releitura
+// automática usa o mesmo).
+function freteUrl(): string {
   const qs = new URLSearchParams({ categoria: categoria.value })
   if (freteFiltroTransp.value) qs.set('transportadora', freteFiltroTransp.value)
   if (freteOcultaPagos.value) qs.set('pago', 'false')
+  return `/api/importacao/frete?${qs.toString()}`
+}
+async function reloadFrete() {
+  if (categoria.value !== 'celular') return
   try {
-    frete.value = await api<FreteList>(`/api/importacao/frete?${qs.toString()}`)
+    frete.value = await api<FreteList>(freteUrl())
   } catch (e: any) {
     errorText.value = e?.data?.detail?.code || 'erro_frete'
   }
@@ -475,62 +557,281 @@ const saveTimers = reactive<Record<string, ReturnType<typeof setTimeout>>>({})
 // rodar com target_sku antigo e o estoque vai pro lugar errado, ficando
 // "sent" e bloqueando re-envio por idempotência.
 const pendingItemTargetPatches = new Map<string, Promise<unknown>>()
-// Default true — fechar um lote NÃO deve sumir com ele da tabela
-// (operador quer ver os totais previstos/realizados depois de fechado).
-// O checkbox continua na UI pra quem quiser limpar a visão das
-// "rodadas antigas".
-const showClosedLotes = ref(true)
+// Busca da barra (M-281: em codigo_estoque, sku, nome_estoque e Descrição, sem
+// diferenciar maiúscula nem acento). Fica ao trocar de departamento.
 const search = ref('')
-// Filtro extra da aba Importação pela coluna Reposição (02/11/2026, no
-// lugar dos filtros de "saldo reposição" e "reposição estoque"):
-//   - 'todos'    → sem filtro
-//   - 'falta'    → Reposição negativa (é quanto comprar)
-//   - 'sobra'    → Reposição zero ou positiva (o estoque cobre o prazo)
-//   - 'sem_dado' → sem estoque lido, sem vendas 30d ou sem prazos
-// Aplicado client-side, depois do filtro de texto.
-type ReposicaoFiltro = 'todos' | 'falta' | 'sobra' | 'sem_dado'
-const reposicaoFiltro = ref<ReposicaoFiltro>('todos')
 
-const visibleLotes = computed(() => lotes.value.filter((l) => showClosedLotes.value || l.is_aberto))
+// ── Layout ▾ (M-281, 02/12/2026) ─────────────────────────────────
+// Caixinhas Produto modelo, Produto modelo fabricante, Cor, Código, Custo,
+// Estoque, 30d, Reposição e Lotes fechados (lib/importacaoFiltros.ts,
+// COLUNAS_LAYOUT): começam marcadas; a escolha fica neste navegador, uma chave
+// só para os 3 departamentos (guarda as desmarcadas). Descrição e os lotes
+// abertos não saem; DUIMP e NCM ficam fora do Layout. "Lotes fechados" é o
+// "mostrar lotes fechados" de antes (que saiu da barra).
+const colunasOcultas = ref<ChaveLayout[]>([])
+function mostraColuna(chave: string): boolean {
+  return !colunasOcultas.value.includes(chave as ChaveLayout)
+}
+function mostrarColuna(chave: ChaveLayout, sim: boolean) {
+  const resto = colunasOcultas.value.filter((c) => c !== chave)
+  colunasOcultas.value = sim ? resto : [...resto, chave]
+}
+// "Marcar todas · Limpar" do alto do menu: só as caixinhas das colunas.
+function marcarColunasLayout(sim: boolean) {
+  colunasOcultas.value = sim ? [] : COLUNAS_LAYOUT.map((c) => c.chave)
+}
+// Lido só depois de montar (no servidor não há localStorage).
+onMounted(() => {
+  try {
+    colunasOcultas.value = lerColunasOcultas(localStorage.getItem(CHAVE_COLUNAS_OCULTAS))
+  } catch { /* navegador sem armazenamento: tudo à mostra */ }
+  watch(colunasOcultas, (v) => {
+    try {
+      localStorage.setItem(CHAVE_COLUNAS_OCULTAS, v.join(','))
+    } catch { /* vale só nesta visita */ }
+  })
+})
 
-// Colunas da grade da aba Importação: as fixas (as mesmas nas três
-// categorias; só no Celular grudam à esquerda) + duimp e ncm + as de cada
-// lote (Celular: quant | valor | custo; Mala/Eletro: quant | total) +
-// bling e excluir. É o colspan da linha "nenhum produto".
+const visibleLotes = computed(() => lotes.value.filter((l) => mostraColuna('lotes_fechados') || l.is_aberto))
+
+// ── Filtros (Estoque ▾ e o "Filtrar" do Layout ▾; M-281) ─────────────
+// Não ficam guardados: zeram ao recarregar a página ou trocar de departamento
+// (a busca fica). Caixas guardam as DESMARCADAS (tudo marcado = sem filtro;
+// nada = nenhuma linha; nome novo entra marcado); Custo e 30d, a comparação
+// (Igual a já marcado) e o valor. O Estoque do botão da barra e o do Layout
+// são o mesmo estado (um muda o outro; os dois acendem). Vários "Filtrar"
+// podem ficar abertos ao mesmo tempo.
+const filtrosCaixas = ref<Partial<Record<FiltroCaixas, string[]>>>({})
+const numeroVazio = (): Record<FiltroDeNumero, FiltroNumero> => ({
+  custo: { op: 'eq', texto: '' },
+  vendas_30d: { op: 'eq', texto: '' },
+})
+const filtrosNumero = ref<Record<FiltroDeNumero, FiltroNumero>>(numeroVazio())
+const filtrosAbertos = ref<ChaveFiltro[]>([])
+const ehFiltroCaixas = (f: ChaveFiltro): f is FiltroCaixas => (FILTROS_CAIXAS as readonly string[]).includes(f)
+const ehFiltroNomes = (f: ChaveFiltro): f is FiltroNomes => (FILTROS_NOMES as readonly string[]).includes(f)
+// Os nomes do departamento (todas as linhas, não só as à vista), A–Z.
+const opcoesNomes = computed<Record<FiltroNomes, OpcaoFiltro[]>>(() => ({
+  produto_modelo: opcoesDeNomes(products.value.map((p) => p.produto_modelo)),
+  produto_modelo_fabricante: opcoesDeNomes(products.value.map((p) => p.produto_modelo_fabricante)),
+  cor: opcoesDeNomes(products.value.map((p) => p.cor)),
+}))
+function opcoesDoFiltro(f: ChaveFiltro): readonly OpcaoFiltro[] {
+  if (f === 'estoque') return OPCOES_ESTOQUE
+  if (f === 'reposicao') return OPCOES_REPOSICAO
+  return ehFiltroNomes(f) ? opcoesNomes.value[f] : []
+}
+function desmarcadasDe(f: ChaveFiltro): string[] {
+  return (ehFiltroCaixas(f) && filtrosCaixas.value[f]) || []
+}
+function definirDesmarcadas(f: ChaveFiltro, valores: string[]) {
+  if (ehFiltroCaixas(f)) filtrosCaixas.value = { ...filtrosCaixas.value, [f]: valores }
+}
+function placeholderDe(f: ChaveFiltro): string | undefined {
+  return ehFiltroNomes(f) ? PLACEHOLDER_BUSCA[f] : undefined
+}
+function filtroLigado(f: ChaveFiltro): boolean {
+  if (f === 'custo' || f === 'vendas_30d') return numeroLigado(filtrosNumero.value[f])
+  return caixasLigado(desmarcadasDe(f), opcoesDoFiltro(f))
+}
+// Menus abertos (seguram a releitura automática).
+const menuEstoqueAberto = ref(false)
+const menuLayoutAberto = ref(false)
+// Botões cheios na cor do tema: o Estoque com o filtro dele; o Layout com
+// qualquer filtro dele (o Estoque também).
+const estoqueLigado = computed(() => filtroLigado('estoque'))
+const layoutLigado = computed(() => COLUNAS_LAYOUT.some((c) => c.filtro && filtroLigado(c.filtro)))
+function filtroAberto(f: ChaveFiltro): boolean {
+  return filtrosAbertos.value.includes(f)
+}
+function alternarFiltroAberto(f: ChaveFiltro) {
+  filtrosAbertos.value = filtroAberto(f) ? filtrosAbertos.value.filter((x) => x !== f) : [...filtrosAbertos.value, f]
+}
+function definirComparacao(f: ChaveFiltro, op: Comparacao) {
+  if (f === 'custo' || f === 'vendas_30d') filtrosNumero.value = { ...filtrosNumero.value, [f]: { ...filtrosNumero.value[f], op } }
+}
+function definirNumero(f: ChaveFiltro, texto: string) {
+  if (f === 'custo' || f === 'vendas_30d') filtrosNumero.value = { ...filtrosNumero.value, [f]: { ...filtrosNumero.value[f], texto } }
+}
+function zerarFiltros() {
+  filtrosCaixas.value = {}
+  filtrosNumero.value = numeroVazio()
+  filtrosAbertos.value = []
+}
+// Em que caixa a linha cai em cada filtro de caixas (null = sem número: não
+// passa no Estoque ligado).
+function chaveDaLinha(p: Product, f: FiltroCaixas): string | null {
+  if (f === 'estoque') return chaveEstoque(p.estoque_bling)
+  if (f === 'reposicao') return chaveReposicao(reposicaoDe(p)?.valor)
+  return chaveNome(p[f])
+}
+const custoDaLinha = (p: Product): number | null =>
+  p.custo_bling == null || p.custo_bling === '' ? null : Number(p.custo_bling)
+
+// Colunas da grade da aba Importação: as da esquerda (as mesmas nas três
+// categorias) + duimp e ncm + as de cada lote (Celular: quant | valor |
+// custo; Mala/Eletro: quant | total). É o colspan da linha "nenhum
+// produto". M-279 (02/12/2026): sem as colunas Bling (Enviar) e excluir.
 const COLUNAS_DUIMP_NCM = 2
+// M-281: só as colunas da esquerda à vista (Layout).
 const colunasGrade = computed(() =>
-  Object.keys(STICKY_WIDTHS_CELULAR).length + COLUNAS_DUIMP_NCM
-  + visibleLotes.value.length * (isCelular.value ? 3 : 2)
-  + (canEdit.value ? 1 : 0) + (canDelete.value ? 1 : 0),
+  colunasEsquerdaVisiveis.value.length + COLUNAS_DUIMP_NCM
+  + visibleLotes.value.length * (isCelular.value ? 3 : 2),
 )
 
-// Exportar Excel de conferência de UM lote escolhido: baixa .xlsx com
-// uma linha por produto DA CATEGORIA do lote — todos os SKUs, mesmo os
-// sem quantidade nesse lote (modelo/sku/custo/estoque bling/quantidade/
-// total; qtd/total em branco quando não há compra). Blob cru (não usa
-// api()) pra baixar o arquivo via <a download> com o Content-Disposition.
-const loteExport = ref('')
-const exportandoLote = ref(false)
-watch(visibleLotes, (ls) => {
-  if (loteExport.value && !ls.some((l) => l.id === loteExport.value)) loteExport.value = ''
+// ── Painel do lote (o nome do lote abre e fecha) ──────────────────
+// M-279 (02/12/2026): o nome do lote, na 1ª linha do cabeçalho, é um link:
+// abre o painel do lote; no mesmo lote (pelo id), fecha; em outro, troca.
+// Trocar de departamento ou de sub-aba, ou excluir o lote, fecha. O painel
+// (os dados que saíram do cabeçalho) é o da M-275 e lê este id.
+const painelLoteId = ref<string | null>(null)
+function alternarPainelLote(lote: Lote) {
+  painelLoteId.value = painelLoteId.value === lote.id ? null : lote.id
+}
+function fecharPainelLote() {
+  painelLoteId.value = null
+}
+// M-275 (02/12/2026): o lote do painel, sempre o da lista (a lista nova da
+// releitura ou da gravação chega ao painel). Sumiu da lista (excluído em outro
+// lugar), o painel fecha.
+const painelLote = computed<Lote | null>(() =>
+  (painelLoteId.value && lotes.value.find((l) => l.id === painelLoteId.value)) || null)
+watch(painelLote, (l) => {
+  if (!l && painelLoteId.value && !loading.value) fecharPainelLote()
 })
-async function exportarLote() {
-  if (!loteExport.value || exportandoLote.value) return
+// Rodapé do painel: os produtos com quantidade no lote e a soma das quantidades
+// (todos os produtos do departamento, não só os que a busca ou o filtro deixam).
+// 02/12/2026: lote fechado, os números da rota do resumo (numerosDosLotes), os
+// mesmos da aba Lote: a linha só com quantidade em lote fechado pode sair da
+// grade. Lote aberto (a linha com quantidade nele nunca sai), a grade, que já
+// muda enquanto a Quant é digitada.
+const quantidadesDoPainel = computed(() => {
+  const id = painelLoteId.value
+  const daRota = id ? numerosDosLotes.value[id] : undefined
+  if (daRota && painelLote.value?.fechamento) return { produtos: daRota.produtos, pecas: daRota.quantidade }
+  let produtos = 0
+  let pecas = 0
+  if (id) {
+    for (const p of products.value) {
+      const q = Number(p.lote_quantidades?.[id] || 0)
+      if (q > 0) {
+        produtos++
+        pecas += q
+      }
+    }
+  }
+  return { produtos, pecas }
+})
+
+// ── Excel ▾ (M-281, 02/12/2026; no lugar do "Exportar lote…" + "Excel" do
+// alto) ── "Baixar em Excel": "A lista como está na tela" (marcada toda vez
+// que o menu abre) ou "Um lote", com os lotes à vista (escolha única); "Baixar"
+// fica apagado sem lote escolhido.
+const menuExcelAberto = ref(false)
+const excelModo = ref<'lista' | 'lote'>('lista')
+const excelLoteId = ref('')
+function aoAbrirFecharExcel(aberto: boolean) {
+  menuExcelAberto.value = aberto
+  if (aberto) {
+    excelModo.value = 'lista'
+    excelLoteId.value = ''
+  }
+}
+function escolherLoteExcel(id: string) {
+  excelModo.value = 'lote'
+  excelLoteId.value = id
+}
+const podeBaixarExcel = computed(() =>
+  excelModo.value === 'lista' || visibleLotes.value.some((l) => l.id === excelLoteId.value))
+async function baixarExcel() {
+  if (!podeBaixarExcel.value || exportandoLote.value) return
+  if (excelModo.value === 'lista') baixarListaExcel()
+  else await exportarLote(excelLoteId.value)
+  menuExcelAberto.value = false
+}
+function baixarBlob(blob: Blob, nome: string) {
+  const a = document.createElement('a')
+  a.href = URL.createObjectURL(blob)
+  a.download = nome
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(a.href), 60_000)
+}
+// A lista como está na tela: .xlsx feito aqui (como o das Certificações), com
+// as linhas e as colunas à vista, na ordem da tela; os lotes como "AG299
+// Quant", "AG299 Valor", "AG299 Custo" (Celular) ou "AG299 Total". Números de
+// verdade (Custo, Valor, Custo do lote e Total em centavos, como a tela
+// mostra); o que a tela mostra "—" ou vazio vai em branco.
+const centavosOuVazio = (v: unknown): number | '' => {
+  const n = numeroOuVazio(v)
+  return n === '' ? '' : Math.round(n * 100) / 100
+}
+function celulaExcel(row: Product, chave: ChaveColuna): CelulaPlanilha {
+  switch (chave) {
+    case 'descricao': return descricaoDaLinha(row)
+    case 'produto_modelo': return row.produto_modelo ?? ''
+    case 'produto_modelo_fabricante': return row.produto_modelo_fabricante ?? ''
+    case 'cor': return row.cor ?? ''
+    case 'codigo': return row.codigo_estoque ?? ''
+    case 'custo': return centavosOuVazio(row.custo_bling)
+    case 'estoque': return numeroOuVazio(row.estoque_bling)
+    case 'vendas_30d': return numeroOuVazio(row.vendas_30d)
+    case 'reposicao': return numeroOuVazio(reposicaoDe(row)?.valor)
+  }
+}
+function linhasExcelLista(): CelulaPlanilha[][] {
+  const colunas = colunasEsquerdaVisiveis.value
+  const lts = visibleLotes.value
+  const cab: CelulaPlanilha[] = [...colunas.map((c) => c.rotulo), 'DUIMP', 'NCM']
+  for (const l of lts) {
+    const nome = l.nome.toUpperCase()
+    cab.push(`${nome} Quant`)
+    if (isCelular.value) cab.push(`${nome} Valor`, `${nome} Custo`)
+    else cab.push(`${nome} Total`)
+  }
+  const linhas: CelulaPlanilha[][] = [cab]
+  for (const row of filteredProducts.value) {
+    const linha: CelulaPlanilha[] = colunas.map((c) => celulaExcel(row, c.chave))
+    linha.push(row.duimp ?? '', row.ncm ?? '')
+    for (const l of lts) {
+      linha.push(numeroOuVazio(row.lote_quantidades?.[l.id]))
+      if (isCelular.value) {
+        linha.push(centavosOuVazio(row.lote_valores_usd?.[l.id]))
+        linha.push(l.taxa != null && l.frete_pct != null
+          ? centavosOuVazio(custoBRL(row, l))
+          : centavosOuVazio(row.lote_custos_manuais?.[l.id]))
+      } else {
+        linha.push(centavosOuVazio(loteTotal(row, l.id)))
+      }
+    }
+    linhas.push(linha)
+  }
+  return linhas
+}
+function baixarListaExcel() {
+  try {
+    const bytes = gerarXlsx(linhasExcelLista(), 'Importação')
+    baixarBlob(new Blob([bytes as BlobPart], { type: TIPO_XLSX }), nomeArquivoLista(categoria.value, isoToday()))
+  } catch {
+    errorText.value = 'Não foi possível gerar o Excel.'
+  }
+}
+// Um lote: o arquivo de sempre (GET /lotes/{id}/excel) — uma linha por
+// produto DA CATEGORIA do lote, todos os SKUs, mesmo os sem quantidade nesse
+// lote (qtd/total em branco quando não há compra). Blob cru (não usa api())
+// pra baixar o arquivo via <a download> com o Content-Disposition.
+const exportandoLote = ref(false)
+async function exportarLote(loteId: string) {
+  if (!loteId || exportandoLote.value) return
   exportandoLote.value = true
   try {
-    const resp = await fetch(url(`/api/importacao/lotes/${loteExport.value}/excel`), {
+    const resp = await fetch(url(`/api/importacao/lotes/${loteId}/excel`), {
       credentials: 'include',
     })
     if (!resp.ok) throw new Error(String(resp.status))
     const blob = await resp.blob()
     const cd = resp.headers.get('Content-Disposition') || ''
     const m = cd.match(/filename="?([^";]+)"?/)
-    const filename = m ? m[1] : 'lote.xlsx'
-    const a = document.createElement('a')
-    a.href = URL.createObjectURL(blob)
-    a.download = filename
-    a.click()
-    URL.revokeObjectURL(a.href)
+    baixarBlob(blob, m ? m[1] : 'lote.xlsx')
   } catch {
     errorText.value = 'Falha ao exportar o Excel do lote.'
   } finally {
@@ -538,173 +839,11 @@ async function exportarLote() {
   }
 }
 
-// ── Simulação + DI por lote (migration 0214) ─────────────────────────
-// PDF da simulação vinha do Financeiro → Simulação ("Anexar ao lote"); a tela
-// saiu em 05/11/2026 e a linha só baixa os PDFs já anexados.
-// DI é anexada manualmente aqui; ao anexar, oferece lançar o pagamento
-// no Bling (contas a pagar, contato isatrading) em N parcelas.
-// Regra: blob obtido após await NUNCA usa window.open — <a download>.
-async function baixarPdfLote(lote: Lote, kind: 'simulacao-pdf' | 'di-pdf') {
-  try {
-    const resp = await fetch(url(`/api/importacao/lotes/${lote.id}/${kind}`), {
-      credentials: 'include',
-    })
-    if (!resp.ok) throw new Error(String(resp.status))
-    const blob = await resp.blob()
-    const cd = resp.headers.get('Content-Disposition') || ''
-    const m = cd.match(/filename="?([^";]+)"?/)
-    const a = document.createElement('a')
-    a.href = URL.createObjectURL(blob)
-    a.download = m ? m[1] : `${kind === 'di-pdf' ? 'di' : 'simulacao'}_${lote.nome}.pdf`
-    a.click()
-    setTimeout(() => URL.revokeObjectURL(a.href), 60_000)
-  } catch {
-    toasts.error('PDF indisponível', 'Não foi possível baixar o arquivo.')
-  }
-}
-
-const anexandoDi = ref(false)
-async function anexarDi(lote: Lote, ev: Event) {
-  const input = ev.target as HTMLInputElement
-  const file = input.files?.[0]
-  input.value = ''
-  if (!file || anexandoDi.value) return
-  anexandoDi.value = true
-  try {
-    const fd = new FormData()
-    fd.append('file', file)
-    const updated = await api<Lote>(`/api/importacao/lotes/${lote.id}/di`, {
-      method: 'POST',
-      body: fd,
-    })
-    const idx = lotes.value.findIndex((l) => l.id === lote.id)
-    if (idx >= 0) lotes.value[idx] = updated
-    toasts.success('DI anexada', `PDF da DI anexado ao lote ${lote.nome}.`)
-    // Fluxo da spec: ao anexar a DI, pergunta se lança o pagamento no
-    // Bling. Se já foi lançado, não oferece de novo. Sem o nº da DI o
-    // lançamento sairia sem referência — cobra o número antes.
-    if (updated.di_pagamento?.status === 'ok') {
-      // nada a fazer
-    } else if (!(updated.di_numero || '').trim()) {
-      toasts.warning(
-        'Falta o nº da DI',
-        'Preencha o nº da DI no lote para poder lançar o pagamento no Bling.',
-      )
-    } else if (confirm(`Inserir o pagamento da DI no Bling (isatrading) para o lote ${lote.nome}?`)) {
-      openDiPagamento(updated)
-    }
-  } catch (e: any) {
-    const code = e?.data?.detail?.code
-    toasts.error(
-      'Falha ao anexar DI',
-      code === 'di_pdf_tipo_invalido' ? 'O arquivo precisa ser um PDF.'
-        : code === 'di_pdf_grande' ? 'PDF acima de 8MB.'
-          : code === 'di_pdf_vazio' ? 'Arquivo vazio.' : 'Erro no upload.',
-    )
-  } finally {
-    anexandoDi.value = false
-  }
-}
-
-// Modal do pagamento da DI no Bling (parcelas + período).
-const diPagModal = reactive({
-  open: false,
-  lote: null as Lote | null,
-  valor_total: '',
-  parcelas: 1,
-  periodo: 'mensal' as 'mensal' | 'semanal',
-  primeiro_vencimento: '',
-  saving: false,
-})
-// O campo é texto (não `type=number`) pra aceitar o formato BR digitado
-// à mão: "208.500,00". `type=number` recusa a vírgula e o operador acaba
-// mandando o valor sem separador nenhum.
-function parseValorBr(raw: string): number {
-  const s = String(raw).replace(/[R$\s]/g, '')
-  if (!s) return NaN
-  if (s.includes(',')) return Number(s.replace(/\./g, '').replace(',', '.'))
-  // Sem vírgula, ponto só é milhar quando os grupos têm 3 dígitos ("208.500").
-  if (/^\d{1,3}(\.\d{3})+$/.test(s)) return Number(s.replace(/\./g, ''))
-  return Number(s)
-}
-function formatarValorDi() {
-  const n = parseValorBr(diPagModal.valor_total)
-  if (!Number.isFinite(n) || n <= 0) return
-  diPagModal.valor_total = n.toLocaleString('pt-BR', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  })
-}
-// Confere em voz alta o que vai pro Bling — evita o erro de casa decimal
-// (20850000 quando se queria 208.500,00).
-const diPagValorPreview = computed(() => {
-  const n = parseValorBr(diPagModal.valor_total)
-  if (!Number.isFinite(n) || n <= 0) return ''
-  const p = diPagModal.parcelas > 0 ? diPagModal.parcelas : 1
-  return `${fmtMoney(n)} em ${p}x de ${fmtMoney(n / p)}`
-})
-function openDiPagamento(lote: Lote) {
-  diPagModal.lote = lote
-  diPagModal.valor_total = ''
-  diPagModal.parcelas = 1
-  diPagModal.periodo = 'mensal'
-  diPagModal.primeiro_vencimento = new Date().toISOString().slice(0, 10)
-  diPagModal.open = true
-}
-async function lancarDiPagamento() {
-  const lote = diPagModal.lote
-  const valor = parseValorBr(diPagModal.valor_total)
-  if (!lote || diPagModal.saving) return
-  if (!valor || valor <= 0) {
-    toasts.warning('Valor inválido', 'Informe o valor total da DI.')
-    return
-  }
-  if (!diPagModal.primeiro_vencimento) {
-    toasts.warning('Vencimento inválido', 'Informe o primeiro vencimento.')
-    return
-  }
-  diPagModal.saving = true
-  try {
-    const updated = await api<Lote>(`/api/importacao/lotes/${lote.id}/di-pagamento`, {
-      method: 'POST',
-      body: {
-        valor_total: valor,
-        parcelas: diPagModal.parcelas,
-        periodo: diPagModal.periodo,
-        primeiro_vencimento: diPagModal.primeiro_vencimento,
-      },
-    })
-    const idx = lotes.value.findIndex((l) => l.id === lote.id)
-    if (idx >= 0) lotes.value[idx] = updated
-    toasts.success(
-      'Pagamento lançado',
-      `${diPagModal.parcelas}x (${diPagModal.periodo}) no Bling em nome de isatrading.`,
-    )
-    diPagModal.open = false
-  } catch (e: any) {
-    const code = e?.data?.detail?.code
-    if (code === 'di_pagamento_ja_lancado') {
-      toasts.warning('Já lançado', 'O pagamento desta DI já foi lançado no Bling.')
-      diPagModal.open = false
-    } else if (code === 'di_sem_numero') {
-      toasts.warning('Falta o nº da DI', 'Preencha o nº da DI no lote antes de lançar.')
-      diPagModal.open = false
-    } else if (code === 'bling_sem_integracao') {
-      toasts.error('Sem integração Bling', 'Configure a integração do Bling primeiro.')
-    } else if (code === 'di_pagamento_parcial') {
-      toasts.error(
-        'Lançamento parcial',
-        `Parte das parcelas falhou (${e?.data?.detail?.lancadas ?? 0} lançadas). Confira no Bling antes de tentar de novo.`,
-      )
-      diPagModal.open = false
-      void loadLotesOnly()
-    } else {
-      toasts.error('Falha no lançamento', 'Erro ao lançar o pagamento no Bling.')
-    }
-  } finally {
-    diPagModal.saving = false
-  }
-}
+// ── Simulação + DUIMP por lote (migration 0214) ──────────────────────
+// M-275 (02/12/2026): o baixar dos PDFs, o anexar da DUIMP e a janela do
+// pagamento saíram daqui para o painel do lote (ImportacaoLotePainel.vue, com
+// ImportacaoLotePdf.vue e ImportacaoLotePagamento.vue): o PDF abre dentro da
+// tela (sem baixar), insere-se e apaga-se ali, na DUIMP e na Simulação.
 
 // ── Reposição (02/11/2026, tarefas do Eduardo; M-4 em 17/11/2026) ─
 // A conta de utils/reposicao.ts com um prazo só, o "Reposição" da barra
@@ -753,51 +892,100 @@ const tituloColunaReposicao = computed(() =>
   + 'Negativo (vermelho) = falta: é quanto comprar. Positivo = sobra além do prazo. '
   + 'Não desconta o que já está em lote aberto.',
 )
-// Estoque: no Celular é a soma dos lotes do produto (o balão lista cada um).
+// Estoque: no Celular é a soma das tags do código (o balão lista cada uma).
+// M-279 (02/12/2026): os textos sem "Bling" e sem "lote".
 const tituloColunaEstoque = computed(() =>
-  isCelular.value
-    ? 'Estoque no Bling, somando todos os lotes do produto. Passe o mouse no número para ver cada lote.'
-    : 'Estoque do SKU no Bling.',
+  isCelular.value ? 'Estoque, somando as tags do código.' : 'Estoque do código.',
 )
 function tituloEstoque(row: Product): string {
-  if (row.estoque_bling == null) return 'Sem estoque lido no Bling.'
+  if (row.estoque_bling == null) return 'Sem estoque lido.'
   const partes = row.estoque_partes ?? []
-  if (partes.length === 1) return `Estoque no Bling: ${partes[0].sku} ${partes[0].estoque ?? '—'}`
+  if (partes.length === 1) return `Estoque: ${partes[0].sku} ${partes[0].estoque ?? '—'}`
   if (partes.length > 1) {
     const soma = partes.map((p) => `${p.sku} ${p.estoque ?? '—'}`).join(' + ')
-    return `Estoque no Bling, soma dos lotes: ${soma} = ${row.estoque_bling}`
+    return `Estoque: ${soma} = ${row.estoque_bling}`
   }
-  return `Estoque no Bling: ${row.estoque_bling}`
+  const codigo = row.codigo_estoque || row.sku
+  return codigo ? `Estoque: ${codigo} ${row.estoque_bling}` : `Estoque: ${row.estoque_bling}`
+}
+// Balão do cabeçalho das colunas da esquerda (as outras ficam sem).
+function tituloCabecalho(chave: ChaveColuna): string | undefined {
+  if (chave === 'estoque') return tituloColunaEstoque.value
+  if (chave === 'vendas_30d') return 'Vendas dos últimos 30 dias (unidades). Kit e conjunto contam em cada peça.'
+  if (chave === 'reposicao') return tituloColunaReposicao.value
+  return undefined
 }
 
+// ── Descrição, Custo e a ordem das linhas (M-279, 02/12/2026) ──────
+// Descrição = o nome do produto no Estoque (nome_estoque) pela regra do
+// Estoque (lib/tituloLimpo.ts, a cópia do product-title.js): sem a cor que
+// a Cor já mostra e sem o trecho do fabricante (o parêntese "(DT - DTLG014
+// - DT17)") que os dados da China já guardam. O nome inteiro fica na dica.
+// M-281 (02/12/2026), como no Estoque: com a coluna Cor escondida (Layout), a
+// cor volta para a Descrição; com a Produto modelo fabricante escondida, o
+// trecho do fabricante também.
+function descricaoDe(row: Product, { comCor = true, comChina = true } = {}): string {
+  const nome = (row.nome_estoque ?? '').trim()
+  if (!nome) return ''
+  return tituloLimpo(nome, comCor ? row.cor : '', [], comChina ? row.china : null).texto
+}
+const opcoesDescricao = computed(() => ({
+  comCor: mostraColuna('cor'),
+  comChina: mostraColuna('produto_modelo_fabricante'),
+}))
+const descricoes = computed(() => new Map(products.value.map((p) => [p.id, descricaoDe(p, opcoesDescricao.value)])))
+function descricaoDaLinha(row: Product): string {
+  return descricoes.value.get(row.id) ?? descricaoDe(row, opcoesDescricao.value)
+}
+// Custo do Estoque (custo_bling), só leitura: "630,00", sem R$; vazio "—".
+function textoCusto(row: Product): string {
+  const v = row.custo_bling
+  if (v == null || v === '') return '—'
+  const n = Number(v)
+  if (!Number.isFinite(n)) return '—'
+  return n.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+}
+// Valor (US$) do produto no lote, no campo: "90,00".
+function textoValorLote(v: string | number | null | undefined): string {
+  if (v == null || v === '') return ''
+  const n = Number(v)
+  if (!Number.isFinite(n)) return ''
+  return n.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+}
+// Linhas em ordem A–Z da Descrição, com os números na ordem (12.64 antes de
+// 12.128); empate, a Cor e depois o Código. Sem Descrição, no fim.
+const ordemTexto = new Intl.Collator('pt-BR', { numeric: true, sensitivity: 'base' })
+function compararLinhas(a: Product, b: Product): number {
+  const da = descricaoDaLinha(a)
+  const db = descricaoDaLinha(b)
+  if (!da !== !db) return da ? -1 : 1
+  return ordemTexto.compare(da, db)
+    || ordemTexto.compare(a.cor ?? '', b.cor ?? '')
+    || ordemTexto.compare(a.codigo_estoque || a.sku || '', b.codigo_estoque || b.sku || '')
+}
+const produtosEmOrdem = computed(() => [...products.value].sort(compararLinhas))
+
+// M-281 (02/12/2026): a busca (em codigo_estoque, sku, nome_estoque e
+// Descrição, sem diferenciar maiúscula nem acento) e os filtros juntos (e),
+// valendo mesmo com a coluna escondida. Linha sem número não passa em filtro
+// de número (Custo, 30d) nem no Estoque ligado; a Reposição "—" é o "Sem dado".
 const filteredProducts = computed(() => {
-  const q = search.value.trim().toLowerCase()
-  let list = products.value
-  if (q) {
-    list = list.filter(
-      (p) =>
-        (p.sku || '').toLowerCase().includes(q)
-        || (p.modelo_bling || '').toLowerCase().includes(q)
-        || (p.cor || '').toLowerCase().includes(q)
-        || (p.fornecedor || '').toLowerCase().includes(q),
-    )
-  }
-  const modo = reposicaoFiltro.value
-  if (modo !== 'todos') {
-    list = list.filter((p) => {
-      const r = reposicaoDe(p)
-      if (!r) return modo === 'sem_dado'
-      if (modo === 'falta') return r.valor < 0
-      return modo === 'sobra' && r.valor >= 0
-    })
-  }
-  return list
+  const busca = search.value
+  const caixas = FILTROS_CAIXAS.filter((f) => filtroLigado(f))
+  const numeros = filtrosNumero.value
+  return produtosEmOrdem.value.filter((p) =>
+    passaBusca([p.codigo_estoque, p.sku, p.nome_estoque, descricaoDaLinha(p)], busca)
+    && caixas.every((f) => passaCaixas(chaveDaLinha(p, f), desmarcadasDe(f), opcoesDoFiltro(f)))
+    // Custo comparado em centavos, como a célula mostra ("630,00").
+    && passaNumero(custoDaLinha(p), numeros.custo, 2)
+    && passaNumero(p.vendas_30d, numeros.vendas_30d))
 })
-// Botão "Limpar filtro" da grade vazia: há produto, mas a busca ou a
-// reposição esconderam todos. Filtro novo aqui também tem que zerar lá.
+// Botão "Limpar filtro" da grade vazia: há produto, mas a busca ou um filtro
+// esconderam todos. Limpa tudo: a busca e os filtros (as colunas do Layout
+// ficam). Filtro novo aqui também tem que zerar lá.
 function limparFiltro() {
   search.value = ''
-  reposicaoFiltro.value = 'todos'
+  zerarFiltros()
 }
 
 // ── Cotação Celular: cálculo do previsto + autosave ──────────────
@@ -840,6 +1028,8 @@ function custoBRL(prod: Product, lote: Lote): number | null {
   return usd * cambio * (1 + frete) + adic
 }
 
+// A chave sai quando o timer dispara (M-279, 02/12/2026): sobrou chave =
+// gravação da Cotação pendente, e a releitura automática espera.
 const _cotacaoSaveTimers: Record<string, ReturnType<typeof setTimeout>> = {}
 
 function scheduleSaveCotacaoParam<K extends keyof CotacaoParams>(field: K, value: string) {
@@ -851,6 +1041,7 @@ function scheduleSaveCotacaoParam<K extends keyof CotacaoParams>(field: K, value
   const key = `param_${String(field)}`
   if (_cotacaoSaveTimers[key]) clearTimeout(_cotacaoSaveTimers[key])
   _cotacaoSaveTimers[key] = setTimeout(async () => {
+    delete _cotacaoSaveTimers[key]
     try {
       const out = await api<CotacaoParams>(
         `/api/importacao/cotacao/params?${catQs()}`,
@@ -878,6 +1069,7 @@ function scheduleSaveCotacaoProduto(
   const key = `prod_${prod.id}_${field}`
   if (_cotacaoSaveTimers[key]) clearTimeout(_cotacaoSaveTimers[key])
   _cotacaoSaveTimers[key] = setTimeout(async () => {
+    delete _cotacaoSaveTimers[key]
     try {
       await api(`/api/importacao/cotacao/produto/${prod.id}`, {
         method: 'PATCH', body: { [field]: normalized },
@@ -889,19 +1081,62 @@ function scheduleSaveCotacaoProduto(
 }
 
 // ── Loaders ───────────────────────────────────────────────────────
+// M-280 (02/12/2026): o número da aba Lote — o totais.lotes do resumo dos
+// lotes (GET /lotes/resumo, sem categoria), lido com os outros contadores. Nunca
+// falha: sem a leitura, null (a aba fica sem número) e o resto segue.
+// 02/12/2026: do mesmo resumo, os produtos e a quantidade de cada lote (os da
+// rota, que contam todos os itens): o rodapé do painel de lote FECHADO aberto
+// pela grade usa estes, como a aba Lote (a linha só com quantidade em lote
+// fechado pode sair do GET /products, M-270 item 4). Lote aberto: a grade.
+const ROTA_RESUMO_LOTES = '/api/importacao/lotes/resumo'
+function totalDoResumo(r: unknown): number | null {
+  const n = Number((r as { totais?: { lotes?: unknown } } | null)?.totais?.lotes)
+  return Number.isFinite(n) ? n : null
+}
+// A leitura que deu certo: o número da aba e os números de cada lote.
+function aplicarResumoLotes(r: unknown) {
+  totalLotes.value = totalDoResumo(r)
+  const itens = (r as { items?: unknown } | null)?.items
+  const mapa: Record<string, NumerosDoLote> = {}
+  if (Array.isArray(itens)) {
+    for (const it of itens as Array<{ id?: unknown; produtos?: unknown; quantidade?: unknown }>) {
+      if (it?.id == null) continue
+      mapa[String(it.id)] = { produtos: Number(it.produtos) || 0, quantidade: Number(it.quantidade) || 0 }
+    }
+  }
+  numerosDosLotes.value = mapa
+}
+// null = a leitura falhou.
+async function lerResumoLotes(): Promise<unknown | null> {
+  try {
+    return await api<unknown>(ROTA_RESUMO_LOTES)
+  } catch {
+    return null
+  }
+}
+// Depois de criar ou excluir um lote (e de mudar a quantidade num lote
+// fechado): o número da aba e os do rodapé. Falhou, fica o de antes (como na
+// releitura: erro calado, sem piscar).
+async function atualizarResumoLotes() {
+  const r = await lerResumoLotes()
+  if (r != null) aplicarResumoLotes(r)
+}
 async function loadAll() {
   loading.value = true
   errorText.value = null
   const qs = catQs()
   try {
-    const [cfg, ps, ls, rs, ct, counts] = await Promise.all([
+    const [cfg, ps, ls, rs, ct, counts, resumoLotes] = await Promise.all([
       api<Config>(`/api/importacao/config?${qs}`),
       api<Product[]>(`/api/importacao/products?${qs}`),
       api<Lote[]>(`/api/importacao/lotes?${qs}`),
       api<{ items: ResumoRow[]; total: string | number }>(`/api/importacao/resumo?${qs}`),
       api<CotacaoGrid>(`/api/importacao/cotacao?${qs}`),
       api<Record<string, number>>('/api/importacao/categoria-counts'),
+      lerResumoLotes(),
     ])
+    if (resumoLotes != null) aplicarResumoLotes(resumoLotes)
+    else totalLotes.value = null
     config.value = cfg
     products.value = ps
     lotes.value = ls
@@ -926,16 +1161,51 @@ async function loadAll() {
     loading.value = false
   }
 }
-await loadAll()
+// M-280 (02/12/2026): entrando direto pela aba Lote (?cat=lote), só o contador
+// dos departamentos; os lotes (e o número da aba) quem lê é o componente da aba.
+async function loadContadores() {
+  try {
+    countByCategoria.value = await api<Record<string, number>>('/api/importacao/categoria-counts')
+  } catch { /* as abas ficam com 0 */ }
+}
+if (abaLote.value) await loadContadores()
+else await loadAll()
 
 // Troca de categoria: reseta a sub-tab se não existir na nova, atualiza
 // a URL (?cat=) e recarrega tudo.
+// M-280 (02/12/2026): saindo da aba Lote, o departamento é sempre relido (o que
+// mudou no painel do lote lá vale aqui); para o mesmo departamento de antes, sem
+// zerar os filtros (não trocou de departamento).
 function setCategoria(c: Categoria) {
+  if (abaLote.value) {
+    abaLote.value = false
+    if (!SUBTABS_BY_CATEGORIA[c].includes(tab.value)) tab.value = 'mala'
+    if (c !== categoria.value) {
+      categoria.value = c // o watch(categoria) faz o resto
+      return
+    }
+    void router.replace({ query: { ...route.query, cat: c } })
+    void loadAll()
+    return
+  }
   if (c === categoria.value) return
   if (!SUBTABS_BY_CATEGORIA[c].includes(tab.value)) tab.value = 'mala'
   categoria.value = c
 }
+// A aba Lote: fecha o painel do lote da grade (o da aba é outro) e muda o
+// endereço para ?cat=lote. A sub-aba fica guardada para a volta.
+function abrirAbaLote() {
+  if (abaLote.value) return
+  fecharPainelLote()
+  abaLote.value = true
+  void router.replace({ query: { ...route.query, cat: 'lote' } })
+}
 watch(categoria, (c) => {
+  // M-279: o painel do lote fecha (o lote é do departamento que saiu).
+  fecharPainelLote()
+  // M-281: os filtros zeram (os nomes são do outro departamento); a busca e
+  // as colunas do Layout ficam.
+  zerarFiltros()
   void router.replace({ query: { ...route.query, cat: c } })
   void loadAll()
 })
@@ -949,12 +1219,12 @@ function scheduleSave(row: Product, field: keyof Product, value: any) {
     void persistProduct(row, field)
   }, 500)
 }
-// Nome da coluna na mensagem de erro: os campos do Bling aparecem na tela
-// como Produto, Custo e Estoque (02/11/2026).
+// Nome da coluna na mensagem de erro. M-279 (02/12/2026): da linha do
+// produto só DUIMP e NCM se digitam (Descrição, Código, Custo… vêm do
+// Estoque, só leitura).
 const ROTULO_CAMPO: Partial<Record<keyof Product, string>> = {
-  modelo_bling: 'Produto',
-  custo_bling: 'Custo',
-  estoque_bling: 'Estoque',
+  duimp: 'DUIMP',
+  ncm: 'NCM',
 }
 
 async function persistProduct(row: Product, field: keyof Product) {
@@ -965,8 +1235,9 @@ async function persistProduct(row: Product, field: keyof Product) {
       method: 'PATCH',
       body: { [field]: row[field] },
     })
-    // Recarrega: Estoque/30d vêm pelo SKU (trocar o SKU muda os dois).
-    void loadProductsOnly()
+    // M-279 (02/12/2026): sem recarregar a lista. Só DUIMP e NCM se digitam
+    // na linha (o SKU, que mudava Estoque e 30d, é do Estoque agora), e a
+    // lista nova apagava o que ainda estava sendo digitado na mesma linha.
   } catch (e: any) {
     errorText.value = `Falha ao salvar ${ROTULO_CAMPO[field] ?? String(field)}: ${e?.data?.detail?.code || 'erro'}`
   }
@@ -978,147 +1249,10 @@ async function loadProductsOnly() {
   } catch { /* ignore */ }
 }
 
-// ── Criar produto: form modal ─────────────────────────────────────
-// Mirrors backend's generate_mala_name (services/importacao_naming.py).
-// Keep the two in sync — both rules + edge cases must produce the same
-// output so the live preview matches what gets stored on save.
-function generateMalaName(
-  modeloBling: string | null,
-  sku: string | null,
-  cor: string | null,
-): string {
-  const parts: string[] = ['Mala']
-  const m = (modeloBling ?? '').trim()
-  if (m) parts.push(m)
-
-  const sk = (sku ?? '').trim()
-  if (sk.includes('.')) {
-    const suffix = sk.split('.', 2)[1]?.trim() ?? ''
-    if (suffix && /^\d+$/.test(suffix)) parts.push(`tamanho ${suffix}`)
-  }
-
-  const base = parts.join(' ')
-  const c = (cor ?? '').trim()
-  return c ? `${base} - ${c}` : base
-}
-
-const showCreateModal = ref(false)
-const creatingProduct = ref(false)
-const newProduct = reactive({
-  fornecedor: '',
-  modelo_china: '',
-  cor_china: '',
-  modelo_bling: '',
-  sku: '',
-  cor: '',
-  custo_bling: '',
-  tsa: '' as string | number,
-  duimp: '',
-  ncm: '',
-})
-// Dispatch por categoria — espelha generate_product_name do backend.
-// Celular usa só modelo_bling (cor já embutida no nome). Spec do
-// Excel operacional G1: "nome seguir → modelo bling".
-function generateProductName(
-  cat: Categoria, modeloBling: string | null, sku: string | null, cor: string | null,
-): string {
-  if (cat === 'eletro') return (modeloBling ?? '').trim() || 'Produto eletro'
-  if (cat === 'celular') return (modeloBling ?? '').trim() || 'Produto celular'
-  return generateMalaName(modeloBling, sku, cor)
-}
-const newProductPreviewName = computed(() =>
-  generateProductName(categoria.value, newProduct.modelo_bling, newProduct.sku, newProduct.cor),
-)
-
-function openCreateModal() {
-  newProduct.fornecedor = ''
-  newProduct.modelo_china = ''
-  newProduct.cor_china = ''
-  newProduct.modelo_bling = ''
-  newProduct.sku = ''
-  newProduct.cor = ''
-  newProduct.custo_bling = ''
-  newProduct.tsa = ''
-  newProduct.duimp = ''
-  newProduct.ncm = ''
-  showCreateModal.value = true
-}
-
-async function saveNewProduct() {
-  if (!newProduct.sku.trim()) {
-    errorText.value = 'SKU obrigatório'
-    return
-  }
-  creatingProduct.value = true
-  try {
-    const tsaNum = newProduct.tsa === '' ? null : Number(newProduct.tsa)
-    const row = await api<Product>('/api/importacao/products', {
-      method: 'POST',
-      body: {
-        categoria: categoria.value,
-        sku: newProduct.sku.trim(),
-        fornecedor: newProduct.fornecedor.trim() || null,
-        modelo_china: newProduct.modelo_china.trim() || null,
-        cor_china: newProduct.cor_china.trim() || null,
-        modelo_bling: newProduct.modelo_bling.trim() || null,
-        cor: newProduct.cor.trim() || null,
-        custo_bling: Number(newProduct.custo_bling) || 0,
-        tsa: tsaNum && tsaNum >= 1 && tsaNum <= 3 ? tsaNum : null,
-        duimp: newProduct.duimp.trim() || null,
-        ncm: newProduct.ncm.trim() || null,
-      },
-    })
-    products.value = [...products.value, row]
-    showCreateModal.value = false
-  } catch (e: any) {
-    errorText.value = `Falha ao adicionar: ${e?.data?.detail?.code || 'erro'}`
-  } finally {
-    creatingProduct.value = false
-  }
-}
-
-async function sendToBling(row: Product) {
-  // The backend just records intent — no real Bling call yet (BlingClient
-  // has no create_product method). Once the write integration ships, this
-  // same button will trigger the real sync.
-  if (row.bling_sync_status === 'pending') {
-    if (!confirm(`Produto ${row.sku} já está marcado como pendente. Marcar de novo?`)) return
-  } else if (row.bling_sync_status === 'sent') {
-    if (!confirm(`Produto ${row.sku} já foi enviado pro Bling. Reenviar?`)) return
-  }
-  try {
-    const updated = await api<Product>(`/api/importacao/products/${row.id}/sync-bling`, {
-      method: 'POST',
-    })
-    // Só o estado do envio muda. A resposta de UM produto vem sem o que só
-    // o GET /products monta (estoque somado, vendas 30d, quantidades dos
-    // lotes): espalhar ela inteira apagava esses números (e dava uma
-    // Reposição errada) até o próximo reload.
-    const {
-      bling_sync_status, bling_sync_marked_at, bling_product_id,
-      bling_sync_error, bling_sync_attempted_at, bling_sync_done_at,
-    } = updated
-    const idx = products.value.findIndex((p) => p.id === row.id)
-    if (idx >= 0) {
-      products.value[idx] = {
-        ...products.value[idx],
-        bling_sync_status, bling_sync_marked_at, bling_product_id,
-        bling_sync_error, bling_sync_attempted_at, bling_sync_done_at,
-      }
-    }
-  } catch (e: any) {
-    errorText.value = `Falha ao enviar pro Bling: ${e?.data?.detail?.code || 'erro'}`
-  }
-}
-async function removeProduct(row: Product) {
-  if (!confirm(`Excluir SKU ${row.sku}?`)) return
-  try {
-    await api(`/api/importacao/products/${row.id}`, { method: 'DELETE' })
-    products.value = products.value.filter((p) => p.id !== row.id)
-  } catch (e: any) {
-    errorText.value = `Falha ao excluir: ${e?.data?.detail?.code || 'erro'}`
-  }
-}
+// M-279 (02/12/2026): saíram da tela o "+ Criar produto" (e a janela dele),
+// o "Enviar" da coluna Bling e a lixeira do produto: as linhas vêm do
+// Estoque (M-270). As rotas (criar, enviar e apagar produto) continuam no
+// servidor, sem tela.
 
 // ── Mala: lote actions ────────────────────────────────────────────
 async function addLote() {
@@ -1131,83 +1265,53 @@ async function addLote() {
       body: { nome, abertura, categoria: categoria.value },
     })
     lotes.value = [lote, ...lotes.value]
+    // 02/12/2026: o número da aba "Lote (N)" muda na hora (antes, só na
+    // releitura de 60 s, que pula com cursor em campo, menu ou painel).
+    void atualizarResumoLotes()
   } catch (e: any) {
     errorText.value = `Falha ao criar lote: ${e?.data?.detail?.code || 'erro'}`
   }
 }
 
-async function fecharLote(lote: Lote) {
-  if (lote.fechamento) return
-  if (!confirm(`Fechar o lote ${lote.nome} hoje? Isso cria um lançamento no Resumo.`)) return
-  const fechamento = isoToday()
-  try {
-    const updated = await api<Lote>(`/api/importacao/lotes/${lote.id}`, {
-      method: 'PATCH',
-      body: { fechamento },
-    })
-    const idx = lotes.value.findIndex((l) => l.id === lote.id)
-    if (idx >= 0) lotes.value[idx] = updated
-    // Resumo got a new row server-side — refresh.
-    void loadResumoOnly()
-    if (updated.fechamento && (isCelular.value || isMala.value)) {
-      watchStockPush(updated.id, updated.nome)
-    }
-  } catch (e: any) {
-    errorText.value = `Falha ao fechar lote: ${e?.data?.detail?.code || 'erro'}`
+// ── Painel do lote: o que ele devolve (M-275, 02/12/2026) ──────────
+// O painel grava sozinho (PATCH, DELETE e os PDFs, pelas rotas de sempre) e
+// devolve o lote como o servidor respondeu; aqui ele entra na lista. As
+// gravações do painel passam pelo `api` desta página (contadas: a releitura
+// automática espera). Antes: fecharLote, removeLote, schedulePatchLote,
+// onFretePctChange e persistLote, com os campos no cabeçalho da grade.
+function aoAtualizarLote(atualizado: LoteImportacao) {
+  const idx = lotes.value.findIndex((l) => l.id === atualizado.id)
+  if (idx >= 0) lotes.value[idx] = atualizado as Lote
+}
+// A data de fechamento mudou (fechou, reabriu ou trocou): o Resumo tem linha
+// nova (ao fechar). Fechou Celular ou Mala: o servidor começa a lançar a
+// entrada de estoque; vigia o progresso (painel do lote) e avisa no fim.
+function aoMudarFechamento(atualizado: LoteImportacao) {
+  aoAtualizarLote(atualizado)
+  void loadResumoOnly()
+  const dep = String(atualizado.categoria || categoria.value)
+  if (atualizado.fechamento && (dep === 'celular' || dep === 'mala')) {
+    watchStockPush(atualizado.id, atualizado.nome)
   }
 }
-
-async function removeLote(lote: Lote) {
-  if (!confirm(`Excluir lote ${lote.nome}? Isso apaga TODAS as quantidades pedidas dele.`)) return
-  try {
-    await api(`/api/importacao/lotes/${lote.id}`, { method: 'DELETE' })
-    lotes.value = lotes.value.filter((l) => l.id !== lote.id)
-    void loadProductsOnly()
-  } catch (e: any) {
-    errorText.value = `Falha ao excluir lote: ${e?.data?.detail?.code || 'erro'}`
-  }
+// Excluído: sai da lista; o painel dele fecha (as quantidades dele sumiram
+// dos produtos, que são relidos).
+// 02/12/2026: e o número da aba "Lote (N)" muda na hora.
+function aoExcluirLote(excluido: Pick<Lote, 'id'>) {
+  if (painelLoteId.value === excluido.id) fecharPainelLote()
+  lotes.value = lotes.value.filter((l) => l.id !== excluido.id)
+  void loadProductsOnly()
+  void atualizarResumoLotes()
 }
-
-function schedulePatchLote(lote: Lote, field: keyof Lote, value: any) {
-  ;(lote as any)[field] = value
-  const key = `lote_${lote.id}_${String(field)}`
-  if (saveTimers[key]) clearTimeout(saveTimers[key])
-  saveTimers[key] = setTimeout(() => { void persistLote(lote, field) }, 500)
+function aoErroLote(mensagem: string) {
+  errorText.value = mensagem
 }
-
-// Frete %: operador pensa em "14" (percentual), banco guarda "0.14"
-// (decimal NUMERIC(6,4)). Converte na entrada; saída já é via
-// formatPercent (multiplica por 100 pra exibir).
-function onFretePctChange(lote: Lote, raw: string) {
-  const n = parseBRNumber(raw)
-  schedulePatchLote(lote, 'frete_pct', n == null ? null : n / 100)
-}
-async function persistLote(lote: Lote, field: keyof Lote) {
-  const key = `lote_${lote.id}_${String(field)}`
-  delete saveTimers[key]
-  // Fechamento dispara push pro Bling. Drena PATCHes de target_sku em
-  // voo pra evitar race (item ainda sem override salvo → push vai pro
-  // SKU default e marca como 'sent', bloqueando re-envio).
-  if (field === 'fechamento' && lote[field] && pendingItemTargetPatches.size > 0) {
+// Fechar o lote lança a entrada de estoque: as setinhas de destino (SKU
+// destino do item) ainda no ar têm que chegar antes, senão o estoque vai para o
+// destino velho e fica "enviado" (não reenvia).
+async function drenarDestinos() {
+  if (pendingItemTargetPatches.size > 0) {
     await Promise.allSettled(Array.from(pendingItemTargetPatches.values()))
-  }
-  try {
-    const updated = await api<Lote>(`/api/importacao/lotes/${lote.id}`, {
-      method: 'PATCH',
-      body: { [field]: lote[field] },
-    })
-    const idx = lotes.value.findIndex((l) => l.id === lote.id)
-    if (idx >= 0) lotes.value[idx] = updated
-    if (field === 'fechamento') {
-      void loadResumoOnly()
-      // Fechou celular/mala → worker começa a lançar estoque no Bling.
-      // Vigia o progresso (selo azul) e avisa quando terminar (toast).
-      if (updated.fechamento && (isCelular.value || isMala.value)) {
-        watchStockPush(updated.id, updated.nome)
-      }
-    }
-  } catch (e: any) {
-    errorText.value = `Falha ao salvar lote: ${e?.data?.detail?.code || 'erro'}`
   }
 }
 
@@ -1223,26 +1327,67 @@ async function persistLoteItem(prod: Product, loteId: string, qty: number) {
   const key = `item_${prod.id}_${loteId}`
   delete saveTimers[key]
   try {
-    await api(`/api/importacao/lotes/${loteId}/items`, {
+    const r = await api<RespostaItem>(`/api/importacao/lotes/${loteId}/items`, {
       method: 'PUT',
       body: { product_id: prod.id, quantidade: qty },
     })
-    // Lote previsto changed → refresh lotes (+ products: lote_item_ids do
-    // item recém-criado, que o seletor de SKU destino do Celular usa).
+    // Lote previsto changed → refresh lotes.
+    // 02/12/2026: sem reler a lista inteira dos produtos. A lista nova trocava
+    // o valor das Quant ainda sendo digitadas em outras linhas (com o cursor no
+    // campo) pelo do servidor, e o próximo dígito gravava o número errado. Só o
+    // item desta linha muda (juntarItemGravado: o id do item, que o seletor de
+    // SKU destino do Celular usa).
+    juntarItemGravado(prod.id, loteId, r)
     void loadLotesOnly()
-    void loadProductsOnly()
+    // Lote fechado: os números do rodapé do painel vêm do resumo (relido).
+    if (lotes.value.find((l) => l.id === loteId)?.fechamento) void atualizarResumoLotes()
   } catch (e: any) {
     errorText.value = `Falha ao salvar quantidade: ${e?.data?.detail?.code || 'erro'}`
   }
+}
+// A resposta do PUT /lotes/{id}/items: com item_id, o item ficou (criado ou
+// mudado); sem item_id e com quantidade 0, o servidor apagou o item (quantidade
+// 0 sem valor), e com ele o valor, o custo digitado e o destino daquele lote.
+// Outra resposta: nada muda. Entra na linha como está agora (a releitura pode
+// ter trocado o objeto); o valor e o custo que ainda vão ser gravados na mesma
+// célula (timer pendente) ficam como estão na tela.
+type RespostaItem = { item_id?: string | null; quantidade?: number | null } | null | undefined
+function juntarItemGravado(prodId: string, loteId: string, r: RespostaItem) {
+  const linha = products.value.find((p) => p.id === prodId)
+  if (!linha || !r) return
+  const sem = <T,>(d: Record<string, T> | undefined): Record<string, T> => {
+    const copia = { ...(d || {}) }
+    delete copia[loteId]
+    return copia
+  }
+  if (r.item_id) {
+    linha.lote_item_ids = { ...(linha.lote_item_ids || {}), [loteId]: String(r.item_id) }
+    return
+  }
+  if (r.quantidade !== 0) return
+  linha.lote_item_ids = sem(linha.lote_item_ids)
+  linha.lote_target_skus = sem(linha.lote_target_skus)
+  if (!saveTimers[`item_valor_${prodId}_${loteId}`]) linha.lote_valores_usd = sem(linha.lote_valores_usd)
+  if (!saveTimers[`item_custo_${prodId}_${loteId}`]) linha.lote_custos_manuais = sem(linha.lote_custos_manuais)
 }
 
 // Aba Importação Celular: valor USD por (produto, lote). Reusa o
 // endpoint PUT /lotes/{id}/items mantendo `quantidade` atual e
 // adicionando `valor_usd`. Body vazia → null no DB (limpa o valor).
-function scheduleLoteItemValor(prod: Product, loteId: string, raw: string) {
-  const s = String(raw).replace(',', '.').trim()
-  const novo = s === '' ? null : Number(s)
-  if (novo != null && !Number.isFinite(novo)) return
+// M-279 (02/12/2026): o campo mostra "90,00" (pt-BR), então lê vírgula
+// decimal e ponto de milhar ("1.234,56"); texto que não é número não grava.
+// 02/12/2026: leitura estrita (lerNumero, a do painel do lote: "9o" não vira 9)
+// e, quando não é número, o campo volta ao valor gravado e o aviso diz por quê
+// (antes, o texto ficava no campo parecendo gravado).
+function scheduleLoteItemValor(prod: Product, loteId: string, raw: string, alvo?: HTMLInputElement | null) {
+  const s = String(raw).trim()
+  const lido = lerNumero(s)
+  if (lido != null && Number.isNaN(lido)) {
+    if (alvo) alvo.value = textoValorLote(prod.lote_valores_usd?.[loteId])
+    errorText.value = `Valor: "${s}" não é um número.`
+    return
+  }
+  const novo = lido
   // Optimistic update.
   prod.lote_valores_usd = { ...(prod.lote_valores_usd || {}), [loteId]: novo }
   const key = `item_valor_${prod.id}_${loteId}`
@@ -1251,10 +1396,12 @@ function scheduleLoteItemValor(prod: Product, loteId: string, raw: string) {
     delete saveTimers[key]
     const qty = prod.lote_quantidades?.[loteId] || 0
     try {
-      await api(`/api/importacao/lotes/${loteId}/items`, {
+      const r = await api<RespostaItem>(`/api/importacao/lotes/${loteId}/items`, {
         method: 'PUT',
         body: { product_id: prod.id, quantidade: qty, valor_usd: novo },
       })
+      // 02/12/2026: o id do item (o valor pode criar o item antes da Quant).
+      juntarItemGravado(prod.id, loteId, r)
       // Realizado/saldo do lote depende disso → recarrega.
       void loadLotesOnly()
     } catch (e: any) {
@@ -1368,21 +1515,9 @@ const toasts = useToasts()
 const stockWatchSet = ref<Record<string, true>>({})
 const stockWatchTimers: Record<string, ReturnType<typeof setTimeout>> = {}
 
-function stockProcessed(l: Lote): number {
-  return (l.bling_stock_sent ?? 0) + (l.bling_stock_skipped ?? 0) + (l.bling_stock_errors ?? 0)
-}
-function stockPending(l: Lote): number {
-  return Math.max(0, (l.bling_stock_total ?? 0) - stockProcessed(l))
-}
-function stockRunning(l: Lote): boolean {
-  // Em andamento = fechado + resto pendente + (algum item já processado
-  // OU vigiado neste browser). O `processed > 0` evita rotular lotes
-  // antigos (fechados antes da feature, status tudo NULL) como
-  // "rodando"; o início real (job na fila, 0 processados) é coberto
-  // pelo stockWatchSet, setado na hora do fechamento.
-  return !!l.fechamento && stockPending(l) > 0
-    && (stockProcessed(l) > 0 || !!stockWatchSet.value[l.id])
-}
+// stockProcessed e stockPending vêm de lib/importacaoLote.ts (M-275: o painel
+// do lote usa as mesmas contas na linha Entrada de estoque, com o "lançando"
+// enquanto este navegador vigia o lote, stockWatchSet).
 function stopStockWatch(loteId: string) {
   const t = stockWatchTimers[loteId]
   if (t) { clearTimeout(t); delete stockWatchTimers[loteId] }
@@ -1409,17 +1544,17 @@ function watchStockPush(loteId: string, nome: string) {
       const errs = l.bling_stock_errors ?? 0
       if (errs > 0) {
         toasts.error(
-          `Lote ${nome}: estoque no Bling com ${errs} erro${errs > 1 ? 's' : ''}`,
+          `Lote ${nome}: entrada de estoque com ${errs} erro${errs > 1 ? 's' : ''}`,
           `${sent} enviados, ${skipped} pulados, ${errs} com erro. Reabra e feche o lote de novo pra retentar só os que falharam.`,
         )
       } else if (skipped > 0) {
         toasts.warning(
-          `Lote ${nome}: estoque no Bling (parcial)`,
-          `${sent} enviados, ${skipped} pulados (sem quantidade ou SKU não encontrado no Bling).`,
+          `Lote ${nome}: entrada de estoque (parcial)`,
+          `${sent} enviados, ${skipped} pulados (sem quantidade ou código não encontrado).`,
         )
       } else {
         toasts.success(
-          `Lote ${nome}: estoque lançado no Bling ✓`,
+          `Lote ${nome}: entrada de estoque lançada ✓`,
           `${sent} ${sent === 1 ? 'item enviado' : 'itens enviados'}.`,
         )
       }
@@ -1428,8 +1563,8 @@ function watchStockPush(loteId: string, nome: string) {
     }
     if (Date.now() - startedAt > 20 * 60_000) {
       toasts.warning(
-        `Lote ${nome}: lançamento no Bling ainda em andamento`,
-        'Passou de 20 min — acompanhe pelo selo azul no lote ou recarregue a página.',
+        `Lote ${nome}: entrada de estoque ainda em andamento`,
+        'Passou de 20 min — acompanhe pelo painel do lote ou recarregue a página.',
       )
       stopStockWatch(loteId)
       return
@@ -1681,30 +1816,159 @@ async function removeCotProduto(prod: CotProduto) {
   }
 }
 
-// Polling análogo na aba Mala: refresh do grid a cada 10s enquanto
-// houver produtos com bling_sync_status='pending'. Para automaticamente
-// quando todos viram 'sent'/'error'.
-let malaPollHandle: ReturnType<typeof setInterval> | null = null
-function hasPendingMalaProducts(): boolean {
-  return products.value.some((p) => p.bling_sync_status === 'pending')
+// ── Releitura automática (M-279, 02/12/2026) ──────────────────────
+// O Recarregar saiu: a tela se relê sozinha a cada 60 s, com as leituras que
+// ele fazia, só as da sub-aba à vista (Certificações tem as dela e fica de
+// fora). Moldes: controle-estoque.vue e logistica.vue. Pula a vez com a aba
+// do navegador escondida, com leitura em andamento, com menu, painel do lote
+// ou janela aberta, com o cursor num campo ou com gravação pendente (célula,
+// lote ou Cotação: o timer que ainda não disparou ou a gravação no ar). Se
+// alguém começou a digitar enquanto lia, a resposta é jogada fora. Não liga o
+// `loading` (nada pisca), não mexe em rolagem, filtro, busca nem no que foi
+// digitado, e erro fica calado (a próxima vez tenta de novo). A de 10 s (dos
+// produtos com o "Enviar" pendente) saiu junto com a coluna Bling; a da
+// entrada de estoque (4 s, watchStockPush) continua.
+const RELEITURA_MS = 60_000
+const relendo = ref(false)
+// A raiz da tela: os menus abertos (aria-expanded="true") contam só aqui
+// dentro (o menu lateral tem grupos abertos o tempo todo).
+const raiz = ref<HTMLElement | null>(null)
+// Sobe a cada tecla ou escolha em qualquer campo (input/change no documento):
+// a leitura que começou antes dela é descartada.
+let digitacoes = 0
+function notarDigitacao() {
+  digitacoes++
 }
-watch([() => tab.value, products], () => {
-  const shouldPoll = tab.value === 'mala' && hasPendingMalaProducts()
-  if (shouldPoll && !malaPollHandle) {
-    malaPollHandle = setInterval(() => { void loadProductsOnly() }, 10_000)
-  } else if (!shouldPoll && malaPollHandle) {
-    clearInterval(malaPollHandle)
-    malaPollHandle = null
+function gravacaoPendente(): boolean {
+  return Object.keys(saveTimers).length > 0
+    || Object.keys(_cotacaoSaveTimers).length > 0
+    || pendingItemTargetPatches.size > 0
+    || gravacoesEmVoo > 0
+}
+// Painel do lote, a janela desta tela (ajuste de frete) e, pelo DOM, um menu
+// aberto na tela ou uma janela (aria-modal, <dialog open>). M-275: as janelas
+// do PDF e do pagamento são do painel do lote (aberto, já pula; e são
+// aria-modal).
+// M-281: os menus Estoque ▾, Layout ▾ e Excel ▾ da barra também (pelo estado
+// deles e pelo aria-expanded do botão).
+function janelaOuMenuAberto(): boolean {
+  if (painelLoteId.value || freteAjusteModalOpen.value) return true
+  if (menuEstoqueAberto.value || menuLayoutAberto.value || menuExcelAberto.value) return true
+  if (raiz.value?.querySelector('[aria-expanded="true"]')) return true
+  if (typeof document === 'undefined') return false
+  return !!document.querySelector('[aria-modal="true"], dialog[open]')
+}
+function cursorEmCampo(): boolean {
+  if (typeof document === 'undefined') return false
+  const el = document.activeElement as HTMLElement | null
+  return !!el && (['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName) || el.isContentEditable)
+}
+// Por que a vez é pulada (null = lê). O texto só serve ao teste.
+function motivoParaPular(): string | null {
+  if (!abaLote.value && tab.value === 'certificacoes') return 'certificacoes'
+  if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return 'aba escondida'
+  if (loading.value || relendo.value) return 'lendo'
+  if (janelaOuMenuAberto()) return 'janela'
+  if (cursorEmCampo()) return 'campo'
+  if (gravacaoPendente()) return 'gravando'
+  return null
+}
+// As leituras do Recarregar (loadAll) que a sub-aba à vista usa; o contador
+// dos departamentos (nas abas do alto) em todas. M-280 (02/12/2026): e o número
+// da aba Lote (o resumo dos lotes), com os outros contadores. Com a aba Lote
+// aberta, só o contador dos departamentos: os lotes (e o número dela) o
+// componente da aba relê (ImportacaoLotes.vue), e nada do departamento é lido.
+function leiturasDaAba(): Record<string, string> {
+  const qs = catQs()
+  const urls: Record<string, string> = { counts: '/api/importacao/categoria-counts' }
+  if (abaLote.value) return urls
+  urls.lotesResumo = ROTA_RESUMO_LOTES
+  if (tab.value === 'mala') {
+    urls.config = `/api/importacao/config?${qs}`
+    urls.products = `/api/importacao/products?${qs}`
+    urls.lotes = `/api/importacao/lotes?${qs}`
+  } else if (tab.value === 'resumo') {
+    urls.resumo = `/api/importacao/resumo?${qs}`
+  } else if (tab.value === 'cotacao') {
+    if (isCelular.value) {
+      urls.products = `/api/importacao/products?${qs}`
+      urls.cotacaoParams = `/api/importacao/cotacao/params?${qs}`
+    } else {
+      urls.cotacao = `/api/importacao/cotacao?${qs}`
+    }
+  } else if (tab.value === 'frete' && isCelular.value) {
+    urls.frete = freteUrl()
   }
-}, { deep: true })
-
-onScopeDispose(() => {
-  if (malaPollHandle) clearInterval(malaPollHandle)
+  return urls
+}
+async function releituraAutomatica(): Promise<string> {
+  const pulo = motivoParaPular()
+  if (pulo) return pulo
+  const urls = leiturasDaAba()
+  const antes = {
+    digitacoes, gravacoes: gravacoesIniciadas, categoria: categoria.value, tab: tab.value, abaLote: abaLote.value,
+  }
+  relendo.value = true
+  try {
+    const chaves = Object.keys(urls)
+    const respostas = await Promise.allSettled(chaves.map((k) => api<any>(urls[k])))
+    // Enquanto lia: alguém digitou, gravou, pôs o cursor num campo, trocou de
+    // departamento, de sub-aba ou o filtro do Frete, ou a tela recarregou.
+    // 02/12/2026: ou uma gravação começou (mesmo já terminada: Criar lote,
+    // Fechar lote no painel…; a resposta velha a apagaria), ou abriu o painel,
+    // um menu ou uma janela (como a aba Lote).
+    if (digitacoes !== antes.digitacoes || gravacoesIniciadas !== antes.gravacoes || gravacaoPendente()
+      || cursorEmCampo() || loading.value || janelaOuMenuAberto()
+      || categoria.value !== antes.categoria || tab.value !== antes.tab || abaLote.value !== antes.abaLote
+      || (urls.frete && freteUrl() !== urls.frete)) return 'descartada'
+    const r: Record<string, any> = {}
+    chaves.forEach((k, i) => {
+      const x = respostas[i]
+      if (x.status === 'fulfilled') r[k] = x.value
+    })
+    if (r.config) config.value = r.config
+    if (r.products) products.value = r.products
+    if (r.lotes) lotes.value = r.lotes
+    if (r.resumo) resumo.value = r.resumo
+    if (r.cotacao) {
+      cotacao.value = r.cotacao
+      rebuildCotCells(r.cotacao.valores)
+    }
+    if (r.cotacaoParams) cotacaoParams.value = r.cotacaoParams
+    if (r.frete) frete.value = r.frete
+    if (r.counts) countByCategoria.value = r.counts
+    // Falhou: fica o número de antes (erro calado, sem piscar a aba).
+    if (r.lotesResumo) aplicarResumoLotes(r.lotesResumo)
+    if (Object.keys(r).length !== chaves.length) return 'relida em parte'
+    // 02/12/2026: relida inteira (a tela igual ao servidor), o aviso vermelho de
+    // antes some, como fazia o Recarregar (que saiu na M-279). O X também fecha.
+    errorText.value = null
+    return 'relida'
+  } catch {
+    return 'erro'
+  } finally {
+    relendo.value = false
+  }
+}
+let releituraTimer: ReturnType<typeof setInterval> | null = null
+onMounted(() => {
+  releituraTimer = setInterval(() => { void releituraAutomatica() }, RELEITURA_MS)
+  document.addEventListener('input', notarDigitacao, true)
+  document.addEventListener('change', notarDigitacao, true)
 })
+onBeforeUnmount(() => {
+  if (releituraTimer) clearInterval(releituraTimer)
+  releituraTimer = null
+  document.removeEventListener('input', notarDigitacao, true)
+  document.removeEventListener('change', notarDigitacao, true)
+})
+// Trocar de sub-aba fecha o painel do lote (trocar de departamento também:
+// watch(categoria), acima).
+watch(tab, () => fecharPainelLote())
 </script>
 
 <template>
-  <div class="space-y-3 p-4">
+  <div ref="raiz" class="space-y-3 p-4">
     <!-- Selector top-level de categoria (Celular / Eletro / Mala — M-23).
          M-240 (02/12/2026): abas no padrão do tema (.abas-padrao/.aba-padrao/
          .aba-ativa, do globals.css); ícone e contador na letra da aba. -->
@@ -1714,14 +1978,34 @@ onScopeDispose(() => {
         :key="cat.key"
         type="button"
         class="aba-padrao"
-        :class="{ 'aba-ativa': categoria === cat.key }"
+        :class="{ 'aba-ativa': !abaLote && categoria === cat.key }"
         @click="setCategoria(cat.key)"
       >
         <component :is="cat.icon" class="size-4" />
         {{ cat.label }} ({{ countByCategoria[cat.key] ?? 0 }})
       </button>
+      <!-- M-280 (02/12/2026): aba "Lote (14)", com ícone de caixa, à direita de
+           Mala e igual às outras: o resumo de todos os lotes (?cat=lote, sem ser
+           departamento). O número é o totais.lotes do resumo; sem número se a
+           leitura falhar. -->
+      <button
+        type="button"
+        class="aba-padrao"
+        :class="{ 'aba-ativa': abaLote }"
+        data-aba="lote"
+        @click="abrirAbaLote"
+      >
+        <Package class="size-4" />
+        Lote<template v-if="totalLotes != null"> ({{ totalLotes }})</template>
+      </button>
     </div>
 
+    <!-- M-280 (02/12/2026): com a aba Lote aberta, só ela (título "Lote", barra e
+         tabela, em components/ImportacaoLotes.vue): sem sub-abas, sem "+ Criar
+         lote" e sem nada do departamento. Ela devolve o número da aba (`total`). -->
+    <ImportacaoLotes v-if="abaLote" @total="(n: number | null) => (totalLotes = n)" />
+
+    <template v-else>
     <!-- Header + tab nav. M-240 (02/12/2026): título 22px/600 e as sub-abas
          no padrão do tema, sem o fundo cinza em volta. -->
     <div class="flex flex-wrap items-center gap-3">
@@ -1738,73 +2022,278 @@ onScopeDispose(() => {
           {{ subtabLabel(t) }}
         </button>
       </div>
-      <div v-if="visibleLotes.length && tab !== 'certificacoes'" class="ml-auto flex items-center gap-1.5">
-        <select
-          v-model="loteExport"
-          class="h-8 border rounded px-2 text-sm bg-background"
-          title="Escolha o lote para exportar"
-        >
-          <option value="">Exportar lote…</option>
-          <option v-for="l in visibleLotes" :key="`exp-${l.id}`" :value="l.id">
-            {{ l.nome }}
-          </option>
-        </select>
-        <button
-          class="inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-sm hover:bg-muted disabled:opacity-50"
-          :disabled="!loteExport || exportandoLote"
-          @click="exportarLote"
-        >
-          <Download class="size-3.5" :class="{ 'animate-spin': exportandoLote }" /> Excel
-        </button>
-      </div>
-      <button
-        v-if="tab !== 'certificacoes'"
-        class="inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-sm hover:bg-muted disabled:opacity-50"
-        :class="{ 'ml-auto': !visibleLotes.length }"
-        :disabled="loading"
-        @click="loadAll"
-      >
-        <RefreshCw class="size-3.5" :class="{ 'animate-spin': loading }" /> Recarregar
-      </button>
+      <!-- M-279 (02/12/2026): o Recarregar saiu de todas as sub-abas; a tela
+           se relê sozinha a cada 60 s (releituraAutomatica). M-281 (02/12/2026):
+           o "Exportar lote…" e o "Excel" do alto saíram de todas as sub-abas:
+           viraram o Excel ▾ da barra da sub-aba Importação. -->
     </div>
 
-    <div v-if="errorText" class="text-sm text-destructive flex items-center gap-2">
+    <!-- 02/12/2026: o aviso some quando a tela se relê inteira (releituraAutomatica)
+         ou no X. -->
+    <div v-if="errorText" class="text-sm text-destructive flex items-center gap-2" data-aviso-erro>
       <AlertCircle class="size-3.5" /> {{ errorText }}
+      <button
+        type="button"
+        class="inline-flex items-center rounded hover:opacity-70"
+        title="Fechar o aviso"
+        aria-label="Fechar o aviso"
+        data-acao="fechar-aviso"
+        @click="errorText = null"
+      >
+        <X class="size-3.5" />
+      </button>
     </div>
 
     <!-- ─── TAB MALA ─────────────────────────────────────────────── -->
     <div v-if="tab === 'mala'" class="space-y-2">
-      <div class="flex flex-wrap items-center gap-2 bg-muted/30 border rounded-md px-3 py-2 text-xs">
-        <div class="relative flex-1 min-w-[200px] max-w-sm">
-          <Search class="absolute left-2 top-1/2 -translate-y-1/2 size-3 text-muted-foreground" />
+      <!-- Barra (M-281, 02/12/2026), sem a moldura cinza de antes, no padrão da
+           Tabela de Preços (tudo com 28px): [Buscar por SKU ou nome...] (300px)
+           [Estoque ▾] [Layout ▾] [Excel ▾] "Reposição [N] dias" "68 produtos · 3
+           lotes" (os à vista) e, à direita, [+ Criar lote] (quem edita). Em tela
+           estreita, quebra a linha. Saíram "mostrar lotes fechados" (é a caixinha
+           "Lotes fechados" do Layout) e o "reposição:" (é o "Filtrar" da
+           Reposição no Layout). Botão com filtro ligado: cheio na cor do tema. -->
+      <div class="flex flex-wrap items-center gap-2" data-barra-importacao>
+        <div class="relative w-[300px] max-w-full">
+          <Search class="absolute left-2 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
           <input
             v-model="search"
             type="search"
-            placeholder="Buscar SKU, produto, cor, fornecedor…"
-            class="h-7 w-full border rounded pl-7 pr-2 text-xs bg-background"
+            placeholder="Buscar por SKU ou nome..."
+            class="h-7 w-full border rounded pl-7 pr-2 py-0 text-sm bg-background"
+            data-campo="busca-importacao"
           />
         </div>
-        <label class="inline-flex items-center gap-1 cursor-pointer">
-          <input type="checkbox" class="accent-primary" v-model="showClosedLotes" /> mostrar lotes fechados
-        </label>
-        <label
-          class="inline-flex items-center gap-1"
-          title="Falta = Reposição negativa (comprar). Sobra = zero ou positiva (o estoque cobre o prazo). Sem dado = sem estoque, vendas 30d ou prazo."
-        >
-          <span class="text-muted-foreground">reposição:</span>
-          <select v-model="reposicaoFiltro" class="h-7 border rounded px-2 bg-background">
-            <option value="todos">todos</option>
-            <option value="falta">falta</option>
-            <option value="sobra">sobra</option>
-            <option value="sem_dado">sem dado</option>
-          </select>
-        </label>
+        <!-- Estoque ▾: o mesmo filtro do "Filtrar" da linha Estoque do Layout. -->
+        <PopoverRoot :open="menuEstoqueAberto" @update:open="(v: boolean) => (menuEstoqueAberto = v)">
+          <PopoverTrigger as-child>
+            <button
+              type="button"
+              class="btn btn-sm h-7 py-0"
+              :class="estoqueLigado ? 'border-primary bg-primary text-primary-foreground hover:bg-primary hover:text-primary-foreground' : ''"
+              data-acao="estoque"
+              :data-filtro-ligado="estoqueLigado ? '1' : undefined"
+              title="Filtrar as linhas pelo Estoque"
+            >
+              Estoque
+              <ChevronDown class="h-3 w-3 ml-1" />
+            </button>
+          </PopoverTrigger>
+          <PopoverPortal>
+            <PopoverContent
+              side="bottom"
+              align="start"
+              :side-offset="4"
+              :collision-padding="8"
+              data-menu-estoque
+              class="z-[70] w-56 max-w-[calc(100vw-16px)] rounded-md border bg-background p-2 shadow-lg"
+            >
+              <ImportacaoCaixas
+                chave="estoque"
+                :opcoes="opcoesDoFiltro('estoque')"
+                :desmarcadas="desmarcadasDe('estoque')"
+                @update:desmarcadas="(v: string[]) => definirDesmarcadas('estoque', v)"
+              />
+            </PopoverContent>
+          </PopoverPortal>
+        </PopoverRoot>
+        <!-- Layout ▾: as caixinhas das colunas (lembradas neste navegador) e o
+             "Filtrar" de cada uma, menos Código e Lotes fechados; a caixa do
+             filtro abre logo abaixo e várias podem ficar abertas (o menu rola
+             por dentro). No visual do Layout do Estoque › Produtos. -->
+        <PopoverRoot :open="menuLayoutAberto" @update:open="(v: boolean) => (menuLayoutAberto = v)">
+          <PopoverTrigger as-child>
+            <button
+              type="button"
+              class="btn btn-sm h-7 py-0"
+              :class="layoutLigado ? 'border-primary bg-primary text-primary-foreground hover:bg-primary hover:text-primary-foreground' : ''"
+              data-acao="layout"
+              :data-filtro-ligado="layoutLigado ? '1' : undefined"
+              :title="layoutLigado ? 'Escolher as colunas e filtrar as linhas (há filtro ligado)' : 'Escolher as colunas e filtrar as linhas'"
+            >
+              Layout
+              <ChevronDown class="h-3 w-3 ml-1" />
+            </button>
+          </PopoverTrigger>
+          <PopoverPortal>
+            <PopoverContent
+              side="bottom"
+              align="start"
+              :side-offset="4"
+              :collision-padding="8"
+              data-menu-layout
+              class="z-[70] w-64 max-w-[calc(100vw-16px)] overflow-y-auto rounded-md border bg-background p-2 shadow-lg"
+              style="max-height: max(240px, calc(100vh - 120px))"
+            >
+              <div class="flex h-6 items-center gap-2 px-1 text-xs">
+                <button type="button" class="text-primary hover:underline" data-acao="layout-marcar-todas" @click="marcarColunasLayout(true)">Marcar todas</button>
+                <span class="text-muted-foreground">·</span>
+                <button type="button" class="text-primary hover:underline" data-acao="layout-limpar" @click="marcarColunasLayout(false)">Limpar</button>
+              </div>
+              <div class="border-t pt-1">
+                <template v-for="c in COLUNAS_LAYOUT" :key="c.chave">
+                  <div class="flex h-6 items-center gap-2 rounded px-1 text-xs hover:bg-muted/50" :data-layout-item="c.chave">
+                    <label class="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
+                      <input
+                        type="checkbox"
+                        class="size-4 shrink-0 accent-primary"
+                        :checked="mostraColuna(c.chave)"
+                        :data-campo="`layout-${c.chave}`"
+                        @change="mostrarColuna(c.chave, ($event.target as HTMLInputElement).checked)"
+                      />
+                      <span class="truncate">{{ c.rotulo }}</span>
+                    </label>
+                    <button
+                      v-if="c.filtro"
+                      type="button"
+                      class="ml-auto shrink-0 text-[11px] text-primary hover:underline"
+                      :class="filtroLigado(c.filtro) ? 'font-bold' : 'font-medium'"
+                      :data-filtrar="c.filtro"
+                      :aria-expanded="filtroAberto(c.filtro) ? 'true' : 'false'"
+                      @click="alternarFiltroAberto(c.filtro)"
+                    >
+                      {{ filtroLigado(c.filtro) ? 'Filtro ligado' : 'Filtrar' }}
+                    </button>
+                  </div>
+                  <div
+                    v-if="c.filtro && filtroAberto(c.filtro)"
+                    class="mb-1.5 ml-7 mr-1 mt-0.5 rounded border-[0.75px] p-1.5 bg-muted/40"
+                    :data-caixa-filtro="c.filtro"
+                  >
+                    <ImportacaoCaixas
+                      v-if="ehFiltroCaixas(c.filtro)"
+                      :chave="c.filtro"
+                      :opcoes="opcoesDoFiltro(c.filtro)"
+                      :desmarcadas="desmarcadasDe(c.filtro)"
+                      :placeholder-busca="placeholderDe(c.filtro)"
+                      @update:desmarcadas="(v: string[]) => definirDesmarcadas(c.filtro!, v)"
+                    />
+                    <!-- Custo e 30d: Igual a (já marcado), Maior que ou Menor que e
+                         o valor (R$ no Custo; Vendas no 30d). Vazio ou inválido =
+                         sem filtro; vírgula é decimal, ponto é milhar. -->
+                    <template v-else>
+                      <div role="radiogroup" :aria-label="`Comparar ${c.rotulo}`">
+                        <label
+                          v-for="o in COMPARACOES"
+                          :key="o.valor"
+                          class="flex h-6 cursor-pointer items-center gap-2 px-1 text-xs"
+                        >
+                          <input
+                            type="radio"
+                            class="size-4 shrink-0 accent-primary"
+                            :name="`importacao-comparar-${c.filtro}`"
+                            :value="o.valor"
+                            :checked="filtrosNumero[c.filtro as FiltroDeNumero].op === o.valor"
+                            :data-comparacao="`${c.filtro}:${o.valor}`"
+                            @change="definirComparacao(c.filtro!, o.valor)"
+                          />
+                          {{ o.rotulo }}
+                        </label>
+                      </div>
+                      <label class="mt-1 flex items-center gap-2 px-1 text-xs">
+                        <span>{{ ROTULO_NUMERO[c.filtro as FiltroDeNumero] }}</span>
+                        <input
+                          type="text"
+                          inputmode="decimal"
+                          autocomplete="off"
+                          maxlength="12"
+                          class="h-7 w-[88px] rounded border bg-background px-1.5 text-xs"
+                          :placeholder="c.filtro === 'custo' ? '0,00' : '0'"
+                          :value="filtrosNumero[c.filtro as FiltroDeNumero].texto"
+                          :aria-label="`${c.rotulo}: ${ROTULO_NUMERO[c.filtro as FiltroDeNumero]}`"
+                          :data-campo="`filtro-${c.filtro}-valor`"
+                          @input="definirNumero(c.filtro!, ($event.target as HTMLInputElement).value)"
+                        />
+                      </label>
+                    </template>
+                  </div>
+                </template>
+              </div>
+            </PopoverContent>
+          </PopoverPortal>
+        </PopoverRoot>
+        <!-- Excel ▾: a lista como está na tela (.xlsx feito aqui) ou um lote (o
+             arquivo do servidor, como o "Exportar lote…" de antes). -->
+        <PopoverRoot :open="menuExcelAberto" @update:open="aoAbrirFecharExcel">
+          <PopoverTrigger as-child>
+            <button type="button" class="btn btn-sm h-7 py-0" data-acao="excel" title="Baixar em Excel">
+              <Download class="h-4 w-4 mr-1" /> Excel
+              <ChevronDown class="h-3 w-3 ml-1" />
+            </button>
+          </PopoverTrigger>
+          <PopoverPortal>
+            <PopoverContent
+              side="bottom"
+              align="start"
+              :side-offset="4"
+              :collision-padding="8"
+              data-menu-excel
+              class="z-[70] w-64 max-w-[calc(100vw-16px)] rounded-md border bg-background p-2 shadow-lg"
+            >
+              <div class="flex h-6 items-center px-1 text-[11px] font-semibold text-muted-foreground">Baixar em Excel</div>
+              <label class="flex h-6 cursor-pointer items-center gap-2 rounded px-1 text-xs hover:bg-muted/50">
+                <input
+                  type="radio"
+                  class="size-4 shrink-0 accent-primary"
+                  name="importacao-excel-modo"
+                  value="lista"
+                  :checked="excelModo === 'lista'"
+                  data-excel-modo="lista"
+                  @change="excelModo = 'lista'"
+                />
+                A lista como está na tela
+              </label>
+              <label class="flex h-6 items-center gap-2 rounded px-1 text-xs hover:bg-muted/50" :class="visibleLotes.length ? 'cursor-pointer' : 'cursor-not-allowed text-muted-foreground'">
+                <input
+                  type="radio"
+                  class="size-4 shrink-0 accent-primary"
+                  name="importacao-excel-modo"
+                  value="lote"
+                  :checked="excelModo === 'lote'"
+                  :disabled="!visibleLotes.length"
+                  data-excel-modo="lote"
+                  @change="excelModo = 'lote'"
+                />
+                Um lote
+              </label>
+              <div v-if="visibleLotes.length" class="ml-6 max-h-48 overflow-y-auto" role="radiogroup" aria-label="Lote">
+                <label
+                  v-for="l in visibleLotes"
+                  :key="`excel-${l.id}`"
+                  class="flex h-6 cursor-pointer items-center gap-2 rounded px-1 text-xs hover:bg-muted/50"
+                >
+                  <input
+                    type="radio"
+                    class="size-4 shrink-0 accent-primary"
+                    name="importacao-excel-lote"
+                    :value="l.id"
+                    :checked="excelModo === 'lote' && excelLoteId === l.id"
+                    :data-excel-lote="l.id"
+                    @change="escolherLoteExcel(l.id)"
+                  />
+                  <span class="truncate uppercase">{{ l.nome }}</span>
+                </label>
+              </div>
+              <div class="mt-1 border-t px-1 pt-2">
+                <button
+                  type="button"
+                  class="btn btn-sm btn-primary h-7 w-full py-0"
+                  data-acao="excel-baixar"
+                  :disabled="!podeBaixarExcel || exportandoLote"
+                  @click="baixarExcel"
+                >
+                  <Download class="h-4 w-4 mr-1" /> Baixar
+                </button>
+              </div>
+            </PopoverContent>
+          </PopoverPortal>
+        </PopoverRoot>
         <!-- Prazo da Reposição (config por categoria, o mesmo da Tabela de
              Preços). A coluna Reposição é calculada no front (reposicaoDe)
              e muda enquanto o prazo é digitado; o @change grava só ele
              (saveConfig). A conta aparece no balão. -->
         <label
-          class="inline-flex items-center gap-1"
+          class="inline-flex items-center gap-1 text-xs"
           data-prazo-reposicao
           :title="tituloColunaReposicao"
         >
@@ -1819,22 +2308,16 @@ onScopeDispose(() => {
           />
           <span class="text-muted-foreground">dias</span>
         </label>
-        <span class="text-muted-foreground">
-          {{ filteredProducts.length }} SKUs · {{ visibleLotes.length }} lote(s)
-        </span>
+        <span class="text-xs text-muted-foreground" data-contagem>{{ textoContagem(filteredProducts.length, visibleLotes.length) }}</span>
+        <!-- M-279 (02/12/2026): o "+ Criar produto" saiu (as linhas vêm do Estoque). -->
         <button
           v-if="canEdit"
-          class="ml-auto inline-flex items-center gap-1 rounded-md bg-primary text-primary-foreground px-2.5 py-1 hover:opacity-90"
-          @click="openCreateModal"
-        >
-          <Plus class="size-3" /> Criar produto
-        </button>
-        <button
-          v-if="canEdit"
-          class="inline-flex items-center gap-1 rounded-md border px-2.5 py-1 hover:bg-muted"
+          type="button"
+          class="btn btn-sm btn-primary h-7 py-0 ml-auto"
+          data-acao="criar-lote"
           @click="addLote"
         >
-          <Plus class="size-3" /> Criar lote
+          <Plus class="h-4 w-4 mr-1" /> Criar lote
         </button>
       </div>
 
@@ -1844,294 +2327,66 @@ onScopeDispose(() => {
            contexto de scroll vertical funcional). 100vh − 220px deixa
            espaço pro header da página + barra de parâmetros.
            M-240 (02/12/2026): tabela no padrão do tema (.tabela-padrao) e uma
-           moldura só, a de fora (0,75px, raio 4px). -->
+           moldura só, a de fora (0,75px, raio 4px).
+           M-275 (02/12/2026): a grade e o painel do lote lado a lado
+           (.grade-e-painel): aberto, a grade encolhe e o painel (318px) fica à
+           direita; em tela estreita, o painel fica por cima da grade. -->
+      <div class="grade-e-painel">
       <div class="border-[0.75px] rounded overflow-auto" style="max-height: calc(100vh - 220px)">
         <table class="tabela-padrao grid-table estoque-grid text-xs border-collapse">
           <thead class="thead-sticky">
-            <!-- Header multi-row (10 rows na Mala, 14 no Celular).
-                 Fixed left columns use rowspan pra ocupar a altura
-                 toda. Each lote occupies 2 cols (label + value) and
-                 fills as rows com metadata (lote/DI/abertura/fechamento/
-                 previsto/realizado/saldo/prazo/simulação) e a última com the
-                 actual sub-headers (quant | total) that align with
-                 the per-cell inputs in tbody. Mirrors the operator's
-                 Excel layout 1:1. -->
-            <tr>
-              <!-- Colunas fixas (02/11/2026, tarefas do Eduardo): Produto,
-                   SKU, Custo e Estoque são os campos do Bling (só o rótulo
-                   mudou — eram "modelo/custo/estoque bling"); 30d = vendas
-                   dos últimos 30 dias; Reposição = a conta com o prazo da
-                   barra de filtros.
-                   Consumo diário, memória consumo, reposição estoque, saldo
-                   reposição e custo realizado saíram da tela.
-                   min-widths: SKU confortável e as numéricas estreitas, só o
-                   bastante pra palavra inteira do cabeçalho. No Celular a
-                   largura vem de STICKY_WIDTHS_CELULAR (stickyStyleCelular).
-                   fornecedor/modelo china/cor china/fechamento/TSA
-                   foram removidos da exibição — o Produto já vem
-                   consolidado do Bling. Campos seguem no DB (sync ainda
-                   grava) e no modal "Criar produto". -->
-              <!-- M-240 (02/12/2026): o cabeçalho inteiro vem da .tabela-padrao
-                   (cor do tema, 11px/700, no centro); só a 1ª letra maiúscula,
-                   siglas inteiras (SKU, DUIMP, NCM, DI). As fixas do Celular
-                   não têm mais fundo próprio nem a sombra depois da Reposição. -->
+            <!-- M-279 (02/12/2026): cabeçalho em 2 linhas, sem traço entre elas
+                 (a regra da M-268 no globals.css: o traço de dentro do cabeçalho
+                 fica na cor dele; as da esquerda, com rowspan, mantêm o de baixo).
+                 Na 1ª, as colunas da esquerda (ocupam as duas) e o nome de cada
+                 lote (maiúsculas, negrito do cabeçalho, sublinhado: abre e fecha
+                 o painel do lote; aberto, nas cores da .aba-ativa); na 2ª, Quant |
+                 Valor | Custo (Celular) ou Quant | Total (Eletro e Mala). Sem
+                 lote, uma linha só. DI, Abertura…Adicional, Fechar, a lixeira e o
+                 selo do lote saíram: estão no painel. Só a Descrição gruda ao
+                 rolar para o lado (z-30: por cima das outras do cabeçalho). -->
+            <tr :class="visibleLotes.length ? 'cab-1' : 'cab-unica'">
+              <!-- M-281: só as colunas que o Layout deixa à vista. -->
               <th
+                v-for="col in colunasEsquerdaVisiveis"
+                :key="col.chave"
                 :rowspan="rowspanCabecalho"
                 class="col-head"
-                :class="isCelular ? 'sticky z-30' : ''"
-                :style="isCelular ? stickyStyleCelular('modelo_bling') : { minWidth: '500px' }"
-              >Produto</th>
-              <th
-                :rowspan="rowspanCabecalho"
-                class="col-head"
-                :class="isCelular ? 'sticky z-30' : ''"
-                :style="isCelular ? stickyStyleCelular('sku') : { minWidth: '130px' }"
-              >SKU</th>
-              <th
-                :rowspan="rowspanCabecalho"
-                class="col-head"
-                :class="isCelular ? 'sticky z-30' : ''"
-                :style="isCelular ? stickyStyleCelular('custo_bling') : { minWidth: '60px' }"
-              >Custo</th>
-              <th
-                :rowspan="rowspanCabecalho"
-                class="col-head"
-                :class="isCelular ? 'sticky z-30' : ''"
-                :style="isCelular ? stickyStyleCelular('estoque_bling') : { minWidth: '66px' }"
-                :title="tituloColunaEstoque"
-              >Estoque</th>
-              <th
-                :rowspan="rowspanCabecalho"
-                class="col-head"
-                :class="isCelular ? 'sticky z-30' : ''"
-                :style="isCelular ? stickyStyleCelular('vendas_30d') : { minWidth: '56px' }"
-                title="Vendas dos últimos 30 dias (unidades). Kit e conjunto contam em cada peça."
-              >30d</th>
-              <th
-                :rowspan="rowspanCabecalho"
-                class="col-head"
-                :class="isCelular ? 'sticky z-30' : ''"
-                :style="isCelular ? stickyStyleCelular('reposicao') : { minWidth: '76px' }"
-                :title="tituloColunaReposicao"
-              >Reposição</th>
+                :class="col.chave === 'descricao' ? 'col-descricao sticky left-0 z-30' : ''"
+                :style="larguraColuna(col.largura)"
+                :title="tituloCabecalho(col.chave)"
+              >{{ col.rotulo }}</th>
               <!-- DUIMP: número do despacho, digitado à mão por produto
-                   (ocupou o lugar da antiga `obs`, que ninguém usava).
-                   Vale nas três categorias. No Celular vem DEPOIS do bloco
-                   sticky — é coluna comum, senão o `left` acumulado das
-                   colunas fixas sairia do lugar. -->
+                   (ocupou o lugar da antiga `obs`, que ninguém usava). NCM por
+                   produto (migration 0226), digitado à mão, depois da DUIMP:
+                   usado pelo faturador com "NCM do produto de importação".
+                   As duas como hoje, até o pedido que as tira. -->
               <th :rowspan="rowspanCabecalho" class="col-head" style="min-width: 140px">DUIMP</th>
-              <!-- NCM por produto (migration 0226): digitado à mão, depois da
-                   DUIMP. Usado pelo faturador com "NCM do produto de
-                   importação" — a regra de emissão é programada depois. -->
               <th :rowspan="rowspanCabecalho" class="col-head" style="min-width: 76px">NCM</th>
-              <template v-for="lote in visibleLotes" :key="`lote-r1-${lote.id}`">
-                <td class="lote-label lote-inicio">Lote</td>
-                <td class="lote-value" :colspan="isCelular ? 2 : 1">
-                  <span class="uppercase">{{ lote.nome }}</span>
-                  <button v-if="canEdit && lote.is_aberto" class="ml-2 text-[10px] underline" @click="fecharLote(lote)">Fechar</button>
-                  <button v-if="canDelete" class="ml-1 text-destructive" @click="removeLote(lote)" :title="`Excluir ${lote.nome}`">
-                    <Trash2 class="size-3 inline" />
-                  </button>
-                  <!-- Badge "Bling estoque": celular + mala, só lote fechado.
-                       Azul pulsando = push em andamento (contadores avançam
-                       em tempo real via poll); verde = tudo sent; vermelho =
-                       qualquer erro; amarelo = só skipped. Lotes antigos
-                       (fechados antes da feature, sem status nenhum) ficam
-                       sem badge. -->
-                  <span
-                    v-if="(isCelular || isMala) && lote.fechamento && (lote.bling_stock_total ?? 0) > 0 && (stockProcessed(lote) > 0 || stockRunning(lote))"
-                    class="ml-2 inline-block rounded px-1.5 py-0.5 text-[9px] font-medium border"
-                    :class="{
-                      'bg-blue-50 text-blue-700 border-blue-300 animate-pulse': stockRunning(lote),
-                      'bg-emerald-50 text-emerald-700 border-emerald-300':
-                        !stockRunning(lote)
-                        && (lote.bling_stock_errors ?? 0) === 0
-                        && (lote.bling_stock_skipped ?? 0) === 0
-                        && (lote.bling_stock_sent ?? 0) > 0,
-                      'bg-red-50 text-red-700 border-red-300':
-                        !stockRunning(lote) && (lote.bling_stock_errors ?? 0) > 0,
-                      'bg-amber-50 text-amber-700 border-amber-300':
-                        !stockRunning(lote)
-                        && (lote.bling_stock_errors ?? 0) === 0
-                        && (lote.bling_stock_skipped ?? 0) > 0,
-                    }"
-                    :title="`Bling: ${lote.bling_stock_sent ?? 0} enviados, ${lote.bling_stock_skipped ?? 0} pulados, ${lote.bling_stock_errors ?? 0} erros` + (stockPending(lote) > 0 ? `, ${stockPending(lote)} pendentes` : '')"
-                  >
-                    Bling
-                    <template v-if="stockRunning(lote)">⏳ {{ stockProcessed(lote) }}/{{ lote.bling_stock_total }} lançando…</template>
-                    <template v-else-if="(lote.bling_stock_errors ?? 0) > 0">✗ {{ lote.bling_stock_errors }} erro<span v-if="(lote.bling_stock_errors ?? 0) > 1">s</span></template>
-                    <template v-else-if="(lote.bling_stock_skipped ?? 0) > 0">⚠ {{ lote.bling_stock_skipped }} pulado<span v-if="(lote.bling_stock_skipped ?? 0) > 1">s</span></template>
-                    <template v-else>✓ {{ lote.bling_stock_sent }} enviado<span v-if="(lote.bling_stock_sent ?? 0) > 1">s</span></template>
-                  </span>
-                </td>
-              </template>
-              <th :rowspan="rowspanCabecalho" v-if="canEdit" class="col-head" style="width: 84px; min-width: 84px">Bling</th>
-              <th :rowspan="rowspanCabecalho" v-if="canDelete" class="col-head" style="width: 30px; min-width: 30px"></th>
+              <th
+                v-for="lote in visibleLotes"
+                :key="`lote-nome-${lote.id}`"
+                :colspan="isCelular ? 3 : 2"
+                class="lote-nome lote-inicio"
+              >
+                <button
+                  type="button"
+                  class="lote-link uppercase underline"
+                  :class="{ 'aba-ativa': painelLoteId === lote.id }"
+                  :aria-expanded="painelLoteId === lote.id ? 'true' : 'false'"
+                  :title="`Abrir ou fechar o painel do lote ${lote.nome}`"
+                  :data-lote-nome="lote.id"
+                  @click="alternarPainelLote(lote)"
+                >{{ lote.nome }}</button>
+              </th>
             </tr>
-            <!-- DI (nº manual, PDF anexado, pagamento Bling) logo abaixo do
-                 nome do lote. Migration 0214. -->
-            <tr>
-              <template v-for="lote in visibleLotes" :key="`lote-rdi-${lote.id}`">
-                <td class="lote-label lote-inicio">DI</td>
-                <td class="lote-value editable" :colspan="isCelular ? 2 : 1">
-                  <div class="flex items-center gap-1.5">
-                    <input type="text" :value="lote.di_numero ?? ''" :disabled="!canEdit" placeholder="nº DI"
-                      class="w-14 min-w-0 flex-1 bg-transparent border-0 p-0 text-[11px]"
-                      @input="(e) => schedulePatchLote(lote, 'di_numero', (e.target as HTMLInputElement).value || null)" />
-                    <label
-                      v-if="canEdit"
-                      class="cursor-pointer text-[10px] underline shrink-0"
-                      :title="`Anexar PDF da DI ao lote ${lote.nome}`"
-                    >
-                      Anexar
-                      <input type="file" accept="application/pdf" class="hidden" @change="(e) => anexarDi(lote, e)" />
-                    </label>
-                    <button
-                      v-if="lote.tem_di_pdf"
-                      class="text-[10px] underline hover:text-primary shrink-0"
-                      title="Baixar PDF da DI"
-                      @click="baixarPdfLote(lote, 'di-pdf')"
-                    >
-                      <Download class="size-3 inline" />
-                    </button>
-                    <span
-                      v-if="lote.di_pagamento?.status === 'ok'"
-                      class="inline-block rounded px-1 py-0.5 text-[9px] font-medium border bg-emerald-50 text-emerald-700 border-emerald-300 shrink-0"
-                      title="Pagamento da DI já lançado no Bling"
-                    >pago</span>
-                    <button
-                      v-else-if="canEdit && lote.tem_di_pdf && (lote.di_numero || '').trim()"
-                      class="text-[10px] underline hover:text-primary shrink-0"
-                      title="Lançar pagamento da DI no Bling (isatrading)"
-                      @click="openDiPagamento(lote)"
-                    >$ Bling</button>
-                    <span
-                      v-else-if="canEdit && lote.tem_di_pdf"
-                      class="text-[9px] text-amber-600 shrink-0"
-                      title="Preencha o nº da DI para poder lançar o pagamento no Bling"
-                    >falta nº DI</span>
-                  </div>
-                </td>
-              </template>
-            </tr>
-            <tr>
-              <template v-for="lote in visibleLotes" :key="`lote-r2-${lote.id}`">
-                <td class="lote-label lote-inicio">Abertura</td>
-                <td class="lote-value editable" :colspan="isCelular ? 2 : 1">
-                  <input type="date" :value="lote.abertura" :disabled="!canEdit"
-                    class="w-full bg-transparent border-0 p-0 text-[11px]"
-                    @input="(e) => schedulePatchLote(lote, 'abertura', (e.target as HTMLInputElement).value)" />
-                </td>
-              </template>
-            </tr>
-            <tr>
-              <template v-for="lote in visibleLotes" :key="`lote-r3-${lote.id}`">
-                <td class="lote-label lote-inicio">Fechamento</td>
-                <td class="lote-value editable" :colspan="isCelular ? 2 : 1">
-                  <input type="date" :value="lote.fechamento ?? ''" :disabled="!canEdit"
-                    class="w-full bg-transparent border-0 p-0 text-[11px]"
-                    @input="(e) => schedulePatchLote(lote, 'fechamento', (e.target as HTMLInputElement).value || null)" />
-                </td>
-              </template>
-            </tr>
-            <tr>
-              <template v-for="lote in visibleLotes" :key="`lote-r4-${lote.id}`">
-                <td class="lote-label lote-inicio">Previsto</td>
-                <td class="lote-value calculated" :colspan="isCelular ? 2 : 1">{{ fmtMoney(lote.previsto) }}</td>
-              </template>
-            </tr>
-            <tr>
-              <template v-for="lote in visibleLotes" :key="`lote-r5-${lote.id}`">
-                <td class="lote-label lote-inicio">Realizado</td>
-                <td class="lote-value editable" :colspan="isCelular ? 2 : 1">
-                  <input type="number" step="0.01" :value="lote.realizado" :disabled="!canEdit"
-                    class="w-full bg-transparent border-0 p-0 text-[11px] text-right"
-                    @input="(e) => schedulePatchLote(lote, 'realizado', Number((e.target as HTMLInputElement).value) || 0)" />
-                </td>
-              </template>
-            </tr>
-            <tr>
-              <template v-for="lote in visibleLotes" :key="`lote-r6-${lote.id}`">
-                <td class="lote-label lote-inicio">Saldo</td>
-                <td class="lote-value calculated" :colspan="isCelular ? 2 : 1">
-                  <span :class="Number(lote.saldo) > 0 ? 'text-red-700' : 'text-emerald-700'">{{ fmtMoney(lote.saldo) }}</span>
-                </td>
-              </template>
-            </tr>
-            <tr>
-              <template v-for="lote in visibleLotes" :key="`lote-r7-${lote.id}`">
-                <td class="lote-label lote-inicio">Prazo</td>
-                <td class="lote-value calculated" :colspan="isCelular ? 2 : 1">{{ lote.prazo != null ? lote.prazo + 'd' : '—' }}</td>
-              </template>
-            </tr>
-            <!-- Simulação (PDF anexado pela antiga tela Simulação, que saiu em 05/11/2026). Migration 0214. -->
-            <tr>
-              <template v-for="lote in visibleLotes" :key="`lote-rsim-${lote.id}`">
-                <td class="lote-label lote-inicio">Simulação</td>
-                <td class="lote-value" :colspan="isCelular ? 2 : 1">
-                  <button
-                    v-if="lote.tem_simulacao_pdf"
-                    class="text-[10px] underline hover:text-primary inline-flex items-center gap-1"
-                    title="Baixar PDF da simulação"
-                    @click="baixarPdfLote(lote, 'simulacao-pdf')"
-                  >
-                    <Download class="size-3" /> PDF
-                  </button>
-                  <span v-else class="text-muted-foreground">—</span>
-                </td>
-              </template>
-            </tr>
-            <!-- 4 rows extras só pra Celular (transportadora, taxa,
-                 frete %, adicional). Mala ignora. -->
-            <tr v-if="isCelular">
-              <template v-for="lote in visibleLotes" :key="`lote-r8c-${lote.id}`">
-                <td class="lote-label lote-inicio">Transportadora</td>
-                <td class="lote-value editable" colspan="2">
-                  <input type="text" :value="lote.transportadora ?? ''" :disabled="!canEdit"
-                    class="w-full bg-transparent border-0 p-0 text-[11px]"
-                    @input="(e) => schedulePatchLote(lote, 'transportadora', (e.target as HTMLInputElement).value || null)" />
-                </td>
-              </template>
-            </tr>
-            <tr v-if="isCelular">
-              <template v-for="lote in visibleLotes" :key="`lote-r9c-${lote.id}`">
-                <td class="lote-label lote-inicio">Taxa</td>
-                <td class="lote-value editable" colspan="2">
-                  <input inputmode="decimal" :value="lote.taxa == null ? '' : formatBRNumber(Number(lote.taxa), 4)" :disabled="!canEdit"
-                    class="w-full bg-transparent border-0 p-0 text-[11px] text-right" placeholder="5,08"
-                    @change="(e) => schedulePatchLote(lote, 'taxa', parseBRNumber((e.target as HTMLInputElement).value))" />
-                </td>
-              </template>
-            </tr>
-            <tr v-if="isCelular">
-              <template v-for="lote in visibleLotes" :key="`lote-r10c-${lote.id}`">
-                <td class="lote-label lote-inicio">Frete %</td>
-                <td class="lote-value editable" colspan="2">
-                  <input inputmode="decimal" :value="lote.frete_pct == null ? '' : formatPercent(Number(lote.frete_pct), 2)" :disabled="!canEdit"
-                    class="w-full bg-transparent border-0 p-0 text-[11px] text-right" placeholder="14"
-                    @change="(e) => onFretePctChange(lote, (e.target as HTMLInputElement).value)" />
-                </td>
-              </template>
-            </tr>
-            <tr v-if="isCelular">
-              <template v-for="lote in visibleLotes" :key="`lote-r11c-${lote.id}`">
-                <td class="lote-label lote-inicio">Adicional</td>
-                <td class="lote-value editable" colspan="2">
-                  <input inputmode="decimal" :value="lote.adicional == null ? '' : formatBRNumber(Number(lote.adicional), 2)" :disabled="!canEdit"
-                    class="w-full bg-transparent border-0 p-0 text-[11px] text-right" placeholder="12,50"
-                    @change="(e) => schedulePatchLote(lote, 'adicional', parseBRNumber((e.target as HTMLInputElement).value))" />
-                </td>
-              </template>
-            </tr>
-            <tr>
-              <!-- Última row do thead = sub-headers que alinham com as
-                   cells do body. Mala: quant | total. Celular: quant |
-                   valor | custo (3 cols por lote). -->
+            <tr v-if="visibleLotes.length" class="cab-2">
+              <!-- Sub-cabeçalho de cada lote, em cima das células do corpo. -->
               <template v-for="lote in visibleLotes" :key="`lote-rh-${lote.id}`">
                 <th class="col-quant lote-inicio">Quant</th>
                 <template v-if="isCelular">
-                  <th class="col-total">Valor</th>
-                  <th class="col-total">Custo</th>
+                  <th class="col-valor">Valor</th>
+                  <th class="col-custo">Custo</th>
                 </template>
                 <th v-else class="col-total">Total</th>
               </template>
@@ -2143,8 +2398,9 @@ onScopeDispose(() => {
                 <!-- Texto grudado à esquerda: a linha tem a largura de todos
                      os lotes (no Celular, milhares de px) e, centralizado,
                      ficava fora da tela. Sobrou produto fora da lista = a
-                     busca ou a reposição esconderam todos; "criar produto" só
-                     com a categoria vazia de verdade. -->
+                     busca ou um filtro esconderam todos ("Limpar filtro"
+                     limpa tudo, M-281). M-279: as linhas vêm do Estoque (sem
+                     "Criar produto"). -->
                 <div class="sticky left-0 w-fit px-2 py-3">
                   <template v-if="products.length">
                     Nenhum produto com esse filtro.
@@ -2154,66 +2410,36 @@ onScopeDispose(() => {
                       @click="limparFiltro"
                     >Limpar filtro</button>
                   </template>
-                  <template v-else>
-                    {{ categoria === 'celular'
-                      ? 'Categoria Celular em construção. Clique em "Criar produto" pra começar.'
-                      : 'Nenhum produto. Clique em "Criar produto" para começar.' }}
-                  </template>
+                  <template v-else>Nenhum produto.</template>
                 </div>
               </td>
             </tr>
             <!-- M-240 (02/12/2026): sem listra e sem hover próprio; a linha inteira
-                 com o mouse (fixas, lotes e campos) vem da .tabela-padrao. As
-                 fixas do Celular ficam com fundo branco opaco (bg-background),
-                 sem sombra; tudo no centro, menos o Produto (1ª coluna). -->
-            <tr v-for="row in filteredProducts" :key="row.id">
-              <td
-                :class="isCelular ? 'sticky bg-background z-10' : ''"
-                :style="isCelular ? stickyStyleCelular('modelo_bling') : { minWidth: '500px' }"
-              >
-                <input class="cell-input" :value="row.modelo_bling ?? ''" :disabled="!canEdit"
-                  @input="(e) => scheduleSave(row, 'modelo_bling', (e.target as HTMLInputElement).value)" />
+                 com o mouse vem da .tabela-padrao. M-279 (02/12/2026): Descrição,
+                 Produto modelo, Produto modelo fabricante, Cor, Código e Custo vêm
+                 do Estoque, só leitura (texto; vazio "—"). A Descrição fica à
+                 esquerda, numa linha só com "…" (o nome inteiro na dica) e é a
+                 única que gruda ao rolar para o lado (fundo branco opaco). Estoque,
+                 30d e Reposição como antes; DUIMP, NCM e os campos dos lotes se
+                 digitam. M-281 (02/12/2026): cada coluna da esquerda (menos a
+                 Descrição) só com a caixinha dela marcada no Layout. -->
+            <tr v-for="row in filteredProducts" :key="row.id" :data-produto="row.id">
+              <td class="col-descricao sticky left-0 bg-background z-10" :style="larguraColuna(230)" :title="row.nome_estoque || undefined">
+                <div class="texto-corte" :style="corteColuna(230)">{{ descricaoDaLinha(row) || '—' }}</div>
               </td>
-              <td
-                :class="isCelular ? 'sticky bg-background z-10' : ''"
-                :style="isCelular ? stickyStyleCelular('sku') : undefined"
-              >
-                <input class="cell-input" :value="row.sku ?? ''" :disabled="!canEdit"
-                  @input="(e) => scheduleSave(row, 'sku', (e.target as HTMLInputElement).value)" />
-              </td>
-              <td
-                :class="isCelular ? 'sticky bg-background z-10' : ''"
-                :style="isCelular ? stickyStyleCelular('custo_bling') : undefined"
-              >
-                <input type="number" step="0.01" class="cell-input" :value="row.custo_bling" :disabled="!canEdit"
-                  @input="(e) => scheduleSave(row, 'custo_bling', Number((e.target as HTMLInputElement).value) || 0)" />
-              </td>
-              <!-- Estoque e 30d vêm da API, só leitura: Estoque =
-                   products.stock pelo SKU (no Celular, a soma dos lotes —
-                   o balão lista cada um); 30d = vendas dos últimos 30 dias
-                   (0 é dado: não vendeu). Reposição = a conta com o prazo
-                   da barra de filtros, feita aqui (reposicaoDe); negativa
-                   em vermelho. -->
-              <td
-                :class="isCelular ? 'sticky bg-background z-10' : ''"
-                :style="isCelular ? stickyStyleCelular('estoque_bling') : undefined"
-                :title="tituloEstoque(row)"
-              >
-                {{ row.estoque_bling ?? '—' }}
-              </td>
-              <td
-                :class="isCelular ? 'sticky bg-background z-10' : ''"
-                :style="isCelular ? stickyStyleCelular('vendas_30d') : undefined"
-              >
-                {{ row.vendas_30d ?? '—' }}
-              </td>
-              <td
-                :class="[classeReposicao(row), isCelular ? 'sticky bg-background z-10' : '']"
-                :style="isCelular ? stickyStyleCelular('reposicao') : undefined"
-                :title="tituloReposicao(row)"
-              >
-                {{ textoReposicao(row) }}
-              </td>
+              <td v-if="mostraColuna('produto_modelo')"><div class="texto-corte" :style="corteColuna(92)" :title="row.produto_modelo || undefined">{{ row.produto_modelo || '—' }}</div></td>
+              <td v-if="mostraColuna('produto_modelo_fabricante')"><div class="texto-corte" :style="corteColuna(112)" :title="row.produto_modelo_fabricante || undefined">{{ row.produto_modelo_fabricante || '—' }}</div></td>
+              <td v-if="mostraColuna('cor')"><div class="texto-corte" :style="corteColuna(92)" :title="row.cor || undefined">{{ row.cor || '—' }}</div></td>
+              <td v-if="mostraColuna('codigo')"><div class="texto-corte" :style="corteColuna(84)" :title="row.codigo_estoque || undefined">{{ row.codigo_estoque || '—' }}</div></td>
+              <td v-if="mostraColuna('custo')" class="whitespace-nowrap">{{ textoCusto(row) }}</td>
+              <!-- Estoque e 30d vêm da API, só leitura: Estoque = o do código
+                   (no Celular, a soma das tags — o balão lista cada uma); 30d =
+                   vendas dos últimos 30 dias (0 é dado: não vendeu). Reposição =
+                   a conta com o prazo da barra de filtros, feita aqui
+                   (reposicaoDe); negativa em vermelho. -->
+              <td v-if="mostraColuna('estoque')" :title="tituloEstoque(row)">{{ row.estoque_bling ?? '—' }}</td>
+              <td v-if="mostraColuna('vendas_30d')">{{ row.vendas_30d ?? '—' }}</td>
+              <td v-if="mostraColuna('reposicao')" :class="classeReposicao(row)" :title="tituloReposicao(row)">{{ textoReposicao(row) }}</td>
               <td><input class="cell-input" :value="row.duimp ?? ''" :disabled="!canEdit"
                 placeholder="26BR0000000000-0"
                 @input="(e) => scheduleSave(row, 'duimp', (e.target as HTMLInputElement).value)" /></td>
@@ -2225,7 +2451,7 @@ onScopeDispose(() => {
                    3 cells (quant + valor USD editável + custo BRL
                    computed via custoBRL(prod, lote)). -->
               <template v-for="lote in visibleLotes" :key="`cell-${row.id}-${lote.id}`">
-                <td class="lote-quant-cell lote-inicio" :class="{ 'lote-quant-cell-cel': isCelular }">
+                <td class="lote-quant-cell lote-inicio">
                   <div class="quant-cell-wrap">
                     <input
                       type="number"
@@ -2250,7 +2476,7 @@ onScopeDispose(() => {
                       :class="{ 'has-override': !!row.lote_target_skus?.[lote.id] && row.lote_target_skus[lote.id] !== row.sku }"
                       :value="row.lote_target_skus?.[lote.id] || row.sku"
                       :disabled="!canEdit"
-                      :title="`Destino no Bling: ${row.lote_target_skus?.[lote.id] || row.sku} (clique pra mudar)`"
+                      :title="`Destino: ${row.lote_target_skus?.[lote.id] || row.sku} (clique para mudar)`"
                       @focus="() => loadSkuVariants(row.lote_item_ids![lote.id])"
                       @change="(e) => setLoteItemTargetSku(row, lote.id, row.lote_item_ids![lote.id], (e.target as HTMLSelectElement).value)"
                     >
@@ -2259,12 +2485,13 @@ onScopeDispose(() => {
                   </div>
                 </td>
                 <template v-if="isCelular">
+                  <!-- Valor (US$) no formato pt-BR ("90,00"); grava ao sair. -->
                   <td>
                     <input
-                      type="number" step="0.01" class="cell-input"
-                      :value="row.lote_valores_usd?.[lote.id] ?? ''"
+                      inputmode="decimal" class="cell-input"
+                      :value="textoValorLote(row.lote_valores_usd?.[lote.id])"
                       :disabled="!canEdit"
-                      @change="(e) => scheduleLoteItemValor(row, lote.id, (e.target as HTMLInputElement).value)"
+                      @change="(e) => scheduleLoteItemValor(row, lote.id, (e.target as HTMLInputElement).value, e.target as HTMLInputElement)"
                     />
                   </td>
                   <!-- Lote sem taxa/frete (ex: I48) → custo BRL é
@@ -2287,42 +2514,28 @@ onScopeDispose(() => {
                 </template>
                 <td v-else class="whitespace-nowrap">{{ fmtMoney(loteTotal(row, lote.id)) }}</td>
               </template>
-              <td v-if="canEdit" class="text-center whitespace-nowrap">
-                <button
-                  class="inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[10px] hover:bg-muted"
-                  :class="{
-                    'bg-amber-50 text-amber-700 border-amber-300': row.bling_sync_status === 'pending',
-                    'bg-emerald-50 text-emerald-700 border-emerald-300': row.bling_sync_status === 'sent',
-                    'bg-red-50 text-red-700 border-red-300': row.bling_sync_status === 'error',
-                  }"
-                  :title="row.bling_sync_status === 'sent'
-                    ? `Bling id ${row.bling_product_id ?? '?'} (enviado em ${row.bling_sync_done_at?.slice(0, 16) ?? ''})`
-                    : row.bling_sync_status === 'pending'
-                      ? 'Aguardando worker criar no Bling…'
-                      : row.bling_sync_status === 'error'
-                        ? `Erro: ${row.bling_sync_error ?? 'desconhecido'} — clique pra reenviar`
-                        : `Criar produto no Bling (categoria ${categoria})`"
-                  @click="sendToBling(row)"
-                >
-                  <Clock v-if="row.bling_sync_status === 'pending'" class="size-3" />
-                  <CheckCircle2 v-else-if="row.bling_sync_status === 'sent'" class="size-3" />
-                  <Send v-else class="size-3" />
-                  <span>{{
-                    row.bling_sync_status === 'pending' ? 'Pendente'
-                    : row.bling_sync_status === 'sent' ? 'Enviado'
-                    : row.bling_sync_status === 'error' ? 'Erro ↻'
-                    : 'Enviar'
-                  }}</span>
-                </button>
-              </td>
-              <td v-if="canDelete" class="text-center">
-                <button class="text-muted-foreground hover:text-destructive" @click="removeProduct(row)" :title="`Excluir ${row.sku}`">
-                  <Trash2 class="size-3" />
-                </button>
-              </td>
             </tr>
           </tbody>
         </table>
+      </div>
+      <!-- Painel do lote (M-275): pelo departamento do lote; grava sozinho e
+           devolve o lote (aoAtualizarLote…). Fechar o painel ou trocar de lote
+           grava o que ficou digitado. -->
+      <ImportacaoLotePainel
+        v-if="painelLote"
+        :lote="painelLote"
+        :produtos="quantidadesDoPainel.produtos"
+        :pecas="quantidadesDoPainel.pecas"
+        :vigiando="!!stockWatchSet[painelLote.id]"
+        :api="api"
+        :antes-de-fechar="drenarDestinos"
+        @atualizado="aoAtualizarLote"
+        @fechamento="aoMudarFechamento"
+        @excluido="aoExcluirLote"
+        @erro="aoErroLote"
+        @recarregar="loadLotesOnly"
+        @fechar="fecharPainelLote"
+      />
       </div>
     </div>
 
@@ -2657,102 +2870,6 @@ onScopeDispose(() => {
          categorias: as certificações não são separadas por categoria. -->
     <CertificacoesPainel v-if="tab === 'certificacoes'" embutido />
 
-    <!-- ─── MODAL: Criar Produto ────────────────────────────────────
-         Backed by saveNewProduct() — POSTs to /api/importacao/products.
-         The "Nome gerado (preview)" line uses generateMalaName() which
-         mirrors backend's generate_mala_name(). Both must stay in sync. -->
-    <div v-if="showCreateModal" class="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4" @click.self="showCreateModal = false">
-      <div class="bg-background rounded-lg shadow-xl w-full max-w-2xl max-h-[90vh] overflow-y-auto">
-        <div class="flex items-center justify-between border-b px-4 py-3">
-          <h3 class="font-semibold">Criar produto</h3>
-          <button class="text-muted-foreground hover:text-foreground" @click="showCreateModal = false">
-            <X class="size-4" />
-          </button>
-        </div>
-        <div class="p-4 space-y-4 text-sm">
-          <!-- Live preview of the canonical mala name. -->
-          <div class="rounded-md border border-amber-300 bg-amber-50 dark:bg-amber-900/20 px-3 py-2">
-            <div class="text-[10px] font-semibold uppercase tracking-wide text-amber-700 dark:text-amber-300">
-              Nome gerado (preview)
-            </div>
-            <div class="font-mono text-sm">{{ newProductPreviewName }}</div>
-            <div class="text-[10px] text-muted-foreground mt-1">
-              <template v-if="isEletro">Eletro: nome = <code>{{ '{' }}produto{{ '}' }}</code></template>
-              <template v-else>Padrão: <code>Mala {{ '{' }}produto{{ '}' }} tamanho {{ '{' }}n após o ponto no SKU{{ '}' }} - {{ '{' }}cor{{ '}' }}</code></template>
-            </div>
-          </div>
-
-          <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-            <label class="flex flex-col gap-1">
-              <span class="text-xs font-medium text-muted-foreground">SKU <span class="text-red-600">*</span></span>
-              <input v-model="newProduct.sku" type="text" placeholder="b042.28" class="h-8 border rounded px-2 bg-background font-mono" />
-            </label>
-            <label class="flex flex-col gap-1">
-              <span class="text-xs font-medium text-muted-foreground">Produto</span>
-              <input v-model="newProduct.modelo_bling" type="text" placeholder="Lisa M2" class="h-8 border rounded px-2 bg-background" />
-            </label>
-            <label v-if="!isEletro" class="flex flex-col gap-1">
-              <span class="text-xs font-medium text-muted-foreground">Cor</span>
-              <input v-model="newProduct.cor" type="text" placeholder="Roxo Escuro" class="h-8 border rounded px-2 bg-background" />
-            </label>
-            <label class="flex flex-col gap-1">
-              <span class="text-xs font-medium text-muted-foreground">Custo (R$)</span>
-              <input v-model="newProduct.custo_bling" type="number" step="0.01" min="0" placeholder="0,00" class="h-8 border rounded px-2 bg-background text-right" />
-            </label>
-            <label class="flex flex-col gap-1">
-              <span class="text-xs font-medium text-muted-foreground">Fornecedor</span>
-              <input v-model="newProduct.fornecedor" type="text" class="h-8 border rounded px-2 bg-background" />
-            </label>
-            <label v-if="!isEletro" class="flex flex-col gap-1">
-              <span class="text-xs font-medium text-muted-foreground">Modelo china</span>
-              <input v-model="newProduct.modelo_china" type="text" class="h-8 border rounded px-2 bg-background" />
-            </label>
-            <label v-if="!isEletro" class="flex flex-col gap-1">
-              <span class="text-xs font-medium text-muted-foreground">Cor china</span>
-              <input v-model="newProduct.cor_china" type="text" class="h-8 border rounded px-2 bg-background" />
-            </label>
-            <label v-if="!isEletro" class="flex flex-col gap-1">
-              <span class="text-xs font-medium text-muted-foreground">TSA (1, 2 ou 3)</span>
-              <input v-model="newProduct.tsa" type="number" min="1" max="3" step="1" placeholder="—" class="h-8 border rounded px-2 bg-background text-right" />
-            </label>
-            <label class="flex flex-col gap-1">
-              <span class="text-xs font-medium text-muted-foreground">DUIMP</span>
-              <input v-model="newProduct.duimp" type="text" placeholder="26BR0000000000-0" class="h-8 border rounded px-2 bg-background" />
-            </label>
-            <label class="flex flex-col gap-1">
-              <span class="text-xs font-medium text-muted-foreground">NCM</span>
-              <input v-model="newProduct.ncm" type="text" placeholder="4202.12.10" class="h-8 border rounded px-2 bg-background" />
-            </label>
-          </div>
-
-          <!-- Metadados Bling — fixos pela regra de negócio (planilha-mãe). -->
-          <div class="rounded-md border bg-muted/30 px-3 py-2 text-xs space-y-1">
-            <div class="font-semibold">Metadados Bling (fixos)</div>
-            <div>categoria: <code>{{ categoria }}</code> · formato: <code>Simples</code></div>
-            <div class="text-muted-foreground">
-              Ao clicar "Enviar pro Bling" o produto é criado no Bling
-              (formato Simples, categoria <code>{{ categoria }}</code>) e fica
-              disponível como componente para kits. Preço de venda continua
-              manual no Bling.
-            </div>
-          </div>
-        </div>
-        <div class="flex items-center justify-end gap-2 border-t px-4 py-3 bg-muted/20">
-          <button class="rounded-md border px-3 py-1.5 text-sm hover:bg-muted" @click="showCreateModal = false">
-            Cancelar
-          </button>
-          <button
-            class="inline-flex items-center gap-1.5 rounded-md bg-primary text-primary-foreground px-3 py-1.5 text-sm hover:opacity-90 disabled:opacity-50"
-            :disabled="creatingProduct || !newProduct.sku.trim()"
-            @click="saveNewProduct"
-          >
-            <Save class="size-3.5" />
-            {{ creatingProduct ? 'Salvando…' : 'Salvar' }}
-          </button>
-        </div>
-      </div>
-    </div>
-
     <!-- ─── TAB FRETE (Celular, etapa 4) ─────────────────────────
          Agrega items dos lotes + ajustes manuais. `valor_unit` e
          `frete_pct` derivam de ImportProduct (aba Cotação) — não há
@@ -2952,66 +3069,9 @@ onScopeDispose(() => {
       </div>
     </div>
 
-    <!-- Modal: pagamento da DI no Bling (contato isatrading, parcelado). -->
-    <div v-if="diPagModal.open"
-      class="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4"
-      @click.self="diPagModal.open = false">
-      <div class="bg-background rounded-lg shadow-xl w-full max-w-md">
-        <div class="flex items-center justify-between border-b px-4 py-3">
-          <h3 class="font-semibold text-sm">
-            Pagamento da DI — {{ diPagModal.lote?.nome }}
-          </h3>
-          <button class="text-muted-foreground hover:text-foreground"
-            @click="diPagModal.open = false">
-            <X class="size-4" />
-          </button>
-        </div>
-        <div class="p-4 space-y-3 text-sm">
-          <p class="text-[11px] text-muted-foreground">
-            Lança contas a pagar no Bling em nome de <strong>isatrading</strong>,
-            dividindo o valor total nas parcelas escolhidas.
-          </p>
-          <label class="flex flex-col gap-1">
-            <span class="text-[10px] text-muted-foreground">Valor total (R$) *</span>
-            <input v-model="diPagModal.valor_total" type="text" inputmode="decimal"
-              class="h-8 border rounded px-2 bg-background text-right" placeholder="208.500,00"
-              @blur="formatarValorDi" />
-          </label>
-          <p v-if="diPagValorPreview" class="text-[11px] text-muted-foreground -mt-2">
-            {{ diPagValorPreview }}
-          </p>
-          <div class="grid grid-cols-2 gap-3">
-            <label class="flex flex-col gap-1">
-              <span class="text-[10px] text-muted-foreground">Parcelas *</span>
-              <input v-model.number="diPagModal.parcelas" type="number" min="1" max="60"
-                class="h-8 border rounded px-2 bg-background text-right" />
-            </label>
-            <label class="flex flex-col gap-1">
-              <span class="text-[10px] text-muted-foreground">Período *</span>
-              <select v-model="diPagModal.periodo" class="h-8 border rounded px-2 bg-background">
-                <option value="mensal">Mensal</option>
-                <option value="semanal">Semanal</option>
-              </select>
-            </label>
-          </div>
-          <label class="flex flex-col gap-1">
-            <span class="text-[10px] text-muted-foreground">Primeiro vencimento *</span>
-            <input v-model="diPagModal.primeiro_vencimento" type="date"
-              class="h-8 border rounded px-2 bg-background" />
-          </label>
-        </div>
-        <div class="flex gap-2 justify-end border-t px-4 py-3">
-          <button class="rounded-md border px-3 py-1 text-sm"
-            :disabled="diPagModal.saving"
-            @click="diPagModal.open = false">Cancelar</button>
-          <button class="rounded-md bg-primary text-primary-foreground px-3 py-1 text-sm disabled:opacity-50"
-            :disabled="diPagModal.saving"
-            @click="lancarDiPagamento">
-            {{ diPagModal.saving ? 'Lançando…' : 'Lançar no Bling' }}
-          </button>
-        </div>
-      </div>
-    </div>
+    <!-- M-275 (02/12/2026): a janela do pagamento da DUIMP saiu daqui: é do
+         painel do lote (ImportacaoLotePagamento.vue). -->
+    </template>
   </div>
 </template>
 
@@ -3032,6 +3092,20 @@ onScopeDispose(() => {
    * o container quando há poucos lotes (Mala). */
   width: auto;
   min-width: 100%;
+}
+/* M-275 (02/12/2026): a grade e o painel do lote (318px, componente
+ * ImportacaoLotePainel) lado a lado. A grade (o 1º filho, a moldura com a
+ * rolagem) ocupa o resto e encolhe quando o painel abre; em tela estreita o
+ * painel fica por cima dela (regra no componente; daí o position: relative). */
+.grade-e-painel {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+.grade-e-painel > :first-child {
+  flex: 1 1 0%;
+  min-width: 0;
 }
 /* Recuo lateral de 3px; a borda é a da .tabela-padrao (só o traço de baixo). */
 .grid-table th,
@@ -3090,95 +3164,102 @@ select.cell-input {
   opacity: 1;
   background: transparent;
 }
-/* Sem as setinhas dos campos de número (tabela, lote e Cotação). */
+/* Sem as setinhas dos campos de número (tabela e Cotação). M-279: os campos
+ * do lote saíram do cabeçalho (estão no painel do lote). */
 .cell-input::-webkit-outer-spin-button,
 .cell-input::-webkit-inner-spin-button,
 .cot-input::-webkit-outer-spin-button,
-.cot-input::-webkit-inner-spin-button,
-.lote-value input::-webkit-outer-spin-button,
-.lote-value input::-webkit-inner-spin-button {
+.cot-input::-webkit-inner-spin-button {
   -webkit-appearance: none;
   margin: 0;
 }
 .cell-input[type='number'],
-.cot-input[type='number'],
-.lote-value input[type='number'] {
+.cot-input[type='number'] {
   -moz-appearance: textfield;
   appearance: textfield;
 }
 
-/* ── 8-row Excel-style header ──────────────────────────────────────
- * Fixed left columns: one <th rowspan=8>, centered both axes.
- * Per-lote metadata: label/value pairs that stack down the same
- * 8 thead rows. Row 8 holds the actual data sub-headers
- * (quant | total) so they line up with the body inputs.
- * M-240: cor, letra (11px/700), centro e quebra só entre palavras vêm da
- * .tabela-padrao. */
+/* ── Cabeçalho em 2 linhas (M-279, 02/12/2026) ──────────────────────
+ * 1ª linha: as colunas da esquerda (rowspan 2) e o nome de cada lote; 2ª:
+ * Quant | Valor | Custo (Celular) ou Quant | Total (Eletro e Mala). Alturas
+ * da prévia: 24 + 22 (sem lote, a linha única tem as duas: 46); linha do
+ * corpo 27. Cor, letra (11px/700), centro e quebra só entre palavras vêm da
+ * .tabela-padrao; o traço entre as duas linhas some pela regra da M-268. */
 .col-head {
   vertical-align: middle;
 }
-/* Rótulos do lote (Lote a Adicional): o negrito do cabeçalho comum, à
- * direita, numa linha só ("Transportadora" inteira, sem largura fixa). */
-.lote-label {
-  text-align: right;
+.estoque-grid > thead > tr.cab-1 {
+  height: 24px;
+}
+.estoque-grid > thead > tr.cab-2 {
+  height: 22px;
+}
+.estoque-grid > thead > tr.cab-unica {
+  height: 46px;
+}
+.estoque-grid > tbody > tr {
+  height: 27px;
+}
+/* Sem traço entre as 2 linhas: o de baixo do nome do lote fica na cor do
+ * cabeçalho. É a regra da M-268 (globals.css), repetida aqui para valer
+ * mesmo antes dela chegar; as da esquerda (rowspan) e a 2ª linha mantêm o
+ * traço cinza de baixo, o que separa o cabeçalho do corpo. */
+.estoque-grid > thead > tr.cab-1 > th.lote-nome {
+  border-bottom-color: hsl(var(--tema-cabecalho));
+}
+/* Nome do lote: link sublinhado em maiúsculas (classes uppercase e underline
+ * no botão), no negrito do cabeçalho; aberto, nas cores da .aba-ativa (fundo
+ * e letra do botão vêm dela: aqui nada de fundo nem cor). */
+.lote-link {
+  padding: 0 6px;
+  border-radius: 4px;
+  cursor: pointer;
   white-space: nowrap;
 }
-/* Dado do lote: 11px/400 (vence o negrito do cabeçalho comum), no
- * alinhamento de hoje (à esquerda; os números dos campos à direita).
- * min-width antigo 110px expandia cols sticky do lote (valor+custo =
- * 50+50 = 100) puxando cada lote pra ~170px; 100 mantém o lote compacto. */
-.lote-value {
-  font-size: 11px;
-  font-weight: 400;
-  text-align: left;
-  min-width: 100px;
+/* Texto das colunas só de leitura numa linha só, cortado com "…" na largura
+ * da coluna (max-width no style, da largura da prévia). A Descrição é a única
+ * coluna que gruda ao rolar para o lado (sticky left-0 no template; fundo
+ * opaco: o do cabeçalho em cima, o branco, bg-background, no corpo) e fica à
+ * esquerda. */
+.texto-corte {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin: 0 auto;
 }
-/* Campos do lote: texto simples (sem fundo já pelo bg-transparent), sem o
- * calendário fora do foco; a caixinha só no foco. */
-.lote-value input[type='date']:not(:focus)::-webkit-calendar-picker-indicator {
-  display: none;
+.estoque-grid tbody td.col-descricao .texto-corte {
+  margin: 0;
 }
-/* M-240 (02/12/2026): a letra dos campos do lote é a da célula, também sem
- * edição (o preflight do Tailwind já herda a cor; aqui fica explícito para o
- * cinza do navegador no campo desabilitado não voltar). */
-.lote-value input {
-  color: inherit;
-}
-.lote-value input:focus {
-  outline: 1px solid hsl(var(--primary));
-  background: hsl(var(--background));
-}
-/* Sub-cabeçalho do lote (Quant | Valor | Custo; Mala/Eletro: Quant | Total),
- * no centro. width + min-width juntos: em table-layout:auto o browser pode
- * comprimir colunas sem `width` explícito, deixando a tabela mais curta que a
- * soma dos `min-width` e travando o scroll antes do último lote (Celular tem
- * 15 lotes × 3 sub-cells = 45 colunas). Mesmo padrão da .cot-prod-head.
- * M-240: no Celular, Valor + Custo = 114px (57 cada); Quant = 108px no corpo
- * (.lote-quant-cell-cel). Mala (poucos lotes) não sente diferença. */
+/* Sub-cabeçalho do lote, no centro, com a largura da prévia: Quant 74 (+ os
+ * 16 do começo do lote = 90), Valor 62, Custo ou Total 90. width + min-width
+ * juntos: em table-layout:auto o browser pode comprimir colunas sem `width`
+ * explícito, deixando a tabela mais curta que a soma dos `min-width` e
+ * travando o scroll antes do último lote (Celular tem 15 lotes × 3 = 45
+ * colunas). */
 .col-quant,
+.col-valor,
+.col-custo,
 .col-total {
   text-align: center;
 }
 .col-quant {
-  width: 32px;
-  min-width: 32px;
+  width: 90px;
+  min-width: 90px;
 }
+.col-valor {
+  width: 62px;
+  min-width: 62px;
+}
+.col-custo,
 .col-total {
-  width: 57px;
-  min-width: 57px;
+  width: 90px;
+  min-width: 90px;
 }
 
 /* Célula de quantidade do body. O input de qty ocupa a célula inteira; o
  * seletor de SKU destino (só Celular) vira um caret sobreposto no canto
  * direito — clica no número e abre a lista de destinos sem deslocar o
- * layout (native select evita clipping do overflow da tabela). Mala
- * continua compacto (sem .lote-quant-cell-cel). */
-.lote-quant-cell-cel {
-  /* largura fixa pra todas as colunas quant do Celular ficarem iguais
-   * (108px com os 16px do começo do lote: cabe "Transportadora"). */
-  width: 108px;
-  min-width: 108px;
-}
+ * layout (native select evita clipping do overflow da tabela). */
 .quant-cell-wrap {
   position: relative;
   width: 100%;

@@ -150,6 +150,15 @@ for (const [rel, ancora, esperado] of [
   assert.match(fat, /Promise\.all\(ORDEM_CATEGORIAS\.map\(/, 'Faturamento: as Pendências de Celular, Eletro e Mala')
   const imp = ler('pages/importacao.vue')
   assert.match(imp, /const CATEGORIAS = ordenarCategorias\(\[/, 'Importação pela lista única')
+  // M-280 (02/12/2026): a aba "Lote" (resumo de todos os lotes) não é categoria: fica fora da
+  // lista, depois de Mala, na mesma fileira das abas.
+  {
+    const tpl = imp.slice(imp.indexOf('<template>'))
+    const fileira = tpl.slice(tpl.indexOf('<div class="abas-padrao">'), tpl.indexOf('</div>', tpl.indexOf('data-aba="lote"')))
+    assert.ok(fileira.indexOf('v-for="cat in CATEGORIAS"') >= 0 && fileira.indexOf('v-for="cat in CATEGORIAS"') < fileira.indexOf('data-aba="lote"'),
+      'Importação: a aba Lote depois de Celular, Eletro e Mala')
+    assert.match(fileira, /<Package class="size-4" \/>\s*Lote/)
+  }
   // Horários: abre na primeira opção (Celular), não mais em Mala.
   const hor = ler('components/MarketingHorarios.vue')
   assert.match(hor, /const SEGMENTO_PADRAO: Segmento = SEGMENTOS\[0\]\.chave/)

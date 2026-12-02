@@ -19,13 +19,22 @@
 //    .aba-padrao, .aba-ativa, .tabela-padrao) e, na origem, sem a grade, as
 //    cores dos lotes, o divisor de 2px, a listra, o hover âmbar, o fundo
 //    amarelo dos campos e as regras do modo escuro;
-//  - o filtro único "reposição" (todos | falta | sobra | sem dado); filtro
+//  - o filtro da Reposição (M-281, 02/12/2026: o "Filtrar" da Reposição no
+//    Layout ▾ — Falta, Sem dado, Sobra — no lugar do "reposição:"); filtro
 //    sem resultado diz "Nenhum produto com esse filtro." com "Limpar
-//    filtro" (a mensagem de criar produto só com a lista vazia de verdade)
-//    e a Cotação do Celular lista todos, sem o filtro da aba Importação;
+//    filtro" (limpa a busca e os filtros; a mensagem de criar produto só com
+//    a lista vazia de verdade) e a Cotação do Celular lista todos, sem o
+//    filtro da aba Importação (o resto da barra nova: importacao-m281.cjs);
 //  - prazo: o PATCH leva só o tempo_reposicao (não regrava o tempo_estoque
 //    da row) e a tela fica com a resposta inteira;
-//  - modal "Criar produto" com os nomes da grade (Produto, Custo).
+//  - M-279 (02/12/2026): colunas Descrição | Produto modelo | Produto modelo
+//    fabricante | Cor | Código | Custo | Estoque | 30d | Reposição | DUIMP | NCM
+//    | lotes, com as larguras da prévia; só a Descrição gruda ao rolar para o
+//    lado; cabeçalho em 2 linhas (o nome do lote e Quant…) — DI, Abertura…
+//    Adicional, Saldo, Fechar, a lixeira e o selo do lote saíram (painel do
+//    lote); sem "Criar produto", coluna Bling (Enviar), lixeira do produto e
+//    Recarregar; lista vazia "Nenhum produto." (o resto da M-279 está em
+//    tests/importacao-m279.cjs).
 // O SSR não renderiza @change/@click: a ligação dos eventos é conferida no
 // AST do template.
 const assert = require('node:assert/strict')
@@ -51,6 +60,12 @@ const LIBS = {
   '~/lib/categorias': lib('../lib/categorias.ts'),
   '~/lib/date': lib('../lib/date.ts'),
   '~/lib/number': lib('../lib/number.ts'),
+  '~/lib/tituloLimpo': lib('../lib/tituloLimpo.ts'),
+  // M-281 (02/12/2026): o Excel da lista e as regras da barra nova.
+  '~/lib/planilhaXlsx': lib('../lib/planilhaXlsx.ts'),
+  '~/lib/importacaoFiltros': lib('../lib/importacaoFiltros.ts'),
+  // M-275 (02/12/2026): as regras do painel do lote (a página usa as contas da entrada de estoque).
+  '~/lib/importacaoLote': lib('../lib/importacaoLote.ts'),
   '~/utils/reposicao': REPOSICAO,
 }
 
@@ -116,8 +131,11 @@ assert.ok(!corposDe('.dark').some((c) => c.includes('box-shadow')), 'nenhuma som
   const codigoFonte = descriptor.scriptSetup.content
   // Abas (as duas fileiras): classes comuns, sem o fundo cinza em volta.
   assert.equal((tpl.match(/<div class="abas-padrao">/g) || []).length, 2, 'duas fileiras de abas no padrão')
-  assert.equal((tpl.match(/class="aba-padrao"/g) || []).length, 2)
-  assert.match(tpl, /:class="\{ 'aba-ativa': categoria === cat\.key \}"/)
+  // M-280 (02/12/2026): a 3ª é a aba Lote, à direita de Mala (o departamento
+  // não fica aceso com ela aberta).
+  assert.equal((tpl.match(/class="aba-padrao"/g) || []).length, 3)
+  assert.match(tpl, /:class="\{ 'aba-ativa': !abaLote && categoria === cat\.key \}"/)
+  assert.match(tpl, /:class="\{ 'aba-ativa': abaLote \}"/)
   assert.match(tpl, /:class="\{ 'aba-ativa': tab === t \}"/)
   assert.doesNotMatch(tpl, /bg-muted\/40 p-1|bg-background shadow-sm font-medium|bg-card border hover:bg-muted/, 'sem as abas antigas')
   assert.match(tpl, /<h1 class="text-\[22px\] font-semibold">Importação<\/h1>/, 'título 22px/600')
@@ -133,24 +151,39 @@ assert.ok(!corposDe('.dark').some((c) => c.includes('box-shadow')), 'nenhuma som
   assert.doesNotMatch(tpl, /lote-divider-anchor/, 'sem a sombra depois da Reposição')
   const tabelas = [...tpl.matchAll(/<table[\s\S]*?<\/table>/g)].map((m) => m[0]).join('\n')
   assert.doesNotMatch(tabelas, /class="[^"]*\bcalc\b|font-mono|font-medium">/, 'sem célula cinza nem letra mono nas tabelas')
-  // Lotes: começo marcado por 16px (.lote-inicio / .fab-inicio), rótulos com a
-  // 1ª maiúscula, numa linha só e à direita; dado do lote 11px/400.
-  const rotulos = [...tpl.matchAll(/<td class="lote-label lote-inicio">([^<]+)<\/td>/g)].map((m) => m[1])
-  assert.deepEqual(rotulos, ['Lote', 'DI', 'Abertura', 'Fechamento', 'Previsto', 'Realizado', 'Saldo', 'Prazo', 'Simulação', 'Transportadora', 'Taxa', 'Frete %', 'Adicional'])
+  // Lotes: começo marcado por 16px (.lote-inicio / .fab-inicio). M-279
+  // (02/12/2026): sem os rótulos do lote no cabeçalho (Lote, DI, Abertura…
+  // Adicional): no lugar, o nome do lote e o sub-cabeçalho Quant | Valor | Custo
+  // (Celular) ou Quant | Total.
+  assert.doesNotMatch(tpl, /lote-label|lote-value/, 'sem os rótulos e os dados do lote no cabeçalho')
   assert.match(tpl, /<th class="col-quant lote-inicio">Quant<\/th>/)
-  assert.match(tpl, /<th class="col-total">Valor<\/th>[\s\S]*<th class="col-total">Custo<\/th>[\s\S]*<th v-else class="col-total">Total<\/th>/)
-  assert.match(tpl, /<td class="lote-quant-cell lote-inicio"/)
+  assert.match(tpl, /<th class="col-valor">Valor<\/th>[\s\S]*<th class="col-custo">Custo<\/th>[\s\S]*<th v-else class="col-total">Total<\/th>/)
+  assert.match(tpl, /<td class="lote-quant-cell lote-inicio">/)
   assert.match(estilo, /\.grid-table th\.lote-inicio,\s*\.grid-table td\.lote-inicio \{\s*padding-left: 16px;/)
+  // M-279 (02/12/2026): larguras do lote (Quant 74 + os 16 do começo = 90, Valor
+  // 62, Custo ou Total 90) e alturas: cabeçalho 24 + 22 (sem lote, 46), linha 27.
+  assert.match(estilo, /\.col-quant \{\s*width: 90px;\s*min-width: 90px;\s*\}/)
+  assert.match(estilo, /\.col-valor \{\s*width: 62px;\s*min-width: 62px;\s*\}/)
+  assert.match(estilo, /\.col-custo,\s*\.col-total \{\s*width: 90px;\s*min-width: 90px;\s*\}/)
+  assert.match(estilo, /\.estoque-grid > thead > tr\.cab-1 \{\s*height: 24px;\s*\}/)
+  assert.match(estilo, /\.estoque-grid > thead > tr\.cab-2 \{\s*height: 22px;\s*\}/)
+  assert.match(estilo, /\.estoque-grid > thead > tr\.cab-unica \{\s*height: 46px;\s*\}/)
+  assert.match(estilo, /\.estoque-grid > tbody > tr \{\s*height: 27px;\s*\}/)
+  // Sem traço entre as 2 linhas do cabeçalho (a regra da M-268, repetida aqui):
+  // o de baixo do nome do lote na cor do cabeçalho.
+  assert.match(estilo, /\.estoque-grid > thead > tr\.cab-1 > th\.lote-nome \{\s*border-bottom-color: hsl\(var\(--tema-cabecalho\)\);\s*\}/)
+  // O nome do lote: as cores da .aba-ativa vêm do globals (aqui nada de fundo nem cor).
+  assert.match(estilo, /\.lote-link \{[^}]*\}/)
+  assert.doesNotMatch(estilo.match(/\.lote-link \{[^}]*\}/)[0], /background|color/)
+  assert.match(estilo, /\.texto-corte \{\s*overflow: hidden;\s*text-overflow: ellipsis;\s*white-space: nowrap;/)
   assert.match(estilo, /\.cot-table th\.fab-inicio,\s*\.cot-table td\.fab-inicio \{\s*padding-left: 16px;/)
-  assert.match(estilo, /\.lote-label \{\s*text-align: right;\s*white-space: nowrap;\s*\}/, 'rótulo à direita, numa linha só')
-  assert.match(estilo, /\.lote-value \{\s*font-size: 11px;\s*font-weight: 400;/, 'dado do lote 11px/400')
+  assert.doesNotMatch(estilo, /\.lote-label|\.lote-value|lote-quant-cell-cel/, 'sem as regras do cabeçalho de 10 a 14 linhas')
   assert.doesNotMatch(estilo, /overflow-wrap: anywhere|width: 50px/, 'o rótulo não quebra no meio')
-  // Saldo do lote: vermelho/verde num span (no cabeçalho a cor da célula é a comum).
-  assert.match(tpl, /<span :class="Number\(lote\.saldo\) > 0 \? 'text-red-700' : 'text-emerald-700'">\{\{ fmtMoney\(lote\.saldo\) \}\}<\/span>/)
-  // Fechar e Anexar sublinhados, em preto (sem o hover na cor); lixeira vermelha.
-  assert.match(tpl, /class="ml-2 text-\[10px\] underline" @click="fecharLote\(lote\)">Fechar<\/button>/)
-  assert.match(tpl, /class="cursor-pointer text-\[10px\] underline shrink-0"[\s\S]{0,120}Anexar/)
-  assert.match(tpl, /class="ml-1 text-destructive" @click="removeLote\(lote\)"/)
+  // M-279: Saldo, Fechar, Anexar (DI), a lixeira e o selo do lote saíram do
+  // cabeçalho da grade: estão no painel do lote (M-275).
+  assert.doesNotMatch(tpl, /fmtMoney\(lote\.saldo\)|fmtMoney\(lote\.previsto\)/, 'Saldo e Previsto fora da grade')
+  assert.doesNotMatch(tpl, /@click="fecharLote\(lote\)"|@click="removeLote\(lote\)"|anexarDi\(lote|baixarPdfLote\(lote/, 'Fechar, lixeira, DI e Simulação fora da grade')
+  assert.doesNotMatch(tpl, /stockRunning\(lote\)|bling_stock_total/, 'sem o selo da entrada de estoque na grade')
   // Campos como texto: sem fundo, sem seta; caixinha só no foco.
   assert.doesNotMatch(estilo, /rgb\(254 252 232|rgb\(255 253 230|rgb\(120 53 15/, 'sem o fundo amarelo dos campos')
   assert.match(estilo, /\.cell-input \{[^}]*background: transparent;[^}]*text-align: inherit;/)
@@ -162,7 +195,6 @@ assert.ok(!corposDe('.dark').some((c) => c.includes('box-shadow')), 'nenhuma som
   assert.match(estilo, /\.cell-input:disabled \{\s*cursor: not-allowed;\s*opacity: 1;/)
   assert.match(estilo, /\.cot-input:disabled \{\s*cursor: not-allowed;\s*opacity: 1;/)
   assert.doesNotMatch(estilo, /opacity: 0\.7/, 'campo sem edição sem o cinza de 70%')
-  assert.match(estilo, /\.lote-value input \{\s*color: inherit;\s*\}/)
   // Cabeçalhos com só a 1ª letra maiúscula também na Cotação do Celular e no Frete.
   assert.match(tpl, /<th style="width: 130px">Tipo frete<\/th>/)
   assert.match(tpl, /<th>Valor unit\. \(US\$\)<\/th>/)
@@ -174,9 +206,12 @@ assert.ok(!corposDe('.dark').some((c) => c.includes('box-shadow')), 'nenhuma som
   assert.match(codigoFonte, /return r && r\.valor < 0 \? '!text-red-700 dark:!text-red-400' : ''/)
   assert.deepEqual(tabelas.match(/font-(semibold|bold)/g), ['font-semibold'], 'negrito só numa linha das tabelas')
   assert.match(tabelas, /<tr class="font-semibold">\s*<td colspan="2" class="text-center">Total<\/td>/, 'a do Total do Resumo')
-  // Botões cheios na cor do tema; "mostrar lotes fechados" com accent-primary.
-  assert.match(tpl, /<input type="checkbox" class="accent-primary" v-model="showClosedLotes" \/> mostrar lotes fechados/)
-  assert.match(tpl, /class="ml-auto inline-flex items-center gap-1 rounded-md bg-primary text-primary-foreground px-2\.5 py-1 hover:opacity-90"\s*@click="openCreateModal"/, 'Criar produto na cor do tema')
+  // M-281 (02/12/2026): "mostrar lotes fechados" e o "reposição:" saíram da
+  // barra (viraram a caixinha "Lotes fechados" e o "Filtrar" da Reposição do
+  // Layout ▾). M-279: sem o "Criar produto" (e a janela dele) e sem o Recarregar.
+  assert.doesNotMatch(tpl, /showClosedLotes|mostrar lotes fechados|reposicaoFiltro|reposição:/, 'sem os filtros antigos da barra')
+  assert.doesNotMatch(tpl + codigoFonte.replace(/\/\/.*$/gm, ''), /openCreateModal|showCreateModal|saveNewProduct|Criar produto/, 'sem o Criar produto')
+  assert.doesNotMatch(tpl, /Recarregar|@click="loadAll"/, 'sem o Recarregar')
 }
 
 const icone = { render: () => Vue.h('i') }
@@ -209,7 +244,11 @@ const produto = (id, sku, o = {}) => ({
   duimp: null, ncm: null, nome_gerado: '', bling_sync_status: null, bling_sync_marked_at: null, bling_product_id: null,
   bling_sync_error: null, bling_sync_attempted_at: null, bling_sync_done_at: null, lote_quantidades: {},
   valor_usd: null, valor_brl_realizado: null, frete_type: 'regular', lote_valores_usd: {}, lote_custos_manuais: {},
-  lote_target_skus: {}, lote_item_ids: {}, ...ANTIGOS, ...o,
+  lote_target_skus: {}, lote_item_ids: {}, ...ANTIGOS,
+  // M-270: o que o Estoque diz da linha (sem produto no Estoque o servidor
+  // manda o sku e o modelo_bling).
+  codigo_estoque: sku, nome_estoque: `Produto ${sku}`, china: null, produto_modelo: null,
+  produto_modelo_fabricante: null, centro_custo: null, ...o,
 })
 const lote = (id, nome, o = {}) => ({
   id, nome, abertura: '2026-05-11', fechamento: null, realizado: 0, previsto: 0, previsto_manual: null, saldo: 0,
@@ -258,14 +297,10 @@ function apiFalsa(cat, produtos, lotes, chamadas, salvo) {
     if (rota === '/api/importacao/resumo') return { items: [], total: 0 }
     if (rota === '/api/importacao/cotacao') return { fabricantes: [], produtos: [], valores: [] }
     if (rota === '/api/importacao/categoria-counts') return { mala: MALA.length, eletro: 0, celular: CELULAR.length }
+    // M-280: o número da aba Lote (o resumo dos lotes, sem categoria).
+    if (rota === '/api/importacao/lotes/resumo') return { items: [], totais: { lotes: 14, previsto: '0', realizado: '0', saldo: '0', quantidade: 0 } }
     if (rota === '/api/importacao/cotacao/params') return { categoria: cat, taxa_cambio: 5.1, frete_regular_pct: 0.16, frete_swap_pct: 0.06, frete_acessorios_pct: 0.2, adicional: 12 }
     if (rota === '/api/importacao/frete') return { rows: [], transportadoras: [], total_a_entregar: 0, saldo_a_pagar: 0 }
-    const sync = /^\/api\/importacao\/products\/([^/]+)\/sync-bling$/.exec(rota)
-    if (sync) {
-      // Como o backend: a resposta de UM produto vem sem o que só o GET monta.
-      const p = produtos.find((x) => x.id === sync[1])
-      return { ...p, estoque_bling: null, vendas_30d: 0, estoque_partes: null, lote_quantidades: {}, lote_item_ids: {}, bling_sync_status: 'pending', bling_sync_marked_at: '2026-11-02T12:00:00Z' }
-    }
     throw new Error(`API não esperada: ${opts.method || 'GET'} ${url}`)
   }
 }
@@ -276,7 +311,8 @@ async function abrir({ cat, produtos, lotes, auth = ADMIN }) {
   const chamadas = []
   const avisos = []
   // cat undefined = a página aberta sem ?cat= (cai no Celular).
-  const doServidor = cat ?? 'celular'
+  // M-280: ?cat=lote não é departamento (a página fica no Celular, sem ler nada dele).
+  const doServidor = cat && cat !== 'lote' ? cat : 'celular'
   const servidor = { tempo_reposicao: CONFIG[doServidor][0], tempo_estoque: CONFIG[doServidor][1] }
   const C = componente({ cat, auth, api: apiFalsa(doServidor, produtos, lotes, chamadas, servidor) })
   const caixa = { estado: null }
@@ -291,6 +327,12 @@ async function abrir({ cat, produtos, lotes, auth = ADMIN }) {
   // A aba Certificações é o componente da tela do menu (testado à parte).
   const vazio = { render: () => null }
   app.component('CertificacoesPainel', vazio)
+  // M-281: as caixas dos filtros (testadas em tests/importacao-m281.cjs).
+  app.component('ImportacaoCaixas', vazio)
+  // M-275: o painel do lote (testado em tests/importacao-m275.cjs).
+  app.component('ImportacaoLotePainel', vazio)
+  // M-280: a aba Lote (testada em tests/importacao-m280.cjs).
+  app.component('ImportacaoLotes', vazio)
   app.config.warnHandler = (msg) => avisos.push(msg)
   const html = await renderToString(app)
   assert.deepEqual(avisos, [], `${cat}: render sem aviso do Vue`)
@@ -299,6 +341,9 @@ async function abrir({ cat, produtos, lotes, auth = ADMIN }) {
   const deNovo = async () => {
     const app2 = Vue.createSSRApp({ ...C, setup: () => caixa.estado })
     app2.component('CertificacoesPainel', { props: ['embutido'], render: () => Vue.h('div', { 'data-certificacoes': '' }) })
+    app2.component('ImportacaoCaixas', { render: () => null })
+    app2.component('ImportacaoLotePainel', { render: () => null })
+    app2.component('ImportacaoLotes', { render: () => Vue.h('div', { 'data-aba-lote': '' }) })
     return new JSDOM(await renderToString(app2)).window.document
   }
   return { doc: new JSDOM(html).window.document, estado: caixa.estado, chamadas, deNovo, servidor }
@@ -309,15 +354,17 @@ function grade(doc) {
   const tabela = doc.querySelector('table.estoque-grid')
   assert.ok(tabela, 'grade da aba Importação')
   const linhasCab = [...tabela.querySelectorAll('thead > tr')]
-  const fixas = [...linhasCab[0].children].filter((c) => c.tagName === 'TH')
+  // As colunas da esquerda (M-279: o nome do lote também é TH, .lote-nome).
+  const fixas = [...linhasCab[0].children].filter((c) => c.tagName === 'TH' && !c.classList.contains('lote-nome'))
   const colunas = [...linhasCab[0].children].reduce((n, c) => n + c.colSpan, 0)
   const corpo = [...tabela.querySelectorAll('tbody > tr')]
   return { tabela, linhasCab, fixas, colunas, corpo }
 }
+// M-279: a linha é achada pelo Código (5ª coluna, só leitura).
 const celulaDe = (corpo, sku) => {
-  const tr = corpo.find((r) => r.querySelector('td:nth-child(2) input')?.value === sku)
+  const tr = corpo.find((r) => r.children[4]?.textContent.trim() === sku)
   assert.ok(tr, `linha ${sku}`)
-  const [, , , estoque, vendas, reposicao] = tr.children
+  const [, , , , , , estoque, vendas, reposicao] = tr.children
   return { tr, estoque, vendas, reposicao }
 }
 // A linha única do corpo quando nada aparece (lista vazia ou filtro). O
@@ -332,28 +379,20 @@ function linhaVazia(doc) {
   return corpo[0]
 }
 const MSG_FILTRO = 'Nenhum produto com esse filtro. Limpar filtro'
-const MSG_VAZIA = {
-  celular: 'Categoria Celular em construção. Clique em "Criar produto" pra começar.',
-  mala: 'Nenhum produto. Clique em "Criar produto" para começar.',
-  eletro: 'Nenhum produto. Clique em "Criar produto" para começar.',
-}
+// M-279: as linhas vêm do Estoque; sem "Criar produto".
+const MSG_VAZIA = { celular: 'Nenhum produto.', mala: 'Nenhum produto.', eletro: 'Nenhum produto.' }
 // Sub-aba Cotação do Celular: a tabela com Tipo frete (M-240: só a 1ª maiúscula).
 function cotacaoCelular(doc) {
   const tabela = [...doc.querySelectorAll('table')].find((t) => texto(t.querySelector('thead')).includes('Tipo frete'))
   assert.ok(tabela, 'tabela da Cotação do Celular')
   return { linhas: [...tabela.querySelectorAll('tbody > tr')], texto: texto(tabela.querySelector('tbody')) }
 }
-// Modal "Criar produto": rótulos dos campos e o texto inteiro.
-function modalCriar(doc) {
-  const titulo = [...doc.querySelectorAll('h3')].find((h) => texto(h) === 'Criar produto')
-  assert.ok(titulo, 'modal Criar produto aberto')
-  const modal = titulo.closest('.fixed')
-  return { rotulos: [...modal.querySelectorAll('label > span:first-child')].map(texto), texto: texto(modal) }
-}
-const DICA_PADRAO = 'Padrão: Mala {produto} tamanho {n após o ponto no SKU} - {cor}'
-const DICA_NOME = { celular: DICA_PADRAO, mala: DICA_PADRAO, eletro: 'Eletro: nome = {produto}' }
-// M-240 (02/12/2026): só a 1ª letra maiúscula; siglas inteiras.
-const ROTULOS = ['Produto', 'SKU', 'Custo', 'Estoque', '30d', 'Reposição', 'DUIMP', 'NCM']
+// M-240 (02/12/2026): só a 1ª letra maiúscula; siglas inteiras. M-279
+// (02/12/2026): as colunas que vêm do Estoque no lugar de Produto e SKU.
+const ROTULOS = ['Descrição', 'Produto modelo', 'Produto modelo fabricante', 'Cor', 'Código', 'Custo', 'Estoque', '30d', 'Reposição', 'DUIMP', 'NCM']
+// Largura (px) de cada coluna da esquerda, a da prévia da M-279.
+const LARGURAS = [230, 92, 112, 92, 84, 62, 60, 44, 74]
+const COLUNAS_ESQUERDA = ROTULOS.length
 const FORA = /consumo diário|memória consumo|reposição estoque|saldo reposição|custo realizado|modelo bling|custo bling|estoque bling/i
 const ANTIGOS_NA_TELA = ['98765', '87654', '54.321,99', '4,44', '5,56', '6,67']
 const VERMELHO = '!text-red-700'
@@ -366,47 +405,54 @@ const VERMELHO = '!text-red-700'
     const { tabela, linhasCab, fixas, colunas, corpo } = grade(doc)
 
     // Rótulos: renomeados, novos e os que saíram.
-    assert.deepEqual(fixas.slice(0, 8).map(texto), ROTULOS)
+    assert.deepEqual(fixas.map(texto), ROTULOS)
     assert.doesNotMatch(texto(tabela.querySelector('thead')), FORA)
     assert.doesNotMatch(texto(doc.body), /saldo reposição|reposição estoque|consumo diário|custo realizado/, 'nem nos filtros')
     for (const v of ANTIGOS_NA_TELA) assert.ok(!texto(tabela).includes(v), `campo antigo ${v} fora da grade`)
 
-    // rowspan = linhas do cabeçalho (9 do lote + 4 do Celular + sub-cabeçalho).
-    assert.equal(linhasCab.length, 14)
-    for (const th of fixas) assert.equal(th.rowSpan, 14, `rowspan ${texto(th)}`)
+    // M-279: cabeçalho em 2 linhas — as da esquerda ocupam as duas; na 1ª, o
+    // nome de cada lote (Quant | Valor | Custo de largura); na 2ª, o sub-cabeçalho.
+    assert.equal(linhasCab.length, 2)
+    assert.deepEqual([...linhasCab].map((tr) => tr.className), ['cab-1', 'cab-2'])
+    for (const th of fixas) assert.equal(th.rowSpan, 2, `rowspan ${texto(th)}`)
+    const nomes = [...linhasCab[0].querySelectorAll('th.lote-nome')]
+    assert.deepEqual(nomes.map(texto), ['AG232', 'AG233'])
+    for (const th of nomes) {
+      assert.equal(th.colSpan, 3)
+      assert.ok(!th.hasAttribute('rowspan'), 'o nome do lote é só da 1ª linha (a M-268 tira o traço de baixo dele)')
+      assert.ok(th.classList.contains('lote-inicio'), '16px antes de cada lote')
+    }
+    assert.doesNotMatch(texto(tabela.querySelector('thead')), /\bDI\b|Abertura|Fechamento|Previsto|Realizado|Saldo|Prazo|Simulação|Transportadora|Taxa|Frete %|Adicional|Fechar|Bling/, 'os dados do lote estão no painel')
 
-    // Colunas fixas grudadas: left acumulado, width e min-width do mapa (M-240,
-    // 02/12/2026: Produto 284, SKU 74, Custo 56, Estoque 56, 30d 40, Reposição 72).
-    const larguras = [284, 74, 56, 56, 40, 72]
-    let left = 0
-    larguras.forEach((w, i) => {
-      assert.ok(fixas[i].classList.contains('sticky'), `${ROTULOS[i]} sticky`)
-      assert.equal(fixas[i].style.left, `${left}px`, `${ROTULOS[i]} left`)
+    // Só a Descrição gruda ao rolar para o lado (M-279), nos 3 departamentos;
+    // width e min-width da prévia em cada coluna da esquerda.
+    LARGURAS.forEach((w, i) => {
       assert.equal(fixas[i].style.minWidth, `${w}px`, `${ROTULOS[i]} largura`)
       assert.equal(fixas[i].style.width, `${w}px`, `${ROTULOS[i]} largura fixa`)
       // M-240: o fundo do cabeçalho é o comum (cor do tema): sem bg próprio.
       assert.ok(!fixas[i].classList.contains('bg-background'), `${ROTULOS[i]}: cabeçalho sem fundo próprio`)
-      for (const tr of corpo) {
-        assert.equal(tr.children[i].style.left, `${left}px`)
-        assert.ok(tr.children[i].classList.contains('sticky'))
-        // Célula fixa do corpo: fundo branco opaco.
-        assert.ok(tr.children[i].classList.contains('bg-background'))
-      }
-      left += w
+      assert.equal(fixas[i].classList.contains('sticky'), i === 0, `${ROTULOS[i]}: ${i === 0 ? '' : 'não '}gruda`)
+      for (const tr of corpo) assert.equal(tr.children[i].classList.contains('sticky'), i === 0)
     })
-    assert.ok(!fixas[6].classList.contains('sticky'), 'duimp não gruda')
+    assert.equal(fixas[0].style.left, '', 'o left 0 é da classe left-0')
+    assert.ok(fixas[0].classList.contains('left-0') && fixas[0].classList.contains('z-30'))
+    for (const tr of corpo) {
+      const d = tr.children[0]
+      assert.ok(d.classList.contains('left-0') && d.classList.contains('bg-background') && d.classList.contains('z-10'), 'Descrição: fundo branco opaco')
+    }
+    assert.ok(!fixas[9].classList.contains('sticky'), 'duimp não gruda')
     // M-240: a sombra depois da Reposição saiu (nem no cabeçalho nem nas linhas).
-    assert.ok(!fixas[5].classList.contains('lote-divider-anchor'))
     assert.equal(tabela.querySelectorAll('.lote-divider-anchor').length, 0, 'sem sombra depois da Reposição')
     assert.ok(tabela.classList.contains('tabela-padrao'), 'tabela no padrão do tema')
     // Sem listra nem hover próprio nas linhas.
     for (const tr of corpo) assert.equal(tr.className, '', 'linha sem classe de fundo/hover')
-    // Rótulos do lote com a 1ª maiúscula e o sub-cabeçalho Quant | Valor | Custo.
+    // Sub-cabeçalho Quant | Valor | Custo.
     assert.deepEqual([...linhasCab.at(-1).children].map(texto), lotes.flatMap(() => ['Quant', 'Valor', 'Custo']))
-    assert.equal(texto(linhasCab[9].querySelector('.lote-label')), 'Transportadora')
+    assert.deepEqual([...linhasCab.at(-1).children].map((th) => th.className), lotes.flatMap(() => ['col-quant lote-inicio', 'col-valor', 'col-custo']))
 
-    // Toda linha tem o número de colunas do cabeçalho: 6 fixas + duimp/ncm + 3 por lote + bling + excluir.
-    assert.equal(colunas, 6 + 2 + lotes.length * 3 + 2)
+    // Toda linha tem o número de colunas do cabeçalho: 9 da esquerda + duimp/ncm
+    // + 3 por lote (M-279: sem Bling e excluir).
+    assert.equal(colunas, COLUNAS_ESQUERDA + lotes.length * 3)
     assert.equal(estado.colunasGrade, colunas)
     for (const tr of corpo) assert.equal(tr.children.length, colunas)
     assert.equal(linhasCab.at(-1).children.length, lotes.length * 3, 'quant | valor | custo por lote')
@@ -418,22 +464,23 @@ const VERMELHO = '!text-red-700'
     assert.equal(texto(p1.reposicao), '−200', 'negativo com o sinal −')
     assert.ok(p1.reposicao.classList.contains(VERMELHO) && p1.reposicao.classList.contains('dark:!text-red-400'), 'em vermelho (ganha do td.calc)')
     assert.equal(p1.reposicao.title, '100 vendas em 30 dias × 60 dias ÷ 30 = 200 necessárias; estoque 0 → faltam 200 (comprar 200).')
-    assert.equal(p1.estoque.title, 'Estoque no Bling: 0')
-    // Soma dos lotes no balão; 0 venda aparece "0" e a sobra é o estoque.
+    // M-279: as dicas do Estoque sem "Bling" (o código do Estoque e o número).
+    assert.equal(p1.estoque.title, 'Estoque: dg053.ci 0')
+    // Soma das tags no balão; 0 venda aparece "0" e a sobra é o estoque.
     const p2 = celulaDe(corpo, 'dg054.ci')
-    assert.equal(p2.estoque.title, 'Estoque no Bling, soma dos lotes: dg054.ci 3 + dg054.sp 5 = 8')
+    assert.equal(p2.estoque.title, 'Estoque: dg054.ci 3 + dg054.sp 5 = 8')
     assert.equal(texto(p2.vendas), '0')
     assert.equal(texto(p2.reposicao), '8')
     assert.ok(!p2.reposicao.classList.contains(VERMELHO), 'positivo normal')
     assert.equal(texto(celulaDe(corpo, 'dg055.ci').reposicao), '50')
     const p5 = celulaDe(corpo, 'dg057.ci')
     assert.equal(texto(p5.reposicao), '0')
-    assert.equal(p5.estoque.title, 'Estoque no Bling: dg057.ci 200')
+    assert.equal(p5.estoque.title, 'Estoque: dg057.ci 200')
     assert.match(p5.reposicao.title, /nada a comprar\.$/)
     // Sem estoque lido: — nos dois.
     const p4 = celulaDe(corpo, 'dg056.ci')
     assert.equal(texto(p4.estoque), '—')
-    assert.equal(p4.estoque.title, 'Sem estoque lido no Bling.')
+    assert.equal(p4.estoque.title, 'Sem estoque lido.')
     assert.equal(texto(p4.reposicao), '—')
     assert.equal(p4.reposicao.title, 'Sem estoque lido ou sem prazos configurados.')
     // Sem vendas_30d (API antiga): — no 30d e na Reposição (zero daria sobra falsa).
@@ -444,11 +491,11 @@ const VERMELHO = '!text-red-700'
     // 7 × 60 ÷ 30 = 14 necessárias (a fração é conferida mais abaixo).
     assert.equal(texto(celulaDe(corpo, 'dg059.ci').reposicao), '−14')
 
-    // Cabeçalhos explicados no balão.
-    assert.match(fixas[3].title, /somando todos os lotes do produto/)
-    assert.equal(fixas[4].title, 'Vendas dos últimos 30 dias (unidades). Kit e conjunto contam em cada peça.')
+    // Cabeçalhos explicados no balão (M-279: o do Estoque sem "Bling").
+    assert.equal(fixas[6].title, 'Estoque, somando as tags do código.')
+    assert.equal(fixas[7].title, 'Vendas dos últimos 30 dias (unidades). Kit e conjunto contam em cada peça.')
     assert.equal(
-      fixas[5].title,
+      fixas[8].title,
       'Reposição = Estoque − vendas 30d × 60 ÷ 30; a parte das vendas é arredondada para cima. '
       + 'Negativo (vermelho) = falta: é quanto comprar. Positivo = sobra além do prazo. Não desconta o que já está em lote aberto.',
     )
@@ -457,55 +504,56 @@ const VERMELHO = '!text-red-700'
     assert.equal(doc.querySelector('[data-formula-reposicao]'), null, 'sem a explicação da caixa âmbar')
     assert.doesNotMatch(texto(doc.body), /tempo de reposição|tempo de estoque/i, 'sem os dois prazos antigos')
 
-    // Filtro único "reposição".
-    const select = [...doc.querySelectorAll('select')].find((s) => s.closest('label')?.textContent.includes('reposição:'))
-    assert.ok(select, 'select reposição')
-    // Campo "Reposição [60] dias" na barra de filtros: logo depois do filtro
-    // reposição e antes de "N SKUs · N lote(s)", com a conta no balão.
+    // M-281 (02/12/2026): o "reposição:" (select) saiu; a Reposição filtra
+    // pelo "Filtrar" do Layout ▾ (Falta, Sem dado, Sobra, como antes).
+    assert.ok(![...doc.querySelectorAll('select')].some((s) => s.closest('label')?.textContent.includes('reposição:')), 'sem o select reposição')
+    // Campo "Reposição [60] dias" na barra: logo depois do Excel ▾ e antes de
+    // "N produtos · N lotes", com a conta no balão.
     const prazo = doc.querySelector('[data-prazo-reposicao]')
     assert.ok(prazo, 'campo Reposição')
     // O compilador do Vue tira o espaço entre <span> e <input>: confere os
     // rótulos um a um (o textContent junto daria "Reposiçãodias").
     assert.deepEqual([...prazo.querySelectorAll('span')].map(texto), ['Reposição', 'dias'])
     assert.equal(prazo.querySelector('input').value, '60')
-    assert.equal(prazo.title, fixas[5].title, 'balão com a mesma conta da coluna')
-    assert.equal(prazo.previousElementSibling, select.closest('label'), 'logo depois do filtro reposição')
-    assert.match(texto(prazo.nextElementSibling), /^7 SKUs · 2 lote\(s\)$/, 'antes da contagem')
-    assert.deepEqual([...select.options].map((o) => [o.value, texto(o)]), [['todos', 'todos'], ['falta', 'falta'], ['sobra', 'sobra'], ['sem_dado', 'sem dado']])
+    assert.equal(prazo.title, fixas[8].title, 'balão com a mesma conta da coluna')
+    assert.equal(prazo.previousElementSibling?.getAttribute('data-acao'), 'excel', 'logo depois do Excel ▾')
+    assert.equal(texto(prazo.nextElementSibling), '7 produtos · 2 lotes', 'antes da contagem')
     const skus = () => estado.filteredProducts.map((p) => p.sku)
+    const reposicao = (...marcadas) => estado.definirDesmarcadas('reposicao', ['falta', 'sem_dado', 'sobra'].filter((v) => !marcadas.includes(v)))
     assert.equal(estado.filteredProducts.length, CELULAR.length, 'todos = a lista inteira')
-    estado.reposicaoFiltro = 'falta'
+    reposicao('falta')
     assert.deepEqual(skus(), ['dg053.ci', 'dg059.ci'])
-    estado.reposicaoFiltro = 'sobra'
+    reposicao('sobra')
     assert.deepEqual(skus(), ['dg054.ci', 'dg055.ci', 'dg057.ci'], 'zero entra na sobra')
-    estado.reposicaoFiltro = 'sem_dado'
+    reposicao('sem_dado')
     assert.deepEqual(skus(), ['dg056.ci', 'dg058.ci'])
     estado.search = 'dg058'
     assert.deepEqual(skus(), ['dg058.ci'], 'em AND com a busca')
     // Filtro sem resultado: a grade diz que é o filtro e oferece limpar, em
     // vez de mandar criar produto (são 7 na categoria).
     estado.search = 'dg054'
-    estado.reposicaoFiltro = 'falta'
+    reposicao('falta')
     assert.deepEqual(skus(), [], 'dg054 é sobra: nada falta')
     const vazia = linhaVazia(await deNovo())
     assert.equal(texto(vazia), MSG_FILTRO)
     assert.equal(texto(vazia.querySelector('button')), 'Limpar filtro')
     // Só a busca também conta como filtro.
-    estado.reposicaoFiltro = 'todos'
+    estado.definirDesmarcadas('reposicao', [])
     estado.search = 'nao-existe'
     assert.equal(texto(linhaVazia(await deNovo())), MSG_FILTRO)
     // A Cotação do Celular lista todos: a busca e a reposição são da aba
     // Importação e não aparecem lá.
-    estado.reposicaoFiltro = 'sem_dado'
+    reposicao('sem_dado')
     estado.tab = 'cotacao'
     const cot = cotacaoCelular(await deNovo())
     assert.ok(!cot.texto.includes('Nenhum produto'), 'Cotação sem a linha vazia')
-    assert.deepEqual(cot.linhas.map((tr) => texto(tr.children[1])), CELULAR.map((p) => p.sku), 'Cotação sem o filtro da Importação')
+    assert.deepEqual(cot.linhas.map((tr) => texto(tr.children[1])), CELULAR.map((p) => p.sku), 'Cotação sem o filtro da Importação (nem a ordem da Descrição)')
     estado.tab = 'mala'
-    // "Limpar filtro" zera a busca e a reposição.
+    // "Limpar filtro" zera a busca e os filtros (M-281: limpa tudo).
     estado.limparFiltro()
     assert.equal(estado.search, '')
-    assert.equal(estado.reposicaoFiltro, 'todos')
+    assert.deepEqual(estado.desmarcadasDe('reposicao'), [])
+    assert.equal(estado.filtroLigado('reposicao'), false)
     assert.equal(estado.filteredProducts.length, CELULAR.length)
 
     // Mexer no prazo recalcula na hora, sem recarregar os produtos.
@@ -560,15 +608,10 @@ const VERMELHO = '!text-red-700'
     }
     estado.errorText = null
 
-    // Enviar pro Bling: só o estado do envio muda na linha.
-    const linha = estado.products[0]
-    await estado.sendToBling(linha)
-    const depois = estado.products[0]
-    assert.equal(depois.bling_sync_status, 'pending')
-    assert.equal(depois.estoque_bling, 0)
-    assert.equal(depois.vendas_30d, 100)
-    assert.deepEqual({ ...depois.lote_quantidades }, { l1: 5 })
-    assert.deepEqual({ ...depois.lote_item_ids }, { l1: 'i1' })
+    // M-279: o "Enviar" (coluna Bling) e a lixeira do produto saíram da tela.
+    assert.equal(estado.sendToBling, undefined)
+    assert.equal(estado.removeProduct, undefined)
+    assert.ok(!chamadas.some((c) => /sync-bling|\/products\/[^/?]+$/.test(c.url)), 'nada de enviar ou apagar produto')
   }
 
   // ═════════════════════════════════════════════ Mala (admin)
@@ -576,24 +619,27 @@ const VERMELHO = '!text-red-700'
     const lotes = [lote('ml25', 'ML25', { transportadora: null, taxa: null, frete_pct: null, adicional: null })]
     const { doc } = await abrir({ cat: 'mala', produtos: MALA, lotes })
     const { tabela, linhasCab, fixas, colunas, corpo } = grade(doc)
-    assert.deepEqual(fixas.slice(0, 8).map(texto), ROTULOS)
+    assert.deepEqual(fixas.map(texto), ROTULOS)
     assert.doesNotMatch(texto(tabela.querySelector('thead')), FORA)
-    assert.equal(linhasCab.length, 10)
-    for (const th of fixas) assert.equal(th.rowSpan, 10)
-    // Mala não gruda nada; sem sombra depois da Reposição (M-240: nem no Celular).
-    assert.equal(tabela.querySelectorAll('.sticky').length, 0)
+    assert.equal(linhasCab.length, 2)
+    for (const th of fixas) assert.equal(th.rowSpan, 2)
+    assert.equal(linhasCab[0].querySelector('th.lote-nome').colSpan, 2)
+    // M-279: a Mala também gruda a Descrição (cabeçalho + cada linha) e só ela;
+    // sem sombra depois da Reposição (M-240).
+    assert.equal(tabela.querySelectorAll('.sticky').length, 1 + MALA.length)
+    assert.equal(tabela.querySelectorAll('.sticky.col-descricao').length, 1 + MALA.length)
     assert.equal(tabela.querySelectorAll('.lote-divider-anchor').length, 0)
     assert.deepEqual([...linhasCab.at(-1).children].map(texto), ['Quant', 'Total'])
-    assert.deepEqual(fixas.slice(0, 6).map((th) => th.style.minWidth), ['500px', '130px', '60px', '66px', '56px', '76px'])
-    assert.equal(colunas, 6 + 2 + lotes.length * 2 + 2)
+    assert.deepEqual(fixas.slice(0, 9).map((th) => th.style.minWidth), LARGURAS.map((w) => `${w}px`))
+    assert.equal(colunas, COLUNAS_ESQUERDA + lotes.length * 2)
     for (const tr of corpo) assert.equal(tr.children.length, colunas)
-    assert.equal(fixas[3].title, 'Estoque do SKU no Bling.')
+    assert.equal(fixas[6].title, 'Estoque do código.')
     // Reposição 150 dias (o tempo de estoque 30 não soma).
     const m1 = celulaDe(corpo, 'a015')
     assert.equal(texto(m1.reposicao), '−5')
     assert.ok(m1.reposicao.classList.contains(VERMELHO))
     assert.equal(texto(celulaDe(corpo, 'b045.18').reposicao), '1633')
-    assert.match(fixas[5].title, /× 150 ÷ 30/)
+    assert.match(fixas[8].title, /× 150 ÷ 30/)
     assert.equal(doc.querySelector('[data-prazo-reposicao] input').value, '150', 'o campo da barra de filtros também na Mala')
   }
 
@@ -604,28 +650,30 @@ const VERMELHO = '!text-red-700'
     ['eletro', ADMIN, 2, []],
   ]) {
     const { doc, estado, deNovo } = await abrir({ cat, produtos: [], lotes, auth })
-    const { colunas } = grade(doc)
-    const acoes = auth === ADMIN ? 2 : 0
-    assert.equal(colunas, 6 + 2 + lotes.length * porLote + acoes, `${cat}: colunas do cabeçalho`)
-    // Lista vazia de verdade: manda criar produto, mesmo com filtro ligado
+    const { colunas, linhasCab, fixas } = grade(doc)
+    // M-279: sem as colunas Bling e excluir, para quem edita também.
+    assert.equal(colunas, COLUNAS_ESQUERDA + lotes.length * porLote, `${cat}: colunas do cabeçalho`)
+    // Sem lote: só as colunas da esquerda, numa linha só (sem rowspan).
+    assert.equal(linhasCab.length, lotes.length ? 2 : 1, `${cat}: linhas do cabeçalho`)
+    if (!lotes.length) {
+      assert.equal(linhasCab[0].className, 'cab-unica')
+      for (const th of fixas) assert.ok(!th.hasAttribute('rowspan'), `${cat}: ${texto(th)} sem rowspan`)
+    }
+    // Lista vazia de verdade: "Nenhum produto.", mesmo com filtro ligado
     // (limpar não traria nada).
     assert.equal(texto(linhaVazia(doc)), MSG_VAZIA[cat])
     estado.search = 'dg'
-    estado.reposicaoFiltro = 'falta'
+    estado.definirDesmarcadas('reposicao', ['sobra', 'sem_dado'])
     assert.equal(texto(linhaVazia(await deNovo())), MSG_VAZIA[cat], `${cat}: sem produto nenhum, com filtro`)
     if (cat === 'celular') {
       estado.tab = 'cotacao'
       assert.equal(cotacaoCelular(await deNovo()).texto, 'Nenhum produto na categoria celular.')
       estado.tab = 'mala'
     }
-    // Modal "Criar produto": os nomes da grade (Produto, Custo), nada de
-    // "modelo bling"/"custo bling" — campos e nome gerado iguais.
-    estado.openCreateModal()
-    const modal = modalCriar(await deNovo())
-    assert.equal(modal.rotulos[1], 'Produto', `${cat}: rótulo do modelo_bling`)
-    assert.ok(modal.rotulos.includes('Custo (R$)'), `${cat}: rótulo do custo_bling`)
-    assert.doesNotMatch(modal.texto, FORA)
-    assert.ok(modal.texto.includes(DICA_NOME[cat]), `${cat}: dica do nome gerado`)
+    // M-279: sem "Criar produto" (nem a janela dele).
+    assert.equal(estado.openCreateModal, undefined)
+    assert.ok(![...doc.querySelectorAll('button')].some((b) => /Criar produto/.test(texto(b))), `${cat}: sem o botão Criar produto`)
+    assert.ok(![...doc.querySelectorAll('h3')].some((h) => texto(h) === 'Criar produto'), `${cat}: sem a janela`)
   }
 
   // ═════════════════════ Categorias na ordem de todas as telas (M-23, 23/11/2026:
@@ -640,6 +688,11 @@ const VERMELHO = '!text-red-700'
     assert.ok(!chamadas.some((c) => c.url.startsWith('/api/importacao/kit')), 'nada da aba Kit é carregado')
     const abas = (d) => botoes(d).filter((b) => ['Importação', 'Resumo', 'Cotação', 'Certificações', 'Frete', 'Kit'].includes(b))
     assert.deepEqual(abas(doc), ['Importação', 'Resumo', 'Cotação', 'Certificações', 'Frete'])
+    // M-279: o Recarregar saiu de todas as sub-abas (a tela se relê sozinha).
+    for (const aba of ['mala', 'resumo', 'cotacao', 'frete']) {
+      estado.tab = aba
+      assert.ok(!botoes(await deNovo()).includes('Recarregar'), `${aba}: sem Recarregar`)
+    }
     estado.tab = 'certificacoes'
     const d2 = await deNovo()
     assert.ok(d2.querySelector('[data-certificacoes]'), 'aba Certificações mostra a tela de Certificações')
@@ -654,9 +707,28 @@ const VERMELHO = '!text-red-700'
     const comCert = { isAdmin: false, user: { role: 'user', permissions: { importacao: { view: true }, financeiro_suprimentos: { view: true } } } }
     const { doc: d4 } = await abrir({ cat: 'mala', produtos: [], lotes: [], auth: comCert })
     assert.deepEqual(abas(d4), ['Importação', 'Resumo', 'Cotação', 'Certificações'])
+    // M-280 (02/12/2026): a aba "Lote (14)" à direita de Mala, igual às outras; o número é o
+    // totais.lotes do resumo dos lotes, lido com os outros contadores.
+    const fileira = [...doc.querySelector('.abas-padrao').children]
+    assert.deepEqual(fileira.map(texto), [`Celular (${CELULAR.length})`, 'Eletro (0)', `Mala (${MALA.length})`, 'Lote (14)'])
+    assert.ok(fileira.every((b) => b.classList.contains('aba-padrao')))
+    assert.ok(chamadas.some((c) => c.url === '/api/importacao/lotes/resumo'), 'lido com os contadores')
   }
 
-  console.log('Importação: colunas Produto/Custo/Estoque/30d/Reposição ok')
+  // ═════════════════════ M-280 (02/12/2026): ?cat=lote não é departamento
+  {
+    const { doc, estado, chamadas } = await abrir({ cat: 'lote', produtos: CELULAR, lotes: [] })
+    assert.equal(estado.abaLote, true)
+    assert.equal(estado.categoria, 'celular')
+    assert.deepEqual(chamadas.map((c) => c.url), ['/api/importacao/categoria-counts'], 'nada do departamento é lido')
+    assert.ok(!chamadas.some((c) => /categoria=lote/.test(c.url)), 'nenhuma rota recebe categoria=lote')
+    const fileira = [...doc.querySelector('.abas-padrao').children]
+    assert.deepEqual(fileira.map((b) => b.classList.contains('aba-ativa')), [false, false, false, true], 'só a Lote acesa')
+    assert.equal(doc.querySelectorAll('.abas-padrao').length, 1, 'sem sub-abas')
+    assert.equal(doc.querySelector('table.estoque-grid'), null)
+  }
+
+  console.log('Importação: colunas Descrição…Reposição, cabeçalho em 2 linhas, sem Recarregar ok')
 })().catch((e) => {
   console.error(e)
   process.exit(1)
