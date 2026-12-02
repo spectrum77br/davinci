@@ -47,30 +47,38 @@ const roles: RoleSummary[] = [
       </div>
     </div>
 
-    <div class="table-card">
-      <table class="w-full">
+    <!-- M-242 (02/12/2026): tabela no padrão do tema (.tabela-padrao, globals.css): cabeçalho e
+         linha com o mouse na cor do tema, células brancas 12px/400 pretas, tudo no centro e só a
+         1ª coluna (Recurso) à esquerda, sem linha vertical; uma moldura só, a de fora (0,75px, raio
+         4px). Saiu a .table-card (cabeçalho cinza à esquerda, hover e letra próprios, que venciam
+         os comuns); o recuo das células (px-3 py-2.5) vem para cá. Ficam a linha-título de cada
+         grupo (cinza, maiúsculas) e o link "editar usuários" na cor do tema. -->
+    <div class="rounded border-[0.75px] bg-card overflow-x-auto">
+      <table class="tabela-padrao w-full">
         <thead>
           <tr>
-            <th>Recurso</th>
-            <th class="text-center">view</th>
-            <th class="text-center">edit</th>
-            <th class="text-center">delete</th>
-            <th class="text-right">Ações</th>
+            <th class="px-3 py-2.5">Recurso</th>
+            <th class="px-3 py-2.5">view</th>
+            <th class="px-3 py-2.5">edit</th>
+            <th class="px-3 py-2.5">delete</th>
+            <th class="px-3 py-2.5">Ações</th>
           </tr>
         </thead>
         <tbody>
           <template v-for="g in RESOURCE_GROUPS" :key="g.label">
+            <!-- Linha-título do grupo: como era dentro da .table-card (a regra dela vencia o py-1 e
+                 o text-[10px]: recuo py-2.5, 14px e o traço embaixo). -->
             <tr class="bg-muted/40">
-              <td colspan="5" class="px-3 py-1 text-[10px] uppercase tracking-[0.12em] font-semibold text-muted-foreground">
+              <td colspan="5" class="px-3 py-2.5 text-sm uppercase tracking-[0.12em] font-semibold text-muted-foreground border-b">
                 {{ g.label }}
               </td>
             </tr>
             <tr v-for="r in g.resources" :key="r">
-              <td class="font-medium">{{ RESOURCE_LABELS[r] }}</td>
-              <td class="text-center text-muted-foreground tabular-nums">14 / 16</td>
-              <td class="text-center text-muted-foreground tabular-nums">8 / 16</td>
-              <td class="text-center text-muted-foreground tabular-nums">2 / 16</td>
-              <td class="text-right">
+              <td class="px-3 py-2.5">{{ RESOURCE_LABELS[r] }}</td>
+              <td class="px-3 py-2.5 tabular-nums">14 / 16</td>
+              <td class="px-3 py-2.5 tabular-nums">8 / 16</td>
+              <td class="px-3 py-2.5 tabular-nums">2 / 16</td>
+              <td class="px-3 py-2.5">
                 <NuxtLink to="/users" class="text-xs text-primary inline-flex items-center hover:underline">
                   editar usuários <ArrowRight class="size-3 ml-1" />
                 </NuxtLink>
