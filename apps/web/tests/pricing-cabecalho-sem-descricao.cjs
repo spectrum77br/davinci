@@ -25,7 +25,8 @@ assert.doesNotMatch(tpl, /Gerencie custos, margens e preços de venda por conta/
 const depois = tpl.slice(tpl.indexOf(headers[0]) + headers[0].length)
 const proximaTag = depois.replace(/<!--[\s\S]*?-->/g, '').match(/<[A-Za-z][^>]*>/)
 assert.ok(proximaTag, 'há algo depois do cabeçalho')
-assert.match(proximaTag[0], /^<div class="flex flex-wrap gap-2">$/, 'os botões de categoria vêm logo abaixo do título')
+// M-237 (02/12/2026): a fileira é a das abas do tema (.abas-padrao).
+assert.match(proximaTag[0], /^<div class="abas-padrao">$/, 'os botões de categoria vêm logo abaixo do título')
 
 // O componente comum não mudou: a descrição das outras telas continua.
 const comp = fs.readFileSync(path.resolve(__dirname, '../components/PageHeader.vue'), 'utf8')

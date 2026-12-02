@@ -122,8 +122,9 @@ assert.deepEqual(alinhamento, {
 }, 'das anotações, só Obs à esquerda')
 for (const f of campos) assert.match(classeNota(f), /\btext-(left|center)\b/)
 assert.match(contas, /v-else-if="f\.key === 'ads'"\s+class="[^"]*\btext-center\b/, 'célula do Ads centralizada')
-// "marg" e "frete" herdam o formato do cabeçalho (sem tamanho próprio).
-assert.match(cab, /<div class="text-muted-foreground flex justify-center gap-3">\s*<span>marg<\/span><span>frete<\/span>/)
+// "marg" e "frete" herdam o formato do cabeçalho (sem tamanho próprio; M-237,
+// 02/12/2026: nem cor própria — a letra preta do cabeçalho).
+assert.match(cab, /<div class="flex justify-center gap-3">\s*<span>marg<\/span><span>frete<\/span>/)
 
 // 6) Filtros: Plataforma ▾ e Equipe ▾ com caixas, "Marcar todas" e "Limpar".
 const filtros = contas.slice(contas.indexOf('v-model="contasSearch"'), contas.indexOf('conta(s)\n'))
@@ -141,7 +142,8 @@ assert.match(menuEq, /data-filtro-equipe[\s\S]*?v-for="o in equipesPresentesNoDe
 assert.match(menuEq, /@click="contasEquipesDesmarcadas = \[\]">Marcar todas</)
 assert.match(menuEq, /@click="contasEquipesDesmarcadas = equipesPresentesNoDept\.map\(\(o\) => o\.valor\)">Limpar</)
 // No mesmo visual dos menus da Tabela de Preços: mesma largura, "Marcar todas
-// · Limpar" no topo (azul) e a lista numa área com rolagem embaixo.
+// · Limpar" no topo (azul; M-237, 02/12/2026: na cor do tema, text-primary) e a
+// lista numa área com rolagem embaixo.
 const tabela = tpl.slice(tpl.indexOf('v-model="gridSearch"'))
 const menuTabela = tabela.slice(tabela.indexOf('data-menu-plataforma'), tabela.indexOf('</PopoverContent>'))
 const visual = (menu) => {
@@ -159,7 +161,7 @@ const daTabela = visual(menuTabela)
 assert.deepEqual(daTabela, {
   caixa: 'z-[70] w-64 max-w-[calc(100vw-16px)] rounded-md border bg-background p-2 shadow-lg',
   topo: 'flex items-center gap-2 px-1 pb-1 text-xs',
-  botoes: ['text-blue-700 hover:underline dark:text-blue-300', 'text-blue-700 hover:underline dark:text-blue-300'],
+  botoes: ['text-primary hover:underline', 'text-primary hover:underline'],
   lista: 'max-h-72 overflow-y-auto border-t pt-1',
   ordem: true,
 }, 'menu Plataforma da Tabela (referência)')

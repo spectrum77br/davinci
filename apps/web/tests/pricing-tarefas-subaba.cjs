@@ -178,7 +178,8 @@ assert.match(fs.readFileSync(path.resolve(__dirname, '../composables/useCan.ts')
 {
   const ini = tpl.indexOf('<!-- ============================================ Sub-tabs -->')
   const fileira = tpl.slice(ini, tpl.indexOf('<!-- ============================================ CONTAS -->'))
-  assert.match(fileira, /<div v-if="tab !== 'faturamento'" class="flex flex-wrap gap-1 rounded-md bg-muted\/40 p-1 w-fit">\s*<button\s*v-for="t in abasVisiveis"/,
+  // M-237 (02/12/2026): a fileira das abas do tema (.abas-padrao), sem o fundo em volta.
+  assert.match(fileira, /<div v-if="tab !== 'faturamento'" class="abas-padrao">\s*<button\s*v-for="t in abasVisiveis"/,
     'a fileira mostra só as abas que a pessoa pode ver')
   const spans = [...fileira.matchAll(/<span v-(?:else-)?if="([^"]*)"[^>]*>\s*([^<]*?)\s*<\/span>/g)].map((m) => [m[1], m[2]])
   assert.deepEqual(spans, [

@@ -486,7 +486,9 @@ async function main() {
     const bloco = barra.slice(i, barra.indexOf('</PopoverContent>', i))
     assert.match(bloco, />Marcar todas<\/button>\s*<span class="text-muted-foreground">·<\/span>\s*<button [\s\S]*?">Limpar<\/button>/, menu)
   }
-  assert.equal((barra.match(/'border-blue-400 font-medium'/g) || []).length, 4, 'Plataforma, Contas, Equipes e Data')
+  // M-237 (02/12/2026): filtro ligado cheio na cor do tema (antes só a borda azul).
+  assert.equal(barra.split("'border-primary bg-primary font-medium text-primary-foreground hover:bg-primary hover:text-primary-foreground'").length - 1, 4, 'Plataforma, Contas, Equipes e Data')
+  assert.doesNotMatch(barra, /border-blue-400|text-blue-700/)
   // Data: "Escolha uma." no alto, as caixinhas das 6 opções, Período com de … até ….
   const iData = barra.indexOf('data-menu-data')
   const data = barra.slice(iData, barra.indexOf('</PopoverContent>', iData))
@@ -496,7 +498,7 @@ async function main() {
   // Layout: borda azul com filtro ligado; "Filtro ligado"/"Filtrar"; Marcar todas · Limpar das colunas.
   const iLay = barra.indexOf('data-acao="layout-resumo"')
   const botaoLayout = barra.slice(barra.lastIndexOf('<button', iLay), barra.indexOf('</button>', iLay))
-  assert.match(botaoLayout, /:class="filtroLayoutLigado \? 'border-primary' : ''"/)
+  assert.match(botaoLayout, /:class="filtroLayoutLigado \? 'border-primary bg-primary text-primary-foreground hover:bg-primary hover:text-primary-foreground' : ''"/)
   const iMenu = barra.indexOf('data-menu-layout-resumo')
   const menu = barra.slice(iMenu, barra.indexOf('</PopoverContent>', iMenu))
   assert.ok(menu.indexOf('marcarColunasLayout(true)') < menu.indexOf('v-for="item in ITENS_LAYOUT"'))
@@ -522,8 +524,10 @@ async function main() {
   assert.ok(ths.every((t) => /class="h-6 [^"]*text-\[11px\] font-semibold leading-\[14px\]"/.test(t.attrs)))
   assert.deepEqual(ths.filter((t) => /v-if/.test(t.attrs)).map((t) => /mostraColuna\('(\w+)'\)/.exec(t.attrs)[1]), ['resumo', 'erro', 'melhoria'])
   // Linhas de 34px só com o traço de cima; 12px; sem linhas verticais nem de grupo.
-  assert.match(tabela, /<table class="w-full min-w-\[1000px\] table-fixed text-xs border-collapse">/)
-  assert.match(tabela, /class="h-\[34px\] border-t hover:bg-muted\/20"/)
+  // M-237 (02/12/2026): .tabela-padrao; a linha com o mouse vem dela (saiu o hover próprio).
+  assert.match(tabela, /<table class="tabela-padrao w-full min-w-\[1000px\] table-fixed text-xs border-collapse">/)
+  assert.match(tabela, /class="h-\[34px\] border-t"\s*data-linha-resumo/)
+  assert.doesNotMatch(tabela, /hover:bg-/)
   assert.match(tpl, /<div class="border rounded overflow-auto [^"]*"[^>]*data-tabela-resumo>/)
   assert.doesNotMatch(tabela, /border-border|border-r|border-l|border-x|divide-/, 'sem linhas verticais')
   assert.equal((tabela.match(/<tr/g) || []).length, 2, 'cabeçalho e linha de dado; sem linha de grupo')

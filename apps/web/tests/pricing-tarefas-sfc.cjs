@@ -329,11 +329,12 @@ async function run() {
     const tbody = html.slice(html.indexOf('<tbody'), html.indexOf('</tbody>'))
     const trs = [...tbody.matchAll(/<tr class="([^"]*)"/g)].map((m) => m[1])
     assert.equal(trs.length, 3, 'uma linha por tarefa, sem linha de grupo')
-    for (const c of trs) assert.match(c, /^h-\[34px\] border-t /)
+    for (const c of trs) assert.match(c, /^h-\[34px\] border-t\b/)
+    for (const c of trs) assert.doesNotMatch(c, /hover:/, 'M-237: a linha com o mouse vem da .tabela-padrao')
     assert.doesNotMatch(tbody, /border-[lrxy]\b|border-[lr]-|divide-x/, 'sem linha vertical')
     assert.doesNotMatch(tbody.replace(/data-menu-celula[\s\S]*?<\/td>/g, ''), /data-icone="ChevronDown"/, 'sem seta na célula')
     for (const m of tbody.matchAll(/<td class="([^"]*)"[^>]*data-coluna=/g)) assert.match(m[1], /px-2 py-1 text-xs/, '12px')
-    assert.match(html, /<table class="w-full text-xs border-collapse"/)
+    assert.match(html, /<table class="tabela-padrao w-full text-xs border-collapse"/)
 
     // Células.
     assert.deepEqual(textosDasCelulas(html, 't1'), [

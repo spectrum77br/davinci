@@ -4613,8 +4613,8 @@ function liveCellLabel(prod: any, acc: Account): string {
 // Cores da célula: saíram no M-3 (17/11/2026). O preço fica sempre em preto
 // (sem fundo por status, por cor escolhida, por preço manual, por 'locked'
 // nem por margem negativa — esta continua no aviso acima da grade); o que
-// precisa de atenção vira o cartão vermelho (cartaoDe). Fica só o fundo da
-// coluna (colunaBg). O disquete (preço manual), o ⊘ e os botões NA/SV também
+// precisa de atenção vira o cartão vermelho (cartaoDe). O fundo da coluna
+// (colunaBg) saiu na M-237 (02/12/2026): célula branca. O disquete (preço manual), o ⊘ e os botões NA/SV também
 // saíram: os estados já gravados continuam valendo no servidor.
 
 // ---------- M-197 (30/11/2026): clicar no número envia o preço da célula
@@ -5466,7 +5466,7 @@ function filtroLinhaLigado(f: FiltroLinha): boolean {
 }
 
 const FILTROS_LINHA: FiltroLinha[] = ['condicao', 'estoque', 'v7', 'v30', 'reposicao', 'pendencias']
-// Algum filtro de linha ligado: o botão Layout ganha a borda azul.
+// Algum filtro de linha ligado: o botão Layout fica cheio na cor do tema (M-237).
 const filtroLayoutLigado = computed(() => FILTROS_LINHA.some((f) => filtroLinhaLigado(f)))
 
 function alternarFiltroLayoutAberto(f: FiltroLinha) {
@@ -5705,43 +5705,10 @@ const negativeMarginCount = computed(() => {
   return count
 })
 
-// Feature 13: platform color coding
-function platformBg(platform: string): string {
-  switch (platform) {
-    case 'shopee': return 'bg-orange-50/50'
-    case 'shein': return 'bg-teal-50/50'
-    case 'amazon': return 'bg-yellow-50/50'
-    case 'temu': return 'bg-purple-50/50'
-    case 'aliexpress': return 'bg-red-50/50'
-    case 'tiktok': return 'bg-pink-50/50'
-    case 'mercadolivre': return 'bg-blue-50/50'
-    default: return ''
-  }
-}
-function platformHeaderBg(platform: string): string {
-  switch (platform) {
-    case 'amazon':       return 'bg-yellow-50 dark:bg-yellow-900/30'
-    case 'magalu':       return 'bg-blue-50 dark:bg-blue-900/30'
-    case 'mercadolivre': return 'bg-muted'
-    case 'shopee':       return 'bg-orange-50 dark:bg-orange-900/30'
-    case 'shein':        return 'bg-teal-50 dark:bg-teal-900/30'
-    case 'temu':         return 'bg-purple-50 dark:bg-purple-900/30'
-    case 'aliexpress':   return 'bg-red-50 dark:bg-red-900/30'
-    case 'tiktok':       return 'bg-pink-50 dark:bg-pink-900/30'
-    default:             return 'bg-muted/50'
-  }
-}
-
-// Colunas de catálogo ganham um tom próprio para não se misturar com o kit.
-function colunaBg(acc: Account): string {
-  return ehCatalogo(acc) ? 'bg-indigo-50/50 dark:bg-indigo-900/10' : platformBg(acc.platform)
-}
-function colunaHeaderBg(acc: Account): string {
-  return ehCatalogo(acc) ? 'bg-indigo-50 dark:bg-indigo-900/30' : platformHeaderBg(acc.platform)
-}
-function grupoHeaderBg(group: { platform: string; catalogo: boolean }): string {
-  return group.catalogo ? 'bg-indigo-100 text-indigo-900 dark:bg-indigo-900/40 dark:text-indigo-100' : platformHeaderBg(group.platform)
-}
+// Feature 13 (cor por plataforma nas colunas da grade): saiu na M-237
+// (02/12/2026). Cabeçalho e células seguem a .tabela-padrao (cor do tema e
+// branco); platformBg, platformHeaderBg, colunaBg, colunaHeaderBg e
+// grupoHeaderBg só serviam a elas.
 
 // As 6 anotações da conta (desconto, afiliado, ads, cupom, oferta, obs) saíram
 // do cabeçalho da grade no M-3 (17/11/2026): ficam só na aba Contas. O
@@ -6252,16 +6219,17 @@ watch(department, async () => {
     <PageHeader title="Tabela de Preços" />
 
     <!-- ============================================ Department pills -->
-    <div class="flex flex-wrap gap-2">
+    <!-- M-237 (02/12/2026): abas no padrão do tema (.abas-padrao / .aba-padrao /
+         .aba-ativa, do globals.css): 34px, 14px/400, borda cinza, branca; a
+         escolhida na cor do tema. Saíram as classes próprias (e o hover). -->
+    <div class="abas-padrao">
       <template v-if="podePrecos">
         <button
           v-for="d in DEPARTMENTS"
           :key="d.value"
           type="button"
-          class="inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-sm transition-colors"
-          :class="tab !== 'faturamento' && department === d.value
-            ? 'bg-primary text-primary-foreground border-primary'
-            : 'border-border hover:bg-muted'"
+          class="aba-padrao"
+          :class="tab !== 'faturamento' && department === d.value ? 'aba-ativa' : ''"
           @click="department = d.value"
         >
           <component :is="d.icon" class="h-4 w-4" />
@@ -6274,10 +6242,8 @@ watch(department, async () => {
       <button
         v-if="podeFaturamento"
         type="button"
-        class="inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-sm transition-colors"
-        :class="tab === 'faturamento'
-          ? 'bg-primary text-primary-foreground border-primary'
-          : 'border-border hover:bg-muted'"
+        class="aba-padrao"
+        :class="tab === 'faturamento' ? 'aba-ativa' : ''"
         data-botao-faturamento
         @click="tab !== 'faturamento' && setTab('faturamento')"
       >
@@ -6288,26 +6254,26 @@ watch(department, async () => {
 
     <!-- ============================================ Sub-tabs -->
     <!-- São dos departamentos: somem enquanto o Faturamento está escolhido. -->
-    <div v-if="tab !== 'faturamento'" class="flex flex-wrap gap-1 rounded-md bg-muted/40 p-1 w-fit">
+    <!-- M-237 (02/12/2026): no mesmo padrão das abas de cima, sem o fundo em
+         volta; o contador na mesma letra da aba. -->
+    <div v-if="tab !== 'faturamento'" class="abas-padrao">
       <button
         v-for="t in abasVisiveis"
         :key="t.key"
         type="button"
-        class="inline-flex items-center gap-1.5 rounded px-3 py-1.5 text-sm transition-colors"
-        :class="tab === t.key
-          ? 'bg-background shadow-sm'
-          : 'text-muted-foreground hover:text-foreground'"
+        class="aba-padrao"
+        :class="tab === t.key ? 'aba-ativa' : ''"
         @click="setTab(t.key)"
       >
         <component :is="t.icon" class="h-4 w-4" />
         {{ t.label }}
-        <span v-if="t.key === 'contas'" class="text-xs text-muted-foreground">
+        <span v-if="t.key === 'contas'">
           ({{ accountsCurrent.length }})
         </span>
-        <span v-else-if="t.key === 'produtos'" class="text-xs text-muted-foreground">
+        <span v-else-if="t.key === 'produtos'">
           ({{ productsByDept[department]?.length ?? 0 }})
         </span>
-        <span v-else-if="t.key === 'tarefas' && totalTarefas != null" class="text-xs text-muted-foreground" data-contador-tarefas>
+        <span v-else-if="t.key === 'tarefas' && totalTarefas != null" data-contador-tarefas>
           ({{ totalTarefas }})
         </span>
       </button>
@@ -6336,7 +6302,7 @@ watch(department, async () => {
             <button
               type="button"
               class="btn btn-sm h-7 py-0"
-              :class="{ 'border-blue-400 font-medium': contasPlataformasDesmarcadas.length }"
+              :class="{ 'border-primary bg-primary font-medium text-primary-foreground hover:bg-primary hover:text-primary-foreground': contasPlataformasDesmarcadas.length }"
               title="Filtrar contas pela plataforma"
               data-filtro-plataforma
             >
@@ -6354,9 +6320,9 @@ watch(department, async () => {
               class="z-[70] w-64 max-w-[calc(100vw-16px)] rounded-md border bg-background p-2 shadow-lg"
             >
               <div class="flex items-center gap-2 px-1 pb-1 text-xs">
-                <button type="button" class="text-blue-700 hover:underline dark:text-blue-300" @click="contasPlataformasDesmarcadas = []">Marcar todas</button>
+                <button type="button" class="text-primary hover:underline" @click="contasPlataformasDesmarcadas = []">Marcar todas</button>
                 <span class="text-muted-foreground">·</span>
-                <button type="button" class="text-blue-700 hover:underline dark:text-blue-300" @click="contasPlataformasDesmarcadas = [...platformsPresentInDept]">Limpar</button>
+                <button type="button" class="text-primary hover:underline" @click="contasPlataformasDesmarcadas = [...platformsPresentInDept]">Limpar</button>
               </div>
               <div class="max-h-72 overflow-y-auto border-t pt-1">
                 <label
@@ -6366,7 +6332,7 @@ watch(department, async () => {
                 >
                   <input
                     type="checkbox"
-                    class="size-4"
+                    class="size-4 accent-primary"
                     :checked="!contasPlataformasDesmarcadas.includes(p)"
                     @change="contasPlataformasDesmarcadas = alternarNaLista(contasPlataformasDesmarcadas, p)"
                   />
@@ -6383,7 +6349,7 @@ watch(department, async () => {
             <button
               type="button"
               class="btn btn-sm h-7 py-0"
-              :class="{ 'border-blue-400 font-medium': contasNomesDesmarcados.length }"
+              :class="{ 'border-primary bg-primary font-medium text-primary-foreground hover:bg-primary hover:text-primary-foreground': contasNomesDesmarcados.length }"
               title="Filtrar pelo nome da conta"
               data-filtro-contas
             >
@@ -6410,9 +6376,9 @@ watch(department, async () => {
                 />
               </div>
               <div class="flex items-center gap-2 px-1 pb-1 text-xs">
-                <button type="button" class="text-blue-700 hover:underline dark:text-blue-300" @click="marcarNomesContas(true)">Marcar todas</button>
+                <button type="button" class="text-primary hover:underline" @click="marcarNomesContas(true)">Marcar todas</button>
                 <span class="text-muted-foreground">·</span>
-                <button type="button" class="text-blue-700 hover:underline dark:text-blue-300" @click="marcarNomesContas(false)">Limpar</button>
+                <button type="button" class="text-primary hover:underline" @click="marcarNomesContas(false)">Limpar</button>
               </div>
               <div class="max-h-72 overflow-y-auto border-t pt-1">
                 <label
@@ -6422,7 +6388,7 @@ watch(department, async () => {
                 >
                   <input
                     type="checkbox"
-                    class="size-4"
+                    class="size-4 accent-primary"
                     :checked="!contasNomesDesmarcados.includes(o.valor)"
                     @change="contasNomesDesmarcados = alternarNaLista(contasNomesDesmarcados, o.valor)"
                   />
@@ -6440,7 +6406,7 @@ watch(department, async () => {
             <button
               type="button"
               class="btn btn-sm h-7 py-0"
-              :class="{ 'border-blue-400 font-medium': equipesPresentesNoDept.some((o) => contasEquipesDesmarcadas.includes(o.valor)) }"
+              :class="{ 'border-primary bg-primary font-medium text-primary-foreground hover:bg-primary hover:text-primary-foreground': equipesPresentesNoDept.some((o) => contasEquipesDesmarcadas.includes(o.valor)) }"
               title="Filtrar contas pela equipe"
               data-filtro-equipe
             >
@@ -6458,9 +6424,9 @@ watch(department, async () => {
               class="z-[70] w-64 max-w-[calc(100vw-16px)] rounded-md border bg-background p-2 shadow-lg"
             >
               <div class="flex items-center gap-2 px-1 pb-1 text-xs">
-                <button type="button" class="text-blue-700 hover:underline dark:text-blue-300" @click="contasEquipesDesmarcadas = []">Marcar todas</button>
+                <button type="button" class="text-primary hover:underline" @click="contasEquipesDesmarcadas = []">Marcar todas</button>
                 <span class="text-muted-foreground">·</span>
-                <button type="button" class="text-blue-700 hover:underline dark:text-blue-300" @click="contasEquipesDesmarcadas = equipesPresentesNoDept.map((o) => o.valor)">Limpar</button>
+                <button type="button" class="text-primary hover:underline" @click="contasEquipesDesmarcadas = equipesPresentesNoDept.map((o) => o.valor)">Limpar</button>
               </div>
               <div class="max-h-72 overflow-y-auto border-t pt-1">
                 <label
@@ -6470,7 +6436,7 @@ watch(department, async () => {
                 >
                   <input
                     type="checkbox"
-                    class="size-4"
+                    class="size-4 accent-primary"
                     :checked="!contasEquipesDesmarcadas.includes(o.valor)"
                     @change="contasEquipesDesmarcadas = alternarNaLista(contasEquipesDesmarcadas, o.valor)"
                   />
@@ -6507,7 +6473,7 @@ watch(department, async () => {
               >
                 <input
                   type="checkbox"
-                  class="size-4"
+                  class="size-4 accent-primary"
                   :checked="mostraColunaConta(c.chave)"
                   :data-campo="`layout-contas-${c.chave}`"
                   @change="colunasOcultasContas = alternarNaLista(colunasOcultasContas, c.chave)"
@@ -6540,8 +6506,11 @@ watch(department, async () => {
            linha vertical (nem nas fixas Plataforma e Conta) e cada linha só
            com o traço de cima (border-t na linha); sem as linhas de grupo
            ("AMAZON · 5 CONTA(S)") — a coluna Plataforma já diz a plataforma. -->
+      <!-- M-237 (02/12/2026): .tabela-padrao (globals.css): cabeçalho e linha com o
+           mouse na cor do tema (as 2 fixas também), células brancas com letra preta
+           de 12px/400; saíram o hover próprio, o realce das fixas e a letra cinza. -->
       <div class="border rounded overflow-auto max-h-[calc(100vh-320px)]">
-        <table class="w-full text-sm border-collapse">
+        <table class="tabela-padrao w-full text-sm border-collapse">
           <thead class="sticky top-0 bg-background z-10">
             <!-- Cabeçalho no formato da Tabela de Preços (M-9): 11px, peso 600,
                  linha de 14px, centralizado; Plataforma, Conta e Obs à esquerda,
@@ -6582,7 +6551,7 @@ watch(department, async () => {
                 data-coluna-so-admin="margem-frete"
               >
                 <div>{{ label }}</div>
-                <div class="text-muted-foreground flex justify-center gap-3">
+                <div class="flex justify-center gap-3">
                   <span>marg</span><span>frete</span>
                 </div>
               </th>
@@ -6689,14 +6658,14 @@ watch(department, async () => {
                  traço de cima (border-t), de ponta a ponta. -->
             <template v-for="group in accountsGrouped" :key="group.platform">
               <template v-for="acc in group.rows" :key="acc.id">
-              <tr class="group/linha border-t hover:bg-accent/30">
+              <tr class="group/linha border-t">
               <!-- plataforma (M-52: primeira coluna, à esquerda). Conta ML com
                    Clássico e Premium não troca de plataforma por aqui; conta ML
                    sem par (só um tipo) mostra o tipo ao lado de "ML". -->
               <!-- M-93: fixa à esquerda (sticky, 100px); fundo opaco — o verde de
                    "gravado" é o opaco equivalente e o realce da linha vem por cima. -->
               <td
-                class="px-2 py-1.5 text-xs text-left whitespace-nowrap sticky left-0 z-[1] w-[100px] min-w-[100px] max-w-[100px] group-hover/linha:[background-image:linear-gradient(hsl(var(--accent)/0.3),hsl(var(--accent)/0.3))]"
+                class="px-2 py-1.5 text-xs text-left whitespace-nowrap sticky left-0 z-[1] w-[100px] min-w-[100px] max-w-[100px]"
                 :class="[
                   isFlashed(acc.id, 'platform') ? 'bg-emerald-50 dark:bg-emerald-950' : 'bg-background',
                   {
@@ -6723,7 +6692,7 @@ watch(department, async () => {
                 </select>
                 <template v-else>
                   <span>{{ platformLabel(acc.platform) }}</span>
-                  <span v-if="tipoDaContaSolta(acc)" class="ml-1 text-muted-foreground" data-tipo-conta-solta>{{ tipoDaContaSolta(acc) }}</span>
+                  <span v-if="tipoDaContaSolta(acc)" class="ml-1" data-tipo-conta-solta>{{ tipoDaContaSolta(acc) }}</span>
                 </template>
                 <p
                   v-if="erroPlataforma?.id === acc.id"
@@ -6738,7 +6707,7 @@ watch(department, async () => {
                    (z-[9], abaixo do cabeçalho) para a janela não ficar por baixo
                    das colunas fixas das linhas de baixo. -->
               <td
-                class="px-2 py-1.5 text-xs text-left sticky left-[100px] group-hover/linha:[background-image:linear-gradient(hsl(var(--accent)/0.3),hsl(var(--accent)/0.3))]"
+                class="px-2 py-1.5 text-xs text-left sticky left-[100px]"
                 :class="[
                   slotPopoverAccountId === acc.id ? 'z-[9]' : 'z-[1]',
                   isFlashed(acc.id, 'name') ? 'bg-emerald-50 dark:bg-emerald-950' : 'bg-background',
@@ -6758,7 +6727,7 @@ watch(department, async () => {
                 />
                 <div v-else class="flex items-center gap-1 group/acc">
                   <span
-                    class="font-medium cursor-pointer flex-1 truncate"
+                    class="cursor-pointer flex-1 truncate"
                     @click="startEditAccount(acc, 'name')"
                   >{{ acc.name }}<Check v-if="isFlashed(acc.id, 'name')" class="inline h-3 w-3 ml-1 text-emerald-600" /></span>
                   <button
@@ -6950,13 +6919,12 @@ watch(department, async () => {
                   </PopoverRoot>
                   <span v-else>{{ catalogoAtivo(acc) ? 'Ativo' : 'Inativo' }}</span>
                 </template>
-                <span v-else class="text-xs text-muted-foreground">—</span>
+                <span v-else class="text-xs">—</span>
               </td>
               <!-- equipe: só leitura (vem da equipe de vendas da loja) -->
               <td
                 v-if="mostraColunaConta('equipe')"
                 class="px-2 py-1.5 text-xs text-center whitespace-nowrap"
-                :class="{ 'text-muted-foreground': !equipesDaConta(acc).length }"
                 data-coluna-equipe
               >{{ rotuloEquipes(acc) }}</td>
               <!-- kit, comissão e pares marg/frete: só ADM (M-10) -->
@@ -7138,13 +7106,12 @@ watch(department, async () => {
                       inputmode="decimal"
                       maxlength="6"
                       :readonly="anotacaoTravada(acc, f)"
-                      class="h-6 w-[34px] min-w-0 rounded border px-0.5 text-center text-xs"
+                      class="h-6 w-[34px] min-w-0 rounded border bg-transparent px-0.5 text-center text-xs"
                       :class="[
-                        anotacaoTravada(acc, f) ? 'bg-transparent cursor-default' : 'bg-background',
-                        {
-                          'text-muted-foreground': calculadoPelaMargemMinima(acc, f),
-                          'border-destructive ring-1 ring-destructive': estourouCustoTotal(acc, f.key) || avisoNoCampo(acc, f),
-                        },
+                        anotacaoTravada(acc, f) ? 'cursor-default' : 'focus:bg-background',
+                        estourouCustoTotal(acc, f.key) || avisoNoCampo(acc, f)
+                          ? 'border-destructive ring-1 ring-destructive'
+                          : anotacaoTravada(acc, f) ? 'border-transparent' : 'border-transparent focus:border-input',
                       ]"
                       :title="tituloAnotacao(acc, f)"
                       :data-campo="`conta-${f.key}`"
@@ -7152,7 +7119,7 @@ watch(department, async () => {
                       @keydown.enter.prevent="($event.target as HTMLInputElement).blur()"
                       @keydown.escape.prevent="desfazerAnotacao(acc, f, $event)"
                     />
-                    <span class="text-xs text-muted-foreground">%</span>
+                    <span class="text-xs">%</span>
                   </div>
                   <div
                     v-if="estourouCustoTotal(acc, f.key)"
@@ -7189,7 +7156,11 @@ watch(department, async () => {
                      igual ao invólucro dos outros campos: assim a caixinha vazia não
                      sobe nem deixa a linha mais alta. M-99: conta em Produto
                      mostra "(!)" vermelho e negrito na caixinha (pelo modoAds,
-                     o mesmo da janela); só o texto muda de cor. -->
+                     o mesmo da janela); só o texto muda de cor.
+                     M-237 (02/12/2026): como os outros % da Contas, texto simples (sem
+                     caixinha nem fundo branco, a linha com o mouse fica inteira); a borda
+                     aparece com o mouse em cima do botão e a caixinha só com a janela
+                     aberta. Tamanho igual (a borda fica, transparente). -->
                 <td
                   v-else-if="f.key === 'ads'"
                   class="px-1 py-1 text-center w-[62px] min-w-[62px]"
@@ -7199,17 +7170,17 @@ watch(department, async () => {
                     <PopoverTrigger as-child>
                       <button
                         type="button"
-                        class="flex w-full items-center justify-center gap-0.5"
+                        class="group/ads flex w-full items-center justify-center gap-0.5"
                         data-acao="ads"
                         :data-ads-botao="acc.id"
                         :title="adsErro ? 'O Ads não carregou — recarregue a página.' : tituloBotaoAds(adsDa(acc.id))"
                       >
                         <span
-                          class="inline-flex h-6 w-[34px] items-center justify-center rounded border bg-background text-xs hover:bg-muted"
+                          class="inline-flex h-6 w-[34px] items-center justify-center rounded border border-transparent bg-transparent text-xs group-hover/ads:border-input group-data-[state=open]/ads:border-input group-data-[state=open]/ads:bg-background"
                           :class="{ 'font-bold text-red-600 dark:text-red-400': ads && modoAds(adsDa(acc.id)) === 'produto' }"
                           data-ads-caixa
                         >{{ ads && modoAds(adsDa(acc.id)) === 'produto' ? '(!)' : ads && pctGeralAds(adsDa(acc.id)) != null ? fmtPct(pctGeralAds(adsDa(acc.id))!) : '' }}</span>
-                        <span class="text-xs text-muted-foreground">%</span>
+                        <span class="text-xs">%</span>
                       </button>
                     </PopoverTrigger>
                     <PopoverPortal>
@@ -7499,7 +7470,7 @@ watch(department, async () => {
                     @keydown.enter.prevent="commitEditAccount"
                     @keydown.escape.prevent="cancelEdit"
                   />
-                  <span v-else :class="{ 'text-muted-foreground': !((acc as any)[f.key]) }">
+                  <span v-else>
                     {{ (acc as any)[f.key] || '—' }}
                   </span>
                 </td>
@@ -7713,10 +7684,12 @@ watch(department, async () => {
         />
         <label class="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
           Mídias:
+          <!-- M-237 (02/12/2026): filtro ligado cheio na cor do tema (fundo, borda,
+               letra e seta); a lista aberta continua branca com letra preta. -->
           <select
             v-model="filtroMidias"
-            class="border rounded px-2 py-1 text-sm bg-background text-foreground"
-            :class="filtroMidias ? 'border-blue-400 font-medium' : ''"
+            class="border rounded px-2 py-1 text-sm [&>option]:bg-background [&>option]:text-foreground"
+            :class="filtroMidias ? 'border-primary bg-primary font-medium text-primary-foreground' : 'bg-background text-foreground'"
           >
             <option value="">Todas</option>
             <option value="sem_pasta">Sem pasta ({{ contagemFiltroMidias.sem_pasta }})</option>
@@ -7733,63 +7706,68 @@ watch(department, async () => {
         <AlertCircle class="h-4 w-4" /> {{ productsErr }}
       </div>
 
-      <div class="border rounded-lg overflow-auto max-h-[calc(100vh-320px)]">
-        <table class="w-full text-sm border-collapse">
+      <!-- M-237 (02/12/2026): .tabela-padrao (globals.css): sem linha vertical (saiu o
+           border border-border das células), cabeçalho e linha com o mouse na cor do
+           tema, células brancas com letra preta de 12px/400 no centro; SKU, Produto e
+           Descrição (texto comprido) à esquerda. Saíram o hover e a letra cinza.
+           Uma moldura só, a de fora, com raio de 4px (era 8px). -->
+      <div class="border rounded overflow-auto max-h-[calc(100vh-320px)]">
+        <table class="tabela-padrao w-full text-sm border-collapse">
           <thead class="sticky top-0 bg-muted z-10">
             <!-- Cabeçalho no formato da Tabela de Preços (M-9): 11px, peso 600,
                  linha de 14px. SKU, Produto e EAN à esquerda; o resto centralizado. -->
             <tr>
-              <th class="text-left px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border min-w-[120px]">SKU</th>
-              <th class="text-left px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border min-w-[200px]">Produto</th>
-              <th class="text-left px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border min-w-[100px]">EAN</th>
+              <th class="text-left px-2 py-2 text-[11px] font-semibold leading-[14px] min-w-[120px]">SKU</th>
+              <th class="text-left px-2 py-2 text-[11px] font-semibold leading-[14px] min-w-[200px]">Produto</th>
+              <th class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] min-w-[100px]">EAN</th>
               <template v-if="department === 'mala'">
-                <th class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border">Descrição</th>
-                <th class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border">Modelo</th>
+                <th class="text-left px-2 py-2 text-[11px] font-semibold leading-[14px]">Descrição</th>
+                <th class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px]">Modelo</th>
               </template>
               <template v-if="mostraCertificado">
                 <th
-                  class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border min-w-[90px]"
+                  class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] min-w-[90px]"
                   title="Modelo do certificado: o certificado é escolhido em Estoque › cadastro do produto › Certificado (vale para o SKU sem a tag). O Nº e a Validade vêm junto."
                   data-col-cert-modelo
                 >Modelo</th>
                 <th
-                  class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border min-w-[120px]"
+                  class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] min-w-[120px]"
                   title="Número do certificado (Anatel/Inmetro/Anvisa), copiado da Certificações."
                 >Nº certificado</th>
                 <th
-                  class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border w-24"
+                  class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] w-24"
                   title="Quantos dias faltam para o certificado vencer (coluna Validade da Certificações; a data aparece ao passar o mouse). Vermelho = vencido; âmbar = vence em menos de 30 dias. Clique para mudar a data: grava na Validade do certificado e vale para todos os produtos dele."
                   data-col-cert-validade
                 >Validade</th>
               </template>
               <!-- Kit (M-9): coluna de ~98px; descrição em 11px, até 2 linhas. -->
-              <th v-for="k in kitCount" :key="`kith-${k}`" class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border w-[98px] min-w-[98px]" :title="kitTitulo(k)">
+              <th v-for="k in kitCount" :key="`kith-${k}`" class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] w-[98px] min-w-[98px]" :title="kitTitulo(k)">
                 Kit {{ k }}
-                <span v-if="kitNome(k)" class="block text-[11px] font-normal text-muted-foreground leading-[14px] whitespace-normal line-clamp-2">{{ kitNome(k) }}</span>
+                <span v-if="kitNome(k)" class="block text-[11px] leading-[14px] whitespace-normal line-clamp-2">{{ kitNome(k) }}</span>
               </th>
               <th
-                class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border w-24"
+                class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] w-24"
                 title="Preço base do anúncio de catálogo do Mercado Livre (R$), um por linha. As colunas do grupo ML Catálogo da Tabela de Preços somam margem, frete e comissão da conta de kit sobre este valor. Vazio = sem preço de catálogo (não envia)."
               >Catálogo</th>
               <th
-                class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border w-24"
+                class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] w-24"
                 title="Prazo da garantia do produto, em meses (0 = sem garantia). Aumentar vale para todas as vendas; diminuir só para as vendas a partir da mudança; corrigir no mesmo dia desfaz o valor anterior. Produto cujo certificado tem garantia: o prazo vem do certificado, e mudar aqui muda para todos os produtos dele."
                 data-col-garantia-meses
               >Garantia (meses)</th>
               <th
-                class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border w-28"
+                class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] w-28"
                 title="Fotos e vídeos do produto no MEGA. Clique na etiqueta para ver as fotos, enviar mais, baixar ou trocar a pasta."
               >Fotos</th>
               <th
-                class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border w-28"
+                class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] w-28"
                 title="Fotos da caixa, PDF da arte e outros arquivos de embalagem. Ficam na subpasta Embalagens, dentro da pasta de fotos do produto no MEGA, e não aparecem para as agências."
               >Embalagens</th>
-              <th class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border w-24">Tabela</th>
+              <th class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] w-24">Tabela</th>
               <th
-                class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border w-20"
+                class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] w-20"
                 title="Tag de estoque prioritária: venda que sair em outra tag é trocada pra esta ANTES da nota fiscal (só se o SKU com a tag existir no Bling e tiver saldo). Vazio = nada muda."
               >Prioridade</th>
-              <th class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] border-b border-border w-12"></th>
+              <th class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] w-12"></th>
             </tr>
           </thead>
           <tbody>
@@ -7806,7 +7784,7 @@ watch(department, async () => {
 
             <!-- add row -->
             <tr v-if="showAddProd" class="bg-blue-50/40 dark:bg-blue-900/10">
-              <td class="border border-border px-1 py-1">
+              <td class="px-1 py-1">
                 <input
                   id="new-prod-sku"
                   v-model="newProd.sku"
@@ -7816,7 +7794,7 @@ watch(department, async () => {
                   @keydown.escape="showAddProd = false"
                 />
               </td>
-              <td class="border border-border px-1 py-1">
+              <td class="px-1 py-1">
                 <input
                   v-model="newProd.name"
                   type="text" placeholder="Nome"
@@ -7824,7 +7802,7 @@ watch(department, async () => {
                   @keydown.enter="submitNewProd"
                 />
               </td>
-              <td class="border border-border px-1 py-1">
+              <td class="px-1 py-1">
                 <input
                   v-model="newProd.ean"
                   type="text" placeholder="EAN"
@@ -7832,29 +7810,29 @@ watch(department, async () => {
                 />
               </td>
               <template v-if="department === 'mala'">
-                <td class="border border-border px-1 py-1">
+                <td class="px-1 py-1">
                   <input v-model="newProd.description" type="text" placeholder="Descrição" class="w-full text-xs border rounded px-1.5 py-1 bg-background" />
                 </td>
-                <td class="border border-border px-1 py-1">
+                <td class="px-1 py-1">
                   <input v-model="newProd.model" type="text" placeholder="Modelo" class="w-full text-xs border rounded px-1.5 py-1 bg-background" />
                 </td>
               </template>
               <!-- Certificado: vem sozinho pelo código no nome, depois de salvar. -->
               <template v-if="mostraCertificado">
-                <td v-for="i in 3" :key="`newcert-${i}`" class="border border-border px-1 py-1 text-center text-xs text-muted-foreground">—</td>
+                <td v-for="i in 3" :key="`newcert-${i}`" class="px-1 py-1 text-center text-xs text-muted-foreground">—</td>
               </template>
-              <td v-for="k in kitCount" :key="`newkit-${k}`" class="border border-border px-1 py-1">
+              <td v-for="k in kitCount" :key="`newkit-${k}`" class="px-1 py-1">
                 <input v-model="(newProd as any)[`cost_kit${k}`]" type="text" inputmode="decimal" :placeholder="k === 1 ? '0.00' : ''" class="w-full text-xs border rounded px-1.5 py-1 bg-background text-center" />
               </td>
-              <td class="border border-border px-1 py-1">
+              <td class="px-1 py-1">
                 <input v-model="newProd.preco_catalogo" type="text" inputmode="decimal" placeholder="—" title="Preço de catálogo (opcional)" class="w-full text-xs border rounded px-1.5 py-1 bg-background text-center" />
               </td>
               <!-- Garantia (meses): define depois, na linha criada. -->
-              <td class="border border-border px-1 py-1 text-center text-xs text-muted-foreground">—</td>
+              <td class="px-1 py-1 text-center text-xs text-muted-foreground">—</td>
               <!-- Fotos e Embalagens: enviadas depois, pelo painel da linha criada. -->
-              <td class="border border-border px-1 py-1 text-center text-xs text-muted-foreground">—</td>
-              <td class="border border-border px-1 py-1 text-center text-xs text-muted-foreground">—</td>
-              <td class="border border-border px-1 py-1">
+              <td class="px-1 py-1 text-center text-xs text-muted-foreground">—</td>
+              <td class="px-1 py-1 text-center text-xs text-muted-foreground">—</td>
+              <td class="px-1 py-1">
                 <select v-model.number="newProd.product_type" class="w-full text-xs border rounded px-1.5 py-1 bg-background text-center">
                   <option
                     v-for="(label, i) in (TYPE_HEADERS[department] ?? [])"
@@ -7866,8 +7844,8 @@ watch(department, async () => {
                 </select>
               </td>
               <!-- Prioridade: define depois, na linha criada. -->
-              <td class="border border-border px-1 py-1 text-center text-xs text-muted-foreground">—</td>
-              <td class="border border-border px-1 py-1 text-center">
+              <td class="px-1 py-1 text-center text-xs text-muted-foreground">—</td>
+              <td class="px-1 py-1 text-center">
                 <div class="flex gap-0.5 justify-center">
                   <button class="p-1 text-emerald-600 hover:bg-emerald-50 rounded" :disabled="addingProd" @click="submitNewProd">
                     <Loader2 v-if="addingProd" class="h-3 w-3 animate-spin" />
@@ -7883,9 +7861,9 @@ watch(department, async () => {
             <!-- data rows -->
             <!-- Todas as linhas com 33px (M-9): nada quebra linha nas
                  células; texto longo é cortado com reticências. -->
-            <tr v-for="p in productsCurrent" :key="p.id" class="h-[33px] whitespace-nowrap hover:bg-accent/30" :class="{ 'opacity-50': !p.is_active }">
+            <tr v-for="p in productsCurrent" :key="p.id" class="h-[33px] whitespace-nowrap" :class="{ 'opacity-50': !p.is_active }">
               <td
-                class="border border-border px-2 py-1.5 text-xs font-mono cursor-pointer max-w-[220px]"
+                class="px-2 py-1.5 text-xs font-mono cursor-pointer max-w-[220px]"
                 :class="{
                   'ring-2 ring-blue-500 ring-inset bg-background': isEditing(p.id, 'sku'),
                   'bg-emerald-50 dark:bg-emerald-900/20': isFlashed(p.id, 'sku'),
@@ -7903,7 +7881,7 @@ watch(department, async () => {
                 <span v-else class="block truncate">{{ p.sku.length > 20 ? p.sku.slice(0, 20) + '…' : p.sku }}</span>
               </td>
               <td
-                class="border border-border px-2 py-1.5 text-xs cursor-pointer"
+                class="px-2 py-1.5 text-xs text-left cursor-pointer"
                 :class="{ 'ring-2 ring-blue-500 ring-inset bg-background': isEditing(p.id, 'name'), 'bg-emerald-50 dark:bg-emerald-900/20': isFlashed(p.id, 'name') }"
                 @click="!isEditing(p.id, 'name') && startEditProduct(p, 'name')"
               >
@@ -7917,7 +7895,7 @@ watch(department, async () => {
                 <span v-else class="block max-w-[320px] truncate" :title="p.name">{{ p.name }}</span>
               </td>
               <td
-                class="border border-border px-2 py-1.5 text-xs font-mono cursor-pointer max-w-[220px]"
+                class="px-2 py-1.5 text-xs font-mono cursor-pointer max-w-[220px]"
                 :class="{ 'ring-2 ring-blue-500 ring-inset bg-background': isEditing(p.id, 'ean'), 'bg-emerald-50 dark:bg-emerald-900/20': isFlashed(p.id, 'ean') }"
                 :title="p.ean || undefined"
                 @click="!isEditing(p.id, 'ean') && startEditProduct(p, 'ean')"
@@ -7935,7 +7913,7 @@ watch(department, async () => {
               </td>
               <template v-if="department === 'mala'">
                 <td
-                  class="border border-border px-2 py-1.5 text-xs text-center cursor-pointer"
+                  class="px-2 py-1.5 text-xs text-left cursor-pointer"
                   :class="{ 'ring-2 ring-blue-500 ring-inset bg-background': isEditing(p.id, 'description'), 'bg-emerald-50 dark:bg-emerald-900/20': isFlashed(p.id, 'description') }"
                   @click="!isEditing(p.id, 'description') && startEditProduct(p, 'description')"
                 >
@@ -7946,10 +7924,10 @@ watch(department, async () => {
                     class="w-full text-xs bg-transparent outline-none text-center"
                     @blur="commitEditProduct" @keydown.enter.prevent="commitEditProduct" @keydown.escape.prevent="cancelEdit"
                   />
-                  <span v-else class="mx-auto block max-w-[260px] truncate" :title="p.description || undefined">{{ p.description || '—' }}</span>
+                  <span v-else class="block max-w-[260px] truncate" :title="p.description || undefined">{{ p.description || '—' }}</span>
                 </td>
                 <td
-                  class="border border-border px-2 py-1.5 text-xs text-center cursor-pointer"
+                  class="px-2 py-1.5 text-xs text-center cursor-pointer"
                   :class="{ 'ring-2 ring-blue-500 ring-inset bg-background': isEditing(p.id, 'model'), 'bg-emerald-50 dark:bg-emerald-900/20': isFlashed(p.id, 'model') }"
                   @click="!isEditing(p.id, 'model') && startEditProduct(p, 'model')"
                 >
@@ -7969,8 +7947,7 @@ watch(department, async () => {
                      Conflito = os códigos da linha ligados a certificados
                      diferentes: selo laranja com a explicação no balão. -->
                 <td
-                  class="border border-border px-2 py-1.5 text-xs text-center whitespace-nowrap"
-                  :class="{ 'text-muted-foreground': !p.certificacao }"
+                  class="px-2 py-1.5 text-xs text-center whitespace-nowrap"
                   :title="certModeloTitulo(p)"
                   data-cert-modelo
                 >
@@ -7985,8 +7962,7 @@ watch(department, async () => {
                   </span>
                 </td>
                 <td
-                  class="border border-border px-2 py-1.5 text-xs font-mono whitespace-nowrap text-center"
-                  :class="{ 'text-muted-foreground': !p.certificacao?.numero }"
+                  class="px-2 py-1.5 text-xs font-mono whitespace-nowrap text-center"
                   :title="certTitulo(p.certificacao)"
                   data-cert-numero
                 >{{ certNumero(p.certificacao) }}</td>
@@ -7995,9 +7971,9 @@ watch(department, async () => {
                      clicar edita a data Fim DO CERTIFICADO (vale para todos
                      os produtos dele). Sem certificado: só leitura. -->
                 <td
-                  class="border border-border px-2 py-1.5 text-xs whitespace-nowrap text-center tabular-nums"
+                  class="px-2 py-1.5 text-xs whitespace-nowrap text-center tabular-nums"
                   :class="[
-                    p.certificacao?.fim ? certValidadeClasse(p.certificacao) : 'text-muted-foreground',
+                    p.certificacao?.fim ? certValidadeClasse(p.certificacao) : '',
                     {
                       'cursor-pointer': canEditProdutos && !!p.certificacao,
                       'ring-2 ring-blue-500 ring-inset bg-background': isEditing(p.id, 'certificado_fim'),
@@ -8021,7 +7997,7 @@ watch(department, async () => {
               </template>
               <td
                 v-for="k in kitCount" :key="`kit-${k}`"
-                class="border border-border px-2 py-1.5 text-xs text-center cursor-pointer"
+                class="px-2 py-1.5 text-xs text-center cursor-pointer"
                 :class="{
                   'ring-2 ring-blue-500 ring-inset bg-background': isEditing(p.id, `cost_kit${k}`),
                   'bg-emerald-50 dark:bg-emerald-900/20': isFlashed(p.id, `cost_kit${k}`),
@@ -8040,7 +8016,7 @@ watch(department, async () => {
               <!-- Catálogo: preço base do anúncio de catálogo do ML; edita igual
                    aos kits. Vazio = "—" (sem preço de catálogo). -->
               <td
-                class="border border-border px-2 py-1.5 text-xs text-center cursor-pointer"
+                class="px-2 py-1.5 text-xs text-center cursor-pointer"
                 :class="{
                   'ring-2 ring-blue-500 ring-inset bg-background': isEditing(p.id, 'preco_catalogo'),
                   'bg-emerald-50 dark:bg-emerald-900/20': isFlashed(p.id, 'preco_catalogo'),
@@ -8054,7 +8030,7 @@ watch(department, async () => {
                   class="w-full text-xs bg-transparent outline-none text-center"
                   @blur="commitEditProduct" @keydown.enter.prevent="commitEditProduct" @keydown.escape.prevent="cancelEdit"
                 />
-                <span v-else :class="{ 'text-muted-foreground': p.preco_catalogo == null || p.preco_catalogo === '' }">{{ fmtBRL(p.preco_catalogo) }}</span>
+                <span v-else>{{ fmtBRL(p.preco_catalogo) }}</span>
               </td>
               <!-- Garantia (meses), 06/11/2026: prazo único do produto, em
                    todos os segmentos. Edita quem edita produtos (mesmo PATCH
@@ -8063,7 +8039,7 @@ watch(department, async () => {
                    tem garantia: o servidor grava no certificado e o prazo
                    vale para todos os produtos dele (title avisa). -->
               <td
-                class="border border-border px-2 py-1.5 text-xs text-center"
+                class="px-2 py-1.5 text-xs text-center"
                 :class="{
                   'cursor-pointer': canEditProdutos,
                   'ring-2 ring-blue-500 ring-inset bg-background': isEditing(p.id, 'garantia_meses'),
@@ -8081,12 +8057,12 @@ watch(department, async () => {
                   class="w-full text-xs bg-transparent outline-none text-center"
                   @blur="commitEditProduct" @keydown.enter.prevent="commitEditProduct" @keydown.escape.prevent="cancelEdit"
                 />
-                <span v-else :class="{ 'text-muted-foreground': p.garantia_meses == null || p.garantia_meses === 0 }">{{ p.garantia_meses == null ? '—' : p.garantia_meses === 0 ? 'sem garantia' : p.garantia_meses }}</span>
+                <span v-else>{{ p.garantia_meses == null ? '—' : p.garantia_meses === 0 ? 'sem garantia' : p.garantia_meses }}</span>
               </td>
               <!-- Fotos: etiqueta com texto (quantas fotos/vídeos, pasta vazia,
                    sem pasta). O clique abre o painel de mídias na aba Fotos —
                    ver, enviar, baixar e trocar a pasta moram lá. -->
-              <td class="border border-border px-1 py-1 text-center">
+              <td class="px-1 py-1 text-center">
                 <span
                   v-if="midiasEnviandoId === p.id"
                   :class="classeEtiquetaMidia('enviando')"
@@ -8097,7 +8073,7 @@ watch(department, async () => {
                 </span>
                 <span
                   v-else-if="semPasta(p) && !canEditProdutos"
-                  class="text-xs text-muted-foreground"
+                  class="text-xs"
                 >—</span>
                 <button
                   v-else
@@ -8112,10 +8088,10 @@ watch(department, async () => {
               </td>
               <!-- Embalagens: subpasta "Embalagens" dentro da pasta de fotos.
                    Mesma etiqueta; o clique abre o painel na aba Embalagens. -->
-              <td class="border border-border px-1 py-1 text-center">
+              <td class="px-1 py-1 text-center">
                 <span
                   v-if="!p.embalagens_path && !canEditProdutos"
-                  class="text-xs text-muted-foreground"
+                  class="text-xs"
                 >—</span>
                 <button
                   v-else
@@ -8128,7 +8104,7 @@ watch(department, async () => {
                 </button>
               </td>
               <td
-                class="border border-border px-2 py-1.5 text-xs text-center cursor-pointer"
+                class="px-2 py-1.5 text-xs text-center cursor-pointer"
                 :class="{ 'ring-2 ring-blue-500 ring-inset bg-background': isEditing(p.id, 'product_type'), 'bg-emerald-50 dark:bg-emerald-900/20': isFlashed(p.id, 'product_type') }"
                 @click="!isEditing(p.id, 'product_type') && startEditProduct(p, 'product_type')"
               >
@@ -8152,15 +8128,17 @@ watch(department, async () => {
                 </span>
               </td>
               <!-- Prioridade de estoque: select direto (sem modo edição) —
-                   troca o SKU do pedido pra esta tag antes da NF. -->
+                   troca o SKU do pedido pra esta tag antes da NF.
+                   M-237 (02/12/2026): sem caixinha, seta, negrito e cinza; a letra âmbar
+                   da prioridade escolhida fica (cor de estado, como a da Validade). -->
               <td
-                class="border border-border px-1 py-1 text-center"
+                class="px-1 py-1 text-center"
                 :class="{ 'bg-emerald-50 dark:bg-emerald-900/20': isFlashed(p.id, 'prioridade_estoque') }"
               >
                 <select
                   v-if="canEditProdutos"
-                  class="text-xs border rounded px-1 py-0.5 bg-background text-center cursor-pointer"
-                  :class="p.prioridade_estoque ? 'font-semibold text-amber-700 dark:text-amber-400 border-amber-400' : 'text-muted-foreground'"
+                  class="appearance-none text-xs border border-transparent rounded px-1 py-0.5 bg-transparent text-center cursor-pointer focus:border-input focus:bg-background"
+                  :class="p.prioridade_estoque ? 'text-amber-700 dark:text-amber-400' : ''"
                   :value="p.prioridade_estoque || ''"
                   :title="p.prioridade_estoque
                     ? `Prioridade ${p.prioridade_estoque.toUpperCase()}: venda em outra tag é trocada pra .${p.prioridade_estoque} antes da NF (se existir no Bling com saldo)`
@@ -8175,11 +8153,11 @@ watch(department, async () => {
                     :selected="t === p.prioridade_estoque"
                   >{{ t.toUpperCase() }}</option>
                 </select>
-                <span v-else class="text-xs" :class="p.prioridade_estoque ? 'font-semibold text-amber-700 dark:text-amber-400' : 'text-muted-foreground'">
+                <span v-else class="text-xs" :class="p.prioridade_estoque ? 'text-amber-700 dark:text-amber-400' : ''">
                   {{ p.prioridade_estoque ? p.prioridade_estoque.toUpperCase() : '—' }}
                 </span>
               </td>
-              <td class="border border-border px-1 py-1 text-center">
+              <td class="px-1 py-1 text-center">
                 <button
                   v-if="canDeleteProdutos"
                   class="p-1 text-destructive hover:bg-destructive/10 rounded"
@@ -8432,9 +8410,9 @@ watch(department, async () => {
               class="z-[70] w-64 max-w-[calc(100vw-16px)] rounded-md border bg-background p-2 shadow-lg"
             >
               <div class="flex items-center gap-2 px-1 pb-1 text-xs">
-                <button type="button" class="text-blue-700 hover:underline dark:text-blue-300" data-acao="plataforma-marcar-todas" @click="marcarPlataformas(true)">Marcar todas</button>
+                <button type="button" class="text-primary hover:underline" data-acao="plataforma-marcar-todas" @click="marcarPlataformas(true)">Marcar todas</button>
                 <span class="text-muted-foreground">·</span>
-                <button type="button" class="text-blue-700 hover:underline dark:text-blue-300" data-acao="plataforma-limpar" @click="marcarPlataformas(false)">Limpar</button>
+                <button type="button" class="text-primary hover:underline" data-acao="plataforma-limpar" @click="marcarPlataformas(false)">Limpar</button>
               </div>
               <div class="max-h-72 overflow-y-auto border-t pt-1">
                 <label
@@ -8445,7 +8423,7 @@ watch(department, async () => {
                 >
                   <input
                     type="checkbox"
-                    class="size-4"
+                    class="size-4 accent-primary"
                     :checked="!o.disabled && !plataformasDesmarcadas.has(o.value)"
                     :disabled="o.disabled"
                     :data-plataforma="o.value"
@@ -8489,9 +8467,9 @@ watch(department, async () => {
                 />
               </div>
               <div class="flex items-center gap-2 px-1 pb-1 text-xs">
-                <button type="button" class="text-blue-700 hover:underline dark:text-blue-300" data-acao="contas-marcar-todas" @click="marcarContas(true)">Marcar todas</button>
+                <button type="button" class="text-primary hover:underline" data-acao="contas-marcar-todas" @click="marcarContas(true)">Marcar todas</button>
                 <span class="text-muted-foreground">·</span>
-                <button type="button" class="text-blue-700 hover:underline dark:text-blue-300" data-acao="contas-limpar" @click="marcarContas(false)">Limpar</button>
+                <button type="button" class="text-primary hover:underline" data-acao="contas-limpar" @click="marcarContas(false)">Limpar</button>
               </div>
               <div class="max-h-72 overflow-y-auto border-t pt-1">
                 <label
@@ -8501,7 +8479,7 @@ watch(department, async () => {
                 >
                   <input
                     type="checkbox"
-                    class="size-4"
+                    class="size-4 accent-primary"
                     :checked="!contasDesmarcadas.has(o.value)"
                     :data-conta="o.value"
                     @change="alternarFiltro('conta', o.value, ($event.target as HTMLInputElement).checked)"
@@ -8537,9 +8515,9 @@ watch(department, async () => {
               class="z-[70] w-64 max-w-[calc(100vw-16px)] rounded-md border bg-background p-2 shadow-lg"
             >
               <div class="flex items-center gap-2 px-1 pb-1 text-xs">
-                <button type="button" class="text-blue-700 hover:underline dark:text-blue-300" data-acao="equipes-marcar-todas" @click="marcarEquipes(true)">Marcar todas</button>
+                <button type="button" class="text-primary hover:underline" data-acao="equipes-marcar-todas" @click="marcarEquipes(true)">Marcar todas</button>
                 <span class="text-muted-foreground">·</span>
-                <button type="button" class="text-blue-700 hover:underline dark:text-blue-300" data-acao="equipes-limpar" @click="marcarEquipes(false)">Limpar</button>
+                <button type="button" class="text-primary hover:underline" data-acao="equipes-limpar" @click="marcarEquipes(false)">Limpar</button>
               </div>
               <div class="max-h-72 overflow-y-auto border-t pt-1">
                 <label
@@ -8549,7 +8527,7 @@ watch(department, async () => {
                 >
                   <input
                     type="checkbox"
-                    class="size-4"
+                    class="size-4 accent-primary"
                     :checked="!equipesDesmarcadas.has(o.value)"
                     :data-equipe="o.value"
                     @change="alternarFiltro('equipe', o.value, ($event.target as HTMLInputElement).checked)"
@@ -8566,13 +8544,14 @@ watch(department, async () => {
              antes do Excel. M-195/M-196 (30/11/2026): itens em A–Z, opções
              12px em linhas de 24px, caixinha azul de 16px; "Filtrar" à direita
              de quem filtra as linhas (abre logo abaixo, um por vez); com
-             filtro ligado o botão ganha a borda azul. -->
+             filtro ligado o botão fica cheio na cor do tema (M-237, 02/12/2026:
+             fundo e borda; antes só a borda azul). -->
         <PopoverRoot @update:open="aoAbrirFecharLayout">
           <PopoverTrigger as-child>
             <button
               type="button"
               class="btn btn-sm h-7 py-0"
-              :class="filtroLayoutLigado ? 'border-primary' : ''"
+              :class="filtroLayoutLigado ? 'border-primary bg-primary text-primary-foreground hover:bg-primary hover:text-primary-foreground' : ''"
               data-acao="layout"
               :data-filtro-ligado="filtroLayoutLigado ? '1' : undefined"
               :title="filtroLayoutLigado ? 'Escolher as colunas e filtrar as linhas (há filtro ligado)' : 'Escolher as colunas e filtrar as linhas'"
@@ -8680,7 +8659,7 @@ watch(department, async () => {
           <PopoverTrigger as-child>
             <button
               type="button"
-              class="btn btn-sm h-7 py-0 bg-blue-600 text-white hover:bg-blue-700 hover:text-white"
+              class="btn btn-sm h-7 py-0 bg-primary text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground"
               data-acao="atualizar"
               :disabled="atualizando || pushing"
               :title="rotuloAtualizar === 'Atualizar' ? 'Atualizar a planilha, conferir os anúncios ou enviar o preço aos anúncios' : rotuloAtualizar"
@@ -8707,7 +8686,7 @@ watch(department, async () => {
                 class="flex h-[26px] cursor-pointer items-center gap-2 px-3 text-sm hover:bg-muted/50"
                 title="Recarrega a tabela inteira"
               >
-                <input v-model="atualizarPlanilha" type="checkbox" class="size-4 shrink-0" data-campo="atualizar-planilha" />
+                <input v-model="atualizarPlanilha" type="checkbox" class="size-4 shrink-0 accent-primary" data-campo="atualizar-planilha" />
                 Atualizar planilha
               </label>
               <label
@@ -8718,7 +8697,7 @@ watch(department, async () => {
                 <input
                   v-model="atualizarConferir"
                   type="checkbox"
-                  class="size-4 shrink-0"
+                  class="size-4 shrink-0 accent-primary"
                   data-campo="atualizar-conferir"
                   :disabled="conferenciaIniciando || conferenciaRodando"
                 />
@@ -8737,7 +8716,7 @@ watch(department, async () => {
                 class="flex h-[26px] cursor-pointer items-center gap-2 px-3 text-sm hover:bg-muted/50"
                 title="Envia o preço da Tabela aos anúncios das contas escolhidas"
               >
-                <input v-model="atualizarAnuncio" type="checkbox" class="size-4 shrink-0" data-campo="atualizar-anuncio" />
+                <input v-model="atualizarAnuncio" type="checkbox" class="size-4 shrink-0 accent-primary" data-campo="atualizar-anuncio" />
                 Atualizar anúncio
               </label>
               <div class="mt-1 flex h-[26px] items-center border-t px-3 text-[11px] font-semibold text-muted-foreground">
@@ -8749,7 +8728,7 @@ watch(department, async () => {
               >
                 <input
                   type="checkbox"
-                  class="size-4 shrink-0"
+                  class="size-4 shrink-0 accent-primary"
                   data-campo="atualizar-geral"
                   :checked="atualizarModoContas === 'geral'"
                   @change="escolherModoContas('geral', ($event.target as HTMLInputElement).checked)"
@@ -8760,7 +8739,7 @@ watch(department, async () => {
               <label class="flex h-[26px] cursor-pointer items-center gap-2 px-3 text-sm hover:bg-muted/50">
                 <input
                   type="checkbox"
-                  class="size-4 shrink-0"
+                  class="size-4 shrink-0 accent-primary"
                   data-campo="atualizar-por-conta"
                   :checked="atualizarModoContas === 'conta'"
                   @change="escolherModoContas('conta', ($event.target as HTMLInputElement).checked)"
@@ -8790,7 +8769,7 @@ watch(department, async () => {
                     >
                       <input
                         type="checkbox"
-                        class="size-4 shrink-0"
+                        class="size-4 shrink-0 accent-primary"
                         :checked="atualizarContasMarcadas.has(acc.id)"
                         :data-conta-atualizar="acc.id"
                         @change="alternarContaAtualizar(acc.id, ($event.target as HTMLInputElement).checked)"
@@ -8817,7 +8796,7 @@ watch(department, async () => {
                 </p>
                 <button
                   type="button"
-                  class="btn btn-sm h-7 w-full py-0 bg-blue-600 text-white hover:bg-blue-700 hover:text-white"
+                  class="btn btn-sm h-7 w-full py-0 bg-primary text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground"
                   data-acao="atualizar-executar"
                   :disabled="atualizando || pushing || !!motivoAtualizarBloqueado"
                   :title="motivoAtualizarBloqueado || 'Faz o que está marcado: primeiro o anúncio, depois a conferência, por último a planilha'"
@@ -8887,7 +8866,7 @@ watch(department, async () => {
                   <label class="flex cursor-pointer items-center gap-2">
                     <input
                       type="checkbox"
-                      class="size-4"
+                      class="size-4 accent-primary"
                       data-campo="margem-geral-ligada"
                       :checked="margem.geral_ligada"
                       :disabled="!margem.pode_editar || salvandoMargem"
@@ -8912,7 +8891,7 @@ watch(department, async () => {
                 <label class="flex cursor-pointer items-center gap-2 rounded border-t px-1 pb-1 pt-2 text-sm">
                   <input
                     type="checkbox"
-                    class="size-4"
+                    class="size-4 accent-primary"
                     data-campo="margem-por-produto-ligada"
                     :checked="margem.por_produto_ligada"
                     :disabled="!margem.pode_editar || salvandoMargem"
@@ -9014,7 +8993,13 @@ watch(department, async () => {
         tabindex="0"
         @keydown="handleGridKeyDown"
       >
-        <table class="text-xs border-collapse">
+        <!-- M-237 (02/12/2026): .tabela-padrao (globals.css): as 3 linhas do cabeçalho
+             e as colunas fixas na cor do tema (letra preta 11px/700, quebra só entre
+             palavras; palavra maior que a coluna: "…" e a dica de hoje); células
+             brancas, preto 12px/400; linha com o mouse inteira na cor do cabeçalho.
+             Saíram o fundo de plataforma/ML Catálogo, o verde e o negrito de
+             Estoque…Reposição, a letra cinza dos kits e o hover próprio. -->
+        <table class="tabela-padrao text-xs border-collapse">
           <thead class="bg-background sticky top-0 z-20">
             <!-- Cabeçalho (M-8, 18/11/2026): todos os textos com 11px, peso 600,
                  altura de linha 14px, centralizados, e 24px (h-6) por linha.
@@ -9034,12 +9019,11 @@ watch(department, async () => {
                 v-for="group in accountGroups"
                 :key="`g-${group.label}`"
                 :colspan="group.accounts.length"
-                class="h-6 px-2 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] whitespace-nowrap"
-                :class="grupoHeaderBg(group)"
+                class="h-6 px-2 py-0 align-middle text-center text-[11px] font-semibold leading-[14px]"
                 :title="group.catalogo ? `${group.label}: preço = coluna Catálogo do produto + frete e comissão da conta de kit; margem da conta de kit, ou a própria do catálogo quando preenchida (aba Contas, botão “% margens” do Catálogo ML). Envia só para o anúncio de catálogo; célula bloqueada não envia (o número não fica clicável; o motivo está no balão da célula).` : group.label"
                 data-cab-grupo
               >
-                <div class="w-0 min-w-full truncate">{{ group.label }}</div>
+                <div class="w-0 min-w-full overflow-hidden text-ellipsis">{{ group.label }}</div>
               </th>
             </tr>
             <!-- Row 2: só o nome da conta, centralizado (M-3, 17/11/2026: saíram
@@ -9058,11 +9042,10 @@ watch(department, async () => {
                 v-for="acc in gridAccounts"
                 :key="`n-${acc.id}`"
                 class="h-6 w-[76px] min-w-[76px] max-w-[76px] px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px]"
-                :class="colunaHeaderBg(acc)"
                 :title="nomeColuna(acc)"
                 data-cab-conta
               >
-                <div class="w-[68px] truncate">{{ nomeColuna(acc) }}</div>
+                <div class="w-[68px] overflow-hidden text-ellipsis">{{ nomeColuna(acc) }}</div>
               </th>
             </tr>
             <!-- Row 3: Listing type + cost column headers -->
@@ -9073,7 +9056,7 @@ watch(department, async () => {
                    some com "Condição" desmarcada no Layout. -->
               <th
                 v-if="!ocultarCondicao"
-                class="sticky bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] whitespace-nowrap z-30"
+                class="sticky bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] z-30"
                 :style="estiloFixa('condicao')"
                 title="Condição do produto, a mesma da tela Estoque. Linha com mais de um código mostra todas; passe o mouse na célula para ver a de cada código."
                 data-coluna="condicao"
@@ -9083,15 +9066,15 @@ watch(department, async () => {
                    colunasFixas). -->
               <th
                 v-if="!ocultarEstoque"
-                class="sticky bg-teal-50 h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] text-foreground z-30 dark:bg-teal-950"
+                class="sticky bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] text-foreground z-30"
                 :style="estiloFixa('estoque')"
                 title="Estoque no Bling. Celular: soma de todos os lotes do produto (ci, pi, ra, sa, sp e cd), sem kits e sem usados. Mala/eletro: o SKU de cada cor. Passe o mouse no número para ver as parcelas."
               >Estoque</th>
-              <th v-if="!ocultar7d" class="sticky bg-teal-50 h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] text-foreground z-30 dark:bg-teal-950" :style="estiloFixa('v7')" :title="tituloVendas('ok', 7)">7d</th>
-              <th v-if="!ocultar30d" class="sticky bg-teal-50 h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] text-foreground z-30 dark:bg-teal-950" :style="estiloFixa('v30')" :title="tituloVendas('ok', 30)">30d</th>
+              <th v-if="!ocultar7d" class="sticky bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] text-foreground z-30" :style="estiloFixa('v7')" :title="tituloVendas('ok', 7)">7d</th>
+              <th v-if="!ocultar30d" class="sticky bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] text-foreground z-30" :style="estiloFixa('v30')" :title="tituloVendas('ok', 30)">30d</th>
               <th
                 v-if="!ocultarReposicao"
-                class="sticky bg-teal-50 h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] text-foreground z-30 dark:bg-teal-950"
+                class="sticky bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] text-foreground z-30"
                 :style="estiloFixa('reposicao')"
                 :title="`${formulaReposicao}. Negativo = falta: é quanto comprar. Positivo = sobra. Linha com várias cores ou voltagens: conta item a item e soma só as faltas. Linha de conjunto/kit: — (a compra é pelos avulsos). Não desconta o que já está em lote aberto na Importação.`"
                 data-coluna="reposicao"
@@ -9101,7 +9084,7 @@ watch(department, async () => {
               <template v-if="department === 'celular'">
                 <th
                   v-for="k in kitsNaGrade" :key="`gridkith-${k}`"
-                  class="sticky bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] whitespace-nowrap text-muted-foreground z-30"
+                  class="sticky bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] z-30"
                   :style="estiloFixa(`kit${k}`)"
                   :title="kitTitulo(k)"
                 >
@@ -9109,17 +9092,16 @@ watch(department, async () => {
                 </th>
               </template>
               <template v-else>
-                <th class="sticky bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] text-blue-700 z-30" :style="estiloFixa('custo')">custo</th>
+                <th class="sticky bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] z-30" :style="estiloFixa('custo')">custo</th>
               </template>
               <th
                 v-for="acc in gridAccounts"
                 :key="`lt-${acc.id}`"
-                class="h-6 w-[76px] min-w-[76px] max-w-[76px] px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] whitespace-nowrap text-muted-foreground"
-                :class="colunaHeaderBg(acc)"
+                class="h-6 w-[76px] min-w-[76px] max-w-[76px] px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px]"
                 :title="tipoDe(acc) || platformLabel(acc.platform)"
                 data-cab-tipo
               >
-                <div class="w-[68px] truncate">{{ tipoDe(acc) || platformLabel(acc.platform) }}</div>
+                <div class="w-[68px] overflow-hidden text-ellipsis">{{ tipoDe(acc) || platformLabel(acc.platform) }}</div>
               </th>
             </tr>
           </thead>
@@ -9143,7 +9125,7 @@ watch(department, async () => {
             <tr
               v-for="(prod, rowIdx) in filteredGridProducts"
               :key="prod.id"
-              class="h-[34px] border-t hover:bg-muted/20 group"
+              class="h-[34px] border-t group"
               data-linha-grade
             >
               <!-- Sticky: SKU + nome + compare toggle -->
@@ -9175,13 +9157,13 @@ watch(department, async () => {
                 <div class="w-16 truncate">{{ textoCondicao(prod) }}</div>
               </td>
               <!-- Estoque, 7d, 30d e Reposição: cada uma some com a sua caixa no Layout (M-196).
-                   M-198 (30/11/2026): fundo no verde claro da coluna Shein, opaco
-                   (bg-teal-50/50 sobre branco = #f8fefd; a coluna é fixa) e letra
-                   preta em tudo (0, negativo, "—" e "…" também); o negrito fica. -->
+                   M-198 (30/11/2026): letra preta em tudo (0, negativo, "—" e "…"
+                   também). M-237 (02/12/2026): saíram o verde e o negrito; fundo
+                   branco opaco (bg-background: a coluna é fixa). -->
               <!-- Sticky: Estoque (soma dos lotes no celular; balão com as parcelas) -->
               <td
                 v-if="!ocultarEstoque"
-                class="sticky bg-[#f8fefd] px-1 py-1 text-center text-xs font-bold text-foreground z-10 dark:bg-teal-950"
+                class="sticky bg-background px-1 py-1 text-center text-xs text-foreground z-10"
                 :style="estiloFixa('estoque')"
                 :title="tituloEstoque(prod.id)"
               >
@@ -9190,7 +9172,7 @@ watch(department, async () => {
               <!-- Sticky: 7d sales -->
               <td
                 v-if="!ocultar7d"
-                class="sticky bg-[#f8fefd] px-1 py-1 text-center text-xs font-bold text-foreground z-10 dark:bg-teal-950"
+                class="sticky bg-background px-1 py-1 text-center text-xs text-foreground z-10"
                 :style="estiloFixa('v7')"
                 :title="tituloVendas(vendas7Estado, 7)"
               >
@@ -9199,7 +9181,7 @@ watch(department, async () => {
               <!-- Sticky: 30d sales -->
               <td
                 v-if="!ocultar30d"
-                class="sticky bg-[#f8fefd] px-1 py-1 text-center text-xs font-bold text-foreground z-10 dark:bg-teal-950"
+                class="sticky bg-background px-1 py-1 text-center text-xs text-foreground z-10"
                 :style="estiloFixa('v30')"
                 :title="tituloVendas(vendasEstado, 30)"
               >
@@ -9208,7 +9190,7 @@ watch(department, async () => {
               <!-- Sticky: Reposição = estoque − vendas 30d × prazo ÷ 30 (negativo = comprar) -->
               <td
                 v-if="!ocultarReposicao"
-                class="sticky bg-[#f8fefd] px-1 py-1 text-center text-xs font-bold text-foreground z-10 dark:bg-teal-950"
+                class="sticky bg-background px-1 py-1 text-center text-xs text-foreground z-10"
                 :style="estiloFixa('reposicao')"
                 :title="tituloReposicao(prod.id)"
                 data-coluna="reposicao"
@@ -9221,7 +9203,6 @@ watch(department, async () => {
                   v-for="k in kitsNaGrade" :key="`gridkit-${k}`"
                   class="sticky bg-background px-1 py-1 text-center text-xs z-10 cursor-pointer"
                   :class="[
-                    'text-muted-foreground',
                     isEditing(prod.id, `cost_kit${k}`) ? 'ring-2 ring-blue-500 ring-inset' : '',
                     isFlashed(prod.id, `cost_kit${k}`) ? 'bg-emerald-50 dark:bg-emerald-900/20' : '',
                   ]"
@@ -9271,7 +9252,6 @@ watch(department, async () => {
                 :key="acc.id"
                 class="w-[76px] min-w-[76px] max-w-[76px] px-1 py-1 relative text-foreground"
                 :class="[
-                  colunaBg(acc),
                   selectedCell?.row === rowIdx && selectedCell?.col === accIdx ? 'ring-2 ring-blue-500 ring-inset' : '',
                 ]"
                 :title="tituloCelulaCatalogo(prod.id, acc)"
