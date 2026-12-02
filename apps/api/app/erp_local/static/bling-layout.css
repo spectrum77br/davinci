@@ -1028,4 +1028,34 @@ body[data-screen=orders][data-orders-view=store][data-painel-lateral] #notice{ma
 .fp-sem-peca-quadro{margin-top:16px;overflow:hidden}
 .fp-sem-peca-moldura{overflow-x:auto}
 .fp-sem-peca-grid>tbody>tr>td{background:rgb(255,247,248);text-align:center}.fp-sem-peca-grid>thead>tr>th{text-align:center}
+.fp-sem-peca-grid .lst-link{display:inline;height:auto;min-height:0;margin:0;padding:0;border:0;border-radius:0;background:none;font-size:12px;line-height:16px;color:rgb(36,99,235);cursor:pointer;box-shadow:none}.fp-sem-peca-grid .lst-link:hover{text-decoration:underline;filter:none}
 .fp-sem-peca-grid .fp-falta{max-width:380px;text-align:left}.fp-sem-peca-grid .fp-falta>span{display:block}
+/* Pedidos Flex — as ações (02/12/2026): botões da linha e do Raio-X, e as janelas (Não conseguiu entregar, Editar caso). */
+.fx-botao.is-alerta,.fp-nao-entregou.is-alerta{border-color:rgb(253,164,175);background:rgb(255,241,242);color:rgb(190,18,60)}
+a.fx-botao{display:inline-flex;align-items:center;text-decoration:none}
+.fp-nao-entregou{display:inline-flex;align-items:center;height:18px;min-height:18px;margin-top:3px;padding:0 6px;border:1px solid rgb(209,213,219);border-radius:4px;background:#fff;color:rgb(107,114,128);font-size:10px;font-weight:600;line-height:16px;white-space:nowrap;cursor:pointer;box-shadow:none}
+.fp-nao-entregou:hover{background:rgb(243,244,246);filter:none}.fp-nao-entregou.is-alerta:hover{background:rgb(255,228,230)}
+.fp-raio-pe{display:flex;gap:6px;padding:8px 10px;border-top:1px solid rgb(229,231,235)}
+.fp-observacao{white-space:pre-line}
+.fp-janela{display:grid;gap:10px;width:100%;min-width:0;font-size:13px;line-height:18px}
+.fp-janela>*{min-width:0}
+.fp-janela-topo,.fp-janela-aviso{display:grid;gap:2px;padding:8px 10px;border:1px solid rgb(229,231,235);border-radius:4px;background:rgb(249,250,251);font-size:12px;line-height:17px}
+.fp-janela-aviso{border-color:rgb(252,211,77);background:rgb(255,251,235);color:rgb(120,53,15)}
+.fp-janela-aviso.is-grave{border-color:rgb(253,164,175);background:rgb(255,241,242);color:rgb(159,18,57)}
+.fp-janela-aviso small,.fp-janela-campo small,.fp-janela-pe small{font-size:11px;line-height:15px;color:rgb(107,114,128)}
+.fp-janela-campo{display:grid;gap:3px;min-width:0}
+.fp-janela-campo>span{font-size:11px;line-height:14px;color:rgb(55,65,81)}
+.fp-janela-campo input,.fp-janela-campo select{height:28px;min-height:28px;padding:0 8px;border:1px solid rgb(209,213,219);border-radius:4px;background:#fff;font:inherit;font-size:12px;min-width:0;width:100%;box-sizing:border-box}
+.fp-janela-campo textarea{min-height:0;padding:6px 8px;border:1px solid rgb(209,213,219);border-radius:4px;background:#fff;font:inherit;font-size:12px;line-height:17px;resize:vertical;width:100%;box-sizing:border-box}
+.fp-janela-check{display:flex;align-items:center;gap:6px}
+.fp-janela-pe{display:flex;justify-content:space-between;gap:10px;font-size:11px;color:rgb(107,114,128)}
+.fp-janela-pe span{white-space:nowrap}
+.fp-janela-grade{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 10px}
+.fp-janela-bloco{display:grid;gap:8px;margin:0;padding:8px 10px;border:1px solid rgb(229,231,235);border-radius:4px;min-width:0}
+.fp-janela-bloco legend{padding:0 4px;font-size:11px;font-weight:700;color:rgb(55,65,81)}
+.fp-janela .lst-erro{margin:0}
+.fp-janela .form-footer .fp-remover{margin-right:auto;color:rgb(190,18,60)}
+.fp-candidatos{display:flex;flex-wrap:wrap;gap:6px}
+.fp-candidato{height:24px;min-height:24px;padding:0 8px;border:1px solid rgb(209,213,219);border-radius:4px;background:#fff;color:rgb(17,24,39);font-size:12px;cursor:pointer;box-shadow:none}
+.fp-candidato:hover{background:rgb(243,244,246);filter:none}.fp-candidato.is-on{border-color:rgb(36,99,235);background:rgb(239,246,255)}
+@media (max-width:640px){.fp-janela-grade{grid-template-columns:minmax(0,1fr)}}

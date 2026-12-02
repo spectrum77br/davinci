@@ -27,7 +27,11 @@ async function setup(opts={}){
  w.crypto.randomUUID=randomUUID;w.HTMLElement.prototype.scrollIntoView=()=>{};w.scrollTo=()=>{};
  const st=d.createElement('style');st.textContent=realCss;d.head.append(st);
  w.fetch=(url,options)=>f.handle(url,options);
- w.eval(code);await settle();
+ // `visivel`: a tela à vista (é quando a leitura sozinha da transportadora roda); as esperas vão a zero.
+ if(opts.visivel)Object.defineProperty(d,'visibilityState',{value:'visible',configurable:true});
+ w.URL.createObjectURL=()=>'blob:x';w.URL.revokeObjectURL=()=>{};
+ // (No mesmo eval: em modo estrito as variáveis das telas só existem dentro dele.)
+ w.eval(code+'\n;fpTkEspaco=0;fpTkPausa=0;fpMotorEspera=0;');await settle();
  const e={dom,w,d,f,fx};
  e.calls=(p,method)=>f.calls.filter(c=>c.path===p&&(!method||c.method===method));
  // As leituras da lista de anúncios (sem a de "limit=1", que é só o resumo pedido pela vista Pedidos Flex).
@@ -332,7 +336,7 @@ test('Pedidos Flex reads Logística\'s Flex cases and draws them in the Produtos
  const bar=d.getElementById('fp-bar');
  assert.equal(bar.querySelector('[data-fp-busca]').placeholder,'Buscar pedido, produto, SKU, conta, rastreio...');
  assert.deepEqual([...bar.querySelectorAll('[data-fp-menu]')].map(b=>b.textContent.trim()),['Plataforma','Conta','Mostrar: a acompanhar','Situação','Data']);
- assert.equal(bar.querySelector('[data-fp-count]').textContent,'5 de 6 pedidos');assert.ok(bar.querySelector('[data-fp-atualizar]').classList.contains('catalog-bar-primary'));
+ assert.equal(bar.querySelector('[data-fp-count]').textContent,'5 de 6 pedidos');assert.ok(bar.querySelector('[data-fp-motor]').classList.contains('catalog-bar-primary'));
  assert.equal(d.querySelector('[data-fp-ir-sem-peca]').textContent,'2 pedido(s) Flex sem peça em São Bernardo do Campo');
  // Cartões e etiquetas da situação.
  assert.deepEqual([...d.querySelectorAll('.fx-cartoes [data-fp-cartao]')].map(c=>[c.querySelector('.fx-cartao-nome').textContent,c.querySelector('.fx-cartao-n').textContent,c.classList.contains('is-on')]),
@@ -346,10 +350,10 @@ test('Pedidos Flex reads Logística\'s Flex cases and draws them in the Produtos
  assert.match(c[7],/^Pago \| Pronto p\/ envio \| Etiqueta impressadesde ~\d\d\/\d\d \d\d:\d\d · há 13 min$/);assert.equal(c[9],'ainda não está na transportadoraQLKHD123456');assert.equal(c[11],'sem regra Flex');
  assert.ok(linha('l-1').classList.contains('is-atencao'),'sem regra: a linha em vermelho');assert.match(linha('l-1').querySelector('.fp-sem-peca').title,/Sem peça no \.sp/);
  assert.deepEqual([...linha('l-1').querySelectorAll('[data-copy]')].map(b=>b.dataset.copy),['2000019919593776','Pago | Pronto p/ envio | Etiqueta impressa','QLKHD123456']);
- c=cel('l-3');assert.equal(c[6],'Uranyx WP53S 16.128 - Preto ×2');assert.equal(c[10],'Aberto');assert.equal(c[11],'monitorar');
+ c=cel('l-3');assert.equal(c[6],'Uranyx WP53S 16.128 - Preto ×2');assert.equal(c[10],'AbertoNão entregou');assert.equal(c[11],'monitorar');
  assert.match(c[9],/^EM ROTA DE ENTREGAEM ROTA DE ENTREGA · .*2 tentativa\(s\)CEP do pedido diferente do da entrega \(pedido 02730-000 · entrega 02731-010\)BR261129XPTO$/);
  assert.match(linha('l-3').querySelector('[data-fp-cep]').title,/A NF automática do DaVinci segura este pedido/);assert.match(linha('l-3').querySelector('[data-fp-tracken]').title,/^Remessa R-2 · EM ROTA DE ENTREGA\n.* · COLETADO\n.*\(2ª tentativa\)/);
- assert.match(cel('l-4')[9],/DEVOLVIDO.*Devolução: Objeto não localizado no fluxo postal$/);assert.equal(cel('l-6')[10],'sem chamado aberto');assert.equal(cel('l-6')[8],'Problemas');
+ assert.match(cel('l-4')[9],/DEVOLVIDO.*Devolução: Objeto não localizado no fluxo postal$/);assert.equal(cel('l-6')[10],'sem chamado abertoNão entregou');assert.equal(cel('l-6')[8],'Problemas');
  assert.doesNotMatch(d.querySelector('.flex-list').textContent,/Bling|undefined|NaN/);
  // Onde agir hoje: o grave primeiro; "Abrir" leva ao Raio-X, "Ver" filtra.
  assert.deepEqual([...d.querySelectorAll('[data-fp-agir]')].map(a=>[a.dataset.fpAgir,a.querySelector('strong').textContent,a.querySelector('.fx-ver').textContent]),
@@ -361,7 +365,7 @@ test('Pedidos Flex reads Logística\'s Flex cases and draws them in the Produtos
  const raio=d.querySelector('[data-fp-raio]');assert.match(raio.querySelector('.fx-caixa-titulo').textContent,/^Raio-X · 311099/);assert.ok(linha('l-3').classList.contains('is-open'));
  assert.deepEqual([...raio.querySelectorAll('.fp-secao h4')].map(h=>h.textContent),['Produtos','Status na plataforma','Envio','Situação','Transportadora do Flex (TRACKen)','Chamado']);
  assert.match(raio.querySelector('.fp-raio-topo').textContent,/^barbosa · Shopee · \d\d\/\d\d\/\d{4}Pedido na plataforma: 261129H3YNSY25Cliente: Cliente Três$/);
- assert.match(raio.textContent,/Chave: Aguardando confirmação/);assert.match(raio.textContent,/Regra da aba Status: — monitorar/);assert.match(raio.textContent,/Protocolo: CH-77Estado: Aberto/);
+ assert.match(raio.textContent,/Chave: Aguardando confirmação/);assert.match(raio.textContent,/Regra da aba Status: Situação: Problemas · Mensagem no pedido · Mensagem Threema monitorar/);assert.match(raio.textContent,/Protocolo: CH-77Estado: Aberto/);
  const tk=raio.querySelector('[data-fp-raio-tracken]').textContent;assert.match(tk,/EM ROTA DE ENTREGA · remessa R-2Previsão: \d\d\/\d\d\/\d{4}Observação da entrega: cliente ausente2 tentativa\(s\) sem entrega/);
  assert.deepEqual([...raio.querySelectorAll('.fp-historico li')].map(li=>li.textContent.replace(/^.*? · /,'')),['EM ROTA DE ENTREGA (2ª tentativa)','COLETADO'],'o histórico do mais novo para o mais antigo');
  assert.equal(e.f.calls.filter(x=>x.method!=='GET'&&/^\/api\/(flex|logistica)/.test(x.path)).length,0,'abrir o Raio-X não chama nada');
@@ -431,3 +435,208 @@ test('Pedidos Flex filters on the screen as Logística does (Mostrar, Plataforma
  assert.match(fora.d.querySelector('.lst-erro').textContent,/erro 503 Tentar de novo/);assert.equal(fora.calls('/api/logistica').length,1);
  fora.fx.casosResp=null;fora.d.querySelector('.lst-erro [data-fp-atualizar]').click();await settle();assert.equal(fora.d.querySelector('.lst-erro'),null);assert.equal(fora.d.querySelectorAll('tr[data-fp-row]').length,5);
 });
+
+// ─── As ações dos Pedidos Flex (flex-pedidos-acoes.js) ───────────────────────────────────────────
+const mudancas=e=>e.f.calls.filter(x=>x.method!=='GET'&&/^\/api\/(flex|logistica)/.test(x.path)).map(x=>[x.method,x.path+x.search]);
+const janela=(e,id)=>e.d.getElementById(id);
+const escrever=(e,el,v)=>{el.value=v;el.dispatchEvent(new e.w.Event('input',{bubbles:true}));};
+
+test('Pedidos Flex · "Não conseguiu entregar": the row and the Raio-X offer it only for a Flex order of ML or Shopee not delivered yet; the window shows the two texts to check, validates the client message and sends through the DaVinci route; nothing goes out before the click',async()=>{
+ const e=await setup({aba:'pedidos'}),d=e.d,linha=id=>d.querySelector(`tr[data-fp-row="${id}"]`);
+ // Na linha: com tentativa sem entrega o botão vem em destaque; quem só vê não tem o botão.
+ assert.deepEqual([...d.querySelectorAll('tr[data-fp-row] [data-fp-nao-entregue]')].map(b=>[b.dataset.fpNaoEntregue,b.textContent,b.classList.contains('is-alerta')]),[['l-1','Não entregou',false],['l-2','Não entregou',false],['l-3','Não entregou',true],['l-4','Não entregou',false],['l-6','Não entregou',false]]);
+ const so=await setup({aba:'pedidos',podeAgir:false});assert.equal(so.d.querySelector('[data-fp-nao-entregue]'),null);
+ // O clique no botão não abre o Raio-X; pede a prévia e mostra a janela.
+ linha('l-3').querySelector('[data-fp-nao-entregue]').click();await settle();
+ assert.equal(d.querySelector('tr.is-open'),null);assert.deepEqual(e.calls('/api/logistica/l-3/flex-nao-entregue').map(c=>c.method),['GET']);
+ let j=janela(e,'fp-nao-entregue');assert.equal(j.querySelector('h2').textContent,'Não conseguiu entregar · 311099');
+ assert.match(j.querySelector('.fp-janela-topo').textContent,/^barbosa · Shopee · cliente Cliente TrêsTransportadora: cliente ausente · .* · 2 tentativas$/);
+ assert.match(j.textContent,/Chamado na conta \(Shopee\)O chamado entra na aba Chamados e vai com uma instrução para a IA de Chamado abrir na Shopee pelo Assistente do Vendedor\./);
+ const chamado=j.querySelector('[data-fp-ne-chamado]'),cliente=j.querySelector('[data-fp-ne-cliente]'),mandar=j.querySelector('[data-fp-ne-mandar]'),enviar=j.querySelector('[data-fp-ne-enviar]');
+ assert.equal(chamado.value,'Pedido 261129H3YNSY25: a transportadora não conseguiu entregar.');assert.match(cliente.value,/^Olá! A transportadora tentou entregar/);
+ assert.equal(enviar.textContent,'Abrir chamado e mandar mensagem');assert.equal(enviar.disabled,false);assert.match(j.textContent,/Mandar mensagem ao cliente \(chat da Shopee\)/);
+ // Sem a mensagem ao cliente não envia; desmarcando, vira só "Abrir chamado"; sem o texto do chamado também não envia.
+ escrever(e,cliente,'   ');assert.equal(enviar.disabled,true);assert.equal(j.querySelector('[data-fp-ne-cliente-erro]').textContent,'Escreva a mensagem ao cliente (ou desmarque o envio).');
+ e.change(mandar,false);assert.equal(enviar.textContent,'Abrir chamado');assert.equal(enviar.disabled,false);assert.equal(j.querySelector('[data-fp-ne-bloco]').hidden,true);
+ escrever(e,chamado,'');assert.equal(enviar.disabled,true);escrever(e,chamado,'Texto conferido do chamado.');
+ e.change(mandar,true);escrever(e,cliente,'Mensagem conferida.');
+ assert.equal(mudancas(e).length,0,'até aqui nada foi enviado');
+ // Recusa do servidor ("acabou de avisar"): a janela fica aberta com o motivo.
+ e.fx.neResp=[409,{detail:{code:'acabou_de_avisar',em:new Date().toISOString()}}];enviar.click();await settle();
+ assert.match(j.querySelector('[data-fp-ne-erro]').textContent,/^Este pedido acabou de ser avisado \(.*\)\. Confira na aba Chamados antes de mandar de novo — espere uns minutos\.$/);assert.ok(janela(e,'fp-nao-entregue'));
+ e.fx.neResp=null;enviar.click();await settle();
+ assert.deepEqual(e.calls('/api/logistica/l-3/flex-nao-entregue','POST').at(-1).body,{texto_chamado:'Texto conferido do chamado.',texto_cliente:'Mensagem conferida.',mandar_mensagem:true});
+ assert.equal(janela(e,'fp-nao-entregue'),null);assert.equal(e.notice(),'Chamado aberto na aba Chamados · Mensagem enviada ao cliente pelo chat da Shopee.');
+ // A linha que a rota devolve entra na lista sem perder o que só a lista traz (a transportadora).
+ assert.match(linha('l-3').querySelector('[data-fp-tracken]').textContent,/EM ROTA DE ENTREGA/);
+ // Mercado Livre pelo Raio-X: o limite de letras, só Latin-1 (travessão e aspas curvas viram os simples) e "a mensagem não saiu".
+ linha('l-1').children[4].click();await settle();
+ const raio=d.querySelector('[data-fp-raio-tracken]');assert.match(raio.textContent,/Automático: quando a transportadora registra tentativa sem entrega, o sistema já abre o chamado e avisa o cliente/);
+ e.fx.nePreview['l-1']={chamado_acao:'instrucao',avisos:[{em:new Date().toISOString(),texto:'Chamado aberto e cliente avisado.'}]};
+ raio.querySelector('[data-fp-nao-entregue]').click();await settle();j=janela(e,'fp-nao-entregue');
+ assert.match(j.querySelector('.fp-janela-topo').textContent,/A transportadora ainda não mostra tentativa sem entrega — confira o motivo e a hora no texto\.$/);
+ assert.match(j.querySelector('[data-fp-ne-avisos]').textContent,/^Já avisado antes:.* · Chamado aberto e cliente avisado\.$/);
+ assert.match(j.textContent,/Este pedido já tem o chamado deste botão: o texto abaixo vai como instrução para a IA de Chamado levar à Mercado Livre/);assert.match(j.textContent,/O Mercado Livre pode não deixar a conta puxar a conversa/);
+ const c2=j.querySelector('[data-fp-ne-cliente]'),b2=j.querySelector('[data-fp-ne-enviar]'),def=()=>j.querySelector('[data-fp-ne-cliente-erro]').textContent;
+ escrever(e,c2,'x'.repeat(351));assert.equal(def(),'No Mercado Livre a mensagem tem no máximo 350 letras.');assert.equal(j.querySelector('[data-fp-ne-conta]').textContent,'351/350');assert.equal(b2.disabled,true);
+ escrever(e,c2,'Oi 😀');assert.equal(def(),'O Mercado Livre não aceita emoji e alguns símbolos.');
+ escrever(e,c2,'Oi — “tudo bem”…');assert.equal(def(),'');assert.equal(b2.disabled,false);
+ e.fx.neResp=[200,{linha:{...e.fx.casos[0],tracken:null},chamado_id:'t-2',chamado_acao:'instrucao',mensagem_status:'falhou',mensagem_erro:'o Mercado Livre recusou'}];b2.click();await settle();
+ assert.equal(e.notice(),'Chamado do pedido atualizado · a mensagem ao cliente NÃO saiu · o Mercado Livre recusou — mande à mão.');assert.ok(d.getElementById('notice').classList.contains('error'));
+});
+
+test('Pedidos Flex · the carrier (TRACKen) is asked by the browser, one order at a time, and each answer is saved through DaVinci: the button, the Raio-X, the blocked carrier, another screen reading, and the reading on its own when the view opens',async()=>{
+ const A1={logistica_id:'l-1',pedido:'2000019919593776',rastreio:'QLKHD123456',cep:'02730-000',cep_entrega:'02731010'},A2={logistica_id:'l-2',pedido:'261130NSKXS0YW',rastreio:null,cep:'13400-123',cep_entrega:null};
+ const e=await setup({aba:'pedidos'}),d=e.d,site=()=>e.f.calls.filter(c=>c.path==='/tracken/api/getconsulta/rastreio');
+ assert.equal(e.calls('/api/logistica/tracken/alvos').length,0,'com a tela fora da vista nada é consultado sozinho');
+ const botao=()=>d.querySelector('[data-fp-tracken-todos]');assert.equal(botao().textContent,'Atualizar Tracken');
+ // O botão: todos os Flex (tudo=true), com o código da leitura. l-1 só é achado na 3ª busca (CEP da entrega primeiro; nota → rastreio → pedido).
+ e.fx.alvos=[A1,A2];e.fx.tracken=b=>b.pedidonf==='2000019919593776'?[200,{success:true,list:[{status:'EM ROTA',remessa:'R-77'}]}]:[200,{success:false,error:'Nenhum registro encontrado.'}];
+ botao().click();await settle(60);
+ const alvos=e.calls('/api/logistica/tracken/alvos')[0];assert.equal(alvos.params.tudo,'true');assert.match(alvos.params.leitura,/^[0-9a-f-]{36}$/);
+ assert.deepEqual(site().map(c=>[c.method,c.credentials,c.headers['Content-Type']]).slice(0,1),[['POST','omit','text/plain;charset=UTF-8']]);
+ assert.deepEqual(site().map(c=>c.body),[
+  {cpfcnpj:'',notafiscal:'2000019919593776',pedidonf:'',codpedido:'',cepdest:'02731010'},{cpfcnpj:'',notafiscal:'',pedidonf:'QLKHD123456',codpedido:'',cepdest:'02731010'},{cpfcnpj:'',notafiscal:'',pedidonf:'2000019919593776',codpedido:'',cepdest:'02731010'},
+  {cpfcnpj:'',notafiscal:'261130NSKXS0YW',pedidonf:'',codpedido:'',cepdest:'13400-123'},{cpfcnpj:'',notafiscal:'',pedidonf:'261130NSKXS0YW',codpedido:'',cepdest:'13400-123'}]);
+ const gravados=e.calls('/api/logistica/tracken/resultado','POST').map(c=>c.body);
+ assert.deepEqual(gravados,[{itens:[{logistica_id:'l-1',lista:[{status:'EM ROTA',remessa:'R-77'}]}],leitura:alvos.params.leitura},{itens:[{logistica_id:'l-2',lista:[]}],leitura:alvos.params.leitura}]);
+ assert.deepEqual(e.calls('/api/logistica/tracken/fim','POST').map(c=>c.body),[{leitura:alvos.params.leitura}]);
+ assert.equal(e.notice(),'Tracken: 2 pedido(s) Flex conferido(s) · 1 na transportadora · 1 ainda não está(ão) lá');assert.equal(e.calls('/api/logistica','GET').length,2,'a lista é relida depois');
+ assert.match(d.querySelector('tr[data-fp-row="l-1"] [data-fp-tracken]').textContent,/^EM ROTA/);assert.equal(botao().textContent,'Atualizar Tracken');assert.equal(botao().disabled,false);
+ // A transportadora bloqueia (429): espera, tenta o MESMO pedido mais uma vez e para; o que faltou fica para a próxima.
+ e.f.calls.length=0;e.fx.tracken=[429,{}];botao().click();await settle(60);
+ assert.equal(site().length,2);assert.deepEqual(e.calls('/api/logistica/tracken/resultado','POST').map(c=>c.body.itens[0]),[{logistica_id:'l-1',erro:'o Tracken não respondeu (bloqueio por excesso de consultas ou sem internet)'}]);
+ assert.equal(e.notice(),'Tracken: 0 de 2 pedido(s) Flex conferido(s) · 0 na transportadora · o Tracken parou de responder (bloqueio por excesso de consultas ou sem internet) — 2 ficaram para a próxima leitura');
+ assert.equal(e.calls('/api/logistica/tracken/fim','POST').length,1);
+ // Sem CEP nenhum: nem consulta o site; grava o motivo. Resposta estranha do site: grava o que ele disse.
+ e.f.calls.length=0;e.fx.alvos=[{...A2,cep:null},A1];e.fx.tracken=[500,{}];botao().click();await settle(60);
+ assert.deepEqual(e.calls('/api/logistica/tracken/resultado','POST').map(c=>c.body.itens[0]),[{logistica_id:'l-2',erro:'sem o CEP do cliente (nem no Bling nem na loja)'},{logistica_id:'l-1',erro:'o Tracken respondeu 500'}]);
+ assert.equal(e.notice(),'Tracken: 2 pedido(s) Flex conferido(s) · 0 na transportadora · 2 com erro');
+ // O sistema abriu chamado e avisou o cliente sozinho: a tela diz.
+ e.fx.alvos=[A1];e.fx.avisados=1;e.fx.tracken=[200,{success:true,list:[{status:'TENTATIVA SEM ENTREGA'}]}];botao().click();await settle(60);
+ assert.equal(e.notice(),'Flex: 1 pedido(s) com tentativa sem entrega · Chamado aberto e mensagem ao cliente enviada sozinho — veja o resultado na aba Chamados.');e.fx.avisados=0;
+ // Outra tela está lendo: só o aviso, nada é consultado.
+ e.f.calls.length=0;e.fx.alvosResp=[409,{detail:{code:'tracken_outra_tela'}}];botao().click();await settle(30);
+ assert.equal(site().length,0);assert.match(e.notice(),/^Tracken · Outra tela já está consultando a transportadora agora/);e.fx.alvosResp=null;
+ // O "Atualizar" do Raio-X: só aquele pedido, sem a vez do sistema (sem código de leitura).
+ e.f.calls.length=0;e.fx.alvos=[A1,A2];d.querySelector('tr[data-fp-row="l-2"]').children[4].click();await settle();
+ d.querySelector('[data-fp-raio-tracken] [data-fp-tracken-um]').click();await settle(60);
+ assert.deepEqual(e.calls('/api/logistica/tracken/alvos').map(c=>c.params),[{ids:'l-2'}]);assert.deepEqual(e.calls('/api/logistica/tracken/resultado','POST').map(c=>c.body.leitura),[null]);
+ assert.equal(e.calls('/api/logistica/tracken/fim').length,0);assert.match(e.notice(),/^Tracken: 1 pedido\(s\) Flex conferido\(s\)/);
+ // Com a tela à vista, abrir a vista já lê sozinho (sem aviso, só os não lidos há pouco); uma falha não repete em seguida.
+ const v=await setup({visivel:true,alvosResp:null});v.fx.alvos=[A2];v.fx.tracken=[200,{success:true,list:[{status:'COLETADO'}]}];
+ v.d.querySelector('[data-products-view="flex"]').click();await settle(60);
+ const auto=v.calls('/api/logistica/tracken/alvos');assert.equal(auto.length,1);assert.equal(auto[0].params.tudo,undefined);assert.ok(auto[0].params.leitura);
+ assert.equal(v.calls('/api/logistica/tracken/resultado','POST').length,1);assert.equal(v.notice(),'','a leitura sozinha não avisa');
+ v.d.querySelector('[data-flex-sub="anuncios"]').click();await settle();v.d.querySelector('[data-flex-sub="pedidos"]').click();await settle(30);
+ assert.equal(v.calls('/api/logistica/tracken/alvos').length,1,'voltar à vista antes dos 30 min não lê de novo');
+ const f=await setup({visivel:true});f.fx.alvosResp=[500,{}];f.d.querySelector('[data-products-view="flex"]').click();await settle(40);
+ f.d.querySelector('[data-flex-sub="anuncios"]').click();await settle();f.d.querySelector('[data-flex-sub="pedidos"]').click();await settle(30);
+ assert.equal(f.calls('/api/logistica/tracken/alvos').length,1,'a rota fora do ar não é pedida de novo a cada desenho');
+});
+
+test('Pedidos Flex · the rule of the Status tab is applied from the Raio-X, always after a confirmation: situation (already there, out of the flow, undone by a person), message on the order, Threema and the ML claim; who only sees gets none of it',async()=>{
+ const e=await setup({aba:'pedidos'}),d=e.d,abrir=async id=>{d.querySelector(`tr[data-fp-row="${id}"]`).children[4].click();await settle();return d.querySelector('[data-fp-raio]');};
+ let raio=await abrir('l-3');
+ assert.deepEqual([...raio.querySelectorAll('[data-fp-regra-botoes] button')].map(b=>b.textContent),['Aplicar situação','Mensagem no pedido','Avisar no Threema']);
+ // Situação: a prévia diz de onde para onde; cancelar não muda; confirmar muda e a linha passa a mostrar.
+ raio.querySelector('[data-fp-aplicar-situacao]').click();await settle();
+ assert.deepEqual(mudancas(e),[['POST','/api/logistica/l-3/alterar-status-bling/preview']]);
+ assert.equal(e.dialogo().querySelector('h2').textContent,'Pedido 311099: mudar a situação?');assert.match(e.dialogo().textContent,/Vai mudar a situação do pedido no Bling:Em andamento {2}→ {2}Problemas/);
+ await e.confirmar(false);assert.equal(mudancas(e).length,1);
+ d.querySelector('[data-fp-aplicar-situacao]').click();await settle();await e.confirmar();
+ assert.deepEqual(mudancas(e).at(-1),['POST','/api/logistica/l-3/alterar-status-bling']);assert.equal(e.notice(),'Situação alterada · 311099 → Problemas');
+ assert.equal(d.querySelector('tr[data-fp-row="l-3"] .fp-situacao').textContent,'Problemas');
+ // Já está no alvo: só avisa. Fora do fluxo: só avisa. Alguém desfez: pergunta e força.
+ d.querySelector('[data-fp-aplicar-situacao]').click();await settle();assert.equal(e.dialogo(),null);assert.equal(e.notice(),'Nada a fazer · Pedido já está em "Problemas".');
+ e.fx.situacaoPrev['l-3']={ja_no_alvo:false,aplicavel:false,situacao_atual_nome:'Atendido'};d.querySelector('[data-fp-aplicar-situacao]').click();await settle();
+ assert.equal(e.notice(),'Fora do fluxo · A regra é "Em andamento → Problemas", mas o pedido está em "Atendido". Nada a fazer.');assert.equal(d.querySelector('tr[data-fp-row="l-3"] .fp-situacao').textContent,'Atendido');
+ e.fx.situacaoPrev['l-3']={ja_no_alvo:false,override_humano:true,situacao_atual_nome:'Em andamento'};d.querySelector('[data-fp-aplicar-situacao]').click();await settle();
+ assert.match(e.dialogo().textContent,/O robô já tinha mudado este pedido para "Problemas" e depois alguém voltou para "Em andamento"\./);await e.confirmar();
+ assert.deepEqual(mudancas(e).at(-1),['POST','/api/logistica/l-3/alterar-status-bling?forcar=true']);
+ // Recusa do servidor: o motivo por extenso.
+ e.fx.situacaoPrev['l-3']={ja_no_alvo:false,aplicavel:true,situacao_atual_nome:'Em andamento'};e.fx.situacaoResp=[409,{detail:{code:'logistica_status_atual_divergente'}}];
+ d.querySelector('[data-fp-aplicar-situacao]').click();await settle();await e.confirmar();
+ assert.equal(e.notice(),'Não foi possível alterar · O pedido não está no "Status Atual" que a regra exige — a mudança não foi aplicada para não regredir.');
+ // Mensagem no pedido: a prévia do que vai ser anotado, depois a gravação.
+ e.f.calls.length=0;d.querySelector('[data-fp-aplicar-mensagem]').click();await settle();
+ assert.match(e.dialogo().textContent,/Vai anexar nas Observações do pedido no Bling \(linha nova no topo, nada é sobrescrito\):\[02\/12\] Flex: tentativa sem entrega — chamado aberto\.\nobservação antiga/);
+ await e.confirmar();assert.deepEqual(mudancas(e),[['POST','/api/logistica/l-3/mensagem-bling/preview'],['POST','/api/logistica/l-3/mensagem-bling']]);assert.equal(e.notice(),'Mensagem anotada no pedido · 311099');
+ // Threema: confirma antes; depois diz a quantos foi (ou quem falhou).
+ e.f.calls.length=0;d.querySelector('[data-fp-threema]').click();await settle();assert.equal(mudancas(e).length,0);
+ assert.match(e.dialogo().textContent,/Enviar aviso Threema do pedido 261129H3YNSY25 \(conta barbosa · Shopee\)\?Vai para quem recebe a regra em Cadastros › Envios Threema\./);
+ await e.confirmar();assert.deepEqual(mudancas(e),[['POST','/api/logistica/l-3/enviar-threema']]);assert.equal(e.notice(),'Mensagem Threema enviada · 2 destinatário(s)');
+ e.fx.threemaResp=[200,{sent:['Eduardo'],failed:['Jesse']}];d.querySelector('[data-fp-threema]').click();await settle();await e.confirmar();assert.equal(e.notice(),'Enviado a 1, falhou 1 · Jesse');
+ // Chamado: o que a aba Chamados diz, o link para ela; no ML com a regra "Abrir chamado", o envio (irreversível) pede confirmação.
+ raio=d.querySelector('[data-fp-raio]');assert.equal(raio.querySelector('[data-fp-chamado-aba]').textContent,'CH-77 (aba Chamados)');
+ assert.equal(raio.querySelector('[data-fp-ver-chamados]').getAttribute('href'),'/chamados?search=311099');assert.equal(raio.querySelector('[data-fp-ver-chamados]').target,'_blank');assert.equal(raio.querySelector('[data-fp-chamado-ml]'),null);
+ d.querySelector('[data-fp-menu="mostrar"]').click();await settle();await (async()=>{const r=[...d.querySelectorAll('[data-fp-menu-box="mostrar"] input')].find(i=>i.value==='tudo');r.checked=true;e.change(r);await settle();})();
+ raio=await abrir('l-6');
+ assert.match(raio.querySelector('[data-fp-chamado-auto]').textContent,/^Pedido sem reclamação aberta pelo comprador — só dá para abrir chamado no painel do Mercado Livre\. \(robô tentou .*\)$/);
+ e.f.calls.length=0;raio.querySelector('[data-fp-chamado-ml]').click();await settle();assert.match(e.dialogo().textContent,/abre a mediação do Mercado Livre nesta reclamação \(o ML entra como mediador — ação irreversível\)/);
+ await e.confirmar(false);assert.equal(mudancas(e).length,0);
+ d.querySelector('[data-fp-chamado-ml]').click();await settle();await e.confirmar();assert.deepEqual(mudancas(e),[['POST','/api/logistica/l-6/enviar-chamado']]);
+ assert.equal(e.notice(),'Chamado enviado ao Mercado Livre · 307500');assert.match(d.querySelector('[data-fp-raio]').textContent,/Protocolo: ML-5001/);
+ // A observação do caso aparece no Raio-X.
+ raio=await abrir('l-2');assert.deepEqual([...raio.querySelectorAll('.fp-secao h4')].map(h=>h.textContent).at(-1),'Observação');assert.match(raio.textContent,/Cliente pediu para entregar à tarde\./);
+ // Quem só vê: nenhum botão que grava (a transportadora e o Excel continuam).
+ const so=await setup({aba:'pedidos',podeAgir:false});so.d.querySelector('tr[data-fp-row="l-3"]').children[4].click();await settle();
+ for(const sel of ['[data-fp-regra-botoes]','[data-fp-nao-entregue]','[data-fp-chamado-ml]','[data-fp-editar]','[data-fp-motor]'])assert.equal(so.d.querySelector(sel),null,sel);
+ assert.ok(so.d.querySelector('[data-fp-raio-tracken] [data-fp-tracken-um]'));assert.ok(so.d.querySelector('[data-fp-tracken-todos]'));assert.ok(so.d.querySelector('[data-fp-excel]'));assert.ok(so.d.querySelector('#fp-bar [data-fp-atualizar]'));
+});
+
+test('Pedidos Flex · "Atualizar" runs Logística\'s engine after a confirmation and follows the job; Excel sends the rows on the screen with Logística\'s columns; "Editar caso" changes or removes the case through DaVinci',async()=>{
+ const e=await setup({aba:'pedidos'}),d=e.d;
+ // Atualizar: confirma (diz que é o painel todo e que aplica a situação); cancelar não chama nada.
+ d.querySelector('[data-fp-motor]').click();await settle();
+ assert.match(e.dialogo().textContent,/Vai reler na plataforma o status dos pedidos pendentes do painel da Logística \(todas as abas, não só o Flex\) e aplicar no Bling a mudança de situação dos que já têm regra definida\./);
+ await e.confirmar(false);assert.equal(mudancas(e).length,0);
+ e.fx.motorStatus=[{status:'queued'},{status:'complete',resumo:{enrich_updated:2,shopee_enrich_updated:1,status_aplicados:1,cleanup:4}}];
+ d.querySelector('[data-fp-motor]').click();await settle();await e.confirmar();await wait(60);await settle(30);
+ assert.deepEqual(mudancas(e),[['POST','/api/logistica/recarregar']]);assert.equal(e.calls('/api/logistica/recarregar/job-1').length,2,'acompanha o trabalho até terminar');
+ assert.equal(e.notice(),'Atualizado · 3 pedidos com o status na plataforma atualizado · 1 mudanças de situação aplicadas no Bling · 4 pedidos finalizados removidos da lista');
+ assert.equal(d.querySelector('[data-fp-motor]').textContent,'Atualizar');assert.equal(d.querySelector('[data-fp-motor]').disabled,false);
+ e.fx.motorStatus=[{status:'failed'}];d.querySelector('[data-fp-motor]').click();await settle();await e.confirmar();await wait(40);await settle(20);assert.match(e.notice(),/^A atualização falhou no servidor/);
+ e.fx.motorResp=[403,{detail:{code:'sem_permissao'}}];d.querySelector('[data-fp-motor]').click();await settle();await e.confirmar();await settle(20);assert.equal(e.notice(),'Não foi possível atualizar · sem_permissao');e.fx.motorResp=null;
+ // Excel: as linhas que estão aparecendo (com os filtros), as colunas e o nome de arquivo da Logística.
+ e.f.calls.length=0;let baixado=null;const clique=e.w.HTMLAnchorElement.prototype.click;e.w.HTMLAnchorElement.prototype.click=function(){baixado=this.download;};
+ assert.match(d.querySelector('[data-fp-excel]').title,/^Baixa em Excel os 5 pedidos que estão aparecendo/);
+ d.querySelector('[data-fp-cartao="monitorar"]').click();await settle();d.querySelector('[data-fp-excel]').click();await settle(20);e.w.HTMLAnchorElement.prototype.click=clique;
+ const x=e.calls('/api/logistica/export.xlsx','POST')[0].body;assert.equal(x.aba,'Flex');
+ assert.deepEqual(x.colunas.map(c=>c.titulo),['Data','Pedido Bling','Pedido Marketplace','Plataforma','Produto','SKU','Conta','Cliente','Status Plataforma','Status desde','Rastreio','Devolução (volta)','Divergência','Status Bling','Chamado']);
+ assert.deepEqual(x.colunas.map(c=>c.tipo),['data',...Array(14).fill('texto')]);assert.deepEqual(x.linhas.map(l=>l[1]),['311439','311099','309220']);
+ const l3=x.linhas[1];assert.equal(l3[3],'Shopee · Flex');assert.equal(l3[4],'Uranyx WP53S 16.128 - Preto ×2');assert.equal(l3[5],'dg105.sp');assert.equal(l3[7],'Cliente Três');assert.equal(l3[8],'Aguardando confirmação');assert.match(l3[9],/^\d\d\/\d\d\/\d{4},? \d\d:\d\d/);assert.equal(l3[14],'CH-77 (aba Chamados)');
+ assert.match(x.linhas[2][11],/^BR261116VOLTA — Objeto não localizado no fluxo postal \(/);assert.equal(x.linhas[0][12],'A plataforma diz devolução e a transportadora ainda não coletou');
+ assert.match(baixado,/^logistica_flex_\d{4}-\d\d-\d\d\.xlsx$/);
+ e.fx.excelResp=[500,{}];d.querySelector('[data-fp-excel]').click();await settle(20);assert.equal(e.notice(),'Não foi possível gerar o Excel · erro 500');e.fx.excelResp=null;
+ d.querySelector('[data-fp-cartao="monitorar"]').click();await settle();
+ // Editar caso (do Raio-X): os campos do caso, o status na plataforma campo a campo, os candidatos de situação.
+ d.querySelector('tr[data-fp-row="l-3"]').children[4].click();await settle();e.f.calls.length=0;
+ d.querySelector('[data-fp-raio] [data-fp-editar]').click();await settle(20);
+ let j=janela(e,'fp-editar');assert.equal(j.querySelector('h2').textContent,'Editar caso · 311099');
+ assert.deepEqual(e.f.calls.filter(c=>/opcoes|sugestao/.test(c.path)).map(c=>[c.method,c.path,c.body]),[['GET','/api/logistica/opcoes',null],['POST','/api/logistica/sugestao',{meli_status:{order_status:'Aguardando confirmação'}}]]);
+ const campo=k=>j.querySelector(`[data-fp-ed="${k}"]`);
+ assert.deepEqual(['pedido_bling','pedido_marketplace','plataforma','conta','rastreio','chamado','status_bling'].map(k=>campo(k).value),['311099','261129H3YNSY25','Shopee','barbosa','BR261129XPTO','','Em andamento']);
+ assert.deepEqual([...j.querySelectorAll('[data-fp-ed-status]')].map(s=>[s.dataset.fpEdStatus,s.value]),[['status',''],['ship_status',''],['order_status','Aguardando confirmação']]);
+ assert.deepEqual([...j.querySelectorAll('[data-fp-ed-candidato]')].map(b=>b.textContent),['Em andamento (40)']);
+ // Mudar o status pede a sugestão de novo; o candidato clicado vira a situação.
+ const envio=j.querySelector('[data-fp-ed-status="ship_status"]');envio.value='Não entregue';e.change(envio);await wait(300);await settle();
+ assert.deepEqual([...j.querySelectorAll('[data-fp-ed-candidato]')].map(b=>b.textContent),['Problemas (12)','Em andamento (3)']);
+ j.querySelector('[data-fp-ed-candidato="Problemas"]').click();assert.equal(campo('status_bling').value,'Problemas');assert.ok(j.querySelector('[data-fp-ed-candidato="Problemas"]').classList.contains('is-on'));
+ campo('chamado').value=' CH-900 ';campo('observacao').value='Combinado com o cliente.';campo('rastreio').value='';
+ // Recusa: a janela fica com o erro. Depois grava só o que o formulário tem (vazio vira nulo) e relê a lista.
+ e.fx.salvarResp=[422,{detail:{code:'data_invalida'}}];j.querySelector('[data-fp-ed-salvar]').click();await settle();assert.equal(j.querySelector('[data-fp-ed-erro]').textContent,'data_invalida');assert.ok(janela(e,'fp-editar'));
+ e.fx.salvarResp=null;j.querySelector('[data-fp-ed-salvar]').click();await settle(20);
+ const salvo=e.calls('/api/logistica/l-3','PATCH').at(-1).body;
+ assert.deepEqual(salvo,{data:e.fx.casos[2].data,pedido_bling:'311099',pedido_marketplace:'261129H3YNSY25',plataforma:'Shopee',conta:'barbosa',meli_status:{ship_status:'Não entregue',order_status:'Aguardando confirmação'},rastreio:null,localizacao:null,status_bling:'Problemas',chamado:'CH-900',observacao:'Combinado com o cliente.'});
+ assert.equal(janela(e,'fp-editar'),null);assert.equal(e.notice(),'Caso salvo · 311099');assert.match(d.querySelector('[data-fp-raio]').textContent,/Protocolo: CH-900/);assert.match(d.querySelector('[data-fp-raio]').textContent,/Combinado com o cliente\./);
+ // Remover: confirma antes; o caso sai da lista e o Raio-X fecha.
+ d.querySelector('[data-fp-raio] [data-fp-editar]').click();await settle(20);j=janela(e,'fp-editar');
+ j.querySelector('[data-fp-ed-remover]').click();await settle();assert.match(e.dialogo().textContent,/Remover este caso\?O pedido 311099 sai do painel da Logística e desta lista\./);await e.confirmar(false);assert.equal(e.calls('/api/logistica/l-3','DELETE').length,0);
+ j.querySelector('[data-fp-ed-remover]').click();await settle();await e.confirmar();await settle(20);
+ assert.equal(e.calls('/api/logistica/l-3','DELETE').length,1);assert.equal(janela(e,'fp-editar'),null);assert.equal(d.querySelector('tr[data-fp-row="l-3"]'),null);assert.match(d.querySelector('[data-fp-raio]').textContent,/^Raio-XClique num pedido/);
+ // O caso com pacote de volta mostra a devolução (só leitura) e chama o rastreio de "ida".
+ d.querySelector('tr[data-fp-row="l-4"]').children[4].click();await settle();d.querySelector('[data-fp-raio] [data-fp-editar]').click();await settle(20);j=janela(e,'fp-editar');
+ assert.match(j.querySelector('[data-fp-ed-volta]').textContent,/^Devolução \(pacote de volta\)Objeto não localizado no fluxo postalCódigo da volta: BR261116VOLTA · último evento em .*Ocorrência grave/);assert.match(j.textContent,/Rastreio \(ida\)/);
+});
+

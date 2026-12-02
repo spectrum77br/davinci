@@ -20,11 +20,9 @@
 //             regra, transportadora com o histórico, chamado)
 //   embaixo   o quadro "Pedidos Flex sem peça em <cidade>", com "Estoque acertado"
 //
-// AINDA SÓ NA LOGÍSTICA (não trazidos nesta etapa; a lista completa está em PENDENCIAS T38): o "Atualizar"
-// de lá, que roda o motor (relê o status de todos os pedidos pendentes e aplica a situação pela regra); a
-// consulta da transportadora (quem consulta o TRACKen é o navegador, e esta tela não pode chamar outro
-// site); "Não conseguiu entregar"; aplicar a situação e a mensagem pela regra; aviso no Threema; Informar;
-// novo caso e editar o caso; o Excel. Aqui o "Atualizar" só relê a lista.
+// AS AÇÕES (o motor do "Atualizar", a consulta da transportadora, "Não conseguiu entregar", aplicar a
+// situação e a mensagem pela regra, Threema, chamado ao ML, editar o caso e o Excel) estão em
+// flex-pedidos-acoes.js. Só a Logística tem "novo caso" e "Informar", que não são do Flex.
 
 const FP_POR_PAGINA=50,FP_PARADO_DIAS=3;
 const FP_FILTRO_PADRAO={plataforma:'',conta:'',mostrar:'acompanhar',situacao:'',de:'',ate:'',busca:''};
@@ -110,10 +108,12 @@ async function fpCarregarAvisos(){
 const fpCarregarTudo=()=>Promise.all([fpCarregar(),fpCarregarAvisos()]);
 function fpEnsure(){
  if(!fpPedida){fpPedida=true;fpCarregarTudo();}
+ // A transportadora: ao abrir a vista (e ao voltar a ela) e de 30 em 30 min.
+ if(!fpTimer&&typeof fpTkEnsure==='function')fpTkEnsure();
  if(!fpTimer)fpTimer=setInterval(()=>{
   if(!flexOnTab()||flexSub!=='pedidos'){clearInterval(fpTimer);fpTimer=null;return;}
   if(typeof document!=='undefined'&&document.visibilityState&&document.visibilityState!=='visible')return;
-  if(fpLoading||fpAtualizando.size||fpAcertando.size||fpMenu||document.getElementById('fx-confirma'))return;
+  if(fpLoading||fpAtualizando.size||fpAcertando.size||fpFazendo.size||fpMotor||fpMenu||document.querySelector('#fx-confirma,#fp-nao-entregue,#fp-editar'))return;
   fpCarregarTudo();
  },60000);
 }
@@ -134,7 +134,7 @@ const fpStatusLinhas=c=>(c.status_detalhe||[]).map((l,i)=>[l,i]).sort((a,b)=>(a[
 const fpProdutoTitulo=c=>(c.produtos||[]).map(p=>`${p.nome||'—'}${p.quantidade&&p.quantidade>1?` ×${p.quantidade}`:''}${p.sku?` (${p.sku})`:''}`).join('\n');
 function fpTrackenTitulo(c){
  const t=c.tracken;
- if(!t)return 'Ainda não consultado na transportadora (a aba Flex da Logística consulta ao abrir e de 30 em 30 min)';
+ if(!t)return 'Ainda não consultado na transportadora (esta vista consulta ao abrir e de 30 em 30 min)';
  if(!t.achado)return `${t.erro||'A transportadora ainda não tem este pedido'}${t.lido_em?` — conferido ${fxDataHora(t.lido_em)}`:''}`;
  return [`Remessa ${t.remessa||'—'} · ${t.status||''}`,...(t.historico||[]).map(e=>`${e.em?fxDataHora(e.em):'—'} · ${e.descricao||''}${e.observacao?` (${e.observacao})`:''}`),t.lido_em?`conferido ${fxDataHora(t.lido_em)}`:''].filter(Boolean).join('\n');
 }
@@ -190,7 +190,7 @@ function fpBarra(total){
   +fpMenuUnico('situacao','Situação',[['','Todas'],...situacoes.map(s=>[s||'(sem)',s||'sem situação'])],fpF.situacao);
  fxMenu=antes;
  const limpar=fpFiltrosAtivos()?'<button type="button" class="lst-link fx-limpar" data-fp-limpar>limpar</button>':'';
- return `<form id="fp-bar" class="catalog-bar fx-bar" role="search" data-fp-bar><label class="catalog-bar-search">${catalogBarIcons.search}<input name="query" data-fp-busca data-fx-focus="fp-busca" value="${esc(fpBusca)}" maxlength="120" placeholder="Buscar pedido, produto, SKU, conta, rastreio..." aria-label="Buscar pedido, produto, SKU, conta ou rastreio" autocomplete="off"></label>${filtros}${fpDataMenu()}${limpar}<button type="button" class="catalog-bar-button catalog-bar-primary" data-fp-atualizar ${fpLoading?'disabled':''} title="Relê a lista (a tela também se atualiza sozinha a cada minuto)">${catalogBarIcons.refresh}Atualizar</button><div class="catalog-bar-end"><span class="catalog-bar-count" data-fp-count>${qty(total)} de ${qty(fpRows.length)} pedidos</span></div></form>`;
+ return `<form id="fp-bar" class="catalog-bar fx-bar" role="search" data-fp-bar><label class="catalog-bar-search">${catalogBarIcons.search}<input name="query" data-fp-busca data-fx-focus="fp-busca" value="${esc(fpBusca)}" maxlength="120" placeholder="Buscar pedido, produto, SKU, conta, rastreio..." aria-label="Buscar pedido, produto, SKU, conta ou rastreio" autocomplete="off"></label>${filtros}${fpDataMenu()}${limpar}<button type="button" class="catalog-bar-button catalog-bar-primary" ${fxPodeAgir()?'data-fp-motor':'data-fp-atualizar'} ${fpLoading||fpMotor?'disabled':''} title="${fxPodeAgir()?'Relê as plataformas, aplica a situação pela regra e recarrega a lista (pede confirmação; a tela também se atualiza sozinha a cada minuto)':'Relê a lista (a tela também se atualiza sozinha a cada minuto)'}">${catalogBarIcons.refresh}${fpMotor?'Atualizando…':'Atualizar'}</button>${fpBarraAcoes(total)}<div class="catalog-bar-end"><span class="catalog-bar-count" data-fp-count>${qty(total)} de ${qty(fpRows.length)} pedidos</span></div></form>`;
 }
 function fpCartoesHtml(){
  const base=fpBase().filter(fpNaSituacao),n=k=>base.filter(c=>fpNoCartao(c,k)).length;
@@ -220,7 +220,7 @@ function fpLinha(c){
  const skus=produtos.length?produtos.slice(0,3).map(p=>`<span class="fp-item pv-mono">${esc(p.sku||'—')}</span>`).join(''):'<span class="fx-cinza-texto">—</span>';
  const nomes=produtos.length?produtos.slice(0,3).map(p=>`<span class="fp-item fp-duas-linhas">${esc(p.nome||'—')}${p.quantidade&&p.quantidade>1?` <strong>×${qty(p.quantidade)}</strong>`:''}</span>`).join('')+(produtos.length>3?`<span class="fx-menor">+${produtos.length-3} item(ns)</span>`:''):'<span class="fx-cinza-texto">—</span>';
  const status=`<td class="fp-status"${fxTip(fpStatusLinhas(c).map(l=>`${l.quando?`${l.aprox?'~':''}${l.quando} · `:''}${l.rotulo}: ${l.valor}`).join('\n')||chave)}><span class="fp-status-texto">${esc(chave||'—')}${chave?fpCopiar(chave,'o status (a chave da aba Status)'):''}${fpPodeAtualizar(c)?`<button type="button" class="fp-copiar" data-fp-atualizar-status="${esc(c.id)}" ${ocupado?'disabled':''} title="Consulta a plataforma agora e atualiza o status deste pedido" aria-label="Atualizar o status">${lucide(12,'<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>')}</button>`:''}</span>${fpStatusDesde(c)?`<span class="fx-menor">${esc(fpStatusDesde(c))}</span>`:''}</td>`;
- const chamado=`<td class="fx-centro">${sit?fxChip(sit,sit==='Aberto'?'azul':'cinza'):fpProblemaSemChamado(c)?'':'<span class="fx-cinza-texto">—</span>'}${fpProblemaSemChamado(c)?'<span class="fp-sem-chamado" title="Situação Problemas e nenhum chamado aberto: ninguém está olhando este pedido">sem chamado aberto</span>':''}</td>`;
+ const chamado=`<td class="fx-centro">${sit?fxChip(sit,sit==='Aberto'?'azul':'cinza'):fpProblemaSemChamado(c)?'':'<span class="fx-cinza-texto">—</span>'}${fpProblemaSemChamado(c)?'<span class="fp-sem-chamado" title="Situação Problemas e nenhum chamado aberto: ninguém está olhando este pedido">sem chamado aberto</span>':''}${fpNaoEntregouLinha(c)}</td>`;
  const regra=`<td class="fx-centro">${atencao?fxChip('sem regra Flex','ambar'):c.acao_monitorar?fxChip('monitorar','azul'):'<span class="fx-cinza-texto">—</span>'}</td>`;
  return `<tr data-fp-row="${esc(c.id)}"${cls?` class="${cls}"`:''}${atencao?' title="Pedido Flex sem regra na aba Status para esta combinação"':''}><td class="fx-centro fx-cinza-texto"${fxTip(fpDia(c.data))}>${esc(fpDia(c.data).slice(0,5))}</td><td class="fx-centro pv-mono fp-forte">${esc(c.pedido_bling||'—')}</td>`
   +`<td class="fx-centro pv-mono fp-plataforma-numero"${fxTip(c.pedido_marketplace)}>${c.pedido_marketplace?`<span>${esc(c.pedido_marketplace)}</span>${fpCopiar(c.pedido_marketplace,'o número do pedido na plataforma')}`:'—'}</td>`
@@ -266,15 +266,16 @@ function fpRaioHtml(){
   +(fpPodeAtualizar(c)?`<div class="fp-botoes"><button type="button" class="fx-botao" data-fp-atualizar-status="${esc(c.id)}" ${fpAtualizando.has(c.id)?'disabled':''}>${fpAtualizando.has(c.id)?'Consultando…':'Atualizar status'}</button></div>`:''));
  const envio=secao('Envio',(volta?`<div class="${c.volta_grave?'fx-vermelho-texto is-forte':''}"${fxTip(fpVoltaTitulo(c))}>Devolução: ${esc(fpVoltaTitulo(c))}</div>`:'')+campo(volta?'Rastreio (ida):':'Rastreio:',c.rastreio?`<span class="pv-mono">${esc(c.rastreio)}</span>${fpCopiar(c.rastreio,'o rastreio')}`:'—')
   +(fpCepAviso(c)?`<p class="fx-ambar-texto"${fxTip(fpCepTitulo(c))}>${esc(fpCepAviso(c))}</p>`:'')+(c.envio_tipo?campo('Tipo de envio na plataforma:',esc(c.envio_tipo)):''));
- const regra=fpPrecisaAtencao(c)?'<strong class="fx-ambar-texto">nenhuma</strong> — pedido Flex: falta a regra desta combinação; decidir na aba Status.':(c.acao_resumo||[]).length?esc(c.acao_resumo.join(' · ')):'—';
- const situacao=secao('Situação',`<span class="fp-situacao fp-${fpSituacaoCor(c.status_bling)}">${esc(c.status_bling||'sem situação')}</span>${c.divergencia?`<p class="fx-ambar-texto">Divergência: ${esc(c.divergencia)}</p>`:''}${campo('Regra da aba Status:',`${regra}${c.acao_monitorar?` ${fxChip('monitorar','azul')}`:''}`)}`);
+ const regra=fpPrecisaAtencao(c)?'<strong class="fx-ambar-texto">nenhuma</strong> — pedido Flex: falta a regra desta combinação; decidir na aba Status.':(c.acao_resumo||[]).length?esc(c.acao_resumo.map(fpRegraTexto).join(' · ')):'—';
+ const situacao=secao('Situação',`<span class="fp-situacao fp-${fpSituacaoCor(c.status_bling)}">${esc(c.status_bling||'sem situação')}</span>${c.divergencia?`<p class="fx-ambar-texto">Divergência: ${esc(c.divergencia)}</p>`:''}${campo('Regra da aba Status:',`${regra}${c.acao_monitorar?` ${fxChip('monitorar','azul')}`:''}`)}${fpRegraBotoes(c)}`);
  let tr;
  if(t?.achado)tr=`<div><strong class="${t.entregue_em?'fx-verde-texto':t.problema?'fx-vermelho-texto':''}">${esc(t.status||'—')}</strong> <span class="fx-cinza-texto">· remessa ${esc(t.remessa||'—')}</span></div>${t.previsao?`<div class="fx-cinza-texto">Previsão: ${esc(fpDia(t.previsao)||fxDataHora(t.previsao))}</div>`:''}${t.entregue_em?`<div class="fx-verde-texto">Entregue ${esc(fxDataHora(t.entregue_em))}${t.recebedor?` · recebido por ${esc(t.recebedor)}`:''}</div>`:''}${t.observacao?`<div class="fx-cinza-texto">Observação da entrega: ${esc(t.observacao)}</div>`:''}${t.tentativas?`<div class="fx-vermelho-texto is-forte">${qty(t.tentativas)} tentativa(s) sem entrega</div>`:''}<ol class="fp-historico">${[...(t.historico||[])].reverse().map(e=>`<li><span class="fx-cinza-texto">${esc(e.em?fxDataHora(e.em):'—')}</span> · ${esc(e.descricao||'')}${e.observacao?` <span class="fx-cinza-texto">(${esc(e.observacao)})</span>`:''}</li>`).join('')}</ol>`;
- else tr=`<div class="fx-cinza-texto">${t?esc(t.erro||'A transportadora ainda não tem este pedido.'):'Ainda não consultado — a consulta da transportadora é feita pela aba Flex da Logística (ao abrir e de 30 em 30 min).'}</div>`;
- const tracken=secao('Transportadora do Flex (TRACKen)',tr+(t?.lido_em?`<p class="fx-nota">conferido ${esc(fxDataHora(t.lido_em))}</p>`:''),'data-fp-raio-tracken');
+ else tr=`<div class="fx-cinza-texto">${t?esc(t.erro||'A transportadora ainda não tem este pedido.'):'Ainda não consultado — esta vista consulta ao abrir e de 30 em 30 min, ou clique em Atualizar.'}</div>`;
+ const tracken=secao('Transportadora do Flex (TRACKen)',tr+(t?.lido_em?`<p class="fx-nota">conferido ${esc(fxDataHora(t.lido_em))}</p>`:'')+fpTrackenBotoes(c),'data-fp-raio-tracken');
  const protocolo=String(c.chamado||c.chamado_aba?.chamado||'').trim(),sit=fpSituacaoChamado(c);
- const chamado=secao('Chamado',protocolo||c.chamado_aba?`${campo('Protocolo:',protocolo?`<span class="pv-mono">${esc(protocolo)}</span>${fpCopiar(protocolo,'o protocolo')}`:'—')}${sit?campo('Estado:',fxChip(sit,sit==='Aberto'?'azul':'cinza')):''}`:fpProblemaSemChamado(c)?'<span class="fp-sem-chamado">sem chamado aberto</span>':'<span class="fx-cinza-texto">—</span>');
- return fxCaixa(`Raio-X · ${esc(c.pedido_bling||c.pedido_marketplace||'pedido')}<button type="button" class="fp-fechar" data-fp-raio-fechar title="Fechar o Raio-X" aria-label="Fechar o Raio-X">×</button>`,`<div class="fp-raio">${topo}${produtos}${status}${envio}${situacao}${tracken}${chamado}</div>`,'data-fp-raio');
+ const chamado=secao('Chamado',(protocolo||c.chamado_aba?`${campo('Protocolo:',protocolo?`<span class="pv-mono">${esc(protocolo)}</span>${fpCopiar(protocolo,'o protocolo')}`:'—')}${sit?campo('Estado:',fxChip(sit,sit==='Aberto'?'azul':'cinza')):''}`:fpProblemaSemChamado(c)?'<span class="fp-sem-chamado">sem chamado aberto</span>':'<span class="fx-cinza-texto">sem chamado</span>')+(fpChamadoAbaTexto(c)?`<p class="fx-nota" data-fp-chamado-aba>${esc(fpChamadoAbaTexto(c))}</p>`:'')+(fpChamadoAutoAviso(c)?`<p class="${c.chamado_auto_erro==='encaminhado_ao_robo'?'fx-ambar-texto':'fx-vermelho-texto'}" data-fp-chamado-auto>${esc(fpChamadoAutoAviso(c))}</p>`:'')+fpChamadoBotoes(c),'data-fp-raio-chamado');
+ const observacao=c.observacao?secao('Observação',`<div class="fp-observacao">${esc(c.observacao)}</div>`):'',pe=fxPodeAgir()?`<div class="fp-raio-pe"><button type="button" class="fx-botao" data-fp-editar="${esc(c.id)}" title="Corrigir os dados do caso (rastreio, chamado, situação, observação) ou remover o caso">Editar caso</button></div>`:'';
+ return fxCaixa(`Raio-X · ${esc(c.pedido_bling||c.pedido_marketplace||'pedido')}<button type="button" class="fp-fechar" data-fp-raio-fechar title="Fechar o Raio-X" aria-label="Fechar o Raio-X">×</button>`,`<div class="fp-raio">${topo}${produtos}${status}${envio}${situacao}${tracken}${chamado}${observacao}</div>${pe}`,'data-fp-raio');
 }
 function fpSemPecaHtml(){
  if(!fpSemPeca.length)return '';
