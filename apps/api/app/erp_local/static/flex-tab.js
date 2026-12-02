@@ -656,8 +656,11 @@ function flexAnunciosPage(){
 // ─── A aba ───────────────────────────────────────────────────────────────────────────────────────
 function flexSubTabs(){
  const n=typeof flexPedidosContagem==='function'?flexPedidosContagem():null;
- const botao=(id,label)=>`<button type="button" role="tab" data-flex-sub="${id}" aria-selected="${flexSub===id}" class="${flexSub===id?'active':''}">${label}</button>`;
- return `<div class="reference-tabs fx-subtabs" role="tablist" aria-label="Flex">${botao('pedidos',`Pedidos Flex${n===null?'':` <span class="fx-subtab-n">${qty(n)}</span>`}`)}${botao('anuncios','Anúncios Flex')}</div>`;
+ // Ao lado de "Anúncios Flex": quantos esperam aprovação (da lista dela, se já lida; senão do resumo que a
+ // vista Pedidos Flex pediu).
+ const esperando=fxLido?Number(fxResumo.aguardando)||0:typeof fpAguardando!=='undefined'&&fpAguardando?fpAguardando:0;
+ const botao=(id,label,title='')=>`<button type="button" role="tab" data-flex-sub="${id}" aria-selected="${flexSub===id}" class="${flexSub===id?'active':''}"${fxTip(title)}>${label}</button>`;
+ return `<div class="reference-tabs fx-subtabs" role="tablist" aria-label="Flex">${botao('pedidos',`Pedidos Flex${n===null?'':` <span class="fx-subtab-n">${qty(n)}</span>`}`,'Pedidos Flex a acompanhar')}${botao('anuncios',`Anúncios Flex${esperando?` <span class="fx-subtab-n fx-subtab-espera">${qty(esperando)}</span>`:''}`,esperando?`${esperando} anúncio(s) esperando aprovação`:'')}</div>`;
 }
 function flexPage(){
  if(!flexAcesso.ok)return '<section class="native-list flex-list"><p class="fx-nota fx-pad">Carregando…</p></section>';

@@ -31,10 +31,28 @@ const ANUNCIOS=[
 ];
 const RESUMO={avaliados:24327,ligados:300,aguardando:2,desligar:1,nao_lidos:100,sem_controle:6756,com_peca:339,da_para_ter:145,conta_nao_pronta:32};
 
+// Pedidos Flex: os casos como GET /api/logistica?envio=flex devolve (schemas/logistica.LogisticaOut, só o
+// que a tela usa) e os pedidos sem peça de GET /api/flex/pedidos (FlexPedidoOut). Nomes inventados.
+const HOJE=new Date().toISOString().slice(0,10),DIA=n=>new Date(Date.now()-n*86400000).toISOString().slice(0,10);
+const caso=(id,pedido_bling,pedido_marketplace,plataforma,contaNome,o={})=>({id,data:HOJE,pedido_bling,pedido_marketplace,plataforma,conta:contaNome,cliente_nome:null,produtos:[],status_plataforma:'',status_detalhe:[],status_lido_em:HA(10),rastreio:null,localizacao:null,localizacao_at:null,rastreio_lido_em:null,status_bling:'Em andamento',divergencia:null,chamado:null,chamado_aba:null,volta_rastreio:null,volta_localizacao:null,volta_localizacao_em:null,volta_grave:false,tracken:null,cep_divergente:null,envio_flex:true,envio_tipo:'self_service',servico_envio:null,entregue_em:null,acao_match:true,acao_resumo:[],acao_monitorar:false,acao_resolvido:false,...o});
+const CASOS_FLEX=[
+ caso('l-1','311698','2000019919593776','Mercado Livre','fiore',{cliente_nome:'Cliente Um',produtos:[{nome:'Uranyx F109S 24.256 - Preto',sku:'dg017.sp',quantidade:1}],status_plataforma:'Pago | Pronto p/ envio | Etiqueta impressa',status_detalhe:[{campo:'status',rotulo:'Pagamento',valor:'Pago',em:HA(60),fonte:'plataforma'},{campo:'ship_substatus',rotulo:'Etapa do envio',valor:'Etiqueta impressa',em:HA(13),fonte:'aprox'}],status_bling:'Em digitação',tracken:{achado:false,erro:'ainda não está na transportadora',lido_em:HA(8)},rastreio:'QLKHD123456',acao_match:false}),
+ caso('l-2','311439','261130NSKXS0YW','Shopee','barbosa',{data:DIA(2),cliente_nome:'Cliente Dois',produtos:[{nome:'Uranyx Flat 3C 16.128 - Azul',sku:'dg095.sp',quantidade:1}],status_plataforma:'Devolução solicitada',status_detalhe:[{campo:'order_status',rotulo:'Pedido',valor:'Devolução solicitada',em:HA(300),fonte:'aprox'}],tracken:{achado:true,status:'PEDIDO AGUARDANDO COLETA',remessa:'R-1',ultimo_evento:'PEDIDO AGUARDANDO COLETA',ultimo_em:HA(400),entregue_em:null,tentativas:0,problema:false,previsao:null,historico:[{em:HA(400),descricao:'PEDIDO AGUARDANDO COLETA',observacao:null}],lido_em:HA(20)},acao_monitorar:true,divergencia:'A plataforma diz devolução e a transportadora ainda não coletou'}),
+ caso('l-3','311099','261129H3YNSY25','Shopee','barbosa',{data:DIA(3),cliente_nome:'Cliente Três',produtos:[{nome:'Uranyx WP53S 16.128 - Preto',sku:'dg105.sp',quantidade:2}],status_plataforma:'Aguardando confirmação',status_detalhe:[{campo:'order_status',rotulo:'Pedido',valor:'Aguardando confirmação',em:HA(1200),fonte:'plataforma'}],tracken:{achado:true,status:'EM ROTA DE ENTREGA',remessa:'R-2',ultimo_evento:'EM ROTA DE ENTREGA',ultimo_em:HA(90),entregue_em:null,tentativas:2,problema:true,previsao:HOJE,observacao:'cliente ausente',historico:[{em:HA(1300),descricao:'COLETADO',observacao:null},{em:HA(90),descricao:'EM ROTA DE ENTREGA',observacao:'2ª tentativa'}],lido_em:HA(15)},cep_divergente:{bling:'02730-000',entrega:'02731-010',nf_segura:true},rastreio:'BR261129XPTO',acao_monitorar:true,chamado_aba:{resolvido:false,chamado:'CH-77',origem:'flex'}}),
+ caso('l-4','309220','261116DM18QFVX','Shopee','mega',{data:DIA(16),cliente_nome:'Cliente Quatro',produtos:[{nome:'Uranyx Marine 1 12.128 - Preto + Fone',sku:'dg093.sp+a001.sp',quantidade:1}],status_plataforma:'Cancelado',status_detalhe:[{campo:'order_status',rotulo:'Pedido',valor:'Cancelado',em:HA(60*24*15),fonte:'plataforma'}],status_bling:'Aguardando Devolução',tracken:{achado:true,status:'DEVOLVIDO',remessa:'R-3',ultimo_evento:'DEVOLVIDO AO REMETENTE',ultimo_em:HA(60*24*10),entregue_em:null,tentativas:0,problema:true,historico:[],lido_em:HA(30)},volta_rastreio:'BR261116VOLTA',volta_localizacao:'Objeto não localizado no fluxo postal',volta_localizacao_em:HA(60*24*4),volta_grave:true,acao_monitorar:true}),
+ caso('l-5','308001','2000019900000001','Mercado Livre','atlas',{data:DIA(20),cliente_nome:'Cliente Cinco',produtos:[{nome:'Fone De Ouvido Uranyx UFF001',sku:'a001.sp',quantidade:1}],status_plataforma:'Pago | Entregue',status_bling:'Entregue',tracken:{achado:true,status:'ENTREGUE',remessa:'R-4',ultimo_evento:'ENTREGUE',ultimo_em:HA(60*24*19),entregue_em:HA(60*24*19),recebedor:'porteiro',tentativas:0,problema:false,historico:[],lido_em:HA(60*24*19)},acao_resolvido:true}),
+ caso('l-6','307500','2000019900000002','Mercado Livre','atlas',{data:DIA(25),cliente_nome:'Cliente Seis',produtos:[{nome:'Hotwav A17 Pro Max',sku:'dg054.sp',quantidade:1}],status_plataforma:'Cancelado | Não entregue',status_bling:'Problemas',acao_resolvido:true}),
+];
+const SEM_PECA=[
+ {bling_id:9001,numero:'311698',plataforma:'ml',integration_id:'c-fiore',conta:'fiore',numeroloja:'2000019919593776',envio_tipo:'self_service',prazo:new Date(Date.now()-3600000).toISOString(),detectado_em:HA(30),no_sp:false,lote:'sp',alerta:'Sem peça no .sp: dg017 tem 0 livres.',situacao:'Em digitação',skus:['dg017.ci'],acerto_pendente:false,acertado_em:null},
+ {bling_id:9002,numero:'311000',plataforma:'shopee',integration_id:'c-atv',conta:'ATV',numeroloja:'261128ABCDEF',envio_tipo:null,prazo:null,detectado_em:HA(60*30),no_sp:false,lote:'sp',alerta:null,situacao:'Em andamento',skus:['a001.ci'],acerto_pendente:true,acertado_em:null},
+];
+
 // O estado dos dublês e as rotas. `podeAgir` false = quem só vê; `acesso` false = quem não vê o Flex.
 function flexFake(opts={}){
  const st={acesso:opts.acesso!==false,podeAgir:opts.podeAgir!==false,config:plain(CONFIG),anuncios:plain(ANUNCIOS),resumo:plain(RESUMO),
-  aprovarResp:null,desligarResp:null,sincronizarResp:null,localResp:null,ajustesResp:null,anunciosResp:null,emergencia:null,emergencias:{}};
+  aprovarResp:null,desligarResp:null,sincronizarResp:null,localResp:null,ajustesResp:null,anunciosResp:null,emergencia:null,emergencias:{},
+  casos:plain(CASOS_FLEX),pedidosSemPeca:plain(SEM_PECA),casosResp:null,atualizarResp:null,acertadoResp:null};
  const n=()=>st.config.n_liga;
  const filtra=q=>st.anuncios.filter(a=>{
   if(q.get('plataforma')&&a.plataforma!==q.get('plataforma'))return false;
@@ -49,6 +67,16 @@ function flexFake(opts={}){
  st.rotas=async({u,method,body})=>{
   const reply=(status,data)=>({ok:status<400,status,headers:{get:()=>null},json:async()=>plain(data),blob:async()=>new Blob([''])});
   const p=u.pathname;
+  // Pedidos Flex: a lista da Logística (só com envio=flex) e o "Atualizar status" de um pedido.
+  if(p==='/api/logistica'&&method==='GET'){if(!st.acesso)return reply(404,{detail:'Not Found'});if(u.searchParams.get('envio')!=='flex')return reply(422,{detail:'envio'});return st.casosResp?reply(...st.casosResp):reply(200,st.casos);}
+  const at=p.match(/^\/api\/logistica\/([^/]+)\/atualizar-(meli|shopee)$/);
+  if(at&&method==='POST'){
+   if(st.atualizarResp)return reply(...st.atualizarResp);
+   const c=st.casos.find(x=>x.id===decodeURIComponent(at[1]));if(!c)return reply(404,{detail:{code:'nao_encontrado'}});
+   // A rota de verdade devolve a linha sem o que a transportadora disse.
+   Object.assign(c,{status_plataforma:st.novoStatus||c.status_plataforma,status_lido_em:new Date().toISOString()});
+   return reply(200,{...c,tracken:null,cep_divergente:null});
+  }
   if(!p.startsWith('/api/flex/'))return null;
   if(!st.acesso)return reply(404,{detail:'Not Found'});
   if(p==='/api/flex/acesso')return reply(200,{ok:true,cidade:st.config.local.cidade,lote:st.config.local.lote,pode_agir:st.podeAgir});
@@ -86,8 +114,13 @@ function flexFake(opts={}){
   if(p==='/api/flex/emergencia/ultima')return reply(200,st.emergencia);
   const e=p.match(/^\/api\/flex\/emergencia\/(\d+)$/);if(e)return reply(200,st.emergencias[e[1]]||st.emergencia);
   if(p==='/api/flex/pedidos')return reply(200,st.pedidosSemPeca||[]);
+  const ac=p.match(/^\/api\/flex\/pedidos\/(\d+)\/acertado$/);
+  if(ac&&method==='POST'){
+   if(st.acertadoResp)return reply(...st.acertadoResp);
+   st.pedidosSemPeca=st.pedidosSemPeca.filter(x=>String(x.bling_id)!==ac[1]);return reply(200,{bling_id:Number(ac[1]),acertado_em:new Date().toISOString()});
+  }
   return reply(404,{detail:'Not Found'});
  };
  return st;
 }
-module.exports={CONTAS,CONFIG,ANUNCIOS,RESUMO,flexFake,plain};
+module.exports={CONTAS,CONFIG,ANUNCIOS,RESUMO,CASOS_FLEX,SEM_PECA,flexFake,plain};

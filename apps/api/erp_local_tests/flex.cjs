@@ -30,7 +30,8 @@ async function setup(opts={}){
  w.eval(code);await settle();
  const e={dom,w,d,f,fx};
  e.calls=(p,method)=>f.calls.filter(c=>c.path===p&&(!method||c.method===method));
- e.lista=()=>e.calls('/api/flex/anuncios').map(c=>c.search.slice(1));
+ // As leituras da lista de anúncios (sem a de "limit=1", que é só o resumo pedido pela vista Pedidos Flex).
+ e.lista=()=>e.calls('/api/flex/anuncios').map(c=>c.search.slice(1)).filter(q=>q!=='limit=1');
  e.ultima=()=>Object.fromEntries(new URLSearchParams(e.lista().at(-1)));
  e.abas=()=>[...d.querySelectorAll('#products-view-tabs button')].map(b=>b.textContent);
  e.notice=()=>d.getElementById('notice').textContent;
@@ -319,4 +320,114 @@ test('Anúncios Flex for who only sees, in "só observando" and during an emerge
  fora.d.querySelector('[data-products-view="flex"]').click();await settle();fora.d.querySelector('[data-flex-sub="anuncios"]').click();await settle();
  assert.match(fora.d.querySelector('.lst-erro').textContent,/erro 503 Tentar de novo/);fora.fx.anunciosResp=null;
  fora.d.querySelector('.lst-erro [data-fx-atualizar]').click();await settle();assert.equal(fora.d.querySelector('.lst-erro'),null);assert.equal(fora.d.querySelectorAll('tr[data-fx-row]').length,9);
+});
+
+test('Pedidos Flex reads Logística\'s Flex cases and draws them in the Produtos 2 pattern: bar, the "sem peça" warning, cards, situation labels, the twelve columns, Onde agir hoje, the Raio-X of the clicked order and the "sem peça" board',async()=>{
+ const e=await setup({aba:'pedidos'}),d=e.d,linha=id=>d.querySelector(`tr[data-fp-row="${id}"]`),cel=id=>[...linha(id).children].slice(0,-1).map(td=>td.textContent.replace(/\s+/g,' ').trim());
+ // Leituras: a lista da Logística só com envio=flex, os pedidos sem peça e o resumo dos anúncios (a contagem da outra vista).
+ assert.deepEqual(e.calls('/api/logistica').map(c=>[c.method,c.search,c.credentials]),[['GET','?envio=flex','same-origin']]);
+ assert.deepEqual(e.calls('/api/flex/pedidos').map(c=>c.search),['?so_alerta=true&abertos=true']);assert.deepEqual(e.calls('/api/flex/anuncios').map(c=>c.search),['?limit=1']);
+ assert.deepEqual([...d.querySelectorAll('.fx-subtabs button')].map(b=>b.textContent.replace(/\s+/g,' ').trim()),['Pedidos Flex 5','Anúncios Flex 2']);
+ // Barra: busca, quatro menus e a Data, Atualizar e a contagem (de fábrica: só os a acompanhar).
+ const bar=d.getElementById('fp-bar');
+ assert.equal(bar.querySelector('[data-fp-busca]').placeholder,'Buscar pedido, produto, SKU, conta, rastreio...');
+ assert.deepEqual([...bar.querySelectorAll('[data-fp-menu]')].map(b=>b.textContent.trim()),['Plataforma','Conta','Mostrar: a acompanhar','Situação','Data']);
+ assert.equal(bar.querySelector('[data-fp-count]').textContent,'5 de 6 pedidos');assert.ok(bar.querySelector('[data-fp-atualizar]').classList.contains('catalog-bar-primary'));
+ assert.equal(d.querySelector('[data-fp-ir-sem-peca]').textContent,'2 pedido(s) Flex sem peça em São Bernardo do Campo');
+ // Cartões e etiquetas da situação.
+ assert.deepEqual([...d.querySelectorAll('.fx-cartoes [data-fp-cartao]')].map(c=>[c.querySelector('.fx-cartao-nome').textContent,c.querySelector('.fx-cartao-n').textContent,c.classList.contains('is-on')]),
+  [['A acompanhar','5',true],['Sem regra (decidir)','1',false],['Monitorar','3',false],['Problemas','1',false],['Com chamado','1',false]]);
+ assert.deepEqual([...d.querySelectorAll('[data-fp-situacao]')].map(b=>b.textContent.trim()),['2 Em andamento','1 Em digitação','1 Aguardando Devolução','1 Problemas']);
+ // Lista: as doze colunas; o entregue e resolvido (308001) fica escondido em "A acompanhar"; o Problemas sem chamado aparece.
+ assert.deepEqual([...d.querySelectorAll('table.fp-grid thead th:not(.pv-resto)')].map(th=>th.textContent),['Data','Pedido','Nº na plataforma','Conta','Cliente','SKU','Produto','Status','Situação','Transportadora','Chamado','Regra']);
+ assert.deepEqual([...d.querySelectorAll('tr[data-fp-row]')].map(tr=>tr.dataset.fpRow),['l-1','l-2','l-3','l-4','l-6']);
+ let c=cel('l-1');
+ assert.deepEqual([c[1],c[2],c[3],c[4],c[5],c[6],c[8]],['311698','2000019919593776','fioresem peça em São Bernardo do Campo','Cliente Um','dg017.sp','Uranyx F109S 24.256 - Preto','Em digitação']);
+ assert.match(c[7],/^Pago \| Pronto p\/ envio \| Etiqueta impressadesde ~\d\d\/\d\d \d\d:\d\d · há 13 min$/);assert.equal(c[9],'ainda não está na transportadoraQLKHD123456');assert.equal(c[11],'sem regra Flex');
+ assert.ok(linha('l-1').classList.contains('is-atencao'),'sem regra: a linha em vermelho');assert.match(linha('l-1').querySelector('.fp-sem-peca').title,/Sem peça no \.sp/);
+ assert.deepEqual([...linha('l-1').querySelectorAll('[data-copy]')].map(b=>b.dataset.copy),['2000019919593776','Pago | Pronto p/ envio | Etiqueta impressa','QLKHD123456']);
+ c=cel('l-3');assert.equal(c[6],'Uranyx WP53S 16.128 - Preto ×2');assert.equal(c[10],'Aberto');assert.equal(c[11],'monitorar');
+ assert.match(c[9],/^EM ROTA DE ENTREGAEM ROTA DE ENTREGA · .*2 tentativa\(s\)CEP do pedido diferente do da entrega \(pedido 02730-000 · entrega 02731-010\)BR261129XPTO$/);
+ assert.match(linha('l-3').querySelector('[data-fp-cep]').title,/A NF automática do DaVinci segura este pedido/);assert.match(linha('l-3').querySelector('[data-fp-tracken]').title,/^Remessa R-2 · EM ROTA DE ENTREGA\n.* · COLETADO\n.*\(2ª tentativa\)/);
+ assert.match(cel('l-4')[9],/DEVOLVIDO.*Devolução: Objeto não localizado no fluxo postal$/);assert.equal(cel('l-6')[10],'sem chamado aberto');assert.equal(cel('l-6')[8],'Problemas');
+ assert.doesNotMatch(d.querySelector('.flex-list').textContent,/Bling|undefined|NaN/);
+ // Onde agir hoje: o grave primeiro; "Abrir" leva ao Raio-X, "Ver" filtra.
+ assert.deepEqual([...d.querySelectorAll('[data-fp-agir]')].map(a=>[a.dataset.fpAgir,a.querySelector('strong').textContent,a.querySelector('.fx-ver').textContent]),
+  [['problemas_sem_chamado','Problemas sem chamado · 1','Ver'],['grave-l-4','309220 · Objeto não localizado no fluxo postal','Abrir'],['flex-l-1','311698 · Flex sem peça em São Bernardo do Campo','Abrir'],['sem_regra','Sem regra · 1','Ver'],['divergencia','Divergência · 1','Ver'],['monitorar','Monitorar · 3','Ver']]);
+ assert.ok(d.querySelector('[data-fp-agir="problemas_sem_chamado"]').classList.contains('is-grave'));
+ // Raio-X: de fábrica a dica; o clique na linha abre (e marca a linha); clicar de novo ou Esc fecha.
+ assert.match(d.querySelector('[data-fp-raio]').textContent,/^Raio-XClique num pedido para ver o Raio-X/);
+ linha('l-3').children[4].click();await settle();
+ const raio=d.querySelector('[data-fp-raio]');assert.match(raio.querySelector('.fx-caixa-titulo').textContent,/^Raio-X · 311099/);assert.ok(linha('l-3').classList.contains('is-open'));
+ assert.deepEqual([...raio.querySelectorAll('.fp-secao h4')].map(h=>h.textContent),['Produtos','Status na plataforma','Envio','Situação','Transportadora do Flex (TRACKen)','Chamado']);
+ assert.match(raio.querySelector('.fp-raio-topo').textContent,/^barbosa · Shopee · \d\d\/\d\d\/\d{4}Pedido na plataforma: 261129H3YNSY25Cliente: Cliente Três$/);
+ assert.match(raio.textContent,/Chave: Aguardando confirmação/);assert.match(raio.textContent,/Regra da aba Status: — monitorar/);assert.match(raio.textContent,/Protocolo: CH-77Estado: Aberto/);
+ const tk=raio.querySelector('[data-fp-raio-tracken]').textContent;assert.match(tk,/EM ROTA DE ENTREGA · remessa R-2Previsão: \d\d\/\d\d\/\d{4}Observação da entrega: cliente ausente2 tentativa\(s\) sem entrega/);
+ assert.deepEqual([...raio.querySelectorAll('.fp-historico li')].map(li=>li.textContent.replace(/^.*? · /,'')),['EM ROTA DE ENTREGA (2ª tentativa)','COLETADO'],'o histórico do mais novo para o mais antigo');
+ assert.equal(e.f.calls.filter(x=>x.method!=='GET'&&/^\/api\/(flex|logistica)/.test(x.path)).length,0,'abrir o Raio-X não chama nada');
+ e.dom.window.document.dispatchEvent(new e.w.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));await settle();assert.equal(d.querySelector('tr.is-open'),null);
+ d.querySelector('[data-fp-agir="grave-l-4"] .fx-ver').click();await settle();assert.match(d.querySelector('[data-fp-raio] .fx-caixa-titulo').textContent,/309220/);assert.match(d.querySelector('[data-fp-raio]').textContent,/Devolução: BR261116VOLTA — Objeto não localizado no fluxo postal/);
+ // Quadro "sem peça" embaixo da lista: o que falta em cada um; o número leva o pedido para a busca.
+ const quadro=d.querySelector('[data-fp-sem-peca-quadro]');assert.equal(quadro.querySelector('.fx-caixa-titulo').textContent,'Pedidos Flex sem peça em São Bernardo do Campo · 2');
+ assert.deepEqual([...quadro.querySelectorAll('thead th')].map(th=>th.textContent),['Pedido','Pedido na plataforma','Conta','SKU','Despachar até','O que falta','Ação']);
+ const s1=[...quadro.querySelectorAll('tbody tr')[0].children].map(td=>td.textContent.replace(/\s+/g,' ').trim()),s2=[...quadro.querySelectorAll('tbody tr')[1].children].map(td=>td.textContent.replace(/\s+/g,' ').trim());
+ assert.match(s1[0],/^311698visto há 30 min$/);assert.match(s1[4],/prazo vencido$/);assert.equal(s1[5],'Sem peça no .sp: dg017 tem 0 livres.');assert.equal(s1[6],'—');
+ assert.equal(s2[5],'Já saiu sem passar pelo .sp — acerte o estoque (transferência para o .sp).');assert.equal(s2[6],'Estoque acertado');
+});
+
+test('Pedidos Flex filters on the screen as Logística does (Mostrar, Plataforma, Conta, Situação, Data, busca, cards and labels) and acts only through DaVinci: Atualizar status of one order and Estoque acertado, with confirmation',async()=>{
+ const e=await setup({aba:'pedidos'}),d=e.d,ids=()=>[...d.querySelectorAll('tr[data-fp-row]')].map(tr=>tr.dataset.fpRow),conta=()=>d.querySelector('[data-fp-count]').textContent;
+ const escolher=async(key,valor)=>{if(!d.querySelector(`[data-fp-menu-box="${key}"]`))d.querySelector(`[data-fp-menu="${key}"]`).click();const r=[...d.querySelectorAll(`[data-fp-menu-box="${key}"] input`)].find(i=>i.value===valor);r.checked=true;e.change(r);await settle();};
+ const leituras=e.calls('/api/logistica').length;
+ // Mostrar: Tudo traz também o que já chegou ao fim; o primeiro cartão muda de nome.
+ await escolher('mostrar','tudo');assert.deepEqual(ids(),['l-1','l-2','l-3','l-4','l-5','l-6']);assert.equal(conta(),'6 de 6 pedidos');
+ assert.equal(d.querySelector('[data-fp-cartao="all"] .fx-cartao-nome').textContent,'Pedidos');assert.match(d.querySelector('.fx-subtitulo').textContent,/todos os pedidos/);
+ await escolher('plataforma','ml');assert.deepEqual(ids(),['l-1','l-5','l-6']);
+ assert.deepEqual([...(d.querySelector('[data-fp-menu="conta"]').click(),d.querySelectorAll('[data-fp-menu-box="conta"] label'))].map(l=>l.textContent),['Todas','atlas','barbosa','fiore','mega']);
+ await escolher('conta','atlas');assert.deepEqual(ids(),['l-5','l-6']);
+ await escolher('situacao','Problemas');assert.deepEqual(ids(),['l-6']);assert.equal(d.querySelector('[data-fp-menu="situacao"]').textContent.trim(),'Situação: Problemas');
+ assert.equal(e.calls('/api/logistica').length,leituras,'os filtros são na tela: nada é lido de novo');
+ d.querySelector('[data-fp-limpar]').click();await settle();assert.equal(conta(),'5 de 6 pedidos');
+ // Cartões e etiquetas filtram; clicar de novo solta; o "Ver" de Onde agir hoje liga o cartão.
+ d.querySelector('.fx-cartoes [data-fp-cartao="monitorar"]').click();await settle();assert.deepEqual(ids(),['l-2','l-3','l-4']);
+ assert.deepEqual([...d.querySelectorAll('[data-fp-situacao]')].map(b=>b.textContent.trim()),['2 Em andamento','1 Aguardando Devolução'],'as etiquetas contam dentro do cartão');
+ d.querySelector('[data-fp-situacao="Aguardando Devolução"]').click();await settle();assert.deepEqual(ids(),['l-4']);
+ d.querySelector('[data-fp-situacao="Aguardando Devolução"]').click();await settle();d.querySelector('.fx-cartoes [data-fp-cartao="monitorar"]').click();await settle();assert.equal(ids().length,5);
+ d.querySelector('[data-fp-agir="problemas_sem_chamado"] .fx-ver').click();await settle();assert.deepEqual(ids(),['l-6']);
+ d.querySelector('[data-fp-limpar]').click();await settle();
+ // Data (De/Até, pelo dia do pedido) e busca (pedido, produto, SKU, conta, rastreio, cliente).
+ d.querySelector('[data-fp-menu="data"]').click();await settle();const de=d.querySelector('[data-fp-data="de"]');de.value=new Date(Date.now()-2.5*86400000).toISOString().slice(0,10);e.change(de);await settle();
+ assert.deepEqual(ids(),['l-1','l-2']);d.querySelector('[data-fp-data-limpar]').click();await settle();assert.equal(ids().length,5);
+ e.type(d.querySelector('[data-fp-busca]'),'wp53s');await wait(300);await settle();assert.deepEqual(ids(),['l-3']);assert.equal(d.activeElement,d.querySelector('[data-fp-busca]'));
+ e.type(d.querySelector('[data-fp-busca]'),'BR261116VOLTA');await wait(300);await settle();assert.deepEqual(ids(),['l-4']);
+ // O número do quadro "sem peça" leva o pedido para a busca (em Tudo, para achar mesmo o já resolvido).
+ d.querySelector('[data-fp-buscar="311698"]').click();await settle();assert.deepEqual(ids(),['l-1']);assert.equal(d.querySelector('[data-fp-busca]').value,'311698');assert.equal(d.querySelector('[data-fp-menu="mostrar"]').textContent.trim(),'Mostrar: tudo');
+ d.querySelector('[data-fp-limpar]').click();await settle();
+ // Atualizar status de UM pedido: a rota da Logística da plataforma dele; a linha troca e o que a transportadora disse fica.
+ e.fx.novoStatus='Pago | Enviado';
+ d.querySelector('tr[data-fp-row="l-1"] [data-fp-atualizar-status]').click();await settle();
+ const mexeu=()=>e.f.calls.filter(c=>c.method==='POST'&&/^\/api\/(flex|logistica)/.test(c.path));
+ assert.deepEqual(mexeu().map(c=>[c.path,c.credentials]),[['/api/logistica/l-1/atualizar-meli','same-origin']]);
+ assert.equal(e.notice(),'Status atualizado · Pago | Pronto p/ envio | Etiqueta impressa → Pago | Enviado');assert.match(d.querySelector('tr[data-fp-row="l-1"] .fp-status-texto').textContent,/^Pago \| Enviado/);
+ assert.match(d.querySelector('tr[data-fp-row="l-1"] [data-fp-tracken]').textContent,/ainda não está na transportadora/);assert.equal(d.querySelector('[data-fp-raio] [data-fp-raio-fechar]'),null,'o botão da linha não abre o Raio-X');
+ d.querySelector('tr[data-fp-row="l-2"]').children[0].click();await settle();
+ d.querySelector('[data-fp-raio] [data-fp-atualizar-status]').click();await settle();
+ assert.equal(mexeu().at(-1).path,'/api/logistica/l-2/atualizar-shopee');assert.match(e.notice(),/^Status (atualizado|conferido)/);
+ e.fx.atualizarResp=[502,{detail:{code:'sem_acesso'}}];d.querySelector('[data-fp-raio] [data-fp-atualizar-status]').click();await settle();
+ assert.equal(e.notice(),'Não foi possível atualizar o status · Não deu para acessar a conta na plataforma (reconecte em Integrações).');
+ // Estoque acertado: pede confirmação; Cancelar não chama; confirmar marca e relê os avisos.
+ const posts=()=>e.f.calls.filter(c=>c.method==='POST'&&c.path.startsWith('/api/flex/')).map(c=>c.path);
+ d.querySelector('[data-fp-acertado="9002"]').click();await settle();
+ assert.equal(e.dialogo().querySelector('h2').textContent,'Pedido 311000: o estoque já foi acertado?');await e.confirmar(false);assert.deepEqual(posts(),[]);
+ d.querySelector('[data-fp-acertado="9002"]').click();await settle();await e.confirmar();await settle();
+ assert.deepEqual(posts(),['/api/flex/pedidos/9002/acertado']);assert.equal(e.notice(),'Estoque acertado · Pedido 311000.');
+ assert.equal(d.querySelector('[data-fp-sem-peca-quadro] .fx-caixa-titulo').textContent,'Pedidos Flex sem peça em São Bernardo do Campo · 1');assert.equal(d.querySelector('[data-fp-ir-sem-peca]').textContent,'1 pedido(s) Flex sem peça em São Bernardo do Campo');
+ // Quem só vê: sem atualizar status e sem "Estoque acertado"; a leitura é a mesma.
+ const ve=await setup({aba:'pedidos',podeAgir:false});
+ assert.equal(ve.d.querySelector('[data-fp-atualizar-status]'),null);assert.equal(ve.d.querySelector('[data-fp-acertado]'),null);assert.equal(ve.d.querySelectorAll('tr[data-fp-row]').length,5);
+ assert.deepEqual([...ve.d.querySelectorAll('[data-fp-sem-peca-quadro] thead th')].map(th=>th.textContent).at(-1),'O que falta');
+ // A lista fora do ar: avisa com "Tentar de novo", sem ficar pedindo sozinha.
+ const fora=await setup();fora.fx.casosResp=[503,{}];fora.d.querySelector('[data-products-view="flex"]').click();await settle();
+ assert.match(fora.d.querySelector('.lst-erro').textContent,/erro 503 Tentar de novo/);assert.equal(fora.calls('/api/logistica').length,1);
+ fora.fx.casosResp=null;fora.d.querySelector('.lst-erro [data-fp-atualizar]').click();await settle();assert.equal(fora.d.querySelector('.lst-erro'),null);assert.equal(fora.d.querySelectorAll('tr[data-fp-row]').length,5);
 });
