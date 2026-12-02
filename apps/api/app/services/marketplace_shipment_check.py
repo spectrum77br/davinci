@@ -1448,6 +1448,9 @@ async def _ml_resolve_pack(
 # 14"). Domingo não é dia de expedição → segunda (mesma regra de
 # `_operational_ship_date`; sábado não é pulado, feriado não entra). Envio
 # próprio (MFN sem EasyShip) e pacote que já saiu seguem com o LatestShipDate.
+# Desde 02/12/2026 (o dono) a regra tem TETO no LatestShipDate: o prazo do
+# DaVinci nunca fica depois do da Amazon (ver `_corte_dba`). A janela da
+# etiqueta (Easy Ship), quando dá para ler, continua valendo como vem.
 _AMAZON_DBA_CORTE_HORA = 14
 _AMAZON_DBA_VENDA_ATE_HORA = 11
 # Pacote agendado (etiqueta comprada) — só aí existe janela na Easy Ship.
@@ -1472,15 +1475,21 @@ def _corte_dba(latest_ship: datetime, compra: datetime | None) -> datetime:
     """Corte do DBA sem a janela da Easy Ship: 14:00 do dia da venda (venda
     até 11:00) ou do dia seguinte (venda depois das 11:00). Se a Amazon der um
     LatestShipDate mais adiante (prazo de manuseio maior), vale 14:00 desse dia.
-    Sem a hora da venda, só o dia do LatestShipDate."""
+    Sem a hora da venda, só o dia do LatestShipDate.
+
+    Teto: NUNCA depois do LatestShipDate (o dono, 02/12/2026, pedido
+    702-1486176-0865033: vendido 11:04, a Amazon pedia "envie hoje" e o
+    DaVinci mostrava "amanhã 14:00" — "isso não pode acontecer"). A regra das
+    11:00 só pode ADIANTAR o prazo da Amazon, nunca adiar: venda depois das
+    11:00 com LatestShipDate de hoje fica no LatestShipDate de hoje."""
     corte = _corte_14h(latest_ship.astimezone(_BRT).date())
     if compra is None:
-        return corte
+        return min(corte, latest_ship)
     venda = compra.astimezone(_BRT)
     dia = venda.date()
     if (venda.hour, venda.minute, venda.second) > (_AMAZON_DBA_VENDA_ATE_HORA, 0, 0):
         dia += timedelta(days=1)
-    return max(corte, _corte_14h(dia))
+    return min(max(corte, _corte_14h(dia)), latest_ship)
 
 
 async def _fim_janela_easyship(client: AmazonClient, order_id: str) -> datetime | None:

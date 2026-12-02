@@ -752,15 +752,51 @@ async def test_amazon_dba_venda_de_ontem_tambem_vale_14h(_easyship_limpo):
 
 
 @pytest.mark.asyncio
-async def test_amazon_dba_venda_depois_das_11h_vai_pra_amanha_14h(_easyship_limpo):
-    """306219 (702-1124584-2249065): vendido depois das 11:00 e a Amazon
-    manda LatestShipDate "hoje 23:59" — o corte é amanhã às 14:00."""
+async def test_amazon_dba_venda_depois_das_11h_fica_no_latest_ship(_easyship_limpo):
+    """Antes (306219, 27/10): venda depois das 11:00 ia para "amanhã 14:00"
+    mesmo com o LatestShipDate de hoje. Desde 02/12 (o dono, pedido
+    702-1486176-0865033): o prazo nunca passa do da Amazon — fica hoje 23:59."""
     from app.services import marketplace_shipment_check as m
 
     cli = _FakeAmazonDBA(_dba("PendingSchedule", compra="2026-10-27T15:00:00Z"))
     deadlines: dict[int, datetime] = {}
     await m._amazon_shipped_for(cli, _fake_pending_order("702-1"), deadlines)
-    assert deadlines == {999: datetime(2026, 10, 28, 17, 0, tzinfo=UTC)}
+    assert deadlines == {999: datetime.fromisoformat(_LATEST_2359.replace("Z", "+00:00"))}
+
+
+@pytest.mark.asyncio
+async def test_amazon_dba_pedido_311877_vendido_11h04_e_hoje(_easyship_limpo):
+    """702-1486176-0865033 (Bling 311877, kfa, 02/12/2026): vendido 11:04:05,
+    LatestShipDate 02/12 23:59:59, etiqueta PendingDropOff e Easy Ship 403.
+    A Amazon pedia "envie hoje"; o DaVinci punha 03/12 14:00."""
+    from app.services import marketplace_shipment_check as m
+
+    payload = _dba("PendingDropOff", compra="2026-12-02T14:04:05Z")
+    payload["latest_ship_date"] = "2026-12-03T02:59:59Z"
+    cli = _FakeAmazonDBA(payload, negado=True)
+    deadlines: dict[int, datetime] = {}
+    await m._amazon_shipped_for(cli, _fake_pending_order("702-1"), deadlines)
+    assert deadlines == {999: datetime(2026, 12, 3, 2, 59, 59, tzinfo=UTC)}
+
+
+@pytest.mark.asyncio
+async def test_amazon_dba_prazo_nunca_passa_do_latest_ship(_easyship_limpo):
+    """Para qualquer hora da venda e qualquer LatestShipDate, o prazo sem a
+    janela da etiqueta é <= LatestShipDate."""
+    from app.services import marketplace_shipment_check as m
+
+    latests = [
+        datetime(2026, 12, 3, 2, 59, 59, tzinfo=UTC),  # hoje 23:59
+        datetime(2026, 12, 2, 13, 0, tzinfo=UTC),  # hoje 10:00 (antes das 14:00)
+        datetime(2026, 12, 4, 2, 59, 59, tzinfo=UTC),  # amanhã 23:59
+        datetime(2026, 12, 6, 2, 59, 59, tzinfo=UTC),  # sábado 23:59
+    ]
+    for latest in latests:
+        for hora in range(0, 24):
+            compra = datetime(2026, 12, 2, hora, 7, tzinfo=UTC)
+            prazo = m._corte_dba(latest, compra)
+            assert prazo <= latest, (latest, compra, prazo)
+        assert m._corte_dba(latest, None) <= latest
 
 
 @pytest.mark.asyncio
@@ -774,12 +810,26 @@ async def test_amazon_dba_11h_em_ponto_ainda_e_hoje(_easyship_limpo):
 
 
 @pytest.mark.asyncio
-async def test_amazon_dba_sabado_depois_das_11h_vai_pra_segunda(_easyship_limpo):
-    """Domingo não é dia de expedição (mesma regra de _operational_ship_date)."""
+async def test_amazon_dba_sabado_depois_das_11h_fica_no_latest_ship(_easyship_limpo):
+    """Antes ia para segunda 14:00 (domingo não é dia de expedição). Com o teto
+    de 02/12: a Amazon pede sábado 23:59, o DaVinci não passa disso."""
     from app.services import marketplace_shipment_check as m
 
     payload = _dba("PendingSchedule", compra="2026-10-24T18:00:00Z")  # sáb 15:00
     payload["latest_ship_date"] = "2026-10-25T02:59:59Z"  # sáb 23:59
+    cli = _FakeAmazonDBA(payload)
+    deadlines: dict[int, datetime] = {}
+    await m._amazon_shipped_for(cli, _fake_pending_order("702-1"), deadlines)
+    assert deadlines == {999: datetime(2026, 10, 25, 2, 59, 59, tzinfo=UTC)}  # sáb 23:59
+
+
+@pytest.mark.asyncio
+async def test_amazon_dba_sabado_com_prazo_de_segunda_continua_segunda_14h(_easyship_limpo):
+    """A regra das 11:00 continua valendo quando a Amazon dá prazo maior."""
+    from app.services import marketplace_shipment_check as m
+
+    payload = _dba("PendingSchedule", compra="2026-10-24T18:00:00Z")  # sáb 15:00
+    payload["latest_ship_date"] = "2026-10-27T02:59:59Z"  # seg 23:59
     cli = _FakeAmazonDBA(payload)
     deadlines: dict[int, datetime] = {}
     await m._amazon_shipped_for(cli, _fake_pending_order("702-1"), deadlines)
