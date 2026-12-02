@@ -354,8 +354,7 @@ function aberto(e) {
   }
   const casos = {
     'components/CertificacoesPainel.vue': ['.selo-aviso'],
-    'pages/financeiro/consorcio.vue': ['.cell-input'],
-    'pages/importacao.vue': ['.cell-input', '.lote-value.editable', '.lote-label.border-l', '.col-quant.border-l', '.col-total.border-l', '.lote-quant-cell.border-l', '.estoque-grid tbody td', '.cot-fab-obs'],
+    // consorcio.vue e importacao.vue: a M-239/M-240 (02/12/2026) tiraram essas regras escuras.
   }
   for (const [f, seletores] of Object.entries(casos)) {
     const { descriptor } = parse(ler(f))

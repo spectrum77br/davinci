@@ -237,7 +237,7 @@ async function tailwindReal() {
   assert.ok(css.lastIndexOf('@media print') > css.lastIndexOf('[data-tema="verde"] .dark'), 'impressão depois de tudo')
 }
 
-// ═══════════════════════════════════════════════ nenhuma tela usa as classes ainda
+// ═══════════════════════════════════════════════ nenhuma tela redefine as classes comuns
 {
   const arquivos = []
   const andar = (d) => {
@@ -249,7 +249,9 @@ async function tailwindReal() {
   }
   for (const d of ['components', 'pages', 'layouts']) andar(d)
   for (const f of arquivos) {
-    assert.doesNotMatch(ler(f), /\b(abas-padrao|aba-padrao|aba-ativa|tabela-padrao|nome-tabela)\b/, `${f}: as classes novas são ligadas por outros pedidos`)
+    // 02/12/2026: a base foi junto com as telas (M-237, M-239…M-242), que ligam as classes.
+    // Fica só a garantia de que nenhuma tela as REDEFINE no próprio <style>.
+    assert.doesNotMatch([...ler(f).replace(/<!--[\s\S]*?-->/g, '').matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)].map((m) => m[1]).join('\n').replace(/\/\*[\s\S]*?\*\//g, ''), /\.(abas-padrao|aba-padrao|aba-ativa|tabela-padrao|nome-tabela)\b\s*[{,]/, `${f}: as classes comuns só no globals.css`)
   }
   // Nada mais põe `dark` no <html> nem guarda o tema no navegador.
   const codigo = [...arquivos, ...fs.readdirSync(web('composables')).map((f) => `composables/${f}`), ...fs.readdirSync(web('plugins')).map((f) => `plugins/${f}`), 'app.vue']
