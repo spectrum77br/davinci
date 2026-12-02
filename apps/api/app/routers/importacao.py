@@ -14,6 +14,24 @@ Auto-trigger: when PATCH /lotes/{id} sets `fechamento` from NULL to a
 date, the router inserts a row into import_resumo with the lote's
 saldo. The operator can also create resumo entries manually (e.g.
 devolution adjustments).
+
+M-270 (02/12/2026): os produtos vêm do Estoque (services/importacao_estoque) —
+GET /products e GET /categoria-counts criam sozinhos a linha que falta no
+departamento, trocam o código que saiu do Estoque, só tiram da resposta a
+linha que com certeza não é do departamento e trazem o que o Estoque diz dela
+(codigo_estoque, nome_estoque, cor, china, produto_modelo,
+produto_modelo_fabricante, centro_custo). O saldo do lote é previsto −
+realizado só quando há realizado (services/importacao_lote_contas).
+
+M-272 (02/12/2026): GET /lotes/resumo — os lotes de Celular, Eletro e Mala
+numa resposta só, com centro de custo, produtos, quantidade e totais; as
+contas do lote (as mesmas do _enrich_lote) ficam em
+services/importacao_lote_contas.contas_do_lote.
+
+M-271 (02/12/2026): PDFs do lote — POST /lotes/{id}/simulacao anexa o PDF da
+Simulação (na coluna que já existia, import_lotes.simulacao_pdf) e DELETE
+/lotes/{id}/simulacao-pdf e /lotes/{id}/di-pdf apagam um deles; os GET dos
+PDFs saem sem cache e listar os lotes não carrega o conteúdo deles.
 """
 from __future__ import annotations
 
@@ -31,6 +49,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, 
 from fastapi.responses import Response
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import defer
 
 from app.db import get_session
 from app.deps.auth import require_permission
@@ -78,6 +97,9 @@ from app.schemas.importacao import (
     ImportLoteItemUpsert,
     ImportLoteOut,
     ImportLotePatch,
+    ImportLoteResumoItemOut,
+    ImportLotesResumoOut,
+    ImportLotesResumoTotaisOut,
     ImportProductCotacaoPatch,
     ImportProductCreate,
     ImportProductOut,
@@ -87,7 +109,7 @@ from app.schemas.importacao import (
     ImportResumoOut,
     ImportResumoPatch,
 )
-from app.services import importacao_lote_excel
+from app.services import importacao_estoque, importacao_lote_contas, importacao_lote_excel
 from app.services.importacao_naming import generate_product_name, parse_kit_variation
 from app.services.pricing.audit import build_match_indexes, match_one_sku_to_keys
 from app.services.pricing.estoque_linha import (
@@ -313,13 +335,22 @@ async def categoria_counts(
     _u: Annotated[User, Depends(require_permission("importacao", "view"))],
 ) -> dict[str, int]:
     """Contagem de import_products por categoria — alimenta o selector
-    top-level (Mala (N) / Eletro (M) / Celular (K))."""
+    top-level (Mala (N) / Eletro (M) / Celular (K)).
+
+    M-270 (02/12/2026): conta as MESMAS linhas do GET /products — antes de
+    contar, cria as linhas que faltam nos três departamentos e troca os
+    códigos que saíram do Estoque; a linha que com certeza não é do
+    departamento não conta (services/importacao_estoque.fica_na_resposta)."""
+    vista = await importacao_estoque.vista_do_estoque(session)
+    await importacao_estoque.sincronizar_linhas(session, vista, _CATEGORIAS)
+    abertos = await importacao_estoque.com_quantidade_em_lote_aberto(session)
     rows = (await session.execute(
-        select(ImportProduct.categoria, func.count()).group_by(ImportProduct.categoria)
+        select(ImportProduct.id, ImportProduct.categoria, ImportProduct.sku)
     )).all()
     counts: dict[str, int] = dict.fromkeys(_CATEGORIAS, 0)
-    for cat, n in rows:
-        counts[cat] = int(n)
+    for row_id, cat, sku in rows:
+        if importacao_estoque.fica_na_resposta(vista, cat, sku, row_id in abertos):
+            counts[cat] = counts.get(cat, 0) + 1
     return counts
 
 
@@ -450,6 +481,13 @@ async def list_products(
     _u: Annotated[User, Depends(require_permission("importacao", "view"))],
     categoria: _CategoriaQ = "mala",
 ) -> list[ImportProductOut]:
+    # M-270 (02/12/2026): os produtos vêm do Estoque. Antes de ler as linhas,
+    # a que falta no departamento nasce sozinha e o código que saiu do
+    # Estoque é trocado (services/importacao_estoque; erro: registra e a
+    # lista sai como estava).
+    vista = await importacao_estoque.vista_do_estoque(session)
+    await importacao_estoque.sincronizar_linhas(session, vista, (categoria,))
+
     # Ordena por modelo_bling alfabético (case-insensitive) — mesma
     # convenção que GET /kit usa pra bases (commit 298b661). Antes era
     # por sku, o que em celular punha Fossibot (sku dg*) antes de Apple
@@ -467,6 +505,14 @@ async def list_products(
             )
         )
     ).scalars().all()
+    # M-270 item 4: a linha gravada só sai da resposta com certeza (nada é
+    # apagado; com quantidade em lote aberto, sempre fica). A mesma regra da
+    # contagem (GET /categoria-counts).
+    abertos = await importacao_estoque.com_quantidade_em_lote_aberto(session)
+    products = [
+        p for p in products
+        if importacao_estoque.fica_na_resposta(vista, categoria, p.sku, p.id in abertos)
+    ]
 
     # Config (tempo_reposicao + tempo_estoque) agora é por categoria
     # (migration 0132). Cada cell de reposição/saldo usa esses valores
@@ -581,12 +627,18 @@ async def list_products(
         memoria, reposicao, saldo = _compute_product_fields(
             _Effective(eff_estoque, eff_consumo, eff_media), cfg, pedidos,
         )
+        # M-270 item 6: o que o Estoque diz da linha; `cor` é a do Estoque
+        # (só na resposta — a gravada na linha continua no nome_gerado).
+        do_estoque = importacao_estoque.campos_do_estoque(
+            vista, p.sku, p.modelo_bling, p.modelo_china,
+        )
         out.append(ImportProductOut(
             id=p.id,
             categoria=p.categoria,
             fornecedor=p.fornecedor, modelo_china=p.modelo_china, cor_china=p.cor_china,
             fechamento=p.fechamento, tsa=p.tsa, modelo_bling=p.modelo_bling,
-            sku=p.sku, cor=p.cor, custo_bling=p.custo_bling,
+            sku=p.sku, custo_bling=p.custo_bling,
+            **do_estoque,
             estoque_bling=eff_estoque,
             estoque_partes=estoque_partes,
             vendas_30d=acumuladas[0],
@@ -880,6 +932,8 @@ async def delete_product(
 async def _enrich_lote(
     session: AsyncSession,
     lote: ImportLote,
+    *,
+    tem_pdfs: tuple[bool, bool] | None = None,
 ) -> ImportLoteOut:
     """Enrichment do lote pra resposta da UI. Convenções por categoria:
 
@@ -899,118 +953,84 @@ async def _enrich_lote(
         se aplica; operador digita o BRL direto por linha (migration
         0128).
 
-    `saldo` = previsto - realizado. `prazo` = (fechamento - abertura).days.
+    `saldo` = previsto - realizado, só quando há realizado: vazio ou 0 →
+    0,00 (M-270, services/importacao_lote_contas.saldo_do_lote).
+    `prazo` = (fechamento - abertura).days.
+
+    M-272 (02/12/2026): a conta saiu daqui para
+    services/importacao_lote_contas.contas_do_lote — a mesma função faz as
+    contas do GET /lotes/resumo (todos os lotes de uma vez). Aqui fica só a
+    leitura do lote: os itens com o produto numa consulta e, se o lote
+    precisar, o Adicional da aba Cotação.
+
+    M-271 (02/12/2026): `tem_pdfs` = (tem_simulacao_pdf, tem_di_pdf) já lidos
+    na consulta do lote (_lotes_sem_conteudo_pdf), para quem lista não carregar
+    o conteúdo dos PDFs (até 8 MB cada). Sem ele, o lote veio inteiro (rotas
+    de um lote só, que gravam) e os PDFs são olhados nele.
     """
-    is_celular = (lote.categoria or "").lower() == "celular"
+    itens = (await importacao_lote_contas.ler_itens_dos_lotes(session, [lote.id])).get(
+        lote.id, []
+    )
+    adicional_padrao = (
+        await importacao_lote_contas.adicional_padrao_celular(session)
+        if importacao_lote_contas.precisa_do_adicional_padrao(lote)
+        else None
+    )
+    contas = importacao_lote_contas.contas_do_lote(lote, itens, adicional_padrao)
+    if tem_pdfs is None:
+        tem_pdfs = (lote.simulacao_pdf is not None, lote.di_pdf is not None)
+    return _lote_out(
+        lote,
+        contas,
+        tem_simulacao_pdf=tem_pdfs[0],
+        tem_di_pdf=tem_pdfs[1],
+    )
 
-    # previsto: override (manual) > computed (SUM qty × custo_bling).
-    if lote.previsto_manual is not None:
-        previsto = Decimal(lote.previsto_manual)
-    else:
-        previsto_row = await session.execute(
-            select(
-                func.coalesce(
-                    func.sum(ImportLoteItem.quantidade * ImportProduct.custo_bling),
-                    0,
-                )
-            )
-            .select_from(ImportLoteItem)
-            .join(ImportProduct, ImportProduct.id == ImportLoteItem.product_id)
-            .where(ImportLoteItem.lote_id == lote.id)
-        )
-        previsto = Decimal(previsto_row.scalar() or 0)
 
-    # realizado: branch por categoria.
-    if is_celular:
-        has_formula = lote.taxa is not None and lote.frete_pct is not None
-        if has_formula:
-            # Pra celular com taxa+frete: SUM(custoBRL × qty) — params
-            # do próprio LOTE (taxa/frete_pct/adicional) e valor_usd
-            # POR LOTE (item.valor_usd; fallback pra produto.valor_usd
-            # quando item ainda não tem).
-            cot_fallback = (await session.execute(
-                select(ImportCotacaoParams).where(ImportCotacaoParams.categoria == "celular")
-            )).scalar_one_or_none()
-            cambio = Decimal(lote.taxa)
-            frete = Decimal(lote.frete_pct)
-            adic = Decimal(lote.adicional) if lote.adicional is not None else (
-                Decimal(cot_fallback.adicional) if cot_fallback else Decimal("0")
-            )
-            realizado_row = await session.execute(
-                select(
-                    ImportLoteItem.quantidade,
-                    ImportLoteItem.valor_usd,
-                    ImportProduct.valor_usd,
-                )
-                .select_from(ImportLoteItem)
-                .join(ImportProduct, ImportProduct.id == ImportLoteItem.product_id)
-                .where(ImportLoteItem.lote_id == lote.id)
-            )
-            realizado = Decimal("0")
-            for qty, item_usd, prod_usd in realizado_row.all():
-                usd = item_usd if item_usd is not None else prod_usd
-                if usd is None or qty is None or Decimal(usd) <= 0 or int(qty) <= 0:
-                    continue
-                custo_unit = Decimal(usd) * cambio * (Decimal("1") + frete) + adic
-                realizado += custo_unit * Decimal(int(qty))
-        else:
-            # Lote sem taxa/frete (i48 e similares): custo BRL é digitado
-            # manualmente por linha em item.custo_manual.
-            manual_rows = await session.execute(
-                select(ImportLoteItem.quantidade, ImportLoteItem.custo_manual)
-                .where(ImportLoteItem.lote_id == lote.id)
-            )
-            realizado = Decimal("0")
-            for qty, cm in manual_rows.all():
-                if cm is None or qty is None or int(qty) <= 0:
-                    continue
-                realizado += Decimal(cm) * Decimal(int(qty))
-        realizado = realizado.quantize(Decimal("0.01"))
-    else:
-        realizado = Decimal(lote.realizado or 0)
+def _lotes_sem_conteudo_pdf():
+    """M-271 (02/12/2026): a consulta dos lotes para LISTAR (GET /lotes, GET
+    /lote-ativo e GET /lotes/resumo): o lote sem o conteúdo dos PDFs da
+    Simulação e da DUIMP (até 8 MB cada; tocar neles dá erro), mais "tem ou
+    não tem" de cada um, lidos no banco. Cada linha: (lote, tem_simulacao_pdf,
+    tem_di_pdf)."""
+    return select(
+        ImportLote,
+        ImportLote.simulacao_pdf.is_not(None),
+        ImportLote.di_pdf.is_not(None),
+    ).options(
+        defer(ImportLote.simulacao_pdf, raiseload=True),
+        defer(ImportLote.di_pdf, raiseload=True),
+    )
 
-    saldo = previsto - realizado
-    prazo = (lote.fechamento - lote.abertura).days if lote.fechamento else None
 
-    # Migration 0138: agregados pro badge "Bling stock" no header do
-    # lote. Vale pras categorias que disparam entrada de estoque ao
-    # fechar (celular; mala desde 2026-08-03); pra eletro fica zerado.
-    # Com o commit por item no push, esses contadores avançam em tempo
-    # real — o front faz poll e mostra o progresso/aviso de conclusão.
-    stock_total = stock_sent = stock_skipped = stock_errors = 0
-    if lote.categoria in ("celular", "mala"):
-        st_rows = (await session.execute(
-            select(
-                ImportLoteItem.bling_stock_status,
-                func.count().label("c"),
-            )
-            .where(ImportLoteItem.lote_id == lote.id)
-            .group_by(ImportLoteItem.bling_stock_status)
-        )).all()
-        for status_val, cnt in st_rows:
-            stock_total += int(cnt)
-            if status_val == "sent":
-                stock_sent += int(cnt)
-            elif status_val == "skipped":
-                stock_skipped += int(cnt)
-            elif status_val == "error":
-                stock_errors += int(cnt)
-
+def _lote_out(
+    lote: ImportLote,
+    contas: importacao_lote_contas.ContasDoLote,
+    *,
+    tem_simulacao_pdf: bool,
+    tem_di_pdf: bool,
+) -> ImportLoteOut:
+    """A resposta do lote (GET /lotes e as outras rotas do lote; M-272: também
+    cada item do GET /lotes/resumo, com os mesmos campos e formatos). Os PDFs
+    nunca vão: só se tem ou não tem (quem chama diz, para o resumo não
+    precisar ler o conteúdo)."""
     return ImportLoteOut(
         id=lote.id, categoria=lote.categoria, nome=lote.nome, abertura=lote.abertura,
-        fechamento=lote.fechamento, realizado=realizado,
+        fechamento=lote.fechamento, realizado=contas.realizado,
         transportadora=lote.transportadora, obs=lote.obs,
         previsto_manual=lote.previsto_manual,
         taxa=lote.taxa, frete_pct=lote.frete_pct, adicional=lote.adicional,
-        previsto=previsto, saldo=saldo, prazo=prazo,
+        previsto=contas.previsto, saldo=contas.saldo, prazo=contas.prazo,
         is_aberto=lote.fechamento is None,
-        bling_stock_total=stock_total,
-        bling_stock_sent=stock_sent,
-        bling_stock_skipped=stock_skipped,
-        bling_stock_errors=stock_errors,
+        # Migration 0138: agregados pro badge "Bling stock" no header do
+        # lote (celular e mala; eletro fica zerado).
+        bling_stock_total=contas.bling_stock_total,
+        bling_stock_sent=contas.bling_stock_sent,
+        bling_stock_skipped=contas.bling_stock_skipped,
+        bling_stock_errors=contas.bling_stock_errors,
         di_numero=lote.di_numero,
-        tem_simulacao_pdf=lote.simulacao_pdf is not None,
-        tem_di_pdf=lote.di_pdf is not None,
+        tem_simulacao_pdf=tem_simulacao_pdf,
+        tem_di_pdf=tem_di_pdf,
         di_pagamento=lote.di_pagamento,
     )
 
@@ -1024,10 +1044,12 @@ async def get_lote_ativo(
     """Lote ativo = mais recente sem fechamento. Usado pelo header da
     aba Importação Celular como resumo. Retorna null se não houver
     lote aberto pra essa categoria — frontend mostra "Nenhum lote
-    ativo" e botão pra criar."""
-    lote = (
+    ativo" e botão pra criar.
+
+    M-271 (02/12/2026): sem o conteúdo dos PDFs, só se tem ou não tem."""
+    linha = (
         await session.execute(
-            select(ImportLote)
+            _lotes_sem_conteudo_pdf()
             .where(
                 ImportLote.categoria == categoria,
                 ImportLote.fechamento.is_(None),
@@ -1035,10 +1057,13 @@ async def get_lote_ativo(
             .order_by(ImportLote.abertura.desc())
             .limit(1)
         )
-    ).scalar_one_or_none()
-    if lote is None:
+    ).first()
+    if linha is None:
         return None
-    return await _enrich_lote(session, lote)
+    lote, tem_simulacao_pdf, tem_di_pdf = linha
+    return await _enrich_lote(
+        session, lote, tem_pdfs=(bool(tem_simulacao_pdf), bool(tem_di_pdf))
+    )
 
 
 @router.get("/lotes", response_model=list[ImportLoteOut])
@@ -1047,18 +1072,112 @@ async def list_lotes(
     _u: Annotated[User, Depends(require_permission("importacao", "view"))],
     categoria: _CategoriaQ = "mala",
 ) -> list[ImportLoteOut]:
+    # M-271 (02/12/2026): listar não carrega o conteúdo dos PDFs (até 8 MB
+    # cada, por lote): tem_simulacao_pdf/tem_di_pdf vêm da própria consulta.
     lotes = (
         await session.execute(
             # Ordem natural por nome (ML25, ML26, ML27…) — o operador
             # nomeia em sequência crescente. Ordenar por abertura.desc
             # quebrava a sequência quando um lote novo recebia data
             # mais recente que os anteriores.
-            select(ImportLote)
+            _lotes_sem_conteudo_pdf()
             .where(ImportLote.categoria == categoria)
             .order_by(ImportLote.nome)
         )
-    ).scalars().all()
-    return [await _enrich_lote(session, lt) for lt in lotes]
+    ).all()
+    return [
+        await _enrich_lote(session, lt, tem_pdfs=(bool(tem_sim), bool(tem_di)))
+        for lt, tem_sim, tem_di in lotes
+    ]
+
+
+# M-272 (02/12/2026): declarada ANTES de qualquer rota /lotes/{lote_id}, para
+# "resumo" não ser lido como id. Não é a GET /resumo (linhas do Resumo).
+@router.get("/lotes/resumo", response_model=ImportLotesResumoOut)
+async def resumo_dos_lotes(
+    session: Annotated[AsyncSession, Depends(get_session)],
+    _u: Annotated[User, Depends(require_permission("importacao", "view"))],
+) -> ImportLotesResumoOut:
+    """M-272 (02/12/2026), pedido do dono: "Em lote, do lado de mala, você vai
+    fazer um resumo de todos os lotes: celular, eletro, mala. [...] Colocar o
+    centro de custo dos produtos."
+
+    Todos os lotes dos 3 departamentos, abertos e fechados (até o sem produto:
+    zeros). Cada item tem os campos do GET /lotes, com as MESMAS contas
+    (importacao_lote_contas.contas_do_lote, a mesma do _enrich_lote; saldo só
+    com realizado), mais `centros_custo` (A–Z, sem repetir, dos produtos com
+    quantidade no lote: o escolhido; vazio, o herdado — a mesma função do
+    centro da M-270, importacao_estoque.centros_de_custo), `produtos` (quantos
+    com quantidade maior que 0) e `quantidade` (a soma). Produto inativo ou
+    fora da grade conta igual. `totais`: lotes, previsto, realizado, saldo
+    (soma dos saldos) e quantidade.
+
+    Número fixo de consultas, que não cresce com os lotes: os lotes (sem o
+    conteúdo dos PDFs — só se tem ou não tem), os itens de todos com o
+    produto, o Adicional da aba Cotação e UMA chamada da lista() do Estoque
+    com os códigos distintos, sem o escopo de quem abriu (a linha da Tabela de
+    Preços e a categoria achadas no servidor). Só leitura: nada é gravado.
+    Ordem: importacao_lote_contas.ordem_do_resumo.
+    """
+    # Os PDFs (até 8 MB cada) nunca são lidos aqui: tocar neles dá erro
+    # (M-271: a mesma consulta do GET /lotes, _lotes_sem_conteudo_pdf).
+    lotes = (await session.execute(_lotes_sem_conteudo_pdf())).all()
+    itens = await importacao_lote_contas.ler_itens_dos_lotes(session)
+    adicional_padrao = await importacao_lote_contas.adicional_padrao_celular(session)
+
+    codigos = sorted({
+        (i.sku or "").strip()
+        for lista_itens in itens.values()
+        for i in importacao_lote_contas.com_quantidade(lista_itens)
+        if (i.sku or "").strip()
+    })
+    centros: dict[str, str | None] = {}
+    if codigos:
+        try:
+            # Savepoint: se a leitura do Estoque falhar, o resumo sai sem os
+            # centros (fica no registro), com as contas iguais.
+            async with session.begin_nested():
+                centros = await importacao_estoque.centros_de_custo(session, codigos)
+        except Exception as e:  # noqa: BLE001
+            logger.warning(
+                "importacao_resumo_lotes_centros_falhou",
+                err=type(e).__name__, msg=str(e)[:300],
+            )
+            centros = {}
+
+    saida: list[ImportLoteResumoItemOut] = []
+    for lote, tem_simulacao_pdf, tem_di_pdf in lotes:
+        do_lote = itens.get(lote.id, [])
+        contas = importacao_lote_contas.contas_do_lote(lote, do_lote, adicional_padrao)
+        base = _lote_out(
+            lote, contas,
+            tem_simulacao_pdf=bool(tem_simulacao_pdf), tem_di_pdf=bool(tem_di_pdf),
+        )
+        com_qtd = importacao_lote_contas.com_quantidade(do_lote)
+        saida.append(ImportLoteResumoItemOut(
+            **base.model_dump(),
+            centros_custo=importacao_lote_contas.nomes_a_z(
+                centros.get((i.sku or "").strip()) for i in com_qtd
+            ),
+            produtos=len(com_qtd),
+            quantidade=sum(int(i.quantidade or 0) for i in do_lote),
+        ))
+    saida.sort(key=lambda x: importacao_lote_contas.ordem_do_resumo(
+        x.centros_custo, x.nome, str(x.id),
+    ))
+
+    centavo = Decimal("0.01")
+    return ImportLotesResumoOut(
+        items=saida,
+        totais=ImportLotesResumoTotaisOut(
+            lotes=len(saida),
+            previsto=sum((x.previsto for x in saida), _ZERO).quantize(centavo),
+            realizado=sum((x.realizado for x in saida), _ZERO).quantize(centavo),
+            # A soma dos saldos (não previsto − realizado dos totais).
+            saldo=sum((x.saldo for x in saida), _ZERO).quantize(centavo),
+            quantidade=sum(x.quantidade for x in saida),
+        ),
+    )
 
 
 def _custo_unitario_lote(lote: ImportLote, item: ImportLoteItem, prod: ImportProduct) -> Decimal:
@@ -1175,13 +1294,40 @@ async def _lote_or_404(session: AsyncSession, lote_id: UUID) -> ImportLote:
     return lote
 
 
+async def _ler_pdf_do_lote(file: UploadFile, prefixo: str) -> bytes:
+    """As conferências do PDF anexado ao lote: só PDF, não vazio, até 8 MB.
+
+    M-271 (02/12/2026): a mesma função para a DUIMP (prefixo "di_pdf": os
+    códigos di_pdf_tipo_invalido, di_pdf_vazio e di_pdf_grande não mudam) e
+    para a Simulação (prefixo "simulacao_pdf": simulacao_pdf_tipo_invalido,
+    simulacao_pdf_vazio e simulacao_pdf_grande). Recusado, quem chama não
+    grava nada: o arquivo que estava no lote fica.
+    """
+    if (file.content_type or "").lower() != "application/pdf":
+        raise HTTPException(400, detail={"code": f"{prefixo}_tipo_invalido"})
+    # Lê no máximo 1 byte além do teto: basta para saber que passou dele.
+    conteudo = await file.read(_DI_PDF_MAX_BYTES + 1)
+    if not conteudo:
+        raise HTTPException(400, detail={"code": f"{prefixo}_vazio"})
+    if len(conteudo) > _DI_PDF_MAX_BYTES:
+        raise HTTPException(413, detail={"code": f"{prefixo}_grande"})
+    return conteudo
+
+
+# M-271 (02/12/2026): o PDF do lote é trocado e apagado pela tela; o GET nunca
+# pode sair do cache do navegador (trocado, já traz o novo; apagado, 404).
+_PDF_SEM_CACHE = {"Cache-Control": "no-store"}
+
+
 @router.get("/lotes/{lote_id}/simulacao-pdf")
 async def baixar_simulacao_pdf(
     lote_id: UUID,
     session: Annotated[AsyncSession, Depends(get_session)],
     _u: Annotated[User, Depends(require_permission("importacao", "view"))],
 ) -> Response:
-    """Serve o PDF da simulação anexado ao lote (Financeiro → Simulação)."""
+    """Serve o PDF da simulação anexado ao lote: o antigo, gravado pelo
+    Financeiro → Simulação (saiu em 05/11; o do ML27 continua abrindo), ou o
+    anexado pela Importação desde a M-271 (POST …/simulacao)."""
     lote = await _lote_or_404(session, lote_id)
     if lote.simulacao_pdf is None:
         raise HTTPException(404, detail={"code": "simulacao_pdf_nao_encontrado"})
@@ -1191,8 +1337,53 @@ async def baixar_simulacao_pdf(
         media_type="application/pdf",
         headers={
             "Content-Disposition": f'attachment; filename="simulacao_{nome}.pdf"',
+            **_PDF_SEM_CACHE,
         },
     )
+
+
+@router.post("/lotes/{lote_id}/simulacao", response_model=ImportLoteOut)
+async def anexar_simulacao(
+    lote_id: UUID,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    _u: Annotated[User, Depends(require_permission("importacao", "edit"))],
+    file: Annotated[UploadFile, File()],
+) -> ImportLoteOut:
+    """M-271 (02/12/2026), pedido do dono: "Deixe o mesmo botão em simulação.
+    Se tiver a simulação, o botão abre a simulação. O botão também vai servir
+    para inserir a simulação."
+
+    Anexa o PDF da Simulação ao lote, no molde do envio da DI: campo "file",
+    só PDF, não vazio, até 8 MB (_ler_pdf_do_lote). Um por lote, em
+    import_lotes.simulacao_pdf (a coluna que já existia; sem nome, data nem
+    autor do arquivo); anexar outro troca; recusado, o que estava fica. Vale
+    nos 3 departamentos, lote aberto ou fechado. Não mexe na DUIMP, no
+    pagamento, no Resumo, no estoque nem na financeiro_simulacao; nada vai ao
+    Bling. Responde o lote."""
+    lote = await _lote_or_404(session, lote_id)
+    lote.simulacao_pdf = await _ler_pdf_do_lote(file, "simulacao_pdf")
+    await session.commit()
+    await session.refresh(lote)
+    return await _enrich_lote(session, lote)
+
+
+@router.delete("/lotes/{lote_id}/simulacao-pdf", response_model=ImportLoteOut)
+async def apagar_simulacao_pdf(
+    lote_id: UUID,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    _u: Annotated[User, Depends(require_permission("importacao", "edit"))],
+) -> ImportLoteOut:
+    """M-271 (02/12/2026): apaga de vez o PDF da Simulação do lote (a coluna
+    fica vazia; quem pergunta antes é a tela) e responde o lote. Lote sem o
+    arquivo: a mesma resposta, sem erro. Não mexe no PDF da DUIMP, no
+    pagamento, no Resumo, no estoque nem na financeiro_simulacao (a simulação
+    do Financeiro continua lá)."""
+    lote = await _lote_or_404(session, lote_id)
+    if lote.simulacao_pdf is not None:
+        lote.simulacao_pdf = None
+        await session.commit()
+        await session.refresh(lote)
+    return await _enrich_lote(session, lote)
 
 
 @router.post("/lotes/{lote_id}/di", response_model=ImportLoteOut)
@@ -1204,13 +1395,7 @@ async def anexar_di(
 ) -> ImportLoteOut:
     """Anexa o PDF da DI ao lote (upload manual)."""
     lote = await _lote_or_404(session, lote_id)
-    if (file.content_type or "").lower() != "application/pdf":
-        raise HTTPException(400, detail={"code": "di_pdf_tipo_invalido"})
-    conteudo = await file.read()
-    if not conteudo:
-        raise HTTPException(400, detail={"code": "di_pdf_vazio"})
-    if len(conteudo) > _DI_PDF_MAX_BYTES:
-        raise HTTPException(413, detail={"code": "di_pdf_grande"})
+    conteudo = await _ler_pdf_do_lote(file, "di_pdf")
     lote.di_pdf = conteudo
     lote.di_pdf_filename = file.filename or "di.pdf"
     await session.commit()
@@ -1232,8 +1417,32 @@ async def baixar_di_pdf(
     return Response(
         content=lote.di_pdf,
         media_type="application/pdf",
-        headers={"Content-Disposition": f'attachment; filename="{nome}"'},
+        headers={"Content-Disposition": f'attachment; filename="{nome}"', **_PDF_SEM_CACHE},
     )
+
+
+@router.delete("/lotes/{lote_id}/di-pdf", response_model=ImportLoteOut)
+async def apagar_di_pdf(
+    lote_id: UUID,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    _u: Annotated[User, Depends(require_permission("importacao", "edit"))],
+) -> ImportLoteOut:
+    """M-271 (02/12/2026), pedido do dono: "Em [DUIMP], deixe sempre o número
+    da [DUIMP] e um botão ao lado para arquivar o PDF. [...] ele vai dar a
+    opção de inserir ou apagar."
+
+    Apaga de vez o PDF da DUIMP do lote (o arquivo e o nome dele; quem
+    pergunta antes é a tela) e responde o lote. Lote sem o arquivo: a mesma
+    resposta, sem erro. O número (di_numero), o pagamento (di_pagamento e as
+    parcelas já lançadas no Bling), as datas, o Resumo, o estoque e o PDF da
+    Simulação ficam como estão; nada vai ao Bling."""
+    lote = await _lote_or_404(session, lote_id)
+    if lote.di_pdf is not None or lote.di_pdf_filename is not None:
+        lote.di_pdf = None
+        lote.di_pdf_filename = None
+        await session.commit()
+        await session.refresh(lote)
+    return await _enrich_lote(session, lote)
 
 
 def _add_months(d: date, meses: int) -> date:
@@ -1661,6 +1870,13 @@ async def list_frete(
         .where(ImportLote.frete_pct.isnot(None))
         .where(ImportLoteItem.custo_manual.is_(None))
         .order_by(ImportLote.abertura.desc(), ImportLote.nome, ImportProduct.sku)
+        # M-271 (02/12/2026): o lote vem uma vez por item; os PDFs dele (até
+        # 8 MB cada, agora também a Simulação anexada na Importação) não são
+        # usados aqui e não são lidos.
+        .options(
+            defer(ImportLote.simulacao_pdf, raiseload=True),
+            defer(ImportLote.di_pdf, raiseload=True),
+        )
     )
     if transportadora:
         items_q = items_q.where(ImportLote.transportadora == transportadora)

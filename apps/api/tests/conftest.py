@@ -864,6 +864,18 @@ def _registro_threema_sem_disjuntor():
 
 
 @pytest.fixture(autouse=True)
+def _estoque_da_importacao_sem_cache():
+    """M-270 (02/12/2026): a leitura do Estoque que a Importação usa fica 60 s
+    num cache do processo (`importacao_estoque`): cada teste começa — e
+    termina — sem ela."""
+    from app.services import importacao_estoque
+
+    importacao_estoque.limpar_cache()
+    yield
+    importacao_estoque.limpar_cache()
+
+
+@pytest.fixture(autouse=True)
 def _garantia_da_equipe_sem_cache():
     """O prazo da garantia como a equipe diz (`agente.garantia_equipe`, 16/11/2026) fica num
     cache do processo, por hora: cada teste começa — e termina — sem ele."""

@@ -182,7 +182,12 @@ async def test_excel_celular_estoque_soma_os_lotes_como_a_grade(
 
     r = await client.get("/api/importacao/products?categoria=celular")
     assert r.status_code == 200, r.text
-    assert {p["sku"]: p["estoque_bling"] for p in r.json()} == estoque_no_excel
+    # M-270 item 4 (02/12/2026): zz001.cd existe no Estoque só inativo (nenhum
+    # simples ativo na numeração) — sai da grade, mas continua gravado e no
+    # Excel do lote. As que ficam mostram o mesmo estoque do Excel.
+    assert {p["sku"]: p["estoque_bling"] for p in r.json()} == {
+        k: v for k, v in estoque_no_excel.items() if k != "zz001.cd"
+    }
 
 
 @pytest.mark.asyncio

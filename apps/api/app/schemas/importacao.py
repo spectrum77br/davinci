@@ -119,6 +119,14 @@ class EstoqueParteOut(BaseModel):
     estoque: int
 
 
+class ChinaOut(BaseModel):
+    """M-270 (02/12/2026): os dados da China do produto, como a lista do Estoque devolve
+    (services/produto_modelo_mala: do próprio código ou herdados da família)."""
+    modelo: str | None = None
+    cor: str | None = None
+    fornecedor: str | None = None
+
+
 class ImportProductOut(ImportProductBase):
     model_config = ConfigDict(from_attributes=True)
     id: UUID
@@ -169,6 +177,19 @@ class ImportProductOut(ImportProductBase):
     # PATCH precisa do item_id.
     lote_target_skus: dict[str, str | None] = {}
     lote_item_ids: dict[str, str] = {}
+    # M-270 (02/12/2026): o que o Estoque diz da linha (services/importacao_estoque.
+    # campos_do_estoque), só no GET /products; vazio = null. `codigo_estoque`: o código do produto
+    # do Estoque da linha (sem produto, o sku); `nome_estoque`: o nome dele (sem produto, o
+    # modelo_bling); `centro_custo`: o escolhido no produto, senão o herdado; `china`, `cor` e
+    # `produto_modelo`: os da lista do Estoque; `produto_modelo_fabricante`: o da M-250 (pelo
+    # código sem a tag); vazio, o modelo da China; depois o modelo_china da linha. No GET
+    # /products, `cor` também é a do Estoque (só na resposta: a gravada na linha não muda).
+    codigo_estoque: str | None = None
+    nome_estoque: str | None = None
+    china: ChinaOut | None = None
+    produto_modelo: str | None = None
+    produto_modelo_fabricante: str | None = None
+    centro_custo: str | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -226,6 +247,8 @@ class ImportLoteOut(BaseModel):
     adicional: Decimal | None = None
     # Computed by the router:
     previsto: Decimal = Decimal("0")
+    # M-270 item 8 (02/12/2026): previsto − realizado só quando há realizado; realizado vazio ou
+    # 0 → 0,00 (services/importacao_lote_contas.saldo_do_lote).
     saldo: Decimal = Decimal("0")
     prazo: int | None = None  # days between abertura and fechamento
     is_aberto: bool = True
@@ -243,6 +266,34 @@ class ImportLoteOut(BaseModel):
     tem_simulacao_pdf: bool = False
     tem_di_pdf: bool = False
     di_pagamento: dict | None = None
+
+
+class ImportLoteResumoItemOut(ImportLoteOut):
+    """M-272 (02/12/2026): um lote no resumo de todos os lotes (GET /api/importacao/lotes/resumo):
+    todos os campos do GET /lotes, com os mesmos nomes e formatos, mais:
+    `centros_custo` — os Centros de custo (A–Z, sem repetir) dos produtos com quantidade no lote
+    (o escolhido no produto; vazio, o herdado); lista vazia se não houver;
+    `produtos` — quantos produtos têm quantidade maior que 0;
+    `quantidade` — a soma das quantidades."""
+    centros_custo: list[str] = []
+    produtos: int = 0
+    quantidade: int = 0
+
+
+class ImportLotesResumoTotaisOut(BaseModel):
+    """M-272: os totais do resumo. `saldo` é a soma dos saldos dos lotes (não previsto − realizado
+    dos totais)."""
+    lotes: int = 0
+    previsto: Decimal = Decimal("0.00")
+    realizado: Decimal = Decimal("0.00")
+    saldo: Decimal = Decimal("0.00")
+    quantidade: int = 0
+
+
+class ImportLotesResumoOut(BaseModel):
+    """M-272: o resumo dos lotes de Celular, Eletro e Mala numa resposta só."""
+    items: list[ImportLoteResumoItemOut] = []
+    totais: ImportLotesResumoTotaisOut = ImportLotesResumoTotaisOut()
 
 
 class DiPagamentoIn(BaseModel):
