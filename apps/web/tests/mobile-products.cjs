@@ -100,7 +100,8 @@ async function page(canWrite, { query = {}, contagens = DEPARTAMENTOS, can = nul
           { id: 'amazon-a', platform: 'amazon', name: 'Loja A' },
           { id: 'shopee-s', platform: 'shopee', name: 'Loja S' },
         ]
-        if (url === '/api/settings') return { daily_sync_enabled: false }
+        // M-235: o GET /api/settings traz também o tema da pessoa (a página só lê o sync).
+        if (url === '/api/settings') return { daily_sync_enabled: false, tema_cor: 'azul', tema_menu: 'dia' }
         if (url === '/api/segments') return []
         throw new Error(`Unexpected request: ${url}`)
       } }

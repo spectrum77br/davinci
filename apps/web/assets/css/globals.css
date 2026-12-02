@@ -11,8 +11,10 @@
     --popover: 0 0% 100%;
     --popover-foreground: 222 47% 11%;
 
-    /* Signature accent — Iris Blue (not default Tailwind blue) */
-    --primary: 221 83% 53%;
+    /* Signature accent — Iris Blue (not default Tailwind blue)
+       M-235 (02/12/2026): é a cor do tema Azul; sem `data-tema` no <html> vale o Azul. As 6
+       cores ficam nos blocos [data-tema="id"] logo abaixo (o plugin tema.ts põe o atributo). */
+    --primary: 221 83.3% 53.1%;
     --primary-foreground: 0 0% 100%;
 
     --secondary: 220 14% 96%;
@@ -27,15 +29,76 @@
     --warning: 38 92% 50%;
     --border: 220 13% 91%;
     --input: 220 13% 91%;
-    --ring: 221 83% 53%;
+    --ring: 221 83.3% 53.1%;
     --radius: 0.625rem;
 
     --sidebar: 0 0% 100%;
     --sidebar-foreground: 222 47% 11%;
     --sidebar-muted: 220 9% 46%;
     --sidebar-border: 220 13% 91%;
-    --sidebar-active-bg: 221 83% 53%;
+    --sidebar-active-bg: 221 83.3% 53.1%;
     --sidebar-active-fg: 0 0% 100%;
+
+    /* M-235: as variáveis do tema (Azul). Cabeçalho das tabelas (.tabela-padrao), letra do
+       cabeçalho (preto, sempre rgb(15,23,41)) e a cor de LETRA do tema (`text-primary`, no
+       tailwind.config): igual ao --primary, menos no Amarelo (mais escuro, para ler). */
+    --tema-cabecalho: 220 13% 91%;
+    --tema-cabecalho-texto: 221.5 46.4% 11%;
+    --tema-texto: 221 83.3% 53.1%;
+  }
+
+  /* M-235 (02/12/2026): a cor de cada usuário (gravada na conta, user_settings.tema_cor),
+     no <html data-tema="id">. --primary = --ring = --sidebar-active-bg (aba ativa, botão,
+     filtro ligado, item ligado do menu); --tema-cabecalho = cabeçalho e linha com o mouse
+     das tabelas. Letra sobre a cor: branca; no Amarelo, preta. A amostra da engrenagem
+     (AppTemaEngrenagem) usa o mesmo atributo na própria amostra. */
+  [data-tema="amarelo"] {
+    --primary: 47.9 95.8% 53.1%;
+    --primary-foreground: 221.5 46.4% 11%;
+    --ring: 47.9 95.8% 53.1%;
+    --sidebar-active-bg: 47.9 95.8% 53.1%;
+    --tema-cabecalho: 54.9 96.7% 88%;
+    --tema-texto: 35.5 91.7% 32.9%;
+  }
+  [data-tema="azul"] {
+    --primary: 221 83.3% 53.1%;
+    --primary-foreground: 0 0% 100%;
+    --ring: 221 83.3% 53.1%;
+    --sidebar-active-bg: 221 83.3% 53.1%;
+    --tema-cabecalho: 220 13% 91%;
+    --tema-texto: 221 83.3% 53.1%;
+  }
+  [data-tema="azul-marinho"] {
+    --primary: 214.2 52% 24.5%;
+    --primary-foreground: 0 0% 100%;
+    --ring: 214.2 52% 24.5%;
+    --sidebar-active-bg: 214.2 52% 24.5%;
+    --tema-cabecalho: 213.5 81.1% 89.6%;
+    --tema-texto: 214.2 52% 24.5%;
+  }
+  [data-tema="rosa"] {
+    --primary: 333.3 71.4% 50.6%;
+    --primary-foreground: 0 0% 100%;
+    --ring: 333.3 71.4% 50.6%;
+    --sidebar-active-bg: 333.3 71.4% 50.6%;
+    --tema-cabecalho: 330 85.7% 91.8%;
+    --tema-texto: 333.3 71.4% 50.6%;
+  }
+  [data-tema="roxo"] {
+    --primary: 263.4 70% 50.4%;
+    --primary-foreground: 0 0% 100%;
+    --ring: 263.4 70% 50.4%;
+    --sidebar-active-bg: 263.4 70% 50.4%;
+    --tema-cabecalho: 255 84.2% 92.5%;
+    --tema-texto: 263.4 70% 50.4%;
+  }
+  [data-tema="verde"] {
+    --primary: 147.1 55.4% 29%;
+    --primary-foreground: 0 0% 100%;
+    --ring: 147.1 55.4% 29%;
+    --sidebar-active-bg: 147.1 55.4% 29%;
+    --tema-cabecalho: 141.8 36.7% 88.2%;
+    --tema-texto: 147.1 55.4% 29%;
   }
 
   .dark {
@@ -67,6 +130,53 @@
     --sidebar-border: 217 33% 17%;
     --sidebar-active-bg: 217 91% 60%;
     --sidebar-active-fg: 222 47% 11%;
+  }
+
+  /* M-236 (02/12/2026): o Noite põe `dark` só na raiz do menu lateral e da barra de cima
+     (layouts/default.vue); o <html> nunca recebe `dark`. Lá dentro a cor do tema é a do Dia
+     (o bloco .dark acima troca por outro azul, com letra escura): cada tema repete as suas
+     (no Azul também) e a letra do tema (`text-primary`: a inicial do usuário) fica clara. */
+  [data-tema="amarelo"] .dark {
+    --primary: 47.9 95.8% 53.1%;
+    --primary-foreground: 221.5 46.4% 11%;
+    --ring: 47.9 95.8% 53.1%;
+    --sidebar-active-bg: 47.9 95.8% 53.1%;
+    --tema-texto: 210 40% 98%;
+  }
+  [data-tema="azul"] .dark {
+    --primary: 221 83.3% 53.1%;
+    --primary-foreground: 0 0% 100%;
+    --ring: 221 83.3% 53.1%;
+    --sidebar-active-bg: 221 83.3% 53.1%;
+    --tema-texto: 210 40% 98%;
+  }
+  [data-tema="azul-marinho"] .dark {
+    --primary: 214.2 52% 24.5%;
+    --primary-foreground: 0 0% 100%;
+    --ring: 214.2 52% 24.5%;
+    --sidebar-active-bg: 214.2 52% 24.5%;
+    --tema-texto: 210 40% 98%;
+  }
+  [data-tema="rosa"] .dark {
+    --primary: 333.3 71.4% 50.6%;
+    --primary-foreground: 0 0% 100%;
+    --ring: 333.3 71.4% 50.6%;
+    --sidebar-active-bg: 333.3 71.4% 50.6%;
+    --tema-texto: 210 40% 98%;
+  }
+  [data-tema="roxo"] .dark {
+    --primary: 263.4 70% 50.4%;
+    --primary-foreground: 0 0% 100%;
+    --ring: 263.4 70% 50.4%;
+    --sidebar-active-bg: 263.4 70% 50.4%;
+    --tema-texto: 210 40% 98%;
+  }
+  [data-tema="verde"] .dark {
+    --primary: 147.1 55.4% 29%;
+    --primary-foreground: 0 0% 100%;
+    --ring: 147.1 55.4% 29%;
+    --sidebar-active-bg: 147.1 55.4% 29%;
+    --tema-texto: 210 40% 98%;
   }
 
   * { border-color: hsl(var(--border)); }
@@ -135,6 +245,136 @@
   .btn-primary     { @apply bg-primary text-primary-foreground border-primary hover:bg-primary/90 hover:text-primary-foreground; }
   .btn-destructive { @apply bg-destructive text-destructive-foreground border-destructive hover:bg-destructive/90 hover:text-destructive-foreground; }
   .btn-ghost       { @apply border-transparent bg-transparent hover:bg-accent; }
+
+  /* Amarelo (M-235): a letra sobre a cor do tema é preta, também onde a tela escreveu
+     `bg-primary text-white` (sem editar as telas). */
+  [data-tema="amarelo"] .bg-primary.text-white { color: hsl(var(--primary-foreground)); }
+
+  /* ─────────────── M-235 (02/12/2026): abas, tabelas e nome da tabela no padrão ───────────────
+     Pedido do dono: "mesmo tamanho e formato de letras em todas as tabelas"; "celula de troca e
+     filtros na mesma cor -->cabeçalho e linha na mesma cor". Classes comuns, SEM tela nenhuma
+     aqui: cada tela liga as suas em outro pedido (M-237, M-239…M-242) e tira na origem as
+     classes próprias de aba e tabela. */
+
+  /* Abas (a "célula de troca"): fileira de botões, sem fundo em volta nem sublinhado. */
+  .abas-padrao {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    background-color: transparent;
+    border-bottom-width: 0;
+  }
+  /* Mais de 8 abas (Cadastros tem 10 e 14): 4px entre elas e recuo de 11px. */
+  .abas-padrao:has(> :nth-child(9)) { gap: 4px; }
+  .aba-padrao {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px; /* ícone e contador a 6px do nome */
+    height: 34px;
+    padding: 0 12px;
+    border-radius: 8px;
+    border: 1px solid rgb(229, 231, 235);
+    background-color: #fff;
+    color: rgb(15, 23, 41);
+    font-size: 14px;
+    font-weight: 400;
+    line-height: 20px;
+    white-space: nowrap;
+    text-decoration: none;
+    cursor: pointer;
+  }
+  .abas-padrao:has(> :nth-child(9)) .aba-padrao { padding: 0 11px; }
+  /* Ícone e contador na letra da aba. */
+  .aba-padrao > :is(svg, span, small, b, strong) { color: inherit; }
+  .aba-padrao > :is(span, small, b, strong) { font-size: inherit; font-weight: inherit; }
+  .aba-ativa,
+  .aba-padrao.aba-ativa {
+    background-color: hsl(var(--primary));
+    border-color: hsl(var(--primary));
+    color: hsl(var(--primary-foreground));
+  }
+
+  /* Tabela de dados. Só os filhos diretos (tabela dentro de tabela fica como está). Não mexe
+     em largura, recuo nem box-shadow (o contorno de edição). Linha de uma célula só (grupo,
+     "nenhum resultado") fica de fora, com o mouse também. */
+  .tabela-padrao {
+    border-width: 0; /* a moldura é a de fora */
+    background-color: #fff; /* corpo e rodapé brancos: na table, não na célula */
+  }
+  /* Sem linha vertical: só o traço horizontal. */
+  .tabela-padrao > thead > tr > :is(th, td),
+  .tabela-padrao > :is(tbody, tfoot) > tr > :is(th, td):not(:only-child) {
+    border-top-width: 0;
+    border-right-width: 0;
+    border-left-width: 0;
+    border-bottom: 1px solid rgb(229, 231, 235);
+  }
+  .tabela-padrao > :last-child > tr:last-child > :is(th, td):not(:only-child) {
+    border-bottom-width: 0; /* a última linha encosta na moldura */
+  }
+  /* Cabeçalho inteiro (todas as linhas e as colunas fixas) na cor do tema. */
+  .tabela-padrao > thead > tr > :is(th, td) {
+    background-color: hsl(var(--tema-cabecalho));
+    color: hsl(var(--tema-cabecalho-texto));
+    font-size: 11px;
+    font-weight: 700;
+    line-height: 14px;
+    text-transform: none;
+    letter-spacing: normal;
+    word-break: normal; /* quebra só entre palavras */
+    overflow-wrap: normal;
+  }
+  /* Corpo e rodapé: 12px, letra do sistema (font-mono também). */
+  .tabela-padrao > :is(tbody, tfoot) > tr > :is(th, td):not(:only-child) {
+    font-size: 12px;
+    font-family: theme('fontFamily.sans');
+  }
+  .tabela-padrao > :is(tbody, tfoot) > tr > :is(th, td):not(:only-child) .font-mono {
+    font-family: theme('fontFamily.sans');
+  }
+  /* Peso zero (:where): alinhamento e nowrap da própria célula vencem; no corpo, peso e cor
+     também (os da linha também: a célula herda da linha). */
+  :where(.tabela-padrao > thead > tr > :is(th, td)) {
+    text-align: center;
+    white-space: normal;
+  }
+  :where(.tabela-padrao > :is(tbody, tfoot) > tr:not(:has(> :only-child))) {
+    color: rgb(15, 23, 41);
+    font-weight: 400;
+    text-align: center;
+  }
+  :where(.tabela-padrao > :is(tbody, tfoot) > tr > th:not(:only-child)) {
+    font-weight: inherit;
+    text-align: inherit;
+  }
+  /* 1ª coluna à esquerda; cabeçalho de 2+ linhas: no centro. Depois de um rótulo de 2 linhas
+     (rowspan), a 1ª célula da 2ª linha já é a 2ª coluna. */
+  :where(.tabela-padrao > thead > tr:only-child > :first-child),
+  :where(.tabela-padrao > :is(tbody, tfoot) > tr > :first-child:not(:only-child)) {
+    text-align: left;
+  }
+  :where(.tabela-padrao > :is(tbody, tfoot) > tr:has(> :first-child[rowspan="2"]) + tr > :first-child:not(:only-child)) {
+    text-align: center;
+  }
+  /* Linha com o mouse INTEIRA na cor do cabeçalho (fixas também) e o rótulo de 2 linhas;
+     menos linha ou célula vermelha (bg-red-, bg-rose-), recém-gravada (bg-emerald-), linha
+     nova (bg-blue-) ou escolhida (aria-selected="true"). Só na tela (no papel, branca). */
+  @media screen {
+    .tabela-padrao > tbody > tr:hover:not([aria-selected="true"], [class*="bg-red-"], [class*="bg-rose-"], [class*="bg-emerald-"], [class*="bg-blue-"]) > :is(td, th):not(:only-child, [aria-selected="true"], [class*="bg-red-"], [class*="bg-rose-"], [class*="bg-emerald-"], [class*="bg-blue-"]),
+    .tabela-padrao > tbody > tr:not([aria-selected="true"], [class*="bg-red-"], [class*="bg-rose-"], [class*="bg-emerald-"], [class*="bg-blue-"]):has(+ tr:hover:not([aria-selected="true"], [class*="bg-red-"], [class*="bg-rose-"], [class*="bg-emerald-"], [class*="bg-blue-"])) > [rowspan="2"]:not([aria-selected="true"], [class*="bg-red-"], [class*="bg-rose-"], [class*="bg-emerald-"], [class*="bg-blue-"]) {
+      background-color: hsl(var(--tema-cabecalho));
+    }
+  }
+
+  /* Nome da tabela (barra acima dela): branco, preto, 16px/600, à esquerda. */
+  .nome-tabela {
+    background-color: #fff;
+    color: rgb(15, 23, 41);
+    font-size: 16px;
+    font-weight: 600;
+    text-align: left;
+  }
 }
 
 /* Phone controls stay readable without triggering Safari's input zoom.
@@ -152,5 +392,50 @@
   :where(main) :where(.overflow-auto, .overflow-x-auto) {
     max-width: 100%;
     overscroll-behavior-x: contain;
+  }
+}
+
+/* M-235/M-236 (02/12/2026): no papel o tema não aparece. Como no Azul (cabeçalho e linha
+   brancos, letra preta) e como no Dia (menu e barra do Noite claros). Fora das camadas do
+   Tailwind para vir depois de tudo acima. */
+@media print {
+  :root,
+  [data-tema],
+  [data-tema] .dark,
+  .dark {
+    --background: 0 0% 100%;
+    --foreground: 222 47% 11%;
+    --card: 0 0% 100%;
+    --card-foreground: 222 47% 11%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 222 47% 11%;
+    --primary: 221 83.3% 53.1%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 220 14% 96%;
+    --secondary-foreground: 222 47% 11%;
+    --muted: 220 14% 96%;
+    --muted-foreground: 220 9% 46%;
+    --accent: 220 14% 96%;
+    --accent-foreground: 222 47% 11%;
+    --destructive: 0 84% 60%;
+    --destructive-foreground: 0 0% 100%;
+    --success: 142 71% 38%;
+    --warning: 38 92% 50%;
+    --border: 220 13% 91%;
+    --input: 220 13% 91%;
+    --ring: 221 83.3% 53.1%;
+    --sidebar: 0 0% 100%;
+    --sidebar-foreground: 222 47% 11%;
+    --sidebar-muted: 220 9% 46%;
+    --sidebar-border: 220 13% 91%;
+    --sidebar-active-bg: 221 83.3% 53.1%;
+    --sidebar-active-fg: 0 0% 100%;
+    --tema-cabecalho: 220 13% 91%;
+    --tema-cabecalho-texto: 221.5 46.4% 11%;
+    --tema-texto: 221 83.3% 53.1%;
+  }
+  .tabela-padrao > thead > tr > :is(th, td) {
+    background-color: #fff;
+    color: rgb(15, 23, 41);
   }
 }

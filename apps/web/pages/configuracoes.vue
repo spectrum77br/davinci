@@ -44,12 +44,24 @@ const message = ref<string | null>(null)
 const error = ref<string | null>(null)
 const webhook = ref<WebhookUrl | null>(null)
 
+// M-235 (02/12/2026): a resposta traz também o tema da pessoa (tema_cor, tema_menu), que é da
+// engrenagem da barra de cima. O formulário fica só com os campos desta tela: o Salvar não
+// pode mandar de volta o tema lido ao abrir (desfaria uma troca feita na engrenagem depois).
+function doFormulario(data: SettingsOut): SettingsOut {
+  return {
+    daily_sync_enabled: data.daily_sync_enabled,
+    daily_sync_time: data.daily_sync_time ? data.daily_sync_time.slice(0, 5) : null,
+    sync_interval_minutes: data.sync_interval_minutes,
+    low_stock_threshold: data.low_stock_threshold,
+    notify_email: data.notify_email,
+    notify_daily_sync: data.notify_daily_sync,
+  }
+}
+
 async function load() {
   try {
     const data = await api<SettingsOut>('/api/settings')
-    Object.assign(form, data, {
-      daily_sync_time: data.daily_sync_time ? data.daily_sync_time.slice(0, 5) : null,
-    })
+    Object.assign(form, doFormulario(data))
   } catch (e: any) {
     error.value = e?.data?.detail?.code || 'load_failed'
   }
@@ -76,9 +88,7 @@ async function save() {
       method: 'PATCH',
       body: payload,
     })
-    Object.assign(form, data, {
-      daily_sync_time: data.daily_sync_time ? data.daily_sync_time.slice(0, 5) : null,
-    })
+    Object.assign(form, doFormulario(data))
     message.value = 'Salvo.'
     setTimeout(() => (message.value = null), 2500)
   } catch (e: any) {

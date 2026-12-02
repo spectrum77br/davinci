@@ -1248,7 +1248,7 @@ button.cert-cell:disabled {
   background: rgb(254 243 199);
   color: rgb(146 64 14);
 }
-:global(.dark) .selo-aviso {
+.dark .selo-aviso {
   background: rgb(120 53 15 / 0.4);
   color: rgb(252 211 77);
 }

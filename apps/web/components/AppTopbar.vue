@@ -1,11 +1,10 @@
 <script setup lang="ts">
-import { Bell, HelpCircle, LogOut, Sun, Moon, Menu } from 'lucide-vue-next'
+import { Bell, HelpCircle, LogOut, Menu } from 'lucide-vue-next'
 
 defineProps<{ mobileMenuOpen?: boolean }>()
 const emit = defineEmits<{ (e: 'toggle-menu'): void }>()
 
 const auth = useAuthStore()
-const colorMode = useState<'light' | 'dark'>('color-mode', () => 'light')
 // Ajuda da tela (M-18, 23/11/2026): o "?" só aparece quando a página aberta
 // registrou a ajuda dela (useAjuda); abre e fecha o painel (AppAjudaPainel).
 const ajuda = useAjudaAtual()
@@ -22,26 +21,9 @@ if (import.meta.client && auth.user) {
   onScopeDispose(() => clearInterval(id))
 }
 
-onMounted(() => {
-  // Restore after hydration so the server and initial client render agree.
-  try {
-    const stored = localStorage.getItem('theme')
-    if (stored === 'light' || stored === 'dark') {
-      colorMode.value = stored
-      document.documentElement.classList.toggle('dark', stored === 'dark')
-    }
-  } catch {
-    // Theme controls remain usable if the browser blocks local storage.
-  }
-})
-
-function toggleTheme() {
-  colorMode.value = colorMode.value === 'dark' ? 'light' : 'dark'
-  if (import.meta.client) {
-    try { localStorage.setItem('theme', colorMode.value) } catch { /* visit-only preference */ }
-    document.documentElement.classList.toggle('dark', colorMode.value === 'dark')
-  }
-}
+// M-235/M-236 (02/12/2026): saiu a lua/sol, que punha `dark` no <html> e guardava `theme` só
+// no navegador. O tema agora é da conta (useTema): a engrenagem ao lado do sino escolhe a cor
+// e o "Tema do menu"; no Noite o layout põe `dark` só nesta barra e no menu lateral.
 
 async function logout() {
   await auth.logout()
@@ -50,7 +32,7 @@ async function logout() {
 </script>
 
 <template>
-  <header class="app-topbar min-h-14 sticky top-0 z-30 bg-background/95 lg:bg-background/80 backdrop-blur border-b flex items-center gap-1 px-2 lg:gap-3 lg:px-5">
+  <header class="app-topbar min-h-14 sticky top-0 z-30 bg-background/95 lg:bg-background/80 backdrop-blur text-foreground border-b flex items-center gap-1 px-2 lg:gap-3 lg:px-5">
     <button
       type="button"
       class="size-11 shrink-0 grid place-items-center rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted lg:hidden"
@@ -81,15 +63,8 @@ async function logout() {
         <HelpCircle class="size-[18px]" />
       </button>
 
-      <button
-        type="button"
-        class="rounded-lg h-11 w-11 lg:h-9 lg:w-9 grid place-items-center text-muted-foreground hover:text-foreground hover:bg-muted"
-        :aria-label="colorMode === 'dark' ? 'Ativar tema claro' : 'Ativar tema escuro'"
-        @click="toggleTheme"
-      >
-        <Sun v-if="colorMode === 'dark'" class="size-[18px]" />
-        <Moon v-else class="size-[18px]" />
-      </button>
+      <!-- Tema (M-236): no lugar do sol, logo à esquerda do sino e do mesmo tamanho. -->
+      <AppTemaEngrenagem />
 
       <NuxtLink
         to="/alertas"
@@ -107,6 +82,8 @@ async function logout() {
       <div class="hidden lg:block mx-2 h-6 w-px bg-border" />
 
       <div v-if="auth.user" class="hidden sm:flex items-center gap-2 pr-1">
+        <!-- Inicial na cor do tema (M-236): fundo --primary, letra --tema-texto (clara no Noite). O
+             fundo fica nos 10% de antes, não nos 12% do pedido: em Azul e Dia nada muda (M-235). -->
         <div class="size-8 rounded-full bg-primary/10 text-primary grid place-items-center text-[12px] font-semibold">
           {{ (auth.user.name || auth.user.email)[0]?.toUpperCase() }}
         </div>
@@ -126,6 +103,12 @@ async function logout() {
 <style scoped>
 .app-topbar {
   padding-top: env(safe-area-inset-top);
+}
+/* Noite (M-236): o layout põe `dark` na raiz desta barra; aí ela fica sem transparência. */
+.app-topbar.dark {
+  background-color: hsl(var(--background));
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 @media (max-width: 1023px) {
   .app-topbar {

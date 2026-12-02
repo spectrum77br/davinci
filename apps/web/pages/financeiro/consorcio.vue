@@ -559,7 +559,7 @@ await load()
   font-size: 11px;
   color: inherit;
 }
-:global(.dark) .cell-input {
+.dark .cell-input {
   background: rgb(120 53 15 / 0.15); /* amber-900 leve */
 }
 .cell-input:focus {

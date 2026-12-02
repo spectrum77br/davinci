@@ -55,6 +55,15 @@ export default {
           foreground: 'hsl(var(--card-foreground))',
         },
       },
+      // M-235 (02/12/2026): `text-primary` é a cor de LETRA do tema (--tema-texto, no
+      // globals.css): igual ao --primary, menos no Amarelo (mais escuro, para ler). Só a
+      // letra; fundo, borda, anel e caixinha (bg-/border-/ring-/accent-primary) continuam no
+      // --primary, e `text-primary-foreground` não muda (este bloco junta com o de cima).
+      textColor: {
+        primary: {
+          DEFAULT: 'hsl(var(--tema-texto))',
+        },
+      },
       borderRadius: {
         lg: 'var(--radius)',
         md: 'calc(var(--radius) - 2px)',

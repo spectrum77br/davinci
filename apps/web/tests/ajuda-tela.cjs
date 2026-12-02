@@ -1,5 +1,5 @@
 // Run from apps/web: node tests/ajuda-tela.cjs
-// Ajuda por tela (M-18, 23/11/2026): o "?" na barra do topo, à esquerda da lua,
+// Ajuda por tela (M-18, 23/11/2026): o "?" na barra do topo, à esquerda da engrenagem do tema (M-236; era a lua),
 // só aparece quando a tela aberta registrou a sua ajuda (useAjuda); clicar abre
 // e fecha o painel à direita (440px, abaixo da barra do topo, rolagem própria),
 // "Ajuda · <tela>", sem X; Esc fecha. A primeira ajuda é a da aba Tabela de Preços.
@@ -149,14 +149,15 @@ async function principal() {
     const a = tpl.indexOf('<button\n        v-if="ajuda"')
     const b = tpl.indexOf('</button>', a) + '</button>'.length
     assert.ok(a > 0, 'o "?" está na barra do topo')
-    assert.ok(b < tpl.indexOf('@click="toggleTheme"'), 'à esquerda do botão de tema (lua)')
-    assert.ok(a > tpl.indexOf('class="ml-auto'), 'no grupo da direita, junto da lua e do sino')
+    // M-236 (02/12/2026): a lua saiu; no lugar dela, a engrenagem "Tema" (logo à esquerda do sino).
+    assert.ok(b < tpl.indexOf('<AppTemaEngrenagem />'), 'à esquerda da engrenagem do tema')
+    assert.ok(a > tpl.indexOf('class="ml-auto'), 'no grupo da direita, junto da engrenagem e do sino')
 
     const render = compilarTemplate(tpl.slice(a, b), 'ajuda-botao.vue')
     const icone = { name: 'HelpCircle', render: () => Vue.h('svg', { 'data-icone': 'HelpCircle' }) }
     const ctx = (o = {}) => ({ ajuda: { titulo: 'Tabela de Preços', conteudo: [] }, ajudaAberta: false, alternarAjuda() {}, ...o })
     const fechado = await renderizar(render, ctx(), { HelpCircle: icone })
-    assert.match(fechado, /class="rounded-lg h-11 w-11 lg:h-9 lg:w-9 grid place-items-center hover:text-foreground hover:bg-muted text-muted-foreground"/, 'mesmo tamanho e classe do botão de tema')
+    assert.match(fechado, /class="rounded-lg h-11 w-11 lg:h-9 lg:w-9 grid place-items-center hover:text-foreground hover:bg-muted text-muted-foreground"/, 'mesmo tamanho e classe da engrenagem do tema')
     assert.match(fechado, /aria-label="Ajuda"/)
     assert.match(fechado, /title="Ajuda"/)
     assert.match(fechado, /aria-expanded="false"/)
@@ -431,7 +432,7 @@ async function principal() {
     assert.equal(atual.value, null)
   }
 
-  console.log('PASS: ajuda por tela — "?" à esquerda da lua só com ajuda, abre/fecha (toggle), destacado aberto, painel 440px abaixo do topo com rolagem, Esc fecha, ajuda some ao sair, Tabela de Preços e Contas (M-59) com o texto, painel aberto acompanha a aba; Faturamento (M-24) com o texto do pedido, cartão vermelho e Margem só para ADM')
+  console.log('PASS: ajuda por tela — "?" à esquerda da engrenagem do tema só com ajuda, abre/fecha (toggle), destacado aberto, painel 440px abaixo do topo com rolagem, Esc fecha, ajuda some ao sair, Tabela de Preços e Contas (M-59) com o texto, painel aberto acompanha a aba; Faturamento (M-24) com o texto do pedido, cartão vermelho e Margem só para ADM')
 }
 
 principal().catch((e) => {

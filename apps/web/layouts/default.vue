@@ -4,6 +4,10 @@ import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 const route = useRoute()
 // A página em "tela cheia" (useTelaCheia): sem menu, sem barra do topo, sem respiro.
 const telaCheia = useTelaCheia()
+// Tema do menu (M-236, 02/12/2026): no Noite, `dark` só na raiz do menu lateral e da barra de
+// cima, já no HTML do servidor (cookie do tema, sem piscar). O <html>, o conteúdo, o fundo em
+// volta e as janelas continuam claros.
+const { noite } = useTema()
 const collapsed = ref(false)
 const mobileMenuOpen = ref(false)
 const isMobile = ref(false)
@@ -82,6 +86,7 @@ onBeforeUnmount(() => {
     />
     <AppSidebar
       v-show="!telaCheia"
+      :class="{ dark: noite }"
       :collapsed="collapsed"
       :mobile="isMobile"
       :mobile-open="mobileMenuOpen"
@@ -89,7 +94,7 @@ onBeforeUnmount(() => {
       @close="closeMobileMenu"
     />
     <div :inert="mobileMenuOpen || undefined" class="flex-1 min-w-0 flex flex-col">
-      <AppTopbar v-show="!telaCheia" :mobile-menu-open="mobileMenuOpen" @toggle-menu="mobileMenuOpen = !mobileMenuOpen" />
+      <AppTopbar v-show="!telaCheia" :class="{ dark: noite }" :mobile-menu-open="mobileMenuOpen" @toggle-menu="mobileMenuOpen = !mobileMenuOpen" />
       <!-- Ajuda da tela (M-18): o painel que o "?" da barra do topo abre. -->
       <AppAjudaPainel v-if="!telaCheia" />
       <main class="app-main flex-1 min-w-0" :class="telaCheia ? 'app-main--tela-cheia' : 'px-3 py-4 sm:px-4 lg:px-6 lg:py-6'">

@@ -125,7 +125,8 @@ async function pagina({ query = {}, edita = true, admin = false, rotas = [], sau
     ['/api/products/departamentos', DEPARTAMENTOS],
     [/^\/api\/products\?/, { items: PRODUCTS, total: 1, page: 1, page_size: 50, ...(saude ? { saude } : {}) }],
     ['/api/integrations', INTEGRACOES],
-    ['/api/settings', { daily_sync_enabled: false }],
+    // M-235: o GET /api/settings traz também o tema da pessoa (a página só lê o sync).
+    ['/api/settings', { daily_sync_enabled: false, tema_cor: 'azul', tema_menu: 'dia' }],
     ['/api/segments', []],
     ['/api/sync/active', { active: false }],
   ]

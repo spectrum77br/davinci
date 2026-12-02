@@ -61,6 +61,8 @@ const globals = {
   useRuntimeConfig: () => ({ public: { enableMarketing: false } }),
   useApi: () => ({ api: async () => ({ count: 0 }) }),
   useTelaCheia: () => telaCheia,
+  // Tema do menu (M-236): o layout só lê o `noite` (dark na raiz do menu e da barra).
+  useTema: () => ({ noite: vue.ref(false) }),
   // As contagens da bolinha (Tarefas/Faturas) ficam num useState, que a barra de abas também lê.
   useState: (_key, init) => vue.ref(init()),
 }

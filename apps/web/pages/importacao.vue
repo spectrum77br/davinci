@@ -3050,7 +3050,7 @@ onScopeDispose(() => {
   font-size: 11px;
   color: inherit;
 }
-:global(.dark) .cell-input {
+.dark .cell-input {
   background: rgb(120 53 15 / 0.15);
 }
 .cell-input:focus {
@@ -3118,7 +3118,7 @@ onScopeDispose(() => {
 .lote-value.editable {
   background: rgb(255 253 230 / 0.7);
 }
-:global(.dark) .lote-value.editable {
+.dark .lote-value.editable {
   background: rgb(120 53 15 / 0.15);
 }
 .col-quant,
@@ -3165,10 +3165,10 @@ onScopeDispose(() => {
 .lote-quant-cell.border-l {
   border-left: 2px solid hsl(var(--foreground) / 0.7) !important;
 }
-:global(.dark) .lote-label.border-l,
-:global(.dark) .col-quant.border-l,
-:global(.dark) .col-total.border-l,
-:global(.dark) .lote-quant-cell.border-l {
+.dark .lote-label.border-l,
+.dark .col-quant.border-l,
+.dark .col-total.border-l,
+.dark .lote-quant-cell.border-l {
   border-left-color: hsl(var(--foreground) / 0.5) !important;
 }
 /* Divisor grosso do bloco fixo do Celular (Produto…Reposição): fica na
@@ -3194,7 +3194,7 @@ onScopeDispose(() => {
 .estoque-grid tbody td {
   border-bottom-color: hsl(var(--foreground) / 0.35) !important;
 }
-:global(.dark) .estoque-grid tbody td {
+.dark .estoque-grid tbody td {
   border-bottom-color: hsl(var(--foreground) / 0.3) !important;
 }
 .lote-quant-cell {
@@ -3302,7 +3302,7 @@ onScopeDispose(() => {
   background: rgb(255 253 230 / 0.6);
   padding: 2px 4px;
 }
-:global(.dark) .cot-fab-obs {
+.dark .cot-fab-obs {
   background: rgb(120 53 15 / 0.15);
 }
 .cot-sub-head {

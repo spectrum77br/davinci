@@ -481,6 +481,8 @@ watch(() => route.path, (p) => openSectionOf(p))
         </button>
         <ul v-show="compact || isGroupOpen(section)" class="px-2 space-y-px">
           <li v-for="it in section.items" :key="it.to">
+            <!-- Item ligado na cor do tema (M-236), no Dia e no Noite: fundo --sidebar-active-bg
+                 (= --primary), letra e ícone --primary-foreground (brancos; pretos no Amarelo). -->
             <NuxtLink
               :to="it.to"
               :external="it.external"
@@ -491,7 +493,7 @@ watch(() => route.path, (p) => openSectionOf(p))
               :aria-current="isActive(it) ? 'page' : undefined"
               @click="props.mobileOpen && emit('close')"
               :class="isActive(it)
-                ? 'bg-[hsl(var(--sidebar-active-bg))] text-[hsl(var(--sidebar-active-fg))]'
+                ? 'bg-[hsl(var(--sidebar-active-bg))] text-primary-foreground'
                 : 'text-[hsl(var(--sidebar-foreground))] hover:bg-muted'"
             >
               <component :is="it.icon" class="size-4 shrink-0" />
