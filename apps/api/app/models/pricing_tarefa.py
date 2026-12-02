@@ -1,0 +1,200 @@
+"""Tabela de Preços › Tarefas e Resumo (M-218 e M-221, 01/12/2026; migration 0542).
+
+O dono: "tabela de preços --> tarefas" — uma linha por tarefa, com as plataformas, as
+contas, o texto da tarefa, quantas vezes por dia (sempre diária: os horários se dividem
+por igual nas 24 h a partir das 09:00) e quem cobra ("Direto na plataforma", a equipe das
+contas ou um usuário, pelo Threema). E o "resumo": uma linha por tarefa × conta × disparo,
+com o que aconteceu, o erro e a melhoria que a pessoa escreve para o erro não voltar.
+
+As regras (validação, equipe da conta, o que a tela recebe) ficam em
+`services/precos_tarefas.py`; o disparo e a cobrança pelo Threema, no worker.
+"""
+
+from datetime import datetime
+from uuid import UUID, uuid4
+
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    SmallInteger,
+    Text,
+    func,
+    text,
+)
+from sqlalchemy.dialects.postgresql import ARRAY
+from sqlalchemy.dialects.postgresql import UUID as PG_UUID
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.models.base import Base
+
+# As 8 escolhas da Frequência (M-218 item 1): 24 ÷ vezes dá horas inteiras.
+VEZES_POR_DIA: tuple[int, ...] = (1, 2, 3, 4, 6, 8, 12, 24)
+
+# Quem cobra (M-218): "plataforma" = Direto na plataforma (o sistema faz sozinho, sem
+# cobrar ninguém); "equipe" = pelo Threema, cada equipe das contas recebe a sua parte;
+# "usuario" = pelo Threema, só o usuário escolhido (`cobranca_usuario_id`).
+COBRANCA_PLATAFORMA = "plataforma"
+COBRANCA_EQUIPE = "equipe"
+COBRANCA_USUARIO = "usuario"
+TIPOS_COBRANCA: tuple[str, ...] = (COBRANCA_PLATAFORMA, COBRANCA_EQUIPE, COBRANCA_USUARIO)
+
+
+def _in(coluna: str, valores: tuple) -> str:
+    return f"{coluna} IN ({', '.join(repr(v) for v in valores)})"
+
+
+class PricingTarefa(Base):
+    """Uma tarefa da sub-aba Tarefas (M-218). Nasce vazia; só o administrador cria,
+    edita e exclui (conferido na rota). `conta_ids` não tem FK (é lista): conta
+    arquivada ou excluída depois fica de fora do que a rota devolve e do disparo."""
+
+    __tablename__ = "pricing_tarefas"
+    __table_args__ = (
+        CheckConstraint(_in("vezes_por_dia", VEZES_POR_DIA), name="vezes_por_dia"),
+        CheckConstraint(_in("cobranca_tipo", TIPOS_COBRANCA), name="cobranca_tipo"),
+        # O usuário só vale na cobrança por usuário. Não exige o usuário no tipo
+        # "usuario": a FK é SET NULL (a pessoa apagada não trava nada).
+        CheckConstraint(
+            "cobranca_tipo = 'usuario' OR cobranca_usuario_id IS NULL",
+            name="cobranca_usuario_so_no_tipo_usuario",
+        ),
+        CheckConstraint("btrim(tarefa) <> ''", name="tarefa_preenchida"),
+        Index("ix_pricing_tarefas_segment_id", "segment_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid4,
+        server_default=text("gen_random_uuid()"),
+    )
+    # O departamento (Celular, Eletro, Mala), como a conta (`pricing_accounts.segment_id`).
+    segment_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("segments.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    # Valores de `PricingPlatform` ('amazon', 'mercadolivre'...), A–Z.
+    plataformas: Mapped[list[str]] = mapped_column(
+        ARRAY(Text), nullable=False, default=list, server_default=text("'{}'::text[]")
+    )
+    # Ids de `pricing_accounts` (só das plataformas escolhidas e do departamento).
+    conta_ids: Mapped[list[UUID]] = mapped_column(
+        ARRAY(PG_UUID(as_uuid=True)),
+        nullable=False,
+        default=list,
+        server_default=text("'{}'::uuid[]"),
+    )
+    tarefa: Mapped[str] = mapped_column(Text, nullable=False)
+    vezes_por_dia: Mapped[int] = mapped_column(
+        SmallInteger, nullable=False, default=1, server_default=text("1")
+    )
+    fim_de_semana: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    cobranca_tipo: Mapped[str] = mapped_column(Text, nullable=False)
+    cobranca_usuario_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    ativo: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=text("true")
+    )
+    criado_por: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    criado_em: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    atualizado_em: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+    # O último horário disparado (o disparo grava e confere antes: não repete o horário).
+    ultimo_disparo_em: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+
+class PricingTarefaResumo(Base):
+    """Uma linha do Resumo (M-221): tarefa × conta × disparo. Plataforma, conta, tarefa e
+    equipes são a FOTO da hora do disparo (a conta que muda de equipe depois não leva o
+    erro antigo junto). As FKs são SET NULL: apagar a tarefa, a conta ou a pessoa não
+    apaga a linha. Guarda 180 dias (`services/precos_tarefas.apagar_resumo_antigo`)."""
+
+    __tablename__ = "pricing_tarefas_resumo"
+    __table_args__ = (
+        CheckConstraint(_in("modo", TIPOS_COBRANCA), name="modo"),
+        Index("ix_pricing_tarefas_resumo_executada", text("executada_em DESC")),
+        Index(
+            "ix_pricing_tarefas_resumo_segmento_executada",
+            "segment_id",
+            text("executada_em DESC"),
+        ),
+        # A pendência: linha com erro e sem melhoria (molde ix_threema_envio_registro_falhas).
+        Index(
+            "ix_pricing_tarefas_resumo_sem_melhoria",
+            text("executada_em DESC"),
+            postgresql_where=text("erro AND melhoria IS NULL"),
+        ),
+        # Para o SET NULL de apagar a tarefa ou a conta não varrer a tabela inteira.
+        Index("ix_pricing_tarefas_resumo_tarefa_id", "tarefa_id"),
+        Index("ix_pricing_tarefas_resumo_conta_id", "conta_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid4,
+        server_default=text("gen_random_uuid()"),
+    )
+    # O mesmo para todas as contas do mesmo disparo (como threema_envio_registro.lote_id).
+    lote_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    tarefa_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("pricing_tarefas.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    conta_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("pricing_accounts.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    # O departamento da tarefa na hora do disparo.
+    segment_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("segments.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    plataforma: Mapped[str] = mapped_column(Text, nullable=False)
+    conta: Mapped[str] = mapped_column(Text, nullable=False)
+    tarefa: Mapped[str] = mapped_column(Text, nullable=False)
+    # As equipes da conta (1/2/3, como a coluna Equipe da aba Contas); vazia = sem equipe.
+    equipes: Mapped[list[int]] = mapped_column(
+        ARRAY(Integer), nullable=False, default=list, server_default=text("'{}'::integer[]")
+    )
+    # O horário do disparo: o MESMO em todas as linhas do lote.
+    executada_em: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    modo: Mapped[str] = mapped_column(Text, nullable=False)
+    resumo: Mapped[str | None] = mapped_column(Text, nullable=True)
+    erro: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    erro_detalhe: Mapped[str | None] = mapped_column(Text, nullable=True)
+    melhoria: Mapped[str | None] = mapped_column(Text, nullable=True)
+    melhoria_por: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    # O nome de quem escreveu, na hora (a pessoa pode sair do cadastro).
+    melhoria_por_nome: Mapped[str | None] = mapped_column(Text, nullable=True)
+    melhoria_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

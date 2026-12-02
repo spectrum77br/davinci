@@ -87,7 +87,7 @@ async def test_lista_mostra_a_configuracao_antiga_com_nomes_e_sem_id(
     assert r.status_code == 200, r.text
     _sem_id(r)
     corpo = r.json()
-    assert corpo["total"] == len(ENVIOS) == 60
+    assert corpo["total"] == len(ENVIOS) == 61
     assert corpo["emergencia"] == {
         "usar_legado": False,
         "alterado_por": None,
@@ -201,7 +201,7 @@ async def test_filtros(db, monkeypatch, client, make_user, auth_as):
     ouv = (await client.get("/api/threema/envios", params={"painel": "Ouvidoria"})).json()
     assert {x["painel"] for x in ouv["envios"]} == {"Ouvidoria"}
     assert len(ouv["envios"]) == 14
-    assert ouv["total"] == 60 and ouv["contagem"]["mac_env"] == 9, "contagem não filtra"
+    assert ouv["total"] == 61 and ouv["contagem"]["mac_env"] == 9, "contagem não filtra"
     mac = (await client.get("/api/threema/envios", params={"onde_roda": "mac"})).json()
     assert len(mac["envios"]) == 11
     nin = (await client.get("/api/threema/envios", params={"situacao": "ninguem"})).json()
@@ -218,7 +218,7 @@ async def test_filtros(db, monkeypatch, client, make_user, auth_as):
     assert K.LOGISTICA_LOJA_MUDA not in chaves
     # Situação desconhecida é ignorada (não zera a lista).
     tudo = (await client.get("/api/threema/envios", params={"situacao": "xyz"})).json()
-    assert len(tudo["envios"]) == 60
+    assert len(tudo["envios"]) == 61
 
 
 @pytest.mark.asyncio

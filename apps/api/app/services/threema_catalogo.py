@@ -18,6 +18,9 @@ São 60 envios (levantamento de 17–18/11/2026, `docs` da tarefa 16):
 * 11 do Mac (9 gerenciados e 2 informativos: 56*, os 13 avisos do agente
   pausado, e 72, o robô do Tuta fora do cron).
 
+Depois do levantamento: a cobrança da Tabela de Preços › Tarefas (M-220,
+01/12/2026), do servidor, que já nasce lendo o Cadastro (61 envios).
+
 As chaves são CONSTANTES (`K.LOGISTICA_VIGIA_AUTOMACAO`): um erro de digitação
 vira erro no import (AttributeError), nunca um KeyError engolido num aviso.
 `_validar()` roda no import e confere formato, tamanho e repetição. A chave
@@ -55,6 +58,7 @@ PAINEIS = (
     "Denúncia",
     "Marketing",
     "Pedidos",
+    "Tabela de Preços",
 )
 
 _FORMATO_CHAVE = re.compile(r"^[a-z_]+\.[a-z0-9_]+$")
@@ -126,6 +130,8 @@ class K:
     MARKETING_CONFERENCIA_AMAZON = "marketing.conferencia_amazon"
     PEDIDOS_CORRECAO_DIA_ENVIO = "pedidos.correcao_dia_envio"
     CONTROLE_ESTOQUE_HERMES_ESTOQUE_NEGATIVO = "controle_estoque.hermes_estoque_negativo"
+    # Tabela de Preços (M-220, 01/12/2026)
+    TABELA_PRECOS_TAREFA = "tabela_precos.tarefa"
     # Mac do escritório
     CHAMADOS_FRETE_ML_RELATORIO_NOITE = "chamados.frete_ml_relatorio_noite"
     CHAMADOS_FRETE_ML_ANUNCIO_NAO_ENCONTRADO = "chamados.frete_ml_anuncio_nao_encontrado"
@@ -618,6 +624,22 @@ def _demais() -> list[EnvioDef]:
             leitura="informar:denuncia_robo", migrado=True,
         ),
         *conferencia,
+        E(
+            K.TABELA_PRECOS_TAREFA, "Tabela de Preços", None, "Tabela de Preços › Tarefas",
+            "Cobrança das tarefas da Tabela de Preços › Tarefas com cobrança pelo Threema, "
+            "nos horários de cada tarefa: uma mensagem por equipe das contas, para os "
+            "usuários ativos com Threema da equipe, ou uma só para o usuário escolhido. "
+            "Quem recebe vem da própria tarefa; sem ninguém com Threema, o sino dos "
+            "administradores.",
+            "horario", "nos horários de cada tarefa (conferido a cada 5 min)", "servidor",
+            "margem",
+            # Nasce no Cadastro (M-220): quem recebe é a equipe das contas ou o usuário
+            # da tarefa (`forcar_para` em services/precos_tarefas_disparo), sem lista de
+            # hoje. O Ligado daqui vale: desligado, o horário passa sem mensagem e cada
+            # conta entra no Resumo como "Não cobrada", com erro (o último disparo é
+            # gravado do mesmo jeito).
+            L(), ao_desligar="descarta", fatia="F4", migrado=True,
+        ),
         E(
             K.PEDIDOS_CORRECAO_DIA_ENVIO, "Pedidos", None, "Correção do dia de envio",
             "Fila de correções do dia de envio (bling_envio_correcao). Ninguém consome a "

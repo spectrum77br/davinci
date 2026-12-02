@@ -180,6 +180,8 @@ async def _setup_schema():
             "token_expiring",
             "generic",
             "tarefa_atribuida",
+            # 0542 (M-221): o aviso "Escreva a melhoria" do Resumo da Tabela de Preços.
+            "tabela_precos_melhoria",
         ),
         "alert_severity": ("info", "warning", "error", "success"),
         "listing_status": (
@@ -595,6 +597,10 @@ _CLEANUP_TABLES = (
     # departamento (sem FK que a apague: a margem de um teste não vaza).
     "pricing_conferencia_margem_produto",
     "pricing_conferencia_margem",
+    # 0542 (M-218/M-221): o Resumo (FK SET NULL → tarefa, conta, segmento e users) e as
+    # Tarefas (FK RESTRICT → segments, SET NULL → users): antes das contas e dos segmentos.
+    "pricing_tarefas_resumo",
+    "pricing_tarefas",
     # 0503 (M-12): o Ads da conta e do produto (CASCADE na conta e no produto).
     "pricing_ads_produto",
     "pricing_ads_conta",

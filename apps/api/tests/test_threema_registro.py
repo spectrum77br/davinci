@@ -654,7 +654,7 @@ def test_todo_envio_gerenciado_do_servidor_tem_marca():
     usadas |= set(threema_aviso.CHAVE_ENVIO.values())
     usadas |= {c for r in ouvidoria.ROBOS if (c := chave_ouvidoria(r))}
     gerenciados = {d.chave for d in CATALOGO.values() if d.onde_roda == "servidor" and d.gerenciado}
-    assert len(gerenciados) == 47
+    assert len(gerenciados) == 48  # 47 + a cobrança das Tarefas (M-220)
     assert gerenciados - usadas == set()
     # e nenhuma marca usa envio do Mac, externo ou informativo
     assert usadas - gerenciados == set()
@@ -753,6 +753,8 @@ _PELO_CADASTRO = {
     ("routers/logistica.py", "_mandar_mensagem_da_regra", "K.LOGISTICA_MENSAGEM_REGRA"): 1,
     # o "[TESTE]" da tela (C7), para a lista resolvida com forcar_para
     ("services/threema_envios_edicao.py", "testar", "d.chave"): 1,
+    # M-220: a cobrança das Tarefas da Tabela de Preços (forcar_para = a equipe ou o usuário)
+    ("services/precos_tarefas_disparo.py", "_mandar", "K.TABELA_PRECOS_TAREFA"): 1,
 }
 # Cada chamada de uma função com chave (`_FUNCOES_COM_CHAVE`), com a chave
 # que ela leva (a passada ou o padrão).

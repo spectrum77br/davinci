@@ -1,0 +1,983 @@
+<script setup lang="ts">
+// Tabela de Preços › Resumo (M-222, 01/12/2026; prévia 67 aprovada em 01/12).
+// Uma linha por conta em cada execução das Tarefas (o servidor grava no
+// disparo: GET /api/pricing/resumo, M-221). O [tab].vue chama este componente
+// na sub-aba /pricing/resumo, com o departamento aberto (?dept=).
+//
+// Barra: Plataforma | Contas | Equipes | Data | Layout | Excel | Atualizar …
+// à direita "N linha(s)". Plataforma, Contas e Equipes como na aba Contas
+// (guardam o DESMARCADO; "Marcar todas · Limpar"; A–Z) e filtram na tela; a
+// Data vai ao servidor como de/ate (dias de Brasília) e o Erro do Layout, só
+// com uma das duas opções, como erro=true/false (o servidor corta nas linhas
+// mais novas: com o filtro só lá, a linha com erro mais antiga sumiria atrás
+// das sem erro). A busca é pelo slug do ?dept= (departamento): quem vê a
+// Tabela de Preços sem a permissão segmentos não tem o id da raiz.
+//
+// Layout: Erro (com "Filtrar": Não / Sim), Melhoria e Resumo, no molde do
+// Layout da sub-aba Tabela de Preços (M-195/M-196). As colunas ficam lembradas
+// neste navegador; o filtro NÃO: a tela sempre abre com Erro = Sim ("Não"
+// desmarcado → "Filtro ligado" e o Layout com a borda azul), e trocar de
+// departamento volta para Erro = Sim (zerarFiltrosResumo, o zerar daqui; não é
+// o zerarFiltrosLinhas da Tabela).
+//
+// Melhoria: linha com erro e sem melhoria mostra "Escreva a melhoria" (cinza);
+// clique abre o campo; Enter ou sair grava (PATCH /resumo/{id}/melhoria);
+// Esc desiste. Quem vê a linha escreve e edita (a cerca é do servidor).
+// Linha sem erro: "—", sem campo.
+//
+// Visual da sub-aba Tabela de Preços (M-198): cabeçalho branco de 24px com
+// 11px/600; linhas de 34px só com o traço de cima; 12px; sem linhas verticais
+// e sem linhas de grupo.
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { AlertCircle, Check, ChevronDown, Download, RefreshCw, Search } from 'lucide-vue-next'
+import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
+import { isoToday } from '~/lib/date'
+import { gerarXlsx, TIPO_XLSX, type CelulaPlanilha } from '~/lib/planilhaXlsx'
+
+const props = defineProps<{ segmentId: string; departamentoNome: string; departamento?: string }>()
+
+const { api } = useApi()
+const toast = useToasts()
+
+// Uma linha do Resumo (M-221). Plataforma, conta, equipe e tarefa são a foto
+// gravada no disparo; equipe "1", "1 / 2" ou null.
+type ResumoOut = {
+  id: string
+  lote_id: string
+  tarefa_id: string | null
+  conta_id: string | null
+  plataforma: string
+  conta: string
+  equipe: string | null
+  tarefa: string
+  executada_em: string
+  modo: string
+  resumo: string | null
+  erro: boolean
+  erro_detalhe: string | null
+  melhoria: string | null
+  melhoria_por_nome: string | null
+  melhoria_em: string | null
+}
+type ResumoLista = { linhas: ResumoOut[]; cortado: boolean }
+
+// Os mesmos rótulos da Tabela de Preços (PLATFORMS do [tab].vue).
+const ROTULO_PLATAFORMA: Record<string, string> = {
+  aliexpress: 'AliExpress',
+  amazon: 'Amazon',
+  carrefour: 'Carrefour',
+  magalu: 'Magalu',
+  mercadolivre: 'ML',
+  netshoes: 'Netshoes',
+  shein: 'Shein',
+  shopee: 'Shopee',
+  temu: 'Temu',
+  tiktok: 'TikTok',
+}
+function rotuloPlataforma(p: string): string {
+  return ROTULO_PLATAFORMA[p] ?? p
+}
+function compararAZ(a: string, b: string): number {
+  return a.localeCompare(b, 'pt-BR', { sensitivity: 'base' })
+}
+
+// ---------------------------------------------------------------- Data e hora
+// "01/12/2026 13:24", no horário de Brasília (qualquer fuso do navegador).
+const FORMATO_DATA_HORA = new Intl.DateTimeFormat('pt-BR', {
+  timeZone: 'America/Sao_Paulo',
+  day: '2-digit',
+  month: '2-digit',
+  year: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+})
+function textoDataHora(iso: string | null | undefined): string {
+  if (!iso) return '—'
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return '—'
+  const p: Record<string, string> = {}
+  for (const parte of FORMATO_DATA_HORA.formatToParts(d)) p[parte.type] = parte.value
+  return `${p.day}/${p.month}/${p.year} ${p.hour}:${p.minute}`
+}
+
+// Equipe como na aba Contas: "2", "1 / 2" ou "—".
+function textoEquipe(equipe: string | null | undefined): string {
+  return equipe && equipe.trim() ? equipe.trim() : '—'
+}
+
+// ---------------------------------------------------------------- ordem
+// Mais novas primeiro; no mesmo disparo (lote), plataforma e conta A–Z. A
+// hora do lote é a mais nova das linhas dele: as contas do mesmo disparo
+// ficam juntas mesmo com segundos de diferença entre elas.
+function ordenarLinhas(linhas: ResumoOut[]): ResumoOut[] {
+  const horaDoLote = new Map<string, number>()
+  for (const l of linhas) {
+    const t = Date.parse(l.executada_em) || 0
+    if (t > (horaDoLote.get(l.lote_id) ?? -Infinity)) horaDoLote.set(l.lote_id, t)
+  }
+  return linhas.slice().sort((a, b) =>
+    (horaDoLote.get(b.lote_id) ?? 0) - (horaDoLote.get(a.lote_id) ?? 0)
+    || compararAZ(String(a.lote_id), String(b.lote_id))
+    || compararAZ(rotuloPlataforma(a.plataforma), rotuloPlataforma(b.plataforma))
+    || compararAZ(a.conta || '', b.conta || ''),
+  )
+}
+
+// ---------------------------------------------------------------- Plataforma ▾ · Contas ▾ · Equipes ▾
+// Como na aba Contas (M-9/M-51): guardam o que está DESMARCADO; vazio = tudo
+// marcado = sem filtro. As opções saem das linhas que vieram do servidor.
+const SEM_EQUIPE = 'sem'
+type Opcao = { valor: string; rotulo: string }
+
+function chaveConta(nome: string | null | undefined): string {
+  return (nome || '').trim().toLocaleLowerCase('pt-BR')
+}
+
+// As chaves da linha no Equipes ▾: cada número ("1 / 2" → 1 e 2), ou 'sem'.
+function chavesEquipe(equipe: string | null | undefined): string[] {
+  const partes = (equipe || '').split('/').map((s) => s.trim()).filter(Boolean)
+  return partes.length ? partes : [SEM_EQUIPE]
+}
+
+function opcoesPlataforma(linhas: ResumoOut[]): Opcao[] {
+  const valores = new Set<string>()
+  for (const l of linhas) valores.add(l.plataforma)
+  return [...valores]
+    .map((valor) => ({ valor, rotulo: rotuloPlataforma(valor) }))
+    .sort((a, b) => compararAZ(a.rotulo, b.rotulo))
+}
+
+// Pelo nome da conta, sem repetir ("atlas" vale para a atlas de todas as plataformas).
+function opcoesContas(linhas: ResumoOut[]): Opcao[] {
+  const porChave = new Map<string, string>()
+  for (const l of linhas) {
+    const chave = chaveConta(l.conta)
+    if (!porChave.has(chave)) porChave.set(chave, (l.conta || '').trim())
+  }
+  return [...porChave].map(([valor, rotulo]) => ({ valor, rotulo })).sort((a, b) => compararAZ(a.rotulo, b.rotulo))
+}
+
+// Equipes em ordem de número e "Sem equipe" no fim (como na aba Contas).
+function opcoesEquipe(linhas: ResumoOut[]): Opcao[] {
+  const numeros = new Set<string>()
+  let semEquipe = false
+  for (const l of linhas) {
+    for (const k of chavesEquipe(l.equipe)) {
+      if (k === SEM_EQUIPE) semEquipe = true
+      else numeros.add(k)
+    }
+  }
+  const out = [...numeros]
+    .sort((a, b) => (Number(a) - Number(b)) || compararAZ(a, b))
+    .map((valor) => ({ valor, rotulo: valor }))
+  if (semEquipe) out.push({ valor: SEM_EQUIPE, rotulo: 'Sem equipe' })
+  return out
+}
+
+// ---------------------------------------------------------------- Layout ▾
+// Erro (com "Filtrar"), Melhoria e Resumo, em A–Z: as três podem sair da tela.
+type ColunaResumo = 'erro' | 'melhoria' | 'resumo'
+type FiltroResumo = 'erro'
+type ItemLayout = { chave: ColunaResumo; rotulo: string; filtro: FiltroResumo | null }
+const ITENS_LAYOUT: ItemLayout[] = [
+  { chave: 'erro', rotulo: 'Erro', filtro: 'erro' },
+  { chave: 'melhoria', rotulo: 'Melhoria', filtro: null },
+  { chave: 'resumo', rotulo: 'Resumo', filtro: null },
+]
+const CHAVE_COLUNAS_OCULTAS = 'precos.resumo.colunasOcultas'
+// Guarda as DESMARCADAS: vazio = tudo à mostra.
+const colunasOcultas = ref<ColunaResumo[]>([])
+
+function mostraColuna(chave: ColunaResumo): boolean {
+  return !colunasOcultas.value.includes(chave)
+}
+function mostrarColuna(chave: ColunaResumo, mostrar: boolean) {
+  const sem = colunasOcultas.value.filter((c) => c !== chave)
+  colunasOcultas.value = mostrar ? sem : [...sem, chave]
+}
+// "Marcar todas · Limpar" do alto do menu: só as colunas (não o filtro).
+function marcarColunasLayout(mostrar: boolean) {
+  colunasOcultas.value = mostrar ? [] : ITENS_LAYOUT.map((i) => i.chave)
+}
+// O que veio do navegador ("erro,melhoria"): só as chaves que existem.
+function lerColunasOcultas(texto: string | null): ColunaResumo[] {
+  const validas = new Set<string>(ITENS_LAYOUT.map((i) => i.chave))
+  return (texto || '').split(',').map((s) => s.trim()).filter((s) => validas.has(s)) as ColunaResumo[]
+}
+
+// O "Filtrar" do Erro guarda as opções DESMARCADAS (como o da Tabela de
+// Preços). Não fica lembrado: começa sempre com o "Não" desmarcado (Erro = Sim).
+type OpcaoFiltro = { value: string; label: string }
+const OPCOES_FILTRO: Record<FiltroResumo, OpcaoFiltro[]> = {
+  erro: [
+    { value: 'nao', label: 'Não' },
+    { value: 'sim', label: 'Sim' },
+  ],
+}
+function filtrosIniciais(): Record<FiltroResumo, Set<string>> {
+  return { erro: new Set(['nao']) }
+}
+const filtrosLinhas = ref<Record<FiltroResumo, Set<string>>>(filtrosIniciais())
+// O item do Layout com as opções abertas; null = nenhum.
+const filtroLayoutAberto = ref<FiltroResumo | null>(null)
+
+function opcaoFiltroMarcada(f: FiltroResumo, valor: string): boolean {
+  return !filtrosLinhas.value[f].has(valor)
+}
+function marcarOpcaoFiltro(f: FiltroResumo, valor: string, marcar: boolean) {
+  const antes = erroDaBusca(filtrosLinhas.value.erro)
+  const s = new Set(filtrosLinhas.value[f])
+  if (marcar) s.delete(valor)
+  else s.add(valor)
+  filtrosLinhas.value = { ...filtrosLinhas.value, [f]: s }
+  if (erroDaBusca(filtrosLinhas.value.erro) !== antes) void carregar()
+}
+// "Marcar todas · Limpar" de dentro da caixa do filtro.
+function marcarTodasDoFiltro(f: FiltroResumo, marcar: boolean) {
+  const antes = erroDaBusca(filtrosLinhas.value.erro)
+  filtrosLinhas.value = {
+    ...filtrosLinhas.value,
+    [f]: marcar ? new Set<string>() : new Set(OPCOES_FILTRO[f].map((o) => o.value)),
+  }
+  if (erroDaBusca(filtrosLinhas.value.erro) !== antes) void carregar()
+}
+// O Erro que vai ao servidor: só "Sim" → 'true'; só "Não" → 'false'; as duas
+// (ou nenhuma) → nada (a tela filtra o resto).
+function erroDaBusca(desmarcadas: Set<string>): 'true' | 'false' | null {
+  const sim = !desmarcadas.has('sim')
+  const nao = !desmarcadas.has('nao')
+  if (sim && !nao) return 'true'
+  if (nao && !sim) return 'false'
+  return null
+}
+// Ligado = alguma opção está desmarcada ("Filtro ligado").
+function filtroLinhaLigado(f: FiltroResumo): boolean {
+  const s = filtrosLinhas.value[f]
+  return OPCOES_FILTRO[f].some((o) => s.has(o.value))
+}
+// Algum filtro ligado: o botão Layout ganha a borda azul.
+const filtroLayoutLigado = computed(() => ITENS_LAYOUT.some((i) => i.filtro !== null && filtroLinhaLigado(i.filtro)))
+
+function alternarFiltroLayoutAberto(f: FiltroResumo) {
+  filtroLayoutAberto.value = filtroLayoutAberto.value === f ? null : f
+}
+// Fechar o menu fecha também a caixa de opções aberta.
+function aoAbrirFecharLayout(aberto: boolean) {
+  if (!aberto) filtroLayoutAberto.value = null
+}
+
+// O zerar do Resumo: volta para Erro = Sim (o padrão de quando a tela abre).
+function zerarFiltrosResumo() {
+  filtrosLinhas.value = filtrosIniciais()
+  filtroLayoutAberto.value = null
+}
+
+// ---------------------------------------------------------------- filtros na tela
+type FiltrosTela = {
+  plataformas: string[]
+  contas: string[]
+  equipes: string[]
+  erro: Set<string>
+}
+// Plataforma, Contas, Equipes e o Erro do Layout juntam (e); vale com a coluna
+// Erro escondida. Conta com duas equipes passa se qualquer uma estiver marcada.
+function filtrarLinhas(linhas: ResumoOut[], f: FiltrosTela): ResumoOut[] {
+  return linhas.filter((l) => {
+    if (f.plataformas.includes(l.plataforma)) return false
+    if (f.contas.length && f.contas.includes(chaveConta(l.conta))) return false
+    if (f.equipes.length && !chavesEquipe(l.equipe).some((k) => !f.equipes.includes(k))) return false
+    if (f.erro.has(l.erro ? 'sim' : 'nao')) return false
+    return true
+  })
+}
+
+// ---------------------------------------------------------------- Data ▾
+// Uma escolha por vez; "Período" no molde do Personalizado do Faturamento.
+type EscolhaData = 'todas' | 'hoje' | 'ontem' | 'dias7' | 'dias30' | 'periodo'
+const OPCOES_DATA: { valor: EscolhaData; rotulo: string }[] = [
+  { valor: 'todas', rotulo: 'Todas as datas' },
+  { valor: 'hoje', rotulo: 'Hoje' },
+  { valor: 'ontem', rotulo: 'Ontem' },
+  { valor: 'dias7', rotulo: 'Últimos 7 dias' },
+  { valor: 'dias30', rotulo: 'Últimos 30 dias' },
+  { valor: 'periodo', rotulo: 'Período' },
+]
+
+// 'AAAA-MM-DD' menos n dias (conta de calendário, sem fuso).
+function diasAntes(iso: string, n: number): string {
+  const [a, m, d] = iso.split('-').map(Number)
+  return new Date(Date.UTC(a, m - 1, d - n)).toISOString().slice(0, 10)
+}
+
+function periodoInvalidoEm(de: string, ate: string): boolean {
+  return !de || !ate || de > ate
+}
+
+// de/ate (dias de Brasília, inclusivos) de cada escolha; "Todas as datas" sem
+// nenhum. "Últimos 7 dias" = hoje e os 6 de antes.
+function intervaloDaData(escolha: EscolhaData, hoje: string, de: string, ate: string): { de?: string; ate?: string } {
+  switch (escolha) {
+    case 'hoje': return { de: hoje, ate: hoje }
+    case 'ontem': {
+      const ontem = diasAntes(hoje, 1)
+      return { de: ontem, ate: ontem }
+    }
+    case 'dias7': return { de: diasAntes(hoje, 6), ate: hoje }
+    case 'dias30': return { de: diasAntes(hoje, 29), ate: hoje }
+    case 'periodo': return { de, ate }
+    default: return {}
+  }
+}
+
+const escolhaData = ref<EscolhaData>('todas')
+const periodoDe = ref<string>(`${isoToday().slice(0, 7)}-01`)
+const periodoAte = ref<string>(isoToday())
+const periodoInvalido = computed(() => escolhaData.value === 'periodo' && periodoInvalidoEm(periodoDe.value, periodoAte.value))
+
+// A caixa marcada não desmarca sozinha: sempre há uma escolha.
+function escolherData(e: EscolhaData, ev?: Event) {
+  if (ev?.target) (ev.target as HTMLInputElement).checked = true
+  if (escolhaData.value === e) return
+  escolhaData.value = e
+  if (e !== 'periodo' || !periodoInvalido.value) void carregar()
+}
+function aplicarPeriodo() {
+  escolhaData.value = 'periodo'
+  if (!periodoInvalido.value) void carregar()
+}
+
+// ---------------------------------------------------------------- dados
+const linhas = ref<ResumoOut[]>([])
+const cortado = ref(false)
+const carregando = ref(false)
+const erroCarga = ref<string | null>(null)
+let seqCarga = 0
+
+function textoDoErro(e: any): string {
+  const d = e?.data?.detail
+  if (typeof d === 'string' && d.trim()) return d
+  if (Array.isArray(d) && d.length) return d.map((x: any) => x?.msg).filter(Boolean).join(' ') || 'erro'
+  return d?.mensagem || d?.message || d?.code || e?.message || 'erro'
+}
+
+async function carregar() {
+  const seq = ++seqCarga
+  if (!props.departamento && !props.segmentId) {
+    linhas.value = []
+    cortado.value = false
+    carregando.value = false
+    return
+  }
+  carregando.value = true
+  erroCarga.value = null
+  try {
+    // O departamento: o slug do ?dept= ou, sem ele, o id da raiz.
+    const qs = new URLSearchParams(props.departamento ? { dept: props.departamento } : { segment_id: props.segmentId })
+    const intervalo = intervaloDaData(escolhaData.value, isoToday(), periodoDe.value, periodoAte.value)
+    if (intervalo.de) qs.set('de', intervalo.de)
+    if (intervalo.ate) qs.set('ate', intervalo.ate)
+    const erro = erroDaBusca(filtrosLinhas.value.erro)
+    if (erro) qs.set('erro', erro)
+    const res = await api<ResumoLista>(`/api/pricing/resumo?${qs.toString()}`)
+    if (seq !== seqCarga) return
+    linhas.value = res?.linhas ?? []
+    cortado.value = !!res?.cortado
+  } catch (e: any) {
+    if (seq !== seqCarga) return
+    linhas.value = []
+    cortado.value = false
+    erroCarga.value = textoDoErro(e)
+  } finally {
+    if (seq === seqCarga) carregando.value = false
+  }
+}
+
+const plataformasDesmarcadas = ref<string[]>([])
+const contasDesmarcadas = ref<string[]>([])
+const equipesDesmarcadas = ref<string[]>([])
+const buscaContas = ref('')
+
+// Marca/desmarca uma opção do filtro (devolve a lista nova).
+function alternarNaLista(lista: string[], valor: string): string[] {
+  return lista.includes(valor) ? lista.filter((v) => v !== valor) : [...lista, valor]
+}
+
+const linhasOrdenadas = computed(() => ordenarLinhas(linhas.value))
+const plataformasPresentes = computed(() => opcoesPlataforma(linhas.value))
+const contasPresentes = computed(() => opcoesContas(linhas.value))
+const equipesPresentes = computed(() => opcoesEquipe(linhas.value))
+
+// Lista do Contas ▾ depois da busca do próprio menu.
+const contasBuscadas = computed(() => {
+  const q = buscaContas.value.trim().toLocaleLowerCase('pt-BR')
+  return q ? contasPresentes.value.filter((o) => o.valor.includes(q)) : contasPresentes.value
+})
+// "Contas (2)": com filtro parcial, o botão mostra quantas estão marcadas.
+const rotuloContas = computed(() => {
+  const total = contasPresentes.value.length
+  const marcadas = contasPresentes.value.filter((o) => !contasDesmarcadas.value.includes(o.valor)).length
+  return marcadas < total ? `Contas (${marcadas})` : 'Contas'
+})
+// "Marcar todas" / "Limpar" valem para a lista à vista (com busca, só as encontradas).
+function marcarContas(marcar: boolean) {
+  const visiveis = contasBuscadas.value.map((o) => o.valor)
+  contasDesmarcadas.value = marcar
+    ? contasDesmarcadas.value.filter((v) => !visiveis.includes(v))
+    : Array.from(new Set([...contasDesmarcadas.value, ...visiveis]))
+}
+
+const linhasFiltradas = computed(() => filtrarLinhas(linhasOrdenadas.value, {
+  plataformas: plataformasDesmarcadas.value,
+  contas: contasDesmarcadas.value,
+  equipes: equipesDesmarcadas.value,
+  erro: filtrosLinhas.value.erro,
+}))
+
+// Trocar de departamento: Erro = Sim de novo (zerar próprio) e Plataforma,
+// Contas e Equipes tudo marcado (as opções são do departamento). A Data fica.
+// A chave é o slug (o id da raiz chega depois de /api/segments e não relê).
+watch(() => props.departamento || props.segmentId, () => {
+  zerarFiltrosResumo()
+  plataformasDesmarcadas.value = []
+  contasDesmarcadas.value = []
+  equipesDesmarcadas.value = []
+  buscaContas.value = ''
+  desistirMelhoria()
+  linhas.value = []
+  cortado.value = false
+  void carregar()
+})
+
+// Atualizar: busca de novo, como em Cadastros › Lojas (os filtros ficam).
+function atualizar() {
+  void carregar()
+}
+
+// ---------------------------------------------------------------- Melhoria
+const editandoId = ref<string | null>(null)
+const textoMelhoria = ref('')
+// O que foi digitado e não gravou (erro do servidor): volta ao reabrir o campo.
+const rascunhos = new Map<string, string>()
+const campoMelhoria = ref<HTMLInputElement | null>(null)
+function guardarCampo(el: any) {
+  if (el) campoMelhoria.value = el
+}
+// O verde de "gravado" da aba Contas (1,2 s).
+const gravadas = ref<Set<string>>(new Set())
+function piscarGravada(id: string) {
+  gravadas.value = new Set([...gravadas.value, id])
+  setTimeout(() => {
+    const s = new Set(gravadas.value)
+    s.delete(id)
+    gravadas.value = s
+  }, 1200)
+}
+
+async function abrirMelhoria(l: ResumoOut) {
+  if (!l.erro || editandoId.value === l.id) return
+  editandoId.value = l.id
+  textoMelhoria.value = rascunhos.get(l.id) ?? l.melhoria ?? ''
+  await nextTick()
+  campoMelhoria.value?.focus()
+}
+
+function desistirMelhoria() {
+  editandoId.value = null
+  textoMelhoria.value = ''
+}
+
+// Enter ou sair do campo. Vazio ou igual ao gravado: nada a gravar (o
+// servidor recusa melhoria vazia).
+async function gravarMelhoria() {
+  const id = editandoId.value
+  if (!id) return
+  const texto = textoMelhoria.value.trim()
+  editandoId.value = null
+  textoMelhoria.value = ''
+  const l = linhas.value.find((x) => x.id === id)
+  if (!l) return
+  if (!texto || texto === (l.melhoria ?? '').trim()) {
+    if (!texto) rascunhos.delete(id)
+    return
+  }
+  const antes = l.melhoria
+  l.melhoria = texto
+  try {
+    const nova = await api<ResumoOut>(`/api/pricing/resumo/${encodeURIComponent(id)}/melhoria`, {
+      method: 'PATCH',
+      body: { melhoria: texto },
+    })
+    rascunhos.delete(id)
+    const i = linhas.value.findIndex((x) => x.id === id)
+    if (i >= 0 && nova) linhas.value[i] = nova
+    piscarGravada(id)
+  } catch (e: any) {
+    l.melhoria = antes
+    rascunhos.set(id, texto)
+    toast.error('Não salvou a melhoria', textoDoErro(e))
+  }
+}
+
+// ---------------------------------------------------------------- Excel
+// As linhas da tela (com os filtros) e as colunas à vista, na ordem da tela.
+// Sem equipe fica em branco (não "—"); Melhoria só nas linhas com erro.
+function linhasExcel(rows: ResumoOut[], mostra: (c: ColunaResumo) => boolean): CelulaPlanilha[][] {
+  const semTraco = (s: string) => (s === '—' ? '' : s)
+  const cab: CelulaPlanilha[] = ['Plataforma', 'Conta', 'Equipe', 'Tarefa', 'Data e hora']
+  if (mostra('resumo')) cab.push('Resumo')
+  if (mostra('erro')) cab.push('Erro')
+  if (mostra('melhoria')) cab.push('Melhoria')
+  const out: CelulaPlanilha[][] = [cab]
+  for (const l of rows) {
+    const linha: CelulaPlanilha[] = [
+      rotuloPlataforma(l.plataforma),
+      l.conta || '',
+      semTraco(textoEquipe(l.equipe)),
+      l.tarefa || '',
+      semTraco(textoDataHora(l.executada_em)),
+    ]
+    if (mostra('resumo')) linha.push(l.resumo || '')
+    if (mostra('erro')) linha.push(l.erro ? 'Sim' : 'Não')
+    if (mostra('melhoria')) linha.push(l.erro ? (l.melhoria || '') : '')
+    out.push(linha)
+  }
+  return out
+}
+
+// "Celular" → "celular" (nome do arquivo, como o contas-<departamento>-<data>.xlsx).
+function slugDepartamento(nome: string): string {
+  const s = (nome || '').normalize('NFD').replace(/[̀-ͯ]/g, '').trim().toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
+  return s || 'departamento'
+}
+
+function exportarExcel() {
+  if (!linhasFiltradas.value.length) return
+  const bytes = gerarXlsx(linhasExcel(linhasFiltradas.value, mostraColuna), 'Resumo')
+  const blob = new Blob([bytes as BlobPart], { type: TIPO_XLSX })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = `resumo-${slugDepartamento(props.departamentoNome)}-${isoToday()}.xlsx`
+  a.click()
+  URL.revokeObjectURL(url)
+}
+
+// ---------------------------------------------------------------- navegador
+// As colunas do Layout ficam lembradas (lidas só depois de montar: no
+// servidor não há localStorage). O filtro do Erro não.
+function lerPreferencia(chave: string): string | null {
+  try {
+    return localStorage.getItem(chave)
+  } catch {
+    return null
+  }
+}
+function gravarPreferencia(chave: string, valor: string) {
+  try {
+    localStorage.setItem(chave, valor)
+  } catch {
+    /* navegador sem armazenamento: vale só nesta visita */
+  }
+}
+
+onMounted(() => {
+  colunasOcultas.value = lerColunasOcultas(lerPreferencia(CHAVE_COLUNAS_OCULTAS))
+  watch(colunasOcultas, (v) => gravarPreferencia(CHAVE_COLUNAS_OCULTAS, v.join(',')))
+  void carregar()
+})
+</script>
+
+<template>
+  <div class="space-y-3" data-precos-resumo>
+    <!-- Barra (M-222): Plataforma | Contas | Equipes | Data | Layout | Excel |
+         Atualizar … à direita "N linha(s)". Sem busca e sem botões à direita.
+         Tudo com 28px (h-7), como a barra da aba Contas. -->
+    <div class="flex flex-wrap items-center gap-2" data-barra-resumo>
+      <!-- Plataforma ▾ (como na aba Contas). -->
+      <PopoverRoot>
+        <PopoverTrigger as-child>
+          <button
+            type="button"
+            class="btn btn-sm h-7 py-0"
+            :class="{ 'border-blue-400 font-medium': plataformasPresentes.some((o) => plataformasDesmarcadas.includes(o.valor)) }"
+            data-filtro-plataforma
+          >
+            Plataforma
+            <ChevronDown class="h-3 w-3 ml-1" />
+          </button>
+        </PopoverTrigger>
+        <PopoverPortal>
+          <PopoverContent
+            side="bottom"
+            align="start"
+            :side-offset="4"
+            :collision-padding="8"
+            data-menu-plataforma
+            class="z-[70] w-64 max-w-[calc(100vw-16px)] rounded-md border bg-background p-2 shadow-lg"
+          >
+            <div class="flex items-center gap-2 px-1 pb-1 text-xs">
+              <button type="button" class="text-blue-700 hover:underline dark:text-blue-300" data-acao="plataforma-marcar-todas" @click="plataformasDesmarcadas = []">Marcar todas</button>
+              <span class="text-muted-foreground">·</span>
+              <button type="button" class="text-blue-700 hover:underline dark:text-blue-300" data-acao="plataforma-limpar" @click="plataformasDesmarcadas = plataformasPresentes.map((o) => o.valor)">Limpar</button>
+            </div>
+            <div class="max-h-72 overflow-y-auto border-t pt-1">
+              <label
+                v-for="o in plataformasPresentes"
+                :key="o.valor"
+                class="flex cursor-pointer items-center gap-2 rounded px-1 py-1 text-sm hover:bg-muted/50"
+              >
+                <input
+                  type="checkbox"
+                  class="size-4"
+                  :checked="!plataformasDesmarcadas.includes(o.valor)"
+                  :data-plataforma="o.valor"
+                  @change="plataformasDesmarcadas = alternarNaLista(plataformasDesmarcadas, o.valor)"
+                />
+                {{ o.rotulo }}
+              </label>
+            </div>
+          </PopoverContent>
+        </PopoverPortal>
+      </PopoverRoot>
+      <!-- Contas ▾ (como na aba Contas): pelo nome; filtro parcial "Contas (2)". -->
+      <PopoverRoot>
+        <PopoverTrigger as-child>
+          <button
+            type="button"
+            class="btn btn-sm h-7 py-0"
+            :class="{ 'border-blue-400 font-medium': contasPresentes.some((o) => contasDesmarcadas.includes(o.valor)) }"
+            data-filtro-contas
+          >
+            {{ rotuloContas }}
+            <ChevronDown class="h-3 w-3 ml-1" />
+          </button>
+        </PopoverTrigger>
+        <PopoverPortal>
+          <PopoverContent
+            side="bottom"
+            align="start"
+            :side-offset="4"
+            :collision-padding="8"
+            data-menu-contas
+            class="z-[70] w-64 max-w-[calc(100vw-16px)] rounded-md border bg-background p-2 shadow-lg"
+          >
+            <div class="relative px-1 pb-1">
+              <Search class="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
+              <input
+                v-model="buscaContas"
+                placeholder="Buscar conta…"
+                class="h-7 w-full border rounded pl-7 pr-2 text-sm bg-background"
+                data-campo="resumo-contas-busca"
+              />
+            </div>
+            <div class="flex items-center gap-2 px-1 pb-1 text-xs">
+              <button type="button" class="text-blue-700 hover:underline dark:text-blue-300" data-acao="contas-marcar-todas" @click="marcarContas(true)">Marcar todas</button>
+              <span class="text-muted-foreground">·</span>
+              <button type="button" class="text-blue-700 hover:underline dark:text-blue-300" data-acao="contas-limpar" @click="marcarContas(false)">Limpar</button>
+            </div>
+            <div class="max-h-72 overflow-y-auto border-t pt-1">
+              <label
+                v-for="o in contasBuscadas"
+                :key="o.valor"
+                class="flex cursor-pointer items-center gap-2 rounded px-1 py-1 text-sm hover:bg-muted/50"
+              >
+                <input
+                  type="checkbox"
+                  class="size-4"
+                  :checked="!contasDesmarcadas.includes(o.valor)"
+                  :data-conta="o.valor"
+                  @change="contasDesmarcadas = alternarNaLista(contasDesmarcadas, o.valor)"
+                />
+                <span class="truncate">{{ o.rotulo }}</span>
+              </label>
+              <p v-if="buscaContas.trim() && !contasBuscadas.length" class="px-1 py-1 text-[11px] text-muted-foreground">
+                Nenhuma conta encontrada.
+              </p>
+            </div>
+          </PopoverContent>
+        </PopoverPortal>
+      </PopoverRoot>
+      <!-- Equipes ▾ (como na aba Contas): 1, 2, 3 e "Sem equipe" no fim. -->
+      <PopoverRoot>
+        <PopoverTrigger as-child>
+          <button
+            type="button"
+            class="btn btn-sm h-7 py-0"
+            :class="{ 'border-blue-400 font-medium': equipesPresentes.some((o) => equipesDesmarcadas.includes(o.valor)) }"
+            data-filtro-equipe
+          >
+            Equipes
+            <ChevronDown class="h-3 w-3 ml-1" />
+          </button>
+        </PopoverTrigger>
+        <PopoverPortal>
+          <PopoverContent
+            side="bottom"
+            align="start"
+            :side-offset="4"
+            :collision-padding="8"
+            data-menu-equipe
+            class="z-[70] w-64 max-w-[calc(100vw-16px)] rounded-md border bg-background p-2 shadow-lg"
+          >
+            <div class="flex items-center gap-2 px-1 pb-1 text-xs">
+              <button type="button" class="text-blue-700 hover:underline dark:text-blue-300" data-acao="equipes-marcar-todas" @click="equipesDesmarcadas = []">Marcar todas</button>
+              <span class="text-muted-foreground">·</span>
+              <button type="button" class="text-blue-700 hover:underline dark:text-blue-300" data-acao="equipes-limpar" @click="equipesDesmarcadas = equipesPresentes.map((o) => o.valor)">Limpar</button>
+            </div>
+            <div class="max-h-72 overflow-y-auto border-t pt-1">
+              <label
+                v-for="o in equipesPresentes"
+                :key="o.valor"
+                class="flex cursor-pointer items-center gap-2 rounded px-1 py-1 text-sm hover:bg-muted/50"
+              >
+                <input
+                  type="checkbox"
+                  class="size-4"
+                  :checked="!equipesDesmarcadas.includes(o.valor)"
+                  :data-equipe="o.valor"
+                  @change="equipesDesmarcadas = alternarNaLista(equipesDesmarcadas, o.valor)"
+                />
+                {{ o.rotulo }}
+              </label>
+            </div>
+          </PopoverContent>
+        </PopoverPortal>
+      </PopoverRoot>
+      <!-- Data ▾: uma escolha, em caixinhas; "Período" (de … até …) no molde
+           do Personalizado do Faturamento. Vai ao servidor como de/ate. -->
+      <PopoverRoot>
+        <PopoverTrigger as-child>
+          <button
+            type="button"
+            class="btn btn-sm h-7 py-0"
+            :class="{ 'border-blue-400 font-medium': escolhaData !== 'todas' }"
+            data-filtro-data
+          >
+            Data
+            <ChevronDown class="h-3 w-3 ml-1" />
+          </button>
+        </PopoverTrigger>
+        <PopoverPortal>
+          <PopoverContent
+            side="bottom"
+            align="start"
+            :side-offset="4"
+            :collision-padding="8"
+            data-menu-data
+            class="z-[70] w-72 max-w-[calc(100vw-16px)] rounded-md border bg-background p-2 shadow-lg"
+          >
+            <p class="px-1 pb-1 text-[11px] text-muted-foreground" data-nota-data>Escolha uma.</p>
+            <div class="border-t pt-1">
+              <template v-for="o in OPCOES_DATA" :key="o.valor">
+                <label class="flex cursor-pointer items-center gap-2 rounded px-1 py-1 text-sm hover:bg-muted/50">
+                  <input
+                    type="checkbox"
+                    class="size-4"
+                    :checked="escolhaData === o.valor"
+                    :data-data="o.valor"
+                    @change="escolherData(o.valor, $event)"
+                  />
+                  {{ o.rotulo }}
+                </label>
+                <div
+                  v-if="o.valor === 'periodo'"
+                  class="flex flex-wrap items-center gap-1 pl-7 text-xs"
+                  :class="{ 'opacity-50': escolhaData !== 'periodo' }"
+                >
+                  <span class="text-muted-foreground">de</span>
+                  <input v-model="periodoDe" type="date" aria-label="Data inicial" class="h-7 border rounded px-1 bg-background text-xs" data-campo="periodo-de" @change="aplicarPeriodo" />
+                  <span class="text-muted-foreground">até</span>
+                  <input v-model="periodoAte" type="date" aria-label="Data final" class="h-7 border rounded px-1 bg-background text-xs" data-campo="periodo-ate" @change="aplicarPeriodo" />
+                </div>
+              </template>
+            </div>
+            <p v-if="periodoInvalido" class="px-1 pt-1 text-[11px] text-destructive">A data inicial precisa ser antes da final.</p>
+          </PopoverContent>
+        </PopoverPortal>
+      </PopoverRoot>
+      <!-- Layout ▾ (molde do Layout da sub-aba Tabela de Preços, M-195/M-196):
+           "Marcar todas · Limpar" das colunas; Erro (com "Filtrar"), Melhoria e
+           Resumo; opções 12px em linhas de 24px, caixinha azul de 16px. Com
+           filtro ligado (a tela abre com Erro = Sim) o botão tem a borda azul. -->
+      <PopoverRoot @update:open="aoAbrirFecharLayout">
+        <PopoverTrigger as-child>
+          <button
+            type="button"
+            class="btn btn-sm h-7 py-0"
+            :class="filtroLayoutLigado ? 'border-primary' : ''"
+            data-acao="layout-resumo"
+            :data-filtro-ligado="filtroLayoutLigado ? '1' : undefined"
+            :title="filtroLayoutLigado ? 'Escolher as colunas e filtrar as linhas (há filtro ligado)' : 'Escolher as colunas e filtrar as linhas'"
+          >
+            Layout
+            <ChevronDown class="h-3 w-3 ml-1" />
+          </button>
+        </PopoverTrigger>
+        <PopoverPortal>
+          <PopoverContent
+            side="bottom"
+            align="start"
+            :side-offset="4"
+            :collision-padding="8"
+            data-menu-layout-resumo
+            class="z-[70] w-64 max-w-[calc(100vw-16px)] rounded-md border bg-background p-2 shadow-lg"
+          >
+            <div class="flex h-6 items-center gap-2 px-1 text-xs">
+              <button type="button" class="text-primary hover:underline" data-acao="layout-marcar-todas" @click="marcarColunasLayout(true)">Marcar todas</button>
+              <span class="text-muted-foreground">·</span>
+              <button type="button" class="text-primary hover:underline" data-acao="layout-limpar" @click="marcarColunasLayout(false)">Limpar</button>
+            </div>
+            <template v-for="item in ITENS_LAYOUT" :key="item.chave">
+              <div class="flex h-6 items-center gap-2 rounded px-1 text-xs hover:bg-muted/50" :data-layout-item="item.chave">
+                <label class="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
+                  <input
+                    type="checkbox"
+                    class="size-4 shrink-0 accent-primary"
+                    :checked="mostraColuna(item.chave)"
+                    :data-campo="`layout-${item.chave}`"
+                    @change="mostrarColuna(item.chave, ($event.target as HTMLInputElement).checked)"
+                  />
+                  <span class="truncate">{{ item.rotulo }}</span>
+                </label>
+                <button
+                  v-if="item.filtro"
+                  type="button"
+                  class="ml-auto shrink-0 text-[11px] text-primary hover:underline"
+                  :class="filtroLinhaLigado(item.filtro) ? 'font-bold' : 'font-medium'"
+                  :data-filtrar="item.filtro"
+                  :aria-expanded="filtroLayoutAberto === item.filtro"
+                  @click="alternarFiltroLayoutAberto(item.filtro)"
+                >
+                  {{ filtroLinhaLigado(item.filtro) ? 'Filtro ligado' : 'Filtrar' }}
+                </button>
+              </div>
+              <div
+                v-if="item.filtro && filtroLayoutAberto === item.filtro"
+                class="mx-1 mb-1 rounded border-[0.75px] bg-gray-50 px-1.5 py-1 dark:bg-muted/40"
+                :data-caixa-filtro="item.filtro"
+              >
+                <div class="flex h-6 items-center gap-2 text-xs">
+                  <button type="button" class="text-primary hover:underline" :data-acao="`filtro-${item.filtro}-marcar-todas`" @click="marcarTodasDoFiltro(item.filtro, true)">Marcar todas</button>
+                  <span class="text-muted-foreground">·</span>
+                  <button type="button" class="text-primary hover:underline" :data-acao="`filtro-${item.filtro}-limpar`" @click="marcarTodasDoFiltro(item.filtro, false)">Limpar</button>
+                </div>
+                <div
+                  v-for="o in OPCOES_FILTRO[item.filtro]"
+                  :key="o.value"
+                  class="flex h-6 items-center gap-2 text-xs"
+                >
+                  <label class="flex min-w-0 cursor-pointer items-center gap-2">
+                    <input
+                      type="checkbox"
+                      class="size-4 shrink-0 accent-primary"
+                      :checked="opcaoFiltroMarcada(item.filtro, o.value)"
+                      :data-opcao-filtro="`${item.filtro}:${o.value}`"
+                      @change="marcarOpcaoFiltro(item.filtro, o.value, ($event.target as HTMLInputElement).checked)"
+                    />
+                    <span class="truncate">{{ o.label }}</span>
+                  </label>
+                </div>
+              </div>
+            </template>
+          </PopoverContent>
+        </PopoverPortal>
+      </PopoverRoot>
+      <!-- Excel: as linhas da tela (com os filtros) e as colunas à vista. -->
+      <button class="btn btn-sm h-7 py-0" :disabled="!linhasFiltradas.length" data-acao="excel-resumo" @click="exportarExcel">
+        <Download class="h-4 w-4 mr-1" /> Excel
+      </button>
+      <!-- Atualizar: busca de novo, como em Cadastros › Lojas (o ícone gira enquanto carrega). -->
+      <button class="btn btn-sm h-7 py-0" :disabled="carregando" data-acao="atualizar-resumo" @click="atualizar">
+        <RefreshCw class="h-4 w-4 mr-1" :class="{ 'animate-spin': carregando }" /> Atualizar
+      </button>
+      <span class="ml-auto text-xs text-muted-foreground" data-contador :data-cortado="cortado ? '1' : undefined">
+        {{ linhasFiltradas.length }} linha(s)
+      </span>
+    </div>
+
+    <div v-if="erroCarga" class="rounded border border-destructive/50 bg-destructive/10 px-3 py-2 text-sm text-destructive flex items-center gap-2">
+      <AlertCircle class="h-4 w-4" /> {{ erroCarga }}
+    </div>
+
+    <!-- Tabela no visual da sub-aba Tabela de Preços (M-198): moldura fina com
+         raio de 4px, cabeçalho branco, nenhuma linha vertical e cada linha só
+         com o traço de cima. Larguras fixas (table-fixed); Tarefa e Resumo
+         dividem o resto e cortam com "…" (inteiro ao passar o mouse). -->
+    <div class="border rounded overflow-auto max-h-[calc(100vh-320px)]" :aria-busy="carregando" data-tabela-resumo>
+      <table class="w-full min-w-[1000px] table-fixed text-xs border-collapse">
+        <thead class="sticky top-0 bg-background z-10">
+          <!-- Cabeçalho: 24px (h-6), 11px, peso 600, linha de 14px; Plataforma,
+               Tarefa, Resumo e Melhoria à esquerda, como o conteúdo; as outras no centro. -->
+          <tr>
+            <th class="h-6 w-[100px] px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px]" data-coluna="plataforma">Plataforma</th>
+            <th class="h-6 w-[110px] px-2 py-0 align-middle text-center text-[11px] font-semibold leading-[14px]" data-coluna="conta">Conta</th>
+            <th class="h-6 w-[70px] px-2 py-0 align-middle text-center text-[11px] font-semibold leading-[14px]" data-coluna="equipe">Equipe</th>
+            <th class="h-6 px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px]" data-coluna="tarefa">Tarefa</th>
+            <th class="h-6 w-[130px] px-2 py-0 align-middle text-center text-[11px] font-semibold leading-[14px]" data-coluna="data">Data e hora</th>
+            <th v-if="mostraColuna('resumo')" class="h-6 px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px]" data-coluna="resumo">Resumo</th>
+            <th v-if="mostraColuna('erro')" class="h-6 w-[60px] px-2 py-0 align-middle text-center text-[11px] font-semibold leading-[14px]" data-coluna="erro">Erro</th>
+            <th v-if="mostraColuna('melhoria')" class="h-6 w-[230px] px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px]" data-coluna="melhoria">Melhoria</th>
+          </tr>
+        </thead>
+        <tbody>
+          <!-- Linhas de 34px, só com o traço de cima; 12px. -->
+          <tr
+            v-for="l in linhasFiltradas"
+            :key="l.id"
+            class="h-[34px] border-t hover:bg-muted/20"
+            data-linha-resumo
+          >
+            <td class="px-2 py-1 text-left">
+              <div class="truncate">{{ rotuloPlataforma(l.plataforma) }}</div>
+            </td>
+            <td class="px-2 py-1 text-center">
+              <div class="truncate" :title="l.conta">{{ l.conta }}</div>
+            </td>
+            <td class="px-2 py-1 text-center tabular-nums">{{ textoEquipe(l.equipe) }}</td>
+            <td class="px-2 py-1 text-left">
+              <div class="truncate" :title="l.tarefa">{{ l.tarefa }}</div>
+            </td>
+            <td class="px-2 py-1 text-center tabular-nums whitespace-nowrap">{{ textoDataHora(l.executada_em) }}</td>
+            <td v-if="mostraColuna('resumo')" class="px-2 py-1 text-left">
+              <div class="truncate" :title="l.resumo || undefined">{{ l.resumo || '—' }}</div>
+            </td>
+            <td v-if="mostraColuna('erro')" class="px-2 py-1 text-center" :title="l.erro && l.erro_detalhe ? l.erro_detalhe : undefined">{{ l.erro ? 'Sim' : 'Não' }}</td>
+            <!-- Melhoria: com erro e sem melhoria, "Escreva a melhoria" (cinza);
+                 clique abre o campo (Enter ou sair grava; Esc desiste). Sem
+                 erro: "—", sem campo. -->
+            <td
+              v-if="mostraColuna('melhoria')"
+              class="px-2 py-1 text-left"
+              :class="[
+                gravadas.has(l.id) ? 'bg-emerald-50 dark:bg-emerald-950' : '',
+                { 'cursor-pointer': l.erro && editandoId !== l.id, 'ring-2 ring-blue-500 ring-inset': editandoId === l.id },
+              ]"
+              data-coluna="melhoria"
+              @click="l.erro && editandoId !== l.id && abrirMelhoria(l)"
+            >
+              <template v-if="!l.erro">—</template>
+              <input
+                v-else-if="editandoId === l.id"
+                :ref="guardarCampo"
+                v-model="textoMelhoria"
+                type="text"
+                placeholder="Escreva a melhoria para o erro não voltar"
+                class="w-full text-xs bg-transparent outline-none"
+                data-campo="melhoria"
+                @keydown.enter.prevent="gravarMelhoria"
+                @keydown.escape.prevent="desistirMelhoria"
+                @blur="gravarMelhoria"
+              />
+              <div v-else-if="l.melhoria" class="truncate" :title="l.melhoria">
+                {{ l.melhoria }}<Check v-if="gravadas.has(l.id)" class="inline h-3 w-3 ml-1 text-emerald-600" />
+              </div>
+              <div v-else class="truncate text-muted-foreground" data-escreva-melhoria>Escreva a melhoria</div>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</template>

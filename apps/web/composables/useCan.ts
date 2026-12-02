@@ -8,6 +8,7 @@ export type Resource =
   | 'tabela_precos'
   | 'tabela_precos_contas'
   | 'tabela_precos_produtos'
+  | 'tabela_precos_tarefas'
   | 'tabela_precos_concorrencia'
   | 'tabela_precos_todas_contas'
   | 'margem'
@@ -78,6 +79,9 @@ export const RESOURCE_GROUPS: ResourceGroup[] = [
       'tabela_precos',
       'tabela_precos_contas',
       'tabela_precos_produtos',
+      // Tarefas (M-218, 01/12/2026): só o view vale; criar, editar e excluir são
+      // só de administrador. Mesmo nome em apps/api/app/schemas/permissions.py.
+      'tabela_precos_tarefas',
       'tabela_precos_concorrencia',
       'tabela_precos_todas_contas',
       'margem',
@@ -191,6 +195,7 @@ export const RESOURCE_LABELS: Record<Resource, string> = {
   tabela_precos_contas: 'Tabela Preços — Contas',
   tabela_precos_todas_contas: 'Tabela Preços — Ver todas as contas',
   tabela_precos_produtos: 'Tabela Preços — Produtos',
+  tabela_precos_tarefas: 'Tabela Preços — Tarefas',
   tabela_precos_concorrencia: 'Tabela Preços — Concorrência (a aba saiu em 13/11/2026: esta permissão não abre mais nada)',
   margem: 'Margem',
   conciliacao: 'Conciliação — pedido × financeiro das contas (view) e marcar/finalizar (edit)',

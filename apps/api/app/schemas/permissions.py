@@ -13,6 +13,12 @@ Resource = Literal[
     "tabela_precos",
     "tabela_precos_contas",
     "tabela_precos_produtos",
+    # Tabela de Preços › Tarefas (M-218, 01/12/2026): só `view` vale — vê todas as
+    # tarefas do departamento, sem a cerca de equipe da Contas. Criar, editar e
+    # excluir são só de administrador, conferido na rota
+    # (routers/pricing_tarefas.py). A migration 0542 deu o view a quem já via a
+    # Tabela de Preços. Mesmo nome no useCan.ts.
+    "tabela_precos_tarefas",
     "tabela_precos_concorrencia",
     # Solta a cerca de EQUIPE só dentro da Tabela de Preços (Eduardo, 10/09:
     # o israel é da equipe 2 e precisa ver todas as contas ali, e só ali).

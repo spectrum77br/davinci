@@ -1,0 +1,824 @@
+// Run from apps/web: node tests/pricing-tarefas-sfc.cjs
+// M-219 (01/12/2026, Prévia 66): Tabela de Preços › Tarefas (components/PrecosTarefas.vue).
+// Roda o <script setup> de verdade (api falsa) e renderiza o template no servidor (os
+// menus de reka-ui sempre abertos, para conferir os textos). Confere: a barra
+// (Buscar tarefa... | Plataforma | Contas | Layout | Excel … N tarefa(s) | Adicionar Tarefa,
+// sem Equipes e sem Vincular Integrações), as colunas e larguras, o visual da sub-aba
+// Tabela de Preços, os textos das células e dos menus (notas de topo e rodapé EXATAS),
+// os horários (09:00 + k × 24 ÷ vezes), o que cada clique grava (PATCH), o "Adicionar
+// Tarefa" (só com tudo preenchido), a lixeira com confirmação, o Layout, o Excel
+// (tarefas-<departamento>-<data>.xlsx) e que quem não é administrador só lê.
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const path = require('node:path')
+const ts = require('typescript')
+const Vue = require('vue')
+const { renderToString } = require('vue/server-renderer')
+const { parse, compileScript, compileTemplate } = require('vue/compiler-sfc')
+
+const transpile = (source) => ts.transpileModule(source, {
+  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+}).outputText
+
+const filename = path.join(__dirname, '../components/PrecosTarefas.vue')
+const fonte = fs.readFileSync(filename, 'utf8')
+const { descriptor, errors } = parse(fonte, { filename })
+assert.deepEqual(errors, [])
+// O SFC inteiro compila (script + template).
+const sc = compileScript(descriptor, { id: 'precos-tarefas', inlineTemplate: true })
+assert.ok(sc.content.length > 0)
+const tpl = compileTemplate({ source: descriptor.template.content, filename, id: 'precos-tarefas' })
+assert.deepEqual(tpl.errors, [])
+const renderizado = {}
+new Function('exports', 'require', transpile(tpl.code))(renderizado, require)
+
+// Props e evento (o [tab].vue passa segment-id, departamento — o slug do ?dept= — e
+// departamento-nome e ouve 'mudou').
+const setup = descriptor.scriptSetup.content
+assert.match(setup, /const props = defineProps<\{ segmentId: string; departamentoNome: string; departamento\?: string \}>\(\)/)
+assert.match(setup, /const emit = defineEmits<\{ \(e: 'mudou'\): void \}>\(\)/)
+// O Excel pelo mesmo gerador da aba Contas.
+assert.match(setup, /^import \{ gerarXlsx, TIPO_XLSX, type CelulaPlanilha \} from '~\/lib\/planilhaXlsx'$/m)
+// Só o administrador edita (o papel mesmo).
+assert.match(setup, /const podeEditar = useIsAdmin\(\)/)
+
+const planilha = {}
+new Function('exports', transpile(fs.readFileSync(path.join(__dirname, '../lib/planilhaXlsx.ts'), 'utf8')))(planilha)
+
+const NOMES = [
+  'tarefas', 'opcoes', 'carregando', 'erro', 'carregar', 'tarefasOrdenadas', 'tarefasVisiveis',
+  'busca', 'plataformasDesmarcadas', 'nomesDesmarcados', 'opcoesFiltroPlataforma', 'opcoesFiltroContas',
+  'rotuloFiltroContas', 'alternarNaLista', 'rotuloPlataforma',
+  'COLUNAS_LAYOUT', 'CHAVE_COLUNAS_OCULTAS', 'colunasOcultas', 'mostra', 'naTela', 'marcarColunas', 'totalColunas',
+  'lerColunasOcultas', 'VEZES_POR_DIA', 'horarios', 'textoHorarios', 'detalheVezes', 'textoFrequencia', 'textoCobranca',
+  'nomeArquivoExcel', 'textoPlataformas', 'tituloPlataformas', 'contasDisponiveis', 'textoContas', 'tituloContas',
+  'notaContas', 'rodapeCobranca', 'novaAberta', 'salvandoNova', 'nova', 'novaCompleta', 'abrirNova', 'fecharNova',
+  'salvarNova', 'linhas', 'vazioDa', 'estaVerde', 'menu', 'menuAberto', 'alternarMenu', 'opcoesPlataformaDa',
+  'alternarPlataforma', 'marcarPlataformas', 'alternarConta', 'marcarContas', 'escolherVezes', 'alternarFimDeSemana',
+  'escolherCobranca', 'cobrancaMarcada', 'editandoTarefa', 'valorTarefa', 'guardarCampoTarefa', 'abrirTarefa',
+  'cancelarTarefa', 'gravarTarefa', 'excluir', 'linhasExcel', 'exportarExcel', 'podeEditar',
+]
+
+function armazenamento(inicial = {}) {
+  const store = { ...inicial }
+  return { store, getItem: (k) => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v) } }
+}
+
+const settle = () => new Promise(setImmediate)
+
+function montar({ admin = true, segmentId = 'seg-cel', departamentoNome = 'Celular', departamento, confirmar = true, ls } = {}) {
+  const calls = []
+  const api = (url, opts = {}) => new Promise((resolve, reject) => calls.push({ url, opts, resolve, reject }))
+  const props = Vue.reactive({ segmentId, departamentoNome, departamento })
+  const emitidos = []
+  const mounted = []
+  const planilhas = []
+  const baixados = []
+  const perguntas = []
+  const timers = []
+  const armaz = ls ?? armazenamento()
+  const script = setup.replace(/^import .*$/gm, '')
+  const s = new Function(
+    'ref', 'reactive', 'computed', 'watch', 'nextTick', 'onMounted', 'defineProps', 'defineEmits',
+    'useApi', 'useIsAdmin', 'isoToday', 'gerarXlsx', 'TIPO_XLSX', 'document', 'URL', 'Blob', 'confirm',
+    'localStorage', 'setTimeout',
+    `${transpile(script)}\nreturn { ${NOMES.join(', ')} }`,
+  )(
+    Vue.ref, Vue.reactive, Vue.computed, Vue.watch, Vue.nextTick, (fn) => mounted.push(fn), () => props,
+    () => (ev) => emitidos.push(ev), () => ({ api }), () => Vue.computed(() => admin), () => '2026-12-01',
+    (linhas, aba) => {
+      const bytes = planilha.gerarXlsx(linhas, aba)
+      planilhas.push({ linhas, aba })
+      return bytes
+    },
+    planilha.TIPO_XLSX,
+    {
+      getElementById: () => null,
+      createElement: () => {
+        const a = { click() { baixados.push(a.download) } }
+        return a
+      },
+    },
+    { createObjectURL: () => 'blob:teste', revokeObjectURL() {} },
+    class { constructor(partes, opcoes) { this.partes = partes; this.opcoes = opcoes } },
+    (texto) => { perguntas.push(texto); return confirmar },
+    armaz,
+    (fn) => { timers.push(fn); return timers.length },
+  )
+  return { s, calls, props, emitidos, mounted, planilhas, baixados, perguntas, timers, armaz }
+}
+
+// Celular: Amazon com 5 contas, Shopee com 2, ML com 1.
+const CONTAS = [
+  { id: 'a-atlas', nome: 'atlas', plataforma: 'amazon', equipe: '2' },
+  { id: 'a-kia', nome: 'kia', plataforma: 'amazon', equipe: '1' },
+  { id: 'a-nexus', nome: 'nexus', plataforma: 'amazon', equipe: '2' },
+  { id: 'a-vortan', nome: 'vortan', plataforma: 'amazon', equipe: '1' },
+  { id: 'a-vr', nome: 'VR', plataforma: 'amazon', equipe: '2' },
+  { id: 's-atlas', nome: 'atlas', plataforma: 'shopee', equipe: '2' },
+  { id: 's-kia', nome: 'kia', plataforma: 'shopee', equipe: '1' },
+  { id: 'm-forpaper', nome: 'forpaper', plataforma: 'mercadolivre', equipe: '1 / 2' },
+]
+const conta = (id) => CONTAS.find((c) => c.id === id)
+const OPCOES = {
+  plataformas: [
+    { valor: 'amazon', rotulo: 'Amazon' },
+    { valor: 'mercadolivre', rotulo: 'ML' },
+    { valor: 'shopee', rotulo: 'Shopee' },
+  ],
+  contas: CONTAS,
+  usuarios: [
+    { id: 'u-heis', nome: 'heisenberg' },
+    { id: 'u-isr', nome: 'israel' },
+    { id: 'u-lon', nome: 'londres' },
+    { id: 'u-mar', nome: 'marrocos' },
+  ],
+  equipes: [
+    { equipe: 2, nomes: ['israel'] },
+    { equipe: 1, nomes: ['heisenberg', 'londres'] },
+    { equipe: 3, nomes: ['marrocos'] },
+  ],
+}
+function tarefa(v = {}) {
+  return {
+    id: 't1',
+    segment_id: 'seg-cel',
+    plataformas: ['amazon'],
+    contas: ['a-atlas', 'a-kia', 'a-nexus', 'a-vortan', 'a-vr'].map(conta),
+    tarefa: 'Corrigir os anúncios com pendência no DaVinci',
+    vezes_por_dia: 1,
+    fim_de_semana: false,
+    cobranca_tipo: 'equipe',
+    cobranca_usuario: null,
+    ativo: true,
+    criado_em: '2026-12-01T12:00:00-03:00',
+    criado_por_nome: 'heisenberg',
+    ultimo_disparo_em: null,
+    ...v,
+  }
+}
+const T1 = () => tarefa()
+const T2 = () => tarefa({
+  id: 't2',
+  plataformas: ['shopee', 'amazon'],
+  contas: ['s-kia', 'a-vortan', 'a-kia'].map(conta),
+  tarefa: 'Conferir preços',
+  vezes_por_dia: 2,
+  fim_de_semana: true,
+  cobranca_tipo: 'usuario',
+  cobranca_usuario: { id: 'u-heis', nome: 'heisenberg' },
+})
+const T3 = () => tarefa({
+  id: 't3',
+  plataformas: ['mercadolivre'],
+  contas: [conta('m-forpaper')],
+  tarefa: 'Ajustar estoque',
+  vezes_por_dia: 6,
+  cobranca_tipo: 'plataforma',
+})
+
+async function carregado(opcoes = {}, lista = [T1(), T2(), T3()]) {
+  const m = montar(opcoes)
+  assert.equal(m.mounted.length, 1)
+  m.mounted[0]()
+  const admin = opcoes.admin ?? true
+  assert.equal(m.calls[0].url, `/api/pricing/tarefas?segment_id=${opcoes.segmentId ?? 'seg-cel'}`)
+  m.calls[0].resolve(lista)
+  // /tarefas/opcoes é de todos (o "Todas (N)" das células); usuários e equipes só vêm
+  // para o administrador.
+  assert.equal(m.calls[1].url, `/api/pricing/tarefas/opcoes?segment_id=${opcoes.segmentId ?? 'seg-cel'}`)
+  m.calls[1].resolve(admin ? OPCOES : { ...OPCOES, usuarios: [], equipes: [] })
+  await settle()
+  m.calls.length = 0
+  return m
+}
+
+const ICONES = ['AlertCircle', 'Check', 'ChevronDown', 'Download', 'Loader2', 'Plus', 'Search', 'Trash2', 'X']
+async function render(s) {
+  const app = Vue.createSSRApp({ setup: () => s, render: renderizado.render })
+  for (const nome of ICONES) app.component(nome, { render: () => Vue.h('i', { 'data-icone': nome }) })
+  // Popovers do reka-ui: aqui sempre abertos, para conferir os menus.
+  for (const nome of ['PopoverRoot', 'PopoverTrigger', 'PopoverPortal', 'PopoverContent']) {
+    app.component(nome, { inheritAttrs: false, setup: (_, { slots, attrs }) => () => Vue.h('div', nome === 'PopoverContent' ? attrs : {}, slots.default?.()) })
+  }
+  return renderToString(app)
+}
+
+const semTags = (html) => html.replace(/<!--[\s\S]*?-->/g, '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim()
+const desescapa = (t) => t.replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+// O trecho de um menu da célula (data-menu-celula="x") da linha `id`.
+function menuDaLinha(html, id, campo) {
+  const ini = html.indexOf(`data-linha-tarefa="${id}"`)
+  assert.ok(ini > 0, `linha ${id}`)
+  const fim = html.indexOf('data-linha-tarefa=', ini + 10)
+  const linha = html.slice(ini, fim > 0 ? fim : undefined)
+  const i = linha.indexOf(`data-menu-celula="${campo}"`)
+  assert.ok(i > 0, `menu ${campo} da linha ${id}`)
+  const abre = linha.lastIndexOf('<div', i)
+  // até o fim da célula
+  return linha.slice(abre, linha.indexOf('</td>', i))
+}
+// As caixinhas de um trecho: [valor do atributo, marcada].
+function caixasDe(trecho, atributo) {
+  return [...trecho.matchAll(/<input [^>]*>/g)]
+    .map((m) => [new RegExp(`${atributo}="([^"]*)"`).exec(m[0])?.[1], /\schecked(\s|>|=)/.test(m[0])])
+    .filter(([v]) => v != null)
+}
+function linhaHtml(html, id) {
+  const ini = html.indexOf(`data-linha-tarefa="${id}"`)
+  const fim = html.indexOf('data-linha-tarefa=', ini + 10)
+  return html.slice(html.lastIndexOf('<tr', ini), fim > 0 ? html.lastIndexOf('<tr', fim) : html.indexOf('</tbody>'))
+}
+// As células de uma linha, só o texto do botão/div (sem os menus).
+function textosDasCelulas(html, id) {
+  const l = linhaHtml(html, id)
+  const out = []
+  for (const m of l.matchAll(/<td[^>]*data-coluna="(\w+)"[^>]*>([\s\S]*?)<\/td>/g)) {
+    const corpo = m[2]
+    const cel = /data-celula="\w+"[^>]*>([^<]*)</.exec(corpo) || /<div class="truncate"[^>]*>([^<]*)</.exec(corpo)
+    out.push([m[1], cel ? desescapa(cel[1]).trim() : semTags(corpo)])
+  }
+  return out
+}
+
+async function run() {
+  // ------------------------------------------------ horários e textos
+  {
+    const { s } = montar()
+    assert.deepEqual(s.VEZES_POR_DIA, [1, 2, 3, 4, 6, 8, 12, 24], 'as 8 vezes do servidor')
+    assert.deepEqual(s.horarios(1), ['09:00'])
+    assert.deepEqual(s.horarios(2), ['09:00', '21:00'])
+    assert.deepEqual(s.horarios(3), ['09:00', '17:00', '01:00'])
+    assert.deepEqual(s.horarios(4), ['09:00', '15:00', '21:00', '03:00'])
+    assert.deepEqual(s.horarios(6), ['09:00', '13:00', '17:00', '21:00', '01:00', '05:00'])
+    assert.deepEqual(s.horarios(8), ['09:00', '12:00', '15:00', '18:00', '21:00', '00:00', '03:00', '06:00'])
+    assert.deepEqual(s.horarios(12), ['09:00', '11:00', '13:00', '15:00', '17:00', '19:00', '21:00', '23:00', '01:00', '03:00', '05:00', '07:00'])
+    const h24 = s.horarios(24)
+    assert.equal(h24.length, 24)
+    assert.equal(h24[0], '09:00')
+    assert.equal(h24[14], '23:00')
+    assert.equal(h24[15], '00:00')
+    assert.equal(h24[23], '08:00')
+    assert.equal(s.textoHorarios(2), 'Horários: 09:00, 21:00.')
+    assert.equal(s.textoHorarios(6), 'Horários: 09:00, 13:00, 17:00, 21:00, 01:00, 05:00.')
+    assert.equal(s.textoHorarios(1), 'Horários: 09:00.')
+    assert.deepEqual(s.VEZES_POR_DIA.map(s.detalheVezes),
+      ['às 09:00', 'a cada 12 h', 'a cada 8 h', 'a cada 6 h', 'a cada 4 h', 'a cada 3 h', 'a cada 2 h', 'a cada 1 h'])
+    assert.equal(s.textoFrequencia(1, true), '1x ao dia · com fim de semana')
+    assert.equal(s.textoFrequencia(2, false), '2x ao dia · sem fim de semana')
+    assert.equal(s.textoFrequencia(null, false), '—')
+    assert.equal(s.textoCobranca('plataforma', null), 'Direto na plataforma')
+    assert.equal(s.textoCobranca('equipe', null), 'Threema · equipe das contas')
+    assert.equal(s.textoCobranca('usuario', { id: 'u', nome: 'heisenberg' }), 'Threema · heisenberg')
+    assert.equal(s.textoCobranca(null, null), '—')
+    assert.equal(s.nomeArquivoExcel('Celular', '2026-12-01'), 'tarefas-celular-2026-12-01.xlsx')
+    assert.equal(s.nomeArquivoExcel('Eletro', '2026-12-01'), 'tarefas-eletro-2026-12-01.xlsx')
+    assert.equal(s.nomeArquivoExcel('Câmeras e Áudio', '2026-12-01'), 'tarefas-cameras-e-audio-2026-12-01.xlsx')
+  }
+
+  // ------------------------------------------------ admin: barra, colunas, células, menus
+  {
+    const { s } = await carregado()
+    assert.equal(s.carregando.value, false)
+    assert.deepEqual(s.tarefasVisiveis.value.map((t) => t.id), ['t1', 't2', 't3'], 'A–Z: Amazon, "Amazon, Shopee", ML')
+    const html = await render(s)
+
+    // Barra: Buscar | Plataforma | Contas | Layout | Excel … N tarefa(s) | Adicionar Tarefa.
+    const barra = html.slice(html.indexOf('data-barra-tarefas'), html.indexOf('data-tabela-tarefas'))
+    assert.match(barra, /placeholder="Buscar tarefa\.\.\."/)
+    const ordem = ['data-campo="busca-tarefas"', 'data-filtro-plataforma', 'data-filtro-contas', 'data-acao="layout-tarefas"',
+      'data-acao="excel-tarefas"', 'data-contador-tarefas', 'data-acao="adicionar-tarefa"']
+    const pos = ordem.map((o) => barra.indexOf(o))
+    assert.ok(pos.every((p) => p > 0), `tudo na barra: ${pos}`)
+    assert.deepEqual([...pos].sort((a, b) => a - b), pos, 'na ordem da M-219')
+    assert.match(semTags(barra), /\b3 tarefa\(s\)/)
+    assert.match(barra, /class="btn btn-sm h-7 py-0 btn-primary"[^>]*data-acao="adicionar-tarefa"/, 'Adicionar Tarefa azul')
+    assert.match(semTags(barra), /Adicionar Tarefa/)
+    assert.doesNotMatch(semTags(barra), /Equipes|Vincular Integrações/, 'sem Equipes e sem Vincular Integrações')
+    for (const filtro of ['data-menu-plataforma', 'data-menu-contas', 'data-menu-layout-tarefas']) {
+      const i = barra.indexOf(filtro)
+      const menu = semTags(barra.slice(i, barra.indexOf('</label>', i)))
+      assert.match(menu, /^.*Marcar todas · Limpar/, `${filtro}: "Marcar todas · Limpar" no alto`)
+    }
+    // Filtros pelas tarefas do departamento, A–Z.
+    assert.deepEqual(s.opcoesFiltroPlataforma.value, ['amazon', 'mercadolivre', 'shopee'])
+    assert.deepEqual(s.opcoesFiltroContas.value.map((o) => o.rotulo), ['atlas', 'forpaper', 'kia', 'nexus', 'vortan', 'VR'])
+
+    // Cabeçalho: visual da sub-aba Tabela de Preços (branco, 24px, 11px/600), larguras da M-219.
+    const thead = html.slice(html.indexOf('<thead'), html.indexOf('</thead>'))
+    assert.match(thead, /<thead class="sticky top-0 bg-background z-10">/)
+    const ths = [...thead.matchAll(/<th class="([^"]*)" data-coluna="(\w+)">([^<]*)<\/th>/g)].map((m) => [m[2], m[3], m[1]])
+    assert.deepEqual(ths.map(([c, t]) => [c, t]), [
+      ['plataforma', 'Plataforma'], ['conta', 'Conta'], ['tarefa', 'Tarefa'], ['frequencia', 'Frequência'],
+      ['cobranca', 'Cobrança'], ['lixeira', ''],
+    ])
+    for (const [c, , cls] of ths) {
+      assert.match(cls, /(^| )h-6 px-2 py-0 align-middle /, `${c}: 24px`)
+      assert.match(cls, /text-\[11px\] font-semibold leading-\[14px\]/, `${c}: 11px/600`)
+      assert.doesNotMatch(cls, /border/, `${c}: sem linha vertical`)
+    }
+    const classe = Object.fromEntries(ths.map(([c, , cls]) => [c, cls]))
+    assert.match(classe.plataforma, /text-left .*w-\[110px\] min-w-\[110px\] max-w-\[110px\]/)
+    assert.match(classe.conta, /text-center .*w-\[200px\] min-w-\[200px\] max-w-\[200px\]/)
+    assert.match(classe.tarefa, /text-left/)
+    assert.doesNotMatch(classe.tarefa, /w-\[/, 'Tarefa ocupa o resto')
+    assert.match(classe.frequencia, /text-center .*w-\[190px\] min-w-\[190px\] max-w-\[190px\]/)
+    assert.match(classe.cobranca, /text-center .*w-\[190px\] min-w-\[190px\] max-w-\[190px\]/)
+
+    // Linhas: 34px só com o traço de cima; 12px; sem linha vertical nem de grupo; sem seta na célula.
+    const tbody = html.slice(html.indexOf('<tbody'), html.indexOf('</tbody>'))
+    const trs = [...tbody.matchAll(/<tr class="([^"]*)"/g)].map((m) => m[1])
+    assert.equal(trs.length, 3, 'uma linha por tarefa, sem linha de grupo')
+    for (const c of trs) assert.match(c, /^h-\[34px\] border-t /)
+    assert.doesNotMatch(tbody, /border-[lrxy]\b|border-[lr]-|divide-x/, 'sem linha vertical')
+    assert.doesNotMatch(tbody.replace(/data-menu-celula[\s\S]*?<\/td>/g, ''), /data-icone="ChevronDown"/, 'sem seta na célula')
+    for (const m of tbody.matchAll(/<td class="([^"]*)"[^>]*data-coluna=/g)) assert.match(m[1], /px-2 py-1 text-xs/, '12px')
+    assert.match(html, /<table class="w-full text-xs border-collapse"/)
+
+    // Células.
+    assert.deepEqual(textosDasCelulas(html, 't1'), [
+      ['plataforma', 'Amazon'], ['conta', 'Todas (5)'], ['tarefa', 'Corrigir os anúncios com pendência no DaVinci'],
+      ['frequencia', '1x ao dia · sem fim de semana'], ['cobranca', 'Threema · equipe das contas'],
+    ])
+    assert.deepEqual(textosDasCelulas(html, 't2'), [
+      ['plataforma', 'Amazon, Shopee'], ['conta', 'kia, kia, vortan'], ['tarefa', 'Conferir preços'],
+      ['frequencia', '2x ao dia · com fim de semana'], ['cobranca', 'Threema · heisenberg'],
+    ])
+    assert.deepEqual(textosDasCelulas(html, 't3'), [
+      ['plataforma', 'ML'], ['conta', 'forpaper'], ['tarefa', 'Ajustar estoque'],
+      ['frequencia', '6x ao dia · sem fim de semana'], ['cobranca', 'Direto na plataforma'],
+    ])
+    // Nomes inteiros ao passar o mouse; Tarefa cortada com "…" numa linha.
+    const l1 = linhaHtml(html, 't1')
+    assert.match(l1, /title="atlas, kia, nexus, vortan, VR"[^>]*data-celula="contas"/)
+    assert.match(l1, /<div class="truncate" title="Corrigir os anúncios com pendência no DaVinci">/)
+    assert.match(l1, /<td class="w-full max-w-0 px-2 py-1 text-xs text-left/)
+    assert.match(linhaHtml(html, 't2'), /title="Amazon · kia, Amazon · vortan, Shopee · kia"[^>]*data-celula="contas"/,
+      'com várias plataformas, "Amazon · kia" ao passar o mouse')
+    // Todas as plataformas marcadas: "Todas (3)".
+    assert.equal(s.textoPlataformas(['shopee', 'mercadolivre', 'amazon']), 'Todas (3)')
+    assert.equal(s.tituloPlataformas(['shopee', 'mercadolivre', 'amazon']), 'Amazon, ML, Shopee')
+    assert.equal(s.textoPlataformas([]), '—')
+    assert.equal(s.textoContas(['amazon'], []), '—')
+    assert.equal(s.textoContas(['amazon'], [conta('a-vortan'), conta('a-kia')]), 'kia, vortan')
+
+    // Menus da célula: 12px, linha de 24px, 256px, raio 8px, sombra, caixinha 16px azul.
+    for (const campo of ['plataformas', 'contas', 'frequencia', 'cobranca']) {
+      const m = menuDaLinha(html, 't1', campo)
+      assert.match(m, /class="z-\[70\] w-64 max-w-\[calc\(100vw-16px\)\] rounded-lg border bg-background p-2 text-xs shadow-lg"/, `${campo}: menu`)
+      const caixas = [...m.matchAll(/<input type="checkbox" class="([^"]*)"/g)].map((x) => x[1])
+      assert.ok(caixas.length > 0)
+      for (const c of caixas) assert.equal(c, 'size-4 shrink-0 accent-primary', `${campo}: caixinha 16px azul`)
+      for (const x of m.matchAll(/<label class="([^"]*)"/g)) assert.match(x[1], /^flex h-6 /, `${campo}: linha de 24px`)
+    }
+    // Plataforma: várias, A–Z, com "Marcar todas · Limpar".
+    {
+      const m = menuDaLinha(html, 't1', 'plataformas')
+      assert.equal(semTags(m), 'Marcar todas · Limpar Amazon ML Shopee')
+      assert.deepEqual(caixasDe(m, 'data-plataforma'), [['amazon', true], ['mercadolivre', false], ['shopee', false]])
+    }
+    // Conta: só as das plataformas escolhidas, A–Z, com a nota.
+    {
+      const m = menuDaLinha(html, 't1', 'contas')
+      assert.equal(semTags(m), 'Só as contas da plataforma escolhida (Amazon). Marcar todas · Limpar atlas kia nexus vortan VR')
+      const m2 = menuDaLinha(html, 't2', 'contas')
+      assert.equal(semTags(m2), 'Só as contas das plataformas escolhidas. Marcar todas · Limpar '
+        + 'Amazon · atlas Amazon · kia Amazon · nexus Amazon · vortan Amazon · VR Shopee · atlas Shopee · kia')
+      assert.deepEqual(caixasDe(m2, 'data-conta').filter(([, c]) => c).map(([v]) => v), ['a-kia', 'a-vortan', 's-kia'])
+    }
+    // Frequência: uma; "às 09:00" / "a cada N h"; separador; fim de semana; nota e horários.
+    {
+      const m = menuDaLinha(html, 't3', 'frequencia')
+      assert.equal(desescapa(semTags(m)),
+        'Sempre diária: escolha quantas vezes por dia. Os horários se dividem por igual nas 24 horas, a partir das 09:00. '
+        + '1x ao dia às 09:00 2x ao dia a cada 12 h 3x ao dia a cada 8 h 4x ao dia a cada 6 h 6x ao dia a cada 4 h '
+        + '8x ao dia a cada 3 h 12x ao dia a cada 2 h 24x ao dia a cada 1 h Fazer aos finais de semana '
+        + 'Horários: 09:00, 13:00, 17:00, 21:00, 01:00, 05:00.')
+      assert.match(m, /<div class="my-1 border-t">/, 'separador antes do fim de semana')
+      assert.deepEqual(caixasDe(m, 'data-vezes').filter(([, c]) => c).map(([v]) => v), ['6'], 'uma só')
+      assert.deepEqual(caixasDe(m, 'data-campo'), [['fim-de-semana', false]])
+      assert.deepEqual(caixasDe(menuDaLinha(html, 't2', 'frequencia'), 'data-campo'), [['fim-de-semana', true]])
+      assert.match(semTags(menuDaLinha(html, 't2', 'frequencia')), /Horários: 09:00, 21:00\.$/)
+    }
+    // Cobrança: uma; Direto na plataforma; separador; Pelo Threema; Equipe das contas; usuários A–Z; nota e rodapé.
+    {
+      const RODAPE = 'Pelo Threema vai uma cobrança dividida por equipe. "Equipe das contas": cada equipe recebe a sua parte '
+        + '(equipe 1: heisenberg, londres; equipe 2: israel; equipe 3: marrocos).'
+      assert.equal(s.rodapeCobranca.value, RODAPE)
+      const m = menuDaLinha(html, 't2', 'cobranca')
+      assert.equal(desescapa(semTags(m)),
+        'Quem vai cobrar: um usuário pelo Threema ou direto na plataforma (o sistema faz sozinho, sem cobrar ninguém). '
+        + 'Direto na plataforma Pelo Threema Equipe das contas heisenberg israel londres marrocos ' + RODAPE)
+      assert.match(m, /<div class="my-1 border-t">/, 'separador')
+      assert.deepEqual(caixasDe(m, 'data-cobranca'), [['plataforma', false], ['equipe', false]])
+      assert.deepEqual(caixasDe(m, 'data-cobranca-usuario').filter(([, c]) => c).map(([v]) => v), ['u-heis'])
+      assert.deepEqual(caixasDe(menuDaLinha(html, 't1', 'cobranca'), 'data-cobranca'), [['plataforma', false], ['equipe', true]])
+    }
+    // Lixeira em cada linha (administrador).
+    assert.equal((tbody.match(/data-acao="excluir-tarefa"/g) || []).length, 3)
+    assert.doesNotMatch(semTags(html), /Ajuda/)
+  }
+
+  // ------------------------------------------------ cliques gravam na hora (PATCH) + verde
+  {
+    const { s, calls, timers } = await carregado()
+    const linha = (id) => s.linhas.value.find((l) => l.id === id)
+    // Abrir menu.
+    s.alternarMenu('t2', 'plataformas', true)
+    assert.equal(s.menuAberto('t2', 'plataformas'), true)
+    s.alternarMenu('t2', 'plataformas', false)
+    assert.equal(s.menu.value, null)
+    // Tirar a Shopee tira as contas dela na mesma gravação.
+    s.alternarPlataforma(linha('t2'), 'shopee')
+    const t2 = s.tarefas.value.find((t) => t.id === 't2')
+    assert.deepEqual(t2.plataformas, ['amazon'])
+    assert.deepEqual(t2.contas.map((c) => c.id), ['a-vortan', 'a-kia'], 'na tela já sem a kia da Shopee')
+    await settle()
+    assert.equal(calls.length, 1)
+    assert.equal(calls[0].url, '/api/pricing/tarefas/t2')
+    assert.deepEqual(calls[0].opts, { method: 'PATCH', body: { plataformas: ['amazon'] } })
+    calls[0].resolve(tarefa({ ...T2(), plataformas: ['amazon'], contas: [conta('a-kia'), conta('a-vortan')] }))
+    await settle()
+    assert.equal(s.estaVerde('t2', 'plataformas'), true, 'verde de "gravado"')
+    timers.at(-1)()
+    assert.equal(s.estaVerde('t2', 'plataformas'), false, 'por 1,2 s')
+    calls.length = 0
+
+    // Contas: várias.
+    s.alternarConta(linha('t2'), 'a-atlas')
+    await settle()
+    assert.deepEqual(calls[0].opts, { method: 'PATCH', body: { conta_ids: ['a-kia', 'a-vortan', 'a-atlas'] } })
+    calls[0].resolve(tarefa({ ...T2(), plataformas: ['amazon'], contas: ['a-atlas', 'a-kia', 'a-vortan'].map(conta) }))
+    await settle()
+    calls.length = 0
+    s.marcarContas(linha('t2'), true)
+    await settle()
+    assert.deepEqual(calls[0].opts.body, { conta_ids: ['a-atlas', 'a-kia', 'a-nexus', 'a-vortan', 'a-vr'] })
+    calls[0].resolve(tarefa({ ...T2(), plataformas: ['amazon'], contas: ['a-atlas', 'a-kia', 'a-nexus', 'a-vortan', 'a-vr'].map(conta) }))
+    await settle()
+    assert.equal(s.textoContas(['amazon'], s.tarefas.value.find((t) => t.id === 't2').contas), 'Todas (5)')
+    calls.length = 0
+
+    // Frequência: uma; e o fim de semana.
+    s.escolherVezes(linha('t1'), 6)
+    await settle()
+    assert.deepEqual(calls[0].opts.body, { vezes_por_dia: 6 })
+    calls[0].resolve(tarefa({ vezes_por_dia: 6 }))
+    await settle()
+    calls.length = 0
+    // Clicar de novo na marcada: não grava e a caixa continua marcada (uma escolha só).
+    const caixa = { checked: false }
+    s.escolherVezes(linha('t1'), 6, { target: caixa })
+    await settle()
+    assert.equal(calls.length, 0, 'a mesma escolha não grava de novo')
+    assert.equal(caixa.checked, true, 'a caixa marcada não desmarca sozinha')
+    s.alternarFimDeSemana(linha('t1'))
+    await settle()
+    assert.deepEqual(calls[0].opts.body, { fim_de_semana: true })
+    calls[0].resolve(tarefa({ vezes_por_dia: 6, fim_de_semana: true }))
+    await settle()
+    calls.length = 0
+
+    // Cobrança: o usuário só vai no tipo "usuario".
+    s.escolherCobranca(linha('t1'), 'usuario', { id: 'u-isr', nome: 'israel' })
+    await settle()
+    assert.deepEqual(calls[0].opts.body, { cobranca_tipo: 'usuario', cobranca_usuario_id: 'u-isr' })
+    calls[0].resolve(tarefa({ vezes_por_dia: 6, fim_de_semana: true, cobranca_tipo: 'usuario', cobranca_usuario: { id: 'u-isr', nome: 'israel' } }))
+    await settle()
+    calls.length = 0
+    s.escolherCobranca(linha('t1'), 'plataforma')
+    await settle()
+    assert.deepEqual(calls[0].opts.body, { cobranca_tipo: 'plataforma' })
+    calls[0].resolve(tarefa({ vezes_por_dia: 6, fim_de_semana: true, cobranca_tipo: 'plataforma' }))
+    await settle()
+    calls.length = 0
+    const caixaCobranca = { checked: false }
+    s.escolherCobranca(linha('t1'), 'plataforma', null, { target: caixaCobranca })
+    await settle()
+    assert.equal(calls.length, 0)
+    assert.equal(caixaCobranca.checked, true, 'Cobrança: a marcada não desmarca sozinha')
+    // O template passa o evento às duas.
+    assert.match(descriptor.template.content, /@change="escolherVezes\(l, v, \$event\)"/)
+    for (const chamada of ["escolherCobranca(l, 'plataforma', null, $event)", "escolherCobranca(l, 'equipe', null, $event)", "escolherCobranca(l, 'usuario', u, $event)"]) {
+      assert.ok(descriptor.template.content.includes(`@change="${chamada}"`), chamada)
+    }
+
+    // Tarefa: Enter ou sair grava; Esc desiste; vazio ou igual não grava.
+    s.abrirTarefa(linha('t3'))
+    assert.equal(s.editandoTarefa.value, 't3')
+    assert.equal(s.valorTarefa.value, 'Ajustar estoque')
+    s.valorTarefa.value = 'Outro texto'
+    s.cancelarTarefa()
+    s.gravarTarefa()
+    await settle()
+    assert.equal(calls.length, 0, 'Esc desiste')
+    s.abrirTarefa(linha('t3'))
+    s.valorTarefa.value = '   '
+    s.gravarTarefa()
+    s.abrirTarefa(linha('t3'))
+    s.gravarTarefa()
+    await settle()
+    assert.equal(calls.length, 0, 'vazio ou sem mudança não grava')
+    s.abrirTarefa(linha('t3'))
+    s.valorTarefa.value = '  Ajustar estoque das contas  '
+    s.gravarTarefa()
+    assert.equal(s.editandoTarefa.value, null)
+    await settle()
+    assert.deepEqual(calls[0].opts.body, { tarefa: 'Ajustar estoque das contas' })
+    calls[0].resolve(tarefa({ ...T3(), tarefa: 'Ajustar estoque das contas' }))
+    await settle()
+    assert.equal(s.estaVerde('t3', 'tarefa'), true)
+    calls.length = 0
+
+    // Um PATCH por vez em cada tarefa; só a resposta do último clique entra.
+    s.alternarPlataforma(linha('t3'), 'shopee')
+    s.alternarPlataforma(linha('t3'), 'amazon')
+    await settle()
+    assert.equal(calls.length, 1, 'o segundo espera o primeiro')
+    assert.deepEqual(calls[0].opts.body, { plataformas: ['mercadolivre', 'shopee'] }, 'A–Z pelo rótulo: ML, Shopee')
+    calls[0].resolve(tarefa({ ...T3(), plataformas: ['mercadolivre', 'shopee'] }))
+    await settle()
+    assert.deepEqual(s.tarefas.value.find((t) => t.id === 't3').plataformas, ['amazon', 'mercadolivre', 'shopee'],
+      'a resposta velha não apaga o último clique')
+    assert.equal(calls.length, 2)
+    assert.deepEqual(calls[1].opts.body, { plataformas: ['amazon', 'mercadolivre', 'shopee'] })
+    calls[1].resolve(tarefa({ ...T3(), plataformas: ['amazon', 'mercadolivre', 'shopee'] }))
+    await settle()
+    calls.length = 0
+
+    // Recusa do servidor: relê a lista (o valor antigo volta) e mostra o detail.
+    s.escolherVezes(linha('t3'), 24)
+    await settle()
+    calls[0].reject({ data: { detail: 'Vezes por dia inválida.' } })
+    await settle()
+    assert.equal(calls[1].url, '/api/pricing/tarefas?segment_id=seg-cel', 'relê')
+    calls[1].resolve([T1(), T2(), T3()])
+    calls[2].resolve(OPCOES)
+    await settle()
+    assert.equal(s.tarefas.value.find((t) => t.id === 't3').vezes_por_dia, 6, 'o valor antigo volta')
+    assert.equal(s.erro.value, 'Vezes por dia inválida.')
+    const html = await render(s)
+    assert.match(html, /data-erro-tarefas[^>]*>[\s\S]*Vezes por dia inválida\./)
+  }
+
+  // ------------------------------------------------ Adicionar Tarefa
+  {
+    const { s, calls, emitidos } = await carregado()
+    s.abrirNova()
+    assert.equal(s.novaAberta.value, true)
+    assert.equal(s.linhas.value[0].nova, true, 'linha nova no alto')
+    let html = await render(s)
+    const nova = linhaHtml(html, 'nova')
+    assert.match(nova, /^<tr class="h-\[34px\] border-t bg-blue-50\/40 dark:bg-blue-900\/10"/, 'azul-claro')
+    assert.deepEqual(textosDasCelulas(html, 'nova').map(([c, t]) => [c, t]).filter(([c]) => c !== 'tarefa'), [
+      ['plataforma', '— escolha —'], ['conta', '— escolha —'], ['frequencia', '— escolha —'], ['cobranca', '— escolha —'],
+    ])
+    assert.match(nova, /placeholder="Descreva a tarefa"/)
+    assert.match(nova, /data-acao="salvar-tarefa"[^>]*>|disabled[^>]*data-acao="salvar-tarefa"/)
+    assert.match(nova, /data-icone="Check"/)
+    assert.match(nova, /data-icone="X"/)
+    assert.doesNotMatch(nova, /data-acao="excluir-tarefa"/)
+    assert.match(html, /disabled[^>]*data-acao="adicionar-tarefa"|data-acao="adicionar-tarefa"[^>]*disabled/, 'um de cada vez')
+    // Contas da nova: só as das plataformas escolhidas.
+    const l = () => s.linhas.value[0]
+    s.alternarPlataforma(l(), 'amazon')
+    s.alternarPlataforma(l(), 'shopee')
+    s.alternarConta(l(), 'a-kia')
+    s.alternarConta(l(), 's-kia')
+    s.alternarPlataforma(l(), 'shopee')
+    assert.deepEqual(s.nova.plataformas, ['amazon'])
+    assert.deepEqual(s.nova.conta_ids, ['a-kia'], 'tirar a Shopee tira a kia dela')
+    s.nova.tarefa = '  Revisar fotos  '
+    s.escolherVezes(l(), 2)
+    // Incompleta (sem cobrança): não salva.
+    await s.salvarNova()
+    assert.equal(calls.length, 0, 'salva só com tudo preenchido')
+    s.escolherCobranca(l(), 'usuario', null)
+    assert.equal(s.novaCompleta.value, false, 'usuário sem escolher')
+    s.escolherCobranca(l(), 'equipe')
+    assert.equal(s.novaCompleta.value, true)
+    // Na linha nova também: clicar de novo na marcada não a desmarca.
+    const caixaNova = { checked: false }
+    s.escolherVezes(l(), 2, { target: caixaNova })
+    assert.equal(caixaNova.checked, true)
+    assert.equal(s.nova.vezes_por_dia, 2)
+    html = await render(s)
+    assert.deepEqual(textosDasCelulas(html, 'nova').filter(([c]) => c !== 'tarefa'), [
+      ['plataforma', 'Amazon'], ['conta', 'kia'], ['frequencia', '2x ao dia · sem fim de semana'], ['cobranca', 'Threema · equipe das contas'],
+    ])
+    assert.equal(calls.length, 0, 'nada grava antes do ✓')
+    const p = s.salvarNova()
+    assert.equal(calls[0].url, '/api/pricing/tarefas')
+    assert.deepEqual(calls[0].opts, {
+      method: 'POST',
+      body: {
+        segment_id: 'seg-cel', plataformas: ['amazon'], conta_ids: ['a-kia'], tarefa: 'Revisar fotos',
+        vezes_por_dia: 2, fim_de_semana: false, cobranca_tipo: 'equipe',
+      },
+    })
+    calls[0].resolve(tarefa({ id: 't9', contas: [conta('a-kia')], tarefa: 'Revisar fotos', vezes_por_dia: 2 }))
+    await p
+    assert.equal(s.novaAberta.value, false)
+    assert.ok(s.tarefas.value.some((t) => t.id === 't9'))
+    assert.deepEqual(emitidos, ['mudou'], 'o [tab].vue relê o contador')
+    // Com um usuário: ele vai junto.
+    s.abrirNova()
+    s.alternarPlataforma(l(), 'mercadolivre')
+    s.marcarContas(l(), true)
+    s.nova.tarefa = 'X'
+    s.escolherVezes(l(), 1)
+    s.alternarFimDeSemana(l())
+    s.escolherCobranca(l(), 'usuario', { id: 'u-mar', nome: 'marrocos' })
+    calls.length = 0
+    void s.salvarNova()
+    assert.deepEqual(calls[0].opts.body, {
+      segment_id: 'seg-cel', plataformas: ['mercadolivre'], conta_ids: ['m-forpaper'], tarefa: 'X',
+      vezes_por_dia: 1, fim_de_semana: true, cobranca_tipo: 'usuario', cobranca_usuario_id: 'u-mar',
+    })
+    calls[0].reject({ data: { detail: 'Usuário sem Threema.' } })
+    await settle()
+    assert.equal(s.erro.value, 'Usuário sem Threema.')
+    assert.equal(s.novaAberta.value, true, 'recusada: a linha continua para corrigir')
+    s.fecharNova()
+    assert.equal(s.novaAberta.value, false)
+    // Com Layout escondendo colunas, a linha nova mostra todas (salva só com tudo preenchido).
+    s.marcarColunas(false)
+    assert.equal(s.totalColunas.value, 2)
+    s.abrirNova()
+    assert.equal(s.totalColunas.value, 6)
+    s.fecharNova()
+  }
+
+  // ------------------------------------------------ lixeira: pede confirmação e exclui
+  {
+    const recusa = await carregado({ confirmar: false })
+    await recusa.s.excluir(recusa.s.linhas.value[0])
+    assert.deepEqual(recusa.perguntas, ['Excluir tarefa "Corrigir os anúncios com pendência no DaVinci"?'])
+    assert.equal(recusa.calls.length, 0, 'sem confirmar, nada')
+    const { s, calls, emitidos, perguntas } = await carregado()
+    const p = s.excluir(s.linhas.value[2])
+    assert.deepEqual(perguntas, ['Excluir tarefa "Ajustar estoque"?'])
+    assert.deepEqual([calls[0].url, calls[0].opts], ['/api/pricing/tarefas/t3', { method: 'DELETE' }])
+    calls[0].resolve(null)
+    await p
+    assert.deepEqual(s.tarefas.value.map((t) => t.id), ['t1', 't2'])
+    assert.deepEqual(emitidos, ['mudou'])
+  }
+
+  // ------------------------------------------------ filtros e busca
+  {
+    const { s } = await carregado()
+    s.plataformasDesmarcadas.value = ['amazon']
+    assert.deepEqual(s.tarefasVisiveis.value.map((t) => t.id), ['t2', 't3'], 'sai só quem tem todas desmarcadas')
+    s.plataformasDesmarcadas.value = ['amazon', 'shopee']
+    assert.deepEqual(s.tarefasVisiveis.value.map((t) => t.id), ['t3'])
+    s.plataformasDesmarcadas.value = []
+    s.nomesDesmarcados.value = ['atlas', 'nexus', 'vr', 'kia']
+    assert.deepEqual(s.tarefasVisiveis.value.map((t) => t.id), ['t1', 't2', 't3'], 'vortan e forpaper continuam')
+    assert.equal(s.rotuloFiltroContas.value, 'Contas (2)')
+    s.nomesDesmarcados.value = ['atlas', 'nexus', 'vr', 'kia', 'vortan']
+    assert.deepEqual(s.tarefasVisiveis.value.map((t) => t.id), ['t3'])
+    s.nomesDesmarcados.value = []
+    assert.equal(s.rotuloFiltroContas.value, 'Contas')
+    s.busca.value = 'PREÇOS'
+    assert.deepEqual(s.tarefasVisiveis.value.map((t) => t.id), ['t2'])
+    s.busca.value = 'forpaper'
+    assert.deepEqual(s.tarefasVisiveis.value.map((t) => t.id), ['t3'], 'busca também a conta')
+    s.busca.value = 'shopee'
+    assert.deepEqual(s.tarefasVisiveis.value.map((t) => t.id), ['t2'], 'e a plataforma')
+    s.busca.value = ''
+  }
+
+  // ------------------------------------------------ Layout e Excel
+  {
+    const ls = armazenamento({ 'precos.tarefas.colunasOcultas': 'frequencia,coisa' })
+    const { s, planilhas, baixados } = await carregado({ ls })
+    assert.deepEqual(s.COLUNAS_LAYOUT.map((c) => c.rotulo), ['Cobrança', 'Conta', 'Frequência', 'Tarefa'], 'A–Z, sem Plataforma')
+    assert.equal(s.CHAVE_COLUNAS_OCULTAS, 'precos.tarefas.colunasOcultas')
+    assert.deepEqual(s.colunasOcultas.value, ['frequencia'], 'lembrado neste navegador (só chaves válidas)')
+    let html = await render(s)
+    assert.doesNotMatch(html.slice(html.indexOf('<thead'), html.indexOf('</thead>')), /Frequência/)
+    const menu = html.slice(html.indexOf('data-menu-layout-tarefas'), html.lastIndexOf('<button', html.indexOf('data-acao="excel-tarefas"')))
+    assert.equal(semTags(menu).replace(/^[^>]*> ?/, ''), 'Marcar todas · Limpar Cobrança Conta Frequência Tarefa')
+    assert.deepEqual(caixasDe(menu, 'data-campo'),
+      [['layout-tarefas-cobranca', true], ['layout-tarefas-conta', true], ['layout-tarefas-frequencia', false], ['layout-tarefas-tarefa', true]])
+    s.marcarColunas(true)
+    await settle()
+    assert.equal(ls.store['precos.tarefas.colunasOcultas'], '')
+    s.colunasOcultas.value = s.alternarNaLista(s.colunasOcultas.value, 'cobranca')
+    await settle()
+    assert.equal(ls.store['precos.tarefas.colunasOcultas'], 'cobranca')
+    html = await render(s)
+    assert.doesNotMatch(html.slice(html.indexOf('<thead'), html.indexOf('</thead>')), /Cobrança/)
+    assert.equal(s.totalColunas.value, 5)
+
+    // Excel: linhas da tela (com filtros) e colunas à vista, texto da célula.
+    s.plataformasDesmarcadas.value = ['mercadolivre']
+    s.exportarExcel()
+    assert.deepEqual(baixados, ['tarefas-celular-2026-12-01.xlsx'])
+    assert.equal(planilhas[0].aba, 'Tarefas')
+    assert.deepEqual(planilhas[0].linhas, [
+      ['Plataforma', 'Conta', 'Tarefa', 'Frequência'],
+      ['Amazon', 'Todas (5)', 'Corrigir os anúncios com pendência no DaVinci', '1x ao dia · sem fim de semana'],
+      ['Amazon, Shopee', 'kia, kia, vortan', 'Conferir preços', '2x ao dia · com fim de semana'],
+    ])
+    s.marcarColunas(true)
+    s.plataformasDesmarcadas.value = []
+    assert.deepEqual(s.linhasExcel()[3], ['ML', 'forpaper', 'Ajustar estoque', '6x ao dia · sem fim de semana', 'Direto na plataforma'])
+    // Sem linhas na tela, o Excel não baixa.
+    s.busca.value = 'nada disso'
+    s.exportarExcel()
+    assert.equal(baixados.length, 1)
+  }
+
+  // ------------------------------------------------ trocar de departamento
+  {
+    const { s, calls, props } = await carregado()
+    s.plataformasDesmarcadas.value = ['amazon']
+    s.busca.value = 'x'
+    s.abrirNova()
+    props.segmentId = 'seg-ele'
+    await settle()
+    assert.deepEqual(s.plataformasDesmarcadas.value, [])
+    assert.equal(s.busca.value, '')
+    assert.equal(s.novaAberta.value, false)
+    assert.deepEqual(s.tarefas.value, [])
+    assert.equal(calls[0].url, '/api/pricing/tarefas?segment_id=seg-ele')
+    assert.equal(calls[1].url, '/api/pricing/tarefas/opcoes?segment_id=seg-ele')
+  }
+
+  // ------------------------------------------------ pelo slug do ?dept=
+  // Quem vê a Tabela sem a permissão segmentos não tem o id da raiz: lê pelo slug. O id
+  // que chega depois (/api/segments) não relê; trocar de departamento relê.
+  {
+    const m = montar({ segmentId: '', departamento: 'celular' })
+    m.mounted[0]()
+    assert.equal(m.calls[0].url, '/api/pricing/tarefas?dept=celular')
+    assert.equal(m.calls[1].url, '/api/pricing/tarefas/opcoes?dept=celular')
+    m.calls[0].resolve([T1()])
+    m.calls[1].resolve(OPCOES)
+    await settle()
+    m.calls.length = 0
+    m.props.segmentId = 'seg-cel'
+    await settle()
+    assert.equal(m.calls.length, 0, 'o id chegando não relê')
+    m.props.departamento = 'eletro'
+    m.props.segmentId = 'seg-ele'
+    await settle()
+    assert.deepEqual(m.calls.map((c) => c.url), ['/api/pricing/tarefas?dept=eletro', '/api/pricing/tarefas/opcoes?dept=eletro'])
+  }
+
+  // ------------------------------------------------ quem não é administrador só lê
+  {
+    const { s, calls } = await carregado({ admin: false })
+    assert.equal(s.podeEditar.value, false)
+    const html = (await render(s)).replace(/<!--[\s\S]*?-->/g, '')
+    assert.doesNotMatch(html, /data-acao="adicionar-tarefa"|Adicionar Tarefa/)
+    assert.doesNotMatch(html, /data-acao="excluir-tarefa"/)
+    assert.doesNotMatch(html, /data-menu-celula/, 'sem menus de edição')
+    assert.doesNotMatch(html, /cursor-pointer[^"]*"[^>]*data-coluna=/, 'célula sem cara de clicável')
+    // Com /tarefas/opcoes (plataformas e contas), o mesmo "Todas (N)" do administrador.
+    assert.deepEqual(textosDasCelulas(html, 't1'), [
+      ['plataforma', 'Amazon'], ['conta', 'Todas (5)'], ['tarefa', 'Corrigir os anúncios com pendência no DaVinci'],
+      ['frequencia', '1x ao dia · sem fim de semana'], ['cobranca', 'Threema · equipe das contas'],
+    ])
+    s.alternarMenu('t1', 'plataformas', true)
+    assert.equal(s.menu.value, null)
+    s.abrirTarefa(s.linhas.value[0])
+    assert.equal(s.editandoTarefa.value, null)
+    s.abrirNova()
+    assert.equal(s.novaAberta.value, false)
+    await s.excluir(s.linhas.value[0])
+    assert.equal(calls.length, 0)
+    // O Excel e os filtros são de todos.
+    assert.match(html, /data-acao="excel-tarefas"/)
+    assert.match(html, /data-filtro-plataforma/)
+  }
+
+  // ------------------------------------------------ carregando, vazio, departamento sem id
+  {
+    const m = montar()
+    let html = await render(m.s)
+    assert.match(semTags(html), /carregando…/, 'antes de ler')
+    m.mounted[0]()
+    m.calls[0].resolve([])
+    m.calls[1].resolve(OPCOES)
+    await settle()
+    html = await render(m.s)
+    assert.equal((html.match(/<tr[ >]/g) || []).length, 1, 'nasce vazia: só o cabeçalho')
+    assert.match(semTags(html), /\b0 tarefa\(s\)/)
+    assert.match(html, /disabled[^>]*data-acao="excel-tarefas"|data-acao="excel-tarefas"[^>]*disabled/)
+    const sem = montar({ segmentId: '' })
+    sem.mounted[0]()
+    await settle()
+    assert.equal(sem.calls.length, 0, 'sem o id do departamento, não pede nada')
+    assert.equal(sem.s.carregando.value, false)
+  }
+
+  console.log('pricing-tarefas-sfc: ok')
+}
+
+run().catch((e) => {
+  console.error(e)
+  process.exit(1)
+})

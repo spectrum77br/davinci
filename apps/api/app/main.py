@@ -107,6 +107,7 @@ from app.routers import pricing as pricing_router
 from app.routers import pricing_ads as pricing_ads_router
 from app.routers import pricing_conferencia as pricing_conferencia_router
 from app.routers import pricing_mega as pricing_mega_router
+from app.routers import pricing_tarefas as pricing_tarefas_router
 from app.routers import products as products_router
 from app.routers import redes_sociais as redes_sociais_router
 from app.routers import refunds as refunds_router
@@ -301,6 +302,7 @@ app.include_router(pricing_router.router)
 app.include_router(pricing_conferencia_router.router)  # Conferência de preços (só admin)
 app.include_router(pricing_ads_router.router)  # Ads da aba Contas (M-12)
 app.include_router(pricing_mega_router.router)
+app.include_router(pricing_tarefas_router.router)  # Tarefas e Resumo (M-218/M-221)
 app.include_router(segments_router.router)
 app.include_router(marcas_router.router)
 app.include_router(nfse_router.router_desbloqueio)  # POST /api/nfse/unlock (sem a trava)

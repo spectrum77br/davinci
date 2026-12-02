@@ -2594,6 +2594,32 @@ async def daily_sync_scheduler(ctx: dict) -> None:
             logger.info("daily_sync_enqueued", user_id=str(us.user_id), job_id=str(job.id))
 
 
+async def precos_tarefas_disparo(ctx: dict) -> None:
+    """A cada 5 min: Tabela de Preços › Tarefas (M-220, 01/12/2026). Dispara as tarefas
+    cujo horário chegou (no horário de Brasília, a partir das 09:00, divididos por igual nas
+    24 h; sem fim de semana, nada no sábado e no domingo), cobra pelo Threema dividido por
+    equipe e grava o Resumo (M-221). Regras em `services/precos_tarefas_disparo`."""
+    from app.services import precos_tarefas_disparo as disparo
+
+    try:
+        resumo = await disparo.disparar()
+    except Exception:  # noqa: BLE001 — o tique seguinte tenta de novo
+        logger.exception("precos_tarefas_disparo_unhandled")
+        return
+    if resumo["disparadas"]:
+        logger.info("precos_tarefas_disparo_done", **resumo)
+
+
+async def precos_resumo_limpeza(ctx: dict) -> None:
+    """1x por dia: o Resumo da Tabela de Preços guarda 180 dias (M-221); sai também o aviso
+    "Escreva a melhoria" da mesma idade."""
+    from app.services.precos_tarefas import apagar_resumo_antigo
+
+    async with session_scope() as s:
+        n = await apagar_resumo_antigo(s)
+    logger.info("precos_resumo_limpeza_done", deleted=n)
+
+
 async def produtos_novos_bling_tick(ctx: dict) -> None:
     """A cada 15 min: produto criado no Bling entra no DaVinci sem esperar
     movimento de estoque (a009.cd, 29/09/2026). Lê os "últimos incluídos".
@@ -4166,10 +4192,17 @@ async def alerts_cleanup(ctx: dict) -> None:
     por dia com os 7 robôs) e ocorrências FECHADAS há mais de 180 dias — menos
     as `ignorada`, que são a memória de "não cobre mais isto" e, apagadas,
     fariam o robô reabrir a linha. E o registro dos envios do Threema com mais
-    de 180 dias (`threema_envio_registro`)."""
+    de 180 dias (`threema_envio_registro`). O aviso "Escreva a melhoria" do
+    Resumo da Tabela de Preços (M-221) fica: sai quando a melhoria é escrita ou
+    com a linha, aos 180 dias (`precos_resumo_limpeza`)."""
     cutoff = datetime.now(UTC) - timedelta(days=60)
     async with session_scope() as s:
-        result = await s.execute(delete(Alert).where(Alert.created_at < cutoff))
+        result = await s.execute(
+            delete(Alert).where(
+                Alert.created_at < cutoff,
+                Alert.type != AlertType.TABELA_PRECOS_MELHORIA,
+            )
+        )
         logger.info("alerts_cleanup_done", deleted=result.rowcount or 0)
     try:
         async with session_scope() as s:
@@ -6160,6 +6193,11 @@ class WorkerSettings:
         cron(auth_codes_cleanup, hour=6, minute=15, run_at_startup=False),
         # 06:00 UTC = 03:00 BRT — quiet window, also the daily-sync mass enqueue trigger.
         cron(daily_sync_scheduler, minute=_FIVE_MIN, run_at_startup=False),
+        # Tabela de Preços › Tarefas (M-220): confere a cada 5 min, no horário de Brasília
+        # (o horário vem da tarefa; o último disparo gravado impede repetir).
+        cron(precos_tarefas_disparo, minute=_FIVE_MIN, run_at_startup=False, timeout=900),
+        # 06:45 UTC = 03:45 BRT: o Resumo das Tarefas guarda 180 dias (M-221).
+        cron(precos_resumo_limpeza, hour=6, minute=45, run_at_startup=False),
         # Daily refresh de products.bling_cost_price (todos os produtos) via
         # listagem /produtos. Roda a cada 6h (00/06/12/18:50 UTC) + no startup
         # do worker — antes era 1×/dia e run_at_startup=False, então um restart

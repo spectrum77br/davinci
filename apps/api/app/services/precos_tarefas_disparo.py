@@ -1,0 +1,625 @@
+"""Tabela de Preços › Tarefas: o disparo nos horários e a cobrança pelo Threema (M-220) e a
+gravação do Resumo com o aviso "Escreva a melhoria" (M-221 itens 2 e 4), 01/12/2026.
+
+Disparo (`disparar`, chamado pelo worker a cada 5 min):
+- Sempre diária. Horários = 09:00 + k × (24 ÷ vezes por dia), k = 0 … vezes − 1, no horário
+  de Brasília (1x = 09:00; 2x = 09:00 e 21:00; 6x = 09:00, 13:00, 17:00, 21:00, 01:00 e
+  05:00). Feriado não muda nada.
+- Sai só o horário mais recente já vencido que ainda não saiu (sem fila de atrasados), e só
+  se ele não for anterior à criação da tarefa (1x criada às 15:00: começa às 09:00 do dia
+  seguinte). Sem fim de semana, o horário cuja data de Brasília é sábado ou domingo não sai
+  (no 6x, também o 01:00 e o 05:00 de sábado; o de segunda sai).
+- Não repete: o horário vai para `ultimo_disparo_em` ANTES do envio, na mesma transação do
+  SELECT … FOR UPDATE SKIP LOCKED (dois workers ou um reinício não mandam duas vezes; um
+  envio que cair no meio não volta).
+- Uma tarefa que quebra não derruba as outras.
+
+"Direto na plataforma": o sistema faz sozinho, sem cobrar ninguém. Cada tipo de tarefa
+automática é um robô à parte (pedido próprio, depois); aqui só se grava o último disparo,
+sem mensagem e sem linha no Resumo. O robô grava o que fez, conta a conta, em
+`gravar_resultados`.
+
+Cobrança pelo Threema, sempre dividida por equipe (a Equipe da conta é a da coluna Equipe da
+aba Contas; conta arquivada ou excluída fica de fora):
+- "Equipe das contas": uma mensagem por equipe, para os usuários ATIVOS com Threema válido
+  da equipe (`users.commercial_team` = a Equipe da conta), só com as contas dela. A conta
+  sem Equipe não tem para quem ir: a linha dela vai ao sino dos administradores.
+- Um usuário escolhido: uma mensagem só, para ele, com todas as linhas.
+- Texto: "Tarefa: <texto>" e uma linha por equipe e plataforma ("Equipe 1 · Amazon: kia,
+  vortan"; sem Equipe, "Equipe — · …"). Equipes em ordem numérica; plataformas e contas
+  A–Z. A conta com duas equipes entra na linha de cada uma.
+- Sai por `threema_envios.enviar(K.TABELA_PRECOS_TAREFA, …)` (Cadastros › Envios Threema,
+  "Tabela de Preços › Tarefas") com `forcar_para` = quem recebe, um destinatário por vez.
+  NUNCA com a lista vazia: o `send_to_all([])` cai no THREEMA_RECIPIENTS do servidor
+  (services/threema.py) e iria a outras pessoas, parecendo sucesso. Sem ninguém com
+  Threema válido, só o sino dos administradores. Desligado no Cadastro (o `forcar_para`
+  passaria por cima do Ligado), não sai mensagem: as contas entram no Resumo como "Não
+  cobrada", com erro "Sim" (configuração).
+
+Resumo (M-221 item 2): em cada disparo de cobrança, uma linha por conta (o mesmo lote e a
+mesma hora), com a foto da hora. "Cobrança enviada à equipe N (nomes)" ou "Cobrança enviada
+a <usuário>", erro "Não". Erro "Sim" se alguém não recebeu, se o envio quebrou
+(configuração ou rede) ou se ninguém tem Threema; sem ninguém que recebeu, o resumo é
+"Não cobrada: <motivo>".
+
+Aviso (M-221 item 4): uma vez por linha com erro (`chave_aviso_melhoria`), só para quem vê a
+linha: um aviso dos administradores e um pessoal para cada um da equipe GRAVADA na linha que
+vê a Tabela de Preços (`da_equipe_que_veem`; também em conta sem integração); sem equipe, só
+o dos administradores. "Escreva a melhoria", com plataforma, conta e tarefa, e o link do
+Resumo no departamento da linha. Sai do sino quando a melhoria é escrita (rota do Resumo).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, time, timedelta
+from typing import Any
+from uuid import UUID, uuid4
+
+import structlog
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app import db as _db
+from app.models import (
+    AlertSeverity,
+    AlertType,
+    PricingPlatform,
+    PricingTarefa,
+    PricingTarefaResumo,
+    Segment,
+    User,
+    UserStatus,
+)
+from app.models.alert import ESCOPO_ADM, ESCOPO_PESSOAL
+from app.models.pricing_tarefa import COBRANCA_PLATAFORMA, COBRANCA_USUARIO, VEZES_POR_DIA
+from app.services import threema, threema_envios
+from app.services.alerts import emit_alert
+from app.services.precos_tarefas import (
+    SP_TZ,
+    ContaDaTarefa,
+    chave_aviso_melhoria,
+    contas_da_tarefa,
+    contas_do_departamento,
+    da_equipe_que_veem,
+    linha_do_resumo,
+    nome_do_usuario,
+    rotulo_plataforma,
+    usuarios_com_threema,
+    usuarios_por_equipe,
+)
+from app.services.threema_catalogo import CATALOGO, K
+
+logger = structlog.get_logger()
+
+# O primeiro horário do dia de toda tarefa (M-220 item 1).
+HORA_INICIAL = 9
+# O título do aviso do sino pedindo a melhoria (M-221 item 4).
+TITULO_AVISO_MELHORIA = "Escreva a melhoria"
+# Motivos do "Não cobrada: <motivo>" do Resumo.
+MOTIVO_FALHOU = "o envio pelo Threema falhou"
+MOTIVO_SEM_EQUIPE = "conta sem equipe"
+MOTIVO_SEM_USUARIO = "sem usuário da cobrança"
+MOTIVO_DESLIGADO = "envio desligado em Cadastros › Envios Threema"
+
+
+# ------------------------------------------------------------------ horários (M-220 item 1)
+
+
+def horas_do_dia(vezes_por_dia: int) -> list[int]:
+    """As horas cheias da tarefa, na ordem do dia dela, a partir das 09:00:
+    1x → [9]; 2x → [9, 21]; 6x → [9, 13, 17, 21, 1, 5]; 24x → todas."""
+    if vezes_por_dia not in VEZES_POR_DIA:
+        raise ValueError(f"vezes por dia fora da lista: {vezes_por_dia}")
+    passo = 24 // vezes_por_dia
+    return [(HORA_INICIAL + k * passo) % 24 for k in range(vezes_por_dia)]
+
+
+def ultimo_horario(vezes_por_dia: int, agora: datetime) -> datetime:
+    """O horário da tarefa mais recente que já venceu (<= agora), em Brasília."""
+    local = agora.astimezone(SP_TZ)
+    horas = sorted(set(horas_do_dia(vezes_por_dia)), reverse=True)
+    for dias in (0, 1):
+        dia = local.date() - timedelta(days=dias)
+        for hora in horas:
+            horario = datetime.combine(dia, time(hora), tzinfo=SP_TZ)
+            if horario <= local:
+                return horario
+    raise RuntimeError("sem horário vencido nas últimas 24 h")  # o 09:00 de ontem sempre venceu
+
+
+def horario_a_disparar(tarefa: Any, agora: datetime) -> datetime | None:
+    """O horário que a tarefa dispara agora, ou None. Só o mais recente já vencido (sem fila
+    de atrasados), que ainda não saiu (`ultimo_disparo_em`), não anterior à criação e — sem
+    fim de semana — cuja data de Brasília não é sábado nem domingo."""
+    alvo = ultimo_horario(tarefa.vezes_por_dia, agora)
+    if not tarefa.fim_de_semana and alvo.weekday() >= 5:
+        return None
+    if tarefa.criado_em is not None and alvo < tarefa.criado_em:
+        return None
+    if tarefa.ultimo_disparo_em is not None and alvo <= tarefa.ultimo_disparo_em:
+        return None
+    return alvo
+
+
+# ------------------------------------------------------------------ o disparo
+
+
+@dataclass(frozen=True)
+class TarefaDoDisparo:
+    """A tarefa como estava na hora do disparo, fora da sessão que a reservou (o envio e a
+    gravação correm depois do commit da reserva)."""
+
+    id: UUID
+    segment_id: UUID
+    plataformas: tuple[str, ...]
+    conta_ids: tuple[UUID, ...]
+    tarefa: str
+    cobranca_tipo: str
+    cobranca_usuario_id: UUID | None
+
+    @classmethod
+    def de(cls, t: PricingTarefa) -> TarefaDoDisparo:
+        return cls(
+            id=t.id,
+            segment_id=t.segment_id,
+            plataformas=tuple(t.plataformas or ()),
+            conta_ids=tuple(t.conta_ids or ()),
+            tarefa=t.tarefa,
+            cobranca_tipo=t.cobranca_tipo,
+            cobranca_usuario_id=t.cobranca_usuario_id,
+        )
+
+
+async def _reservar(agora: datetime) -> list[tuple[TarefaDoDisparo, datetime]]:
+    """Grava o horário de cada tarefa ativa que vence agora em `ultimo_disparo_em` e
+    devolve quem disparar. Uma transação só, com FOR UPDATE SKIP LOCKED: a linha que outro
+    worker está reservando fica com ele, e a que ele já reservou sai com o horário gravado
+    (`horario_a_disparar` devolve None). O commit vem ANTES de qualquer envio."""
+    reservadas: list[tuple[TarefaDoDisparo, datetime]] = []
+    async with _db.session_scope() as s:
+        tarefas = (
+            (
+                await s.execute(
+                    select(PricingTarefa)
+                    .where(PricingTarefa.ativo.is_(True))
+                    .order_by(PricingTarefa.criado_em, PricingTarefa.id)
+                    .with_for_update(skip_locked=True)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        for t in tarefas:
+            try:
+                alvo = horario_a_disparar(t, agora)
+            except Exception:  # noqa: BLE001 — uma tarefa não derruba as outras
+                logger.exception("precos_tarefa_horario_falhou", tarefa=str(t.id))
+                continue
+            if alvo is None:
+                continue
+            t.ultimo_disparo_em = alvo
+            reservadas.append((TarefaDoDisparo.de(t), alvo))
+    return reservadas
+
+
+async def disparar(agora: datetime | None = None) -> dict[str, int]:
+    """Uma passada do worker (a cada 5 min). Devolve os contadores para o log."""
+    agora = agora or datetime.now(UTC)
+    reservadas = await _reservar(agora)
+    out = {
+        "disparadas": len(reservadas),
+        "plataforma": 0,
+        "cobradas": 0,
+        "desligadas": 0,
+        "falhas": 0,
+    }
+    ligado: bool | None = None
+    for tarefa, alvo in reservadas:
+        try:
+            if tarefa.cobranca_tipo == COBRANCA_PLATAFORMA:
+                # Direto na plataforma: sem mensagem e sem linha no Resumo (cada tarefa
+                # automática é um robô próprio, que grava em `gravar_resultados`).
+                out["plataforma"] += 1
+                logger.info(
+                    "precos_tarefa_plataforma", tarefa=str(tarefa.id), horario=alvo.isoformat()
+                )
+                continue
+            if ligado is None:
+                ligado = await threema_envios.ativo(K.TABELA_PRECOS_TAREFA)
+            if not ligado:
+                out["desligadas"] += 1
+                logger.info(
+                    "precos_tarefa_threema_desligado",
+                    tarefa=str(tarefa.id),
+                    horario=alvo.isoformat(),
+                )
+                await cobrar(tarefa, alvo=alvo, executada_em=agora, desligado=True)
+                continue
+            await cobrar(tarefa, alvo=alvo, executada_em=agora)
+            out["cobradas"] += 1
+        except Exception:  # noqa: BLE001 — uma tarefa não derruba as outras
+            out["falhas"] += 1
+            logger.exception("precos_tarefa_disparo_falhou", tarefa=str(tarefa.id))
+    return out
+
+
+# ------------------------------------------------------------------ a cobrança (M-220 item 3)
+
+_TODAS = object()
+
+
+def linhas_da_cobranca(contas: Sequence[ContaDaTarefa], *, equipe: Any = _TODAS) -> list[str]:
+    """Uma linha por equipe e plataforma: "Equipe 1 · Amazon: kia, vortan" (sem Equipe,
+    "Equipe — · …"). Equipes em ordem numérica (sem Equipe por último), plataformas e
+    contas A–Z. A conta com duas equipes entra na linha de cada uma. `equipe`: só as linhas
+    dela (a mensagem de uma equipe)."""
+    grupos: dict[tuple[int | None, str], list[str]] = {}
+    for c in contas:
+        for n in c.equipes or (None,):
+            if equipe is not _TODAS and n != equipe:
+                continue
+            grupos.setdefault((n, rotulo_plataforma(c.plataforma)), []).append(c.nome)
+
+    def ordem(chave: tuple[int | None, str]) -> tuple[bool, int, str]:
+        n, plataforma = chave
+        return (n is None, n or 0, plataforma.casefold())
+
+    return [
+        f"Equipe {'—' if n is None else n} · {plataforma}: "
+        + ", ".join(sorted(nomes, key=str.casefold))
+        for (n, plataforma), nomes in sorted(grupos.items(), key=lambda kv: ordem(kv[0]))
+    ]
+
+
+def texto_da_cobranca(tarefa: str, contas: Sequence[ContaDaTarefa], *, equipe: Any = _TODAS) -> str:
+    """A mensagem: "Tarefa: <texto>" e as linhas de `linhas_da_cobranca`."""
+    return "\n".join([f"Tarefa: {tarefa}", *linhas_da_cobranca(contas, equipe=equipe)])
+
+
+@dataclass
+class _Parte:
+    """Uma mensagem da cobrança: a de uma equipe, a das contas sem Equipe (vai ao sino dos
+    administradores) ou a do usuário escolhido. Depois do envio, quem recebeu e quem não."""
+
+    # "1", "2"… (a equipe), "sem_equipe" ou "usuario": a parte na chave do sino.
+    chave: str
+    contas: list[ContaDaTarefa]
+    texto: str
+    para: list[User]
+    equipe: int | None = None
+    # Por que ninguém recebeu (o "Não cobrada: <motivo>").
+    motivo: str | None = None
+    recebeu: list[str] = field(default_factory=list)
+    falhou: list[str] = field(default_factory=list)
+    detalhe: str | None = None
+
+    def enviada(self) -> str:
+        """O pedaço do "Cobrança enviada …" desta parte."""
+        if self.equipe is not None:
+            return f"à equipe {self.equipe} ({', '.join(self.recebeu)})"
+        return f"a {', '.join(self.recebeu)}"
+
+
+def _motivo_do_usuario(u: User) -> str:
+    """Por que o usuário escolhido não recebe — as frases de Cadastros › Envios Threema
+    (`threema_envios._motivo_usuario`)."""
+    nome = nome_do_usuario(u) or "?"
+    if (u.open_id or "").startswith("system:"):
+        return f"{nome} é usuário do sistema"
+    if u.disabled_at is not None:
+        return f"{nome} está desativado"
+    if u.status != UserStatus.ACTIVE:
+        return (
+            f"{nome} está suspenso" if u.status == UserStatus.SUSPENDED else f"{nome} está pendente"
+        )
+    if not (u.threema or "").strip():
+        return f"{nome} sem Threema"
+    return f"{nome} com Threema inválido"
+
+
+def _partes_da_cobranca(
+    tarefa: TarefaDoDisparo,
+    contas: Sequence[ContaDaTarefa],
+    com_threema: Sequence[User],
+    cobrado: User | None,
+) -> list[_Parte]:
+    if tarefa.cobranca_tipo == COBRANCA_USUARIO:
+        texto = texto_da_cobranca(tarefa.tarefa, contas)
+        if cobrado is None:
+            return [_Parte("usuario", list(contas), texto, [], motivo=MOTIVO_SEM_USUARIO)]
+        if cobrado.id not in {u.id for u in com_threema}:
+            motivo = _motivo_do_usuario(cobrado)
+            return [_Parte("usuario", list(contas), texto, [], motivo=motivo)]
+        return [_Parte("usuario", list(contas), texto, [cobrado])]
+
+    por_equipe = usuarios_por_equipe(com_threema)
+    partes: list[_Parte] = []
+    for n in sorted({n for c in contas for n in c.equipes}):
+        dela = [c for c in contas if n in c.equipes]
+        para = por_equipe.get(n, [])
+        partes.append(
+            _Parte(
+                str(n),
+                dela,
+                texto_da_cobranca(tarefa.tarefa, dela, equipe=n),
+                list(para),
+                equipe=n,
+                motivo=None if para else f"ninguém da equipe {n} tem Threema",
+            )
+        )
+    sem_equipe = [c for c in contas if not c.equipes]
+    if sem_equipe:
+        partes.append(
+            _Parte(
+                "sem_equipe",
+                sem_equipe,
+                texto_da_cobranca(tarefa.tarefa, sem_equipe),
+                [],
+                motivo=MOTIVO_SEM_EQUIPE,
+            )
+        )
+    return partes
+
+
+async def _mandar(parte: _Parte) -> None:
+    """Manda a mensagem da parte a quem recebe, um destinatário por vez (o erro de um não
+    impede os outros), e anota quem recebeu. Nunca com a lista vazia."""
+    nome_por_id: dict[str, str] = {}
+    for u in parte.para:
+        for rid in threema.parse_recipients(u.threema)[:1]:
+            nome_por_id.setdefault(rid, nome_do_usuario(u) or rid)
+    ids = list(nome_por_id)
+    if not ids:
+        # Lista vazia cairia no THREEMA_RECIPIENTS do servidor (outras pessoas).
+        parte.motivo = parte.motivo or MOTIVO_FALHOU
+        return
+    try:
+        r = await threema_envios.enviar(
+            K.TABELA_PRECOS_TAREFA,
+            parte.texto,
+            origem="automatico",
+            forcar_para=ids,
+            um_por_vez=True,
+        )
+    except Exception as exc:  # noqa: BLE001 — o envio quebrado vira erro no Resumo
+        r = {"sent": [], "failed": ids, "erro": f"{type(exc).__name__}: {exc}"[:200]}
+    enviados = set(r.get("sent") or [])
+    parte.recebeu = [nome_por_id[i] for i in ids if i in enviados]
+    parte.falhou = [nome_por_id[i] for i in ids if i not in enviados]
+    parte.detalhe = r.get("erro") or None
+    if not parte.recebeu:
+        parte.motivo = MOTIVO_FALHOU
+    logger.info(
+        "precos_tarefa_cobranca",
+        equipe=parte.equipe,
+        recebeu=len(parte.recebeu),
+        falhou=len(parte.falhou),
+    )
+
+
+def _resultado_da_conta(conta: ContaDaTarefa, partes: Sequence[_Parte]) -> ResultadoDaConta:
+    """A linha do Resumo de uma conta, pelas partes que a levaram."""
+    dela = [p for p in partes if any(c.id == conta.id for c in p.contas)]
+    enviadas = [p for p in dela if p.recebeu]
+    if enviadas:
+        resumo = "Cobrança enviada " + " e ".join(p.enviada() for p in enviadas)
+    else:
+        resumo = "Não cobrada: " + "; ".join(p.motivo or MOTIVO_FALHOU for p in dela)
+    problemas: list[str] = []
+    for p in dela:
+        if p.falhou:
+            problemas.append(f"não recebeu: {', '.join(p.falhou)}")
+        elif not p.recebeu and enviadas:
+            problemas.append(f"não cobrada: {p.motivo}")
+        if p.detalhe:
+            problemas.append(p.detalhe)
+    ok = bool(dela) and all(p.recebeu and not p.falhou for p in dela)
+    return ResultadoDaConta(conta=conta, ok=ok, resumo=resumo, detalhe="; ".join(problemas) or None)
+
+
+async def _avisar_quem_nao_tem_threema(
+    tarefa: TarefaDoDisparo, partes: Sequence[_Parte], alvo: datetime, departamento: str | None
+) -> None:
+    """A parte que não teve para quem ir (equipe sem ninguém com Threema válido, usuário sem
+    Threema, conta sem Equipe) vai ao sino dos administradores, com o título do sino do
+    Cadastro (`threema_envios._sino_ninguem`) e a cobrança que não saiu. Uma vez por tarefa,
+    parte e dia. Melhor esforço: o sino nunca derruba o disparo."""
+    nome = CATALOGO[K.TABELA_PRECOS_TAREFA].nome
+    dia = alvo.astimezone(SP_TZ).strftime("%Y%m%d")
+    for p in partes:
+        if p.para:
+            continue
+        try:
+            async with _db.session_scope() as s:
+                await emit_alert(
+                    s,
+                    type=AlertType.GENERIC,
+                    severity=AlertSeverity.ERROR,
+                    title=f"Threema: ninguém recebe '{nome}'",
+                    message=f"Não cobrada: {p.motivo}\n{p.texto}",
+                    payload={
+                        "chave": K.TABELA_PRECOS_TAREFA,
+                        "tarefa_id": str(tarefa.id),
+                        "link": link_do_resumo(departamento),
+                    },
+                    dedupe_key=f"precos_tarefa_ninguem:{tarefa.id}:{dia}:{p.chave}",
+                    escopo=ESCOPO_ADM,
+                )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "precos_tarefa_sino_ninguem_falhou", tarefa=str(tarefa.id), erro=type(exc).__name__
+            )
+
+
+async def cobrar(
+    tarefa: TarefaDoDisparo, *, alvo: datetime, executada_em: datetime, desligado: bool = False
+) -> list[PricingTarefaResumo]:
+    """A cobrança de um horário (tipos "equipe" e "usuario"): manda as mensagens, acende o
+    sino dos administradores para o que não teve para quem ir e grava o Resumo. Tarefa sem
+    nenhuma conta que ainda valha: nada a cobrar (sem mensagem e sem linha). `desligado`
+    (o envio desligado no Cadastro): não manda nada e grava cada conta como "Não cobrada"
+    (`MOTIVO_DESLIGADO`), com erro "Sim"."""
+    async with _db.session_scope() as s:
+        contas = contas_da_tarefa(tarefa, await contas_do_departamento(s, tarefa.segment_id))
+        com_threema = await usuarios_com_threema(s)
+        cobrado = None
+        if tarefa.cobranca_tipo == COBRANCA_USUARIO and tarefa.cobranca_usuario_id is not None:
+            cobrado = await s.get(User, tarefa.cobranca_usuario_id)
+        departamento = await slug_do_departamento(s, tarefa.segment_id)
+    if not contas:
+        logger.info("precos_tarefa_sem_contas", tarefa=str(tarefa.id))
+        return []
+    if desligado:
+        return await gravar_resultados(
+            tarefa,
+            executada_em=executada_em,
+            resultados=[
+                ResultadoDaConta(c, ok=False, resumo=f"Não cobrada: {MOTIVO_DESLIGADO}")
+                for c in contas
+            ],
+            departamento=departamento,
+        )
+    partes = _partes_da_cobranca(tarefa, contas, com_threema, cobrado)
+    for p in partes:
+        if p.para:
+            await _mandar(p)
+    await _avisar_quem_nao_tem_threema(tarefa, partes, alvo, departamento)
+    return await gravar_resultados(
+        tarefa,
+        executada_em=executada_em,
+        resultados=[_resultado_da_conta(c, partes) for c in contas],
+        departamento=departamento,
+    )
+
+
+# ------------------------------------------------------------------ Resumo (M-221 itens 2 e 4)
+
+
+@dataclass(frozen=True)
+class ResultadoDaConta:
+    """O que aconteceu com UMA conta num disparo: `ok` (erro "Não") ou não (erro "Sim"), a
+    frase do Resumo e, no erro, o detalhe. É o que cada robô de "Direto na plataforma"
+    devolve por conta."""
+
+    conta: ContaDaTarefa
+    ok: bool
+    resumo: str
+    detalhe: str | None = None
+
+
+async def slug_do_departamento(session: AsyncSession, segment_id: UUID | None) -> str | None:
+    """O `?dept=` da Tabela de Preços: o slug do departamento (celular, eletro, mala)."""
+    if segment_id is None:
+        return None
+    return (
+        await session.execute(select(Segment.slug).where(Segment.id == segment_id))
+    ).scalar_one_or_none()
+
+
+def link_do_resumo(departamento: str | None) -> str:
+    return f"/pricing/resumo?dept={departamento}" if departamento else "/pricing/resumo"
+
+
+def _plataforma_do_sino(plataforma: str) -> str:
+    """A plataforma como o sino a guarda (a da integração: o ML é 'ml')."""
+    return "ml" if plataforma == PricingPlatform.ML.value else plataforma
+
+
+async def avisar_melhoria(
+    session: AsyncSession, linha: PricingTarefaResumo, *, departamento: str | None
+) -> int:
+    """O aviso "Escreva a melhoria" de uma linha com erro (M-221 item 4), na sessão de quem
+    chama, só para quem vê a linha: um aviso dos administradores (ADM) e um pessoal para
+    cada um da equipe GRAVADA na linha que vê a Tabela de Preços (`da_equipe_que_veem`;
+    também em conta sem integração). Sem equipe, só o dos administradores. Não é aviso de
+    equipe: esse todo usuário sem equipe veria, mesmo sem acesso à Tabela de Preços. Uma
+    vez por erro: a mesma chave (`chave_aviso_melhoria`) em todos — o administrador vê um
+    só, e quem é de duas equipes da linha, também. Cada aviso num savepoint: nunca levanta
+    nem desfaz a linha. Devolve quantos avisos novos entraram."""
+    chave = chave_aviso_melhoria(linha.id)
+    alvos: list[tuple[str, UUID | None]] = [(ESCOPO_ADM, None)]
+    try:
+        async with session.begin_nested():
+            pessoas = await da_equipe_que_veem(session, linha.equipes or ())
+        alvos += [(ESCOPO_PESSOAL, u.id) for u in pessoas]
+    except Exception as exc:  # noqa: BLE001 — sem a equipe, fica o dos administradores
+        logger.warning(
+            "precos_resumo_aviso_equipe_falhou", resumo=str(linha.id), erro=type(exc).__name__
+        )
+    novos = 0
+    for escopo, user_id in alvos:
+        try:
+            async with session.begin_nested():
+                a = await emit_alert(
+                    session,
+                    type=AlertType.TABELA_PRECOS_MELHORIA,
+                    severity=AlertSeverity.WARNING,
+                    title=TITULO_AVISO_MELHORIA,
+                    message=(
+                        f"{rotulo_plataforma(linha.plataforma)} · {linha.conta} · {linha.tarefa}"
+                    ),
+                    payload={
+                        "resumo_id": str(linha.id),
+                        "tarefa_id": str(linha.tarefa_id) if linha.tarefa_id else None,
+                        "link": link_do_resumo(departamento),
+                    },
+                    dedupe_key=chave,
+                    escopo=escopo,
+                    user_id=user_id,
+                    plataforma=_plataforma_do_sino(linha.plataforma),
+                    conta=linha.conta,
+                )
+            novos += 1 if a is not None else 0
+        except Exception as exc:  # noqa: BLE001 — o aviso nunca desfaz a linha
+            logger.warning(
+                "precos_resumo_aviso_falhou", resumo=str(linha.id), erro=type(exc).__name__
+            )
+    return novos
+
+
+async def gravar_resultados(
+    tarefa: Any,
+    *,
+    executada_em: datetime,
+    resultados: Sequence[ResultadoDaConta],
+    lote_id: UUID | None = None,
+    departamento: str | None = None,
+) -> list[PricingTarefaResumo]:
+    """O ponto de gravação do Resumo (M-221 item 2): uma linha por conta do disparo, com o
+    mesmo lote e a mesma hora (`executada_em`), a foto da hora (`linha_do_resumo`) e, na
+    linha com erro, o aviso "Escreva a melhoria". É o que a cobrança usa e o que cada robô
+    de "Direto na plataforma" vai usar, devolvendo por conta ok/erro e a frase.
+
+    Cada conta numa transação só dela (molde `Rodada` de services/ouvidoria.py, mas por
+    conta): a que quebra na gravação fica de fora e não desfaz as outras. `tarefa`: a
+    `PricingTarefa` ou a `TarefaDoDisparo`. `departamento`: o slug do link do aviso (lido
+    do banco se não vier). Devolve as linhas gravadas."""
+    lote = lote_id or uuid4()
+    if departamento is None:
+        async with _db.session_scope() as s:
+            departamento = await slug_do_departamento(s, tarefa.segment_id)
+    gravadas: list[PricingTarefaResumo] = []
+    for r in resultados:
+        try:
+            async with _db.session_scope() as s:
+                linha = linha_do_resumo(
+                    lote_id=lote,
+                    tarefa=tarefa,
+                    conta=r.conta,
+                    executada_em=executada_em,
+                    resumo=r.resumo,
+                    erro=not r.ok,
+                    erro_detalhe=None if r.ok else r.detalhe,
+                )
+                s.add(linha)
+                await s.flush()
+                if linha.erro:
+                    await avisar_melhoria(s, linha, departamento=departamento)
+            gravadas.append(linha)
+        except Exception:  # noqa: BLE001 — uma conta não desfaz as outras
+            logger.exception(
+                "precos_resumo_gravar_falhou", tarefa=str(tarefa.id), conta=str(r.conta.id)
+            )
+    return gravadas

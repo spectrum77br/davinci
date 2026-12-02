@@ -148,6 +148,10 @@ class AlertType(StrEnum):
     TOKEN_EXPIRING = "token_expiring"
     GENERIC = "generic"
     TAREFA_ATRIBUIDA = "tarefa_atribuida"
+    # Tabela de Preços › Resumo (M-221, migration 0542): "Escreva a melhoria" de uma
+    # linha com erro. Sai do sino quando a melhoria é escrita
+    # (services/precos_tarefas.tirar_aviso_da_melhoria).
+    TABELA_PRECOS_MELHORIA = "tabela_precos_melhoria"
 
 
 class Department(StrEnum):

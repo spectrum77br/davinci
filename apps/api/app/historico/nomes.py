@@ -541,6 +541,9 @@ TABELAS: dict[str, str] = {
     # M-12 (18/11/2026, migration 0503): o Ads da aba Contas.
     "pricing_ads_conta": "Ads da conta (Tabela de preços)",
     "pricing_ads_produto": "Ads do produto (Tabela de preços)",
+    # M-218/M-221 (01/12/2026, migration 0542): as sub-abas Tarefas e Resumo.
+    "pricing_tarefas": "Tarefa (Tabela de preços)",
+    "pricing_tarefas_resumo": "Resumo das tarefas (Tabela de preços)",
     "store_info": "Conta (Cadastros › Contas)",
     "stores": "Conta de marketplace",
     "companies": "Empresa",

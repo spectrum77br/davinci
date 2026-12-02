@@ -321,6 +321,9 @@ _USOS_DO_NUCLEO = {
     # cada regra no Cadastro.
     "services/logistica_bling.py": {"enviar", "resolver"},
     "routers/logistica.py": {"enviar", "escopo_das_regras"},
+    # M-220 (01/12/2026): a cobrança das Tarefas da Tabela de Preços — o liga/desliga lido
+    # uma vez por passada e o envio pelo núcleo, com forcar_para (a equipe ou o usuário).
+    "services/precos_tarefas_disparo.py": {"enviar", "ativo"},
     # A tela dos robôs (F3/C10a): quem recebe o aviso de cada robô migrado,
     # pelo Cadastro (só nomes, o ID mascarado). Não manda nada.
     "routers/ouvidoria.py": {"quem_recebe", "mascara"},

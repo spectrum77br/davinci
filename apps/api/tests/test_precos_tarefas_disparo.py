@@ -1,0 +1,722 @@
+"""Tabela de Preços › Tarefas: o disparo nos horários, a cobrança pelo Threema dividida por
+equipe (M-220) e a gravação do Resumo com o aviso "Escreva a melhoria" (M-221 itens 2 e 4).
+
+O cenário é o da M-218 (`tests/test_precos_tarefas.cenario`): Celular com as 5 contas Amazon
+atlas, kia, nexus, vortan e VR (kia e vortan na equipe 1; atlas, nexus e VR na equipe 2);
+heisenberg (admin) e londres na equipe 1, israel na 2, marrocos na 3, todos com Threema;
+paris (equipe 2) sem Threema; antigo (equipe 1) suspenso. O aviso "Escreva a melhoria" vai aos
+administradores e a quem vê a Tabela de Preços com a equipe da linha em `sales_teams`: londres
+e "so tabela" (equipe 1), israel (equipe 2), marrocos (equipe 3).
+
+Nenhum teste manda mensagem de verdade: o `ThreemaClient` é trocado por um falso que só
+anota (e nunca pode receber a lista vazia).
+"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import UTC, datetime
+from decimal import Decimal
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+import pytest_asyncio
+from httpx import AsyncClient
+from sqlalchemy import select, text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app import db as _db
+from app.config import get_settings
+from app.models import (
+    Alert,
+    AlertType,
+    PricingAccount,
+    PricingPlatform,
+    PricingTarefa,
+    PricingTarefaResumo,
+    StoreInfo,
+    User,
+)
+from app.services import alertas_cerca, threema, threema_envios
+from app.services import precos_tarefas as svc
+from app.services import precos_tarefas_disparo as disparo
+from app.services.precos_tarefas import SP_TZ
+from app.services.threema_catalogo import CATALOGO, K
+from tests.test_precos_tarefas import TAREFA, cenario  # noqa: F401 — o fixture do cenário
+from tests.test_threema_resolver import semeado
+
+CINCO = ("atlas", "kia", "nexus", "vortan", "VR")
+ID = {
+    "admin": "HEISEN01",  # heisenberg
+    "londres": "LONDRE01",
+    "israel": "ISRAEL01",
+    "marrocos": "MARROC01",
+}
+
+
+def sp(dia: int, hora: int, minuto: int = 0, mes: int = 12) -> datetime:
+    """Um instante de Brasília em 2026 (01/12/2026 é terça-feira)."""
+    return datetime(2026, mes, dia, hora, minuto, tzinfo=SP_TZ)
+
+
+class _Threema:
+    """O falso do `ThreemaClient`: anota (contexto, texto, destinos) de cada `send_to_all`.
+    `falham`: IDs que voltam em `failed`; `erro`: exceção levantada (configuração/rede)."""
+
+    envios: list[tuple[str | None, str, list[str]]] = []
+    falham: set[str] = set()
+    erro: Exception | None = None
+
+    def __init__(self, *, contexto=None):
+        self.contexto = contexto
+        self.canal = contexto
+        self.secret = ""
+
+    async def send_to_all(self, text, destinos):
+        _Threema.envios.append((self.contexto, text, list(destinos or [])))
+        if _Threema.erro is not None:
+            raise _Threema.erro
+        return {
+            "sent": [d for d in destinos if d not in _Threema.falham],
+            "failed": [d for d in destinos if d in _Threema.falham],
+        }
+
+
+@pytest.fixture(autouse=True)
+def threema_falso(monkeypatch):
+    _Threema.envios, _Threema.falham, _Threema.erro = [], set(), None
+    threema_envios.limpar_cache()
+    monkeypatch.setattr(threema, "ThreemaClient", _Threema)
+    # A lista padrão do servidor tem gente: a lista vazia NUNCA pode cair nela.
+    monkeypatch.setattr(get_settings(), "threema_recipients", "TSTZ0009")
+    yield _Threema
+    # Nenhum envio com a lista vazia nem para a lista padrão.
+    assert all(destinos for _, _, destinos in _Threema.envios)
+    assert all("TSTZ0009" not in destinos for _, _, destinos in _Threema.envios)
+    threema_envios.limpar_cache()
+
+
+@pytest_asyncio.fixture
+async def c(db: AsyncSession, cenario) -> dict[str, Any]:  # noqa: F811
+    """O cenário com os IDs do Threema de 8 letras e uma conta Amazon sem equipe ("solta")."""
+    for nome, rid in ID.items():
+        u = await db.get(User, cenario[nome].id)
+        u.threema = rid
+    admin = cenario["admin"]
+    loja = StoreInfo(user_id=admin.id, platform="amazon", account_name="solta", sales_team=None)
+    db.add(loja)
+    await db.flush()
+    solta = PricingAccount(
+        user_id=admin.id,
+        name="solta",
+        platform=PricingPlatform.AMAZON,
+        segment_id=cenario["celular"].id,
+        commission=Decimal("0.14"),
+        store_info_id=loja.id,
+    )
+    db.add(solta)
+    await db.commit()
+    cenario["contas"]["solta"] = solta
+    return cenario
+
+
+async def _tarefa(
+    db: AsyncSession,
+    c: dict,
+    *,
+    contas: tuple[str, ...] = CINCO,
+    plataformas: tuple[str, ...] = ("amazon",),
+    tipo: str = "equipe",
+    usuario: User | None = None,
+    vezes: int = 1,
+    fim_de_semana: bool = False,
+    criado_em: datetime | None = None,
+    texto: str = TAREFA,
+) -> PricingTarefa:
+    t = PricingTarefa(
+        segment_id=c["celular"].id,
+        plataformas=list(plataformas),
+        conta_ids=[c["contas"][n].id for n in contas],
+        tarefa=texto,
+        vezes_por_dia=vezes,
+        fim_de_semana=fim_de_semana,
+        cobranca_tipo=tipo,
+        cobranca_usuario_id=usuario.id if usuario else None,
+        criado_em=criado_em or sp(30, 8, mes=11),
+    )
+    db.add(t)
+    await db.commit()
+    return t
+
+
+async def _linhas(db: AsyncSession) -> dict[str, PricingTarefaResumo]:
+    await db.commit()  # o que o disparo gravou em outras sessões
+    stmt = select(PricingTarefaResumo).execution_options(populate_existing=True)
+    return {r.conta: r for r in (await db.execute(stmt)).scalars().all()}
+
+
+async def _alertas(db: AsyncSession, tipo: AlertType | None = None) -> list[Alert]:
+    await db.commit()
+    stmt = (
+        select(Alert)
+        .order_by(Alert.created_at, Alert.dedupe_key)
+        .execution_options(populate_existing=True)
+    )
+    if tipo is not None:
+        stmt = stmt.where(Alert.type == tipo)
+    return list((await db.execute(stmt)).scalars().all())
+
+
+async def _ultimo(db: AsyncSession, t: PricingTarefa) -> datetime | None:
+    await db.commit()
+    return (await db.get(PricingTarefa, t.id, populate_existing=True)).ultimo_disparo_em
+
+
+def _mensagens() -> dict[tuple[str, ...], str]:
+    """Texto de cada envio, por destinatário (um por vez)."""
+    return {tuple(d): texto for _, texto, d in _Threema.envios}
+
+
+# ------------------------------------------------------------------ horários (M-220 item 1)
+
+
+def test_horarios_do_dia_a_partir_das_9():
+    assert disparo.horas_do_dia(1) == [9]
+    assert disparo.horas_do_dia(2) == [9, 21]
+    assert disparo.horas_do_dia(3) == [9, 17, 1]
+    assert disparo.horas_do_dia(6) == [9, 13, 17, 21, 1, 5]
+    assert disparo.horas_do_dia(24) == [*range(9, 24), *range(0, 9)]
+    with pytest.raises(ValueError):
+        disparo.horas_do_dia(5)
+
+
+def _t(vezes=1, *, fim_de_semana=False, criado_em=None, ultimo=None) -> SimpleNamespace:
+    return SimpleNamespace(
+        vezes_por_dia=vezes,
+        fim_de_semana=fim_de_semana,
+        criado_em=criado_em or sp(1, 0, mes=11),
+        ultimo_disparo_em=ultimo,
+    )
+
+
+def test_horario_mais_recente_ja_vencido():
+    alvo = disparo.horario_a_disparar
+    # 1x: às 09:00; antes das 09:00, o de ontem
+    assert alvo(_t(1), sp(1, 9, 2)) == sp(1, 9)
+    assert alvo(_t(1), sp(1, 8, 59)) == sp(30, 9, mes=11)
+    # 2x: 09:00 e 21:00
+    assert alvo(_t(2), sp(1, 20, 59)) == sp(1, 9)
+    assert alvo(_t(2), sp(1, 21, 3)) == sp(1, 21)
+    assert alvo(_t(2), sp(2, 3)) == sp(1, 21)
+    # 6x: 09, 13, 17, 21, 01 e 05
+    assert alvo(_t(6), sp(1, 13)) == sp(1, 13)
+    assert alvo(_t(6), sp(2, 0, 30)) == sp(1, 21)
+    assert alvo(_t(6), sp(2, 2, 10)) == sp(2, 1)
+    assert alvo(_t(6), sp(2, 8, 59)) == sp(2, 5)
+    # 24x: toda hora cheia
+    assert alvo(_t(24), sp(1, 14, 59)) == sp(1, 14)
+    assert alvo(_t(24), sp(2, 0, 0)) == sp(2, 0)
+    # Horário de Brasília, mesmo com o relógio em UTC (12:05 UTC = 09:05 BRT)
+    assert alvo(_t(1), datetime(2026, 12, 1, 12, 5, tzinfo=UTC)) == sp(1, 9)
+
+
+def test_nao_repete_e_nao_faz_fila_de_atrasados():
+    alvo = disparo.horario_a_disparar
+    assert alvo(_t(1, ultimo=sp(1, 9)), sp(1, 9, 5)) is None
+    assert alvo(_t(2, ultimo=sp(1, 9)), sp(1, 21, 5)) == sp(1, 21)
+    # Worker parado de segunda 09:00 a quarta 10:00: só o de quarta (o de terça se perde).
+    assert alvo(_t(1, ultimo=sp(30, 9, mes=11)), sp(2, 10)) == sp(2, 9)
+    # Trocou de 2x para 1x às 22:00 (o último foi 21:00): o 09:00 de hoje não volta.
+    assert alvo(_t(1, ultimo=sp(1, 21)), sp(1, 22)) is None
+
+
+def test_criada_depois_do_horario_comeca_no_proximo():
+    alvo = disparo.horario_a_disparar
+    criada = sp(1, 15)
+    assert alvo(_t(1, criado_em=criada), sp(1, 15, 5)) is None
+    assert alvo(_t(1, criado_em=criada), sp(2, 8)) is None
+    assert alvo(_t(1, criado_em=criada), sp(2, 9)) == sp(2, 9)
+    # 6x criada às 15:00: o próximo é o das 17:00
+    assert alvo(_t(6, criado_em=criada), sp(1, 16)) is None
+    assert alvo(_t(6, criado_em=criada), sp(1, 17, 1)) == sp(1, 17)
+
+
+def test_sem_fim_de_semana_nada_no_sabado_e_no_domingo():
+    alvo = disparo.horario_a_disparar
+    # 05/12 é sábado, 06/12 domingo, 07/12 segunda.
+    assert alvo(_t(1), sp(4, 9, 5)) == sp(4, 9)  # sexta
+    assert alvo(_t(1), sp(5, 9, 5)) is None
+    assert alvo(_t(1), sp(6, 9, 5)) is None
+    assert alvo(_t(1), sp(7, 9, 5)) == sp(7, 9)
+    # 6x: o 21:00 de sexta sai; o 01:00 e o 05:00 de sábado (data de sábado) não
+    assert alvo(_t(6), sp(4, 21, 1)) == sp(4, 21)
+    assert alvo(_t(6), sp(5, 1, 1)) is None
+    assert alvo(_t(6), sp(5, 5, 1)) is None
+    assert alvo(_t(6), sp(6, 23, 59)) is None
+    # o 01:00 de segunda sai
+    assert alvo(_t(6), sp(7, 1, 1)) == sp(7, 1)
+    # Domingo 23:00 não puxa o 21:00 de sexta (sem fila de atrasados)
+    assert alvo(_t(6, ultimo=sp(4, 17)), sp(6, 23)) is None
+    # Com fim de semana, sábado e domingo saem
+    assert alvo(_t(1, fim_de_semana=True), sp(5, 9, 5)) == sp(5, 9)
+    assert alvo(_t(6, fim_de_semana=True), sp(5, 1, 1)) == sp(5, 1)
+    assert alvo(_t(1, fim_de_semana=True), sp(6, 9, 5)) == sp(6, 9)
+
+
+# ------------------------------------------------------------------ o disparo
+
+
+@pytest.mark.asyncio
+async def test_plataforma_so_grava_o_ultimo_disparo_e_nao_repete(db: AsyncSession, c):
+    t = await _tarefa(db, c, tipo="plataforma")
+    out = await disparo.disparar(sp(1, 9, 2))
+    assert out == {
+        "disparadas": 1,
+        "plataforma": 1,
+        "cobradas": 0,
+        "desligadas": 0,
+        "falhas": 0,
+    }
+    assert await _ultimo(db, t) == sp(1, 9)
+    # O tique seguinte (e um worker que reiniciou) não manda de novo.
+    assert (await disparo.disparar(sp(1, 9, 7)))["disparadas"] == 0
+    assert (await disparo.disparar(sp(1, 9, 2)))["disparadas"] == 0
+    # Sem mensagem, sem Resumo, sem sino.
+    assert _Threema.envios == []
+    assert await _linhas(db) == {}
+    assert await _alertas(db) == []
+
+
+@pytest.mark.asyncio
+async def test_criada_depois_do_horario_e_inativa_nao_disparam(db: AsyncSession, c):
+    nova = await _tarefa(db, c, tipo="plataforma", criado_em=sp(1, 15))
+    parada = await _tarefa(db, c, tipo="plataforma")
+    parada.ativo = False
+    await db.commit()
+    assert (await disparo.disparar(sp(1, 15, 5)))["disparadas"] == 0
+    assert (await disparo.disparar(sp(2, 9, 1)))["disparadas"] == 1
+    assert await _ultimo(db, nova) == sp(2, 9)
+    assert await _ultimo(db, parada) is None
+
+
+@pytest.mark.asyncio
+async def test_linha_presa_por_outro_worker_fica_com_ele(db: AsyncSession, c):
+    """FOR UPDATE SKIP LOCKED: enquanto outro worker segura a linha, este passa reto (sem
+    esperar e sem mandar); depois que o outro gravou o horário, também não repete."""
+    t = await _tarefa(db, c)
+    async with _db.SessionLocal() as outro:
+        await outro.execute(
+            text("SELECT id FROM pricing_tarefas WHERE id = :id FOR UPDATE"), {"id": t.id}
+        )
+        assert (await disparo.disparar(sp(1, 9, 1)))["disparadas"] == 0
+        await outro.execute(
+            text("UPDATE pricing_tarefas SET ultimo_disparo_em = :h WHERE id = :id"),
+            {"h": sp(1, 9), "id": t.id},
+        )
+        await outro.commit()
+    assert (await disparo.disparar(sp(1, 9, 2)))["disparadas"] == 0
+    assert _Threema.envios == []
+
+
+@pytest.mark.asyncio
+async def test_horario_e_gravado_antes_de_mandar(db: AsyncSession, c, monkeypatch):
+    """O envio que quebra no meio (o processo caiu) não volta no tique seguinte."""
+    t = await _tarefa(db, c)
+    cobrar = disparo.cobrar
+
+    async def cai(*a, **kw):
+        raise RuntimeError("caiu no meio")
+
+    monkeypatch.setattr(disparo, "cobrar", cai)
+    out = await disparo.disparar(sp(1, 9, 1))
+    assert (out["disparadas"], out["falhas"]) == (1, 1)
+    assert await _ultimo(db, t) == sp(1, 9)
+    monkeypatch.setattr(disparo, "cobrar", cobrar)
+    assert (await disparo.disparar(sp(1, 9, 6)))["disparadas"] == 0
+    assert _Threema.envios == []
+
+
+@pytest.mark.asyncio
+async def test_uma_tarefa_que_quebra_nao_derruba_as_outras(db: AsyncSession, c, monkeypatch):
+    ruim = await _tarefa(db, c, contas=("kia",), texto="Ruim")
+    await _tarefa(db, c, contas=("atlas",), texto="Boa")
+    cobrar = disparo.cobrar
+
+    async def talvez_quebre(tarefa, **kw):
+        if tarefa.id == ruim.id:
+            raise RuntimeError("quebrou")
+        return await cobrar(tarefa, **kw)
+
+    monkeypatch.setattr(disparo, "cobrar", talvez_quebre)
+    out = await disparo.disparar(sp(1, 9, 1))
+    assert (out["disparadas"], out["cobradas"], out["falhas"]) == (2, 1, 1)
+    assert list(await _linhas(db)) == ["atlas"]
+
+
+# ------------------------------------------------------------------ cobrança (M-220 item 3)
+
+
+@pytest.mark.asyncio
+async def test_equipe_das_contas_o_exemplo_do_pedido(db: AsyncSession, c):
+    """Celular, Amazon, as 5 contas, 1x sem fim de semana, "Threema · equipe das contas"."""
+    t = await _tarefa(db, c)
+    out = await disparo.disparar(sp(1, 9, 1))
+    assert out["cobradas"] == 1
+    # Um destinatário por vez, pelo remetente do catálogo.
+    assert {ctx for ctx, _, _ in _Threema.envios} == {CATALOGO[K.TABELA_PRECOS_TAREFA].remetente}
+    equipe1 = f"Tarefa: {TAREFA}\nEquipe 1 · Amazon: kia, vortan"
+    equipe2 = f"Tarefa: {TAREFA}\nEquipe 2 · Amazon: atlas, nexus, VR"
+    assert _mensagens() == {
+        ("HEISEN01",): equipe1,
+        ("LONDRE01",): equipe1,
+        ("ISRAEL01",): equipe2,
+    }  # marrocos (equipe 3) nada; paris (sem Threema) e antigo (suspenso) fora
+
+    linhas = await _linhas(db)
+    assert set(linhas) == set(CINCO)
+    assert len({x.lote_id for x in linhas.values()}) == 1
+    assert {x.executada_em for x in linhas.values()} == {sp(1, 9, 1)}
+    for nome in ("kia", "vortan"):
+        assert linhas[nome].resumo == "Cobrança enviada à equipe 1 (heisenberg, londres)"
+        assert linhas[nome].equipes == [1]
+    for nome in ("atlas", "nexus", "VR"):
+        assert linhas[nome].resumo == "Cobrança enviada à equipe 2 (israel)"
+        assert linhas[nome].equipes == [2]
+    for x in linhas.values():
+        assert (x.erro, x.erro_detalhe, x.modo, x.tarefa_id) == (False, None, "equipe", t.id)
+        assert (x.plataforma, x.tarefa, x.segment_id) == ("amazon", TAREFA, c["celular"].id)
+    assert await _alertas(db) == []
+
+
+@pytest.mark.asyncio
+async def test_usuario_escolhido_recebe_uma_mensagem_com_todas_as_linhas(db: AsyncSession, c):
+    await _tarefa(db, c, contas=(*CINCO, "solta"), tipo="usuario", usuario=c["admin"])
+    await disparo.disparar(sp(1, 9, 1))
+    assert _mensagens() == {
+        ("HEISEN01",): (
+            f"Tarefa: {TAREFA}\n"
+            "Equipe 1 · Amazon: kia, vortan\n"
+            "Equipe 2 · Amazon: atlas, nexus, VR\n"
+            "Equipe — · Amazon: solta"
+        )
+    }
+    linhas = await _linhas(db)
+    assert {x.resumo for x in linhas.values()} == {"Cobrança enviada a heisenberg"}
+    assert {(x.erro, x.modo) for x in linhas.values()} == {(False, "usuario")}
+    assert linhas["solta"].equipes == []
+    assert await _alertas(db) == []
+
+
+@pytest.mark.asyncio
+async def test_conta_sem_equipe_vai_ao_sino_dos_administradores(db: AsyncSession, c):
+    t = await _tarefa(db, c, contas=("kia", "solta"))
+    await disparo.disparar(sp(1, 9, 1))
+    # Só a equipe 1 recebe, só com a conta dela; "solta" não vai a ninguém pelo Threema.
+    assert set(_mensagens().values()) == {f"Tarefa: {TAREFA}\nEquipe 1 · Amazon: kia"}
+    linhas = await _linhas(db)
+    assert linhas["kia"].erro is False
+    solta = linhas["solta"]
+    assert (solta.resumo, solta.erro) == ("Não cobrada: conta sem equipe", True)
+
+    (sino,) = await _alertas(db, AlertType.GENERIC)
+    assert sino.escopo == "adm"
+    assert sino.title == "Threema: ninguém recebe 'Tabela de Preços › Tarefas'"
+    assert sino.message == (
+        f"Não cobrada: conta sem equipe\nTarefa: {TAREFA}\nEquipe — · Amazon: solta"
+    )
+    assert sino.payload["tarefa_id"] == str(t.id)
+    (aviso,) = await _alertas(db, AlertType.TABELA_PRECOS_MELHORIA)
+    assert (aviso.escopo, aviso.equipe) == ("adm", None)
+    assert aviso.dedupe_key == svc.chave_aviso_melhoria(solta.id)
+
+
+@pytest.mark.asyncio
+async def test_equipe_sem_threema_nao_chama_o_envio(db: AsyncSession, c):
+    """Ninguém da equipe 2 com Threema válido: nada vai ao Threema (a lista vazia cairia na
+    padrão do servidor), só o sino dos administradores; as 3 contas ficam "Não cobrada"."""
+    israel = await db.get(User, c["israel"].id)
+    israel.threema = "X"  # inválido (e o paris, também da equipe 2, não tem)
+    await db.commit()
+    await _tarefa(db, c, vezes=2)
+    await disparo.disparar(sp(1, 9, 1))
+    assert {d for _, _, ds in _Threema.envios for d in ds} == {"HEISEN01", "LONDRE01"}
+    linhas = await _linhas(db)
+    for nome in ("atlas", "nexus", "VR"):
+        assert linhas[nome].resumo == "Não cobrada: ninguém da equipe 2 tem Threema"
+        assert linhas[nome].erro is True
+    assert linhas["kia"].erro is False
+    (sino,) = await _alertas(db, AlertType.GENERIC)
+    assert sino.escopo == "adm"
+    assert sino.message.startswith("Não cobrada: ninguém da equipe 2 tem Threema\nTarefa: ")
+    assert "Equipe 2 · Amazon: atlas, nexus, VR" in sino.message
+    avisos = await _alertas(db, AlertType.TABELA_PRECOS_MELHORIA)
+    # Por linha: o dos administradores e o pessoal do israel (equipe 2 com o ver da Tabela).
+    assert sorted((a.conta, a.escopo, str(a.user_id)) for a in avisos) == sorted(
+        (conta, escopo, str(quem))
+        for conta in ("atlas", "nexus", "VR")
+        for escopo, quem in (("adm", None), ("pessoal", c["israel"].id))
+    )
+    # O sino "ninguém recebe" é um por tarefa, equipe e dia: o disparo das 21:00 não repete
+    # (o aviso "Escreva a melhoria" é por linha: mais 3 linhas, 6 avisos).
+    await disparo.disparar(sp(1, 21, 1))
+    assert len(await _alertas(db, AlertType.GENERIC)) == 1
+    assert len(await _alertas(db, AlertType.TABELA_PRECOS_MELHORIA)) == 12
+
+
+@pytest.mark.asyncio
+async def test_usuario_sem_threema_so_o_sino(db: AsyncSession, c):
+    await _tarefa(db, c, contas=("kia",), tipo="usuario", usuario=c["admin"])
+    admin = await db.get(User, c["admin"].id)
+    admin.threema = None  # perdeu o Threema depois de escolhido
+    await db.commit()
+    await disparo.disparar(sp(1, 9, 1))
+    assert _Threema.envios == []
+    linha = (await _linhas(db))["kia"]
+    assert (linha.resumo, linha.erro) == ("Não cobrada: heisenberg sem Threema", True)
+    (sino,) = await _alertas(db, AlertType.GENERIC)
+    assert sino.message.startswith("Não cobrada: heisenberg sem Threema\n")
+
+
+@pytest.mark.asyncio
+async def test_conta_arquivada_fica_de_fora_e_sem_contas_nada(db: AsyncSession, c):
+    t = await _tarefa(db, c, contas=("kia", "velha"))
+    await disparo.disparar(sp(1, 9, 1))
+    assert list(await _linhas(db)) == ["kia"]
+    # Tarefa sem nenhuma conta que valha: nada a cobrar, mas o horário é gravado.
+    vazia = await _tarefa(db, c, contas=("velha",))
+    _Threema.envios.clear()
+    assert (await disparo.disparar(sp(2, 9, 1)))["cobradas"] == 2
+    assert {tuple(d) for _, _, d in _Threema.envios} == {("HEISEN01",), ("LONDRE01",)}
+    assert await _ultimo(db, vazia) == sp(2, 9)
+    assert t is not None
+
+
+@pytest.mark.asyncio
+async def test_desligado_no_cadastro_nao_manda_e_o_resumo_mostra_o_erro(db: AsyncSession, c):
+    """Desligado em Cadastros › Envios Threema: nenhuma mensagem (o `forcar_para` passaria
+    por cima do Ligado), e o disparo fica no Resumo, uma linha por conta, "Não cobrada" com
+    erro "Sim" (a configuração), como pede a M-221 item 2."""
+    await semeado(db, K.TABELA_PRECOS_TAREFA, ativo=False)
+    t = await _tarefa(db, c, contas=("kia", "atlas"))
+    plataforma = await _tarefa(db, c, tipo="plataforma")
+    out = await disparo.disparar(sp(1, 9, 1))
+    assert (out["desligadas"], out["plataforma"], out["cobradas"]) == (1, 1, 0)
+    assert _Threema.envios == []
+    linhas = await _linhas(db)
+    assert set(linhas) == {"kia", "atlas"}
+    for x in linhas.values():
+        assert (x.resumo, x.erro, x.tarefa_id) == (
+            "Não cobrada: envio desligado em Cadastros › Envios Threema",
+            True,
+            t.id,
+        )
+    # O pedido da melhoria vai (kia: ADM, londres e "so tabela"; atlas: ADM e israel); o
+    # "ninguém recebe" não (não falta Threema a ninguém).
+    assert len(await _alertas(db, AlertType.TABELA_PRECOS_MELHORIA)) == 5
+    assert await _alertas(db, AlertType.GENERIC) == []
+    for x in (t, plataforma):
+        assert await _ultimo(db, x) == sp(1, 9)
+
+
+# ------------------------------------------------------------------ Resumo e aviso (M-221)
+
+
+@pytest.mark.asyncio
+async def test_envio_ao_israel_falha_o_exemplo_do_resumo(db: AsyncSession, c):
+    _Threema.falham = {"ISRAEL01"}
+    await _tarefa(db, c)
+    await disparo.disparar(sp(1, 9, 1))
+    linhas = await _linhas(db)
+    for nome in ("kia", "vortan"):
+        assert linhas[nome].resumo == "Cobrança enviada à equipe 1 (heisenberg, londres)"
+        assert linhas[nome].erro is False
+    for nome in ("atlas", "nexus", "VR"):
+        x = linhas[nome]
+        assert (x.resumo, x.erro) == ("Não cobrada: o envio pelo Threema falhou", True)
+        assert x.erro_detalhe == "não recebeu: israel"
+
+    # O aviso: uma vez por linha com erro, só para quem vê a linha: os administradores (um
+    # aviso ADM) e a equipe GRAVADA (2) — o israel, num aviso pessoal. Mesma chave nos dois.
+    avisos = await _alertas(db, AlertType.TABELA_PRECOS_MELHORIA)
+    assert sorted(a.dedupe_key for a in avisos) == sorted(
+        svc.chave_aviso_melhoria(linhas[n].id) for n in ("atlas", "nexus", "VR") for _ in "12"
+    )
+    atlas = [a for a in avisos if a.conta == "atlas"]
+    assert sorted((a.escopo, str(a.user_id)) for a in atlas) == [
+        ("adm", "None"),
+        ("pessoal", str(c["israel"].id)),
+    ]
+    for a in atlas:
+        assert a.title == "Escreva a melhoria"
+        assert a.message == f"Amazon · atlas · {TAREFA}"
+        assert (a.equipe, a.integration_id, a.plataforma) == (None, None, "amazon")
+        assert a.payload["link"] == "/pricing/resumo?dept=celular"
+        assert a.payload["resumo_id"] == str(linhas["atlas"].id)
+    # O sino "ninguém recebe" é só de quem não tem Threema: o envio que falhou não acende.
+    assert await _alertas(db, AlertType.GENERIC) == []
+
+    async def ve(u: User) -> list[str]:
+        u = await db.get(User, u.id)
+        clausula = await alertas_cerca.clausula_visivel(db, u)
+        rows = await db.execute(
+            select(Alert.conta).where(clausula, Alert.type == AlertType.TABELA_PRECOS_MELHORIA)
+        )
+        return sorted(rows.scalars())
+
+    assert await ve(c["admin"]) == ["VR", "atlas", "nexus"]  # um de cada, não dois
+    assert await ve(c["israel"]) == ["VR", "atlas", "nexus"]
+    assert await ve(c["londres"]) == []
+    # Sem equipe e sem acesso à Tabela de Preços: o aviso de equipe ele veria; este, não.
+    tag = uuid.uuid4().hex[:6]
+    fora = User(open_id=f"email:fora-{tag}@davinci-test.com", email=f"fora-{tag}@davinci-test.com")
+    db.add(fora)
+    await db.commit()
+    assert await ve(fora) == []
+    # Sem equipe, com a Tabela (paris): vê o Resumo inteiro, mas não é da equipe da conta.
+    assert await ve(c["sem_threema"]) == []
+
+    # Uma vez por erro: gravar o aviso de novo não duplica.
+    assert await disparo.avisar_melhoria(db, linhas["atlas"], departamento="celular") == 0
+    await db.commit()
+    assert len(await _alertas(db, AlertType.TABELA_PRECOS_MELHORIA)) == 6
+
+
+@pytest.mark.asyncio
+async def test_melhoria_escrita_tira_o_aviso_do_sino(
+    db: AsyncSession, c, client: AsyncClient, auth_as
+):
+    _Threema.falham = {"ISRAEL01"}
+    await _tarefa(db, c, contas=("atlas",))
+    await disparo.disparar(sp(1, 9, 1))
+    linha = (await _linhas(db))["atlas"]
+    assert len(await _alertas(db, AlertType.TABELA_PRECOS_MELHORIA)) == 2  # ADM e israel
+    auth_as(c["israel"])
+    r = await client.patch(
+        f"/api/pricing/resumo/{linha.id}/melhoria", json={"melhoria": "Conferir o Threema"}
+    )
+    assert r.status_code == 200, r.text
+    assert await _alertas(db, AlertType.TABELA_PRECOS_MELHORIA) == []
+
+
+@pytest.mark.asyncio
+async def test_alguem_da_equipe_nao_recebeu_e_erro(db: AsyncSession, c):
+    _Threema.falham = {"HEISEN01"}
+    await _tarefa(db, c, contas=("kia",))
+    await disparo.disparar(sp(1, 9, 1))
+    kia = (await _linhas(db))["kia"]
+    assert kia.resumo == "Cobrança enviada à equipe 1 (londres)"
+    assert (kia.erro, kia.erro_detalhe) == (True, "não recebeu: heisenberg")
+    # A equipe 1 que vê a Tabela de Preços: londres e "so tabela" (com ou sem Threema).
+    avisos = await _alertas(db, AlertType.TABELA_PRECOS_MELHORIA)
+    assert sorted((a.conta, a.escopo, str(a.user_id)) for a in avisos) == sorted(
+        [
+            ("kia", "adm", "None"),
+            ("kia", "pessoal", str(c["londres"].id)),
+            ("kia", "pessoal", str(c["so_tabela"].id)),
+        ]
+    )
+
+
+@pytest.mark.asyncio
+async def test_envio_quebrado_configuracao_ou_rede(db: AsyncSession, c):
+    _Threema.erro = threema.ThreemaConfigError("threema_gateway_id_missing")
+    await _tarefa(db, c, contas=("kia", "atlas"))
+    await disparo.disparar(sp(1, 9, 1))
+    linhas = await _linhas(db)
+    for x in linhas.values():
+        assert (x.resumo, x.erro) == ("Não cobrada: o envio pelo Threema falhou", True)
+        assert "threema_gateway_id_missing" in x.erro_detalhe
+    # kia: ADM, londres e "so tabela"; atlas: ADM e israel.
+    assert len(await _alertas(db, AlertType.TABELA_PRECOS_MELHORIA)) == 5
+
+
+@pytest.mark.asyncio
+async def test_conta_de_duas_equipes_vai_nas_duas_e_avisa_uma_vez_cada(db: AsyncSession, c):
+    from app.models import Integration, IntegrationPlatform
+    from app.security.cipher import encrypt_json
+
+    integ = Integration(
+        user_id=c["admin"].id,
+        platform=IntegrationPlatform.AMAZON,
+        name="kia",
+        credentials=encrypt_json({"access_token": "x"}),
+    )
+    db.add(integ)
+    await db.flush()
+    db.add(
+        StoreInfo(
+            user_id=c["admin"].id,
+            platform="amazon",
+            account_name="kia2",
+            sales_team=102,
+            integration_id=integ.id,
+        )
+    )
+    conta = await db.get(PricingAccount, c["contas"]["kia"].id)
+    conta.integration_id = integ.id
+    await db.commit()
+    _Threema.falham = {"ISRAEL01"}
+    await _tarefa(db, c, contas=("kia",))
+    await disparo.disparar(sp(1, 9, 1))
+    assert _mensagens() == {
+        ("HEISEN01",): f"Tarefa: {TAREFA}\nEquipe 1 · Amazon: kia",
+        ("LONDRE01",): f"Tarefa: {TAREFA}\nEquipe 1 · Amazon: kia",
+        ("ISRAEL01",): f"Tarefa: {TAREFA}\nEquipe 2 · Amazon: kia",
+    }
+    kia = (await _linhas(db))["kia"]
+    assert kia.equipes == [1, 2]
+    assert kia.resumo == "Cobrança enviada à equipe 1 (heisenberg, londres)"
+    assert (kia.erro, kia.erro_detalhe) == (True, "não recebeu: israel")
+    # Uma vez por erro: o dos administradores (o admin vê um só) e um para cada pessoa das
+    # duas equipes que vê a linha.
+    avisos = await _alertas(db, AlertType.TABELA_PRECOS_MELHORIA)
+    assert {a.dedupe_key for a in avisos} == {svc.chave_aviso_melhoria(kia.id)}
+    assert sorted((a.escopo, str(a.user_id)) for a in avisos) == sorted(
+        [("adm", "None")] + [("pessoal", str(c[n].id)) for n in ("londres", "so_tabela", "israel")]
+    )
+    admin = await db.get(User, c["admin"].id)
+    assert await alertas_cerca.contar_nao_lidos(db, admin) == 1
+
+
+@pytest.mark.asyncio
+async def test_gravar_resultados_uma_conta_nao_desfaz_as_outras(db: AsyncSession, c):
+    """O ponto de gravação dos robôs de "Direto na plataforma": cada conta isolada."""
+    t = await _tarefa(db, c, tipo="plataforma")
+    contas = {x.nome: x for x in await svc.contas_do_departamento(db, c["celular"].id)}
+    fantasma = svc.ContaDaTarefa(id=uuid.uuid4(), nome="fantasma", plataforma="amazon")
+    quando = sp(1, 9, 1)
+    gravadas = await disparo.gravar_resultados(
+        t,
+        executada_em=quando,
+        resultados=[
+            disparo.ResultadoDaConta(contas["kia"], True, "Preço corrigido"),
+            disparo.ResultadoDaConta(fantasma, True, "não grava (conta que não existe)"),
+            disparo.ResultadoDaConta(contas["atlas"], False, "Anúncio pausado", "http 500"),
+        ],
+    )
+    assert [g.conta for g in gravadas] == ["kia", "atlas"]
+    linhas = await _linhas(db)
+    assert set(linhas) == {"kia", "atlas"}
+    assert linhas["kia"].lote_id == linhas["atlas"].lote_id
+    assert (linhas["kia"].modo, linhas["kia"].resumo, linhas["kia"].erro) == (
+        "plataforma",
+        "Preço corrigido",
+        False,
+    )
+    assert (linhas["atlas"].erro, linhas["atlas"].erro_detalhe) == (True, "http 500")
+    avisos = await _alertas(db, AlertType.TABELA_PRECOS_MELHORIA)
+    assert sorted((a.conta, a.escopo, str(a.user_id)) for a in avisos) == [
+        ("atlas", "adm", "None"),
+        ("atlas", "pessoal", str(c["israel"].id)),
+    ]
+
+
+def test_o_worker_confere_a_cada_5_minutos():
+    from app import worker
+
+    por_nome = {c.name: c for c in worker.WorkerSettings.cron_jobs}
+    tique = por_nome["cron:precos_tarefas_disparo"]
+    assert tique.minute == {0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55}
+    assert tique.run_at_startup is False
+    assert "cron:precos_resumo_limpeza" in por_nome

@@ -271,7 +271,10 @@ _ANTES_DA_F3 = {
 _ANTES_DA_F4 = {
     K.LOGISTICA_MENSAGEM_REGRA: lambda db: P(get_settings().threema_recipients),
 }
-_ANTES = {**_ANTES_DA_F1, **_ANTES_DA_F2, **_ANTES_DA_F3, **_ANTES_DA_F4}
+# A cobrança das Tarefas da Tabela de Preços (M-220) nasceu no Cadastro: não tem lista de
+# antes (quem recebe vem da tarefa, por `forcar_para`).
+_NASCEU_NO_CADASTRO = {K.TABELA_PRECOS_TAREFA: lambda db: []}
+_ANTES = {**_ANTES_DA_F1, **_ANTES_DA_F2, **_ANTES_DA_F3, **_ANTES_DA_F4, **_NASCEU_NO_CADASTRO}
 
 
 def _conferencia_ligada_antes_da_f2(chave: str) -> bool:
@@ -320,12 +323,12 @@ GERENCIADOS = sorted(d.chave for d in ENVIOS if d.onde_roda == "servidor" and d.
 
 
 def test_a_paridade_cobre_todos_os_envios_gerenciados_do_servidor():
-    assert len(GERENCIADOS) == 47
+    assert len(GERENCIADOS) == 48  # 47 + a cobrança das Tarefas (M-220)
     robos = {chave_ouvidoria(r) for r in ouvidoria.ROBOS} - {None}
     assert robos <= set(GERENCIADOS)
     # tudo que não é Ouvidoria tem o "hoje" na tabela de _hoje (KeyError lá)
     fora_da_ouvidoria = [c for c in GERENCIADOS if not c.startswith("ouvidoria.")]
-    assert len(fora_da_ouvidoria) == 47 - len(robos)
+    assert len(fora_da_ouvidoria) == 48 - len(robos)
 
 
 @pytest.mark.asyncio

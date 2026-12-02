@@ -3,7 +3,7 @@ import {
   Plus, Trash2, RefreshCw, X, AlertCircle, Loader2, Eye,
   Check, Link2, Copy, Minus,
   Smartphone, Briefcase, Zap, DollarSign, Settings2, Upload, Coins,
-  ChevronDown, Download, Search, Tags, Camera, FolderPlus,
+  ChevronDown, Download, Search, Tags, Camera, FolderPlus, ListChecks, FileText,
 } from 'lucide-vue-next'
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
 import { isoToday } from '~/lib/date'
@@ -56,13 +56,23 @@ definePageMeta({
 // e a permissão tabela_precos_concorrencia continuam, só a aba some.
 // 'faturamento' não é sub-aba: é o botão da linha dos departamentos, e as
 // sub-abas (TABS) somem enquanto ele está escolhido.
-type Tab = 'tabela' | 'contas' | 'produtos' | 'faturamento'
+// M-219/M-222 (01/12/2026): "Tarefas (N)" depois de "Produtos (N)" e "Resumo"
+// (sem contador) depois dela; as duas são componentes (PrecosTarefas e
+// PrecosResumo), por departamento como as outras.
+type Tab = 'tabela' | 'contas' | 'produtos' | 'tarefas' | 'resumo' | 'faturamento'
 
 const TABS: { key: Tab; label: string; icon: any }[] = [
   { key: 'tabela', label: 'Tabela de Preços', icon: DollarSign },
   { key: 'contas', label: 'Contas', icon: Settings2 },
   { key: 'produtos', label: 'Produtos', icon: Upload },
+  { key: 'tarefas', label: 'Tarefas', icon: ListChecks },
+  { key: 'resumo', label: 'Resumo', icon: FileText },
 ]
+
+// Tarefas só para quem tem o ver da permissão tabela_precos_tarefas (admin
+// sempre); o Resumo, para todos que veem a Tabela de Preços (a página já pede).
+const podeTarefas = useCan('tabela_precos_tarefas', 'view')
+const abasVisiveis = computed(() => TABS.filter((t) => t.key !== 'tarefas' || podeTarefas.value))
 
 const route = useRoute()
 const router = useRouter()
@@ -71,7 +81,8 @@ const { api } = useApi()
 const tab = computed<Tab>(() => {
   const t = route.params.tab as string
   if (t === 'faturamento') return 'faturamento'
-  return (TABS.find((x) => x.key === t)?.key ?? 'tabela') as Tab
+  // /pricing/tarefas sem a permissão cai na Tabela, como uma aba que não existe.
+  return (abasVisiveis.value.find((x) => x.key === t)?.key ?? 'tabela') as Tab
 })
 
 function setTab(t: Tab) {
@@ -466,6 +477,40 @@ const department = computed<DeptKey>({
     router.replace({ path: route.path, query: { ...route.query, dept: v } })
   },
 })
+
+// O departamento aberto para as sub-abas Tarefas e Resumo (M-219/M-222): o
+// slug do ?dept= (department), com que as listas leem — quem vê a Tabela de
+// Preços sem a permissão segmentos não lê /api/segments e fica sem o id —, o
+// id da raiz em /api/segments (o segment_id das contas, para criar a tarefa)
+// e o nome do botão.
+const segmentoAtualId = computed(
+  () => allSegments.value.find((s) => s.parent_id === null && s.slug === department.value)?.id ?? '',
+)
+const departamentoAtualNome = computed(
+  () => DEPARTMENTS.value.find((d) => d.value === department.value)?.label ?? '',
+)
+
+// "Tarefas (N)" (M-219): N = quantas tarefas o departamento aberto tem
+// (GET /api/pricing/tarefas?dept=). Relê ao trocar de departamento e quando a
+// aba Tarefas cria ou exclui uma ('mudou'). Sem número até a primeira leitura.
+const totalTarefas = ref<number | null>(null)
+let seqTotalTarefas = 0
+async function carregarTotalTarefas() {
+  const dept = department.value
+  const minha = ++seqTotalTarefas
+  if (!podeTarefas.value || !dept) {
+    totalTarefas.value = null
+    return
+  }
+  try {
+    const lista = await api<unknown[]>(`/api/pricing/tarefas?dept=${encodeURIComponent(dept)}`)
+    if (minha === seqTotalTarefas) totalTarefas.value = lista.length
+  } catch {
+    if (minha === seqTotalTarefas) totalTarefas.value = null
+  }
+}
+onMounted(() => { void carregarTotalTarefas() })
+watch(department, () => { void carregarTotalTarefas() })
 
 // Quantas colunas de kit cada departamento mostra na aba Produtos
 // (celular vai até kit 8; mala e eletro usam só o kit 1).
@@ -6245,7 +6290,7 @@ watch(department, async () => {
     <!-- São dos departamentos: somem enquanto o Faturamento está escolhido. -->
     <div v-if="tab !== 'faturamento'" class="flex flex-wrap gap-1 rounded-md bg-muted/40 p-1 w-fit">
       <button
-        v-for="t in TABS"
+        v-for="t in abasVisiveis"
         :key="t.key"
         type="button"
         class="inline-flex items-center gap-1.5 rounded px-3 py-1.5 text-sm transition-colors"
@@ -6261,6 +6306,9 @@ watch(department, async () => {
         </span>
         <span v-else-if="t.key === 'produtos'" class="text-xs text-muted-foreground">
           ({{ productsByDept[department]?.length ?? 0 }})
+        </span>
+        <span v-else-if="t.key === 'tarefas' && totalTarefas != null" class="text-xs text-muted-foreground" data-contador-tarefas>
+          ({{ totalTarefas }})
         </span>
       </button>
     </div>
@@ -9373,6 +9421,20 @@ watch(department, async () => {
           </PopoverContent>
         </PopoverPortal>
       </PopoverRoot>
+    </section>
+
+    <!-- ============================================ TAREFAS e RESUMO -->
+    <!-- M-219/M-222 (01/12/2026): cada uma é um componente; aqui só a chamada. -->
+    <section v-else-if="tab === 'tarefas'">
+      <PrecosTarefas
+        :segment-id="segmentoAtualId"
+        :departamento="department"
+        :departamento-nome="departamentoAtualNome"
+        @mudou="carregarTotalTarefas"
+      />
+    </section>
+    <section v-else-if="tab === 'resumo'">
+      <PrecosResumo :segment-id="segmentoAtualId" :departamento="department" :departamento-nome="departamentoAtualNome" />
     </section>
 
     <!-- ============================================ FATURAMENTO -->

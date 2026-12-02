@@ -26,7 +26,7 @@ const meta = source.statements.find((s) => ts.isExpressionStatement(s)
 assert.ok(meta, 'definePageMeta exists')
 
 const codigo = [
-  'const DollarSign = "DollarSign", Settings2 = "Settings2", Upload = "Upload"',
+  'const DollarSign = "DollarSign", Settings2 = "Settings2", Upload = "Upload", ListChecks = "ListChecks", FileText = "FileText"',
   pegar('TABS'),
   `const META = ${meta.expression.arguments[0].getText(source)}`,
 ].join('\n')
@@ -39,9 +39,10 @@ const navigateTo = (to, opts) => { navegacoes.push({ to, opts }); return 'redire
 const useAuthStore = () => ({ user: { role: 'admin', permissions: {} } })
 const { TABS, META } = new Function('navigateTo', 'useAuthStore', `${compiled.outputText}\nreturn { TABS, META }`)(navigateTo, useAuthStore)
 
-// As abas dos departamentos.
-assert.deepEqual(TABS.map((t) => t.label), ['Tabela de Preços', 'Contas', 'Produtos'])
-assert.deepEqual(TABS.map((t) => t.key), ['tabela', 'contas', 'produtos'])
+// As abas dos departamentos (M-219/M-222, 01/12/2026: + Tarefas e Resumo; a
+// Concorrência continua fora — tests/pricing-tarefas-subaba.cjs confere as novas).
+assert.deepEqual(TABS.map((t) => t.label), ['Tabela de Preços', 'Contas', 'Produtos', 'Tarefas', 'Resumo'])
+assert.deepEqual(TABS.map((t) => t.key), ['tabela', 'contas', 'produtos', 'tarefas', 'resumo'])
 
 // A permissão da página: Tabela de Preços (ou, desde o item 6, Faturamento).
 assert.deepEqual(META.permissionAny[0], { resource: 'tabela_precos', action: 'view' })
