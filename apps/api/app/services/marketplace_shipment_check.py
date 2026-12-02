@@ -1441,18 +1441,20 @@ async def _ml_resolve_pack(
 # a tela mostrava "envio 27/10 23:59" (pedido 306103) e só ficava vermelha
 # 10 h depois do horário real. O horário certo é o fim da janela da etiqueta
 # (`packageTimeSlot.endTime` da Easy Ship). Enquanto o app não tem o papel da
-# Easy Ship (403 em todas as lojas em 27/10), o corte sai da HORA DA VENDA:
-# até 11:00 → 14:00 do mesmo dia; depois das 11:00 → 14:00 do dia seguinte.
-# O LatestShipDate não ajuda aqui: venda das 12:00 também vem "hoje 23:59"
-# (306219, Vinicius: "caiu depois das 11 horas, ficaria para amanhã até as
-# 14"). Domingo não é dia de expedição → segunda (mesma regra de
-# `_operational_ship_date`; sábado não é pulado, feriado não entra). Envio
-# próprio (MFN sem EasyShip) e pacote que já saiu seguem com o LatestShipDate.
-# Desde 02/12/2026 (o dono) a regra tem TETO no LatestShipDate: o prazo do
-# DaVinci nunca fica depois do da Amazon (ver `_corte_dba`). A janela da
-# etiqueta (Easy Ship), quando dá para ler, continua valendo como vem.
+# Easy Ship (403 em todas as lojas em 27/10), vale 14:00 do DIA do
+# LatestShipDate (ver `_corte_dba`). Envio próprio (MFN sem EasyShip) e pacote
+# que já saiu seguem com o LatestShipDate.
+#
+# 02/12/2026 (o dono, pedido 702-1486176-0865033): até aqui o dia saía da hora
+# da venda (até 11:00 → hoje; depois → amanhã) e a venda das 11:04 ficou
+# "amanhã 14:00" com a Amazon pedindo "envie hoje". Lido na SP-API (45 dias,
+# vendas DBA em dia útil): o corte da Amazon é MEIO-DIA — kfa ainda "mesmo
+# dia" às 12:01, kia às 11:33 e "dia seguinte" às 12:08, poofy 11:55 e 12:08.
+# O LatestShipDate já traz esse corte, os fins de semana, os feriados e o
+# manuseio maior de cada produto; o DaVinci só troca a hora: 14:00 desse dia,
+# nunca depois do LatestShipDate. A janela da etiqueta (Easy Ship), quando dá
+# para ler, continua valendo como vem.
 _AMAZON_DBA_CORTE_HORA = 14
-_AMAZON_DBA_VENDA_ATE_HORA = 11
 # Pacote agendado (etiqueta comprada) — só aí existe janela na Easy Ship.
 _EASYSHIP_AGENDADO = frozenset({"PendingPickUp", "PendingDropOff"})
 # A varredura roda a cada minuto e a janela quase nunca muda: lida no máximo a
@@ -1471,25 +1473,12 @@ def _corte_14h(dia: date) -> datetime:
     return corte.astimezone(UTC)
 
 
-def _corte_dba(latest_ship: datetime, compra: datetime | None) -> datetime:
-    """Corte do DBA sem a janela da Easy Ship: 14:00 do dia da venda (venda
-    até 11:00) ou do dia seguinte (venda depois das 11:00). Se a Amazon der um
-    LatestShipDate mais adiante (prazo de manuseio maior), vale 14:00 desse dia.
-    Sem a hora da venda, só o dia do LatestShipDate.
-
-    Teto: NUNCA depois do LatestShipDate (o dono, 02/12/2026, pedido
-    702-1486176-0865033: vendido 11:04, a Amazon pedia "envie hoje" e o
-    DaVinci mostrava "amanhã 14:00" — "isso não pode acontecer"). A regra das
-    11:00 só pode ADIANTAR o prazo da Amazon, nunca adiar: venda depois das
-    11:00 com LatestShipDate de hoje fica no LatestShipDate de hoje."""
-    corte = _corte_14h(latest_ship.astimezone(_BRT).date())
-    if compra is None:
-        return min(corte, latest_ship)
-    venda = compra.astimezone(_BRT)
-    dia = venda.date()
-    if (venda.hour, venda.minute, venda.second) > (_AMAZON_DBA_VENDA_ATE_HORA, 0, 0):
-        dia += timedelta(days=1)
-    return min(max(corte, _corte_14h(dia)), latest_ship)
+def _corte_dba(latest_ship: datetime) -> datetime:
+    """Corte do DBA sem a janela da Easy Ship: 14:00 BRT do dia do
+    LatestShipDate — o dia é o da Amazon (corte do meio-dia, fim de semana,
+    feriado e manuseio já vêm nele) — e NUNCA depois do LatestShipDate
+    (o dono, 02/12/2026: "isso não pode acontecer")."""
+    return min(_corte_14h(latest_ship.astimezone(_BRT).date()), latest_ship)
 
 
 async def _fim_janela_easyship(client: AmazonClient, order_id: str) -> datetime | None:
@@ -1524,7 +1513,7 @@ async def _prazo_amazon(
         fim = await _fim_janela_easyship(client, order_id)
         if fim is not None:
             return fim
-    return _corte_dba(latest_ship, _iso_to_utc_dt(result.get("purchase_date")))
+    return _corte_dba(latest_ship)
 
 
 async def _amazon_shipped_for(
