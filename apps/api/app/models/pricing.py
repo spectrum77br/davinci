@@ -587,6 +587,34 @@ class StoreInfo(Base, TimestampMixin):
     etiqueta_sabado_tags: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
+class StoreInfoImpressao(Base):
+    """Tipos de Impressão ADICIONAIS de uma conta (migration 0544, 02/12/2026).
+
+    Pedido do dono: "tem lugar que faz agência, correios e flex" — a conta passa a aceitar mais
+    de um tipo. O PRINCIPAL continua em `store_info.nf_impressao_id` e é o ÚNICO que o robô da NF
+    (`nf_auto_enfileirar.loja_emite_agora`) e a coluna Envio (`envio_modo.modo_do_cadastro`) leem:
+    esta tabela só registra os outros modos pelos quais a conta também despacha, e nada na
+    operação a consulta. Tabela à parte (e não coluna em `store_info`) para o model da conta não
+    mudar: quem lê `StoreInfo` segue igual mesmo antes de a migration rodar.
+    """
+
+    __tablename__ = "store_info_impressao"
+
+    store_info_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("store_info.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    nf_impressao_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("nf_impressao.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
 class PricingPushIdempotency(Base):
     __tablename__ = "pricing_push_idempotency"
 

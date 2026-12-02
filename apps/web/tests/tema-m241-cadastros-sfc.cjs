@@ -181,9 +181,10 @@ function resto() {
     assert.equal((si.match(/class="px-2 py-1 rounded bg-primary text-primary-foreground hover:bg-primary\/90"/g) || []).length, 3)
     assert.match(si, /<tr v-if="canEdit && showAdd" class="bg-blue-50\/40 dark:bg-blue-900\/10">/, 'a linha nova fica (azul)')
     assert.match(si, /<tr class="bg-muted\/60">\s*<td colSpan="18" class="px-3 py-2 text-xs font-bold uppercase/, 'a linha-título do grupo fica')
-    // Os três popovers da tabela (Tipo, UF/Restrição, Horário/Sábado) com a caixinha na cor do tema.
-    assert.equal((si.match(/type="checkbox"\s+class="accent-primary"/g) || []).length, 3, 'caixinhas dos 3 popovers na cor do tema')
-    assert.equal((si.match(/type="checkbox"/g) || []).length, 3)
+    // Os quatro popovers da tabela (Tipo, UF/Restrição, Horário/Sábado e, desde a 0544, os tipos
+    // adicionais da Impressão) com a caixinha na cor do tema.
+    assert.equal((si.match(/type="checkbox"\s+class="accent-primary"/g) || []).length, 4, 'caixinhas dos 4 popovers na cor do tema')
+    assert.equal((si.match(/type="checkbox"/g) || []).length, 4)
     // Faturador por tipo: 12px pretos (sem os 11px nem o rótulo cinza).
     assert.match(si, /class="whitespace-nowrap leading-tight"\s*>\s*<span>\{\{ DEPT_BADGE\[d\]\?\.label \|\| d \}\}:<\/span>/)
     assert.doesNotMatch(si, /text-\[11px\] leading-tight/)

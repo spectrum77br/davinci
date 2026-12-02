@@ -312,6 +312,7 @@ from app.models.pricing import (
     PricingPushConfirmacao,
     PricingPushIdempotency,
     StoreInfo,
+    StoreInfoImpressao,
 )
 from app.models.pricing_ads import PricingAdsConta, PricingAdsProduto
 from app.models.pricing_conferencia import (
@@ -664,6 +665,7 @@ __all__ = [
     "StockMovement",
     "Store",
     "StoreInfo",
+    "StoreInfoImpressao",
     "StoreStatus",
     "SyncLog",
     "SyncLogAction",

@@ -792,6 +792,9 @@ class StoreInfoPatch(BaseModel):
     nf_faturador_produto_id: UUID | None = None
     nf_etiqueta_id: UUID | None = None
     nf_impressao_id: UUID | None = None
+    # Tipos de Impressão ADICIONAIS da conta (migration 0544): a lista inteira, que troca a
+    # anterior. O principal (`nf_impressao_id`) é o único que o robô da NF lê.
+    nf_impressao_extra_ids: list[UUID] | None = Field(default=None, max_length=20)
     etiqueta_horarios: str | None = None
     etiqueta_sabado_horario: str | None = None
     etiqueta_sabado_tags: str | None = None
@@ -807,6 +810,8 @@ class StoreInfoOut(StoreInfoBase):
     id: UUID
     user_id: UUID
     has_password: bool = False
+    # Tipos de Impressão adicionais da conta (migration 0544), sem o principal.
+    nf_impressao_extra_ids: list[UUID] = []
     # Computed fields (mirroring the SSH "Tipo / Tab.Preço / Integração" badges)
     departments: list[str] = []
     has_pricing: bool = False

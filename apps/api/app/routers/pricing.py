@@ -38,6 +38,7 @@ from app.models import (
     FinanceiroSuprimentos,
     Integration,
     IntegrationPlatform,
+    NfImpressao,
     PricingAccount,
     PricingOverride,
     PricingPlatform,
@@ -46,6 +47,7 @@ from app.models import (
     ProductLink,
     Segment,
     StoreInfo,
+    StoreInfoImpressao,
     User,
     UserRole,
 )
@@ -3151,13 +3153,63 @@ async def _compute_store_info_badges(
     return classification.departments, classification.has_pricing, has_integ
 
 
+async def _impressoes_extras(
+    session: AsyncSession, store_ids: list[UUID]
+) -> dict[UUID, list[UUID]]:
+    """Os tipos de Impressão ADICIONAIS de cada conta (migration 0544), na ordem do cadastro."""
+    if not store_ids:
+        return {}
+    linhas = (
+        await session.execute(
+            select(StoreInfoImpressao.store_info_id, StoreInfoImpressao.nf_impressao_id)
+            .join(NfImpressao, NfImpressao.id == StoreInfoImpressao.nf_impressao_id)
+            .where(StoreInfoImpressao.store_info_id.in_(store_ids))
+            .order_by(NfImpressao.sort_order, NfImpressao.tipo)
+        )
+    ).all()
+    por_conta: dict[UUID, list[UUID]] = {}
+    for store_id, impressao_id in linhas:
+        por_conta.setdefault(store_id, []).append(impressao_id)
+    return por_conta
+
+
+async def _confere_impressoes(session: AsyncSession, ids: list[UUID]) -> None:
+    """Todo tipo adicional pedido tem de existir no cadastro da Impressão."""
+    pedidos = set(ids)
+    if not pedidos:
+        return
+    achados = set(
+        (
+            await session.execute(select(NfImpressao.id).where(NfImpressao.id.in_(pedidos)))
+        ).scalars().all()
+    )
+    if achados != pedidos:
+        raise HTTPException(404, detail={"code": "nf_impressao_not_found"})
+
+
+async def _grava_impressoes_extras(
+    session: AsyncSession, row: StoreInfo, ids: list[UUID]
+) -> None:
+    """Troca os tipos adicionais da conta pelos pedidos. O principal nunca é adicional."""
+    await session.execute(
+        delete(StoreInfoImpressao).where(StoreInfoImpressao.store_info_id == row.id)
+    )
+    for impressao_id in dict.fromkeys(ids):
+        if impressao_id != row.nf_impressao_id:
+            session.add(StoreInfoImpressao(store_info_id=row.id, nf_impressao_id=impressao_id))
+
+
 def _store_info_out(
     row: StoreInfo,
     departments: list[str] | None = None,
     has_pricing: bool | None = None,
     integration_name_match: bool = False,
+    impressoes_extras: list[UUID] | None = None,
 ) -> StoreInfoOut:
     out = StoreInfoOut.model_validate(row)
+    out.nf_impressao_extra_ids = [
+        i for i in (impressoes_extras or []) if i != row.nf_impressao_id
+    ]
     out.has_password = bool(row.password_enc)
     out.departments = sorted(set(departments or []) | _manual_store_departments(row))
     # Manual tags classify a store without creating a price table. Only
@@ -3191,6 +3243,7 @@ async def list_store_info(
         )
     ).scalars().all()
     classifications = await resolve_store_departments(session, user, rows)
+    extras = await _impressoes_extras(session, [r.id for r in rows])
 
     # Legacy fallback for stores identified by account name and platform.
     # Both store_info.platform and integrations.platform use short codes (ml,
@@ -3214,6 +3267,7 @@ async def list_store_info(
             _store_info_out(
                 r, classification.departments,
                 has_pricing=classification.has_pricing, integration_name_match=has_integ,
+                impressoes_extras=extras.get(r.id),
             )
         )
     return out_list
@@ -3265,6 +3319,10 @@ async def patch_store_info(
     if row is None:
         raise HTTPException(404, detail={"code": "store_info_not_found"})
     data = body.model_dump(exclude_unset=True)
+    # Tipos de Impressão adicionais (migration 0544): ficam em tabela à parte, fora do setattr.
+    mexe_extras = "nf_impressao_extra_ids" in data
+    extras_pedidos: list[UUID] = data.pop("nf_impressao_extra_ids", None) or []
+    await _confere_impressoes(session, extras_pedidos)
     if "platform" in data:
         old_platform = (row.platform or "").strip().lower()
         new_platform = (data["platform"] or "").strip().lower()
@@ -3297,6 +3355,16 @@ async def patch_store_info(
     alinhar_equipes_da_loja(data)
     for k, v in data.items():
         setattr(row, k, v)
+    if mexe_extras:
+        await _grava_impressoes_extras(session, row, extras_pedidos)
+    elif row.nf_impressao_id is not None and "nf_impressao_id" in data:
+        # O tipo que virou principal deixa de ser adicional.
+        await session.execute(
+            delete(StoreInfoImpressao).where(
+                StoreInfoImpressao.store_info_id == row.id,
+                StoreInfoImpressao.nf_impressao_id == row.nf_impressao_id,
+            )
+        )
     # Types selected while the store was registration-only must remain visible
     # when moving to one of the newly supported pricing platforms. Reuse linked
     # accounts without changing their configured money or external integrations.
@@ -3323,6 +3391,7 @@ async def patch_store_info(
         departments=depts,
         has_pricing=has_pricing,
         integration_name_match=has_integ,
+        impressoes_extras=(await _impressoes_extras(session, [row.id])).get(row.id),
     )
 
 

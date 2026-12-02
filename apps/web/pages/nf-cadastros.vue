@@ -482,7 +482,9 @@ await loadFaturadores()
       <div class="flex items-center">
         <p class="text-sm text-muted-foreground">
           Como a etiqueta é impressa depois da NF. Tipos: agência (etiqueta+declaração), correios
-          (etiqueta+NF) e próprio (Melhor Envio, só Amazon). Uma conta pode ter mais de um.
+          (etiqueta+NF), próprio (Melhor Envio, só Amazon) e flex (lido de cada pedido). Uma conta
+          pode ter mais de um: o principal, que o robô da NF usa, e os adicionais, marcados em
+          Cadastros › Contas, na coluna Impressão.
         </p>
         <Button v-if="canEdit" size="sm" class="ml-auto shrink-0" @click="openImpNew">
           <Plus class="size-4 mr-1" /> Nova impressão
@@ -653,7 +655,7 @@ await loadFaturadores()
           <Button class="ml-auto" size="sm" variant="ghost" @click="impShowNew = false; impEditing = null"><X class="size-4" /></Button>
         </div>
         <div class="space-y-3">
-          <div><Label>Tipo *</Label><Input v-model="impForm.tipo" placeholder="ex: agencia, correios, proprio" /></div>
+          <div><Label>Tipo *</Label><Input v-model="impForm.tipo" placeholder="ex: agencia, correios, proprio, flex" /></div>
           <div class="flex flex-wrap gap-4">
             <label class="flex items-center gap-2 text-sm"><input v-model="impForm.usa_etiqueta" type="checkbox" class="size-4" /> Etiqueta</label>
             <label class="flex items-center gap-2 text-sm"><input v-model="impForm.usa_declaracao" type="checkbox" class="size-4" /> Declaração</label>

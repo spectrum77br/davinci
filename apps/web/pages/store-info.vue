@@ -63,6 +63,8 @@ type StoreInfo = {
   etiqueta_sabado_horario: string | null
   etiqueta_sabado_tags: string | null
   nf_impressao_id: string | null
+  // Tipos de Impressão ADICIONAIS da conta (0544), sem o principal.
+  nf_impressao_extra_ids?: string[]
   archived_at: string | null
   created_at: string
   updated_at: string
@@ -695,11 +697,12 @@ const tipoBusy = ref<Set<string>>(new Set())
 function openTipoPopover(rowId: string) {
   if (!canEdit.value) return
   fatPopoverFor.value = null
+  impPopoverFor.value = null
   tipoPopoverFor.value = rowId === tipoPopoverFor.value ? null : rowId
 }
 
 // Close the Tipo/Faturador popovers on any click outside the popover/cell.
-const onDocClick = () => { tipoPopoverFor.value = null; fatPopoverFor.value = null }
+const onDocClick = () => { tipoPopoverFor.value = null; fatPopoverFor.value = null; impPopoverFor.value = null }
 onMounted(() => document.addEventListener('click', onDocClick))
 onBeforeUnmount(() => document.removeEventListener('click', onDocClick))
 
@@ -734,6 +737,7 @@ const fatBusy = ref<Set<string>>(new Set())
 function openFatPopover(rowId: string) {
   if (!canEdit.value) return
   tipoPopoverFor.value = null
+  impPopoverFor.value = null
   fatPopoverFor.value = rowId === fatPopoverFor.value ? null : rowId
 }
 
@@ -773,6 +777,72 @@ function setFatPadrao(row: StoreInfo, faturadorId: string) {
 // Tipos com regra própria definida (pro display empilhado na célula).
 function fatTiposDefinidos(row: StoreInfo): string[] {
   return fatTipos(row).filter((d) => row.nf_faturador_por_tipo?.[d])
+}
+
+// ==================================== impressão: principal + adicionais (migration 0544)
+// Dono (02/12/2026): "tem lugar que faz agência, correios e flex" — a conta aceita mais de um
+// tipo. O PRINCIPAL (nf_impressao_id) é o que o robô da NF usa e segue como sempre; os
+// ADICIONAIS (nf_impressao_extra_ids) só registram os outros modos pelos quais a conta também
+// despacha. O Flex é lido de cada pedido: entra como adicional, nunca como principal.
+const impPopoverFor = ref<string | null>(null)
+const impBusy = ref<Set<string>>(new Set())
+
+function openImpPopover(rowId: string) {
+  if (!canEdit.value) return
+  tipoPopoverFor.value = null
+  fatPopoverFor.value = null
+  impPopoverFor.value = rowId === impPopoverFor.value ? null : rowId
+}
+
+function impExtras(row: StoreInfo): string[] {
+  return (row.nf_impressao_extra_ids || []).filter((id) => id !== row.nf_impressao_id)
+}
+
+// Os adicionais pelo nome, na ordem do cadastro da Impressão.
+function impExtrasLabels(row: StoreInfo): string[] {
+  const marcados = new Set(impExtras(row))
+  return impressoes.value.filter((o) => marcados.has(o.id)).map((o) => o.label)
+}
+
+// O que pode ser principal: tudo menos o Flex (a não ser que a conta já esteja nele).
+function impPrincipais(row: StoreInfo): NfRef[] {
+  return impressoes.value.filter(
+    (o) => o.label.trim().toLowerCase() !== 'flex' || o.id === row.nf_impressao_id,
+  )
+}
+
+function impAdicionais(row: StoreInfo): NfRef[] {
+  return impressoes.value.filter((o) => o.id !== row.nf_impressao_id)
+}
+
+async function patchImpressao(row: StoreInfo, body: Record<string, unknown>) {
+  if (!canEdit.value) return
+  if (impBusy.value.has(row.id)) return
+  impBusy.value.add(row.id)
+  try {
+    const updated = await api<StoreInfo>(`/api/pricing/store-info/${row.id}`, {
+      method: 'PATCH',
+      body,
+    })
+    Object.assign(row, updated)
+    flash(row.id, 'nf_impressao_id')
+  } catch (e: any) {
+    error.value = e?.data?.detail?.code || e?.message || 'erro'
+  } finally {
+    impBusy.value.delete(row.id)
+  }
+}
+
+function setImpPrincipal(row: StoreInfo, impressaoId: string) {
+  if ((impressaoId || null) === (row.nf_impressao_id || null)) return
+  void patchImpressao(row, { nf_impressao_id: impressaoId || null })
+}
+
+function toggleImpExtra(row: StoreInfo, impressaoId: string, marcado: boolean) {
+  const novo = new Set(impExtras(row))
+  if (marcado) novo.add(impressaoId)
+  else novo.delete(impressaoId)
+  void patchImpressao(row, { nf_impressao_extra_ids: [...novo] })
 }
 
 async function toggleDepartment(row: StoreInfo, slug: string, input: HTMLInputElement) {
@@ -859,6 +929,7 @@ watch(canEdit, (allowed) => {
   openExcRowId.value = null
   tipoPopoverFor.value = null
   fatPopoverFor.value = null
+  impPopoverFor.value = null
 }, { flush: 'sync' })
 
 async function copyText(text: string) {
@@ -959,7 +1030,7 @@ async function copyAddress(row: StoreInfo, field: 'shipping_address' | 'return_a
                 <div><dt>Faturador produto</dt><dd>{{ nfLabel(faturadores, row.nf_faturador_produto_id) }}</dd></div>
                 <div><dt>Etiqueta</dt><dd>{{ nfLabel(etiquetas, row.nf_etiqueta_id) }}</dd></div>
                 <div><dt>Horários da etiqueta</dt><dd>{{ row.etiqueta_horarios || 'Contínuo' }}</dd><dd v-if="row.etiqueta_sabado_horario">Sábado: {{ row.etiqueta_sabado_horario }}{{ row.etiqueta_sabado_tags ? ' · ' + row.etiqueta_sabado_tags : '' }}</dd></div>
-                <div><dt>Impressão</dt><dd>{{ nfLabel(impressoes, row.nf_impressao_id) }}</dd></div>
+                <div><dt>Impressão</dt><dd>{{ nfLabel(impressoes, row.nf_impressao_id) }}</dd><dd v-for="l in impExtrasLabels(row)" :key="l">+ {{ l }}</dd></div>
                 <div>
                   <dt>Endereço de envio</dt><dd class="whitespace-pre-wrap select-text">{{ row.shipping_address || '—' }}</dd>
                   <Button v-if="row.shipping_address" size="sm" variant="outline" class="mt-1" aria-label="Copiar endereço de envio" @click.stop="copyAddress(row, 'shipping_address')">
@@ -1297,28 +1368,77 @@ async function copyAddress(row: StoreInfo, field: 'shipping_address' | 'return_a
               </component>
               <p v-if="!canEdit && (row.etiqueta_sabado_horario || row.etiqueta_sabado_tags)" class="mt-1 select-text">Sábado: {{ row.etiqueta_sabado_horario || 'Sem horário' }}{{ row.etiqueta_sabado_tags ? ' · ' + row.etiqueta_sabado_tags : '' }}</p>
             </td>
+            <!-- Impressão (0544): o tipo PRINCIPAL (o que o robô da NF usa) e, embaixo, os
+                 ADICIONAIS da conta ("+ flex"). O clique abre o popover, como o do Faturador. -->
             <td
-              class="px-2 py-1.5"
+              class="px-2 py-1.5 relative"
               :class="{
                 'cursor-pointer': canEdit, 'select-text': !canEdit,
-                'ring-2 ring-blue-500 ring-inset bg-background': isEditing(row.id, 'nf_impressao_id'),
+                'ring-2 ring-blue-500 ring-inset bg-background': canEdit && impPopoverFor === row.id,
                 'bg-emerald-50 dark:bg-emerald-900/20': isFlashed(row.id, 'nf_impressao_id'),
               }"
-              @click="!isEditing(row.id, 'nf_impressao_id') && startEdit(row, 'nf_impressao_id')"
+              @click.stop="openImpPopover(row.id)"
             >
-              <select
-                v-if="isEditing(row.id, 'nf_impressao_id')"
-                :ref="setEditInputRef"
-                v-model="editValue"
-                class="w-full text-xs bg-transparent outline-none"
-                @blur="commitEdit" @change="commitEdit" @keydown.escape.prevent="cancelEdit"
-              >
-                <option value="">—</option>
-                <option v-for="o in impressoes" :key="o.id" :value="o.id">{{ o.label }}</option>
-              </select>
-              <span v-else :class="{ 'text-muted-foreground': !row.nf_impressao_id }">
+              <div class="whitespace-nowrap leading-tight" :class="{ 'text-muted-foreground': !row.nf_impressao_id }">
                 {{ nfLabel(impressoes, row.nf_impressao_id) }}
-              </span>
+              </div>
+              <div v-for="l in impExtrasLabels(row)" :key="l" class="whitespace-nowrap leading-tight">
+                + {{ l }}
+              </div>
+              <div
+                v-if="canEdit && impPopoverFor === row.id"
+                class="absolute z-20 mt-1 left-1/2 -translate-x-1/2 w-56 rounded-md border bg-popover p-2 shadow-lg text-left space-y-1.5"
+                data-imp-popover
+                @click.stop
+              >
+                <div>
+                  <div
+                    class="text-[10px] font-semibold text-muted-foreground mb-0.5"
+                    title="O tipo que o robô da NF usa para esta conta"
+                  >
+                    Principal
+                  </div>
+                  <select
+                    class="w-full text-xs border border-border rounded px-1 py-0.5 bg-background outline-none"
+                    data-imp-principal
+                    :disabled="impBusy.has(row.id)"
+                    :value="row.nf_impressao_id || ''"
+                    @change="(e) => setImpPrincipal(row, (e.target as HTMLSelectElement).value)"
+                  >
+                    <option value="">—</option>
+                    <option v-for="o in impPrincipais(row)" :key="o.id" :value="o.id">{{ o.label }}</option>
+                  </select>
+                </div>
+                <div class="pt-1 border-t border-border">
+                  <div
+                    class="text-[10px] text-muted-foreground mb-0.5"
+                    title="Outros modos pelos quais a conta também despacha. Não mudam o robô da NF."
+                  >
+                    Também envia por
+                  </div>
+                  <label
+                    v-for="o in impAdicionais(row)"
+                    :key="o.id"
+                    class="flex items-center gap-1.5 text-xs py-0.5 cursor-pointer"
+                  >
+                    <input
+                      type="checkbox"
+                      class="accent-primary"
+                      :data-imp-extra="o.label"
+                      :checked="impExtras(row).includes(o.id)"
+                      :disabled="impBusy.has(row.id)"
+                      @change="(e) => toggleImpExtra(row, o.id, (e.target as HTMLInputElement).checked)"
+                    >
+                    {{ o.label }}
+                  </label>
+                </div>
+                <button
+                  class="w-full text-center text-[10px] text-muted-foreground hover:text-foreground py-0.5"
+                  @click="impPopoverFor = null"
+                >
+                  fechar
+                </button>
+              </div>
             </td>
             <!-- text field: cpf_name (responsável) -->
             <template
