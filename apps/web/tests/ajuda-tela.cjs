@@ -353,6 +353,20 @@ async function principal() {
       'Desconto + o maior entre Afiliado e Ads']) {
       assert.ok(tudoC.includes(trecho), `o texto da aba Contas fala de: ${trecho}`)
     }
+    // M-323 (03/12/2026): a Margem mínima usa só as categorias que obedecem à margem mínima.
+    {
+      const mm = secaoC('Colunas').itens.find((i) => i.termo === 'Margem mínima (ADM)').texto
+      for (const trecho of [
+        'a menor marg das categorias que obedecem à margem mínima e a Margem mínima',
+        'Muda sozinho quando mudam a Margem mínima, uma marg, a comissão ou a marcação da categoria.',
+      ]) {
+        assert.ok(mm.includes(trecho), `Margem mínima (ADM) fala de: ${trecho}`)
+      }
+      assert.ok(mm.endsWith('Categoria desmarcada em Cadastros › Categoria de venda fica fora deste cálculo.'), 'a frase nova no fim do item')
+      for (const antigo of ['a menor marg da conta e a Margem mínima', 'uma marg ou a comissão.']) {
+        assert.ok(!tudoC.includes(antigo), `saiu: ${antigo}`)
+      }
+    }
     // O SFC inteiro continua compilando.
     const script = compileScript(descriptor, { id: 'pricing-tab', inlineTemplate: false })
     assert.ok(script.bindings.AJUDA_TABELA)

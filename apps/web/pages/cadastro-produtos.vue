@@ -92,6 +92,12 @@
 // Tabela de Preços — sem linha vertical entre as colunas, cabeçalho branco de 24px, linhas de 34px
 // só com o traço de cima, tudo no centro menos a 1ª coluna (Centro de custo; sem ele, o Nome), à
 // esquerda. Só visual: dados, colunas, ordem, largura, lápis e lixeira como antes.
+// M-323 (Harry 03/12/2026): na Categoria de venda, coluna "Obedece a margem mínima" entre Nome e
+// Ações (caixinha; "—" sem valor). Só o administrador altera: o clique grava na hora (PATCH
+// /categorias-venda/{id} só com `obedece_margem_minima`); enquanto grava a coluna fica travada; erro
+// volta a caixinha e mostra a mensagem na faixa vermelha. No Novo cadastro a caixinha vem marcada e
+// travada (o POST não muda); no lápis ela muda e o Salvar manda só o que mudou. O Excel ganha a
+// coluna (Sim/Não/—). Sem o campo em nenhuma linha (servidor antigo), tela, janelas e Excel como antes.
 import { TABS_CADASTROS, TABS_CADASTROS_GRUPO } from '~/lib/navGroups'
 import { isoToday } from '~/lib/date'
 import { AlertCircle, ChevronDown, Download, Loader2, Pencil, Plus, RefreshCw, Trash2, X } from 'lucide-vue-next'
@@ -116,6 +122,8 @@ type Cadastro = {
   estrutura?: string | null
   ativa?: boolean
   tabela?: string | null
+  // M-323: só na Categoria de venda (true obedece à margem mínima; sem o campo, "—").
+  obedece_margem_minima?: boolean | null
 }
 type Centro = { id: string; nome: string; aceita_categoria?: boolean; tabela?: string | null }
 type Uso = {
@@ -231,10 +239,62 @@ const linhasDaAba = computed<Cadastro[]>(() => {
     ? r.sort((a, b) => ordem(a.centro_custo || '', b.centro_custo || '') || ordem(a.nome, b.nome))
     : r.sort((a, b) => ordem(a.nome, b.nome))
 })
+// M-323: o servidor já manda a marca "Obedece a margem mínima"? (alguma Categoria de venda com true
+// ou false). Antes disso, tela, janelas e Excel ficam como antes.
+const margemNoServidor = computed(() =>
+  cadastros.value.some((c) => ehVenda(c) && typeof c.obedece_margem_minima === 'boolean'),
+)
+// M-323: a coluna "Obedece a margem mínima", só na Categoria de venda.
+const abaComMargem = computed(() => abaEhVenda.value && margemNoServidor.value)
 // Centro de custo | Nome | Ações na Categoria de venda, na Produtos categoria e na Produtos
 // modelo; Centro de custo | Nome | Estrutura | Ações na Produtos composição (M-208); Nome | Ações
-// nas outras.
-const colunas = computed(() => (abaComCentro.value ? 1 : 0) + 1 + (abaComEstrutura.value ? 1 : 0) + 1)
+// nas outras. M-323: Centro de custo | Nome | Obedece a margem mínima | Ações na Categoria de venda.
+const colunas = computed(
+  () => (abaComCentro.value ? 1 : 0) + 1 + (abaComEstrutura.value ? 1 : 0) + (abaComMargem.value ? 1 : 0) + 1,
+)
+
+// ---------------------------------------------------------------- M-323: caixinha da margem mínima
+// O texto da caixinha no Excel: "Sim", "Não" ou "—" (sem valor).
+function textoMargem(c: Cadastro): string {
+  if (c.obedece_margem_minima === true) return 'Sim'
+  if (c.obedece_margem_minima === false) return 'Não'
+  return '—'
+}
+// A Categoria de venda cuja caixinha está gravando (a coluna toda espera).
+const margemSalvando = ref<string | null>(null)
+// Só o administrador altera (como o lápis); enquanto uma grava, todas ficam travadas.
+const margemTravada = computed(() => !isAdmin.value || margemSalvando.value !== null)
+
+// Grava ao clicar (molde: caixinha "Tabela de Preços" de Cadastros › Centro de custo), sem
+// confirmação nem mensagem de sucesso. Deu certo: a linha fica com o valor devolvido. Erro: a
+// caixinha volta ao que era e a mensagem do servidor vai para a faixa vermelha (até a próxima
+// gravação ou o Atualizar).
+async function alternarMargem(c: Cadastro, ev: Event) {
+  const input = ev.target as HTMLInputElement
+  const marcar = input.checked
+  if (margemTravada.value) {
+    input.checked = c.obedece_margem_minima === true
+    return
+  }
+  margemSalvando.value = c.id
+  error.value = null
+  try {
+    const out = await api<Partial<Cadastro>>(`/api/produto-cadastros/categorias-venda/${c.id}`, {
+      method: 'PATCH',
+      body: { obedece_margem_minima: marcar },
+    })
+    const linha = cadastros.value.find((x) => x.id === c.id)
+    if (linha) {
+      linha.obedece_margem_minima = typeof out?.obedece_margem_minima === 'boolean' ? out.obedece_margem_minima : marcar
+    }
+  } catch (e: any) {
+    error.value = msgErro(e)
+  } finally {
+    const linha = cadastros.value.find((x) => x.id === c.id) ?? c
+    input.checked = linha.obedece_margem_minima === true
+    margemSalvando.value = null
+  }
+}
 
 // ---------------------------------------------------------------- Excel (M-105)
 // Todas as linhas da sub-aba, na ordem da tela; em cada célula o mesmo texto da tela (a marca
@@ -244,12 +304,20 @@ function linhasExcel(): string[][] {
   const nome = (c: Cadastro) => (c.ativa === false ? `${c.nome} inativa` : c.nome)
   const centro = abaComCentro.value
   const estrutura = abaComEstrutura.value
-  const cabecalho = [...(centro ? ['Centro de custo'] : []), 'Nome', ...(estrutura ? ['Estrutura'] : [])]
+  // M-323: "Obedece a margem mínima" depois do Nome, na Categoria de venda ("Sim", "Não" ou "—").
+  const margem = abaComMargem.value
+  const cabecalho = [
+    ...(centro ? ['Centro de custo'] : []),
+    'Nome',
+    ...(margem ? ['Obedece a margem mínima'] : []),
+    ...(estrutura ? ['Estrutura'] : []),
+  ]
   return [
     cabecalho,
     ...linhasDaAba.value.map((c) => [
       ...(centro ? [c.centro_custo || '—'] : []),
       nome(c),
+      ...(margem ? [textoMargem(c)] : []),
       ...(estrutura ? [c.estrutura || '—'] : []),
     ]),
   ]
@@ -339,6 +407,10 @@ const cadTipo = ref('')
 const cadCentro = ref('') // Categoria de venda nova: o id do centro de custo escolhido
 const cadNome = ref('')
 const cadEstrutura = ref('') // M-208: a Estrutura da Composição ("+a001")
+// M-323: a caixinha "Obedece a margem mínima" do lápis da Categoria de venda e o valor da linha ao
+// abrir a janela (o Salvar manda só o que mudou).
+const cadMargem = ref(true)
+const cadMargemInicial = ref(true)
 const cadErro = ref<string | null>(null)
 const cadAviso = ref<string | null>(null) // tag em uso: confirmar a troca
 const cadSalvando = ref(false)
@@ -355,6 +427,9 @@ const centrosDoMenu = computed(() =>
 )
 // A janela é de Categoria de venda? (o lápis segue a linha; o Novo cadastro, a sub-aba)
 const cadEhVenda = computed(() => (cadEditando.value ? ehVenda(cadEditando.value) : abaEhVenda.value))
+// M-323: a janela mostra a caixinha "Obedece a margem mínima"? (Categoria de venda, com o campo já
+// vindo do servidor; no Novo cadastro ela fica marcada e travada).
+const cadComMargem = computed(() => cadEhVenda.value && margemNoServidor.value)
 // O tipo da janela (fora a Categoria de venda): o lápis segue a linha; o Novo cadastro, o Tipo
 // escolhido.
 const chaveDaJanela = computed<string | null>(() =>
@@ -398,6 +473,9 @@ function abrirCadastro(c: Cadastro | null = null) {
   cadCentro.value = ''
   cadNome.value = c?.nome ?? ''
   cadEstrutura.value = c?.estrutura ?? ''
+  // M-323: Novo cadastro sempre marcada; lápis, o valor da linha.
+  cadMargem.value = c ? c.obedece_margem_minima === true : true
+  cadMargemInicial.value = cadMargem.value
   cadErro.value = null
   cadAviso.value = null
 }
@@ -431,10 +509,16 @@ async function salvarCadastro(confirmar = false) {
   try {
     if (cadEhVenda.value) {
       // M-75: o segmento filho (mesmo dado da aba Segmentos); o lápis só troca o nome.
+      // M-323: com a caixinha, um PATCH só com o que mudou desde a abertura (nome, a marca ou os
+      // dois); nada mudou, o nome, como antes.
       if (cadEditando.value) {
+        const body: Record<string, unknown> = {}
+        const margemMudou = cadComMargem.value && cadMargem.value !== cadMargemInicial.value
+        if (cadNome.value !== cadEditando.value.nome || !margemMudou) body.nome = cadNome.value
+        if (margemMudou) body.obedece_margem_minima = cadMargem.value
         await api(`/api/produto-cadastros/categorias-venda/${cadEditando.value.id}`, {
           method: 'PATCH',
-          body: { nome: cadNome.value },
+          body,
         })
       } else {
         await api('/api/produto-cadastros/categorias-venda', {
@@ -757,6 +841,8 @@ async function confirmarExclusao() {
               class="h-6 py-0 align-middle whitespace-nowrap"
               :class="abaComCentro ? 'px-1' : 'px-2'"
             >Nome</th>
+            <!-- M-323: só na Categoria de venda, 190px, no centro, numa linha só. -->
+            <th v-if="abaComMargem" class="h-6 px-1 py-0 align-middle whitespace-nowrap w-[190px]">Obedece a margem mínima</th>
             <th v-if="abaComEstrutura" class="h-6 px-1 py-0 align-middle whitespace-nowrap">Estrutura</th>
             <th class="h-6 px-1 py-0 align-middle whitespace-nowrap w-20">Ações</th>
           </tr>
@@ -787,6 +873,21 @@ async function confirmarExclusao() {
                 class="ml-1 rounded border border-border px-1 text-[10px] font-normal text-muted-foreground"
                 data-marca="inativa"
               >inativa</span>
+            </td>
+            <!-- M-323: caixinha de 16px na cor do tema (inativa também); "—" sem valor. Só o
+                 administrador altera e, enquanto uma grava, a coluna toda fica travada. -->
+            <td v-if="abaComMargem" class="px-1 py-1" data-coluna="margem-minima">
+              <input
+                v-if="typeof c.obedece_margem_minima === 'boolean'"
+                type="checkbox"
+                class="size-4 align-middle accent-primary"
+                :checked="c.obedece_margem_minima"
+                :disabled="margemTravada"
+                :aria-label="`Obedece a margem mínima: ${c.nome}`"
+                data-acao="margem-minima"
+                @change="alternarMargem(c, $event)"
+              />
+              <template v-else>—</template>
             </td>
             <!-- M-208: a Estrutura da Composição 12px ("—" vazia); M-241: na letra do sistema. -->
             <td v-if="abaComEstrutura" class="px-1 py-1" data-coluna="estrutura">{{ c.estrutura || '—' }}</td>
@@ -904,6 +1005,35 @@ async function confirmarExclusao() {
             @keydown.enter="salvarCadastro(false)"
           />
         </label>
+        <!-- M-323: "Obedece a margem mínima" da Categoria de venda. Novo cadastro: marcada e travada
+             (o POST não muda). Lápis: destravada, com o valor da linha. -->
+        <div v-if="cadComMargem" data-campo="cadastro-margem">
+          <label class="flex items-center gap-2 text-xs text-muted-foreground">
+            <input
+              v-if="cadEditando"
+              v-model="cadMargem"
+              type="checkbox"
+              class="size-4 accent-primary"
+              data-campo="cadastro-margem-caixinha"
+            />
+            <input
+              v-else
+              type="checkbox"
+              class="size-4 accent-primary"
+              checked
+              disabled
+              data-campo="cadastro-margem-caixinha"
+            />
+            {{ cadEditando ? 'Obedece a margem mínima' : 'Obedece a margem mínima *' }}
+          </label>
+          <p class="mt-1 text-[11px] text-muted-foreground" data-aviso="margem-minima">
+            {{
+              cadEditando
+                ? 'Desmarcada: a categoria pode vender abaixo da margem mínima e não entra no Custo total das contas.'
+                : 'Toda categoria nova obedece. Depois de criada, desmarque na tabela se ela puder vender abaixo da margem mínima.'
+            }}
+          </p>
+        </div>
         <!-- M-208: só na Composição (texto livre; no lápis também muda). -->
         <label v-if="cadEhComposicao" class="block text-xs text-muted-foreground">
           Estrutura

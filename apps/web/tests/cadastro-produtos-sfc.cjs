@@ -66,6 +66,11 @@
 //    recuo 4px; a 1ª coluna que aparece (Centro de custo; sem ele, o Nome) à esquerda com recuo de
 //    8px; moldura de 1px com raio de 4px; largura, lápis e lixeira como antes. Conferido também no
 //    HTML de verdade (SSR) de Produtos modelo, Produtos composição e Produtos cor.
+//  - M-323: na Categoria de venda, "Obedece a margem mínima" entre Nome e Ações (190px; caixinha
+//    pelo valor, "—" sem ele; linha de aviso em 4 colunas); só o administrador altera; o clique manda
+//    um PATCH só com a chave, trava a coluna enquanto grava, desfaz no erro (faixa vermelha); Novo
+//    cadastro com a caixinha marcada e travada (POST igual); lápis manda só o que mudou; Excel com
+//    Sim/Não/—; sem o campo em nenhuma linha, tudo como antes.
 // Só dados FALSOS; nenhuma rede.
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
@@ -159,10 +164,12 @@ const script = descriptor.scriptSetup.content
   assert.match(acoes, /<button v-if="isAdmin" class="btn btn-sm btn-primary h-7 py-0" data-acao="novo-cadastro" @click="abrirCadastro\(\)">\s*<Plus /, 'Novo cadastro azul e só admin')
   // M-148: Nome | Ações; na Categoria de venda, Centro de custo | Nome | Ações. Sem Tabela nem Tipo.
   // M-208: a Estrutura entre Nome e Ações, só na Produtos composição.
+  // M-323: "Obedece a margem mínima" entre Nome e Ações, só na Categoria de venda (abaComMargem).
   const ths = [...tpl.matchAll(/<th\b[^>]*>([^<]*)<\/th>/g)]
-  assert.deepEqual(ths.map((m) => m[1]), ['Centro de custo', 'Nome', 'Estrutura', 'Ações'])
+  assert.deepEqual(ths.map((m) => m[1]), ['Centro de custo', 'Nome', 'Obedece a margem mínima', 'Estrutura', 'Ações'])
   assert.match(ths[0][0], /<th v-if="abaComCentro"/, 'Centro de custo só na Categoria de venda, na Produtos categoria (M-203), na Produtos composição e na Produtos modelo (M-208)')
-  assert.match(ths[2][0], /<th v-if="abaComEstrutura"/, 'Estrutura só na Produtos composição (M-208)')
+  assert.match(ths[2][0], /<th v-if="abaComMargem" class="h-6 px-1 py-0 align-middle whitespace-nowrap w-\[190px\]"/, 'M-323: 190px, numa linha só')
+  assert.match(ths[3][0], /<th v-if="abaComEstrutura"/, 'Estrutura só na Produtos composição (M-208)')
   // M-241 (02/12/2026): cabeçalho da .tabela-padrao (globals.css: 11px/700 na cor do tema, no
   // centro e a 1ª coluna à esquerda); no <th> só a altura de 24px, o recuo e a largura de antes,
   // sem fundo, letra, borda nem alinhamento próprios.
@@ -173,8 +180,8 @@ const script = descriptor.scriptSetup.content
   }
   assert.match(ths[0][0], /class="h-6 px-2 py-0 align-middle whitespace-nowrap w-48"/, 'Centro de custo: 1ª coluna, recuo de 8px (largura de antes)')
   assert.match(ths[1][0], /:class="abaComCentro \? 'px-1' : 'px-2'"/, 'Nome: sem Centro de custo, é a 1ª coluna (px-2)')
-  assert.match(ths[2][0], /class="h-6 px-1 py-0 align-middle whitespace-nowrap"/, 'Estrutura')
-  assert.match(ths[3][0], /class="h-6 px-1 py-0 align-middle whitespace-nowrap w-20"/, 'Ações (largura de antes)')
+  assert.match(ths[3][0], /class="h-6 px-1 py-0 align-middle whitespace-nowrap"/, 'Estrutura')
+  assert.match(ths[4][0], /class="h-6 px-1 py-0 align-middle whitespace-nowrap w-20"/, 'Ações (largura de antes)')
   // A moldura: uma só, por fora (0,75px, raio 4px); a largura não muda (max-w-3xl).
   assert.match(tpl, /<div class="rounded border-\[0\.75px\] overflow-auto max-h-\[calc\(100vh-220px\)\] max-w-3xl">\s*<table class="tabela-padrao w-full text-sm border-collapse">/)
   assert.doesNotMatch(tpl, /rounded-lg overflow-auto/, 'saiu o rounded-lg')
@@ -207,21 +214,46 @@ const script = descriptor.scriptSetup.content
   // hover são os da .tabela-padrao (saíram o border-t e o hover próprio).
   assert.match(linha, /<tr v-for="c in cadastrosVisiveis" :key="c\.id" class="h-\[34px\]"/, 'linhas de 34px')
   const tds = [...linha.matchAll(/<td\b[^>]*>/g)].map((m) => m[0])
-  assert.equal(tds.length, 4, 'Centro de custo | Nome | Estrutura | Ações')
+  assert.equal(tds.length, 5, 'Centro de custo | Nome | Obedece a margem mínima | Estrutura | Ações')
   for (const td of tds) assert.doesNotMatch(td, /\bborder\b|border-border/, `célula sem borda: ${td}`)
   assert.match(tds[0], /class="px-2 py-1"/, 'Centro de custo: 1ª coluna, recuo de 8px')
   assert.match(tds[1], /class="py-1"\s+:class="\[abaComCentro \? 'px-1' : 'px-2', \{ 'text-muted-foreground': c\.ativa === false \}\]"/, 'Nome: a letra e o alinhamento da classe comum; inativa segue cinza')
   assert.doesNotMatch(linha, /font-medium|text-xs|font-mono|text-center|text-left/, 'células 12px/400 na letra do sistema, alinhamento da classe comum')
-  assert.match(tds[2], /class="px-1 py-1"/, 'Estrutura')
-  assert.match(tds[3], /class="px-1 py-1"/, 'Ações')
+  assert.match(tds[2], /<td v-if="abaComMargem" class="px-1 py-1" data-coluna="margem-minima">/, 'M-323: Obedece a margem mínima')
+  assert.match(tds[3], /class="px-1 py-1"/, 'Estrutura')
+  assert.match(tds[4], /class="px-1 py-1"/, 'Ações')
+  // M-323: a caixinha de 16px na cor do tema, pelo valor (nunca pelo nome); "—" sem valor; travada
+  // para quem não é administrador e enquanto grava; sem dica (title).
+  {
+    const cel = linha.slice(linha.indexOf('data-coluna="margem-minima"'), linha.indexOf('</td>', linha.indexOf('data-coluna="margem-minima"')))
+    assert.match(cel, /<input\s+v-if="typeof c\.obedece_margem_minima === 'boolean'"\s+type="checkbox"\s+class="size-4 align-middle accent-primary"\s+:checked="c\.obedece_margem_minima"\s+:disabled="margemTravada"/)
+    assert.match(cel, /@change="alternarMargem\(c, \$event\)"/)
+    assert.match(cel, /<template v-else>—<\/template>/)
+    assert.doesNotMatch(cel, /title=|c\.nome ===|v-if="c\.ativa/, 'sem dica; não olha o nome nem a marca inativa')
+  }
   assert.match(linha, /<td v-if="abaComCentro"[^>]*data-coluna="centro">\{\{ c\.centro_custo \|\| '—' \}\}<\/td>/, 'o nome do centro ("Celular"), na Categoria de venda e na Produtos categoria')
   // M-208: a Estrutura; vazia, "—". M-241: na letra do sistema (sem mono).
   assert.match(linha, /<td v-if="abaComEstrutura" class="px-1 py-1" data-coluna="estrutura">\{\{ c\.estrutura \|\| '—' \}\}<\/td>/)
   assert.doesNotMatch(linha, /c\.tabela|c\.tipo_nome|podeMexer|so-ver/, 'sem Tabela, Tipo e o "—" do Tipo de conta')
   assert.match(linha, /<div v-if="isAdmin"[\s\S]*<Pencil[\s\S]*<Trash2/, 'lápis e lixeira, só admin')
   assert.match(linha, /\{ 'text-muted-foreground': c\.ativa === false \}\]"[\s\S]*v-if="c\.ativa === false"[\s\S]*>inativa<\/span>/)
-  const ordemCols = ["{{ c.centro_custo || '—' }}", '{{ c.nome }}', "{{ c.estrutura || '—' }}", '<Pencil'].map((t) => linha.indexOf(t))
-  assert.ok(ordemCols.every((i, k) => i > 0 && (k === 0 || i > ordemCols[k - 1])), 'Centro de custo | Nome | Estrutura | Ações')
+  const ordemCols = ["{{ c.centro_custo || '—' }}", '{{ c.nome }}', 'data-coluna="margem-minima"', "{{ c.estrutura || '—' }}", '<Pencil'].map((t) => linha.indexOf(t))
+  assert.ok(ordemCols.every((i, k) => i > 0 && (k === 0 || i > ordemCols[k - 1])), 'Centro de custo | Nome | Obedece a margem mínima | Estrutura | Ações')
+  // M-323: a janela — abaixo do Nome, a caixinha "Obedece a margem mínima" (Novo: marcada e
+  // travada, com *; lápis: v-model, sem *), com a frase de cada uma em 11px cinza.
+  {
+    const iMargem = tpl.indexOf('data-campo="cadastro-margem"')
+    assert.ok(iMargem > tpl.indexOf('data-campo="cadastro-nome"'), 'Nome | Obedece a margem mínima')
+    const bloco = tpl.slice(tpl.lastIndexOf('<div', iMargem), tpl.indexOf('</div>', iMargem))
+    assert.match(bloco, /<div v-if="cadComMargem" data-campo="cadastro-margem">/)
+    assert.match(bloco, /<label class="flex items-center gap-2 text-xs text-muted-foreground">/, '12px')
+    assert.match(bloco, /<input\s+v-if="cadEditando"\s+v-model="cadMargem"\s+type="checkbox"\s+class="size-4 accent-primary"/, 'lápis: destravada')
+    assert.match(bloco, /<input\s+v-else\s+type="checkbox"\s+class="size-4 accent-primary"\s+checked\s+disabled/, 'Novo: marcada e travada')
+    assert.match(bloco, /cadEditando \? 'Obedece a margem mínima' : 'Obedece a margem mínima \*'/)
+    assert.match(bloco, /<p class="mt-1 text-\[11px\] text-muted-foreground" data-aviso="margem-minima">/, '11px cinza')
+    assert.ok(bloco.includes("'Desmarcada: a categoria pode vender abaixo da margem mínima e não entra no Custo total das contas.'"))
+    assert.ok(bloco.includes("'Toda categoria nova obedece. Depois de criada, desmarque na tabela se ela puder vender abaixo da margem mínima.'"))
+  }
   // M-148: a janela, sem o menu Tabela. Produtos: Tipo (tiposDoMenu) e Nome. Categoria de venda:
   // Centro de custo (menu no Novo cadastro, travado no lápis) e Nome.
   assert.doesNotMatch(tpl, /data-campo="cadastro-tabela|cadTabela|tabelasDoMenu/, 'saiu o menu Tabela')
@@ -262,6 +294,8 @@ const factory = new AsyncFunction(
     excluirDestino, escolherDestino, precisaDestino, textoTransferencia, textoPrecos, textoTelaProdutos,
     doMeio, textosDoMeio,
     FILTROS_LAYOUT, opcoesFiltro, marcado, alternarFiltro, marcarFiltro, filtroLigado, cadastrosVisiveis,
+    margemNoServidor, abaComMargem, margemSalvando, margemTravada, alternarMargem,
+    cadMargem, cadMargemInicial, cadComMargem, fecharCadastro,
   }`,
 )
 
@@ -1282,6 +1316,269 @@ async function paginaHtml({ aba, role = 'admin', extra = [] } = {}) {
       assert.ok(esquerda(l.tds[0].cls) && centro(l.tds[1].cls))
       assert.ok(l.tds[1].cls.includes('text-muted-foreground'))
       assert.match(l.tds[1].html, /data-marca="inativa">inativa<\/span>/)
+      // M-323: sem o campo em nenhuma linha, a tabela de antes.
+      assert.deepEqual(ths(h).map((x) => x.texto), ['Centro de custo', 'Nome', 'Ações'])
+      assert.doesNotMatch(tabela(h), /margem-minima/)
+    }
+    // M-323: com o campo — Centro de custo | Nome | Obedece a margem mínima | Ações; a caixinha pelo
+    // valor (inativa também), "—" sem valor; administrador destravada, os outros travada.
+    {
+      const extra = [
+        venda('v1', 'Robusto', 'Celular', { obedece_margem_minima: true }),
+        venda('v2', 'Avulso', 'Celular', { obedece_margem_minima: false }),
+        venda('v3', 'Velha', 'Mala', { ativa: false, obedece_margem_minima: false }),
+        venda('v4', 'Salvado', 'Mala', { ativa: false, obedece_margem_minima: true }),
+      ]
+      const caixinha = (html) => /<input\b[^>]*>/.exec(html)?.[0] ?? null
+      for (const role of ['admin', 'user']) {
+        const h = await paginaHtml({ aba: 'categoria-venda', role, extra })
+        cab(h)
+        semBorda(h)
+        const t = ths(h)
+        assert.deepEqual(t.map((x) => x.texto), ['Centro de custo', 'Nome', 'Obedece a margem mínima', 'Ações'])
+        assert.ok(centro(t[2].cls) && t[2].cls.includes('w-[190px]') && t[2].cls.includes('whitespace-nowrap'), '190px, no centro, numa linha')
+        for (const [nome, marcada] of [['Robusto', true], ['Avulso', false], ['Velha', false], ['Salvado', true]]) {
+          const l = linhaHtml(h, nome)
+          assert.equal(l.tds.length, 4)
+          assert.ok(centro(l.tds[2].cls), `${nome}: no centro`)
+          const cx = caixinha(l.tds[2].html)
+          assert.ok(cx, `${nome}: caixinha`)
+          assert.match(cx, /type="checkbox"/)
+          assert.match(cx, /class="size-4 align-middle accent-primary"/, '16px na cor do tema')
+          assert.equal(/\schecked\b/.test(cx), marcada, `${nome}: ${marcada ? 'marcada' : 'desmarcada'}`)
+          assert.equal(/\sdisabled\b/.test(cx), role !== 'admin', `${nome}: ${role}`)
+          assert.doesNotMatch(cx, /title=/, 'sem dica')
+        }
+        // As linhas de antes, sem o campo: "—".
+        const apple = linhaHtml(h, 'Apple')
+        assert.equal(apple.tds[2].texto, '—')
+        assert.equal(caixinha(apple.tds[2].html), null)
+      }
+      // Outras sub-abas: nada muda, mesmo com o campo nas Categorias de venda.
+      for (const aba of ['tag-envio', 'produtos-modelo']) {
+        const h = await paginaHtml({ aba, extra })
+        assert.ok(!ths(h).some((x) => x.texto === 'Obedece a margem mínima'), aba)
+      }
+    }
+  }
+  // M-323: Categoria de venda — "Obedece a margem mínima". O exemplo de 03/12: 18 categorias, 12
+  // marcadas e 6 desmarcadas (Avulso e Salvado de Celular, Eletro e Mala); "Queima de estoque" de
+  // Mala inativa (e marcada).
+  {
+    const CENTROS_M = ['Celular', 'Eletro', 'Mala']
+    const NOMES_M = ['Apple', 'Avulso', 'Diversos', 'Queima de estoque', 'Regular', 'Salvado']
+    // Linhas novas a cada GET (o clique muda a linha carregada).
+    const vendas18 = () => CENTROS_M.flatMap((centro, i) => NOMES_M.map((nome, j) => venda(`v${i}${j}`, nome, centro, {
+      obedece_margem_minima: nome !== 'Avulso' && nome !== 'Salvado',
+      ...(centro === 'Mala' && nome === 'Queima de estoque' ? { ativa: false } : {}),
+    })))
+    const comMargem = (extra = {}) => ({
+      'GET /api/produto-cadastros': () => Promise.resolve({
+        tipos: TIPOS,
+        cadastros: [...CADS.filter((c) => c.tipo_chave !== 'categoria_venda'), ...vendas18()],
+        centros_custo: CENTROS,
+      }),
+      ...extra,
+    })
+    const ev = (checked) => ({ target: { checked } })
+    const patches = (calls) => calls.filter((c) => c.method === 'PATCH')
+
+    // A coluna só na Categoria de venda; lá a contagem de colunas soma 1 (linha de aviso em 4).
+    for (const [rota, , chave] of SUBABAS) {
+      const { p } = await pagina({ aba: rota, respostas: comMargem() })
+      const ehAbaVenda = chave === 'categoria_venda'
+      assert.equal(p.margemNoServidor.value, true)
+      assert.equal(p.abaComMargem.value, ehAbaVenda, rota)
+      const comCentro = ['categoria_venda', 'categoria', 'composicao', 'modelo'].includes(chave)
+      assert.equal(p.colunas.value, (comCentro ? 3 : 2) + (chave === 'composicao' ? 1 : 0) + (ehAbaVenda ? 1 : 0), rota)
+      if (!ehAbaVenda) assert.ok(!p.linhasExcel()[0].includes('Obedece a margem mínima'), `${rota}: Excel sem a coluna`)
+    }
+    {
+      const { p } = await pagina({ aba: 'categoria-venda', respostas: comMargem() })
+      assert.equal(p.colunas.value, 4)
+      // Sem linha nos filtros: o aviso ocupa as 4 colunas (o Layout não ganha filtro novo).
+      assert.deepEqual(p.FILTROS_LAYOUT.value.map((f) => f.titulo), ['Centro de custo', 'Nome'])
+      p.marcarFiltro('nome', false)
+      assert.deepEqual(p.cadastrosVisiveis.value, [])
+      assert.equal(p.colunas.value, 4)
+      // 12 marcadas e 6 desmarcadas, na ordem da tela; a inativa também tem o valor dela.
+      const linhas = p.linhasDaAba.value
+      assert.equal(linhas.length, 18)
+      assert.equal(linhas.filter((c) => c.obedece_margem_minima === true).length, 12)
+      assert.deepEqual(
+        linhas.filter((c) => c.obedece_margem_minima === false).map((c) => `${c.centro_custo} ${c.nome}`),
+        ['Celular Avulso', 'Celular Salvado', 'Eletro Avulso', 'Eletro Salvado', 'Mala Avulso', 'Mala Salvado'],
+      )
+      const inativa = linhas.find((c) => c.ativa === false)
+      assert.deepEqual([inativa.centro_custo, inativa.nome, inativa.obedece_margem_minima], ['Mala', 'Queima de estoque', true])
+      // Excel: a coluna depois do Nome, com "Sim" / "Não"; o resto igual.
+      const x = p.linhasExcel()
+      assert.deepEqual(x[0], ['Centro de custo', 'Nome', 'Obedece a margem mínima'])
+      assert.deepEqual(x.slice(1, 7), [
+        ['Celular', 'Apple', 'Sim'], ['Celular', 'Avulso', 'Não'], ['Celular', 'Diversos', 'Sim'],
+        ['Celular', 'Queima de estoque', 'Sim'], ['Celular', 'Regular', 'Sim'], ['Celular', 'Salvado', 'Não'],
+      ])
+      assert.ok(x.some((r) => r.join('|') === 'Mala|Queima de estoque inativa|Sim'))
+      assert.equal(x.filter((r) => r[2] === 'Sim').length, 12)
+      assert.equal(x.filter((r) => r[2] === 'Não').length, 6)
+      // Sem valor numa linha (as outras com valor): "—".
+      p.cadastros.value = [...p.cadastros.value, venda('v99', 'Nova', 'Eletro', { obedece_margem_minima: null })]
+      assert.deepEqual(p.linhasExcel().find((r) => r[1] === 'Nova'), ['Eletro', 'Nova', '—'])
+    }
+
+    // Administrador: o clique grava na hora, um PATCH só com a chave; enquanto grava, a coluna toda
+    // trava (outro clique não envia nada e volta); deu certo, a linha fica com o valor devolvido.
+    {
+      let soltar = null
+      const falha = 'Não deu para gravar a marca.'
+      const { p, calls } = await pagina({
+        aba: 'categoria-venda',
+        respostas: comMargem({
+          'PATCH /api/produto-cadastros/categorias-venda/v01': () => new Promise((r) => { soltar = r }),
+          'PATCH /api/produto-cadastros/categorias-venda/v00': erro(409, { code: 'falhou', mensagem: falha }),
+        }),
+      })
+      const linha = (id) => p.cadastros.value.find((c) => c.id === id)
+      assert.equal(p.margemTravada.value, false)
+      const e1 = ev(true)
+      const gravando = p.alternarMargem(linha('v01'), e1) // Celular Avulso: marcar
+      assert.equal(p.margemSalvando.value, 'v01')
+      assert.equal(p.margemTravada.value, true, 'enquanto grava, a coluna toda trava')
+      const e2 = ev(false)
+      await p.alternarMargem(linha('v00'), e2)
+      assert.equal(e2.target.checked, true, 'clique durante a gravação volta ao que era')
+      assert.deepEqual(patches(calls), [
+        { url: '/api/produto-cadastros/categorias-venda/v01', method: 'PATCH', body: { obedece_margem_minima: true } },
+      ], 'um PATCH só, só com a chave')
+      soltar({ id: 'v01', nome: 'Avulso', obedece_margem_minima: true })
+      await gravando
+      assert.equal(p.margemTravada.value, false)
+      assert.equal(linha('v01').obedece_margem_minima, true, 'a linha fica com o valor devolvido')
+      assert.equal(e1.target.checked, true)
+      assert.equal(p.error.value, null, 'sem mensagem de sucesso')
+      assert.equal(p.cadAberto.value, false, 'sem confirmação')
+      // Erro: a caixinha volta ao que era e a mensagem do servidor vai para a faixa vermelha.
+      const e3 = ev(false)
+      await p.alternarMargem(linha('v00'), e3) // Celular Apple: desmarcar
+      assert.equal(e3.target.checked, true, 'erro: a caixinha volta')
+      assert.equal(linha('v00').obedece_margem_minima, true)
+      assert.equal(p.error.value, falha)
+      assert.equal(p.margemTravada.value, false)
+      // A próxima gravação limpa a faixa.
+      const e4 = ev(false)
+      const g2 = p.alternarMargem(linha('v01'), e4)
+      assert.equal(p.error.value, null, 'a próxima gravação tira a mensagem')
+      soltar({ id: 'v01', obedece_margem_minima: false })
+      await g2
+      assert.equal(linha('v01').obedece_margem_minima, false)
+      assert.equal(e4.target.checked, false)
+      // O Atualizar também limpa.
+      await p.alternarMargem(linha('v00'), ev(false))
+      assert.equal(p.error.value, falha)
+      await p.load()
+      assert.equal(p.error.value, null, 'o Atualizar tira a mensagem')
+      assert.equal(patches(calls).length, 4)
+      assert.ok(patches(calls).every((c) => Object.keys(c.body).join() === 'obedece_margem_minima'))
+    }
+
+    // Quem não é administrador: vê a coluna, a caixinha travada; o clique não envia nada.
+    {
+      const { p, calls } = await pagina({ role: 'user', aba: 'categoria-venda', respostas: comMargem() })
+      assert.equal(p.abaComMargem.value, true)
+      assert.equal(p.margemTravada.value, true)
+      const e = ev(false)
+      await p.alternarMargem(p.linhasDaAba.value[0], e)
+      assert.equal(e.target.checked, true)
+      assert.deepEqual(patches(calls), [])
+    }
+
+    // Novo cadastro: a caixinha marcada (travada no template) e o POST de sempre.
+    {
+      const { p, calls } = await pagina({ aba: 'categoria-venda', respostas: comMargem() })
+      p.abrirCadastro()
+      assert.equal(p.cadComMargem.value, true)
+      assert.equal(p.cadMargem.value, true)
+      p.cadCentro.value = 'r-mala'
+      p.cadNome.value = 'Mochilas'
+      await p.salvarCadastro()
+      assert.deepEqual(calls.filter((c) => c.method === 'POST'), [
+        { url: '/api/produto-cadastros/categorias-venda', method: 'POST', body: { centro_custo_id: 'r-mala', nome: 'Mochilas' } },
+      ], 'o POST não muda')
+      assert.equal(p.cadAberto.value, false)
+    }
+
+    // Editar: a caixinha com o valor da linha; o Salvar manda, num PATCH só, o que mudou.
+    {
+      const recusa = 'Já existe “Apple” em Celular.'
+      const { p, calls } = await pagina({
+        aba: 'categoria-venda',
+        respostas: comMargem({
+          'PATCH /api/produto-cadastros/categorias-venda/v12': erro(409, { code: 'nome_repetido', mensagem: recusa }),
+        }),
+      })
+      const linha = (id) => p.cadastros.value.find((c) => c.id === id)
+      const ultimo = () => patches(calls).at(-1)
+      // só o nome (Celular Apple, marcada)
+      p.abrirCadastro(linha('v00'))
+      assert.equal(p.cadComMargem.value, true)
+      assert.equal(p.cadMargem.value, true)
+      p.cadNome.value = 'iPhone'
+      await p.salvarCadastro()
+      assert.deepEqual(ultimo(), { url: '/api/produto-cadastros/categorias-venda/v00', method: 'PATCH', body: { nome: 'iPhone' } })
+      assert.equal(p.cadAberto.value, false)
+      // só a caixinha (Celular Diversos)
+      p.abrirCadastro(linha('v02'))
+      p.cadMargem.value = false
+      await p.salvarCadastro()
+      assert.deepEqual(ultimo(), { url: '/api/produto-cadastros/categorias-venda/v02', method: 'PATCH', body: { obedece_margem_minima: false } })
+      // os dois (Celular Salvado, desmarcada)
+      p.abrirCadastro(linha('v05'))
+      assert.equal(p.cadMargem.value, false, 'o valor da linha')
+      p.cadMargem.value = true
+      p.cadNome.value = 'Salvados'
+      await p.salvarCadastro()
+      assert.deepEqual(ultimo(), {
+        url: '/api/produto-cadastros/categorias-venda/v05', method: 'PATCH', body: { nome: 'Salvados', obedece_margem_minima: true },
+      })
+      // nada mudou (ou marcou e desmarcou): como antes, só o nome
+      p.abrirCadastro(linha('v04'))
+      p.cadMargem.value = false
+      p.cadMargem.value = true
+      await p.salvarCadastro()
+      assert.deepEqual(ultimo(), { url: '/api/produto-cadastros/categorias-venda/v04', method: 'PATCH', body: { nome: 'Regular' } })
+      // Cancelar: nada vai; reabrindo, o valor da linha
+      const antes = patches(calls).length
+      p.abrirCadastro(linha('v01'))
+      p.cadMargem.value = true
+      p.fecharCadastro()
+      assert.equal(patches(calls).length, antes, 'Cancelar não grava')
+      p.abrirCadastro(linha('v01'))
+      assert.equal(p.cadMargem.value, false)
+      p.fecharCadastro()
+      // erro: como hoje, a janela fica aberta com a frase do servidor
+      p.abrirCadastro(linha('v12')) // Eletro Diversos
+      p.cadMargem.value = false
+      p.cadNome.value = 'Apple'
+      await p.salvarCadastro()
+      assert.deepEqual(ultimo().body, { nome: 'Apple', obedece_margem_minima: false })
+      assert.equal(p.cadErro.value, recusa)
+      assert.equal(p.cadAberto.value, true)
+    }
+
+    // Sem o campo em nenhuma linha (servidor ainda sem ele): tela, janelas e Excel como antes.
+    {
+      const { p, calls } = await pagina({ aba: 'categoria-venda' })
+      assert.equal(p.margemNoServidor.value, false)
+      assert.equal(p.abaComMargem.value, false)
+      assert.equal(p.colunas.value, 3)
+      assert.deepEqual(p.linhasExcel()[0], ['Centro de custo', 'Nome'])
+      p.abrirCadastro()
+      assert.equal(p.cadComMargem.value, false)
+      p.abrirCadastro(linhaDe('s4'))
+      assert.equal(p.cadComMargem.value, false)
+      p.cadMargem.value = true // nem aparece: não vai
+      await p.salvarCadastro()
+      assert.deepEqual(patches(calls).at(-1), { url: '/api/produto-cadastros/categorias-venda/s4', method: 'PATCH', body: { nome: 'Diversos' } })
     }
   }
   // M-106: linha cadastrada depois com valor novo: entra no filtro já marcado

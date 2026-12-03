@@ -140,4 +140,26 @@ assert.doesNotMatch(contas, /Contas de Venda/)
 // Aviso de margem negativa (precisa de kit e frete): só ADM.
 assert.match(tpl, /v-if="isAdmin && negativeMarginCount > 0"\s*data-aviso-margem-negativa/)
 console.log('pricing contas só ADM: template ok')
+
+// ---------- 5) Ajuda · Contas, item "Margem mínima (ADM)" (M-323, 03/12/2026): só as categorias que
+// obedecem à margem mínima entram no cálculo do Custo total.
+{
+  const st = source.statements.find((s) => ts.isVariableStatement(s)
+    && s.declarationList.declarations.some((d) => d.name.getText(source) === 'AJUDA_CONTAS'))
+  assert.ok(st, 'AJUDA_CONTAS existe na página')
+  const AJUDA = new Function(`${js(st.getText(source))}\nreturn AJUDA_CONTAS`)()
+  const item = AJUDA.conteudo.find((s) => s.titulo === 'Colunas').itens.find((i) => i.termo === 'Margem mínima (ADM)')
+  assert.ok(item, 'item Margem mínima (ADM)')
+  assert.ok(item.texto.includes('a folga entre a menor marg das categorias que obedecem à margem mínima e a Margem mínima'))
+  assert.ok(item.texto.includes('Muda sozinho quando mudam a Margem mínima, uma marg, a comissão ou a marcação da categoria.'))
+  assert.ok(item.texto.endsWith('Categoria desmarcada em Cadastros › Categoria de venda fica fora deste cálculo.'))
+  for (const antigo of ['a menor marg da conta e a Margem mínima', 'uma marg ou a comissão.']) {
+    assert.ok(!JSON.stringify(AJUDA).includes(antigo), `saiu: ${antigo}`)
+  }
+  // O resto do item não muda (o só ADM, o exemplo e a borda vermelha).
+  for (const trecho of ['só o administrador vê e muda', 'Custo total 9%', 'borda vermelha até alguém corrigir']) {
+    assert.ok(item.texto.includes(trecho), trecho)
+  }
+}
+console.log('pricing contas só ADM: ajuda ok')
 console.log('pricing-contas-so-admin: ok')

@@ -284,6 +284,9 @@ async function main() {
     assert.match(texto('marg e frete (ADM)'), /começa com "—" em todas as contas/)
     assert.match(texto('Plataforma e Conta'), /ficam fixas à esquerda/)
     assert.doesNotMatch(JSON.stringify(AJUDA), /\b5 categorias|até 5\b/)
+    // M-323: a Margem mínima conta só as categorias que obedecem à margem mínima.
+    assert.match(texto('Margem mínima (ADM)'), /a menor marg das categorias que obedecem à margem mínima e a Margem mínima/)
+    assert.doesNotMatch(texto('Margem mínima (ADM)'), /a menor marg da conta e a Margem mínima|uma marg ou a comissão\./)
   }
   console.log('pricing contas 10 categorias: ajuda ok')
 
