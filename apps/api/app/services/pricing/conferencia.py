@@ -79,6 +79,7 @@ from contextlib import nullcontext
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
@@ -119,7 +120,7 @@ from app.models.pricing_conferencia import (
 from app.services import vinculo_saude
 from app.services.atendimento.clientes import cliente_da_integracao
 from app.services.estoque_familia import chave_familia, irmaos
-from app.services.pricing import conferencia_leitores
+from app.services.pricing import conferencia_leitores, preco_variacao
 from app.services.pricing.anuncios import (
     BLOQUEIO_SO_CATALOGO,
     CANAL_CATALOGO,
@@ -590,9 +591,7 @@ async def _carregar_vinculos(
             tiktok.append(link)
         por_integ[link.integration_id].adicionar(link, sku)
     if tiktok:
-        situacoes = await _situacoes_tiktok_guardadas(
-            session, {lk.integration_id for lk in tiktok}
-        )
+        situacoes = await _situacoes_tiktok_guardadas(session, {lk.integration_id for lk in tiktok})
         for link in tiktok:
             setattr(
                 link,
@@ -612,8 +611,9 @@ async def _situacoes_tiktok_guardadas(
     if not integracao_ids:
         return {}
     linhas = await session.execute(
-        select(Listing.integration_id, Listing.external_id, Listing.raw_data["status"].astext)
-        .where(
+        select(
+            Listing.integration_id, Listing.external_id, Listing.raw_data["status"].astext
+        ).where(
             Listing.integration_id.in_(list(integracao_ids)),
             Listing.platform == IntegrationPlatform.TIKTOK,
         )
@@ -1125,8 +1125,42 @@ def preco_confere(celula: Celula, leituras: dict[UUID, LeituraAnuncio] | None) -
     return True
 
 
+def por_variacao_possivel(celula: Celula, department: str | None) -> bool:
+    """A célula pode ter anúncio misto/trava da Shopee/TikTok do Celular (M-333):
+    aí o envio manda a cada variação o preço do PLANO (`preco_variacao`), não
+    o da célula, e o erro de envio só sai comparando com ele."""
+    return (
+        celula.integracao is not None
+        and celula.integracao.platform in preco_variacao.PLATAFORMAS
+        and preco_variacao.conta_candidata(celula.conta, department)
+    )
+
+
+def _todas_lidas(celula: Celula, leituras: dict[UUID, LeituraAnuncio] | None) -> bool:
+    """Todos os anúncios da célula lidos, com preço (sem comparar)."""
+    if celula.situacao is not None or not celula.links or not leituras:
+        return False
+    return all(
+        isinstance(leituras.get(lk.id), LeituraAnuncio) and leituras[lk.id].preco is not None
+        for lk in celula.links
+    )
+
+
+@dataclass(slots=True, frozen=True)
+class _LidoPorVinculo:
+    """Célula candidata ao envio por variação: os vínculos (só id e anúncio,
+    fora da sessão da montagem) e o preço lido em cada um."""
+
+    links: tuple[SimpleNamespace, ...]
+    lidos: dict[UUID, Decimal]
+
+
 async def tirar_erro_de_envio_vencido(
-    celulas: Iterable[Celula], *, montadas_em: datetime
+    celulas: Iterable[Celula],
+    *,
+    montadas_em: datetime,
+    leituras: dict[UUID, LeituraAnuncio] | None,
+    department: str | None,
 ) -> set[tuple[UUID, UUID]]:
     """Tira "o último envio de preço deu erro" (cell_status `error`) das
     células dadas — as que a leitura confirmou (`preco_confere`). Devolve os
@@ -1143,16 +1177,46 @@ async def tirar_erro_de_envio_vencido(
     está gravando a linha fica com ela). E só o erro gravado ATÉ a montagem
     das células (`montadas_em`, quando o preço da Tabela foi calculado): o
     erro de um envio que falhou depois pode ser de um preço novo que o
-    anúncio ainda não tem — fica para a próxima conferência."""
-    esperado = {(c.conta.id, c.produto.id): c.preco for c in celulas}
-    tirados = await _erro_vira_auto_se_o_preco_confere(esperado, gravada_ate=montadas_em)
+    anúncio ainda não tem — fica para a próxima conferência.
+
+    03/12/2026 (segunda revisão): na célula que pode ter anúncio misto/trava
+    (`por_variacao_possivel`) o envio manda a cada variação o preço do plano
+    — o projetado do kit dela —, não o da célula. Ali cada leitura é
+    comparada com o preço que o envio de AGORA mandaria àquele vínculo; sem
+    as leituras (`leituras` None), a marca dessas células fica."""
+    esperado: dict[tuple[UUID, UUID], Decimal | None] = {}
+    por_vinculo: dict[tuple[UUID, UUID], _LidoPorVinculo | None] = {}
+    for c in celulas:
+        chave = (c.conta.id, c.produto.id)
+        esperado[chave] = c.preco
+        if por_variacao_possivel(c, department):
+            por_vinculo[chave] = (
+                _LidoPorVinculo(
+                    links=tuple(
+                        SimpleNamespace(
+                            id=lk.id, external_id=lk.external_id, variation_id=lk.variation_id
+                        )
+                        for lk in c.links
+                    ),
+                    lidos={lk.id: Decimal(str(leituras[lk.id].preco)) for lk in c.links},
+                )
+                if _todas_lidas(c, leituras)
+                else None
+            )
+    tirados = await _erro_vira_auto_se_o_preco_confere(
+        esperado, gravada_ate=montadas_em, por_vinculo=por_vinculo, department=department
+    )
     if tirados:
         logger.info("conferencia_erro_de_envio_tirado", celulas=len(tirados))
     return tirados
 
 
 async def _erro_vira_auto_se_o_preco_confere(
-    esperado: dict[tuple[UUID, UUID], Decimal | None], *, gravada_ate: datetime
+    esperado: dict[tuple[UUID, UUID], Decimal | None],
+    *,
+    gravada_ate: datetime,
+    por_vinculo: dict[tuple[UUID, UUID], _LidoPorVinculo | None],
+    department: str | None,
 ) -> set[tuple[UUID, UUID]]:
     """`error` → `auto` nos pares (conta, linha) cujo preço da Tabela de AGORA
     ainda é o que a leitura confirmou (`esperado`, o da montagem).
@@ -1166,7 +1230,9 @@ async def _erro_vira_auto_se_o_preco_confere(
     segura (FOR UPDATE SKIP LOCKED, como antes), o preço da Tabela é
     calculado de novo com o override desta hora: Tabela mudada depois da
     montagem = o anúncio não tem o preço de agora e a marca fica.
-    Sessão própria e commit por lote, como `_marca_vira_auto`."""
+    Na célula de `por_vinculo`, também o plano por variação de agora
+    (`_confere_com_o_plano`). Sessão própria e commit por lote, como
+    `_marca_vira_auto`."""
     pares = sorted(p for p, preco in esperado.items() if preco is not None)
     tirados: set[tuple[UUID, UUID]] = set()
     if not pares:
@@ -1194,10 +1260,12 @@ async def _erro_vira_auto_se_o_preco_confere(
             )
             for ovr in marcadas:
                 chave = (ovr.pricing_account_id, ovr.pricing_product_id)
-                agora = await _preco_da_tabela_agora(s, ovr)
-                if agora is None or abs(
-                    Decimal(str(agora)) - Decimal(str(esperado[chave]))
-                ) >= Decimal("0.01"):
+                tabela = await _tabela_agora(s, ovr)
+                if tabela is None or not _igual(tabela.preco, esperado[chave]):
+                    continue
+                if chave in por_vinculo and not await _confere_com_o_plano(
+                    s, ovr, tabela, por_vinculo[chave]
+                ):
                     continue
                 ovr.cell_status = CellStatus.AUTO
                 tirados.add(chave)
@@ -1205,7 +1273,19 @@ async def _erro_vira_auto_se_o_preco_confere(
     return tirados
 
 
-async def _preco_da_tabela_agora(s: AsyncSession, ovr: PricingOverride) -> Decimal | None:
+def _igual(a: Any, b: Any) -> bool:
+    return abs(Decimal(str(a)) - Decimal(str(b))) < Decimal("0.01")
+
+
+@dataclass(slots=True, frozen=True)
+class _TabelaAgora:
+    conta: PricingAccount
+    linha: PricingProduct
+    tipo: int | None
+    preco: Decimal
+
+
+async def _tabela_agora(s: AsyncSession, ovr: PricingOverride) -> _TabelaAgora | None:
     """O preço da Tabela da célula do override, com o override dado (o mesmo
     `calculate` da montagem e do envio). None = a célula não tem preço."""
     conta = await s.get(PricingAccount, ovr.pricing_account_id)
@@ -1220,22 +1300,70 @@ async def _preco_da_tabela_agora(s: AsyncSession, ovr: PricingOverride) -> Decim
         if base is None:
             return None
     tipo = await _resolve_product_type(s, prod)
-    return calculate(conta, prod, ovr, tipo, conta_base=base).price
+    preco = calculate(conta, prod, ovr, tipo, conta_base=base).price
+    if preco is None:
+        return None
+    return _TabelaAgora(conta=conta, linha=prod, tipo=tipo, preco=preco)
+
+
+async def _confere_com_o_plano(
+    s: AsyncSession,
+    ovr: PricingOverride,
+    tabela: _TabelaAgora,
+    lido: _LidoPorVinculo | None,
+) -> bool:
+    """Cada vínculo lido tem o preço que o envio de AGORA mandaria a ele — o
+    mesmo `plano_do_envio` do `push.push_one`, com a conta, a linha, o
+    override e o tipo de agora. Plano None (todo anúncio comum) = o preço da
+    célula em todos. Plano com erro, vínculo que o envio seguraria (dúvida,
+    sem projeção) ou não lido: a marca fica."""
+    if lido is None:
+        return False
+    plano = await preco_variacao.plano_do_envio(
+        s,
+        conta=tabela.conta,
+        linha=tabela.linha,
+        ajuste=ovr,
+        tipo=tabela.tipo,
+        links=lido.links,
+        preco_celula=tabela.preco,
+    )
+    if plano is not None and plano.erro:
+        return False
+    for lk in lido.links:
+        alvo = tabela.preco if plano is None else plano.precos.get(lk.id)
+        if alvo is None or alvo <= 0 or not _igual(lido.lidos[lk.id], alvo):
+            return False
+    return True
 
 
 async def _tirar_erro_das_confirmadas(
     celulas: Iterable[Celula],
     leituras: dict[UUID, LeituraAnuncio] | None,
     montadas_em: datetime | None,
+    department: str | None,
 ) -> list[Celula]:
     """As células cuja leitura confirmou o preço; o erro vencido delas sai.
-    Falha ao tirar não derruba a conferência (a marca fica para a próxima)."""
+    A que pode ter anúncio misto/trava (`por_variacao_possivel`) vai com
+    todos os anúncios lidos — o preço de cada variação é conferido contra o
+    plano do envio, não contra o da célula. Falha ao tirar não derruba a
+    conferência (a marca fica para a próxima)."""
     if montadas_em is None:
         return []
-    confirmadas = [c for c in celulas if preco_confere(c, leituras)]
+    confirmadas = [
+        c
+        for c in celulas
+        if (
+            _todas_lidas(c, leituras)
+            if por_variacao_possivel(c, department)
+            else preco_confere(c, leituras)
+        )
+    ]
     if confirmadas:
         try:
-            await tirar_erro_de_envio_vencido(confirmadas, montadas_em=montadas_em)
+            await tirar_erro_de_envio_vencido(
+                confirmadas, montadas_em=montadas_em, leituras=leituras, department=department
+            )
         except Exception as e:  # noqa: BLE001 — não derruba a conferência
             logger.warning("conferencia_erro_de_envio_falhou", erro=_motivo_curto(e))
     return confirmadas
@@ -1478,7 +1606,7 @@ async def _conferir_grupo(
     if erro is None and gravou:
         # 23/11/2026: o preço lido confere com a Tabela em todos os anúncios
         # da célula → o erro de um envio antigo não vale mais.
-        await _tirar_erro_das_confirmadas(grupo.celulas, leituras, montadas_em)
+        await _tirar_erro_das_confirmadas(grupo.celulas, leituras, montadas_em, department)
     try:
         await _atualizar_job(
             job_id, processed=BackgroundJob.processed + 1, last_heartbeat_at=_agora()
@@ -1784,7 +1912,7 @@ async def _conferir_celula(
     if gravadas:
         # 23/11/2026: o preço lido confere em todos os anúncios → o erro de
         # envio vencido sai. A resposta leva o ESTADO do banco depois disso.
-        await _tirar_erro_das_confirmadas([celula], leituras, montada_em)
+        await _tirar_erro_das_confirmadas([celula], leituras, montada_em, department)
         try:
             sem_erro_de_envio = not await _com_erro_de_envio(conta_id, produto_id)
         except Exception as e:  # noqa: BLE001 — a leitura já foi gravada

@@ -753,9 +753,9 @@ console.log('pricing conferencia template ok')
       celulasRecentes: new Map(),
       conferencia: { value: { celulas: [celC('P1', 'C1', 100), celC('P2', 'C1', 100)], pode_conferir: true } },
       celulaConferivel: () => podeLer,
-      // 03/12/2026: quantas vezes a grade foi recarregada (a lista velha não
-      // tira marca da grade mais nova).
-      gradeTrocada: { vezes: 0 },
+      // 03/12/2026: a ordem de saída dos pedidos (a resposta não tira marca
+      // da grade pedida depois do clique).
+      ordemDosPedidos: { ultimo: 0, grade: 0 },
       // 19/11 e 23/11/2026: as marcas que o servidor diz que não valem.
       tirarSemVinculoDaGrade: (p, acc) => tirados.push(['no_link', p, acc]),
       tirarErroDeEnvioDaGrade: (p, acc) => tirados.push(['error', p, acc]),
@@ -827,12 +827,21 @@ console.log('pricing conferencia template ok')
     // envio em lote que falhou terminou e recarregou): ela já veio do banco
     // mais novo, e a resposta não tira dela a marca.
     const g = montarClique([() => {
-      g.env.gradeTrocada.vezes++
+      g.env.ordemDosPedidos.grade = ++g.env.ordemDosPedidos.ultimo
       return { celula: celC('P1', 'C1', 100), erro: null, sem_erro_de_envio: true, tem_vinculo: true }
     }])
     await g.clicar('P1', conta)
     assert.deepEqual(g.tirados, [])
     assert.deepEqual(precos(g.env.conferencia.value.celulas), [['P2', 100], ['P1', 100]])
+    // Segunda revisão: a grade pedida ANTES do clique que chega no meio é
+    // mais velha que a resposta — a marca vencida sai dela.
+    const h = montarClique([() => {
+      h.env.ordemDosPedidos.grade = pedidaAntes
+      return { celula: celC('P1', 'C1', 100), erro: null, sem_erro_de_envio: true, tem_vinculo: true }
+    }])
+    const pedidaAntes = ++h.env.ordemDosPedidos.ultimo
+    await h.clicar('P1', conta)
+    assert.deepEqual(h.tirados, [['no_link', 'P1', 'C1'], ['error', 'P1', 'C1']])
     console.log('pricing conferencia célula ok')
   })().catch((e) => { console.error(e); process.exit(1) })
 
@@ -871,8 +880,22 @@ console.log('pricing conferencia template ok')
   f.tirarErroDeEnvioDaGrade('P3', 'C1')
   f.tirarErroDeEnvioDaGrade('P4', 'C1')
   assert.deepEqual(estados(), ['auto', 'auto', 'no_link', 'NA'])
-  // A leitura da conferência aplica a lista do servidor.
+  // A leitura da conferência aplica a lista do servidor — só na grade pedida
+  // antes dela (a ordem de SAÍDA: a grade guarda a do pedido que a trouxe).
   assert.match(descriptor.scriptSetup.content, /aplicarErroDeEnvio\(r\.erro_de_envio, dep\)/)
+  const setupG = descriptor.scriptSetup.content
+  const corpoDe = (nome) => setupG.slice(setupG.indexOf(`async function ${nome}(`), setupG.indexOf('\n}\n', setupG.indexOf(`async function ${nome}(`)))
+  const antes = (txt, a, b) => {
+    const [i, j] = [txt.indexOf(a), txt.indexOf(b)]
+    assert.ok(i >= 0 && j >= 0 && i < j, `${a} antes de ${b}`)
+  }
+  const doLoadGrid = corpoDe('loadGrid')
+  antes(doLoadGrid, 'const ordem = ++ordemDosPedidos.ultimo', 'await api<GridResponse>')
+  antes(doLoadGrid, 'if (seq !== seqGrid) return', 'ordemDosPedidos.grade = ordem')
+  const conf = corpoDe('carregarConferencia')
+  antes(conf, 'const ordem = ++ordemDosPedidos.ultimo', 'await api<ConferenciaResposta>')
+  assert.match(conf, /if \(ordemDosPedidos\.grade < ordem\) \{\s*aplicarSemVinculo\(r\.sem_vinculo, dep\)\s*aplicarErroDeEnvio\(r\.erro_de_envio, dep\)/)
+  assert.ok(!setupG.includes('gradeTrocada'))
   // As Pendências do Faturamento (M-22) contam igual: o erro vencido sai.
   const contas = [{ id: 'C1', canal: 'kit', conta_base_id: null, integration_id: 'I1' }]
   const grade = { accounts: contas, products: [{ id: 'P1' }, { id: 'P2' }], cells: [

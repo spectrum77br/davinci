@@ -2427,9 +2427,7 @@ async def test_get_e_celula_devolvem_o_estoque_sem_gravar(
     auth_as(admin)
     r = await client.get("/api/pricing/conferencia", params={"department": "celular"})
     assert r.status_code == 200, r.text
-    por_par = {
-        (x["pricing_account_id"], x["pricing_product_id"]): x for x in r.json()["celulas"]
-    }
+    por_par = {(x["pricing_account_id"], x["pricing_product_id"]): x for x in r.json()["celulas"]}
     (amz,) = por_par[(str(c.conta_amz.id), str(c.a003.id))]["anuncios"]
     assert (amz["sem_estoque"], amz["estoque_produto"]) == (True, 7)
     (ml,) = por_par[(str(c.kit.id), str(c.a003.id))]["anuncios"]
@@ -2647,7 +2645,12 @@ async def test_envio_que_falha_de_novo_renova_a_hora_do_erro(
         for cel in await conferencia.montar_celulas(db, "celular", {"ml"})
         if cel.produto.id == c.a003.id and cel.conta.id == c.kit.id
     ]
-    assert await conferencia.tirar_erro_de_envio_vencido(celulas, montadas_em=montadas_em) == set()
+    assert (
+        await conferencia.tirar_erro_de_envio_vencido(
+            celulas, montadas_em=montadas_em, leituras=None, department="celular"
+        )
+        == set()
+    )
     assert await _estado(db, c, "a003__kit") == CellStatus.ERROR
 
     # Outra marca igual (no_link → no_link) segue sem regravar nada.
@@ -2701,7 +2704,10 @@ async def test_erro_de_envio_em_linha_ocupada_por_um_envio_fica_com_ele(
             if cel.produto.id == c.a003.id and cel.conta.id in {c.kit.id, c.conta_amz.id}
         ]
         tirados = await asyncio.wait_for(
-            conferencia.tirar_erro_de_envio_vencido(celulas, montadas_em=datetime.now(UTC)), 10
+            conferencia.tirar_erro_de_envio_vencido(
+                celulas, montadas_em=datetime.now(UTC), leituras=None, department="celular"
+            ),
+            10,
         )
         await envio.rollback()
     assert tirados == {(c.conta_amz.id, c.a003.id)}
@@ -2746,6 +2752,8 @@ async def test_envio_que_falha_no_meio_da_conferencia_fica_com_a_marca(
         no_meio["tirados"] = await conferencia.tirar_erro_de_envio_vencido(
             [cel for cel in celulas if conferencia.preco_confere(cel, leituras)],
             montadas_em=montadas_em,
+            leituras=leituras,
+            department="celular",
         )
         return {
             lk.id: SyncResult(status=SyncStatus.FATAL, error_code="http_500", error_detail="x")
@@ -2811,8 +2819,115 @@ async def test_erro_de_envio_em_lote_aberto_antes_da_montagem_fica(
         await envio.refresh(override)
         assert override.updated_at <= montadas_em  # a hora é a do começo do lote
 
-    assert await conferencia.tirar_erro_de_envio_vencido(celulas, montadas_em=montadas_em) == set()
+    assert (
+        await conferencia.tirar_erro_de_envio_vencido(
+            celulas, montadas_em=montadas_em, leituras=None, department="celular"
+        )
+        == set()
+    )
     assert await _estado(db, c, "a003__kit") == CellStatus.ERROR
+
+
+@pytest.mark.asyncio
+async def test_anuncio_misto_erro_de_envio_compara_com_o_preco_da_variacao(
+    db: AsyncSession, admin: User, cenario, marketplaces, monkeypatch
+):
+    """03/12/2026 (segunda revisão): na Shopee/TikTok do Celular (M-333) o
+    envio manda a cada variação do anúncio misto/trava o preço do PLANO, não
+    o da célula. O erro de envio só sai quando cada leitura é o preço que o
+    envio de agora mandaria ao vínculo: a leitura igual à célula não basta, e
+    a leitura do preço projetado (diferente da célula) basta."""
+    from app.services.pricing import preco_variacao
+
+    c = cenario
+    [cel] = [
+        x
+        for x in await conferencia.montar_celulas(db, "celular", {"ml", "shopee"})
+        if x.produto.id == c.a003.id and x.conta.id == c.conta_sh.id
+    ]
+    assert conferencia.por_variacao_possivel(cel, "celular")
+    assert not conferencia.por_variacao_possivel(cel, "mala")
+    [link] = cel.links
+    projetado = int(cel.preco) + 20
+    planos: list[Any] = []
+
+    async def _plano(session, *, conta, linha, ajuste, tipo, links, preco_celula):
+        assert (conta.id, linha.id, [lk.id for lk in links]) == (
+            c.conta_sh.id,
+            c.a003.id,
+            [link.id],
+        )
+        assert preco_celula == cel.preco
+        return planos[-1]
+
+    monkeypatch.setattr(preco_variacao, "plano_do_envio", _plano)
+    shopee = LeitorFalso({"555": str(cel.preco)})
+    marketplaces.leitores["shopee"] = shopee
+
+    def _misto(preco: Any) -> preco_variacao.PlanoDoEnvio:
+        return preco_variacao.PlanoDoEnvio(
+            precos={link.id: preco}, motivos={}, esperados={link.id: projetado}
+        )
+
+    async def _clique() -> bool:
+        linha = await conferencia.conferir_celula("celular", c.conta_sh.id, c.a003.id)
+        return linha["sem_erro_de_envio"]
+
+    await _marcas(db, c, a003__conta_sh=CellStatus.ERROR)
+    await _erro_gravado_em(db, c, "a003__conta_sh", datetime.now(UTC) - timedelta(days=3))
+
+    # Lido = o da célula, mas o envio mandaria o projetado: fica.
+    planos.append(_misto(projetado))
+    assert await _clique() is False
+    assert await _estado(db, c, "a003__conta_sh") == CellStatus.ERROR
+    # Plano com erro, ou o vínculo que o envio seguraria: fica.
+    planos.append(preco_variacao.PlanoDoEnvio.nao_calculado([link]))
+    assert await _clique() is False
+    planos.append(_misto(None))
+    assert await _clique() is False
+    assert await _estado(db, c, "a003__conta_sh") == CellStatus.ERROR
+
+    # Lido = o projetado (diferente da célula) e o plano manda ele: sai.
+    shopee.precos = {"555": str(projetado)}
+    planos.append(_misto(projetado))
+    assert await _clique() is True
+    assert await _estado(db, c, "a003__conta_sh") == CellStatus.AUTO
+
+    # Todo anúncio comum (plano None): a régua de sempre, o preço da célula.
+    await db.execute(
+        update(PricingOverride)
+        .where(
+            PricingOverride.pricing_product_id == c.a003.id,
+            PricingOverride.pricing_account_id == c.conta_sh.id,
+        )
+        .values(cell_status=CellStatus.ERROR)
+    )
+    await db.commit()
+    await _erro_gravado_em(db, c, "a003__conta_sh", datetime.now(UTC) - timedelta(days=3))
+    planos.append(None)
+    assert await _clique() is False
+    shopee.precos = {"555": str(cel.preco)}
+    assert await _clique() is True
+    assert await _estado(db, c, "a003__conta_sh") == CellStatus.AUTO
+
+    # Sem as leituras, a marca dessas células fica.
+    await db.execute(
+        update(PricingOverride)
+        .where(
+            PricingOverride.pricing_product_id == c.a003.id,
+            PricingOverride.pricing_account_id == c.conta_sh.id,
+        )
+        .values(cell_status=CellStatus.ERROR)
+    )
+    await db.commit()
+    await _erro_gravado_em(db, c, "a003__conta_sh", datetime.now(UTC) - timedelta(days=3))
+    assert (
+        await conferencia.tirar_erro_de_envio_vencido(
+            [cel], montadas_em=datetime.now(UTC), leituras=None, department="celular"
+        )
+        == set()
+    )
+    assert await _estado(db, c, "a003__conta_sh") == CellStatus.ERROR
 
 
 @pytest.mark.asyncio

@@ -339,6 +339,23 @@ const resposta = (j, ultimo = 'J1') => ({ job: j, ultimo_concluido: ultimo, celu
     await new Promise((ok) => setTimeout(ok, 10))
     assert.equal(b.posts.length, 4, '1 pedido + 3 tentativas')
     assert.equal(b.env.conferenciaGuardada.value, null, 'desiste depois de 3')
+    // Segunda revisão: o pedido de gente conta as 3 tentativas de novo (antes
+    // o 409 seguinte já vinha com as 3 gastas e sumia em silêncio).
+    b.respostas.push(ocupada(), { job_id: 'J2' })
+    await b.f.conferirAnuncios(undefined, 'celular')
+    await new Promise((ok) => setTimeout(ok, 10))
+    assert.equal(b.posts.length, 6, 'o pedido novo e a guardada dele')
+    assert.equal(b.env.conferenciaGuardada.value, null)
+    // A guardada que começou zera as tentativas: a próxima guardada vai.
+    const d = montarG()
+    d.conferencia.value = { job: job('J1', 'succeeded') }
+    d.respostas.push(ocupada(), ocupada(), ocupada(), { job_id: 'J2' })
+    await d.f.conferirAnuncios(undefined, 'celular')
+    await new Promise((ok) => setTimeout(ok, 10))
+    assert.equal(d.posts.length, 4, '1 pedido + 2 esbarradas + a que começou')
+    d.env.conferenciaGuardada.value = { contas: ['C9'], dep: 'celular' }
+    await d.f.rodarConferenciaGuardada()
+    assert.deepEqual(d.posts.at(-1), ['/api/pricing/conferencia', { department: 'celular', contas: ['C9'] }])
 
     // Trocou de departamento: a guardada era do outro e sai sem ir.
     const c = montarG()

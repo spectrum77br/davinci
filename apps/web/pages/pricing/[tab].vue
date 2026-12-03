@@ -3618,26 +3618,31 @@ const selectedCell = ref<{ row: number; col: number } | null>(null)
 // com a grade certa).
 let seqGrid = 0
 const gridDepartamento = ref<string | null>(null)
-// 03/12/2026 (revisão): quantas vezes a grade foi trocada por uma carga nova.
-// A lista de marcas que a conferência devolve ("sem anúncio vinculado", "o
-// último envio deu erro") é do momento em que o servidor a montou: se a grade
-// foi recarregada depois do pedido, ela já veio do banco mais novo, e a lista
-// velha não pode tirar dela uma marca gravada no meio (ex.: o envio em lote
-// que falhou enquanto a conferência carregava).
-const gradeTrocada = { vezes: 0 }
+// 03/12/2026 (revisão): a ordem de SAÍDA dos pedidos que leem as marcas do
+// banco — a grade, a conferência e o clique no cartão. `grade` é a do pedido
+// que trouxe a grade que está na tela. A lista de marcas que a conferência
+// devolve ("sem anúncio vinculado", "o último envio deu erro") é do momento
+// em que o servidor a montou: só tira marca da grade pedida ANTES dela. A
+// grade pedida depois já veio do banco mais novo, e a lista velha não pode
+// tirar dela uma marca gravada no meio (ex.: o envio em lote que falhou
+// enquanto a conferência carregava). Segunda revisão: contar a CHEGADA da
+// grade (como antes) jogava fora a lista nova quando a grade pedida antes
+// dela chegava no meio, e o cartão vencido ficava.
+const ordemDosPedidos = { ultimo: 0, grade: 0 }
 
 async function loadGrid() {
   const dep = department.value
   const seq = ++seqGrid
   gridLoading.value = true
   gridErr.value = null
+  const ordem = ++ordemDosPedidos.ultimo
   try {
     const qs = dep ? `?department=${dep}` : ''
     const r = await api<GridResponse>(`/api/pricing/grid${qs}`)
     if (seq !== seqGrid) return
     grid.value = r
     gridDepartamento.value = dep
-    gradeTrocada.vezes++
+    ordemDosPedidos.grade = ordem
   } catch (e: any) {
     if (seq !== seqGrid) return
     gridErr.value = e?.data?.detail?.code ?? 'load_failed'
@@ -4096,13 +4101,13 @@ async function carregarConferencia() {
   const seq = ++seqConferencia
   const margemAntes = seqMargem
   const celulasAntes = seqCelula
-  const gradeAntes = gradeTrocada.vezes
+  const ordem = ++ordemDosPedidos.ultimo
   try {
     const r = await api<ConferenciaResposta>(`/api/pricing/conferencia?department=${encodeURIComponent(dep)}`)
     if (seq !== seqConferencia || desmontado) return
     r.celulas = comCelulasRecentes(r.celulas ?? [], celulasAntes)
     conferencia.value = r
-    if (gradeTrocada.vezes === gradeAntes) {
+    if (ordemDosPedidos.grade < ordem) {
       aplicarSemVinculo(r.sem_vinculo, dep)
       aplicarErroDeEnvio(r.erro_de_envio, dep)
     }
@@ -4219,12 +4224,15 @@ onBeforeUnmount(() => {
 // Atualizar anúncio + Conferir que atravessa as xx:10; a automática pode ter
 // lido a conta antes do envio terminar.
 const conferenciaGuardada = ref<{ contas?: string[]; dep: string } | null>(null)
+// Quantas vezes a guardada saiu e esbarrou de novo (409) sem nenhuma começar:
+// 3 = desiste. Zera no pedido de gente e na conferência que começou (segunda
+// revisão: antes só zerava no primeiro guardar, e a 4ª guardada do dia sumia
+// em silêncio).
 let tentativasGuardada = 0
 const AVISO_GUARDADA = 'A sua começa sozinha assim que ela terminar (deixe a Tabela aberta).'
 
 function guardarConferencia(contas: string[] | undefined, dep: string) {
   conferenciaGuardada.value = { contas, dep }
-  tentativasGuardada = 0
   toast.warning('Já há uma conferência rodando', AVISO_GUARDADA)
 }
 
@@ -4238,10 +4246,11 @@ async function rodarConferenciaGuardada() {
   }
   tentativasGuardada++
   conferenciaGuardada.value = null
-  await conferirAnuncios(g.contas, g.dep)
+  await conferirAnuncios(g.contas, g.dep, true)
 }
 
-async function conferirAnuncios(contas?: string[], dep = department.value) {
+async function conferirAnuncios(contas?: string[], dep = department.value, daGuardada = false) {
+  if (!daGuardada) tentativasGuardada = 0
   if (conferenciaIniciando.value || conferenciaRodando.value) {
     guardarConferencia(contas, dep)
     return
@@ -4250,6 +4259,7 @@ async function conferirAnuncios(contas?: string[], dep = department.value) {
   try {
     const body = contas ? { department: dep, contas } : { department: dep }
     await api('/api/pricing/conferencia', { method: 'POST', body })
+    tentativasGuardada = 0
     toast.success('Conferência começou', 'Os anúncios estão sendo lidos nos marketplaces.')
   } catch (e: any) {
     const code = e?.data?.detail?.code
@@ -4257,8 +4267,7 @@ async function conferirAnuncios(contas?: string[], dep = department.value) {
       toast.warning('A conferência só roda no servidor', 'Ela lê os anúncios ao vivo nos marketplaces.')
     } else if (code === 'conferencia_em_andamento') {
       // A tela ainda não sabia (a consulta é de 30 s): guarda igual.
-      conferenciaGuardada.value = { contas, dep }
-      toast.warning('Já há uma conferência rodando', AVISO_GUARDADA)
+      guardarConferencia(contas, dep)
     } else {
       toast.error('A conferência não começou', textoErroConferencia(code) || 'erro desconhecido')
     }
@@ -4424,7 +4433,7 @@ async function conferirCelula(prodId: string, acc: Account) {
   const dep = department.value
   celulasConferindo.value = new Set([...celulasConferindo.value, chave])
   trocarErroDaCelula(chave, null)
-  const gradeAntes = gradeTrocada.vezes
+  const ordem = ++ordemDosPedidos.ultimo
   try {
     const r = await api<ConferirCelulaResposta>('/api/pricing/conferencia/celula', {
       method: 'POST',
@@ -4433,7 +4442,7 @@ async function conferirCelula(prodId: string, acc: Account) {
     if (desmontado || dep !== department.value) return
     // A marca "sem anúncio vinculado" não vale (o servidor tirou antes de ler):
     // sai da grade aberta mesmo se a leitura falhou.
-    if (gradeTrocada.vezes === gradeAntes) {
+    if (ordemDosPedidos.grade < ordem) {
       if (r.tem_vinculo) tirarSemVinculoDaGrade(prodId, acc.id)
       if (r.sem_erro_de_envio) tirarErroDeEnvioDaGrade(prodId, acc.id)
     }
