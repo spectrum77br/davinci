@@ -10,6 +10,7 @@ esta mesma função, então nunca discordam. Sem ninguém nas listas, ninguém e
 
 from app.config import get_settings
 from app.models import User, UserRole
+from app.models.enums import UserStatus
 
 
 def usuarios_liberados() -> frozenset[str]:
@@ -32,3 +33,31 @@ def liberado(user: User) -> bool:
         return False
     email = (user.email or "").strip().lower()
     return email in usuarios_liberados() or str(getattr(user, "id", "")) in LIBERADOS_POR_ID
+
+
+# M-258 (dono, 02/12/2026: "Cada tag vai poder ver apenas a sua movimentação"): o segundo nível de
+# acesso ao Estoque (antigo Produtos 2), SÓ a aba Movimentação, para quem não é administrador e tem
+# Controle de Estoque "ver" e ao menos uma tag de estoque. A chave é a mesma das três leituras da
+# Movimentação (services/estoque_movimentacao.SO_ADMINISTRADOR): enquanto ela estiver ligada (o ok do
+# Eduardo ou do Thorfinn ainda não veio), ninguém entra por aqui. Administrador fica como hoje: o
+# liberado abre o ERP inteiro (nível completo, `liberado`); o de fora da lista, nada.
+def so_movimentacao(user: User) -> bool:
+    from app.services import estoque_movimentacao
+    from app.services.sku_tags import VALID_TAGS
+
+    if estoque_movimentacao.SO_ADMINISTRADOR:
+        return False
+    if user.role == UserRole.ADMIN or getattr(user, "status", None) != UserStatus.ACTIVE:
+        return False
+    if not ((user.permissions or {}).get("controle_estoque") or {}).get("view", False):
+        return False
+    return any(isinstance(t, str) and t.lower() in VALID_TAGS for t in (user.stock_tags or []))
+
+
+def nivel(user: User) -> str | None:
+    """"completo" (o ERP inteiro), "movimentacao" (só a aba Movimentação) ou None (nada)."""
+    if liberado(user):
+        return "completo"
+    if so_movimentacao(user):
+        return "movimentacao"
+    return None

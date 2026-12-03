@@ -22,3 +22,18 @@ async def authorize(user: Annotated[User, Depends(require_active_user)]) -> Resp
     return Response(
         status_code=204, headers={"X-ERP-Actor": user.email or str(user.id), "X-ERP-Role": "admin"}
     )
+
+
+# M-258: o portão da PÁGINA /erp e dos arquivos da tela (/erp/assets/*), que deixa entrar os dois
+# níveis (services/erp_acesso.nivel). A página não traz dado nenhum dentro (index.html com os nomes dos
+# arquivos); os dados do ERP (/api/erp-local/*) e o resto de /erp continuam no /authorize, só o
+# completo. Com a chave da Movimentação desligada, é igual ao /authorize.
+@router.get("/authorize-tela", status_code=204)
+async def authorize_tela(user: Annotated[User, Depends(require_active_user)]) -> Response:
+    nivel = erp_acesso.nivel(user)
+    if nivel is None:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, detail={"code": "erp_sem_acesso"})
+    papel = "admin" if nivel == "completo" else "movimentacao"
+    return Response(
+        status_code=204, headers={"X-ERP-Actor": user.email or str(user.id), "X-ERP-Role": papel}
+    )
