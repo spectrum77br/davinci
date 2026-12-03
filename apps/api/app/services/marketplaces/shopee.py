@@ -1700,6 +1700,7 @@ class ShopeeClient:
         price: float,
         *,
         variation_id: str | None = None,
+        recusa_por_variacao: bool = False,
     ) -> SyncResult:
         """Push price to a single Shopee listing via the SHOP DISCOUNT.
 
@@ -1710,6 +1711,11 @@ class ShopeeClient:
         discount). If no active shop discount exists, push errors out so the
         user knows to create one. Items in Flash Sale are also surfaced as a
         distinct error code.
+
+        M-333 (03/12/2026): `recusa_por_variacao` (só o vínculo de anúncio
+        misto/trava da Tabela de Preços) — a resposta 200 com a variação recusada
+        por dentro (`_recusa_da_variacao`) também é "não enviada", e o motivo da
+        Shopee vai no detalhe. Sem ele, como sempre (só o `error` de cima).
         """
         if price <= 0:
             return SyncResult(
@@ -1761,11 +1767,15 @@ class ShopeeClient:
                 error_detail=f"item={iid} promotion present but missing promotion_id",
             )
 
+        # M-333: as recusas dentro do 200 (update e add), só com `recusa_por_variacao`.
+        recusas: list[str] | None = [] if recusa_por_variacao else None
+        kw_recusas = {"recusas": recusas} if recusas is not None else {}
+
         # 1) Try update first — item already in the discount.
         ok_update = False
         try:
             ok_update = await self.update_promotion_price(
-                promo_id, iid, model_id, price
+                promo_id, iid, model_id, price, **kw_recusas
             )
         except Exception as e:  # noqa: BLE001
             logger.debug("shopee_update_discount_item_failed", err=str(e)[:200])
@@ -1783,7 +1793,9 @@ class ShopeeClient:
 
         # 2) Fall back to add — activate the item in this discount.
         try:
-            ok_add = await self.add_discount_item(promo_id, iid, model_id, price)
+            ok_add = await self.add_discount_item(
+                promo_id, iid, model_id, price, **kw_recusas
+            )
         except Exception as e:  # noqa: BLE001
             return SyncResult(
                 status=SyncStatus.FATAL,
@@ -1801,10 +1813,14 @@ class ShopeeClient:
                     "promotion_id": promo_id,
                 },
             )
+        detalhe = f"update+add both failed for item={iid}"
+        if recusas:
+            # M-333: o motivo que a Shopee deu (antes se perdia neste texto).
+            detalhe += " — recusado pela Shopee: " + "; ".join(recusas)
         return SyncResult(
             status=SyncStatus.FATAL,
             error_code="shopee_discount_push_failed",
-            error_detail=f"update+add both failed for item={iid}",
+            error_detail=detalhe[:500],
         )
 
     async def add_discount_item(
@@ -1813,12 +1829,17 @@ class ShopeeClient:
         item_id: int,
         model_id: int,
         price: float,
+        *,
+        recusas: list[str] | None = None,
     ) -> bool:
         """Attach item to the discount (activates the toggle and sets price).
 
         Uses /api/v2/discount/add_discount_item — the SSH spec's "add"
         path that fires when update fails because the item wasn't yet in
         the discount.
+
+        M-333: com `recusas` (uma lista), a variação recusada dentro da
+        resposta 200 também é False, e o motivo entra na lista.
         """
         rounded = round(float(price))
         item_entry: dict[str, Any] = {"item_id": item_id, "purchase_limit": 0}
@@ -1838,7 +1859,9 @@ class ShopeeClient:
         if r.status_code != 200:
             return False
         resp = r.json() or {}
-        return not resp.get("error")
+        if resp.get("error"):
+            return False
+        return not _anotar_recusa(recusas, resp, item_id, model_id)
 
     async def get_model_stock(
         self, item_id: int, model_id: int = 0
@@ -1953,8 +1976,13 @@ class ShopeeClient:
         item_id: int,
         model_id: int,
         price: float,
+        *,
+        recusas: list[str] | None = None,
     ) -> bool:
         """Updates a single item/variation's discount price.
+
+        M-333: com `recusas` (uma lista), a variação recusada dentro da
+        resposta 200 também é False, e o motivo entra na lista.
 
         Three things had to be right for Shopee to accept the call (matches SSH):
           1. Top-level key is `item_list`, not `items`.
@@ -1988,7 +2016,7 @@ class ShopeeClient:
             err = resp.get("error")
             if err and err != "":
                 return False
-            return True
+            return not _anotar_recusa(recusas, resp, item_id, model_id)
         except Exception:  # noqa: BLE001
             return False
 
@@ -2620,3 +2648,63 @@ def _http_error_to_result(e: httpx.HTTPError, qty_before: int | None) -> SyncRes
         error_code=f"shopee_http_{code}",
         error_detail=str(e)[:500],
     )
+
+
+# M-333 (03/12/2026): onde a Shopee põe, dentro da resposta 200 do
+# update_discount_item/add_discount_item, o que recusou (pela documentação v2:
+# `error_list`; aceita também `failure_list`, como no estoque) e o motivo.
+_LISTAS_DE_RECUSA = ("error_list", "failure_list")
+_MOTIVOS_DA_RECUSA = ("fail_message", "fail_error", "failed_reason", "message", "error")
+
+
+def _numero(valor: Any) -> int | None:
+    try:
+        return int(valor)
+    except (TypeError, ValueError):
+        return None
+
+
+def _recusa_da_variacao(resp: dict, item_id: int, model_id: int) -> str | None:
+    """M-333: o motivo de a Shopee ter recusado ESTA variação dentro da resposta
+    200, ou None. Recusa: uma entrada de `error_list`/`failure_list` com o
+    model_id dela, ou sem model_id (o anúncio inteiro) — a de outro anúncio ou de
+    outro modelo não conta; ou `count` 0. Na dúvida (entrada sem item_id),
+    recusada."""
+    corpo = resp.get("response") if isinstance(resp.get("response"), dict) else {}
+    for lista in _LISTAS_DE_RECUSA:
+        for entrada in corpo.get(lista) or []:
+            if not isinstance(entrada, dict):
+                continue
+            item = _numero(entrada.get("item_id"))
+            modelo = _numero(entrada.get("model_id"))
+            if item is not None and item != item_id:
+                continue
+            if modelo and modelo != model_id:
+                continue
+            motivo = next(
+                (
+                    str(entrada[k]).strip()
+                    for k in _MOTIVOS_DA_RECUSA
+                    if str(entrada.get(k) or "").strip()
+                ),
+                "variação recusada",
+            )
+            return motivo[:200]
+    if "count" in corpo and _numero(corpo.get("count")) == 0:
+        return "a Shopee não aplicou o preço (count 0)"
+    return None
+
+
+def _anotar_recusa(
+    recusas: list[str] | None, resp: dict, item_id: int, model_id: int
+) -> bool:
+    """M-333: com `recusas` (o envio por variação pediu), True quando a variação
+    foi recusada dentro do 200 — o motivo entra na lista. Sem a lista: False
+    (como sempre)."""
+    if recusas is None:
+        return False
+    motivo = _recusa_da_variacao(resp, item_id, model_id)
+    if motivo is None:
+        return False
+    recusas.append(motivo)
+    return True

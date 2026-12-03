@@ -318,3 +318,33 @@ async def test_enviar_de_quem_nao_e_adm_sai_sem_os_numeros_da_conta(
     assert r["payload"]["inputs"]["commission"] == "0.1000"
     r = await enviar(cat)
     assert r["payload"]["inputs"]["margem_propria"] is True
+
+
+async def test_m333_envio_por_variacao_sai_sem_kit_para_quem_nao_e_adm(cenario):
+    """M-333 (03/12/2026): no anúncio misto/trava cada anúncio leva `preco_esperado` (o do
+    módulo, sem o kit) e `preco_enviado`. Quem não é ADM recebe os dois; as entradas do
+    cálculo (kit, comissão, margem, frete) continuam só do ADM."""
+    from app.services.pricing.push import payload_para
+
+    envio = {
+        "inputs": {"kit_number": 8, "commission": "0.1400"},
+        "calc": {"commission": "0.1400", "margin": "0.20"},
+        "links": [
+            {"variationId": "1", "success": True, "preco_esperado": 1177, "preco_enviado": 1177},
+            {"variationId": "2", "success": True, "preco_esperado": None, "preco_enviado": 1780},
+            {
+                "variationId": "3",
+                "success": False,
+                "skipped": True,
+                "message": "Vínculo em dúvida: não enviado",
+                "preco_esperado": None,
+                "preco_enviado": None,
+            },
+        ],
+    }
+    vendedor = payload_para(cenario.vendedor, envio)
+    assert set(vendedor) == {"links"}
+    assert vendedor["links"] == envio["links"]
+    for link in vendedor["links"]:
+        assert not {"kit", "kit_number", "commission", "margin", "shipping"} & set(link)
+    assert payload_para(cenario.admin, envio) == envio

@@ -29,7 +29,7 @@ import hashlib
 import hmac
 import json
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterable
 from typing import TYPE_CHECKING, Any
 
 import httpx
@@ -61,6 +61,14 @@ TIKTOK_BASE_URL = "https://open-api.tiktokglobalshop.com"
 TIKTOK_AUTH_BASE = "https://auth.tiktok-shops.com"
 TIKTOK_AUTHORIZE_BASE = "https://services.tiktokshop.com/open/authorize"
 TOKEN_REFRESH_BUFFER_SEC = 300  # refresh if expiring within 5 min
+
+# M-333 (03/12/2026): no anúncio com variações de preços diferentes (misto/trava da Tabela de
+# Preços), a promoção que grava o preço no PRODUTO (nível PRODUCT) levaria o último preço a todas
+# as variações. O envio não manda nada nesse anúncio e diz isto.
+MOTIVO_PROMOCAO_ANUNCIO_INTEIRO = (
+    "Promoção do TikTok no anúncio inteiro: não dá para mandar preço diferente por variação"
+)
+_NIVEL_POR_SKU = "VARIATION"
 
 # TikTok returns `access_token_expire_in` / `refresh_token_expire_in` as an
 # ABSOLUTE epoch timestamp (the instant of expiry), not a relative duration —
@@ -1513,6 +1521,8 @@ class TikTokClient:
         product_id: str,
         sku_id: str,
         price: float,
+        *,
+        exigir_sku: bool = False,
     ) -> SyncResult:
         """Push price to a TikTok listing via its ACTIVE PROMOTION, mirroring
         Shopee.update_price.
@@ -1527,6 +1537,12 @@ class TikTokClient:
         -> FATAL so the user knows to create one. A FLASHSALE promotion is
         surfaced as SKIPPED (its price can't be edited mid-run), matching the
         Shopee flash-sale behaviour. The base price is never written.
+
+        M-333 (03/12/2026): `exigir_sku` (só o vínculo de anúncio misto/trava da
+        Tabela de Preços) — logo antes do PUT, a promoção que vai receber tem de
+        ser de nível VARIATION (preço no SKU) e o vínculo tem de ter o SKU; senão
+        SKIPPED com `MOTIVO_PROMOCAO_ANUNCIO_INTEIRO` e nada é gravado. É a trava
+        contra a promoção mudar entre a leitura do envio e a gravação.
         """
         if price <= 0:
             return SyncResult(
@@ -1582,6 +1598,15 @@ class TikTokClient:
                     "Crie uma Promoção (Fixed Price / Preço Fixo) no painel do "
                     "TikTok antes de tentar empurrar preço."
                 ),
+            )
+        if exigir_sku and (
+            not sku_id
+            or str(activity.get("product_level") or "").upper() != _NIVEL_POR_SKU
+        ):
+            return SyncResult(
+                status=SyncStatus.SKIPPED,
+                error_code=MOTIVO_PROMOCAO_ANUNCIO_INTEIRO,
+                error_detail=f"{MOTIVO_PROMOCAO_ANUNCIO_INTEIRO}: não enviado",
             )
 
         try:
@@ -1842,6 +1867,72 @@ class TikTokClient:
             activity_id = str(resumo.get("id") or resumo.get("activity_id") or "")
             detalhe = await _detalhe(activity_id) if activity_id else None
             saida.append((resumo, detalhe))
+        return saida
+
+    async def promocao_por_sku(self, product_ids: Iterable[str]) -> dict[str, str | None]:
+        """M-333 (03/12/2026), SÓ LEITURA: antes de gravar preços diferentes nas
+        variações de um produto (anúncio misto/trava da Tabela de Preços), a
+        promoção que vai receber o preço grava por SKU? Para cada produto: None =
+        sim (ou o envio já não grava: Oferta Relâmpago pula, nenhuma/várias
+        Preço Fixo na loja dão erro por vínculo, como hoje); senão o porquê de
+        não mandar nada nele.
+
+        A mesma leitura (e o mesmo cache) do envio (`promocoes_em_andamento`) e
+        a mesma régua de tipo (`_find_product_activity`, "FIXED_PRICE" exato):
+          - produto em mais de uma promoção em andamento → não;
+          - numa só: Preço Fixo de nível VARIATION → sim; Oferta Relâmpago →
+            sim (o envio pula); nível PRODUCT, vazio ou outro tipo → não;
+          - em nenhuma: o envio entra na ÚNICA Preço Fixo da loja — o nível dela
+            decide;
+          - a busca que falha ou o detalhe de qualquer promoção não lido → não
+            (nível não lido)."""
+        ids = list(dict.fromkeys(str(p or "").strip() for p in product_ids))
+        try:
+            promocoes = await self.promocoes_em_andamento()
+        except Exception as e:  # noqa: BLE001 — sem a leitura, nada vai
+            return dict.fromkeys(ids, f"promoções não lidas: {str(e)[:120]}")
+        if any(detalhe is None for _resumo, detalhe in promocoes):
+            return dict.fromkeys(ids, "detalhe de promoção não lido")
+
+        def _nivel(detalhe: dict) -> str:
+            return str(detalhe.get("product_level") or "").upper()
+
+        fixas = [
+            (r, d) for r, d in promocoes if (r.get("activity_type") or "") == "FIXED_PRICE"
+        ]
+        saida: dict[str, str | None] = {}
+        for pid in ids:
+            nas = [
+                (r, d)
+                for r, d in promocoes
+                if any(
+                    isinstance(p, dict) and str(p.get("id") or "") == pid
+                    for p in (d or {}).get("products") or []
+                )
+            ]
+            if not pid:
+                saida[pid] = "produto sem id"
+            elif len(nas) > 1:
+                saida[pid] = "mais de uma promoção ativa no produto"
+            elif nas:
+                resumo, detalhe = nas[0]
+                tipo = resumo.get("activity_type") or ""
+                if tipo == "FLASHSALE" or (
+                    tipo == "FIXED_PRICE" and _nivel(detalhe) == _NIVEL_POR_SKU
+                ):
+                    saida[pid] = None
+                else:
+                    nivel = _nivel(detalhe) or "vazio"
+                    saida[pid] = f"promoção {tipo or 'sem tipo'} de nível {nivel}"
+            elif len(fixas) == 1:
+                nivel = _nivel(fixas[0][1] or {})
+                saida[pid] = (
+                    None
+                    if nivel == _NIVEL_POR_SKU
+                    else f"a Preço Fixo da loja é de nível {nivel or 'vazio'}"
+                )
+            else:
+                saida[pid] = None
         return saida
 
     # ---------------------------------------------------------------- product search

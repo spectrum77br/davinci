@@ -343,3 +343,184 @@ async def test_expired_creds_forces_refresh_and_retries() -> None:
     assert resp["code"] == 0
     assert client.access_token == "fresh"
     assert persisted.get("access_token") == "fresh"
+
+
+# ================================================================ M-333 (03/12/2026)
+#
+# Envio por variação (anúncio misto/trava da Tabela de Preços): antes de gravar, o envio lê o
+# nível da promoção (`promocao_por_sku`, SÓ LEITURA) e só manda preços diferentes no produto
+# cuja promoção grava por SKU (VARIATION). Na gravação, `exigir_sku` confere de novo logo antes
+# do PUT: fora do VARIATION, ou sem o SKU, nada é gravado (SKIPPED com o motivo).
+
+from app.services.marketplaces.tiktok import MOTIVO_PROMOCAO_ANUNCIO_INTEIRO  # noqa: E402
+
+SKU2 = "S300"
+
+
+def _promo(aid: str, tipo: str, nivel: str, produtos: list[dict]) -> tuple[dict, dict]:
+    return (
+        {"id": aid, "activity_type": tipo},
+        {"activity_id": aid, "product_level": nivel, "products": produtos},
+    )
+
+
+def _rotas(router, promocoes: list[tuple[dict, dict | None]]) -> None:
+    router.post("/promotion/202309/activities/search").mock(
+        return_value=httpx.Response(200, json=_search_body([r for r, _d in promocoes]))
+    )
+    for resumo, detalhe in promocoes:
+        corpo = (
+            _activity_body(detalhe)
+            if detalhe is not None
+            else {"code": 17000001, "message": "no permission"}
+        )
+        router.get(f"/promotion/202309/activities/{resumo['id']}").mock(
+            return_value=httpx.Response(200, json=corpo)
+        )
+
+
+def _no_produto(*skus: str) -> list[dict]:
+    return [{"id": PROD, "skus": [{"id": s} for s in skus]}]
+
+
+@pytest.mark.asyncio
+async def test_m333_variation_dois_skus_do_mesmo_produto_com_precos_diferentes() -> None:
+    client = TikTokClient(_creds())
+    with respx.mock(base_url=TIKTOK_BASE_URL) as router:
+        _rotas(router, [_promo("A1", "FIXED_PRICE", "VARIATION", _no_produto(SKU, SKU2))])
+        put_route = router.put("/promotion/202309/activities/A1/products").mock(
+            return_value=httpx.Response(200, json={"code": 0, "data": {"activity_id": "A1"}})
+        )
+        assert await client.promocao_por_sku([PROD]) == {PROD: None}
+        um = await client.update_discount_price(PROD, SKU, 1177.0, exigir_sku=True)
+        corpo_um = put_route.calls.last.request.content
+        oito = await client.update_discount_price(PROD, SKU2, 1780.0, exigir_sku=True)
+        corpo_oito = put_route.calls.last.request.content
+
+    assert (um.status, oito.status) == (SyncStatus.OK, SyncStatus.OK)
+    assert put_route.call_count == 2
+    assert b'"id":"S200","activity_price_amount":"1177.00"' in corpo_um
+    assert b'"id":"S300","activity_price_amount":"1780.00"' in corpo_oito
+
+
+@pytest.mark.asyncio
+async def test_m333_product_nao_grava_nada() -> None:
+    client = TikTokClient(_creds())
+    with respx.mock(base_url=TIKTOK_BASE_URL, assert_all_called=False) as router:
+        _rotas(router, [_promo("A2", "FIXED_PRICE", "PRODUCT", [{"id": PROD}])])
+        put_route = router.put("/promotion/202309/activities/A2/products")
+        niveis = await client.promocao_por_sku([PROD])
+        result = await client.update_discount_price(PROD, SKU, 1177.0, exigir_sku=True)
+
+    assert niveis == {PROD: "promoção FIXED_PRICE de nível PRODUCT"}
+    assert (result.status, result.error_code, result.error_detail) == (
+        SyncStatus.SKIPPED,
+        MOTIVO_PROMOCAO_ANUNCIO_INTEIRO,
+        f"{MOTIVO_PROMOCAO_ANUNCIO_INTEIRO}: não enviado",
+    )
+    assert not put_route.called
+
+
+@pytest.mark.asyncio
+async def test_m333_nivel_vazio_conta_como_anuncio_inteiro() -> None:
+    """Sem `product_level` a gravação cairia no ramo PRODUCT: não grava."""
+    client = TikTokClient(_creds())
+    with respx.mock(base_url=TIKTOK_BASE_URL, assert_all_called=False) as router:
+        _rotas(router, [_promo("A2", "FIXED_PRICE", "", [{"id": PROD}])])
+        put_route = router.put("/promotion/202309/activities/A2/products")
+        assert (await client.promocao_por_sku([PROD]))[PROD] is not None
+        result = await client.update_discount_price(PROD, SKU, 1177.0, exigir_sku=True)
+    assert result.status == SyncStatus.SKIPPED
+    assert not put_route.called
+
+
+@pytest.mark.asyncio
+async def test_m333_duas_promocoes_no_produto() -> None:
+    client = TikTokClient(_creds())
+    with respx.mock(base_url=TIKTOK_BASE_URL, assert_all_called=False) as router:
+        _rotas(
+            router,
+            [
+                _promo("A1", "FIXED_PRICE", "VARIATION", _no_produto(SKU)),
+                _promo("F1", "FLASHSALE", "VARIATION", _no_produto(SKU2)),
+            ],
+        )
+        niveis = await client.promocao_por_sku([PROD, "OUTRO"])
+    assert niveis == {PROD: "mais de uma promoção ativa no produto", "OUTRO": None}
+
+
+@pytest.mark.asyncio
+async def test_m333_sem_promocao_no_produto_vale_a_preco_fixo_da_loja() -> None:
+    """Fora de promoção, o envio entra na ÚNICA Preço Fixo da loja: o nível dela decide.
+    Nenhuma (ou várias): o envio já não grava (erro por vínculo, como hoje)."""
+    for nivel, esperado in (
+        ("PRODUCT", "a Preço Fixo da loja é de nível PRODUCT"),
+        ("VARIATION", None),
+    ):
+        client = TikTokClient(_creds())
+        with respx.mock(base_url=TIKTOK_BASE_URL, assert_all_called=False) as router:
+            _rotas(router, [_promo("A9", "FIXED_PRICE", nivel, [])])
+            put_route = router.put("/promotion/202309/activities/A9/products").mock(
+                return_value=httpx.Response(200, json={"code": 0, "data": {}})
+            )
+            assert await client.promocao_por_sku([PROD]) == {PROD: esperado}
+            result = await client.update_discount_price(PROD, SKU, 100.0, exigir_sku=True)
+        assert put_route.called is (esperado is None), nivel
+        assert result.status == (SyncStatus.OK if esperado is None else SyncStatus.SKIPPED)
+
+    client = TikTokClient(_creds())
+    with respx.mock(base_url=TIKTOK_BASE_URL, assert_all_called=False) as router:
+        _rotas(router, [])
+        assert await client.promocao_por_sku([PROD]) == {PROD: None}
+        result = await client.update_discount_price(PROD, SKU, 100.0, exigir_sku=True)
+    assert (result.status, result.error_code) == (SyncStatus.FATAL, "tiktok_no_active_activity")
+
+
+@pytest.mark.asyncio
+async def test_m333_nivel_nao_lido() -> None:
+    client = TikTokClient(_creds())
+    with respx.mock(base_url=TIKTOK_BASE_URL, assert_all_called=False) as router:
+        _rotas(
+            router,
+            [
+                _promo("A1", "FIXED_PRICE", "VARIATION", _no_produto(SKU)),
+                ({"id": "A7", "activity_type": "DIRECT_DISCOUNT"}, None),
+            ],
+        )
+        assert await client.promocao_por_sku([PROD]) == {PROD: "detalhe de promoção não lido"}
+
+    client = TikTokClient(_creds())
+    with respx.mock(base_url=TIKTOK_BASE_URL, assert_all_called=False) as router:
+        router.post("/promotion/202309/activities/search").mock(
+            return_value=httpx.Response(200, json={"code": 36009004, "message": "busy"})
+        )
+        (porque,) = (await client.promocao_por_sku([PROD])).values()
+    assert porque.startswith("promoções não lidas")
+
+
+@pytest.mark.asyncio
+async def test_m333_sem_sku_nao_grava() -> None:
+    client = TikTokClient(_creds())
+    with respx.mock(base_url=TIKTOK_BASE_URL, assert_all_called=False) as router:
+        _rotas(router, [_promo("A1", "FIXED_PRICE", "VARIATION", _no_produto(SKU))])
+        put_route = router.put("/promotion/202309/activities/A1/products")
+        result = await client.update_discount_price(PROD, "", 1177.0, exigir_sku=True)
+    assert (result.status, result.error_code) == (
+        SyncStatus.SKIPPED,
+        MOTIVO_PROMOCAO_ANUNCIO_INTEIRO,
+    )
+    assert not put_route.called
+
+
+@pytest.mark.asyncio
+async def test_m333_sem_exigir_sku_o_product_continua_como_hoje() -> None:
+    """O anúncio comum (sem `exigir_sku`) segue gravando no produto, como antes."""
+    client = TikTokClient(_creds())
+    with respx.mock(base_url=TIKTOK_BASE_URL) as router:
+        _rotas(router, [_promo("A2", "FIXED_PRICE", "PRODUCT", [{"id": PROD}])])
+        put_route = router.put("/promotion/202309/activities/A2/products").mock(
+            return_value=httpx.Response(200, json={"code": 0, "data": {}})
+        )
+        result = await client.update_discount_price(PROD, "", 150.0)
+    assert result.status == SyncStatus.OK
+    assert b'"skus":[]' in put_route.calls.last.request.content

@@ -68,8 +68,9 @@ lido na hora, em cópia — nunca gravado; `conferencia.com_estoque_do_produto`)
 M-331 (03/12/2026): na célula Shopee/TikTok de kit 1 a 8 do Celular com algum anúncio MISTO
 (kits diferentes da linha no mesmo anúncio) ou TRAVA (`services/pricing/preco_variacao.py`), o
 GET e a célula devolvem, em cópia e com os custos de agora (nada gravado), `envio_por_variacao`
-false e, em cada item, `preco_esperado` (inteiro; null = o da célula), `sem_projecao` (o motivo de
-não enviar, ou null) e `variacao_nome`; `kit` só para o administrador (M-10) e só no misto.
+(true desde a M-333: o Enviar já manda o preço de cada variação) e, em cada item,
+`preco_esperado` (inteiro; null = o da célula), `sem_projecao` (o motivo de não enviar, ou null) e
+`variacao_nome`; `kit` só para o administrador (M-10) e só no misto.
 `variacoes_sem_vinculo`: as variações desses anúncios que estão na loja sem vínculo ("Vínculo em
 dúvida", sem preço) — fora da lista `anuncios`, para o cartão vermelho de hoje não mudar. Nas
 outras células as chaves nem aparecem. Nunca custo, comissão, margem ou frete.
@@ -153,8 +154,9 @@ class ConferenciaCelulaOut(BaseModel):
     conferido_em: datetime
     anuncios: list[dict[str, Any]]
     job_id: UUID | None = None
-    # M-331 (03/12/2026): só na célula com anúncio misto ou trava (False; o pedido do envio
-    # põe True). Nas outras a chave nem aparece — o JSON delas fica igual ao de antes.
+    # M-331 (03/12/2026): só na célula com anúncio misto ou trava. M-333 (03/12/2026): True — o
+    # Enviar manda o preço de cada variação. Nas outras a chave nem aparece — o JSON delas fica
+    # igual ao de antes.
     envio_por_variacao: bool | None = Field(default=None, exclude_if=_nulo)
     # M-331: as variações dos anúncios misto/trava que estão na loja sem vínculo (os itens com
     # as chaves de sempre vazias, "Vínculo em dúvida" e sem preço). Mesma regra da chave acima.
@@ -486,8 +488,9 @@ async def _com_preco_por_variacao(
     admin: bool,
 ) -> None:
     """M-331: a célula com anúncio misto ou trava ganha, em cópia (nada é gravado),
-    `envio_por_variacao` false, os campos de cada item e as variações sem vínculo. Erro na
-    leitura ou lista de tags vazia: a célula como hoje (o serviço registra no log)."""
+    `envio_por_variacao` (true desde a M-333), os campos de cada item e as variações sem
+    vínculo. Erro na leitura ou lista de tags vazia: a célula como hoje (o serviço registra no
+    log)."""
     if not celulas:
         return
     acrescimos = await preco_variacao.acrescimos_da_conferencia(
@@ -499,7 +502,8 @@ async def _com_preco_por_variacao(
     for celula, acrescimo in zip(celulas, acrescimos, strict=True):
         if acrescimo is None:
             continue
-        celula.envio_por_variacao = False
+        # M-333 (03/12/2026): o envio manda o preço de cada variação (`push.push_one`).
+        celula.envio_por_variacao = True
         celula.anuncios = acrescimo.anuncios
         celula.variacoes_sem_vinculo = acrescimo.variacoes_sem_vinculo
 

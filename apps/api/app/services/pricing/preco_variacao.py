@@ -36,6 +36,21 @@ funções puras (o envio vai usá-las depois); `acrescimos_da_conferencia` lê o
    (`copia_da_conta`; mudar `account.kit_number` gravaria) no kit dele, com a linha, o ajuste e o
    tipo do /grid (`preco_do_kit`), ou "Sem preço projetado". Trava: o kit da conta como hoje; as
    outras variações, o motivo delas ou "Sem preço projetado".
+
+M-333 (03/12/2026) — o envio por variação: `plano_do_envio` recebe a conta, a linha, o ajuste e o
+tipo que o envio (`push.push_one`) já usa e os vínculos que o resolvedor deu à célula, e diz o
+preço de cada vínculo (`PlanoDoEnvio`): anúncio comum, o da célula; misto ou trava, com motivo
+nada, com `preco_esperado` esse, sem os dois o da célula só se o kit é o da conta. Antes de gravar,
+o envio lê na loja o SKU (e o nome) de cada variação e devolve aqui (`PlanoDoEnvio.conferir_na
+_loja`): vazio, não lido ou de outra linha/kit = "Vínculo em dúvida". Erro ou lista de tags vazia:
+nada vai ("Preço não calculado"). No TikTok, o anúncio comum desta linha que é misto ou trava para
+OUTRA linha do Celular também é marcado (a promoção no anúncio inteiro gravaria por cima dele).
+
+M-334 (03/12/2026), por cima da M-333: variações com o mesmo SKU são do mesmo kit (regra normal,
+não é dúvida); "dois vínculos de kits diferentes" é só na MESMA variação. No misto e na trava, o
+vínculo com SKU sem "+" numa variação cujo nome tem "+" ou "acess" (sem caixa) fica "Vínculo em
+dúvida" (`duvida_pelo_nome`): o nome de listing_variations; vazio, o que o envio lê na loja; sem
+os dois, o SKU.
 """
 
 from __future__ import annotations
@@ -43,6 +58,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass, field
+from decimal import Decimal
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
@@ -60,6 +76,7 @@ from app.models import (
     ListingVariation,
     PricingAccount,
     PricingOverride,
+    PricingPlatform,
     PricingProduct,
     Product,
     ProductLink,
@@ -87,6 +104,8 @@ TRAVA = "trava"
 MOTIVO_ACESSORIOS = "Acessórios não reconhecidos"
 MOTIVO_DUVIDA = "Vínculo em dúvida"
 MOTIVO_SEM_PROJECAO = "Sem preço projetado"
+# M-333 (03/12/2026): erro no módulo ou lista de tags vazia — nada vai na célula.
+MOTIVO_NAO_CALCULADO = "Preço não calculado"
 
 # As peças depois da 1ª de cada kit, em qualquer ordem (o kit 1 também é a linha sozinha, sem
 # "+"). Fora daqui: "Acessórios não reconhecidos".
@@ -113,6 +132,11 @@ SKU_CURINGA = "xx1"
 _SEM_VARIACAO = frozenset({"", "0"})
 
 PLATAFORMAS = frozenset({IntegrationPlatform.SHOPEE, IntegrationPlatform.TIKTOK})
+# M-333: as mesmas, na plataforma da conta (a do envio sabe antes de ler a integração).
+_PLATAFORMAS_DA_CONTA = frozenset({PricingPlatform.SHOPEE, PricingPlatform.TIKTOK})
+
+# M-334: o nome da variação que diz "com acessório" (sem caixa).
+_NOME_COM_ACESSORIO = ("+", "acess")
 
 # D3: "KIT 08" = "Kit 8" (sem caixa, número inteiro).
 _NOME_DO_KIT = re.compile(r"kit\s*0*(\d+)")
@@ -241,6 +265,10 @@ class Variacao:
     # Depois de `analisar_anuncio`: o preço (None = o da célula) e o motivo de não enviar.
     preco: int | None = None
     sem_projecao: str | None = None
+    # M-334 (03/12/2026): o nome SÓ de listing_variations (o `nome` cai no SKU) e se algum SKU
+    # de vínculo da variação não tem "+" — a regra do nome (`duvida_pelo_nome`).
+    nome_loja: str | None = None
+    sku_sem_mais: bool = False
 
 
 def _restos(regra: RegraDaLinha, lidos: Iterable[KitLido], skus_loja: Iterable[str]) -> frozenset:
@@ -299,7 +327,20 @@ def _com_vinculo(
         morta=all(v.morto for v in vinculos),
         nome=_nome(loja.variacao_nome if loja else None, *(v.sku for v in vinculos)),
         restos=_restos(regra, lidos, skus_loja),
+        nome_loja=_nome(loja.variacao_nome if loja else None),
+        sku_sem_mais=any((sku := norm_sku(v.sku)) and "+" not in sku for v in vinculos),
     )
+
+
+def duvida_pelo_nome(v: Variacao, nome: str | None) -> bool:
+    """M-334 (03/12/2026): o vínculo com SKU sem "+" numa variação cujo nome tem "+" ou "acess"
+    (sem caixa) — "Preto + Acessorios" ligada ao dg101.pi — é "Vínculo em dúvida". `nome`: o de
+    listing_variations; vazio, o lido na loja pelo envio; sem os dois, vale o SKU (que, sem "+",
+    não segura nada)."""
+    if not v.com_vinculo or not v.sku_sem_mais:
+        return False
+    texto = (_nome(nome) or "").casefold()
+    return any(marca in texto for marca in _NOME_COM_ACESSORIO)
 
 
 def variacoes_do_anuncio(
@@ -490,12 +531,16 @@ def analisar_anuncio(
     precos: Callable[[int], PrecoDoKit],
 ) -> Anuncio:
     """Comum, misto ou trava, com o preço e o motivo de cada variação. `precos(kit)` =
-    `preco_do_kit` da célula (só é chamado no misto)."""
+    `preco_do_kit` da célula (só é chamado no misto). M-334: no misto e na trava, a regra do nome
+    com o nome de listing_variations (`duvida_pelo_nome`; o envio aplica de novo com o nome lido
+    na loja quando este é vazio) — depois da situação, que não muda por ela."""
     variacoes = variacoes_do_anuncio(vinculos, da_loja, regra)
     situacao = situacao_do_anuncio(variacoes)
     for v in variacoes:
         p = _preco_da_variacao(situacao, v, conta_kit, precos)
         v.preco, v.sem_projecao = p.preco, p.motivo
+        if situacao != COMUM and v.sem_projecao is None and duvida_pelo_nome(v, v.nome_loja):
+            v.preco, v.sem_projecao = None, MOTIVO_DUVIDA
     return Anuncio(external_id, situacao, variacoes)
 
 
@@ -577,14 +622,24 @@ async def acrescimos_da_conferencia(
         for alvo in alvos:
             saida[alvo.indice] = _acrescimo(alvo, celulas[alvo.indice][1], lido, admin=admin)
         return saida
+    except SemTagsDeEnvio:
+        # O `_ler` já registrou "preco_variacao_sem_tags".
+        return nada
     except Exception as e:  # noqa: BLE001 — sem o acréscimo, a rota responde como hoje
         logger.warning("preco_variacao_falhou", erro=f"{type(e).__name__}: {e}"[:300])
         return nada
 
 
+class SemTagsDeEnvio(Exception):  # noqa: N818 — o nome diz o caso, como o log
+    """A lista "Tag de envio" está vazia: o kit de nenhum SKU sai certo (dg101.pi ≠ dg101). M-333:
+    separa este caso do "não se aplica" — a leitura responde como hoje; o envio não manda nada."""
+
+
 async def _ler(
     session: AsyncSession, celulas: Sequence[tuple[UUID, UUID, Sequence[Any] | None]]
 ) -> tuple[list[_Alvo], _Lido | None]:
+    """(alvos, o que foi lido). Nenhum alvo (`[], None`) = não se aplica: fora do Celular, outra
+    plataforma, outro canal ou kit. A lista de tags vazia levanta `SemTagsDeEnvio`."""
     # Os mesmos índices do /grid (import tardio, como o `montar_celulas`).
     from app.routers.pricing import _segment_index
 
@@ -605,13 +660,9 @@ async def _ler(
     alvos: list[_Alvo] = []
     for indice, (conta_id, _linha_id, itens) in enumerate(celulas):
         conta, plataforma = contas.get(conta_id, (None, None))
-        if (
-            conta is None
-            or plataforma not in PLATAFORMAS
-            or conta.segment_id != raiz
-            or (conta.canal or CANAL_KIT) != CANAL_KIT
-            or int(conta.kit_number or 0) not in MAPA_KITS
-        ):
+        if conta is None or plataforma not in PLATAFORMAS or conta.segment_id != raiz:
+            continue
+        if (conta.canal or CANAL_KIT) != CANAL_KIT or int(conta.kit_number or 0) not in MAPA_KITS:
             continue
         lista = list(itens or [])
         anuncios = list(
@@ -654,7 +705,7 @@ async def _ler(
     if not tags:
         # Sem a lista "Tag de envio" o kit de nenhum SKU sai certo (dg101.pi ≠ dg101).
         logger.warning("preco_variacao_sem_tags")
-        return [], None
+        raise SemTagsDeEnvio
     cadastros = (
         await session.execute(
             select(ProdutoCadastro.nome, ProdutoCadastro.estrutura)
@@ -732,28 +783,38 @@ async def _ler(
     )
 
 
-def _acrescimo(alvo: _Alvo, linha_id: UUID, lido: _Lido, *, admin: bool) -> Acrescimo | None:
+def _linha_do_celular(lido: _Lido, linha_id: UUID) -> tuple[PricingProduct, int] | None:
+    """A linha (e o tipo dela) quando é do Celular; senão None (não se aplica)."""
     linha = lido.linhas.get(linha_id)
     par = lido.leaves_by_id.get(linha.segment_id) if linha is not None else None
     if linha is None or par is None or par[0] != DEPARTAMENTO_CELULAR:
         return None
+    return linha, par[1]
+
+
+def _regra_de(lido: _Lido, linha: PricingProduct) -> RegraDaLinha:
+    return RegraDaLinha.de(linha.sku, lido.tags, lido.outras.outras(DEPARTAMENTO_CELULAR, linha.id))
+
+
+def _analises(
+    alvo: _Alvo, linha: PricingProduct, lido: _Lido, *, ajuste: Any, tipo: int | None
+) -> tuple[RegraDaLinha, dict[str, Anuncio]]:
+    """A regra da linha e a análise de cada anúncio do alvo, com o ajuste e o tipo dados (a
+    leitura: os do /grid; o envio, M-333: os que o push usa no `calculate`)."""
     conta = alvo.conta
     conta_kit = int(conta.kit_number)
-    regra = RegraDaLinha.de(
-        linha.sku, lido.tags, lido.outras.outras(DEPARTAMENTO_CELULAR, linha.id)
-    )
-    ajuste = lido.ajustes.get((conta.id, linha.id))
+    regra = _regra_de(lido, linha)
     feitos: dict[int, PrecoDoKit] = {}
 
     def precos(kit: int) -> PrecoDoKit:
         if kit not in feitos:
             feitos[kit] = preco_do_kit(
-                conta, linha, ajuste, par[1], kit, fora_do_mapa=lido.fora_do_mapa
+                conta, linha, ajuste, tipo, kit, fora_do_mapa=lido.fora_do_mapa
             )
         return feitos[kit]
 
     integ = conta.integration_id
-    analises = {
+    return regra, {
         ext: analisar_anuncio(
             ext,
             lido.vinculos.get((integ, ext), ()),
@@ -764,6 +825,16 @@ def _acrescimo(alvo: _Alvo, linha_id: UUID, lido: _Lido, *, admin: bool) -> Acre
         )
         for ext in alvo.anuncios
     }
+
+
+def _acrescimo(alvo: _Alvo, linha_id: UUID, lido: _Lido, *, admin: bool) -> Acrescimo | None:
+    achada = _linha_do_celular(lido, linha_id)
+    if achada is None:
+        return None
+    linha, tipo = achada
+    _regra, analises = _analises(
+        alvo, linha, lido, ajuste=lido.ajustes.get((alvo.conta.id, linha.id)), tipo=tipo
+    )
     if all(a.situacao == COMUM for a in analises.values()):
         return None
 
@@ -817,3 +888,239 @@ def _acrescimo(alvo: _Alvo, linha_id: UUID, lido: _Lido, *, admin: bool) -> Acre
 
 def _nome_de(v: Variacao | None) -> str | None:
     return v.nome if v is not None else None
+
+
+# ------------------------------------------------------------ o envio (M-333)
+
+
+def conta_candidata(conta: Any, departamento: str | None) -> bool:
+    """M-333 (03/12/2026): a conta pode ter envio por variação? Celular (`departamento` = a raiz
+    do segmento da própria conta), canal de kit, kit 1 a 8 e Shopee ou TikTok na conta — o envio
+    pergunta ANTES de ler a integração (a idempotência dessas vai para depois do módulo). Quem
+    decide de vez é o `plano_do_envio` (integração).
+
+    Revisão M-333 (03/12/2026): o Celular entra AQUI — o `kit_number` tem padrão 1, e sem ele
+    toda conta Shopee/TikTok de kit da Mala ou do Eletro virava candidata e a chave dela saía do
+    lugar de sempre (fora do item 1, idêntica a hoje)."""
+    return (
+        (departamento or "").strip().lower() == DEPARTAMENTO_CELULAR
+        and (conta.canal or CANAL_KIT) == CANAL_KIT
+        and int(conta.kit_number or 0) in MAPA_KITS
+        and conta.platform in _PLATAFORMAS_DA_CONTA
+    )
+
+
+def _vai(preco: Any) -> bool:
+    return preco is not None and preco > 0
+
+
+@dataclass(slots=True)
+class PlanoDoEnvio:
+    """M-333 (03/12/2026): o preço de cada vínculo da célula (chave = `ProductLink.id`).
+
+    `precos`: o da célula (anúncio comum; no misto/trava, a variação do kit da conta sem preço
+    projetado) ou o projetado (inteiro > 0); None = não vai, com o motivo em `motivos`.
+    `esperados`: só os vínculos de anúncio misto ou trava → o `preco_esperado` (None = o da
+    célula). `alvos`: os preços de antes da leitura da loja (entram na chave de idempotência).
+    `tiktok`: os anúncios do TikTok cujo nível da promoção o envio lê antes de gravar (misto ou
+    trava desta linha; comum desta e misto ou trava de outra linha do Celular). `erro`: o módulo
+    falhou ou a lista de tags está vazia — nada vai ("Preço não calculado")."""
+
+    precos: dict[UUID, Any]
+    motivos: dict[UUID, str]
+    esperados: dict[UUID, int | None] = field(default_factory=dict)
+    alvos: dict[UUID, Any] = field(default_factory=dict)
+    tiktok: set[str] = field(default_factory=set)
+    regra: RegraDaLinha | None = None
+    variacoes_dos_links: dict[UUID, Variacao] = field(default_factory=dict)
+    anuncio_dos_links: dict[UUID, str] = field(default_factory=dict)
+    erro: bool = False
+
+    @classmethod
+    def nao_calculado(cls, links: Iterable[Any]) -> PlanoDoEnvio:
+        ids = [lk.id for lk in links]
+        return cls(
+            precos=dict.fromkeys(ids),
+            motivos=dict.fromkeys(ids, MOTIVO_NAO_CALCULADO),
+            erro=True,
+        )
+
+    def por_variacao(self, link_id: UUID) -> bool:
+        """O vínculo é de anúncio misto ou trava (ganha preco_esperado/preco_enviado)."""
+        return link_id in self.esperados
+
+    def vai(self, link_id: UUID) -> bool:
+        return _vai(self.precos.get(link_id))
+
+    def algum_vai(self) -> bool:
+        return any(_vai(p) for p in self.precos.values())
+
+    def segurar(self, link_id: UUID, motivo: str) -> None:
+        """O vínculo não vai (o primeiro motivo fica)."""
+        if self.vai(link_id):
+            self.precos[link_id] = None
+            self.motivos[link_id] = motivo
+
+    def segurar_anuncio(self, anuncio: str, motivo: str) -> None:
+        for link_id, ext in self.anuncio_dos_links.items():
+            if ext == anuncio:
+                self.segurar(link_id, motivo)
+
+    def envio_por_sku(self) -> set[UUID]:
+        """Os vínculos cujo preço tem de ir só na variação: os de anúncio misto/trava e, no
+        TikTok, os dos anúncios marcados (`tiktok`)."""
+        return {
+            link_id
+            for link_id, ext in self.anuncio_dos_links.items()
+            if self.por_variacao(link_id) or ext in self.tiktok
+        }
+
+    def a_conferir(self) -> dict[str, list[UUID]]:
+        """Anúncio (normalizado) → os vínculos misto/trava que ainda vão: o SKU e o nome deles
+        o envio lê na loja antes de gravar."""
+        saida: dict[str, list[UUID]] = {}
+        for link_id, ext in self.anuncio_dos_links.items():
+            if self.por_variacao(link_id) and self.vai(link_id):
+                saida.setdefault(ext, []).append(link_id)
+        return saida
+
+    def conferir_na_loja(
+        self, link_id: UUID, *, lido: bool, sku_loja: str | None, nome_loja: str | None
+    ) -> None:
+        """O SKU (e o nome) que a loja tem AGORA na variação do vínculo misto/trava: não lido,
+        vazio ou de outra linha/kit (o curinga "xx1" também) = "Vínculo em dúvida"; com o nome
+        de listing_variations vazio, a regra do nome (M-334) com o nome lido."""
+        v = self.variacoes_dos_links.get(link_id)
+        if v is None or self.regra is None or not self.por_variacao(link_id):
+            return
+        sku = norm_sku(sku_loja)
+        if (
+            not lido
+            or not sku
+            or v.kit is None
+            or _loja_de_outra_linha_ou_kit(sku, v.kit, self.regra)
+        ):
+            self.segurar(link_id, MOTIVO_DUVIDA)
+        elif not v.nome_loja and duvida_pelo_nome(v, nome_loja):
+            self.segurar(link_id, MOTIVO_DUVIDA)
+
+
+def _preco_do_vinculo(
+    v: Variacao | None, conta_kit: int, preco_celula: Any
+) -> tuple[Any, str | None]:
+    """Misto ou trava, por variação: com motivo nada; com preço projetado (inteiro > 0) esse;
+    sem os dois o da célula, só se o kit é o da conta; senão nada. A variação que o módulo não
+    achou (chave diferente da do resolvedor) é dúvida."""
+    if v is None:
+        return None, MOTIVO_DUVIDA
+    if v.sem_projecao:
+        return None, v.sem_projecao
+    if v.preco is not None:
+        return (v.preco, None) if v.preco > 0 else (None, MOTIVO_SEM_PROJECAO)
+    if v.kit is not None and v.kit == conta_kit:
+        return preco_celula, None
+    return None, MOTIVO_SEM_PROJECAO
+
+
+def _protegidos(
+    alvo: _Alvo, linha: PricingProduct, lido: _Lido, analises: dict[str, Anuncio]
+) -> set[str]:
+    """TikTok: os anúncios comuns desta linha que são misto ou trava para OUTRA linha do Celular
+    (a promoção no anúncio inteiro gravaria o preço desta célula por cima das variações dela)."""
+    comuns = [ext for ext, a in analises.items() if a.situacao == COMUM]
+    if not comuns:
+        return set()
+    regras = [
+        _regra_de(lido, p)
+        for p in lido.linhas.values()
+        if p.id != linha.id and p.sku and _linha_do_celular(lido, p.id) is not None
+    ]
+    integ = alvo.conta.integration_id
+    saida: set[str] = set()
+    for ext in comuns:
+        vinculos = lido.vinculos.get((integ, ext), ())
+        da_loja = lido.da_loja.get((integ, ext), ())
+        if any(
+            situacao_do_anuncio(variacoes_do_anuncio(vinculos, da_loja, regra)) != COMUM
+            for regra in regras
+        ):
+            saida.add(ext)
+    return saida
+
+
+def _plano(
+    alvo: _Alvo,
+    linha: PricingProduct,
+    lido: _Lido,
+    *,
+    ajuste: Any,
+    tipo: int | None,
+    links: Sequence[Any],
+    preco_celula: Decimal,
+) -> PlanoDoEnvio | None:
+    regra, analises = _analises(alvo, linha, lido, ajuste=ajuste, tipo=tipo)
+    tiktok = alvo.plataforma == IntegrationPlatform.TIKTOK
+    protegidos = _protegidos(alvo, linha, lido, analises) if tiktok else set()
+    if not protegidos and all(a.situacao == COMUM for a in analises.values()):
+        return None
+    conta_kit = int(alvo.conta.kit_number)
+    plano = PlanoDoEnvio(precos={}, motivos={}, regra=regra, tiktok=set(protegidos))
+    for lk in links:
+        ch = chave(alvo.plataforma, lk.external_id, lk.variation_id)
+        plano.anuncio_dos_links[lk.id] = ch[0]
+        anuncio = analises.get(ch[0])
+        if anuncio is None or anuncio.situacao == COMUM:
+            plano.precos[lk.id] = preco_celula
+            continue
+        if tiktok:
+            plano.tiktok.add(ch[0])
+        v = anuncio.variacao(ch)
+        plano.esperados[lk.id] = v.preco if v is not None else None
+        if v is not None:
+            plano.variacoes_dos_links[lk.id] = v
+        preco, motivo = _preco_do_vinculo(v, conta_kit, preco_celula)
+        plano.precos[lk.id] = preco
+        if motivo:
+            plano.motivos[lk.id] = motivo
+    plano.alvos = dict(plano.precos)
+    return plano
+
+
+async def plano_do_envio(
+    session: AsyncSession,
+    *,
+    conta: PricingAccount,
+    linha: PricingProduct,
+    ajuste: Any,
+    tipo: int | None,
+    links: Sequence[Any],
+    preco_celula: Decimal,
+) -> PlanoDoEnvio | None:
+    """M-333 (03/12/2026): o envio não decide — pergunta aqui o preço de cada vínculo que o
+    resolvedor deu à célula, com a conta, a linha, o ajuste e o tipo que o `calculate` do envio
+    usou (os mesmos do /grid). None = não se aplica (fora do Celular, outra plataforma, canal ou
+    kit) ou todo anúncio comum: o envio como hoje. Erro (no banco, numa regra) ou a lista de tags
+    vazia: `PlanoDoEnvio.nao_calculado` — nada vai na célula —, com o registro. Custos de agora,
+    nada gravado (savepoint), as mesmas consultas da leitura."""
+    if not links:
+        return None
+    itens = [{"anuncio": lk.external_id, "variacao": lk.variation_id} for lk in links]
+    try:
+        async with session.begin_nested():
+            alvos, lido = await _ler(session, [(conta.id, linha.id, itens)])
+        if not alvos or lido is None or _linha_do_celular(lido, linha.id) is None:
+            return None
+        return _plano(
+            alvos[0],
+            linha,
+            lido,
+            ajuste=ajuste,
+            tipo=tipo,
+            links=links,
+            preco_celula=preco_celula,
+        )
+    except SemTagsDeEnvio:
+        return PlanoDoEnvio.nao_calculado(links)
+    except Exception as e:  # noqa: BLE001 — sem o módulo, nada vai (nunca o preço da célula)
+        logger.warning("preco_variacao_envio_falhou", erro=f"{type(e).__name__}: {e}"[:300])
+        return PlanoDoEnvio.nao_calculado(links)

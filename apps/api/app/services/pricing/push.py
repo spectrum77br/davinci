@@ -14,7 +14,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -46,8 +46,9 @@ from app.services.marketplaces.factory import client_for
 from app.services.marketplaces.ml import MercadoLivreClient
 from app.services.marketplaces.shopee import ShopeeClient
 from app.services.marketplaces.amazon import AmazonClient
-from app.services.marketplaces.tiktok import TikTokClient
+from app.services.marketplaces.tiktok import MOTIVO_PROMOCAO_ANUNCIO_INTEIRO, TikTokClient
 from app.services.marketplaces.temu import TemuClient
+from app.services.pricing import preco_variacao
 from app.services.pricing.anuncios import (
     BLOQUEIO_SO_CATALOGO,
     CANAL_CATALOGO,
@@ -62,6 +63,12 @@ from app.services.pricing.anuncios import (
     texto_bloqueio_envio,
 )
 from app.services.pricing.calc import CalcOutcome, calculate
+from app.services.pricing.conferencia_shopee import (
+    INTERVALO_MODELOS_S,
+    _com_novas_tentativas,
+    _Folga,
+    _modelos_por_id,
+)
 from app.services.pricing.sku_match import (  # noqa: F401 — reexporta p/ os testes
     ml_listing_type_for_account,
     sku_casa_no_departamento,
@@ -120,16 +127,26 @@ def resultado_para(user: User, outcome: PushOutcome) -> dict:
 
 
 def _hash_request(
-    account_id: UUID, product_id: UUID, price: Decimal | None
+    account_id: UUID,
+    product_id: UUID,
+    price: Decimal | None,
+    alvos: Mapping[UUID, Any] | None = None,
 ) -> str:
-    payload = json.dumps(
-        {
-            "a": str(account_id),
-            "p": str(product_id),
-            "v": str(price) if price is not None else None,
-        },
-        sort_keys=True,
-    ).encode()
+    """M-333 (03/12/2026): `alvos` (só a célula com anúncio misto/trava) = o preço que o
+    módulo dá a cada vínculo (None = não vai); entra na chave como a lista ordenada
+    (link.id, preço ou vazio) — só o projetado mudar já é outro pedido. Sem `alvos`, os bytes
+    de sempre."""
+    dados: dict[str, Any] = {
+        "a": str(account_id),
+        "p": str(product_id),
+        "v": str(price) if price is not None else None,
+    }
+    if alvos is not None:
+        dados["l"] = sorted(
+            [str(link_id), "" if preco is None else str(preco)]
+            for link_id, preco in alvos.items()
+        )
+    payload = json.dumps(dados, sort_keys=True).encode()
     return hashlib.sha256(payload).hexdigest()
 
 
@@ -159,6 +176,31 @@ async def _lookup_idempotent(
     if row.request_hash != request_hash:
         return {"_conflict": "request_mismatch"}
     return row.response
+
+
+async def _resposta_guardada(
+    session: AsyncSession, key: str, user_id: UUID, request_hash: str
+) -> PushOutcome | None:
+    """A resposta já dada a esta chave (ou o conflito), como o envio devolve; None = enviar."""
+    cached = await _lookup_idempotent(session, key, user_id, request_hash)
+    if cached is None:
+        return None
+    if "_conflict" in cached:
+        return PushOutcome(
+            ok=False,
+            code="idempotency_conflict",
+            detail=cached["_conflict"],
+        )
+    return PushOutcome(
+        ok=bool(cached.get("ok")),
+        code=str(cached.get("code") or "ok"),
+        detail=cached.get("detail"),
+        price=Decimal(cached["price"]) if cached.get("price") else None,
+        item_id=cached.get("item_id"),
+        variation_id=cached.get("variation_id"),
+        cached=True,
+        payload=cached.get("payload") or {},
+    )
 
 
 async def _store_idempotent(
@@ -208,9 +250,20 @@ async def enviar_preco_para_links(
     sku_by_product: dict[UUID, str],
     canal_esperado: str | None = None,
     tipo_esperado: str | None = None,
+    precos_por_link: Mapping[UUID, Any] | None = None,
+    motivos_por_link: Mapping[UUID, str] | None = None,
+    por_sku: Collection[UUID] = (),
 ) -> dict[UUID, Any]:
     """Manda o preço para cada anúncio e INSISTE no que recusou por limite de
     taxa, em rodadas com espera crescente.
+
+    M-333 (03/12/2026): com `precos_por_link` (link.id → preço; a célula com
+    anúncio misto/trava do Celular), cada vínculo vai com O SEU preço, em toda
+    rodada. Fora do mapa, None ou 0: não vai — nunca cai no `preco` da célula —
+    e volta pulado com o motivo (`motivos_por_link`; sem ele, "Preço não
+    calculado"): "{motivo}: não enviado". `por_sku`: os vínculos cujo preço tem
+    de ir só na variação (TikTok: promoção VARIATION; Shopee: a recusa dentro
+    do 200 conta). Sem o mapa, igual a antes.
 
     Antes era uma passada só: um envio de 136 variações voltava "96/136 ok;
     last error: http_429" e as 40 restantes ficavam com o preço velho, caladas.
@@ -245,13 +298,28 @@ async def enviar_preco_para_links(
             await asyncio.sleep(espera)
         ainda: list[ProductLink] = []
         for link in pendentes:
+            preco_do_link = preco
+            if precos_por_link is not None:
+                alvo = precos_por_link.get(link.id)
+                if alvo is None or alvo <= 0:
+                    motivo = (motivos_por_link or {}).get(link.id) or (
+                        preco_variacao.MOTIVO_NAO_CALCULADO
+                    )
+                    resultados[link.id] = SyncResult(
+                        status=SyncStatus.SKIPPED,
+                        error_code=motivo,
+                        error_detail=f"{motivo}: não enviado",
+                    )
+                    continue
+                preco_do_link = float(alvo)
             if intervalo:
                 await asyncio.sleep(intervalo)
+            kw = {**canal_kw, "por_variacao": True} if link.id in por_sku else canal_kw
             result = _reclassify_skipped(
                 await _dispatch_price_update_link(
-                    client, platform, link, preco,
+                    client, platform, link, preco_do_link,
                     product_sku=sku_by_product.get(link.product_id),
-                    **canal_kw,
+                    **kw,
                 )
             )
             resultados[link.id] = result
@@ -716,27 +784,19 @@ async def push_one(
         )
 
     request_hash = _hash_request(account_id, product_id, outcome.price)
-    if idempotency_key:
-        cached = await _lookup_idempotent(
+    # M-333 (03/12/2026): a conta que pode ter envio por variação (Shopee/TikTok do
+    # Celular, canal de kit, kit 1 a 8) consulta a idempotência DEPOIS do módulo — a
+    # chave leva o preço de cada vínculo quando há anúncio misto/trava. As outras
+    # (Mala, Eletro, ML...), aqui, como sempre. Revisão M-333: o departamento (só o
+    # segmento da própria conta, sem ler a integração) é lido já aqui para isso.
+    department = await _account_department(session, dona)
+    candidata = preco_variacao.conta_candidata(account, department)
+    if idempotency_key and not candidata:
+        guardada = await _resposta_guardada(
             session, idempotency_key, user.id, request_hash
         )
-        if cached is not None:
-            if "_conflict" in cached:
-                return PushOutcome(
-                    ok=False,
-                    code="idempotency_conflict",
-                    detail=cached["_conflict"],
-                )
-            return PushOutcome(
-                ok=bool(cached.get("ok")),
-                code=str(cached.get("code") or "ok"),
-                detail=cached.get("detail"),
-                price=Decimal(cached["price"]) if cached.get("price") else None,
-                item_id=cached.get("item_id"),
-                variation_id=cached.get("variation_id"),
-                cached=True,
-                payload=cached.get("payload") or {},
-            )
+        if guardada is not None:
+            return guardada
 
     if dona.integration_id is None:
         return PushOutcome(
@@ -789,7 +849,6 @@ async def push_one(
             price=outcome.price,
         )
 
-    department = await _account_department(session, dona)
     # D3 (a coluna de Kit não manda para anúncio de catálogo) só na conta de
     # Kit com a coluna Catálogo ligada — decide o resolvedor E a conferência
     # do item vivo (canal_esperado).
@@ -867,20 +926,52 @@ async def push_one(
             price=outcome.price,
         )
 
-    creds = decrypt_json(integration.credentials)
+    # M-333 (03/12/2026): Shopee/TikTok, Celular, kit 1 a 8 — o envio não decide:
+    # pergunta ao módulo da leitura (M-331) o preço de cada vínculo, com o ajuste
+    # e o tipo do `calculate` acima, e obedece. None = como hoje (todo anúncio
+    # comum, ou não se aplica). Erro ou tags vazias: nada vai.
+    plano: preco_variacao.PlanoDoEnvio | None = None
+    if candidata and integration.platform in preco_variacao.PLATAFORMAS:
+        plano = await preco_variacao.plano_do_envio(
+            session,
+            conta=account,
+            linha=product,
+            ajuste=override,
+            tipo=product_type,
+            links=links,
+            preco_celula=outcome.price,
+        )
+    if candidata and idempotency_key and not (plano is not None and plano.erro):
+        if plano is not None:
+            request_hash = _hash_request(
+                account_id, product_id, outcome.price, alvos=plano.alvos
+            )
+        guardada = await _resposta_guardada(
+            session, idempotency_key, user.id, request_hash
+        )
+        if guardada is not None:
+            return guardada
 
-    async def _persist_refresh(new_creds: dict) -> None:
-        integration.credentials = encrypt_json(new_creds)
-        # TikTok stores `token_expires_at`; Shopee/ML use `expires_at`.
-        exp = new_creds.get("token_expires_at") or new_creds.get("expires_at")
-        if exp:
-            integration.token_expires_at = datetime.fromtimestamp(int(exp), tz=UTC)
-        await session.commit()
+    client: Any = None
+    if plano is None or plano.algum_vai():
+        creds = decrypt_json(integration.credentials)
 
-    client = client_for(
-        integration.platform, creds, on_token_refresh=_persist_refresh,
-        integration_id=integration.id,
-    )
+        async def _persist_refresh(new_creds: dict) -> None:
+            integration.credentials = encrypt_json(new_creds)
+            # TikTok stores `token_expires_at`; Shopee/ML use `expires_at`.
+            exp = new_creds.get("token_expires_at") or new_creds.get("expires_at")
+            if exp:
+                integration.token_expires_at = datetime.fromtimestamp(int(exp), tz=UTC)
+            await session.commit()
+
+        client = client_for(
+            integration.platform, creds, on_token_refresh=_persist_refresh,
+            integration_id=integration.id,
+        )
+    if plano is not None and plano.algum_vai():
+        # Antes de gravar: o SKU (e o nome) que a loja tem agora em cada variação
+        # do anúncio misto/trava; no TikTok, o nível da promoção.
+        await _conferir_na_loja(client, integration.platform, plano, links)
 
     # Pre-load the davinci.products.sku for every link so Amazon (which
     # addresses listings by seller SKU, not external_id) can use the real
@@ -931,6 +1022,15 @@ async def push_one(
             if integration.platform == IntegrationPlatform.ML
             else None
         ),
+        **(
+            {
+                "precos_por_link": plano.precos,
+                "motivos_por_link": plano.motivos,
+                "por_sku": plano.envio_por_sku(),
+            }
+            if plano is not None
+            else {}
+        ),
     )
     repausa_falhou: list[str] = []
 
@@ -948,8 +1048,11 @@ async def push_one(
         # the original status/error_code fields kept for back-compat. UI
         # surfaces `message` directly and uses `skipped` to bucket
         # "encerrado/moderação"-like outcomes as warnings, not errors.
+        # M-333: o preço deste vínculo (na célula com anúncio misto/trava, cada
+        # um tem o seu); quem não foi traz o motivo no error_detail.
+        preco_do_link = plano.precos.get(link.id) if plano is not None else outcome.price
         if result.status == SyncStatus.OK:
-            link_message = f"R${int(outcome.price)}"
+            link_message = f"R${int(preco_do_link)}"
             if (result.payload or {}).get("repausa_falhou"):
                 repausa_falhou.append(link.external_id)
                 link_message += " — ATENÇÃO: o anúncio ficou ATIVO (a pausa não voltou)"
@@ -959,21 +1062,27 @@ async def push_one(
             link_message = result.error_code
         else:
             link_message = result.status.value
-        per_link.append(
-            {
-                "externalId": link.external_id,
-                "variationId": link.variation_id,
-                "success": result.status == SyncStatus.OK,
-                "skipped": result.status == SyncStatus.SKIPPED,
-                "message": link_message,
-                # back-compat
-                "external_id": link.external_id,
-                "variation_id": link.variation_id,
-                "status": result.status.value,
-                "error_code": result.error_code,
-                **({"pending": True} if pending else {}),
-            }
-        )
+        entrada = {
+            "externalId": link.external_id,
+            "variationId": link.variation_id,
+            "success": result.status == SyncStatus.OK,
+            "skipped": result.status == SyncStatus.SKIPPED,
+            "message": link_message,
+            # back-compat
+            "external_id": link.external_id,
+            "variation_id": link.variation_id,
+            "status": result.status.value,
+            "error_code": result.error_code,
+            **({"pending": True} if pending else {}),
+        }
+        if plano is not None and plano.por_variacao(link.id):
+            # M-333: o esperado do módulo (null = o da célula) e o que a loja
+            # aceitou (null = não foi). Nunca o kit (a equipe vê este payload).
+            entrada["preco_esperado"] = plano.esperados.get(link.id)
+            entrada["preco_enviado"] = (
+                int(preco_do_link) if result.status == SyncStatus.OK else None
+            )
+        per_link.append(entrada)
         if result.status == SyncStatus.OK:
             ok_count += 1
             if first_item != link.external_id:
@@ -1037,7 +1146,9 @@ async def push_one(
         # O motivo de cada um (encerrado, moderação, canal_errado…) — antes
         # dizia sempre "encerrado/moderação".
         agg_detail = f"{skipped_count} anúncio(s) pulado(s): " + ", ".join(pulados_txt)
-        post_status = CellStatus.AUTO
+        # M-333: na célula com anúncio misto/trava, nada foi enviado — o
+        # cell_status fica como estava (o ERROR/NO_LINK de antes não some).
+        post_status = CellStatus.AUTO if plano is None else None
     else:
         agg_ok = False
         agg_code = last_error_code or "push_failed"
@@ -1082,7 +1193,11 @@ async def push_one(
         },
     )
 
-    if idempotency_key:
+    # M-333: com anúncio misto/trava, a resposta parcial ou só de pulados não é
+    # guardada (reenviar com a mesma chave manda o que ficou); "Preço não
+    # calculado" também não.
+    guardar = plano is None or not (plano.erro or agg_code in ("partial", "all_skipped"))
+    if idempotency_key and guardar:
         await _store_idempotent(
             session,
             idempotency_key,
@@ -1091,6 +1206,139 @@ async def push_one(
             response.to_dict(),
         )
     return response
+
+
+# ------------------------------------------------------------ M-333: a loja antes de gravar
+
+
+async def _conferir_na_loja(
+    client: Any,
+    platform: IntegrationPlatform,
+    plano: preco_variacao.PlanoDoEnvio,
+    links: list[ProductLink],
+) -> None:
+    """M-333 (03/12/2026): antes de gravar preços diferentes nas variações do
+    anúncio misto/trava, lê na loja (SÓ LEITURA) o SKU e o nome de cada uma
+    (`PlanoDoEnvio.conferir_na_loja`: vazio, não lido ou de outra linha/kit =
+    "Vínculo em dúvida"). TikTok, antes: o nível da promoção — fora do VARIATION
+    nada vai no anúncio (`MOTIVO_PROMOCAO_ANUNCIO_INTEIRO`). Falha na leitura =
+    não lido (na dúvida, não envia)."""
+    por_id = {lk.id: lk for lk in links}
+    if platform == IntegrationPlatform.TIKTOK:
+        await _conferir_tiktok(client, plano, por_id)
+    elif platform == IntegrationPlatform.SHOPEE:
+        await _conferir_shopee(client, plano, por_id)
+
+
+async def _conferir_tiktok(
+    client: Any, plano: preco_variacao.PlanoDoEnvio, por_id: dict[UUID, ProductLink]
+) -> None:
+    anuncios = sorted(
+        ext
+        for ext in plano.tiktok
+        if any(plano.vai(lid) for lid, e in plano.anuncio_dos_links.items() if e == ext)
+    )
+    if anuncios:
+        try:
+            niveis = await client.promocao_por_sku(anuncios)
+        except Exception as e:  # noqa: BLE001 — nível não lido: nada vai
+            niveis = dict.fromkeys(anuncios, f"{type(e).__name__}: {e}")
+        for ext in anuncios:
+            porque = niveis.get(ext, "nível não lido")
+            if porque is not None:
+                logger.info(
+                    "pricing_push_tiktok_promocao_no_anuncio",
+                    product_id=ext,
+                    porque=str(porque)[:200],
+                )
+                plano.segurar_anuncio(ext, MOTIVO_PROMOCAO_ANUNCIO_INTEIRO)
+    for ext, ids in plano.a_conferir().items():
+        dados = await client.get_product(ext)
+        skus = {
+            str(s.get("id") or "").strip(): s
+            for s in (dados or {}).get("skus") or []
+            if isinstance(s, dict)
+        }
+        for link_id in ids:
+            sku = skus.get((por_id[link_id].variation_id or "").strip())
+            plano.conferir_na_loja(
+                link_id,
+                lido=sku is not None,
+                sku_loja=(sku or {}).get("seller_sku"),
+                nome_loja=_nome_tiktok(sku),
+            )
+
+
+def _nome_tiktok(sku: dict | None) -> str | None:
+    """O nome da opção do SKU (os `sales_attributes[].value_name`, como o
+    atendimento lê)."""
+    if not sku:
+        return None
+    partes = [
+        str(a.get("value_name")).strip()
+        for a in sku.get("sales_attributes") or []
+        if isinstance(a, dict) and str(a.get("value_name") or "").strip()
+    ]
+    return ", ".join(partes) or None
+
+
+async def _conferir_shopee(
+    client: Any, plano: preco_variacao.PlanoDoEnvio, por_id: dict[UUID, ProductLink]
+) -> None:
+    """Um get_model_list por anúncio (como a conferência: nova tentativa no
+    limite de chamadas e folga entre anúncios). O vínculo cujo anúncio ou
+    modelo não é número > 0 é dúvida — o envio gravaria no anúncio inteiro."""
+    por_item: dict[int, list[UUID]] = {}
+    for ids in plano.a_conferir().values():
+        for link_id in ids:
+            lk = por_id[link_id]
+            ext = (lk.external_id or "").strip()
+            var = (lk.variation_id or "").strip()
+            if not ext.isdigit() or not var.isdigit() or int(var) <= 0:
+                plano.conferir_na_loja(link_id, lido=False, sku_loja=None, nome_loja=None)
+                continue
+            por_item.setdefault(int(ext), []).append(link_id)
+    folga = _Folga(INTERVALO_MODELOS_S)
+    for item_id, ids in por_item.items():
+        await folga.esperar_a_vez()
+        try:
+            resposta = await _com_novas_tentativas(client.get_model_list, item_id)
+        except Exception as e:  # noqa: BLE001 — não lido: dúvida
+            logger.info(
+                "pricing_push_shopee_modelos_nao_lidos",
+                item_id=item_id,
+                erro=f"{type(e).__name__}: {e}"[:200],
+            )
+            resposta = None
+        modelos = _modelos_por_id(resposta) if isinstance(resposta, dict) else {}
+        for link_id in ids:
+            modelo = modelos.get(int(por_id[link_id].variation_id.strip()))
+            plano.conferir_na_loja(
+                link_id,
+                lido=modelo is not None,
+                sku_loja=(modelo or {}).get("model_sku"),
+                nome_loja=_nome_shopee(resposta, modelo),
+            )
+
+
+def _nome_shopee(resposta: Any, modelo: dict | None) -> str | None:
+    """O nome do modelo (`model_name`, o mesmo que listing_variations guarda);
+    sem ele, as opções do `tier_variation` pelo `tier_index`."""
+    if not modelo:
+        return None
+    nome = str(modelo.get("model_name") or "").strip()
+    if nome:
+        return nome
+    niveis = (resposta or {}).get("tier_variation") or []
+    partes: list[str] = []
+    for nivel, i in enumerate(modelo.get("tier_index") or []):
+        if not isinstance(i, int) or nivel >= len(niveis) or not isinstance(niveis[nivel], dict):
+            continue
+        opcoes = niveis[nivel].get("option_list") or []
+        if 0 <= i < len(opcoes) and isinstance(opcoes[i], dict):
+            if opcao := str(opcoes[i].get("option") or "").strip():
+                partes.append(opcao)
+    return ", ".join(partes) or None
 
 
 def _entrada_bloqueada(b) -> dict:  # b: anuncios.AnuncioBloqueado
@@ -1161,6 +1409,7 @@ async def _dispatch_price_update_link(
     product_sku: str | None = None,
     canal_esperado: str | None = None,
     tipo_esperado: str | None = None,
+    por_variacao: bool = False,
 ) -> SyncResult:
     """Route price update to the correct client method based on platform,
     using ProductLink as the source of (external_id, variation_id) and
@@ -1169,7 +1418,13 @@ async def _dispatch_price_update_link(
 
     `canal_esperado`/`tipo_esperado` (só ML): o update_price confere no item
     vivo se o anúncio é do canal (kit × catálogo) e do tipo (clássico ×
-    premium) da coluna antes do PUT."""
+    premium) da coluna antes do PUT.
+
+    `por_variacao` (M-333, só o vínculo de anúncio misto/trava): Shopee conta a
+    recusa dentro do 200; TikTok só grava em promoção de nível VARIATION. Só
+    vai ao cliente quando ligado (a chamada de sempre não muda)."""
+    so_variacao = {"recusa_por_variacao": True} if por_variacao else {}
+    so_sku = {"exigir_sku": True} if por_variacao else {}
     try:
         if platform == IntegrationPlatform.ML:
             return await client.update_price(
@@ -1184,6 +1439,7 @@ async def _dispatch_price_update_link(
                 item_id=link.external_id,
                 price=price,
                 variation_id=link.variation_id,
+                **so_variacao,
             )
         elif platform == IntegrationPlatform.MAGALU:
             # Magalu endereça o anúncio pelo SKU (versão com hífen), que é
@@ -1211,6 +1467,7 @@ async def _dispatch_price_update_link(
                 product_id=link.external_id,
                 sku_id=link.variation_id or "",
                 price=price,
+                **so_sku,
             )
         elif platform == IntegrationPlatform.TEMU:
             # Preço da Temu ainda não é enviado (a API de preço base exige

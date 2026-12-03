@@ -11,6 +11,10 @@ por variação, o kit, o preço (inteiro ou null) e o motivo. O GET /api/pricing
 - Pelo banco: o T8 e o Flat 3C reais, 8+1, sozinho e +a001, 1+2 em conta kit 8, pausado, 8 morto
   + 1 vivo, as travas; administrador × equipe; comum, ML, Amazon, Eletro, Mala e banco iguais;
   1 e 50 células com o mesmo número de consultas; erro e tags vazias → como hoje; POST.
+- M-333/M-334 (03/12/2026): a leitura diz `envio_por_variacao` true; SKU repetido (5 + 5 da F112)
+  não é dúvida; "Preto" × "Preto + Acessorios" com SKU sem "+"; dois kits só na MESMA variação;
+  a conferência do SKU da loja antes de gravar; o plano do envio pelo banco (T8, comum = None,
+  ML fora, erro e tags vazias = "Preço não calculado" para todos, TikTok comum de outra linha).
 Só dados FALSOS; nenhuma rede (o leitor da Shopee do POST é falso).
 """
 
@@ -641,7 +645,7 @@ async def test_t8_no_get_para_o_administrador_e_para_a_equipe(
     assert r.status_code == 200, r.text
     _sem_nada_proibido(r.json()["celulas"])
     cel = _celulas(r.json())[(str(c.contas.sh.id), str(c.linhas.t8.id))]
-    assert cel["envio_por_variacao"] is False
+    assert cel["envio_por_variacao"] is True
     assert cel["variacoes_sem_vinculo"] == []  # as "xx1" sem vínculo nem entram
     kit1, kit8, comum = cel["anuncios"]
     assert {k: kit1[k] for k in (*CHAVES_NOVAS, "kit")} == {
@@ -687,7 +691,7 @@ async def test_t8_no_get_para_o_administrador_e_para_a_equipe(
     _sem_nada_proibido(r.json()["celulas"])
     (cel,) = r.json()["celulas"]
     assert cel["pricing_account_id"] == str(c.contas.sh.id)
-    assert cel["envio_por_variacao"] is False
+    assert cel["envio_por_variacao"] is True
     assert [a["preco_esperado"] for a in cel["anuncios"]] == [1177, None, None]
     assert all("kit" not in a for a in cel["anuncios"])
     assert set(cel["anuncios"][0]) == CHAVES_DE_SEMPRE | CHAVES_NOVAS
@@ -1132,7 +1136,7 @@ async def test_post_da_celula_devolve_a_projecao_sem_gravar(
     cel = r.json()["celula"]
     assert (cel["situacao"], cel["envio_por_variacao"], cel["variacoes_sem_vinculo"]) == (
         "conferida",
-        False,
+        True,
         [],
     )
     por_variacao = {
@@ -1156,7 +1160,7 @@ async def test_post_da_celula_devolve_a_projecao_sem_gravar(
     r = await client.post("/api/pricing/conferencia/celula", json=corpo)
     assert r.status_code == 200, r.text
     cel = r.json()["celula"]
-    assert cel["envio_por_variacao"] is False
+    assert cel["envio_por_variacao"] is True
     assert sorted(
         (a["variacao"], a["preco_esperado"]) for a in cel["anuncios"] if "kit" not in a
     ) == [("228816745976", 1177), ("239451860101", None), ("300", None)]
@@ -1168,3 +1172,316 @@ async def test_post_da_celula_devolve_a_projecao_sem_gravar(
     await db.commit()
     r = await client.post("/api/pricing/conferencia/celula", json=corpo)
     assert r.json() == {"celula": None, "erro": None, "tem_vinculo": False}
+
+
+# =========================================================== M-334 e o plano do envio (M-333)
+
+
+F112_KIT8 = "dg085.ra+a003.ra+a019.ra+a020.ra"
+
+
+def _analise(vinculos, loja=(), *, regra=None, conta_kit: int = 8, precos=None) -> pv.Anuncio:
+    return pv.analisar_anuncio(
+        "111",
+        vinculos,
+        loja,
+        regra or _regra(),
+        conta_kit=conta_kit,
+        precos=precos or (lambda kit: pv.PrecoDoKit(1177) if kit == 1 else pv.PrecoDoKit()),
+    )
+
+
+def _precos_e_motivos(anuncio: pv.Anuncio) -> dict[str, tuple]:
+    return {v.chave[1]: (v.preco, v.sem_projecao) for v in anuncio.variacoes}
+
+
+def test_m334_sku_repetido_e_a_regra_normal():
+    """F112 pro (58270127244): 5 variações com o kit 8 e 5 com o kit 1 (SKUs repetidos): todas
+    com preço, nenhuma em dúvida."""
+    regra = _regra("dg085")
+    vinculos = [_v(str(10 + i), F112_KIT8) for i in range(5)] + [
+        _v(str(20 + i), "dg085.ra") for i in range(5)
+    ]
+    loja = [_lj(str(10 + i), F112_KIT8, f"Cor {i} + Acessórios") for i in range(5)] + [
+        _lj(str(20 + i), "dg085.ra", f"Cor {i}") for i in range(5)
+    ]
+    anuncio = _analise(
+        vinculos, loja, regra=regra, precos=lambda k: pv.PrecoDoKit(1855 if k == 1 else None)
+    )
+    assert anuncio.situacao == pv.MISTO
+    assert _precos_e_motivos(anuncio) == {
+        **{str(10 + i): (None, None) for i in range(5)},
+        **{str(20 + i): (1855, None) for i in range(5)},
+    }
+
+
+def test_m334_dois_vinculos_de_kits_diferentes_so_na_mesma_variacao():
+    # A MESMA variação com dois vínculos de kits diferentes: dúvida.
+    anuncio = _analise([_v("1", "dg101.pi"), _v("1", KIT8), _v("2", KIT8)])
+    assert _precos_e_motivos(anuncio)["1"] == (None, pv.MOTIVO_DUVIDA)
+    # Variações diferentes em kits diferentes: o misto normal.
+    anuncio = _analise([_v("1", "dg101.pi"), _v("2", KIT8)])
+    assert anuncio.situacao == pv.MISTO
+    assert _precos_e_motivos(anuncio) == {"1": (1177, None), "2": (None, None)}
+
+
+def test_m334_nome_com_mais_ou_acess_em_sku_sem_mais():
+    """Duas variações dg101.pi, "Preto" e "Preto + Acessorios", num anúncio misto: só a segunda
+    fica "Vínculo em dúvida". "acess" sem caixa; o SKU com "+" não segura."""
+    vinculos = [_v("1", "dg101.pi"), _v("2", "dg101.pi"), _v("3", KIT8), _v("4", "dg101.pi")]
+    loja = [
+        _lj("1", "dg101.pi", "Preto"),
+        _lj("2", "dg101.pi", "Preto + Acessorios"),
+        _lj("3", KIT8, "Preto + Acessórios"),
+        _lj("4", "dg101.pi", "Azul com ACESSÓRIOS"),
+    ]
+    anuncio = _analise(vinculos, loja)
+    assert _precos_e_motivos(anuncio) == {
+        "1": (1177, None),
+        "2": (None, pv.MOTIVO_DUVIDA),
+        "3": (None, None),
+        "4": (None, pv.MOTIVO_DUVIDA),
+    }
+    # O kit (e a situação) não mudam pela regra do nome.
+    assert [v.kit for v in anuncio.variacoes] == [1, 1, 8, 1]
+    assert anuncio.situacao == pv.MISTO
+    # Só no misto e na trava: o anúncio comum fica como hoje.
+    comum = _analise([_v("1", "dg101.pi"), _v("2", "dg101.pi")], loja[:2])
+    assert comum.situacao == pv.COMUM
+    assert _precos_e_motivos(comum) == {"1": (None, None), "2": (None, None)}
+    # A regra pura: sem nome (nem na loja), vale o SKU — sem "+", não segura.
+    sem_nome = pv.variacoes_do_anuncio([_v("1", "dg101.pi")], [_lj("1", "dg101.pi")], _regra())
+    (v,) = sem_nome
+    assert (v.nome_loja, v.nome, v.sku_sem_mais) == (None, "dg101.pi", True)
+    assert not pv.duvida_pelo_nome(v, None)
+    assert pv.duvida_pelo_nome(v, " preto + carregador ")
+    assert pv.duvida_pelo_nome(v, "Acessório")
+    assert not pv.duvida_pelo_nome(v, "Preto 256GB")
+
+
+def _link(var: str, ext: str = "111") -> SimpleNamespace:
+    from uuid import uuid4
+
+    return SimpleNamespace(id=uuid4(), external_id=ext, variation_id=var)
+
+
+def test_m333_conferir_na_loja():
+    """O SKU que a loja tem AGORA: vazio, não lido, outra linha, outro kit e "xx1" = dúvida; o
+    nome lido só vale com o de listing_variations vazio."""
+    regra = _regra()
+    vs = {
+        v.chave[1]: v
+        for v in pv.variacoes_do_anuncio(
+            [_v(str(i), "dg101.pi") for i in range(1, 9)] + [_v("9", KIT8)],
+            [_lj("8", "dg101.pi", "Preto")],
+            regra,
+        )
+    }
+    links = {var: _link(var) for var in vs}
+    plano = pv.PlanoDoEnvio(precos={}, motivos={}, regra=regra)
+    for var, v in vs.items():
+        lk = links[var]
+        plano.precos[lk.id] = 1177 if v.kit == 1 else Decimal("1780")
+        plano.esperados[lk.id] = 1177 if v.kit == 1 else None
+        plano.variacoes_dos_links[lk.id] = v
+        plano.anuncio_dos_links[lk.id] = "111"
+    assert set(plano.a_conferir()["111"]) == {lk.id for lk in links.values()}
+    leituras = {
+        "1": (True, "dg101.pi", None),  # vai
+        "2": (True, "", None),  # vazio
+        "3": (False, None, None),  # não lido
+        "4": (True, "dg102.pi", None),  # outra linha
+        "5": (True, "dg101.pi+a003.pi", None),  # outro kit
+        "6": (True, " XX1 ", None),  # curinga
+        "7": (True, "DG101.SP", "Preto + Acessorios"),  # nome lido com "+"
+        "8": (True, "dg101.pi", "Preto + Acessorios"),  # listing diz "Preto": vale ela
+        "9": (True, KIT8, "Kit + acessórios"),  # SKU com "+": o nome não segura
+    }
+    for var, (lido, sku, nome) in leituras.items():
+        plano.conferir_na_loja(links[var].id, lido=lido, sku_loja=sku, nome_loja=nome)
+    vao = {var for var, lk in links.items() if plano.vai(lk.id)}
+    assert vao == {"1", "8", "9"}
+    assert {plano.motivos[links[v].id] for v in links if v not in vao} == {pv.MOTIVO_DUVIDA}
+    assert plano.algum_vai()
+    plano.segurar_anuncio("111", "outro")
+    assert not plano.algum_vai()
+    # O primeiro motivo fica.
+    assert plano.motivos[links["2"].id] == pv.MOTIVO_DUVIDA
+    assert plano.motivos[links["1"].id] == "outro"
+
+
+async def test_m333_plano_do_envio_pelo_banco(db: AsyncSession, cena):
+    """T8 da lucas mei: o preço de cada vínculo; o comum, o da célula; os alvos para a chave;
+    nada gravado."""
+    c = cena
+    await _t8_real(db, c)
+    links = (
+        (await db.execute(select(ProductLink).order_by(ProductLink.external_id))).scalars().all()
+    )
+    por_var = {lk.variation_id: lk for lk in links}
+    plano = await pv.plano_do_envio(
+        db,
+        conta=c.contas.sh,
+        linha=c.linhas.t8,
+        ajuste=None,
+        tipo=1,
+        links=links,
+        preco_celula=Decimal("1780"),
+    )
+    assert plano is not None and not plano.erro
+    assert {var: plano.precos[lk.id] for var, lk in por_var.items()} == {
+        "228816745976": 1177,
+        "239451860101": Decimal("1780"),
+        "300": Decimal("1780"),
+    }
+    assert plano.esperados == {
+        por_var["228816745976"].id: 1177,
+        por_var["239451860101"].id: None,
+    }
+    assert plano.alvos == plano.precos and plano.motivos == {}
+    assert plano.tiktok == set()
+    assert plano.envio_por_sku() == {por_var["228816745976"].id, por_var["239451860101"].id}
+    assert (
+        await db.execute(
+            select(PricingAccount.kit_number).where(PricingAccount.id == c.contas.sh.id)
+        )
+    ).scalar_one() == 8
+
+    # Só o anúncio comum: None (o envio como hoje).
+    assert (
+        await pv.plano_do_envio(
+            db,
+            conta=c.contas.sh,
+            linha=c.linhas.t8,
+            ajuste=None,
+            tipo=1,
+            links=[por_var["300"]],
+            preco_celula=Decimal("1780"),
+        )
+        is None
+    )
+    # Conta ML do Celular: não se aplica.
+    assert (
+        await pv.plano_do_envio(
+            db,
+            conta=c.contas.ml,
+            linha=c.linhas.t8,
+            ajuste=None,
+            tipo=1,
+            links=links,
+            preco_celula=Decimal("1780"),
+        )
+        is None
+    )
+    assert pv.conta_candidata(c.contas.sh, "celular")
+    assert pv.conta_candidata(c.contas.tt, "celular")
+    assert not pv.conta_candidata(c.contas.ml, "celular")
+    assert not pv.conta_candidata(c.contas.amz, "celular")
+    # Revisão M-333: Shopee/TikTok de kit da Mala ou do Eletro (o kit 1 é o padrão da conta)
+    # não é candidata — a chave dela fica no lugar de sempre.
+    for conta, departamento in ((c.contas.mala, "mala"), (c.contas.eletro, "eletro")):
+        for kit in (1, 8):
+            conta.kit_number = kit
+            assert not pv.conta_candidata(conta, departamento)
+    assert not pv.conta_candidata(c.contas.sh, None)
+
+
+async def test_m333_plano_com_erro_ou_tags_vazias_nao_manda_nada(
+    db: AsyncSession, cena, monkeypatch
+):
+    c = cena
+    await _t8_real(db, c)
+    links = (await db.execute(select(ProductLink))).scalars().all()
+
+    async def _plano():
+        return await pv.plano_do_envio(
+            db,
+            conta=c.contas.sh,
+            linha=c.linhas.t8,
+            ajuste=None,
+            tipo=1,
+            links=links,
+            preco_celula=Decimal("1780"),
+        )
+
+    async def _quebra(_session):
+        raise RuntimeError("tags indisponíveis")
+
+    monkeypatch.setattr(pv, "tags_de_envio", _quebra)
+    with capture_logs() as logs:
+        plano = await _plano()
+    assert plano.erro and not plano.algum_vai()
+    assert set(plano.motivos.values()) == {pv.MOTIVO_NAO_CALCULADO}
+    assert set(plano.motivos) == {lk.id for lk in links}
+    assert [x["event"] for x in logs] == ["preco_variacao_envio_falhou"]
+    monkeypatch.undo()
+    tipo = (
+        await db.execute(
+            select(ProdutoCadastroTipo.id).where(ProdutoCadastroTipo.chave == CHAVE_TAG_ENVIO)
+        )
+    ).scalar_one()
+    await db.execute(delete(ProdutoCadastro).where(ProdutoCadastro.tipo_id == tipo))
+    await db.commit()
+    with capture_logs() as logs:
+        plano = await _plano()
+    assert plano.erro and set(plano.motivos.values()) == {pv.MOTIVO_NAO_CALCULADO}
+    assert [x["event"] for x in logs] == ["preco_variacao_sem_tags"]
+
+
+async def test_m333_tiktok_comum_desta_linha_e_misto_de_outra(db: AsyncSession, cena):
+    """O anúncio do TikTok que é comum para o Flat 3C (dg094) mas misto para o T8 (dg101) fica
+    marcado na célula do Flat 3C: o envio lê o nível da promoção antes."""
+    c = cena
+    await _vincular(
+        db,
+        c,
+        "tt",
+        "P1",
+        [("s1", "dg101.pi"), ("s8", KIT8), ("s9", "dg094.ra")],
+    )
+    await db.commit()
+    links = (
+        (await db.execute(select(ProductLink).where(ProductLink.variation_id == "s9")))
+        .scalars()
+        .all()
+    )
+    plano = await pv.plano_do_envio(
+        db,
+        conta=c.contas.tt,
+        linha=c.linhas.flat,
+        ajuste=None,
+        tipo=1,
+        links=links,
+        preco_celula=Decimal("1429"),
+    )
+    assert plano is not None
+    assert plano.tiktok == {"P1"}
+    assert plano.esperados == {}  # comum para o Flat 3C: sem as chaves novas
+    assert plano.envio_por_sku() == {links[0].id}
+    assert plano.precos == {links[0].id: Decimal("1429")}
+    # Na Shopee o mesmo anúncio não é marcado (a gravação é sempre por modelo).
+    await _vincular(db, c, "sh", "P1", [("1", "dg101.pi"), ("8", KIT8), ("9", "dg094.ra")])
+    await db.commit()
+    links_sh = (
+        (
+            await db.execute(
+                select(ProductLink).where(
+                    ProductLink.variation_id == "9", ProductLink.integration_id == c.integ["sh"].id
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert (
+        await pv.plano_do_envio(
+            db,
+            conta=c.contas.sh,
+            linha=c.linhas.flat,
+            ajuste=None,
+            tipo=1,
+            links=links_sh,
+            preco_celula=Decimal("1429"),
+        )
+        is None
+    )
