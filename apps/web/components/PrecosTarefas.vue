@@ -19,6 +19,8 @@
 // M-347 (03/12/2026): a Tarefa inteira (nome em negrito e um item por linha, só na
 // tela; o texto gravado não muda) e editada numa caixa de várias linhas; a Plataforma
 // inteira e a Conta em até 3 linhas; a linha de 34px cresce com o texto.
+// M-349 (03/12/2026): Frequência sem 12x e 24x no menu; "1x por semana" com o dia, só
+// quando o servidor devolve dia_da_semana; a célula e o Excel sem o fim de semana.
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { AlertCircle, Check, ChevronDown, Download, Loader2, Plus, Search, Trash2, X } from 'lucide-vue-next'
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
@@ -46,6 +48,9 @@ type Tarefa = {
   tarefa: string
   vezes_por_dia: number
   fim_de_semana: boolean
+  // M-349: semanal = número (0 = segunda … 6 = domingo); null = diária. Só vem
+  // quando o servidor já aceita a tarefa semanal.
+  dia_da_semana?: number | null
   cobranca_tipo: CobrancaTipo
   cobranca_usuario: Usuario | null
   ativo: boolean
@@ -68,6 +73,7 @@ type Linha = {
   tarefa: string
   vezes: number | null
   fimDeSemana: boolean
+  dia: number | null
   cobrancaTipo: CobrancaTipo | null
   cobrancaUsuario: Usuario | null
 }
@@ -87,9 +93,19 @@ const PLATAFORMAS: Record<string, string> = {
   tiktok: 'TikTok',
 }
 
-// As vezes por dia que o servidor aceita. Sempre diária: os horários se dividem
-// por igual nas 24 horas, a partir das 09:00 (o disparo calcula igual, M-220).
-const VEZES_POR_DIA = [1, 2, 3, 4, 6, 8, 12, 24]
+// As vezes por dia do menu: os horários se dividem por igual nas 24 horas, a partir
+// das 09:00 (o disparo calcula igual, M-220). M-349: saíram 12 e 24 (o servidor ainda
+// aceita; a tarefa gravada com elas mostra a dela, só no menu dela — vezesDoMenu).
+const VEZES_POR_DIA = [1, 2, 3, 4, 6, 8]
+
+// M-349: a semanal (dia_da_semana: 0 = segunda … 6 = domingo), sempre às 09:00.
+const DIAS_DA_SEMANA = ['Segunda-feira', 'Terça-feira', 'Quarta-feira', 'Quinta-feira', 'Sexta-feira', 'Sábado', 'Domingo']
+const DIAS_NA_CELULA = ['segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado', 'domingo']
+
+// Semanal = dia_da_semana com número de 0 a 6 (o 0 vale); null ou ausente = diária.
+function ehSemanal(dia: number | null | undefined): dia is number {
+  return typeof dia === 'number' && Number.isInteger(dia) && dia >= 0 && dia <= 6
+}
 
 const NOVA = 'nova'
 
@@ -120,9 +136,12 @@ function detalheVezes(vezes: number): string {
   return vezes === 1 ? 'às 09:00' : `a cada ${24 / vezes} h`
 }
 
-function textoFrequencia(vezes: number | null, fimDeSemana: boolean, vazio = '—'): string {
+// M-349: a célula e o Excel não citam mais o fim de semana (ele segue no menu e no
+// disparo): "2x ao dia"; a semanal, "1x por semana · segunda".
+function textoFrequencia(vezes: number | null, dia: number | null | undefined, vazio = '—'): string {
+  if (ehSemanal(dia)) return `1x por semana · ${DIAS_NA_CELULA[dia]}`
   if (!vezes) return vazio
-  return `${vezes}x ao dia · ${fimDeSemana ? 'com' : 'sem'} fim de semana`
+  return `${vezes}x ao dia`
 }
 
 // Nomes curtos (M-348): "Plataforma", "Equipes" ou só o nome do usuário.
@@ -188,6 +207,10 @@ async function carregar() {
   else if (!erro.value) erro.value = textoErro(op.reason, 'load_failed')
   carregando.value = false
 }
+
+// M-349: a semanal só aparece quando o servidor devolve dia_da_semana (alguma tarefa
+// do departamento traz a chave, mesmo com null). Sem ela, nem a tela manda o campo.
+const temDiaDaSemana = computed(() => tarefas.value.some((t) => 'dia_da_semana' in t))
 
 function tarefaPorId(id: string): Tarefa | undefined {
   return tarefas.value.find((t) => t.id === id)
@@ -452,6 +475,7 @@ const nova = reactive({
   tarefa: '',
   vezes_por_dia: null as number | null,
   fim_de_semana: false,
+  dia_da_semana: null as number | null,
   cobranca_tipo: null as CobrancaTipo | null,
   cobranca_usuario_id: null as string | null,
 })
@@ -473,6 +497,7 @@ function abrirNova() {
   nova.tarefa = ''
   nova.vezes_por_dia = null
   nova.fim_de_semana = false
+  nova.dia_da_semana = null
   nova.cobranca_tipo = null
   nova.cobranca_usuario_id = null
   novaAberta.value = true
@@ -501,6 +526,8 @@ async function salvarNova() {
       cobranca_tipo: nova.cobranca_tipo,
     }
     if (nova.cobranca_tipo === 'usuario') corpo.cobranca_usuario_id = nova.cobranca_usuario_id
+    // M-349: com a chave no servidor, o dia vai junto (null na diária); sem ela, não vai.
+    if (temDiaDaSemana.value) corpo.dia_da_semana = ehSemanal(nova.dia_da_semana) ? nova.dia_da_semana : null
     const criada = await api<Tarefa>('/api/pricing/tarefas', { method: 'POST', body: corpo })
     if (!tarefas.value.some((t) => t.id === criada.id)) tarefas.value.push(criada)
     // Filtros que a esconderiam voltam a ficar marcados para ela aparecer.
@@ -528,6 +555,7 @@ const linhas = computed<Linha[]>(() => {
       tarefa: nova.tarefa,
       vezes: nova.vezes_por_dia,
       fimDeSemana: nova.fim_de_semana,
+      dia: temDiaDaSemana.value ? nova.dia_da_semana : null,
       cobrancaTipo: nova.cobranca_tipo,
       cobrancaUsuario: opcoes.value?.usuarios.find((u) => u.id === nova.cobranca_usuario_id) ?? null,
     })
@@ -541,6 +569,7 @@ const linhas = computed<Linha[]>(() => {
       tarefa: t.tarefa,
       vezes: t.vezes_por_dia,
       fimDeSemana: t.fim_de_semana,
+      dia: t.dia_da_semana ?? null,
       cobrancaTipo: t.cobranca_tipo,
       cobrancaUsuario: t.cobranca_usuario,
     })
@@ -673,16 +702,81 @@ function manterMarcada(ev?: Event) {
   if (ev?.target) (ev.target as HTMLInputElement).checked = true
 }
 
+// M-349: as vezes do menu desta linha. A tarefa gravada com 12 ou 24 (que saíram do
+// menu) mostra a dela, marcada, depois de "8x ao dia"; trocada por outra, some.
+function vezesDoMenu(l: Linha): number[] {
+  if (l.nova || l.vezes == null || ehSemanal(l.dia) || VEZES_POR_DIA.includes(l.vezes)) return VEZES_POR_DIA
+  return [...VEZES_POR_DIA, l.vezes].sort((a, b) => a - b)
+}
+
+// Na semanal, "1x ao dia" não fica marcada (embora vezes_por_dia seja 1).
+function vezesMarcada(l: Linha, vezes: number): boolean {
+  return !ehSemanal(l.dia) && l.vezes === vezes
+}
+
+// Rodapé do menu: na semanal, o dia escolhido ("Horário: segunda-feira, 09:00.");
+// na diária, os horários, como antes.
+function rodapeFrequencia(l: Linha): string {
+  if (ehSemanal(l.dia)) return `Horário: ${DIAS_DA_SEMANA[l.dia].toLocaleLowerCase('pt-BR')}, 09:00.`
+  return l.vezes ? textoHorarios(l.vezes) : ''
+}
+
+const notaFrequencia = computed(() => (temDiaDaSemana.value
+  ? 'Escolha 1x por semana ou quantas vezes por dia. Os horários do dia se dividem por igual nas 24 horas, a partir das 09:00.'
+  : 'Sempre diária: escolha quantas vezes por dia. Os horários se dividem por igual nas 24 horas, a partir das 09:00.'))
+
+// Diária. Com a chave do servidor, vai junto dia_da_semana: null (sai da semanal,
+// também para "1x ao dia", que tem as mesmas vezes mas grava); sem ela, só as vezes.
 function escolherVezes(l: Linha, vezes: number, ev?: Event) {
   manterMarcada(ev)
   if (l.nova) {
     nova.vezes_por_dia = vezes
+    nova.dia_da_semana = null
     return
   }
   const t = tarefaPorId(l.id)
-  if (!t || t.vezes_por_dia === vezes) return
+  if (!t || (!ehSemanal(t.dia_da_semana) && t.vezes_por_dia === vezes)) return
   t.vezes_por_dia = vezes
-  void gravar(t.id, 'frequencia', { vezes_por_dia: vezes })
+  const corpo: Record<string, unknown> = { vezes_por_dia: vezes }
+  if (temDiaDaSemana.value) {
+    t.dia_da_semana = null
+    corpo.dia_da_semana = null
+  }
+  void gravar(t.id, 'frequencia', corpo)
+}
+
+// M-349: "1x por semana" (só com a chave do servidor). Marcar começa na segunda (0);
+// já marcada, clicar de novo não grava nem troca o dia.
+function escolherSemanal(l: Linha, ev?: Event) {
+  manterMarcada(ev)
+  if (!temDiaDaSemana.value) return
+  if (l.nova) {
+    if (ehSemanal(nova.dia_da_semana)) return
+    nova.vezes_por_dia = 1
+    nova.dia_da_semana = 0
+    return
+  }
+  const t = tarefaPorId(l.id)
+  if (!t || ehSemanal(t.dia_da_semana)) return
+  t.vezes_por_dia = 1
+  t.dia_da_semana = 0
+  void gravar(t.id, 'frequencia', { vezes_por_dia: 1, dia_da_semana: 0 })
+}
+
+// O dia da semanal: um só; o já marcado não grava.
+function escolherDia(l: Linha, dia: number, ev?: Event) {
+  manterMarcada(ev)
+  if (!temDiaDaSemana.value || !ehSemanal(dia)) return
+  if (l.nova) {
+    nova.vezes_por_dia = 1
+    nova.dia_da_semana = dia
+    return
+  }
+  const t = tarefaPorId(l.id)
+  if (!t || t.dia_da_semana === dia) return
+  t.vezes_por_dia = 1
+  t.dia_da_semana = dia
+  void gravar(t.id, 'frequencia', { vezes_por_dia: 1, dia_da_semana: dia })
 }
 
 function alternarFimDeSemana(l: Linha) {
@@ -811,7 +905,7 @@ function linhasExcel(): CelulaPlanilha[][] {
     const l: CelulaPlanilha[] = [semTraco(textoPlataformas(t.plataformas))]
     if (mostra('conta')) l.push(semTraco(textoContas(t.plataformas, t.contas)))
     if (mostra('tarefa')) l.push(t.tarefa)
-    if (mostra('frequencia')) l.push(semTraco(textoFrequencia(t.vezes_por_dia, t.fim_de_semana)))
+    if (mostra('frequencia')) l.push(semTraco(textoFrequencia(t.vezes_por_dia, t.dia_da_semana)))
     if (mostra('cobranca')) l.push(semTraco(textoCobranca(t.cobranca_tipo, t.cobranca_usuario)))
     out.push(l)
   }
@@ -1233,7 +1327,11 @@ onMounted(() => {
               </div>
             </td>
 
-            <!-- Frequência: uma escolha + "Fazer aos finais de semana". -->
+            <!-- Frequência: uma escolha + "Fazer aos finais de semana". M-349: sem 12x e
+                 24x (a gravada com elas aparece só no menu dela); com a chave
+                 dia_da_semana do servidor, "1x por semana" no alto e os dias abaixo dela
+                 (recuados, em duas colunas); na semanal, sem o fim de semana. A célula
+                 não cita mais o fim de semana. -->
             <td
               v-if="naTela('frequencia')"
               class="px-2 py-1 text-xs text-center w-[215px] min-w-[215px] max-w-[215px]"
@@ -1250,9 +1348,9 @@ onMounted(() => {
                     type="button"
                     class="block w-full truncate text-center"
                     :class="{ 'text-muted-foreground': l.nova && !l.vezes }"
-                    :title="textoFrequencia(l.vezes, l.fimDeSemana, '') || undefined"
+                    :title="textoFrequencia(l.vezes, l.dia, '') || undefined"
                     data-celula="frequencia"
-                  >{{ textoFrequencia(l.vezes, l.fimDeSemana, vazioDa(l)) }}</button>
+                  >{{ textoFrequencia(l.vezes, l.dia, vazioDa(l)) }}</button>
                 </PopoverTrigger>
                 <PopoverPortal>
                   <PopoverContent
@@ -1263,17 +1361,46 @@ onMounted(() => {
                     data-menu-celula="frequencia"
                     class="z-[70] w-64 max-w-[calc(100vw-16px)] rounded-lg border bg-background p-2 text-xs shadow-lg"
                   >
-                    <p class="px-1 pb-1 text-[11px] leading-snug text-muted-foreground" data-nota-frequencia>Sempre diária: escolha quantas vezes por dia. Os horários se dividem por igual nas 24 horas, a partir das 09:00.</p>
+                    <p class="px-1 pb-1 text-[11px] leading-snug text-muted-foreground" data-nota-frequencia>{{ notaFrequencia }}</p>
                     <div class="border-t pt-1">
+                      <template v-if="temDiaDaSemana">
+                        <label class="flex h-6 cursor-pointer items-center gap-2 rounded px-1 hover:bg-muted/50">
+                          <input
+                            type="checkbox"
+                            class="size-4 shrink-0 accent-primary"
+                            :checked="ehSemanal(l.dia)"
+                            data-frequencia="semanal"
+                            @change="escolherSemanal(l, $event)"
+                          />
+                          <span>1x por semana</span>
+                          <span class="ml-auto text-muted-foreground">às 09:00</span>
+                        </label>
+                        <div v-if="ehSemanal(l.dia)" class="grid grid-cols-2 pl-4" data-dias-semana>
+                          <label
+                            v-for="(nome, i) in DIAS_DA_SEMANA"
+                            :key="i"
+                            class="flex h-6 cursor-pointer items-center gap-1.5 rounded px-1 hover:bg-muted/50"
+                          >
+                            <input
+                              type="checkbox"
+                              class="size-4 shrink-0 accent-primary"
+                              :checked="l.dia === i"
+                              :data-dia="i"
+                              @change="escolherDia(l, i, $event)"
+                            />
+                            <span class="whitespace-nowrap">{{ nome }}</span>
+                          </label>
+                        </div>
+                      </template>
                       <label
-                        v-for="v in VEZES_POR_DIA"
+                        v-for="v in vezesDoMenu(l)"
                         :key="v"
                         class="flex h-6 cursor-pointer items-center gap-2 rounded px-1 hover:bg-muted/50"
                       >
                         <input
                           type="checkbox"
                           class="size-4 shrink-0 accent-primary"
-                          :checked="l.vezes === v"
+                          :checked="vezesMarcada(l, v)"
                           :data-vezes="v"
                           @change="escolherVezes(l, v, $event)"
                         />
@@ -1281,22 +1408,24 @@ onMounted(() => {
                         <span class="ml-auto text-muted-foreground">{{ detalheVezes(v) }}</span>
                       </label>
                     </div>
-                    <div class="my-1 border-t" />
-                    <label class="flex h-6 cursor-pointer items-center gap-2 rounded px-1 hover:bg-muted/50">
-                      <input
-                        type="checkbox"
-                        class="size-4 shrink-0 accent-primary"
-                        :checked="l.fimDeSemana"
-                        data-campo="fim-de-semana"
-                        @change="alternarFimDeSemana(l)"
-                      />
-                      <span>Fazer aos finais de semana</span>
-                    </label>
-                    <p v-if="l.vezes" class="mt-1 border-t px-1 pt-1 text-[11px] leading-snug text-muted-foreground" data-rodape-frequencia>{{ textoHorarios(l.vezes) }}</p>
+                    <template v-if="!ehSemanal(l.dia)">
+                      <div class="my-1 border-t" />
+                      <label class="flex h-6 cursor-pointer items-center gap-2 rounded px-1 hover:bg-muted/50">
+                        <input
+                          type="checkbox"
+                          class="size-4 shrink-0 accent-primary"
+                          :checked="l.fimDeSemana"
+                          data-campo="fim-de-semana"
+                          @change="alternarFimDeSemana(l)"
+                        />
+                        <span>Fazer aos finais de semana</span>
+                      </label>
+                    </template>
+                    <p v-if="rodapeFrequencia(l)" class="mt-1 border-t px-1 pt-1 text-[11px] leading-snug text-muted-foreground" data-rodape-frequencia>{{ rodapeFrequencia(l) }}</p>
                   </PopoverContent>
                 </PopoverPortal>
               </PopoverRoot>
-              <div v-else class="truncate" :title="textoFrequencia(l.vezes, l.fimDeSemana, '') || undefined">{{ textoFrequencia(l.vezes, l.fimDeSemana) }}</div>
+              <div v-else class="truncate" :title="textoFrequencia(l.vezes, l.dia, '') || undefined">{{ textoFrequencia(l.vezes, l.dia) }}</div>
             </td>
 
             <!-- Cobrança: uma escolha; "Plataforma" ou pelo Threema. -->

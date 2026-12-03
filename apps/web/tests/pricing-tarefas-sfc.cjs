@@ -59,6 +59,9 @@ const NOMES = [
   'cancelarTarefa', 'gravarTarefa', 'excluir', 'linhasExcel', 'exportarExcel', 'podeEditar',
   // M-347
   'pedacosPlataformas', 'itensDaTarefa', 'partesDaTarefa', 'textoParaEditar', 'crescer', 'enterNaTarefa', 'enterNaNova',
+  // M-349
+  'DIAS_DA_SEMANA', 'ehSemanal', 'temDiaDaSemana', 'vezesDoMenu', 'vezesMarcada', 'rodapeFrequencia', 'notaFrequencia',
+  'escolherSemanal', 'escolherDia',
 ]
 
 function armazenamento(inicial = {}) {
@@ -261,7 +264,8 @@ async function run() {
   // ------------------------------------------------ horários e textos
   {
     const { s } = montar()
-    assert.deepEqual(s.VEZES_POR_DIA, [1, 2, 3, 4, 6, 8, 12, 24], 'as 8 vezes do servidor')
+    // M-349: 12x e 24x saíram do menu (os horários delas continuam na conta).
+    assert.deepEqual(s.VEZES_POR_DIA, [1, 2, 3, 4, 6, 8], 'as vezes do menu, sem 12 e 24')
     assert.deepEqual(s.horarios(1), ['09:00'])
     assert.deepEqual(s.horarios(2), ['09:00', '21:00'])
     assert.deepEqual(s.horarios(3), ['09:00', '17:00', '01:00'])
@@ -278,11 +282,23 @@ async function run() {
     assert.equal(s.textoHorarios(2), 'Horários: 09:00, 21:00.')
     assert.equal(s.textoHorarios(6), 'Horários: 09:00, 13:00, 17:00, 21:00, 01:00, 05:00.')
     assert.equal(s.textoHorarios(1), 'Horários: 09:00.')
-    assert.deepEqual(s.VEZES_POR_DIA.map(s.detalheVezes),
+    assert.deepEqual([1, 2, 3, 4, 6, 8, 12, 24].map(s.detalheVezes),
       ['às 09:00', 'a cada 12 h', 'a cada 8 h', 'a cada 6 h', 'a cada 4 h', 'a cada 3 h', 'a cada 2 h', 'a cada 1 h'])
-    assert.equal(s.textoFrequencia(1, true), '1x ao dia · com fim de semana')
-    assert.equal(s.textoFrequencia(2, false), '2x ao dia · sem fim de semana')
-    assert.equal(s.textoFrequencia(null, false), '—')
+    // M-349: a célula sem o fim de semana; a semanal com o dia (0 = segunda … 6 = domingo).
+    assert.equal(s.textoFrequencia(1, null), '1x ao dia')
+    assert.equal(s.textoFrequencia(2, undefined), '2x ao dia')
+    assert.equal(s.textoFrequencia(12, null), '12x ao dia')
+    assert.equal(s.textoFrequencia(null, null), '—')
+    assert.equal(s.textoFrequencia(null, null, '— escolha —'), '— escolha —')
+    assert.deepEqual([0, 1, 2, 3, 4, 5, 6].map((d) => s.textoFrequencia(1, d)), [
+      '1x por semana · segunda', '1x por semana · terça', '1x por semana · quarta', '1x por semana · quinta',
+      '1x por semana · sexta', '1x por semana · sábado', '1x por semana · domingo',
+    ])
+    assert.equal(s.ehSemanal(0), true, 'o 0 (segunda) vale')
+    assert.equal(s.ehSemanal(null), false)
+    assert.equal(s.ehSemanal(undefined), false)
+    assert.equal(s.ehSemanal(7), false)
+    assert.deepEqual(s.DIAS_DA_SEMANA, ['Segunda-feira', 'Terça-feira', 'Quarta-feira', 'Quinta-feira', 'Sexta-feira', 'Sábado', 'Domingo'])
     // M-348: nomes curtos — "Plataforma", "Equipes" e só o nome do usuário.
     assert.equal(s.textoCobranca('plataforma', null), 'Plataforma')
     assert.equal(s.textoCobranca('equipe', null), 'Equipes')
@@ -367,15 +383,15 @@ async function run() {
     // Células.
     assert.deepEqual(textosDasCelulas(html, 't1'), [
       ['plataforma', 'Amazon'], ['conta', 'Todas (5)'], ['tarefa', 'Corrigir os anúncios com pendência no DaVinci'],
-      ['frequencia', '1x ao dia · sem fim de semana'], ['cobranca', 'Equipes'],
+      ['frequencia', '1x ao dia'], ['cobranca', 'Equipes'],
     ])
     assert.deepEqual(textosDasCelulas(html, 't2'), [
       ['plataforma', 'Amazon, Shopee'], ['conta', 'kia, kia, vortan'], ['tarefa', 'Conferir preços'],
-      ['frequencia', '2x ao dia · com fim de semana'], ['cobranca', 'heisenberg'],
+      ['frequencia', '2x ao dia'], ['cobranca', 'heisenberg'],
     ])
     assert.deepEqual(textosDasCelulas(html, 't3'), [
       ['plataforma', 'ML'], ['conta', 'forpaper'], ['tarefa', 'Ajustar estoque'],
-      ['frequencia', '6x ao dia · sem fim de semana'], ['cobranca', 'Plataforma'],
+      ['frequencia', '6x ao dia'], ['cobranca', 'Plataforma'],
     ])
     // M-348: ao passar o mouse, o mesmo nome curto.
     assert.match(celulaHtml(html, 't1', 'cobranca'), /title="Equipes"[^>]*data-celula="cobranca"/)
@@ -434,12 +450,15 @@ async function run() {
     }
     // Frequência: uma; "às 09:00" / "a cada N h"; separador; fim de semana; nota e horários.
     {
+      // M-349: sem 12x e 24x; sem a chave dia_da_semana no servidor, sem a semanal e a nota de antes.
+      assert.equal(s.temDiaDaSemana.value, false)
       const m = menuDaLinha(html, 't3', 'frequencia')
       assert.equal(desescapa(semTags(m)),
         'Sempre diária: escolha quantas vezes por dia. Os horários se dividem por igual nas 24 horas, a partir das 09:00. '
         + '1x ao dia às 09:00 2x ao dia a cada 12 h 3x ao dia a cada 8 h 4x ao dia a cada 6 h 6x ao dia a cada 4 h '
-        + '8x ao dia a cada 3 h 12x ao dia a cada 2 h 24x ao dia a cada 1 h Fazer aos finais de semana '
+        + '8x ao dia a cada 3 h Fazer aos finais de semana '
         + 'Horários: 09:00, 13:00, 17:00, 21:00, 01:00, 05:00.')
+      assert.doesNotMatch(m, /data-frequencia=|data-dia=|data-dias-semana/, 'sem a semanal')
       assert.match(m, /<div class="my-1 border-t">/, 'separador antes do fim de semana')
       assert.deepEqual(caixasDe(m, 'data-vezes').filter(([, c]) => c).map(([v]) => v), ['6'], 'uma só')
       assert.deepEqual(caixasDe(m, 'data-campo'), [['fim-de-semana', false]])
@@ -596,8 +615,9 @@ async function run() {
     calls.length = 0
 
     // Recusa do servidor: relê a lista (o valor antigo volta) e mostra o detail.
-    s.escolherVezes(linha('t3'), 24)
+    s.escolherVezes(linha('t3'), 8)
     await settle()
+    assert.deepEqual(calls[0].opts.body, { vezes_por_dia: 8 }, 'sem a chave: só as vezes')
     calls[0].reject({ data: { detail: 'Vezes por dia inválida.' } })
     await settle()
     assert.equal(calls[1].url, '/api/pricing/tarefas?segment_id=seg-cel', 'relê')
@@ -663,7 +683,7 @@ async function run() {
     assert.equal(s.nova.vezes_por_dia, 2)
     html = await render(s)
     assert.deepEqual(textosDasCelulas(html, 'nova').filter(([c]) => c !== 'tarefa'), [
-      ['plataforma', 'Amazon'], ['conta', 'kia'], ['frequencia', '2x ao dia · sem fim de semana'], ['cobranca', 'Equipes'],
+      ['plataforma', 'Amazon'], ['conta', 'kia'], ['frequencia', '2x ao dia'], ['cobranca', 'Equipes'],
     ])
     // M-348: o mesmo menu da tarefa pronta, com os nomes curtos.
     assert.match(desescapa(semTags(menuDaLinha(html, 'nova', 'cobranca'))),
@@ -781,12 +801,12 @@ async function run() {
     assert.equal(planilhas[0].aba, 'Tarefas')
     assert.deepEqual(planilhas[0].linhas, [
       ['Plataforma', 'Conta', 'Tarefa', 'Frequência'],
-      ['Amazon', 'Todas (5)', 'Corrigir os anúncios com pendência no DaVinci', '1x ao dia · sem fim de semana'],
-      ['Amazon, Shopee', 'kia, kia, vortan', 'Conferir preços', '2x ao dia · com fim de semana'],
+      ['Amazon', 'Todas (5)', 'Corrigir os anúncios com pendência no DaVinci', '1x ao dia'],
+      ['Amazon, Shopee', 'kia, kia, vortan', 'Conferir preços', '2x ao dia'],
     ])
     s.marcarColunas(true)
     s.plataformasDesmarcadas.value = []
-    assert.deepEqual(s.linhasExcel()[3], ['ML', 'forpaper', 'Ajustar estoque', '6x ao dia · sem fim de semana', 'Plataforma'])
+    assert.deepEqual(s.linhasExcel()[3], ['ML', 'forpaper', 'Ajustar estoque', '6x ao dia', 'Plataforma'])
     // M-348: Cobrança no Excel com os nomes curtos da célula.
     assert.deepEqual(s.linhasExcel().map((r) => r[4]), ['Cobrança', 'Equipes', 'heisenberg', 'Plataforma'])
     {
@@ -852,7 +872,7 @@ async function run() {
     // Com /tarefas/opcoes (plataformas e contas), o mesmo "Todas (N)" do administrador.
     assert.deepEqual(textosDasCelulas(html, 't1'), [
       ['plataforma', 'Amazon'], ['conta', 'Todas (5)'], ['tarefa', 'Corrigir os anúncios com pendência no DaVinci'],
-      ['frequencia', '1x ao dia · sem fim de semana'], ['cobranca', 'Equipes'],
+      ['frequencia', '1x ao dia'], ['cobranca', 'Equipes'],
     ])
     assert.equal(textosDasCelulas(html, 't2').find(([c]) => c === 'cobranca')[1], 'heisenberg')
     assert.equal(textosDasCelulas(html, 't3').find(([c]) => c === 'cobranca')[1], 'Plataforma')
@@ -1096,6 +1116,284 @@ async function run() {
     assert.match(tplT, /<textarea\s+v-if="l\.nova"\s+id="nova-tarefa"\s+v-model="nova\.tarefa"\s+rows="1"[\s\S]*?data-campo="nova-tarefa"\s+@input="crescer"\s+@keydown\.enter="enterNaNova"\s+@keydown\.escape\.prevent="fecharNova"\s*\/>/)
     assert.doesNotMatch(tplT, /@keydown\.enter\.prevent/, 'o Enter sozinho quebra a linha')
     assert.doesNotMatch(tplT, /v-html/, 'sempre como texto')
+  }
+
+  // ------------------------------------------------ M-349: sem a chave dia_da_semana, ou sem tarefa
+  {
+    const vazio = await carregado({}, [])
+    assert.equal(vazio.s.temDiaDaSemana.value, false, 'sem tarefa: sem a semanal')
+    vazio.s.abrirNova()
+    const html = await render(vazio.s)
+    const m = menuDaLinha(html, 'nova', 'frequencia')
+    assert.match(desescapa(semTags(m)), /^Sempre diária: escolha quantas vezes por dia\./, 'a nota de antes')
+    assert.doesNotMatch(m, /data-frequencia=|1x por semana/)
+    assert.deepEqual(caixasDe(m, 'data-vezes'), [['1', false], ['2', false], ['3', false], ['4', false], ['6', false], ['8', false]],
+      'nova: sem 12 e 24, nada marcado')
+    // Sem a chave, o POST não leva dia_da_semana.
+    const { s, calls } = vazio
+    const l0 = () => s.linhas.value[0]
+    s.alternarPlataforma(l0(), 'amazon')
+    s.alternarConta(l0(), 'a-kia')
+    s.nova.tarefa = 'fotos'
+    s.escolherVezes(l0(), 8)
+    s.escolherSemanal(l0())
+    assert.equal(s.nova.dia_da_semana, null, 'sem a chave, a semanal não existe')
+    s.escolherCobranca(l0(), 'equipe')
+    void s.salvarNova()
+    assert.deepEqual(calls[0].opts.body, {
+      segment_id: 'seg-cel', plataformas: ['amazon'], conta_ids: ['a-kia'], tarefa: 'fotos',
+      vezes_por_dia: 8, fim_de_semana: false, cobranca_tipo: 'equipe',
+    })
+    calls[0].resolve(tarefa({ id: 't9', contas: [conta('a-kia')], tarefa: 'fotos', vezes_por_dia: 8 }))
+    await settle()
+  }
+
+  // ------------------------------------------------ M-349: 12x e 24x gravadas (saíram do menu)
+  {
+    const LISTA = () => [
+      T1(), T3(),
+      tarefa({ id: 't12', tarefa: 'Doze', vezes_por_dia: 12 }),
+      tarefa({ id: 't24', tarefa: 'Vinte e quatro', vezes_por_dia: 24, fim_de_semana: true }),
+    ]
+    const { s, calls } = await carregado({}, LISTA())
+    const linha = (id) => s.linhas.value.find((l) => l.id === id)
+    let html = await render(s)
+    const freq = (id) => textosDasCelulas(html, id).find(([c]) => c === 'frequencia')[1]
+    assert.equal(freq('t12'), '12x ao dia')
+    assert.equal(freq('t24'), '24x ao dia')
+    // Só no menu dela, marcada, depois de "8x ao dia".
+    const m12 = menuDaLinha(html, 't12', 'frequencia')
+    assert.deepEqual(caixasDe(m12, 'data-vezes'),
+      [['1', false], ['2', false], ['3', false], ['4', false], ['6', false], ['8', false], ['12', true]])
+    assert.match(desescapa(semTags(m12)), / 8x ao dia a cada 3 h 12x ao dia a cada 2 h Fazer aos finais de semana Horários: 09:00, 11:00, /)
+    const m24 = menuDaLinha(html, 't24', 'frequencia')
+    assert.deepEqual(caixasDe(m24, 'data-vezes'),
+      [['1', false], ['2', false], ['3', false], ['4', false], ['6', false], ['8', false], ['24', true]])
+    assert.match(desescapa(semTags(m24)), / 24x ao dia a cada 1 h /)
+    for (const id of ['t1', 't3']) {
+      assert.deepEqual(caixasDe(menuDaLinha(html, id, 'frequencia'), 'data-vezes').map(([v]) => v), ['1', '2', '3', '4', '6', '8'],
+        `${id}: sem 12 e 24`)
+    }
+    // Trocada por outra, some.
+    s.escolherVezes(linha('t12'), 2)
+    assert.deepEqual(s.vezesDoMenu(linha('t12')), [1, 2, 3, 4, 6, 8])
+    await settle()
+    assert.deepEqual(calls[0].opts.body, { vezes_por_dia: 2 })
+    // Recusa: volta o gravado (a célula e a linha marcada).
+    calls[0].reject({ data: { detail: 'Falhou.' } })
+    await settle()
+    calls[1].resolve(LISTA())
+    calls[2].resolve(OPCOES)
+    await settle()
+    html = await render(s)
+    assert.equal(freq('t12'), '12x ao dia')
+    assert.deepEqual(caixasDe(menuDaLinha(html, 't12', 'frequencia'), 'data-vezes').filter(([, c]) => c).map(([v]) => v), ['12'])
+    // Excel (A–Z: Corrigir, Doze, Vinte e quatro, Ajustar estoque): o mesmo texto da célula.
+    assert.deepEqual(s.linhasExcel().slice(1).map((l) => l[3]), ['1x ao dia', '12x ao dia', '24x ao dia', '6x ao dia'])
+  }
+
+  // ------------------------------------------------ M-349: com a chave dia_da_semana (tarefa semanal)
+  {
+    // O exemplo de 03/12: ads semanal (segunda). A T3 sem a chave: basta uma tarefa trazer.
+    const LISTA = () => [
+      tarefa({ dia_da_semana: null }),
+      tarefa({ ...T2(), vezes_por_dia: 1, dia_da_semana: 0 }),
+      T3(),
+    ]
+    const { s, calls } = await carregado({}, LISTA())
+    const linha = (id) => s.linhas.value.find((l) => l.id === id)
+    assert.equal(s.temDiaDaSemana.value, true)
+    const NOTA = 'Escolha 1x por semana ou quantas vezes por dia. Os horários do dia se dividem por igual nas 24 horas, a partir das 09:00.'
+    const DIARIAS = '1x ao dia às 09:00 2x ao dia a cada 12 h 3x ao dia a cada 8 h 4x ao dia a cada 6 h 6x ao dia a cada 4 h 8x ao dia a cada 3 h'
+    let html = await render(s)
+    const freq = (id) => textosDasCelulas(html, id).find(([c]) => c === 'frequencia')[1]
+    assert.equal(freq('t1'), '1x ao dia')
+    assert.equal(freq('t2'), '1x por semana · segunda')
+    assert.equal(freq('t3'), '6x ao dia')
+    assert.equal(s.linhasExcel()[2][3], '1x por semana · segunda', 'Excel: o mesmo texto')
+    // Diária: "1x por semana" no alto, sem os dias; o fim de semana e os horários como antes.
+    {
+      const m = menuDaLinha(html, 't1', 'frequencia')
+      assert.equal(desescapa(semTags(m)), `${NOTA} 1x por semana às 09:00 ${DIARIAS} Fazer aos finais de semana Horários: 09:00.`)
+      assert.deepEqual(caixasDe(m, 'data-frequencia'), [['semanal', false]])
+      assert.deepEqual(caixasDe(m, 'data-vezes').filter(([, c]) => c).map(([v]) => v), ['1'])
+      assert.doesNotMatch(m, /data-dias-semana/)
+      assert.match(m, /<div class="my-1 border-t">/)
+    }
+    // Semanal: os dias abaixo dela, recuados, em duas colunas; um só; sem o fim de semana.
+    {
+      const m = menuDaLinha(html, 't2', 'frequencia')
+      assert.equal(desescapa(semTags(m)), `${NOTA} 1x por semana às 09:00 Segunda-feira Terça-feira Quarta-feira Quinta-feira `
+        + `Sexta-feira Sábado Domingo ${DIARIAS} Horário: segunda-feira, 09:00.`)
+      assert.deepEqual(caixasDe(m, 'data-frequencia'), [['semanal', true]])
+      assert.deepEqual(caixasDe(m, 'data-dia'),
+        [['0', true], ['1', false], ['2', false], ['3', false], ['4', false], ['5', false], ['6', false]])
+      assert.deepEqual(caixasDe(m, 'data-vezes').filter(([, c]) => c), [], '"1x ao dia" não fica marcada')
+      assert.deepEqual(caixasDe(m, 'data-campo'), [], 'sem "Fazer aos finais de semana"')
+      assert.doesNotMatch(m, /my-1 border-t/, 'nem o traço dela')
+      assert.match(m, /<div class="grid grid-cols-2 pl-4" data-dias-semana>/)
+      for (const c of [...m.matchAll(/<input type="checkbox" class="([^"]*)"/g)].map((x) => x[1])) {
+        assert.equal(c, 'size-4 shrink-0 accent-primary', 'caixinha 16px na cor do tema')
+      }
+      const pos = ['data-frequencia="semanal"', 'data-dias-semana', 'data-vezes="1"'].map((o) => m.indexOf(o))
+      assert.ok(pos.every((p) => p > 0))
+      assert.deepEqual([...pos].sort((a, b) => a - b), pos, 'a semanal no alto, os dias, depois as diárias')
+    }
+
+    // O dia já marcado e a semanal já marcada: não gravam nem trocam o dia.
+    const caixaDia = { checked: false }
+    s.escolherDia(linha('t2'), 0, { target: caixaDia })
+    const caixaSemanal = { checked: false }
+    s.escolherSemanal(linha('t2'), { target: caixaSemanal })
+    await settle()
+    assert.equal(calls.length, 0)
+    assert.equal(caixaDia.checked, true)
+    assert.equal(caixaSemanal.checked, true)
+    assert.equal(linha('t2').dia, 0)
+    // Cada dia: um PATCH só, com as vezes (1) e o dia; a célula muda na hora.
+    for (const [d, curto] of [[1, 'terça'], [2, 'quarta'], [3, 'quinta'], [4, 'sexta'], [5, 'sábado'], [6, 'domingo']]) {
+      s.escolherDia(linha('t2'), d)
+      assert.equal(s.textoFrequencia(linha('t2').vezes, linha('t2').dia), `1x por semana · ${curto}`)
+      await settle()
+      assert.equal(calls.length, 1)
+      assert.deepEqual(calls[0].opts, { method: 'PATCH', body: { vezes_por_dia: 1, dia_da_semana: d } })
+      calls[0].resolve(tarefa({ ...T2(), vezes_por_dia: 1, dia_da_semana: d }))
+      await settle()
+      calls.length = 0
+    }
+    html = await render(s)
+    assert.match(semTags(menuDaLinha(html, 't2', 'frequencia')), /Horário: domingo, 09:00\.$/)
+    // De volta à segunda: o 0 vale.
+    s.escolherDia(linha('t2'), 0)
+    await settle()
+    assert.deepEqual(calls[0].opts.body, { vezes_por_dia: 1, dia_da_semana: 0 })
+    calls[0].resolve(tarefa({ ...T2(), vezes_por_dia: 1, dia_da_semana: 0 }))
+    await settle()
+    calls.length = 0
+    assert.equal(s.estaVerde('t2', 'frequencia'), true)
+
+    // Da semanal para "1x ao dia": as vezes são iguais, mas grava; o fim de semana gravado volta.
+    s.escolherVezes(linha('t2'), 1)
+    await settle()
+    assert.deepEqual(calls[0].opts.body, { vezes_por_dia: 1, dia_da_semana: null })
+    calls[0].resolve(tarefa({ ...T2(), vezes_por_dia: 1, dia_da_semana: null }))
+    await settle()
+    calls.length = 0
+    html = await render(s)
+    assert.equal(freq('t2'), '1x ao dia')
+    {
+      const m = menuDaLinha(html, 't2', 'frequencia')
+      assert.deepEqual(caixasDe(m, 'data-campo'), [['fim-de-semana', true]], 'o fim de semana gravado reaparece na diária')
+      assert.deepEqual(caixasDe(m, 'data-vezes').filter(([, c]) => c).map(([v]) => v), ['1'])
+      assert.deepEqual(caixasDe(m, 'data-frequencia'), [['semanal', false]])
+      assert.match(semTags(m), /Horários: 09:00\.$/)
+    }
+    // A diária já marcada: como antes (não grava). Outra diária leva dia_da_semana: null.
+    s.escolherVezes(linha('t2'), 1)
+    await settle()
+    assert.equal(calls.length, 0)
+    s.escolherVezes(linha('t3'), 2)
+    await settle()
+    assert.deepEqual(calls[0].opts.body, { vezes_por_dia: 2, dia_da_semana: null })
+    calls[0].resolve(tarefa({ ...T3(), vezes_por_dia: 2, dia_da_semana: null }))
+    await settle()
+    calls.length = 0
+    // O fim de semana segue sozinho.
+    s.alternarFimDeSemana(linha('t3'))
+    await settle()
+    assert.deepEqual(calls[0].opts.body, { fim_de_semana: true })
+    calls[0].resolve(tarefa({ ...T3(), vezes_por_dia: 2, dia_da_semana: null, fim_de_semana: true }))
+    await settle()
+    calls.length = 0
+
+    // Diária para semanal: começa na segunda (0).
+    s.escolherSemanal(linha('t1'))
+    assert.equal(linha('t1').dia, 0)
+    await settle()
+    assert.deepEqual(calls[0].opts.body, { vezes_por_dia: 1, dia_da_semana: 0 })
+    // Recusa: a opção, o dia e a célula voltam ao gravado.
+    calls[0].reject({ data: { detail: 'Dia da semana inválido.' } })
+    await settle()
+    assert.equal(calls[1].url, '/api/pricing/tarefas?segment_id=seg-cel', 'relê')
+    calls[1].resolve(LISTA())
+    calls[2].resolve(OPCOES)
+    await settle()
+    calls.length = 0
+    assert.equal(s.erro.value, 'Dia da semana inválido.')
+    html = await render(s)
+    assert.equal(freq('t1'), '1x ao dia')
+    assert.equal(freq('t2'), '1x por semana · segunda')
+    assert.deepEqual(caixasDe(menuDaLinha(html, 't1', 'frequencia'), 'data-frequencia'), [['semanal', false]])
+    s.escolherDia(linha('t2'), 3)
+    assert.equal(linha('t2').dia, 3)
+    await settle()
+    calls[0].reject({ data: { detail: 'Falhou.' } })
+    await settle()
+    calls[1].resolve(LISTA())
+    calls[2].resolve(OPCOES)
+    await settle()
+    calls.length = 0
+    assert.equal(linha('t2').dia, 0, 'o dia volta ao gravado')
+    s.erro.value = ''
+
+    // Tarefa nova: o mesmo menu; nada marcado até escolher.
+    s.abrirNova()
+    const l0 = () => s.linhas.value[0]
+    html = await render(s)
+    assert.equal(freq('nova'), '— escolha —')
+    {
+      const m = menuDaLinha(html, 'nova', 'frequencia')
+      assert.deepEqual(caixasDe(m, 'data-frequencia'), [['semanal', false]])
+      assert.deepEqual(caixasDe(m, 'data-vezes'), [['1', false], ['2', false], ['3', false], ['4', false], ['6', false], ['8', false]])
+    }
+    s.alternarPlataforma(l0(), 'amazon')
+    s.alternarConta(l0(), 'a-kia')
+    s.nova.tarefa = 'ads'
+    s.escolherCobranca(l0(), 'equipe')
+    assert.equal(s.novaCompleta.value, false, 'sem frequência')
+    s.escolherSemanal(l0())
+    assert.equal(s.nova.vezes_por_dia, 1)
+    assert.equal(s.nova.dia_da_semana, 0)
+    assert.equal(s.novaCompleta.value, true, 'segunda (0) conta como preenchido')
+    html = await render(s)
+    assert.equal(freq('nova'), '1x por semana · segunda')
+    {
+      const m = menuDaLinha(html, 'nova', 'frequencia')
+      assert.deepEqual(caixasDe(m, 'data-dia').filter(([, c]) => c).map(([v]) => v), ['0'])
+      assert.deepEqual(caixasDe(m, 'data-vezes').filter(([, c]) => c), [])
+      assert.deepEqual(caixasDe(m, 'data-campo'), [])
+      assert.match(semTags(m), /Horário: segunda-feira, 09:00\.$/)
+    }
+    s.escolherDia(l0(), 5)
+    assert.equal(calls.length, 0, 'nada grava antes do ✓')
+    void s.salvarNova()
+    assert.deepEqual(calls[0].opts, {
+      method: 'POST',
+      body: {
+        segment_id: 'seg-cel', plataformas: ['amazon'], conta_ids: ['a-kia'], tarefa: 'ads',
+        vezes_por_dia: 1, dia_da_semana: 5, fim_de_semana: false, cobranca_tipo: 'equipe',
+      },
+    })
+    calls[0].resolve(tarefa({ id: 't9', contas: [conta('a-kia')], tarefa: 'ads', dia_da_semana: 5 }))
+    await settle()
+    calls.length = 0
+    assert.equal(s.novaAberta.value, false)
+    // Diária na nova (depois de passar pela semanal): dia_da_semana null; o fim de semana como antes.
+    s.abrirNova()
+    s.alternarPlataforma(l0(), 'amazon')
+    s.alternarConta(l0(), 'a-kia')
+    s.nova.tarefa = 'fotos'
+    s.escolherCobranca(l0(), 'equipe')
+    s.escolherSemanal(l0())
+    s.escolherVezes(l0(), 3)
+    s.alternarFimDeSemana(l0())
+    void s.salvarNova()
+    assert.deepEqual(calls[0].opts.body, {
+      segment_id: 'seg-cel', plataformas: ['amazon'], conta_ids: ['a-kia'], tarefa: 'fotos',
+      vezes_por_dia: 3, dia_da_semana: null, fim_de_semana: true, cobranca_tipo: 'equipe',
+    })
+    calls[0].resolve(tarefa({ id: 't10', contas: [conta('a-kia')], tarefa: 'fotos', vezes_por_dia: 3, dia_da_semana: null, fim_de_semana: true }))
+    await settle()
   }
 
   console.log('pricing-tarefas-sfc: ok')
