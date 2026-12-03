@@ -51,15 +51,17 @@ function financeLedgerTable(f){
 // logo depois da Descrição).
 function ownProductsPage(){
   p2RulesEnsure();
-  const matches=catalogMatches(),count=matches.length,columns=p2VisibleColumns();
+  // M-363 (03/12/2026): uma linha por número do produto (p2Linhas, product-list.js); o pager conta linhas.
+  const matches=catalogMatches(),linhas=p2Linhas(matches),count=linhas.length,columns=p2VisibleColumns(),marcado=p=>productSelection.has(p.sku);
   // M-231 (02/12/2026): sem o aviso de estoque mínimo embaixo do nome (não usam o cadastro de estoque
   // mínimo); o details.stock_min continua chegando e a classe .stock-low continua no CSS.
   // M-254 (02/12/2026): a linha do produto aberto no painel de estoque fica azul-clara (is-open no <tr>);
   // o painel recebe os códigos da página para mostrar o código só quando essa linha não está à vista.
-  const shown=matches.slice(catalogOffset,catalogOffset+100);
-  const body=shown.map(p=>`<tr${p.sku===sideStockSku?' class="is-open"':''}><td class="p2-check"><input type="checkbox" data-product-select="${esc(p.sku)}" aria-label="Selecionar ${esc(p.sku)}" ${productSelection.has(p.sku)?'checked':''}></td>${p2DescCell(p)}${columns.map(c=>p2ListCell(c,p)).join('')}</tr>`).join('');
-  const list=`<div class="p2-frame p2-list-frame"><table class="p2-grid p2-list"><colgroup><col class="p2-col-check"><col>${columns.map(c=>`<col class="p2-col-${c.key}">`).join('')}</colgroup><thead><tr><th class="p2-check"></th><th>Descrição</th>${columns.map(c=>`<th class="p2-num" data-column="${c.key}">${esc(c.head)}</th>`).join('')}</tr></thead><tbody>${body||empty(2+columns.length,'Nenhum produto corresponde à pesquisa.')}</tbody></table></div><div class="reference-pager p2-pager"><span>${Math.min(catalogOffset+1,count)}–${Math.min(catalogOffset+100,count)} de ${count}</span><div><button class="action" data-catalog-offset="${Math.max(0,catalogOffset-100)}" ${catalogOffset===0?'disabled':''}>Anterior</button><button class="action" data-catalog-offset="${catalogOffset+100}" ${catalogOffset+100>=count?'disabled':''}>Próxima</button></div></div>`;
-  return `<section class="native-list product-list">${productFilterBar(matches)}<div class="p2-split"><div class="p2-split-list">${list}</div>${sideStockPanel(shown.map(p=>p.sku))}</div></section>`;
+  const shown=p2Pagina=p2PaginaDe(linhas);
+  const caixa=l=>l.codigos.every(marcado)?'checked':l.codigos.some(marcado)?'data-product-parcial':'';
+  const body=shown.map(l=>`<tr${l.todos.includes(sideStockSku)?' class="is-open"':''}><td class="p2-check"><input type="checkbox" data-product-select="${esc(l.p.sku)}" aria-label="Selecionar ${esc(l.grupo?numeroEscrito(l.p.sku):l.p.sku)}" ${caixa(l)}></td>${p2DescCell(l.p)}${columns.map(c=>p2ListCell(c,l)).join('')}</tr>`).join('');
+  const list=`<div class="p2-frame p2-list-frame"><table class="p2-grid p2-list p2-produtos"><colgroup><col class="p2-col-check"><col>${p2ListCols(columns)}</colgroup>${p2ListHead(columns)}<tbody>${body||empty(2+columns.length+(columns.some(c=>c.key==='stock')?p2StockTags().length:0),'Nenhum produto corresponde à pesquisa.')}</tbody></table></div><div class="reference-pager p2-pager"><span>${Math.min(catalogOffset+1,count)}–${Math.min(catalogOffset+100,count)} de ${count}</span><div><button class="action" data-catalog-offset="${Math.max(0,catalogOffset-100)}" ${catalogOffset===0?'disabled':''}>Anterior</button><button class="action" data-catalog-offset="${catalogOffset+100}" ${catalogOffset+100>=count?'disabled':''}>Próxima</button></div></div>`;
+  return `<section class="native-list product-list">${productFilterBar(matches,linhas)}<div class="p2-split"><div class="p2-split-list">${list}</div>${sideStockPanel(p2PaginaCodigos())}</div></section>`;
 }
 async function loadStockHistory(){
   if(!selectedStockSku)return;
@@ -123,8 +125,10 @@ document.addEventListener('change',e=>{
   if(e.target.id==='finance-bank'){financeFilters.bank=e.target.value;financeSelection.clear();render();}
   if(e.target.matches('[data-finance-select]')){e.target.checked?financeSelection.add(e.target.dataset.financeSelect):financeSelection.delete(e.target.dataset.financeSelect);render();}
   if(e.target.id==='finance-all'){const checked=e.target.checked;financeMatches().forEach(i=>checked?financeSelection.add(i.id):financeSelection.delete(i.id));render();}
-  if(e.target.matches('[data-product-select]')){e.target.checked?productSelection.add(e.target.dataset.productSelect):productSelection.delete(e.target.dataset.productSelect);render();}
-  if(e.target.id==='products-all'){const checked=e.target.checked;catalogSlice().forEach(p=>checked?productSelection.add(p.sku):productSelection.delete(p.sku));render();}
+  // M-363: a caixinha e o "Selecionar todos" marcam os códigos das linhas da tela (os que passaram nos filtros).
+  const marcar=(linhas,checked)=>{for(const p of linhas.flatMap(l=>l.codigos))checked?productSelection.add(p.sku):productSelection.delete(p.sku);render();};
+  if(e.target.matches('[data-product-select]'))marcar(p2Pagina.filter(l=>l.p.sku===e.target.dataset.productSelect),e.target.checked);
+  if(e.target.id==='products-all')marcar(p2Pagina,e.target.checked);
   if(e.target.id==='stock-depot'){selectedStockDepot=e.target.value;stockHistory=null;render();loadStockHistory().catch(error=>message(error.message,true));}
 });
 document.addEventListener('submit',e=>{

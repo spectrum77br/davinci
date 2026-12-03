@@ -55,7 +55,7 @@ async function loadSideStock(inPlace=false){
 function openSideStock(sku){
  if(sideStockSku!==sku){sideStockSku=sku;sideStockHistory=null;}
  sideStockListAt=sideStockListKey();
- sideStockRender();
+ sideStockRender();sideStockMostra();
  // Sem resposta (rede): o aviso só se este produto ainda está no quadro.
  loadSideStock().catch(error=>{if(sideStockSku===sku)message(error.message,true);});
 }
@@ -69,14 +69,20 @@ function sideStockRender(){
  const again=document.querySelector('.product-list .p2-list-frame');if(again&&left)again.scrollLeft=left;
  if(window.scrollX!==x||window.scrollY!==y)window.scrollTo(x,y);
 }
+// M-363: o quadro aberto estreita a lista e as últimas tags podem sair da vista: a moldura rola só até a célula
+// clicada caber inteira (o contorno e o lugar do 2º clique).
+function sideStockMostra(){
+ const frame=document.querySelector('.product-list .p2-list-frame'),cell=frame?.querySelector('td.is-open');if(!cell)return;
+ const c=cell.getBoundingClientRect(),left=frame.getBoundingClientRect().left+frame.clientLeft,right=left+frame.clientWidth;
+ if(c.right>right)frame.scrollLeft+=Math.ceil(c.right-right);else if(c.left<left)frame.scrollLeft-=Math.ceil(left-c.left);
+}
 // M-300: só o quadro da direita é refeito (a rota leve, a confirmação do lançamento). A lista não é
 // redesenhada; o botão do quadro que tinha o foco o recebe de volta, e a rolagem do quadro fica.
 const SIDE_FOCUS=['data-stock-include','data-stock-saida','data-stock-transfer','data-stock-side','data-open-order'];
 function sideStockPaint(){
  if(page!=='products'||editingProduct||productsView!=='products')return;
  const aside=document.querySelector('.product-list .p2-split > .p2-side');if(!aside)return;
- const shown=[...document.querySelectorAll('.product-list .p2-split-list [data-product-select]')].map(e=>e.dataset.productSelect);
- const html=sideStockPanel(shown);
+ const html=sideStockPanel(p2PaginaCodigos());
  if(!html){sideStockRender();return;}
  const box=document.createElement('div');box.innerHTML=html;const next=box.firstElementChild;if(!next)return;
  const frame=aside.querySelector('.p2-frame'),top=frame?frame.scrollTop:0,el=document.activeElement;
@@ -97,7 +103,7 @@ function sideStockSync(){
  if(!p2ColumnShown('stock')){sideStockClose();return;}
  const key=sideStockListKey();if(key===sideStockListAt)return;
  sideStockListAt=key;
- if(!catalogMatches().slice(catalogOffset,catalogOffset+100).some(p=>p.sku===sideStockSku))sideStockClose();
+ if(!p2PaginaDe(p2Linhas()).some(l=>l.todos.includes(sideStockSku)))sideStockClose(); // M-363: a linha do número dele
 }
 // A caixinha do Layout: ligar mantém o que está aberto (sem produto, o quadro vazio aparece); desligar
 // fecha na hora.
@@ -749,6 +755,11 @@ function stockPaintSkus(skus,panel=true){
  for(const b of document.querySelectorAll('.product-list .p2-split-list button.p2-stock[data-stock-side]')){
   const p=want.has(b.dataset.stockSide)?by.get(b.dataset.stockSide):null;if(!p)continue;
   const text=qty(stockShownAvailable(p));if(b.textContent!==text)b.textContent=text;
+ }
+ // M-363: e o Total do número de cada um.
+ for(const td of document.querySelectorAll('.product-list .p2-split-list [data-stock-total]')){
+  const p=by.get(td.dataset.stockTotal),grupo=p&&p2Grupo(p);if(!grupo?.codigos.some(c=>want.has(c.sku)))continue;
+  const text=p2StockTotal(grupo);if(td.textContent!==text)td.textContent=text;
  }
  if(panel&&sideStockSku&&want.has(sideStockSku))sideStockPaint();
 }

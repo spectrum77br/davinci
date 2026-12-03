@@ -211,7 +211,7 @@ async function principal() {
       'A lista mostra 100 produtos por página (Anterior e Próxima).',
     ])
     const tudo = JSON.stringify(AJUDA)
-    for (const trecho of ['"—\\" quer dizer sem custo', 'no kit, quantos kits dá para montar', 'no kit, as peças dele',
+    for (const trecho of ['"—\\" quer dizer sem custo', 'no kit, quantos dá para montar', 'no kit, as peças dele',
       '(\\"3 fotos\\", \\"2 arquivos\\")', 'código (SKU), nome ou EAN',
       'Tags é a tag de envio (o fim do código)', 'fica lembrado neste navegador', 'não segue a busca nem os filtros da tela',
       'não muda os anúncios nem a Tabela de Preços', 'Trocar a Tag muda o código do produto', '(até 100)',
@@ -219,6 +219,12 @@ async function principal() {
       'Produto com estoque ou que faz parte de kit nunca é excluído']) {
       assert.ok(tudo.includes(trecho), `o texto fala de: ${trecho}`)
     }
+
+    // M-363 (03/12/2026): uma linha por produto; as tags de envio em Estoque e a soma em Total (a coluna
+    // Tag de envio saiu da lista, então não há item dela aqui).
+    const ler = secao('Como ler a lista').itens
+    assert.equal(ler.find((i) => i.termo === 'Estoque').texto, 'o disponível de cada tag de envio (no kit, quantos dá para montar); Total soma as tags; clique no número para ver os lançamentos no quadro ao lado (no kit, as peças dele).')
+    assert.ok(!ler.some((i) => /tag de envio/i.test(i.termo)))
 
     // M-146: o texto do cadastro do produto aberto.
     assert.equal(CADASTRO.titulo, 'Cadastro do produto', 'o painel diz "Ajuda · Cadastro do produto"')

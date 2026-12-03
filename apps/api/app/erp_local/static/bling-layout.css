@@ -381,7 +381,7 @@ body[data-screen=products]:not([data-product-editor=true]):not([data-products-ta
    mesmas do p2ListColumns de product-list.js, que soma as à vista na largura mínima da tabela: a
    Descrição nunca fica com menos de 280px; com muitas colunas, a moldura rola para o lado e a página
    não). Custo (era o Preço) e Estoque com os 110px de antes. */
-.p2-grid .p2-col-cor,.p2-grid .p2-col-tag,.p2-grid .p2-col-photo{width:90px}
+.p2-grid .p2-col-cor,.p2-grid .p2-col-photo{width:90px}
 .p2-grid .p2-col-produto_modelo,.p2-grid .p2-col-number{width:130px}
 /* M-212 (01/12/2026): "Modelo do certificado" (chave model) com 156px, para o nome caber numa linha; a
    "Produto modelo" nova com os 130px que a Modelo tinha. */
@@ -399,6 +399,14 @@ body[data-screen=products]:not([data-product-editor=true]):not([data-products-ta
 .p2-grid .p2-col-formato,.p2-grid .p2-col-garantia{width:100px}
 /* M-294 (02/12/2026): Prioridade (".sp" ou "—"), logo depois da Tag de envio, com 84px (a mesma do p2ListColumns). */
 .p2-grid .p2-col-prioridade{width:84px}
+/* M-363 (03/12/2026): em Estoque, uma coluna por tag de envio e o Total (P2_TAG_COL e P2_TOTAL_COL do
+   product-list.js), com 2px de recuo lateral e só o Total em 700. O cabeçalho da lista mede 48px (dois andares
+   de 24px, ou um só sem as tags à vista), como a linha dos botões do quadro de estoque, à direita. */
+.p2-grid .p2-col-tag{width:50px}
+.p2-grid .p2-col-total{width:64px}
+.p2-produtos>thead>tr:only-child,.p2-facts>tbody>tr.p2-row-head{height:48px}
+.p2-produtos>thead>tr>th.p2-saldo,.p2-produtos>tbody>tr>td.p2-saldo{padding-left:2px;padding-right:2px}
+.p2-produtos>tbody>tr>td.p2-total{font-weight:700;cursor:default}
 .p2-frame.p2-list-frame{overflow-x:auto}
 /* M-128 (28/11/2026): o selo de Fotos e Embalagem da lista ("3 fotos", "2 vídeos", "3 arquivos"), no
    azul do selo "is-ok" do cadastro: 11px/500, 20px de altura, recuo 1px 8px, borda de 0,75px e raio
@@ -444,7 +452,7 @@ body[data-screen=products]:not([data-product-editor=true]):not([data-products-ta
 .held-item{display:inline-flex;align-items:center;gap:4px}
 .held-item small{font-size:11px;color:rgb(107,114,128)}
 .p2-grid>tbody>tr>td.p2-stock-cell.is-open{outline:2px solid var(--tema);outline-offset:-2px}
-/* O estoque à direita: 24px com Entrada/Saída/Transferir; 34px com os 6 quadros; 34px de
+/* O estoque à direita: 48px com Entrada/Saída/Transferir (M-363; eram 24px); 34px com os 6 quadros; 34px de
    cabeçalho Data | Entrada | Saída | Observação; 34px por lançamento. */
 .p2-side-empty{display:flex;align-items:center;min-height:58px;padding:0 12px;font-family:ui-sans-serif,system-ui,sans-serif,"Apple Color Emoji","Segoe UI Emoji","Segoe UI Symbol","Noto Color Emoji";font-size:12px;line-height:16px;color:rgb(107,114,128)}
 .p2-side-title{display:flex;align-items:center;gap:8px;min-width:0}

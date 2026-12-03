@@ -15,6 +15,7 @@ definePageMeta({ middleware: ['erp'] })
 // M-255 (02/12/2026): o item Layout ganha, no fim, a frase da caixinha "Tabela de estoque" (o quadro de
 // estoque da direita sempre na tela, ou só ao clicar no estoque).
 // M-294 (02/12/2026): o item Layout diz que a coluna Prioridade também começa desmarcada.
+// M-363 (03/12/2026): a coluna Tag de envio saiu da lista; o item Estoque fala das tags lado a lado e do Total.
 const AJUDA_LISTA = {
   titulo: 'Estoque',
   conteudo: [
@@ -31,7 +32,7 @@ const AJUDA_LISTA = {
         { termo: 'Descrição', texto: 'nome do produto; clique para abrir o cadastro.' },
         { termo: 'Condição', texto: 'fica logo depois da Descrição: Avulso, Novo ou Salvado.' },
         { termo: 'Custo', texto: 'custo do produto; "—" quer dizer sem custo.' },
-        { termo: 'Estoque', texto: 'o que está disponível (no kit, quantos kits dá para montar); clique no número para ver os lançamentos no quadro ao lado (no kit, as peças dele).' },
+        { termo: 'Estoque', texto: 'o disponível de cada tag de envio (no kit, quantos dá para montar); Total soma as tags; clique no número para ver os lançamentos no quadro ao lado (no kit, as peças dele).' },
         { termo: 'Fotos e Embalagem', texto: 'colunas que se ligam no Layout; o selo ("3 fotos", "2 arquivos") abre a janela de arquivos e "—" quer dizer sem arquivo.' },
       ],
     },

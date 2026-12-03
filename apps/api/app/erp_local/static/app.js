@@ -240,12 +240,14 @@ let stateAt=null;
 async function refresh() {
   // M-300: na tela Estoque, a marca da rota leve do saldo (product-stock.js) vem antes do state, até 1 s:
   // o que mudar depois dela chega sozinho, sem ler o state de novo. Nas outras, nada muda (sem espera).
+  // M-363: na 1ª leitura dela, as tags de envio vêm junto (product-list.js; até 3 s).
+  const tags=p2TagsAntes();
   let marca=stockMarcaAntes();if(typeof marca?.then==='function')marca=await marca;
   let lido;
   try{
     const response=await fetch('/api/erp-local/state');
     if(!response.ok) throw new Error('Não foi possível ler o banco local.');
-    lido=await response.json();
+    lido=await response.json();if(tags)await tags;
   }finally{stockMarcaDepois(marca,lido);}
   state=lido;stateAt=new Date();window.erpConsulta=state.consulta||null;applyAccessMenus();if(page==='stock'&&selectedStockSku)stockHistory=null;render();updateReferenceAge();
   if(page==='stock'&&selectedStockSku)await loadStockHistory();

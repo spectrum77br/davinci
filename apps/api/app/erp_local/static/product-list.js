@@ -32,7 +32,17 @@ async function loadCatalogLists(){
  }catch(_){}
  if(!next||JSON.stringify(next)===JSON.stringify(catalogLists))return;
  catalogLists=next;
- if(page==='products'&&!editingProduct&&!document.activeElement?.matches?.('#catalog-search [name=query],[data-bar-menu-box] input,[data-bar-menu-box] select'))render();
+ if(state&&page==='products'&&!editingProduct&&!document.activeElement?.matches?.('#catalog-search [name=query],[data-bar-menu-box] input,[data-bar-menu-box] select'))render();
+}
+// M-363 (03/12/2026): a 1ª leitura da tela Estoque (app.js, refresh) pede as tags junto com o state, para a
+// lista já nascer com uma linha por número: o 1º desenho espera por elas até 3 s. Sem resposta, cada código
+// na sua linha até elas chegarem (o render acima). `catalogListsCedo`: essa leitura vale pela do 1º desenho.
+const P2_TAGS_ESPERA=3000;
+let catalogListsCedo=false;
+function p2TagsAntes(){
+ if(state||catalogLists||!stockNaTelaEstoque())return null;
+ let fim;catalogListsCedo=true;
+ return Promise.race([loadCatalogLists().then(()=>{if(!catalogLists)catalogListsCedo=false;}),new Promise(r=>{fim=setTimeout(r,P2_TAGS_ESPERA);})]).finally(()=>clearTimeout(fim));
 }
 window.addEventListener('focus',()=>{if(page==='products'&&productsView!=='movimentacao'&&state)loadCatalogLists();}); // M-256: a aba Movimentação não lê /api/produto-*
 // Em ordem alfabética; guardadas até a lista mudar (o filtro passa por milhares de produtos).
@@ -54,7 +64,7 @@ function productAvailable(p){const rows=(p.balances||[]).filter(b=>b.in_total!==
 // da conferência do servidor no Transferir (mesma numeração, tag diferente).
 function skuTag(sku){const s=String(sku).toLowerCase();return catalogListOf('tags_envio').map(t=>String(t).toLowerCase()).filter(t=>t&&s.endsWith(t)).sort((a,b)=>b.length-a.length)[0]||'';}
 function skuBase(sku){const s=String(sku).toLowerCase(),t=skuTag(s);return t?s.slice(0,-t.length):s;}
-// Tag de envio que a LISTA mostra (30/11/2026): os avulsos e salvados (códigos z criados pela
+// Tag de envio dos filtros e do Excel (30/11/2026): os avulsos e salvados (códigos z criados pela
 // Devolução: z2823, z2817.mala, zABS-01…) não têm tag no código e apareciam com "—". Agora:
 //  1) o código termina numa tag da lista → a tag de verdade, como sempre (z2819.sa continua ".sa");
 //  2) senão, a Condição do produto (a do DaVinci, condicao_nomes) tem Salvado → "salvado" (vale para
@@ -63,8 +73,8 @@ function skuBase(sku){const s=String(sku).toLowerCase(),t=skuTag(s);return t?s.s
 //  4) senão "—", como antes.
 // O nome da condição é comparado sem acento e sem diferenciar maiúsculas (tituloNorm, product-title.js).
 // "avulso" e "salvado" vão SEM ponto, para não parecer tag de código, e NÃO entram na lista oficial de
-// tags. Nada é gravado e o código não muda: é só o que a coluna Tag de envio, o filtro dela no Layout, o
-// filtro Tags da barra e o Excel escrevem. O "Alterar em massa › Tag", a caixa Tag de envio do cadastro
+// tags. Nada é gravado e o código não muda: é só o que o filtro Tags da barra e o Excel escrevem (a coluna
+// Tag de envio saiu na M-363). O "Alterar em massa › Tag", a caixa Tag de envio do cadastro
 // e o Transferir continuam só com as tags reais (catalogListOf / p2TagOf / skuTag). Sem resposta do
 // DaVinci não há condição: fica a tag real ou "—", e a lista se acerta quando a resposta chega.
 // P2_TAG_CONDICOES na ordem em que valem (Salvado ganha do Avulso).
@@ -73,8 +83,6 @@ function p2TagCondicao(condicoesNomes){
  const nomes=new Set((Array.isArray(condicoesNomes)?condicoesNomes:[]).map(tituloNorm));
  return P2_TAG_CONDICOES.find(c=>nomes.has(c))||'';
 }
-// Função pura quando recebe `tags`; sem ela, usa a lista Tag de envio de Cadastros › Produtos.
-function p2TagShown(sku,condicoesNomes,tags=catalogListOf('tags_envio')){return p2TagOf(sku,tags)||p2TagCondicao(condicoesNomes)||'—';}
 // As opções a mais do filtro Tags (e da coluna Tag do menu Excel): "avulso" e "salvado", em A–Z, só
 // quando há produto na lista (sem os excluídos) que cai nelas. Guardadas até mudar a lista de
 // produtos, a resposta do DaVinci ou a lista de tags.
@@ -111,14 +119,63 @@ function productFilterKeys(p,key,categoryNames){
  return [hit||CATALOG_NONE];
 }
 // Passa nos filtros (fatias desmarcadas em `off`, por filtro); o excluído nunca passa.
-function productPassesSlices(p,off,categoryNames){
+function productPassesSlices(p,off,categoryNames,keysOf=productFilterKeys){
  if(productStatusOf(p)==='deleted')return false;
- for(const key of Object.keys(off))if(off[key].size&&!productFilterKeys(p,key,categoryNames).some(k=>!off[key].has(k)))return false;
+ for(const key of Object.keys(off))if(off[key].size&&!keysOf(p,key,categoryNames).some(k=>!off[key].has(k)))return false;
  return true;
 }
+// M-363: as fatias da LISTA (o Excel continua por código, productFilterKeys): o Estoque olha o Total do
+// número, e o .cd de Tags traz também a mala e o eletro sem tag no código (product-number.js), que seguem
+// nas fatias de antes.
+function p2ListKeys(p,key,categoryNames){
+ const keys=productFilterKeys(p,key,categoryNames),grupo=key==='stock'||key==='tag'?p2Grupo(p):null;
+ if(!grupo)return keys;
+ if(key==='stock'){const total=numeroSaldos(grupo).total.disponivel;return [total<0?'N':total>0?'P':'Z'];}
+ const c=grupo.codigos.find(c=>c.sku===p.sku);
+ return c.tag&&!c.escrita?[...keys,c.tag]:keys;
+}
 // M-116: e nos filtros por coluna do menu Layout (p2LayoutPasses), junto com a busca e a barra.
-function productFilterMatches(p,categoryNames=catalogCategoryNamesOf()){return productPassesSlices(p,catalogUnchecked,categoryNames)&&p2LayoutPasses(p);}
+function productFilterMatches(p,categoryNames=catalogCategoryNamesOf()){return productPassesSlices(p,catalogUnchecked,categoryNames,p2ListKeys)&&p2LayoutPasses(p);}
 function sortCatalog(rows){return [...rows].sort((a,b)=>(b.position||0)-(a.position||0));}
+// M-363 (03/12/2026): a lista tem UMA linha por número do produto (a função única, product-number.js), no
+// lugar do 1º código dela. A busca e os filtros continuam por código: a linha aparece se algum passa e leva só
+// os que passaram (`codigos`), que são os únicos que a caixinha e os comandos em massa alcançam. Os números
+// são do produto inteiro (`grupo`; `todos` = os códigos dele). `p` = o código principal (o 1º ativo da linha
+// ou o 1º): o das outras colunas e o que a Descrição abre. Sem as tags de Cadastros, cada código na sua linha.
+function p2Grupo(p){
+ const n=produtosPorNumero();if(!n.tags.length)return null;
+ const tem=g=>g?.codigos.some(c=>c.sku===p.sku),g=n.porCodigo.get(String(p.sku).trim().toLowerCase());
+ return tem(g)?g:n.grupos.find(tem)||null;
+}
+function p2Linhas(matches=catalogMatches()){
+ const linhas=[],porGrupo=new Map();
+ for(const p of matches){
+  const grupo=p2Grupo(p);let l=grupo&&porGrupo.get(grupo);
+  if(!l){l={grupo,codigos:[]};linhas.push(l);if(grupo)porGrupo.set(grupo,l);}
+  l.codigos.push(p);
+ }
+ for(const l of linhas){l.p=l.codigos.find(p=>productStatusOf(p)==='active')||l.codigos[0];l.todos=l.grupo?l.grupo.codigos.map(c=>c.sku):[l.p.sku];}
+ return linhas;
+}
+// A página de 100 linhas; `p2Pagina` guarda a que está na tela (a caixinha, "Selecionar todos" e o quadro de
+// estoque leem dela). As tags chegaram e as linhas diminuíram: a última página que existe.
+let p2Pagina=[];
+function p2PaginaDe(linhas){
+ if(catalogOffset&&catalogOffset>=linhas.length)catalogOffset=Math.max(0,Math.ceil(linhas.length/100)-1)*100;
+ return linhas.slice(catalogOffset,catalogOffset+100);
+}
+const p2PaginaCodigos=()=>p2Pagina.flatMap(l=>l.todos);
+// Os códigos marcados que os comandos em massa alcançam: só os que passam AGORA na busca e nos filtros (em
+// todas as páginas). O que um filtro ou a busca escondeu nunca vai, mesmo marcado antes.
+function productSelected(matches=catalogMatches()){
+ if(!productSelection.size)return [];
+ const passou=new Set(matches.map(p=>p.sku));return [...productSelection].filter(sku=>passou.has(sku));
+}
+// "dg054.ci, dg054.sp" (A–Z); depois de 10, "e mais N".
+function p2Codigos(skus){
+ const s=[...skus].sort((a,b)=>a.localeCompare(b,'pt-BR',{numeric:true}));
+ return s.slice(0,10).join(', ')+(s.length>10?` e mais ${qty(s.length-10)}`:'');
+}
 const lucide=(size,paths)=>`<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
 const catalogBarIcons={search:'<svg class="catalog-bar-lupa" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>',down:lucide(12,'<path d="m6 9 6 6 6-6"/>'),
  download:lucide(16,'<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/>'),
@@ -139,15 +196,18 @@ function catalogFilterMenu(key){
 // barra é um só — o de um filtro (catalogMenu) ou o Excel/Configuração (productBarMenu).
 let productBarMenu='';
 const plural=(n,one,many)=>`${qty(n)} ${n===1?one:many}`;
-function productFilterBar(matches=catalogMatches()){
+function productFilterBar(matches=catalogMatches(),linhas=p2Linhas(matches)){
+ if(catalogListsCedo)catalogListsFor=stateAt;
+ catalogListsCedo=false;
  if(catalogListsFor!==stateAt)loadCatalogLists();
- return `<form id="catalog-search" class="catalog-bar" role="search"><label class="catalog-bar-search">${catalogBarIcons.search}<input name="query" value="${esc(catalogQuery)}" placeholder="Buscar por SKU ou nome..." aria-label="Buscar por SKU ou nome" autocomplete="off"></label>${['stock','tag','category','situation'].map(catalogFilterMenu).join('')}${productLayoutMenu()}${productExcelMenu()}<button type="button" class="catalog-bar-button catalog-bar-primary" data-products-refresh title="Ler de novo os produtos e o estoque">${catalogBarIcons.refresh}Atualizar</button>${productConfigMenu()}${productIncludeMenu()}${productSelectionTools(matches)}</form>`;
+ return `<form id="catalog-search" class="catalog-bar" role="search"><label class="catalog-bar-search">${catalogBarIcons.search}<input name="query" value="${esc(catalogQuery)}" placeholder="Buscar por SKU ou nome..." aria-label="Buscar por SKU ou nome" autocomplete="off"></label>${['stock','tag','category','situation'].map(catalogFilterMenu).join('')}${productLayoutMenu()}${productExcelMenu()}<button type="button" class="catalog-bar-button catalog-bar-primary" data-products-refresh title="Ler de novo os produtos e o estoque">${catalogBarIcons.refresh}Atualizar</button>${productConfigMenu(productSelected(matches))}${productIncludeMenu()}${productSelectionTools(linhas)}</form>`;
 }
 // "Selecionar todos" marca os da página (como a caixa da linha de ferramentas que saiu); a seleção
 // vale entre páginas e o × da contagem tira tudo de uma vez.
-function productSelectionTools(matches){
- const rows=matches.slice(catalogOffset,catalogOffset+100),n=productSelection.size,all=rows.length>0&&rows.every(p=>productSelection.has(p.sku));
- return `<div class="catalog-bar-end"><label class="catalog-bar-check"><input type="checkbox" id="products-all" ${all?'checked':''}>Selecionar todos</label><button type="button" class="catalog-bar-button catalog-bar-icon" data-product-delete ${n?'':'disabled'} aria-label="Excluir selecionados" title="Excluir selecionados">${catalogBarIcons.trash}</button><span class="catalog-bar-count" data-product-count>${plural(matches.length,'produto','produtos')} · ${plural(n,'selecionado','selecionados')}${n?'<button type="button" data-product-selection-clear aria-label="Limpar seleção" title="Limpar seleção">×</button>':''}</span></div>`;
+// M-363: "produtos" e "selecionados" contam linhas (marcada inteira ou em parte).
+function productSelectionTools(linhas){
+ const rows=p2PaginaDe(linhas),marcado=p=>productSelection.has(p.sku),n=linhas.filter(l=>l.codigos.some(marcado)).length,all=rows.length>0&&rows.every(l=>l.codigos.every(marcado));
+ return `<div class="catalog-bar-end"><label class="catalog-bar-check"><input type="checkbox" id="products-all" ${all?'checked':''}>Selecionar todos</label><button type="button" class="catalog-bar-button catalog-bar-icon" data-product-delete ${n?'':'disabled'} aria-label="Excluir selecionados" title="Excluir selecionados">${catalogBarIcons.trash}</button><span class="catalog-bar-count" data-product-count>${plural(linhas.length,'produto','produtos')} · ${plural(n,'selecionado','selecionados')}${productSelection.size?'<button type="button" data-product-selection-clear aria-label="Limpar seleção" title="Limpar seleção">×</button>':''}</span></div>`;
 }
 // Fechar sem redesenhar: o mesmo clique ainda segue para o que foi clicado fora da caixinha.
 function closeCatalogMenu(){catalogMenu='';document.querySelector('[data-catalog-menu-box]')?.remove();document.querySelectorAll('[data-catalog-menu]').forEach(b=>b.setAttribute('aria-expanded','false'));}
@@ -237,10 +297,12 @@ function excelDownload(){
 // certificado, Custo e Estoque.
 // M-294 (02/12/2026): "Prioridade" (chave prioridade, 84px, com "Filtrar") logo depois da Tag de envio,
 // desligada no padrão (fora do p2ListDefault: também para quem já guardou a escolha, que não tem a chave).
+// M-363 (03/12/2026): a "Tag de envio" (chave tag) saiu: as tags ficam lado a lado em Estoque, com o Total
+// (p2StockTags, abaixo). O 110px do Estoque é o dele sem as tags.
 const p2ListColumns=[
  ['condicao','Condição','Condição',110],['produto_modelo','Produto modelo','Produto modelo',130],
  ['cor','Cor','Cor',90],['code','Código (SKU)','Código',130],['model','Modelo do certificado','Modelo do certificado',156],['number','Número','Número',130],
- ['category','Categoria','Categoria',120],['sale_category','Categoria de venda','Categoria de venda',140],['tag','Tag de envio','Tag de envio',90],['prioridade','Prioridade','Prioridade',84],
+ ['category','Categoria','Categoria',120],['sale_category','Categoria de venda','Categoria de venda',140],['prioridade','Prioridade','Prioridade',84],
  ['cost_center','Centro de custo','Centro de custo',110],['special','Condição de venda','Condição de venda',170],
  ['cost','Custo','Custo',110],['photo','Fotos','Fotos',90],['packaging','Embalagem','Embalagem',100],['stock','Estoque','Estoque',110],
  // M-229 (02/12/2026): depois de Estoque, em A–Z, desligadas no padrão (fora do p2ListDefault: também para
@@ -250,6 +312,10 @@ const p2ListColumns=[
  ['duimp','DUIMP','DUIMP',80],['formato','Formato','Formato',100],['garantia','Garantia','Garantia',100],
 ].map(([key,label,head,width])=>({key,label,head,width}));
 const p2ListDefault=new Set(['condicao','produto_modelo','cor','code','model','cost','stock']),P2_CHECK_COL=32,P2_DESC_MIN=280;
+// M-363: as colunas de dentro do Estoque — uma por tag de Cadastros (A–Z) e o Total, com as larguras do
+// .p2-col-tag e do .p2-col-total. Sem as tags (DaVinci sem resposta): uma coluna só, a de antes.
+const P2_TAG_COL=50,P2_TOTAL_COL=64,p2StockTags=()=>numeroTags();
+const p2ColumnWidth=c=>{const n=c.key==='stock'?p2StockTags().length:0;return n?n*P2_TAG_COL+P2_TOTAL_COL:c.width;};
 // Guardado como {chave: true/false} das opções que existiam ao gravar: opção nova (ou nunca gravada)
 // segue o padrão. Lido na primeira vez que a lista desenha; sem navegador que guarde, vale o padrão.
 // Só grava quando a pessoa mexe no Layout (uma caixa de coluna, "Marcar todas" ou "Limpar"; p2ColumnSet)
@@ -262,15 +328,16 @@ const p2ListDefault=new Set(['condicao','produto_modelo','cor','code','model','c
 // modelo da mala, que agora fica na Produto modelo) é o que o pedido manda, e com a Modelo desligada o
 // pedido não diz outra coisa. Vale só até a pessoa mexer no Layout: aí a chave nova é gravada com o resto
 // e passa a valer a escolha dela.
-const P2_COLUMNS_KEY='erp.produtos2.colunas';
+// M-363: a escolha guardada da Tag de envio, que saiu do Layout, continua guardada como está.
+const P2_COLUMNS_KEY='erp.produtos2.colunas',P2_COLUMNS_FORA=['tag'];
 let p2ColumnChoice=null;
 function p2ColumnShown(key){
- if(!p2ColumnChoice){p2ColumnChoice={};try{const saved=JSON.parse(localStorage.getItem(P2_COLUMNS_KEY)||'{}');if(saved&&typeof saved==='object')for(const c of p2ListColumns)if(typeof saved[c.key]==='boolean')p2ColumnChoice[c.key]=saved[c.key];}catch(_){}}
+ if(!p2ColumnChoice){p2ColumnChoice={};try{const saved=JSON.parse(localStorage.getItem(P2_COLUMNS_KEY)||'{}');if(saved&&typeof saved==='object')for(const key of [...p2ListColumns.map(c=>c.key),...P2_COLUMNS_FORA])if(typeof saved[key]==='boolean')p2ColumnChoice[key]=saved[key];}catch(_){}}
  return p2ColumnChoice[key]??p2ListDefault.has(key);
 }
 function p2ColumnSet(keys,shown){
  p2ColumnShown('');for(const key of keys)p2ColumnChoice[key]=shown;
- try{localStorage.setItem(P2_COLUMNS_KEY,JSON.stringify(Object.fromEntries(p2ListColumns.map(c=>[c.key,p2ColumnShown(c.key)]))));}catch(_){}
+ try{localStorage.setItem(P2_COLUMNS_KEY,JSON.stringify(Object.fromEntries([...p2ListColumns.map(c=>[c.key,p2ColumnShown(c.key)]),...P2_COLUMNS_FORA.filter(k=>k in p2ColumnChoice).map(k=>[k,p2ColumnChoice[k]])])));}catch(_){}
 }
 const p2VisibleColumns=()=>p2ListColumns.filter(c=>p2ColumnShown(c.key));
 // M-255 (02/12/2026): "Tabela de estoque", a caixinha no fim do Layout (depois de todas as colunas). Não é
@@ -288,9 +355,24 @@ function p2SideTableOn(){
 function p2SideTableSet(on){p2SideTable=!!on;try{localStorage.setItem(P2_SIDE_TABLE_KEY,on?'1':'0');}catch(_){}}
 // Depois de cada desenho (app.js render): a largura mínima da tabela = seleção + 280px de Descrição +
 // as colunas à vista. Pelo CSSOM (a política do ERP não aceita style="" no HTML).
+// M-363: e o traço da caixinha de quem está marcado em parte (só existe como propriedade, não no HTML); e a
+// moldura, que nasce de novo a cada desenho (o de cada minuto também), continua rolada até onde estava.
+let p2FrameLeft=0;
+document.addEventListener('scroll',e=>{const t=e.target;if(t&&t.nodeType===1&&t.matches('.p2-split-list>.p2-list-frame'))p2FrameLeft=t.scrollLeft;},true);
 function p2ListSize(){
  const table=document.querySelector('.product-list table.p2-list');if(!table)return;
- table.style.minWidth=`${P2_CHECK_COL+P2_DESC_MIN+p2VisibleColumns().reduce((n,c)=>n+c.width,0)}px`;
+ table.style.minWidth=`${P2_CHECK_COL+P2_DESC_MIN+p2VisibleColumns().reduce((n,c)=>n+p2ColumnWidth(c),0)}px`;
+ for(const i of table.querySelectorAll('[data-product-parcial]'))i.indeterminate=true;
+ if(p2FrameLeft){const frame=table.parentElement;frame.scrollLeft=p2FrameLeft;p2FrameLeft=frame.scrollLeft;}
+}
+// M-363: as colunas e o cabeçalho da lista (catalog.js, ownProductsPage). Com as tags, dois andares de 24px:
+// "Estoque" em cima delas e do Total; os outros títulos ocupam os dois.
+const p2ListCols=columns=>columns.map(c=>{const tags=c.key==='stock'?p2StockTags():[];return tags.length?'<col class="p2-col-tag">'.repeat(tags.length)+'<col class="p2-col-total">':`<col class="p2-col-${c.key}">`;}).join('');
+function p2ListHead(columns){
+ const tags=columns.some(c=>c.key==='stock')?p2StockTags():[],dois=tags.length?' rowspan="2"':'';
+ const th=c=>`<th class="p2-num"${c.key==='stock'&&dois?` colspan="${tags.length+1}"`:dois} data-column="${c.key}">${esc(c.head)}</th>`;
+ const saldo=(tag,texto)=>`<th class="p2-num p2-saldo" data-stock-head="${esc(tag)}">${esc(texto)}</th>`;
+ return `<thead><tr><th class="p2-check"${dois}></th><th${dois}>Descrição</th>${columns.map(th).join('')}</tr>${dois?`<tr>${tags.map(t=>saldo(t,t)).join('')}${saldo('total','Total')}</tr>`:''}</thead>`;
 }
 // Cor, Centro de custo, Categoria de venda, Condição, Condição de venda, Fotos e Embalagem moram no
 // DaVinci (e, desde a M-142, Modelo e Número): POST /api/produto-regras/lista com TODOS os produtos
@@ -300,7 +382,7 @@ function p2ListSize(){
 // (M-229: também Composição, Produto modelo e as medidas do Anúncio)
 // (productRulesChanged, product-details.js) e quando a lista de produtos mudou (o state de cada
 // minuto só relê se mudou o que vai na chamada). Sem resposta, sem permissão ou produto ignorado:
-// as células ficam vazias.
+// as células ficam com "—".
 let p2Rules={key:null,state:'',produtos:{},seq:0,stale:false},p2RulesSeen=null;
 const P2_RULES_MAX=20000;
 function p2RulesItems(){
@@ -422,8 +504,6 @@ function p2CellsOf(p){
   category:productCategoryName(p)||'Sem categoria',
   // M-143: com linha, a da linha; sem linha, a guardada no produto (categoria_venda_origem "produto").
   sale_category:r?(r.categoria_venda?(r.categoria_venda_ativa===false?`${r.categoria_venda} (inativa)`:String(r.categoria_venda)):'—'):'',
-  // 30/11/2026: sem tag no código, "salvado" ou "avulso" pela Condição (p2TagShown); senão "—".
-  tag:p2TagShown(p.sku,condicoes),
   cost_center:r?String(r.centro_custo??r.centro_custo_herdado??'—'):'',
   condicao:condicoes.join(', '),condicoes,
   special:r?String(r.condicao_resumo||'—'):'',specialOn:!!r?.condicao_vigente,specialFloor:r&&has(r.condicao_piso)?p2Pct(r.condicao_piso):null,
@@ -434,7 +514,8 @@ function p2CellsOf(p){
   // M-294: a Prioridade do número (".sp"; "—" sem ela, no kit, no inativo e no produto da própria tag).
   prioridade:p2PrioridadeCelula(r),
  };
- c.chaves.prioridade=[c.prioridade];
+ // M-363: a lista (a célula e o filtro) mostra a do número, também na linha da própria tag; o Excel, a do código.
+ c.chaves.prioridade=[p2PrioridadeDoNumero(p,c.prioridade)];
  // Título limpo (30/11/2026; product-title.js): a Descrição sem a cor e sem AVULSO/SALVADO quando a Cor
  // e a Condição do produto já guardam isso; sem resposta do DaVinci (cor e condições vazias), o nome
  // inteiro. M-200 (30/11/2026): sem selo de Condição ao lado do nome; a Condição é a coluna Condição.
@@ -481,22 +562,30 @@ function p2DescCell(p,extra=''){
 const p2SearchExtra=p=>p2CellsOf(p).busca;
 // Custo como o Preço escrevia (vírgula e 2 casas); sem custo, "—" como o Preço sem preço.
 const p2Cost=v=>v===null||v===undefined||v===''||!Number.isFinite(Number(v))?'—':brl(v).replace(/^R\$\s*/,'');
-// Uma célula da lista: texto centralizado como o Código, em uma linha e sem clique (o Estoque
-// continua o botão do painel de estoque, agora na letra das outras células; Fotos e Embalagem têm o
-// selo da M-128).
-function p2ListCell(column,p){
- const key=column.key,text=t=>`<td class="p2-num"${t&&t!=='—'?` title="${esc(t)}"`:''}>${esc(t)}</td>`;
- if(key==='code')return `<td class="p2-num">${esc(p.sku)}</td>`;
+// M-363: o número de um código é o botão do quadro de estoque dele (contorno só nesta célula); sem código
+// naquela tag, ou serviço, "—" sem clique. O Total soma o produto inteiro — o código fora das tags e o kit
+// misto só aparecem nele — e não abre nada. Os dois com o lançamento recente da tela (stockShownAvailable).
+function p2StockCell(p,saldo=''){
+ const stock=!p||p.kind==='service'?'—':`<button type="button" class="p2-stock" data-stock-side="${esc(p.sku)}" title="Ver o estoque de ${esc(p.sku)}">${qty(stockShownAvailable(p))}</button>`;
+ return `<td class="p2-num p2-stock-cell${saldo}${p&&p.sku===sideStockSku?' is-open':''}">${stock}</td>`;
+}
+const p2StockTotal=grupo=>qty(numeroSaldos(grupo,p=>({disponivel:stockShownAvailable(p)})).total.disponivel);
+function p2StockCells(linha){
+ const {grupo,p}=linha;if(!grupo)return p2StockCell(p);
+ return p2StockTags().map(t=>p2StockCell(grupo.tags[t]?.produto,' p2-saldo')).join('')+`<td class="p2-num p2-saldo p2-total" data-stock-total="${esc(p.sku)}">${p2StockTotal(grupo)}</td>`;
+}
+// Uma célula da lista: texto centralizado como o Código, em uma linha e sem clique (Fotos e Embalagem têm o
+// selo da M-128). M-363: o código principal da linha, com o Código sem a tag; vazio, em toda coluna: "—".
+function p2ListCell(column,linha){
+ const key=column.key,p=linha.p,text=v=>{const t=v||'—';return `<td class="p2-num"${t!=='—'?` title="${esc(t)}"`:''}>${esc(t)}</td>`;};
+ if(key==='code')return `<td class="p2-num">${esc(linha.grupo?numeroEscrito(p.sku):p.sku)}</td>`;
  if(key==='cost')return `<td class="p2-num">${p2Cost(p.cost_price)}</td>`;
- if(key==='stock'){
-  const stock=p.kind==='service'?'—':`<button type="button" class="p2-stock" data-stock-side="${esc(p.sku)}" title="Ver o estoque de ${esc(p.sku)}">${qty(stockShownAvailable(p))}</button>`;
-  return `<td class="p2-num p2-stock-cell${p.sku===sideStockSku?' is-open':''}">${stock}</td>`;
- }
+ if(key==='stock')return p2StockCells(linha);
  const c=p2CellsOf(p);
+ if(key==='prioridade')return text(c.chaves.prioridade[0]);
  if(key==='photo'||key==='packaging')return p2MidiaCell(key,p,c.midias);
  // M-212: o Modelo do certificado só como texto ("—" sem ele); o link da China é do Produto modelo.
- if(key==='model')return text(c.model||'—');
- if(key==='produto_modelo')return c.china?p2ModelCell(p,c):text(c.produto_modelo||'—');
+ if(key==='produto_modelo'&&c.china)return p2ModelCell(p,c);
  return text(c[key]);
 }
 // Modelo da mala (30/11/2026): a coluna Modelo continua UMA só e mostra o modelo NOSSO (Lisa M2, Mista
@@ -559,8 +648,7 @@ document.addEventListener('scroll',e=>{const t=e.target;if(!(t&&t.nodeType===1&&
 // moldura (o ERP aberto direto em /erp) ou sem a linha: a contagem, sem clique e sem a dica.
 const p2ListFrame=()=>document.body.classList.contains('embedded')&&window.parent!==window;
 function p2MidiaCell(key,p,m){
- if(!m)return '<td class="p2-num p2-midia-col"></td>';
- const photos=key==='photo',n=photos?m.fotos||m.videos:m.embalagens;
+ const photos=key==='photo',n=photos?m?.fotos||m?.videos:m?.embalagens;
  if(!n)return '<td class="p2-num p2-midia-col"><span class="p2-list-midia-none">—</span></td>';
  const label=photos?(m.fotos?plural(m.fotos,'foto','fotos'):plural(m.videos,'vídeo','vídeos')):plural(m.embalagens,'arquivo','arquivos');
  const tip=photos?`Abrir as fotos: ${label}${m.fotos&&m.videos?` e ${plural(m.videos,'vídeo','vídeos')}`:''}`:`Abrir a embalagem: ${label}`;
@@ -596,8 +684,7 @@ window.addEventListener('message',e=>{
 // Condição de venda: só quem tem condição vigente com piso ≥ o número ("sem piso" não tem número: não
 // passa). Valem para a lista inteira, com a busca e a barra; não são gravados (zeram ao recarregar)
 // e, como os da barra, continuam no Atualizar e na volta do cadastro.
-// 30/11/2026: na Tag de envio as caixas são o que a célula mostra (p2TagShown): entram "avulso" e
-// "salvado" quando há produto assim, e filtrar por elas vale como por uma tag.
+// M-363 (03/12/2026): a Tag de envio saiu daqui (o filtro Tags da barra continua).
 // M-127 (28/11/2026): Condição, como a Cor, mas com UMA caixa por condição (A–Z; nunca a combinação
 // "Avulso, Salvado"), e o "(em branco)" de quem não tem nenhuma: passa quem tem pelo menos uma das
 // marcadas. O filtro da Margem mínima saiu com a coluna.
@@ -616,7 +703,7 @@ window.addEventListener('message',e=>{
 // DUIMP com Sim/Não fixas e Formato com Composto/Simples fixas, como Fotos. Garantia e Dimensões têm estado
 // próprio (P2_RANGE_FILTERS): "Maior que" / "Menor que" um número e "Sem garantia" / "Sem preenchimento".
 // M-294 (02/12/2026): Prioridade com caixas (p2PrioridadeOptions / p2PrioridadeValores).
-const P2_CHECK_FILTERS=['cor','category','sale_category','tag','cost_center','condicao','photo','packaging','produto_modelo','certificado','composicao','duimp','formato','prioridade'],P2_NUMBER_FILTERS=['special','cost'],P2_BAR_FILTERS=['stock'];
+const P2_CHECK_FILTERS=['cor','category','sale_category','cost_center','condicao','photo','packaging','produto_modelo','certificado','composicao','duimp','formato','prioridade'],P2_NUMBER_FILTERS=['special','cost'],P2_BAR_FILTERS=['stock'];
 const P2_MIDIA_FILTERS={photo:['Com fotos','Sem fotos'],packaging:['Com embalagem','Sem embalagem']};
 const P2_FIXED_FILTERS={certificado:['Sim','Não'],duimp:['Sim','Não'],formato:['Composto','Simples']},P2_RANGE_FILTERS=['dimensoes','garantia'];
 const P2_COST_OPS=[['eq','Igual a'],['gt','Maior que'],['lt','Menor que']];
@@ -739,6 +826,11 @@ function p2PrioridadeCelula(r){
  if(!r||typeof r!=='object'||!Object.hasOwn(r,'prioridade_estoque'))return '';
  return p2PrioridadeTag(r.prioridade_estoque)||P2_SEM_PRIORIDADE;
 }
+// M-363: a do número — a tag que algum código dele traz; sem nenhuma, "—" se o DaVinci respondeu por algum.
+function p2PrioridadeDoNumero(p,propria){
+ const todas=(p2Grupo(p)?.codigos||[]).map(c=>p2PrioridadeCelula(p2Rules.produtos[c.sku]));
+ return todas.find(t=>t&&t!==P2_SEM_PRIORIDADE)||todas.find(Boolean)||propria;
+}
 // O filtro: "Com prioridade" e, dentro (recuo de 26px), as tags de venda (as de Cadastros › Tag de envio
 // que são de venda — .ci, .pi, .ra, .sa, .sp — e que algum produto da lista tem, mais alguma que a lista do
 // DaVinci tenha devolvido), em A–Z; "Sem prioridade" (as linhas "—") sempre; "(em branco)" só se houver
@@ -846,12 +938,21 @@ let bulkEdit=null,bulkBusy=false,bulkScope='';
 // O botão Aplicar: "Aplicando…" enquanto envia (o menu continua aberto: repetir depois de ficar sem
 // resposta é clicar de novo no MESMO menu, com a mesma chave do preço).
 function bulkApplyLabel(n){return bulkBusy?'Aplicando…':n?`Aplicar ${n===1?'ao item':`aos ${qty(n)} itens`}`:'Aplicar';}
-function bulkApplyState(){const go=document.querySelector('[data-bulk-apply]'),n=productSelection.size;if(go){go.disabled=bulkBusy||!n;go.textContent=bulkApplyLabel(n);}}
-function productConfigMenu(){
- const open=productBarMenu==='config',n=productSelection.size,b=bulkEdit||=bulkDefaults();
+// M-363: conta códigos (cada linha marcada leva os dela) e diz quais são, antes do Aplicar. Vai só o que o
+// menu mostrou e ainda passa nos filtros (o saldo ao vivo muda o filtro Estoque com o menu aberto).
+// Depois de um envio sem resposta, ou que já gravou alguma parte, o MESMO menu fica com os códigos dele até
+// fechar (`bulkEnvio`): repetir é mandar os mesmos, com a mesma chave do preço, ainda que o saldo ou a
+// categoria nova os tenha tirado do filtro.
+let bulkSkus=[],bulkEnvio=null;
+const bulkPreso=()=>bulkEnvio?.scope===bulkScope?bulkEnvio.skus:null;
+function bulkSelected(){const agora=new Set(productSelected());return bulkPreso()||bulkSkus.filter(sku=>agora.has(sku));}
+function bulkApplyState(){const go=document.querySelector('[data-bulk-apply]'),n=go?bulkSelected().length:0;if(go){go.disabled=bulkBusy||!n;go.textContent=bulkApplyLabel(n);}}
+function productConfigMenu(skus=productSelected()){
+ skus=bulkSkus=bulkPreso()||skus;
+ const open=productBarMenu==='config',n=skus.length,b=bulkEdit||=bulkDefaults();
  const select=(field,label,values,current)=>`<select data-bulk-field="${field}" aria-label="${label}">${values.map(([v,t])=>`<option value="${esc(v)}" ${v===current?'selected':''}>${esc(t)}</option>`).join('')}</select>`;
  const line=(key,label,fields)=>`<div class="catalog-bar-bulk"><label class="catalog-bar-line"><input type="checkbox" data-bulk-on="${key}" ${b[key].on?'checked':''}>${label}</label>${fields}</div>`;
- const menu=open?`<div class="catalog-bar-menu catalog-bar-config" data-bar-menu-box="config" data-idem-scope="${esc(bulkScope)}" role="group" aria-label="Alterar em massa"><div class="catalog-bar-menu-title">Alterar em massa</div><p class="catalog-bar-note" data-bulk-count>${n?plural(n,'item selecionado','itens selecionados'):'Selecione itens na lista'}</p>${
+ const menu=open?`<div class="catalog-bar-menu catalog-bar-config" data-bar-menu-box="config" data-idem-scope="${esc(bulkScope)}" role="group" aria-label="Alterar em massa"><div class="catalog-bar-menu-title">Alterar em massa</div><p class="catalog-bar-note" data-bulk-count>${n?plural(n,'item selecionado','itens selecionados'):'Selecione itens na lista'}</p>${n?`<p class="catalog-bar-note p2-bulk-codes" data-bulk-codes>${esc(p2Codigos(skus))}</p>`:''}${
   line('category','Categoria',select('category.value','Categoria nova',catalogListOf('categorias').map(c=>[c,c]),b.category.value))}${
   line('tag','Tag',select('tag.value','Tag nova',catalogListOf('tags_envio').map(t=>[t,t]),b.tag.value))}${
   line('price','Preço',select('price.action','Ação no preço',[['set','Novo preço'],['increase','Acrescer'],['decrease','Descontar']],b.price.action)+`<input data-bulk-field="price.amount" value="${esc(b.price.amount)}" inputmode="decimal" placeholder="0,00" aria-label="Valor" autocomplete="off">`+select('price.mode','Tipo do valor',[['value','R$'],['percent','%']],b.price.action==='set'?'value':b.price.mode).replace('<select',`<select ${b.price.action==='set'?'disabled':''}`))
@@ -887,46 +988,51 @@ async function erpPost(url,body,{once=false,scope=''}={}){
  if(r.ok)return d||{};
  const text=d?.message||(typeof d?.detail==='string'?d.detail:d?.detail?.message);
  if(d?.code==='idempotency_conflict')throw actionError(`${text||'Esse envio já foi usado com outros dados.'} Confira a lista; para aplicar de novo, feche e abra o menu.`,false);
- if(text)throw actionError(text,false);
+ // `recusado` (M-363): resposta definitiva, nada gravado por este envio.
+ if(text)throw Object.assign(actionError(text,false),{recusado:!actionKeyKeeps(r.status,d?.code)});
  throw once&&r.status>=500?actionError(actionUncertain,true):actionError('Não foi possível gravar agora.',false);
 }
 // Na ordem: Categoria (ERP), Preço (ERP, confirmado antes), Tag por último (DaVinci: prévia →
 // confirmação → troca no Bling). Para no primeiro erro, dizendo o que já mudou.
 async function applyBulk(){
  if(bulkBusy)return;
- const skus=[...productSelection],n=skus.length,b=bulkEdit||bulkDefaults();
+ const skus=bulkSelected(),n=skus.length,b=bulkEdit||bulkDefaults();
  if(!n){message('Selecione itens na lista.',true);return;}
  if(!b.category.on&&!b.tag.on&&!b.price.on){message('Marque Categoria, Tag ou Preço.',true);return;}
  const amount=b.price.on?bulkAmount(b.price.amount):null;
  if(b.price.on&&amount===null){message('Informe o valor do preço (ex.: 800,00).',true);return;}
  if(b.price.on&&b.price.action!=='set'&&!(Number(amount)>0)){message('Para acrescer ou descontar, o valor precisa ser maior que zero.',true);return;}
- if(b.price.on&&n>1000){message('O preço aceita até 1.000 produtos por vez: marque menos itens.',true);return;}
- if(b.tag.on&&n>200){message('A troca de tag aceita até 200 produtos por vez: marque menos itens.',true);return;}
- if(b.price.on&&!confirm(`Alterar o preço de ${plural(n,'produto','produtos')}?`))return;
- const scope=bulkScope;bulkBusy=true;bulkApplyState();
+ if(b.price.on&&n>1000){message('O preço aceita até 1.000 códigos por vez: marque menos itens.',true);return;}
+ if(b.tag.on&&n>200){message('A troca de tag aceita até 200 códigos por vez: marque menos itens.',true);return;}
+ const trocar=b.tag.on?bulkTagSkus(skus):{skus:[],aviso:''};
+ if(trocar.aviso&&!trocar.skus.length&&!b.category.on&&!b.price.on){message(trocar.aviso,true);return;}
+ if(b.price.on&&!confirm(`Alterar o preço de ${plural(n,'código','códigos')}: ${p2Codigos(skus)}?`))return;
+ const scope=bulkScope,antes=bulkEnvio;bulkEnvio={scope,skus};bulkBusy=true;bulkApplyState();
  const done=[];let wrote=false,tagError=false;
  try{
   if(b.category.on){
    let changed=0;const skipped=[];
    for(let i=0;i<n;i+=1000){const r=await erpPost('/api/erp-local/catalog/bulk-category',{skus:skus.slice(i,i+1000),category:b.category.value});changed+=Number(r.changed||0);skipped.push(...(r.skipped||[]));wrote=true;}
-   done.push(`Categoria alterada em ${plural(changed,'produto','produtos')}`+(skipped.length?` (sem mudança: ${skipped.slice(0,5).map(s=>`${s.sku} — ${s.reason}`).join('; ')}${skipped.length>5?'…':''})`:''));
+   done.push(`Categoria alterada em ${plural(changed,'código','códigos')}`+(skipped.length?` (sem mudança: ${skipped.slice(0,5).map(s=>`${s.sku} — ${s.reason}`).join('; ')}${skipped.length>5?'…':''})`:''));
   }
   if(b.price.on){
    const r=await erpPost('/api/erp-local/catalog/bulk-price',{skus,action:b.price.action,mode:b.price.action==='set'?'value':b.price.mode,amount},{once:true,scope});wrote=true;
    // Repetição de um envio que já tinha sido aplicado (a resposta se perdeu): o ERP devolve o de
    // antes com replayed — nada mudou agora, e a tela não diz que alterou.
-   done.push(r.replayed?`Esse preço já tinha sido aplicado (${plural(Number(r.changed||0),'produto','produtos')}): nada foi alterado de novo`:`Preço alterado em ${plural(Number(r.changed||0),'produto','produtos')}`);
+   done.push(r.replayed?`Esse preço já tinha sido aplicado (${plural(Number(r.changed||0),'código','códigos')}): nada foi alterado de novo`:`Preço alterado em ${plural(Number(r.changed||0),'código','códigos')}`);
   }
   bulkBusy=false;closeProductBarMenu();
-  if(done.length)message(done.join(' · '));
+  if(trocar.aviso){done.push(trocar.aviso);tagError=true;}
+  if(done.length)message(done.join(' · '),tagError);
   if(wrote)await refresh().catch(()=>{});
-  if(b.tag.on){
-   const t=await bulkTag(skus,b.tag.value);
+  if(trocar.skus.length){
+   const t=await bulkTag(trocar.skus,b.tag.value,trocar.aviso);
    if(t.refresh)await refresh().catch(()=>{});
-   if(t.note){done.push(t.note);tagError=!!t.error;}
+   if(t.note){done.push(t.note);tagError=tagError||!!t.error;}
   }
   if(done.length)message(done.join(' · '),tagError);
  }catch(error){
+  if(error.recusado&&!wrote)bulkEnvio=antes;
   // Sem resposta com o menu já fechado: a repetição sairia com outra chave, então não pede para repetir.
   const open=!!document.querySelector(`[data-bar-menu-box="config"][data-idem-scope="${scope}"]`);
   message([...done,error.uncertain&&!open?'Pode ter sido gravado (o menu foi fechado durante o envio): confira a lista antes de aplicar de novo.':error.message].join(' · '),true);
@@ -936,13 +1042,20 @@ async function applyBulk(){
 }
 // M-46: a tag é o fim do código, então trocar a tag é trocar o código no Bling (rota do DaVinci).
 // Antes de gravar, a prévia do servidor: quantos mudam, quantos pulam e por quê; só com o OK.
+// M-363: dois códigos marcados do mesmo número virariam o mesmo código novo: o número fica de fora, com o aviso.
+function bulkTagSkus(skus){
+ const por=new Map(),de=new Map((state?.products||[]).map(p=>[p.sku,p2Grupo(p)]));
+ for(const sku of skus){const g=de.get(sku)||sku;por.set(g,[...(por.get(g)||[]),sku]);}
+ const repetidos=[...por.values()].filter(l=>l.length>1),fora=new Set(repetidos.flat());
+ return {skus:skus.filter(sku=>!fora.has(sku)),aviso:repetidos.length?`Mais de um código marcado: ${repetidos.map(l=>numeroEscrito(l[0])).sort((a,b)=>a.localeCompare(b,'pt-BR',{numeric:true})).join(', ')}. Filtre uma tag em Tags.`:''};
+}
 function tagDialogList(items,line){return `<ul class="p2-tag-list">${items.map(line).join('')}</ul>`;}
-async function bulkTag(skus,tag){
+async function bulkTag(skus,tag,aviso=''){
  const previa=await davinciPost('/api/produtos/trocar-tag/previa',{skus,tag});
  const itens=previa.itens||[],change=Number(previa.alterar??itens.filter(i=>i.acao==='alterar').length),skip=Number(previa.pular??itens.length-change);
  const summary=`${qty(change)} ${change===1?'será alterado':'serão alterados'}, ${qty(skip)} ${skip===1?'será pulado':'serão pulados'}`;
  const list=tagDialogList(itens,i=>`<li class="${i.acao==='alterar'?'is-ok':'is-skip'}" data-tag-item="${esc(i.sku)}"><span class="p2-code">${esc(i.sku)}</span>${i.novo?` → <span class="p2-code">${esc(i.novo)}</span>`:''}${i.acao==='alterar'?'':` <em>pulado: ${esc(i.motivo||'')}</em>`}</li>`);
- const dialog=openProductDialog('p2-tag-dialog',`Trocar a tag para ${esc(tag)}`,`<div class="p2-tag-body"><p class="p2-tag-summary"><strong>${summary}</strong></p>${list}<p class="p2-dialog-error" role="alert" hidden></p><div class="form-footer"><button type="button" class="secondary" data-tag-cancel>${change?'Cancelar':'Fechar'}</button>${change?`<button type="button" data-tag-confirm>Trocar ${change===1?'1 código':`${qty(change)} códigos`}</button>`:''}</div></div>`);
+ const dialog=openProductDialog('p2-tag-dialog',`Trocar a tag para ${esc(tag)}`,`<div class="p2-tag-body"><p class="p2-tag-summary"><strong>${summary}</strong></p>${list}${aviso?`<p class="p2-tag-warning">${esc(aviso)}</p>`:''}<p class="p2-dialog-error" role="alert" hidden></p><div class="form-footer"><button type="button" class="secondary" data-tag-cancel>${change?'Cancelar':'Fechar'}</button>${change?`<button type="button" data-tag-confirm>Trocar ${change===1?'1 código':`${qty(change)} códigos`}</button>`:''}</div></div>`);
  // Resolve {refresh, note, error}: refresh = a lista tem de ser relida; note = o resultado, quando a
  // janela sumiu antes de a resposta chegar (vai para a faixa de aviso).
  return new Promise(resolve=>{
@@ -1105,7 +1218,7 @@ async function p2CopyCreate(c){
   p2CopyBusy(c,false);p2CopyError(c,text);
  }
 }
-function productBatchItems(skus=[...productSelection]){return skus.map(sku=>({sku,version:state.products.find(p=>p.sku===sku)?.details?.version||0}));}
+function productBatchItems(skus){return skus.map(sku=>({sku,version:state.products.find(p=>p.sku===sku)?.details?.version||0}));}
 // Cada janela aberta tem o seu escopo de chave (data-idem-scope): abrir outra ou fechar esta descarta
 // a chave guardada. Enquanto envia (data-busy), o ESC não fecha.
 function openProductDialog(id,label,body){
@@ -1115,6 +1228,7 @@ function openProductDialog(id,label,body){
  dialog.addEventListener('close',()=>{actionKeysDrop(dialog.dataset.idemScope);dialog.remove();});document.body.append(dialog);
  if(dialog.showModal)dialog.showModal();else dialog.setAttribute('open','');return dialog;
 }
+let productDeleteSkus=[];
 document.addEventListener('click',async e=>{
  const menu=e.target.closest('[data-catalog-menu]');
  if(menu){productBarMenu='';catalogMenu=catalogMenu===menu.dataset.catalogMenu?'':menu.dataset.catalogMenu;render();return;}
@@ -1170,8 +1284,10 @@ document.addEventListener('click',async e=>{
  if(e.target.closest('[data-products-refresh]')){p2Rules.stale=true;refresh().catch(error=>message(error.message,true));return;}
  if(e.target.closest('[data-product-selection-clear]')){productSelection.clear();render();return;}
  if(e.target.closest('[data-product-delete]')){
-  const count=productSelection.size;if(!count)return;
-  openProductDialog('product-delete-dialog','Excluir selecionados',`<form id="product-delete-form"><p>${count} produto${count>1?'s serão movidos':' será movido'} para Excluídos. Documentos, movimentos e histórico são preservados; produtos com estoque ou que compõem kits são recusados.</p><div class="form-footer"><button type="button" class="secondary" data-dialog-close>Cancelar</button><button>Excluir</button></div></form>`);return;
+  // M-363: diz quantos e quais códigos, e o envio leva exatamente os da janela.
+  const skus=productSelected(),count=skus.length;if(!count)return;
+  productDeleteSkus=skus;
+  openProductDialog('product-delete-dialog','Excluir selecionados',`<form id="product-delete-form"><p>${plural(count,'código será movido','códigos serão movidos')} para Excluídos: ${esc(p2Codigos(skus))}. Documentos, movimentos e histórico são preservados; produtos com estoque ou que compõem kits são recusados.</p><div class="form-footer"><button type="button" class="secondary" data-dialog-close>Cancelar</button><button>Excluir</button></div></form>`);return;
  }
  const close=e.target.closest('[data-dialog-close]');
  if(close){const dialog=close.closest('dialog');if(!dialog||dialog.dataset.busy==='1')return;actionKeysDrop(dialog.dataset.idemScope);dialog.remove();}
@@ -1254,6 +1370,6 @@ document.addEventListener('keydown',e=>{
  if(e.key==='Enter'&&e.target.matches?.('[data-bar-menu-box] input'))e.preventDefault();
 });
 document.addEventListener('submit',async e=>{
- if(e.target.getAttribute('id')==='product-delete-form'){e.preventDefault();e.target.closest('dialog').remove();if(await command('product.delete',{items:productBatchItems()}))productSelection.clear(),render();}
+ if(e.target.getAttribute('id')==='product-delete-form'){e.preventDefault();e.target.closest('dialog').remove();if(await command('product.delete',{items:productBatchItems(productDeleteSkus)}))productSelection.clear(),render();}
 });
 // A aba Anúncios (e as abas da lista) mora em listings-tab.js desde a M-162 (29/11/2026).

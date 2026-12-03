@@ -28,6 +28,8 @@ function numeroLer(sku,categoria='',tags=numeroTags()){
  return {numero:pecas.map(p=>p.numero).join('+'),tag:padrao?NUMERO_TAG_PADRAO:tag,escrita:!!tag,misto,fim:misto?'':comum('fim')};
 }
 const numeroDoCodigo=(sku,tags=numeroTags())=>numeroLer(sku,'',tags).numero;
+// M-363: o mesmo número com as letras como o código escreve (zABS-01.sp → zABS-01), para a tela.
+const numeroEscrito=(sku,tags=numeroTags())=>String(sku??'').split('+').map(t=>{const peca=t.trim();return peca.slice(0,peca.length-p2TagOf(peca,tags).length);}).join('+');
 // A Tag de envio que o resumo do estoque diz de um código, mesmo se outro código ocupa a tag no número.
 function numeroTagDoProduto(p){const c=numeroLer(p.sku,numeroCategoria(p));return c.tag||c.fim||'—';}
 // Dois códigos na mesma tag: fica o que a traz escrita, depois o ativo, depois o 1º da lista; o outro

@@ -134,7 +134,7 @@ def test_m40_grade_com_as_medidas_da_tabela_de_precos():
             "border-left:0",
         ),
     ], "nenhuma outra regra põe a linha no .p2-num"
-    assert 'class="p2-grid p2-list"' in (STATIC / "catalog.js").read_text(encoding="utf-8")
+    assert 'class="p2-grid p2-list p2-produtos"' in (STATIC / "catalog.js").read_text(encoding="utf-8")
     assert 'class="p2-grid p2-moves"' in (STATIC / "product-stock.js").read_text(encoding="utf-8")
     assert f"{GRADE} .p2-col-code{{width:130px}}" in css
     # M-113 (27/11/2026): o Preço virou Custo (mesma largura) e o número do Estoque ficou na letra das
@@ -414,9 +414,10 @@ def test_m115_larguras_das_colunas_iguais_no_css_e_na_conta_da_largura_minima():
     # da Cor; a Modelo vira "Modelo do certificado" com 156px (o nome numa linha).
     # M-229 (02/12/2026): depois de Estoque, em A–Z, Certificado, Composição, Dimensões, DUIMP, Formato e
     # Garantia (desligadas no padrão).
-    # M-294 (02/12/2026): "Prioridade" (84px) logo depois da Tag de envio, desligada no padrão.
+    # M-294 (02/12/2026): "Prioridade" (84px), desligada no padrão.
+    # M-363 (03/12/2026): a coluna Tag de envio saiu; as tags ficam lado a lado em Estoque, com o Total.
     assert [c[0] for c in colunas] == [
-        "condicao", "produto_modelo", "cor", "code", "model", "number", "category", "sale_category", "tag",
+        "condicao", "produto_modelo", "cor", "code", "model", "number", "category", "sale_category",
         "prioridade", "cost_center", "special", "cost", "photo", "packaging", "stock",
         "certificado", "composicao", "dimensoes", "duimp", "formato", "garantia",
     ]
@@ -433,7 +434,7 @@ def test_m115_larguras_das_colunas_iguais_no_css_e_na_conta_da_largura_minima():
     pedido = {
         "produto_modelo": 130,
         "cor": 90, "code": 130, "model": 156, "number": 130, "category": 120,
-        "sale_category": 140, "tag": 90, "prioridade": 84, "cost_center": 110, "condicao": 110,
+        "sale_category": 140, "prioridade": 84, "cost_center": 110, "condicao": 110,
         "special": 170, "cost": 110, "photo": 90, "packaging": 100, "stock": 110,
         "certificado": 110, "composicao": 110, "dimensoes": 190, "duimp": 80, "formato": 100, "garantia": 100,
     }
@@ -446,6 +447,14 @@ def test_m115_larguras_das_colunas_iguais_no_css_e_na_conta_da_largura_minima():
                 no_css[m.group(1)] = int(largura)
     for chave, _menu, _cabecalho, largura in colunas:
         assert int(largura) == pedido[chave] == no_css[chave], chave
+    # M-363: cada tag com 50px e o Total com 64px, iguais no JS e no CSS; o cabeçalho com 48px (dois andares
+    # de 24px ou um só), como a linha dos botões do resumo; recuo lateral 2px e 700 só no Total.
+    assert "P2_TAG_COL=50,P2_TOTAL_COL=64" in js
+    assert (no_css["tag"], no_css["total"]) == (50, 64)
+    assert ".p2-produtos>thead>tr:only-child,.p2-facts>tbody>tr.p2-row-head{height:48px}" in css
+    assert ".p2-grid>thead>tr,.p2-grid>tbody>tr.p2-row-head{height:24px}" in css
+    assert "td.p2-saldo{padding-left:2px;padding-right:2px}" in css
+    assert ".p2-produtos>tbody>tr>td.p2-total{font-weight:700;cursor:default}" in css
     assert "P2_DESC_MIN=280" in js
     # A tabela rola para o lado dentro da moldura; a página não (a tela dividida tem minmax(0,…)).
     assert ".p2-frame.p2-list-frame{overflow-x:auto}" in css
@@ -1205,7 +1214,8 @@ def test_m254_linha_aberta_azul_clara_em_todo_tema_e_com_o_mouse():
     assert "tr.is-open>td:first-child{box-shadow" not in css.split(".p2-list>tbody>tr.is-open>td")[1].split("@media")[0]
     assert ".p2-grid>tbody>tr>td.p2-stock-cell.is-open{outline:2px solid var(--tema);outline-offset:-2px}" in css
     # O <tr> da lista ganha is-open quando é o produto do painel.
-    assert "<tr${p.sku===sideStockSku?' class=\"is-open\"':''}>" in (STATIC / "catalog.js").read_text(encoding="utf-8")
+    # M-363: a linha é do número (a do código aberto em qualquer das tags dela).
+    assert "<tr${l.todos.includes(sideStockSku)?' class=\"is-open\"':''}>" in (STATIC / "catalog.js").read_text(encoding="utf-8")
 
 
 def test_m254_previa_68_no_painel_so_com_o_tema_e_na_tela():

@@ -23,16 +23,18 @@ let lugar=0;
 const produto=(sku,saldo,extra={})=>{const [f,r]=saldo||[];return {sku,name:`Produto ${sku}`,kind:'simple',position:10000-lugar++,components:[],balances:[{depot:'geral',in_total:true,physical:saldo?String(f):null,reserved:saldo?String(r||0):null,available:saldo?String(f-(r||0)):null}],details:{status:'active'},category:{id:'c1'},...extra};};
 const kit=(sku,quantos,extra={})=>produto(sku,null,{kind:'kit',components:[{sku:'x',quantity:'1'}],category:{id:'c2'},balances:[{depot:'geral',in_total:true,physical:quantos===null?null:String(quantos+5),reserved:null,available:quantos===null?null:String(quantos)}],...extra});
 // tags: o que Cadastros › Tag de envio responde (null = sem resposta). A lista é lida ao abrir Produtos.
-async function setup(produtos,{tags=TAGS}={}){
+async function setup(produtos,{tags=TAGS,listas=null,antes=null}={}){
  const dom=new JSDOM(html,{url:'http://127.0.0.1:8765/erp#products',runScripts:'outside-only'});doms.add(dom);
  const w=dom.window,calls=[];w.crypto.randomUUID=randomUUID;w.HTMLElement.prototype.scrollIntoView=()=>{};w.scrollTo=()=>{};
  const e={w,d:w.document,calls,tags,state:{products:produtos,categories:CATEGORIAS,deposits:[{id:'geral',name:'Geral'}],orders:[],purchases:[],movements:[],events:[],accounts:[]}};
  w.fetch=async(url,options={})=>{
   const u=String(url);calls.push([options.method||'GET',u]);
+  if(u==='/api/produto-cadastros/listas'&&listas)await listas;
   if(u==='/api/produto-cadastros/listas')return e.tags?{ok:true,status:200,json:async()=>({categorias:['Mala'],tags_envio:e.tags})}:{ok:false,status:503,json:async()=>({})};
   if(u==='/api/erp-local/state')return {ok:true,status:200,json:async()=>structuredClone(e.state)};
   return {ok:false,status:503,json:async()=>({})};
  };
+ if(antes)antes(e);
  w.eval(code+'\n;window.__erp=code=>eval(code);');await settle();
  e.erp=c=>w.__erp(c);
  e.refresh=async()=>{await e.erp('refresh()');await settle();};
@@ -159,4 +161,41 @@ test('M-354: thousands of codes in one fast pass',async()=>{
  assert.ok(ms<500,`${ms} ms`);
  // Só com o que recebe: produtos, tags e categoria de cada um.
  assert.equal(e.erp(`Object.keys(numeroAgrupar([{sku:'b1',position:1,kind:'simple'}],['.cd'],()=>'Mala').grupos[0].tags).join()`),'.cd');
+});
+
+// M-363 (03/12/2026): a lista Produtos nasce com uma linha por número, então o 1º desenho espera as tags — até
+// 3 s, com o carregando de hoje. `listas` segura a resposta; o relógio dos 3 s é disparado pelo teste.
+const atrasada=()=>{let solta;const listas=new Promise(r=>{solta=r;});const relogios=[];
+ return {listas,solta,relogios,antes:e=>{const real=e.w.setTimeout.bind(e.w);e.w.setTimeout=(f,ms,...a)=>{if(ms===3000){relogios.push(f);return 0;}return real(f,ms,...a);};}};};
+const linhasDe=e=>[...e.d.querySelectorAll('.product-list [data-product-select]')].map(i=>i.dataset.productSelect);
+const DOIS=()=>[produto('dg054.ci',[118,0]),produto('dg054.sp',[152,0]),produto('b025.12',[84,0],{category:{id:'c3'}})];
+test('M-363: the first drawing waits for the tags — nothing by code appears before them, and they are asked once',async()=>{
+ const t=atrasada(),e=await setup(DOIS(),t);
+ assert.equal(e.d.querySelector('.product-list'),null,'ainda o carregando');assert.equal(t.relogios.length,1);
+ t.solta();await settle();
+ assert.deepEqual(linhasDe(e),['dg054.ci','b025.12']);
+ assert.deepEqual([...e.d.querySelectorAll('.product-list tbody tr:first-child .p2-saldo')].map(x=>x.textContent),['—','118','—','—','—','152','270']);
+ assert.equal(e.calls.filter(([,u])=>u==='/api/produto-cadastros/listas').length,1);
+ // Um F5 por dentro (refresh) não espera de novo: as tags já estão na mão.
+ await e.refresh();assert.equal(t.relogios.length,1);
+});
+test('M-363: after 3 s without the tags, each code on its own row with the Estoque button of today; when they arrive the list groups by itself and nothing marked changes',async()=>{
+ const t=atrasada(),e=await setup(DOIS(),t);
+ t.relogios[0]();await settle();
+ assert.deepEqual(linhasDe(e),['dg054.ci','dg054.sp','b025.12']);
+ const saldos=()=>[...e.d.querySelectorAll('.product-list [data-stock-side]')].map(b=>[b.dataset.stockSide,b.textContent]);
+ assert.deepEqual(saldos(),[['dg054.ci','118'],['dg054.sp','152'],['b025.12','84']]);
+ assert.equal(e.d.querySelector('.product-list .p2-total'),null);assert.equal(e.d.querySelectorAll('.product-list thead tr').length,1);
+ e.d.querySelector('[data-product-select="dg054.sp"]').click();await settle();
+ t.solta();await settle();
+ assert.deepEqual(linhasDe(e),['dg054.ci','b025.12']);assert.equal(e.erp('[...productSelection].join()'),'dg054.sp');
+ const caixa=e.d.querySelector('[data-product-select="dg054.ci"]');assert.deepEqual([caixa.checked,caixa.indeterminate],[false,true]);
+ assert.equal(e.calls.filter(([,u])=>u==='/api/produto-cadastros/listas').length,1);
+});
+test('M-363: the tags refused — the list by code at once (no 3 s wait), and the next reading asks again',async()=>{
+ const t=atrasada(),e=await setup(DOIS(),{tags:null,antes:t.antes});
+ assert.deepEqual(linhasDe(e),['dg054.ci','dg054.sp','b025.12']);
+ const n=e.calls.filter(([,u])=>u==='/api/produto-cadastros/listas').length;e.tags=TAGS;
+ await e.refresh();await settle();
+ assert.ok(e.calls.filter(([,u])=>u==='/api/produto-cadastros/listas').length>n);assert.deepEqual(linhasDe(e),['dg054.ci','b025.12']);
 });
