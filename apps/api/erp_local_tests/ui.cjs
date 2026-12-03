@@ -155,6 +155,12 @@ async function setup(overrides={},address='http://127.0.0.1:8765',{before}={}) {
   return {dom,requests,document:dom.window.document};
 }
 
+// M-362 (03/12/2026): no cadastro do produto quem salva é o Fechar, e só com mudança. `mexe`: muda o Nome antes.
+const fecharCadastro=(d,{mexe=false}={})=>{if(mexe)d.querySelector('#product-edit-form [name=name]').value+=' 2';d.getElementById('product-edit-cancel').click();};
+// O aviso sob o Fechar; e se há mudança por salvar no cadastro aberto.
+const avisoM362=d=>d.getElementById('product-edit-aviso')?.textContent??'';
+const mudouM362=e=>e.dom.window.__erp('p2Dirty()');
+
 test('simple product submission preserves the typed SKU despite hidden component selects',async()=>{
   const {dom,document:d,requests}=await setup();
   d.querySelector('nav [data-page=products]').click();
@@ -437,7 +443,7 @@ test('M-70: the product editor shows only the clean head and its tabs, without t
   assert.equal(characteristics.querySelectorAll('.product-fold').length,0);
   // M-110: sem o painel da direita.
   assert.equal(d.getElementById('action-rail').innerHTML,'');
-  form.querySelector('#product-edit-cancel').click();
+  fecharCadastro(d);
   const service={...fullProduct({sku:'srv.1',name:'Conserto',kind:'service'})};
   const other=await setup({products:[service]});other.dom.window.HTMLElement.prototype.scrollIntoView=()=>{};
   other.document.querySelector('nav [data-page=products]').click();other.document.querySelector('[data-edit-product]').click();
@@ -457,27 +463,26 @@ test('M-70: saving from the clean screen sends back every hidden field exactly a
   dom.window.HTMLElement.prototype.scrollIntoView=()=>{};
   d.querySelector('nav [data-page=products]').click();
   d.querySelector('[data-edit-product]').click();
-  const form=d.querySelector('#product-edit-form');
-  form.dispatchEvent(new dom.window.Event('submit',{bubbles:true,cancelable:true}));
-  await new Promise(r=>setImmediate(r));
+  fecharCadastro(d,{mexe:true});
+  await ticks();
   assert.deepEqual(requests.map(r=>r.kind),['product.update']);
   const sent=requests[0].payload;
   assert.deepEqual(Object.keys(sent).sort(),['data','sku','version']);
   assert.equal(sent.sku,'dg053.sp');assert.equal(sent.version,4);
-  const expected={...fullDetails,name:'A17 Preto'};
+  const expected={...fullDetails,name:'A17 Preto 2'};
   // M-109/M-110: o que saiu da tela (Estoque, DUN, complementar, links, observações, tags) não vai:
   // chave ausente = o servidor mantém o guardado. O custo só vai quando mexido no Custo (R$).
   for(const k of ['version','description','weight_kg','stock_min','stock_max','crossdocking','location','dun','complementary_html','external_link','video_url','notes','tags'])delete expected[k];
   assert.deepEqual(sent.data,expected);
   assert.ok(!('price' in sent.data)&&!('description' in sent.data)&&!('weight_kg' in sent.data)&&!('cost_price' in sent.data));
   // Mudanças na tela vão; o resto continua igual ao carregado.
-  requests.length=0;
+  requests.length=0;d.querySelector('[data-edit-product]').click();
   const again=d.querySelector('#product-edit-form');
   again.querySelector('[name=name]').value='A17 Preto novo';
   const status=again.querySelector('[name=status]');status.checked=false;status.dispatchEvent(new dom.window.Event('change',{bubbles:true}));
   assert.equal(again.querySelector('[data-status-label]').textContent,'Inativo');
-  again.dispatchEvent(new dom.window.Event('submit',{bubbles:true,cancelable:true}));
-  await new Promise(r=>setImmediate(r));
+  fecharCadastro(d);
+  await ticks();
   const changed=requests[0].payload;
   assert.deepEqual(changed.data,{...expected,name:'A17 Preto novo',status:'inactive'});
   // M-73: a categoria troca no menu da linha 2, na hora; o "Salvar produto" nunca a manda.
@@ -541,8 +546,8 @@ test('M-71: the first row reads EAN, model and certificate from the Tabela de Pr
   assert.equal(d.querySelector('[data-campo=certificado] [data-p2-menu]').disabled,true);assert.equal(d.querySelector('[data-campo=certificado] [data-p2-menu]').name,'');
   // O EAN da Tabela de Preços é outro campo: o GTIN do cadastro (o da nota) aparece na dica.
   assert.match(d.querySelector('[data-campo=ean] input').title,/GTIN do cadastro, que vai na nota, é 7908855913168/);
-  d.querySelector('#product-edit-form').dispatchEvent(new dom.window.Event('submit',{bubbles:true,cancelable:true}));
-  await new Promise(r=>setImmediate(r));
+  fecharCadastro(d,{mexe:true});
+  await ticks();
   const data=requests[0].payload.data;
   assert.equal(data.gtin,'7908855913168');
   for(const k of ['ean','model','certificate','certificate_number','certificate_valid_until','pricing_id'])assert.equal(k in data,false,k);
@@ -572,8 +577,8 @@ test('M-72: the third row edits the stored measures in cm and keeps the untouche
   assert.equal(d.querySelector('[name=net_weight_kg]'),null);
   const form=d.querySelector('#product-edit-form');
   form.querySelector('[name=length_cm]').value='18.5';form.querySelector('[name=gross_weight_kg]').value='';
-  form.dispatchEvent(new dom.window.Event('submit',{bubbles:true,cancelable:true}));
-  await new Promise(r=>setImmediate(r));
+  fecharCadastro(d);
+  await ticks();
   const data=requests[0].payload.data;
   assert.equal(data.length_cm,'18.5');assert.equal(data.gross_weight_kg,null);
   assert.equal(data.width_cm,'9.000');assert.equal(data.height_cm,'5.000');assert.equal(data.net_weight_kg,'0.400');assert.equal(data.dimension_unit,'mm');
@@ -795,7 +800,7 @@ test('M-74/M-122: typing the DUIMP saves through the DaVinci API, blank goes bac
   e.input('duimp_padrao').dispatchEvent(enter);assert.equal(enter.defaultPrevented,true);
   await ticks();assert.equal(e.requests.length,0);
   // O "Salvar produto" não leva Margem mín, DUIMP, Condição nem Condição de venda.
-  e.document.querySelector('#product-edit-form').dispatchEvent(new e.w.Event('submit',{bubbles:true,cancelable:true}));await ticks();
+  fecharCadastro(e.document,{mexe:true});await ticks();
   assert.deepEqual(e.requests.map(r=>r.kind),['product.update']);
   for(const k of ['margem_min','duimp_padrao','condicao','condicao_ids','condicao_especial','p2_condicao_de'])assert.equal(k in e.requests[0].payload.data,false,k);
   // O condition do Bling (novo/usado) volta como foi carregado: a Condição da M-122 não é ele.
@@ -1057,8 +1062,8 @@ test('M-73: Centro de custo reads Cadastros › Centro de custo when it opens, k
   const antes=e.calls.length;await e.abrir('centro_custo');await e.marcar('centro_custo','Celular');
   assert.equal(e.calls.filter(c=>c.method==='PUT').length,e.calls.slice(0,antes).filter(c=>c.method==='PUT').length);
   // Nada disto vai no "Salvar produto" nem deixa o cadastro "sujo".
-  assert.notEqual(e.document.querySelector('#product-edit-form').dataset.dirty,'true');
-  e.document.querySelector('#product-edit-form').dispatchEvent(new e.w.Event('submit',{bubbles:true,cancelable:true}));await ticks();
+  assert.equal(mudouM362(e),false);
+  fecharCadastro(e.document,{mexe:true});await ticks();
   assert.deepEqual(e.requests.map(r=>r.kind),['product.update']);
   const sent=e.requests[0].payload;assert.equal('category' in sent,false);
   for(const k of ['centro_custo','centro_custo_id','categoria','categoria_venda','tag_envio','product_category'])assert.equal(k in sent.data,false,k);
@@ -1086,11 +1091,11 @@ test('M-73: Categoria uses the "Alterar categoria" route for this one SKU, also 
   await e.abrir('categoria');await e.marcar('categoria','Insumos');
   assert.equal(e.notice(),'Categoria não encontrada no ERP: Insumos. Escolha uma categoria cadastrada.');
   assert.equal(e.caixa('categoria').textContent,'Celular');
-  // Fora do modo Consulta, com o cadastro mexido e não salvo, não troca (a troca relê a tela).
+  // Fora do modo Consulta, com o cadastro mexido e não salvo, pergunta antes (M-362; a troca relê a tela).
   const f=await menusEditor(kitUranyx());
   const nome=f.document.querySelector('[name=name]');nome.value='mexi';nome.dispatchEvent(new f.w.Event('input',{bubbles:true}));
   await f.abrir('categoria');await f.marcar('categoria','Celular');
-  assert.equal(f.mine('/api/erp-local/catalog/bulk-category').length,0);assert.equal(f.notice(),'Salve ou cancele o produto antes de trocar a categoria.');
+  assert.equal(f.mine('/api/erp-local/catalog/bulk-category').length,0);assert.equal(f.document.querySelector('#p2-sair h2').textContent,'Salvar as alterações?');
 });
 
 test('M-73: after the Categoria changes, the rules are read again with the whole product (the light screen state has no line), so Categoria de venda and Centro de custo stay right',async()=>{
@@ -1290,16 +1295,16 @@ test('M-73: click-only edits (add or remove a part in Estrutura) also hold the C
   ];
   for(const [nome,mexe] of casos){
     const e=await menusEditor(comPeca(),{previa:()=>{throw new Error('não pode pedir a prévia');}});
-    const form=e.document.querySelector('#product-edit-form');
-    assert.notEqual(form.dataset.dirty,'true',nome);
+    assert.equal(mudouM362(e),false,nome);
     mexe(e.document);
-    assert.equal(form.dataset.dirty,'true',nome);
+    assert.equal(mudouM362(e),true,nome);
     await e.abrir('categoria');await e.marcar('categoria','Celular');
     assert.equal(e.mine('/api/erp-local/catalog/bulk-category').length,0,nome);
-    assert.equal(e.notice(),'Salve ou cancele o produto antes de trocar a categoria.',nome);
+    // M-362: a janela "Salvar as alterações?" no lugar da recusa; Cancelar fica como está.
+    e.document.querySelector('#p2-sair [data-p2-sair=""]').click();await ticks();assert.equal(mudouM362(e),true,nome);
     await e.abrir('tag_envio');await e.marcar('tag_envio','.sp');
     assert.equal(e.mine('/api/produtos/trocar-tag').length,0,nome);
-    assert.equal(e.notice(),'Salve ou cancele o produto antes de trocar a tag.',nome);
+    assert.ok(e.document.querySelector('#p2-sair'),nome);
   }
   // A peça tirada continua fora (nada foi relido por cima).
   const e=await menusEditor(comPeca());
@@ -1309,7 +1314,7 @@ test('M-73: click-only edits (add or remove a part in Estrutura) also hold the C
   // No modo Consulta a lixeira e o botão ficam desativados: clicar não suja nem muda nada.
   const c=await menusEditor(comPeca(),{consulta:{active:true}});
   c.document.querySelector('[data-p2-estrutura-del]').click();c.document.querySelector('[data-p2-estrutura-add]').click();
-  assert.notEqual(c.document.querySelector('#product-edit-form').dataset.dirty,'true');
+  assert.equal(mudouM362(c),false);
   assert.equal(c.document.querySelectorAll('[data-p2-estrutura-linha]').length,1);
 });
 
@@ -1502,7 +1507,7 @@ test('M-107: one colour per product, saved at once in the DaVinci (also in modo 
   assert.equal(e.notice(),'Cor não encontrada: ela pode ter sido excluída em Cadastros › Produtos cor. Feche e abra o produto de novo.');
   assert.ok(e.document.getElementById('notice').classList.contains('error'));
   // Nada passou pelo ERP (o modo Consulta trava o cadastro, não a Cor) nem deixou o cadastro "sujo".
-  assert.equal(e.requests.length,0);assert.notEqual(e.document.querySelector('#product-edit-form').dataset.dirty,'true');
+  assert.equal(e.requests.length,0);assert.equal(mudouM362(e),false);
 });
 
 test('M-107: dg115.sp reads the colour dg115.ci saved (the code without the tag), a kit keeps its own; who is not admin sees it locked; Salvar produto never sends it',async()=>{
@@ -1512,7 +1517,7 @@ test('M-107: dg115.sp reads the colour dg115.ci saved (the code without the tag)
   assert.equal(sp.caixa('cor').textContent,'Vermelho');
   await sp.abrir('cor');assert.deepEqual(sp.opcoes('cor'),[['Azul',false],['Vermelho',true]]);
   sp.caixa('cor').click();await ticks();
-  sp.document.querySelector('#product-edit-form').dispatchEvent(new sp.w.Event('submit',{bubbles:true,cancelable:true}));await ticks();
+  fecharCadastro(sp.document,{mexe:true});await ticks();
   assert.deepEqual(sp.requests.map(r=>r.kind),['product.update']);
   for(const k of ['cor','cor_id'])assert.equal(k in sp.requests[0].payload.data,false,k);
   // O kit grava pelo código dele (o DaVinci guarda em dg115+a001).
@@ -1570,14 +1575,16 @@ test('M-109: Custo (R$) right after the Condição (M-122) shows cost_price with
   assert.equal(d.querySelector('[data-product-edit-tab=stock]'),null);assert.equal(d.querySelector('[data-product-section=stock]'),null);
   assert.doesNotMatch(d.querySelector('#product-edit-form').textContent,/Preço de custo do cadastro|Controle de Estoques|Crossdocking|Mínimo|Máximo|Localização|custo médio físico/);
   // Salvar sem mexer: o custo não vai (o servidor mantém as quatro casas), nem Mínimo, Máximo, Crossdocking e Localização.
-  const submit=async()=>{d.querySelector('#product-edit-form').dispatchEvent(new dom.window.Event('submit',{bubbles:true,cancelable:true}));await ticks();};
+  const submit=async()=>{fecharCadastro(d);await ticks();};
+  d.querySelector('#product-edit-form [name=name]').value='Outro nome';
   await submit();
   assert.deepEqual(requests.map(r=>r.kind),['product.update']);
   for(const k of ['cost_price','stock_min','stock_max','crossdocking','location'])assert.equal(k in requests[0].payload.data,false,k);
   // Mexido, vai o número digitado (a vírgula vira ponto); inválido nem vai.
-  requests.length=0;custo().value='631,5';await submit();assert.equal(requests[0].payload.data.cost_price,'631.5');
-  requests.length=0;custo().value='1.234,56';await submit();assert.equal(requests[0].payload.data.cost_price,'1234.56');
-  requests.length=0;custo().value='abc';await submit();assert.equal(requests.length,0);assert.match(d.getElementById('notice').textContent,/Custo \(R\$\) inválido/);
+  const abre=()=>{requests.length=0;d.querySelector('[data-edit-product]').click();};
+  abre();custo().value='631,5';await submit();assert.equal(requests[0].payload.data.cost_price,'631.5');
+  abre();custo().value='1.234,56';await submit();assert.equal(requests[0].payload.data.cost_price,'1234.56');
+  abre();custo().value='abc';await submit();assert.equal(requests.length,0);assert.equal(d.getElementById('product-edit-aviso').textContent,'Custo (R$) inválido: use um número, ex.: 630,00. Nada foi salvo.');
   // Zero aparece 0,00; sem custo, vazio; o produto composto mostra o custo do próprio produto.
   assert.equal((await open(dg115({cost_price:'0.0000'}))).document.querySelector('[data-campo=custo] input').value,'0,00');
   assert.equal((await open(dg115({cost_price:null}))).document.querySelector('[data-campo=custo] input').value,'');
@@ -1677,7 +1684,7 @@ test('M-201: z0400 — the Condição is a single choice like the Cor: another o
   // Só a Condição foi ao DaVinci (uma escolha por vez): nada da Margem mín, da Cor nem do condition do Bling.
   assert.ok(puts().every(c=>Object.keys(c.body).length===1&&(c.body.condicao_ids?.length===1||'condicao_desmarcar' in c.body)));
   // Nada passou pelo ERP (o modo Consulta trava o cadastro, não a Condição) nem deixou o cadastro "sujo".
-  assert.equal(e.requests.length,0);assert.notEqual(e.document.querySelector('#product-edit-form').dataset.dirty,'true');
+  assert.equal(e.requests.length,0);assert.equal(mudouM362(e),false);
 });
 
 test('M-201: a product that still has two conditions (from before) shows both; unmarking one keeps the other; choosing another swaps both',async()=>{
@@ -1702,7 +1709,7 @@ test('M-122: the condition is by the code without the tag, a kit keeps its own; 
   assert.equal(sp.caixa('condicao').textContent,'Avulso, Salvado');
   await sp.abrir('condicao');assert.deepEqual(sp.opcoes('condicao'),[['Avulso',true],['Novo',false],['Salvado',true]]);
   sp.caixa('condicao').click();await ticks();
-  sp.document.querySelector('#product-edit-form').dispatchEvent(new sp.w.Event('submit',{bubbles:true,cancelable:true}));await ticks();
+  fecharCadastro(sp.document,{mexe:true});await ticks();
   assert.deepEqual(sp.requests.map(r=>r.kind),['product.update']);
   for(const k of ['condicao','condicao_ids','condicao_nomes','condicao_marcar','margem_min'])assert.equal(k in sp.requests[0].payload.data,false,k);
   assert.equal(sp.requests[0].payload.data.condition,'new','o condition do Bling volta como foi carregado');
@@ -1720,7 +1727,7 @@ test('M-122: the condition is by the code without the tag, a kit keeps its own; 
   assert.equal(off.caixa('condicao').disabled,true);assert.equal(off.caixa('condicao').textContent,'—');assert.match(off.caixa('condicao').title,/Não consegui ler do DaVinci/);
 });
 
-test('M-110/M-121: the product screen has no right panel and no Histórico do cadastro; in modo Consulta no strip (Fechar top right, in place of Atualizar), outside it Cancelar and Salvar produto stay in the strip',async()=>{
+test('M-110/M-121: the product screen has no right panel and no Histórico do cadastro; M-362: in both modes no strip and no save button, only the Fechar top right, in place of Atualizar',async()=>{
   for(const consulta of [{active:true},{active:false}]){
     const {dom,document:d}=await setup({products:[fullProduct()],consulta});dom.window.HTMLElement.prototype.scrollIntoView=()=>{};
     d.querySelector('nav [data-page=products]').click();d.querySelector('[data-edit-product]').click();
@@ -1733,23 +1740,16 @@ test('M-110/M-121: the product screen has no right panel and no Histórico do ca
     assert.ok(actions.querySelector('#refresh'));
     // M-121: a frase "Somente consulta…" saiu do cadastro.
     assert.doesNotMatch(d.querySelector('main').textContent,/Somente consulta/);assert.equal(d.querySelector('.consulta-note'),null);
-    if(consulta.active){
-      // Sem frase e sem Fechar, a faixa não existe: o Nome começa logo abaixo da linha do nome do produto.
-      assert.equal(form.querySelector('.form-footer'),null);assert.ok(form.firstElementChild.classList.contains('product-head'));
-      assert.equal(form.querySelector('#product-edit-cancel'),null);
-      // O Fechar no canto superior direito: o último da linha do título, no lugar do Atualizar.
-      const fechar=actions.querySelector('#product-edit-cancel');
-      assert.equal(fechar.textContent,'Fechar');assert.equal(fechar.type,'button');assert.ok(fechar.classList.contains('secondary'));
-      assert.equal(actions.lastElementChild,fechar);assert.equal(d.querySelector('header').lastElementChild,actions);
-      assert.equal(d.querySelectorAll('#product-edit-cancel').length,1);
-      assert.equal(form.querySelectorAll('button[type=submit],button:not([type])').length,0,'sem Salvar no modo Consulta');
-    }else{
-      // Fora do modo Consulta não muda: Cancelar e Salvar produto na faixa, dentro do formulário; nada de Fechar no alto.
-      const strip=form.firstElementChild;assert.ok(strip.classList.contains('form-footer'));
-      assert.deepEqual([...strip.querySelectorAll('button')].map(b=>[b.textContent,b.type]),[['Fechar','button'],['Salvar produto','submit']]);
-      assert.equal(strip.querySelector('#product-edit-cancel').textContent,'Fechar');
-      assert.equal(actions.querySelector('#product-edit-cancel'),null);assert.equal(d.querySelectorAll('#product-edit-cancel').length,1);
-    }
+    // Sem frase e sem botões, a faixa não existe: o Nome começa logo abaixo da linha do nome do produto.
+    assert.equal(form.querySelector('.form-footer'),null);assert.ok(form.firstElementChild.classList.contains('product-head'));
+    assert.equal(form.querySelector('#product-edit-cancel'),null);
+    // O Fechar no canto superior direito: o último da linha do título, no lugar do Atualizar.
+    const fechar=actions.querySelector('#product-edit-cancel');
+    assert.equal(fechar.textContent,'Fechar');assert.equal(fechar.type,'button');assert.ok(fechar.classList.contains('secondary'));
+    assert.equal(actions.lastElementChild,fechar);assert.equal(d.querySelector('header').lastElementChild,actions);
+    assert.equal(d.querySelectorAll('#product-edit-cancel').length,1);
+    assert.equal(form.querySelectorAll('button[type=submit],button:not([type])').length,0,'sem Salvar');
+    assert.doesNotMatch(d.body.textContent,/Salvar produto|Salvar alterações do produto/);
     // Ao fechar, a lista volta sem nenhum Fechar no alto, e as outras telas voltam com o painel.
     d.querySelector('#product-edit-cancel').click();
     assert.equal(d.body.dataset.productEditor,'false');assert.equal(d.querySelector('#product-edit-form'),null);
@@ -1816,19 +1816,15 @@ test('M-121: z0400 in Produtos 2 (modo Consulta) — on the product line only th
   assert.equal(d.querySelector('#pv-bar [data-pv-refresh]').textContent.trim(),'Atualizar');
 });
 
-test('M-121: outside modo Consulta the Atualizar is also hidden with the product open, Cancelar and Salvar produto stay in the strip, and the other screens keep it',async()=>{
+test('M-121: outside modo Consulta the Atualizar is also hidden with the product open, the Fechar (M-362: it saves) is top right, and the other screens keep it',async()=>{
   const {dom,document:d,requests}=await setup({products:[z0400()],consulta:{active:false}});
   dom.window.HTMLElement.prototype.scrollIntoView=()=>{};withRealCss(d);
   const css=el=>dom.window.getComputedStyle(el),shown=el=>!!el&&css(el).display!=='none';
   d.querySelector('nav [data-page=orders]').click();assert.ok(shown(d.getElementById('refresh')),'Atualizar nas outras telas');
   d.querySelector('nav [data-page=products]').click();d.querySelector('[data-edit-product="z0400"]').click();
-  assert.equal(css(d.getElementById('refresh')).display,'none');assert.equal(d.querySelector('header #product-edit-cancel'),null);
-  const strip=d.querySelector('#product-edit-form>.form-footer:first-child');
-  assert.deepEqual([...strip.querySelectorAll('button')].filter(shown).map(b=>b.textContent),['Fechar','Salvar produto']);
-  // "Salvar produto" continua sendo o envio do formulário.
-  strip.querySelector('button:not([type=button])').click();await ticks();
-  assert.deepEqual(requests.map(r=>r.kind),['product.update']);
-  d.querySelector('#product-edit-cancel').click();
+  assert.equal(css(d.getElementById('refresh')).display,'none');assert.ok(shown(d.querySelector('header #product-edit-cancel')));
+  fecharCadastro(d,{mexe:true});await ticks();
+  assert.deepEqual(requests.map(r=>r.kind),['product.update']);assert.ok(d.querySelector('.product-list'));
   d.querySelector('nav [data-page=history]').click();assert.ok(shown(d.getElementById('refresh')));
   // O "Atualizar listagem" do painel da direita continua usando o mesmo botão.
   let clicked=0;d.getElementById('refresh').addEventListener('click',()=>clicked++);
@@ -1890,9 +1886,9 @@ test('M-111: Qtde, adding or removing a part redo the sums at once; saving asks 
   sel.value='a019.sp';sel.dispatchEvent(new e.w.Event('change',{bubbles:true}));
   assert.deepEqual([...nova.cells].slice(2,7).map(td=>td.querySelector('input')?.value??td.textContent),['a019.sp','1,00','98,00','22,00','22,00']);
   assert.deepEqual(kit(),['58,00','782,00']);
-  assert.equal(d.querySelector('#product-edit-form').dataset.dirty,'true');
-  // Salvar: o motivo na janela; vai a composição com a quantidade guardada de quem não mudou.
-  d.querySelector('#product-edit-form').dispatchEvent(new e.w.Event('submit',{bubbles:true,cancelable:true}));await ticks();
+  assert.equal(mudouM362(e),true);
+  // Fechar: o motivo na janela; vai a composição com a quantidade guardada de quem não mudou.
+  fecharCadastro(d);await ticks();
   const janela=d.getElementById('p2-estrutura-motivo');assert.ok(janela);assert.equal(e.requests.length,0);
   const motivo=janela.querySelector('[name=p2_estrutura_motivo]');assert.equal(motivo.maxLength,500);
   motivo.value='Kit com 2 relógios';motivo.dispatchEvent(new e.w.KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));await ticks();
@@ -1900,17 +1896,17 @@ test('M-111: Qtde, adding or removing a part redo the sums at once; saving asks 
   assert.deepEqual(e.requests[0].payload.structure,{version:3,components:[{sku:'dg054.sp',quantity:'1.000'},{sku:'a004.sp',quantity:'2'},{sku:'a019.sp',quantity:'1'}],reason:'Kit com 2 relógios'});
   // Sem mexer na composição: nem janela nem estrutura (só a ordem da tela mudou, não a composição).
   const p=await menusEditor(kit054(),{rules:regrasKit054(),others:pecas054()});
-  p.document.querySelector('#product-edit-form').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));await ticks();
+  fecharCadastro(p.document,{mexe:true});await ticks();
   assert.equal(p.document.getElementById('p2-estrutura-motivo'),null);assert.equal('structure' in p.requests[0].payload,false);
   // Kit sem peça não grava; Qtde inválida também não.
   const z=await menusEditor(kit054(),{rules:regrasKit054(),others:pecas054()});
   for(const b of [...z.document.querySelectorAll('[data-p2-estrutura-del]')])b.click();
-  z.document.querySelector('#product-edit-form').dispatchEvent(new z.w.Event('submit',{bubbles:true,cancelable:true}));await ticks();
-  assert.equal(z.requests.length,0);assert.equal(z.notice(),'O produto composto precisa de pelo menos uma peça.');
+  fecharCadastro(z.document);await ticks();
+  assert.equal(z.requests.length,0);assert.equal(avisoM362(z.document),'O produto composto precisa de pelo menos uma peça. Nada foi salvo.');
   const w=await menusEditor(kit054(),{rules:regrasKit054(),others:pecas054()});
   w.document.querySelector('[data-product-section=structure] [name=quantity]').value='0';
-  w.document.querySelector('#product-edit-form').dispatchEvent(new w.w.Event('submit',{bubbles:true,cancelable:true}));await ticks();
-  assert.equal(w.requests.length,0);assert.match(w.notice(),/Qtde inválida em dg054\.sp/);
+  fecharCadastro(w.document);await ticks();
+  assert.equal(w.requests.length,0);assert.match(avisoM362(w.document),/^Qtde inválida em dg054\.sp: .* Nada foi salvo\.$/);
 });
 
 test('M-111: in modo Consulta Qtde, the trash and the button are off; a part without cost or stock counts as 0',async()=>{
@@ -1934,7 +1930,7 @@ test('M-111: in modo Consulta Qtde, the trash and the button are off; a part wit
 // de aba escondida abre a aba dele antes da mensagem.
 const abasM358=d=>[...d.querySelectorAll('[data-product-edit-tab]')].map(b=>[b.textContent,b.getAttribute('aria-selected'),b.classList.contains('active')]);
 const abertasM358=d=>[...d.querySelectorAll('[data-product-section]')].filter(s=>!s.hidden).map(s=>s.dataset.productSection);
-const salvarM358=async e=>{e.document.querySelector('#product-edit-form').dispatchEvent(new e.w.Event('submit',{bubbles:true,cancelable:true}));await ticks(10);};
+const salvarM358=async(e,opcoes)=>{fecharCadastro(e.document,opcoes);await ticks(10);};
 // O kit do pedido: 3 peças, 103,00 e 735,00.
 const kitM358=(extra={})=>fullProduct({sku:'dg054.sp+a003.sp+a004.sp',name:'Uranyx A17 + Fone + Relógio',kind:'kit',price_table:null,structure:{version:1,mode:'virtual',components:[{sku:'dg054.sp',quantity:'1.000'},{sku:'a003.sp',quantity:'1.000'},{sku:'a004.sp',quantity:'1.000'}],expanded:[]},...extra});
 const pecasM358=()=>[pecaM111('dg054.sp','Uranyx A17 Pro Max',160,'630.0000'),pecaM111('a003.sp','Fone',103,'40.0000'),pecaM111('a004.sp','Relógio',116,'65.0000')];
@@ -1954,16 +1950,16 @@ test('M-358: Envio opens first and only one tab shows at a time; switching tabs 
   for(const [id,nome] of [['characteristics','Especificações'],['shipping','Envio'],['characteristics','Especificações']]){
     d.querySelector(`[data-product-edit-tab=${id}]`).click();await ticks();
     assert.deepEqual(abertasM358(d),[id]);assert.deepEqual(abasM358(d).filter(a=>a[1]==='true'||a[2]).map(a=>a[0]),[nome]);
-    assert.equal(form().dataset.dirty,undefined,'não é mudança');assert.equal(d.querySelector('[data-p2-menu-box]'),null);
+    assert.equal(mudouM362(e),false,'não é mudança');assert.equal(d.querySelector('[data-p2-menu-box]'),null);
   }
   assert.equal(e.requests.length,0);assert.equal(e.calls.length,antes);
   // O que foi digitado continua, e a tela redesenhada (a releitura) fica na aba em que a pessoa está.
   const nome=form().querySelector('[name=name]');nome.value='Nome digitado';
   d.querySelector('[data-product-edit-tab=shipping]').click();assert.equal(form().querySelector('[name=name]').value,'Nome digitado');
   d.querySelector('[data-product-edit-tab=characteristics]').click();e.w.eval('render()');
-  assert.deepEqual(abertasM358(d),['characteristics']);
-  // Fechar e abrir outro produto: Envio.
-  d.querySelector('#product-edit-cancel').click();d.querySelector('[data-edit-product="a004.sp"]').click();await ticks();
+  assert.deepEqual(abertasM358(d),['characteristics']);assert.equal(form().querySelector('[name=name]').value,'Nome digitado','M-362: a releitura não apaga');
+  // Fechar (M-362: salva) e abrir outro produto: Envio.
+  fecharCadastro(d);await ticks();d.querySelector('[data-edit-product="a004.sp"]').click();await ticks();
   assert.deepEqual(abertasM358(d),['shipping']);
 });
 
@@ -2006,18 +2002,18 @@ test('M-358: a service shows only what it had (no DIMENSÕES, no Categoria, no F
 test('M-358: an error in a field of a hidden tab opens the tab of the field before the message — parts of the kit, the server refusing the parts or the short description, and the Prioridade refused after the tab changed',async()=>{
   const abre=()=>menusEditor(kitM358(),{rules:regrasDg115({sku:'dg054.sp+a003.sp+a004.sp',sku_base:'dg054+a003+a004'}),others:pecasM358()});
   // A aba que estava aberta quando a mensagem apareceu.
-  const naMensagem=e=>{const n=e.document.getElementById('notice');return new Promise(r=>{const o=new e.w.MutationObserver(()=>{o.disconnect();r([abertasM358(e.document).join(),n.textContent]);});o.observe(n,{childList:true});});};
+  const naMensagem=e=>new Promise(r=>{const o=new e.w.MutationObserver(()=>{if(!avisoM362(e.document))return;o.disconnect();r([abertasM358(e.document).join(),avisoM362(e.document)]);});o.observe(e.document.querySelector('header .header-actions'),{childList:true});});
   const z=await abre();z.document.querySelector('[data-product-section=structure] [name=quantity]').value='0';
-  await salvarM358(z);assert.deepEqual(abertasM358(z.document),['structure']);assert.match(z.notice(),/Qtde inválida em dg054\.sp/);assert.equal(z.requests.length,0);
+  await salvarM358(z);assert.deepEqual(abertasM358(z.document),['structure']);assert.match(avisoM362(z.document),/Qtde inválida em dg054\.sp/);assert.equal(z.requests.length,0);
   // Erro no alto (sempre à vista): a aba não muda.
   const custo=await abre();custo.document.querySelector('[name=cost_price]').value='abc';
-  await salvarM358(custo);assert.deepEqual(abertasM358(custo.document),['shipping']);assert.match(custo.notice(),/^Custo \(R\$\) inválido/);
+  await salvarM358(custo);assert.deepEqual(abertasM358(custo.document),['shipping']);assert.match(avisoM362(custo.document),/^Custo \(R\$\) inválido/);
   // Recusas do servidor: o código do erro diz a aba.
   for(const [code,aba] of [['structure_review','structure'],['rich_text','characteristics'],['invalid_field','shipping'],['invalid_precision','shipping']]){
     const e=await abre(),plain=e.w.fetch;
     e.w.fetch=async(url,options)=>String(url)==='/api/erp-local/commands'?{ok:false,status:400,json:async()=>({code,message:'Recusado: '+code})}:plain(url,options);
-    const visto=naMensagem(e);await salvarM358(e);assert.deepEqual(await visto,[aba,'Recusado: '+code]);
-    assert.ok(e.document.getElementById('notice').classList.contains('error'));
+    const visto=naMensagem(e);await salvarM358(e,{mexe:true});assert.deepEqual(await visto,[aba,'Recusado: '+code+' Nada foi salvo.']);
+    assert.ok(e.document.getElementById('product-edit-aviso').classList.contains('error'));
   }
   // Número recusado com as peças também mexidas: o errado no alto (medida, custo), sempre à vista, não muda a aba;
   // com o alto certo, o errado é das peças (a Qtde, ou a conta de um kit dentro do kit): abre a Estrutura.
@@ -2030,7 +2026,7 @@ test('M-358: an error in a field of a hidden tab opens the tab of the field befo
    e.w.fetch=async(url,options)=>{if(String(url)!=='/api/erp-local/commands')return plain(url,options);enviado=JSON.parse(options.body);return {ok:false,status:422,json:async()=>({code,message:'Recusado: '+code})};};
    await salvarM358(e);const motivo=e.document.getElementById('p2-estrutura-motivo');
    motivo.querySelector('[name=p2_estrutura_motivo]').value='Conferência';const visto=naMensagem(e);motivo.querySelector('[data-p2-motivo="sim"]').click();
-   assert.deepEqual(await visto,[aba,'Recusado: '+code],caso);assert.ok(enviado.payload.structure,caso);
+   assert.deepEqual(await visto,[aba,'Recusado: '+code+' Nada foi salvo.'],caso);assert.ok(enviado.payload.structure,caso);
   }
   // Prioridade: gravando, a pessoa troca de aba e o DaVinci recusa.
   const r=await prioridadeEditor(produtoM294('dg054.ci'),regrasM294('dg054.ci',{prioridade_opcoes:[opcaoM294('.sp','dg054.sp',155)]}));
@@ -2072,6 +2068,366 @@ test('M-112/M-358: the head grouped by affinity — DESCRIÇÃO, DIMENSÕES and 
   // fabricante na 1ª linha, sem asterisco; o Fotos medidas saiu do título DIMENSÕES; M-276: + NCM, sem
   // asterisco, antes da DUIMP padrão; M-358: DIMENSÕES antes do CERTIFICADO, sem Tag de envio e Prioridade).
   assert.deepEqual([...head.querySelectorAll('[data-campo] label')].filter(l=>l.closest('[data-campo]').parentElement.closest('[data-campo]')===null).map(l=>l.firstChild.textContent),['Nome *','Composição','Produto modelo','Produto modelo fabricante','Cor','Formato','Código (SKU)','Situação','Comprimento (cm) *','Largura (cm) *','Altura (cm) *','Peso (kg) *','EAN','Certificado','Modelo do certificado *','Número','Validade','Garantia (meses)','Centro de custo *','Categoria *','Categoria de venda *','Condição','Custo (R$) *','Condição de venda','NCM','DUIMP padrão *']);
+});
+
+// M-362 (03/12/2026): o Fechar salva. O ERP de mentira guarda o produto de verdade (versão, chave do envio e o que
+// foi gravado), para ver se algo se perde ou grava duas vezes. `banco.responde(body,grava)` troca uma resposta.
+async function cadastroM362(product,{before,...opcoes}={}){
+  const e=await menusEditor(product,opcoes),d=e.document,plain=e.w.fetch,copia=v=>JSON.parse(JSON.stringify(v));
+  const banco={p:copia(product),enviados:[],feitos:new Map(),gravou:0,estados:0,responde:null};
+  const json=(status,body)=>({ok:status<400,status,json:async()=>copia(body)});
+  const grava=({operation_key,payload})=>{
+    if(banco.feitos.has(operation_key))return json(200,{replayed:true});
+    if(payload.version!==(banco.p.details.version||0))return json(409,{code:'product_conflict',message:'O produto mudou. Atualize antes de salvar.'});
+    const {name,cost_price,...resto}=payload.data;
+    banco.p.name=name;if(cost_price)banco.p.cost_price=cost_price;Object.assign(banco.p.details,resto,{version:payload.version+1});
+    if(payload.structure)banco.p.structure={...banco.p.structure,version:payload.structure.version+1,components:payload.structure.components};
+    banco.gravou++;banco.feitos.set(operation_key,true);return json(200,{replayed:false});
+  };
+  banco.outra=muda=>{muda(banco.p);banco.p.details.version=(banco.p.details.version||0)+1;};
+  e.w.fetch=async(url,options)=>{
+    if(url==='/api/erp-local/commands'){const body=JSON.parse(options.body);banco.enviados.push(body);const r=await banco.responde?.(body,grava,options);return r||grava(body);}
+    if(url==='/api/erp-local/state'){banco.estados++;const s=await (await plain(url,options)).json();return json(200,{...s,products:s.products.map(p=>p.sku===product.sku?banco.p:p)});}
+    if(url===`/api/erp-local/products/${encodeURIComponent(product.sku)}/full`)return json(200,banco.p);
+    return plain(url,options);
+  };
+  // Prazos longos só disparam quando o teste manda.
+  const relogio=[],real=e.w.setTimeout;e.w.setTimeout=(fn,ms,...a)=>ms>=4000?relogio.push({fn,ms}):real(fn,ms,...a);
+  e.w.scrollTo=()=>{};
+  const campo=name=>d.querySelector(`#product-edit-form [name="${name}"]`);
+  return {...e,banco,json,campo,
+    passa:ms=>{for(const t of relogio.splice(0).filter(t=>t.ms===ms||(relogio.push(t),false)))t.fn();},
+    digita:(name,valor)=>{const i=campo(name);i.value=valor;i.dispatchEvent(new e.w.Event('input',{bubbles:true}));i.dispatchEvent(new e.w.Event('change',{bubbles:true}));},
+    fechar:async(n=20)=>{fecharCadastro(d);await ticks(n);},
+    janela:()=>d.getElementById('p2-sair'),
+    responder:async(valor,n=20)=>{d.querySelector(`#p2-sair [data-p2-sair="${valor}"]`).click();await ticks(n);},
+    aberto:()=>!!d.getElementById('product-edit-form'),aviso:()=>avisoM362(d),mudou:()=>mudouM362(e),
+    descricao:html=>{const b=d.querySelector('[data-rich-editor=short_description_html] [data-rich-body]');b.innerHTML=html;b.dispatchEvent(new e.w.Event('input',{bubbles:true}));},
+  };
+}
+const dg115M362=(extra={})=>dg115({details:{...fullDetails,version:4,length_cm:'16.0000',short_description_html:'<p>Curta</p>'},...extra});
+const abreM362=(opcoes={})=>cadastroM362(dg115M362(),{rules:regrasDg115(),others:pecas054(),...opcoes});
+
+test('M-362: Fechar sends once what was changed, goes back to the list and says only "Alterações salvas.", which leaves by itself; without a change, or with the change undone, it only closes',async()=>{
+  const e=await abreM362(),d=e.document;
+  // Nenhum botão de salvar; só o Fechar, no canto superior direito.
+  assert.doesNotMatch(d.querySelector('#product-edit-form').textContent,/Salvar produto|Salvar alterações/);
+  assert.equal(d.querySelectorAll('#product-edit-cancel').length,1);assert.equal(d.querySelector('header .header-actions #product-edit-cancel').textContent,'Fechar');
+  // Sem mexer, e mexendo e desfazendo (número como número; a Descrição curta só se digitada e diferente).
+  const mexidas=[['name','Outro nome',' Uranyx A17 Pro Max 12.128 - Vermelho '],['cost_price','640,00','630'],['length_cm','17','16.00']];
+  for(const [name,novo,antes] of mexidas){assert.equal(e.mudou(),false,name);e.digita(name,novo);assert.equal(e.mudou(),true,name);e.digita(name,antes);assert.equal(e.mudou(),false,name+' desfeito');}
+  const status=e.campo('status');status.click();assert.equal(e.mudou(),true);status.click();assert.equal(e.mudou(),false);
+  e.descricao('<p>Outra</p>');assert.equal(e.mudou(),true);e.descricao('<p>Curta</p>');assert.equal(e.mudou(),false);
+  await e.fechar();assert.equal(e.aberto(),false);assert.deepEqual([e.banco.enviados.length,e.aviso()],[0,'']);
+  // Com mudança: um envio só, o mesmo que o Salvar mandava.
+  d.querySelector('[data-edit-product="dg115.ci"]').click();await ticks();
+  e.digita('name','Uranyx A17 Novo');e.digita('length_cm','18');await e.fechar();
+  assert.equal(e.aberto(),false);assert.ok(d.querySelector('.product-list'));
+  const [envio]=e.banco.enviados;assert.equal(e.banco.enviados.length,1);
+  assert.deepEqual([envio.kind,envio.payload.sku,envio.payload.version,envio.payload.data.name,envio.payload.data.length_cm,'cost_price' in envio.payload.data],['product.update','dg115.ci',4,'Uranyx A17 Novo','18',false]);
+  assert.deepEqual([e.banco.gravou,e.aviso(),d.getElementById('product-edit-aviso').getAttribute('role'),d.getElementById('notice').hidden],[1,'Alterações salvas.','status',true]);
+  assert.match(d.querySelector('.product-list').textContent,/Uranyx A17 Novo/);
+  e.passa(4000);assert.equal(e.aviso(),'');
+});
+
+test('M-362: each error keeps the product open with what was typed, in red under Fechar, saying nothing was saved; nothing is sent when the name is blank',async()=>{
+  const e=await abreM362(),d=e.document;
+  e.digita('name','  ');await e.fechar();
+  assert.deepEqual([e.aviso(),e.banco.enviados.length,e.aberto()],['Preencha o nome (até 120 caracteres). Nada foi salvo.',0,true]);
+  assert.equal(d.getElementById('product-edit-aviso').className,'error');assert.ok(d.querySelector('header .header-actions>#product-edit-aviso'));
+  e.digita('name','x'.repeat(121));await e.fechar();assert.deepEqual([e.aviso(),e.banco.enviados.length],['Preencha o nome (até 120 caracteres). Nada foi salvo.',0]);
+  e.digita('name','Digitado');e.digita('cost_price','abc');await e.fechar();
+  assert.deepEqual([e.aviso(),e.banco.enviados.length],['Custo (R$) inválido: use um número, ex.: 630,00. Nada foi salvo.',0]);
+  // Custo apagado: o ERP não apaga custo, então não fecha dizendo que salvou.
+  e.digita('cost_price','');assert.equal(e.mudou(),true);await e.fechar();
+  assert.deepEqual([e.aviso(),e.banco.enviados.length,e.aberto()],['Custo (R$) inválido: use um número, ex.: 630,00. Nada foi salvo.',0,true]);
+  e.digita('cost_price','640,00');
+  const recusas=[
+    [400,{code:'invalid_field',message:'Preencha nome (até 120 caracteres).'},'Preencha o nome (até 120 caracteres). Nada foi salvo.'],
+    [403,{code:'forbidden',message:'Enquanto o Bling cuida das contas, só administradores lançam.'},'Só o administrador altera. Nada foi salvo.'],
+    [409,{code:'consulta',message:'Somente consulta: o cadastro continua sendo feito no Bling até a troca.'},'Somente consulta. Nada foi salvo.'],
+    [400,{code:'invalid_precision',message:'Custo com casas demais.'},'Custo com casas demais. Nada foi salvo.'],
+  ];
+  for(const [status,body,texto] of recusas){
+    e.banco.responde=()=>e.json(status,body);await e.fechar();
+    assert.deepEqual([e.aviso(),e.aberto(),e.campo('name').value,e.campo('cost_price').value],[texto,true,'Digitado','640,00']);
+    assert.doesNotMatch(d.querySelector('header').textContent+d.getElementById('notice').textContent,/Bling/);
+  }
+  // A próxima tentativa já vale; o vermelho sai.
+  e.banco.responde=null;await e.fechar();assert.deepEqual([e.aviso(),e.aberto(),e.banco.gravou,e.banco.p.cost_price],['Alterações salvas.',false,1,'640.00']);
+});
+
+test('M-362: someone else saved meanwhile — the screen re-reads, the untouched field takes the new value, the typed one stays, and the next Fechar saves both',async()=>{
+  const e=await abreM362();
+  e.digita('name','Nome da pessoa');
+  e.banco.outra(p=>{p.name='Nome de outro';p.details.length_cm='22.0000';});
+  await e.fechar();
+  assert.deepEqual([e.aviso(),e.aberto(),e.banco.gravou],['O produto mudou. Confira e clique em Fechar de novo. Nada foi salvo.',true,0]);
+  assert.deepEqual([e.campo('name').value,Number(e.campo('length_cm').value.replace(',','.'))],['Nome da pessoa',22]);
+  await e.fechar();
+  assert.deepEqual([e.aviso(),e.banco.gravou,e.banco.p.name,Number(e.banco.p.details.length_cm)],['Alterações salvas.',1,'Nome da pessoa',22]);
+});
+
+test('M-362: no answer (network, 5xx, not JSON or 30 s) says "Não deu para confirmar…"; the next Fechar repeats the same send and nothing is saved twice',async()=>{
+  const semResposta={
+    rede:()=>{throw new TypeError('Failed to fetch');},
+    '502':e=>e.json(502,{message:'x'}),
+    'não JSON':()=>({ok:true,status:200,json:async()=>{throw new SyntaxError('<html>');}}),
+  };
+  for(const [caso,falha] of Object.entries(semResposta))for(const entrou of [false,true]){
+    const e=await abreM362();e.digita('name','Novo');
+    e.banco.responde=(body,grava)=>{if(entrou)grava(body);return falha(e);};
+    await e.fechar();assert.deepEqual([e.aviso(),e.aberto(),e.campo('name').value],['Não deu para confirmar. Clique em Fechar de novo.',true,'Novo'],caso);
+    e.banco.responde=null;await e.fechar();
+    assert.deepEqual([e.aviso(),e.aberto(),e.banco.gravou,e.banco.p.name],['Alterações salvas.',false,1,'Novo'],caso);
+    assert.equal(new Set(e.banco.enviados.map(b=>b.operation_key)).size,1,caso);assert.deepEqual(e.banco.enviados[1],e.banco.enviados[0],caso);
+  }
+  // O envio que não volta: em 30 s a tela solta e diz que não deu para confirmar.
+  const e=await abreM362();e.digita('name','Novo');
+  e.banco.responde=(body,grava,options)=>new Promise((_,no)=>options.signal.addEventListener('abort',()=>no(new Error('abort'))));
+  await e.fechar();assert.deepEqual([e.aviso(),e.document.getElementById('product-edit-form').inert],['',true]);
+  e.passa(30000);await ticks();assert.deepEqual([e.aviso(),e.document.getElementById('product-edit-form').inert],['Não deu para confirmar. Clique em Fechar de novo.',false]);
+});
+
+test('M-362: the repeated send answered "mudou" closes as saved when the product already has what was sent; with another value it stays; changed after the send, it re-reads first',async()=>{
+  // Entrou sem guardar a chave (a resposta é "mudou"), e o produto já está como foi enviado.
+  const e=await abreM362();e.digita('name','Novo');
+  e.banco.responde=()=>{e.banco.outra(p=>{p.name='Novo';});throw new TypeError('rede');};
+  await e.fechar();e.banco.responde=null;await e.fechar();
+  assert.deepEqual([e.aviso(),e.aberto(),e.banco.gravou,e.banco.enviados.length],['Alterações salvas.',false,0,2]);
+  // Era outra pessoa, com outro valor: fica.
+  const f=await abreM362();f.digita('name','Novo');
+  f.banco.responde=()=>{f.banco.outra(p=>{p.name='De outro';});throw new TypeError('rede');};
+  await f.fechar();f.banco.responde=null;await f.fechar();
+  assert.deepEqual([f.aviso(),f.campo('name').value,f.banco.gravou],['O produto mudou. Confira e clique em Fechar de novo. Nada foi salvo.','Novo',0]);
+  await f.fechar();assert.deepEqual([f.banco.p.name,f.aviso()],['Novo','Alterações salvas.']);
+  // Sem resposta, e a pessoa mexeu de novo: não repete o envio velho nem manda o novo por cima às cegas.
+  const g=await abreM362();g.digita('name','Primeiro');
+  g.banco.responde=(body,grava)=>{grava(body);throw new TypeError('rede');};
+  await g.fechar();g.banco.responde=null;g.digita('name','Segundo');await g.fechar();
+  assert.deepEqual([g.aviso(),g.banco.enviados.length,g.campo('name').value],['O produto mudou. Confira e clique em Fechar de novo.',1,'Segundo']);
+  await g.fechar();assert.deepEqual([g.banco.gravou,g.banco.p.name,g.aviso()],[2,'Segundo','Alterações salvas.']);
+  // Não tinha entrado: grava o de agora, uma vez.
+  const h=await abreM362();h.digita('name','Primeiro');h.banco.responde=()=>{throw new TypeError('rede');};
+  await h.fechar();h.banco.responde=null;h.digita('name','Segundo');await h.fechar();
+  assert.deepEqual([h.banco.gravou,h.banco.p.name,h.aviso()],[1,'Segundo','Alterações salvas.']);
+});
+
+test('M-362: two clicks on Fechar send once; it waits for the field that saves by itself and stays if that one failed or did not answer',async()=>{
+  const e=await abreM362(),d=e.document;e.digita('name','Novo');
+  let solta;e.banco.responde=()=>new Promise(r=>{solta=()=>r(null);});
+  fecharCadastro(d);fecharCadastro(d);await ticks();fecharCadastro(d);await ticks();
+  assert.equal(e.banco.enviados.length,1);solta();await ticks(20);
+  assert.deepEqual([e.banco.enviados.length,e.banco.gravou,e.aviso()],[1,1,'Alterações salvas.']);
+  // A DUIMP (grava sozinha) ainda indo: o Fechar espera ela acabar.
+  const duimp=async()=>{const c=await abreM362(),anterior=c.w.fetch,ir={};
+    c.w.fetch=(url,o)=>o?.method==='PUT'?new Promise((r,no)=>{ir.ok=()=>r(anterior(url,o));ir.falha=()=>r(c.json(500,{}));}):anterior(url,o);
+    c.document.querySelector('[data-p2-regra=duimp_padrao]').value='celular novo';c.document.querySelector('[data-p2-regra=duimp_padrao]').dispatchEvent(new c.w.Event('change',{bubbles:true}));
+    return {c,ir};};
+  const a=await duimp();a.c.digita('name','Novo');await a.c.fechar();
+  assert.deepEqual([a.c.aberto(),a.c.banco.enviados.length],[true,0]);a.ir.ok();await ticks(20);
+  assert.deepEqual([a.c.aberto(),a.c.banco.enviados.length,a.c.aviso()],[false,1,'Alterações salvas.']);
+  // Falhou: fica, com o aviso do campo; o próximo Fechar já fecha.
+  const b=await duimp();await b.c.fechar();b.ir.falha();await ticks(20);
+  assert.equal(b.c.aberto(),true);assert.match(b.c.notice(),/Não consegui gravar/);
+  await b.c.fechar();assert.equal(b.c.aberto(),false);
+  // Não respondeu em 30 s: não prende a tela.
+  const c=await duimp();await c.c.fechar();c.c.passa(30000);await ticks(20);
+  assert.deepEqual([c.c.aberto(),c.c.aviso()],[true,'Não deu para confirmar. Clique em Fechar de novo.']);
+  await c.c.fechar();assert.equal(c.c.aberto(),false);
+});
+
+const kitM362=(opcoes={})=>cadastroM362(kit054({details:{...fullDetails,version:2}}),{rules:regrasKit054(),others:pecas054(),...opcoes});
+const motivoM362=async(e,texto)=>{const j=e.document.getElementById('p2-estrutura-motivo');assert.ok(j);if(texto===null)j.querySelector('[data-p2-motivo=nao]').click();else{j.querySelector('[name=p2_estrutura_motivo]').value=texto;j.querySelector('[data-p2-motivo=sim]').click();}await ticks(20);};
+
+test('M-362: the parts of a kit ask for the reason; cancelled, it stays and nothing is sent; someone else adding a part does not lose it nor the typed Qtde',async()=>{
+  const e=await kitM362(),d=e.document,linha=sku=>[...d.querySelectorAll('[data-p2-estrutura-linha]')].find(r=>r.querySelector('[name=sku]').value===sku);
+  const q=linha('a004.sp').querySelector('[name=quantity]');q.value='1';assert.equal(e.mudou(),false,'1 = 1,00');q.value='2';assert.equal(e.mudou(),true);
+  await e.fechar();await motivoM362(e,null);
+  assert.deepEqual([e.aberto(),e.banco.enviados.length,linha('a004.sp').querySelector('[name=quantity]').value],[true,0,'2']);
+  // Outra pessoa tirou a a019 e pôs outra peça; aqui foi a Qtde da a004.
+  e.banco.outra(p=>{p.structure={...p.structure,version:p.structure.version+1,components:[{sku:'dg054.sp',quantity:'1'},{sku:'a004.sp',quantity:'1'},{sku:'z9.sp',quantity:'3'}]};});
+  await e.fechar();await motivoM362(e,'Dois relógios');
+  assert.deepEqual([e.aviso(),e.banco.gravou],['O produto mudou. Confira e clique em Fechar de novo. Nada foi salvo.',0]);
+  assert.deepEqual([...d.querySelectorAll('[data-p2-estrutura-linha]')].map(r=>[r.querySelector('[name=sku]').value,Number(r.querySelector('[name=quantity]').value.replace(',','.'))]),[['dg054.sp',1],['a004.sp',2],['z9.sp',3]]);
+  await e.fechar();await motivoM362(e,'Dois relógios');
+  assert.deepEqual([e.aviso(),e.banco.gravou],['Alterações salvas.',1]);
+  assert.deepEqual(e.banco.p.structure.components.map(c=>[c.sku,Number(c.quantity)]),[['dg054.sp',1],['a004.sp',2],['z9.sp',3]]);
+  // Sem resposta: repete com o motivo já dado, sem perguntar de novo.
+  const f=await kitM362();f.document.querySelectorAll('[data-p2-estrutura-del]')[2].click();assert.equal(f.mudou(),true);
+  f.banco.responde=()=>{throw new TypeError('rede');};await f.fechar();await motivoM362(f,'Sem tag');
+  assert.equal(f.aviso(),'Não deu para confirmar. Clique em Fechar de novo.');f.banco.responde=null;await f.fechar();
+  assert.equal(f.document.getElementById('p2-estrutura-motivo'),null);
+  assert.deepEqual([f.banco.gravou,f.banco.enviados.map(b=>b.payload.structure.reason),f.aviso()],[1,['Sem tag','Sem tag'],'Alterações salvas.']);
+});
+
+test('M-362: leaving through the menus, the browser back or another product asks "Salvar as alterações?" — Cancelar stays, Não salvar goes on, Salvar saves and goes on, and with an error stays',async()=>{
+  const popped=e=>new Promise(r=>e.w.addEventListener('popstate',()=>setTimeout(r,0),{once:true}));
+  const saidas={
+    'menu do ERP':{sair:async e=>{e.document.querySelector('nav [data-page=orders]').click();},foi:e=>e.document.body.dataset.screen==='orders'},
+    'menu do alto':{sair:async e=>{e.document.querySelector('[data-menu-target=stock]').click();},foi:e=>e.document.body.dataset.screen==='stock'},
+    'voltar':{sair:async e=>{const volta=popped(e);e.document.getElementById('back').click();await volta;await new Promise(r=>setTimeout(r,20));},foi:e=>!e.aberto(),depois:()=>new Promise(r=>setTimeout(r,20))},
+    'abrir outro produto':{sair:async e=>{const ev=new e.w.Event('message');Object.defineProperties(ev,{data:{value:{tipo:'erp-abrir-produto',sku:'a004.sp'}},origin:{value:e.w.location.origin},source:{value:e.w.parent}});e.w.dispatchEvent(ev);},foi:e=>e.document.getElementById('product-edit-form')?.dataset.sku==='a004.sp'},
+  };
+  for(const [nome,{sair,foi,depois=async()=>{}}] of Object.entries(saidas)){
+    // Sem mudança: sai direto.
+    const s=await abreM362();await sair(s);await ticks(20);await depois();assert.deepEqual([s.janela(),foi(s),s.banco.enviados.length],[null,true,0],nome);
+    const e=await abreM362();e.digita('name','Digitado');
+    await sair(e);await ticks();
+    const janela=e.janela();assert.ok(janela,nome);assert.match(janela.textContent,/Salvar as alterações\?/);
+    assert.deepEqual([...janela.querySelectorAll('[data-p2-sair]')].map(b=>b.textContent),['Cancelar','Não salvar','Salvar']);
+    await e.responder('');await depois();assert.deepEqual([foi(e),e.campo('name')?.value,e.banco.enviados.length],[false,'Digitado',0],nome+': Cancelar');
+    // Salvar com erro: fica, com o digitado.
+    e.banco.responde=()=>e.json(400,{code:'x',message:'Recusado.'});
+    await sair(e);await ticks();await e.responder('sim');await depois();assert.deepEqual([foi(e),e.campo('name')?.value,e.aviso()],[false,'Digitado','Recusado. Nada foi salvo.'],nome+': erro');
+    e.banco.responde=null;
+    await sair(e);await ticks();await e.responder('sim');await depois();await ticks(20);
+    assert.deepEqual([foi(e),e.banco.gravou,e.banco.p.name,e.aviso()],[true,1,'Digitado','Alterações salvas.'],nome+': Salvar');
+    const n=await abreM362();n.digita('name','Digitado');n.banco.responde=()=>n.json(400,{code:'x',message:'Recusado.'});await n.fechar();assert.equal(n.aviso(),'Recusado. Nada foi salvo.');n.banco.enviados.length=0;
+    await sair(n);await ticks();await n.responder('nao');await depois();await ticks(20);
+    assert.deepEqual([foi(n),n.banco.enviados.length,n.aviso(),n.mudou()],[true,0,'',false],nome+': Não salvar');
+    // Deu erro e a pessoa desfez: sai sem perguntar, e o erro não vai junto.
+    const z=await abreM362();z.digita('name','');await z.fechar();assert.match(z.aviso(),/^Preencha o nome/);z.digita('name',dg115M362().name);
+    await sair(z);await ticks(20);await depois();assert.deepEqual([z.janela(),foi(z),z.aviso()],[null,true,''],nome+': desfeito');
+  }
+});
+
+test('M-362: changing Categoria or Tag de envio with a change asks the same; Salvar saves, stays in the product and goes on with the swap',async()=>{
+  const opcoes={bulk:()=>null,previa:()=>({body:{itens:[]}}),troca:()=>({body:{itens:[]}})};
+  const e=await abreM362(opcoes),trocas=()=>e.mine('/api/erp-local/catalog/bulk-category').length;
+  const categoria=async()=>{await e.abrir('categoria');await e.marcar('categoria','Celular Kit');};
+  e.digita('name','Digitado');await categoria();assert.ok(e.janela());assert.equal(trocas(),0);
+  await e.responder('');assert.deepEqual([trocas(),e.campo('name').value],[0,'Digitado']);
+  await categoria();await e.responder('sim',30);
+  assert.deepEqual([e.banco.gravou,e.banco.p.name,trocas(),e.aberto()],[1,'Digitado',1,true]);
+  const n=await abreM362(opcoes);n.digita('name','Digitado');
+  await n.abrir('tag_envio');await n.marcar('tag_envio','.sp');await n.responder('nao');
+  assert.deepEqual([n.banco.enviados.length,n.mine('/api/produtos/trocar-tag/previa').length,n.campo('name').value],[0,1,dg115M362().name]);
+});
+
+test('M-362: F5 or closing the tab warns only with a change; Enter neither saves nor closes; switching tabs is not a change; any redraw keeps what was typed',async()=>{
+  const e=await abreM362(),d=e.document,sair=()=>{const ev=new e.w.Event('beforeunload',{cancelable:true});e.w.dispatchEvent(ev);return ev.defaultPrevented;};
+  assert.equal(sair(),false);
+  for(const id of ['characteristics','shipping','characteristics'])d.querySelector(`[data-product-edit-tab=${id}]`).click();
+  assert.deepEqual([e.mudou(),sair(),e.banco.enviados.length],[false,false,0]);
+  e.digita('name','Digitado');e.digita('length_cm','19');e.campo('status').click();e.descricao('<p>Nova</p>');assert.equal(sair(),true);
+  const nome=e.campo('name');nome.dispatchEvent(new e.w.KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
+  const envio=new e.w.Event('submit',{bubbles:true,cancelable:true});d.getElementById('product-edit-form').dispatchEvent(envio);await ticks();
+  assert.deepEqual([envio.defaultPrevented,e.aberto(),e.banco.enviados.length],[true,true,0]);
+  // Atualizar, atualização ao vivo, qualquer redesenho: fica tudo.
+  const marcado=e.campo('status').checked;e.w.eval('render()');await e.w.eval('refresh()');await ticks();
+  assert.deepEqual([e.campo('name').value,e.campo('length_cm').value,e.campo('status').checked,d.querySelector('[data-rich-editor=short_description_html] [data-rich-body]').innerHTML],['Digitado','19',marcado,'<p>Nova</p>']);
+  await e.fechar();const {data}=e.banco.enviados[0].payload;assert.deepEqual([e.banco.enviados.length,data.name,data.length_cm,data.short_description_html,e.mudou(),sair()],[1,'Digitado','19','<p>Nova</p>',false,false]);
+});
+
+test('M-362: the one-minute re-read and the live stock wait while there is a change; undone or saved, they go on',async()=>{
+  let minuto;
+  const e=await setup({consulta:{active:true,commands:['product.update']}},undefined,{before:w=>{const real=w.setInterval;w.setInterval=(fn,ms,...a)=>{if(ms===60000)minuto=fn;return real(fn,ms,...a);};}}),d=e.document,w=e.dom.window;
+  let estados=0;const plain=w.fetch;Object.defineProperty(d,'hidden',{value:false});w.fetch=(url,o)=>{if(url==='/api/erp-local/state')estados++;return plain(url,o);};w.HTMLElement.prototype.scrollIntoView=()=>{};
+  d.querySelector('nav [data-page=products]').click();d.querySelector('[data-edit-product]').click();
+  const nome=d.querySelector('#product-edit-form [name=name]'),antes=nome.value;
+  minuto();await ticks();assert.equal(estados,1);assert.equal(w.__erp('stockStateRule()'),true);
+  d.querySelector('#product-edit-form [name=name]').value='Digitado';minuto();await ticks();assert.equal(estados,1);assert.equal(w.__erp('stockStateRule()'),false);
+  d.querySelector('#product-edit-form [name=name]').value=antes;minuto();await ticks();assert.equal(estados,2);
+});
+
+test('M-362: a service saves the same way; who only sees just closes; Trocar código takes what was typed to the new code',async()=>{
+  const s=await cadastroM362(fullProduct({sku:'srv.1',name:'Conserto',kind:'service',price_table:null}),{rules:regrasDg115({sku:'srv.1',sku_base:'srv.1'})});
+  s.digita('name','Conserto de tela');await s.fechar();assert.deepEqual([s.banco.enviados.length,s.banco.p.name,s.aviso()],[1,'Conserto de tela','Alterações salvas.']);
+  const c=await cadastroM362(dg115M362(),{rules:regrasDg115({pode_editar:false}),consulta:{active:true}});
+  c.campo('name').value='Não grava';assert.equal(c.mudou(),false);await c.fechar();assert.deepEqual([c.aberto(),c.banco.enviados.length,c.janela(),c.aviso()],[false,0,null,'']);
+  const r=await abreM362();r.digita('name','Digitado');r.document.getElementById('product-rename-open').click();
+  r.document.querySelector('[name=product_rename_to]').value='dg116.ci';
+  r.banco.responde=body=>{if(body.kind!=='product.rename')return null;r.banco.p.sku='dg116.ci';return r.json(200,{sku:'dg116.ci'});};
+  r.document.querySelector('[data-rename-confirm]').click();await ticks(20);
+  assert.deepEqual([r.document.getElementById('product-edit-form').dataset.sku,r.campo('name').value,r.mudou()],['dg116.ci','Digitado',true]);
+});
+
+// O envio que entrou no ERP, mas a resposta não chegou.
+const entrouM362=(body,grava)=>{grava(body);throw new TypeError('rede');};
+// O voltar do navegador (sem clique na tela), e o que grava sozinho recusado ao sair da caixa (o "change" da saída).
+const voltarM362=async e=>{const volta=new Promise(r=>e.w.addEventListener('popstate',()=>setTimeout(r,0),{once:true}));e.w.history.back();await volta;await new Promise(r=>setTimeout(r,20));};
+const duimpM362=(e,valor='a|b')=>{const i=e.document.querySelector('[data-p2-regra=duimp_padrao]');i.addEventListener('blur',()=>i.dispatchEvent(new e.w.Event('change',{bubbles:true})),{once:true});i.focus();i.value=valor;return i;};
+const apertaM362=(e,alvo)=>{alvo.dispatchEvent(new e.w.Event('pointerdown',{bubbles:true}));const a=e.document.activeElement;if(a!==alvo&&a?.closest?.('#product-edit-form'))a.blur();alvo.click();};
+const teclaM362=(e,alvo)=>{alvo.dispatchEvent(new e.w.KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));alvo.click();};
+
+test('M-362: after a send without an answer, what went in it stays a change until it is known whether it went in — typed back to the original, it is saved, kept by any redraw and asked about when leaving',async()=>{
+  // Custo errado que entrou sem resposta, corrigido para o de antes: o errado não fica.
+  const e=await abreM362();e.digita('cost_price','6300,00');e.banco.responde=entrouM362;await e.fechar();e.banco.responde=null;
+  assert.deepEqual([e.aviso(),Number(e.banco.p.cost_price)],['Não deu para confirmar. Clique em Fechar de novo.',6300]);
+  e.digita('cost_price','630,00');assert.equal(e.mudou(),true);
+  await e.fechar();assert.deepEqual([e.aviso(),e.aberto(),e.campo('cost_price').value],['O produto mudou. Confira e clique em Fechar de novo.',true,'630,00']);
+  await e.fechar();assert.deepEqual([e.aviso(),e.aberto(),Number(e.banco.p.cost_price),e.banco.gravou],['Alterações salvas.',false,630,2]);
+  // Pelo voltar do navegador: pergunta; a releitura espera e, se vier outra, o corrigido fica na caixa.
+  const v=await abreM362();v.digita('cost_price','6300,00');v.banco.responde=entrouM362;await v.fechar();v.banco.responde=null;v.digita('cost_price','630,00');
+  assert.equal(v.w.eval('stockStateRule()'),false);await v.w.eval('refresh()');await ticks();assert.deepEqual([v.campo('cost_price').value,v.mudou()],['630,00',true]);
+  await voltarM362(v);assert.ok(v.janela());await v.responder('sim');assert.deepEqual([v.aberto(),v.aviso()],[true,'O produto mudou. Confira e clique em Fechar de novo.']);
+  await v.fechar();assert.deepEqual([v.aviso(),Number(v.banco.p.cost_price)],['Alterações salvas.',630]);
+  // Relida no meio, sem correção: o produto já tem o que foi enviado, fecha como salvo.
+  const r=await abreM362();r.digita('name','Novo');r.banco.responde=entrouM362;await r.fechar();r.banco.responde=null;await r.w.eval('refresh()');await ticks();
+  await r.fechar();assert.deepEqual([r.aviso(),r.aberto(),r.banco.gravou,r.banco.p.name],['Alterações salvas.',false,1,'Novo']);
+  // Não tinha entrado: grava o corrigido, e o envio velho que chegar atrasado é recusado (a versão é outra).
+  const a=await abreM362();a.digita('cost_price','6300,00');let velho;a.banco.responde=(body,grava)=>{velho=()=>grava(body);throw new TypeError('rede');};await a.fechar();a.banco.responde=null;
+  a.digita('cost_price','630,00');await a.fechar();assert.deepEqual([a.aviso(),a.aberto()],['Alterações salvas.',false]);
+  assert.equal(velho().status,409);assert.equal(Number(a.banco.p.cost_price),630);
+  // Chegou atrasado entre a releitura e o envio: o corrigido continua na caixa e o próximo Fechar o grava.
+  const t=await abreM362();t.digita('cost_price','6300,00');t.banco.responde=(body,grava)=>{velho=()=>grava(body);throw new TypeError('rede');};await t.fechar();
+  t.digita('cost_price','630,00');t.banco.responde=()=>{t.banco.responde=null;velho();return null;};
+  await t.fechar();assert.deepEqual([t.aviso(),t.campo('cost_price').value],['O produto mudou. Confira e clique em Fechar de novo. Nada foi salvo.','630,00']);
+  await t.fechar();assert.deepEqual([t.aviso(),Number(t.banco.p.cost_price)],['Alterações salvas.',630]);
+  // As peças do kit: a Qtde corrigida e a peça tirada e posta de volta.
+  const k=await kitM362(),linha=sku=>[...k.document.querySelectorAll('[data-p2-estrutura-linha]')].find(r=>r.querySelector('[name=sku]').value===sku),qtde=(sku,v)=>{linha(sku).querySelector('[name=quantity]').value=v;};
+  qtde('a004.sp','10');k.banco.responde=entrouM362;await k.fechar();await motivoM362(k,'Erro');k.banco.responde=null;
+  qtde('a004.sp','1,00');assert.equal(k.mudou(),true);await k.fechar();assert.equal(linha('a004.sp').querySelector('[name=quantity]').value,'1,00');
+  await k.fechar();await motivoM362(k,'Correção');
+  assert.deepEqual([k.aviso(),k.banco.p.structure.components.map(c=>[c.sku,Number(c.quantity)]).sort()],['Alterações salvas.',[['a004.sp',1],['a019.sp',1],['dg054.sp',1]]]);
+  const m=await kitM362({others:[...pecas054(),pecaM111('z9.sp','Capa',5,'3.0000')]}),linhas=()=>[...m.document.querySelectorAll('[data-p2-estrutura-linha]')],codigo=r=>r.querySelector('[name=sku]').value;
+  const poe=sku=>{m.document.querySelector('[data-p2-estrutura-add]').click();const r=linhas().at(-1);r.querySelector('select[name=sku]').value=sku;r.querySelector('[name=quantity]').value='1';},tira=sku=>linhas().find(r=>codigo(r)===sku).querySelector('[data-p2-estrutura-del]').click();
+  poe('z9.sp');tira('a019.sp');m.banco.responde=entrouM362;await m.fechar();await motivoM362(m,'Erro');m.banco.responde=null;assert.equal(m.aviso(),'Não deu para confirmar. Clique em Fechar de novo.');
+  tira('z9.sp');poe('a019.sp');await m.fechar();assert.deepEqual(linhas().map(codigo).sort(),['a004.sp','a019.sp','dg054.sp']);
+  await m.fechar();await motivoM362(m,'Correção');assert.deepEqual([m.aviso(),m.banco.p.structure.components.map(c=>c.sku).sort()],['Alterações salvas.',['a004.sp','a019.sp','dg054.sp']]);
+});
+
+test('M-362: "Não salvar" forgets the send without an answer — the next product opened by the browser back, and the same one, close without a false "O produto mudou"',async()=>{
+  const e=await abreM362();await e.fechar();e.document.querySelector('[data-edit-product="a004.sp"]').click();await ticks();await e.fechar();
+  e.document.querySelector('[data-edit-product="dg115.ci"]').click();await ticks();e.digita('name','Novo');e.banco.responde=entrouM362;await e.fechar();e.banco.responde=null;
+  await voltarM362(e);await e.responder('nao');await new Promise(r=>setTimeout(r,20));assert.equal(e.aberto(),false);
+  await voltarM362(e);assert.equal(e.document.getElementById('product-edit-form').dataset.sku,'a004.sp');
+  await e.fechar();assert.deepEqual([e.aberto(),e.aviso()],[false,'']);
+  // No próprio produto, pela Categoria.
+  const n=await abreM362({bulk:()=>null});n.digita('name','Novo');n.banco.responde=entrouM362;await n.fechar();n.banco.responde=null;
+  await n.abrir('categoria');await n.marcar('categoria','Celular Kit');await n.responder('nao',30);assert.equal(n.mudou(),false);
+  await n.fechar();assert.deepEqual([n.aberto(),n.aviso()],[false,'']);
+});
+
+test('M-362: "Salvar" on the way out is like Fechar — a field that saves by itself refused while leaving keeps the product open, with its error; an error already seen before does not hold Fechar nor Salvar, by mouse or keyboard',async()=>{
+  const erro=/não pode ter "\|"/;
+  // O voltar do navegador com a DUIMP recusada ao sair da caixa; "Salvar" apertado com o mouse.
+  const e=await abreM362();e.digita('name','Novo');duimpM362(e);await voltarM362(e);assert.ok(e.janela());
+  apertaM362(e,e.document.querySelector('#p2-sair [data-p2-sair=sim]'));await ticks(20);
+  assert.deepEqual([e.aberto(),e.banco.enviados.length,e.document.getElementById('notice').hidden],[true,0,false]);assert.match(e.notice(),erro);
+  await e.fechar();assert.deepEqual([e.aviso(),e.banco.p.name],['Alterações salvas.','Novo']);
+  // Pelo menu do ERP, com a gravação falhando com a janela aberta.
+  const m=await abreM362(),anterior=m.w.fetch;let falha;m.w.fetch=(url,o)=>o?.method==='PUT'?new Promise(r=>{falha=()=>r(m.json(500,{}));}):anterior(url,o);
+  m.digita('name','Novo');duimpM362(m,'celular novo');apertaM362(m,m.document.querySelector('nav [data-page=orders]'));await ticks();assert.ok(m.janela());falha();await ticks();
+  apertaM362(m,m.document.querySelector('#p2-sair [data-p2-sair=sim]'));await ticks(20);
+  assert.deepEqual([m.aberto(),m.banco.enviados.length,m.document.getElementById('notice').hidden],[true,0,false]);assert.match(m.notice(),/Não consegui gravar/);
+  // O erro que já estava na tela não segura: o Fechar e o "Salvar" pelo teclado.
+  const t=await abreM362(),campo=t.document.querySelector('[data-p2-regra=duimp_padrao]');
+  campo.dispatchEvent(new t.w.Event('pointerdown',{bubbles:true}));duimpM362(t).blur();assert.match(t.notice(),erro);
+  teclaM362(t,t.document.getElementById('product-edit-cancel'));await ticks(20);assert.equal(t.aberto(),false);
+  const s=await abreM362();s.digita('name','Novo');s.document.querySelector('[data-p2-regra=duimp_padrao]').dispatchEvent(new s.w.Event('pointerdown',{bubbles:true}));duimpM362(s).blur();
+  await voltarM362(s);teclaM362(s,s.document.querySelector('#p2-sair [data-p2-sair=sim]'));await ticks(20);assert.deepEqual([s.aberto(),s.banco.gravou],[false,1]);
+  // Recusada pelo próprio aperto no Fechar: fica; o seguinte fecha.
+  const f=await abreM362();duimpM362(f);apertaM362(f,f.document.getElementById('product-edit-cancel'));await ticks(20);assert.equal(f.aberto(),true);assert.match(f.notice(),erro);
+  apertaM362(f,f.document.getElementById('product-edit-cancel'));await ticks(20);assert.equal(f.aberto(),false);
+});
+
+test('M-362: outside DaVinci the second click of a double click on Fechar, which lands on Voltar, does not reopen the product; a later Voltar does',async()=>{
+  const e=await abreM362(),d=e.document,clica=(id,detail)=>d.getElementById(id).dispatchEvent(new e.w.MouseEvent('click',{bubbles:true,cancelable:true,detail}));
+  clica('product-edit-cancel',1);await ticks(20);assert.equal(e.aberto(),false);
+  clica('back',2);await new Promise(r=>setTimeout(r,40));assert.equal(e.aberto(),false);
+  clica('back',1);await new Promise(r=>setTimeout(r,40));assert.equal(e.aberto(),true);
 });
 
 // M-124…M-126 (28/11/2026): no cadastro, cada medida com as caixas Real e Anúncio; os 14 campos
@@ -2180,7 +2536,7 @@ test('M-124: b001 — each measure keeps its label, gets the "Real | Anúncio" s
   assert.equal(e.anuncio('comprimento').value,'100,00');assert.equal(e.real('comprimento').value,'20');
   assert.match(e.notice(),/Comprimento anúncio \(cm\) de b001: 100,00\./);
   // Nada vai ao ERP (product.update) e o cadastro não fica "sujo".
-  assert.deepEqual(e.requests,[]);assert.notEqual(d.querySelector('#product-edit-form').dataset.dirty,'true');
+  assert.deepEqual(e.requests,[]);assert.equal(mudouM362(e),false);
   // O mesmo número de outro jeito não grava de novo; em branco apaga.
   e.change(e.anuncio('comprimento'),' 100 ');await ticks();
   assert.equal(e.puts().length,1);assert.equal(e.anuncio('comprimento').value,'100,00');
@@ -2207,10 +2563,9 @@ test('M-124: b001 — each measure keeps its label, gets the "Real | Anúncio" s
 test('M-124: Salvar produto sends only the Real (as today) and never the Anúncio; who is not admin sees the Anúncio locked; without the DaVinci it stays locked and empty; a kit has its own',async()=>{
   const e=await cadastroM124(b001(),{rules:regrasB001({comprimento_anuncio_cm:100,peso_anuncio_kg:0.5}),midias:midiasM126('b001','b001')});
   assert.equal(e.anuncio('comprimento').value,'100,00');assert.equal(e.anuncio('peso').value,'0,50');assert.equal(e.anuncio('largura').value,'');
-  // A Real continua editável fora do modo Consulta e vai pelo "Salvar produto", como hoje.
-  const form=e.document.querySelector('#product-edit-form');
+  // A Real continua editável fora do modo Consulta e vai pelo Fechar.
   e.real('comprimento').value='21';
-  form.dispatchEvent(new e.w.Event('submit',{bubbles:true,cancelable:true}));await ticks();
+  fecharCadastro(e.document);await ticks();
   assert.deepEqual(e.requests.map(r=>r.kind),['product.update']);
   const data=e.requests[0].payload.data;
   assert.equal(data.length_cm,'21');assert.equal(data.width_cm,'15.000');assert.equal(data.gross_weight_kg,'0.500');
@@ -2347,8 +2702,7 @@ test('M-125: the mark follows the value at once (fill → gone, empty → back),
   e.type(e.caixa('duimp_padrao'),'');assert.equal(e.marca('duimp_padrao'),'vazio');
   // Salvar produto com obrigatórios vazios: vai como hoje, sem trava e sem preencher nada.
   e.type(e.real('comprimento'),'');
-  const form=e.document.querySelector('#product-edit-form');
-  form.dispatchEvent(new e.w.Event('submit',{bubbles:true,cancelable:true}));await ticks();
+  fecharCadastro(e.document,{mexe:true});await ticks();
   assert.deepEqual(e.requests.map(r=>r.kind),['product.update']);
   const data=e.requests[0].payload.data;
   // O Custo voltou ao que era (1.000,00): não vai, como hoje; as medidas apagadas vão vazias.
@@ -2550,11 +2904,11 @@ test('M-142/M-211: z2813.mala (no line) with a certificate without number — Mo
   await e.change(e.modelo(),'');
   assert.deepEqual(e.puts().at(-1).body,{modelo:null});assert.equal(e.modelo().value,'');assert.equal(e.modelo().getAttribute('data-p2-obrigatorio'),'vazio');
   assert.equal(e.notice(),'Modelo digitado de z2813 apagado.');
-  assert.deepEqual(e.requests,[],'nada vai ao ERP');assert.notEqual(d.querySelector('#product-edit-form').dataset.dirty,'true','o Modelo grava à parte: o cadastro não fica "sujo"');
+  assert.deepEqual(e.requests,[],'nada vai ao ERP');assert.equal(mudouM362(e),false,'o Modelo grava à parte: o cadastro não fica "sujo"');
   // Fora do modo Consulta: o "Salvar produto" não leva o Modelo (nem o model da Tabela de Preços).
   const f=await certEditor(z2813(),{rules:regrasZ2813(),ligacoes:{z2813:'F-A17'}});
   await f.change(f.modelo(),'M3-24');
-  f.document.querySelector('#product-edit-form').dispatchEvent(new f.w.Event('submit',{bubbles:true,cancelable:true}));await ticks();
+  fecharCadastro(f.document,{mexe:true});await ticks();
   assert.deepEqual(f.requests.map(r=>r.kind),['product.update']);
   for(const k of ['modelo','model','certificado','certificado_id','certificate'])assert.equal(k in f.requests[0].payload.data,false,k);
 });
@@ -2620,7 +2974,7 @@ test('M-142/M-211: the Certificado menu lists every certification A–Z, one per
   assert.deepEqual(e.valores(),['M3-24','Anatel','','']);assert.equal(e.modelo().disabled,false);
   // Lido de novo a cada abertura; nada passou pelo ERP nem deixou o cadastro "sujo".
   await e.abrir('certificado');assert.equal(e.calls.filter(c=>c.path.endsWith('/certificacoes')).length,5);
-  assert.deepEqual(e.requests,[]);assert.notEqual(e.document.querySelector('#product-edit-form').dataset.dirty,'true');
+  assert.deepEqual(e.requests,[]);assert.equal(mudouM362(e),false);
 });
 
 test('M-142: a certificate stored on the line opens checked and unchecking it leaves no certificate; a kit is locked ("herdado do dg019; mude no produto"); who is not admin sees it locked; a refusal puts it back; without the DaVinci the ERP copy shows, locked',async()=>{
@@ -2726,7 +3080,7 @@ test('M-211: row 1 is Nome (3 columns) | Composição | Produto modelo | Cor | F
   assert.deepEqual([k.cell('modelo').querySelector('label').firstChild.textContent,km.value,km.disabled,km.getAttribute('data-p2-obrigatorio')],['Modelo do certificado *','USM001',true,'ok']);
   // Nada disso lê os cadastros antes de abrir o menu nem vai no "Salvar produto".
   assert.equal(k.mine('/api/produto-cadastros/composicoes').length+k.mine('/api/produto-cadastros/modelos').length,0);
-  k.document.querySelector('#product-edit-form').dispatchEvent(new k.w.Event('submit',{bubbles:true,cancelable:true}));await ticks();
+  fecharCadastro(k.document,{mexe:true});await ticks();
   assert.deepEqual(k.requests.map(r=>r.kind),['product.update']);
   for(const key of ['composicao','composicao_id','produto_modelo','produto_modelo_id','modelo'])assert.equal(key in k.requests[0].payload.data,false,key);
 });
@@ -2762,7 +3116,7 @@ test('M-211: the Composição menu lists only the centro\'s compositions A–Z w
   assert.deepEqual(e.calls.filter(c=>c.method==='PUT').at(-1).body,{composicao_id:null});
   assert.equal(e.caixa('composicao').textContent,'Kit 1');assert.equal(e.notice(),'Composição de dg002+a001: Kit 1 (reconhecida pelo código).');
   // Nada passou pelo ERP nem deixou o cadastro "sujo"; lido de novo a cada abertura.
-  assert.deepEqual(e.requests,[]);assert.notEqual(e.document.querySelector('#product-edit-form').dataset.dirty,'true');
+  assert.deepEqual(e.requests,[]);assert.equal(mudouM362(e),false);
   assert.equal(m.lidas('composicao').length,3);
   // Kit 8, e não Kit 7, para dg002.pi+a003.pi+a019.pi+a020.pi (a estrutura inteira, nunca "termina com").
   const k8=await menusEditor(dg002kit({sku:'dg002.pi+a003.pi+a019.pi+a020.pi'}),{rules:regrasDg002({sku:'dg002.pi+a003.pi+a019.pi+a020.pi',sku_base:'dg002+a003+a019+a020'}),composicoes:kitsM208});
@@ -2951,11 +3305,11 @@ test('M-186: z2813.mala (no line) — the admin types the EAN, also in modo Cons
   assert.equal(e.notice(),'EAN digitado de z2813.mala apagado.');
   // Em branco de novo, sem nada digitado: nada grava.
   const antes=e.puts().length;await e.change(e.ean(),' ');assert.equal(e.puts().length,antes);assert.equal(e.ean().value,'');
-  assert.deepEqual(e.requests,[],'nada vai ao ERP');assert.notEqual(d.querySelector('#product-edit-form').dataset.dirty,'true','o EAN grava à parte: o cadastro não fica "sujo"');
+  assert.deepEqual(e.requests,[],'nada vai ao ERP');assert.equal(mudouM362(e),false,'o EAN grava à parte: o cadastro não fica "sujo"');
   // Fora do modo Consulta: o "Salvar produto" não leva o EAN; o GTIN (o da nota) continua o de sempre.
   const f=await eanEditor(z2813(),{rules:regrasZ2813({sku_base:'z2813.mala'})});
   await f.change(f.ean(),EAN_B026);
-  f.document.querySelector('#product-edit-form').dispatchEvent(new f.w.Event('submit',{bubbles:true,cancelable:true}));await ticks();
+  fecharCadastro(f.document,{mexe:true});await ticks();
   assert.deepEqual(f.requests.map(r=>r.kind),['product.update']);
   const salvo=f.requests[0].payload.data;
   for(const k of ['ean','ean_efetivo','price_table'])assert.equal(k in salvo,false,k);
@@ -3214,11 +3568,11 @@ test('M-251: b001.8 — "Produto modelo fabricante" between Produto modelo and C
   assert.deepEqual([e.caixa().value,e.caixa().placeholder],['','DT-LG014']);
   assert.equal(e.notice(),'Produto modelo fabricante de b001.8 apagado.');
   // Grava à parte: o cadastro não fica "sujo" e nada vai ao ERP.
-  assert.notEqual(d.querySelector('#product-edit-form').dataset.dirty,'true');assert.deepEqual(e.requests,[]);
+  assert.equal(mudouM362(e),false);assert.deepEqual(e.requests,[]);
   // Fora do modo Consulta: o "Salvar produto" não leva o campo.
   const f=await fabricanteEditor(b0018(),{regras:fabricanteRegras()});
   await f.change(f.caixa(),'DT-LG014 B');
-  f.document.querySelector('#product-edit-form').dispatchEvent(new f.w.Event('submit',{bubbles:true,cancelable:true}));await ticks();
+  fecharCadastro(f.document,{mexe:true});await ticks();
   assert.deepEqual(f.requests.map(r=>r.kind),['product.update']);
   for(const k of ['produto_modelo_fabricante','china','model'])assert.equal(k in f.requests[0].payload.data,false,k);
   assert.equal(f.puts().length,1);
@@ -3292,7 +3646,8 @@ test('M-251: a late answer of another product does not touch the open one; the v
   let solta;e.srv.segurar=new Promise(r=>{solta=r;});
   e.caixa().value='C3 16.128';e.caixa().dispatchEvent(new e.w.Event('change',{bubbles:true}));await ticks();
   assert.equal(e.caixa().getAttribute('aria-busy'),'true');
-  await e.abre('b001.8');
+  // M-362: o Fechar espera a gravação; pelo link, o outro abre na hora.
+  e.dom.window.__erp("openProductBySku('b001.8')");await ticks();
   assert.deepEqual([e.caixa().value,e.caixa().placeholder,e.caixa().disabled,e.caixa().hasAttribute('aria-busy')],['','DT-LG014',false,false]);
   solta();await ticks();
   assert.deepEqual([e.caixa().value,e.caixa().placeholder,e.caixa().disabled],['','DT-LG014',false]);
@@ -3439,13 +3794,13 @@ test('M-276: dg053.ci — NCM between Condição de venda and DUIMP padrão, typ
   assert.deepEqual(e.puts().at(-1)[1],{ncm:'95030080'});assert.equal(e.banco.dg053,'95030080');
   assert.equal(e.caixa().value,'9503.00.80');assert.equal(e.notice(),'NCM de dg053: 9503.00.80.');
   // Grava à parte: o cadastro não fica "sujo" e nada vai ao ERP (nem o cadastro fiscal).
-  assert.notEqual(d.querySelector('#product-edit-form').dataset.dirty,'true');assert.deepEqual(e.requests,[]);
+  assert.equal(mudouM362(e),false);assert.deepEqual(e.requests,[]);
   // Fora do modo Consulta: o "Salvar produto" não leva o NCM nem o cadastro fiscal.
   const f=await ncmEditor(dg053ci(),{regras:ncmRegras()});
   await f.change(f.caixa(),'8517.13.00');
-  assert.notEqual(f.document.querySelector('#product-edit-form').dataset.dirty,'true');
+  assert.equal(mudouM362(f),false);
   assert.equal(f.document.querySelector('#product-edit-form [name=tax_ncm]'),null);
-  f.document.querySelector('#product-edit-form').dispatchEvent(new f.w.Event('submit',{bubbles:true,cancelable:true}));await ticks();
+  fecharCadastro(f.document,{mexe:true});await ticks();
   assert.deepEqual(f.requests.map(r=>r.kind),['product.update']);
   for(const k of ['ncm','tax','tax_ncm'])assert.equal(k in f.requests[0].payload.data,false,k);
   assert.deepEqual(f.puts(),[['/api/produto-regras/dg053.ci?categoria=Celular',{ncm:'85171300'}]]);
@@ -3525,7 +3880,8 @@ test('M-276: a late answer of another product does not touch the open one; the N
   let solta;e.srv.segurar=new Promise(r=>{solta=r;});
   e.caixa().value='8517.13.00';e.caixa().dispatchEvent(new e.w.Event('change',{bubbles:true}));await ticks();
   assert.equal(e.caixa().getAttribute('aria-busy'),'true');
-  await e.abre('dg115.sp+a003.sp+a004.sp');
+  // M-362: o Fechar espera a gravação; pelo link, o outro abre na hora.
+  e.dom.window.__erp("openProductBySku('dg115.sp+a003.sp+a004.sp')");await ticks();
   const kitVazio=['','',false,false];
   const estado=()=>[e.caixa().value,e.caixa().placeholder,e.caixa().disabled,e.caixa().hasAttribute('aria-busy')];
   assert.deepEqual(estado(),kitVazio);
@@ -3630,8 +3986,7 @@ test('product editing sends metadata with the current version and preserves GTIN
   d.querySelector('[data-edit-product]').click();
   const form=d.querySelector('#product-edit-form');
   form.querySelector('[name=name]').value='Aparelho novo';
-  form.dispatchEvent(new dom.window.Event('submit',{bubbles:true,cancelable:true}));
-  await new Promise(r=>setImmediate(r));
+  fecharCadastro(d);await ticks();
   assert.deepEqual(requests.map(r=>r.kind),['product.update']);
   assert.equal(requests[0].payload.version,7);
   assert.equal(requests[0].payload.data.gtin,'012345678905');
@@ -4021,13 +4376,13 @@ test('product tabs preserve unsaved metadata and submit changed recipe with its 
  const f=d.querySelector('#product-edit-form');f.querySelector('[name=name]').value='Nome ainda digitado';
  f.querySelector('[data-product-edit-tab=structure]').click();assert.equal(f.querySelector('[name=name]').value,'Nome ainda digitado');assert.equal(requests.length,0);
  const q=f.querySelector('[data-p2-estrutura-linha] [name=quantity]');q.value='2';q.dispatchEvent(new dom.window.Event('input',{bubbles:true}));
- f.dispatchEvent(new dom.window.Event('submit',{bubbles:true,cancelable:true}));await new Promise(r=>setImmediate(r));
+ fecharCadastro(d);await ticks();
  // M-111: o motivo (que o servidor exige) é pedido numa janela ao salvar; Cancelar não grava.
  const motivo=()=>d.getElementById('p2-estrutura-motivo');
  assert.ok(motivo());assert.equal(requests.length,0);
  motivo().querySelector('[data-p2-motivo="nao"]').click();await new Promise(r=>setImmediate(r));
- assert.equal(motivo(),null);assert.equal(requests.length,0);
- f.dispatchEvent(new dom.window.Event('submit',{bubbles:true,cancelable:true}));await new Promise(r=>setImmediate(r));
+ assert.equal(motivo(),null);assert.equal(requests.length,0);assert.equal(f.isConnected,true,'M-362: cancelou, fica');await ticks();
+ fecharCadastro(d);await ticks();
  motivo().querySelector('[data-p2-motivo="sim"]').click();await new Promise(r=>setImmediate(r));
  assert.match(motivo().querySelector('[role=alert]').textContent,/Informe o motivo/);assert.equal(requests.length,0);
  motivo().querySelector('[name=p2_estrutura_motivo]').value='  Duas peças por kit ';motivo().querySelector('[data-p2-motivo="sim"]').click();
@@ -4039,7 +4394,7 @@ test('product tabs preserve unsaved metadata and submit changed recipe with its 
 });
 
 // M-111 (27/11/2026): a aba Estrutura só aparece no produto composto. A receita física guardada de um
-// produto simples continua guardada: o "Salvar produto" não manda estrutura nenhuma.
+// produto simples continua guardada: o Fechar não manda estrutura nenhuma.
 test('a simple product with a physical recipe has no Estrutura tab and saving keeps the recipe untouched',async()=>{
  const part={sku:'part',name:'Peça',kind:'simple',price:'1',cost_price:'0',balances:[],components:[],details:{version:0,status:'active'}};
  const physical={...part,sku:'assembly',name:'Montado',structure:{version:2,mode:'physical',components:[{sku:'part',quantity:'1'}],expanded:[{sku:'part',quantity:'1'}]}};
@@ -4047,7 +4402,7 @@ test('a simple product with a physical recipe has no Estrutura tab and saving ke
  dom.window.HTMLElement.prototype.scrollIntoView=()=>{};d.querySelector('nav [data-page=products]').click();d.querySelector('[data-edit-product="assembly"]').click();
  const f=d.querySelector('#product-edit-form');
  assert.equal(f.querySelector('[data-product-edit-tab=structure]'),null);assert.equal(f.querySelector('[data-product-section=structure]'),null);
- f.dispatchEvent(new dom.window.Event('submit',{bubbles:true,cancelable:true}));await new Promise(r=>setImmediate(r));
+ fecharCadastro(d,{mexe:true});await ticks();
  assert.equal(requests[0].kind,'product.update');assert.equal('structure' in requests[0].payload,false);assert.equal(d.getElementById('p2-estrutura-motivo'),null);
 });
 
@@ -4193,11 +4548,14 @@ test('stock allocation opens read-only, keeps quantities commercial and submits 
 
 
 
-test('opening product details replaces the list and cancel restores the current search without a write',async()=>{
+test('opening product details replaces the list; Fechar saves the change (M-362), restores the current search and says "Alterações salvas."; without a change it only closes',async()=>{
  const {dom,document:d,requests}=await setup();dom.window.HTMLElement.prototype.scrollIntoView=()=>{};
  d.querySelector('nav [data-page=products]').click();d.querySelector('#catalog-search [name=query]').value='aparelho';d.querySelector('#catalog-search').dispatchEvent(new dom.window.Event('submit',{bubbles:true,cancelable:true}));
  d.querySelector('[data-edit-product]').click();assert.ok(d.querySelector('#product-edit-form'));assert.equal(d.querySelector('.product-list'),null);assert.equal(d.querySelector('#product-form'),null);assert.equal(d.querySelector('#action-rail [data-open-form]'),null);
- d.querySelector('[name=name]').value='Mudança sem salvar';d.querySelector('#product-edit-cancel').click();assert.ok(d.querySelector('.product-list'));assert.equal(d.querySelector('#catalog-search [name=query]').value,'aparelho');assert.equal(requests.length,0);
+ fecharCadastro(d);assert.ok(d.querySelector('.product-list'));assert.equal(requests.length,0);assert.equal(avisoM362(d),'');
+ d.querySelector('[data-edit-product]').click();d.querySelector('[name=name]').value='Nome novo';fecharCadastro(d);await ticks();
+ assert.ok(d.querySelector('.product-list'));assert.equal(d.querySelector('#catalog-search [name=query]').value,'aparelho');
+ assert.deepEqual(requests.map(r=>[r.kind,r.payload.data.name]),[['product.update','Nome novo']]);assert.equal(avisoM362(d),'Alterações salvas.');assert.equal(d.getElementById('notice').hidden,true);
 });
 
 // M-110 (27/11/2026): saíram da aba Características as dobras Código DUN, Listas de preço, Descrição
@@ -4212,7 +4570,7 @@ test('M-110: Características keeps only MARKETING; DUN, price lists, complement
  assert.doesNotMatch(form.textContent,/Código DUN|Listas de preço|Descrição complementar|Link Externo|Vídeo|Observações|Histórico do cadastro|Pedidos registrados preservam|Peso anterior/);
  // Fica a Descrição curta, igual a hoje (o editor limpa o que não é texto).
  assert.equal(d.querySelector('[data-rich-editor=short_description_html] [data-rich-body] img'),null);
- form.dispatchEvent(new dom.window.Event('submit',{bubbles:true,cancelable:true}));await new Promise(r=>setImmediate(r));
+ fecharCadastro(d,{mexe:true});await ticks();
  const sent=requests[0];assert.equal(sent.kind,'product.update');const data=sent.payload.data;
  for(const k of ['dun','tags','notes','external_link','video_url','complementary_html','description','stock_min','stock_max','crossdocking','location'])assert.equal(k in data,false,k);
  assert.equal(data.short_description_html,'<p>Curta </p>');
@@ -4227,9 +4585,10 @@ test('source mode of the short description cannot inject script through the edit
  d.querySelector('nav [data-page=products]').click();d.querySelector('[data-edit-product]').click();
  const editor=d.querySelector('[data-rich-editor=short_description_html]');editor.querySelector('[data-rich-action=source]').click();
  editor.querySelector('[data-rich-source]').value='<p style="text-align: center; position: fixed" onclick="x()">Oi<script>alert(1)</script></p><a href="javascript:alert(1)">Link</a>';
+ editor.querySelector('[data-rich-source]').dispatchEvent(new dom.window.Event('input',{bubbles:true}));
  editor.querySelector('[data-rich-action=source]').click();
  const body=editor.querySelector('[data-rich-body]');assert.equal(body.querySelector('script'),null);assert.equal(body.querySelector('a'),null);assert.equal(body.querySelector('p').getAttribute('style'),'text-align: center');assert.equal(body.querySelector('p').getAttribute('onclick'),null);assert.match(editor.querySelector('[data-rich-count]').textContent,/^6 caracteres/);
- d.querySelector('#product-edit-form').dispatchEvent(new dom.window.Event('submit',{bubbles:true,cancelable:true}));await new Promise(r=>setImmediate(r));
+ fecharCadastro(d);await ticks();
  assert.equal(requests[0].payload.data.short_description_html,'<p style="text-align: center">Oi</p>Link');
 });
 
@@ -9330,9 +9689,8 @@ test('service forms show only Envio and Especificações and keep values, and de
  d.querySelector('#product-edit-cancel').click();
  d.querySelector('[data-edit-product="a.ativo"]').click();
  assert.equal(d.querySelector('[name=product_type]'),null);
- d.querySelector('#product-edit-form').dispatchEvent(new dom.window.Event('submit',{bubbles:true,cancelable:true}));await new Promise(r=>setImmediate(r));
+ fecharCadastro(d,{mexe:true});await ticks();
  assert.equal('type' in requests[0].payload,false);assert.equal(requests[0].payload.data.brand,'Sorriso');
- d.querySelector('#product-edit-cancel')?.click();
  // M-30: "Excluídos" saiu da Situação; o excluído nunca aparece na lista.
  assert.equal(d.querySelector('[data-product-select="e.del"]'),null);assert.equal(d.querySelector('[data-product-restore]'),null);
 });
@@ -9806,13 +10164,11 @@ test('consulta with the product register released: the strip says so, the editor
   d.querySelector('nav [data-page=products]').click();d.querySelector('[data-edit-product="z0400"]').click();
   const form=d.querySelector('#product-edit-form');
   assert.ok(!form.classList.contains('read-only'));
-  assert.equal(d.querySelector('header #product-edit-cancel'),null);
-  const strip=form.querySelector('.form-footer');
-  assert.deepEqual([...strip.querySelectorAll('button')].map(b=>b.textContent),['Fechar','Salvar produto']);
+  assert.equal(form.querySelector('.form-footer'),null);assert.equal(d.querySelector('header #product-edit-cancel').textContent,'Fechar');
   // O código continua sendo trocado no Bling até a troca.
   assert.equal(form.querySelector('#product-rename-open'),null);
   form.querySelector('[name=name]').value='Nome daqui';
-  strip.querySelector('button:not([type=button])').click();await ticks();
+  fecharCadastro(d);await ticks();
   assert.deepEqual(requests.map(r=>r.kind),['product.update']);
   assert.equal(requests[0].payload.data.name,'Nome daqui');
   assert.doesNotMatch(d.getElementById('notice').textContent,/consulta/i);
@@ -10079,24 +10435,23 @@ test('saving the same product twice in a row sends the new version: the kept who
   };
   dom.window.HTMLElement.prototype.scrollIntoView=()=>{};
   const wait=async()=>{for(let i=0;i<12;i++)await new Promise(r=>setImmediate(r));};
-  const save=async()=>{d.querySelector('#product-edit-form').dispatchEvent(new dom.window.Event('submit',{bubbles:true,cancelable:true}));await wait();};
-  d.querySelector('nav [data-page=products]').click();d.querySelector('[data-edit-product]').click();await wait();
+  const save=async()=>{fecharCadastro(d);await wait();},open=async()=>{d.querySelector('[data-edit-product]').click();await wait();d.querySelector('#product-edit-form [name=name]').value='Outro nome';};
+  d.querySelector('nav [data-page=products]').click();await open();
   await save();
-  assert.doesNotMatch(d.getElementById('notice').textContent,/O produto mudou/);
-  await save();
+  assert.equal(avisoM362(d),'Alterações salvas.');
+  await open();await save();
   assert.deepEqual(sent,[['product.update',0],['product.update',1]]);
-  // Depois de cada comando o produto inteiro é relido, já com a versão nova.
-  assert.deepEqual(asked,[0,1,2]);
-  assert.doesNotMatch(d.getElementById('notice').textContent,/O produto mudou/);
-  // Outra pessoa salvou no meio: o salvamento é recusado, a tela relê na hora o produto de agora e o
-  // salvamento seguinte já vale.
+  // Depois de cada comando o produto inteiro é relido ao abrir, já com a versão nova.
+  await open();assert.deepEqual(asked,[0,1,2]);
+  // Outra pessoa salvou no meio: o salvamento é recusado, a tela relê na hora o produto de agora (M-362: o
+  // digitado fica) e o salvamento seguinte já vale.
   server=5;await save();
-  assert.match(d.getElementById('notice').textContent,/O produto mudou/);
-  assert.deepEqual(asked,[0,1,2,5]);
+  assert.equal(avisoM362(d),'O produto mudou. Confira e clique em Fechar de novo. Nada foi salvo.');
+  assert.deepEqual(asked,[0,1,2,5]);assert.equal(d.querySelector('#product-edit-form [name=name]').value,'Outro nome');
   await save();
   assert.deepEqual(sent.slice(2),[['product.update',2],['product.update',5]]);
   assert.equal(server,6);
-  assert.doesNotMatch(d.getElementById('notice').textContent,/O produto mudou/);
+  assert.equal(avisoM362(d),'Alterações salvas.');
   dom.window.close();
 });
 

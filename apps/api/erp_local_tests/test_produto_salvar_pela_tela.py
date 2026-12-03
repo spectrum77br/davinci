@@ -196,12 +196,22 @@ def _igual_menos(before, after, mudou, fora=None):
         assert after["details"][key] == expected, key
 
 
-def test_salvar_sem_mexer_devolve_o_produto_inteiro_como_veio(tmp_path, monkeypatch):
+def test_fechar_sem_mexer_nao_manda_nada(tmp_path):
+    # M-362 (03/12/2026): quem salva é o Fechar, e só com mudança.
+    with client(tmp_path) as c:
+        run(c.app.state.erp, "demo.seed", {})
+        state, full = (
+            c.get("/api/erp-local/" + p).json() for p in ("state", f"products/{SKU}/full")
+        )
+        assert _tela(state, full, ()) == {"commands": [], "notice": ""}
+
+
+def test_salvar_so_o_nome_devolve_o_resto_do_produto_como_veio(tmp_path, monkeypatch):
     with client(tmp_path) as c:
         erp = c.app.state.erp
         run(erp, "demo.seed", {})
         _preencher(erp, monkeypatch)
-        before, payload, after = _salvar_pela_tela(c)
+        before, payload, after = _salvar_pela_tela(c, [["[name=name]", "Outro nome"]])
         # Fiscal, fornecedores, imagens, tipo e o preço de venda nem são enviados; nem o custo
         # (ninguém mexeu) e o que saiu da tela (M-109/M-110).
         assert set(payload) == {"sku", "version", "data"}
@@ -217,7 +227,7 @@ def test_salvar_sem_mexer_devolve_o_produto_inteiro_como_veio(tmp_path, monkeypa
         assert before["details"]["notes"] == "Nota" and before["details"]["tags"] == ["Azul", "Mala"]
         assert before["details"]["stock_min"] and before["details"]["location"] == "A1-03"
         assert before["cost_price"] == "80.0000"
-        _igual_menos(before, after, {})
+        _igual_menos(before, after, {}, {"name": "Outro nome"})
 
 
 def test_salvar_com_mudanca_na_tela_muda_so_o_que_foi_mexido(tmp_path, monkeypatch):

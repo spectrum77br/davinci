@@ -137,7 +137,7 @@ const AJUDA_CADASTRO = {
         'Preencha as medidas de Anúncio.',
         'Escolha Cor, Categoria e Condição.',
         'Envie as fotos, a embalagem e as fotos das medidas.',
-        'Clique em Fechar para voltar à lista.',
+        'Clique em Fechar para salvar e voltar à lista.',
       ],
     },
     {

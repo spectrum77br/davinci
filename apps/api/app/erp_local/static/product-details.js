@@ -273,7 +273,7 @@ function productEanInput(product){
 // malas têm; sem ele, em branco): é só sugestão — sair sem digitar não grava; o digitado vale por cima,
 // mesmo igual a ela. Grava ao sair da caixa ou com Enter (saveProductFabricante). Digitável no modo
 // Consulta (classe p2-regra), sem name (fora do "Salvar produto") e sem deixar o cadastro "sujo"
-// (productSavesApart). Trava (fundo cinza) como o Produto modelo: quem não é administrador ("Só o
+// (productChanges não os lê). Trava (fundo cinza) como o Produto modelo: quem não é administrador ("Só o
 // administrador altera."), carregando ou sem ler do DaVinci; NÃO depende do centro de custo. DaVinci de
 // antes (GET sem a chave): travada, sem erro. A dica também no rótulo (a caixa travada não recebe o mouse
 // no modo Consulta).
@@ -383,7 +383,7 @@ function saveProductEan(input){
  const d=kept.data,efetivo=String(d.ean_efetivo??''),typed=input.value.trim();
  if(typed===efetivo){input.value=efetivo;return;}
  const limpo=p2EanLimpo(typed);
- if(limpo.erro){input.value=efetivo;message(limpo.erro,true);return;}
+ if(limpo.erro){input.value=efetivo;productAutoFails++;message(limpo.erro,true);return;}
  if(limpo.ean===efetivo){input.value=efetivo;return;}
  // Em branco sem nada digitado guardado: não há o que apagar (continua o da linha, se houver).
  if(limpo.ean===null&&(d.ean??null)===null){input.value=efetivo;if(efetivo)message(`EAN de ${d.sku_base}: nada digitado; vale o da linha da Tabela de Preços (${efetivo}).`);return;}
@@ -684,7 +684,7 @@ function refreshProductRulesCells(){
 // DaVinci, como a DUIMP padrão (GET/PUT /api/produto-regras, chave ncm: os 8 algarismos ou null), pelo
 // código sem a tag (dg053.ci = dg053.sp); o kit tem o seu (não herda das peças). Caixa de texto igual às
 // vizinhas, digitável também no modo Consulta (classe p2-regra), sem name (fora do "Salvar produto") e sem
-// deixar o cadastro "sujo" (productSavesApart). Mostra 8517.13.00. Vazia: em cinza (placeholder) o NCM do
+// deixar o cadastro "sujo" (productChanges não o lê). Mostra 8517.13.00. Vazia: em cinza (placeholder) o NCM do
 // cadastro fiscal que a tela já carrega (tax.data.ncm, com 8 números), no mesmo formato; sem ele, em branco.
 // O cinza só informa: sair sem digitar não grava; digitar igual a ele grava. Grava ao sair da caixa ou com
 // Enter (PUT só com ncm, só quando mudou: pontos não contam); Esc desfaz; em branco manda null (o cinza
@@ -731,7 +731,7 @@ function saveProductNcm(input){
  const sku=editingProduct,kept=productRulesData[sku];
  if(kept?.state!=='ok'||!kept.data.pode_editar||!Object.hasOwn(kept.data,'ncm')||productNcmSaving.has(sku))return;
  const d=kept.data,guardado=d.ncm===null||d.ncm===undefined?null:p2NcmDigitos(d.ncm),antes=p2NcmTexto(guardado??''),limpo=p2NcmLimpo(input.value);
- if(limpo.erro){input.value=antes;message(limpo.erro,true);return;}
+ if(limpo.erro){input.value=antes;productAutoFails++;message(limpo.erro,true);return;}
  if(limpo.ncm===guardado){input.value=antes;return;}
  productNcmSaving.add(sku);input.setAttribute('aria-busy','true');
  rulesRequest('PUT',rulesUrl(sku),{ncm:limpo.ncm})
@@ -745,7 +745,16 @@ document.addEventListener('keydown',e=>{
  if(e.key==='Enter'){e.preventDefault();input.blur();}
  if(e.key==='Escape'){const d=productRulesData[editingProduct]?.data;if(d&&!productNcmSaving.has(editingProduct))input.value=p2NcmTexto(d.ncm===null||d.ncm===undefined?'':p2NcmDigitos(d.ncm));input.blur();}
 });
-async function rulesRequest(method,url,body){
+// M-362 (03/12/2026): o Fechar espera as gravações do campo que grava sozinho e, se alguma falhou, fica (productClose).
+const productAutoPending=new Set();
+let productAutoFails=0;
+function productAuto(sent){
+ productAutoPending.add(sent);
+ sent.catch(()=>{productAutoFails++;}).finally(()=>productAutoPending.delete(sent));
+ return sent;
+}
+function rulesRequest(method,url,body){const sent=rulesSend(method,url,body);return method==='GET'?sent:productAuto(sent);}
+async function rulesSend(method,url,body){
  const r=await fetch(url,{method,credentials:'same-origin',headers:{'Content-Type':'application/json',Accept:'application/json'},body:body===undefined?undefined:JSON.stringify(body)});
  const data=r.status===204?null:await r.json().catch(()=>null);
  if(!r.ok)throw new Error(p2RefusalText(data)||(r.status===403?'Só o administrador altera este campo.':'Não consegui gravar no DaVinci agora. Tente de novo.'));
@@ -768,7 +777,7 @@ function saveProductRule(input){
  const campo=input.dataset.p2Regra,typed=input.value.trim(),d=kept.data;
  if(campo!=='duimp_padrao')return;
  if(typed===(d.duimp_padrao||''))return;
- if(typed.includes('|')){message('A DUIMP padrão não pode ter "|" (ele separa as linhas da etiqueta).',true);input.value=d.duimp_padrao||'';return;}
+ if(typed.includes('|')){productAutoFails++;message('A DUIMP padrão não pode ter "|" (ele separa as linhas da etiqueta).',true);input.value=d.duimp_padrao||'';return;}
  const value=typed||null;
  input.setAttribute('aria-busy','true');
  rulesRequest('PUT',rulesUrl(sku),{duimp_padrao:value})
@@ -1123,7 +1132,8 @@ async function p2Get(url){
  if(!r.ok)throw new Error(p2RefusalText(data)||(r.status===403?'Sem permissão para ler esta lista.':'Não consegui ler as opções agora. Tente de novo.'));
  return data;
 }
-async function p2Send(method,url,body){
+function p2Send(method,url,body){return productAuto(p2SendNow(method,url,body));}
+async function p2SendNow(method,url,body){
  let r;try{r=await fetch(url,{method,credentials:'same-origin',headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify(body)});}catch(_){throw new Error('Sem resposta do DaVinci. Confira a Tabela de Preços antes de tentar de novo.');}
  const data=await r.json().catch(()=>null);
  if(!r.ok)throw new Error(p2RefusalText(data)||(r.status===403?'Só o administrador altera este campo.':'O DaVinci não aceitou agora. Tente de novo.'));
@@ -1219,7 +1229,7 @@ async function p2Open(campo){
 // Consulta só trava o cadastro se o servidor não disser que aceita product.update
 // (state.consulta.commands, consulta.py PRODUCT_COMMANDS). Trocar o código continua esperando a troca.
 const p2Travado=()=>!!state.consulta?.active&&!(state.consulta.commands||[]).includes('product.update');
-const p2Dirty=()=>!p2Travado()&&document.getElementById('product-edit-form')?.dataset.dirty==='true';
+const p2Dirty=()=>productChanges().length>0;
 function p2Busy(on){p2Menu.busy=on;refreshProductMenuCells();}
 async function p2ChooseCentro(sku,d,value){
  const escolhido=d.centro_custo_id||'',herdado=d.centro_custo_herdado?.id||'';
@@ -1235,11 +1245,11 @@ async function p2ChooseCentro(sku,d,value){
  refreshProductMenuCells();refreshProductRulesCells();
 }
 async function p2ChooseCategoria(sku,value){
- if(p2Dirty()){message('Salve ou cancele o produto antes de trocar a categoria.',true);return;}
  if(value.toLowerCase()===String(p2Menu.atual||'').toLowerCase()){p2Close();return;}
+ if(productUnsaved()&&!await productMayLeave(true))return;
  p2Busy(true);
  try{
-  const r=await erpPost('/api/erp-local/catalog/bulk-category',{skus:[sku],category:value});
+  const r=await productAuto(erpPost('/api/erp-local/catalog/bulk-category',{skus:[sku],category:value}));
   const pulou=(r.skipped||[])[0];p2Close(false);
   // As regras são relidas com o produto INTEIRO (a linha da Tabela de Preços e a categoria nova):
   // o /state traz o produto leve, sem a linha, e reler com ele mostraria "Produto sem linha" e o
@@ -1308,8 +1318,8 @@ function p2Confirm(title,text,okLabel){
 }
 // Tag de envio: prévia da M-46 → "código atual → código novo" → confirmação → troca.
 async function p2ChooseTag(sku,value){
- if(p2Dirty()){message('Salve ou cancele o produto antes de trocar a tag.',true);return;}
  if(value.toLowerCase()===String(p2Menu.atual||'').toLowerCase()){p2Close();return;}
+ if(productUnsaved()&&!await productMayLeave(true))return;
  p2Busy(true);
  let previa;
  try{previa=await davinciPost('/api/produtos/trocar-tag/previa',{skus:[sku],tag:value});}
@@ -1340,6 +1350,7 @@ async function p2ChooseTag(sku,value){
 // Depois da troca: avisa e reabre pelo código novo (o ERP pode levar até ~1 hora para tê-lo).
 async function p2Renamed(from,to){
  for(const cache of [fullProducts,productRulesData,productQuadrosData])delete cache[from];
+ productDraftTake();if(productDraft)productDraft.sku=to; // M-362: o digitado enquanto trocava vai para o código novo
  editingProduct=to;await refresh().catch(()=>{});
  if(editingProduct===to&&state.products.some(p=>p.sku===to)){message(`O código mudou: ${from} → ${to}. O cadastro foi aberto pelo código novo.`);return;}
  if(editingProduct===to){editingProduct='';render();}
@@ -1485,6 +1496,7 @@ function productDetailsForm(){
  if(!ensureFullProduct(editingProduct))return `<section class="panel"><p class="source-line">Abrindo ${esc(editingProduct)}…</p></section>`;
  const product=state.products.find(p=>p.sku===editingProduct);
  if(!product)return '';
+ productShown=product;
  const d=product.details||{},consulta=p2Travado(),kit=product.kind==='kit';
  // M-109: sem a aba Estoque. M-111: Estrutura só no produto composto.
  // M-358: Envio | Especificações (a antiga Características) | Estrutura, uma por vez. Abriria noutra: Envio.
@@ -1500,23 +1512,18 @@ function productDetailsForm(){
   custo:productCostCell(product,consulta),
   ...menus,
  };
- // M-110 (27/11/2026): sem a frase do rodapé ("Pedidos registrados preservam…"); fora do modo Consulta
- // o botão de salvar de baixo continua.
- // M-121 (28/11/2026): no modo Consulta a faixa do alto saiu inteira — sem a frase "Somente consulta…"
- // e sem o Fechar, que foi para o canto superior direito da página (applyBlingLayout, chrome.js); os
- // campos continuam travados (form.read-only). Fora do modo Consulta, Fechar e Salvar produto
- // continuam na faixa, dentro do formulário (M-297, 02/12/2026: o "Cancelar" virou "Fechar", só o nome).
- const top=consulta?'':'<div class="form-footer"><button type="button" class="secondary" id="product-edit-cancel">Fechar</button><button>Salvar produto</button></div>';
- return panel(`Produto · ${esc(product.sku)}`,'',`<form id="product-edit-form"${consulta?' class="read-only"':''}>${top}<div class="product-head">${productHead(cells)}</div><div class="reference-tabs" role="tablist" aria-label="Dados do produto">${tabs.map(([id,label])=>`<button type="button" role="tab" data-product-edit-tab="${id}" aria-selected="${productEditTab===id}" class="${productEditTab===id?'active':''}">${label}</button>`).join('')}</div>${tabs.map(([id,,body])=>`<section data-product-section="${id}" ${productEditTab===id?'':'hidden'}>${body()}</section>`).join('')}${consulta?'':'<div class="form-footer"><button>Salvar alterações do produto</button></div>'}</form>`);
+ // M-121/M-362: nenhum botão de salvar dentro do cadastro; o Fechar fica no canto superior direito da página
+ // (applyBlingLayout, chrome.js), salva e volta à lista (productClose). No modo Consulta os campos continuam
+ // travados (form.read-only) e ele só fecha.
+ return panel(`Produto · ${esc(product.sku)}`,'',`<form id="product-edit-form" data-sku="${esc(product.sku)}"${consulta?' class="read-only"':''}><div class="product-head">${productHead(cells)}</div><div class="reference-tabs" role="tablist" aria-label="Dados do produto">${tabs.map(([id,label])=>`<button type="button" role="tab" data-product-edit-tab="${id}" aria-selected="${productEditTab===id}" class="${productEditTab===id?'active':''}">${label}</button>`).join('')}</div>${tabs.map(([id,,body])=>`<section data-product-section="${id}" ${productEditTab===id?'':'hidden'}>${body()}</section>`).join('')}</form>`);
 }
 // Abre o cadastro de um produto (o clique no nome da lista e o "Abrir produto" de outra tela).
-function productEditOpen(sku){editingProduct=sku;productEditTab='shipping';for(const id in productMediaData)delete productMediaData[id];for(const k in productRulesData)delete productRulesData[k];for(const k in productQuadrosData)delete productQuadrosData[k];productAdSaving.clear();p2Close(false);render();document.getElementById('product-edit-form')?.scrollIntoView({behavior:'smooth'});}
+function productEditOpen(sku){editingProduct=sku;productEditTab='shipping';productUnconfirmed=null;productNoteDrop();for(const id in productMediaData)delete productMediaData[id];for(const k in productRulesData)delete productRulesData[k];for(const k in productQuadrosData)delete productQuadrosData[k];productAdSaving.clear();p2Close(false);render();document.getElementById('product-edit-form')?.scrollIntoView({behavior:'smooth'});}
 // M-304 (02/12/2026): "Abrir produto" (Pedidos › Situações, Painel de Faturamento). O endereço #products/CÓDIGO
 // (navigation.js) e a mensagem {tipo:'erp-abrir-produto', sku} da moldura do DaVinci (components/ErpTelas.vue)
 // abrem o cadastro na aba Produtos, depois de a lista carregar, sem diferenciar maiúscula. Sem o código exato,
-// o do mesmo código em outra tag (productOtherTag). Não achou: a lista, com o código na busca. O cadastro aberto
-// com mudança não salva fica (a mesma proteção da troca de categoria e de tag): nada é descartado. Nada é
-// gravado daqui.
+// o do mesmo código em outra tag (productOtherTag). Não achou: a lista, com o código na busca. Com mudança não
+// salva no cadastro aberto, pergunta antes (M-362, productMayLeave): nada é descartado sem a pessoa dizer.
 // O código sem a tag de envio, peça a peça (a regra do servidor, produto_regras.sku_base): dg1021.pi → dg1021.
 const skuBasePecas=sku=>String(sku??'').split('+').map(skuBase).join('+');
 // O código do pedido pode não estar no Estoque com a mesma tag: a regra da falta acha o produto pelo código sem
@@ -1537,7 +1544,10 @@ async function openProductBySku(sku){
  if(!state||erpNivel!=='completo')return;
  const list=state.products||[],alvo=sku.toLowerCase();
  const product=list.find(p=>p.sku===sku)||list.find(p=>String(p.sku).toLowerCase()===alvo)||productOtherTag(list,sku);
- if(editingProduct&&editingProduct!==product?.sku&&p2Dirty()){message('Salve ou feche o produto aberto antes de abrir outro.',true);return;}
+ if(editingProduct&&editingProduct!==product?.sku){
+  while(productSaving)await new Promise(r=>setTimeout(r,100));
+  const fails=productAutoFails;productBlur();if(productUnsaved()&&!await productMayLeave(false,fails))return;
+ }
  // O mesmo produto já aberto nesta aba: fica como está (com o que a pessoa digitou); de outra página, só volta a ele.
  const naTela=page==='products'&&productsView==='products'&&!!document.getElementById('product-edit-form');
  page='products';productsView='products';
@@ -1579,13 +1589,13 @@ document.addEventListener('click',e=>{
  const edit=e.target.closest('[data-edit-product]'),tab=e.target.closest('[data-product-edit-tab]');
  if(edit)productEditOpen(edit.dataset.editProduct);
  if(tab)productTabShow(tab.dataset.productEditTab);
- if(e.target.closest('#product-edit-cancel')){editingProduct='';p2Close(false);render();}
+ if(e.target.closest('#product-edit-cancel')){productCloseAt=e.timeStamp;productClose();}
  if(e.target.closest('#product-rename-open'))openProductRename();
  if(e.target.closest('[data-rename-cancel]'))document.getElementById('product-rename-dialog')?.remove();
  if(e.target.closest('[data-rename-confirm]')){
   const dialog=document.getElementById('product-rename-dialog'),to=dialog.querySelector('[name=product_rename_to]').value.trim(),from=editingProduct;
   if(!to){message('Informe o código novo.',true);return;}
-  dialog.remove();command('product.rename',{from,to}).then(done=>{if(done){editingProduct=to;render();}});
+  dialog.remove();command('product.rename',{from,to}).then(done=>{if(done){editingProduct=to;if(productDraft?.sku===from)productDraft.sku=to;render();}});
  }
 });
 function openProductRename(){
@@ -1617,34 +1627,254 @@ function productSavePayload(product,form){
  data.name=values.get('name');
  if(has('status'))data.status=values.get('status')?'active':'inactive';
  const cost=form.querySelector('[name=cost_price]');
- if(cost&&cost.value.trim()!==cost.defaultValue.trim()){
+ if(cost&&productNumberMoved(cost)){
   const typed=p2Decimal(cost.value);
-  if(typed&&!/^\d+(\.\d+)?$/.test(typed))throw new Error('Custo (R$) inválido: use um número, ex.: 630,00.');
-  if(typed)data.cost_price=typed;
+  // M-362: apagado também é recusado — o ERP não apaga custo, e fechar diria que salvou.
+  if(!/^\d+(\.\d+)?$/.test(typed))throw new Error('Custo (R$) inválido: use um número, ex.: 630,00.');
+  data.cost_price=typed;
  }
  Object.assign(data,readProductCharacteristics(form));
  // M-72: medida mexida vai (apagada = sem medida); a não mexida fica com o valor carregado.
- for(const [,name] of productMeasures){const input=form.querySelector(`[name="${name}"]`);if(!input)continue;const typed=input.value.trim();if(typed!==input.defaultValue.trim())data[name]=typed===''?null:typed;}
+ for(const [,name,label] of productMeasures){
+  const input=form.querySelector(`[name="${name}"]`);if(!input||!productNumberMoved(input))continue;
+  // M-362: sem o botão de enviar, é aqui que se recusa o que não é número (o campo o devolve vazio, e vazio apagaria a medida).
+  if(input.validity?.badInput)throw new Error(`${label}: use um número, ex.: 16,00.`);
+  const typed=input.value.trim();data[name]=typed===''?null:typed;
+ }
  const payload={sku:product.sku,version:product.details?.version||0,data},structure=productStructureOf(product);
- const section=form.querySelector('[data-product-section=structure]');
- if(section){
-  const components=[...section.querySelectorAll('[data-p2-estrutura-linha]')].map(r=>({sku:r.querySelector('[name=sku]').value,quantity:p2RowQuantity(r)}));
-  if(structureSignature(components)!==structureSignature(structure.components)){
-   if(product.kind==='kit'&&!components.length)throw Object.assign(new Error('O produto composto precisa de pelo menos uma peça.'),{code:'structure_items'});
-   const bad=components.find(c=>!(Number(c.quantity)>0));
-   if(bad)throw Object.assign(new Error(`Qtde inválida em ${bad.sku}: use um número maior que zero, ex.: 1,00.`),{code:'structure_items'});
-   // O motivo é pedido na janela ao salvar (o servidor o exige).
-   payload.structure={version:structure.version,components,reason:''};
-  }
+ const components=productParts(form);
+ if(components&&structureSignature(components)!==structureSignature(structure.components)){
+  if(product.kind==='kit'&&!components.length)throw Object.assign(new Error('O produto composto precisa de pelo menos uma peça.'),{code:'structure_items'});
+  const bad=components.find(c=>!(Number(c.quantity)>0));
+  if(bad)throw Object.assign(new Error(`Qtde inválida em ${bad.sku}: use um número maior que zero, ex.: 1,00.`),{code:'structure_items'});
+  // O motivo é pedido na janela ao salvar (o servidor o exige).
+  payload.structure={version:structure.version,components,reason:''};
  }
  if(has('product_type')){const productType=values.get('product_type');if(productType&&productType!==(product.kind==='service'?'service':'product'))payload.type=productType;}
  return payload;
 }
-document.addEventListener('submit',async e=>{
- if(e.target.getAttribute('id')!=='product-edit-form')return;
- e.preventDefault();if(p2Travado()){message('Somente consulta: o cadastro continua sendo feito no Bling até a troca.',true);return;}if(document.getElementById('product-rename-dialog')){message('Conclua a edição aberta antes de salvar o produto.',true);return;}
- const product=state.products.find(p=>p.sku===editingProduct);
- let payload;try{payload=productSavePayload(product,e.target);}catch(error){productTabOfError(error.code);message(error.message,true);return;}
- if(payload.structure){const reason=await p2AskStructureReason();if(reason===null)return;payload.structure.reason=reason;}
- command('product.update',payload);
+// M-362 (03/12/2026, dono: "ao fechar o sistema salva as alterações"): saíram "Salvar produto" e "Salvar
+// alterações do produto". O Fechar (canto superior direito) salva o que mudou, uma vez só, e volta à lista.
+// MUDANÇA = campo ou peça diferente do mostrado ao abrir (número como número; Descrição curta, só se digitada),
+// pelos nomes do servidor. O que grava sozinho não entra.
+let productShown=null;       // o produto como está desenhado no cadastro
+let productDraft=null;       // o que a pessoa mexeu, guardado enquanto a tela é redesenhada
+let productUnconfirmed=null; // {payload, moved}: o envio que ficou sem resposta; o próximo Fechar repete o mesmo
+let productSaving=false;     // Fechar em andamento: outro clique não faz nada
+let productAsking=false;     // a janela "Salvar as alterações?" está aberta
+let productAutoFrom=null;    // as falhas do que grava sozinho quando a pessoa apertou o mouse no Fechar ou numa saída
+let productCloseAt=-1e9;     // quando clicaram no Fechar (navigation.js: o 2º clique do clique duplo)
+const P2_MUDOU='O produto mudou. Confira e clique em Fechar de novo.',P2_SEM_RESPOSTA='Não deu para confirmar. Clique em Fechar de novo.';
+const productForm=()=>{const form=document.getElementById('product-edit-form');return form&&form.dataset.sku===editingProduct?form:null;};
+const productNumberOf=text=>{const t=p2Decimal(text);return t===''?null:Number(t);};
+const productNumberMoved=input=>!!input.validity?.badInput||!Object.is(productNumberOf(input.value),productNumberOf(input.defaultValue));
+const productParts=form=>{const section=form.querySelector('[data-product-section=structure]');return section&&[...section.querySelectorAll('[data-p2-estrutura-linha]')].map(r=>({sku:r.querySelector('[name=sku]').value,quantity:p2RowQuantity(r)}));};
+// O envio sem resposta do produto aberto. Até se saber se ele entrou, o que foi nele continua sendo mudança, mesmo
+// de volta ao que era: se entrou, o gravado é o enviado, e não o que a tela mostrava antes.
+const productDoubt=()=>productUnconfirmed?.payload.sku===editingProduct?productUnconfirmed:null;
+// A Descrição curta limpa, como o editor a devolve; sem texto nem tabela, vazia (o navegador deixa um <br>).
+function productHtml(html){const box=document.createElement('div');box.innerHTML=cleanRichHtml(html);return box.textContent.trim()||box.querySelector('table,hr')?cleanRichHtml(box.innerHTML):'';}
+function productChanges(form=productForm()){
+ if(!form||!productShown||form.dataset.encerrado||p2Travado())return [];
+ const campo=name=>form.querySelector(`[name="${name}"]`),name=campo('name'),status=campo('status'),cost=campo('cost_price'),parts=productParts(form),moved=[];
+ if(name&&name.value.trim()!==name.defaultValue.trim())moved.push('name');
+ if(status&&status.checked!==status.defaultChecked)moved.push('status');
+ if(cost&&productNumberMoved(cost))moved.push('cost_price');
+ for(const [,key] of productMeasures)if(campo(key)&&productNumberMoved(campo(key)))moved.push(key);
+ if(form.querySelector('[data-rich-editor=short_description_html]')?.dataset.digitado&&productHtml(readRichEditor('short_description_html'))!==productHtml(productShown.details?.short_description_html))moved.push('short_description_html');
+ if(parts&&structureSignature(parts)!==structureSignature(productStructureOf(productShown).components))moved.push('structure');
+ return [...new Set([...moved,...productDoubt()?.moved||[]])];
+}
+// Com o cadastro se abrindo de novo ("Abrindo…"), o digitado está guardado e continua sendo mudança.
+const productUnsaved=()=>page==='products'&&(p2Dirty()||!!productDraft);
+// O campo que grava sozinho grava ao sair da caixa: quem sai sem clicar (voltar, F5) sai dela antes.
+function productBlur(){const a=document.activeElement;if(a?.closest?.('#product-edit-form'))a.blur();}
+// Todo desenho da tela (render, app.js) refaz o cadastro: o mexido é guardado antes e posto de volta depois.
+// O não mexido pega o valor novo. As peças voltam pelo código: as de outra pessoa ficam.
+function productDraftTake(){
+ const form=productForm(),moved=productChanges(form);
+ if(!form){if(productDraft?.sku!==editingProduct)productDraft=null;return;}
+ if(!moved.length){productDraft=null;return;}
+ const draft={sku:editingProduct,valores:{}};
+ for(const key of moved){const input=form.querySelector(`[name="${key}"]`);if(input&&!input.validity?.badInput)draft.valores[key]=input.type==='checkbox'?input.checked:input.value;}
+ if(moved.includes('short_description_html')){const source=form.querySelector('[data-rich-source]');draft.descricao={html:readRichEditor('short_description_html'),fonte:!source.hidden};}
+ if(moved.includes('structure')){
+  // As peças de um envio sem resposta contam como as de antes: podem ter entrado.
+  const enviadas=productDoubt()?.payload.structure?.components||[],antes=[...new Set([...productStructureOf(productShown).components,...enviadas].map(c=>c.sku))];
+  const linhas=[...form.querySelectorAll('[data-p2-estrutura-linha]')].map(r=>{const q=r.querySelector('[name=quantity]'),sku=r.querySelector('[name=sku]').value;return {sku,nova:!!r.querySelector('select[name=sku]'),quantidade:r.dataset.quantidade,texto:q.value,mexida:q.value.trim()!==q.defaultValue.trim()||enviadas.some(c=>c.sku===sku&&Number(c.quantity)!==Number(p2RowQuantity(r)))};});
+  draft.pecas={antes,tiradas:antes.filter(sku=>!linhas.some(l=>!l.nova&&l.sku===sku)),linhas:linhas.filter(l=>l.nova||l.mexida)};
+ }
+ productDraft=draft;
+}
+function productDraftPut(){
+ if(page!=='products'||!editingProduct)productNoteDrop();
+ const form=productForm(),draft=productDraft;if(!form||!draft)return;
+ productDraft=null;
+ for(const [key,value] of Object.entries(draft.valores)){
+  const input=form.querySelector(`[name="${key}"]`);if(!input)continue;
+  if(input.type==='checkbox'){input.checked=value;productStatusLabel(input);}else{input.value=value;p2Remarcar(input);}
+ }
+ const editor=form.querySelector('[data-rich-editor=short_description_html]');
+ if(draft.descricao&&editor){
+  const body=editor.querySelector('[data-rich-body]'),source=editor.querySelector('[data-rich-source]');
+  body.innerHTML=source.value=draft.descricao.html;source.hidden=!draft.descricao.fonte;body.hidden=draft.descricao.fonte;editor.dataset.digitado='true';updateRichCount(editor);
+ }
+ const section=form.querySelector('[data-product-section=structure]'),body=section?.querySelector('[data-p2-estrutura-linhas]');
+ if(!draft.pecas||!body)return;
+ const linha=sku=>[...body.children].find(r=>!r.querySelector('select[name=sku]')&&r.querySelector('[name=sku]').value===sku);
+ for(const sku of draft.pecas.tiradas)linha(sku)?.remove();
+ for(const p of draft.pecas.linhas){
+  // A peça nova que outra pessoa também já incluiu fica uma só, com a Qtde digitada aqui.
+  let row=p.nova&&draft.pecas.antes.includes(p.sku)?null:linha(p.sku);
+  if(!row){body.insertAdjacentHTML('beforeend',p2StructureRow({sku:p.sku,quantity:p.quantidade},body.children.length,false,true));row=body.lastElementChild;}
+  row.querySelector('[name=quantity]').value=p.texto;
+ }
+ p2StructureRecalc(section);
+}
+// O aviso sob o Fechar: o erro em vermelho, até a próxima tentativa; "Alterações salvas." em verde, some sozinho.
+let productNoteTimer=0;
+function productNote(text,error=false){
+ clearTimeout(productNoteTimer);document.getElementById('product-edit-aviso')?.remove();
+ const host=document.querySelector('header .header-actions');if(!host)return;
+ host.classList.toggle('com-aviso',!!text);if(!text)return;
+ host.insertAdjacentHTML('beforeend',`<p id="product-edit-aviso" role="${error?'alert':'status'}"${error?' class="error"':''}>${esc(text)}</p>`);
+ if(error)document.getElementById('product-edit-aviso').scrollIntoView?.({block:'nearest'});else productNoteTimer=setTimeout(()=>productNote(''),4000);
+}
+// O erro é do cadastro aberto: não vai junto para outra tela nem para outro produto.
+function productNoteDrop(){if(document.querySelector('#product-edit-aviso.error'))productNote('');}
+function productRefused(text){productNote(text+' Nada foi salvo.',true);return false;}
+function productClosed(){editingProduct='';productDraft=productUnconfirmed=null;p2Close(false);render();}
+// O que não responde não prende a tela: passado o prazo, vale como sem resposta.
+function productUntil(sent,ms=30000){let timer;return Promise.race([sent,new Promise((_,no)=>{timer=setTimeout(()=>no(new Error(P2_SEM_RESPOSTA)),ms);})]).finally(()=>clearTimeout(timer));}
+// Relê o produto: o inteiro vem antes do /state, para o cadastro não passar pelo "Abrindo…".
+async function productReread(sku){
+ try{const r=await productUntil(fetch('/api/erp-local/products/'+encodeURIComponent(sku)+'/full')),full=r.ok?await r.json():null;if(full?.sku===sku)fullProducts[sku]={at:Date.now(),data:full};}catch(_){/* o /state decide */}
+ try{await productUntil(refresh());}catch(_){return false;}
+ return productOpened(sku);
+}
+async function productOpened(sku){
+ for(let i=0;i<100&&!productForm()&&editingProduct===sku&&state.products.some(p=>p.sku===sku);i++)await new Promise(r=>setTimeout(r,100));
+ return !!productForm();
+}
+// As falhas do que grava sozinho ANTES desta saída: o aperto do mouse tira o campo do foco, e é aí que ele grava.
+function productAutoMark(){const fails=productAutoFrom??productAutoFails;productAutoFrom=null;return fails;}
+// O Fechar. `ficar`: salva e continua no cadastro (o "Salvar" da janela, na Categoria e na Tag de envio).
+// Devolve true quando não sobrou nada por salvar (fechado); false = fica como está, com o digitado.
+async function productClose(ficar=false,fails=productAutoMark()){
+ if(productSaving)return false;
+ productSaving=true;productNote('');
+ try{
+  productBlur();
+  try{while(productAutoPending.size)await productUntil(Promise.allSettled([...productAutoPending]));}
+  catch(error){productAutoPending.clear();productNote(error.message,true);return false;}
+  if(productAutoFails!==fails)return false;
+  for(let i=0;busy&&i<300;i++)await new Promise(r=>setTimeout(r,100)); // outra operação da tela (Trocar código)
+  const sku=editingProduct;
+  if(productDraft&&!productForm()&&!await productOpened(sku)){productNote(P2_SEM_RESPOSTA,true);return false;}
+  // O envio anterior ficou sem resposta e a pessoa mexeu depois: antes de mais nada, vê se ele entrou.
+  // Não entrou: envia o de agora mesmo se for o de antes do envio — a versão nova recusa o velho que chegar atrasado.
+  const duvida=productDoubt(),repetir=duvida&&productSameSend(duvida.payload)?duvida.payload:null;
+  if(duvida&&!repetir){
+   if(!await productReread(sku)){productNote(P2_SEM_RESPOSTA,true);return false;}
+   if((productShown.details?.version||0)!==duvida.payload.version){
+    productUnconfirmed=null;
+    if(!p2Dirty())return await productSaved(sku,ficar);
+    productNote(P2_MUDOU,true);return false;
+   }
+  }
+  if(p2Dirty())return await productSend(sku,ficar,repetir);
+  if(!ficar)productClosed();
+  return true;
+ }finally{productSaving=false;}
+}
+// O mesmo envio de antes (o motivo das peças já foi dado: não entra na conta).
+function productSameSend(sent){
+ const sem=p=>JSON.stringify({...p,structure:p.structure&&{...p.structure,reason:''}});
+ try{return sem(productSavePayload(productShown,productForm()))===sem(sent);}catch(_){return false;}
+}
+async function productSend(sku,ficar,repetir){
+ if(document.getElementById('product-rename-dialog'))return productRefused('Conclua a edição aberta antes de salvar o produto.');
+ const form=productForm(),name=form.querySelector('[name=name]').value.trim(),moved=productChanges();
+ if(!name||[...name].length>120)return productRefused('Preencha o nome (até 120 caracteres).');
+ let payload=repetir;
+ if(!payload){
+  try{payload=productSavePayload(productShown,form);}catch(error){productTabOfError(error.code);return productRefused(error.message);}
+  if(payload.structure){const reason=await p2AskStructureReason();if(reason===null)return false;payload.structure.reason=reason;}
+ }
+ if(busy){productNote(P2_SEM_RESPOSTA,true);return false;}
+ // Nada é digitado durante o envio; sem resposta em 30 s, a mesma chave deixa repetir sem gravar duas vezes.
+ const prazo=new AbortController(),timer=setTimeout(()=>prazo.abort(),30000);let status=0,result={};
+ busy=true;content.classList.add('busy');form.inert=true;
+ try{const answer=await commandSend('product.update',payload,prazo.signal);status=answer.response.status;result=answer.result||{};}
+ catch(error){status=error.status>=400&&error.status<500?error.status:0;}
+ finally{clearTimeout(timer);busy=false;content.classList.remove('busy');form.inert=false;}
+ if(status>=200&&status<300)return productSaved(sku,ficar);
+ if(status<400||status>=500){productUnconfirmed={payload,moved};productNote(P2_SEM_RESPOSTA,true);return false;}
+ if(['product_conflict','structure_version'].includes(result.code)){
+  // Outra pessoa salvou no meio: relê (o mexido continua na tela). Era depois de um envio sem resposta e o produto
+  // já tem o que está na tela: estava salvo.
+  const duvida=productDoubt(),releu=await productReread(sku);
+  if(releu)productUnconfirmed=null;
+  if(releu&&duvida&&!p2Dirty())return productSaved(sku,ficar);
+  productTabOfError(result.code,payload);return productRefused(P2_MUDOU);
+ }
+ productUnconfirmed=null;productTabOfError(result.code,payload);
+ if(status===403)return productRefused('Só o administrador altera.');
+ if(result.code==='consulta')return productRefused('Somente consulta.');
+ if(result.code==='invalid_field'&&/^Preencha nome\b/.test(result.message))return productRefused('Preencha o nome (até 120 caracteres).');
+ return productRefused(result.message||'Confira os campos da operação.');
+}
+async function productSaved(sku,ficar){
+ productUnconfirmed=productDraft=null;notice.hidden=true;
+ const form=productForm();if(form){form.dataset.encerrado='1';form.inert=true;}
+ // Não releu: fecha (o cadastro mostraria o de antes) e o próximo abrir pede o produto inteiro de novo.
+ if(!ficar||!await productReread(sku)){
+  editingProduct='';p2Close(false);
+  await productUntil(refresh()).catch(()=>{const p=state.products.find(p=>p.sku===sku);if(p)p.light=true;render();});
+ }
+ productNote('Alterações salvas.');return true;
+}
+// As outras saídas (voltar, menu e abas do ERP, abrir outro produto) e a troca de Categoria e de Tag de envio, com
+// mudança: "Salvar as alterações?". true = pode seguir (salvou, ou a pessoa disse que não salva).
+function p2AskSave(){
+ return new Promise(resolve=>{
+  const dialog=openProductDialog('p2-sair','Salvar as alterações?','<div class="form-footer"><button type="button" class="secondary" data-p2-sair="">Cancelar</button><button type="button" class="secondary" data-p2-sair="nao">Não salvar</button><button type="button" data-p2-sair="sim">Salvar</button></div>');
+  let done=false;
+  const end=v=>{if(done)return;done=true;resolve(v);if(dialog.isConnected){if(dialog.open&&dialog.close)dialog.close();else dialog.remove();}};
+  dialog.addEventListener('click',e=>{const b=e.target.closest('[data-p2-sair]');if(b)end(b.dataset.p2Sair);});
+  dialog.addEventListener('close',()=>end(''));
+ });
+}
+async function productMayLeave(ficar=false,fails=productAutoMark()){
+ if(productAsking||productSaving)return false;
+ productAsking=true;
+ try{
+  const answer=await p2AskSave();
+  if(answer==='sim')return await productClose(ficar,fails);
+  if(answer!=='nao')return false;
+  const form=productForm();if(form)form.dataset.encerrado='1';
+  productDraft=productUnconfirmed=null;productNote('');render();return true;
+ }finally{productAsking=false;}
+}
+// Os cliques que tiram o cadastro da tela: com mudança, param aqui e, se a pessoa seguir, são repetidos.
+const productExits='[data-page]:not([data-page=products]),[data-menu-target]:not([data-menu-target=products]),[data-products-view],[data-edit-product],[data-stock-product],[data-open-order]';
+document.addEventListener('pointerdown',e=>{productAutoFrom=e.target.closest?.('#product-edit-cancel,#back,'+productExits)?productAutoFails:null;},true);
+document.addEventListener('keydown',()=>{productAutoFrom=null;},true);
+document.addEventListener('click',e=>{
+ const target=e.target.closest?.(productExits);if(!target||target.disabled||!productUnsaved())return;
+ // Dentro do DaVinci o pedido abre em outra tela e o cadastro continua aqui, como está.
+ if(target.matches('[data-open-order]')&&document.body.classList.contains('embedded')&&window.parent!==window)return;
+ e.preventDefault();e.stopImmediatePropagation();closeTopMenus();
+ productMayLeave().then(go=>{
+  if(!go)return;
+  const solto=!target.isConnected;if(solto){target.hidden=true;document.body.append(target);}
+  target.click();if(solto)target.remove();
+ });
+},true);
+// F5, fechar a aba ou sair do DaVinci: o aviso do navegador.
+window.addEventListener('beforeunload',e=>{
+ productBlur();
+ if(p2Dirty()||productDraft||editingProduct&&productAutoPending.size){e.preventDefault();e.returnValue='';}
 });
+// Enter numa caixa não salva nem fecha.
+document.addEventListener('submit',e=>{if(e.target.getAttribute('id')==='product-edit-form')e.preventDefault();});

@@ -1,8 +1,8 @@
 // Usado por test_produto_salvar_pela_tela.py (M-70, 26/11/2026). Não é teste sozinho.
 // Abre o cadastro de UM produto com as telas de verdade do ERP (os mesmos arquivos, na ordem do
-// index.html) num navegador de mentira (jsdom), faz as edições pedidas, clica em Salvar e devolve o
-// comando que a tela mandaria ao servidor. Nada sai daqui: o fetch só responde o estado e o produto
-// que o teste passou, e guarda o que a tela enviaria.
+// index.html) num navegador de mentira (jsdom), faz as edições pedidas, clica em Fechar (M-362: é ele que salva) e
+// devolve o comando que a tela mandaria ao servidor. Nada sai daqui: o fetch só responde o estado e o
+// produto que o teste passou, e guarda o que a tela enviaria.
 //   entrada (stdin): {"state": <GET /api/erp-local/state>, "full": <GET /products/{sku}/full>,
 //                     "edits": [["seletor", "valor"], ...]}
 //   saída (stdout):  {"commands": [{"kind": ..., "payload": ...}], "notice": "..."}
@@ -50,9 +50,10 @@ async function main() {
     if (field.type === 'checkbox') field.checked = !!value; else field.value = value;
     field.dispatchEvent(new w.Event('change', {bubbles: true}));
   }
-  form.dispatchEvent(new w.Event('submit', {bubbles: true, cancelable: true}));
-  for (let i = 0; i < 4; i++) await tick();
-  process.stdout.write(JSON.stringify({commands, notice: d.getElementById('notice').textContent}));
+  d.getElementById('product-edit-cancel').click();
+  for (let i = 0; i < 20; i++) await tick();
+  const notice = (d.getElementById('product-edit-aviso') || d.getElementById('notice')).textContent;
+  process.stdout.write(JSON.stringify({commands, notice}));
   w.close();
 }
 

@@ -20,6 +20,12 @@ def _css():
     return (STATIC / "bling-layout.css").read_text(encoding="utf-8")
 
 
+def _mudanca(js):
+    """O que conta como mudança no cadastro do produto (M-362): só o que o Fechar salva."""
+    inicio = js.index("function productChanges(")
+    return js[inicio : js.index("\n}", inicio)]
+
+
 def test_faixa_e_todas_as_lojas_somem_so_no_produtos_embutido():
     css = _css()
     assert f"{TELA} #environment,{TELA} #header-context{{display:none!important}}" in css
@@ -306,12 +312,10 @@ def test_m112_letras_e_caixas_da_tabela_de_precos_so_no_cadastro():
         "border-radius:8px;background:#fff;color:rgb(15,23,41);box-shadow:none;font-size:14px;font-weight:400;line-height:20px}",
         "#product-edit-form [role=tab][aria-selected=true]{border-color:var(--tema);background:var(--tema);"
         "color:var(--tema-sobre);filter:none}",
-        # Cancelar e Salvar produto (fora do modo Consulta) igual ao Atualizar: 12px/500, 28px, raio 8px.
-        # (No modo Consulta o Fechar foi para o canto superior direito: teste da M-121.)
-        "#product-edit-form>.form-footer button{height:28px;min-height:28px;padding:0 10px;border-radius:8px;"
-        "font-size:12px;line-height:16px;font-weight:500}",
-        "#product-edit-form>.form-footer button.secondary{border:1px solid rgb(229,231,235);background:#fff;"
-        "color:rgb(15,23,41)}",
+        # M-362 (03/12/2026): o aviso sob o Fechar, verde quando salvou e vermelho no erro.
+        "header .header-actions #product-edit-aviso{order:1;flex:0 0 100%;margin:0;",
+        "text-align:right;color:rgb(18,99,72)}",
+        "header .header-actions #product-edit-aviso.error{color:rgb(185,28,28)}",
         # M-107: sem cor, "—" em cinza.
         ".p2-menu-caixa.is-vazio>span{color:rgb(107,114,128)}",
     ):
@@ -570,10 +574,10 @@ def test_m294_prioridade_menu_coluna_e_recuo_sem_cor_nova():
     assert "Bling" not in trecho
 
 
-# M-121 (28/11/2026): no cadastro do produto o Atualizar do canto some (o botão fica na página) e, no
-# modo Consulta, o Fechar vai para o canto superior direito como botão de barra; a frase "Somente
-# consulta…" saiu com o estilo dela; a regra que trava os campos na Consulta não muda. O
-# comportamento (e as medidas calculadas com este CSS) está em ui.cjs.
+# M-121 (28/11/2026): no cadastro do produto o Atualizar do canto some (o botão fica na página) e o Fechar
+# fica no canto superior direito como botão de barra (M-362: em qualquer modo, e nenhum botão de salvar
+# dentro do cadastro); a frase "Somente consulta…" saiu com o estilo dela; a regra que trava os campos na
+# Consulta não muda. O comportamento (e as medidas calculadas com este CSS) está em ui.cjs.
 def test_m121_atualizar_escondido_e_fechar_no_canto_so_com_o_cadastro_aberto():
     css = _css()
     assert f"{EDITOR} header #refresh{{display:none!important}}" in css
@@ -590,6 +594,7 @@ def test_m121_atualizar_escondido_e_fechar_no_canto_so_com_o_cadastro_aberto():
         "font-size:12px;font-weight:500;line-height:16px;height:28px;padding:0 10px;"
         "border-radius:8px;border:1px solid rgb(229,231,235);background:#fff;color:rgb(15,23,41)"
     ) in atualizar
+    assert "#product-edit-form>.form-footer" not in css, "M-362: sem botão de salvar no cadastro"
     # A frase saiu (e o estilo dela); a trava dos campos no modo Consulta continua igual.
     assert "consulta-note" not in css
     assert (
@@ -803,8 +808,7 @@ def test_m251_produto_modelo_fabricante_na_linha_1_com_as_caixas_alinhadas():
     assert "name=" not in caixa, "fora do Salvar produto"
     for texto in ("Bling", "bling"):
         assert texto not in caixa
-    chars = (STATIC / "product-characteristics.js").read_text(encoding="utf-8")
-    assert "[data-p2-fabricante]" in chars[chars.index("const productSavesApart") :].split("\n")[0]
+    assert "data-p2-fabricante" not in _mudanca(js), "M-362: grava sozinho, não conta como mudança"
 
 
 # M-127/M-128 (28/11/2026): a coluna Condição na letra das outras (o comportamento está em ui.cjs) e o
@@ -897,8 +901,7 @@ def test_m186_m187_certificado_com_seis_caixas_e_ean_como_o_modelo():
     assert 'maxlength="20"' in caixa and " name=" not in caixa[: caixa.index("</label>")]
     # M-211: o Modelo (do certificado) depois do Certificado.
     assert "campos:['ean','certificado','modelo','numero','validade','garantia']" in js
-    carac = (STATIC / "product-characteristics.js").read_text(encoding="utf-8")
-    assert "[data-p2-ean]" in carac[carac.index("const productSavesApart") :].split("\n", 1)[0]
+    assert "data-p2-ean" not in _mudanca(js), "M-362: grava sozinho, não conta como mudança"
 
 
 # M-238 (02/12/2026, Prévia 68): Produtos 2 (Anúncios, Produto x Anúncio, Produtos) e Pedidos 2 no padrão
@@ -996,10 +999,10 @@ def test_m238_abas_e_filtro_ligado_cheios_na_cor_tambem_com_o_mouse():
     assert (
         ":root[data-tema] .catalog-bar .p2-layout-menu input[type=radio],:root[data-tema] .p2-copy-tags input[type=radio]{accent-color:var(--tema-caixa)}"
     ) in tela
-    # O botão principal das janelas (Incluir/Transferir estoque, Copiar produto…) e do cadastro, na cor;
+    # O botão principal das janelas (Incluir/Transferir estoque, Copiar produto…) na cor;
     # Cancelar e Fechar (.secondary) ficam brancos.
     assert (
-        ":root[data-tema] .product-supplier-dialog .form-footer button:not(.secondary),:root[data-tema] #product-edit-form>.form-footer button:not(.secondary)"
+        ":root[data-tema] .product-supplier-dialog .form-footer button:not(.secondary)"
         "{background-color:var(--tema);color:var(--tema-sobre)}"
     ) in tela
     assert "{background-color:var(--tema-forte);filter:none}" in tela
@@ -1389,5 +1392,4 @@ def test_m276_ncm_em_venda_com_a_duimp_em_uma_coluna():
         assert proibido not in codigo, proibido
     assert "rulesRequest('PUT',rulesUrl(sku),{ncm:limpo.ncm})" in codigo
     assert "Bling" not in ncm and "bling" not in ncm
-    chars = (STATIC / "product-characteristics.js").read_text(encoding="utf-8")
-    assert "[data-p2-ncm]" in chars[chars.index("const productSavesApart") :].split("\n")[0]
+    assert "data-p2-ncm" not in _mudanca(js), "M-362: grava sozinho, não conta como mudança"

@@ -220,8 +220,11 @@ function render() {
   document.getElementById('title').textContent=title;
   document.getElementById('subtitle').textContent=sub;
   document.querySelectorAll('nav [data-page]').forEach(b=>b.classList.toggle('active',b.dataset.page===page));
+  // M-362: o que está digitado no cadastro do produto e ainda não foi salvo passa por qualquer redesenho.
+  productDraftTake();
   content.innerHTML=({inicio:inicioPage,overview,access:accessPage,inbound:inboundPage,guides:guidesPage,companies:companiesPage,products,contacts:contactsPage,cash_register:cashRegisterPage,pos:posPage,proposals:proposalsPage,returns:returnsPage,deposits:depositsPage,sellers:sellersPage,commissions:commissionsPage,price_lists:priceListsPage,categories:categoriesPage,production:productionPage,payment_methods:paymentMethodsPage,inventory:inventoryPage,stock,orders,purchases,accounts,history:historyPage,connections,reference,channels,parity,costs:costsPage,fiscal:fiscalPage,logistics:logisticsPage,release:releasePage,integrations:integrationsWithIngest}[page])();
   applyBlingLayout();
+  productDraftPut();
   if(page==='accounts')applyPayablesFilter();
   // M-115: a largura mínima da lista (as colunas à vista do Layout) e o menu aberto dentro da janela.
   // M-162: e, nas abas Anúncios / Produto x Anúncio, a largura da tabela e os menus (listings-tab.js).
@@ -257,29 +260,35 @@ async function refresh() {
   if(page==='orders'&&salesView==='store'&&!storeSaleDetail)loadStoreSales();
 }
 
-async function command(kind,payload) {
-  if(busy)return;
-  busy=true;content.classList.add('busy');
+// O envio de um comando: a mesma chave até vir uma resposta, para repetir sem gravar duas vezes (command e, desde a
+// M-362, o Fechar do cadastro do produto). Resposta que não é JSON vira erro, com o status dela.
+async function commandSend(kind,payload,signal) {
   const signature=JSON.stringify([kind,payload]);
   let pending={};
   try {pending=JSON.parse(sessionStorage.getItem('erp-local-pending')||'{}');}catch{}
   const operation_key=pending[signature]||crypto.randomUUID();
   pending[signature]=operation_key;
   sessionStorage.setItem('erp-local-pending',JSON.stringify(pending));
+  const response=await fetch('/api/erp-local/commands',{method:'POST',headers:{'Content-Type':'application/json','X-ERP-Local':'1'},body:JSON.stringify({operation_key,kind,payload}),signal});
+  let result;
+  try {result=await response.json();}catch(error){throw Object.assign(error,{status:response.status});}
+  if(response.ok||response.status<500){delete pending[signature];sessionStorage.setItem('erp-local-pending',JSON.stringify(pending));}
+  // 02/12/2026: o produto inteiro que o cadastro guarda por um minuto (fullProducts) fica velho
+  // depois de qualquer comando respondido. Sem largar a cópia, o estado relido repunha o produto
+  // com a versão antiga e o salvamento seguinte, dentro do minuto, era recusado ("O produto
+  // mudou. Atualize antes de salvar."): visto em produção no primeiro dia do cadastro liberado.
+  if(typeof fullProducts!=='undefined')for(const sku of Object.keys(fullProducts))delete fullProducts[sku];
+  return {response,result};
+}
+
+async function command(kind,payload) {
+  if(busy)return;
+  busy=true;content.classList.add('busy');
   try {
-    const response=await fetch('/api/erp-local/commands',{method:'POST',headers:{'Content-Type':'application/json','X-ERP-Local':'1'},body:JSON.stringify({operation_key,kind,payload})});
-    const result=await response.json();
-    if(response.ok||response.status<500){delete pending[signature];sessionStorage.setItem('erp-local-pending',JSON.stringify(pending));}
-    // 02/12/2026: o produto inteiro que o cadastro guarda por um minuto (fullProducts) fica velho
-    // depois de qualquer comando respondido. Sem largar a cópia, o estado relido repunha o produto
-    // com a versão antiga e o salvamento seguinte, dentro do minuto, era recusado ("O produto
-    // mudou. Atualize antes de salvar."): visto em produção no primeiro dia do cadastro liberado.
-    if(typeof fullProducts!=='undefined')for(const sku of Object.keys(fullProducts))delete fullProducts[sku];
+    const {response,result}=await commandSend(kind,payload);
     // Recusado porque o produto mudou (outra pessoa salvou no meio): a tela relê na hora, para o
     // cadastro aberto mostrar o produto de agora e o próximo salvamento valer.
     if(!response.ok&&result.code==='product_conflict')await refresh().catch(()=>{});
-    // M-358: erro do cadastro em campo de aba escondida abre a aba antes da mensagem.
-    if(!response.ok&&kind==='product.update')productTabOfError(result.code,payload);
     if(!response.ok)throw new Error(result.message||'Confira os campos da operação.');
     await refresh(); message(result.replayed?'Operação já confirmada; nenhum efeito foi duplicado.':'Operação confirmada no banco local.');return result;
   } catch(error) {message(error.message||'Falha local. Repita a mesma ação para conferir seu resultado.',true);}
@@ -421,9 +430,10 @@ function erpNivelAviso(texto,deNovo){
 document.addEventListener('click',e=>{if(e.target?.closest?.('[data-erp-nivel-retry]')&&erpNivel===null)erpAbrir();});
 erpAbrir();
 // In consulta the ERP follows Bling every minute, so the page follows too: once a minute, while
-// the tab is visible and nobody is typing or has a window open over the page.
+// the tab is visible and nobody is typing or has a window open over the page. M-362: nor while the
+// product being edited has changes not saved yet.
 setInterval(()=>{
-  if(!state?.consulta?.active||document.hidden||busy)return;
+  if(!state?.consulta?.active||document.hidden||busy||p2Dirty())return;
   const focused=document.activeElement;
   if(focused&&['INPUT','SELECT','TEXTAREA'].includes(focused.tagName))return;
   if(document.querySelector('[role=dialog],.occ-backdrop'))return;

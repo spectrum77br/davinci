@@ -279,7 +279,7 @@ async function principal() {
       'Preencha as medidas de Anúncio.',
       'Escolha Cor, Categoria e Condição.',
       'Envie as fotos, a embalagem e as fotos das medidas.',
-      'Clique em Fechar para voltar à lista.',
+      'Clique em Fechar para salvar e voltar à lista.',
     ])
     assert.deepEqual(secaoC('Observação').itens, [
       'Só mude a Categoria de venda se quiser mudar o preço da linha inteira.',

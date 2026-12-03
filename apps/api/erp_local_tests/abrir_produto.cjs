@@ -41,7 +41,7 @@ async function setup({hash='',embed=true,moldura=embed,consulta,produtos=[]}={})
  e.busca=()=>d.querySelector('#catalog-search [name=query]')?.value;
  e.notice=()=>d.getElementById('notice').textContent;
  e.de=(data,{origin=ORIGEM,source=e.pai}={})=>{const ev=new w.Event('message');Object.defineProperties(ev,{data:{value:data},origin:{value:origin},source:{value:source}});w.dispatchEvent(ev);};
- // Fechar (só fora do modo consulta; no consulta, o do cabeçalho).
+ // O Fechar do cabeçalho (M-362: em qualquer modo; com mudança, salva).
  e.fechar=()=>d.querySelector('#product-edit-cancel').click();
  e.gravou=()=>f.calls.filter(c=>c.method==='POST'&&c.path==='/api/erp-local/commands');
  return e;
@@ -124,17 +124,30 @@ test('M-304: the message from the DaVinci frame opens the product — only from 
  assert.deepEqual(e.gravou(),[]);
 });
 
-test('M-304: an open product with unsaved changes stays — the notice asks to save or close it first; nothing is thrown away',async()=>{
+test('M-304/M-362: an open product with unsaved changes stays — the window asks "Salvar as alterações?"; nothing is thrown away without an answer',async()=>{
  const e=await setup({hash:'#products/b051.24',consulta:false});
  assert.equal(e.aberto(),'Produto · b051.24');
  const nome=e.d.querySelector('#product-edit-form [name=name]');nome.value='Mala Bordo 24 nova';nome.dispatchEvent(new e.w.Event('input',{bubbles:true}));
  e.de({tipo:'erp-abrir-produto',sku:'b111.16'});await settle();
  assert.equal(e.aberto(),'Produto · b051.24');assert.equal(e.d.querySelector('#product-edit-form [name=name]').value,'Mala Bordo 24 nova');
- assert.equal(e.notice(),'Salve ou feche o produto aberto antes de abrir outro.');
- // O mesmo produto: fica, com a mudança.
+ const janela=()=>e.d.getElementById('p2-sair'),responde=async v=>{janela().querySelector(`[data-p2-sair="${v}"]`).click();await settle(20);};
+ assert.equal(janela().querySelector('h2').textContent,'Salvar as alterações?');
+ // Outro pedido com a janela aberta não abre outra janela. Cancelar: fica, com a mudança.
+ e.de({tipo:'erp-abrir-produto',sku:'b111.16'});await settle();assert.equal(e.d.querySelectorAll('#p2-sair').length,1);
+ await responde('');assert.equal(janela(),null);
+ // O mesmo produto: fica, com a mudança, sem perguntar.
  e.de({tipo:'erp-abrir-produto',sku:'B051.24'});await settle();
- assert.equal(e.aberto(),'Produto · b051.24');assert.equal(e.d.querySelector('#product-edit-form [name=name]').value,'Mala Bordo 24 nova');
+ assert.equal(janela(),null);assert.equal(e.aberto(),'Produto · b051.24');assert.equal(e.d.querySelector('#product-edit-form [name=name]').value,'Mala Bordo 24 nova');
  assert.deepEqual(e.gravou(),[]);
+ // Não salvar: abre o outro, sem gravar.
+ e.de({tipo:'erp-abrir-produto',sku:'b111.16'});await settle();await responde('nao');
+ assert.equal(e.aberto(),'Produto · b111.16');assert.deepEqual(e.gravou(),[]);
+ // Salvar: grava uma vez o que está aberto e abre o outro.
+ const plain=e.f.handle;e.f.handle=async(url,options)=>{const r=await plain(url,options);return String(url).endsWith('/commands')?{ok:true,status:200,json:async()=>({replayed:false})}:r;};
+ e.d.querySelector('#product-edit-form [name=name]').value='Outro nome';
+ e.de({tipo:'erp-abrir-produto',sku:'b051.24'});await settle();await responde('sim');
+ assert.equal(e.aberto(),'Produto · b051.24');
+ assert.deepEqual(e.gravou().map(c=>[c.body.kind,c.body.payload.sku,c.body.payload.data.name]),[['product.update','b111.16','Outro nome']]);
 });
 
 test('M-304: the data-open-product link — inside DaVinci it asks the frame (and the screen stays); in the ERP opened alone it opens the product here',async()=>{

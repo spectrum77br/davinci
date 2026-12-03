@@ -791,9 +791,10 @@ function scVisible(){
  // Dentro do DaVinci, outra tela do menu esconde a moldura do Estoque (sem esconder a aba): ela fica sem tamanho.
  return !(document.body.classList.contains('embedded')&&window.innerWidth===0&&window.innerHeight===0);
 }
-// A regra do /state de cada minuto (app.js): modo consulta, aba à vista, nada rodando, campo sem foco, sem janela.
+// A regra do /state de cada minuto (app.js): modo consulta, aba à vista, nada rodando, cadastro sem mudança, campo
+// sem foco, sem janela.
 function stockStateRule(){
- if(!state?.consulta?.active||document.hidden||busy)return false;
+ if(!state?.consulta?.active||document.hidden||busy||p2Dirty())return false;
  const f=document.activeElement;if(f&&['INPUT','SELECT','TEXTAREA'].includes(f.tagName))return false;
  return !document.querySelector('[role=dialog],.occ-backdrop');
 }

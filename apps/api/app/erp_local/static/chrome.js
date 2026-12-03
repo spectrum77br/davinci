@@ -94,16 +94,15 @@ function applyBlingLayout(){
     document.querySelector('header h1').insertAdjacentHTML('beforeend',`<select id="header-store" aria-label="Conta dos pedidos"><option value="">Todas as contas</option>${stores.map(([id,d])=>`<option value="${esc(id)}" ${id===salesFilters.store?'selected':''}>${esc(d.channel)} · ${esc(d.store)}</option>`).join('')}</select>`);
   }
   if(page==='stock')document.querySelector('header h1').insertAdjacentHTML('beforeend',`<select id="stock-depot" aria-label="Depósito consultado"><option value="">Todos os depósitos</option>${state.deposits.map(d=>`<option value="${esc(d.id)}" ${d.id===selectedStockDepot?'selected':''}>${esc(d.name)}</option>`).join('')}</select>`);
-  // M-121 (28/11/2026): no modo Consulta o Fechar do cadastro do produto fica no canto superior direito
-  // da página, na linha do nome do produto, no lugar do Atualizar (que o bling-layout.css esconde com o
-  // cadastro aberto; o botão continua na página para os "Atualizar listagem" das outras telas). É o
-  // mesmo Fechar de antes (#product-edit-cancel, product-details.js): só existe com o cadastro aberto e
-  // sai a cada desenho. Fora do modo Consulta, Cancelar e Salvar produto continuam no formulário.
+  // M-121 (28/11/2026): o Fechar do cadastro do produto fica no canto superior direito da página, na linha
+  // do nome do produto, no lugar do Atualizar (que o bling-layout.css esconde com o cadastro aberto; o botão
+  // continua na página para os "Atualizar listagem" das outras telas): #product-edit-cancel, só com o
+  // cadastro aberto, refeito a cada desenho. M-362 (03/12/2026): em qualquer modo, não só na Consulta.
   document.querySelector('header .header-actions #product-edit-cancel')?.remove();
   if(page==='products'&&editingProduct){
     document.querySelector('header h1').textContent=state.products.find(p=>p.sku===editingProduct)?.name||'Produto';
     document.getElementById('subtitle').textContent='';
-    if((typeof p2Travado==='function'?p2Travado():state.consulta?.active)&&state.products.some(p=>p.sku===editingProduct))document.querySelector('header .header-actions')?.insertAdjacentHTML('beforeend','<button type="button" class="secondary" id="product-edit-cancel">Fechar</button>');
+    if(state.products.some(p=>p.sku===editingProduct))document.querySelector('header .header-actions')?.insertAdjacentHTML('beforeend','<button type="button" class="secondary" id="product-edit-cancel">Fechar</button>');
   }else if(page==='fiscal'){
     const stores=[...new Map((state.orders||[]).filter(o=>(state.invoicing?.invoices||[]).some(i=>i.order_id===o.id)).map(o=>[invoiceStoreKey(o),o.data])).entries()];
     document.querySelector('header h1').insertAdjacentHTML('beforeend',`<select id="fiscal-store" aria-label="Conta das notas"><option value="">Todas as contas</option>${stores.map(([id,d])=>`<option value="${esc(id)}" ${id===invoiceFilters.store?'selected':''}>${esc(d.channel)} · ${esc(d.store)}</option>`).join('')}</select>`);

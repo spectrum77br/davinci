@@ -54,7 +54,6 @@ body[data-screen=purchases] button[data-edit-purchase]{border:0;background:none;
 .product-supplier-dialog>label{display:block;margin:12px 0}
 .image-view-dialog>img{display:block;max-width:100%;max-height:70vh;margin:12px auto;object-fit:contain}
 body[data-product-editor=true] main>.panel>.panel-head{display:none}
-#product-edit-form>.form-footer:first-child{justify-content:flex-end;margin-top:0;margin-bottom:20px}
 body[data-product-editor=true] header h1{font-family:ui-sans-serif,system-ui,sans-serif,"Apple Color Emoji","Segoe UI Emoji","Segoe UI Symbol","Noto Color Emoji";font-size:22px;font-weight:600;letter-spacing:-.55px;color:rgb(15,23,41);line-height:1.4;white-space:normal}
 /* M-70 (26/11/2026): o alto do cadastro em linhas de caixas iguais; a linha sem campo nenhum não ocupa
    espaço. Sem o "… ›" antes do nome. M-112 (27/11/2026): grade de 9 colunas em tela larga (o resto
@@ -682,15 +681,17 @@ body[data-product-editor=true] footer{padding-right:14px}
 #product-edit-form .product-descricao-curta>.field-title{margin:0 0 4px}
 #product-edit-form .product-head-cell input:not([type=checkbox]):not([type=hidden]){height:28px;min-height:28px;padding:0 8px;border:.75px solid rgb(229,231,235);border-radius:4px;font-size:12px;line-height:16px;font-weight:400;color:rgb(15,23,41);box-shadow:none}
 #product-edit-form .product-switch small{font-size:12px;font-weight:400;color:rgb(15,23,41)}
-#product-edit-form>.form-footer button{height:28px;min-height:28px;padding:0 10px;border-radius:8px;font-size:12px;line-height:16px;font-weight:500}
-#product-edit-form>.form-footer button.secondary{border:1px solid rgb(229,231,235);background:#fff;color:rgb(15,23,41)}
 /* M-121 (28/11/2026): com o cadastro do produto aberto (em modo Consulta ou não) o Atualizar do canto não
-   aparece — o botão continua na página, porque os "Atualizar listagem" das outras telas o usam. No modo
-   Consulta o Fechar do cadastro fica no lugar dele, no canto superior direito (chrome.js), como botão de
-   barra: as medidas do Atualizar do Produtos 2 (12px/500, 28px, raio 8px, branco, borda de 1px
-   rgb(229,231,235), texto rgb(15,23,41)). */
+   aparece — o botão continua na página, porque os "Atualizar listagem" das outras telas o usam. O Fechar do
+   cadastro fica no lugar dele, no canto superior direito (chrome.js), como botão de barra: as medidas do
+   Atualizar do Produtos 2 (12px/500, 28px, raio 8px, branco, borda de 1px rgb(229,231,235), texto
+   rgb(15,23,41)). M-362 (03/12/2026): ele salva; o aviso fica embaixo dele, no mesmo canto
+   ("Alterações salvas." em verde; o erro em vermelho). */
 body[data-product-editor=true] header #refresh{display:none!important}
 body[data-product-editor=true] header #product-edit-cancel{font-family:ui-sans-serif,system-ui,sans-serif,"Apple Color Emoji","Segoe UI Emoji","Segoe UI Symbol","Noto Color Emoji";font-size:12px;font-weight:500;line-height:16px;height:28px;min-height:28px;padding:0 10px;border-radius:8px;border:1px solid rgb(229,231,235);background:#fff;color:rgb(15,23,41);flex:none}
+header .header-actions.com-aviso{flex-wrap:wrap;justify-content:flex-end;row-gap:4px;max-width:420px}
+header .header-actions #product-edit-aviso{order:1;flex:0 0 100%;margin:0;font-family:ui-sans-serif,system-ui,sans-serif,"Apple Color Emoji","Segoe UI Emoji","Segoe UI Symbol","Noto Color Emoji";font-size:12px;font-weight:500;line-height:16px;text-align:right;color:rgb(18,99,72)}
+header .header-actions #product-edit-aviso.error{color:rgb(185,28,28)}
 @media(max-width:1099.98px){
  .product-head-row,.product-group-cells{grid-template-columns:repeat(4,minmax(0,1fr))}
  .product-group-cells>[data-campo=nome],.product-head-row>.product-group[data-grupo]{grid-column:1/-1}
@@ -1290,10 +1291,10 @@ a.fx-botao{display:inline-flex;align-items:center;text-decoration:none}
 :root[data-tema] .catalog-bar .catalog-bar-button.is-filtered,:root[data-tema] .catalog-bar .catalog-bar-button.is-filtered:hover{background-color:var(--tema);border-color:var(--tema);color:var(--tema-sobre);filter:none}
 /* Caixinhas na cor da caixinha: as bolinhas do Layout (Custo e as da M-229) e as tags do Copiar produto (M-231). */
 :root[data-tema] .catalog-bar .p2-layout-menu input[type=radio],:root[data-tema] .p2-copy-tags input[type=radio]{accent-color:var(--tema-caixa)}
-/* Botão principal das janelas (Incluir e Transferir estoque, Copiar produto, Trocar tag…) e do cadastro do
-   produto na cor, como o Atualizar; Cancelar/Fechar (.secondary) continuam brancos. */
-:root[data-tema] .product-supplier-dialog .form-footer button:not(.secondary),:root[data-tema] #product-edit-form>.form-footer button:not(.secondary){background-color:var(--tema);color:var(--tema-sobre)}
-:root[data-tema] .product-supplier-dialog .form-footer button:not(.secondary):not(:disabled):hover,:root[data-tema] #product-edit-form>.form-footer button:not(.secondary):not(:disabled):hover{background-color:var(--tema-forte);filter:none}
+/* Botão principal das janelas (Incluir e Transferir estoque, Copiar produto, Trocar tag…) na cor, como o
+   Atualizar; Cancelar/Fechar (.secondary) continuam brancos. */
+:root[data-tema] .product-supplier-dialog .form-footer button:not(.secondary){background-color:var(--tema);color:var(--tema-sobre)}
+:root[data-tema] .product-supplier-dialog .form-footer button:not(.secondary):not(:disabled):hover{background-color:var(--tema-forte);filter:none}
 /* As 4 listas. A letra é a do sistema, rgb(15,23,41) e 12px/400 nas células brancas (a regra do .p2-grid,
    acima); os códigos (SKU, anúncio, número do pedido, CEP, rastreio) também na letra do sistema. */
 :root[data-tema] .lst-grid .lst-code,:root[data-tema] .pv-grid .pv-mono{font-family:inherit}

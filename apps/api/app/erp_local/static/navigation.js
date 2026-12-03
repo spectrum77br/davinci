@@ -30,15 +30,32 @@ function navigationRecord(){
 }
 const navigationBaseRender=render;
 render=function(){navigationBaseRender();navigationRecord();};
+// M-362 (03/12/2026): voltar com mudança não salva no cadastro do produto: o navegador já andou, então volta para
+// onde estava, pergunta (productMayLeave) e, se a pessoa seguir, anda de novo. Outra aba do mesmo cadastro não pergunta.
+let navigationHeld=false;
+function navigationHold(step){
+  const place=navigationSteps[step];
+  if(navigationHeld){navigationHeld=false;if(step===navigationIndex)return true;}
+  const fails=productAutoMark();productBlur();
+  if(!productUnsaved()||place.page==='products'&&place.editingProduct===editingProduct)return false;
+  navigationHeld=true;history.go(navigationIndex-step);
+  productMayLeave(false,fails).then(go=>{
+    if(!go)return;
+    if(step<navigationIndex&&navigationSteps[step]===place)history.go(step-navigationIndex);
+    else{navigationRestore(place);render();}
+  });
+  return true;
+}
 window.addEventListener('popstate',e=>{
   const step=e.state&&e.state.erpStep;
-  if(typeof step!=='number'||!navigationSteps[step])return;
+  if(typeof step!=='number'||!navigationSteps[step]||navigationHold(step))return;
   navigationIndex=step;navigationRestoring=true;
   try{notice.hidden=true;navigationRestore(navigationSteps[step]);navigationBaseRender();}finally{navigationRestoring=false;}
   navigationButton();window.scrollTo(0,0);
   if(page==='orders'&&salesView==='store'&&!storeSaleDetail&&!storeSales)loadStoreSales();
 });
-document.addEventListener('click',e=>{if(e.target.closest('#back')&&navigationIndex>0)history.back();});
+// M-362: fora do DaVinci o Voltar entra no lugar do Fechar; o 2º clique do clique duplo nele não reabre o produto.
+document.addEventListener('click',e=>{if(e.target.closest('#back')&&navigationIndex>0&&!(e.detail>1&&e.timeStamp-productCloseAt<1000))history.back();});
 // F5 on a page reopens it: the first draw reads the page from the address.
 // "#orders/store" opens a page on one of its views (DaVinci's "Pedidos 2" opens the sales read from the stores);
 // "#orders/store/310306" also opens that order (a "V 310306" clicked in a stock entry).

@@ -90,17 +90,9 @@ function readProductCharacteristics(form){
  for(const name of ['short_description_html'])if(form.querySelector(`[data-rich-editor="${name}"]`))data[name]=readRichEditor(name);
  return data;
 }
-document.addEventListener('change',e=>{
- if(e.target.name==='status'&&e.target.type==='checkbox'&&e.target.closest('#product-edit-form'))e.target.closest('label').querySelector('[data-status-label]').textContent=e.target.checked?'Ativado':'Inativo';
-});
-// O que grava na hora, fora do "Salvar produto" (M-73/M-74/M-107: Cor, VENDA; M-124: as caixas Anúncio
-// das medidas; M-142: o Modelo; M-186: o EAN; M-251: o Produto modelo fabricante; M-276: o NCM), não
-// deixa o cadastro "sujo".
-const productSavesApart='[data-p2-regra],[data-p2-menu-box],[data-p2-menu],[data-p2-medida-anuncio],[data-p2-modelo],[data-p2-ean],[data-p2-fabricante],[data-p2-ncm]';
-document.addEventListener('input',e=>{const form=e.target.closest('#product-edit-form');if(form&&!e.target.closest(productSavesApart))form.dataset.dirty='true';});
-document.addEventListener('change',e=>{const form=e.target.closest('#product-edit-form');if(form&&!e.target.closest(productSavesApart))form.dataset.dirty='true';});
-// Edições só de clique (pôr ou tirar peça da Estrutura, M-111) não disparam input nem change, e também
-// deixam o cadastro "sujo": a troca de Categoria e de Tag de envio (M-73) relê a tela e as desfaria
-// sem aviso. Na captura, antes de quem tira a linha (depois disso o botão já não está no formulário).
-const productClickEdits='[data-p2-estrutura-add]:not(:disabled),[data-p2-estrutura-del]:not(:disabled)';
-document.addEventListener('click',e=>{const form=e.target.closest?.('#product-edit-form');if(form&&e.target.closest(productClickEdits))form.dataset.dirty='true';},true);
+function productStatusLabel(input){input.closest('label').querySelector('[data-status-label]').textContent=input.checked?'Ativado':'Inativo';}
+document.addEventListener('change',e=>{if(e.target.name==='status'&&e.target.type==='checkbox'&&e.target.closest('#product-edit-form'))productStatusLabel(e.target);});
+// M-362 (03/12/2026): a Descrição curta só conta como mudança se a pessoa mexeu no editor (productChanges).
+function richTyped(target){const editor=target?.closest?.('[data-rich-editor]');if(editor)editor.dataset.digitado='true';}
+for(const kind of ['input','paste','cut','drop'])document.addEventListener(kind,e=>richTyped(e.target?.closest?.('[data-rich-body],[data-rich-source]')),true);
+document.addEventListener('click',e=>richTyped(e.target?.closest?.('[data-rich-char],[data-rich-action]:not([data-rich-action=fullscreen]):not([data-rich-action=special]):not([data-rich-action=source])')),true);
