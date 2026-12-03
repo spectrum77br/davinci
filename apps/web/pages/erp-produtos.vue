@@ -112,8 +112,9 @@ const AJUDA_CADASTRO = {
         { termo: 'Dimensões', texto: '"Real" é a medida do produto; "Anúncio" é a medida para usar nos anúncios: fica guardada aqui e grava ao sair do campo.' },
         { termo: 'Centro de custo e Categoria', texto: 'gravam na hora, ao escolher no menu.' },
         { termo: 'Categoria de venda', texto: 'é a da linha da Tabela de Preços: pede confirmação, porque muda o preço da linha inteira. Fica travada em produto sem linha ou quando o Centro de custo é de outro departamento.' },
-        { termo: 'Tag de envio', texto: 'troca o código do produto (ex.: dg019.ra vira dg019.sp); mostra uma prévia e pede confirmação.' },
-        // M-294 (02/12/2026): a Prioridade, logo depois da Tag de envio (a ordem da tela).
+        // M-366 (03/12/2026): a aba Envio, com uma linha por tag, no lugar do item Tag de envio.
+        { termo: 'Envio', texto: 'o estoque de cada tag; Total soma todas. O que se salva vale para todas as tags.' },
+        // M-294 (02/12/2026): a Prioridade, logo depois (a ordem da tela).
         { termo: 'Prioridade', texto: 'o sistema envia primeiro a tag escolhida, se tiver estoque, e troca o produto nos pedidos Em aberto. Só em produto simples com o mesmo número em outra tag; vale para o número inteiro.' },
         { termo: 'Condição', texto: 'grava na hora; uma só: Avulso, Novo ou Salvado (as de Cadastros › Produtos condições).' },
         { termo: 'Condição de venda', texto: 'regra especial de margem do produto; abre uma janela própria.' },

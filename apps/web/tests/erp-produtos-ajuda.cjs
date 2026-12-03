@@ -242,10 +242,10 @@ async function principal() {
     // Produto modelo | Cor | …) e o Modelo vira "Modelo do certificado", depois do Certificado.
     // M-251: o Produto modelo fabricante depois do Produto modelo (a ordem da tela).
     // M-276: o NCM entre Condição de venda e DUIMP padrão (a ordem da tela).
-    // M-294: a Prioridade depois da Tag de envio (a ordem da tela).
+    // M-294: a Prioridade depois da Tag de envio (a ordem da tela); M-366: o item Tag de envio virou Envio.
     assert.deepEqual(secaoC('Como ler os campos').itens.map((i) => i.termo), ['Asterisco (*)', 'Composição', 'Produto modelo', 'Produto modelo fabricante', 'Cor',
       'EAN', 'Certificado', 'Modelo do certificado', 'Número e Validade', 'Garantia (meses)', 'Dimensões', 'Centro de custo e Categoria',
-      'Categoria de venda', 'Tag de envio', 'Prioridade', 'Condição', 'Condição de venda', 'NCM', 'DUIMP padrão'])
+      'Categoria de venda', 'Envio', 'Prioridade', 'Condição', 'Condição de venda', 'NCM', 'DUIMP padrão'])
     const item = (termo) => secaoC('Como ler os campos').itens.find((i) => i.termo === termo).texto
     assert.deepEqual(['EAN', 'Certificado', 'Modelo do certificado', 'Número e Validade', 'Garantia (meses)'].map(item), [
       'o administrador digita; grava ao sair do campo. Em branco, vale o da linha da Tabela de Preços.',
@@ -259,7 +259,9 @@ async function principal() {
       'grava na hora; uma só, das cadastradas para o centro de custo do produto (Cadastros › Produtos composição). No kit, vem sozinha quando o código bate com a estrutura.',
       'grava na hora; um só, dos cadastrados para o centro de custo do produto (Cadastros › Produtos modelo).',
     ])
-    // M-294: a Prioridade logo depois da Tag de envio (a ordem da tela), com o texto exato do pedido.
+    // M-366: o texto exato do pedido.
+    assert.equal(item('Envio'), 'o estoque de cada tag; Total soma todas. O que se salva vale para todas as tags.')
+    // M-294: a Prioridade logo depois (a ordem da tela), com o texto exato do pedido.
     assert.equal(item('Prioridade'), 'o sistema envia primeiro a tag escolhida, se tiver estoque, e troca o produto nos pedidos Em aberto. Só em produto simples com o mesmo número em outra tag; vale para o número inteiro.')
     // M-251: o texto exato do pedido.
     assert.equal(item('Produto modelo fabricante'), 'o administrador digita; grava ao sair do campo e vale em todas as tags. Na mala, em branco, mostra em cinza o modelo da Importação (só sugestão).')
@@ -300,7 +302,7 @@ async function principal() {
     for (const trecho of ['É só um aviso: nada é recusado', 'Em branco, vale o da linha da Tabela de Preços',
       'fica guardada aqui e grava ao sair do campo', 'pede confirmação, porque muda o preço da linha inteira',
       'Fica travada em produto sem linha ou quando o Centro de custo é de outro departamento',
-      '(ex.: dg019.ra vira dg019.sp); mostra uma prévia e pede confirmação', 'uma só: Avulso, Novo ou Salvado (as de Cadastros › Produtos condições)',
+      'O que se salva vale para todas as tags', 'uma só: Avulso, Novo ou Salvado (as de Cadastros › Produtos condições)',
       'abre uma janela própria', 'duas linhas também podem dividir uma pasta', 'valem para o mesmo código em qualquer tag.']) {
       assert.ok(tudoC.includes(trecho), `o cadastro fala de: ${trecho}`)
     }

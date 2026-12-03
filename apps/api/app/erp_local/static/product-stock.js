@@ -731,6 +731,11 @@ function stockShownAvailable(p){
  const g=p?provGroup(p.sku):null;if(!g)return productAvailable(p);
  const base=productAvailable(g.product);return base===null?null:base+provDelta(p.sku).net;
 }
+// M-366: os três números de um código como a tela mostra (o `saldoDe` de numeroSaldos).
+function stockShownSaldo(p){
+ const g=provGroup(p.sku),s=numeroSaldo(g?g.product:p),mais=v=>v===null?null:v+provDelta(p.sku).net;
+ return g?{...s,estoque:mais(s.estoque),disponivel:mais(s.disponivel)}:s;
+}
 function stockShownPhysical(sku){
  const p=state?.products?.find(x=>x.sku===sku);if(!p)return null;
  const g=provGroup(sku),base=sideSum((g?g.product:p).balances||[],'physical');
@@ -751,7 +756,9 @@ function provPoll(now){
 }
 // Troca no lugar o Estoque da lista (e, com `panel`, o quadro da direita) destes SKUs, sem redesenhar.
 function stockPaintSkus(skus,panel=true){
- if(!skus?.length||!state||page!=='products'||editingProduct||productsView!=='products')return;
+ if(!skus?.length||!state||page!=='products')return;
+ if(editingProduct){envioPintar(skus);return;} // M-366: a aba Envio do cadastro
+ if(productsView!=='products')return;
  const want=new Set(skus),by=new Map((state.products||[]).map(p=>[p.sku,p]));
  for(const b of document.querySelectorAll('.product-list .p2-split-list button.p2-stock[data-stock-side]')){
   const p=want.has(b.dataset.stockSide)?by.get(b.dataset.stockSide):null;if(!p)continue;

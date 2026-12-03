@@ -541,14 +541,14 @@ def test_m229_filtros_novos_sem_cor_nova_e_bolinhas_lado_a_lado():
         assert sem_comentarios.count(cor) > m229.count(cor), cor
 
 
-# M-294 (02/12/2026): a Prioridade — no cadastro, a caixa da Tag de envio (grupo VENDA) e o menu no padrão
+# M-294 (02/12/2026): a Prioridade — no cadastro, o menu (M-366: na célula da aba Envio) no padrão
 # dos vizinhos, com o estoque à direita em cinza e o rodapé com o traço em cima; na lista, a coluna de
 # 84px e, no "Filtrar", as tags com recuo de 26px dentro de "Com prioridade". Sem cor nova. O comportamento
 # está em ui.cjs.
 def test_m294_prioridade_menu_coluna_e_recuo_sem_cor_nova():
     css = _css()
     sem_comentarios = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
-    assert _regra(css, ".product-head-cell[data-campo=prioridade]") == "position:relative"
+    assert _regra(css, ".p2-envio>tbody>tr>td:last-child") == "position:relative"
     assert _regra(css, ".p2-menu[data-p2-menu-box=prioridade]") == "width:280px"
     # As opções e a caixinha como as da Condição (M-201): 12px em linhas de 24px, na cor do tema.
     assert _regra(css, ".p2-menu[data-p2-menu-box=prioridade] .p2-menu-linha") == _regra(css, ".p2-menu[data-p2-menu-box=condicao] .p2-menu-linha")
@@ -569,9 +569,28 @@ def test_m294_prioridade_menu_coluna_e_recuo_sem_cor_nova():
     detalhes = (STATIC / "product-details.js").read_text(encoding="utf-8")
     assert '<p class="p2-menu-rodape">' in detalhes and "extraClasse:'p2-menu-estoque'" in detalhes
     assert "'Só aparecem as tags que este produto tem. Desmarcar deixa sem prioridade.'" in detalhes
-    # Nenhum texto da Prioridade cita o Bling.
-    trecho = detalhes[detalhes.index("// M-294 (02/12/2026): Prioridade, no grupo VENDA") : detalhes.index("function p2Choose(value){")]
+    # Nenhum texto da aba Envio e da Prioridade cita o Bling.
+    trecho = detalhes[detalhes.index("// M-366 (03/12/2026): a aba Envio — uma linha") : detalhes.index("function p2Choose(value){")]
     assert "Bling" not in trecho
+
+
+# M-366 (03/12/2026): a aba Envio — a faixa de 22px e a tabela das tags, com as medidas do pedido e a cor do
+# cabeçalho do tema (a linha sob o mouse, só a de tag que o produto tem). O comportamento está em ui.cjs.
+def test_m366_tabela_da_aba_envio_medidas_e_cor_do_tema():
+    css = _css()
+    assert _regra(css, ".p2-envio-faixa") == "height:22px"
+    assert "border:1px solid rgb(229,231,235);border-radius:4px" in _regra(css, ".p2-envio-moldura")
+    assert _regra(css, ".p2-envio>thead>tr") == "height:48px"
+    assert _regra(css, ".p2-envio>:not(thead)>tr") == "height:34px"
+    cabecalho = _regra(css, ".p2-envio>thead>tr>th")
+    for parte in ("width:17%;", "background:var(--tema-cabecalho);", "font-size:11px;", "font-weight:700;", "text-align:center;"):
+        assert parte in cabecalho, parte
+    assert _regra(css, ".p2-envio>thead>tr>th:first-child").startswith("width:23%;")
+    assert _regra(css, ".p2-envio>thead>tr>th:last-child").startswith("width:26%;")
+    linha = _regra(css, ".p2-envio>:not(thead)>tr>td")
+    assert "border:0;border-top:1px solid" in linha and "font-size:12px;" in linha and "font-weight:400;" in linha
+    assert _regra(css, ".p2-envio>tfoot>tr>td") == "font-weight:700"
+    assert _regra(css, ".p2-envio>tbody>tr[data-envio-sku]:hover>td") == "background:var(--tema-cabecalho)"
 
 
 # M-121 (28/11/2026): no cadastro do produto o Atualizar do canto some (o botão fica na página) e o Fechar
@@ -633,7 +652,7 @@ def test_m122_condicao_caixa_de_menu_e_menu_de_280px():
     css = _css()
     # A caixa da Condição segura o menu como as outras caixas de menu do cadastro.
     assert (
-        ".product-head-cell[data-campo=tag_envio],.product-head-cell[data-campo=condicao],"
+        ".product-head-cell[data-campo=condicao],"
         ".product-head-cell[data-campo=tipo_estoque]{position:relative}"
     ) in css
     assert _regra(css, ".p2-menu[data-p2-menu-box=condicao]") == "width:280px"

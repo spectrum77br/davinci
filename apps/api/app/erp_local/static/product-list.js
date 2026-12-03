@@ -32,7 +32,15 @@ async function loadCatalogLists(){
  }catch(_){}
  if(!next||JSON.stringify(next)===JSON.stringify(catalogLists))return;
  p2TagsTrocam(next);
+ // M-366: com o cadastro aberto, só a aba Envio e o Código (SKU) mudam com as tags; o digitado fica.
+ if(editingProduct)productTagsChegaram();
  if(state&&page==='products'&&!editingProduct&&!document.activeElement?.matches?.('#catalog-search [name=query],[data-bar-menu-box] input,[data-bar-menu-box] select'))render();
+}
+// Uma leitura por estado lido: a lista e, desde a M-366, o cadastro chamam ao desenhar.
+function catalogListsAgora(){
+ if(catalogListsCedo)catalogListsFor=stateAt;
+ catalogListsCedo=false;
+ if(catalogListsFor!==stateAt)loadCatalogLists();
 }
 // M-363 (03/12/2026): a 1ª leitura da tela Estoque (app.js, refresh) pede as tags junto com o state, para a
 // lista já nascer com uma linha por número: o 1º desenho espera por elas até 3 s. Sem resposta, cada código
@@ -74,7 +82,7 @@ function skuBase(sku){const s=String(sku).toLowerCase(),t=skuTag(s);return t?s.s
 // O nome da condição é comparado sem acento e sem diferenciar maiúsculas (tituloNorm, product-title.js).
 // "avulso" e "salvado" vão SEM ponto, para não parecer tag de código, e NÃO entram na lista oficial de
 // tags. Nada é gravado e o código não muda: é só o que o filtro Tags da barra e o Excel escrevem (a coluna
-// Tag de envio saiu na M-363). O "Alterar em massa › Tag", a caixa Tag de envio do cadastro
+// Tag de envio saiu na M-363). O "Alterar em massa › Tag", a aba Envio do cadastro
 // e o Transferir continuam só com as tags reais (catalogListOf / p2TagOf / skuTag). Sem resposta do
 // DaVinci não há condição: fica a tag real ou "—", e a lista se acerta quando a resposta chega.
 // P2_TAG_CONDICOES na ordem em que valem (Salvado ganha do Avulso).
@@ -233,9 +241,7 @@ function catalogFilterMenu(key){
 let productBarMenu='';
 const plural=(n,one,many)=>`${qty(n)} ${n===1?one:many}`;
 function productFilterBar(matches=catalogMatches(),linhas=p2Linhas(matches)){
- if(catalogListsCedo)catalogListsFor=stateAt;
- catalogListsCedo=false;
- if(catalogListsFor!==stateAt)loadCatalogLists();
+ catalogListsAgora();
  return `<form id="catalog-search" class="catalog-bar" role="search"><label class="catalog-bar-search">${catalogBarIcons.search}<input name="query" value="${esc(catalogQuery)}" placeholder="Buscar por SKU ou nome..." aria-label="Buscar por SKU ou nome" autocomplete="off"></label>${['stock','tag','category','situation'].map(catalogFilterMenu).join('')}${productLayoutMenu()}${productExcelMenu()}<button type="button" class="catalog-bar-button catalog-bar-primary" data-products-refresh title="Ler de novo os produtos e o estoque">${catalogBarIcons.refresh}Atualizar</button>${productConfigMenu(productSelected(matches))}${productIncludeMenu()}${productSelectionTools(linhas)}</form>`;
 }
 // "Selecionar todos" marca os da página (como a caixa da linha de ferramentas que saiu); a seleção

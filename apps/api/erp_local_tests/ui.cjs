@@ -427,12 +427,13 @@ test('M-70: the product editor shows only the clean head and its tabs, without t
     ['comprimento','largura','altura','peso','ean','certificado','modelo','numero','validade','garantia'],
     ['centro_custo','categoria','categoria_venda','condicao','custo','condicao_especial','ncm','duimp_padrao']]);
   assert.equal(form.querySelector('.product-head [data-campo=nome] input[name=name]').value,'A17 Preto');
-  assert.match(form.querySelector('[data-campo=codigo]').textContent,/Código \(SKU\)/);assert.equal(form.querySelector('[data-campo=codigo] input').value,'dg053.sp');
+  assert.match(form.querySelector('[data-campo=codigo]').textContent,/Código \(SKU\)/);assert.equal(form.querySelector('[data-campo=codigo] input').value,'dg053.sp','M-366: sem as tags de Cadastros, inteiro');
   assert.equal(form.querySelector('[data-campo=situacao] [name=status]').checked,true);
   // VENDA: as 4 primeiras são os menus da M-73; depois a Condição (M-122, no lugar da Margem mín), o
   // Custo (R$) da M-109, a Condição de venda (ex-Condição especial, M-123) e a DUIMP.
   // M-125: os obrigatórios com " *".
-  assert.deepEqual(['centro_custo','categoria','categoria_venda','tag_envio'].map(campo=>form.querySelector(`[data-campo=${campo}] label`).firstChild.textContent),['Centro de custo *','Categoria *','Categoria de venda *','Tag de envio *']);
+  assert.deepEqual(['centro_custo','categoria','categoria_venda'].map(campo=>form.querySelector(`[data-campo=${campo}] label`).firstChild.textContent),['Centro de custo *','Categoria *','Categoria de venda *']);
+  assert.equal(form.querySelector('[data-campo=tag_envio]'),null,'M-366: a caixa Tag de envio saiu');
   // M-73: o select de Categoria saiu de Características (foi para a linha 2).
   assert.equal(form.querySelector('[name=product_category]'),null);
   // M-276: o NCM (sem asterisco) entre a Condição de venda e a DUIMP padrão.
@@ -467,8 +468,8 @@ test('M-70: saving from the clean screen sends back every hidden field exactly a
   await ticks();
   assert.deepEqual(requests.map(r=>r.kind),['product.update']);
   const sent=requests[0].payload;
-  assert.deepEqual(Object.keys(sent).sort(),['data','sku','version']);
-  assert.equal(sent.sku,'dg053.sp');assert.equal(sent.version,4);
+  assert.deepEqual(Object.keys(sent).sort(),['data','sku','todas_as_tags','version']);
+  assert.equal(sent.sku,'dg053.sp');assert.equal(sent.version,4);assert.deepEqual(sent.todas_as_tags,['name'],'M-366: só o mexido vale para todas as tags');
   const expected={...fullDetails,name:'A17 Preto 2'};
   // M-109/M-110: o que saiu da tela (Estoque, DUN, complementar, links, observações, tags) não vai:
   // chave ausente = o servidor mantém o guardado. O custo só vai quando mexido no Custo (R$).
@@ -1011,14 +1012,14 @@ async function menusEditor(product,{rules=regrasUranyx(),status=200,consulta,cen
   return {...ctx,w,calls,data,box,products,cell,caixa,abrir,opcoes,marcar,notice:()=>d.getElementById('notice').textContent,mine:p=>calls.filter(c=>c.path===p||c.path.startsWith(p))};
 }
 
-test('M-73: row 2 starts with Centro de custo, Categoria, Categoria de venda and Tag de envio, each a white box with the value and an arrow',async()=>{
+test('M-73: row 2 starts with Centro de custo, Categoria and Categoria de venda, each a white box with the value and an arrow',async()=>{
   const e=await menusEditor(kitUranyx());
   // O DaVinci recebe a linha (pricing_id) e a categoria do ERP para devolver o herdado e a categoria de venda.
   assert.deepEqual(e.mine('/api/produto-regras/').map(c=>[c.method,c.url]),[['GET','/api/produto-regras/dg019.ra%2Ba020.ra?linha=L19&categoria=Celular+Kit']]);
-  const row=['centro_custo','categoria','categoria_venda','tag_envio'].map(c=>e.cell(c));
-  assert.deepEqual(row.map(c=>c.querySelector('label').firstChild.textContent),['Centro de custo *','Categoria *','Categoria de venda *','Tag de envio *']);
-  // O exemplo do pedido: Celular | Celular Kit | Regular | .ra.
-  assert.deepEqual(row.map(c=>c.querySelector('[data-p2-menu] span').textContent),['Celular','Celular Kit','Regular','.ra']);
+  const row=['centro_custo','categoria','categoria_venda'].map(c=>e.cell(c));
+  assert.deepEqual(row.map(c=>c.querySelector('label').firstChild.textContent),['Centro de custo *','Categoria *','Categoria de venda *']);
+  // O exemplo do pedido: Celular | Celular Kit | Regular.
+  assert.deepEqual(row.map(c=>c.querySelector('[data-p2-menu] span').textContent),['Celular','Celular Kit','Regular']);
   for(const c of row){const b=c.querySelector('[data-p2-menu]');assert.equal(b.type,'button');assert.equal(b.disabled,false,c.dataset.campo);assert.equal(b.getAttribute('aria-haspopup'),'true');assert.ok(b.querySelector('svg.p2-menu-seta'));assert.equal(b.name,'');}
   // Em branco, o centro é o departamento (em cinza), com a origem na dica.
   assert.ok(e.caixa('centro_custo').classList.contains('is-herdado'));
@@ -1027,9 +1028,9 @@ test('M-73: row 2 starts with Centro de custo, Categoria, Categoria de venda and
   assert.equal(e.caixa('categoria_venda').title,'Categorias de Contas Celular. Vale para a linha inteira da Tabela de Preços e muda o preço (pede confirmação).');
   // Nenhum menu aberto até clicar; os centros só são lidos ao abrir.
   assert.equal(e.document.querySelector('[data-p2-menu-box]'),null);assert.equal(e.mine('/api/centros-custo').length,0);
-  // Produto sem tag mostra "—".
+  // Produto sem centro mostra "—".
   const z=await menusEditor(fullProduct({sku:'z2821',price_table:null}),{rules:{...regrasUranyx(),sku:'z2821',sku_base:'z2821',linha:null,centro_custo_herdado:null,centro_custo_origem:null}});
-  assert.equal(z.caixa('tag_envio').textContent,'—');assert.equal(z.caixa('centro_custo').textContent,'—');
+  assert.equal(z.caixa('centro_custo').textContent,'—');
 });
 
 test('M-73: Centro de custo reads Cadastros › Centro de custo when it opens, keeps one checked, saves for the product and unchecking goes back to the department',async()=>{
@@ -1080,7 +1081,7 @@ test('M-73: Categoria uses the "Alterar categoria" route for this one SKU, also 
   assert.deepEqual(e.opcoes('categoria'),listasM73.categorias.map(n=>[n,n==='Celular Kit']));
   await e.marcar('categoria','Celular');
   const bulk=e.mine('/api/erp-local/catalog/bulk-category');
-  assert.equal(bulk.length,1);assert.deepEqual(bulk[0].body,{skus:['dg019.ra+a020.ra'],category:'Celular'});assert.equal(bulk[0].headers['X-ERP-Local'],'1');
+  assert.equal(bulk.length,1);assert.deepEqual(bulk[0].body,{skus:['dg019.ra+a020.ra'],category:'Celular',todas_as_tags:true});assert.equal(bulk[0].headers['X-ERP-Local'],'1');
   assert.equal(e.requests.length,0,'nenhum comando do cadastro (o modo Consulta trava os outros)');
   assert.match(e.notice(),/Categoria de dg019\.ra\+a020\.ra trocada para Celular/);
   assert.equal(e.caixa('categoria').textContent,'Celular');
@@ -1157,7 +1158,7 @@ test('M-204: dg115.ci+a004.ci (Celular herdado, "Celular Kit") — the Categoria
   for(const p of menu.querySelectorAll('.p2-menu-nota')){const n=e.w.getComputedStyle(p);assert.deepEqual([n.fontSize,n.color],['11px','rgb(107, 114, 128)']);}
   // Trocar continua pela rota do "Alterar categoria" (um SKU só).
   await e.marcar('categoria','Acessórios');
-  assert.deepEqual(e.mine('/api/erp-local/catalog/bulk-category').map(c=>c.body),[{skus:['dg115.ci+a004.ci'],category:'Acessórios'}]);
+  assert.deepEqual(e.mine('/api/erp-local/catalog/bulk-category').map(c=>c.body),[{skus:['dg115.ci+a004.ci'],category:'Acessórios',todas_as_tags:true}]);
 });
 
 test('M-204: the chosen centro wins over the inherited one; a current category of another centro gets the notice on top and nothing changes by itself',async()=>{
@@ -1287,14 +1288,14 @@ test('M-204: options without centro (the old /listas, or no category with a cent
 });
 
 // M-110/M-111 (27/11): as tags e o DUN saíram da tela; sobram as edições só de clique da Estrutura.
-test('M-73: click-only edits (add or remove a part in Estrutura) also hold the Categoria and Tag de envio swaps, which reload the screen',async()=>{
+test('M-73: click-only edits (add or remove a part in Estrutura) also hold the Categoria swap, which reloads the screen',async()=>{
   const comPeca=()=>kitUranyx({kind:'kit',structure:{version:1,mode:'virtual',components:[{sku:'demo.aparelho',quantity:'1'}],expanded:[]}});
   const casos=[
     ['pôr peça',d=>{d.querySelector('[data-product-edit-tab=structure]').click();d.querySelector('#product-edit-form [data-p2-estrutura-add]').click();}],
     ['tirar peça',d=>{d.querySelector('[data-product-edit-tab=structure]').click();d.querySelector('#product-edit-form [data-p2-estrutura-del] svg').dispatchEvent(new d.defaultView.MouseEvent('click',{bubbles:true}));}],
   ];
   for(const [nome,mexe] of casos){
-    const e=await menusEditor(comPeca(),{previa:()=>{throw new Error('não pode pedir a prévia');}});
+    const e=await menusEditor(comPeca());
     assert.equal(mudouM362(e),false,nome);
     mexe(e.document);
     assert.equal(mudouM362(e),true,nome);
@@ -1302,9 +1303,6 @@ test('M-73: click-only edits (add or remove a part in Estrutura) also hold the C
     assert.equal(e.mine('/api/erp-local/catalog/bulk-category').length,0,nome);
     // M-362: a janela "Salvar as alterações?" no lugar da recusa; Cancelar fica como está.
     e.document.querySelector('#p2-sair [data-p2-sair=""]').click();await ticks();assert.equal(mudouM362(e),true,nome);
-    await e.abrir('tag_envio');await e.marcar('tag_envio','.sp');
-    assert.equal(e.mine('/api/produtos/trocar-tag').length,0,nome);
-    assert.ok(e.document.querySelector('#p2-sair'),nome);
   }
   // A peça tirada continua fora (nada foi relido por cima).
   const e=await menusEditor(comPeca());
@@ -1358,84 +1356,29 @@ test('M-73: Categoria de venda lists the active ones of the line department, ask
   t.caixa('categoria_venda').click();await ticks();assert.equal(t.document.querySelector('[data-p2-menu-box]'),null);
 });
 
-test('M-73: Tag de envio asks the M-46 preview, shows current → new code, swaps only after OK with an Idempotency-Key and reopens by the new code',async()=>{
-  const simples=fullProduct({price_table:{line:'dg052,dg053',line_name:'uranyx A17',department:'Celular',pricing_id:'L53'}});
-  const e=await menusEditor(simples,{consulta:{active:true},rules:regrasUranyx({sku:'dg053.sp',sku_base:'dg053'}),
-    previa:b=>({body:{itens:[{sku:b.skus[0],novo:'dg053.ra',acao:'alterar',motivo:null}],alterar:1,pular:0}}),
-    troca:b=>({body:{itens:[{sku:b.skus[0],novo:'dg053.ra',estado:'ok',motivo:null,situacao:'ok'}],ok:1,pulado:0,falhou:0,sem_confirmacao:0}})});
-  assert.equal(e.caixa('tag_envio').textContent,'.sp');
-  await e.abrir('tag_envio');
-  assert.deepEqual(e.opcoes('tag_envio'),listasM73.tags_envio.map(t=>[t,t==='.sp']));
-  await e.marcar('tag_envio','.ra');
-  const previa=e.mine('/api/produtos/trocar-tag/previa');
-  assert.equal(previa.length,1);assert.deepEqual(previa[0].body,{skus:['dg053.sp'],tag:'.ra'});assert.equal(previa[0].credentials,'same-origin');
-  assert.equal(e.mine('/api/produtos/trocar-tag').filter(c=>c.path==='/api/produtos/trocar-tag').length,0,'nada trocado antes do OK');
-  const janela=()=>e.document.getElementById('p2-tag-produto');
-  assert.equal(janela().querySelector('[data-p2-tag-troca]').textContent,'dg053.sp → dg053.ra');
-  // Cancelar: nada troca.
-  janela().querySelector('[data-p2-tag-cancelar]').click();await ticks();
-  assert.equal(janela(),null);assert.equal(e.calls.filter(c=>c.path==='/api/produtos/trocar-tag').length,0);
-  await e.abrir('tag_envio');await e.marcar('tag_envio','.ra');
-  janela().querySelector('[data-p2-tag-confirmar]').click();await ticks(12);
-  const troca=e.calls.filter(c=>c.path==='/api/produtos/trocar-tag');
-  assert.equal(troca.length,1);assert.deepEqual(troca[0].body,{skus:['dg053.sp'],tag:'.ra'});assert.match(troca[0].headers['Idempotency-Key'],/^[0-9a-f-]{36}$/);
-  // Avisa e reabre pelo código novo.
-  assert.equal(janela(),null);
-  assert.equal(e.notice(),'O código mudou: dg053.sp → dg053.ra. O cadastro foi aberto pelo código novo.');
-  assert.equal(e.document.querySelector('[data-campo=codigo] input').value,'dg053.ra');
-  assert.equal(e.requests.length,0);
-  // O ERP ainda sem o código novo: volta à lista e diz quando aparece.
-  const l=await menusEditor(simples,{renomeia:false,rules:regrasUranyx({sku:'dg053.sp',sku_base:'dg053'}),
-    previa:b=>({body:{itens:[{sku:b.skus[0],novo:'dg053.ci',acao:'alterar',motivo:null}],alterar:1,pular:0}}),
-    troca:b=>({body:{itens:[{sku:b.skus[0],novo:'dg053.ci',estado:'ok',motivo:null,situacao:'ok'}],ok:1,pulado:0,falhou:0}})});
-  await l.abrir('tag_envio');await l.marcar('tag_envio','.ci');
-  l.document.getElementById('p2-tag-produto').querySelector('[data-p2-tag-confirmar]').click();await ticks(12);
-  assert.equal(l.document.querySelector('#product-edit-form'),null);
-  assert.equal(l.notice(),'O código mudou: dg053.sp → dg053.ci. A tela Estoque leva até ~1 hora para mostrar o código novo: abra o produto pela lista depois.');
+// M-366 (03/12/2026): a troca da tag pelo cadastro (a caixa da M-73) saiu; as regras dela (a prévia, o kit, o código que
+// já existe, a confirmação) continuam na Configuração › Trocar a tag, com os testes de lá.
+test('M-366: the cadastro no longer swaps the Tag de envio — no box, and no click on the Envio table calls the swap, for a simple product and for a kit',async()=>{
+  const nunca=()=>{throw new Error('o cadastro não troca a tag');};
+  for(const [product,rules] of [[fullProduct(),regrasUranyx({sku:'dg053.sp',sku_base:'dg053'})],[kitUranyx(),regrasUranyx()]]){
+    const e=await menusEditor(product,{rules,previa:nunca,troca:nunca}),d=e.document;
+    assert.equal(e.cell('tag_envio'),null);assert.equal(d.querySelector('[data-p2-menu=tag_envio]'),null);
+    for(const el of d.querySelectorAll('.p2-envio td,.p2-envio td *'))el.click();await ticks(10);
+    assert.deepEqual([e.mine('/api/produtos/trocar-tag').length,e.calls.filter(c=>c.method!=='GET').length,e.requests.length],[0,0,0],product.sku);
+    assert.equal(d.getElementById('product-edit-form').dataset.sku,product.sku);
+  }
 });
 
-test('M-73: Tag de envio follows the M-46 rules: a kit is skipped with its reason (no swap), and so is a code that already exists',async()=>{
-  const e=await menusEditor(kitUranyx(),{
-    previa:b=>({body:{itens:[{sku:b.skus[0],novo:'dg019.ra+a020.sp',acao:'pular',motivo:'kit não muda de tag: troque nas peças'}],alterar:0,pular:1}}),
-    troca:()=>{throw new Error('não deveria trocar');}});
-  const menu=await e.abrir('tag_envio');
-  assert.match(menu.textContent,/Kit não troca de tag \(regra da troca de tag da Configuração\): troque nas peças/);
-  await e.marcar('tag_envio','.sp');
-  const janela=e.document.getElementById('p2-tag-produto');
-  assert.equal(janela.querySelector('[data-p2-tag-troca]').textContent,'dg019.ra+a020.ra → dg019.ra+a020.sp');
-  assert.equal(janela.querySelector('[data-p2-tag-motivo]').textContent,'Não troca: kit não muda de tag: troque nas peças');
-  assert.equal(janela.querySelector('[data-p2-tag-confirmar]'),null);
-  janela.querySelector('[data-p2-tag-cancelar]').click();await ticks();
-  assert.equal(e.calls.filter(c=>c.path==='/api/produtos/trocar-tag').length,0);assert.equal(e.caixa('tag_envio').textContent,'.ra');
-  // Código novo que já existe: o motivo da M-46, sem trocar.
-  const x=await menusEditor(fullProduct(),{rules:regrasUranyx({sku:'dg053.sp',sku_base:'dg053'}),
-    previa:b=>({body:{itens:[{sku:b.skus[0],novo:'dg053.ra',acao:'pular',motivo:'já existe: use Transferir no estoque'}],alterar:0,pular:1}})});
-  await x.abrir('tag_envio');await x.marcar('tag_envio','.ra');
-  assert.equal(x.document.querySelector('[data-p2-tag-motivo]').textContent,'Não troca: já existe: use Transferir no estoque');
-  // O Bling fora do ar na prévia: a recusa como o DaVinci deu.
-  const b=await menusEditor(fullProduct(),{rules:regrasUranyx({sku:'dg053.sp',sku_base:'dg053'}),previa:()=>({status:503,body:{detail:{code:'bling_not_connected',message:'Bling não conectado.'}}})});
-  await b.abrir('tag_envio');await b.marcar('tag_envio','.ra');
-  assert.equal(b.notice(),'Bling não conectado.');assert.equal(b.document.getElementById('p2-tag-produto'),null);
-  // Na hora de trocar a M-46 ainda pode pular (outro trocou antes): mostra o motivo.
-  const p=await menusEditor(fullProduct(),{rules:regrasUranyx({sku:'dg053.sp',sku_base:'dg053'}),
-    previa:b=>({body:{itens:[{sku:b.skus[0],novo:'dg053.ra',acao:'alterar',motivo:null}],alterar:1,pular:0}}),
-    troca:b=>({body:{itens:[{sku:b.skus[0],novo:'dg053.ra',estado:'pulado',motivo:'já existe: use Transferir no estoque',situacao:'pulado'}],ok:0,pulado:1,falhou:0}})});
-  await p.abrir('tag_envio');await p.marcar('tag_envio','.ra');
-  p.document.getElementById('p2-tag-produto').querySelector('[data-p2-tag-confirmar]').click();await ticks(12);
-  assert.equal(p.document.querySelector('[data-p2-tag-motivo]').textContent,'Não trocou: já existe: use Transferir no estoque');
-  assert.equal(p.document.querySelector('[data-campo=codigo] input').value,'dg053.sp');
-});
-
-test('M-73: whoever is not admin sees the four locked, and without the DaVinci they stay locked showing what the ERP knows',async()=>{
+test('M-73: whoever is not admin sees the three locked, and without the DaVinci they stay locked showing what the ERP knows',async()=>{
   const v=await menusEditor(kitUranyx(),{rules:regrasUranyx({pode_editar:false})});
-  for(const campo of ['centro_custo','categoria','categoria_venda','tag_envio']){assert.equal(v.caixa(campo).disabled,true,campo);assert.match(v.caixa(campo).title,/Só o administrador altera\./,campo);}
-  assert.deepEqual(['centro_custo','categoria','categoria_venda','tag_envio'].map(c=>v.caixa(c).textContent),['Celular','Celular Kit','Regular','.ra']);
+  for(const campo of ['centro_custo','categoria','categoria_venda']){assert.equal(v.caixa(campo).disabled,true,campo);assert.match(v.caixa(campo).title,/Só o administrador altera\./,campo);}
+  assert.deepEqual(['centro_custo','categoria','categoria_venda'].map(c=>v.caixa(c).textContent),['Celular','Celular Kit','Regular']);
   v.caixa('centro_custo').click();await ticks();
   assert.equal(v.document.querySelector('[data-p2-menu-box]'),null);assert.equal(v.mine('/api/centros-custo').length,0);
-  // DaVinci sem resposta: travados, com a dica; a categoria e a tag (do ERP) continuam à mostra.
+  // DaVinci sem resposta: travados, com a dica; a categoria (do ERP) continua à mostra.
   const off=await menusEditor(kitUranyx(),{status:502});
-  for(const campo of ['centro_custo','categoria','categoria_venda','tag_envio']){assert.equal(off.caixa(campo).disabled,true,campo);assert.match(off.caixa(campo).title,/Não consegui ler do DaVinci/,campo);}
-  assert.deepEqual(['centro_custo','categoria','categoria_venda','tag_envio'].map(c=>off.caixa(c).textContent),['—','Celular Kit','—','.ra']);
+  for(const campo of ['centro_custo','categoria','categoria_venda']){assert.equal(off.caixa(campo).disabled,true,campo);assert.match(off.caixa(campo).title,/Não consegui ler do DaVinci/,campo);}
+  assert.deepEqual(['centro_custo','categoria','categoria_venda'].map(c=>off.caixa(c).textContent),['—','Celular Kit','—']);
   // Serviço: sem Categoria (como o select antigo de Características).
   const srv=await menusEditor(kitUranyx({sku:'srv.1',kind:'service'}));
   assert.equal(srv.cell('categoria').innerHTML,'');assert.ok(srv.caixa('centro_custo'));
@@ -1465,7 +1408,7 @@ test('M-107: Cor comes right before Formato in row 1 — a menu box without the 
   // Sem cor: "—" em cinza. Nada vem do nome ("… - Vermelho").
   assert.equal(box.textContent,'—');assert.ok(box.classList.contains('is-vazio'));
   // As outras caixas de menu continuam com a seta.
-  for(const c of ['centro_custo','categoria','categoria_venda','tag_envio'])assert.ok(e.caixa(c).querySelector('svg.p2-menu-seta'),c);
+  for(const c of ['centro_custo','categoria','categoria_venda'])assert.ok(e.caixa(c).querySelector('svg.p2-menu-seta'),c);
   // A lista começa vazia.
   let menu=await e.abrir('cor');
   assert.ok(menu.classList.contains('p2-menu'));assert.equal(menu.textContent,'Nenhuma cor cadastrada.');
@@ -1939,13 +1882,13 @@ test('M-358: Envio opens first and only one tab shows at a time; switching tabs 
   const e=await menusEditor(dg115(),{rules:regrasDg115(),others:pecas054()});const d=e.document,form=()=>d.querySelector('#product-edit-form');
   assert.deepEqual(abasM358(d),[['Envio','true',true],['Especificações','false',false]]);
   assert.deepEqual(abertasM358(d),['shipping']);
-  // A aba Envio: só as duas caixas de sempre, sem título; VENDA e o alto ficam sem elas.
+  // M-366: a aba Envio é só a tabela das tags, sem título; VENDA e o alto ficam sem ela.
   const envio=d.querySelector('[data-product-section=shipping]');
-  assert.deepEqual([...envio.querySelectorAll('[data-campo]')].map(c=>[c.dataset.campo,c.querySelector('label').firstChild.textContent]),[['tag_envio','Tag de envio *'],['prioridade','Prioridade']]);
-  assert.equal(envio.querySelector('h3'),null);assert.equal(d.querySelector('.product-head [data-campo=tag_envio],.product-head [data-campo=prioridade]'),null);
-  assert.equal(e.caixa('tag_envio').textContent,'.ci');assert.equal(e.cell('codigo').querySelector('input').value,'dg115.ci','o Código segue com a tag');
-  // O menu aberto numa aba fecha ao trocar de aba.
-  await e.abrir('tag_envio');assert.ok(d.querySelector('[data-p2-menu-box=tag_envio]'));
+  assert.deepEqual([...envio.querySelectorAll('[data-campo]')].map(c=>[c.dataset.campo,!!c.querySelector('table.p2-envio')]),[['prioridade',true]]);
+  assert.equal(envio.querySelector('h3'),null);assert.equal(d.querySelector('.product-head [data-campo=prioridade]'),null);
+  assert.equal(e.cell('codigo').querySelector('input').value,'dg115','M-366: o Código mostra o número');
+  // O menu aberto fecha ao trocar de aba.
+  await e.abrir('cor');assert.ok(d.querySelector('[data-p2-menu-box=cor]'));
   const antes=e.calls.length;
   for(const [id,nome] of [['characteristics','Especificações'],['shipping','Envio'],['characteristics','Especificações']]){
     d.querySelector(`[data-product-edit-tab=${id}]`).click();await ticks();
@@ -1990,10 +1933,10 @@ test('M-358: a service shows only what it had (no DIMENSÕES, no Categoria, no F
   assert.deepEqual(abasM358(s.document).map(a=>a[0]),['Envio','Especificações']);
   assert.deepEqual([...s.document.querySelectorAll('.product-group')].filter(g=>s.w.getComputedStyle(g).display!=='none').map(g=>g.dataset.grupo),['descricao','certificado','venda','envio','marketing']);
   assert.equal(s.cell('categoria').innerHTML,'');assert.equal(s.cell('fotos_medidas'),null);
-  assert.ok(s.caixa('tag_envio'));assert.ok(s.caixa('prioridade'));
+  assert.deepEqual(envioM366(s.document).map(l=>l.join(' ')),['.cd — — — —','.ci — — — —','.pi — — — —','.ra — — — —','.sa — — — —','.sp — — — —','Total — — — —'],'M-366: serviço, tudo "—"');assert.equal(s.document.querySelector('.p2-envio button'),null);
   const c=await menusEditor(kitM358(),{consulta:{active:true},rules:regrasDg115({sku:'dg054.sp+a003.sp+a004.sp',sku_base:'dg054+a003+a004',pode_editar:false}),others:pecasM358()});
   const d=c.document;assert.ok(d.querySelector('#product-edit-form.read-only'));assert.deepEqual(abertasM358(d),['shipping']);
-  for(const campo of ['tag_envio','prioridade'])assert.equal(c.caixa(campo).disabled,true,campo);
+  assert.equal(d.querySelector('.p2-envio button'),null,'M-366: Prioridade travada');
   for(const id of ['characteristics','structure','shipping']){d.querySelector(`[data-product-edit-tab=${id}]`).click();assert.deepEqual(abertasM358(d),[id]);}
   for(const el of d.querySelectorAll('[data-product-section=structure] [name=quantity]'))assert.equal(el.disabled,true);
   d.querySelector('#product-edit-cancel').click();assert.ok(d.querySelector('.product-list'));assert.equal(c.requests.length,0);
@@ -2029,12 +1972,12 @@ test('M-358: an error in a field of a hidden tab opens the tab of the field befo
    assert.deepEqual(await visto,[aba,'Recusado: '+code+' Nada foi salvo.'],caso);assert.ok(enviado.payload.structure,caso);
   }
   // Prioridade: gravando, a pessoa troca de aba e o DaVinci recusa.
-  const r=await prioridadeEditor(produtoM294('dg054.ci'),regrasM294('dg054.ci',{prioridade_opcoes:[opcaoM294('.sp','dg054.sp',155)]}));
-  let solta;r.segurarPut=new Promise(ok=>{solta=ok;});r.recusa={status:409,body:{detail:{code:'x',message:'Prioridade recusada.'}}};
-  await r.abrir('prioridade');await r.marcarTag('.sp');
+  const r=await envioPage('dg054.ci');
+  let solta;r.s.segurarPut=new Promise(ok=>{solta=ok;});r.s.recusa={status:409,body:{detail:{code:'x',message:'Prioridade recusada.'}}};
+  await r.abrir('.ci');await r.marcar('.sp');
   r.document.querySelector('[data-product-edit-tab=characteristics]').click();assert.deepEqual(abertasM358(r.document),['characteristics']);
   solta();await ticks(10);
-  assert.deepEqual(abertasM358(r.document),['shipping']);assert.match(r.notice(),/recusada/);
+  assert.deepEqual(abertasM358(r.document),['shipping']);assert.match(r.aviso(),/recusada/);
 });
 
 test('M-112/M-358: the head grouped by affinity — DESCRIÇÃO, DIMENSÕES and CERTIFICADO, VENDA, every group with its title; Especificações opens with Fotos, Embalagem and the short description already open (M-121: no MARKETING title)',async()=>{
@@ -2292,17 +2235,17 @@ test('M-362: leaving through the menus, the browser back or another product asks
   }
 });
 
-test('M-362: changing Categoria or Tag de envio with a change asks the same; Salvar saves, stays in the product and goes on with the swap',async()=>{
-  const opcoes={bulk:()=>null,previa:()=>({body:{itens:[]}}),troca:()=>({body:{itens:[]}})};
-  const e=await abreM362(opcoes),trocas=()=>e.mine('/api/erp-local/catalog/bulk-category').length;
+test('M-362: changing Categoria with a change asks the same; Salvar saves, stays in the product and goes on with the swap',async()=>{
+  const e=await abreM362({bulk:()=>null}),trocas=()=>e.mine('/api/erp-local/catalog/bulk-category').length;
   const categoria=async()=>{await e.abrir('categoria');await e.marcar('categoria','Celular Kit');};
   e.digita('name','Digitado');await categoria();assert.ok(e.janela());assert.equal(trocas(),0);
   await e.responder('');assert.deepEqual([trocas(),e.campo('name').value],[0,'Digitado']);
   await categoria();await e.responder('sim',30);
   assert.deepEqual([e.banco.gravou,e.banco.p.name,trocas(),e.aberto()],[1,'Digitado',1,true]);
-  const n=await abreM362(opcoes);n.digita('name','Digitado');
-  await n.abrir('tag_envio');await n.marcar('tag_envio','.sp');await n.responder('nao');
-  assert.deepEqual([n.banco.enviados.length,n.mine('/api/produtos/trocar-tag/previa').length,n.campo('name').value],[0,1,dg115M362().name]);
+  assert.deepEqual(e.banco.enviados[0].payload.todas_as_tags,['name'],'M-366: o Salvar da janela manda os mexidos, como o Fechar');
+  const n=await abreM362({bulk:()=>null});n.digita('name','Digitado');
+  await n.abrir('categoria');await n.marcar('categoria','Celular Kit');await n.responder('nao');
+  assert.deepEqual([n.banco.enviados.length,n.mine('/api/erp-local/catalog/bulk-category').length,n.campo('name').value],[0,1,dg115M362().name]);
 });
 
 test('M-362: F5 or closing the tab warns only with a change; Enter neither saves nor closes; switching tabs is not a change; any redraw keeps what was typed',async()=>{
@@ -2602,30 +2545,30 @@ test('M-124: when one Anúncio box finishes saving, what is being typed in anoth
   assert.equal(e.anuncio('largura').value,'3','o que a pessoa digita não é apagado');
 });
 
-test('M-125/M-141: the required fields (11 since M-142) get " *" and the empty mark, by the examples z0400, dg115.ci and b001; since M-141 no red border (the box looks like any other); nothing else changes',async()=>{
-  // M-142: Certificado, Número e Validade saíram da lista dos 14 (não são mais obrigatórios): sobram 11.
-  const OBRIGATORIOS=['modelo','comprimento','largura','altura','peso','centro_custo','categoria','categoria_venda','tag_envio','custo','duimp_padrao'];
+test('M-125/M-141: the required fields (10 since M-366) get " *" and the empty mark, by the examples z0400, dg115.ci and b001; since M-141 no red border (the box looks like any other); nothing else changes',async()=>{
+  // M-142: Certificado, Número e Validade saíram da lista dos 14 (não são mais obrigatórios). M-366: e a Tag de envio: sobram 10.
+  const OBRIGATORIOS=['modelo','comprimento','largura','altura','peso','centro_custo','categoria','categoria_venda','custo','duimp_padrao'];
   const vazios=e=>OBRIGATORIOS.filter(c=>e.marca(c)==='vazio');
   // z0400 (inativo, sem linha na Tabela de Preços).
   const z=await cadastroM124(z0400M125(),{rules:regrasZ0400M125(),midias:midiasM126('z0400','z0400'),consulta:{active:true}});
   // M-211: sem certificado, o Modelo do certificado fica vazio e travado, sem " *" e sem a marca.
-  assert.deepEqual(vazios(z),['comprimento','largura','altura','peso','categoria_venda','tag_envio','duimp_padrao']);
+  assert.deepEqual(vazios(z),['comprimento','largura','altura','peso','categoria_venda','duimp_padrao']);
   assert.deepEqual([z.caixa('modelo').value,z.caixa('modelo').disabled,z.marca('modelo'),z.cell('modelo').querySelector('label').firstChild.textContent],['',true,null,'Modelo do certificado']);
   assert.deepEqual(['centro_custo','categoria','custo'].map(c=>[z.marca(c),z.caixa(c).textContent||z.caixa(c).value]),[['ok','Celular'],['ok','Celular'],['ok','1.000,00']]);
-  assert.equal(z.caixa('categoria_venda').textContent,'—');assert.equal(z.caixa('tag_envio').textContent,'—');
+  assert.equal(z.caixa('categoria_venda').textContent,'—');
   for(const campo of ['certificado','numero','validade'])assert.equal(z.cell(campo).querySelector('[data-p2-obrigatorio]'),null,campo);
   // dg115.ci: só as quatro medidas e a Categoria ("Sem categoria"); o Modelo vem do certificado (USM003).
   const dg=await cadastroM124(dg115M125(),{rules:regrasDg115M125(),midias:midiasM126('dg115.ci','dg115')});
   assert.deepEqual(vazios(dg),['comprimento','largura','altura','peso','categoria']);
-  assert.deepEqual([dg.caixa('modelo').value,dg.caixa('categoria').textContent,dg.caixa('categoria_venda').textContent,dg.caixa('tag_envio').textContent,dg.caixa('custo').value,dg.caixa('duimp_padrao').value,dg.caixa('duimp_padrao').placeholder],['USM003','Sem categoria','Regular','.ci','630,00','','celular importado pela duimp 26BR0003333333-3']);
-  // b001 (mala, medidas 20, 15, 8 e 0,5; sem certificado, M-211: o Modelo do certificado vazio e sem marca): só a Tag de envio ("—").
+  assert.deepEqual([dg.caixa('modelo').value,dg.caixa('categoria').textContent,dg.caixa('categoria_venda').textContent,dg.caixa('custo').value,dg.caixa('duimp_padrao').value,dg.caixa('duimp_padrao').placeholder],['USM003','Sem categoria','Regular','630,00','','celular importado pela duimp 26BR0003333333-3']);
+  // b001 (mala, medidas 20, 15, 8 e 0,5; sem certificado, M-211: o Modelo do certificado vazio e sem marca): nada vazio.
   const b=await cadastroM124(b001(),{rules:regrasB001(),midias:midiasM126('b001','b001')});
-  assert.deepEqual(vazios(b),['tag_envio']);
-  // " *" só nos 11 (e no Nome); o resto sem (EAN, Cor, Formato, Código, Situação, Certificado, Número, Validade, Condição, Condição de venda).
+  assert.deepEqual(vazios(b),[]);
+  // " *" só nos 10 (e no Nome); o resto sem (EAN, Cor, Formato, Código, Situação, Certificado, Número, Validade, Condição, Condição de venda).
   // M-211: b001 não tem certificado — o "Modelo do certificado" fica sem o " *" (o dg115.ci, com certificado, tem).
   const rotulos=[...b.document.querySelectorAll('.product-head [data-campo] label,[data-product-section=shipping] [data-campo] label')].filter(l=>l.closest('[data-campo]').parentElement.closest('[data-campo]')===null).map(l=>l.firstChild.textContent.trim());
   assert.equal(b.cell('modelo').querySelector('label').firstChild.textContent,'Modelo do certificado');assert.equal(dg.cell('modelo').querySelector('label').firstChild.textContent,'Modelo do certificado *');
-  assert.deepEqual(rotulos.filter(t=>t.endsWith(' *')),['Nome *','Comprimento (cm) *','Largura (cm) *','Altura (cm) *','Peso (kg) *','Centro de custo *','Categoria *','Categoria de venda *','Custo (R$) *','DUIMP padrão *','Tag de envio *']);
+  assert.deepEqual(rotulos.filter(t=>t.endsWith(' *')),['Nome *','Comprimento (cm) *','Largura (cm) *','Altura (cm) *','Peso (kg) *','Centro de custo *','Categoria *','Categoria de venda *','Custo (R$) *','DUIMP padrão *']);
   // M-276: o NCM também não é obrigatório.
   for(const campo of ['ean','cor','formato','codigo','situacao','certificado','numero','validade','condicao','condicao_especial','ncm'])assert.equal(b.cell(campo).querySelector('[data-p2-obrigatorio]'),null,campo);
   // A caixa Anúncio nunca é marcada, nem vazia.
@@ -2662,8 +2605,8 @@ test('M-125: the hint only on the listed fields and only while empty; inherited 
   // Categoria de venda (M-143: sem linha, a nota do caso + a frase).
   assert.equal(z.caixa('categoria_venda').title,'Categorias de Contas Celular (pelo centro de custo Celular).\nObrigatório. Sem linha na Tabela de Preços, fica guardada no produto.');
   assert.equal(z.cell('categoria_venda').querySelector('label').title,z.caixa('categoria_venda').title);
-  // Os outros obrigatórios ficam marcados sem frase nova (Tag de envio, DUIMP).
-  assert.doesNotMatch(z.caixa('tag_envio').title+z.caixa('duimp_padrao').title,/Obrigatório/);
+  // Os outros obrigatórios ficam marcados sem frase nova (DUIMP).
+  assert.doesNotMatch(z.caixa('duimp_padrao').title,/Obrigatório/);
   // Preenchidos: sem a frase (a de hoje continua). dg115.ci: o Modelo vem do certificado, travado.
   const dg=await cadastroM124(dg115M125(),{rules:regrasDg115M125(),midias:midiasM126('dg115.ci','dg115')});
   assert.equal(dg.caixa('modelo').title,'Vem do certificado (smartphone 4G — USM003 — Anatel 07197-26-18234): com número, o modelo é o dele e trava. Para digitar, tire o certificado.');
@@ -2679,7 +2622,7 @@ test('M-125: the hint only on the listed fields and only while empty; inherited 
   // O que vem do DaVinci e não chegou (fora do ar) não é marcado (M-142: o Modelo também); o que o ERP já tem, sim.
   const off=await cadastroM124(z0400M125(),{midias:midiasM126('z0400','z0400')});
   for(const campo of ['modelo','centro_custo','categoria_venda','duimp_padrao'])assert.equal(off.marca(campo),null,campo);
-  assert.equal(off.marca('categoria'),'ok');assert.equal(off.marca('tag_envio'),'vazio');assert.equal(off.marca('comprimento'),'vazio');
+  assert.equal(off.marca('categoria'),'ok');assert.equal(off.marca('comprimento'),'vazio');
   // Sem o DaVinci, a cópia da Tabela de Preços do ERP aparece travada e sem marca (a antiga, sem a Validade: vazia).
   const antiga=await cadastroM124(fullProduct(),{midias:midiasM126('dg053.sp','dg053')});
   assert.deepEqual([antiga.caixa('modelo').value,antiga.caixa('modelo').disabled,antiga.marca('modelo'),antiga.caixa('validade').value],['A17 Pro Max',true,null,'']);
@@ -7065,11 +7008,12 @@ const tagOficiais=['.cd','.ci','.pi','.ra','.sa','.sp'];
 const tagAntes=casos=>casos.map(c=>[c[0],c[3].startsWith('.')?c[3]:'—']);
 // lista(body, resposta): no lugar da resposta de sempre do POST /api/produto-regras/lista (uma promessa
 // segura a resposta); e.condicoes muda o que o DaVinci guarda (vale na próxima leitura).
-async function tagCondPage({casos=tagCasos,lista,beforeOpen}={}){
+async function tagCondPage({casos=tagCasos,lista,beforeOpen,tags}={}){
  const none={cor_id:null,cor:null,condicao_ids:[],margem_min:null,margem_min_herdada:null,centro_custo:null,centro_custo_herdado:null,tem_linha:false,categoria_venda:null,categoria_venda_ativa:null,modelo:null,certificado_numero:null,condicao_resumo:'—',condicao_vigente:false,condicao_piso:null,fotos_count:null,videos_count:null,embalagens_count:null};
  const condicoes=Object.fromEntries(casos.filter(c=>c[2]!==null).map(c=>[c[0],c[2]]));
  const resposta=body=>({body:{produtos:Object.fromEntries(body.produtos.filter(i=>condicoes[i.sku]).map(i=>[i.sku,{...none,sku_base:i.sku,condicao_nomes:condicoes[i.sku]}])),ignorados:body.produtos.filter(i=>!condicoes[i.sku]).map(i=>i.sku),pode_editar:true}});
  const e=await listPage({products:casos.map(([sku,name],i)=>lp(sku,name,{position:100-i})),categories:[],beforeOpen,routes:{
+  ...tags?{'/api/produto-cadastros/listas':{body:{categorias:[],tags_envio:tags}}}:{},
   '/api/produto-regras/lista':lista?body=>lista(body,resposta):resposta,
   '/api/produto-regras/*':(_,call)=>{const sku=decodeURIComponent(call.path.slice('/api/produto-regras/'.length)),nomes=condicoes[sku]||[];return {body:regrasDg115({sku,sku_base:sku,condicao_ids:nomes.map(n=>`K-${n.slice(0,2).toUpperCase()}`),condicao_nomes:nomes})};},
  }});
@@ -7209,8 +7153,8 @@ test('Tag de envio pela Condição: the Excel has "salvado" / "avulso" in the Ta
  assert.deepEqual((await e.download()).rows,inteiro);
 });
 
-test('Tag de envio pela Condição: "Alterar em massa › Tag" and the Tag de envio box of the cadastro keep only the real tags, and nothing is written',async()=>{
- const e=await tagCondPage({beforeOpen:tagColunaLigada}),d=e.document;
+test('Tag de envio pela Condição: "Alterar em massa › Tag" and the Envio table of the cadastro (M-366) keep only the real tags, and nothing is written',async()=>{
+ const e=await tagCondPage({beforeOpen:tagColunaLigada,tags:tagOficiais}),d=e.document;
  assert.equal(e.tag('z2823'),'avulso');assert.equal(e.tag('z2817.mala'),'salvado');
  // Alterar em massa › Tag: é troca de CÓDIGO — só a lista oficial, com ou sem itens marcados.
  const abrir=()=>{if(!d.querySelector('[data-bar-menu-box=config]'))d.querySelector('[data-bar-menu=config]').click();return d.querySelector('[data-bar-menu-box=config]');};
@@ -7220,10 +7164,10 @@ test('Tag de envio pela Condição: "Alterar em massa › Tag" and the Tag de en
  assert.deepEqual(opcoes(),tagOficiais.map(t=>[t,t]));assert.equal(abrir().querySelector('[data-bulk-field="tag.value"]').value,'.cd');
  assert.doesNotMatch(abrir().textContent,/avulso|salvado/i);
  d.body.click();
- // O cadastro do z2823: Condição Avulso e a caixa Tag de envio com "—", como antes.
+ // O cadastro do z2823: Condição Avulso e, na aba Envio, só as tags de verdade, todas "—" (o número, só no Total).
  d.querySelector('[data-edit-product="z2823"]').click();await tick(10);
  const caixa=campo=>d.querySelector(`#product-edit-form [data-campo=${campo}] [data-p2-menu]`);
- assert.equal(caixa('condicao').textContent,'Avulso');assert.equal(caixa('tag_envio').textContent,'—');
+ assert.equal(caixa('condicao').textContent,'Avulso');assert.deepEqual(envioM366(d).map(l=>l[0]),[...tagOficiais,'Total']);assert.deepEqual([...new Set(envioM366(d).slice(0,-1).flatMap(l=>l.slice(1)))],['—']);
  d.getElementById('product-edit-cancel').click();await tick(8);
  assert.equal(e.tag('z2823'),'avulso','de volta à lista, igual');
  // Nada gravado: nenhum comando ao ERP e, no DaVinci, só leituras (a lista é um POST de leitura).
@@ -9014,170 +8958,335 @@ test('M-300 item 6: a janela da Saída mostra o disponível ao vivo ("…" lendo
 // venda do número); PUT só com prioridade_estoque, guardada pelo número sem a tag; POST /lista com
 // prioridade_estoque em cada código (null no kit, no inativo e no produto da própria tag). Nada sai daqui.
 const tagM294=sku=>{const s=String(sku).toLowerCase();return s.includes('+')?null:['.ci','.pi','.ra','.sa','.sp'].find(t=>s.length>t.length&&s.endsWith(t))||null;};
-const produtoM294=(sku,extra={})=>fullProduct({sku,name:`Uranyx ${sku}`,category:{version:1,id:'c3',path:[{name:'Celular'}]},price_table:null,...extra});
 const regrasM294=(sku,extra={})=>({...regrasVazias,sku,sku_base:String(sku).split('+').map(p=>p.replace(/\.(cd|ci|pi|ra|sa|sp|us)$/,'')).join('+'),centro_custo_id:null,centro_custo:null,centro_custo_herdado:{id:'CEL',nome:'Celular'},centro_custo_origem:'da categoria Celular',linha:null,cor_id:null,cor:null,prioridade_estoque:null,prioridade_opcoes:[],...extra});
 const opcaoM294=(tag,sku,estoque,ativo=true)=>({tag,sku,estoque,ativo});
 // A ordem de VENDA desde a M-358 (03/12/2026): 8 caixas, com o NCM entre Condição de venda e DUIMP padrão. A
 // Tag de envio e a Prioridade ficam na aba Envio.
 const VENDA_M358=['centro_custo','categoria','categoria_venda','condicao','custo','condicao_especial','ncm','duimp_padrao'];
-// O cadastro (menusEditor) com o PUT da prioridade como o servidor: guarda a escolha (sem o ponto) e devolve
-// null no produto da própria tag. `recusa` = a recusa do PUT; `segurar` / `segurarPut` = uma promessa que os
-// GETs / o PUT esperam.
-async function prioridadeEditor(product,rules,{consulta,others}={}){
-  const e=await menusEditor(product,{rules,consulta,others});
-  const inner=e.w.fetch;Object.assign(e,{puts:[],recusa:null,segurar:null,segurarPut:null});
-  e.w.fetch=async(url,options={})=>{
-    const path=String(url).split('?')[0],method=options.method||'GET';
-    if(path.startsWith('/api/produto-regras/')&&path!=='/api/produto-regras/lista'){
-      if(method==='GET'&&e.segurar)await e.segurar;
-      const body=options.body?JSON.parse(options.body):{};
-      if(method==='PUT'&&'prioridade_estoque' in body){
-        e.puts.push({path,body});
-        if(e.segurarPut)await e.segurarPut;
-        if(e.recusa)return {ok:false,status:e.recusa.status,json:async()=>JSON.parse(JSON.stringify(e.recusa.body))};
-        const g=body.prioridade_estoque?String(body.prioridade_estoque).replace(/^\./,'').toLowerCase():null,atual=decodeURIComponent(path.slice('/api/produto-regras/'.length));
-        e.data.prioridade_estoque=g&&tagM294(atual)==='.'+g?null:g;
-      }
-    }
-    return inner(url,options);
-  };
-  e.gets=()=>e.calls.filter(c=>c.method==='GET'&&c.path.startsWith('/api/produto-regras/')).length;
+// M-366 (03/12/2026): a aba Envio do cadastro, com as tags de Cadastros e o DaVinci da Prioridade de mentira
+// (servidorM294). Os números do exemplo do pedido.
+const m366P=(sku,fisico,reservado=0,extra={})=>m363P(sku,fisico,fisico===null?extra:{balances:[{depot:'geral',physical:String(fisico),reserved:String(reservado),available:String(fisico-reservado)}],...extra});
+const m366Rows=()=>[m366P('dg054.sp',160,8),m366P('dg054.ci',118),m363Kit('dg054.sp+a003.sp+a004.sp',103),m363Kit('dg054.ci+a003.ci+a004.ci',89),m366P('b025.12',84,0,m363Mala),m366P('z2827.us',1)];
+// As linhas da tabela, como a pessoa lê: [tag, estoque, reservado, disponível, prioridade]. `soErp`: os códigos que o
+// DaVinci não conhece (o Copiar produto cria só no ERP).
+const envioM366=d=>[...d.querySelectorAll('.p2-envio>:not(thead)>tr')].map(tr=>[...tr.cells].map(c=>c.firstChild.textContent));
+async function envioPage(sku='dg054.sp',{products=m366Rows(),soErp=[],guardada={dg054:'sp'},admin,semCampo,ajusta,routes={},...options}={}){
+ const s=servidorM294(products.filter(p=>!soErp.includes(p.sku)),{semCampo,admin,guardada});ajusta?.(s);
+ const c=await m363Page({products,...options,routes:{...s.routes,...routes}}),d=c.document,w=c.dom.window;
+ Object.assign(c,{s,w,
+  abrirProduto:async codigo=>{w.eval(`productEditOpen(${JSON.stringify(codigo)})`);await tick(12);},
+  envio:()=>envioM366(d).map(l=>l.join(' ')),
+  celula:tag=>d.querySelector(`[data-envio-tag="${tag}"]`).lastElementChild,
+  botao:tag=>c.celula(tag).querySelector('[data-p2-menu]'),
+  menu:()=>d.querySelector('[data-p2-menu-box=prioridade]'),
+  abrir:async tag=>{c.botao(tag).click();await tick(12);return c.menu();},
   // [tag, o texto da direita, marcada, desligada]
-  e.tags=()=>[...e.cell('prioridade').querySelectorAll('[data-p2-menu-opcao]')].map(i=>[i.closest('label').querySelector('span').textContent,i.closest('label').querySelector('.p2-menu-estoque')?.textContent??null,i.checked,i.disabled]);
-  e.marcarTag=async tag=>{const i=[...e.cell('prioridade').querySelectorAll('[data-p2-menu-opcao]')].find(i=>i.dataset.p2MenuOpcao===tag);assert.ok(i,`opção ${tag}`);i.click();await ticks(10);};
-  return e;
+  opcoes:()=>[...d.querySelectorAll('[data-p2-menu-box=prioridade] [data-p2-menu-opcao]')].map(i=>[i.dataset.p2MenuOpcao,i.closest('label').querySelector('.p2-menu-estoque')?.textContent??null,i.checked,i.disabled]),
+  marcar:async tag=>{const i=d.querySelector(`[data-p2-menu-box=prioridade] [data-p2-menu-opcao="${tag}"]`);assert.ok(i,`opção ${tag}`);i.click();await tick(12);},
+ });
+ await c.abrirProduto(sku);return c;
 }
+const coluna=c=>c.envio().map(l=>l.split(' ').at(-1)).join(' ');
 
-test('M-294: Prioridade right after Tag de envio — the Tag de envio box without the asterisk, ".sp" from the GET, "—" in the product of the tag itself; the menu read again when it opens, A–Z with the stock in grey and the footer',async()=>{
-  const e=await prioridadeEditor(produtoM294('dg054.ci'),regrasM294('dg054.ci',{prioridade_estoque:'sp',prioridade_opcoes:[opcaoM294('.sp','dg054.sp',155)]}));
-  // M-358 (03/12/2026): as duas caixas na aba Envio, fora de VENDA.
-  const campos=g=>[...e.document.querySelectorAll(`.product-group[data-grupo=${g}] .product-group-cells>[data-campo]`)].map(c=>c.dataset.campo);
-  assert.deepEqual(campos('envio'),['tag_envio','prioridade']);assert.deepEqual(campos('venda'),VENDA_M358);
-  const cell=e.cell('prioridade');assert.ok(cell.classList.contains('product-head-cell'));
-  assert.equal(cell.querySelector('label.p2-menu-cell').firstChild.textContent,'Prioridade','sem asterisco');
-  const box=e.caixa('prioridade');
-  assert.ok(box.classList.contains('p2-menu-caixa'));assert.equal(box.type,'button');assert.equal(box.name,'','fora do "Salvar produto"');
-  assert.ok(box.querySelector('svg.p2-menu-seta'),'a seta, como a Tag de envio');
-  assert.equal(box.hasAttribute('data-p2-obrigatorio'),false,'não é obrigatório');
-  assert.equal(box.textContent,'.sp');assert.ok(!box.classList.contains('is-herdado'));assert.equal(box.disabled,false);
-  assert.equal(box.title,'O sistema envia primeiro a tag escolhida');
-  // O menu relê o GET agora (o estoque de agora) e mostra as outras tags do número, com o rodapé.
-  const antes=e.gets(),menu=await e.abrir('prioridade');
-  assert.equal(e.gets(),antes+1,'lido ao abrir');
-  assert.equal(menu.getAttribute('data-p2-menu-box'),'prioridade');
-  assert.deepEqual(e.tags(),[['.sp','155 em estoque',true,false]]);
-  const rodape=menu.querySelector('.p2-menu-rodape');
-  assert.equal(rodape.textContent,'Só aparecem as tags que este produto tem. Desmarcar deixa sem prioridade.');
-  assert.equal(rodape,menu.lastElementChild,'no fim do menu');
-  assert.equal(menu.querySelector('input:not([type=checkbox]),textarea'),null);
-  e.caixa('prioridade').click();await ticks();assert.equal(e.document.querySelector('[data-p2-menu-box]'),null,'de novo, fecha');
-  assert.equal(e.puts.length,0,'abrir não grava');
-  // dg054.sp: a .sp é a dele, então "—" (o DaVinci devolve null) e o menu com a .ci.
-  const sp=await prioridadeEditor(produtoM294('dg054.sp'),regrasM294('dg054.sp',{prioridade_estoque:null,prioridade_opcoes:[opcaoM294('.ci','dg054.ci',117)]}));
-  assert.equal(sp.caixa('prioridade').textContent,'—');assert.ok(sp.caixa('prioridade').classList.contains('is-herdado'),'em cinza, como a Tag de envio sem tag');
-  assert.equal(sp.caixa('prioridade').disabled,false);
-  await sp.abrir('prioridade');assert.deepEqual(sp.tags(),[['.ci','117 em estoque',false,false]]);
-});
-
-test('M-294: mark, swap and unmark — saved at once with only prioridade_estoque, for the whole number; stock 0 can be marked, thousands with a dot, A–Z',async()=>{
-  const e=await prioridadeEditor(produtoM294('a001.pi'),regrasM294('a001.pi',{prioridade_opcoes:[opcaoM294('.sp','a001.sp',1227),opcaoM294('.ci','a001.ci',0),opcaoM294('.ra','a001.ra',8)]}));
-  assert.equal(e.caixa('prioridade').textContent,'—');
-  await e.abrir('prioridade');
-  assert.deepEqual(e.tags(),[['.ci','0 em estoque',false,false],['.ra','8 em estoque',false,false],['.sp','1.227 em estoque',false,false]],'A–Z, com 0 também marcável e milhar com ponto');
-  await e.marcarTag('.ci');
-  assert.deepEqual(e.puts,[{path:'/api/produto-regras/a001.pi',body:{prioridade_estoque:'ci'}}],'só a chave dela, sem o ponto');
-  const put=e.calls.find(c=>c.method==='PUT');assert.equal(put.credentials,'same-origin');assert.equal(put.url,'/api/produto-regras/a001.pi?categoria=Celular');
-  assert.equal(e.caixa('prioridade').textContent,'.ci');assert.equal(e.document.querySelector('[data-p2-menu-box]'),null,'fecha depois de gravar');
-  assert.equal(e.notice(),'Prioridade de a001: .ci.');assert.ok(!e.document.getElementById('notice').classList.contains('error'));
-  // Marcar outra troca (escolha única).
-  await e.abrir('prioridade');assert.deepEqual(e.tags().map(t=>[t[0],t[2]]),[['.ci',true],['.ra',false],['.sp',false]]);
-  // Enquanto grava, a caixa já mostra a escolhida e o menu diz "Gravando…".
-  let solta;e.segurarPut=new Promise(r=>{solta=r;});
-  e.cell('prioridade').querySelector('[data-p2-menu-opcao=".sp"]').click();await ticks();
-  assert.equal(e.caixa('prioridade').textContent,'.sp');assert.equal(e.caixa('prioridade').getAttribute('aria-busy'),null);
-  assert.match(e.cell('prioridade').querySelector('[data-p2-menu-box]').textContent,/Gravando…/);
-  assert.ok([...e.cell('prioridade').querySelectorAll('[data-p2-menu-opcao]')].every(i=>i.disabled),'as caixinhas travam enquanto grava');
-  e.segurarPut=null;solta();await ticks(10);
-  assert.deepEqual(e.puts.at(-1).body,{prioridade_estoque:'sp'});assert.equal(e.caixa('prioridade').textContent,'.sp');assert.equal(e.notice(),'Prioridade de a001: .sp.');
-  // Desmarcar a marcada: sem prioridade.
-  await e.abrir('prioridade');await e.marcarTag('.sp');
-  assert.deepEqual(e.puts.at(-1).body,{prioridade_estoque:null});
-  assert.equal(e.caixa('prioridade').textContent,'—');assert.ok(e.caixa('prioridade').classList.contains('is-herdado'));
-  assert.equal(e.notice(),'a001 ficou sem prioridade.');
-  assert.equal(e.puts.length,3);assert.equal(e.requests.length,0,'nada no ERP');
-});
-
-test('M-294: a tag kept without an active product shows only the tag, to be unmarked; an inactive one not marked cannot be chosen',async()=>{
-  const e=await prioridadeEditor(produtoM294('dg054.ci'),regrasM294('dg054.ci',{prioridade_estoque:'ra',prioridade_opcoes:[opcaoM294('.sp','dg054.sp',155),opcaoM294('.ra','dg054.ra',null,false)]}));
-  assert.equal(e.caixa('prioridade').textContent,'.ra');
-  await e.abrir('prioridade');
-  assert.deepEqual(e.tags(),[['.ra',null,true,false],['.sp','155 em estoque',false,false]],'a .ra só com a tag, marcada, para desmarcar');
-  await e.marcarTag('.ra');
-  assert.deepEqual(e.puts.map(p=>p.body),[{prioridade_estoque:null}]);assert.equal(e.caixa('prioridade').textContent,'—');
-  const outra=await prioridadeEditor(produtoM294('dg054.ci'),regrasM294('dg054.ci',{prioridade_estoque:'sp',prioridade_opcoes:[opcaoM294('.sp','dg054.sp',155),opcaoM294('.ra','dg054.ra',null,false)]}));
-  await outra.abrir('prioridade');
-  assert.deepEqual(outra.tags(),[['.ra',null,false,true],['.sp','155 em estoque',true,false]]);
-  assert.ok(outra.cell('prioridade').querySelector('[data-p2-menu-opcao=".ra"]').closest('label').classList.contains('is-info'));
-});
-
-test('M-294: locked (grey, "—", the hint) with no options — kit, simple without another sales tag, .cd; who is not admin sees the value locked; not read or an older DaVinci: locked like the neighbours, without error',async()=>{
-  const trava='Só produto simples com o mesmo número em outra tag';
-  for(const [sku,kind] of [['dg010.pi+a020.pi','kit'],['z2826','simple'],['a019.cd','simple']]){
-    const e=await prioridadeEditor(produtoM294(sku,{kind}),regrasM294(sku,{prioridade_estoque:null,prioridade_opcoes:[]}));
-    const box=e.caixa('prioridade');
-    assert.equal(box.textContent,'—',sku);assert.ok(box.disabled,sku);assert.ok(box.classList.contains('is-herdado'));
-    assert.equal(box.title,trava,sku);
-    const antes=e.gets();box.click();await ticks();
-    assert.equal(e.document.querySelector('[data-p2-menu-box]'),null,`${sku}: não abre`);assert.equal(e.gets(),antes);
+test('M-294/M-366: Prioridade in the Envio table — "1º" in the marked tag and "—" in the others, also opened by the tag itself; text without arrow; the menu with every sales tag of the number, read when it opens, A–Z with the stock in grey and the footer',async()=>{
+  for(const sku of ['dg054.sp','dg054.ci']){
+    const e=await envioPage(sku),d=e.document;
+    assert.deepEqual(e.envio(),['.cd — — — —','.ci 118 0 118 —','.dv — — — —','.pi — — — —','.ra — — — —','.sp 160 8 152 1º','Total 278 8 270 —'],sku);
+    // O POST pede só os códigos do número, uma vez ao abrir; o da própria tag vem vazio.
+    const lidas=e.s.lists.filter(b=>b.produtos.length<5);assert.deepEqual(lidas,[{produtos:[{sku:'dg054.sp'},{sku:'dg054.ci'}]}],sku);
+    const box=e.botao('.sp');assert.deepEqual([box.type,box.name,box.textContent,box.querySelector('svg'),box.title],['button','','1º',null,'O sistema envia primeiro a tag escolhida']);
+    assert.deepEqual([...d.querySelectorAll('.p2-envio button')].map(b=>b.dataset.p2Linha),['.ci','.sp'],'só as tags de venda que o produto tem');
+    const antes=e.s.gets.length,menu=await e.abrir('.sp');
+    assert.deepEqual(e.s.gets.slice(antes),['dg054.ci','dg054.sp'],'lido ao abrir: cada código traz só as outras tags');
+    assert.equal(menu.closest('tr').dataset.envioTag,'.sp','abre na linha clicada');
+    assert.deepEqual(e.opcoes(),[['.ci','118 em estoque',false,false],['.sp','152 em estoque',true,false]],sku);
+    const rodape=menu.querySelector('.p2-menu-rodape');assert.equal(rodape.textContent,'Só aparecem as tags que este produto tem. Desmarcar deixa sem prioridade.');assert.equal(rodape,menu.lastElementChild);
+    // Outra linha: o mesmo menu, nela; de novo, fecha.
+    await e.abrir('.ci');assert.equal(e.menu().closest('tr').dataset.envioTag,'.ci');assert.equal(d.querySelectorAll('[data-p2-menu-box]').length,1);
+    await e.abrir('.ci');assert.equal(e.menu(),null);
+    assert.deepEqual(e.s.puts,[],'abrir não grava');
   }
-  // Quem não é administrador: vê a tag, travada, com a dica e o "Só o administrador altera.".
-  const leitor=await prioridadeEditor(produtoM294('dg054.ci'),regrasM294('dg054.ci',{pode_editar:false,prioridade_estoque:'sp',prioridade_opcoes:[opcaoM294('.sp','dg054.sp',155)]}));
-  assert.equal(leitor.caixa('prioridade').textContent,'.sp');assert.ok(leitor.caixa('prioridade').disabled);
-  assert.equal(leitor.caixa('prioridade').title,'O sistema envia primeiro a tag escolhida\nSó o administrador altera.');
-  // Sem ler do DaVinci: travada como as vizinhas, sem aviso de erro.
-  const fora=await menusEditor(produtoM294('dg054.ci'),{rules:regrasM294('dg054.ci'),status:503});
-  assert.equal(fora.caixa('prioridade').textContent,'—');assert.ok(fora.caixa('prioridade').disabled);
-  assert.equal(fora.caixa('prioridade').title,fora.caixa('cor').title.split('\n').at(-1),'a mesma trava da Cor');
-  assert.equal(fora.document.getElementById('notice').classList.contains('error'),false);
+});
+
+test('M-294/M-366: mark, swap and unmark — saved at once with only prioridade_estoque, through the code of another tag; stock 0 can be marked, thousands with a dot, A–Z',async()=>{
+  const rows=[m366P('a001.pi',3),m366P('a001.sp',1227),m366P('a001.ci',0),m366P('a001.ra',8)];
+  const e=await envioPage('a001.pi',{products:rows,guardada:{}});
+  assert.equal(coluna(e),'— — — — — — —');
+  await e.abrir('.pi');
+  assert.deepEqual(e.opcoes(),[['.ci','0 em estoque',false,false],['.pi','3 em estoque',false,false],['.ra','8 em estoque',false,false],['.sp','1.227 em estoque',false,false]]);
+  await e.marcar('.ci');
+  assert.deepEqual(e.s.puts,[['a001.pi',{prioridade_estoque:'ci'}]],'só a chave dela, sem o ponto, pelo código de outra tag');
+  const put=e.calls.find(c=>c.method==='PUT');assert.equal(put.credentials,'same-origin');
+  assert.equal(coluna(e),'— 1º — — — — —');assert.equal(e.menu(),null,'fecha depois de gravar');
+  assert.equal(e.aviso(),'Prioridade de a001: .ci.');assert.ok(!e.document.getElementById('notice').classList.contains('error'));
+  // Marcar outra troca (escolha única). Enquanto grava, a coluna já mostra a escolhida e o menu diz "Gravando…".
+  await e.abrir('.ci');assert.deepEqual(e.opcoes().filter(o=>o[2]).map(o=>o[0]),['.ci']);
+  let solta;e.s.segurarPut=new Promise(r=>{solta=r;});await e.marcar('.sp');
+  assert.equal(coluna(e),'— — — — — 1º —');assert.match(e.menu().textContent,/Gravando…/);assert.ok(e.opcoes().every(o=>o[3]),'as caixinhas travam enquanto grava');
+  // Um redesenho no meio não grava de novo.
+  e.w.eval('render()');await tick(4);assert.equal(e.s.puts.length,2);
+  e.s.segurarPut=null;solta();await tick(12);
+  assert.deepEqual(e.s.puts.at(-1),['a001.ci',{prioridade_estoque:'sp'}]);assert.equal(coluna(e),'— — — — — 1º —');assert.equal(e.aviso(),'Prioridade de a001: .sp.');
+  // A própria tag do código aberto (.pi), que o código aberto não aceita: vai por outro.
+  await e.abrir('.sp');await e.marcar('.pi');assert.deepEqual(e.s.puts.at(-1),['a001.ci',{prioridade_estoque:'pi'}]);assert.equal(coluna(e),'— — — 1º — — —');
+  // Desmarcar a marcada: sem prioridade.
+  await e.abrir('.ra');await e.marcar('.pi');
+  assert.deepEqual(e.s.puts.at(-1),['a001.ci',{prioridade_estoque:null}]);assert.equal(coluna(e),'— — — — — — —');
+  assert.equal(e.aviso(),'a001 ficou sem prioridade.');
+  assert.equal(e.s.puts.length,4);assert.equal(e.called('/api/erp-local/commands').length,0,'nada no ERP');
+});
+
+test('M-294/M-366: a tag kept without an active product shows "1º" and is there only to be unmarked; an inactive one not marked cannot be chosen',async()=>{
+  const inativo={details:{version:1,status:'inactive'}};
+  const rows=()=>[m366P('dg054.ci',118),m366P('dg054.sp',155),m366P('dg054.ra',4,0,inativo)];
+  const e=await envioPage('dg054.ci',{products:rows(),guardada:{dg054:'ra'}});
+  assert.equal(coluna(e),'— — — — 1º — —');assert.equal(e.envio()[4],'.ra 4 0 4 1º','o inativo aparece');
+  await e.abrir('.ci');assert.deepEqual(e.opcoes(),[['.ci','118 em estoque',false,false],['.ra',null,true,false],['.sp','155 em estoque',false,false]]);
+  await e.marcar('.ra');assert.deepEqual(e.s.puts.map(p=>p[1]),[{prioridade_estoque:null}]);assert.equal(coluna(e),'— — — — — — —');
+  // Guardada numa tag que o produto nem tem mais: o "1º" fica à vista, sem clique naquela linha.
+  const s=await envioPage('dg054.ci',{products:[m366P('dg054.ci',118)],guardada:{dg054:'ra'}});
+  assert.equal(coluna(s),'— — — — 1º — —');assert.equal(s.botao('.ra'),null);await s.abrir('.ci');assert.deepEqual(s.opcoes(),[['.ra',null,true,false]]);
+  // A inativa que não é a marcada: aparece desligada e o clique não grava.
+  const x=await envioPage('dg054.ci',{products:rows(),ajusta:s=>{const regras=s.routes['/api/produto-regras/*'];s.routes['/api/produto-regras/*']=async(b,c)=>{const r=await regras(b,c);r.body.prioridade_opcoes.push(opcaoM294('.ra','dg054.ra',null,false));return r;};}});
+  await x.abrir('.sp');assert.deepEqual(x.opcoes(),[['.ci','118 em estoque',false,false],['.ra',null,false,true],['.sp','155 em estoque',true,false]]);
+  assert.ok(x.document.querySelector('[data-p2-menu-opcao=".ra"]').closest('label').classList.contains('is-info'));
+  await x.marcar('.ra');assert.deepEqual(x.s.puts,[]);
+});
+
+test('M-366: a tag that exists only in the ERP (Copiar produto) never hides the others — the menu keeps every tag, the "1º" stays and the choice is saved through a code the DaVinci knows',async()=>{
+  // A copiada vem antes das outras em A–Z; a marcada é a .pi.
+  const e=await envioPage('a900.ci',{products:[m366P('a900.ci',0),m366P('a900.pi',5),m366P('a900.sp',9)],soErp:['a900.ci'],guardada:{a900:'pi'}});
+  assert.equal(coluna(e),'— — — 1º — — —');await e.abrir('.pi');
+  assert.deepEqual(e.opcoes(),[['.pi','5 em estoque',true,false],['.sp','9 em estoque',false,false]]);assert.equal(coluna(e),'— — — 1º — — —','abrir o menu não apaga o "1º"');
+  await e.marcar('.sp');assert.deepEqual(e.s.puts,[['a900.pi',{prioridade_estoque:'sp'}]]);assert.equal(e.aviso(),'Prioridade de a900: .sp.');assert.equal(coluna(e),'— — — — — 1º —');
+  await e.abrir('.sp');await e.marcar('.sp');assert.deepEqual(e.s.puts[1],['a900.pi',{prioridade_estoque:null}]);assert.equal(coluna(e),'— — — — — — —');
+  // No meio das outras: a .ci marcada continua no menu.
+  const f=await envioPage('a900.ra',{products:[m366P('a900.ci',5),m366P('a900.ra',0),m366P('a900.sp',9)],soErp:['a900.ra'],guardada:{a900:'ci'}});
+  await f.abrir('.ra');assert.deepEqual(f.opcoes(),[['.ci','5 em estoque',true,false],['.sp','9 em estoque',false,false]]);
+  await f.marcar('.ci');assert.deepEqual(f.s.puts,[['a900.sp',{prioridade_estoque:null}]]);
+  // O DaVinci só conhece uma: não há o que escolher. Não abre e fica travada.
+  const g=await envioPage('a900.ci',{products:[m366P('a900.ci',5),m366P('a900.ra',0)],soErp:['a900.ra'],guardada:{}});
+  assert.equal(await g.abrir('.ci'),null);assert.equal(g.celula('.ci').title,'Só produto simples com o mesmo número em outra tag');assert.deepEqual(g.s.puts,[]);
+});
+
+test('M-294/M-366: locked in grey with the hints — reading, without an answer, luggage, fewer than two sales tags, who is not admin, and the kit with the "1º" of its first piece; an older DaVinci without error',async()=>{
+  const trava='Só produto simples com o mesmo número em outra tag',naoLeu='Não consegui ler do DaVinci agora. Feche e abra o produto de novo.';
+  const ver=(e,tag)=>{const td=e.celula(tag);return [td.textContent,td.className,td.title,!!e.document.querySelector('.p2-envio button')];};
+  for(const [sku,tag,rows] of [['b025.12','.cd'],['z2827.us','.sp'],['dg010.sp','.sp',[m366P('dg010.sp',4)]],['a019.cd','.cd',[m366P('a019.cd',4),m366P('a019.sp',4)]]]){
+    const e=await envioPage(sku,rows?{products:rows}:{});assert.deepEqual(ver(e,tag),['—','is-travada',trava,false],sku);
+    e.celula(tag).click();await tick(8);assert.deepEqual([e.menu(),e.s.puts],[null,[]]);
+  }
+  // Quem não é administrador: vê o "1º", travado.
+  const leitor=await envioPage('dg054.sp',{admin:false});assert.deepEqual(ver(leitor,'.sp'),['1º','is-travada','O sistema envia primeiro a tag escolhida\nSó o administrador altera.',false]);
+  // Kit: o "1º" da 1ª peça (o POST pede os códigos dela), travado.
+  const kit=await envioPage('dg054.ci+a003.ci+a004.ci');
+  assert.deepEqual(kit.s.lists.at(-1),{produtos:[{sku:'dg054.sp'},{sku:'dg054.ci'}]});
+  assert.deepEqual(kit.envio(),['.cd — — — —','.ci 89 0 89 —','.dv — — — —','.pi — — — —','.ra — — — —','.sp 103 0 103 1º','Total 192 0 192 —']);
+  assert.deepEqual(ver(kit,'.sp'),['1º','is-travada','O kit segue a prioridade da 1ª peça',false]);
+  // Lendo: "Carregando…"; sem resposta (as regras ou a marcada): "—", sem aviso de erro.
+  let solta;const lendo=await envioPage('dg054.sp',{routes:{'/api/produto-regras/lista':body=>new Promise(r=>{solta=()=>r({body:{produtos:Object.fromEntries(body.produtos.map(p=>[p.sku,{prioridade_estoque:p.sku==='dg054.ci'?'sp':null}]))}});})}});
+  assert.deepEqual(ver(lendo,'.sp'),['—','is-travada','Carregando…',false]);solta();await tick(8);assert.deepEqual(ver(lendo,'.sp').slice(0,2),['1º','']);
+  for(const ajusta of [s=>{s.status=503;},s=>{s.listStatus=503;}]){
+    const fora=await envioPage('dg054.sp',{ajusta});assert.deepEqual(ver(fora,'.sp'),['—','is-travada',naoLeu,false]);
+    assert.equal(fora.envio().at(-1),'Total 278 8 270 —','os números continuam');assert.equal(fora.document.getElementById('notice').classList.contains('error'),false);
+  }
   // DaVinci de antes (GET sem os dois campos): travada, sem dica e sem erro.
-  const velho=regrasM294('dg054.ci');delete velho.prioridade_estoque;delete velho.prioridade_opcoes;
-  const antigo=await prioridadeEditor(produtoM294('dg054.ci'),velho);
-  assert.equal(antigo.caixa('prioridade').textContent,'—');assert.ok(antigo.caixa('prioridade').disabled);assert.equal(antigo.caixa('prioridade').title,'');
-  assert.equal(antigo.document.getElementById('notice').classList.contains('error'),false);
+  const antigo=await envioPage('dg054.sp',{semCampo:true});assert.deepEqual(ver(antigo,'.sp'),['—','is-travada','',false]);
 });
 
-test('M-294: works in modo Consulta; a refusal shows the DaVinci message and the box goes back',async()=>{
-  const e=await prioridadeEditor(produtoM294('dg054.ci'),regrasM294('dg054.ci',{prioridade_estoque:'sp',prioridade_opcoes:[opcaoM294('.sp','dg054.sp',155),opcaoM294('.ra','dg054.ra',3)]}),{consulta:{active:true}});
-  assert.ok(e.document.querySelector('#product-edit-form.read-only'));assert.equal(e.caixa('prioridade').disabled,false);
-  e.recusa={status:400,body:{detail:{code:'prioridade_sem_produto',message:'Não há dg054.ra ativo no Estoque.'}}};
-  await e.abrir('prioridade');await e.marcarTag('.ra');
-  assert.deepEqual(e.puts.map(p=>p.body),[{prioridade_estoque:'ra'}]);
-  assert.equal(e.notice(),'Não há dg054.ra ativo no Estoque.');assert.ok(e.document.getElementById('notice').classList.contains('error'));
-  assert.equal(e.caixa('prioridade').textContent,'.sp','a caixa volta ao que era');assert.equal(e.document.querySelector('[data-p2-menu-box]'),null);
-  // Sem recusa, grava no modo Consulta (rota do DaVinci).
-  e.recusa=null;await e.abrir('prioridade');await e.marcarTag('.ra');
-  assert.equal(e.caixa('prioridade').textContent,'.ra');assert.equal(e.notice(),'Prioridade de dg054: .ra.');
+test('M-294/M-366: works in modo Consulta; a refusal shows the DaVinci message and the marked tag is read again; without an answer too, so the column never keeps an old "1º"',async()=>{
+  const e=await envioPage('dg054.sp',{consulta:{active:true}});
+  assert.ok(e.document.querySelector('#product-edit-form.read-only'));
+  e.s.recusa={status:400,body:{detail:{code:'prioridade_sem_produto',message:'Não há dg054.ci ativo no Estoque.'}}};
+  await e.abrir('.ci');await e.marcar('.ci');
+  assert.deepEqual(e.s.puts,[['dg054.sp',{prioridade_estoque:'ci'}]]);
+  assert.equal(e.aviso(),'Não há dg054.ci ativo no Estoque.');assert.ok(e.document.getElementById('notice').classList.contains('error'));
+  assert.equal(coluna(e),'— — — — — 1º —','a coluna volta ao que era');assert.equal(e.menu(),null);
+  e.s.recusa=null;await e.abrir('.ci');await e.marcar('.ci');
+  assert.equal(coluna(e),'— 1º — — — — —');assert.equal(e.aviso(),'Prioridade de dg054: .ci.');
+  // Gravou no DaVinci, mas a resposta se perdeu: erro, e a coluna mostra o que ele tem.
+  e.s.recusa=Object.assign(new Error('rede'));e.s.guardada.dg054='sp';
+  await e.abrir('.ci');e.s.segurarPut=Promise.resolve().then(()=>{e.s.guardada.dg054=null;});await e.marcar('.sp');
+  assert.ok(e.document.getElementById('notice').classList.contains('error'));assert.equal(coluna(e),'— — — — — — —');
 });
 
-test('M-294: a late answer — the menu closed (or another product opened) while the options were read stays closed and touches nothing',async()=>{
-  const a=produtoM294('dg054.ci'),b=produtoM294('dg115.ci');
-  const e=await prioridadeEditor(a,regrasM294('dg054.ci',{prioridade_estoque:'sp',prioridade_opcoes:[opcaoM294('.sp','dg054.sp',155)]}),{others:[b]});
-  let solta;e.segurar=new Promise(r=>{solta=r;});
-  e.caixa('prioridade').click();await ticks();
-  assert.match(e.cell('prioridade').querySelector('[data-p2-menu-box]').textContent,/Carregando/);
-  e.document.body.click();await ticks();assert.equal(e.document.querySelector('[data-p2-menu-box]'),null,'clique fora fecha');
-  solta();await ticks(10);
-  assert.equal(e.document.querySelector('[data-p2-menu-box]'),null,'a resposta atrasada não reabre');assert.equal(e.puts.length,0);
-  assert.equal(e.caixa('prioridade').textContent,'.sp');
-  // Abriu outro produto com a leitura do menu ainda pendente: o menu não abre nele.
-  e.segurar=new Promise(r=>{solta=r;});
-  e.caixa('prioridade').click();await ticks();
-  e.document.getElementById('product-edit-cancel').click();await ticks();
-  e.document.querySelector('[data-edit-product="dg115.ci"]').click();await ticks();
-  assert.equal(e.caixa('prioridade').textContent,'…','o outro produto ainda lendo: travada, com "…"');assert.ok(e.caixa('prioridade').disabled);
-  solta();await ticks(10);
-  assert.equal(e.document.querySelector('[data-p2-menu-box]'),null);assert.equal(e.puts.length,0);
-  assert.equal(e.document.querySelector('[data-campo=codigo] input').value,'dg115.ci');
+test('M-294/M-366: a late answer — the menu closed (or another product opened) while the options were read stays closed and writes nothing; no draw and no re-read writes',async()=>{
+  const e=await envioPage('dg054.sp',{products:[...m366Rows(),m366P('dg115.ci',9),m366P('dg115.sp',3)]}),d=e.document;
+  let solta;e.s.segurar=new Promise(r=>{solta=r;});
+  e.botao('.sp').click();await tick(6);assert.match(e.menu().textContent,/Carregando/);
+  d.body.click();await tick(6);assert.equal(e.menu(),null,'clique fora fecha');
+  solta();await tick(12);assert.equal(e.menu(),null,'a resposta atrasada não reabre');
+  e.s.segurar=new Promise(r=>{solta=r;});e.botao('.sp').click();await tick(6);
+  await e.abrirProduto('dg115.ci');assert.equal(e.celula('.ci').title,'Carregando…');assert.equal(d.querySelector('.p2-envio button'),null);
+  solta();e.s.segurar=null;await tick(12);assert.equal(e.menu(),null);
+  assert.equal(d.getElementById('product-edit-form').dataset.sku,'dg115.ci');assert.equal(coluna(e),'— — — — — — —');
+  // Com o menu aberto: redesenho, releitura, foco e o estoque ao vivo não gravam nada.
+  await e.abrir('.ci');
+  for(const faz of ['render()','refresh()','loadCatalogLists()','refreshProductMenuCells()',"stockPaintSkus(['dg115.ci'])","window.dispatchEvent(new Event('focus'))"]){e.w.eval(faz);await tick(10);}
+  assert.deepEqual(e.s.puts,[]);assert.deepEqual(e.opcoes().map(o=>o[0]),['.ci','.sp']);
+});
+
+// M-366 (03/12/2026): os números da tabela Envio.
+const semTags=async()=>({status:503,body:{}});
+test('M-366: the Envio table — the examples of the request, one row per tag of Cadastros A–Z and the Total; each row carries its tag and the exact code',async()=>{
+  const e=await envioPage('dg054.ci'),d=e.document,envio=d.querySelector('.product-group[data-grupo=envio]');
+  assert.deepEqual([...d.querySelectorAll('.p2-envio th')].map(h=>h.textContent),['Tag de envio','Estoque','Reservado','Disponível','Prioridade']);
+  assert.deepEqual([...d.querySelectorAll('.p2-envio [data-envio-tag]')].map(r=>[r.dataset.envioTag,r.dataset.envioSku]),[['.cd',undefined],['.ci','dg054.ci'],['.dv',undefined],['.pi',undefined],['.ra',undefined],['.sp','dg054.sp'],['',undefined]]);
+  // A faixa de 22px existe, vazia; as duas caixas de antes, não.
+  assert.equal(d.querySelector('.p2-envio-faixa').textContent,'');assert.equal(d.querySelector('[data-campo=tag_envio]'),null);
+  assert.doesNotMatch(envio.textContent,/Bling|Regras de prioridade/i);
+  const casos={
+    'b025.12':['.cd 84 0 84 —','Total 84 0 84 —'],
+    'dg054.sp+a003.sp+a004.sp':['.ci 89 0 89 —','.sp 103 0 103 1º','Total 192 0 192 —'],
+    'z2827.us':['Total 1 0 1 —'],
+  };
+  for(const [sku,linhas] of Object.entries(casos)){await e.abrirProduto(sku);assert.deepEqual(e.envio().filter(l=>!l.endsWith('— — — —')),linhas,sku);assert.equal(e.envio().length,7,sku);}
+});
+
+test('M-366: a new tag of Cadastros, an inactive and a deleted code, an unknown balance, the mixed kit, loose phones and the service',async()=>{
+  const inativo={details:{version:1,status:'inactive'}},excluido={details:{version:1,status:'deleted'}};
+  const ver=async(sku,products,extra)=>(await envioPage(sku,{products,...extra})).envio().filter(l=>!l.endsWith('— — — —')||l.startsWith('Total'));
+  assert.deepEqual(await ver('dg054.ci',[m366P('dg054.ci',118),m366P('dg054.mg',5,1)],{tags:[...m363Tags,'.mg'],guardada:{}}),['.ci 118 0 118 —','.mg 5 1 4 —','Total 123 1 122 —'],'tag nova');
+  assert.deepEqual(await ver('dg054.ci',[m366P('dg054.ci',118),m366P('dg054.pi',7,0,inativo),m366P('dg054.ra',50,0,excluido)],{guardada:{}}),['.ci 118 0 118 —','.pi 7 0 7 —','Total 125 0 125 —'],'inativo aparece, excluído não');
+  // Saldo desconhecido: "—" na tag e na soma (nunca uma soma pela metade).
+  assert.deepEqual((await envioPage('dg054.ci',{products:[m366P('dg054.ci',118),m366P('dg054.sp',null)]})).envio().slice(-2),['.sp — — — 1º','Total — — — —']);
+  // Kit misto, avulso e salvado sem tag, e o serviço: as tags "—"; os números só no Total (o "1º" do kit é o da 1ª peça).
+  const misto=m363Kit('dg054.ci+a003.sp',7);
+  assert.deepEqual(await ver('dg054.ci+a003.sp',[...m366Rows(),misto]),['.sp — — — 1º','Total 7 0 7 —']);
+  assert.deepEqual(await ver('z2817.mala',[m366P('z2817.mala',3,1)]),['Total 3 1 2 —']);
+  assert.deepEqual(await ver('srv.1',[m366P('srv.1',4,0,{kind:'service'})]),['Total — — — —']);
+});
+
+test('M-366: opened by a deleted code (Abrir produto), the Envio table shows the other tags of the number, live and with the Prioridade',async()=>{
+  const excluido={details:{version:1,status:'deleted'}},kit=m363Kit('dg054.ci+a003.ci',7);
+  const e=await envioPage('dg054.sp',{products:[m366P('dg054.ci',118,0,excluido),m366P('dg054.pi',7),m366P('dg054.sp',50,2),{...kit,...excluido}]});
+  const linhas=['.cd — — — —','.ci — — — —','.dv — — — —','.pi 7 0 7 —','.ra — — — —','.sp 50 2 48 1º','Total 57 2 55 —'];assert.deepEqual(e.envio(),linhas);
+  e.w.eval("openProductBySku('dg054.ci')");await tick(16);
+  assert.equal(e.document.getElementById('product-edit-form').dataset.sku,'dg054.ci');assert.deepEqual(e.envio(),linhas,'o mesmo, sem a tag do excluído');
+  await e.abrir('.pi');assert.deepEqual(e.opcoes().map(o=>o[0]),['.pi','.sp']);
+  e.w.eval(`stockChangesApply(${JSON.stringify([{sku:'dg054.sp',balances:[{depot:'geral',physical:'40',reserved:'0',available:'40'}]}])})`);await tick(4);assert.equal(e.envio().at(-1),'Total 47 0 47 —');
+  // Sem outro código do mesmo tipo com o número (o kit excluído não pega o simples): tudo "—".
+  await e.abrirProduto('dg054.ci+a003.ci');assert.deepEqual(e.envio().map(l=>l.split(' ').slice(1,4).join(' ')),Array(7).fill('— — —'));
+});
+
+test('M-366: without the tags list (reading or with an error) only the Total with "—"; the tags arriving fill the table and the Código and keep what was typed',async()=>{
+  for(const falha of [semTags,()=>({body:{categorias:[],tags_envio:[]}})]){
+    const e=await envioPage('dg054.ci',{routes:{'/api/produto-cadastros/listas':falha}});
+    assert.deepEqual(e.envio(),['Total — — — —']);assert.equal(e.document.querySelector('.p2-envio button'),null);
+  }
+  const presas=[],solta=()=>presas.splice(0).forEach(r=>r({body:{categorias:[],tags_envio:m363Tags}}));
+  const e=await envioPage('dg054.ci',{routes:{'/api/produto-cadastros/listas':()=>new Promise(r=>presas.push(r))}}),d=e.document;
+  assert.deepEqual(e.envio(),['Total — — — —']);
+  const nome=d.querySelector('#product-edit-form [name=name]'),codigo=d.querySelector('#product-edit-form [data-campo=codigo] input');
+  assert.equal(codigo.value,'dg054.ci');nome.value='Digitado';nome.focus();
+  solta();await tick(12);
+  assert.equal(e.envio().at(-1),'Total 278 8 270 —');assert.equal(e.envio().length,7);assert.equal(coluna(e),'— — — — — 1º —');
+  assert.equal(codigo.value,'dg054');assert.equal(codigo.isConnected,true);assert.equal(nome.value,'Digitado');assert.equal(d.activeElement,nome);
+  assert.deepEqual(e.s.puts,[]);
+});
+
+test('M-366: the Código (SKU) shows the number; what is saved, the code swap, the structure and the form keep the code that is open',async()=>{
+  const e=await envioPage('dg054.ci'),d=e.document,codigo=()=>d.querySelector('#product-edit-form [data-campo=codigo] input');
+  for(const [sku,texto] of [['dg054.ci','dg054'],['dg054.sp+a003.sp+a004.sp','dg054+a003+a004'],['b025.12','b025.12'],['z2827.us','z2827.us']]){
+    await e.abrirProduto(sku);
+    assert.equal(codigo().value,texto);assert.equal(codigo().name,'','não vai no envio');assert.equal(d.getElementById('product-edit-form').dataset.sku,sku);
+  }
+  await e.abrirProduto('dg054.sp+a003.sp+a004.sp');
+  assert.deepEqual([...d.querySelectorAll('[data-p2-estrutura-linha] [name=sku]')].map(i=>i.value),['dg054.sp','a003.sp','a004.sp'],'a aba Estrutura segue com o código aberto');
+  await e.abrirProduto('dg054.ci');d.getElementById('product-rename-open').click();
+  assert.match(d.getElementById('product-rename-dialog').textContent+d.querySelector('#product-rename-dialog input').value,/dg054\.ci/,'Trocar código parte do código aberto');d.querySelector('[data-rename-cancel]').click();
+  const nome=d.querySelector('#product-edit-form [name=name]');nome.value='Novo';
+  d.getElementById('product-edit-cancel').click();await tick(16);
+  const [envio]=e.called('/api/erp-local/commands');assert.deepEqual([envio.body.payload.sku,envio.body.payload.todas_as_tags],['dg054.ci',['name']]);
+});
+
+test('M-366: a launch and the live stock change the row and the Total in place — the typed text, the focus and the open menu stay, and nothing is written',async()=>{
+  const e=await envioPage('dg054.ci'),d=e.document,nome=d.querySelector('#product-edit-form [name=name]');
+  nome.value='Digitado';await e.abrir('.sp');nome.focus();const menu=e.menu(),linha=d.querySelector('[data-envio-tag=".sp"]');
+  const saldo=(fisico,reservado)=>[{depot:'geral',physical:String(fisico),reserved:String(reservado),available:String(fisico-reservado)}];
+  e.w.eval(`stockChangesApply(${JSON.stringify([{sku:'dg054.sp',balances:saldo(150,9)},{sku:'b025.12',balances:saldo(1,0)}])})`);await tick(4);
+  assert.deepEqual([e.envio()[1],[...linha.cells].slice(0,4).map(c=>c.textContent).join(' '),e.envio().at(-1)],['.ci 118 0 118 —','.sp 150 9 141','Total 268 9 259 —']);
+  assert.equal(nome.value,'Digitado');assert.equal(d.activeElement,nome);assert.equal(e.menu(),menu,'o menu aberto é o mesmo');assert.equal(linha.isConnected,true);
+  // Outro número: nada muda aqui.
+  e.w.eval(`stockChangesApply(${JSON.stringify([{sku:'b025.12',balances:saldo(2,0)}])})`);assert.equal(e.envio().at(-1),'Total 268 9 259 —');
+  assert.deepEqual([e.s.puts,e.called('/api/erp-local/commands')],[[],[]]);
+  // O saldo ao vivo também vale para quem abre depois (a cópia guardada do produto inteiro não volta o velho).
+  await e.abrirProduto('b025.12');assert.equal(e.envio()[0],'.cd 2 0 2 —');await e.abrirProduto('dg054.sp');assert.equal(e.envio().at(-1),'Total 268 9 259 —');
+});
+
+test('M-366: a launch just made already counts in the Envio table; when the ERP confirms it, live, the number stays the same',async()=>{
+  const c=await m300Page({routes:{'/api/estoque/saidas':m300Ok('S1'),'/api/produto-cadastros/listas':{body:{categorias:[],tags_envio:['.cd','.sp']}},'/api/produto-regras/lista':{body:{produtos:{}}}}}),d=c.document,linhas=()=>envioM366(d).map(l=>l.slice(0,4).join(' '));
+  await c.open('a900.cd');await c.send('saida',3);
+  await c.run("productEditOpen('a900.sp')");
+  assert.deepEqual(linhas(),['.cd 27 0 27','.sp 5 0 5','Total 32 0 32']);
+  const nome=d.querySelector('#product-edit-form [name=name]');nome.value='Digitado';
+  c.w.link('a900.cd',c.w.launch('a900.cd',-3),{numero:'S1'});await c.poll();await c.tickAt(5000);
+  assert.deepEqual([linhas(),nome.value,nome.isConnected],[['.cd 27 0 27','.sp 5 0 5','Total 32 0 32'],'Digitado',true]);
+  c.w.launch('a900.sp',4);await c.poll();assert.deepEqual([linhas(),nome.value],[['.cd 27 0 27','.sp 9 0 9','Total 36 0 36'],'Digitado']);
+});
+
+// M-366: o que vai para TODAS as tags. `todas(banco)` = todas_as_tags de cada envio (undefined = sem a chave).
+const todasM366=e=>e.banco.enviados.map(b=>b.payload.todas_as_tags);
+test('M-366: Fechar sends in todas_as_tags only what was really changed — also after an error, a repeat without an answer, "o produto mudou" and a redraw; what was put back does not go',async()=>{
+  // Cada campo, sozinho e junto; o resto do envio é o de sempre.
+  const a=await abreM362();a.digita('length_cm','18');a.digita('cost_price','640,00');a.descricao('<p>Outra</p>');a.campo('status').click();
+  a.digita('name','Outro');a.digita('name',dg115M362().name);await a.fechar();
+  assert.deepEqual([todasM366(a).map(l=>[...l].sort()),'name' in a.banco.enviados[0].payload.data],[[['cost_price','length_cm','short_description_html','status']],true]);
+  // Depois de um erro: só o que ainda está mexido.
+  const b=await abreM362();b.digita('name','Novo');b.digita('length_cm','18');b.banco.responde=()=>b.json(400,{code:'x',message:'Recusado.'});await b.fechar();
+  b.banco.responde=null;b.digita('length_cm','16');b.w.eval('render()');await ticks();assert.equal(b.campo('name').value,'Novo');await b.fechar();
+  assert.deepEqual(todasM366(b),[['name','length_cm'],['name']]);
+  // Sem resposta: repete o mesmo envio, igual.
+  const c=await abreM362();c.digita('name','Novo');c.banco.responde=()=>{throw new TypeError('rede');};await c.fechar();c.banco.responde=null;c.w.eval('render()');await c.fechar();
+  assert.deepEqual(c.banco.enviados[1],c.banco.enviados[0]);assert.deepEqual(todasM366(c),[['name'],['name']]);
+  // Sem resposta e outro campo mexido depois (o primeiro não entrou): vai só o que está diferente agora.
+  const g=await abreM362();g.digita('name','Novo');g.banco.responde=()=>{throw new TypeError('rede');};await g.fechar();
+  g.banco.responde=null;g.digita('name',dg115M362().name);g.digita('length_cm','18');await g.fechar();assert.deepEqual(todasM366(g),[['name'],['length_cm']]);
+  // E de volta ao que era, sem mais nada: o envio sai (M-362), mas para as outras tags não vai nada.
+  const k=await abreM362();k.digita('name','Novo');k.banco.responde=()=>{throw new TypeError('rede');};await k.fechar();
+  k.banco.responde=null;k.digita('name',dg115M362().name);await k.fechar();assert.deepEqual([todasM366(k),'todas_as_tags' in k.banco.enviados[1].payload],[[['name'],undefined],false]);
+  // "O produto mudou": o campo que outra pessoa mudou (e aqui não) não vai para as outras tags.
+  const h=await abreM362();h.digita('name','Nome da pessoa');h.banco.outra(p=>{p.details.length_cm='22.0000';p.cost_price='700.0000';});
+  await h.fechar();await h.fechar();assert.deepEqual([todasM366(h),Number(h.banco.p.details.length_cm),h.banco.p.cost_price],[[['name'],['name']],22,'700.0000']);
+  // Redesenho e releitura no meio.
+  const i=await abreM362();i.digita('width_cm','11');i.w.eval('render()');await ticks();i.w.eval('refresh()');await ticks(20);await i.fechar();assert.deepEqual(todasM366(i),[['width_cm']]);
+  // Sem mudança não envia nada.
+  const j=await abreM362();await j.fechar();assert.deepEqual(todasM366(j),[]);
+});
+
+test('M-366: the parts of a kit never go to the other tags; only the parts changed, the key is not even sent',async()=>{
+  const e=await kitM362(),q=e.document.querySelectorAll('[data-p2-estrutura-linha] [name=quantity]')[1];q.value='2';
+  await e.fechar();await motivoM362(e,'Dois');assert.equal('todas_as_tags' in e.banco.enviados[0].payload,false);assert.ok(e.banco.enviados[0].payload.structure);
+  const f=await kitM362();f.document.querySelectorAll('[data-p2-estrutura-linha] [name=quantity]')[1].value='2';f.digita('name','Outro');
+  await f.fechar();await motivoM362(f,'Dois');assert.deepEqual(todasM366(f),[['name']]);
+});
+
+test('M-366: the refusal of another code of the number — the message and " Nada foi salvo.", in Fechar and in the Categoria, which also goes to every tag',async()=>{
+  const e=await abreM362();e.digita('name','Novo');e.banco.responde=()=>e.json(409,{code:'product_changed',message:'dg115.sp: o produto está excluído.'});await e.fechar();
+  assert.deepEqual([e.aviso(),e.aberto(),e.campo('name').value],['dg115.sp: o produto está excluído. Nada foi salvo.',true,'Novo']);
+  // Categoria: a mesma troca, com todas_as_tags; a recusa do próprio código fica como era.
+  const casos=[[400,'dg054.sp: categoria recusada.','dg054.sp: categoria recusada. Nada foi salvo.'],[400,'Categoria recusada.','Categoria recusada.']];
+  for(const [status,message,texto] of casos){
+    const c=await envioPage('dg054.ci',{routes:{'/api/erp-local/catalog/bulk-category':()=>({status,body:{code:'x',message}})}}),d=c.document;
+    d.querySelector('[data-campo=categoria] [data-p2-menu]').click();await tick(8);
+    const opcao=[...d.querySelectorAll('[data-p2-menu-box=categoria] [data-p2-menu-opcao]')].find(i=>!i.checked&&!i.disabled);assert.ok(opcao);opcao.click();await tick(12);
+    const [ida]=c.called('/api/erp-local/catalog/bulk-category');assert.deepEqual([ida.body.skus,ida.body.todas_as_tags],[['dg054.ci'],true]);assert.equal(c.aviso(),texto);
+  }
+});
+
+test('M-366: after swapping the Categoria (every tag), another tag opened again within the minute already shows the new one',async()=>{
+  // Como o servidor: o /state traz o produto leve; o /full, o inteiro; a troca muda os dois códigos do número.
+  const categoria={'dg054.ci':'c1','dg054.sp':'c1'},inteiro=sku=>m366P(sku,5,0,{category:{version:1,id:categoria[sku]}}),leves=()=>Object.keys(categoria).map(sku=>({...inteiro(sku),light:true}));
+  const routes={'/api/erp-local/products/*':(_,c)=>({body:inteiro(decodeURIComponent(c.path.split('/').at(-2)))}),'/api/erp-local/catalog/bulk-category':b=>{for(const sku in categoria)categoria[sku]='c3';return {body:{changed:2,skipped:[]}};}};
+  const e=await envioPage('dg054.sp',{products:leves(),routes}),d=e.document,antes=e.w.fetch;
+  e.w.fetch=async(url,o)=>{const r=await antes(url,o);if(String(url)!=='/api/erp-local/state')return r;const s=await r.json();return {...r,json:async()=>({...s,products:leves()})};};
+  const atual=()=>d.querySelector('#product-edit-form [data-campo=categoria] [data-p2-menu]').textContent.trim(),nomes=[atual()];
+  await e.abrirProduto('dg054.ci');nomes.push(atual());
+  d.querySelector('[data-campo=categoria] [data-p2-menu]').click();await tick(8);
+  const opcao=[...d.querySelectorAll('[data-p2-menu-box=categoria] [data-p2-menu-opcao]')].find(i=>!i.checked&&!i.disabled);opcao.click();await tick(24);
+  nomes.push(atual());await e.abrirProduto('dg054.sp');nomes.push(atual());
+  assert.equal(nomes[0],nomes[1]);assert.notEqual(nomes[2],nomes[0]);assert.equal(nomes[3],nomes[2],'a outra tag também');
+  assert.deepEqual(e.w.__erp('state.products.map(p=>p.category.id).join()'),'c3,c3');
 });
 
 // A lista: o número guarda a prioridade (dg052, dg053, dg054 e dg115 com .sp, como no exemplo), um kit, um
@@ -9192,33 +9301,47 @@ const rowsM294=()=>[
  lpM294('z2826',0,{position:7}),
 ];
 const ordemM294=['dg052.ci','dg052.sp','dg053.ci','dg053.sp','dg054.ci','dg054.sp','dg115.ci','dg115.sp','dg010.pi','dg010.sp','dg010.pi+a020.pi','dg099.ci','dg099.sp','z2826'];
-function servidorM294(rows,{semCampo=false}={}){
- const guardada={dg052:'sp',dg053:'sp',dg054:'sp',dg115:'sp',dg099:'sp'},ativo=p=>(p.details?.status||'active')==='active';
+function servidorM294(rows,{semCampo=false,admin=true,guardada={dg052:'sp',dg053:'sp',dg054:'sp',dg115:'sp',dg099:'sp'}}={}){
+ const ativo=p=>(p.details?.status||'active')==='active';
  const base=sku=>String(sku).split('+').map(p=>p.replace(/\.(cd|ci|pi|ra|sa|sp|us)$/,'')).join('+');
  const prioridade=sku=>{
   const p=rows.find(x=>x.sku===sku),t=tagM294(sku);if(!p||!t||!ativo(p))return {prioridade_estoque:null,prioridade_opcoes:[]};
   const b=base(sku),g=guardada[b]||null;
   const opcoes=rows.filter(x=>x.sku!==sku&&tagM294(x.sku)&&ativo(x)&&base(x.sku)===b).map(x=>({tag:tagM294(x.sku),sku:x.sku,estoque:Number(x.balances[0].available),ativo:true}));
+  // A guardada que ficou sem produto ativo vem para desmarcar.
+  if(g&&'.'+g!==t&&!opcoes.some(o=>o.tag==='.'+g))opcoes.push({tag:'.'+g,sku:`${b}.${g}`,estoque:null,ativo:false});
   return {prioridade_estoque:g&&'.'+g!==t&&opcoes.length?g:null,prioridade_opcoes:opcoes};
  };
- const s={guardada,lists:[],puts:[],listStatus:200,routes:{
+ const s={guardada,lists:[],puts:[],gets:[],listStatus:200,status:200,recusa:null,segurar:null,segurarPut:null,routes:{
   '/api/produto-regras/lista':body=>{
    s.lists.push(body);if(s.listStatus!==200)return {status:s.listStatus,body:{}};
    const vale=body.produtos.filter(i=>i.sku!=='z2826');
    return {body:{produtos:Object.fromEntries(vale.map(i=>[i.sku,{sku_base:base(i.sku),cor:null,condicao_nomes:[],...(semCampo?{}:{prioridade_estoque:prioridade(i.sku).prioridade_estoque})}])),ignorados:['z2826'],pode_editar:true}};
   },
-  '/api/produto-regras/*':(body,call)=>{
+  '/api/produto-regras/*':async(body,call)=>{
    const sku=decodeURIComponent(call.path.slice('/api/produto-regras/'.length));
-   if(call.method==='PUT'){s.puts.push([sku,body]);if('prioridade_estoque' in body)guardada[base(sku)]=body.prioridade_estoque||null;}
-   return {body:regrasM294(sku,prioridade(sku))};
+   if(call.method==='GET'){s.gets.push(sku);if(s.segurar)await s.segurar;}
+   if(s.status!==200)return {status:s.status,body:{}};
+   if(call.method==='PUT'){
+    s.puts.push([sku,body]);if(s.segurarPut)await s.segurarPut;
+    if(s.recusa)return s.recusa;
+    if('prioridade_estoque' in body){
+     // Como o servidor: só código do cadastro dele, simples e de tag de venda, e nunca a tag dele mesmo.
+     if(!rows.some(x=>x.sku===sku))return {status:400,body:{detail:{code:'prioridade_fora',message:'Só produto simples com o mesmo número em outra tag.'}}};
+     if(!tagM294(sku)||'.'+body.prioridade_estoque===tagM294(sku))return {status:400,body:{detail:{code:'prioridade_tag_do_produto',message:`${sku} não grava ${body.prioridade_estoque}.`}}};
+     guardada[base(sku)]=body.prioridade_estoque||null;
+    }
+   }
+   const r=regrasM294(sku,{...prioridade(sku),pode_editar:admin});if(semCampo){delete r.prioridade_estoque;delete r.prioridade_opcoes;}
+   return {body:r};
   },
   '/api/pricing/*':{status:404,body:{}},
  }};
  return s;
 }
-async function prioridadeLista({semCampo=false,listStatus=200}={}){
+async function prioridadeLista({semCampo=false,listStatus=200,tags}={}){
  const rows=rowsM294(),s=servidorM294(rows,{semCampo});s.listStatus=listStatus;
- const e=await listPage({products:rows,categories:[],routes:s.routes});
+ const e=await listPage({products:rows,categories:[],routes:{...s.routes,...(tags?{'/api/produto-cadastros/listas':{body:{categorias:[],tags_envio:tags}}}:{})}});
  e.s=s;e.textos=key=>ordemM294.map(sku=>e.text(sku,key));
  return e;
 }
@@ -9275,20 +9398,18 @@ test('M-294: Filtrar on Prioridade — "Com prioridade" with the sales tags insi
  fora.only('prioridade',['(em branco)']);assert.deepEqual(listed(fora.document),ordemM294);
 });
 
-test('M-294: marking .ci in dg054.sp swaps the .sp for the whole number — back in the list, dg054.ci is "—" and dg054.sp ".ci"; the Excel has Prioridade after Tag',async()=>{
- const e=await prioridadeLista(),d=e.document;
- e.column('prioridade',true);
- d.querySelector('[data-edit-product="dg054.sp"]').click();await tick(8);
- const caixa=()=>d.querySelector('[data-campo=prioridade] [data-p2-menu]');
- assert.equal(caixa().textContent,'—','dg054.sp: a .sp é a dele');
- caixa().click();await tick(8);
- assert.deepEqual([...d.querySelectorAll('[data-campo=prioridade] [data-p2-menu-opcao]')].map(i=>i.closest('label').textContent),['.ci117 em estoque']);
+test('M-294/M-366: marking .ci in the Envio of dg054 swaps the .sp for the whole number — back in the list the number shows ".ci"; the Excel, by code, has Prioridade after Tag',async()=>{
+ const e=await prioridadeLista({tags:['.ci','.pi','.sp']}),d=e.document;
+ e.column('prioridade',true);assert.equal(e.text('dg054.ci','prioridade'),'.sp');
+ d.querySelector('[data-edit-product="dg054.ci"]').click();await tick(12);
+ assert.deepEqual(envioM366(d).map(l=>l.join(' ')),['.ci 117 0 117 —','.pi — — — —','.sp 155 0 155 1º','Total 272 0 272 —']);
+ d.querySelector('[data-envio-tag=".ci"] [data-p2-menu]').click();await tick(8);
  d.querySelector('[data-campo=prioridade] [data-p2-menu-opcao=".ci"]').click();await tick(10);
  assert.deepEqual(e.s.puts,[['dg054.sp',{prioridade_estoque:'ci'}]]);
- assert.equal(caixa().textContent,'.ci');assert.equal(d.getElementById('notice').textContent,'Prioridade de dg054: .ci.');
- d.getElementById('product-edit-cancel').click();await tick(8);
- assert.equal(e.s.lists.length,2,'gravou: a lista relê ao voltar');
- assert.equal(e.text('dg054.ci','prioridade'),'—');assert.equal(e.text('dg054.sp','prioridade'),'.ci');
+ assert.equal(envioM366(d)[0].at(-1),'1º');assert.equal(d.getElementById('notice').textContent,'Prioridade de dg054: .ci.');
+ const lidas=e.s.lists.length;d.getElementById('product-edit-cancel').click();await tick(8);
+ assert.equal(e.s.lists.length,lidas+1,'gravou: a lista relê ao voltar');
+ assert.equal(e.text('dg054.ci','prioridade'),'.ci');
  const x=await excelPage(e),file=await x.download();
  assert.deepEqual(file.rows[0].slice(4,9),['Categoria','Tag','Prioridade','Situação','Preço']);
  const linha=sku=>file.rows.find(r=>r[0]===sku);
@@ -9336,7 +9457,7 @@ test('M-294: DUIMP padrão in one column — a long DUIMP is cut in the box, so 
 // 4 por linha (2 abaixo de 620px) põem a grade sem a variável. As medidas em pixels (1440, 1100, 1000 e 600px)
 // foram conferidas num Chrome de verdade em 03/12/2026.
 test('M-358: VENDA grid with the real CSS — 8 equal boxes in 8 columns; the other groups keep theirs; the 4 and 2 per line rules under 1100px do not use it',async()=>{
-  const e=await prioridadeEditor(produtoM294('dg054.ci'),regrasM294('dg054.ci',{prioridade_estoque:'sp',prioridade_opcoes:[opcaoM294('.sp','dg054.sp',155)]}));
+  const e=await envioPage('dg054.ci');
   const d=e.document,w=d.defaultView;withRealCss(d);
   const grupo=g=>d.querySelector(`.product-group[data-grupo=${g}]>.product-group-cells`),venda=grupo('venda');
   const colunas=el=>w.getComputedStyle(el).getPropertyValue('--p2-colunas').trim();

@@ -26,7 +26,7 @@ from test_api import client
 from test_contacts import save as contact
 from test_core import run
 
-from app.erp_local import product_images
+from app.erp_local import product_images, tags_envio
 
 HERE = Path(__file__).resolve().parent
 TELA = HERE / "tela_produto.cjs"
@@ -41,6 +41,8 @@ pytestmark = pytest.mark.skipif(
 
 def _preencher(erp, monkeypatch):
     """Tudo o que o cadastro guarda, preenchido de uma vez (os campos fora da tela também)."""
+    # M-366 (03/12/2026): o Fechar vale para todas as tags; sem a lista delas, o servidor recusa.
+    tags_envio.atualizar(erp, lambda _sql: [".cd", ".ci", ".sp"])
     supplier = contact(erp, roles=["supplier"])
     category = run(erp, "category.save", {"data": {"name": "Malas"}})["id"]
     # A conferência da imagem (Pillow) não é o assunto aqui: a imagem só precisa existir.
@@ -214,7 +216,8 @@ def test_salvar_so_o_nome_devolve_o_resto_do_produto_como_veio(tmp_path, monkeyp
         before, payload, after = _salvar_pela_tela(c, [["[name=name]", "Outro nome"]])
         # Fiscal, fornecedores, imagens, tipo e o preço de venda nem são enviados; nem o custo
         # (ninguém mexeu) e o que saiu da tela (M-109/M-110).
-        assert set(payload) == {"sku", "version", "data"}
+        assert set(payload) == {"sku", "version", "data", "todas_as_tags"}
+        assert payload["todas_as_tags"] == ["name"]  # M-366: só o mexido vai para todas as tags
         assert "price" not in payload["data"] and "cost_price" not in payload["data"]
         for key in FORA_DA_TELA:
             assert key not in payload["data"], key
@@ -247,6 +250,7 @@ def test_salvar_com_mudanca_na_tela_muda_so_o_que_foi_mexido(tmp_path, monkeypat
         )
         assert payload["data"]["gross_weight_kg"] == "0.5"
         assert payload["data"]["cost_price"] == "81.50"
+        assert sorted(payload["todas_as_tags"]) == ["cost_price", "gross_weight_kg", "status"]
         for key in FORA_DA_TELA:
             assert key not in payload["data"], key
         _igual_menos(
