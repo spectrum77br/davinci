@@ -14,13 +14,13 @@
 from __future__ import annotations
 
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import urlsplit
 
 import httpx
 import pytest
-from sqlalchemy import select
+from sqlalchemy import JSON, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import (
@@ -29,6 +29,7 @@ from app.models import (
     BackgroundJobType,
     Integration,
     IntegrationPlatform,
+    LinkSyncStatus,
     Listing,
     ListingStatus,
     Product,
@@ -44,6 +45,7 @@ from app.services.auto_link import run_auto_link
 from app.services.listings_import import _create_product_links_for_matched
 from app.services.marketplaces import ml as ml_mod
 from app.services.marketplaces import tiktok as tt_mod
+from app.services.pricing.anuncios import info_celula_catalogo, resolver_anuncios
 
 _FUTURO = 9999999999
 
@@ -177,6 +179,239 @@ async def test_promocao_so_o_que_a_linha_diz_sem_adivinhar(db: AsyncSession):
     }
     assert criados == 5
     assert links[("ML-OUTRO-OK", None)].product_id == outro.id
+
+
+# ───── M-343: o vínculo do ML que nasce da lista já vem com a marca de catálogo ─────
+
+_MARCA = (
+    "catalog_listing", "catalog_product_id", "catalogo_relacionado",
+    "catalogo_lido_em", "anuncio_status",
+)
+_SEM_MARCA = (None, None, None, None, None)
+
+
+def _marca(link: ProductLink) -> tuple:
+    return tuple(getattr(link, c) for c in _MARCA)
+
+
+def _pela_funcao(raw: dict, lida: datetime) -> tuple:
+    """O que a `_marca_catalogo_ml` grava com o mesmo item cru (o `listing`
+    que ela recebe é o que o leitor do ML monta dele). catalogo_lido_em: a
+    função põe a hora de agora; a promoção, a hora em que a lista foi lida."""
+    link = ProductLink()
+    al._marca_catalogo_ml(link, ml_mod._normalize_ml_item(raw))
+    assert link.catalogo_lido_em is not None  # a função marcou
+    return (
+        link.catalog_listing, link.catalog_product_id, link.catalogo_relacionado,
+        lida, link.anuncio_status,
+    )
+
+
+def _lista(dono: User, integ: Integration, prod: Product, itens: dict[str, Any],
+           lida: datetime) -> list[Listing]:
+    """Linhas da lista (sem variação, SKU do produto), lidas em `lida`. O
+    status da linha é o que o leitor do ML tira do item cru."""
+    out = []
+    for ext, raw in itens.items():
+        status = ListingStatus.ACTIVE
+        if isinstance(raw, dict) and isinstance(raw.get("status"), str):
+            status = ListingStatus(ml_mod._normalize_ml_item(raw)["status"])
+        out.append(Listing(
+            user_id=dono.id, integration_id=integ.id, platform=integ.platform,
+            external_id=ext, sku=prod.sku, title=ext, status=status,
+            product_id=prod.id, listing_type="gold_pro",
+            raw_data=JSON.NULL if raw is None else raw, imported_at=lida,
+        ))
+    return out
+
+
+@pytest.mark.asyncio
+async def test_promocao_ml_nasce_com_a_marca_igual_a_funcao(db: AsyncSession):
+    dono = await _dono(db)
+    ml = await _conta(db, dono, IntegrationPlatform.ML, "fiore")
+    p = await _produto(db, dono, "dg1049.pi")
+    lida = datetime.now(UTC) - timedelta(hours=3)  # a hora da lista, não a do INSERT
+    longo_id = "MLBP" + "9" * 5000
+    longos = [{"id": f"MLB{i:06d}"} for i in range(300)]
+
+    marcados = {
+        # o anúncio de catálogo da foto (03/12): nasce marcado
+        "MLB5646844281": {"catalog_listing": True, "catalog_product_id": " MLB2001 ",
+                          "item_relations": [], "status": "active"},
+        "MLB02": {"catalog_listing": False, "catalog_product_id": "",
+                  "item_relations": None, "status": "paused"},
+        # o texto "true" vira false
+        "MLB03": {"catalog_listing": "true", "item_relations": None,
+                  "status": "under_review"},
+        # relacionados na ordem; o que a função pula, pula aqui também
+        "MLB04": {"catalog_listing": True, "status": "ESTRANHO", "item_relations": [
+            {"id": " MLB9 "}, {"id": ""}, "x", {"sem": 1}, {"id": 123},
+            {"id": None}, {"id": 0}, {"id": "   "},
+        ]},
+        "MLB05": {"catalog_listing": True, "item_relations": None},  # status ausente
+        "MLB06": {"catalog_listing": True, "catalog_product_id": "   ",
+                  "item_relations": None, "status": "ACTIVE"},
+        # false sem item_relations: dá para saber (não é catálogo)
+        "MLB07": {"catalog_listing": False, "status": "active"},
+        "MLB08": {"catalog_listing": True, "status": "inactive",
+                  "item_relations": [{"id": "MLB1"}, {"id": "MLB2"}]},
+        "MLB09": {"catalog_listing": None, "catalog_product_id": 12345,
+                  "item_relations": None, "status": ""},
+        # coluna TEXT, sem tamanho máximo: o longo cabe e vai inteiro
+        "MLB10": {"catalog_listing": True, "catalog_product_id": longo_id,
+                  "item_relations": longos, "status": "active"},
+    }
+    sem_marca = {
+        "MLB20": {"status": "active", "catalog_product_id": "MLB2001"},  # sem a chave
+        "MLB21": None,  # item cru nulo (JSON null)
+        "MLB22": ["catalog_listing"],  # lista
+        "MLB23": "catalog_listing",  # texto
+        "MLB24": {"catalog_listing": True, "item_relations": "MLB1"},
+        "MLB25": {"catalog_listing": True, "item_relations": {"id": "MLB1"}},
+        "MLB26": {"catalog_listing": True, "status": "active"},  # true sem item_relations
+        "MLB27": {"catalog_listing": True, "item_relations": [{"id": "MLB1"}, {"id": True}]},
+        "MLB28": {"catalog_listing": True, "item_relations": [{"id": 2.5}]},
+        "MLB29": {"catalog_listing": True, "item_relations": None,
+                  "catalog_product_id": {"a": 1}},
+        "MLB30": {"catalog_listing": True, "item_relations": None, "status": 5},
+    }
+    db.add_all(_lista(dono, ml, p, {**marcados, **sem_marca}, lida))
+    await db.commit()
+
+    criados = await _create_product_links_for_matched(db)
+    await db.commit()
+
+    # os ruins não derrubam os bons: todos nascem, na mesma rodada
+    assert criados == len(marcados) + len(sem_marca)
+    links = await _links(db)
+    assert set(links) == {(ext, None) for ext in {**marcados, **sem_marca}}
+    for ext, raw in marcados.items():
+        assert _marca(links[(ext, None)]) == _pela_funcao(raw, lida), ext
+    for ext in sem_marca:
+        assert _marca(links[(ext, None)]) == _SEM_MARCA, ext
+
+    # o que se espera, escrito à mão (além de igual à função)
+    assert _marca(links[("MLB5646844281", None)]) == (True, "MLB2001", None, lida, "active")
+    assert links[("MLB02", None)].catalog_listing is False
+    assert links[("MLB03", None)].catalog_listing is False
+    assert links[("MLB03", None)].anuncio_status == "under_review"
+    assert links[("MLB04", None)].catalogo_relacionado == "MLB9,123,"
+    assert links[("MLB04", None)].anuncio_status == "inactive"
+    assert links[("MLB05", None)].anuncio_status == "active"
+    assert links[("MLB06", None)].catalog_product_id is None
+    assert links[("MLB06", None)].anuncio_status == "active"
+    assert links[("MLB07", None)].catalog_listing is False
+    assert links[("MLB08", None)].catalogo_relacionado == "MLB1,MLB2"
+    assert links[("MLB09", None)].catalog_product_id == "12345"
+    assert links[("MLB10", None)].catalog_product_id == longo_id
+    assert links[("MLB10", None)].catalogo_relacionado == ",".join(r["id"] for r in longos)
+
+    # o resto do vínculo nasce como antes
+    for link in links.values():
+        assert link.last_sync_status == LinkSyncStatus.PENDING
+        assert link.last_sync_at is None
+        assert link.listing_type == "gold_pro"
+        assert link.origem == "automatico"
+        assert link.product_id == p.id and link.external_sku == "dg1049.pi"
+
+
+@pytest.mark.asyncio
+async def test_promocao_um_ruim_e_um_bom_os_dois_nascem(db: AsyncSession):
+    dono = await _dono(db)
+    ml = await _conta(db, dono, IntegrationPlatform.ML, "fiore")
+    p = await _produto(db, dono, "dg1049.pi")
+    lida = datetime.now(UTC) - timedelta(minutes=30)
+    bom = {"catalog_listing": True, "item_relations": None, "status": "paused"}
+    db.add_all(_lista(dono, ml, p, {
+        "MLB-RUIM": {"catalog_listing": True, "item_relations": 7},
+        "MLB-BOM": bom,
+    }, lida))
+    await db.commit()
+
+    assert await _create_product_links_for_matched(db) == 2
+    await db.commit()
+    links = await _links(db)
+    assert _marca(links[("MLB-RUIM", None)]) == _SEM_MARCA
+    assert _marca(links[("MLB-BOM", None)]) == (True, None, None, lida, "paused")
+    assert _marca(links[("MLB-BOM", None)]) == _pela_funcao(bom, lida)
+
+
+@pytest.mark.asyncio
+async def test_promocao_encerrado_nao_nasce_como_hoje(db: AsyncSession):
+    dono = await _dono(db)
+    ml = await _conta(db, dono, IntegrationPlatform.ML, "fiore")
+    p = await _produto(db, dono, "dg1049.pi")
+    lida = datetime.now(UTC) - timedelta(hours=1)
+    db.add_all(_lista(dono, ml, p, {
+        "MLB-FECHADO": {"catalog_listing": True, "item_relations": None, "status": "closed"},
+    }, lida))
+    await db.commit()
+
+    assert await _create_product_links_for_matched(db) == 0
+    assert await _links(db) == {}
+
+
+@pytest.mark.asyncio
+async def test_promocao_marca_so_o_vinculo_novo_do_ml(db: AsyncSession):
+    """Vínculo que já existe: nada muda. Outra plataforma: como hoje."""
+    dono = await _dono(db)
+    ml = await _conta(db, dono, IntegrationPlatform.ML, "fiore")
+    sh = await _conta(db, dono, IntegrationPlatform.SHOPEE, "sh")
+    cf = await _conta(db, dono, IntegrationPlatform.CARREFOUR, "cf")
+    p = await _produto(db, dono, "dg1049.pi")
+    lida = datetime.now(UTC) - timedelta(hours=2)
+    raw = {"catalog_listing": True, "catalog_product_id": "MLB2001",
+           "item_relations": None, "status": "active"}
+    db.add(ProductLink(user_id=dono.id, product_id=p.id, integration_id=ml.id,
+                       platform=IntegrationPlatform.ML, external_id="MLB-JA",
+                       external_sku="dg1049.pi", listing_type="gold_special"))
+    db.add_all(_lista(dono, ml, p, {"MLB-JA": raw}, lida))
+    db.add_all(_lista(dono, sh, p, {"556": raw}, lida))
+    db.add_all(_lista(dono, cf, p, {"CF1": raw}, lida))
+    await db.commit()
+
+    assert await _create_product_links_for_matched(db) == 2
+    await db.commit()
+    links = await _links(db)
+    assert set(links) == {("MLB-JA", None), ("556", "0"), ("CF1", None)}
+    ja = links[("MLB-JA", None)]
+    assert _marca(ja) == _SEM_MARCA
+    assert ja.listing_type == "gold_special"
+    assert ja.last_sync_status == LinkSyncStatus.PENDING
+    assert _marca(links[("556", "0")]) == _SEM_MARCA
+    assert _marca(links[("CF1", None)]) == _SEM_MARCA
+
+
+@pytest.mark.asyncio
+async def test_celula_de_catalogo_com_o_vinculo_da_lista_nao_fica_sem_anuncio(
+    db: AsyncSession,
+):
+    dono = await _dono(db)
+    ml = await _conta(db, dono, IntegrationPlatform.ML, "fiore")
+    p = await _produto(db, dono, "dg1049.pi")
+    lida = datetime.now(UTC) - timedelta(hours=1)
+    db.add_all(_lista(dono, ml, p, {
+        "MLB5646844281": {"catalog_listing": True, "catalog_product_id": "MLB2001",
+                          "item_relations": None, "status": "active"},
+    }, lida))
+    await db.commit()
+    assert await _create_product_links_for_matched(db) == 1
+    await db.commit()
+    link = (await _links(db))[("MLB5646844281", None)]
+
+    res = resolver_anuncios(
+        [link], {p.id: p.sku}, pricing_sku="dg1049.pi", dept="celular",
+        plataforma="ml", canal="catalogo", listing_type_conta="premium",
+    )
+    info = info_celula_catalogo(res, sem_preco=False)
+    assert info["bloqueio"] != "sem_anuncio"
+    assert [a["external_id"] for a in info["anuncios"]] == ["MLB5646844281"]
+    # E sai da coluna de Kit (regra de hoje para o marcado).
+    kit = resolver_anuncios(
+        [link], {p.id: p.sku}, pricing_sku="dg1049.pi", dept="celular",
+        plataforma="ml", canal="kit", listing_type_conta="premium",
+    )
+    assert kit.links == []
 
 
 # ─────────────── 4. VINCULAR: morto não vira vínculo novo ───────────────────

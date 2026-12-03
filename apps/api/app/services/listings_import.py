@@ -209,6 +209,140 @@ async def _upsert_listing(
     return "updated"
 
 
+def _ler_id_sql(obj: str, chave: str) -> str:
+    """SQL que lê `obj -> chave` como a `_marca_catalogo_ml` (auto_link) lê um
+    id — `str(valor or "").strip()`. Devolve 'v' + o texto lido, 'p' (valor
+    "falso" no Python: a função pula / grava NULL) ou 'r' (não dá para ler
+    igual à função: o vínculo nasce sem marca nenhuma).
+
+    Cada tipo é testado com CASE antes de abrir o JSON (um anúncio ruim não
+    derruba o INSERT dos outros). Só se lê o que não deixa dúvida: texto com as
+    pontas em ASCII visível depois de tirar os espaços (o strip do Python tira
+    também tab, quebra de linha…) e número inteiro de até 16 caracteres (float
+    grande sai em notação científica no Python)."""
+    j = f"({obj} -> '{chave}')"
+    t = f"({obj} ->> '{chave}')"
+    return f"""(CASE
+            WHEN {j} IS NULL OR jsonb_typeof({j}) = 'null' THEN 'p'
+            WHEN jsonb_typeof({j}) = 'boolean' THEN
+                CASE WHEN {j} = CAST('false' AS jsonb) THEN 'p' ELSE 'r' END
+            WHEN jsonb_typeof({j}) = 'string' THEN
+                CASE WHEN {t} = '' THEN 'p'
+                     WHEN btrim({t}, ' ') = '' THEN 'v'
+                     WHEN btrim({t}, ' ') ~ '^[!-~]' AND btrim({t}, ' ') ~ '[!-~]$'
+                         THEN 'v' || btrim({t}, ' ')
+                     ELSE 'r' END
+            WHEN jsonb_typeof({j}) = 'number' THEN
+                CASE WHEN CAST({t} AS numeric) = 0 THEN 'p'
+                     WHEN {t} ~ '^-?[0-9]+$' AND length({t}) <= 16 THEN 'v' || {t}
+                     ELSE 'r' END
+            WHEN {j} IN (jsonb_build_object(), jsonb_build_array()) THEN 'p'
+            ELSE 'r'
+        END)"""
+
+
+# M-343 (03/12/2026): a marca de catálogo do ML no vínculo que nasce da lista.
+# Antes só o Vincular Automático gravava a marca (`_marca_catalogo_ml`); o
+# vínculo da promoção nascia sem ela e a coluna ML Catálogo mostrava "Sem
+# anúncio vinculado nesta conta" (e o anúncio caía na conferência da coluna de
+# Kit). Os valores são os que a função gravaria com o mesmo item cru:
+# - só ML, só item cru que é objeto e tem a chave catalog_listing;
+# - catalog_listing: só o booleano true (o texto "true" vira false);
+# - catalog_product_id: sem espaço nas pontas, vazio vira NULL;
+# - catalogo_relacionado: os ids de item_relations, na ordem, por vírgula;
+# - anuncio_status: o status como o leitor do ML normaliza (ausente/vazio →
+#   active; fora de active/paused/closed/under_review/inactive → inactive);
+# - catalogo_lido_em: a hora em que a linha da lista foi lida (imported_at).
+# Tudo ou nada: item_relations que não é lista/null/ausente, item que não dá
+# para ler igual à função, catalog_listing true sem item_relations (não dá
+# para saber se é sincronizado) ou status de tipo estranho → as cinco ficam
+# NULL e o vínculo nasce como antes. As colunas são TEXT (sem tamanho máximo).
+_MARCA_CATALOGO_SQL = f"""
+            LEFT JOIN LATERAL (
+                SELECT
+                    CASE WHEN m.ok THEN m.catalogo END AS catalog_listing,
+                    CASE WHEN m.ok THEN NULLIF(substr(m.produto, 2), '') END
+                        AS catalog_product_id,
+                    CASE WHEN m.ok THEN NULLIF(substr(m.relacionados, 2), '') END
+                        AS catalogo_relacionado,
+                    CASE WHEN m.ok THEN l.imported_at END AS catalogo_lido_em,
+                    CASE WHEN m.ok THEN m.status END AS anuncio_status
+                FROM (
+                    SELECT lido.*,
+                           COALESCE(lido.tem_chave
+                                    AND l.imported_at IS NOT NULL
+                                    AND left(lido.produto, 1) <> 'r'
+                                    AND lido.status IS NOT NULL
+                                    AND left(lido.relacionados, 1) = 'v', false) AS ok
+                    FROM (
+                        SELECT
+                            COALESCE(base.r ? 'catalog_listing', false) AS tem_chave,
+                            COALESCE((base.r -> 'catalog_listing') = CAST('true' AS jsonb),
+                                     false) AS catalogo,
+                            {_ler_id_sql('base.r', 'catalog_product_id')} AS produto,
+                            CASE
+                                WHEN base.r IS NULL THEN NULL
+                                WHEN (base.r -> 'status') IS NULL
+                                     OR jsonb_typeof(base.r -> 'status') = 'null'
+                                    THEN 'active'
+                                WHEN jsonb_typeof(base.r -> 'status') = 'string' THEN
+                                    CASE WHEN lower(base.r ->> 'status') IN (
+                                              'active', 'paused', 'closed',
+                                              'under_review', 'inactive')
+                                             THEN lower(base.r ->> 'status')
+                                         WHEN (base.r ->> 'status') = '' THEN 'active'
+                                         ELSE 'inactive' END
+                                WHEN (base.r -> 'status') IN (
+                                         CAST('false' AS jsonb), jsonb_build_object(),
+                                         jsonb_build_array())
+                                    THEN 'active'
+                                WHEN jsonb_typeof(base.r -> 'status') = 'number' THEN
+                                    CASE WHEN CAST(base.r ->> 'status' AS numeric) = 0
+                                         THEN 'active' END
+                                ELSE NULL
+                            END AS status,
+                            CASE
+                                WHEN base.r IS NULL THEN NULL
+                                WHEN NOT (base.r ? 'item_relations') THEN
+                                    CASE WHEN (base.r -> 'catalog_listing')
+                                              = CAST('true' AS jsonb)
+                                         THEN 'r' ELSE 'v' END
+                                WHEN jsonb_typeof(base.r -> 'item_relations') = 'null'
+                                    THEN 'v'
+                                WHEN jsonb_typeof(base.r -> 'item_relations') <> 'array'
+                                    THEN 'r'
+                                ELSE (
+                                    SELECT CASE
+                                        WHEN bool_or(x.lido = 'r') THEN 'r'
+                                        ELSE 'v' || COALESCE(
+                                            string_agg(substr(x.lido, 2), ',' ORDER BY x.n)
+                                                FILTER (WHERE left(x.lido, 1) = 'v'),
+                                            '')
+                                    END
+                                    FROM (
+                                        SELECT e.n,
+                                               CASE WHEN jsonb_typeof(e.v) = 'object'
+                                                    THEN {_ler_id_sql('e.v', 'id')}
+                                                    ELSE 'p' END AS lido
+                                        FROM jsonb_array_elements(
+                                            CASE WHEN jsonb_typeof(
+                                                     base.r -> 'item_relations') = 'array'
+                                                 THEN base.r -> 'item_relations'
+                                                 ELSE CAST('[]' AS jsonb) END
+                                        ) WITH ORDINALITY AS e(v, n)
+                                    ) x
+                                )
+                            END AS relacionados
+                        FROM (
+                            SELECT CASE WHEN l.platform = 'ml'
+                                             AND jsonb_typeof(l.raw_data) = 'object'
+                                        THEN l.raw_data END AS r
+                        ) base
+                    ) lido
+                ) m
+            ) mc ON true"""
+
+
 async def _create_product_links_for_matched(
     session: AsyncSession, integration_ids: list[UUID] | None = None
 ) -> int:
@@ -246,6 +380,10 @@ async def _create_product_links_for_matched(
     Vincular (cai em 'deferred_to_listings_cron'): esta promoção é o único
     caminho que cria o vínculo dele — a oferta do Mirakl não tem variação
     (variation_id NULL, external_id = o da linha).
+
+    M-343 (03/12/2026): o vínculo NOVO do ML nasce com a marca de catálogo
+    lida no item cru da linha (`_MARCA_CATALOGO_SQL`, os mesmos valores da
+    `_marca_catalogo_ml`); o vínculo que já existe não muda.
     """
     schema = get_settings().database_schema
     so_contas = ""
@@ -266,10 +404,17 @@ async def _create_product_links_for_matched(
                 CASE WHEN l.platform = 'shopee' AND l.external_id ~ '^[0-9]+_[0-9]+$'
                      THEN split_part(l.external_id, '_', 2)
                      WHEN l.platform = 'shopee' THEN '0'
-                     ELSE NULL END AS link_variation_id
+                     ELSE NULL END AS link_variation_id,
+                -- M-343: a marca de catálogo do ML (NULL fora do ML / sem a chave)
+                mc.catalog_listing AS marca_catalog_listing,
+                mc.catalog_product_id AS marca_catalog_product_id,
+                mc.catalogo_relacionado AS marca_catalogo_relacionado,
+                mc.catalogo_lido_em AS marca_catalogo_lido_em,
+                mc.anuncio_status AS marca_anuncio_status
             FROM "{schema}".listings l
             JOIN "{schema}".integrations i ON i.id = l.integration_id
             JOIN "{schema}".products p ON p.id = l.product_id
+            {_MARCA_CATALOGO_SQL}
             WHERE l.product_id IS NOT NULL
               AND i.archived_at IS NULL
               AND l.platform IN ('ml', 'shopee', 'magalu', 'carrefour')
@@ -303,13 +448,18 @@ async def _create_product_links_for_matched(
             id, user_id, product_id, integration_id, store_id, platform,
             external_id, variation_id, external_sku, listing_title,
             listing_type, stock, price,
-            last_sync_status, last_sync_at, created_at, updated_at
+            last_sync_status, last_sync_at, created_at, updated_at,
+            catalog_listing, catalog_product_id, catalogo_relacionado,
+            catalogo_lido_em, anuncio_status
         )
         SELECT
             gen_random_uuid(), src.user_id, src.product_id, src.integration_id,
             src.store_id, src.platform, src.link_external_id,
             src.link_variation_id, src.sku, src.title,
-            src.listing_type, src.stock, NULL, 'pending', NULL, NOW(), NOW()
+            src.listing_type, src.stock, NULL, 'pending', NULL, NOW(), NOW(),
+            src.marca_catalog_listing, src.marca_catalog_product_id,
+            src.marca_catalogo_relacionado, src.marca_catalogo_lido_em,
+            src.marca_anuncio_status
         FROM src
         WHERE NOT EXISTS (
               -- formato cru do listing já linkado (qualquer variação)
