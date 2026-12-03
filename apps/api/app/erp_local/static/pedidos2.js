@@ -708,6 +708,7 @@ function pvSemEstado(){
  pvAfterRender();
 }
 function pvRender(){
+ if(erpNivel!=='completo')return; // M-258: só a Movimentação (ou o nível ainda lendo)
  const a=document.activeElement,selector=pvFocusOf(a);let pos=null;
  if(selector&&a.dataset.pvFocus)try{pos=[a.selectionStart,a.selectionEnd];}catch(_){}
  const typed=selector&&a.matches?.(PV_QUERY_BOX)?a.value:null,y=window.scrollY;

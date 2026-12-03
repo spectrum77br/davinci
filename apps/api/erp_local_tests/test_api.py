@@ -430,3 +430,21 @@ def test_consulta_state_skips_the_hidden_events_page(tmp_path, monkeypatch):
         monkeypatch.setenv("ERP_CONSULTA", "1")
         state = c.get("/api/erp-local/state").json()
         assert state["consulta"]["active"] is True and state["channels"] is None
+
+
+def test_m258_behind_the_gate_the_page_says_so_and_asks_davinci_the_level(tmp_path, monkeypatch):
+    """M-258 (02/12/2026): behind the gate (ERP_TRUST_PROXY=1) the /erp page carries
+    data-erp-portao="1", so the screen asks DaVinci (/api/auth/me) who may see what before drawing
+    (static/nivel.js, the first script). The local page and the ungated one stay as they were."""
+    import re
+
+    with client(tmp_path) as c:
+        assert "data-erp-portao" not in c.get("/erp").text
+        monkeypatch.setenv("ERP_TRUST_PROXY", "1")
+        for address in ("/erp", "/erp?embed=1"):
+            page = c.get(address).text
+            assert page.count('data-erp-portao="1"') == 1
+            assert re.search(r'<body data-erp-portao="1"( class="embedded")?>', page), address
+        assert "data-erp-portao" not in c.get("/").text
+        scripts = re.findall(r'<script src="/erp/assets/([\w.-]+)\?', c.get("/erp").text)
+        assert scripts[0] == "nivel.js", "nivel.js runs before any other script asks the server"

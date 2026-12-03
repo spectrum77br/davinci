@@ -207,6 +207,8 @@ async function flowAction(action,payload={}){
 }
 
 function render() {
+  // M-258: só a aba Movimentação (product-movement.js, movSoRender), nada do state.
+  if(erpNivel==='movimentacao'){movSoRender();return;}
   const [title,sub]=titles[page];
   const homologSince=state.homolog?new Date(state.homolog.started_at).toLocaleString('pt-BR',{dateStyle:'short',timeStyle:'short'}):'';
   const consulta=!!state.consulta?.active;
@@ -392,7 +394,27 @@ async function refreshReference(){
 // on screen), never before the mark is drawn.
 const openingSince=performance.now();
 function openingDone(){const el=document.getElementById('abertura');if(!el)return;setTimeout(()=>el.classList.add('pronta'),Math.max(0,1300-(performance.now()-openingSince)));}
-refresh().catch(e=>message(e.message,true)).finally(openingDone);
+// M-258 (nivel.js): atrás do portão, o /me decide o nível antes de desenhar. Fora dele, como sempre.
+async function erpAbrir(){
+  if(erpNivel==='completo'){refresh().catch(e=>message(e.message,true)).finally(openingDone);return;}
+  document.querySelector('[data-erp-nivel-erro]')?.remove();
+  let me,ok=false;
+  try{const r=await fetch('/api/auth/me',{credentials:'same-origin',headers:{Accept:'application/json'}});if(r.ok){me=await r.json();ok=true;}}catch(_){ok=false;}
+  if(!ok){erpNivelAviso('Não foi possível abrir a tela.',true);openingDone();return;}
+  document.body.classList.remove('erp-nivel-lendo');
+  if(me?.erp===true){
+    erpNivel='completo';erpNivelAvisar('completo');erpAbrirCompleto();
+    refresh().catch(e=>message(e.message,true)).finally(openingDone);return;
+  }
+  if(me?.erp_movimentacao===true){erpNivel='movimentacao';erpPessoa=erpPessoaDe(me);erpNivelAvisar('movimentacao');movSoAbrir();openingDone();return;}
+  erpNivel='nenhum';erpNivelAvisar('nenhum');document.body.classList.add('so-movimentacao');erpNivelAviso(MOV_SEM_ACESSO,false);openingDone();
+}
+// Sem resposta do /me (com "Tentar de novo") ou sem acesso: no lugar da tela, nada mais.
+function erpNivelAviso(texto,deNovo){
+  content.innerHTML=`<p class="lst-erro" role="alert" data-erp-nivel-erro>${esc(texto)}${deNovo?' <button type="button" class="lst-link" data-erp-nivel-retry>Tentar de novo</button>':''}</p>`;
+}
+document.addEventListener('click',e=>{if(e.target?.closest?.('[data-erp-nivel-retry]')&&erpNivel===null)erpAbrir();});
+erpAbrir();
 // In consulta the ERP follows Bling every minute, so the page follows too: once a minute, while
 // the tab is visible and nobody is typing or has a window open over the page.
 setInterval(()=>{
