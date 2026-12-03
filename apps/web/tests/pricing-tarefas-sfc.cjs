@@ -283,10 +283,15 @@ async function run() {
     assert.equal(s.textoFrequencia(1, true), '1x ao dia · com fim de semana')
     assert.equal(s.textoFrequencia(2, false), '2x ao dia · sem fim de semana')
     assert.equal(s.textoFrequencia(null, false), '—')
-    assert.equal(s.textoCobranca('plataforma', null), 'Direto na plataforma')
-    assert.equal(s.textoCobranca('equipe', null), 'Threema · equipe das contas')
-    assert.equal(s.textoCobranca('usuario', { id: 'u', nome: 'heisenberg' }), 'Threema · heisenberg')
+    // M-348: nomes curtos — "Plataforma", "Equipes" e só o nome do usuário.
+    assert.equal(s.textoCobranca('plataforma', null), 'Plataforma')
+    assert.equal(s.textoCobranca('equipe', null), 'Equipes')
+    assert.equal(s.textoCobranca('usuario', { id: 'u', nome: 'heisenberg' }), 'heisenberg')
+    // Usuário que não está mais na lista: o nome que vem gravado na tarefa, sem "Threema · ".
+    assert.equal(s.textoCobranca('usuario', { id: 'u-fora', nome: 'harry potter' }), 'harry potter')
     assert.equal(s.textoCobranca(null, null), '—')
+    assert.equal(s.textoCobranca(null, null, '— escolha —'), '— escolha —', 'tarefa nova sem escolha')
+    for (const t of ['plataforma', 'equipe']) assert.doesNotMatch(s.textoCobranca(t, null), /Threema|Direto|equipe das contas/i)
     assert.equal(s.nomeArquivoExcel('Celular', '2026-12-01'), 'tarefas-celular-2026-12-01.xlsx')
     assert.equal(s.nomeArquivoExcel('Eletro', '2026-12-01'), 'tarefas-eletro-2026-12-01.xlsx')
     assert.equal(s.nomeArquivoExcel('Câmeras e Áudio', '2026-12-01'), 'tarefas-cameras-e-audio-2026-12-01.xlsx')
@@ -362,16 +367,20 @@ async function run() {
     // Células.
     assert.deepEqual(textosDasCelulas(html, 't1'), [
       ['plataforma', 'Amazon'], ['conta', 'Todas (5)'], ['tarefa', 'Corrigir os anúncios com pendência no DaVinci'],
-      ['frequencia', '1x ao dia · sem fim de semana'], ['cobranca', 'Threema · equipe das contas'],
+      ['frequencia', '1x ao dia · sem fim de semana'], ['cobranca', 'Equipes'],
     ])
     assert.deepEqual(textosDasCelulas(html, 't2'), [
       ['plataforma', 'Amazon, Shopee'], ['conta', 'kia, kia, vortan'], ['tarefa', 'Conferir preços'],
-      ['frequencia', '2x ao dia · com fim de semana'], ['cobranca', 'Threema · heisenberg'],
+      ['frequencia', '2x ao dia · com fim de semana'], ['cobranca', 'heisenberg'],
     ])
     assert.deepEqual(textosDasCelulas(html, 't3'), [
       ['plataforma', 'ML'], ['conta', 'forpaper'], ['tarefa', 'Ajustar estoque'],
-      ['frequencia', '6x ao dia · sem fim de semana'], ['cobranca', 'Direto na plataforma'],
+      ['frequencia', '6x ao dia · sem fim de semana'], ['cobranca', 'Plataforma'],
     ])
+    // M-348: ao passar o mouse, o mesmo nome curto.
+    assert.match(celulaHtml(html, 't1', 'cobranca'), /title="Equipes"[^>]*data-celula="cobranca"/)
+    assert.match(celulaHtml(html, 't2', 'cobranca'), /title="heisenberg"[^>]*data-celula="cobranca"/)
+    assert.match(celulaHtml(html, 't3', 'cobranca'), /title="Plataforma"[^>]*data-celula="cobranca"/)
     // Nomes inteiros ao passar o mouse. M-347: a Tarefa inteira (sem "…"), 12px, linha de
     // 18px, 8px em cima e embaixo, palavra comprida quebra; a Conta em até 3 linhas e "…";
     // a Plataforma inteira, quebrando só entre os nomes.
@@ -437,15 +446,17 @@ async function run() {
       assert.deepEqual(caixasDe(menuDaLinha(html, 't2', 'frequencia'), 'data-campo'), [['fim-de-semana', true]])
       assert.match(semTags(menuDaLinha(html, 't2', 'frequencia')), /Horários: 09:00, 21:00\.$/)
     }
-    // Cobrança: uma; Direto na plataforma; separador; Pelo Threema; Equipe das contas; usuários A–Z; nota e rodapé.
+    // Cobrança: uma; Plataforma; separador; Pelo Threema; Equipes; usuários A–Z; nota e rodapé (M-348).
     {
-      const RODAPE = 'Pelo Threema vai uma cobrança dividida por equipe. "Equipe das contas": cada equipe recebe a sua parte '
+      const RODAPE = 'Pelo Threema vai uma cobrança dividida por equipe. "Equipes": cada equipe recebe a sua parte '
         + '(equipe 1: heisenberg, londres; equipe 2: israel; equipe 3: marrocos).'
       assert.equal(s.rodapeCobranca.value, RODAPE)
       const m = menuDaLinha(html, 't2', 'cobranca')
       assert.equal(desescapa(semTags(m)),
-        'Quem vai cobrar: um usuário pelo Threema ou direto na plataforma (o sistema faz sozinho, sem cobrar ninguém). '
-        + 'Direto na plataforma Pelo Threema Equipe das contas heisenberg israel londres marrocos ' + RODAPE)
+        'Quem vai cobrar: um usuário pelo Threema ou a plataforma (o sistema faz sozinho, sem cobrar ninguém). '
+        + 'Plataforma Pelo Threema Equipes heisenberg israel londres marrocos ' + RODAPE)
+      assert.doesNotMatch(desescapa(semTags(html)), /Direto na plataforma|Equipe das contas|equipe das contas|Threema · /,
+        'nomes antigos não sobram nesta tela')
       assert.match(m, /<div class="my-1 border-t">/, 'separador')
       assert.deepEqual(caixasDe(m, 'data-cobranca'), [['plataforma', false], ['equipe', false]])
       assert.deepEqual(caixasDe(m, 'data-cobranca-usuario').filter(([, c]) => c).map(([v]) => v), ['u-heis'])
@@ -652,8 +663,11 @@ async function run() {
     assert.equal(s.nova.vezes_por_dia, 2)
     html = await render(s)
     assert.deepEqual(textosDasCelulas(html, 'nova').filter(([c]) => c !== 'tarefa'), [
-      ['plataforma', 'Amazon'], ['conta', 'kia'], ['frequencia', '2x ao dia · sem fim de semana'], ['cobranca', 'Threema · equipe das contas'],
+      ['plataforma', 'Amazon'], ['conta', 'kia'], ['frequencia', '2x ao dia · sem fim de semana'], ['cobranca', 'Equipes'],
     ])
+    // M-348: o mesmo menu da tarefa pronta, com os nomes curtos.
+    assert.match(desescapa(semTags(menuDaLinha(html, 'nova', 'cobranca'))),
+      /^Quem vai cobrar: um usuário pelo Threema ou a plataforma \(o sistema faz sozinho, sem cobrar ninguém\)\. Plataforma Pelo Threema Equipes heisenberg israel londres marrocos Pelo Threema vai uma cobrança dividida por equipe\. "Equipes": /)
     assert.equal(calls.length, 0, 'nada grava antes do ✓')
     const p = s.salvarNova()
     assert.equal(calls[0].url, '/api/pricing/tarefas')
@@ -772,7 +786,17 @@ async function run() {
     ])
     s.marcarColunas(true)
     s.plataformasDesmarcadas.value = []
-    assert.deepEqual(s.linhasExcel()[3], ['ML', 'forpaper', 'Ajustar estoque', '6x ao dia · sem fim de semana', 'Direto na plataforma'])
+    assert.deepEqual(s.linhasExcel()[3], ['ML', 'forpaper', 'Ajustar estoque', '6x ao dia · sem fim de semana', 'Plataforma'])
+    // M-348: Cobrança no Excel com os nomes curtos da célula.
+    assert.deepEqual(s.linhasExcel().map((r) => r[4]), ['Cobrança', 'Equipes', 'heisenberg', 'Plataforma'])
+    {
+      // Usuário que não está mais na lista: só o nome gravado na tarefa.
+      const t2 = s.tarefas.value.find((t) => t.id === 't2')
+      const antes = t2.cobranca_usuario
+      t2.cobranca_usuario = { id: 'u-fora', nome: 'harry potter' }
+      assert.equal(s.linhasExcel()[2][4], 'harry potter')
+      t2.cobranca_usuario = antes
+    }
     // Sem linhas na tela, o Excel não baixa.
     s.busca.value = 'nada disso'
     s.exportarExcel()
@@ -828,8 +852,10 @@ async function run() {
     // Com /tarefas/opcoes (plataformas e contas), o mesmo "Todas (N)" do administrador.
     assert.deepEqual(textosDasCelulas(html, 't1'), [
       ['plataforma', 'Amazon'], ['conta', 'Todas (5)'], ['tarefa', 'Corrigir os anúncios com pendência no DaVinci'],
-      ['frequencia', '1x ao dia · sem fim de semana'], ['cobranca', 'Threema · equipe das contas'],
+      ['frequencia', '1x ao dia · sem fim de semana'], ['cobranca', 'Equipes'],
     ])
+    assert.equal(textosDasCelulas(html, 't2').find(([c]) => c === 'cobranca')[1], 'heisenberg')
+    assert.equal(textosDasCelulas(html, 't3').find(([c]) => c === 'cobranca')[1], 'Plataforma')
     // M-347: a mesma leitura do administrador (Plataforma inteira, Conta em até 3 linhas).
     assert.match(linhaHtml(html, 't2'), /<div title="Amazon, Shopee" data-leitura="plataformas"><span class="whitespace-nowrap">Amazon,<\/span> <span class="whitespace-nowrap">Shopee<\/span><\/div>/)
     assert.match(linhaHtml(html, 't1'), /<div class="line-clamp-3 \[overflow-wrap:anywhere\]" title="atlas, kia, nexus, vortan, VR" data-leitura="contas">Todas \(5\)<\/div>/)

@@ -125,10 +125,11 @@ function textoFrequencia(vezes: number | null, fimDeSemana: boolean, vazio = '�
   return `${vezes}x ao dia · ${fimDeSemana ? 'com' : 'sem'} fim de semana`
 }
 
+// Nomes curtos (M-348): "Plataforma", "Equipes" ou só o nome do usuário.
 function textoCobranca(tipo: CobrancaTipo | null, usuario: Usuario | null, vazio = '—'): string {
-  if (tipo === 'plataforma') return 'Direto na plataforma'
-  if (tipo === 'equipe') return 'Threema · equipe das contas'
-  if (tipo === 'usuario' && usuario) return `Threema · ${usuario.nome}`
+  if (tipo === 'plataforma') return 'Plataforma'
+  if (tipo === 'equipe') return 'Equipes'
+  if (tipo === 'usuario' && usuario) return usuario.nome
   return vazio
 }
 
@@ -437,7 +438,7 @@ const rodapeCobranca = computed(() => {
     .slice()
     .sort((a, b) => a.equipe - b.equipe)
     .map((e) => `equipe ${e.equipe}: ${e.nomes.join(', ')}`)
-  return 'Pelo Threema vai uma cobrança dividida por equipe. "Equipe das contas": cada equipe recebe a sua parte'
+  return 'Pelo Threema vai uma cobrança dividida por equipe. "Equipes": cada equipe recebe a sua parte'
     + (partes.length ? ` (${partes.join('; ')})` : '')
     + '.'
 })
@@ -695,7 +696,7 @@ function alternarFimDeSemana(l: Linha) {
   void gravar(t.id, 'frequencia', { fim_de_semana: t.fim_de_semana })
 }
 
-// Uma escolha: "Direto na plataforma", "Equipe das contas" ou um usuário.
+// Uma escolha: "Plataforma", "Equipes" ou um usuário.
 // O usuário só vai no tipo "usuario".
 function escolherCobranca(l: Linha, tipo: CobrancaTipo, usuario: Usuario | null = null, ev?: Event) {
   manterMarcada(ev)
@@ -1298,7 +1299,7 @@ onMounted(() => {
               <div v-else class="truncate" :title="textoFrequencia(l.vezes, l.fimDeSemana, '') || undefined">{{ textoFrequencia(l.vezes, l.fimDeSemana) }}</div>
             </td>
 
-            <!-- Cobrança: uma escolha; "Direto na plataforma" ou pelo Threema. -->
+            <!-- Cobrança: uma escolha; "Plataforma" ou pelo Threema. -->
             <td
               v-if="naTela('cobranca')"
               class="px-2 py-1 text-xs text-center w-[200px] min-w-[200px] max-w-[200px]"
@@ -1328,7 +1329,7 @@ onMounted(() => {
                     data-menu-celula="cobranca"
                     class="z-[70] w-64 max-w-[calc(100vw-16px)] rounded-lg border bg-background p-2 text-xs shadow-lg"
                   >
-                    <p class="px-1 pb-1 text-[11px] leading-snug text-muted-foreground" data-nota-cobranca>Quem vai cobrar: um usuário pelo Threema ou direto na plataforma (o sistema faz sozinho, sem cobrar ninguém).</p>
+                    <p class="px-1 pb-1 text-[11px] leading-snug text-muted-foreground" data-nota-cobranca>Quem vai cobrar: um usuário pelo Threema ou a plataforma (o sistema faz sozinho, sem cobrar ninguém).</p>
                     <div class="border-t pt-1">
                       <label class="flex h-6 cursor-pointer items-center gap-2 rounded px-1 hover:bg-muted/50">
                         <input
@@ -1338,7 +1339,7 @@ onMounted(() => {
                           data-cobranca="plataforma"
                           @change="escolherCobranca(l, 'plataforma', null, $event)"
                         />
-                        <span>Direto na plataforma</span>
+                        <span>Plataforma</span>
                       </label>
                     </div>
                     <div class="my-1 border-t" />
@@ -1352,7 +1353,7 @@ onMounted(() => {
                           data-cobranca="equipe"
                           @change="escolherCobranca(l, 'equipe', null, $event)"
                         />
-                        <span>Equipe das contas</span>
+                        <span>Equipes</span>
                       </label>
                       <label
                         v-for="u in opcoes?.usuarios ?? []"
