@@ -63,6 +63,7 @@ from app.routers import faturas as faturas_router
 from app.routers import historico as historico_router
 from app.routers import financeiro as financeiro_router
 from app.routers import flex as flex_router
+from app.routers import flex_conferencia as flex_conferencia_router
 from app.routers import imagens as imagens_router
 from app.routers import importacao as importacao_router
 from app.routers import informar as informar_router
@@ -355,6 +356,8 @@ garantias_router.mascarar_query_no_access_log()
 app.include_router(faturas_router.router)
 app.include_router(automacoes_router.router)
 app.include_router(logistica_router.router)
+# M-368: a conferência da tag por conta do Flex; antes das rotas de /api/flex.
+app.include_router(flex_conferencia_router.router)
 # Flex por anúncio (projeto Flex, etapa 3): a aba Flex › Anúncios da Logística.
 app.include_router(flex_router.router)
 app.include_router(logistica_track_router.router)

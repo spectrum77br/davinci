@@ -495,7 +495,8 @@ class FlexLog(Base):
 
 class FlexTagConta(Base):
     """O que o robô faria em cada conta pela tag de envio dela (M-365, migration 0558): a foto da
-    última rodada de observar (services/flex_tag_conta), refeita inteira a cada hora. Nada mais lê.
+    última rodada de observar (services/flex_tag_conta), refeita inteira a cada hora. A conferência
+    (services/flex_conferencia) só lê a hora.
     `motivo`: por que o robô não mexeria na conta (NULL = mexeria)."""
 
     __tablename__ = "flex_tag_conta"
