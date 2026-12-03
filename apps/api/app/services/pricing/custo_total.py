@@ -33,15 +33,28 @@ digitado e é CALCULADO pelo caso mais apertado:
     Custo total (%) = (m − r) × (1 − k) ÷ (1 + m) × 100, arredondado PARA BAIXO
     (inteiro), nunca menor que 0;
 
-m = a menor margem preenchida entre as categorias de venda da conta (as colunas
-"marg" da aba Contas: as categorias ATIVAS do centro de custo, a N-ésima sobre
-margin{N}); r = a Margem mínima (25 → 0,25); k = a comissão (no par do ML, a
-maior das duas). Frete não entra. Sem nenhuma margem (ou sem comissão)
-preenchida, não calcula: o Custo total fica vazio (sem teto). O valor é gravado
-no `custo_total_pct` de sempre, e a trava acima continua igual com ele. A conta
-é recalculada quando muda a Margem mínima, uma margem, a comissão, o centro de
-custo da conta ou as categorias ativas do centro. Margem mínima apagada: o
-Custo total fica com o último valor e volta a ser digitado.
+m = a menor margem preenchida entre as categorias de venda da conta que
+obedecem à margem mínima (as colunas "marg" da aba Contas: as categorias ATIVAS
+do centro de custo, a N-ésima sobre margin{N}; desde a M-322, só as marcadas
+em "Obedece a margem mínima" — ver abaixo); r = a Margem mínima (25 → 0,25);
+k = a comissão (no par do ML, a maior das duas). Frete não entra. Sem nenhuma
+margem (ou sem comissão) preenchida, não calcula: o Custo total fica vazio
+(sem teto). O valor é gravado no `custo_total_pct` de sempre, e a trava acima
+continua igual com ele. A conta é recalculada quando muda a Margem mínima, uma
+margem, a comissão, o centro de custo da conta, as categorias ativas do centro
+ou a marcação de uma delas. Margem mínima apagada: o Custo total fica com o
+último valor e volta a ser digitado.
+
+M-322 (03/12/2026, migration 0552): cada categoria de venda tem a marcação
+"Obedece a margem mínima" (`segments.obedece_margem_minima`, nasce marcada).
+Desmarcada (avulso e salvado na carga), a categoria pode vender abaixo da
+mínima e a marg dela fica fora do "m" acima. A posição não muda: a N-ésima
+ativa, por sort_order, continua sendo a margin{N} (`margens_do_calculo`). A
+marcação NUNCA tira o teto: se nenhuma ativa do centro obedece, ou se todas as
+que obedecem estão sem marg na conta (no par do ML, nas duas linhas), valem
+todas as ativas, como antes da M-322 (e sem marg nenhuma, vazio). Nenhum nome
+de categoria é procurado aqui. A outra margem mínima (a que segura o pedido:
+`segments.min_margin`, `produto_regras.margem_min`, 9%) não muda.
 
 Mudar a Margem mínima, uma margem ou a comissão NÃO é recusado se o Custo total
 calculado ficar abaixo do que já está gravado (M-94: Desconto + o maior entre
@@ -72,7 +85,7 @@ from decimal import Decimal
 from types import SimpleNamespace
 from uuid import UUID
 
-from sqlalchemy import Select, func, select
+from sqlalchemy import Select, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -299,56 +312,87 @@ def valores_finais(conta: PricingAccount, novos: Mapping[str, object] | None = N
     )
 
 
-async def categorias_ativas(session: AsyncSession, raiz_id: UUID) -> int:
-    """Quantas colunas "marg" a aba Contas mostra para o centro de custo: as
-    categorias de venda ATIVAS dele (pages/pricing/[tab].vue, TYPE_HEADERS; a
-    N-ésima ativa fica sobre margin{N}), no máximo 10 (M-93). Margem gravada numa
-    posição sem categoria ativa (ex.: a da "Queima de estoque", que saiu da
-    Mala) não aparece na tela e não entra no cálculo."""
-    n = (
+async def categorias_ativas(session: AsyncSession, raiz_id: UUID) -> tuple[bool, ...]:
+    """As colunas "marg" que a aba Contas mostra para o centro de custo: as
+    categorias de venda ATIVAS dele, por sort_order (pages/pricing/[tab].vue,
+    TYPE_HEADERS; a N-ésima ativa fica sobre margin{N}), no máximo 10 (M-93).
+    Margem gravada numa posição sem categoria ativa (ex.: a da "Queima de
+    estoque", que saiu da Mala) não aparece na tela e não entra no cálculo.
+
+    M-322: cada item é a marcação "Obedece a margem mínima" da N-ésima ativa,
+    lida na MESMA consulta que antes só contava as ativas (nenhuma consulta a
+    mais por conta)."""
+    marcacoes = (
         await session.execute(
-            select(func.count())
-            .select_from(Segment)
+            select(Segment.obedece_margem_minima)
             .where(Segment.parent_id == raiz_id, Segment.active.is_(True))
+            .order_by(Segment.sort_order, Segment.name)
         )
-    ).scalar_one()
-    return min(n, len(_MARGENS))
+    ).scalars().all()
+    return tuple(bool(m) for m in marcacoes[: len(_MARGENS)])
+
+
+def margens_do_calculo(linhas: Sequence[object], ativas: Sequence[bool]) -> list[Decimal | None]:
+    """As margens que entram no "m" do Custo total (M-322, ver o topo).
+
+    `ativas` = a marcação de cada categoria ativa do centro, na ordem das
+    colunas (`categorias_ativas`): a N-ésima é a margin{N}. Valem as posições
+    das que obedecem; se nenhuma obedece, ou se todas as que obedecem estão sem
+    marg em todas as `linhas` (o par do ML: nas duas), valem todas as ativas,
+    como antes da M-322 (a marcação nunca tira o teto). Sem marg nenhuma, a
+    lista fica sem valor e o cálculo dá vazio."""
+    todas = _MARGENS[: len(ativas)]
+    obedecem = [campo for campo, marcada in zip(todas, ativas, strict=True) if marcada]
+    das_que_obedecem = [getattr(linha, campo) for linha in linhas for campo in obedecem]
+    if any(m is not None for m in das_que_obedecem):
+        return das_que_obedecem
+    return [getattr(linha, campo) for linha in linhas for campo in todas]
 
 
 async def custo_total_pela_margem_minima(
-    session: AsyncSession, linhas: Sequence[object]
+    session: AsyncSession,
+    linhas: Sequence[object],
+    ativas: Sequence[bool] | None = None,
 ) -> Decimal | None:
     """O Custo total calculado de UMA conta: `linhas` = a linha (e, no par do
     ML, a irmã), com os valores finais (a conta em si ou `valores_finais`). A
     primeira tem a Margem mínima preenchida (quem chama confere). A margem é a
-    menor das linhas e a comissão a maior (o caso mais apertado)."""
+    menor das linhas (só das categorias que obedecem, M-322) e a comissão a
+    maior (o caso mais apertado). `ativas` = `categorias_ativas` do centro da
+    primeira linha, quando quem chama já leu (o recálculo do centro lê uma vez
+    para todas as contas); sem ela, é lida aqui."""
     primeira = linhas[0]
-    n = await categorias_ativas(session, primeira.segment_id)
-    margens = [getattr(linha, campo) for linha in linhas for campo in _MARGENS[:n]]
+    if ativas is None:
+        ativas = await categorias_ativas(session, primeira.segment_id)
     return calcular_custo_total(
-        margens, primeira.margem_minima_pct, [linha.commission for linha in linhas]
+        margens_do_calculo(linhas, ativas),
+        primeira.margem_minima_pct,
+        [linha.commission for linha in linhas],
     )
 
 
-async def recalcular(session: AsyncSession, linhas: Sequence[PricingAccount]) -> bool:
+async def recalcular(
+    session: AsyncSession,
+    linhas: Sequence[PricingAccount],
+    ativas: Sequence[bool] | None = None,
+) -> bool:
     """Recalcula e grava (sem commit) o Custo total de UMA conta (a linha e,
     no par, a irmã) se ela tem a Margem mínima preenchida. False = vazia: nada
-    muda (o Custo total fica como está e é digitado)."""
+    muda (o Custo total fica como está e é digitado). `ativas`: ver
+    `custo_total_pela_margem_minima`."""
     com_margem = [linha for linha in linhas if linha.margem_minima_pct is not None]
     if not com_margem:
         return False
     ordem = [com_margem[0], *(linha for linha in linhas if linha is not com_margem[0])]
-    valor = await custo_total_pela_margem_minima(session, ordem)
+    valor = await custo_total_pela_margem_minima(session, ordem, ativas)
     for linha in linhas:
         linha.custo_total_pct = valor
     return True
 
 
-async def recalcular_contas_da_raiz(session: AsyncSession, raiz_id: UUID) -> int:
-    """As categorias de venda do centro de custo mudaram (criada, excluída,
-    ativada ou desativada): as colunas "marg" da aba Contas mudam, e o Custo
-    total das contas do centro com Margem mínima é recalculado (sem commit).
-    Devolve quantas contas (o par conta uma vez)."""
+async def contas_da_raiz(session: AsyncSession, raiz_id: UUID) -> list[list[PricingAccount]]:
+    """As contas de kit do centro de custo, agrupadas (o par do ML num grupo
+    só, na ordem em que vieram)."""
     contas = (
         await session.execute(
             select(PricingAccount).where(
@@ -359,8 +403,19 @@ async def recalcular_contas_da_raiz(session: AsyncSession, raiz_id: UUID) -> int
     grupos: dict[object, list[PricingAccount]] = {}
     for conta in contas:
         grupos.setdefault(conta.par_id or conta.id, []).append(conta)
+    return list(grupos.values())
+
+
+async def recalcular_contas_da_raiz(session: AsyncSession, raiz_id: UUID) -> int:
+    """As categorias de venda do centro de custo mudaram (criada, excluída,
+    ativada, desativada ou, desde a M-322, marcada ou desmarcada em "Obedece a
+    margem mínima"): o Custo total das contas do centro com Margem mínima é
+    recalculado (sem commit). As categorias do centro são lidas UMA vez para
+    todas as contas. Devolve quantas contas (o par conta uma vez)."""
+    grupos = await contas_da_raiz(session, raiz_id)
+    ativas = await categorias_ativas(session, raiz_id)
     feitas = 0
-    for linhas in grupos.values():
-        if await recalcular(session, linhas):
+    for linhas in grupos:
+        if await recalcular(session, linhas, ativas):
             feitas += 1
     return feitas

@@ -49,6 +49,15 @@ posição e, em todas as contas do centro, a margem/frete de cada uma anda junto
 quais andam em `sobem` e em quantas contas a margem/frete da excluída somem em `contas_centro`).
 Pela aba Segmentos continua só a última (services/categorias_venda.py).
 
+M-322 (03/12/2026, migration 0552): "Obedece a margem mínima" da Categoria de venda
+(`segments.obedece_margem_minima`). Desmarcada, a categoria fica fora do Custo total das contas
+(services/pricing/custo_total). `obedece_margem_minima` em toda linha de Categoria de venda (lista,
+POST e PATCH; null nos outros cadastros). Criar: sempre true, mesmo com false no corpo. Só o
+PATCH /categorias-venda/{id} muda (só administrador, inativa também): true ou false (outro valor:
+422; ausente ou null não mexe; só a flag não confere o nome). Mudou: na mesma transação, o Custo
+total das contas do centro é recalculado (recalcular_contas_da_raiz, como ao ativar e desativar);
+nome recusado ou erro no recálculo: nada grava. Valor igual: não recalcula.
+
 M-107 (27/11/2026, migration 0521): o tipo "Cor" (chave 'cor', Tabela "Produtos 2"). Os nomes
 entram pelo "Novo cadastro" e seguem as regras da Categoria: só administrador mexe; nome repetido
 no tipo é recusado (sem olhar maiúsculas); cor em uso (produtos com `produto_regras.cor_id`
@@ -127,7 +136,7 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -204,6 +213,8 @@ class CadastroOut(BaseModel):
     ativa: bool = True
     # M-89: a coluna "Tabela".
     tabela: str | None = TABELA_PRODUTOS2
+    # M-322: só nas linhas de Categoria de venda (true/false); null nos outros cadastros.
+    obedece_margem_minima: bool | None = None
 
 
 class CentroCustoOut(BaseModel):
@@ -349,7 +360,11 @@ class VendaIn(BaseModel):
 
 
 class VendaPatch(BaseModel):
-    nome: str = Field(min_length=1, max_length=200)
+    """M-322: o nome, a marcação "Obedece a margem mínima" ou os dois. Ausente ou null não mexe.
+    A marcação só aceita true ou false (StrictBool: "sim", "true", 1… dão 422)."""
+
+    nome: str | None = Field(default=None, min_length=1, max_length=200)
+    obedece_margem_minima: StrictBool | None = None
 
 
 # ---------------------------------------------------------------- ajudantes
@@ -450,6 +465,7 @@ def _venda_out(seg: Segment, raiz: Segment, centro_nome: str | None = None) -> C
         centro_custo=centro_nome or raiz.name,
         ativa=seg.active,
         tabela=tabela_contas(centro_nome) if centro_nome else None,
+        obedece_margem_minima=seg.obedece_margem_minima,
     )
 
 
@@ -1276,6 +1292,9 @@ async def criar_categoria_venda(
         slug=await cv.slug_livre(session, raiz, nome),
         sort_order=posicao,
         active=True,
+        # M-322: toda categoria nasce obedecendo à Margem mínima (o VendaIn nem tem o campo: um
+        # false no corpo é ignorado). Depois, só o PATCH abaixo muda.
+        obedece_margem_minima=True,
     )
     nome_centro = centro.nome  # o rollback abaixo expira os objetos da sessão
     session.add(seg)
@@ -1310,15 +1329,52 @@ async def renomear_categoria_venda(
     _admin: Annotated[User, Depends(require_admin)],
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> CadastroOut:
-    """Só o nome (o centro de custo e a posição não mudam por aqui)."""
+    """O nome, a marcação "Obedece a margem mínima" (M-322) ou os dois (o centro de custo e a
+    posição não mudam por aqui). Ausente ou null não mexe. Só a marcação: o nome não é
+    conferido. Nome recusado: nada grava (nem a marcação). Inativa também pode.
+
+    Marcação mudou: na mesma transação, depois de gravá-la, o Custo total das contas do centro
+    com Margem mínima é recalculado (como ao ativar e desativar na aba Segmentos); erro no
+    recálculo: nada grava. Valor igual: não recalcula. Custo total que fica abaixo de Desconto +
+    Afiliado/Ads não barra a troca nem muda Desconto, Afiliado e Ads (a aba Contas avisa)."""
     seg, raiz = await _venda(session, venda_id)
-    nome = _nome(body.nome, "cadastro")
     centro_nome = await _nome_do_centro(session, raiz)
-    if nome == seg.name:
+    novo_nome: str | None = None
+    if body.nome is not None:
+        nome = _nome(body.nome, "cadastro")
+        if nome != seg.name:
+            cv.conferir_troca_de_nome(seg.name, nome)
+            await cv.sem_repetir_no_centro(session, raiz, nome, menos=seg.id)
+            novo_nome = nome
+    flag = body.obedece_margem_minima
+    muda_flag = flag is not None and flag != seg.obedece_margem_minima
+    if novo_nome is None and not muda_flag:
         return _venda_out(seg, raiz, centro_nome)
-    cv.conferir_troca_de_nome(seg.name, nome)
-    await cv.sem_repetir_no_centro(session, raiz, nome, menos=seg.id)
-    seg.name = nome
+    if muda_flag:
+        # Duas mudanças no mesmo centro ao mesmo tempo esperam uma pela outra (o recálculo de
+        # cada uma vê a marcação da outra), como no ativar/desativar. A trava vem ANTES de
+        # qualquer alteração na categoria (nem o nome): raiz → categoria, a mesma ordem de
+        # excluir e de ativar/desativar; ao contrário, duas rotas no mesmo centro dão deadlock.
+        await cv.travar_centro(session, raiz.id)
+        # Relê a categoria já com a trava: outra troca da marcação pode ter gravado enquanto
+        # esta esperava (recalcula só se ainda muda). Excluída nesse meio-tempo: 404.
+        if await session.get(Segment, seg.id, populate_existing=True) is None:
+            raise HTTPException(
+                status.HTTP_404_NOT_FOUND,
+                detail={
+                    "code": "categoria_venda_nao_encontrada",
+                    "mensagem": "Categoria de venda não encontrada.",
+                },
+            )
+        muda_flag = flag != seg.obedece_margem_minima
+        if novo_nome is None and not muda_flag:
+            return _venda_out(seg, raiz, centro_nome)
+    if novo_nome is not None:
+        seg.name = novo_nome
+    if muda_flag and flag is not None:  # muda_flag já garante o não-None (o mypy não sabe)
+        seg.obedece_margem_minima = flag
+        await session.flush()
+        await recalcular_contas_da_raiz(session, raiz.id)
     await session.commit()
     return _venda_out(seg, raiz, centro_nome)
 

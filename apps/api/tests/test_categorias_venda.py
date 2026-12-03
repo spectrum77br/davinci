@@ -21,7 +21,10 @@ São os segmentos filhos das raízes (mesma tabela `segments`), não um cadastro
 - o menu de centros de custo (sem o Catálogo) e a ordem Celular, Eletro, Mala, Catálogo;
 - posição e centro de custo não mudam pela aba Segmentos; nome repetido no centro também não;
 - desativar/reativar fora de ordem (aba Segmentos) é recusado;
-- só administrador inclui/renomeia/exclui aqui.
+- só administrador inclui/renomeia/exclui aqui;
+- M-322: `obedece_margem_minima` em cada linha (nasce true; o PATCH aceita só o nome, só a flag ou
+  os dois). O resto da M-322 (cálculo, PATCH, Histórico, migration 0552) em
+  test_categorias_venda_obedece_margem_m322.py.
 """
 
 from __future__ import annotations
@@ -158,6 +161,18 @@ async def test_lista_mostra_as_categorias_de_venda(client, make_user, auth_as, c
         for c in corpo["cadastros"]
         if c["tipo_chave"] == "categoria_venda"
     ]
+    # M-322: toda categoria de venda vem com a flag (aqui, todas marcadas: o padrão do banco); os
+    # outros cadastros (Tipo de conta…) com null.
+    assert {
+        c["obedece_margem_minima"]
+        for c in corpo["cadastros"]
+        if c["tipo_chave"] == "categoria_venda"
+    } == {True}
+    assert {
+        c["obedece_margem_minima"]
+        for c in corpo["cadastros"]
+        if c["tipo_chave"] != "categoria_venda"
+    } == {None}
     # M-89: a Tabela é a da aba Contas do centro; as do Catálogo (raiz que não é centro de
     # custo) não aparecem mais aqui.
     assert vendas == [
@@ -220,6 +235,7 @@ async def test_nova_entra_no_fim_e_aparece_na_aba_segmentos(
     assert r.status_code == 201, r.text
     nova = r.json()
     assert (nova["nome"], nova["centro_custo"], nova["ativa"]) == ("Novo 4", "Eletro", True)
+    assert nova["obedece_margem_minima"] is True  # M-322: sempre nasce marcada
     assert nova["tabela"] == "Contas Eletro"  # M-89
     assert await _filhos(db, centros["Eletro"]) == [
         ("1", 0, True),
@@ -334,6 +350,8 @@ async def test_renomear_e_nomes_fixos(client, make_user, auth_as, centros):
     await _admin(make_user, auth_as)
     r = await client.patch(f"{ROTA}/{centros['Celular/Diversos'].id}", json={"nome": "Diversos 2"})
     assert r.status_code == 200 and r.json()["nome"] == "Diversos 2"
+    # M-322: só o nome não mexe na flag.
+    assert r.json()["obedece_margem_minima"] is True
     # A aba Segmentos (e a aba Contas, que lê de lá) vê o nome novo.
     segs = {s["id"]: s for s in (await client.get("/api/segments")).json()}
     assert segs[str(centros["Celular/Diversos"].id)]["name"] == "Diversos 2"
@@ -1022,6 +1040,8 @@ async def test_so_administrador_mexe(client, make_user, auth_as, centros):
     for pedido in (
         client.post(ROTA, json={"centro_custo_id": str(centros["Eletro"].id), "nome": "X"}),
         client.patch(f"{ROTA}/{alvo}", json={"nome": "X"}),
+        # M-322: a flag também é só do administrador.
+        client.patch(f"{ROTA}/{alvo}", json={"obedece_margem_minima": False}),
         client.get(f"{ROTA}/{alvo}/uso"),
         client.delete(f"{ROTA}/{alvo}"),
     ):

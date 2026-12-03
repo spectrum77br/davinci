@@ -45,6 +45,14 @@ class Segment(Base, TimestampMixin):
         Boolean, nullable=False, default=True, server_default=text("true")
     )
     min_margin: Mapped[Decimal | None] = mapped_column(Numeric(6, 4), nullable=True)
+    # M-322 (03/12/2026, migration 0552): só na categoria de venda (filha de uma raiz). Desmarcada,
+    # a categoria pode vender abaixo da Margem mínima da conta e fica fora do Custo total calculado
+    # por ela (services/pricing/custo_total). Toda categoria nasce marcada; só o PATCH
+    # /api/produto-cadastros/categorias-venda/{id} (administrador) muda. NÃO é o `min_margin`
+    # acima (a Margem Mín que segura o pedido), que não muda.
+    obedece_margem_minima: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=text("true")
+    )
     # Physical defaults per subsegment: dimensions in cm, peso in kg. Nullable.
     altura: Mapped[Decimal | None] = mapped_column(Numeric(10, 3), nullable=True)
     largura: Mapped[Decimal | None] = mapped_column(Numeric(10, 3), nullable=True)

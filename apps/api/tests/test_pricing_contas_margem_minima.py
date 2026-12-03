@@ -6,9 +6,12 @@
   ela é recusado. No par do ML vale nas duas linhas; o Catálogo mostra a da base.
 - M-86: preenchida, o Custo total = (m − r) × (1 − k) ÷ (1 + m) × 100, inteiro
   para baixo, nunca menor que 0 (m = menor marg das categorias de venda ativas;
-  r = Margem mínima; k = comissão, no par a maior). Gravado no custo_total_pct
-  e recalculado quando muda a Margem mínima, uma marg, a comissão, o centro de
-  custo ou as categorias ativas. Custo total digitado → 409. Abaixo de Desconto
+  desde a M-322, só das que obedecem à margem mínima — o resto em
+  test_categorias_venda_obedece_margem_m322.py; r = Margem mínima; k = comissão,
+  no par a maior). Gravado no custo_total_pct e recalculado quando muda a
+  Margem mínima, uma marg, a comissão, o centro de custo, as categorias ativas
+  ou a marcação "Obedece a margem mínima" de uma delas. Custo total digitado →
+  409. Abaixo de Desconto
   + o maior entre Afiliado e Ads (M-94) já gravados: grava mesmo assim (a tela
   avisa); a trava do M-56 continua para quem mexe em Afiliado, Desconto ou Ads.
 - Revisão da M-86: com a conta já acima do teto, baixar Afiliado, Desconto ou
@@ -110,6 +113,8 @@ def test_formula_arredonda_para_baixo_sem_erro_de_ponto_flutuante():
 
 def test_historico_tem_o_nome_da_margem_minima():
     assert nomes.nome_campo("margem_minima_pct") == "Margem mínima (%)"
+    # M-322: a marcação da Categoria de venda (segments).
+    assert nomes.nome_campo("obedece_margem_minima") == "Obedece a margem mínima"
 
 
 # =========================================================== cenário
@@ -690,6 +695,20 @@ async def test_so_as_categorias_ativas_contam_e_mudar_a_categoria_recalcula(
     assert r.status_code == 200, r.text
     assert (await _ler(db, cel.id)).custo_total_pct == D("0.00")
     # A Mala não mudou.
+    assert (await _ler(db, mala.id)).custo_total_pct == D("9.00")
+
+    # M-322: desmarcar a Apple em "Obedece a margem mínima" (Cadastros › Categoria de venda)
+    # tira os 9,8% do cálculo como o desativar, mas a coluna continua na aba Contas: 6.
+    rota = f"/api/produto-cadastros/categorias-venda/{apple.id}"
+    r = await client.patch(rota, json={"obedece_margem_minima": False})
+    assert r.status_code == 200, r.text
+    assert r.json()["obedece_margem_minima"] is False
+    assert (await _ler(db, cel.id)).custo_total_pct == D("6.00")
+    assert (await _ler(db, outra.id)).custo_total_pct == D("8.00")
+    # Marcar de novo volta a 0; a Mala segue igual.
+    r = await client.patch(rota, json={"obedece_margem_minima": True})
+    assert r.status_code == 200, r.text
+    assert (await _ler(db, cel.id)).custo_total_pct == D("0.00")
     assert (await _ler(db, mala.id)).custo_total_pct == D("9.00")
 
 

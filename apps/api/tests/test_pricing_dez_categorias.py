@@ -311,7 +311,9 @@ async def test_custo_total_com_margem_so_na_posicao_9(
     db: AsyncSession, client: AsyncClient, auth_as: Callable, cena
 ):
     """M-86: o Custo total sai da menor marg entre as categorias ATIVAS preenchidas — aqui só a
-    da posição 9 (as outras vazias). Desativadas a 10ª e a 9ª, nenhuma ativa tem marg: vazio."""
+    da posição 9 (as outras vazias). M-322: desmarcada em "Obedece a margem mínima", a da posição
+    10 sai do cálculo sem mudar a posição da 9ª; desmarcadas as duas com marg, valem todas as
+    ativas. Desativadas a 10ª e a 9ª, nenhuma ativa tem marg: vazio."""
     auth_as(cena.admin)
     conta = PricingAccount(
         user_id=cena.admin.id,
@@ -334,6 +336,19 @@ async def test_custo_total_com_margem_so_na_posicao_9(
     # Uma marg menor na posição 10 também conta (10 ativas).
     r = await client.patch(url, json={"margin10": "0.30"})
     assert D(r.json()["custo_total_pct"]) == calcular_custo_total([D("0.30")], D("25"), [D("0.14")])
+    # M-322: a 10ª desmarcada em "Obedece a margem mínima" sai do cálculo (a 9ª continua na
+    # posição 9): volta a 6.
+    rota = "/api/produto-cadastros/categorias-venda"
+    r = await client.patch(f"{rota}/{cena.folhas[9].id}", json={"obedece_margem_minima": False})
+    assert r.status_code == 200, r.text
+    assert (await _ler(db, conta.id)).custo_total_pct == esperado
+    # A 9ª também: as que obedecem (1ª a 8ª) estão sem marg → valem todas as ativas (a flag
+    # nunca tira o teto): a menor, 30%.
+    r = await client.patch(f"{rota}/{cena.folhas[8].id}", json={"obedece_margem_minima": False})
+    assert r.status_code == 200, r.text
+    assert (await _ler(db, conta.id)).custo_total_pct == calcular_custo_total(
+        [D("0.30")], D("25"), [D("0.14")]
+    )
     for folha in (cena.folhas[9], cena.folhas[8]):
         r = await client.patch(f"/api/segments/{folha.id}", json={"active": False})
         assert r.status_code == 200, r.text

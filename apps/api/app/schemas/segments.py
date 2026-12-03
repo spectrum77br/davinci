@@ -203,6 +203,11 @@ class SegmentOut(BaseModel):
     sort_order: int
     active: bool
     min_margin: Decimal | None = None
+    # M-322 (migration 0552): a categoria de venda obedece à Margem mínima da conta (entra no
+    # Custo total). Só a categoria de venda usa; nas outras linhas vem como está no banco (true).
+    # Muda só pelo PATCH /api/produto-cadastros/categorias-venda/{id}: o POST e o PATCH daqui
+    # não a recebem (o corpo com ela é ignorado; a nova nasce true).
+    obedece_margem_minima: bool = True
     altura: Decimal | None = None
     largura: Decimal | None = None
     comprimento: Decimal | None = None

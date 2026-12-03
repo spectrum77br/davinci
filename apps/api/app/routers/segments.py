@@ -129,6 +129,9 @@ async def create_segment(
         sort_order=sort_order,
         active=body.active,
         duimp_padrao=body.duimp_padrao,
+        # M-322: toda categoria nasce obedecendo à Margem mínima (o corpo não escolhe: o
+        # SegmentCreate nem tem o campo). Depois, só o PATCH de Cadastros › Categoria de venda.
+        obedece_margem_minima=True,
     )
     session.add(seg)
     try:
