@@ -90,6 +90,7 @@ from app.routers import nf_upload as nf_upload_router
 from app.routers import notas_fiscais as notas_fiscais_router
 from app.routers import oauth as oauth_router
 from app.routers import organizar as organizar_router
+from app.routers import prioridade_conferencia as prioridade_conferencia_router
 from app.routers import produto_cadastros as produto_cadastros_router
 from app.routers import produto_midias as produto_midias_router
 from app.routers import produto_regras as produto_regras_router
@@ -333,6 +334,8 @@ app.include_router(tarefas_router.router)
 app.include_router(imobilizado_router.router)
 # Cadastros › Produtos (M-29, 24/11/2026): categorias e tags de envio.
 app.include_router(produto_cadastros_router.router)
+# M-364: a conferência das regras de prioridade; antes das rotas de /api/produto-regras/{sku}.
+app.include_router(prioridade_conferencia_router.router)
 # Produtos 2 (M-74, 26/11/2026): Margem mín, Condição especial e DUIMP padrão por produto.
 app.include_router(produto_regras_router.router)
 app.include_router(produto_midias_router.router)
