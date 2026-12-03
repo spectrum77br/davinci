@@ -642,6 +642,10 @@ TABELAS: dict[str, str] = {
     # Produtos 2 (fica sem certificado); a escolha de um certificado grava na coluna SKU da
     # Certificações (financeiro_suprimento_skus), que também aparece com nome de gente.
     "produto_sem_certificado": "Sem certificado (Estoque)",
+    # M-356 (03/12/2026, migration 0555): as regras de prioridade do produto, a geral (a ordem das
+    # tags do 2º em diante) e as específicas por dia e horário. O 1º é a "Prioridade de estoque" de
+    # produto_regras.
+    "produto_prioridade_regras": "Regra de prioridade (Estoque)",
     # M-230 (02/12/2026, migration 0545): cada cópia do Produtos 2 (hoje Estoque) › Incluir ›
     # Copiar produto.
     "produto_copias": "Cópia de produto (Estoque)",
@@ -709,6 +713,11 @@ CAMPOS: dict[str, str] = {
     "is_active": "Ativo",
     "ativo": "Ativo",
     "prioridade_estoque": "Prioridade de estoque",
+    # M-356 (03/12/2026, migration 0555): colunas só de produto_prioridade_regras.
+    "dias": "Dias da semana",
+    "hora_inicio": "Das",
+    "hora_fim": "Às",
+    "tags": "Tags de envio, em ordem",
     "valorbase": "Saldo final",
     "taxacomissao": "Taxa de comissão",
     "custofrete": "Custo do frete",

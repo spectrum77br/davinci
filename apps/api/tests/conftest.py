@@ -447,6 +447,9 @@ _CLEANUP_TABLES = (
     # 0539 (M-210): a Composição e o Produto modelo do produto (FK RESTRICT → produto_cadastros):
     # as regras do produto também antes dos nomes.
     "produto_regras",
+    # 0555 (M-356): as regras de prioridade (FK SET NULL → users) e o registro do robô.
+    "produto_prioridade_regras",
+    "prioridade_regras_registro",
     # 0508 (M-29): Cadastros › Produtos — os nomes antes dos tipos (FK RESTRICT).
     "produto_cadastros",
     "produto_cadastro_tipos",

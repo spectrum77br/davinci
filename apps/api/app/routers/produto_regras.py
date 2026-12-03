@@ -160,6 +160,18 @@ M-293 (02/12/2026): é ela que o robô da prioridade lê (services/prioridade_es
 rodada seguinte (a cada 2 min) troca os pedidos Em aberto dos últimos 7 dias; desmarcou, não troca
 mais (o já trocado fica). A da linha da Tabela de Preços (`pricing_products.prioridade_estoque`)
 ficou parada: o PATCH da Tabela que a manda recebe 400 `prioridade_pelo_estoque`.
+
+M-356 (03/12/2026, migration 0555): as REGRAS DE PRIORIDADE do produto, a geral com a ordem das
+tags e as específicas por dia e horário (services/produto_prioridade_regras). O robô da prioridade
+ainda não lê: continua só com `prioridade_estoque`, que é o 1º da regra geral.
+- GET /api/produto-regras/{sku}/prioridade-regras: quem lê o cadastro lê as regras, pelo número (o
+  kit, as da 1ª peça): `opcoes` (A–Z: tag, ativo, disponivel), `geral` ([".sp", ".ci"]),
+  `especificas` (id, dias, de, ate, tag), `versao`, `modo`, `pode_editar` e `motivo` ("kit",
+  "sem_outra_tag" ou "so_admin"; null para quem pode mudar).
+- PUT no mesmo endereço, só administrador: `geral`, `especificas` e `versao`, os três
+  obrigatórios; tudo ou nada; grava só a linha que mudou. Versão velha: 409 `regras_mudaram`.
+  Recusas: 400 no formato `_erro`, com as frases da tela. Trocar o 1º vale na hora para o robô da
+  prioridade, como no PUT do cadastro.
 """
 
 from __future__ import annotations
@@ -172,11 +184,11 @@ from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Response, status
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db import get_session
+from app.db import get_session, is_unique_violation
 from app.deps.auth import require_admin, require_permission, user_scope
 from app.models import (
     CentroCusto,
@@ -209,6 +221,7 @@ from app.services import produto_ean as pe
 from app.services import produto_modelo_mala as pmm
 from app.services import produto_ncm as pncm
 from app.services import produto_prioridade as pprio
+from app.services import produto_prioridade_regras as pregras
 from app.services import produto_regras as svc
 from app.services.certificacao_produto import carregar_ligacoes, certificado_efetivo
 from app.services.produto_cadastros import ordem as ordem_nome
@@ -955,20 +968,7 @@ async def gravar(
                 )
                 avisos.append(cv.aviso_apagada(guardada, raiz_guardada))
     try:
-        gravar_agora = False
-        if regra is None:
-            # Linha nova só com valor de verdade: apagar o que não existe não cria nada.
-            if any(v is not None for v in novos.values()):
-                session.add(ProdutoRegra(sku_base=base, atualizado_por=user.id, **novos))
-                gravar_agora = True
-        else:
-            mudou = {k: v for k, v in novos.items() if getattr(regra, k) != v}
-            if mudou:
-                for k, v in mudou.items():
-                    setattr(regra, k, v)
-                regra.atualizado_por = user.id
-                regra.atualizado_em = func.now()
-                gravar_agora = True
+        gravar_agora = svc.gravar_campos(session, base, regra, novos, user.id)
         # M-122: só o que muda vira linha (e Histórico): marcar a já marcada ou desmarcar a que
         # não está marcada não grava nada. Mesma transação dos outros campos. M-201: uma só
         # (services/produto_condicao.gravar_condicoes; recusa → nada gravado, nem os outros).
@@ -1053,6 +1053,59 @@ async def certificacoes(
         "opcoes": pc.opcoes(ligacoes),
         "pode_editar": user.role == UserRole.ADMIN and not kit,
     }
+
+
+# --------------------------------------------------------------- M-356: as regras de prioridade
+
+
+async def _numero(session: AsyncSession, sku: str) -> tuple[pregras.Numero, list[str]]:
+    numero, tags = await pregras.numero_da_rota(session, sku)
+    if numero is None:
+        raise _erro("sku_invalido", "Código do produto inválido.")
+    return numero, tags
+
+
+@router.get("/{sku}/prioridade-regras")
+async def ler_prioridade_regras(
+    sku: str,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(require_permission("tabela_precos_produtos", "view"))],
+) -> dict:
+    numero, tags = await _numero(session, sku)
+    return await pregras.ler(session, numero, tags, admin=user.role == UserRole.ADMIN)
+
+
+@router.put("/{sku}/prioridade-regras")
+async def gravar_prioridade_regras(
+    sku: str,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(require_admin)],
+    corpo: Annotated[dict[str, Any], Body()],
+) -> dict:
+    campos = {"geral", "especificas", "versao"}
+    if sobra := set(corpo) - campos:
+        raise _erro("campo_desconhecido", f"Campo que não existe aqui: {', '.join(sorted(sobra))}.")
+    if falta := campos - set(corpo):
+        raise _erro("campo_obrigatorio", f"Faltou mandar: {', '.join(sorted(falta))}.")
+    numero, tags = await _numero(session, sku)
+    ator = user.id
+    for volta in (1, 2):
+        try:
+            if await pregras.gravar(session, numero, tags, **corpo, ator=ator):
+                await session.commit()
+            break
+        except pregras.PrioridadeRecusadaError as e:
+            await session.rollback()
+            raise _erro(e.code, e.mensagem) from e
+        except pregras.RegrasMudaramError as e:
+            await session.rollback()
+            raise _erro(pregras.CODE_MUDARAM, pregras.MSG_MUDARAM, 409) from e
+        except IntegrityError as e:
+            # O cadastro criou a linha deste número no meio: relê e deixa a versão decidir.
+            await session.rollback()
+            if volta == 2 or not is_unique_violation(e):
+                raise
+    return await pregras.ler(session, numero, tags, admin=True)
 
 
 # --------------------------------------------------------------- M-114…M-116: a lista

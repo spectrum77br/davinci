@@ -178,7 +178,10 @@ EXCLUIDAS = re.compile(
     r"|pedido_(situacao_historico|alteracoes|cep_loja)$"
     # Agenda de envio do ML e o prazo que sai dela (0536, 30/11/2026): lidas e
     # recalculadas pela máquina (a agenda todo dia, o prazo a cada minuto).
-    r"|ml_(agenda_envio|prazo_agenda)$)"
+    r"|ml_(agenda_envio|prazo_agenda)$"
+    # O que as regras de prioridade mudariam em cada pedido (0555, 03/12/2026): escrito pelo robô da
+    # prioridade a cada rodada. As regras (`produto_prioridade_regras`), de pessoas, ficam COM.
+    r"|prioridade_regras_registro$)"
     r"|(_bak|bkp|backup)",
     re.I,
 )
@@ -477,14 +480,17 @@ def a_cobrir(nomes: list[str]) -> list[str]:
     return [n for n in nomes if not EXCLUIDAS.search(n)]
 
 
-# Só as tabelas do rateio (tarefa 14) perdem o gatilho sozinhas. Outras tabelas da
+# Só as tabelas do rateio (tarefa 14) e o registro do robô da prioridade (M-356) perdem o
+# gatilho sozinhos: entraram na EXCLUIDAS junto com a criação. Outras tabelas da
 # EXCLUIDAS que hoje estão com o gatilho na produção (organizar_ocultos/organizar_previas
 # e mail_bridge_identities, conferido no dump de 19/11) ficam como estão: tirar delas
 # muda o Histórico de outra tela e precisa do OK do dono, item a item.
-_TIRAR_GATILHO = re.compile(r"^conciliacao_rateio(s|_origens|_partes)$")
+_TIRAR_GATILHO = re.compile(
+    r"^(conciliacao_rateio(s|_origens|_partes)|prioridade_regras_registro)$"
+)
 
 
 def a_descobrir(nomes: list[str]) -> list[str]:
-    """Das tabelas COM o gatilho, as que a EXCLUIDAS manda tirar (por ora, só as do
-    rateio — ver _TIRAR_GATILHO)."""
+    """Das tabelas COM o gatilho, as que a EXCLUIDAS manda tirar (por ora, só as
+    do _TIRAR_GATILHO)."""
     return [n for n in nomes if EXCLUIDAS.search(n) and _TIRAR_GATILHO.search(n)]

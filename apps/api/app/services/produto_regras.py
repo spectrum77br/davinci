@@ -63,10 +63,11 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
+from typing import Any
 from uuid import UUID
 
 import structlog
-from sqlalchemy import ColumnElement, select, text, true
+from sqlalchemy import ColumnElement, func, select, text, true
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
@@ -328,6 +329,32 @@ async def regra(session: AsyncSession, base: str) -> ProdutoRegra | None:
     return await session.get(ProdutoRegra, base)
 
 
+def gravar_campos(
+    session: AsyncSession,
+    base: str,
+    regra: ProdutoRegra | None,
+    novos: dict[str, Any],
+    ator: UUID,
+) -> bool:
+    """Os campos do produto em `produto_regras` (o PUT do cadastro e o 1º da regra geral de
+    prioridade): cria a linha só com valor de verdade e muda só o que mudou. Devolve se gravou;
+    NÃO faz commit."""
+    if regra is None:
+        # Linha nova só com valor de verdade: apagar o que não existe não cria nada.
+        if all(v is None for v in novos.values()):
+            return False
+        session.add(ProdutoRegra(sku_base=base, atualizado_por=ator, **novos))
+        return True
+    mudou = {k: v for k, v in novos.items() if getattr(regra, k) != v}
+    if not mudou:
+        return False
+    for k, v in mudou.items():
+        setattr(regra, k, v)
+    regra.atualizado_por = ator
+    regra.atualizado_em = func.now()
+    return True
+
+
 def uuid_ou_none(v: object) -> UUID | None:
     try:
         return UUID(str(v))
@@ -581,9 +608,7 @@ async def _duimps_herdadas(session: AsyncSession, skus: Sequence[str]) -> dict[s
                 session, {s.strip().lower() for s in skus if s and s.strip()}
             )
     except Exception as e:  # noqa: BLE001 — a DUIMP herdada nunca derruba a lista
-        logger.warning(
-            "produto_lista_duimp_herdada_falhou", err=type(e).__name__, msg=str(e)[:200]
-        )
+        logger.warning("produto_lista_duimp_herdada_falhou", err=type(e).__name__, msg=str(e)[:200])
         return None
 
 

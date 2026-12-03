@@ -98,13 +98,19 @@ se o número existe ativo na tag escolhida é a rota (services/produto_prioridad
 (02/12/2026): é ela que o robô da prioridade lê para trocar o item do pedido Em aberto
 (services/prioridade_estoque._mapa_prioridades, só as preenchidas e sem "+"); a da linha da Tabela
 de Preços (`pricing_products.prioridade_estoque`) ficou parada e não vale mais.
+
+M-356 (03/12/2026, migration 0555): `produto_prioridade_regras`, as regras de prioridade do produto
+(a geral, com a ordem das tags, e as específicas por dia e horário), e `prioridade_regras_registro`,
+o que elas mudariam em cada pedido. São tabelas próprias: nada muda em `produto_regras`, e o 1º da
+regra geral continua sendo `prioridade_estoque`. O robô da prioridade ainda não lê as regras.
 """
 
-from datetime import date, datetime
+from datetime import date, datetime, time
 from decimal import Decimal
 from uuid import UUID, uuid4
 
 from sqlalchemy import (
+    BigInteger,
     CheckConstraint,
     Computed,
     Date,
@@ -113,10 +119,13 @@ from sqlalchemy import (
     Index,
     Integer,
     Numeric,
+    SmallInteger,
     String,
     Text,
+    Time,
     text,
 )
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -357,6 +366,105 @@ class ProdutoRegraCondicao(Base):
         nullable=True,
     )
     criado_em: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
+
+
+# M-356 (migration 0555): as regras de prioridade por produto. FIXOS: a migration 0555 escreve os
+# mesmos textos (as tags são as de PRIORIDADE_ESTOQUE_TAGS; o teste confere).
+PRIORIDADE_REGRA_GERAL = "geral"
+PRIORIDADE_REGRA_ESPECIFICA = "especifica"
+CHECK_PRIORIDADE_REGRA_TIPO = "tipo IN ('geral', 'especifica')"
+CHECK_PRIORIDADE_REGRA_TAGS = (
+    "cardinality(tags) >= 1 AND tags <@ ARRAY['ci', 'pi', 'ra', 'sa', 'sp']::text[]"
+)
+# A geral não tem dia nem hora; a específica tem os três e uma tag só.
+CHECK_PRIORIDADE_REGRA_FORMA = (
+    "(tipo = 'geral' AND dias IS NULL AND hora_inicio IS NULL AND hora_fim IS NULL) OR "
+    "(tipo = 'especifica' AND dias IS NOT NULL AND hora_inicio IS NOT NULL "
+    "AND hora_fim IS NOT NULL AND cardinality(tags) = 1)"
+)
+CHECK_PRIORIDADE_REGRA_DIAS = (
+    "cardinality(dias) >= 1 AND dias <@ ARRAY[0, 1, 2, 3, 4, 5, 6]::smallint[]"
+)
+CHECK_PRIORIDADE_REGRA_HORARIO = "hora_fim >= hora_inicio"
+
+
+class ProdutoPrioridadeRegra(Base):
+    """M-356: uma regra de prioridade de um produto (pelo número, `sku_base`).
+
+    * `geral` (uma por número, sem dia nem hora): as tags do 2º em diante, em ordem. O 1º da regra
+      geral é a própria `produto_regras.prioridade_estoque` e não fica aqui.
+    * `especifica`: os dias (0 = segunda … 6 = domingo), das `hora_inicio` às `hora_fim` (hora de
+      São Paulo, as duas pontas contam) e uma tag.
+
+    As tags vão sem o ponto, como `produto_regras.prioridade_estoque` ("sp"). Quem grava é a rota
+    PUT /api/produto-regras/{sku}/prioridade-regras (services/produto_prioridade_regras, com a
+    trava por número); o robô da prioridade ainda não lê. `sku` é a cópia gerada do sku_base para o
+    Histórico mostrar o produto."""
+
+    __tablename__ = "produto_prioridade_regras"
+    __table_args__ = (
+        CheckConstraint(CHECK_SKU_BASE, name="sku_base"),
+        CheckConstraint(CHECK_PRIORIDADE_REGRA_TIPO, name="tipo"),
+        CheckConstraint(CHECK_PRIORIDADE_REGRA_TAGS, name="tags"),
+        CheckConstraint(CHECK_PRIORIDADE_REGRA_FORMA, name="forma"),
+        CheckConstraint(CHECK_PRIORIDADE_REGRA_DIAS, name="dias"),
+        CheckConstraint(CHECK_PRIORIDADE_REGRA_HORARIO, name="horario"),
+        Index("ix_produto_prioridade_regras_sku_base", "sku_base"),
+        Index(
+            "uq_produto_prioridade_regras_geral",
+            "sku_base",
+            unique=True,
+            postgresql_where=text("tipo = 'geral'"),
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid4,
+        server_default=text("gen_random_uuid()"),
+    )
+    sku_base: Mapped[str] = mapped_column(Text, nullable=False)
+    sku: Mapped[str | None] = mapped_column(Text, Computed("sku_base", persisted=True))
+    tipo: Mapped[str] = mapped_column(Text, nullable=False)
+    dias: Mapped[list[int] | None] = mapped_column(ARRAY(SmallInteger), nullable=True)
+    hora_inicio: Mapped[time | None] = mapped_column(Time, nullable=True)
+    hora_fim: Mapped[time | None] = mapped_column(Time, nullable=True)
+    tags: Mapped[list[str]] = mapped_column(ARRAY(Text), nullable=False)
+    atualizado_por: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    atualizado_em: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
+
+
+class PrioridadeRegraRegistro(Base):
+    """M-356: o que as regras de prioridade mudariam em cada pedido. Só o robô da prioridade escreve
+    (pedido à parte), uma linha por pedido e produto; fora do Histórico (historico/sql.EXCLUIDAS).
+
+    `sku` é o código do item na 1ª vez que o robô o viu (não a cópia do sku_base, como nas outras
+    tabelas daqui); `entrada_em` é a hora em que o pedido entrou, também a da 1ª vez; `tag_hoje` e
+    `tag_regras` são a tag em que a conta de hoje e a das regras deixariam o item, e `regra` é o
+    texto da regra que valeu. No kit, `sku_base` é o código inteiro sem as tags."""
+
+    __tablename__ = "prioridade_regras_registro"
+    __table_args__ = (Index("ix_prioridade_regras_registro_entrada_em", "entrada_em"),)
+
+    bling_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    sku_base: Mapped[str] = mapped_column(Text, primary_key=True)
+    numero: Mapped[str | None] = mapped_column(Text, nullable=True)
+    sku: Mapped[str] = mapped_column(Text, nullable=False)
+    quantidade: Mapped[int] = mapped_column(Integer, nullable=False)
+    entrada_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    tag_hoje: Mapped[str | None] = mapped_column(Text, nullable=True)
+    tag_regras: Mapped[str | None] = mapped_column(Text, nullable=True)
+    regra: Mapped[str | None] = mapped_column(Text, nullable=True)
+    visto_em: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("now()")
     )
 

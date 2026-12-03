@@ -49,6 +49,9 @@ grava. A carga única das linhas que tinham (scripts/prioridade_produto_carga_m2
 que a Tabela dizia. Nenhuma rotina move ou copia `produto_regras` de um número para outro
 (02/12/2026): a troca de tag (M-46, mesmo número) leva a prioridade junto por ter a mesma chave, e o
 Copiar produto (services/produto_copiar, número novo) não copia nada desta tabela.
+
+M-356 (03/12/2026): esta prioridade é o 1º da regra geral do número. O 2º em diante e as regras por
+dia e horário moram em services/produto_prioridade_regras; o que está aqui não mudou.
 """
 
 from __future__ import annotations
@@ -247,10 +250,35 @@ async def do_produto(
     return Prioridade(guardada, tuple(opcoes))
 
 
-def _tag_pedida(valor: str) -> str:
+def tag_pedida(valor: str) -> str:
     """ "sp", ".sp", " SP " → ".sp" (um ponto só na frente; o resto fica como veio)."""
     s = valor.strip().lower()
     return s if s.startswith(".") else f".{s}"
+
+
+async def disponivel_por_tag(
+    session: AsyncSession, numero: str, vendas: Sequence[str]
+) -> dict[str, int]:
+    """As tags de venda em que o número existe simples e ativo, A–Z, com o disponível dele."""
+    cadastro = await _do_cadastro(session, {numero + t for t in vendas})
+    return {
+        t: linha.estoque
+        for t in sorted(vendas)
+        if (linha := cadastro.get(numero + t)) is not None and linha.opcao
+    }
+
+
+def exigir_tag_de_venda(tag: str | None, vendas: Sequence[str]) -> str:
+    """A tag pedida (".sp") é de venda; senão, `PrioridadeRecusadaError`."""
+    if tag is None or tag not in vendas:
+        raise PrioridadeRecusadaError(CODE_TAG_INVALIDA, msg_tag_invalida(vendas))
+    return tag
+
+
+def exigir_ativo(codigo: str, ativo: bool) -> None:
+    """O código existe simples e ativo no cadastro; senão, `PrioridadeRecusadaError`."""
+    if not ativo:
+        raise PrioridadeRecusadaError(CODE_SEM_ATIVO, f"Não há {codigo} ativo no Estoque.")
 
 
 async def conferir(session: AsyncSession, sku: str, valor: object) -> str | None:
@@ -265,14 +293,11 @@ async def conferir(session: AsyncSession, sku: str, valor: object) -> str | None
         raise PrioridadeRecusadaError(CODE_FORA, MSG_FORA)
     if valor is None or (isinstance(valor, str) and not valor.strip()):
         return None
-    tag = _tag_pedida(valor) if isinstance(valor, str) else None
-    if tag is None or tag not in vendas:
-        raise PrioridadeRecusadaError(CODE_TAG_INVALIDA, msg_tag_invalida(vendas))
+    tag = exigir_tag_de_venda(tag_pedida(valor) if isinstance(valor, str) else None, vendas)
     if tag == cod.tag:
         raise PrioridadeRecusadaError(CODE_TAG_DO_PRODUTO, MSG_TAG_DO_PRODUTO)
     alvo = cadastro.get(cod.com(tag))
-    if alvo is None or not alvo.opcao:
-        raise PrioridadeRecusadaError(CODE_SEM_ATIVO, f"Não há {cod.com(tag)} ativo no Estoque.")
+    exigir_ativo(cod.com(tag), alvo is not None and alvo.opcao)
     return tag[1:]
 
 

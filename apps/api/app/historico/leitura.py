@@ -21,6 +21,7 @@ from sqlalchemy import select
 
 from app.historico import nomes
 from app.models.base import Base
+from app.services.dias_semana import texto_dias
 from app.services.pricing.posicoes import CAMPOS_FRETE, CAMPOS_MARGEM
 
 BRT = ZoneInfo("America/Sao_Paulo")
@@ -206,9 +207,25 @@ def e_codigo(k: str) -> bool:
     return k == "id" or k.endswith("_id") or k in ("numero", "codigo", "bling_id", "pedido")
 
 
+def _regra_de_prioridade(v: Any, campo: str | None) -> str | None:
+    """M-356: as colunas de produto_prioridade_regras como na tela ("Seg a Sex", "11:59",
+    ".sp, .ci"); None = vale o formato comum."""
+    if campo == "dias" and isinstance(v, list):
+        return texto_dias(v)
+    if campo == "tags" and isinstance(v, list):
+        return ", ".join(f".{t}" for t in v)
+    if campo in ("hora_inicio", "hora_fim") and isinstance(v, str):
+        return v[:5]
+    if campo == "tipo":
+        return {"geral": "regra geral", "especifica": "regra específica"}.get(v)
+    return None
+
+
 def fmt(v: Any, campo: str | None = None, tabela: str | None = None) -> str:
     if v is None:
         return "—"
+    if tabela == "produto_prioridade_regras" and (t := _regra_de_prioridade(v, campo)):
+        return t
     if isinstance(v, dict):
         if v.get("_oculto"):
             return "(oculta)"

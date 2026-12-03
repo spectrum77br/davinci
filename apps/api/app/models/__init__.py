@@ -340,8 +340,10 @@ from app.models.pedido_situacao import PedidoAlteracao, PedidoSituacaoHistorico,
 from app.models.produto_cadastro import ProdutoCadastro, ProdutoCadastroTipo
 from app.models.produto_copia import ProdutoCopia
 from app.models.produto_regras import (
+    PrioridadeRegraRegistro,
     ProdutoCondicaoEspecial,
     ProdutoMidia,
+    ProdutoPrioridadeRegra,
     ProdutoRegra,
     ProdutoRegraCondicao,
     ProdutoSemCertificado,
@@ -618,6 +620,8 @@ __all__ = [
     "ProdutoCadastroTipo",
     "ProdutoCondicaoEspecial",
     "ProdutoMidia",
+    "ProdutoPrioridadeRegra",
+    "PrioridadeRegraRegistro",
     "ProdutoRegra",
     "ProdutoRegraCondicao",
     "ProdutoSemCertificado",
