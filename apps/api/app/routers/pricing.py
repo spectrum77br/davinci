@@ -113,6 +113,7 @@ from app.services.pricing.anuncios import (
     info_celula_catalogo,
     info_celula_kit_so_catalogo,
     kit_pula_catalogo,
+    pausados_para_estoque,
     resolver_anuncios,
     separar_anuncios_disputados,
 )
@@ -2117,6 +2118,9 @@ async def get_grid(
     skus_das_linhas = {prod.id: prod.sku or "?" for prod in products}
     for por_linha in disputa.values():
         separar_anuncios_disputados(por_linha, skus_das_linhas)
+    # M-329 (03/12/2026): o estoque do produto dos anúncios de catálogo
+    # pausados — UMA leitura para a grade inteira, depois das disputas.
+    estoques_pausados = await _estoques_dos_pausados(session, list(resolucoes.values()))
 
     so_catalogo = await _celulas_kit_so_catalogo(
         session, products, kits_d3, links_catalogo, sku_dos_links, _dept_da_conta, linhas
@@ -2139,6 +2143,8 @@ async def get_grid(
                         and base.integration_id is not None
                         and base.integration_id not in marca_lida
                     ),
+                    estoques=estoques_pausados,
+                    sku_por_produto=sku_dos_links,
                 )
             cells.append(
                 PricingGridCell(
@@ -2182,6 +2188,28 @@ async def get_grid(
         kits_cadastrados=list(cadastro.kits_cadastrados),
         categorias_venda_cadastradas=list(cadastro.categorias_venda_cadastradas),
     )
+
+
+async def _estoques_dos_pausados(
+    session: AsyncSession, resolucoes: list[Resolucao]
+) -> dict[UUID, int]:
+    """M-329: {vínculo: estoque do produto} dos anúncios de catálogo
+    bloqueados 'pausado' com status 'paused', pela conta da conferência
+    (`conferencia._estoques_dos_vinculos`: products.stock ou, se maior, os
+    lotes de venda somados; vínculo morto ou produto inativo ficam de fora).
+    No máximo 2 SELECT, num savepoint; sem anúncio desses, nada (nem o
+    savepoint). Erro: {} — a grade responde com o estoque null."""
+    ids = {lk.id for res in resolucoes for lk in pausados_para_estoque(res) if lk.id is not None}
+    if not ids:
+        return {}
+    try:
+        from app.services.pricing import conferencia  # tardio: módulo pesado
+
+        async with session.begin_nested():
+            return await conferencia._estoques_dos_vinculos(session, ids)
+    except Exception as e:  # noqa: BLE001 — sem o número, a grade responde
+        logger.warning("grid_estoque_produto_falhou", erro=str(e)[:200])
+        return {}
 
 
 def _produto_da_grade(

@@ -27,10 +27,11 @@ import pytest_asyncio
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from httpx import AsyncClient
-from sqlalchemy import select, text
+from sqlalchemy import event, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+import app.db as _db
 from app.models import (
     BackgroundJob,
     BackgroundJobStatus,
@@ -58,7 +59,8 @@ from app.models import (
 from app.security.cipher import encrypt_json
 from app.services.marketplaces import ml as ml_mod
 from app.services.marketplaces.base import SyncStatus
-from app.services.pricing import anuncios
+from app.schemas.pricing import PricingGridCatalogoAnuncio
+from app.services.pricing import anuncios, conferencia
 from app.services.pricing.anuncios import (
     info_celula_catalogo,
     resolver_anuncios,
@@ -932,7 +934,8 @@ def test_info_celula_ordem_dos_bloqueios():
     ok = info_celula_catalogo(livre, sem_preco=False)
     assert ok == {
         "anuncios": [{"external_id": "CAT", "status": None, "listing_type": "gold_special",
-                      "sincronizado_com": [], "bloqueio": None}],
+                      "sincronizado_com": [], "bloqueio": None,
+                      "estoque_produto": None, "outro_ativo": None}],
         "bloqueio": None,
         "texto": "Envia para CAT",
     }
@@ -2148,3 +2151,363 @@ def test_push_devolve_o_payload_com_os_anuncios():
         payload={"links": [{"external_id": "MLB1", "success": True}, {"external_id": "MLB2", "success": True}]},
     )
     assert [lk["external_id"] for lk in item.model_dump()["payload"]["links"]] == ["MLB1", "MLB2"]
+
+
+# =========================================================== M-329 (03/12/2026)
+# Por anúncio do ML Catálogo no /grid: `estoque_produto` (só pausado 'paused')
+# e `outro_ativo` (pausado/em_revisao/encerrado com outro ativo do mesmo
+# produto na célula). Só dados: bloqueio, texto e envio não mudam.
+
+
+def _campos(links, skus, *, pricing_sku="dg063", dept="celular", estoques=None):
+    res = resolver_anuncios(links, skus, pricing_sku=pricing_sku, dept=dept, plataforma="ml",
+                            canal="catalogo", listing_type_conta="classico")
+    info = info_celula_catalogo(res, sem_preco=False, estoques=estoques, sku_por_produto=skus)
+    return {a["external_id"]: (a["estoque_produto"], a["outro_ativo"]) for a in info["anuncios"]}
+
+
+def test_m329_estoque_produto_so_no_pausado_paused():
+    p = uuid.uuid4()
+    skus = {p: "dg052.sp"}
+    links = [
+        _lk("ZERO", p, cat=True, status="paused"),
+        _lk("NEG", p, cat=True, status="paused"),
+        _lk("TRES", p, cat=True, status="paused"),
+        _lk("INAT", p, cat=True, status="inactive"),
+        _lk("REV", p, cat=True, status="under_review"),
+        _lk("FIM", p, cat=True, status="closed"),
+        _lk("MORTO", p, cat=True, status="active", morto=True),
+        _lk("SINC", p, cat=True, status="active", rel="MLB9"),
+    ]
+    valores = {"ZERO": 0, "NEG": -2, "TRES": 3}
+    estoques = {lk.id: valores.get(lk.external_id, 9) for lk in links}
+    assert _campos(links, skus, pricing_sku="dg052", estoques=estoques) == {
+        "ZERO": (0, False), "NEG": (-2, False), "TRES": (3, False),
+        "INAT": (None, False), "REV": (None, False), "FIM": (None, False),
+        "MORTO": (None, False), "SINC": (None, None),
+    }
+    res = resolver_anuncios(links, skus, pricing_sku="dg052", dept="celular", plataforma="ml",
+                            canal="catalogo", listing_type_conta="classico")
+    assert [lk.external_id for lk in anuncios.pausados_para_estoque(res)] == [
+        "ZERO", "NEG", "TRES",
+    ]
+    # Sem o mapa (ou vínculo fora dele: produto inativo, morto, erro): null.
+    assert _campos(links, skus, pricing_sku="dg052")["ZERO"] == (None, False)
+    assert _campos(links, skus, pricing_sku="dg052", estoques={})["TRES"] == (None, False)
+    # O bloqueio e o texto da célula não mudam.
+    info = info_celula_catalogo(res, sem_preco=False, estoques=estoques, sku_por_produto=skus)
+    assert info["bloqueio"] == "sincronizado"
+    assert info["texto"] == info_celula_catalogo(res, sem_preco=False)["texto"]
+
+
+def test_m329_outro_ativo_na_celula():
+    pi, sp, cd = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    skus = {pi: "dg063.pi", sp: "dg063.sp", cd: "dg063.cd"}
+    ativo = _lk("ATIVO", pi, cat=True, status="active")
+    pausa = _lk("PAUSA", pi, cat=True, status="paused")
+    links = [
+        ativo,
+        _lk("REV", pi, cat=True, status="under_review"),
+        pausa,
+        _lk("INAT", pi, cat=True, status="inactive"),
+        _lk("FIM", pi, cat=True, status="closed"),
+        _lk("MORTO", pi, cat=True, status="active", morto=True),
+    ]
+    # Mesmo product_id, nos 3 bloqueios e no inactive; pausado com estoque.
+    assert _campos(links, skus, estoques={pausa.id: 4}) == {
+        "ATIVO": (None, None), "REV": (None, True), "PAUSA": (4, True),
+        "INAT": (None, True), "FIM": (None, True), "MORTO": (None, True),
+    }
+    # Mesma família de lotes de venda: dg063.sp pausado com o dg063.pi ativo.
+    assert _campos([ativo, _lk("SP", sp, cat=True, status="paused")], skus)["SP"] == (None, True)
+    # .cd não forma família: com o .pi ativo, não.
+    assert _campos([ativo, _lk("CD", cd, cat=True, status="closed")], skus)["CD"] == (None, False)
+    # Outro tipo: o ativo premium não está na célula clássica.
+    premium = _lk("PREMIUM", pi, cat=True, tipo="gold_pro", status="active")
+    assert _campos([premium, _lk("REV", pi, cat=True, status="under_review")], skus) == {
+        "REV": (None, False),
+    }
+    # Só outros que não valem: pausado, morto, sincronizado, sem status.
+    campos = _campos([
+        _lk("REV", pi, cat=True, status="under_review"),
+        _lk("P2", pi, cat=True, status="paused"),
+        _lk("M2", pi, cat=True, status="active", morto=True),
+        _lk("S2", pi, cat=True, status="active", rel="MLB9"),
+        _lk("N2", pi, cat=True, status=None),
+    ], skus)
+    assert campos == {
+        "N2": (None, None), "REV": (None, False), "P2": (None, False),
+        "M2": (None, False), "S2": (None, None),
+    }
+    # Sem SKU e outro product_id: na dúvida, não.
+    outro = uuid.uuid4()
+    res = anuncios.Resolucao(
+        links=[_lk("ATIVO", outro, cat=True, status="active")],
+        bloqueados=[anuncios.AnuncioBloqueado(_lk("REV", pi, cat=True, status="under_review"),
+                                              "em_revisao")],
+    )
+    info = info_celula_catalogo(res, sem_preco=False, sku_por_produto=skus)
+    assert info["anuncios"][1]["outro_ativo"] is False
+
+
+def test_m329_mesma_mala_e_mesmo_anuncio():
+    m1, m2, m3 = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    skus = {m1: "b054.12", m2: "B054.12", m3: "b054.14"}
+    campos = _campos(
+        [_lk("ATIVO", m2, cat=True, status="active"), _lk("PAUSA", m1, cat=True, status="paused")],
+        skus, pricing_sku="b054.12", dept="mala",
+    )
+    assert campos["PAUSA"] == (None, True)
+    # mesmo_anuncio: o disputado não vale como outro ativo e fica null.
+    pi = uuid.uuid4()
+    skus = {pi: "dg063.pi"}
+    disputado = _lk("DISP", pi, cat=True, status="active")
+    pausa = _lk("PAUSA", pi, cat=True, status="paused")
+    kw = {"dept": "celular", "plataforma": "ml", "canal": "catalogo",
+          "listing_type_conta": "classico"}
+    res_a = resolver_anuncios([disputado, pausa], skus, pricing_sku="dg063", **kw)
+    res_b = resolver_anuncios([disputado], skus, pricing_sku="dg063", **kw)
+    anuncios.separar_anuncios_disputados({"A": res_a, "B": res_b}, {"A": "dg063", "B": "dg063"})
+    info = info_celula_catalogo(res_a, sem_preco=False, sku_por_produto=skus)
+    assert {a["external_id"]: (a["bloqueio"], a["estoque_produto"], a["outro_ativo"])
+            for a in info["anuncios"]} == {
+        "PAUSA": ("pausado", None, False), "DISP": ("mesmo_anuncio", None, None),
+    }
+
+
+def test_m329_mesmo_produto():
+    def mesmo(sku_a, sku_b) -> bool:
+        a, b = _lk("A", uuid.uuid4()), _lk("B", uuid.uuid4())
+        pares = ((a.product_id, sku_a), (b.product_id, sku_b))
+        skus = {pid: s for pid, s in pares if s is not None}
+        return anuncios.mesmo_produto(a, b, skus)
+
+    p = uuid.uuid4()
+    assert anuncios.mesmo_produto(_lk("A", p), _lk("B", p), {})  # mesmo product_id
+    assert mesmo("dg063.pi", "dg063.sp")
+    assert mesmo("DG063.PI", "dg063.ci")
+    assert mesmo("dg063.pi+a001.pi", "dg063.sp+a001.sp")  # kit com o mesmo kit
+    assert mesmo("b054.12", "B054.12")  # mala: código inteiro, minúsculas
+    assert mesmo("dg063.cd", "dg063.cd")
+    assert mesmo("dg063.pi+a001.sp", "dg063.pi+a001.sp")  # lotes misturados: código inteiro
+    assert not mesmo("dg060.pi", "dg063.pi")
+    assert not mesmo("dg063.pi+a001.pi", "dg063.pi")  # kit com avulso
+    assert not mesmo("b054.12", "b054.14")
+    assert not mesmo("dg063.cd", "dg063.pi")
+    assert not mesmo("dg063", "dg063.pi")  # família nunca com código inteiro
+    assert not mesmo("dg063.pi+a001.sp", "dg063.pi+a001.pi")
+    assert not mesmo(None, "dg063.pi")
+    assert not mesmo("dg063.pi", None)
+    assert not mesmo("", "")
+
+
+def test_m329_schema_e_so_catalogo_ficam_null():
+    assert PricingGridCatalogoAnuncio(external_id="MLB1").model_dump()["estoque_produto"] is None
+    assert PricingGridCatalogoAnuncio(external_id="MLB1").model_dump()["outro_ativo"] is None
+    a = uuid.uuid4()
+    res = resolver_anuncios([_lk("CAT", a, cat=True, status="paused")], {a: "a003.sa"},
+                            pricing_sku="a003", dept="celular", plataforma="ml", canal="kit",
+                            listing_type_conta="ml classico", pula_catalogo=True)
+    info = anuncios.info_celula_kit_so_catalogo(res)
+    item = PricingGridCatalogoAnuncio(**info["anuncios"][0])
+    assert (item.bloqueio, item.estoque_produto, item.outro_ativo) == ("so_catalogo", None, None)
+
+
+def _linha_celular(dono: User, cenario, sku: str) -> PricingProduct:
+    return PricingProduct(
+        user_id=dono.id, sku=sku, name=f"Linha {sku}",
+        segment_id=cenario["seg"]["celular_filhos"][2].id, cost_kit1=Decimal("500"),
+    )
+
+
+async def _grade_catalogo(client: AsyncClient, filha_id: str) -> dict[str, dict[str, tuple]]:
+    r = await client.get("/api/pricing/grid", params={"department": "celular"})
+    assert r.status_code == 200, r.text
+    return {
+        c["pricing_product_id"]: {
+            a["external_id"]: (a["estoque_produto"], a["outro_ativo"])
+            for a in c["catalogo"]["anuncios"]
+        }
+        for c in r.json()["cells"]
+        if c["pricing_account_id"] == filha_id
+    }
+
+
+@pytest.mark.asyncio
+async def test_grid_m329_estoque_produto_do_pausado(
+    db: AsyncSession, client: AsyncClient, dono: User, cenario, auth_as: Callable, monkeypatch,
+):
+    auth_as(dono)
+    filha_id = (await _ligar(client, cenario["base"].id)).json()["conta_catalogo"]["id"]
+    integ = cenario["integ"]
+    p70sp = Product(user_id=dono.id, sku="dg070.sp", name="dg070 sp", stock=1, situacao="A")
+    p70pi = Product(user_id=dono.id, sku="dg070.pi", name="dg070 pi", stock=2, situacao="A")
+    p70cd = Product(user_id=dono.id, sku="dg070.cd", name="dg070 cd", stock=50, situacao="A")
+    p71 = Product(user_id=dono.id, sku="dg071", name="dg071", stock=-2, situacao="A")
+    p72 = Product(user_id=dono.id, sku="dg072.sp", name="dg072 inativo", stock=5, situacao="I")
+    p73 = Product(user_id=dono.id, sku="dg073.sp", name="dg073", stock=4, situacao="A")
+    db.add_all([p70sp, p70pi, p70cd, p71, p72, p73])
+    await db.flush()
+    gs = {"listing_type": "gold_special", "catalog_listing": True}
+    db.add_all([
+        _link(dono, integ, p70sp, "MLB700", anuncio_status="paused", **gs),
+        _link(dono, integ, p71, "MLB710", anuncio_status="paused", **gs),
+        _link(dono, integ, p72, "MLB720", anuncio_status="paused", **gs),
+        _link(dono, integ, p73, "MLB730", anuncio_status="inactive", **gs),
+        _link(dono, integ, p73, "MLB731", anuncio_status="active",
+              morto_desde=datetime.now(UTC), **gs),
+        _link(dono, integ, p73, "MLB732", anuncio_status="under_review", **gs),
+    ])
+    linhas = {
+        sku: _linha_celular(dono, cenario, sku) for sku in ("dg070", "dg071", "dg072", "dg073")
+    }
+    db.add_all(linhas.values())
+    await db.commit()
+    for linha in linhas.values():
+        await db.refresh(linha)
+
+    chamadas: list[set] = []
+    original = conferencia._estoques_dos_vinculos
+
+    async def _espiao(session, ids):
+        chamadas.append(set(ids))
+        return await original(session, ids)
+
+    monkeypatch.setattr(conferencia, "_estoques_dos_vinculos", _espiao)
+    grade = await _grade_catalogo(client, filha_id)
+
+    assert grade[str(cenario["dg052"].id)]["MLB211"] == (0, False)
+    assert grade[str(cenario["dg052"].id)]["MLB210"] == (None, None)  # sincronizado
+    # Lotes de venda somados (o .cd fica de fora): 1 + 2.
+    assert grade[str(linhas["dg070"].id)] == {"MLB700": (3, False)}
+    assert grade[str(linhas["dg071"].id)] == {"MLB710": (-2, False)}
+    assert grade[str(linhas["dg072"].id)] == {"MLB720": (None, False)}  # produto inativo
+    assert grade[str(linhas["dg073"].id)] == {
+        "MLB730": (None, False), "MLB731": (None, False), "MLB732": (None, False),
+    }
+    # O anúncio livre: os dois null.
+    assert grade[str(cenario["a003"].id)] == {"MLB200": (None, None)}
+    # Uma leitura só, com os pausados 'paused' (sem inactive, revisão, morto).
+    esperados = set(
+        (
+            await db.execute(
+                select(ProductLink.id).where(
+                    ProductLink.external_id.in_(["MLB211", "MLB700", "MLB710", "MLB720"])
+                )
+            )
+        ).scalars()
+    )
+    assert chamadas == [esperados]
+
+
+@pytest.mark.asyncio
+async def test_grid_m329_outro_ativo_do_mesmo_produto(
+    db: AsyncSession, client: AsyncClient, dono: User, cenario, auth_as: Callable,
+):
+    """C68 plus (03/12): o dg063.pi em revisão tem o dg063.pi ativo do lado."""
+    auth_as(dono)
+    filha_id = (await _ligar(client, cenario["base"].id)).json()["conta_catalogo"]["id"]
+    integ = cenario["integ"]
+    p_pi = Product(user_id=dono.id, sku="dg063.pi", name="C68 pi")
+    p_sp = Product(user_id=dono.id, sku="dg063.sp", name="C68 sp", stock=2, situacao="A")
+    p_cd = Product(user_id=dono.id, sku="dg063.cd", name="C68 cd")
+    db.add_all([p_pi, p_sp, p_cd])
+    await db.flush()
+    gs = {"listing_type": "gold_special", "catalog_listing": True}
+    db.add_all([
+        _link(dono, integ, p_pi, "MLB8014300622", anuncio_status="under_review", **gs),
+        _link(dono, integ, p_pi, "MLB8014326474", anuncio_status="active", **gs),
+        _link(dono, integ, p_sp, "MLB630", anuncio_status="paused", **gs),
+        _link(dono, integ, p_cd, "MLB631", anuncio_status="closed", **gs),
+        _link(dono, integ, p_pi, "MLB632", anuncio_status="active",
+              listing_type="gold_pro", catalog_listing=True),
+    ])
+    linha = _linha_celular(dono, cenario, "dg063")
+    db.add(linha)
+    await db.commit()
+    await db.refresh(linha)
+
+    grade = await _grade_catalogo(client, filha_id)
+    assert grade[str(linha.id)] == {
+        "MLB8014326474": (None, None),
+        "MLB8014300622": (None, True),
+        "MLB630": (2, True),
+        "MLB631": (None, False),
+    }
+
+
+@pytest.mark.asyncio
+async def test_grid_m329_erro_na_conta_do_estoque_responde_com_null(
+    db: AsyncSession, client: AsyncClient, dono: User, cenario, auth_as: Callable, monkeypatch,
+):
+    auth_as(dono)
+    filha_id = (await _ligar(client, cenario["base"].id)).json()["conta_catalogo"]["id"]
+
+    async def _quebra(session, ids):
+        await session.execute(text("SELECT * FROM tabela_que_nao_existe_m329"))
+        return {}
+
+    monkeypatch.setattr(conferencia, "_estoques_dos_vinculos", _quebra)
+    grade = await _grade_catalogo(client, filha_id)
+    assert grade[str(cenario["dg052"].id)]["MLB211"] == (None, False)
+    assert grade[str(cenario["a003"].id)] == {"MLB200": (None, None)}
+
+
+@pytest.mark.asyncio
+async def test_grid_m329_consultas_do_estoque_nao_crescem(
+    db: AsyncSession, client: AsyncClient, dono: User, cenario, auth_as: Callable, monkeypatch,
+):
+    auth_as(dono)
+    await _ligar(client, cenario["base"].id)
+    p_dg = (await db.execute(select(Product).where(Product.sku == "dg052.sp"))).scalar_one()
+    pausado = (
+        await db.execute(select(ProductLink).where(ProductLink.external_id == "MLB211"))
+    ).scalar_one()
+    pausado_id = pausado.id
+    pausado.anuncio_status = "active"
+    await db.commit()
+
+    chamadas: list[set] = []
+    original = conferencia._estoques_dos_vinculos
+
+    async def _espiao(session, ids):
+        chamadas.append(set(ids))
+        return await original(session, ids)
+
+    monkeypatch.setattr(conferencia, "_estoques_dos_vinculos", _espiao)
+    comandos: list[str] = []
+
+    def _antes(_conn, _cursor, comando, *_a, **_kw) -> None:
+        comandos.append(comando)
+
+    async def _selects() -> int:
+        comandos.clear()
+        r = await client.get("/api/pricing/grid", params={"department": "celular"})
+        assert r.status_code == 200, r.text
+        return sum(1 for c in comandos if c.lstrip().upper().startswith("SELECT"))
+
+    motor = _db.engine.sync_engine
+    event.listen(motor, "before_cursor_execute", _antes)
+    try:
+        await _selects()  # aquece
+        sem_pausado = await _selects()
+        assert chamadas == []  # sem pausado: nem a leitura nem o savepoint
+
+        pausado.anuncio_status = "paused"
+        db.add(pausado)
+        await db.commit()
+        com_1 = await _selects()
+        assert chamadas == [{pausado_id}]
+
+        db.add_all([
+            _link(dono, cenario["integ"], p_dg, f"MLB9{i:03d}", listing_type="gold_special",
+                  catalog_listing=True, anuncio_status="paused")
+            for i in range(49)
+        ])
+        await db.commit()
+        com_50 = await _selects()
+    finally:
+        event.remove(motor, "before_cursor_execute", _antes)
+    assert len(chamadas) == 2 and len(chamadas[1]) == 50
+    assert 1 <= com_1 - sem_pausado <= 2
+    assert com_50 == com_1

@@ -362,12 +362,102 @@ def _texto_anuncio(b: AnuncioBloqueado) -> str:
     return f"{b.link.external_id} " + _TEXTO_MOTIVO[b.motivo].format(rel=rel, outras=outras)
 
 
+# M-329 (03/12/2026): só estes bloqueios (de ESTADO do anúncio) dizem se há
+# outro anúncio ativo do mesmo produto na célula. Sincronizado e mesmo_anuncio
+# ficam sem os dois campos (null).
+_BLOQUEIOS_DE_ESTADO = frozenset({"pausado", "em_revisao", "encerrado"})
+
+
+def _status_lc(link: ProductLink) -> str:
+    return (link.anuncio_status or "").strip().lower()
+
+
+def pausados_para_estoque(resolucao: Resolucao) -> list[ProductLink]:
+    """M-329: os anúncios bloqueados 'pausado' com status 'paused' (o
+    'inactive', parado pelo ML, não) — os que levam o estoque do produto."""
+    return [
+        b.link
+        for b in resolucao.bloqueados
+        if b.motivo == "pausado" and _status_lc(b.link) == "paused"
+    ]
+
+
+def _chave_do_produto(sku: str) -> tuple[str, str]:
+    """A família de lotes de venda (`chave_familia`) ou, se ela não formar
+    (sem lote, `.cd`, kit de lotes misturados, mala), o código inteiro. O tipo
+    vai junto: família nunca casa com código inteiro."""
+    # Tardio: este módulo é folha (o `marketplaces/ml.py` importa daqui).
+    from app.services.estoque_familia import chave_familia
+
+    base = chave_familia(sku)
+    if base is not None:
+        return ("familia", base)
+    return ("codigo", sku.strip().lower())
+
+
+def mesmo_produto(
+    a: ProductLink, b: ProductLink, sku_por_produto: Mapping[UUID, str]
+) -> bool:
+    """M-329: os dois anúncios são do mesmo produto? Mesmo product_id, ou a
+    mesma família de lotes de venda (dg063.pi com dg063.sp; kit só com o mesmo
+    kit), ou — sem família nos dois — o mesmo código inteiro (minúsculas).
+    Sem o SKU de um deles: não (na dúvida, False)."""
+    if a.product_id is not None and a.product_id == b.product_id:
+        return True
+    sku_a = sku_por_produto.get(a.product_id) if a.product_id is not None else None
+    sku_b = sku_por_produto.get(b.product_id) if b.product_id is not None else None
+    if not sku_a or not sku_b or not sku_a.strip() or not sku_b.strip():
+        return False
+    return _chave_do_produto(sku_a) == _chave_do_produto(sku_b)
+
+
+def _tem_outro_ativo(
+    link: ProductLink, livres: Iterable[ProductLink], sku_por_produto: Mapping[UUID, str]
+) -> bool:
+    """Há na célula outro anúncio (external_id diferente), livre (sem
+    bloqueio), com status 'active' e do mesmo produto?"""
+    try:
+        return any(
+            o.external_id != link.external_id
+            and _status_lc(o) == "active"
+            and mesmo_produto(link, o, sku_por_produto)
+            for o in livres
+        )
+    except Exception:  # noqa: BLE001 — na dúvida, não diz que há outro ativo
+        return False
+
+
+def _item_bloqueado(
+    b: AnuncioBloqueado,
+    livres: list[ProductLink],
+    estoques: Mapping[Any, int] | None,
+    sku_por_produto: Mapping[UUID, str],
+) -> dict:
+    estoque = None
+    if estoques is not None and b.motivo == "pausado" and _status_lc(b.link) == "paused":
+        estoque = estoques.get(b.link.id)
+    outro_ativo = None
+    if b.motivo in _BLOQUEIOS_DE_ESTADO:
+        outro_ativo = _tem_outro_ativo(b.link, livres, sku_por_produto)
+    return {
+        "external_id": b.link.external_id,
+        "status": b.link.anuncio_status,
+        "listing_type": b.link.listing_type,
+        "sincronizado_com": relacionados_do_link(b.link),
+        "bloqueio": b.motivo,
+        "estoque_produto": estoque,
+        "outro_ativo": outro_ativo,
+    }
+
+
 def info_celula_catalogo(
     resolucao: Resolucao,
     *,
     sem_preco: bool,
     sem_integracao: bool = False,
     marca_nao_lida: bool = False,
+    estoques: Mapping[Any, int] | None = None,
+    sku_por_produto: Mapping[UUID, str] | None = None,
 ) -> dict:
     """O campo `catalogo` de uma célula de conta de catálogo no /grid.
 
@@ -376,7 +466,16 @@ def info_celula_catalogo(
     do tooltip.
     Com parte dos anúncios livres a célula envia (só para os livres) e o texto
     diz quais ficam de fora. `marca_nao_lida`: a integração ainda não teve a
-    marca de catálogo lida — muda só o texto do 'sem_anuncio'."""
+    marca de catálogo lida — muda só o texto do 'sem_anuncio'.
+
+    M-329 (03/12/2026), por anúncio, só dados (nada muda no bloqueio/texto):
+    - `estoque_produto`: no bloqueado 'pausado' com status 'paused', o valor
+      de `estoques` ({vínculo: estoque}, lido uma vez pela rota); null nos
+      outros, sem o mapa ou sem o vínculo nele;
+    - `outro_ativo`: nos bloqueados pausado/em_revisao/encerrado, se há na
+      célula outro anúncio livre, 'active', do mesmo produto (`mesmo_produto`,
+      com `sku_por_produto` = {products.id: sku}); null nos outros."""
+    skus = sku_por_produto or {}
     anuncios = [
         {
             "external_id": lk.external_id,
@@ -384,16 +483,12 @@ def info_celula_catalogo(
             "listing_type": lk.listing_type,
             "sincronizado_com": relacionados_do_link(lk),
             "bloqueio": None,
+            "estoque_produto": None,
+            "outro_ativo": None,
         }
         for lk in resolucao.links
     ] + [
-        {
-            "external_id": b.link.external_id,
-            "status": b.link.anuncio_status,
-            "listing_type": b.link.listing_type,
-            "sincronizado_com": relacionados_do_link(b.link),
-            "bloqueio": b.motivo,
-        }
+        _item_bloqueado(b, resolucao.links, estoques, skus)
         for b in resolucao.bloqueados
     ]
 

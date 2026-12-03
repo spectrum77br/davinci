@@ -527,6 +527,13 @@ class PricingGridCatalogoAnuncio(BaseModel):
     # também casa com ele) | sincronizado | pausado | em_revisao | encerrado |
     # so_catalogo (célula de Kit: o anúncio é da coluna Catálogo).
     bloqueio: str | None = None
+    # M-329 (03/12/2026): só no bloqueado 'pausado' com status 'paused' — o
+    # estoque do produto do vínculo (o da conferência, lotes de venda somados);
+    # null nos outros, produto inativo, vínculo morto ou erro na leitura.
+    estoque_produto: int | None = None
+    # M-329: só nos bloqueados pausado/em_revisao/encerrado — há na célula
+    # outro anúncio ativo, sem bloqueio, do mesmo produto? null nos outros.
+    outro_ativo: bool | None = None
 
 
 class PricingGridCatalogo(BaseModel):
