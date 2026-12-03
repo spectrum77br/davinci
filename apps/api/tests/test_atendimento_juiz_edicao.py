@@ -379,3 +379,291 @@ async def test_a_revisao_conta_na_regua_e_a_nota_trocada_troca_o_julgamento(
     db.expire_all()
     j = await db.scalar(select(AtendimentoJulgamento))
     assert (j.julgamento, j.motivo) == ("conteudo", juiz_edicao.MOTIVO_REVISAO_ERRO)
+
+
+# ── A EQUIPE DA LOJA na régua (03/12/2026): a nota de uma equipe não trava as lojas de outra ──
+
+
+def test_a_equipe_so_entra_no_lugar_da_plataforma_que_nao_soltava():
+    plat = regua.ESCOPO_PLATAFORMA
+    equipe = regua.ESCOPO_EQUIPE
+    taxas = {
+        "rastreio": regua.Taxa("rastreio", 30, 10, plat),  # a plataforma (Londres) não solta
+        "estoque_variacao": regua.Taxa("estoque_variacao", 25, 15, "loja"),  # a loja mede: vale
+        "agradecimento": regua.Taxa("agradecimento", 30, 29, plat),  # já solta
+        "prazo_envio": regua.Taxa("prazo_envio", 30, 12, plat),
+        "reembolso": regua.Taxa("reembolso", 30, 12, plat),
+    }
+
+    def da_equipe(tipo, d, a):
+        return regua.Taxa(tipo, d, a, equipe, minimo=regua.minimo_da_equipe(tipo))
+
+    novas = regua.com_a_equipe(
+        taxas,
+        {
+            "rastreio": da_equipe("rastreio", 18, 17),  # 94% com 18 (o mínimo da equipe é 12)
+            "estoque_variacao": da_equipe("estoque_variacao", 16, 15),
+            "agradecimento": da_equipe("agradecimento", 12, 6),  # a equipe pior nunca tira
+            "prazo_envio": da_equipe("prazo_envio", 11, 11),  # 11 decisões: pouco
+            "reembolso": da_equipe("reembolso", 16, 16),  # sensível: pede as 20 de sempre
+            "garantia": da_equipe("garantia", 12, 12),  # sem taxa nenhuma antes: solta
+        },
+    )
+    assert novas["rastreio"].escopo == equipe and novas["rastreio"].liberado
+    assert novas["estoque_variacao"].escopo == "loja"  # a medida da própria loja continua
+    assert novas["agradecimento"] == taxas["agradecimento"]
+    assert novas["prazo_envio"] == taxas["prazo_envio"]
+    assert novas["reembolso"] == taxas["reembolso"] and regua.minimo_da_equipe("reembolso") == 20
+    assert novas["garantia"].liberado and novas["garantia"].escopo == equipe
+
+
+def test_a_equipe_so_solta_nunca_prende():
+    """Toda combinação: o que soltava continua solto, e a prova para tirar só diminui."""
+    import itertools
+
+    plat, loja, equipe = regua.ESCOPO_PLATAFORMA, "loja", regua.ESCOPO_EQUIPE
+    for tipo, (escopo, d, a), (de, ae) in itertools.product(
+        ("rastreio", "reembolso"),
+        [(plat, 30, 10), (plat, 30, 28), (plat, 8, 8), (loja, 25, 10), (loja, 25, 24)],
+        [(5, 5), (12, 12), (16, 15), (20, 20), (30, 10)],
+    ):
+        antes = {tipo: regua.Taxa(tipo, d, a, escopo)}
+        depois = regua.com_a_equipe(
+            antes, {tipo: regua.Taxa(tipo, de, ae, equipe, minimo=regua.minimo_da_equipe(tipo))}
+        )
+        soltos = {t for t, x in antes.items() if x.liberado}
+        assert soltos <= {t for t, x in depois.items() if x.liberado}
+        assert regua.reprovados(depois) <= regua.reprovados(antes)
+
+
+async def _julgar(db, conversa, *, integ, tipo, acertos, erros, desde_min=0):
+    agora = datetime.now(UTC)
+    for i in range(acertos + erros):
+        a = await _decisao(db, conversa, acao="editou", rascunho="x", final="y", categoria=tipo)
+        db.add(
+            AtendimentoJulgamento(
+                avaliacao_id=a.id,
+                rascunho_id=a.rascunho_id,
+                plataforma="shopee",
+                integration_id=integ,
+                tipo=tipo,
+                julgamento="forma" if i < acertos else "conteudo",
+                decidido_em=agora - timedelta(minutes=desde_min + i),
+            )
+        )
+    await db.commit()
+
+
+async def test_a_regua_da_loja_usa_a_equipe_e_a_outra_equipe_nao_trava(
+    db: AsyncSession, make_user, monkeypatch
+):
+    from app.models import AtendimentoCanal
+    from app.models.atendimento import AtendimentoRegua
+
+    israel = await _conversa(db, make_user, modo="auto", auto_categorias=["agradecimento"])
+    vizinha = await _conversa(db, make_user, externo_id="conv-2")
+    londres = await _conversa(
+        db, make_user, modo="auto", auto_categorias=["agradecimento"], externo_id="conv-3"
+    )
+    for c in (israel, londres):
+        canal = await db.get(AtendimentoCanal, c.canal_id)
+        canal.agente = True
+    await db.commit()
+    a, b, c = israel.integration_id, vizinha.integration_id, londres.integration_id
+    # Israel (a + b) acerta 13 de 13 no rastreio; Londres (c) erra 25, as mais novas: a
+    # plataforma fica em 5 de 30 — antes, as lojas de Israel perdiam o assunto.
+    await _julgar(db, israel, integ=a, tipo="rastreio", acertos=3, erros=0, desde_min=60)
+    await _julgar(db, vizinha, integ=b, tipo="rastreio", acertos=10, erros=0, desde_min=70)
+    await _julgar(db, londres, integ=c, tipo="rastreio", acertos=0, erros=25)
+    # O sensível com 16 de 16 na equipe continua pedindo 20.
+    await _julgar(db, vizinha, integ=b, tipo="reembolso", acertos=16, erros=0, desde_min=60)
+    await _julgar(db, londres, integ=c, tipo="reembolso", acertos=0, erros=20)
+
+    sem = await regua.taxas_da_loja(db, plataforma="shopee", integration_id=a)
+    assert sem["rastreio"].escopo == "plataforma" and not sem["rastreio"].liberado
+    com = await regua.taxas_da_loja(db, plataforma="shopee", integration_id=a, equipe={a, b})
+    assert (com["rastreio"].escopo, com["rastreio"].decisoes, com["rastreio"].acertos) == (
+        "equipe",
+        13,
+        13,
+    )
+    assert com["rastreio"].liberado and not com["reembolso"].liberado
+
+    equipes = {a: frozenset({a, b}), b: frozenset({a, b}), c: frozenset({c})}
+
+    async def _equipes(_session):
+        return equipes
+
+    monkeypatch.setattr(regua, "lojas_da_equipe", _equipes)
+    resumo = await regua.aplicar(db, gravar_listas=True)
+    assert resumo["canais"] == 2 and resumo["pela_equipe"] == 1
+    canal_israel = await db.get(AtendimentoCanal, israel.canal_id)
+    canal_londres = await db.get(AtendimentoCanal, londres.canal_id)
+    await db.refresh(canal_israel)
+    await db.refresh(canal_londres)
+    assert canal_israel.auto_categorias == ["agradecimento", "rastreio"]
+    assert canal_londres.auto_categorias == ["agradecimento"]  # Londres: a dela não solta
+    linha = await db.scalar(
+        select(AtendimentoRegua).where(
+            AtendimentoRegua.canal_id == israel.canal_id, AtendimentoRegua.tipo == "rastreio"
+        )
+    )
+    assert (linha.escopo, linha.decisoes, linha.acertos, linha.liberado) == (
+        "equipe",
+        13,
+        13,
+        True,
+    )
+
+
+async def test_sem_as_equipes_a_regua_fica_como_sempre(db: AsyncSession, make_user, monkeypatch):
+    from app.models import AtendimentoCanal
+    from app.models.atendimento import AtendimentoRegua
+    from app.services.atendimento import metricas_equipe
+    from tests.conftest import _test_session
+
+    async def _quebra(_session):
+        raise RuntimeError("sem equipes")
+
+    monkeypatch.setattr(metricas_equipe, "equipes", _quebra)
+    assert await regua.lojas_da_equipe(db) == {}
+
+    # O erro de SQL DENTRO do savepoint: volta só o savepoint, e a régua de sempre grava.
+    async def _sql_quebrado(session):
+        await session.execute(text("select * from tabela_que_nao_existe_0312"))
+        return []
+
+    monkeypatch.setattr(metricas_equipe, "equipes", _sql_quebrado)
+    conversa = await _conversa(db, make_user, modo="auto", auto_categorias=["agradecimento"])
+    canal = await db.get(AtendimentoCanal, conversa.canal_id)
+    canal.agente = True
+    await db.commit()
+    await _julgar(db, conversa, integ=conversa.integration_id, tipo="rastreio", acertos=22, erros=0)
+    resumo = await regua.aplicar(db, gravar_listas=True)
+    assert resumo["canais"] == 1 and resumo["pela_equipe"] == 0 and resumo["mudaram"] == 1
+    async with _test_session() as outra:  # o commit valeu: lido por outra sessão
+        canal = await outra.get(AtendimentoCanal, conversa.canal_id)
+        assert canal.auto_categorias == ["agradecimento", "rastreio"]
+        linha = await outra.scalar(select(AtendimentoRegua))
+        assert (linha.tipo, linha.escopo, linha.liberado) == ("rastreio", "loja", True)
+
+
+async def _pessoa(db: AsyncSession, make_user, numero: int, lojas):
+    from app.models.atendimento_lojas_pessoa import AtendimentoLojaPessoa
+    from app.services.atendimento import escopo
+
+    u = await make_user()
+    u.sales_teams = [numero]
+    for i in lojas:
+        db.add(AtendimentoLojaPessoa(user_id=u.id, chave=escopo.chave("i", i)))
+    await db.commit()
+    return u
+
+
+async def test_a_equipe_vem_das_lojas_de_cada_pessoa(db: AsyncSession, make_user):
+    """As equipes de verdade (`metricas_equipe.equipes`): a loja de duas equipes fica com a de
+    número menor, e as decisões dela soltam a outra equipe sem soltar a própria loja."""
+    from app.models import AtendimentoCanal
+
+    israel = await _conversa(db, make_user, modo="auto", auto_categorias=["agradecimento"])
+    vizinha = await _conversa(db, make_user, modo="auto", externo_id="conv-2")
+    londres = await _conversa(db, make_user, modo="auto", externo_id="conv-3")
+    for c in (israel, vizinha, londres):
+        canal = await db.get(AtendimentoCanal, c.canal_id)
+        canal.agente = True
+    await db.commit()
+    a, b, c = israel.integration_id, vizinha.integration_id, londres.integration_id
+    await _pessoa(db, make_user, 102, [a, b])  # Israel
+    await _pessoa(db, make_user, 101, [b, c])  # Londres também tem a b
+    mapa = await regua.lojas_da_equipe(db)
+    assert mapa[a] == frozenset({a, b})
+    assert mapa[b] == mapa[c] == frozenset({b, c})
+    await _julgar(db, israel, integ=a, tipo="rastreio", acertos=3, erros=0, desde_min=60)
+    await _julgar(db, vizinha, integ=b, tipo="rastreio", acertos=10, erros=0, desde_min=70)
+    await _julgar(db, londres, integ=c, tipo="rastreio", acertos=0, erros=25)
+    resumo = await regua.aplicar(db, gravar_listas=True)
+    assert resumo["canais"] == 3 and resumo["pela_equipe"] == 1
+    canal_a = await db.get(AtendimentoCanal, israel.canal_id)
+    canal_b = await db.get(AtendimentoCanal, vizinha.canal_id)
+    await db.refresh(canal_a)
+    await db.refresh(canal_b)
+    assert "rastreio" in canal_a.auto_categorias
+    assert "rastreio" not in (canal_b.auto_categorias or [])  # a b é de Londres (b + c)
+
+
+async def test_a_regua_com_as_equipes_nunca_tira_de_lista_nenhuma(
+    db: AsyncSession, make_user, monkeypatch
+):
+    """Os mesmos julgamentos, a régua de antes (sem equipes) e a de agora: canal por canal, as
+    três listas de agora contêm as de antes."""
+    from app.models import AtendimentoCanal
+
+    conversas = []
+    for k in range(4):
+        cv = await _conversa(
+            db,
+            make_user,
+            modo="auto",
+            auto_categorias=["agradecimento", "rastreio"] if k % 2 else ["prazo_envio"],
+            externo_id=f"conv-{k}",
+        )
+        canal = await db.get(AtendimentoCanal, cv.canal_id)
+        canal.agente = True
+        canal.auto_orientacao = ["garantia"] if k == 0 else []
+        conversas.append(cv)
+    await db.commit()
+    ids = [cv.integration_id for cv in conversas]
+    await _pessoa(db, make_user, 102, ids[:2])
+    await _pessoa(db, make_user, 101, ids[2:])
+    plano = [
+        (0, "rastreio", 5, 0, 100),
+        (1, "rastreio", 8, 1, 120),
+        (2, "rastreio", 0, 22, 0),
+        (3, "rastreio", 2, 5, 30),
+        (0, "garantia", 10, 3, 200),
+        (2, "garantia", 2, 18, 10),
+        (1, "reembolso", 18, 0, 300),
+        (3, "reembolso", 0, 15, 0),
+        (0, "prazo_envio", 20, 9, 400),
+        (3, "agradecimento", 0, 25, 0),
+    ]
+    for k, tipo, ok, err, desde in plano:
+        await _julgar(
+            db, conversas[k], integ=ids[k], tipo=tipo, acertos=ok, erros=err, desde_min=desde
+        )
+
+    def _listas(canal):
+        return (
+            set(canal.auto_categorias or []),
+            set(canal.auto_agente or []),
+            set(canal.auto_orientacao or []),
+        )
+
+    originais = {}
+    for cv in conversas:
+        canal = await db.get(AtendimentoCanal, cv.canal_id)
+        originais[cv.canal_id] = (
+            list(canal.auto_categorias or []),
+            list(canal.auto_agente or []),
+            list(canal.auto_orientacao or []),
+        )
+    de_verdade = regua.lojas_da_equipe
+
+    async def _sem_equipes(_session):
+        return {}
+
+    monkeypatch.setattr(regua, "lojas_da_equipe", _sem_equipes)
+    await regua.aplicar(db, gravar_listas=True)
+    antes = {}
+    for cv in conversas:
+        canal = await db.get(AtendimentoCanal, cv.canal_id)
+        antes[cv.canal_id] = _listas(canal)
+        canal.auto_categorias, canal.auto_agente, canal.auto_orientacao = originais[cv.canal_id]
+    await db.commit()
+    monkeypatch.setattr(regua, "lojas_da_equipe", de_verdade)
+    resumo = await regua.aplicar(db, gravar_listas=True)
+    assert resumo["pela_equipe"] >= 1
+    for cv in conversas:
+        canal = await db.get(AtendimentoCanal, cv.canal_id)
+        for velha, nova in zip(antes[cv.canal_id], _listas(canal), strict=True):
+            assert velha <= nova, (cv.canal_id, velha, nova)

@@ -319,6 +319,11 @@ async function principal() {
     h = await renderizarTrecho(caixa, ctx)
     assert.match(h, /data-sugestao-aprovacao[^>]*>· medindo: 1 de 20 decisões da equipe</)
     assert.doesNotMatch(h, /0% de aprovação/)
+    // A equipe da loja soltou com 13 decisões (03/12/2026): a %, nunca "medindo" ao lado de liberado.
+    rascunho.aprovacao = { tipo: 'rastreio', decisoes: 13, acertos: 13, fracao: 1, limiar: 0.75, liberado: true, escopo: 'equipe' }
+    h = await renderizarTrecho(caixa, ctx)
+    assert.match(h, /data-sugestao-aprovacao[^>]*>· 100% de aprovação da equipe</)
+    assert.doesNotMatch(h, /medindo/)
     delete rascunho.duvida
     delete rascunho.aprovacao
     x.alternarSugestaoIa()

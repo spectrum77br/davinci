@@ -45,6 +45,10 @@ def test_as_frases_nao_levam_texto_de_cliente():
     assert "Reembolso" in f and "Kia · shopee" in f and "conversa=1" in f
     r = alertas_sensiveis.aviso_da_regua("cancelamento", "Vita", 0.93, 30)
     assert "Cancelamento" in r and "93%" in r and "30 decisões" in r and "Vita" in r
+    assert "somando" not in r
+    # Solto pela equipe da loja (03/12/2026): os números são da equipe, e o aviso diz.
+    e = alertas_sensiveis.aviso_da_regua("cancelamento", "Vita", 0.95, 20, pela_equipe=True)
+    assert "de Vita, somando as lojas da equipe (95% nas últimas 20 decisões)" in e
 
 
 async def test_um_aviso_por_envio_sensivel_e_o_cursor_anda(

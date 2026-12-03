@@ -5,7 +5,8 @@ normais e 85% nos sensíveis (reembolso, cancelamento, troca, mediação, ameaç
 processo; eram 80% e 90%). A % é a APROVAÇÃO DA EQUIPE naquele tipo, nunca a certeza que
 o modelo declara: das últimas `JANELA` decisões de pessoa sobre o rascunho daquele tipo (os
 julgamentos do `juiz_edicao`), quantas foram acerto (igual ou só forma). Vale a loja quando
-ela tem `MIN_DECISOES`; senão a plataforma; senão não libera.
+ela tem `MIN_DECISOES`; senão a plataforma; senão não libera. Quando a da plataforma NÃO solta
+o tipo, vale a da EQUIPE da loja (03/12/2026, `MIN_DECISOES_EQUIPE`): ela só solta, nunca tira.
 
 `taxas` só lê. Quem decide o envio é o portão do agente, que também exige a resposta do
 banco que encaixa no caso (as regras de lastro de sempre) — a régua sozinha não solta nada.
@@ -13,10 +14,12 @@ banco que encaixa no caso (as regras de lastro de sempre) — a régua sozinha n
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
+import structlog
 from sqlalchemy import Integer, and_, case, func, select
 
 from app.services.atendimento import juiz_edicao, tipos_pergunta
@@ -24,11 +27,30 @@ from app.services.atendimento import juiz_edicao, tipos_pergunta
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
+logger = structlog.get_logger()
+
 # 13/11/2026, o Eduardo (na virada): "85% pros críticos né, pros normais é 75% agora".
 LIMIAR_PADRAO = 0.75
 LIMIAR_SENSIVEL = 0.85
 JANELA = 30
 MIN_DECISOES = 20
+# A EQUIPE DA LOJA (03/12/2026, o Eduardo: "faz as alterações" — a nota de uma equipe não trava
+# as lojas de outra). Sem as `MIN_DECISOES` da loja, valia a plataforma, que soma as três
+# equipes: Londres aprova 22–34% dos rascunhos e Israel 79–85%, e a média tirava das lojas de
+# Israel assuntos que a própria Israel aprova com 93–97% (rastreio, variação, conteúdo da
+# caixa). Agora, quando a loja não tem as `MIN_DECISOES` dela e a plataforma NÃO solta o tipo,
+# vale a das decisões nas lojas da mesma equipe (`metricas_equipe.equipes`), na mesma
+# plataforma, com 12 decisões (os sensíveis continuam pedindo `MIN_DECISOES`). Ela SÓ SOLTA: o
+# tipo que a taxa de sempre solta continua solto, a medida da própria loja continua valendo, e
+# o que a equipe não solta fica com a taxa de sempre — também a prova para tirar
+# (`reprovados`). Na simulação (os rascunhos presos pela régua de 26/11 a 03/12), 12 decisões
+# soltariam 39 respostas na semana, todas de Israel, 20 julgadas certas e 1 errada; com 20
+# decisões, 8; com 8, as mesmas 40. A loja sozinha na equipe naquela plataforma (ou com as
+# vizinhas sem decisões no tipo) mede com as próprias decisões, a partir de 12.
+MIN_DECISOES_EQUIPE = 12
+ESCOPO_LOJA = "loja"
+ESCOPO_PLATAFORMA = "plataforma"
+ESCOPO_EQUIPE = "equipe"
 
 
 def limiar(tipo: str | None) -> float:
@@ -36,12 +58,18 @@ def limiar(tipo: str | None) -> float:
     return LIMIAR_SENSIVEL if tipo in tipos_pergunta.SENSIVEIS else LIMIAR_PADRAO
 
 
+def minimo_da_equipe(tipo: str | None) -> int:
+    """Quantas decisões a EQUIPE precisa no tipo (12; nos sensíveis, as 20 de sempre). PURA."""
+    return MIN_DECISOES if tipo in tipos_pergunta.SENSIVEIS else MIN_DECISOES_EQUIPE
+
+
 @dataclass(frozen=True)
 class Taxa:
     tipo: str
     decisoes: int
     acertos: int
-    escopo: str  # loja | plataforma
+    escopo: str  # loja | plataforma | equipe
+    minimo: int = MIN_DECISOES
 
     @property
     def fracao(self) -> float:
@@ -49,7 +77,7 @@ class Taxa:
 
     @property
     def liberado(self) -> bool:
-        return self.decisoes >= MIN_DECISOES and self.fracao >= limiar(self.tipo)
+        return self.decisoes >= self.minimo and self.fracao >= limiar(self.tipo)
 
 
 async def _contagens(session: AsyncSession, chave: Any, filtro: Any) -> dict[Any, tuple[int, int]]:
@@ -94,9 +122,15 @@ def desde_da_regua() -> Any:
 
 
 async def taxas_da_loja(
-    session: AsyncSession, *, plataforma: str, integration_id: UUID | None
+    session: AsyncSession,
+    *,
+    plataforma: str,
+    integration_id: UUID | None,
+    equipe: Collection[UUID] = (),
 ) -> dict[str, Taxa]:
-    """Tipo → a taxa que vale para esta loja (a dela com `MIN_DECISOES`, senão a da plataforma)."""
+    """Tipo → a taxa que vale para esta loja: a dela com `MIN_DECISOES`, senão a da plataforma;
+    e, onde a da plataforma não solta, a da `equipe` (as lojas da equipe da loja) quando ELA
+    solta (`com_a_equipe`)."""
     from app.models.atendimento import AtendimentoJulgamento as J
 
     desde = desde_da_regua()
@@ -114,11 +148,65 @@ async def taxas_da_loja(
     da_plataforma = await _contagens(session, (J.tipo,), and_(J.plataforma == plataforma, corte))
     saida: dict[str, Taxa] = {}
     for (tipo,), (d, a) in da_plataforma.items():
-        saida[tipo] = Taxa(tipo=tipo, decisoes=d, acertos=a, escopo="plataforma")
+        saida[tipo] = Taxa(tipo=tipo, decisoes=d, acertos=a, escopo=ESCOPO_PLATAFORMA)
     for (tipo,), (d, a) in da_loja.items():
         if d >= MIN_DECISOES or tipo not in saida:
-            saida[tipo] = Taxa(tipo=tipo, decisoes=d, acertos=a, escopo="loja")
+            saida[tipo] = Taxa(tipo=tipo, decisoes=d, acertos=a, escopo=ESCOPO_LOJA)
+    lojas = sorted({i for i in equipe if i is not None}, key=str)
+    if integration_id is None or not lojas:
+        return saida
+    da_equipe = await _contagens(
+        session,
+        (J.tipo,),
+        and_(J.plataforma == plataforma, J.integration_id.in_(lojas), corte),
+    )
+    return com_a_equipe(
+        saida,
+        {
+            tipo: Taxa(
+                tipo=tipo,
+                decisoes=d,
+                acertos=a,
+                escopo=ESCOPO_EQUIPE,
+                minimo=minimo_da_equipe(tipo),
+            )
+            for (tipo,), (d, a) in da_equipe.items()
+        },
+    )
+
+
+def com_a_equipe(taxas: dict[str, Taxa], da_equipe: dict[str, Taxa]) -> dict[str, Taxa]:
+    """A taxa da EQUIPE no lugar da da PLATAFORMA que não soltava, quando a da equipe solta
+    (03/12/2026). Só SOLTA: nunca troca uma taxa que já solta, e a medida da própria loja (as
+    `MIN_DECISOES` dela) continua valendo — é a mesma equipe, mais perto. PURA."""
+    saida = dict(taxas)
+    for tipo, dela in da_equipe.items():
+        atual = saida.get(tipo)
+        if dela.liberado and (
+            atual is None or (atual.escopo == ESCOPO_PLATAFORMA and not atual.liberado)
+        ):
+            saida[tipo] = dela
     return saida
+
+
+async def lojas_da_equipe(session: AsyncSession) -> dict[UUID, frozenset[UUID]]:
+    """Loja → as lojas da equipe dela (Londres, Israel, Marrocos: `metricas_equipe.equipes`).
+    A loja de duas equipes fica com a de menor número (a dona, como na tela das métricas).
+    Nunca levanta: sem as equipes, a régua fica como sempre (03/12/2026)."""
+    from app.services.atendimento import metricas_equipe
+
+    try:
+        async with session.begin_nested():
+            times = await metricas_equipe.equipes(session)
+    except Exception as e:  # noqa: BLE001 — sem a equipe, só a loja e a plataforma
+        logger.warning("atendimento_regua_sem_equipes", err=type(e).__name__)
+        return {}
+    dona: dict[UUID, frozenset[UUID]] = {}
+    for time in times:
+        lojas = frozenset(i for i in time.integration_ids if i is not None)
+        for i in lojas:
+            dona.setdefault(i, lojas)
+    return dona
 
 
 # ── As listas do canal (cron `atendimento_regua`) ───────────────────────────
@@ -196,12 +284,16 @@ async def aplicar(
             )
         )
     ).all()
-    resumo = {"canais": 0, "linhas": 0, "mudaram": 0, "tipos_liberados": 0}
+    resumo = {"canais": 0, "linhas": 0, "mudaram": 0, "tipos_liberados": 0, "pela_equipe": 0}
     # O assunto SENSÍVEL que a régua solta agora numa loja (13/11/2026, o Eduardo quer saber).
     sensiveis_soltos: list[tuple[Any, Taxa]] = []
+    equipes = await lojas_da_equipe(session) if canais else {}
     for canal in canais:
         taxas = await taxas_da_loja(
-            session, plataforma=canal.plataforma, integration_id=canal.integration_id
+            session,
+            plataforma=canal.plataforma,
+            integration_id=canal.integration_id,
+            equipe=equipes.get(canal.integration_id, frozenset()),
         )
         listas = listas_liberadas(taxas, categorias)
         hoje = set(canal.auto_categorias or []) | set(canal.auto_orientacao or [])
@@ -227,6 +319,7 @@ async def aplicar(
         resumo["canais"] += 1
         resumo["linhas"] += len(linhas)
         resumo["tipos_liberados"] += sum(1 for t in taxas.values() if t.liberado)
+        resumo["pela_equipe"] += sum(1 for t in taxas.values() if t.escopo == ESCOPO_EQUIPE)
         atuais = (
             list(canal.auto_categorias or []),
             list(canal.auto_agente or []),
@@ -274,7 +367,11 @@ async def _avisar_sensiveis_soltos(session: AsyncSession, soltos: list[tuple[Any
             await custo.avisar_uma_vez_por_dia(
                 f"regua_sensivel:{canal.id}:{t.tipo}",
                 alertas_sensiveis.aviso_da_regua(
-                    t.tipo, nomes.get(canal.integration_id), t.fracao, t.decisoes
+                    t.tipo,
+                    nomes.get(canal.integration_id),
+                    t.fracao,
+                    t.decisoes,
+                    pela_equipe=t.escopo == ESCOPO_EQUIPE,
                 ),
                 titulo=alertas_sensiveis.TITULO_REGUA,
             )

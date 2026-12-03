@@ -53,14 +53,18 @@ def frase_do_envio(assunto: str | None, loja: str | None, plataforma: str | None
     )
 
 
-def aviso_da_regua(assunto: str, loja: str | None, aprovacao: float, decisoes: int) -> str:
-    """O aviso do assunto sensível que a régua soltou numa loja. PURA."""
+def aviso_da_regua(
+    assunto: str, loja: str | None, aprovacao: float, decisoes: int, *, pela_equipe: bool = False
+) -> str:
+    """O aviso do assunto sensível que a régua soltou numa loja. PURA. `pela_equipe`
+    (03/12/2026): os números somam as lojas da equipe da loja, não só a loja."""
     nome = duvida.nome_do_assunto(assunto)
+    onde = f" em {loja}" if loja else ""
+    if pela_equipe:
+        onde = (f" de {loja}" if loja else "") + ", somando as lojas da equipe"
     return (
         f"Régua: {nome} passou de {round(regua.LIMIAR_SENSIVEL * 100)}% de aprovação"
-        " da equipe"
-        + (f" em {loja}" if loja else "")
-        + f" ({round(aprovacao * 100)}% nas últimas {decisoes} decisões). "
+        " da equipe" + onde + f" ({round(aprovacao * 100)}% nas últimas {decisoes} decisões). "
         "A partir de agora, esse assunto sai sozinho quando há resposta do banco que encaixe."
     )
 
