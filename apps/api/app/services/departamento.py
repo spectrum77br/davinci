@@ -55,22 +55,50 @@ Bling (a do produto, a do cadastro e, a mais, a do item no pedido), senão a
 família do SKU, senão "sem". SKU sem produto cadastrado: a categoria do item
 no pedido e a família do SKU. Só a categoria do pedido ERRA: SKU novo de
 Eletro (uaf002m1.110) e o composto dg090.pi+a004.pi vêm sem categoria.
+
+O SALVADO COM TAG NO FIM (M-310, 02/12/2026 — "poderemos colocar no produto
+salvado da devolução o final .cd, quando for eletro e mala […] Quando for
+celular salvado, vamos colocar .us no final"). Para `z` + número com `.cd` ou
+`.us` no fim e `zABS-NN`/`zPP-NN` com `.cd` (maiúscula ou minúscula; o código
+inteiro, não peça de kit — `salvado_com_tag`), o fim .cd/.us não diz o
+departamento. Vale o primeiro que der Celular, Eletro ou Mala:
+  a. o Centro de custo GRAVADO no produto (`produto_regras.centro_custo_id`,
+     pela chave do cadastro — o código sem a tag de envio; nunca o herdado),
+     lido UMA vez por requisição em `indice_departamentos` (`Indice.centros`),
+     num savepoint: sem ele ou com erro, segue para a categoria;
+  b. a categoria do produto (a do Bling, a do cadastro e, no item vendido, a
+     do pedido), pela mesma conta de sempre — nunca a Categoria de venda;
+  c. as regras de sempre (o segmento, a família do SKU), com a exceção dos
+     lotes zABS/zPP (`_SKU_EXATO`) valendo também com o .cd no fim.
+Outro centro (ex.: "Usado") passa para o próximo. Os outros códigos (z….mala,
+z….eletro, z sem tag, b….cd…) seguem como antes. A tag do Controle de Estoque
+(services/sku_tags.py) não muda: z….cd é "cd", z….us é "us".
 """
 
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
 
+import structlog
 from fastapi import HTTPException
 from sqlalchemy import Text, case, cast, func, literal, or_, select
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import BlingOrder, Listing, Product, ProductCategory, ProductLink
+from app.models import (
+    BlingOrder,
+    CentroCusto,
+    Listing,
+    Product,
+    ProductCategory,
+    ProductLink,
+    ProdutoRegra,
+)
 from app.services.garantia import _ACENTOS, _SEM_ACENTO
 from app.services.garantia_resumo import (
     FAMILIAS_DO_SKU,
@@ -79,7 +107,10 @@ from app.services.garantia_resumo import (
     departamento_da_familia,
 )
 from app.services.pricing.audit import _load_segment_roots
+from app.services.sku_tag_envio import numeracao_do_sku, tags_de_envio
 from app.services.sku_tags import _SKU_TAG_OVERRIDES
+
+logger = structlog.get_logger()
 
 DEPARTAMENTOS: tuple[str, ...] = ("celular", "mala", "eletro", "sem")
 SEM = "sem"
@@ -106,6 +137,95 @@ _ESPACOS = " \t\r\n"
 _COM_ACENTO_SQL = _ACENTOS + _ACENTOS.upper()
 _SEM_ACENTO_SQL = _SEM_ACENTO * 2
 
+# M-310: o salvado com tag no fim — z + número com .cd ou .us; zABS-NN e zPP-NN com .cd. O
+# código inteiro, já em minúsculas e sem espaços nas pontas. O mesmo padrão no Python e no SQL.
+_PADRAO_SALVADO_COM_TAG = r"^z([0-9]+\.(cd|us)|(abs|pp)-[0-9]+\.cd)$"
+_RX_SALVADO_COM_TAG = re.compile(_PADRAO_SALVADO_COM_TAG)
+# A exceção dos lotes zABS/zPP (as linhas zabs-NN/zpp-NN de `_SKU_EXATO`) também com o .cd no
+# fim: zabs-07.cd → mala, como zabs-07. Só nesta regra (o reserva sozinho não muda).
+_RX_LOTE_SALVADO = re.compile(r"^z(abs|pp)-[0-9]+$")
+_EXCECAO_CD: dict[str, str] = {
+    f"{sku}.cd": dep for sku, dep in _SKU_EXATO.items() if _RX_LOTE_SALVADO.match(sku)
+}
+# O Centro de custo que diz o departamento (pelo nome, sem acento nem maiúsculas); outro centro
+# (ex.: "Usado") não diz nada.
+_CENTRO_PARA_DEPARTAMENTO: dict[str, str] = {
+    "celular": "celular",
+    "eletro": "eletro",
+    "mala": "mala",
+}
+
+
+class Indice(dict[UUID, str]):
+    """O {segment_id: departamento} de `indice_departamentos` e, a mais (M-310), `centros`: o
+    {código do salvado com tag (minúsculo): departamento do Centro de custo GRAVADO}. Um dict
+    comum (sem `centros`) continua servindo: vale como nenhum centro gravado."""
+
+    def __init__(self, raizes: dict[UUID, str], centros: dict[str, str] | None = None):
+        super().__init__(raizes)
+        self.centros: dict[str, str] = dict(centros or {})
+
+
+def _normal(sku: str | None) -> str:
+    return (sku or "").strip().lower()
+
+
+def salvado_com_tag(sku: str | None) -> bool:
+    """M-310: z2817.cd, Z2825.US, zABS-07.cd, zPP-05.cd → True; z2817.mala, z2817, zABS-07.us,
+    b001.24.cd, kit → False. PURA."""
+    return _RX_SALVADO_COM_TAG.match(_normal(sku)) is not None
+
+
+def departamento_do_centro(nome: str | None) -> str | None:
+    """'Mala' → 'mala'; ' ELETRO ' → 'eletro'; 'Usado' ou vazio → None. PURA."""
+    sem_acento = "".join(
+        c for c in unicodedata.normalize("NFKD", nome or "") if not unicodedata.combining(c)
+    )
+    return _CENTRO_PARA_DEPARTAMENTO.get(" ".join(sem_acento.casefold().split()))
+
+
+def _centros(idx: dict[UUID, str]) -> dict[str, str]:
+    return getattr(idx, "centros", None) or {}
+
+
+def centros_por_codigo(
+    linhas: Iterable[tuple[str, str | None]], tags: list[str]
+) -> dict[str, str]:
+    """{código do salvado com tag: departamento} a partir das linhas (chave do cadastro, nome do
+    Centro de custo gravado). O código de uma chave é ela mesma ou ela + uma tag de envio, desde
+    que tirar a tag dele dê de volta a chave (z2817 + .cd → z2817.cd; z2825.us, sem .us na lista,
+    é a própria chave). PURA."""
+    out: dict[str, str] = {}
+    for base, nome in linhas:
+        dep = departamento_do_centro(nome)
+        if dep is None or not base:
+            continue
+        for codigo in {base, *(base + t for t in tags)}:
+            if salvado_com_tag(codigo) and numeracao_do_sku(codigo, tags) == base:
+                out[codigo] = dep
+    return out
+
+
+async def _centros_gravados(session: AsyncSession) -> dict[str, str]:
+    """M-310: o Centro de custo GRAVADO dos salvados com tag, UMA leitura para a requisição
+    inteira (a lista de tags e `produto_regras` com centro, só as chaves que começam com z). Num
+    savepoint: com erro, vai para o registro e a resposta é {} — a regra segue para a categoria
+    sem derrubar quem chamou."""
+    try:
+        async with session.begin_nested():
+            tags = await tags_de_envio(session)
+            linhas = (
+                await session.execute(
+                    select(ProdutoRegra.sku_base, CentroCusto.nome)
+                    .join(CentroCusto, CentroCusto.id == ProdutoRegra.centro_custo_id)
+                    .where(ProdutoRegra.sku_base.like("z%"))
+                )
+            ).all()
+    except Exception as e:  # noqa: BLE001 — o centro gravado nunca derruba a lista
+        logger.warning("departamento_centro_gravado_falhou", err=type(e).__name__)
+        return {}
+    return centros_por_codigo([(b, n) for b, n in linhas], tags)
+
 
 def validar(departamento: str | None) -> str | None:
     """None (sem filtro) ou um dos DEPARTAMENTOS; outro valor → 400."""
@@ -116,15 +236,19 @@ def validar(departamento: str | None) -> str | None:
     return departamento
 
 
-async def indice_departamentos(session: AsyncSession) -> dict[UUID, str]:
+async def indice_departamentos(session: AsyncSession) -> Indice:
     """{segment_id: departamento} dos segmentos com raiz conhecida (os outros
-    ficam de fora e, por isso, caem no reserva)."""
+    ficam de fora e, por isso, caem no reserva). M-310: leva junto (`centros`)
+    o Centro de custo gravado dos salvados com tag, lido uma vez aqui."""
     raizes = await _load_segment_roots(session)
-    return {
-        sid: RAIZ_PARA_DEPARTAMENTO[slug]
-        for sid, slug in raizes.items()
-        if slug in RAIZ_PARA_DEPARTAMENTO
-    }
+    return Indice(
+        {
+            sid: RAIZ_PARA_DEPARTAMENTO[slug]
+            for sid, slug in raizes.items()
+            if slug in RAIZ_PARA_DEPARTAMENTO
+        },
+        await _centros_gravados(session),
+    )
 
 
 # ── Python (PURAS) ────────────────────────────────────────────────────────────
@@ -170,9 +294,24 @@ def departamento_do_produto(
     categoria_cadastro: str | None = None,
 ) -> str:
     """O segmento de raiz conhecida manda; sem ele, o reserva. A gêmea em SQL
-    é `expressao_departamento`. PURA."""
-    if segment_id is not None and (dep := idx.get(segment_id)) is not None:
-        return dep
+    é `expressao_departamento`. PURA.
+
+    M-310: o salvado com tag (`salvado_com_tag`) vai pelo Centro de custo
+    gravado (`idx.centros`), depois a categoria, depois a regra de sempre."""
+    do_segmento = idx.get(segment_id) if segment_id is not None else None
+    if salvado_com_tag(sku):
+        s = _normal(sku)
+        return (
+            _centros(idx).get(s)
+            or departamento_da_categoria(categoria_nome)
+            or departamento_da_categoria(categoria_cadastro)
+            or do_segmento
+            or _EXCECAO_CD.get(s)
+            or departamento_do_sku(s)
+            or SEM
+        )
+    if do_segmento is not None:
+        return do_segmento
     return departamento_reserva(sku, categoria_nome, categoria_cadastro)
 
 
@@ -235,17 +374,64 @@ def expressao_reserva():
 def expressao_departamento(idx: dict[UUID, str]):
     """departamento_do_produto em SQL, sobre o Product da consulta: o
     segmento de raiz conhecida, senão o reserva. Com o Product de um OUTER
-    JOIN vazio (anúncio sem produto), dá "sem"."""
+    JOIN vazio (anúncio sem produto), dá "sem".
+
+    M-310: o salvado com tag vai pelo Centro de custo gravado (os códigos de
+    `idx.centros`, já lidos: nenhuma consulta a mais por linha), depois a
+    categoria, depois a regra de sempre."""
     por_dep: dict[str, list[UUID]] = {}
     for sid, dep in idx.items():
         por_dep.setdefault(dep, []).append(sid)
     reserva = expressao_reserva()
-    if not por_dep:
-        return reserva
-    return case(
-        *((Product.segment_id.in_(ids), dep) for dep, ids in por_dep.items()),
-        else_=reserva,
+    do_segmento = (
+        case(*((Product.segment_id.in_(ids), dep) for dep, ids in por_dep.items()), else_=None)
+        if por_dep
+        else None
     )
+    hoje = (
+        case(
+            *((Product.segment_id.in_(ids), dep) for dep, ids in por_dep.items()),
+            else_=reserva,
+        )
+        if por_dep
+        else reserva
+    )
+    return case(
+        (_sql_salvado_com_tag(Product.sku), _sql_do_salvado(idx, do_segmento)),
+        else_=hoje,
+    )
+
+
+def _sql_salvado_com_tag(sku: Any):
+    """salvado_com_tag em SQL."""
+    return func.lower(func.btrim(sku, _ESPACOS)).op("~")(_PADRAO_SALVADO_COM_TAG)
+
+
+def _sql_do_salvado(idx: dict[UUID, str], do_segmento: Any):
+    """O departamento do salvado com tag (M-310) em SQL, sobre o Product da
+    consulta: o centro gravado, a categoria do Bling, a do cadastro, o
+    segmento, a exceção zABS/zPP com .cd, a família do SKU; nada → "sem"."""
+    s = func.lower(func.btrim(Product.sku, _ESPACOS))
+    ramos: list[Any] = []
+    por_centro: dict[str, list[str]] = {}
+    for codigo, dep in _centros(idx).items():
+        por_centro.setdefault(dep, []).append(codigo)
+    if por_centro:
+        ramos.append(
+            case(*((s.in_(sorted(cods)), dep) for dep, cods in por_centro.items()), else_=None)
+        )
+    ramos += [_sql_da_categoria(Product.categoria_nome), _sql_da_categoria_do_cadastro()]
+    if do_segmento is not None:
+        ramos.append(do_segmento)
+    por_excecao: dict[str, list[str]] = {}
+    for codigo, dep in _EXCECAO_CD.items():
+        por_excecao.setdefault(dep, []).append(codigo)
+    if por_excecao:
+        ramos.append(
+            case(*((s.in_(sorted(cods)), dep) for dep, cods in por_excecao.items()), else_=None)
+        )
+    ramos += [_sql_do_sku(Product.sku), literal(SEM)]
+    return func.coalesce(*ramos)
 
 
 def condicao_produto(departamento: str, idx: dict[UUID, str]):
@@ -297,10 +483,29 @@ def departamento_do_item(
     do cadastro e, por último, a do item no pedido (o `categoria_nome` do
     pedido sai da mesma categoria do produto no Bling, mas vem até para SKU
     sem produto aqui) —; senão a família do SKU (`dg090.pi+a004.pi` → celular,
-    `uaf002m1.110` → eletro); nada disso → "sem"."""
-    if produto is not None and produto.segment_id is not None:
-        if (dep := idx.get(produto.segment_id)) is not None:
-            return dep
+    `uaf002m1.110` → eletro); nada disso → "sem".
+
+    M-310: o salvado com tag vai pelo Centro de custo gravado, depois as três
+    categorias, depois a regra de sempre (como `departamento_do_produto`)."""
+    do_segmento = (
+        idx.get(produto.segment_id)
+        if produto is not None and produto.segment_id is not None
+        else None
+    )
+    if salvado_com_tag(sku):
+        s = _normal(sku)
+        return (
+            _centros(idx).get(s)
+            or departamento_da_categoria(produto.categoria_nome if produto else None)
+            or departamento_da_categoria(produto.categoria_cadastro if produto else None)
+            or departamento_da_categoria(categoria_do_pedido)
+            or do_segmento
+            or _EXCECAO_CD.get(s)
+            or departamento_do_sku(s)
+            or SEM
+        )
+    if do_segmento is not None:
+        return do_segmento
     return (
         departamento_da_categoria(produto.categoria_nome if produto else None)
         or departamento_da_categoria(produto.categoria_cadastro if produto else None)

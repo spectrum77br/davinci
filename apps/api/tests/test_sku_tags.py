@@ -52,6 +52,21 @@ _col = Column("sku", String)
     ("zPP-01", "mala"),
     ("zPP-05", "mala"),
     ("zABS-08", "us"),   # fora da lista segue a regra 0
+    # M-310 (02/12/2026): o salvado com .cd/.us no fim — o fim vence, nunca "mala".
+    ("zABS-02", "mala"),
+    ("zABS-03", "mala"),
+    ("zABS-04", "mala"),
+    ("zABS-05", "mala"),
+    ("zABS-06", "mala"),
+    ("zPP-02", "mala"),
+    ("zPP-03", "mala"),
+    ("zPP-04", "mala"),
+    ("zABS-07.cd", "cd"),
+    ("zPP-05.cd", "cd"),
+    ("z2817.cd", "cd"),
+    ("Z2817.CD", "cd"),
+    ("z2825.us", "us"),
+    ("z2827.us", "us"),
     # Regra 0: z* SEM sufixo → us
     ("z0099", "us"),
     ("z0101", "us"),
@@ -158,6 +173,13 @@ def _matches(tag: str, sku: str) -> bool:
     ("mala", "zPP-05", True),
     ("us", "zABS-01", False),
     ("us", "zPP-05", False),
+    # M-310: com .cd no fim, o lote salvado é do cd (não da mala); z….us é do us
+    ("cd", "zABS-07.cd", True),
+    ("mala", "zABS-07.cd", False),
+    ("cd", "zPP-05.cd", True),
+    ("cd", "z2817.cd", True),
+    ("mala", "z2817.cd", False),
+    ("us", "z2825.us", True),
     # Carve-outs continuam
     ("mala", "z0094.mala", True),
     ("eletro", "z0010.eletro", True),

@@ -281,6 +281,9 @@ ROTULO_LOTE = {
     "cd": "Centro de Distribuição (ainda não distribuído)",
     "us": "usado",
 }
+# M-310 (02/12/2026): o .cd de um SALVADO não espera distribuição — é onde o salvado de mala e
+# eletro fica. Só no painel (`saldo_do_item(..., cd_salvado=True)`); ver `_cd_e_salvado`.
+ROTULO_CD_SALVADO = "Centro de Distribuição (salvado)"
 assert set(LOTES) == set(SUFFIX_TAGS), "lote novo em sku_tags: ponha aqui também"
 
 
@@ -428,13 +431,45 @@ async def _componentes(
     return saida
 
 
-async def saldo_do_item(session: AsyncSession, sku: str | None, *, quantidade: Any = None) -> dict:
+async def _cd_e_salvado(session: AsyncSession, sku: str) -> bool:
+    """M-310: o produto .cd `sku` é um SALVADO? Vale a Condição GRAVADA no produto (Cadastros ›
+    Produtos, pela chave do cadastro; nunca o nome): Salvado → sim; Avulso ou Novo → não. Sem
+    Condição (ou só uma criada na tela), ou se a leitura falhar, vale o código: z + número .cd e
+    zABS-NN/zPP-NN .cd (services/departamento.salvado_com_tag). Só lê, num SAVEPOINT."""
+    from app.services import produto_condicao as pcond
+    from app.services.departamento import salvado_com_tag
+
+    pelo_codigo = salvado_com_tag(sku) and sku.strip().lower().endswith(".cd")
+    try:
+        async with session.begin_nested():
+            leitor = await pcond.carregar_leitor(session, [sku])
+    except Exception as e:  # noqa: BLE001 — a Condição nunca derruba o estoque do painel
+        logger.warning("atendimento_painel_condicao_falhou", err=type(e).__name__)
+        return pelo_codigo
+    marcadas = leitor.condicoes(sku)
+    if pcond.CHAVE_SALVADO in marcadas:
+        return True
+    if marcadas & {pcond.CHAVE_AVULSO, pcond.CHAVE_NOVO}:
+        return False
+    return pelo_codigo
+
+
+async def saldo_do_item(
+    session: AsyncSession,
+    sku: str | None,
+    *,
+    quantidade: Any = None,
+    cd_salvado: bool = False,
+) -> dict:
     """O saldo do SKU comprado, dos lotes irmãos e (no kit) dos componentes.
 
     `quantidade` (opcional) = quanto o pedido leva: com ela, `cobre` diz se o
     saldo do lote comprado dá conta (e cada componente, no kit). O saldo é o
     de `products.stock` — o virtual do Bling, já sem o reservado —, com a hora
     da última mudança da linha. Nunca vai ao Bling.
+
+    `cd_salvado` (M-310, só o painel): o lote .cd de um salvado (`_cd_e_salvado`)
+    vem com o rótulo "Centro de Distribuição (salvado)"; os outros, como sempre.
     """
     sku_limpo = (sku or "").strip()
     qtd = _quantidade(quantidade)
@@ -455,6 +490,9 @@ async def saldo_do_item(session: AsyncSession, sku: str | None, *, quantidade: A
         e_o_proprio = nome_lote == lote
         if not e_o_proprio and s is not None and s > 0 and nome_lote in LOTES_DE_VENDA:
             outros += s
+        rotulo = ROTULO_LOTE.get(nome_lote)
+        if cd_salvado and nome_lote == "cd" and await _cd_e_salvado(session, p.sku or sku_irmao):
+            rotulo = ROTULO_CD_SALVADO
         lotes.append(
             {
                 "lote": nome_lote,
@@ -462,7 +500,7 @@ async def saldo_do_item(session: AsyncSession, sku: str | None, *, quantidade: A
                 "saldo": s,
                 "atualizado_em": _iso(p.updated_at),
                 "de_venda": nome_lote in LOTES_DE_VENDA,
-                "rotulo": ROTULO_LOTE.get(nome_lote),
+                "rotulo": rotulo,
                 "proprio": e_o_proprio,
                 "ativo": (p.situacao or "A") == "A",
             }
@@ -1511,7 +1549,9 @@ async def painel_da_conversa(
         saldo, ok = await _seguro(
             session,
             "estoque",
-            lambda item=item: saldo_do_item(session, item["sku"], quantidade=item["quantidade"]),
+            lambda item=item: saldo_do_item(
+                session, item["sku"], quantidade=item["quantidade"], cd_salvado=True
+            ),
             None,
             cid,
         )
