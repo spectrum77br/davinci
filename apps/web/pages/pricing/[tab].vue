@@ -3469,6 +3469,10 @@ type CatalogoAnuncio = {
   // também casa com ele) | 'sincronizado' | 'pausado' | 'em_revisao' |
   // 'encerrado' | 'so_catalogo' (célula de Kit) (null = recebe o preço)
   bloqueio?: string | null
+  // M-330: estoque do produto (a cor) do anúncio e se há outro ativo do mesmo
+  // produto na célula — o cartão vermelho usa (lib/cartaoVermelho.ts).
+  estoque_produto?: number | null
+  outro_ativo?: boolean | null
 }
 // Também vem na célula de KIT de conta com o catálogo ligado quando o único
 // anúncio que casa é de catálogo (bloqueio 'so_catalogo'): não envia (o

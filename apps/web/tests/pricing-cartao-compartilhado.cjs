@@ -329,6 +329,73 @@ console.log(`pricing-cartao-compartilhado: 600 grades sorteadas, ${comCartao} ca
   assert.ok(mudou > 0, 'os sorteios têm célula só sem estoque')
 }
 
+// M-330 (03/12/2026): campos novos do /grid nos anúncios de catálogo
+// (estoque_produto, outro_ativo). Sem eles, os sorteios do começo (iguais à
+// cópia de antes da M-22). Com eles, o pausado com estoque ≤ 0 e o que tem
+// outro ativo não acendem — nas Pendências do Faturamento também.
+{
+  const contas = [
+    { id: 'K', name: 'K', canal: 'kit', conta_base_id: null, integration_id: 'I1' },
+    { id: 'KC', name: 'K', canal: 'catalogo', conta_base_id: 'K', integration_id: null },
+  ]
+  const celCat = (p, anuncio) => ({ pricing_account_id: 'KC', pricing_product_id: p, price: 100, source: 'calc', cell_status: 'auto',
+    catalogo: { bloqueio: anuncio.bloqueio, texto: null, anuncios: [{ listing_type: 'gold_pro', sincronizado_com: [], ...anuncio }] } })
+  const gradeCat = (extra1, extra2) => ({
+    accounts: contas,
+    products: [{ id: 'P1' }, { id: 'P2' }],
+    cells: [
+      celCat('P1', { external_id: 'MLB1', status: 'paused', bloqueio: 'pausado', ...extra1 }),
+      celCat('P2', { external_id: 'MLB2', status: 'under_review', bloqueio: 'em_revisao', ...extra2 }),
+    ],
+  })
+  const kc = (e1, e2) => L.cartoesPorConta(gradeCat(e1, e2), null, 'celular').get('KC')
+  assert.equal(kc({}, {}), 2, 'sem os campos: como antes')
+  assert.equal(kc({ estoque_produto: 0 }, {}), 1, 'pausado com estoque 0: sai')
+  assert.equal(kc({ estoque_produto: 5 }, {}), 2, 'pausado com estoque: fica')
+  assert.equal(kc({ estoque_produto: null, outro_ativo: false }, { outro_ativo: false }), 2, 'null e false: como antes')
+  assert.equal(kc({ estoque_produto: 5 }, { outro_ativo: true }), 1, 'em revisão com outro ativo: sai')
+  assert.equal(kc({ estoque_produto: -1 }, { outro_ativo: true }), 0, 'os dois saem')
+  assert.equal(kc({ status: 'inactive', estoque_produto: 0 }, {}), 2, '"inactive" com estoque 0: fica')
+
+  // Sorteio: com os campos, só sai cartão (nunca entra), e a página e as
+  // Pendências seguem iguais entre si.
+  let tirou = 0
+  for (let n = 0; n < 400; n++) {
+    const c = sortearCenario(2000 + n)
+    const comCampos = clone(c.grid)
+    for (const cel of comCampos.cells) {
+      for (const an of cel.catalogo?.anuncios ?? []) {
+        if (talvez(0.8)) {
+          an.estoque_produto = um([0, 0, -1, 3, null, '0'])
+          an.outro_ativo = um([true, false, false, null, 'true'])
+        }
+      }
+    }
+    const antigo = L.cartoesPorConta(clone(c.grid), clone(c.conferencia), c.dep)
+    const novo = L.cartoesPorConta(clone(comCampos), clone(c.conferencia), c.dep)
+    for (const [conta, qtd] of novo) {
+      assert.ok(qtd <= antigo.get(conta), `cenário ${n}: os campos novos só tiram cartão`)
+      if (qtd < antigo.get(conta)) tirou++
+    }
+    const margemAgora = c.conferencia ? L.margemDaResposta(c.conferencia.margem, c.dep) : null
+    // A grade aberta tira o "sem vínculo" vencido (aplicarSemVinculo), como
+    // cartoesPorConta faz por dentro.
+    const ainda = c.conferencia?.sem_vinculo
+      ? new Set(c.conferencia.sem_vinculo.map((x) => `${x.pricing_product_id}::${x.pricing_account_id}`))
+      : null
+    const gradeAberta = clone(comCampos)
+    for (const cel of gradeAberta.cells) {
+      if (ainda && cel.cell_status === 'no_link' && !ainda.has(`${cel.pricing_product_id}::${cel.pricing_account_id}`)) {
+        cel.cell_status = 'auto'
+      }
+    }
+    const pagina = montarAgora(ref(gradeAberta), ref(clone(c.conferencia)), ref(margemAgora), ref(c.dep), ref(true), ref([]), L)
+    assert.deepEqual([...novo], [...contarPorConta(pagina.cartoes, comCampos.accounts)],
+      `cenário ${n}: Pendências = cartões da grade (com os campos do catálogo)`)
+  }
+  assert.ok(tirou > 0, 'os sorteios têm anúncio de catálogo que deixa de acender')
+}
+
 // ---------------------------------------------------------------- desempenho
 // Uma categoria grande (900 linhas × 60 colunas, a ordem da Mala): uma passada só.
 {

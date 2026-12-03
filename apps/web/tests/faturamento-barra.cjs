@@ -173,6 +173,23 @@ assert.deepEqual(Object.fromEntries(contagem), { A1: 2, A3: 1, A3c: 1, A2: 3 })
   assert.equal(a3({ sem_estoque: true, estoque_produto: 46 }), 2, 'com estoque: soma')
   assert.equal(a3({}), 2, 'sem os campos: como antes')
 }
+// M-330 (03/12/2026): o anúncio de catálogo pausado de A3c/P2 com o produto em
+// estoque 0, ou com outro ativo do mesmo produto, não soma Pendência; com
+// estoque (ou sem os campos), soma como antes.
+{
+  const comCatalogo = (extra) => ({
+    ...GRADES.celular,
+    cells: GRADES.celular.cells.map((c) => (c.pricing_account_id === 'A3c' && c.catalogo
+      ? { ...c, catalogo: { ...c.catalogo, anuncios: c.catalogo.anuncios.map((an) => ({ ...an, ...extra })) } }
+      : c)),
+  })
+  const a3c = (extra) => L.cartoesPorConta(comCatalogo(extra), CONFERENCIAS.celular, 'celular').get('A3c')
+  assert.equal(a3c({ estoque_produto: 0 }), 0, 'pausado com estoque 0: não soma')
+  assert.equal(a3c({ estoque_produto: 5, outro_ativo: true }), 0, 'outro ativo do mesmo produto: não soma')
+  assert.equal(a3c({ estoque_produto: 5 }), 1, 'pausado com estoque: soma')
+  assert.equal(a3c({ estoque_produto: null, outro_ativo: false }), 1, 'null e false: soma')
+  assert.equal(a3c({}), 1, 'sem os campos: como antes')
+}
 
 async function pagina({ role = 'admin', permissoes = {}, resposta = RESPOSTA } = {}) {
   let instance

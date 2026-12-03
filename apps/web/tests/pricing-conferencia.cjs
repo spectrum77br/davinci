@@ -340,6 +340,98 @@ assert.deepEqual(cartao({ conferida: conf('conferida', [...['A', 'B', 'C', 'D'].
   assert.deepEqual([...grade.keys()], ['P2::C1'], 'a linha só sem estoque sai das Pendências')
 }
 
+// M-330 (03/12/2026): o anúncio de catálogo pausado com o produto em estoque
+// ≤ 0, ou com outro ativo do mesmo produto, não acende o motivo c.
+{
+  const an = (external_id, status, bloqueio, extra = {}) => ({ ...anCat(external_id, status, bloqueio), ...extra })
+  const celCat = (anuncios, bloqueio = null, texto = null, cell_status = 'auto') =>
+    ({ cell_status, catalogo: { anuncios, bloqueio, texto } })
+  const so = (...anuncios) => cartao({ celula: celCat(anuncios, anuncios[0]?.bloqueio ?? null) })
+  const PAUSADO = (id) => `Anúncio de catálogo ${id} pausado`
+  const pausado0 = an('MLB1', 'paused', 'pausado', { estoque_produto: 0 })
+  assert.equal(L.anuncioCatalogoPulado(pausado0), true)
+
+  // a) Pausado com estoque 0 ou −1: sem cartão.
+  assert.deepEqual(so(pausado0), [])
+  assert.deepEqual(so(an('MLB1', 'paused', 'pausado', { estoque_produto: -1 })), [])
+  // Estoque 3, null, "0" ou ausente: o cartão de hoje.
+  for (const estoque of [3, null, '0']) {
+    const x = an('MLB2', 'paused', 'pausado', { estoque_produto: estoque })
+    assert.equal(L.anuncioCatalogoPulado(x), false, JSON.stringify(estoque))
+    assert.deepEqual(so(x), [PAUSADO('MLB2')], JSON.stringify(estoque))
+  }
+  assert.deepEqual(so(an('MLB2', 'paused', 'pausado')), [PAUSADO('MLB2')])
+  // "inactive", em revisão e encerrado com estoque 0: o cartão de hoje.
+  assert.deepEqual(so(an('MLB3', 'inactive', 'pausado', { estoque_produto: 0 })), [PAUSADO('MLB3')])
+  assert.deepEqual(so(an('MLB3', 'under_review', 'em_revisao', { estoque_produto: 0 })), ['Anúncio de catálogo MLB3 em revisão'])
+  assert.deepEqual(so(an('MLB3', 'closed', 'encerrado', { estoque_produto: 0 })), ['Anúncio de catálogo MLB3 encerrado'])
+  // Vale o bloqueio que veio no anúncio, não o tirado do status.
+  assert.deepEqual(cartao({ celula: celCat([an('MLB3', 'paused', null, { estoque_produto: 0 })]) }), [PAUSADO('MLB3')])
+
+  // b) Outro ativo do mesmo produto: sem cartão nos 3 bloqueios, com qualquer estoque.
+  for (const x of [
+    an('MLB4', 'paused', 'pausado', { outro_ativo: true, estoque_produto: 5 }),
+    an('MLB4', 'inactive', 'pausado', { outro_ativo: true }),
+    an('MLB4', 'under_review', 'em_revisao', { outro_ativo: true }),
+    an('MLB4', 'closed', 'encerrado', { outro_ativo: true, estoque_produto: 12 }),
+  ]) {
+    assert.equal(L.anuncioCatalogoPulado(x), true, x.bloqueio)
+    assert.deepEqual(so(x), [], x.bloqueio)
+  }
+  // false, ausente ou "true": o cartão de hoje.
+  for (const outro of [false, undefined, 'true']) {
+    const x = an('MLB5', 'under_review', 'em_revisao', outro === undefined ? {} : { outro_ativo: outro })
+    assert.deepEqual(so(x), ['Anúncio de catálogo MLB5 em revisão'], String(outro))
+  }
+  // Outro ativo, mas o bloqueio do anúncio não é inativo (só o status): o cartão de hoje.
+  assert.deepEqual(cartao({ celula: celCat([an('MLB5', 'under_review', null, { outro_ativo: true })]) }),
+    ['Anúncio de catálogo MLB5 em revisão'])
+
+  // Um pulado e outro que acende: o balão só com o segundo.
+  assert.deepEqual(so(pausado0, an('MLB6', 'closed', 'encerrado')), ['Anúncio de catálogo MLB6 encerrado'])
+  assert.deepEqual(so(pausado0, an('MLB7', 'paused', 'pausado', { estoque_produto: 5 })), [PAUSADO('MLB7')])
+  // 5 inativos, 1 pulado: os 3 primeiros dos que acendem e "… e mais 1".
+  assert.deepEqual(so(pausado0, ...['I2', 'I3', 'I4', 'I5'].map((x) => an(x, 'closed', 'encerrado'))), [
+    'Anúncio de catálogo I2 encerrado', 'Anúncio de catálogo I3 encerrado', 'Anúncio de catálogo I4 encerrado',
+    '… e mais 1 anúncio(s) inativo(s)',
+  ])
+
+  // Reserva (célula com bloqueio inativo): todos pulados, ou pulados e ativos, não acende.
+  assert.deepEqual(cartao({ celula: celCat([pausado0, an('MLB8', 'closed', 'encerrado', { outro_ativo: true })], 'pausado') }), [])
+  assert.deepEqual(cartao({ celula: celCat([pausado0, an('MLB8', 'active', null)], 'pausado') }), [])
+  // Sem pulado: a reserva de hoje.
+  assert.deepEqual(cartao({ celula: celCat([], 'pausado') }), ['Anúncio de catálogo pausado'])
+  assert.deepEqual(cartao({ celula: celCat([an('MLB8', 'active', null)], 'em_revisao') }), ['Anúncio de catálogo em revisão'])
+  // O so_catalogo (fora como hoje) não conta como pulado.
+  assert.deepEqual(cartao({ celula: celCat([an('MLB8', 'paused', 'so_catalogo', { outro_ativo: true, estoque_produto: 0 })], 'pausado') }),
+    ['Anúncio de catálogo pausado'])
+
+  // Os outros motivos seguem, com o mesmo texto e ordem.
+  const soPulado = (cell_status = 'auto') => celCat([pausado0], 'pausado', null, cell_status)
+  assert.deepEqual(cartao({ conta: semInteg, celula: soPulado() }), [SEM_INTEGRACAO])
+  assert.deepEqual(cartao({ celula: soPulado('no_link') }), [SEM_ANUNCIO])
+  assert.deepEqual(cartao({ celula: soPulado('error') }), [ERRO_ENVIO])
+  assert.deepEqual(cartao({ celula: soPulado(), conferida: conf('conferida', [inativo('K1')]) }),
+    [NENHUM_A_VENDA, 'Anúncio K1: inativo no marketplace (pausado, em revisão ou fora do ar)'])
+  const divCat = { tabela: 1139, fora: [a(1031, 'B0X')], conferidoEm: '2026-12-03T10:40:00Z', naoLidos: 0, anuncios: 1, margem: 5 }
+  assert.deepEqual(cartao({ celula: soPulado(), divergencia: divCat }),
+    ['Preço do anúncio fora da margem de 5%: anúncio 1031 × Tabela 1139 (-9,5%)'])
+
+  // Filtro Pendências / Excel / Faturamento: a linha sem outro cartão sai.
+  const grade = L.cartoesDaGrade({
+    contas: [{ id: 'C1', integration_id: 'I1' }],
+    produtos: [{ id: 'P1' }, { id: 'P2' }, { id: 'P3' }],
+    contaParametros: (acc) => acc,
+    celulaDe: (k) => (k === 'P1::C1' ? soPulado()
+      : k === 'P2::C1' ? celCat([an('MLB9', 'under_review', 'em_revisao', { outro_ativo: true })], 'em_revisao')
+        : celCat([an('MLB9', 'closed', 'encerrado', { estoque_produto: 0 })], 'encerrado')),
+    conferidaDe: () => null,
+    divergenciaDe: () => null,
+  })
+  assert.deepEqual([...grade.keys()], ['P3::C1'], 'só a linha com o encerrado fica nas Pendências')
+  console.log('pricing conferencia catálogo pulado (M-330) ok')
+}
+
 // O (!) (M-31): só os anúncios à venda. Exemplos do pedido (conferidos em 24/11).
 {
   const mgCel = L.margemDaResposta({ department: 'celular', margem_pct: 5, geral_ligada: true, por_produto_ligada: true, produtos: {} }, 'celular')

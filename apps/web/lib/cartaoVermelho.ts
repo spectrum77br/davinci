@@ -69,6 +69,11 @@ export type CatalogoAnuncioCartao = {
   external_id: string
   status: string | null
   bloqueio?: string | null
+  // M-330 (03/12/2026): do /grid. `estoque_produto`: o estoque do produto (a
+  // cor) do anúncio no DaVinci; `outro_ativo`: há outro anúncio ativo do mesmo
+  // produto na célula. Servidor sem os campos: ausentes — o cartão fica como antes.
+  estoque_produto?: number | null
+  outro_ativo?: boolean | null
 }
 export type CatalogoCelulaCartao = {
   anuncios: CatalogoAnuncioCartao[]
@@ -268,7 +273,9 @@ export const MOTIVO_ANUNCIO: Record<string, string> = {
 //      de kit dela) — token vencido não conta;
 //   b) não há anúncio vinculado (não repete quando já é o a);
 //   c) há anúncio de catálogo vinculado inativo (pausado, em revisão,
-//      encerrado) — basta um, e o balão diz qual; na conferência (M-31),
+//      encerrado) — basta um, e o balão diz qual (M-330: menos o pausado com
+//      o produto em estoque ≤ 0 e o que tem outro ativo do mesmo produto —
+//      anuncioCatalogoPulado); na conferência (M-31),
 //      só quando NENHUM anúncio da célula está à venda ("Nenhum anúncio à
 //      venda nesta conta", com a situação de cada um embaixo) — com algum à
 //      venda, os outros não acendem nada; o anúncio só sem estoque (M-325)
@@ -304,6 +311,24 @@ export const BLOQUEIO_POR_STATUS: Record<string, string> = {
   under_review: 'em_revisao',
   closed: 'encerrado',
 }
+
+// M-330 (03/12/2026): anúncio de catálogo inativo que NÃO acende o motivo c:
+//   a) pausado (bloqueio 'pausado' e status 'paused', não 'inactive') com o
+//      estoque do produto um número ≤ 0 — está parado só por falta de estoque;
+//   b) pausado, em revisão ou encerrado com outro anúncio ativo do mesmo
+//      produto na célula (outro_ativo true), com qualquer estoque.
+// Vale o bloqueio que veio no anúncio (não o tirado do status). Campo
+// ausente, null, texto, false ou estoque maior que 0: como antes.
+export function anuncioCatalogoPulado(an: CatalogoAnuncioCartao): boolean {
+  const bloqueio = an.bloqueio
+  if (!bloqueio || !BLOQUEIOS_ANUNCIO_INATIVO.has(bloqueio)) return false
+  if (an.outro_ativo === true) return true
+  return bloqueio === 'pausado'
+    && (an.status ?? '').toLowerCase() === 'paused'
+    && typeof an.estoque_produto === 'number'
+    && Number.isFinite(an.estoque_produto)
+    && an.estoque_produto <= 0
+}
 // Texto da conferência que é anúncio inativo (e não regra do envio): ML
 // encerrado/moderado, Shopee/TikTok excluído, catálogo pausado/em revisão.
 export const PADRAO_ANUNCIO_INATIVO = /pausad|em revis|encerrad|exclu[íi]d|modera/i
@@ -334,15 +359,22 @@ export function motivosDoCartao(e: EntradaCartao): string[] {
 
   // c) Anúncio vinculado inativo.
   const inativos: string[] = []
+  // M-330: anúncios que não acendem (anuncioCatalogoPulado); com algum, a
+  // reserva sem número (bloqueio da célula) também não vale.
+  let pulados = 0
   for (const an of cat?.anuncios ?? []) {
     // 'so_catalogo': o anúncio é da coluna Catálogo, não desta.
     if (an.bloqueio === 'so_catalogo') continue
+    if (anuncioCatalogoPulado(an)) {
+      pulados++
+      continue
+    }
     const bloqueio = an.bloqueio && BLOQUEIOS_ANUNCIO_INATIVO.has(an.bloqueio)
       ? an.bloqueio
       : BLOQUEIO_POR_STATUS[(an.status ?? '').toLowerCase()]
     if (bloqueio) inativos.push(`Anúncio de catálogo ${an.external_id} ${MOTIVO_ANUNCIO[bloqueio] ?? bloqueio}`)
   }
-  if (!inativos.length && cat?.bloqueio && BLOQUEIOS_ANUNCIO_INATIVO.has(cat.bloqueio)) {
+  if (!inativos.length && !pulados && cat?.bloqueio && BLOQUEIOS_ANUNCIO_INATIVO.has(cat.bloqueio)) {
     inativos.push(`Anúncio de catálogo ${MOTIVO_ANUNCIO[cat.bloqueio] ?? cat.bloqueio}`)
   }
   // "Fora do envio" da conferência: só pausado/em revisão/encerrado é motivo
