@@ -1,0 +1,70 @@
+'use strict';
+// M-354 (03/12/2026): a função ÚNICA que junta os códigos pelo número do produto (o código sem a tag de
+// envio de cada peça; não é a coluna "Número" da lista). Sem tela, sem rede e sem gravar: a lista, o
+// resumo do estoque, o cadastro do produto e a aba Anúncios usam esta e não criam outra.
+//  produtosPorNumero() → {tags, grupos, porCodigo}: uma passada só, guardada até mudarem os produtos (o
+//   state), as categorias ou as tags. `grupos` na ordem da lista; `porCodigo` acha o grupo pelo código em
+//   minúsculas (Map). Grupo = {numero, kit, codigos, tags}: todos os códigos não excluídos e, por tag
+//   ('.sp'), o que aparece nela. Código = {sku, ativo, tag, escrita, misto, fim, produto}.
+//  numeroSaldos(grupo) → {tags, total}: Estoque, Reservado e Disponível de cada tag e do Total, lidos na
+//   hora (o saldo que muda ao vivo e o produto relido pelo cadastro já valem, sem agrupar de novo).
+//  numeroDoCodigo('dg054.ci+a003.ci') → 'dg054+a003': a mesma regra do servidor (erp_local/numero.py);
+//   os mesmos casos nos dois testes (erp_local_tests/numero_casos.json).
+// Mala e eletro sem tag no código contam aqui (se esta tag está em Cadastros › Tag de envio).
+const NUMERO_TAG_PADRAO='.cd';
+// As tags que Cadastros › Tag de envio respondeu, A–Z e em minúsculas; sem resposta, nenhuma (nunca as
+// iniciais do catalogListDefaults).
+function numeroTags(lista=catalogLists?catalogListOf('tags_envio'):[]){return [...new Set(lista.map(t=>String(t).trim().toLowerCase()))].filter(t=>t&&!t.includes('+'));}
+const numeroCategoria=p=>String(catalogCategoryNamesOf().get(p.category?.id)||'').trim();
+// O que o código diz, peça por peça ("+" separa):
+//  numero: sem a tag de cada peça (só sai tag do cadastro: b025.12, z2817.mala e z2827.us ficam inteiros);
+//  tag: a que TODAS as peças têm (`escrita`) ou, sem tag nenhuma, a padrão da mala e do eletro;
+//  misto: tags diferentes, ou só parte das peças com tag — fica sem tag, só no Total;
+//  fim: o fim fora do cadastro (ponto e duas letras, como .us), que também deixa o código só no Total.
+function numeroLer(sku,categoria='',tags=numeroTags()){
+ const pecas=String(sku??'').toLowerCase().split('+').map(t=>{const peca=t.trim(),tag=p2TagOf(peca,tags);return {numero:peca.slice(0,peca.length-tag.length),tag,fim:tag?'':peca.match(/.(\.[a-z]{2})$/)?.[1]||''};});
+ const comum=k=>pecas.every(p=>p[k]===pecas[0][k])?pecas[0][k]:'';
+ const tag=comum('tag'),misto=!tag&&pecas.some(p=>p.tag),padrao=!tag&&!misto&&!pecas.some(p=>p.fim)&&/^(mala|eletro)/i.test(categoria)&&tags.includes(NUMERO_TAG_PADRAO);
+ return {numero:pecas.map(p=>p.numero).join('+'),tag:padrao?NUMERO_TAG_PADRAO:tag,escrita:!!tag,misto,fim:misto?'':comum('fim')};
+}
+const numeroDoCodigo=(sku,tags=numeroTags())=>numeroLer(sku,'',tags).numero;
+// A Tag de envio que o resumo do estoque diz de um código, mesmo se outro código ocupa a tag no número.
+function numeroTagDoProduto(p){const c=numeroLer(p.sku,numeroCategoria(p));return c.tag||c.fim||'—';}
+// Dois códigos na mesma tag: fica o que a traz escrita, depois o ativo, depois o 1º da lista; o outro
+// conta só no Total. O kit nunca entra no grupo do produto simples, mesmo com o mesmo número.
+function numeroAgrupar(produtos,tags=numeroTags(),categoriaDe=numeroCategoria){
+ const grupos=new Map(),porCodigo=new Map(),lugar=new Map(produtos.map((p,i)=>[p,i])),peso=c=>c.escrita*2+c.ativo;
+ for(const p of sortCatalog(produtos)){
+  const status=productStatusOf(p);if(status==='deleted')continue;
+  const {numero,...lido}=numeroLer(p.sku,categoriaDe(p),tags),kit=hasComposition(p),chave=`${kit}|${numero}`,i=lugar.get(p);
+  const c={sku:p.sku,ativo:status==='active',...lido,get produto(){return produtos[i];}};
+  let g=grupos.get(chave);if(!g)grupos.set(chave,g={numero,kit,codigos:[],tags:{}});
+  g.codigos.push(c);porCodigo.set(String(p.sku).trim().toLowerCase(),g);
+  if(c.tag&&(!g.tags[c.tag]||peso(c)>peso(g.tags[c.tag])))g.tags[c.tag]=c;
+ }
+ return {tags,grupos:[...grupos.values()],porCodigo};
+}
+let numeroGuardado=null,numeroGuardadoDe=[];
+function produtosPorNumero(){
+ const de=[state?.products,state?.categories,catalogLists];
+ if(!numeroGuardado||de.some((v,i)=>v!==numeroGuardadoDe[i])){numeroGuardadoDe=de;numeroGuardado=numeroAgrupar(state?.products||[]);}
+ return numeroGuardado;
+}
+// O saldo de um código pelos depósitos do total (os da coluna Estoque, productAvailable); null = "—"
+// (desconhecido ou serviço). Kit: o saldo pronto do servidor (a peça com menos), sem reserva própria.
+function numeroSaldo(p){
+ const disponivel=productAvailable(p),conta=(p.balances||[]).filter(b=>b.in_total!==false);
+ if(p.kind==='kit')return {estoque:disponivel,reservado:disponivel===null?null:0,disponivel};
+ return {estoque:sideSum(conta,'physical'),reservado:sideSum(conta,'reserved'),disponivel};
+}
+// Um saldo desconhecido deixa a soma "—"; o serviço não tem estoque e fica fora dela. `saldoDe`: outro
+// jeito de ler o saldo de um produto (ex.: com o lançamento recente da tela, stockShownAvailable).
+function numeroSaldos(grupo,saldoDe=numeroSaldo){
+ const tags={},soma=[];
+ for(const c of grupo.codigos){
+  const p=c.produto,saldo=saldoDe(p);
+  if(grupo.tags[c.tag]===c)tags[c.tag]=saldo;
+  if(p.kind!=='service')soma.push(saldo);
+ }
+ return {tags,total:{estoque:sideSum(soma,'estoque'),reservado:sideSum(soma,'reservado'),disponivel:sideSum(soma,'disponivel')}};
+}

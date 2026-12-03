@@ -150,7 +150,7 @@ async function setup(overrides={},address='http://127.0.0.1:8765',{before}={}) {
     if(options?.method==='POST')requests.push(JSON.parse(options.body));
     return {ok:true,status:200,json:async()=>options?.method==='POST'?(url.endsWith('/price-preview')?snapshot.price_preview:{replayed:false}):url.includes('/reference/')?{items:[],total:0,offset:0,limit:50}:snapshot};
   };
-  dom.window.eval(fs.readFileSync(path.join(assets,'nivel.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'consulta.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'chrome.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'operations.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'fulfillment.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'catalog.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'integrations.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'contacts.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'returns.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'deposits.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'sellers.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'inventory.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'product-characteristics.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'product-details.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'product-title.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'product-list.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'listings-tab.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'produto-anuncio.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'xlsx.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'product-stock.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'price-lists.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'categories.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'production.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'payment-methods.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'cash-register.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'pos.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'proposals.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'sales-form.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'access.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'inbound.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'tax-guides.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'companies.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'store-sales.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'pedidos2.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'pedidos2-paineis.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'app.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'navigation.js'),'utf8')+'\n;window.__erp=code=>eval(code);');
+  dom.window.eval(fs.readFileSync(path.join(assets,'nivel.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'consulta.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'chrome.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'operations.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'fulfillment.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'product-number.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'catalog.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'integrations.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'contacts.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'returns.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'deposits.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'sellers.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'inventory.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'product-characteristics.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'product-details.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'product-title.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'product-list.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'listings-tab.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'produto-anuncio.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'xlsx.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'product-stock.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'price-lists.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'categories.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'production.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'payment-methods.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'cash-register.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'pos.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'proposals.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'sales-form.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'access.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'inbound.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'tax-guides.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'companies.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'store-sales.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'pedidos2.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'pedidos2-paineis.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'app.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'navigation.js'),'utf8')+'\n;window.__erp=code=>eval(code);');
   await new Promise(r=>setImmediate(r));
   return {dom,requests,document:dom.window.document};
 }
@@ -6779,7 +6779,7 @@ test('M-42/M-254: the stock number opens the product stock on the right, without
  assert.deepEqual([...d.querySelectorAll('.p2-list tbody tr.is-open')].map(tr=>tr.querySelector('[data-product-select]').dataset.productSelect),['dg019.ra']);
  assert.ok(side().querySelector('tr.p2-row-head th .p2-side-actions'),'os botões na linha de 24px');
  assert.deepEqual([...side().querySelectorAll('.p2-side-actions button')].map(b=>[b.textContent,b.disabled,b.classList.contains('is-primary')]),[['Entrada',false,true],['Saída',false,true],['Transferir',false,false]]);
- assert.deepEqual([...side().querySelectorAll('.p2-fact')].map(td=>[td.querySelector('span').textContent,td.querySelector('strong').textContent]),[['Entradas','220'],['Saídas','122'],['Saldo atual','98'],['Reservado','3'],['Disponível','95']]);
+ assert.deepEqual([...side().querySelectorAll('.p2-fact')].map(td=>[td.querySelector('span').textContent,td.querySelector('strong').textContent]),[['Tag de envio','.ra'],['Entradas','220'],['Saídas','122'],['Saldo atual','98'],['Reservado','3'],['Disponível','95']]);
  // As vendas que seguram o Reservado, ao lado dele, cada uma com o V e o número que abre o pedido.
  const held=side().querySelector('.p2-held');
  assert.equal(held.querySelector('.p2-held-label').textContent,'Reservado em');
@@ -6798,7 +6798,7 @@ test('M-42/M-254: the stock number opens the product stock on the right, without
  assert.equal(side().querySelector('select,#stock-depot'),null);
  // O state de cada minuto (e o Atualizar) não fecha o painel nem perde o produto: relê os lançamentos.
  await dom.window.eval('refresh()');await tick();
- assert.deepEqual([...side().querySelectorAll('.p2-fact strong')].map(e=>e.textContent),['220','122','98','3','95']);
+ assert.deepEqual([...side().querySelectorAll('.p2-fact+.p2-fact strong')].map(e=>e.textContent),['220','122','98','3','95']);
  assert.equal(calls.filter(c=>c.path==='/api/erp-local/stock-movements').length,2);
  assert.ok(d.querySelector('[data-stock-side="dg019.ra"]').closest('td').classList.contains('is-open'));
  assert.ok(d.querySelector('[data-stock-side="dg019.ra"]').closest('tr').classList.contains('is-open'));
@@ -6833,7 +6833,7 @@ test('M-130: creating a product with a SKU that only differs in case or spaces s
 // M-129 (28/11/2026): só a aparência do quadro do estoque muda (400px, nome em cima e número embaixo,
 // título e Observação com reticências; CSS em test_produtos2_visual.py, medido no Chrome). O que ele
 // mostra, a ordem das linhas e os botões continuam os de antes.
-test('M-129/M-254: the narrower stock panel keeps its rows — the title with the three buttons and no name, the five facts as name over number, the same moves columns',async()=>{
+test('M-129/M-254: the narrower stock panel keeps its rows — the title with the three buttons and no name, the six facts (M-354: Tag de envio first) as name over value, the same moves columns',async()=>{
  const long='Uranyx A18 Pro Max 16.128 - Burgundy com um nome bem comprido que não cabe em 400px';
  const rows=[{sku:'dg109.sp',name:long,kind:'simple',position:2,components:[],price:'1',balances:[{depot:'geral',physical:'48',reserved:'0',available:'48'}],details:{version:1,status:'active'}},{sku:'dg109.ci',name:'Outro lote',kind:'simple',position:1,components:[],price:'1',balances:[{depot:'geral',physical:'1',reserved:'0',available:'1'}],details:{version:1,status:'active'}}];
  const moves={...p2Moves,entries:'52',exits:'4',bling:{reserved:'0',available:'48'},items:[{created_at:'2026-11-24T14:44:00Z',physical_delta:'-1',reserved_delta:'0',reason:'Uma observação bem longa que não cabe na coluna e corta com reticências',kind:'stock.post',depot:'geral',unit_cost:null}]};
@@ -6847,12 +6847,34 @@ test('M-129/M-254: the narrower stock panel keeps its rows — the title with th
  assert.ok(!side().innerHTML.includes(long),'sem o nome, nem na dica');
  assert.deepEqual([...title.querySelectorAll('.p2-side-actions button')].map(b=>[b.textContent,b.disabled]),[['Entrada',false],['Saída',false],['Transferir',false]]);
  const facts=[...side().querySelectorAll('table.p2-facts td.p2-fact')];
- assert.equal(facts.length,5);assert.equal(facts[0].closest('tr').className,'p2-row');
+ assert.equal(facts.length,6);assert.equal(facts[0].closest('tr').className,'p2-row');
  assert.deepEqual(facts.map(td=>[...td.querySelector('.p2-fact-box').children].map(c=>[c.tagName,c.textContent])),[
-  [['SPAN','Entradas'],['STRONG','52']],[['SPAN','Saídas'],['STRONG','4']],[['SPAN','Saldo atual'],['STRONG','48']],[['SPAN','Reservado'],['STRONG','0']],[['SPAN','Disponível'],['STRONG','48']]],'o nome e, depois, o número');
+  [['SPAN','Tag de envio'],['STRONG','.sp']],[['SPAN','Entradas'],['STRONG','52']],[['SPAN','Saídas'],['STRONG','4']],[['SPAN','Saldo atual'],['STRONG','48']],[['SPAN','Reservado'],['STRONG','0']],[['SPAN','Disponível'],['STRONG','48']]],'o nome e, depois, o número');
  const table=side().querySelector('table.p2-moves');
  assert.deepEqual([...table.querySelectorAll('col')].map(c=>c.className),['p2-col-date','p2-col-qty','p2-col-qty','']);
  assert.deepEqual([...table.querySelectorAll('tbody tr')].map(cellsOf),[['24/11/2026 11:44','—','1',moves.items[0].reason]],'a Observação inteira no texto (a célula corta na tela)');
+});
+
+// M-354 (03/12/2026): o resumo diz, antes de Entradas, de qual Tag de envio ele é (a regra em numero.cjs).
+// Aberto pela função do quadro, sem depender do clique na lista (a lista por número deixa de abrir alguns).
+test('M-354: the stock summary says the Tag de envio before Entradas — the tag of the code, .cd for luggage without tag, the end outside Cadastros itself, "—" without tag or on a mixed kit',async()=>{
+ const p=(sku,category,extra={})=>({sku,name:`Produto ${sku}`,kind:'simple',position:1,components:[],price:'1',balances:[{depot:'geral',physical:'160',reserved:'8',available:'152'}],details:{version:1,status:'active'},category:{id:category},...extra});
+ const k=sku=>p(sku,'c2',{kind:'kit',components:sku.split('+').map(c=>({sku:c,quantity:'1'})),balances:[{depot:'geral',physical:'5',reserved:null,available:'5'}]});
+ const products=[p('dg054.sp','c1'),p('b025.12','c3'),p('b025.12.cd','c3'),p('z2827.us','c1'),p('z2825','c1'),k('dg054.ci+a003.ci'),k('dg054.ci+a003.sp')];
+ const e=await p2Page({products,routes:{
+  '/api/produto-cadastros/listas':{body:{categorias:['Mala'],tags_envio:['.cd','.ci','.sp']}},
+  '/api/erp-local/stock-movements':(_,c)=>({body:{...p2Moves,entries:'382',exits:'222',bling:null,items:[],sku:new URL(c.url,'http://x').searchParams.get('sku')}}),
+ }}),{document:d}=e;await tick(6);
+ const resumo=async sku=>{e.dom.window.__erp(`openSideStock(${JSON.stringify(sku)})`);await tick();return [...d.querySelectorAll('.p2-side table.p2-facts tr.p2-row>td')].map(td=>[...td.querySelectorAll('span,strong')].map(x=>x.textContent).join(' ')||td.textContent);};
+ const frase='A movimentação ocorre nas peças da composição.';
+ assert.deepEqual(await resumo('dg054.sp'),['Tag de envio .sp','Entradas 382','Saídas 222','Saldo atual 160','Reservado 8','Disponível 152']);
+ assert.deepEqual([d.querySelectorAll('.p2-side table.p2-facts col').length,d.querySelector('.p2-side table.p2-facts tr.p2-row-head>th').colSpan],[6,6],'a linha dos botões ocupa as seis');
+ for(const [sku,tag] of [['b025.12','.cd'],['b025.12.cd','.cd'],['z2827.us','.us'],['z2825','—']])assert.equal((await resumo(sku))[0],`Tag de envio ${tag}`,sku);
+ assert.deepEqual(await resumo('dg054.ci+a003.ci'),['Tag de envio .ci',frase]);
+ assert.deepEqual(await resumo('dg054.ci+a003.sp'),['Tag de envio —',frase],'kit misto');
+ assert.equal(d.querySelector('.p2-side table.p2-facts td.p2-note').colSpan,5);
+ // Nenhuma leitura a mais: só os lançamentos de cada código aberto (o kit não tem).
+ assert.deepEqual(e.called('/api/erp-local/stock-movements').length,5);assert.equal(e.requests.length,0);
 });
 
 test('M-42/M-43/M-44/M-254: kit shows its parts with the three buttons off, and a product without another lot cannot transfer',async()=>{
@@ -6861,6 +6883,7 @@ test('M-42/M-43/M-44/M-254: kit shows its parts with the three buttons off, and 
  const side=d.querySelector('.p2-split > .p2-side');
  assert.equal(calls.filter(c=>c.path==='/api/erp-local/stock-movements').length,0,'kit não tem lançamento próprio');
  assert.match(side.textContent,/A movimentação ocorre nas peças da composição/);
+ assert.deepEqual(cellsOf(side.querySelector('table.p2-facts tr.p2-row')),['Tag de envio.ra','A movimentação ocorre nas peças da composição.'],'M-354: a tag do kit ao lado da frase');
  assert.deepEqual([...side.querySelectorAll('table.p2-parts tbody tr')].map(cellsOf),[['dg019.ra','1','Abrir componente'],['a001.sp','1','Abrir componente']]);
  const [include,exit,transfer]=side.querySelectorAll('.p2-side-actions button');
  assert.deepEqual([include,exit,transfer].map(b=>[b.textContent,b.disabled]),[['Entrada',true],['Saída',true],['Transferir',true]]);
@@ -7147,7 +7170,7 @@ test('M-233: the stock panel shows the transfer observation in place of "Ajuste 
  assert.equal(obs[4].querySelector('[data-open-order]').dataset.openOrder,'310500');assert.equal(obs[4].querySelector('.v-badge').textContent,'V');
  assert.doesNotMatch(d.querySelector('.p2-side').textContent,/T1[234]|Bling/,'sem o número da transferência');
  // Os cinco números não mudam.
- assert.deepEqual([...d.querySelectorAll('.p2-side .p2-fact strong')].map(e=>e.textContent),['0','0','200','0','200']);
+ assert.deepEqual([...d.querySelectorAll('.p2-side .p2-fact+.p2-fact strong')].map(e=>e.textContent),['0','0','200','0','200']);
  // Do outro lado, a entrada com a mesma observação.
  d.querySelector('[data-stock-side="a001.sp"]').click();await tick();
  assert.deepEqual(rows().map(cellsOf),[['02/12/2026 11:09','10','—','cd --> sp']]);
@@ -7697,7 +7720,7 @@ test('M-254: manual entries become lines — "quem · observacao" as text in Ent
  const rows=()=>[...d.querySelectorAll('.p2-side table.p2-moves tbody tr')];
  d.querySelector('[data-stock-side="z2825"]').click();await tick();
  // O exemplo do pedido (foto): Entrada 10 e Saída 2 por harry potter = 11, 2, 9, 0, 9.
- assert.deepEqual([...d.querySelectorAll('.p2-side .p2-fact strong')].map(e=>e.textContent),['11','2','9','0','9']);
+ assert.deepEqual([...d.querySelectorAll('.p2-side .p2-fact+.p2-fact strong')].map(e=>e.textContent),['11','2','9','0','9']);
  assert.deepEqual(rows().map(cellsOf),[
   ['02/12/2026 12:10','—','2','harry potter · avaria'],
   ['02/12/2026 12:02','10','—','harry potter · compra'],
@@ -7784,7 +7807,7 @@ const m255Side=d=>d.querySelector('.p2-split > .p2-side');
 const m255OpenCells=d=>[...d.querySelectorAll('.p2-stock-cell.is-open [data-stock-side]')].map(b=>b.dataset.stockSide);
 // A caixinha "Tabela de estoque" (abre o Layout se estiver fechado).
 const m255Box=d=>{if(!d.querySelector('[data-bar-menu-box=layout]'))d.querySelector('[data-bar-menu=layout]').click();return d.querySelector('[data-bar-menu-box=layout] [data-layout-tabela-estoque]');};
-const m255Facts=d=>[...m255Side(d).querySelectorAll('.p2-fact strong')].map(e=>e.textContent);
+const m255Facts=d=>[...m255Side(d).querySelectorAll('.p2-fact+.p2-fact strong')].map(e=>e.textContent);
 // O exemplo do pedido: z2825 com 1 e z2826 com 0.
 const m255Rows=()=>[...JSON.parse(JSON.stringify(p2Rows)),
  {sku:'z2825',name:'Mala avulsa 2825',kind:'simple',position:21,components:[],price:'1',balances:[{depot:'geral',physical:'1',reserved:'0',available:'1'}],details:{version:0,status:'active'},category:{id:'c3'}},
@@ -8107,7 +8130,7 @@ async function m300Page({routes={},beforeLoad,consulta,marca=true,stock={'mala.s
   read:()=>ctx.run('loadSideStock(true)'),
   tickAt:async ms=>{clock.t+=ms;await ctx.run('stockTick()');await new Promise(r=>setTimeout(r,2));await tick(20);},
   cell:sku=>d.querySelector(`.product-list .p2-split-list [data-stock-side="${sku}"]`)?.textContent,
-  facts:()=>[...d.querySelectorAll('.p2-side .p2-fact strong')].map(e=>e.textContent),
+  facts:()=>[...d.querySelectorAll('.p2-side .p2-fact+.p2-fact strong')].map(e=>e.textContent),
   lines:()=>[...d.querySelectorAll('.p2-side table.p2-moves tbody tr')].map(tr=>[...cellsOf(tr),tr.hasAttribute('data-provisorio')]),
   notice:()=>d.getElementById('notice').textContent,
   saved:()=>JSON.parse(dom.window.sessionStorage.getItem('erp.produtos2.provisorios')||'{"entries":{},"groups":{}}'),
@@ -9758,7 +9781,7 @@ test('M-28: Produtos 2 (embed) marks the screen from the first paint; Pedidos 2 
   // Antes do primeiro desenho (sem o state ainda), para a faixa não piscar.
   const dom=new JSDOM(fs.readFileSync(path.join(assets,'index.html'),'utf8'),{url:'http://127.0.0.1:8765/erp?embed=1#products',runScripts:'outside-only'});activeDOMs.add(dom);
   dom.window.fetch=()=>new Promise(()=>{});
-  dom.window.eval(['nivel.js','consulta.js','chrome.js','operations.js','fulfillment.js','catalog.js','integrations.js','contacts.js','returns.js','deposits.js','sellers.js','inventory.js','product-characteristics.js','product-details.js','product-title.js','product-list.js','listings-tab.js','produto-anuncio.js','xlsx.js','product-stock.js','price-lists.js','categories.js','production.js','payment-methods.js','cash-register.js','pos.js','proposals.js','sales-form.js','access.js','inbound.js','tax-guides.js','companies.js','store-sales.js','pedidos2.js','pedidos2-paineis.js','app.js','navigation.js'].filter(f=>fs.existsSync(path.join(assets,f))).map(f=>fs.readFileSync(path.join(assets,f),'utf8')).join('\n'));
+  dom.window.eval(['nivel.js','consulta.js','chrome.js','operations.js','fulfillment.js','product-number.js','catalog.js','integrations.js','contacts.js','returns.js','deposits.js','sellers.js','inventory.js','product-characteristics.js','product-details.js','product-title.js','product-list.js','listings-tab.js','produto-anuncio.js','xlsx.js','product-stock.js','price-lists.js','categories.js','production.js','payment-methods.js','cash-register.js','pos.js','proposals.js','sales-form.js','access.js','inbound.js','tax-guides.js','companies.js','store-sales.js','pedidos2.js','pedidos2-paineis.js','app.js','navigation.js'].filter(f=>fs.existsSync(path.join(assets,f))).map(f=>fs.readFileSync(path.join(assets,f),'utf8')).join('\n'));
   assert.equal(dom.window.document.body.dataset.screen,'products');
   const {document:d}=await setup({consulta},'http://127.0.0.1:8765/erp?embed=1#products');
   assert.equal(d.body.dataset.screen,'products');assert.ok(d.body.classList.contains('embedded'));

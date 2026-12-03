@@ -189,7 +189,9 @@ def test_arquivos_novos_carregam_antes_do_app():
         html.index(f'/assets/{nome}"')
         # product-title.js (título limpo, 30/11/2026): a regra pura, antes da lista que a usa.
         # M-256: a aba Movimentação (product-movement.js) usa o orderLink do product-stock.js.
-        for nome in ("product-title.js", "product-list.js", "xlsx.js", "product-stock.js", "product-movement.js", "app.js")
+        # M-354: product-number.js (a função única por número) antes de todos que a usam.
+        for nome in ("product-number.js", "catalog.js", "product-details.js", "product-title.js", "product-list.js",
+                     "listings-tab.js", "xlsx.js", "product-stock.js", "product-movement.js", "app.js")
     ]
     assert ordem == sorted(ordem)
 
@@ -828,7 +830,12 @@ def test_m129_estoque_com_400px_e_as_mesmas_alturas():
     )
     assert "@media(max-width:900px){.p2-split{grid-template-columns:minmax(0,1fr);row-gap:16px}" in css
     assert _regra(css, ".p2-grid.p2-facts") == "table-layout:fixed"
-    assert _regra(css, f"{GRADE}>tbody>tr>td.p2-fact") == "height:34px;padding:3px 6px"
+    # M-354 (03/12/2026): seis quadros (Tag de envio antes de Entradas), com 2px de recuo lateral e as
+    # larguras do pedido: 20, 15, 12, 18, 17,5 e 17,5%.
+    assert _regra(css, f"{GRADE}>tbody>tr>td.p2-fact") == "height:34px;padding:3px 2px"
+    assert ".p2-facts col:nth-child(5),.p2-facts col:nth-child(6){width:17.5%}" in css
+    larguras = [_regra(css, f".p2-facts col:nth-child({n})") for n in (1, 2, 3, 4)]
+    assert larguras == ["width:20%", "width:15%", "width:12%", "width:18%"]
     caixa = _regra(css, ".p2-fact-box")
     assert "display:flex;flex-direction:column;" in caixa and "text-align:left" in caixa
     assert _regra(css, ".p2-fact-box>span,.p2-fact-box>strong") == (

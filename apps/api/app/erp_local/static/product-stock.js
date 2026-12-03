@@ -219,20 +219,23 @@ function sideStockPanel(shown){
  // M-255: desligada a Tabela de estoque, sem produto não há quadro (nem o espaço dele).
  if(!product)return p2SideTableOn()?'<aside class="p2-side" aria-label="Estoque do produto"><div class="p2-frame p2-side-empty">Clique no estoque de um produto para ver os lançamentos</div></aside>':'';
  const code=sideStockFromKit||!(shown||[]).includes(product.sku)?`<span class="p2-side-code" title="${esc(product.sku)}">${esc(product.sku)}</span>`:'';
- const title=`<tr class="p2-row-head"><th colspan="5"><div class="p2-side-title">${code}${sideStockButtons(product)}</div></th></tr>`;
+ const title=`<tr class="p2-row-head"><th colspan="6"><div class="p2-side-title">${code}${sideStockButtons(product)}</div></th></tr>`;
+ // M-354: a 1ª célula diz de qual Tag de envio é o resumo (product-number.js), no kit também.
+ const fact=(k,v)=>`<td class="p2-fact"><div class="p2-fact-box"><span title="${k}">${k}</span><strong>${v}</strong></div></td>`;
+ const cols=`<colgroup>${'<col>'.repeat(6)}</colgroup>`,tag=fact('Tag de envio',esc(numeroTagDoProduto(product)));
  if(product.kind==='kit'){
   const parts=(product.components||[]).map(c=>`<tr><td><button type="button" class="p2-link" data-stock-side="${esc(c.sku)}">${esc(c.sku)}</button></td><td class="p2-num">${qty(c.quantity)}</td><td class="p2-num"><button type="button" class="p2-link" data-stock-side="${esc(c.sku)}">Abrir componente</button></td></tr>`).join('');
-  return `<aside class="p2-side" aria-label="Estoque do produto"><div class="p2-frame"><table class="p2-grid p2-facts"><tbody>${title}<tr class="p2-row"><td colspan="5" class="p2-note">A movimentação ocorre nas peças da composição.</td></tr></tbody></table><table class="p2-grid p2-moves p2-parts"><colgroup><col><col class="p2-col-qty"><col class="p2-col-open"></colgroup><thead><tr><th>Componente</th><th class="p2-num">Por kit</th><th class="p2-num"></th></tr></thead><tbody>${parts||empty(3,'Kit sem componentes.')}</tbody></table></div></aside>`;
+  return `<aside class="p2-side" aria-label="Estoque do produto"><div class="p2-frame"><table class="p2-grid p2-facts">${cols}<tbody>${title}<tr class="p2-row">${tag}<td colspan="5" class="p2-note">A movimentação ocorre nas peças da composição.</td></tr></tbody></table><table class="p2-grid p2-moves p2-parts"><colgroup><col><col class="p2-col-qty"><col class="p2-col-open"></colgroup><thead><tr><th>Componente</th><th class="p2-num">Por kit</th><th class="p2-num"></th></tr></thead><tbody>${parts||empty(3,'Kit sem componentes.')}</tbody></table></div></aside>`;
  }
  // M-300: com lançamento provisório, os lançamentos do 1º clique e, no topo, a linha de cada lançamento ok.
  const g=provGroup(product.sku),t=sideTotals(product),h=g?provHist(g,product.sku):sideStockHistory?.sku===product.sku?sideStockHistory:null;
  // O número nunca é cortado: se o quadro ficar estreito, quem encurta (com reticências) é o rótulo.
- const facts=[['Entradas',t.entries],['Saídas',t.exits],['Saldo atual',t.physical],['Reservado',t.reserved],['Disponível',t.available]].map(([k,v])=>`<td class="p2-fact"><div class="p2-fact-box"><span title="${k}">${k}</span><strong>${h||!['Entradas','Saídas'].includes(k)?qty(v):'…'}</strong></div></td>`).join('');
- const held=h?.reserving?.length?`<tr class="p2-held-row"><td colspan="5" class="p2-held"><div class="held-list"><span class="p2-held-label">Reservado em</span>${heldOrders(h.reserving)}</div></td></tr>`:'';
+ const facts=[['Entradas',t.entries],['Saídas',t.exits],['Saldo atual',t.physical],['Reservado',t.reserved],['Disponível',t.available]].map(([k,v])=>fact(k,h||!['Entradas','Saídas'].includes(k)?qty(v):'…')).join('');
+ const held=h?.reserving?.length?`<tr class="p2-held-row"><td colspan="6" class="p2-held"><div class="held-list"><span class="p2-held-label">Reservado em</span>${heldOrders(h.reserving)}</div></td></tr>`:'';
  // A Observação numa linha só: o texto inteiro fica na dica (a venda tem a dela, no botão).
  const lines=[...(g?provLines(product.sku):[]),...(h?stockLines(h.items):[])];
  const moves=lines.map(m=>{const delta=Number(m.physical_delta),note=m.order?'':m.transfer||m.manual||sideReason(m.reason);return `<tr${m.provisorio?' data-provisorio':''}><td>${esc(when(m.created_at).replace(',',''))}</td><td class="p2-num">${delta>0?qty(delta):'—'}</td><td class="p2-num">${delta<0?qty(-delta):'—'}</td><td class="p2-obs"${note?` title="${esc(note)}"`:''}>${m.order?orderLink(m.order):esc(note)}</td></tr>`;}).join('')||empty(4,h?'Nenhum lançamento para este produto.':'Carregando os lançamentos…');
- return `<aside class="p2-side" aria-label="Estoque do produto"><div class="p2-frame"><table class="p2-grid p2-facts"><tbody>${title}<tr class="p2-row">${facts}</tr>${held}</tbody></table><table class="p2-grid p2-moves"><colgroup><col class="p2-col-date"><col class="p2-col-qty"><col class="p2-col-qty"><col></colgroup><thead><tr><th>Data</th><th class="p2-num">Entrada</th><th class="p2-num">Saída</th><th>Observação</th></tr></thead><tbody>${moves}</tbody></table></div></aside>`;
+ return `<aside class="p2-side" aria-label="Estoque do produto"><div class="p2-frame"><table class="p2-grid p2-facts">${cols}<tbody>${title}<tr class="p2-row">${tag}${facts}</tr>${held}</tbody></table><table class="p2-grid p2-moves"><colgroup><col class="p2-col-date"><col class="p2-col-qty"><col class="p2-col-qty"><col></colgroup><thead><tr><th>Data</th><th class="p2-num">Entrada</th><th class="p2-num">Saída</th><th>Observação</th></tr></thead><tbody>${moves}</tbody></table></div></aside>`;
 }
 
 // Gravações no DaVinci (e o preço em massa no ERP): a Idempotency-Key vale para UM envio. Ela só é
