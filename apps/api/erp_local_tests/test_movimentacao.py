@@ -507,3 +507,107 @@ def test_m253_link_helper_reused_by_the_transfers_keeps_them_as_before(erp):
     with erp.connection() as db:
         assert {r[0] for r in db.execute("SELECT who FROM movement_orders")} == {None}
     assert link  # helpers imported from the M-232/M-245 tests
+
+
+# M-380 (03/12/2026): the orders of every product's exits in the period, in one read.
+def test_m380_the_orders_shipped_by_product_once_each_with_the_day_of_the_posting(tmp_path):
+    app = create_app(tmp_path / "erp.sqlite3")
+    erp = app.state.erp
+    erp.command("seed", "demo.seed", {})
+    for sku in ("a001.cd", "a001.sp"):
+        erp.command(f"criar-{sku}", "product.create", {"sku": sku, "name": f"Fone {sku}"})
+    client = TestClient(app, base_url="http://localhost")
+    day, after = "2026-12-01", "2026-12-02"
+
+    def orders(de=day, ate=day):
+        data = client.get("/api/erp-local/movimentacao/pedidos", params={"de": de, "ate": ate})
+        assert data.status_code == 200
+        assert (data.json()["de"], data.json()["ate"]) == (de, ate)
+        return {
+            p["sku"]: [(o["numero"], o["dias"]) for o in p["pedidos"]]
+            for p in data.json()["produtos"]
+        }
+
+    first = move(erp, "a001.cd", -2, 0, at_brasilia(day, 9))
+    assert orders() == {}  # before the links table
+    bling_mirror.transfers(erp, lambda _sql: [])  # creates the links table
+    again = move(erp, "a001.cd", -1, 0, at_brasilia(day, 11))
+    late = move(erp, "a001.cd", -1, 0, at_brasilia(day, 23, 30))  # 02:30 UTC of the next day
+    next_day = move(erp, "a001.cd", -1, 0, at_brasilia(after, 0, 5))
+    other = move(erp, "a001.sp", -1, 0, at_brasilia(day, 10))
+    entry = move(erp, "a001.sp", 5, 0, at_brasilia(day, 12))
+    reservation = move(erp, "a001.sp", 0, 1, at_brasilia(day, 12))
+    move(erp, "a001.sp", -3, 0, at_brasilia(day, 13))  # "Ajuste automático": no order
+    with erp.connection() as db:
+        for movement, number, source in (
+            (first, "330100", "envio"),
+            (first, "S7", "saida"),  # by hand and transfers are left out
+            (first, "T12", "transferencia"),
+            (again, "330100", "envio"),  # the same order in two postings: once
+            (late, "330200", "envio"),
+            (next_day, "330200", "envio"),  # one order, two days
+            (next_day, "330300", "envio"),
+            (other, "330100", "envio"),  # an order with two products is in both
+            (entry, "330400", "envio"),
+            (reservation, "330500", "envio"),
+            (other, "", "envio"),
+        ):
+            # shipped_at (23:58 of the day) never counts: the day is the posting's.
+            db.execute(
+                "INSERT INTO movement_orders VALUES (?,?,'1',?,?,NULL,NULL)",
+                (movement, number, source, "2026-12-02T02:58:00+00:00"),
+            )
+        db.commit()
+    assert orders() == {
+        "a001.cd": [("330100", [day]), ("330200", [day])],
+        "a001.sp": [("330100", [day])],
+    }
+    assert orders(after, after) == {"a001.cd": [("330200", [after]), ("330300", [after])]}
+    assert orders(day, after)["a001.cd"] == [
+        ("330100", [day]),
+        ("330200", [day, after]),
+        ("330300", [after]),
+    ]
+    # The same orders the detail of the product shows as sales.
+    detail = client.get(
+        "/api/erp-local/movimentacao/lancamentos", params={"sku": "a001.cd", "de": day, "ate": day}
+    ).json()
+    assert "330100" in json.dumps(detail)
+    for de, ate in (("", ""), (after, day), ("2026-13-01", day)):
+        bad = client.get("/api/erp-local/movimentacao/pedidos", params={"de": de, "ate": ate})
+        assert bad.status_code == 422
+
+
+def test_m380_a_kit_sold_is_in_each_of_its_parts_and_the_links_are_read_once(erp, monkeypatch):
+    from contextlib import contextmanager
+
+    for sku in ("a001.cd", "a001.sp"):
+        erp.command(f"criar-{sku}", "product.create", {"sku": sku, "name": f"Fone {sku}"})
+    bling_mirror.transfers(erp, lambda _sql: [])
+    day = "2026-12-01"
+    parts = [move(erp, sku, -1, 0, at_brasilia(day, 9)) for sku in ("a001.cd", "a001.sp")]
+    with erp.connection() as db:
+        for movement in parts:
+            db.execute(
+                "INSERT INTO movement_orders VALUES (?,'330900','1','envio',NULL,NULL,NULL)",
+                (movement,),
+            )
+        db.commit()
+    statements = []
+    original = erp.connection
+
+    @contextmanager
+    def traced():
+        with original() as db:
+            db.set_trace_callback(statements.append)
+            yield db
+
+    monkeypatch.setattr(erp, "connection", traced)
+    with erp.connection() as db:
+        report = movement_report.shipped_orders(db, day, day)
+    assert report["produtos"] == [
+        {"sku": sku, "pedidos": [{"numero": "330900", "dias": [day]}]}
+        for sku in ("a001.cd", "a001.sp")
+    ]
+    reads = [s for s in statements if s.lstrip().upper().startswith("SELECT")]
+    assert sum("FROM movement_orders" in s for s in reads) == 1 and len(reads) == 2
