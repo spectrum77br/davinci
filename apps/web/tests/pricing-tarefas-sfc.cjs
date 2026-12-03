@@ -57,6 +57,8 @@ const NOMES = [
   'alternarPlataforma', 'marcarPlataformas', 'alternarConta', 'marcarContas', 'escolherVezes', 'alternarFimDeSemana',
   'escolherCobranca', 'cobrancaMarcada', 'editandoTarefa', 'valorTarefa', 'guardarCampoTarefa', 'abrirTarefa',
   'cancelarTarefa', 'gravarTarefa', 'excluir', 'linhasExcel', 'exportarExcel', 'podeEditar',
+  // M-347
+  'pedacosPlataformas', 'itensDaTarefa', 'partesDaTarefa', 'textoParaEditar', 'crescer', 'enterNaTarefa', 'enterNaNova',
 ]
 
 function armazenamento(inicial = {}) {
@@ -229,16 +231,30 @@ function linhaHtml(html, id) {
   const fim = html.indexOf('data-linha-tarefa=', ini + 10)
   return html.slice(html.lastIndexOf('<tr', ini), fim > 0 ? html.lastIndexOf('<tr', fim) : html.indexOf('</tbody>'))
 }
-// As células de uma linha, só o texto do botão/div (sem os menus).
+// As células de uma linha, só o texto do botão/div (sem os menus). M-347: Plataforma e
+// Conta têm pedaços (<span>) dentro do botão/div; a Tarefa, uma linha por parte.
 function textosDasCelulas(html, id) {
   const l = linhaHtml(html, id)
   const out = []
   for (const m of l.matchAll(/<td[^>]*data-coluna="(\w+)"[^>]*>([\s\S]*?)<\/td>/g)) {
     const corpo = m[2]
-    const cel = /data-celula="\w+"[^>]*>([^<]*)</.exec(corpo) || /<div class="truncate"[^>]*>([^<]*)</.exec(corpo)
-    out.push([m[1], cel ? desescapa(cel[1]).trim() : semTags(corpo)])
+    const cel = /data-celula="\w+"[^>]*>([\s\S]*?)<\/button>/.exec(corpo)
+      || /data-leitura="\w+"[^>]*>([\s\S]*?)<\/div>/.exec(corpo)
+      || /<div class="truncate"[^>]*>([^<]*)</.exec(corpo)
+    out.push([m[1], desescapa(semTags(cel ? cel[1] : corpo))])
   }
   return out
+}
+// O <td> de uma coluna da linha `id`, sem os comentários do SSR.
+function celulaHtml(html, id, coluna) {
+  const m = new RegExp(`<td[^>]*data-coluna="${coluna}"[^>]*>([\\s\\S]*?)<\\/td>`).exec(linhaHtml(html, id))
+  assert.ok(m, `${coluna} da linha ${id}`)
+  return m[0].replace(/<!--[\s\S]*?-->/g, '')
+}
+// As partes da Tarefa na tela: [tipo, classe, texto].
+function partesNaTela(html, id) {
+  return [...celulaHtml(html, id, 'tarefa').matchAll(/<div(?: class="([^"]*)")? data-parte-tarefa="(\w+)">([\s\S]*?)<\/div>/g)]
+    .map((m) => [m[2], m[1] || '', desescapa(semTags(m[3]))])
 }
 
 async function run() {
@@ -318,22 +334,29 @@ async function run() {
       assert.doesNotMatch(cls, /border/, `${c}: sem linha vertical`)
     }
     const classe = Object.fromEntries(ths.map(([c, , cls]) => [c, cls]))
-    assert.match(classe.plataforma, /text-left .*w-\[110px\] min-w-\[110px\] max-w-\[110px\]/)
-    assert.match(classe.conta, /text-center .*w-\[200px\] min-w-\[200px\] max-w-\[200px\]/)
+    // M-347: Plataforma 150, Conta 130, Frequência 215, Cobrança 200; Tarefa o resto, nunca menos de 240px.
+    assert.match(classe.plataforma, /text-left .*w-\[150px\] min-w-\[150px\] max-w-\[150px\]/)
+    assert.match(classe.conta, /text-center .*w-\[130px\] min-w-\[130px\] max-w-\[130px\]/)
     assert.match(classe.tarefa, /text-left/)
-    assert.doesNotMatch(classe.tarefa, /w-\[/, 'Tarefa ocupa o resto')
-    assert.match(classe.frequencia, /text-center .*w-\[190px\] min-w-\[190px\] max-w-\[190px\]/)
-    assert.match(classe.cobranca, /text-center .*w-\[190px\] min-w-\[190px\] max-w-\[190px\]/)
+    assert.doesNotMatch(classe.tarefa, /(^| )(max-)?w-\[/, 'Tarefa ocupa o resto')
+    assert.match(classe.tarefa, /(^| )min-w-\[240px\]( |$)/, 'nunca menos de 240px')
+    assert.match(classe.frequencia, /text-center .*w-\[215px\] min-w-\[215px\] max-w-\[215px\]/)
+    assert.match(classe.cobranca, /text-center .*w-\[200px\] min-w-\[200px\] max-w-\[200px\]/)
+    assert.match(classe.lixeira, /(^| )w-16( |$)/, 'lixeira igual')
+    // Tela estreita: a tabela rola de lado, por dentro da moldura.
+    assert.match(html, /<div class="border rounded overflow-auto max-h-\[calc\(100vh-320px\)\]">\s*<table class="tabela-padrao w-full/)
 
     // Linhas: 34px só com o traço de cima; 12px; sem linha vertical nem de grupo; sem seta na célula.
     const tbody = html.slice(html.indexOf('<tbody'), html.indexOf('</tbody>'))
     const trs = [...tbody.matchAll(/<tr class="([^"]*)"/g)].map((m) => m[1])
     assert.equal(trs.length, 3, 'uma linha por tarefa, sem linha de grupo')
-    for (const c of trs) assert.match(c, /^h-\[34px\] border-t\b/)
+    // M-347: 34px no mínimo (a altura da <tr> cresce com o texto) e tudo no meio, na vertical.
+    for (const c of trs) assert.match(c, /^h-\[34px\] border-t align-middle\b/)
     for (const c of trs) assert.doesNotMatch(c, /hover:/, 'M-237: a linha com o mouse vem da .tabela-padrao')
     assert.doesNotMatch(tbody, /border-[lrxy]\b|border-[lr]-|divide-x/, 'sem linha vertical')
     assert.doesNotMatch(tbody.replace(/data-menu-celula[\s\S]*?<\/td>/g, ''), /data-icone="ChevronDown"/, 'sem seta na célula')
-    for (const m of tbody.matchAll(/<td class="([^"]*)"[^>]*data-coluna=/g)) assert.match(m[1], /px-2 py-1 text-xs/, '12px')
+    // 12px; a Tarefa com 8px em cima e embaixo e linha de 18px.
+    for (const m of tbody.matchAll(/<td class="([^"]*)"[^>]*data-coluna=/g)) assert.match(m[1], /px-2 py-[12] text-xs/, '12px')
     assert.match(html, /<table class="tabela-padrao w-full text-xs border-collapse"/)
 
     // Células.
@@ -349,11 +372,24 @@ async function run() {
       ['plataforma', 'ML'], ['conta', 'forpaper'], ['tarefa', 'Ajustar estoque'],
       ['frequencia', '6x ao dia · sem fim de semana'], ['cobranca', 'Direto na plataforma'],
     ])
-    // Nomes inteiros ao passar o mouse; Tarefa cortada com "…" numa linha.
+    // Nomes inteiros ao passar o mouse. M-347: a Tarefa inteira (sem "…"), 12px, linha de
+    // 18px, 8px em cima e embaixo, palavra comprida quebra; a Conta em até 3 linhas e "…";
+    // a Plataforma inteira, quebrando só entre os nomes.
     const l1 = linhaHtml(html, 't1')
     assert.match(l1, /title="atlas, kia, nexus, vortan, VR"[^>]*data-celula="contas"/)
-    assert.match(l1, /<div class="truncate" title="Corrigir os anúncios com pendência no DaVinci">/)
-    assert.match(l1, /<td class="w-full max-w-0 px-2 py-1 text-xs text-left/)
+    const tdTarefa = celulaHtml(html, 't1', 'tarefa')
+    assert.match(tdTarefa, /^<td class="w-full min-w-\[240px\] px-2 py-2 text-xs leading-\[18px\] text-left/)
+    assert.doesNotMatch(tdTarefa, /truncate|max-w-0|title=/, 'sem cortar')
+    assert.match(tdTarefa, /<div class="\[overflow-wrap:anywhere\]" data-texto-tarefa>/)
+    assert.deepEqual(partesNaTela(html, 't1'), [['texto', '', 'Corrigir os anúncios com pendência no DaVinci']])
+    assert.match(celulaHtml(html, 't1', 'conta'), /data-celula="contas"><span class="line-clamp-3 \[overflow-wrap:anywhere\]">Todas \(5\)<\/span><\/button>/)
+    for (const c of ['plataforma', 'conta']) assert.doesNotMatch(celulaHtml(html, 't1', c).replace(/data-menu-celula[\s\S]*$/, ''), /truncate/, `${c} sem cortar numa linha`)
+    {
+      const td = celulaHtml(html, 't2', 'plataforma')
+      const botao = /data-celula="plataformas">([\s\S]*?)<\/button>/.exec(td)[1]
+      assert.equal(botao, '<span class="whitespace-nowrap">Amazon,</span> <span class="whitespace-nowrap">Shopee</span>',
+        'cada nome não quebra por dentro; a linha quebra só entre eles')
+    }
     assert.match(linhaHtml(html, 't2'), /title="Amazon · kia, Amazon · vortan, Shopee · kia"[^>]*data-celula="contas"/,
       'com várias plataformas, "Amazon · kia" ao passar o mouse')
     // Todas as plataformas marcadas: "Todas (3)".
@@ -504,7 +540,8 @@ async function run() {
       assert.ok(descriptor.template.content.includes(`@change="${chamada}"`), chamada)
     }
 
-    // Tarefa: Enter ou sair grava; Esc desiste; vazio ou igual não grava.
+    // Tarefa: sair grava; Esc desiste; vazio ou igual não grava (M-347: o Enter e o
+    // Ctrl/Cmd+Enter no bloco "a caixa de várias linhas da Tarefa").
     s.abrirTarefa(linha('t3'))
     assert.equal(s.editandoTarefa.value, 't3')
     assert.equal(s.valorTarefa.value, 'Ajustar estoque')
@@ -570,7 +607,17 @@ async function run() {
     assert.equal(s.linhas.value[0].nova, true, 'linha nova no alto')
     let html = await render(s)
     const nova = linhaHtml(html, 'nova')
-    assert.match(nova, /^<tr class="h-\[34px\] border-t bg-blue-50\/40 dark:bg-blue-900\/10"/, 'azul-claro')
+    assert.match(nova, /^<tr class="h-\[34px\] border-t align-middle bg-blue-50\/40 dark:bg-blue-900\/10"/, 'azul-claro')
+    // M-347: a tarefa nova numa caixa de várias linhas que começa com uma linha.
+    {
+      const caixa = /<textarea [^>]*data-campo="nova-tarefa"[^>]*>/.exec(nova)?.[0]
+      assert.ok(caixa, 'caixa de várias linhas')
+      assert.match(caixa, / id="nova-tarefa"/)
+      assert.match(caixa, / rows="1"/, 'começa com uma linha')
+      assert.match(caixa, / class="block w-full resize-none overflow-hidden rounded border bg-background px-1\.5 py-1 text-xs leading-\[18px\]"/,
+        '12px, borda fina, raio 4px; cresce com o texto')
+      assert.doesNotMatch(nova, /<input [^>]*data-campo="nova-tarefa"/)
+    }
     assert.deepEqual(textosDasCelulas(html, 'nova').map(([c, t]) => [c, t]).filter(([c]) => c !== 'tarefa'), [
       ['plataforma', '— escolha —'], ['conta', '— escolha —'], ['frequencia', '— escolha —'], ['cobranca', '— escolha —'],
     ])
@@ -783,6 +830,10 @@ async function run() {
       ['plataforma', 'Amazon'], ['conta', 'Todas (5)'], ['tarefa', 'Corrigir os anúncios com pendência no DaVinci'],
       ['frequencia', '1x ao dia · sem fim de semana'], ['cobranca', 'Threema · equipe das contas'],
     ])
+    // M-347: a mesma leitura do administrador (Plataforma inteira, Conta em até 3 linhas).
+    assert.match(linhaHtml(html, 't2'), /<div title="Amazon, Shopee" data-leitura="plataformas"><span class="whitespace-nowrap">Amazon,<\/span> <span class="whitespace-nowrap">Shopee<\/span><\/div>/)
+    assert.match(linhaHtml(html, 't1'), /<div class="line-clamp-3 \[overflow-wrap:anywhere\]" title="atlas, kia, nexus, vortan, VR" data-leitura="contas">Todas \(5\)<\/div>/)
+    assert.doesNotMatch(html, /<textarea/, 'sem caixa de editar')
     s.alternarMenu('t1', 'plataformas', true)
     assert.equal(s.menu.value, null)
     s.abrirTarefa(s.linhas.value[0])
@@ -814,6 +865,211 @@ async function run() {
     await settle()
     assert.equal(sem.calls.length, 0, 'sem o id do departamento, não pede nada')
     assert.equal(sem.s.carregando.value, false)
+  }
+
+  // ------------------------------------------------ M-347: separar o texto da tarefa (só para mostrar)
+  const ADS = 'ads 1.ativar de acordo com % estipulado para todos os produtos estipulados 2.excluir de produtos que nao existem 3.verificar…'
+  {
+    const { s } = montar()
+    const P = (texto) => s.partesDaTarefa(texto).map((p) => [p.tipo, p.numero, p.texto])
+    // O exemplo do pedido (03/12, Celular; gravado numa linha só): ads em negrito e 3 itens.
+    assert.deepEqual(P(ADS), [
+      ['nome', '', 'ads'],
+      ['item', '1', 'ativar de acordo com % estipulado para todos os produtos estipulados'],
+      ['item', '2', 'excluir de produtos que nao existem'],
+      ['item', '3', 'verificar…'],
+    ])
+    assert.deepEqual(s.itensDaTarefa(ADS), [
+      'ads', '1. ativar de acordo com % estipulado para todos os produtos estipulados',
+      '2. excluir de produtos que nao existem', '3. verificar…',
+    ], 'um espaço depois do ponto')
+    // Nome e 1 item; o R$3,00 fica.
+    assert.deepEqual(P('cupom 1.fazer cupom de 10%, limitado a R$3,00'),
+      [['nome', '', 'cupom'], ['item', '1', 'fazer cupom de 10%, limitado a R$3,00']])
+    // 2.5% e datas (03.12) ficam no texto: dígito depois do ponto.
+    assert.deepEqual(P('subir o ads em 2.5% nas contas'), [['texto', '', 'subir o ads em 2.5% nas contas']])
+    assert.deepEqual(P('lance 1.subir 2.5% 2.baixar'), [['nome', '', 'lance'], ['item', '1', 'subir 2.5%'], ['item', '2', 'baixar']])
+    assert.deepEqual(P('conferir dia 03.12 1.preço 2.estoque'),
+      [['nome', '', 'conferir dia 03.12'], ['item', '1', 'preço'], ['item', '2', 'estoque']])
+    assert.deepEqual(P('03.12 revisar 1.fotos'), [['nome', '', '03.12 revisar'], ['item', '1', 'fotos']])
+    // Fora de ordem ou repetido fica no texto: "1. 3. 2." → 2 itens.
+    assert.deepEqual(s.itensDaTarefa('1. 3. 2.'), ['1. 3.', '2.'])
+    assert.deepEqual(P('1. 3. 2.'), [['item', '1', '3.'], ['item', '2', '']])
+    assert.deepEqual(P('fazer 1.a 1.b 2.c'), [['nome', '', 'fazer'], ['item', '1', 'a 1.b'], ['item', '2', 'c']])
+    assert.deepEqual(s.itensDaTarefa('x 2.a 1.b 3.c'), ['x 2.a', '1. b 3.c'])
+    assert.deepEqual(P('x 2.a 1.b 3.c'), [['nome', '', 'x 2.a'], ['item', '1', 'b 3.c']])
+    // "2." sem "1.": não separa.
+    assert.deepEqual(P('verificar 2.estoque 3.preço'), [['texto', '', 'verificar 2.estoque 3.preço']])
+    // Número colado em letra não é item ("x1." fica).
+    assert.deepEqual(P('item x1.a 1.b'), [['nome', '', 'item x1.a'], ['item', '1', 'b']])
+    // 10 itens.
+    const DEZ = 'rotina ' + Array.from({ length: 10 }, (_, i) => `${i + 1}.item ${i + 1}`).join(' ')
+    assert.deepEqual(P(DEZ), [['nome', '', 'rotina'], ...Array.from({ length: 10 }, (_, i) => ['item', String(i + 1), `item ${i + 1}`])])
+    // Começa em "1.": sem nome.
+    assert.deepEqual(P('1.a 2.b'), [['item', '1', 'a'], ['item', '2', 'b']])
+    assert.deepEqual(s.itensDaTarefa('1.   ativar'), ['1. ativar'])
+    // Linha sem número no meio: texto normal (sem negrito); só a 1ª é o nome.
+    assert.deepEqual(P('ads\n1. a\nobs geral\n2. b'), [['nome', '', 'ads'], ['item', '1', 'a'], ['texto', '', 'obs geral'], ['item', '2', 'b']])
+    assert.deepEqual(P('1. a\nobs\n2. b'), [['item', '1', 'a'], ['texto', '', 'obs'], ['item', '2', 'b']])
+    // Sem número: texto normal, com as quebras dele, sem negrito.
+    assert.deepEqual(P('a\nb'), [['texto', '', 'a'], ['texto', '', 'b']])
+    assert.deepEqual(P('só texto'), [['texto', '', 'só texto']])
+    // Com quebras (\r\n, \r, \n): sem os espaços das pontas e as linhas vazias; nada se
+    // quebra por dentro.
+    assert.deepEqual(s.itensDaTarefa('  ads  \r\n\r\n1.ativar 2.excluir\r3. ver \n'), ['ads', '1. ativar 2.excluir', '3. ver'])
+    assert.deepEqual(P('  ads  \r\n\r\n1.ativar 2.excluir\r3. ver \n'), [['nome', '', 'ads'], ['item', '1', 'ativar 2.excluir'], ['item', '3', 'ver']])
+    // Vazia: nada (a célula mostra "—").
+    assert.deepEqual(P(''), [])
+    assert.deepEqual(P(' \n \r\n '), [])
+    // O que a caixa abre: numa linha só, já separada; com quebras, como gravado.
+    assert.equal(s.textoParaEditar(ADS), 'ads\n1. ativar de acordo com % estipulado para todos os produtos estipulados\n'
+      + '2. excluir de produtos que nao existem\n3. verificar…')
+    assert.equal(s.textoParaEditar('ads\r\n1.ativar'), 'ads\r\n1.ativar')
+    assert.equal(s.textoParaEditar('Ajustar estoque'), 'Ajustar estoque')
+    // Plataforma inteira: um pedaço por nome (com a vírgula), "Amazon, ML, Shopee, TikTok".
+    assert.deepEqual(s.pedacosPlataformas(['tiktok', 'shopee', 'mercadolivre', 'amazon']), ['Amazon,', 'ML,', 'Shopee,', 'TikTok'])
+    assert.deepEqual(s.pedacosPlataformas([]), ['—'])
+    assert.deepEqual(s.pedacosPlataformas([], '— escolha —'), ['— escolha —'])
+    // A caixa cresce com o texto: altura do conteúdo + a borda.
+    const caixa = { style: {}, scrollHeight: 54, offsetHeight: 28, clientHeight: 26 }
+    s.crescer({ target: caixa })
+    assert.equal(caixa.style.height, '56px')
+  }
+
+  // ------------------------------------------------ M-347: a Tarefa inteira na tela
+  {
+    const lista = [
+      T1(), T2(), T3(),
+      tarefa({ id: 't4', tarefa: ADS }),
+      tarefa({ id: 't6', tarefa: 'a <b>negrito</b>\n1. <i>item</i>' }),
+      tarefa({ id: 't7', tarefa: '' }),
+      tarefa({ id: 't8', tarefa: 'a\nb' }),
+    ]
+    const { s } = await carregado({}, lista)
+    assert.deepEqual(s.pedacosPlataformas(['shopee', 'mercadolivre', 'amazon']), ['Todas (3)'])
+    const html = await render(s)
+    assert.deepEqual(partesNaTela(html, 't4'), [
+      ['nome', 'font-bold', 'ads'],
+      ['item', 'flex', '1. ativar de acordo com % estipulado para todos os produtos estipulados'],
+      ['item', 'flex', '2. excluir de produtos que nao existem'],
+      ['item', 'flex', '3. verificar…'],
+    ])
+    // O número e o texto do item lado a lado: a continuação fica recuada no texto do item.
+    assert.match(celulaHtml(html, 't4', 'tarefa'),
+      /<div class="flex" data-parte-tarefa="item"><span class="shrink-0 whitespace-pre">1\. <\/span><span class="min-w-0">ativar de acordo/)
+    // Sempre como texto, nunca como HTML.
+    const t6 = celulaHtml(html, 't6', 'tarefa')
+    assert.doesNotMatch(t6, /<b>|<i>/)
+    assert.ok(t6.includes('a &lt;b&gt;negrito&lt;/b&gt;'))
+    assert.deepEqual(partesNaTela(html, 't6'), [['nome', 'font-bold', 'a <b>negrito</b>'], ['item', 'flex', '1. <i>item</i>']])
+    // Vazia: "—".
+    assert.equal(textosDasCelulas(html, 't7').find(([c]) => c === 'tarefa')[1], '—')
+    assert.deepEqual(partesNaTela(html, 't7'), [])
+    // Sem número: as quebras dele, sem negrito.
+    assert.deepEqual(partesNaTela(html, 't8'), [['texto', '', 'a'], ['texto', '', 'b']])
+    // Excel e busca: o texto como gravado.
+    assert.ok(s.linhasExcel().some((l) => l[2] === ADS), 'Excel: o texto como gravado')
+    s.busca.value = 'estipulados 2.excluir'
+    assert.deepEqual(s.tarefasVisiveis.value.map((t) => t.id), ['t4'], 'busca no texto como gravado')
+    s.busca.value = ''
+  }
+
+  // ------------------------------------------------ M-347: a caixa de várias linhas da Tarefa
+  {
+    const { s, calls } = await carregado({}, [T1(), T2(), tarefa({ id: 't4', tarefa: ADS }), tarefa({ id: 't5', tarefa: 'ads\r\n1.ativar\r\n' })])
+    const linha = (id) => s.linhas.value.find((l) => l.id === id)
+    const tecla = (v = {}) => {
+      const ev = { ctrlKey: false, metaKey: false, isComposing: false, impedido: false, ...v }
+      ev.preventDefault = () => { ev.impedido = true }
+      return ev
+    }
+    const separado = s.textoParaEditar(ADS)
+    // Uma linha só: abre já separada. Abrir e sair sem mudar: nenhum PATCH.
+    s.abrirTarefa(linha('t4'))
+    assert.equal(s.valorTarefa.value, separado)
+    s.gravarTarefa()
+    await settle()
+    assert.equal(calls.length, 0, 'abrir e sair: sem PATCH')
+    assert.equal(s.editandoTarefa.value, null)
+    assert.equal(s.tarefas.value.find((t) => t.id === 't4').tarefa, ADS, 'o texto gravado não muda')
+    // Com quebras: abre como gravado; os espaços das pontas não contam como mudança.
+    s.abrirTarefa(linha('t5'))
+    assert.equal(s.valorTarefa.value, 'ads\r\n1.ativar\r\n')
+    s.valorTarefa.value = '  ads\r\n1.ativar  '
+    s.gravarTarefa()
+    await settle()
+    assert.equal(calls.length, 0, 'sem mudança da pessoa (sem os espaços das pontas)')
+    // Enter sozinho não grava (quebra a linha); Ctrl+Enter grava: um PATCH só, mesmo com o sair em seguida.
+    s.abrirTarefa(linha('t4'))
+    s.valorTarefa.value += '\n4. conferir'
+    const enter = tecla()
+    s.enterNaTarefa(enter)
+    assert.equal(enter.impedido, false, 'o Enter quebra a linha')
+    s.enterNaTarefa(tecla({ ctrlKey: true, isComposing: true }))
+    assert.equal(s.editandoTarefa.value, 't4', 'continua editando')
+    await settle()
+    assert.equal(calls.length, 0, 'Enter não grava')
+    const ctrl = tecla({ ctrlKey: true })
+    s.enterNaTarefa(ctrl)
+    assert.equal(ctrl.impedido, true)
+    assert.equal(s.editandoTarefa.value, null, 'fecha a caixa')
+    s.gravarTarefa() // o sair que vem em seguida
+    await settle()
+    assert.equal(calls.length, 1, 'um PATCH só')
+    assert.deepEqual(calls[0].opts, { method: 'PATCH', body: { tarefa: `${separado}\n4. conferir` } })
+    calls[0].resolve(tarefa({ id: 't4', tarefa: `${separado}\n4. conferir` }))
+    await settle()
+    assert.equal(s.estaVerde('t4', 'tarefa'), true)
+    calls.length = 0
+    // Cmd+Enter também.
+    s.abrirTarefa(linha('t2'))
+    s.valorTarefa.value = 'Conferir preços\n1. Amazon'
+    s.enterNaTarefa(tecla({ metaKey: true }))
+    s.gravarTarefa()
+    await settle()
+    assert.equal(calls.length, 1)
+    assert.deepEqual(calls[0].opts.body, { tarefa: 'Conferir preços\n1. Amazon' })
+    calls[0].resolve(tarefa({ ...T2(), tarefa: 'Conferir preços\n1. Amazon' }))
+    await settle()
+    calls.length = 0
+    // Esc: nenhum (o sair depois não grava).
+    s.abrirTarefa(linha('t1'))
+    s.valorTarefa.value = 'Outro texto'
+    s.cancelarTarefa()
+    s.gravarTarefa()
+    await settle()
+    assert.equal(calls.length, 0, 'Esc desiste')
+
+    // Tarefa nova: Enter quebra a linha; Ctrl/Cmd+Enter é o ✓ (só com tudo preenchido); Esc desiste.
+    s.abrirNova()
+    const l0 = () => s.linhas.value[0]
+    s.alternarPlataforma(l0(), 'amazon')
+    s.alternarConta(l0(), 'a-kia')
+    s.nova.tarefa = 'revisar\n1. fotos'
+    s.escolherVezes(l0(), 1)
+    s.enterNaNova(tecla({ ctrlKey: true }))
+    assert.equal(calls.length, 0, 'incompleta: não salva')
+    s.escolherCobranca(l0(), 'equipe')
+    const enterNova = tecla()
+    s.enterNaNova(enterNova)
+    assert.equal(enterNova.impedido, false)
+    assert.equal(calls.length, 0, 'Enter quebra a linha na nova também')
+    assert.equal(s.novaAberta.value, true)
+    s.enterNaNova(tecla({ metaKey: true }))
+    assert.equal(calls.length, 1)
+    assert.equal(calls[0].opts.method, 'POST')
+    assert.equal(calls[0].opts.body.tarefa, 'revisar\n1. fotos')
+    calls[0].resolve(tarefa({ id: 't9', contas: [conta('a-kia')], tarefa: 'revisar\n1. fotos' }))
+    await settle()
+    assert.equal(s.novaAberta.value, false)
+    calls.length = 0
+
+    // O template: caixas de várias linhas; Enter sozinho não é impedido; nunca v-html.
+    const tplT = descriptor.template.content
+    assert.match(tplT, /<textarea\s+v-else-if="editandoTarefa === l\.id"\s+:ref="guardarCampoTarefa"\s+v-model="valorTarefa"\s+rows="1"\s+class="block w-full resize-none overflow-hidden rounded border bg-background px-1\.5 py-1 text-xs leading-\[18px\] outline-none"\s+data-campo="tarefa"\s+@input="crescer"\s+@blur="gravarTarefa"\s+@keydown\.enter="enterNaTarefa"\s+@keydown\.escape\.prevent="cancelarTarefa"\s*\/>/)
+    assert.match(tplT, /<textarea\s+v-if="l\.nova"\s+id="nova-tarefa"\s+v-model="nova\.tarefa"\s+rows="1"[\s\S]*?data-campo="nova-tarefa"\s+@input="crescer"\s+@keydown\.enter="enterNaNova"\s+@keydown\.escape\.prevent="fecharNova"\s*\/>/)
+    assert.doesNotMatch(tplT, /@keydown\.enter\.prevent/, 'o Enter sozinho quebra a linha')
+    assert.doesNotMatch(tplT, /v-html/, 'sempre como texto')
   }
 
   console.log('pricing-tarefas-sfc: ok')

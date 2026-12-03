@@ -16,6 +16,9 @@
 // sub-aba Tabela de Preços (M-198/M-217): cabeçalho branco de 24px, 11px/600;
 // linhas de 34px só com o traço de cima; 12px; sem linha vertical nem de
 // grupo; sem seta na célula.
+// M-347 (03/12/2026): a Tarefa inteira (nome em negrito e um item por linha, só na
+// tela; o texto gravado não muda) e editada numa caixa de várias linhas; a Plataforma
+// inteira e a Conta em até 3 linhas; a linha de 34px cresce com o texto.
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { AlertCircle, Check, ChevronDown, Download, Loader2, Plus, Search, Trash2, X } from 'lucide-vue-next'
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
@@ -301,6 +304,97 @@ function tituloPlataformas(lista: string[]): string | undefined {
   return lista.length ? lista.map(rotuloPlataforma).sort(comparar).join(', ') : undefined
 }
 
+// A Plataforma na célula, inteira (M-347): o texto de textoPlataformas em pedaços que não
+// quebram por dentro ("Amazon,", "ML,", "Shopee"); a linha só quebra entre os nomes.
+// "Todas (N)" e o vazio são um pedaço só.
+function pedacosPlataformas(lista: string[], vazio = '—'): string[] {
+  const texto = textoPlataformas(lista, vazio)
+  if (!lista.length || texto.startsWith('Todas (')) return [texto]
+  const nomes = lista.map(rotuloPlataforma).sort(comparar)
+  return nomes.map((n, i) => (i < nomes.length - 1 ? `${n},` : n))
+}
+
+// ------------------------------------------------- texto da tarefa (M-347)
+// Só para mostrar e para abrir a caixa: o texto gravado não muda. A mesma regra de
+// separar da mensagem do Threema (itens_da_tarefa, precos_tarefas_disparo.py, M-346).
+// Quebra de linha: \r\n, \r ou \n.
+const QUEBRA_TAREFA = /\r\n|\r|\n/
+// Um número de item no meio de uma linha só: "1." (sem zero na frente), no início ou
+// depois de espaço, e o ponto não seguido de dígito ("2.5%", "1.000" e "03.12" ficam).
+const NUMERO_DO_ITEM = /(^|\s)([1-9][0-9]*)\.(?![0-9])/g
+// A linha numerada: começa com número e ponto (sem dígito depois do ponto) e os espaços depois.
+const COMECA_COM_NUMERO = /^([0-9]+)\.(?![0-9])\s*/
+
+type ParteDaTarefa = { tipo: 'nome' | 'item' | 'texto'; numero: string; texto: string }
+
+// Uma linha só: quebra antes de cada número de item que é o esperado (1, depois 2, 3…).
+// Os fora de ordem ficam no texto: "x 2.a 1.b 3.c" → ["x 2.a", "1.b 3.c"].
+function separarNumeros(linha: string): string[] {
+  const cortes: number[] = []
+  let esperado = 1
+  for (const m of linha.matchAll(NUMERO_DO_ITEM)) {
+    if (Number(m[2]) === esperado) {
+      cortes.push((m.index ?? 0) + m[1].length)
+      esperado += 1
+    }
+  }
+  const limites = [0, ...cortes, linha.length]
+  const pedacos: string[] = []
+  for (let i = 0; i < limites.length - 1; i++) {
+    const p = linha.slice(limites[i], limites[i + 1]).trim()
+    if (p) pedacos.push(p)
+  }
+  return pedacos
+}
+
+// A linha numerada sai com um espaço só depois do ponto: "1.ativar" → "1. ativar".
+function espacoDepoisDoNumero(linha: string): string {
+  const m = COMECA_COM_NUMERO.exec(linha)
+  if (!m) return linha
+  const resto = linha.slice(m[0].length)
+  return resto ? `${m[1]}. ${resto}` : `${m[1]}.`
+}
+
+// O texto em linhas: sem os espaços das pontas e sem as linhas vazias; com uma linha
+// só, separada nos números ("1.", "2."…). Texto vazio: nenhuma linha.
+function itensDaTarefa(texto: string): string[] {
+  let linhas = (texto || '').split(QUEBRA_TAREFA).map((x) => x.trim()).filter((x) => x)
+  if (linhas.length === 1) linhas = separarNumeros(linhas[0])
+  return linhas.map(espacoDepoisDoNumero)
+}
+
+// Na célula: as linhas numeradas viram item ("1." e o texto recuado). Havendo alguma,
+// a 1ª linha sem número é o nome (negrito); as outras sem número, texto normal. Sem
+// nenhuma numerada: tudo texto normal, sem negrito.
+function partesDaTarefa(texto: string): ParteDaTarefa[] {
+  const itens = itensDaTarefa(texto)
+  const numeros = itens.map((x) => COMECA_COM_NUMERO.exec(x))
+  const algumaNumerada = numeros.some((m) => !!m)
+  return itens.map((x, i): ParteDaTarefa => {
+    const m = numeros[i]
+    if (m) return { tipo: 'item', numero: m[1], texto: x.slice(m[0].length) }
+    if (algumaNumerada && i === 0) return { tipo: 'nome', numero: '', texto: x }
+    return { tipo: 'texto', numero: '', texto: x }
+  })
+}
+
+// O que a caixa de editar abre: com quebras, o texto como gravado; numa linha só, já
+// separado ("1. ativar…" em linhas).
+function textoParaEditar(texto: string): string {
+  return QUEBRA_TAREFA.test(texto || '') ? texto : itensDaTarefa(texto).join('\n')
+}
+
+// A caixa de várias linhas cresce com o texto (altura do conteúdo + a borda).
+function ajustarAltura(el: HTMLTextAreaElement | null | undefined) {
+  if (!el?.style) return
+  el.style.height = 'auto'
+  el.style.height = `${el.scrollHeight + el.offsetHeight - el.clientHeight}px`
+}
+
+function crescer(ev: Event) {
+  ajustarAltura(ev.target as HTMLTextAreaElement | null)
+}
+
 // As contas que o menu Conta oferece: só as das plataformas escolhidas, A–Z
 // (com várias plataformas, "Amazon · atlas").
 function contasDisponiveis(plataformas: string[]): { conta: ContaDaTarefa; rotulo: string }[] {
@@ -382,7 +476,7 @@ function abrirNova() {
   nova.cobranca_usuario_id = null
   novaAberta.value = true
   void nextTick(() => {
-    const el = document.getElementById('nova-tarefa') as HTMLInputElement | null
+    const el = document.getElementById('nova-tarefa') as HTMLTextAreaElement | null
     el?.focus()
   })
 }
@@ -626,21 +720,27 @@ function cobrancaMarcada(l: Linha, tipo: CobrancaTipo, usuario: Usuario | null =
 }
 
 // ------------------------------------------------------------- Tarefa
-// Campo de texto: Enter ou sair grava; Esc desiste.
+// Caixa de várias linhas (M-347): Enter quebra a linha; sair ou Ctrl/Cmd+Enter grava
+// (um PATCH só: quem grava fecha a caixa, e o sair que vem depois não acha o que gravar);
+// Esc desiste (o sair depois também não grava).
 const editandoTarefa = ref<string | null>(null)
 const valorTarefa = ref('')
-let campoTarefa: HTMLInputElement | null = null
+// O que a caixa abriu: sem mudança da pessoa, não grava.
+let valorAberto = ''
+let campoTarefa: HTMLTextAreaElement | null = null
 
 function guardarCampoTarefa(el: any) {
-  if (el) campoTarefa = el as HTMLInputElement
+  if (el) campoTarefa = el as HTMLTextAreaElement
 }
 
 function abrirTarefa(l: Linha) {
   if (!podeEditar.value || l.nova || editandoTarefa.value === l.id) return
   if (editandoTarefa.value) gravarTarefa()
   editandoTarefa.value = l.id
-  valorTarefa.value = l.tarefa
+  valorAberto = textoParaEditar(l.tarefa)
+  valorTarefa.value = valorAberto
   void nextTick(() => {
+    ajustarAltura(campoTarefa)
     campoTarefa?.focus()
     campoTarefa?.select()
   })
@@ -649,6 +749,7 @@ function abrirTarefa(l: Linha) {
 function cancelarTarefa() {
   editandoTarefa.value = null
   valorTarefa.value = ''
+  valorAberto = ''
 }
 
 // Síncrono: pega o valor e fecha o campo no mesmo instante (o PATCH vai depois).
@@ -656,12 +757,28 @@ function gravarTarefa() {
   const id = editandoTarefa.value
   if (!id) return
   const texto = valorTarefa.value.trim()
+  const aberto = valorAberto.trim()
   editandoTarefa.value = null
   valorTarefa.value = ''
+  valorAberto = ''
   const t = tarefaPorId(id)
-  if (!t || !texto || texto === t.tarefa) return
+  if (!t || !texto || texto === aberto || texto === t.tarefa) return
   t.tarefa = texto
   void gravar(id, 'tarefa', { tarefa: texto })
+}
+
+// Ctrl/Cmd+Enter grava; o Enter sozinho só quebra a linha.
+function enterNaTarefa(ev: KeyboardEvent) {
+  if (ev.isComposing || !(ev.ctrlKey || ev.metaKey)) return
+  ev.preventDefault()
+  gravarTarefa()
+}
+
+// Na tarefa nova, Ctrl/Cmd+Enter faz o que o Enter fazia: o ✓ (salva só com tudo preenchido).
+function enterNaNova(ev: KeyboardEvent) {
+  if (ev.isComposing || !(ev.ctrlKey || ev.metaKey)) return
+  ev.preventDefault()
+  void salvarNova()
 }
 
 // ------------------------------------------------------------- lixeira
@@ -913,20 +1030,23 @@ onMounted(() => {
 
     <!-- Visual da sub-aba Tabela de Preços: moldura fina (rounded), cabeçalho
          de 24px, linhas de 34px só com o traço de cima, 12px, sem linha vertical.
-         Plataforma (110px) e Tarefa à esquerda; as outras no centro.
+         Plataforma (150px) e Tarefa à esquerda; as outras no centro.
          M-237 (02/12/2026): .tabela-padrao (globals.css): cabeçalho e linha com o
          mouse na cor do tema, letra preta de 11px/700 no cabeçalho e 12px/400 nas
          células; saíram o hover próprio e a letra cinza do "—" (a linha nova
-         continua como era). -->
+         continua como era).
+         M-347 (03/12/2026): Plataforma 150, Conta 130, Frequência 215, Cobrança 200;
+         a Tarefa fica com o resto, nunca menos de 240px (tela estreita: a tabela rola
+         de lado aqui dentro). Linha de no mínimo 34px, que cresce; tudo no meio. -->
     <div class="border rounded overflow-auto max-h-[calc(100vh-320px)]">
       <table class="tabela-padrao w-full text-xs border-collapse" data-tabela-tarefas>
         <thead class="sticky top-0 bg-background z-10">
           <tr>
-            <th class="h-6 px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px] w-[110px] min-w-[110px] max-w-[110px]" data-coluna="plataforma">Plataforma</th>
-            <th v-if="naTela('conta')" class="h-6 px-2 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] w-[200px] min-w-[200px] max-w-[200px]" data-coluna="conta">Conta</th>
-            <th v-if="naTela('tarefa')" class="h-6 px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px]" data-coluna="tarefa">Tarefa</th>
-            <th v-if="naTela('frequencia')" class="h-6 px-2 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] w-[190px] min-w-[190px] max-w-[190px]" data-coluna="frequencia">Frequência</th>
-            <th v-if="naTela('cobranca')" class="h-6 px-2 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] w-[190px] min-w-[190px] max-w-[190px]" data-coluna="cobranca">Cobrança</th>
+            <th class="h-6 px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px] w-[150px] min-w-[150px] max-w-[150px]" data-coluna="plataforma">Plataforma</th>
+            <th v-if="naTela('conta')" class="h-6 px-2 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] w-[130px] min-w-[130px] max-w-[130px]" data-coluna="conta">Conta</th>
+            <th v-if="naTela('tarefa')" class="h-6 px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px] min-w-[240px]" data-coluna="tarefa">Tarefa</th>
+            <th v-if="naTela('frequencia')" class="h-6 px-2 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] w-[215px] min-w-[215px] max-w-[215px]" data-coluna="frequencia">Frequência</th>
+            <th v-if="naTela('cobranca')" class="h-6 px-2 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] w-[200px] min-w-[200px] max-w-[200px]" data-coluna="cobranca">Cobrança</th>
             <th class="h-6 px-2 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] w-16" data-coluna="lixeira"></th>
           </tr>
         </thead>
@@ -940,13 +1060,14 @@ onMounted(() => {
           <tr
             v-for="l in linhas"
             :key="l.id"
-            class="h-[34px] border-t"
+            class="h-[34px] border-t align-middle"
             :class="l.nova ? 'bg-blue-50/40 dark:bg-blue-900/10' : ''"
             :data-linha-tarefa="l.nova ? 'nova' : l.id"
           >
-            <!-- Plataforma: várias; as que têm conta no departamento, A–Z. -->
+            <!-- Plataforma: várias; as que têm conta no departamento, A–Z. Inteira,
+                 quebrando só entre os nomes (M-347). -->
             <td
-              class="px-2 py-1 text-xs text-left w-[110px] min-w-[110px] max-w-[110px]"
+              class="px-2 py-1 text-xs text-left w-[150px] min-w-[150px] max-w-[150px]"
               :class="{ 'bg-emerald-50 dark:bg-emerald-900/20': estaVerde(l.id, 'plataformas'), 'cursor-pointer': podeEditar }"
               data-coluna="plataforma"
             >
@@ -958,11 +1079,11 @@ onMounted(() => {
                 <PopoverTrigger as-child>
                   <button
                     type="button"
-                    class="block w-full truncate text-left"
+                    class="block w-full text-left"
                     :class="{ 'text-muted-foreground': l.nova && !l.plataformas.length }"
                     :title="tituloPlataformas(l.plataformas)"
                     data-celula="plataformas"
-                  >{{ textoPlataformas(l.plataformas, vazioDa(l)) }}</button>
+                  ><template v-for="(p, i) in pedacosPlataformas(l.plataformas, vazioDa(l))" :key="i">{{ i ? ' ' : '' }}<span class="whitespace-nowrap">{{ p }}</span></template></button>
                 </PopoverTrigger>
                 <PopoverPortal>
                   <PopoverContent
@@ -997,13 +1118,14 @@ onMounted(() => {
                   </PopoverContent>
                 </PopoverPortal>
               </PopoverRoot>
-              <div v-else class="truncate" :title="tituloPlataformas(l.plataformas)">{{ textoPlataformas(l.plataformas) }}</div>
+              <div v-else :title="tituloPlataformas(l.plataformas)" data-leitura="plataformas"><template v-for="(p, i) in pedacosPlataformas(l.plataformas)" :key="i">{{ i ? ' ' : '' }}<span class="whitespace-nowrap">{{ p }}</span></template></div>
             </td>
 
-            <!-- Conta: várias; só as das plataformas escolhidas, A–Z. -->
+            <!-- Conta: várias; só as das plataformas escolhidas, A–Z. Até 3 linhas e
+                 "…"; inteira ao passar o mouse (M-347). -->
             <td
               v-if="naTela('conta')"
-              class="px-2 py-1 text-xs text-center w-[200px] min-w-[200px] max-w-[200px]"
+              class="px-2 py-1 text-xs text-center w-[130px] min-w-[130px] max-w-[130px]"
               :class="{ 'bg-emerald-50 dark:bg-emerald-900/20': estaVerde(l.id, 'contas'), 'cursor-pointer': podeEditar }"
               data-coluna="conta"
             >
@@ -1015,11 +1137,11 @@ onMounted(() => {
                 <PopoverTrigger as-child>
                   <button
                     type="button"
-                    class="block w-full truncate text-center"
+                    class="block w-full text-center"
                     :class="{ 'text-muted-foreground': l.nova && !l.contas.length }"
                     :title="tituloContas(l.plataformas, l.contas)"
                     data-celula="contas"
-                  >{{ textoContas(l.plataformas, l.contas, vazioDa(l)) }}</button>
+                  ><span class="line-clamp-3 [overflow-wrap:anywhere]">{{ textoContas(l.plataformas, l.contas, vazioDa(l)) }}</span></button>
                 </PopoverTrigger>
                 <PopoverPortal>
                   <PopoverContent
@@ -1055,50 +1177,65 @@ onMounted(() => {
                   </PopoverContent>
                 </PopoverPortal>
               </PopoverRoot>
-              <div v-else class="truncate" :title="tituloContas(l.plataformas, l.contas)">{{ textoContas(l.plataformas, l.contas) }}</div>
+              <div v-else class="line-clamp-3 [overflow-wrap:anywhere]" :title="tituloContas(l.plataformas, l.contas)" data-leitura="contas">{{ textoContas(l.plataformas, l.contas) }}</div>
             </td>
 
-            <!-- Tarefa: numa linha, cortada com "…", inteira ao passar o mouse. -->
+            <!-- Tarefa (M-347): inteira, à esquerda; o nome em negrito e um item por
+                 linha ("1. ativar…"), a continuação recuada no texto do item (só na
+                 tela: o texto gravado não muda). Sempre como texto, nunca HTML.
+                 Editar e a nova: caixa de várias linhas que cresce com o texto. -->
             <td
               v-if="naTela('tarefa')"
-              class="w-full max-w-0 px-2 py-1 text-xs text-left"
+              class="w-full min-w-[240px] px-2 py-2 text-xs leading-[18px] text-left"
               :class="{
                 'bg-emerald-50 dark:bg-emerald-900/20': estaVerde(l.id, 'tarefa'),
                 'cursor-pointer': podeEditar && !l.nova,
-                'ring-2 ring-blue-500 ring-inset': editandoTarefa === l.id,
               }"
               data-coluna="tarefa"
               @click="abrirTarefa(l)"
             >
-              <input
+              <textarea
                 v-if="l.nova"
                 id="nova-tarefa"
                 v-model="nova.tarefa"
-                type="text"
+                rows="1"
                 placeholder="Descreva a tarefa"
-                class="w-full text-xs border rounded px-1.5 py-1 bg-background"
+                class="block w-full resize-none overflow-hidden rounded border bg-background px-1.5 py-1 text-xs leading-[18px]"
                 data-campo="nova-tarefa"
-                @keydown.enter.prevent="salvarNova"
+                @input="crescer"
+                @keydown.enter="enterNaNova"
                 @keydown.escape.prevent="fecharNova"
               />
-              <input
+              <textarea
                 v-else-if="editandoTarefa === l.id"
                 :ref="guardarCampoTarefa"
                 v-model="valorTarefa"
-                type="text"
-                class="w-full text-xs bg-transparent outline-none"
+                rows="1"
+                class="block w-full resize-none overflow-hidden rounded border bg-background px-1.5 py-1 text-xs leading-[18px] outline-none"
                 data-campo="tarefa"
+                @input="crescer"
                 @blur="gravarTarefa"
-                @keydown.enter.prevent="gravarTarefa"
+                @keydown.enter="enterNaTarefa"
                 @keydown.escape.prevent="cancelarTarefa"
               />
-              <div v-else class="truncate" :title="l.tarefa">{{ l.tarefa || '—' }}</div>
+              <div v-else-if="!partesDaTarefa(l.tarefa).length" data-texto-tarefa>—</div>
+              <div v-else class="[overflow-wrap:anywhere]" data-texto-tarefa>
+                <div
+                  v-for="(p, i) in partesDaTarefa(l.tarefa)"
+                  :key="i"
+                  :class="p.tipo === 'item' ? 'flex' : p.tipo === 'nome' ? 'font-bold' : ''"
+                  :data-parte-tarefa="p.tipo"
+                >
+                  <template v-if="p.tipo === 'item'"><span class="shrink-0 whitespace-pre">{{ p.numero }}. </span><span class="min-w-0">{{ p.texto }}</span></template>
+                  <template v-else>{{ p.texto }}</template>
+                </div>
+              </div>
             </td>
 
             <!-- Frequência: uma escolha + "Fazer aos finais de semana". -->
             <td
               v-if="naTela('frequencia')"
-              class="px-2 py-1 text-xs text-center w-[190px] min-w-[190px] max-w-[190px]"
+              class="px-2 py-1 text-xs text-center w-[215px] min-w-[215px] max-w-[215px]"
               :class="{ 'bg-emerald-50 dark:bg-emerald-900/20': estaVerde(l.id, 'frequencia'), 'cursor-pointer': podeEditar }"
               data-coluna="frequencia"
             >
@@ -1164,7 +1301,7 @@ onMounted(() => {
             <!-- Cobrança: uma escolha; "Direto na plataforma" ou pelo Threema. -->
             <td
               v-if="naTela('cobranca')"
-              class="px-2 py-1 text-xs text-center w-[190px] min-w-[190px] max-w-[190px]"
+              class="px-2 py-1 text-xs text-center w-[200px] min-w-[200px] max-w-[200px]"
               :class="{ 'bg-emerald-50 dark:bg-emerald-900/20': estaVerde(l.id, 'cobranca'), 'cursor-pointer': podeEditar }"
               data-coluna="cobranca"
             >
