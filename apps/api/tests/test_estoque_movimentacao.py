@@ -62,6 +62,7 @@ CAMPOS = {
     "saldo",
     "reserva",
     "pedidos_enviados",  # M-380
+    "pedidos_conferidos",  # M-381
     "conferido",
     "conferido_por",
     "conferido_em",
@@ -280,6 +281,7 @@ async def test_lista_campos_somas_saldo_e_conferido(db, client, auth_as, erp, ce
         "saldo": 423,
         "reserva": 1,
         "pedidos_enviados": [],  # saídas sem pedido ligado
+        "pedidos_conferidos": [],
         "conferido": True,
         "conferido_por": "harry potter",
     }
@@ -1003,6 +1005,253 @@ async def test_m380_leitura_dos_pedidos_fora_e_503_nunca_zero(
     # A leitura boa volta: 200.
     monkeypatch.setattr(svc, "_TRANSPORTE_ERP", original)
     assert (await _pegar(client, "", de=DIA, ate=DIA)).status_code == 200
+
+
+# --------------------------------------------------------------- M-381: pedidos conferidos
+
+
+def vender(erp, sku, pedido, quando) -> None:
+    """Uma saída com pedido, lançada em `quando`."""
+    ligar(erp, lancar(erp, sku, -1, quando), pedido, 1, "envio", quando - timedelta(minutes=1))
+
+
+def marcar(db, quem, sku, dia, criada, mexida=None, conferido=True, **campos) -> None:
+    """Uma marca de stock_checks como POST /api/estoque/check a deixa (horas de Brasília)."""
+    db.add(
+        StockCheck(
+            user_id=quem.id,
+            reference_id=sku,
+            reference_date=date.fromisoformat(dia),
+            conferido=conferido,
+            created_at=criada,
+            updated_at=mexida or criada,
+            **{"section": "estoque", **campos},
+        )
+    )
+
+
+async def _conferidos_da_lista(client, de, ate) -> dict[str, list[str]]:
+    """{código: pedidos_conferidos}, só os códigos com algum."""
+    r = await _pegar(client, "", de=de, ate=ate)
+    assert r.status_code == 200, r.text
+    for x in r.json()["data"]:
+        assert set(x) == CAMPOS
+        assert set(x["pedidos_conferidos"]) <= set(x["pedidos_enviados"])
+    return {x["sku"]: x["pedidos_conferidos"] for x in r.json()["data"] if x["pedidos_conferidos"]}
+
+
+# (caso, conta?, marca): a saída é às 10:00 do dia D; a marca, (dias depois de D, hora, minuto) em
+# que a linha nasceu e em que foi mexida por último.
+CASOS_M381 = [
+    ("marcada no dia", True, {"criada": (0, 18, 0)}),
+    ("marcada no dia seguinte", False, {"criada": (1, 8, 0)}),
+    ("marcada no dia e desmarcada", False, {"criada": (0, 18, 0), "conferido": False}),
+    (
+        "marcada no dia, desmarcada e marcada de novo no dia seguinte",
+        True,
+        {"criada": (0, 18, 0), "mexida": (1, 9, 0)},
+    ),
+    (
+        "marcada no dia e de novo depois, com outro saldo",
+        True,
+        {"criada": (0, 18, 0), "mexida": (3, 9, 0), "saldo_virtual": 7, "reserved": 1},
+    ),
+    ("linha de antes do dia, não mexida no dia", False, {"criada": (-2, 9, 0)}),
+    (
+        "linha de antes do dia, mexida antes e depois, não no dia",
+        False,
+        {"criada": (-2, 9, 0), "mexida": (1, 9, 0)},
+    ),
+    (
+        "linha de antes do dia, mexida por último no dia",
+        True,
+        {"criada": (-2, 9, 0), "mexida": (0, 9, 0)},
+    ),
+    # 23:30 de Brasília é 02:30 UTC do dia seguinte.
+    ("às 23:30 do dia", True, {"criada": (0, 23, 30)}),
+    ("às 00:00 do dia", True, {"criada": (0, 0, 0)}),
+    ("às 23:30 da véspera", False, {"criada": (-1, 23, 30)}),
+    ("às 00:05 do dia seguinte", False, {"criada": (1, 0, 5)}),
+    ("sem marca", False, None),
+    ("marca de outra aba (Pedidos)", False, {"criada": (0, 18, 0), "section": "pedido"}),
+    ("marca de outro código", False, {"criada": (0, 18, 0), "sku": "a001.pi"}),
+]
+
+
+@pytest.mark.asyncio
+async def test_m381_so_a_marca_feita_no_dia_da_saida(db, client, auth_as, erp, cena):
+    """Um dia por caso, no mesmo código: cada dia sozinho e todos juntos (dia a dia)."""
+    inicio = date(2026, 11, 10)
+    esperados = []
+    for n, (_, conta, marca) in enumerate(CASOS_M381):
+        dia, pedido = inicio + timedelta(days=n), f"3400{n:02d}"
+        vender(erp, "a001.ci", pedido, brasilia(dia.isoformat(), 10))
+        if conta:
+            esperados.append(pedido)
+        if marca is None:
+            continue
+        campos = dict(marca)
+        for campo in ("criada", "mexida"):
+            if campo in campos:
+                dias, hora, minuto = campos[campo]
+                quando = (dia + timedelta(days=dias)).isoformat()
+                campos[campo] = brasilia(quando, hora, minuto)
+        marcar(db, cena.admin, campos.pop("sku", "a001.ci"), dia.isoformat(), **campos)
+    await db.commit()
+    auth_as(cena.admin)
+    for n, (caso, conta, _) in enumerate(CASOS_M381):
+        dia = (inicio + timedelta(days=n)).isoformat()
+        vistos = await _conferidos_da_lista(client, dia, dia)
+        assert vistos == ({"a001.ci": [f"3400{n:02d}"]} if conta else {}), caso
+    fim = (inicio + timedelta(days=len(CASOS_M381) - 1)).isoformat()
+    assert await _conferidos_da_lista(client, inicio.isoformat(), fim) == {"a001.ci": esperados}
+
+
+@pytest.mark.asyncio
+async def test_m381_pedido_em_dois_dias_e_em_dois_codigos(db, client, auth_as, erp, cena):
+    # 330304: a001.pi nos dias 1 e 2; 330303: lançado às 00:05 do dia 2 (saiu às 23:58 do 1);
+    # 330300: a001.ci e a001.pi no dia 1.
+    _saidas_m380(erp)
+    marcar(db, cena.admin, "a001.pi", DIA2, brasilia(DIA2, 18))
+    marcar(db, cena.admin, "a001.pi", DIA, brasilia(DIA2, 18))  # o dia 1, marcado só no dia 2
+    await db.commit()
+    auth_as(cena.admin)
+    assert await _conferidos_da_lista(client, DIA, DIA) == {}
+    assert await _conferidos_da_lista(client, DIA2, DIA2) == {"a001.pi": ["330303", "330304"]}
+    # Vários dias: vale o pedido com um dia que vale; os do dia 1 continuam fora.
+    assert await _conferidos_da_lista(client, DIA, DIA2) == {"a001.pi": ["330303", "330304"]}
+    # A marca é do código: o pedido dos dois códigos conta só no que foi conferido.
+    marcar(db, cena.admin, "a001.ci", DIA, brasilia(DIA, 18))
+    await db.commit()
+    assert await _conferidos_da_lista(client, DIA, DIA) == {
+        "a001.ci": ["330300", "330301", "330302"]
+    }
+
+
+@pytest.mark.asyncio
+async def test_m381_marca_de_outra_pessoa_vista_e_nao_vista(
+    db, client, auth_as, erp, cena, monkeypatch
+):
+    monkeypatch.setattr(svc, "SO_ADMINISTRADOR", False)
+    vender(erp, "a001.pi", "340100", brasilia(DIA, 10))
+    vender(erp, "a001.ci", "340101", brasilia(DIA, 10))
+    cairo = await _usuario(db, "cairo sa", UserRole.USER, tags=["pi"])
+    joana = await _usuario(db, "joana", UserRole.USER, tags=["pi"])
+    ve_todas = {**VER, "controle_estoque_see_all": True}
+    gerente = await _usuario(db, "gerente", UserRole.USER, tags=["pi"], perms=ve_todas)
+    # O Cairo marcou no dia; o administrador e a Joana, só no dia seguinte (a marca mais nova).
+    marcar(db, cairo, "a001.pi", DIA, brasilia(DIA, 18))
+    marcar(db, joana, "a001.pi", DIA, brasilia(DIA2, 8))
+    marcar(db, cena.admin, "a001.pi", DIA, brasilia(DIA2, 9))
+    marcar(db, cairo, "a001.ci", DIA, brasilia(DIA, 18))
+    await db.commit()
+
+    async def linha(quem, de=DIA, ate=DIA):
+        auth_as(quem)
+        r = await _pegar(client, "", de=de, ate=ate)
+        assert r.status_code == 200, r.text
+        x = next(x for x in r.json()["data"] if x["sku"] == "a001.pi")
+        return x["pedidos_conferidos"], x["conferido_por"], x["conferido_em"]
+
+    # Quem vê todas: basta uma marca que valha; conferido_por/em continuam os da mais nova.
+    for quem in (cena.admin, gerente):
+        assert await linha(quem) == (["340100"], "harry potter", "2026-12-02T09:00:00-03:00")
+    # Os outros: só a própria marca.
+    assert await linha(cairo) == (["340100"], "cairo sa", "2026-12-01T18:00:00-03:00")
+    assert await linha(joana) == ([], "joana", "2026-12-02T08:00:00-03:00")
+    # Usuário de uma tag: só as linhas dela, mesmo com marca sua em outro código.
+    auth_as(cairo)
+    assert await _conferidos_da_lista(client, DIA, DIA) == {"a001.pi": ["340100"]}
+    auth_as(cena.admin)
+    assert await _conferidos_da_lista(client, DIA, DIA) == {
+        "a001.ci": ["340101"],
+        "a001.pi": ["340100"],
+    }
+
+
+@pytest.mark.asyncio
+async def test_m381_marca_pelo_codigo_do_davinci_pedido_pelo_do_erp(db, client, auth_as, erp, cena):
+    """O DaVinci escreve A003.SP; o ERP, a003.sp: a marca vale pelo código do DaVinci."""
+    erp.command("criar-a003", "product.create", {"sku": "a003.sp", "name": "Fone A003"})
+    await _produto(db, cena, "A003.SP")
+    vender(erp, "a003.sp", "340200", brasilia(DIA, 10))
+    vender(erp, "a003.sp", "340201", brasilia(DIA2, 10))
+    marcar(db, cena.admin, "A003.SP", DIA, brasilia(DIA, 18))
+    marcar(db, cena.admin, "a003.sp", DIA2, brasilia(DIA2, 18))  # não é o código da lista
+    await db.commit()
+    auth_as(cena.admin)
+    assert await _conferidos_da_lista(client, DIA, DIA2) == {"A003.SP": ["340200"]}
+
+
+async def _produto(db, cena, sku) -> None:
+    db.add(
+        Product(
+            user_id=cena.admin.id,
+            sku=sku,
+            name=sku,
+            stock=1,
+            reserved_stock=0,
+            min_stock=0,
+            situacao="A",
+            formato="S",
+        )
+    )
+    await db.commit()
+
+
+@pytest.mark.asyncio
+async def test_m381_marca_pela_caixinha_de_verdade(db, client, auth_as, erp, cena):
+    """Pelo POST /api/estoque/check de hoje: a marca de hoje vale para a saída de hoje, a marca
+    feita hoje para ontem não; desmarcar tira, marcar de novo devolve."""
+    agora = datetime.now(BRT)
+    hoje, ontem = agora.date().isoformat(), (agora.date() - timedelta(days=1)).isoformat()
+    vender(erp, "a001.ci", "340300", brasilia(hoje, 0, 1))
+    vender(erp, "a001.ci", "340301", brasilia(ontem, 12))
+    auth_as(cena.admin)
+
+    async def conferir(dia, conferido):
+        params = {
+            "section": "estoque",
+            "reference_id": "a001.ci",
+            "reference_date": dia,
+            "conferido": str(conferido).lower(),
+        }
+        r = await client.post("/api/estoque/check", params=params)
+        assert r.status_code == 200, r.text
+
+    assert await _conferidos_da_lista(client, ontem, hoje) == {}
+    await conferir(hoje, False)  # desmarcar sem marca: não conta
+    await conferir(ontem, True)
+    assert await _conferidos_da_lista(client, ontem, hoje) == {}
+    for marcado in (True, False, True):
+        await conferir(hoje, marcado)
+        esperado = {"a001.ci": ["340300"]} if marcado else {}
+        assert await _conferidos_da_lista(client, ontem, hoje) == esperado
+
+
+@pytest.mark.asyncio
+async def test_m381_uma_consulta_so_das_marcas(db, client, auth_as, erp, cena):
+    from sqlalchemy import event
+
+    from tests.conftest import _test_engine
+
+    vender(erp, "a001.ci", "340400", brasilia(DIA, 10))
+    marcar(db, cena.admin, "a001.ci", DIA, brasilia(DIA, 18))
+    marcar(db, cena.admin, "a001.ci", "2026-11-20", brasilia("2026-11-20", 18))
+    await db.commit()
+    consultas = []
+
+    def anotar(_conn, _cursor, comando, *_resto):
+        if "stock_checks" in comando:
+            consultas.append(comando)
+
+    auth_as(cena.admin)
+    event.listen(_test_engine.sync_engine, "before_cursor_execute", anotar)
+    try:
+        assert await _conferidos_da_lista(client, "2026-11-02", DIA) == {"a001.ci": ["340400"]}
+    finally:
+        event.remove(_test_engine.sync_engine, "before_cursor_execute", anotar)
+    assert len(consultas) == 1
 
 
 # --------------------------------------------------------------- a Descrição (título limpo)

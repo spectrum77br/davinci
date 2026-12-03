@@ -25,6 +25,9 @@ De onde vem cada coisa:
     (os mesmos que /saidas mostra em "pedido"; kit: em cada peça), numa terceira rota só de
     leitura do ERP, uma para todos os códigos. Saída manual, transferência e "Ajuste automático"
     não entram. O dia de cada pedido (o do lançamento da saída, em Brasília) fica no servidor.
+  * Pedidos conferidos (M-381): dos enviados, os que saíram num dia com a marca de Conferido do
+    código feita no próprio dia (em Brasília); marca feita depois não conta. Servem para pagar o
+    estoque de terceiros.
   * O detalhe de um produto: cada venda é uma linha por pedido (hora em que saiu, quem vazio);
     entrada/saída manual (E3/S7, M-252) e transferência (T12, M-245) ligadas pelo espelho
     trazem a hora, o nome e a observação delas; o resto do lançamento é "Ajuste automático".
@@ -454,12 +457,19 @@ def tags_no_numero(codigos: list[tuple[str, str | None, bool]]) -> list[str | No
     return [tag if i in ficam else None for i, (_, tag, _) in enumerate(codigos)]
 
 
+def _dia_de_brasilia(momento: datetime) -> date:
+    return momento.astimezone(BRT).date()
+
+
 async def _conferidos(
     session: AsyncSession, user: User, skus: list[str], de: date, ate: date
-) -> dict[str, tuple[str | None, datetime]]:
-    """A marca de conferido mais nova do período por código (aba Estoque): {sku: (quem, quando)}.
-    Quem vê as de todos (administrador ou controle_estoque_see_all) vê a de qualquer pessoa; os
-    outros, só as suas (a regra de routers/estoque.py)."""
+) -> dict[str, tuple[str | None, datetime, set[date]]]:
+    """A marca de conferido mais nova do período por código (aba Estoque): {sku: (quem, quando,
+    dias)}. Quem vê as de todos (administrador ou controle_estoque_see_all) vê a de qualquer
+    pessoa; os outros, só as suas (a regra de routers/estoque.py).
+    M-381 (03/12/2026): dias = os que têm marca feita no próprio dia, por qualquer das pessoas que
+    quem pede vê: a linha da marca nasceu ou foi mexida por último nele, em Brasília (a hora exata
+    da 1ª marca não fica guardada)."""
     from app.routers.estoque import _user_sees_all_checks
 
     if not skus:
@@ -475,16 +485,27 @@ async def _conferidos(
         onde.append(StockCheck.user_id == user.id)
     linhas = (
         await session.execute(
-            select(StockCheck.reference_id, StockCheck.updated_at, User.name, User.email)
+            select(
+                StockCheck.reference_id,
+                StockCheck.reference_date,
+                StockCheck.created_at,
+                StockCheck.updated_at,
+                User.name,
+                User.email,
+            )
             .join(User, User.id == StockCheck.user_id)
             .where(and_(*onde))
             .order_by(StockCheck.reference_id, StockCheck.updated_at.desc())
-            .distinct(StockCheck.reference_id)
         )
     ).all()
-    return {
-        r.reference_id: ((r.name or "").strip() or r.email or None, r.updated_at) for r in linhas
-    }
+    out: dict[str, tuple[str | None, datetime, set[date]]] = {}
+    for r in linhas:
+        if r.reference_id not in out:  # a 1ª linha de cada código é a marca mais nova
+            quem = (r.name or "").strip() or r.email or None
+            out[r.reference_id] = (quem, r.updated_at, set())
+        if r.reference_date in (_dia_de_brasilia(r.created_at), _dia_de_brasilia(r.updated_at)):
+            out[r.reference_id][2].add(r.reference_date)
+    return out
 
 
 def _dia_do_erp(v: Any) -> date:
@@ -619,6 +640,8 @@ async def lista(
         reserva = int(p.reserved_stock or 0)
         # M-380: pelo código como o ERP o guarda (o mesmo das somas); sem ele, nenhum.
         pedidos = pedidos_erp.get(no_erp["sku"], {}) if no_erp else {}
+        # M-381: a marca é pelo código do DaVinci (p.sku); o pedido vale se saiu num dia conferido.
+        dias_conferidos: set[date] = marca[2] if marca else set()
         out.append(
             {
                 "sku": p.sku,
@@ -637,6 +660,9 @@ async def lista(
                 "saldo": int(p.stock or 0) + reserva,
                 "reserva": reserva,
                 "pedidos_enviados": list(pedidos),
+                "pedidos_conferidos": [
+                    n for n, dias in pedidos.items() if not dias_conferidos.isdisjoint(dias)
+                ],
                 "conferido": marca is not None,
                 "conferido_por": marca[0] if marca else None,
                 "conferido_em": _iso(marca[1]) if marca else None,
