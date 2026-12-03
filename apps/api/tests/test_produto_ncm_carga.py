@@ -7,11 +7,17 @@ dg087.pi vale pelo dg087.ci); o relatório do item 8 (colunas, A–Z, NCM 8517.1
 da Situação, "a carregar" no conferir); NOTA IGUAL: a DUIMP da nota/etiqueta não muda (e a guarda
 desfaz tudo quando mudaria); e a leitura do CSV do ERP (arquivo e rede interna). Só dados FALSOS;
 nenhuma rede de verdade.
+
+M-318 (03/12/2026): a opção `duimp_segmento` — a DUIMP do segmento só nos 16 códigos da lista
+(uma vez; fora da lista nada; cada motivo; inativo; bp001 em branco e preenchido; texto trocado
+entre o conferir e o gravar e durante o gravar; sem a opção; duas vezes = uma; conferir não grava;
+erro no meio; a nota igual com as chaves da M-277 desligadas e ligadas).
 """
 
 from __future__ import annotations
 
 import re
+import uuid
 from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
@@ -20,11 +26,22 @@ import httpx
 import pytest
 import pytest_asyncio
 from openpyxl import load_workbook
-from sqlalchemy import select
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import ImportProduct, ProdutoCadastro, ProdutoCadastroTipo, ProdutoRegra
-from app.models.produto_cadastro import CHAVE_TAG_ENVIO
+from app.models import (
+    ImportProduct,
+    Product,
+    ProdutoCadastro,
+    ProdutoCadastroTipo,
+    ProdutoRegra,
+    ProdutoRegraCondicao,
+    Segment,
+    User,
+    UserRole,
+    UserStatus,
+)
+from app.models.produto_cadastro import CHAVE_CONDICAO, CHAVE_TAG_ENVIO
 from app.services import nf_emissao_gerar as nf
 from app.services import produto_ncm_carga as carga
 
@@ -609,6 +626,310 @@ async def test_a_guarda_desfaz_tudo_se_a_nota_mudasse(db: AsyncSession, tmp_path
     assert not saida.exists()
 
 
+# ================================================================ M-318: a DUIMP do segmento
+
+# O texto de outro segmento (o da Uranyx Tag, do a019): não é o da lista.
+DUIMP_A019 = "produto importado duimp 26BR0001111111-1"
+FORA_DA_LISTA = ("a007", "a009", "a071")
+
+
+@pytest_asyncio.fixture
+async def cena_seg(cena, db: AsyncSession):
+    """A cena da M-273 e mais: os 16 códigos da lista e a007, a009 e a071 (o dono tirou), todos
+    simples, ativos e Novo, num segmento de mala com o texto EXATO da lista; outro segmento com
+    outro texto (para trocar). A raiz não tem texto: quem não tem produto não herda nada."""
+    email = f"adm-{uuid.uuid4().hex[:6]}@davinci-test.com"
+    admin = User(
+        open_id=f"email:{email}", email=email, role=UserRole.ADMIN, status=UserStatus.ACTIVE
+    )
+    cond = ProdutoCadastroTipo(nome="Condição", chave=CHAVE_CONDICAO)
+    db.add_all([admin, cond])
+    await db.flush()
+    fixas = {n: ProdutoCadastro(tipo_id=cond.id, nome=n) for n in ("Avulso", "Novo", "Salvado")}
+    db.add_all(fixas.values())
+    raiz = Segment(name="Mala", slug="mala")
+    db.add(raiz)
+    await db.flush()
+    malas = Segment(
+        name="Malas", slug="malas", parent_id=raiz.id, duimp_padrao=carga.TEXTO_SEGMENTO
+    )
+    uranyx = Segment(name="Uranyx", slug="uranyx", parent_id=raiz.id, duimp_padrao=DUIMP_A019)
+    db.add_all([malas, uranyx])
+    await db.flush()
+    for codigo in (*carga.CODIGOS_SEGMENTO, *FORA_DA_LISTA):
+        db.add(
+            Product(
+                user_id=admin.id,
+                sku=codigo,
+                name=f"Mala {codigo}",
+                situacao="A",
+                formato="S",
+                segment_id=malas.id,
+            )
+        )
+        db.add(ProdutoRegraCondicao(sku_base=codigo, condicao_id=fixas["Novo"].id))
+    # Os ids como valores (o rollback da carga expira os objetos da sessão).
+    ids = SimpleNamespace(avulso=fixas["Avulso"].id, malas=malas.id, uranyx=uranyx.id)
+    await db.commit()
+    return SimpleNamespace(cadastro=cena.cadastro, ids=ids)
+
+
+def _aba_segmento(caminho: Path) -> list[list[str]]:
+    wb = load_workbook(caminho)
+    linhas = [[c.value for c in row] for row in wb[carga.ABA_SEGMENTO].iter_rows()]
+    assert linhas[0] == ["Código", "Descrição", "DUIMP do segmento", "Situação"]
+    return linhas[1:]
+
+
+def _linha_seg(linhas: list[list[str]], codigo: str) -> list[str]:
+    return next(row for row in linhas if row[0] == codigo)
+
+
+def _sit_seg(linhas: list[list[str]], codigo: str) -> str:
+    return _linha_seg(linhas, codigo)[3]
+
+
+async def _rodar_seg(cs, db: AsyncSession, saida: Path, *, gravar: bool) -> carga.Plano:
+    return await carga.rodar(
+        db, gravar_agora=gravar, cadastro=cs.cadastro, saida=saida, duimp_segmento=True
+    )
+
+
+async def test_m318_conferir_nao_grava_e_a_aba_com_os_16(cena_seg, db: AsyncSession, tmp_path):
+    regras_antes = await _regras(db)
+    importacao_antes = await _importacao(db)
+    sem = await carga.rodar(
+        db, gravar_agora=False, cadastro=cena_seg.cadastro, saida=tmp_path / "sem.xlsx"
+    )
+    com = await _rodar_seg(cena_seg, db, tmp_path / "com.xlsx", gravar=False)
+    # Nada gravado.
+    assert await _regras(db) == regras_antes
+    assert await _importacao(db) == importacao_antes
+    assert com.segmento == {c: carga.TEXTO_SEGMENTO for c in carga.CODIGOS_SEGMENTO}
+    # Quem passa entra em plano.duimp, junto com a Importação de sempre.
+    assert com.duimp == {**sem.duimp, **com.segmento}
+    assert com.ncm == sem.ncm
+
+    linhas = _aba_segmento(tmp_path / "com.xlsx")
+    # Sempre os 16, A–Z; a007, a009 e a071 nem aparecem.
+    assert [row[0] for row in linhas] == sorted(carga.CODIGOS_SEGMENTO)
+    assert all(row[2] == carga.TEXTO_SEGMENTO for row in linhas)
+    assert {row[3] for row in linhas} == {"DUIMP a carregar"}
+    assert _linha_seg(linhas, "bp001")[1] == "Bolsa BP001"  # a do Estoque
+    assert _linha_seg(linhas, "a077")[1] == "Mala a077"  # sem ela, a do produto
+
+    # A aba de hoje e as contas da Resumo não mudam: só a linha à parte.
+    cab_sem, linhas_sem, resumo_sem = _planilha(tmp_path / "sem.xlsx")
+    cab_com, linhas_com, resumo_com = _planilha(tmp_path / "com.xlsx")
+    assert (cab_com, linhas_com) == (cab_sem, linhas_sem)
+    assert resumo_com.pop("DUIMP a carregar (produtos) — Segmento") == 16
+    assert resumo_com == resumo_sem
+    assert carga.ABA_SEGMENTO not in load_workbook(tmp_path / "sem.xlsx").sheetnames
+
+
+async def test_m318_gravar_copia_os_16_uma_vez_e_so_eles(cena_seg, db: AsyncSession, tmp_path):
+    plano = await _rodar_seg(cena_seg, db, tmp_path / "g1.xlsx", gravar=True)
+    assert set(plano.segmento) == set(carga.CODIGOS_SEGMENTO)
+    regras = await _regras(db)
+    for codigo in carga.CODIGOS_SEGMENTO:
+        assert regras[codigo][:2] == (None, carga.TEXTO_SEGMENTO), codigo
+    # Fora da lista nada é copiado, mesmo com o mesmo texto.
+    for codigo in FORA_DA_LISTA:
+        assert codigo not in regras
+    # A carga da Importação segue igual.
+    assert regras["dg053"][:2] == ("85171300", DUIMP_DG053)
+    assert regras["dg060"][:2] == (None, "D1")
+    por = (await db.execute(select(ProdutoRegra.atualizado_por))).scalars().all()
+    assert set(por) == {None}
+
+    linhas = _aba_segmento(tmp_path / "g1.xlsx")
+    assert {row[3] for row in linhas} == {"DUIMP carregada"}
+    assert not any(row[0] in FORA_DA_LISTA for row in linhas)
+    _, _, resumo = _planilha(tmp_path / "g1.xlsx")
+    assert resumo["DUIMP carregada (produtos)"] == 3
+    assert resumo["DUIMP carregada (produtos) — Segmento"] == 16
+
+    # Duas vezes = uma: nada muda (nem a hora).
+    depois = await _regras(db)
+    plano2 = await _rodar_seg(cena_seg, db, tmp_path / "g2.xlsx", gravar=True)
+    assert plano2.segmento == {} and plano2.duimp == {}
+    assert await _regras(db) == depois
+    linhas = _aba_segmento(tmp_path / "g2.xlsx")
+    assert [row[0] for row in linhas] == sorted(carga.CODIGOS_SEGMENTO)
+    assert {row[3] for row in linhas} == {"DUIMP já no produto"}
+
+
+async def test_m318_cada_motivo_fica_fora_e_os_outros_seguem(
+    cena_seg, db: AsyncSession, tmp_path
+):
+    ids = cena_seg.ids
+    db.add_all(
+        [
+            ProdutoRegra(sku_base="a077", duimp_padrao="DUIMP digitada a077"),
+            # Em branco no produto conta como sem: copia.
+            ProdutoRegra(sku_base="bp001", duimp_padrao="  "),
+            # Na Importação pelo próprio código.
+            ImportProduct(categoria="mala", sku="a078", ncm=None, duimp="DUIMP A078"),
+            # A nota acha esta para o b025.12 (o código antes do 1º ponto).
+            ImportProduct(categoria="mala", sku="b025.20", ncm=None, duimp="DUIMP B025"),
+            # Linha em branco na Importação conta como sem: copia.
+            ImportProduct(categoria="mala", sku="b029.12", ncm=None, duimp="   "),
+        ]
+    )
+    await db.execute(delete(ProdutoRegraCondicao).where(ProdutoRegraCondicao.sku_base == "a079"))
+    db.add(ProdutoRegraCondicao(sku_base="a079", condicao_id=ids.avulso))
+    await db.execute(update(Product).where(Product.sku == "a080").values(situacao="I"))
+    await db.execute(update(Product).where(Product.sku == "b026.12").values(formato="E"))
+    await db.execute(
+        update(Product).where(Product.sku == "b027.12").values(segment_id=ids.uranyx)
+    )
+    await db.commit()
+
+    plano = await _rodar_seg(cena_seg, db, tmp_path / "g.xlsx", gravar=True)
+    linhas = _aba_segmento(tmp_path / "g.xlsx")
+    assert _sit_seg(linhas, "a077") == "DUIMP já no produto"
+    assert _sit_seg(linhas, "a078") == "Tem DUIMP na Importação"
+    assert _sit_seg(linhas, "b025.12") == "Tem DUIMP na Importação"
+    assert _sit_seg(linhas, "a079") == "Não é Novo"
+    assert _sit_seg(linhas, "a080") == "Inativo"
+    assert _sit_seg(linhas, "b026.12") == "Inativo"
+    assert _sit_seg(linhas, "b027.12") == "Texto diferente da lista"
+    assert _linha_seg(linhas, "b027.12")[2] == DUIMP_A019
+    assert _sit_seg(linhas, "bp001") == "DUIMP carregada"
+    assert _sit_seg(linhas, "b029.12") == "DUIMP carregada"
+    # Sempre os 16 na aba.
+    assert len(linhas) == len(carga.CODIGOS_SEGMENTO)
+
+    fora = {"a077", "a078", "b025.12", "a079", "a080", "b026.12", "b027.12"}
+    assert set(plano.segmento) == set(carga.CODIGOS_SEGMENTO) - fora
+    regras = await _regras(db)
+    assert regras["a077"][1] == "DUIMP digitada a077"  # nunca troca
+    assert regras["bp001"][1] == carga.TEXTO_SEGMENTO
+    assert regras["b029.12"][1] == carga.TEXTO_SEGMENTO
+    for codigo in fora - {"a077"}:
+        assert codigo not in regras or regras[codigo][1] is None, codigo
+
+
+async def test_m318_bp001_preenchido_fica_como_esta(cena_seg, db: AsyncSession, tmp_path):
+    db.add(ProdutoRegra(sku_base="bp001", duimp_padrao="DUIMP da bp001"))
+    await db.commit()
+    plano = await _rodar_seg(cena_seg, db, tmp_path / "g.xlsx", gravar=True)
+    assert "bp001" not in plano.segmento and "bp003" in plano.segmento
+    assert (await _regras(db))["bp001"][1] == "DUIMP da bp001"
+    assert _sit_seg(_aba_segmento(tmp_path / "g.xlsx"), "bp001") == "DUIMP já no produto"
+
+
+async def test_m318_texto_trocado_entre_conferir_e_gravar_so_esse_fica_fora(
+    cena_seg, db: AsyncSession, tmp_path
+):
+    conferido = await _rodar_seg(cena_seg, db, tmp_path / "c.xlsx", gravar=False)
+    assert "b030.12" in conferido.segmento
+    # Depois do conferir, o b030.12 vai para um segmento com outro texto.
+    await db.execute(
+        update(Product).where(Product.sku == "b030.12").values(segment_id=cena_seg.ids.uranyx)
+    )
+    await db.commit()
+    plano = await _rodar_seg(cena_seg, db, tmp_path / "g.xlsx", gravar=True)
+    assert set(plano.segmento) == set(carga.CODIGOS_SEGMENTO) - {"b030.12"}
+    assert _sit_seg(_aba_segmento(tmp_path / "g.xlsx"), "b030.12") == "Texto diferente da lista"
+    regras = await _regras(db)
+    assert "b030.12" not in regras
+    assert regras["b031.12"][1] == carga.TEXTO_SEGMENTO
+
+
+async def test_m318_texto_trocado_durante_o_gravar_desfaz_tudo(
+    cena_seg, db: AsyncSession, tmp_path, monkeypatch
+):
+    antes = await _regras(db)
+    original = carga.gravar_base
+    malas = cena_seg.ids.malas
+
+    async def _troca_no_meio(session, base, ncm, duimp):
+        await original(session, base, ncm, duimp)
+        await session.execute(
+            update(Segment)
+            .where(Segment.id == malas)
+            .values(duimp_padrao="produto importado duimp 26BR0001398015-9")
+        )
+
+    monkeypatch.setattr(carga, "gravar_base", _troca_no_meio)
+    saida = tmp_path / "g.xlsx"
+    with pytest.raises(carga.CargaError, match="texto do segmento mudou"):
+        await _rodar_seg(cena_seg, db, saida, gravar=True)
+    assert await _regras(db) == antes
+    assert not saida.exists() and not (tmp_path / "g.xlsx.parcial").exists()
+    texto = (
+        await db.execute(select(Segment.duimp_padrao).where(Segment.id == malas))
+    ).scalar_one()
+    assert texto == carga.TEXTO_SEGMENTO
+
+
+async def test_m318_sem_a_opcao_nada_do_segmento(cena_seg, db: AsyncSession, tmp_path):
+    saida = tmp_path / "g.xlsx"
+    plano = await carga.rodar(db, gravar_agora=True, cadastro=cena_seg.cadastro, saida=saida)
+    assert plano.segmento == {} and plano.linhas_segmento is None
+    regras = await _regras(db)
+    for codigo in carga.CODIGOS_SEGMENTO:
+        assert codigo not in regras, codigo
+    assert carga.ABA_SEGMENTO not in load_workbook(saida).sheetnames
+    _, _, resumo = _planilha(saida)
+    assert not any("Segmento" in nome for nome in resumo)
+
+
+async def test_m318_erro_no_meio_nada_fica_gravado(
+    cena_seg, db: AsyncSession, tmp_path, monkeypatch
+):
+    antes = await _regras(db)
+    original = carga.gravar_base
+    chamadas = {"n": 0}
+
+    async def _quebra_na_terceira(session, base, ncm, duimp):
+        chamadas["n"] += 1
+        if chamadas["n"] == 3:
+            raise RuntimeError("queda no meio")
+        await original(session, base, ncm, duimp)
+
+    monkeypatch.setattr(carga, "gravar_base", _quebra_na_terceira)
+    saida = tmp_path / "g.xlsx"
+    with pytest.raises(RuntimeError, match="queda no meio"):
+        await _rodar_seg(cena_seg, db, saida, gravar=True)
+    assert chamadas["n"] == 3
+    assert await _regras(db) == antes
+    assert not saida.exists() and not (tmp_path / "g.xlsx.parcial").exists()
+
+
+@pytest.mark.parametrize(
+    ("produto_primeiro", "kit_pelas_pecas"), [(False, False), (True, False), (True, True)]
+)
+async def test_m318_nota_e_etiqueta_igual(
+    cena_seg, db: AsyncSession, tmp_path, monkeypatch, produto_primeiro, kit_pelas_pecas
+):
+    """A DUIMP da nota e da etiqueta dos 16, das tags, dos kits e dos que ficaram de fora não
+    muda: com as chaves da M-277 desligadas (como estão) e, só no teste, ligadas."""
+    from app.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "nf_duimp_produto_primeiro", produto_primeiro)
+    monkeypatch.setattr(get_settings(), "nf_duimp_kit_pelas_pecas", kit_pelas_pecas)
+    skus = {
+        *carga.CODIGOS_SEGMENTO,
+        *FORA_DA_LISTA,
+        "bp003.ci",
+        "b025.12.sp",
+        "a077.sp+bp001",
+        "a007+bp003",
+        "dg053.ci",
+        "dg053.sp+a001.sp",
+    }
+    antes = await nf._duimp_por_sku(db, skus)
+    # O teste olha algo de verdade: hoje eles já levam o texto do segmento.
+    assert antes["bp003"] == carga.TEXTO_SEGMENTO
+    assert antes["a007"] == carga.TEXTO_SEGMENTO
+    await _rodar_seg(cena_seg, db, tmp_path / "g.xlsx", gravar=True)
+    regra = await db.get(ProdutoRegra, "bp003", populate_existing=True)
+    assert regra is not None and regra.duimp_padrao == carga.TEXTO_SEGMENTO
+    assert await nf._duimp_por_sku(db, skus) == antes
+
+
 # ================================================================ a linha de comando
 
 
@@ -620,10 +941,14 @@ def test_argumentos():
         "/data/uploads/c.xlsx",
         None,
     )
+    # M-318: a opção da DUIMP do segmento nasce desligada.
+    assert a.duimp_do_segmento is False
     a = carga._argumentos(
         ["--gravar", "--saida", "g.xlsx", "--cadastro-fiscal", "/data/uploads/p.csv"]
     )
     assert (a.gravar, a.cadastro_fiscal) == (True, "/data/uploads/p.csv")
+    a = carga._argumentos(["--conferir", "--saida", "c.xlsx", "--duimp-do-segmento"])
+    assert (a.conferir, a.duimp_do_segmento) == (True, True)
     for ruim in (
         ["--saida", "x.xlsx"],  # sem o passo
         ["--conferir", "--gravar", "--saida", "x.xlsx"],

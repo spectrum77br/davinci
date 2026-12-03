@@ -56,6 +56,33 @@ DESFAZER (só com o OK do dono): o Excel do GRAVAR lista o que entrou ("NCM carr
 carregada"); no banco, por código, `UPDATE produto_regras SET ncm = NULL WHERE sku_base = '…' AND
 ncm = '…'` (e o mesmo para `duimp_padrao`).
 
+M-318 (03/12/2026, refaz a M-315) — A DUIMP DO SEGMENTO, SÓ EM 16 CÓDIGOS. Pedido do dono: "Pode
+copiar" (e "Tirar os três": a007, a009 e a071 ficam de fora). Com a opção `--duimp-do-segmento`
+(desligada; a MESMA no conferir e no gravar), e só com ela:
+* lista fechada `CODIGOS_SEGMENTO` (nenhum outro copia), com o texto exato `TEXTO_SEGMENTO`;
+* o texto vem de nf_emissao_gerar._texto_segmento_por_sku do código e vai para `duimp_padrao`,
+  só no vazio (o mesmo `gravar_base`: nunca troca valor);
+* só copia com tudo isto, conferido de novo no gravar: produto simples e ativo (a convenção de
+  routers/estoque._active_simple_product_clauses: situação "A" ou vazia, formato "S" ou vazio, sem
+  "+"); condição Novo (o campo, `produto_condicao.carregar_leitor`); sem DUIMP no produto; sem
+  DUIMP na Importação, como a carga (o código sem a tag) e a nota (o código exato e o código antes
+  do 1º ponto, `_duimp_da_importacao`) procuram — linha em branco conta como sem; e o texto letra
+  por letra. Quem não passa fica fora e sai o motivo ("DUIMP já no produto", "Tem DUIMP na
+  Importação", "Não é Novo", "Inativo" — também sem produto ativo e simples com o código — ou
+  "Texto diferente da lista");
+* quem passa entra em `plano.duimp` (a trava, a releitura, a guarda da nota e "erro no meio: nada
+  gravado" valem) e em `plano.segmento`; no Resumo, só a linha à parte "… (produtos) — Segmento"
+  (as contas de antes não mudam);
+* no GRAVAR, o texto do segmento é lido UMA vez, depois de travar os produtos e as linhas de
+  `segments` (FOR SHARE: quem edita um segmento espera o commit), e é esse texto que vai ao plano e
+  ao banco. Mudou antes: o código sai com "Texto diferente da lista". Mudou durante (relido no
+  fim): desfaz tudo;
+* aba "DUIMP do segmento", sempre com os 16, A–Z: Código | Descrição | DUIMP do segmento |
+  Situação. O Histórico não registra: guardar o Excel do GRAVAR. Gravar com a opção só depois de o
+  dono ver essa aba no conferir.
+Desfazer: `UPDATE produto_regras SET duimp_padrao = NULL WHERE sku_base = '…' AND duimp_padrao =
+'produto importado duimp 26BR0001398015-8'`, pelos códigos "DUIMP carregada" da aba.
+
 Uso (dentro do container da API, DEPOIS do deploy com a migration 0550):
     docker compose -f docker-compose.yml -f docker-compose.prod.yml exec -T api \\
         uv run --no-sync python -m app.services.produto_ncm_carga --conferir \\
@@ -63,11 +90,15 @@ Uso (dentro do container da API, DEPOIS do deploy com a migration 0550):
     docker compose -f docker-compose.yml -f docker-compose.prod.yml exec -T api \\
         uv run --no-sync python -m app.services.produto_ncm_carga --gravar \\
         --saida /data/uploads/m273_ncm_gravado.xlsx
+  M-318 (a DUIMP do segmento dos 16 códigos): os dois passos com --duimp-do-segmento; o GRAVAR só
+  depois de o dono ver a aba "DUIMP do segmento" do CONFERIR.
 
-  --conferir                 só o relatório (nada é gravado)
+  --conferir                só o relatório (nada é gravado)
   --gravar                   grava (só com o OK do dono) e escreve o relatório do que entrou
   --saida ARQUIVO.xlsx       onde escrever o Excel (não pode existir)
   --cadastro-fiscal ARQUIVO  o CSV de produtos do ERP, em vez de pedir ao serviço erp
+  --duimp-do-segmento        M-318: copia também a DUIMP do segmento dos 16 códigos (só esta vez;
+                             a mesma no conferir e no gravar)
 """
 
 # ruff: noqa: T201
@@ -144,6 +175,35 @@ COLUNAS = (
     "Situação",
 )
 LARGURAS = (16, 60, 18, 18, 22, 60, 60, 70)
+
+# M-318: a DUIMP do segmento, só nestes 16 códigos (lista fechada) e só com este texto.
+TEXTO_SEGMENTO = "produto importado duimp 26BR0001398015-8"
+CODIGOS_SEGMENTO = (
+    "a077",
+    "a078",
+    "a079",
+    "a080",
+    "b025.12",
+    "b026.12",
+    "b027.12",
+    "b029.12",
+    "b030.12",
+    "b031.12",
+    "b032.12",
+    "b033.12",
+    "b037.12",
+    "bp001",
+    "bp002",
+    "bp003",
+)
+TEM_DUIMP_IMPORTACAO = "Tem DUIMP na Importação"
+NAO_E_NOVO = "Não é Novo"
+INATIVO = "Inativo"
+TEXTO_DIFERENTE = "Texto diferente da lista"
+ORIGEM_SEGMENTO = "Segmento"  # a mesma palavra de nf_emissao_gerar.ORIGEM_SEGMENTO
+ABA_SEGMENTO = "DUIMP do segmento"
+COLUNAS_SEGMENTO = ("Código", "Descrição", "DUIMP do segmento", "Situação")
+LARGURAS_SEGMENTO = (16, 60, 60, 70)
 
 # O serviço erp, pela rede interna (como services/produto_cadastros): a API se apresenta como uma
 # pessoa comum (papel "user"), que só lê. Cabeçalho HTTP: só ASCII.
@@ -311,13 +371,64 @@ class Linha:
         )
 
 
+@dataclass(frozen=True)
+class FatoSegmento:
+    """M-318: o que um código da lista fechada tem agora (lido na transação da carga)."""
+
+    codigo: str
+    base: str | None
+    descricao: str | None
+    ativo_simples: bool
+    novo: bool
+    duimp_produto: str | None  # a DUIMP do produto antes deste passo (só espaços = None)
+    duimp_importacao: bool  # a carga ou a nota acham DUIMP na Importação
+    texto: str | None  # o texto do segmento, como a nota lê (None = sem texto)
+
+
+@dataclass
+class LinhaSegmento:
+    """Uma linha da aba "DUIMP do segmento"."""
+
+    fato: FatoSegmento
+    copia: bool
+    situacao: list[str]
+
+    def celulas(self) -> tuple[str, str, str, str]:
+        return (
+            self.fato.codigo,
+            self.fato.descricao or VAZIO,
+            self.fato.texto or VAZIO,
+            SEPARADOR.join(self.situacao),
+        )
+
+
+def motivos_segmento(f: FatoSegmento) -> list[str]:
+    """Por que o código da lista NÃO copia a DUIMP do segmento (vazio = copia)."""
+    motivos: list[str] = []
+    if f.duimp_produto:
+        motivos.append(DUIMP_JA)
+    if f.duimp_importacao:
+        motivos.append(TEM_DUIMP_IMPORTACAO)
+    if not f.novo:
+        motivos.append(NAO_E_NOVO)
+    if not f.ativo_simples or f.base is None:
+        motivos.append(INATIVO)
+    if f.texto != TEXTO_SEGMENTO:
+        motivos.append(TEXTO_DIFERENTE)
+    return motivos
+
+
 @dataclass
 class Plano:
     linhas: list[Linha]
     ncm: dict[str, str]  # sku_base → NCM a gravar
-    duimp: dict[str, str]  # sku_base → DUIMP a gravar
+    duimp: dict[str, str]  # sku_base → DUIMP a gravar (da Importação e, M-318, do segmento)
     departamento: dict[tuple[str, str], str]  # (campo, sku_base) → categoria de onde veio
     gravado: bool
+    # M-318: sku_base → o texto do segmento a gravar (também em `duimp`); a aba "DUIMP do
+    # segmento" (None = carga sem a opção).
+    segmento: dict[str, str] = field(default_factory=dict)
+    linhas_segmento: list[LinhaSegmento] | None = None
 
     @property
     def bases(self) -> set[str]:
@@ -332,12 +443,18 @@ class Plano:
         t[f"{verbo_ncm} (produtos)"] = len(self.ncm)
         for cat, n in sorted(Counter(self.departamento[("ncm", b)] for b in self.ncm).items()):
             t[f"{verbo_ncm} (produtos) — {cat}"] = n
-        t[f"{verbo_duimp} (produtos)"] = len(self.duimp)
-        for cat, n in sorted(Counter(self.departamento[("duimp", b)] for b in self.duimp).items()):
+        # As contas de antes ficam só com a Importação; a do segmento sai à parte, no fim.
+        da_importacao = [b for b in self.duimp if b not in self.segmento]
+        t[f"{verbo_duimp} (produtos)"] = len(da_importacao)
+        for cat, n in sorted(
+            Counter(self.departamento[("duimp", b)] for b in da_importacao).items()
+        ):
             t[f"{verbo_duimp} (produtos) — {cat}"] = n
         for ln in self.linhas:
             for parte in ln.situacao:
                 t[f"Linhas: {parte}"] += 1
+        if self.linhas_segmento is not None:
+            t[f"{verbo_duimp} (produtos) — {ORIGEM_SEGMENTO}"] = len(self.segmento)
         return t
 
 
@@ -379,9 +496,12 @@ def planejar(
     tags: Sequence[str],
     *,
     gravado: bool,
+    fatos_segmento: Sequence[FatoSegmento] | None = None,
 ) -> Plano:
     """O que a carga grava e o relatório, sem tocar no banco. `regras` = o que cada sku_base já
-    tem; `gravado` = os textos do GRAVAR ("carregado") em vez dos do CONFERIR ("a carregar")."""
+    tem; `gravado` = os textos do GRAVAR ("carregado") em vez dos do CONFERIR ("a carregar").
+    `fatos_segmento` (M-318, só com a opção): os códigos da lista fechada; None = nada do
+    segmento."""
     estoque: dict[str, list[ProdutoErp]] = {}
     for p in cadastro.por_sku.values():
         if p.situacao == EXCLUIDO:
@@ -450,7 +570,31 @@ def planejar(
             duimp_divergente=ln.base in duimp_divergente,
             gravado=gravado,
         )
-    return Plano(linhas, ncm, duimp, departamento, gravado)
+    plano = Plano(linhas, ncm, duimp, departamento, gravado)
+    if fatos_segmento is not None:
+        _juntar_segmento(plano, fatos_segmento)
+    return plano
+
+
+def _juntar_segmento(plano: Plano, fatos: Sequence[FatoSegmento]) -> None:
+    """M-318: quem passa em tudo entra em `plano.duimp` (e `plano.segmento`) com o texto lido do
+    segmento; a aba sai com todos os códigos da lista, A–Z. As linhas da Importação não mudam."""
+    verbo = DUIMP_CARREGADA if plano.gravado else DUIMP_A_CARREGAR
+    plano.linhas_segmento = []
+    for f in sorted(fatos, key=lambda f: (f.codigo.casefold(), f.codigo)):
+        motivos = motivos_segmento(f)
+        base, texto = f.base, f.texto
+        copia = False
+        if not motivos and base is not None and texto is not None:
+            if base in plano.duimp and base not in plano.segmento:
+                # Defesa: a Importação já leva a DUIMP deste produto (a conferência já diria).
+                motivos = [TEM_DUIMP_IMPORTACAO]
+            else:
+                plano.duimp[base] = texto
+                plano.segmento[base] = texto
+                plano.departamento[("duimp", base)] = ORIGEM_SEGMENTO
+                copia = True
+        plano.linhas_segmento.append(LinhaSegmento(f, copia, motivos or [verbo]))
 
 
 def _situacao(
@@ -530,6 +674,112 @@ async def ler_regras(
     return {b: NoProduto(n, d) for b, n, d in (await session.execute(q)).all()}
 
 
+def bases_da_carga(
+    itens: Sequence[ItemImportacao], tags: Sequence[str], *, duimp_segmento: bool
+) -> set[str]:
+    """Os códigos sem a tag que a carga lê (e o GRAVAR trava): os da Importação e, com a opção da
+    M-318, os da lista fechada."""
+    bases = {b for it in itens if (b := base_valida(it.sku, tags)) is not None}
+    if duimp_segmento:
+        bases |= {b for c in CODIGOS_SEGMENTO if (b := base_valida(c, tags)) is not None}
+    return bases
+
+
+def _ativo_simples(codigo: str, situacao: str | None, formato: str | None) -> bool:
+    """A convenção de routers/estoque._active_simple_product_clauses: situação "A" ou vazia e
+    formato "S" ou vazio; o código com "+" é kit."""
+    return (
+        "+" not in codigo
+        and (situacao is None or situacao == "A")
+        and (formato is None or formato == "S")
+    )
+
+
+async def ler_fatos_segmento(
+    session: AsyncSession,
+    itens: Sequence[ItemImportacao],
+    regras: Mapping[str, NoProduto],
+    cadastro: CadastroErp,
+    tags: Sequence[str],
+) -> list[FatoSegmento]:
+    """M-318: o que cada código da lista fechada tem agora, na transação de quem chama. O texto do
+    segmento é lido aqui UMA vez (no GRAVAR, depois das travas). `regras` = o que cada sku_base
+    já tem (no GRAVAR, as linhas travadas); `itens` = a Importação lida por esta carga."""
+    from app.services import nf_emissao_gerar as nf
+    from app.services.produto_condicao import CHAVE_NOVO, carregar_leitor
+
+    codigos = sorted(CODIGOS_SEGMENTO)
+    chave_sku = func.lower(func.btrim(Product.sku))
+    produtos: dict[str, list[tuple[str | None, str | None, str | None]]] = {}
+    for sku, situacao, formato, nome in (
+        await session.execute(
+            select(chave_sku, Product.situacao, Product.formato, Product.name)
+            .where(chave_sku.in_(codigos))
+            .order_by(chave_sku, Product.id)
+        )
+    ).all():
+        produtos.setdefault(sku, []).append((situacao, formato, nome))
+    leitor = await carregar_leitor(session, codigos, tags=tags)
+    # A Importação como a carga procura (o código sem a tag) e como a nota procura (o código
+    # exato e o código antes do 1º ponto). Linha em branco conta como sem.
+    na_carga = {
+        b
+        for it in itens
+        if (it.duimp or "").strip() and (b := base_valida(it.sku, tags)) is not None
+    }
+    na_nota = await nf._duimp_da_importacao(session, set(codigos))
+    textos = await nf._texto_segmento_por_sku(session, set(codigos))
+
+    fatos: list[FatoSegmento] = []
+    for codigo in codigos:
+        base = base_valida(codigo, tags)
+        linhas = produtos.get(codigo, [])
+        ativos = [nome for sit, fmt, nome in linhas if _ativo_simples(codigo, sit, fmt)]
+        erp = cadastro.por_sku.get(codigo)
+        descricao = (erp.descricao if erp is not None else "") or next(
+            (n for n in [*ativos, *(nome for _s, _f, nome in linhas)] if n), None
+        )
+        tem = regras.get(base, NoProduto()) if base is not None else NoProduto()
+        fatos.append(
+            FatoSegmento(
+                codigo=codigo,
+                base=base,
+                descricao=descricao,
+                ativo_simples=bool(ativos),
+                novo=CHAVE_NOVO in leitor.condicoes(codigo),
+                duimp_produto=(tem.duimp or "").strip(" ") or None,
+                duimp_importacao=(base in na_carga) or (codigo in na_nota),
+                texto=textos.get(codigo),
+            )
+        )
+    return fatos
+
+
+async def travar_segmentos(session: AsyncSession) -> None:
+    """M-318: as linhas de `segments` (poucas) ficam travadas para leitura até o commit: quem
+    edita um segmento espera a carga (e a carga espera no máximo `ESPERA_TRAVA`)."""
+    from app.models import Segment
+
+    await session.execute(select(Segment.id).order_by(Segment.id).with_for_update(read=True))
+
+
+async def textos_que_mudaram(session: AsyncSession, plano: Plano) -> list[str]:
+    """M-318: os códigos copiados cujo texto do segmento, relido agora, não é mais o gravado."""
+    from app.services import nf_emissao_gerar as nf
+
+    copiados = [
+        ls.fato for ls in plano.linhas_segmento or [] if ls.copia and ls.fato.base is not None
+    ]
+    if not copiados:
+        return []
+    agora = await nf._texto_segmento_por_sku(session, {f.codigo for f in copiados})
+    return sorted(
+        f.codigo
+        for f in copiados
+        if f.base is not None and agora.get(f.codigo) != plano.segmento.get(f.base)
+    )
+
+
 def _vazio(coluna: ColumnElement) -> ColumnElement[bool]:
     """A coluna de texto vazia: NULL ou só espaços."""
     return func.nullif(func.btrim(coluna), "").is_(None)
@@ -584,19 +834,30 @@ async def duimp_da_nota(session: AsyncSession, skus: set[str]) -> dict[str, str]
 
 
 async def gravar(
-    session: AsyncSession, itens: Sequence[ItemImportacao], cadastro: CadastroErp
+    session: AsyncSession,
+    itens: Sequence[ItemImportacao],
+    cadastro: CadastroErp,
+    *,
+    duimp_segmento: bool = False,
 ) -> Plano:
     """O GRAVAR, sem o commit: trava, planeja com o que está no banco travado, grava e confere
     (o que ficou no produto e a nota igual). Qualquer problema: `CargaError` (quem chama desfaz).
 
     `produto_regras` é tabela quente: a trava de cada linha espera no máximo `ESPERA_TRAVA`
-    (alguém gravando o mesmo produto no cadastro); passou disso, o banco desiste e nada fica."""
+    (alguém gravando o mesmo produto no cadastro); passou disso, o banco desiste e nada fica.
+
+    `duimp_segmento` (M-318): depois de travar os produtos, trava as linhas de `segments` e lê o
+    texto do segmento UMA vez; esse texto vai ao plano e ao banco. No fim, relê: mudou durante a
+    gravação, `CargaError` (nada fica)."""
     await session.execute(text(f"SET LOCAL lock_timeout = '{ESPERA_TRAVA}'"))
     tags = await tags_de_envio(session)
-    bases = {b for it in itens if (b := base_valida(it.sku, tags)) is not None}
-    plano = planejar(
-        itens, await ler_regras(session, bases, travar=True), cadastro, tags, gravado=True
-    )
+    bases = bases_da_carga(itens, tags, duimp_segmento=duimp_segmento)
+    regras = await ler_regras(session, bases, travar=True)
+    fatos: list[FatoSegmento] | None = None
+    if duimp_segmento:
+        await travar_segmentos(session)
+        fatos = await ler_fatos_segmento(session, itens, regras, cadastro, tags)
+    plano = planejar(itens, regras, cadastro, tags, gravado=True, fatos_segmento=fatos)
     davinci = (await session.execute(select(Product.sku).where(Product.sku.is_not(None)))).scalars()
     skus = skus_da_nota(plano, [*cadastro.por_sku, *davinci], tags)
     antes = await duimp_da_nota(session, skus)
@@ -613,6 +874,13 @@ async def gravar(
         raise CargaError(
             "Alguém gravou nestes produtos durante a carga: "
             + ", ".join(mudaram)
+            + ". Nada foi gravado. Rode de novo."
+        )
+    mudou_segmento = await textos_que_mudaram(session, plano)
+    if mudou_segmento:
+        raise CargaError(
+            "O texto do segmento mudou durante a carga: "
+            + ", ".join(mudou_segmento)
             + ". Nada foi gravado. Rode de novo."
         )
     nota = await duimp_da_nota(session, skus)
@@ -648,6 +916,21 @@ def montar_planilha(plano: Plano, quando: datetime) -> Workbook:
         ws.column_dimensions[get_column_letter(j)].width = largura
     ws.freeze_panes = "A2"
     ws.auto_filter.ref = f"A1:{get_column_letter(len(COLUNAS))}{max(1, len(plano.linhas) + 1)}"
+
+    if plano.linhas_segmento is not None:
+        # M-318: só com a opção; sempre com os códigos da lista, A–Z.
+        seg = wb.create_sheet(ABA_SEGMENTO)
+        _header(seg, 1, COLUNAS_SEGMENTO)
+        for i, ls in enumerate(plano.linhas_segmento, start=2):
+            for j, valor in enumerate(ls.celulas(), start=1):
+                _texto(seg, i, j, valor)
+        for j, largura in enumerate(LARGURAS_SEGMENTO, start=1):
+            seg.column_dimensions[get_column_letter(j)].width = largura
+        seg.freeze_panes = "A2"
+        seg.auto_filter.ref = (
+            f"A1:{get_column_letter(len(COLUNAS_SEGMENTO))}"
+            f"{max(1, len(plano.linhas_segmento) + 1)}"
+        )
 
     resumo = wb.create_sheet("Resumo")
     passo = "GRAVAR — o que entrou no produto" if plano.gravado else "CONFERIR — nada foi gravado"
@@ -713,6 +996,8 @@ def imprimir(plano: Plano, saida: Path, escrever: Callable[[str], None] = print)
     )
     for nome, n in plano.totais().items():
         escrever(f"  {nome}: {n}")
+    if plano.linhas_segmento is not None:
+        escrever(f'  DUIMP do segmento (M-318): veja a aba "{ABA_SEGMENTO}"')
     escrever(f"Relatório: {saida}")
 
 
@@ -724,23 +1009,31 @@ async def rodar(
     saida: Path,
     escrever: Callable[[str], None] = print,
     quando: datetime | None = None,
+    duimp_segmento: bool = False,
 ) -> Plano:
     """CONFERIR (só lê e escreve o Excel) ou GRAVAR (uma transação só; o Excel é escrito antes do
-    commit, num arquivo de passagem, e só ganha o nome final depois dele). Erro: desfaz tudo."""
+    commit, num arquivo de passagem, e só ganha o nome final depois dele). Erro: desfaz tudo.
+    `duimp_segmento` = a opção da M-318 (a mesma no conferir e no gravar)."""
     conferir_saida(saida)
     quando = quando or datetime.now(_SP)
     itens = await ler_importacao(session)
     if not gravar_agora:
         tags = await tags_de_envio(session)
-        bases = {b for it in itens if (b := base_valida(it.sku, tags)) is not None}
-        plano = planejar(itens, await ler_regras(session, bases), cadastro, tags, gravado=False)
+        bases = bases_da_carga(itens, tags, duimp_segmento=duimp_segmento)
+        regras = await ler_regras(session, bases)
+        fatos = (
+            await ler_fatos_segmento(session, itens, regras, cadastro, tags)
+            if duimp_segmento
+            else None
+        )
+        plano = planejar(itens, regras, cadastro, tags, gravado=False, fatos_segmento=fatos)
         await session.rollback()
         salvar_planilha(plano, quando, saida)
         imprimir(plano, saida, escrever)
         return plano
     passagem = saida.with_name(saida.name + ".parcial")
     try:
-        plano = await gravar(session, itens, cadastro)
+        plano = await gravar(session, itens, cadastro, duimp_segmento=duimp_segmento)
         salvar_planilha(plano, quando, passagem)
         await session.commit()
     except BaseException:
@@ -767,6 +1060,12 @@ def _argumentos(argv: list[str] | None = None) -> argparse.Namespace:
         metavar="ARQUIVO.csv",
         help="o CSV de produtos do ERP, em vez de pedir ao serviço erp",
     )
+    p.add_argument(
+        "--duimp-do-segmento",
+        action="store_true",
+        help="M-318: copia também a DUIMP do segmento dos 16 códigos (a mesma no conferir e no "
+        "gravar)",
+    )
     return p.parse_args(argv)
 
 
@@ -786,12 +1085,24 @@ async def _rodar(args: argparse.Namespace) -> int:
         cadastro = ler_csv(texto)
         if args.gravar:
             async with _db.SessionLocal() as session:
-                await rodar(session, gravar_agora=True, cadastro=cadastro, saida=saida)
+                await rodar(
+                    session,
+                    gravar_agora=True,
+                    cadastro=cadastro,
+                    saida=saida,
+                    duimp_segmento=args.duimp_do_segmento,
+                )
             return 0
         engine = _engine_so_leitura()
         try:
             async with async_sessionmaker(engine, expire_on_commit=False)() as session:
-                await rodar(session, gravar_agora=False, cadastro=cadastro, saida=saida)
+                await rodar(
+                    session,
+                    gravar_agora=False,
+                    cadastro=cadastro,
+                    saida=saida,
+                    duimp_segmento=args.duimp_do_segmento,
+                )
         finally:
             await engine.dispose()
     except CargaError as e:
