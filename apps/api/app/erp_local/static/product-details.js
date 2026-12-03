@@ -1,5 +1,5 @@
 'use strict';
-let editingProduct='',productEditTab='characteristics';
+let editingProduct='',productEditTab='shipping';
 // The screen state brings products light (only what lists read); the editor asks for the whole
 // product when it opens and keeps it a minute, so the per-minute refresh does not reload it.
 const fullProducts={};let fullProductLoading='';
@@ -118,18 +118,22 @@ function p2AskStructureReason(){
 // M-276 (02/12/2026): VENDA passa a Centro de custo | Categoria | Categoria de venda | Tag de envio |
 // Condição | Custo (R$) | Condição de venda | NCM | DUIMP padrão, uma coluna cada (a DUIMP perdeu a 2ª).
 // O NCM é do DaVinci, como a DUIMP padrão (productNcmInput).
-// M-294 (02/12/2026): "Prioridade" no grupo VENDA, logo depois da Tag de envio (p2PrioridadeBox): 10 caixas
-// nas 10 colunas, só neste grupo (bling-layout.css).
+// M-294 (02/12/2026): "Prioridade" logo depois da Tag de envio (p2PrioridadeBox).
+// M-358 (03/12/2026): todas as divisões com título: DESCRIÇÃO (a 1ª linha de antes), DIMENSÕES (à esquerda)
+// ao lado de CERTIFICADO, e VENDA com 8 caixas. Tag de envio e Prioridade foram para a aba Envio, embaixo
+// (productShipping).
 const productHeadLayout=[
- [{campos:['nome','composicao','produto_modelo','produto_modelo_fabricante','cor','formato','codigo','situacao']}],
- [{grupo:'certificado',titulo:'CERTIFICADO',campos:['ean','certificado','modelo','numero','validade','garantia']},{grupo:'dimensoes',titulo:'DIMENSÕES',campos:['comprimento','largura','altura','peso']}],
- [{grupo:'venda',titulo:'VENDA',campos:['centro_custo','categoria','categoria_venda','tag_envio','prioridade','condicao','custo','condicao_especial','ncm','duimp_padrao']}],
+ [{grupo:'descricao',titulo:'DESCRIÇÃO',campos:['nome','composicao','produto_modelo','produto_modelo_fabricante','cor','formato','codigo','situacao']}],
+ [{grupo:'dimensoes',titulo:'DIMENSÕES',campos:['comprimento','largura','altura','peso']},{grupo:'certificado',titulo:'CERTIFICADO',campos:['ean','certificado','modelo','numero','validade','garantia']}],
+ [{grupo:'venda',titulo:'VENDA',campos:['centro_custo','categoria','categoria_venda','condicao','custo','condicao_especial','ncm','duimp_padrao']}],
 ];
 const productCell=(campo,cells)=>`<div class="product-head-cell" data-campo="${campo}">${cells[campo]||''}</div>`;
 function productGroup(grupo,titulo,inner,cabeca=''){return `<section class="product-group" data-grupo="${grupo}"><div class="product-group-head"><h3 class="product-group-title">${titulo}</h3>${cabeca}</div><div class="product-group-cells">${inner}</div></section>`;}
 function productHead(cells){
  return productHeadLayout.map((row,index)=>`<div class="product-head-row" data-linha="${index+1}">${row.map(g=>{const inner=g.campos.map(c=>productCell(c,cells)).join('');return g.grupo?productGroup(g.grupo,g.titulo,inner,g.cabeca&&cells[g.cabeca]?productCell(g.cabeca,cells):''):inner;}).join('')}</div>`).join('');
 }
+// M-358: a aba Envio (sem título, como a Especificações), com as caixas Tag de envio e Prioridade de sempre.
+const productShipping=cells=>`<section class="product-group" data-grupo="envio"><div class="product-group-cells">${['tag_envio','prioridade'].map(c=>productCell(c,cells)).join('')}</div></section>`;
 // M-125 (28/11/2026): 14 campos obrigatórios — Modelo, Certificado, Número, Validade, as quatro medidas
 // (a caixa Real), Centro de custo, Categoria, Categoria de venda, Tag de envio, Custo (R$) e DUIMP
 // padrão. SÓ UMA MARCA NA TELA: " *" no rótulo e a marca data-p2-obrigatorio ("vazio"/"ok") na caixa.
@@ -1309,7 +1313,7 @@ async function p2ChooseTag(sku,value){
  p2Busy(true);
  let previa;
  try{previa=await davinciPost('/api/produtos/trocar-tag/previa',{skus:[sku],tag:value});}
- catch(e){p2Menu.busy=false;refreshProductMenuCells();message(e.message,true);return;}
+ catch(e){p2Menu.busy=false;refreshProductMenuCells();productTabOfField(sku,'tag_envio');message(e.message,true);return;}
  p2Close();
  const item=(previa.itens||[]).find(i=>i.sku===sku)||(previa.itens||[])[0]||{sku,novo:null,acao:'pular',motivo:'o DaVinci não devolveu a prévia'};
  const troca=item.acao==='alterar';
@@ -1439,7 +1443,7 @@ async function p2ChoosePrioridade(sku,d,value){
   const data=await rulesRequest('PUT',rulesUrl(sku),{prioridade_estoque:novo?novo.slice(1):null});productRulesData[sku]={state:'ok',data};productRulesChanged=true;
   const agora=Object.hasOwn(data,'prioridade_estoque')?p2PrioridadeTag(data.prioridade_estoque):novo,base=data.sku_base||d.sku_base;
   message(agora?`Prioridade de ${base}: ${agora}.`:`${base} ficou sem prioridade.`);
- }catch(e){message(e.message,true);}
+ }catch(e){productTabOfField(sku,'prioridade');message(e.message,true);}
  if(p2Menu.campo==='prioridade'&&p2Menu.sku===sku)p2Close(false);
  refreshProductMenuCells();refreshProductRulesCells();
 }
@@ -1482,9 +1486,10 @@ function productDetailsForm(){
  const product=state.products.find(p=>p.sku===editingProduct);
  if(!product)return '';
  const d=product.details||{},consulta=p2Travado(),kit=product.kind==='kit';
- // M-109: sem a aba Estoque. M-111: Estrutura só no produto composto. Abriria noutra: Características.
- const tabs=[['characteristics','Características'],...(kit?[['structure','Estrutura']]:[])];if(!tabs.some(([id])=>id===productEditTab))productEditTab='characteristics';
- const menus=productMenuCells(product);
+ // M-109: sem a aba Estoque. M-111: Estrutura só no produto composto.
+ // M-358: Envio | Especificações (a antiga Características) | Estrutura, uma por vez. Abriria noutra: Envio.
+ const menus=productMenuCells(product),tabs=[['shipping','Envio',()=>productShipping(menus)],['characteristics','Especificações',()=>productCharacteristics(product)],...(kit?[['structure','Estrutura',()=>productStructureEditor(product,consulta,menus.tipo_estoque)]]:[])];
+ if(!tabs.some(([id])=>id===productEditTab))productEditTab='shipping';
  const cells={
   nome:`<label>Nome *<input name="name" value="${esc(product.name??'')}" type="text" maxlength="120"></label>`,
   codigo:`<label>Código (SKU)<input value="${esc(product.sku)}" disabled></label>${state.consulta?.active?'':'<button type="button" class="secondary" id="product-rename-open">Trocar código</button>'}`,
@@ -1502,10 +1507,10 @@ function productDetailsForm(){
  // campos continuam travados (form.read-only). Fora do modo Consulta, Fechar e Salvar produto
  // continuam na faixa, dentro do formulário (M-297, 02/12/2026: o "Cancelar" virou "Fechar", só o nome).
  const top=consulta?'':'<div class="form-footer"><button type="button" class="secondary" id="product-edit-cancel">Fechar</button><button>Salvar produto</button></div>';
- return panel(`Produto · ${esc(product.sku)}`,'',`<form id="product-edit-form"${consulta?' class="read-only"':''}>${top}<div class="product-head">${productHead(cells)}</div><div class="reference-tabs" role="tablist" aria-label="Dados do produto">${tabs.map(([id,label])=>`<button type="button" role="tab" data-product-edit-tab="${id}" aria-selected="${productEditTab===id}" class="${productEditTab===id?'active':''}">${label}</button>`).join('')}</div><section data-product-section="characteristics" ${productEditTab==='characteristics'?'':'hidden'}>${productCharacteristics(product)}</section>${kit?`<section data-product-section="structure" ${productEditTab==='structure'?'':'hidden'}>${productStructureEditor(product,consulta,menus.tipo_estoque)}</section>`:''}${consulta?'':'<div class="form-footer"><button>Salvar alterações do produto</button></div>'}</form>`);
+ return panel(`Produto · ${esc(product.sku)}`,'',`<form id="product-edit-form"${consulta?' class="read-only"':''}>${top}<div class="product-head">${productHead(cells)}</div><div class="reference-tabs" role="tablist" aria-label="Dados do produto">${tabs.map(([id,label])=>`<button type="button" role="tab" data-product-edit-tab="${id}" aria-selected="${productEditTab===id}" class="${productEditTab===id?'active':''}">${label}</button>`).join('')}</div>${tabs.map(([id,,body])=>`<section data-product-section="${id}" ${productEditTab===id?'':'hidden'}>${body()}</section>`).join('')}${consulta?'':'<div class="form-footer"><button>Salvar alterações do produto</button></div>'}</form>`);
 }
 // Abre o cadastro de um produto (o clique no nome da lista e o "Abrir produto" de outra tela).
-function productEditOpen(sku){editingProduct=sku;productEditTab='characteristics';for(const id in productMediaData)delete productMediaData[id];for(const k in productRulesData)delete productRulesData[k];for(const k in productQuadrosData)delete productQuadrosData[k];productAdSaving.clear();p2Close(false);render();document.getElementById('product-edit-form')?.scrollIntoView({behavior:'smooth'});}
+function productEditOpen(sku){editingProduct=sku;productEditTab='shipping';for(const id in productMediaData)delete productMediaData[id];for(const k in productRulesData)delete productRulesData[k];for(const k in productQuadrosData)delete productQuadrosData[k];productAdSaving.clear();p2Close(false);render();document.getElementById('product-edit-form')?.scrollIntoView({behavior:'smooth'});}
 // M-304 (02/12/2026): "Abrir produto" (Pedidos › Situações, Painel de Faturamento). O endereço #products/CÓDIGO
 // (navigation.js) e a mensagem {tipo:'erp-abrir-produto', sku} da moldura do DaVinci (components/ErpTelas.vue)
 // abrem o cadastro na aba Produtos, depois de a lista carregar, sem diferenciar maiúscula. Sem o código exato,
@@ -1549,10 +1554,31 @@ document.addEventListener('click',e=>{
 });
 // A moldura do DaVinci pede para abrir um produto nesta tela (só do próprio site e da janela em volta).
 window.addEventListener('message',e=>{if(e.origin!==location.origin||e.source!==window.parent||e.data?.tipo!=='erp-abrir-produto')return;if(erpNivel==='movimentacao'||erpNivel==='nenhum')return;openProductBySku(String(e.data.sku||''));});
+// M-358 (03/12/2026): mostra uma aba do cadastro e esconde as outras. Só a tela: nada é salvo, nada fecha e
+// não conta como mudança.
+function productTabShow(id){
+ const form=document.getElementById('product-edit-form');if(!form?.querySelector(`[data-product-section="${id}"]`))return;
+ productEditTab=id;
+ for(const n of form.querySelectorAll('[data-product-section]'))n.hidden=n.dataset.productSection!==id;
+ for(const b of form.querySelectorAll('[data-product-edit-tab]')){const active=b.dataset.productEditTab===id;b.classList.toggle('active',active);b.setAttribute('aria-selected',String(active));}
+}
+// M-358: erro em campo de aba escondida — quem mostra o erro chama antes uma destas, que abre a aba do campo.
+// Pelo campo (o data-campo da caixa), só se o cadastro aberto ainda é o do produto:
+function productTabOfField(sku,campo){if(editingProduct===sku)productTabShow(document.querySelector(`#product-edit-form [data-campo="${campo}"]`)?.closest('[data-product-section]')?.dataset.productSection);}
+// Pela recusa ao salvar (o código do erro): as peças do kit e a Descrição curta. O número recusado é das peças só
+// com os números do alto certos (o servidor os confere antes; casas e limite de core.number): os do alto estão
+// sempre à vista e não mudam a aba.
+const productTopNumbers={net_weight_kg:3,gross_weight_kg:3,items_per_box:3,width_cm:3,height_cm:3,length_cm:3,cost_price:4};
+const productTopRefused=data=>Object.entries(productTopNumbers).some(([key,casas])=>{const v=data?.[key]??'',n=Number(v);return v!==''&&(!(n>=0&&n<=9999999)||Number(n.toFixed(casas))!==n);});
+function productTabOfError(code,payload){
+ code=String(code||'');
+ if(code.startsWith('structure_')||(['invalid_number','invalid_precision'].includes(code)&&payload?.structure&&!productTopRefused(payload.data)))productTabShow('structure');
+ else if(code==='rich_text')productTabShow('characteristics');
+}
 document.addEventListener('click',e=>{
  const edit=e.target.closest('[data-edit-product]'),tab=e.target.closest('[data-product-edit-tab]');
  if(edit)productEditOpen(edit.dataset.editProduct);
- if(tab){productEditTab=tab.dataset.productEditTab;const f=document.getElementById('product-edit-form');for(const n of f.querySelectorAll('[data-product-section]'))n.hidden=n.dataset.productSection!==productEditTab;for(const b of f.querySelectorAll('[data-product-edit-tab]')){const active=b===tab;b.classList.toggle('active',active);b.setAttribute('aria-selected',String(active));}}
+ if(tab)productTabShow(tab.dataset.productEditTab);
  if(e.target.closest('#product-edit-cancel')){editingProduct='';p2Close(false);render();}
  if(e.target.closest('#product-rename-open'))openProductRename();
  if(e.target.closest('[data-rename-cancel]'))document.getElementById('product-rename-dialog')?.remove();
@@ -1604,9 +1630,9 @@ function productSavePayload(product,form){
  if(section){
   const components=[...section.querySelectorAll('[data-p2-estrutura-linha]')].map(r=>({sku:r.querySelector('[name=sku]').value,quantity:p2RowQuantity(r)}));
   if(structureSignature(components)!==structureSignature(structure.components)){
-   if(product.kind==='kit'&&!components.length)throw new Error('O produto composto precisa de pelo menos uma peça.');
+   if(product.kind==='kit'&&!components.length)throw Object.assign(new Error('O produto composto precisa de pelo menos uma peça.'),{code:'structure_items'});
    const bad=components.find(c=>!(Number(c.quantity)>0));
-   if(bad)throw new Error(`Qtde inválida em ${bad.sku}: use um número maior que zero, ex.: 1,00.`);
+   if(bad)throw Object.assign(new Error(`Qtde inválida em ${bad.sku}: use um número maior que zero, ex.: 1,00.`),{code:'structure_items'});
    // O motivo é pedido na janela ao salvar (o servidor o exige).
    payload.structure={version:structure.version,components,reason:''};
   }
@@ -1618,7 +1644,7 @@ document.addEventListener('submit',async e=>{
  if(e.target.getAttribute('id')!=='product-edit-form')return;
  e.preventDefault();if(p2Travado()){message('Somente consulta: o cadastro continua sendo feito no Bling até a troca.',true);return;}if(document.getElementById('product-rename-dialog')){message('Conclua a edição aberta antes de salvar o produto.',true);return;}
  const product=state.products.find(p=>p.sku===editingProduct);
- let payload;try{payload=productSavePayload(product,e.target);}catch(error){message(error.message,true);return;}
+ let payload;try{payload=productSavePayload(product,e.target);}catch(error){productTabOfError(error.code);message(error.message,true);return;}
  if(payload.structure){const reason=await p2AskStructureReason();if(reason===null)return;payload.structure.reason=reason;}
  command('product.update',payload);
 });

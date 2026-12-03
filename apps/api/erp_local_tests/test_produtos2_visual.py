@@ -226,6 +226,9 @@ def test_m72_fotos_e_embalagem_com_o_selo_da_tabela_de_precos():
         "min-width:5.5rem;height:28px;padding:0 10px;border:1px solid;border-radius:8px;"
         "font-size:12px;font-weight:500;" in css
     )
+    # M-358 (03/12/2026): "3 fotos" e "4 vídeos" com a letra do selo (12px/500), a 8px um do outro.
+    assert "justify-content:center;gap:8px;" in _regra(css, ".p2-midia")
+    assert ".p2-midia-sub" not in css
 
 
 # M-107…M-112 (27/11/2026): o cadastro do produto. O comportamento está em ui.cjs; aqui, as medidas
@@ -239,17 +242,17 @@ def test_m112_grade_de_nove_colunas_com_os_grupos_e_quebra_em_quatro_e_dois():
     for regra in (
         # M-211 (01/12/2026): o Nome com 3 colunas (eram 5): Composição e Produto modelo antes da Cor.
         # M-251 (02/12/2026): com 2, para o Produto modelo fabricante entrar entre Produto modelo e Cor.
-        ".product-head-row>[data-campo=nome]{grid-column:span 2}",
+        ".product-group-cells>[data-campo=nome]{grid-column:span 2}",
         ".product-head-row>.product-group[data-grupo=certificado]{grid-column:span 5}",
         ".product-head-row>.product-group[data-grupo=dimensoes]{grid-column:span 4}",
-        ".product-head-row>.product-group[data-grupo=venda]{grid-column:1/-1}",
+        # M-358 (03/12/2026): DESCRIÇÃO e VENDA na linha inteira.
+        ".product-head-row>.product-group[data-grupo=descricao],.product-head-row>.product-group[data-grupo=venda]{grid-column:1/-1}",
         ".product-group-cells{display:grid;gap:16px;grid-template-columns:repeat(var(--p2-colunas,9),minmax(0,1fr))}",
         # M-187 (30/11/2026): + Garantia (meses): 6 caixas iguais no mesmo span 5 de antes.
         ".product-group[data-grupo=certificado]>.product-group-cells{--p2-colunas:6}",
         ".product-group[data-grupo=dimensoes]>.product-group-cells{--p2-colunas:4}",
-        # M-294 (02/12/2026): VENDA com a Prioridade e o NCM da M-276, uma coluna por caixa (a DUIMP padrão
-        # perdeu a 2ª): 10 caixas nas 10 colunas, só neste grupo.
-        ".product-group[data-grupo=venda]>.product-group-cells:has(>[data-campo]:nth-child(10)){--p2-colunas:10}",
+        # M-358 (03/12/2026): VENDA sem a Tag de envio e a Prioridade (aba Envio): 8 caixas iguais.
+        ".product-group[data-grupo=venda]>.product-group-cells{--p2-colunas:8}",
         # Título do grupo: maiúsculas, 11px, 700, 0,55px, cinza, fio de 0,75px embaixo. M-126
         # (28/11/2026): numa faixa de 34px (.product-group-head) com o texto embaixo e 8px depois.
         ".product-group-head{display:flex;align-items:flex-end;justify-content:space-between;gap:8px;"
@@ -264,13 +267,13 @@ def test_m112_grade_de_nove_colunas_com_os_grupos_e_quebra_em_quatro_e_dois():
     estreita = css[css.index("@media(max-width:1099.98px){\n .product-head-row") :]
     for regra in (
         ".product-head-row,.product-group-cells{grid-template-columns:repeat(4,minmax(0,1fr))}",
-        ".product-head-row>[data-campo=nome],.product-head-row>.product-group[data-grupo]{grid-column:1/-1}",
+        ".product-group-cells>[data-campo=nome],.product-head-row>.product-group[data-grupo]{grid-column:1/-1}",
     ):
         assert regra in estreita[: estreita.index("}\n}")], regra
     assert "[data-campo=duimp_padrao]" not in css
-    # M-294: as 10 colunas de VENDA só fora das regras de 4 e 2 por linha (abaixo de 1100px não mudam).
+    # M-358: as 8 colunas de VENDA só fora das regras de 4 e 2 por linha (abaixo de 1100px não mudam).
     sem_comentarios = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
-    assert "--p2-colunas:10" in sem_comentarios.split("@media(max-width:1099.98px){\n .product-head-row")[0]
+    assert "--p2-colunas:8" in sem_comentarios.split("@media(max-width:1099.98px){\n .product-head-row")[0]
     assert (
         "@media(max-width:619.98px){.product-head-row,.product-group-cells{grid-template-columns:repeat(2,minmax(0,1fr))}}"
         in css
@@ -296,12 +299,13 @@ def test_m112_letras_e_caixas_da_tabela_de_precos_so_no_cadastro():
         ".p2-regra-botao{display:block;width:100%;height:28px;min-height:28px;padding:0 8px;"
         "border:.75px solid rgb(229,231,235);border-radius:4px;background:#fff;color:rgb(15,23,41);"
         "font-size:12px;font-weight:400;",
-        # Abas 14px/400 (ativa rgb(15,23,41), as outras rgb(107,114,128)).
-        "#product-edit-form [role=tab]{background:transparent;border:0;border-radius:0;padding:9px 10px;"
-        "color:rgb(107,114,128);box-shadow:none;border-bottom:3px solid transparent;font-size:14px;"
-        "font-weight:400;line-height:20px}",
-        "#product-edit-form [role=tab][aria-selected=true]{border-bottom-color:var(--blue,#2453d4);"
-        "color:rgb(15,23,41);font-weight:400}",
+        # M-358 (03/12/2026): as abas como as do alto da lista (34px, 14px/400, raio 8px, 8px até o
+        # conteúdo), a ligada cheia na cor do tema, sem cor fixa.
+        "#product-edit-form [role=tablist]{gap:8px;margin-bottom:8px}",
+        "#product-edit-form [role=tab]{height:34px;min-height:34px;padding:6px 12px;border:1px solid rgb(229,231,235);"
+        "border-radius:8px;background:#fff;color:rgb(15,23,41);box-shadow:none;font-size:14px;font-weight:400;line-height:20px}",
+        "#product-edit-form [role=tab][aria-selected=true]{border-color:var(--tema);background:var(--tema);"
+        "color:var(--tema-sobre);filter:none}",
         # Cancelar e Salvar produto (fora do modo Consulta) igual ao Atualizar: 12px/500, 28px, raio 8px.
         # (No modo Consulta o Fechar foi para o canto superior direito: teste da M-121.)
         "#product-edit-form>.form-footer button{height:28px;min-height:28px;padding:0 10px;border-radius:8px;"
@@ -337,15 +341,20 @@ def test_m111_tabela_da_estrutura_nas_letras_da_tabela_de_precos():
     for regra in (
         ".p2-estrutura-tipo-linha>[data-campo=tipo_estoque]{grid-column:span 2}",
         ".p2-estrutura-moldura{border:.75px solid rgb(229,231,235);border-radius:4px;",
-        ".p2-estrutura>thead>tr>th{padding:0 8px;border:0;background:#fff;font-size:11px;line-height:16px;font-weight:600;",
+        # M-358 (03/12/2026): cabeçalho do tema (11px/700, 28px), tudo no centro menos a 2ª coluna, Qtde sem
+        # caixinha (a borda só ao clicar) e a linha de soma em 700, branca.
+        ".p2-estrutura>thead>tr{height:28px}",
+        ".p2-estrutura>thead>tr>th{padding:0 8px;border:0;background:var(--tema-cabecalho);font-size:11px;line-height:16px;"
+        "font-weight:700;letter-spacing:0;text-transform:none;color:var(--tema-cabecalho-texto)}",
         ".p2-estrutura>tbody>tr,.p2-estrutura>tfoot>tr{height:34px}",
         ".p2-estrutura>tbody>tr>td,.p2-estrutura>tfoot>tr>td{padding:4px 8px;border:0;border-top:1px solid rgb(229,231,235);"
         "background:#fff;font-size:12px;line-height:16px;font-weight:400;color:rgb(15,23,41);",
-        ".p2-estrutura>thead>tr>.num,.p2-estrutura>tbody>tr>.num,.p2-estrutura>tfoot>tr>.num{text-align:right;",
-        ".p2-estrutura>thead>tr>.p2-estrutura-n,.p2-estrutura>tbody>tr>.p2-estrutura-n{width:36px;text-align:center;color:rgb(107,114,128)}",
-        ".p2-estrutura>tfoot>tr>td{font-weight:600;background:rgb(249,250,251)}",
+        ".p2-estrutura>*>tr>*{text-align:center}\n.p2-estrutura>*>tr>:nth-child(2){text-align:left}",
+        ".p2-estrutura>*>tr>.p2-estrutura-n{width:36px}\n.p2-estrutura>tbody>tr>.p2-estrutura-n{color:rgb(107,114,128)}",
+        ".p2-estrutura>tfoot>tr>td{font-weight:700}",
         "#product-edit-form .p2-estrutura input.p2-estrutura-qtde{width:80px;height:24px;min-height:24px;padding:0 6px;"
-        "border:.75px solid rgb(229,231,235);border-radius:4px;",
+        "border:.75px solid transparent;border-radius:4px;background:transparent;",
+        "#product-edit-form .p2-estrutura input.p2-estrutura-qtde:focus{border-color:var(--tema)}",
         ".p2-estrutura-del{display:inline-flex;align-items:center;justify-content:center;padding:4px;border:0;"
         "border-radius:4px;background:none;color:rgb(220,38,38);",
         ".p2-estrutura-add{margin-top:8px;height:28px;min-height:28px;padding:0 10px;border:1px solid rgb(229,231,235);"
@@ -699,7 +708,7 @@ def test_m142_certificado_menu_de_480px_e_modelo_digitavel_no_modo_consulta():
 def test_m211_composicao_e_produto_modelo_na_linha_1_e_modelo_do_certificado_numa_linha_so():
     css = _css()
     # M-251 (02/12/2026): o Nome passou a 2 colunas (test_m251_…).
-    assert _regra(css, ".product-head-row>[data-campo=nome]") == "grid-column:span 2"
+    assert _regra(css, ".product-group-cells>[data-campo=nome]") == "grid-column:span 2"
     assert ".product-head-cell[data-campo=composicao],.product-head-cell[data-campo=produto_modelo],.product-head-cell[data-campo=cor]," in css
     assert _regra(css, ".product-group[data-grupo=certificado] [data-campo=modelo]>label") == "white-space:nowrap"
     assert (
@@ -713,7 +722,7 @@ def test_m211_composicao_e_produto_modelo_na_linha_1_e_modelo_do_certificado_num
     js = (STATIC / "product-details.js").read_text(encoding="utf-8")
     # M-251: + produto_modelo_fabricante entre produto_modelo e cor.
     assert (
-        "[{campos:['nome','composicao','produto_modelo','produto_modelo_fabricante','cor','formato','codigo','situacao']}]"
+        "campos:['nome','composicao','produto_modelo','produto_modelo_fabricante','cor','formato','codigo','situacao']}]"
         in js
     )
     caixa = js[js.index("function productModeloInput") :]
@@ -750,16 +759,18 @@ def test_m126_m251_fotos_medidas_na_linha_de_caracteristicas_com_o_botao_de_foto
 # ui.cjs.
 def test_m251_produto_modelo_fabricante_na_linha_1_com_as_caixas_alinhadas():
     css = _css()
-    assert _regra(css, ".product-head-row>[data-campo=nome]") == "grid-column:span 2"
-    larga = css[css.index("@media(min-width:1100px){\n .product-head-row[data-linha=\"1\"]") :]
+    assert _regra(css, ".product-group-cells>[data-campo=nome]") == "grid-column:span 2"
+    # M-358: a 1ª linha é o grupo DESCRIÇÃO.
+    linha = ".product-group[data-grupo=descricao]>.product-group-cells"
+    larga = css[css.index("@media(min-width:1100px){\n " + linha) :]
     larga = larga[: larga.index("\n}")]
     for regra in (
-        '.product-head-row[data-linha="1"]{row-gap:0}',
-        '.product-head-row[data-linha="1"]>.product-head-cell{display:grid;grid-row:span 3;'
+        linha + "{row-gap:0}",
+        linha + ">.product-head-cell{display:grid;grid-row:span 3;"
         "grid-template-rows:subgrid;grid-template-columns:minmax(0,1fr)}",
-        '.product-head-row[data-linha="1"]>.product-head-cell>label{grid-row:span 2;'
+        linha + ">.product-head-cell>label{grid-row:span 2;"
         "grid-template-rows:subgrid;align-items:end}",
-        '.product-head-row[data-linha="1"]>.product-head-cell>:not(label){justify-self:start}',
+        linha + ">.product-head-cell>:not(label){justify-self:start}",
     ):
         assert regra in larga, regra
     # Abaixo de 1100px, as regras de hoje: nada da subgrade, o Nome na linha inteira, 4 e 2 por linha; a
@@ -767,7 +778,7 @@ def test_m251_produto_modelo_fabricante_na_linha_1_com_as_caixas_alinhadas():
     estreita = css[css.index("@media(max-width:1099.98px){\n .product-head-row") :]
     estreita = estreita[: estreita.index("}\n}") + 1]
     assert "subgrid" not in estreita
-    assert ".product-head-row>[data-campo]:empty,.product-group-cells>[data-campo]:empty{display:none}" in estreita
+    assert ".product-group-cells>[data-campo]:empty{display:none}" in estreita
     assert css.count("subgrid") == 2
     # Branca e digitável no modo Consulta; travada, cinza (as regras da p2-regra, sem cor nova).
     assert (
@@ -1334,8 +1345,8 @@ def test_m256_caixinhas_da_data_como_as_dos_menus_da_barra():
 
 
 # M-276 (02/12/2026): VENDA com o NCM entre Condição de venda e DUIMP padrão, uma coluna cada (o grupo não
-# muda de largura). M-294 (02/12/2026): com a Prioridade, 10 caixas nas 10 colunas (só a regra :has da 10ª
-# caixa; nada de --p2-colunas fixo no grupo). Abaixo de 1100px, as regras de sempre (4 por linha; 2 abaixo de 620px) e o NCM à vista mesmo vazio (a caixa vazia
+# muda de largura). M-358 (03/12/2026): sem a Tag de envio e a Prioridade, 8 caixas iguais em 8 colunas.
+# Abaixo de 1100px, as regras de sempre (4 por linha; 2 abaixo de 620px) e o NCM à vista mesmo vazio (a caixa vazia
 # que some é a sem rótulo, :empty; a do NCM sempre tem o rótulo). A caixa é da classe p2-regra: branca e
 # digitável no modo Consulta, cinza travada, o cinza da sugestão no placeholder (sem cor nova). O
 # comportamento está em ui.cjs.
@@ -1343,11 +1354,11 @@ def test_m276_ncm_em_venda_com_a_duimp_em_uma_coluna():
     css = _css()
     assert _regra(css, ".product-head-row>.product-group[data-grupo=venda]") == "grid-column:1/-1"
     assert ".product-group-cells{display:grid;gap:16px;grid-template-columns:repeat(var(--p2-colunas,9),minmax(0,1fr))}" in css
-    assert "[data-grupo=venda]>.product-group-cells{--p2-colunas" not in css
+    assert _regra(css, ".product-group[data-grupo=venda]>.product-group-cells") == "--p2-colunas:8"
     assert "[data-campo=duimp_padrao]" not in css and "[data-campo=ncm]" not in css
     estreita = css[css.index("@media(max-width:1099.98px){\n .product-head-row") :]
     estreita = estreita[: estreita.index("}\n}") + 1]
-    assert ".product-head-row>[data-campo]:empty,.product-group-cells>[data-campo]:empty{display:none}" in estreita
+    assert ".product-group-cells>[data-campo]:empty{display:none}" in estreita
     for regra in (
         "#product-edit-form.read-only .p2-regra input:not(:disabled){pointer-events:auto;background:#fff;color:#21314b}",
         ".p2-regra input:disabled{background:#f6f7f9;color:#4a5568}",
@@ -1355,7 +1366,7 @@ def test_m276_ncm_em_venda_com_a_duimp_em_uma_coluna():
     ):
         assert regra in css, regra
     js = (STATIC / "product-details.js").read_text(encoding="utf-8")
-    assert "campos:['centro_custo','categoria','categoria_venda','tag_envio','prioridade','condicao','custo','condicao_especial','ncm','duimp_padrao']" in js
+    assert "campos:['centro_custo','categoria','categoria_venda','condicao','custo','condicao_especial','ncm','duimp_padrao']" in js
     caixa = js[js.index("function productNcmInput") :]
     caixa = caixa[: caixa.index("\n}")]
     assert '<label class="p2-regra"${title}>NCM<input data-p2-ncm maxlength="20" autocomplete="off" aria-label="NCM"' in caixa

@@ -276,6 +276,8 @@ async function command(kind,payload) {
     // Recusado porque o produto mudou (outra pessoa salvou no meio): a tela relê na hora, para o
     // cadastro aberto mostrar o produto de agora e o próximo salvamento valer.
     if(!response.ok&&result.code==='product_conflict')await refresh().catch(()=>{});
+    // M-358: erro do cadastro em campo de aba escondida abre a aba antes da mensagem.
+    if(!response.ok&&kind==='product.update')productTabOfError(result.code,payload);
     if(!response.ok)throw new Error(result.message||'Confira os campos da operação.');
     await refresh(); message(result.replayed?'Operação já confirmada; nenhum efeito foi duplicado.':'Operação confirmada no banco local.');return result;
   } catch(error) {message(error.message||'Falha local. Repita a mesma ação para conferir seu resultado.',true);}
