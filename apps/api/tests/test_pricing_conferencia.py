@@ -2931,6 +2931,71 @@ async def test_anuncio_misto_erro_de_envio_compara_com_o_preco_da_variacao(
 
 
 @pytest.mark.asyncio
+async def test_erro_de_envio_nao_conta_o_vinculo_morto(
+    db: AsyncSession, admin: User, cenario, marketplaces
+):
+    """03/12/2026 (TikTok barbosa A17 Pro Max 12.64): o anúncio congelado ou
+    excluído (vínculo morto, M-31) fica com o preço velho para sempre e
+    segurava o "último envio deu erro" do anúncio à venda. Ele não conta —
+    a menos que a leitura de agora diga que voltou a vender. Só o morto:
+    nada confirma."""
+    c = cenario
+    p_kit = (await db.execute(select(Product).where(Product.sku == "a003.sa+a001"))).scalar_one()
+    morto = _link(
+        admin,
+        c.ml,
+        p_kit,
+        "MLB102",
+        listing_type="gold_special",
+        catalog_listing=False,
+        morto_desde=datetime.now(UTC) - timedelta(days=18),
+        morto_motivo="produto congelado ou excluído",
+    )
+    db.add(morto)
+    await db.commit()
+    await _marcas(db, c, a003__kit=CellStatus.ERROR)
+    await _erro_gravado_em(db, c, "a003__kit", datetime.now(UTC) - timedelta(days=3))
+
+    lido = marketplaces.ml
+    voltou = {"ativo": True}
+
+    async def _leitor(cliente, vinculos):
+        saida = await lido(cliente, vinculos)
+        for lk in vinculos:
+            if lk.external_id == "MLB102":
+                saida[lk.id] = LeituraAnuncio(
+                    preco=Decimal("40"), ativo=voltou["ativo"], motivo=None
+                )
+        return saida
+
+    marketplaces.leitores["ml"] = _leitor
+
+    # O morto voltou a vender (leitura ativa) com 40 ≠ 59: conta, e fica.
+    linha = await conferencia.conferir_celula("celular", c.kit.id, c.a003.id)
+    assert {a["anuncio"] for a in linha["anuncios"]} >= {"MLB101", "MLB102"}
+    assert linha["sem_erro_de_envio"] is False
+    assert await _estado(db, c, "a003__kit") == CellStatus.ERROR
+
+    # Fora de venda: não conta; o vivo (MLB101 59) confere e a marca sai.
+    voltou["ativo"] = False
+    linha = await conferencia.conferir_celula("celular", c.kit.id, c.a003.id)
+    assert linha["sem_erro_de_envio"] is True
+    assert await _estado(db, c, "a003__kit") == CellStatus.AUTO
+
+    # Só o vínculo morto: nada confirma.
+    [cel] = [
+        x
+        for x in await conferencia.montar_celulas(db, "celular", {"ml"})
+        if x.produto.id == c.a003.id and x.conta.id == c.kit.id
+    ]
+    so_morto = [lk for lk in cel.links if lk.external_id == "MLB102"]
+    assert so_morto
+    cel.links = so_morto
+    leituras = {so_morto[0].id: LeituraAnuncio(preco=cel.preco, ativo=False, motivo=None)}
+    assert conferencia.preco_confere(cel, leituras) is False
+
+
+@pytest.mark.asyncio
 async def test_rota_da_celula_e_get_dizem_onde_o_erro_de_envio_vale(
     db: AsyncSession, client: AsyncClient, make_user, cenario, auth_as: Callable, marketplaces
 ):

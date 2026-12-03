@@ -1110,13 +1110,15 @@ def preco_confere(celula: Celula, leituras: dict[UUID, LeituraAnuncio] | None) -
     dentro dos 3%) — a marca saía, o (!) também não acendia, e nada mais
     mostrava que o anúncio ficou no preço velho. Os erros antigos de verdade
     (TikTok eron/barbosa/jlas de 10/09) estão com o preço exato e saem igual.
-    Anúncio inativo conta aqui, embora a tela o tire da margem (item 9a)."""
-    if celula.situacao is not None or not celula.links or not leituras:
+    Anúncio inativo conta aqui, embora a tela o tire da margem (item 9a) —
+    menos o vínculo morto (`_vinculos_que_contam`)."""
+    vivos = _vinculos_que_contam(celula, leituras)
+    if not vivos:
         return False
     tabela = celula.preco
     if tabela is None or tabela <= 0:
         return False
-    for lk in celula.links:
+    for lk in vivos:
         leitura = leituras.get(lk.id)
         if not isinstance(leitura, LeituraAnuncio) or leitura.preco is None:
             return False
@@ -1136,13 +1138,36 @@ def por_variacao_possivel(celula: Celula, department: str | None) -> bool:
     )
 
 
-def _todas_lidas(celula: Celula, leituras: dict[UUID, LeituraAnuncio] | None) -> bool:
-    """Todos os anúncios da célula lidos, com preço (sem comparar)."""
+def _vinculos_que_contam(
+    celula: Celula, leituras: dict[UUID, LeituraAnuncio] | None
+) -> list[ProductLink]:
+    """Os vínculos que dizem se o erro de envio ainda vale. Fica de fora o
+    vínculo já marcado como morto (M-31: congelado, excluído, encerrado) que
+    a leitura de agora não diz à venda — o preço não muda mais ali, e o envio
+    que chega num vivo não grava erro (`push.push_one`: o `error` é "nenhum
+    anúncio recebeu"). 03/12/2026: no TikTok barbosa A17 Pro Max 12.64 o
+    anúncio congelado desde 15/11 (R$ 876) segurava o cartão do anúncio à
+    venda. Lista vazia = nada confirma (sem leitura, célula decidida ou só
+    vínculo morto)."""
     if celula.situacao is not None or not celula.links or not leituras:
-        return False
-    return all(
+        return []
+    vivos = []
+    for lk in celula.links:
+        leitura = leituras.get(lk.id)
+        ativo = isinstance(leitura, LeituraAnuncio) and leitura.ativo is True
+        if _vinculo_morto(lk.morto_desde, lk.morto_motivo) and not ativo:
+            continue
+        vivos.append(lk)
+    return vivos
+
+
+def _todas_lidas(celula: Celula, leituras: dict[UUID, LeituraAnuncio] | None) -> bool:
+    """Todos os anúncios que contam (`_vinculos_que_contam`) lidos, com preço
+    (sem comparar)."""
+    vivos = _vinculos_que_contam(celula, leituras)
+    return bool(vivos) and all(
         isinstance(leituras.get(lk.id), LeituraAnuncio) and leituras[lk.id].preco is not None
-        for lk in celula.links
+        for lk in vivos
     )
 
 
@@ -1190,17 +1215,18 @@ async def tirar_erro_de_envio_vencido(
         chave = (c.conta.id, c.produto.id)
         esperado[chave] = c.preco
         if por_variacao_possivel(c, department):
+            vivos = _vinculos_que_contam(c, leituras) if _todas_lidas(c, leituras) else []
             por_vinculo[chave] = (
                 _LidoPorVinculo(
                     links=tuple(
                         SimpleNamespace(
                             id=lk.id, external_id=lk.external_id, variation_id=lk.variation_id
                         )
-                        for lk in c.links
+                        for lk in vivos
                     ),
-                    lidos={lk.id: Decimal(str(leituras[lk.id].preco)) for lk in c.links},
+                    lidos={lk.id: Decimal(str(leituras[lk.id].preco)) for lk in vivos},
                 )
-                if _todas_lidas(c, leituras)
+                if vivos
                 else None
             )
     tirados = await _erro_vira_auto_se_o_preco_confere(
