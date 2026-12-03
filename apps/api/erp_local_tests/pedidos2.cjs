@@ -60,6 +60,8 @@ async function setup(opts={}){
  return e;
 }
 
+// A largura do Status como o jsdom a devolve (ele não resolve var(); o navegador dá 150 a 320px).
+const PV_STATUS_LARGURA='clamp(150px,calc(100vw - var(--pv-outras,1208px) - 48px),320px)';
 test('M-176: Pedidos 2 opens on the new bar with Situação (1) and 197 pedidos; no strip, tabs, rail, subtitle or corner Atualizar; nothing says loja or Bling',async()=>{
  const e=await setup(),d=e.d;
  assert.equal(d.body.dataset.screen,'orders');assert.equal(d.body.dataset.ordersView,'store');
@@ -68,7 +70,8 @@ test('M-176: Pedidos 2 opens on the new bar with Situação (1) and 197 pedidos;
  const search=d.querySelector('#pv-bar [name=query]');
  assert.equal(search.placeholder,'Buscar por número ou nome...');
  assert.equal(search.title,'Número do pedido no sistema ou no marketplace, cliente, conta, SKU ou produto');
- assert.deepEqual(e.bar(),['Plataforma','Contas','Equipes','Situação (1)','Logística','Data','Layout','Excel','Atualizar']);
+ // 03/12/2026: a Logística saiu da barra (foi para o Layout, coluna e "Filtrar").
+ assert.deepEqual(e.bar(),['Plataforma','Contas','Equipes','Situação (1)','Data','Layout','Excel','Atualizar']);
  assert.ok(d.querySelector('[data-pv-menu="situacao"]').classList.contains('is-filtered'));
  assert.ok(d.querySelector('[data-pv-refresh]').classList.contains('catalog-bar-primary'));
  assert.equal(d.querySelector('[data-pv-count]').textContent,'197 pedidos · 0 selecionados');
@@ -92,7 +95,10 @@ test('M-176: Pedidos 2 opens on the new bar with Situação (1) and 197 pedidos;
  // linhas vão até a borda da moldura e as larguras pedidas valem em qualquer tela.
  const tabela=d.querySelector('table.pv-grid');
  assert.equal(tabela.style.minWidth,`${34+214+88+210+96+104+196+150+96+170}px`);assert.equal(tabela.style.width,'100%');
- assert.deepEqual([...tabela.querySelectorAll('col')].map(c=>e.css(c).width),['34px','214px','88px','210px','96px','196px','150px','104px','96px','170px','auto']);
+ // O Status (7ª) usa a sobra das outras colunas à vista (--pv-outras): o jsdom não resolve var() e devolve a
+ // regra; num navegador de verdade ela dá 150 a 320px (medido no E2E da Logística no Layout, 03/12/2026).
+ const larguras=[...tabela.querySelectorAll('col')].map(c=>e.css(c).width);
+ assert.deepEqual(larguras.filter((_,i)=>i!==6),['34px','214px','88px','210px','96px','196px','104px','96px','170px','auto']);assert.equal(larguras[6],PV_STATUS_LARGURA);
  assert.equal(tabela.querySelector('col:last-child').className,'pv-col-resto');
  const ultimas=[tabela.querySelector('thead tr'),...tabela.querySelectorAll('tbody tr')].map(tr=>tr.lastElementChild);
  assert.equal(ultimas.length,6);assert.ok(ultimas.every(c=>c.classList.contains('pv-resto')&&c.textContent===''&&c.getAttribute('aria-hidden')==='true'&&e.css(c).paddingLeft==='0px'));
@@ -424,18 +430,18 @@ test('M-257: one function only — the Data shortcuts and the day count are defi
  assert.equal(duas.diasAntes.length,2);assert.equal(duas.atalhos.length,2);
 });
 
-test('M-177: Layout has the 18 columns A–Z (the 10 of M-177 off; Previsão de entrega and Status na plataforma, of 01/12, on), shows them in screen order with the asked widths, and one line per item',async()=>{
+test('M-177: Layout has the 20 columns A–Z (the 10 of M-177 and Logística, of 03/12, off; Previsão de entrega and Status na plataforma, of 01/12, on), shows them in screen order with the asked widths, and one line per item',async()=>{
  const e=await setup({labels:true}),d=e.d;
  const box=e.menu('layout');
  assert.deepEqual([...box.querySelectorAll('[data-pv-layout-row]')].map(r=>[r.querySelector('label').textContent,r.querySelector('input').checked]),[
-  ['Centro de custo',false],['CEP',false],['Chamado',false],['Cliente',true],['Conta',true],['Data',true],['Envio',true],['Etiqueta',false],['Número',false],['Previsão de entrega',true],['Produtos',false],
+  ['Centro de custo',false],['CEP',false],['Chamado',false],['Cliente',true],['Conta',true],['Data',true],['Envio',true],['Etiqueta',false],['Logística',false],['Número',false],['Previsão de entrega',true],['Produtos',false],
   ['Produtos categoria',false],['Produtos condições',false],['Rastreamento',false],['Situação',true],['SKU',false],['Status na plataforma',true],['Tag de envio',false],['Total (R$)',true]]);
- // "Filtrar" nas novas menos CEP; as seis de antes filtram pela barra.
- assert.deepEqual([...box.querySelectorAll('[data-pv-layout-filter]')].map(b=>b.dataset.pvLayoutFilter).sort(),['centro_custo','chamado','etiqueta','produtos','produtos_categoria','produtos_condicoes','rastreamento','sku','tag_envio']);
+ // "Filtrar" nas novas menos CEP, e na Logística (03/12/2026: o filtro dela saiu da barra); as de antes filtram pela barra.
+ assert.deepEqual([...box.querySelectorAll('[data-pv-layout-filter]')].map(b=>b.dataset.pvLayoutFilter).sort(),['centro_custo','chamado','etiqueta','logistica','produtos','produtos_categoria','produtos_condicoes','rastreamento','sku','tag_envio']);
  d.querySelector('[data-pv-layout-all]').click();await settle();await settle();
- assert.deepEqual(e.headers(),['','Pedido marketplace','Data','Cliente','Total (R$)','Situação','Status','Envio','Prev. entrega','Conta','Número','Produtos','SKU','Produtos categoria','Produtos condições','Centro de custo','Tag de envio','CEP','Etiqueta','Rastreamento','Chamado']);
- assert.deepEqual([...d.querySelectorAll('table.pv-grid col')].slice(10).map(c=>e.css(c).width),['78px','300px','170px','130px','130px','130px','130px','90px','156px','170px','104px','auto']);
- assert.equal(d.querySelector('table.pv-grid').style.minWidth,`${34+214+88+210+96+196+150+104+96+170+78+300+170+130*4+90+156+170+104}px`);assert.equal(d.querySelector('table.pv-grid').style.width,'100%');
+ assert.deepEqual(e.headers(),['','Pedido marketplace','Data','Cliente','Total (R$)','Situação','Status','Envio','Logística','Prev. entrega','Conta','Número','Produtos','SKU','Produtos categoria','Produtos condições','Centro de custo','Tag de envio','CEP','Etiqueta','Rastreamento','Chamado']);
+ assert.deepEqual([...d.querySelectorAll('table.pv-grid col')].slice(7).map(c=>e.css(c).width),['104px','170px','96px','170px','78px','300px','170px','130px','130px','130px','130px','90px','156px','170px','104px','auto']);
+ assert.equal(d.querySelector('table.pv-grid').style.minWidth,`${34+214+88+210+96+196+150+104+170+96+170+78+300+170+130*4+90+156+170+104}px`);assert.equal(d.querySelector('table.pv-grid').style.width,'100%');
  assert.equal(e.cell('261130KQCTTCRB','Número').textContent,'311299','marcado no Layout, o número do sistema aparece');
  assert.equal(JSON.parse(e.w.localStorage.getItem('erp.pedidos2.colunas')).chamado,true,'a escolha fica neste navegador');
  // 310854: dois kits, um por linha, "2× " no de quantidade 2; kit numa linha com os de dentro na dica.
@@ -1137,9 +1143,10 @@ test('01/12: Status shows what Logística keeps of each order on the page (the a
  // Uma leitura em lote, só com os números da página, com o login da pessoa.
  const lote=()=>e.calls('/api/pedidos-venda/logistica');
  assert.deepEqual(lote().map(c=>[c.method,c.body,c.credentials]),[['POST',{numeros:['303455','310854','311214','311299']},'same-origin']]);
- assert.equal(e.css(d.querySelector('table.pv-grid col.pv-col-status')).width,'150px');
+ assert.equal(e.css(d.querySelector('table.pv-grid col.pv-col-status')).width,PV_STATUS_LARGURA);
  // 03/12/2026: num navegador de verdade o Status usa a sobra da tela (150 a 320px); com o painel aberto desconta os 480px dele.
- assert.match(realCss,/\.pv-grid \.pv-col-status\{width:150px;width:clamp\(150px,calc\(100vw - 1256px\),320px\)\}body\[data-painel-lateral\] \.pv-grid \.pv-col-status\{width:150px;width:clamp\(150px,calc\(100vw - 1736px\),320px\)\}/);
+ // (Logística no Layout) A sobra é a das colunas à vista (--pv-outras, gravada pelo pvAfterRender; 1208px = as padrão).
+ assert.match(realCss,/\.pv-grid \.pv-col-status\{width:150px;width:clamp\(150px,calc\(100vw - var\(--pv-outras,1208px\) - 48px\),320px\)\}body\[data-painel-lateral\] \.pv-grid \.pv-col-status\{width:150px;width:clamp\(150px,calc\(100vw - var\(--pv-outras,1208px\) - 528px\),320px\)\}/);
  const b=e.cell('2000016301250687','Status').querySelector('[data-pv-status]');
  assert.equal(b.textContent,'Pago | Enviado');assert.match(b.title,/^Pago \| Enviado · Objeto em transferência .* — clique para ver o envio e a localização$/);
  assert.equal(e.cell('2000019863142634','Status').textContent,'Pago | Pronto para enviar | Etiqueta impressa');
@@ -1223,62 +1230,85 @@ test('01/12: with an API that does not have the Status route yet, the column sho
  d.querySelector('[data-pv-refresh]').click();await settle();await settle();
  assert.equal(e.calls('/api/pedidos-venda/logistica').length,1);assert.equal(e.headers().includes('Status'),false);
 });
-test('01/12: the "Logística" filter sits beside Situação with one checkbox per group Logística highlights and how many orders each has; ticking lists those orders in any situation (the other filters stay; Situação loses its mark and says why); touching Situação or Limpar turns it off; Atualizar reads the groups again',async()=>{
+test('03/12: the Logística filter left the bar for the Layout ("Filtrar" of the Logística column) with the same checkboxes, counts, note and rule: ticking lists those orders in any situation, with the column on or off (the other filters stay; Situação loses its mark and says why); touching Situação or Limpar turns it off; Atualizar reads the groups again; with the read down, it says so and Limpar still works',async()=>{
  const e=await setup(),d=e.d;
- const botao=k=>d.querySelector(`[data-pv-menu="${k}"]`),caixa=k=>e.option('data-pv-option','logistica',k),lidas=()=>e.calls('/api/pedidos-venda/logistica/urgentes');
+ const botao=k=>d.querySelector(`[data-pv-menu="${k}"]`),caixa=k=>e.option('data-pv-lvalue','logistica',k),lidas=()=>e.calls('/api/pedidos-venda/logistica/urgentes');
+ const link=()=>d.querySelector('[data-pv-layout-filter="logistica"]'),layoutLigado=()=>botao('layout').classList.contains('is-filtered');
  const naTela=()=>[...d.querySelectorAll('tr[data-pv-row]')].map(tr=>tr.dataset.pvRow.split('|').pop());
  const abre=k=>{if(!d.querySelector(`[data-pv-menu-box="${k}"]`))botao(k).click();return d.querySelector(`[data-pv-menu-box="${k}"]`);};
  assert.deepEqual(lidas().map(c=>[c.method,c.credentials]),[['GET','same-origin']]);
- // Na barra, logo depois de Situação, igual aos outros filtros; nada de fileira acima da lista.
- assert.deepEqual(e.bar(),['Plataforma','Contas','Equipes','Situação (1)','Logística','Data','Layout','Excel','Atualizar']);
- assert.equal(botao('logistica').classList.contains('is-filtered'),false);assert.match(botao('logistica').title,/Pedidos que a Logística destaca/);
+ // A barra sem a Logística; nada de fileira acima da lista.
+ assert.deepEqual(e.bar(),['Plataforma','Contas','Equipes','Situação (1)','Data','Layout','Excel','Atualizar']);
+ assert.equal(botao('logistica'),null);
  assert.equal(d.querySelector('[data-pv-urgentes]'),null);assert.equal(d.getElementById('pv-bar').nextElementSibling.classList.contains('pv-split'),true);
- // O menu: Marcar todas · Limpar, uma caixinha por grupo com a contagem (a explicação na dica; o grave em vermelho) e a nota.
- const box=abre('logistica');
+ // No Layout: a linha Logística, desmarcada, com a explicação na dica e o "Filtrar".
+ const linha=e.menu('layout').querySelector('[data-pv-layout-row="logistica"]');
+ assert.equal(linha.querySelector('label').textContent,'Logística');assert.equal(linha.querySelector('[data-pv-column]').checked,false);
+ assert.equal(linha.querySelector('label').title,'Pedidos que a Logística destaca: problemas, sem regra, divergência, Correios parados e monitorar');
+ assert.equal(link().textContent,'Filtrar');assert.equal(link().classList.contains('is-on'),false);assert.equal(layoutLigado(),false);
+ // O "Filtrar": Marcar todas · Limpar, uma caixinha por grupo com a contagem (a explicação na dica; o grave em vermelho) e a nota.
+ const box=e.filter('logistica');
  assert.deepEqual([...box.querySelectorAll('.catalog-bar-menu-head button')].map(b=>b.textContent),['Marcar todas','Limpar']);
- assert.deepEqual([...box.querySelectorAll('.catalog-bar-options label')].map(l=>[l.textContent,l.querySelector('input').checked,l.classList.contains('pv-log-grave')]),
+ assert.deepEqual([...box.querySelectorAll('.p2-layout-values label')].map(l=>[l.textContent,l.querySelector('input').checked,l.classList.contains('pv-log-grave')]),
   [['Problemas sem chamado (1)',false,true],['Problemas (2)',false,false],['Sem regra (0)',false,false],['Divergência (1)',false,false],['Correios parados (1)',false,false],['Monitorar (1)',false,false]]);
  assert.match(box.querySelector('label').title,/ninguém está olhando/);assert.equal(e.css(box.querySelector('label.pv-log-grave')).color,'rgb(190, 18, 60)');
+ assert.equal(e.css(box.querySelectorAll('.p2-layout-values label')[1]).color===e.css(box.querySelector('label.pv-log-grave')).color,false,'só o grave em vermelho');
  assert.equal(box.querySelector('.pv-log-nota').textContent,'Os marcados aparecem em qualquer situação.');assert.doesNotMatch(box.textContent,/Bling/);
  // Sem nada marcado, a lista é a de sempre (Situação = Em aberto) e não manda números.
  assert.deepEqual(e.last().situacoes,[6]);assert.equal('numeros' in e.last(),false);assert.equal(naTela().length,5);
- // Marcar: só os pedidos do grupo, em QUALQUER situação (sem o filtro Situação), da 1ª página; o menu segue aberto.
+ // Marcar: só os pedidos do grupo, em QUALQUER situação (sem o filtro Situação), da 1ª página; a caixa segue aberta.
  d.querySelector('[data-pv-page="1"]').click();await settle();assert.equal(e.last().offset,50);
- abre('logistica');e.change(caixa('problemas'),true);await settle();
+ e.filter('logistica');e.change(caixa('problemas'),true);await settle();
  assert.deepEqual(e.last().numeros,['303455','310854']);assert.equal('situacoes' in e.last(),false);assert.equal(e.last().offset,0);
  assert.deepEqual(naTela(),['2000016301250687','PO-029-1']);
- assert.equal(botao('logistica').textContent.trim(),'Logística (1)');assert.ok(botao('logistica').classList.contains('is-filtered'));
- assert.ok(d.querySelector('[data-pv-menu-box="logistica"]'),'o menu não fecha ao marcar');assert.equal(caixa('problemas').checked,true);
+ assert.equal(link().textContent,'Filtro ligado');assert.ok(link().classList.contains('is-on'));assert.ok(layoutLigado(),'o Layout acende, como nos outros filtros dele');
+ assert.ok(d.querySelector('[data-pv-layout-box="logistica"]'),'a caixa não fecha ao marcar');assert.equal(caixa('problemas').checked,true);
+ assert.equal(e.headers().includes('Logística'),false,'o filtro vale com a coluna desmarcada');
  assert.equal(lidas().length,1,'marcar não lê os grupos de novo');
  // A Situação fica sem efeito: perde o destaque e a contagem, e diz por quê (no botão e no menu dela).
- assert.equal(botao('situacao').textContent.trim(),'Situação');assert.equal(botao('situacao').classList.contains('is-filtered'),false);assert.match(botao('situacao').title,/em qualquer situação/);
+ assert.equal(botao('situacao').textContent.trim(),'Situação');assert.equal(botao('situacao').classList.contains('is-filtered'),false);assert.match(botao('situacao').title,/filtro Logística ligado \(no Layout\).*em qualquer situação/);
  // Duas marcadas: os pedidos dos dois grupos, sem repetir.
  e.change(caixa('correios_parado'),true);await settle();
- assert.deepEqual(e.last().numeros,['303455','310854']);assert.equal(botao('logistica').textContent.trim(),'Logística (2)');
+ assert.deepEqual(e.last().numeros,['303455','310854']);
  e.change(caixa('divergencia'),true);await settle();
  assert.deepEqual(e.last().numeros,['303455','310854','311299']);assert.deepEqual(naTela(),['2000016301250687','261130KQCTTCRB','PO-029-1']);
+ // Desmarcar um: sai.
+ e.change(caixa('divergencia'),false);await settle();
+ assert.deepEqual(e.last().numeros,['303455','310854']);
+ e.change(caixa('divergencia'),true);await settle();
  // Os outros filtros da barra seguem valendo junto.
  e.menu('plataforma');e.change(e.option('data-pv-option','plataforma','ml'),true);await settle();
  assert.deepEqual([e.last().plataformas,e.last().numeros],[['ml'],['303455','310854','311299']]);
  e.change(e.option('data-pv-option','plataforma','ml'),false);await settle();
+ // A coluna ligada não muda o filtro.
+ e.columns(['logistica']);await settle();
+ assert.deepEqual(e.last().numeros,['303455','310854','311299']);assert.ok(e.headers().includes('Logística'));
  // Limpar desmarca tudo e a Situação volta a valer; Marcar todas é filtro (os pedidos de todos os grupos).
- abre('logistica').querySelector('[data-pv-none="logistica"]').click();await settle();
- assert.equal('numeros' in e.last(),false);assert.deepEqual(e.last().situacoes,[6]);assert.equal(botao('logistica').textContent.trim(),'Logística');assert.equal(botao('situacao').textContent.trim(),'Situação (1)');assert.equal(naTela().length,5);
- abre('logistica').querySelector('[data-pv-all="logistica"]').click();await settle();
- assert.deepEqual(e.last().numeros,['303455','310854','311214','311299']);assert.equal(botao('logistica').textContent.trim(),'Logística (6)');
- // Mexer no filtro Situação desmarca a Logística: a pessoa voltou a filtrar por situação.
- const sit=abre('situacao');assert.match(sit.querySelector('.pv-log-nota').textContent,/Mexer aqui desmarca a Logística/);
+ e.filter('logistica').querySelector('[data-pv-lnone="logistica"]').click();await settle();
+ assert.equal('numeros' in e.last(),false);assert.deepEqual(e.last().situacoes,[6]);assert.equal(link().textContent,'Filtrar');assert.equal(layoutLigado(),false);
+ assert.equal(botao('situacao').textContent.trim(),'Situação (1)');assert.equal(naTela().length,5);
+ e.filter('logistica').querySelector('[data-pv-lall="logistica"]').click();await settle();
+ assert.deepEqual(e.last().numeros,['303455','310854','311214','311299']);assert.equal(e.filter('logistica').querySelectorAll('input:checked').length,6);assert.equal(link().textContent,'Filtro ligado');
+ // Mexer no filtro Situação desliga a Logística: a pessoa voltou a filtrar por situação.
+ const sit=abre('situacao');assert.match(sit.querySelector('.pv-log-nota').textContent,/Mexer aqui desliga o filtro Logística/);
  e.change(e.option('data-pv-option','situacao','21'),true);await settle();
- assert.equal('numeros' in e.last(),false);assert.deepEqual([...e.last().situacoes].sort((a,b)=>a-b),[6,21]);assert.equal(botao('logistica').textContent.trim(),'Logística');assert.equal(botao('situacao').textContent.trim(),'Situação (2)');
+ assert.equal('numeros' in e.last(),false);assert.deepEqual([...e.last().situacoes].sort((a,b)=>a-b),[6,21]);assert.equal(botao('situacao').textContent.trim(),'Situação (2)');
  assert.equal(d.querySelector('[data-pv-menu-box="situacao"] .pv-log-nota'),null);
+ assert.equal(e.filter('logistica').querySelectorAll('input:checked').length,0);assert.equal(link().textContent,'Filtrar');
+ // O "Marcar todas"/"Limpar" da Situação também desliga.
+ e.filter('logistica');e.change(caixa('problemas'),true);await settle();assert.equal(link().textContent,'Filtro ligado');
+ abre('situacao').querySelector('[data-pv-none="situacao"]').click();await settle();
+ assert.equal('numeros' in e.last(),false);assert.equal(e.filter('logistica').querySelectorAll('input:checked').length,0);
+ abre('situacao').querySelector('[data-pv-none="situacao"]').click();await settle();
+ abre('situacao');e.change(e.option('data-pv-option','situacao','6'),true);await settle();assert.deepEqual(e.last().situacoes,[6]);
  // O Atualizar relê os grupos; com caixinha marcada, a lista acompanha os números novos. O Excel leva os mesmos.
- abre('logistica');e.change(caixa('problemas'),true);await settle();
+ e.filter('logistica');e.change(caixa('problemas'),true);await settle();
  e.f.urgentes.grupos[1]={...e.f.urgentes.grupos[1],pedidos:1,numeros:['310854']};
  d.querySelector('[data-pv-refresh]').click();await settle();await settle();
- assert.equal(lidas().length,2);assert.equal(abre('logistica').querySelectorAll('label')[1].textContent,'Problemas (1)');
+ assert.equal(lidas().length,2,'o Atualizar relê os grupos uma vez');assert.equal(e.filter('logistica').querySelectorAll('.p2-layout-values label')[1].textContent,'Problemas (1)');
  assert.deepEqual(e.last().numeros,['310854']);assert.deepEqual(naTela(),['2000016301250687']);
  d.querySelector('[data-pv-excel]').click();await settle();
- const x=e.calls('/api/erp-local/store-sales/excel').at(-1).body;assert.deepEqual(x.numeros,['310854']);assert.equal('situacoes' in x,false);
+ const x=e.calls('/api/erp-local/store-sales/excel').at(-1).body;assert.deepEqual(x.numeros,['310854']);assert.equal('situacoes' in x,false);assert.equal(x.colunas.includes('logistica'),false,'a coluna é só da tela');
  // O grupo marcado zerou: a lista diz que não há nenhum (não volta a mostrar tudo).
  e.f.urgentes.grupos[1]={...e.f.urgentes.grupos[1],pedidos:0,numeros:[]};
  d.querySelector('[data-pv-refresh]').click();await settle();await settle();
@@ -1288,17 +1318,97 @@ test('01/12: the "Logística" filter sits beside Situação with one checkbox pe
  e.f.urgentesErro=true;
  d.querySelector('[data-pv-refresh]').click();await settle();await settle();
  assert.match(d.querySelector('.lst-erro').textContent,/Não foi possível ler os pedidos da Logística agora\. Tentar de novo/);assert.equal(e.lists().length,listas);
- assert.equal(botao('logistica').textContent.trim(),'Logística (1)','o filtro marcado continua à vista');
+ assert.equal(e.filter('logistica').querySelector('.p2-layout-values').textContent,'Não foi possível ler agora.');
+ assert.equal(link().textContent,'Filtro ligado','o filtro marcado continua à vista');assert.ok(layoutLigado());
  e.f.urgentesErro=false;e.f.urgentes.grupos[1]={...e.f.urgentes.grupos[1],pedidos:1,numeros:['310854']};
  d.querySelector('[data-pv-retry]').click();await settle();await settle();
- assert.equal(d.querySelector('.lst-erro'),null);assert.deepEqual(e.last().numeros,['310854']);assert.equal(botao('logistica').textContent.trim(),'Logística (1)');
+ assert.equal(d.querySelector('.lst-erro'),null);assert.deepEqual(e.last().numeros,['310854']);
+ assert.equal(caixa('problemas'),null,'o clique fora fechou o Layout');assert.equal(e.filter('logistica').querySelector('[value="problemas"]').checked,true);assert.equal(link().textContent,'Filtro ligado');
+ // Fora do ar de novo: o Marcar todas da caixa não mexe (não há grupos lidos: o filtro e o aviso seguem); o
+ // Excel não sai vazio (avisa); o Limpar ainda desliga o filtro e a lista volta a ser a de sempre.
+ e.f.urgentesErro=true;
+ d.querySelector('[data-pv-refresh]').click();await settle();await settle();
+ assert.match(d.querySelector('.lst-erro').textContent,/Logística/);
+ const antes=e.lists().length;
+ e.filter('logistica').querySelector('[data-pv-lall="logistica"]').click();await settle();await settle();
+ assert.equal(link().textContent,'Filtro ligado');assert.ok(layoutLigado());assert.match(d.querySelector('.lst-erro').textContent,/Não foi possível ler os pedidos da Logística agora/);assert.equal(e.lists().length,antes,'a lista de sempre não volta');
+ const planilhas=e.calls('/api/erp-local/store-sales/excel').length;
+ d.querySelector('[data-pv-excel]').click();await settle();await settle();
+ assert.equal(e.calls('/api/erp-local/store-sales/excel').length,planilhas,'sem a leitura, a planilha não sai vazia');assert.equal(e.notice(),'Não foi possível ler os pedidos da Logística agora.');
+ // Com pedidos marcados a planilha sai mesmo sem a leitura: o ERP usa só os marcados e os filtros não contam.
+ e.change(d.querySelector('tr[data-pv-row] [data-pv-pick]'),true);await settle();
+ d.querySelector('[data-pv-excel]').click();await settle();await settle();
+ assert.equal(e.calls('/api/erp-local/store-sales/excel').length,planilhas+1,'os marcados saem');assert.equal(e.calls('/api/erp-local/store-sales/excel').at(-1).body.marcados.length,1);
+ d.querySelector('[data-pv-picks-clear]').click();await settle();
+ e.filter('logistica').querySelector('[data-pv-lnone="logistica"]').click();await settle();await settle();
+ assert.equal(d.querySelector('.lst-erro'),null);assert.equal('numeros' in e.last(),false);assert.deepEqual(e.last().situacoes,[6]);assert.equal(link().textContent,'Filtrar');assert.equal(layoutLigado(),false);
 });
-test('01/12: with an API that does not have the Logística route yet the filter is not in the bar and the list works as before',async()=>{
+test('03/12: the Logística column (off by default, after Envio, 170px) says which Logística groups each order is in, one per line in the filter order, the grave one in red and the explanation in the tip; the order without the system number is found by the marketplace one; an order in none shows "—"; Atualizar follows the new groups; without the read it shows "—" and says why; the Excel never takes it',async()=>{
+ const e=await setup(),d=e.d;
+ assert.equal(e.headers().includes('Logística'),false,'começa desmarcada');
+ e.columns(['logistica']);await settle();
+ assert.deepEqual(e.headers(),['','Pedido marketplace','Data','Cliente','Total (R$)','Situação','Status','Envio','Logística','Prev. entrega','Conta']);
+ assert.equal(e.css(d.querySelector('table.pv-grid col.pv-col-logistica')).width,'170px');
+ assert.equal(d.querySelector('table.pv-grid').style.getPropertyValue('--pv-outras'),`${1208+170}px`,'com a Logística à vista o Status conta com ela');
+ assert.equal(d.querySelector('table.pv-grid').style.minWidth,`${34+214+88+210+96+196+150+104+170+96+170}px`);
+ assert.equal(JSON.parse(e.w.localStorage.getItem('erp.pedidos2.colunas')).logistica,true,'a escolha fica neste navegador');
+ assert.equal(e.calls('/api/pedidos-venda/logistica/urgentes').length,1,'a mesma leitura do filtro; ligar a coluna não lê de novo');
+ const linhas=n=>[...e.cell(n,'Logística').querySelectorAll('.pv-linha')];
+ assert.ok(e.cell('2000016301250687','Logística').classList.contains('pv-multi'));
+ assert.deepEqual(linhas('2000016301250687').map(l=>[l.textContent,l.classList.contains('pv-log-grave')]),[['Problemas sem chamado',true],['Problemas',false],['Correios parados',false]]);
+ assert.equal(e.css(linhas('2000016301250687')[0]).color,'rgb(190, 18, 60)');assert.notEqual(e.css(linhas('2000016301250687')[1]).color,'rgb(190, 18, 60)');
+ assert.equal(linhas('2000016301250687')[0].title,'Problemas sem chamado: Situação "Problemas" e nenhum chamado aberto: ninguém está olhando.');
+ assert.equal(linhas('2000016301250687')[2].title,'Correios parados: Sem movimento nos Correios há mais de 3 dias e ainda sem entrega.');
+ assert.deepEqual(linhas('261130KQCTTCRB').map(l=>l.textContent),['Divergência']);
+ assert.deepEqual(linhas('PO-029-1').map(l=>l.textContent),['Problemas']);
+ assert.deepEqual(linhas('2000019863142634').map(l=>l.textContent),['Monitorar']);
+ assert.equal(e.cell('2611SEMNUMERO','Logística').textContent,'—');assert.equal(e.cell('2611SEMNUMERO','Logística').title,'');
+ // Mesmo com a coluna à vista, sem nada marcado no "Filtrar" a lista é a de sempre.
+ assert.deepEqual(e.last().situacoes,[6]);assert.equal('numeros' in e.last(),false);
+ // O Excel não leva a coluna (como Status e Envio).
+ d.querySelector('[data-pv-excel]').click();await settle();
+ assert.equal(e.calls('/api/erp-local/store-sales/excel').at(-1).body.colunas.includes('logistica'),false);
+ // O Atualizar traz os grupos novos e a célula acompanha; o caso sem número do sistema vem pelo do marketplace.
+ e.f.urgentes.grupos[3]={...e.f.urgentes.grupos[3],pedidos:0,numeros:[]};
+ e.f.urgentes.grupos[2]={...e.f.urgentes.grupos[2],pedidos:1,numeros:['311299']};
+ e.f.urgentes.grupos[5]={...e.f.urgentes.grupos[5],pedidos:2,numeros:['2611SEMNUMERO','311214']};
+ d.querySelector('[data-pv-refresh]').click();await settle();await settle();
+ assert.deepEqual(linhas('261130KQCTTCRB').map(l=>l.textContent),['Sem regra']);
+ assert.deepEqual(linhas('2611SEMNUMERO').map(l=>l.textContent),['Monitorar']);
+ // O mesmo pedido com dois casos (um pelo número do sistema, outro pelo do marketplace): a célula junta os
+ // grupos dos dois, na ordem do filtro (a lista do ERP aceita os dois números).
+ e.f.urgentes.grupos[0]={...e.f.urgentes.grupos[0],pedidos:2,numeros:['261130KQCTTCRB','310854']};
+ d.querySelector('[data-pv-refresh]').click();await settle();await settle();
+ assert.deepEqual(linhas('261130KQCTTCRB').map(l=>l.textContent),['Problemas sem chamado','Sem regra']);
+ // Sem a leitura (fora do ar): "—" com o motivo na dica; sem filtro marcado, a lista não reclama.
+ e.f.urgentesErro=true;d.querySelector('[data-pv-refresh]').click();await settle();await settle();
+ assert.equal(e.cell('2000016301250687','Logística').textContent,'—');assert.equal(e.cell('2000016301250687','Logística').title,'Não foi possível ler a Logística agora.');
+ assert.equal(d.querySelector('.lst-erro'),null);
+ // A leitura volta: a célula também.
+ e.f.urgentesErro=false;d.querySelector('[data-pv-refresh]').click();await settle();await settle();
+ assert.deepEqual(linhas('2000016301250687').map(l=>l.textContent),['Problemas sem chamado','Problemas','Correios parados']);
+ // Desmarcar no Layout tira a coluna.
+ e.columns([]);e.change(d.querySelector('[data-pv-column="logistica"]'),false);await settle();
+ assert.equal(e.headers().includes('Logística'),false);assert.equal(JSON.parse(e.w.localStorage.getItem('erp.pedidos2.colunas')).logistica,false);
+});
+test('01/12 (03/12): with an API that does not have the Logística route yet the Layout "Filtrar" of Logística says it could not read (Marcar todas turns nothing on), the column shows "—" and the list works as before; while the read is on its way it says Carregando…',async()=>{
  const e=await setup({urgentes:false}),d=e.d;
  assert.equal(e.calls('/api/pedidos-venda/logistica/urgentes').length,1);
  assert.deepEqual(e.bar(),['Plataforma','Contas','Equipes','Situação (1)','Data','Layout','Excel','Atualizar']);
  assert.equal(d.querySelector('[data-pv-menu="logistica"]'),null);assert.equal(d.querySelector('.lst-erro'),null);assert.equal(e.notice(),'');
  assert.deepEqual(e.last().situacoes,[6]);assert.equal(d.querySelectorAll('tr[data-pv-row]').length,5);
+ const box=e.filter('logistica');
+ assert.equal(box.querySelector('.p2-layout-values').textContent,'Não foi possível ler agora.');assert.equal(box.querySelectorAll('.p2-layout-values input').length,0);
+ const listas=e.lists().length;
+ box.querySelector('[data-pv-lall="logistica"]').click();await settle();
+ assert.equal(e.lists().length,listas,'nada mudou na lista');assert.equal(d.querySelector('[data-pv-layout-filter="logistica"]').textContent,'Filtrar');assert.equal(d.querySelector('.lst-erro'),null);
+ e.columns(['logistica']);await settle();
+ assert.equal(e.cell('261130KQCTTCRB','Logística').textContent,'—');assert.equal(e.cell('261130KQCTTCRB','Logística').title,'Não foi possível ler a Logística agora.');
+ // A leitura a caminho: "Carregando…"; quando chega, as caixinhas.
+ const h=await setup({hold:['/api/pedidos-venda/logistica/urgentes']});
+ assert.equal(h.filter('logistica').querySelector('.p2-layout-values').textContent,'Carregando…');
+ h.f.release('/api/pedidos-venda/logistica/urgentes');await settle();await settle();
+ assert.equal(h.filter('logistica').querySelectorAll('.p2-layout-values input').length,6);
 });
 test('01/12: Pedidos 2 draws at once and asks for its list together with the state, once; the table fills when the list comes, with or without the state yet, and the state takes over when it arrives',async()=>{
  // O estado demora: a barra e a tabela já estão na tela e a lista (pedida junto, com Em aberto) enche a tabela sem ele.
@@ -1310,6 +1420,7 @@ test('01/12: Pedidos 2 draws at once and asks for its list together with the sta
  assert.equal(d.querySelectorAll('tr[data-pv-row]').length,5,'a lista aparece sem esperar o estado');
  assert.deepEqual(e.headers(),['','Pedido marketplace','Data','Cliente','Total (R$)','Situação','Status','Envio','Prev. entrega','Conta']);
  assert.equal(d.querySelector('table.pv-grid').style.minWidth,`${34+214+88+210+96+104+196+150+96+170}px`);
+ assert.equal(d.querySelector('table.pv-grid').style.getPropertyValue('--pv-outras'),'1208px','as outras colunas padrão, fora o Status');
  assert.equal(e.cell('261130KQCTTCRB','Situação').textContent,'Em aberto','os nomes das situações vêm com a lista');
  assert.equal(e.cell('2000016301250687','Status').textContent,'Pago | Enviado');assert.equal(e.calls('/api/pedidos-venda/logistica').length,1);
  assert.equal(e.notice(),'');
@@ -1321,7 +1432,9 @@ test('01/12: Pedidos 2 draws at once and asks for its list together with the sta
  e.f.release('/api/erp-local/state');await settle();
  assert.equal(d.querySelectorAll('tr[data-pv-row]').length,5);assert.equal(e.lists().length,3,'a lista não é pedida de novo');
  assert.equal(e.calls('/api/pedidos-venda/logistica').length,1,'nem o status');
- assert.equal(e.calls('/api/pedidos-venda/logistica/urgentes').length,1);assert.ok(d.querySelector('[data-pv-menu="logistica"]'));
+ assert.equal(e.calls('/api/pedidos-venda/logistica/urgentes').length,1);assert.equal(d.querySelector('[data-pv-menu="logistica"]'),null,'a Logística está no Layout, não na barra');
+ assert.deepEqual([...e.filter('logistica').querySelectorAll('[data-pv-lvalue="logistica"]')].map(i=>i.value),e.f.urgentes.grupos.map(g=>g.chave),'os grupos lidos chegam à tela (no Layout)');
+ d.querySelector('[data-pv-menu="layout"]').click();await settle();
  // O Atualizar seguinte relê a lista normalmente.
  d.querySelector('[data-pv-refresh]').click();await settle();await settle();
  assert.equal(e.lists().length,4);
@@ -1426,7 +1539,7 @@ test('02/12: the "Envio" filter lists every mode the groups read brings (Flex ·
  const naTela=()=>[...d.querySelectorAll('tr[data-pv-row]')].map(tr=>tr.dataset.pvRow.split('|').pop()).sort();
  const abre=k=>{if(!d.querySelector(`[data-pv-menu-box="${k}"]`))botao(k).click();return d.querySelector(`[data-pv-menu-box="${k}"]`);};
  const marca=async(v,on)=>{abre('envio');e.change(caixa('envio',v),on);await settle();};
- assert.deepEqual(e.bar(),['Plataforma','Contas','Equipes','Situação (1)','Logística','Envio','Data','Layout','Excel','Atualizar']);
+ assert.deepEqual(e.bar(),['Plataforma','Contas','Equipes','Situação (1)','Envio','Data','Layout','Excel','Atualizar']);
  assert.match(botao('envio').title,/Flex, Agência, Envio próprio ou Correios/);
  assert.equal(e.calls('/api/pedidos-venda/logistica/urgentes').length,1,'a mesma leitura do filtro Logística');
  const box=abre('envio');
@@ -1458,14 +1571,14 @@ test('02/12: the "Envio" filter lists every mode the groups read brings (Flex ·
  assert.equal('numeros' in e.last(),false);assert.equal('numeros_fora' in e.last(),false);assert.equal(botao('envio').textContent.trim(),'Envio (4)');
  // Com a Logística marcada junto (e, como sempre com ela, em qualquer situação): os pedidos dela que passam no Envio.
  abre('envio').querySelector('[data-pv-none="envio"]').click();await settle();await marca('flex',true);
- abre('logistica');e.change(caixa('logistica','problemas'),true);await settle();
+ e.filter('logistica');e.change(e.option('data-pv-lvalue','logistica','problemas'),true);await settle();
  assert.deepEqual(e.last().numeros,['310854']);assert.equal('situacoes' in e.last(),false);assert.deepEqual(naTela(),['2000016301250687']);
  await marca('flex',false);await marca('agencia',true);
  assert.deepEqual(e.last().numeros,['303455']);assert.equal('numeros_fora' in e.last(),false);assert.deepEqual(naTela(),['PO-029-1']);
  // Limpar o Envio: ficam os da Logística; limpar a Logística: a lista de sempre.
  abre('envio').querySelector('[data-pv-none="envio"]').click();await settle();
  assert.deepEqual(e.last().numeros,['303455','310854']);assert.equal(botao('envio').textContent.trim(),'Envio');
- abre('logistica').querySelector('[data-pv-none="logistica"]').click();await settle();
+ e.filter('logistica').querySelector('[data-pv-lnone="logistica"]').click();await settle();
  assert.equal('numeros' in e.last(),false);
  // A pessoa deixou de ver o Flex: a opção some, a marca dela sai com o Atualizar, e os pedidos Flex vêm em
  // `fora`, para a Agência não os mostrar.
