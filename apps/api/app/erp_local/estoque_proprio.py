@@ -217,7 +217,7 @@ def _post(erp, db, key, p):
 
 
 # ---- tags: the end of the code ("dg050.ra" → ".ra"), from the list the screen has (DaVinci's
-# cadastro "tags de envio"; the ERP keeps no copy of it).
+# cadastro "tags de envio"; the copy kept in tags_envio.py, M-355, is not read here).
 
 
 def _tags(raw):

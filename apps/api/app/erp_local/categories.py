@@ -179,13 +179,21 @@ def bulk_assign(erp, body, actor=None):
     """Produtos 2 › Configuração (M-45): one category for every selected product, through
     category.assign in batches of 100, all in one transaction. A product missing, excluded or
     already in that category is skipped with the reason. Accepted while Bling owns the base
-    (consulta.CONSULTA_WRITES)."""
+    (consulta.CONSULTA_WRITES).
+
+    M-355 (03/12/2026): with `todas_as_tags` true the category also goes to the other codes of each
+    product's number (dg054.ci → dg054.sp) and the answer brings `codigos`, every code changed."""
     from uuid import uuid4
 
-    from app.erp_local import product_details
+    from app.erp_local import product_details, tags_envio
 
-    if not isinstance(body, dict) or set(body) != {"skus", "category"}:
+    if (
+        not isinstance(body, dict)
+        or set(body) - {"todas_as_tags"} != {"skus", "category"}
+        or not isinstance(body.get("todas_as_tags", False), bool)
+    ):
         raise ERPError("bulk_category_fields", "Informe os produtos e a categoria.")
+    every_tag = body.get("todas_as_tags", False)
     raw = body["skus"]
     if not isinstance(raw, list) or not 1 <= len(raw) <= BULK_LIMIT:
         raise ERPError("bulk_category_batch", f"Selecione de 1 a {BULK_LIMIT} produtos.")
@@ -196,7 +204,7 @@ def bulk_assign(erp, body, actor=None):
         db.execute("BEGIN IMMEDIATE")
         try:
             category = by_name(db, body["category"])
-            items, skipped = [], []
+            items, skipped, found, others = [], [], [], []
             for sku in skus:
                 if not db.execute("SELECT 1 FROM products WHERE sku=?", (sku,)).fetchone():
                     skipped.append({"sku": sku, "reason": "Produto não encontrado no ERP."})
@@ -204,28 +212,49 @@ def bulk_assign(erp, body, actor=None):
                 if product_details.details(db, sku)["status"] == "deleted":
                     skipped.append({"sku": sku, "reason": "Produto excluído."})
                     continue
+                found.append(sku)
                 current = document_snapshot(db, sku)
                 if current["id"] == category:
                     skipped.append({"sku": sku, "reason": "Já está nesta categoria."})
                     continue
                 items.append({"sku": sku, "version": current["version"], "category_id": category})
+            for sku in tags_envio.outros_codigos(db, *found) if every_tag and found else []:
+                current = document_snapshot(db, sku)
+                if current["id"] != category:
+                    others.append(
+                        {"sku": sku, "version": current["version"], "category_id": category}
+                    )
             key = "bulk-category:" + uuid4().hex
-            for number, start in enumerate(range(0, len(items), ASSIGN_LIMIT), 1):
-                erp.execute_in(
-                    db,
-                    f"{key}:{number}",
-                    "category.assign",
-                    {"items": items[start : start + ASSIGN_LIMIT]},
-                    *([actor] if actor else []),
-                )
+            batches = [
+                (group is others, group[start : start + ASSIGN_LIMIT])
+                for group in (items, others)
+                for start in range(0, len(group), ASSIGN_LIMIT)
+            ]
+            for number, (other, batch) in enumerate(batches, 1):
+                try:
+                    erp.execute_in(
+                        db,
+                        f"{key}:{number}",
+                        "category.assign",
+                        {"items": batch},
+                        *([actor] if actor else []),
+                    )
+                except ERPError as error:
+                    if not other:
+                        raise
+                    codes = ", ".join(item["sku"] for item in batch)
+                    raise tags_envio.recusa_de(codes, error) from None
             db.commit()
         except Exception:
             db.rollback()
             raise
+    changed = sorted(item["sku"] for item in items + others)
     return {
-        "changed": len(items),
+        "changed": len(changed),
         "skipped": skipped,
-        "message": f"Categoria alterada em {len(items)} produto" + ("" if len(items) == 1 else "s"),
+        "message": f"Categoria alterada em {len(changed)} produto"
+        + ("" if len(changed) == 1 else "s"),
+        **({"codigos": changed} if every_tag else {}),
     }
 
 

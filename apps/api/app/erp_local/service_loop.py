@@ -14,7 +14,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from app.erp_local import channel_recipients, native_ingest, recipient_capture
+from app.erp_local import channel_recipients, native_ingest, recipient_capture, tags_envio
 from app.erp_local.core import ERPError, LocalERP, dumps
 
 log = logging.getLogger("erp.service")
@@ -869,6 +869,9 @@ def main():
     reread, copies = {}, {}
     while True:
         full = last_full is None or time.monotonic() - last_full >= max(60, args.every)
+        if os.environ.get("ERP_READ_TRANSPORT") == "local":
+            # M-355: Cadastros › Tag de envio, for a save that goes to every tag of the product.
+            tags_envio.atualizar(erp)
         if not full:
             if os.environ.get("ERP_READ_TRANSPORT") == "local":
                 # Produtos 2 › Anúncios: the copy read again on request or after an Atualizar.

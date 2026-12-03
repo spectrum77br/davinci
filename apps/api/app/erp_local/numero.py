@@ -1,10 +1,11 @@
 """O número do produto (M-359): o código sem a tag de envio de cada peça.
 
 A mesma regra do cadastro do produto no DaVinci (services/produto_regras.sku_base, que usa
-services/sku_tag_envio.numeracao_do_sku), aqui sem banco: o ERP não guarda a lista "Tag de envio"
-de Cadastros › Produtos; quem pede manda as tags (a tela já as lê do DaVinci, product-list.js
-loadCatalogLists). Peça a peça ("+" separa), sem diferenciar maiúscula, tira a tag da lista em
-que a peça termina (a mais longa, se mais de uma casar), uma só, e só se sobrar numeração.
+services/sku_tag_envio.numeracao_do_sku), aqui sem banco: quem pede manda as tags de Cadastros ›
+Produtos, "Tag de envio" (a tela já as lê do DaVinci, product-list.js loadCatalogLists; quem grava
+em todas as tags usa a lista guardada no ERP, tags_envio.py, M-355). Peça a peça ("+" separa), sem
+diferenciar maiúscula, tira a tag da lista em que a peça termina (a mais longa, se mais de uma
+casar), uma só, e só se sobrar numeração.
 dg054.sp → dg054; dg054.ci+a003.ci → dg054+a003; b025.12 e z2827.us ficam inteiros (".12" e
 ".us" não são tags da lista). Nada é gravado e nenhum código muda.
 """

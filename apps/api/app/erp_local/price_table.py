@@ -262,7 +262,7 @@ def record_cost_change(erp, db, key, sku, before, after, actor):
     kind = db.execute("SELECT kind FROM products WHERE sku=?", (sku,)).fetchone()
     if not kind or kind[0] != "simple":
         return None
-    db.executescript(SCHEMA)
+    db.execute(SCHEMA)  # not executescript: it commits the save halfway (M-355: all or nothing)
     quantity = sum(
         (Decimal(r[0]) for r in db.execute("SELECT physical FROM balances WHERE sku=?", (sku,))),
         Decimal(0),

@@ -75,6 +75,18 @@ DETAIL_FIELDS = {
     "crossdocking",
     "voltage",
 }
+# M-355 (03/12/2026): the fields one save may write in every code of the product's number, by the
+# command's own names (Nome, Situação, Custo, the Real measures and Descrição curta).
+TODAS_AS_TAGS = {
+    "name",
+    "status",
+    "cost_price",
+    "length_cm",
+    "width_cm",
+    "height_cm",
+    "gross_weight_kg",
+    "short_description_html",
+}
 
 
 def empty(status="active"):
@@ -326,14 +338,49 @@ def store(erp, db, key, sku, current, data):
     )
 
 
-def apply(erp, db, key, p):
+def _todas_as_tags(erp, db, key, sku, raw, fields):
+    """M-355 (03/12/2026): the changed fields of a save also in the other codes of the product's
+    number (dg054.ci → dg054.sp), in the same transaction, each with its own version and effects.
+    A field that did not come in `raw` changes nobody. Returns every code this save changed."""
+    from app.erp_local import tags_envio
+
+    if not isinstance(fields, list) or any(
+        not isinstance(f, str) or f not in TODAS_AS_TAGS for f in fields
+    ):
+        raise ERPError("product_fields", "Campos do produto não reconhecidos.")
+    data, codes = {f: raw[f] for f in fields if f in raw}, [sku]
+    for code in tags_envio.outros_codigos(db, sku):
+        version = details(db, code)["version"]
+        try:
+            changed = apply(
+                erp, db, key, {"sku": code, "version": version, "data": data}, _other_tag=True
+            )
+        except ERPError as error:
+            raise tags_envio.recusa_de(code, error) from None
+        if changed:
+            codes.append(code)
+    return sorted(codes)
+
+
+def apply(erp, db, key, p, *, _other_tag=False):
     from app.erp_local.channels import capture_stock_changes
 
     if (
         not isinstance(p, dict)
         or not {"sku", "version", "data"} <= set(p)
         or set(p)
-        - {"sku", "version", "data", "structure", "suppliers", "tax", "images", "category", "type"}
+        - {
+            "sku",
+            "version",
+            "data",
+            "structure",
+            "suppliers",
+            "tax",
+            "images",
+            "category",
+            "type",
+            "todas_as_tags",
+        }
     ):
         raise ERPError("product_fields", "Informe produto, versão e dados do cadastro.")
     product = erp.product(db, p["sku"])
@@ -351,7 +398,9 @@ def apply(erp, db, key, p):
     data = normalize(merged)
     if "description" not in raw and data["complementary_html"] == current["complementary_html"]:
         data["description"] = current["description"]
-    name = text(raw.get("name", product["name"]), "nome")
+    name = product["name"]
+    if not _other_tag or "name" in raw:
+        name = text(raw.get("name", name), "nome")
     price = db.execute(
         "SELECT price,cost_price FROM product_pricing WHERE sku=?", (product["sku"],)
     ).fetchone()
@@ -374,6 +423,8 @@ def apply(erp, db, key, p):
         own.append("cost")
     if current["status"] != data["status"]:
         own.append("status")
+    if _other_tag and not own and all(data[f] == current[f] for f in raw if f in DETAIL_FIELDS):
+        return None  # M-355: it already has what was saved: no version without a change
     if "structure" in p:
         from app.erp_local import product_structures
 
@@ -455,7 +506,10 @@ def apply(erp, db, key, p):
     store(erp, db, key, product["sku"], current, data)
     if current["status"] != data["status"]:
         capture_stock_changes(erp, db, key, changed_skus={product["sku"]})
-    return {"sku": product["sku"], "version": current["version"] + 1, "external_writes": False}
+    result = {"sku": product["sku"], "version": current["version"] + 1, "external_writes": False}
+    if p.get("todas_as_tags"):
+        result["codigos"] = _todas_as_tags(erp, db, key, product["sku"], raw, p["todas_as_tags"])
+    return result
 
 
 def resolve_reading(db, identifier, *, identifier_type="auto", allowed=None):
