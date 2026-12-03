@@ -18,11 +18,21 @@ Um anúncio por chamada (`GET /listings/2021-08-01/items/{seller}/{sku}`), em
 série e com folga entre as chamadas (o teto do getListingsItem é de poucas por
 segundo). 401/403 = a conta inteira sem acesso (levanta); o resto vira motivo
 no anúncio.
+
+M-324 (03/12/2026, pedido do dono): "não devemos considerar essa pendência se
+o anúncio estiver ativo, porém sem estoque". Na mesma chamada vêm também o
+`fulfillmentAvailability` e as `issues`. Anúncio sem BUYABLE ganha
+`sem_estoque`: True só se está DISCOVERABLE, com a oferta viva (preço lido e
+sem motivo), os canais de envio da RESPOSTA (não o atributo gravado) com
+quantidade e somando 0, e as issues lidas, só WARNING/INFO, sem
+QUALIFICATION_REQUIRED e sem nenhuma ação em `enforcements.actions`. Faltou
+algum dado: False, com o que barrou em `sem_estoque_porque`.
 """
 
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
@@ -41,11 +51,15 @@ logger = structlog.get_logger()
 # (products.sku), o mesmo que o envio usa para achar o anúncio.
 ATRIBUTO_SKU_DO_PRODUTO = "sku_do_produto"
 
-INCLUIR = "summaries,attributes,offers"
+INCLUIR = "summaries,attributes,offers,fulfillmentAvailability,issues"
 OFERTA_B2C = "B2C"
 # `audience` da oferta B2C ("Sell on Amazon"); a B2B é a Amazon Business.
 PUBLICO_B2C = "ALL"
 STATUS_COMPRAVEL = "BUYABLE"
+STATUS_VISIVEL = "DISCOVERABLE"
+# M-324: issues que não tiram o anúncio do ar por si (a ERROR pode tirar).
+SEVERIDADES_LEVES = frozenset({"WARNING", "INFO"})
+CATEGORIA_QUALIFICACAO = "QUALIFICATION_REQUIRED"
 
 HTTP_OK = 200
 HTTP_NAO_ENCONTRADO = 404
@@ -166,7 +180,8 @@ def _precos_do_atributo(
     return None, None
 
 
-def _ativo(corpo: dict, marketplace_id: str) -> bool | None:
+def _status(corpo: dict, marketplace_id: str) -> set[str] | None:
+    """O `status` do resumo do marketplace (BUYABLE, DISCOVERABLE...), ou None."""
     resumos = corpo.get("summaries")
     for resumo in resumos if isinstance(resumos, list) else []:
         if not isinstance(resumo, dict) or not _do_marketplace(
@@ -175,13 +190,100 @@ def _ativo(corpo: dict, marketplace_id: str) -> bool | None:
             continue
         status = resumo.get("status")
         if isinstance(status, list):
-            return STATUS_COMPRAVEL in {str(s).upper() for s in status}
+            return {str(s).upper() for s in status}
     return None
 
 
+def _ativo(corpo: dict, marketplace_id: str) -> bool | None:
+    status = _status(corpo, marketplace_id)
+    return None if status is None else STATUS_COMPRAVEL in status
+
+
+def _estoque_nos_canais(corpo: dict) -> str | None:
+    """M-324: None = os canais da resposta (`fulfillmentAvailability`, não o
+    atributo gravado) têm quantidade e somam 0; senão, o que barrou."""
+    canais = corpo.get("fulfillmentAvailability")
+    if not isinstance(canais, list) or not canais:
+        return "sem fulfillmentAvailability na resposta"
+    total = 0
+    for canal in canais:
+        qtd = canal.get("quantity") if isinstance(canal, dict) else None
+        if isinstance(qtd, bool) or not isinstance(qtd, int) or qtd < 0:
+            return "canal sem quantity"
+        total += qtd
+    if total != 0:
+        return f"quantidade {total} na Amazon"
+    return None
+
+
+def _problema_nas_issues(corpo: dict) -> str | None:
+    """M-324: None = as issues vieram ([] = sem problema) e nenhuma pode
+    tirar o anúncio do ar; senão, a que barrou."""
+    issues = corpo.get("issues")
+    if not isinstance(issues, list):
+        return "sem issues na resposta"
+    for issue in issues:
+        if not isinstance(issue, dict):
+            return "issue ilegível"
+        codigo = str(issue.get("code") or "?")
+        severidade = str(issue.get("severity") or "").upper()
+        if severidade not in SEVERIDADES_LEVES:
+            return f"issue {severidade or 'sem severity'} ({codigo})"
+        categorias = issue.get("categories") or []
+        if not isinstance(categorias, list):
+            return f"issue com categories ilegível ({codigo})"
+        if CATEGORIA_QUALIFICACAO in {str(c).upper() for c in categorias}:
+            return f"issue {CATEGORIA_QUALIFICACAO} ({codigo})"
+        aplicacao = issue.get("enforcements")
+        if aplicacao is None:
+            continue
+        if not isinstance(aplicacao, dict):
+            return f"issue com enforcements ilegível ({codigo})"
+        acoes = aplicacao.get("actions")
+        if acoes:
+            nomes = [
+                str(a.get("action") or "?") if isinstance(a, dict) else str(a)
+                for a in (acoes if isinstance(acoes, list) else [acoes])
+            ]
+            return f"issue com ação {', '.join(nomes)} ({codigo})"
+    return None
+
+
+def _sem_estoque(
+    corpo: dict,
+    status: set[str] | None,
+    oferta: Decimal | None,
+    leitura: LeituraAnuncio,
+) -> tuple[bool | None, str | None]:
+    """M-324: (sem_estoque, o que barrou). None quando o anúncio está ativo
+    (BUYABLE) ou o status não veio — aí a chave nem é gravada."""
+    if status is None or leitura.ativo is not False:
+        return None, None
+    if STATUS_VISIVEL not in status:
+        return False, f"status sem {STATUS_VISIVEL}"
+    if oferta is None or leitura.preco is None or leitura.motivo:
+        return False, leitura.motivo or MOTIVO_SEM_OFERTA
+    barrou = _estoque_nos_canais(corpo) or _problema_nas_issues(corpo)
+    if barrou is not None:
+        return False, barrou
+    return True, None
+
+
 def leitura_do_anuncio(corpo: dict, marketplace_id: str, *, agora: datetime) -> LeituraAnuncio:
-    """Preço comparável com a Tabela, a partir do anúncio lido."""
+    """Preço comparável com a Tabela, a partir do anúncio lido (com o
+    `sem_estoque` do M-324 quando o anúncio não está BUYABLE)."""
     oferta = _preco_da_oferta(corpo, marketplace_id)
+    status = _status(corpo, marketplace_id)
+    leitura = _leitura_do_preco(corpo, marketplace_id, oferta, agora=agora)
+    sem_estoque, porque = _sem_estoque(corpo, status, oferta, leitura)
+    if sem_estoque is None:
+        return leitura
+    return replace(leitura, sem_estoque=sem_estoque, sem_estoque_porque=porque)
+
+
+def _leitura_do_preco(
+    corpo: dict, marketplace_id: str, oferta: Decimal | None, *, agora: datetime
+) -> LeituraAnuncio:
     normal, promocional = _precos_do_atributo(corpo, marketplace_id, agora)
     ativo = _ativo(corpo, marketplace_id)
     motivos: list[str] = []

@@ -38,6 +38,12 @@ class LeituraAnuncio:
     ativo: bool | None = None
     # Por que não leu, ou observação curta (ex.: "em promoção").
     motivo: str | None = None
+    # M-324 (03/12/2026): anúncio fora do ar SÓ por falta de estoque (Amazon e
+    # Mercado Livre, quando `ativo` é False). None = não se aplica (ativo,
+    # não lido, outra plataforma) — a conferência não grava a chave.
+    sem_estoque: bool | None = None
+    # O que impediu o `sem_estoque` True (só quando False; não vai para a tela).
+    sem_estoque_porque: str | None = None
 
 
 Leitor = Callable[[Any, list[ProductLink]], Awaitable[dict[UUID, LeituraAnuncio]]]
