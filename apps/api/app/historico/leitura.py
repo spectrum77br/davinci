@@ -53,6 +53,8 @@ ITEM_FKS: dict[str, tuple[str, ...]] = {
     # M-172 (29/11/2026, migration 0532): a transição não tem nome; vale o das duas situações
     # ("Em aberto · Atendido").
     "pedido_transicoes": ("origem_situacao_id", "destino_situacao_id"),
+    # M-361 (03/12/2026): a cidade da tag não tem id/nome; o item é a tag (".cd").
+    "produto_tag_cidades": ("produto_cadastro_id",),
 }
 
 # Guardados como fração (0,125) e digitados como porcentagem (12,5%).

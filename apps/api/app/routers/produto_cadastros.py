@@ -127,6 +127,13 @@ modelo" (Tabela "Produtos 2"):
   `estrutura` de cada um, por centro e nome (A–Z com o número na ordem); `?centro_custo_id=`
   filtra um centro. GET /listas traz as mesmas duas listas (`composicoes` e `modelos`).
 - Cadastros › Centro de custo: o centro com composição ou modelo ligado não sai (o uso conta).
+
+M-361 (03/12/2026): a "Cidade" de cada Tag de envio, só cadastro (services/tag_cidade). Sem a tabela
+da migration 0556 no banco, tudo como antes (sem cidade):
+- GET "": `cidade` nas linhas de Tag de envio (null nos outros cadastros) e `tag_com_cidade` (a
+  tabela está no banco: a tela só mostra a coluna e o campo com true);
+- POST "" e PATCH: `cidade` (texto ou null), só na Tag de envio (ignorada nos outros tipos); mais de
+  60 letras ou outro tipo de valor: 422. No PATCH, ausente não mexe. Vai na mesma transação do nome.
 """
 
 from __future__ import annotations
@@ -136,7 +143,7 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
-from pydantic import BaseModel, Field, StrictBool
+from pydantic import BaseModel, Field, StrictBool, StrictStr
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -159,11 +166,12 @@ from app.models.produto_cadastro import (
     CHAVE_COR,
     CHAVE_TAG_ENVIO,
     CHAVES_POR_CENTRO,
+    CIDADE_MAX,
     ESTRUTURA_MAX,
     NOME_MAX,
 )
 from app.services import categorias_venda as cv
-from app.services import centros_custo
+from app.services import centros_custo, tag_cidade
 from app.services import produto_cadastros as svc
 from app.services import produto_composicao as pcomp
 from app.services import produto_condicao as pcond
@@ -215,6 +223,8 @@ class CadastroOut(BaseModel):
     tabela: str | None = TABELA_PRODUTOS2
     # M-322: só nas linhas de Categoria de venda (true/false); null nos outros cadastros.
     obedece_margem_minima: bool | None = None
+    # M-361: só nas linhas de Tag de envio ("Saltinho"); null sem cidade e nos outros cadastros.
+    cidade: str | None = None
 
 
 class CentroCustoOut(BaseModel):
@@ -235,6 +245,8 @@ class ListaOut(BaseModel):
     # O menu do "Novo cadastro" de Categoria de venda: M-75 eram as raízes de Segmentos; desde a
     # M-76, a lista de Cadastros › Centro de custo (id = centros_custo.id).
     centros_custo: list[CentroCustoOut] = []
+    # M-361: a tabela das cidades já está no banco? (a tela só mostra a Cidade com true)
+    tag_com_cidade: bool = False
 
 
 class CategoriaCentroOut(BaseModel):
@@ -344,6 +356,9 @@ class CadastroIn(BaseModel):
     centro_custo_id: UUID | None = None
     # M-208: só na Composição (texto livre; vazio = sem estrutura); ignorada nos outros tipos.
     estrutura: str | None = Field(default=None, max_length=ESTRUTURA_MAX)
+    # M-361: só na Tag de envio (vazia ou null = sem cidade); ignorada nos outros tipos. O tamanho
+    # é conferido sem os espaços das pontas (_cidade).
+    cidade: StrictStr | None = None
 
 
 class CadastroPatch(BaseModel):
@@ -351,6 +366,8 @@ class CadastroPatch(BaseModel):
     nome: str | None = Field(default=None, min_length=1, max_length=200)
     # M-208: só na Composição; mandada troca (vazia apaga), não mandada fica como está.
     estrutura: str | None = Field(default=None, max_length=ESTRUTURA_MAX)
+    # M-361: só na Tag de envio; mandada troca (vazia ou null apaga), não mandada fica como está.
+    cidade: StrictStr | None = None
     confirmar: bool = False
 
 
@@ -394,10 +411,14 @@ def _tem_centro(t: ProdutoCadastroTipo) -> bool:
 
 
 def _cadastro_out(
-    c: ProdutoCadastro, t: ProdutoCadastroTipo, centro_nome: str | None = None
+    c: ProdutoCadastro,
+    t: ProdutoCadastroTipo,
+    centro_nome: str | None = None,
+    cidade: str | None = None,
 ) -> CadastroOut:
     """M-203: na Categoria, `centro_nome` é o nome do centro gravado nela (None sem centro). M-208:
-    também na Composição e no Modelo; a `estrutura` só na Composição."""
+    também na Composição e no Modelo; a `estrutura` só na Composição. M-361: a `cidade` só na Tag
+    de envio."""
     com_centro = _tem_centro(t)
     return CadastroOut(
         id=c.id,
@@ -408,6 +429,7 @@ def _cadastro_out(
         centro_custo=centro_nome if com_centro else None,
         centro_custo_id=c.centro_custo_id if com_centro else None,
         estrutura=c.estrutura if t.chave == CHAVE_COMPOSICAO else None,
+        cidade=cidade if t.chave == CHAVE_TAG_ENVIO else None,
     )
 
 
@@ -415,6 +437,20 @@ def _estrutura(bruta: str | None) -> str | None:
     """M-208: a estrutura da Composição como a pessoa escreveu, sem espaços nas pontas e com um
     espaço só entre as palavras; vazia → None."""
     return svc.normalizar(bruta or "") or None
+
+
+def _cidade(bruta: str | None) -> str | None:
+    """M-361: a Cidade sem os espaços das pontas; vazia → None."""
+    cidade = (bruta or "").strip()
+    if len(cidade) > CIDADE_MAX:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={
+                "code": "cidade_longa",
+                "mensagem": f"A cidade vai até {CIDADE_MAX} letras.",
+            },
+        )
+    return cidade or None
 
 
 def _ordem_da_linha(c: CadastroOut) -> tuple:
@@ -895,11 +931,15 @@ async def listar(
     # M-203: o nome do centro de cada Categoria (todos os centros, com ou sem raiz). M-208: e de
     # cada Composição e Modelo.
     centro_por_id = {c.id: c.nome for c, _raiz in centros}
+    # M-361: a cidade de cada Tag de envio.
+    tag_com_cidade = await tag_cidade.tabela_existe(session)
+    cidade_por_id = await tag_cidade.cidades(session) if tag_com_cidade else {}
     cadastros = [
         _cadastro_out(
             c,
             por_id[c.tipo_id],
             centro_por_id.get(c.centro_custo_id) if c.centro_custo_id is not None else None,
+            cidade_por_id.get(c.id),
         )
         for c in (await session.execute(select(ProdutoCadastro))).scalars()
     ]
@@ -947,6 +987,7 @@ async def listar(
             )
             for c, raiz in centros
         ],
+        tag_com_cidade=tag_com_cidade,
     )
 
 
@@ -1139,6 +1180,13 @@ async def criar(
 ) -> CadastroOut:
     tipo = await _tipo(session, body.tipo_id)
     nome = _nome(body.nome, "cadastro")
+    # M-361: a Cidade, só na Tag de envio.
+    cidade = _cidade(body.cidade)
+    grava_cidade = (
+        cidade is not None
+        and tipo.chave == CHAVE_TAG_ENVIO
+        and await tag_cidade.tabela_existe(session)
+    )
     por_centro = tipo.chave in CHAVES_POR_CENTRO
     # M-208: na Composição e no Modelo o centro vem antes (o nome é único no centro).
     centro = await _centro_da_nova_categoria(session, body.centro_custo_id) if por_centro else None
@@ -1157,11 +1205,15 @@ async def criar(
     )
     session.add(cad)
     try:
+        if grava_cidade:
+            # M-361: a cidade na mesma transação (o id da tag sai no flush).
+            await session.flush()
+            await tag_cidade.gravar(session, cad.id, cidade)
         await session.commit()
     except IntegrityError as e:
         await session.rollback()
         raise _repetido(e) from e
-    return _cadastro_out(cad, tipo, centro_nome)
+    return _cadastro_out(cad, tipo, centro_nome, cidade if grava_cidade else None)
 
 
 @router.patch("/{cadastro_id}", response_model=CadastroOut)
@@ -1181,11 +1233,28 @@ async def editar(
         if "estrutura" in body.model_fields_set and depois.chave == CHAVE_COMPOSICAO
         else cad.estrutura
     )
+    # M-361: a Cidade da Tag de envio (mandada troca, vazia ou null apaga, ausente fica). Sair do
+    # tipo Tag de envio apaga a cidade.
+    cidade = _cidade(body.cidade)
+    com_cidade = CHAVE_TAG_ENVIO in (antes.chave, depois.chave) and (
+        await tag_cidade.tabela_existe(session)
+    )
+    cidade_atual = await tag_cidade.cidade_de(session, cad.id) if com_cidade else None
+    if depois.chave != CHAVE_TAG_ENVIO:
+        cidade = None
+    elif "cidade" not in body.model_fields_set:
+        cidade = cidade_atual
+    muda_cidade = com_cidade and cidade != cidade_atual
     # M-203: o lápis não muda o centro da Categoria (só o nome). M-208: nem o da Composição e o
     # do Modelo.
     centro_nome = await _nome_do_centro_da_categoria(session, cad)
-    if depois.id == antes.id and nome == cad.nome and estrutura == cad.estrutura:
-        return _cadastro_out(cad, antes, centro_nome)
+    if (
+        depois.id == antes.id
+        and nome == cad.nome
+        and estrutura == cad.estrutura
+        and not muda_cidade
+    ):
+        return _cadastro_out(cad, antes, centro_nome, cidade_atual)
     mudou_tipo = depois.id != antes.id
     # 30/11/2026: Avulso, Novo e Salvado não trocam de nome nem de tipo (o sistema os procura
     # pelo nome). Só a grafia passa ("avulso" → "Avulso"): a chave continua a mesma.
@@ -1219,11 +1288,15 @@ async def editar(
         cad.centro_custo_id = None
         centro_nome = None
     try:
+        if muda_cidade:
+            # M-361: dentro do try porque a gravação descarrega antes o nome novo (o índice único
+            # responde aqui).
+            await tag_cidade.gravar(session, cad.id, cidade)
         await session.commit()
     except IntegrityError as e:
         await session.rollback()
         raise _repetido(e) from e
-    return _cadastro_out(cad, depois, centro_nome)
+    return _cadastro_out(cad, depois, centro_nome, cidade if com_cidade else None)
 
 
 @router.delete("/{cadastro_id}", status_code=status.HTTP_204_NO_CONTENT)

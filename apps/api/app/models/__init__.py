@@ -337,7 +337,7 @@ from app.models.product import (
 from app.models.ml_agenda_envio import MlAgendaEnvio, MlPrazoAgenda
 from app.models.pedido_cep_loja import PedidoCepLoja
 from app.models.pedido_situacao import PedidoAlteracao, PedidoSituacaoHistorico, PedidoTransicao
-from app.models.produto_cadastro import ProdutoCadastro, ProdutoCadastroTipo
+from app.models.produto_cadastro import ProdutoCadastro, ProdutoCadastroTipo, ProdutoTagCidade
 from app.models.produto_copia import ProdutoCopia
 from app.models.produto_regras import (
     PrioridadeRegraRegistro,
@@ -618,6 +618,7 @@ __all__ = [
     "PedidoTransicao",
     "ProdutoCadastro",
     "ProdutoCadastroTipo",
+    "ProdutoTagCidade",
     "ProdutoCondicaoEspecial",
     "ProdutoMidia",
     "ProdutoPrioridadeRegra",

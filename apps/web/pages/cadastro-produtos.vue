@@ -98,6 +98,9 @@
 // volta a caixinha e mostra a mensagem na faixa vermelha. No Novo cadastro a caixinha vem marcada e
 // travada (o POST não muda); no lápis ela muda e o Salvar manda só o que mudou. O Excel ganha a
 // coluna (Sim/Não/—). Sem o campo em nenhuma linha (servidor antigo), tela, janelas e Excel como antes.
+// M-361 (03/12/2026): na Tag de envio, "Cidade" (de onde a tag sai) na tabela, no Excel, no Novo
+// cadastro e no lápis. Só com `tag_com_cidade` na lista (a tabela já no banco); sem ele, tudo como
+// antes.
 import { TABS_CADASTROS, TABS_CADASTROS_GRUPO } from '~/lib/navGroups'
 import { isoToday } from '~/lib/date'
 import { AlertCircle, ChevronDown, Download, Loader2, Pencil, Plus, RefreshCw, Trash2, X } from 'lucide-vue-next'
@@ -124,6 +127,8 @@ type Cadastro = {
   tabela?: string | null
   // M-323: só na Categoria de venda (true obedece à margem mínima; sem o campo, "—").
   obedece_margem_minima?: boolean | null
+  // M-361: só na Tag de envio ("Saltinho"; null sem cidade).
+  cidade?: string | null
 }
 type Centro = { id: string; nome: string; aceita_categoria?: boolean; tabela?: string | null }
 type Uso = {
@@ -147,6 +152,7 @@ const CHAVE_VENDA = 'categoria_venda'
 const CHAVE_CATEGORIA = 'categoria' // M-203: a Categoria também tem centro de custo
 const CHAVE_COMPOSICAO = 'composicao' // M-208
 const CHAVE_MODELO = 'modelo' // M-208
+const CHAVE_TAG_ENVIO = 'tag_envio' // M-361: a Tag de envio tem a Cidade
 // Os tipos com centro de custo obrigatório (no Novo cadastro; no lápis só aparece): Categoria
 // (M-203), Composição e Modelo (M-208).
 const CHAVES_COM_CENTRO: string[] = [CHAVE_CATEGORIA, CHAVE_COMPOSICAO, CHAVE_MODELO]
@@ -200,6 +206,8 @@ const titulo = computed(
 const tipos = ref<Tipo[]>([])
 const cadastros = ref<Cadastro[]>([])
 const centros = ref<Centro[]>([])
+// M-361: o servidor já guarda a Cidade da Tag de envio? (`tag_com_cidade` na lista)
+const tagComCidade = ref(false)
 const loading = ref(false)
 const error = ref<string | null>(null)
 
@@ -215,10 +223,13 @@ async function load() {
   loading.value = true
   error.value = null
   try {
-    const r = await api<{ tipos: Tipo[]; cadastros: Cadastro[]; centros_custo?: Centro[] }>('/api/produto-cadastros')
+    const r = await api<{ tipos: Tipo[]; cadastros: Cadastro[]; centros_custo?: Centro[]; tag_com_cidade?: boolean }>(
+      '/api/produto-cadastros',
+    )
     tipos.value = r.tipos
     cadastros.value = r.cadastros
     centros.value = r.centros_custo ?? []
+    tagComCidade.value = r.tag_com_cidade === true
   } catch (e: any) {
     error.value = msgErro(e)
   } finally {
@@ -246,11 +257,20 @@ const margemNoServidor = computed(() =>
 )
 // M-323: a coluna "Obedece a margem mínima", só na Categoria de venda.
 const abaComMargem = computed(() => abaEhVenda.value && margemNoServidor.value)
+// M-361: a coluna "Cidade", só na Tag de envio (e só com o servidor que já guarda a cidade).
+const abaComCidade = computed(() => chaveDaAba.value === CHAVE_TAG_ENVIO && tagComCidade.value)
 // Centro de custo | Nome | Ações na Categoria de venda, na Produtos categoria e na Produtos
 // modelo; Centro de custo | Nome | Estrutura | Ações na Produtos composição (M-208); Nome | Ações
 // nas outras. M-323: Centro de custo | Nome | Obedece a margem mínima | Ações na Categoria de venda.
+// M-361: Nome | Cidade | Ações na Tag de envio.
 const colunas = computed(
-  () => (abaComCentro.value ? 1 : 0) + 1 + (abaComEstrutura.value ? 1 : 0) + (abaComMargem.value ? 1 : 0) + 1,
+  () =>
+    (abaComCentro.value ? 1 : 0) +
+    1 +
+    (abaComCidade.value ? 1 : 0) +
+    (abaComEstrutura.value ? 1 : 0) +
+    (abaComMargem.value ? 1 : 0) +
+    1,
 )
 
 // ---------------------------------------------------------------- M-323: caixinha da margem mínima
@@ -306,9 +326,12 @@ function linhasExcel(): string[][] {
   const estrutura = abaComEstrutura.value
   // M-323: "Obedece a margem mínima" depois do Nome, na Categoria de venda ("Sim", "Não" ou "—").
   const margem = abaComMargem.value
+  // M-361: "Cidade" depois do Nome, na Tag de envio ("—" vazia).
+  const cidade = abaComCidade.value
   const cabecalho = [
     ...(centro ? ['Centro de custo'] : []),
     'Nome',
+    ...(cidade ? ['Cidade'] : []),
     ...(margem ? ['Obedece a margem mínima'] : []),
     ...(estrutura ? ['Estrutura'] : []),
   ]
@@ -317,6 +340,7 @@ function linhasExcel(): string[][] {
     ...linhasDaAba.value.map((c) => [
       ...(centro ? [c.centro_custo || '—'] : []),
       nome(c),
+      ...(cidade ? [c.cidade || '—'] : []),
       ...(margem ? [textoMargem(c)] : []),
       ...(estrutura ? [c.estrutura || '—'] : []),
     ]),
@@ -407,6 +431,7 @@ const cadTipo = ref('')
 const cadCentro = ref('') // Categoria de venda nova: o id do centro de custo escolhido
 const cadNome = ref('')
 const cadEstrutura = ref('') // M-208: a Estrutura da Composição ("+a001")
+const cadCidade = ref('') // M-361: a Cidade da Tag de envio ("Saltinho")
 // M-323: a caixinha "Obedece a margem mínima" do lápis da Categoria de venda e o valor da linha ao
 // abrir a janela (o Salvar manda só o que mudou).
 const cadMargem = ref(true)
@@ -444,6 +469,13 @@ const cadEhCategoria = computed(() => chaveDaJanela.value === CHAVE_CATEGORIA)
 const cadTemCentro = computed(() => !!chaveDaJanela.value && CHAVES_COM_CENTRO.includes(chaveDaJanela.value))
 // M-208: a janela é de Composição? (o campo Estrutura)
 const cadEhComposicao = computed(() => chaveDaJanela.value === CHAVE_COMPOSICAO)
+// M-361: o Tipo escolhido na janela (também no lápis, que pode trocá-lo) é Tag de envio, com o
+// servidor que já guarda a cidade? (o campo Cidade)
+const cadComCidade = computed(
+  () => tagComCidade.value && tipos.value.find((t) => t.id === cadTipo.value)?.chave === CHAVE_TAG_ENVIO,
+)
+// M-361: a Cidade digitada sem os espaços das pontas; vazia → null (sem cidade).
+const cidadeDigitada = () => cadCidade.value.trim() || null
 // M-203: o Tipo da janela. No lápis de um cadastro sem centro, sem "Categoria" (nem, desde a
 // M-208, "Composição" e "Modelo"): esses tipos têm centro de custo e o lápis não escolhe centro
 // (o servidor recusa com "Escolha o centro de custo."), como a Categoria de venda, que também não
@@ -473,6 +505,7 @@ function abrirCadastro(c: Cadastro | null = null) {
   cadCentro.value = ''
   cadNome.value = c?.nome ?? ''
   cadEstrutura.value = c?.estrutura ?? ''
+  cadCidade.value = c?.cidade ?? ''
   // M-323: Novo cadastro sempre marcada; lápis, o valor da linha.
   cadMargem.value = c ? c.obedece_margem_minima === true : true
   cadMargemInicial.value = cadMargem.value
@@ -530,6 +563,8 @@ async function salvarCadastro(confirmar = false) {
       // M-208: o lápis da Composição manda também a estrutura (vazia apaga).
       const body: Record<string, unknown> = { tipo_id: cadTipo.value, nome: cadNome.value, confirmar }
       if (cadEhComposicao.value) body.estrutura = cadEstrutura.value
+      // M-361: a Cidade da Tag de envio só quando mudou (vazia vai null e apaga).
+      if (cadComCidade.value && cidadeDigitada() !== (cadEditando.value.cidade ?? null)) body.cidade = cidadeDigitada()
       await api(`/api/produto-cadastros/${cadEditando.value.id}`, { method: 'PATCH', body })
     } else {
       // M-203: a Categoria vai com o centro de custo escolhido. M-208: a Composição e o Modelo
@@ -537,6 +572,8 @@ async function salvarCadastro(confirmar = false) {
       const body: Record<string, unknown> = { tipo_id: cadTipo.value, nome: cadNome.value }
       if (cadTemCentro.value) body.centro_custo_id = cadCentro.value
       if (cadEhComposicao.value) body.estrutura = cadEstrutura.value
+      // M-361: a Tag de envio só leva a Cidade preenchida (sem ela, o POST de sempre).
+      if (cadComCidade.value && cidadeDigitada()) body.cidade = cidadeDigitada()
       await api('/api/produto-cadastros', { method: 'POST', body })
     }
     fecharCadastro()
@@ -841,6 +878,8 @@ async function confirmarExclusao() {
               class="h-6 py-0 align-middle whitespace-nowrap"
               :class="abaComCentro ? 'px-1' : 'px-2'"
             >Nome</th>
+            <!-- M-361: só na Tag de envio, no centro (11px/700 da .tabela-padrao). -->
+            <th v-if="abaComCidade" class="h-6 px-1 py-0 align-middle whitespace-nowrap">Cidade</th>
             <!-- M-323: só na Categoria de venda, 190px, no centro, numa linha só. -->
             <th v-if="abaComMargem" class="h-6 px-1 py-0 align-middle whitespace-nowrap w-[190px]">Obedece a margem mínima</th>
             <th v-if="abaComEstrutura" class="h-6 px-1 py-0 align-middle whitespace-nowrap">Estrutura</th>
@@ -874,6 +913,8 @@ async function confirmarExclusao() {
                 data-marca="inativa"
               >inativa</span>
             </td>
+            <!-- M-361: a Cidade da Tag de envio 12px/400 no centro ("—" vazia). -->
+            <td v-if="abaComCidade" class="px-1 py-1" data-coluna="cidade">{{ c.cidade || '—' }}</td>
             <!-- M-323: caixinha de 16px na cor do tema (inativa também); "—" sem valor. Só o
                  administrador altera e, enquanto uma grava, a coluna toda fica travada. -->
             <td v-if="abaComMargem" class="px-1 py-1" data-coluna="margem-minima">
@@ -1002,6 +1043,19 @@ async function confirmarExclusao() {
             :placeholder="exemploNome"
             class="mt-1 w-full text-sm border rounded px-2 py-1 bg-background text-foreground"
             data-campo="cadastro-nome"
+            @keydown.enter="salvarCadastro(false)"
+          />
+        </label>
+        <!-- M-361: só na Tag de envio, embaixo do Nome, com a mesma letra e altura; opcional. -->
+        <label v-if="cadComCidade" class="block text-xs text-muted-foreground">
+          Cidade
+          <input
+            v-model="cadCidade"
+            type="text"
+            maxlength="60"
+            placeholder="ex.: São Bernardo do Campo"
+            class="mt-1 w-full text-sm border rounded px-2 py-1 bg-background text-foreground"
+            data-campo="cadastro-cidade"
             @keydown.enter="salvarCadastro(false)"
           />
         </label>

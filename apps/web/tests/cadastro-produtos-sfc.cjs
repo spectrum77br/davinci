@@ -71,6 +71,11 @@
 //    um PATCH só com a chave, trava a coluna enquanto grava, desfaz no erro (faixa vermelha); Novo
 //    cadastro com a caixinha marcada e travada (POST igual); lápis manda só o que mudou; Excel com
 //    Sim/Não/—; sem o campo em nenhuma linha, tudo como antes.
+//  - M-361: na Tag de envio, "Cidade" entre Nome e Ações (no centro, "—" vazia; linha de aviso em 3
+//    colunas); o campo "Cidade" embaixo do Nome (opcional, 60 letras); o POST só leva a cidade
+//    preenchida (sem espaço nas pontas), o lápis só quando mudou (vazia = null); Excel com "Cidade"
+//    depois do Nome; Layout sem filtro novo; outros cadastros iguais; sem `tag_com_cidade` na
+//    resposta, tudo como antes.
 // Só dados FALSOS; nenhuma rede.
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
@@ -165,11 +170,13 @@ const script = descriptor.scriptSetup.content
   // M-148: Nome | Ações; na Categoria de venda, Centro de custo | Nome | Ações. Sem Tabela nem Tipo.
   // M-208: a Estrutura entre Nome e Ações, só na Produtos composição.
   // M-323: "Obedece a margem mínima" entre Nome e Ações, só na Categoria de venda (abaComMargem).
+  // M-361: "Cidade" entre Nome e Ações, só na Tag de envio (abaComCidade).
   const ths = [...tpl.matchAll(/<th\b[^>]*>([^<]*)<\/th>/g)]
-  assert.deepEqual(ths.map((m) => m[1]), ['Centro de custo', 'Nome', 'Obedece a margem mínima', 'Estrutura', 'Ações'])
+  assert.deepEqual(ths.map((m) => m[1]), ['Centro de custo', 'Nome', 'Cidade', 'Obedece a margem mínima', 'Estrutura', 'Ações'])
   assert.match(ths[0][0], /<th v-if="abaComCentro"/, 'Centro de custo só na Categoria de venda, na Produtos categoria (M-203), na Produtos composição e na Produtos modelo (M-208)')
-  assert.match(ths[2][0], /<th v-if="abaComMargem" class="h-6 px-1 py-0 align-middle whitespace-nowrap w-\[190px\]"/, 'M-323: 190px, numa linha só')
-  assert.match(ths[3][0], /<th v-if="abaComEstrutura"/, 'Estrutura só na Produtos composição (M-208)')
+  assert.match(ths[2][0], /<th v-if="abaComCidade" class="h-6 px-1 py-0 align-middle whitespace-nowrap">/, 'M-361: Cidade no centro, sem largura própria')
+  assert.match(ths[3][0], /<th v-if="abaComMargem" class="h-6 px-1 py-0 align-middle whitespace-nowrap w-\[190px\]"/, 'M-323: 190px, numa linha só')
+  assert.match(ths[4][0], /<th v-if="abaComEstrutura"/, 'Estrutura só na Produtos composição (M-208)')
   // M-241 (02/12/2026): cabeçalho da .tabela-padrao (globals.css: 11px/700 na cor do tema, no
   // centro e a 1ª coluna à esquerda); no <th> só a altura de 24px, o recuo e a largura de antes,
   // sem fundo, letra, borda nem alinhamento próprios.
@@ -180,8 +187,8 @@ const script = descriptor.scriptSetup.content
   }
   assert.match(ths[0][0], /class="h-6 px-2 py-0 align-middle whitespace-nowrap w-48"/, 'Centro de custo: 1ª coluna, recuo de 8px (largura de antes)')
   assert.match(ths[1][0], /:class="abaComCentro \? 'px-1' : 'px-2'"/, 'Nome: sem Centro de custo, é a 1ª coluna (px-2)')
-  assert.match(ths[3][0], /class="h-6 px-1 py-0 align-middle whitespace-nowrap"/, 'Estrutura')
-  assert.match(ths[4][0], /class="h-6 px-1 py-0 align-middle whitespace-nowrap w-20"/, 'Ações (largura de antes)')
+  assert.match(ths[4][0], /class="h-6 px-1 py-0 align-middle whitespace-nowrap"/, 'Estrutura')
+  assert.match(ths[5][0], /class="h-6 px-1 py-0 align-middle whitespace-nowrap w-20"/, 'Ações (largura de antes)')
   // A moldura: uma só, por fora (0,75px, raio 4px); a largura não muda (max-w-3xl).
   assert.match(tpl, /<div class="rounded border-\[0\.75px\] overflow-auto max-h-\[calc\(100vh-220px\)\] max-w-3xl">\s*<table class="tabela-padrao w-full text-sm border-collapse">/)
   assert.doesNotMatch(tpl, /rounded-lg overflow-auto/, 'saiu o rounded-lg')
@@ -214,14 +221,16 @@ const script = descriptor.scriptSetup.content
   // hover são os da .tabela-padrao (saíram o border-t e o hover próprio).
   assert.match(linha, /<tr v-for="c in cadastrosVisiveis" :key="c\.id" class="h-\[34px\]"/, 'linhas de 34px')
   const tds = [...linha.matchAll(/<td\b[^>]*>/g)].map((m) => m[0])
-  assert.equal(tds.length, 5, 'Centro de custo | Nome | Obedece a margem mínima | Estrutura | Ações')
+  assert.equal(tds.length, 6, 'Centro de custo | Nome | Cidade | Obedece a margem mínima | Estrutura | Ações')
   for (const td of tds) assert.doesNotMatch(td, /\bborder\b|border-border/, `célula sem borda: ${td}`)
   assert.match(tds[0], /class="px-2 py-1"/, 'Centro de custo: 1ª coluna, recuo de 8px')
   assert.match(tds[1], /class="py-1"\s+:class="\[abaComCentro \? 'px-1' : 'px-2', \{ 'text-muted-foreground': c\.ativa === false \}\]"/, 'Nome: a letra e o alinhamento da classe comum; inativa segue cinza')
   assert.doesNotMatch(linha, /font-medium|text-xs|font-mono|text-center|text-left/, 'células 12px/400 na letra do sistema, alinhamento da classe comum')
-  assert.match(tds[2], /<td v-if="abaComMargem" class="px-1 py-1" data-coluna="margem-minima">/, 'M-323: Obedece a margem mínima')
-  assert.match(tds[3], /class="px-1 py-1"/, 'Estrutura')
-  assert.match(tds[4], /class="px-1 py-1"/, 'Ações')
+  assert.match(tds[2], /<td v-if="abaComCidade" class="px-1 py-1" data-coluna="cidade">/, 'M-361: Cidade no centro')
+  assert.match(linha, /<td v-if="abaComCidade" class="px-1 py-1" data-coluna="cidade">\{\{ c\.cidade \|\| '—' \}\}<\/td>/, 'M-361: vazia, "—"')
+  assert.match(tds[3], /<td v-if="abaComMargem" class="px-1 py-1" data-coluna="margem-minima">/, 'M-323: Obedece a margem mínima')
+  assert.match(tds[4], /class="px-1 py-1"/, 'Estrutura')
+  assert.match(tds[5], /class="px-1 py-1"/, 'Ações')
   // M-323: a caixinha de 16px na cor do tema, pelo valor (nunca pelo nome); "—" sem valor; travada
   // para quem não é administrador e enquanto grava; sem dica (title).
   {
@@ -237,8 +246,21 @@ const script = descriptor.scriptSetup.content
   assert.doesNotMatch(linha, /c\.tabela|c\.tipo_nome|podeMexer|so-ver/, 'sem Tabela, Tipo e o "—" do Tipo de conta')
   assert.match(linha, /<div v-if="isAdmin"[\s\S]*<Pencil[\s\S]*<Trash2/, 'lápis e lixeira, só admin')
   assert.match(linha, /\{ 'text-muted-foreground': c\.ativa === false \}\]"[\s\S]*v-if="c\.ativa === false"[\s\S]*>inativa<\/span>/)
-  const ordemCols = ["{{ c.centro_custo || '—' }}", '{{ c.nome }}', 'data-coluna="margem-minima"', "{{ c.estrutura || '—' }}", '<Pencil'].map((t) => linha.indexOf(t))
-  assert.ok(ordemCols.every((i, k) => i > 0 && (k === 0 || i > ordemCols[k - 1])), 'Centro de custo | Nome | Obedece a margem mínima | Estrutura | Ações')
+  const ordemCols = ["{{ c.centro_custo || '—' }}", '{{ c.nome }}', 'data-coluna="cidade"', 'data-coluna="margem-minima"', "{{ c.estrutura || '—' }}", '<Pencil'].map((t) => linha.indexOf(t))
+  assert.ok(ordemCols.every((i, k) => i > 0 && (k === 0 || i > ordemCols[k - 1])), 'Centro de custo | Nome | Cidade | Obedece a margem mínima | Estrutura | Ações')
+  // M-361: a janela — o campo Cidade embaixo do Nome, só na Tag de envio, com a mesma letra e
+  // altura do Nome, opcional (sem asterisco), até 60 letras.
+  {
+    const iCidade = tpl.indexOf('data-campo="cadastro-cidade"')
+    const iNomeCampo = tpl.indexOf('data-campo="cadastro-nome"')
+    assert.ok(iCidade > iNomeCampo, 'Nome | Cidade')
+    assert.ok(iCidade < tpl.indexOf('data-campo="cadastro-margem"'), 'logo embaixo do Nome')
+    const bloco = tpl.slice(tpl.lastIndexOf('<label', iCidade), tpl.indexOf('</label>', iCidade))
+    assert.match(bloco, /<label v-if="cadComCidade" class="block text-xs text-muted-foreground">\s*Cidade\s*<input/, 'sem asterisco')
+    assert.match(bloco, /v-model="cadCidade"\s+type="text"\s+maxlength="60"/)
+    const classeDe = (i) => /class="([^"]*)"/.exec(tpl.slice(tpl.lastIndexOf('<input', i), i))[1]
+    assert.equal(classeDe(iCidade), classeDe(iNomeCampo), 'a mesma letra e altura do Nome')
+  }
   // M-323: a janela — abaixo do Nome, a caixinha "Obedece a margem mínima" (Novo: marcada e
   // travada, com *; lápis: v-model, sem *), com a frase de cada uma em 11px cinza.
   {
@@ -296,6 +318,7 @@ const factory = new AsyncFunction(
     FILTROS_LAYOUT, opcoesFiltro, marcado, alternarFiltro, marcarFiltro, filtroLigado, cadastrosVisiveis,
     margemNoServidor, abaComMargem, margemSalvando, margemTravada, alternarMargem,
     cadMargem, cadMargemInicial, cadComMargem, fecharCadastro,
+    tagComCidade, abaComCidade, cadComCidade, cadCidade,
   }`,
 )
 
@@ -393,9 +416,10 @@ const paginaSfc = (() => {
   return { codigo: transpile(sc.content), requerer, render: tmod.exports.render, vazio }
 })()
 
-async function paginaHtml({ aba, role = 'admin', extra = [] } = {}) {
+async function paginaHtml({ aba, role = 'admin', extra = [], comCidade = false } = {}) {
+  // M-361: `comCidade` = o servidor que já guarda a Cidade da Tag de envio (tag_com_cidade).
   const api = (url) => Promise.resolve(url === '/api/produto-cadastros'
-    ? { tipos: TIPOS, cadastros: [...CADS, ...extra], centros_custo: CENTROS }
+    ? { tipos: TIPOS, cadastros: [...CADS, ...extra], centros_custo: CENTROS, ...(comCidade ? { tag_com_cidade: true } : {}) }
     : {})
   const g = {
     ref: Vue.ref,
@@ -1360,6 +1384,36 @@ async function paginaHtml({ aba, role = 'admin', extra = [] } = {}) {
         assert.ok(!ths(h).some((x) => x.texto === 'Obedece a margem mínima'), aba)
       }
     }
+    // M-361: Tag de envio com o servidor que guarda a cidade — Nome | Cidade | Ações; o Nome à
+    // esquerda, a Cidade no centro ("—" vazia), sem largura própria; a largura da tabela não muda;
+    // os outros cadastros sem a coluna; sem `tag_com_cidade`, como antes.
+    {
+      const extra = [cad('c5', 't2', 'Tag de envio', 'tag_envio', '.cd', { cidade: 'Saltinho' })]
+      for (const role of ['admin', 'user']) {
+        const h = await paginaHtml({ aba: 'tag-envio', role, extra, comCidade: true })
+        cab(h)
+        semBorda(h)
+        const t = ths(h)
+        assert.deepEqual(t.map((x) => x.texto), ['Nome', 'Cidade', 'Ações'])
+        assert.ok(esquerda(t[0].cls), 'Nome à esquerda')
+        assert.ok(centro(t[1].cls) && centro(t[2].cls), 'Cidade e Ações no centro')
+        assert.ok(!t[1].cls.some((c) => /^w-/.test(c)), 'Cidade sem largura própria')
+        const cd = linhaHtml(h, '.cd')
+        assert.deepEqual(cd.tds.map((x) => x.texto), ['.cd', 'Saltinho', ''])
+        assert.ok(esquerda(cd.tds[0].cls) && centro(cd.tds[1].cls), '".cd" à esquerda, "Saltinho" no centro')
+        assert.ok(!cd.tds[1].cls.includes('text-xs') && !cd.tds[1].cls.includes('font-medium'), '12px/400 da classe comum')
+        assert.equal(linhaHtml(h, '.sp').tds[1].texto, '—', 'vazia: "—"')
+        assert.match(h, /<div class="rounded border-\[0\.75px\] overflow-auto max-h-\[calc\(100vh-220px\)\] max-w-3xl">/, 'a largura não muda')
+      }
+      for (const aba of ['produtos-cor', 'produtos-composicao', 'categoria-venda']) {
+        const o = await paginaHtml({ aba, extra, comCidade: true })
+        assert.ok(!ths(o).some((x) => x.texto === 'Cidade'), aba)
+        assert.doesNotMatch(tabela(o), /data-coluna="cidade"/, aba)
+      }
+      const antes = await paginaHtml({ aba: 'tag-envio', extra })
+      assert.deepEqual(ths(antes).map((x) => x.texto), ['Nome', 'Ações'], 'sem tag_com_cidade: como antes')
+      assert.doesNotMatch(tabela(antes), /data-coluna="cidade"/)
+    }
   }
   // M-323: Categoria de venda — "Obedece a margem mínima". O exemplo de 03/12: 18 categorias, 12
   // marcadas e 6 desmarcadas (Avulso e Salvado de Celular, Eletro e Mala); "Queima de estoque" de
@@ -1579,6 +1633,159 @@ async function paginaHtml({ aba, role = 'admin', extra = [] } = {}) {
       p.cadMargem.value = true // nem aparece: não vai
       await p.salvarCadastro()
       assert.deepEqual(patches(calls).at(-1), { url: '/api/produto-cadastros/categorias-venda/s4', method: 'PATCH', body: { nome: 'Diversos' } })
+    }
+  }
+  // M-361: Tag de envio — a Cidade. O exemplo de 03/12 depois da carga: .cd Saltinho e .sp São
+  // Bernardo do Campo; .ci, .dv, .pi e .ra vazias ("—").
+  {
+    const SBC = 'São Bernardo do Campo'
+    const TAGS6 = [['g1', '.cd', 'Saltinho'], ['g2', '.ci', null], ['g3', '.dv', null], ['g4', '.pi', null], ['g5', '.ra', null], ['g6', '.sp', SBC]]
+    // Linhas novas a cada GET (o Salvar relê a lista).
+    const tags6 = () => TAGS6.map(([id, nome, cidade]) => cad(id, 't2', 'Tag de envio', 'tag_envio', nome, { cidade }))
+    const comCidade = (extra = {}) => ({
+      'GET /api/produto-cadastros': () => Promise.resolve({
+        tipos: TIPOS,
+        cadastros: [...CADS.filter((c) => c.tipo_chave !== 'tag_envio').map((c) => ({ ...c, cidade: null })), ...tags6()],
+        centros_custo: CENTROS,
+        tag_com_cidade: true,
+      }),
+      ...extra,
+    })
+    const posts = (calls) => calls.filter((c) => c.method === 'POST')
+    const patches = (calls) => calls.filter((c) => c.method === 'PATCH')
+
+    // A coluna e o campo só na Tag de envio; lá a contagem de colunas soma 1. Os outros cadastros
+    // (colunas, janelas, Excel) ficam como estão.
+    for (const [rota, , chave] of SUBABAS) {
+      const { p } = await pagina({ aba: rota, respostas: comCidade() })
+      const ehTag = chave === 'tag_envio'
+      assert.equal(p.tagComCidade.value, true)
+      assert.equal(p.abaComCidade.value, ehTag, rota)
+      const comCentro = ['categoria_venda', 'categoria', 'composicao', 'modelo'].includes(chave)
+      assert.equal(p.colunas.value, (comCentro ? 3 : 2) + (chave === 'composicao' ? 1 : 0) + (ehTag ? 1 : 0), rota)
+      if (!ehTag) assert.ok(!p.linhasExcel()[0].includes('Cidade'), `${rota}: Excel sem a coluna`)
+      p.abrirCadastro()
+      assert.equal(p.cadComCidade.value, ehTag, `${rota}: o campo só na Tag de envio`)
+    }
+    {
+      const { p } = await pagina({ aba: 'tag-envio', respostas: comCidade() })
+      assert.equal(p.colunas.value, 3, 'Nome | Cidade | Ações')
+      // O Layout não ganha filtro; sem linha nos filtros, o aviso ocupa as 3 colunas.
+      assert.deepEqual(p.FILTROS_LAYOUT.value.map((f) => f.titulo), ['Nome'])
+      p.marcarFiltro('nome', false)
+      assert.deepEqual(p.cadastrosVisiveis.value, [])
+      assert.equal(p.colunas.value, 3)
+      // Excel: Nome | Cidade, "—" vazia.
+      assert.deepEqual(p.linhasExcel(), [
+        ['Nome', 'Cidade'],
+        ['.cd', 'Saltinho'], ['.ci', '—'], ['.dv', '—'], ['.pi', '—'], ['.ra', '—'], ['.sp', SBC],
+      ])
+    }
+
+    // Novo cadastro: o campo vazio; preenchido, vai sem os espaços das pontas; vazio (ou só
+    // espaços), o POST de sempre.
+    {
+      const { p, calls } = await pagina({ aba: 'tag-envio', respostas: comCidade() })
+      p.abrirCadastro()
+      assert.equal(p.cadComCidade.value, true)
+      assert.equal(p.cadCidade.value, '')
+      p.cadNome.value = '.sa'
+      p.cadCidade.value = '  Saltinho  '
+      await p.salvarCadastro()
+      assert.deepEqual(posts(calls).at(-1), { url: '/api/produto-cadastros', method: 'POST', body: { tipo_id: 't2', nome: '.sa', cidade: 'Saltinho' } })
+      assert.equal(p.cadAberto.value, false)
+      p.abrirCadastro()
+      assert.equal(p.cadCidade.value, '', 'abre vazio')
+      p.cadNome.value = '.us'
+      p.cadCidade.value = '   '
+      await p.salvarCadastro()
+      assert.deepEqual(posts(calls).at(-1).body, { tipo_id: 't2', nome: '.us' })
+    }
+
+    // Lápis: o campo com a cidade da linha; a cidade só vai quando mudou (vazia vai null).
+    {
+      const recusa = 'Já existe “.cd” em Tag de envio.'
+      const { p, calls } = await pagina({
+        aba: 'tag-envio',
+        respostas: comCidade({ 'PATCH /api/produto-cadastros/g6': erro(409, { code: 'nome_repetido', mensagem: recusa }) }),
+      })
+      const linha = (id) => p.cadastros.value.find((c) => c.id === id)
+      // só a cidade (.ci, vazia)
+      p.abrirCadastro(linha('g2'))
+      assert.equal(p.cadComCidade.value, true)
+      assert.equal(p.cadCidade.value, '')
+      p.cadCidade.value = ' Campinas '
+      await p.salvarCadastro()
+      assert.deepEqual(patches(calls).at(-1), {
+        url: '/api/produto-cadastros/g2', method: 'PATCH', body: { tipo_id: 't2', nome: '.ci', confirmar: false, cidade: 'Campinas' },
+      })
+      // só o nome: a cidade não vai (o servidor a mantém)
+      p.abrirCadastro(linha('g1'))
+      assert.equal(p.cadCidade.value, 'Saltinho')
+      p.cadNome.value = '.cd2'
+      await p.salvarCadastro()
+      assert.deepEqual(patches(calls).at(-1).body, { tipo_id: 't2', nome: '.cd2', confirmar: false })
+      // os dois
+      p.abrirCadastro(linha('g1'))
+      p.cadNome.value = '.cd3'
+      p.cadCidade.value = 'Itu'
+      await p.salvarCadastro()
+      assert.deepEqual(patches(calls).at(-1).body, { tipo_id: 't2', nome: '.cd3', confirmar: false, cidade: 'Itu' })
+      // apagar: vazia vai null
+      p.abrirCadastro(linha('g1'))
+      p.cadCidade.value = ' '
+      await p.salvarCadastro()
+      assert.deepEqual(patches(calls).at(-1).body, { tipo_id: 't2', nome: '.cd', confirmar: false, cidade: null })
+      // recusa do servidor: como hoje, a janela fica aberta com a frase
+      p.abrirCadastro(linha('g6'))
+      assert.equal(p.cadCidade.value, SBC)
+      p.cadNome.value = '.cd'
+      p.cadCidade.value = 'Itu'
+      await p.salvarCadastro()
+      assert.deepEqual(patches(calls).at(-1).body, { tipo_id: 't2', nome: '.cd', confirmar: false, cidade: 'Itu' })
+      assert.equal(p.cadErro.value, recusa)
+      assert.equal(p.cadAberto.value, true)
+    }
+
+    // Lápis com troca de Tipo: o campo segue o Tipo escolhido, nos dois sentidos.
+    {
+      const { p, calls } = await pagina({ aba: 'tag-envio', respostas: comCidade() })
+      p.abrirCadastro(p.cadastros.value.find((c) => c.id === 'g1'))
+      assert.equal(p.cadComCidade.value, true)
+      p.cadTipo.value = 'tcor'
+      assert.equal(p.cadComCidade.value, false, 'Tag de envio → Cor: o campo sai')
+      await p.salvarCadastro()
+      assert.deepEqual(patches(calls).at(-1).body, { tipo_id: 'tcor', nome: '.cd', confirmar: false })
+    }
+    {
+      const cor = cad('x1', 'tcor', 'Cor', 'cor', '.sa', { cidade: null })
+      const { p, calls } = await pagina({ aba: 'produtos-cor', respostas: comCidade() })
+      p.abrirCadastro(cor)
+      assert.equal(p.cadComCidade.value, false)
+      p.cadTipo.value = 't2'
+      assert.equal(p.cadComCidade.value, true, 'Cor → Tag de envio: o campo aparece')
+      p.cadCidade.value = 'Itu'
+      await p.salvarCadastro()
+      assert.deepEqual(patches(calls).at(-1).body, { tipo_id: 't2', nome: '.sa', confirmar: false, cidade: 'Itu' })
+    }
+
+    // Resposta sem `tag_com_cidade` (servidor antigo ou sem a tabela): tela, janela e Excel como antes.
+    {
+      const { p, calls } = await pagina({ aba: 'tag-envio' })
+      assert.equal(p.tagComCidade.value, false)
+      assert.equal(p.abaComCidade.value, false)
+      assert.equal(p.colunas.value, 2)
+      assert.deepEqual(p.linhasExcel()[0], ['Nome'])
+      p.abrirCadastro()
+      assert.equal(p.cadComCidade.value, false)
+      p.cadNome.value = '.sa'
+      p.cadCidade.value = 'Itu' // nem aparece: não vai
+      await p.salvarCadastro()
+      assert.deepEqual(posts(calls).at(-1).body, { tipo_id: 't2', nome: '.sa' })
+      p.abrirCadastro(linhaDe('c2'))
+      p.cadCidade.value = 'Itu'
+      await p.salvarCadastro()
+      assert.deepEqual(patches(calls).at(-1).body, { tipo_id: 't2', nome: '.sp', confirmar: false })
     }
   }
   // M-106: linha cadastrada depois com valor novo: entra no filtro já marcado

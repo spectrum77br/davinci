@@ -450,6 +450,8 @@ _CLEANUP_TABLES = (
     # 0555 (M-356): as regras de prioridade (FK SET NULL → users) e o registro do robô.
     "produto_prioridade_regras",
     "prioridade_regras_registro",
+    # 0556 (M-361): a Cidade da Tag de envio (FK CASCADE → produto_cadastros).
+    "produto_tag_cidades",
     # 0508 (M-29): Cadastros › Produtos — os nomes antes dos tipos (FK RESTRICT).
     "produto_cadastros",
     "produto_cadastro_tipos",

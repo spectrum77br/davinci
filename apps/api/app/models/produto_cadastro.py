@@ -47,6 +47,10 @@ os ids dos dois tipos, que mudam de um banco para outro; o schema dos testes nã
 da 0540 o sobe). O produto guarda a escolha em
 `produto_regras.composicao_id` / `produto_modelo_id` (M-210, migration 0539), FK RESTRICT: em uso
 não sai.
+
+M-361 (migration 0556): `produto_tag_cidades` — a Cidade de onde cada TAG DE ENVIO sai. Tabela à
+parte, e não coluna em `produto_cadastros`, para quem lê o cadastro não depender da migration. Uma
+linha por tag com cidade (ver services/tag_cidade).
 """
 
 from uuid import UUID, uuid4
@@ -68,6 +72,8 @@ CHAVES_POR_CENTRO: tuple[str, ...] = (CHAVE_COMPOSICAO, CHAVE_MODELO)
 NOME_MAX = 60
 # M-208 (migration 0538): a estrutura da Composição ("+a003+a019+a020"), texto livre.
 ESTRUTURA_MAX = 120
+# M-361: a Cidade da Tag de envio ("São Bernardo do Campo"), até 60 letras.
+CIDADE_MAX = 60
 
 
 class ProdutoCadastroTipo(TimestampMixin, Base):
@@ -120,3 +126,16 @@ class ProdutoCadastro(TimestampMixin, Base):
     )
     # M-208 (migration 0538): a estrutura da Composição ("+a001"; vazia nos outros tipos).
     estrutura: Mapped[str | None] = mapped_column(String(ESTRUTURA_MAX), nullable=True)
+
+
+class ProdutoTagCidade(TimestampMixin, Base):
+    """M-361: a Cidade de uma Tag de envio (.cd → Saltinho)."""
+
+    __tablename__ = "produto_tag_cidades"
+
+    produto_cadastro_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("produto_cadastros.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    cidade: Mapped[str] = mapped_column(String(CIDADE_MAX), nullable=False)
