@@ -72,7 +72,12 @@ assert.match(tpl, /l\.status === 'aguardando' \|\| l\.status === 'erro'/, 'só a
 assert.match(script, /\/api\/marketing\/lives\/\$\{l\.id\}\/regravar/, 'tentar de novo chama /regravar')
 
 const marketing = fs.readFileSync(path.join(__dirname, '..', 'pages', 'marketing.vue'), 'utf8')
-assert.match(marketing, /<MarketingLives v-else-if="aba === 'lives' && canCriativos" \/>/, 'aba Lives no Marketing')
-assert.match(marketing, /q === 'lives'\) && canCriativos\.value/, '?aba=lives abre a aba')
+assert.match(marketing, /<MarketingLives v-else-if="aba === 'lives' && canLives" \/>/, 'aba Lives no Marketing')
+assert.match(marketing, /q === 'lives' && canLives\.value/, '?aba=lives abre a aba')
+// 03/12/2026: `marketing_lives` sozinho abre só a aba Lives; Criativos/Roteiros/Desempenho seguem em marketing_criativos.
+assert.match(marketing, /useCan\('marketing_lives', 'view'\)/, 'permissão só de Lives')
+assert.match(marketing, /<button v-if="canLives"/, 'botão da aba Lives pela permissão nova')
+assert.equal((marketing.match(/<button v-if="canCriativos"/g) || []).length, 3, 'Criativos, Roteiros e Desempenho seguem só com Criativos')
+assert.match(script, /useCan\('marketing_lives', 'edit'\)/, 'Nova live com a permissão de Lives')
 
 console.log('marketing-lives-sfc: ok')

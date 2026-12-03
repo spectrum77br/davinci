@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { BarChart3, Clapperboard, ClipboardCheck, NotebookPen, Radio, TrendingUp } from 'lucide-vue-next'
 
 // Abas: Conferência | Criativos | Roteiros | Desempenho | Lives.
@@ -17,6 +17,11 @@ import { BarChart3, Clapperboard, ClipboardCheck, NotebookPen, Radio, TrendingUp
 // Pelo mesmo motivo a Conferência pendura em "marketing". A aba Lives
 // (03/11/2026, gravação das lives da Shopee/TikTok) também fica em Criativos.
 const canCriativos = useCan('marketing_criativos', 'view')
+// 03/12/2026: `marketing_lives` abre SÓ a aba Lives (londres, marrocos e israel
+// cadastram as lives da equipe sem ver Criativos/Roteiros/Desempenho). Quem
+// tem Criativos continua vendo a aba Lives como antes.
+const canLivesSo = useCan('marketing_lives', 'view')
+const canLives = computed(() => canCriativos.value || canLivesSo.value)
 const canConferencia = useCan('marketing', 'view')
 const route = useRoute()
 const router = useRouter()
@@ -29,12 +34,15 @@ type Aba = 'conferencia' | 'criativos' | 'roteiros' | 'desempenho' | 'lives'
 function abaDaUrl(): Aba | null {
   const q = String(route.query.aba || '')
   if ((q === 'conferencia' || q === 'ml' || q === 'shopee') && canConferencia.value) return 'conferencia'
-  if ((q === 'criativos' || q === 'roteiros' || q === 'desempenho' || q === 'lives') && canCriativos.value) return q
+  if ((q === 'criativos' || q === 'roteiros' || q === 'desempenho') && canCriativos.value) return q
+  if (q === 'lives' && canLives.value) return 'lives'
   return null
 }
 // Quem vê o Marketing abre na Conferência; quem só tem Criativos, em Criativos.
 function abaPadrao(): Aba {
-  return canConferencia.value ? 'conferencia' : 'criativos'
+  if (canConferencia.value) return 'conferencia'
+  // Quem só tem a permissão de Lives cai direto nela.
+  return canCriativos.value ? 'criativos' : canLives.value ? 'lives' : 'criativos'
 }
 const aba = ref<Aba>(abaDaUrl() ?? abaPadrao())
 
@@ -49,7 +57,7 @@ function abrirRoteiro(id: string) {
 }
 
 onMounted(async () => {
-  if (!canCriativos.value && !canConferencia.value) await navigateTo('/403')
+  if (!canCriativos.value && !canConferencia.value && !canLives.value) await navigateTo('/403')
 })
 
 // A aba vai pra URL (?aba=), pra dar F5 e mandar link. O id da execução, o
@@ -94,7 +102,7 @@ definePageMeta({
     <!-- Abas: cada uma aparece conforme a permissão (marketing / marketing_criativos). -->
     <!-- 02/12/2026 (M-239): abas no padrão do tema (.abas-padrao/.aba-padrao/.aba-ativa,
          globals.css): botões de 34px, a ativa na cor do tema, sem o fundo cinza em volta. -->
-    <div v-if="canConferencia || canCriativos" class="flex max-w-full">
+    <div v-if="canConferencia || canCriativos || canLives" class="flex max-w-full">
       <div class="abas-padrao">
         <!-- Conferência: o relatório semanal Celular · Eletro · Mala de segunda e
              quarta, um por marketplace (Shopee | Mercado Livre | Amazon lá dentro),
@@ -130,8 +138,9 @@ definePageMeta({
           <TrendingUp class="size-3.5" />
           Desempenho
         </button>
-        <!-- Lives: o cadastro das lives que o robô do Mac grava. -->
-        <button v-if="canCriativos"
+        <!-- Lives: o cadastro das lives que o robô do Mac grava. Aparece também
+             pra quem só tem `marketing_lives` (03/12/2026). -->
+        <button v-if="canLives"
           class="aba-padrao"
           :class="aba === 'lives' && 'aba-ativa'"
           @click="aba = 'lives'">
@@ -152,6 +161,6 @@ definePageMeta({
       :foco="focoRoteiro"
     />
     <MarketingDesempenho v-else-if="aba === 'desempenho' && canCriativos" />
-    <MarketingLives v-else-if="aba === 'lives' && canCriativos" />
+    <MarketingLives v-else-if="aba === 'lives' && canLives" />
   </div>
 </template>

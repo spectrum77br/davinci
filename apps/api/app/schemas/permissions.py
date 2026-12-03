@@ -10,6 +10,12 @@ Resource = Literal[
     # require_permission dos routers marketing.py / marketing_creatives.py.
     "marketing",
     "marketing_criativos",
+    # Marketing › só a aba Lives (03/12/2026, Eduardo: "faz uma regra que eles só
+    # veem a aba Lives em Marketing, as outras não" — londres e marrocos cadastram
+    # as lives da equipe). view = ver a lista e as gravações; edit = cadastrar,
+    # corrigir, regravar e apagar live. Quem já tem `marketing_criativos` continua
+    # com a aba (routers/marketing_lives.py aceita os dois). Mesmo nome no useCan.ts.
+    "marketing_lives",
     "tabela_precos",
     "tabela_precos_contas",
     "tabela_precos_produtos",

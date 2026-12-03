@@ -184,3 +184,35 @@ async def test_lojas_so_shopee_e_tiktok_ativas(db, make_user, auth_as, client):
         ("A TikTok", "tiktok"),
         ("B Shopee", "shopee"),
     ]
+
+
+async def test_permissao_so_de_lives(db, make_user, auth_as, client):
+    """03/12/2026: `marketing_lives` abre só a aba Lives — cadastra e apaga live,
+    mas não lê Criativos (que segue em `marketing_criativos`)."""
+    from app.main import app
+    from app.routers import marketing_creatives as criativos_mod
+
+    if not any(getattr(r, "path", "") == "/api/marketing/creatives" for r in app.routes):
+        app.include_router(criativos_mod.router)
+
+    so_ve = await make_user(permissions={"marketing_lives": {"view": True}})
+    lives = await make_user(permissions={"marketing_lives": {"view": True, "edit": True}})
+
+    auth_as(so_ve)
+    assert (await client.get(API)).status_code == 200
+    assert (
+        await client.post(API, json={"link": "https://www.tiktok.com/@x/live"})
+    ).status_code == 403
+
+    auth_as(lives)
+    assert (await client.get(f"{API}/lojas")).status_code == 200
+    r = await client.post(
+        API, json={"link": "https://www.tiktok.com/@mini/live", "apresentador": "Londres"}
+    )
+    assert r.status_code == 201
+    lid = r.json()["id"]
+    assert any(x["id"] == lid for x in (await client.get(API)).json())
+    assert (await client.patch(f"{API}/{lid}", json={"observacao": "teste"})).status_code == 200
+    assert (await client.delete(f"{API}/{lid}")).status_code == 204
+    # As outras abas de Marketing continuam fechadas.
+    assert (await client.get("/api/marketing/creatives")).status_code == 403

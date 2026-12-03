@@ -209,7 +209,7 @@ for (const m of tpl.matchAll(/(?<!dark:)\btext-(?:emerald|red|amber)-\d00\b(?![^
   assert.match(s, /type Aba = 'conferencia' \| 'criativos' \| 'roteiros' \| 'desempenho' \| 'lives'\n/, 'só as 5 abas')
   assert.match(s, /const canConferencia = useCan\('marketing', 'view'\)/, 'permissão da aba')
   assert.match(s, /const canCriativos = useCan\('marketing_criativos', 'view'\)/, 'permissão de Criativos')
-  assert.match(s, /if \(!canCriativos\.value && !canConferencia\.value\) await navigateTo\('\/403'\)/, 'guarda 403')
+  assert.match(s, /if \(!canCriativos\.value && !canConferencia\.value && !canLives\.value\) await navigateTo\('\/403'\)/, 'guarda 403 (quem só tem Lives entra)')
   // ?aba= lido no setup e escrito na troca; ?execucao, ?conf, ?horario e ?seg saem fora da Conferência.
   assert.match(s, /const aba = ref<Aba>\(abaDaUrl\(\) \?\? abaPadrao\(\)\)/, 'lê ?aba=, senão o padrão')
   assert.match(s, /if \(a !== 'conferencia'\) \{\s*delete query\.execucao\s*delete query\.conf\s*delete query\.horario\s*delete query\.seg\s*\}/, 'execucao, conf, horario e seg só na aba')
@@ -230,14 +230,14 @@ for (const m of tpl.matchAll(/(?<!dark:)\btext-(?:emerald|red|amber)-\d00\b(?![^
   ]) assert.ok(!tela.includes(fora), `aba removida não aparece: ${fora}`)
   // Um botão por aba, cada um com a permissão de antes; a Conferência primeiro.
   const botoes = [...t.matchAll(/<button v-if="(\w+)"[\s\S]*?@click="aba = '(\w+)'">/g)].map((m) => `${m[2]}:${m[1]}`)
-  assert.deepEqual(botoes, ['conferencia:canConferencia', 'criativos:canCriativos', 'roteiros:canCriativos', 'desempenho:canCriativos', 'lives:canCriativos'])
+  assert.deepEqual(botoes, ['conferencia:canConferencia', 'criativos:canCriativos', 'roteiros:canCriativos', 'desempenho:canCriativos', 'lives:canLives'])
   assert.match(t, /<button v-if="canConferencia"[\s\S]{0,400}aba = 'conferencia'[\s\S]{0,200}<ClipboardCheck class="size-3\.5" \/>\s*Conferência\s*<\/button>/, 'botão da aba')
   assert.ok(!t.includes('Conferência Shopee'), 'a aba não diz mais só Shopee')
   assert.match(t, /<MarketingConferencia v-if="aba === 'conferencia' && canConferencia" \/>/, 'render da aba')
   assert.match(t, /<MarketingCriativos\s+v-else-if="aba === 'criativos' && canCriativos"\s+@abrir-roteiro="abrirRoteiro"/)
   assert.match(t, /<MarketingRoteiros\s+v-else-if="aba === 'roteiros' && canCriativos"\s+ref="roteirosEl"\s+:foco="focoRoteiro"/)
   assert.match(t, /<MarketingDesempenho v-else-if="aba === 'desempenho' && canCriativos" \/>/)
-  assert.match(t, /<div v-if="canConferencia \|\| canCriativos" class="flex max-w-full">/, 'barra de abas pra quem vê alguma')
+  assert.match(t, /<div v-if="canConferencia \|\| canCriativos \|\| canLives" class="flex max-w-full">/, 'barra de abas pra quem vê alguma')
   // 02/12/2026 (M-239): abas no padrão do tema (.abas-padrao quebra a fileira no celular),
   // cada uma .aba-padrao e a aberta .aba-ativa; sem o fundo cinza em volta. Título 22px/600.
   assert.match(t, /<div class="abas-padrao">/)

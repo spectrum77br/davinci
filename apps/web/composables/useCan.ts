@@ -5,6 +5,7 @@ export type Resource =
   | 'anuncios'
   | 'marketing'
   | 'marketing_criativos'
+  | 'marketing_lives'
   | 'tabela_precos'
   | 'tabela_precos_contas'
   | 'tabela_precos_produtos'
@@ -76,6 +77,10 @@ export const RESOURCE_GROUPS: ResourceGroup[] = [
       'anuncios',
       'marketing',
       'marketing_criativos',
+      // Só a aba Lives do Marketing (03/12/2026): quem tem só esta vê e cadastra
+      // lives sem ver Criativos/Roteiros/Desempenho. Mesmo nome em
+      // apps/api/app/schemas/permissions.py.
+      'marketing_lives',
       'tabela_precos',
       'tabela_precos_contas',
       'tabela_precos_produtos',
@@ -191,6 +196,7 @@ export const RESOURCE_LABELS: Record<Resource, string> = {
   anuncios: 'Anúncios (desde 13/11/2026 é a aba Anúncios de Produtos)',
   marketing: 'Marketing (Ads)',
   marketing_criativos: 'Marketing — Criativos',
+  marketing_lives: 'Marketing — só a aba Lives',
   tabela_precos: 'Tabela de Preços',
   tabela_precos_contas: 'Tabela Preços — Contas',
   tabela_precos_todas_contas: 'Tabela Preços — Ver todas as contas',

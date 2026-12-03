@@ -4,7 +4,8 @@ Eduardo, 03/11/2026: alguém cria a live no DaVinci e cola o link de compartilha
 (Shopee ou TikTok); um robô no Mac mini pega as cadastradas, grava a live
 inteira e, com as gravações, a gente tira o padrão de uma boa live.
 
-  Tela (permissão `marketing_criativos`, a mesma de Roteiros e Desempenho):
+  Tela (permissão `marketing_lives` OU `marketing_criativos` — 03/12/2026: quem
+  só tem `marketing_lives` vê e cadastra lives sem ver Criativos/Roteiros):
     GET    /api/marketing/lives            — a lista, mais nova primeiro
     GET    /api/marketing/lives/lojas      — lojas Shopee/TikTok pro select
     POST   /api/marketing/lives            — cadastra (plataforma sai do link)
@@ -31,7 +32,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_session
-from app.deps.auth import require_permission
+from app.deps.auth import require_permission_any
 from app.models import Integration, MarketingLive, User
 from app.models.enums import IntegrationPlatform
 from app.models.marketing_live import (
@@ -46,8 +47,10 @@ from app.routers.marketing import _require_agent_token
 logger = structlog.get_logger()
 router = APIRouter(prefix="/api/marketing/lives", tags=["marketing_lives"])
 
-_view = require_permission("marketing_criativos", "view")
-_edit = require_permission("marketing_criativos", "edit")
+# `marketing_lives` primeiro: é a permissão da aba; `marketing_criativos` segue
+# valendo pra quem já via a aba por ela (a aba nasceu dentro de Criativos).
+_view = require_permission_any(("marketing_lives", "marketing_criativos"), "view")
+_edit = require_permission_any(("marketing_lives", "marketing_criativos"), "edit")
 
 # Hosts aceitos por plataforma. O link curto (s.shopee.com.br, shp.ee,
 # vm.tiktok.com) o robô resolve na hora de gravar.

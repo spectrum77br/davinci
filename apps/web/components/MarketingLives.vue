@@ -24,7 +24,10 @@ import {
 
 const { api } = useApi()
 const toasts = useToasts()
-const canEdit = useCan('marketing_criativos', 'edit')
+// Cadastra quem edita Criativos OU tem a permissão só de Lives (03/12/2026).
+const canEditCriativos = useCan('marketing_criativos', 'edit')
+const canEditLives = useCan('marketing_lives', 'edit')
+const canEdit = computed(() => canEditCriativos.value || canEditLives.value)
 
 const lives = ref<Live[]>([])
 const lojas = ref<LojaLive[]>([])
