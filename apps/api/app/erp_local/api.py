@@ -886,6 +886,8 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
     # Each list of the filters by code (M-269); the two at the cap stay well under the address
     # limit of the server in front.
     codes_max = 4000
+    # M-359: the tags of Cadastros › Tag de envio, comma between them (".ci,.pi,.ra,.sa,.sp…").
+    tags_max = 2000
 
     @app.get("/api/erp-local/anuncios")
     def anuncios_list(
@@ -907,6 +909,10 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
         offset: int = Query(0, ge=0),
         limit: int = Query(100, ge=1),
         todas: int = Query(0, ge=0, le=1),
+        # M-359: Código do produto and Estoque produto by número (the code without the tag),
+        # with the tags the screen read from DaVinci; without them, the answer of before.
+        por_numero: int = Query(0, ge=0, le=1),
+        tags_envio: str = Query("", max_length=tags_max),
     ):
         """Produtos 2 › Anúncios (M-161/M-162): one row per listing variation, linked or not,
         from DaVinci's copy. Read only; `todas=1` brings every filtered row (Excel)."""
@@ -931,6 +937,8 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
                 offset=offset,
                 limit=limit,
                 todas=bool(todas),
+                por_numero=bool(por_numero),
+                tags_envio=tags_envio,
             )
         )
 
@@ -952,12 +960,22 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
         coluna: str = Query("", max_length=20),
         q: str = Query("", max_length=search_max),
         limite: int = Query(50, ge=1, le=50),
+        por_numero: int = Query(0, ge=0, le=1),
+        tags_envio: str = Query("", max_length=tags_max),
     ):
         """The codes of the filter by Código do anúncio or Código do produto (M-269), from the
-        rows of DaVinci's copy. Read only; the permission is the one of GET /anuncios."""
+        rows of DaVinci's copy. Read only; the permission is the one of GET /anuncios.
+        M-359: `por_numero=1` with `tags_envio`, Código do produto lists the números."""
         from app.erp_local import listings
 
-        return listings.codigos(erp, coluna=coluna, q=q, limite=limite)
+        return listings.codigos(
+            erp,
+            coluna=coluna,
+            q=q,
+            limite=limite,
+            por_numero=bool(por_numero),
+            tags_envio=tags_envio,
+        )
 
     @app.post("/api/erp-local/anuncios/releitura", status_code=202)
     def anuncios_releitura(request: Request):

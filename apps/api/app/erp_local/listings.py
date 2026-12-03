@@ -20,7 +20,8 @@ until 30/11, is still accepted), and `fora_da_lista` counts the ones left out.
 "Organizar" is gone: `listing_hidden` stays as it is, but hides nothing any more.
 
 Nothing here writes: links and the stock cap are DaVinci's, through its own routes. "Estoque
-produto" is the number of the Produtos list (core.available_total over LocalERP.balances).
+produto" is the number of the Produtos list (core.available_total over LocalERP.balances); with
+`por_numero` and the tags (M-359), the sum of every code of the same número (_number_view).
 """
 
 import json
@@ -33,6 +34,7 @@ from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from app.erp_local.core import ERPError, available_total
+from app.erp_local.numero import numero, tags_da_lista
 
 COMMANDS = {"product.listings.organize", "product.listings.show"}
 SCHEMA = """
@@ -605,6 +607,7 @@ def view(erp):
             cached["version"] = version
             cached.pop("pxa", None)
             cached.pop("choices", None)
+            cached.pop("por_numero", None)
         return cached
 
 
@@ -682,14 +685,16 @@ def _names(accounts):
     return sorted(out, key=lambda c: (_az(c["nome"]), c["nome"]))
 
 
-def _row_code(row, coluna):
+def _row_code(row, coluna, numbers=None):
     """The code of a row in the column, without the spaces at the ends nor case; "" is em branco.
     Anúncio: sku_anuncio ("-" is a code). Produto: only a "Vinculado" row has one (the SKU of an
-    excluded product is em branco)."""
+    excluded product is em branco); with `numbers` (por_numero, M-359), its número instead."""
     if coluna == "anuncio":
         return str(row["sku_anuncio"] or "").strip().casefold()
     if row["situacao"] != LINKED:
         return ""
+    if numbers is not None:
+        return (numbers.get(row["chave_id"]) or ("",))[0].strip().casefold()
     return str(row["produto_sku"] or "").strip().casefold()
 
 
@@ -733,19 +738,23 @@ def _most_common(spelling):
     return (-spelling[1], spelling[0])
 
 
-def _code_index(rows):
+def _code_index(rows, numbers=None, columns=CODE_COLUMNS):
     """Per column, its codes once each (case and the spaces at the ends do not count), in the
     spelling most rows have, A–Z with the numbers in order; and how many rows are em branco.
-    Anúncio: every row with a code, "Nada a vincular" too. Produto: only "Vinculado"."""
+    Anúncio: every row with a code, "Nada a vincular" too. Produto: only "Vinculado"; with
+    `numbers` (por_numero, M-359), the número of each row instead of its code."""
     index = {}
-    for coluna in CODE_COLUMNS:
+    for coluna in columns:
         spelled, blank = defaultdict(Counter), 0
         for row in rows:
-            code = _row_code(row, coluna)
+            code = _row_code(row, coluna, numbers)
             if not code:
                 blank += 1
                 continue
-            raw = row["sku_anuncio"] if coluna == "anuncio" else row["produto_sku"]
+            if coluna == "anuncio":
+                raw = row["sku_anuncio"]
+            else:
+                raw = code if numbers is not None else row["produto_sku"]
             spelled[code][str(raw).strip()] += 1
         codes = [
             (code, min(spellings.items(), key=_most_common)[0])
@@ -756,14 +765,88 @@ def _code_index(rows):
     return index
 
 
-def codigos(erp, *, coluna="", q="", limite=CODES_SHOWN):
+# How many tag lists the cache keeps at once (the people of the tab send the same list).
+NUMBER_LISTS = 8
+
+
+def _by_number(cached, tags_envio):
+    """M-359: the Estoque produto by número, kept with the stock (view drops it when the stock
+    changes; a new copy is a new cache) and per tag list (another list, another reading). None
+    without tags: the answer is the one of before."""
+    tags = tags_da_lista(tags_envio)
+    if not tags:
+        return None
+    kept = cached.setdefault("por_numero", {})
+    found = kept.get(tags)
+    if found is None:
+        found = _number_view(cached, tags)
+        if len(kept) >= NUMBER_LISTS:
+            kept.clear()
+        kept[tags] = found
+    return found
+
+
+def _number_view(cached, tags):
+    """One reading for every row (never one per row):
+    - `estoque`: per número, the sum of the Estoque (the number of the Produtos list, erp_stock)
+      of every product of the ERP with that número that is not excluded (excluded in the ERP, or
+      only excluded in DaVinci's copy), active or inactive, any tag. A kit is a número of its own
+      ("dg054+a001"), so its sum is of the kits' stock only, never of the simple product. One
+      unknown stock leaves the sum unknown (None). A service has no stock: left out.
+    - `linhas`: per row with a product, (its número, sku_diferente by número): dg054.sp listed
+      for dg054.ci is not "SKU diferente" any more; "manual" never was (build).
+    - `codigos`: the list of the filter by Código do produto, by número."""
+    stock = cached["stock"]
+    copy_states = defaultdict(set)
+    for p in cached["copy_products"]:
+        copy_states[str(p.get("sku") or "").strip().casefold()].add(
+            str(p.get("situacao") or "").upper()
+        )
+    sums = {}
+    for p in cached["catalog"]:
+        if (
+            p["kind"] == "service"
+            or p["status"] == "deleted"
+            or copy_states.get(p["sku"].strip().casefold(), {"A"}) == {"E"}
+        ):
+            continue
+        number = numero(p["sku"], tags)
+        value = stock.get(p["sku"].casefold())
+        if value is None:
+            sums[number] = None
+        elif number not in sums:
+            sums[number] = value
+        elif sums[number] is not None:
+            sums[number] += value
+    lines = {}
+    for row in cached["built"]["rows"]:
+        if not row["produto_sku"]:
+            continue
+        number = numero(row["produto_sku"], tags)
+        different = bool(row["sku_diferente"]) and numero(row["sku_anuncio"], tags) != number
+        lines[row["chave_id"]] = (number, different)
+    return {
+        "estoque": sums,
+        "linhas": lines,
+        "codigos": _code_index(cached["built"]["rows"], lines, columns=("produto",)),
+    }
+
+
+def codigos(erp, *, coluna="", q="", limite=CODES_SHOWN, por_numero=False, tags_envio=""):
     """GET /api/erp-local/anuncios/codigos (M-269): the list of the filter by Código do anúncio or
     Código do produto. `total` counts the codes with `q` in them; `em_branco`, the rows em branco
-    of the column (with or without `q`). The other filters of the tab do not count."""
+    of the column (with or without `q`). The other filters of the tab do not count.
+    M-359: `por_numero` with the tags (`tags_envio`), Código do produto lists the números
+    (dg054, not dg054.ci); without the tags, as before."""
     if coluna not in CODE_COLUMNS:
         raise ERPError("anuncios_codigos_coluna", "Coluna do código: anuncio ou produto.", 422)
     limite = max(1, min(CODES_SHOWN, int(limite or CODES_SHOWN)))
-    index = view(erp)["codigos"][coluna]
+    cached = view(erp)
+    by_number = _by_number(cached, tags_envio) if por_numero else None
+    if by_number is not None and coluna == "produto":
+        index = by_number["codigos"][coluna]
+    else:
+        index = cached["codigos"][coluna]
     needle = str(q or "").strip().casefold()
     found = [shown for code, shown in index["codigos"] if needle in code]
     return {"itens": found[:limite], "total": len(found), "em_branco": index["em_branco"]}
@@ -787,18 +870,27 @@ def anuncios(
     offset=0,
     limit=PAGE,
     todas=False,
+    por_numero=False,
+    tags_envio="",
 ):
     """GET /api/erp-local/anuncios: one page of the tab (or every filtered row, for the Excel).
     Without the Situação filter the "Nada a vincular" rows are left out and counted in
     `fora_da_lista` (the ones the other filters of the request would bring).
     Código do anúncio / Código do produto (M-269): "so" keeps only the codes of the list (an
-    empty list, no row), "menos" every row but those (an empty list, every row)."""
+    empty list, no row), "menos" every row but those (an empty list, every row).
+    M-359: `por_numero` with the tags of Cadastros › Tag de envio (`tags_envio`, the screen reads
+    them from DaVinci): each row gets `produto_numero` (the code without the tag; "" without a
+    product), Estoque produto is the sum of its número (_number_view), "SKU diferente" compares
+    the números, and the filters by Estoque produto and Código do produto go by them. Without it,
+    or without the tags, the answer is the one of before."""
     code_filters = _code_filters(
         ("anuncio", codigo_anuncio_modo, codigo_anuncio),
         ("produto", codigo_produto_modo, codigo_produto),
     )
     cached = view(erp)
     built, stock = cached["built"], cached["stock"]
+    by_number = _by_number(cached, tags_envio) if por_numero else None
+    numbers = by_number["linhas"] if by_number is not None else None
     plataformas, contas, equipes = _choices(plataforma), _choices(conta), _choices(equipe)
     known = {**SITUATIONS, **OLD_SITUATIONS}
     situations = {known[s] for s in _choices(situacao) if s in known}
@@ -809,7 +901,20 @@ def anuncios(
     allowed = {a["integration_id"] for a in visible}
 
     def product_stock(row):
-        return stock.get(str(row["produto_sku"]).casefold()) if row["produto_sku"] else None
+        if not row["produto_sku"]:
+            return None
+        if numbers is not None:
+            number = (numbers.get(row["chave_id"]) or ("",))[0]
+            return by_number["estoque"].get(number) if number else None
+        return stock.get(str(row["produto_sku"]).casefold())
+
+    def shown(row):
+        out = {**row, "estoque_produto": product_stock(row)}
+        if numbers is not None:
+            number, different = numbers.get(row["chave_id"]) or ("", False)
+            out["produto_numero"] = number
+            out["sku_diferente"] = different
+        return out
 
     matched, left_out = [], 0
     for row, text in zip(built["rows"], built["search"], strict=True):
@@ -823,7 +928,7 @@ def anuncios(
             continue
         if product_signs and _sign(product_stock(row)) not in product_signs:
             continue
-        if any((_row_code(row, c) in codes) != keep for c, keep, codes in code_filters):
+        if any((_row_code(row, c, numbers) in codes) != keep for c, keep, codes in code_filters):
             continue
         if not situacao and row["situacao"] == NOTHING:
             left_out += 1
@@ -833,7 +938,7 @@ def anuncios(
     limit = max(1, min(PAGE_MAX, int(limit or PAGE)))
     page = matched if todas else matched[offset : offset + limit]
     return {
-        "rows": [{**row, "estoque_produto": product_stock(row)} for row in page],
+        "rows": [shown(row) for row in page],
         "total": len(matched),
         "fora_da_lista": left_out,
         "offset": 0 if todas else offset,
