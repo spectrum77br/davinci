@@ -5631,6 +5631,45 @@ async def varredura_vinculos(ctx: dict) -> None:
     logger.info("vinculos_mortos_removidos", quantidade=removidos)
 
 
+# Conferência automática da Tabela de Preços (03/12/2026): de 2 em 2 h, das
+# 07:10 às 21:10 (BRT). A das 11:10 já pega os vínculos do robô das 10h (10 a
+# 20 min). Minuto 10: longe da troca de token da Shopee (minuto 0).
+_CONFERENCIA_AUTOMATICA_HORAS_UTC = {10, 12, 14, 16, 18, 20, 22, 0}
+
+
+async def conferencia_automatica(ctx: dict) -> None:
+    """Confere sozinho os preços dos anúncios dos departamentos da Tabela, como
+    o botão Atualizar › Conferir (ver `conferencia.enfileirar_automatica`).
+    Eduardo, 03/12/2026: os cartões vermelhos ficavam em produto já certo —
+    a leitura era de 01/12 — "preciso dessas informações sempre atualizadas".
+    Departamento com uma conferência rodando (o clique de alguém) fica para a
+    próxima vez; um departamento que falha não segura os outros."""
+    from app.services.pricing import conferencia as conf
+
+    async with session_scope() as s:
+        dono = (
+            await s.execute(
+                select(Product.user_id)
+                .group_by(Product.user_id)
+                .order_by(sa_func.count().desc())
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+    if dono is None:
+        return
+    for department in conf.DEPARTAMENTOS_DA_TABELA:
+        try:
+            job_id = await conf.enfileirar_automatica(department, dono)
+        except Exception:  # noqa: BLE001 — os outros departamentos seguem
+            logger.exception("conferencia_automatica_falhou", department=department)
+            continue
+        logger.info(
+            "conferencia_automatica",
+            department=department,
+            job_id=str(job_id) if job_id is not None else None,
+        )
+
+
 async def remover_vinculos_mortos_run(
     ctx: dict,
     integration_ids: list[str] | None = None,
@@ -6553,6 +6592,15 @@ class WorkerSettings:
         # Varredura dos vínculos (SKU trocado, anúncio sem vínculo, morto): 10:00 BRT,
         # longe da varredura de estoque da madrugada.
         cron(varredura_vinculos, hour=13, minute=0, run_at_startup=False, timeout=3 * 3600),
+        # Conferência de preços da Tabela sozinha, de 2 em 2 h (03/12/2026). Só
+        # enfileira (o job roda no worker_sync); 5 min sobram.
+        cron(
+            conferencia_automatica,
+            hour=_CONFERENCIA_AUTOMATICA_HORAS_UTC,
+            minute=10,
+            run_at_startup=False,
+            timeout=300,
+        ),
         # Produto criado no Bling → DaVinci sem esperar venda (29/09/2026): a cada
         # 15 min os mais novos (fora dos :00/:10/:20 de pico do Bling) e 1x por
         # dia a lista inteira (15:35 UTC = 12:35 BRT).

@@ -471,6 +471,60 @@ async def ultimo_job(
     ).scalar_one_or_none()
 
 
+# ------------------------------------------------------------ automática
+
+# 03/12/2026 (cartões vermelhos, "preciso dessas informações sempre
+# atualizadas"): a conferência só rodava no clique — a completa mais nova do
+# Celular era de 01/12. O cartão sai da leitura gravada: o anúncio que voltou
+# a vender, o vínculo que o robô das 10h criou e o preço acertado no
+# marketplace seguiam com o cartão até alguém clicar Atualizar. Agora o worker
+# confere sozinho os departamentos da Tabela (`worker.conferencia_automatica`):
+# o mesmo job do botão, com a mesma trava — se já há uma rodando (o clique de
+# alguém), aquele departamento fica para a próxima vez. A tela aberta
+# acompanha pela consulta de 30 s e relê os cartões quando ela termina.
+DEPARTAMENTOS_DA_TABELA: tuple[str, ...] = ("celular", "mala", "eletro")
+GATILHO_AUTOMATICO = "automatica"
+NOME_DO_JOB = "conferir_precos_run"
+ERRO_FILA = "fila_indisponivel"
+
+
+async def enfileirar_automatica(department: str, dono: UUID) -> UUID | None:
+    """Cria e enfileira a conferência inteira do departamento, como o botão
+    Atualizar (`POST /conferencia`). None: fora do servidor ou já há uma em
+    andamento. A fila fora do ar deixa o job `failed` (fila_indisponivel) e
+    a exceção sobe para quem chama registrar."""
+    if not conferencia_liberada():
+        return None
+    async with _db.SessionLocal() as s:
+        await travar_departamento(s, department)
+        if await job_em_andamento(s, department, perguntar_ao_arq=True) is not None:
+            # A pendente que o worker descartou e ficou `failed` aqui vai junto.
+            await s.commit()
+            return None
+        job = BackgroundJob(
+            type=BackgroundJobType.CONFERIR_PRECOS,
+            status=BackgroundJobStatus.PENDING,
+            created_by=dono,
+            payload={"department": department, "trigger": GATILHO_AUTOMATICO},
+        )
+        s.add(job)
+        # Commit ANTES de enfileirar: o worker pode pegar o job na hora.
+        await s.commit()
+        try:
+            pool = await worker_pool.get_arq_sync_pool()
+            arq = await pool.enqueue_job(NOME_DO_JOB, str(job.id), department, str(dono))
+        except Exception:
+            job.status = BackgroundJobStatus.FAILED
+            job.error = ERRO_FILA
+            job.finished_at = _agora()
+            await s.commit()
+            raise
+        if arq is not None:
+            job.arq_job_id = arq.job_id
+            await s.commit()
+        return job.id
+
+
 # ------------------------------------------------------------ montagem
 
 

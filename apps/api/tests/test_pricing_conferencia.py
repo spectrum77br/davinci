@@ -2917,3 +2917,113 @@ async def test_migration_0442_cria_o_que_o_model_declara_e_o_downgrade_desfaz(db
         await db.rollback()
         await db.execute(text(f'DROP SCHEMA IF EXISTS "{rascunho}" CASCADE'))
         await db.commit()
+
+
+# =========================================================== conferência automática
+# 03/12/2026 ("preciso dessas informações sempre atualizadas"): a conferência
+# só rodava no clique e os cartões vermelhos ficavam com a leitura de dias
+# atrás. O worker agora enfileira sozinho o mesmo job do botão.
+
+
+@pytest.mark.asyncio
+async def test_automatica_enfileira_o_job_do_botao(
+    db: AsyncSession, admin: User, cenario, fila: _Fila, monkeypatch
+):
+    monkeypatch.setattr(get_settings(), "env", "production")
+    job_id = await conferencia.enfileirar_automatica("celular", admin.id)
+    assert job_id is not None
+    assert fila.jobs == [("conferir_precos_run", str(job_id), "celular", str(admin.id))]
+    job = await db.get(BackgroundJob, job_id)
+    assert job.type == BackgroundJobType.CONFERIR_PRECOS
+    assert job.status == BackgroundJobStatus.PENDING
+    assert job.payload == {"department": "celular", "trigger": "automatica"}
+    assert job.created_by == admin.id
+    assert job.arq_job_id == "arq-1"
+    # O departamento inteiro (sem "contas": não é a parcial do M-14).
+    assert await conferencia.job_em_andamento(db, "celular") is not None
+
+
+@pytest.mark.asyncio
+async def test_automatica_nao_roda_em_dobro_nem_fora_do_servidor(
+    db: AsyncSession, admin: User, cenario, fila: _Fila, monkeypatch
+):
+    dono = admin.id
+    # Fora do servidor: nada (a conferência chama os marketplaces).
+    assert await conferencia.enfileirar_automatica("celular", dono) is None
+    assert fila.jobs == []
+    assert (await db.execute(select(BackgroundJob))).scalars().all() == []
+
+    monkeypatch.setattr(get_settings(), "env", "production")
+    primeira = await conferencia.enfileirar_automatica("celular", dono)
+    fila.status_no_arq["arq-1"] = "queued"
+    # Já há uma (o clique de alguém ou a automática anterior): fica para a próxima.
+    assert await conferencia.enfileirar_automatica("celular", dono) is None
+    assert len(fila.jobs) == 1
+    # Outro departamento não espera.
+    assert await conferencia.enfileirar_automatica("mala", dono) is not None
+    assert [j[2] for j in fila.jobs] == ["celular", "mala"]
+
+    # A pendente que o worker descartou sem rodar não segura a próxima.
+    fila.status_no_arq["arq-1"] = "not_found"
+    await db.execute(
+        update(BackgroundJob)
+        .where(BackgroundJob.id == primeira)
+        .values(created_at=datetime.now(UTC) - conferencia.PENDENTE_SUSPEITO - timedelta(minutes=1))
+    )
+    await db.commit()
+    terceira = await conferencia.enfileirar_automatica("celular", dono)
+    assert terceira is not None and terceira != primeira
+    velha = await db.get(BackgroundJob, primeira)
+    await db.refresh(velha)
+    assert velha.status == BackgroundJobStatus.FAILED
+
+
+@pytest.mark.asyncio
+async def test_automatica_com_a_fila_fora_do_ar(
+    db: AsyncSession, admin: User, cenario, monkeypatch
+):
+    async def _sem_redis():
+        raise ConnectionError("redis fora")
+
+    monkeypatch.setattr(get_settings(), "env", "production")
+    monkeypatch.setattr(worker_pool, "get_arq_sync_pool", _sem_redis)
+    with pytest.raises(ConnectionError):
+        await conferencia.enfileirar_automatica("celular", admin.id)
+    (job,) = (await db.execute(select(BackgroundJob))).scalars().all()
+    assert (job.status, job.error) == (BackgroundJobStatus.FAILED, "fila_indisponivel")
+    assert job.finished_at is not None
+    assert await conferencia.job_em_andamento(db, "celular") is None
+
+
+@pytest.mark.asyncio
+async def test_cron_da_automatica_confere_os_tres_e_um_erro_nao_segura(
+    db: AsyncSession, admin: User, cenario, monkeypatch
+):
+    from app import worker
+
+    # O dono dos produtos (o cenário é do admin) é quem "pede", como a
+    # varredura das 10h.
+    pedidos: list[tuple[str, uuid.UUID]] = []
+
+    async def _enfileirar(department: str, dono: uuid.UUID):
+        pedidos.append((department, dono))
+        if department == "celular":
+            raise ConnectionError("redis fora")
+        return uuid.uuid4()
+
+    monkeypatch.setattr(conferencia, "enfileirar_automatica", _enfileirar)
+    await worker.conferencia_automatica({})
+    assert pedidos == [("celular", admin.id), ("mala", admin.id), ("eletro", admin.id)]
+
+
+def test_cron_da_automatica_de_2_em_2_horas_no_horario_comercial():
+    from app import worker
+
+    (job,) = [
+        c for c in worker.WorkerSettings.cron_jobs if c.coroutine is worker.conferencia_automatica
+    ]
+    # 07:10 às 21:10 de Brasília (UTC−3), de 2 em 2 h.
+    horas_brt = sorted((h - 3) % 24 for h in job.hour)
+    assert horas_brt == [7, 9, 11, 13, 15, 17, 19, 21]
+    assert job.minute == 10
+    assert job.run_at_startup is False

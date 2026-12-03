@@ -513,7 +513,9 @@ async def test_produto_com_sku_dentro_e_fora_da_promocao_le_uma_vez() -> None:
     que está na promoção ganha o status desse mesmo GET."""
     cliente = ClienteFalso(
         [_por_sku("A1", "FIXED_PRICE", "P1", {"S1": "299.00"})],
-        produtos={"P1": _produto("P1", {"S1": "350.00", "S2": "120.00"}, status="SELLER_DEACTIVATED")},
+        produtos={
+            "P1": _produto("P1", {"S1": "350.00", "S2": "120.00"}, status="SELLER_DEACTIVATED")
+        },
     )
     na_promocao, fora = _vinculo("P1", "S1"), _vinculo("P1", "S2")
     setattr(na_promocao, ATRIBUTO_SITUACAO_TIKTOK, "ACTIVATE")
@@ -521,7 +523,10 @@ async def test_produto_com_sku_dentro_e_fora_da_promocao_le_uma_vez() -> None:
     leituras = await ler_precos_tiktok(cliente, [na_promocao, fora])
 
     assert cliente.chamadas_produto == ["P1"]
-    assert (leituras[na_promocao.id].preco, leituras[na_promocao.id].ativo) == (Decimal("299.00"), False)
+    assert (leituras[na_promocao.id].preco, leituras[na_promocao.id].ativo) == (
+        Decimal("299.00"),
+        False,
+    )
     assert leituras[na_promocao.id].motivo == "pausado no TikTok"
     assert (leituras[fora.id].preco, leituras[fora.id].ativo) == (Decimal("120.00"), False)
 
@@ -535,7 +540,11 @@ async def test_get_do_produto_que_falha_na_rede_cai_na_situacao_guardada() -> No
 
     leitura = (await ler_precos_tiktok(cliente, [v]))[v.id]
 
-    assert (leitura.preco, leitura.ativo, leitura.motivo) == (Decimal("299.00"), False, "rascunho no TikTok")
+    assert (leitura.preco, leitura.ativo, leitura.motivo) == (
+        Decimal("299.00"),
+        False,
+        "rascunho no TikTok",
+    )
 
 
 async def test_status_lido_agora_vale_mais_que_o_guardado() -> None:
