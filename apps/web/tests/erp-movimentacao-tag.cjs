@@ -54,6 +54,11 @@ function middleware(rel, auth) {
   // A página do Estoque deixa o middleware erp decidir (sem o 'admin'); a do Pedidos continua com os dois.
   assert.match(ler('../pages/erp-produtos.vue'), /definePageMeta\(\{ middleware: \['erp'\] \}\)/)
   assert.match(ler('../pages/erp-pedidos.vue'), /definePageMeta\(\{ middleware: \['admin', 'erp'\] \}\)/)
+  // A moldura: só o Estoque nesse nível, e ele não abre cadastro, pedido nem fotos (M-304 item 8).
+  const telas = ler('../components/ErpTelas.vue')
+  assert.match(telas, /function abrirProduto\(sku: string\) \{\n  if \(!completo\.value\) return false/)
+  assert.match(telas, /function aoMensagem\(evento: MessageEvent\) \{\n  if \(!completo\.value\) return/)
+  assert.match(telas, /function aoMensagemMidias\(evento: MessageEvent\) \{\n  if \(!completo\.value\) return/)
 }
 
 // ═══════════════════════════════════════════════ AppSidebar.vue (o menu de verdade)

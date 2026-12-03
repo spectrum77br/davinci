@@ -1521,10 +1521,13 @@ function productOtherTag(list,sku){
  return list.filter(p=>productStatusOf(p)!=='deleted'&&skuBasePecas(p.sku)===base)
   .sort((a,b)=>ordem(a)-ordem(b)||String(a.sku).localeCompare(String(b.sku),'pt-BR'))[0]||null;
 }
+// M-258 (item 8 da M-304): quem só tem a Movimentação (acesso por tag, nivel.js) não abre o cadastro: nem
+// pelo #products/CÓDIGO, nem pela mensagem erp-abrir-produto, nem pelo link. Com o nível ainda lendo, espera.
 async function openProductBySku(sku){
+ if(erpNivel==='movimentacao'||erpNivel==='nenhum')return;
  sku=String(sku??'').trim();if(!sku)return;
  for(let i=0;i<100&&!state;i++)await new Promise(r=>setTimeout(r,100));
- if(!state)return;
+ if(!state||erpNivel!=='completo')return;
  const list=state.products||[],alvo=sku.toLowerCase();
  const product=list.find(p=>p.sku===sku)||list.find(p=>String(p.sku).toLowerCase()===alvo)||productOtherTag(list,sku);
  if(editingProduct&&editingProduct!==product?.sku&&p2Dirty()){message('Salve ou feche o produto aberto antes de abrir outro.',true);return;}
@@ -1543,7 +1546,7 @@ document.addEventListener('click',e=>{
  openProductBySku(sku);
 });
 // A moldura do DaVinci pede para abrir um produto nesta tela (só do próprio site e da janela em volta).
-window.addEventListener('message',e=>{if(e.origin!==location.origin||e.source!==window.parent||e.data?.tipo!=='erp-abrir-produto')return;openProductBySku(String(e.data.sku||''));});
+window.addEventListener('message',e=>{if(e.origin!==location.origin||e.source!==window.parent||e.data?.tipo!=='erp-abrir-produto')return;if(erpNivel==='movimentacao'||erpNivel==='nenhum')return;openProductBySku(String(e.data.sku||''));});
 document.addEventListener('click',e=>{
  const edit=e.target.closest('[data-edit-product]'),tab=e.target.closest('[data-product-edit-tab]');
  if(edit)productEditOpen(edit.dataset.editProduct);
