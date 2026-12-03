@@ -72,6 +72,8 @@ function fake(){
   }else if(u.pathname==='/api/estoque/movimentacao/entradas')r=f.quadroStatus===200?reply(200,ENTRADAS[params.sku]||[]):reply(f.quadroStatus,{});
   else if(u.pathname==='/api/estoque/movimentacao/saidas')r=f.quadroStatus===200?reply(200,SAIDAS[params.sku]||[]):reply(f.quadroStatus,{});
   else if(u.pathname==='/api/estoque/check'&&method==='POST')r=f.checkStatus===200?reply(200,{ok:true}):reply(f.checkStatus,{detail:f.checkStatus===403?{code:'forbidden'}:'erro'});
+  // M-258: o /api/auth/me decide o nível atrás do portão (f.meStatus 0 = sem resposta).
+  else if(u.pathname==='/api/auth/me'){if(f.meStatus===0)throw new TypeError('sem rede');r=reply(f.meStatus||200,f.me??null);}
   else if(/^\/api\/(produto-regras|produto-cadastros|produto-midias)\//.test(u.pathname))r=reply(503,{});
   // M-300: a rota leve do saldo (sem f.mudancas, como o ERP de antes: 404).
   else if(u.pathname==='/api/erp-local/stock-changes'&&f.mudancas)r=reply(200,f.mudancas(params));
@@ -539,4 +541,126 @@ test('M-300 item 5: veio SKU da lista pela rota leve — relê a lista e o quadr
   await wait(40);await settle();w.setTimeout=orig;
   assert.equal(e.leituras().length,leituras+2,'uma só');assert.equal(e.text('a001.pi','Saldo'),'31');
  }finally{ENTRADAS['a001.pi'].shift();}
+});
+
+// ─── M-258: atrás do portão, o /me decide; quem não é administrador vê só a Movimentação das suas tags ───
+const EU={id:'u-pi',name:'operador pi',role:'user',status:'active',permissions:{controle_estoque:{view:true,edit:true}},stock_tags:['pi'],erp:false,erp_movimentacao:true};
+async function setupPortao(me,{hash='products',status}={}){
+ const pagina=html.replace('<body>','<body data-erp-portao="1" class="embedded">');
+ const dom=new JSDOM(pagina,{url:`http://127.0.0.1:8765/erp?embed=1#${hash}`,runScripts:'outside-only'});doms.add(dom);
+ const w=dom.window,d=w.document,f=fake();f.me=me;if(status!==undefined)f.meStatus=status;
+ w.Date=class extends w.Date{constructor(...a){if(a.length)super(...a);else super(Date.parse(f.agora));}static now(){return Date.parse(f.agora);}};
+ w.crypto.randomUUID=randomUUID;w.HTMLElement.prototype.scrollIntoView=()=>{};
+ w.fetch=(url,options)=>f.handle(url,options);
+ w.eval(code+`
+;window.__nivel={nivel:()=>erpNivel,barrados:()=>erpBarrados.slice()};`);
+ await settle(12);
+ const e={dom,w,d,f,n:w.__nivel};
+ e.caminhos=()=>f.calls.map(c=>c.path);
+ e.abas=()=>[...d.querySelectorAll('#products-view-tabs [role=tab]')].map(b=>b.textContent);
+ e.heads=()=>[...d.querySelectorAll('table.mov-grid thead th')].map(th=>th.textContent);
+ e.row=sku=>d.querySelector(`table.mov-grid tr[data-mov-row="${sku}"]`);
+ e.cell=(sku,head)=>e.row(sku).children[e.heads().indexOf(head)];
+ e.count=()=>d.querySelector('[data-mov-count]').textContent;
+ return e;
+}
+const PERMITIDAS=['/api/auth/me','/api/estoque/movimentacao','/api/estoque/movimentacao/entradas','/api/estoque/movimentacao/saidas','/api/estoque/check'];
+
+test('M-258 itens 5 e 6: só a aba Movimentação, já aberta; só o /me e as rotas da aba; "Tags: .pi" travado; o pedido não abre',async()=>{
+ const e=await setupPortao(EU),{d,f,w}=e;
+ assert.equal(e.n.nivel(),'movimentacao');
+ assert.deepEqual(e.abas(),['Movimentação']);
+ assert.equal(d.getElementById('title').textContent,'Estoque');
+ assert.ok(d.body.classList.contains('so-movimentacao')&&d.body.classList.contains('embedded'));
+ assert.equal(e.count(),'125 produtos · 0 conferidos');
+ assert.equal(e.caminhos()[0],'/api/auth/me','o /me antes de tudo');
+ assert.ok(e.caminhos().every(c=>PERMITIDAS.includes(c)),JSON.stringify(e.caminhos()));
+ assert.ok(!/Bling/.test(d.querySelector('header').textContent+d.getElementById('content').textContent),'nenhum texto cita o Bling');
+ // Tags: uma tag só = rótulo cinza, sem seta, travado (sem menu).
+ const tag=d.querySelector('[data-mov-tag-fixa]');
+ assert.equal(tag.textContent,'Tags: .pi');assert.ok(tag.disabled);assert.equal(tag.querySelector('svg'),null,'sem seta');
+ assert.equal(d.querySelector('[data-mov-menu=tag]'),null);
+ // Saída do a001.pi: o número aparece, mas não abre a venda.
+ e.cell('a001.pi','Saída').querySelector('button').click();await settle();
+ const pedido=d.querySelector('[data-mov-quadro] .mov-pedido-texto');
+ assert.equal(pedido.textContent,'V311900');assert.equal(pedido.tagName,'SPAN');
+ assert.equal(d.querySelector('[data-mov-quadro] [data-open-order]'),null);
+ // Menu, Voltar, Atualizar do ERP e atalhos de outras telas: nada abre, nada é pedido.
+ const antes=f.calls.length;
+ for(const sel of ['nav [data-page=orders]','[data-top-menu=vendas]','#refresh','#back','.sidebar [data-page=stock]'])d.querySelector(sel)?.click();
+ w.postMessage({tipo:'erp-abrir-pedido',numero:'311900'},'http://127.0.0.1:8765');
+ await settle(12);await wait(30);
+ assert.deepEqual(e.abas(),['Movimentação']);assert.equal(f.calls.length,antes);
+ assert.ok(!e.caminhos().some(c=>c.startsWith('/api/erp-local/')||c.startsWith('/api/flex/')||c.startsWith('/api/produto-')));
+ // Nem tentou: nenhum pedido fora da aba ficou barrado no caminho (nivel.js).
+ assert.equal(JSON.stringify(e.n.barrados()),'[]');
+ // Conferido (com "editar"): grava pela rota do Controle de Estoque.
+ const caixa=d.querySelector('[data-mov-conferir="a001.pi"]');assert.ok(!caixa.disabled);
+ caixa.checked=true;caixa.dispatchEvent(new w.Event('change',{bubbles:true}));await settle();
+ assert.deepEqual(f.calls.filter(c=>c.path==='/api/estoque/check').map(c=>[c.method,c.params.reference_id,c.params.section]),[['POST','a001.pi','estoque']]);
+});
+
+test('M-258 item 5: endereço de outra tela (F5 em #orders/store/…) abre a Movimentação; duas tags = o menu das linhas',async()=>{
+ const e=await setupPortao({...EU,stock_tags:['pi','CI','zz']},{hash:'orders/store/311900'}),{d}=e;
+ await wait(30);await settle();
+ assert.deepEqual(e.abas(),['Movimentação']);
+ assert.ok(e.caminhos().every(c=>PERMITIDAS.includes(c)),JSON.stringify(e.caminhos()));
+ assert.equal(d.querySelector('[data-mov-tag-fixa]'),null);
+ assert.equal(d.querySelector('[data-mov-menu=tag]').textContent.trim(),'Tags');
+ assert.match(d.defaultView.location.hash,/^#products$/);
+ // "mala" sozinha: pelo nome.
+ const m=await setupPortao({...EU,stock_tags:['mala']});
+ assert.equal(m.d.querySelector('[data-mov-tag-fixa]').textContent,'Tags: mala');
+});
+
+test('M-258 item 8: sem "editar", o Conferido mostra a marca e fica travado (nada é gravado)',async()=>{
+ const e=await setupPortao({...EU,permissions:{controle_estoque:{view:true,edit:false}}}),{d,f,w}=e;
+ const caixa=d.querySelector('[data-mov-conferir="a001.pi"]');
+ assert.ok(caixa.disabled);assert.equal(caixa.getAttribute('title'),'Sem permissão para conferir');
+ caixa.disabled=false;caixa.checked=true;caixa.dispatchEvent(new w.Event('change',{bubbles:true}));await settle();
+ assert.equal(f.calls.filter(c=>c.path==='/api/estoque/check').length,0);
+ assert.ok(!d.querySelector('[data-mov-conferir="a001.pi"]').checked);
+});
+
+test('M-258 item 9: perdeu o acesso (403/401) — a lista e o quadro somem, com o aviso e sem "Tentar de novo"',async()=>{
+ const e=await setupPortao(EU),{d,f}=e;
+ e.cell('a001.pi','Entrada').querySelector('button').click();await settle();
+ assert.ok(d.querySelector('[data-mov-quadro]'));
+ f.listaStatus=403;d.querySelector('[data-mov-atualizar]').click();await settle();
+ const aviso=d.querySelector('[data-mov-sem-acesso]');
+ assert.equal(aviso.textContent,'Você não tem acesso à Movimentação.');assert.equal(aviso.getAttribute('role'),'alert');
+ assert.equal(d.querySelector('table.mov-grid'),null);assert.equal(d.querySelector('[data-mov-quadro]'),null);
+ assert.equal(d.querySelector('[data-mov-retry]'),null);
+ // O quadro também: 401 numa leitura dele.
+ const q=await setupPortao(EU);q.f.quadroStatus=401;q.cell('a001.pi','Entrada').querySelector('button').click();await settle();
+ assert.equal(q.d.querySelector('[data-mov-sem-acesso]').textContent,'Você não tem acesso à Movimentação.');
+ assert.equal(q.d.querySelector('table.mov-grid'),null);
+});
+
+test('M-258 item 6: sem resposta do /me nada abre ("Tentar de novo"); sem nível, o aviso; administrador liberado, o ERP de sempre',async()=>{
+ const e=await setupPortao(null,{status:0}),{d,f}=e;
+ const erro=d.querySelector('[data-erp-nivel-erro]');
+ assert.equal(erro.textContent,'Não foi possível abrir a tela. Tentar de novo');
+ assert.deepEqual(e.caminhos(),['/api/auth/me'],'nem o state, nem a lista');
+ assert.equal(d.querySelector('[data-mov-tela]'),null);assert.equal(e.n.nivel(),null);
+ f.meStatus=200;f.me=EU;d.querySelector('[data-erp-nivel-retry]').click();await settle(12);
+ assert.equal(e.n.nivel(),'movimentacao');assert.deepEqual(e.abas(),['Movimentação']);assert.equal(d.querySelector('[data-erp-nivel-erro]'),null);
+ // 500 no /me: o mesmo "Tentar de novo".
+ const r5=await setupPortao(null,{status:500});
+ assert.ok(r5.d.querySelector('[data-erp-nivel-retry]'));assert.deepEqual(r5.caminhos(),['/api/auth/me']);
+ // Logado, mas sem nenhum dos dois níveis (ou deslogado: null): só o aviso, nada mais é pedido.
+ for(const me of [{...EU,erp_movimentacao:false},null]){
+  const s=await setupPortao(me);
+  assert.equal(s.d.querySelector('[data-erp-nivel-erro]').textContent,'Você não tem acesso à Movimentação.');
+  assert.equal(s.d.querySelector('[data-erp-nivel-retry]'),null);
+  assert.deepEqual(s.caminhos(),['/api/auth/me']);assert.equal(s.n.nivel(),'nenhum');
+ }
+ // Administrador liberado (erp: true): o ERP inteiro, as quatro abas, com o state.
+ const adm=await setupPortao({...EU,role:'admin',erp:true,erp_movimentacao:false});
+ assert.equal(adm.n.nivel(),'completo');
+ // O /me primeiro; depois o de sempre (a marca da rota leve do saldo, M-300, e o state).
+ assert.equal(adm.caminhos()[0],'/api/auth/me');assert.ok(adm.caminhos().includes('/api/erp-local/state'));
+ assert.deepEqual([...adm.d.querySelectorAll('#products-view-tabs [data-products-view]')].map(b=>b.textContent),['Anúncios','Produto x Anúncio','Produtos','Movimentação']);
+ assert.match(adm.d.getElementById('title').textContent,/^Produtos/);
+ assert.equal(adm.n.barrados().length,0);
 });

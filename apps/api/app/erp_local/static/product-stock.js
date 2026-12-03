@@ -156,6 +156,7 @@ function heldOrders(list){return (list||[]).map(o=>`<span class="held-item">${or
 // no ERP aberto sozinho, na tela Pedidos › Lidos das contas.
 async function openSaleByNumber(number){
  for(let i=0;i<100&&!state;i++)await new Promise(r=>setTimeout(r,100));
+ if(erpNivel!=='completo')return; // M-258: quem só tem a Movimentação não abre venda
  page='orders';salesView='store';storeSalesQuery=String(number);storeSalesOffset=0;storeSituation=null;storeSaleDetail=null;storeSales=null;render();
  try{
   const r=await fetch(`/api/erp-local/store-sales?q=${encodeURIComponent(number)}&offset=0&limit=50`),reply=await r.json();

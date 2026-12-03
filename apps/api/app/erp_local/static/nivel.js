@@ -1,0 +1,57 @@
+// M-258 (dono, 02/12/2026: "Cada tag vai poder ver apenas a sua movimentação"): quem entra nesta tela
+// e até onde. Dois níveis, decididos pelo DaVinci (services/erp_acesso.nivel), o mesmo do portão:
+//   completo      → o ERP inteiro, como sempre (o /me traz erp: true);
+//   movimentacao  → só a aba Movimentação do Estoque, com os produtos das tags da pessoa (o /me traz
+//                   erp_movimentacao: true; quem não é administrador, com Controle de Estoque "ver" e tag).
+// Atrás do portão (a página /erp com a marca data-erp-portao="1", que o servidor do ERP põe quando confia
+// no Caddy, ERP_TRUST_PROXY=1), o GET /api/auth/me decide ANTES de desenhar: sem resposta, nada abre
+// ("Tentar de novo", app.js erpAbrir). Fora dele (o ERP local, em localhost), é o completo de sempre.
+//
+// Este arquivo é o PRIMEIRO do index.html: antes de qualquer outro pedir algo ao servidor, o fetch da
+// tela passa por aqui. Enquanto o nível não chega, todo pedido (menos o /me) espera; no completo, tudo
+// segue; na Movimentação, só as rotas abaixo saem (nada de /api/erp-local/*, nem ao abrir nem ao reler).
+// O servidor confere tudo de novo (o Caddy, o /api/estoque/*): isto só evita chamar o que não é da pessoa.
+const ERP_ROTAS_MOVIMENTACAO=['/api/auth/me','/api/estoque/movimentacao','/api/estoque/movimentacao/entradas','/api/estoque/movimentacao/saidas','/api/estoque/check'];
+const erpAtrasDoPortao=()=>document.body?.dataset?.erpPortao==='1';
+// null = ainda lendo o /me; 'completo' | 'movimentacao' | 'nenhum'.
+let erpNivel=erpAtrasDoPortao()?null:'completo';
+// Na Movimentação: {editar: Controle de Estoque "editar", tags: as tags de estoque da pessoa}.
+let erpPessoa=null;
+let erpNivelAvisar=()=>{};
+const erpNivelDecidido=new Promise(r=>{erpNivelAvisar=r;});
+// O que a tela tentou pedir fora do nível (nunca saiu daqui).
+const erpBarrados=[];
+(function(){
+ if(erpNivel)return;
+ document.body.classList.add('erp-nivel-lendo');
+ const real=window.fetch.bind(window);
+ const caminho=url=>{try{return new URL(String(url?.url??url),location.href).pathname;}catch(_){return '';}};
+ const pode=(nivel,c)=>nivel==='completo'||nivel==='movimentacao'&&ERP_ROTAS_MOVIMENTACAO.includes(c);
+ const barrar=c=>{erpBarrados.push(c);return Promise.reject(new TypeError('Fora do acesso desta tela.'));};
+ window.fetch=function(url,options){
+  const c=caminho(url);
+  if(c==='/api/auth/me')return real(url,options);
+  if(erpNivel===null)return erpNivelDecidido.then(n=>pode(n,c)?real(url,options):barrar(c));
+  return pode(erpNivel,c)?real(url,options):barrar(c);
+ };
+ // Sem o nível, ou só com a Movimentação: menu, atalhos e cabeçalho do ERP não fazem nada.
+ const MENUS='[data-page],[data-top-menu],[data-products-view],[data-open-order],#back,#refresh,#quick-search button';
+ document.addEventListener('click',e=>{
+  if(erpNivel==='completo')return;
+  const t=e.target?.closest?.(MENUS);
+  if(t){e.preventDefault();e.stopImmediatePropagation();}
+ },true);
+ document.addEventListener('submit',e=>{
+  if(erpNivel==='completo')return;
+  if(e.target?.matches?.('#quick-search')){e.preventDefault();e.stopImmediatePropagation();}
+ },true);
+})();
+// As tags de estoque como o DaVinci as mostra: sufixo com ponto (".pi"), prefixo com ponto depois
+// ("fake."), as outras pelo nome ("mala").
+const ERP_TAGS_SUFIXO=['ci','pi','ra','sa','sp','us','cd'],ERP_TAGS_PREFIXO=['fake'],ERP_TAGS_NOME=['mala','eletro','insumos'];
+const erpTagTexto=t=>ERP_TAGS_SUFIXO.includes(t)?`.${t}`:ERP_TAGS_PREFIXO.includes(t)?`${t}.`:t;
+function erpPessoaDe(me){
+ const validas=[...ERP_TAGS_SUFIXO,...ERP_TAGS_PREFIXO,...ERP_TAGS_NOME];
+ const tags=[...new Set((Array.isArray(me?.stock_tags)?me.stock_tags:[]).filter(t=>typeof t==='string').map(t=>t.trim().toLowerCase()).filter(t=>validas.includes(t)))];
+ return {editar:me?.permissions?.controle_estoque?.edit===true,tags};
+}

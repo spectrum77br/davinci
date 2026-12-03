@@ -45,3 +45,11 @@
 .mov-list .reference-pager.p2-pager .action{display:inline-flex;align-items:center;justify-content:center;height:28px;min-height:28px;margin:0;padding:0 10px;border:.75px solid rgb(229,231,235);border-radius:8px;background:#fff;color:rgb(15,23,41);font:inherit;font-size:12px;font-weight:500;line-height:16px;box-shadow:none}
 .mov-list .reference-pager.p2-pager .action:hover{background:rgb(243,244,246);filter:none}
 .mov-list .reference-pager.p2-pager .action:disabled{opacity:.5;cursor:default}
+/* M-258: quem só tem a Movimentação (e enquanto o nível é lido): nada do menu, do cabeçalho e das
+   faixas do ERP; o número do pedido na Saída sem clique; "Tags: .pi" cinza, sem seta e travado. */
+body.erp-nivel-lendo .sidebar,body.erp-nivel-lendo .erp-topbar,body.erp-nivel-lendo footer,body.erp-nivel-lendo #environment,body.erp-nivel-lendo #action-rail,body.erp-nivel-lendo header .header-actions,
+body.so-movimentacao .sidebar,body.so-movimentacao .erp-topbar,body.so-movimentacao footer,body.so-movimentacao #environment,body.so-movimentacao #action-rail,body.so-movimentacao header .header-actions{display:none!important}
+body.erp-nivel-lendo .workspace,body.so-movimentacao .workspace{margin-left:0;width:100%}
+.mov-pedido-texto{cursor:default}
+.mov-pedido-texto:hover{text-decoration:none}
+.catalog-bar-button.mov-tag-fixa,.catalog-bar-button.mov-tag-fixa:hover{color:var(--muted,#6b7280);background:var(--surface-2,#f3f4f6);cursor:not-allowed;filter:none}

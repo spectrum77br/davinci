@@ -34,6 +34,10 @@ const dataDiaBr=dia=>DATA_DIA.test(String(dia||''))?dia.split('-').reverse().joi
 // ─── Estado da aba (só na memória: zera ao recarregar, menos as colunas do Layout) ────────────────
 const MOV_ERRO='Não foi possível ler a movimentação.',MOV_TRACO='—',MOV_PAGINA=100,MOV_DESC_MIN=220,MOV_SEM='__sem';
 const MOV_DICA_DIAS='Escolha um dia para conferir';
+// M-258: perdeu a tag, a permissão ou foi suspenso (o servidor responde 401/403): a lista some.
+const MOV_SEM_ACESSO='Você não tem acesso à Movimentação.',MOV_SEM_EDITAR='Sem permissão para conferir';
+const movSo=()=>typeof erpNivel!=='undefined'&&erpNivel==='movimentacao';
+const movSemAcessoStatus=s=>s===401||s===403;
 // A Data abre em "Hoje"; o atalho marcado refaz De e Até a cada leitura (o dia vira).
 let movAtalho='hoje',movDe='',movAte='',movInvalida=false;
 // A lista: as linhas lidas (null = ainda não), o período delas (movLido), a chave pedida, o erro.
@@ -122,13 +126,14 @@ function movEnsure(){
 }
 async function movLerLista(de,ate){
  movChave=`${de}|${ate}`;const seq=++movSeq;movCarregando=true;movErro='';
- let linhas=null;
+ let linhas=null,semAcesso=false;
  try{
   const r=await movLer(`/api/estoque/movimentacao?${new URLSearchParams({de,ate})}`),d=await r.json().catch(()=>null);
-  linhas=r.ok?movListaDe(d,'produtos'):null;
+  linhas=r.ok?movListaDe(d,'produtos'):null;semAcesso=movSemAcessoStatus(r.status);
  }catch(_){linhas=null;}
  if(seq!==movSeq)return;
  movCarregando=false;
+ if(semAcesso){movSemAcesso();movRender();return;}
  if(linhas){
   movRows=linhas.map(movLinha).filter(r=>r.sku).sort(movOrdem);movLido={de,ate};movErro='';
   const n=movFiltradas().length;if(movOffset>=n)movOffset=n?Math.floor((n-1)/MOV_PAGINA)*MOV_PAGINA:0;
@@ -144,6 +149,8 @@ function movAtualizar(){
 
 // ─── Quadro da direita (Entradas / Saídas de um SKU), só leitura ──────────────────────────────────
 function movQuadroFechar(){movQuadro=null;movQuadroSeq++;}
+// M-258: sem acesso, a lista e o quadro saem e fica só o aviso (sem "Tentar de novo": não é falha).
+function movSemAcesso(){movSeq++;movRows=null;movLido=null;movCarregando=false;movErro=MOV_SEM_ACESSO;movQuadroFechar();}
 function movQuadroAbrir(tipo,sku){
  if(movQuadro&&movQuadro.tipo===tipo&&movQuadro.sku===sku){movQuadroFechar();movRender();return;}
  if(!movLido)return;
@@ -156,12 +163,13 @@ function movLancamento(l){
 async function movQuadroLer(){
  const q=movQuadro;if(!q)return;
  const seq=++movQuadroSeq;q.erro='';
- let linhas=null;
+ let linhas=null,semAcesso=false;
  try{
   const r=await movLer(`/api/estoque/movimentacao/${q.tipo}?${new URLSearchParams({sku:q.sku,de:q.de,ate:q.ate})}`),d=await r.json().catch(()=>null);
-  linhas=r.ok?movListaDe(d,q.tipo):null;
+  linhas=r.ok?movListaDe(d,q.tipo):null;semAcesso=movSemAcessoStatus(r.status);
  }catch(_){linhas=null;}
  if(seq!==movQuadroSeq||movQuadro!==q)return;
+ if(semAcesso){movSemAcesso();movRender();return;}
  // Mais novo primeiro (o servidor já manda assim; a ordem é conferida aqui).
  if(linhas){q.linhas=linhas.map(movLancamento).sort((a,b)=>(Date.parse(b.data_hora)||0)-(Date.parse(a.data_hora)||0));q.erro='';}
  else q.erro=MOV_ERRO;
@@ -185,8 +193,10 @@ function movEntradaLinha(l){
 }
 // Saídas: o pedido com o "V" e o link do painel de hoje; sem pedido, "—" e o nome; sem nome também,
 // "Ajuste automático" no Pedido.
+// M-258: quem só tem a Movimentação vê o número, mas ele não abre a venda.
+const movPedidoTexto=n=>`<span class="order-link mov-pedido-texto" aria-label="Pedido de venda ${esc(n)}"><span class="v-badge" aria-hidden="true">V</span>${esc(n)}</span>`;
 function movSaidaLinha(l){
- const pedido=l.pedido?orderLink(l.pedido):l.quem?MOV_TRACO:'Ajuste automático';
+ const pedido=l.pedido?(movSo()?movPedidoTexto(l.pedido):orderLink(l.pedido)):l.quem?MOV_TRACO:'Ajuste automático';
  return `<tr><td>${esc(movHora(l.data_hora))}</td><td class="mov-pedido">${pedido}</td>${movCelulaTexto(l.quem)}<td class="p2-num">${qty(l.quantidade)}</td></tr>`;
 }
 function movQuadroHtml(){
@@ -205,6 +215,7 @@ function movQuadroHtml(){
 // como estava e avisa. Com vários dias, só leitura (vale a marca mais nova do período).
 async function movConferir(sku,marcar){
  const r=movLinhaDo(sku),lido=movLido;
+ if(movSo()&&!erpPessoa?.editar){movRender();return;}
  if(!r||!lido||lido.de!==lido.ate||movConferindo.has(sku)){movRender();return;}
  const antes=r.conferido;r.conferido=marcar;movConferindo.add(sku);movRender();
  let erro='';
@@ -228,7 +239,9 @@ function movAbrirCelula(r,campo){
  return `<td class="p2-num mov-abrir-cell${aberto?' is-open':''}"><button type="button" class="p2-stock mov-abrir" data-mov-abrir="${esc(`${tipo}|${r.sku}`)}" aria-expanded="${aberto}">${qty(n)}</button></td>`;
 }
 function movConferidoCelula(r){
- const umDia=!!movLido&&movLido.de===movLido.ate,dica=umDia?'':` title="${MOV_DICA_DIAS}"`,trava=!umDia||movConferindo.has(r.sku);
+ // M-258: sem Controle de Estoque "editar", a caixinha mostra a marca e fica travada.
+ const semEditar=movSo()&&!erpPessoa?.editar;
+ const umDia=!!movLido&&movLido.de===movLido.ate,dica=semEditar?` title="${MOV_SEM_EDITAR}"`:umDia?'':` title="${MOV_DICA_DIAS}"`,trava=semEditar||!umDia||movConferindo.has(r.sku);
  return `<td class="p2-num mov-conferido"${dica}><input type="checkbox" data-mov-conferir="${esc(r.sku)}" aria-label="Conferido: ${esc(r.sku)}" ${r.conferido?'checked':''} ${trava?'disabled':''}${dica}></td>`;
 }
 function movCelula(c,r){
@@ -253,6 +266,8 @@ function movPaginas(n){
 }
 function movFiltroRotulo(key){const op=movOpcoes(key),on=op.filter(([v])=>!movOff[key].has(v)).length;return on<op.length?`${movFiltroNomes[key]} (${on})`:movFiltroNomes[key];}
 function movFiltroMenu(key){
+ // M-258: com uma tag só, "Tags: .pi" (ou "Tags: mala"), cinza, sem seta e travado; com duas ou mais, o menu.
+ if(key==='tag'&&movSo()&&erpPessoa?.tags?.length===1)return `<div class="catalog-bar-filter" data-mov-menu-wrap><button type="button" class="catalog-bar-button mov-tag-fixa" data-mov-tag-fixa disabled aria-disabled="true">Tags: ${esc(erpTagTexto(erpPessoa.tags[0]))}</button></div>`;
  const aberto=movMenu===key,off=movOff[key],opcoes=movOpcoes(key);
  const menu=aberto?`<div class="catalog-bar-menu" data-mov-menu-box="${key}" role="group" aria-label="${movFiltroNomes[key]}"><div class="catalog-bar-menu-head"><button type="button" data-mov-todas="${key}">Marcar todas</button><span aria-hidden="true">·</span><button type="button" data-mov-nenhuma="${key}">Limpar</button></div><div class="catalog-bar-options">${opcoes.map(([v,t])=>`<label><input type="checkbox" data-mov-opcao="${key}" value="${esc(v)}" ${off.has(v)?'':'checked'}>${esc(t)}</label>`).join('')||'<p class="catalog-bar-note">Nenhuma opção.</p>'}</div></div>`:'';
  return `<div class="catalog-bar-filter" data-mov-menu-wrap><button type="button" class="catalog-bar-button" data-mov-menu="${key}" aria-haspopup="true" aria-expanded="${aberto}">${esc(movFiltroRotulo(key))}${catalogBarIcons.down}</button>${menu}</div>`;
@@ -288,12 +303,32 @@ function movimentacaoPage(){
  movQuadroConfere(pagina);
  let lista;
  if(movInvalida)lista='<p class="lst-erro" role="alert" data-mov-confira>Confira De e Até.</p>';
+ else if(movErro===MOV_SEM_ACESSO)lista=`<p class="lst-erro" role="alert" data-mov-sem-acesso>${esc(movErro)}</p>`;
  else if(movErro)lista=`<p class="lst-erro" role="alert" data-mov-erro>${esc(movErro)} <button type="button" class="lst-link" data-mov-retry>Tentar de novo</button></p>`;
  else lista=movTabela(pagina,cols)+movPaginas(filtradas.length);
  const corpo=movQuadro?`<div class="p2-split mov-split"><div class="p2-split-list">${lista}</div>${movQuadroHtml()}</div>`:lista;
  return `<section class="native-list mov-list" data-mov-tela>${movBarra(filtradas)}${corpo}</section>`;
 }
-function movRender(){if(movNaTela()&&typeof state!=='undefined'&&state)render();}
+function movRender(){if(movNaTela()&&(movSo()||typeof state!=='undefined'&&state))render();}
+
+// ─── M-258: só a aba Movimentação (nivel.js, app.js erpAbrir) ────────────────────────────────────
+// Sem o state do ERP: a tela é sempre Estoque › Movimentação, já aberta, com uma aba só; endereço,
+// Voltar e F5 não levam a outra (o render do app.js vem direto para cá; o menu e o cabeçalho do ERP
+// ficam escondidos e sem clique, nivel.js).
+function movSoAbrir(){
+ page='products';productsView='movimentacao';editingProduct=null;
+ document.body.classList.add('embedded','so-movimentacao');
+ document.getElementById('abertura')?.remove();
+ try{history.replaceState(null,'',`${location.pathname}${location.search}#products`);}catch(_){}
+ render();
+}
+function movSoRender(){
+ page='products';productsView='movimentacao';editingProduct=null;
+ const b=document.body;b.dataset.screen='products';b.dataset.productsTab='movimentacao';b.dataset.productEditor='false';b.dataset.ordersView='';
+ document.getElementById('title').textContent='Estoque';document.getElementById('subtitle').textContent='';
+ content.innerHTML=`<div id="products-view-tabs" class="reference-tabs products-view-tabs" role="tablist" aria-label="Estoque"><button type="button" role="tab" aria-selected="true" class="active" data-mov-so-aba>Movimentação</button></div>${movimentacaoPage()}`;
+ movAfterRender();
+}
 
 // Foco: guardado antes de cada desenho (a tela inteira é refeita) e devolvido depois — também no
 // redesenho de cada minuto. Quem digita na busca não perde o texto nem o cursor.

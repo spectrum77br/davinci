@@ -2104,6 +2104,10 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
     def erp_page(request: Request):
         # Same page behind the gate: its files come through the route the proxy lets in.
         html = page_html("/erp", embed=request.query_params.get("embed") == "1")
+        # M-258: atrás do portão, a tela pergunta ao DaVinci (/api/auth/me) o nível de quem abre antes
+        # de desenhar (static/nivel.js). A marca não abre nada: o portão e as rotas conferem sempre.
+        if access.enforced():
+            html = html.replace("<body", '<body data-erp-portao="1"', 1)
         return Response(html, media_type="text/html; charset=utf-8")
 
     @app.get("/")
