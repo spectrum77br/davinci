@@ -1143,7 +1143,7 @@ def _vinculos_que_contam(
 ) -> list[ProductLink]:
     """Os vínculos que dizem se o erro de envio ainda vale. Fica de fora o
     vínculo já marcado como morto (M-31: congelado, excluído, encerrado) que
-    a leitura de agora não diz à venda — o preço não muda mais ali, e o envio
+    a leitura de agora não diz à venda (ativo e com preço) — o preço não muda mais ali, e o envio
     que chega num vivo não grava erro (`push.push_one`: o `error` é "nenhum
     anúncio recebeu"). 03/12/2026: no TikTok barbosa A17 Pro Max 12.64 o
     anúncio congelado desde 15/11 (R$ 876) segurava o cartão do anúncio à
@@ -1154,30 +1154,43 @@ def _vinculos_que_contam(
     vivos = []
     for lk in celula.links:
         leitura = leituras.get(lk.id)
-        ativo = isinstance(leitura, LeituraAnuncio) and leitura.ativo is True
-        if _vinculo_morto(lk.morto_desde, lk.morto_motivo) and not ativo:
+        # À venda de novo = lida ativa E com preço: na Shopee o `ativo` é o do
+        # anúncio inteiro, e a variação excluída de um anúncio ainda à venda
+        # volta ativa e sem preço (revisão de 03/12/2026).
+        voltou = (
+            isinstance(leitura, LeituraAnuncio)
+            and leitura.ativo is True
+            and leitura.preco is not None
+        )
+        if _vinculo_morto(lk.morto_desde, lk.morto_motivo) and not voltou:
             continue
         vivos.append(lk)
     return vivos
 
 
-def _todas_lidas(celula: Celula, leituras: dict[UUID, LeituraAnuncio] | None) -> bool:
-    """Todos os anúncios que contam (`_vinculos_que_contam`) lidos, com preço
-    (sem comparar)."""
-    vivos = _vinculos_que_contam(celula, leituras)
-    return bool(vivos) and all(
-        isinstance(leituras.get(lk.id), LeituraAnuncio) and leituras[lk.id].preco is not None
-        for lk in vivos
+def _preco_lido(leitura: Any) -> Decimal | None:
+    if not isinstance(leitura, LeituraAnuncio) or leitura.preco is None:
+        return None
+    return Decimal(str(leitura.preco))
+
+
+def _algum_lido(celula: Celula, leituras: dict[UUID, LeituraAnuncio] | None) -> bool:
+    """Algum anúncio que conta (`_vinculos_que_contam`) lido com preço. Na
+    célula de anúncio misto/trava quem decide o resto é o plano: o vínculo que
+    o envio segura não precisa de leitura (`_confere_com_o_plano`)."""
+    return any(
+        _preco_lido(leituras.get(lk.id)) is not None
+        for lk in _vinculos_que_contam(celula, leituras)
     )
 
 
 @dataclass(slots=True, frozen=True)
 class _LidoPorVinculo:
     """Célula candidata ao envio por variação: os vínculos (só id e anúncio,
-    fora da sessão da montagem) e o preço lido em cada um."""
+    fora da sessão da montagem) e o preço lido em cada um (None = sem preço)."""
 
     links: tuple[SimpleNamespace, ...]
-    lidos: dict[UUID, Decimal]
+    lidos: dict[UUID, Decimal | None]
 
 
 async def tirar_erro_de_envio_vencido(
@@ -1215,7 +1228,7 @@ async def tirar_erro_de_envio_vencido(
         chave = (c.conta.id, c.produto.id)
         esperado[chave] = c.preco
         if por_variacao_possivel(c, department):
-            vivos = _vinculos_que_contam(c, leituras) if _todas_lidas(c, leituras) else []
+            vivos = _vinculos_que_contam(c, leituras) if _algum_lido(c, leituras) else []
             por_vinculo[chave] = (
                 _LidoPorVinculo(
                     links=tuple(
@@ -1224,7 +1237,7 @@ async def tirar_erro_de_envio_vencido(
                         )
                         for lk in vivos
                     ),
-                    lidos={lk.id: Decimal(str(leituras[lk.id].preco)) for lk in vivos},
+                    lidos={lk.id: _preco_lido(leituras.get(lk.id)) for lk in vivos},
                 )
                 if vivos
                 else None
@@ -1338,11 +1351,16 @@ async def _confere_com_o_plano(
     tabela: _TabelaAgora,
     lido: _LidoPorVinculo | None,
 ) -> bool:
-    """Cada vínculo lido tem o preço que o envio de AGORA mandaria a ele — o
-    mesmo `plano_do_envio` do `push.push_one`, com a conta, a linha, o
+    """Cada vínculo que o envio de AGORA mandaria preço tem esse preço lido —
+    o mesmo `plano_do_envio` do `push.push_one`, com a conta, a linha, o
     override e o tipo de agora. Plano None (todo anúncio comum) = o preço da
-    célula em todos. Plano com erro, vínculo que o envio seguraria (dúvida,
-    sem projeção) ou não lido: a marca fica."""
+    célula em todos, todos lidos. Plano com erro (nada vai) ou nenhum vínculo
+    que vai: a marca fica, como no envio (`all_skipped` mantém o `error`).
+
+    Revisão de 03/12/2026: o vínculo que o plano SEGURA (acessórios não
+    reconhecidos, sem projeção, dúvida) não conta — o envio pula esse e, com
+    algum que recebe, grava `auto` ("partial"). Antes ele prendia o cartão
+    para sempre: só um envio tirava, nunca a conferência."""
     if lido is None:
         return False
     plano = await preco_variacao.plano_do_envio(
@@ -1356,11 +1374,16 @@ async def _confere_com_o_plano(
     )
     if plano is not None and plano.erro:
         return False
+    conferidos = 0
     for lk in lido.links:
         alvo = tabela.preco if plano is None else plano.precos.get(lk.id)
-        if alvo is None or alvo <= 0 or not _igual(lido.lidos[lk.id], alvo):
+        if plano is not None and (alvo is None or alvo <= 0):
+            continue  # o envio segura este vínculo
+        lida = lido.lidos.get(lk.id)
+        if lida is None or not _igual(lida, alvo):
             return False
-    return True
+        conferidos += 1
+    return conferidos > 0
 
 
 async def _tirar_erro_das_confirmadas(
@@ -1371,8 +1394,8 @@ async def _tirar_erro_das_confirmadas(
 ) -> list[Celula]:
     """As células cuja leitura confirmou o preço; o erro vencido delas sai.
     A que pode ter anúncio misto/trava (`por_variacao_possivel`) vai com
-    todos os anúncios lidos — o preço de cada variação é conferido contra o
-    plano do envio, não contra o da célula. Falha ao tirar não derruba a
+    algum anúncio lido — o preço de cada variação é conferido contra o plano
+    do envio, não contra o da célula (`_confere_com_o_plano`). Falha ao tirar não derruba a
     conferência (a marca fica para a próxima)."""
     if montadas_em is None:
         return []
@@ -1380,7 +1403,7 @@ async def _tirar_erro_das_confirmadas(
         c
         for c in celulas
         if (
-            _todas_lidas(c, leituras)
+            _algum_lido(c, leituras)
             if por_variacao_possivel(c, department)
             else preco_confere(c, leituras)
         )

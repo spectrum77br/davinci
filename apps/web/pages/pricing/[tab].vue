@@ -3618,16 +3618,18 @@ const selectedCell = ref<{ row: number; col: number } | null>(null)
 // com a grade certa).
 let seqGrid = 0
 const gridDepartamento = ref<string | null>(null)
-// 03/12/2026 (revisão): a ordem de SAÍDA dos pedidos que leem as marcas do
-// banco — a grade, a conferência e o clique no cartão. `grade` é a do pedido
-// que trouxe a grade que está na tela. A lista de marcas que a conferência
-// devolve ("sem anúncio vinculado", "o último envio deu erro") é do momento
-// em que o servidor a montou: só tira marca da grade pedida ANTES dela. A
-// grade pedida depois já veio do banco mais novo, e a lista velha não pode
-// tirar dela uma marca gravada no meio (ex.: o envio em lote que falhou
-// enquanto a conferência carregava). Segunda revisão: contar a CHEGADA da
-// grade (como antes) jogava fora a lista nova quando a grade pedida antes
-// dela chegava no meio, e o cartão vencido ficava.
+// 03/12/2026 (revisão): um contador só, que anda quando a conferência (ou o
+// clique no cartão) SAI e quando uma grade CHEGA; `grade` é o número da
+// chegada da grade que está na tela. A lista de marcas que a conferência
+// devolve ("sem anúncio vinculado", "o último envio de preço deu erro") é do
+// momento em que o servidor a montou, e só tira marca da grade que já tinha
+// CHEGADO antes do pedido sair — essa o servidor com certeza leu antes. A
+// grade que chega no meio (pedida antes ou depois) pode ter lido o banco
+// depois da lista, com uma marca gravada no meio (ex.: o envio em lote que
+// falhou enquanto a conferência carregava): a lista velha não mexe nela.
+// Terceira revisão: contar a SAÍDA da grade deixava passar esse caso (o
+// servidor atende os dois ao mesmo tempo). No pior caso, um cartão vencido
+// fica até a próxima consulta (30 s); um cartão de verdade nunca some.
 const ordemDosPedidos = { ultimo: 0, grade: 0 }
 
 async function loadGrid() {
@@ -3635,14 +3637,13 @@ async function loadGrid() {
   const seq = ++seqGrid
   gridLoading.value = true
   gridErr.value = null
-  const ordem = ++ordemDosPedidos.ultimo
   try {
     const qs = dep ? `?department=${dep}` : ''
     const r = await api<GridResponse>(`/api/pricing/grid${qs}`)
     if (seq !== seqGrid) return
     grid.value = r
     gridDepartamento.value = dep
-    ordemDosPedidos.grade = ordem
+    ordemDosPedidos.grade = ++ordemDosPedidos.ultimo
   } catch (e: any) {
     if (seq !== seqGrid) return
     gridErr.value = e?.data?.detail?.code ?? 'load_failed'

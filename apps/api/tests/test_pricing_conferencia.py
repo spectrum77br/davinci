@@ -2964,7 +2964,7 @@ async def test_erro_de_envio_nao_conta_o_vinculo_morto(
         for lk in vinculos:
             if lk.external_id == "MLB102":
                 saida[lk.id] = LeituraAnuncio(
-                    preco=Decimal("40"), ativo=voltou["ativo"], motivo=None
+                    preco=voltou.get("preco", Decimal("40")), ativo=voltou["ativo"], motivo=None
                 )
         return saida
 
@@ -2982,6 +2982,24 @@ async def test_erro_de_envio_nao_conta_o_vinculo_morto(
     assert linha["sem_erro_de_envio"] is True
     assert await _estado(db, c, "a003__kit") == CellStatus.AUTO
 
+    # Ativo mas SEM preço (na Shopee: variação excluída de um anúncio ainda à
+    # venda — o `ativo` é o do anúncio inteiro): não voltou a vender, não conta.
+    await db.execute(
+        update(PricingOverride)
+        .where(
+            PricingOverride.pricing_product_id == c.a003.id,
+            PricingOverride.pricing_account_id == c.kit.id,
+        )
+        .values(cell_status=CellStatus.ERROR)
+    )
+    await db.commit()
+    await _erro_gravado_em(db, c, "a003__kit", datetime.now(UTC) - timedelta(days=3))
+    voltou["ativo"] = True
+    voltou["preco"] = None
+    linha = await conferencia.conferir_celula("celular", c.kit.id, c.a003.id)
+    assert linha["sem_erro_de_envio"] is True
+    assert await _estado(db, c, "a003__kit") == CellStatus.AUTO
+
     # Só o vínculo morto: nada confirma.
     [cel] = [
         x
@@ -2993,6 +3011,96 @@ async def test_erro_de_envio_nao_conta_o_vinculo_morto(
     cel.links = so_morto
     leituras = {so_morto[0].id: LeituraAnuncio(preco=cel.preco, ativo=False, motivo=None)}
     assert conferencia.preco_confere(cel, leituras) is False
+
+
+@pytest.mark.asyncio
+async def test_anuncio_misto_vinculo_que_o_envio_segura_nao_conta(
+    db: AsyncSession, admin: User, cenario, marketplaces, monkeypatch
+):
+    """Revisão de 03/12/2026: no anúncio misto/trava, o vínculo que o plano
+    SEGURA (acessórios não reconhecidos, sem projeção, dúvida) não recebe
+    preço — o envio pula e, com algum que recebe, grava `auto`. Ele não pode
+    prender o "último envio deu erro": antes só um envio tirava. Com todos
+    segurados (nada vai), a marca fica, como no envio."""
+    from app.services.pricing import preco_variacao
+
+    c = cenario
+    p_a003 = (await db.execute(select(Product).where(Product.sku == "a003.sa"))).scalar_one()
+    db.add(_link(admin, c.sh, p_a003, "555", variation_id="2"))
+    await db.commit()
+    [cel] = [
+        x
+        for x in await conferencia.montar_celulas(db, "celular", {"ml", "shopee"})
+        if x.produto.id == c.a003.id and x.conta.id == c.conta_sh.id
+    ]
+    vai, segura = sorted(cel.links, key=lambda lk: lk.variation_id)
+    assert (vai.variation_id, segura.variation_id) == ("1", "2")
+    projetado = int(cel.preco) + 20
+    planos: list[Any] = []
+
+    async def _plano(session, *, conta, linha, ajuste, tipo, links, preco_celula):
+        return planos[-1]
+
+    monkeypatch.setattr(preco_variacao, "plano_do_envio", _plano)
+    lidos: dict[str, Any] = {}
+
+    async def _shopee(cliente, vinculos):
+        return {
+            lk.id: LeituraAnuncio(preco=lidos.get(lk.variation_id), ativo=True, motivo=None)
+            for lk in vinculos
+        }
+
+    marketplaces.leitores["shopee"] = _shopee
+
+    def _plano_de(p_vai: Any, p_segura: Any) -> preco_variacao.PlanoDoEnvio:
+        return preco_variacao.PlanoDoEnvio(
+            precos={vai.id: p_vai, segura.id: p_segura},
+            motivos={} if p_segura else {segura.id: preco_variacao.MOTIVO_ACESSORIOS},
+            esperados={vai.id: p_vai, segura.id: None},
+        )
+
+    async def _com_erro() -> None:
+        await db.execute(
+            update(PricingOverride)
+            .where(
+                PricingOverride.pricing_product_id == c.a003.id,
+                PricingOverride.pricing_account_id == c.conta_sh.id,
+            )
+            .values(cell_status=CellStatus.ERROR)
+        )
+        await db.commit()
+        await _erro_gravado_em(db, c, "a003__conta_sh", datetime.now(UTC) - timedelta(days=3))
+
+    async def _clique() -> bool:
+        linha = await conferencia.conferir_celula("celular", c.conta_sh.id, c.a003.id)
+        return linha["sem_erro_de_envio"]
+
+    await _marcas(db, c, a003__conta_sh=CellStatus.ERROR)
+    await _erro_gravado_em(db, c, "a003__conta_sh", datetime.now(UTC) - timedelta(days=3))
+
+    # O que vai está no preço do plano; o segurado (no preço da célula, de um
+    # envio antigo) não conta: sai.
+    planos.append(_plano_de(projetado, None))
+    lidos.update({"1": Decimal(projetado), "2": cel.preco})
+    assert await _clique() is True
+    assert await _estado(db, c, "a003__conta_sh") == CellStatus.AUTO
+
+    # O segurado sem leitura nenhuma também não segura.
+    await _com_erro()
+    lidos.update({"2": None})
+    assert await _clique() is True
+
+    # O que vai fora do preço do plano: fica.
+    await _com_erro()
+    lidos.update({"1": cel.preco})
+    assert await _clique() is False
+    assert await _estado(db, c, "a003__conta_sh") == CellStatus.ERROR
+
+    # Todos segurados (nada vai, o envio mantém o erro): fica.
+    lidos.update({"1": Decimal(projetado)})
+    planos.append(_plano_de(None, None))
+    assert await _clique() is False
+    assert await _estado(db, c, "a003__conta_sh") == CellStatus.ERROR
 
 
 @pytest.mark.asyncio
