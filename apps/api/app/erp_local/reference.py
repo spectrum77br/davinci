@@ -144,11 +144,16 @@ FIELDS = {
         "name",
         "updated_at",
     },
-    # Tabela de Preços → Prioridade: the stock lot DaVinci's robot moves each product to.
+    # The stock lot DaVinci's robot moves each product to. M-293 (02/12/2026): the product's own
+    # Prioridade, chosen in DaVinci's Estoque (produto_regras.prioridade_estoque), one row per
+    # number without the lot: id = sku = sku_base ("dg053"), priority = "sp"; only the filled ones,
+    # never a kit ("+"). Before, one row per Tabela de Preços line ("dg052,dg053"); the keys and
+    # stock_priority.map_from_rows stay the same, so sync_rules finds no change.
     "priorities": {"id", "sku", "priority"},
     # Tabela de Preços, per product line: department, certificate, warranty, EAN, photos.
     # certificate_valid_until (M-71, 26/11/2026): the certificate's end date (ISO), of the
-    # certificate stored on the line.
+    # certificate stored on the line. M-293: `priority` stays in the projection but always comes
+    # null (the line's old column no longer counts); the product screen reads `priorities`.
     "pricing": {
         "id",
         "sku",

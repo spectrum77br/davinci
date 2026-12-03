@@ -186,6 +186,21 @@ def test_mixed_or_unlotted_sku_and_shipped_orders_are_left_alone(erp):
         go(erp, order)
 
 
+def test_used_and_cd_items_and_kits_are_never_moved_by_the_priority(erp):
+    """M-293 (02/12/2026): an item or kit in .us (used) or .cd is never moved by the priority, as
+    in DaVinci (a used a.us is not the new a.sp); the same number in a sale lot still moves."""
+    for sku in ["a.us", "a.cd", "f.us", "a.ci", "a.sp", "f.sp"]:
+        stocked(erp, sku, 3)
+    kit(erp, "a.us+f.us", ["a.us", "f.us"])
+    kit(erp, "a.sp+f.sp", ["a.sp", "f.sp"])
+    rule(erp, "a", "sp")
+    for skus in (["a.us"], ["a.cd"], ["a.us+f.us"]):
+        order = sell(erp, *skus)
+        assert go(erp, order)["decision"] == "keep" and lots_of(erp, order) == skus
+    order = sell(erp, "a.ci")
+    assert go(erp, order)["reason"] == "prioridade" and lots_of(erp, order) == ["a.sp"]
+
+
 def test_rule_validation(erp):
     with pytest.raises(ERPError, match="estoque de venda"):
         rule(erp, "a", "cd")

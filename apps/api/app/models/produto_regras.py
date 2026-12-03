@@ -94,9 +94,10 @@ M-292 (02/12/2026, migration 0551): `produto_regras.prioridade_estoque`, a Prior
 do produto: a tag de venda SEM o ponto ("sp"; vazio = NULL = sem prioridade), pela mesma chave
 sku_base (.sp gravada no a019.ci vale também no a019.pi e no a019.ra). O banco só aceita ci, pi,
 ra, sa ou sp (os LOTES_DE_VENDA de services/estoque_familia); quem confere se o produto é simples e
-se o número existe ativo na tag escolhida é a rota (services/produto_prioridade). Sozinha NÃO troca
-item de pedido: até o "Robô da prioridade (servidor)" entrar, vale a da linha da Tabela de Preços
-(`pricing_products.prioridade_estoque`).
+se o número existe ativo na tag escolhida é a rota (services/produto_prioridade). M-293
+(02/12/2026): é ela que o robô da prioridade lê para trocar o item do pedido Em aberto
+(services/prioridade_estoque._mapa_prioridades, só as preenchidas e sem "+"); a da linha da Tabela
+de Preços (`pricing_products.prioridade_estoque`) ficou parada e não vale mais.
 """
 
 from datetime import date, datetime
@@ -273,8 +274,8 @@ class ProdutoRegra(Base):
     # faturador com "NCM do produto" (M-278, services/nf_ncm); nos outros, o NCM do faturador.
     ncm: Mapped[str | None] = mapped_column(String(NCM_TAMANHO), nullable=True)
     # M-292 (migration 0551): a Prioridade de estoque, a tag de venda sem o ponto ("sp"; vazio =
-    # NULL). Vale para o número inteiro; só produto simples grava (a rota confere). Nada a lê para
-    # trocar item de pedido até o robô do servidor entrar.
+    # NULL). Vale para o número inteiro; só produto simples grava (a rota confere). M-293: é a que o
+    # robô da prioridade lê para trocar o item do pedido Em aberto.
     prioridade_estoque: Mapped[str | None] = mapped_column(
         String(PRIORIDADE_ESTOQUE_MAX), nullable=True
     )

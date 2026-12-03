@@ -58,12 +58,68 @@ def test_a_sku_finds_its_price_table_line_by_family(erp):
     assert info["department"] == "Celular" and info["ean"] == "7908855913175"
     assert info["certificate"] == "Anatel" and info["certificate_number"] == "07197-26-18234"
     assert info["model"] == "A17 Pro Max" and info["warranty_months"] == 12
-    assert info["priority"] == "sp" and info["photos_url"].startswith("https://")
+    # M-293 (02/12/2026): the line's old column ("priority": "sp") no longer counts.
+    assert info["priority"] == "" and info["photos_url"].startswith("https://")
     assert info["packaging_url"] == ""
     assert price_table.for_sku(lines, "dg054.pi+a001.pi")["ean"] == ""
     assert price_table.for_sku(lines, "b026.12") is None
     snapshot = {p["sku"]: p for p in erp.snapshot()["products"]}
     assert snapshot["demo.aparelho"]["price_table"] is None
+
+
+def test_the_priority_is_the_products_own_never_the_lines_old_column(erp):
+    """M-293 (02/12/2026): the tab shows the product's Prioridade, chosen in DaVinci's Estoque
+    (`priorities`: one row per number without the lot), by DaVinci's rule (services/
+    produto_prioridade): only a simple code in a sale lot, and "" when the product is already in
+    that lot. The line's old column (LINE says "sp" for the whole A17) never counts."""
+    rows = [
+        {"id": "dg052", "sku": "dg052", "priority": "sp"},
+        {"id": "dg053", "sku": "dg053", "priority": "ra"},
+        {"id": "a017", "sku": "a017", "priority": "us"},  # never a priority (DaVinci refuses it)
+    ]
+    certificate_only = {"id": "dg115", "sku": "dg115", "certificate": "anatel",
+                        "certificate_number": "1", "certificate_model": "USM003"}
+    reference(erp, pricing=[LINE], priorities=rows, certificate_skus=[certificate_only])
+    rows.append({"id": "dg115", "sku": "dg115", "priority": "sp"})
+    reference(erp, priorities=rows[-1:])
+    with erp.connection() as db:
+        lines = price_table.index(db)
+    assert lines.priorities == {"dg052": "sp", "dg053": "ra", "dg115": "sp"}
+    assert price_table.for_sku(lines, "dg052.ci")["priority"] == "sp"
+    assert price_table.for_sku(lines, "DG052.PI")["priority"] == "sp"
+    assert price_table.for_sku(lines, "dg053.sp")["priority"] == "ra"
+    # Already in its priority lot, a kit, a used or CD code, no lot: "".
+    assert price_table.for_sku(lines, "dg052.sp")["priority"] == ""
+    assert price_table.for_sku(lines, "dg052.ci+a001.ci")["priority"] == ""
+    assert price_table.for_sku(lines, "dg052.us")["priority"] == ""
+    assert price_table.for_sku(lines, "dg052.cd")["priority"] == ""
+    assert price_table.for_sku(lines, "dg052")["priority"] == ""
+    # The line says "sp" for dg054, but the product has none.
+    assert price_table.for_sku(lines, "dg054.ci")["priority"] == ""
+    # A family with a certificate and no line still shows the product's priority.
+    alone = price_table.for_sku(lines, "dg115.ci")
+    assert alone["pricing_id"] == "" and alone["priority"] == "sp"
+    # No `priorities` copy at all (a plain dict, or an ERP before the first sync): "".
+    assert price_table.for_sku({"dg052": LINE}, "dg052.ci")["priority"] == ""
+
+
+def test_an_old_priorities_copy_one_row_per_line_reads_the_same(erp):
+    """A copy taken before M-293 (one row per Tabela de Preços line, sku = the SKU column) reads
+    through the robot's own map_from_rows: same numbers, conflicts dropped."""
+    old = [
+        {"id": "l1", "sku": "dg052,dg053.ci,dg054", "priority": "sp"},
+        {"id": "l2", "sku": "dg053", "priority": "ci"},  # dg053 in two lines, two lots: dropped
+    ]
+    reference(erp, priorities=old)
+    with erp.connection() as db:
+        lines = price_table.index(db)
+    assert lines.priorities == {"dg052": "sp", "dg054": "sp"}
+    assert price_table.for_sku(lines, "dg053.pi") is None  # no line, no certificate
+    reference(erp, pricing=[LINE])
+    with erp.connection() as db:
+        lines = price_table.index(db)
+    assert price_table.for_sku(lines, "dg054.ci")["priority"] == "sp"
+    assert price_table.for_sku(lines, "dg053.pi")["priority"] == ""
 
 
 def test_the_certificacoes_sku_column_comes_first_then_the_line(erp):

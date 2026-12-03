@@ -4506,10 +4506,11 @@ async def nf_auto_enfileirar_tick(ctx: dict) -> None:
 
 
 async def prioridade_estoque_tick(ctx: dict) -> None:
-    """Troca SKUs de pedidos "Em aberto" pra tag prioritária (coluna
-    Prioridade da Tabela de Preços → Produtos). Eduardo (2026-08-27): "a tag
-    que eu colocar la, o sku com a tag, ja deve trocar". SEM flag: coluna
-    vazia = no-op barato (1 SELECT). Serializado por advisory xact lock
+    """Troca SKUs de pedidos "Em aberto" pra tag prioritária (desde a M-293,
+    02/12/2026: a Prioridade do produto, escolhida no Estoque; antes era a
+    coluna da Tabela de Preços → Produtos). Eduardo (2026-08-27): "a tag
+    que eu colocar la, o sku com a tag, ja deve trocar". SEM flag: nenhuma
+    prioridade = no-op barato (1 SELECT). Serializado por advisory xact lock
     dentro do service; guarda = só troca se o SKU alvo existe no Bling com
     saldo virtual suficiente.
     """
@@ -6859,7 +6860,8 @@ class WorkerSettings:
         # lease preso (>45min) e re-encadeamento de 'processando' órfão. Mesma
         # flag NF_AUTO_ENFILEIRAR — inerte enquanto não estiver true no .env.
         cron(nf_recuperar_tick, minute=_FIVE_MIN, run_at_startup=False),
-        # Prioridade de estoque (coluna Prioridade da Tabela de Preços):
+        # Prioridade de estoque (a do produto, no Estoque — M-293; antes a
+        # coluna Prioridade da Tabela de Preços):
         # troca o SKU do pedido "Em aberto" pra tag prioritária logo que ele
         # cai — antes de margem/NF. Minutos ÍMPARES = a cada 2 min (Eduardo
         # 28/08: "nao da pra diminuir esse tempo de 10 min"; o espelho chega

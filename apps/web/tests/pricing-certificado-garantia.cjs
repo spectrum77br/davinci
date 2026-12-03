@@ -28,6 +28,7 @@ const nomes = [
   'ONDE_ESCOLHE_CERTIFICADO', 'certTitulo', 'certModelo', 'certModeloTitulo', 'certConflitoTitulo', 'garantiaDoCertificado', 'garantiaTitulo', 'validadeTitulo', 'lerDataValidade',
   'espelharCertificado', 'GARANTIA_MESES_MAX', 'lerGarantiaMeses', '_patchProduct',
   'VALIDADE_INCOMPLETA', 'dataIncompleta', 'GARANTIA_DO_CERTIFICADO', 'erroDoProduto', 'commitEditProduct',
+  'setPrioridade',
 ]
 const compiled = ts.transpileModule(nomes.map(pega).join('\n'), {
   compilerOptions: { target: ts.ScriptTarget.ES2022 }, reportDiagnostics: true,
@@ -56,7 +57,7 @@ function pagina({ podeEditar = true, linhas = [], resposta } = {}) {
     editInputRef: { value: null },
   }
   const fns = new Function(...Object.keys(env), `${compiled.outputText}
-return { ONDE_ESCOLHE_CERTIFICADO, certModelo, certModeloTitulo, certConflitoTitulo, certTitulo, garantiaDoCertificado, garantiaTitulo, validadeTitulo, lerDataValidade, espelharCertificado, _patchProduct, commitEditProduct, erroDoProduto, VALIDADE_INCOMPLETA, GARANTIA_DO_CERTIFICADO }`)(...Object.values(env))
+return { ONDE_ESCOLHE_CERTIFICADO, certModelo, certModeloTitulo, certConflitoTitulo, certTitulo, garantiaDoCertificado, garantiaTitulo, validadeTitulo, lerDataValidade, espelharCertificado, _patchProduct, commitEditProduct, erroDoProduto, VALIDADE_INCOMPLETA, GARANTIA_DO_CERTIFICADO, setPrioridade }`)(...Object.values(env))
   return { ...fns, env, chamadas, flashes }
 }
 
@@ -242,6 +243,19 @@ async function run() {
     assert.equal(s3.erroDoProduto('certificado_pela_certificacoes'), 'Modelo: o certificado é escolhido em Estoque › cadastro do produto › Certificado')
     assert.equal(s3.erroDoProduto('sku_exists'), 'sku_exists')
     assert.equal(s3.erroDoProduto(undefined), 'save_failed')
+    // M-293 (02/12/2026): o PATCH com a Prioridade é recusado para todos; a coluna ainda manda
+    // (até a coluna só leitura) e a faixa mostra a frase do servidor, não o código.
+    const frase = 'A prioridade agora é escolhida no Estoque, dentro do produto. Nada foi gravado.'
+    assert.equal(s3.erroDoProduto('prioridade_pelo_estoque'), frase)
+    const s4 = pagina({
+      resposta: Object.assign(new Error('400'), { data: { detail: { code: 'prioridade_pelo_estoque', message: frase } } }),
+    })
+    const linha = produto({ prioridade_estoque: null })
+    await s4.setPrioridade(linha, 'sp')
+    assert.deepEqual(s4.chamadas.map((c) => c.opts.body), [{ prioridade_estoque: 'sp' }])
+    assert.equal(linha.prioridade_estoque, null, 'a caixa volta ao valor de antes')
+    assert.equal(s4.env.productsErr.value, frase)
+    assert.deepEqual(s4.flashes, [])
   }
 
   // 5d) Validade com data incompleta ou que não existe: o <input type="date">

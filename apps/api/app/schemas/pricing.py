@@ -270,26 +270,13 @@ class ContaCatalogoOut(BaseModel):
 
 # --------------------------------------------------------------- pricing products
 
-def _norm_prioridade_estoque(v: str | None) -> str | None:
-    """Normaliza a tag de prioridade de estoque: lowercase, vazio→None.
-
-    O conjunto válido é SUFFIX_TAGS (ci/pi/ra/sa/sp/us/cd) de
-    services/sku_tags.py — os sufixos FÍSICOS de SKU (dg053.ci, dg053.sp…).
-    fake/mala/eletro/insumos ficam de fora: são grupos de operador, não
-    sufixos trocáveis num código de produto.
-    """
-    from app.services.sku_tags import SUFFIX_TAGS
-
-    if v is None:
-        return None
-    tag = v.strip().lower().lstrip(".")
-    if not tag:
-        return None
-    if tag not in SUFFIX_TAGS:
-        raise ValueError(
-            f"prioridade_estoque deve ser uma de {', '.join(SUFFIX_TAGS)}"
-        )
-    return tag
+# M-293 (02/12/2026): a Prioridade de estoque deixou de ser gravada pela Tabela de Preços. Ela é
+# escolhida no Estoque, dentro do produto (`produto_regras.prioridade_estoque`, PUT
+# /api/produto-regras/{sku}), e é de lá que o robô lê. A coluna da linha
+# (`pricing_products.prioridade_estoque`) fica PARADA no banco (não é apagada) e ainda sai na
+# resposta, só para leitura: o PATCH que a manda recebe 400 `prioridade_pelo_estoque` (para todos,
+# qualquer valor, null também) e o POST de produto novo não a grava. O validador de antes
+# (SUFFIX_TAGS) saiu: um valor inválido também recebe o 400 com o texto, não um 422.
 
 
 class PricingProductBase(BaseModel):
@@ -320,18 +307,14 @@ class PricingProductBase(BaseModel):
     # Caminho da pasta na conta MEGA (gerido pela sincronização/upload).
     fotos_path: str | None = None
     product_id: UUID | None = None
-    # Tag de estoque prioritária (Eduardo 2026-08-27: "a tag que eu colocar
-    # la, o sku com a tag, ja deve trocar, porque a prioridade e ele").
+    # Tag de estoque prioritária da linha (Eduardo 2026-08-27). M-293 (02/12/2026): só leitura — a
+    # coluna fica parada no banco; a prioridade que vale é a do produto, no Estoque. O POST de
+    # produto novo ignora o que vier aqui (routers/pricing.create_product); o PATCH recusa.
     prioridade_estoque: str | None = None
     # Prazo da garantia do produto, em meses (coluna "Garantia (meses)",
     # 06/11/2026). None = sem prazo cadastrado; 0 = sem garantia ("se for
     # avulso não tem garantia", 06/11/2026).
     garantia_meses: int | None = Field(None, ge=0, le=120)
-
-    @field_validator("prioridade_estoque")
-    @classmethod
-    def _valida_prioridade(cls, v: str | None) -> str | None:
-        return _norm_prioridade_estoque(v)
 
 
 class PricingProductCreate(PricingProductBase):
@@ -360,6 +343,9 @@ class PricingProductPatch(BaseModel):
     is_active: bool | None = None
     fotos_url: str | None = None
     product_id: UUID | None = None
+    # M-293 (02/12/2026): a Prioridade é escolhida no Estoque, dentro do produto. Fica aqui só para
+    # o PATCH que ainda a mandar (qualquer valor, null também) receber 400 prioridade_pelo_estoque
+    # ("Nada foi gravado.") em vez de ser ignorado calado — o molde do certificacao_id abaixo.
     prioridade_estoque: str | None = None
     # Coluna Modelo da aba Produtos: só leitura desde a M-69 (26/11/2026).
     # Fica aqui só para o PATCH que ainda o mandar receber 400
@@ -375,11 +361,6 @@ class PricingProductPatch(BaseModel):
     # preços"): o Fim do certificado do produto — vale para todos os produtos
     # dele. null apaga a data. Produto sem certificado: 422 sem_certificado.
     certificado_fim: date | None = None
-
-    @field_validator("prioridade_estoque")
-    @classmethod
-    def _valida_prioridade(cls, v: str | None) -> str | None:
-        return _norm_prioridade_estoque(v)
 
 
 class CertificacaoDoProdutoOut(BaseModel):

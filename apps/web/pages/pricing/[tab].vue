@@ -1510,6 +1510,9 @@ function erroDoProduto(code: string | undefined): string {
   if (code === 'garantia_do_certificado') return GARANTIA_DO_CERTIFICADO
   if (code === 'sem_certificado') return `Validade: o produto não tem certificado — ele é escolhido em ${ONDE_ESCOLHE_CERTIFICADO}`
   if (code === 'certificado_pela_certificacoes') return `Modelo: o certificado é escolhido em ${ONDE_ESCOLHE_CERTIFICADO}`
+  // M-293 (02/12/2026): o PATCH com a Prioridade é recusado para todos (routers/pricing,
+  // produto_prioridade.MSG_PELO_ESTOQUE) — a frase do servidor, não o código.
+  if (code === 'prioridade_pelo_estoque') return 'A prioridade agora é escolhida no Estoque, dentro do produto. Nada foi gravado.'
   return code ?? 'save_failed'
 }
 // Validade digitada (input de data, AAAA-MM-DD): vazio apaga a data (null);
@@ -3327,7 +3330,7 @@ async function setPrioridade(p: PricingProduct, v: string) {
     flash(p.id, 'prioridade_estoque')
   } catch (e: any) {
     p.prioridade_estoque = antes
-    productsErr.value = e?.data?.detail?.code ?? 'save_failed'
+    productsErr.value = erroDoProduto(e?.data?.detail?.code)
   }
 }
 

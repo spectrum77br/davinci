@@ -143,8 +143,9 @@ def gates(db):
             "area": "Estoque",
             "title": "Prioridade de estoque e Flex",
             "state": LOCAL,
-            "detail": "Regras do robô reproduzidas e aplicadas na conferência: Prioridade da "
-            "Tabela de Preços do DaVinci, Flex saindo do .sp e pedido num lote só (10/11). "
+            "detail": "Regras do robô reproduzidas e aplicadas na conferência: Prioridade do "
+            "produto no Estoque do DaVinci (desde 02/12), Flex saindo do .sp e pedido num lote "
+            "só (10/11). "
             "Com o saldo da hora da venda (fotos de hora em hora desde 09/11), o lote "
             "escolhido bate com o Bling em 86 de 87 vendas; falta operar com pedidos reais.",
         },

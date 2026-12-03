@@ -23,6 +23,13 @@ certificate fields; `pricing_id` stays "" and `line` None, so "has a line" = `pr
 model comes from the certificate only when it has a number and a model; otherwise the line's model
 (the model typed on the product screen lives in DaVinci, /api/produto-regras, not in this copy).
 
+M-293 (02/12/2026): the stock priority is no longer the line's (the Tabela de Preços column stopped
+counting in DaVinci). The tab shows the product's own Prioridade, chosen in DaVinci's Estoque and
+copied as `priorities` (one row per number without the lot): `priority` = "sp" for a simple product
+in a sale lot whose number has a priority other than its own lot; "" for a kit, a code without a
+sale lot (.us, .cd, none) or the product already in that lot (DaVinci's rule, services/
+produto_prioridade).
+
 Every cost change of a simple product is kept with its result: (new cost − previous cost) × the
 physical quantity in all depots at that moment (item 5: 10 units from 100 to 120 = +200,00).
 """
@@ -31,6 +38,8 @@ import json
 import re
 import sqlite3
 from decimal import Decimal, InvalidOperation
+
+from app.erp_local.stock_families import SALE_LOTS, lot
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS cost_changes (
@@ -63,21 +72,26 @@ def _ean_for(raw, code):
 
 class Lines(dict):
     """code → Tabela de Preços line, plus `certificates`: family → the certificate of DaVinci's
-    Certificações SKU column (M-69). A plain dict still works with `for_sku` (no SKU column)."""
+    Certificações SKU column (M-69), and `priorities` (M-293): number without the lot → the
+    product's priority lot ("sp"). A plain dict still works with `for_sku` (no SKU column, no
+    priority)."""
 
-    def __init__(self, *args, certificates=None, **kwargs):
+    def __init__(self, *args, certificates=None, priorities=None, **kwargs):
         super().__init__(*args, **kwargs)
         self.certificates = certificates or {}
+        self.priorities = priorities or {}
 
 
 def index(db):
     try:
         rows = db.execute(
-            "SELECT kind,data FROM reference_rows WHERE kind IN ('pricing','certificate_skus')"
+            "SELECT kind,data FROM reference_rows "
+            "WHERE kind IN ('pricing','certificate_skus','priorities')"
         ).fetchall()
     except sqlite3.OperationalError:
         return Lines()
     out = Lines()
+    priorities = []
     for kind, data in rows:
         item = json.loads(data)
         if kind == "certificate_skus":
@@ -85,9 +99,33 @@ def index(db):
             if code:
                 out.certificates[code] = item
             continue
+        if kind == "priorities":
+            priorities.append(item)
+            continue
         for code in _codes(item.get("sku")):
             out[code] = item
+    if priorities:
+        # The robot's own reading (also a copy taken before M-293, one row per line).
+        from app.erp_local.stock_priority import map_from_rows
+
+        mapping = map_from_rows(priorities)
+        out.priorities = {base: lot_ for base, lot_ in mapping.items() if lot_ in SALE_LOTS}
     return out
+
+
+def _priority(lines, sku):
+    """M-293: the product's priority lot ("sp"), by DaVinci's rule (services/produto_prioridade):
+    only a simple code in a sale lot; "" for a kit, .us, .cd, no lot or the product already in that
+    lot. Never the line's old column."""
+    priorities = getattr(lines, "priorities", None) or {}
+    code = str(sku or "").strip().lower()
+    if not priorities or not code or "+" in code:
+        return ""
+    current = lot(code)
+    if current not in SALE_LOTS:
+        return ""
+    target = priorities.get(code[: -(len(current) + 1)]) or ""
+    return "" if target == current else target
 
 
 # O nome do certificado como a tela mostra (o DaVinci grava em minúsculas).
@@ -159,7 +197,7 @@ def for_sku(lines, sku):
             "certificate_valid_until": cert["certificate_valid_until"],
             "model": cert["certificate_model"],
             "warranty_months": None,
-            "priority": "",
+            "priority": _priority(lines, sku),
             "photos_url": "",
             "packaging_url": "",
         }
@@ -175,7 +213,8 @@ def for_sku(lines, sku):
         "certificate_valid_until": cert["certificate_valid_until"],
         "model": cert["certificate_model"] or line.get("model") or "",
         "warranty_months": line.get("warranty_months"),
-        "priority": line.get("priority") or "",
+        # M-293: the product's priority (DaVinci's Estoque), not the line's old column.
+        "priority": _priority(lines, sku),
         "photos_url": _safe_url(line.get("photos_url")),
         "packaging_url": _safe_url(line.get("packaging_url")),
     }

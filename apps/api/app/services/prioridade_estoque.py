@@ -12,6 +12,15 @@ na Tabela de Preços e o item do pedido saiu com OUTRA tag, troca — kit
 inteiro (dg053.ci+a001.ci → dg053.sp+a001.sp). GUARDA: só troca se o SKU
 alvo EXISTE ativo no Bling e o saldo VIRTUAL cobre a quantidade do item;
 senão não mexe em NADA (o fluxo sem_estoque existente segue decidindo).
+M-293 (02/12/2026, pedido do dono: "deve enviar primeiro o produto da tag
+prioridade"): a prioridade passa a ser a DO PRODUTO, escolhida no Estoque
+(`produto_regras.prioridade_estoque`, pelo número sem a tag — services/
+produto_prioridade). A coluna da Tabela de Preços
+(`pricing_products.prioridade_estoque`) não vale mais, nem de reserva: fica
+parada no banco. `.us` (usado) e `.cd` (CD) nunca: não são prioridade e o
+item ou kit nesses lotes não é trocado por ela (`_decidir_pedido`; o Flex tem
+regra própria). Desmarcou no produto: a rodada seguinte já não troca; o que
+já foi trocado fica.
 
 Onde roda (sempre ANTES do check de estoque / emissão de NF):
   - sweep próprio (cron do worker, ~10min) — pega o pedido logo que cai;
@@ -97,6 +106,7 @@ import httpx
 import structlog
 from sqlalchemy import func, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
@@ -110,8 +120,8 @@ from app.models import (
     Logistica,
     MargemAudit,
     NfFaturamento,
-    PricingProduct,
     Product,
+    ProdutoRegra,
     StoreInfo,
 )
 from app.models.alert import ESCOPO_ADM
@@ -521,40 +531,45 @@ async def _plano_estoque_unico(
 
 
 async def _mapa_prioridades(session: AsyncSession) -> dict[str, str]:
-    """base do SKU (sem tag) → tag prioritária, a partir da Tabela de Preços.
+    """base do SKU (o número sem a tag, minúsculo: dg053) → tag prioritária ("sp").
 
-    `pricing_products.sku` pode ser lista com vírgulas ("i203,i204,i205") e a
-    entrada pode vir com ou sem tag (dg053 / dg053.ci) — normaliza pra base.
-    Bases com prioridades CONFLITANTES (linhas de departamentos/usuários
-    diferentes discordando) são descartadas com warning — melhor não trocar
-    do que trocar pro lado errado.
+    M-293 (02/12/2026): lida da prioridade DO PRODUTO, escolhida no Estoque
+    (`produto_regras.prioridade_estoque`, pela chave `sku_base`; só as
+    preenchidas e sem kit — chave com "+" nunca entra). Uma consulta por
+    rodada: marcou no produto, a rodada seguinte (a cada 2 min) já troca;
+    desmarcou (NULL), não troca mais. A coluna antiga da Tabela de Preços
+    (`pricing_products.prioridade_estoque`) NÃO é lida, nem de reserva.
+    Conflito não existe mais (uma linha por número). `.us` e `.cd` nunca são
+    prioridade: o banco só aceita ci/pi/ra/sa/sp (CHECK da 0551) e o filtro
+    por LOTES_DE_VENDA abaixo segura qualquer outra coisa.
+
+    Revisão da M-293 (02/12/2026): a leitura vai num SAVEPOINT. Se o banco
+    recusar (a coluna da 0551 ainda não existe — migração que falhou calada
+    no deploy), volta só o savepoint, fica o erro no log e o mapa sai vazio
+    (nenhuma troca pela prioridade, como sem nada marcado). Sem isso, a falha
+    abortava a transação de quem chamou: nos ganchos do enfileirar (NF
+    automática e botão Enfileirar) o check de estoque e a planilha logo
+    depois também caíam, parando a NF.
     """
-    rows = (
-        await session.execute(
-            select(PricingProduct.sku, PricingProduct.prioridade_estoque).where(
-                PricingProduct.prioridade_estoque.is_not(None)
-            )
-        )
-    ).all()
+    consulta = select(ProdutoRegra.sku_base, ProdutoRegra.prioridade_estoque).where(
+        ProdutoRegra.prioridade_estoque.is_not(None),
+        func.strpos(ProdutoRegra.sku_base, "+") == 0,
+    )
+    # O que o chamador deixou pendente vai ao banco FORA do savepoint: erro
+    # dessa gravação segue para ele como antes (não vira "mapa vazio").
+    await session.flush()
+    try:
+        async with session.begin_nested():
+            rows = (await session.execute(consulta)).all()
+    except DBAPIError as exc:
+        logger.error("prioridade_estoque_mapa_falhou", erro=str(exc)[:300])
+        return {}
     mapa: dict[str, str] = {}
-    conflito: set[str] = set()
-    for sku_txt, prio in rows:
-        if not prio:
-            continue
-        for entry in (sku_txt or "").split(","):
-            entry = entry.strip().lower()
-            if not entry:
-                continue
-            base = _base_de(entry.split("+")[0])
-            if not base:
-                continue
-            if base in mapa and mapa[base] != prio:
-                conflito.add(base)
-                continue
-            mapa[base] = prio
-    for base in conflito:
-        mapa.pop(base, None)
-        logger.warning("prioridade_estoque_conflito", base=base)
+    for base, prio in rows:
+        chave = (base or "").strip().lower()
+        tag = (prio or "").strip().lower()
+        if chave and "+" not in chave and tag in estoque_familia.LOTES_DE_VENDA:
+            mapa[chave] = tag
     return mapa
 
 
@@ -733,7 +748,12 @@ async def _decidir_pedido(
         if not info:
             continue
         base, tag_atual = info
-        prio = mapa.get(base)
+        # M-293 (02/12/2026): item ou kit .us (usado) ou .cd (CD) não é trocado
+        # pela prioridade — a002.us viraria o a002.sp NOVO. A trava fica aqui,
+        # fora do `analisa_codigo` (o Flex usa ele para dizer "o lote .us não
+        # tem .sp equivalente"). Com o .us, o redirecionamento também não vale
+        # (`estoque_familia.familia_ligada` já recusa us/cd).
+        prio = mapa.get(base) if tag_atual in estoque_familia.LOTES_DE_VENDA else None
         redirecionar = _redireciona(cod)
         if not redirecionar and (not prio or prio == tag_atual):
             continue

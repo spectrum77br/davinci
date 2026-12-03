@@ -83,7 +83,8 @@ function stockPriorityPanel(){
 }
 document.addEventListener('submit',e=>{if(e.target.getAttribute('id')==='priority-rule'){e.preventDefault();const f=Object.fromEntries(new FormData(e.target));command('stock.priority.rule',{base:f.base,lot:f.lot});}});
 document.addEventListener('click',e=>{const remove=e.target.closest('[data-priority-remove]');if(remove)command('stock.priority.rule',{base:remove.dataset.priorityRemove,lot:null});});
-// Consulta: Bling has no lot priority (DaVinci's robot chooses, from the Tabela de Preços), so here
+// Consulta: Bling has no lot priority (DaVinci's robot chooses, from the product's Prioridade in
+// DaVinci's Estoque since M-293, 02/12/2026; before, the Tabela de Preços), so here
 // it is only shown, folded, with no form.
 function stockPriorityReadOnly(){
   const rows=(state.stock_priority||[]).map(r=>`<tr><td>${esc(r.base)}</td><td>.${esc(r.lot)}</td></tr>`).join('');

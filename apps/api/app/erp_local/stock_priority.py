@@ -313,11 +313,14 @@ def snapshot(db):
 
 
 def map_from_rows(rows):
-    """The robot's map, base → lot, from Tabela de Preços → Prioridade.
+    """The robot's map, base → lot, from DaVinci's `priorities` copy.
 
-    Same reading as DaVinci's `_mapa_prioridades`: a cell may list several SKUs separated by
+    M-293 (02/12/2026): the rows are the product's own Prioridade, chosen in DaVinci's Estoque
+    (produto_regras: one row per number without the lot, sku = "dg053"), as DaVinci's
+    `_mapa_prioridades` reads them now. The reading is the one of the old Tabela de Preços rows
+    and still accepts them (a copy taken before): a cell may list several SKUs separated by
     commas, with or without lot; bases whose rows disagree are dropped, since moving to the
-    wrong lot is worse than not moving.
+    wrong lot is worse than not moving. Same keys either way, so `sync_rules` finds no change.
     """
     mapping, conflict = {}, set()
     for row in rows:
@@ -340,7 +343,9 @@ def map_from_rows(rows):
 
 
 def sync_rules(erp, rows):
-    """Keep the ERP's rules equal to DaVinci's table, through the ordinary rule command."""
+    """Keep the ERP's rules equal to DaVinci's product priorities (M-293: chosen in DaVinci's
+    Estoque; before, the Tabela de Preços column), through the ordinary rule command. Only sale
+    lots: .us and .cd are never a priority."""
     wanted = {b: t for b, t in map_from_rows(rows).items() if t in SALE_LOTS}
     with erp.connection() as db:
         current = dict(db.execute("SELECT base,lot FROM stock_priority_rules").fetchall())
@@ -356,12 +361,20 @@ def preferred(sku, mapping, available=None, quantity=1):
     """The SKU the robot would move this item to, or the same SKU when nothing moves.
 
     `available` (sku → Bling's virtual balance) is the robot's guard: the target lot must cover
-    the quantity, otherwise the item stays where it is.
+    the quantity, otherwise the item stays where it is. M-293 (02/12/2026): an item or kit in .us
+    (used) or .cd is never moved by the priority, as in DaVinci (a used a017.us is not the new
+    a017.sp).
     """
     current = lot_of(sku)
     base = base_of(sku)
     target = mapping.get(base or "")
-    if not current or not target or target == current or target not in SALE_LOTS:
+    if (
+        not current
+        or current not in SALE_LOTS
+        or not target
+        or target == current
+        or target not in SALE_LOTS
+    ):
         return sku
     moved = in_lot(sku, current, target)
     if available is not None:

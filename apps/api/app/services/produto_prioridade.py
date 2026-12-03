@@ -39,11 +39,16 @@ para o número inteiro — .sp gravada no a019.ci vale também no a019.pi e no a
   ativo; no máximo UMA leitura de `products` para a lista inteira (nenhuma quando nada está
   guardado).
 
-NÃO troca item de pedido: até o "Robô da prioridade (servidor)" entrar, vale a da linha da Tabela
-de Preços (`pricing_products.prioridade_estoque`, services/prioridade_estoque), que nada daqui lê
-nem grava. Nenhuma rotina move ou copia `produto_regras` de um número para outro (02/12/2026): a
-troca de tag (M-46, mesmo número) leva a prioridade junto por ter a mesma chave, e o Copiar produto
-(services/produto_copiar, número novo) não copia nada desta tabela.
+M-293 (02/12/2026, "Robô da prioridade (servidor)"): é ESTA a prioridade que troca o item do pedido
+Em aberto — o robô (services/prioridade_estoque._mapa_prioridades), as sugestões de troca do
+Atendimento e a cópia do ERP (erp_local/reference.sql, "priorities") leem `produto_regras.
+prioridade_estoque` pelo número sem a tag. A da linha da Tabela de Preços
+(`pricing_products.prioridade_estoque`) fica parada no banco: o PATCH da Tabela que a manda recebe
+400 `prioridade_pelo_estoque` (CODE_PELO_ESTOQUE / MSG_PELO_ESTOQUE, abaixo) e o produto novo não a
+grava. A carga única das linhas que tinham (scripts/prioridade_produto_carga_m293) passou para cá o
+que a Tabela dizia. Nenhuma rotina move ou copia `produto_regras` de um número para outro
+(02/12/2026): a troca de tag (M-46, mesmo número) leva a prioridade junto por ter a mesma chave, e o
+Copiar produto (services/produto_copiar, número novo) não copia nada desta tabela.
 """
 
 from __future__ import annotations
@@ -61,6 +66,11 @@ from app.services.sku_tag_envio import tag_do_sku, tags_de_envio
 
 MSG_FORA = "Só produto simples com o mesmo número em outra tag."
 MSG_TAG_DO_PRODUTO = "Escolha uma tag diferente da deste produto."
+
+# M-293 (02/12/2026): a recusa do PATCH da Tabela de Preços com `prioridade_estoque`
+# (routers/pricing, no molde do certificacao_id da M-69).
+CODE_PELO_ESTOQUE = "prioridade_pelo_estoque"
+MSG_PELO_ESTOQUE = "A prioridade agora é escolhida no Estoque, dentro do produto. Nada foi gravado."
 
 CODE_FORA = "prioridade_fora"
 CODE_TAG_INVALIDA = "prioridade_tag_invalida"

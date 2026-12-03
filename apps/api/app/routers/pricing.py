@@ -152,6 +152,8 @@ from app.services.pricing.push import (
 )
 from app.services.pricing.sku_match import ml_listing_type_for_account, variants_of
 from app.services.produto_condicao import LeitorProduto, carregar_leitor, nomes_das_condicoes
+from app.services.produto_prioridade import CODE_PELO_ESTOQUE as PRIORIDADE_PELO_ESTOQUE
+from app.services.produto_prioridade import MSG_PELO_ESTOQUE as MSG_PRIORIDADE_PELO_ESTOQUE
 from app.services.store_departments import (
     MANUAL_DEPARTMENT_PLATFORMS as _MANUAL_DEPARTMENT_PLATFORMS,
 )
@@ -1291,6 +1293,9 @@ async def create_product(
     ],
 ) -> PricingProductOut:
     data = body.model_dump(exclude={"department", "product_type"})
+    # M-293 (02/12/2026): a Prioridade é escolhida no Estoque, dentro do produto; a linha nova não
+    # grava a coluna antiga (fica vazia, parada), sem recusar o resto do produto.
+    data.pop("prioridade_estoque", None)
     if data.get("segment_id") is None:
         sid = await _resolve_leaf_segment_id(
             session, body.department or "celular", body.product_type or 2
@@ -1363,6 +1368,15 @@ async def patch_product(
                 "code": "certificado_pela_certificacoes",
                 "message": f"Modelo: {MODELO_SO_LEITURA}.",
             },
+        )
+    # M-293 (02/12/2026), no mesmo molde: a Prioridade agora é escolhida no Estoque, dentro do
+    # produto (`produto_regras.prioridade_estoque`), e é de lá que o robô lê. A coluna da linha
+    # fica parada (não é apagada). Recusa para todos (administrador também), com qualquer valor
+    # (null também), antes de gravar qualquer coisa: nem o outro campo do mesmo PATCH entra.
+    if "prioridade_estoque" in data:
+        raise HTTPException(
+            400,
+            detail={"code": PRIORIDADE_PELO_ESTOQUE, "message": MSG_PRIORIDADE_PELO_ESTOQUE},
         )
     # Apagar o link das fotos na tela = desligar a pasta do MEGA desta linha.
     # Antes só o link sumia: o fotos_path ficava, e o próximo envio continuava

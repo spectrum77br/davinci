@@ -461,7 +461,7 @@ async def run_auto_enfileirar_nf() -> dict:
         # pula por alguns minutos): sem leitura, dúvida e os da prioridade.
         adiados_prio: set[str] = set()
 
-        # 1c) PRIORIDADE de estoque (Tabela de Preços → coluna Prioridade):
+        # 1c) PRIORIDADE de estoque (a do produto, no Estoque — M-293):
         #     troca o SKU do pedido pra tag prioritária ANTES do check de
         #     estoque — espelho atualizado na MESMA sessão, então o
         #     `_pedidos_sem_estoque` logo abaixo já confere o SKU novo e a

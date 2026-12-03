@@ -50,3 +50,49 @@ def test_whole_sale_follows_flex_then_one_lot_then_priority():
     assert preferred_order([("dg1.ci", 1), ("a1.ci", 1)], {}, available) == ["dg1.ci", "a1.ci"]
     # One item: its own priority, guarded by the balance.
     assert preferred_order([("dg1.ci", 1)], {"dg1": "sp"}, available) == ["dg1.sp"]
+
+
+# M-293 (02/12/2026): DaVinci's copy now comes from the product's Prioridade (produto_regras, one
+# row per number without the lot: id = sku = "dg052"), no longer from the Tabela de Preços lines.
+A17_LINE = [{"id": "l1", "sku": "dg052,dg053,dg054,dg115", "priority": "sp"}]
+A17_PRODUCTS = [
+    {"id": base, "sku": base, "priority": "sp"} for base in ("dg052", "dg053", "dg054", "dg115")
+]
+
+
+def test_the_products_rows_give_the_same_map_as_the_old_line():
+    expected = {"dg052": "sp", "dg053": "sp", "dg054": "sp", "dg115": "sp"}
+    assert sp.map_from_rows(A17_LINE) == expected
+    assert sp.map_from_rows(A17_PRODUCTS) == expected
+
+
+def test_switching_the_copy_to_the_products_rows_changes_no_rule(erp):
+    """The order of the publication: the load wrote the same 4 numbers, so the first sync after
+    the new copy finds nothing to change."""
+    assert sp.sync_rules(erp, A17_LINE) == {"rules": 4, "changed": 4}
+    assert sp.sync_rules(erp, A17_PRODUCTS) == {"rules": 4, "changed": 0}
+    # Unmarked in the product: the rule goes away (the robot stops moving; what moved stays).
+    assert sp.sync_rules(erp, A17_PRODUCTS[1:]) == {"rules": 3, "changed": 1}
+    with erp.connection() as db:
+        rules = dict(db.execute("SELECT base,lot FROM stock_priority_rules").fetchall())
+    assert rules == {"dg053": "sp", "dg054": "sp", "dg115": "sp"}
+
+
+def test_used_and_cd_are_never_a_priority_nor_moved():
+    available = {"a017.sp": 9, "a017.ci": 9, "a001.sp": 9}
+    # The reading keeps a .us row as it is (an old copy may have one); sync_rules and preferred
+    # skip it — DaVinci's new column does not even accept it.
+    assert sp.map_from_rows([{"sku": "a017", "priority": "us"}]) == {"a017": "us"}
+    assert sp.preferred("a017.ci", {"a017": "us"}, available) == "a017.ci"
+    # An item or kit in .us (used) or .cd is never moved by the priority.
+    mapping = {"a017": "sp"}
+    assert sp.preferred("a017.us", mapping, available) == "a017.us"
+    assert sp.preferred("a017.cd", mapping, available) == "a017.cd"
+    assert sp.preferred("a017.us+a001.us", mapping) == "a017.us+a001.us"
+    # The same number in a sale lot still moves.
+    assert sp.preferred("a017.ci", mapping, available) == "a017.sp"
+
+
+def test_sync_skips_used_and_cd_rows(erp):
+    rows = [{"sku": "a017", "priority": "us"}, {"sku": "z001", "priority": "cd"}]
+    assert sp.sync_rules(erp, rows + A17_PRODUCTS[:1]) == {"rules": 1, "changed": 1}

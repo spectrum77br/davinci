@@ -591,7 +591,7 @@
       "module": "Prioridade de estoque e Flex",
       "behavior": "Pedido Flex sai do lote SP ou para uma pessoa; pedido com vários itens fica num lote quando um cobre tudo; senão vale a prioridade de cada item; sem saldo no alvo nada muda.",
       "status": "partial",
-      "remaining": "Regras do robô reproduzidas e testadas. Desde 09/11 o ERP lê a Tabela de Preços → Prioridade do DaVinci pela referência (mesma leitura do robô: listas com vírgula, conflitos descartados), mantém as regras iguais e aplica a escolha de lote na conferência diária com o Bling (com a guarda de saldo disponível). Falta o Flex vindo da conta e o pedido num estoque só na conferência; depende da atualização do erp_worker.",
+      "remaining": "Regras do robô reproduzidas e testadas. Desde 02/12 (M-293) o ERP lê a Prioridade do produto, escolhida no Estoque do DaVinci, pela referência (a mesma leitura do robô: um número por linha, só lotes de venda; antes, de 09/11 a 02/12, a coluna da Tabela de Preços), mantém as regras iguais e aplica a escolha de lote na conferência diária com o Bling (com a guarda de saldo disponível). Falta o Flex vindo da conta e o pedido num estoque só na conferência; depende da atualização do erp_worker.",
       "assets": [],
       "tests": [
         "apps/api/erp_local_tests/test_stock_priority.py"

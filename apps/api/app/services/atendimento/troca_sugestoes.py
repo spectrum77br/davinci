@@ -61,6 +61,10 @@ O CATÁLOGO (`catalogo`): 3 consultas (produtos, composição dos kits,
 Tabela de Preços) e a prioridade de lote (`prioridade_estoque.
 _mapa_prioridades`), montados em Python (`montar_catalogo`) e guardados 10
 min na memória do processo — a consulta SQL do catálogo inteiro é pesada.
+M-293 (02/12/2026): a prioridade de lote é a DO PRODUTO, escolhida no Estoque
+(o mesmo mapa do robô, `produto_regras.prioridade_estoque`); a coluna antiga
+da Tabela de Preços não vale mais. Original .us ou .cd: a prioridade não o
+libera para o nível 0 (o robô não troca esses lotes por ela).
 
 Funções PURAS (sem banco): `chaves`, `montar_catalogo`, `candidatos`,
 `sugerir`, `texto_oferta`.
@@ -181,7 +185,8 @@ class Catalogo:
     por_familia: Mapping[str, tuple[ProdutoTroca, ...]]
     # {base do SKU (sem lote): (id da linha, nome)} — as linhas ATIVAS da Tabela de Preços.
     linhas: Mapping[str, tuple[str, str]]
-    # {base do principal: lote prioritário} (`prioridade_estoque._mapa_prioridades`).
+    # {base do principal: lote prioritário} (`prioridade_estoque._mapa_prioridades`: a prioridade
+    # do produto, escolhida no Estoque — M-293).
     prioridades: Mapping[str, str]
     # A soma por família e o redirecionamento do robô de lote (`estoque_familia`).
     familia_ativa: bool = False
@@ -581,12 +586,14 @@ def _sku_no_lote(low: str, de: str, para: str) -> str:
 def _lote_livre(cat: Catalogo, o: ProdutoTroca, lote: str) -> bool:
     """O robô de lote já mandaria o item para este lote (crítica M1)?
 
-    A prioridade de lote da Tabela de Preços aponta para ele, ou a soma por
-    família está ligada COM o redirecionamento para a linha
+    A prioridade do produto (escolhida no Estoque, M-293) aponta para ele, ou a
+    soma por família está ligada COM o redirecionamento para a linha
     (`prioridade_estoque._redireciona` = `estoque_familia_redireciona` e
-    `estoque_familia.familia_ligada`).
+    `estoque_familia.familia_ligada`). M-293 (02/12/2026): o original .us ou
+    .cd não é trocado pela prioridade (`prioridade_estoque._decidir_pedido`),
+    então ela não libera esse original.
     """
-    if cat.prioridades.get(o.main) == lote:
+    if o.lote in LOTES_DE_VENDA and cat.prioridades.get(o.main) == lote:
         return True
     if not (cat.familia_ativa and cat.familia_redireciona):
         return False
@@ -847,7 +854,8 @@ async def _ler_catalogo(session: AsyncSession) -> Catalogo:
             )
         )
     ).all()
-    # Import tardio: a prioridade de estoque puxa o cliente do Bling e a NF.
+    # Import tardio: a prioridade de estoque puxa o cliente do Bling e a NF. M-293 (02/12/2026): o
+    # mapa é o da prioridade do produto (Estoque, `produto_regras`), o mesmo que o robô lê.
     from app.services.prioridade_estoque import _mapa_prioridades
 
     prioridades = await _mapa_prioridades(session)

@@ -1948,7 +1948,7 @@ async def enfileirar_importacao(
     (adiado, sem marca): nunca entra na fila sem conferir o estoque. Idem o
     pedido na dúvida físico × virtual (o espelho ainda não alcançou o Bling):
     adiado até o prazo da dúvida, depois decide a regra do prazo."""
-    # PRIORIDADE de estoque (Tabela de Preços → coluna Prioridade): troca o
+    # PRIORIDADE de estoque (a do produto, no Estoque — M-293): troca o
     # SKU pra tag prioritária ANTES do check de estoque — o check abaixo e a
     # NF já enxergam o SKU novo. Falha aqui nunca trava o enfileiramento.
     adiados: set[str] = set()

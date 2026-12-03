@@ -156,8 +156,10 @@ e no a019.ra); as regras moram em services/produto_prioridade:
   de venda: .ci, .pi, .ra, .sa ou .sp."), `prioridade_tag_do_produto` ("Escolha uma tag diferente
   da deste produto.") e `prioridade_sem_ativo` ("Não há dg054.ra ativo no Estoque.").
 - POST /lista: `prioridade_estoque` de cada código pela mesma regra, e null no produto inativo.
-Sozinha NÃO troca item de pedido: até o "Robô da prioridade (servidor)" entrar, vale a da linha da
-Tabela de Preços (`pricing_products.prioridade_estoque`).
+M-293 (02/12/2026): é ela que o robô da prioridade lê (services/prioridade_estoque): marcou, a
+rodada seguinte (a cada 2 min) troca os pedidos Em aberto dos últimos 7 dias; desmarcou, não troca
+mais (o já trocado fica). A da linha da Tabela de Preços (`pricing_products.prioridade_estoque`)
+ficou parada: o PATCH da Tabela que a manda recebe 400 `prioridade_pelo_estoque`.
 """
 
 from __future__ import annotations

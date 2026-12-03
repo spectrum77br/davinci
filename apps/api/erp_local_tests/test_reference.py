@@ -288,6 +288,44 @@ def test_pricing_brings_the_certificate_end_and_the_certificacoes_sku_column(rea
     assert ref.info()["snapshot"] == before
 
 
+def test_priorities_come_from_the_products_rows_with_the_same_keys(real):
+    """M-293 (02/12/2026): `priorities` is DaVinci's produto_regras (the product's Prioridade,
+    chosen in the Estoque): one row per number without the lot, id = sku = the number, priority =
+    the lot without the dot. Same keys as the old Tabela de Preços rows; the pricing line keeps its
+    `priority` key, always null."""
+    from app.erp_local import price_table
+    from app.erp_local.stock_priority import map_from_rows, sync_rules
+
+    erp, ref = real
+    data = capture()
+    rows = [
+        {"id": base, "sku": base, "priority": "sp"} for base in ("dg052", "dg053", "dg054", "dg115")
+    ]
+    line = dict.fromkeys(FIELDS["pricing"])
+    line.update(id="l1", sku="dg052,dg053,dg054,dg115", priority=None)
+    data["priorities"], data["pricing"] = rows, [line]
+    meta = ref.replace(data)
+    assert meta["counts"]["priorities"] == 4
+    copied = ref.all_rows("priorities")
+    assert copied == rows
+    assert map_from_rows(copied) == {"dg052": "sp", "dg053": "sp", "dg054": "sp", "dg115": "sp"}
+    # The same 4 numbers the old line gave: no rule changes.
+    old = [{"id": "l1", "sku": "dg052,dg053,dg054,dg115", "priority": "sp"}]
+    assert sync_rules(erp, old)["changed"] == 4
+    assert sync_rules(erp, copied) == {"rules": 4, "changed": 0}
+    with erp.connection() as db:
+        lines = price_table.index(db)
+    assert price_table.for_sku(lines, "dg054.ci")["priority"] == "sp"
+    assert price_table.for_sku(lines, "dg054.sp")["priority"] == ""
+    # Only the curated keys: an extra one is refused whole and the previous copy stays.
+    before = ref.info()["snapshot"]
+    data["priorities"] = [{**rows[0], "atualizado_por": "x"}]
+    with pytest.raises(ERPError):
+        ref.replace(data)
+    assert ref.info()["snapshot"] == before
+    assert ref.all_rows("priorities") == rows
+
+
 def test_failed_read_preserves_previous_reference_and_working_data(real):
     erp, ref = real
     bootstrap_real_catalog(erp, ref)

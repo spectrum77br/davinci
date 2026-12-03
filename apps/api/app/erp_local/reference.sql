@@ -82,11 +82,12 @@ SELECT json_build_object(
    FROM davinci.stores s JOIN davinci.companies c ON c.id=s.company_id
    ORDER BY s.marketplace,s.id) t),
  'priorities',(SELECT coalesce(json_agg(t),'[]') FROM (
-   SELECT id::text,sku,prioridade_estoque::text AS priority FROM davinci.pricing_products
-   WHERE prioridade_estoque IS NOT NULL ORDER BY id) t),
+   SELECT sku_base AS id,sku_base AS sku,prioridade_estoque::text AS priority
+   FROM davinci.produto_regras
+   WHERE prioridade_estoque IS NOT NULL AND strpos(sku_base,'+')=0 ORDER BY sku_base) t),
  'pricing',(SELECT coalesce(json_agg(t),'[]') FROM (
    SELECT p.id::text,p.sku,p.name,p.department::text AS department,p.model,p.ean,
-   p.garantia_meses AS warranty_months,p.prioridade_estoque::text AS priority,
+   p.garantia_meses AS warranty_months,NULL::text AS priority,
    p.fotos_url AS photos_url,p.embalagens_url AS packaging_url,
    s.certificado AS certificate,s.numero AS certificate_number,s.modelo AS certificate_model,
    to_char(s.fim,'YYYY-MM-DD') AS certificate_valid_until,
