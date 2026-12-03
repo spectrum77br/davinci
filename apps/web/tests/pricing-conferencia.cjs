@@ -500,6 +500,176 @@ assert.deepEqual(cartao({
 }).map((m) => m.slice(0, 22)), [NENHUM_A_VENDA.slice(0, 22), 'Anúncio B0Z: inativo n', ERRO_ENVIO.slice(0, 22)])
 console.log('pricing conferencia cartão ok')
 
+// M-335 (03/12/2026): envio por variação. Na célula com envio_por_variacao
+// true, a variação com preco_esperado (inteiro > 0) é comparada com ele; as
+// outras, com o preço da célula. Nenhuma fora e alguma projetada à venda com
+// preço lido: o "(1) 1175" verde, sem cartão.
+{
+  const mgCel = L.margemDaResposta({ department: 'celular', margem_pct: 5, geral_ligada: true, por_produto_ligada: true, produtos: {} }, 'celular')
+  const celV = (anuncios, extra = {}) => ({ pricing_account_id: 'C1', pricing_product_id: 'P1', preco_tabela: null, situacao: 'conferida',
+    motivo: null, conferido_em: '2026-12-03T12:00:00Z', job_id: 'J1', anuncios, envio_por_variacao: true, ...extra })
+  const gradeV = (price, extra = {}) => () => ({ pricing_account_id: 'C1', pricing_product_id: 'P1', price, source: 'computed',
+    cell_status: 'auto', ...extra })
+  const v = (anuncio, variacao, nome, preco, extra = {}) => ({ anuncio, variacao, variacao_nome: nome, preco, preco_promocional: null,
+    ativo: true, motivo: null, ...extra })
+  const ver = (anuncios, price = 1780, extraCel = {}, extraGrade = {}) => {
+    const c = celV(anuncios, extraCel)
+    const d = L.divergenciasDaConferencia([c], mgCel, gradeV(price, extraGrade)).get('P1::C1') ?? null
+    return { d, cartao: cartao({ conferida: c, divergencia: d }) }
+  }
+  // T8 da lucas mei (Shopee), Tabela 1780: Preto + Acessorios a 1780, Preto a
+  // 1175 (projetado 1177) e o outro anúncio a 1769 → "(1) 1175", sem cartão.
+  const T8 = [
+    v('58270127108', 'V1', 'Preto + Acessorios', 1780),
+    v('58270127108', 'V2', 'Preto', 1175, { preco_esperado: 1177 }),
+    v('58270127117', null, null, 1769),
+  ]
+  const t8 = ver(T8)
+  assert.deepEqual(t8.d.fora, [])
+  assert.deepEqual(t8.d.verde, { precos: 1, valor: 1175, outros: 0, linhas: ['Preto: anúncio 1175 × projetado 1177'] })
+  assert.deepEqual(t8.cartao, [], 'verde não é pendência')
+  assert.equal(L.precoProjetado(T8[1]), 1177)
+  // A mesma célula sem envio_por_variacao (false, ausente ou "true"): como antes.
+  for (const flag of [false, undefined, 'true', null]) {
+    const r = ver(T8, 1780, { envio_por_variacao: flag })
+    assert.deepEqual(r.d.fora.map((x) => x.anuncio + x.variacao), ['58270127108V2'], String(flag))
+    assert.equal(r.d.referencias, undefined)
+    assert.equal(r.d.verde, undefined)
+    assert.deepEqual(r.cartao, ['Preço do anúncio fora da margem de 5%: anúncio 1175 × Tabela 1780 (-34,0%)'], String(flag))
+  }
+  // F105 da oliveira: 1190 com o projetado 1092 → "(!) 1190" e o cartão.
+  const f105 = ver([v('F105', 'B1', 'Branco', 1190, { preco_esperado: 1092 })], 1189)
+  assert.deepEqual(f105.d.fora.map((x) => x.preco), [1190])
+  assert.deepEqual(f105.d.referencias, [{ tipo: 'projetado', projetado: 1092, sem_projecao: null }])
+  assert.equal(f105.d.verde, undefined)
+  assert.deepEqual(f105.cartao, ['Preço do anúncio fora da margem de 5%: anúncio 1190 × projetado 1092 (+9,0%)'])
+  assert.match(titulo(f105.d), /^Anúncio F105 \(variação B1\): R\$ 1190, \+9,0% do projetado 1092$/m)
+  // preco_esperado ausente, null, 0, texto ou com casas: o preço da célula, como hoje.
+  for (const esperado of [undefined, null, 0, '1177', 1177.5, -1]) {
+    const an = v('A1', 'V1', 'Preto', 1175, esperado === undefined ? {} : { preco_esperado: esperado })
+    assert.equal(L.precoProjetado(an), null, String(esperado))
+    const r = ver([an])
+    assert.deepEqual(r.d.referencias, [{ tipo: 'celula', projetado: null, sem_projecao: null }], String(esperado))
+    assert.deepEqual(r.cartao, ['Preço do anúncio fora da margem de 5%: anúncio 1175 × Tabela 1780 (-34,0%)'], String(esperado))
+    assert.match(titulo(r.d), /: R\$ 1175, -34,0% da Tabela$/m)
+  }
+  // 5% exato do projetado: verde; um real a mais: (!).
+  assert.equal(ver([v('A1', 'V1', 'Preto', 1050, { preco_esperado: 1000 })]).d.verde.valor, 1050)
+  assert.deepEqual(ver([v('A1', 'V1', 'Preto', 1051, { preco_esperado: 1000 })]).cartao,
+    ['Preço do anúncio fora da margem de 5%: anúncio 1051 × projetado 1000 (+5,1%)'])
+  // Projetada fora da venda: não conta (nem fora, nem verde).
+  assert.equal(ver([v('A1', 'V1', 'Preto', 900, { preco_esperado: 1177, ativo: false })]).d, null)
+  assert.equal(ver([v('A1', 'V1', 'Preto', null, { preco_esperado: 1177, ativo: null, motivo: 'anúncio excluído na Shopee' })]).d, null)
+  // Projetada sem preço lido: sem verde (as outras à venda continuam valendo).
+  assert.equal(ver([v('A1', 'V1', 'Preto', null, { preco_esperado: 1177 })]).d, null)
+  assert.equal(ver([v('A1', 'V1', 'Preto', null, { preco_esperado: 1177 }), v('A2', null, null, 1780)]).d, null)
+  // Preço manual (source não é 'computed'): a projetada vira "Sem preço projetado" e vai contra a célula.
+  const manual = ver([v('A1', 'V1', 'Preto', 1175, { preco_esperado: 1177 })], 1780, {}, { source: 'override', cell_status: 'manual' })
+  assert.deepEqual(manual.d.referencias, [{ tipo: 'celula', projetado: null, sem_projecao: 'Sem preço projetado' }])
+  assert.deepEqual(manual.cartao, ['Preço do anúncio fora da margem de 5%: anúncio 1175 × Tabela 1780 (-34,0%) (Sem preço projetado)'])
+  assert.match(titulo(manual.d), /: R\$ 1175, -34,0% da Tabela \(Sem preço projetado\)$/m)
+  // has_override e cell_status não contam (só o source).
+  assert.equal(ver([v('A1', 'V1', 'Preto', 1175, { preco_esperado: 1177 })], 1780, {}, { has_override: true, cell_status: 'manual' }).d.verde.valor, 1175)
+  // Célula sem preço: nada a comparar (como hoje).
+  assert.equal(ver([v('A1', 'V1', 'Preto', 1175, { preco_esperado: 1177 })], null).d, null)
+  // sem_projecao do servidor: comparada com a célula; o porquê no fim do cartão e do balão.
+  const semProj = ver([v('A1', 'V1', 'Preto', 1500, { sem_projecao: 'kit sem custo' })], 1000)
+  assert.deepEqual(semProj.cartao, ['Preço do anúncio fora da margem de 5%: anúncio 1500 × Tabela 1000 (+50,0%) (kit sem custo)'])
+  assert.match(titulo(semProj.d), /: R\$ 1500, \+50,0% da Tabela \(kit sem custo\)$/m)
+  // "(2)": dois preços projetados; " +1": outro preço no anúncio.
+  const dois = ver([v('A1', 'V1', 'Preto', 1175, { preco_esperado: 1177 }), v('A1', 'V2', 'Azul', 1299, { preco_esperado: 1300 })])
+  assert.deepEqual([dois.d.verde.precos, dois.d.verde.valor, dois.d.verde.outros], [2, 1175, 1])
+  assert.deepEqual(dois.d.verde.linhas, ['Preto: anúncio 1175 × projetado 1177', 'Azul: anúncio 1299 × projetado 1300'])
+  const mais1 = ver([v('A1', 'V1', 'Preto', 1175, { preco_esperado: 1177 }), v('A2', null, '', 1180.4, { preco_esperado: 1177 })])
+  assert.deepEqual([mais1.d.verde.precos, mais1.d.verde.valor, mais1.d.verde.outros], [1, 1175, 1])
+  assert.equal(mais1.d.verde.linhas[1], 'anúncio A2: anúncio 1180 × projetado 1177')
+  const igual = ver([v('A1', 'V1', 'Preto', 1175, { preco_esperado: 1177 }), v('A2', 'V9', null, 1175.2, { preco_esperado: 1177 })])
+  assert.deepEqual([igual.d.verde.precos, igual.d.verde.outros], [1, 0])
+  assert.equal(igual.d.verde.linhas[1], 'variação V9: anúncio 1175 × projetado 1177')
+  // Um fora e um projetado na margem: o (!) só com o de fora, sem verde.
+  const misto = ver([v('A1', 'V1', 'Preto', 1175, { preco_esperado: 1177 }), v('A2', null, null, 1943)])
+  assert.deepEqual(misto.d.fora.map((x) => x.preco), [1943])
+  assert.equal(misto.d.verde, undefined)
+  // Verde com outro motivo: o motivo de preço sai, os outros ficam.
+  assert.deepEqual(cartao({ celula: { cell_status: 'error', catalogo: null }, conferida: celV(T8), divergencia: t8.d }), [ERRO_ENVIO])
+  // Margem desligada: nada (como hoje).
+  assert.equal(L.divergenciasDaConferencia([celV(T8)], { ...mgCel, geral_ligada: false }, gradeV(1780)).size, 0)
+  // Filtro Pendências / Excel / Faturamento: a célula verde não está no mapa dos cartões.
+  const grade = L.cartoesDaGrade({
+    contas: [{ id: 'C1', integration_id: 'I1' }],
+    produtos: [{ id: 'P1' }, { id: 'P2' }],
+    contaParametros: (acc) => acc,
+    celulaDe: () => auto,
+    conferidaDe: () => null,
+    divergenciaDe: (k) => (k === 'P1::C1' ? t8.d : f105.d),
+  })
+  assert.deepEqual([...grade.keys()], ['P2::C1'], 'só a do (!) fica nas Pendências')
+  console.log('pricing conferencia envio por variação (M-335) ok')
+}
+
+// M-335: a pergunta do envio — uma linha por variação da célula.
+{
+  const { variacoesDaPergunta } = L
+  const celV = (anuncios, extra = {}) => ({ pricing_account_id: 'C1', pricing_product_id: 'P1', preco_tabela: null, situacao: 'conferida',
+    motivo: null, conferido_em: '2026-12-03T12:00:00Z', job_id: 'J1', anuncios, envio_por_variacao: true, ...extra })
+  const calc = { price: '1780.00', source: 'computed' }
+  const v = (anuncio, variacao, nome, preco, extra = {}) => ({ anuncio, variacao, variacao_nome: nome, preco, preco_promocional: null,
+    ativo: true, motivo: null, ...extra })
+  const T8 = [
+    v('58270127108', 'V1', 'Preto + Acessorios', 1780),
+    v('58270127108', 'V2', 'Preto', 1175, { preco_esperado: 1177, kit: 1 }),
+    v('58270127117', null, null, 1769),
+  ]
+  // Dois anúncios, 3 variações: os do preço da célula (A–Z), depois o projetado.
+  assert.deepEqual(variacoesDaPergunta(celV(T8), calc, '1780', false), {
+    linhas: [
+      { nome: 'anúncio 58270127117', dica: 'anúncio 58270127117 · anúncio 58270127117', preco: '1780' },
+      { nome: 'Preto + Acessorios', dica: 'Preto + Acessorios · anúncio 58270127108', preco: '1780' },
+      { nome: 'Preto — projetado', dica: 'Preto — projetado · anúncio 58270127108', preco: '1177' },
+    ],
+    variacoes: 3,
+    anuncios: 2,
+  })
+  // Administrador: o kit no nome.
+  assert.equal(variacoesDaPergunta(celV(T8), calc, '1780', true).linhas[2].nome, 'Preto (kit 1) — projetado')
+  assert.equal(variacoesDaPergunta(celV([v('A', 'V', 'Azul', 1, { preco_esperado: 2, kit: 'kit 2' })]), calc, '1780', true).linhas[0].nome,
+    'Azul (kit 2) — projetado')
+  // Um anúncio (dois dg101.pi): 1780 e 1177.
+  const dg = variacoesDaPergunta(celV([v('B0X', 'dg101.pi', null, 1780), v('B0X', 'dg101.pi', null, 1100, { preco_esperado: 1177 })]),
+    calc, '1780', false)
+  assert.deepEqual(dg.linhas.map((l) => [l.nome, l.preco]), [['variação dg101.pi', '1780'], ['variação dg101.pi — projetado', '1177']])
+  assert.deepEqual([dg.variacoes, dg.anuncios], [2, 1])
+  // Dois anúncios dg101.pi.
+  const dg2 = variacoesDaPergunta(celV([v('B0X', 'dg101.pi', null, 1780), v('B0Y', 'dg101.pi', null, 1100, { preco_esperado: 1177 })]),
+    calc, '1780', false)
+  assert.deepEqual([dg2.variacoes, dg2.anuncios], [2, 2])
+  // Ordem: célula, projetadas, sem_projecao ("—"); cada grupo em A–Z; à venda ou não.
+  const ordem = variacoesDaPergunta(celV([
+    v('A', 'V1', 'zebra', 1, { sem_projecao: 'kit sem custo' }),
+    v('A', 'V2', 'Verde', 1, { preco_esperado: 1300 }),
+    v('A', 'V3', 'branco', 1),
+    v('A', 'V4', 'Amarelo', 1, { preco_esperado: 1200, ativo: false, motivo: 'pausado no TikTok' }),
+    v('A', 'V5', 'Cinza', 1),
+  ]), calc, '1780', false)
+  assert.deepEqual(ordem.linhas.map((l) => [l.nome, l.preco]), [
+    ['branco', '1780'], ['Cinza', '1780'], ['Amarelo — projetado', '1200'], ['Verde — projetado', '1300'], ['zebra', '—'],
+  ])
+  assert.equal(ordem.linhas[2].dica, 'Amarelo — projetado · anúncio A · pausado no TikTok')
+  assert.equal(ordem.linhas[4].dica, 'zebra · anúncio A · kit sem custo')
+  // Só sem_projecao (nenhuma projetada): a pergunta nova também.
+  assert.deepEqual(variacoesDaPergunta(celV([v('A', 'V1', 'Preto', 1, { sem_projecao: 'kit sem custo' }), v('A', 'V2', 'Azul', 1)]),
+    calc, '1780', false).linhas.map((l) => l.preco), ['1780', '—'])
+  // Preço manual: a projetada vira "Sem preço projetado" ("—").
+  const manual = variacoesDaPergunta(celV(T8), { price: '1780.00', source: 'override' }, '1780', false)
+  assert.deepEqual(manual.linhas[2], { nome: 'Preto', dica: 'Preto · anúncio 58270127108 · Sem preço projetado', preco: '—' })
+  // Sem projetada nem sem_projecao, ou sem envio_por_variacao: a pergunta de antes (null).
+  assert.equal(variacoesDaPergunta(celV([v('A', 'V1', 'Preto', 1)]), calc, '1780', false), null)
+  for (const flag of [false, undefined, 'true']) assert.equal(variacoesDaPergunta(celV(T8, { envio_por_variacao: flag }), calc, '1780', false), null)
+  assert.equal(variacoesDaPergunta(null, calc, '1780', false), null)
+  assert.equal(variacoesDaPergunta(celV([]), calc, '1780', false), null)
+  console.log('pricing conferencia pergunta por variação (M-335) ok')
+}
+
 // O template: o cartão (espaço sempre reservado, à direita do número desde a
 // M-198; o aviãozinho saiu na M-197) e o (!) continuam; o "?", o disquete, o
 // ⊘, NA/SV e o cadeado saíram.

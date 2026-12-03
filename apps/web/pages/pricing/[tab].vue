@@ -10,7 +10,7 @@ import { isoToday } from '~/lib/date'
 import { gerarXlsx, TIPO_XLSX, type CelulaPlanilha } from '~/lib/planilhaXlsx'
 import {
   MOTIVO_ANUNCIO, cartoesDaGrade, celulaComparavel, divergenciasDaConferencia, margemDaResposta,
-  tipoSemAnuncio,
+  tipoSemAnuncio, variacoesDaPergunta,
   type CelulaConferida, type Divergencia, type MargemConferencia,
 } from '~/lib/cartaoVermelho'
 import {
@@ -109,7 +109,9 @@ const AJUDA_TABELA = {
         { termo: 'Número', texto: 'é o preço da Tabela; clique nele para enviar ao anúncio (pede confirmação).' },
         { termo: '"—"', texto: 'não dá para calcular: falta o custo do produto ou a comissão/margem da conta.' },
         { termo: 'Cartão vermelho', texto: 'passe o mouse para ver o motivo; clique para conferir só aquela célula. Motivos: conta sem integração, sem anúncio vinculado, anúncio pausado/encerrado, último envio com erro ou preço do anúncio fora da margem.' },
-        { termo: '"(!) anúncio 3863 +2"', texto: 'o preço desse anúncio e de mais 2 anúncios está fora da margem.' },
+        // M-335 (03/12/2026): o "(!)" sem a palavra "anúncio"; embaixo, o verde do preço projetado.
+        { termo: '"(!) 3863 +2"', texto: 'o preço desse anúncio e de mais 2 anúncios está fora da margem.' },
+        { termo: '"(1) 1175"', texto: 'em verde: variação com outros acessórios no preço projetado (1 = quantos preços; 1175 = o do anúncio).' },
         // M-291 (02/12/2026): saiu o item "Olho" (o botão "Comparar com preço real" saiu da tela).
         { termo: 'Condição', texto: 'a mesma da tela Estoque; linha com mais de um código mostra todas; passe o mouse para ver a de cada um.' },
         // M-289 (02/12/2026): as três colunas novas, na ordem da tela (depois da Condição).
@@ -231,7 +233,7 @@ const canDeleteProdutos = useCan('tabela_precos_produtos', 'delete')
 const podeEnviarPreco = useCan('tabela_precos', 'edit')
 // Conferência de preços dos anúncios (02/11/2026): o botão "Margem" é só do
 // administrador. Desde o M-3 (17/11/2026) o resultado — cartão vermelho e
-// "(!) anúncio X" — aparece para todos que veem a Tabela; desde o M-7
+// "(!) X" — aparece para todos que veem a Tabela; desde o M-7
 // (18/11/2026) "Conferir anúncios" também é de todos e o campo "Reposição
 // [N] dias" da barra é só do administrador. O useCan libera tudo para admin,
 // então aqui é o papel mesmo.
@@ -3542,8 +3544,10 @@ type PushResult = {
   item_id: string | null
   variation_id: string | null
   cached: boolean
-  // Um item por anúncio que recebeu (ou pulou) o preço.
-  payload?: { links?: { success?: boolean; skipped?: boolean }[] } | null
+  // Um item por anúncio que recebeu (ou pulou) o preço. `message`: o texto do
+  // servidor para o anúncio (também o "não enviado: …"); `texto` aceito também
+  // (M-335: a célula enviada por variação mostra o de cada item).
+  payload?: { links?: { success?: boolean; skipped?: boolean; message?: string | null; texto?: string | null }[] } | null
 }
 
 const grid = ref<GridResponse | null>(null)
@@ -4486,15 +4490,21 @@ const fmtPct = (v: number) => v.toLocaleString('pt-BR', { maximumFractionDigits:
 const FMT_QUANDO = new Intl.DateTimeFormat('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
 const fmtQuando = (iso: string | null | undefined) => (iso ? FMT_QUANDO.format(new Date(iso)) : '—')
 
+// M-335 (03/12/2026): a variação projetada diz "do projetado 1092" (e não "da
+// Tabela"); com sem_projecao, o porquê no fim da linha.
 function tituloDivergencia(d: Divergencia): string {
-  const linhas = d.fora.map((a) => {
-    const dif = ((a.preco! - d.tabela) / d.tabela) * 100
+  const linhas = d.fora.map((a, i) => {
+    const r = d.referencias?.[i]
+    const regua = r?.tipo === 'projetado' ? r.projetado! : d.tabela
+    const dif = ((a.preco! - regua) / regua) * 100
     const sinal = dif > 0 ? '+' : ''
     const promo = a.preco_promocional != null ? ` · em promoção por ${fmtReal(a.preco_promocional)}` : ''
     const pausado = a.ativo === false ? ' · anúncio pausado' : ''
     const obs = a.motivo && a.motivo !== 'em promoção' ? ` · ${a.motivo}` : ''
     const variacao = a.variacao ? ` (variação ${a.variacao})` : ''
-    return `Anúncio ${a.anuncio}${variacao}: ${fmtReal(a.preco!)}, ${sinal}${dif.toFixed(1).replace('.', ',')}% da Tabela${promo}${pausado}${obs}`
+    const nomeRegua = r?.tipo === 'projetado' ? `do projetado ${regua}` : 'da Tabela'
+    const porque = r?.sem_projecao ? ` (${r.sem_projecao})` : ''
+    return `Anúncio ${a.anuncio}${variacao}: ${fmtReal(a.preco!)}, ${sinal}${dif.toFixed(1).replace('.', ',')}% ${nomeRegua}${promo}${pausado}${obs}${porque}`
   })
   return [
     `Fora da margem de ${fmtPct(d.margem)}%: Tabela ${fmtReal(d.tabela)}`,
@@ -4502,6 +4512,12 @@ function tituloDivergencia(d: Divergencia): string {
     ...(d.naoLidos ? [`${d.naoLidos} de ${d.anuncios} anúncios desta célula sem preço lido`] : []),
     `Conferido em ${fmtQuando(d.conferidoEm)}`,
   ].join('\n')
+}
+
+// M-335: o balão do "(1) 1175" verde — uma linha por variação projetada
+// ("Preto: anúncio 1175 × projetado 1177").
+function tituloVerde(d: Divergencia): string {
+  return (d.verde?.linhas ?? []).join('\n')
 }
 
 // ---------- Botão "Margem N% ▾" (M-2, 17/11/2026; só administrador)
@@ -4758,6 +4774,31 @@ watch(perguntaEnvioInfo, (info) => {
   if (!info && perguntaEnvio.value) perguntaEnvio.value = null
 })
 
+// M-335 (03/12/2026): célula enviada por variação, com alguma projetada ou
+// sem_projecao (à venda ou não) na última conferência: a pergunta vira
+// "Enviar para {conta} ({plataforma})?", "{produto} · {N} variações…" e a
+// lista das variações com o preço de cada uma (variacoesDaPergunta,
+// lib/cartaoVermelho.ts). null = a pergunta de antes. O envio é o mesmo.
+function variacoesDaCelula(prodId: string, accId: string, precoCelula: string) {
+  return variacoesDaPergunta(
+    conferenciaPorCelula.value.get(`${prodId}::${accId}`),
+    cellOf(prodId, accId),
+    precoCelula,
+    isAdmin.value,
+  )
+}
+const perguntaVariacoes = computed(() => {
+  const p = perguntaEnvio.value
+  const info = perguntaEnvioInfo.value
+  if (!p || !info) return null
+  const v = variacoesDaCelula(p.prodId, p.accId, info.preco)
+  if (!v) return null
+  const resumo = v.anuncios > 1
+    ? `${v.variacoes} variações em ${v.anuncios} anúncios`
+    : `${v.variacoes} ${v.variacoes === 1 ? 'variação' : 'variações'} neste anúncio`
+  return { ...v, resumo }
+})
+
 function perguntaAbertaEm(prodId: string, accId: string): boolean {
   const p = perguntaEnvio.value
   return !!p && p.prodId === prodId && p.accId === accId
@@ -4840,6 +4881,9 @@ async function pushCell(c: GridCell) {
     toast.warning('Envio bloqueado', textoBloqueio(bloq))
     return
   }
+  // M-335: célula enviada por variação — o resultado mostra o texto de cada
+  // item de payload.links, até dos não enviados. As outras: como antes.
+  const porVariacao = variacoesDaCelula(c.pricing_product_id, c.pricing_account_id, '') != null
   pushing.value = true
   lastPushResults.value = []
   try {
@@ -4851,6 +4895,10 @@ async function pushCell(c: GridCell) {
       },
     })
     lastPushResults.value = r.results
+    const textosDosLinks = porVariacao
+      ? r.results.flatMap((x) => (x.payload?.links ?? []).map((l) => (l.texto || l.message || '').trim()).filter(Boolean))
+      : []
+    const linhas = (padrao: string | string[]) => (textosDosLinks.length ? textosDosLinks : padrao)
     const okItems = r.results.filter((x) => x.ok)
     const failItems = r.results.filter((x) => !x.ok)
     // all_skipped = nenhum anúncio recebeu (encerrado, moderação, anúncio de
@@ -4865,21 +4913,21 @@ async function pushCell(c: GridCell) {
       // 'partial' = parte dos anúncios recebeu, parte não: aviso, não sucesso.
       const parcial = okItems.filter((x) => x.code === 'partial')
       if (parcial.length) {
-        toast.warning(`Preço enviado em parte${priceTxt}`, parcial.map((x) => x.detail || x.code).slice(0, 5))
+        toast.warning(`Preço enviado em parte${priceTxt}`, linhas(parcial.map((x) => x.detail || x.code).slice(0, 5)))
       } else {
-        toast.success(`Preço enviado${priceTxt}`, `${anuncios} anúncio(s) ok`)
+        toast.success(`Preço enviado${priceTxt}`, linhas(`${anuncios} anúncio(s) ok`))
       }
     } else if (okItems.length === 0 && bloqItems.length === failItems.length) {
-      toast.warning('Envio bloqueado', bloqItems.map((f) => f.detail || f.code).slice(0, 5))
+      toast.warning('Envio bloqueado', linhas(bloqItems.map((f) => f.detail || f.code).slice(0, 5)))
     } else if (okItems.length === 0) {
       toast.error(
         'Erro no push',
-        failItems.map((f) => f.detail || f.code).slice(0, 5),
+        linhas(failItems.map((f) => f.detail || f.code).slice(0, 5)),
       )
     } else {
       toast.warning(
         `Push parcial: ${okItems.length} ok, ${failItems.length} erro(s)`,
-        failItems.map((f) => f.detail || f.code).slice(0, 5),
+        linhas(failItems.map((f) => f.detail || f.code).slice(0, 5)),
       )
     }
   } catch (e: any) {
@@ -9694,14 +9742,25 @@ watch(department, async () => {
                   <!-- Conferência (para todos desde o M-3): anúncio fora da margem
                        da linha (a do produto ou a Geral) → (!) e o preço dele.
                        M-8: preso no pé da célula (absolute), abaixo do preço sem
-                       encostar nele e sem aumentar a linha de 34px. -->
+                       encostar nele e sem aumentar a linha de 34px.
+                       M-335 (03/12/2026): "(!) 1190" (saiu a palavra "anúncio");
+                       na célula enviada por variação, nenhuma fora e alguma
+                       projetada à venda → "(1) 1175" em verde, no mesmo lugar. -->
                   <div
-                    v-if="divergenciaDe(prod.id, acc.id)"
+                    v-if="divergenciaDe(prod.id, acc.id)?.fora.length"
                     class="absolute inset-x-1 bottom-px truncate cursor-help text-[9px] font-bold leading-[9px] text-red-600 dark:text-red-400"
                     :title="tituloDivergencia(divergenciaDe(prod.id, acc.id)!)"
                     data-divergencia="1"
                   >
-                    (!) anúncio {{ Math.round(divergenciaDe(prod.id, acc.id)!.fora[0].preco!) }}<template v-if="divergenciaDe(prod.id, acc.id)!.fora.length > 1"> +{{ divergenciaDe(prod.id, acc.id)!.fora.length - 1 }}</template>
+                    (!) {{ Math.round(divergenciaDe(prod.id, acc.id)!.fora[0].preco!) }}<template v-if="divergenciaDe(prod.id, acc.id)!.fora.length > 1"> +{{ divergenciaDe(prod.id, acc.id)!.fora.length - 1 }}</template>
+                  </div>
+                  <div
+                    v-else-if="divergenciaDe(prod.id, acc.id)?.verde"
+                    class="absolute inset-x-1 bottom-px truncate cursor-help text-[9px] font-bold leading-[9px] text-green-700"
+                    :title="tituloVerde(divergenciaDe(prod.id, acc.id)!)"
+                    data-projetado-ok="1"
+                  >
+                    ({{ divergenciaDe(prod.id, acc.id)!.verde!.precos }}) {{ divergenciaDe(prod.id, acc.id)!.verde!.valor }}<template v-if="divergenciaDe(prod.id, acc.id)!.verde!.outros > 0"> +{{ divergenciaDe(prod.id, acc.id)!.verde!.outros }}</template>
                   </div>
                 </div>
               </td>
@@ -9727,16 +9786,43 @@ watch(department, async () => {
             hide-when-detached
             aria-label="Confirmar o envio do preço"
             data-pergunta-envio
-            class="z-[70] w-[260px] max-w-[calc(100vw-16px)] rounded-[8px] border-[0.75px] border-border bg-background px-3 py-2.5 shadow-lg"
+            class="z-[70] max-w-[calc(100vw-16px)] rounded-[8px] border-[0.75px] border-border bg-background px-3 py-2.5 shadow-lg"
+            :class="perguntaVariacoes ? 'w-[300px]' : 'w-[260px]'"
             @interact-outside="aoInteragirForaDaPergunta"
             @close-auto-focus="aoFecharPerguntaFoco"
           >
+            <!-- M-335 (03/12/2026): célula enviada por variação — sem o preço no
+                 título, quantas variações embaixo e a lista (300px; uma linha
+                 por variação, 12px, traço fino, rolagem acima de 240px; só o
+                 nome corta com "…"; o preço em negrito à direita). -->
+            <template v-if="perguntaVariacoes">
+              <p class="text-xs font-semibold text-foreground" data-pergunta-envio-titulo>
+                Enviar para {{ perguntaEnvioInfo.conta }} ({{ perguntaEnvioInfo.plataforma }})?
+              </p>
+              <p class="mt-0.5 text-[11px] text-muted-foreground" data-pergunta-envio-linha>
+                {{ perguntaEnvioInfo.produto }} · {{ perguntaVariacoes.resumo }}
+              </p>
+              <ul class="mt-2 max-h-[240px] overflow-y-auto border-t-[0.75px] border-border text-[12px]" data-pergunta-envio-variacoes>
+                <li
+                  v-for="(l, i) in perguntaVariacoes.linhas"
+                  :key="i"
+                  class="flex items-center gap-2 border-b-[0.75px] border-border py-1"
+                  :title="l.dica"
+                  data-pergunta-envio-variacao
+                >
+                  <span class="min-w-0 flex-1 truncate">{{ l.nome }}</span>
+                  <span class="shrink-0 font-bold tabular-nums">{{ l.preco }}</span>
+                </li>
+              </ul>
+            </template>
+            <template v-else>
             <p class="text-xs font-semibold text-foreground" data-pergunta-envio-titulo>
               Enviar {{ perguntaEnvioInfo.preco }} para {{ perguntaEnvioInfo.conta }} ({{ perguntaEnvioInfo.plataforma }})?
             </p>
             <p class="mt-0.5 text-[11px] text-muted-foreground" data-pergunta-envio-linha>
               {{ perguntaEnvioInfo.produto }} · {{ perguntaEnvioInfo.grupo }}
             </p>
+            </template>
             <div class="mt-2 flex justify-end gap-2">
               <button
                 type="button"

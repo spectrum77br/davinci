@@ -33,6 +33,11 @@ const texto = (nome) => {
 }
 const temDeclaracao = (nome) => source.statements.some((s) => (ts.isFunctionDeclaration(s) && s.name?.text === nome)
   || (ts.isVariableStatement(s) && s.declarationList.declarations.some((d) => d.name.getText(source) === nome)))
+// M-335: a lista das variações da pergunta vem de lib/cartaoVermelho.ts.
+const L = {}
+new Function('exports', 'require', ts.transpileModule(fs.readFileSync(path.resolve(__dirname, '../lib/cartaoVermelho.ts'), 'utf8'), {
+  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+}).outputText)(L, () => { throw new Error('lib/cartaoVermelho.ts não importa nada') })
 const ref = (v) => ({ value: v })
 const computed = (fn) => ({ get value() { return fn() } })
 // `watch` de mentira: guarda o callback e roda quando o teste pede (vigiar()).
@@ -57,7 +62,8 @@ const celula = (prod, acc, extra = {}) => ({
 
 // `resposta(c)`: o que o servidor devolve ao pushCell de mentira (padrão: ok,
 // com o preço da célula — o servidor recalcula e, com a grade em dia, dá o mesmo).
-function montar({ pode = true, celulas, resposta } = {}) {
+// M-335: `conferidas` = a última conferência das células; `admin` = isAdmin.
+function montar({ pode = true, celulas, resposta, conferidas = [], admin = false } = {}) {
   vigias = []
   const enviados = []
   const avisos = []
@@ -91,17 +97,20 @@ function montar({ pode = true, celulas, resposta } = {}) {
     },
     lastPushResults,
     toast: { warning: (...a) => avisos.push(a) },
+    conferenciaPorCelula: ref(new Map(conferidas.map((c) => [`${c.pricing_product_id}::${c.pricing_account_id}`, c]))),
+    isAdmin: ref(admin),
+    variacoesDaPergunta: L.variacoesDaPergunta,
   }
   const m = modulo(
     ['PLATFORMS', 'platformLabel', 'ehCatalogo', 'contasPorId', 'contaBase', 'contaParametros', 'nomeColuna', 'tipoDe',
       'chavePlataforma', 'rotuloPlataforma', 'accountGroups', 'cellLabel', 'liveCellLabel', 'catalogoBloqueado',
       'ROTULOS_SEM_PRECO', 'numeroEnviavel', 'perguntaEnvio', 'grupoPorConta', 'perguntaEnvioInfo', 'perguntaAbertaEm',
       'abrirPerguntaEnvio', 'fecharPerguntaEnvio', 'aoMudarPerguntaEnvio', 'fechouClicandoFora', 'aoInteragirForaDaPergunta',
-      'aoFecharPerguntaFoco', 'ultimaAncoraEnvio', 'watch(perguntaEnvioInfo,', 'watch(perguntaEnvio,',
-      ...['avisarSePrecoMudou'].filter(temDeclaracao), 'confirmarEnvio'],
+      'aoFecharPerguntaFoco', 'ultimaAncoraEnvio', 'watch(perguntaEnvioInfo,', 'variacoesDaCelula', 'perguntaVariacoes',
+      'watch(perguntaEnvio,', ...['avisarSePrecoMudou'].filter(temDeclaracao), 'confirmarEnvio'],
     ctx,
     ['numeroEnviavel', 'perguntaEnvio', 'perguntaEnvioInfo', 'perguntaAbertaEm', 'abrirPerguntaEnvio', 'fecharPerguntaEnvio',
-      'aoMudarPerguntaEnvio', 'aoInteragirForaDaPergunta', 'aoFecharPerguntaFoco', 'confirmarEnvio'],
+      'aoMudarPerguntaEnvio', 'aoInteragirForaDaPergunta', 'aoFecharPerguntaFoco', 'confirmarEnvio', 'perguntaVariacoes'],
   )
   return { ...m, enviados, avisos, pushing, ctx, cellMap, vigias }
 }
@@ -331,8 +340,123 @@ const clique = (el = {}) => ({ currentTarget: el })
   assert.match(enviar, /@click="confirmarEnvio"/)
   // O grupo do catálogo não fala mais do aviãozinho.
   assert.doesNotMatch(tabela, /aviãozinho apagado/)
+  // M-335: célula enviada por variação — 300px, título sem o preço, quantas
+  // variações e a lista (12px, traço fino, rolagem acima de 240px; só o nome
+  // corta; o preço em negrito à direita). Sem ela, a pergunta de antes (260px).
+  assert.ok(abre.includes(`:class="perguntaVariacoes ? 'w-[300px]' : 'w-[260px]'"`), 'caixa: 300px por variação')
+  assert.ok(abre.includes('max-w-[calc(100vw-16px)]'), 'inteira na tela')
+  const iVar = raiz.indexOf('<template v-if="perguntaVariacoes">')
+  const iAntes = raiz.indexOf('<template v-else>', iVar)
+  assert.ok(iVar > 0 && iAntes > iVar, 'a pergunta por variação e, senão, a de antes')
+  const porVar = raiz.slice(iVar, iAntes)
+  assert.match(porVar, /<p class="text-xs font-semibold text-foreground" data-pergunta-envio-titulo>\s*Enviar para \{\{ perguntaEnvioInfo\.conta \}\} \(\{\{ perguntaEnvioInfo\.plataforma \}\}\)\?\s*<\/p>/)
+  assert.match(porVar, /<p class="mt-0\.5 text-\[11px\] text-muted-foreground" data-pergunta-envio-linha>\s*\{\{ perguntaEnvioInfo\.produto \}\} · \{\{ perguntaVariacoes\.resumo \}\}\s*<\/p>/)
+  assert.match(porVar, /<ul class="mt-2 max-h-\[240px\] overflow-y-auto border-t-\[0\.75px\] border-border text-\[12px\]" data-pergunta-envio-variacoes>/)
+  assert.match(porVar, /v-for="\(l, i\) in perguntaVariacoes\.linhas"/)
+  assert.match(porVar, /class="flex items-center gap-2 border-b-\[0\.75px\] border-border py-1"\s*:title="l\.dica"/)
+  assert.match(porVar, /<span class="min-w-0 flex-1 truncate">\{\{ l\.nome \}\}<\/span>\s*<span class="shrink-0 font-bold tabular-nums">\{\{ l\.preco \}\}<\/span>/)
+  assert.ok(raiz.indexOf('data-acao="envio-cancelar"') > iAntes, 'os botões de sempre, nas duas')
   console.log('pricing-clique-envia: template ok')
 }
+
+// ---------- 6b) M-335 (03/12/2026): a pergunta da célula enviada por variação
+{
+  const v = (anuncio, variacao, nome, preco, extra = {}) => ({ anuncio, variacao, variacao_nome: nome, preco, preco_promocional: null,
+    ativo: true, motivo: null, ...extra })
+  const conf = (prod, acc, anuncios, extra = {}) => ({ pricing_product_id: prod.id, pricing_account_id: acc.id, preco_tabela: null,
+    situacao: 'conferida', motivo: null, conferido_em: '2026-12-03T12:00:00Z', job_id: null, envio_por_variacao: true, anuncios, ...extra })
+  const T8 = [
+    v('58270127108', 'V1', 'Preto + Acessorios', 1780),
+    v('58270127108', 'V2', 'Preto', 1175, { preco_esperado: 1177, kit: 1 }),
+    v('58270127117', null, null, 1769),
+  ]
+  // Equipe: 3 variações em 2 anúncios; os do preço da célula (o número dela), depois o projetado.
+  const t = montar({ conferidas: [conf(C2, KIA, T8)] })
+  t.abrirPerguntaEnvio(C2, KIA, clique())
+  assert.deepEqual(t.perguntaEnvioInfo.value, {
+    preco: '998', conta: 'kia', plataforma: 'Amazon', produto: 'Oukitel C2 4.256 AVULSO', grupo: 'Amazon kit 1',
+  }, 'o resto da pergunta não muda')
+  const pv = t.perguntaVariacoes.value
+  assert.equal(pv.resumo, '3 variações em 2 anúncios')
+  assert.deepEqual(pv.linhas.map((l) => [l.nome, l.preco]),
+    [['anúncio 58270127117', '998'], ['Preto + Acessorios', '998'], ['Preto — projetado', '1177']])
+  assert.equal(pv.linhas[2].dica, 'Preto — projetado · anúncio 58270127108')
+  // Administrador: o kit no nome.
+  const adm = montar({ conferidas: [conf(C2, KIA, T8)], admin: true })
+  adm.abrirPerguntaEnvio(C2, KIA, clique())
+  assert.equal(adm.perguntaVariacoes.value.linhas[2].nome, 'Preto (kit 1) — projetado')
+  // Um anúncio (dois dg101.pi): "2 variações neste anúncio".
+  const um = montar({ conferidas: [conf(C2, KIA, [v('B0X', 'dg101.pi', null, 1780), v('B0X', 'dg101.pi', null, 1100, { preco_esperado: 1177 })])] })
+  um.abrirPerguntaEnvio(C2, KIA, clique())
+  assert.equal(um.perguntaVariacoes.value.resumo, '2 variações neste anúncio')
+  assert.deepEqual(um.perguntaVariacoes.value.linhas.map((l) => l.preco), ['998', '1177'])
+  // Sem envio_por_variacao, sem projetada nem sem_projecao, ou sem conferência: a pergunta de antes.
+  for (const conferidas of [[conf(C2, KIA, T8, { envio_por_variacao: false })], [conf(C2, KIA, T8, { envio_por_variacao: undefined })],
+    [conf(C2, KIA, [v('A', 'V1', 'Preto', 1)])], []]) {
+    const x = montar({ conferidas })
+    x.abrirPerguntaEnvio(C2, KIA, clique())
+    assert.equal(x.perguntaVariacoes.value, null)
+    assert.equal(x.perguntaEnvioInfo.value.preco, '998')
+  }
+  // Pergunta fechada: nada.
+  assert.equal(montar({ conferidas: [conf(C2, KIA, T8)] }).perguntaVariacoes.value, null)
+  // O envio é o mesmo (a mesma célula, o mesmo pushCell, sem preço no POST).
+  t.confirmarEnvio()
+  assert.deepEqual(t.enviados, ['c2::kia'])
+  console.log('pricing-clique-envia: pergunta por variação (M-335) ok')
+}
+
+// ---------- 6c) M-335: o resultado do envio mostra o texto de cada item de
+// payload.links (até dos não enviados) na célula enviada por variação; nas
+// outras, como antes. O POST é o mesmo (sem preço).
+;(async () => {
+  const montarPush = (porVariacao, resultados) => {
+    const chamadas = []
+    const toasts = []
+    const guardar = (tipo) => (...a) => toasts.push([tipo, ...a])
+    const m = modulo(['pushCell'], {
+      catalogoBloqueado: () => null,
+      textoBloqueio: () => '',
+      toast: { success: guardar('success'), warning: guardar('warning'), error: guardar('error') },
+      variacoesDaCelula: () => (porVariacao ? { linhas: [], variacoes: 2, anuncios: 1 } : null),
+      pushing: ref(false),
+      lastPushResults: ref([]),
+      api: async (url, op) => { chamadas.push([url, op.method, op.body]); return { results: resultados } },
+      ehCodigoBloqueio: () => false,
+      gridErr: ref(null),
+    }, ['pushCell'])
+    return { ...m, chamadas, toasts }
+  }
+  const celulaC2 = celula(C2, KIA)
+  const parcial = [{ pricing_product_id: 'c2', pricing_account_id: 'kia', ok: true, code: 'partial', detail: 'pulou 58270127117',
+    price: '998.00', payload: { links: [
+      { success: true, skipped: false, message: 'Preto + Acessorios: 998' },
+      { success: false, skipped: true, message: 'não enviado: Sem preço projetado' },
+    ] } }]
+  const a = montarPush(true, parcial)
+  await a.pushCell(celulaC2)
+  assert.deepEqual(a.chamadas, [['/api/pricing/push', 'POST', { items: [{ pricing_account_id: 'kia', pricing_product_id: 'c2' }] }]])
+  assert.deepEqual(a.toasts, [['warning', 'Preço enviado em parte — R$ 998', ['Preto + Acessorios: 998', 'não enviado: Sem preço projetado']]])
+  // A célula de sempre: o texto de antes.
+  const b = montarPush(false, parcial)
+  await b.pushCell(celulaC2)
+  assert.deepEqual(b.chamadas, a.chamadas, 'o POST é o mesmo')
+  assert.deepEqual(b.toasts, [['warning', 'Preço enviado em parte — R$ 998', ['pulou 58270127117']]])
+  // Tudo enviado: o texto de cada item no lugar do "N anúncio(s) ok".
+  const ok = [{ ...parcial[0], code: 'ok', detail: null, payload: { links: [
+    { success: true, message: 'Preto + Acessorios: 998' }, { success: true, message: 'Preto: 1177' }] } }]
+  const c = montarPush(true, ok)
+  await c.pushCell(celulaC2)
+  assert.deepEqual(c.toasts, [['success', 'Preço enviado — R$ 998', ['Preto + Acessorios: 998', 'Preto: 1177']]])
+  const d = montarPush(false, ok)
+  await d.pushCell(celulaC2)
+  assert.deepEqual(d.toasts, [['success', 'Preço enviado — R$ 998', '2 anúncio(s) ok']])
+  // Sem texto nos itens: como antes.
+  const e = montarPush(true, [{ ...ok[0], payload: { links: [{ success: true }] } }])
+  await e.pushCell(celulaC2)
+  assert.deepEqual(e.toasts, [['success', 'Preço enviado — R$ 998', '1 anúncio(s) ok']])
+  console.log('pricing-clique-envia: resultado por variação (M-335) ok')
+})().catch((e) => { console.error(e); process.exit(1) })
 
 // ---------- 7) o SFC inteiro compila
 {

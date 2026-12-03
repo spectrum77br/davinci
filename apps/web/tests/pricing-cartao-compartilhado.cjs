@@ -396,6 +396,73 @@ console.log(`pricing-cartao-compartilhado: 600 grades sorteadas, ${comCartao} ca
   assert.ok(tirou > 0, 'os sorteios têm anúncio de catálogo que deixa de acender')
 }
 
+// M-335 (03/12/2026): envio por variação. Os campos novos dos anúncios
+// (preco_esperado, sem_projecao, variacao_nome, kit) só valem com
+// envio_por_variacao true na célula: sem ele (ausente, false, "true"), o
+// resultado é o mesmo de sem os campos — o da cópia de antes da M-22 nos
+// sorteios do começo. Com ele, a página e as Pendências seguem iguais entre si,
+// e o verde nunca vira cartão.
+{
+  let verdes = 0
+  let comCampos = 0
+  for (let n = 0; n < 400; n++) {
+    const c = sortearCenario(3000 + n)
+    if (!c.conferencia) continue
+    const comFlag = (flag) => {
+      const conf = clone(c.conferencia)
+      for (const cel of conf.celulas) {
+        if (flag !== 'sem') cel.envio_por_variacao = flag
+        for (const an of cel.anuncios) {
+          an.preco_esperado = um([undefined, null, 0, '1177', 1177.5, Math.round(an.preco ?? 500), Math.round((an.preco ?? 500) * 0.8)])
+          an.sem_projecao = um([undefined, null, '', 'kit sem custo'])
+          an.variacao_nome = um([undefined, null, '', 'Preto'])
+          an.kit = um([undefined, null, 1])
+        }
+      }
+      return conf
+    }
+    const margemAgora = L.margemDaResposta(c.conferencia.margem, c.dep)
+    const antigo = L.cartoesPorConta(clone(c.grid), clone(c.conferencia), c.dep)
+    const paginaAntiga = montarAgora(ref(clone(c.grid)), ref(clone(c.conferencia)), ref(margemAgora), ref(c.dep), ref(true), ref([]), L)
+    for (const flag of ['sem', false, 'true', null]) {
+      const conf = comFlag(flag)
+      assert.deepEqual([...L.cartoesPorConta(clone(c.grid), conf, c.dep)], [...antigo], `cenário ${n} (${flag}): Pendências como antes`)
+      const pagina = montarAgora(ref(clone(c.grid)), ref(clone(conf)), ref(margemAgora), ref(c.dep), ref(true), ref([]), L)
+      // Os anúncios de `fora` são os da conferência (com os campos novos): compara sem eles.
+      const semCampos = (m) => [...m].map(([k, d]) => [k, {
+        ...d, fora: d.fora.map(({ preco_esperado, sem_projecao, variacao_nome, kit, ...an }) => an),
+      }])
+      assert.deepEqual(semCampos(pagina.divergencias), semCampos(paginaAntiga.divergencias), `cenário ${n} (${flag}): (!) como antes`)
+      assert.deepEqual([...pagina.cartoes], [...paginaAntiga.cartoes], `cenário ${n} (${flag}): cartões como antes`)
+    }
+    const conf = comFlag(true)
+    comCampos++
+    // O preço projetado só vale na célula calculada (source 'computed').
+    const gradeV = clone(c.grid)
+    for (const cel of gradeV.cells) if (cel.source === 'calc' && talvez(0.8)) cel.source = 'computed'
+    const porConta = L.cartoesPorConta(clone(gradeV), clone(conf), c.dep)
+    const ainda = conf.sem_vinculo ? new Set(conf.sem_vinculo.map((x) => `${x.pricing_product_id}::${x.pricing_account_id}`)) : null
+    const gradeAberta = clone(gradeV)
+    for (const cel of gradeAberta.cells) {
+      if (ainda && cel.cell_status === 'no_link' && !ainda.has(`${cel.pricing_product_id}::${cel.pricing_account_id}`)) cel.cell_status = 'auto'
+    }
+    const pagina = montarAgora(ref(gradeAberta), ref(clone(conf)), ref(margemAgora), ref(c.dep), ref(true), ref([]), L)
+    assert.deepEqual([...porConta], [...contarPorConta(pagina.cartoes, c.grid.accounts)], `cenário ${n}: Pendências = cartões (por variação)`)
+    for (const [chave, d] of pagina.divergencias) {
+      assert.ok(d.fora.every(L.anuncioAVenda), `cenário ${n}: o (!) só olha anúncio à venda`)
+      if (d.verde) {
+        verdes++
+        assert.equal(d.fora.length, 0)
+        assert.ok(!(pagina.cartoes.get(chave) ?? '').includes('Preço do anúncio fora da margem'), `cenário ${n}: verde sem o motivo de preço`)
+      } else {
+        assert.equal(d.referencias.length, d.fora.length)
+      }
+    }
+  }
+  assert.ok(comCampos > 100 && verdes > 0, `os sorteios têm células verdes (${verdes})`)
+  console.log(`pricing-cartao-compartilhado: envio por variação (M-335) ok — ${verdes} verdes`)
+}
+
 // ---------------------------------------------------------------- desempenho
 // Uma categoria grande (900 linhas × 60 colunas, a ordem da Mala): uma passada só.
 {

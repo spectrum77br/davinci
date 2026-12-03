@@ -76,8 +76,19 @@ console.log('pricing-celula-visual: 76px ok')
   // O desenho do cartão e o clique nele não mudam.
   assert.match(linha, /class="block h-\[10px\] w-\[7px\] rotate-12 rounded-\[1px\] bg-red-600 shadow-sm cursor-pointer hover:bg-red-700"/)
   assert.match(linha, /@click\.stop="conferirCelula\(prod\.id, acc\)"/)
-  // A linha "(!) anúncio…" fica como hoje: presa no pé, cortada, com a dica.
+  // A linha "(!)…" fica como hoje: presa no pé, cortada, com a dica.
   assert.match(corpo, /class="absolute inset-x-1 bottom-px truncate cursor-help text-\[9px\] font-bold leading-\[9px\] text-red-600 dark:text-red-400"\s*:title="tituloDivergencia\(divergenciaDe\(prod\.id, acc\.id\)!\)"/)
+  // M-335 (03/12/2026): "(!) 1190" sem a palavra "anúncio"; só com algum fora.
+  assert.match(corpo, /v-if="divergenciaDe\(prod\.id, acc\.id\)\?\.fora\.length"/)
+  assert.match(corpo, /data-divergencia="1"\s*>\s*\(!\) \{\{ Math\.round\(divergenciaDe\(prod\.id, acc\.id\)!\.fora\[0\]\.preco!\) \}\}<template v-if="divergenciaDe\(prod\.id, acc\.id\)!\.fora\.length > 1"> \+\{\{ divergenciaDe\(prod\.id, acc\.id\)!\.fora\.length - 1 \}\}<\/template>/)
+  assert.doesNotMatch(corpo, /\(!\) anúncio/)
+  // O verde "(1) 1175": no mesmo lugar e com a mesma letra, em text-green-700, só sem o vermelho.
+  const verde = abre(corpo, 'data-projetado-ok="1"', 'div')
+  assert.match(verde, /v-else-if="divergenciaDe\(prod\.id, acc\.id\)\?\.verde"/)
+  assert.match(verde, /class="absolute inset-x-1 bottom-px truncate cursor-help text-\[9px\] font-bold leading-\[9px\] text-green-700"/)
+  assert.match(verde, /:title="tituloVerde\(divergenciaDe\(prod\.id, acc\.id\)!\)"/)
+  assert.match(corpo, /data-projetado-ok="1"\s*>\s*\(\{\{ divergenciaDe\(prod\.id, acc\.id\)!\.verde!\.precos \}\}\) \{\{ divergenciaDe\(prod\.id, acc\.id\)!\.verde!\.valor \}\}<template v-if="divergenciaDe\(prod\.id, acc\.id\)!\.verde!\.outros > 0"> \+\{\{ divergenciaDe\(prod\.id, acc\.id\)!\.verde!\.outros \}\}<\/template>/)
+  assert.ok(corpo.indexOf('data-divergencia="1"') < corpo.indexOf('data-projetado-ok="1"'), 'o verde é o v-else-if do vermelho')
 }
 console.log('pricing-celula-visual: número e cartão ok')
 

@@ -27,6 +27,14 @@ export type AnuncioConferido = {
   // (ou servidor sem os campos): ausentes — o cartão fica como antes.
   sem_estoque?: boolean | null
   estoque_produto?: number | null
+  // M-335 (03/12/2026): envio por variação (só valem com `envio_por_variacao`
+  // true na célula). `preco_esperado`: o preço projetado da variação (inteiro);
+  // `sem_projecao`: por que a variação não é enviada; `variacao_nome`: o nome
+  // da variação no marketplace; `kit`: só para o administrador. Ausentes: como antes.
+  preco_esperado?: number | string | null
+  sem_projecao?: string | null
+  variacao_nome?: string | null
+  kit?: string | number | null
 }
 export type CelulaConferida = {
   pricing_account_id: string
@@ -39,6 +47,9 @@ export type CelulaConferida = {
   // O job que gravou a célula (null em linha antiga, sem job, ou conferida
   // sozinha pelo clique no cartão — M-15).
   job_id: string | null
+  // M-335: a célula é enviada por variação (cada uma com o seu preço). Só com
+  // true os campos novos dos anúncios valem; ausente ou outro valor: como antes.
+  envio_por_variacao?: boolean | null
 }
 // Margem da conferência (M-2, 17/11/2026): no servidor e igual para todos
 // (decisão do Eduardo). Uma Geral por departamento (padrão 5%) e um % próprio
@@ -63,6 +74,29 @@ export type Divergencia = {
   anuncios: number
   // A margem usada na linha (a do produto ou a Geral), para o balão.
   margem: number
+  // M-335 (só na célula com envio_por_variacao true; ausentes = como antes):
+  // `referencias`: com quem cada item de `fora` foi comparado (mesma ordem);
+  // `verde`: nenhum fora e alguma variação projetada à venda com preço lido —
+  // aí `fora` vem vazio (sem "(!)" e sem cartão).
+  referencias?: ReferenciaAnuncio[]
+  verde?: VerdeProjetado
+}
+// M-335: com quem o anúncio é comparado. 'projetado' = o preco_esperado dele;
+// 'celula' = o preço da célula (como antes). `sem_projecao`: o porquê de a
+// variação não ser enviada (o texto do servidor ou "Sem preço projetado").
+export type ReferenciaAnuncio = {
+  tipo: 'celula' | 'projetado'
+  projetado: number | null
+  sem_projecao: string | null
+}
+// M-335: o "(1) 1175" verde. `precos` = quantos preco_esperado diferentes;
+// `valor` = o preço no anúncio da primeira, arredondado; `outros` = quantos
+// outros preços (o " +1"); `linhas` = o balão, uma por variação.
+export type VerdeProjetado = {
+  precos: number
+  valor: number
+  outros: number
+  linhas: string[]
 }
 // O que o cartão lê da célula do /grid (a página tem o tipo completo).
 export type CatalogoAnuncioCartao = {
@@ -200,10 +234,106 @@ export function situacaoForaDeVenda(a: AnuncioConferido): string {
   return `Anúncio ${a.anuncio}${variacao}: ${detalhe}`
 }
 
+// ---------- Envio por variação (M-335, 03/12/2026)
+// Na célula com envio_por_variacao true, a variação com preço projetado
+// (preco_esperado inteiro > 0) é comparada com ele; as outras (ausente, null,
+// 0, texto), com o preço da célula, como antes. Célula sem preço ou que não é
+// calculada (source diferente de 'computed'; has_override e cell_status não
+// contam): a projetada vira "Sem preço projetado". A tela não calcula preço.
+export const SEM_PRECO_PROJETADO = 'Sem preço projetado'
+
+export function envioPorVariacao(conf: Pick<CelulaConferida, 'envio_por_variacao'> | null | undefined): boolean {
+  return conf?.envio_por_variacao === true
+}
+
+export function precoProjetado(a: AnuncioConferido): number | null {
+  const p = a.preco_esperado
+  return typeof p === 'number' && Number.isInteger(p) && p > 0 ? p : null
+}
+
+export function referenciaDoAnuncio(
+  a: AnuncioConferido,
+  celula: Pick<CelulaCartao, 'price' | 'source'> | null | undefined,
+): ReferenciaAnuncio {
+  const projetado = precoProjetado(a)
+  if (projetado != null) {
+    if (celula && celula.price != null && celula.source === 'computed') return { tipo: 'projetado', projetado, sem_projecao: null }
+    return { tipo: 'celula', projetado: null, sem_projecao: SEM_PRECO_PROJETADO }
+  }
+  const sem = typeof a.sem_projecao === 'string' ? a.sem_projecao.trim() : ''
+  return { tipo: 'celula', projetado: null, sem_projecao: sem || null }
+}
+
+// O nome da variação: o do marketplace; vazio, "variação X" ou "anúncio Y".
+export function nomeDaVariacao(a: AnuncioConferido): string {
+  const nome = typeof a.variacao_nome === 'string' ? a.variacao_nome.trim() : ''
+  if (nome) return nome
+  return a.variacao ? `variação ${a.variacao}` : `anúncio ${a.anuncio}`
+}
+
+// O "(1) 1175" verde, das projetadas à venda com preço lido (todas na margem).
+function verdeDasProjetadas(lista: { a: AnuncioConferido; projetado: number }[]): VerdeProjetado {
+  const precosLidos = new Set(lista.map((x) => Math.round(x.a.preco!)))
+  return {
+    precos: new Set(lista.map((x) => x.projetado)).size,
+    valor: Math.round(lista[0].a.preco!),
+    outros: precosLidos.size - 1,
+    linhas: lista.map((x) => `${nomeDaVariacao(x.a)}: anúncio ${Math.round(x.a.preco!)} × projetado ${x.projetado}`),
+  }
+}
+
+// A pergunta do envio (M-335): uma linha por item de `anuncios` da célula —
+// primeiro os do preço da célula (o número dela), depois os projetados
+// (" — projetado" e o preco_esperado) e por fim os que não são enviados
+// ("—"); cada grupo em A–Z. `kit` só para o administrador. null = a célula
+// não é enviada por variação, ou não tem projetada nem sem_projecao (a
+// pergunta de antes).
+export type LinhaPerguntaVariacao = { nome: string; dica: string; preco: string }
+export type PerguntaVariacoes = { linhas: LinhaPerguntaVariacao[]; variacoes: number; anuncios: number }
+
+function textoKit(kit: string | number | null | undefined): string {
+  if (kit == null) return ''
+  const t = String(kit).trim()
+  if (!t) return ''
+  return /^kit\b/i.test(t) ? ` (${t})` : ` (kit ${t})`
+}
+
+export function variacoesDaPergunta(
+  conf: CelulaConferida | null | undefined,
+  celula: Pick<CelulaCartao, 'price' | 'source'> | null | undefined,
+  precoCelula: string,
+  admin: boolean,
+): PerguntaVariacoes | null {
+  if (!conf || !envioPorVariacao(conf) || !conf.anuncios?.length) return null
+  const refs = conf.anuncios.map((a) => referenciaDoAnuncio(a, celula))
+  if (!refs.some((r) => r.tipo === 'projetado' || r.sem_projecao)) return null
+  const linhas = conf.anuncios.map((a, i) => {
+    const r = refs[i]
+    const grupo = r.tipo === 'projetado' ? 1 : r.sem_projecao ? 2 : 0
+    const base = nomeDaVariacao(a)
+    const nome = `${base}${admin ? textoKit(a.kit) : ''}${grupo === 1 ? ' — projetado' : ''}`
+    const extra = r.sem_projecao || a.motivo || ''
+    return {
+      grupo,
+      base,
+      nome,
+      dica: `${nome} · anúncio ${a.anuncio}${extra ? ` · ${extra}` : ''}`,
+      preco: grupo === 0 ? precoCelula : grupo === 1 ? String(r.projetado) : '—',
+    }
+  })
+  linhas.sort((x, y) => x.grupo - y.grupo || x.base.localeCompare(y.base, 'pt-BR', { sensitivity: 'base' }))
+  return {
+    linhas: linhas.map(({ nome, dica, preco }) => ({ nome, dica, preco })),
+    variacoes: conf.anuncios.length,
+    anuncios: new Set(conf.anuncios.map((a) => a.anuncio)).size,
+  }
+}
+
 // Compara com o preço ATUAL da célula (o da Tabela agora), não com o da hora
 // da conferência, e com a margem da linha. Calculado uma vez para a grade
 // inteira (a célula só consulta o mapa). Chave: `produto::conta`. Só os
-// anúncios à venda (M-31).
+// anúncios à venda (M-31). M-335: na célula enviada por variação, cada
+// anúncio com a sua régua (referenciaDoAnuncio) e o verde.
 export function divergenciasDaConferencia(
   celulas: readonly CelulaConferida[],
   mg: MargemConferencia | null | undefined,
@@ -219,6 +349,20 @@ export function divergenciasDaConferencia(
     if (!c) continue
     const tabela = Number(c.price)
     const aVenda = conf.anuncios.filter(anuncioAVenda)
+    if (envioPorVariacao(conf)) {
+      const d = divergenciaPorVariacao(aVenda, c, tabela, margemLinha)
+      if (d) {
+        m.set(`${conf.pricing_product_id}::${conf.pricing_account_id}`, {
+          tabela,
+          ...d,
+          conferidoEm: conf.conferido_em,
+          naoLidos: aVenda.filter((a) => a.preco == null).length,
+          anuncios: aVenda.length,
+          margem: margemLinha,
+        })
+      }
+      continue
+    }
     const fora = anunciosForaDaMargem(aVenda, tabela, margemLinha)
     if (fora.length) {
       m.set(`${conf.pricing_product_id}::${conf.pricing_account_id}`, {
@@ -232,6 +376,33 @@ export function divergenciasDaConferencia(
     }
   }
   return m
+}
+
+// M-335: a célula enviada por variação. Os à venda fora da margem (cada um
+// com a sua régua) → o "(!)" e o cartão; nenhum fora e alguma projetada à
+// venda com preço lido → o verde (`fora` vazio). Senão, nada.
+function divergenciaPorVariacao(
+  aVenda: AnuncioConferido[],
+  celula: Pick<CelulaCartao, 'price' | 'source'>,
+  tabela: number,
+  margemPct: number,
+): Pick<Divergencia, 'fora' | 'referencias' | 'verde'> | null {
+  const fora: AnuncioConferido[] = []
+  const referencias: ReferenciaAnuncio[] = []
+  const projetadas: { a: AnuncioConferido; projetado: number }[] = []
+  for (const a of aVenda) {
+    const r = referenciaDoAnuncio(a, celula)
+    const regua = r.tipo === 'projetado' ? r.projetado! : tabela
+    if (anunciosForaDaMargem([a], regua, margemPct).length) {
+      fora.push(a)
+      referencias.push(r)
+    } else if (r.tipo === 'projetado' && a.preco != null) {
+      projetadas.push({ a, projetado: r.projetado! })
+    }
+  }
+  if (fora.length) return { fora, referencias }
+  if (projetadas.length) return { fora: [], verde: verdeDasProjetadas(projetadas) }
+  return null
 }
 
 // "Sem anúncio": o servidor grava um texto (situacao 'sem_anuncio' da
@@ -410,15 +581,21 @@ export function motivosDoCartao(e: EntradaCartao): string[] {
   // d) O último envio deu erro (o texto do erro não fica guardado).
   if (e.celula?.cell_status === 'error') somar(CARTAO_ERRO_ENVIO)
 
-  // e) Fora da margem da linha.
+  // e) Fora da margem da linha. M-335: a variação projetada é comparada com o
+  // preço projetado ("× projetado 1092"); com sem_projecao, o porquê no fim. O
+  // verde (`fora` vazio) não acende.
   const d = e.divergencia
   if (d && d.fora.length) {
     const a = d.fora[0]
-    const dif = ((a.preco! - d.tabela) / d.tabela) * 100
+    const r = d.referencias?.[0]
+    const regua = r?.tipo === 'projetado' ? r.projetado! : d.tabela
+    const dif = ((a.preco! - regua) / regua) * 100
     const mais = d.fora.length > 1 ? ` (e mais ${d.fora.length - 1})` : ''
+    const nomeRegua = r?.tipo === 'projetado' ? `projetado ${regua}` : `Tabela ${Math.round(d.tabela)}`
+    const porque = r?.sem_projecao ? ` (${r.sem_projecao})` : ''
     somar(
-      `Preço do anúncio fora da margem de ${fmtPct(d.margem)}%: anúncio ${Math.round(a.preco!)} × Tabela ${Math.round(d.tabela)}`
-      + ` (${dif > 0 ? '+' : ''}${dif.toFixed(1).replace('.', ',')}%)${mais}`,
+      `Preço do anúncio fora da margem de ${fmtPct(d.margem)}%: anúncio ${Math.round(a.preco!)} × ${nomeRegua}`
+      + ` (${dif > 0 ? '+' : ''}${dif.toFixed(1).replace('.', ',')}%)${mais}${porque}`,
     )
   }
   return motivos

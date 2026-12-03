@@ -277,9 +277,10 @@ async function principal() {
     // M-197 (30/11/2026): saiu o Aviãozinho; o Número diz que clicar envia.
     // M-289 (02/12/2026): Produto modelo, Categoria de venda e Condição de venda (ADM) logo depois da Condição.
     // M-291 (02/12/2026): saiu o "Olho" (o botão "Comparar com preço real" saiu da tela); o resto igual.
-    assert.deepEqual(termos('Como ler uma célula'), ['Número', '"—"', 'Cartão vermelho', '"(!) anúncio 3863 +2"', 'Condição',
+    // M-335 (03/12/2026): "(!) anúncio 3863 +2" virou "(!) 3863 +2"; logo abaixo, o "(1) 1175" verde.
+    assert.deepEqual(termos('Como ler uma célula'), ['Número', '"—"', 'Cartão vermelho', '"(!) 3863 +2"', '"(1) 1175"', 'Condição',
       'Produto modelo', 'Categoria de venda', 'Condição de venda (ADM)', 'Cor de fundo'])
-    assert.equal(secao('Como ler uma célula').itens.length, 9)
+    assert.equal(secao('Como ler uma célula').itens.length, 10)
     assert.equal(secao('Como ler uma célula').itens.find((i) => i.termo === 'Número').texto,
       'é o preço da Tabela; clique nele para enviar ao anúncio (pede confirmação).')
     // M-291: os outros itens da seção com o texto de antes; nenhuma frase da Ajuda cita o olho ou o preço real.
@@ -287,8 +288,11 @@ async function principal() {
       'não dá para calcular: falta o custo do produto ou a comissão/margem da conta.')
     assert.equal(secao('Como ler uma célula').itens.find((i) => i.termo === 'Cartão vermelho').texto,
       'passe o mouse para ver o motivo; clique para conferir só aquela célula. Motivos: conta sem integração, sem anúncio vinculado, anúncio pausado/encerrado, último envio com erro ou preço do anúncio fora da margem.')
-    assert.equal(secao('Como ler uma célula').itens.find((i) => i.termo === '"(!) anúncio 3863 +2"').texto,
+    assert.equal(secao('Como ler uma célula').itens.find((i) => i.termo === '"(!) 3863 +2"').texto,
       'o preço desse anúncio e de mais 2 anúncios está fora da margem.')
+    assert.equal(secao('Como ler uma célula').itens.find((i) => i.termo === '"(1) 1175"').texto,
+      'em verde: variação com outros acessórios no preço projetado (1 = quantos preços; 1175 = o do anúncio).')
+    assert.ok(!JSON.stringify(AJUDA).includes('(!) anúncio'), 'a palavra "anúncio" saiu do (!)')
     assert.doesNotMatch(JSON.stringify(AJUDA), /\bolho\b|preço real|real no ar/i)
     assert.deepEqual(secao('Observação').itens, ['Enviar preço exige a permissão de editar a Tabela de Preços.'])
     assert.equal(secao('Como ler uma célula').itens.find((i) => i.termo === 'Condição').texto,

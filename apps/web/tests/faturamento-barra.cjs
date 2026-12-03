@@ -190,6 +190,26 @@ assert.deepEqual(Object.fromEntries(contagem), { A1: 2, A3: 1, A3c: 1, A2: 3 })
   assert.equal(a3c({ estoque_produto: null, outro_ativo: false }), 1, 'null e false: soma')
   assert.equal(a3c({}), 1, 'sem os campos: como antes')
 }
+// M-335 (03/12/2026): envio por variação em A1/P2 (Tabela 100). A variação a
+// 120 com o projetado 118 fica na margem: verde, sem Pendência (A1 fica só com
+// o erro de envio de P1). Projetado 110 (120 passa 5%): soma, como antes. Sem
+// envio_por_variacao: o 120 contra a Tabela 100 soma, como antes.
+{
+  const comVariacao = (extraCelula, extraAnuncio) => ({
+    ...CONFERENCIAS.celular,
+    celulas: CONFERENCIAS.celular.celulas.map((c) => ({ ...c, ...extraCelula,
+      anuncios: c.anuncios.map((an) => ({ ...an, variacao_nome: 'Preto', ...extraAnuncio })) })),
+  })
+  const gradeCalculada = { ...GRADES.celular, cells: GRADES.celular.cells.map((c) => ({ ...c, source: 'computed' })) }
+  const a1 = (extraCelula, extraAnuncio) => L.cartoesPorConta(gradeCalculada, comVariacao(extraCelula, extraAnuncio), 'celular').get('A1')
+  assert.equal(a1({ envio_por_variacao: true }, { preco_esperado: 118 }), 1, 'verde: não soma')
+  assert.equal(a1({ envio_por_variacao: true }, { preco_esperado: 110 }), 2, 'fora do projetado: soma')
+  assert.equal(a1({ envio_por_variacao: true }, { preco_esperado: '118' }), 2, 'texto: contra a Tabela, soma')
+  assert.equal(a1({}, { preco_esperado: 118 }), 2, 'sem envio_por_variacao: como antes')
+  assert.equal(a1({ envio_por_variacao: false }, { preco_esperado: 118 }), 2, 'envio_por_variacao false: como antes')
+  // Preço manual (source não calculado): "Sem preço projetado", contra a Tabela — soma.
+  assert.equal(L.cartoesPorConta(GRADES.celular, comVariacao({ envio_por_variacao: true }, { preco_esperado: 118 }), 'celular').get('A1'), 2)
+}
 
 async function pagina({ role = 'admin', permissoes = {}, resposta = RESPOSTA } = {}) {
   let instance
