@@ -4,7 +4,8 @@
 // inseriu a entrada e todos os pedidos da saída. Aprovado na Prévia 72.
 //
 // De onde vem: SÓ do DaVinci, com o cookie da pessoa (contrato da M-253, itens 1–3):
-//   GET /api/estoque/movimentacao?de=AAAA-MM-DD&ate=AAAA-MM-DD            → uma linha por SKU
+//   GET /api/estoque/movimentacao?de=AAAA-MM-DD&ate=AAAA-MM-DD            → uma linha por SKU (a tela
+//       junta pelo `numero` que vem em cada uma: M-383, uma linha por produto)
 //   GET /api/estoque/movimentacao/entradas?sku=&de=&ate=                   → quadro "Entradas"
 //   GET /api/estoque/movimentacao/saidas?sku=&de=&ate=                     → quadro "Saídas"
 //   POST /api/estoque/check?section=estoque&reference_id=SKU&reference_date=DIA&conferido=true|false
@@ -32,8 +33,8 @@ const dataDiaExiste=dia=>DATA_DIA.test(String(dia||''))&&diasAntes(dia,0)===dia;
 const dataDiaBr=dia=>DATA_DIA.test(String(dia||''))?dia.split('-').reverse().join('/'):'';
 
 // ─── Estado da aba (só na memória: zera ao recarregar, menos as colunas do Layout) ────────────────
-const MOV_ERRO='Não foi possível ler a movimentação.',MOV_TRACO='—',MOV_PAGINA=100,MOV_DESC_MIN=220,MOV_SEM='__sem';
-const MOV_DICA_DIAS='Escolha um dia para conferir';
+const MOV_ERRO='Não foi possível ler a movimentação.',MOV_TRACO='—',MOV_PAGINA=100,MOV_DESC_MIN=240,MOV_SEM='__sem';
+const MOV_DICA_DIAS='Escolha um dia para conferir',MOV_DICA_TAG='Clique na tag para conferir',MOV_DICA_ABRIR='Clique na tag para ver os lançamentos';
 // M-258: perdeu a tag, a permissão ou foi suspenso (o servidor responde 401/403): a lista some.
 const MOV_SEM_ACESSO='Você não tem acesso à Movimentação.',MOV_SEM_EDITAR='Sem permissão para conferir';
 const movSo=()=>typeof erpNivel!=='undefined'&&erpNivel==='movimentacao';
@@ -49,18 +50,28 @@ const movFiltroNomes={estoque:'Estoque',tag:'Tags',categoria:'Categoria',situaca
 let movOff={estoque:new Set(),tag:new Set(),categoria:new Set(),situacao:new Set()};
 // O quadro da direita: {tipo:'entradas'|'saidas', sku, de, ate, linhas (null = lendo), erro}.
 let movQuadro=null,movQuadroSeq=0;
-// Os SKUs com o Conferido indo ao servidor (a caixinha fica travada).
-const movConferindo=new Set();
+// Os SKUs com o Conferido indo ao servidor (a caixinha fica travada): sku → {dia, marcar}.
+const movConferindo=new Map();
+// M-385: as marcas feitas depois que a leitura da lista saiu (a resposta dela pode vir sem elas).
+let movMarcas=new Map();
+// M-383 (03/12/2026): as tags de envio da resposta (A–Z) e as linhas da página que está na tela.
+let movTags=[],movPagina=[];
+// M-384 (03/12/2026): a tag clicada de cada linha (número → '.sp'); sem ela, a linha mostra o total.
+const movTagClicada=new Map();
 const movNaTela=()=>typeof page!=='undefined'&&page==='products'&&!editingProduct&&productsView==='movimentacao';
 
 // ─── Colunas e Layout (a escolha fica neste navegador, chave própria) ─────────────────────────────
 // [chave, nome no Layout, cabeçalho, largura em px]. A Descrição fica sempre, à esquerda, com o resto
-// (nunca menos de 220px; a tabela rola para o lado dentro da moldura).
+// (nunca menos de 240px; a tabela rola para o lado dentro da moldura). M-383: o Estoque são as tags de envio
+// (50px cada) e o Total, o 64px dele.
 const movColunas=[
- ['produto_modelo','Produto modelo','Produto modelo',140],['cor','Cor','Cor',110],['code','Código (SKU)','Código',150],
- ['entrada','Entrada','Entrada',90],['saida','Saída','Saída',90],['saldo','Saldo','Saldo',90],['reserva','Reserva','Reserva',90],
- ['conferido','Conferido','Conferido',100],
+ ['produto_modelo','Produto modelo','Produto modelo',118],['cor','Cor','Cor',88],['condicao','Condição','Condição',88],['code','Código (SKU)','Código',104],
+ ['estoque','Estoque','Estoque',64],['entrada','Entrada','Entrada',68],['saida','Saída','Saída',68],['saldo','Saldo','Saldo',68],['reserva','Reserva','Reserva',68],
+ ['conferido','Conferido','Conferido',80],
 ].map(([key,label,head,width])=>({key,label,head,width}));
+const MOV_TAG_COL=50,movTagsNa=c=>c.key==='estoque'?movTags.length:0,movLargura=c=>c.width+movTagsNa(c)*MOV_TAG_COL;
+// As colunas de menos de 90px têm 2px de recuo lateral.
+const movFina=c=>c.width<90?' mov-fina':'';
 const MOV_COLUNAS_KEY='erp.produtos2.movimentacao.colunas';
 let movColunaEscolha=null;
 function movColunaVista(key){
@@ -83,13 +94,44 @@ function movListaDe(d,...nomes){
  return null;
 }
 function movLinha(r){
- return {sku:movTexto(r?.sku),nome:movTexto(r?.nome),descricao:movTexto(r?.descricao)||movTexto(r?.nome),produto_modelo:movTexto(r?.produto_modelo),
+ const sku=movTexto(r?.sku);
+ return {sku,numero:movTexto(r?.numero)||sku,tag_envio:movTexto(r?.tag_envio),condicao:movTexto(r?.condicao),
+  nome:movTexto(r?.nome),descricao:movTexto(r?.descricao)||movTexto(r?.nome),produto_modelo:movTexto(r?.produto_modelo),
   cor:movTexto(r?.cor),categoria:movTexto(r?.categoria),situacao:movTexto(r?.situacao),tag:movTexto(r?.tag),
   entrada:Math.abs(movNum(r?.entrada)),saida:Math.abs(movNum(r?.saida)),saldo:movNum(r?.saldo),reserva:movNum(r?.reserva),conferido:r?.conferido===true};
 }
 // Por Código, com o número na ordem (b001.8 antes de b001.12).
 const movOrdem=(a,b)=>a.sku.localeCompare(b.sku,'pt-BR',{numeric:true})||(a.sku<b.sku?-1:a.sku>b.sku?1:0);
 const movLinhaDo=sku=>(movRows||[]).find(r=>r.sku===sku)||null;
+// M-383: uma linha por produto — os códigos do mesmo `numero` (o servidor diz qual é; a tela não refaz a
+// conta), no lugar do 1º deles. Sem as tags de envio, cada código na sua linha.
+const movTagsDe=d=>Array.isArray(d?.tags_envio)?[...new Set(d.tags_envio.map(movTexto))].filter(Boolean).sort():[];
+const movNumeroDe=r=>movTags.length?r.numero:r.sku;
+function movProduto(chave,codigos){
+ const primeiro=k=>codigos.find(r=>r[k])?.[k]||'',{nome,descricao}=codigos[0],n=codigos.filter(r=>r.conferido).length;
+ const condicao=[...new Set(codigos.flatMap(r=>r.condicao.split(',').map(movTexto)))].filter(Boolean).sort((a,b)=>a.localeCompare(b,'pt-BR')).join(', ');
+ const l={chave,codigos,nome,descricao,produto_modelo:primeiro('produto_modelo'),cor:primeiro('cor'),condicao,conferido:n===codigos.length,parcial:n>0&&n<codigos.length};
+ for(const k of MOV_NUMEROS)l[k]=codigos.reduce((soma,r)=>soma+r[k],0);
+ return l;
+}
+// O Código da linha: o número, com as letras como o código as escreve.
+const movNumeroTexto=l=>{const sku=l.codigos[0].sku;return sku.toLowerCase().startsWith(l.chave.toLowerCase())?sku.slice(0,l.chave.length):l.chave;};
+// M-384: o código da tag clicada na linha (null = nenhuma). movCodigo: o código que a linha está mostrando,
+// o da tag clicada ou o único dela; null = o total de vários códigos, que não abre o quadro nem confere.
+function movClicado(l){const tag=movTagClicada.get(l.chave);return tag&&l.codigos.find(r=>r.tag_envio===tag)||null;}
+const movCodigo=l=>movClicado(l)||(l.codigos.length===1?l.codigos[0]:null);
+// Troca a tag da linha ('' = o total); o quadro aberto nela fecha.
+function movTagTrocar(chave,tag){
+ if((movTagClicada.get(chave)||'')===tag)return;
+ if(tag)movTagClicada.set(chave,tag);else movTagClicada.delete(chave);
+ const r=movQuadro&&movLinhaDo(movQuadro.sku);if(r&&movNumeroDe(r)===chave)movQuadroFechar();
+}
+// A coluna saiu do Layout, ou a lista nova não tem mais aquele código: a linha volta ao total. O que um
+// filtro esconde não conta (a tag clicada volta com ele).
+function movTagConfere(){
+ const vista=movColunaVista('estoque');
+ for(const [chave,tag] of movTagClicada)if(!vista||movRows&&!movRows.some(r=>r.tag_envio===tag&&movNumeroDe(r)===chave))movTagTrocar(chave,'');
+}
 
 // Filtros como os da lista Produtos, com as opções que as linhas têm. Estoque pelo Saldo.
 function movOpcoes(key){
@@ -100,9 +142,16 @@ function movOpcoes(key){
  return [...[...vistos].sort((a,b)=>a.localeCompare(b,'pt-BR')).map(v=>[v,v]),...(vazio?[[MOV_SEM,nenhum]]:[])];
 }
 const movFatia=(r,key)=>key==='estoque'?(r.saldo<0?'N':r.saldo>0?'P':'Z'):r[key]||MOV_SEM;
+// M-385 (03/12/2026): Tags, Categoria e Situação olham cada código, e a linha leva só os que passam. A busca
+// (em qualquer código da linha, ou o número dela) e o Estoque (o Saldo da linha) valem para a linha inteira.
 function movFiltradas(){
- const q=movQuery.trim().toLowerCase(),ligados=Object.keys(movOff).filter(k=>movOff[k].size);
- return (movRows||[]).filter(r=>(!q||`${r.sku} ${r.nome} ${r.descricao}`.toLowerCase().includes(q))&&ligados.every(k=>!movOff[k].has(movFatia(r,k))));
+ const q=movQuery.trim().toLowerCase(),ligados=['tag','categoria','situacao'].filter(k=>movOff[k].size),porNumero=new Map();
+ for(const r of movRows||[]){
+  if(ligados.some(k=>movOff[k].has(movFatia(r,k))))continue;
+  const chave=movNumeroDe(r),codigos=porNumero.get(chave);if(codigos)codigos.push(r);else porNumero.set(chave,[r]);
+ }
+ const acha=l=>!q||l.chave.toLowerCase().includes(q)||l.codigos.some(r=>`${r.sku} ${r.nome} ${r.descricao}`.toLowerCase().includes(q));
+ return [...porNumero].map(([chave,codigos])=>movProduto(chave,codigos)).filter(l=>acha(l)&&!movOff.estoque.has(movFatia(l,'estoque')));
 }
 
 // ─── Leitura ─────────────────────────────────────────────────────────────────────────────────────
@@ -126,17 +175,19 @@ function movEnsure(){
  movLerLista(movDe,movAte);
 }
 async function movLerLista(de,ate){
- movChave=`${de}|${ate}`;const seq=++movSeq;movCarregando=true;movErro='';
- let linhas=null,semAcesso=false;
+ movChave=`${de}|${ate}`;const seq=++movSeq,marcas=movMarcas=new Map(movConferindo);movCarregando=true;movErro='';
+ let linhas=null,tags=[],semAcesso=false;
  try{
   const r=await movLer(`/api/estoque/movimentacao?${new URLSearchParams({de,ate})}`),d=await r.json().catch(()=>null);
-  linhas=r.ok?movListaDe(d,'produtos'):null;semAcesso=movSemAcessoStatus(r.status);
+  linhas=r.ok?movListaDe(d,'produtos'):null;tags=movTagsDe(d);semAcesso=movSemAcessoStatus(r.status);
  }catch(_){linhas=null;}
  if(seq!==movSeq)return;
  movCarregando=false;
  if(semAcesso){movSemAcesso();movRender();return;}
  if(linhas){
-  movRows=linhas.map(movLinha).filter(r=>r.sku).sort(movOrdem);movLido={de,ate};movErro='';
+  movRows=linhas.map(movLinha).filter(r=>r.sku).sort(movOrdem);movTags=tags;movLido={de,ate};movErro='';
+  // M-385: a marca em andamento (ou feita enquanto a lista vinha) não some com a resposta.
+  for(const r of movRows){const m=marcas.get(r.sku);if(m&&m.dia===de&&de===ate)r.conferido=m.marcar;}
   const n=movFiltradas().length;if(movOffset>=n)movOffset=n?Math.floor((n-1)/MOV_PAGINA)*MOV_PAGINA:0;
  }else{movRows=null;movLido=null;movErro=MOV_ERRO;movQuadroFechar();}
  movRender();
@@ -178,11 +229,11 @@ async function movQuadroLer(){
 }
 const movCampo=tipo=>tipo==='entradas'?'entrada':'saida';
 // O número sumiu da tela (linha fora da página, filtrada, zerada ou fora da lista nova, ou a coluna dele
-// escondida no Layout): o quadro fecha.
+// escondida no Layout; M-384: ou a linha não mostra mais aquele código): o quadro fecha.
 function movQuadroConfere(pagina){
  const q=movQuadro;if(!q)return;
  const campo=movCampo(q.tipo);
- if(!movColunaVista(campo)||!pagina.some(r=>r.sku===q.sku&&r[campo]>0))movQuadroFechar();
+ if(!movColunaVista(campo)||!pagina.some(l=>{const r=movCodigo(l);return r?.sku===q.sku&&r[campo]>0;}))movQuadroFechar();
 }
 const movPeriodoTexto=(de,ate)=>de===ate?dataDiaBr(de):`${dataDiaBr(de)} a ${dataDiaBr(ate)}`;
 function movHora(v){const t=Date.parse(v||'');return Number.isFinite(t)?when(v).replace(',',''):MOV_TRACO;}
@@ -214,11 +265,12 @@ function movQuadroHtml(){
 // ─── Conferido (a mesma marca do Controle de Estoque) ────────────────────────────────────────────
 // Só num dia: a caixinha grava o dia da lista; trava enquanto envia; recusada ou sem resposta, volta
 // como estava e avisa. Com vários dias, só leitura (vale a marca mais nova do período).
+// M-385: a marca é por código e paga estoque de terceiro — só grava no código que a linha está mostrando.
 async function movConferir(sku,marcar){
  const r=movLinhaDo(sku),lido=movLido;
  if(movSo()&&!erpPessoa?.editar){movRender();return;}
- if(!r||!lido||lido.de!==lido.ate||movConferindo.has(sku)){movRender();return;}
- const antes=r.conferido;r.conferido=marcar;movConferindo.add(sku);movRender();
+ if(!r||!lido||lido.de!==lido.ate||movConferindo.has(sku)||!movPagina.some(l=>movCodigo(l)===r)){movRender();return;}
+ const antes=r.conferido,marca={dia:lido.de,marcar},marcaAntes=movMarcas.get(sku);r.conferido=marcar;movConferindo.set(sku,marca);movMarcas.set(sku,marca);movRender();
  let erro='';
  try{
   const p=new URLSearchParams({section:'estoque',reference_id:sku,reference_date:lido.de,conferido:String(marcar)});
@@ -229,41 +281,72 @@ async function movConferir(sku,marcar){
    if(movSo()&&(resp.status===401||resp.status===403&&MOV_SEM_ACESSO_CODIGOS.includes(d?.detail?.code))){movConferindo.delete(sku);movSemAcesso();movRender();return;}}
  }catch(_){erro='Sem resposta do DaVinci. Tente de novo.';}
  movConferindo.delete(sku);
- const atual=movLinhaDo(sku);
- if(erro){if(atual&&movLido===lido)atual.conferido=antes;message(erro,true);}
- else if(atual&&movLido&&movLido.de===lido.de&&movLido.ate===lido.ate)atual.conferido=marcar;
+ const atual=movLinhaDo(sku),mesmoDia=movLido&&movLido.de===lido.de&&movLido.ate===lido.ate;
+ // M-385: a recusada sai das marcas, e a de antes dela, que foi aceita, continua valendo.
+ if(erro){if(marcaAntes)movMarcas.set(sku,marcaAntes);else movMarcas.delete(sku);if(atual&&mesmoDia)atual.conferido=antes;message(erro,true);}
+ else if(atual&&mesmoDia)atual.conferido=marcar;
  movRender();
 }
 
 // ─── Desenho ─────────────────────────────────────────────────────────────────────────────────────
 const movSel=v=>String(v).replace(/["\\]/g,'\\$&');
-function movAbrirCelula(r,campo){
- const tipo=campo==='entrada'?'entradas':'saidas',n=r[campo],aberto=!!movQuadro&&movQuadro.tipo===tipo&&movQuadro.sku===r.sku;
- if(!n)return `<td class="p2-num">${MOV_TRACO}</td>`;
- return `<td class="p2-num mov-abrir-cell${aberto?' is-open':''}"><button type="button" class="p2-stock mov-abrir" data-mov-abrir="${esc(`${tipo}|${r.sku}`)}" aria-expanded="${aberto}">${qty(n)}</button></td>`;
+function movAbrirCelula(l,campo,cls){
+ const r=movCodigo(l),tipo=campo==='entrada'?'entradas':'saidas',n=(r||l)[campo];
+ if(!n)return `<td class="${cls}">${MOV_TRACO}</td>`;
+ // M-384: o total de vários códigos não abre o quadro (que é de um código só).
+ if(!r)return `<td class="${cls}" title="${MOV_DICA_ABRIR}">${qty(n)}</td>`;
+ const aberto=!!movQuadro&&movQuadro.tipo===tipo&&movQuadro.sku===r.sku;
+ return `<td class="${cls} mov-abrir-cell${aberto?' is-open':''}"><button type="button" class="p2-stock mov-abrir" data-mov-abrir="${esc(`${tipo}|${r.sku}`)}" aria-expanded="${aberto}">${qty(n)}</button></td>`;
 }
-function movConferidoCelula(r){
+function movConferidoCelula(l,cls){
  // M-258: sem Controle de Estoque "editar", a caixinha mostra a marca e fica travada.
- const semEditar=movSo()&&!erpPessoa?.editar;
- const umDia=!!movLido&&movLido.de===movLido.ate,dica=semEditar?` title="${MOV_SEM_EDITAR}"`:umDia?'':` title="${MOV_DICA_DIAS}"`,trava=semEditar||!umDia||movConferindo.has(r.sku);
- return `<td class="p2-num mov-conferido"${dica}><input type="checkbox" data-mov-conferir="${esc(r.sku)}" aria-label="Conferido: ${esc(r.sku)}" ${r.conferido?'checked':''} ${trava?'disabled':''}${dica}></td>`;
+ const r=movCodigo(l),semEditar=movSo()&&!erpPessoa?.editar,umDia=!!movLido&&movLido.de===movLido.ate;
+ const texto=semEditar?MOV_SEM_EDITAR:!umDia?MOV_DICA_DIAS:r?'':MOV_DICA_TAG,dica=texto?` title="${texto}"`:'';
+ // M-385: a do total de vários códigos não leva código nenhum (data-mov-travada): mostra (tique, traço ou
+ // vazia) e nunca grava. Sem disabled, para ficar na cor do tema; o clique nela não faz nada.
+ const alvo=r?`data-mov-conferir="${esc(r.sku)}"`:`data-mov-travada="${esc(l.chave)}"${l.parcial?' data-mov-parcial':''}`;
+ const trava=semEditar||!umDia||r&&movConferindo.has(r.sku)?'disabled':r?'':'aria-disabled="true"';
+ return `<td class="${cls} mov-conferido"${dica}><input type="checkbox" ${alvo} aria-label="Conferido: ${esc(r?r.sku:movNumeroTexto(l))}" ${(r||l).conferido?'checked':''} ${trava}${dica}></td>`;
 }
-function movCelula(c,r){
+// M-383: o Disponível (Saldo − Reserva) do código de cada tag ("—" sem código) e a soma de todos os códigos
+// da linha, também os fora das tags. M-384: o clique na tag mostra só ela na linha; no Total, volta.
+const movDisponivel=r=>r.saldo-r.reserva;
+function movEstoqueCelulas(l){
+ const clicado=movClicado(l);
+ const tag=t=>{
+  const r=l.codigos.find(r=>r.tag_envio===t);if(!r)return `<td class="p2-num mov-fina">${MOV_TRACO}</td>`;
+  const dica=` title="${esc(r.sku)}"`;
+  return `<td class="p2-num mov-fina${r===clicado?' is-clicada':''}"${dica}><button type="button" class="p2-stock" data-mov-tag="${esc(`${t}|${l.chave}`)}" aria-pressed="${r===clicado}"${dica}>${qty(movDisponivel(r))}</button></td>`;
+ };
+ return `${movTags.map(tag).join('')}<td class="p2-num mov-fina mov-total"><button type="button" class="p2-stock" data-mov-total="${esc(l.chave)}">${qty(movDisponivel(l))}</button></td>`;
+}
+function movCelula(c,l){
+ const clicado=movClicado(l),r=clicado||l,cls=`p2-num${movFina(c)}`;
  switch(c.key){
-  case 'produto_modelo':case 'cor':return movCelulaTexto(r[c.key],'p2-num');
-  case 'code':return `<td class="p2-num">${esc(r.sku)}</td>`;
-  case 'entrada':case 'saida':return movAbrirCelula(r,c.key);
+  case 'produto_modelo':case 'cor':case 'condicao':return movCelulaTexto(l[c.key],cls);
+  case 'code':return movCelulaTexto(clicado?clicado.sku:movNumeroTexto(l),cls);
+  case 'estoque':return movEstoqueCelulas(l);
+  case 'entrada':case 'saida':return movAbrirCelula(l,c.key,cls);
   // Vazio e zero "—", menos o Saldo.
-  case 'saldo':return `<td class="p2-num">${qty(r.saldo)}</td>`;
-  case 'reserva':return `<td class="p2-num">${r.reserva?qty(r.reserva):MOV_TRACO}</td>`;
-  case 'conferido':return movConferidoCelula(r);
+  case 'saldo':return `<td class="${cls}">${qty(r.saldo)}</td>`;
+  case 'reserva':return `<td class="${cls}">${r.reserva?qty(r.reserva):MOV_TRACO}</td>`;
+  case 'conferido':return movConferidoCelula(l,cls);
  }
  return '<td></td>';
 }
+const movLinhaHtml=(l,cols)=>`<tr data-mov-row="${esc(l.chave)}"${movQuadro&&movCodigo(l)?.sku===movQuadro.sku?' class="is-open"':''}><td class="mov-desc"${l.nome&&l.nome!==l.descricao?` title="${esc(l.nome)}"`:''}>${esc(l.descricao||MOV_TRACO)}</td>${cols.map(c=>movCelula(c,l)).join('')}</tr>`;
+// M-383: com o Estoque à vista, dois andares de 24px ("Estoque" em cima das tags e do Total); os outros
+// títulos ocupam os dois.
+function movCabeca(cols){
+ const dois=cols.some(c=>c.key==='estoque'),alto=dois?' rowspan="2"':'';
+ const th=c=>`<th class="p2-num${movFina(c)}"${c.key==='estoque'?` colspan="${movTagsNa(c)+1}"`:alto} data-column="${c.key}">${esc(c.head)}</th>`;
+ const saldo=t=>`<th class="p2-num mov-fina" data-mov-saldo="${esc(t)}">${esc(t)}</th>`;
+ return `<thead><tr><th class="mov-desc"${alto}>Descrição</th>${cols.map(th).join('')}</tr>${dois?`<tr>${[...movTags,'Total'].map(saldo).join('')}</tr>`:''}</thead>`;
+}
 function movTabela(linhas,cols){
  const vazio=movCarregando&&!movRows?'Carregando…':'Nenhum produto corresponde à pesquisa.';
- const corpo=linhas.map(r=>`<tr data-mov-row="${esc(r.sku)}"${movQuadro?.sku===r.sku?' class="is-open"':''}><td class="mov-desc"${r.nome&&r.nome!==r.descricao?` title="${esc(r.nome)}"`:''}>${esc(r.descricao||MOV_TRACO)}</td>${cols.map(c=>movCelula(c,r)).join('')}</tr>`).join('')||empty(1+cols.length,vazio);
- return `<div class="p2-frame p2-list-frame mov-frame" data-mov-frame><table class="p2-grid p2-list mov-grid"><colgroup><col class="mov-col-desc">${cols.map(c=>`<col class="mov-col-${c.key}">`).join('')}</colgroup><thead><tr><th class="mov-desc">Descrição</th>${cols.map(c=>`<th class="p2-num" data-column="${c.key}">${esc(c.head)}</th>`).join('')}</tr></thead><tbody>${corpo}</tbody></table></div>`;
+ const corpo=linhas.map(l=>movLinhaHtml(l,cols)).join('')||empty(cols.reduce((n,c)=>n+1+movTagsNa(c),1),vazio);
+ return `<div class="p2-frame p2-list-frame mov-frame" data-mov-frame><table class="p2-grid p2-list mov-grid"><colgroup><col class="mov-col-desc">${cols.map(c=>`${'<col class="mov-col-tag">'.repeat(movTagsNa(c))}<col class="mov-col-${c.key}">`).join('')}</colgroup>${movCabeca(cols)}<tbody>${corpo}</tbody></table></div>`;
 }
 function movPaginas(n){
  return `<div class="reference-pager p2-pager mov-pager"><span>${Math.min(movOffset+1,n)}–${Math.min(movOffset+MOV_PAGINA,n)} de ${n}</span><div><button type="button" class="action" data-mov-pagina="-1" ${movOffset===0?'disabled':''}>Anterior</button><button type="button" class="action" data-mov-pagina="1" ${movOffset+MOV_PAGINA>=n?'disabled':''}>Próxima</button></div></div>`;
@@ -283,7 +366,7 @@ function movDataMenu(){
  const menu=aberto?`<div class="catalog-bar-menu lst-menu mov-menu-data" data-mov-menu-box="data" role="group" aria-label="Data"><div class="catalog-bar-menu-head"><button type="button" data-mov-data-limpar>Limpar</button></div><div class="catalog-bar-options pv-data-atalhos">${periodoCaixinhas('data-mov-atalho',movAtalho)}</div><div class="pv-data">${linha('de','De',movDe)}${linha('ate','Até',movAte)}</div></div>`:'';
  return `<div class="catalog-bar-filter" data-mov-menu-wrap><button type="button" class="catalog-bar-button is-filtered" data-mov-menu="data" aria-haspopup="true" aria-expanded="${aberto}">Data${catalogBarIcons.down}</button>${menu}</div>`;
 }
-// Layout: "Marcar todas · Limpar" e as 8 colunas do centro, sem "Filtrar".
+// Layout: "Marcar todas · Limpar" e as 10 colunas do centro, sem "Filtrar".
 function movLayoutMenu(){
  const aberto=movMenu==='layout';
  const linha=c=>`<div class="p2-layout-row" data-mov-coluna-row="${c.key}"><label><input type="checkbox" data-mov-coluna="${c.key}" ${movColunaVista(c.key)?'checked':''}>${esc(c.label)}</label></div>`;
@@ -300,10 +383,10 @@ function movBarra(filtradas){
 function movimentacaoPage(){
  movFoco=movFocoAgora();
  if(!movNaTelaAntes){movChave=null;movMenu='';movQuadroFechar();}
- movEnsure();
+ movEnsure();movTagConfere();
  const cols=movColunasVisiveis(),filtradas=movFiltradas();
  if(movOffset>=filtradas.length)movOffset=filtradas.length?Math.floor((filtradas.length-1)/MOV_PAGINA)*MOV_PAGINA:0;
- const pagina=filtradas.slice(movOffset,movOffset+MOV_PAGINA);
+ const pagina=movPagina=filtradas.slice(movOffset,movOffset+MOV_PAGINA);
  movQuadroConfere(pagina);
  let lista;
  if(movInvalida)lista='<p class="lst-erro" role="alert" data-mov-confira>Confira De e Até.</p>';
@@ -336,7 +419,7 @@ function movSoRender(){
 
 // Foco: guardado antes de cada desenho (a tela inteira é refeita) e devolvido depois — também no
 // redesenho de cada minuto. Quem digita na busca não perde o texto nem o cursor.
-const MOV_FOCO=['data-mov-q','data-mov-menu','data-mov-opcao','data-mov-todas','data-mov-nenhuma','data-mov-coluna','data-mov-colunas-todas','data-mov-colunas-limpar','data-mov-atalho','data-mov-data','data-mov-data-limpar','data-mov-excel','data-mov-atualizar','data-mov-pagina','data-mov-abrir','data-mov-conferir','data-mov-retry','data-mov-quadro-retry'];
+const MOV_FOCO=['data-mov-q','data-mov-menu','data-mov-opcao','data-mov-todas','data-mov-nenhuma','data-mov-coluna','data-mov-colunas-todas','data-mov-colunas-limpar','data-mov-atalho','data-mov-data','data-mov-data-limpar','data-mov-excel','data-mov-atualizar','data-mov-pagina','data-mov-abrir','data-mov-tag','data-mov-total','data-mov-conferir','data-mov-travada','data-mov-retry','data-mov-quadro-retry'];
 function movFocoAgora(){
  const el=document.activeElement;if(!el||el===document.body||!el.getAttribute)return null;
  const attr=MOV_FOCO.find(a=>el.hasAttribute(a));if(!attr)return null;
@@ -350,7 +433,9 @@ function movAfterRender(){
  const naTela=movNaTela();movNaTelaAntes=naTela;
  if(!naTela){movFoco=null;return;}
  const table=document.querySelector('table.mov-grid');
- if(table)table.style.minWidth=`${MOV_DESC_MIN+movColunasVisiveis().reduce((n,c)=>n+c.width,0)}px`;
+ if(table)table.style.minWidth=`${MOV_DESC_MIN+movColunasVisiveis().reduce((n,c)=>n+movLargura(c),0)}px`;
+ // M-385: o traço do Conferido só existe como propriedade, não no HTML.
+ for(const i of document.querySelectorAll('[data-mov-parcial]'))i.indeterminate=true;
  const frame=document.querySelector('[data-mov-frame]');if(frame&&movFrameLeft)frame.scrollLeft=movFrameLeft;
  const box=document.querySelector('[data-mov-menu-box]');
  if(box){box.style.transform='';const r=box.getBoundingClientRect(),w=document.documentElement.clientWidth;if(r.width&&w){let dx=0;if(r.right>w-8)dx=w-8-r.right;if(r.left+dx<8)dx=8-r.left;if(dx)box.style.transform=`translateX(${Math.round(dx)}px)`;}}
@@ -362,9 +447,10 @@ function movAfterRender(){
 document.addEventListener('scroll',e=>{const t=e.target;if(t&&t.nodeType===1&&t.matches('[data-mov-frame]'))movFrameLeft=t.scrollLeft;},true);
 
 // ─── Excel: a lista filtrada, nas colunas à vista (a Descrição sempre) ──────────────────────────
+// M-383: por código, com as colunas de antes, até o pedido do Excel (Condição e Estoque entram nele).
 function movExcel(){
  if(!movRows||!movLido)return;
- const linhas=movFiltradas(),cols=movColunasVisiveis();
+ const linhas=movFiltradas().flatMap(l=>l.codigos).sort(movOrdem),cols=movColunasVisiveis().filter(c=>c.key!=='condicao'&&c.key!=='estoque');
  if(!linhas.length){message('Nenhum produto corresponde à pesquisa.',true);return;}
  const valor=(c,r)=>c.key==='code'?r.sku:c.key==='conferido'?(r.conferido?'Sim':'Não'):['entrada','saida','saldo','reserva'].includes(c.key)?r[c.key]:r[c.key]||'';
  const nome=`movimentacao-${movLido.de}${movLido.ate!==movLido.de?`-a-${movLido.ate}`:''}.xlsx`;
@@ -400,6 +486,13 @@ document.addEventListener('click',e=>{
  if(t.closest('[data-mov-atualizar]')){movAtualizar();return;}
  if(t.closest('[data-mov-retry]')){movChave=null;movRender();return;}
  if(t.closest('[data-mov-quadro-retry]')){if(movQuadro){movQuadro.erro='';movQuadro.linhas=null;movQuadroLer();movRender();}return;}
+ // M-385: a caixinha do total de vários códigos não muda (nem com a barra de espaço).
+ if(t.closest('[data-mov-travada]')){e.preventDefault();return;}
+ // M-384: o número da tag mostra só ela na linha; de novo nela, ou no Total, volta ao total.
+ const tag=t.closest('[data-mov-tag]');
+ if(tag){const v=tag.dataset.movTag,i=v.indexOf('|'),chave=v.slice(i+1),qual=v.slice(0,i);movTagTrocar(chave,movTagClicada.get(chave)===qual?'':qual);movRender();return;}
+ const total=t.closest('[data-mov-total]');
+ if(total){movTagTrocar(total.dataset.movTotal,'');movRender();return;}
  const abrir=t.closest('[data-mov-abrir]');
  if(abrir){const v=abrir.dataset.movAbrir,i=v.indexOf('|');movQuadroAbrir(v.slice(0,i),v.slice(i+1));return;}
 });
@@ -448,8 +541,9 @@ setInterval(()=>{
 // para quem já lê o /api/erp-local) avisa os SKUs que mudaram. Com algum deles na lista, a aba relê a lista
 // do período (GET /api/estoque/movimentacao) e, se o quadro aberto é de um deles, o quadro — no máximo uma
 // vez a cada 15 s — e troca no lugar só Entrada, Saída, Saldo e Reserva das linhas (e as linhas do quadro),
-// sem redesenhar: foco, rolagem, menu, filtros e página ficam. Erro: fica o que estava, sem aviso. Quem só
-// tiver esta aba (M-258) não tem o state nem a rota leve: nada disto roda, como hoje.
+// sem redesenhar: foco, rolagem, menu, filtros e página ficam. M-384: na linha do produto, os números que ela
+// está mostrando (o total ou a tag clicada), os das tags e o Total; a tag clicada fica. Erro: fica o que
+// estava, sem aviso. Quem só tiver esta aba (M-258) não tem o state nem a rota leve: nada disto roda, como hoje.
 const MOV_RELER_MS=15000,MOV_NUMEROS=['entrada','saida','saldo','reserva'];
 let movRelidoEm=-Infinity,movRelerTimer=0,movRelerSkus=new Set(),movRelerSeq=0;
 function movSaldoMudou(skus){
@@ -470,25 +564,26 @@ async function movReler(){
  // Outro período, Atualizar ou outra releitura depois desta: a resposta não vale.
  if(seq!==movRelerSeq||movLido!==lido||movChave!==chave||!movNaTela())return;
  if(linhas){
-  const novas=new Map(linhas.map(movLinha).filter(r=>r.sku).map(r=>[r.sku,r]));
+  const novas=new Map(linhas.map(movLinha).filter(r=>r.sku).map(r=>[r.sku,r])),mudou=new Set();
   for(const r of movRows||[]){
    const n=novas.get(r.sku);if(!n||MOV_NUMEROS.every(k=>r[k]===n[k]))continue;
    for(const k of MOV_NUMEROS)r[k]=n[k];
-   movPintarLinha(r);
+   mudou.add(r);
   }
+  for(const l of movPagina)if(l.codigos.some(r=>mudou.has(r)))movPintarLinha(movProduto(l.chave,l.codigos));
  }
  const q=movQuadro;if(q&&skus.has(q.sku.toLowerCase()))movQuadroReler(q);
 }
-// As células Entrada, Saída, Saldo e Reserva da linha à vista, refeitas no lugar (só as que mudaram).
-function movPintarLinha(r){
- const tr=document.querySelector(`table.mov-grid tr[data-mov-row="${movSel(r.sku)}"]`);if(!tr)return;
- const heads=[...document.querySelectorAll('table.mov-grid thead th')];
- for(const c of movColunasVisiveis()){
-  if(!MOV_NUMEROS.includes(c.key))continue;
-  const td=tr.children[heads.findIndex(th=>th.dataset.column===c.key)];if(!td)continue;
-  const t=document.createElement('table');t.innerHTML=`<tbody><tr>${movCelula(c,r)}</tr></tbody>`;
-  const novo=t.querySelector('td');if(novo&&novo.outerHTML!==td.outerHTML)td.replaceWith(novo);
- }
+// As células da linha à vista refeitas no lugar: só as que mudaram, nunca a do Conferido (a marca em andamento
+// fica); o número que tinha o foco o recebe de volta.
+function movPintarLinha(l){
+ const tr=document.querySelector(`table.mov-grid tr[data-mov-row="${movSel(l.chave)}"]`);if(!tr)return;
+ const t=document.createElement('table');t.innerHTML=`<tbody>${movLinhaHtml(l,movColunasVisiveis())}</tbody>`;
+ const novas=[...t.querySelectorAll('td')];
+ [...tr.children].forEach((td,i)=>{
+  const novo=novas[i];if(!novo||td.matches('.mov-conferido')||novo.outerHTML===td.outerHTML)return;
+  const foco=td.contains(document.activeElement);td.replaceWith(novo);if(foco)novo.querySelector('button')?.focus({preventScroll:true});
+ });
 }
 async function movQuadroReler(q){
  // Ainda lendo (acabou de abrir): a leitura dele já traz o novo.

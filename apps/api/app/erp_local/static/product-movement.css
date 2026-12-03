@@ -7,23 +7,33 @@
    data-tema do DaVinci; sem ele, os azuis de sempre). Um arquivo à parte para não mexer no
    bling-layout.css que outros pedidos do mesmo dia (painel de estoque, Layout da Produtos) mudam. */
 
-/* Colunas do centro (as do movColunas): Produto modelo 140, Cor 110, Código 150, Entrada, Saída, Saldo
-   e Reserva 90, Conferido 100. A Descrição, à esquerda, fica com o resto (a tabela nunca tem menos que
-   220px + as colunas à vista: movAfterRender; abaixo disso a moldura rola para o lado). */
-.mov-grid .mov-col-produto_modelo{width:140px}
-.mov-grid .mov-col-cor{width:110px}
-.mov-grid .mov-col-code{width:150px}
-.mov-grid .mov-col-entrada,.mov-grid .mov-col-saida,.mov-grid .mov-col-saldo,.mov-grid .mov-col-reserva{width:90px}
-.mov-grid .mov-col-conferido{width:100px}
+/* Colunas do centro (as do movColunas; M-383, 03/12/2026). A Descrição, à esquerda, fica com o resto (a
+   tabela nunca tem menos que 240px + as colunas à vista: movAfterRender; abaixo disso a moldura rola para o
+   lado). O Estoque são as tags de envio (.mov-col-tag, 50px cada) e o Total (.mov-col-estoque). */
+.mov-grid .mov-col-produto_modelo{width:118px}
+.mov-grid .mov-col-cor,.mov-grid .mov-col-condicao{width:88px}
+.mov-grid .mov-col-code{width:104px}
+.mov-grid .mov-col-tag{width:50px}
+.mov-grid .mov-col-estoque{width:64px}
+.mov-grid .mov-col-entrada,.mov-grid .mov-col-saida,.mov-grid .mov-col-saldo,.mov-grid .mov-col-reserva{width:68px}
+.mov-grid .mov-col-conferido{width:80px}
+/* 2px de recuo lateral nas colunas de menos de 90px; o cabeçalho mede 48px também sem o Estoque à vista (um
+   andar só), como na lista Produtos; só o Total em 700. */
+.mov-grid>thead>tr>th.mov-fina,.mov-grid>tbody>tr>td.mov-fina{padding-left:2px;padding-right:2px}
+.mov-grid>thead>tr:only-child{height:48px}
+.mov-grid .mov-total .p2-stock{font-weight:700}
+/* M-385: a caixinha travada do total de vários códigos (aria-disabled) fica na cor do tema. */
 .mov-grid .mov-conferido input{vertical-align:middle;cursor:pointer}
-.mov-grid .mov-conferido input:disabled{cursor:not-allowed}
+.mov-grid .mov-conferido input:disabled,.mov-grid .mov-conferido input[aria-disabled=true]{cursor:not-allowed}
 
 /* Só na tela: a linha do quadro aberto com o fundo claro do tema (rgb(239,246,255) no Azul), SEM a
    barra da linha aberta do Pedidos 2; o número aberto (Entrada ou Saída) com o contorno do estoque
-   aberto da lista Produtos. No papel, a lista sai sem destaque. */
+   aberto da lista Produtos; M-384: a tag clicada, com o contorno na cor de link do tema. No papel, a lista
+   sai sem destaque. */
 @media screen{
 .mov-grid>tbody>tr.is-open>td{background:var(--tema-50)}
 .mov-grid>tbody>tr>td.is-open{outline:2px solid var(--tema);outline-offset:-2px}
+.mov-grid>tbody>tr>td.is-clicada{outline:2px solid var(--tema-texto);outline-offset:-2px}
 }
 
 /* O quadro da direita (no lugar do estoque da lista Produtos: p2-split / p2-side, 400px), só leitura,

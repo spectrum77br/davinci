@@ -1310,10 +1310,15 @@ def test_m256_larguras_iguais_no_css_e_no_js():
     css = MOV_CSS.read_text(encoding="utf-8")
     js = (STATIC / "product-movement.js").read_text(encoding="utf-8")
     colunas = dict(re.findall(r"\['(\w+)','[^']*','[^']*',(\d+)\]", js.split("const movColunas=[", 1)[1].split("].map(", 1)[0]))
-    assert colunas == {"produto_modelo": "140", "cor": "110", "code": "150", "entrada": "90", "saida": "90", "saldo": "90", "reserva": "90", "conferido": "100"}
+    # M-383 (03/12/2026): entram Condição e Estoque (as tags de envio, 50px cada, e o Total, 64px).
+    assert colunas == {
+        "produto_modelo": "118", "cor": "88", "condicao": "88", "code": "104", "estoque": "64",
+        "entrada": "68", "saida": "68", "saldo": "68", "reserva": "68", "conferido": "80",
+    }
     for chave, largura in colunas.items():
         assert re.search(rf"\.mov-grid \.mov-col-{chave}[,{{][^}}]*width:{largura}px", css), chave
-    assert "MOV_DESC_MIN=220" in js, "a Descrição nunca com menos de 220px"
+    assert "MOV_TAG_COL=50" in js and _regra(css, ".mov-grid .mov-col-tag") == "width:50px"
+    assert "MOV_DESC_MIN=240" in js, "a Descrição nunca com menos de 240px"
     assert "const MOV_COLUNAS_KEY='erp.produtos2.movimentacao.colunas'" in js
 
 
@@ -1331,6 +1336,24 @@ def test_m256_linha_e_numero_abertos_com_as_cores_do_tema_so_na_tela():
     regras = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
     for azul in ("rgb(37,99,235)", "rgb(29,78,216)", "#285be7", "rgb(239,246,255)", "rgb(219,234,254)", "rgb(96,165,250)"):
         assert azul not in regras, azul
+
+
+# M-383 a M-385 (03/12/2026): a linha por produto. O comportamento está em movimentacao.cjs.
+def test_m383_cabecalho_recuo_total_tag_clicada_e_caixinha_travada():
+    css = MOV_CSS.read_text(encoding="utf-8")
+    # 48px de cabeçalho (dois andares de 24px, os do .p2-grid, ou um só), como na lista Produtos.
+    assert _regra(_css(), ".p2-grid>thead>tr,.p2-grid>tbody>tr.p2-row-head") == "height:24px"
+    assert _regra(css, ".mov-grid>thead>tr:only-child") == "height:48px"
+    # 2px de recuo lateral só nas colunas de menos de 90px; o Total em negrito.
+    assert _regra(css, ".mov-grid>thead>tr>th.mov-fina,.mov-grid>tbody>tr>td.mov-fina") == "padding-left:2px;padding-right:2px"
+    assert "const movFina=c=>c.width<90?' mov-fina':'';" in (STATIC / "product-movement.js").read_text(encoding="utf-8")
+    assert _regra(css, ".mov-grid .mov-total .p2-stock") == "font-weight:700"
+    # A tag clicada: contorno de 2px na cor de link do tema, só na tela.
+    tela = css.split("@media screen{", 1)[1].split("\n}", 1)[0]
+    assert ".mov-grid>tbody>tr>td.is-clicada{outline:2px solid var(--tema-texto);outline-offset:-2px}" in tela
+    # O tique e o traço do Conferido na cor do tema: a regra de toda caixinha, que a aba não troca.
+    assert "accent-color:var(--tema-caixa)" in re.search(r"\}input\[type=checkbox\]\{([^}]*)\}", _css()).group(1)
+    assert "accent-color" not in css and "opacity" not in css.split("@media screen{", 1)[0]
 
 
 def test_m256_caixinhas_da_data_como_as_dos_menus_da_barra():
