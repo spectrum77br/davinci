@@ -38,6 +38,7 @@ const MOV_DICA_DIAS='Escolha um dia para conferir';
 const MOV_SEM_ACESSO='Você não tem acesso à Movimentação.',MOV_SEM_EDITAR='Sem permissão para conferir';
 const movSo=()=>typeof erpNivel!=='undefined'&&erpNivel==='movimentacao';
 const movSemAcessoStatus=s=>s===401||s===403;
+const MOV_SEM_ACESSO_CODIGOS=['not_active','no_stock_tag','tag_not_allowed'];
 // A Data abre em "Hoje"; o atalho marcado refaz De e Até a cada leitura (o dia vira).
 let movAtalho='hoje',movDe='',movAte='',movInvalida=false;
 // A lista: as linhas lidas (null = ainda não), o período delas (movLido), a chave pedida, o erro.
@@ -222,7 +223,10 @@ async function movConferir(sku,marcar){
  try{
   const p=new URLSearchParams({section:'estoque',reference_id:sku,reference_date:lido.de,conferido:String(marcar)});
   const resp=await fetch(`/api/estoque/check?${p}`,{method:'POST',credentials:'same-origin',headers:{Accept:'application/json'}});
-  if(!resp.ok){const d=await resp.json().catch(()=>null);erro=resp.status===403?'Sem permissão para conferir.':davinciErrorText(d,resp.status,false);}
+  if(!resp.ok){const d=await resp.json().catch(()=>null);erro=resp.status===403?'Sem permissão para conferir.':davinciErrorText(d,resp.status,false);
+   // M-258 item 9: no nível só Movimentação, o ✓ também mostra que o acesso acabou (401; 403 de suspenso, sem tag ou
+   // tag que não cobre mais o SKU). O 403 "forbidden" (sem "editar") continua só o aviso.
+   if(movSo()&&(resp.status===401||resp.status===403&&MOV_SEM_ACESSO_CODIGOS.includes(d?.detail?.code))){movConferindo.delete(sku);movSemAcesso();movRender();return;}}
  }catch(_){erro='Sem resposta do DaVinci. Tente de novo.';}
  movConferindo.delete(sku);
  const atual=movLinhaDo(sku);
