@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import uuid
 from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
@@ -46,9 +47,12 @@ DIA = "2026-12-01"
 VER = {"controle_estoque": {"view": True, "edit": True, "delete": False}}
 CAMPOS = {
     "sku",
+    "numero",
+    "tag_envio",
     "nome",
     "produto_modelo",
     "cor",
+    "condicao",
     "categoria",
     "situacao",
     "tag",
@@ -244,6 +248,8 @@ async def test_lista_campos_somas_saldo_e_conferido(db, client, auth_as, erp, ce
     assert r.status_code == 200, r.text
     corpo = r.json()
     assert corpo["periodo"] == {"de": DIA, "ate": DIA}
+    # M-379: as tags de Cadastros › Tag de envio, A–Z (administrador: todas).
+    assert corpo["tags_envio"] == [".cd", ".ci", ".pi", ".ra", ".sa", ".sp"]
     linhas = {x["sku"]: x for x in corpo["data"]}
     # Simples ativos do Controle de Estoque, menos o serviço do ERP; mesmo sem movimento.
     assert [x["sku"] for x in corpo["data"]] == [
@@ -258,9 +264,12 @@ async def test_lista_campos_somas_saldo_e_conferido(db, client, auth_as, erp, ce
     assert a001.pop("conferido_em") == "2026-12-01T10:00:00-03:00"
     assert a001 == {
         "sku": "a001.ci",
+        "numero": "a001",
+        "tag_envio": ".ci",
         "nome": "Fone Bluetooth A001 - Preto",
         "produto_modelo": None,
         "cor": "Preto",
+        "condicao": None,
         "categoria": "Fones",
         "situacao": "Ativo",
         "tag": ".ci",
@@ -287,6 +296,9 @@ async def test_lista_campos_somas_saldo_e_conferido(db, client, auth_as, erp, ce
     assert (b009["saldo"], b009["reserva"], b009["tag"], b009["cor"]) == (1, -1, ".pi", None)
     z = linhas["z2825"]
     assert (z["tag"], z["produto_modelo"], z["cor"]) == ("salvado", "A17", "Preto")
+    # M-379: a Condição do cadastro; celular sem tag no código: só no Total.
+    assert (z["condicao"], z["numero"], z["tag_envio"]) == ("Salvado", "z2825", None)
+    assert (b009["numero"], b009["tag_envio"], b009["condicao"]) == ("b009", ".pi", None)
     # Sem a Condição: só a cor sai do título.
     assert z["descricao"] == "Uranyx A17 Pro Max 8.256 AVULSO SALVADO"
     # Vários dias: a saída do dia 2 entra; a marca de 30/11 de outra pessoa não é a mais nova.
@@ -340,6 +352,210 @@ async def test_periodo_invalido(client, auth_as, erp, cena, de, ate):
         assert r.json()["detail"] == {"code": "periodo", "message": "Período inválido."}
 
 
+# --------------------------------------------------------------- M-379: número, tag e Condição
+
+CASOS_NUMERO = json.loads(
+    (Path(__file__).resolve().parents[1] / "erp_local_tests" / "numero_casos.json").read_text(
+        encoding="utf-8"
+    )
+)
+
+
+def _como_tags_de_envio(tags):
+    """A lista como services/sku_tag_envio.tags_de_envio devolve (sem espaços, minúsculas, sem
+    as vazias, a mais longa primeiro)."""
+    limpas = {str(t).strip().lower() for t in tags}
+    return sorted((t for t in limpas if t), key=lambda t: (-len(t), t))
+
+
+def test_numero_da_lista_com_os_casos_da_tela():
+    for grupo in CASOS_NUMERO:
+        tags = _como_tags_de_envio(grupo["tags"])
+        for sku, esperado in grupo["casos"]:
+            assert svc.numero_do_codigo(sku, tags) == esperado, (sku, grupo["tags"])
+
+
+TAGS_M379 = _como_tags_de_envio([".cd", ".ci", ".dv", ".pi", ".ra", ".sp"])
+
+
+@pytest.mark.parametrize(
+    "sku,categoria,esperado",
+    [
+        ("a001.cd", "Fones", (".cd", True)),
+        ("a001.sp", None, (".sp", True)),
+        ("A001.SP", "", (".sp", True)),
+        ("a006", "Malas de Viagem", (".cd", False)),
+        ("a006", "  mala grande", (".cd", False)),
+        ("e001", "Eletroportáteis", (".cd", False)),
+        ("c001", "Celulares", (None, False)),
+        ("c001", None, (None, False)),
+        ("z2827.us", "Celulares", (None, False)),
+        ("z2827.us", "Malas de Viagem", (None, False)),
+        ("m004.sp", "Malas de Viagem", (".sp", True)),
+        ("dg054.ci+a003.ci", "", (".ci", True)),
+        ("dg054.ci+a003.sp", "", (None, False)),
+        ("dg054.ci+a003", "Malas de Viagem", (None, False)),
+    ],
+)
+def test_tag_do_codigo_igual_a_aba_produtos(sku, categoria, esperado):
+    assert svc.tag_do_codigo(sku, categoria, TAGS_M379) == esperado
+
+
+def test_tag_padrao_so_com_o_cd_no_cadastro():
+    sem_cd = [t for t in TAGS_M379 if t != ".cd"]
+    assert svc.tag_do_codigo("a006", "Malas de Viagem", sem_cd) == (None, False)
+
+
+def test_dois_codigos_na_mesma_tag():
+    # Fica o que traz a tag escrita, mesmo depois na lista; empate: o 1º; o outro, só no Total.
+    assert svc.tags_no_numero([("m1", ".cd", False), ("m1", ".cd", True)]) == [None, ".cd"]
+    assert svc.tags_no_numero([("m1", ".cd", True), ("m1", ".cd", False)]) == [".cd", None]
+    assert svc.tags_no_numero([("m1", ".cd", False), ("m1", ".cd", False)]) == [".cd", None]
+    assert svc.tags_no_numero([("a1", ".sp", True), ("a1", ".sp", True)]) == [".sp", None]
+    # Outro número ou outra tag: cada um no seu lugar; None fica None.
+    assert svc.tags_no_numero(
+        [("a1", ".sp", True), ("a1", ".ci", True), ("a2", ".sp", True), ("a1", None, False)]
+    ) == [".sp", ".ci", ".sp", None]
+
+
+async def _cena_m379(db, erp, cena):
+    """Códigos com cada tag, maiúsculas, mala, eletro e celular, e duas Condições no m001."""
+    from sqlalchemy import select
+
+    no_erp = (
+        ("m001", "c2"),
+        ("m002", "c2"),
+        ("m003.us", "c2"),
+        ("m004.sp", "c2"),
+        ("e001", "c3"),
+        ("c001", "c4"),
+        ("c002.us", "c4"),
+    )
+    for sku, _ in no_erp:
+        erp.command("criar-" + sku, "product.create", {"sku": sku, "name": "P " + sku})
+    with erp.connection() as banco:
+        for versao, (cid, nome) in enumerate(
+            (("c2", "Malas de Viagem"), ("c3", "Eletroportáteis"), ("c4", "Celulares")), start=2
+        ):
+            banco.execute(
+                "INSERT INTO own_categories VALUES (?,NULL,?,'active',?,'{}','x')",
+                (cid, nome, versao),
+            )
+        for sku, cid in no_erp:
+            banco.execute("INSERT INTO own_product_categories VALUES (?,?,1,'x')", (sku, cid))
+        banco.commit()
+    for sku in (
+        *(s for s, _ in no_erp),
+        "a001.cd",
+        "a001.ra",
+        "a001.sp",
+        "A003.SP",
+        "m001.cd",
+    ):
+        db.add(
+            Product(
+                user_id=cena.admin.id,
+                sku=sku,
+                name="P " + sku,
+                stock=1,
+                reserved_stock=0,
+                min_stock=0,
+                situacao="A",
+                formato="S",
+            )
+        )
+    salvado = (
+        await db.execute(select(ProdutoCadastro).where(ProdutoCadastro.nome == "Salvado"))
+    ).scalar_one()
+    avulso = ProdutoCadastro(tipo_id=salvado.tipo_id, nome="Avulso")
+    db.add(avulso)
+    await db.flush()
+    db.add_all(
+        [
+            ProdutoRegra(sku_base="m001"),
+            ProdutoRegraCondicao(sku_base="m001", condicao_id=salvado.id),
+            ProdutoRegraCondicao(sku_base="m001", condicao_id=avulso.id),
+        ]
+    )
+    await db.commit()
+
+
+@pytest.mark.asyncio
+async def test_numero_tag_de_envio_e_condicao_por_codigo(db, client, auth_as, erp, cena):
+    await _cena_m379(db, erp, cena)
+    auth_as(cena.admin)
+    r = await _pegar(client, "", de=DIA, ate=DIA)
+    assert r.status_code == 200, r.text
+    corpo = r.json()
+    assert corpo["tags_envio"] == [".cd", ".ci", ".pi", ".ra", ".sa", ".sp"]
+    linhas = {x["sku"]: x for x in corpo["data"]}
+    assert all(set(x) == CAMPOS for x in corpo["data"])
+    vistos = {sku: (x["numero"], x["tag_envio"]) for sku, x in linhas.items()}
+    assert vistos == {
+        # Cada tag no código: o mesmo número, cada um na sua tag.
+        "a001.cd": ("a001", ".cd"),
+        "a001.ci": ("a001", ".ci"),
+        "a001.pi": ("a001", ".pi"),
+        "a001.ra": ("a001", ".ra"),
+        "a001.sp": ("a001", ".sp"),
+        "a002.pi": ("a002", ".pi"),
+        # Maiúsculas: o número em minúsculas.
+        "A003.SP": ("a003", ".sp"),
+        "b009.pi": ("b009", ".pi"),
+        # Mala sem tag e com o .cd escrito no mesmo número: fica o escrito; o outro, só no Total.
+        "m001": ("m001", None),
+        "m001.cd": ("m001", ".cd"),
+        # Mala e eletro sem tag: .cd; celular sem tag: só no Total.
+        "m002": ("m002", ".cd"),
+        "e001": ("e001", ".cd"),
+        "c001": ("c001", None),
+        "z2825": ("z2825", None),
+        # Fim fora do cadastro (.us): inteiro e só no Total, em celular e em mala.
+        "c002.us": ("c002.us", None),
+        "m003.us": ("m003.us", None),
+        "m004.sp": ("m004", ".sp"),
+    }
+    # Duas Condições: A–Z com vírgula; sem Condição: null. A tag de hoje não muda.
+    assert linhas["m001"]["condicao"] == linhas["m001.cd"]["condicao"] == "Avulso, Salvado"
+    assert linhas["m001"]["tag"] == "salvado" and linhas["m001.cd"]["tag"] == ".cd"
+    assert linhas["z2825"]["condicao"] == "Salvado"
+    assert linhas["m002"]["condicao"] is None and linhas["a001.cd"]["condicao"] is None
+    assert linhas["m002"]["categoria"] == "Malas de Viagem"
+
+
+@pytest.mark.asyncio
+async def test_cadastros_nao_lidos(client, auth_as, erp, cena, monkeypatch):
+    async def falha(_session, _skus):
+        raise RuntimeError("cadastro fora")
+
+    monkeypatch.setattr(svc, "_cadastros", falha)
+    auth_as(cena.admin)
+    r = await _pegar(client, "", de=DIA, ate=DIA)
+    assert r.status_code == 200, r.text
+    corpo = r.json()
+    assert corpo["tags_envio"] == []
+    assert [(x["sku"], x["numero"], x["tag_envio"], x["condicao"]) for x in corpo["data"]] == [
+        ("a001.ci", "a001.ci", None, None),
+        ("a001.pi", "a001.pi", None, None),
+        ("a002.pi", "a002.pi", None, None),
+        ("b009.pi", "b009.pi", None, None),
+        ("z2825", "z2825", None, None),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_usuario_de_uma_tag_recebe_so_as_suas(db, client, auth_as, erp, cena, monkeypatch):
+    monkeypatch.setattr(svc, "SO_ADMINISTRADOR", False)
+    await _cena_m379(db, erp, cena)
+    pi = await _usuario(db, "operador pi", UserRole.USER, tags=["pi"])
+    auth_as(pi)
+    r = await _pegar(client, "", de=DIA, ate=DIA)
+    assert r.status_code == 200, r.text
+    corpo = r.json()
+    assert corpo["tags_envio"] == [".pi"]
+    assert {x["tag_envio"] for x in corpo["data"]} == {".pi"}
+
+
 # --------------------------------------------------------------- acesso e cerca por tag
 
 
@@ -378,6 +594,8 @@ async def test_cerca_por_tag_quando_o_acesso_abrir(db, client, auth_as, erp, cen
     r = await _pegar(client, "", de=DIA, ate=DIA)
     assert r.status_code == 200, r.text
     assert [x["sku"] for x in r.json()["data"]] == ["a001.pi", "a002.pi", "b009.pi"]
+    # M-379: quem só vê algumas tags recebe só as tag_envio das suas linhas.
+    assert r.json()["tags_envio"] == [".pi"]
     # Quem não vê as conferências de todos só vê as suas.
     assert r.json()["data"][0]["conferido"] is False
     r = await _pegar(client, "/saidas", sku="a001.pi", de=DIA, ate=DIA)

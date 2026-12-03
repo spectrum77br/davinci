@@ -7,8 +7,9 @@ no_stock_tag); código fora da sua lista, exista ou não, 403 tag_not_allowed (a
 nao_encontrado). Nada guardado entre pessoas. Regras e fontes em services/estoque_movimentacao.py.
 
   GET /api/estoque/movimentacao?de=AAAA-MM-DD&ate=AAAA-MM-DD
-      {"data": [{sku, nome, produto_modelo, cor, categoria, situacao, tag, descricao, entrada,
-      saida, saldo, reserva, conferido, conferido_por, conferido_em}], "periodo": {de, ate}}
+      {"data": [{sku, numero, tag_envio, nome, produto_modelo, cor, condicao, categoria, situacao,
+      tag, descricao, entrada, saida, saldo, reserva, conferido, conferido_por, conferido_em}],
+      "periodo": {de, ate}, "tags_envio": [...]}  (numero, tag_envio, condicao: M-379)
   GET /api/estoque/movimentacao/entradas?sku=&de=&ate=
       [{data_hora, quem, quantidade, observacao}], mais nova primeiro
   GET /api/estoque/movimentacao/saidas?sku=&de=&ate=
@@ -69,10 +70,14 @@ async def movimentacao(
 ) -> dict[str, Any]:
     inicio, fim = _entrar(user, de, ate)
     try:
-        data = await svc.lista(session, user, inicio, fim)
+        data, tags_envio = await svc.lista(session, user, inicio, fim)
     except svc.ErpForaError:
         raise _erp_fora() from None
-    return {"data": data, "periodo": {"de": inicio.isoformat(), "ate": fim.isoformat()}}
+    return {
+        "data": data,
+        "periodo": {"de": inicio.isoformat(), "ate": fim.isoformat()},
+        "tags_envio": tags_envio,
+    }
 
 
 async def _detalhe(

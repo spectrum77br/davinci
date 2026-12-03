@@ -17,6 +17,10 @@ De onde vem cada coisa:
   * Saldo (físico) e reserva: os de agora do Controle de Estoque (products.stock + reserva).
   * Conferido: a marca mais nova do período em stock_checks (aba Estoque), com a mesma regra de
     quem vê do Controle de Estoque; basta um dia.
+  * Número, tag de envio e Condição (M-379): o número é o código sem a tag de Cadastros › Tag de
+    envio (erp_local/numero.py); a tag de envio é a coluna de tag em que o código aparece na aba
+    Produtos (a regra de erp_local/static/product-number.js, aqui no servidor); a Condição é a
+    do cadastro. Sem os cadastros: número = o código, sem tag e sem Condição.
   * O detalhe de um produto: cada venda é uma linha por pedido (hora em que saiu, quem vazio);
     entrada/saída manual (E3/S7, M-252) e transferência (T12, M-245) ligadas pelo espelho
     trazem a hora, o nome e a observação delas; o resto do lançamento é "Ajuste automático".
@@ -39,6 +43,7 @@ from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
+from app.erp_local.numero import numero as numero_do_codigo
 from app.models import (
     EstoqueTransferencia,
     Product,
@@ -393,6 +398,56 @@ def _tag_mostrada(sku: str, tags: list[str], condicoes: list[str]) -> str | None
     return next((c for c in _TAG_CONDICOES if c in nomes), None)
 
 
+# ------------------------------------------------------------------ número e tag de envio (M-379)
+# Porte de numeroLer e numeroAgrupar de erp_local/static/product-number.js (a função única da aba
+# Produtos). A aba não usa aquela função porque ela depende de leituras que a Movimentação não faz
+# (cadastros e produtos do ERP); a regra é a mesma. O número é o de erp_local/numero.py (os casos
+# de erp_local_tests/numero_casos.json).
+
+TAG_PADRAO = ".cd"  # NUMERO_TAG_PADRAO: mala e eletro sem tag no código
+_FIM_FORA = re.compile(r".(\.[a-z]{2})\Z")  # fim fora do cadastro (ponto e duas letras: .us)
+_CATEGORIA_PADRAO = re.compile(r"(?:mala|eletro)", re.IGNORECASE | re.ASCII)
+
+
+def tag_do_codigo(sku: str | None, categoria: Any, tags: list[str]) -> tuple[str | None, bool]:
+    """numeroLer: (tag, escrita). A tag de Cadastros que TODAS as peças têm no fim (escrita);
+    sem tag nenhuma e sem fim fora do cadastro (como .us), mala ou eletro (a categoria começa por
+    Mala ou Eletro) vão para ".cd", se ele está no cadastro; o resto (tags diferentes entre as
+    peças, celular sem tag, fim fora do cadastro): None, só no Total."""
+    lista = [t for t in tags if t and "+" not in t]
+    pecas: list[tuple[str, str]] = []
+    for parte in str(sku or "").lower().split("+"):
+        peca = parte.strip()
+        tag = tag_do_sku(peca, lista) or ""
+        fim = None if tag else _FIM_FORA.search(peca)
+        pecas.append((tag, fim.group(1) if fim else ""))
+    escrita = pecas[0][0] if all(t == pecas[0][0] for t, _ in pecas) else ""
+    if escrita:
+        return escrita, True
+    padrao = (
+        not any(t for t, _ in pecas)
+        and not any(f for _, f in pecas)
+        and _CATEGORIA_PADRAO.match(str(categoria or "").strip()) is not None
+        and TAG_PADRAO in lista
+    )
+    return (TAG_PADRAO if padrao else None), False
+
+
+def tags_no_numero(codigos: list[tuple[str, str | None, bool]]) -> list[str | None]:
+    """numeroAgrupar: (número, tag, escrita) de cada linha, na ordem da lista → a tag em que cada
+    uma aparece. Dois códigos do mesmo número na mesma tag: fica o que traz a tag escrita; empate,
+    o 1º da lista; o outro fica None (só no Total)."""
+    dono: dict[tuple[str, str], int] = {}
+    for i, (numero, tag, escrita) in enumerate(codigos):
+        if tag is None:
+            continue
+        j = dono.get((numero, tag))
+        if j is None or (escrita and not codigos[j][2]):
+            dono[(numero, tag)] = i
+    ficam = set(dono.values())
+    return [tag if i in ficam else None for i, (_, tag, _) in enumerate(codigos)]
+
+
 async def _conferidos(
     session: AsyncSession, user: User, skus: list[str], de: date, ate: date
 ) -> dict[str, tuple[str | None, datetime]]:
@@ -426,9 +481,12 @@ async def _conferidos(
     }
 
 
-async def lista(session: AsyncSession, user: User, de: date, ate: date) -> list[dict]:
-    """Uma linha por produto (mesmo sem movimento), só os campos do pedido (vazio null, número 0),
-    em ordem de código."""
+async def lista(
+    session: AsyncSession, user: User, de: date, ate: date
+) -> tuple[list[dict], list[str]]:
+    """(linhas, tags_envio). Uma linha por produto (mesmo sem movimento), só os campos do pedido
+    (vazio null, número 0), em ordem de código. tags_envio: as de Cadastros › Tag de envio, A–Z;
+    quem só vê algumas tags recebe só as tag_envio das suas linhas; sem os cadastros, []."""
     tags = tags_do_usuario(user)
     produtos = (
         await session.execute(
@@ -461,16 +519,36 @@ async def lista(session: AsyncSession, user: User, de: date, ate: date) -> list[
 
     cadastros: dict[str, Cadastro] = {}
     tags_envio: list[str] = []
+    lidos = False
     try:
         async with session.begin_nested():
             cadastros, tags_envio = await _cadastros(session, skus)
+        lidos = True
     except Exception as e:  # noqa: BLE001 — sem o cadastro, a Descrição é o nome (em dúvida)
         logger.warning("estoque_movimentacao.cadastro_falhou", erro=type(e).__name__)
-        cadastros = {}
+        cadastros, tags_envio = {}, []
     conferidos = await _conferidos(session, user, skus, de, ate)
 
-    out: list[dict] = []
+    # M-379: número e tag de envio de cada linha (sem os cadastros: o código, sem tag). Dois
+    # códigos do mesmo número na mesma tag: olha só as linhas desta resposta (sem kits: a lista
+    # não tem código com "+").
+    leituras: list[tuple[str, str | None, bool]] = []
     for p, no_erp in escolhidos:
+        if not lidos:
+            leituras.append((p.sku, None, False))
+            continue
+        tag, escrita = tag_do_codigo(p.sku, (no_erp or {}).get("categoria"), tags_envio)
+        leituras.append((numero_do_codigo(p.sku, tags_envio), tag, escrita))
+    na_tag = tags_no_numero(leituras)
+    if not lidos:
+        tags_resposta: list[str] = []
+    elif tags is None:
+        tags_resposta = sorted({t for t in tags_envio if t and "+" not in t})
+    else:
+        tags_resposta = sorted({t for t in na_tag if t})
+
+    out: list[dict] = []
+    for (p, no_erp), (numero, _, _), tag_envio in zip(escolhidos, leituras, na_tag, strict=True):
         nome = (no_erp or {}).get("nome") or p.name or None
         c = cadastros.get(p.sku)
         # p2TituloOf com Cor e Produto modelo à vista, sem Condição; em dúvida, o nome.
@@ -480,9 +558,12 @@ async def lista(session: AsyncSession, user: User, de: date, ate: date) -> list[
         out.append(
             {
                 "sku": p.sku,
+                "numero": numero,
+                "tag_envio": tag_envio,
                 "nome": nome,
                 "produto_modelo": c.produto_modelo if c else None,
                 "cor": c.cor if c else None,
+                "condicao": ", ".join(c.condicoes) if c and c.condicoes else None,
                 "categoria": (no_erp or {}).get("categoria") or None,
                 "situacao": (no_erp or {}).get("situacao") or "Ativo",
                 "tag": _tag_mostrada(p.sku, tags_envio, c.condicoes) if c else None,
@@ -496,7 +577,7 @@ async def lista(session: AsyncSession, user: User, de: date, ate: date) -> list[
                 "conferido_em": _iso(marca[1]) if marca else None,
             }
         )
-    return out
+    return out, tags_resposta
 
 
 # ------------------------------------------------------------------ detalhe de um produto
