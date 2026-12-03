@@ -403,7 +403,8 @@ async function erpAbrir(){
   if(!ok){erpNivelAviso('Não foi possível abrir a tela.',true);openingDone();return;}
   document.body.classList.remove('erp-nivel-lendo');
   if(me?.erp===true){
-    erpNivel='completo';erpNivelAvisar('completo');erpAbrirCompleto();
+    // navigation.js (o último script) pode ainda não ter rodado: quando rodar, ele mesmo faz isto (erpNivel já é 'completo').
+    erpNivel='completo';erpNivelAvisar('completo');if(typeof erpAbrirCompleto==='function')erpAbrirCompleto();
     refresh().catch(e=>message(e.message,true)).finally(openingDone);return;
   }
   if(me?.erp_movimentacao===true){erpNivel='movimentacao';erpPessoa=erpPessoaDe(me);erpNivelAvisar('movimentacao');movSoAbrir();openingDone();return;}

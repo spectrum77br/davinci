@@ -71,7 +71,7 @@ function fake(){
    r=f.listaStatus===200?reply(200,f.envelope?{produtos:rows}:rows):reply(f.listaStatus,{detail:{code:'erp_fora',message:'Não foi possível ler a movimentação.'}});
   }else if(u.pathname==='/api/estoque/movimentacao/entradas')r=f.quadroStatus===200?reply(200,ENTRADAS[params.sku]||[]):reply(f.quadroStatus,{});
   else if(u.pathname==='/api/estoque/movimentacao/saidas')r=f.quadroStatus===200?reply(200,SAIDAS[params.sku]||[]):reply(f.quadroStatus,{});
-  else if(u.pathname==='/api/estoque/check'&&method==='POST')r=f.checkStatus===200?reply(200,{ok:true}):reply(f.checkStatus,{detail:f.checkStatus===403?{code:'forbidden'}:'erro'});
+  else if(u.pathname==='/api/estoque/check'&&method==='POST')r=f.checkStatus===200?reply(200,{ok:true}):reply(f.checkStatus,{detail:f.checkStatus===403?{code:f.checkCodigo||'forbidden'}:f.checkStatus===401?{code:'unauthenticated'}:'erro'});
   // M-258: o /api/auth/me decide o nível atrás do portão (f.meStatus 0 = sem resposta).
   else if(u.pathname==='/api/auth/me'){if(f.meStatus===0)throw new TypeError('sem rede');r=reply(f.meStatus||200,f.me??null);}
   else if(/^\/api\/(produto-regras|produto-cadastros|produto-midias)\//.test(u.pathname))r=reply(503,{});
@@ -677,4 +677,39 @@ test('M-258 + M-304 item 8: quem só tem a Movimentação não abre o cadastro (
  assert.ok(e.caminhos().every(c=>PERMITIDAS.includes(c)),JSON.stringify(e.caminhos()));
  assert.equal(JSON.stringify(e.n.barrados()),'[]','nem tentou ler o produto');
  assert.match(w.location.hash,/^#products$/);
+});
+
+test('M-258 item 9: o ✓ também mostra que o acesso acabou (401; 403 de suspenso, sem tag, tag de fora); sem "editar" (forbidden) só avisa',async()=>{
+ const marcar=async(e,sku)=>{const c=e.d.querySelector(`[data-mov-conferir="${sku}"]`);c.checked=true;c.dispatchEvent(new e.w.Event('change',{bubbles:true}));await settle();};
+ for(const [status,codigo] of [[401,null],[403,'not_active'],[403,'no_stock_tag'],[403,'tag_not_allowed']]){
+  const e=await setupPortao(EU);e.f.checkStatus=status;e.f.checkCodigo=codigo;
+  e.cell('a001.pi','Entrada').querySelector('button').click();await settle();
+  await marcar(e,'a001.pi');
+  assert.equal(e.d.querySelector('[data-mov-sem-acesso]')?.textContent,'Você não tem acesso à Movimentação.',`${status} ${codigo}`);
+  assert.equal(e.d.querySelector('table.mov-grid'),null);assert.equal(e.d.querySelector('[data-mov-quadro]'),null);
+ }
+ const e=await setupPortao(EU);e.f.checkStatus=403;e.f.checkCodigo='forbidden';
+ await marcar(e,'a001.pi');
+ assert.equal(e.d.querySelector('[data-mov-sem-acesso]'),null);assert.ok(e.d.querySelector('table.mov-grid'));
+ assert.equal(e.d.getElementById('notice').textContent,'Sem permissão para conferir.');
+ assert.ok(!e.d.querySelector('[data-mov-conferir="a001.pi"]').checked,'volta como estava');
+});
+
+test('M-258: o link do endereço (#products/CÓDIGO) só parte depois do nível — o "Tentar de novo" tardio ainda abre o produto',async()=>{
+ const e=await setupPortao(null,{status:0,hash:'products/dg088.ci'}),{d,f,w}=e;
+ assert.ok(d.querySelector('[data-erp-nivel-retry]'));
+ // Sem o nível, o openProductBySku nem começou (antes, os 10 s dele corriam desde a abertura da página).
+ w.eval(`window.__abriu=[];const __abrir=openProductBySku;openProductBySku=function(sku){window.__abriu.push(sku);return __abrir(sku);};`);
+ await wait(20);await settle(12);
+ assert.equal(w.__abriu.length,0);
+ f.meStatus=200;f.me={...EU,role:'admin',erp:true,erp_movimentacao:false};
+ d.querySelector('[data-erp-nivel-retry]').click();await settle(20);await wait(40);await settle(20);
+ assert.equal(e.n.nivel(),'completo');
+ assert.deepEqual([...w.__abriu],['dg088.ci']);
+ assert.ok(d.getElementById('product-edit-form'),'o cadastro do produto do endereço abriu');
+ // Na Movimentação, o mesmo endereço nunca chama o openProductBySku.
+ const m=await setupPortao(null,{status:0,hash:'products/dg088.ci'});
+ m.w.eval(`window.__abriu=[];const __abrir=openProductBySku;openProductBySku=function(sku){window.__abriu.push(sku);return __abrir(sku);};`);
+ m.f.meStatus=200;m.f.me=EU;m.d.querySelector('[data-erp-nivel-retry]').click();await settle(20);await wait(40);
+ assert.equal(m.n.nivel(),'movimentacao');assert.equal(m.w.__abriu.length,0);assert.deepEqual(m.abas(),['Movimentação']);
 });

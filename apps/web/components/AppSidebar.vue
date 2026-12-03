@@ -332,7 +332,13 @@ const isOperator = computed(() => {
 const isOwner = computed(() => auth.user?.email === 'spectrum77@tuta.com')
 
 // M-258: o item "Estoque" para quem tem só a aba Movimentação; no gestaoestoque.com, como hoje (sem ele).
-const naGestaoEstoque = typeof window !== 'undefined' && String(window.location?.hostname ?? '').toLowerCase().endsWith('gestaoestoque.com')
+// O host da requisição (useRequestURL, como o middleware operator-domain): o servidor e o navegador desenham o
+// mesmo menu (sem diferença na hidratação). Fora do Nuxt (os testes que montam o menu), o window.
+function hostAtual(): string {
+  if (typeof useRequestURL === 'function') return String(useRequestURL().hostname ?? '')
+  return typeof window !== 'undefined' ? String(window.location?.hostname ?? '') : ''
+}
+const naGestaoEstoque = hostAtual().toLowerCase().endsWith('gestaoestoque.com')
 const soMovimentacao = computed(() => auth.user?.erp !== true && auth.user?.erp_movimentacao === true && !naGestaoEstoque)
 
 const visibleSections = computed(() => {

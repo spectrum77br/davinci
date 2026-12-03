@@ -22,7 +22,7 @@ const erpNivelDecidido=new Promise(r=>{erpNivelAvisar=r;});
 // O que a tela tentou pedir fora do nível (nunca saiu daqui).
 const erpBarrados=[];
 (function(){
- if(erpNivel)return;
+ if(erpNivel){erpNivelAvisar(erpNivel);return;}
  document.body.classList.add('erp-nivel-lendo');
  const real=window.fetch.bind(window);
  const caminho=url=>{try{return new URL(String(url?.url??url),location.href).pathname;}catch(_){return '';}};

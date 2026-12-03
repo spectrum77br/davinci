@@ -44,7 +44,9 @@ document.addEventListener('click',e=>{if(e.target.closest('#back')&&navigationIn
 // "#orders/store/310306" also opens that order (a "V 310306" clicked in a stock entry).
 // M-304: "#products/dg1021.pi" (o código codificado) abre o cadastro desse produto (o "Abrir produto" do
 // DaVinci; product-details.js, openProductBySku). Endereço com "%" quebrado não derruba a tela: vale só a página.
-(function(){const cru=location.hash.slice(1).split('/');let partes;try{partes=cru.map(decodeURIComponent);}catch{partes=[cru[0]];}const [asked,view,number]=partes;if(asked&&titles[asked])page=asked;if(page==='orders'&&view==='store'){salesView='store';if(/^\d{1,20}$/.test(number||''))setTimeout(()=>openSaleByNumber(number));}if(page==='products'&&view)setTimeout(()=>openProductBySku(view));})();
+// M-258: os dois só partem depois do nível (nivel.js, erpNivelDecidido) e só no completo: um "Tentar de novo" do /me
+// mais de 10 s depois não perde o produto ou o pedido do endereço.
+(function(){const cru=location.hash.slice(1).split('/');let partes;try{partes=cru.map(decodeURIComponent);}catch{partes=[cru[0]];}const [asked,view,number]=partes;if(asked&&titles[asked])page=asked;if(page==='orders'&&view==='store'){salesView='store';if(/^\d{1,20}$/.test(number||''))erpNivelDecidido.then(n=>{if(n==='completo')setTimeout(()=>openSaleByNumber(number));});}if(page==='products'&&view)erpNivelDecidido.then(n=>{if(n==='completo')setTimeout(()=>openProductBySku(view));});})();
 // Tema do DaVinci (02/12/2026, pedido do dono: "o Pedidos tem que seguir a adaptação de tema"): dentro do
 // DaVinci a tela usa a cor que a pessoa escolheu na engrenagem (M-235). O DaVinci põe a cor no
 // <html data-tema="id"> dele; a tela, que é do mesmo site, lê de lá já na abertura e acompanha a troca,

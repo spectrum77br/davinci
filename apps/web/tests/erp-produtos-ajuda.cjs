@@ -147,8 +147,8 @@ async function principal() {
     assert.deepEqual(errors, [])
     const setup = descriptor.scriptSetup.content
     assert.match(setup, /definePageMeta\(\{ middleware: \['erp'\] \}\)/) // M-258: o middleware erp decide os dois níveis
-    assert.match(setup, /\nconst telaProdutos = useTelaErpProdutos\(\)\nuseAjuda\(\(\) => \(telaProdutos\.value === 'lista' \? AJUDA_LISTA : telaProdutos\.value === 'cadastro' \? AJUDA_CADASTRO : telaProdutos\.value === 'movimentacao' \? AJUDA_MOVIMENTACAO : null\)\)\n/,
-      'lista (ou marca que não deu para ler) → a da lista; produto aberto → a do cadastro; Movimentação → a dela (M-256); Anúncios → nada')
+    assert.match(setup, /\nconst telaProdutos = useTelaErpProdutos\(\)\n(?:\/\/[^\n]*\n)*const auth = useAuthStore\(\)\nuseAjuda\(\(\) => \(auth\.user\?\.erp !== true \? AJUDA_MOVIMENTACAO : telaProdutos\.value === 'lista' \? AJUDA_LISTA : telaProdutos\.value === 'cadastro' \? AJUDA_CADASTRO : telaProdutos\.value === 'movimentacao' \? AJUDA_MOVIMENTACAO : null\)\)\n/,
+      'M-258: só a Movimentação (sem erp) → a dela sempre; lista (ou marca que não deu para ler) → a da lista; produto aberto → a do cadastro; Movimentação → a dela (M-256); Anúncios → nada')
     const fonte = ts.createSourceFile(filename, setup, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)
     const constante = (nome) => {
       const st = fonte.statements.find((s) => ts.isVariableStatement(s)

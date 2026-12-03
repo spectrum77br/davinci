@@ -167,7 +167,9 @@ const AJUDA_MOVIMENTACAO = {
   ],
 }
 const telaProdutos = useTelaErpProdutos()
-useAjuda(() => (telaProdutos.value === 'lista' ? AJUDA_LISTA : telaProdutos.value === 'cadastro' ? AJUDA_CADASTRO : telaProdutos.value === 'movimentacao' ? AJUDA_MOVIMENTACAO : null))
+// M-258: quem tem só a aba Movimentação (sem `erp`) vê sempre a ajuda dela, mesmo antes de a tela dizer onde está.
+const auth = useAuthStore()
+useAjuda(() => (auth.user?.erp !== true ? AJUDA_MOVIMENTACAO : telaProdutos.value === 'lista' ? AJUDA_LISTA : telaProdutos.value === 'cadastro' ? AJUDA_CADASTRO : telaProdutos.value === 'movimentacao' ? AJUDA_MOVIMENTACAO : null))
 </script>
 
 <template>

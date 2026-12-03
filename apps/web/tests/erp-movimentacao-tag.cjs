@@ -54,6 +54,8 @@ function middleware(rel, auth) {
   // A página do Estoque deixa o middleware erp decidir (sem o 'admin'); a do Pedidos continua com os dois.
   assert.match(ler('../pages/erp-produtos.vue'), /definePageMeta\(\{ middleware: \['erp'\] \}\)/)
   assert.match(ler('../pages/erp-pedidos.vue'), /definePageMeta\(\{ middleware: \['admin', 'erp'\] \}\)/)
+  // A ajuda: quem não tem `erp` (só a Movimentação) vê sempre a da Movimentação (nada de custo, Incluir, cadastro).
+  assert.match(ler('../pages/erp-produtos.vue'), /useAjuda\(\(\) => \(auth\.user\?\.erp !== true \? AJUDA_MOVIMENTACAO : /)
   // A moldura: só o Estoque nesse nível, e ele não abre cadastro, pedido nem fotos (M-304 item 8).
   const telas = ler('../components/ErpTelas.vue')
   assert.match(telas, /function abrirProduto\(sku: string\) \{\n  if \(!completo\.value\) return false/)
@@ -62,7 +64,7 @@ function middleware(rel, auth) {
 }
 
 // ═══════════════════════════════════════════════ AppSidebar.vue (o menu de verdade)
-function montarMenu(user, { host } = {}) {
+function montarMenu(user, { host, servidor } = {}) {
   const { descriptor } = parse(ler('../components/AppSidebar.vue'))
   let src = descriptor.scriptSetup.content
   const icones = src.match(/import\s*\{([^}]*)\}\s*from\s*'lucide-vue-next'/)[1].split(',').map((s) => s.trim()).filter(Boolean)
@@ -74,6 +76,8 @@ function montarMenu(user, { host } = {}) {
     useAuthStore: () => ({ user, isAdmin: user.role === 'admin' }), useRoute: () => ({ path: '/' }),
     useRuntimeConfig: () => ({ public: { enableMarketing: false } }), useApi: () => ({ api: async () => ({ count: 0 }) }),
   }
+  // No servidor (SSR) não há window: o host vem do useRequestURL, como no Nuxt.
+  if (servidor) params.useRequestURL = () => new URL(`https://${servidor}/erp-produtos`)
   for (const n of icones) params[n] = {}
   const nomes = Object.keys(params)
   const antes = globalThis.window
@@ -91,6 +95,12 @@ function menu() {
   assert.deepEqual(rotas(OPERADOR_SEM), ['/controle-estoque'], 'sem erp_movimentacao: como hoje')
   assert.deepEqual(rotas(OPERADOR_PI, { host: 'gestaoestoque.com' }), ['/controle-estoque'], 'gestaoestoque.com: sem o item')
   assert.deepEqual(rotas(OPERADOR_PI, { host: 'www.gestaoestoque.com' }), ['/controle-estoque'])
+  // SSR: o servidor desenha o mesmo menu que o navegador (sem window; o host da requisição).
+  assert.equal(typeof globalThis.window, 'undefined')
+  assert.deepEqual(rotas(OPERADOR_PI, { servidor: 'gestaoestoque.com' }), ['/controle-estoque'], 'SSR no gestaoestoque.com: sem o item')
+  assert.deepEqual(rotas(OPERADOR_PI, { servidor: 'app.hadken.com' }), ['/controle-estoque', '/erp-produtos'], 'SSR no app: com o item')
+  // O useRequestURL vale mesmo com um window de outro host (o do Nuxt manda).
+  assert.deepEqual(rotas(OPERADOR_PI, { servidor: 'gestaoestoque.com', host: 'app.hadken.com' }), ['/controle-estoque'])
   // Quem tem outras permissões (o menu inteiro) também vê o Estoque, mas não o Pedidos.
   const sup = rotas(SUPERVISOR)
   assert.ok(sup.includes('/erp-produtos') && !sup.includes('/erp-pedidos'), JSON.stringify(sup))
