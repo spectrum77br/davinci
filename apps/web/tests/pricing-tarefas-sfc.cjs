@@ -569,6 +569,10 @@ async function run() {
     for (const chamada of ["escolherCobranca(l, 'plataforma', null, $event)", "escolherCobranca(l, 'equipe', null, $event)", "escolherCobranca(l, 'usuario', u, $event)"]) {
       assert.ok(descriptor.template.content.includes(`@change="${chamada}"`), chamada)
     }
+    // M-349: a semanal e os dias também (sem o evento, a já marcada desmarcaria no clique).
+    for (const chamada of ['escolherSemanal(l, $event)', 'escolherDia(l, i, $event)']) {
+      assert.ok(descriptor.template.content.includes(`@change="${chamada}"`), chamada)
+    }
 
     // Tarefa: sair grava; Esc desiste; vazio ou igual não grava (M-347: o Enter e o
     // Ctrl/Cmd+Enter no bloco "a caixa de várias linhas da Tarefa").
@@ -1263,6 +1267,20 @@ async function run() {
     }
     html = await render(s)
     assert.match(semTags(menuDaLinha(html, 't2', 'frequencia')), /Horário: domingo, 09:00\.$/)
+    // Já semanal num dia que não é a segunda: clicar de novo em "1x por semana" ou no dia
+    // marcado não grava nem volta para a segunda (item 10).
+    {
+      const caixa = { checked: false }
+      s.escolherSemanal(linha('t2'), { target: caixa })
+      const caixaDom = { checked: false }
+      s.escolherDia(linha('t2'), 6, { target: caixaDom })
+      await settle()
+      assert.equal(calls.length, 0)
+      assert.equal(caixa.checked, true)
+      assert.equal(caixaDom.checked, true)
+      assert.equal(linha('t2').dia, 6)
+      assert.equal(s.textoFrequencia(linha('t2').vezes, linha('t2').dia), '1x por semana · domingo')
+    }
     // De volta à segunda: o 0 vale.
     s.escolherDia(linha('t2'), 0)
     await settle()
@@ -1365,6 +1383,9 @@ async function run() {
       assert.match(semTags(m), /Horário: segunda-feira, 09:00\.$/)
     }
     s.escolherDia(l0(), 5)
+    // Na nova também: "1x por semana" já marcada não volta para a segunda.
+    s.escolherSemanal(l0())
+    assert.equal(s.nova.dia_da_semana, 5)
     assert.equal(calls.length, 0, 'nada grava antes do ✓')
     void s.salvarNova()
     assert.deepEqual(calls[0].opts, {
@@ -1394,6 +1415,25 @@ async function run() {
     })
     calls[0].resolve(tarefa({ id: 't10', contas: [conta('a-kia')], tarefa: 'fotos', vezes_por_dia: 3, dia_da_semana: null, fim_de_semana: true }))
     await settle()
+    calls.length = 0
+    // Semanal na segunda (0), sem escolher outro dia: o POST leva o 0 (não vira diária).
+    s.abrirNova()
+    s.alternarPlataforma(l0(), 'amazon')
+    s.alternarConta(l0(), 'a-kia')
+    s.nova.tarefa = 'cupom'
+    s.escolherCobranca(l0(), 'equipe')
+    s.escolherSemanal(l0())
+    void s.salvarNova()
+    assert.deepEqual(calls[0].opts, {
+      method: 'POST',
+      body: {
+        segment_id: 'seg-cel', plataformas: ['amazon'], conta_ids: ['a-kia'], tarefa: 'cupom',
+        vezes_por_dia: 1, dia_da_semana: 0, fim_de_semana: false, cobranca_tipo: 'equipe',
+      },
+    })
+    calls[0].resolve(tarefa({ id: 't11', contas: [conta('a-kia')], tarefa: 'cupom', dia_da_semana: 0 }))
+    await settle()
+    assert.equal(s.novaAberta.value, false)
   }
 
   console.log('pricing-tarefas-sfc: ok')
