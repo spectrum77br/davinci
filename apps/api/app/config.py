@@ -1010,6 +1010,14 @@ class Settings(BaseSettings):
     # servidor E o mesmo valor no .env do executor pra ligar a integração.
     nf_agent_token: str = ""
 
+    # M-306 (02/12/2026): token PRÓPRIO do robô da nota do Mercado Livre (fora deste
+    # repositório), só para POST /api/nf-bloqueio-robo/consultar — a leitura de quais pedidos a
+    # falta de DUIMP/NCM (NF_EXIGIR_*) segura agora (routers/nf_bloqueio_robo). Cabeçalho
+    # X-NF-Bloqueio-Token, comparado em tempo constante. Nasce VAZIO = a rota recusa (503); não
+    # serve para nenhuma outra rota. Preencher (texto aleatório longo, ex. `openssl rand -hex 32`)
+    # só no .env da api e no robô.
+    nf_bloqueio_robo_token: str = ""
+
     # Token M2M do serviço do Mac que aplica o IP de cada empresa no AdsPower
     # (a API do AdsPower só responde na máquina dele). Guarda
     # /api/agent/adspower/*. Vazio = FECHADO (401), e aí nada vai para o

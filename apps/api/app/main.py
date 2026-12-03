@@ -86,6 +86,7 @@ from app.routers import margem_audit as margem_audit_router
 from app.routers import margens as margens_router
 from app.routers import metrics as metrics_router
 from app.routers import nf as nf_router
+from app.routers import nf_bloqueio_robo as nf_bloqueio_robo_router
 from app.routers import nf_upload as nf_upload_router
 from app.routers import notas_fiscais as notas_fiscais_router
 from app.routers import oauth as oauth_router
@@ -453,6 +454,8 @@ app.include_router(faturamento_router.router)
 app.include_router(financeiro_router.router)
 app.include_router(importacao_router.router)
 app.include_router(nf_router.router)
+# M-306: o robô da nota do ML pergunta se o pedido está bloqueado (só leitura, token próprio).
+app.include_router(nf_bloqueio_robo_router.router)
 app.include_router(nf_upload_router.router)
 app.include_router(notas_fiscais_router.router)
 # Conciliação (14/10/2026): passo 1, sondagem só-leitura das fontes do ML/MP.
