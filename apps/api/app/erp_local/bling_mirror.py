@@ -9,15 +9,19 @@ never overwrites stock the ERP owns.
 
 import json
 import sqlite3
+import time
 from collections import Counter
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
+from pathlib import Path
 
 from app.erp_local.core import ERPError, number, text
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS bling_mirror_stock (
  sku TEXT PRIMARY KEY, available TEXT NOT NULL, reserved TEXT NOT NULL, updated_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS bling_mirror_reads (sku TEXT PRIMARY KEY, read_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS bling_mirror_orders (
  store_number TEXT PRIMARY KEY, number TEXT NOT NULL, situation TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS bling_mirror_items (store_number TEXT PRIMARY KEY, items TEXT NOT NULL);
@@ -25,10 +29,13 @@ CREATE TABLE IF NOT EXISTS movement_orders (
  movement_id INTEGER NOT NULL, number TEXT NOT NULL, quantity TEXT NOT NULL, source TEXT NOT NULL,
  shipped_at TEXT, note TEXT, who TEXT, PRIMARY KEY (movement_id, number));
 """
+# M-298: with the moment of the read (the database's own clock when the reading began), which
+# orders the reads of both rounds (see _read_before).
 STOCK_SQL = (
-    "SELECT coalesce(json_agg(t),'[]') FROM (SELECT bling_product_id::text AS id,"
+    "SELECT json_build_object('lido_em', statement_timestamp(), 'linhas',"
+    " (SELECT coalesce(json_agg(t),'[]') FROM (SELECT bling_product_id::text AS id,"
     " stock::text AS available, reserved_stock::text AS reserved, updated_at::text AS updated_at"
-    " FROM davinci.products WHERE bling_product_id IS NOT NULL) t"
+    " FROM davinci.products WHERE bling_product_id IS NOT NULL) t))"
 )
 ORDERS_SQL = (
     "SELECT coalesce(json_agg(t),'[]') FROM (SELECT DISTINCT ON (numeroloja)"
@@ -84,54 +91,260 @@ def switched(db):
     )
 
 
-def apply_stock(erp, rows):
-    """Physical = Bling's available + reserved; the reservation is kept beside it for the screen."""
-    report = {"changed": 0, "same": 0, "skipped": 0, "refused": 0}
+# M-298 (02/12/2026): two rounds copy Bling's balance now, the full one (every 5 minutes, after
+# reading the stores) and the balance round (every 2 seconds, only the products DaVinci changed).
+# They never write a balance or a link at the same time: one lock, a file beside the ERP's base
+# (flock: one holder at a time, threads or processes, and the system lets it go when the process
+# dies). Each one keeps it at most LOCK_HOLD seconds at a time (the sales' links, one transaction,
+# are never cut) and the other waits. Reading DaVinci or the stores is never done with it.
+LOCK_HOLD = 3.0
+LOCK_WAIT = 60.0
+LOCK_GAP = 0.05
+
+
+def _lock_path(erp):
+    return Path(f"{erp.database}.saldo.lock")
+
+
+@contextmanager
+def stock_lock(erp, wait=LOCK_WAIT):
+    """The one lock for writing a balance or a link (see LOCK_HOLD); ERPError after `wait`."""
+    import fcntl
+
+    handle = open(_lock_path(erp), "a+b")  # noqa: SIM115 - closed below, which lets the lock go
+    try:
+        deadline = time.monotonic() + wait
+        while True:
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise ERPError(
+                        "stock_lock_busy", "O saldo está sendo gravado pela outra rodada.", 503
+                    ) from None
+                time.sleep(0.02)
+        yield
+    finally:
+        handle.close()
+
+
+# M-298: every change of a balance or a new link of a transfer ("T12") or of an entry or exit made
+# by hand ("E3", "S7"), in the order the ERP wrote it, for GET /api/erp-local/stock-changes. Written
+# by the database itself (triggers), in the same transaction as the movement or the link, whoever
+# writes it; a movement that moves nothing and a link already there (written again) are not news.
+# The counter starts at the moment the log was made (milliseconds), so a mark from another base
+# or from before the log is older than its floor. Rows older than CHANGES_KEEP are dropped; the
+# floor goes up with them.
+CHANGES_SCHEMA = (
+    "CREATE TABLE IF NOT EXISTS stock_changes (seq INTEGER PRIMARY KEY AUTOINCREMENT,"
+    " sku TEXT NOT NULL, kind TEXT NOT NULL, at TEXT NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS stock_changes_floor (id INTEGER PRIMARY KEY CHECK(id=1),"
+    " seq INTEGER NOT NULL)",
+    "CREATE TRIGGER IF NOT EXISTS stock_changes_movement AFTER INSERT ON movements"
+    " WHEN CAST(NEW.physical_delta AS REAL)<>0 OR CAST(NEW.reserved_delta AS REAL)<>0"
+    " BEGIN INSERT INTO stock_changes(sku,kind,at) VALUES"
+    " (NEW.sku,'saldo',strftime('%Y-%m-%dT%H:%M:%S+00:00','now')); END",
+    "CREATE TRIGGER IF NOT EXISTS stock_changes_link AFTER INSERT ON movement_orders"
+    " WHEN NEW.source IN ('transferencia','entrada','saida')"
+    " BEGIN INSERT INTO stock_changes(sku,kind,at) SELECT sku,NEW.source,"
+    "strftime('%Y-%m-%dT%H:%M:%S+00:00','now') FROM movements WHERE id=NEW.movement_id; END",
+)
+CHANGES_NAMES = ("stock_changes", "stock_changes_floor", "stock_changes_movement")
+CHANGES_KEEP = timedelta(days=2)
+# More SKUs than this since a mark: the screen reads the whole page again.
+MAX_CHANGED = 500
+
+
+def _changes_schema(db):
+    """The log, its triggers and its floor, once; read only when they are already there. The
+    links' trigger waits for the links table (the mirror's first round makes it)."""
+    names = {
+        r[0]
+        for r in db.execute(
+            "SELECT name FROM sqlite_master WHERE name IN (?,?,?,?,?)",
+            (*CHANGES_NAMES, "stock_changes_link", "movement_orders"),
+        )
+    }
+    links = "movement_orders" in names
+    if len(names) == 5 and db.execute("SELECT 1 FROM stock_changes_floor").fetchone():
+        return
+    db.execute("BEGIN IMMEDIATE")
+    try:
+        for statement in CHANGES_SCHEMA if links else CHANGES_SCHEMA[:-1]:
+            db.execute(statement)
+        if not db.execute("SELECT 1 FROM stock_changes_floor").fetchone():
+            used = db.execute(
+                "SELECT coalesce(max(seq),0) FROM sqlite_sequence WHERE name='stock_changes'"
+            ).fetchone()[0]
+            start = max(int(time.time() * 1000), int(used))
+            db.execute("DELETE FROM sqlite_sequence WHERE name='stock_changes'")
+            db.execute("INSERT INTO sqlite_sequence(name,seq) VALUES ('stock_changes',?)", (start,))
+            db.execute("INSERT INTO stock_changes_floor VALUES (1,?)", (start,))
+        db.commit()
+    except BaseException:
+        db.rollback()
+        raise
+
+
+def ensure_changes(erp):
+    with erp.connection() as db:
+        _changes_schema(db)
+
+
+def _changed(db, sku, kind):
+    db.execute(
+        "INSERT INTO stock_changes(sku,kind,at) VALUES (?,?,?)",
+        (sku, kind, datetime.now(UTC).isoformat(timespec="seconds")),
+    )
+
+
+def prune_changes(erp, now=None, keep=CHANGES_KEEP):
+    """Drops the log older than `keep`; a mark from before it asks for the whole page."""
+    limit = ((now or datetime.now(UTC)) - keep).isoformat(timespec="seconds")
+    with erp.connection() as db:
+        top = db.execute("SELECT max(seq) FROM stock_changes WHERE at<?", (limit,)).fetchone()[0]
+        if top is None:
+            return 0
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            gone = db.execute("DELETE FROM stock_changes WHERE seq<=?", (top,)).rowcount
+            db.execute("UPDATE stock_changes_floor SET seq=max(seq,?) WHERE id=1", (top,))
+            db.commit()
+        except BaseException:
+            db.rollback()
+            raise
+    return gone
+
+
+# M-298: which of two reads of DaVinci's copy came first. Not the product's updated_at: DaVinci's
+# trigger writes now(), the moment the writing transaction BEGAN, so a version committed later can
+# carry an older updated_at (a transaction that began first and committed last); ordered by it, a
+# read before undid a newer copy, and from then on both rounds skipped the current row as "older"
+# until the product changed again. The moment of the READ (statement_timestamp(), the database's
+# own clock, the same for both rounds) follows the order of the reads: a read that began after
+# another one finished sees every commit that one saw. So a row is left alone only when its read
+# began before the read the copy came from; the next read (2 seconds, or the full round) always
+# wins, and the full round again always ends with the ERP as DaVinci is.
+def _read_moment(value):
+    """The moment of a read as the copy keeps it (UTC, microseconds), or None."""
+    if isinstance(value, datetime):
+        moment = value.astimezone(UTC) if value.tzinfo else None
+    else:
+        moment = _when(value)
+    return moment.isoformat(timespec="microseconds") if moment else None
+
+
+def _read_before(new, kept):
+    """True only when both moments read and the read `new` began before the read `kept`. A read
+    without its moment (as before M-298) is never "before": it copies, as it always did."""
+    a, b = _when(new), _when(kept)
+    return a is not None and b is not None and a < b
+
+
+def _stock_read(found):
+    """STOCK_SQL's answer as (rows, moment of the read). A bare list (as before M-298) has no
+    moment; an answer without it, or without its rows, is a read that failed."""
+    if not isinstance(found, dict):
+        return found, None
+    rows, moment = found.get("linhas"), _read_moment(found.get("lido_em"))
+    if not isinstance(rows, list) or moment is None:
+        raise ERPError("source_unavailable", "Leitura do saldo sem a hora da leitura.", 502)
+    return rows, moment
+
+
+def _origins(db):
+    """Bling id → the ERP's simple product (catalog_origin), as the mirror moves it."""
+    out = {}
+    for row in db.execute(
+        "SELECT o.sku,o.data FROM catalog_origin o JOIN products p ON p.sku=o.sku "
+        "WHERE p.kind='simple'"
+    ):
+        data = json.loads(row["data"])
+        if data.get("bling_product_id"):
+            out[str(data["bling_product_id"])] = row["sku"]
+    return out
+
+
+def apply_stock(erp, rows, *, read_at=None, wait=LOCK_WAIT):
+    """Physical = Bling's available + reserved; the reservation is kept beside it for the screen.
+
+    M-298: with the lock, at most LOCK_HOLD seconds at a time. `read_at` is the moment the rows were
+    read (_read_before): a row read before the read the copy already came from is left alone
+    ("older"), it would undo a newer balance. Nothing is written for a row the copy already has as
+    it is (the same version: then it was DaVinci's row all along between the two reads)."""
+    report = {"changed": 0, "same": 0, "skipped": 0, "refused": 0, "older": 0}
+    read_at = _read_moment(read_at) if read_at is not None else None
     with erp.connection() as db:
         db.executescript(SCHEMA)
+        _changes_schema(db)
         if switched(db):
             return {"state": "stopped", "reason": "conta já trocada para o ERP"}
-        origin = {}
-        for row in db.execute(
-            "SELECT o.sku,o.data FROM catalog_origin o JOIN products p ON p.sku=o.sku "
-            "WHERE p.kind='simple'"
-        ):
-            data = json.loads(row["data"])
-            if data.get("bling_product_id"):
-                origin[str(data["bling_product_id"])] = (row["sku"], data)
-    for row in rows:
-        sku, data = origin.get(str(row.get("id")), (None, None))
-        available, reserved = _number(row.get("available")), _number(row.get("reserved"))
-        if not sku or available is None or reserved is None:
-            report["skipped"] += 1
-            continue
-        physical = available + reserved
-        with erp.connection() as db:
-            if data.get("stock_state") != "known":
+        origin = _origins(db)
+    rows, at = list(rows or []), 0
+    while at < len(rows):
+        with stock_lock(erp, wait), erp.connection() as db:
+            held = time.monotonic()
+            while at < len(rows):
+                _apply_row(erp, db, rows[at], origin, report, read_at)
+                at += 1
+                if time.monotonic() - held >= LOCK_HOLD:
+                    break
+        if at < len(rows):
+            time.sleep(LOCK_GAP)  # the other round, if it waits, goes now
+    return report
+
+
+def _apply_row(erp, db, row, origin, report, read_at):
+    sku = origin.get(str(row.get("id")))
+    available, reserved = _number(row.get("available")), _number(row.get("reserved"))
+    if not sku or available is None or reserved is None:
+        report["skipped"] += 1
+        return
+    physical = available + reserved
+    stamp = str(row.get("updated_at") or "")
+    kept = db.execute(
+        "SELECT available,reserved,updated_at FROM bling_mirror_stock WHERE sku=?", (sku,)
+    ).fetchone()
+    seen = db.execute("SELECT read_at FROM bling_mirror_reads WHERE sku=?", (sku,)).fetchone()
+    if seen and _read_before(read_at, seen["read_at"]):
+        report["older"] += 1
+        return
+    data = erp.origin(db, sku) or {}
+    copy = (str(available), str(reserved), stamp)
+    opening = data.get("stock_state") != "known"
+    if opening or not kept or tuple(kept) != copy:
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            if opening:
                 # Bling's balance is the opening this product was waiting for.
                 data = {**data, "stock_state": "known", "stock_basis": "bling_mirror"}
                 db.execute("UPDATE catalog_origin SET data=? WHERE sku=?", (json.dumps(data), sku))
-            current = erp.balance(db, sku, DEPOT)
-            db.execute(
-                "INSERT OR REPLACE INTO bling_mirror_stock VALUES (?,?,?,?)",
-                (sku, str(available), str(reserved), str(row.get("updated_at") or "")),
-            )
-        if current == (physical, reserved):
-            report["same"] += 1
-            continue
-        stamp = str(row.get("updated_at") or "")[:26]
-        try:
-            erp.command(
-                f"mirror-v2:{sku[:60]}:{physical}:{reserved}:{stamp}",
-                "stock.mirror",
-                {"sku": sku, "physical": str(physical), "reserved": str(reserved)},
-                actor="espelho do Bling",
-            )
-        except ERPError:
-            report["refused"] += 1
-            continue
-        report["changed"] += 1
-    return report
+            db.execute("INSERT OR REPLACE INTO bling_mirror_stock VALUES (?,?,?,?)", (sku, *copy))
+            if read_at:
+                db.execute("INSERT OR REPLACE INTO bling_mirror_reads VALUES (?,?)", (sku, read_at))
+            else:  # copied from a read without its moment: nothing to order the next one by
+                db.execute("DELETE FROM bling_mirror_reads WHERE sku=?", (sku,))
+            if opening or not kept or tuple(kept)[:2] != copy[:2]:
+                _changed(db, sku, "copia")
+            db.commit()
+        except BaseException:
+            db.rollback()
+            raise
+    if erp.balance(db, sku, DEPOT) == (physical, reserved):
+        report["same"] += 1
+        return
+    try:
+        erp.command(
+            f"mirror-v2:{sku[:60]}:{physical}:{reserved}:{stamp[:26]}",
+            "stock.mirror",
+            {"sku": sku, "physical": str(physical), "reserved": str(reserved)},
+            actor="espelho do Bling",
+        )
+    except ERPError:
+        report["refused"] += 1
+        return
+    report["changed"] += 1
 
 
 def apply_command(erp, db, key, p):
@@ -479,20 +692,59 @@ def _link_sides(db, sides, sources):
     return linked
 
 
-def transfers(erp, reader=read_local, now=None):
-    """Each side of a recent transfer gets the mirror's movement it made (see TRANSFERS_SQL).
-    M-245: no read per product; the transfers, the products and the movements are read once."""
-    now = now or datetime.fromisoformat(erp.now())
-    sides = _sides(reader(TRANSFERS_SQL), now)
+def _busy(error):
+    name = getattr(error, "sqlite_errorname", "") or ""
+    return name.startswith("SQLITE_BUSY") or "locked" in str(error)
+
+
+def _link(erp, sides, ready, sources, wait):
+    """M-298: with the lock. Both rounds call this every time, most with nothing new: the matching
+    is read first in a reading transaction and only a link to make turns it into a writing one
+    (nothing written otherwise). Should another writer have written in between, the matching is
+    done once more in a writing transaction. `ready(db)` turns the sides read into _link_sides'
+    ones."""
     with erp.connection() as db:
         db.executescript(SCHEMA)
-        db.execute("BEGIN IMMEDIATE")
-        _columns(db)
-        if not sides:
-            db.commit()
-            return {"links": 0}
+        _changes_schema(db)
+        _columns(db)  # writes only a column the table still lacks
+    if not sides:
+        return {"links": 0}
+    with stock_lock(erp, wait), erp.connection() as db:
+        for begin in ("BEGIN", "BEGIN IMMEDIATE"):
+            db.execute(begin)
+            try:
+                linked = _link_sides(db, ready(db), sources)
+                db.commit()
+            except sqlite3.OperationalError as error:
+                db.rollback()
+                if begin != "BEGIN" or not _busy(error):
+                    raise
+                continue
+            except BaseException:
+                db.rollback()
+                raise
+            return {"links": linked}
+    return {"links": 0}  # not reached: the second try returns or raises
+
+
+def _open(last, now):
+    """M-298: a side whose window closed more than a minute ago can no longer get a movement (new
+    movements are written now); the balance round leaves it to the full round."""
+    return last >= now - timedelta(minutes=1)
+
+
+def transfers(erp, reader=read_local, now=None, *, wait=LOCK_WAIT, open_only=False):
+    """Each side of a recent transfer gets the mirror's movement it made (see TRANSFERS_SQL).
+    M-245: no read per product; the transfers, the products and the movements are read once.
+    M-298: `open_only` for the balance round (see _open)."""
+    now = now or datetime.fromisoformat(erp.now())
+    sides = _sides(reader(TRANSFERS_SQL), now)
+    if open_only:
+        sides = [side for side in sides if _open(side[5] + LATE, now)]
+
+    def ready(db):
         codes = _erp_skus(db, {side[1] for side in sides})
-        ready = [
+        return [
             (
                 number,
                 codes[code],
@@ -508,9 +760,8 @@ def transfers(erp, reader=read_local, now=None):
             for number, code, sign, units, note, moment in sides
             if codes[code]
         ]
-        linked = _link_sides(db, ready, (TRANSFER,)) if ready else 0
-        db.commit()
-    return {"links": linked}
+
+    return _link(erp, sides, ready, (TRANSFER,), wait)
 
 
 # M-253 (02/12/2026): Estoque › painel de estoque › Entrada (estoque_entradas, "Entrada DaVinci
@@ -549,11 +800,12 @@ MANUAL = (ENTRY, EXIT)
 MANUAL_HOURS = timedelta(hours=24)
 
 
-def _manual_sides(rows, now):
+def _manual_sides(rows, now, *, after_try=False):
     """Each entry or exit made by hand still to look at, as read: dicts with the number ("E3",
     "S7"), the code and the Bling id, the sign, the units, the note, who, the window and the
-    moment it was launched. Anything else in the read is left out."""
-    out = []
+    moment it was launched. Anything else in the read is left out. M-298: `after_try` (the
+    balance round) opens the window at the try itself: a movement before it may be a sale."""
+    out, early = [], timedelta(0) if after_try else EARLY
     for row in rows or []:
         if not isinstance(row, dict) or row.get("tipo") not in MANUAL:
             continue
@@ -575,7 +827,7 @@ def _manual_sides(rows, now):
                 "units": units,
                 "note": str(row.get("observacao") or "").strip()[:500],
                 "who": str(row.get("quem") or "").strip()[:200] or None,
-                "first": min(tried or launched, launched) - EARLY,
+                "first": min(tried or launched, launched) - early,
                 "last": launched + LATE,
                 "moment": launched,
                 "source": row["tipo"],
@@ -615,25 +867,23 @@ def _manual_rows(reader):
         return reader(ENTRIES_SQL)
 
 
-def manuals(erp, reader=read_local, now=None):
-    """Each entry or exit made by hand gets the mirror's movement it made (see MANUALS_SQL)."""
+def manuals(erp, reader=read_local, now=None, *, after_try=False, wait=LOCK_WAIT, open_only=False):
+    """Each entry or exit made by hand gets the mirror's movement it made (see MANUALS_SQL).
+    M-298: `after_try` and `open_only` for the balance round (see _manual_sides and _open)."""
     now = now or datetime.fromisoformat(erp.now())
-    sides = _manual_sides(_manual_rows(reader), now)
-    with erp.connection() as db:
-        db.executescript(SCHEMA)
-        db.execute("BEGIN IMMEDIATE")
-        _columns(db)
-        if not sides:
-            db.commit()
-            return {"links": 0}
+    sides = _manual_sides(_manual_rows(reader), now, after_try=after_try)
+    if open_only:
+        sides = [side for side in sides if _open(side["last"], now)]
+
+    def ready(db):
         by_id = _simple_by_bling_id(db)
         loose = {s["sku"] for s in sides if s["bling_id"] not in by_id and s["sku"]}
         codes = _erp_skus(db, loose) if loose else {}
-        ready = []
+        out = []
         for s in sides:
             sku = by_id.get(s["bling_id"]) or codes.get(s["sku"])
             if sku:
-                ready.append(
+                out.append(
                     (
                         s["number"],
                         sku,
@@ -647,13 +897,14 @@ def manuals(erp, reader=read_local, now=None):
                         s["source"],
                     )
                 )
-        linked = _link_sides(db, ready, MANUAL) if ready else 0
-        db.commit()
-    return {"links": linked}
+        return out
+
+    return _link(erp, sides, ready, MANUAL, wait)
 
 
-def attribute(erp, reader=read_local, now=None):
-    """Each exit the mirror recorded gets the sales behind it, as Bling shows "V <número>"."""
+def attribute(erp, reader=read_local, now=None, *, wait=LOCK_WAIT):
+    """Each exit the mirror recorded gets the sales behind it, as Bling shows "V <número>".
+    M-298: with the lock, in one go (never cut), after reading DaVinci."""
     shipped = []
     for row in reader(SHIPPED_SQL) or []:
         moment, lines = _when(row.get("shipped")), _lines(row.get("items"))
@@ -663,7 +914,7 @@ def attribute(erp, reader=read_local, now=None):
                 shipped.append((str(row["number"]), moment, lines))
     since = ((now or datetime.fromisoformat(erp.now())) - timedelta(days=LINK_DAYS)).isoformat()
     paired = 0
-    with erp.connection() as db:
+    with stock_lock(erp, wait), erp.connection() as db:
         db.executescript(SCHEMA)
         db.execute("BEGIN IMMEDIATE")
         _links(db)
@@ -737,6 +988,11 @@ def reserving(db, sku):
     return [{"number": n, "quantity": str(q)} for n, q in newest]
 
 
+def _apply_stock_read(erp, found):
+    rows, read_at = _stock_read(found)
+    return apply_stock(erp, rows, read_at=read_at)
+
+
 def run(erp, reader=read_local):
     """One pass: stock and situations, each on its own so one failing keeps the other; then the
     transfers take their movements (M-232), then the entries and exits made by hand (M-253), and
@@ -744,7 +1000,7 @@ def run(erp, reader=read_local):
     read failed: those sales wait for the next round)."""
     report = {}
     for name, sql, apply in (
-        ("estoque", STOCK_SQL, apply_stock),
+        ("estoque", STOCK_SQL, _apply_stock_read),
         ("situacoes", ORDERS_SQL, apply_orders),
     ):
         try:
@@ -773,3 +1029,193 @@ def run(erp, reader=read_local):
     except ERPError as error:
         report["pedidos"] = {"state": error.code}
     return report
+
+
+# M-298 (02/12/2026): the balance round. Every 2 seconds (service_loop.stock_loop, its own loop
+# and its own connection to DaVinci) the products whose updated_at moved since the last round that
+# finished (the database's own time when it began, a minute back: a change written in a slower
+# transaction still comes; at the start, all) are read as STOCK_SQL reads them and copied by
+# apply_stock, then the transfers and the entries and exits made by hand take their movements
+# (these two every round, even with no balance new: the "ok" may come after the balance). The
+# sales stay with the full round. It only copies: nothing is sent to Bling or to DaVinci.
+SINCE_MARGIN = timedelta(seconds=60)
+ROUND_WAIT = 10.0
+CHANGED_MARK = "/* rodada de saldo */"
+
+
+def changed_sql(since=None):
+    """STOCK_SQL's rows changed since `since` (an aware datetime of the database; None: all), with
+    the database's time. Only that datetime, written by us, goes into the text."""
+    where = ""
+    if since is not None:
+        if not isinstance(since, datetime) or since.tzinfo is None:
+            raise ERPError("stock_round_since", "Hora da rodada de saldo inválida.")
+        where = f" AND updated_at >= '{since.isoformat()}'::timestamptz"
+    # Only the constant above and our own datetime go into the text. "lido_em" orders this read
+    # with the full round's (_read_before), "agora" is where the next one starts from.
+    return (
+        f"{CHANGED_MARK} SELECT json_build_object('agora', now(),"  # noqa: S608
+        " 'lido_em', statement_timestamp(), 'linhas',"
+        " (SELECT coalesce(json_agg(t),'[]') FROM (SELECT bling_product_id::text AS id,"
+        " stock::text AS available, reserved_stock::text AS reserved,"
+        " updated_at::text AS updated_at FROM davinci.products"
+        f" WHERE bling_product_id IS NOT NULL{where}) t))"
+    )
+
+
+def stock_round(erp, reader, state, *, wait=ROUND_WAIT):
+    """One balance round (see SINCE_MARGIN). `state` keeps "since" between rounds; it moves only
+    when the balances read were all looked at. A failure goes up (the loop notes it and tries
+    again); a product refused stays for the full round."""
+    with erp.connection() as db:
+        if switched(db):
+            return {"state": "stopped"}
+    found = reader(changed_sql(state.get("since")))
+    moment = _when(found.get("agora")) if isinstance(found, dict) else None
+    rows = found.get("linhas") if isinstance(found, dict) else None
+    read_at = _read_moment(found.get("lido_em")) if isinstance(found, dict) else None
+    if moment is None or read_at is None or not isinstance(rows, list):
+        raise ERPError("source_unavailable", "Leitura do saldo sem a hora do banco.", 502)
+    report = {"lidos": len(rows)}
+    if rows:
+        report["estoque"] = apply_stock(erp, rows, read_at=read_at, wait=wait)
+        if report["estoque"].get("state") == "stopped":
+            return report
+    state["since"] = moment - SINCE_MARGIN
+    for name, step in (
+        ("transferencias", lambda: transfers(erp, reader, wait=wait, open_only=True)),
+        ("manuais", lambda: manuals(erp, reader, after_try=True, wait=wait, open_only=True)),
+    ):
+        try:
+            report[name] = step()
+        except ERPError as error:
+            report[name] = {"state": error.code}
+    return report
+
+
+class OwnReader:
+    """The balance round's own connection to DaVinci's copy, read only: one engine kept between
+    rounds on its own event loop, never the one the full round uses. A read that does not answer
+    in `timeout` seconds (or fails) is an ERPError and the connection is made again."""
+
+    def __init__(self, timeout=3.0):
+        self.timeout = timeout
+        self.loop = None
+        self.engine = None
+
+    def __call__(self, sql):
+        import asyncio
+
+        if self.loop is None:
+            self.loop = asyncio.new_event_loop()
+        try:
+            value = self.loop.run_until_complete(asyncio.wait_for(self._read(sql), self.timeout))
+        except Exception:  # noqa: BLE001 - any failure is the same "try again"
+            self.reset()
+            raise ERPError(
+                "source_unavailable", "Não foi possível ler o espelho do Bling.", 502
+            ) from None
+        return json.loads(value) if isinstance(value, str) else value
+
+    async def _read(self, sql):
+        if self.engine is None:
+            from sqlalchemy.ext.asyncio import create_async_engine
+
+            from app.config import get_settings
+
+            self.engine = create_async_engine(
+                get_settings().database_url,
+                pool_size=1,
+                max_overflow=0,
+                pool_pre_ping=True,
+                connect_args={
+                    "timeout": self.timeout,
+                    "command_timeout": self.timeout,
+                    "server_settings": {"application_name": "erp-rodada-de-saldo"},
+                },
+            )
+        async with self.engine.connect() as connection:
+            await connection.exec_driver_sql("SET TRANSACTION READ ONLY")
+            await connection.exec_driver_sql(
+                f"SET LOCAL statement_timeout = '{int(self.timeout * 1000)}ms'"
+            )
+            value = (await connection.exec_driver_sql(sql)).scalar_one()
+            await connection.rollback()
+            return value
+
+    def reset(self):
+        import asyncio
+
+        engine, self.engine = self.engine, None
+        if engine is not None and self.loop is not None:
+            try:
+                self.loop.run_until_complete(asyncio.wait_for(engine.dispose(), 1))
+            except Exception:  # noqa: BLE001, S110 - a dead connection is only dropped
+                pass
+
+
+# M-298 item 4: GET /api/erp-local/stock-changes (api.py). Read only, from the ERP's own base.
+def _mark(text_value):
+    value = str(text_value or "").strip()
+    return int(value) if value.isascii() and value.isdigit() and len(value) <= 18 else None
+
+
+def changes(erp, db, desde=""):
+    """{marca, itens:[{sku, balances, bling}]} of what changed after `desde`, in one read (the
+    caller's transaction): balances as the page's state counts them (core.balances), bling as
+    /stock-movements shows it. Each kit with a part among them comes too. Without `desde`, only the
+    mark. A mark that is not one, ahead of the log or older than it (or more than MAX_CHANGED
+    products since): {recarregar: true}."""
+    from app.erp_local.deposits import snapshot as depot_snapshot
+
+    top = db.execute("SELECT seq FROM sqlite_sequence WHERE name='stock_changes'").fetchone()
+    floor = db.execute("SELECT seq FROM stock_changes_floor WHERE id=1").fetchone()
+    if not top or not floor:
+        raise ERPError("stock_changes_unavailable", "Mudanças de saldo indisponíveis.", 503)
+    marca = int(top[0])
+    if not str(desde or "").strip():
+        return {"marca": marca, "itens": []}
+    since = _mark(desde)
+    if since is None or since > marca or since < int(floor[0]):
+        return {"recarregar": True}
+    changed = [
+        r[0]
+        for r in db.execute(
+            "SELECT DISTINCT sku FROM stock_changes WHERE seq>? AND seq<=? LIMIT ?",
+            (since, marca, MAX_CHANGED + 1),
+        )
+    ]
+    if len(changed) > MAX_CHANGED:
+        return {"recarregar": True}
+    direct = set(changed)
+    wanted = set(direct)
+    if direct:
+        for row in db.execute("SELECT sku,components FROM products WHERE kind='kit'"):
+            try:
+                parts = json.loads(row["components"] or "[]")
+            except (TypeError, ValueError):
+                continue
+            if any(isinstance(p, dict) and p.get("sku") in direct for p in parts):
+                wanted.add(row["sku"])
+    items = []
+    if wanted:
+        deposits = depot_snapshot(db)
+        codes = sorted(wanted)
+        for start in range(0, len(codes), 400):
+            chunk = codes[start : start + 400]
+            marks = ",".join("?" * len(chunk))
+            for row in db.execute(
+                f"SELECT * FROM products WHERE sku IN ({marks}) ORDER BY sku",  # noqa: S608
+                tuple(chunk),
+            ):
+                product = dict(row)
+                product["components"] = json.loads(product["components"] or "[]")
+                origin = erp.origin(db, product["sku"])
+                items.append(
+                    {
+                        "sku": product["sku"],
+                        "balances": erp.balances(db, product, deposits, origin),
+                        "bling": stock_of(db, product["sku"]),
+                    }
+                )
+    return {"marca": marca, "itens": items}

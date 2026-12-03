@@ -445,6 +445,8 @@ app.include_router(estoque_transferencias_router.router)
 app.include_router(estoque_entradas_router.router)
 # Estoque › painel de estoque › "Saída" (M-252): saída manual, até o disponível (só admin).
 app.include_router(estoque_saidas_router.router)
+# M-299: GET /api/estoque/disponivel — o disponível ao vivo para a janela da Saída (só admin).
+app.include_router(estoque_saidas_router.disponivel_router)
 # Estoque › aba Movimentação (M-253): entrada, saída, saldo e conferido por produto e período.
 app.include_router(estoque_movimentacao_router.router)
 app.include_router(faturamento_router.router)

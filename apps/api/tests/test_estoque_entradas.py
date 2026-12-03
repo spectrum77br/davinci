@@ -7,6 +7,7 @@ falso aqui."""
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -173,7 +174,7 @@ async def test_entrada_ok_com_custo_e_observacao(
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["estado"] == "ok"
-    assert body["texto"] == "Entrada lançada. O saldo atualiza em alguns minutos."
+    assert body["texto"] == "Entrada lançada."  # M-299: sem "O saldo atualiza em…"
     assert (body["sku"], body["quantidade"]) == ("dg019.ra", 10)
     (lanc,) = bling.lancamentos
     assert (lanc["pid"], lanc["qtd"], lanc["op"], lanc["custo"]) == (880101, 10, "E", 812.5)
@@ -691,3 +692,98 @@ async def test_bling_custo_com_erro_sobe(monkeypatch):
         c = _cliente_http(monkeypatch, list(respostas), [])
         with pytest.raises(erro):
             await c.preco_custo_do_produto(880103)
+
+
+# ── M-299: número e hora do lançamento ──────────────────────────────────
+
+_ISO_UTC = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\+00:00")
+CHAVES_POST = {"id", "sku", "quantidade", "estado", "texto", "numero", "lancada_em"}
+CHAVES_GET = CHAVES_POST | {"observacao", "criado_em", "criado_por"}
+
+
+async def test_numero_e_lancada_em_em_cada_estado(
+    client: AsyncClient, db: AsyncSession, produtos, bling, admin
+):
+    from app.erp_local import bling_mirror
+
+    # ok: "E3" e a hora em que entrou, já no POST.
+    r = await _post(client, "dg019.ra", 10, "chave-m299-ent01", "compra")
+    body = r.json()
+    (e,) = await _entradas(db)
+    assert set(body) == CHAVES_POST
+    assert (body["estado"], body["texto"]) == ("ok", "Entrada lançada.")
+    assert body["numero"] == f"E{e.numero}"
+    assert _ISO_UTC.fullmatch(body["lancada_em"])
+    assert body["lancada_em"] == e.lancada_at.astimezone(UTC).isoformat(timespec="seconds")
+    # Igual à ligação "E3" do /stock-movements do ERP.
+    (lado,) = bling_mirror._manual_sides(
+        [
+            {
+                "tipo": "entrada",
+                "numero": str(e.numero),
+                "sku": "dg019.ra",
+                "bling_id": "880101",
+                "quantidade": "10",
+                "observacao": "compra",
+                "quem": "heisenberg",
+                "tentativa_at": e.tentativa_at.isoformat(),
+                "lancada_at": e.lancada_at.isoformat(),
+            }
+        ],
+        datetime.now(UTC),
+    )
+    assert (lado["number"], lado["moment"].isoformat(timespec="seconds")) == (
+        body["numero"],
+        body["lancada_em"],
+    )
+    assert (await _post(client, "dg019.ra", 10, "chave-m299-ent01", "compra")).json() == body
+
+    # falhou (recusa certa) e conferindo (aparece como enviando): o número, sem hora.
+    bling.falhas = [BlingCloudflareError("status=429")]
+    r_falhou = (await _post(client, "dg019.ra", 4, "chave-m299-ent02")).json()
+    bling.falhas = [httpx.ReadTimeout("timeout")]
+    r_conf = (await _post(client, "dg019.ra", 7, "chave-m299-ent03")).json()
+    por_chave = {x.idem_key: x for x in await _entradas(db)}
+    for resp, chave, estado in (
+        (r_falhou, "chave-m299-ent02", "falhou"),
+        (r_conf, "chave-m299-ent03", "enviando"),
+    ):
+        x = por_chave[chave]
+        assert set(resp) == CHAVES_POST
+        assert (resp["estado"], resp["numero"], resp["lancada_em"]) == (
+            estado,
+            f"E{x.numero}",
+            None,
+        )
+        repetida = await _post(client, "dg019.ra", x.quantidade, chave)
+        assert repetida.json()["numero"] == f"E{x.numero}"
+        assert repetida.json()["lancada_em"] is None
+    # pendente (o processo caiu antes de lançar).
+    pend = EstoqueEntrada(
+        idem_key="chave-m299-ent04",
+        sku="z2819",
+        bling_product_id=880103,
+        quantidade=1,
+        criado_por=admin.id,
+        criado_por_nome="heisenberg",
+        status="pendente",
+    )
+    db.add(pend)
+    await db.commit()
+
+    lista = {x["id"]: x for x in (await client.get(URL)).json()}
+    por_chave = {x.idem_key: x for x in await _entradas(db)}
+    for chave, estado, hora in (
+        ("chave-m299-ent01", "ok", body["lancada_em"]),
+        ("chave-m299-ent02", "falhou", None),
+        ("chave-m299-ent03", "enviando", None),
+        ("chave-m299-ent04", "pendente", None),
+    ):
+        x = por_chave[chave]
+        linha = lista[str(x.id)]
+        assert set(linha) == CHAVES_GET
+        assert (linha["estado"], linha["numero"], linha["lancada_em"]) == (
+            estado,
+            f"E{x.numero}",
+            hora,
+        )

@@ -73,6 +73,8 @@ function fake(){
   else if(u.pathname==='/api/estoque/movimentacao/saidas')r=f.quadroStatus===200?reply(200,SAIDAS[params.sku]||[]):reply(f.quadroStatus,{});
   else if(u.pathname==='/api/estoque/check'&&method==='POST')r=f.checkStatus===200?reply(200,{ok:true}):reply(f.checkStatus,{detail:f.checkStatus===403?{code:'forbidden'}:'erro'});
   else if(/^\/api\/(produto-regras|produto-cadastros|produto-midias)\//.test(u.pathname))r=reply(503,{});
+  // M-300: a rota leve do saldo (sem f.mudancas, como o ERP de antes: 404).
+  else if(u.pathname==='/api/erp-local/stock-changes'&&f.mudancas)r=reply(200,f.mudancas(params));
   else r=reply(404,{});
   if(f.hold&&f.hold(u.pathname,params,method))return new Promise(res=>f.pending.push({path:u.pathname,params,soltar:()=>res(r)}));
   return r;
@@ -496,4 +498,45 @@ test('M-256: uma função só — os atalhos da Data e a conta dos dias num arqu
  const copia="const DATA_ATALHOS=[['hoje','Hoje',0],['7','Últimos 7 dias',6],['30','Últimos 30 dias',29]];\nfunction diasAntes(dia,n){return dia;}";
  const duas=movAtalhosDaData({...arquivos,'outra-tela.js':copia});
  assert.equal(duas.diasAntes.length,2);assert.equal(duas.atalhos.length,2);
+});
+
+// M-300 item 5 (02/12/2026): a aba relê sozinha. A rota leve do saldo (GET /api/erp-local/stock-changes,
+// M-298; só com o state do ERP na tela) traz os SKUs que mudaram; com algum da lista, a aba relê a lista do
+// período e o quadro aberto dele, até 1 vez a cada 15 s, e troca no lugar só Entrada, Saída, Saldo e
+// Reserva — sem redesenhar (foco, quadro e a linha ficam). O SKU que não está na lista não relê nada.
+test('M-300 item 5: veio SKU da lista pela rota leve — relê a lista e o quadro aberto dele (até 1 vez a cada 15 s) e troca no lugar só Entrada, Saída, Saldo e Reserva',async()=>{
+ const e=await setup(),{d,f,w}=e;
+ Object.defineProperty(d,'hidden',{value:false,configurable:true});
+ for(const sku of ['a001.pi','a001.ci','c900'])f.state.products.push({sku,name:sku,kind:'simple',components:[],balances:[{depot:'geral',physical:'1',reserved:'0',available:'1'}]});
+ let marca=1,mudou=[];
+ f.mudancas=p=>p.desde===undefined?{marca,itens:[]}:{marca:++marca,itens:mudou.map(sku=>({sku,balances:[{depot:'geral',physical:'2',reserved:'0',available:'2'}],bling:null}))};
+ await e.t.refresh();await settle();
+ await e.entrar();
+ await e.abrir('a001.pi','Entrada');
+ assert.equal(e.quadroLinhas().length,6);
+ const row=e.row('a001.pi'),busca=d.querySelector('[data-mov-q]');busca.value='a0';busca.focus();
+ const leituras=e.leituras().length,quadros=e.quadros().length;
+ // Um SKU que não está na lista: nada é relido.
+ mudou=['dg088.ci'];await w.eval('stockChangesPoll()');await wait(5);await settle();
+ assert.equal(e.leituras().length,leituras);
+ // O a001.pi mudou (entrou 2, a conferência mudou também no servidor): a lista e o quadro relidos; só os 4 números trocam.
+ const ENTRA={data_hora:'2026-12-02T23:00:00Z',quem:'harry potter',quantidade:2,observacao:'compra'};
+ ENTRADAS['a001.pi'].unshift(ENTRA);
+ f.mudar=rows=>rows.map(r=>r.sku==='a001.pi'?{...r,entrada:9,saldo:32,reserva:1,conferido:true}:r);
+ mudou=['a001.pi'];await w.eval('stockChangesPoll()');await wait(5);await settle();
+ try{
+  assert.equal(e.leituras().length,leituras+1);assert.equal(e.quadros().length,quadros+1);
+  assert.deepEqual(['Entrada','Saída','Saldo','Reserva'].map(h=>e.text('a001.pi',h)),['9','4','32','1']);
+  assert.equal(e.row('a001.pi'),row,'a mesma linha');assert.equal(e.row('a001.pi').querySelector('[data-mov-conferir]').checked,false,'o Conferido não é trocado');
+  assert.equal(d.activeElement,busca);assert.equal(busca.value,'a0');
+  assert.equal(e.quadroLinhas().length,7);assert.equal(e.quadroLinhas()[0][1],'harry potter');
+  assert.match(d.querySelector('[data-mov-quadro-total]').textContent,/Total 9/);
+  // De novo em menos de 15 s: espera; passados os 15 s, uma releitura só.
+  const orig=w.setTimeout;let adiada=0;w.setTimeout=(fn,ms,...a)=>{if(ms===15000){adiada=ms;ms=20;}return orig(fn,ms,...a);};
+  f.mudar=rows=>rows.map(r=>r.sku==='a001.pi'?{...r,entrada:9,saldo:31,reserva:1}:r);
+  await w.eval('stockChangesPoll()');await w.eval('stockChangesPoll()');await settle();
+  assert.equal(e.leituras().length,leituras+1,'ainda não');assert.equal(adiada,15000);
+  await wait(40);await settle();w.setTimeout=orig;
+  assert.equal(e.leituras().length,leituras+2,'uma só');assert.equal(e.text('a001.pi','Saldo'),'31');
+ }finally{ENTRADAS['a001.pi'].shift();}
 });

@@ -9,18 +9,22 @@ pelo extrato. O robô de 2 min da entrada termina as pendentes. O estoque é sem
 from __future__ import annotations
 
 import asyncio
+import re
+import time
 from collections.abc import Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 import httpx
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import delete, select, text
+from sqlalchemy import delete, event, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+import app.db as _db
 from app.db import session_scope
 from app.models import (
     BlingKitComponent,
@@ -32,16 +36,19 @@ from app.models import (
 )
 from app.models.alert import Alert
 from app.models.stock_movement import StockMovement
+from app.routers import estoque_saidas as rota
 from app.services import devolution_stock_return as dsr
 from app.services import estoque_saida as svc
 from app.services import estoque_transferencia as transf
 from app.services.marketplaces.bling import BlingCloudflareError
+from app.services.rate_limit import RateLimitError
 
 pytestmark = pytest.mark.asyncio
 
 URL = "/api/estoque/saidas"
 KIT = "Kit não tem estoque próprio: dê saída nas peças"
-OK_TXT = "Saída lançada. O saldo atualiza em alguns minutos."
+# M-299: sem "O saldo atualiza em alguns minutos." (a tela mostra na hora).
+OK_TXT = "Saída lançada."
 ANDAMENTO = "Saída registrada. O DaVinci termina sozinho e avisa se precisar de alguém."
 FALHOU_TXT = "A saída não foi lançada."
 DUVIDA = "Não deu para confirmar a saída. Confira o estoque antes de lançar de novo."
@@ -80,10 +87,13 @@ class FakeEstoque:
         self.lancamentos: list[dict] = []
         self.bloqueio: asyncio.Event | None = None
         self.enviando = asyncio.Event()
+        self.atraso_leitura = 0.0  # M-299: leitura lenta (segundos)
 
     async def _request(self, method, path, *, params=None, json=None):
         assert (method, path) == ("GET", "/estoques/saldos")
         self.leituras += 1
+        if self.atraso_leitura:
+            await asyncio.sleep(self.atraso_leitura)
         if self.leitura_falha is not None:
             raise self.leitura_falha
         ids = [int(v) for k, v in params if k == "idsProdutos[]"]
@@ -225,6 +235,10 @@ async def _avisos(db: AsyncSession, saida: EstoqueSaida | None = None) -> list[A
     return list(
         (await db.execute(select(Alert).where(Alert.dedupe_key.like(filtro)))).scalars().all()
     )
+
+
+def _hora_brt(momento: datetime) -> str:
+    return momento.astimezone(ZoneInfo("America/Sao_Paulo")).strftime("%H:%M")
 
 
 def _post(client: AsyncClient, sku, qtd, chave: str | None, obs=None, **extra):
@@ -619,8 +633,14 @@ async def test_duas_saidas_juntas_uma_so_passa(
     r1, r2 = await asyncio.gather(t1, t2)
     estados = sorted([r1.json()["estado"], r2.json()["estado"]])
     assert estados == ["falhou", "ok"]
+    # M-299: a releitura cita a OUTRA saída (a que passou), nunca a própria.
+    (lancada,) = [x for x in await _saidas(db) if x.status == "ok"]
+    hora = _hora_brt(lancada.lancada_at)
     textos = {r1.json()["texto"], r2.json()["texto"]}
-    assert textos == {OK_TXT, "Só há 0 disponíveis."}
+    assert textos == {
+        OK_TXT,
+        f"Só há 0 disponíveis. A saída de 1, de harry potter, às {hora}, já foi lançada.",
+    }
     assert len(bling.saidas()) == 1 and bling.saldos[Z2825] == (0, 0)
 
 
@@ -858,3 +878,588 @@ async def test_entrada_e_transferencia_iguais_ao_lado_da_saida(
         (A004_PI, "E", 3),
     ]
     assert bling.saldos[Z2825] == (0, 0) and bling.saldos[A004_CD] == (7, 7)
+
+
+# ── M-299: número e hora do lançamento ──────────────────────────────────
+
+_ISO_UTC = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\+00:00")
+CHAVES_POST = {"id", "sku", "quantidade", "estado", "texto", "numero", "lancada_em"}
+CHAVES_GET = CHAVES_POST | {"observacao", "criado_em", "criado_por"}
+
+
+async def test_numero_e_lancada_em_no_ok_iguais_aos_da_ligacao_do_erp(
+    client: AsyncClient, db: AsyncSession, produtos, bling, admin
+):
+    from app.erp_local import bling_mirror
+
+    r = await _post(client, "z2825", 1, "chave-m299-num01", "avaria")
+    body = r.json()
+    (s,) = await _saidas(db)
+    assert set(body) == CHAVES_POST
+    assert body["estado"] == "ok" and body["numero"] == f"S{s.numero}"
+    # No POST ok já vem preenchida: a lancada_at, com fuso, até o segundo.
+    assert _ISO_UTC.fullmatch(body["lancada_em"])
+    assert body["lancada_em"] == s.lancada_at.astimezone(UTC).isoformat(timespec="seconds")
+    # Igual à ligação "S7" do /stock-movements do ERP (manuais[].numero e .lancada_em), que lê
+    # a mesma linha do banco (o fuso de lá pode ser o de Brasília).
+    (lado,) = bling_mirror._manual_sides(
+        [
+            {
+                "tipo": "saida",
+                "numero": str(s.numero),
+                "sku": "z2825",
+                "bling_id": str(Z2825),
+                "quantidade": "1",
+                "observacao": "avaria",
+                "quem": "harry potter",
+                "tentativa_at": s.tentativa_at.isoformat(),
+                "lancada_at": s.lancada_at.astimezone(ZoneInfo("America/Sao_Paulo")).isoformat(),
+            }
+        ],
+        datetime.now(UTC),
+    )
+    assert lado["number"] == body["numero"]
+    assert lado["moment"].isoformat(timespec="seconds") == body["lancada_em"]
+    # Chave repetida: a mesma resposta, com o mesmo número e a mesma hora.
+    r2 = await _post(client, "z2825", 1, "chave-m299-num01", "avaria")
+    assert r2.json() == body
+    (linha,) = (await client.get(f"{URL}?sku=z2825")).json()
+    assert set(linha) == CHAVES_GET
+    assert (linha["numero"], linha["lancada_em"]) == (body["numero"], body["lancada_em"])
+    # Frações de segundo ficam de fora, como na ligação do ERP; o fuso é sempre o UTC.
+    await db.execute(
+        EstoqueSaida.__table__.update()
+        .where(EstoqueSaida.id == s.id)
+        .values(lancada_at=datetime(2026, 12, 2, 21, 15, 12, 987654, tzinfo=UTC))
+    )
+    await db.commit()
+    (linha,) = (await client.get(f"{URL}?sku=z2825")).json()
+    assert linha["lancada_em"] == "2026-12-02T21:15:12+00:00"
+    assert (await _post(client, "z2825", 1, "chave-m299-num01", "avaria")).json()[
+        "lancada_em"
+    ] == "2026-12-02T21:15:12+00:00"
+
+
+async def test_numero_sem_lancada_em_nos_outros_estados(
+    client: AsyncClient, db: AsyncSession, produtos, bling, admin, monkeypatch
+):
+    """falhou, sem_confirmacao, pendente e enviando: o número, e lancada_em null (nunca a hora
+    de criação) — no POST, na chave repetida e no GET."""
+    # falhou: a releitura barra.
+    bling.saldos_seguintes = [{DG019: (2000, 2000)}, {DG019: (0, 0)}]
+    r = await _post(client, "dg019.ra", 3, "chave-m299-est01")
+    assert r.json()["estado"] == "falhou"
+    # sem_confirmacao: o envio não respondeu.
+    bling.falhas = [httpx.ReadTimeout("timeout")]
+    r = await _post(client, "dg019.ra", 4, "chave-m299-est02")
+    assert r.json()["estado"] == "sem_confirmacao"
+    # pendente: a trava está com outro.
+    monkeypatch.setattr(transf, "_trava_origem", _trava_curta)
+    async with _segurando_a_trava(Z2825):
+        r = await _post(client, "z2825", 1, "chave-m299-est03")
+    assert r.json()["estado"] == "pendente"
+    # enviando: caiu no meio do envio.
+    parada = await _pendente(db, admin, "a004.cd", 1, "chave-m299-est04", idade_min=3)
+    await svc._marcar_enviando(parada.id, (svc.PENDENTE,))
+
+    por_chave = {s.idem_key: s for s in await _saidas(db)}
+    lista = {x["id"]: x for x in (await client.get(URL)).json()}
+    for chave, sku, qtd, estado in (
+        ("chave-m299-est01", "dg019.ra", 3, "falhou"),
+        ("chave-m299-est02", "dg019.ra", 4, "sem_confirmacao"),
+        ("chave-m299-est03", "z2825", 1, "pendente"),
+        ("chave-m299-est04", "a004.cd", 1, "enviando"),
+    ):
+        s = por_chave[chave]
+        assert s.lancada_at is None
+        linha = lista[str(s.id)]
+        assert set(linha) == CHAVES_GET
+        assert (linha["estado"], linha["numero"], linha["lancada_em"]) == (
+            estado,
+            f"S{s.numero}",
+            None,
+        )
+        r = await _post(client, sku, qtd, chave)
+        assert r.status_code == 200, r.text
+        assert set(r.json()) == CHAVES_POST
+        assert (r.json()["numero"], r.json()["lancada_em"]) == (f"S{s.numero}", None)
+
+
+# ── M-299: GET /api/estoque/disponivel ──────────────────────────────────
+
+URL_DISP = "/api/estoque/disponivel"
+SALDO_ILEGIVEL = "Não consegui conferir o saldo agora. Tente de novo."
+
+
+async def test_disponivel_caminho_reserva_negativa_e_negativo(
+    client: AsyncClient, db: AsyncSession, produtos, bling, admin
+):
+    casos = [
+        # a001.ci: 423 com reserva 1 → 422 (o exemplo do pedido).
+        ("A001.CI", "a001.ci", 423, 1, 422),
+        # Reserva negativa (pedido de entrada em aberto): vale o físico.
+        ("res.neg", "res.neg", 5, -3, 5),
+        # Negativo: 0.
+        ("neg001", "neg001", -3, 0, 0),
+        ("z2825", "z2825", 1, 0, 1),
+    ]
+    for pedido, sku, fisico, reservado, disp in casos:
+        antes = datetime.now(UTC).replace(microsecond=0)
+        r = await client.get(URL_DISP, params={"sku": pedido})
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert set(body) == {"sku", "fisico", "reservado", "disponivel", "lido_em"}
+        assert (body["sku"], body["fisico"], body["reservado"], body["disponivel"]) == (
+            sku,
+            fisico,
+            reservado,
+            disp,
+        )
+        assert _ISO_UTC.fullmatch(body["lido_em"])
+        assert antes <= datetime.fromisoformat(body["lido_em"]) <= datetime.now(UTC)
+    assert bling.leituras == len(casos)  # uma leitura por chamada, sem cache
+
+
+async def test_disponivel_n_passa_e_n_mais_1_nao(
+    client: AsyncClient, db: AsyncSession, produtos, bling, admin
+):
+    n = (await client.get(URL_DISP, params={"sku": "a001.ci"})).json()["disponivel"]
+    assert n == 422
+    r = await _post(client, "a001.ci", n + 1, "chave-m299-n0001")
+    assert r.status_code == 422
+    assert r.json()["detail"] == {"code": "sem_disponivel", "message": "Só há 422 disponíveis."}
+    r = await _post(client, "a001.ci", n, "chave-m299-n0002")
+    assert r.json()["estado"] == "ok"
+    body = (await client.get(URL_DISP, params={"sku": "a001.ci"})).json()
+    assert (body["fisico"], body["reservado"], body["disponivel"]) == (1, 1, 0)
+    # Reserva negativa: o físico passa, um a mais não.
+    n = (await client.get(URL_DISP, params={"sku": "res.neg"})).json()["disponivel"]
+    assert (await _post(client, "res.neg", n + 1, "chave-m299-n0003")).status_code == 422
+    assert (await _post(client, "res.neg", n, "chave-m299-n0004")).json()["estado"] == "ok"
+
+
+async def test_disponivel_recusas_da_saida_sem_ler_o_saldo(
+    client: AsyncClient, db: AsyncSession, produtos, bling, admin
+):
+    casos = [
+        ("dg019.ra+a001.ra", "kit", KIT),
+        ("b011", "kit", KIT),
+        ("kitestrutura", "kit", KIT),
+        ("dg023.ra", "nao_simples", "dg023.ra não pode ter saída de estoque."),
+        ("dg020.ra", "inativo", "dg020.ra não pode ter saída de estoque."),
+        ("DG022.RA", "inativo", "dg022.ra não pode ter saída de estoque."),
+        ("dg021.ra", "sem_bling", "dg021.ra não pode ter saída de estoque."),
+        ("nada999", "nao_encontrado", "Produto não encontrado."),
+        ("", "nao_encontrado", "Produto não encontrado."),
+        (None, "nao_encontrado", "Produto não encontrado."),
+        ("x" * 300, "nao_encontrado", "Produto não encontrado."),
+    ]
+    for i, (sku, code, msg) in enumerate(casos):
+        params = {} if sku is None else {"sku": sku}
+        r = await client.get(URL_DISP, params=params)
+        assert r.status_code == 422, (sku, r.text)
+        assert r.json()["detail"] == {"code": code, "message": msg}
+        # As mesmas da Saída.
+        if sku is not None and len(sku) <= 80:
+            rp = await _post(client, sku, 1, f"chave-m299-rec{i:03d}")
+            assert rp.json()["detail"] == {"code": code, "message": msg}
+    assert bling.leituras == 0 and await _saidas(db) == []
+
+
+async def test_disponivel_so_administrador(
+    client: AsyncClient, make_user, auth_as: Callable, produtos, bling
+):
+    auth_as(
+        await make_user(
+            role=UserRole.USER,
+            permissions={"controle_estoque": {"view": True, "edit": True}},
+        )
+    )
+    r = await client.get(URL_DISP, params={"sku": "a001.ci"})
+    assert r.status_code == 403
+    assert r.json()["detail"]["code"] == "admin_only"
+    assert bling.leituras == 0
+
+
+async def test_disponivel_sem_conexao_ou_sem_leitura_503(
+    client: AsyncClient, db: AsyncSession, produtos, bling, admin, monkeypatch
+):
+    esperado = {"code": "saldo_indisponivel", "message": SALDO_ILEGIVEL}
+    bling.leitura_falha = BlingCloudflareError("status=429")
+    r = await client.get(URL_DISP, params={"sku": "z2825"})
+    assert (r.status_code, r.json()["detail"]) == (503, esperado)
+    bling.leitura_falha = httpx.ReadTimeout("timeout")
+    r = await client.get(URL_DISP, params={"sku": "z2825"})
+    assert (r.status_code, r.json()["detail"]) == (503, esperado)
+    # O produto não veio na leitura: não deu para conferir (nunca 0).
+    bling.leitura_falha = None
+    del bling.saldos[Z2825]
+    r = await client.get(URL_DISP, params={"sku": "z2825"})
+    assert (r.status_code, r.json()["detail"]) == (503, esperado)
+
+    # Sem conexão: o mesmo texto, nunca "Não consegui lançar agora".
+    async def _sem(_session):
+        return None
+
+    monkeypatch.setattr(dsr, "_get_bling_client", _sem)
+    r = await client.get(URL_DISP, params={"sku": "a001.ci"})
+    assert (r.status_code, r.json()["detail"]) == (503, esperado)
+
+    async def _quebrou(_session):
+        raise RuntimeError("sem credenciais")
+
+    monkeypatch.setattr(dsr, "_get_bling_client", _quebrou)
+    r = await client.get(URL_DISP, params={"sku": "a001.ci"})
+    assert (r.status_code, r.json()["detail"]) == (503, esperado)
+
+
+async def test_disponivel_leitura_de_10s_responde_503_em_5s(
+    client: AsyncClient, db: AsyncSession, produtos, bling, admin
+):
+    assert rota.PRAZO_DISPONIVEL_S == 5.0
+    bling.atraso_leitura = 10
+    t0 = time.monotonic()
+    r = await client.get(URL_DISP, params={"sku": "a001.ci"})
+    gasto = time.monotonic() - t0
+    try:
+        assert r.status_code == 503
+        assert r.json()["detail"] == {"code": "saldo_indisponivel", "message": SALDO_ILEGIVEL}
+        assert 4.5 <= gasto < 6.0, gasto
+        # A leitura atrasada não é cortada no meio (um token renovado ali não se perde): segue
+        # sozinha, já sem ninguém esperando.
+        assert len(rota._LEITURAS_SOLTAS) == 1
+    finally:
+        soltas = list(rota._LEITURAS_SOLTAS)
+        for t in soltas:
+            t.cancel()  # só o Bling de mentira deste teste
+        await asyncio.gather(*soltas, return_exceptions=True)
+    # Lenta, mas dentro do prazo: o número.
+    bling.atraso_leitura = 0.5
+    r = await client.get(URL_DISP, params={"sku": "a001.ci"})
+    assert r.status_code == 200 and r.json()["disponivel"] == 422
+
+
+async def test_disponivel_nao_pega_nem_espera_a_trava(
+    client: AsyncClient, db: AsyncSession, produtos, bling, admin
+):
+    async with _segurando_a_trava(A001_CI):
+        t0 = time.monotonic()
+        r = await client.get(URL_DISP, params={"sku": "a001.ci"})
+        gasto = time.monotonic() - t0
+    assert r.status_code == 200 and r.json()["disponivel"] == 422
+    assert gasto < 2.0, gasto
+
+
+async def test_disponivel_so_le_nada_gravado_sem_cache(
+    client: AsyncClient, db: AsyncSession, produtos, bling, admin
+):
+    comandos: list[str] = []
+
+    def _ver(conn, cursor, statement, params, context, executemany):
+        comandos.append(statement)
+
+    motor = _db.engine.sync_engine
+    event.listen(motor, "before_cursor_execute", _ver)
+    try:
+        r1 = await client.get(URL_DISP, params={"sku": "a001.ci"})
+        bling.saldos[A001_CI] = (400, 390)
+        r2 = await client.get(URL_DISP, params={"sku": "a001.ci"})
+    finally:
+        event.remove(motor, "before_cursor_execute", _ver)
+    assert (r1.json()["disponivel"], r2.json()["disponivel"]) == (422, 390)
+    assert bling.leituras == 2 and bling.tentativas == 0
+    assert comandos, "a rota não leu o produto"
+    escritas = [
+        c for c in comandos if c.lstrip().split()[0].upper() in {"INSERT", "UPDATE", "DELETE"}
+    ]
+    assert escritas == []
+    assert not any("advisory" in c.lower() for c in comandos)
+    assert await _saidas(db) == [] and await _avisos(db) == []
+    (p,) = (
+        (
+            await db.execute(
+                select(Product)
+                .where(Product.bling_product_id == A001_CI)
+                .execution_options(populate_existing=True)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert p.stock in (None, 0)  # a cópia do saldo não é tocada
+
+
+async def test_disponivel_limite_por_pessoa_nunca_nos_post(
+    client: AsyncClient, db: AsyncSession, produtos, bling, admin, monkeypatch
+):
+    async def _estourou(**_kw):
+        raise RateLimitError(retry_after=7)
+
+    monkeypatch.setattr(rota, "sliding_window_check", _estourou)
+    r = await client.get(URL_DISP, params={"sku": "a001.ci"})
+    assert r.status_code == 429
+    assert r.json()["detail"] == {"code": "limite_consultas", "message": SALDO_ILEGIVEL}
+    assert r.headers["Retry-After"] == "7" and bling.leituras == 0
+    # Os POST não têm limite.
+    assert (await _post(client, "z2825", 1, "chave-m299-lim01")).json()["estado"] == "ok"
+
+    # O contador fora do ar não barra a janela.
+    async def _fora(**_kw):
+        raise ConnectionError("redis fora")
+
+    monkeypatch.setattr(rota, "sliding_window_check", _fora)
+    r = await client.get(URL_DISP, params={"sku": "a001.ci"})
+    assert r.status_code == 200 and r.json()["disponivel"] == 422
+
+
+async def test_disponivel_limite_de_verdade_por_pessoa(
+    client: AsyncClient, db: AsyncSession, produtos, bling, admin, make_user, auth_as, monkeypatch
+):
+    from app.redis_client import redis
+
+    try:
+        await asyncio.wait_for(redis.ping(), 1)
+    except Exception:  # noqa: BLE001
+        pytest.skip("sem Redis local")
+    monkeypatch.setattr(rota, "LIMITE_DISPONIVEL_MIN", 2)
+    for _ in range(2):
+        assert (await client.get(URL_DISP, params={"sku": "z2825"})).status_code == 200
+    r = await client.get(URL_DISP, params={"sku": "z2825"})
+    assert r.status_code == 429 and int(r.headers["Retry-After"]) >= 1
+    # Outra pessoa: conta própria.
+    outro = await make_user(role=UserRole.ADMIN)
+    auth_as(outro)
+    assert (await client.get(URL_DISP, params={"sku": "z2825"})).status_code == 200
+
+
+# ── M-299: recusa explicada ─────────────────────────────────────────────
+
+
+async def _outra(
+    db: AsyncSession,
+    *,
+    status: str = "ok",
+    criada_min: float = 6,
+    lancada_min: float | None = None,
+    qtd: int = 54,
+    nome: str = "harry potter",
+    pid: int = Z2825,
+    sku: str = "z2825",
+) -> EstoqueSaida:
+    """Outra saída manual já gravada, criada há `criada_min` (lançada há `lancada_min`)."""
+    agora = datetime.now(UTC)
+    s = EstoqueSaida(
+        idem_key=f"outra-{uuid4().hex[:16]}",
+        sku=sku,
+        bling_product_id=pid,
+        quantidade=qtd,
+        criado_por=None,
+        criado_por_nome=nome,
+        status=status,
+    )
+    db.add(s)
+    await db.commit()
+    valores = {"created_at": agora - timedelta(minutes=criada_min)}
+    if lancada_min is not None:
+        valores["lancada_at"] = agora - timedelta(minutes=lancada_min)
+    await db.execute(
+        EstoqueSaida.__table__.update().where(EstoqueSaida.id == s.id).values(**valores)
+    )
+    await db.commit()
+    await db.refresh(s)
+    return s
+
+
+async def test_texto_recusa_hora_de_brasilia_e_quantidade():
+    quando = datetime(2026, 12, 2, 21, 15, 12, tzinfo=UTC)  # 18:15 em Brasília
+    outra = svc.SaidaRecente(54, "harry potter", "ok", quando)
+    assert svc.texto_recusa(0, outra) == (
+        "Só há 0 disponíveis. A saída de 54, de harry potter, às 18:15, já foi lançada."
+    )
+    for status in ("pendente", "enviando"):
+        assert svc.texto_recusa(0, svc.SaidaRecente(54, "harry potter", status, quando)) == (
+            "Só há 0 disponíveis. A saída de 54, de harry potter, às 18:15, está sendo lançada."
+        )
+    assert svc.texto_recusa(1000, svc.SaidaRecente(1000, "", "ok", quando)) == (
+        "Só há 1.000 disponíveis. A saída de 1.000, às 18:15, já foi lançada."
+    )
+    assert svc.texto_recusa(1, None) == "Só há 1 disponível."
+    # Não cabe (nome enorme): só a 1ª frase.
+    assert svc.texto_recusa(3, svc.SaidaRecente(5, "x" * 600, "ok", quando)) == (
+        "Só há 3 disponíveis."
+    )
+
+
+@pytest.mark.parametrize(
+    "status,fim",
+    [
+        ("ok", "já foi lançada."),
+        ("pendente", "está sendo lançada."),
+        ("enviando", "está sendo lançada."),
+        ("falhou", None),
+        ("sem_confirmacao", None),
+    ],
+)
+async def test_recusa_na_conferencia_cita_a_outra_saida_por_estado(
+    client: AsyncClient, db: AsyncSession, produtos, bling, admin, status, fim
+):
+    outra = await _outra(db, status=status, lancada_min=5 if status == "ok" else None)
+    r = await _post(client, "z2825", 2, "chave-m299-rec001")
+    assert r.status_code == 422
+    if fim is None:
+        esperado = "Só há 1 disponível."
+    else:
+        hora = _hora_brt(outra.lancada_at or outra.created_at)
+        esperado = f"Só há 1 disponível. A saída de 54, de harry potter, às {hora}, {fim}"
+    assert r.json()["detail"] == {"code": "sem_disponivel", "message": esperado}
+    assert bling.tentativas == 0 and len(await _saidas(db)) == 1  # nada gravado
+
+
+@pytest.mark.parametrize(
+    "status,criada,lancada,cita",
+    [
+        ("ok", 45, 29, True),  # conta a lancada_at, não a criação
+        ("ok", 45, 31, False),
+        ("pendente", 29, None, True),  # sem lancada_at, a criação
+        ("pendente", 31, None, False),
+    ],
+)
+async def test_recusa_conta_30_minutos(
+    client: AsyncClient, db: AsyncSession, produtos, bling, admin, status, criada, lancada, cita
+):
+    outra = await _outra(db, status=status, criada_min=criada, lancada_min=lancada)
+    r = await _post(client, "z2825", 2, "chave-m299-min001")
+    msg = r.json()["detail"]["message"]
+    if cita:
+        fim = "já foi lançada." if status == "ok" else "está sendo lançada."
+        hora = _hora_brt(outra.lancada_at or outra.created_at)
+        assert msg == f"Só há 1 disponível. A saída de 54, de harry potter, às {hora}, {fim}"
+    else:
+        assert msg == "Só há 1 disponível."
+
+
+async def test_recusa_vale_a_mais_nova_do_mesmo_produto_e_sem_nome(
+    client: AsyncClient, db: AsyncSession, produtos, bling, admin
+):
+    await _outra(db, status="ok", criada_min=21, lancada_min=20, qtd=3)
+    nova = await _outra(db, status="pendente", criada_min=4, qtd=1000, nome="ron weasley")
+    # Outro produto (mais nova ainda): não conta.
+    await _outra(db, status="ok", criada_min=2, lancada_min=1, qtd=7, pid=DG019, sku="dg019.ra")
+    r = await _post(client, "z2825", 2, "chave-m299-mn001")
+    assert r.json()["detail"]["message"] == (
+        f"Só há 1 disponível. A saída de 1.000, de ron weasley, às "
+        f"{_hora_brt(nova.created_at)}, está sendo lançada."
+    )
+    # Sem nome: sem ", de …".
+    semnome = await _outra(db, status="ok", criada_min=2, lancada_min=1, qtd=54, nome="  ")
+    r = await _post(client, "z2825", 2, "chave-m299-mn002")
+    assert r.json()["detail"]["message"] == (
+        f"Só há 1 disponível. A saída de 54, às {_hora_brt(semnome.lancada_at)}, já foi lançada."
+    )
+    # Outro produto sem saída recente dele: o texto de hoje.
+    r = await _post(client, "a001.ci", 423, "chave-m299-mn003")
+    assert r.json()["detail"]["message"] == "Só há 422 disponíveis."
+
+
+async def test_releitura_cita_a_outra_e_nunca_a_propria(
+    client: AsyncClient, db: AsyncSession, produtos, bling, admin
+):
+    outra = await _outra(db, status="ok", criada_min=3, lancada_min=2, qtd=54)
+    bling.saldos_seguintes = [{Z2825: (1, 1)}, {Z2825: (1, 0)}]
+    r = await _post(client, "z2825", 1, "chave-m299-rel01")
+    esperado = (
+        f"Só há 0 disponíveis. A saída de 54, de harry potter, às "
+        f"{_hora_brt(outra.lancada_at)}, já foi lançada."
+    )
+    assert r.status_code == 200
+    assert (r.json()["estado"], r.json()["texto"]) == ("falhou", esperado)
+    (s,) = [x for x in await _saidas(db) if x.idem_key == "chave-m299-rel01"]
+    assert (s.status, s.erro, s.tentativa_at) == ("falhou", esperado, None)
+    assert bling.tentativas == 0
+
+
+async def test_robo_recusa_cita_a_outra_no_sino(db: AsyncSession, produtos, bling, admin):
+    outra = await _outra(db, status="ok", criada_min=3, lancada_min=2, qtd=1000)
+    await _pendente(db, admin, "z2825", 1, "chave-m299-robo1", idade_min=2)
+    bling.saldos[Z2825] = (1, 0)
+    out = await svc.processar_pendentes(bling)
+    assert out["lancadas"] == 1 and bling.tentativas == 0
+    esperado = (
+        f"Só há 0 disponíveis. A saída de 1.000, de harry potter, às "
+        f"{_hora_brt(outra.lancada_at)}, já foi lançada."
+    )
+    (s,) = [x for x in await _saidas(db) if x.idem_key == "chave-m299-robo1"]
+    assert (s.status, s.erro) == ("falhou", esperado)
+    (aviso,) = await _avisos(db, s)
+    assert aviso.message == esperado
+
+
+@pytest.mark.parametrize("consulta", ["erro", "lenta"])
+async def test_consulta_da_outra_com_erro_texto_de_hoje_sem_500(
+    client: AsyncClient, db: AsyncSession, produtos, bling, admin, monkeypatch, consulta
+):
+    await _outra(db, status="ok", criada_min=3, lancada_min=2)
+    sql = "1/0" if consulta == "erro" else "pg_sleep(10)"
+    monkeypatch.setattr(svc, "consulta_recente", lambda pid, *, sem, agora: select(text(sql)))
+    # Na conferência: a recusa de hoje, nada gravado.
+    t0 = time.monotonic()
+    r = await _post(client, "z2825", 2, "chave-m299-err01")
+    assert time.monotonic() - t0 < 5
+    assert r.status_code == 422
+    assert r.json()["detail"] == {"code": "sem_disponivel", "message": "Só há 1 disponível."}
+    # Na releitura (POST): "falhou" gravado igual, com o texto de hoje.
+    bling.saldos_seguintes = [{Z2825: (1, 1)}, {Z2825: (1, 0)}]
+    r = await _post(client, "z2825", 1, "chave-m299-err02")
+    assert r.status_code == 200
+    assert (r.json()["estado"], r.json()["texto"]) == ("falhou", "Só há 0 disponíveis.")
+    # No robô, com o sino.
+    await _pendente(db, admin, "z2825", 1, "chave-m299-err03", idade_min=2)
+    bling.saldos[Z2825] = (1, 0)
+    await svc.processar_pendentes(bling)
+    estados = {s.idem_key: (s.status, s.erro) for s in await _saidas(db)}
+    assert estados["chave-m299-err02"] == ("falhou", "Só há 0 disponíveis.")
+    assert estados["chave-m299-err03"] == ("falhou", "Só há 0 disponíveis.")
+    assert "chave-m299-err01" not in estados
+    (s,) = [x for x in await _saidas(db) if x.idem_key == "chave-m299-err03"]
+    (aviso,) = await _avisos(db, s)
+    assert aviso.message == "Só há 0 disponíveis."
+    assert bling.tentativas == 0
+
+
+async def test_transferir_igual(client: AsyncClient, db: AsyncSession, produtos, bling, admin):
+    """A transferência não ganha campos nem textos da M-299; a saída dela não conta como
+    "outra saída manual"."""
+    corpo = {"linhas": [{"origem": "a004.cd", "destino": "a004.pi", "quantidade": 10}]}
+    r = await client.post(
+        "/api/estoque/transferencias", json=corpo, headers={"Idempotency-Key": "transf-m299-1"}
+    )
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert set(body) == {
+        "id",
+        "numero",
+        "criado_em",
+        "criado_por",
+        "observacao",
+        "estado",
+        "linhas",
+    }
+    assert isinstance(body["numero"], int)
+    assert set(body["linhas"][0]) == {
+        "id",
+        "ordem",
+        "origem",
+        "destino",
+        "quantidade",
+        "custo",
+        "estado",
+        "texto",
+        "saida_status",
+        "entrada_status",
+        "pode_resolver",
+        "precisa_conferir",
+        "pode_ja_lancou",
+        "tentativa",
+    }
+    r = await _post(client, "a004.cd", 1, "chave-m299-tr001")
+    assert r.json()["detail"] == {"code": "sem_disponivel", "message": "Só há 0 disponíveis."}

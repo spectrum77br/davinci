@@ -17,6 +17,7 @@
 // redesenho de cada minuto do modo consulta não relê: só quando o dia vira com um atalho da Data
 // marcado; e não perde o foco, o menu aberto nem o quadro. Busca, filtros, Layout, páginas e Excel
 // trabalham sobre as linhas já lidas.
+// M-300 (02/12/2026): e sozinha, quando a rota leve do saldo traz um SKU da lista (fim do arquivo).
 
 // ─── Datas pelo dia de Brasília ──────────────────────────────────────────────────────────────────
 // "Uma função só" com o Pedidos 2 (M-257, publicada antes): os atalhos Hoje / Últimos 7 dias / Últimos
@@ -402,3 +403,62 @@ setInterval(()=>{
  if(!movNaTela()||!movAtalho)return;
  const p=periodoDoAtalho(movAtalho);if(p.de!==movDe||p.ate!==movAte)movRender();
 },60000);
+
+// ─── M-300 item 5: a aba relê sozinha (troca de propósito o "só ao entrar, na Data e no Atualizar") ──
+// A rota leve do saldo (product-stock.js, stockChangesApply: só roda com o state do ERP na tela, ou seja,
+// para quem já lê o /api/erp-local) avisa os SKUs que mudaram. Com algum deles na lista, a aba relê a lista
+// do período (GET /api/estoque/movimentacao) e, se o quadro aberto é de um deles, o quadro — no máximo uma
+// vez a cada 15 s — e troca no lugar só Entrada, Saída, Saldo e Reserva das linhas (e as linhas do quadro),
+// sem redesenhar: foco, rolagem, menu, filtros e página ficam. Erro: fica o que estava, sem aviso. Quem só
+// tiver esta aba (M-258) não tem o state nem a rota leve: nada disto roda, como hoje.
+const MOV_RELER_MS=15000,MOV_NUMEROS=['entrada','saida','saldo','reserva'];
+let movRelidoEm=-Infinity,movRelerTimer=0,movRelerSkus=new Set(),movRelerSeq=0;
+function movSaldoMudou(skus){
+ if(!movNaTela()||!movRows||!movLido||movInvalida)return;
+ const nossos=new Set(movRows.map(r=>r.sku.toLowerCase())),hit=(skus||[]).filter(s=>nossos.has(String(s).toLowerCase()));
+ if(!hit.length)return;
+ for(const s of hit)movRelerSkus.add(String(s).toLowerCase());
+ if(!movRelerTimer)movRelerTimer=setTimeout(movReler,Math.max(0,movRelidoEm+MOV_RELER_MS-Date.now()));
+}
+async function movReler(){
+ movRelerTimer=0;
+ const skus=movRelerSkus;movRelerSkus=new Set();
+ if(!movNaTela()||!movLido||movCarregando)return;
+ movRelidoEm=Date.now();
+ const lido=movLido,chave=movChave,seq=++movRelerSeq;
+ let linhas=null;
+ try{const r=await movLer(`/api/estoque/movimentacao?${new URLSearchParams({de:lido.de,ate:lido.ate})}`),d=await r.json().catch(()=>null);linhas=r.ok?movListaDe(d,'produtos'):null;}catch(_){linhas=null;}
+ // Outro período, Atualizar ou outra releitura depois desta: a resposta não vale.
+ if(seq!==movRelerSeq||movLido!==lido||movChave!==chave||!movNaTela())return;
+ if(linhas){
+  const novas=new Map(linhas.map(movLinha).filter(r=>r.sku).map(r=>[r.sku,r]));
+  for(const r of movRows||[]){
+   const n=novas.get(r.sku);if(!n||MOV_NUMEROS.every(k=>r[k]===n[k]))continue;
+   for(const k of MOV_NUMEROS)r[k]=n[k];
+   movPintarLinha(r);
+  }
+ }
+ const q=movQuadro;if(q&&skus.has(q.sku.toLowerCase()))movQuadroReler(q);
+}
+// As células Entrada, Saída, Saldo e Reserva da linha à vista, refeitas no lugar (só as que mudaram).
+function movPintarLinha(r){
+ const tr=document.querySelector(`table.mov-grid tr[data-mov-row="${movSel(r.sku)}"]`);if(!tr)return;
+ const heads=[...document.querySelectorAll('table.mov-grid thead th')];
+ for(const c of movColunasVisiveis()){
+  if(!MOV_NUMEROS.includes(c.key))continue;
+  const td=tr.children[heads.findIndex(th=>th.dataset.column===c.key)];if(!td)continue;
+  const t=document.createElement('table');t.innerHTML=`<tbody><tr>${movCelula(c,r)}</tr></tbody>`;
+  const novo=t.querySelector('td');if(novo&&novo.outerHTML!==td.outerHTML)td.replaceWith(novo);
+ }
+}
+async function movQuadroReler(q){
+ // Ainda lendo (acabou de abrir): a leitura dele já traz o novo.
+ if(!q.linhas)return;
+ const seq=++movQuadroSeq;
+ let linhas=null;
+ try{const r=await movLer(`/api/estoque/movimentacao/${q.tipo}?${new URLSearchParams({sku:q.sku,de:q.de,ate:q.ate})}`),d=await r.json().catch(()=>null);linhas=r.ok?movListaDe(d,q.tipo):null;}catch(_){linhas=null;}
+ if(seq!==movQuadroSeq||movQuadro!==q||!linhas)return;
+ q.linhas=linhas.map(movLancamento).sort((a,b)=>(Date.parse(b.data_hora)||0)-(Date.parse(a.data_hora)||0));q.erro='';
+ const aside=document.querySelector('[data-mov-quadro]');if(!aside||!movNaTela())return;
+ const box=document.createElement('div');box.innerHTML=movQuadroHtml();const novo=box.firstElementChild;if(novo)aside.replaceWith(novo);
+}

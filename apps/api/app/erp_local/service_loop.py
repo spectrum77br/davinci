@@ -8,7 +8,9 @@ import json
 import logging
 import os
 import sqlite3
+import threading
 import time
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -688,17 +690,145 @@ def copy_follow(erp, state, *, reader=ready_copies, clock=None):
     return report
 
 
-def main():
+# M-298 (02/12/2026): the balance round (bling_mirror.stock_round) on its own thread, beside the
+# full round: every STOCK_EVERY seconds once it is on, with its own connections (the ERP's base
+# waits STOCK_TIMEOUT at most, DaVinci answers in STOCK_TIMEOUT or the read fails). A failure lets
+# the lock go, is noted (one line a minute at most) and a later round tries again, after
+# STOCK_FAIL_WAIT seconds, twice as long each failure in a row up to STOCK_FAIL_WAIT_MAX (a slow
+# DaVinci is not asked again at once); nothing here stops the robot. The log of changes is pruned
+# once an hour.
+# It is born OFF (--stock-every 0): "Antes de ligar, conferir (se não, avisar)" — two of the checks
+# did not pass (DaVinci writes the stock without the reservation in a product notice and in its
+# own refresh, so a physical in passing is copied; a notice out of order is not guarded). The owner
+# turns it on with --stock-every 2 in the worker's command once he has decided.
+STOCK_EVERY = 2.0
+STOCK_EVERY_DEFAULT = 0.0
+STOCK_TIMEOUT = 3.0
+STOCK_FAIL_WAIT = 5.0
+STOCK_FAIL_WAIT_MAX = 30.0
+STOCK_WARN_EVERY = 60
+STOCK_PRUNE_EVERY = 3600
+
+
+class QuickERP(LocalERP):
+    """The ERP for the balance round: the same base, a shorter wait for it (STOCK_TIMEOUT)."""
+
+    @contextmanager
+    def connection(self):
+        db = sqlite3.connect(self.database, timeout=STOCK_TIMEOUT, isolation_level=None)
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA foreign_keys=ON")
+        db.execute("PRAGMA journal_mode=WAL")
+        try:
+            yield db
+        finally:
+            db.close()
+
+
+def _news(report):
+    """What a balance round did worth a line: balances changed, links made."""
+    stock = report.get("estoque") or {}
+    links = {k: (report.get(k) or {}).get("links") for k in ("transferencias", "manuais")}
+    return bool(stock.get("changed") or any(links.values()))
+
+
+def _failures(report):
+    """What went wrong in a balance round (a step that failed, products refused), for the note."""
+    out = {
+        k: v["state"]
+        for k, v in report.items()
+        if isinstance(v, dict) and v.get("state") and v["state"] != "stopped"
+    }
+    refused = (report.get("estoque") or {}).get("refused")
+    if refused:
+        out["recusados"] = refused  # they stay for the full round
+    return out
+
+
+def _fail_wait(failures):
+    """Seconds to wait after `failures` rounds in a row that failed (see STOCK_FAIL_WAIT)."""
+    return min(STOCK_FAIL_WAIT_MAX, STOCK_FAIL_WAIT * 2 ** (failures - 1))
+
+
+def stock_loop(database, every=STOCK_EVERY, *, reader=None, stop=None, erp=None, rounds=None):
+    """The balance round's own loop (see STOCK_EVERY). `rounds` and `stop` are for the tests."""
+    from app.erp_local import bling_mirror
+
+    stop = stop or threading.Event()
+    state, last_warn, last_prune, done, failures = {}, None, None, 0, 0
+
+    def warn(message, *args):
+        nonlocal last_warn
+        if last_warn is None or time.monotonic() - last_warn >= STOCK_WARN_EVERY:
+            last_warn = time.monotonic()
+            log.warning(message, *args)
+
+    while not stop.is_set() and (rounds is None or done < rounds):
+        started = time.monotonic()
+        done += 1
+        try:
+            if erp is None:
+                erp = QuickERP(database)
+            if reader is None:
+                reader = bling_mirror.OwnReader(STOCK_TIMEOUT)
+            report = bling_mirror.stock_round(erp, reader, state)
+            failed = _failures(report)
+            if failed:
+                warn("rodada de saldo com falha %s", failed)
+            if _news(report):
+                log.info("rodada de saldo %s", report)
+            if last_prune is None or started - last_prune >= STOCK_PRUNE_EVERY:
+                last_prune = started
+                bling_mirror.prune_changes(erp)
+            # A product refused stays for the full round: it is not a failure of the round.
+            failures = failures + 1 if set(failed) - {"recusados"} else 0
+        except Exception as error:  # noqa: BLE001 - the robot goes on; the next round tries again
+            warn("rodada de saldo não feita: %s", type(error).__name__)
+            failures += 1
+        if failures:
+            stop.wait(_fail_wait(failures))
+        else:
+            stop.wait(max(0.0, every - (time.monotonic() - started)))
+    return state
+
+
+def start_stock_loop(database, every):
+    """The balance round's thread, only where the full round copies Bling (ERP_READ_TRANSPORT
+    local) and with --stock-every above 0. Returns the thread, or None when off."""
+    if every <= 0 or os.environ.get("ERP_READ_TRANSPORT") != "local":
+        return None
+    thread = threading.Thread(
+        target=stock_loop, args=(database, every), name="rodada-de-saldo", daemon=True
+    )
+    thread.start()
+    return thread
+
+
+def arguments(argv=None):
     parser = argparse.ArgumentParser(description="Recepção contínua das lojas")
     parser.add_argument("--database", required=True, type=Path)
     parser.add_argument("--every", type=int, default=300, help="Rodada completa, em segundos")
     parser.add_argument(
         "--orders-every", type=int, default=60, help="Pedidos de ML, Shopee e TikTok, em segundos"
     )
-    args = parser.parse_args()
+    parser.add_argument(
+        "--stock-every",
+        type=float,
+        default=STOCK_EVERY_DEFAULT,
+        help=f"Rodada só de saldo, em segundos (0 desliga, o padrão; a pedida é {STOCK_EVERY:g})",
+    )
+    return parser.parse_args(argv)
+
+
+def main():
+    args = arguments()
     logging.basicConfig(level=logging.INFO)
     erp = LocalERP(args.database)
     log.info("leituras destravadas na partida %s", native_ingest.release_leases(erp))
+    if start_stock_loop(args.database, args.stock_every):
+        log.info("rodada de saldo a cada %s s", args.stock_every)
+    else:
+        log.info("rodada de saldo desligada (--stock-every %s)", args.stock_every)
     rounds, checked_on, previewed_on, last_full = 0, None, None, None
     reread, copies = {}, {}
     while True:

@@ -227,6 +227,15 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
     from app.erp_local import fiscal_invoices
 
     erp = LocalERP(database)
+    try:
+        # M-298: the log GET /api/erp-local/stock-changes reads, made before anything moves.
+        from app.erp_local import bling_mirror
+
+        bling_mirror.ensure_changes(erp)
+    except sqlite3.Error as error:  # the route answers 503 until the worker makes it
+        logging.getLogger("erp.api").warning(
+            "mudanças de saldo não preparadas: %s", type(error).__name__
+        )
     reference = ReferenceStore(erp, reference_source)
     channels = ChannelFlow(erp)
 
@@ -1856,6 +1865,23 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
             "sku": sku,
             "depot": depot,
         }
+
+    # M-298 (02/12/2026): what changed in the stock after a mark, so the Estoque screen changes
+    # only those numbers instead of reading the whole state. Read only, from this base; the same
+    # access as /stock-movements. See bling_mirror.changes for the answer.
+    @app.get("/api/erp-local/stock-changes")
+    def stock_changes(desde: str = ""):
+        from app.erp_local import bling_mirror
+
+        try:
+            with erp.connection() as db:
+                db.execute("BEGIN")
+                payload = bling_mirror.changes(erp, db, desde[:40])
+        except sqlite3.Error:
+            raise ERPError(
+                "stock_changes_unavailable", "Mudanças de saldo indisponíveis.", 503
+            ) from None
+        return Response(_state_json(payload), media_type="application/json")
 
     # M-253 (02/12/2026): Estoque › Movimentação. Read only, asked by DaVinci's server over the
     # internal network: the screen calls DaVinci's /api/estoque/movimentacao*, which fence each

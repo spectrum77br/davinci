@@ -483,7 +483,7 @@ function p2ListCell(column,p){
  if(key==='code')return `<td class="p2-num">${esc(p.sku)}</td>`;
  if(key==='cost')return `<td class="p2-num">${p2Cost(p.cost_price)}</td>`;
  if(key==='stock'){
-  const stock=p.kind==='service'?'—':`<button type="button" class="p2-stock" data-stock-side="${esc(p.sku)}" title="Ver o estoque de ${esc(p.sku)}">${qty(productAvailable(p))}</button>`;
+  const stock=p.kind==='service'?'—':`<button type="button" class="p2-stock" data-stock-side="${esc(p.sku)}" title="Ver o estoque de ${esc(p.sku)}">${qty(stockShownAvailable(p))}</button>`;
   return `<td class="p2-num p2-stock-cell${p.sku===sideStockSku?' is-open':''}">${stock}</td>`;
  }
  const c=p2CellsOf(p);

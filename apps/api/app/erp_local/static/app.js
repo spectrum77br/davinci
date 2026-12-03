@@ -236,9 +236,16 @@ function message(value,error=false) {
 
 let stateAt=null;
 async function refresh() {
-  const response=await fetch('/api/erp-local/state');
-  if(!response.ok) throw new Error('Não foi possível ler o banco local.');
-  state=await response.json();stateAt=new Date();window.erpConsulta=state.consulta||null;applyAccessMenus();if(page==='stock'&&selectedStockSku)stockHistory=null;render();updateReferenceAge();
+  // M-300: na tela Estoque, a marca da rota leve do saldo (product-stock.js) vem antes do state, até 1 s:
+  // o que mudar depois dela chega sozinho, sem ler o state de novo. Nas outras, nada muda (sem espera).
+  let marca=stockMarcaAntes();if(typeof marca?.then==='function')marca=await marca;
+  let lido;
+  try{
+    const response=await fetch('/api/erp-local/state');
+    if(!response.ok) throw new Error('Não foi possível ler o banco local.');
+    lido=await response.json();
+  }finally{stockMarcaDepois(marca,lido);}
+  state=lido;stateAt=new Date();window.erpConsulta=state.consulta||null;applyAccessMenus();if(page==='stock'&&selectedStockSku)stockHistory=null;render();updateReferenceAge();
   if(page==='stock'&&selectedStockSku)await loadStockHistory();
   // Produtos 2 (M-42): o produto aberto à direita continua aberto e relê os lançamentos.
   if(page==='products'&&sideStockSku&&!editingProduct)await loadSideStock().catch(()=>{});

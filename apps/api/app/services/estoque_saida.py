@@ -26,17 +26,30 @@ que a perna de saída da transferência já faz (services/estoque_transferencia.
   iguais podem ser de propósito): a releitura do disponível dentro da trava já impede que saia
   mais do que há.
 
+M-299 (02/12/2026):
+- POST e GET trazem `numero` ("S2", o `manuais[].numero` do /stock-movements do ERP) e
+  `lancada_em` (a `lancada_at`, no formato da `manuais[].lancada_em`; sem ela, null).
+- `saldo_ao_vivo` é a leitura da Saída, também usada por GET /api/estoque/disponivel (só lê:
+  sem gravar nada nem pegar a trava).
+- Recusa por falta de disponível (na conferência e na releitura dentro da trava) com OUTRA saída
+  manual do produto nos últimos 30 min (ok, pendente ou enviando): o texto de hoje e mais uma
+  frase com a mais nova ("A saída de 54, de harry potter, às 18:15, já foi lançada.") —
+  `texto_recusa`. Uma consulta, só ao recusar, num savepoint: se falhar, o texto de hoje.
+- Frase do ok: "Saída lançada." (sem "O saldo atualiza em alguns minutos.").
+
 Nenhum texto que chega à pessoa cita o Bling. Para desfazer uma saída, lança-se uma entrada.
 """
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 import structlog
-from sqlalchemy import select
+from sqlalchemy import func, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -64,7 +77,8 @@ NAO_PODE = "{sku} não pode ter saída de estoque."
 NAO_ENCONTRADO = "Produto não encontrado."
 SEM_CONEXAO = "Não consegui lançar agora. Tente de novo."
 SALDO_ILEGIVEL = "Não consegui conferir o saldo agora. Tente de novo."
-TEXTO_OK = "Saída lançada. O saldo atualiza em alguns minutos."
+# M-299: sem "O saldo atualiza em alguns minutos." — a tela mostra na hora.
+TEXTO_OK = "Saída lançada."
 TEXTO_ANDAMENTO = "Saída registrada. O DaVinci termina sozinho e avisa se precisar de alguém."
 TEXTO_FALHOU = "A saída não foi lançada."
 TEXTO_SEM_CONFIRMACAO = "Não deu para confirmar a saída. Confira o estoque antes de lançar de novo."
@@ -80,6 +94,16 @@ _ENVIANDO_ORFA = entrada._ENVIANDO_ORFA  # "enviando" parado há 5 min → sem_c
 _PENDENTE_ORFA = entrada._PENDENTE_ORFA  # "pendente" há 1 min → o robô lança
 _PENDENTE_VELHA = entrada._PENDENTE_VELHA  # …mas não depois de 30 min (nada saiu)
 
+# M-299: a recusa por falta de disponível cita a outra saída manual do produto destes últimos
+# 30 min (pela `lancada_at`; sem ela, `created_at`) que ainda conta: lançada ou a caminho.
+RECENTE = timedelta(minutes=30)
+_ESTADOS_RECENTE = (OK, PENDENTE, ENVIANDO)
+# O texto inteiro que cabe na coluna `erro` e no sino; passou disso (nome enorme), só a 1ª frase.
+MAX_TEXTO_RECUSA = 500
+# A consulta da outra saída nunca segura a trava do produto por mais que isto.
+_CONSULTA_RECENTE_TIMEOUT = "2s"
+_BRT = ZoneInfo("America/Sao_Paulo")
+
 
 class SaidaInvalidaError(Exception):
     """A saída não pode ser lançada: nada foi gravado nem lançado."""
@@ -93,6 +117,17 @@ class SaidaInvalidaError(Exception):
 
 def norm(sku: str | None) -> str:
     return entrada.norm(sku)
+
+
+def numero_tela(s: EstoqueSaida) -> str:
+    """M-299: "S" e o número gravado ("S2"), igual ao `manuais[].numero` do /stock-movements."""
+    return f"S{int(s.numero)}"
+
+
+def lancada_em(momento: datetime | None) -> str | None:
+    """M-299: a `lancada_at` no formato da `manuais[].lancada_em` (UTC até o segundo); sem
+    ela, None."""
+    return entrada.lancada_em(momento)
 
 
 def numero_br(n: int) -> str:
@@ -174,10 +209,9 @@ async def produto_para_saida(session: AsyncSession, sku: str):
         raise SaidaInvalidaError("nao_encontrado", NAO_ENCONTRADO) from exc
 
 
-async def disponivel(client: Any, pid: int) -> int:
-    """O disponível AO VIVO: físico menos reserva (= o virtual); com reserva
-    negativa, o físico; nunca abaixo de 0. Não deu para ler → 503
-    `saldo_indisponivel`."""
+async def saldo_ao_vivo(client: Any, pid: int) -> tuple[int, int]:
+    """(físico, virtual) AO VIVO, numa leitura só — nunca a cópia do DaVinci. Só lê: não grava
+    nada nem pega a trava. Não deu para ler → 503 `saldo_indisponivel`."""
     try:
         saldo = (await transf.saldos_bling(client, {int(pid)})).get(int(pid))
     except Exception as exc:  # noqa: BLE001 — qualquer falha = não sei o saldo
@@ -187,7 +221,96 @@ async def disponivel(client: Any, pid: int) -> int:
         logger.warning("estoque_saida_saldo_ausente", bling_product_id=int(pid))
         raise SaidaInvalidaError("saldo_indisponivel", SALDO_ILEGIVEL, 503)
     fisico, virtual = saldo
+    return int(fisico), int(virtual)
+
+
+def disponivel_de(fisico: int, virtual: int) -> int:
+    """Físico menos reserva (= o virtual); com reserva negativa, o físico; nunca abaixo de 0.
+    É o N com que a Saída aceita ou recusa."""
     return max(0, min(int(fisico), int(virtual)))
+
+
+async def disponivel(client: Any, pid: int) -> int:
+    """O disponível AO VIVO (`saldo_ao_vivo` + `disponivel_de`). Não deu para ler → 503
+    `saldo_indisponivel`."""
+    fisico, virtual = await saldo_ao_vivo(client, pid)
+    return disponivel_de(fisico, virtual)
+
+
+# ── Recusa explicada (M-299) ──────────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class SaidaRecente:
+    """A outra saída manual do produto que a recusa cita."""
+
+    quantidade: int
+    nome: str | None
+    status: str
+    quando: datetime  # lancada_at; sem ela, created_at
+
+
+def texto_recusa(disp: int, outra: SaidaRecente | None) -> str:
+    """ "Só há N disponíveis." e, com outra saída recente do produto, mais uma frase: "A saída
+    de 54, de harry potter, às 18:15, já foi lançada." (pendente ou enviando: "está sendo
+    lançada."; sem nome: sem ", de …"; hora de Brasília; quantidade como o N, "1.000").
+    Passou de MAX_TEXTO_RECUSA, só a 1ª frase."""
+    base = texto_disponivel(disp)
+    if outra is None:
+        return base
+    quem = (outra.nome or "").strip()
+    de = f", de {quem}" if quem else ""
+    quando = outra.quando if outra.quando.tzinfo else outra.quando.replace(tzinfo=UTC)
+    hora = quando.astimezone(_BRT).strftime("%H:%M")
+    fim = "já foi lançada." if outra.status == OK else "está sendo lançada."
+    texto = f"{base} A saída de {numero_br(outra.quantidade)}{de}, às {hora}, {fim}"
+    return texto if len(texto) <= MAX_TEXTO_RECUSA else base
+
+
+def consulta_recente(pid: int, *, sem: UUID | None, agora: datetime):
+    """A saída manual mais nova do produto (por `bling_product_id`, que tem índice) em ok,
+    pendente ou enviando, de `agora` - 30 min em diante, contada pela `lancada_at` (sem ela,
+    `created_at`); `sem` = a própria saída recusada, nunca citada."""
+    quando = func.coalesce(EstoqueSaida.lancada_at, EstoqueSaida.created_at)
+    q = select(
+        EstoqueSaida.quantidade, EstoqueSaida.criado_por_nome, EstoqueSaida.status, quando
+    ).where(
+        EstoqueSaida.bling_product_id == int(pid),
+        EstoqueSaida.status.in_(_ESTADOS_RECENTE),
+        quando >= agora - RECENTE,
+    )
+    if sem is not None:
+        q = q.where(EstoqueSaida.id != sem)
+    return q.order_by(quando.desc(), EstoqueSaida.numero.desc()).limit(1)
+
+
+async def texto_da_recusa(
+    session: AsyncSession,
+    pid: int,
+    disp: int,
+    *,
+    sem: UUID | None = None,
+    agora: datetime | None = None,
+) -> str:
+    """O texto da recusa por falta de disponível (`texto_recusa`). Uma consulta, só ao recusar,
+    num savepoint e com prazo curto: se falhar, o texto de hoje ("Só há N disponíveis."), sem
+    500 e sem desfazer o resto da transação de quem chama."""
+    agora = agora or datetime.now(UTC)
+    try:
+        async with session.begin_nested():
+            await session.execute(
+                text(f"SET LOCAL statement_timeout = '{_CONSULTA_RECENTE_TIMEOUT}'")
+            )
+            row = (await session.execute(consulta_recente(pid, sem=sem, agora=agora))).first()
+    except Exception as exc:  # noqa: BLE001 — a recusa sai, só sem a 2ª frase
+        logger.warning(
+            "estoque_saida_recusa_sem_recente", bling_product_id=int(pid), erro=str(exc)[:200]
+        )
+        return texto_disponivel(disp)
+    if row is None:
+        return texto_disponivel(disp)
+    quantidade, nome, status, quando = row
+    return texto_recusa(disp, SaidaRecente(int(quantidade), nome, str(status), quando))
 
 
 async def criar(
@@ -222,7 +345,8 @@ async def criar(
     pid = int(produto.bling_product_id)
     disp = await disponivel(client, pid)
     if qtd > disp:
-        raise SaidaInvalidaError("sem_disponivel", texto_disponivel(disp))
+        # M-299: com outra saída recente do produto, o texto diz qual (nada gravado ainda).
+        raise SaidaInvalidaError("sem_disponivel", await texto_da_recusa(session, pid, disp))
     s = EstoqueSaida(
         idem_key=idem_key,
         sku=produto.sku.strip(),
@@ -326,6 +450,26 @@ async def _gravar_se(
     return True
 
 
+async def _recusar(saida_id: UUID, *, de: tuple[str, ...], pid: int, disp: int) -> bool:
+    """A releitura na trava barrou: "falhou" com o texto da recusa, só se a saída ainda está
+    num dos estados `de`. A outra saída recente (nunca esta) é lida antes de mexer na linha,
+    num savepoint da mesma transação: se a consulta falhar, "falhou" é gravado igual, com o
+    texto de hoje."""
+    async with session_scope() as s:
+        row = (
+            await s.execute(
+                select(EstoqueSaida).where(EstoqueSaida.id == saida_id).with_for_update()
+            )
+        ).scalar_one_or_none()
+        if row is None or row.status not in de:
+            logger.warning("estoque_saida_gravacao_ignorada", saida=str(saida_id))
+            return False
+        texto = await texto_da_recusa(s, pid, disp, sem=saida_id)
+        row.status = FALHOU
+        row.erro = texto
+    return True
+
+
 async def _avisar_se(saida_id: UUID, status: str) -> None:
     """Sino de quem lançou, se a saída ainda está em `status`."""
     async with session_scope() as sess:
@@ -406,9 +550,7 @@ async def executar(
                 logger.warning("estoque_saida_releitura_falhou", saida=s.numero, sku=s.sku)
                 return PENDENTE
             if disp < int(s.quantidade):
-                gravada = await _gravar_se(
-                    saida_id, de=permitidos, status=FALHOU, erro=texto_disponivel(disp)
-                )
+                gravada = await _recusar(saida_id, de=permitidos, pid=pid, disp=disp)
                 return FALHOU if gravada else None
             marca = await _marcar_enviando(saida_id, permitidos)
             if marca is None:

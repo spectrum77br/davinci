@@ -23,19 +23,34 @@
 // Estoque abre; de novo no número do produto que o quadro mostra, fecha tudo; outro número troca. Também
 // fecha quando não há mais onde clicar: mudou a página, a busca ou um filtro e a linha não ficou na página,
 // ou a coluna Estoque saiu (sideStockSync). Atualizar, a releitura de cada minuto e lançar não fecham.
+// M-300 (02/12/2026, pedido do dono: "Não aparece na tela a saída de 54 itens que fiz"; "essa é uma tabela
+// dinâmica. Tem que ser muito ágil"): Saída, Entrada e Transferir com estado ok aparecem na hora (a linha
+// provisória, no fim deste arquivo), os números acompanham sozinhos pela rota leve do ERP (GET
+// /api/erp-local/stock-changes, M-298: troca no lugar só os números que mudaram, sem redesenhar nem ler o
+// /state) e as janelas de Saída e Entrada mostram o disponível e o saldo ao vivo (GET
+// /api/estoque/disponivel, M-299). Troca de propósito a frase "Saída lançada. O saldo atualiza em alguns
+// minutos." da M-254 e faz o painel reler sozinho (M-256).
 let sideStockSku='',sideStockHistory=null,sideStockBusy=false;
 // O kit cujo "Abrir componente" abriu a peça mostrada ('' = aberta pelo número da lista).
 let sideStockFromKit='';
-async function loadSideStock(){
+// M-300: cada leitura dos lançamentos do painel tem número; a de um pedido mais velho que chega depois de
+// uma mais nova não volta o velho.
+let sideStockAsked=0,sideStockApplied=0;
+// `inPlace` (M-300): a rota leve trouxe este produto — troca só o quadro da direita (a lista, o foco, a
+// rolagem, os menus e as janelas ficam como estão).
+async function loadSideStock(inPlace=false){
  const sku=sideStockSku,product=sku&&state?.products?.find(p=>p.sku===sku);
  if(!product||product.kind==='kit')return;
+ const asked=++sideStockAsked;
  const response=await fetch(`/api/erp-local/stock-movements?sku=${encodeURIComponent(sku)}&depot=`);
  const data=await response.json();
  // M-255: o quadro fechou (ou foi para outro produto) antes da resposta: ela não vale mais, nem a recusa.
- if(sku!==sideStockSku)return;
+ if(sku!==sideStockSku||asked<sideStockApplied)return;
  if(!response.ok)throw new Error(data.message||'Não foi possível ler os lançamentos.');
+ sideStockApplied=asked;
  sideStockHistory={...data,sku};
- if(page==='products'&&!editingProduct&&productsView==='products')sideStockRender();
+ provReading(sku,sideStockHistory);
+ if(page==='products'&&!editingProduct&&productsView==='products'){if(inPlace)sideStockPaint();else sideStockRender();}
 }
 function openSideStock(sku){
  if(sideStockSku!==sku){sideStockSku=sku;sideStockHistory=null;}
@@ -53,6 +68,22 @@ function sideStockRender(){
  render();
  const again=document.querySelector('.product-list .p2-list-frame');if(again&&left)again.scrollLeft=left;
  if(window.scrollX!==x||window.scrollY!==y)window.scrollTo(x,y);
+}
+// M-300: só o quadro da direita é refeito (a rota leve, a confirmação do lançamento). A lista não é
+// redesenhada; o botão do quadro que tinha o foco o recebe de volta, e a rolagem do quadro fica.
+const SIDE_FOCUS=['data-stock-include','data-stock-saida','data-stock-transfer','data-stock-side','data-open-order'];
+function sideStockPaint(){
+ if(page!=='products'||editingProduct||productsView!=='products')return;
+ const aside=document.querySelector('.product-list .p2-split > .p2-side');if(!aside)return;
+ const shown=[...document.querySelectorAll('.product-list .p2-split-list [data-product-select]')].map(e=>e.dataset.productSelect);
+ const html=sideStockPanel(shown);
+ if(!html){sideStockRender();return;}
+ const box=document.createElement('div');box.innerHTML=html;const next=box.firstElementChild;if(!next)return;
+ const frame=aside.querySelector('.p2-frame'),top=frame?frame.scrollTop:0,el=document.activeElement;
+ const attr=el&&aside.contains(el)?SIDE_FOCUS.find(a=>el.hasAttribute(a)):null,focus=attr?`[${attr}="${String(el.getAttribute(attr)).replace(/["\\]/g,'\\$&')}"]`:'';
+ aside.replaceWith(next);
+ const again=next.querySelector('.p2-frame');if(again&&top)again.scrollTop=top;
+ if(focus)next.querySelector(focus)?.focus();
 }
 // O que decide as linhas da página: a busca, a página e os filtros (os da barra e os do Layout).
 const sideStockListKey=()=>JSON.stringify([catalogQuery,catalogOffset,Object.entries(catalogUnchecked).map(([k,off])=>[k,[...off].sort()]),p2LayoutVersion]);
@@ -78,11 +109,18 @@ function sideStockTableChanged(on){
 const sideSum=(rows,key)=>!rows.length||rows.some(b=>b[key]===null||b[key]===undefined)?null:rows.reduce((n,b)=>n+Number(b[key]),0);
 // Os números do antigo painel "Informações": entradas e saídas dos lançamentos; saldo físico de todos
 // os depósitos; reservado e disponível do saldo copiado (sem ele, os do ERP).
-function sideTotals(product){
- const h=sideStockHistory?.sku===product.sku?sideStockHistory:null,copy=h?.bling;
+function sideTotalsOf(product,h){
+ const copy=h?.bling;
  return {entries:h?h.entries:null,exits:h?h.exits:null,physical:sideSum(product.balances||[],'physical'),
   reserved:copy?copy.reserved:sideSum((product.balances||[]).filter(b=>b.in_total!==false),'reserved'),
   available:copy?copy.available:productAvailable(product)};
+}
+// M-300: com lançamento provisório, os números do 1º clique ± as quantidades lançadas (o Reservado não muda).
+function sideTotals(product){
+ const g=provGroup(product.sku);
+ if(!g)return sideTotalsOf(product,sideStockHistory?.sku===product.sku?sideStockHistory:null);
+ const t=sideTotalsOf(g.product,provHist(g,product.sku)),d=provDelta(product.sku),plus=(v,n)=>v===null||v===undefined?null:Number(v)+n;
+ return {entries:plus(t.entries,d.in),exits:plus(t.exits,d.out),physical:plus(t.physical,d.net),reserved:t.reserved,available:plus(t.available,d.net)};
 }
 const sideReason=reason=>/bling/i.test(String(reason||''))?'Ajuste automático':String(reason||'');
 // Lançamentos como o Bling lista (25/11/2026): só o que mexe no físico (a reserva fica no quadro
@@ -185,12 +223,14 @@ function sideStockPanel(shown){
   const parts=(product.components||[]).map(c=>`<tr><td><button type="button" class="p2-link" data-stock-side="${esc(c.sku)}">${esc(c.sku)}</button></td><td class="p2-num">${qty(c.quantity)}</td><td class="p2-num"><button type="button" class="p2-link" data-stock-side="${esc(c.sku)}">Abrir componente</button></td></tr>`).join('');
   return `<aside class="p2-side" aria-label="Estoque do produto"><div class="p2-frame"><table class="p2-grid p2-facts"><tbody>${title}<tr class="p2-row"><td colspan="5" class="p2-note">A movimentação ocorre nas peças da composição.</td></tr></tbody></table><table class="p2-grid p2-moves p2-parts"><colgroup><col><col class="p2-col-qty"><col class="p2-col-open"></colgroup><thead><tr><th>Componente</th><th class="p2-num">Por kit</th><th class="p2-num"></th></tr></thead><tbody>${parts||empty(3,'Kit sem componentes.')}</tbody></table></div></aside>`;
  }
- const t=sideTotals(product),h=sideStockHistory?.sku===product.sku?sideStockHistory:null;
+ // M-300: com lançamento provisório, os lançamentos do 1º clique e, no topo, a linha de cada lançamento ok.
+ const g=provGroup(product.sku),t=sideTotals(product),h=g?provHist(g,product.sku):sideStockHistory?.sku===product.sku?sideStockHistory:null;
  // O número nunca é cortado: se o quadro ficar estreito, quem encurta (com reticências) é o rótulo.
  const facts=[['Entradas',t.entries],['Saídas',t.exits],['Saldo atual',t.physical],['Reservado',t.reserved],['Disponível',t.available]].map(([k,v])=>`<td class="p2-fact"><div class="p2-fact-box"><span title="${k}">${k}</span><strong>${h||!['Entradas','Saídas'].includes(k)?qty(v):'…'}</strong></div></td>`).join('');
  const held=h?.reserving?.length?`<tr class="p2-held-row"><td colspan="5" class="p2-held"><div class="held-list"><span class="p2-held-label">Reservado em</span>${heldOrders(h.reserving)}</div></td></tr>`:'';
  // A Observação numa linha só: o texto inteiro fica na dica (a venda tem a dela, no botão).
- const moves=h?stockLines(h.items).map(m=>{const delta=Number(m.physical_delta),note=m.order?'':m.transfer||m.manual||sideReason(m.reason);return `<tr><td>${esc(when(m.created_at).replace(',',''))}</td><td class="p2-num">${delta>0?qty(delta):'—'}</td><td class="p2-num">${delta<0?qty(-delta):'—'}</td><td class="p2-obs"${note?` title="${esc(note)}"`:''}>${m.order?orderLink(m.order):esc(note)}</td></tr>`;}).join('')||empty(4,'Nenhum lançamento para este produto.'):empty(4,'Carregando os lançamentos…');
+ const lines=[...(g?provLines(product.sku):[]),...(h?stockLines(h.items):[])];
+ const moves=lines.map(m=>{const delta=Number(m.physical_delta),note=m.order?'':m.transfer||m.manual||sideReason(m.reason);return `<tr${m.provisorio?' data-provisorio':''}><td>${esc(when(m.created_at).replace(',',''))}</td><td class="p2-num">${delta>0?qty(delta):'—'}</td><td class="p2-num">${delta<0?qty(-delta):'—'}</td><td class="p2-obs"${note?` title="${esc(note)}"`:''}>${m.order?orderLink(m.order):esc(note)}</td></tr>`;}).join('')||empty(4,h?'Nenhum lançamento para este produto.':'Carregando os lançamentos…');
  return `<aside class="p2-side" aria-label="Estoque do produto"><div class="p2-frame"><table class="p2-grid p2-facts"><tbody>${title}<tr class="p2-row">${facts}</tr>${held}</tbody></table><table class="p2-grid p2-moves"><colgroup><col class="p2-col-date"><col class="p2-col-qty"><col class="p2-col-qty"><col></colgroup><thead><tr><th>Data</th><th class="p2-num">Entrada</th><th class="p2-num">Saída</th><th>Observação</th></tr></thead><tbody>${moves}</tbody></table></div></aside>`;
 }
 
@@ -248,12 +288,14 @@ function davinciErrorText(data,status,idempotent){
 // `keepKey` (Copiar produto, M-231 item 5): toda repetição do MESMO envio nesta janela leva a mesma
 // chave, qualquer que seja a recusa (a cópia que parou continua de onde parou); só a resposta 2xx a
 // descarta. Fechar a janela, ou mudar o produto ou a tag, dá chave nova.
-async function davinciPost(url,body,{idempotent=false,scope='',keepKey=false}={}){
+// `meta` (M-300): recebe a hora da resposta (o cabeçalho Date), a Data da linha provisória sem lancada_em.
+async function davinciPost(url,body,{idempotent=false,scope='',keepKey=false,meta=null}={}){
  const signature=davinciSignature(url,body),headers={'Content-Type':'application/json',Accept:'application/json'};
  if(idempotent)headers['Idempotency-Key']=actionKey(signature,scope);
  let response;
  try{response=await fetch(url,{method:'POST',credentials:'same-origin',headers,body:JSON.stringify(body)});}
  catch(_){throw actionError(idempotent?actionUncertain:'Sem resposta do DaVinci. Tente de novo.',idempotent);}
+ if(meta)try{meta.date=response.headers?.get?.('Date')||'';}catch(_){meta.date='';}
  let data=null;try{data=await response.json();}catch(_){}
  if(idempotent&&(keepKey?response.ok:!actionKeyKeeps(response.status,data?.detail?.code)))actionKeyDone(signature);
  if(!response.ok){const text=davinciErrorText(data,response.status,idempotent);throw actionError(text,text===actionUncertain);}
@@ -293,50 +335,67 @@ function sideQuantity(form,max){
 // M-43 — Incluir: entrada no Bling pela rota nova do DaVinci; o administrador não digita custo.
 // M-254: a mesma janela, agora do botão Entrada: "Entrada de estoque", o código e o saldo atual (sem o
 // nome) e "Lançar entrada".
+// M-300: a linha "código · saldo atual" vem ao vivo (o fisico do GET /api/estoque/disponivel).
 function openIncludeDialog(product){
- const t=sideTotals(product);
- openProductDialog('p2-include-dialog','Entrada de estoque',`<form id="p2-include-form" class="p2-dialog-form" data-sku="${esc(product.sku)}"><p class="p2-dialog-info">${esc(product.sku)} · saldo atual ${qty(t.physical)}</p><label>Quantidade<input name="quantidade" type="number" min="1" max="100000" step="1" inputmode="numeric" required></label><label>Observação<input name="observacao" maxlength="500" placeholder="ex.: entrada de mercadoria"></label><p class="p2-dialog-error" role="alert" hidden></p><div class="form-footer"><button type="button" class="secondary" data-dialog-close>Cancelar</button><button>Lançar entrada</button></div></form>`);
- document.querySelector('#p2-include-form [name=quantidade]')?.focus();
+ openProductDialog('p2-include-dialog','Entrada de estoque',`<form id="p2-include-form" class="p2-dialog-form" data-sku="${esc(product.sku)}"><p class="p2-dialog-info">${esc(product.sku)} · saldo atual …</p><label>Quantidade<input name="quantidade" type="number" min="1" max="100000" step="1" inputmode="numeric" required></label><label>Observação<input name="observacao" maxlength="500" placeholder="ex.: entrada de mercadoria"></label><p class="p2-dialog-error" role="alert" hidden></p><div class="form-footer"><button type="button" class="secondary" data-dialog-close>Cancelar</button><button>Lançar entrada</button></div></form>`);
+ const form=document.getElementById('p2-include-form');form?.querySelector('[name=quantidade]')?.focus();
+ provQuemPedir();if(form)dialogLive(form,'entrada');
 }
-// M-254 — Saída: a janela igual à da Entrada, com o disponível do painel. Só o servidor confere o
-// saldo ("Só há N disponíveis." vem dele): a tela não barra antes.
+// M-254 — Saída: a janela igual à da Entrada. Só o servidor confere o saldo ("Só há N disponíveis." vem
+// dele): a tela não barra antes. M-300: o disponível vem ao vivo (o mesmo com que a Saída aceita ou recusa).
 function openExitDialog(product){
- const t=sideTotals(product);
- openProductDialog('p2-saida-dialog','Saída de estoque',`<form id="p2-saida-form" class="p2-dialog-form" data-sku="${esc(product.sku)}"><p class="p2-dialog-info">${esc(product.sku)} · disponível ${qty(t.available)}</p><label>Quantidade<input name="quantidade" type="number" min="1" max="100000" step="1" inputmode="numeric" required></label><label>Observação<input name="observacao" maxlength="500" placeholder="ex.: perda, avaria, uso interno"></label><p class="p2-dialog-error" role="alert" hidden></p><div class="form-footer"><button type="button" class="secondary" data-dialog-close>Cancelar</button><button>Lançar saída</button></div></form>`);
- document.querySelector('#p2-saida-form [name=quantidade]')?.focus();
+ openProductDialog('p2-saida-dialog','Saída de estoque',`<form id="p2-saida-form" class="p2-dialog-form" data-sku="${esc(product.sku)}"><p class="p2-dialog-info">${esc(product.sku)} · disponível …</p><label>Quantidade<input name="quantidade" type="number" min="1" max="100000" step="1" inputmode="numeric" required></label><label>Observação<input name="observacao" maxlength="500" placeholder="ex.: perda, avaria, uso interno"></label><p class="p2-dialog-error" role="alert" hidden></p><div class="form-footer"><button type="button" class="secondary" data-dialog-close>Cancelar</button><button>Lançar saída</button></div></form>`);
+ const form=document.getElementById('p2-saida-form');form?.querySelector('[name=quantidade]')?.focus();
+ provQuemPedir();if(form)dialogLive(form,'saida');
+}
+// M-300 item 6: ao abrir (e depois de uma recusa), GET /api/estoque/disponivel?sku= — "disponível N" na
+// Saída, "saldo atual N" (o fisico) na Entrada. Lendo: "…". Sem a rota, com erro ou passados 6 s: o número
+// do painel. A resposta atrasada (ou de outra janela) não vale. Não toca no que foi digitado nem barra o envio.
+const DIALOG_LIVE_MS=6000;
+let dialogLiveSeq=0;
+async function dialogLive(form,kind){
+ const info=form.querySelector('.p2-dialog-info');if(!info)return;
+ const sku=form.dataset.sku,seq=++dialogLiveSeq,label=kind==='saida'?'disponível':'saldo atual';
+ info.textContent=`${sku} · ${label} …`;
+ const data=await scGet(`/api/estoque/disponivel?sku=${encodeURIComponent(sku)}`,DIALOG_LIVE_MS);
+ if(seq!==dialogLiveSeq||!form.isConnected)return;
+ const raw=data?.[kind==='saida'?'disponivel':'fisico'],n=raw===null||raw===undefined||raw===''||typeof raw==='boolean'?NaN:Number(raw);
+ let shown=n;
+ if(!Number.isFinite(n)){const p=state?.products?.find(x=>x.sku===sku),t=p?sideTotals(p):null;shown=kind==='saida'?t?.available:t?.physical;}
+ info.textContent=`${sku} · ${label} ${qty(shown)}`;
 }
 // Um envio ainda rodando (a janela anterior foi fechada à força): a nova espera, e diz por quê.
 const sideStockWait=form=>{sideDialogError(form,'Espere: o envio anterior ainda não terminou.');};
-async function submitInclude(form){
+// M-300: Entrada e Saída com estado ok — a faixa do pedido ("Entrada lançada." / "Saída lançada."), sem
+// reler o /state: a linha provisória mostra o lançamento na hora e a rota leve traz o resto. Os outros
+// estados e as recusas como antes (recusa: a frase inteira na janela, e o disponível é lido de novo).
+async function submitManual(form,tipo){
  if(sideStockBusy){sideStockWait(form);return;}
  const [quantidade,problem]=sideQuantity(form,null);if(problem){sideDialogError(form,problem);return;}
  const observacao=String(new FormData(form).get('observacao')||'').trim()||null,dialog=form.closest('dialog');
+ const entrada=tipo==='entrada',url=entrada?'/api/estoque/entradas':'/api/estoque/saidas',body={sku:form.dataset.sku,quantidade,observacao},scope=dialog?.dataset.idemScope;
  sideStockBusy=true;sideDialogBusy(form,true,'Lançando…');
+ const key=provClick(url,body,scope,tipo,{[body.sku]:entrada?quantidade:-quantidade}),meta={};
  try{
-  const r=await davinciPost('/api/estoque/entradas',{sku:form.dataset.sku,quantidade,observacao},{idempotent:true,scope:dialog?.dataset.idemScope});
+  const r=await davinciPost(url,body,{idempotent:true,scope,meta});
   dialog?.remove();
-  await afterStockWrite(r.estado==='ok'?'Entrada lançada. O saldo atualiza em alguns minutos.':r.texto||'Entrada registrada. O DaVinci termina sozinho e avisa se precisar de alguém.',r.estado==='falhou');
- }catch(error){sideStockFailed(form,error);}
- finally{sideStockBusy=false;}
+  if(r.estado==='ok'){const quem=await provQuem();await stockLaunched(key,entrada?'Entrada lançada.':'Saída lançada.',{numero:r.numero,data:r.lancada_em||meta.date,nota:manualNote({quem,observacao})});}
+  else{provDropPaint(key);await afterStockWrite(entrada?r.texto||'Entrada registrada. O DaVinci termina sozinho e avisa se precisar de alguém.':r.texto||exitTexts[r.estado]||exitTexts.pendente,entrada?r.estado==='falhou':['falhou','sem_confirmacao'].includes(r.estado));}
+ }catch(error){
+  provFailed(key,url,body,scope,form);
+  sideStockFailed(form,!entrada&&error.uncertain?actionError(exitUncertain,true):error);
+  if(!error.uncertain&&form.isConnected)dialogLive(form,tipo);
+ }
+ finally{provSending.delete(key);sideStockBusy=false;}
 }
+function submitInclude(form){return submitManual(form,'entrada');}
 // M-254 — Saída: POST /api/estoque/saidas {sku, quantidade, observacao} com a Idempotency-Key da janela
 // (como a Entrada). Com resposta, a janela fecha e a faixa diz o estado: ok, a frase da tela; os outros,
 // o texto do servidor (falhou e sem_confirmacao como erro) — nada é reenviado. Recusa e falta de
 // resposta ficam na janela; sem resposta, repetir o MESMO envio leva a mesma chave.
 const exitUncertain='Não deu para confirmar. Tente de novo sem mudar nada: a saída não é lançada duas vezes.';
 const exitTexts={pendente:'Saída registrada. O DaVinci termina sozinho e avisa se precisar de alguém.',enviando:'Saída registrada. O DaVinci termina sozinho e avisa se precisar de alguém.',falhou:'A saída não foi lançada.',sem_confirmacao:'Não deu para confirmar a saída. Confira o estoque antes de lançar de novo.'};
-async function submitExit(form){
- if(sideStockBusy){sideStockWait(form);return;}
- const [quantidade,problem]=sideQuantity(form,null);if(problem){sideDialogError(form,problem);return;}
- const observacao=String(new FormData(form).get('observacao')||'').trim()||null,dialog=form.closest('dialog');
- sideStockBusy=true;sideDialogBusy(form,true,'Lançando…');
- try{
-  const r=await davinciPost('/api/estoque/saidas',{sku:form.dataset.sku,quantidade,observacao},{idempotent:true,scope:dialog?.dataset.idemScope});
-  dialog?.remove();
-  await afterStockWrite(r.estado==='ok'?'Saída lançada. O saldo atualiza em alguns minutos.':r.texto||exitTexts[r.estado]||exitTexts.pendente,['falhou','sem_confirmacao'].includes(r.estado));
- }catch(error){sideStockFailed(form,error.uncertain?actionError(exitUncertain,true):error);}
- finally{sideStockBusy=false;}
-}
+function submitExit(form){return submitManual(form,'saida');}
 
 // M-44 — Transferir entre lotes do mesmo produto: a rota de transferência que já existe, com a regra
 // nova (mesma numeração, tag diferente) conferida no servidor por `mesma_numeracao`.
@@ -347,7 +406,7 @@ async function submitExit(form){
 // dois produtos antes → depois, só com tag e quantidade válida. As mensagens ficam na janela (sem o
 // aviso do navegador: novalidate).
 function transferTagOption(o){
- if(o.target)return `<option value="${esc(o.tag)}" data-destino="${esc(o.target.sku)}">${esc(o.tag)} (${esc(o.target.sku)} · saldo ${qty(productAvailable(o.target))})</option>`;
+ if(o.target)return `<option value="${esc(o.tag)}" data-destino="${esc(o.target.sku)}">${esc(o.tag)} (${esc(o.target.sku)} · saldo ${qty(stockShownAvailable(o.target))})</option>`;
  return `<option value="${esc(o.tag)}" disabled>${esc(o.tag)} (${esc(o.sku)} ${o.exists?'não pode receber':'não existe: copie o produto primeiro'})</option>`;
 }
 function openTransferDialog(product){
@@ -370,7 +429,8 @@ function transferTagChanged(form){
  else if(old&&rest.toLowerCase().startsWith(old))field.value=par+rest.slice(old.length);
  form.dataset.par=par;
 }
-const transferPhysical=sku=>{const p=state?.products?.find(x=>x.sku===sku);return p?sideSum(p.balances||[],'physical'):null;};
+// M-300: o Saldo atual que a tela mostra (com a linha provisória, o do 1º clique ± o lançado).
+const transferPhysical=sku=>stockShownPhysical(sku);
 // O quadro "Vai ficar assim": muda enquanto a pessoa digita; sem tag ou sem quantidade válida, some.
 function transferPreview(form){
  const box=form.querySelector('[data-transfer-preview]');if(!box)return;
@@ -393,24 +453,34 @@ async function submitTransfer(form){
  if([...transferNote(text,transferPar(skuTag(form.dataset.sku),chosen.tag))].length>500){sideDialogError(form,'A observação pode ter até 500 letras.');return;}
  const linhas=[{origem:form.dataset.sku,destino:chosen.destino,quantidade,tag_destino:chosen.tag}],observacao=text||null;
  const url='/api/estoque/transferencias',body={linhas,observacao,mesma_numeracao:true},dialog=form.closest('dialog'),scope=dialog?.dataset.idemScope;
+ const signature=davinciSignature(url,body),repeat=actionKeyPending(signature,scope),meta={};
  sideStockBusy=true;sideDialogBusy(form,true,'Lançando…');
+ // M-300: a base da linha provisória é a do 1º clique (antes da conferência). A chave do envio só nasce
+ // depois da conferência (antes dela, a repetição seria confundida com a de um envio sem resposta).
+ const skus={[form.dataset.sku]:-quantidade,[chosen.destino]:quantidade};
+ let key=repeat?provClick(url,body,scope,'transfer',skus):provClick('','',scope,'transfer',skus);
  try{
   // Repetição depois de ficar sem resposta (a chave deste mesmo envio ainda está guardada): o 1º envio
   // pode já ter baixado a origem, e a conferência recusaria pelo saldo. Vai direto com a mesma chave:
   // o servidor devolve a transferência original (e, se ela não existir, confere o saldo sozinho).
-  if(!actionKeyPending(davinciSignature(url,body),scope)){
+  if(!repeat){
    const check=await davinciPost('/api/estoque/transferencias/conferir',{linhas,mesma_numeracao:true});
    const errors=(check.linhas||[]).flatMap(l=>l.erros||[]);
-   if(errors.length){sideStockFailed(form,actionError(errors.join(' '),false));return;}
+   if(errors.length){provDropPaint(key);sideStockFailed(form,actionError(errors.join(' '),false));return;}
    // A janela foi fechada durante a conferência: nada foi lançado, e não lança.
-   if(!form.isConnected){message('A janela foi fechada antes de lançar: nada foi transferido.',true);return;}
+   if(!form.isConnected){provDropPaint(key);message('A janela foi fechada antes de lançar: nada foi transferido.',true);return;}
+   if(key&&scope){const real=actionKey(signature,scope);provSending.delete(key);provRekey(key,real);key=real;provSending.add(key);}
   }
-  const r=await davinciPost(url,body,{idempotent:true,scope});
+  const r=await davinciPost(url,body,{idempotent:true,scope,meta});
   dialog?.remove();
-  if(['ok','andamento'].includes(r.estado))await afterStockWrite('Transferência lançada. Os saldos atualizam em alguns minutos.');
-  else await afterStockWrite((r.linhas||[]).map(l=>l.texto).filter(Boolean).join(' ')||'Confira a transferência em Controle de Estoque.',true);
- }catch(error){sideStockFailed(form,error);}
- finally{sideStockBusy=false;}
+  // M-300 item 1: só com os dois lados lançados (saída da origem e entrada no destino) a linha aparece:
+  // a origem diminui, o destino aumenta, a Observação é a da transferência ("cd --> sp", sem nome).
+  const line=(r.linhas||[]).find(l=>String(l.origem||'').toLowerCase()===form.dataset.sku.toLowerCase())||(r.linhas||[])[0];
+  if(r.estado==='ok'&&line?.saida_status==='ok'&&line?.entrada_status==='ok')await stockLaunched(key,'Transferência lançada. Os saldos atualizam em alguns minutos.',{numero:Number.isInteger(r.numero)?`T${r.numero}`:'',data:meta.date,nota:String(r.observacao??'').trim()||transferNote(text,transferPar(skuTag(form.dataset.sku),chosen.tag))});
+  else if(['ok','andamento'].includes(r.estado)){provDropPaint(key);await afterStockWrite('Transferência lançada. Os saldos atualizam em alguns minutos.');}
+  else{provDropPaint(key);await afterStockWrite((r.linhas||[]).map(l=>l.texto).filter(Boolean).join(' ')||'Confira a transferência em Controle de Estoque.',true);}
+ }catch(error){provFailed(key,url,body,scope,form);sideStockFailed(form,error);}
+ finally{provSending.delete(key);sideStockBusy=false;}
 }
 document.addEventListener('click',e=>{
  const open=e.target.closest('[data-stock-side]');
@@ -443,3 +513,343 @@ document.addEventListener('submit',e=>{
  if(id==='p2-saida-form'){e.preventDefault();submitExit(e.target);}
  if(id==='p2-transfer-form'){e.preventDefault();submitTransfer(e.target);}
 });
+
+// ═══ M-300 (02/12/2026): o lançamento na hora e os números que acompanham sozinhos ═══════════════════
+//
+// ─── A linha provisória ─────────────────────────────────────────────────────────────────────────────
+// Saída, Entrada ou Transferir com estado ok: na hora, o Estoque da lista e, no painel do produto,
+// Entradas ou Saídas, Saldo atual, Disponível e, no topo, a linha do lançamento como a definitiva (Data =
+// lancada_em, sem ela o Date da resposta; Observação "quem · observação" — a da transferência, sem nome).
+// Ela é só desta tela (lista, painel e janelas; nunca o Excel nem os filtros), uma por Idempotency-Key, e
+// fica na sessão do navegador (o F5 não a perde). Desde o 1º clique de envio, os números e as linhas do
+// produto ficam os daquele momento (± o lançado): o /state e a rota leve guardam o novo, mas não mexem no
+// que se vê, até o /stock-movements?sku= (depois do ok e a cada 10 s) trazer o número da resposta ("S2" em
+// manuais; "T7" em transferencias). Sem número: um lançamento por envio que a tela não tinha no clique, do
+// mesmo sentido, quantidade ≥, criado desde 1 min antes da Data. Duas seguidas no mesmo produto: a base da
+// 1ª, somadas, saem juntas (e nunca enquanto alguma ainda está indo ao servidor). Confirmado, lista e
+// painel passam juntos para o que o ERP tem — depois de uma leitura de saldo (rota leve ou /state) pedida
+// depois da resposta que confirmou, para nunca voltar o número velho. Sem confirmação, cada linha some 10
+// min depois do 1º clique (o número dela fica na base até o grupo do produto sair: nunca 54 de novo).
+// Outro estado, recusa ou janela fechada sem resposta: nada muda.
+const PROV_STORE='erp.produtos2.provisorios',PROV_TTL=10*60*1000,PROV_EVERY=10000,PROV_SEM_NUMERO=60000;
+// entries[chave] = {key, scope, tipo ('entrada'|'saida'|'transfer'), at (1º clique), estado ('enviando'|'ok'),
+//   numero, data, nota, skus {sku: ± quantidade}, feito {sku: true}};
+// groups[sku] = {at, product {sku, kind, balances} e hist (o painel) do 1º clique, ids (os lançamentos que a
+//   tela tinha), folded (o que já saiu da vista e fica na base), release (a confirmação esperando o saldo)}.
+let prov={entries:{},groups:{}};
+const provReadAt={},provSending=new Set();
+// A ordem em que as coisas acontecem nesta tela (pedidos e respostas): "pedida depois desta resposta" sem
+// depender do relógio.
+let stockOrdem=0;
+const stockAgora=()=>++stockOrdem;
+const provClone=v=>v===undefined?null:JSON.parse(JSON.stringify(v));
+function provSave(){try{sessionStorage.setItem(PROV_STORE,JSON.stringify(prov));}catch(_){}}
+function provFeito(e,sku){(e.feito||(e.feito={}))[sku]=true;}
+const provHas=(e,sku)=>!!e&&!!e.skus&&Object.prototype.hasOwnProperty.call(e.skus,sku);
+const provLive=sku=>Object.values(prov.entries).filter(e=>provHas(e,sku)&&!e.feito?.[sku]);
+function provGroup(sku){const g=sku?prov.groups[sku]:null;return g&&provLive(sku).length?g:null;}
+// Some da vista o que passou de 10 min (e o grupo que ficou sem lançamento); devolve os SKUs que mudaram.
+function provClean(now=Date.now()){
+ const changed=new Set();
+ // Ainda indo, sem envio rodando e sem a janela dele (Cancelar, ESC, outra janela): sai.
+ for(const [k,e] of Object.entries(prov.entries))if(e&&e.estado!=='ok'&&!provSending.has(k)&&e.scope&&typeof document!=='undefined'&&!document.querySelector(`[data-idem-scope="${String(e.scope).replace(/["\\]/g,'\\$&')}"]`))for(const s of Object.keys(e.skus||{}))provFeito(e,s);
+ for(const [sku,g] of Object.entries(prov.groups)){
+  const live=provLive(sku);
+  if(!g||!live.length){delete prov.groups[sku];changed.add(sku);continue;}
+  const old=live.filter(e=>!(now-Number(e.at)<PROV_TTL));if(!old.length)continue;
+  changed.add(sku);
+  if(old.length===live.length){for(const e of live)provFeito(e,sku);delete prov.groups[sku];continue;}
+  for(const e of old){
+   if(e.estado==='ok'){const q=Number(e.skus[sku])||0,f=g.folded||(g.folded={net:0,in:0,out:0});f.net+=q;if(q>0)f.in+=q;else f.out-=q;}
+   provFeito(e,sku);
+  }
+ }
+ for(const [k,e] of Object.entries(prov.entries))if(!e||!e.skus||Object.keys(e.skus).every(s=>e.feito?.[s]||!prov.groups[s]))delete prov.entries[k];
+ return [...changed];
+}
+// F5: volta o que estava ok e ainda vale; o que ainda ia ao servidor perdeu a resposta e sai. A confirmação
+// que esperava o saldo confere de novo.
+(function provLoad(){
+ try{const s=JSON.parse(sessionStorage.getItem(PROV_STORE)||'null');if(s&&typeof s==='object'&&s.entries&&typeof s.entries==='object'&&s.groups&&typeof s.groups==='object')prov={entries:s.entries,groups:s.groups};}catch(_){}
+ for(const [k,e] of Object.entries(prov.entries))if(!e||e.estado!=='ok')delete prov.entries[k];
+ for(const g of Object.values(prov.groups))if(g)g.release=null;
+ provClean();provSave();
+})();
+// O que a tela soma à base do 1º clique: os lançamentos ok à vista e os que já saíram da vista.
+function provDelta(sku){
+ const f=prov.groups[sku]?.folded,d={net:Number(f?.net)||0,in:Number(f?.in)||0,out:Number(f?.out)||0};
+ for(const e of provLive(sku))if(e.estado==='ok'){const q=Number(e.skus[sku])||0;d.net+=q;if(q>0)d.in+=q;else d.out-=q;}
+ return d;
+}
+const provItemId=m=>m?.id!==undefined&&m?.id!==null?`#${m.id}`:JSON.stringify([m?.created_at,m?.physical_delta,m?.reserved_delta,m?.depot,m?.reason]);
+// O 1º clique: o produto (do state) e o painel dele, como estão, de cada SKU que ainda não tem grupo.
+function provBase(skus){
+ const out={},now=Date.now();
+ for(const sku of skus){
+  if(provGroup(sku))continue;
+  const p=state?.products?.find(x=>x.sku===sku);if(!p)continue;
+  const h=sideStockHistory?.sku===sku?sideStockHistory:null;
+  out[sku]={at:now,product:{sku:p.sku,kind:p.kind,balances:provClone(p.balances||[])},hist:h?provClone(h):null,ids:h?(h.items||[]).map(provItemId):null,folded:{net:0,in:0,out:0},release:null};
+ }
+ return out;
+}
+function provStart(key,scope,tipo,skus,base){
+ if(!key)return;
+ if(!prov.entries[key]){
+  for(const sku of Object.keys(skus)){const g=provGroup(sku);if(g)g.release=null;else if(base[sku])prov.groups[sku]=base[sku];}
+  prov.entries[key]={key,scope:scope||'',tipo,at:Date.now(),estado:'enviando',numero:'',data:'',nota:'',skus,feito:{}};
+ }
+ provSave();
+}
+// A chave do envio (a mesma que o davinciPost vai usar) ou, antes da conferência do Transferir, uma de espera.
+function provClick(url,body,scope,tipo,skus){
+ if(!scope)return '';
+ const key=url?actionKey(davinciSignature(url,body),scope):`tmp:${actionUuid()}`;
+ provStart(key,scope,tipo,skus,provBase(Object.keys(skus)));provSending.add(key);return key;
+}
+function provRekey(from,to){
+ const e=prov.entries[from];if(!e)return;delete prov.entries[from];
+ if(!prov.entries[to]){e.key=to;prov.entries[to]=e;}
+ provClean();provSave();
+}
+function provOk(key,{numero,data,nota}){
+ const e=key?prov.entries[key]:null;if(!e||!Object.keys(e.skus).some(s=>prov.groups[s]&&!e.feito?.[s]))return false;
+ const t=Date.parse(data||'');
+ Object.assign(e,{estado:'ok',numero:String(numero??'').trim(),data:new Date(Number.isFinite(t)?t:Date.now()).toISOString(),nota:String(nota||'')});
+ for(const s of Object.keys(e.skus))if(prov.groups[s])prov.groups[s].release=null;
+ provSave();return true;
+}
+function provDrop(key){
+ const e=key?prov.entries[key]:null;if(!e)return [];
+ delete prov.entries[key];const skus=Object.keys(e.skus||{});provClean();provSave();return skus;
+}
+function provDropPaint(key){const skus=provDrop(key);if(skus.length)stockPaintSkus(skus);}
+// Sem resposta: a linha só continua (indo) enquanto a mesma janela guarda a chave para repetir.
+function provFailed(key,url,body,scope,form){
+ if(!key)return;provSending.delete(key);
+ if(!form.isConnected||String(key).startsWith('tmp:')||!actionKeyPending(davinciSignature(url,body),scope))provDropPaint(key);
+}
+// A janela fechou (Cancelar, ESC) sem resposta: o que ela ainda ia enviar sai.
+document.addEventListener('close',e=>{
+ const scope=e.target?.dataset?.idemScope;if(!scope)return;
+ for(const [k,x] of Object.entries(prov.entries))if(x.scope===scope&&x.estado!=='ok'&&!provSending.has(k))provDropPaint(k);
+},true);
+// Quem lançou, como o servidor grava (o nome, sem ele o e-mail): pedido ao abrir a janela.
+let provQuemLido=null;
+function provQuemPedir(){
+ if(!provQuemLido)provQuemLido=(async()=>{
+  try{const r=await fetch('/api/auth/me',{credentials:'same-origin',headers:{Accept:'application/json'}});const u=r.ok?await r.json():null;const nome=String(u?.name??'').trim()||String(u?.email??'').trim();if(!nome)provQuemLido=null;return nome;}
+  catch(_){provQuemLido=null;return '';}
+ })();
+ return provQuemLido;
+}
+async function provQuem(){let timer;try{return await Promise.race([provQuemPedir(),new Promise(r=>{timer=setTimeout(()=>r(''),500);})]);}finally{clearTimeout(timer);}}
+// O lançamento ok: a linha na hora (a faixa diz o estado), sem reler o /state, e a 1ª conferência já.
+async function stockLaunched(key,text,info){
+ if(!provOk(key,info)){await afterStockWrite(text);return;}
+ message(text);
+ sideStockRender();
+ for(const sku of Object.keys(prov.entries[key]?.skus||{}))provRead(sku);
+}
+// A leitura dos lançamentos de um SKU traz o lançamento? (por número; sem ele, pela regra do pedido)
+function provFound(e,sku,reading,g,used){
+ const items=Array.isArray(reading?.items)?reading.items:[];
+ if(e.numero)return items.some(m=>(e.tipo==='transfer'?m.transferencias:m.manuais)?.some?.(x=>String(x?.numero??'').trim()===e.numero));
+ const q=Number(e.skus[sku])||0,since=(Date.parse(e.data)||Number(e.at))-PROV_SEM_NUMERO,had=new Set(g.ids||[]);
+ for(const m of items){
+  const id=provItemId(m),d=Number(m.physical_delta);
+  if(used.has(id)||had.has(id)||Math.sign(d)!==Math.sign(q)||Math.abs(d)<Math.abs(q)||!((Date.parse(m.created_at)||0)>=since))continue;
+  used.add(id);return true;
+ }
+ return false;
+}
+// Toda leitura do /stock-movements de um produto com linha provisória passa aqui. Confirmou todos os
+// lançamentos dele (e nenhum ainda indo): espera uma leitura de saldo pedida depois desta resposta.
+function provReading(sku,reading){
+ const g=prov.groups[sku];if(!g||g.release)return;
+ const live=provLive(sku);if(!live.length||live.some(e=>e.estado!=='ok'))return;
+ const used=new Set();if(!live.every(e=>provFound(e,sku,reading,g,used)))return;
+ g.release={ordem:stockAgora()};provSave();stockTickSoon();
+}
+const provWaitingState=()=>Object.values(prov.groups).some(g=>g?.release);
+// Chegou uma leitura de saldo (a rota leve ou o /state) pedida na ordem `ordem`: o grupo confirmado antes
+// do pedido dela sai, e a lista e o painel passam juntos para o que o ERP tem.
+function provFresh(ordem,paint=true){
+ const done=[];
+ for(const [sku,g] of Object.entries(prov.groups)){
+  if(!g?.release||!(g.release.ordem<ordem))continue;
+  for(const e of provLive(sku))provFeito(e,sku);
+  delete prov.groups[sku];done.push(sku);
+ }
+ if(!done.length)return;
+ provClean();provSave();
+ if(paint)stockPaintSkus(done);
+}
+// O painel do 1º clique; sem ele (o painel ainda não tinha lido), a leitura de agora sem o que entrou desde
+// 1 min antes do clique (o lançamento aparece pela linha provisória) e sem o saldo copiado (os números
+// ficam os do state do clique).
+function provHist(g,sku){
+ if(g.hist)return g.hist;
+ const h=sideStockHistory?.sku===sku?sideStockHistory:null;if(!h)return null;
+ const cut=Number(g.at)-PROV_SEM_NUMERO,keep=[],gone=[];
+ for(const m of h.items||[])((Date.parse(m.created_at)||0)>=cut?gone:keep).push(m);
+ const pos=gone.reduce((n,m)=>n+Math.max(0,Number(m.physical_delta)||0),0),neg=gone.reduce((n,m)=>n+Math.max(0,-(Number(m.physical_delta)||0)),0);
+ return {...h,items:keep,entries:String(Number(h.entries)-pos),exits:String(Number(h.exits)-neg),bling:null};
+}
+// As linhas provisórias do produto (as de estado ok ainda à vista), mais nova primeiro, no topo.
+function provLines(sku){
+ return provLive(sku).filter(e=>e.estado==='ok').map(e=>{const q=Number(e.skus[sku])||0;return {physical_delta:String(q),reserved_delta:'0',order:'',transfer:e.tipo==='transfer'?e.nota:'',manual:e.tipo==='transfer'?'':e.nota,reason:'',created_at:e.data,provisorio:e.key};})
+  .sort((a,b)=>(Date.parse(b.created_at)||0)-(Date.parse(a.created_at)||0));
+}
+// O Estoque e o Saldo atual que a tela mostra (o Excel e os filtros usam os do state: productAvailable).
+function stockShownAvailable(p){
+ const g=p?provGroup(p.sku):null;if(!g)return productAvailable(p);
+ const base=productAvailable(g.product);return base===null?null:base+provDelta(p.sku).net;
+}
+function stockShownPhysical(sku){
+ const p=state?.products?.find(x=>x.sku===sku);if(!p)return null;
+ const g=provGroup(sku),base=sideSum((g?g.product:p).balances||[],'physical');
+ return g&&base!==null?base+provDelta(sku).net:base;
+}
+// A conferência: o /stock-movements do produto (o do painel aberto também troca o quadro no lugar).
+function provRead(sku){
+ provReadAt[sku]=Date.now();
+ if(sku===sideStockSku){loadSideStock(true).catch(()=>{});return;}
+ (async()=>{try{const r=await fetch(`/api/erp-local/stock-movements?sku=${encodeURIComponent(sku)}&depot=`);const d=await r.json();if(r.ok&&d)provReading(sku,{...d,sku});}catch(_){}})();
+}
+function provPoll(now){
+ for(const [sku,g] of Object.entries(prov.groups)){
+  if(!g||g.release)continue;
+  const live=provLive(sku);if(!live.length||live.some(e=>e.estado!=='ok'))continue;
+  if(now-(provReadAt[sku]||0)>=PROV_EVERY)provRead(sku);
+ }
+}
+// Troca no lugar o Estoque da lista (e, com `panel`, o quadro da direita) destes SKUs, sem redesenhar.
+function stockPaintSkus(skus,panel=true){
+ if(!skus?.length||!state||page!=='products'||editingProduct||productsView!=='products')return;
+ const want=new Set(skus),by=new Map((state.products||[]).map(p=>[p.sku,p]));
+ for(const b of document.querySelectorAll('.product-list .p2-split-list button.p2-stock[data-stock-side]')){
+  const p=want.has(b.dataset.stockSide)?by.get(b.dataset.stockSide):null;if(!p)continue;
+  const text=qty(stockShownAvailable(p));if(b.textContent!==text)b.textContent=text;
+ }
+ if(panel&&sideStockSku&&want.has(sideStockSku))sideStockPaint();
+}
+
+// ─── Os números que acompanham sozinhos (a rota leve do ERP, M-298) ────────────────────────────────
+// Com a tela Estoque e a aba do navegador à vista (mesmo com campo em foco ou janela aberta): GET
+// /api/erp-local/stock-changes?desde=<marca> a cada 5 s, uma por vez (até 10 s). Escondeu, para; voltou,
+// na hora. A marca vem antes do /state (refresh do app.js, até 1 s). O que veio troca no lugar só o
+// Estoque da lista e o "Estoque produto" da aba Anúncios (no painel, relê o /stock-movements; na
+// Movimentação, a lista dela) e fica guardado no state — nada é redesenhado nem o /state é lido. A resposta
+// pedida antes de um /state (ou de outra) e chegada depois não volta o velho nem muda a marca.
+// recarregar:true: marca nova e um /state na regra de hoje (a do minuto: modo consulta, nada em foco,
+// nenhuma janela), até 1 por minuto. 404 ou erro: sem aviso, a mesma marca, de novo em 60 s.
+// O Estoque da aba Produto x Anúncio é a conta do ERP por linha e por conta de anúncio: com a aba à
+// vista, ela relê a lista dela (até 1 vez a cada 15 s) e troca no lugar só esses números
+// (produto-anuncio.js, pxaSaldoMudou).
+const SC_EVERY=5000,SC_MAX=10000,SC_ERRO=60000,SC_ANTES=1000,SC_STATE=60000,SC_STATE_PRESO=30000;
+let scMarca=null,scNext=0,scVoltaEm=0,scInFlight=0,scSeq=0,scEpoch=0,scStateBusy=0,scStateSince=0,scNeedState=false,scForcedAt=-Infinity,scWasVisible=false;
+const scMarcaOk=v=>Number.isSafeInteger(v)&&v>=0;
+// Uma leitura com prazo: passou dele, recusa ou resposta que não é JSON = null.
+async function scGet(url,ms){
+ let timer;
+ const late=new Promise(r=>{timer=setTimeout(()=>r(null),ms);});
+ const read=(async()=>{try{const r=await fetch(url,{credentials:'same-origin',headers:{Accept:'application/json'}});return r.ok?await r.json():null;}catch(_){return null;}})();
+ try{return await Promise.race([read,late]);}finally{clearTimeout(timer);}
+}
+function scVisible(){
+ if(!state||page!=='products'||document.hidden)return false;
+ // Dentro do DaVinci, outra tela do menu esconde a moldura do Estoque (sem esconder a aba): ela fica sem tamanho.
+ return !(document.body.classList.contains('embedded')&&window.innerWidth===0&&window.innerHeight===0);
+}
+// A regra do /state de cada minuto (app.js): modo consulta, aba à vista, nada rodando, campo sem foco, sem janela.
+function stockStateRule(){
+ if(!state?.consulta?.active||document.hidden||busy)return false;
+ const f=document.activeElement;if(f&&['INPUT','SELECT','TEXTAREA'].includes(f.tagName))return false;
+ return !document.querySelector('[role=dialog],.occ-backdrop');
+}
+// Chamados pelo refresh() do app.js: a marca antes do /state (até 1 s) e, com o state na mão, ela vale. Só
+// na tela Estoque (na 1ª leitura a página ainda é a do endereço, #products): a de Pedidos pede o state
+// junto com a lista dela, sem esperar nada.
+const stockNaTelaEstoque=()=>(state?page:decodeURIComponent(location.hash.slice(1)).split('/')[0]||page)==='products';
+// Fora da tela Estoque a resposta é na hora (sem promessa): o /state sai no mesmo instante de antes.
+function stockMarcaAntes(){
+ scStateBusy++;scStateSince=Date.now();scEpoch++;
+ if(!stockNaTelaEstoque())return {marca:null,pediu:false,ordem:stockAgora()};
+ return scGet('/api/erp-local/stock-changes',SC_ANTES).then(data=>({marca:data&&scMarcaOk(data.marca)?data.marca:null,pediu:true,ordem:stockAgora()}));
+}
+function stockMarcaDepois(token,lido){
+ scStateBusy=Math.max(0,scStateBusy-1);scEpoch++;
+ if(!lido||!token)return;
+ // O state é mais novo que qualquer marca de antes: com marca nova ou não, ele já tem tudo até ela.
+ scNeedState=false;
+ if(token.marca!==null){scMarca=token.marca;scNext=Date.now()+SC_EVERY;}
+ else if(token.pediu)scVoltaEm=Date.now()+SC_ERRO;
+ provFresh(token.ordem,false);
+}
+async function stockChangesPoll(){
+ const seq=++scSeq,epoch=scEpoch,desde=scMarca,ordem=stockAgora();
+ scInFlight=seq;scNext=Date.now()+SC_EVERY;
+ const data=await scGet('/api/erp-local/stock-changes'+(desde===null?'':`?desde=${encodeURIComponent(desde)}`),SC_MAX);
+ if(scInFlight===seq)scInFlight=0;
+ if(seq!==scSeq||epoch!==scEpoch||!state)return;
+ if(data&&data.recarregar===true&&desde!==null){scMarca=null;scNeedState=true;scNext=0;stockTickSoon();return;}
+ if(!data||!scMarcaOk(data.marca)||!Array.isArray(data.itens)){scVoltaEm=Date.now()+SC_ERRO;return;}
+ // Marca sem state (a 1ª falhou, ou recarregar): vale para as próximas; o state de depois dela vem na regra.
+ if(desde===null){scMarca=data.marca;scNeedState=true;stockTickSoon();return;}
+ if(data.marca<desde)return;
+ scMarca=data.marca;
+ stockChangesApply(data.itens);
+ if(!scNeedState)provFresh(ordem);
+ stockTickSoon();
+}
+function stockChangesApply(itens){
+ const by=new Map((state?.products||[]).map(p=>[p.sku,p])),changed=[];
+ for(const it of itens){
+  const p=it&&typeof it.sku==='string'?by.get(it.sku):null;
+  if(!p||!Array.isArray(it.balances))continue;
+  p.balances=it.balances;changed.push(p);
+ }
+ if(!changed.length)return;
+ const skus=changed.map(p=>p.sku);
+ stockPaintSkus(skus,false);
+ anuStockPaint(changed);
+ if(sideStockSku&&skus.includes(sideStockSku))loadSideStock(true).catch(()=>{});
+ if(typeof movSaldoMudou==='function')movSaldoMudou(skus);
+ if(typeof pxaSaldoMudou==='function')pxaSaldoMudou(skus);
+}
+// Aba Anúncios: o "Estoque produto" é o número da lista de Produtos (productAvailable, o do state) do
+// produto vinculado; troca no lugar só a célula, nas linhas lidas (a página).
+function anuStockPaint(products){
+ if(typeof anuData==='undefined'||!Array.isArray(anuData?.rows))return;
+ const by=new Map(products.map(p=>[String(p.sku).toLowerCase(),p])),numero=p=>p.kind==='service'?null:productAvailable(p),mudou=new Set();
+ // O servidor casa o código sem olhar maiúscula; linha sem número (sem vínculo) fica como está.
+ const troca=(campos,sku,chave)=>{const p=sku?by.get(String(sku).toLowerCase()):null;if(!p||campos.estoque_produto===null||campos.estoque_produto===undefined)return;const n=numero(p);if(anuNum(campos.estoque_produto)!==n){campos.estoque_produto=n;mudou.add(chave);}};
+ for(const r of anuData.rows)troca(r,r.produto_sku,r.chave_id);
+ // A linha mudada agora na tela (anuOverlay, M-163) tem o número dela por cima: troca também.
+ for(const [chave,o] of anuOverlay)if(o?.campos&&Object.prototype.hasOwnProperty.call(o.campos,'estoque_produto'))troca(o.campos,o.campos.produto_sku??anuData.rows.find(r=>r.chave_id===chave)?.produto_sku,chave);
+ if(!mudou.size||!anuOnTab())return;
+ const table=document.querySelector('table.lst-grid:not(.pxa-grid)'),i=table?[...table.querySelectorAll('thead th')].findIndex(th=>th.dataset.column==='estoque_produto'):-1;if(i<0)return;
+ for(const chave of mudou){
+  const td=table.querySelector(`tr[data-lst-row="${anuSel(chave)}"]`)?.children[i],r=anuRowOf(chave);if(!td||!r)continue;
+  const t=document.createElement('table');t.innerHTML=`<tbody><tr>${anuCell({key:'estoque_produto'},r)}</tr></tbody>`;const novo=t.querySelector('td');if(novo&&novo.outerHTML!==td.outerHTML)td.replaceWith(novo);
+ }
+}
+function stockTick(){
+ const now=Date.now(),visible=scVisible();
+ const gone=provClean(now);if(gone.length){provSave();stockPaintSkus(gone);}
+ if(!visible){scWasVisible=false;return;}
+ if(!scWasVisible){scWasVisible=true;scNext=0;}
+ provPoll(now);
+ if(scInFlight||scStateBusy&&now-scStateSince<SC_STATE_PRESO)return;
+ // recarregar, marca sem state, ou confirmação esperando saldo sem a rota leve: um /state na regra de hoje.
+ if((scNeedState||scMarca===null&&provWaitingState())&&now-scForcedAt>=SC_STATE&&stockStateRule()){scForcedAt=now;refresh().catch(()=>{});return;}
+ if(now<scNext||now<scVoltaEm)return;
+ stockChangesPoll();
+}
+let scSoon=0;
+function stockTickSoon(){if(!scSoon)scSoon=setTimeout(()=>{scSoon=0;stockTick();},0);}
+setInterval(stockTick,1000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)stockTick();});
+// A moldura do DaVinci voltou à vista (ganhou tamanho de novo).
+window.addEventListener('resize',()=>stockTick());

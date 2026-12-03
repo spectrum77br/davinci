@@ -128,10 +128,14 @@ test('UpSeller: the last import of Temu and Amazon shows late or on time, and th
   dom.window.close();
 });
 
-async function setup(overrides={},address='http://127.0.0.1:8765') {
+// before(window) (M-300): roda antes dos scripts — o que a sessão do navegador já guardava (ex.: o F5).
+// window.__erp(código) (M-300): lê o estado de dentro das telas (o let/const do topo dos arquivos não
+// aparece num window.eval de fora).
+async function setup(overrides={},address='http://127.0.0.1:8765',{before}={}) {
   const dom = new JSDOM(fs.readFileSync(path.join(assets,'index.html'),'utf8'), {
     url:address,runScripts:'outside-only',
   });
+  if(before)before(dom.window);
   const requests=[];
   activeDOMs.add(dom);
   dom.window.crypto.randomUUID=randomUUID;
@@ -146,7 +150,7 @@ async function setup(overrides={},address='http://127.0.0.1:8765') {
     if(options?.method==='POST')requests.push(JSON.parse(options.body));
     return {ok:true,status:200,json:async()=>options?.method==='POST'?(url.endsWith('/price-preview')?snapshot.price_preview:{replayed:false}):url.includes('/reference/')?{items:[],total:0,offset:0,limit:50}:snapshot};
   };
-  dom.window.eval(fs.readFileSync(path.join(assets,'consulta.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'chrome.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'operations.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'fulfillment.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'catalog.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'integrations.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'contacts.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'returns.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'deposits.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'sellers.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'inventory.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'product-characteristics.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'product-details.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'product-title.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'product-list.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'listings-tab.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'produto-anuncio.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'xlsx.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'product-stock.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'price-lists.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'categories.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'production.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'payment-methods.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'cash-register.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'pos.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'proposals.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'sales-form.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'access.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'inbound.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'tax-guides.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'companies.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'store-sales.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'pedidos2.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'pedidos2-paineis.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'app.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'navigation.js'),'utf8'));
+  dom.window.eval(fs.readFileSync(path.join(assets,'consulta.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'chrome.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'operations.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'fulfillment.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'catalog.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'integrations.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'contacts.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'returns.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'deposits.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'sellers.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'inventory.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'product-characteristics.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'product-details.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'product-title.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'product-list.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'listings-tab.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'produto-anuncio.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'xlsx.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'product-stock.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'price-lists.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'categories.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'production.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'payment-methods.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'cash-register.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'pos.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'proposals.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'sales-form.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'access.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'inbound.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'tax-guides.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'companies.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'store-sales.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'pedidos2.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'pedidos2-paineis.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'app.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'navigation.js'),'utf8')+'\n;window.__erp=code=>eval(code);');
   await new Promise(r=>setImmediate(r));
   return {dom,requests,document:dom.window.document};
 }
@@ -4344,8 +4348,8 @@ const tick=async(n=4)=>{for(let i=0;i<n;i++)await new Promise(r=>setImmediate(r)
 // Caminho terminado em * vale para o que começa com ele (o exato ganha). beforeOpen(window): antes de
 // abrir Produtos (ex.: o que o navegador já guardava, como depois de recarregar a página).
 // me (M-231): quem a tela sabe que é (state.me, atrás da porta de acesso); sem ele, não sabe.
-async function p2Page({products=p2Rows,categories=p2Categories,consulta,me,routes={},beforeOpen}={}){
- const context=await setup({products,categories,...(consulta?{consulta}:{}),...(me!==undefined?{me}:{})});
+async function p2Page({products=p2Rows,categories=p2Categories,consulta,me,routes={},beforeOpen,beforeLoad}={}){
+ const context=await setup({products,categories,...(consulta?{consulta}:{}),...(me!==undefined?{me}:{})},undefined,{before:beforeLoad});
  const {dom}=context,before=dom.window.fetch;context.calls=[];
  dom.window.fetch=async(url,options={})=>{
   const u=String(url),call={url:u,path:u.split('?')[0],method:options.method||'GET',headers:options.headers||{},credentials:options.credentials,body:options.body?JSON.parse(options.body):undefined};
@@ -6887,7 +6891,10 @@ test('M-43/M-254: Entrada posts the entry to DaVinci with an Idempotency-Key, ke
  const dialog=d.getElementById('p2-include-dialog');assert.ok(dialog);assert.equal(dialog.getAttribute('role'),'dialog');
  // M-254: o botão Entrada abre a janela de antes: "Entrada de estoque", o código e o saldo (sem o nome) e "Lançar entrada".
  assert.equal(dialog.querySelector('h2').textContent,'Entrada de estoque');
- assert.equal(dialog.querySelector('.p2-dialog-info').textContent,'dg019.ra · saldo atual 98');
+ // M-300: o saldo atual vem ao vivo (GET /api/estoque/disponivel); lendo, "…"; sem a rota, o do painel.
+ assert.equal(dialog.querySelector('.p2-dialog-info').textContent,'dg019.ra · saldo atual …');
+ assert.deepEqual(calls.filter(c=>c.path==='/api/estoque/disponivel').map(c=>[c.url,c.method]),[['/api/estoque/disponivel?sku=dg019.ra','GET']]);
+ await tick();assert.equal(dialog.querySelector('.p2-dialog-info').textContent,'dg019.ra · saldo atual 98');
  assert.deepEqual([...dialog.querySelectorAll('label')].map(l=>l.firstChild.textContent),['Quantidade','Observação']);
  assert.equal(field(dialog,'observacao').placeholder,'ex.: entrada de mercadoria');
  assert.deepEqual([...dialog.querySelectorAll('.form-footer button')].map(b=>b.textContent),['Cancelar','Lançar entrada']);
@@ -6904,9 +6911,11 @@ test('M-43/M-254: Entrada posts the entry to DaVinci with an Idempotency-Key, ke
  assert.match(first.headers['Idempotency-Key'],/^[0-9a-f-]{36}$/);
  assert.equal(second.headers['Idempotency-Key'],first.headers['Idempotency-Key'],'o mesmo envio repetido leva a mesma chave');
  assert.equal(d.getElementById('p2-include-dialog'),null);
- assert.equal(d.getElementById('notice').textContent,'Entrada lançada. O saldo atualiza em alguns minutos.');
- assert.equal(calls.filter(c=>c.path==='/api/erp-local/state').length,states+1,'relê o state');
- assert.equal(calls.filter(c=>c.path==='/api/erp-local/stock-movements').length,history+1,'e os lançamentos do painel');
+ // M-300: a faixa sem "O saldo atualiza em alguns minutos."; o /state não é relido (a linha provisória e a
+ // rota leve mostram o resto); os lançamentos do painel são relidos (a conferência do lançamento).
+ assert.equal(d.getElementById('notice').textContent,'Entrada lançada.');
+ assert.equal(calls.filter(c=>c.path==='/api/erp-local/state').length,states,'não relê o state');
+ assert.equal(calls.filter(c=>c.path==='/api/erp-local/stock-movements').length,history+1,'relê os lançamentos do painel');
  // Um novo envio igual, de propósito, é outro lançamento: outra chave. Estado pendente mostra o texto.
  d.querySelector('.p2-side [data-stock-include]').click();let again=d.querySelector('#p2-include-form');field(again,'quantidade').value='10';field(again,'observacao').value='entrada de mercadoria';submit(again);await tick(8);
  assert.notEqual(posts()[2].headers['Idempotency-Key'],first.headers['Idempotency-Key']);
@@ -7310,7 +7319,7 @@ test('C1/C9: Incluir — a chave só volta na repetição do MESMO envio na MESM
  // Repetição logo depois, na mesma janela: a MESMA chave; com resposta, a chave é descartada.
  await includeSend(ctx);
  assert.equal(key(2),key(1),'mesma janela, mesmo envio = mesma chave');
- assert.equal(d.getElementById('notice').textContent,'Entrada lançada. O saldo atualiza em alguns minutos.');
+ assert.equal(d.getElementById('notice').textContent,'Entrada lançada.');
  assert.deepEqual(pendingKeys(dom),{});
  // Sem resposta e a repetição só 10 minutos depois, com a MESMA janela ainda aberta (ela diz
  // "repita o MESMO envio"): a MESMA chave — o servidor devolve o envio de antes ou diz o que houve.
@@ -7383,7 +7392,7 @@ test('C8: enquanto lança, Cancelar desligado, ESC não fecha e o botão diz Lan
  assert.equal(esc.defaultPrevented,true,'ESC bloqueado durante o envio');assert.ok(d.getElementById('p2-include-dialog'));
  gate.resolve();await tick(8);
  assert.equal(d.getElementById('p2-include-dialog'),null);
- assert.equal(d.getElementById('notice').textContent,'Entrada lançada. O saldo atualiza em alguns minutos.');
+ assert.equal(d.getElementById('notice').textContent,'Entrada lançada.');
  // Transferir: o navegador fecha a janela mesmo assim (2º ESC). A recusa chega depois: vai para a
  // faixa de aviso e a lista é relida.
  gate=deferred();
@@ -7487,15 +7496,16 @@ test('C11: depois de lançar, a falha ao reler a lista não troca a mensagem do 
  const {dom,document:d}=ctx,plain=dom.window.fetch;
  dom.window.fetch=async(url,o)=>failState&&String(url)==='/api/erp-local/state'?{ok:false,status:502,json:async()=>({})}:plain(url,o);
  d.querySelector('[data-stock-side="dg019.ra"]').click();await tick();
+ // M-300: a entrada ok não relê mais o /state (a linha provisória e a rota leve): a faixa é só a dela.
  failState=true;await includeSend(ctx,'10');
  const notice=d.getElementById('notice');
- assert.equal(notice.textContent,'Entrada lançada. O saldo atualiza em alguns minutos. A lista atualiza em seguida.');
+ assert.equal(notice.textContent,'Entrada lançada.');
  assert.equal(notice.classList.contains('error'),false);
  await transferSend(ctx,'10');
  assert.equal(notice.textContent,'Transferência lançada. Os saldos atualizam em alguns minutos. A lista atualiza em seguida.');
  assert.equal(notice.classList.contains('error'),false);
  failState=false;await includeSend(ctx,'1');
- assert.equal(notice.textContent,'Entrada lançada. O saldo atualiza em alguns minutos.');
+ assert.equal(notice.textContent,'Entrada lançada.');
 });
 
 // M-254 (02/12/2026): no painel de estoque, Entrada e Saída no lugar do Incluir (na cor do tema) e o
@@ -7571,12 +7581,14 @@ test('M-254: the Saída window — Saída de estoque, code · disponível, the e
  d.querySelector('.p2-side [data-stock-saida]').click();
  const dialog=d.getElementById('p2-saida-dialog');assert.ok(dialog);
  assert.deepEqual([dialog.getAttribute('role'),dialog.getAttribute('aria-label'),dialog.querySelector('h2').textContent],['dialog','Saída de estoque','Saída de estoque']);
- assert.equal(dialog.querySelector('.p2-dialog-info').textContent,'dg019.ra · disponível 95','o disponível do painel, sem o nome');
+ // M-300: o disponível vem ao vivo (GET /api/estoque/disponivel); lendo, "…"; sem a rota, o do painel.
+ assert.equal(dialog.querySelector('.p2-dialog-info').textContent,'dg019.ra · disponível …','lendo, sem o nome');
+ await tick();assert.equal(dialog.querySelector('.p2-dialog-info').textContent,'dg019.ra · disponível 95','sem a rota: o do painel');
  assert.deepEqual([...dialog.querySelectorAll('label')].map(l=>l.firstChild.textContent),['Quantidade','Observação']);
  assert.equal(field(dialog,'observacao').placeholder,'ex.: perda, avaria, uso interno');assert.equal(field(dialog,'observacao').maxLength,500);
  assert.deepEqual([...dialog.querySelectorAll('.form-footer button')].map(b=>b.textContent),['Cancelar','Lançar saída']);
  assert.doesNotMatch(dialog.textContent,/Bling/);
- assert.deepEqual(calls.filter(c=>c.path.startsWith('/api/estoque/')),[],'abrir não grava');
+ assert.deepEqual(calls.filter(c=>c.path.startsWith('/api/estoque/')&&c.method!=='GET'),[],'abrir não grava');
  const form=dialog.querySelector('form');
  for(const bad of ['0','-2','1.5','']){field(form,'quantidade').value=bad;submit(form);await tick();assert.equal(posts().length,0,bad);assert.equal(form.querySelector('.p2-dialog-error').textContent,'Informe uma quantidade inteira maior que zero.');}
  // Acima do disponível (95): a tela não barra; quem recusa é o servidor, e a janela mostra.
@@ -7601,9 +7613,10 @@ test('M-254: the Saída window — Saída de estoque, code · disponível, the e
  assert.deepEqual(sent.body,{sku:'dg019.ra',quantidade:2,observacao:null});assert.match(sent.headers['Idempotency-Key'],/^[0-9a-f-]{36}$/);
  assert.equal(d.getElementById('p2-saida-dialog'),null);
  const notice=d.getElementById('notice');
- assert.equal(notice.textContent,'Saída lançada. O saldo atualiza em alguns minutos.');assert.equal(notice.classList.contains('error'),false);
- assert.equal(calls.filter(c=>c.path==='/api/erp-local/state').length,states+1,'relê o state');
- assert.equal(calls.filter(c=>c.path==='/api/erp-local/stock-movements').length,history+1,'e os lançamentos do painel');
+ // M-300: "Saída lançada." sem reler o /state; os lançamentos do painel, sim (a conferência do lançamento).
+ assert.equal(notice.textContent,'Saída lançada.');assert.equal(notice.classList.contains('error'),false);
+ assert.equal(calls.filter(c=>c.path==='/api/erp-local/state').length,states,'não relê o state');
+ assert.equal(calls.filter(c=>c.path==='/api/erp-local/stock-movements').length,history+1,'relê os lançamentos do painel');
  // Cancelar fecha sem enviar.
  const before=posts().length;d.querySelector('.p2-side [data-stock-saida]').click();d.querySelector('#p2-saida-form [data-dialog-close]').click();
  assert.equal(d.getElementById('p2-saida-dialog'),null);assert.equal(posts().length,before);
@@ -7628,7 +7641,7 @@ test('M-254: Saída — two clicks send once; without answer the window says so 
  assert.equal(posts().length,1,'um envio só');
  gate.resolve();await tick(10);
  assert.equal(posts().length,1);assert.equal(d.getElementById('p2-saida-dialog'),null);
- assert.equal(notice.textContent,'Saída lançada. O saldo atualiza em alguns minutos.');
+ assert.equal(notice.textContent,'Saída lançada.');
  // Sem resposta: a frase na janela; a repetição do MESMO envio leva a MESMA chave.
  replies.push(new Error('rede'));form=await send('3','avaria');
  assert.equal(form.querySelector('.p2-dialog-error').textContent,noAnswer);assert.ok(d.getElementById('p2-saida-dialog'),'a janela fica');
@@ -7975,7 +7988,7 @@ test('M-255: off — Atualizar, the reading of each minute and a launch do not c
  // Lançar uma entrada: a janela fecha, a lista é relida e o quadro continua.
  d.querySelector('.p2-side [data-stock-include]').click();
  const form=d.querySelector('#p2-include-form');field(form,'quantidade').value='2';c.submit(form);await tick(10);
- assert.equal(d.getElementById('notice').textContent,'Entrada lançada. O saldo atualiza em alguns minutos.');
+ assert.equal(d.getElementById('notice').textContent,'Entrada lançada.');
  assert.deepEqual(m254OpenRows(d),['dg019.sp'],'lançar não fecha');
  // O saldo do dg019.sp zera: na releitura a linha sai da página (filtro Positivo), e o quadro continua
  // (com o código, M-254).
@@ -8042,6 +8055,463 @@ test('M-255: off — a kit piece: Abrir componente switches to the piece, the ki
  c.change(m255Box(d),false);
  const f5b=await p2Page({beforeOpen:win=>win.localStorage.setItem(m255Key,dom.window.localStorage.getItem(m255Key))});
  assert.equal(m255Side(f5b.document),null);
+});
+
+// M-300 (02/12/2026): Estoque › aba Produtos — Saída, Entrada e Transferir aparecem na hora (a linha
+// provisória), os números acompanham sozinhos (a rota leve do ERP, GET /api/erp-local/stock-changes, M-298)
+// e a janela mostra o disponível de verdade (GET /api/estoque/disponivel, M-299). O ERP de mentira: o saldo
+// de cada SKU, os lançamentos (/stock-movements, com manuais e transferencias), a marca da rota leve e o que
+// mudou depois dela; o DaVinci: quem está logado e o disponível ao vivo. O relógio da tela é o do teste, e a
+// aba está à vista (o jsdom diz document.hidden sem isso).
+const M300_T0=Date.parse('2026-12-02T21:15:00Z');
+const m300Opening=(id,q)=>({id,created_at:'2026-11-05T12:00:00Z',physical_delta:String(q),reserved_delta:'0',reason:'saldo e reserva de abertura',kind:'catalog.bootstrap',depot:'geral',unit_cost:null,orders:[],transferencias:[],manuais:[]});
+const m300Anuncio=(sku,estoque)=>({chave_id:`i1|ml|MLB-${sku}|`,chave:{integration_id:'i1',external_id:`MLB-${sku}`,variation_id:null},plataforma:'ml',plataforma_nome:'Mercado Livre',integration_id:'i1',conta:'atlas',equipe:'1',anuncio:`MLB-${sku}`,variacao:'',nome_anuncio:'Mala',sku_anuncio:sku,produto_id:'p-'+sku,produto_sku:sku,produto_nome:'Mala',produto_situacao:'A',estoque_anuncio:estoque,estoque_fonte:'lido',last_sync_status:null,last_sync_at:null,estoque_produto:estoque,situacao:'Vinculado',link_id:null,origem:'automatico',antes_sku:null,sku_diferente:false,virtual_ligado:false,virtual:null,desfeito_a_mao:false,variacoes_nao_lidas:false,status_loja:'active',motivo:null});
+async function m300Page({routes={},beforeLoad,consulta,marca=true,stock={'mala.sucata':54,'a900.cd':30,'a900.sp':5},anuncios=[]}={}){
+ const clock={t:M300_T0};
+ const w={stock:{...stock},reserved:{},moves:{},seq:100,log:[],nextId:10,disponivel:null,me:{name:'harry potter',email:'harry@exemplo.com'},holdNext:null,changesStatus:200,recarregar:false};
+ for(const [sku,q] of Object.entries(stock))w.moves[sku]=[m300Opening(++w.nextId,q)];
+ const balances=sku=>[{depot:'geral',physical:String(w.stock[sku]),reserved:String(w.reserved[sku]||0),available:String(w.stock[sku]-(w.reserved[sku]||0))}];
+ const copy=sku=>({reserved:String(w.reserved[sku]||0),available:String(w.stock[sku]-(w.reserved[sku]||0)),updated_at:'2026-12-02T21:00:00Z'});
+ const products=()=>[...JSON.parse(JSON.stringify(p2Rows)),...Object.keys(w.stock).map((sku,i)=>({...m233Row(sku,w.stock[sku],w.stock[sku],{name:`Mala ${sku}`,position:30+i}),balances:balances(sku)}))];
+ // Um lançamento no ERP: o saldo muda e entra na rota leve; ligar (S/E/T) também entra nela (M-298).
+ w.launch=(sku,delta,created_at='2026-12-02T21:15:20Z')=>{const m={...m300Opening(++w.nextId,delta),created_at,reason:'Espelho do Bling',kind:'bling.mirror'};w.moves[sku].push(m);w.stock[sku]+=delta;w.log.push({seq:++w.seq,sku});return m;};
+ w.link=(sku,m,manual)=>{m.manuais.push({tipo:'saida',quantidade:String(Math.abs(Number(m.physical_delta))),observacao:'',quem:'harry potter',lancada_em:'2026-12-02T21:15:12+00:00',...manual});w.log.push({seq:++w.seq,sku});};
+ w.linkT=(sku,m,t)=>{m.transferencias.push({quantidade:String(Math.abs(Number(m.physical_delta))),observacao:'cd --> sp',lancada_em:'2026-12-02T21:15:12+00:00',...t});w.log.push({seq:++w.seq,sku});};
+ const ctx=await p2Page({products:products(),consulta,beforeOpen:tabelaEstoqueLigada,beforeLoad:win=>{win.Date.now=()=>clock.t;Object.defineProperty(win.document,'hidden',{value:false,configurable:true});if(beforeLoad)beforeLoad(win);},routes:{
+  '/api/erp-local/state':()=>({body:{products:products(),categories:p2Categories,deposits:[{id:'geral',name:'Geral'}],orders:[],purchases:[],movements:[],events:[],accounts:[],...(consulta?{consulta}:{})}}),
+  '/api/erp-local/stock-movements':(_,c)=>{
+   const sku=new URL(c.url,'http://x').searchParams.get('sku');if(!(sku in w.stock))return m254Moves(_,c);
+   const items=JSON.parse(JSON.stringify([...w.moves[sku]].reverse())),deltas=items.map(m=>Number(m.physical_delta));
+   return {body:{items,total:items.length,bling:copy(sku),reserving:[],entries:String(deltas.filter(x=>x>0).reduce((a,b)=>a+b,0)),exits:String(-deltas.filter(x=>x<0).reduce((a,b)=>a+b,0)),sku,depot:''}};
+  },
+  // A resposta é a do momento do pedido; holdNext segura só a próxima (chega depois, já velha).
+  '/api/erp-local/stock-changes':async(_,c)=>{
+   const desde=new URL(c.url,'http://x').searchParams.get('desde'),n=Number(desde);
+   const reply=w.changesStatus!==200?{status:w.changesStatus,body:{code:'stock_changes_unavailable',message:'Mudanças de saldo indisponíveis.'}}
+    :desde===null?{body:{marca:w.seq,itens:[]}}
+    :w.recarregar||!(n<=w.seq)||n<100?{body:{recarregar:true}}
+    :{body:{marca:w.seq,itens:[...new Set(w.log.filter(l=>l.seq>n).map(l=>l.sku))].sort().map(sku=>({sku,balances:balances(sku),bling:copy(sku)}))}};
+   const hold=w.holdNext;w.holdNext=null;if(hold)await hold;
+   return reply;
+  },
+  '/api/erp-local/anuncios':()=>({body:{rows:JSON.parse(JSON.stringify(anuncios)),total:anuncios.length,fora_da_lista:0,offset:0,contas_visiveis:[],plataformas:['ml'],contas:['atlas'],equipes:['1'],copia:{captured_at:'2026-12-02T21:00:00Z'}}}),
+  '/api/auth/me':()=>({body:w.me}),
+  '/api/estoque/disponivel':(_,c)=>typeof w.disponivel==='function'?w.disponivel(c):w.disponivel||{status:404,body:{detail:'Not Found'}},
+  ...routes,
+ }});
+ const {dom,document:d}=ctx;
+ Object.assign(ctx,{w,clock,win:dom.window,
+  run:async(code,n=20)=>{const r=dom.window.eval(code);await tick(n);return r;},
+  poll:()=>ctx.run('stockChangesPoll()'),
+  read:()=>ctx.run('loadSideStock(true)'),
+  tickAt:async ms=>{clock.t+=ms;await ctx.run('stockTick()');await new Promise(r=>setTimeout(r,2));await tick(20);},
+  cell:sku=>d.querySelector(`.product-list .p2-split-list [data-stock-side="${sku}"]`)?.textContent,
+  facts:()=>[...d.querySelectorAll('.p2-side .p2-fact strong')].map(e=>e.textContent),
+  lines:()=>[...d.querySelectorAll('.p2-side table.p2-moves tbody tr')].map(tr=>[...cellsOf(tr),tr.hasAttribute('data-provisorio')]),
+  notice:()=>d.getElementById('notice').textContent,
+  saved:()=>JSON.parse(dom.window.sessionStorage.getItem('erp.produtos2.provisorios')||'{"entries":{},"groups":{}}'),
+  open:async sku=>{d.querySelector(`[data-stock-side="${sku}"]`).click();await tick(20);},
+  send:async(kind,q,obs='')=>{
+   const id=kind==='saida'?'p2-saida':'p2-include';
+   if(!d.getElementById(`${id}-dialog`))d.querySelector(`.p2-side [data-stock-${kind==='saida'?'saida':'include'}]`).click();
+   const form=d.querySelector(`#${id}-form`);field(form,'quantidade').value=String(q);field(form,'observacao').value=obs;ctx.submit(form);await tick(20);return form;
+  },
+ });
+ if(marca){await ctx.run('refresh()');await ctx.run('stockTick()');}
+ return ctx;
+}
+const m300Ok=(numero,extra={})=>body=>({body:{id:'s-'+numero,sku:body.sku,quantidade:body.quantidade,estado:'ok',texto:'Saída lançada.',numero,lancada_em:'2026-12-02T21:15:12+00:00',...extra}});
+
+test('M-300 itens 1, 2 e 7: Saída ok — na hora, a lista 0 e o painel 54, 54, 0, 0, 0 com "02/12/2026 18:15 | — | 54 | harry potter" no topo; sem reler o /state; o Excel e o state continuam com o do ERP',async()=>{
+ const c=await m300Page({routes:{'/api/estoque/saidas':m300Ok('S1')}});
+ await c.open('mala.sucata');
+ assert.equal(c.cell('mala.sucata'),'54');assert.deepEqual(c.facts(),['54','0','54','0','54']);
+ const states=c.called('/api/erp-local/state').length,moves=c.called('/api/erp-local/stock-movements').length;
+ const before=performance.now();await c.send('saida',54);const took=performance.now()-before;
+ assert.ok(took<1000,`do ok até a tela: ${Math.round(took)} ms`);
+ assert.equal(c.notice(),'Saída lançada.');
+ assert.equal(c.cell('mala.sucata'),'0');
+ assert.deepEqual(c.facts(),['54','54','0','0','0']);
+ assert.deepEqual(c.lines(),[['02/12/2026 18:15','—','54','harry potter',true],['05/11/2026 09:00','54','—','saldo e reserva de abertura',false]]);
+ assert.equal(c.called('/api/erp-local/state').length,states,'não relê o /state');
+ assert.equal(c.called('/api/erp-local/stock-movements').length,moves+1,'confere o lançamento (o /stock-movements do produto)');
+ // A linha é só da tela: o state guarda o do ERP, e a planilha leva o dele.
+ assert.equal(c.win.__erp("productAvailable(state.products.find(p=>p.sku==='mala.sucata'))"),54);
+ const x=await excelPage(c),file=await x.download();
+ assert.equal(String(file.rows.find(r=>r[0]==='mala.sucata')[8]),'54','fora do Excel');
+ // Uma por Idempotency-Key, guardada na sessão.
+ const key=c.called('/api/estoque/saidas')[0].headers['Idempotency-Key'];
+ assert.deepEqual(Object.keys(c.saved().entries),[key]);
+ assert.deepEqual(Object.values(c.saved().entries).map(e=>[e.estado,e.numero,e.nota,e.skus]),[['ok','S1','harry potter',{'mala.sucata':-54}]]);
+});
+
+test('M-300: a Observação é a definitiva — "quem · observação" como texto (< e > não viram marcação), na Entrada também; sem o nome (sem a rota de quem está logado) só a observação',async()=>{
+ const c=await m300Page({routes:{
+  '/api/estoque/saidas':m300Ok('S1'),
+  '/api/estoque/entradas':body=>({body:{id:'e1',sku:body.sku,quantidade:body.quantidade,estado:'ok',texto:'',numero:'E3',lancada_em:'2026-12-02T21:16:00+00:00'}}),
+ }});
+ await c.open('mala.sucata');
+ await c.send('saida',4,'<b>avaria</b> "x"');
+ const obs=()=>c.document.querySelector('.p2-side tr[data-provisorio] td.p2-obs');
+ assert.equal(obs().textContent,'harry potter · <b>avaria</b> "x"');assert.equal(obs().children.length,0,'só texto');assert.equal(obs().title,'harry potter · <b>avaria</b> "x"');
+ await c.send('entrada',10,'compra');
+ assert.equal(c.notice(),'Entrada lançada.');
+ assert.deepEqual(c.lines().filter(l=>l[4]).map(l=>l.slice(0,4)),[['02/12/2026 18:16','10','—','harry potter · compra'],['02/12/2026 18:15','—','4','harry potter · <b>avaria</b> "x"']]);
+ assert.equal(c.cell('mala.sucata'),'60');assert.deepEqual(c.facts(),['64','4','60','0','60']);
+ // Sem quem está logado: a linha fica só com a observação (a definitiva traz o nome quando vier).
+ const s=await m300Page({routes:{'/api/estoque/saidas':m300Ok('S1'),'/api/auth/me':{status:401,body:null}}});
+ await s.open('mala.sucata');await s.send('saida',1,'avaria');
+ assert.deepEqual(s.lines()[0].slice(2),['1','avaria',true]);
+});
+
+const m300Perms=a=>a.length<=1?[a]:a.flatMap((x,i)=>m300Perms([...a.slice(0,i),...a.slice(i+1)]).map(p=>[x,...p]));
+test('M-300 itens 2 e 3: em qualquer ordem de chegada (resposta, saldo, lançamento, ligação), com e sem número — nunca 54 de novo, -54 ou duas linhas; confirmado, passa para o que o ERP tem',async()=>{
+ for(const numero of [true,false])for(const order of m300Perms(['resposta','saldo','lancamento','ligacao'])){
+  const gate=deferred();
+  const c=await m300Page({routes:{'/api/estoque/saidas':async body=>{await gate.promise;return m300Ok(numero?'S1':undefined,numero?{}:{numero:undefined,lancada_em:undefined})(body);}}});
+  await c.open('mala.sucata');await c.send('saida',54,'avaria');
+  let mov=null,ok=false;const world=()=>{if(!mov)mov=c.w.launch('mala.sucata',-54);};
+  for(const ev of order){
+   if(ev==='resposta'){gate.resolve();await tick(30);ok=true;}
+   if(ev==='saldo'){world();await c.poll();}
+   if(ev==='lancamento'){world();await c.read();}
+   if(ev==='ligacao'){world();c.w.link('mala.sucata',mov,{numero:'S1',observacao:'avaria'});await c.read();}
+   const label=`${numero?'com':'sem'} número, ${order.join(' → ')} (depois de ${ev})`;
+   assert.equal(c.cell('mala.sucata'),ok?'0':'54',label);
+   assert.deepEqual(c.facts(),ok?['54','54','0','0','0']:['54','0','54','0','54'],label);
+   assert.equal(c.lines().filter(l=>l[2]==='54').length,ok?1:0,label);
+  }
+  // A conferência a cada 10 s e a rota leve: a linha dá lugar ao lançamento, na mesma troca.
+  for(let i=0;i<3;i++)await c.tickAt(10000);
+  const label=`${numero?'com':'sem'} número, ${order.join(' → ')} (no fim)`;
+  assert.equal(c.cell('mala.sucata'),'0',label);assert.deepEqual(c.facts(),['54','54','0','0','0'],label);
+  assert.deepEqual(c.lines(),[['02/12/2026 18:15','—','54','harry potter · avaria',false],['05/11/2026 09:00','54','—','saldo e reserva de abertura',false]],label);
+  assert.deepEqual(c.saved(),{entries:{},groups:{}},label);
+ }
+});
+
+test('M-300 item 3: sem confirmação, nada (nem o /state nem a rota leve) mexe nos números e nas linhas do produto; o lançamento de outro sentido, menor ou anterior não confirma sem número',async()=>{
+ const c=await m300Page({routes:{'/api/estoque/saidas':m300Ok(undefined,{numero:undefined,lancada_em:undefined})}});
+ await c.open('mala.sucata');await c.send('saida',10,'avaria');
+ assert.equal(c.cell('mala.sucata'),'44');
+ // Uma venda de 3 chega pela rota leve e pelo /state: guardada, não mostrada (o painel e a lista ficam).
+ c.w.launch('mala.sucata',-3,'2026-12-02T21:14:00Z');await c.poll();
+ await c.run('refresh()',30);
+ assert.equal(c.cell('mala.sucata'),'44');assert.deepEqual(c.facts(),['54','10','44','0','44']);
+ assert.equal(c.win.__erp("productAvailable(state.products.find(p=>p.sku==='mala.sucata'))"),51,'o state guardou o novo');
+ // Uma entrada (outro sentido) e uma saída de 9 (menor) depois do clique: não são esta saída.
+ c.w.launch('mala.sucata',5);c.w.launch('mala.sucata',-9);await c.tickAt(10000);await c.tickAt(10000);
+ assert.equal(c.cell('mala.sucata'),'44');assert.equal(c.lines().filter(l=>l[4]).length,1);
+ // A saída de 10, criada depois: confirma; a lista e o painel passam juntos para o ERP (54-3+5-9-10 = 37).
+ c.w.launch('mala.sucata',-10);await c.tickAt(10000);await c.tickAt(10000);
+ assert.equal(c.cell('mala.sucata'),'37');assert.deepEqual(c.facts(),['59','22','37','0','37']);assert.equal(c.lines().filter(l=>l[4]).length,0);
+});
+
+test('M-300 item 3: duas saídas seguidas — a base da 1ª, somadas, saem juntas (e nunca enquanto a 2ª ainda está indo)',async()=>{
+ const gate=deferred();let n=0;
+ const c=await m300Page({routes:{'/api/estoque/saidas':async body=>{n++;const k=n;if(k===2)await gate.promise;return m300Ok(`S${k}`,{lancada_em:k===1?'2026-12-02T21:15:12+00:00':'2026-12-02T21:16:40+00:00'})(body);}}});
+ await c.open('mala.sucata');
+ await c.send('saida',10,'a');
+ assert.equal(c.cell('mala.sucata'),'44');
+ const s1=c.w.launch('mala.sucata',-10);await c.poll();
+ assert.equal(c.cell('mala.sucata'),'44');
+ await c.send('saida',4,'b');
+ assert.equal(c.cell('mala.sucata'),'44','a 2ª ainda indo: a base do 1º clique com a 1ª');
+ c.w.link('mala.sucata',s1,{numero:'S1',observacao:'a'});
+ const s2=c.w.launch('mala.sucata',-4,'2026-12-02T21:16:41Z');c.w.link('mala.sucata',s2,{numero:'S2',observacao:'b',lancada_em:'2026-12-02T21:16:40+00:00'});
+ await c.read();await c.tickAt(10000);await c.tickAt(10000);
+ assert.equal(c.cell('mala.sucata'),'44','com a 2ª indo, nada sai');
+ assert.deepEqual(c.lines().filter(l=>l[4]).map(l=>l.slice(2,4)),[['10','harry potter · a']]);
+ gate.resolve();await tick(30);
+ assert.equal(c.cell('mala.sucata'),'40');assert.deepEqual(c.facts(),['54','14','40','0','40']);
+ assert.deepEqual(c.lines().filter(l=>l[4]).map(l=>l.slice(0,4)),[['02/12/2026 18:16','—','4','harry potter · b'],['02/12/2026 18:15','—','10','harry potter · a']]);
+ await c.tickAt(10000);await c.tickAt(10000);
+ assert.equal(c.cell('mala.sucata'),'40');assert.deepEqual(c.facts(),['54','14','40','0','40']);
+ assert.deepEqual(c.lines(),[['02/12/2026 18:16','—','4','harry potter · b',false],['02/12/2026 18:15','—','10','harry potter · a',false],['05/11/2026 09:00','54','—','saldo e reserva de abertura',false]]);
+});
+
+test('M-300 item 2: a mesma chave (repetir depois de ficar sem resposta) é uma linha só, com a base do 1º clique: nunca -54',async()=>{
+ const replies=[new Error('rede')];
+ const c=await m300Page({routes:{'/api/estoque/saidas':body=>replies.shift()||m300Ok('S1')(body)}});
+ await c.open('mala.sucata');
+ let form=await c.send('saida',54,'avaria');
+ assert.equal(form.querySelector('.p2-dialog-error').textContent,'Não deu para confirmar. Tente de novo sem mudar nada: a saída não é lançada duas vezes.');
+ assert.equal(c.cell('mala.sucata'),'54');assert.deepEqual(Object.values(c.saved().entries).map(e=>e.estado),['enviando'],'a janela guarda a chave: fica indo');
+ // Enquanto isso o ERP já tem a saída: a rota leve guarda, a tela fica com o 1º clique.
+ c.w.launch('mala.sucata',-54);await c.poll();await c.tickAt(1000);
+ assert.equal(c.cell('mala.sucata'),'54');
+ form=await c.send('saida',54,'avaria');
+ const posts=c.called('/api/estoque/saidas');assert.equal(posts[1].headers['Idempotency-Key'],posts[0].headers['Idempotency-Key']);
+ assert.equal(c.cell('mala.sucata'),'0','nunca -54');assert.deepEqual(c.facts(),['54','54','0','0','0']);
+ assert.equal(c.lines().filter(l=>l[2]==='54').length,1,'uma linha');
+ assert.deepEqual(Object.keys(c.saved().entries),[posts[0].headers['Idempotency-Key']]);
+});
+
+test('M-300 item 2: o F5 não perde a linha (sessão do navegador) e ela ainda dá lugar ao lançamento; o que ainda ia ao servidor sai',async()=>{
+ const c=await m300Page({routes:{'/api/estoque/saidas':m300Ok('S1')}});
+ await c.open('mala.sucata');await c.send('saida',54,'avaria');
+ const saved=c.win.sessionStorage.getItem('erp.produtos2.provisorios');
+ const f5=await m300Page({beforeLoad:win=>win.sessionStorage.setItem('erp.produtos2.provisorios',saved)});
+ assert.equal(f5.cell('mala.sucata'),'0');
+ await f5.open('mala.sucata');
+ assert.deepEqual(f5.facts(),['54','54','0','0','0']);
+ assert.deepEqual(f5.lines()[0],['02/12/2026 18:15','—','54','harry potter · avaria',true]);
+ const m=f5.w.launch('mala.sucata',-54);f5.w.link('mala.sucata',m,{numero:'S1',observacao:'avaria'});
+ await f5.tickAt(10000);await f5.tickAt(10000);
+ assert.deepEqual(f5.lines()[0],['02/12/2026 18:15','—','54','harry potter · avaria',false]);assert.equal(f5.cell('mala.sucata'),'0');
+ assert.deepEqual(f5.saved(),{entries:{},groups:{}});
+ const sending=JSON.parse(saved);for(const e of Object.values(sending.entries))e.estado='enviando';
+ const f5b=await m300Page({beforeLoad:win=>win.sessionStorage.setItem('erp.produtos2.provisorios',JSON.stringify(sending))});
+ assert.equal(f5b.cell('mala.sucata'),'54');assert.deepEqual(f5b.saved(),{entries:{},groups:{}});
+});
+
+test('M-300 item 2: sem confirmação, cada linha some 10 min depois do 1º clique; o número da que saiu fica até o grupo sair (nunca 54 de novo)',async()=>{
+ const c=await m300Page({routes:{'/api/estoque/saidas':m300Ok('S1')}});
+ await c.open('mala.sucata');
+ await c.send('saida',10,'a');
+ await c.tickAt(5*60*1000);
+ await c.send('saida',4,'b');
+ assert.equal(c.cell('mala.sucata'),'40');assert.equal(c.lines().filter(l=>l[4]).length,2);
+ await c.tickAt(5*60*1000-1000);
+ assert.equal(c.lines().filter(l=>l[4]).length,2,'9 min 59 s');
+ await c.tickAt(1000);
+ assert.equal(c.cell('mala.sucata'),'40','o número da 1ª fica na base');
+ assert.deepEqual(c.lines().filter(l=>l[4]).map(l=>l[3]),['harry potter · b']);assert.deepEqual(c.facts(),['54','14','40','0','40']);
+ await c.tickAt(5*60*1000);
+ assert.equal(c.cell('mala.sucata'),'54','o grupo saiu: o que o ERP tem');assert.equal(c.lines().filter(l=>l[4]).length,0);
+ assert.deepEqual(c.facts(),['54','0','54','0','54']);assert.deepEqual(c.saved(),{entries:{},groups:{}});
+});
+
+test('M-300 item 1: outro estado, recusa ou janela fechada sem resposta — nada muda, com a frase de hoje',async()=>{
+ const recusa='Só há 0 disponíveis. A saída de 54, de harry potter, às 18:15, já foi lançada.';
+ const replies=[
+  {body:{id:'s1',sku:'mala.sucata',quantidade:5,estado:'pendente',texto:'Saída registrada. O DaVinci termina sozinho e avisa se precisar de alguém.',numero:'S1',lancada_em:null}},
+  {body:{id:'s2',sku:'mala.sucata',quantidade:5,estado:'falhou',texto:recusa,numero:'S2',lancada_em:null}},
+  {body:{id:'s3',sku:'mala.sucata',quantidade:5,estado:'sem_confirmacao',texto:'Não deu para confirmar a saída. Confira o estoque antes de lançar de novo.',numero:'S3',lancada_em:null}},
+  {status:422,body:{detail:{code:'sem_disponivel',message:recusa}}},
+  new Error('rede'),
+ ];
+ const c=await m300Page({routes:{'/api/estoque/saidas':()=>replies.shift()}});
+ await c.open('mala.sucata');
+ for(const [text,error] of [['Saída registrada. O DaVinci termina sozinho e avisa se precisar de alguém.',false],[recusa,true],['Não deu para confirmar a saída. Confira o estoque antes de lançar de novo.',true]]){
+  await c.send('saida',5);
+  assert.equal(c.notice(),text);assert.equal(c.document.getElementById('notice').classList.contains('error'),error);
+  assert.equal(c.cell('mala.sucata'),'54',text);assert.equal(c.lines().filter(l=>l[4]).length,0);assert.deepEqual(c.saved(),{entries:{},groups:{}});
+ }
+ let form=await c.send('saida',5);
+ assert.equal(form.querySelector('.p2-dialog-error').textContent,recusa,'a frase inteira, na janela');
+ assert.equal(c.cell('mala.sucata'),'54');assert.deepEqual(c.saved(),{entries:{},groups:{}});
+ form=await c.send('saida',5);
+ assert.deepEqual(Object.values(c.saved().entries).map(e=>e.estado),['enviando']);
+ form.querySelector('[data-dialog-close]').click();await c.tickAt(0);
+ assert.deepEqual(c.saved(),{entries:{},groups:{}},'Cancelar: sai');assert.equal(c.cell('mala.sucata'),'54');
+});
+
+test('M-300 item 1: Transferir com os dois lados lançados — a origem diminui, o destino aumenta, "cd --> sp" sem nome; cada lado dá lugar ao T7; só a origem lançada (andamento): nada muda',async()=>{
+ const out=(body,o={})=>({body:{id:'t1',numero:7,criado_em:'2026-12-02T21:15:12Z',criado_por:'harry potter',observacao:'cd --> sp',estado:'ok',...o,linhas:[{id:'l1',ordem:1,origem:'a900.cd',destino:'a900.sp',quantidade:body.linhas[0].quantidade,custo:null,estado:'ok',texto:'Transferido',saida_status:'ok',entrada_status:'ok',pode_resolver:false,precisa_conferir:false,pode_ja_lancou:false,tentativa:null,...o.linha}]}});
+ const replies=[];
+ const c=await m300Page({routes:{
+  '/api/estoque/transferencias/conferir':body=>({body:{linhas:body.linhas.map(l=>({...l,erros:[]}))}}),
+  '/api/estoque/transferencias':body=>(replies.shift()||out)(body),
+ }});
+ const transfer=async q=>{c.document.querySelector('.p2-side [data-stock-transfer]').click();const form=c.document.querySelector('#p2-transfer-form');c.change(field(form,'tag_destino'),'.sp');field(form,'quantidade').value=String(q);c.submit(form);await tick(40);};
+ await c.open('a900.cd');
+ assert.deepEqual([c.cell('a900.cd'),c.cell('a900.sp')],['30','5']);
+ await transfer(10);
+ assert.equal(c.notice(),'Transferência lançada. Os saldos atualizam em alguns minutos.');
+ assert.deepEqual([c.cell('a900.cd'),c.cell('a900.sp')],['20','15']);
+ assert.deepEqual(c.facts(),['30','10','20','0','20']);
+ assert.deepEqual(c.lines()[0],['02/12/2026 18:15','—','10','cd --> sp',true]);
+ await c.open('a900.sp');
+ assert.deepEqual(c.facts(),['15','0','15','0','15']);assert.deepEqual(c.lines()[0],['02/12/2026 18:15','10','—','cd --> sp',true]);
+ const o=c.w.launch('a900.cd',-10),d=c.w.launch('a900.sp',10);c.w.linkT('a900.cd',o,{numero:'T7'});c.w.linkT('a900.sp',d,{numero:'T7'});
+ await c.tickAt(10000);await c.tickAt(10000);
+ assert.deepEqual([c.cell('a900.cd'),c.cell('a900.sp')],['20','15']);
+ assert.deepEqual(c.lines()[0],['02/12/2026 18:15','10','—','cd --> sp',false]);assert.deepEqual(c.saved(),{entries:{},groups:{}});
+ // Só a saída da origem lançada: a frase de hoje, nada muda.
+ replies.push(body=>out(body,{estado:'andamento',linha:{estado:'andamento',entrada_status:'pendente'}}));
+ await c.open('a900.cd');await transfer(3);
+ assert.equal(c.notice(),'Transferência lançada. Os saldos atualizam em alguns minutos.');
+ assert.deepEqual([c.cell('a900.cd'),c.cell('a900.sp')],['20','15']);assert.equal(c.lines().filter(l=>l[4]).length,0);assert.deepEqual(c.saved(),{entries:{},groups:{}});
+});
+
+test('M-300 item 4: a rota leve — a marca antes do /state; troca no lugar só os números que vieram (a lista, o painel relido e o Estoque produto dos Anúncios), sem redesenhar nem ler o /state: foco, menu, janela e a linha ficam',async()=>{
+ const c=await m300Page({marca:false,anuncios:[m300Anuncio('mala.sucata',54)]});
+ const d=c.document,from=c.calls.length;
+ await c.run('refresh()');
+ assert.deepEqual(c.calls.slice(from).map(x=>x.url).filter(u=>/stock-changes|\/state$/.test(u)),['/api/erp-local/stock-changes','/api/erp-local/state'],'a marca vem antes do /state');
+ await c.run('stockTick()');
+ assert.equal(c.called('/api/erp-local/stock-changes').at(-1).url,'/api/erp-local/stock-changes?desde=100');
+ await c.open('mala.sucata');
+ // Uma janela aberta, o menu Estoque aberto e o foco na busca, com texto.
+ d.querySelector('.p2-side [data-stock-include]').click();await tick(10);
+ d.querySelector('[data-catalog-menu=stock]').click();
+ const search=d.querySelector('#catalog-search [name=query]');search.value='ma';search.focus();
+ const row=d.querySelector('[data-stock-side="mala.sucata"]').closest('tr');
+ const states=c.called('/api/erp-local/state').length,moves=c.called('/api/erp-local/stock-movements').length;
+ c.w.launch('mala.sucata',-3);
+ await c.tickAt(5000);
+ assert.equal(c.cell('mala.sucata'),'51');assert.equal(d.querySelector('[data-stock-side="mala.sucata"]').closest('tr'),row,'a mesma linha, no mesmo lugar');
+ assert.equal(d.activeElement,search);assert.equal(search.value,'ma');
+ assert.ok(d.querySelector('#catalog-search .catalog-bar-menu'),'o menu continua aberto');assert.ok(d.getElementById('p2-include-dialog'),'a janela continua');
+ assert.deepEqual(c.facts(),['54','3','51','0','51'],'o painel relido');
+ assert.equal(c.called('/api/erp-local/state').length,states,'sem ler o /state');assert.equal(c.called('/api/erp-local/stock-movements').length,moves+1);
+ assert.equal(c.cell('dg019.ra'),'95','o resto não muda');
+ // A aba Anúncios: o Estoque produto do anúncio vinculado troca no lugar.
+ d.getElementById('p2-include-dialog').remove();
+ d.querySelector('[data-products-view=listings]').click();await tick(20);
+ const anuCellOf=()=>{const t=d.querySelector('table.lst-grid'),i=[...t.querySelectorAll('thead th')].findIndex(th=>th.dataset.column==='estoque_produto');return t.querySelector('tbody tr').children[i];};
+ assert.equal(anuCellOf().textContent,'54');const tr=anuCellOf().closest('tr');
+ c.w.launch('mala.sucata',-4);await c.tickAt(5000);
+ assert.equal(anuCellOf().textContent,'47');assert.equal(anuCellOf().closest('tr'),tr);
+ assert.equal(c.called('/api/erp-local/anuncios').length,1,'sem reler a lista de anúncios');
+});
+
+test('M-300 item 4: a cada 5 s, uma por vez (até 10 s); a resposta pedida antes de um /state e chegada depois não volta o velho nem muda a marca; 404 ou erro — sem aviso, a mesma marca, de novo em 60 s; escondeu, para; voltou, na hora',async()=>{
+ const c=await m300Page();
+ const polls=()=>c.called('/api/erp-local/stock-changes').filter(x=>x.url.includes('desde=')).length;
+ await c.open('mala.sucata');
+ let n=polls();
+ await c.tickAt(4000);assert.equal(polls(),n,'antes dos 5 s, não');
+ await c.tickAt(1000);assert.equal(polls(),n+1,'5 s');
+ // Uma por vez: segurada, a seguinte não sai; passados 10 s ela não vale (erro: 60 s).
+ const orig=c.win.setTimeout;c.win.setTimeout=(f,ms,...a)=>orig(f,ms===10000?30:ms,...a);
+ const held=deferred();c.w.holdNext=held.promise;n=polls();
+ await c.tickAt(5000);assert.equal(polls(),n+1);
+ await c.tickAt(5000);assert.equal(polls(),n+1,'uma por vez');
+ await new Promise(r=>orig(r,60));await tick(10);
+ await c.tickAt(5000);assert.equal(polls(),n+1,'passou de 10 s: erro, de novo em 60 s');
+ held.resolve();await tick(10);c.win.setTimeout=orig;
+ await c.tickAt(55000);assert.equal(polls(),n+2);
+ // A resposta pedida antes de um /state e chegada depois: não volta o velho nem muda a marca.
+ c.w.launch('mala.sucata',-1);
+ const late=deferred();c.w.holdNext=late.promise;await c.tickAt(5000);
+ c.w.launch('mala.sucata',-2);await c.run('refresh()');
+ const marca=c.win.__erp('scMarca');assert.equal(c.cell('mala.sucata'),'51');
+ late.resolve();await tick(20);
+ assert.equal(c.cell('mala.sucata'),'51','não volta o 53');assert.equal(c.win.__erp('scMarca'),marca,'nem a marca');
+ // 404: sem aviso, a mesma marca, de novo em 60 s.
+ c.w.changesStatus=404;c.document.getElementById('notice').hidden=true;n=polls();
+ await c.tickAt(5000);assert.equal(polls(),n+1);
+ for(let i=0;i<11;i++)await c.tickAt(5000);
+ assert.equal(polls(),n+1,'nada antes de 60 s');assert.equal(c.document.getElementById('notice').hidden,true,'sem aviso');assert.equal(c.win.__erp('scMarca'),marca);
+ c.w.changesStatus=200;await c.tickAt(5000);assert.equal(polls(),n+2);
+ // Escondeu: para. Voltou: na hora.
+ Object.defineProperty(c.document,'hidden',{value:true,configurable:true});n=polls();
+ await c.tickAt(30000);assert.equal(polls(),n);
+ Object.defineProperty(c.document,'hidden',{value:false,configurable:true});c.document.dispatchEvent(new c.win.Event('visibilitychange'));await tick(20);
+ assert.equal(polls(),n+1,'voltou: na hora');
+});
+
+test('M-300 item 4: recarregar — marca nova e um /state na regra de hoje (modo consulta, sem campo em foco nem janela), até 1 por minuto; o que mudou entre a marca velha e a nova vem com ele',async()=>{
+ const c=await m300Page({consulta:{active:true,commands:[]}});
+ const states=()=>c.called('/api/erp-local/state').length;
+ await c.open('mala.sucata');
+ let s=states();
+ c.w.recarregar=true;c.w.launch('mala.sucata',-5);
+ await c.tickAt(5000);c.w.recarregar=false;await tick(20);
+ assert.equal(states(),s+1,'um /state');assert.equal(c.cell('mala.sucata'),'49');
+ const urls=c.calls.map(x=>x.url),i=urls.lastIndexOf('/api/erp-local/state');
+ assert.equal(urls.slice(0,i).filter(u=>u.startsWith('/api/erp-local/stock-changes')).at(-1),'/api/erp-local/stock-changes','marca nova antes dele');
+ // De novo no mesmo minuto: a marca nova, sem /state; as mudanças seguem pela rota leve.
+ const from=c.calls.length;
+ c.w.recarregar=true;await c.tickAt(5000);c.w.recarregar=false;await c.tickAt(5000);
+ assert.equal(states(),s+1,'até 1 por minuto');
+ assert.deepEqual(c.calls.slice(from).map(x=>x.url).filter(u=>u.startsWith('/api/erp-local/stock-changes')).map(u=>u.replace(/\d+$/,'N')),['/api/erp-local/stock-changes?desde=N','/api/erp-local/stock-changes','/api/erp-local/stock-changes?desde=N'],'recarregar, a marca nova e segue com ela');
+ c.w.launch('mala.sucata',-1);await c.tickAt(5000);assert.equal(c.cell('mala.sucata'),'48','segue com a marca nova');
+ // Com um campo em foco, nem depois do minuto.
+ const search=c.document.querySelector('#catalog-search [name=query]');search.focus();
+ await c.tickAt(60000);assert.equal(states(),s+1,'campo em foco: não');
+ search.blur();await c.tickAt(1000);assert.equal(states(),s+2,'a regra de hoje deixou');
+});
+
+test('M-300: do ERP até a tela de outra pessoa, até 6 s (a rota leve a cada 5 s)',async()=>{
+ const c=await m300Page();
+ await c.tickAt(2500);
+ c.w.launch('mala.sucata',-7);
+ let waited=0;while(c.cell('mala.sucata')!=='47'&&waited<20000){await c.tickAt(1000);waited+=1000;}
+ assert.equal(c.cell('mala.sucata'),'47');assert.ok(waited<=6000,`${waited} ms`);
+});
+
+test('M-300 item 4: a aba Produto x Anúncio — o Estoque e o número de cada conta das linhas que vieram trocam no lugar (relê a lista dela, até 1 vez a cada 15 s), sem redesenhar nem ler o /state; fora da aba, relê inteira ao voltar',async()=>{
+ const contas=[{integration_id:'i1',conta:'atlas',plataforma:'ml',equipe:'1'}];
+ let c=null;
+ const pxaBody=()=>({plataformas:[],contas,copia:{captured_at:'2026-12-02T21:00:00Z'},rows:[
+  {base:'a900',nome:'Mala a900',lotes:['a900.sp'],categoria:'Malas',estoque:c.w.stock['a900.sp'],contas:{}},
+  {base:'mala.sucata',nome:'Mala mala.sucata',lotes:['mala.sucata'],categoria:'Malas',estoque:c.w.stock['mala.sucata'],contas:{i1:{numero:c.w.stock['mala.sucata'],anuncios:1,todos_virtual:false}}},
+ ]});
+ c=await m300Page({routes:{'/api/erp-local/produto-anuncio':()=>({body:pxaBody()})}});
+ const d=c.document;
+ d.querySelector('[data-products-view=product_ads]').click();await tick(20);
+ const cellOf=(base,key)=>{const t=d.querySelector('table.pxa-grid'),i=[...t.querySelectorAll('thead th')].findIndex(th=>th.dataset.column===key);return t.querySelector(`tr[data-pxa-row="${base}"]`).children[i];};
+ const contaN=base=>cellOf(base,'plat_ml').querySelector('.pxa-conta-n').textContent;
+ assert.equal(cellOf('mala.sucata','estoque').textContent,'54');assert.equal(contaN('mala.sucata'),'54');
+ const tr=cellOf('mala.sucata','estoque').closest('tr');
+ const busca=d.querySelector('#produto-anuncio-bar [name=query]');busca.value='ma';busca.focus();
+ const lidas=()=>c.called('/api/erp-local/produto-anuncio').length,states=c.called('/api/erp-local/state').length,n=lidas();
+ // Um SKU que não está em linha nenhuma: nada é relido.
+ c.w.launch('a900.cd',-1);await c.poll();await tick(20);
+ assert.equal(lidas(),n);
+ // Saíram 4 do mala.sucata: relê a lista dela e troca no lugar só o Estoque e o número da conta.
+ c.w.launch('mala.sucata',-4);await c.poll();await new Promise(r=>setTimeout(r,5));await tick(20);
+ assert.equal(lidas(),n+1);
+ assert.equal(cellOf('mala.sucata','estoque').textContent,'50');assert.equal(contaN('mala.sucata'),'50');
+ assert.equal(cellOf('mala.sucata','estoque').closest('tr'),tr,'a mesma linha, no mesmo lugar');
+ assert.equal(d.activeElement,busca);assert.equal(busca.value,'ma');
+ assert.equal(cellOf('a900','estoque').textContent,'5','o resto não muda');
+ assert.equal(c.called('/api/erp-local/state').length,states,'sem ler o /state');
+ // De novo em menos de 15 s: espera; passados os 15 s, uma releitura só, com as duas mudanças.
+ const orig=c.win.setTimeout;let adiada=0;c.win.setTimeout=(fn,ms,...a)=>{if(ms===15000){adiada=ms;ms=20;}return orig(fn,ms,...a);};
+ c.w.launch('a900.sp',-2);await c.poll();c.w.launch('a900.sp',-1);await c.poll();await tick(10);
+ assert.equal(lidas(),n+1,'ainda não');assert.equal(adiada,15000);
+ await new Promise(r=>orig(r,40));await tick(20);c.win.setTimeout=orig;
+ assert.equal(lidas(),n+2,'uma só');assert.equal(cellOf('a900','estoque').textContent,'2');
+ assert.equal(d.activeElement,busca);
+ // Fora da aba: nada é relido agora; ao voltar, a lista inteira, com o número de agora.
+ d.querySelector('[data-products-view=products]').click();await tick(20);
+ c.w.launch('mala.sucata',-10);await c.poll();await new Promise(r=>setTimeout(r,5));await tick(20);
+ assert.equal(lidas(),n+2);
+ d.querySelector('[data-products-view=product_ads]').click();await tick(20);
+ assert.equal(lidas(),n+3);assert.equal(cellOf('mala.sucata','estoque').textContent,'40');
+});
+
+test('M-300 item 6: a janela da Saída mostra o disponível ao vivo ("…" lendo; sem a rota, com erro ou 6 s, o do painel; a resposta atrasada não vale); a da Entrada, o saldo atual (fisico); não toca no digitado nem barra o envio; recusou, a frase inteira e lê de novo',async()=>{
+ const recusa='Só há 0 disponíveis. A saída de 54, de harry potter, às 18:15, já foi lançada.';
+ const c=await m300Page({routes:{'/api/estoque/saidas':{status:422,body:{detail:{code:'sem_disponivel',message:recusa}}}}});
+ const d=c.document,live=(o={})=>({body:{sku:'mala.sucata',fisico:54,reservado:0,disponivel:0,lido_em:'2026-12-02T21:20:00+00:00',...o}});
+ const info=id=>d.querySelector(`#${id}-form .p2-dialog-info`).textContent,close=id=>d.querySelector(`#${id}-form [data-dialog-close]`).click();
+ c.w.disponivel=live();
+ await c.open('mala.sucata');
+ d.querySelector('.p2-side [data-stock-saida]').click();
+ assert.equal(info('p2-saida'),'mala.sucata · disponível …');
+ await tick(10);assert.equal(info('p2-saida'),'mala.sucata · disponível 0','o da leitura ao vivo (o painel diz 54)');
+ assert.deepEqual(c.called('/api/estoque/disponivel').map(x=>[x.url,x.method,x.credentials]),[['/api/estoque/disponivel?sku=mala.sucata','GET','same-origin']]);
+ const form=d.querySelector('#p2-saida-form');field(form,'quantidade').value='54';field(form,'observacao').value='avaria';
+ c.w.disponivel=live({disponivel:3});c.submit(form);await tick(30);
+ assert.equal(c.called('/api/estoque/saidas').length,1,'não barra o envio');
+ assert.equal(form.querySelector('.p2-dialog-error').textContent,recusa,'a frase inteira');
+ assert.equal(c.called('/api/estoque/disponivel').length,2,'lê de novo');assert.equal(info('p2-saida'),'mala.sucata · disponível 3');
+ assert.deepEqual([field(form,'quantidade').value,field(form,'observacao').value],['54','avaria'],'não toca no digitado');
+ close('p2-saida');
+ // Entrada: o saldo atual é o fisico.
+ c.w.disponivel=live({fisico:60,disponivel:60});
+ d.querySelector('.p2-side [data-stock-include]').click();assert.equal(info('p2-include'),'mala.sucata · saldo atual …');
+ await tick(10);assert.equal(info('p2-include'),'mala.sucata · saldo atual 60');close('p2-include');
+ // Sem a rota (404) e com erro (503): o do painel.
+ for(const reply of [{status:404,body:{detail:'Not Found'}},{status:503,body:{detail:{code:'saldo_indisponivel',message:'Não consegui conferir o saldo agora. Tente de novo.'}}},new Error('rede')]){
+  c.w.disponivel=()=>{if(reply instanceof Error)throw reply;return reply;};
+  d.querySelector('.p2-side [data-stock-saida]').click();await tick(10);
+  assert.equal(info('p2-saida'),'mala.sucata · disponível 54',String(reply.status||reply.message));close('p2-saida');
+ }
+ // 6 s sem resposta: o do painel; a resposta que chega depois não vale.
+ const orig=c.win.setTimeout;c.win.setTimeout=(f,ms,...a)=>orig(f,ms===6000?30:ms,...a);
+ const slow=deferred();c.w.disponivel=async()=>{await slow.promise;return live({disponivel:1});};
+ d.querySelector('.p2-side [data-stock-saida]').click();await tick(5);
+ assert.equal(info('p2-saida'),'mala.sucata · disponível …');
+ await new Promise(r=>orig(r,60));await tick(10);
+ assert.equal(info('p2-saida'),'mala.sucata · disponível 54','6 s: o do painel');
+ slow.resolve();await tick(10);assert.equal(info('p2-saida'),'mala.sucata · disponível 54','a atrasada não vale');
+ c.win.setTimeout=orig;
 });
 
 test('C1/C9: preço em massa — o mesmo menu repete com o mesmo operation_key e o replay diz que já tinha sido aplicado; menu aberto não vence, menu novo = chave nova',async()=>{

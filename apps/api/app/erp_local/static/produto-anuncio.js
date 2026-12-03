@@ -60,6 +60,7 @@ const pxaPlatformName=id=>ANU_PLATFORMS[id]||String(id||'');
 
 // A lista: lida ao abrir a aba e de novo quando muda o state do ERP (o de cada minuto no modo
 // consulta, o Atualizar do alto) — o Estoque acompanha a lista de Produtos — e no fim do Atualizar.
+// M-300 item 4: e o Estoque sozinho, quando a rota leve do saldo traz um lote da linha (fim do arquivo).
 function pxaEnsure(){if(pxaFrom===stateAt&&(pxaData||pxaLoading||pxaError))return;pxaLoad();}
 async function pxaLoad(){
  pxaFrom=stateAt;const seq=++pxaSeq;pxaLoading=true;
@@ -259,3 +260,68 @@ const pxaTab={
  excel:()=>pxaExcel(),excelBusy:()=>false,excelTitle:'Baixar a lista como está (Layout, filtros e busca): uma linha por produto e uma coluna por conta, com a quantidade',
  retry(){pxaFrom=null;pxaError='';},minWidth:()=>PXA_NOME_WIDTH+pxaShownColumns().reduce((n,c)=>n+c.width,0),
 };
+
+// ─── M-300 item 4 (02/12/2026): o Estoque acompanha a rota leve do saldo ─────────────────────────────
+// A rota leve (product-stock.js, stockChangesApply) avisa os SKUs que mudaram. O Estoque desta aba é a
+// conta do ERP por linha (cada lote uma vez, o número da lista de Produtos) e, por conta, o número dela
+// (o maior virtual até o Estoque): a tela não refaz essa conta. Com a aba à vista e algum lote (ou kit)
+// de uma linha lida, relê GET /api/erp-local/produto-anuncio — no máximo uma vez a cada 15 s, como a
+// Movimentação — e troca no lugar só o Estoque e o número de cada conta das linhas desses SKUs, sem
+// redesenhar: foco, rolagem, seleção, menu, filtros e página ficam (a linha que sairia por um filtro do
+// Estoque fica até o próximo desenho, como na lista de Produtos). Erro: fica o que estava, sem aviso.
+// Fora da aba, a lista fica para ser lida inteira ao voltar (abrir a aba já é desenho).
+const PXA_RELER_MS=15000;
+let pxaRelidoEm=-Infinity,pxaRelerTimer=0,pxaRelerBases=new Set(),pxaRelerSeq=0;
+function pxaBasesOf(skus){
+ const rows=Array.isArray(pxaData?.rows)?pxaData.rows:[],have=new Set(rows.map(r=>r.base)),lots=new Map(),out=new Set();
+ for(const r of rows)for(const l of Array.isArray(r.lotes)?r.lotes:[])lots.set(String(l).toLowerCase(),r.base);
+ for(const sku of skus||[]){const k=String(sku).toLowerCase(),base=lots.get(k)??pxaBase(k);if(have.has(base))out.add(base);}
+ return out;
+}
+function pxaSaldoMudou(skus){
+ if(!pxaData)return;
+ const bases=pxaBasesOf(skus);if(!bases.size)return;
+ if(!pxaOnTab()){pxaFrom=null;return;}
+ for(const b of bases)pxaRelerBases.add(b);
+ if(!pxaRelerTimer)pxaRelerTimer=setTimeout(pxaReler,Math.max(0,pxaRelidoEm+PXA_RELER_MS-Date.now()));
+}
+async function pxaReler(){
+ pxaRelerTimer=0;
+ const bases=pxaRelerBases;pxaRelerBases=new Set();
+ if(!pxaOnTab()){pxaFrom=null;return;}
+ // Lendo a lista inteira agora: ela já traz o novo.
+ if(!pxaData||pxaLoading)return;
+ pxaRelidoEm=Date.now();
+ const lido=pxaData,leitura=pxaSeq,seq=++pxaRelerSeq;
+ let d=null;
+ try{const r=await fetch('/api/erp-local/produto-anuncio',{headers:{Accept:'application/json'}});d=await r.json().catch(()=>null);if(!r.ok||!d||!Array.isArray(d.rows))d=null;}catch(_){d=null;}
+ // Outra leitura (a lista inteira, o Atualizar) ou outra releitura depois desta: a resposta não vale.
+ if(!d||seq!==pxaRelerSeq||leitura!==pxaSeq||pxaData!==lido)return;
+ const novas=new Map(d.rows.map(r=>[r.base,r])),mudou=[];
+ for(const r of lido.rows){
+  const n=bases.has(r.base)?novas.get(r.base):null;if(!n)continue;
+  let troca=false;
+  if(anuNum(r.estoque)!==anuNum(n.estoque)){r.estoque=n.estoque;troca=true;}
+  for(const [id,c] of Object.entries(r.contas&&typeof r.contas==='object'?r.contas:{})){
+   const nc=n.contas?.[id];if(c&&nc&&anuNum(c.numero)!==anuNum(nc.numero)){c.numero=nc.numero;troca=true;}
+  }
+  if(troca)mudou.push(r);
+ }
+ if(!mudou.length)return;
+ pxaDerivedFrom=[];// as linhas com os textos do DaVinci (filtros, Excel) refazem na próxima vez
+ if(pxaOnTab())pxaPintar(mudou);
+}
+// As células Estoque e das plataformas destas linhas, refeitas no lugar (só as que mudaram).
+function pxaPintar(rows){
+ const table=document.querySelector('table.pxa-grid');if(!table)return;
+ const heads=[...table.querySelectorAll('thead th')].map(th=>th.dataset.column),byPlatform=pxaByPlatform(pxaVisible());
+ for(const r of rows){
+  const tr=table.querySelector(`tr[data-pxa-row="${anuSel(r.base)}"]`);if(!tr)continue;
+  const linha={estoque:r.estoque,contas:r.contas&&typeof r.contas==='object'?r.contas:{}};
+  heads.forEach((key,i)=>{
+   const col=key==='estoque'||String(key).startsWith('plat_')?pxaColumns.find(c=>c.key===key):null,td=col?tr.children[i]:null;if(!td)return;
+   const t=document.createElement('table');t.innerHTML=`<tbody><tr>${pxaCell(col,linha,byPlatform)}</tr></tbody>`;
+   const novo=t.querySelector('td');if(novo&&novo.outerHTML!==td.outerHTML)td.replaceWith(novo);
+  });
+ }
+}

@@ -58,7 +58,8 @@ SEM_CONFIRMACAO = transf.SEM_CONFIRMACAO
 
 MAX_QUANTIDADE = transf.MAX_QUANTIDADE
 KIT = "Kit não tem estoque próprio: inclua nas peças"
-TEXTO_OK = "Entrada lançada. O saldo atualiza em alguns minutos."
+# M-299 (02/12/2026): sem "O saldo atualiza em alguns minutos." — a tela mostra na hora.
+TEXTO_OK = "Entrada lançada."
 CUSTO_INDISPONIVEL = "custo_indisponivel"
 TEXTO_CUSTO_INDISPONIVEL = (
     "Não deu para ler o custo no Bling agora; nada foi lançado. Tente de novo."
@@ -93,6 +94,22 @@ class EntradaInvalidaError(Exception):
 
 def norm(sku: str | None) -> str:
     return (sku or "").strip().lower()
+
+
+def lancada_em(momento: datetime | None) -> str | None:
+    """M-299: a hora em que o lançamento saiu (`lancada_at`), com fuso, no formato da ligação
+    "E3"/"S7" (`manuais[].lancada_em`) do /stock-movements do ERP: UTC até o segundo,
+    "2026-12-02T21:15:12+00:00". Sem ela, None — nunca a hora em que foi criada."""
+    if momento is None:
+        return None
+    if momento.tzinfo is None:
+        momento = momento.replace(tzinfo=UTC)
+    return momento.astimezone(UTC).isoformat(timespec="seconds")
+
+
+def numero_tela(e: EstoqueEntrada) -> str:
+    """M-299: "E" e o número gravado ("E3"), igual ao `manuais[].numero` do /stock-movements."""
+    return f"E{int(e.numero)}"
 
 
 async def por_idem(session: AsyncSession, idem_key: str) -> EstoqueEntrada | None:

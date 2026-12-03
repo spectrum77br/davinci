@@ -9,6 +9,10 @@ a trava do modo Consulta do ERP não vale aqui, de propósito). Regras e o passo
                                      `idempotency_velha`; custo ilegível no Bling → 503
                                      `custo_indisponivel`, nada gravado)
   GET  /api/estoque/entradas?sku=    últimas entradas (do produto), mais recente primeiro
+
+M-299 (02/12/2026): POST e GET trazem também `numero` ("E3", igual ao `manuais[].numero` do
+/stock-movements do ERP) e `lancada_em` (a hora em que saiu, com fuso, no formato da
+`manuais[].lancada_em`; sem ela, null — nunca a de criação). No POST ok já vem preenchida.
 """
 
 from __future__ import annotations
@@ -48,6 +52,9 @@ class EntradaOut(BaseModel):
     quantidade: int
     estado: str
     texto: str
+    # M-299: o número e a hora do lançamento ("E3"; null enquanto não saiu).
+    numero: str
+    lancada_em: str | None
 
 
 class EntradaListaOut(EntradaOut):
@@ -58,7 +65,15 @@ class EntradaListaOut(EntradaOut):
 
 def _out(e: EstoqueEntrada) -> EntradaOut:
     estado, texto = svc.situacao(e)
-    return EntradaOut(id=e.id, sku=e.sku, quantidade=e.quantidade, estado=estado, texto=texto)
+    return EntradaOut(
+        id=e.id,
+        sku=e.sku,
+        quantidade=e.quantidade,
+        estado=estado,
+        texto=texto,
+        numero=svc.numero_tela(e),
+        lancada_em=svc.lancada_em(e.lancada_at),
+    )
 
 
 def _erro(exc: svc.EntradaInvalidaError) -> HTTPException:
@@ -168,6 +183,8 @@ async def listar(
                 quantidade=e.quantidade,
                 estado=estado,
                 texto=texto,
+                numero=svc.numero_tela(e),
+                lancada_em=svc.lancada_em(e.lancada_at),
                 observacao=e.observacao,
                 criado_em=e.created_at,
                 criado_por=e.criado_por_nome,
