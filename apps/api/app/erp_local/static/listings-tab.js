@@ -94,9 +94,43 @@ const lstNothing=t=>Object.keys(t.off).some(k=>t.options(k).length>0&&!lstChecke
 const anuChecked=key=>lstChecked(anuTab,key);
 const anuFilterOn=key=>lstFilterOn(anuTab,key);
 const anuNothing=()=>lstNothing(anuTab);
+// M-359 (03/12/2026): Código do produto e Estoque produto pelo NÚMERO (o código sem a tag de envio de cada peça).
+// O ERP não tem a lista Tag de envio: a tela manda as tags que Cadastros respondeu (numeroTags, product-number.js)
+// nos pedidos da lista, do Excel e do Filtrar, e cada linha volta com produto_numero e o "SKU diferente" já pelo
+// número; a soma de todas as tags que aparece é sempre a da função única (anuWithOverlay). Sem as tags, ou sem
+// produto_numero na resposta, tudo como antes (pelo código).
+const ANU_TAGS_MAX=2000,ANU_TAGS_ESPERA=3000; // letras que o ERP aceita; ms que a lista espera pelas tags
+function anuPorNumero(p){
+ const tags=numeroTags().join(',');
+ if(tags&&tags.length<=ANU_TAGS_MAX){p.set('por_numero','1');p.set('tags_envio',tags);}
+ return p;
+}
+// Ainda sem as tags, quem pede as linhas as lê e espera: um pedido por state; sem resposta no prazo, segue sem elas.
+let anuTagsDe,anuTagsVindo;
+function anuTagsEsperar(){
+ if(anuTagsDe!==stateAt){
+  let t;anuTagsDe=stateAt;
+  anuTagsVindo=Promise.race([loadCatalogLists(),new Promise(r=>{t=setTimeout(r,ANU_TAGS_ESPERA);})]).catch(()=>{}).finally(()=>clearTimeout(t));
+ }
+ return anuTagsVindo;
+}
+// A soma do Disponível de todos os códigos do número deste código (código que a lista ainda não tem: pelo número).
+function anuNumberStock(sku){
+ const {porCodigo,grupos}=produtosPorNumero(),numero=numeroDoCodigo(sku),g=porCodigo.get(anuNorm(sku))||grupos.find(x=>x.numero===numero);
+ return g?numeroSaldos(g).total.disponivel:null;
+}
+// O que já estava marcado no Filtrar do Código do produto quando as tags chegaram (ou mudaram) passa para o número.
+let anuCodTags='';
+function anuCodTagsSync(){
+ const tags=numeroTags().join(',');if(tags===anuCodTags)return;
+ anuCodTags=tags;
+ const c=anuCodigos.codigo_produto;c.lista=new Set([...c.lista].map(v=>v===ANU_BRANCO?v:numeroDoCodigo(v)));
+ if(anuMenu==='layout'&&anuLayoutOpen.has('sku_produto'))anuCodLer('codigo_produto');
+}
 // Os parâmetros do contrato (§3): listas separadas por vírgula, só dos filtros ligados.
 function anuParams(){
- const p=new URLSearchParams(),q=anuQuery.trim().slice(0,LST_QUERY_MAX);if(q)p.set('q',q);
+ anuCodTagsSync();
+ const p=anuPorNumero(new URLSearchParams()),q=anuQuery.trim().slice(0,LST_QUERY_MAX);if(q)p.set('q',q);
  for(const key of Object.keys(anuOff))if(anuFilterOn(key))p.set(key,anuChecked(key).join(','));
  // M-274: o modo e os códigos (um por linha), só com o filtro ligado.
  for(const [key,c] of Object.entries(anuCodigos))if(anuCodOn(c)){p.set(`${key}_modo`,c.modo);p.set(key,anuCodTexto(c.lista));}
@@ -108,15 +142,17 @@ function anuParams(){
 const ANU_PAGE=100;
 let anuQuery='',anuOffset=0,anuData=null,anuError='',anuKey=null,anuFrom=null,anuSeq=0,anuLoading=false;
 const anuOnTab=()=>page==='products'&&!editingProduct&&productsView==='listings';
+function anuAsk(){const p=anuParams();p.set('offset',String(anuOffset));p.set('limit',String(ANU_PAGE));return p.toString();}
 function anuEnsure(){
- const p=anuParams();p.set('offset',String(anuOffset));p.set('limit',String(ANU_PAGE));
- const key=p.toString();
+ const key=anuAsk();
  if(key===anuKey&&anuFrom===stateAt)return;
  if(anuNothing()){anuKey=key;anuFrom=stateAt;anuSeq++;anuLoading=false;anuError='';anuData={...(anuData||{}),rows:[],total:0,fora_da_lista:0,offset:0,contas_visiveis:[]};return;}
  anuLoad(key);
 }
 async function anuLoad(key){
  anuKey=key;anuFrom=stateAt;const seq=++anuSeq;anuLoading=true;
+ // M-359: as tags chegando, a tela redesenha e pede de novo (outro seq); senão, segue daqui.
+ if(!catalogLists){await anuTagsEsperar();if(seq!==anuSeq)return;key=anuKey=anuAsk();}
  let d=null,error='';
  try{
   const r=await fetch('/api/erp-local/anuncios?'+key,{headers:{Accept:'application/json'}});d=await r.json().catch(()=>null);
@@ -146,15 +182,23 @@ function anuOverlayPrune(captured){
  const t=Date.parse(captured||'');if(!t)return;
  for(const [key,o] of anuOverlay)if(captured!==o.copia&&t>o.at)anuOverlay.delete(key);
 }
-const anuWithOverlay=r=>{const o=anuOverlay.get(r.chave_id);return o?{...r,...o.campos}:r;};
+function anuWithOverlay(r){
+ const o=anuOverlay.get(r.chave_id),l=o?{...r,...o.campos}:r;
+ // M-359: na lista por número, toda linha (a lida e a do vínculo feito ou desfeito agora) tem o número, a soma e a
+ // marca da função única: um número, uma soma só, a mesma de Estoque › Produtos e a que muda ao vivo. Fora do
+ // "Vinculado" (sem vínculo, ou ainda preso a um produto excluído), sem número e sem soma.
+ if(r.produto_numero===undefined)return l;
+ const sku=l.situacao==='Vinculado'&&l.produto_sku||'',numero=numeroDoCodigo(sku);
+ return {...l,produto_numero:numero,estoque_produto:sku?anuNumberStock(sku):null,sku_diferente:l.sku_diferente&&numeroDoCodigo(l.sku_anuncio)!==numero};
+}
 const anuRows=()=>(anuData?.rows||[]).map(anuWithOverlay);
-const anuRowOf=chave=>anuRows().find(r=>r.chave_id===chave)||null;
 // A linha como o ERP deu (a cópia), sem o que mudou agora na tela.
 const anuCopyRow=chave=>(anuData?.rows||[]).find(r=>r.chave_id===chave)||null;
+const anuRowOf=chave=>{const r=anuCopyRow(chave);return r&&anuWithOverlay(r);};
 const anuNum=v=>v===null||v===undefined||v===''||!Number.isFinite(Number(v))?null:Number(v);
 const anuSel=v=>String(v).replace(/["\\]/g,'\\$&');
 const anuAnchor=(chave,tipo)=>`[data-lst-anchor="${anuSel(`${chave}|${tipo}`)}"]`;
-// O Estoque produto de um SKU = o número da coluna Estoque da lista de Produtos (productAvailable).
+// O Estoque produto de um SKU = o número da coluna Estoque da lista de Produtos (productAvailable); por número, anuNumberStock.
 function anuProductStock(sku){const p=(state?.products||[]).find(x=>x.sku===sku);return !p||p.kind==='service'?null:productAvailable(p);}
 
 // Células: centradas com a linha à esquerda (os nomes à esquerda), códigos e SKUs em letra de máquina,
@@ -196,7 +240,7 @@ function anuStockCell(r){
 }
 // Código do produto (M-163 itens 1, 4 e 5; até a M-274, "SKU do produto"): fora do "Vinculado" ("Sem vínculo", "Avulso", "Nada a vincular") =
 // "Vincular" (ou "variações não lidas"); "Vinculado" = o SKU, que abre o mesmo menu, com " · manual" ou
-// " · SKU diferente".
+// " · SKU diferente". M-359: por número, o texto é o número (dg054) e a dica, o código vinculado (dg054.ci).
 function anuSkuCell(r){
  if(anuBusy.get(r.chave_id)==='sku')return '<td><span class="lst-mark">Gravando…</span></td>';
  const id=esc(r.chave_id),open=anuPop?.tipo==='vincular'&&anuPop.chave_id===r.chave_id,attrs=`data-lst-vincular="${id}" data-lst-anchor="${id}|vincular" aria-haspopup="dialog" aria-expanded="${open}"`;
@@ -205,7 +249,7 @@ function anuSkuCell(r){
   return `<td${open?' class="is-open"':''}><button type="button" class="lst-link" ${attrs}>Vincular</button></td>`;
  }
  const sku=String(r.produto_sku||''),mark=r.origem==='manual'?' · manual':r.sku_diferente?' · SKU diferente':'';
- return `<td class="lst-code${open?' is-open':''}"${anuTip(sku+mark)}><span class="lst-in"><button type="button" class="lst-open" ${attrs}>${sku?esc(sku):ANU_DASH}</button>${anuMark(mark)}</span></td>`;
+ return `<td class="lst-code${open?' is-open':''}"${anuTip(r.produto_numero?sku:sku+mark)}><span class="lst-in"><button type="button" class="lst-open" ${attrs}>${esc(r.produto_numero||sku||ANU_DASH)}</button>${anuMark(mark)}</span></td>`;
 }
 function anuCell(c,r){
  const linked=r.situacao==='Vinculado';
@@ -306,7 +350,7 @@ async function anuCodLer(key){
  const c=anuCodigos[key],q=c.busca.trim(),seq=++c.seq;clearTimeout(c.timer);
  let d=null,erro='';
  try{
-  const p=new URLSearchParams({coluna:ANU_COD_COLUNA[key],q,limite:'50'});
+  const p=anuPorNumero(new URLSearchParams({coluna:ANU_COD_COLUNA[key],q,limite:'50'}));
   const r=await fetch('/api/erp-local/anuncios/codigos?'+p,{headers:{Accept:'application/json'}});d=await r.json().catch(()=>null);
   if(!r.ok||!d||!Array.isArray(d.itens))throw new Error(d?.message||d?.detail?.message||(typeof d?.detail==='string'?d.detail:'')||'Não foi possível ler os códigos.');
  }catch(e){erro=e?.message||'Não foi possível ler os códigos.';d=null;}
@@ -404,7 +448,7 @@ function anuExcelValue(key,r){
  const linked=r.situacao==='Vinculado';
  if(key==='plataforma')return r.plataforma_nome||ANU_PLATFORMS[r.plataforma]||r.plataforma||'';
  if(key==='nome_produto')return linked?r.produto_nome||'':'';
- if(key==='sku_produto')return linked?r.produto_sku||'':'';
+ if(key==='sku_produto')return linked?r.produto_numero||r.produto_sku||'':'';
  if(key==='estoque_anuncio'||key==='estoque_produto')return anuNum(r[key]);
  return r[key]===null||r[key]===undefined?'':String(r[key]);
 }

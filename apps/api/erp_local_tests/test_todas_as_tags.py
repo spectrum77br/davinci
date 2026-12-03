@@ -259,7 +259,7 @@ def test_excluido_na_origem_fica_fora_mesmo_aparecendo_como_inativo(base, com_co
     add_category(base, "Celular")
     pedido = {"skus": ["dg054.ci"], "category": "Celular", "todas_as_tags": True}
     assert categories.bulk_assign(base, pedido)["codigos"] == feito["codigos"]
-    if com_copia:  # os mesmos códigos que o Estoque produto dos Anúncios soma (M-359)
+    if com_copia:  # a soma (M-359) conta o que a lista mostra: o inativo entra
         with base.connection() as db:
             visto = {
                 "stock": dict.fromkeys((s.casefold() for s in CODES), 1),
@@ -268,7 +268,7 @@ def test_excluido_na_origem_fica_fora_mesmo_aparecendo_como_inativo(base, com_co
                 "built": {"rows": []},
             }
             soma = listings._number_view(visto, tags_envio.lidas(db))["estoque"]["dg054"]
-        assert soma == len(feito["codigos"])
+        assert soma == len(feito["codigos"]) + len(fora)
 
 
 def test_tag_nova_ou_reativada_aqui_entra_mesmo_com_um_excluido_de_mesmo_codigo(base):

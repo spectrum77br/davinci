@@ -789,26 +789,19 @@ def _by_number(cached, tags_envio):
 def _number_view(cached, tags):
     """One reading for every row (never one per row):
     - `estoque`: per número, the sum of the Estoque (the number of the Produtos list, erp_stock)
-      of every product of the ERP with that número that is not excluded (excluded in the ERP, or
-      only excluded in DaVinci's copy), active or inactive, any tag. A kit is a número of its own
+      of every product of the ERP with that número that is not excluded in the ERP, active or
+      inactive, any tag: the Total of Estoque › Produtos (static/product-number.js), so one only
+      excluded in DaVinci's copy, inactive here, counts too. A kit is a número of its own
       ("dg054+a001"), so its sum is of the kits' stock only, never of the simple product. One
       unknown stock leaves the sum unknown (None). A service has no stock: left out.
-    - `linhas`: per row with a product, (its número, sku_diferente by número): dg054.sp listed
-      for dg054.ci is not "SKU diferente" any more; "manual" never was (build).
+    - `linhas`: per "Vinculado" row, (its número, sku_diferente by número): dg054.sp listed for
+      dg054.ci is not "SKU diferente" any more; "manual" never was (build). A row left on an
+      excluded product has none.
     - `codigos`: the list of the filter by Código do produto, by número."""
     stock = cached["stock"]
-    copy_states = defaultdict(set)
-    for p in cached["copy_products"]:
-        copy_states[str(p.get("sku") or "").strip().casefold()].add(
-            str(p.get("situacao") or "").upper()
-        )
     sums = {}
     for p in cached["catalog"]:
-        if (
-            p["kind"] == "service"
-            or p["status"] == "deleted"
-            or copy_states.get(p["sku"].strip().casefold(), {"A"}) == {"E"}
-        ):
+        if p["kind"] == "service" or p["status"] == "deleted":
             continue
         number = numero(p["sku"], tags)
         value = stock.get(p["sku"].casefold())
@@ -820,7 +813,7 @@ def _number_view(cached, tags):
             sums[number] += value
     lines = {}
     for row in cached["built"]["rows"]:
-        if not row["produto_sku"]:
+        if row["situacao"] != LINKED or not row["produto_sku"]:
             continue
         number = numero(row["produto_sku"], tags)
         different = bool(row["sku_diferente"]) and numero(row["sku_anuncio"], tags) != number

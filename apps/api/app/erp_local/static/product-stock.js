@@ -848,13 +848,18 @@ function stockChangesApply(itens){
  if(typeof pxaSaldoMudou==='function')pxaSaldoMudou(skus);
 }
 // Aba Anúncios: o "Estoque produto" é o número da lista de Produtos (productAvailable, o do state) do
-// produto vinculado; troca no lugar só a célula, nas linhas lidas (a página).
+// produto vinculado; troca no lugar só a célula, nas linhas lidas (a página). M-359 (03/12/2026): na lista por
+// número, é a soma de todas as tags (anuNumberStock): muda quando muda qualquer código do número.
 function anuStockPaint(products){
  if(typeof anuData==='undefined'||!Array.isArray(anuData?.rows))return;
  const by=new Map(products.map(p=>[String(p.sku).toLowerCase(),p])),numero=p=>p.kind==='service'?null:productAvailable(p),mudou=new Set();
  // O servidor casa o código sem olhar maiúscula; linha sem número (sem vínculo) fica como está.
  const troca=(campos,sku,chave)=>{const p=sku?by.get(String(sku).toLowerCase()):null;if(!p||campos.estoque_produto===null||campos.estoque_produto===undefined)return;const n=numero(p);if(anuNum(campos.estoque_produto)!==n){campos.estoque_produto=n;mudou.add(chave);}};
- for(const r of anuData.rows)troca(r,r.produto_sku,r.chave_id);
+ const numeros=new Set(products.map(p=>numeroDoCodigo(p.sku)));
+ for(const r of anuData.rows){
+  if(r.produto_numero===undefined){troca(r,r.produto_sku,r.chave_id);continue;}
+  if(numeros.has(anuWithOverlay(r).produto_numero))mudou.add(r.chave_id); // a soma se refaz a cada leitura da linha
+ }
  // A linha mudada agora na tela (anuOverlay, M-163) tem o número dela por cima: troca também.
  for(const [chave,o] of anuOverlay)if(o?.campos&&Object.prototype.hasOwnProperty.call(o.campos,'estoque_produto'))troca(o.campos,o.campos.produto_sku??anuData.rows.find(r=>r.chave_id===chave)?.produto_sku,chave);
  if(!mudou.size||!anuOnTab())return;

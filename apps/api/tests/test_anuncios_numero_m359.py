@@ -52,7 +52,7 @@ PRODUTOS = [
     ("p2", "dg054.sp", "A", "simple", "active", 100),
     ("p3", "dg054.ra", "I", "simple", "inactive", 52),
     ("p4", "dg054.pi", "A", "simple", "deleted", 1000),  # excluído no ERP: fora
-    ("p5", "dg054.sa", "E", "simple", "active", 500),  # excluído na cópia: fora
+    ("p5", "dg054.sa", "E", "simple", "inactive", 500),  # excluído só na cópia: conta
     ("p6", "dg054.sp+a001.sp", "A", "kit", "active", 4),
     ("p7", "dg054.ci+a001.ra", "A", "kit", "active", 3),  # kit de tags diferentes
     ("p8", "b025.12", "A", "simple", "active", 9),
@@ -82,6 +82,8 @@ def _copia():
             _vinculo("l5", "p11", ATLAS, "ml", "MLB5", sku="x100.ci"),
             _vinculo("l6", "p9", ATLAS, "ml", "MLB6", sku="z2827"),
             _vinculo("l7", "p13", ATLAS, "ml", "MLB7", sku="dg070.sp"),
+            # Preso a um produto excluído: "Sem vínculo", sem número e sem soma.
+            _vinculo("l8", "p5", ATLAS, "ml", "MLB9", sku="dg054.sa"),
         ],
         "variacoes": [
             {
@@ -156,11 +158,11 @@ def test_sem_por_numero_ou_sem_tags_a_resposta_e_a_de_antes(aba):
 def test_por_numero_soma_o_estoque_e_compara_os_numeros(aba):
     linhas = _linhas(listings.anuncios(None, situacao=TODAS, por_numero=True, tags_envio=TAGS))
     kfa = linhas["B0GXCF869N"]
-    # dg054.ci + dg054.sp + dg054.ra (inativo); fora o excluído no ERP e o excluído na cópia.
+    # dg054.ci + dg054.sp + dg054.ra + dg054.sa (inativos); fora só o excluído no ERP.
     assert (kfa["produto_numero"], kfa["produto_sku"], kfa["estoque_produto"]) == (
         "dg054",
         "dg054.ci",
-        270,
+        770,
     )
     assert kfa["sku_diferente"] is False  # dg054.sp × dg054.ci: só a tag muda
     assert kfa["estoque_anuncio"] == 4  # Estoque anúncio não muda
@@ -176,6 +178,12 @@ def test_por_numero_soma_o_estoque_e_compara_os_numeros(aba):
     assert linhas["MLB6"]["sku_diferente"] is True
     assert linhas["MLB7"]["produto_numero"] == "dg070"  # DG070.CI, maiúscula
     assert (linhas["MLB7"]["estoque_produto"], linhas["MLB7"]["sku_diferente"]) == (10, False)
+    preso = linhas["MLB9"]
+    assert (preso["situacao"], preso["produto_numero"], preso["estoque_produto"]) == (
+        "Sem vínculo",
+        "",
+        None,
+    )
     solto = linhas["MLB8"]
     assert (solto["produto_numero"], solto["produto_sku"], solto["estoque_produto"]) == (
         "",
@@ -190,7 +198,7 @@ def test_filtros_pelo_numero(aba):
         return {row["anuncio"] for row in r["rows"]}
 
     por = {"por_numero": True, "tags_envio": TAGS}
-    assert anuncios(estoque_produto="zerado", **por) == {"MLB5", "MLB8"}
+    assert anuncios(estoque_produto="zerado", **por) == {"MLB5", "MLB8", "MLB9"}
     assert anuncios(estoque_produto="positivo", **por) == {
         "B0GXCF869N",
         "MLB7991021066",
@@ -206,7 +214,8 @@ def test_filtros_pelo_numero(aba):
     }
     assert anuncios(codigo_produto_modo="so", codigo_produto="dg054") == set()  # sem número
     assert "B0GXCF869N" not in anuncios(codigo_produto_modo="menos", codigo_produto="dg054", **por)
-    assert anuncios(codigo_produto_modo="so", codigo_produto="__branco__", **por) == {"MLB8"}
+    em_branco = anuncios(codigo_produto_modo="so", codigo_produto="__branco__", **por)
+    assert em_branco == {"MLB8", "MLB9"}
     # A busca continua como antes (pelo código inteiro).
     assert anuncios(q="dg054.ci", **por) == {"B0GXCF869N", "MLB8"}
 
@@ -215,7 +224,7 @@ def test_lista_de_codigos_do_produto_pelo_numero(aba):
     por = {"coluna": "produto", "por_numero": True, "tags_envio": TAGS}
     lista = listings.codigos(None, **por)
     assert lista["itens"] == ["b025.12", "dg054", "dg054+a001", "dg070", "x100", "z2827.us"]
-    assert (lista["total"], lista["em_branco"]) == (6, 1)
+    assert (lista["total"], lista["em_branco"]) == (6, 2)
     assert listings.codigos(None, q="dg054", **por)["itens"] == ["dg054", "dg054+a001"]
     antes = listings.codigos(None, coluna="produto")
     assert "dg054.ci" in antes["itens"] and "dg054" not in antes["itens"]

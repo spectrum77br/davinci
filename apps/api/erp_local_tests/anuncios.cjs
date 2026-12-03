@@ -67,13 +67,17 @@ function baseRows(filler=0){
 // M-274: anúncios com códigos compridos (90 letras), para o teto de 4.000 letras do filtro por código.
 function longRows(n){return Array.from({length:n},(_,i)=>linha('i-ml-atlas',{anuncio:`MLBL${String(i).padStart(3,'0')}`,nome_anuncio:`Longo ${i}`,sku_anuncio:`l${String(i).padStart(3,'0')}-`+'x'.repeat(86)}));}
 // O código de uma linha na coluna (M-269): anúncio = sku_anuncio; produto = só no "Vinculado"; "" = em branco.
-const codeOf=(r,col)=>col==='anuncio'?String(r.sku_anuncio||'').trim().toLowerCase():r.situacao==='Vinculado'?String(r.produto_sku||'').trim().toLowerCase():'';
+const codeOf=(r,col)=>col==='anuncio'?String(r.sku_anuncio||'').trim().toLowerCase():r.situacao==='Vinculado'?String(r.produto_numero??r.produto_sku??'').trim().toLowerCase():'';
+// M-359: o código sem a tag de envio de cada peça, como o servidor (erp_local/numero.py).
+const numeroDe=(sku,tags)=>String(sku||'').toLowerCase().split('+').map(x=>{const peca=x.trim(),t=tags.filter(t=>peca.length>t.length&&peca.endsWith(t)).sort((a,b)=>b.length-a.length)[0];return t?peca.slice(0,-t.length):peca;}).join('+');
 // O catálogo ativo do menu Vincular: o kit da sugestão, o celular e 120 outros "dg…".
 const CATALOGO=[{id:'p-kit',sku:'dg088.ci+a001.ci',nome:'Kit DG088 + A001'},{id:'p-dg088',sku:'dg088.ci',nome:'Celular DG088'},
  ...Array.from({length:120},(_,i)=>({id:`p-${i}`,sku:`dg${String(200+i)}.ci`,nome:`Celular ${200+i}`}))];
 const plain=v=>JSON.parse(JSON.stringify(v));
-function fake({filler=0,situacoes=false,longos=0}={}){
- const f={calls:[],rows:[...baseRows(filler),...(situacoes?situacaoRows():[]),...longRows(longos)],holdCodigos:null,holdExato:null,codigosFalha:null,motivos:{},captured:'2026-11-29T10:00:00Z',aviso:null,jobs:[],refs:[],virt:{},onPoll:null,
+// tags (M-359): o que Cadastros › Tag de envio responde (null = sem resposta); antigo: o ERP que ainda não conhece por_numero;
+// excluidosNaCopia: códigos excluídos só na cópia do DaVinci (inativos no ERP), que o servidor deixa fora da soma dele.
+function fake({filler=0,situacoes=false,longos=0,tags=null,antigo=false,rows=null,products=null,excluidosNaCopia=[]}={}){
+ const f={calls:[],tags,antigo,holdTags:null,rows:rows||[...baseRows(filler),...(situacoes?situacaoRows():[]),...longRows(longos)],holdCodigos:null,holdExato:null,codigosFalha:null,motivos:{},captured:'2026-11-29T10:00:00Z',aviso:null,jobs:[],refs:[],virt:{},onPoll:null,
   contasResp:{contas:CONTAS.filter(c=>c.integration_id!=='i-am-kfa').map(c=>({...c,rotulo:`${c.conta} · ${c.plataforma_nome}`,leitor:'vincular',tem_leitor:true})),total:4,com_leitor:4,pode_atualizar:true,em_andamento:null},
   atualizarResp:null,vincularResp:null,desfazerResp:null};
  f.key=anuncio=>f.rows.find(r=>r.anuncio===anuncio).chave_id;
@@ -82,9 +86,16 @@ function fake({filler=0,situacoes=false,longos=0}={}){
   {sku:'dg088.ci',name:'Celular DG088',kind:'simple',components:[],balances:[{depot:'geral',physical:'1182',reserved:'0',available:'1182'}]},
   {sku:'a015',name:'Fone A015',kind:'simple',components:[],balances:[{depot:'geral',physical:'9',reserved:'0',available:'9'}]},
  ],deposits:[{id:'geral',name:'Geral'}],orders:[],purchases:[],movements:[],events:[],accounts:[]};
+ if(products)f.state.products=products;
+ // M-359: as linhas como o ERP as devolve (listings._number_view): com por_numero e as tags, o número, a soma e a marca.
+ f.porNumero=p=>{
+  const tags=String(p.get('tags_envio')||'').split(',').filter(Boolean);if(f.antigo||p.get('por_numero')!=='1'||!tags.length)return f.rows.slice();
+  const soma={};for(const x of f.state.products){if(x.details?.status==='deleted'||excluidosNaCopia.includes(x.sku))continue;const n=numeroDe(x.sku,tags),v=x.balances[0].available;soma[n]=v===null||soma[n]===null?null:(soma[n]||0)+Number(v);}
+  return f.rows.map(r=>{const n=r.produto_sku?numeroDe(r.produto_sku,tags):'';return {...r,produto_numero:n,estoque_produto:n?soma[n]??null:null,sku_diferente:r.sku_diferente&&numeroDe(r.sku_anuncio,tags)!==n};});
+ };
  f.list=p=>{
   const lista=k=>p.has(k)?p.get(k).split(','):null,low=v=>String(v??'').toLowerCase(),faixa=n=>n===null||n===undefined?'zerado':n<0?'negativo':n>0?'positivo':'zerado';
-  let rows=f.rows.slice();const q=low(p.get('q'));
+  let rows=f.porNumero(p);const q=low(p.get('q'));
   if(q)rows=rows.filter(r=>[r.sku_anuncio,r.produto_sku,r.nome_anuncio,r.produto_nome,r.anuncio,r.variacao].some(v=>low(v).includes(q)));
   const pl=lista('plataforma'),co=lista('conta')?.map(low),eq=lista('equipe'),si=lista('situacao'),ea=lista('estoque_anuncio'),vi=lista('virtual'),ep=lista('estoque_produto');
   if(pl)rows=rows.filter(r=>pl.includes(r.plataforma));
@@ -131,7 +142,7 @@ function fake({filler=0,situacoes=false,longos=0}={}){
  f.codigos=p=>{
   const col=p.get('coluna'),q=String(p.get('q')||'').trim().toLowerCase(),limite=Number(p.get('limite')||50);
   const spelled=new Map();let blank=0;
-  for(const r of f.rows){const c=codeOf(r,col);if(!c){blank++;continue;}if(!spelled.has(c))spelled.set(c,String(col==='anuncio'?r.sku_anuncio:r.produto_sku).trim());}
+  for(const r of f.porNumero(p)){const c=codeOf(r,col);if(!c){blank++;continue;}if(!spelled.has(c))spelled.set(c,String(col==='anuncio'?r.sku_anuncio:r.produto_numero??r.produto_sku).trim());}
   const all=[...spelled].sort((a,b)=>a[1].localeCompare(b[1],'pt-BR',{numeric:true})).filter(([c])=>c.includes(q)).map(([,x])=>x);
   return plain({itens:all.slice(0,limite),total:all.length,em_branco:blank});
  };
@@ -140,6 +151,7 @@ function fake({filler=0,situacoes=false,longos=0}={}){
   f.calls.push({path:u.pathname,params:Object.fromEntries(u.searchParams),method,body,headers:options.headers||{},credentials:options.credentials});
   const reply=(status,data)=>({ok:status<400,status,json:async()=>plain(data)});
   if(u.pathname==='/api/erp-local/state')return reply(200,f.state);
+  if(u.pathname==='/api/produto-cadastros/listas'){const tags=f.tags,hold=f.holdTags;if(hold)await hold;return tags?reply(200,{categorias:['Celular'],tags_envio:tags}):reply(503,{});}
   if(/^\/api\/(produto-regras|produto-cadastros|produto-midias)\//.test(u.pathname))return reply(503,{});
   if(u.pathname==='/api/erp-local/anuncios')return reply(200,f.list(u.searchParams));
   if(u.pathname==='/api/erp-local/anuncios/codigos'){
@@ -175,14 +187,17 @@ function fake({filler=0,situacoes=false,longos=0}={}){
  };
  return f;
 }
-async function setup(opts={}){
+const setup=(opts={})=>setupCom(fake(opts));
+// prazo (M-359): encurta a espera pelas tags (3 s na tela).
+async function setupCom(f,{prazo=0}={}){
  const dom=new JSDOM(html,{url:'http://127.0.0.1:8765/',runScripts:'outside-only'});doms.add(dom);
- const w=dom.window,d=w.document,f=fake(opts);
+ const w=dom.window,d=w.document;
+ if(prazo){const st=w.setTimeout.bind(w);w.setTimeout=(fn,ms,...a)=>st(fn,ms===3000?prazo:ms,...a);}
  w.crypto.randomUUID=randomUUID;w.HTMLElement.prototype.scrollIntoView=()=>{};
  w.fetch=(url,options)=>f.handle(url,options);
  // Um eval só: o const/let do alto dos arquivos não é visto de um segundo eval. A ponte (só do teste)
  // encurta os prazos do Atualizar e manda reler a lista.
- w.eval(code+'\n;window.__anuTeste={tempos:atualizarTempos,reler(){anuKey=null;anuRender();}};');
+ w.eval(code+'\n;window.__anuTeste={tempos:atualizarTempos,reler(){anuKey=null;anuRender();},aoVivo:itens=>stockChangesApply(itens),estado:()=>refresh()};');
  await settle();
  d.querySelector('nav [data-page=products]').click();
  const e={dom,w,d,f};
@@ -1490,4 +1505,189 @@ test('M-274 itens 7–8: Enter — já vinculado só fecha, sem digitar só a su
  e.key(search(),'Enter');await settle(10);
  assert.equal(pop().querySelector('[data-lst-vinc-foot]').textContent,'Não foi possível ler os produtos.');
  assert.equal(e.posts('/api/vinculos/manual').length,1);
+});
+
+// M-359 (03/12/2026): Código do produto e Estoque produto pelo número. Os exemplos do pedido (busca dg054).
+const TAGS=['.sp','.cd','.ra','.ci','.pi','.dv'],POR={por_numero:'1',tags_envio:'.cd,.ci,.dv,.pi,.ra,.sp'};
+const prod=(sku,available,extra={})=>({sku,name:`Produto ${sku}`,kind:'simple',components:[],balances:[{depot:'geral',physical:available===null?null:String(available),reserved:'0',available:available===null?null:String(available)}],...extra});
+const prodKit=(sku,available)=>prod(sku,available,{kind:'kit',components:[{sku:'a001.sp',quantity:'1'}]});
+function numeroDados(){
+ return {
+  products:[prod('dg054.ci',118),prod('DG054.SP',100),prod('dg054.ra',52,{details:{status:'inactive'}}),prod('dg054.pi',999,{details:{status:'deleted'}}),
+   prodKit('dg054.sp+a001.sp',150),prodKit('dg054.ci+a001.ra',120),prod('b025.12',9),prod('z2827.us',1),prod('x100.ci',null),prod('x100.sp',3),prod('dg088.ci',1182),prod('dg088.sp',18)],
+  rows:[
+   linha('i-am-kfa',{anuncio:'B0GXCF869N',external_id:'dg054.sp',chave_var:'B0GXCF869N',nome_anuncio:'Celular DG054',sku_anuncio:'dg054.sp',produto_id:'p-dg054',produto_sku:'dg054.ci',produto_nome:'DG054',estoque_anuncio:118,last_sync_status:'ok',estoque_produto:118,link_id:'N1',sku_diferente:true}),
+   linha('i-ml-atlas',{anuncio:'MLB7991021066',nome_anuncio:'Kit DG054',sku_anuncio:'dg054.sp+a001.sp',produto_id:'p-k',produto_sku:'dg054.sp+a001.sp',estoque_anuncio:257,last_sync_status:'skipped',estoque_produto:150,link_id:'N2'}),
+   linha('i-ml-atlas',{anuncio:'MLB3',nome_anuncio:'Mala',sku_anuncio:'b025.13',produto_id:'p-b',produto_sku:'b025.12',estoque_anuncio:9,estoque_produto:9,link_id:'N3',sku_diferente:true}),
+   linha('i-ml-atlas',{anuncio:'MLB4',nome_anuncio:'Manual',sku_anuncio:'zz9',produto_id:'p-us',produto_sku:'z2827.us',estoque_anuncio:1,estoque_produto:1,link_id:'N4',origem:'manual'}),
+   linha('i-ml-atlas',{anuncio:'MLB5',nome_anuncio:'Saldo desconhecido',sku_anuncio:'x100.sp',produto_id:'p-x',produto_sku:'x100.sp',estoque_anuncio:3,estoque_produto:3,link_id:'N5'}),
+   linha('i-sh-barbosa',{anuncio:'9100',variacao:'1',nome_anuncio:'Solto',sku_anuncio:'dg088.sp',estoque_anuncio:7}),
+  ]};
+}
+const codigo=(e,a)=>{const td=e.cell(a,'Código do produto');return [td.textContent,td.title];};
+const listas=e=>e.f.calls.filter(c=>c.path==='/api/produto-cadastros/listas').length;
+
+test('M-359: the list asks by number and shows it — dg054, the code in the tip, the sum of every tag and "SKU diferente" only when the number changes',async()=>{
+ const e=await setup({...numeroDados(),tags:TAGS}),d=e.d;await settle();const lidas=listas(e);await e.listings();
+ assert.deepEqual(e.last(),{...POR,offset:'0',limit:'100'});
+ assert.equal(e.lists().length,1,'um pedido só');assert.equal(listas(e),lidas,'com as tags na mão, nenhuma leitura a mais');
+ assert.deepEqual(codigo(e,'B0GXCF869N'),['dg054','dg054.ci']);assert.equal(e.text('B0GXCF869N','Estoque produto'),'270');
+ assert.equal(e.text('B0GXCF869N','Estoque anúncio'),'118');assert.equal(e.text('B0GXCF869N','Código do anúncio'),'dg054.sp');
+ assert.deepEqual(codigo(e,'MLB7991021066'),['dg054+a001','dg054.sp+a001.sp']);assert.equal(e.text('MLB7991021066','Estoque produto'),'270','só os kits');
+ assert.equal(e.text('MLB7991021066','Estoque anúncio'),'257 · sem envio');
+ assert.deepEqual(codigo(e,'MLB3'),['b025.12 · SKU diferente','b025.12']);
+ assert.deepEqual(codigo(e,'MLB4'),['z2827.us · manual','z2827.us']);
+ assert.deepEqual([codigo(e,'MLB5')[0],e.text('MLB5','Estoque produto')],['x100','—'],'um saldo desconhecido deixa a soma vazia');
+ assert.deepEqual([codigo(e,'9100')[0],e.text('9100','Estoque produto')],['Vincular','—']);
+ // O botão de hoje, o mesmo menu, com os códigos inteiros (item 11).
+ const b=e.cell('B0GXCF869N','Código do produto').querySelector('button.lst-open[data-lst-vincular]');assert.equal(b.textContent,'dg054');
+ b.click();await settle(10);
+ const pop=d.querySelector('[data-lst-pop=vincular]');
+ assert.equal(pop.querySelector('[data-lst-vinc-q]').value,'dg054.ci');
+ assert.deepEqual([...pop.querySelectorAll('.lst-pop-item')].map(l=>[l.querySelector('.lst-pop-sku').textContent,l.querySelector('input').checked]),[['dg054.ci',true]]);
+});
+
+test('M-359: without the tags, or with an ERP that does not answer produto_numero, the tab is the one of before',async()=>{
+ const antes=[['dg054.ci · SKU diferente','dg054.ci · SKU diferente'],'118'],ver=e=>[codigo(e,'B0GXCF869N'),e.text('B0GXCF869N','Estoque produto')];
+ // Sem resposta do DaVinci: espera uma vez por state e pede sem o número.
+ const e=await setup(numeroDados());await e.listings();
+ assert.deepEqual(e.last(),{offset:'0',limit:'100'});assert.deepEqual(ver(e),antes);
+ const n=listas(e);e.w.__anuTeste.reler();await settle();assert.equal(listas(e),n,'a mesma espera serve para o state inteiro');
+ // As tags respondem depois (outro state): a lista passa para o número, com um pedido só de linhas.
+ e.f.tags=TAGS;await e.w.__anuTeste.estado();await settle(10);
+ assert.deepEqual(e.last(),{...POR,offset:'0',limit:'100'});assert.deepEqual(ver(e),[['dg054','dg054.ci'],'270']);
+ // Resposta antiga: o pedido vai com o número, a linha vem sem produto_numero.
+ const v=await setup({...numeroDados(),tags:TAGS,antigo:true});await v.listings();
+ assert.equal(v.last().por_numero,'1');assert.deepEqual(ver(v),antes);
+ v.w.__anuTeste.aoVivo([{sku:'DG054.SP',balances:prod('x',1).balances}]);assert.deepEqual(ver(v),antes,'ao vivo, só o código vinculado');
+ v.w.__anuTeste.aoVivo([{sku:'dg054.ci',balances:prod('x',90).balances}]);assert.equal(ver(v)[1],'90');
+ // Nenhuma tag cadastrada: como antes, sem esperar.
+ const z=await setup({...numeroDados(),tags:[]});await z.listings();assert.deepEqual(z.last(),{offset:'0',limit:'100'});
+});
+
+test('M-359: opening the tab before the tags arrive waits for them (one request of rows), but never more than the limit',async()=>{
+ const dados={...numeroDados(),tags:TAGS},hold=deferred(),f2=fake(dados);f2.holdTags=hold.promise;
+ const s=await setupCom(f2);s.d.querySelector('[data-products-view=listings]').click();await settle(10);
+ assert.equal(s.lists().length,0,'espera as tags');assert.match(s.d.querySelector('table.lst-grid tbody').textContent,/Carregando os anúncios/);
+ hold.resolve();await settle(20);
+ assert.deepEqual(s.lists().map(c=>c.params),[{...POR,offset:'0',limit:'100'}]);assert.equal(codigo(s,'B0GXCF869N')[0],'dg054');
+ // DaVinci mudo: passa o prazo (aqui encurtado) e a lista vem como antes; as tags que chegam depois a refazem.
+ const f3=fake(dados),mudo=deferred();f3.holdTags=mudo.promise;
+ const m=await setupCom(f3,{prazo:20});m.d.querySelector('[data-products-view=listings]').click();
+ await until(()=>m.lists().length===1,'o prazo das tags');await settle(10);
+ assert.deepEqual(m.last(),{offset:'0',limit:'100'});assert.equal(codigo(m,'B0GXCF869N')[0],'dg054.ci · SKU diferente');
+ mudo.resolve();await settle(20);
+ assert.deepEqual(m.last(),{...POR,offset:'0',limit:'100'});assert.equal(codigo(m,'B0GXCF869N')[0],'dg054');
+});
+
+test('M-359: after Vincular and undoing, the row has the number, the sum and the mark of the single function (product-number.js)',async()=>{
+ const e=await setup({...numeroDados(),tags:TAGS}),d=e.d;await e.listings();
+ const vinculo=o=>[200,{acao:'criado',vinculo:{id:'L9',product_id:'p-dg088',stock:7,last_sync_status:'ok',origem:'automatico',produto_sku:'dg088.ci',produto_nome:'DG088',produto_situacao:'A',situacao:'Vinculado',external_sku:'dg088.sp',updated_at:'2026-12-03T13:00:00Z',...o},envio:{status:'ok'},avisos:[]}];
+ const vincular=async(a,q,id)=>{e.cell(a,'Código do produto').querySelector('[data-lst-vincular]').click();await settle(10);e.type(d.querySelector('[data-lst-vinc-q]'),q);await wait(300);await settle(10);e.change(d.querySelector(`[data-lst-vinc-item="${id}"]`),true);await settle(10);};
+ e.f.vincularResp=vinculo();await vincular('9100','dg088.ci','p-dg088');
+ assert.deepEqual([codigo(e,'9100'),e.text('9100','Estoque produto')],[['dg088','dg088.ci'],'1.200'],'dg088.sp × dg088.ci: só a tag muda');
+ assert.match(e.notice(),/^Vinculado a dg088\.ci\./,'a mensagem diz o código inteiro');
+ assert.equal(e.text('B0GXCF869N','Estoque produto'),'270','as outras linhas não mudam');
+ // O número é outro: a marca continua.
+ e.f.vincularResp=vinculo({external_sku:'b025.13'});await vincular('MLB3','dg088.ci','p-dg088');
+ assert.deepEqual(codigo(e,'MLB3'),['dg088 · SKU diferente','dg088.ci']);
+ // Manual, como hoje.
+ e.f.vincularResp=vinculo({origem:'manual',external_sku:'x100.sp'});await vincular('MLB5','dg088.ci','p-dg088');
+ assert.equal(codigo(e,'MLB5')[0],'dg088 · manual');
+ // Desfazer: sem número e sem soma.
+ e.cell('9100','Código do produto').querySelector('[data-lst-vincular]').click();await settle(10);
+ e.change(d.querySelector('[data-lst-vinc-item="p-dg088"]'),false);await settle(10);
+ assert.deepEqual([codigo(e,'9100')[0],e.text('9100','Estoque produto')],['Vincular','—']);
+ // Desfazer que volta ao vínculo de antes: de novo o número, a soma e a marca.
+ e.f.desfazerResp={acao:'voltou',vinculo:vinculo({product_id:'p-dg054',produto_sku:'dg054.ci',external_sku:'b025.13'})[1].vinculo,situacao:'Vinculado',desfeito_a_mao:false,avisos:[]};
+ e.cell('MLB3','Código do produto').querySelector('[data-lst-vincular]').click();await settle(10);
+ e.change(d.querySelector('[data-lst-vinc-item="p-dg088"]'),false);await settle(10);
+ assert.deepEqual([codigo(e,'MLB3'),e.text('MLB3','Estoque produto')],[['dg054 · SKU diferente','dg054.ci'],'270']);
+});
+
+test('M-359: the live stock changes the sum of every row of the number, in place, whatever the tag that moved',async()=>{
+ const e=await setup({...numeroDados(),tags:TAGS}),d=e.d;await e.listings();
+ const ver=()=>['B0GXCF869N','MLB7991021066','MLB5','MLB3'].map(a=>e.text(a,'Estoque produto')),pedidos=e.lists().length,tr=e.row('B0GXCF869N');
+ const muda=(...itens)=>e.w.__anuTeste.aoVivo(itens.map(([sku,n])=>({sku,balances:prod(sku,n).balances})));
+ assert.deepEqual(ver(),['270','270','—','9']);
+ muda(['DG054.SP',90]);assert.deepEqual(ver(),['260','270','—','9'],'a .sp muda a linha vinculada à .ci; o kit, não');
+ muda(['dg054.ra',0],['dg054.ci+a001.ra',100]);assert.deepEqual(ver(),['208','250','—','9']);
+ muda(['dg054.ra',null]);assert.equal(ver()[0],'—','saldo desconhecido');
+ muda(['dg054.ra',2]);assert.equal(ver()[0],'210');
+ muda(['x100.ci',5]);assert.equal(ver()[2],'8');
+ // A linha vinculada agora na tela também acompanha.
+ e.cell('9100','Código do produto').querySelector('[data-lst-vincular]').click();await settle(10);
+ e.type(d.querySelector('[data-lst-vinc-q]'),'dg088.ci');await wait(300);await settle(10);e.change(d.querySelector('[data-lst-vinc-item="p-dg088"]'),true);await settle(10);
+ assert.equal(e.text('9100','Estoque produto'),'1.200');
+ muda(['dg088.sp',20]);assert.equal(e.text('9100','Estoque produto'),'1.202');
+ assert.equal(e.lists().length,pedidos,'sem ler a lista de novo');assert.ok(tr);
+});
+
+test('M-359: every row of a number has the same Estoque produto — the one of the single function, also with a code excluded only in the origin catalog',async()=>{
+ const dados=numeroDados();dados.products.push(prod('dg054.dv',500,{details:{status:'inactive'}}));
+ const e=await setup({...dados,tags:TAGS,excluidosNaCopia:['dg054.dv']}),d=e.d,w=e.w;await e.listings();
+ const ver=()=>['B0GXCF869N','9100'].map(a=>e.text(a,'Estoque produto'));
+ assert.deepEqual(ver(),['770','—'],'270 e os 500 do código inativo no ERP, como o Total');
+ e.f.vincularResp=[200,{acao:'criado',vinculo:{id:'L9',product_id:'p-dg054',stock:7,last_sync_status:'ok',origem:'automatico',produto_sku:'dg054.ci',produto_nome:'DG054',produto_situacao:'A',situacao:'Vinculado',external_sku:'dg054.sp',updated_at:'2026-12-03T13:00:00Z'},envio:{status:'ok'},avisos:[]}];
+ e.cell('9100','Código do produto').querySelector('[data-lst-vincular]').click();await settle(10);
+ e.type(d.querySelector('[data-lst-vinc-q]'),'dg088.ci');await wait(300);await settle(10);e.change(d.querySelector('[data-lst-vinc-item="p-dg088"]'),true);await settle(10);
+ assert.deepEqual(ver(),['770','770'],'a linha vinculada agora e as outras do número');
+ // Ao vivo, no state seguinte, com o saldo desconhecido e no Excel: sempre o mesmo número nas duas.
+ const muda=(sku,n)=>e.w.__anuTeste.aoVivo([{sku,balances:prod(sku,n).balances}]);
+ muda('dg054.ci',117);assert.deepEqual(ver(),['769','769']);
+ e.f.state.products.find(p=>p.sku==='dg054.ci').balances=prod('x',117).balances;await w.__anuTeste.estado();await settle(10);
+ assert.deepEqual(ver(),['769','769'],'o state seguinte não volta ao número do servidor');
+ w.eval('xlsxDownload=(name,bytes)=>{window.__planilha={name,bytes};}');d.querySelector('[data-lst-excel]').click();await settle(10);
+ assert.equal((Buffer.from(w.__planilha.bytes).toString('utf8').match(/<v>769<\/v>/g)||[]).length,2,'Excel');
+ muda('dg054.dv',null);assert.deepEqual(ver(),['—','—']);
+});
+
+test('M-359: only a "Vinculado" row has number and sum — a listing left on an excluded product shows none, nor after undoing back to it',async()=>{
+ const dados=numeroDados(),velho={produto_id:'p-pi',produto_sku:'dg054.pi',produto_situacao:'E',antes_sku:'dg054.pi',estoque_anuncio:0,estoque_produto:999};
+ dados.rows.push(linha('i-ml-atlas',{...velho,anuncio:'MLB6',nome_anuncio:'Excluído',sku_anuncio:'dg054.pi',situacao:'Sem vínculo',link_id:'N6'}),
+  linha('i-ml-atlas',{...velho,anuncio:'MLB7',nome_anuncio:'Excluído, nada a vincular',sku_anuncio:'zz7',situacao:'Nada a vincular',motivo:'Produto excluído',link_id:'N7'}));
+ const e=await setup({...dados,tags:TAGS}),d=e.d,w=e.w;await e.listings();
+ e.change((d.querySelector('[data-lst-menu=layout]').click(),d.querySelector('[data-lst-layout-filter=situacao]').click(),e.option('situacao','nada_a_vincular')),true);await settle(10);
+ const ver=a=>[codigo(e,a)[0],e.text(a,'Estoque produto')];
+ assert.deepEqual([ver('MLB6'),ver('MLB7')],[['Vincular','—'],['Vincular','—']]);
+ // Desfazer que volta ao produto excluído.
+ e.f.desfazerResp={acao:'voltou_ao_excluido',vinculo:{id:'N1',product_id:'p-pi',produto_sku:'dg054.pi',produto_nome:'DG054',produto_situacao:'E',situacao:'Sem vínculo',origem:'automatico',stock:0,last_sync_status:'ok',external_sku:'dg054.sp',updated_at:'2026-12-03T13:00:00Z'},situacao:'Sem vínculo',desfeito_a_mao:false,avisos:[]};
+ e.cell('B0GXCF869N','Código do produto').querySelector('[data-lst-vincular]').click();await settle(10);
+ e.change(d.querySelector('[data-lst-pop=vincular] [data-lst-vinc-item]'),false);await settle(10);
+ assert.deepEqual([ver('B0GXCF869N'),e.situacao('B0GXCF869N')[0]],[['Vincular','—'],'Sem vínculo']);
+ // O estoque das outras tags mudando ao vivo não põe número nelas; o Excel é igual.
+ w.__anuTeste.aoVivo([{sku:'dg054.ci',balances:prod('x',5).balances}]);
+ assert.deepEqual(['B0GXCF869N','MLB6','MLB7'].map(a=>ver(a)[1]),['—','—','—']);
+ w.eval('xlsxDownload=(name,bytes)=>{window.__planilha={name,bytes};}');d.querySelector('[data-lst-excel]').click();await settle(10);
+ const xml=Buffer.from(w.__planilha.bytes).toString('utf8');
+ const linhas=[...xml.matchAll(/<row r="\d+">(.*?)<\/row>/g)].map(m=>m[1]);
+ for(const a of ['B0GXCF869N','MLB6','MLB7'])assert.doesNotMatch(linhas.find(l=>l.includes(`>${a}<`)),/<v>(157|270|999)<\/v>/,a);
+});
+
+test('M-359: the Excel is like the screen, and the Filtrar of Código do produto lists and filters by number',async()=>{
+ const e=await setup({...numeroDados(),tags:TAGS}),d=e.d,w=e.w;await e.listings();
+ w.eval('xlsxDownload=(name,bytes)=>{window.__planilha={name,bytes};}');
+ d.querySelector('[data-lst-excel]').click();await settle(10);
+ assert.deepEqual(e.last(),{...POR,todas:'1'});
+ const xml=Buffer.from(w.__planilha.bytes).toString('utf8'),data=xml.slice(xml.lastIndexOf('<sheetData>'),xml.lastIndexOf('</sheetData>'));
+ const rows=[...data.matchAll(/<row r="\d+">(.*?)<\/row>/g)].map(m=>[...m[1].matchAll(/<t xml:space="preserve">(.*?)<\/t>|<v>(.*?)<\/v>/g)].map(x=>x[1]??Number(x[2])));
+ assert.deepEqual(rows.find(r=>r.includes('B0GXCF869N')).slice(-5),['dg054.sp','dg054',118,270,'Vinculado']);
+ // Filtrar.
+ const box=await codBox(e,'sku_produto');
+ assert.deepEqual(codCalls(e).at(-1).params,{coluna:'produto',q:'',limite:'50',...POR});
+ assert.deepEqual(codLabels(box).map(l=>l[0]),['(em branco)','b025.12','dg054','dg054+a001','x100','z2827.us']);
+ e.change(d.querySelector('[data-lst-cod=codigo_produto][value=dg054]'),false);await settle(10);
+ assert.deepEqual([e.last().codigo_produto_modo,e.last().codigo_produto],['menos','dg054']);assert.ok(!e.anuncios().includes('B0GXCF869N'));
+});
+
+test('M-359: codes marked in the Filtrar before the tags arrive become numbers, and the open box is read again',async()=>{
+ const e=await setup(numeroDados()),d=e.d;await e.listings();
+ let box=await codBox(e,'sku_produto');
+ assert.deepEqual(codLabels(box).map(l=>l[0]),['(em branco)','b025.12','dg054.ci','dg054.sp+a001.sp','x100.sp','z2827.us']);
+ e.change(d.querySelector('[data-lst-cod=codigo_produto][value="dg054.ci"]'),false);await settle(10);assert.equal(e.last().codigo_produto,'dg054.ci');
+ e.change(d.querySelector('[data-lst-cod=codigo_produto][value="__branco__"]'),false);await settle(10);
+ e.f.tags=TAGS;await e.w.__anuTeste.estado();await settle(20);
+ assert.deepEqual([e.last().por_numero,e.last().codigo_produto],['1','dg054\n__branco__']);
+ assert.deepEqual(codLabels(d.querySelector('[data-lst-layout-box=sku_produto]')),[['(em branco)',false],['b025.12',true],['dg054',false],['dg054+a001',true],['x100',true],['z2827.us',true]]);
+ assert.ok(!e.anuncios().includes('B0GXCF869N'));
 });
