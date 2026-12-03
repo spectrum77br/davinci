@@ -36,6 +36,9 @@ export type AuthUser = {
   // DaVinci ERP (18/11/2026): true só para quem o portão do /erp deixa entrar
   // (ERP_USUARIOS, ou a lista do App Uranyx enquanto vazia: thorfinn e heisenberg).
   erp?: boolean
+  // M-258 (02/12/2026): o segundo nível do Estoque (antigo Produtos 2), só a aba Movimentação, com os
+  // produtos das tags da pessoa (não administrador, Controle de Estoque "ver" e tag). Nunca junto com `erp`.
+  erp_movimentacao?: boolean
 }
 
 export const useAuthStore = defineStore('auth', {

@@ -45,6 +45,8 @@ export default defineNuxtRouteMiddleware(async (to) => {
     && (auth.user.stock_tags?.length ?? 0) > 0
     && !hasOtherGrant
     && to.path !== '/controle-estoque'
+    // M-258: quem tem a aba Movimentação (erp_movimentacao) também abre o Estoque.
+    && !(auth.user.erp_movimentacao === true && to.path === '/erp-produtos')
     && !to.path.startsWith('/login')
   ) {
     return navigateTo('/controle-estoque')
