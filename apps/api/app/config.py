@@ -1107,6 +1107,10 @@ class Settings(BaseSettings):
     # workers) e recria api e workers. Ligar uma chave por vez e antes em "observar", com o ok do
     # dono na conferência do dia (GET /api/nf-cadastro/duimp-ncm/conferencia e .xlsx, só
     # administrador). Com menos de 300 produtos com NCM, a do NCM vale "desligado" (e avisa).
+    # M-308: com menos de 300 códigos (sku_base) com DUIMP no produto, a da DUIMP (só ela) vale
+    # "desligado" (log, conferência e, em "ativo", sino). A da DUIMP só sai de "desligado" depois
+    # da carga da M-273 gravada, conferida pelo dono e refeita no dia, com os kits abrindo em
+    # peças: em "ativo" antes disso, ela seguraria sozinha assim que a carga gravasse.
     nf_exigir_duimp: str = "desligado"
     nf_exigir_ncm: str = "desligado"
 

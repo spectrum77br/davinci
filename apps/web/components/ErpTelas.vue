@@ -27,10 +27,13 @@ watch(
 const PEDIDOS = '/erp-pedidos'
 const quadros: Record<string, HTMLIFrameElement | null> = {}
 const pedidoInicial = ref('')
+// M-304: o produto com que o quadro do Estoque nasce (o "Abrir produto" antes de o Estoque abrir).
+const produtoInicial = ref('')
 function origem(caminho: string) {
-  return caminho === PEDIDOS && pedidoInicial.value
-    ? `/erp?embed=1#orders/store/${pedidoInicial.value}`
-    : TELAS[caminho].src
+  if (caminho === PEDIDOS && pedidoInicial.value) return `/erp?embed=1#orders/store/${pedidoInicial.value}`
+  if (caminho === PRODUTOS && produtoInicial.value)
+    return `/erp?embed=1#products/${encodeURIComponent(produtoInicial.value)}`
+  return TELAS[caminho].src
 }
 function aoMensagem(evento: MessageEvent) {
   if (evento.origin !== window.location.origin || evento.data?.tipo !== 'erp-abrir-pedido') return
@@ -100,6 +103,41 @@ function avisarProdutos(mensagem: Record<string, unknown>) {
   const quadro = abertas.value.includes(PRODUTOS) ? quadros[PRODUTOS] : null
   quadro?.contentWindow?.postMessage(mensagem, window.location.origin)
 }
+
+// M-304 (02/12/2026): "Abrir produto" leva ao cadastro do produto no Estoque. Chega de dois jeitos, os dois
+// conferidos por SKU_DO_PRODUTO (aceita ".", "-" e "+"; nada de espaço, barra, "?" ou "#"):
+//  - o endereço /erp-produtos?sku=dg1021.pi (o Painel de Faturamento): abre uma vez a cada chegada;
+//  - a mensagem {tipo: 'erp-abrir-produto', sku} do quadro do Pedidos 2 (Situações), só do próprio site E do
+//    próprio quadro do Pedidos (evento.source); a moldura troca para o Estoque.
+// Com o Estoque já carregado, o quadro dele recebe a mensagem; senão, nasce no endereço #products/CÓDIGO. Quem
+// abre o cadastro é o ERP (product-details.js, openProductBySku); nada é gravado daqui.
+function abrirProduto(sku: string) {
+  if (!SKU_DO_PRODUTO.test(sku)) return false
+  const quadro = abertas.value.includes(PRODUTOS) ? quadros[PRODUTOS] : null
+  if (quadro?.contentWindow) quadro.contentWindow.postMessage({ tipo: 'erp-abrir-produto', sku }, window.location.origin)
+  else produtoInicial.value = sku
+  return true
+}
+function aoMensagemProduto(evento: MessageEvent) {
+  if (evento.origin !== window.location.origin || evento.data?.tipo !== 'erp-abrir-produto') return
+  const pedidos = abertas.value.includes(PEDIDOS) ? quadros[PEDIDOS] : null
+  if (!pedidos?.contentWindow || evento.source !== pedidos.contentWindow) return
+  if (abrirProduto(String(evento.data.sku || ''))) navigateTo(PRODUTOS)
+}
+onMounted(() => window.addEventListener('message', aoMensagemProduto))
+onBeforeUnmount(() => window.removeEventListener('message', aoMensagemProduto))
+function skuDoEndereco(): string {
+  if (route.path !== PRODUTOS) return ''
+  const sku = route.query?.sku
+  return String((Array.isArray(sku) ? sku[0] : sku) ?? '')
+}
+watch(
+  skuDoEndereco,
+  (sku) => {
+    if (sku) abrirProduto(sku)
+  },
+  { immediate: true },
+)
 function avisoDeFalha(e: any) {
   toast.error('Fotos do produto', [
     e?.data?.detail?.message || 'Não foi possível abrir as fotos deste produto agora. Tente de novo.',

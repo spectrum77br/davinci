@@ -6,8 +6,11 @@
 //  - modo "ativo" em pedido pendente: selo "Bloqueado" (fundo rgb(254,226,226), letra rgb(153,27,27))
 //    e, embaixo, o texto (11px, linha 14px, 3px, quebra sem alargar); "observar": "Pendente" e o
 //    texto em cinza rgb(107,114,128); pedido que não está pendente: igual a antes;
-//  - "Abrir produto": desligado pela constante ABRIR_PRODUTO_NA_TELA (ninguém vê o link); ligada,
-//    só administrador com ERP completo, /erp-produtos?sku=<1º sku com encodeURIComponent>;
+//  - "Abrir produto": pela constante ABRIR_PRODUTO_NA_TELA — desligada, ninguém vê o link; ligada (como
+//    está desde a M-304, que ensinou a moldura a ler o ?sku=), só administrador com ERP completo,
+//    /erp-produtos?sku=<1º sku com encodeURIComponent>; é NuxtLink (aqui, o RouterLink de verdade): o
+//    clique troca de página dentro do DaVinci, sem recarregar (os quadros do ERP seguem vivos), e o
+//    Ctrl+clique fica com o navegador (outra aba);
 //  - o contador sobre todas as linhas carregadas: 0, 1, 8, os dois modos e com filtro;
 //  - a faixa vermelha depois do Enfileirar e do Gerar planilha: 1, 3 e 11 pedidos ("e mais N"),
 //    "na fila" / "na planilha", 422 só com bloqueados (sem o aviso com o código) e misto (com o
@@ -19,6 +22,8 @@ const { JSDOM } = require('jsdom')
 const { window } = new JSDOM('<!doctype html><html><body></body></html>', { url: 'https://davinci.invalid/' })
 for (const n of ['window', 'document', 'Document', 'ShadowRoot', 'Element', 'HTMLElement', 'HTMLInputElement', 'HTMLSelectElement', 'HTMLOptionElement', 'HTMLAnchorElement', 'SVGElement', 'Node', 'Text', 'Comment', 'Event', 'MouseEvent', 'KeyboardEvent']) globalThis[n] = n === 'window' ? window : window[n]
 const ts = require('typescript'), Vue = require('vue'), { parse, compileScript, compileTemplate } = require('vue/compiler-sfc')
+globalThis.history = window.history // o vue-router olha o history do navegador ao navegar
+const { createRouter, createMemoryHistory, RouterLink } = require('vue-router')
 const transpile = (s) => ts.transpileModule(s, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText
 const icons = new Proxy({}, { get: (_, n) => ({ render: () => Vue.h('i', { 'data-icon': String(n) }) }) })
 
@@ -29,7 +34,7 @@ URL.revokeObjectURL = () => {}
 globalThis.confirm = () => true
 
 const ARQUIVO = path.resolve(__dirname, '../pages/nf-faturamento.vue')
-const TRAVA = 'const ABRIR_PRODUTO_NA_TELA = false'
+const TRAVA = 'const ABRIR_PRODUTO_NA_TELA = true'
 const FIM = 'Cadastre no produto (Estoque) para faturar.'
 const VERMELHO = ['bg-[rgb(254,226,226)]', 'text-[rgb(153,27,27)]']
 const CINZA = ['bg-gray-100', 'text-gray-600']
@@ -44,10 +49,8 @@ const auth = Vue.reactive({ user: { role: 'admin', erp: true } })
 
 function carregar(ligada) {
   let texto = fs.readFileSync(ARQUIVO, 'utf8')
-  if (ligada) {
-    assert.equal(texto.split(TRAVA).length, 2, 'a constante existe uma vez')
-    texto = texto.replace(TRAVA, 'const ABRIR_PRODUTO_NA_TELA = true')
-  }
+  assert.equal(texto.split(TRAVA).length, 2, 'a constante existe uma vez')
+  if (!ligada) texto = texto.replace(TRAVA, 'const ABRIR_PRODUTO_NA_TELA = false')
   const { descriptor, errors } = parse(texto, { filename: ARQUIVO })
   assert.deepEqual(errors, [])
   assert.deepEqual(compileTemplate({ source: descriptor.template.content, filename: ARQUIVO, id: 'nff', compilerOptions: { isTS: true } }).errors, [])
@@ -105,7 +108,12 @@ async function montar(ligada) {
   toasts = []
   const M = carregar(ligada)
   const el = document.createElement('div'); document.body.appendChild(el)
+  // O roteador de verdade (memória): o NuxtLink do Nuxt é o RouterLink por baixo.
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:caminho(.*)*', component: { render: () => null } }] })
+  await router.push('/nf-faturamento')
   const app = Vue.createApp({ render: () => Vue.h(M.default) })
+  app.use(router)
+  app.component('NuxtLink', RouterLink)
   app.component('RouteTabs', { props: ['tabs'], render: () => null })
   const avisos = []; app.config.warnHandler = (m) => avisos.push(m)
   app.mount(el); await tick()
@@ -126,7 +134,7 @@ async function montar(ligada) {
   const enfileirar = async (numero, r) => { enfileirarResp = r; await marcar(numero); await click(botao(el, /^Enfileirar/)) }
   const planilha = async (numero, r) => { planilhaResp = r; await marcar(numero); await click(botao(el, /^Gerar planilha/)) }
   const fim = () => { assert.deepEqual(avisos, []); app.unmount(); el.remove() }
-  return { el, linhaDe, celula, selo, texto, contador, faixa, faixaTexto, marcar, recarregar, enfileirar, planilha, fim }
+  return { el, router, linhaDe, celula, selo, texto, contador, faixa, faixaTexto, marcar, recarregar, enfileirar, planilha, fim }
 }
 
 const linha = (n, o = {}) => ({
@@ -156,7 +164,7 @@ async function semCampos() {
   t.fim()
 }
 
-// ── 2) ativo e observar, com a constante como está (desligada): ninguém vê o link
+// ── 2) ativo e observar, com a constante desligada: ninguém vê o link
 async function ativoObservar() {
   resposta = [
     linha(311870, { bloqueio: NCM }),
@@ -212,12 +220,13 @@ async function ativoObservar() {
   t.fim()
 }
 
-// ── 3) a constante ligada (o dia em que a moldura ler o ?sku=): só admin com ERP completo
+// ── 3) a constante ligada (como está: a moldura lê o ?sku=, M-304): só admin com ERP completo
 async function linkLigado() {
   resposta = [
     linha(311870, { bloqueio: NCM }),
     linha(311871, { bloqueio: { modo: 'ativo', texto: 'Falta a DUIMP: a b/ç', skus: ['a b/ç', 'outro'] } }),
     linha(311872, { bloqueio: { modo: 'ativo', texto: 'Falta o NCM', skus: [] } }),
+    linha(311873, { bloqueio: { modo: 'ativo', texto: 'Falta o NCM: dg115.sp+a003.sp', skus: ['dg115.sp+a003.sp'] } }),
     linha(311900, { bloqueio: { modo: 'observar', texto: 'Falta o NCM: dg1021.pi', skus: ['dg1021.pi'] } }),
   ]
   auth.user = { role: 'admin', erp: true }
@@ -227,9 +236,28 @@ async function linkLigado() {
   assert.equal(a.getAttribute('href'), '/erp-produtos?sku=dg1021.pi', 'link comum para o 1º sku')
   assert.equal(a.textContent.trim(), 'Abrir produto')
   assert.ok(temClasses(a, ['text-primary', 'font-medium', 'no-underline', 'whitespace-nowrap']), 'cor de link do tema, 500, sem sublinhado nem quebra')
-  assert.equal(t.texto('311871').querySelector('a').getAttribute('href'), `/erp-produtos?sku=${encodeURIComponent('a b/ç')}`)
+  // o código chega inteiro do outro lado (o roteador escreve o endereço do jeito dele; o "+" vai como %2B)
+  assert.equal(t.router.resolve(t.texto('311871').querySelector('a').getAttribute('href')).query.sku, 'a b/ç')
+  assert.equal(t.texto('311873').querySelector('a').getAttribute('href'), '/erp-produtos?sku=dg115.sp%2Ba003.sp')
+  assert.equal(t.router.resolve(t.texto('311873').querySelector('a').getAttribute('href')).query.sku, 'dg115.sp+a003.sp')
   assert.equal(t.texto('311872').textContent.trim(), 'Falta o NCM', 'sem sku: sem link')
   assert.equal(limpo(t.texto('311900').textContent), 'Falta o NCM: dg1021.pi · Abrir produto', 'observar também tem o link')
+  // Ctrl+clique (e Shift, Cmd, botão do meio): fica com o navegador — outra aba; aqui nada muda.
+  let prevenido = null
+  const olhar = (e) => { prevenido = e.defaultPrevented; e.preventDefault() } // e o jsdom não tenta navegar
+  document.addEventListener('click', olhar)
+  a.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true })); await tick()
+  document.removeEventListener('click', olhar)
+  assert.equal(prevenido, false, 'Ctrl+clique: o navegador abre outra aba')
+  assert.equal(t.router.currentRoute.value.fullPath, '/nf-faturamento')
+  // O clique comum troca de página DENTRO do DaVinci: o navegador não recarrega (os quadros do ERP ficam
+  // vivos, com a trava do cadastro não salvo) e o roteador vai a /erp-produtos?sku=dg1021.pi.
+  const clique = new window.MouseEvent('click', { bubbles: true, cancelable: true, button: 0 })
+  a.dispatchEvent(clique); await tick()
+  assert.equal(clique.defaultPrevented, true, 'o clique não recarrega a página')
+  assert.equal(t.router.currentRoute.value.path, '/erp-produtos')
+  assert.equal(t.router.currentRoute.value.query.sku, 'dg1021.pi')
+  await t.router.push('/nf-faturamento'); await tick()
   // sem o ERP completo, ou sem ser administrador: só o texto
   auth.user = { role: 'admin', erp: false }
   await tick()
@@ -361,9 +389,9 @@ async function faixa() {
 
 async function run() {
   const src = fs.readFileSync(ARQUIVO, 'utf8')
-  assert.ok(src.includes(TRAVA), '"Abrir produto" nasce desligado (a moldura ainda não lê o ?sku=)')
-  assert.doesNotMatch(fs.readFileSync(path.resolve(__dirname, '../components/ErpTelas.vue'), 'utf8'), /query\.sku|query\['sku'\]/,
-    'se a moldura passar a ler o ?sku=, ligue a constante e ajuste este teste')
+  assert.ok(src.includes(TRAVA), '"Abrir produto" ligado (M-304: a moldura lê o ?sku=)')
+  assert.match(fs.readFileSync(path.resolve(__dirname, '../components/ErpTelas.vue'), 'utf8'), /query\??\.sku/,
+    'a moldura lê o ?sku= (M-304); se deixar de ler, desligue a constante e ajuste este teste')
   assert.match(src, /M-303 \(02\/12\/2026\)/)
   for (const t of [FIM, 'Bloqueado', 'Abrir produto', 'sem DUIMP ou NCM', 'pedidos não entraram', 'pedido não entrou']) {
     assert.ok(src.includes(t), `texto "${t}" na tela`)
@@ -373,6 +401,6 @@ async function run() {
   await ativoObservar()
   await linkLigado()
   await faixa()
-  console.log('ok — nf-faturamento (M-303): selo "Bloqueado"/texto embaixo, "Abrir produto" desligado, contador, faixa vermelha (fila e planilha, 422, Fechar)')
+  console.log('ok — nf-faturamento (M-303): selo "Bloqueado"/texto embaixo, "Abrir produto" (constante ligada), contador, faixa vermelha (fila e planilha, 422, Fechar)')
 }
 run().catch((e) => { console.error(e); process.exit(1) })

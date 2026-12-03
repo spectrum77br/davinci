@@ -20,17 +20,30 @@ from datetime import UTC, datetime, timedelta
 import httpx
 import pytest
 import pytest_asyncio
-from sqlalchemy import delete, select, text, update
+from sqlalchemy import delete, event, func, insert, select, text, update
 
-from app.models import BlingOrder, NfFaturamento, SituacaoBling
+from app.config import get_settings
+from app.models import (
+    Alert,
+    BlingKitComponent,
+    BlingOrder,
+    NfCommand,
+    NfFaturamento,
+    NfNota,
+    Product,
+    ProdutoRegra,
+    SituacaoBling,
+)
 from app.models.pedido_situacao import (
     SITUACOES_DA_CARGA,
     TRANSICOES_INICIAIS,
     PedidoSituacaoHistorico,
     PedidoTransicao,
 )
+from app.services import nf_falta_duimp_ncm
 from app.services import pedido_situacao_historico as psh
 from app.services import pedido_situacao_manual as manual
+from tests.conftest import _test_engine
 from tests.test_pedido_alteracoes import (  # noqa: F401 — `harry` é fixture
     BLING_ID,
     ESPELHO_ANTES,
@@ -257,3 +270,348 @@ async def test_observacao_longa_da_422(client, db, harry, monkeypatch, quadro):
     r = await _mudar(client, para=15, observacao="x" * 501)
     assert r.status_code == 422 and r.json()["detail"]["code"] == "observacao_longa"
     assert bling.chamadas == []
+
+
+# ─────────────── M-304: o pedido sem DUIMP ou sem NCM não segue em frente ───────────────
+# A regra é a única da M-301 (services/nf_falta_duimp_ncm.avaliar). O cenário: o 310854 (Em aberto)
+# com o kit b112.16.20.24 (Rosa), que abre pela composição em b112.16, b112.20 e b112.24 — o b112.24
+# sem NCM —, e o b115.16.20.24 (Sinal), que não abre e tem NCM. 300 produtos com NCM (o mínimo).
+
+NCM_OK = "85171300"
+PECAS = {"b112.16": 991216, "b112.20": 991220, "b112.24": 991224}
+FRASE = "Falta o NCM do produto b112.24. Cadastre no Estoque para faturar e mudar a situação."
+PRESO = {"bloqueado": True, "motivo_bloqueio": FRASE, "produto_bloqueio": "b112.24"}
+
+
+class _Contador:
+    """Conta os comandos SQL mandados ao banco de teste."""
+
+    def __init__(self) -> None:
+        self.n = 0
+
+    def _conta(self, *_a, **_k) -> None:
+        self.n += 1
+
+    def __enter__(self):
+        event.listen(_test_engine.sync_engine, "before_cursor_execute", self._conta)
+        return self
+
+    def __exit__(self, *_exc) -> None:
+        event.remove(_test_engine.sync_engine, "before_cursor_execute", self._conta)
+
+
+async def _encher_ncm(db, total: int = 300) -> None:
+    """Deixa `total` produtos com NCM no banco (completa com chaves de enchimento)."""
+    await db.execute(delete(ProdutoRegra).where(ProdutoRegra.sku_base.like("zzncm%")))
+    tem = int(
+        await db.scalar(
+            select(func.count()).select_from(ProdutoRegra).where(ProdutoRegra.ncm.is_not(None))
+        )
+        or 0
+    )
+    if total > tem:
+        await db.execute(
+            insert(ProdutoRegra),
+            [{"sku_base": f"zzncm{i:04d}", "ncm": NCM_OK} for i in range(total - tem)],
+        )
+    await db.commit()
+
+
+@pytest.fixture
+def chaves(monkeypatch):
+    """As duas chaves da regra só neste teste (começam como nascem: desligadas)."""
+
+    def _por(duimp: str = "desligado", ncm: str = "desligado") -> None:
+        monkeypatch.setattr(get_settings(), "nf_exigir_duimp", duimp)
+        monkeypatch.setattr(get_settings(), "nf_exigir_ncm", ncm)
+
+    _por()
+    return _por
+
+
+@pytest_asyncio.fixture
+async def sem_ncm(db, harry):
+    """As peças do kit, a composição e os NCM (o b112.24 sem), com 300 produtos com NCM."""
+    for sku, bid in PECAS.items():
+        db.add(
+            Product(
+                user_id=harry.id, sku=sku, name=f"Mala {sku}", situacao="A", bling_product_id=bid
+            )
+        )
+    db.add_all(
+        BlingKitComponent(kit_bling_product_id=9112, component_bling_product_id=bid)
+        for bid in PECAS.values()
+    )
+    db.add_all(
+        ProdutoRegra(sku_base=b, ncm=NCM_OK) for b in ("b115.16.20.24", "b112.16", "b112.20")
+    )
+    await db.commit()
+    await _encher_ncm(db)
+    yield
+    await db.rollback()
+    await db.execute(
+        delete(BlingKitComponent).where(BlingKitComponent.kit_bling_product_id == 9112)
+    )
+    await db.commit()
+
+
+def _nao_chama_a_regra(monkeypatch):
+    async def _nunca(*_a, **_k):
+        raise AssertionError("a regra não pode ser lida com as chaves desligadas ou em observar")
+
+    monkeypatch.setattr(nf_falta_duimp_ncm, "avaliar", _nunca)
+
+
+def _destinos(g) -> dict[int, dict]:
+    return {d["id"]: d for d in g["destinos"]}
+
+
+async def _nada_gravado(db) -> None:
+    assert await _espelho(db) == ESPELHO_ANTES
+    assert (await db.execute(select(PedidoSituacaoHistorico))).scalars().all() == []
+    assert (await db.execute(select(Alert))).scalars().all() == []
+
+
+def test_m304_a_frase_e_o_texto_longo_da_regra_com_maiuscula():
+    falta, bloqueio = nf_falta_duimp_ncm.Falta, nf_falta_duimp_ncm.Bloqueio
+    assert manual.frase_do_bloqueio(bloqueio("ativo", (falta("ncm", "dg1021.pi"),))) == (
+        "Falta o NCM do produto dg1021.pi. Cadastre no Estoque para faturar e mudar a situação."
+    )
+    assert manual.frase_do_bloqueio(
+        bloqueio("ativo", (falta("duimp", "uco001m1.220"), falta("ncm", "uco001m1.220")))
+    ) == (
+        "Faltam a DUIMP e o NCM do produto uco001m1.220. Cadastre no Estoque para faturar e mudar "
+        "a situação."
+    )
+    frase = manual.frase_do_bloqueio(bloqueio("ativo", (falta("duimp", "a"),)))
+    assert "bling" not in frase.lower()
+
+
+def test_m304_a_lista_unica_dos_destinos_de_seguir_em_frente():
+    assert manual.SEGUIR_EM_FRENTE == {15, 21, 83965, 9, 83953}
+    for sid, nome in ((24, "Verificado"), (18, "Venda Agenciada"), (77, " VENDA AGENCIADA ")):
+        assert manual.segue_em_frente(sid, nome) is True, nome
+    assert manual.segue_em_frente(24, None) is False, "sem o nome na tabela, não"
+    for sid in (12, 83962, 83957, 83960, 83955, 6):
+        assert manual.segue_em_frente(sid, SITUACOES_DA_CARGA.get(sid)) is False
+
+
+@pytest.mark.parametrize("modo", ["desligado", "observar"])
+async def test_m304_desligado_e_observar_o_get_e_o_mudar_letra_por_letra_como_hoje(
+    client, db, harry, monkeypatch, quadro, sem_ncm, chaves, modo
+):
+    """A falta existe, mas a chave não está em "ativo": o GET é o mesmo (nenhum campo novo, as
+    mesmas consultas) e o "Salvar" muda, sem a regra ser lida."""
+    bling = await _cenario(db, monkeypatch, harry)
+    await client.get(f"{URL}/situacoes")  # aquece o que a rota guarda em memória
+    with _Contador() as antes:
+        hoje = (await client.get(f"{URL}/situacoes")).json()
+    chaves(duimp=modo, ncm=modo)
+    _nao_chama_a_regra(monkeypatch)
+    with _Contador() as agora:
+        g = (await client.get(f"{URL}/situacoes")).json()
+    assert g == hoje
+    assert agora.n == antes.n, "nenhuma consulta a mais"
+    assert all(set(d) == {"id", "nome"} for d in g["destinos"])
+    r = await _mudar(client, para=15)
+    assert r.status_code == 200, r.text
+    assert [c for c in bling.chamadas if c[0] == "PATCH"] == [("PATCH", 15)]
+
+
+async def test_m304_ativo_o_get_marca_so_os_destinos_de_seguir_em_frente(
+    client, db, harry, monkeypatch, quadro, sem_ncm, chaves
+):
+    bling = await _cenario(db, monkeypatch, harry)
+    chaves(ncm="ativo")
+    g = (await client.get(f"{URL}/situacoes")).json()
+    d = _destinos(g)
+    assert set(d) == {12, 15, 21, 83953, 83962}, "a lista continua inteira"
+    for sid in (15, 21, 83953):
+        assert {k: d[sid][k] for k in PRESO} == PRESO
+    for sid in (12, 83962):
+        assert set(d[sid]) == {"id", "nome"}, "Cancelado e Verificar Cancelamento ficam livres"
+    assert g["pode_mudar"] is True and g["motivo"] is None
+    assert bling.chamadas == []  # só banco
+    assert (await db.execute(select(Alert))).scalars().all() == [], "o GET não grava"
+
+
+@pytest.mark.parametrize("para", [15, 21, 83953])
+async def test_m304_ativo_mudar_para_frente_409_sem_chamar_fora_e_nada_gravado(
+    client, db, harry, monkeypatch, quadro, sem_ncm, chaves, para
+):
+    bling = await _cenario(db, monkeypatch, harry)
+    chaves(ncm="ativo")
+    r = await _mudar(client, para=para, observacao="tentando")
+    assert r.status_code == 409
+    assert r.json()["detail"] == {"code": "falta_duimp_ncm", "message": FRASE}
+    _sem_bling_no_texto(r)
+    assert bling.chamadas == [], "nada sai daqui (nem a leitura ao vivo)"
+    await _nada_gravado(db)
+
+
+@pytest.mark.parametrize("para", [12, 83962])
+async def test_m304_ativo_cancelar_e_verificar_cancelamento_ficam_livres(
+    client, db, harry, monkeypatch, quadro, sem_ncm, chaves, para
+):
+    bling = await _cenario(db, monkeypatch, harry)
+    chaves(ncm="ativo")
+    r = await _mudar(client, para=para)
+    assert r.status_code == 200, r.text
+    assert [c for c in bling.chamadas if c[0] == "PATCH"] == [("PATCH", para)]
+
+
+async def test_m304_cada_destino_da_lista_e_verificado_e_venda_agenciada_pelo_nome(
+    client, db, harry, monkeypatch, quadro, sem_ncm, chaves
+):
+    """9 Atendido, 83965 Enviado Etiqueta e, pelo nome da tabela, Verificado e Venda Agenciada."""
+    for sid, nome in ((83965, "Enviado Etiqueta"), (24, "Verificado"), (18, "Venda Agenciada")):
+        db.add(SituacaoBling(id=sid, nome=nome, ativo=True))
+    await db.commit()
+    await db.execute(
+        update(PedidoTransicao)
+        .where(PedidoTransicao.origem_situacao_id == 6, PedidoTransicao.destino_situacao_id == 9)
+        .values(ativa=True)
+    )
+    for d in (83965, 24, 18):
+        db.add(
+            PedidoTransicao(
+                origem_situacao_id=6,
+                destino_situacao_id=d,
+                estornar_contas=False,
+                estornar_estoque=False,
+                lancar_estoque=False,
+                ativa=True,
+            )
+        )
+    await db.commit()
+    bling = await _cenario(db, monkeypatch, harry)
+    chaves(ncm="ativo")
+    d = _destinos((await client.get(f"{URL}/situacoes")).json())
+    presos = {sid for sid, x in d.items() if x.get("bloqueado") is True}
+    assert presos == {9, 15, 18, 21, 24, 83953, 83965}
+    assert set(d) - presos == {12, 83962}
+    for para in (9, 24, 18, 83965):
+        r = await _mudar(client, para=para)
+        assert r.status_code == 409 and r.json()["detail"]["code"] == "falta_duimp_ncm", para
+    assert bling.chamadas == []
+    await _nada_gravado(db)
+
+
+async def _nf_nota(db):
+    db.add(NfNota(chave="3".zfill(44), pedido_bling=NUMERO, numero="4270", xml=b"<nfe/>"))
+    await db.commit()
+
+
+async def _faturado(db):
+    db.add(NfFaturamento(pedido_bling=NUMERO, status_faturamento="ok"))
+    await db.commit()
+
+
+async def _na_fila(db):
+    db.add(
+        NfCommand(
+            action="import_avulsa",
+            numeros=[NUMERO],
+            planilha=b"x",
+            nome_arquivo="a.xlsx",
+            status="pending",
+            attempts=0,
+            source="auto",
+        )
+    )
+    await db.commit()
+
+
+async def _etiqueta(db):
+    db.add(NfFaturamento(pedido_bling=NUMERO, status_faturamento="pendente", status_etiqueta="ok"))
+    await db.commit()
+
+
+@pytest.mark.parametrize(
+    "montar",
+    [_nf_nota, _faturado, _na_fila, _etiqueta],
+    ids=["nota", "faturado", "fila", "etiqueta"],
+)
+async def test_m304_com_nota_etiqueta_ou_na_fila_nao_prende(
+    client, db, harry, monkeypatch, quadro, sem_ncm, chaves, montar
+):
+    bling = await _cenario(db, monkeypatch, harry)
+    await montar(db)
+    chaves(ncm="ativo")
+    g = (await client.get(f"{URL}/situacoes")).json()
+    assert not any("bloqueado" in d for d in g["destinos"])
+    r = await _mudar(client, para=15)
+    assert r.status_code == 200, r.text
+    assert [c for c in bling.chamadas if c[0] == "PATCH"] == [("PATCH", 15)]
+
+
+async def test_m304_fora_de_em_aberto_nao_prende_e_nem_le_a_regra(
+    client, db, harry, monkeypatch, quadro, sem_ncm, chaves
+):
+    bling = await _cenario(db, monkeypatch, harry, situacao="21", bling_situacao=21)
+    chaves(ncm="ativo")
+    _nao_chama_a_regra(monkeypatch)
+    g = (await client.get(f"{URL}/situacoes")).json()
+    assert {15, 83953} <= set(_destinos(g)) and not any("bloqueado" in d for d in g["destinos"])
+    r = await _mudar(client, de=21, para=15)
+    assert r.status_code == 200, r.text
+    assert [c for c in bling.chamadas if c[0] == "PATCH"] == [("PATCH", 15)]
+
+
+async def test_m304_kit_pelas_pecas_e_cadastrou_libera(
+    client, db, harry, monkeypatch, quadro, sem_ncm, chaves
+):
+    """O kit abre nas peças (o b112.24 sem NCM prende); o NCM digitado no próprio kit vale;
+    cadastrou a peça: reabrir libera."""
+    bling = await _cenario(db, monkeypatch, harry)
+    chaves(ncm="ativo")
+    d = _destinos((await client.get(f"{URL}/situacoes")).json())
+    assert d[15]["produto_bloqueio"] == "b112.24"
+    db.add(ProdutoRegra(sku_base="b112.16.20.24", ncm=NCM_OK))
+    await db.commit()
+    assert "bloqueado" not in _destinos((await client.get(f"{URL}/situacoes")).json())[15]
+    await db.execute(delete(ProdutoRegra).where(ProdutoRegra.sku_base == "b112.16.20.24"))
+    db.add(ProdutoRegra(sku_base="b112.24", ncm=NCM_OK))
+    await db.commit()
+    assert "bloqueado" not in _destinos((await client.get(f"{URL}/situacoes")).json())[15]
+    r = await _mudar(client, para=15)
+    assert r.status_code == 200, r.text
+    assert [c for c in bling.chamadas if c[0] == "PATCH"] == [("PATCH", 15)]
+
+
+async def test_m304_menos_de_300_produtos_com_ncm_nao_prende(
+    client, db, harry, monkeypatch, quadro, sem_ncm, chaves
+):
+    bling = await _cenario(db, monkeypatch, harry)
+    await _encher_ncm(db, 299)
+    await db.execute(delete(ProdutoRegra).where(ProdutoRegra.sku_base == "zzncm0000"))
+    await db.commit()
+    chaves(ncm="ativo")
+    g = (await client.get(f"{URL}/situacoes")).json()
+    assert not any("bloqueado" in d for d in g["destinos"])
+    r = await _mudar(client, para=15)
+    assert r.status_code == 200, r.text
+    assert [c for c in bling.chamadas if c[0] == "PATCH"] == [("PATCH", 15)]
+
+
+async def test_m304_falha_ao_ler_a_regra_ninguem_preso_e_o_mudar_avisa(
+    client, db, harry, monkeypatch, quadro, sem_ncm, chaves
+):
+    """A leitura falha (no savepoint): o GET não prende nem grava; o "Salvar" muda e deixa o aviso
+    por hora da regra no sino."""
+    bling = await _cenario(db, monkeypatch, harry)
+    chaves(ncm="ativo")
+
+    async def _quebra(*_a, **_k):
+        raise RuntimeError("banco fora")
+
+    monkeypatch.setattr(nf_falta_duimp_ncm, "itens_dos_pedidos", _quebra)
+    g = (await client.get(f"{URL}/situacoes")).json()
+    assert not any("bloqueado" in d for d in g["destinos"])
+    assert (await db.execute(select(Alert))).scalars().all() == []
+    r = await _mudar(client, para=15)
+    assert r.status_code == 200, r.text
+    assert [c for c in bling.chamadas if c[0] == "PATCH"] == [("PATCH", 15)]
+    (a,) = (await db.execute(select(Alert))).scalars().all()
+    assert a.title == nf_falta_duimp_ncm.TITULO_FALHOU
+    assert a.message == nf_falta_duimp_ncm.MENSAGEM_FALHOU

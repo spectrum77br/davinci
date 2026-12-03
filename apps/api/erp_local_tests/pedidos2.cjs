@@ -1013,6 +1013,86 @@ test('30/11: "Mudar situação" in Situações do pedido — only the destinatio
  assert.doesNotMatch(P().textContent,/\blojas?\b|Bling/i);
 });
 
+// M-304 (02/12/2026): pedido em aberto com produto sem DUIMP ou NCM não segue em frente. A rota marca o destino
+// preso (bloqueado, motivo_bloqueio, produto_bloqueio); a tela mostra a frase e o "Abrir produto".
+const M304_FRASE='Falta o NCM do produto dg1021.pi. Cadastre no Estoque para faturar e mudar a situação.';
+const m304Preso=(id,nome)=>({id,nome,bloqueado:true,motivo_bloqueio:M304_FRASE,produto_bloqueio:'dg1021.pi'});
+test('M-304: a held destination (the route marks it) — the list stays whole; chosen, "Mudar situação" goes off and the red phrase with "Abrir produto" comes on its own line under it; the click does not go; a free one goes as before',async()=>{
+ const e=await setup({tema:null}),d=e.d,P=()=>e.panel();
+ e.f.sit['311214']={situacao:{id:6,nome:'Em aberto'},destinos:[{id:12,nome:'Cancelado'},m304Preso(15,'Em andamento'),m304Preso(21,'Em digitação'),{id:83962,nome:'Aguardando Cancelamento',bloqueado:false,motivo_bloqueio:null,produto_bloqueio:null}],pode_mudar:true,motivo:null};
+ const open=n=>e.cell(n,'Situação').querySelector('[data-pv-situacoes]').click();
+ open('2000019863142634');await settle();
+ const sel=()=>P().querySelector('[data-pv-mudar-para]'),botao=()=>P().querySelector('[data-pv-mudar-salvar]'),frase=()=>P().querySelector('[data-pv-mudar-bloqueio]'),link=()=>P().querySelector('[data-open-product]');
+ // A lista é a de sempre (os presos continuam nela); nada escolhido: nada de frase.
+ assert.deepEqual([...sel().options].map(o=>o.textContent),['Escolha a nova situação…','Cancelado','Em andamento','Em digitação','Aguardando Cancelamento']);
+ assert.equal(frase(),null);assert.ok(botao().disabled);
+ // Escolhido um preso: o botão desliga; a frase, em linha própria embaixo dele (fora do pé dos botões).
+ sel().value='15';e.change(sel());
+ assert.ok(botao().disabled,'"Mudar situação" desligado');assert.equal(sel().value,'15');
+ assert.equal(frase().tagName,'P');assert.equal(frase().textContent,M304_FRASE+' Abrir produto');
+ assert.equal(frase().closest('.pv-trocar-pe'),null);assert.equal(frase().closest('.pv-trocar-caixa'),null);
+ assert.ok(frase().previousElementSibling.classList.contains('pv-trocar-caixa'));assert.ok(frase().previousElementSibling.contains(botao()),'logo embaixo do botão');
+ assert.equal(frase().parentElement,P().querySelector('.pv-mudar'));
+ const f=e.css(frase());assert.deepEqual([f.fontSize,f.lineHeight,f.color,f.marginTop,f.display],['12px','16px','rgb(185, 28, 28)','8px','block']);
+ // "Abrir produto" no fim: botão de texto, na cor do tema, peso 500, sem sublinhado.
+ assert.equal(link().textContent,'Abrir produto');assert.equal(link().tagName,'BUTTON');assert.equal(link().type,'button');
+ assert.equal(link().dataset.openProduct,'dg1021.pi');assert.equal(frase().lastElementChild,link());
+ const l=e.css(link());assert.deepEqual([l.fontSize,l.fontWeight,l.lineHeight,l.color,l.textDecoration,l.display],['12px','500','16px','var(--tema-texto)','none','inline']);
+ // O clique (mesmo forçado) não leva à confirmação; nada é enviado.
+ botao().disabled=false;botao().click();
+ assert.equal(P().querySelector('[data-pv-mudar-pergunta]'),null);assert.equal(e.calls('/api/pedidos-venda/311214/situacao').length,0);
+ // Outro preso: a mesma frase. Um livre (bloqueado:false conta como livre): a frase sai, o botão volta.
+ sel().value='21';e.change(sel());assert.equal(frase().textContent,M304_FRASE+' Abrir produto');assert.ok(botao().disabled);
+ sel().value='83962';e.change(sel());assert.equal(frase(),null);assert.ok(!botao().disabled);
+ sel().value='12';e.change(sel());assert.equal(frase(),null);assert.ok(!botao().disabled);
+ botao().click();assert.equal(P().querySelector('[data-pv-mudar-pergunta]').textContent,'Mudar de Em aberto para Cancelado?');
+ P().querySelector('[data-pv-mudar-confirmar]').click();await settle();
+ assert.deepEqual(e.calls('/api/pedidos-venda/311214/situacao').map(c=>c.body),[{de:6,para:12,observacao:null}]);
+ assert.equal(e.notice(),'Situação do pedido 2000019863142634 mudada para Cancelado.');
+ assert.doesNotMatch(P().textContent,/Bling/i);
+});
+
+test('M-304: the 409 falta_duimp_ncm (the rule changed after the panel was read) — the phrase in the notice, nothing marked as changed, the panel reads again and now shows the held destination',async()=>{
+ const e=await setup({tema:null}),d=e.d,P=()=>e.panel();
+ e.f.sit['311214']={situacao:{id:6,nome:'Em aberto'},destinos:[{id:12,nome:'Cancelado'},{id:15,nome:'Em andamento'}],pode_mudar:true,motivo:null};
+ e.cell('2000019863142634','Situação').querySelector('[data-pv-situacoes]').click();await settle();
+ const sel=()=>P().querySelector('[data-pv-mudar-para]'),botao=()=>P().querySelector('[data-pv-mudar-salvar]'),frase=()=>P().querySelector('[data-pv-mudar-bloqueio]');
+ sel().value='15';e.change(sel());assert.equal(frase(),null);botao().click();
+ // Entre a leitura e o Confirmar, o produto perdeu o NCM: o servidor recusa com a mesma frase.
+ e.f.mudarResp=[409,{detail:{code:'falta_duimp_ncm',message:M304_FRASE}}];
+ e.f.sit['311214']={...e.f.sit['311214'],destinos:[{id:12,nome:'Cancelado'},m304Preso(15,'Em andamento')]};
+ P().querySelector('[data-pv-mudar-confirmar]').click();await settle();
+ assert.equal(e.notice(),M304_FRASE);assert.ok(d.getElementById('notice').classList.contains('error'));
+ assert.equal(e.calls('/api/pedidos-venda/311214/situacoes').length,2,'releu');
+ assert.equal(e.cell('2000019863142634','Situação').textContent.trim(),'Em aberto','a lista não muda');
+ assert.equal(P().querySelector('[data-pv-mudar-pergunta]'),null);
+ assert.equal(sel().value,'15');assert.ok(botao().disabled);assert.equal(frase().textContent,M304_FRASE+' Abrir produto');
+});
+
+test('M-304: "Abrir produto" — inside DaVinci the click asks the frame (erp-abrir-produto with the code) and this screen stays; shown only to who opens the Estoque (admin, or the local ERP without the access door); no product code, no link',async()=>{
+ const e=await setup({tema:null}),d=e.d,P=()=>e.panel();
+ const pai=e.pai.ownerDocument.defaultView,recebidas=[];pai.addEventListener('message',ev=>recebidas.push(JSON.parse(JSON.stringify(ev.data))));
+ e.f.sit['311214']={situacao:{id:6,nome:'Em aberto'},destinos:[m304Preso(15,'Em andamento'),{...m304Preso(21,'Em digitação'),produto_bloqueio:null}],pode_mudar:true,motivo:null};
+ const open=n=>e.cell(n,'Situação').querySelector('[data-pv-situacoes]').click();
+ const sel=()=>P().querySelector('[data-pv-mudar-para]'),frase=()=>P().querySelector('[data-pv-mudar-bloqueio]'),link=()=>P().querySelector('[data-open-product]');
+ open('2000019863142634');await settle();sel().value='15';e.change(sel());
+ link().click();await wait(5);
+ assert.deepEqual(recebidas,[{tipo:'erp-abrir-produto',sku:'dg1021.pi'}]);
+ assert.equal(d.body.dataset.screen,'orders','esta tela fica');assert.ok(P(),'o painel fica aberto');
+ // Sem o código do produto: a frase sem o link.
+ sel().value='21';e.change(sel());assert.equal(frase().textContent,M304_FRASE);assert.equal(link(),null);
+ // Quem não é administrador (state.me.admin false) não vê o link; a frase fica. Administrador: o link.
+ for(const [me,comLink] of [[{admin:false,areas:['vendas','estoque']},false],[{admin:true,areas:[]},true]]){
+  const t=await setup({tema:null}),Q=()=>t.panel();
+  t.f.state.me=me;await t.w.eval('refresh()');await settle();
+  t.f.sit['311214']={situacao:{id:6,nome:'Em aberto'},destinos:[m304Preso(15,'Em andamento')],pode_mudar:true,motivo:null};
+  t.cell('2000019863142634','Situação').querySelector('[data-pv-situacoes]').click();await settle();
+  const s=Q().querySelector('[data-pv-mudar-para]');s.value='15';t.change(s);
+  assert.equal(Q().querySelector('[data-pv-mudar-bloqueio]').textContent,comLink?M304_FRASE+' Abrir produto':M304_FRASE,JSON.stringify(me));
+  assert.equal(!!Q().querySelector('[data-open-product]'),comLink);
+ }
+});
+
 test('30/11: the summary shows the situation DaVinci has NOW (a robot may have moved the order after the list was read): VENDA and the list cell follow, the list is not read again; the old route changes nothing',async()=>{
  const e=await setup(),d=e.d,P=()=>e.panel();
  const open=n=>e.cell(n,'Pedido marketplace').querySelector('[data-pv-resumo]').click();

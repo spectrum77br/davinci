@@ -11,6 +11,10 @@
 // mesma janela pelo código do produto e pelo quadro: a moldura confere os dois, lê
 // /api/produto-midias/{sku}/{quadro} e passa à janela o título e as rotas do quadro; o que muda volta
 // como erp-midias-produto (com o sku_base e o quadro).
+// M-304 (02/12/2026): "Abrir produto" — /erp-produtos?sku=… abre o produto uma vez a cada chegada; a
+// mensagem erp-abrir-produto só do próprio site E do quadro do Pedidos 2 (evento.source) troca para o
+// Estoque; os dois passam por SKU_DO_PRODUTO (".", "-" e "+" valem; espaço, barra, "?" e "#", não). Com o
+// Estoque carregado, o quadro dele recebe a mensagem; senão, nasce em #products/CÓDIGO (codificado).
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -35,15 +39,16 @@ const body = descriptor.scriptSetup.content.replace(/^import .*$/gm, '')
 const ORIGEM = 'https://app.exemplo.test'
 const LINHA = '7b0c2c1e-8f0e-4c55-9a51-2f0b8a3c1d10'
 
-function moldura() {
+function moldura(caminho = '/erp-produtos', query = {}) {
   const ouvintes = {}
   const enviadas = []
   const chamadas = []
   const avisos = []
-  const rota = Vue.reactive({ path: '/erp-produtos' })
+  const navegou = []
+  const rota = Vue.reactive({ path: caminho, query })
   const win = {
     location: { origin: ORIGEM },
-    addEventListener: (tipo, fn) => { ouvintes[tipo] = fn },
+    addEventListener: (tipo, fn) => { (ouvintes[tipo] ||= []).push(fn) },
     removeEventListener: () => {},
   }
   const montar = []
@@ -61,15 +66,15 @@ function moldura() {
   // de mentira, o teste dela é o erp-produtos-ajuda.cjs.
   const tela = new Function('ref', 'computed', 'watch', 'onMounted', 'onBeforeUnmount', 'useRoute', 'useAuthStore',
     'navigateTo', 'useApi', 'useToasts', 'window', 'useTelaErpProdutos', 'telaDasMarcas', 'MutationObserver',
-    transpile(body) + '\nreturn { abertas, quadros, midias, aplicarMidias, aplicarQuadro, aoEnviarMidias, fecharMidias }')(
+    transpile(body) + '\nreturn { abertas, quadros, midias, aplicarMidias, aplicarQuadro, aoEnviarMidias, fecharMidias, origem, produtoInicial }')(
     Vue.ref, Vue.computed, Vue.watch, fn => montar.push(fn), () => {}, () => rota, () => ({ user: { erp: true } }),
-    () => {}, () => ({ api }), () => ({ error: (t, l) => avisos.push([t, l]) }), win,
+    (para) => { navegou.push(para) }, () => ({ api }), () => ({ error: (t, l) => avisos.push([t, l]) }), win,
     () => Vue.ref('lista'), () => 'lista', class { observe() {} disconnect() {} })
   for (const fn of montar) fn()
   const produtos = { postMessage: (m, origem) => enviadas.push([m, origem]) }
   tela.quadros['/erp-produtos'] = { contentWindow: produtos }
-  const mensagem = (data, extra = {}) => ouvintes.message({ origin: ORIGEM, source: produtos, data, ...extra })
-  return { tela, rota, produtos, enviadas, chamadas, avisos, mensagem }
+  const mensagem = (data, extra = {}) => { for (const fn of ouvintes.message) fn({ origin: ORIGEM, source: produtos, data, ...extra }) }
+  return { tela, rota, produtos, enviadas, chamadas, avisos, mensagem, navegou }
 }
 const espera = () => new Promise(r => setImmediate(r))
 
@@ -177,5 +182,69 @@ const espera = () => new Promise(r => setImmediate(r))
   await espera()
   assert.equal(q.chamadas.at(-1), `/api/pricing/mega/products/${LINHA}`)
   assert.equal(q.tela.midias.value.quadro, undefined)
+
+  // M-304: "Abrir produto". O endereço /erp-produtos?sku=… (o Painel de Faturamento): o Estoque ainda não
+  // carregado nasce em #products/CÓDIGO (codificado), sem mensagem.
+  const e1 = moldura('/erp-produtos', { sku: 'dg019.ra+a020.ra' })
+  assert.equal(e1.tela.produtoInicial.value, 'dg019.ra+a020.ra')
+  assert.equal(e1.tela.origem('/erp-produtos'), '/erp?embed=1#products/dg019.ra%2Ba020.ra')
+  assert.equal(e1.tela.origem('/erp-pedidos'), '/erp?embed=1#orders/store', 'o Pedidos não muda')
+  assert.deepEqual(e1.enviadas, [])
+  // Sem ?sku= (ou fora do Estoque): como antes.
+  assert.equal(moldura('/erp-produtos').tela.origem('/erp-produtos'), '/erp?embed=1#products')
+  assert.equal(moldura('/erp-pedidos', { sku: 'dg1021.pi' }).tela.produtoInicial.value, '')
+  // Código que não passa em SKU_DO_PRODUTO: nada.
+  for (const ruim of ['dg 1021', '../api', 'a?b', 'a#b', '', 'x'.repeat(121)]) {
+    const r = moldura('/erp-produtos', { sku: ruim })
+    assert.equal(r.tela.produtoInicial.value, '', ruim)
+    assert.equal(r.tela.origem('/erp-produtos'), '/erp?embed=1#products', ruim)
+  }
+  // ".", "-" e "+" valem.
+  for (const bom of ['dg1021.pi', 'uaf-001m1', 'b002.12+b002.18']) assert.equal(moldura('/erp-produtos', { sku: bom }).tela.produtoInicial.value, bom)
+
+  // Estoque já carregado: o quadro dele recebe a mensagem, uma vez a cada chegada.
+  const e2 = moldura('/erp-pedidos')
+  e2.tela.abertas.value.push('/erp-produtos')
+  e2.tela.quadros['/erp-produtos'] = { contentWindow: e2.produtos }
+  e2.rota.path = '/erp-produtos'; e2.rota.query = { sku: 'dg1021.pi' }
+  await espera()
+  assert.deepEqual(e2.enviadas, [[{ tipo: 'erp-abrir-produto', sku: 'dg1021.pi' }, ORIGEM]])
+  assert.equal(e2.tela.produtoInicial.value, '', 'o quadro carregado não recarrega')
+  e2.rota.query = { sku: 'dg1021.pi', x: '1' }
+  await espera()
+  assert.equal(e2.enviadas.length, 1, 'a mesma chegada: não abre de novo')
+  e2.rota.path = '/nf-faturamento'; e2.rota.query = {}
+  await espera()
+  e2.rota.path = '/erp-produtos'; e2.rota.query = { sku: 'dg1021.pi' }
+  await espera()
+  assert.equal(e2.enviadas.length, 2, 'nova chegada: abre de novo')
+
+  // A mensagem do quadro do Pedidos 2 (o "Abrir produto" de Situações): troca para o Estoque.
+  const e3 = moldura('/erp-pedidos')
+  const pedidos = { postMessage: () => {} }
+  assert.deepEqual(e3.tela.abertas.value, ['/erp-pedidos'])
+  e3.tela.quadros['/erp-pedidos'] = { contentWindow: pedidos }
+  // Ignorado: outro site, outra janela (até o quadro do Estoque), código ruim.
+  e3.mensagem({ tipo: 'erp-abrir-produto', sku: 'dg1021.pi' }, { origin: 'https://outro.test', source: pedidos })
+  e3.mensagem({ tipo: 'erp-abrir-produto', sku: 'dg1021.pi' }, { source: { postMessage() {} } })
+  e3.mensagem({ tipo: 'erp-abrir-produto', sku: 'dg1021.pi' })
+  e3.mensagem({ tipo: 'erp-abrir-produto', sku: 'dg 1021' }, { source: pedidos })
+  e3.mensagem({ tipo: 'erp-abrir-produto', sku: '../../api/users' }, { source: pedidos })
+  await espera()
+  assert.deepEqual(e3.navegou, [])
+  assert.equal(e3.tela.produtoInicial.value, '')
+  // Do quadro do Pedidos, com "+": o Estoque (não carregado ainda) nasce no produto.
+  e3.mensagem({ tipo: 'erp-abrir-produto', sku: 'dg115.sp+a003.sp' }, { source: pedidos })
+  await espera()
+  assert.deepEqual(e3.navegou, ['/erp-produtos'])
+  assert.equal(e3.tela.origem('/erp-produtos'), '/erp?embed=1#products/dg115.sp%2Ba003.sp')
+  // Estoque carregado: a mensagem vai ao quadro dele (só para o próprio site), sem recarregar.
+  e3.tela.abertas.value.push('/erp-produtos')
+  e3.tela.quadros['/erp-produtos'] = { contentWindow: e3.produtos }
+  e3.mensagem({ tipo: 'erp-abrir-produto', sku: 'DG1021.PI' }, { source: pedidos })
+  await espera()
+  assert.deepEqual(e3.enviadas, [[{ tipo: 'erp-abrir-produto', sku: 'DG1021.PI' }, ORIGEM]])
+  assert.equal(e3.tela.produtoInicial.value, 'dg115.sp+a003.sp', 'o endereço do quadro não muda')
+  assert.deepEqual(e3.navegou, ['/erp-produtos', '/erp-produtos'])
   console.log('ok erp-produtos-midias')
 })().catch(e => { console.error(e); process.exit(1) })

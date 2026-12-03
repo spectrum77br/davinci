@@ -3,12 +3,17 @@
 
 Itens do pedido: 1 (função única, sem repetir, consultas em lote: 2 e 200 pedidos), 2 (peças:
 simples, kit pela composição com e sem "+", "+" sem composição, kit que não abre), 3 (DUIMP só da
-peça Novo: produto em outra tag, Importação exata e antes do 1º ponto, só espaços e o segmento não
-contam), 4 (NCM de toda peça; o da Importação não conta; kit com o seu), 5 (sem código e fora do
-Estoque não seguram), 6 (Em aberto, sem nota, sem etiqueta, fora da fila), 7 (os três modos;
-desligadas = nenhuma consulta), 8 (299 e 300 produtos com NCM), 9 (falha = ninguém segurado + sino
-por hora; fonte vazia; erro num pedido só), 10 (textos), 11 (conferência: resumo, Excel de duas
-abas, não grava, 403).
+peça Novo, só a do PRODUTO — M-308: a da Importação, exata ou antes do 1º ponto, o segmento e só
+espaços não contam), 4 (NCM de toda peça; o da Importação não conta; kit com o seu), 5 (sem código
+e fora do Estoque não seguram), 6 (Em aberto, sem nota, sem etiqueta, fora da fila), 7 (os três
+modos; desligadas = nenhuma consulta), 8 (299 e 300 produtos com NCM), 9 (falha = ninguém segurado
++ sino por hora; a composição vazia; erro num pedido só), 10 (textos), 11 (conferência: resumo,
+Excel de duas abas, não grava, 403).
+M-308 (no fim): só a DUIMP do produto conta (igual ao segmento, digitada e pela carga, vale;
+observação sem número vale), kit com a dele, b002.12.18 abrindo e sem abrir, o mínimo de 300
+códigos com DUIMP (0, 299 e 300, com o NCM em ativo), Importação vazia e com erro, a conferência
+com a marca "Falta (está na Importação)" e com menos de 300, e nenhuma consulta a mais com a chave
+da DUIMP desligada.
 Só dados FALSOS; nenhuma rede, nenhuma nota.
 """
 
@@ -50,7 +55,7 @@ from app.models import (
 from app.models.produto_cadastro import CHAVE_CONDICAO, CHAVE_TAG_ENVIO
 from app.services import nf_falta_duimp_ncm as r
 from app.services import nf_falta_duimp_ncm_conferencia as conf_mod
-from tests.conftest import _test_engine
+from tests.conftest import TEST_SCHEMA, _test_engine
 
 D, N = r.TIPO_DUIMP, r.TIPO_NCM
 NCM_OK = "85171300"
@@ -69,8 +74,8 @@ _PRODUTOS = [
     ("dg1021.ci", "Avulso", None, "A"),  # o pedido vem com dg1021.pi (outra tag)
     ("uco001m1.220", "Novo", None, "A"),
     ("x100.ci", "Novo", None, "A"),  # DUIMP padrão (chave x100)
-    ("x200.ci", "Novo", None, "A"),  # Importação, código exato
-    ("x300.ci", "Novo", None, "A"),  # Importação, antes do 1º ponto (x300.pi)
+    ("x200.ci", "Novo", None, "A"),  # só na Importação, código exato (M-308: falta)
+    ("x300.ci", "Novo", None, "A"),  # só na Importação, antes do 1º ponto (x300.pi; M-308: falta)
     ("x400.ci", "Novo", None, "A"),  # só o texto do segmento
     ("x500.ci", "Salvado", None, "A"),  # sem DUIMP: não é Novo
     ("x600.ci", None, None, "A"),  # sem condição e sem NCM
@@ -136,6 +141,7 @@ _ESPERADO = {
     "900001": ((D, "ucm001m1.110"),),
     "900002": ((N, "dg1021.pi"),),
     "900003": ((D, "uco001m1.220"), (N, "uco001m1.220")),
+    "900004": ((D, "x200.ci"), (D, "x300.ci")),  # M-308: a da Importação não conta
     "900005": ((D, "x400.ci"),),
     "900006": ((N, "x600.ci"),),
     "900007": ((D, "x700.ci"),),
@@ -161,6 +167,24 @@ async def admin(db: AsyncSession) -> User:
     await db.commit()
     await db.refresh(u)
     return u
+
+
+async def _encher_duimp(db: AsyncSession, total: int) -> None:
+    """M-308: deixa `total` códigos com DUIMP no produto (completa com chaves de enchimento)."""
+    await db.execute(delete(ProdutoRegra).where(ProdutoRegra.sku_base.like("zzduimp%")))
+    tem = await db.scalar(
+        select(func.count())
+        .select_from(ProdutoRegra)
+        .where(func.btrim(func.coalesce(ProdutoRegra.duimp_padrao, "")) != "")
+    )
+    falta = total - int(tem or 0)
+    assert falta >= 0
+    if falta:
+        await db.execute(
+            insert(ProdutoRegra),
+            [{"sku_base": f"zzduimp{i:04d}", "duimp_padrao": "DUIMP ZZ"} for i in range(falta)],
+        )
+    await db.commit()
 
 
 async def _encher_ncm(db: AsyncSession, total: int) -> None:
@@ -570,6 +594,7 @@ async def _alertas(db: AsyncSession) -> list[Alert]:
 
 async def test_avaliar_os_tres_modos(db: AsyncSession, cena, chaves):
     await _encher_ncm(db, 300)
+    await _encher_duimp(db, 300)  # M-308: o mínimo da DUIMP
     numeros = await _pedidos_em_aberto(db)
     # observar nas duas: ninguém segurado, todos com o bloqueio "observar"
     chaves(duimp="observar", ncm="observar")
@@ -605,6 +630,7 @@ async def test_avaliar_os_tres_modos(db: AsyncSession, cena, chaves):
 
 async def test_avaliar_so_pedidos_do_item_6(db: AsyncSession, cena, chaves):
     await _encher_ncm(db, 300)
+    await _encher_duimp(db, 300)  # M-308: o mínimo da DUIMP
     chaves(duimp="ativo", ncm="ativo")
     db.add_all(_pedido("700001", ["ucm001m1.110"]))
     db.add_all(_pedido("700002", ["ucm001m1.110"], situacao="15"))
@@ -659,6 +685,7 @@ async def test_falha_ao_ler_ninguem_segurado_e_sino_por_hora(
     db: AsyncSession, cena, chaves, monkeypatch
 ):
     await _encher_ncm(db, 300)
+    await _encher_duimp(db, 300)  # M-308: o mínimo da DUIMP
     numeros = await _pedidos_em_aberto(db)
     chaves(duimp="ativo", ncm="ativo")
 
@@ -687,26 +714,33 @@ async def test_falha_ao_ler_ninguem_segurado_e_sino_por_hora(
 
 
 async def test_fonte_vazia_ninguem_segurado(db: AsyncSession, cena, chaves):
+    """Item 9 com a M-308: a DUIMP saiu de "fonte toda vazia" — com 0 produtos com DUIMP vale o
+    mínimo dela (só a DUIMP desliga) e o NCM segue. A composição toda vazia derruba qualquer
+    chave."""
     await _encher_ncm(db, 300)
     numeros = await _pedidos_em_aberto(db)
-    # DUIMP: nenhuma no produto nem na Importação (com a chave da DUIMP ligada)
-    chaves(duimp="ativo", ncm="desligado")
+    chaves(duimp="ativo", ncm="ativo")
     await db.execute(text("UPDATE produto_regras SET duimp_padrao = NULL"))
     await db.execute(text("UPDATE import_products SET duimp = NULL"))
     await db.commit()
     res = await r.avaliar(db, numeros)
     await db.commit()
-    assert res.falhou and res.bloqueios == {}
-    assert [a.title for a in await _alertas(db)] == ["Conferência da DUIMP e do NCM falhou"]
-    # com só o NCM ligado, a DUIMP vazia não importa
+    assert not res.falhou
+    assert res.modos == r.Modos(duimp="desligado", ncm="ativo")
+    assert res.aviso == "Só 0 produtos com DUIMP (mínimo 300)."
+    assert res.bloqueados == {n for n, fs in _ESPERADO.items() if any(f[0] == N for f in fs)}
+    assert [a.title for a in await _alertas(db)] == ["Só 0 produtos com DUIMP (mínimo 300)."]
+    # com só o NCM ligado, a DUIMP vazia não importa (nem é contada)
     chaves(duimp="desligado", ncm="ativo")
     res = await r.avaliar(db, numeros)
-    assert not res.falhou and res.bloqueados
+    assert not res.falhou and res.bloqueados and res.aviso is None
     # a composição toda vazia derruba qualquer chave
     await db.execute(delete(BlingKitComponent))
     await db.commit()
     res = await r.avaliar(db, numeros)
+    await db.commit()
     assert res.falhou and res.bloqueios == {}
+    assert "Conferência da DUIMP e do NCM falhou" in [a.title for a in await _alertas(db)]
 
 
 # ── 11. a conferência ───────────────────────────────────────────────────────────
@@ -729,6 +763,7 @@ async def test_conferencia_resumo_e_excel(
     db: AsyncSession, cena, chaves, client, auth_as, admin: User
 ):
     await _encher_ncm(db, 300)
+    await _encher_duimp(db, 300)  # M-308: o mínimo da DUIMP
     await _cena_conferencia(db, admin)
     chaves(duimp="observar", ncm="xyz")
     auth_as(admin)
@@ -738,6 +773,8 @@ async def test_conferencia_resumo_e_excel(
     assert j["modos"] == {"duimp": "observar", "ncm": "desligado"}
     assert j["como_se_ativas"] is True
     assert j["produtos_com_ncm"] == 300 and j["aviso_ncm"] is None
+    assert j["produtos_com_duimp"] == 300 and j["aviso_duimp"] is None  # M-308
+    assert j["modos_que_valem"] == {"duimp": "observar", "ncm": "desligado"}
     assert j["fontes_vazias"] == []
     n_duimp = sum(1 for fs in _ESPERADO.values() if any(f[0] == D for f in fs))
     n_ncm = sum(1 for fs in _ESPERADO.values() if any(f[0] == N for f in fs))
@@ -798,6 +835,8 @@ async def test_conferencia_resumo_e_excel(
         "kx.sp",
         "ucm001m1.110",
         "uco001m1.220",
+        "x200.ci",  # M-308: só na Importação
+        "x300.ci",  # M-308: só na Importação (x300.pi)
         "x400.ci",
         "x600.ci",
         "x700.ci",
@@ -810,13 +849,21 @@ async def test_conferencia_resumo_e_excel(
     assert por_codigo["x600.ci"] == ("—", "—", "Falta")
     assert por_codigo["x800.ci"] == ("Salvado", "—", "Falta")
     assert por_codigo["b005.12.20"] == ("—", "—", "Falta")  # o kit que não abriu
-    assert "15 produtos ativos com falta" in prod.cell(1, 1).value
+    # M-308: a marca da Importação (pelo código sem a tag, como a carga)
+    assert por_codigo["x200.ci"] == ("Novo", "Falta (está na Importação)", "Ok")
+    assert por_codigo["x300.ci"] == ("Novo", "Falta (está na Importação)", "Ok")
+    assert por_codigo["x400.ci"] == ("Novo", "Falta", "Ok")  # só o segmento
+    assert por_codigo["x700.ci"] == ("Novo", "Falta", "Ok")  # só espaço
+    assert prod.cell(1, 1).value.startswith(
+        "17 produtos ativos com falta: 11 Novo sem DUIMP, 11 sem NCM"
+    )
 
 
 async def test_conferencia_avisa_o_minimo_e_a_fonte_vazia(
     db: AsyncSession, cena, chaves, client, auth_as, admin: User
 ):
     await _encher_ncm(db, 299)
+    await _encher_duimp(db, 300)  # M-308: o mínimo da DUIMP (o de menos de 300 está mais abaixo)
     await _cena_conferencia(db, admin)
     await db.execute(delete(BlingKitComponent))
     await db.commit()
@@ -887,3 +934,348 @@ async def test_conferencia_so_administrador(db: AsyncSession, client, auth_as, m
     auth_as(quem)
     resp = await client.get(rota)
     assert resp.status_code == 403
+
+
+# ── M-308: só a DUIMP do produto conta; mínimo de 300 códigos com DUIMP ─────────
+
+
+class _Comandos:
+    """Guarda o texto de cada comando SQL mandado ao banco de teste."""
+
+    def __init__(self) -> None:
+        self.sql: list[str] = []
+
+    def _guarda(self, _conn, _cursor, statement, *_a, **_k) -> None:
+        self.sql.append(statement.lower())
+
+    def __enter__(self):
+        event.listen(_test_engine.sync_engine, "before_cursor_execute", self._guarda)
+        return self
+
+    def __exit__(self, *_exc) -> None:
+        event.remove(_test_engine.sync_engine, "before_cursor_execute", self._guarda)
+
+
+def test_m308_texto_do_minimo_de_duimp_e_o_do_pedido_sem_singular():
+    assert r.texto_minimo_duimp(299) == "Só 299 produtos com DUIMP (mínimo 300)."
+    assert r.texto_minimo_duimp(1) == "Só 1 produtos com DUIMP (mínimo 300)."
+    assert r.texto_minimo_duimp(0) == "Só 0 produtos com DUIMP (mínimo 300)."
+    assert r.MINIMO_PRODUTOS_COM_DUIMP == r.MINIMO_PRODUTOS_COM_NCM == 300
+    # os dois mínimos num texto só (quem não grava mais nada olha `aviso` para gravar o sino)
+    av = r.Avaliacao(r.Modos(), avisos=(r.texto_minimo_duimp(5), r.texto_minimo_ncm(7)))
+    assert av.aviso == "Só 5 produtos com DUIMP (mínimo 300). Só 7 produtos com NCM (mínimo 300)."
+    assert r.Avaliacao(r.Modos()).aviso is None
+
+
+async def _novo(db: AsyncSession, admin: User, fixas, sku: str, duimp: str | None) -> None:
+    """Um produto simples Novo, com NCM e a DUIMP dada no produto (None = sem registro dela)."""
+    from app.services.produto_regras import sku_base
+
+    base = sku_base(sku, [".ci", ".pi", ".sp"])
+    db.add(Product(user_id=admin.id, sku=sku, name=f"Produto {sku}", situacao="A"))
+    db.add(ProdutoRegraCondicao(sku_base=base, condicao_id=fixas["Novo"].id))
+    db.add(ProdutoRegra(sku_base=base, duimp_padrao=duimp, ncm=NCM_OK))
+    await db.commit()
+
+
+async def test_m308_so_a_duimp_do_produto_conta(db: AsyncSession, cena, admin: User):
+    """Produto com DUIMP: vale. Só na Importação (exata e antes do 1º ponto), só no segmento e só
+    espaço: falta. Qualquer texto gravado no produto vale: observação sem número, igual ao do
+    segmento, igual ao da Importação."""
+    await _novo(db, admin, cena, "obs1.ci", "Importação própria, sem o número")
+    await _novo(db, admin, cena, "seg1.ci", "texto do segmento celular")
+    await _novo(db, admin, cena, "imp1.ci", "DUIMP IMP1 da Importação")
+    db.add(
+        ImportProduct(
+            categoria="celular",
+            sku="imp1.ci",
+            custo_bling=Decimal("0"),
+            duimp="DUIMP IMP1 da Importação",
+        )
+    )
+    await db.commit()
+    pedidos = {
+        "a": ["x100.ci"],  # DUIMP no produto
+        "b": ["x200.ci"],  # só na Importação (código exato)
+        "c": ["x300.ci"],  # só na Importação (x300.pi, antes do 1º ponto)
+        "d": ["x400.ci"],  # só no segmento
+        "e": ["x700.ci"],  # só espaço
+        "f": ["obs1.ci"],  # observação sem número
+        "g": ["seg1.ci"],  # igual ao texto do segmento, gravado no produto
+        "h": ["imp1.ci"],  # igual ao da Importação, gravado no produto
+        "i": ["kk.sp+kx.sp"],  # kit com DUIMP própria
+    }
+    res = _tuplas(await r.faltas_por_pedido(db, pedidos, tipos=[D]))
+    assert res == {
+        "b": ((D, "x200.ci"),),
+        "c": ((D, "x300.ci"),),
+        "d": ((D, "x400.ci"),),
+        "e": ((D, "x700.ci"),),
+    }
+
+
+async def test_m308_igual_ao_segmento_digitado_e_pela_carga_grava_e_vale(
+    db: AsyncSession, cena, client, auth_as, admin: User
+):
+    """O texto do segmento GRAVADO no produto vale — digitado no cadastro (PUT da tela) e pela
+    carga da M-273 (`gravar_base`, o mesmo comando do GRAVAR). Banco de teste; nada de fora."""
+    from app.services import produto_ncm_carga as carga
+
+    antes = _tuplas(await r.faltas_por_pedido(db, {"d": ["x400.ci"], "b": ["x200.ci"]}, tipos=[D]))
+    assert antes == {"d": ((D, "x400.ci"),), "b": ((D, "x200.ci"),)}
+    # A margem herdada (a resposta do PUT) lê esta tabela; vazia, vale o padrão.
+    await db.execute(
+        text(
+            f'CREATE TABLE IF NOT EXISTS "{TEST_SCHEMA}".pricing_product_variant ('
+            " pricing_product_id uuid NOT NULL, segment_id uuid, variant_norm text NOT NULL,"
+            " vlen int NOT NULL)"
+        )
+    )
+    await db.execute(text(f'DELETE FROM "{TEST_SCHEMA}".pricing_product_variant'))  # noqa: S608
+    await db.commit()
+    auth_as(admin)
+    resp = await client.put(
+        "/api/produto-regras/x400.ci", json={"duimp_padrao": "texto do segmento celular"}
+    )
+    assert resp.status_code == 200, resp.text
+    await carga.gravar_base(db, "x200", None, "texto do segmento celular")
+    await db.commit()
+    gravadas = (
+        await db.execute(
+            select(ProdutoRegra.sku_base, ProdutoRegra.duimp_padrao)
+            .where(ProdutoRegra.sku_base.in_(["x200", "x400"]))
+            .execution_options(populate_existing=True)
+        )
+    ).all()
+    assert dict(gravadas) == {
+        "x200": "texto do segmento celular",
+        "x400": "texto do segmento celular",
+    }
+    assert await r.faltas_por_pedido(db, {"d": ["x400.ci"], "b": ["x200.ci"]}, tipos=[D]) == {}
+
+
+async def test_m308_b002_12_18_abrindo_e_sem_abrir(db: AsyncSession, cena):
+    """O kit sem "+" abrindo: as peças, cada uma pelo produto (a Importação do kit, que antes
+    cobria as peças pelo código antes do 1º ponto, não conta). Sem abrir: como simples, agora sem
+    a reserva da Importação."""
+    db.add(ProdutoRegraCondicao(sku_base="b002.12.18", condicao_id=cena["Novo"].id))
+    db.add(
+        ImportProduct(
+            categoria="mala", sku="b002.12.18", custo_bling=Decimal("0"), duimp="DUIMP B002"
+        )
+    )
+    await db.commit()
+    abrindo = _tuplas(await r.faltas_por_pedido(db, {"p": ["b002.12.18"]}))
+    assert abrindo == {"p": ((D, "b002.12"), (N, "b002.12"), (D, "b002.18"), (N, "b002.18"))}
+    # sem abrir (a composição dele some; a dos outros kits fica): o kit como simples, Novo
+    await db.execute(
+        delete(BlingKitComponent).where(
+            BlingKitComponent.kit_bling_product_id == _BID["b002.12.18"]
+        )
+    )
+    await db.commit()
+    sem_abrir = _tuplas(await r.faltas_por_pedido(db, {"p": ["b002.12.18"]}))
+    assert sem_abrir == {"p": ((D, "b002.12.18"), (N, "b002.12.18"))}
+    # com a DUIMP digitada no próprio kit: só o NCM falta
+    db.add(ProdutoRegra(sku_base="b002.12.18", duimp_padrao="DUIMP do kit"))
+    await db.commit()
+    so_ncm = _tuplas(await r.faltas_por_pedido(db, {"p": ["b002.12.18"]}))
+    assert so_ncm == {"p": ((N, "b002.12.18"),)}
+
+
+async def test_m308_minimo_de_duimp_0_299_e_300_com_o_ncm_em_ativo(db: AsyncSession, cena, chaves):
+    await _encher_ncm(db, 300)
+    numeros = await _pedidos_em_aberto(db)
+    so_ncm = {n for n, fs in _ESPERADO.items() if any(f[0] == N for f in fs)}
+    chaves(duimp="ativo", ncm="ativo")
+    # 299: a chave da DUIMP (só ela) vale "desligado"; o NCM segue em ativo
+    await _encher_duimp(db, 299)
+    with capture_logs() as logs:
+        res = await r.avaliar(db, numeros)
+    await db.commit()
+    assert not res.falhou
+    assert res.modos == r.Modos(duimp="desligado", ncm="ativo")
+    assert res.aviso == "Só 299 produtos com DUIMP (mínimo 300)."
+    assert res.bloqueados == so_ncm
+    assert all(f.tipo == N for b in res.bloqueios.values() for f in b.faltas)
+    assert any(
+        e["event"] == "nf_exigir_duimp_abaixo_do_minimo"
+        and e["produtos_com_duimp"] == 299
+        and e["minimo"] == 300
+        for e in logs
+    )
+    alertas = await _alertas(db)
+    assert [(a.title, a.message, a.escopo) for a in alertas] == [
+        ("Só 299 produtos com DUIMP (mínimo 300).", None, "adm")
+    ]
+    # a passada seguinte não repete o aviso na mesma hora
+    await r.avaliar(db, numeros)
+    await db.commit()
+    assert len(await _alertas(db)) == 1
+    # em "observar": no log e no `aviso`, não no sino
+    await db.execute(delete(Alert))
+    await db.commit()
+    chaves(duimp="observar", ncm="ativo")
+    res = await r.avaliar(db, numeros)
+    await db.commit()
+    assert res.aviso == "Só 299 produtos com DUIMP (mínimo 300)." and res.bloqueados == so_ncm
+    assert await _alertas(db) == []
+    # 300: a chave da DUIMP vale
+    chaves(duimp="ativo", ncm="ativo")
+    await _encher_duimp(db, 300)
+    res = await r.avaliar(db, numeros)
+    await db.commit()
+    assert res.aviso is None and res.modos == r.Modos("ativo", "ativo")
+    assert res.bloqueados == set(_ESPERADO)
+    assert await _alertas(db) == []
+    # 0 (nenhuma DUIMP no produto, nem as do cenário): o mínimo, não a falha
+    await db.execute(text("UPDATE produto_regras SET duimp_padrao = NULL"))
+    await db.commit()
+    res = await r.avaliar(db, numeros)
+    await db.commit()
+    assert not res.falhou and res.modos.duimp == "desligado"
+    assert res.aviso == "Só 0 produtos com DUIMP (mínimo 300)." and res.bloqueados == so_ncm
+    assert [a.title for a in await _alertas(db)] == ["Só 0 produtos com DUIMP (mínimo 300)."]
+    # as duas abaixo do mínimo, em ativo: ninguém é segurado, um aviso de cada no sino
+    await db.execute(delete(Alert))
+    await _encher_ncm(db, 299)
+    res = await r.avaliar(db, numeros)
+    await db.commit()
+    assert res.modos.desligadas and res.bloqueios == {} and not res.falhou
+    assert (
+        res.aviso == "Só 0 produtos com DUIMP (mínimo 300). Só 299 produtos com NCM (mínimo 300)."
+    )
+    assert sorted(a.title for a in await _alertas(db)) == [
+        "Só 0 produtos com DUIMP (mínimo 300).",
+        "Só 299 produtos com NCM (mínimo 300).",
+    ]
+
+
+async def test_m308_importacao_vazia_nao_muda_a_regra(db: AsyncSession, cena):
+    com = _tuplas(await r.faltas_por_pedido(db, _PEDIDOS))
+    await db.execute(delete(ImportProduct))
+    await db.commit()
+    sem = _tuplas(await r.faltas_por_pedido(db, _PEDIDOS))
+    assert com == sem == _ESPERADO
+
+
+async def test_m308_chave_da_duimp_desligada_nenhuma_consulta_a_mais(
+    db: AsyncSession, cena, chaves
+):
+    """Com a chave da DUIMP desligada nada da DUIMP é lido (nem a contagem do mínimo); ligada, a
+    regra lê a DUIMP do produto e nunca a Importação."""
+    await _encher_ncm(db, 300)
+    await _encher_duimp(db, 300)
+    numeros = await _pedidos_em_aberto(db)
+    chaves(duimp="desligado", ncm="ativo")
+    with _Comandos() as c:
+        res = await r.avaliar(db, numeros)
+    assert res.bloqueados and res.aviso is None
+    assert not [q for q in c.sql if "duimp" in q or "import_products" in q or "condicao" in q]
+    for modo in ("observar", "ativo"):
+        chaves(duimp=modo, ncm="ativo")
+        with _Comandos() as c:
+            res = await r.avaliar(db, numeros)
+        assert res.bloqueados if modo == "ativo" else res.bloqueios
+        assert any("duimp_padrao" in q for q in c.sql)
+        assert not [q for q in c.sql if "import_products" in q]
+
+
+async def _cena_conferencia_m308(db: AsyncSession, admin: User, fixas) -> None:
+    await _cena_conferencia(db, admin)
+    # o kit sem "+" que não abre (a composição dele some), Novo, com a DUIMP na Importação
+    db.add(ProdutoRegraCondicao(sku_base="b002.12.18", condicao_id=fixas["Novo"].id))
+    db.add(
+        ImportProduct(
+            categoria="mala", sku="b002.12.18", custo_bling=Decimal("0"), duimp="DUIMP B002"
+        )
+    )
+    await db.execute(
+        delete(BlingKitComponent).where(
+            BlingKitComponent.kit_bling_product_id == _BID["b002.12.18"]
+        )
+    )
+    await db.commit()
+
+
+async def test_m308_conferencia_com_a_marca_e_com_menos_de_300(
+    db: AsyncSession, cena, chaves, client, auth_as, admin: User
+):
+    await _encher_ncm(db, 300)
+    await _encher_duimp(db, 299)
+    await _cena_conferencia_m308(db, admin, cena)
+    chaves(duimp="ativo", ncm="ativo")
+    auth_as(admin)
+    j = (await client.get("/api/nf-cadastro/duimp-ncm/conferencia")).json()
+    assert j["produtos_com_duimp"] == 299 and j["minimo_duimp"] == 300
+    assert j["aviso_duimp"] == "Só 299 produtos com DUIMP (mínimo 300)."
+    assert j["modos"] == {"duimp": "ativo", "ncm": "ativo"}
+    assert j["modos_que_valem"] == {"duimp": "desligado", "ncm": "ativo"}
+    assert j["fontes_vazias"] == []  # a DUIMP não é mais "fonte vazia"
+    # as contagens do alto usam a regra nova mesmo com menos de 300 (900009 agora é o kit inteiro)
+    esperado = {**_ESPERADO, "900009": ((D, "b002.12.18"), (N, "b002.12.18"))}
+    n_duimp = sum(1 for fs in esperado.values() if any(f[0] == D for f in fs))
+    assert j["em_aberto"]["duimp"] == n_duimp
+    assert j["em_aberto"]["total"] == len(esperado) + 1
+    assert j["produtos"]["sem_duimp_na_importacao"] == 3
+
+    resp = await client.get("/api/nf-cadastro/duimp-ncm/conferencia.xlsx")
+    wb = load_workbook(io.BytesIO(resp.content))
+    ped, prod = wb["Pedidos"], wb["Produtos"]
+    assert "Só 299 produtos com DUIMP (mínimo 300)." in ped.cell(1, 1).value
+    assert "Só 299 produtos com DUIMP (mínimo 300)." in prod.cell(1, 1).value
+    linhas = {row[1]: row for row in ped.iter_rows(min_row=3, values_only=True)}
+    assert linhas["900004"][6] == "Falta a DUIMP: x200.ci e x300.ci"
+    assert linhas["900009"][6] == "Faltam a DUIMP e o NCM: b002.12.18"
+    por_codigo = {p[0]: p[2:] for p in prod.iter_rows(min_row=3, values_only=True)}
+    assert por_codigo["x200.ci"] == ("Novo", "Falta (está na Importação)", "Ok")
+    assert por_codigo["x300.ci"] == ("Novo", "Falta (está na Importação)", "Ok")
+    assert por_codigo["b002.12.18"] == ("Novo", "Falta (está na Importação)", "Falta")
+    assert por_codigo["x400.ci"] == ("Novo", "Falta", "Ok")  # só o segmento: sem marca
+    assert por_codigo["ucm001m1.110"] == ("Novo", "Falta", "Ok")
+    # Avulso, Salvado e sem condição: "—" na DUIMP
+    assert por_codigo["dg1021.ci"] == ("Avulso", "—", "Falta")
+    assert por_codigo["x800.ci"] == ("Salvado", "—", "Falta")
+    assert por_codigo["x600.ci"] == ("—", "—", "Falta")
+    assert "x100.ci" not in por_codigo and "x500.ci" not in por_codigo  # sem falta
+    # o resumo não ganha texto novo (a marca fica só na coluna e no JSON)
+    assert "na Importação" not in prod.cell(1, 1).value
+
+
+async def test_m308_conferencia_importacao_vazia_ou_com_erro_so_tira_a_marca(
+    db: AsyncSession, cena, chaves, client, auth_as, admin: User, monkeypatch
+):
+    await _encher_ncm(db, 300)
+    await _encher_duimp(db, 300)
+    await _cena_conferencia_m308(db, admin, cena)
+    auth_as(admin)
+    com_marca = (await client.get("/api/nf-cadastro/duimp-ncm/conferencia")).json()
+    assert com_marca["produtos"]["sem_duimp_na_importacao"] == 3
+
+    def _sem_marca(j: dict) -> None:
+        assert j["produtos"]["sem_duimp_na_importacao"] == 0
+        # o resto igual: as faltas e as contagens não dependem da Importação
+        for campo in ("em_aberto", "ultimos_7_dias", "fontes_vazias", "aviso_duimp"):
+            assert j[campo] == com_marca[campo], campo
+        assert j["produtos"]["sem_duimp"] == com_marca["produtos"]["sem_duimp"]
+        assert j["produtos"]["com_falta"] == com_marca["produtos"]["com_falta"]
+
+    # com erro (a leitura da Importação quebra): a conferência sai, só sem a marca
+    monkeypatch.setattr(conf_mod, "_IMPORTACAO_SQL", text("SELECT sku FROM tabela_que_nao_existe"))
+    resp = await client.get("/api/nf-cadastro/duimp-ncm/conferencia")
+    assert resp.status_code == 200, resp.text
+    _sem_marca(resp.json())
+    resp = await client.get("/api/nf-cadastro/duimp-ncm/conferencia.xlsx")
+    assert resp.status_code == 200
+    duimps = {
+        p[3]
+        for p in load_workbook(io.BytesIO(resp.content))["Produtos"].iter_rows(
+            min_row=3, values_only=True
+        )
+    }
+    assert "Falta (está na Importação)" not in duimps and "Falta" in duimps
+    monkeypatch.undo()
+    # vazia
+    await db.execute(delete(ImportProduct))
+    await db.commit()
+    _sem_marca((await client.get("/api/nf-cadastro/duimp-ncm/conferencia")).json())

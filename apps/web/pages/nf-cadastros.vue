@@ -76,7 +76,11 @@ const NCM_FONTE_OPTIONS_HOJE = [
 ]
 const ncmFonteOptions = computed(() =>
   NCM_PRODUTO_NA_TELA || fatEditing.value?.ncm_fonte === NCM_FONTE_PRODUTO ? NCM_FONTE_OPTIONS : NCM_FONTE_OPTIONS_HOJE)
-const NCM_PRODUTO_DICA = 'A nota usa o NCM digitado em cada produto no Estoque. Produto sem NCM sai com o NCM padrão.'
+// M-305 (02/12/2026): o texto embaixo da escolha "NCM do produto" (e o title da lista) é um só e
+// fixo — não muda com a chave. Bloqueio do NCM = chave nf_exigir_ncm em "ativo" com 300 ou mais
+// produtos com NCM (services/nf_falta_duimp_ncm); quem segura o pedido é a trava da M-302 no
+// servidor, não esta tela. As outras duas opções seguem sem texto novo.
+const NCM_PRODUTO_DICA = 'A nota usa o NCM digitado em cada produto no Estoque. Produto sem NCM: com o bloqueio do NCM ligado, o pedido não é faturado (fica bloqueado até cadastrar); com ele desligado, sai com o NCM padrão. Kit sem NCM próprio sai com o NCM padrão; com o bloqueio ligado, só se todas as peças tiverem NCM.'
 const NCM_PRODUTO_PERGUNTA = 'Ligar o NCM do produto neste faturador? Confirme só com o ok do contador.'
 // A pergunta aberta: o que fazer no "Ligar" (gravar). Cancelar fecha sem gravar.
 const ncmPergunta = ref<null | (() => Promise<void>)>(null)

@@ -1502,9 +1502,51 @@ function productDetailsForm(){
  const top=consulta?'':'<div class="form-footer"><button type="button" class="secondary" id="product-edit-cancel">Fechar</button><button>Salvar produto</button></div>';
  return panel(`Produto · ${esc(product.sku)}`,'',`<form id="product-edit-form"${consulta?' class="read-only"':''}>${top}<div class="product-head">${productHead(cells)}</div><div class="reference-tabs" role="tablist" aria-label="Dados do produto">${tabs.map(([id,label])=>`<button type="button" role="tab" data-product-edit-tab="${id}" aria-selected="${productEditTab===id}" class="${productEditTab===id?'active':''}">${label}</button>`).join('')}</div><section data-product-section="characteristics" ${productEditTab==='characteristics'?'':'hidden'}>${productCharacteristics(product)}</section>${kit?`<section data-product-section="structure" ${productEditTab==='structure'?'':'hidden'}>${productStructureEditor(product,consulta,menus.tipo_estoque)}</section>`:''}${consulta?'':'<div class="form-footer"><button>Salvar alterações do produto</button></div>'}</form>`);
 }
+// Abre o cadastro de um produto (o clique no nome da lista e o "Abrir produto" de outra tela).
+function productEditOpen(sku){editingProduct=sku;productEditTab='characteristics';for(const id in productMediaData)delete productMediaData[id];for(const k in productRulesData)delete productRulesData[k];for(const k in productQuadrosData)delete productQuadrosData[k];productAdSaving.clear();p2Close(false);render();document.getElementById('product-edit-form')?.scrollIntoView({behavior:'smooth'});}
+// M-304 (02/12/2026): "Abrir produto" (Pedidos › Situações, Painel de Faturamento). O endereço #products/CÓDIGO
+// (navigation.js) e a mensagem {tipo:'erp-abrir-produto', sku} da moldura do DaVinci (components/ErpTelas.vue)
+// abrem o cadastro na aba Produtos, depois de a lista carregar, sem diferenciar maiúscula. Sem o código exato,
+// o do mesmo código em outra tag (productOtherTag). Não achou: a lista, com o código na busca. O cadastro aberto
+// com mudança não salva fica (a mesma proteção da troca de categoria e de tag): nada é descartado. Nada é
+// gravado daqui.
+// O código sem a tag de envio, peça a peça (a regra do servidor, produto_regras.sku_base): dg1021.pi → dg1021.
+const skuBasePecas=sku=>String(sku??'').split('+').map(skuBase).join('+');
+// O código do pedido pode não estar no Estoque com a mesma tag: a regra da falta acha o produto pelo código sem
+// a tag (o dg087.pi do pedido está no Estoque pelo dg087.ci) e a DUIMP e o NCM valem para o código em todas as
+// tags. Abre esse: ativo antes de inativo, excluído não, A–Z.
+function productOtherTag(list,sku){
+ const base=skuBasePecas(sku);if(!base||base.split('+').some(p=>!p))return null;
+ const ordem=p=>productStatusOf(p)==='active'?0:1;
+ return list.filter(p=>productStatusOf(p)!=='deleted'&&skuBasePecas(p.sku)===base)
+  .sort((a,b)=>ordem(a)-ordem(b)||String(a.sku).localeCompare(String(b.sku),'pt-BR'))[0]||null;
+}
+async function openProductBySku(sku){
+ sku=String(sku??'').trim();if(!sku)return;
+ for(let i=0;i<100&&!state;i++)await new Promise(r=>setTimeout(r,100));
+ if(!state)return;
+ const list=state.products||[],alvo=sku.toLowerCase();
+ const product=list.find(p=>p.sku===sku)||list.find(p=>String(p.sku).toLowerCase()===alvo)||productOtherTag(list,sku);
+ if(editingProduct&&editingProduct!==product?.sku&&p2Dirty()){message('Salve ou feche o produto aberto antes de abrir outro.',true);return;}
+ // O mesmo produto já aberto nesta aba: fica como está (com o que a pessoa digitou); de outra página, só volta a ele.
+ const naTela=page==='products'&&productsView==='products'&&!!document.getElementById('product-edit-form');
+ page='products';productsView='products';
+ if(product){if(editingProduct===product.sku){if(!naTela)render();return;}productEditOpen(product.sku);return;}
+ editingProduct='';p2Close(false);catalogQuery=sku;catalogOffset=0;render();window.scrollTo(0,0);
+}
+// Um link "Abrir produto" (data-open-product="código"): dentro do DaVinci, a moldura troca para o Estoque e abre
+// lá (como o "V 310306" abre o pedido, product-stock.js); no ERP aberto sozinho, abre aqui mesmo.
+document.addEventListener('click',e=>{
+ const link=e.target.closest('[data-open-product]');if(!link)return;e.preventDefault();
+ const sku=String(link.dataset.openProduct||'');if(!sku)return;
+ if(document.body.classList.contains('embedded')&&window.parent!==window){window.parent.postMessage({tipo:'erp-abrir-produto',sku},location.origin);return;}
+ openProductBySku(sku);
+});
+// A moldura do DaVinci pede para abrir um produto nesta tela (só do próprio site e da janela em volta).
+window.addEventListener('message',e=>{if(e.origin!==location.origin||e.source!==window.parent||e.data?.tipo!=='erp-abrir-produto')return;openProductBySku(String(e.data.sku||''));});
 document.addEventListener('click',e=>{
  const edit=e.target.closest('[data-edit-product]'),tab=e.target.closest('[data-product-edit-tab]');
- if(edit){editingProduct=edit.dataset.editProduct;productEditTab='characteristics';for(const id in productMediaData)delete productMediaData[id];for(const sku in productRulesData)delete productRulesData[sku];for(const sku in productQuadrosData)delete productQuadrosData[sku];productAdSaving.clear();p2Close(false);render();document.getElementById('product-edit-form')?.scrollIntoView({behavior:'smooth'});}
+ if(edit)productEditOpen(edit.dataset.editProduct);
  if(tab){productEditTab=tab.dataset.productEditTab;const f=document.getElementById('product-edit-form');for(const n of f.querySelectorAll('[data-product-section]'))n.hidden=n.dataset.productSection!==productEditTab;for(const b of f.querySelectorAll('[data-product-edit-tab]')){const active=b===tab;b.classList.toggle('active',active);b.setAttribute('aria-selected',String(active));}}
  if(e.target.closest('#product-edit-cancel')){editingProduct='';p2Close(false);render();}
  if(e.target.closest('#product-rename-open'))openProductRename();

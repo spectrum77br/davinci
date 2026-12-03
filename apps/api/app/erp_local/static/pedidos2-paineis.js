@@ -138,20 +138,39 @@ function pvSituacaoDeAgora(p,s){
  const celula=document.querySelector(`tr[data-pv-row="${pvSel(p.chave)}"] [data-pv-situacoes]`);if(celula)celula.textContent=s.nome||String(s.id);
 }
 const pvSitDe=d=>typeof d?.pode_mudar==='boolean'?{situacao:d.situacao&&d.situacao.id!==undefined?d.situacao:null,destinos:Array.isArray(d.destinos)?d.destinos.filter(x=>x&&x.id!==undefined):[],pode_mudar:d.pode_mudar,motivo:d.motivo||null}:null;
+// M-304 (02/12/2026): o pedido em aberto com produto sem DUIMP ou sem NCM não segue em frente. A rota marca o
+// destino preso (bloqueado: true, motivo_bloqueio = a frase, produto_bloqueio = o 1º código); a lista continua
+// inteira. Escolhido um preso: "Mudar situação" desligado e, em linha própria embaixo dele, a frase em vermelho e
+// "Abrir produto" (só para quem abre o Estoque: product-details.js leva ao cadastro). A confirmação e o clique
+// também conferem; a recusa do servidor (409, a mesma frase) vira o aviso de sempre e o painel relê. Sem os
+// campos (rota de antes, ou as chaves desligadas): como antes.
+const pvPreso=d=>!!d&&d.bloqueado===true&&typeof d.motivo_bloqueio==='string'&&d.motivo_bloqueio.trim()!=='';
+// Quem abre o Estoque: dentro do DaVinci, o administrador com o ERP (o mesmo portão do Pedidos 2 e do Estoque);
+// sem a porta de acesso (ERP local), todos.
+const pvAbreEstoque=()=>!state?.me||state.me.admin===true;
+function pvBloqueioHtml(destino){
+ const sku=String(destino.produto_bloqueio??'').trim();
+ const link=sku&&pvAbreEstoque()?` <button type="button" class="pv-abrir-produto" data-open-product="${esc(sku)}">Abrir produto</button>`:'';
+ return `<p class="pv-mudar-bloqueio" data-pv-mudar-bloqueio>${esc(destino.motivo_bloqueio.trim())}${link}</p>`;
+}
 function pvMudarHtml(p){
  const s=p.sit;if(!s)return '';
  const atual=pvCampo('Situação atual',pvTexto(s.situacao?.nome));
  if(!s.pode_mudar||!s.destinos.length||!s.situacao)return `<section class="pv-grupo pv-mudar"><h3 class="pv-grupo-titulo">Mudar situação</h3>${atual}${s.motivo?`<p class="pv-painel-nota" data-pv-sem-mudar>${esc(s.motivo)}</p>`:''}</section>`;
- const m=p.mudar||(p.mudar={para:'',obs:'',confirmando:false,enviando:false}),off=m.enviando||m.confirmando?'disabled':'';
- const destino=s.destinos.find(x=>String(x.id)===m.para);
+ const m=p.mudar||(p.mudar={para:'',obs:'',confirmando:false,enviando:false});
+ const destino=s.destinos.find(x=>String(x.id)===m.para),preso=pvPreso(destino);
+ if(preso&&m.confirmando&&!m.enviando)m.confirmando=false;
+ const off=m.enviando||m.confirmando?'disabled':'';
  const opcoes=s.destinos.map(x=>`<option value="${esc(x.id)}" ${String(x.id)===m.para?'selected':''}>${esc(x.nome||x.id)}</option>`).join('');
  const pe=m.confirmando&&destino?`<p class="pv-trocar-nota" data-pv-mudar-pergunta>Mudar de ${esc(s.situacao.nome||pvDash)} para ${esc(destino.nome||destino.id)}?</p><div class="pv-trocar-pe"><button type="button" class="pv-botao" data-pv-mudar-cancelar ${m.enviando?'disabled':''}>Cancelar</button><button type="button" class="pv-botao is-primario" data-pv-mudar-confirmar ${m.enviando?'disabled':''}>${m.enviando?'Mudando…':'Confirmar'}</button></div>`
-  :`<div class="pv-trocar-pe"><button type="button" class="pv-botao is-primario" data-pv-mudar-salvar ${destino?'':'disabled'}>Mudar situação</button></div>`;
- return `<section class="pv-grupo pv-mudar"><h3 class="pv-grupo-titulo">Mudar situação</h3>${atual}<div class="pv-trocar-caixa"><select class="pv-trocar-busca" data-pv-mudar-para data-pv-focus="mudar-para" aria-label="Nova situação" ${off}><option value="">Escolha a nova situação…</option>${opcoes}</select><input class="pv-trocar-busca" data-pv-mudar-obs data-pv-focus="mudar-obs" value="${esc(m.obs)}" maxlength="${PV_MUDAR_OBS_MAX}" placeholder="Observação (opcional)" aria-label="Observação" autocomplete="off" ${off}>${pe}</div></section>`;
+  :`<div class="pv-trocar-pe"><button type="button" class="pv-botao is-primario" data-pv-mudar-salvar ${destino&&!preso?'':'disabled'}>Mudar situação</button></div>`;
+ return `<section class="pv-grupo pv-mudar"><h3 class="pv-grupo-titulo">Mudar situação</h3>${atual}<div class="pv-trocar-caixa"><select class="pv-trocar-busca" data-pv-mudar-para data-pv-focus="mudar-para" aria-label="Nova situação" ${off}><option value="">Escolha a nova situação…</option>${opcoes}</select><input class="pv-trocar-busca" data-pv-mudar-obs data-pv-focus="mudar-obs" value="${esc(m.obs)}" maxlength="${PV_MUDAR_OBS_MAX}" placeholder="Observação (opcional)" aria-label="Observação" autocomplete="off" ${off}>${pe}</div>${preso?pvBloqueioHtml(destino):''}</section>`;
 }
+// O destino escolhido, se dá para mudar para ele agora (escolhido e não preso).
+const pvMudarDestinoLivre=p=>{const s=p?.sit,m=p?.mudar,destino=s?.destinos.find(x=>String(x.id)===m?.para);return destino&&!pvPreso(destino)?destino:null;};
 async function pvMudarConfirmar(){
  const p=pvPainel,m=p?.mudar,s=p?.sit;if(!m||!s?.situacao||!m.confirmando||m.enviando)return;
- const destino=s.destinos.find(x=>String(x.id)===m.para);if(!destino)return;
+ const destino=pvMudarDestinoLivre(p);if(!destino){m.confirmando=false;pvPainelDesenhar();return;}
  const n=pvNumeroDe(p.venda);
  m.enviando=true;pvPainelDesenhar();
  try{
@@ -551,7 +570,7 @@ document.addEventListener('click',e=>{
  if(e.target.closest('[data-pv-tirar-cancelar]')){pvTirarCancelar();return;}
  if(e.target.closest('[data-pv-tirar-confirmar]')){pvTirarSalvar();return;}
  const m=pvPainel.mudar;
- if(m&&e.target.closest('[data-pv-mudar-salvar]')){if(m.para&&!m.enviando){m.confirmando=true;pvPainelDesenhar();document.querySelector('#pv-painel [data-pv-mudar-cancelar]')?.focus();}return;}
+ if(m&&e.target.closest('[data-pv-mudar-salvar]')){if(m.para&&!m.enviando&&pvMudarDestinoLivre(pvPainel)){m.confirmando=true;pvPainelDesenhar();document.querySelector('#pv-painel [data-pv-mudar-cancelar]')?.focus();}return;}
  if(m&&e.target.closest('[data-pv-mudar-cancelar]')){if(!m.enviando){m.confirmando=false;pvPainelDesenhar();}return;}
  if(e.target.closest('[data-pv-mudar-confirmar]')){pvMudarConfirmar();}
 });

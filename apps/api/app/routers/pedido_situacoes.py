@@ -15,6 +15,11 @@ começa no dia em que for ao ar. Só leitura.
 `pode_mudar` e `motivo`. `POST /api/pedidos-venda/{numero}/situacao` {"de", "para", "observacao"}
 faz a troca (regras em `services/pedido_situacao_manual.py`): quem pode é quem pode alterar o
 produto; recusa → 409 {"detail": {"code", "message"}} com nada mudado.
+
+M-304 (02/12/2026): com a chave da DUIMP ou do NCM em "ativo", o destino de seguir em frente do
+pedido sem DUIMP ou sem NCM no produto vem no GET com `bloqueado: true`, `motivo_bloqueio` (a
+frase) e `produto_bloqueio` (o 1º código); o POST para ele recusa com 409 `falta_duimp_ncm` e a
+mesma frase, sem chamar nada fora e sem gravar. Chaves desligadas ou em "observar": como antes.
 """
 
 from __future__ import annotations

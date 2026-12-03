@@ -154,6 +154,22 @@ async def _encher_ncm(db: AsyncSession, total: int) -> None:
     await db.commit()
 
 
+async def _encher_duimp(db: AsyncSession, total: int) -> None:
+    """M-308: deixa `total` códigos com DUIMP no produto (o mínimo da chave da DUIMP é 300)."""
+    tem = await db.scalar(
+        select(func.count())
+        .select_from(ProdutoRegra)
+        .where(func.btrim(func.coalesce(ProdutoRegra.duimp_padrao, "")) != "")
+    )
+    falta = total - int(tem or 0)
+    if falta > 0:
+        await db.execute(
+            insert(ProdutoRegra),
+            [{"sku_base": f"zzduimp{i:04d}", "duimp_padrao": "DUIMP ZZ"} for i in range(falta)],
+        )
+    await db.commit()
+
+
 @pytest_asyncio.fixture
 async def cena(db: AsyncSession, admin: User):
     from app.services.produto_regras import sku_base
@@ -204,6 +220,7 @@ async def cena(db: AsyncSession, admin: User):
     )  # fmt: skip
     await db.commit()
     await _encher_ncm(db, 300)
+    await _encher_duimp(db, 300)  # M-308: com menos de 300, a chave da DUIMP vale "desligado"
     yield fat
     await db.execute(
         delete(BlingKitComponent).where(BlingKitComponent.kit_bling_product_id.in_(_KIT_BID))

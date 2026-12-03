@@ -22,6 +22,20 @@ caixinhas do quadro (estornar estoque, lançar estoque, estornar contas) não s�
 aqui: o que a troca faz com o estoque é o que o sistema de pedidos já faz naquela situação.
 
 NADA DISTO FOI USADO NUM PEDIDO DE VERDADE (30/11/2026): os testes usam um falso.
+
+M-304 (02/12/2026, pedido do dono: "Bloqueie o faturamento e a troca de situação e avise ao emissor
+que está faltando o número da [DUIMP] para cadastrar no produto" e o mesmo "Se estiver sem um NCM"):
+o pedido que a REGRA ÚNICA (services/nf_falta_duimp_ncm.avaliar, M-301) dá como bloqueado — falta
+numa chave em "ativo", Em aberto (6), sem nota, sem etiqueta e fora da fila; Flex também — não SEGUE
+EM FRENTE por aqui. Só os destinos da lista única `SEGUIR_EM_FRENTE` (e, se existirem na tabela de
+situações, Verificado e Venda Agenciada) prendem; o resto (Cancelado, Verificar Cancelamento,
+devoluções, Problemas…) fica livre — por isso a trava não está em `_motivo`, que vale para todos os
+destinos. O GET marca o destino preso (`bloqueado`, `motivo_bloqueio`, `produto_bloqueio`) e o
+"Salvar" confere de novo, antes da 1ª chamada externa: 409 `falta_duimp_ncm` com a mesma frase,
+nada gravado. Chaves em "desligado" (como nascem) ou "observar": tudo como antes, sem consulta a
+mais. A regra lê num savepoint: se falhar, ninguém é preso (o "Salvar" manda o aviso por hora da
+regra; o GET, não). A trava NÃO está em `update_order_situacao`: robô da nota, envio confirmado,
+logística, margem, Atendimento, Chamados e devolução seguem como antes.
 """
 
 from __future__ import annotations
@@ -35,9 +49,10 @@ import structlog
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import NfFaturamento
+from app.models import NfFaturamento, SituacaoBling
 from app.models.pedido_situacao import PedidoTransicao
 from app.services import espelho_situacao, pedido_transicoes
+from app.services import nf_falta_duimp_ncm as regra
 from app.services import pedido_alteracoes as svc
 from app.services import pedido_situacao_historico as historico
 from app.services.atendimento import troca
@@ -54,6 +69,16 @@ TAM_OBSERVACAO = 500
 # nunca mais mudariam de situação por aqui.
 EMISSAO_RECENTE = timedelta(minutes=30)
 ORIGEM_AUDITORIA = "pedidos2"
+
+# M-304: a LISTA ÚNICA dos destinos de seguir em frente — 15 Em andamento, 21 Em digitação, 83965
+# Enviado Etiqueta, 9 Atendido e 83953 Entregue — e, se existirem na tabela de situações (pelo nome,
+# sem acento e sem maiúscula), Verificado e Venda Agenciada. Só estes prendem o pedido sem DUIMP ou
+# sem NCM; o resto (12 Cancelado, 83962 Verificar Cancelamento, devoluções, Problemas, Verificar
+# Margem, Erro no Envio…) fica livre.
+SEGUIR_EM_FRENTE: frozenset[int] = frozenset({15, 21, 83965, 9, 83953})
+SEGUIR_EM_FRENTE_NOMES: frozenset[str] = frozenset({"verificado", "venda agenciada"})
+SITUACAO_EM_ABERTO = 6
+CODIGO_FALTA_DUIMP_NCM = "falta_duimp_ncm"
 
 TEXTOS: dict[str, str] = {
     "sem_permissao": "Você não pode mudar a situação deste pedido.",
@@ -149,6 +174,86 @@ async def _motivo(
     return None
 
 
+# ── M-304: o pedido sem DUIMP ou sem NCM não segue em frente ─────────────────────────────────────
+
+
+def segue_em_frente(sid: int, nome: str | None = None) -> bool:
+    """O destino está na lista única de seguir em frente (pelo id, ou pelo nome da tabela de
+    situações: Verificado e Venda Agenciada)."""
+    if int(sid) in SEGUIR_EM_FRENTE:
+        return True
+    return pedido_transicoes.chave_az(nome) in SEGUIR_EM_FRENTE_NOMES
+
+
+def _modos_que_prendem() -> regra.Modos | None:
+    """As chaves da regra, só as em "ativo" (só elas prendem). Nenhuma em "ativo" ("desligado",
+    como nascem, ou "observar"): None — e nada é consultado."""
+    m = regra.modos_em_vigor()
+    so_ativas = regra.Modos(
+        duimp=m.duimp if m.duimp == regra.ATIVO else regra.DESLIGADO,
+        ncm=m.ncm if m.ncm == regra.ATIVO else regra.DESLIGADO,
+    )
+    return None if so_ativas.desligadas else so_ativas
+
+
+def frase_do_bloqueio(b: regra.Bloqueio) -> str:
+    """ "Falta o NCM do produto dg1021.pi. Cadastre no Estoque para faturar e mudar a situação." —
+    o texto longo da regra com maiúscula (o motivo do destino preso e da recusa; a tela põe o
+    "Abrir produto" depois)."""
+    longo = b.texto_longo
+    return f"{longo[:1].upper()}{longo[1:]}. Cadastre no Estoque para faturar e mudar a situação."
+
+
+async def _bloqueio_ativo(
+    session: AsyncSession, numero: str, modos: regra.Modos, *, avisar: bool
+) -> regra.Bloqueio | None:
+    """O bloqueio em "ativo" do pedido pela regra única (num savepoint; falhou = ninguém preso)."""
+    av = await regra.avaliar(session, [numero], modos=modos, avisar=avisar)
+    b = av.bloqueio(numero)
+    return b if b is not None and b.modo == regra.ATIVO and b.faltas else None
+
+
+async def _marcar_presos(
+    session: AsyncSession, numero: str, de: int | None, destinos: list[dict[str, Any]]
+) -> None:
+    """GET: o destino de seguir em frente do pedido bloqueado ganha `bloqueado`, `motivo_bloqueio`
+    e `produto_bloqueio` (o 1º código). A lista continua inteira. Só lê (o sino não é avisado)."""
+    if de != SITUACAO_EM_ABERTO or (modos := _modos_que_prendem()) is None:
+        return
+    frente = [d for d in destinos if segue_em_frente(d["id"], d.get("nome"))]
+    if not frente:
+        return
+    b = await _bloqueio_ativo(session, numero, modos, avisar=False)
+    if b is None:
+        return
+    for d in frente:
+        d.update(
+            bloqueado=True,
+            motivo_bloqueio=frase_do_bloqueio(b),
+            produto_bloqueio=b.skus[0] if b.skus else None,
+        )
+
+
+async def _conferir_duimp_ncm(session: AsyncSession, p: svc.PedidoNoSistema, para: int) -> None:
+    """O "Salvar": o destino de seguir em frente do pedido bloqueado recusa (409, a mesma frase do
+    GET), antes de qualquer chamada para fora e sem gravar nada. Falha ao ler: passa, com o aviso
+    por hora da regra."""
+    if _int(p.situacao) != SITUACAO_EM_ABERTO or (modos := _modos_que_prendem()) is None:
+        return
+    if int(para) not in SEGUIR_EM_FRENTE:
+        nome = (
+            await session.execute(select(SituacaoBling.nome).where(SituacaoBling.id == int(para)))
+        ).scalar_one_or_none()
+        if not segue_em_frente(int(para), nome):
+            return
+    b = await _bloqueio_ativo(session, p.numero, modos, avisar=True)
+    if b is not None:
+        logger.info(
+            "pedido_situacao_manual_falta_duimp_ncm", numero=p.numero, para=int(para), skus=b.skus
+        )
+        raise MudancaRecusada(CODIGO_FALTA_DUIMP_NCM, frase_do_bloqueio(b))
+
+
 async def consultar(session: AsyncSession, numero: str, *, pode: bool) -> dict[str, Any]:
     """O que a tela precisa para o "Mudar situação": a situação do espelho, os destinos e, se não
     pode, o motivo. SÓ BANCO (a leitura ao vivo é do clique)."""
@@ -158,6 +263,8 @@ async def consultar(session: AsyncSession, numero: str, *, pode: bool) -> dict[s
     destinos = await destinos_de(session, de) if motivo is None else []
     if motivo is None and not destinos:
         motivo = ("sem_destino", TEXTOS["sem_destino"])
+    if motivo is None:
+        await _marcar_presos(session, numero, de, destinos)
     return {
         "situacao": (
             None if de is None else {"id": de, "nome": await svc.nome_da_situacao(session, de)}
@@ -198,6 +305,8 @@ async def mudar(
         raise MudancaRecusada(*motivo, status=404 if motivo[0] == "pedido_nao_encontrado" else 409)
     if await pedido_transicoes.ativa_de(session, int(de), int(para)) is None:
         raise MudancaRecusada("destino_invalido")
+    # M-304: o pedido sem DUIMP ou sem NCM não segue em frente (antes da 1ª chamada para fora).
+    await _conferir_duimp_ncm(session, p, int(para))
 
     cliente = await svc._cliente_bling(session)
     if cliente is None:

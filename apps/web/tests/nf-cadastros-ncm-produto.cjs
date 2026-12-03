@@ -9,6 +9,9 @@
 //    lista ("produto (4202.12.10)"), a pergunta ao salvar a troca para "NCM do produto" (Cancelar
 //    não grava; Ligar grava), quem já está ligado ou vai para outra escolha não é perguntado.
 // E nenhum texto novo cita o Bling.
+// M-305 (02/12/2026): o texto embaixo da escolha "NCM do produto" virou um só e fixo, com o
+// bloqueio do NCM (DICA abaixo, letra por letra; o antigo saiu); nas outras duas opções nenhum
+// texto muda ("importacao" com a frase de hoje, "NCM padrão (fixo)" sem frase).
 const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path')
 const { JSDOM } = require('jsdom')
 const { window } = new JSDOM('<!doctype html><html><body></body></html>', { url: 'https://davinci.invalid/' })
@@ -18,7 +21,9 @@ const transpile = (s) => ts.transpileModule(s, { compilerOptions: { target: ts.S
 const icons = new Proxy({}, { get: (_, n) => ({ render: () => Vue.h('i', { 'data-icon': String(n) }) }) })
 
 const ARQUIVO = path.resolve(__dirname, '../pages/nf-cadastros.vue')
-const DICA = 'A nota usa o NCM digitado em cada produto no Estoque. Produto sem NCM sai com o NCM padrão.'
+const DICA = 'A nota usa o NCM digitado em cada produto no Estoque. Produto sem NCM: com o bloqueio do NCM ligado, o pedido não é faturado (fica bloqueado até cadastrar); com ele desligado, sai com o NCM padrão. Kit sem NCM próprio sai com o NCM padrão; com o bloqueio ligado, só se todas as peças tiverem NCM.'
+const DICA_M278 = 'A nota usa o NCM digitado em cada produto no Estoque. Produto sem NCM sai com o NCM padrão.'
+const DICA_IMPORTACAO = 'usa o NCM cadastrado na Importação do produto; se o produto não tiver NCM, entra o NCM padrão como reserva'
 const PERGUNTA = 'Ligar o NCM do produto neste faturador? Confirme só com o ok do contador.'
 const TRAVA = 'const NCM_PRODUTO_NA_TELA = false'
 const OPCOES_HOJE = [['', 'NCM padrão (fixo)'], ['importacao', 'NCM do produto de importação']]
@@ -231,6 +236,35 @@ async function travaLigada() {
   fim()
 }
 
+// ── 3) M-305: o texto embaixo da escolha, um só e fixo; as outras duas opções sem texto novo
+const frase = (el, texto) => [...el.querySelectorAll('p')].filter((p) => p.textContent.trim() === texto)
+async function textoM305(liberada) {
+  const { el, linhas, gravacoes, fim } = await montar(liberada)
+  // "importacao": a frase de hoje e nenhuma outra
+  await click(linhas[1])
+  assert.equal(selectNcm(el).value, 'importacao')
+  assert.equal(frase(el, DICA_IMPORTACAO).length, 1)
+  assert.equal(el.querySelector('[data-ncm-produto-dica]'), null)
+  assert.ok(!el.textContent.includes('bloqueio do NCM'))
+  // "NCM padrão (fixo)": sem frase
+  await escolher(el, '')
+  assert.equal(frase(el, DICA_IMPORTACAO).length, 0)
+  assert.equal(el.querySelector('[data-ncm-produto-dica]'), null)
+  assert.ok(!el.textContent.includes('bloqueio do NCM'))
+  await click(botao(el, 'cancelar'))
+  // "NCM do produto": o texto novo, uma vez, letra por letra; o antigo não aparece
+  await click(linhas[2])
+  assert.equal(selectNcm(el).value, 'produto')
+  const dicas = [...el.querySelectorAll('[data-ncm-produto-dica]')]
+  assert.equal(dicas.length, 1)
+  assert.equal(dicas[0].textContent.trim(), DICA)
+  assert.equal(frase(el, DICA).length, 1)
+  assert.ok(!el.textContent.includes(DICA_M278))
+  await click(botao(el, 'cancelar'))
+  assert.equal(gravacoes().length, 0, 'só olhar não grava')
+  fim()
+}
+
 async function run() {
   // ── o código: a trava nasce desligada, textos exatos e nada cita o Bling nos textos novos
   const src = fs.readFileSync(ARQUIVO, 'utf8')
@@ -239,9 +273,16 @@ async function run() {
   assert.ok(src.includes(`const NCM_PRODUTO_PERGUNTA = '${PERGUNTA}'`))
   for (const t of [DICA, PERGUNTA, 'NCM do produto']) assert.doesNotMatch(t, /bling/i)
   assert.match(src, /M-278 \(02\/12\/2026\)/)
+  // M-305: um texto só, fixo (a constante literal, sem depender da chave), e o antigo saiu
+  assert.match(src, /M-305 \(02\/12\/2026\)/)
+  assert.ok(!src.includes(DICA_M278), 'o texto da M-278 saiu')
+  assert.equal(src.split('NCM_PRODUTO_DICA').length - 1, 3, 'a constante, o title da lista e a frase embaixo da escolha')
+  assert.ok(src.includes(DICA_IMPORTACAO), 'a frase do "importacao" não muda')
 
   await travaDesligada()
   await travaLigada()
-  console.log('ok — nf-cadastros (M-278): trava desligada = a tela de hoje; ligada = 3 opções A–Z, frase, lista, pergunta (Cancelar não grava; Ligar grava)')
+  await textoM305(false)
+  await textoM305(true)
+  console.log('ok — nf-cadastros (M-278): trava desligada = a tela de hoje; ligada = 3 opções A–Z, frase, lista, pergunta (Cancelar não grava; Ligar grava); M-305: texto novo fixo, outras opções iguais')
 }
 run().catch((e) => { console.error(e); process.exit(1) })

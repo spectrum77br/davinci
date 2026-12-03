@@ -984,6 +984,12 @@ body[data-screen=orders][data-orders-view=store][data-painel-lateral] #notice{ma
 .pv-trocar-codigo{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;line-height:14px;color:rgb(107,114,128)}
 .pv-painel .pv-trocar-nota{margin:0;font-size:12px;line-height:16px;color:rgb(107,114,128)}
 .pv-trocar-pe{display:flex;justify-content:flex-end;gap:8px}
+/* M-304 (02/12/2026): o destino preso (produto sem DUIMP ou sem NCM) — a frase em vermelho, em linha própria
+   embaixo do "Mudar situação" (12px, linha 16px, 8px de espaço), e o "Abrir produto" no fim, na cor de link do
+   tema, peso 500, sem sublinhado. */
+.pv-painel .pv-mudar-bloqueio{margin:8px 0 0;padding:0;font-size:12px;line-height:16px;color:rgb(185,28,28);overflow-wrap:anywhere}
+.pv-painel .pv-abrir-produto{display:inline;margin:0;padding:0;border:0;border-radius:0;background:none;font-family:inherit;font-size:12px;font-weight:500;line-height:16px;color:var(--tema-texto);text-decoration:none;white-space:nowrap;cursor:pointer;box-shadow:none;min-height:0;height:auto}
+.pv-painel .pv-abrir-produto:hover{text-decoration:none;filter:none}
 /* M-188/M-189/M-190 (30/11/2026): "Incluir" à direita do título PRODUTOS; a nota cinza de 11px das caixas;
    o "estoque N"/"sem estoque" (11px, cinza, letra do sistema) após o código; a lixeira cinza de 14px num
    botão de 24px sem borda, numa coluna de 28px à direita do Valor total. */

@@ -42,7 +42,9 @@ document.addEventListener('click',e=>{if(e.target.closest('#back')&&navigationIn
 // F5 on a page reopens it: the first draw reads the page from the address.
 // "#orders/store" opens a page on one of its views (DaVinci's "Pedidos 2" opens the sales read from the stores);
 // "#orders/store/310306" also opens that order (a "V 310306" clicked in a stock entry).
-(function(){const [asked,view,number]=decodeURIComponent(location.hash.slice(1)).split('/');if(asked&&titles[asked])page=asked;if(page==='orders'&&view==='store'){salesView='store';if(/^\d{1,20}$/.test(number||''))setTimeout(()=>openSaleByNumber(number));}})();
+// M-304: "#products/dg1021.pi" (o código codificado) abre o cadastro desse produto (o "Abrir produto" do
+// DaVinci; product-details.js, openProductBySku). Endereço com "%" quebrado não derruba a tela: vale só a página.
+(function(){const cru=location.hash.slice(1).split('/');let partes;try{partes=cru.map(decodeURIComponent);}catch{partes=[cru[0]];}const [asked,view,number]=partes;if(asked&&titles[asked])page=asked;if(page==='orders'&&view==='store'){salesView='store';if(/^\d{1,20}$/.test(number||''))setTimeout(()=>openSaleByNumber(number));}if(page==='products'&&view)setTimeout(()=>openProductBySku(view));})();
 // Tema do DaVinci (02/12/2026, pedido do dono: "o Pedidos tem que seguir a adaptação de tema"): dentro do
 // DaVinci a tela usa a cor que a pessoa escolheu na engrenagem (M-235). O DaVinci põe a cor no
 // <html data-tema="id"> dele; a tela, que é do mesmo site, lê de lá já na abertura e acompanha a troca,

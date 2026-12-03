@@ -118,8 +118,9 @@ class Separacao:
 
     @property
     def avisou(self) -> bool:
-        """A leitura pode ter posto um aviso por hora na sessão (a falha, ou o mínimo de NCM em
-        "ativo"): quem não grava mais nada (Gerar planilha, o 422) tem de gravá-lo."""
+        """A leitura pode ter posto um aviso por hora na sessão (a falha, ou o mínimo de DUIMP ou
+        de NCM — o sino do mínimo só em "ativo"; em "observar" o aviso vem sem sino e gravar não
+        custa nada): quem não grava mais nada (Gerar planilha, o 422) tem de gravá-lo."""
         av = self.avaliacao
         return av is not None and (av.falhou or av.aviso is not None)
 

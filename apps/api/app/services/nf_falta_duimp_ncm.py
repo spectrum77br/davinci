@@ -23,11 +23,13 @@ ao kit sem "+", como b002.12.18). Sem composição: as peças do "+"; sem "+": c
 que não abriu").
 
 DUIMP — só da peça com a condição Novo marcada (Cadastros › Produtos; "Novo" nunca sai do nome,
-services/produto_condicao). Falta se não há DUIMP no produto (`produto_regras.duimp_padrao`, pelo
-código sem a tag) nem na Importação (`import_products.duimp`, pelo código exato ou pelo código
-antes do 1º ponto — `nf_emissao_gerar._duimp_da_importacao`). Vale qualquer texto, menos só
-espaços; o texto do segmento (a reserva da nota, `_texto_segmento_por_sku`) NÃO conta, e por isso
-aqui não se usa `_duimp_por_sku`. A "Obs DUIMP" do faturador não é olhada.
+services/produto_condicao). M-308 (02/12/2026; dono: "A do [DUIMP] deve estar cadastrada no
+produto."): falta quando a peça Novo está sem texto no produto — `produto_regras.duimp_padrao`,
+pelo código sem a tag, lido SÓ por `produto_regras.duimp_padrao_dos_produtos` (não `duimp_tem`,
+nem o cinza do cadastro). A da Importação e a do segmento NÃO contam (por isso aqui não se usa
+`_duimp_por_sku` nem `_duimp_da_importacao`). Vale qualquer texto gravado no produto, número ou
+observação, mesmo igual ao do segmento ou ao da Importação (caso das malas); só espaço não vale.
+A "Obs DUIMP" do faturador não é olhada.
 
 NCM — de toda peça (Novo, Avulso, Salvado ou sem condição). Falta se o NCM do produto (pelo código
 sem a tag) está vazio; o da Importação não conta. É lido pela porta do NCM do produto
@@ -35,7 +37,7 @@ sem a tag) está vazio; o da Importação não conta. É lido pela porta do NCM 
 NCM não vai a nota nem a etiqueta por este caminho.
 
 KIT com DUIMP (ou NCM) digitado nele mesmo (o `produto_regras` do código inteiro): essa não falta
-em nenhuma peça dele.
+em nenhuma peça dele. O kit que não abre em peças é como o simples (sem reserva da Importação).
 
 NÃO SEGURAM: item sem código; código (simples) ou peça fora do Estoque — nenhum produto não
 excluído com o mesmo código sem a tag, em nenhuma tag (dg087.pi está no Estoque pelo dg087.ci).
@@ -47,14 +49,16 @@ etiqueta) e sem comando vivo na fila (pendente, em execução, ou falho que o re
 devolve — como `atendimento.troca._em_fila_nf`; no Enfileirar e no Gerar planilha à mão, que
 montam planilha nova, o falho não conta: o "erro" também é conferido).
 
-MÍNIMO DO NCM: com menos de 300 produtos com NCM no banco, a chave do NCM vale "desligado"; sai no
-log, na conferência e, com a chave em "ativo", no sino (ADM, até um por hora): "Só N produtos com
-NCM (mínimo 300)."
+MÍNIMOS: com menos de 300 produtos com NCM no banco, a chave do NCM vale "desligado"; com menos de
+300 códigos (sku_base) com DUIMP no produto (M-308), a chave da DUIMP — só ela — vale "desligado".
+Cada um sai no log, na conferência e, com a sua chave em "ativo", no sino (ADM, até um por hora):
+"Só N produtos com NCM (mínimo 300)." e "Só N produtos com DUIMP (mínimo 300)." A contagem só é
+feita com a chave dela ligada (desligada: nenhuma consulta a mais).
 
-FALHA: erro ao ler, ou fonte toda vazia no banco (nenhuma DUIMP no produto e na Importação, com a
-chave da DUIMP ligada; ou a composição vazia) — ninguém é segurado e sai um aviso no sino (ADM, até
-um por hora): "Conferência da DUIMP e do NCM falhou" · "Nenhum pedido foi segurado." Erro num
-pedido só: só ele passa.
+FALHA: erro ao ler, ou a composição toda vazia no banco — ninguém é segurado e sai um aviso no
+sino (ADM, até um por hora): "Conferência da DUIMP e do NCM falhou" · "Nenhum pedido foi
+segurado." Erro num pedido só: só ele passa. A DUIMP não é mais "fonte toda vazia" (M-308): com 0
+produtos com DUIMP vale o mínimo dela, e o NCM segue.
 
 TEXTOS (`textos`): curto "Falta a DUIMP: ucm001m1.110", "Falta o NCM: dg1021.pi", "Faltam a DUIMP
 e o NCM: uco001m1.220"; longo "falta o NCM do produto dg1021.pi" (vários: "dos produtos"). Códigos
@@ -74,11 +78,11 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
-from app.models import BlingOrder, NfCommand, ProdutoRegra
+from app.models import BlingOrder, NfCommand
 from app.services import nf_emissao_gerar as nf
 from app.services import nf_ncm
 from app.services.produto_condicao import CHAVE_NOVO, LeitorProduto, carregar_leitor
-from app.services.produto_regras import sku_base, sku_base_sql
+from app.services.produto_regras import duimp_padrao_dos_produtos, sku_base, sku_base_sql
 from app.services.sku_tag_envio import tags_de_envio
 
 logger = structlog.get_logger()
@@ -97,6 +101,7 @@ ATIVO = "ativo"
 MODOS = (DESLIGADO, OBSERVAR, ATIVO)
 
 MINIMO_PRODUTOS_COM_NCM = 300
+MINIMO_PRODUTOS_COM_DUIMP = 300  # M-308: códigos (sku_base) com DUIMP no produto
 SITUACAO_EM_ABERTO = "6"
 
 TITULO_FALHOU = "Conferência da DUIMP e do NCM falhou"
@@ -112,6 +117,22 @@ def texto_minimo_ncm(produtos_com_ncm: int) -> str:
     """ "Só N produtos com NCM (mínimo 300)." — o texto do pedido (M-301, item 8), sempre assim,
     sem variante no singular (textos exatos)."""
     return f"Só {produtos_com_ncm} produtos com NCM (mínimo {MINIMO_PRODUTOS_COM_NCM})."
+
+
+def texto_minimo_duimp(produtos_com_duimp: int) -> str:
+    """ "Só N produtos com DUIMP (mínimo 300)." — o texto do pedido (M-308, item 3), no molde do
+    do NCM: sempre assim, sem variante no singular (textos exatos)."""
+    return f"Só {produtos_com_duimp} produtos com DUIMP (mínimo {MINIMO_PRODUTOS_COM_DUIMP})."
+
+
+def minimo(tipo: str) -> int:
+    """O mínimo de produtos com DUIMP (M-308) ou com NCM (M-301, item 8) para a chave valer."""
+    return MINIMO_PRODUTOS_COM_DUIMP if tipo == TIPO_DUIMP else MINIMO_PRODUTOS_COM_NCM
+
+
+def texto_minimo(tipo: str, produtos: int) -> str:
+    """O texto do mínimo da chave do `tipo`."""
+    return texto_minimo_duimp(produtos) if tipo == TIPO_DUIMP else texto_minimo_ncm(produtos)
 
 
 def modo(valor: object) -> str:
@@ -258,47 +279,55 @@ _ESTOQUE_SQL = text(
     """  # noqa: S608 — o schema vem de DATABASE_SCHEMA (config)
 )
 
-# As fontes da regra, numa consulta só: alguma DUIMP no produto ou na Importação e alguma linha de
-# composição. Quantos produtos têm NCM vem da porta do NCM do produto (services/nf_ncm).
-_FONTES_SQL = text(
+# As fontes da regra, numa consulta só: alguma linha de composição e — só com a chave da DUIMP
+# ligada — quantos códigos (sku_base) têm DUIMP no produto (M-308: a mesma coluna que
+# `produto_regras.duimp_padrao_dos_produtos` lê; só espaço não conta). Quantos produtos têm NCM vem
+# da porta do NCM do produto (services/nf_ncm). A Importação não entra (M-308).
+_COMPOSICAO = f'EXISTS (SELECT 1 FROM "{_SCHEMA}".bling_kit_components) AS composicao'  # noqa: S608
+_FONTES_SQL = text(f"SELECT {_COMPOSICAO}")  # noqa: S608 — a chave da DUIMP desligada
+_FONTES_COM_DUIMP_SQL = text(
     f"""
     SELECT
-        EXISTS (SELECT 1 FROM "{_SCHEMA}".produto_regras
-                WHERE btrim(coalesce(duimp_padrao, '')) <> '')       AS duimp_produto,
-        EXISTS (SELECT 1 FROM "{_SCHEMA}".import_products
-                WHERE btrim(coalesce(duimp, '')) <> '')              AS duimp_importacao,
-        EXISTS (SELECT 1 FROM "{_SCHEMA}".bling_kit_components)      AS composicao
+        {_COMPOSICAO},
+        (SELECT count(*) FROM "{_SCHEMA}".produto_regras
+         WHERE btrim(coalesce(duimp_padrao, '')) <> '')          AS produtos_com_duimp
     """  # noqa: S608 — o schema vem de DATABASE_SCHEMA (config)
 )
 
 
 @dataclass(frozen=True)
 class Fontes:
-    duimp: bool  # há DUIMP em algum produto ou na Importação
     composicao: bool  # o cache da composição tem alguma linha
+    produtos_com_duimp: int | None = None  # None = não contado (a chave da DUIMP desligada)
     produtos_com_ncm: int | None = None  # None = não contado (a chave do NCM desligada)
+
+    @property
+    def duimp_abaixo_do_minimo(self) -> bool:
+        return (
+            self.produtos_com_duimp is not None
+            and self.produtos_com_duimp < MINIMO_PRODUTOS_COM_DUIMP
+        )
 
     @property
     def ncm_abaixo_do_minimo(self) -> bool:
         return self.produtos_com_ncm is not None and self.produtos_com_ncm < MINIMO_PRODUTOS_COM_NCM
 
-    def vazias(self, tipos: Iterable[str]) -> tuple[str, ...]:
-        """As fontes todas vazias que derrubam a conferência dos `tipos` (item 9)."""
-        out: list[str] = []
-        if TIPO_DUIMP in set(tipos) and not self.duimp:
-            out.append("DUIMP")
-        if not self.composicao:
-            out.append("composição")
-        return tuple(out)
+    def vazias(self) -> tuple[str, ...]:
+        """As fontes todas vazias que derrubam a conferência (item 9): só a composição. A DUIMP
+        saiu daqui (M-308): com 0 produtos com DUIMP vale o mínimo dela."""
+        return () if self.composicao else ("composição",)
 
 
-async def fontes(session: AsyncSession, *, contar_ncm: bool = True) -> Fontes:
-    """As fontes da regra (uma consulta) e, com `contar_ncm`, quantos produtos têm NCM (mais
-    uma)."""
-    r = (await session.execute(_FONTES_SQL)).mappings().one()
+async def fontes(
+    session: AsyncSession, *, contar_duimp: bool = True, contar_ncm: bool = True
+) -> Fontes:
+    """As fontes da regra (uma consulta; com `contar_duimp`, quantos códigos têm DUIMP no produto
+    vêm nela) e, com `contar_ncm`, quantos produtos têm NCM (mais uma)."""
+    sql = _FONTES_COM_DUIMP_SQL if contar_duimp else _FONTES_SQL
+    r = (await session.execute(sql)).mappings().one()
     return Fontes(
-        duimp=bool(r["duimp_produto"] or r["duimp_importacao"]),
         composicao=bool(r["composicao"]),
+        produtos_com_duimp=int(r["produtos_com_duimp"] or 0) if contar_duimp else None,
         produtos_com_ncm=await nf_ncm.produtos_com_ncm(session) if contar_ncm else None,
     )
 
@@ -310,10 +339,9 @@ class Leitura:
     tags: tuple[str, ...]
     composicao: Mapping[str, list[str]]  # código → peças da composição
     no_estoque: frozenset[str]  # chaves (código sem a tag) com produto não excluído
-    duimp_produto: Mapping[str, str]  # chave → DUIMP padrão (não vazia)
+    duimp_produto: Mapping[str, str]  # chave → DUIMP padrão do produto (não vazia)
     ncm_produto: Mapping[str, str]  # chave → NCM (8 algarismos)
     leitor: LeitorProduto | None = None  # condição (só com a DUIMP)
-    importacao: Mapping[str, str] = field(default_factory=dict)  # peça Novo → DUIMP da Importação
 
     def base(self, sku: str) -> str:
         return sku_base(sku, self.tags)
@@ -329,7 +357,8 @@ class Leitura:
         return self.leitor is not None and CHAVE_NOVO in self.leitor.condicoes(peca)
 
     def tem_duimp(self, peca: str) -> bool:
-        return self.base(peca) in self.duimp_produto or peca in self.importacao
+        """M-308: só a DUIMP do produto (a da Importação e a do segmento não contam)."""
+        return self.base(peca) in self.duimp_produto
 
     def tem_ncm(self, sku: str) -> bool:
         return self.base(sku) in self.ncm_produto
@@ -380,29 +409,13 @@ def _like(texto: str) -> str:
     return texto.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
-async def _duimp_padrao(session: AsyncSession, bases: set[str]) -> dict[str, str]:
-    """Chave → DUIMP padrão do produto (qualquer texto, menos só espaços), numa consulta."""
-    bases = {b for b in bases if b}
-    if not bases:
-        return {}
-    rows = (
-        await session.execute(
-            select(ProdutoRegra.sku_base, ProdutoRegra.duimp_padrao).where(
-                ProdutoRegra.sku_base.in_(sorted(bases)),
-                ProdutoRegra.duimp_padrao.is_not(None),
-            )
-        )
-    ).all()
-    return {base: d.strip() for base, d in rows if (d or "").strip()}
-
-
 async def ler(
     session: AsyncSession, codigos: Iterable[object], tipos: Iterable[str] = TIPOS
 ) -> Leitura:
     """A leitura em lote de uma passada: a lista de tags, a composição e o Estoque; com a DUIMP,
-    a DUIMP padrão dos produtos, a condição e a Importação das peças Novo sem DUIMP no produto;
-    com o NCM, o NCM dos produtos (pela porta services/nf_ncm). Até 9 consultas, quantos códigos
-    forem; nenhuma chamada externa."""
+    a DUIMP padrão dos produtos (`produto_regras.duimp_padrao_dos_produtos`, a única fonte — M-308)
+    e a condição; com o NCM, o NCM dos produtos (pela porta services/nf_ncm). Até 9 consultas,
+    quantos códigos forem; nenhuma chamada externa. A Importação não é lida."""
     tipos = set(tipos)
     cods = {c for c in (_codigo(s) for s in codigos) if c}
     tags = tuple(await tags_de_envio(session))
@@ -418,18 +431,12 @@ async def ler(
         ncm_produto = await nf_ncm.ncm_por_chave(session, bases_pecas | bases_kits)
     duimp_produto: dict[str, str] = {}
     leitor: LeitorProduto | None = None
-    importacao: dict[str, str] = {}
     if TIPO_DUIMP in tipos and pecas:
-        duimp_produto = await _duimp_padrao(session, bases_pecas | bases_kits)
+        # As peças e os kits que abriram, pelo código (a função tira a tag com a mesma lista).
+        kits = {c for c, (abriu, _ps) in abertos.items() if abriu}
+        por_codigo = await duimp_padrao_dos_produtos(session, pecas | kits)
+        duimp_produto = {base_de[c]: t for c, t in por_codigo.items() if c in base_de}
         leitor = await carregar_leitor(session, pecas, tags=tags)
-        sem_no_produto = {
-            p
-            for p in pecas
-            if CHAVE_NOVO in leitor.condicoes(p)
-            and base_de[p] in no_estoque
-            and base_de[p] not in duimp_produto
-        }
-        importacao = await nf._duimp_da_importacao(session, sem_no_produto)
     return Leitura(
         tags=tags,
         composicao=composicao,
@@ -437,7 +444,6 @@ async def ler(
         duimp_produto=duimp_produto,
         ncm_produto=ncm_produto,
         leitor=leitor,
-        importacao=importacao,
     )
 
 
@@ -606,13 +612,21 @@ def bloqueio_do_pedido(faltas: Iterable[Falta], modos: Modos) -> Bloqueio | None
 class Avaliacao:
     """O resultado de `avaliar` para uma passada."""
 
-    modos: Modos  # os que valeram (o NCM abaixo do mínimo já vem "desligado")
+    modos: Modos  # os que valeram (a chave abaixo do seu mínimo já vem "desligado")
     bloqueios: Mapping[str, Bloqueio] = field(default_factory=dict)
     falhou: bool = False
-    aviso: str | None = None  # "Só N produtos com NCM (mínimo 300)."
+    # Os mínimos que desligaram uma chave, na ordem DUIMP, NCM: "Só N produtos com DUIMP (mínimo
+    # 300)." (M-308) e "Só N produtos com NCM (mínimo 300)."
+    avisos: tuple[str, ...] = ()
     # Os pedidos que a regra conferiu de fato (os do item 6: Em aberto, sem nota, sem etiqueta e
     # fora da fila). Vazio quando nada foi conferido (chaves desligadas, falha).
     avaliados: frozenset[str] = frozenset()
+
+    @property
+    def aviso(self) -> str | None:
+        """Os avisos dos mínimos num texto só (None = nenhum). Quem não grava mais nada
+        (nf_segurar_duimp_ncm.Separacao.avisou) olha este campo para gravar o sino."""
+        return " ".join(self.avisos) or None
 
     @property
     def bloqueados(self) -> set[str]:
@@ -644,17 +658,27 @@ async def avisar_falha(session: AsyncSession) -> bool:
     )
 
 
-async def avisar_minimo_ncm(session: AsyncSession, produtos_com_ncm: int) -> bool:
-    """Item 8: "Só N produtos com NCM (mínimo 300)." no sino (ADM), até um por hora."""
+async def _avisar_minimo(session: AsyncSession, tipo: str, produtos: int) -> bool:
+    """Itens 8 (NCM) e M-308 (DUIMP): o mínimo no sino (ADM), até um por hora para cada chave."""
     from app.services.alerts import avisar_administradores
 
     return await avisar_administradores(
-        texto_minimo_ncm(produtos_com_ncm),
+        texto_minimo(tipo, produtos),
         None,
-        payload={"origem": "nf_falta_duimp_ncm", "produtos_com_ncm": produtos_com_ncm},
-        dedupe_key=f"nf_falta_duimp_ncm:minimo_ncm:{_hora_brt()}",
+        payload={"origem": "nf_falta_duimp_ncm", f"produtos_com_{tipo}": produtos},
+        dedupe_key=f"nf_falta_duimp_ncm:minimo_{tipo}:{_hora_brt()}",
         session=session,
     )
+
+
+async def avisar_minimo_ncm(session: AsyncSession, produtos_com_ncm: int) -> bool:
+    """Item 8: "Só N produtos com NCM (mínimo 300)." no sino (ADM), até um por hora."""
+    return await _avisar_minimo(session, TIPO_NCM, produtos_com_ncm)
+
+
+async def avisar_minimo_duimp(session: AsyncSession, produtos_com_duimp: int) -> bool:
+    """M-308: "Só N produtos com DUIMP (mínimo 300)." no sino (ADM), até um por hora."""
+    return await _avisar_minimo(session, TIPO_DUIMP, produtos_com_duimp)
 
 
 async def avaliar(
@@ -665,39 +689,51 @@ async def avaliar(
     avisar: bool = True,
     falho_vivo: bool = True,
 ) -> Avaliacao:
-    """A regra inteira para os `numeros` de uma passada: as chaves, o mínimo do NCM, as fontes,
-    os pedidos do item 6, os itens e as faltas — e o bloqueio de cada pedido.
+    """A regra inteira para os `numeros` de uma passada: as chaves, os mínimos (DUIMP e NCM), as
+    fontes, os pedidos do item 6, os itens e as faltas — e o bloqueio de cada pedido.
 
-    Chaves desligadas (como nascem): devolve vazio SEM consulta nenhuma. Erro ao ler, ou fonte
-    toda vazia: ninguém é segurado (`falhou`) e, com `avisar`, o aviso da falha no sino (até um
-    por hora). A leitura roda num SAVEPOINT da sessão de quem chama: a falha não deixa a
-    transação dele abortada. `avisar=False` (o GET do Painel, que não grava): nada vai ao sino.
-    `falho_vivo=False` (os caminhos à mão, que montam planilha nova): ver `elegiveis`."""
+    Chaves desligadas (como nascem): devolve vazio SEM consulta nenhuma; a chave desligada não
+    conta o seu mínimo. Chave abaixo do seu mínimo: vale "desligado" (log; em "ativo", o sino até
+    um por hora); a outra segue. Erro ao ler, ou a composição toda vazia: ninguém é segurado
+    (`falhou`) e, com `avisar`, o aviso da falha no sino (até um por hora). A leitura roda num
+    SAVEPOINT da sessão de quem chama: a falha não deixa a transação dele abortada.
+    `avisar=False` (o GET do Painel, que não grava): nada vai ao sino. `falho_vivo=False` (os
+    caminhos à mão, que montam planilha nova): ver `elegiveis`."""
     modos = modos or modos_em_vigor()
     if modos.desligadas:
         return Avaliacao(modos)
     nums = sorted({str(n) for n in numeros if n})
-    aviso: str | None = None
-    com_ncm = 0
-    minimo_em_ativo = False  # o NCM em "ativo" desligado pelo mínimo: vai ao sino
+    avisos: list[str] = []
+    no_sino: list[tuple[str, int]] = []  # (tipo, quantos): a chave em "ativo" desligada pelo mínimo
     try:
         async with session.begin_nested():
-            fts = await fontes(session, contar_ncm=modos.ncm != DESLIGADO)
-            if fts.ncm_abaixo_do_minimo:
-                com_ncm = fts.produtos_com_ncm or 0
-                aviso = texto_minimo_ncm(com_ncm)
+            fts = await fontes(
+                session,
+                contar_duimp=modos.duimp != DESLIGADO,
+                contar_ncm=modos.ncm != DESLIGADO,
+            )
+            abaixo = (
+                (TIPO_DUIMP, fts.duimp_abaixo_do_minimo, fts.produtos_com_duimp),
+                (TIPO_NCM, fts.ncm_abaixo_do_minimo, fts.produtos_com_ncm),
+            )
+            for tipo, abaixo_do_minimo, quantos in abaixo:
+                if not abaixo_do_minimo:
+                    continue
+                quantos = quantos or 0
+                avisos.append(texto_minimo(tipo, quantos))
                 logger.warning(
-                    "nf_exigir_ncm_abaixo_do_minimo",
-                    produtos_com_ncm=com_ncm,
-                    minimo=MINIMO_PRODUTOS_COM_NCM,
-                    modo=modos.ncm,
+                    f"nf_exigir_{tipo}_abaixo_do_minimo",
+                    **{f"produtos_com_{tipo}": quantos},
+                    minimo=minimo(tipo),
+                    modo=modos.de(tipo),
                 )
-                minimo_em_ativo = modos.ncm == ATIVO
-                modos = replace(modos, ncm=DESLIGADO)
+                if modos.de(tipo) == ATIVO:
+                    no_sino.append((tipo, quantos))
+                modos = replace(modos, **{tipo: DESLIGADO})
             if modos.desligadas:
-                resultado = Avaliacao(modos, aviso=aviso)
+                resultado = Avaliacao(modos, avisos=tuple(avisos))
             else:
-                if vazias := fts.vazias(modos.tipos_ligados):
+                if vazias := fts.vazias():
                     raise FonteVaziaError(", ".join(vazias))
                 alvo = await elegiveis(session, nums, falho_vivo=falho_vivo)
                 itens = await itens_dos_pedidos(session, alvo)
@@ -705,7 +741,9 @@ async def avaliar(
                 bloqueios = {
                     n: b for n, fs in faltas.items() if (b := bloqueio_do_pedido(fs, modos))
                 }
-                resultado = Avaliacao(modos, bloqueios, aviso=aviso, avaliados=frozenset(alvo))
+                resultado = Avaliacao(
+                    modos, bloqueios, avisos=tuple(avisos), avaliados=frozenset(alvo)
+                )
     except Exception as exc:  # noqa: BLE001 — a regra nunca segura ninguém por erro
         if isinstance(exc, FonteVaziaError):
             logger.error("nf_falta_duimp_ncm_fonte_vazia", fontes=str(exc))
@@ -714,6 +752,7 @@ async def avaliar(
         if avisar:
             await avisar_falha(session)
         return Avaliacao(modos, falhou=True)
-    if avisar and minimo_em_ativo:
-        await avisar_minimo_ncm(session, com_ncm)
+    if avisar:
+        for tipo, quantos in no_sino:
+            await _avisar_minimo(session, tipo, quantos)
     return resultado

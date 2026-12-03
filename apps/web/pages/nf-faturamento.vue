@@ -34,10 +34,10 @@ type Row = {
   bloqueio?: Bloqueio | null
 }
 
-// "Abrir produto" leva ao Estoque já no produto (/erp-produtos?sku=…). Fica desligado enquanto a
-// moldura do ERP (components/ErpTelas.vue) não lê o ?sku=; ligado, só para quem abre o Estoque
+// "Abrir produto" leva ao Estoque já no produto (/erp-produtos?sku=…). Ligado desde a M-304 (a moldura
+// do ERP, components/ErpTelas.vue, lê o ?sku= e abre o cadastro); só para quem abre o Estoque
 // (administrador com o ERP completo, como em pages/erp-produtos.vue).
-const ABRIR_PRODUTO_NA_TELA = false
+const ABRIR_PRODUTO_NA_TELA = true
 const podeAbrirProduto = computed(
   () => ABRIR_PRODUTO_NA_TELA && auth.user?.role === 'admin' && auth.user?.erp === true,
 )
@@ -773,13 +773,15 @@ function badgeLabel(status: string): string {
                 data-selo-faturamento
               >{{ badgeLabel(statusFaturamento(r)) }}</span>
               <!-- M-303: o que falta (e "Abrir produto"). w-0 + min-w-full: quebra dentro da largura
-                   da coluna, sem alargar a tabela. -->
+                   da coluna, sem alargar a tabela. NuxtLink (um <a href> comum): o clique troca de
+                   página DENTRO do DaVinci, sem recarregar — os quadros do ERP (Estoque, Pedidos 2)
+                   continuam vivos e a trava do cadastro não salvo vale; Ctrl+clique abre outra aba. -->
               <div
                 v-if="bloqueioDe(r)"
                 class="mt-[3px] w-0 min-w-full whitespace-normal text-center text-[11px] leading-[14px]"
                 :class="bloqueioDe(r)?.modo === 'ativo' ? 'text-foreground' : 'text-[rgb(107,114,128)]'"
                 data-bloqueio
-              >{{ bloqueioDe(r)?.texto }}<template v-if="linkProduto(r)"> · <a :href="linkProduto(r) || ''" class="whitespace-nowrap font-medium text-primary no-underline" data-abrir-produto>Abrir produto</a></template></div>
+              >{{ bloqueioDe(r)?.texto }}<template v-if="linkProduto(r)"> · <NuxtLink :to="linkProduto(r) || ''" class="whitespace-nowrap font-medium text-primary no-underline" data-abrir-produto>Abrir produto</NuxtLink></template></div>
             </td>
             <td class="whitespace-nowrap px-3 py-2">
               <span

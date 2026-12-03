@@ -27,6 +27,15 @@ os dois, "[código] sem NCM no produto e no faturador." Saem junto dos pulados, 
 `nf_emissao_gerar.ResultadoGeracao.avisos`): headers da planilha, resposta do Enfileirar e, nos
 robôs (enfileiramento automático e recuperação de órfãos), só no log.
 
+M-305 (02/12/2026), COM O BLOQUEIO DO NCM LIGADO (chave nf_exigir_ncm em "ativo" com 300 ou mais
+produtos com NCM, services/nf_falta_duimp_ncm): o pedido Em aberto com produto sem NCM (o kit: sem
+NCM próprio e com peça sem NCM) é segurado ANTES de chegar aqui, pela trava da M-302
+(services/nf_segurar_duimp_ncm) — sem os avisos acima; no lugar, os do bloqueio (Painel e sino).
+Aqui nada muda: não há trava nova, e o kit leva o NCM dele ou o padrão com o aviso, nunca o da
+peça (cadastrar a peça libera o pedido, não muda o NCM da nota do kit). Bloqueio desligado
+("desligado", "observar", valor errado, abaixo do mínimo, falha ao ler) e pedido que a regra não
+segura: como acima. Testes: tests/test_nf_ncm_bloqueio.py.
+
 ATÉ ONDE CHEGA: o NCM por linha fica na transformação (`NfLinha.ncm`). As planilhas (a de 41
 colunas e a do Upseller) não têm coluna de NCM e o comando ao robô da nota leva o NCM padrão do
 faturador (routers/nf, /agent/lease) — sem mudança aqui. Levar o NCM de cada linha até a nota é o
