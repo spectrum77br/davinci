@@ -150,6 +150,8 @@ from app.models.flex import (
     FlexLocal,
     FlexLog,
     FlexPedido,
+    FlexTagConta,
+    FlexTagLeitura,
 )
 from app.models.garantia import (
     GARANTIA_COBERTURAS,
@@ -536,6 +538,8 @@ __all__ = [
     "FlexLocal",
     "FlexLog",
     "FlexPedido",
+    "FlexTagConta",
+    "FlexTagLeitura",
     "Logistica",
     "LogisticaMensagemCliente",
     "LogisticaMensagemTemplate",

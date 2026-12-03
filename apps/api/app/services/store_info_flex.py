@@ -1,8 +1,8 @@
 """Cadastros › Contas, coluna Flex: a tag de envio de cada conta (M-357, migration 0557).
 
-Só cadastro: nenhum robô lê a tabela ainda (o Flex continua no local único). A migration sobe antes
-do código; enquanto a tabela não existe no banco (`tabela_no_ar`), nada muda: a lista de contas
-sai sem `flex_tag`, e o PATCH da conta e a lixeira da Tag de envio ficam como antes.
+Só cadastro: o Flex continua no local único; só `flex_tag_conta`, que nada muda, lê. A migration
+sobe antes do código; enquanto a tabela não existe no banco (`tabela_no_ar`), nada muda: a lista de
+contas sai sem `flex_tag`, e o PATCH da conta e a lixeira da Tag de envio ficam como antes.
 """
 
 from __future__ import annotations

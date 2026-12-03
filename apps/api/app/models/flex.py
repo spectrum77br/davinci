@@ -491,3 +491,34 @@ class FlexLog(Base):
     # Quem fez: a pessoa (aprovar, emergência, sincronizar pela tela). NULL =
     # o robô. Sem FK, como a conta: o log sobrevive ao usuário apagado.
     por: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True), nullable=True)
+
+
+class FlexTagConta(Base):
+    """O que o robô faria em cada conta pela tag de envio dela (M-365, migration 0558): a foto da
+    última rodada de observar (services/flex_tag_conta), refeita inteira a cada hora. Nada mais lê.
+    `motivo`: por que o robô não mexeria na conta (NULL = mexeria)."""
+
+    __tablename__ = "flex_tag_conta"
+
+    store_info_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True)
+    tag: Mapped[str | None] = mapped_column(Text, nullable=True)
+    motivo: Mapped[str | None] = mapped_column(Text, nullable=True)
+    ligaria: Mapped[int] = mapped_column(Integer, nullable=False)
+    desligaria: Mapped[int] = mapped_column(Integer, nullable=False)
+    # Anúncios que ainda não se sabe se estão com Flex: fora das duas contas acima.
+    sem_leitura: Mapped[int] = mapped_column(Integer, nullable=False)
+    calculado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class FlexTagLeitura(Base):
+    """O Flex, como a plataforma mostra, do anúncio de conta que o robô não move hoje (M-365): lido
+    na rodada de observar, fora do que a tela e o vigia leem (`flex_anuncio_estado`). `observado`
+    NULL = nunca deu para ler."""
+
+    __tablename__ = "flex_tag_leitura"
+    __table_args__ = (CheckConstraint(_in("observado", FLEX_OBSERVADO), name="observado"),)
+
+    integration_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True)
+    external_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    observado: Mapped[str | None] = mapped_column(Text, nullable=True)
+    reler_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

@@ -454,6 +454,9 @@ _CLEANUP_TABLES = (
     "produto_tag_cidades",
     # 0557 (M-357): a tag do Flex da conta (FK RESTRICT → produto_cadastros): antes dos nomes.
     "store_info_flex",
+    # 0558 (M-365): o que a rodada de observar a tag por conta guarda.
+    "flex_tag_conta",
+    "flex_tag_leitura",
     # 0508 (M-29): Cadastros › Produtos — os nomes antes dos tipos (FK RESTRICT).
     "produto_cadastros",
     "produto_cadastro_tipos",

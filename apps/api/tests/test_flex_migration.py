@@ -39,6 +39,8 @@ _MIGRATION_CONTAS = _VERSOES / "0477_flex_ajuste_contas.py"
 _MIGRATION_APROVAR = _VERSOES / "0481_flex_aprovar_sozinho.py"
 # 0491 (16/11/2026): a lista inteira de variações da Shopee no estado.
 _MIGRATION_MODELOS = _VERSOES / "0491_flex_modelos_shopee.py"
+# 0558 (03/12/2026, M-365): o que a rodada de observar a tag por conta guarda.
+_MIGRATION_TAG_CONTA = _VERSOES / "0558_flex_tag_conta.py"
 TABELAS = [
     "flex_ajuste",  # 0474: os ajustes da tela (editados por pessoas)
     "flex_anuncio_estado",
@@ -47,6 +49,8 @@ TABELAS = [
     "flex_local",  # 0385: o local de saída do Flex (editado por pessoas)
     "flex_log",
     "flex_pedido",
+    "flex_tag_conta",
+    "flex_tag_leitura",
 ]
 
 
@@ -145,6 +149,11 @@ async def test_migration_bate_com_o_model_e_o_downgrade_desfaz(db: AsyncSession)
         "0491_flex_modelos_shopee",
         "0490_devolucao_prazo_tiktok_reconsulta",
     )
+    tag_conta = _carregar(_MIGRATION_TAG_CONTA)
+    assert (tag_conta.revision, tag_conta.down_revision) == (
+        "0558_flex_tag_conta",
+        "0557_store_info_flex",
+    )
 
     await db.execute(text(f'DROP SCHEMA IF EXISTS "{rascunho}" CASCADE'))
     await db.execute(text(f'CREATE SCHEMA "{rascunho}"'))
@@ -160,8 +169,9 @@ async def test_migration_bate_com_o_model_e_o_downgrade_desfaz(db: AsyncSession)
             # A 0367 cria; a 0385 completa a flex_conta (o model é o das duas);
             # a 0474 cria a flex_ajuste, a 0475 põe nela os kits, a 0477
             # as contas, a 0481 o "Aprovar sozinho" e o "desligado à mão" e
-            # a 0491 a lista inteira de variações da Shopee.
-            ordem = [mod, origem, ajuste, kits, contas, aprovar, modelos]
+            # a 0491 a lista inteira de variações da Shopee; a 0558 cria as duas
+            # da tag por conta.
+            ordem = [mod, origem, ajuste, kits, contas, aprovar, modelos, tag_conta]
             for m in ordem if passo == "upgrade" else list(reversed(ordem)):
                 getattr(m, passo)()
 
@@ -172,6 +182,7 @@ async def test_migration_bate_com_o_model_e_o_downgrade_desfaz(db: AsyncSession)
     contas.SCHEMA = rascunho
     aprovar.SCHEMA = rascunho
     modelos.SCHEMA = rascunho
+    tag_conta.SCHEMA = rascunho
     try:
         conn = await db.connection()
         await conn.run_sync(_rodar, "upgrade")

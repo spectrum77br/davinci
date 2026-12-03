@@ -1209,6 +1209,15 @@ class Settings(BaseSettings):
     flex_shopee_canais: str = "90022"
     flex_shopee_escrita: bool = False
     flex_intervalo_min: int = 15
+    # M-365 (03/12/2026): o Flex de cada conta pela tag de envio dela (Cadastros › Contas, coluna
+    # Flex) em vez do local único. Não é o modo do Flex acima. Lida por flex_config.tag_por_conta:
+    #   desligado  o padrão — e qualquer valor errado: tudo como antes, sem consulta a mais;
+    #   observar   de hora em hora calcula o que faria em cada conta e guarda só em flex_tag_conta
+    #              (services/flex_tag_conta); o robô decide e escreve como em "desligado";
+    #   ativo      por ora, igual a "observar".
+    # Nasce DESLIGADA. Liga com FLEX_TAG_POR_CONTA=observar no .env (o mesmo da api e dos workers)
+    # e recriando api e worker (`restart` não relê o .env), só com a migration 0558 aplicada.
+    flex_tag_por_conta: str = "desligado"
     # "Não conseguiu entregar" automático (Vinicius, 16/11/2026): quando o
     # Tracken registra tentativa sem entrega num pedido Flex, o sistema abre o
     # chamado e manda a mensagem ao cliente sozinho (services/flex_nao_entregue).

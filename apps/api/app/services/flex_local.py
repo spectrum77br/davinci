@@ -54,6 +54,15 @@ class LocalFlex:
     atualizado_por: UUID | None = None
 
 
+@dataclass(frozen=True)
+class TagDaConta(LocalFlex):
+    """A tag de envio de uma conta (M-365), no lugar do local de saída: `lote` sem o ponto ("cd") e
+    `cidade` a de Cadastros › Tag de envio ("" = sem). `sem_tag`: os códigos sem tag que são o
+    próprio produto dela (b025.12 no .cd; services/flex_tag_conta)."""
+
+    sem_tag: frozenset[str] = frozenset()
+
+
 _PADRAO = LocalFlex()
 _cache: tuple[float, LocalFlex] | None = None
 # O local de UMA rodada (motor, emergência, robô de prioridade): fixado no

@@ -229,6 +229,13 @@ def modo(valor: str | None = None) -> str:
     return MODO_DESLIGADO
 
 
+def tag_por_conta() -> str:
+    """A chave da tag por conta (M-365): "desligado" (o padrão e qualquer valor errado), "observar"
+    ou "ativo". Não é o modo do Flex nem tem botão na tela: só o `flex_tag_por_conta` do .env."""
+    valor = (get_settings().flex_tag_por_conta or "").strip().lower()
+    return valor if valor in (MODO_OBSERVAR, "ativo") else MODO_DESLIGADO
+
+
 def shopee_escrita() -> bool:
     """O motor liga/desliga a Entrega Direta nos anúncios da Shopee? (a tela;
     sem ela, `flex_shopee_escrita`)."""

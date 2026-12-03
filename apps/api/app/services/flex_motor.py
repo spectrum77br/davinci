@@ -143,6 +143,7 @@ from app.services.bling_situacoes import (
 from app.services.estoque_familia import LOTES_DE_VENDA, chave_familia, lote_de
 from app.services.marketplaces import flex_api
 from app.services.prioridade_estoque import ALERTA_FLEX_NA_FILA_DA_NF, analisa_codigo, sku_alvo
+from app.services.sku_tags import SUFFIX_TAGS
 from app.services.vinculo_saude import eh_duplicado
 
 logger = structlog.get_logger()
@@ -152,8 +153,9 @@ DESLIGADO = "desligado"
 INELEGIVEL = "inelegivel"
 # O lote do Flex (era "sp" fixo) vem do local de saída editável na aba Flex
 # (services/flex_local, Eduardo 08/10/2026) — lido no começo de cada rodada.
-def _lote_flex() -> str:
-    return flex_local.lote()
+# M-365: com a tag da conta (`flex_local.TagDaConta`), ela vale no lugar dele.
+def _lote_flex(tag: flex_local.LocalFlex | None = None) -> str:
+    return (tag or flex_local.atual()).lote
 
 # Trava da RODADA (uma de cada vez: cron, botão, aprovação, gancho). ASCII
 # "flex"; o namespace é o SYNC compartilhado do projeto (advisory_lock.py).
@@ -415,25 +417,52 @@ class Decisao:
     skus_sp: tuple[str, ...] = field(default=(), compare=False)
 
 
-def analisar_sku(sku: str | None, *, kits: bool) -> tuple[str, str] | str:
+def _no_lote(peca: str, lote: str) -> bool:
+    """A peça do código é deste lote? A tag que SUFFIX_TAGS não conhece (.dv),
+    pelo fim do código."""
+    return lote_de(peca) == lote or (lote not in SUFFIX_TAGS and peca.endswith(f".{lote}"))
+
+
+def _na_tag(low: str, *, kits: bool, tag: flex_local.TagDaConta) -> tuple[str, str] | str:
+    """`analisar_sku` na tag que não é lote de venda (.cd, .dv — M-365), peça a
+    peça: com um lote de venda ou a própria tag; sem tag, só o código de
+    `tag.sem_tag`, que já é o produto. Tags misturadas: não tem produto."""
+    pecas = [p.strip() for p in low.split("+") if p.strip()]
+    lotes = {tag.lote if p in tag.sem_tag or _no_lote(p, tag.lote) else lote_de(p) for p in pecas}
+    lote = lotes.pop() if len(lotes) == 1 else None
+    if lote is None or lote not in (tag.lote, *LOTES_DE_VENDA):
+        return f"{low}: sem lote de venda (ou kit com lotes misturados)"
+    if "+" in low and not kits:
+        return f"{low}: kit — kits fora do Flex nesta fase (flex_kits)"
+    return (
+        "+".join(p if p in tag.sem_tag else p[: -len(lote) - 1] for p in pecas),
+        "+".join(p if p in tag.sem_tag else p[: -len(lote)] + tag.lote for p in pecas),
+    )
+
+
+def analisar_sku(
+    sku: str | None, *, kits: bool, tag: flex_local.TagDaConta | None = None
+) -> tuple[str, str] | str:
     """(família, SKU .sp) da variação, ou o motivo de não ter Flex.
 
     Família = `chave_familia` (sem lote; kit misturado, `cd`/`us` e SKU sem
     lote não formam). O .sp é `sku_alvo` só nos pedaços que têm lote
-    (`dg053.ci+x1` → `dg053.sp+x1`)."""
+    (`dg053.ci+x1` → `dg053.sp+x1`). `tag`: a da conta no lugar do .sp."""
     low = (sku or "").strip().lower()
     if not low:
         return "variação sem produto no DaVinci"
+    if tag is not None and tag.lote not in LOTES_DE_VENDA:
+        return _na_tag(low, kits=kits, tag=tag)
     familia = chave_familia(low)
     info = analisa_codigo(low)
     if familia is None or info is None:
         return f"{low}: sem lote de venda (ou kit com lotes misturados)"
-    _base, tag = info
-    if tag not in LOTES_DE_VENDA:  # defesa: chave_familia já filtra
-        return f"{low}: lote .{tag} fora dos lotes de venda"
+    _base, lote = info
+    if lote not in LOTES_DE_VENDA:  # defesa: chave_familia já filtra
+        return f"{low}: lote .{lote} fora dos lotes de venda"
     if "+" in low and not kits:
         return f"{low}: kit — kits fora do Flex nesta fase (flex_kits)"
-    return familia, sku_alvo(low, tag, _lote_flex())
+    return familia, sku_alvo(low, lote, _lote_flex(tag))
 
 
 def _estado_atual(anuncio: Anuncio) -> str:
@@ -467,9 +496,15 @@ def ativo_na_plataforma(status: str | None) -> bool:
     return status in (None, "", flex_api.STATUS_ATIVO)
 
 
-def decidir(anuncio: Anuncio, saldos: Mapping[str, SaldoSp], cfg: ConfigFlex) -> Decisao:
+def decidir(
+    anuncio: Anuncio,
+    saldos: Mapping[str, SaldoSp],
+    cfg: ConfigFlex,
+    tag: flex_local.TagDaConta | None = None,
+) -> Decisao:
     """O que a regra quer para UM anúncio (sem o limite por família — ver
-    `decidir_lote`). Pura: nada de banco, nada de API."""
+    `decidir_lote`). Pura: nada de banco, nada de API. `tag`: a da conta
+    (M-365); sem ela, o local de saída."""
     if anuncio.bloqueio:
         # A conta não pode ter Flex: nada por anúncio adianta (nem pedir
         # aprovação — a aprovação não ligaria nada). A decisão e o motivo são
@@ -477,7 +512,7 @@ def decidir(anuncio: Anuncio, saldos: Mapping[str, SaldoSp], cfg: ConfigFlex) ->
         # de sempre (11/11/2026): sem isso a tela mostrava "—" em 22 mil linhas
         # e não dava para ver quais anúncios teriam Flex quando a conta ficar
         # pronta (saída do Flex trocada, Entrega Direta ligada na loja).
-        base = decidir(replace(anuncio, bloqueio=None), saldos, cfg)
+        base = decidir(replace(anuncio, bloqueio=None), saldos, cfg, tag)
         return Decisao(INELEGIVEL, anuncio.bloqueio, base.familias, base.saldo, base.skus_sp)
     if not anuncio.variacoes:
         if not anuncio.conhecido:
@@ -510,14 +545,14 @@ def decidir(anuncio: Anuncio, saldos: Mapping[str, SaldoSp], cfg: ConfigFlex) ->
     vendaveis: list[Variacao] = []
     for v in anuncio.variacoes:
         if v.estoque_publicado is not None and v.estoque_publicado <= 0:
-            r = analisar_sku(v.sku, kits=cfg.kits)
+            r = analisar_sku(v.sku, kits=cfg.kits, tag=tag)
             sp = None if isinstance(r, str) else saldos.get(r[1])
             if sp is not None and sp.estoque is not None:
                 continue
             falta = r if isinstance(r, str) else f"{r[1]} não existe ativo"
             return Decisao(
                 INELEGIVEL,
-                f"variação {_nome_variacao(v)} parada sem .{_lote_flex()} ({falta}) — volta a "
+                f"variação {_nome_variacao(v)} parada sem .{_lote_flex(tag)} ({falta}) — volta a "
                 "vender quando o estoque for publicado",
             )
         vendaveis.append(v)
@@ -528,7 +563,7 @@ def decidir(anuncio: Anuncio, saldos: Mapping[str, SaldoSp], cfg: ConfigFlex) ->
     for v in vendaveis:
         if not v.ativo:
             return Decisao(INELEGIVEL, f"{(v.sku or '?').lower()}: produto inativo ou excluído")
-        r = analisar_sku(v.sku, kits=cfg.kits)
+        r = analisar_sku(v.sku, kits=cfg.kits, tag=tag)
         if isinstance(r, str):
             return Decisao(INELEGIVEL, r)
         pares.append(r)
@@ -541,7 +576,7 @@ def decidir(anuncio: Anuncio, saldos: Mapping[str, SaldoSp], cfg: ConfigFlex) ->
         if sp is None or sp.saldo is None:
             return Decisao(
                 INELEGIVEL,
-                f"{sku_sp} não existe ativo — sem estoque .{_lote_flex()} conhecido, nunca liga",
+                f"{sku_sp} não existe ativo — sem estoque .{_lote_flex(tag)} conhecido, nunca liga",
                 familias,
                 None,
                 skus_sp,
@@ -631,12 +666,15 @@ def _ordem_limite(anuncio: Anuncio) -> tuple:
 
 
 def decidir_lote(
-    anuncios: Iterable[Anuncio], saldos: Mapping[str, SaldoSp], cfg: ConfigFlex
+    anuncios: Iterable[Anuncio],
+    saldos: Mapping[str, SaldoSp],
+    cfg: ConfigFlex,
+    tag: flex_local.TagDaConta | None = None,
 ) -> dict[tuple[UUID, str], Decisao]:
     """`decidir` de cada anúncio + o limite de anúncios ligados por família
     (0 = sem limite)."""
     lista = list(anuncios)
-    decisoes = {a.chave: decidir(a, saldos, cfg) for a in lista}
+    decisoes = {a.chave: decidir(a, saldos, cfg, tag) for a in lista}
     if cfg.max_anuncios_por_familia <= 0:
         return decisoes
     contagem: Counter[str] = Counter()
@@ -1174,18 +1212,21 @@ def sql_espera_acerto():
     )
 
 
-def _pendentes(sku_sp: str, demanda: Mapping[str, int]) -> int:
+def _pendentes(
+    sku_sp: str, demanda: Mapping[str, int], tag: flex_local.TagDaConta | None = None
+) -> int:
     """Quanto o .sp deve aos pedidos Flex: no kit, a peça mais pedida (o
     estoque do kit .sp já é o da peça mais escassa — conservador)."""
+    lote = _lote_flex(tag)
     pecas = [
-        p.strip()[: -(len(_lote_flex()) + 1)]
-        for p in sku_sp.split("+")
-        if lote_de(p.strip()) == _lote_flex()
+        p.strip()[: -(len(lote) + 1)] for p in sku_sp.split("+") if _no_lote(p.strip(), lote)
     ]
     return max((int(demanda.get(p, 0)) for p in pecas), default=0)
 
 
-def _demanda_no_sp(itens: Iterable[tuple[str | None, Any]]) -> Counter[str]:
+def _demanda_no_sp(
+    itens: Iterable[tuple[str | None, Any]], tag: flex_local.TagDaConta | None = None
+) -> Counter[str]:
     """Peças (SKU .sp, minúsculo) que os pedidos Flex JÁ levados ao .sp
     reservam: cada pedaço do item que está no lote .sp."""
     demanda: Counter[str] = Counter()
@@ -1196,13 +1237,15 @@ def _demanda_no_sp(itens: Iterable[tuple[str | None, Any]]) -> Counter[str]:
             q = 1
         for pedaco in (codigo or "").lower().split("+"):
             p = pedaco.strip()
-            if p and lote_de(p) == _lote_flex():
+            if p and _no_lote(p, _lote_flex(tag)):
                 demanda[p] += q
     return demanda
 
 
-async def calcular_saldos(session: AsyncSession, skus_sp: Collection[str]) -> dict[str, SaldoSp]:
-    """Saldo Flex de cada SKU .sp pedido.
+async def calcular_saldos(
+    session: AsyncSession, skus_sp: Collection[str], tag: flex_local.TagDaConta | None = None
+) -> dict[str, SaldoSp]:
+    """Saldo Flex de cada SKU .sp pedido (ou da `tag` da conta, M-365).
 
     Estoque: `products.stock` (saldo VIRTUAL do Bling — já desconta as
     reservas) do produto ATIVO com aquele SKU. SKU não é único em `products`:
@@ -1226,7 +1269,9 @@ async def calcular_saldos(session: AsyncSession, skus_sp: Collection[str]) -> di
     alvos = sorted({s.strip().lower() for s in skus_sp if s and s.strip()})
     if not alvos:
         return {}
-    fora = await flex_local.contas_fora_do_local(session)
+    lote = _lote_flex(tag)
+    # Tag sem Cidade (só na Shopee): vale a cidade do local.
+    fora = await flex_local.contas_fora_do_local(session, tag if tag and tag.cidade else None)
     por_sku: dict[str, dict[Any, int]] = defaultdict(dict)
     rows = await session.execute(
         select(
@@ -1249,7 +1294,7 @@ async def calcular_saldos(session: AsyncSession, skus_sp: Collection[str]) -> di
             FlexPedido.no_sp.is_(False),
             # Só os pedidos do lote do local de agora: o que saiu de outro
             # local (antes de uma troca) não tira peça deste estoque.
-            FlexPedido.lote == _lote_flex(),
+            FlexPedido.lote == lote,
             or_(
                 FlexPedido.integration_id.is_(None),
                 FlexPedido.integration_id.notin_(list(fora)),
@@ -1266,7 +1311,7 @@ async def calcular_saldos(session: AsyncSession, skus_sp: Collection[str]) -> di
             ),
         )
     )
-    demanda = _demanda_por_peca(itens.all())
+    demanda = _demanda_por_peca(itens.all(), lote)
 
     # Levados ao .sp pelo robô e ainda não vistos no `products.stock`.
     movidos_rows = (
@@ -1275,7 +1320,7 @@ async def calcular_saldos(session: AsyncSession, skus_sp: Collection[str]) -> di
             .join(FlexPedido, FlexPedido.bling_id == BlingOrder.bling_id)
             .where(
                 FlexPedido.no_sp.is_(True),
-                FlexPedido.lote == _lote_flex(),
+                FlexPedido.lote == lote,
                 FlexPedido.sp_em.is_not(None),
                 FlexPedido.detectado_em >= corte,
                 situacao.notin_(_SITUACOES_FECHADAS),
@@ -1286,7 +1331,7 @@ async def calcular_saldos(session: AsyncSession, skus_sp: Collection[str]) -> di
     if movidos_rows:
         pecas = set()
         for codigo, _q, _em in movidos_rows:
-            pecas.update(_demanda_no_sp([(codigo, 1)]))
+            pecas.update(_demanda_no_sp([(codigo, 1)], tag))
         # O produto foi atualizado DEPOIS da troca (webhook/sincronização do
         # Bling): o estoque dele já traz a reserva. Gêmeos: vale o mais velho.
         atualizado: dict[str, datetime] = {}
@@ -1299,10 +1344,10 @@ async def calcular_saldos(session: AsyncSession, skus_sp: Collection[str]) -> di
         ).all():
             atualizado[sku] = quando
         for codigo, qtd, sp_em in movidos_rows:
-            for peca, q in _demanda_no_sp([(codigo, qtd)]).items():
+            for peca, q in _demanda_no_sp([(codigo, qtd)], tag).items():
                 visto = atualizado.get(peca)
                 if visto is None or visto <= sp_em:
-                    movidos[peca[: -(len(_lote_flex()) + 1)]] += q
+                    movidos[peca[: -(len(lote) + 1)]] += q
 
     out: dict[str, SaldoSp] = {}
     for sku in alvos:
@@ -1313,8 +1358,8 @@ async def calcular_saldos(session: AsyncSession, skus_sp: Collection[str]) -> di
         out[sku] = SaldoSp(
             sku_sp=sku,
             estoque=estoque,
-            pendentes=_pendentes(sku, demanda),
-            movidos=_pendentes(sku, movidos),
+            pendentes=_pendentes(sku, demanda, tag),
+            movidos=_pendentes(sku, movidos, tag),
         )
     return out
 
@@ -1509,11 +1554,13 @@ def _com_estado(
     return out
 
 
-def _skus_sp(anuncios: Iterable[Anuncio], cfg: ConfigFlex) -> set[str]:
+def _skus_sp(
+    anuncios: Iterable[Anuncio], cfg: ConfigFlex, tag: flex_local.TagDaConta | None = None
+) -> set[str]:
     out: set[str] = set()
     for a in anuncios:
         for v in a.variacoes:
-            r = analisar_sku(v.sku, kits=cfg.kits)
+            r = analisar_sku(v.sku, kits=cfg.kits, tag=tag)
             if not isinstance(r, str):
                 out.add(r[1])
     return out
@@ -1640,7 +1687,9 @@ def _cep_txt(cep: str) -> str:
     return f"{cep[:5]}-{cep[5:]}" if len(cep) == 8 else cep
 
 
-def bloqueio_da_origem(conta: ContaFlex) -> str | None:
+def bloqueio_da_origem(
+    conta: ContaFlex, tag: flex_local.TagDaConta | None = None
+) -> str | None:
     """A saída do Flex da conta (ML) é na cidade do local de saída (aba Flex,
     `flex_local` — São Bernardo do Campo de fábrica)? None = é.
 
@@ -1648,8 +1697,8 @@ def bloqueio_da_origem(conta: ContaFlex) -> str | None:
     pode mudar. Com a saída em outra cidade, o Flex ligado pela peça do lote
     do local venderia para quem mora perto de lá, longe da peça. Conta "in"
     sem a cidade da origem lida: negação por padrão (o motor pergunta de novo
-    na rodada seguinte)."""
-    local = flex_local.atual()
+    na rodada seguinte). `tag` (M-365): a cidade da tag da conta no lugar dela."""
+    local = tag or flex_local.atual()
     cidades = flex_local.cidades_da_origem(conta.origem_cidade)
     if not cidades:
         return MOTIVO_SEM_ORIGEM
@@ -1662,7 +1711,9 @@ def bloqueio_da_origem(conta: ContaFlex) -> str | None:
     return f"{_PREFIXO_FORA_DA_ORIGEM} {local.cidade}: {', '.join(cidades)}{cep}"
 
 
-def bloqueio_da_conta(plataforma: str, conta: ContaFlex | None) -> str | None:
+def bloqueio_da_conta(
+    plataforma: str, conta: ContaFlex | None, tag: flex_local.TagDaConta | None = None
+) -> str | None:
     """O porquê de a conta não ter leitura nem escrita por anúncio (vira o
     motivo de cada anúncio dela); None = a conta pode ter Flex.
 
@@ -1679,7 +1730,7 @@ def bloqueio_da_conta(plataforma: str, conta: ContaFlex | None) -> str | None:
             return "não deu para conferir a assinatura do Flex da conta no ML"
         return "não deu para conferir a Entrega Direta da loja na Shopee"
     if conta.ativo:
-        return bloqueio_da_origem(conta) if ml else None
+        return bloqueio_da_origem(conta, tag) if ml else None
     if ml:
         return f"conta sem Flex ativo no ML (status {conta.status or '?'})"
     if conta.status == "sem_canal":
@@ -2110,14 +2161,18 @@ async def _ler(
     resumo: dict,
     *,
     prazo: float | None = None,
+    parar: Callable[[], Awaitable[bool]] | None = None,
 ) -> dict[tuple[UUID, str], flex_api.ResultadoFlex]:
     """Lê o Flex dos anúncios escolhidos, na ordem dada, até o teto de cada
     plataforma ou o `prazo` (time.monotonic) — o que vier primeiro; o resto
-    fica para a próxima rodada (`leituras_adiadas`). Só LEITURA.
+    fica para a próxima rodada (`leituras_adiadas`). Só LEITURA. `parar`
+    (M-365): perguntado antes de cada leitura do ML; True = não lê mais.
 
     A leitura também passa pela trava do anúncio: nenhuma chamada ao mesmo
     anúncio ao mesmo tempo (a emergência e a aprovação escrevem fora da
-    rodada). Anúncio travado fica para a próxima rodada.
+    rodada). Anúncio travado fica para a próxima rodada. Com `parar` (a
+    rodada de observar, que nada escreve), sem a trava: a emergência espera
+    pouco por ela e deixaria o anúncio ligado.
 
     Conta interrompida (429, token recusado, `_SEM_PERMISSAO_SEGUIDOS` 403
     seguidos, sem cliente) sai da fila desta rodada SEM gastar vaga: as
@@ -2164,8 +2219,10 @@ async def _ler(
         cli = await _cli(iid)
         if cli is None:
             continue
+        if parar is not None and await parar():
+            continue
         async with session_scope() as s:
-            if not await _travar(s, _chave_trava(iid, a.external_id)):
+            if parar is None and not await _travar(s, _chave_trava(iid, a.external_id)):
                 resumo["leituras_ocupadas"] = resumo.get("leituras_ocupadas", 0) + 1
                 continue
             r = await cli.ler_flex(a.external_id)

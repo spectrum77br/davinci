@@ -1,6 +1,7 @@
 """M-361 (03/12/2026): a Cidade de cada Tag de envio (Cadastros › Tag de envio).
 
-De onde cada tag sai (.cd → Saltinho), para o Flex do Mercado Livre. Só cadastro: nenhum robô lê.
+De onde cada tag sai (.cd → Saltinho), para o Flex do Mercado Livre. Só cadastro: só
+`flex_tag_conta`, que nada muda, lê.
 A tabela vem da migration 0556; as rotas conferem `tabela_existe` antes de chamar as outras funções
 e, sem ela, trabalham como antes, sem cidade.
 """

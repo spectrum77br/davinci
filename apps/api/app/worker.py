@@ -44,6 +44,7 @@ from app.services import (
     estoque_familia,
     flex_config,
     flex_motor,
+    flex_tag_conta,
     threema_envios,
     threema_registro,
 )
@@ -4587,6 +4588,17 @@ async def flex_motor_tick(ctx: dict) -> None:
         logger.info("flex_motor_ocupado")
 
 
+async def flex_tag_conta_tick(ctx: dict) -> None:
+    """M-365: o que o robô do Flex faria em cada conta pela tag de envio dela (só registra, em
+    tabelas próprias). `flex_tag_por_conta` desligada (o padrão): sai na hora, sem banco."""
+    if flex_config.tag_por_conta() == flex_config.MODO_DESLIGADO:
+        return
+    try:
+        await flex_tag_conta.observar()
+    except Exception:  # noqa: BLE001
+        logger.exception("flex_tag_conta_unhandled")
+
+
 # Tentativas dos jobs do Flex que esperam a trava da rodada: devem casar com o
 # registro (flex_reavaliar_run usa o max_tries=3 da fila default;
 # flex_aprovado_run e flex_motor_run, max_tries=10). Na última, o job sai sem
@@ -6993,6 +7005,8 @@ class WorkerSettings:
         # zerou → Flex desligado em até X min" é este intervalo; o gancho do
         # pedido Flex (flex_reavaliar_run) só acelera o desligar.
         cron(flex_motor_tick, minute=_minutos_flex(), run_at_startup=False, timeout=900),
+        # M-365: em :36, entre a rodada de :27 (4 a 8 min) e a de :42.
+        cron(flex_tag_conta_tick, minute=36, run_at_startup=False, timeout=900),
         # Vigia de importação (robô da Ouvidoria: pedido pago no ML/Shopee/
         # TikTok/Amazon que não caiu no Bling → ocorrência + Threema). 1×/hora
         # em :09 (minuto livre) — Vinicius, 22/09: de 30 em 30 min era mais
