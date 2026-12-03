@@ -105,6 +105,77 @@ async def loja_por_conta(session: AsyncSession, conta: str) -> ConciliacaoLoja |
     return None
 
 
+# AS CONTAS NOVAS (03/12/2026, o Eduardo: "na conciliação está faltando lojas/contas mercado
+# livre"). A 0408 ligou "todas as lojas ML, Shopee e TikTok ativas" em 15/10 e a conta conectada
+# depois nunca entrava (atlas, fiore e Poofy no ML; Injox, Lucas MEI, Luno, Oliveira e VR na
+# Shopee; VR na TikTok). Antes de cada leva de rodadas, a conta ativa dessas plataformas sem
+# linha aqui entra com o nome da 0408 — o sufixo " (plataforma)" quando o nome existe em outra
+# plataforma ou já é uma conta (a tela e os links acham a loja pelo nome) — e o início de todas
+# (24/10/2026, a 0437). A conta desligada (`ativa = false`: a linha existe) não volta, a
+# arquivada não entra; Amazon e Temu continuam pela mão (a Amazon nega a API da KFA; a Temu
+# entra pela âncora com a loja do Bling). Mesmo nome na mesma plataforma de uma loja que já
+# está (o nome da integração dela ou a conta sem o sufixo; ligada, desligada ou de integração
+# arquivada) é a mesma conta reconectada: não entra de novo, senão a conciliação contaria tudo
+# duas vezes (trocar a integração da loja é pela mão); duas novas com o mesmo nome na mesma
+# plataforma, só a mais antiga. A conta vai na URL (/lojas/{conta}/…) e no nome do Excel: "/",
+# '"' e "\" viram "-", "todas" (a opção "Todas as lojas") ganha o sufixo, até 128 letras.
+PLATAFORMAS_QUE_ENTRAM_SOZINHAS = ("ml", "shopee", "tiktok")
+INICIO_DAS_LOJAS = date(2026, 10, 24)
+
+_LIGAR_NOVAS = """
+WITH novas AS (
+    SELECT i.id, i.platform, i.created_at,
+           translate(trim(i.name), '/"' || chr(92), '---') AS nome, lower(trim(i.name)) AS chave
+      FROM {s}integrations i
+     WHERE i.archived_at IS NULL AND i.status = 'active'
+       AND i.platform::text = ANY(CAST(:plataformas AS text[]))
+       AND trim(coalesce(i.name, '')) <> ''
+       AND NOT EXISTS (SELECT 1 FROM {s}conciliacao_lojas c WHERE c.integration_id = i.id)
+       AND NOT EXISTS (
+           SELECT 1 FROM {s}conciliacao_lojas c JOIN {s}integrations o ON o.id = c.integration_id
+            WHERE c.platform = i.platform
+              AND (lower(trim(o.name)) = lower(trim(i.name))
+                   OR lower(trim(regexp_replace(c.conta, ' *[(][a-z]+[)] *$', '')))
+                      = lower(trim(i.name))))
+), propostas AS (
+    SELECT n.id, n.platform, n.created_at,
+           left(CASE WHEN n.chave = 'todas'
+                       OR EXISTS (
+                        SELECT 1 FROM {s}integrations o
+                         WHERE lower(trim(o.name)) = n.chave AND o.platform <> n.platform)
+                       OR EXISTS (
+                        SELECT 1 FROM {s}conciliacao_lojas c WHERE lower(trim(c.conta)) = n.chave)
+                     THEN n.nome || ' (' || n.platform::text || ')'
+                     ELSE n.nome END, 128) AS conta
+      FROM novas n
+), unicas AS (
+    SELECT p.*, row_number() OVER (PARTITION BY lower(p.conta) ORDER BY p.created_at, p.id) AS ordem
+      FROM propostas p
+)
+INSERT INTO {s}conciliacao_lojas (id, integration_id, platform, conta, ativa, inicio)
+SELECT gen_random_uuid(), u.id, u.platform, u.conta, true, :inicio
+  FROM unicas u
+ WHERE u.ordem = 1
+   AND NOT EXISTS (
+       SELECT 1 FROM {s}conciliacao_lojas c WHERE lower(trim(c.conta)) = lower(u.conta))
+RETURNING conta, platform::text AS plataforma
+"""
+
+
+async def ligar_lojas_novas(session: AsyncSession) -> list[dict[str, str]]:
+    """Liga as contas novas (ver acima) na transação de `session` e devolve
+    `[{"conta", "plataforma"}]`. Idempotente; não faz commit."""
+    schema = ConciliacaoLoja.__table__.schema
+    sql = _LIGAR_NOVAS.format(s=f'"{schema}".' if schema else "")
+    linhas = (
+        await session.execute(
+            text(sql),
+            {"plataformas": list(PLATAFORMAS_QUE_ENTRAM_SOZINHAS), "inicio": INICIO_DAS_LOJAS},
+        )
+    ).all()
+    return [{"conta": r.conta, "plataforma": r.plataforma} for r in linhas]
+
+
 async def _cliente(session: AsyncSession, loja: ConciliacaoLoja) -> Any:
     integ = await session.get(Integration, loja.integration_id)
     if integ is None:
@@ -274,6 +345,15 @@ async def enfileirar_rodadas(
     porque o relatório do Mercado Pago pode ainda não estar pronto)."""
     hoje0 = datetime.now(_BRT).replace(hour=0, minute=0, second=0, microsecond=0)
     async with session_scope() as session:
+        # A conta conectada depois entra sozinha (03/12/2026, ver `ligar_lojas_novas`); se
+        # falhar, as rodadas das lojas que já estão seguem.
+        try:
+            async with session.begin_nested():
+                novas = await ligar_lojas_novas(session)
+            if novas:
+                logger.info("conciliacao_lojas_novas_ligadas", lojas=novas)
+        except Exception:
+            logger.exception("conciliacao_lojas_novas_falhou")
         lojas = await lojas_ativas(session)
         alvo: list[ConciliacaoLoja] = []
         for loja in lojas:
