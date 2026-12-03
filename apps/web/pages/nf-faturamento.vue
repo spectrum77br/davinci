@@ -11,6 +11,12 @@ definePageMeta({
 const { api, url } = useApi()
 const toasts = useToasts()
 const canEdit = useCan('nf_faturamento', 'edit')
+const auth = useAuthStore()
+
+// M-303 (02/12/2026): pedido sem DUIMP ou sem NCM no produto. Quem segura é o servidor; a tela só
+// mostra. Na linha vem `bloqueio` (null ou {modo, texto, skus}); "ativo" vira o selo "Bloqueado" e
+// "observar" deixa o "Pendente" com o texto em cinza. Sem o campo, ou com outro modo: igual a antes.
+type Bloqueio = { modo: string; texto: string; skus?: string[] | null }
 
 type Row = {
   data: string | null
@@ -25,6 +31,32 @@ type Row = {
   erro_etiqueta: string | null
   status_impressao: string
   erro_impressao: string | null
+  bloqueio?: Bloqueio | null
+}
+
+// "Abrir produto" leva ao Estoque já no produto (/erp-produtos?sku=…). Fica desligado enquanto a
+// moldura do ERP (components/ErpTelas.vue) não lê o ?sku=; ligado, só para quem abre o Estoque
+// (administrador com o ERP completo, como em pages/erp-produtos.vue).
+const ABRIR_PRODUTO_NA_TELA = false
+const podeAbrirProduto = computed(
+  () => ABRIR_PRODUTO_NA_TELA && auth.user?.role === 'admin' && auth.user?.erp === true,
+)
+
+// O bloqueio que a linha mostra: só em pedido "pendente" no faturamento e só nos modos conhecidos.
+function bloqueioDe(r: Row): Bloqueio | null {
+  const b = r.bloqueio
+  if (!b || (b.modo !== 'ativo' && b.modo !== 'observar')) return null
+  if ((r.status_faturamento || '').toLowerCase() !== 'pendente') return null
+  if (typeof b.texto !== 'string' || !b.texto.trim()) return null
+  return b
+}
+function statusFaturamento(r: Row): string {
+  return bloqueioDe(r)?.modo === 'ativo' ? 'bloqueado' : r.status_faturamento
+}
+function linkProduto(r: Row): string | null {
+  const sku = bloqueioDe(r)?.skus?.[0]
+  if (!podeAbrirProduto.value || !sku) return null
+  return `/erp-produtos?sku=${encodeURIComponent(sku)}`
 }
 
 const rows = ref<Row[]>([])
@@ -86,6 +118,22 @@ function limparFiltros() {
   contaFilter.value = ''
 }
 
+// M-303: depois do "N de N", sobre todas as linhas carregadas (não segue os filtros):
+// " · 8 bloqueados" (ativo) e " · 8 sem DUIMP ou NCM" (observar). Zero: nada.
+const contadorBloqueio = computed(() => {
+  let ativos = 0
+  let observados = 0
+  for (const r of rows.value) {
+    const modo = bloqueioDe(r)?.modo
+    if (modo === 'ativo') ativos++
+    else if (modo === 'observar') observados++
+  }
+  let s = ''
+  if (ativos) s += ` · ${ativos} ${ativos === 1 ? 'bloqueado' : 'bloqueados'}`
+  if (observados) s += ` · ${observados} sem DUIMP ou NCM`
+  return s
+})
+
 // -- Seleção + gerar planilha ----------------------------------------------
 const selected = ref<Set<string>>(new Set())
 const gerando = ref(false)
@@ -110,13 +158,49 @@ function toggleAll() {
   selected.value = s
 }
 
-function decodePulados(b64: string | null): { numero: string; motivo: string }[] {
+// M-303: o servidor marca `bloqueado: true` no pulado que ficou de fora por falta de DUIMP ou NCM.
+type Pulado = { numero: string; motivo: string; bloqueado?: boolean }
+
+function decodePulados(b64: string | null): Pulado[] {
   if (!b64) return []
   try {
     return JSON.parse(decodeURIComponent(escape(atob(b64))))
   } catch {
     return []
   }
+}
+
+// -- Faixa vermelha dos bloqueados (M-303) -----------------------------------
+// Aparece depois do Enfileirar ou do Gerar planilha quando algum pulado veio com `bloqueado: true`.
+// Fica até fechar no "×": recarregar, trocar a Janela ou os filtros não a tiram; o próximo clique
+// num dos dois botões troca pelo resultado dele (sem bloqueado, some).
+const FAIXA_MAX = 10
+const faixa = ref<{ destino: 'fila' | 'planilha'; itens: Pulado[] } | null>(null)
+
+function soPulados(v: unknown): Pulado[] {
+  return Array.isArray(v) ? v.filter((p) => p && typeof p === 'object' && p.numero != null) : []
+}
+function abrirFaixa(destino: 'fila' | 'planilha', pulados: Pulado[]) {
+  const itens = pulados.filter((p) => p.bloqueado === true)
+  faixa.value = itens.length ? { destino, itens } : null
+}
+function semPontoFinal(s: string): string {
+  return String(s ?? '').trim().replace(/[.\s]+$/, '')
+}
+const faixaTitulo = computed(() => {
+  if (!faixa.value) return ''
+  const n = faixa.value.itens.length
+  const onde = faixa.value.destino === 'planilha' ? 'na planilha' : 'na fila'
+  return n === 1 ? `1 pedido não entrou ${onde}.` : `${n} pedidos não entraram ${onde}.`
+})
+const faixaItens = computed(() => (faixa.value?.itens ?? []).slice(0, FAIXA_MAX))
+const faixaFim = computed(() => {
+  const resto = (faixa.value?.itens.length ?? 0) - FAIXA_MAX
+  return `${resto > 0 ? ` e mais ${resto}` : ''}. Cadastre no produto (Estoque) para faturar.`
+})
+// Todos pulados (422): o aviso com o código só quando algum ficou de fora por outro motivo.
+function soBloqueados(pulados: Pulado[]): boolean {
+  return pulados.length > 0 && pulados.every((p) => p.bloqueado === true)
 }
 
 // Avisos que não travam: o pedido saiu, mas com aviso. M-278: faturador com "NCM do produto" e
@@ -148,6 +232,7 @@ async function gerarPlanilha() {
     return
   }
   gerando.value = true
+  let faixaFeita = false
   try {
     const resp = await fetch(url('/api/nf-cadastro/faturamento/gerar-planilha'), {
       method: 'POST',
@@ -157,16 +242,25 @@ async function gerarPlanilha() {
     })
     if (!resp.ok) {
       let code = `HTTP ${resp.status}`
+      // M-303: todos pulados (422) vêm no JSON (`detail.pulados`); se vierem no cabeçalho, vale também.
+      let puladosErro: Pulado[] = []
       try {
-        code = (await resp.json())?.detail?.code || code
+        const detail = (await resp.json())?.detail
+        code = detail?.code || code
+        puladosErro = soPulados(detail?.pulados)
       } catch {}
-      toasts.error('Não foi possível gerar a planilha', code)
+      if (!puladosErro.length) puladosErro = soPulados(decodePulados(resp.headers.get('X-Pedidos-Pulados-Detalhe')))
+      abrirFaixa('planilha', puladosErro)
+      faixaFeita = true
+      if (!soBloqueados(puladosErro)) toasts.error('Não foi possível gerar a planilha', code)
       return
     }
     const blob = await resp.blob()
     const ok = resp.headers.get('X-Pedidos-Ok') || '0'
     const pulados = resp.headers.get('X-Pedidos-Pulados') || '0'
-    const detalhe = decodePulados(resp.headers.get('X-Pedidos-Pulados-Detalhe'))
+    const detalhe = soPulados(decodePulados(resp.headers.get('X-Pedidos-Pulados-Detalhe')))
+    abrirFaixa('planilha', detalhe)
+    faixaFeita = true
 
     const cd = resp.headers.get('Content-Disposition') || ''
     const m = cd.match(/filename="?([^"]+)"?/)
@@ -190,6 +284,7 @@ async function gerarPlanilha() {
     }
     avisarPedidos(decodeAvisos(resp.headers.get('X-Pedidos-Avisos-Detalhe')))
   } catch (e: any) {
+    if (!faixaFeita) abrirFaixa('planilha', [])
     toasts.error('Não foi possível gerar a planilha', e?.message || 'erro')
   } finally {
     gerando.value = false
@@ -210,10 +305,11 @@ async function enfileirar() {
   }
   enfileirando.value = true
   try {
-    const res = await api<{ comandos: number; pedidos_ok: number; pulados: { numero: string; motivo: string }[]; avisos?: AvisoPedido[] }>(
+    const res = await api<{ comandos: number; pedidos_ok: number; pulados: Pulado[]; avisos?: AvisoPedido[] }>(
       '/api/nf-cadastro/faturamento/enfileirar',
       { method: 'POST', body: { numeros } },
     )
+    abrirFaixa('fila', soPulados(res.pulados))
     if (res.pulados.length > 0) {
       toasts.warning(
         `${res.comandos} comando(s) · ${res.pedidos_ok} pedido(s) · ${res.pulados.length} pulado(s)`,
@@ -226,7 +322,12 @@ async function enfileirar() {
     selected.value = new Set()
     await load()
   } catch (e: any) {
-    toasts.error('Não foi possível enfileirar', e?.data?.detail?.code || e?.message || 'erro')
+    // M-303: todos pulados (422) trazem `detail.pulados`; os bloqueados vão para a faixa.
+    const puladosErro = soPulados(e?.data?.detail?.pulados)
+    abrirFaixa('fila', puladosErro)
+    if (!soBloqueados(puladosErro)) {
+      toasts.error('Não foi possível enfileirar', e?.data?.detail?.code || e?.message || 'erro')
+    }
   } finally {
     enfileirando.value = false
   }
@@ -479,6 +580,8 @@ function badgeClass(status: string): string {
   if (s === 'erro') return 'bg-red-100 text-red-700'
   if (s === 'processando') return 'bg-amber-100 text-amber-700'
   if (s === 'sem_estoque') return 'bg-orange-100 text-orange-700'
+  // M-303: pedido sem DUIMP ou NCM no modo "ativo" (statusFaturamento), no formato do "Erro".
+  if (s === 'bloqueado') return 'bg-[rgb(254,226,226)] text-[rgb(153,27,27)]'
   return 'bg-gray-100 text-gray-600'
 }
 function badgeLabel(status: string): string {
@@ -488,6 +591,7 @@ function badgeLabel(status: string): string {
   if (s === 'processando') return 'Processando'
   if (s === 'sem_estoque') return 'Sem estoque'
   if (s === 'pendente') return 'Pendente'
+  if (s === 'bloqueado') return 'Bloqueado'
   return status
 }
 </script>
@@ -576,9 +680,30 @@ function badgeLabel(status: string): string {
       >
         <X class="h-4 w-4" /> Limpar
       </button>
-      <span class="text-sm text-muted-foreground">
-        {{ filteredRows.length }} de {{ rows.length }}
+      <span class="text-sm text-muted-foreground" data-contador>
+        {{ filteredRows.length }} de {{ rows.length }}{{ contadorBloqueio }}
       </span>
+    </div>
+
+    <!-- M-303 (02/12/2026): os pedidos que o Enfileirar ou o Gerar planilha deixaram de fora por falta
+         de DUIMP ou NCM no produto. Fica até fechar no "×". -->
+    <div
+      v-if="faixa"
+      class="flex items-start gap-2 rounded-lg border border-[rgb(254,202,202)] bg-[rgb(254,242,242)] px-3 py-2 text-[13px] leading-[18px] text-[rgb(153,27,27)]"
+      role="alert"
+      data-faixa-bloqueio
+    >
+      <p class="min-w-0 flex-1" data-faixa-texto>{{ faixaTitulo }} <template v-for="(p, i) in faixaItens" :key="i">{{ i ? '; ' : '' }}<strong>{{ p.numero }}</strong>: {{ semPontoFinal(p.motivo) }}</template>{{ faixaFim }}</p>
+      <button
+        type="button"
+        class="-mr-1 shrink-0 rounded p-0.5 hover:bg-[rgb(254,226,226)]"
+        title="Fechar"
+        aria-label="Fechar"
+        data-faixa-fechar
+        @click="faixa = null"
+      >
+        <X class="h-4 w-4" />
+      </button>
     </div>
 
     <div v-if="error" class="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
@@ -640,12 +765,21 @@ function badgeLabel(status: string): string {
             <td class="whitespace-nowrap px-3 py-2">{{ r.plataforma || '—' }}</td>
             <td class="whitespace-nowrap px-3 py-2">{{ r.conta || '—' }}</td>
             <td class="whitespace-nowrap px-3 py-2">{{ r.status_bling || '—' }}</td>
-            <td class="whitespace-nowrap px-3 py-2">
+            <td class="whitespace-nowrap px-3 py-2" data-celula-faturamento>
               <span
                 class="rounded px-2 py-0.5 text-xs font-medium"
-                :class="badgeClass(r.status_faturamento)"
+                :class="badgeClass(statusFaturamento(r))"
                 :title="r.erro_faturamento || ''"
-              >{{ badgeLabel(r.status_faturamento) }}</span>
+                data-selo-faturamento
+              >{{ badgeLabel(statusFaturamento(r)) }}</span>
+              <!-- M-303: o que falta (e "Abrir produto"). w-0 + min-w-full: quebra dentro da largura
+                   da coluna, sem alargar a tabela. -->
+              <div
+                v-if="bloqueioDe(r)"
+                class="mt-[3px] w-0 min-w-full whitespace-normal text-center text-[11px] leading-[14px]"
+                :class="bloqueioDe(r)?.modo === 'ativo' ? 'text-foreground' : 'text-[rgb(107,114,128)]'"
+                data-bloqueio
+              >{{ bloqueioDe(r)?.texto }}<template v-if="linkProduto(r)"> · <a :href="linkProduto(r) || ''" class="whitespace-nowrap font-medium text-primary no-underline" data-abrir-produto>Abrir produto</a></template></div>
             </td>
             <td class="whitespace-nowrap px-3 py-2">
               <span

@@ -13,7 +13,14 @@ garante que nada fica pra trás depois que entrou. Três frentes por tick:
   3. ÓRFÃOS — pedido 'processando' no painel SEM nenhum comando ativo da sua
      etapa (o encadeamento se perdeu: crash entre o done e o próximo elo).
      Re-encadeia a partir do último comando 'done' que cobre o pedido; sem
-     rastro, re-gera do zero (mesmo caminho do sweep).
+     rastro, re-gera do zero (mesmo caminho do sweep). M-302: o sem rastro
+     que falta a DUIMP ou o NCM no produto (chave em "ativo") não é gerado:
+     espera como está, sem erro e sem ocupar as vagas do tick, com aviso no
+     sino (`_tirar_segurados`). Como ele não ganha marca, o `updated_at` não
+     anda e ele sairia da janela de 7 dias: o que ELE segurou (o aviso "Nota
+     parada" do pedido, criado depois da marca 'processando') continua sendo
+     conferido além da janela (`_segurados_fora_da_janela`) e volta sozinho
+     depois do cadastro.
 
 O teto de tentativas usa `NfCommand.attempts`, que o /agent/lease incrementa
 a cada reivindicação — 3 leases = 3 execuções, sem migration.
@@ -27,10 +34,10 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 import structlog
-from sqlalchemy import select, text
+from sqlalchemy import and_, func, select, text
 
 from app.db import session_scope
-from app.models import NfCommand, NfFaturamento
+from app.models import Alert, NfCommand, NfFaturamento
 from app.services import nf_emissao_gerar
 from app.services.advisory_lock import SYNC_NAMESPACE
 
@@ -208,8 +215,11 @@ async def _dones_recentes(session, actions: tuple[str, ...]) -> dict[str, NfComm
     return mapa
 
 
-async def _orfaos_de(session, status_col, actions: tuple[str, ...]) -> list[str]:
-    """Pedidos 'processando' na etapa SEM nenhum comando ativo que os cubra."""
+async def _orfaos_de(
+    session, status_col, actions: tuple[str, ...], *, limite: int | None = _MAX_POR_TICK
+) -> list[str]:
+    """Pedidos 'processando' na etapa SEM nenhum comando ativo que os cubra. `limite=None` =
+    todos (sem o teto do tick: quem corta é quem chama, depois de tirar os segurados)."""
     from app.routers.nf import _em_fila
 
     cutoff = datetime.now(UTC) - _ORFAO_JANELA
@@ -226,7 +236,100 @@ async def _orfaos_de(session, status_col, actions: tuple[str, ...]) -> list[str]
     ativos: set[str] = set()
     for action in actions:
         ativos |= await _em_fila(session, action)
-    return [n for n in numeros if n not in ativos][:_MAX_POR_TICK]
+    return [n for n in numeros if n not in ativos][:limite]
+
+
+async def _segurados_fora_da_janela(session, actions: tuple[str, ...]) -> list[str]:
+    """M-302, item 5: os órfãos 'processando' que o RECUPERADOR segurou pela falta de DUIMP ou de
+    NCM e já passaram da janela de 7 dias (`_orfaos_de` corta pelo `updated_at`, que não anda
+    enquanto o pedido espera sem marca). A prova de que ele segurou é o aviso "Nota parada" do
+    pedido (`dedupe_key` "nf_parada:<pedido>:…") criado DEPOIS da marca 'processando': o robô só
+    avisa pedido pendente, e o Enfileirar e o Gerar planilha não avisam por pedido. O órfão antigo
+    que nunca foi segurado continua fora, como hoje. Vale enquanto o aviso estiver no sino
+    (`alerts_cleanup`: 60 dias). Fora da fila, como `_orfaos_de`. Só roda com alguma chave
+    ligada; uma consulta (mais as da fila, se achar algum), num savepoint: falhou, nenhum entra
+    (ficam como os órfãos antigos de hoje) e o resto da passada segue."""
+    from app.routers.nf import _em_fila
+    from app.services.nf_segurar_duimp_ncm import PREFIXO_AVISO
+
+    cutoff = datetime.now(UTC) - _ORFAO_JANELA
+    q = (
+        select(NfFaturamento.pedido_bling)
+        .distinct()
+        .join(
+            Alert,
+            and_(
+                Alert.dedupe_key.startswith(PREFIXO_AVISO, autoescape=True),
+                func.split_part(Alert.dedupe_key, ":", 2) == NfFaturamento.pedido_bling,
+                Alert.created_at >= NfFaturamento.updated_at,
+            ),
+        )
+        .where(
+            NfFaturamento.status_faturamento == "processando",
+            NfFaturamento.updated_at < cutoff,
+        )
+        .order_by(NfFaturamento.pedido_bling)
+    )
+    try:
+        async with session.begin_nested():
+            numeros = (await session.execute(q)).scalars().all()
+            if not numeros:
+                return []
+            ativos: set[str] = set()
+            for action in actions:
+                ativos |= await _em_fila(session, action)
+    except Exception:  # noqa: BLE001 — falhou: ficam fora, como os órfãos antigos de hoje
+        logger.exception("nf_recuperar_segurados_fora_da_janela_falhou")
+        return []
+    return [n for n in numeros if n not in ativos]
+
+
+async def _tirar_segurados(
+    session,
+    orfaos: list[str],
+    import_done: dict[str, NfCommand],
+    modos,
+    summary: dict,
+    antigos: list[str] | None = None,
+) -> list[str]:
+    """M-302, item 5: o órfão SEM rastro (o que seria gerado de novo do zero) e bloqueado pela
+    falta de DUIMP ou de NCM (services/nf_falta_duimp_ncm, chave em "ativo") sai antes do gerador
+    e espera como está — 'processando', sem erro, sem perder a tentativa (`attempts` só sobe no
+    lease) e sem ocupar as vagas do tick: o corte vem DEPOIS. Volta sozinho na passada depois do
+    cadastro. O que tem a importação já feita (planilha pronta) segue como hoje. O sino avisa os
+    que ele segurou (um por pedido, produto e falta). Falha ao ler: ninguém é segurado.
+
+    `antigos` (`_segurados_fora_da_janela`): os que ele segurou e passaram dos 7 dias. Entram na
+    MESMA leitura da regra e só voltam ao gerador quando a regra os confere (Em aberto, sem nota,
+    sem etiqueta e fora da fila) e não segura mais; senão seguem esperando como estão — também na
+    falha ao ler e fora do item 6 (aí ficam como os órfãos antigos de hoje: humano)."""
+    from app.services import nf_falta_duimp_ncm, nf_segurar_duimp_ncm
+
+    na_janela = set(orfaos)
+    antigos = [n for n in (antigos or []) if n not in na_janela and n not in import_done]
+    sem_rastro = [n for n in orfaos if n not in import_done]
+    conferir = [*sem_rastro, *antigos]
+    presos: set[str] = set()
+    soltos: list[str] = []
+    if conferir:
+        av = await nf_falta_duimp_ncm.avaliar(session, conferir, modos=modos)
+        presos = av.bloqueados & set(conferir)
+        soltos = [n for n in antigos if n in av.avaliados and n not in presos]
+        if presos:
+            summary["segurados_duimp_ncm"] = len(presos)
+            logger.info(
+                "nf_recuperar_orfao_falta_duimp_ncm",
+                pedidos={n: av.bloqueios[n].texto for n in sorted(presos)},
+            )
+            avisados = await nf_segurar_duimp_ncm.avisar(
+                session, {n: av.bloqueios[n] for n in presos}
+            )
+            if avisados:
+                summary["avisos_duimp_ncm"] = avisados
+        if soltos:
+            summary["soltos_fora_da_janela_duimp_ncm"] = len(soltos)
+            logger.info("nf_recuperar_orfao_antigo_solto", pedidos=soltos)
+    return [*(n for n in orfaos if n not in presos), *soltos][:_MAX_POR_TICK]
 
 
 async def _reenfileirar_orfaos(session, summary: dict) -> None:
@@ -238,13 +341,26 @@ async def _reenfileirar_orfaos(session, summary: dict) -> None:
         _enfileirar_etiqueta_ml,
         _marcar_faturamento,
     )
+    from app.services import nf_falta_duimp_ncm
 
     # --- Etapa FATURAMENTO -------------------------------------------------
+    # M-302: com alguma chave da falta de DUIMP/NCM ligada, o corte das vagas vem depois de tirar
+    # os segurados (`_tirar_segurados`); desligadas (como nascem), tudo como antes.
+    modos = nf_falta_duimp_ncm.modos_em_vigor()
     orfaos = await _orfaos_de(
-        session, NfFaturamento.status_faturamento, _ETAPA_FATURAMENTO
+        session,
+        NfFaturamento.status_faturamento,
+        _ETAPA_FATURAMENTO,
+        limite=_MAX_POR_TICK if modos.desligadas else None,
     )
-    if orfaos:
+    # M-302: o que ele segurou e passou da janela de 7 dias segue conferido (só com chave ligada).
+    antigos = (
+        [] if modos.desligadas else await _segurados_fora_da_janela(session, _ETAPA_FATURAMENTO)
+    )
+    if orfaos or antigos:
         import_done = await _dones_recentes(session, ("import_avulsa",))
+        if not modos.desligadas:
+            orfaos = await _tirar_segurados(session, orfaos, import_done, modos, summary, antigos)
         regerar: list[str] = []
         for n in orfaos:
             done = import_done.get(n)

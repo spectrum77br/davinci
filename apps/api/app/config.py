@@ -1097,6 +1097,19 @@ class Settings(BaseSettings):
     # (nf_etiqueta_transform._linhas_duimp).
     nf_duimp_kit_pelas_pecas: bool = False
 
+    # M-301 (02/12/2026): a falta de DUIMP (peça Novo) ou de NCM (toda peça) no produto do pedido
+    # segura a nota (services/nf_falta_duimp_ncm; quem segura é o pedido M-302). Uma chave por
+    # falta, em texto, no molde do modo do Flex (services/flex_config.modo):
+    #   desligado  o padrão — e qualquer valor errado: a falta não conta e nada é consultado;
+    #   observar   a falta só aparece no Painel da NF; ninguém é segurado;
+    #   ativo      a falta segura o pedido (Em aberto, sem nota, sem etiqueta e fora da fila).
+    # As DUAS nascem DESLIGADAS. Sem botão na tela: a equipe muda no .env (o mesmo da api e dos
+    # workers) e recria api e workers. Ligar uma chave por vez e antes em "observar", com o ok do
+    # dono na conferência do dia (GET /api/nf-cadastro/duimp-ncm/conferencia e .xlsx, só
+    # administrador). Com menos de 300 produtos com NCM, a do NCM vale "desligado" (e avisa).
+    nf_exigir_duimp: str = "desligado"
+    nf_exigir_ncm: str = "desligado"
+
     # Conferência de estoque nos marketplaces (ML e Shopee): compara o que o
     # anúncio mostra com o que o DaVinci acha que devia mostrar. Ficou QUEBRADA
     # desde que nasceu (ImportError) — 12 rodadas por dia sem tocar em nada.

@@ -45,6 +45,12 @@ componentes; a peça fica com os pedidos mais ANTIGOS — FIFO, ver
                    passada seguinte enfileira sozinha (services/cep_loja;
                    chave NF_SEGURAR_CEP_LOJA). Conferido ANTES do corte das
                    vagas do tick: o segurado não toma a vaga dos novos;
+  - DUIMP / NCM  → M-302: falta a DUIMP (peça Novo) ou o NCM no produto, com a
+                   chave em "ativo" (NF_EXIGIR_DUIMP / NF_EXIGIR_NCM; nascem
+                   "desligado" e aí nada é consultado): logo depois do CEP,
+                   ANTES do corte das vagas e SEM marca nenhuma; volta sozinho
+                   na passada depois do cadastro. O sino avisa todo pedido que
+                   o Painel mostra bloqueado (services/nf_segurar_duimp_ncm);
   - adiados      → não ocupam as vagas do tick: o `_candidatos` pula por 5 min
                    quem foi adiado (marca no Redis) e os mais novos entram;
   - com estoque  → gera a planilha por faturador e cria os NfCommand de
@@ -93,7 +99,13 @@ from app.models import (
     StoreInfo,
 )
 from app.redis_client import redis
-from app.services import cep_loja, nf_emissao_gerar, threema, threema_envios
+from app.services import (
+    cep_loja,
+    nf_emissao_gerar,
+    nf_segurar_duimp_ncm,
+    threema,
+    threema_envios,
+)
 from app.services.advisory_lock import SYNC_NAMESPACE
 from app.services.prioridade_estoque import aplicar_prioridade_estoque
 from app.services.sku_tags import classify_sku_tag
@@ -370,7 +382,14 @@ async def run_auto_enfileirar_nf() -> dict:
         # loja (1d): o pedido segurado pelo CEP pode ficar dias esperando o
         # Bling e não pode tomar a vaga dos novos (revisão de 30/11).
         numeros = await _candidatos(session, limite=None)
-        numeros = (await _conferir_cep_loja(session, numeros, summary))[:_MAX_POR_TICK]
+        numeros = await _conferir_cep_loja(session, numeros, summary)
+        # 1e) M-302: falta a DUIMP ou o NCM no produto (chaves NF_EXIGIR_DUIMP e NF_EXIGIR_NCM,
+        #     nascem "desligado" — aí nada é consultado). Também ANTES do corte das vagas e SEM
+        #     marca, como o CEP: o bloqueado volta sozinho na passada depois do cadastro e não toma
+        #     a vaga dos novos; o sino avisa todo pedido que o Painel mostra bloqueado.
+        numeros = (await nf_segurar_duimp_ncm.conferir_no_robo(session, numeros, summary))[
+            :_MAX_POR_TICK
+        ]
         summary["candidatos"] = len(numeros)
 
         # Helpers do endpoint manual — mesma regra, mesmo comportamento.

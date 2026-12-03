@@ -55,7 +55,7 @@ from dataclasses import dataclass
 from openpyxl import Workbook
 from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 from openpyxl.utils import get_column_letter
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Product, ProdutoRegra
@@ -117,6 +117,41 @@ async def ncm_por_sku(session: AsyncSession, skus: Iterable[object]) -> dict[str
             for c in por_base[base]:
                 out[c] = oito
     return out
+
+
+# --------------------------------------------------------------- M-301: a falta de NCM
+
+# A conferência da falta de NCM (services/nf_falta_duimp_ncm, pedido M-301) passa por esta mesma
+# porta: ela só quer saber SE o produto tem NCM (e quantos têm), para segurar o pedido sem ele. O
+# NCM continua fora da nota e da etiqueta.
+
+
+async def ncm_por_chave(session: AsyncSession, chaves: Iterable[str]) -> dict[str, str]:
+    """Chave do produto (o código sem a tag, como `sku_base` já calculou) → NCM do produto (os 8
+    algarismos). UMA consulta; chave sem NCM (ou sem registro) fica de fora."""
+    bases = sorted({c for c in chaves if c})
+    if not bases:
+        return {}
+    rows = (
+        await session.execute(
+            select(ProdutoRegra.sku_base, ProdutoRegra.ncm).where(
+                ProdutoRegra.sku_base.in_(bases),
+                ProdutoRegra.ncm.is_not(None),
+            )
+        )
+    ).all()
+    return {base: oito for base, ncm in rows if (oito := pncm.valido(ncm))}
+
+
+async def produtos_com_ncm(session: AsyncSession) -> int:
+    """Quantos produtos (chaves) têm NCM — o CHECK do banco garante os 8 algarismos. Uma
+    consulta."""
+    return int(
+        await session.scalar(
+            select(func.count()).select_from(ProdutoRegra).where(ProdutoRegra.ncm.is_not(None))
+        )
+        or 0
+    )
 
 
 def aviso(codigo: str, padrao: str | None) -> str:

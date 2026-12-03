@@ -168,6 +168,8 @@ _TIPO_POR_CHAVE: tuple[tuple[str, str], ...] = (
     ("pricing_confirmacao:", "Preço não aplicado"),
     ("webhook_", "Robô"),
     ("rede_social_token:", "Robô"),
+    # M-302: "Nota parada: falta o NCM do …" (services/nf_segurar_duimp_ncm.PREFIXO_AVISO).
+    ("nf_parada:", "NF"),
 )
 
 

@@ -83,8 +83,10 @@ from app.services import (
     nf_etiqueta_codigo,
     nf_etiqueta_lote,
     nf_etiqueta_temu,
+    nf_falta_duimp_ncm,
     nf_frete_auto,
     nf_relatorio,
+    nf_segurar_duimp_ncm,
     nf_upseller,
     nf_xml,
 )
@@ -705,7 +707,14 @@ _FATURAMENTO_SQL = text(
 )
 
 
-@router.get("/faturamento", response_model=list[NfFaturamentoRowOut])
+# `response_model_exclude_unset`: o campo `bloqueio` (M-302) só sai com alguma chave da falta de
+# DUIMP/NCM ligada; desligadas (como nascem), a linha é a de antes. As outras colunas vêm sempre
+# do SQL (todas "set").
+@router.get(
+    "/faturamento",
+    response_model=list[NfFaturamentoRowOut],
+    response_model_exclude_unset=True,
+)
 async def list_faturamento(
     session: Annotated[AsyncSession, Depends(get_session)],
     _user: Annotated[User, Depends(_painel_view)],
@@ -715,7 +724,52 @@ async def list_faturamento(
     rows = (
         await session.execute(_FATURAMENTO_SQL, {"dias": dias, "limit": limit})
     ).mappings().all()
-    return [NfFaturamentoRowOut(**dict(r)) for r in rows]
+    linhas = [dict(r) for r in rows]
+    # M-302, item 6: o que falta (DUIMP / NCM) no pedido Em aberto, sem nota e pendente —
+    # calculado na leitura, sem gravar e sem sino (`avisar=False`). Chaves desligadas: nem a
+    # consulta nem o campo. Falha ao ler: `bloqueio` null em todas.
+    modos = nf_falta_duimp_ncm.modos_em_vigor()
+    if modos.desligadas:
+        return [NfFaturamentoRowOut(**linha) for linha in linhas]
+    pendentes = [x["pedido_bling"] for x in linhas if x["status_faturamento"] == "pendente"]
+    av = await nf_falta_duimp_ncm.avaliar(session, pendentes, modos=modos, avisar=False)
+    out: list[NfFaturamentoRowOut] = []
+    for linha in linhas:
+        pendente = linha["status_faturamento"] == "pendente"
+        b = av.bloqueio(linha["pedido_bling"]) if pendente else None
+        out.append(NfFaturamentoRowOut(**linha, bloqueio=b.painel() if b else None))
+    return out
+
+
+# M-302, item 4: o detalhe dos pulados no cabeçalho `X-Pedidos-Pulados-Detalhe` tem de caber com
+# muitos (a falta de DUIMP/NCM pode pular centenas de uma vez, e cabeçalho grande demais derruba a
+# resposta num proxy). O teto SÓ vale quando a regra segurou algum pedido (`cortar`); sem
+# bloqueado — e sempre com as chaves desligadas — vai a lista inteira, os bytes de hoje, por
+# maior que seja. Com o teto: até ele, a lista inteira; passando, os primeiros que cabem e um
+# último item "e mais N" — o total segue em `X-Pedidos-Pulados`.
+_PULADOS_CABECALHO_MAX = 6000
+
+
+def _pulados_no_cabecalho(pulados: list[dict], *, cortar: bool = True) -> str:
+    """O base64 do JSON dos pulados; com `cortar`, com no máximo `_PULADOS_CABECALHO_MAX`
+    caracteres."""
+
+    def _b64(lista: list[dict]) -> str:
+        return base64.b64encode(json.dumps(lista).encode("utf-8")).decode("ascii")
+
+    tudo = _b64(pulados)
+    if not cortar or len(tudo) <= _PULADOS_CABECALHO_MAX:
+        return tudo
+
+    def _resto(cabem: int) -> dict:
+        return {"numero": "…", "motivo": f"e mais {len(pulados) - cabem}"}
+
+    cabem: list[dict] = []
+    for p in pulados:
+        if len(_b64([*cabem, p, _resto(len(cabem) + 1)])) > _PULADOS_CABECALHO_MAX:
+            break
+        cabem.append(p)
+    return _b64([*cabem, _resto(len(cabem))])
 
 
 @router.post("/faturamento/gerar-planilha")
@@ -731,24 +785,28 @@ async def gerar_planilha_faturamento(
     Bling — que se importa no destino como venda avulsa (desacoplada do
     intermediador). Pedidos sem faturador/sem itens não entram no arquivo; o
     total e os pulados (com motivo) vão em headers `X-Pedidos-*`. 422 se
-    nenhum pedido pôde ser gerado."""
-    res = await nf_emissao_gerar.gerar_planilha(session, body.numeros)
+    nenhum pedido pôde ser gerado.
+
+    M-302: o pedido que falta a DUIMP ou o NCM no produto (chave em "ativo") sai ANTES do
+    gerador, sem marca, nos pulados {numero, motivo, bloqueado: true} — no 422 e no cabeçalho."""
+    sep = await nf_segurar_duimp_ncm.separar(session, body.numeros)
+    if sep.avisou:
+        await session.commit()  # o aviso por hora da regra (esta rota não grava mais nada)
+    res = await nf_emissao_gerar.gerar_planilha(session, sep.livres)
+    pulados = sep.pulados + [{"numero": p.numero, "motivo": p.motivo} for p in res.pulados]
     if not res.pedidos_ok:
         raise HTTPException(
             422,
-            detail={
-                "code": "nf_nenhum_pedido_gerado",
-                "pulados": [{"numero": p.numero, "motivo": p.motivo} for p in res.pulados],
-            },
+            detail={"code": "nf_nenhum_pedido_gerado", "pulados": pulados},
         )
-    pulados = [{"numero": p.numero, "motivo": p.motivo} for p in res.pulados]
-    # Motivo tem acento → header precisa ser ASCII-safe (base64 do JSON).
-    pulados_b64 = base64.b64encode(json.dumps(pulados).encode("utf-8")).decode("ascii")
+    # Motivo tem acento → header precisa ser ASCII-safe (base64 do JSON). O teto só quando a regra
+    # da M-302 segurou alguém; sem bloqueado (chaves desligadas, inclusive), os bytes de hoje.
+    pulados_b64 = _pulados_no_cabecalho(pulados, cortar=bool(sep.bloqueados))
     fname = nf_emissao_gerar.nome_arquivo()
     headers = {
         "Content-Disposition": f'attachment; filename="{fname}"',
         "X-Pedidos-Ok": str(len(res.pedidos_ok)),
-        "X-Pedidos-Pulados": str(len(res.pulados)),
+        "X-Pedidos-Pulados": str(len(pulados)),
         "X-Pedidos-Pulados-Detalhe": pulados_b64,
         "Access-Control-Expose-Headers": (
             "Content-Disposition, X-Pedidos-Ok, X-Pedidos-Pulados, "
@@ -1947,15 +2005,25 @@ async def enfileirar_importacao(
     não existe. Pedido cujo saldo o Bling não respondeu também sai como pulado
     (adiado, sem marca): nunca entra na fila sem conferir o estoque. Idem o
     pedido na dúvida físico × virtual (o espelho ainda não alcançou o Bling):
-    adiado até o prazo da dúvida, depois decide a regra do prazo."""
+    adiado até o prazo da dúvida, depois decide a regra do prazo.
+
+    M-302: o pedido que falta a DUIMP ou o NCM no produto (chave em "ativo"; vale também para o
+    Em aberto com "erro") sai ANTES de tudo — da prioridade, que escreve no pedido, e da
+    conferência de estoque —, sem marca, nos pulados {numero, motivo, bloqueado: true}. Os
+    outros seguem; nenhum saiu: o 422 de hoje, com a lista."""
+    # M-302: a falta de DUIMP/NCM (chaves desligadas: tudo livre, sem consulta).
+    sep = await nf_segurar_duimp_ncm.separar(session, body.numeros)
+    if sep.avisou:
+        await session.commit()  # o aviso por hora da regra fica no sino mesmo com o 422
+    entrada = sep.livres
     # PRIORIDADE de estoque (a do produto, no Estoque — M-293): troca o
     # SKU pra tag prioritária ANTES do check de estoque — o check abaixo e a
     # NF já enxergam o SKU novo. Falha aqui nunca trava o enfileiramento.
     adiados: set[str] = set()
     adiados_envio: set[str] = set()
-    if body.numeros:
+    if entrada:
         try:
-            prio = await aplicar_prioridade_estoque(session, body.numeros)
+            prio = await aplicar_prioridade_estoque(session, entrada)
             adiados = set(prio.get("adiados") or [])
             adiados_envio = set(prio.get("adiados_envio") or [])
         except Exception:  # noqa: BLE001
@@ -1974,10 +2042,10 @@ async def enfileirar_importacao(
                 else "o Bling não respondeu à consulta de estoque — tente de novo em alguns minutos"
             ),
         }
-        for n in body.numeros
+        for n in entrada
         if n in adiados
     ]
-    candidatos = [n for n in body.numeros if n not in adiados]
+    candidatos = [n for n in entrada if n not in adiados]
     conferencia = await _sem_estoque_fifo(session, candidatos) if candidatos else _nada()
     sem_estoque = conferencia.lote
     # Pedido que leva produto sem leitura no Bling (consulta falhou) ou na
@@ -2058,7 +2126,7 @@ async def enfileirar_importacao(
         if numeros
         else nf_emissao_gerar.ResultadoPorFaturador(blocos=[], pulados=[])
     )
-    pulados = pulados_adiados + pulados_estoque + [
+    pulados = sep.pulados + pulados_adiados + pulados_estoque + [
         {"numero": p.numero, "motivo": p.motivo} for p in res.pulados
     ]
     if not res.blocos:
@@ -2508,6 +2576,52 @@ async def duimp_conferencia(
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={
             "Content-Disposition": f'attachment; filename="duimp_conferencia_{agora}.xlsx"'
+        },
+    )
+
+
+# M-301, item 11: a conferência da falta de DUIMP e de NCM (services/nf_falta_duimp_ncm), só
+# administrador e SÓ LEITURA (transação somente-leitura, desfeita no fim; nada vai ao sino). Conta
+# como se as duas chaves (NF_EXIGIR_DUIMP e NF_EXIGIR_NCM) estivessem em "ativo". Rodar antes de
+# ligar cada chave.
+@router.get("/duimp-ncm/conferencia")
+async def duimp_ncm_conferencia(
+    session: Annotated[AsyncSession, Depends(get_session)],
+    _u: Annotated[User, Depends(require_admin)],
+) -> dict:
+    """O resumo: o modo de cada chave e quantos pedidos parariam pela DUIMP, pelo NCM e no
+    total (os Em aberto sem nota, sem etiqueta e fora da fila; e os dos últimos 7 dias em
+    qualquer situação)."""
+    from app.services import nf_falta_duimp_ncm_conferencia as conferencia
+
+    await session.execute(text("SET TRANSACTION READ ONLY"))
+    try:
+        conf = await conferencia.conferir(session)
+    finally:
+        await session.rollback()
+    return conf.resumo()
+
+
+@router.get("/duimp-ncm/conferencia.xlsx")
+async def duimp_ncm_conferencia_xlsx(
+    session: Annotated[AsyncSession, Depends(get_session)],
+    _u: Annotated[User, Depends(require_admin)],
+) -> StreamingResponse:
+    """O Excel de duas abas: Pedidos (Data | Pedido | Pedido Marketplace | Plataforma | Conta |
+    Situação | Falta) e Produtos (ativos com falta, simples e kit que não abriu, A–Z: Código |
+    Descrição | Condição | DUIMP | NCM, com Ok, Falta ou —)."""
+    from app.services import nf_falta_duimp_ncm_conferencia as conferencia
+
+    await session.execute(text("SET TRANSACTION READ ONLY"))
+    try:
+        conf = await conferencia.conferir(session)
+    finally:
+        await session.rollback()
+    return StreamingResponse(
+        conferencia.planilha(conf),
+        media_type=conferencia.XLSX_MEDIA,
+        headers={
+            "Content-Disposition": f'attachment; filename="{conferencia.nome_arquivo()}"'
         },
     )
 

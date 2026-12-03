@@ -256,6 +256,14 @@ class ConferirFretePedidoOut(BaseModel):
     conferencia: ConferirFreteOut
 
 
+class NfBloqueioOut(BaseModel):
+    """M-302: o que segura (modo "ativo") ou só se mostra (modo "observar") na linha do Painel."""
+
+    modo: str
+    texto: str
+    skus: list[str]
+
+
 class NfFaturamentoRowOut(BaseModel):
     """Uma linha do Painel de Faturamento: descrição do pedido + os 3 status de
     etapa. Derivada (read-only) de bling_orders × store_info × nf_faturamento —
@@ -274,3 +282,8 @@ class NfFaturamentoRowOut(BaseModel):
     erro_etiqueta: str | None = None
     status_impressao: str = "pendente"
     erro_impressao: str | None = None
+    # M-302, item 6: a falta de DUIMP ou de NCM no produto do pedido (Em aberto, sem nota e
+    # pendente), calculada na leitura: null ou {modo: "ativo" | "observar", texto: "Falta o NCM:
+    # dg1021.pi", skus: ["dg1021.pi"]}. Só vem com alguma chave (NF_EXIGIR_DUIMP / NF_EXIGIR_NCM)
+    # ligada; desligadas, a linha não traz o campo (a rota usa `response_model_exclude_unset`).
+    bloqueio: NfBloqueioOut | None = None
