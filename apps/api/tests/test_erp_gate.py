@@ -65,3 +65,77 @@ def test_liberado_pelo_id_entra_fora_das_listas_e_so_sendo_admin(monkeypatch):
         SimpleNamespace(id=joana, role=UserRole.ADMIN, email="j@exemplo.com")
     )
     assert not erp_acesso.liberado(SimpleNamespace(id="u1", role=UserRole.ADMIN, email="x@y.com"))
+
+
+# M-258: o segundo nível (só a aba Movimentação) para quem não é administrador, tem Controle de
+# Estoque "ver" e ao menos uma tag de estoque válida. Fechado enquanto a chave única
+# (estoque_movimentacao.SO_ADMINISTRADOR) estiver ligada.
+def _operador(**kw):
+    base = {
+        "id": "op1",
+        "email": "operador@exemplo.com",
+        "role": UserRole.USER,
+        "status": "active",
+        "permissions": {"controle_estoque": {"view": True, "edit": True}},
+        "stock_tags": ["pi"],
+    }
+    base.update(kw)
+    return SimpleNamespace(**base)
+
+
+def _cliente(user):
+    app = FastAPI()
+    app.include_router(erp_gate.router)
+    app.dependency_overrides[require_active_user] = lambda: user
+    return TestClient(app)
+
+
+def test_m258_chave_ligada_ninguem_entra_pela_tag(monkeypatch):
+    from app.services import estoque_movimentacao
+
+    _lista(monkeypatch, erp="liberado@exemplo.com")
+    assert estoque_movimentacao.SO_ADMINISTRADOR is True
+    assert not erp_acesso.so_movimentacao(_operador())
+    assert erp_acesso.nivel(_operador()) is None
+    assert _cliente(_operador()).get("/api/erp-gate/authorize-tela").status_code == 403
+    # O liberado continua igual nos dois portões.
+    admin = SimpleNamespace(id="a1", email="liberado@exemplo.com", role=UserRole.ADMIN)
+    r = _cliente(admin).get("/api/erp-gate/authorize-tela")
+    assert (r.status_code, r.headers["X-ERP-Role"]) == (204, "admin")
+
+
+def test_m258_chave_desligada_operador_com_tag_entra_so_na_tela(monkeypatch):
+    from app.services import estoque_movimentacao
+
+    _lista(monkeypatch, erp="liberado@exemplo.com")
+    monkeypatch.setattr(estoque_movimentacao, "SO_ADMINISTRADOR", False)
+    op = _operador()
+    assert erp_acesso.nivel(op) == "movimentacao" and not erp_acesso.liberado(op)
+    r = _cliente(op).get("/api/erp-gate/authorize-tela")
+    assert r.status_code == 204
+    assert r.headers["X-ERP-Role"] == "movimentacao"
+    assert r.headers["X-ERP-Actor"] == "operador@exemplo.com"
+    # Os dados do ERP (/api/erp-local/*) continuam só para o liberado.
+    assert _cliente(op).get("/api/erp-gate/authorize").status_code == 403
+
+
+def test_m258_quem_fica_de_fora_mesmo_com_a_chave_desligada(monkeypatch):
+    from app.services import estoque_movimentacao
+
+    _lista(monkeypatch, erp="liberado@exemplo.com")
+    monkeypatch.setattr(estoque_movimentacao, "SO_ADMINISTRADOR", False)
+    fora = [
+        _operador(stock_tags=[]),  # sem tag
+        _operador(stock_tags=["zz", None]),  # só tag inválida
+        _operador(permissions={}),  # sem Controle de Estoque
+        _operador(permissions={"controle_estoque": {"view": False, "edit": True}}),
+        _operador(status="suspended"),
+        _operador(status="pending"),
+        # Administrador fora da lista do ERP não entra pela tag (nível dele é o completo ou nada).
+        _operador(role=UserRole.ADMIN),
+    ]
+    for u in fora:
+        assert erp_acesso.nivel(u) is None, u
+        assert _cliente(u).get("/api/erp-gate/authorize-tela").status_code == 403, u
+    # Tag em maiúscula vale (as tags do cadastro são comparadas em minúscula).
+    assert erp_acesso.nivel(_operador(stock_tags=["PI"])) == "movimentacao"

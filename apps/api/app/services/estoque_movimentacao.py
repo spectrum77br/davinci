@@ -62,6 +62,9 @@ BRT = ZoneInfo("America/Sao_Paulo")
 
 # Até o ok do Eduardo ou do Thorfinn (pedido do acesso), só administrador (403 admin_only). A
 # cerca por tag já vale por baixo: com isto em False, quem tem stock_tags vê só as suas.
+# M-258: é a ÚNICA chave do acesso por tag — o portão da tela (/api/erp-gate/authorize-tela), a
+# chave `erp_movimentacao` do /api/auth/me (menu e página) e estas leituras leem daqui
+# (services/erp_acesso.so_movimentacao). Ligar = trocar para False, junto com o Caddy.
 SO_ADMINISTRADOR = True
 
 PERIODO_INVALIDO = "Período inválido."

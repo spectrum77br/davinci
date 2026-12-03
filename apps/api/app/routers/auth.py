@@ -412,6 +412,8 @@ async def me(
     extra["app_uranyx"] = app_uranyx_acesso.liberado(user)
     # DaVinci ERP (18/11/2026): a mesma regra do portão do Caddy. Vem SEMPRE.
     extra["erp"] = erp_acesso.liberado(user)
+    # M-258: o segundo nível, só a aba Movimentação do Estoque (nunca junto com `erp`). Vem SEMPRE.
+    extra["erp_movimentacao"] = erp_acesso.so_movimentacao(user)
     # Sistema › Mudanças (17/11/2026): como o Histórico, a chave só aparece
     # para quem aprova; falha aqui nunca tranca o login.
     try:

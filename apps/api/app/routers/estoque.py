@@ -2126,6 +2126,22 @@ async def toggle_estoque_check(
     # ✓/✗ but can't toggle. The other two sections are operator-editable.
     if section == "envio" and user.role != UserRole.ADMIN:
         raise HTTPException(403, detail={"code": "admin_only"})
+    # M-258: quem não é administrador só confere SKU das SUAS tags na aba Estoque — a mesma cláusula
+    # da lista (list_estoque_produtos). Antes o ✓ aceitava qualquer reference_id.
+    if section == "estoque" and user.role != UserRole.ADMIN:
+        tags = _resolve_tags(user, None)
+        dentro = (
+            await session.execute(
+                select(Product.id)
+                .where(
+                    Product.sku == reference_id,
+                    or_(*[_sql_clause_for_tag(Product.sku, t) for t in tags or []]),
+                )
+                .limit(1)
+            )
+        ).first()
+        if dentro is None:
+            raise HTTPException(403, detail={"code": "tag_not_allowed"})
 
     # Congela o saldo no ato da conferência da aba Estoque: products.stock /
     # reserved_stock são AO VIVO, então sem isto um dia passado mostraria o
