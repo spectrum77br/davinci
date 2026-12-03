@@ -195,7 +195,10 @@ async function principal() {
     // M-255: e, no fim, a frase da caixinha "Tabela de estoque" (o texto exato do pedido).
     // M-294: a Prioridade entra nas que começam desmarcadas.
     assert.equal(secao('Barra de botões').itens.find((i) => i.termo === 'Layout').texto,
-      'escolhe as colunas (fica lembrado neste navegador) e, em "Filtrar", filtra por coluna. Certificado, Composição, Dimensões, DUIMP, Formato, Garantia e Prioridade começam desmarcadas. Tabela de estoque deixa o quadro da direita sempre na tela; desligada, ele aparece ao clicar no estoque e some no segundo clique.')
+      'escolhe as colunas (fica lembrado neste navegador) e, em "Filtrar", filtra por coluna. Certificado, Composição, Dimensões, DUIMP, Formato, Garantia e Prioridade começam desmarcadas. Tabela de estoque deixa o quadro da direita sempre na tela; desligada, ele aparece ao clicar no estoque e some no segundo clique. Em Estoque, cada tag de envio mostra o saldo; o Filtrar vale para o Total (Geral) ou para uma tag.')
+    // M-371: o Excel segue o filtro do Estoque (é o mesmo da tela) e nenhum outro.
+    assert.equal(secao('Barra de botões').itens.find((i) => i.termo === 'Excel').texto,
+      'baixa a lista em Excel; o que baixar é escolhido no próprio menu (não segue a busca nem os filtros da tela, só o do Estoque).')
     assert.equal(secao('Passo a passo').numerada, true)
     assert.deepEqual(secao('Passo a passo').itens, [
       'Busque o produto pelo código ou pelo nome.',

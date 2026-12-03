@@ -4605,12 +4605,21 @@ async function catalogPage(overrides={}){const context=await setup({products:cat
 // M-30: the bar's helpers. Open a menu, the labels of its options, check exactly these options.
 const barButton=(d,key)=>d.querySelector(`[data-catalog-menu="${key}"]`);
 function openMenu(d,key){if(!d.querySelector(`[data-catalog-menu-box="${key}"]`))barButton(d,key).click();return d.querySelector(`[data-catalog-menu-box="${key}"]`);}
-const menuLabels=(d,key)=>[...openMenu(d,key).querySelectorAll('label')].map(l=>l.textContent.trim());
+const menuLabels=(d,key)=>[...openMenu(d,key).querySelectorAll('label input')].map(m371Nome);
+// M-371: o Estoque é o quadro (Geral e cada tag × Negativo/Positivo/Zerado): "Positivo" = o de Geral; ".sp: Zerado" = o da tag.
+const m371Caixa=(box,nome)=>box.querySelector(`.p2-estoque input[aria-label="${nome.includes(':')?nome:`Geral: ${nome}`}"]`);
+const m371Marcas=box=>[...box.querySelectorAll('.p2-estoque input')].filter(i=>i.checked).map(i=>i.value);
+const m371Nome=i=>i.closest('label').textContent.trim()||i.getAttribute('aria-label').replace('Geral: ','');
 function onlyThese(dom,d,key,labels){
+ if(key==='stock'){
+  openMenu(d,key).querySelector('[data-layout-filter-none=stock]').click();
+  for(const label of labels){const box=m371Caixa(openMenu(d,key),label);box.checked=true;box.dispatchEvent(new dom.window.Event('change',{bubbles:true}));}
+  return;
+ }
  openMenu(d,key).querySelector(`[data-catalog-none="${key}"]`).click();
  for(const label of labels){const box=[...openMenu(d,key).querySelectorAll('label')].find(l=>l.textContent.trim()===label).querySelector('input');box.checked=true;box.dispatchEvent(new dom.window.Event('change',{bubbles:true}));}
 }
-function allOf(d,key){openMenu(d,key).querySelector(`[data-catalog-all="${key}"]`).click();}
+function allOf(d,key){openMenu(d,key).querySelector(key==='stock'?'[data-layout-filter-all=stock]':`[data-catalog-all="${key}"]`).click();}
 function searchFor(dom,d,text){const form=d.querySelector('#catalog-search');form.querySelector('[name=query]').value=text;form.dispatchEvent(new dom.window.Event('submit',{bubbles:true,cancelable:true}));}
 
 const barRows=[
@@ -4933,7 +4942,9 @@ async function excelPage(page){
  dom.window.HTMLAnchorElement.prototype.click=function(){context.downloads.at(-1).name=this.download;context.downloads.at(-1).href=this.href;};
  context.openExcel=()=>{const d=context.document;if(!d.querySelector('[data-bar-menu-box=excel]'))d.querySelector('[data-bar-menu=excel]').click();return d.querySelector('[data-bar-menu-box=excel]');};
  context.download=async()=>{context.openExcel().querySelector('[data-excel-download]').click();const last=context.downloads.at(-1);return {...last,...readXlsx(new Uint8Array(await last.blob.arrayBuffer()))};};
- context.only=(key,labels)=>{const box=context.openExcel();box.querySelector(`[data-excel-none="${key}"]`).click();for(const label of labels)context.change([...box.querySelectorAll(`[data-excel-option="${key}"]`)].find(i=>i.closest('label').textContent.trim()===label),true);};
+ context.only=(key,labels)=>{
+  if(key==='stock'){context.openExcel().querySelector('[data-layout-filter-none=stock]').click();for(const label of labels)context.change(m371Caixa(context.openExcel(),label),true);return;}
+  const box=context.openExcel();box.querySelector(`[data-excel-none="${key}"]`).click();for(const label of labels)context.change([...box.querySelectorAll(`[data-excel-option="${key}"]`)].find(i=>i.closest('label').textContent.trim()===label),true);};
  return context;
 }
 
@@ -4946,8 +4957,8 @@ test('M-41: Excel menu opens all checked, and the whole list comes as a real .xl
  assert.deepEqual([...box.querySelectorAll('.catalog-bar-column > strong')].map(s=>s.textContent),['Categoria','Tag','Estoque']);
  assert.deepEqual([...box.querySelectorAll('[data-excel-column=tag] label')].map(l=>l.textContent.trim()),['.cd','.ci','.pi','.ra','.sa','.sp','Sem tag']);
  assert.deepEqual([...box.querySelectorAll('[data-excel-column=category] label')].map(l=>l.textContent.trim()),['Acessórios','Celular','Celular Kit','Eletro','Eletro Kit','Insumos','Mala','Mala Kit','Sem categoria']);
- assert.deepEqual([...box.querySelectorAll('[data-excel-column=stock] label')].map(l=>l.textContent.trim()),['Negativo','Positivo','Zerado']);
- assert.ok([...box.querySelectorAll('[data-excel-option]')].every(i=>i.checked),'tudo marcado ao abrir');
+ assert.deepEqual([...box.querySelectorAll('[data-excel-column=stock] label input')].map(m371Nome),['Negativo','Positivo','Zerado']);
+ assert.ok([...box.querySelectorAll('[data-excel-option],.p2-estoque input')].every(i=>i.checked),'tudo marcado ao abrir');
  assert.equal(box.querySelector('[data-excel-download]').classList.contains('catalog-bar-primary'),true,'Baixar azul');
  // A escolha não depende dos filtros da tela: com Situação = Ativo na tela, o inativo vem igual.
  onlyThese(dom,d,'situation',['Ativo']);
@@ -4982,6 +4993,8 @@ test('M-41: Excel crosses Categoria + Tag + Estoque, and "Só os itens seleciona
  // Dentro da coluna, qualquer opção marcada.
  only('category',['Celular','Mala']);only('tag',['.sp']);only('stock',['Positivo']);
  file=await download();assert.deepEqual(file.rows.slice(1).map(r=>r[0]),['dg019.sp','a001.sp']);
+ // M-371: o Estoque do Excel é o da lista e fica como foi deixado (a Categoria e a Tag abrem tudo marcado).
+ only('stock',['Negativo','Positivo','Zerado']);
  only('category',['Sem categoria']);file=await download();assert.deepEqual(file.rows.slice(1).map(r=>r[0]),['z2819','x.serv']);
  // Selecionados: dois marcados na lista, mesmo que as colunas não os pegassem.
  pick('dg108.ra');pick('z2819');
@@ -5054,8 +5067,8 @@ async function listPage(options={}){
  page.column=(key,on)=>page.change(page.layout().querySelector(`[data-layout-column="${key}"]`),on);
  page.link=key=>page.layout().querySelector(`[data-layout-filter="${key}"]`);
  page.filter=key=>{if(!page.layout().querySelector(`[data-layout-filter-box="${key}"]`))page.link(key).click();return d.querySelector(`[data-layout-filter-box="${key}"]`);};
- page.values=key=>[...page.filter(key).querySelectorAll('[data-layout-value]')].map(i=>[i.closest('label').textContent,i.checked]);
- page.only=(key,labels)=>{page.filter(key).querySelector(`[data-layout-filter-none="${key}"]`).click();for(const l of labels){const i=[...page.filter(key).querySelectorAll('[data-layout-value]')].find(i=>i.closest('label').textContent===l);assert.ok(i,`opção ${l}`);page.change(i,true);}};
+ page.values=key=>[...page.filter(key).querySelectorAll('[data-layout-value]')].map(i=>[m371Nome(i),i.checked]);
+ page.only=(key,labels)=>{page.filter(key).querySelector(`[data-layout-filter-none="${key}"]`).click();for(const l of labels){const i=[...page.filter(key).querySelectorAll('[data-layout-value]')].find(i=>m371Nome(i)===l);assert.ok(i,`opção ${l}`);page.change(i,true);}};
  page.all=key=>page.filter(key).querySelector(`[data-layout-filter-all="${key}"]`).click();
  page.number=(key,value)=>page.change(page.filter(key).querySelector(`[data-layout-number="${key}"]`),value);
  page.pager=()=>d.querySelector('.product-list .reference-pager span').textContent;
@@ -5618,15 +5631,15 @@ test('M-139: Filtrar on Estoque is the same filter as the Estoque button of the 
  assert.equal(box.previousElementSibling.dataset.layoutRow,'stock');assert.equal(box.getAttribute('aria-label'),'Filtrar Estoque');
  assert.deepEqual([...box.querySelectorAll('.catalog-bar-menu-head button')].map(b=>b.textContent),['Marcar todas','Limpar']);
  assert.deepEqual(e.values('stock'),[['Negativo',true],['Positivo',true],['Zerado',true]],'A–Z, sem "(em branco)"');
- assert.deepEqual([...box.querySelectorAll('[data-layout-value]')].map(i=>i.value),['N','P','Z'],'as chaves de sempre');
+ assert.deepEqual([...box.querySelectorAll('[data-layout-value]')].map(i=>i.value),['|N','|P','|Z'],'sem as tags de Cadastros, só Geral (M-371)');
  // O exemplo do pedido: desmarcar "Zerado" no Layout (o serviço, célula "—", é Zerado).
- e.change(e.filter('stock').querySelector('[data-layout-value=stock][value=Z]'),false);
+ e.change(e.filter('stock').querySelector('[data-layout-value=stock][value="|Z"]'),false);
  assert.deepEqual(listed(d),['dg115.ci','dg115.sp','dg054.sp+a004.sp+a019.sp','a001.sp','z2819','n001.sp']);
- assert.equal(barButton(d,'stock').textContent.trim(),'Estoque (2)');
+ assert.equal(barButton(d,'stock').textContent.trim(),'Estoque (1)','M-371: conta as linhas do quadro que filtram');
  assert.equal(e.link('stock').textContent,'Filtro ligado');assert.ok(e.link('stock').classList.contains('is-on'));
  assert.ok(d.querySelector('[data-bar-menu=layout]').classList.contains('is-filtered'));
  // Um estado só: a barra mostra o mesmo; "Marcar todas" na barra volta tudo e o Layout volta a "Filtrar".
- assert.deepEqual([...openMenu(d,'stock').querySelectorAll('[data-catalog-option]')].map(i=>[i.closest('label').textContent.trim(),i.checked]),[['Negativo',true],['Positivo',true],['Zerado',false]]);
+ assert.deepEqual([...openMenu(d,'stock').querySelectorAll('.p2-estoque input')].map(i=>[m371Nome(i),i.checked]),[['Negativo',true],['Positivo',true],['Zerado',false]]);
  allOf(d,'stock');
  assert.deepEqual(listed(d),all);assert.equal(barButton(d,'stock').textContent.trim(),'Estoque');
  assert.equal(e.link('stock').textContent,'Filtrar');assert.ok(!d.querySelector('[data-bar-menu=layout]').classList.contains('is-filtered'));
@@ -5646,18 +5659,18 @@ test('M-139: Filtrar on Estoque is the same filter as the Estoque button of the 
  e.all('stock');
  // Cada mudança volta à página 1 e limpa a seleção, no Layout e na barra.
  e.pick('dg115.ci');assert.equal(barCount(d),`${all.length} produtos · 1 selecionado`);
- e.change(e.filter('stock').querySelector('[data-layout-value=stock][value=N]'),false);
+ e.change(e.filter('stock').querySelector('[data-layout-value=stock][value="|N"]'),false);
  assert.equal(barCount(d),`${all.length-1} produtos · 0 selecionados`);
  e.pick('dg115.ci');onlyThese(e.dom,d,'stock',['Negativo','Positivo','Zerado']);assert.equal(barCount(d),`${all.length} produtos · 0 selecionados`);
  // Tags, Categoria e Situação da barra continuam sem acender o Layout.
  onlyThese(e.dom,d,'tag',['.sp']);onlyThese(e.dom,d,'situation',['Ativo']);onlyThese(e.dom,d,'category',['Mala']);
  assert.ok(!d.querySelector('[data-bar-menu=layout]').classList.contains('is-filtered'));
  allOf(d,'tag');allOf(d,'situation');allOf(d,'category');
- // O Excel continua com a escolha dele (abre tudo marcado), só com as palavras novas.
+ // M-371: o Excel mostra a mesma escolha (antes tinha a dele e abria tudo marcado).
  onlyThese(e.dom,d,'stock',['Positivo']);
  d.querySelector('[data-bar-menu=excel]').click();
  const excel=d.querySelector('[data-bar-menu-box=excel] [data-excel-column=stock]');
- assert.deepEqual([...excel.querySelectorAll('[data-excel-option]')].map(i=>[i.closest('label').textContent.trim(),i.checked]),[['Negativo',true],['Positivo',true],['Zerado',true]]);
+ assert.deepEqual([...excel.querySelectorAll('.p2-estoque input')].map(i=>[m371Nome(i),i.checked]),[['Negativo',false],['Positivo',true],['Zerado',false]]);
  assert.equal(barButton(d,'stock').textContent.trim(),'Estoque (1)','o filtro da tela não mudou');
 });
 
@@ -5821,15 +5834,16 @@ test('M-142/M-143: the list shows Modelo, Número and Categoria de venda as the 
  assert.deepEqual(cols('z2813.mala'),['USM003','07197-26-18234','—'],'certificado escolhido; categoria apagada com a troca do centro');
 });
 
-test('M-138…M-140: the Excel file ignores the new Layout filters too (Fotos, Embalagem, Estoque from the Layout and Custo)',async()=>{
+test('M-138…M-140: the Excel file ignores the Layout filters (Fotos, Embalagem and Custo) — but follows Estoque, the same quadro since the M-371',async()=>{
  const e=await excelPage(),d=e.document,before=(await e.download()).rows;
  d.querySelector('[data-bar-menu=layout]').click();
  const layout=()=>d.querySelector('[data-bar-menu-box=layout]');
  for(const key of ['cost','photo','stock'])if(!d.querySelector(`[data-layout-filter-box=${key}]`))layout().querySelector(`[data-layout-filter=${key}]`).click();
  e.change(d.querySelector('[data-layout-number=cost]'),'630');assert.deepEqual(listed(d),['dg019.ra']);
- e.change(d.querySelector('[data-layout-value=stock][value=P]'),false);assert.deepEqual(listed(d),[]);
- d.querySelector('[data-layout-filter-none=photo]').click();
+ d.querySelector('[data-layout-filter-none=photo]').click();assert.deepEqual(listed(d),[]);
  assert.deepEqual((await e.download()).rows,before,'o arquivo não muda');
+ onlyThese(e.dom,d,'stock',['Negativo','Zerado']);
+ assert.deepEqual((await e.download()).rows.slice(1).map(r=>r[0]),before.slice(1).filter(r=>!(Number(r[9])>0)).map(r=>r[0]),'M-371: sem os de estoque positivo, como na tela');
 });
 
 // M-229 (02/12/2026): Certificado, Composição, Dimensões, DUIMP, Formato e Garantia como coluna e filtro do
@@ -6948,7 +6962,8 @@ test('M-238: inside DaVinci the Produtos list has the theme header and hovered r
   onlyThese(e.dom,d,'stock',['Positivo']);d.body.click();
   const layout=d.querySelector('[data-bar-menu=layout]');assert.ok(layout.classList.contains('is-filtered'));
   assert.deepEqual([css(layout).backgroundColor,css(layout).color],['var(--tema)','var(--tema-sobre)']);
-  assert.equal(css(d.querySelector('[data-catalog-menu=stock]')).backgroundColor,'rgb(255, 255, 255)','o botão do filtro continua branco (quem acende é o Layout)');
+  const estoque=css(d.querySelector('[data-catalog-menu=stock]'));assert.deepEqual([estoque.backgroundColor,estoque.color],['var(--tema)','var(--tema-sobre)'],'M-371: o botão Estoque também aceso');
+  assert.equal(css(d.querySelector('[data-catalog-menu=tag]')).backgroundColor,'rgb(255, 255, 255)','os outros botões de filtro continuam brancos');
   // O estoque à direita no padrão da M-254 (item 8): Entrada e Saída sem o traço, o cabeçalho dele na cor do
   // cabeçalho, 700; a linha com o mouse dele é a regra da M-254, nunca o seletor da M-238.
   e.cell('b019.12.24','stock').querySelector('button.p2-stock').click();await tick(4);
@@ -10837,14 +10852,10 @@ test('M-363: the summary narrows the list — the frame scrolls to the clicked c
  botao('dg054.ci').click();await tick(12);assert.equal(frame().scrollLeft,1088);
 });
 
-test('M-363: the filters — Estoque looks at the Total (the Excel keeps the one of the code), and .cd in Tags brings the bag and the appliance without a tag',async()=>{
+test('M-363: the filters — Estoque (Geral) looks at the Total, and .cd in Tags brings the bag and the appliance without a tag',async()=>{
  const products=[m363P('dg054.ci',0),m363P('dg054.sp',5),m363P('dg055.ci',0),m363P('dg055.sp',0),m363P('dg056.ci',-3),m363P('dg056.sp',2),m363P('b025.12',84,m363Mala),m363P('z9.us',1)];
  const c=await m363Page({products}),{dom,document:d}=c;
- const opcoes=[...openMenu(d,'stock').querySelectorAll('label')].map(l=>l.textContent.trim());d.body.click();
- const so=async nome=>{onlyThese(dom,d,'stock',[opcoes.find(o=>o.toLowerCase().includes(nome))]);const r=listed(d);d.body.click();return r;};
- const com=await so('positivo').catch(()=>null);
- assert.ok(com,`opções: ${opcoes.join(' | ')}`);
- assert.deepEqual(com,['dg054.ci','b025.12','z9.us'],'dg054.ci tem 0, mas o número tem 5');
+ onlyThese(dom,d,'stock',['Positivo']);assert.deepEqual(listed(d),['dg054.ci','b025.12','z9.us'],'dg054.ci tem 0, mas o número tem 5');
  allOf(d,'stock');d.body.click();
  onlyThese(dom,d,'tag',['.cd']);assert.deepEqual(listed(d),['b025.12']);
 });
@@ -10881,4 +10892,219 @@ test('M-363: 2,715 codes — the page of 100 rows, the count and the pager, and 
  c.change(d.getElementById('products-all'),true);assert.equal(c.marcados().split(' ').length,300,'os códigos das 100 linhas da página');
  assert.equal(c.conta(),'905 produtos · 100 selecionados');
  const t=performance.now();searchFor(dom,d,'dg1');const ms=performance.now()-t;assert.ok(ms<3000,`${Math.round(ms)} ms`);
+});
+
+// M-371 (03/12/2026): embaixo de Estoque, no Layout, cada tag de envio com a caixinha da coluna e o saldo; o filtro
+// do Estoque é um quadro (Geral e cada tag × Negativo, Positivo e Zerado), o mesmo no Layout, na barra e no Excel.
+const m371Rows=()=>[
+ m363P('dg114.sp',0),m363P('dg114.ci',10),m363P('dg054.sp',152),m363P('dg054.ci',118),m363P('b025.12',84,m363Mala),
+ m363P('dg060.sp',-2),m363P('dg060.cd',5),m363P('a019.cd',null),m363P('a019.sp',3),
+ m363Kit('dg054.sp+a003.sp',50),m363Kit('dg054.ci+a003.ci',0),
+ m363P('dg061.pi',4,{details:{version:3,status:'inactive'}}),m363P('dg099.sp',900,{details:{version:3,status:'deleted'}}),
+ m363P('z2825',1),m363P('z2826',0),m363P('z2827.us',7),
+];
+const m371Layout=d=>{if(!d.querySelector('[data-bar-menu-box=layout]'))d.querySelector('[data-bar-menu=layout]').click();return d.querySelector('[data-bar-menu-box=layout]');};
+const m371Tags=d=>Object.fromEntries([...m371Layout(d).querySelectorAll('.p2-layout-tag')].map(r=>[r.querySelector('label').textContent,r.querySelector('span').textContent]));
+const m371Quadro=d=>{if(!m371Layout(d).querySelector('[data-layout-filter-box=stock]'))m371Layout(d).querySelector('[data-layout-filter=stock]').click();return m371Layout(d).querySelector('[data-layout-filter-box=stock]');};
+const m371Cabeca=d=>[...d.querySelectorAll('.product-list thead tr:nth-child(2) th')].map(th=>th.textContent);
+// Deixa só estas marcas numa linha do quadro (as outras linhas ficam como estão).
+const m371Linha=(c,linha,tipos)=>{for(const t of ['Negativo','Positivo','Zerado']){const i=m371Caixa(openMenu(c.document,'stock'),`${linha}: ${t}`);if(i.checked!==tipos.includes(t))c.change(i,!i.checked);}};
+const m371Todas=c=>{allOf(c.document,'stock');c.document.body.click();};
+
+test('M-371 itens 1 e 2: one row per tag under Estoque (A–Z) with its balance — simple codes of the whole base; kit, excluded and a code without tag out; unknown and empty are 0',async()=>{
+ const c=await m363Page({products:m371Rows()}),{dom,document:d}=c,saldos={'.cd':'89','.ci':'128','.dv':'0','.pi':'4','.ra':'0','.sp':'153'};
+ assert.deepEqual(Object.entries(m371Tags(d)),Object.entries(saldos),'.cd: a mala sem tag + o dg060, com o a019 desconhecido em 0');
+ const linhas=[...m371Layout(d).querySelectorAll('.p2-layout-row')],i=linhas.findIndex(l=>l.dataset.layoutRow==='stock');
+ assert.ok(linhas.slice(i+1,i+7).every(l=>l.classList.contains('p2-layout-tag')),'logo embaixo de Estoque');
+ for(const l of linhas.slice(i+1,i+7)){assert.ok(l.querySelector('input').checked);assert.equal(l.querySelector('[data-layout-filter]'),null,'sem "Filtrar"');}
+ // Da base inteira: a busca e os filtros não mexem no saldo.
+ searchFor(dom,d,'dg114');onlyThese(dom,d,'tag',['.sp']);assert.deepEqual(listed(d),['dg114.sp']);assert.deepEqual(m371Tags(d),saldos);
+ assert.equal(c.requests.length,0,'nada gravado');
+});
+
+test('M-371 item 2: the balances in the open Layout follow the live updates and the recent launch, without drawing the menu again',async()=>{
+ const c=await m300Page({routes:{'/api/produto-cadastros/listas':{body:{categorias:['Mala'],tags_envio:m363Tags}},'/api/estoque/saidas':m300Ok('S1')}}),d=c.document;
+ const antes=m371Tags(d),menu=m371Layout(d),de=t=>Number(antes[t].replace(/\./g,''));
+ c.w.launch('a900.sp',-2);await c.tickAt(10000);
+ assert.deepEqual(m371Tags(d),{...antes,'.sp':String(de('.sp')-2)});assert.equal(m371Layout(d),menu,'o menu é o mesmo');
+ await c.open('a900.cd');await c.send('saida',10,'avaria');
+ assert.deepEqual(m371Tags(d),{...antes,'.cd':String(de('.cd')-10),'.sp':String(de('.sp')-2)},'o lançamento recente, como a célula');
+});
+
+test('M-371 itens 3 e 4: the box shows or hides the column of the tag (title and width follow, Total stays); the browser keeps ONLY the hidden ones in its own key; a new tag is born visible',async()=>{
+ let tags=m363Tags;
+ const rota={'/api/produto-cadastros/listas':()=>({body:{categorias:['Celular','Mala'],tags_envio:tags}})};
+ const c=await m363Page({products:m371Rows(),routes:rota}),d=c.document,guardado=k=>c.dom.window.localStorage.getItem(k);
+ const caixa=t=>m371Layout(d).querySelector(`[data-layout-tag="${t}"]`),largura=()=>parseInt(d.querySelector('.product-list table.p2-list').style.minWidth,10),cheia=largura();
+ assert.deepEqual(m371Cabeca(d),['.cd','.ci','.dv','.pi','.ra','.sp','Total']);assert.equal(guardado('erp.produtos2.tags_escondidas'),null);
+ const colunas=guardado('erp.produtos2.colunas');
+ c.change(caixa('.dv'),false);c.change(caixa('.ra'),false);
+ assert.deepEqual(m371Cabeca(d),['.cd','.ci','.pi','.sp','Total']);assert.equal(d.querySelector('[data-column=stock]').colSpan,5);assert.equal(largura(),cheia-100);
+ assert.equal(d.querySelectorAll('.product-list col.p2-col-tag').length,4);assert.deepEqual(c.saldos('dg114.sp'),['—','10','—','0','10']);
+ assert.deepEqual(JSON.parse(guardado('erp.produtos2.tags_escondidas')),['.dv','.ra']);assert.equal(guardado('erp.produtos2.colunas'),colunas,'a chave das colunas fica como está');
+ // O .sp escondido continua no Total.
+ c.change(caixa('.sp'),false);assert.deepEqual(c.saldos('dg054.sp'),['—','118','—','270']);c.change(caixa('.sp'),true);
+ // Estoque desmarcado esconde tudo sem perder a escolha.
+ c.change(d.querySelector('[data-layout-column=stock]'),false);assert.equal(d.querySelector('.product-list .p2-saldo'),null);assert.deepEqual([caixa('.dv').checked,caixa('.sp').checked],[false,true]);
+ c.change(d.querySelector('[data-layout-column=stock]'),true);assert.deepEqual(m371Cabeca(d),['.cd','.ci','.pi','.sp','Total']);
+ // Tag nova em Cadastros: nasce visível.
+ tags=[...m363Tags,'.xx'];await c.dom.window.__erp('loadCatalogLists()');await tick(8);c.dom.window.__erp('render()');
+ assert.deepEqual(m371Cabeca(d),['.cd','.ci','.pi','.sp','.xx','Total']);assert.equal(m371Tags(d)['.xx'],'0');
+ // Outra abertura neste navegador: as escondidas continuam escondidas.
+ const de=guardado('erp.produtos2.tags_escondidas'),c2=await m363Page({products:m371Rows(),beforeLoad:w=>w.localStorage.setItem('erp.produtos2.tags_escondidas',de)});
+ assert.deepEqual(m371Cabeca(c2.document),['.cd','.ci','.pi','.sp','Total']);
+ // "Limpar" e "Marcar todas" do alto do Layout valem também para elas.
+ m371Layout(c2.document).querySelector('[data-layout-none]').click();
+ assert.ok([...m371Layout(c2.document).querySelectorAll('[data-layout-tag],[data-layout-column]')].every(i=>!i.checked));
+ c2.change(c2.document.querySelector('[data-layout-column=stock]'),true);assert.deepEqual(m371Cabeca(c2.document),['Total'],'todas escondidas: só o Total');
+ assert.equal(c2.linha('dg114.sp').querySelectorAll('.p2-saldo').length,1);
+ m371Layout(c2.document).querySelector('[data-layout-all]').click();assert.deepEqual(m371Cabeca(c2.document),['.cd','.ci','.dv','.pi','.ra','.sp','Total']);
+ assert.deepEqual(JSON.parse(c2.dom.window.localStorage.getItem('erp.produtos2.tags_escondidas')),[]);
+ // Uma chave estragada no navegador não derruba a tela.
+ const c3=await m363Page({products:m371Rows(),beforeLoad:w=>w.localStorage.setItem('erp.produtos2.tags_escondidas','{')});assert.equal(m371Cabeca(c3.document).length,7);
+});
+
+test('M-371 item 3: hiding the column of the open summary closes it; hiding another one does not',async()=>{
+ const c=await m363Page({products:m371Rows()}),d=c.document,side=()=>d.querySelector('.p2-split > .p2-side'),esconde=(t,v=false)=>c.change(m371Layout(d).querySelector(`[data-layout-tag="${t}"]`),v);
+ d.querySelector('.p2-split-list [data-stock-side="dg054.ci"]').click();await tick();assert.ok(side());
+ esconde('.sp');await tick();assert.ok(side(),'a coluna dele continua à vista');
+ esconde('.ci');await tick();assert.equal(side(),null);
+ esconde('.ci',true);await tick();assert.equal(side(),null,'voltar a coluna não reabre');
+});
+
+test('M-371 itens 5, 6 e 9: the same quadro in the Layout, in the Estoque button and in the Excel — ONE state; "Filtro ligado", both buttons filled and "Estoque (n)" = the rows that filter',async()=>{
+ const c=await excelPage(await m363Page({products:m371Rows()})),d=c.document;
+ const marcas=box=>[...box.querySelectorAll('.p2-estoque input')].filter(i=>i.checked).map(i=>i.getAttribute('aria-label'));
+ const lugares=[()=>m371Quadro(d),()=>openMenu(d,'stock'),()=>c.openExcel().querySelector('[data-excel-column=stock]')];
+ for(const lugar of lugares){
+  const box=lugar();
+  assert.deepEqual([...box.querySelectorAll('.p2-estoque>b')].map(b=>b.textContent),['Negativo','Positivo','Zerado']);
+  assert.deepEqual([...box.querySelectorAll('.p2-estoque>span')].map(s=>s.textContent),['','Geral','.cd','.ci','.dv','.pi','.ra','.sp']);
+  assert.deepEqual([...box.querySelectorAll('.catalog-bar-menu-head button')].map(b=>b.textContent),['Marcar todas','Limpar']);
+  assert.equal(marcas(box).length,21,'tudo marcado');
+ }
+ // Mexe em cada lugar; os três mostram o mesmo.
+ const total=marcas(lugares[0]());let fora=[];
+ for(const [i,nome] of [[0,'.sp: Negativo'],[1,'.sp: Positivo'],[2,'Geral: Negativo']]){
+  c.change(m371Caixa(lugares[i](),nome),false);fora.push(nome);
+  for(const lugar of lugares)assert.deepEqual(marcas(lugar()),total.filter(n=>!fora.includes(n)),nome);
+  assert.equal(barButton(d,'stock').textContent.trim(),`Estoque (${i<2?1:2})`,'conta linhas do quadro, não caixas');
+ }
+ const ligado=()=>[m371Layout(d).querySelector('[data-layout-filter=stock]').textContent,barButton(d,'stock').classList.contains('is-filtered'),d.querySelector('[data-bar-menu=layout]').classList.contains('is-filtered')];
+ assert.deepEqual(ligado(),['Filtro ligado',true,true]);
+ // "Marcar todas" num lugar desliga nos três; "Limpar", lista vazia.
+ lugares[2]().querySelector('[data-layout-filter-all=stock]').click();
+ for(const lugar of lugares)assert.equal(marcas(lugar()).length,21);
+ assert.deepEqual(ligado(),['Filtrar',false,false]);assert.equal(barButton(d,'stock').textContent.trim(),'Estoque');
+ lugares[1]().querySelector('[data-layout-filter-none=stock]').click();
+ for(const lugar of lugares)assert.equal(marcas(lugar()).length,0);
+ assert.deepEqual(listed(d),[]);assert.deepEqual(ligado(),['Filtro ligado',true,true]);
+ // Só na memória: outra abertura começa sem filtro.
+ const salvo=JSON.stringify({...c.dom.window.localStorage});assert.doesNotMatch(salvo,/\|[NPZ]/);
+});
+
+test('M-371 item 6: on a narrow screen the menu of the Estoque button slides into the window (the last column was out), like the Layout and the Excel; the other three stay where they were',async()=>{
+ const c=await m363Page({products:m371Rows()}),{dom,document:d}=c,w=dom.window;
+ // O celular (375px): o botão Estoque começa em 276px e o menu tem 256px.
+ let janela=375;
+ Object.defineProperty(w.HTMLElement.prototype,'clientWidth',{configurable:true,get(){return this===d.documentElement?janela:0;}});
+ w.HTMLElement.prototype.getBoundingClientRect=function(){const l=this.matches('.catalog-bar-menu')?256:0;return {left:l?276:0,right:l?276+l:0,width:l,top:0,bottom:0,height:0};};
+ assert.equal(openMenu(d,'stock').style.transform,'translateX(-165px)','a borda direita a 8px da janela');
+ c.change(m371Caixa(openMenu(d,'stock'),'.sp: Zerado'),false);assert.equal(openMenu(d,'stock').style.transform,'translateX(-165px)','marcar redesenha e ele fica no lugar');
+ janela=1440;w.dispatchEvent(new w.Event('resize'));assert.equal(openMenu(d,'stock').style.transform,'','com espaço, embaixo do botão');
+ janela=375;
+ for(const key of ['tag','category','situation'])assert.equal(openMenu(d,key).style.transform,'',key);
+ assert.match(m371Layout(d).style.transform,/^translateX/);
+});
+
+test('M-371 itens 7 e 8: Geral = the Total; a tag = its cell (without the tag, out); every row that filters must pass; unknown = Zerado; the kit by its own balance',async()=>{
+ const c=await m363Page({products:m371Rows()}),{dom,document:d}=c;
+ const so=(...nomes)=>{onlyThese(dom,d,'stock',nomes);const r=listed(d);d.body.click();return r;};
+ // O exemplo do pedido.
+ assert.deepEqual(so('.sp: Zerado'),['dg114.sp'],'o dg054 (.sp 152) e a mala b025.12 (sem .sp), não');
+ const positivos=so('Positivo');assert.ok(positivos.includes('z2825')&&!positivos.includes('z2826'));
+ assert.deepEqual(positivos,['dg114.sp','dg054.sp','b025.12','dg060.sp','dg054.sp+a003.sp','dg061.pi','z2825','z2827.us'],'Geral olha o Total: o dg060 (−2 e 5) tem 3');
+ // Desconhecido = Zerado: o a019 tem o .cd sem saldo, e o Total dele também é desconhecido.
+ assert.deepEqual(so('.cd: Zerado'),['a019.cd']);assert.deepEqual(so('Zerado'),['a019.cd','z2826']);
+ // O kit pelo saldo dele: o .ci tem 0 e o .sp, 50.
+ assert.deepEqual(so('.ci: Zerado'),['dg054.ci+a003.ci']);assert.deepEqual(so('.sp: Positivo'),['dg054.sp','a019.sp','dg054.sp+a003.sp']);
+ // Duas marcas na linha: um tipo ou o outro. Duas linhas: precisa passar nas duas.
+ assert.deepEqual(so('.sp: Negativo','.sp: Zerado'),['dg114.sp','dg060.sp']);
+ assert.deepEqual(so('.sp: Negativo','.cd: Positivo'),['dg060.sp']);assert.equal(barButton(d,'stock').textContent.trim(),'Estoque (2)');
+ assert.deepEqual(so('.sp: Negativo','Negativo'),[],'o Total do dg060 é positivo');
+ // Três marcas numa linha não filtram: com só elas marcadas, a lista é a inteira (e a linha sem marca não filtra).
+ m371Todas(c);const inteira=listed(d);m371Linha(c,'.sp',['Zerado']);assert.deepEqual(listed(d),['dg114.sp']);
+ m371Linha(c,'.ci',[]);assert.deepEqual(listed(d),['dg114.sp'],'.ci sem marca não filtra: a .sp tem');
+ assert.equal(barButton(d,'stock').textContent.trim(),'Estoque (1)');m371Linha(c,'.sp',['Negativo','Positivo','Zerado']);assert.deepEqual(listed(d),inteira);
+ assert.equal(barButton(d,'stock').textContent.trim(),'Estoque','nada filtra');d.body.click();
+ // Junto com os outros filtros da barra.
+ so('Positivo');onlyThese(dom,d,'tag',['.pi']);assert.deepEqual(listed(d),['dg061.pi']);
+ // Item 11: a coluna escondida não desliga o filtro.
+ allOf(d,'tag');d.body.click();so('.sp: Zerado');c.change(m371Layout(d).querySelector('[data-layout-tag=".sp"]'),false);assert.deepEqual(listed(d),['dg114.sp']);
+ assert.equal(c.requests.length,0);
+});
+
+test('M-371 item 10: with a tag filtering, the bin, the bulk change, the tag swap, Selecionar todos and the Excel reach ONLY the codes of that tag (the body sent)',async()=>{
+ const c=await excelPage(await m363Page({products:m371Rows()})),{dom,document:d}=c;dom.window.confirm=t=>{c.confirmado=t;return true;};
+ const corpos=()=>['/api/erp-local/catalog/bulk-category','/api/erp-local/catalog/bulk-price','/api/produtos/trocar-tag/previa','/api/produtos/trocar-tag'].map(p=>c.called(p).map(x=>x.body.skus));
+ onlyThese(dom,d,'stock',['.sp: Positivo']);d.body.click();
+ assert.deepEqual(listed(d),['dg054.sp','a019.sp','dg054.sp+a003.sp']);assert.deepEqual(c.saldos('dg054.sp'),['—','118','—','—','—','152','270'],'os números são do produto inteiro');
+ c.pick('dg054.sp');assert.equal(c.marcados(),'dg054.sp','a caixinha da linha leva só o .sp');assert.deepEqual((await c.lixeira()).itens,[{sku:'dg054.sp',version:3}]);
+ c.pick('dg054.sp');c.pick('a019.sp');
+ assert.deepEqual(await c.massa(['category','price','tag'],{'price.amount':'10','tag.value':'.cd'}),{codigos:'a019.sp, dg054.sp',aplicar:'Aplicar aos 2 itens'});
+ d.querySelector('[data-tag-confirm]').click();await tick(8);
+ assert.deepEqual(corpos(),[[['dg054.sp','a019.sp']],[['dg054.sp','a019.sp']],[['dg054.sp','a019.sp']],[['dg054.sp','a019.sp']]]);assert.equal(c.confirmado,'Alterar o preço de 2 códigos: a019.sp, dg054.sp?');
+ d.querySelector('[data-tag-close]').click();await tick(8);
+ d.querySelector('[data-product-selection-clear]')?.click();c.change(d.getElementById('products-all'),true);assert.equal(c.marcados(),'a019.sp dg054.sp dg054.sp+a003.sp');
+ // O Excel: os códigos das linhas; "Só os itens selecionados", os marcados.
+ assert.deepEqual((await c.download()).rows.slice(1).map(r=>r[0]),['dg054.sp','a019.sp','dg054.sp+a003.sp']);
+ c.change(c.openExcel().querySelector('[data-excel-selected]'),true);assert.deepEqual((await c.download()).rows.slice(1).map(r=>r[0]),['dg054.sp','a019.sp','dg054.sp+a003.sp']);
+ // Duas tags filtrando: os códigos das duas (nunca o de uma terceira).
+ onlyThese(dom,d,'stock',['.sp: Negativo','.cd: Positivo']);d.body.click();c.pick('dg060.sp');assert.equal(c.marcados(),'dg060.cd dg060.sp');
+ // A mala sem tag no código está no .cd: é dela o código que vai.
+ onlyThese(dom,d,'stock',['.cd: Positivo']);d.body.click();assert.deepEqual(listed(d),['b025.12','dg060.cd']);c.change(d.getElementById('products-all'),true);
+ assert.deepEqual((await c.lixeira()).itens.map(i=>i.sku),['b025.12','dg060.cd']);
+ // Com Geral e tag, só o código da tag; só com Geral, todos os que passaram.
+ onlyThese(dom,d,'stock',['Positivo','.ci: Positivo']);d.body.click();c.pick('dg054.ci');assert.equal(c.marcados(),'dg054.ci');
+ onlyThese(dom,d,'stock',['Positivo']);d.body.click();c.pick('dg054.sp');assert.equal(c.marcados(),'dg054.ci dg054.sp');
+ // O filtro Tags soma: sem o código da tag que filtra, a linha não aparece (e nada dela é alcançado).
+ onlyThese(dom,d,'stock',['.ci: Positivo']);d.body.click();onlyThese(dom,d,'tag',['.sp']);assert.deepEqual(listed(d),[]);
+});
+
+test('M-371 item 10: a live balance that leaves the tag filter takes the code out of what is sent, with the row still marked',async()=>{
+ const c=await m300Page({stock:{'a900.cd':30,'a900.sp':5,'a901.sp':2,'a901.cd':9},routes:{'/api/produto-cadastros/listas':{body:{categorias:['Mala'],tags_envio:m363Tags}},'/api/erp-local/catalog/bulk-category':body=>({body:{changed:body.skus.length,skipped:[]}})}}),{dom,document:d}=c;
+ searchFor(dom,d,'a90');onlyThese(dom,d,'stock',['.sp: Positivo']);d.body.click();c.pick('a900.sp');c.pick('a901.sp');
+ c.w.launch('a901.sp',-2);await c.tickAt(10000);d.querySelector('[data-bar-menu=config]').click();
+ const box=()=>d.querySelector('[data-bar-menu-box=config]');assert.equal(box().querySelector('[data-bulk-codes]').textContent,'a900.sp');
+ c.change(box().querySelector('[data-bulk-on=category]'),true);box().querySelector('[data-bulk-apply]').click();await tick(12);
+ assert.deepEqual(c.called('/api/erp-local/catalog/bulk-category').map(x=>x.body.skus),[['a900.sp']],'nem o a901.sp, que zerou, nem os .cd');
+});
+
+test('M-371 item 9: changing the quadro goes back to page 1 and clears the selection',async()=>{
+ const products=Array.from({length:130},(_,i)=>m363P(`dg${1000+i}.sp`,i%2?3:0)),c=await m363Page({products}),{dom,document:d}=c;
+ const pagina2=()=>{[...d.querySelectorAll('.product-list .reference-pager button')].find(b=>b.dataset.catalogNext!==undefined||/próxim|›|>/i.test(b.textContent+b.title+(b.getAttribute('aria-label')||''))).click();assert.match(c.pager(),/^101–130/);};
+ for(const mexe of [()=>c.change(m371Caixa(openMenu(d,'stock'),'.sp: Negativo'),false),()=>allOf(d,'stock'),()=>c.change(m371Caixa(m371Quadro(d),'Geral: Negativo'),false)]){
+  pagina2();c.pick(listed(d)[0]);assert.notEqual(c.marcados(),'');
+  mexe();assert.equal(c.marcados(),'');assert.match(c.pager(),/^1–100 de 130/);d.body.click();
+ }
+});
+
+test('M-371 item 11: without the tags yet, only Geral; the tags that arrive come in marked; the one that leaves takes its filter with it',async()=>{
+ let tags=null;
+ const c=await m363Page({products:m371Rows(),routes:{'/api/produto-cadastros/listas':()=>tags?{body:{categorias:['Mala'],tags_envio:tags}}:{status:503,body:{}}}}),{dom,document:d}=c;
+ const linhas=()=>[...openMenu(d,'stock').querySelectorAll('.p2-estoque>span')].slice(1).map(s=>s.textContent);
+ const chegam=async lista=>{tags=lista;d.body.click();await dom.window.__erp('loadCatalogLists()');await tick(8);};
+ assert.deepEqual(linhas(),['Geral']);assert.equal(m371Layout(d).querySelector('.p2-layout-tag'),null);
+ onlyThese(dom,d,'stock',['Positivo']);assert.equal(barButton(d,'stock').textContent.trim(),'Estoque (1)');
+ const positivos=listed(d).length;
+ await chegam(['.sp','.cd']);
+ assert.deepEqual(linhas(),['Geral','.cd','.sp']);assert.deepEqual(m371Marcas(openMenu(d,'stock')),['|P','.cd|N','.cd|P','.cd|Z','.sp|N','.sp|P','.sp|Z'],'as que chegam, marcadas; a escolha de Geral fica');
+ assert.equal(barButton(d,'stock').textContent.trim(),'Estoque (1)');assert.ok(positivos>0&&listed(d).length>0);
+ // A .sp filtrando sai de Cadastros: o filtro vai junto, a lista volta e nada fica marcado por trás.
+ m371Todas(c);const inteira=listed(d);onlyThese(dom,d,'stock',['.sp: Positivo']);d.body.click();assert.notDeepEqual(listed(d),inteira);c.pick(listed(d)[0]);
+ await chegam(['.cd']);
+ assert.deepEqual(linhas(),['Geral','.cd']);assert.equal(barButton(d,'stock').textContent.trim(),'Estoque');assert.equal(m371Marcas(openMenu(d,'stock')).length,6,'tudo marcado, não uma lista vazia');
+ assert.equal(c.marcados(),'');assert.ok(listed(d).length>=inteira.length);
+ // Se ela voltar, volta marcada.
+ await chegam(['.cd','.sp']);assert.deepEqual(listed(d),inteira);assert.equal(barButton(d,'stock').textContent.trim(),'Estoque');
 });

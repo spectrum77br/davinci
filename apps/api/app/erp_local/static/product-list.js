@@ -31,7 +31,7 @@ async function loadCatalogLists(){
   if(d&&Array.isArray(d.categorias)&&Array.isArray(d.tags_envio))next={categorias:d.categorias.map(String),tags_envio:d.tags_envio.map(String)};
  }catch(_){}
  if(!next||JSON.stringify(next)===JSON.stringify(catalogLists))return;
- catalogLists=next;
+ p2TagsTrocam(next);
  if(state&&page==='products'&&!editingProduct&&!document.activeElement?.matches?.('#catalog-search [name=query],[data-bar-menu-box] input,[data-bar-menu-box] select'))render();
 }
 // M-363 (03/12/2026): a 1ª leitura da tela Estoque (app.js, refresh) pede as tags junto com o state, para a
@@ -101,36 +101,70 @@ function catalogTagExtras(){
 // zero", "Maior que zero", "Igual a zero") nos três lugares que usam esta lista: o botão Estoque da
 // barra, o "Filtrar" da linha Estoque do Layout e a coluna Estoque do menu Excel. A ordem e as chaves
 // (N, P, Z) continuam; "Zerado" segue com o serviço e o saldo desconhecido (a célula "—").
+// M-371 (03/12/2026): no Estoque, uma caixa por linha do quadro (Geral e cada tag) e tipo: ".sp|Z"; Geral, "|Z".
+const P2_TIPOS=[['N','Negativo'],['P','Positivo'],['Z','Zerado']],p2EstoqueLinhas=()=>[['','Geral'],...p2StockTags().map(t=>[t,t])];
 function catalogFilterOptions(key){
- if(key==='stock')return [['N','Negativo'],['P','Positivo'],['Z','Zerado']];
+ if(key==='stock')return p2EstoqueLinhas().flatMap(([l,nome])=>P2_TIPOS.map(([t,tipo])=>[`${l}|${t}`,`${nome}: ${tipo}`]));
  if(key==='situation')return [['active','Ativo'],['inactive','Inativo']];
  if(key==='tag'){const tags=catalogListOf('tags_envio');return [...tags.map(t=>[t,t]),...catalogTagExtras().filter(c=>!tags.includes(c)).map(c=>[c,c]),[CATALOG_NONE,'Sem tag']];}
  return [...catalogListOf('categorias').map(c=>[c,c]),[CATALOG_NONE,'Sem categoria']];
 }
-// Em que fatia de cada filtro o produto cai. Estoque: o número da coluna Estoque; sem número (—,
-// como serviço) conta como zero. Tag: o fim do SKU (dg105.sp e dg105.sp+a001.sp têm .sp); sem tag no
+// Em que fatia de cada filtro o produto cai (o Estoque é o quadro da M-371, p2EstoquePassa). Tag: o fim do SKU (dg105.sp e dg105.sp+a001.sp têm .sp); sem tag no
 // código, "salvado" ou "avulso" pela Condição do produto (p2TagCondicao), senão Sem tag. Categoria:
 // a que o produto já tem na base do ERP, pelo nome; nome fora da lista = Sem categoria.
 function productFilterKeys(p,key,categoryNames){
- if(key==='stock'){const stock=productAvailable(p);return [stock<0?'N':stock>0?'P':'Z'];}
  if(key==='situation')return [productStatusOf(p)];
  if(key==='tag'){const sku=String(p.sku).toLowerCase(),hits=catalogListOf('tags_envio').filter(t=>t&&sku.endsWith(t.toLowerCase()));return hits.length?hits:[p2TagCondicao(p2Rules.produtos[p.sku]?.condicao_nomes)||CATALOG_NONE];}
  const name=String(categoryNames.get(p.category?.id)||'').toLowerCase(),hit=name&&catalogListOf('categorias').find(c=>c.toLowerCase()===name);
  return [hit||CATALOG_NONE];
 }
-// Passa nos filtros (fatias desmarcadas em `off`, por filtro); o excluído nunca passa.
+// M-371 (03/12/2026): o quadro do Estoque (Layout, barra e Excel: um estado só, catalogUnchecked.stock). O que
+// filtra agora: null = nada; [] = nada marcado (lista vazia); senão, as linhas com uma ou duas marcas,
+// [tag ou '' (Geral), tipos marcados]. A de três marcas não filtra, nem a sem marca quando outra tem.
+let p2EstoqueGuardado=null,p2EstoqueDe=[];
+function p2EstoqueFiltro(){
+ const off=catalogUnchecked.stock;
+ if(p2EstoqueDe[0]!==off||p2EstoqueDe[1]!==catalogLists){
+  p2EstoqueDe=[off,catalogLists];
+  const marcas=p2EstoqueLinhas().map(([l])=>[l,P2_TIPOS.map(([t])=>t).filter(t=>!off.has(`${l}|${t}`))]),filtram=marcas.filter(([,m])=>m.length===1||m.length===2);
+  p2EstoqueGuardado=filtram.length||marcas.every(([,m])=>!m.length)?filtram:null;
+ }
+ return p2EstoqueGuardado;
+}
+// O produto (o número inteiro) precisa passar em toda linha que filtra: Geral = o Total; tag = a célula dela (sem
+// a tag, não passa); desconhecido = Zerado. Com tag filtrando, só passa o código da célula dela: é o que a linha
+// da lista leva e o que a lixeira, o Alterar em massa, a troca da tag e o Excel alcançam.
+function p2EstoquePassa(p){
+ const filtro=p2EstoqueFiltro();if(!filtro)return true;
+ const grupo=p2Grupo(p),tags=filtro.filter(([l])=>l),tipo=n=>n<0?'N':n>0?'P':'Z';
+ if(!filtro.length||tags.length&&!tags.some(([l])=>grupo?.tags[l]?.sku===p.sku))return false;
+ const saldos=grupo?numeroSaldos(grupo):{tags:{},total:{disponivel:productAvailable(p)}};
+ return filtro.every(([l,tipos])=>{const s=l?saldos.tags[l]:saldos.total;return !!s&&tipos.includes(tipo(s.disponivel));});
+}
+// Mudou a lista de tags de Cadastros: a que chega entra marcada e a que sai leva o filtro dela (se só ela tinha
+// marca, fica tudo marcado). Mudou o que filtra: página 1 e sem seleção, como numa troca feita pela pessoa.
+function p2TagsTrocam(listas){
+ const opcoes=()=>new Set(catalogFilterOptions('stock').map(([v])=>v)),filtro=()=>JSON.stringify(p2EstoqueFiltro()),havia=opcoes(),antes=filtro();
+ catalogLists=listas;
+ const ha=opcoes(),off=new Set([...catalogUnchecked.stock].filter(v=>havia.has(v)&&ha.has(v)));
+ catalogUnchecked.stock=off.size===ha.size&&antes!=='[]'?new Set():off;
+ if(filtro()!==antes){catalogOffset=0;productSelection.clear();}
+}
+function p2EstoqueQuadro(){
+ const off=catalogUnchecked.stock;
+ return `<div class="catalog-bar-menu-head"><button type="button" data-layout-filter-all="stock">Marcar todas</button><span aria-hidden="true">·</span><button type="button" data-layout-filter-none="stock">Limpar</button></div><div class="p2-estoque"><span></span>${P2_TIPOS.map(([,tipo])=>`<b>${tipo}</b>`).join('')}${p2EstoqueLinhas().map(([l,nome])=>`<span>${esc(nome)}</span>${P2_TIPOS.map(([t,tipo])=>`<label><input type="checkbox" data-layout-value="stock" value="${esc(l)}|${t}" aria-label="${esc(nome)}: ${tipo}" ${off.has(`${l}|${t}`)?'':'checked'}></label>`).join('')}`).join('')}</div>`;
+}
+// Passa nos filtros (fatias desmarcadas em `off`, por filtro) e no quadro do Estoque; o excluído nunca passa.
 function productPassesSlices(p,off,categoryNames,keysOf=productFilterKeys){
  if(productStatusOf(p)==='deleted')return false;
- for(const key of Object.keys(off))if(off[key].size&&!keysOf(p,key,categoryNames).some(k=>!off[key].has(k)))return false;
- return true;
+ for(const key of Object.keys(off))if(key!=='stock'&&off[key].size&&!keysOf(p,key,categoryNames).some(k=>!off[key].has(k)))return false;
+ return p2EstoquePassa(p);
 }
-// M-363: as fatias da LISTA (o Excel continua por código, productFilterKeys): o Estoque olha o Total do
-// número, e o .cd de Tags traz também a mala e o eletro sem tag no código (product-number.js), que seguem
-// nas fatias de antes.
+// M-363: as fatias da LISTA (o Excel continua por código, productFilterKeys): o .cd de Tags traz também a mala e
+// o eletro sem tag no código (product-number.js), que seguem nas fatias de antes.
 function p2ListKeys(p,key,categoryNames){
- const keys=productFilterKeys(p,key,categoryNames),grupo=key==='stock'||key==='tag'?p2Grupo(p):null;
+ const keys=productFilterKeys(p,key,categoryNames),grupo=key==='tag'?p2Grupo(p):null;
  if(!grupo)return keys;
- if(key==='stock'){const total=numeroSaldos(grupo).total.disponivel;return [total<0?'N':total>0?'P':'Z'];}
  const c=grupo.codigos.find(c=>c.sku===p.sku);
  return c.tag&&!c.escrita?[...keys,c.tag]:keys;
 }
@@ -183,14 +217,16 @@ const catalogBarIcons={search:'<svg class="catalog-bar-lupa" width="14" height="
  gear:lucide(16,'<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>'),
  plus:lucide(16,'<path d="M5 12h14"/><path d="M12 5v14"/>'),
  trash:lucide(16,'<path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/>')};
+// M-371: "Estoque (1)" = quantas linhas do quadro filtram; com filtro, o botão fica cheio, como o Layout.
 function catalogFilterLabel(key){
+ if(key==='stock'){const filtro=p2EstoqueFiltro();return filtro?`${catalogFilterLabels.stock} (${filtro.length})`:catalogFilterLabels.stock;}
  const options=catalogFilterOptions(key),checked=options.filter(([v])=>!catalogUnchecked[key].has(v)).length;
  return checked<options.length?`${catalogFilterLabels[key]} (${checked})`:catalogFilterLabels[key];
 }
 function catalogFilterMenu(key){
  const off=catalogUnchecked[key],open=catalogMenu===key;
- const menu=open?`<div class="catalog-bar-menu" data-catalog-menu-box="${key}" role="group" aria-label="${catalogFilterLabels[key]}"><div class="catalog-bar-menu-head"><button type="button" data-catalog-all="${key}">Marcar todas</button><span aria-hidden="true">·</span><button type="button" data-catalog-none="${key}">Limpar</button></div><div class="catalog-bar-options">${catalogFilterOptions(key).map(([v,t])=>`<label><input type="checkbox" data-catalog-option="${key}" value="${esc(v)}" ${off.has(v)?'':'checked'}>${esc(t)}</label>`).join('')}</div></div>`:'';
- return `<div class="catalog-bar-filter"><button type="button" class="catalog-bar-button" data-catalog-menu="${key}" aria-haspopup="true" aria-expanded="${open}">${esc(catalogFilterLabel(key))}${catalogBarIcons.down}</button>${menu}</div>`;
+ const menu=open?`<div class="catalog-bar-menu" data-catalog-menu-box="${key}" role="group" aria-label="${catalogFilterLabels[key]}">${key==='stock'?p2EstoqueQuadro():`<div class="catalog-bar-menu-head"><button type="button" data-catalog-all="${key}">Marcar todas</button><span aria-hidden="true">·</span><button type="button" data-catalog-none="${key}">Limpar</button></div><div class="catalog-bar-options">${catalogFilterOptions(key).map(([v,t])=>`<label><input type="checkbox" data-catalog-option="${key}" value="${esc(v)}" ${off.has(v)?'':'checked'}>${esc(t)}</label>`).join('')}</div>`}</div>`:'';
+ return `<div class="catalog-bar-filter"><button type="button" class="catalog-bar-button${key==='stock'&&p2EstoqueFiltro()?' is-filtered':''}" data-catalog-menu="${key}" aria-haspopup="true" aria-expanded="${open}">${esc(catalogFilterLabel(key))}${catalogBarIcons.down}</button>${menu}</div>`;
 }
 // Os botões novos não levam data-catalog-menu (esse marca só os quatro filtros): o menu aberto da
 // barra é um só — o de um filtro (catalogMenu) ou o Excel/Configuração (productBarMenu).
@@ -213,9 +249,10 @@ function productSelectionTools(linhas){
 function closeCatalogMenu(){catalogMenu='';document.querySelector('[data-catalog-menu-box]')?.remove();document.querySelectorAll('[data-catalog-menu]').forEach(b=>b.setAttribute('aria-expanded','false'));}
 // O menu aberto cabe na janela: preso pela direita do botão (CSS); se ainda passar de uma borda (barra
 // quebrada numa tela estreita), desliza até ficar a 8px dela. Chamado depois de cada render.
+// M-371 (03/12/2026): o do botão Estoque também (a grade dele não cabe à direita do botão no celular).
 function fitBarMenu(){
  p2LayoutScrollBack();
- const box=document.querySelector('[data-bar-menu-box]');if(!box)return;
+ const box=document.querySelector('[data-bar-menu-box],[data-catalog-menu-box=stock]');if(!box)return;
  box.style.transform='';
  const r=box.getBoundingClientRect(),w=document.documentElement.clientWidth;if(!r.width||!w)return;
  let dx=0;if(r.right>w-8)dx=w-8-r.right;if(r.left+dx<8)dx=8-r.left;
@@ -232,11 +269,12 @@ function catalogFilterChanged(focus){
 // M-41: Excel ▾ → "Baixar em Excel". Abre sempre com tudo marcado e "Só os itens selecionados"
 // desmarcada; a escolha não depende dos filtros da tela. Tudo marcado = a lista inteira (sem os
 // excluídos); senão, o que atende às três colunas ao mesmo tempo (dentro da coluna, qualquer opção).
+// M-371: o Estoque do Excel é o quadro da lista (o mesmo estado: abre como está na tela); Categoria e Tag, só dele.
 const excelColumns=[['category','Categoria'],['tag','Tag'],['stock','Estoque']];
-let excelOnlySelected=false,excelOff={category:new Set(),tag:new Set(),stock:new Set()};
+let excelOnlySelected=false,excelOff={category:new Set(),tag:new Set()};
 function productExcelMenu(){
  const open=productBarMenu==='excel';
- const menu=open?`<div class="catalog-bar-menu catalog-bar-menu-wide" data-bar-menu-box="excel" role="group" aria-label="Baixar em Excel"><div class="catalog-bar-menu-title">Baixar em Excel</div><label class="catalog-bar-line"><input type="checkbox" data-excel-selected ${excelOnlySelected?'checked':''}>Só os itens selecionados (${qty(productSelection.size)})</label><p class="catalog-bar-note">Ou escolha o que baixar:</p><div class="catalog-bar-columns${excelOnlySelected?' is-off':''}">${excelColumns.map(([key,label])=>`<div class="catalog-bar-column" data-excel-column="${key}"><strong>${label}</strong><div class="catalog-bar-menu-head"><button type="button" data-excel-all="${key}">Marcar todas</button><span aria-hidden="true">·</span><button type="button" data-excel-none="${key}">Limpar</button></div><div class="catalog-bar-options">${catalogFilterOptions(key).map(([v,t])=>`<label><input type="checkbox" data-excel-option="${key}" value="${esc(v)}" ${excelOff[key].has(v)?'':'checked'}>${esc(t)}</label>`).join('')}</div></div>`).join('')}</div><div class="catalog-bar-menu-foot"><span>Tudo marcado = lista inteira</span><button type="button" class="catalog-bar-button catalog-bar-primary" data-excel-download>Baixar</button></div></div>`:'';
+ const menu=open?`<div class="catalog-bar-menu catalog-bar-menu-wide" data-bar-menu-box="excel" role="group" aria-label="Baixar em Excel"><div class="catalog-bar-menu-title">Baixar em Excel</div><label class="catalog-bar-line"><input type="checkbox" data-excel-selected ${excelOnlySelected?'checked':''}>Só os itens selecionados (${qty(productSelection.size)})</label><p class="catalog-bar-note">Ou escolha o que baixar:</p><div class="catalog-bar-columns${excelOnlySelected?' is-off':''}">${excelColumns.map(([key,label])=>`<div class="catalog-bar-column" data-excel-column="${key}"><strong>${label}</strong>${key==='stock'?p2EstoqueQuadro():`<div class="catalog-bar-menu-head"><button type="button" data-excel-all="${key}">Marcar todas</button><span aria-hidden="true">·</span><button type="button" data-excel-none="${key}">Limpar</button></div><div class="catalog-bar-options">${catalogFilterOptions(key).map(([v,t])=>`<label><input type="checkbox" data-excel-option="${key}" value="${esc(v)}" ${excelOff[key].has(v)?'':'checked'}>${esc(t)}</label>`).join('')}</div>`}</div>`).join('')}</div><div class="catalog-bar-menu-foot"><span>Tudo marcado = lista inteira</span><button type="button" class="catalog-bar-button catalog-bar-primary" data-excel-download>Baixar</button></div></div>`:'';
  return `<div class="catalog-bar-filter" data-bar-menu-wrap><button type="button" class="catalog-bar-button" data-bar-menu="excel" aria-haspopup="true" aria-expanded="${open}">${catalogBarIcons.download}Excel${catalogBarIcons.down}</button>${menu}</div>`;
 }
 function excelProducts(){
@@ -315,7 +353,36 @@ const p2ListDefault=new Set(['condicao','produto_modelo','cor','code','model','c
 // M-363: as colunas de dentro do Estoque — uma por tag de Cadastros (A–Z) e o Total, com as larguras do
 // .p2-col-tag e do .p2-col-total. Sem as tags (DaVinci sem resposta): uma coluna só, a de antes.
 const P2_TAG_COL=50,P2_TOTAL_COL=64,p2StockTags=()=>numeroTags();
-const p2ColumnWidth=c=>{const n=c.key==='stock'?p2StockTags().length:0;return n?n*P2_TAG_COL+P2_TOTAL_COL:c.width;};
+// M-371 (03/12/2026): cada tag tem a caixinha dela no Layout, embaixo de Estoque. Neste navegador ficam só as
+// ESCONDIDAS, em chave própria (a tag nova nasce visível). p2StockCols: as tags à vista e o Total, que não sai.
+const P2_TAGS_KEY='erp.produtos2.tags_escondidas';
+let p2TagsFora=null;
+function p2TagsEscondidas(){
+ if(!p2TagsFora){p2TagsFora=new Set();try{const s=JSON.parse(localStorage.getItem(P2_TAGS_KEY)||'[]');if(Array.isArray(s))p2TagsFora=new Set(s.map(String));}catch(_){}}
+ return p2TagsFora;
+}
+function p2TagsSet(tags,shown){
+ const fora=p2TagsEscondidas();for(const t of tags)shown?fora.delete(t):fora.add(t);
+ try{localStorage.setItem(P2_TAGS_KEY,JSON.stringify([...fora]));}catch(_){}
+}
+const p2TagShown=t=>!p2TagsEscondidas().has(t),p2StockCols=()=>{const tags=p2StockTags();return tags.length?[...tags.filter(p2TagShown),'Total']:[];};
+const p2ColumnWidth=c=>{const n=c.key==='stock'?p2StockCols().length:0;return n?(n-1)*P2_TAG_COL+P2_TOTAL_COL:c.width;};
+// A coluna do código aberto no resumo está escondida? (product-stock.js, sideStockSync)
+function p2TagSumiu(sku){
+ const p=state?.products?.find(x=>x.sku===sku),tags=p&&p2Grupo(p)?.tags||{},tag=Object.keys(tags).find(t=>tags[t].sku===sku);
+ return !!tag&&!p2TagShown(tag);
+}
+// O saldo de cada tag no Layout: a soma da coluna dela na base inteira (sem busca nem filtro), só produto simples;
+// o desconhecido vale 0. Como as células: com o lançamento recente, e ao vivo (stockPaintSkus).
+function p2TagSaldos(){
+ const soma=Object.fromEntries(p2StockTags().map(t=>[t,0]));
+ for(const g of produtosPorNumero().grupos)if(!g.kit)for(const [t,s] of Object.entries(numeroSaldos(g,p=>({disponivel:stockShownAvailable(p)})).tags))soma[t]+=Number(s.disponivel)||0;
+ return soma;
+}
+function p2LayoutTags(){
+ const saldos=p2TagSaldos();
+ return p2StockTags().map(t=>`<div class="p2-layout-row p2-layout-tag"><label><input type="checkbox" data-layout-tag="${esc(t)}" ${p2TagShown(t)?'checked':''}>${esc(t)}</label><span data-layout-tag-saldo="${esc(t)}">${qty(saldos[t])}</span></div>`).join('');
+}
 // Guardado como {chave: true/false} das opções que existiam ao gravar: opção nova (ou nunca gravada)
 // segue o padrão. Lido na primeira vez que a lista desenha; sem navegador que guarde, vale o padrão.
 // Só grava quando a pessoa mexe no Layout (uma caixa de coluna, "Marcar todas" ou "Limpar"; p2ColumnSet)
@@ -367,12 +434,12 @@ function p2ListSize(){
 }
 // M-363: as colunas e o cabeçalho da lista (catalog.js, ownProductsPage). Com as tags, dois andares de 24px:
 // "Estoque" em cima delas e do Total; os outros títulos ocupam os dois.
-const p2ListCols=columns=>columns.map(c=>{const tags=c.key==='stock'?p2StockTags():[];return tags.length?'<col class="p2-col-tag">'.repeat(tags.length)+'<col class="p2-col-total">':`<col class="p2-col-${c.key}">`;}).join('');
+const p2ListCols=columns=>columns.map(c=>{const n=c.key==='stock'?p2StockCols().length:0;return n?'<col class="p2-col-tag">'.repeat(n-1)+'<col class="p2-col-total">':`<col class="p2-col-${c.key}">`;}).join('');
 function p2ListHead(columns){
- const tags=columns.some(c=>c.key==='stock')?p2StockTags():[],dois=tags.length?' rowspan="2"':'';
- const th=c=>`<th class="p2-num"${c.key==='stock'&&dois?` colspan="${tags.length+1}"`:dois} data-column="${c.key}">${esc(c.head)}</th>`;
- const saldo=(tag,texto)=>`<th class="p2-num p2-saldo" data-stock-head="${esc(tag)}">${esc(texto)}</th>`;
- return `<thead><tr><th class="p2-check"${dois}></th><th${dois}>Descrição</th>${columns.map(th).join('')}</tr>${dois?`<tr>${tags.map(t=>saldo(t,t)).join('')}${saldo('total','Total')}</tr>`:''}</thead>`;
+ const saldos=columns.some(c=>c.key==='stock')?p2StockCols():[],dois=saldos.length?' rowspan="2"':'';
+ const th=c=>`<th class="p2-num"${c.key==='stock'&&dois?` colspan="${saldos.length}"`:dois} data-column="${c.key}">${esc(c.head)}</th>`;
+ const saldo=t=>`<th class="p2-num p2-saldo" data-stock-head="${esc(t.toLowerCase())}">${esc(t)}</th>`;
+ return `<thead><tr><th class="p2-check"${dois}></th><th${dois}>Descrição</th>${columns.map(th).join('')}</tr>${dois?`<tr>${saldos.map(saldo).join('')}</tr>`:''}</thead>`;
 }
 // Cor, Centro de custo, Categoria de venda, Condição, Condição de venda, Fotos e Embalagem moram no
 // DaVinci (e, desde a M-142, Modelo e Número): POST /api/produto-regras/lista com TODOS os produtos
@@ -572,7 +639,7 @@ function p2StockCell(p,saldo=''){
 const p2StockTotal=grupo=>qty(numeroSaldos(grupo,p=>({disponivel:stockShownAvailable(p)})).total.disponivel);
 function p2StockCells(linha){
  const {grupo,p}=linha;if(!grupo)return p2StockCell(p);
- return p2StockTags().map(t=>p2StockCell(grupo.tags[t]?.produto,' p2-saldo')).join('')+`<td class="p2-num p2-saldo p2-total" data-stock-total="${esc(p.sku)}">${p2StockTotal(grupo)}</td>`;
+ return p2StockCols().slice(0,-1).map(t=>p2StockCell(grupo.tags[t]?.produto,' p2-saldo')).join('')+`<td class="p2-num p2-saldo p2-total" data-stock-total="${esc(p.sku)}">${p2StockTotal(grupo)}</td>`;
 }
 // Uma célula da lista: texto centralizado como o Código, em uma linha e sem clique (Fotos e Embalagem têm o
 // selo da M-128). M-363: o código principal da linha, com o Código sem a tag; vazio, em toda coluna: "—".
@@ -694,7 +761,7 @@ window.addEventListener('message',e=>{
 // a lista não chegou, deu erro ou falta a permissão). Com fotos = fotos_count > 0 (o vídeo NÃO conta:
 // "7 vídeos" é "Sem fotos"); Com embalagem = embalagens_count > 0, o número do selo.
 // M-139: Estoque com o MESMO filtro do botão Estoque da barra (P2_BAR_FILTERS): um estado só,
-// catalogUnchecked.stock; marcar num lugar muda o outro, e o Layout acende também por ele.
+// catalogUnchecked.stock; marcar num lugar muda o outro, e o Layout acende também por ele. M-371: o quadro.
 // M-140: Custo com "Igual a" / "Maior que" / "Menor que" (bolinhas, começa em "Igual a") e um valor
 // em R$, comparado em centavos com o custo arredondado como a célula mostra; "maior" e "menor" não
 // incluem o igual; custo vazio ("—") não passa.
@@ -790,13 +857,15 @@ function p2BuscaApply(input){
 // M-229 item 8: o redesenho (um filtro, uma coluna, a lista do DaVinci que chega) não volta o menu Layout nem
 // a lista de caixinhas aberta ao topo: guardado ao desenhar o menu (productLayoutMenu, com o menu de antes
 // ainda na tela) e devolvido depois do desenho (fitBarMenu).
+// M-371: e os outros menus com o quadro do Estoque (o da barra e o Excel); só volta no mesmo menu.
 let p2LayoutScroll=null;
+const p2MenuRola=()=>document.querySelector('[data-bar-menu-box=layout],[data-bar-menu-box=excel],[data-catalog-menu-box=stock]');
 function p2LayoutScrollKeep(){
- const box=document.querySelector('[data-bar-menu-box=layout]');
- p2LayoutScroll=box?{menu:box.scrollTop,valores:Object.fromEntries([...box.querySelectorAll('[data-layout-filter-box]')].map(f=>[f.dataset.layoutFilterBox,f.querySelector('.p2-layout-values')?.scrollTop||0]))}:null;
+ const box=p2MenuRola();
+ p2LayoutScroll=box?{de:box.getAttribute('aria-label'),menu:box.scrollTop,valores:Object.fromEntries([...box.querySelectorAll('[data-layout-filter-box]')].map(f=>[f.dataset.layoutFilterBox,f.querySelector('.p2-layout-values')?.scrollTop||0]))}:null;
 }
 function p2LayoutScrollBack(){
- const s=p2LayoutScroll,box=s&&document.querySelector('[data-bar-menu-box=layout]');p2LayoutScroll=null;if(!box)return;
+ const s=p2LayoutScroll,box=s&&p2MenuRola();p2LayoutScroll=null;if(!box||box.getAttribute('aria-label')!==s.de)return;
  if(s.menu)box.scrollTop=s.menu;
  for(const f of box.querySelectorAll('[data-layout-filter-box]')){const v=f.querySelector('.p2-layout-values'),top=s.valores[f.dataset.layoutFilterBox];if(v&&top)v.scrollTop=top;}
 }
@@ -854,6 +923,7 @@ const p2FilterOptions=key=>P2_BAR_FILTERS.includes(key)?catalogFilterOptions(key
 function p2FilterOn(key){
  if(P2_NUMBER_FILTERS.includes(key))return p2LayoutNumber(key)!==null;
  if(P2_RANGE_FILTERS.includes(key))return p2RangePlan(key)!==null;
+ if(key==='stock')return p2EstoqueFiltro()!==null;
  const off=p2OffOf(key);return off.size>0&&p2FilterOptions(key).some(([v])=>off.has(v));
 }
 // M-139: o Estoque da barra também acende o Layout (Tags, Categoria e Situação da barra, não).
@@ -891,7 +961,8 @@ const p2Sel=(attr,key,value)=>`[${attr}="${key}"]${value===undefined?'':`[value=
 function p2FilterBox(key){
  const label=p2LayoutLabel(key),number=(text,unit='%')=>`<label class="p2-layout-number">${text?`<span>${text}</span>`:''}<input data-layout-number="${key}" value="${esc(p2LayoutNumbers[key])}" inputmode="decimal" maxlength="8" placeholder="0" autocomplete="off" aria-label="${esc(label)} em %"><span>${unit}</span></label>`;
  let body;
- if(key==='special')body=number('margem a partir de');
+ if(key==='stock')body=p2EstoqueQuadro();
+ else if(key==='special')body=number('margem a partir de');
  // M-140: as três bolinhas (uma escolha só, A–Z) e, numa linha, "R$" e o valor.
  else if(key==='cost')body=`<div class="p2-layout-ops" role="radiogroup" aria-label="Comparar o ${esc(label)}">${P2_COST_OPS.map(([v,t])=>`<label><input type="radio" name="p2-layout-custo" value="${v}" data-layout-cost-op ${p2LayoutCostOp===v?'checked':''}>${t}</label>`).join('')}</div><label class="p2-layout-number p2-layout-cost"><span>R$</span><input data-layout-number="cost" value="${esc(p2LayoutNumbers.cost)}" inputmode="decimal" maxlength="12" placeholder="0,00" autocomplete="off" aria-label="${esc(label)} em R$"></label>`;
  // M-229: Garantia — "Maior que" e "Menor que" lado a lado; embaixo, o campo e "meses"; embaixo, "Sem garantia".
@@ -922,7 +993,7 @@ function productLayoutMenu(){
  const row=c=>{
   const filter=P2_CHECK_FILTERS.includes(c.key)||P2_BAR_FILTERS.includes(c.key)||P2_NUMBER_FILTERS.includes(c.key)||P2_RANGE_FILTERS.includes(c.key),on=filter&&p2FilterOn(c.key),expanded=filter&&p2LayoutOpen.has(c.key);
   const link=filter?`<button type="button" class="p2-layout-link${on?' is-on':''}" data-layout-filter="${c.key}" aria-expanded="${expanded}" aria-label="${on?'Filtro ligado':'Filtrar'}: ${esc(c.label)}">${on?'Filtro ligado':'Filtrar'}</button>`:'';
-  return `<div class="p2-layout-row" data-layout-row="${c.key}"><label><input type="checkbox" data-layout-column="${c.key}" ${p2ColumnShown(c.key)?'checked':''}>${esc(c.label)}</label>${link}</div>${expanded?p2FilterBox(c.key):''}`;
+  return `<div class="p2-layout-row" data-layout-row="${c.key}"><label><input type="checkbox" data-layout-column="${c.key}" ${p2ColumnShown(c.key)?'checked':''}>${esc(c.label)}</label>${link}</div>${c.key==='stock'?p2LayoutTags():''}${expanded?p2FilterBox(c.key):''}`;
  };
  // M-255: depois das colunas, um traço fino e a caixinha "Tabela de estoque", igual às das colunas, sem
  // "Filtrar" e com atributo próprio (não é data-layout-column).
@@ -1238,7 +1309,7 @@ document.addEventListener('click',async e=>{
   if(productBarMenu===key)productBarMenu='';
   // Layout abre com os filtros recolhidos (os ligados continuam ligados).
   // M-229: e com a busca do Produto modelo vazia (ela só esconde nomes; os filtros continuam).
-  else{productBarMenu=key;if(key==='excel'){excelOnlySelected=false;excelOff={category:new Set(),tag:new Set(),stock:new Set()};}else if(key==='layout'){p2LayoutOpen=new Set();p2ModeloBusca='';}else if(key==='config'){bulkEdit=bulkDefaults();bulkScope=actionUuid();}}
+  else{productBarMenu=key;if(key==='excel'){excelOnlySelected=false;excelOff={category:new Set(),tag:new Set()};}else if(key==='layout'){p2LayoutOpen=new Set();p2ModeloBusca='';}else if(key==='config'){bulkEdit=bulkDefaults();bulkScope=actionUuid();}}
   render();actionKeysPrune();return;
  }
  // M-231: Incluir ▾ → "Copiar produto" fecha o menu e abre a janela vazia (nada é enviado ao abrir).
@@ -1261,9 +1332,9 @@ document.addEventListener('click',async e=>{
   if(p2ListFrame()&&id&&(aba==='fotos'||aba==='embalagens'))window.parent.postMessage({tipo:'erp-abrir-midias',pricing_id:id,aba},location.origin);
   return;
  }
- // Layout: os atalhos do alto ligam ou desligam todas as COLUNAS (não mexem nos filtros).
+ // Layout: os atalhos do alto ligam ou desligam todas as COLUNAS (não mexem nos filtros). M-371: e as das tags.
  const layoutAll=e.target.closest('[data-layout-all],[data-layout-none]');
- if(layoutAll){p2ColumnSet(p2ListColumns.map(c=>c.key),layoutAll.matches('[data-layout-all]'));render();p2Refocus(layoutAll.matches('[data-layout-all]')?'[data-layout-all]':'[data-layout-none]');return;}
+ if(layoutAll){const todas=layoutAll.matches('[data-layout-all]');p2TagsSet(todas?[...p2TagsEscondidas()]:p2StockTags(),todas);p2ColumnSet(p2ListColumns.map(c=>c.key),layoutAll.matches('[data-layout-all]'));render();p2Refocus(layoutAll.matches('[data-layout-all]')?'[data-layout-all]':'[data-layout-none]');return;}
  // "Filtrar" abre o filtro logo abaixo da opção; de novo, recolhe (o filtro continua ligado).
  const layoutFilter=e.target.closest('[data-layout-filter]');
  if(layoutFilter){const key=layoutFilter.dataset.layoutFilter;if(p2LayoutOpen.has(key))p2LayoutOpen.delete(key);else p2LayoutOpen.add(key);render();p2Refocus(p2Sel('data-layout-filter',key));return;}
@@ -1303,6 +1374,9 @@ document.addEventListener('change',e=>{
  // Layout: liga/desliga a coluna (lembrado neste navegador); a lista não muda de página.
  const column=e.target.closest('[data-layout-column]');
  if(column){p2ColumnSet([column.dataset.layoutColumn],column.checked);render();p2Refocus(p2Sel('data-layout-column',column.dataset.layoutColumn));return;}
+ // M-371: a coluna de uma tag, embaixo de Estoque.
+ const tag=e.target.closest('[data-layout-tag]');
+ if(tag){p2TagsSet([tag.dataset.layoutTag],tag.checked);render();p2Refocus(p2Sel('data-layout-tag',tag.dataset.layoutTag));return;}
  // M-255: "Tabela de estoque" vale na hora, com o menu aberto (product-stock.js, sideStockTableChanged).
  if(e.target.matches('[data-layout-tabela-estoque]')){sideStockTableChanged(e.target.checked);p2Refocus('[data-layout-tabela-estoque]');return;}
  // M-294: "Com prioridade" marca (ou desmarca) todas as tags do filtro Prioridade.

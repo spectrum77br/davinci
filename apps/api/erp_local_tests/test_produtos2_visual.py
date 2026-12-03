@@ -1393,3 +1393,24 @@ def test_m276_ncm_em_venda_com_a_duimp_em_uma_coluna():
     assert "rulesRequest('PUT',rulesUrl(sku),{ncm:limpo.ncm})" in codigo
     assert "Bling" not in ncm and "bling" not in ncm
     assert "data-p2-ncm" not in _mudanca(js), "M-362: grava sozinho, não conta como mudança"
+
+
+# M-371 (03/12/2026): as tags de envio embaixo de Estoque, no Layout, e o quadro do filtro (o mesmo no Layout, no
+# botão Estoque da barra e no Excel). O comportamento está em ui.cjs.
+def test_m371_tags_no_layout_e_quadro_do_estoque_com_as_medidas_do_pedido():
+    css = _css()
+    assert _regra(css, ".catalog-bar .p2-layout-menu .p2-layout-tag>label") == "padding-left:24px"
+    assert "font-size:12px;font-weight:400" in _regra(css, ".p2-layout-tag>span")
+    assert _regra(css, ".p2-layout-filter[data-layout-filter-box=stock]") == "margin-left:4px"
+    grade = _regra(css, ".p2-estoque")
+    assert "grid-template-columns:40px repeat(3,minmax(0,1fr))" in grade
+    assert "font-size:12px;font-weight:400;line-height:24px" in grade
+    assert _regra(css, ".p2-estoque>b") == "font-size:11px;font-weight:600;line-height:22px;text-align:center;text-transform:none"
+    # As caixinhas como as dos outros menus da barra: 16px, na cor do tema.
+    assert _regra(css, ".catalog-bar .p2-estoque input[type=checkbox]") == _regra(css, ".catalog-bar .lst-menu input[type=checkbox],.catalog-bar .lst-menu input[type=radio]")
+    # O menu rola; nenhuma cor nova e nenhum texto cita o Bling.
+    assert "overflow-y:auto" in _regra(css, ".catalog-bar .catalog-bar-menu:has(.p2-estoque)")
+    bloco = css[css.index("/* M-371") : css.index("@media(max-width:900px){.p2-split{")]
+    assert set(re.findall(r"#[0-9a-f]{3,6}\b|rgb\([^)]*\)", bloco)) <= {"rgb(229,231,235)", "rgb(15,23,42)"}
+    js = (STATIC / "product-list.js").read_text(encoding="utf-8")
+    assert "Bling" not in js[js.index("function p2EstoqueQuadro") : js.index("// Passa nos filtros")]

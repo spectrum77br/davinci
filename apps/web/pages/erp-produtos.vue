@@ -16,6 +16,7 @@ definePageMeta({ middleware: ['erp'] })
 // estoque da direita sempre na tela, ou só ao clicar no estoque).
 // M-294 (02/12/2026): o item Layout diz que a coluna Prioridade também começa desmarcada.
 // M-363 (03/12/2026): a coluna Tag de envio saiu da lista; o item Estoque fala das tags lado a lado e do Total.
+// M-371 (03/12/2026): o item Layout ganha, no fim, a frase das tags e do filtro do Estoque; o Excel segue esse filtro.
 const AJUDA_LISTA = {
   titulo: 'Estoque',
   conteudo: [
@@ -41,8 +42,8 @@ const AJUDA_LISTA = {
       itens: [
         { termo: 'Buscar', texto: 'procura por código (SKU), nome ou EAN.' },
         { termo: 'Estoque, Tags, Categoria e Situação', texto: 'filtram a lista e podem ser usados juntos. Tags é a tag de envio (o fim do código).' },
-        { termo: 'Layout', texto: 'escolhe as colunas (fica lembrado neste navegador) e, em "Filtrar", filtra por coluna. Certificado, Composição, Dimensões, DUIMP, Formato, Garantia e Prioridade começam desmarcadas. Tabela de estoque deixa o quadro da direita sempre na tela; desligada, ele aparece ao clicar no estoque e some no segundo clique.' },
-        { termo: 'Excel', texto: 'baixa a lista em Excel; o que baixar é escolhido no próprio menu (não segue a busca nem os filtros da tela).' },
+        { termo: 'Layout', texto: 'escolhe as colunas (fica lembrado neste navegador) e, em "Filtrar", filtra por coluna. Certificado, Composição, Dimensões, DUIMP, Formato, Garantia e Prioridade começam desmarcadas. Tabela de estoque deixa o quadro da direita sempre na tela; desligada, ele aparece ao clicar no estoque e some no segundo clique. Em Estoque, cada tag de envio mostra o saldo; o Filtrar vale para o Total (Geral) ou para uma tag.' },
+        { termo: 'Excel', texto: 'baixa a lista em Excel; o que baixar é escolhido no próprio menu (não segue a busca nem os filtros da tela, só o do Estoque).' },
         { termo: 'Atualizar', texto: 'lê de novo os produtos, o estoque e as colunas que vêm do DaVinci.' },
         { termo: 'Configuração', texto: 'altera de uma vez, nos produtos marcados, Categoria, Preço ou Tag. O Preço daqui é um preço interno do cadastro: não muda os anúncios nem a Tabela de Preços. Trocar a Tag muda o código do produto.' },
         { termo: 'Incluir', texto: 'copia um produto ou kit com outra tag de envio. Só administrador.' },

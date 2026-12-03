@@ -100,7 +100,8 @@ let sideStockListAt='';
 // disso, então não fecham, mesmo que a linha saia da página (ex.: o filtro Estoque depois de lançar).
 function sideStockSync(){
  if(!sideStockSku||p2SideTableOn())return;
- if(!p2ColumnShown('stock')){sideStockClose();return;}
+ // M-371: ou a coluna da tag dele (na peça aberta pelo kit, a do kit).
+ if(!p2ColumnShown('stock')||p2TagSumiu(sideStockFromKit||sideStockSku)){sideStockClose();return;}
  const key=sideStockListKey();if(key===sideStockListAt)return;
  sideStockListAt=key;
  if(!p2PaginaDe(p2Linhas()).some(l=>l.todos.includes(sideStockSku)))sideStockClose(); // M-363: a linha do número dele
@@ -761,6 +762,9 @@ function stockPaintSkus(skus,panel=true){
   const p=by.get(td.dataset.stockTotal),grupo=p&&p2Grupo(p);if(!grupo?.codigos.some(c=>want.has(c.sku)))continue;
   const text=p2StockTotal(grupo);if(td.textContent!==text)td.textContent=text;
  }
+ // M-371: e o saldo das tags no Layout aberto.
+ const tags=[...document.querySelectorAll('[data-layout-tag-saldo]')],soma=tags.length?p2TagSaldos():{};
+ for(const s of tags){const text=qty(soma[s.dataset.layoutTagSaldo]);if(s.textContent!==text)s.textContent=text;}
  if(panel&&sideStockSku&&want.has(sideStockSku))sideStockPaint();
 }
 
