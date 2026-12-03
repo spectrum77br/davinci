@@ -28,7 +28,7 @@ const PXA_PLATFORMS=Object.entries(ANU_PLATFORMS).sort((a,b)=>a[1].localeCompare
 // Colunas do Layout, na ordem da tabela, com a largura em px (a mesma do .pxa-col-… do
 // bling-layout.css). "Nome do produto" (260px) fica fora: é sempre a primeira e fica fixa ao rolar.
 const pxaColumns=[
- ...[['cor','Cor',100],['sku','SKU do anúncio',160],['categoria','Categoria',140],['categoria_venda','Categoria de venda',140],['condicao','Condição',100],['estoque','Estoque',90]].map(([key,label,width])=>({key,label,width})),
+ ...[['cor','Cor',100],['sku','Código do anúncio',160],['categoria','Categoria',140],['categoria_venda','Categoria de venda',140],['condicao','Condição',100],['estoque','Estoque',90]].map(([key,label,width])=>({key,label,width})),
  ...PXA_PLATFORMS.map(([id,label])=>({key:`plat_${id}`,label,width:140,plataforma:id})),
 ];
 // Todas abrem marcadas; a escolha fica neste navegador ({chave: true/false}), como na aba Anúncios.

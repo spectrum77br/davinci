@@ -22,10 +22,11 @@ function productViewTabs(){if(typeof flexAcessoEnsure==='function')flexAcessoEns
 
 // Colunas na ordem do pedido (M-162 item 5): chave, nome (no Layout e no cabeçalho) e largura em px
 // (a mesma do .lst-col-<chave> do bling-layout.css). Abre com 9: sem Equipe e sem os dois nomes. A
-// Situação tem 120 (eram 100) desde 30/11: "Nada a vincular" não cabia inteiro.
+// Situação tem 120 (eram 100) desde 30/11: "Nada a vincular" não cabia inteiro. M-274 (03/12/2026): "Código do
+// anúncio" e "Código do produto" no lugar de "SKU do…" (cabeçalho, Layout e Excel); as chaves não mudam.
 const anuColumns=[
  ['plataforma','Plataforma',110],['conta','Conta',110],['equipe','Equipe',72],['anuncio','Anúncio',140],['variacao','Anúncio variação',140],
- ['nome_anuncio','Nome do anúncio',240],['nome_produto','Nome do produto',240],['sku_anuncio','SKU do anúncio',200],['sku_produto','SKU do produto',200],
+ ['nome_anuncio','Nome do anúncio',240],['nome_produto','Nome do produto',240],['sku_anuncio','Código do anúncio',200],['sku_produto','Código do produto',200],
  ['estoque_anuncio','Estoque anúncio',110],['estoque_produto','Estoque produto',110],['situacao','Situação',120],
 ].map(([key,label,width])=>({key,label,width}));
 const ANU_COLUMNS_KEY='erp.produtos2.anuncios.colunas',anuHiddenByDefault=new Set(['equipe','nome_anuncio','nome_produto']);
@@ -48,7 +49,7 @@ const anuVisibleColumns=()=>anuColumns.filter(c=>anuColumnShown(c.key));
 const anuFilterNames={plataforma:'Plataforma',conta:'Contas',equipe:'Equipes',situacao:'Situação',estoque_anuncio:'Estoque anúncio',virtual:'Estoque virtual',estoque_produto:'Estoque produto'};
 const ANU_STOCK=[['negativo','Negativo'],['positivo','Positivo'],['zerado','Zerado']];
 // O "Filtrar" de cada coluna no Layout; no Estoque anúncio, à parte, Com/Sem virtual (item 8).
-const anuLayoutFilters={plataforma:['plataforma'],conta:['conta'],equipe:['equipe'],estoque_anuncio:['estoque_anuncio','virtual'],estoque_produto:['estoque_produto'],situacao:['situacao']};
+const anuLayoutFilters={plataforma:['plataforma'],conta:['conta'],equipe:['equipe'],sku_anuncio:['codigo_anuncio'],sku_produto:['codigo_produto'],estoque_anuncio:['estoque_anuncio','virtual'],estoque_produto:['estoque_produto'],situacao:['situacao']};
 const ANU_PLATFORMS={aliexpress:'AliExpress',amazon:'Amazon',carrefour:'Carrefour',magalu:'Magalu',ml:'Mercado Livre',netshoes:'Netshoes',shein:'Shein',shopee:'Shopee',temu:'Temu',tiktok:'TikTok'};
 // Situação (30/11): quem decide é o ERP. "Avulso" = SKU genérico ("xx" e um número: xx1, xx2…), não é
 // para vincular; "Nada a vincular" = nada a fazer agora (encerrado na loja, não publicado na Magalu, sem
@@ -60,6 +61,19 @@ const ANU_NADA='Nada a vincular',ANU_NADA_CHAVE='nada_a_vincular';
 const ANU_SITUACOES=[['sem_vinculo','Sem vínculo'],['vinculado','Vinculado'],['avulso','Avulso'],[ANU_NADA_CHAVE,ANU_NADA]];
 const ANU_NEUTRO={situacao:[ANU_NADA_CHAVE]};
 let anuOff=Object.fromEntries(Object.keys(anuFilterNames).map(k=>[k,new Set(ANU_NEUTRO[k]||[])]));
+// M-274 (03/12/2026): o "Filtrar" do Código do anúncio e do Código do produto (só no Layout desta aba). A
+// lista de códigos vem do ERP (GET /api/erp-local/anuncios/codigos, até 50 por vez, com a busca da caixa) e o
+// filtro vai ao ERP como modo + códigos (M-269): "menos" = todos menos os desmarcados (o começo, sem filtro
+// enquanto a lista está vazia) e "so" = só os marcados (vazio: nenhuma linha). Os códigos ficam sem maiúscula
+// nem espaço nas pontas, um por linha; "(em branco)" vai como __branco__. Não ficam guardados.
+const ANU_BRANCO='__branco__',ANU_COD_MAX=4000,ANU_COD_TETO='Códigos demais neste filtro. Nada mudou.';
+const ANU_COD_COLUNA={codigo_anuncio:'anuncio',codigo_produto:'produto'};
+const anuNorm=v=>String(v??'').trim().toLowerCase();
+const anuCodNovo=()=>({modo:'menos',lista:new Set(),busca:'',buscou:'',itens:null,total:0,em_branco:0,erro:'',teto:false,seq:0,timer:0});
+const anuCodigos={codigo_anuncio:anuCodNovo(),codigo_produto:anuCodNovo()};
+const anuCodOn=c=>c.modo==='so'||c.lista.size>0;
+const anuCodMarcado=(c,v)=>c.lista.has(anuNorm(v))===(c.modo==='so');
+const anuCodTexto=lista=>[...lista].join('\n');
 // As opções de Plataforma/Contas/Equipes vêm da resposta do ERP e ficam até a próxima resposta boa.
 let anuLists={plataformas:[],contas:[],equipes:['1','2','3']};
 const anuAZ=(a,b)=>a[1].localeCompare(b[1],'pt-BR');
@@ -75,8 +89,8 @@ function anuOptions(key){
 // dela, ver lstT mais abaixo); estas três são as da aba Anúncios. Filtro ligado = o desmarcado não é o
 // "sem filtro" da chave: nada desmarcado, ou o t.neutral dela (só a Situação da aba Anúncios tem).
 const lstChecked=(t,key)=>t.options(key).map(([v])=>v).filter(v=>!t.off[key].has(v));
-const lstFilterOn=(t,key)=>{const off=t.options(key).map(([v])=>v).filter(v=>t.off[key].has(v)),base=t.neutral?.[key]||[];return off.length!==base.length||off.some(v=>!base.includes(v));};
-const lstNothing=t=>Object.keys(t.off).some(k=>t.options(k).length>0&&!lstChecked(t,k).length);
+const lstFilterOn=(t,key)=>{if(t.codes?.[key])return anuCodOn(t.codes[key]);const off=t.options(key).map(([v])=>v).filter(v=>t.off[key].has(v)),base=t.neutral?.[key]||[];return off.length!==base.length||off.some(v=>!base.includes(v));};
+const lstNothing=t=>Object.keys(t.off).some(k=>t.options(k).length>0&&!lstChecked(t,k).length)||Object.values(t.codes||{}).some(c=>c.modo==='so'&&!c.lista.size);
 const anuChecked=key=>lstChecked(anuTab,key);
 const anuFilterOn=key=>lstFilterOn(anuTab,key);
 const anuNothing=()=>lstNothing(anuTab);
@@ -84,6 +98,8 @@ const anuNothing=()=>lstNothing(anuTab);
 function anuParams(){
  const p=new URLSearchParams(),q=anuQuery.trim().slice(0,LST_QUERY_MAX);if(q)p.set('q',q);
  for(const key of Object.keys(anuOff))if(anuFilterOn(key))p.set(key,anuChecked(key).join(','));
+ // M-274: o modo e os códigos (um por linha), só com o filtro ligado.
+ for(const [key,c] of Object.entries(anuCodigos))if(anuCodOn(c)){p.set(`${key}_modo`,c.modo);p.set(key,anuCodTexto(c.lista));}
  return p;
 }
 
@@ -178,7 +194,7 @@ function anuStockCell(r){
   :`<span>${esc(text)}</span>`;
  return `<td class="lst-stock${open?' is-open':''}"${anuTip(tip)}><span class="lst-in">${number}${anuMark(marks)}</span></td>`;
 }
-// SKU do produto (M-163 itens 1, 4 e 5): fora do "Vinculado" ("Sem vínculo", "Avulso", "Nada a vincular") =
+// Código do produto (M-163 itens 1, 4 e 5; até a M-274, "SKU do produto"): fora do "Vinculado" ("Sem vínculo", "Avulso", "Nada a vincular") =
 // "Vincular" (ou "variações não lidas"); "Vinculado" = o SKU, que abre o mesmo menu, com " · manual" ou
 // " · SKU diferente".
 function anuSkuCell(r){
@@ -254,11 +270,77 @@ function lstFilterMenu(t,key){
 const lstLayoutFiltered=t=>[...new Set(Object.values(t.layoutFilters).flat())].some(k=>lstFilterOn(t,k));
 function lstLayoutBox(t,col){
  const keys=t.layoutFilters[col],label=t.columns.find(c=>c.key===col).label;
- const group=(key,i)=>{const options=t.options(key);return `<div${i?' class="lst-layout-sep"':''} data-lst-layout-group="${key}"><div class="catalog-bar-menu-head"><button type="button" data-lst-all="${key}">Marcar todas</button><span aria-hidden="true">·</span><button type="button" data-lst-none="${key}">Limpar</button></div><div class="p2-layout-values">${lstOptionBoxes(t,key,options)||'<p class="catalog-bar-note">Nenhuma opção na lista.</p>'}</div></div>`;};
+ const group=(key,i)=>{if(t.codes?.[key])return anuCodBox(key);const options=t.options(key);return `<div${i?' class="lst-layout-sep"':''} data-lst-layout-group="${key}"><div class="catalog-bar-menu-head"><button type="button" data-lst-all="${key}">Marcar todas</button><span aria-hidden="true">·</span><button type="button" data-lst-none="${key}">Limpar</button></div><div class="p2-layout-values">${lstOptionBoxes(t,key,options)||'<p class="catalog-bar-note">Nenhuma opção na lista.</p>'}</div></div>`;};
  return `<div class="p2-layout-filter" data-lst-layout-box="${col}" role="group" aria-label="Filtrar ${esc(label)}">${keys.map(group).join('')}</div>`;
 }
+// M-274: a caixa do Código do anúncio / Código do produto, como a do Produto modelo da aba Produtos: a busca
+// ("Buscar código…"), "Marcar todas · Limpar", a lista com rolagem ("(em branco)" em primeiro, some com a busca)
+// e o rodapé.
+function anuCodItens(key){
+ const c=anuCodigos[key],vals=[...(c.buscou?[]:[[ANU_BRANCO,'(em branco)']]),...(c.itens||[]).map(v=>[v,v])];
+ return vals.map(([v,x])=>`<label><input type="checkbox" data-lst-cod="${key}" value="${esc(v)}" ${anuCodMarcado(c,v)?'checked':''}>${esc(x)}</label>`).join('');
+}
+function anuCodRodape(c){
+ if(c.teto)return {texto:ANU_COD_TETO,erro:true};
+ if(c.erro)return {texto:c.erro,erro:false};
+ if(!c.itens)return {texto:'Carregando os códigos…',erro:false};
+ const n=c.itens.length,q=c.buscou;
+ if(!q)return {texto:c.total>n?`Mostrando ${qty(n)} de ${qty(c.total)} códigos. Digite para achar outro.`:c.total?`${plural(c.total,'código','códigos')}.`:'Nenhum código.',erro:false};
+ if(!c.total)return {texto:`Nenhum código com "${q}".`,erro:false};
+ return {texto:c.total>n?`Mostrando ${qty(n)} de ${qty(c.total)} códigos com "${q}".`:`${plural(c.total,'código','códigos')} com "${q}".`,erro:false};
+}
+function anuCodBox(key){
+ const c=anuCodigos[key],f=anuCodRodape(c);
+ return `<div data-lst-layout-group="${key}"><label class="lst-menu-search p2-layout-busca">${catalogBarIcons.search}<input data-lst-cod-q="${key}" data-lst-focus="cod-q-${key}" value="${esc(c.busca)}" maxlength="${LST_QUERY_MAX}" placeholder="Buscar código…" aria-label="Buscar código" autocomplete="off"></label><div class="catalog-bar-menu-head"><button type="button" data-lst-all="${key}">Marcar todas</button><span aria-hidden="true">·</span><button type="button" data-lst-none="${key}">Limpar</button></div><div class="p2-layout-values" data-lst-cod-list="${key}">${anuCodItens(key)}</div><p class="lst-cod-foot${f.erro?' is-erro':''}" data-lst-cod-foot="${key}" aria-live="polite">${esc(f.texto)}</p></div>`;
+}
+// Só a lista e o rodapé (a resposta do ERP, a mensagem do teto): quem digita na busca não perde o texto, o
+// foco nem a rolagem. Lista de outra busca volta ao topo.
+function anuCodPaint(key,{topo=false}={}){
+ const box=document.querySelector(`[data-lst-layout-group="${key}"]`);if(!box)return;
+ const list=box.querySelector('[data-lst-cod-list]'),foot=box.querySelector('[data-lst-cod-foot]'),a=document.activeElement;
+ const focado=list&&a&&list.contains(a)&&a.matches?.('[data-lst-cod]')?a.value:null;
+ if(list){const top=list.scrollTop;list.innerHTML=anuCodItens(key);list.scrollTop=topo?0:top;if(focado!==null)list.querySelector(`[data-lst-cod][value="${anuSel(focado)}"]`)?.focus();}
+ if(foot){const f=anuCodRodape(anuCodigos[key]);foot.textContent=f.texto;foot.classList.toggle('is-erro',f.erro);}
+}
+async function anuCodLer(key){
+ const c=anuCodigos[key],q=c.busca.trim(),seq=++c.seq;clearTimeout(c.timer);
+ let d=null,erro='';
+ try{
+  const p=new URLSearchParams({coluna:ANU_COD_COLUNA[key],q,limite:'50'});
+  const r=await fetch('/api/erp-local/anuncios/codigos?'+p,{headers:{Accept:'application/json'}});d=await r.json().catch(()=>null);
+  if(!r.ok||!d||!Array.isArray(d.itens))throw new Error(d?.message||d?.detail?.message||(typeof d?.detail==='string'?d.detail:'')||'Não foi possível ler os códigos.');
+ }catch(e){erro=e?.message||'Não foi possível ler os códigos.';d=null;}
+ if(c.seq!==seq)return;
+ c.erro=erro;
+ const outra=!!d&&q!==c.buscou;
+ if(d){c.itens=d.itens.map(String);c.total=Number(d.total??d.itens.length);c.em_branco=Number(d.em_branco||0);c.buscou=q;}
+ else if(!c.itens)c.itens=[];
+ anuCodPaint(key,{topo:outra});
+}
+// Abrir a caixa: a busca vazia e a lista do começo (as marcas ficam).
+function anuCodAbrir(key){const c=anuCodigos[key];clearTimeout(c.timer);Object.assign(c,{busca:'',buscou:'',itens:null,total:0,em_branco:0,erro:'',teto:false});c.seq++;}
+// Uma mudança das marcas: com mais de 4.000 letras não entra (a caixinha volta e o rodapé avisa em vermelho).
+function anuCodAplicar(key,novo,focus){
+ const c=anuCodigos[key];
+ if(anuCodTexto(novo.lista).length>ANU_COD_MAX){c.teto=true;anuCodPaint(key);return false;}
+ c.modo=novo.modo;c.lista=novo.lista;c.teto=false;
+ lstFilterChanged(anuTab,focus);return true;
+}
+function anuCodMarcar(key,value,checked){
+ const c=anuCodigos[key],k=anuNorm(value),lista=new Set(c.lista);
+ if((c.modo==='so')===checked)lista.add(k);else lista.delete(k);
+ return anuCodAplicar(key,{modo:c.modo,lista},anuOpt('data-lst-cod',key,value));
+}
+// Sem busca: "Marcar todas" = o começo e "Limpar" = só os marcados, nenhum (nenhuma linha). Com busca, valem
+// só para os códigos da caixa.
+function anuCodTodos(key,on){
+ const c=anuCodigos[key];let novo;
+ if(!c.buscou)novo=on?{modo:'menos',lista:new Set()}:{modo:'so',lista:new Set()};
+ else{const lista=new Set(c.lista);for(const v of c.itens||[]){const k=anuNorm(v);if((c.modo==='so')===on)lista.add(k);else lista.delete(k);}novo={modo:c.modo,lista};}
+ return anuCodAplicar(key,novo,anuOpt(on?'data-lst-all':'data-lst-none',key));
+}
 // Layout: "Marcar todas · Limpar" (só as colunas), as colunas da aba e o "Filtrar" nas que têm filtro
-// (Anúncios, item 8: as 12 colunas e o "Filtrar" nas seis do pedido).
+// (Anúncios, item 8: as 12 colunas e o "Filtrar" nas seis do pedido; M-274: e nas duas de código, oito).
 function lstLayoutMenu(t){
  const open=anuMenu==='layout';
  const row=c=>{
@@ -279,7 +361,7 @@ function lstBar(t,count,atualizar){
 function lstFilterChanged(t,focus){t.changed();anuRender();anuRefocus(focus);}
 // A aba Anúncios no formato de lstT().
 const anuTab={
- escopo:'anuncios',barId:'anuncios-bar',columns:anuColumns,filterNames:anuFilterNames,layoutFilters:anuLayoutFilters,off:anuOff,neutral:ANU_NEUTRO,
+ escopo:'anuncios',barId:'anuncios-bar',columns:anuColumns,filterNames:anuFilterNames,layoutFilters:anuLayoutFilters,off:anuOff,neutral:ANU_NEUTRO,codes:anuCodigos,
  options:anuOptions,shown:anuColumnShown,set:anuColumnSet,
  query:()=>anuQuery,search(value){anuQuery=value;anuOffset=0;if(anuOnTab())anuRender();},
  changed(){anuOffset=0;},page(step){anuOffset=Math.max(0,anuOffset+ANU_PAGE*step);},
@@ -557,13 +639,13 @@ function anuPopPlace(){
 // a sugestão e a busca inicial; escolha única: marcar vincula, desmarcar desfaz, e os dois fecham.
 function anuVincularHtml(pop,row){
  const code=t=>`<span class="lst-code">${esc(t||ANU_DASH)}</span>`;
- const partes=[`Anúncio ${code(row.anuncio)}`];if(row.variacao)partes.push(`variação ${code(row.variacao)}`);partes.push(`SKU no anúncio: ${code(row.sku_anuncio)}`);
+ const partes=[`Anúncio ${code(row.anuncio)}`];if(row.variacao)partes.push(`variação ${code(row.variacao)}`);partes.push(`Código no anúncio: ${code(row.sku_anuncio)}`);
  const antes=row.antes_sku?String(row.antes_sku):'';
  const notas=[`<p class="lst-pop-note" data-lst-vinc-anuncio>${partes.join(' · ')}</p>`];
  if(antes)notas.push(`<p class="lst-pop-note">${esc(/^Antes:/.test(antes)?antes:`Antes: ${antes} (produto excluído).`)}</p>`);
- if(pop.sugestao?.sku)notas.push(`<p class="lst-pop-note lst-pop-tip" data-lst-vinc-sugestao>Sugestão: ${code(pop.sugestao.sku)} tem o mesmo SKU do anúncio, só muda a pontuação.</p>`);
+ if(pop.sugestao?.sku)notas.push(`<p class="lst-pop-note lst-pop-tip" data-lst-vinc-sugestao>Sugestão: ${code(pop.sugestao.sku)} tem o mesmo código do anúncio, só muda a pontuação.</p>`);
  if(row.desfeito_a_mao&&row.situacao!=='Vinculado')notas.push('<p class="lst-pop-note">Para voltar, marque o produto de novo.</p>');
- return `<div class="lst-pop" data-lst-pop="vincular" role="dialog" aria-label="Vincular a um produto"><div class="lst-pop-title">Vincular a um produto</div>${notas.join('')}<label class="lst-pop-search">${catalogBarIcons.search}<input data-lst-vinc-q data-lst-focus="vinc-q" value="${esc(pop.q)}" maxlength="${LST_QUERY_MAX}" placeholder="Buscar por SKU ou nome..." aria-label="Buscar por SKU ou nome" autocomplete="off"></label><div class="lst-pop-list" data-lst-vinc-list>${anuVincularItems(pop,row)}</div><p class="lst-pop-foot" data-lst-vinc-foot>${esc(anuVincularFoot(pop))}</p></div>`;
+ return `<div class="lst-pop" data-lst-pop="vincular" role="dialog" aria-label="Vincular a um produto"><div class="lst-pop-title">Vincular a um produto</div>${notas.join('')}<label class="lst-pop-search">${catalogBarIcons.search}<input data-lst-vinc-q data-lst-focus="vinc-q" value="${esc(pop.q)}" maxlength="${LST_QUERY_MAX}" placeholder="Buscar por SKU ou nome..." aria-label="Buscar por SKU ou nome" autocomplete="off"></label><div class="lst-pop-list" data-lst-vinc-list>${anuVincularItems(pop,row)}</div><p class="lst-pop-foot${pop.enterErro?' is-erro':''}" data-lst-vinc-foot aria-live="polite">${esc(anuVincularFoot(pop))}</p></div>`;
 }
 // O produto do vínculo fica no alto, marcado, mesmo fora da busca (é desmarcando que se desfaz).
 function anuVincularItems(pop,row){
@@ -572,23 +654,27 @@ function anuVincularItems(pop,row){
  if(atual&&pop.itens&&!itens.some(i=>String(i.id)===atual))itens=[{id:atual,sku:row.produto_sku,nome:row.produto_nome},...itens];
  return itens.map(i=>`<label class="lst-pop-item"><input type="checkbox" data-lst-vinc-item="${esc(i.id)}" ${String(i.id)===atual?'checked':''}><span class="lst-pop-sku">${esc(i.sku)}</span><span class="lst-pop-nome"${anuTip(i.nome)}>${esc(i.nome)}</span></label>`).join('');
 }
+// M-274 item 9: com a lista inteira, como achar o produto (marcar ou o código inteiro com Enter). O Enter
+// recusado deixa o rodapé em vermelho até a pessoa digitar de novo.
+const ANU_VINC_TODOS='Só aparecem códigos cadastrados na tabela de produtos. Marque na lista ou digite o código inteiro e aperte Enter.';
 function anuVincularFoot(pop){
+ if(pop.enterErro)return pop.enterErro;
  if(pop.erro)return pop.erro;
  if(!pop.itens)return 'Carregando os produtos…';
  if(!pop.itens.length)return 'Nenhum produto com essa busca.';
- return pop.total>pop.mostrando?`Mostrando ${qty(pop.mostrando)} de ${qty(pop.total)} produtos ativos. Digite para achar outro.`:'Só aparecem produtos ativos.';
+ return pop.total>pop.mostrando?`Mostrando ${qty(pop.mostrando)} de ${qty(pop.total)} produtos ativos. Digite para achar outro.`:ANU_VINC_TODOS;
 }
 function anuVincularPaint(pop){
  if(anuPop!==pop)return;
  const row=anuPopRow(),list=document.querySelector('[data-lst-vinc-list]'),foot=document.querySelector('[data-lst-vinc-foot]');
- if(list)list.innerHTML=anuVincularItems(pop,row);if(foot)foot.textContent=anuVincularFoot(pop);
+ if(list)list.innerHTML=anuVincularItems(pop,row);if(foot){foot.textContent=anuVincularFoot(pop);foot.classList.toggle('is-erro',!!pop.enterErro);}
  const tip=document.querySelector('[data-lst-vinc-sugestao]');
  if(pop.sugestao?.sku&&!tip)anuRender();
 }
 function anuVincularOpen(chave){
  const row=anuRowOf(chave);if(!row)return;
  anuMenuClose();atualizarFechar();anuPopClose();
- anuPop={tipo:'vincular',chave_id:chave,row,q:'',itens:null,total:0,mostrando:0,sugestao:null,erro:'',editado:false,seq:0};
+ anuPop={tipo:'vincular',chave_id:chave,row,q:'',itens:null,total:0,mostrando:0,sugestao:null,erro:'',editado:false,seq:0,enterErro:'',enterSeq:0};
  anuRender();
  const box=document.querySelector('[data-lst-vinc-q]');if(box)box.focus();
  anuVincularSearch(anuPop,null,true);
@@ -615,6 +701,38 @@ async function anuVincularSearch(pop,q,first){
   pop.itens=d.itens;pop.total=Number(d.total??d.itens.length);pop.mostrando=Number(d.mostrando??d.itens.length);
  }else if(!pop.itens)pop.itens=[];
  anuVincularPaint(pop);
+}
+// M-274 itens 7 e 8: Enter na busca do Vincular pede ao ERP o produto de código igual ao texto (exato=1). Código
+// inteiro de produto ativo (maiúscula e espaço nas pontas não contam; a tela confere): vincula como se marcasse;
+// se já é o da linha, só fecha. Senão o menu fica, com o foco na busca, o rodapé em vermelho (o motivo do ERP)
+// e a lista seguindo o texto. Sem digitar, só a sugestão vincula; texto vazio, nada. Enter cancela a espera de
+// 250 ms; a resposta não vale com o texto mudado ou o menu fechado.
+const ANU_ENTER_MOTIVO={inativo:'Este código está inativo na tabela de produtos. Nada foi gravado.',sem_copia:'Este código ainda não chegou à cópia do DaVinci. Nada foi gravado.'};
+const ANU_ENTER_NAO='Código não cadastrado na tabela de produtos. Nada foi gravado.';
+async function anuVincularEnter(pop,text){
+ const row=anuPopRow();if(!row||anuBusy.has(row.chave_id))return;
+ if(!pop.editado&&!pop.sugestao?.sku)return;
+ const raw=pop.q,q=String(text??'').trim();if(!q)return;
+ clearTimeout(anuPopTyping);
+ const seq=++pop.enterSeq,p=new URLSearchParams({chave_id:pop.chave_id,q:q.slice(0,LST_QUERY_MAX),exato:'1'});
+ let d=null,erro='';
+ try{
+  const r=await fetch('/api/erp-local/anuncios/produtos?'+p,{headers:{Accept:'application/json'}});d=await r.json().catch(()=>null);
+  if(!r.ok||!d||!Array.isArray(d.itens))throw new Error(d?.message||'Não foi possível ler os produtos.');
+ }catch(e){erro=e?.message||'Não foi possível ler os produtos.';d=null;}
+ if(anuPop!==pop||pop.enterSeq!==seq||pop.q!==raw||anuBusy.has(row.chave_id))return;
+ if(!d){pop.erro=erro;anuVincularPaint(pop);return;}
+ const item=d.itens.find(i=>anuNorm(i?.sku)===anuNorm(q));
+ if(item){
+  const atual=anuPopRow()||row,mesmo=atual.situacao==='Vinculado'&&!!atual.produto_id&&String(atual.produto_id)===String(item.id);
+  anuPopClose({focus:true,save:false});
+  if(!mesmo)anuLink(atual,item,{focus:true});
+  return;
+ }
+ pop.enterErro=ANU_ENTER_MOTIVO[d.motivo]||ANU_ENTER_NAO;
+ anuVincularPaint(pop);
+ const box=document.querySelector('[data-lst-vinc-q]');if(box&&document.activeElement!==box)box.focus();
+ anuVincularSearch(pop,pop.q,false);
 }
 const anuVariation=v=>v===null||v===undefined||v===''?null:String(v);
 // A linha depois da gravação, com o vínculo que a rota devolveu (VinculoOut).
@@ -769,11 +887,11 @@ async function anuVirtualSave(pop,{enter=false,focus=enter}={}){
 // ─── Desenho, foco e eventos ─────────────────────────────────────────────────────────────────────
 // Redesenha mantendo o foco (e o cursor) onde a pessoa estava: um campo (data-lst-focus), uma caixa
 // de um menu ou um botão da aba. A resposta do ERP chega depois e redesenha de novo: o foco fica.
-const ANU_FOCUS_ATTRS=['data-lst-focus','data-lst-option','data-lst-column','data-lst-layout-filter','data-lst-all','data-lst-none','data-lst-layout-all','data-lst-layout-none','data-lst-menu','data-lst-anchor','data-lst-page','data-lst-excel','data-lst-fora-mostrar','data-lst-fora-voltar','data-lst-vinc-item','data-atualizar-modo','data-atualizar-conta','data-atualizar-menu','data-atualizar-go'];
+const ANU_FOCUS_ATTRS=['data-lst-focus','data-lst-option','data-lst-cod','data-lst-column','data-lst-layout-filter','data-lst-all','data-lst-none','data-lst-layout-all','data-lst-layout-none','data-lst-menu','data-lst-anchor','data-lst-page','data-lst-excel','data-lst-fora-mostrar','data-lst-fora-voltar','data-lst-vinc-item','data-atualizar-modo','data-atualizar-conta','data-atualizar-menu','data-atualizar-go'];
 function anuFocusOf(el){
  if(!el||el===document.body||!el.getAttribute)return '';
  const attr=ANU_FOCUS_ATTRS.find(a=>el.hasAttribute(a));if(!attr)return '';
- const value=['data-lst-option','data-atualizar-modo'].includes(attr)?`[value="${anuSel(el.value)}"]`:'';
+ const value=['data-lst-option','data-lst-cod','data-atualizar-modo'].includes(attr)?`[value="${anuSel(el.value)}"]`:'';
  return `[${attr}="${anuSel(el.getAttribute(attr))}"]${value}`;
 }
 // Quem digita na busca da barra não perde o que digitou: a barra é refeita com a busca já enviada, e o
@@ -783,7 +901,10 @@ function anuRender(){
  const a=document.activeElement,selector=anuFocusOf(a);let pos=null;
  if(selector&&a.dataset.lstFocus)try{pos=[a.selectionStart,a.selectionEnd];}catch(_){}
  const typed=selector&&a.matches?.(LST_QUERY_BOX)?a.value:null;
+ // M-274: o menu Layout e as listas de código voltam à rolagem em que estavam.
+ const rolagens=[...document.querySelectorAll('[data-lst-menu-box=layout],[data-lst-cod-list]')].map(el=>[el.dataset.lstCodList?`[data-lst-cod-list="${el.dataset.lstCodList}"]`:'[data-lst-menu-box=layout]',el.scrollTop]);
  render();
+ for(const [sel,top] of rolagens){const el=document.querySelector(sel);if(el&&top)el.scrollTop=top;}
  if(!selector)return;
  const el=document.querySelector(selector);if(!el||el.disabled)return;
  if(typed!==null&&el.matches(LST_QUERY_BOX))el.value=typed;
@@ -833,6 +954,7 @@ document.addEventListener('click',e=>{
  const all=e.target.closest('[data-lst-all],[data-lst-none]');
  if(all){
   const t=lstT(),on=all.matches('[data-lst-all]'),key=all.dataset.lstAll||all.dataset.lstNone;
+  if(t.codes?.[key]){anuCodTodos(key,on);return;}
   const values=(key==='conta'&&all.dataset.lstScope==='bar'?lstContaOptions(t):t.options(key)).map(([v])=>v),off=new Set(t.off[key]);
   for(const v of values)if(on)off.delete(v);else off.add(v);
   t.off[key]=off;lstFilterChanged(t,anuOpt(on?'data-lst-all':'data-lst-none',key));return;
@@ -840,7 +962,14 @@ document.addEventListener('click',e=>{
  const columns=e.target.closest('[data-lst-layout-all],[data-lst-layout-none]');
  if(columns){const t=lstT(),on=columns.matches('[data-lst-layout-all]');t.set(t.columns.map(c=>c.key),on);anuRender();anuRefocus(on?'[data-lst-layout-all]':'[data-lst-layout-none]');return;}
  const filter=e.target.closest('[data-lst-layout-filter]');
- if(filter){const key=filter.dataset.lstLayoutFilter;if(anuLayoutOpen.has(key))anuLayoutOpen.delete(key);else anuLayoutOpen.add(key);anuRender();anuRefocus(anuOpt('data-lst-layout-filter',key));return;}
+ if(filter){
+  const t=lstT(),key=filter.dataset.lstLayoutFilter,abre=!anuLayoutOpen.has(key),codes=(t.layoutFilters[key]||[]).filter(k=>t.codes?.[k]);
+  if(abre)anuLayoutOpen.add(key);else anuLayoutOpen.delete(key);
+  if(abre)codes.forEach(anuCodAbrir);
+  anuRender();anuRefocus(anuOpt('data-lst-layout-filter',key));
+  if(abre)codes.forEach(anuCodLer);
+  return;
+ }
  const pager=e.target.closest('[data-lst-page]');
  if(pager){if(pager.disabled)return;lstT().page(Number(pager.dataset.lstPage));anuRender();return;}
  if(e.target.closest('[data-lst-excel]')){lstT().excel();return;}
@@ -854,6 +983,8 @@ document.addEventListener('click',e=>{
 });
 document.addEventListener('change',e=>{
  if(page!=='products'||editingProduct||!lstNaAba())return;
+ const cod=e.target.closest('[data-lst-cod]');
+ if(cod&&anuCodigos[cod.dataset.lstCod]){if(!anuCodMarcar(cod.dataset.lstCod,cod.value,cod.checked))cod.checked=!cod.checked;return;}
  const option=e.target.closest('[data-lst-option]');
  if(option){const t=lstT(),key=option.dataset.lstOption,off=new Set(t.off[key]);if(option.checked)off.delete(option.value);else off.add(option.value);t.off[key]=off;lstFilterChanged(t,anuOpt('data-lst-option',key,option.value));return;}
  const column=e.target.closest('[data-lst-column]');
@@ -880,8 +1011,14 @@ document.addEventListener('input',e=>{
   anuTyping=setTimeout(()=>{if(tab.query()!==value)tab.search(value);},250);return;
  }
  if(t.matches('[data-lst-contas-q]')){anuContaBusca=t.value;anuRender();return;}
+ if(t.matches('[data-lst-cod-q]')&&anuCodigos[t.dataset.lstCodQ]){
+  const key=t.dataset.lstCodQ,c=anuCodigos[key];c.busca=t.value;
+  if(c.teto){c.teto=false;anuCodPaint(key);}
+  clearTimeout(c.timer);c.timer=setTimeout(()=>anuCodLer(key),250);return;
+ }
  if(t.matches('[data-lst-vinc-q]')&&anuPop?.tipo==='vincular'){
   const pop=anuPop;pop.q=t.value;pop.editado=true;clearTimeout(anuPopTyping);
+  if(pop.enterErro){pop.enterErro='';anuVincularPaint(pop);}
   anuPopTyping=setTimeout(()=>anuVincularSearch(pop,pop.q,false),250);return;
  }
  if(t.matches('[data-lst-virtual-n]')&&anuPop?.tipo==='virtual'){const pop=anuPop;pop.numero=t.value;pop.editado=true;pop.erro='';anuVirtualPaint(pop);}
@@ -902,7 +1039,8 @@ document.addEventListener('keydown',e=>{
  }
  if(e.key!=='Enter')return;
  if(e.target.closest?.('[data-lst-pop="virtual"]')&&anuPop?.tipo==='virtual'){e.preventDefault();anuVirtualSave(anuPop,{enter:true});return;}
- if(e.target.matches?.('[data-lst-vinc-q],[data-lst-contas-q]'))e.preventDefault();
+ if(e.target.matches?.('[data-lst-vinc-q]')&&anuPop?.tipo==='vincular'){e.preventDefault();if(!e.isComposing&&e.keyCode!==229)anuVincularEnter(anuPop,e.target.value);return;}
+ if(e.target.matches?.('[data-lst-vinc-q],[data-lst-contas-q],[data-lst-cod-q]'))e.preventDefault();
 });
 // Rolar a lista (ou a página) fecha o menu da linha; rolar dentro do próprio menu, não. Logo depois de
 // um desenho o navegador pode acertar a rolagem sozinho: isso não conta.

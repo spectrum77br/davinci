@@ -64,12 +64,16 @@ function baseRows(filler=0){
  for(let i=0;i<filler;i++)rows.push(linha('i-ml-atlas',{anuncio:`MLB9${String(i).padStart(3,'0')}`,nome_anuncio:`Z filler ${String(i).padStart(3,'0')}`,sku_anuncio:`f${i}`}));
  return rows;
 }
+// M-274: anúncios com códigos compridos (90 letras), para o teto de 4.000 letras do filtro por código.
+function longRows(n){return Array.from({length:n},(_,i)=>linha('i-ml-atlas',{anuncio:`MLBL${String(i).padStart(3,'0')}`,nome_anuncio:`Longo ${i}`,sku_anuncio:`l${String(i).padStart(3,'0')}-`+'x'.repeat(86)}));}
+// O código de uma linha na coluna (M-269): anúncio = sku_anuncio; produto = só no "Vinculado"; "" = em branco.
+const codeOf=(r,col)=>col==='anuncio'?String(r.sku_anuncio||'').trim().toLowerCase():r.situacao==='Vinculado'?String(r.produto_sku||'').trim().toLowerCase():'';
 // O catálogo ativo do menu Vincular: o kit da sugestão, o celular e 120 outros "dg…".
 const CATALOGO=[{id:'p-kit',sku:'dg088.ci+a001.ci',nome:'Kit DG088 + A001'},{id:'p-dg088',sku:'dg088.ci',nome:'Celular DG088'},
  ...Array.from({length:120},(_,i)=>({id:`p-${i}`,sku:`dg${String(200+i)}.ci`,nome:`Celular ${200+i}`}))];
 const plain=v=>JSON.parse(JSON.stringify(v));
-function fake({filler=0,situacoes=false}={}){
- const f={calls:[],rows:[...baseRows(filler),...(situacoes?situacaoRows():[])],captured:'2026-11-29T10:00:00Z',aviso:null,jobs:[],refs:[],virt:{},onPoll:null,
+function fake({filler=0,situacoes=false,longos=0}={}){
+ const f={calls:[],rows:[...baseRows(filler),...(situacoes?situacaoRows():[]),...longRows(longos)],holdCodigos:null,holdExato:null,codigosFalha:null,motivos:{},captured:'2026-11-29T10:00:00Z',aviso:null,jobs:[],refs:[],virt:{},onPoll:null,
   contasResp:{contas:CONTAS.filter(c=>c.integration_id!=='i-am-kfa').map(c=>({...c,rotulo:`${c.conta} · ${c.plataforma_nome}`,leitor:'vincular',tem_leitor:true})),total:4,com_leitor:4,pode_atualizar:true,em_andamento:null},
   atualizarResp:null,vincularResp:null,desfazerResp:null};
  f.key=anuncio=>f.rows.find(r=>r.anuncio===anuncio).chave_id;
@@ -90,6 +94,13 @@ function fake({filler=0,situacoes=false}={}){
   if(ea)rows=rows.filter(r=>ea.includes(faixa(r.estoque_anuncio)));
   if(vi)rows=rows.filter(r=>vi.includes(r.virtual_ligado?'com':'sem'));
   if(ep)rows=rows.filter(r=>ep.includes(faixa(r.estoque_produto)));
+  // M-269/M-274: Código do anúncio / Código do produto, antes do fora_da_lista.
+  for(const col of ['anuncio','produto']){
+   const modo=p.get(`codigo_${col}_modo`);if(!modo)continue;
+   assert.ok(['so','menos'].includes(modo),'modo: '+modo);
+   const set=new Set(String(p.get(`codigo_${col}`)||'').split('\n').map(x=>x.trim().toLowerCase()).filter(Boolean).map(x=>x==='__branco__'?'':x));
+   rows=rows.filter(r=>set.has(codeOf(r,col))===(modo==='so'));
+  }
   // Sem o filtro de Situação, os "Nada a vincular" ficam fora e são contados (com os outros filtros). A
   // chave de antes (sem_produto) não está aqui de propósito: a tela só manda a nova.
   const fora=si?0:rows.filter(r=>r.situacao==='Nada a vincular').length;
@@ -108,8 +119,21 @@ function fake({filler=0,situacoes=false}={}){
   const row=f.rows.find(r=>r.chave_id===p.get('chave_id'));
   const sugestao=row?.sku_anuncio==='dg088.ci.a001.ci'?CATALOGO[0]:null;
   const busca=sugestao?sugestao.sku:row?.situacao==='Vinculado'?row.produto_sku:String(row?.sku_anuncio||'').split(/[.\-+ ]/)[0];
+  // M-269: exato=1 — no máximo o produto ativo de código igual; senão o motivo (f.motivos: código → motivo).
+  if(p.get('exato')==='1'){
+   const q=String(p.get('q')||'').trim().toLowerCase(),item=q?CATALOGO.find(i=>i.sku.toLowerCase()===q):null;
+   return plain({itens:item?[item]:[],mostrando:item?1:0,total:item?1:0,sugestao,busca_inicial:busca,motivo:!q||item?null:f.motivos[q]||'nao_cadastrado'});
+  }
   const q=String(p.get('q')||'').toLowerCase(),hits=CATALOGO.filter(i=>!q||i.sku.toLowerCase().includes(q)||i.nome.toLowerCase().includes(q)).sort((a,b)=>a.sku.localeCompare(b.sku));
   return plain({itens:hits.slice(0,50),mostrando:Math.min(50,hits.length),total:hits.length,sugestao,busca_inicial:busca});
+ };
+ // M-269: GET /anuncios/codigos — os códigos da coluna (uma vez cada, números em ordem), até 50, com a busca.
+ f.codigos=p=>{
+  const col=p.get('coluna'),q=String(p.get('q')||'').trim().toLowerCase(),limite=Number(p.get('limite')||50);
+  const spelled=new Map();let blank=0;
+  for(const r of f.rows){const c=codeOf(r,col);if(!c){blank++;continue;}if(!spelled.has(c))spelled.set(c,String(col==='anuncio'?r.sku_anuncio:r.produto_sku).trim());}
+  const all=[...spelled].sort((a,b)=>a[1].localeCompare(b[1],'pt-BR',{numeric:true})).filter(([c])=>c.includes(q)).map(([,x])=>x);
+  return plain({itens:all.slice(0,limite),total:all.length,em_branco:blank});
  };
  f.handle=async(url,options={})=>{
   const u=new URL(url,'http://127.0.0.1:8765'),method=String(options.method||'GET').toUpperCase(),body=options.body?JSON.parse(options.body):null;
@@ -118,7 +142,15 @@ function fake({filler=0,situacoes=false}={}){
   if(u.pathname==='/api/erp-local/state')return reply(200,f.state);
   if(/^\/api\/(produto-regras|produto-cadastros|produto-midias)\//.test(u.pathname))return reply(503,{});
   if(u.pathname==='/api/erp-local/anuncios')return reply(200,f.list(u.searchParams));
-  if(u.pathname==='/api/erp-local/anuncios/produtos')return reply(200,f.produtos(u.searchParams));
+  if(u.pathname==='/api/erp-local/anuncios/codigos'){
+   const hold=f.holdCodigos;f.holdCodigos=null;const resp=f.codigosFalha?[500,{message:f.codigosFalha}]:[200,f.codigos(u.searchParams)];
+   if(hold)await hold;return reply(...resp);
+  }
+  if(u.pathname==='/api/erp-local/anuncios/produtos'){
+   const exato=u.searchParams.get('exato')==='1',hold=exato?f.holdExato:null;if(exato)f.holdExato=null;
+   const resp=exato&&f.exatoFalha?[503,{message:f.exatoFalha}]:[200,f.produtos(u.searchParams)];
+   if(hold)await hold;return reply(...resp);
+  }
   if(u.pathname==='/api/erp-local/anuncios/releitura'&&method==='POST')return reply(202,{pedido_id:1,pedido_em:'2026-11-29T13:00:30Z',captured_at:f.captured});
   if(u.pathname==='/api/erp-local/reference'){f.onPoll?.('reference');return reply(200,{configured:true,snapshot:{captured_at:f.refs.length>1?f.refs.shift():f.refs[0]||f.captured}});}
   if(u.pathname==='/api/anuncios/atualizar-contas/contas')return reply(200,f.contasResp);
@@ -258,15 +290,15 @@ test('M-162: Plataforma (only with an account), Contas (one name, with search) a
  assert.equal(d.activeElement,d.querySelector('#anuncios-bar [name=query]'),'o foco continua na busca');
 });
 
-test('M-162: Layout with the 12 columns (9 open), remembered in this browser, and Filtrar on six of them',async()=>{
+test('M-162: Layout with the 12 columns (9 open), remembered in this browser, and Filtrar on eight of them (M-274: the two codes)',async()=>{
  const e=await setup(),d=e.d,w=e.w;await e.listings();
- assert.deepEqual(e.headers(),['Plataforma','Conta','Anúncio','Anúncio variação','SKU do anúncio','SKU do produto','Estoque anúncio','Estoque produto','Situação']);
+ assert.deepEqual(e.headers(),['Plataforma','Conta','Anúncio','Anúncio variação','Código do anúncio','Código do produto','Estoque anúncio','Estoque produto','Situação']);
  assert.equal(d.querySelector('table.lst-grid').style.minWidth,'1240px');
  d.querySelector('[data-lst-menu=layout]').click();
  const rows=[...d.querySelectorAll('[data-lst-layout-row]')];
- assert.deepEqual(rows.map(r=>r.querySelector('label').textContent),['Plataforma','Conta','Equipe','Anúncio','Anúncio variação','Nome do anúncio','Nome do produto','SKU do anúncio','SKU do produto','Estoque anúncio','Estoque produto','Situação']);
+ assert.deepEqual(rows.map(r=>r.querySelector('label').textContent),['Plataforma','Conta','Equipe','Anúncio','Anúncio variação','Nome do anúncio','Nome do produto','Código do anúncio','Código do produto','Estoque anúncio','Estoque produto','Situação']);
  assert.equal(rows.filter(r=>r.querySelector('input').checked).length,9);
- assert.deepEqual(rows.filter(r=>r.querySelector('[data-lst-layout-filter]')).map(r=>r.dataset.lstLayoutRow),['plataforma','conta','equipe','estoque_anuncio','estoque_produto','situacao']);
+ assert.deepEqual(rows.filter(r=>r.querySelector('[data-lst-layout-filter]')).map(r=>r.dataset.lstLayoutRow),['plataforma','conta','equipe','sku_anuncio','sku_produto','estoque_anuncio','estoque_produto','situacao']);
  assert.deepEqual([...d.querySelectorAll('[data-lst-menu-box=layout] > .catalog-bar-menu-head button')].map(b=>b.textContent),['Marcar todas','Limpar']);
  e.change(d.querySelector('[data-lst-column=equipe]'),true);
  assert.deepEqual(e.headers().slice(0,3),['Plataforma','Conta','Equipe']);
@@ -328,30 +360,30 @@ test('M-162: cells — Situação as plain text, codes in mono, "—" when empty
  assert.equal(e.text('22499563693','Anúncio variação'),'219623382064');
  // Magalu VR sem vínculo: "Vincular", estoque lido da loja ("—"), Situação "Sem vínculo".
  assert.equal(e.text('dg088-ci-a001-ci','Anúncio variação'),'—');
- const vincular=e.cell('dg088-ci-a001-ci','SKU do produto').querySelector('button');
+ const vincular=e.cell('dg088-ci-a001-ci','Código do produto').querySelector('button');
  assert.equal(vincular.textContent,'Vincular');assert.ok(vincular.classList.contains('lst-link'));
  assert.equal(e.text('dg088-ci-a001-ci','Estoque anúncio'),'—');
  assert.equal(e.cell('dg088-ci-a001-ci','Estoque anúncio').title,'Estoque lido da conta.');
  assert.equal(e.cell('dg088-ci-a001-ci','Estoque anúncio').querySelector('button'),null,'sem vínculo: sem o menu do virtual');
  assert.equal(e.text('dg088-ci-a001-ci','Estoque produto'),'—');
  assert.equal(e.text('dg088-ci-a001-ci','Situação'),'Sem vínculo');
- // Amazon kfa: anúncio = ASIN, variação vazia, SKU do anúncio = seller-SKU; manual.
+ // Amazon kfa: anúncio = ASIN, variação vazia, Código do anúncio = seller-SKU; manual.
  assert.equal(e.text('B0FW5VDY42','Anúncio'),'B0FW5VDY42');assert.equal(e.text('B0FW5VDY42','Anúncio variação'),'—');
- assert.equal(e.text('B0FW5VDY42','SKU do anúncio'),'a015');assert.equal(e.text('B0FW5VDY42','SKU do produto'),'a015 · manual');
+ assert.equal(e.text('B0FW5VDY42','Código do anúncio'),'a015');assert.equal(e.text('B0FW5VDY42','Código do produto'),'a015 · manual');
  // Shopee Atlas: SKU diferente, virtual, erro.
- assert.equal(e.text('111','SKU do produto'),'x1.ci · SKU diferente');
+ assert.equal(e.text('111','Código do produto'),'x1.ci · SKU diferente');
  assert.equal(e.text('111','Estoque anúncio'),'1 · virtual');
  assert.equal(e.cell('111','Estoque anúncio').title,'Envio com erro em 29/11 08:00; vai tentar de novo.');
  assert.equal(e.text('111','Estoque produto'),'-2');
- assert.equal(e.cell('111','SKU do produto').querySelector('.lst-mark').textContent,' · SKU diferente');
+ assert.equal(e.cell('111','Código do produto').querySelector('.lst-mark').textContent,' · SKU diferente');
  // Shopee com variações não lidas: a marca no lugar do Vincular.
- assert.equal(e.text('333','SKU do produto'),'variações não lidas');assert.equal(e.cell('333','SKU do produto').querySelector('button'),null);
+ assert.equal(e.text('333','Código do produto'),'variações não lidas');assert.equal(e.cell('333','Código do produto').querySelector('button'),null);
  // Produto excluído = "Sem vínculo", com o Vincular; a dica do envio esperando revisão.
- assert.equal(e.text('MLB777','Situação'),'Sem vínculo');assert.equal(e.text('MLB777','SKU do produto'),'Vincular');
+ assert.equal(e.text('MLB777','Situação'),'Sem vínculo');assert.equal(e.text('MLB777','Código do produto'),'Vincular');
  assert.equal(e.cell('MLB777','Estoque anúncio').title,'Envio esperando revisão em 29/11 06:00.');
  // Letra de máquina nos códigos; nomes à esquerda; Situação sem cor.
- for(const label of ['Anúncio','Anúncio variação','SKU do anúncio'])assert.ok(e.cell('22499563693',label).classList.contains('lst-code'),label);
- assert.ok(e.cell('22499563693','SKU do produto').classList.contains('lst-code'));
+ for(const label of ['Anúncio','Anúncio variação','Código do anúncio'])assert.ok(e.cell('22499563693',label).classList.contains('lst-code'),label);
+ assert.ok(e.cell('22499563693','Código do produto').classList.contains('lst-code'));
  assert.equal(d.querySelectorAll('table.lst-grid .badge').length,0);
  // Nome do produto só no "Vinculado"; nome longo com a dica.
  d.querySelector('[data-lst-menu=layout]').click();
@@ -392,7 +424,7 @@ test('M-162: Excel downloads the whole filtered list (todas=1) in the Layout col
  const sheet=w.__planilha;assert.match(sheet.name,/^anuncios-\d{4}-\d{2}-\d{2}\.xlsx$/);
  const xml=Buffer.from(sheet.bytes).toString('utf8'),data=xml.slice(xml.lastIndexOf('<sheetData>'),xml.lastIndexOf('</sheetData>'));
  const rows=[...data.matchAll(/<row r="\d+">(.*?)<\/row>/g)].map(m=>[...m[1].matchAll(/<t xml:space="preserve">(.*?)<\/t>|<v>(.*?)<\/v>/g)].map(x=>x[1]??Number(x[2])));
- assert.deepEqual(rows[0],['Conta','Equipe','Anúncio','Anúncio variação','SKU do anúncio','SKU do produto','Estoque anúncio','Estoque produto','Situação']);
+ assert.deepEqual(rows[0],['Conta','Equipe','Anúncio','Anúncio variação','Código do anúncio','Código do produto','Estoque anúncio','Estoque produto','Situação']);
  assert.equal(rows.length,1+156,'a lista inteira, não só a página');
  assert.deepEqual(rows.find(r=>r.includes('MLB5556040565')),['atlas','1','MLB5556040565','dg088.ci+a001.ci','dg088.ci+a001.ci',1216,472,'Vinculado']);
  assert.match(e.notice(),/Planilha com 156 anúncios baixada/);
@@ -476,16 +508,16 @@ test('M-162: Atualizar por conta — only the marked accounts; 409 shows the DaV
 
 test('M-163: Vincular with the suggestion — the menu texts, the search already filled, and the row turns "Vinculado · manual" until a newer copy',async()=>{
  const e=await setup(),d=e.d;await e.listings();
- const cell=e.cell('dg088-ci-a001-ci','SKU do produto');
+ const cell=e.cell('dg088-ci-a001-ci','Código do produto');
  cell.querySelector('[data-lst-vincular]').click();
  const pop=()=>d.querySelector('[data-lst-pop=vincular]');
  assert.equal(pop().getAttribute('role'),'dialog');
  assert.ok(!d.querySelector('.lst-frame').contains(pop()),'fora da moldura (não é cortado)');
  assert.equal(pop().querySelector('.lst-pop-title').textContent,'Vincular a um produto');
- assert.equal(pop().querySelector('[data-lst-vinc-anuncio]').textContent,'Anúncio dg088-ci-a001-ci · SKU no anúncio: dg088.ci.a001.ci');
- assert.ok(e.cell('dg088-ci-a001-ci','SKU do produto').classList.contains('is-open'));
+ assert.equal(pop().querySelector('[data-lst-vinc-anuncio]').textContent,'Anúncio dg088-ci-a001-ci · Código no anúncio: dg088.ci.a001.ci');
+ assert.ok(e.cell('dg088-ci-a001-ci','Código do produto').classList.contains('is-open'));
  await settle(10);
- assert.equal(pop().querySelector('[data-lst-vinc-sugestao]').textContent,'Sugestão: dg088.ci+a001.ci tem o mesmo SKU do anúncio, só muda a pontuação.');
+ assert.equal(pop().querySelector('[data-lst-vinc-sugestao]').textContent,'Sugestão: dg088.ci+a001.ci tem o mesmo código do anúncio, só muda a pontuação.');
  const search=pop().querySelector('[data-lst-vinc-q]');
  assert.equal(search.getAttribute('placeholder'),'Buscar por SKU ou nome...');
  assert.equal(search.value,'dg088.ci+a001.ci');assert.equal(d.activeElement,search);assert.equal(search.selectionStart,search.value.length,'cursor no fim');
@@ -493,7 +525,7 @@ test('M-163: Vincular with the suggestion — the menu texts, the search already
  assert.deepEqual(asked.map(c=>c.params),[{chave_id:e.f.key('dg088-ci-a001-ci')},{chave_id:e.f.key('dg088-ci-a001-ci'),q:'dg088.ci+a001.ci'}]);
  const items=()=>[...pop().querySelectorAll('.lst-pop-item')].map(l=>[l.querySelector('.lst-pop-sku').textContent,l.querySelector('.lst-pop-nome').textContent,l.querySelector('input').checked]);
  assert.deepEqual(items(),[['dg088.ci+a001.ci','Kit DG088 + A001',false]]);
- assert.equal(pop().querySelector('[data-lst-vinc-foot]').textContent,'Só aparecem produtos ativos.');
+ assert.equal(pop().querySelector('[data-lst-vinc-foot]').textContent,'Só aparecem códigos cadastrados na tabela de produtos. Marque na lista ou digite o código inteiro e aperte Enter.');
  // Digitar busca outros (no menu, sem gravar nada).
  e.type(search,'dg');await wait(300);await settle();
  assert.equal(pop().querySelector('[data-lst-vinc-foot]').textContent,'Mostrando 50 de 122 produtos ativos. Digite para achar outro.');
@@ -509,19 +541,19 @@ test('M-163: Vincular with the suggestion — the menu texts, the search already
  assert.deepEqual(post[0].body,{integration_id:'i-mg-vr',external_id:'dg088-ci-a001-ci',variation_id:null,product_id:'p-kit'});
  assert.equal(post[0].credentials,'same-origin');
  assert.equal(e.text('dg088-ci-a001-ci','Situação'),'Vinculado');
- assert.equal(e.text('dg088-ci-a001-ci','SKU do produto'),'dg088.ci+a001.ci · manual');
+ assert.equal(e.text('dg088-ci-a001-ci','Código do produto'),'dg088.ci+a001.ci · manual');
  assert.equal(e.text('dg088-ci-a001-ci','Estoque anúncio'),'512');
  assert.equal(e.text('dg088-ci-a001-ci','Estoque produto'),'512','o número da lista de Produtos');
  assert.match(e.notice(),/^Vinculado a dg088\.ci\+a001\.ci \(manual\)\. A Magalu ainda não publicou/);
- assert.equal(d.activeElement,e.cell('dg088-ci-a001-ci','SKU do produto').querySelector('[data-lst-vincular]'),'o foco volta à célula');
+ assert.equal(d.activeElement,e.cell('dg088-ci-a001-ci','Código do produto').querySelector('[data-lst-vincular]'),'o foco volta à célula');
  // A mesma cópia relida: a linha continua como a rota respondeu.
  e.w.__anuTeste.reler();await settle();
- assert.equal(e.text('dg088-ci-a001-ci','SKU do produto'),'dg088.ci+a001.ci · manual');
+ assert.equal(e.text('dg088-ci-a001-ci','Código do produto'),'dg088.ci+a001.ci · manual');
  // Cópia mais nova que a gravação: vale a cópia (aqui o dublê ainda diz "Sem vínculo").
  e.f.captured='2099-01-01T00:00:00Z';e.w.__anuTeste.reler();await settle();
  assert.equal(e.text('dg088-ci-a001-ci','Situação'),'Sem vínculo');
- // "Antes: <SKU> (produto excluído)." e a busca pelo SKU do anúncio até o primeiro ponto.
- e.cell('MLB777','SKU do produto').querySelector('[data-lst-vincular]').click();await settle(10);
+ // "Antes: <SKU> (produto excluído)." e a busca pelo Código do anúncio até o primeiro ponto.
+ e.cell('MLB777','Código do produto').querySelector('[data-lst-vincular]').click();await settle(10);
  assert.match(pop().textContent,/Antes: old\.sku \(produto excluído\)\./);
  assert.equal(pop().querySelector('[data-lst-vinc-sugestao]'),null);
  assert.equal(pop().querySelector('[data-lst-vinc-q]').value,'old');
@@ -535,11 +567,11 @@ test('M-163: Vincular with the suggestion — the menu texts, the search already
 
 test('M-163: unchecking the product undoes the link and warns "Para voltar, marque o produto de novo."',async()=>{
  const e=await setup(),d=e.d;await e.listings();
- const button=e.cell('22499563693','SKU do produto').querySelector('[data-lst-vincular]');
+ const button=e.cell('22499563693','Código do produto').querySelector('[data-lst-vincular]');
  assert.equal(button.textContent,'dg088.ci');
  button.click();await settle(10);
  const pop=()=>d.querySelector('[data-lst-pop=vincular]');
- assert.equal(pop().querySelector('[data-lst-vinc-anuncio]').textContent,'Anúncio 22499563693 · variação 219623382064 · SKU no anúncio: dg088.ci');
+ assert.equal(pop().querySelector('[data-lst-vinc-anuncio]').textContent,'Anúncio 22499563693 · variação 219623382064 · Código no anúncio: dg088.ci');
  assert.equal(pop().querySelector('[data-lst-vinc-q]').value,'dg088.ci','no Vinculado, a busca no SKU atual');
  const current=pop().querySelector('[data-lst-vinc-item="p-dg088"]');assert.ok(current.checked);
  // Fora da busca, o produto do vínculo continua no alto, marcado.
@@ -553,10 +585,10 @@ test('M-163: unchecking the product undoes the link and warns "Para voltar, marq
  assert.deepEqual(post[0].body,{integration_id:'i-sh-barbosa',external_id:'22499563693',variation_id:'219623382064'});
  assert.equal(e.notice(),'Vínculo desfeito. Para voltar, marque o produto de novo. O Flex para de mandar esta variação.');
  assert.equal(e.text('22499563693','Situação'),'Sem vínculo');
- assert.equal(e.text('22499563693','SKU do produto'),'Vincular');
+ assert.equal(e.text('22499563693','Código do produto'),'Vincular');
  assert.equal(e.text('22499563693','Estoque anúncio'),'1.222','o anúncio fica com o último número enviado');
- assert.equal(d.activeElement,e.cell('22499563693','SKU do produto').querySelector('[data-lst-vincular]'));
- e.cell('22499563693','SKU do produto').querySelector('[data-lst-vincular]').click();await settle(10);
+ assert.equal(d.activeElement,e.cell('22499563693','Código do produto').querySelector('[data-lst-vincular]'));
+ e.cell('22499563693','Código do produto').querySelector('[data-lst-vincular]').click();await settle(10);
  assert.match(pop().textContent,/Para voltar, marque o produto de novo\./);
 });
 
@@ -612,17 +644,17 @@ test('M-163: estoque virtual — "1.000" goes as 1000, saved on Enter or when th
 
 test('M-163: row menus close on an outside click, with Esc (focus back to the cell) and when the list scrolls',async()=>{
  const e=await setup(),d=e.d;await e.listings();
- const open=async()=>{e.cell('dg088-ci-a001-ci','SKU do produto').querySelector('[data-lst-vincular]').click();await settle(10);},pop=()=>d.querySelector('[data-lst-pop]');
+ const open=async()=>{e.cell('dg088-ci-a001-ci','Código do produto').querySelector('[data-lst-vincular]').click();await settle(10);},pop=()=>d.querySelector('[data-lst-pop]');
  await open();assert.ok(pop());
  d.querySelector('.lst-pager').click();assert.equal(pop(),null,'clique fora');
  await open();e.key(pop().querySelector('[data-lst-vinc-q]'),'Escape');
- assert.equal(pop(),null);assert.equal(d.activeElement,e.cell('dg088-ci-a001-ci','SKU do produto').querySelector('[data-lst-vincular]'),'Esc: o foco volta à célula');
+ assert.equal(pop(),null);assert.equal(d.activeElement,e.cell('dg088-ci-a001-ci','Código do produto').querySelector('[data-lst-vincular]'),'Esc: o foco volta à célula');
  await open();await wait(170);
  pop().querySelector('.lst-pop-list').dispatchEvent(new e.w.Event('scroll'));assert.ok(pop(),'rolar dentro do menu não fecha');
  d.dispatchEvent(new e.w.Event('scroll'));assert.equal(pop(),null,'rolar a página fecha');
  // O mesmo botão abre e fecha; abrir outro fecha o anterior.
- await open();e.cell('dg088-ci-a001-ci','SKU do produto').querySelector('[data-lst-vincular]').click();assert.equal(pop(),null);
- await open();e.cell('MLB777','SKU do produto').querySelector('[data-lst-vincular]').click();await settle(10);
+ await open();e.cell('dg088-ci-a001-ci','Código do produto').querySelector('[data-lst-vincular]').click();assert.equal(pop(),null);
+ await open();e.cell('MLB777','Código do produto').querySelector('[data-lst-vincular]').click();await settle(10);
  assert.equal(d.querySelectorAll('[data-lst-pop]').length,1);assert.match(pop().textContent,/Anúncio MLB777/);
  assert.equal(e.posts('/api/vinculos/manual').length+e.posts('/api/vinculos/manual/desfazer').length,0,'abrir e fechar não grava');
 });
@@ -640,7 +672,7 @@ test('M-162/M-163: the search takes a whole listing name (up to 300 letters, as 
  e.type(bar(),'x'.repeat(400));await wait(300);await settle();
  assert.equal(e.last().q.length,300,'nunca mais do que o ERP aceita');
  e.type(bar(),'');await wait(300);await settle();
- e.cell('dg088-ci-a001-ci','SKU do produto').querySelector('[data-lst-vincular]').click();await settle(10);
+ e.cell('dg088-ci-a001-ci','Código do produto').querySelector('[data-lst-vincular]').click();await settle(10);
  const search=d.querySelector('[data-lst-pop=vincular] [data-lst-vinc-q]');
  assert.equal(search.getAttribute('maxlength'),'300');
  e.type(search,'y'.repeat(400));await wait(300);await settle();
@@ -692,7 +724,7 @@ test('M-163: Vincular and Desfazer say when the stock was not sent to the store 
  const vinculo={id:'L9',product_id:'p-kit',integration_id:'i-mg-vr',external_id:'dg088-ci-a001-ci',variation_id:null,stock:0,last_sync_status:'fatal',last_sync_at:'2026-11-29T13:00:00Z',origem:'manual',produto_sku:'dg088.ci+a001.ci',produto_nome:'Kit DG088 + A001',produto_situacao:'A',situacao:'Vinculado',external_sku:'dg088.ci+a001.ci',updated_at:'2026-11-29T13:00:00Z'};
  const vincular=async envio=>{
   e.f.vincularResp=[200,{acao:'criado',vinculo,envio,aviso:null,avisos:[]}];
-  e.cell('dg088-ci-a001-ci','SKU do produto').querySelector('[data-lst-vincular]').click();await settle(10);
+  e.cell('dg088-ci-a001-ci','Código do produto').querySelector('[data-lst-vincular]').click();await settle(10);
   const item=pop().querySelector('[data-lst-vinc-item="p-kit"]');
   e.change(item,!item.checked);await settle(10);
  };
@@ -704,7 +736,7 @@ test('M-163: Vincular and Desfazer say when the stock was not sent to the store 
  assert.equal(e.text('dg088-ci-a001-ci','Situação'),'Vinculado','a linha muda: o vínculo está gravado');
  // Pulado: aviso comum, com o motivo do DaVinci (a cópia nova traz a linha de volta a "Sem vínculo").
  e.f.captured='2099-01-01T00:00:00Z';e.w.__anuTeste.reler();await settle();
- assert.equal(e.text('dg088-ci-a001-ci','SKU do produto'),'Vincular');
+ assert.equal(e.text('dg088-ci-a001-ci','Código do produto'),'Vincular');
  await vincular({job_id:'J10',status:'skipped',error_code:'vacation_mode',detalhe:'modo férias ativo — push de estoque pausado',enviado:null});
  assert.equal(e.notice(),'Vinculado a dg088.ci+a001.ci (manual). O estoque não foi enviado à conta agora: o envio foi pulado (modo férias ativo — push de estoque pausado).');
  assert.ok(!notice.classList.contains('error'));
@@ -717,7 +749,7 @@ test('M-163: Vincular and Desfazer say when the stock was not sent to the store 
  w.fetch=async(url,o)=>String(url)==='/api/vinculos/manual/desfazer'
   ?{ok:true,status:200,json:async()=>({acao:'voltou_ao_excluido',vinculo:{...vinculo,id:'L2',product_id:'p-old',produto_sku:'old.sku',produto_nome:'Velho',produto_situacao:'E',situacao:'Sem vínculo',origem:'automatico',stock:1222,last_sync_status:'retryable'},situacao:'Sem vínculo',desfeito_a_mao:false,envio:{job_id:'J12',status:'retryable',error_code:'timeout',detalhe:'A Shopee não respondeu.',enviado:0},estoque_no_anuncio:1222,aviso:null,avisos:[]})}
   :handle(url,o);
- e.cell('22499563693','SKU do produto').querySelector('[data-lst-vincular]').click();await settle(10);
+ e.cell('22499563693','Código do produto').querySelector('[data-lst-vincular]').click();await settle(10);
  e.change(pop().querySelector('[data-lst-vinc-item="p-dg088"]'),false);await settle(10);
  assert.equal(e.notice(),'Vínculo desfeito: o anúncio voltou a old.sku (produto excluído) e recebe 0. O estoque não foi enviado à conta agora: o envio deu erro e vai ser tentado de novo (A Shopee não respondeu).');
  assert.ok(notice.classList.contains('error'));
@@ -786,7 +818,7 @@ test('Situação 30/11: "Nada a vincular" stays out of the list with a discreet 
   const td=e.cell(anuncio,'Situação'),marca=td.querySelector('[data-lst-motivo]');
   assert.equal(td.title,`${motivo}.`);assert.ok(td.classList.contains('lst-motivo'));
   assert.ok(marca.classList.contains('lst-mark'));assert.equal(td.lastChild,marca);assert.equal(td.childNodes.length,2);
-  assert.equal(e.text(anuncio,'SKU do produto'),'Vincular');
+  assert.equal(e.text(anuncio,'Código do produto'),'Vincular');
  }
  // O motivo cabe na coluna de 120: a célula quebra a linha em vez de cortar com "…".
  const css=fs.readFileSync(path.join(assets,'bling-layout.css'),'utf8');
@@ -827,30 +859,30 @@ test('Situação 30/11: "Nada a vincular" stays out of the list with a discreet 
 test('Situação 30/11: the Avulso and Nada a vincular rows keep the Vincular of a row with no link',async()=>{
  const e=await setup({situacoes:true}),d=e.d;await e.listings();
  const pop=()=>d.querySelector('[data-lst-pop=vincular]'),pedidos=()=>e.f.calls.filter(c=>c.path==='/api/erp-local/anuncios/produtos');
- // Avulso: na lista, Situação em texto, "Vincular" no SKU do produto e o estoque lido da conta (sem o menu do virtual).
+ // Avulso: na lista, Situação em texto, "Vincular" no Código do produto e o estoque lido da conta (sem o menu do virtual).
  assert.equal(e.text('9001','Situação'),'Avulso');assert.equal(e.cell('9001','Situação').title,'Avulso');
- assert.equal(e.text('9001','SKU do anúncio'),'xx1');assert.equal(e.text('9001','Anúncio variação'),'1');
- const vincular=e.cell('9001','SKU do produto').querySelector('[data-lst-vincular]');
+ assert.equal(e.text('9001','Código do anúncio'),'xx1');assert.equal(e.text('9001','Anúncio variação'),'1');
+ const vincular=e.cell('9001','Código do produto').querySelector('[data-lst-vincular]');
  assert.equal(vincular.textContent,'Vincular');assert.ok(vincular.classList.contains('lst-link'));
  assert.equal(e.text('9001','Estoque anúncio'),'5');assert.equal(e.cell('9001','Estoque anúncio').title,'Estoque lido da conta.');
  assert.equal(e.cell('9001','Estoque anúncio').querySelector('button'),null);
  assert.equal(e.text('9001','Estoque produto'),'—');
  vincular.click();await settle(10);
- assert.equal(pop().querySelector('[data-lst-vinc-anuncio]').textContent,'Anúncio 9001 · variação 1 · SKU no anúncio: xx1');
+ assert.equal(pop().querySelector('[data-lst-vinc-anuncio]').textContent,'Anúncio 9001 · variação 1 · Código no anúncio: xx1');
  assert.equal(pedidos()[0].params.chave_id,e.f.key('9001'));
  assert.equal(pop().querySelector('[data-lst-vinc-q]').value,'xx1');
  e.type(pop().querySelector('[data-lst-vinc-q]'),'dg088.ci');await wait(300);await settle();
  e.change(pop().querySelector('[data-lst-vinc-item="p-dg088"]'),true);await settle(10);
  assert.deepEqual(e.posts('/api/vinculos/manual')[0].body,{integration_id:'i-sh-barbosa',external_id:'9001',variation_id:'1',product_id:'p-dg088'});
- assert.equal(e.text('9001','Situação'),'Vinculado');assert.equal(e.text('9001','SKU do produto'),'dg088.ci · manual');
+ assert.equal(e.text('9001','Situação'),'Vinculado');assert.equal(e.text('9001','Código do produto'),'dg088.ci · manual');
  assert.match(e.notice(),/^Vinculado a dg088\.ci \(manual\)\./);assert.doesNotMatch(e.notice(),/próxima leitura/,'o Avulso já está na lista');
  // Nada a vincular (trazidos pelo "Mostrar"): o mesmo menu, com o "Antes:" do produto excluído.
  d.querySelector('[data-lst-fora-mostrar]').click();await settle();
  assert.equal(e.cell('B0EXCLUIDO','Estoque anúncio').querySelector('button'),null,'fora do Vinculado, sem o menu do virtual');
  d.querySelector('[data-lst-menu=layout]').click();e.change(d.querySelector('[data-lst-column=nome_produto]'),true);d.body.click();
  assert.equal(e.text('B0EXCLUIDO','Nome do produto'),'—');
- e.cell('B0EXCLUIDO','SKU do produto').querySelector('[data-lst-vincular]').click();await settle(10);
- assert.equal(pop().querySelector('[data-lst-vinc-anuncio]').textContent,'Anúncio B0EXCLUIDO · SKU no anúncio: velho.sp');
+ e.cell('B0EXCLUIDO','Código do produto').querySelector('[data-lst-vincular]').click();await settle(10);
+ assert.equal(pop().querySelector('[data-lst-vinc-anuncio]').textContent,'Anúncio B0EXCLUIDO · Código no anúncio: velho.sp');
  assert.match(pop().textContent,/Antes: velho\.sp \(produto excluído\)\./);
  assert.equal(pop().querySelector('[data-lst-vinc-q]').value,'velho');
  e.type(pop().querySelector('[data-lst-vinc-q]'),'dg088.ci+');await wait(300);await settle();
@@ -861,10 +893,10 @@ test('Situação 30/11: the Avulso and Nada a vincular rows keep the Vincular of
  // Para o ERP (a cópia) ele ainda é "Nada a vincular": a mensagem diz quando entra na lista de sempre.
  assert.match(e.notice(),/^Vinculado a dg088\.ci\+a001\.ci \(manual\)\. .*O anúncio só entra na lista na próxima leitura da cópia do DaVinci \(em até 1 hora\); até lá continua contado como sem nada a vincular\.$/);
  assert.ok(!d.getElementById('notice').classList.contains('error'));
- assert.equal(e.text('B0EXCLUIDO','SKU do produto'),'dg088.ci+a001.ci · manual');
+ assert.equal(e.text('B0EXCLUIDO','Código do produto'),'dg088.ci+a001.ci · manual');
  assert.equal(e.text('B0EXCLUIDO','Nome do produto'),'Kit DG088 + A001');
  // As outras duas continuam "Nada a vincular", com o Vincular.
- for(const anuncio of ['MLB8001','9002']){assert.equal(e.situacao(anuncio)[0],'Nada a vincular');assert.equal(e.cell(anuncio,'SKU do produto').querySelector('[data-lst-vincular]').textContent,'Vincular');}
+ for(const anuncio of ['MLB8001','9002']){assert.equal(e.situacao(anuncio)[0],'Nada a vincular');assert.equal(e.cell(anuncio,'Código do produto').querySelector('[data-lst-vincular]').textContent,'Vincular');}
 });
 
 test('Situação 30/11: the Excel follows the list and brings the Motivo beside the Situação when it has a "Nada a vincular"',async()=>{
@@ -875,7 +907,7 @@ test('Situação 30/11: the Excel follows the list and brings the Motivo beside 
   const xml=Buffer.from(w.__planilha.bytes).toString('utf8'),data=xml.slice(xml.lastIndexOf('<sheetData>'),xml.lastIndexOf('</sheetData>'));
   return [...data.matchAll(/<row r="\d+">(.*?)<\/row>/g)].map(m=>[...m[1].matchAll(/<t xml:space="preserve">(.*?)<\/t>|<v>(.*?)<\/v>/g)].map(x=>x[1]??Number(x[2])));
  };
- const colunas=['Plataforma','Conta','Anúncio','Anúncio variação','SKU do anúncio','SKU do produto','Estoque anúncio','Estoque produto','Situação'];
+ const colunas=['Plataforma','Conta','Anúncio','Anúncio variação','Código do anúncio','Código do produto','Estoque anúncio','Estoque produto','Situação'];
  // Sem o filtro: a planilha é a lista (sem os "Nada a vincular"), com "Avulso" na Situação e sem a coluna Motivo.
  let rows=await planilha();
  assert.deepEqual(e.lists().at(-1).params,{todas:'1'});
@@ -890,9 +922,9 @@ test('Situação 30/11: the Excel follows the list and brings the Motivo beside 
  assert.deepEqual(e.lists().at(-1).params,{situacao:'nada_a_vincular',todas:'1'});
  assert.deepEqual(rows[0],[...colunas,'Motivo']);
  assert.deepEqual(rows.slice(1).map(r=>[r[2],...r.slice(-2)]),[['B0EXCLUIDO','Nada a vincular','Produto excluído no Bling'],['MLB8001','Nada a vincular','Anúncio encerrado na loja'],['9002','Nada a vincular','Nenhum produto ativo com esse código']]);
- assert.deepEqual(rows.find(r=>r.includes('B0EXCLUIDO')),['Amazon','kfa','B0EXCLUIDO','velho.sp',0,'Nada a vincular','Produto excluído no Bling'],'o produto excluído não vai como SKU do produto');
+ assert.deepEqual(rows.find(r=>r.includes('B0EXCLUIDO')),['Amazon','kfa','B0EXCLUIDO','velho.sp',0,'Nada a vincular','Produto excluído no Bling'],'o produto excluído não vai como Código do produto');
  // Vinculado agora na tela (a cópia ainda diz "Nada a vincular"): a planilha leva a linha como a tela mostra, sem o motivo de antes.
- e.cell('MLB8001','SKU do produto').querySelector('[data-lst-vincular]').click();await settle(10);
+ e.cell('MLB8001','Código do produto').querySelector('[data-lst-vincular]').click();await settle(10);
  e.change(d.querySelector('[data-lst-pop=vincular] [data-lst-vinc-item="p-dg088"]'),true);await settle(10);
  assert.equal(e.text('MLB8001','Situação'),'Vinculado');
  rows=await planilha();
@@ -984,13 +1016,13 @@ test('Situação 30/11: undoing a link shows again the Situação the ERP gave (
  const e=await setup({situacoes:true}),d=e.d;await e.listings();
  const pop=()=>d.querySelector('[data-lst-pop=vincular]');
  const vincular=async(anuncio,busca,item)=>{
-  e.cell(anuncio,'SKU do produto').querySelector('[data-lst-vincular]').click();await settle(10);
+  e.cell(anuncio,'Código do produto').querySelector('[data-lst-vincular]').click();await settle(10);
   e.type(pop().querySelector('[data-lst-vinc-q]'),busca);await wait(300);await settle();
   e.change(pop().querySelector(`[data-lst-vinc-item="${item}"]`),true);await settle(10);
   assert.equal(e.text(anuncio,'Situação'),'Vinculado');
  };
  const desfazer=async(anuncio,item)=>{
-  e.cell(anuncio,'SKU do produto').querySelector('[data-lst-vincular]').click();await settle(10);
+  e.cell(anuncio,'Código do produto').querySelector('[data-lst-vincular]').click();await settle(10);
   const box=pop().querySelector(`[data-lst-vinc-item="${item}"]`);assert.ok(box.checked);
   e.change(box,false);await settle(10);
  };
@@ -999,7 +1031,7 @@ test('Situação 30/11: undoing a link shows again the Situação the ERP gave (
  await desfazer('9001','p-dg088');
  assert.equal(e.posts('/api/vinculos/manual/desfazer').length,1);
  assert.equal(e.text('9001','Situação'),'Avulso');assert.equal(e.cell('9001','Situação').title,'Avulso');
- assert.equal(e.text('9001','SKU do produto'),'Vincular');
+ assert.equal(e.text('9001','Código do produto'),'Vincular');
  assert.match(e.notice(),/^Vínculo desfeito\. Para voltar, marque o produto de novo\./);
  // Relendo a mesma cópia continua "Avulso"; e o filtro só "Avulso" mostra a linha como "Avulso".
  e.w.__anuTeste.reler();await settle();
@@ -1009,7 +1041,7 @@ test('Situação 30/11: undoing a link shows again the Situação the ERP gave (
  assert.deepEqual(e.anuncios(),['9001']);assert.equal(e.text('9001','Situação'),'Avulso');
  // O menu continua dizendo como voltar.
  d.body.click();
- e.cell('9001','SKU do produto').querySelector('[data-lst-vincular]').click();await settle(10);
+ e.cell('9001','Código do produto').querySelector('[data-lst-vincular]').click();await settle(10);
  assert.match(pop().textContent,/Para voltar, marque o produto de novo\./);
  d.body.click();
  // Nada a vincular que a cópia dava sem vínculo: o vínculo feito agora é só apagado (a rota não marca
@@ -1023,7 +1055,7 @@ test('Situação 30/11: undoing a link shows again the Situação the ERP gave (
  await desfazer('9002','p-dg088');
  assert.deepEqual(e.situacao('9002'),['Nada a vincular','Nenhum produto ativo com esse código']);
  assert.equal(e.cell('9002','Situação').title,'Nenhum produto ativo com esse código.');
- assert.equal(e.text('9002','SKU do produto'),'Vincular');
+ assert.equal(e.text('9002','Código do produto'),'Vincular');
  assert.equal(e.notice(),'Vínculo desfeito. O anúncio fica com o último estoque enviado (512).');
  // Desfeito à mão (a rota marca e diz "Para voltar, marque o produto de novo"): pela regra do ERP a linha
  // fica "Sem vínculo", à vista, seja qual for o motivo que a cópia dava; o motivo de antes sai da dica.
@@ -1031,9 +1063,9 @@ test('Situação 30/11: undoing a link shows again the Situação the ERP gave (
  await vincular('MLB8001','dg088.ci','p-dg088');
  await desfazer('MLB8001','p-dg088');
  assert.deepEqual(e.situacao('MLB8001'),['Sem vínculo',null]);assert.equal(e.cell('MLB8001','Situação').title,'Sem vínculo');
- assert.equal(e.text('MLB8001','SKU do produto'),'Vincular');
+ assert.equal(e.text('MLB8001','Código do produto'),'Vincular');
  assert.match(e.notice(),/^Vínculo desfeito\. Para voltar, marque o produto de novo\./);
- e.cell('MLB8001','SKU do produto').querySelector('[data-lst-vincular]').click();await settle(10);
+ e.cell('MLB8001','Código do produto').querySelector('[data-lst-vincular]').click();await settle(10);
  assert.match(pop().textContent,/Para voltar, marque o produto de novo\./);
  d.body.click();
  e.w.__anuTeste.reler();await settle();
@@ -1073,9 +1105,9 @@ test('Situação 30/11 (2ª leva): the hidden group is "Nada a vincular" (new ke
  assert.ok(['b043-12-20','MLB8002'].every(a=>!e.anuncios().includes(a)),'o não publicado na Magalu e o sem código ficam fora');
  // O desfeito à mão está na lista, "Sem vínculo" mesmo sem código, e o menu diz como voltar.
  assert.ok(e.anuncios().includes('9003'));
- assert.equal(e.text('9003','Situação'),'Sem vínculo');assert.equal(e.text('9003','SKU do anúncio'),'—');
- assert.equal(e.text('9003','SKU do produto'),'Vincular');
- e.cell('9003','SKU do produto').querySelector('[data-lst-vincular]').click();await settle(10);
+ assert.equal(e.text('9003','Situação'),'Sem vínculo');assert.equal(e.text('9003','Código do anúncio'),'—');
+ assert.equal(e.text('9003','Código do produto'),'Vincular');
+ e.cell('9003','Código do produto').querySelector('[data-lst-vincular]').click();await settle(10);
  assert.match(pop().textContent,/Para voltar, marque o produto de novo\./);
  d.body.click();
  // Um só fora da lista: no singular.
@@ -1097,7 +1129,7 @@ test('Situação 30/11 (2ª leva): the hidden group is "Nada a vincular" (new ke
  for(const [anuncio,motivo] of [['b043-12-20','Anúncio não publicado na Magalu'],['MLB8002','Anúncio sem código na loja'],['9002','Nenhum produto ativo com esse código']]){
   assert.deepEqual(e.situacao(anuncio),['Nada a vincular',motivo]);
   assert.equal(e.cell(anuncio,'Situação').title,`${motivo}.`);
-  assert.equal(e.text(anuncio,'SKU do produto'),'Vincular');
+  assert.equal(e.text(anuncio,'Código do produto'),'Vincular');
  }
  // No Layout, a quarta caixa da Situação é "Nada a vincular", a única marcada.
  d.querySelector('[data-lst-menu=layout]').click();d.querySelector('[data-lst-layout-filter=situacao]').click();
@@ -1114,7 +1146,7 @@ test('Situação 30/11 (2ª leva): the hidden group is "Nada a vincular" (new ke
  assert.deepEqual(rows.slice(1).map(r=>[r[2],...r.slice(-2)]),[['B0EXCLUIDO','Nada a vincular','Produto excluído no Bling'],['b043-12-20','Nada a vincular','Anúncio não publicado na Magalu'],
   ['MLB8002','Nada a vincular','Anúncio sem código na loja'],['MLB8001','Nada a vincular','Anúncio encerrado na loja'],['9002','Nada a vincular','Nenhum produto ativo com esse código']]);
  // Vincular à mão o da Magalu: a linha muda na hora e a mensagem diz, com o nome novo, quando entra na lista.
- e.cell('b043-12-20','SKU do produto').querySelector('[data-lst-vincular]').click();await settle(10);
+ e.cell('b043-12-20','Código do produto').querySelector('[data-lst-vincular]').click();await settle(10);
  e.type(pop().querySelector('[data-lst-vinc-q]'),'dg088.ci');await wait(300);await settle();
  e.change(pop().querySelector('[data-lst-vinc-item="p-dg088"]'),true);await settle(10);
  assert.deepEqual(e.situacao('b043-12-20'),['Vinculado',null]);assert.equal(e.cell('b043-12-20','Situação').title,'Vinculado');
@@ -1152,7 +1184,7 @@ test('Situação 30/11: an undo answered while another page is on screen still g
  e.f.rows.push(linha('i-ml-atlas',{anuncio:'MLBAV',nome_anuncio:'A avulso',sku_anuncio:'xx7',situacao:'Avulso',estoque_anuncio:5}));
  await e.listings();
  const pop=()=>d.querySelector('[data-lst-pop=vincular]');
- e.cell('MLBAV','SKU do produto').querySelector('[data-lst-vincular]').click();await settle(10);
+ e.cell('MLBAV','Código do produto').querySelector('[data-lst-vincular]').click();await settle(10);
  e.type(pop().querySelector('[data-lst-vinc-q]'),'dg088.ci');await wait(300);await settle();
  e.change(pop().querySelector('[data-lst-vinc-item="p-dg088"]'),true);await settle(10);
  assert.equal(e.text('MLBAV','Situação'),'Vinculado');
@@ -1160,7 +1192,7 @@ test('Situação 30/11: an undo answered while another page is on screen still g
  const handle=e.f.handle;let soltar;const presa=new Promise(r=>{soltar=r;});
  e.f.handle=async(url,options)=>{const r=await handle(url,options);if(String(url).includes('/desfazer'))await presa;return r;};
  e.f.desfazerResp={acao:'apagado',vinculo:null,situacao:'Sem vínculo',desfeito_a_mao:false,envio:null,estoque_no_anuncio:512,aviso:null,avisos:[]};
- e.cell('MLBAV','SKU do produto').querySelector('[data-lst-vincular]').click();await settle(10);
+ e.cell('MLBAV','Código do produto').querySelector('[data-lst-vincular]').click();await settle(10);
  e.change(pop().querySelector('[data-lst-vinc-item="p-dg088"]'),false);await settle(2);
  assert.equal(e.posts('/api/vinculos/manual/desfazer').length,1);
  d.querySelector('[data-lst-page="1"]').click();await settle();
@@ -1168,7 +1200,7 @@ test('Situação 30/11: an undo answered while another page is on screen still g
  soltar();await settle(10);
  assert.equal(e.notice(),'Vínculo desfeito.');
  d.querySelector('[data-lst-page="-1"]').click();await settle();
- assert.equal(e.text('MLBAV','Situação'),'Avulso');assert.equal(e.text('MLBAV','SKU do produto'),'Vincular');
+ assert.equal(e.text('MLBAV','Situação'),'Avulso');assert.equal(e.text('MLBAV','Código do produto'),'Vincular');
 });
 
 // M-238 (02/12/2026, Prévia 68): dentro do DaVinci (o navigation.js põe o <html data-tema> da pessoa; aqui,
@@ -1200,7 +1232,7 @@ test('M-238: inside DaVinci the Anúncios list reaches the frame, has no vertica
  for(const th of ths()){const c=css(th);assert.deepEqual([c.backgroundColor,c.color,c.fontSize,c.fontWeight,c.whiteSpace,c.borderLeftWidth],['var(--tema-cabecalho)','var(--tema-cabecalho-texto)','11px','700','normal','0px'],th.textContent);}
  for(const td of linha().children){const c=css(td);assert.equal(c.borderLeftWidth,'0px');assert.equal(c.backgroundColor,'rgb(255, 255, 255)');assert.equal(c.fontSize,'12px');}
  const sistema=css(table()).fontFamily;assert.match(sistema,/^ui-sans-serif, system-ui/);
- assert.equal(css(e.cell(anuncio,'Anúncio')).fontFamily,sistema);assert.equal(css(e.cell(anuncio,'SKU do anúncio')).fontFamily,sistema);
+ assert.equal(css(e.cell(anuncio,'Anúncio')).fontFamily,sistema);assert.equal(css(e.cell(anuncio,'Código do anúncio')).fontFamily,sistema);
  const marca=css(e.cell(anuncio,'Situação').querySelector('[data-lst-motivo]'));assert.deepEqual([marca.fontSize,marca.fontWeight,marca.lineHeight,marca.color],['12px','400','16px','rgb(15, 23, 41)'],'a 2ª linha como a 1ª, também na cor');
  assert.equal(e.cell(anuncio,'Situação').querySelector('[data-lst-motivo]').textContent,motivo);
  // Alinhamento de antes: no centro, os nomes à esquerda.
@@ -1213,4 +1245,249 @@ test('M-238: inside DaVinci the Anúncios list reaches the frame, has no vertica
  const vazia=d.querySelector('table.lst-grid tbody td');assert.ok(vazia.classList.contains('empty'));assert.equal(vazia.matches(mouse),false);
  // Uma moldura de 0,75px e raio de 4px.
  const m=css(d.querySelector('[data-lst-frame]'));assert.deepEqual([m.borderTopWidth,m.borderTopColor,m.borderRadius],['0.75px','rgb(229, 231, 235)','4px']);
+});
+
+// ─── M-274 (03/12/2026): "Código do anúncio" / "Código do produto", o "Filtrar" deles e Enter no Vincular ───
+const deferred=()=>{let resolve;const promise=new Promise(r=>{resolve=r;});return {promise,resolve};};
+async function codBox(e,col){
+ const d=e.d;if(!d.querySelector('[data-lst-menu-box=layout]'))d.querySelector('[data-lst-menu=layout]').click();
+ if(!d.querySelector(`[data-lst-layout-box=${col}]`))d.querySelector(`[data-lst-layout-filter=${col}]`).click();
+ await settle(10);return d.querySelector(`[data-lst-layout-box=${col}]`);
+}
+const codCalls=e=>e.f.calls.filter(c=>c.path==='/api/erp-local/anuncios/codigos');
+const codLabels=box=>[...box.querySelectorAll('[data-lst-cod-list] label')].map(l=>[l.textContent,l.querySelector('input').checked]);
+const codFoot=box=>box.querySelector('[data-lst-cod-foot]');
+const codOpt=(e,key,v)=>e.d.querySelector(`[data-lst-cod="${key}"][value="${v}"]`);
+// As cores da tela: o style.css e o bling-layout.css de verdade.
+const comCss=e=>{const st=e.d.createElement('style');st.textContent=['style.css','bling-layout.css'].map(f=>fs.readFileSync(path.join(assets,f),'utf8')).join('\n');e.d.head.append(st);};
+
+test('M-274 item 1: "Código do anúncio" e "Código do produto" no cabeçalho, no Layout, no Excel e no Vincular; as chaves e a busca da barra não mudam',async()=>{
+ const e=await setup(),d=e.d;await e.listings();
+ assert.deepEqual(e.headers(),['Plataforma','Conta','Anúncio','Anúncio variação','Código do anúncio','Código do produto','Estoque anúncio','Estoque produto','Situação']);
+ assert.deepEqual([...d.querySelectorAll('table.lst-grid thead th')].slice(4,6).map(th=>th.dataset.column),['sku_anuncio','sku_produto']);
+ assert.equal(d.querySelector('#anuncios-bar [name=query]').placeholder,'Buscar por SKU ou nome...');
+ assert.equal(e.text('111','Código do produto'),'x1.ci · SKU diferente');
+ e.cell('dg088-ci-a001-ci','Código do produto').querySelector('[data-lst-vincular]').click();await settle(10);
+ const pop=d.querySelector('[data-lst-pop]');
+ assert.equal(pop.querySelector('[data-lst-vinc-anuncio]').textContent,'Anúncio dg088-ci-a001-ci · Código no anúncio: dg088.ci.a001.ci');
+ assert.equal(pop.querySelector('[data-lst-vinc-sugestao]').textContent,'Sugestão: dg088.ci+a001.ci tem o mesmo código do anúncio, só muda a pontuação.');
+ assert.equal(pop.querySelector('[data-lst-vinc-q]').placeholder,'Buscar por SKU ou nome...');
+});
+
+test('M-274 itens 2–4: a caixa do Filtrar como a do Produto modelo — busca, Marcar todas · Limpar, "(em branco)" em primeiro e o rodapé',async()=>{
+ const e=await setup({filler:60}),d=e.d;await e.listings();
+ const box=await codBox(e,'sku_anuncio');
+ const call=codCalls(e).at(-1).params;assert.deepEqual([call.coluna,call.q,call.limite],['anuncio','','50']);
+ // Mesma ordem da caixa do Produto modelo: a busca, os dois botões, a lista e (aqui) o rodapé.
+ const g=box.querySelector('[data-lst-layout-group=codigo_anuncio]');
+ assert.deepEqual([...g.children].map(c=>c.matches('label.p2-layout-busca')?'busca':c.matches('.catalog-bar-menu-head')?'botoes':c.matches('.p2-layout-values')?'lista':c.matches('[data-lst-cod-foot]')?'rodape':'?'),['busca','botoes','lista','rodape']);
+ const q=box.querySelector('[data-lst-cod-q]');assert.deepEqual([q.placeholder,q.getAttribute('aria-label')],['Buscar código…','Buscar código']);
+ assert.deepEqual([...g.querySelectorAll('.catalog-bar-menu-head button')].map(b=>b.textContent),['Marcar todas','Limpar']);
+ const labels=codLabels(box);
+ assert.deepEqual(labels[0],['(em branco)',true],'(em branco) em primeiro');
+ assert.equal(labels.length,51,'(em branco) e 50 códigos');
+ assert.deepEqual(labels.slice(1).map(l=>l[0]),e.f.codigos(new URLSearchParams({coluna:'anuncio',q:'',limite:'50'})).itens,'na ordem do servidor');
+ assert.equal(codFoot(box).textContent,'Mostrando 50 de 67 códigos. Digite para achar outro.');
+ assert.ok(!codFoot(box).classList.contains('is-erro'));
+ // Buscar: espera 250 ms; "(em branco)" some; as marcas não mudam.
+ e.type(q,'f1');await settle();assert.equal(codCalls(e).length,1,'espera a digitação');
+ await wait(300);await settle(10);
+ const b2=d.querySelector('[data-lst-layout-box=sku_anuncio]');
+ assert.equal(codCalls(e).at(-1).params.q,'f1');
+ assert.deepEqual(codLabels(b2).map(l=>l[0]),['f1','f10','f11','f12','f13','f14','f15','f16','f17','f18','f19']);
+ assert.equal(codFoot(b2).textContent,'11 códigos com "f1".');
+ assert.equal(d.activeElement,b2.querySelector('[data-lst-cod-q]'),'o foco fica na busca');assert.equal(b2.querySelector('[data-lst-cod-q]').value,'f1');
+ e.type(b2.querySelector('[data-lst-cod-q]'),'f59');await wait(300);await settle(10);
+ assert.equal(codFoot(d.querySelector('[data-lst-layout-box=sku_anuncio]')).textContent,'1 código com "f59".');
+ e.type(d.querySelector('[data-lst-cod-q]'),'zzz');await wait(300);await settle(10);
+ assert.equal(codFoot(d.querySelector('[data-lst-layout-box=sku_anuncio]')).textContent,'Nenhum código com "zzz".');
+ e.type(d.querySelector('[data-lst-cod-q]'),'f');await wait(300);await settle(10);
+ assert.equal(codFoot(d.querySelector('[data-lst-layout-box=sku_anuncio]')).textContent,'Mostrando 50 de 60 códigos com "f".');
+ // Resposta antiga não vale: a de "dg" chega depois da de "a01".
+ const hold=deferred();e.f.holdCodigos=hold.promise;
+ e.type(d.querySelector('[data-lst-cod-q]'),'dg');await wait(300);await settle();
+ e.type(d.querySelector('[data-lst-cod-q]'),'a01');await wait(300);await settle(10);
+ hold.resolve();await settle(10);
+ assert.deepEqual(codLabels(d.querySelector('[data-lst-layout-box=sku_anuncio]')).map(l=>l[0]),['a015']);
+ assert.equal(e.lists().every(c=>!('codigo_anuncio_modo' in c.params)),true,'buscar não liga o filtro');
+ // Fechar e abrir de novo: a busca volta vazia e a lista é relida.
+ d.querySelector('[data-lst-layout-filter=sku_anuncio]').click();await settle();
+ assert.equal(d.querySelector('[data-lst-layout-box=sku_anuncio]'),null);
+ const n=codCalls(e).length;d.querySelector('[data-lst-layout-filter=sku_anuncio]').click();await settle(10);
+ assert.equal(codCalls(e).length,n+1);assert.equal(codCalls(e).at(-1).params.q,'');assert.equal(d.querySelector('[data-lst-cod-q]').value,'');
+});
+
+test('M-274 itens 5–6: menos / só, Marcar todas e Limpar com e sem busca, "Filtro ligado", Layout aceso, (E) com os outros filtros e o Excel',async()=>{
+ const e=await setup(),d=e.d,w=e.w;await e.listings();
+ const box=()=>d.querySelector('[data-lst-layout-box=sku_produto]');
+ await codBox(e,'sku_produto');
+ assert.deepEqual(codLabels(box()).map(l=>l[0]),['(em branco)','a015','dg088.ci','dg088.ci+a001.ci','x1.ci']);
+ assert.equal(codFoot(box()).textContent,'4 códigos.');
+ const link=()=>d.querySelector('[data-lst-layout-filter=sku_produto]'),aceso=()=>d.querySelector('[data-lst-menu=layout]').classList.contains('is-filtered');
+ assert.deepEqual([link().textContent,aceso()],['Filtrar',false]);
+ // Desmarcar "(em branco)": menos, só ele.
+ e.change(codOpt(e,'codigo_produto','__branco__'),false);await settle(10);
+ assert.deepEqual([e.last().codigo_produto_modo,e.last().codigo_produto],['menos','__branco__']);
+ assert.deepEqual(e.anuncios().sort(),['111','22499563693','B0FW5VDY42','MLB5556040565'].sort());
+ assert.deepEqual([link().textContent,aceso()],['Filtro ligado',true]);
+ assert.equal(d.activeElement,codOpt(e,'codigo_produto','__branco__'),'o foco fica na caixinha');
+ assert.ok(box(),'a caixa continua aberta');
+ // (E) com a Plataforma.
+ d.querySelector('[data-lst-menu=plataforma]').click();d.querySelector('[data-lst-none=plataforma]').click();e.change(e.option('plataforma','shopee'),true);await settle(10);
+ assert.deepEqual([e.last().plataforma,e.last().codigo_produto_modo],['shopee','menos']);
+ assert.deepEqual(e.anuncios().sort(),['111','22499563693']);
+ d.querySelector('[data-lst-all=plataforma]').click();await settle(10);
+ // Limpar sem busca: só, vazio — nenhuma linha, sem perguntar ao ERP.
+ await codBox(e,'sku_produto');
+ const n=e.lists().length;
+ box().querySelector('[data-lst-none=codigo_produto]').click();await settle(10);
+ assert.equal(e.lists().length,n,'nada vai ao ERP');
+ assert.deepEqual(e.anuncios(),[]);assert.equal(d.querySelector('table.lst-grid tbody td.empty').textContent,'Nenhum anúncio nesta seleção.');
+ assert.ok(codLabels(box()).every(l=>!l[1]),'tudo desmarcado');
+ // Marcar um: só ele.
+ e.change(codOpt(e,'codigo_produto','dg088.ci'),true);await settle(10);
+ assert.deepEqual([e.last().codigo_produto_modo,e.last().codigo_produto],['so','dg088.ci']);
+ assert.deepEqual(e.anuncios(),['22499563693']);
+ // Excel leva o filtro.
+ w.URL.createObjectURL=()=>'blob:x';w.URL.revokeObjectURL=()=>{};
+ d.querySelector('[data-lst-excel]').click();await settle(10);
+ const xl=e.lists().at(-1).params;assert.deepEqual([xl.todas,xl.codigo_produto_modo,xl.codigo_produto],['1','so','dg088.ci']);
+ // Com busca, Marcar todas / Limpar só valem para os da caixa.
+ await codBox(e,'sku_produto');
+ e.type(box().querySelector('[data-lst-cod-q]'),'dg088');await wait(300);await settle(10);
+ assert.deepEqual(codLabels(box()),[['dg088.ci',true],['dg088.ci+a001.ci',false]]);
+ box().querySelector('[data-lst-all=codigo_produto]').click();await settle(10);
+ assert.deepEqual([e.last().codigo_produto_modo,e.last().codigo_produto.split('\n').sort()],['so',['dg088.ci','dg088.ci+a001.ci']]);
+ const m=e.lists().length;box().querySelector('[data-lst-none=codigo_produto]').click();await settle(10);
+ assert.equal(e.anuncios().length,0);assert.equal(e.lists().length,m,'só, vazio: nenhuma linha, sem perguntar ao ERP');
+ assert.deepEqual(codLabels(box()),[['dg088.ci',false],['dg088.ci+a001.ci',false]]);
+ // Sem busca, Marcar todas: o começo (sem filtro, nada a mais vai ao ERP).
+ e.type(box().querySelector('[data-lst-cod-q]'),'');await wait(300);await settle(10);
+ box().querySelector('[data-lst-all=codigo_produto]').click();await settle(10);
+ assert.equal('codigo_produto_modo' in e.last(),false);assert.equal('codigo_produto' in e.last(),false);
+ assert.deepEqual([link().textContent,aceso()],['Filtrar',false]);
+ assert.ok(codLabels(box()).every(l=>l[1]));
+ // Os dois juntos (E): o Código do anúncio também.
+ await codBox(e,'sku_anuncio');
+ e.change(codOpt(e,'codigo_anuncio','a015'),false);await settle(10);
+ assert.deepEqual([e.last().codigo_anuncio_modo,e.last().codigo_anuncio],['menos','a015']);
+ assert.ok(!e.anuncios().includes('B0FW5VDY42'));
+});
+
+test('M-274 item 5: mais de 4.000 letras não entra — a caixinha volta e o rodapé diz em vermelho; digitar apaga',async()=>{
+ const e=await setup({longos:60}),d=e.d;comCss(e);await e.listings();
+ const box=()=>d.querySelector('[data-lst-layout-box=sku_anuncio]');
+ await codBox(e,'sku_anuncio');
+ e.type(box().querySelector('[data-lst-cod-q]'),'xxx');await wait(300);await settle(10);
+ assert.equal(codLabels(box()).length,50);
+ const n=e.lists().length;
+ box().querySelector('[data-lst-none=codigo_anuncio]').click();await settle(10);
+ assert.equal(e.lists().length,n,'nada mudou');
+ assert.equal(codFoot(box()).textContent,'Códigos demais neste filtro. Nada mudou.');
+ assert.ok(codFoot(box()).classList.contains('is-erro'));
+ assert.equal(e.w.getComputedStyle(codFoot(box())).color,'rgb(185, 28, 28)');
+ assert.ok(codLabels(box()).every(l=>l[1]),'as marcas ficam');
+ assert.equal(d.querySelector('[data-lst-layout-filter=sku_anuncio]').textContent,'Filtrar');
+ // Códigos de 91 letras: 43 cabem (3.955 com as quebras de linha); o 44º passaria (4.047).
+ for(let i=0;i<43;i++){e.change(box().querySelectorAll('[data-lst-cod]')[i],false);await settle(4);}
+ assert.equal(e.last().codigo_anuncio.split('\n').length,43);assert.equal(e.last().codigo_anuncio.length,3955);
+ const passa=box().querySelectorAll('[data-lst-cod]')[43];
+ e.change(passa,false);await settle(10);
+ assert.equal(passa.checked,true,'a caixinha volta');assert.equal(e.last().codigo_anuncio.split('\n').length,43);
+ assert.equal(codFoot(box()).textContent,'Códigos demais neste filtro. Nada mudou.');
+ e.type(box().querySelector('[data-lst-cod-q]'),'xxxx');
+ assert.ok(!codFoot(box()).classList.contains('is-erro'),'digitar apaga o vermelho');
+});
+
+test('M-274 itens 3–4: falha ao ler os códigos e o redesenho não perde a rolagem da lista',async()=>{
+ const e=await setup({filler:60}),d=e.d;await e.listings();
+ e.f.codigosFalha='A cópia do DaVinci ainda está sendo lida.';
+ const box=await codBox(e,'sku_anuncio');
+ assert.equal(codFoot(box).textContent,'A cópia do DaVinci ainda está sendo lida.');
+ assert.deepEqual(codLabels(box),[['(em branco)',true]]);
+ e.f.codigosFalha=null;
+ e.type(box.querySelector('[data-lst-cod-q]'),'f');await wait(300);await settle(10);
+ const lista=()=>d.querySelector('[data-lst-cod-list=codigo_anuncio]');
+ assert.equal(codLabels(d.querySelector('[data-lst-layout-box=sku_anuncio]')).length,50);
+ lista().scrollTop=120;
+ e.change(codOpt(e,'codigo_anuncio','f10'),false);await settle(10);
+ assert.equal(lista().scrollTop,120,'a rolagem fica');assert.equal(d.activeElement,codOpt(e,'codigo_anuncio','f10'));
+ assert.equal(d.querySelector('[data-lst-cod-q]').value,'f','o texto fica');
+});
+
+test('M-274 itens 7–8: Enter no Vincular — código inteiro vincula; parcial, inativo, excluído e sem cópia não gravam e o rodapé fica vermelho até digitar',async()=>{
+ const e=await setup(),d=e.d;comCss(e);await e.listings();
+ const exatos=()=>e.f.calls.filter(c=>c.path==='/api/erp-local/anuncios/produtos'&&c.params.exato==='1');
+ const buscas=q=>e.f.calls.filter(c=>c.path==='/api/erp-local/anuncios/produtos'&&c.params.exato!=='1'&&c.params.q===q);
+ const pop=()=>d.querySelector('[data-lst-pop=vincular]'),search=()=>pop().querySelector('[data-lst-vinc-q]'),foot=()=>pop().querySelector('[data-lst-vinc-foot]');
+ const open=async anuncio=>{e.cell(anuncio,'Código do produto').querySelector('[data-lst-vincular]').click();await settle(10);};
+ // Parcial: não grava; vermelho; foco na busca; a lista segue o texto (uma busca só: o Enter cancelou a espera).
+ await open('MLB777');
+ e.type(search(),'dg08');e.key(search(),'Enter');await settle(10);
+ assert.deepEqual([exatos().length,exatos()[0].params.q,exatos()[0].params.chave_id],[1,'dg08',e.f.key('MLB777')]);
+ assert.equal(foot().textContent,'Código não cadastrado na tabela de produtos. Nada foi gravado.');
+ assert.ok(foot().classList.contains('is-erro'));assert.equal(e.w.getComputedStyle(foot()).color,'rgb(185, 28, 28)');
+ assert.equal(d.activeElement,search());
+ await wait(300);await settle(10);
+ assert.equal(buscas('dg08').length,1,'a lista segue o texto, uma vez');
+ assert.ok([...pop().querySelectorAll('.lst-pop-sku')].some(s=>s.textContent==='dg088.ci'));
+ assert.equal(foot().textContent,'Código não cadastrado na tabela de produtos. Nada foi gravado.','continua vermelho');
+ assert.equal(e.posts('/api/vinculos/manual').length,0);
+ // Digitar apaga o vermelho.
+ e.type(search(),'dg08x');assert.ok(!foot().classList.contains('is-erro'));
+ // Inativo, excluído e sem cópia.
+ for(const [code,motivo,texto] of [['dg999.ci','inativo','Este código está inativo na tabela de produtos. Nada foi gravado.'],['velho.sp','excluido','Código não cadastrado na tabela de produtos. Nada foi gravado.'],['novo.ci','sem_copia','Este código ainda não chegou à cópia do DaVinci. Nada foi gravado.']]){
+  e.f.motivos[code]=motivo;e.type(search(),code);e.key(search(),'Enter');await settle(10);
+  assert.equal(foot().textContent,texto,motivo);
+ }
+ assert.equal(e.posts('/api/vinculos/manual').length,0);
+ // Vazio: nada.
+ const antes=exatos().length;e.type(search(),'   ');e.key(search(),'Enter');await settle(10);assert.equal(exatos().length,antes);
+ // Código inteiro (maiúscula e espaço nas pontas não contam): vincula como se marcasse.
+ e.type(search(),'  DG088.CI ');e.key(search(),'Enter');await settle(10);
+ assert.equal(pop(),null,'o menu fecha');
+ await until(()=>e.posts('/api/vinculos/manual').length===1,'vínculo');await settle(10);
+ assert.equal(e.posts('/api/vinculos/manual')[0].body.product_id,'p-dg088');
+ assert.equal(e.text('MLB777','Código do produto'),'dg088.ci · manual');
+ assert.match(e.notice(),/^Vinculado a dg088\.ci \(manual\)\./);
+});
+
+test('M-274 itens 7–8: Enter — já vinculado só fecha, sem digitar só a sugestão, e a resposta não vale com o menu fechado, o texto mudado ou em composição',async()=>{
+ const e=await setup(),d=e.d;await e.listings();
+ const exatos=()=>e.f.calls.filter(c=>c.path==='/api/erp-local/anuncios/produtos'&&c.params.exato==='1');
+ const pop=()=>d.querySelector('[data-lst-pop=vincular]'),search=()=>pop().querySelector('[data-lst-vinc-q]');
+ const open=async anuncio=>{e.cell(anuncio,'Código do produto').querySelector('[data-lst-vincular]').click();await settle(10);};
+ // Já é o da linha: só fecha, sem gravar; o foco volta à célula.
+ await open('22499563693');
+ e.type(search(),'dg088.ci');e.key(search(),'Enter');await settle(10);
+ assert.equal(pop(),null);assert.equal(e.posts('/api/vinculos/manual').length+e.posts('/api/vinculos/manual/desfazer').length,0);
+ assert.equal(d.activeElement,e.cell('22499563693','Código do produto').querySelector('[data-lst-vincular]'));
+ // Sem digitar, sem sugestão: nada (a busca veio preenchida com o pedaço do código do anúncio).
+ await open('MLB777');assert.equal(search().value,'old');
+ const ja=exatos().length;e.key(search(),'Enter');await settle(10);assert.equal(exatos().length,ja);assert.ok(pop());
+ // Sem digitar, com sugestão: vincula a sugestão.
+ await open('dg088-ci-a001-ci');assert.equal(search().value,'dg088.ci+a001.ci');
+ e.key(search(),'Enter');await settle(10);
+ await until(()=>e.posts('/api/vinculos/manual').length===1,'sugestão');assert.equal(e.posts('/api/vinculos/manual')[0].body.product_id,'p-kit');
+ await settle(10);
+ // Menu fechado antes da resposta: não grava.
+ await open('MLB777');let hold=deferred();e.f.holdExato=hold.promise;
+ e.type(search(),'dg088.ci');e.key(search(),'Enter');await settle();
+ e.key(search(),'Escape');hold.resolve();await settle(10);
+ assert.equal(e.posts('/api/vinculos/manual').length,1,'nada a mais');
+ // Texto mudado antes da resposta: não vale (nem o vermelho).
+ await open('MLB777');hold=deferred();e.f.holdExato=hold.promise;
+ e.type(search(),'dg08');e.key(search(),'Enter');await settle();
+ e.type(search(),'dg088');hold.resolve();await settle(10);
+ assert.ok(!pop().querySelector('[data-lst-vinc-foot]').classList.contains('is-erro'));
+ assert.notEqual(pop().querySelector('[data-lst-vinc-foot]').textContent,'Código não cadastrado na tabela de produtos. Nada foi gravado.');
+ // Em composição (IME): o Enter não vale.
+ const n=exatos().length;e.type(search(),'dg088.ci');
+ search().dispatchEvent(new e.w.KeyboardEvent('keydown',{key:'Enter',isComposing:true,bubbles:true}));await settle(10);
+ assert.equal(exatos().length,n);assert.ok(pop());
+ // Falha do ERP: a mensagem de hoje, sem gravar.
+ e.f.exatoFalha='Não foi possível ler os produtos.';
+ e.key(search(),'Enter');await settle(10);
+ assert.equal(pop().querySelector('[data-lst-vinc-foot]').textContent,'Não foi possível ler os produtos.');
+ assert.equal(e.posts('/api/vinculos/manual').length,1);
 });

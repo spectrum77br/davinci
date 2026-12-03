@@ -797,6 +797,9 @@ body[data-product-editor=true] header #product-edit-cancel{font-family:ui-sans-s
 .lst-pop-sku{flex:none}
 .lst-pop-nome{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:rgb(107,114,128)}
 .lst-pop-foot{margin:4px 0 0;padding:4px 4px 0;border-top:1px solid rgb(229,231,235);font-size:11px;line-height:14px;color:rgb(107,114,128)}
+/* M-274: o rodapé da caixa de códigos do Layout (como o do Vincular) e o vermelho do teto e do Enter recusado. */
+.lst-cod-foot{margin:4px 0 0;padding:4px 2px 0;border-top:1px solid rgb(229,231,235);font-size:11px;line-height:14px;color:rgb(107,114,128);overflow-wrap:anywhere}
+.lst-cod-foot.is-erro,.lst-pop-foot.is-erro{color:rgb(185,28,28)}
 .lst-pop-number{display:flex;align-items:center;gap:8px;margin:0;padding:4px;font-size:12px;line-height:16px;font-weight:400;color:rgb(15,23,42)}
 .lst-pop-number input{flex:none;width:88px;max-width:none;min-width:0;height:28px;min-height:28px;margin:0;padding:0 6px;border:1px solid rgb(229,231,235);border-radius:4px;background:#fff;color:rgb(15,23,42);font:inherit;font-size:12px;line-height:16px;box-shadow:none;box-sizing:border-box}
 .lst-pop-number input:disabled{background:rgb(249,250,251);color:rgb(156,163,175)}

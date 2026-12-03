@@ -162,7 +162,7 @@ test('M-164: the tab sits between Anúncios and Produtos, reads every row once a
 
 test('M-164: columns and widths, Nome do produto fixed and outside the Layout, the 10 platforms A–Z even without account',async()=>{
  const e=await setup(),d=e.d;await e.open();
- assert.deepEqual(e.headers(),['Nome do produto','Cor','SKU do anúncio','Categoria','Categoria de venda','Condição','Estoque',...PLAT_NAMES]);
+ assert.deepEqual(e.headers(),['Nome do produto','Cor','Código do anúncio','Categoria','Categoria de venda','Condição','Estoque',...PLAT_NAMES]);
  const cols=[...d.querySelectorAll('table.pxa-grid colgroup col')].map(c=>c.className);
  assert.deepEqual(cols,['pxa-col-nome','pxa-col-cor','pxa-col-sku','pxa-col-categoria','pxa-col-categoria_venda','pxa-col-condicao','pxa-col-estoque',...Array(10).fill('pxa-col-plat')]);
  const css=fs.readFileSync(path.join(assets,'bling-layout.css'),'utf8');
@@ -179,13 +179,13 @@ test('M-164: columns and widths, Nome do produto fixed and outside the Layout, t
  assert.deepEqual(e.bases(),['dg088','dg088+a001','a015','x1']);
  d.querySelector('[data-lst-menu=layout]').click();
  const layout=[...d.querySelectorAll('[data-lst-menu-box=layout] [data-lst-column]')];
- assert.deepEqual(layout.map(i=>i.parentElement.textContent),['Cor','SKU do anúncio','Categoria','Categoria de venda','Condição','Estoque',...PLAT_NAMES],'Nome do produto fica fora do Layout');
+ assert.deepEqual(layout.map(i=>i.parentElement.textContent),['Cor','Código do anúncio','Categoria','Categoria de venda','Condição','Estoque',...PLAT_NAMES],'Nome do produto fica fora do Layout');
  assert.ok(layout.every(i=>i.checked),'todas marcadas');
 });
 
 test('M-164: cells — base SKU in mono with the lots tip, Cor/Categoria de venda/Condição from the active member, Estoque, "—" when empty',async()=>{
  const e=await setup(),d=e.d;await e.open();
- const sku=e.cell('dg088+a001','SKU do anúncio');
+ const sku=e.cell('dg088+a001','Código do anúncio');
  assert.equal(sku.textContent,'dg088+a001');assert.ok(sku.classList.contains('lst-code'));
  assert.equal(sku.title,'Lotes: dg088.ci+a001.ci, dg088.sp+a001.sp');
  // dg088.ci está inativo: vale o dg088.sp (o membro ativo de menor SKU, o do nome).
@@ -374,13 +374,13 @@ test('M-164: Excel — one row per product (the whole filtered list) and one col
  let s=sheet();
  assert.match(s.name,/^produto-x-anuncio-\d{4}-\d{2}-\d{2}\.xlsx$/);
  let header=Object.values(s.rows[0]);
- assert.deepEqual(header,['Nome do produto','SKU do anúncio','Categoria','Categoria de venda','Condição','Estoque',
+ assert.deepEqual(header,['Nome do produto','Código do anúncio','Categoria','Categoria de venda','Condição','Estoque',
   'kia · Amazon','nexus · Amazon','VR · Amazon','VR · Magalu','atlas · Mercado Livre','fiore · Mercado Livre','Atlas · Shopee','ATV · Shopee','barbosa · Shopee','mega · Shopee','vortan · Shopee']);
  assert.equal(s.rows.length,1+154);
  const col=label=>String.fromCharCode(65+header.indexOf(label));
  let byName=Object.fromEntries(s.rows.slice(1).map(r=>[r.A,r]));
  const kit=byName['Celular DG088 + Fone A001'];
- assert.equal(kit[col('SKU do anúncio')],'dg088+a001');assert.equal(kit[col('Estoque')],512);assert.equal(kit[col('Categoria de venda')],'Kit Celular (inativa)');
+ assert.equal(kit[col('Código do anúncio')],'dg088+a001');assert.equal(kit[col('Estoque')],512);assert.equal(kit[col('Categoria de venda')],'Kit Celular (inativa)');
  assert.equal(kit[col('kia · Amazon')],512);assert.equal(kit[col('atlas · Mercado Livre')],512);assert.equal(kit[col('vortan · Shopee')],512);
  assert.equal(kit[col('barbosa · Shopee')],undefined,'sem anúncio vinculado: vazio');
  assert.equal(byName['Celular DG088'][col('barbosa · Shopee')],1221);
@@ -446,7 +446,7 @@ test('M-164: the Anúncios and Produtos tabs keep their own filters, bar and req
  assert.equal(d.getElementById('produto-anuncio-bar'),null);
  assert.equal(d.querySelector('#anuncios-bar [data-lst-menu=plataforma]').textContent.trim(),'Plataforma');
  assert.deepEqual(e.f.calls.filter(c=>c.path==='/api/erp-local/anuncios').at(-1).params,{offset:'0',limit:'100'});
- assert.deepEqual([...d.querySelectorAll('table.lst-grid thead th')].map(th=>th.textContent),['Plataforma','Conta','Anúncio','Anúncio variação','SKU do anúncio','SKU do produto','Estoque anúncio','Estoque produto','Situação']);
+ assert.deepEqual([...d.querySelectorAll('table.lst-grid thead th')].map(th=>th.textContent),['Plataforma','Conta','Anúncio','Anúncio variação','Código do anúncio','Código do produto','Estoque anúncio','Estoque produto','Situação']);
  // Produtos: a barra de sempre.
  d.querySelector('[data-products-view=products]').click();await settle();
  const productBar=[...d.querySelectorAll('#catalog-search > .catalog-bar-filter > button, #catalog-search > button, #catalog-search > .catalog-bar-end > *')].map(b=>b.getAttribute('aria-label')||b.textContent.trim());
@@ -596,7 +596,7 @@ test('M-238: inside DaVinci the Produto x Anúncio grid has the theme header, no
  const css=el=>w.getComputedStyle(el),table=d.querySelector('table.pxa-grid'),px=table.style.minWidth;
  const nome=e.cell('dg088','Nome do produto'),cor=e.cell('dg088','Cor'),thNome=d.querySelector('table.pxa-grid thead th.pxa-nome');
  // Fora do DaVinci: a sombra da coluna fixa e a linha vertical de antes.
- assert.notEqual(css(nome).boxShadow||'none','none');assert.equal(css(e.cell('dg088','SKU do anúncio')).borderLeftWidth,'1px');
+ assert.notEqual(css(nome).boxShadow||'none','none');assert.equal(css(e.cell('dg088','Código do anúncio')).borderLeftWidth,'1px');
  d.documentElement.setAttribute('data-tema','roxo');
  assert.equal(css(d.documentElement).getPropertyValue('--tema-cabecalho').trim(),'rgb(228,220,252)');
  for(const el of [nome,thNome]){const c=css(el);assert.deepEqual([c.position,c.left,c.boxShadow||'none'],['sticky','0px','none']);}
