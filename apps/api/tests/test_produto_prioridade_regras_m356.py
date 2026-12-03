@@ -1,5 +1,5 @@
 """M-356 (03/12/2026): as regras de prioridade por produto (a geral, com a ordem das tags, e as
-específicas por dia e horário). O robô da prioridade não lê nada disto.
+específicas por dia e horário). O robô da prioridade não troca por elas.
 
 - a migration 0555 igual ao modelo, com os CHECKs e o índice único da geral; desce e sobe de novo;
 - GET pelo número (a019.cd = a019.ci), as opções, o 1º que já existia, o kit (1ª peça, só leitura),

@@ -1155,6 +1155,15 @@ class Settings(BaseSettings):
     # tudo, fica a regra item a item. Ligado por padrão; desliga com
     # PRIORIDADE_PEDIDO_ESTOQUE_UNICO=false no .env.
     prioridade_pedido_estoque_unico: bool = True
+    # M-360 (03/12/2026): o que o robô da prioridade faz com as regras por dia e horário do produto
+    # (services/prioridade_regras_robo). Em texto, como `nf_exigir_duimp`: valor errado = desligado.
+    #   desligado  o padrão: as regras não são lidas;
+    #   observar   a troca segue a de sempre e, depois dela, a rodada de 2 minutos registra onde as
+    #              regras deixariam cada item (tabela prioridade_regras_registro);
+    #   ativo      até a parte 2 (M-367), o mesmo que observar.
+    # Nasce DESLIGADA e só muda com o ok do dono. Sem botão na tela: PRIORIDADE_REGRAS_MODO no .env
+    # (o mesmo da api e dos workers), recriando os dois.
+    prioridade_regras_modo: str = "desligado"
 
     # Flex por anúncio (procedimento-flex.md + Flex_analise_02-10-2026.md):
     # o Flex (ML Envios Flex / Shopee Entrega Direta) só fica ligado no
@@ -1355,6 +1364,13 @@ class Settings(BaseSettings):
     @property
     def is_prod(self) -> bool:
         return self.env == "production"
+
+    @property
+    def prioridade_regras(self) -> str:
+        """`prioridade_regras_modo` como vale agora: "desligado" ou "observar" (o "ativo" também,
+        até a parte 2)."""
+        ligada = self.prioridade_regras_modo.strip().lower() in ("observar", "ativo")
+        return "observar" if ligada else "desligado"
 
 
 @lru_cache

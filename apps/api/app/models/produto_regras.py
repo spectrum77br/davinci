@@ -102,7 +102,8 @@ de Preços (`pricing_products.prioridade_estoque`) ficou parada e não vale mais
 M-356 (03/12/2026, migration 0555): `produto_prioridade_regras`, as regras de prioridade do produto
 (a geral, com a ordem das tags, e as específicas por dia e horário), e `prioridade_regras_registro`,
 o que elas mudariam em cada pedido. São tabelas próprias: nada muda em `produto_regras`, e o 1º da
-regra geral continua sendo `prioridade_estoque`. O robô da prioridade ainda não lê as regras.
+regra geral continua sendo `prioridade_estoque`. O robô da prioridade ainda não troca pelas regras:
+no máximo registra o que elas mudariam (M-360, services/prioridade_regras_robo).
 """
 
 from datetime import date, datetime, time
@@ -400,8 +401,8 @@ class ProdutoPrioridadeRegra(Base):
 
     As tags vão sem o ponto, como `produto_regras.prioridade_estoque` ("sp"). Quem grava é a rota
     PUT /api/produto-regras/{sku}/prioridade-regras (services/produto_prioridade_regras, com a
-    trava por número); o robô da prioridade ainda não lê. `sku` é a cópia gerada do sku_base para o
-    Histórico mostrar o produto."""
+    trava por número); o robô da prioridade não troca por elas. `sku` é a cópia gerada do sku_base
+    para o Histórico mostrar o produto."""
 
     __tablename__ = "produto_prioridade_regras"
     __table_args__ = (

@@ -92,12 +92,18 @@ saldo) também vira linha em `pedido_alteracoes`, a lista ALTERAÇÕES do painel
 do pedido ("Prioridade .sp: dg010.pi → dg010.sp · Trocado pelo sistema",
 usuário "Sistema"), uma por item trocado e só depois do PUT que deu certo —
 ver `tag_da_prioridade` e `_registrar_alteracao`.
+M-360 (03/12/2026): as regras por dia e horário do produto ainda não trocam nada.
+Com PRIORIDADE_REGRAS_MODO em "observar", a rodada de 2 minutos anota o que viu
+(`_anotar`) e, depois das trocas gravadas, services/prioridade_regras_robo registra
+onde as regras deixariam cada item.
 """
 
 from __future__ import annotations
 
+import asyncio
 from collections import Counter
 from collections.abc import Collection
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
@@ -172,6 +178,21 @@ class _ConsultaFalhouError(Exception):
     """O Bling não respondeu sobre um SKU — decisão fica para a próxima rodada."""
 
 
+# M-360: o que a rodada de 2 minutos viu, na ordem, para a conta das regras por dia e horário.
+# None = ninguém observando (a chave desligada, a NF automática e o Enfileirar).
+_RODADA: ContextVar[list[tuple] | None] = ContextVar("prioridade_estoque_rodada", default=None)
+# Quanto a conta das regras pode levar depois das trocas gravadas.
+_OBSERVAR_S = 20
+
+
+def _anotar(tipo: str, *dados: object) -> None:
+    """Só guarda numa lista (o dict em cópia: o saldo do cache é descontado depois). Quem faz conta
+    é services/prioridade_regras_robo, com as trocas já gravadas."""
+    rodada = _RODADA.get()
+    if rodada is not None:
+        rodada.append((tipo, *(dict(d) if isinstance(d, dict) else d for d in dados)))
+
+
 def _chave(sku: str) -> str:
     """Chave do cache da rodada: sem caixa e sem espaço nas pontas — 'DG057.ci'
     e 'dg057.ci' são o mesmo produto e não podem ter dois saldos."""
@@ -188,6 +209,8 @@ async def _buscar(client, cache: dict, sku: str) -> dict | None:
         except Exception as exc:  # noqa: BLE001 — 429/timeout/5xx
             cache[chave] = _FALHOU
             logger.info("prioridade_estoque_consulta_falhou", sku=sku, erro=str(exc)[:200])
+        else:
+            _anotar("saldo", chave, cache[chave])
     prod = cache[chave]
     if prod is _FALHOU:
         raise _ConsultaFalhouError(sku)
@@ -1577,6 +1600,7 @@ async def _aplicar_prioridade_estoque(
             summary.setdefault("adiados", []).append(numero)
             logger.info("prioridade_estoque_pedido_adiado", pedido=numero, sku=str(exc))
             continue
+        _anotar("pedido", numero, bling_id, qtd_por_codigo, trocas, pf is not None, reserva)
 
         if pf is not None and (faltas_flex or not trocas):
             # Nada a trocar no Bling: ou o .sp não cobre (aviso, e o pedido fica
@@ -1707,6 +1731,7 @@ async def _aplicar_prioridade_estoque(
             continue
 
         _esquecer(alvo_cache, [t["antigo"] for t in aplicadas] + [t["alvo"] for t in aplicadas])
+        _anotar("trocas", aplicadas)
 
         kits = [(t["antigo"], t["alvo"], int(t["qtd"])) for t in aplicadas if "+" in t["antigo"]]
         if kits and substituir_item:
@@ -1800,13 +1825,33 @@ async def _aplicar_prioridade_estoque(
 async def prioridade_estoque_sweep() -> dict:
     """Sweep próprio (cron do worker): sessão e commit próprios, serializado
     por advisory lock transacional — dois workers nunca varrem juntos."""
-    async with session_scope() as session:
-        got = (
-            await session.execute(
-                text("SELECT pg_try_advisory_xact_lock(:ns, :key)"),
-                {"ns": SYNC_NAMESPACE, "key": _SWEEP_LOCK_KEY},
-            )
-        ).scalar()
-        if not got:
-            return {"skipped": "lock_busy"}
-        return await aplicar_prioridade_estoque(session)
+    vistos: list[tuple] | None = [] if get_settings().prioridade_regras == "observar" else None
+    marca = _RODADA.set(vistos)
+    try:
+        async with session_scope() as session:
+            got = (
+                await session.execute(
+                    text("SELECT pg_try_advisory_xact_lock(:ns, :key)"),
+                    {"ns": SYNC_NAMESPACE, "key": _SWEEP_LOCK_KEY},
+                )
+            ).scalar()
+            if not got:
+                return {"skipped": "lock_busy"}
+            summary = await aplicar_prioridade_estoque(session)
+    finally:
+        _RODADA.reset(marca)
+    if vistos:
+        await _observar_regras(vistos)
+    return summary
+
+
+async def _observar_regras(vistos: list[tuple]) -> None:
+    """M-360: com as trocas gravadas e a trava da rodada solta. Nunca levanta."""
+    try:
+        # Import tardio: prioridade_regras_robo importa este módulo.
+        from app.services.prioridade_regras_robo import observar
+
+        async with asyncio.timeout(_OBSERVAR_S):
+            await observar(vistos)
+    except Exception as exc:  # noqa: BLE001 — o registro não pode derrubar a rodada
+        logger.warning("prioridade_regras_observar_falhou", erro=repr(exc)[:300])

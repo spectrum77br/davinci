@@ -3,7 +3,8 @@ específicas, por dia e horário.
 
 Pedido do dono (03/12/2026): "Em prioridade, precisamos criar regras. Uma regra geral que define a
 prioridade por tag de envio ou regras específicas que definam horários e dias." O robô da prioridade
-ainda não lê nada daqui (`MODO`): continua só com `produto_regras.prioridade_estoque`.
+ainda não troca por elas, só registra o que mudariam (M-360, services/prioridade_regras_robo): quem
+troca continua sendo `produto_regras.prioridade_estoque`.
 
 * O NÚMERO: as regras valem para o código em todas as tags (a019.cd = a019.ci), pela mesma chave da
   Prioridade (`produto_regras.sku_base`). O kit mostra as do número da 1ª peça, só para ler.
@@ -35,6 +36,7 @@ from uuid import UUID
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import get_settings
 from app.models import ProdutoPrioridadeRegra, ProdutoRegra
 from app.models.produto_regras import PRIORIDADE_REGRA_ESPECIFICA, PRIORIDADE_REGRA_GERAL
 from app.services import produto_prioridade as pprio
@@ -42,9 +44,6 @@ from app.services import produto_regras as svc
 from app.services.dias_semana import texto_dias
 from app.services.produto_prioridade import PrioridadeRecusadaError
 from app.services.sku_tag_envio import tags_de_envio
-
-# O robô da prioridade ainda não segue as regras (a chave dele vem em outro pedido).
-MODO = "desligado"
 
 MOTIVO_KIT = "kit"
 MOTIVO_SEM_OUTRA_TAG = "sem_outra_tag"
@@ -216,7 +215,7 @@ async def ler(session: AsyncSession, numero: Numero, tags: Sequence[str], *, adm
         "pode_editar": motivo is None,
         "motivo": motivo,
         "versao": regras.versao(),
-        "modo": MODO,
+        "modo": get_settings().prioridade_regras,
         "opcoes": [
             {"tag": t, "ativo": t in ativas, "disponivel": ativas.get(t)}
             for t in ([] if fora else sorted({*ativas, *regras.tags}))
