@@ -31,7 +31,7 @@
 // ─── Acesso e as duas vistas ─────────────────────────────────────────────────────────────────────
 let flexAcesso={state:'',ok:false,cidade:'',lote:'',podeAgir:false,promise:null};
 // 02/12/2026 (pedido do dono: "o pedidos flex irá pra pedidos mesmo, só anúncios ficará em anúncios"): a
-// vista "Pedidos Flex" saiu daqui e abre no Pedidos 2 (pedidos2.js: pvVistas, pvNoFlex). Em Anúncios fica
+// vista "Pedidos Flex" saiu daqui e foi para o Pedidos (pedidos2.js: pvNoFlex; sem aba desde 03/12/2026). Em Anúncios fica
 // só "Anúncios Flex". Qual das duas está à vista é dito pela tela aberta, não por uma escolha guardada.
 // 03/12/2026: o Raio-X do Flex também abre no painel "Envio" do Pedidos (pedidos2-paineis.js). Com ele
 // aberto as ações do Flex valem (os mesmos cliques, pelas mesmas rotas) e o redesenho é só o do painel.

@@ -16,9 +16,11 @@
 // da operação própria.
 const PV_PAGE=50,PV_QUERY_MAX=300,PV_SKU_MAX=150;
 const pvOwnTab=()=>!state?.consulta?.active&&!document.body.classList.contains('embedded');
-// 02/12/2026 (pedido do dono): o Pedidos 2 tem duas vistas, "Todos os pedidos" (a lista) e "Pedidos Flex"
-// (o painel que estava em Produtos › Anúncios: flex-pedidos.js). A segunda só existe para quem vê o Flex
-// no DaVinci (flexAcesso, GET /api/flex/acesso). Com ela à vista, a lista e os cliques dela ficam parados.
+// 02/12/2026: o Pedidos ganhou duas vistas, "Todos os pedidos" (a lista) e "Pedidos Flex" (flex-pedidos.js).
+// 03/12/2026 (pedido do dono: "tiraremos pedidos flex dali"): a aba SAIU da tela. O que importa do Flex abre
+// no painel do Envio (pedidos2-paineis.js) e no filtro Situação (pvFlexOpcoes). A vista continua no código,
+// sem entrada na tela (pvTrocarVista só é chamada pelos testes), guardada para quando o Flex sair da
+// Logística do DaVinci e as ferramentas dela (Atualizar em lote, Excel, "sem peça") precisarem de lugar.
 let pvVista='todos';
 const pvNaTela=()=>page==='orders'&&salesView==='store'&&!storeSaleDetail;
 function pvNoFlex(){return pvNaTela()&&pvVista==='flex'&&typeof flexAcesso!=='undefined'&&flexAcesso.ok&&typeof flexPedidosPage==='function';}
@@ -685,7 +687,7 @@ function pvRow(s){
 // largura, leva o que sobrar da moldura: o cabeçalho cinza e as linhas vão até a borda (antes a tabela
 // parava na última coluna e sobrava branco à direita). Em tela estreita ela some (0 px) e a moldura rola.
 // 03/12/2026 (pedido do dono): com o painel fechado a lista vai até o fim da tela, como a de Estoque, e a
-// dica fica numa linha embaixo das abas ("Todos os pedidos | Pedidos Flex"), antes da barra. Aberto o painel
+// dica fica numa linha antes da barra (embaixo das abas, enquanto existiram). Aberto o painel
 // (480px à direita), o conteúdo recua e a lista encolhe. De 30/11 até aqui a lista guardava o lugar do
 // painel mesmo fechado, com a dica nele.
 const PV_DICA='<p class="pv-dica" data-pv-dica>Clique no pedido, na situação, no status ou no envio para ver os detalhes</p>';
@@ -708,23 +710,16 @@ function pvPager(){
  const total=Number(storeSales?.total||0),offset=storeSalesOffset,from=total?offset+1:0,to=Math.min(offset+PV_PAGE,total);
  return `<div class="lst-pager pv-pager"><span>${qty(from)}–${qty(to)} de ${qty(total)}</span><div><button type="button" class="lst-page" data-pv-page="-1" ${offset<=0?'disabled':''}>Anterior</button><button type="button" class="lst-page" data-pv-page="1" ${offset+PV_PAGE>=total?'disabled':''}>Próxima</button></div></div>`;
 }
-// A linha de vistas, no topo da tela (como a da aba Anúncios). Sem acesso ao Flex ela não aparece.
-function pvVistas(){
- if(typeof flexAcessoEnsure!=='function')return '';
- flexAcessoEnsure();
- if(!flexAcesso.ok)return '';
- const n=typeof flexPedidosContagem==='function'?flexPedidosContagem():null,flex=pvNoFlex();
- const botao=(id,on,label,title)=>`<button type="button" role="tab" data-pv-vista="${id}" aria-selected="${on}" class="${on?'active':''}" title="${esc(title)}">${label}</button>`;
- return `<div class="reference-tabs fx-subtabs pv-vistas" role="tablist" aria-label="Vistas dos pedidos">${botao('todos',!flex,'Todos os pedidos','A lista de pedidos das contas')}${botao('flex',flex,`Pedidos Flex${n===null?'':` <span class="fx-subtab-n">${qty(n)}</span>`}`,'Pedidos Flex a acompanhar')}</div>`;
-}
-// O acesso ao Flex chegou depois do primeiro desenho: a linha de vistas entra.
+// O acesso ao Flex (GET /api/flex/acesso) libera o grupo "Flex" do filtro Situação e o Raio-X no painel do Envio.
+function pvFlexAcesso(){if(typeof flexAcessoEnsure==='function')flexAcessoEnsure();}
+// O acesso chegou depois do primeiro desenho: a tela redesenha (o menu Situação ganha o grupo do Flex).
 function pvVistaChegou(){if(pvNaTela())pvRender();}
 function storeSalesPage(){
  if(storeSaleDetail)return storeSaleDetailPage(storeSaleDetail);
  if(pvNoFlex()){
   // A transportadora do Flex é lida com o Flex aberto (como na Logística).
   if(typeof fpTkEnsure==='function')fpTkEnsure();
-  return `<section class="native-list flex-list pv-flex" data-flex-sub-atual="pedidos">${pvOwnTab()?salesTabs():''}${pvVistas()}${flexPedidosPage()}</section>`;
+  return `<section class="native-list flex-list pv-flex" data-flex-sub-atual="pedidos">${pvOwnTab()?salesTabs():''}${flexPedidosPage()}</section>`;
  }
  loadStoreSales();
  // O DaVinci só é lido quando a tela precisa: a coluna à vista ou o filtro dela aberto no Layout.
@@ -733,9 +728,9 @@ function storeSalesPage(){
  if(need('chamado'))pvChamadosEnsure();
  if(pvShown('status')||pvShown('envio'))pvStatusEnsure();
  // Os casos do Flex só são lidos quando o menu Situação abre (ou com um grupo do Flex marcado, em loadStoreSales).
- pvUrgEnsure();if(pvMenu==='situacao')pvFlexEnsure();
+ pvUrgEnsure();pvFlexAcesso();if(pvMenu==='situacao')pvFlexEnsure();
  const erro=pvLoad.error?`<p class="lst-erro" role="alert">${esc(pvLoad.error)} <button type="button" class="lst-link" data-pv-retry>Tentar de novo</button></p>`:'';
- return `<section class="native-list pv-list${(pvLoad.loading||pvLoad.waiting)&&storeSales?' is-loading':''}">${pvOwnTab()?salesTabs():''}${pvVistas()}${PV_DICA}${pvBar()}${erro}${pvForaDoFiltro()}<div class="pv-split"><div class="pv-split-list">${pvTable()}${pvPager()}</div></div></section>`;
+ return `<section class="native-list pv-list${(pvLoad.loading||pvLoad.waiting)&&storeSales?' is-loading':''}">${pvOwnTab()?salesTabs():''}${PV_DICA}${pvBar()}${erro}${pvForaDoFiltro()}<div class="pv-split"><div class="pv-split-list">${pvTable()}${pvPager()}</div></div></section>`;
 }
 
 // ─── Desenho, foco e rolagem ─────────────────────────────────────────────────────────────────────
@@ -772,15 +767,14 @@ function pvRender(){
  if(typed!==null&&el.matches(PV_QUERY_BOX))el.value=typed;
  el.focus();if(pos&&pos[0]!==null&&pos[0]!==undefined)try{el.setSelectionRange(pos[0],pos[1]);}catch(_){}
 }
-// Troca de vista: fecha o que estava aberto na que sai (menu, painel do lado) e desenha a outra.
-document.addEventListener('click',e=>{
- const b=e.target.closest?.('[data-pv-vista]');
- if(!b||!pvNaTela())return;
- const nova=b.dataset.pvVista==='flex'?'flex':'todos';if(nova===pvVista)return;
+// Troca de vista: fecha o que estava aberto na que sai (menu, painel do lado) e desenha a outra. Sem botão na
+// tela desde 03/12/2026 (a aba "Pedidos Flex" saiu): só os testes chamam.
+function pvTrocarVista(nova){
+ nova=nova==='flex'?'flex':'todos';if(nova===pvVista||!pvNaTela())return;
  pvVista=nova;pvMenu='';if(typeof pvPainelFechar==='function')pvPainelFechar();
  if(typeof fpMenu!=='undefined')fpMenu='';
  pvRender();
-});
+}
 function pvMenuClose(){
  if(!pvMenu)return;
  pvMenu='';document.querySelector('[data-pv-menu-box]')?.remove();

@@ -1,6 +1,6 @@
 'use strict';
 // Pedidos 2 › "Pedidos Flex" (02/12/2026; nasceu em Produtos › Anúncios e no mesmo dia foi para o Pedidos 2,
-// pedido do dono: pedidos2.js, pvVistas): a vista Pedidos Flex da Logística (pages/logistica.vue,
+// pedido do dono: pedidos2.js, pvNoFlex; a aba saiu da tela em 03/12/2026 e a vista ficou sem entrada): a vista Pedidos Flex da Logística (pages/logistica.vue,
 // aba Flex) no padrão desta tela. Lê as MESMAS rotas do DaVinci com o login da pessoa:
 //   GET  /api/logistica?envio=flex                        os casos Flex (o que a Logística lista)
 //   GET  /api/flex/pedidos?so_alerta=true&abertos=true    os pedidos Flex sem peça no local de saída
