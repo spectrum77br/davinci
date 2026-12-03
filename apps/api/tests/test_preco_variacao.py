@@ -1171,7 +1171,12 @@ async def test_post_da_celula_devolve_a_projecao_sem_gravar(
     )
     await db.commit()
     r = await client.post("/api/pricing/conferencia/celula", json=corpo)
-    assert r.json() == {"celula": None, "erro": None, "tem_vinculo": False}
+    assert r.json() == {
+        "celula": None,
+        "erro": None,
+        "tem_vinculo": False,
+        "sem_erro_de_envio": False,
+    }
 
 
 # =========================================================== M-334 e o plano do envio (M-333)
