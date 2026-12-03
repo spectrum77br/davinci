@@ -1,7 +1,8 @@
 'use strict';
 // M-178/M-179/M-180 (Pedidos 2, 29/11/2026): o painel de 480px à direita, de cima a baixo, um por vez:
 // "Situações do pedido N" (clique na Situação), "Status do pedido N" (clique no Status, 01/12/2026: o que
-// a Logística guarda do pedido, só leitura) e "Pedido N", o resumo (clique no Pedido marketplace), com
+// a Logística guarda do pedido, só leitura), "Envio do pedido N" (clique no Envio, 03/12/2026: no pedido
+// Flex, o Raio-X com as ações) e "Pedido N", o resumo (clique no Pedido marketplace), com
 // o "Alterar" dos produtos vendidos e o grupo ALTERAÇÕES. Desde 30/11/2026 o N é o número do pedido NA
 // CONTA (é ele que nomeia o pedido; o número do sistema fica só no grupo VENDA). A lista segue à esquerda, sem fundo escuro:
 // encolhe 480px (CSS, body[data-painel-lateral]) e não é redesenhada para abrir ou fechar o painel, então
@@ -34,13 +35,16 @@ function pvPainelAbrir(tipo,chave){
  const venda=pvSaleOf(chave);if(!venda)return;
  if(pvPainel&&pvPainel.tipo===tipo&&pvPainel.chave===chave){pvPainelFechar({focus:true});return;}
  if(tipo==='situacoes'&&!pvNumeroDe(venda))return;
+ if(tipo==='envio'&&!pvEnvioOf(venda))return;
  pvMenuClose();
  const p={tipo,chave,venda,seq:++pvPainelSeq};
- if(tipo==='situacoes'||tipo==='status')p.estado='carregando';
+ // O envio é guardado como estava no clique: a lista pode ser relida com o painel aberto.
+ if(tipo==='envio'){p.envio=pvEnvioOf(venda);p.flex=p.envio.modo==='flex';}
+ if(tipo==='situacoes'||tipo==='status'||tipo==='envio')p.estado='carregando';
  else{p.resumoEstado='carregando';p.freteEstado=pvNumeroDe(venda)?'carregando':'sem';p.alt=pvNumeroDe(venda)?{estado:'carregando'}:null;}
  pvPainel=p;pvPainelDesenhar({topo:true});pvMarcarLinha();
  document.getElementById('pv-painel-fechar')?.focus();
- if(tipo==='situacoes')pvLerSituacoes(p);else if(tipo==='status')pvLerStatus(p);else pvLerResumo(p);
+ if(tipo==='situacoes')pvLerSituacoes(p);else if(tipo==='status')pvLerStatus(p);else if(tipo==='envio')pvLerEnvio(p);else pvLerResumo(p);
 }
 function pvPainelFechar({focus=false}={}){
  const p=pvPainel;if(!p)return;
@@ -49,12 +53,14 @@ function pvPainelFechar({focus=false}={}){
  document.getElementById('pv-painel')?.remove();
  delete document.body.dataset.painelLateral;
  pvMarcarLinha();
- if(focus)document.querySelector(`[data-pv-row="${pvSel(p.chave)}"] ${p.tipo==='situacoes'?'[data-pv-situacoes]':p.tipo==='status'?'[data-pv-status]':'[data-pv-resumo]'}`)?.focus();
+ if(focus)document.querySelector(`[data-pv-row="${pvSel(p.chave)}"] ${p.tipo==='situacoes'?'[data-pv-situacoes]':p.tipo==='status'?'[data-pv-status]':p.tipo==='envio'?'[data-pv-envio]':'[data-pv-resumo]'}`)?.focus();
 }
 // Esc (pedidos2.js, depois do menu da barra): a caixa aberta (Trocar por, Incluir ou a pergunta da
 // lixeira) primeiro, depois a pergunta do Mudar situação, depois o painel. Enviando, nada fecha.
 function pvPainelEsc(){
  const p=pvPainel;if(!p)return;
+ // Uma janela do Flex aberta por cima (confirmação, "Não conseguiu entregar", Editar caso) fecha antes.
+ if(document.querySelector('#fx-confirma,#fp-nao-entregue,#fp-editar'))return;
  if(pvEnviando(p)||p.mudar?.enviando)return;
  if(p.trocar||p.incluir||p.tirar){pvFecharCaixas(p);pvPainelDesenhar();return;}
  if(p.mudar?.confirmando){p.mudar.confirmando=false;pvPainelDesenhar();return;}
@@ -77,13 +83,13 @@ function pvPainelDesenhar({topo=false}={}){
  if(!root){root=document.createElement('aside');root.id='pv-painel';root.className='pv-painel';root.setAttribute('role','dialog');root.setAttribute('aria-modal','false');root.setAttribute('aria-labelledby','pv-painel-titulo');document.body.append(root);}
  root.dataset.tipo=p.tipo;
  document.body.dataset.painelLateral=p.tipo;
- root.innerHTML=pvPainelTopo(p)+`<div class="pv-painel-corpo">${p.tipo==='situacoes'?pvSituacoesHtml(p):p.tipo==='status'?pvStatusHtml(p):pvResumoHtml(p)}</div>`;
+ root.innerHTML=pvPainelTopo(p)+`<div class="pv-painel-corpo">${p.tipo==='situacoes'?pvSituacoesHtml(p):p.tipo==='status'?pvStatusHtml(p):p.tipo==='envio'?pvEnvioHtml(p):pvResumoHtml(p)}</div>`;
  const corpo=root.querySelector('.pv-painel-corpo');if(corpo&&!topo)corpo.scrollTop=scroll;
  if(focusKey){const el=root.querySelector(`[data-pv-focus="${pvSel(focusKey)}"]`);if(el&&!el.disabled){el.focus();if(pos)try{el.setSelectionRange(pos[0],pos[1]);}catch(_){}}}
  else if(inside&&a?.id&&root.querySelector('#'+a.id))root.querySelector('#'+a.id).focus();
 }
 function pvPainelTopo(p){
- const v=p.venda,n=v.number||pvDash,title=p.tipo==='situacoes'?`Situações do pedido ${n}`:p.tipo==='status'?`Status do pedido ${n}`:`Pedido ${n}`;
+ const v=p.venda,n=v.number||pvDash,title=p.tipo==='situacoes'?`Situações do pedido ${n}`:p.tipo==='status'?`Status do pedido ${n}`:p.tipo==='envio'?`Envio do pedido ${n}`:`Pedido ${n}`;
  const sub=[pvMarketplace(v),v.store].filter(Boolean).map(esc).join(' · ');
  return `<div class="pv-painel-topo"><div class="pv-painel-titulos"><h2 id="pv-painel-titulo">${esc(title)}${v.number?`<button type="button" class="pv-copiar" data-copy="${esc(v.number)}" title="Copiar o número do pedido" aria-label="Copiar o número do pedido ${esc(v.number)}">${icon('copy')}</button>`:''}</h2><p class="pv-painel-sub">${sub}</p></div><button type="button" class="pv-botao" id="pv-painel-fechar" data-pv-painel-fechar>× Fechar</button></div>`;
 }
@@ -265,6 +271,39 @@ function pvStatusHtml(p){
  const ch=c.chamado&&typeof c.chamado==='object'?c.chamado:null;
  const chamado=ch?`<section class="pv-grupo"><h3 class="pv-grupo-titulo">Chamado</h3>${pvCampo('Protocolo',ch.protocolo?`<span class="pv-mono">${esc(ch.protocolo)}</span>${pvCopiarBotao(ch.protocolo,'o protocolo')}`:pvDash)}${ch.resolvido===null||ch.resolvido===undefined?'':pvCampo('Estado',ch.resolvido?'Resolvido':'Aberto')}${ch.origem?pvCampo('Origem',esc(ch.origem)):''}</section>`:'';
  return status+envio+situacao+chamado;
+}
+
+// ─── Envio do pedido N (03/12/2026) ──────────────────────────────────────────────────────────────
+// Pedido do dono: "clico em flex ou no tipo do envio aparece as infos ali do lado ... de chamado, de
+// status, tudo que tem no pedidos flex que é importante vai aparecer no lado ao clicar, igual os outros".
+// Em cima, o tipo do envio e de onde ele veio. No pedido Flex, para quem vê o Flex e com o caso na lista
+// do Flex: o Raio-X da vista Pedidos Flex (flex-pedidos.js: fpRaioCorpo) com os mesmos botões, que seguem
+// pelas mesmas rotas do DaVinci e pedem a mesma confirmação (flex-pedidos-acoes.js); enquanto ele está
+// aberto os casos são relidos de 30 em 30 s e a transportadora do Flex é consultada, como na vista. Nos
+// outros envios, no Flex sem caso e para quem não vê o Flex: o que a Logística guarda do pedido (status,
+// rastreio, situação e chamado), o mesmo do painel Status, só leitura.
+function pvFlexNoPainel(){const p=pvPainel;return !!p&&p.tipo==='envio'&&p.flex===true&&pvOnList()&&typeof flexAcesso!=='undefined'&&flexAcesso.ok===true&&typeof fpRaioCorpo==='function';}
+function pvFlexCaso(p){
+ const n=pvNumeroDe(p.venda),m=String(p.venda.number||'');
+ return fpRows.find(c=>n&&String(c.pedido_bling||'')===n)||fpRows.find(c=>m&&String(c.pedido_marketplace||'')===m)||null;
+}
+function pvLerEnvio(p){
+ if(p.flex&&typeof flexAcessoEnsure==='function')flexAcessoEnsure().then(()=>{
+  if(pvPainel!==p)return;
+  if(pvFlexNoPainel()){fpEnsure();if(typeof fpTkEnsure==='function')fpTkEnsure();}
+  pvPainelDesenhar();
+ });
+ return pvLerStatus(p);
+}
+function pvEnvioHtml(p){
+ const e=p.envio,origem=e.fonte==='cadastro'?'Pelo cadastro da conta: a plataforma não informa o envio deste pedido.':e.detalhe?`A plataforma informa "${e.detalhe}".`:'Informado pela plataforma.';
+ const tipo=`<section class="pv-grupo" data-pv-envio-tipo><h3 class="pv-grupo-titulo">Tipo de envio</h3>${pvCampo('Envio',`<strong>${esc(e.nome)}</strong>`)}<p class="pv-status-rodape">${esc(origem)}</p></section>`;
+ if(pvFlexNoPainel()){
+  const c=pvFlexCaso(p);
+  if(c)return `${tipo}<div class="fx-lado pv-raio" data-pv-raio="${esc(c.id)}">${fpRaioCorpo(c)}</div>`;
+  if(!fpLido&&!fpErro)return tipo+pvNota('Carregando o Raio-X do Flex…');
+ }
+ return tipo+pvStatusHtml(p);
 }
 
 // ─── Pedido N: o resumo (M-179) ──────────────────────────────────────────────────────────────────
@@ -558,6 +597,8 @@ document.addEventListener('click',e=>{
  if(situacoes&&pvOnList()){pvPainelAbrir('situacoes',situacoes.dataset.pvSituacoes);return;}
  const status=e.target.closest('[data-pv-status]');
  if(status&&pvOnList()){pvPainelAbrir('status',status.dataset.pvStatus);return;}
+ const envio=e.target.closest('[data-pv-envio]');
+ if(envio&&pvOnList()){pvPainelAbrir('envio',envio.dataset.pvEnvio);return;}
  if(!pvPainel||!e.target.closest('#pv-painel'))return;
  if(e.target.closest('[data-pv-painel-fechar]')){pvPainelFechar({focus:true});return;}
  const alterar=e.target.closest('[data-pv-alterar]');if(alterar){pvTrocarAbrir(Number(alterar.dataset.pvAlterar));return;}

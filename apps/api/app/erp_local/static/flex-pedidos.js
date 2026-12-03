@@ -90,7 +90,7 @@ async function fpCarregar(){
   fpRows=Array.isArray(r)?r:[];fpErro='';fpLido=true;
   if(fpRaio&&!fpRows.some(c=>c.id===fpRaio))fpRaio='';
  }catch(e){if(meu===fpSeq)fpErro=fxErroTexto(e);}
- finally{if(meu===fpSeq){fpLoading=false;if(flexOnTab())fxRender();}}
+ finally{if(meu===fpSeq){fpLoading=false;if(flexOnTab())fxRender();else if(typeof pvFlexChegou==='function')pvFlexChegou();}}
 }
 // Informativo: sem os avisos a tela continua funcionando.
 async function fpCarregarAvisos(){
@@ -254,9 +254,9 @@ function fpAgirHtml(){
  grupo('monitorar','azul','Monitorar','a regra pede acompanhar');
  return fxCaixa('Onde agir hoje',`<div class="fx-agir">${out.length?out.map(a=>`<div class="fx-agir-item${a.grave?' is-grave':''}" data-fp-agir="${esc(a.chave)}"><i class="fx-ponto fx-${a.cor}-fundo"></i><div class="fx-agir-texto"><strong${fxTip(a.titulo)}>${esc(a.titulo)}</strong><span${fxTip(a.detalhe)}>${esc(a.detalhe)}</span></div><button type="button" class="fx-ver" ${a.linha?`data-fp-abrir="${esc(a.linha)}">Abrir`:`data-fp-cartao="${a.cartao}" data-fp-forcar>Ver`}</button></div>`).join(''):'<p class="fx-nada">nada pra agir agora</p>'}</div>`,'data-fp-onde-agir');
 }
-function fpRaioHtml(){
- const c=fpRaio?fpRows.find(x=>x.id===fpRaio):null;
- if(!c)return fxCaixa('Raio-X','<p class="fx-nada fp-raio-vazio">Clique num pedido para ver o Raio-X: rastreio de ida e de volta, SKU, histórico do status, transportadora e chamado.</p>','data-fp-raio');
+// O corpo do Raio-X de um caso, sem a moldura. 03/12/2026: é ele que o painel "Envio" do Pedidos desenha
+// para o pedido Flex (pedidos2-paineis.js: pvEnvioHtml), com os mesmos botões.
+function fpRaioCorpo(c){
  const campo=(rotulo,valor)=>`<div class="fp-campo"><span class="fx-cinza-texto">${rotulo}</span> ${valor}</div>`,secao=(titulo,corpo,attr='')=>`<section class="fp-secao" ${attr}><h4>${titulo}</h4>${corpo}</section>`;
  const alerta=fpAlerta(c),linhas=fpStatusLinhas(c),chave=fpChave(c),t=c.tracken,volta=c.volta_rastreio||c.volta_localizacao;
  const topo=`<div class="fp-raio-topo"><strong>${esc(c.conta||'—')}</strong> <span class="fx-cinza-texto">· ${esc(c.plataforma||'—')} · ${esc(fpDia(c.data))}</span>${campo('Pedido na plataforma:',c.pedido_marketplace?`<span class="pv-mono">${esc(c.pedido_marketplace)}</span>${fpCopiar(c.pedido_marketplace,'o número do pedido na plataforma')}`:'—')}${c.cliente_nome?campo('Cliente:',esc(c.cliente_nome)):''}${alerta?`<p class="fx-vermelho-texto is-forte">Flex sem peça em ${esc(fxCidade())}: ${esc(alerta)}</p>`:''}</div>`;
@@ -275,7 +275,12 @@ function fpRaioHtml(){
  const protocolo=String(c.chamado||c.chamado_aba?.chamado||'').trim(),sit=fpSituacaoChamado(c);
  const chamado=secao('Chamado',(protocolo||c.chamado_aba?`${campo('Protocolo:',protocolo?`<span class="pv-mono">${esc(protocolo)}</span>${fpCopiar(protocolo,'o protocolo')}`:'—')}${sit?campo('Estado:',fxChip(sit,sit==='Aberto'?'azul':'cinza')):''}`:fpProblemaSemChamado(c)?'<span class="fp-sem-chamado">sem chamado aberto</span>':'<span class="fx-cinza-texto">sem chamado</span>')+(fpChamadoAbaTexto(c)?`<p class="fx-nota" data-fp-chamado-aba>${esc(fpChamadoAbaTexto(c))}</p>`:'')+(fpChamadoAutoAviso(c)?`<p class="${c.chamado_auto_erro==='encaminhado_ao_robo'?'fx-ambar-texto':'fx-vermelho-texto'}" data-fp-chamado-auto>${esc(fpChamadoAutoAviso(c))}</p>`:'')+fpChamadoBotoes(c),'data-fp-raio-chamado');
  const observacao=c.observacao?secao('Observação',`<div class="fp-observacao">${esc(c.observacao)}</div>`):'',pe=`<div class="fp-raio-pe"><button type="button" class="fx-botao" data-fp-editar="${esc(c.id)}" title="${fxPodeAgir()?'Corrigir os dados do caso (rastreio, chamado, situação, observação) ou remover o caso':'Ver os dados do caso (só leitura)'}">${fxPodeAgir()?'Editar caso':'Ver caso'}</button></div>`;
- return fxCaixa(`Raio-X · ${esc(c.pedido_bling||c.pedido_marketplace||'pedido')}<button type="button" class="fp-fechar" data-fp-raio-fechar title="Fechar o Raio-X" aria-label="Fechar o Raio-X">×</button>`,`<div class="fp-raio">${topo}${produtos}${status}${envio}${situacao}${tracken}${chamado}${observacao}</div>${pe}`,'data-fp-raio');
+ return `<div class="fp-raio">${topo}${produtos}${status}${envio}${situacao}${tracken}${chamado}${observacao}</div>${pe}`;
+}
+function fpRaioHtml(){
+ const c=fpRaio?fpRows.find(x=>x.id===fpRaio):null;
+ if(!c)return fxCaixa('Raio-X','<p class="fx-nada fp-raio-vazio">Clique num pedido para ver o Raio-X: rastreio de ida e de volta, SKU, histórico do status, transportadora e chamado.</p>','data-fp-raio');
+ return fxCaixa(`Raio-X · ${esc(c.pedido_bling||c.pedido_marketplace||'pedido')}<button type="button" class="fp-fechar" data-fp-raio-fechar title="Fechar o Raio-X" aria-label="Fechar o Raio-X">×</button>`,fpRaioCorpo(c),'data-fp-raio');
 }
 function fpSemPecaHtml(){
  if(!fpSemPeca.length)return '';

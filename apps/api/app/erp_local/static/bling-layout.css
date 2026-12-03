@@ -841,6 +841,9 @@ body.embedded[data-screen=orders] header #refresh,body.embedded[data-screen=orde
 .pv-bar .catalog-bar-button{border-width:.75px}
 .pv-menu-grupo{padding:6px 4px 2px;font-size:11px;font-weight:600;line-height:16px;color:rgb(107,114,128)}
 .pv-menu-grupo:first-child{padding-top:2px}
+/* 03/12/2026: os grupos do Flex dentro do menu Situação, separados das situações por um fio e o título. */
+.catalog-bar .pv-menu .pv-menu-grupo-flex{margin-top:4px;padding-top:6px;border-top:.75px solid rgb(229,231,235)}
+.catalog-bar .pv-menu .pv-flex-nota{max-width:240px;padding:4px 4px 2px;white-space:normal}
 .pv-data{border-top:1px solid rgb(229,231,235);padding-top:4px}
 /* M-257 (02/12/2026): os atalhos da Data (Hoje, Últimos 7 dias, Últimos 30 dias) são as caixinhas da barra
    (.catalog-bar-options) sem o traço de cima: o traço fica embaixo delas, em cima de De e Até. */
@@ -895,21 +898,19 @@ body.embedded[data-screen=orders] header #refresh,body.embedded[data-screen=orde
    (Situações do pedido) ou o Número (Pedido N). */
 .pv-grid>tbody>tr.is-open>td{background:var(--tema-50)}
 .pv-grid>tbody>tr.is-open>td.pv-pick{box-shadow:inset 2px 0 0 var(--tema)}
-.pv-grid>tbody>tr[data-pv-open=situacoes] .pv-situacao,.pv-grid>tbody>tr[data-pv-open=status] .pv-status,.pv-grid>tbody>tr[data-pv-open=resumo] .pv-num{font-weight:600}
+.pv-grid>tbody>tr[data-pv-open=situacoes] .pv-situacao,.pv-grid>tbody>tr[data-pv-open=status] .pv-status,.pv-grid>tbody>tr[data-pv-open=envio] .pv-envio-botao,.pv-grid>tbody>tr[data-pv-open=resumo] .pv-num{font-weight:600}
 .pv-pager{margin-top:10px}
 /* 01/12/2026: o filtro "Logística" da barra: o grupo grave (Problemas sem chamado) em vermelho e, embaixo
    das caixinhas, a nota de que os marcados aparecem em qualquer situação. */
 .catalog-bar .lst-menu .catalog-bar-options label.pv-log-grave{color:rgb(190,18,60);font-weight:500}
 .catalog-bar .pv-menu .pv-log-nota{max-width:240px;margin-top:4px;padding:6px 4px 2px;border-top:.75px solid rgb(229,231,235);white-space:normal}
 .pv-fora-do-filtro{margin:0 0 8px;font-size:12px;line-height:16px;color:rgb(107,114,128)}
-/* 30/11/2026: a lista no corte do painel também com ele fechado (como a de Produtos guarda a coluna do
-   lado): 480px à direita com a dica. Aberto, o #content recua os mesmos 480px e a coluna some: a lista
-   não muda de largura. Em tela estreita não guarda lugar (o painel abre por cima). */
-.pv-split{display:grid;grid-template-columns:minmax(0,1fr) 480px;align-items:start}
+/* 03/12/2026 (pedido do dono): com o painel fechado a lista vai até o fim da tela (como a de Estoque) e a
+   dica fica numa linha embaixo das abas. Aberto o painel, o #content recua 480px e a lista encolhe. Em tela
+   estreita o painel abre por cima. */
+.pv-split{display:grid;grid-template-columns:minmax(0,1fr);align-items:start}
 .pv-split-list{min-width:0}
-.pv-lado{min-width:0;padding-left:16px}
-body[data-painel-lateral] .pv-split{grid-template-columns:minmax(0,1fr)}
-body[data-painel-lateral] .pv-lado{display:none}
+.pv-dica{margin:0 0 8px;font-size:12px;line-height:16px;color:rgb(107,114,128)}
 /* O painel de 480px (M-178/M-179): à direita, de cima a baixo, fundo branco, borda esquerda de 0,75px;
    o corpo rola por dentro. A lista encolhe 480px (14px + 480px de recuo à direita). */
 body[data-screen=orders][data-orders-view=store][data-painel-lateral] #content{padding-right:494px}
@@ -954,6 +955,11 @@ body[data-screen=orders][data-orders-view=store][data-painel-lateral] #notice{ma
 .pv-grave{font-weight:600;color:rgb(190,18,60)}
 .pv-etiqueta-azul{display:inline-block;padding:0 4px;border-radius:3px;background:rgb(219,234,254);font-size:10.5px;font-weight:600;line-height:16px;color:rgb(30,64,175)}
 /* Pedido N: grupos (11px/700, maiúsculas, cinza), rótulo de 128px (11px/600) e valor de 12px. */
+/* 03/12/2026: o painel "Envio": o Raio-X do Flex dentro do painel de 480px, nas medidas dos outros grupos. */
+.pv-painel .pv-raio{margin-top:16px;gap:0}
+.pv-painel .pv-raio .fp-raio{gap:16px;padding:0}
+.pv-painel .pv-raio .fp-secao h4{margin:0 0 6px;font-size:11px;line-height:16px}
+.pv-painel .pv-raio .fp-raio-pe{margin-top:16px;padding:10px 0 0}
 .pv-grupo{margin-top:16px}
 .pv-grupo:first-child{margin-top:0}
 .pv-painel .pv-grupo-titulo{margin:0 0 6px;font-size:11px;font-weight:700;line-height:16px;text-transform:uppercase;letter-spacing:.02em;color:rgb(107,114,128)}
@@ -1005,7 +1011,7 @@ body[data-screen=orders][data-orders-view=store][data-painel-lateral] #notice{ma
 .pv-painel .pv-mudar{margin-bottom:12px}
 .pv-painel .pv-mudar .pv-trocar-caixa{margin-top:6px}
 .pv-painel select.pv-trocar-busca{appearance:auto;padding:0 4px}
-@media(max-width:900px){body[data-screen=orders][data-orders-view=store][data-painel-lateral] #content{padding-right:14px}.pv-split{grid-template-columns:minmax(0,1fr)}.pv-lado{display:none}.pv-painel{box-shadow:0 0 24px rgba(15,23,42,.18)}}
+@media(max-width:900px){body[data-screen=orders][data-orders-view=store][data-painel-lateral] #content{padding-right:14px}.pv-painel{box-shadow:0 0 24px rgba(15,23,42,.18)}}
 @media print{.pv-painel{display:none!important}}
 /* ─── Produtos 2 › aba Flex (02/12/2026) ─────────────────────────────────────────────────────────
    A parte de Flex da Logística no padrão da tela de Produtos: as duas vistas (Pedidos Flex / Anúncios

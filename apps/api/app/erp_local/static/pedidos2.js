@@ -134,6 +134,7 @@ function pvBarChecked(key){
  if(key==='equipe')return pvEquipes;
  if(key==='logistica')return pvLogistica;
  if(key==='envio')return pvEnvio;
+ if(key==='flex_grupo')return pvFlexGrupos;
  const s=storeSituation===null||storeSituation===undefined?[]:Array.isArray(storeSituation)?storeSituation:[storeSituation];
  return new Set(s.map(String));
 }
@@ -143,6 +144,7 @@ function pvBarSet(key,checked){
  else if(key==='equipe')pvEquipes=checked;
  else if(key==='logistica')pvLogistica=checked;
  else if(key==='envio')pvEnvio=checked;
+ else if(key==='flex_grupo')pvFlexGrupos=checked;
  else storeSituation=checked.size?[...checked].map(v=>v==='sem'?'sem':Number(v)):null;
 }
 // Ligado = alguma marcada, mas não todas as que existem.
@@ -340,6 +342,36 @@ function pvEnvioFiltro(){
  }
  return {numeros:de(opcoes.filter(o=>pvEnvio.has(o.chave))).sort()};
 }
+// ─── Os grupos do Flex dentro do filtro Situação (03/12/2026) ────────────────────────────────────
+// Pedido do dono: "bota as situações do flex lá em situação também, na checkbox separa por um flex dentro
+// desse select box que abre". São os cartões da vista Pedidos Flex (A acompanhar, Sem regra, Monitorar,
+// Problemas, Com chamado), embaixo das situações, depois do título "Flex". Os casos vêm da mesma leitura
+// da vista (flex-pedidos.js: GET /api/logistica?envio=flex), refeita a cada leitura do state para quem
+// vê o Flex; sem o acesso o grupo não aparece. Com algum marcado a lista mostra os pedidos Flex desses
+// grupos EM QUALQUER SITUAÇÃO (como a Logística): as situações de cima ficam sem efeito e mexer nelas
+// desmarca o Flex. Contam (e filtram) os casos a acompanhar, como a vista abre: os que a regra já
+// resolveu ficam de fora.
+const PV_FLEX_GRUPOS=[['acompanhar','A acompanhar','Pedidos Flex que ainda pedem atenção (fora os que a regra já resolveu)'],['sem_regra','Sem regra (decidir)','Combinação que nenhuma regra da aba Status cobre'],['monitorar','Monitorar','A regra da aba Status pede acompanhar'],['problemas','Problemas','Pedidos Flex na situação Problemas'],['chamado','Com chamado','Tem protocolo ou chamado na aba Chamados']];
+const PV_FLEX_NOTA='Os grupos do Flex marcados aparecem em qualquer situação.';
+let pvFlexGrupos=new Set(),pvFlexDe=null;
+const pvFlexVe=()=>typeof flexAcesso!=='undefined'&&flexAcesso.ok===true&&typeof fpCarregarTudo==='function';
+function pvFlexEnsure(){
+ if(!pvFlexVe()||pvFlexDe===stateAt)return;
+ pvFlexDe=stateAt;fpPedida=true;fpCarregarTudo();
+}
+const pvFlexNoGrupo=(c,k)=>!fpEscondido(c)&&(k==='acompanhar'||fpNoCartao(c,k));
+// Cada grupo com os números (do sistema) dos pedidos dele; vazio enquanto os casos não foram lidos.
+function pvFlexOpcoes(){
+ if(!pvFlexVe()||!fpLido)return [];
+ return PV_FLEX_GRUPOS.map(([chave,nome,dica])=>({chave,nome,dica,numeros:[...new Set(fpRows.filter(c=>pvFlexNoGrupo(c,chave)).map(c=>String(c.pedido_bling||'')).filter(n=>/^\d{1,20}$/.test(n)))].sort()}));
+}
+// Os números dos pedidos dos grupos do Flex marcados (sem repetir), ou null sem nenhum marcado.
+function pvFlexNumeros(){
+ if(!pvFlexGrupos.size)return null;
+ return [...new Set(pvFlexOpcoes().filter(o=>pvFlexGrupos.has(o.chave)).flatMap(o=>o.numeros))].sort();
+}
+// Os casos do Flex chegaram (ou falharam): a lista que esperava por eles sai e o menu ganha as contagens.
+function pvFlexChegou(){if(!pvOnList())return;if(pvFlexGrupos.size)loadStoreSales();pvRender();}
 const PV_LOGISTICA_NOTA='Os marcados aparecem em qualquer situação.';
 const PV_SITUACAO_SEM_EFEITO='Com a Logística marcada, a lista mostra esses pedidos em qualquer situação. Mexer aqui desmarca a Logística.';
 const pvNeedsRulesForList=()=>pvLayoutOn('centro_custo')||pvLayoutOn('produtos_condicoes');
@@ -354,7 +386,9 @@ function pvBody(){
  if(pvBarOn('plataforma'))b.plataformas=[...pvPlataformas];
  if(pvBarOn('conta'))b.contas=[...pvContas].map(k=>{const i=k.indexOf('|');return {channel:k.slice(0,i),store_id:k.slice(i+1)};});
  if(pvBarOn('equipe'))b.equipes=[...pvEquipes];
- const daLogistica=pvLogisticaNumeros(),doEnvio=pvEnvioFiltro();
+ const soLogistica=pvLogisticaNumeros(),doFlex=pvFlexNumeros(),doEnvio=pvEnvioFiltro(),noFlex=doFlex&&new Set(doFlex);
+ // Logística e grupos do Flex marcados juntos: só os pedidos que estão nos dois.
+ const daLogistica=soLogistica&&doFlex?soLogistica.filter(n=>noFlex.has(n)):soLogistica||doFlex;
  // Logística e Envio marcados: só os pedidos da Logística que passam no Envio.
  if(daLogistica&&doEnvio){const s=new Set(doEnvio.numeros||doEnvio.fora);b.numeros=daLogistica.filter(n=>doEnvio.numeros?s.has(n):!s.has(n));}
  else if(daLogistica)b.numeros=daLogistica;
@@ -406,6 +440,15 @@ async function loadStoreSales(){
   // Uma opção que o DaVinci deixou de mandar (o Flex para quem não o vê mais) sai das marcadas.
   for(const k of [...pvEnvio])if(!pvUrg.envio?.opcoes.some(o=>o.chave===k))pvEnvio.delete(k);
  }
+ if(pvFlexGrupos.size){
+  // Quem deixou de ver o Flex perde as marcadas; os outros esperam a leitura dos casos.
+  if(!pvFlexVe())pvFlexGrupos=new Set();
+  else{
+   pvFlexEnsure();
+   if(!fpLido&&fpErro){pvLoad={...pvLoad,waiting:false,error:'Não foi possível ler os pedidos Flex agora.',key:'flex'};return;}
+   if(!fpLido){pvLoad.waiting=true;return;}
+  }
+ }
  pvLoad.waiting=false;
  let body={...pvBody(),offset:storeSalesOffset,limit:PV_PAGE},key=pvKeyOf({...body,limit:undefined});
  // 01/12/2026: a lista pedida ANTES do primeiro estado (junto com ele, para a tela abrir mais cedo) vale
@@ -449,8 +492,10 @@ function pvFilterMenu(key){
  // Envio: só para quem recebe os pedidos Flex do DaVinci.
  if(key==='envio'&&!pvUrg.envio&&!pvEnvio.size)return '';
  // Situação sem efeito enquanto a Logística está marcada: sem o destaque e sem a contagem.
- const semEfeito=key==='situacao'&&pvLogistica.size>0;
- const open=pvMenu===key,checked=pvBarChecked(key),on=pvBarOn(key)&&!semEfeito,name=pvBarNames[key];
+ // Com um grupo do Flex marcado (03/12/2026) quem filtra é ele: o botão diz "Situação (Flex N)".
+ const doFlex=key==='situacao'&&pvFlexGrupos.size>0;
+ const semEfeito=key==='situacao'&&pvLogistica.size>0&&!doFlex;
+ const open=pvMenu===key,checked=pvBarChecked(key),on=doFlex||pvBarOn(key)&&!semEfeito,name=pvBarNames[key];
  let body='',search='',nota='';
  if(open&&key==='conta'){
   search=`<label class="lst-menu-search">${catalogBarIcons.search}<input data-pv-contas-q data-pv-focus="contas-q" value="${esc(pvContaBusca)}" placeholder="Buscar conta..." aria-label="Buscar conta" autocomplete="off"></label>`;
@@ -468,11 +513,16 @@ function pvFilterMenu(key){
   nota=`<p class="catalog-bar-note pv-log-nota">${PV_ENVIO_NOTA}</p>`;
  }else if(open){
   body=pvOptions(key).map(([v,t])=>pvBox('data-pv-option',key,v,t,checked.has(v))).join('');
+  if(key==='situacao'&&pvFlexVe()){
+   // Os grupos do Flex, separados por um título, só para quem vê o Flex. Os casos são lidos ao abrir o menu.
+   const flex=pvFlexOpcoes();
+   body+=`<div class="pv-menu-grupo pv-menu-grupo-flex" data-pv-flex-titulo>Flex</div>${flex.length?`${flex.map(o=>`<label title="${esc(o.dica)}"><input type="checkbox" data-pv-option="flex_grupo" value="${o.chave}" ${pvFlexGrupos.has(o.chave)?'checked':''}>${esc(`${o.nome} (${qty(o.numeros.length)})`)}</label>`).join('')}<p class="catalog-bar-note pv-flex-nota">${PV_FLEX_NOTA}</p>`:`<p class="catalog-bar-note pv-flex-nota" data-pv-flex-espera>${fpErro?'Não foi possível ler os pedidos Flex agora.':'Carregando…'}</p>`}`;
+  }
   if(semEfeito)nota=`<p class="catalog-bar-note pv-log-nota">${PV_SITUACAO_SEM_EFEITO}</p>`;
  }
  const menu=open?`<div class="catalog-bar-menu lst-menu pv-menu" data-pv-menu-box="${key}" role="group" aria-label="${name}">${search}<div class="catalog-bar-menu-head"><button type="button" data-pv-all="${key}">Marcar todas</button><span aria-hidden="true">·</span><button type="button" data-pv-none="${key}">Limpar</button></div><div class="catalog-bar-options">${body}</div>${nota}</div>`:'';
  const title=semEfeito?` title="${esc(PV_SITUACAO_SEM_EFEITO)}"`:key==='logistica'?' title="Pedidos que a Logística destaca: problemas, sem regra, divergência, Correios parados e monitorar"':key==='envio'?' title="Como o pedido sai: Flex, Agência, Envio próprio ou Correios"':'';
- return `<div class="catalog-bar-filter" data-pv-menu-wrap><button type="button" class="catalog-bar-button${on?' is-filtered':''}" data-pv-menu="${key}" aria-haspopup="true" aria-expanded="${open}"${title}>${esc(on?`${name} (${checked.size})`:name)}${catalogBarIcons.down}</button>${menu}</div>`;
+ return `<div class="catalog-bar-filter" data-pv-menu-wrap><button type="button" class="catalog-bar-button${on?' is-filtered':''}" data-pv-menu="${key}" aria-haspopup="true" aria-expanded="${open}"${title}>${esc(doFlex?`${name} (Flex ${pvFlexGrupos.size})`:on?`${name} (${checked.size})`:name)}${catalogBarIcons.down}</button>${menu}</div>`;
 }
 // M-257 (02/12/2026): Limpar; os atalhos Hoje, Últimos 7 dias e Últimos 30 dias (periodoCaixinhas e
 // periodoDoAtalho, do app.js); o traço; De e Até. O botão segue ligado só por De ou Até preenchido.
@@ -578,7 +628,8 @@ function pvCell(c,s,key){
   }
   case 'envio':{
    const e=pvEnvioOf(s);if(!e)return `<td>${pvDash}</td>`;
-   return `<td class="pv-envio${e.modo==='flex'?' is-flex':''}${e.fonte==='cadastro'?' is-cadastro':''}" title="${esc(pvEnvioDica(e))}">${esc(e.nome)}</td>`;
+   // 03/12/2026: o clique abre o painel "Envio do pedido N" (pedidos2-paineis.js).
+   return `<td class="pv-envio${e.modo==='flex'?' is-flex':''}${e.fonte==='cadastro'?' is-cadastro':''}"><button type="button" class="pv-link pv-envio-botao" data-pv-envio="${esc(key)}" title="${esc(`${pvEnvioDica(e)} — clique para ver o envio, o status e o chamado`)}">${esc(e.nome)}</button></td>`;
   }
   case 'situacao':{
    const name=s.bling_situation!==null&&s.bling_situation!==undefined&&s.bling_situation!==''?String(pvNames()[String(s.bling_situation)]||s.bling_situation):'';
@@ -633,10 +684,11 @@ function pvRow(s){
 // 30/11/2026: a coluna do resto. As colunas à vista ficam com as larguras pedidas e esta, vazia e sem
 // largura, leva o que sobrar da moldura: o cabeçalho cinza e as linhas vão até a borda (antes a tabela
 // parava na última coluna e sobrava branco à direita). Em tela estreita ela some (0 px) e a moldura rola.
-// 30/11/2026 (pedido do dono): a lista fica sempre no corte do painel, como a de Produtos guarda a coluna
-// do estoque. Com o painel fechado, o lugar dele (480px) mostra a dica; aberto, o painel cobre esse lugar e
-// a lista não muda de largura.
-const PV_LADO='<aside class="pv-lado" aria-label="Detalhes do pedido"><div class="p2-frame p2-side-empty">Clique no pedido, na situação ou no status para ver os detalhes</div></aside>';
+// 03/12/2026 (pedido do dono): com o painel fechado a lista vai até o fim da tela, como a de Estoque, e a
+// dica fica numa linha embaixo das abas ("Todos os pedidos | Pedidos Flex"), antes da barra. Aberto o painel
+// (480px à direita), o conteúdo recua e a lista encolhe. De 30/11 até aqui a lista guardava o lugar do
+// painel mesmo fechado, com a dica nele.
+const PV_DICA='<p class="pv-dica" data-pv-dica>Clique no pedido, na situação, no status ou no envio para ver os detalhes</p>';
 const PV_RESTO_TD='<td class="pv-resto" aria-hidden="true"></td>';
 function pvTable(){
  const cols=pvVisible(),rows=storeSales?.items||[],keys=rows.map(pvSaleKey),all=keys.length>0&&keys.every(k=>pvPicks.has(k));
@@ -680,9 +732,10 @@ function storeSalesPage(){
  if(need('centro_custo')||need('produtos_condicoes'))pvRulesEnsure();
  if(need('chamado'))pvChamadosEnsure();
  if(pvShown('status')||pvShown('envio'))pvStatusEnsure();
- pvUrgEnsure();
+ // Os casos do Flex só são lidos quando o menu Situação abre (ou com um grupo do Flex marcado, em loadStoreSales).
+ pvUrgEnsure();if(pvMenu==='situacao')pvFlexEnsure();
  const erro=pvLoad.error?`<p class="lst-erro" role="alert">${esc(pvLoad.error)} <button type="button" class="lst-link" data-pv-retry>Tentar de novo</button></p>`:'';
- return `<section class="native-list pv-list${(pvLoad.loading||pvLoad.waiting)&&storeSales?' is-loading':''}">${pvOwnTab()?salesTabs():''}${pvVistas()}${pvBar()}${erro}${pvForaDoFiltro()}<div class="pv-split"><div class="pv-split-list">${pvTable()}${pvPager()}</div>${PV_LADO}</div></section>`;
+ return `<section class="native-list pv-list${(pvLoad.loading||pvLoad.waiting)&&storeSales?' is-loading':''}">${pvOwnTab()?salesTabs():''}${pvVistas()}${PV_DICA}${pvBar()}${erro}${pvForaDoFiltro()}<div class="pv-split"><div class="pv-split-list">${pvTable()}${pvPager()}</div></div></section>`;
 }
 
 // ─── Desenho, foco e rolagem ─────────────────────────────────────────────────────────────────────
@@ -811,7 +864,7 @@ document.addEventListener('click',e=>{
   const key=all.dataset.pvAll||all.dataset.pvNone,on=all.matches('[data-pv-all]'),checked=new Set(pvBarChecked(key));
   const values=(key==='conta'?pvContaOptions():pvOptions(key)).map(([v])=>v);
   for(const v of values)if(on)checked.add(v);else checked.delete(v);
-  pvBarSet(key,checked);if(key==='situacao')pvLogistica=new Set();pvChanged();return;
+  pvBarSet(key,checked);if(key==='situacao'){pvLogistica=new Set();pvFlexGrupos=new Set();}pvChanged();return;
  }
  if(e.target.closest('[data-pv-data-clear]')){pvDataAtalho='';pvDataDe='';pvDataAte='';pvChanged();return;}
  const columns=e.target.closest('[data-pv-layout-all],[data-pv-layout-none]');
@@ -837,7 +890,7 @@ document.addEventListener('click',e=>{
 document.addEventListener('change',e=>{
  if(!pvOnList())return;
  const option=e.target.closest('[data-pv-option]');
- if(option){const key=option.dataset.pvOption,checked=new Set(pvBarChecked(key));if(option.checked)checked.add(option.value);else checked.delete(option.value);pvBarSet(key,checked);if(key==='situacao')pvLogistica=new Set();pvChanged();return;}
+ if(option){const key=option.dataset.pvOption,checked=new Set(pvBarChecked(key));if(option.checked)checked.add(option.value);else checked.delete(option.value);pvBarSet(key,checked);if(key==='situacao'){pvLogistica=new Set();pvFlexGrupos=new Set();}pvChanged();return;}
  const column=e.target.closest('[data-pv-column]');
  if(column){pvColumnSet([column.dataset.pvColumn],column.checked);pvRender();return;}
  const value=e.target.closest('[data-pv-lvalue]');

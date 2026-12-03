@@ -33,7 +33,10 @@ let flexAcesso={state:'',ok:false,cidade:'',lote:'',podeAgir:false,promise:null}
 // 02/12/2026 (pedido do dono: "o pedidos flex irá pra pedidos mesmo, só anúncios ficará em anúncios"): a
 // vista "Pedidos Flex" saiu daqui e abre no Pedidos 2 (pedidos2.js: pvVistas, pvNoFlex). Em Anúncios fica
 // só "Anúncios Flex". Qual das duas está à vista é dito pela tela aberta, não por uma escolha guardada.
-const flexNosPedidos=()=>typeof pvNoFlex==='function'&&pvNoFlex();
+// 03/12/2026: o Raio-X do Flex também abre no painel "Envio" do Pedidos (pedidos2-paineis.js). Com ele
+// aberto as ações do Flex valem (os mesmos cliques, pelas mesmas rotas) e o redesenho é só o do painel.
+const flexNoPainel=()=>typeof pvFlexNoPainel==='function'&&pvFlexNoPainel();
+const flexNosPedidos=()=>typeof pvNoFlex==='function'&&pvNoFlex()||flexNoPainel();
 const flexSubDe=()=>flexNosPedidos()?'pedidos':'anuncios';
 const flexOnTab=()=>page==='products'&&!editingProduct&&productsView==='flex'||flexNosPedidos();
 function flexAcessoEnsure(){
@@ -680,6 +683,7 @@ function flexPage(){
 // Redesenha mantendo o foco (e o cursor) na busca e nos campos dos formulários, e a rolagem.
 function fxRender(){
  if(!state)return;
+ if(flexNoPainel()){pvPainelDesenhar();return;}
  const a=document.activeElement,key=a?.dataset?.fxFocus||'';let pos=null;
  if(key)try{pos=[a.selectionStart,a.selectionEnd];}catch(_){}
  const y=window.scrollY,frame=document.querySelector('[data-fx-frame],[data-fp-frame]'),left=frame?frame.scrollLeft:0;

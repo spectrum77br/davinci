@@ -97,16 +97,19 @@ test('M-176: Pedidos 2 opens on the new bar with Situação (1) and 197 pedidos;
  const ultimas=[tabela.querySelector('thead tr'),...tabela.querySelectorAll('tbody tr')].map(tr=>tr.lastElementChild);
  assert.equal(ultimas.length,6);assert.ok(ultimas.every(c=>c.classList.contains('pv-resto')&&c.textContent===''&&c.getAttribute('aria-hidden')==='true'&&e.css(c).paddingLeft==='0px'));
  assert.ok([...tabela.querySelectorAll('tr')].every(tr=>tr.children.length===11),'uma célula por coluna');
- // 30/11/2026: a lista fica no corte do painel também com ele fechado (como a de Produtos): 480px à direita
- // com a dica; a barra segue por cima, de ponta a ponta. Aberto o painel, a coluna da dica some (o conteúdo
- // recua os mesmos 480px) e a lista não muda de largura.
- const split=d.querySelector('.pv-list > .pv-split'),lado=split.querySelector(':scope > .pv-lado');
- assert.equal(e.css(split).gridTemplateColumns,'minmax(0,1fr) 480px');assert.ok(split.querySelector(':scope > .pv-split-list > [data-pv-frame]')&&split.querySelector(':scope > .pv-split-list > .pv-pager'));
+ // 03/12/2026 (pedido do dono): com o painel fechado a lista vai até o fim da tela (como a de Estoque), sem
+ // lugar guardado para o painel; a dica fica numa linha antes da barra (embaixo das abas, quando há). Aberto
+ // o painel, o conteúdo recua 480px e a lista encolhe; fechado, volta.
+ const split=d.querySelector('.pv-list > .pv-split'),dica=d.querySelector('.pv-list > [data-pv-dica]'),recuo=()=>e.css(d.getElementById('content')).paddingRight;
+ assert.equal(e.css(split).gridTemplateColumns,'minmax(0,1fr)');assert.equal(split.children.length,1,'sem coluna guardada para o painel');assert.equal(d.querySelector('.pv-lado'),null);
+ assert.ok(split.querySelector(':scope > .pv-split-list > [data-pv-frame]')&&split.querySelector(':scope > .pv-split-list > .pv-pager'));
  assert.equal(d.getElementById('pv-bar').closest('.pv-split'),null,'a barra fica fora do corte');
- assert.equal(lado.textContent,'Clique no pedido, na situação ou no status para ver os detalhes');assert.ok(lado.firstElementChild.classList.contains('p2-side-empty'));assert.equal(e.css(lado).display,'block');
+ assert.equal(dica.tagName,'P');assert.equal(dica.textContent,'Clique no pedido, na situação, no status ou no envio para ver os detalhes');
+ assert.equal(dica.nextElementSibling,d.getElementById('pv-bar'),'a dica fica antes da barra');assert.equal(e.css(dica).color,'rgb(107, 114, 128)');
+ const fechado=recuo();assert.notEqual(fechado,'494px');
  e.cell('2000019863142634','Situação').querySelector('[data-pv-situacoes]').click();await settle();
- assert.equal(e.css(d.querySelector('.pv-lado')).display,'none','com o painel aberto, a dica some');assert.equal(e.css(d.querySelector('.pv-split')).gridTemplateColumns,'minmax(0,1fr)');assert.equal(e.css(d.getElementById('content')).paddingRight,'494px');
- d.querySelector('[data-pv-painel-fechar]').click();assert.equal(e.css(d.querySelector('.pv-lado')).display,'block');
+ assert.equal(recuo(),'494px','com o painel aberto a lista encolhe');assert.equal(e.css(d.querySelector('.pv-split')).gridTemplateColumns,'minmax(0,1fr)');assert.ok(d.querySelector('.pv-list > [data-pv-dica]'),'a dica segue no lugar');
+ d.querySelector('[data-pv-painel-fechar]').click();assert.equal(recuo(),fechado,'fechado, a lista volta até o fim');
  assert.equal(e.css(d.querySelector('td.pv-pick')).position,'sticky');assert.equal(e.css(d.querySelector('td.pv-numero')).left,'34px');
  // A linha do exemplo do dono: 311299, Alex Douglas Oliveira Pinto, 3.095,00, Em aberto, [Shopee] vortan, 261130KQCTTCRB.
  assert.deepEqual([...e.row('261130KQCTTCRB').children].filter(td=>!td.classList.contains('pv-resto')).slice(1).map(td=>(td.querySelector('.pv-conta-nome')||td).textContent.trim()),['261130KQCTTCRB','29/11/2026','Alex Douglas Oliveira Pinto','3.095,00','Em aberto','Pronto p/ envio','Correios','05/12/2026','vortan']);
@@ -1373,14 +1376,14 @@ test('02/12: the "Envio" column says how each order ships: what the platform sai
  assert.equal(e.headers()[e.headers().indexOf('Status')+1],'Envio');
  // O que a plataforma disse: o modo e, na dica, o dado dela.
  assert.equal(cel('2000019863142634').textContent,'Flex');assert.ok(cel('2000019863142634').classList.contains('is-flex'));assert.equal(e.css(cel('2000019863142634')).fontWeight,'600');
- assert.equal(cel('2000019863142634').title,'Flex: a plataforma informa "self_service"');
+ assert.equal(cel('2000019863142634').querySelector('button[data-pv-envio]').title,'Flex: a plataforma informa "self_service" — clique para ver o envio, o status e o chamado');
  assert.equal(cel('2000016301250687').textContent,'Agência');assert.equal(cel('2000016301250687').classList.contains('is-flex'),false);
- assert.equal(cel('261130KQCTTCRB').textContent,'Correios');assert.equal(cel('261130KQCTTCRB').title,'Correios: a plataforma informa "90006 · Correios"');
+ assert.equal(cel('261130KQCTTCRB').textContent,'Correios');assert.equal(cel('261130KQCTTCRB').querySelector('button').title,'Correios: a plataforma informa "90006 · Correios" — clique para ver o envio, o status e o chamado');
  // Do cadastro da conta (a plataforma não diz): em cinza, e a dica diz de onde veio.
  assert.equal(cel('PO-029-1').textContent,'Agência');assert.ok(cel('PO-029-1').classList.contains('is-cadastro'));assert.equal(e.css(cel('PO-029-1')).color,'rgb(100, 116, 139)');
- assert.equal(cel('PO-029-1').title,'Agência: pelo cadastro da conta (a plataforma não informa o envio deste pedido)');
- // Sem número do sistema não há o que ler: "—". E nada de botão: a coluna só informa.
- assert.equal(cel('2611SEMNUMERO').textContent,'—');assert.equal(d.querySelector('td.pv-envio button'),null);
+ assert.equal(cel('PO-029-1').querySelector('button').title,'Agência: pelo cadastro da conta (a plataforma não informa o envio deste pedido) — clique para ver o envio, o status e o chamado');assert.equal(e.css(cel('PO-029-1').querySelector('button')).cursor,'pointer');
+ // Sem número do sistema não há o que ler: "—", sem botão. 03/12/2026: onde há envio, a célula é o botão que abre o painel.
+ assert.equal(cel('2611SEMNUMERO').textContent,'—');assert.equal(cel('2611SEMNUMERO').querySelector('button'),null);
  assert.equal(e.calls('/api/pedidos-venda/logistica').length,1,'uma leitura só para Status e Envio');
  // Só o Envio à vista (Status desmarcado): a leitura continua.
  const s=await setup({hold:['/api/pedidos-venda/logistica']});
@@ -1390,6 +1393,27 @@ test('02/12: the "Envio" column says how each order ships: what the platform sai
  // A API de antes (sem `envios` na resposta): a coluna fica "—" e o Status segue.
  const v=await setup({envios:false});
  assert.equal(v.cell('2000019863142634','Envio').textContent,'—');assert.equal(v.cell('2000016301250687','Status').textContent,'Pago | Enviado');
+});
+
+test('03/12: clicking the Envio cell opens the side panel like the other cells: the kind of shipment and where it came from, then the Logística case (status, tracking, chamado); who does not see Flex never reads the Flex cases',async()=>{
+ const e=await setup(),d=e.d,botao=n=>e.cell(n,'Envio').querySelector('button[data-pv-envio]');
+ assert.equal(d.getElementById('pv-painel'),null);
+ botao('2000019863142634').click();await settle();
+ const p=d.getElementById('pv-painel');assert.ok(p);assert.equal(p.dataset.tipo,'envio');assert.equal(d.body.dataset.painelLateral,'envio');
+ assert.match(p.querySelector('#pv-painel-titulo').textContent,/^Envio do pedido 2000019863142634/);
+ const tipo=p.querySelector('[data-pv-envio-tipo]');assert.equal(tipo.querySelector('h3').textContent,'Tipo de envio');assert.equal(tipo.querySelector('strong').textContent,'Flex');
+ assert.equal(tipo.querySelector('.pv-status-rodape').textContent,'A plataforma informa "self_service".');
+ assert.equal(p.querySelector('.pv-raio'),null,'sem acesso ao Flex não há Raio-X');assert.equal(e.calls('/api/logistica').length,0);
+ assert.equal(e.calls('/api/pedidos-venda/311214/logistica').length,1,'o caso da Logística, o mesmo do painel de Status');
+ assert.equal(e.row('2000019863142634').dataset.pvOpen,'envio');assert.equal(e.css(botao('2000019863142634')).fontWeight,'600');
+ // Pelo cadastro da conta: o painel diz de onde veio.
+ botao('PO-029-1').click();await settle();
+ assert.match(d.querySelector('#pv-painel-titulo').textContent,/^Envio do pedido PO-029-1/);assert.equal(d.querySelector('[data-pv-envio-tipo] strong').textContent,'Agência');
+ assert.equal(d.querySelector('[data-pv-envio-tipo] .pv-status-rodape').textContent,'Pelo cadastro da conta: a plataforma não informa o envio deste pedido.');
+ assert.equal(e.row('2000019863142634').dataset.pvOpen,undefined);
+ // Esc fecha e o foco volta para a célula.
+ d.dispatchEvent(new e.w.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));await settle();
+ assert.equal(d.getElementById('pv-painel'),null);assert.equal(d.body.dataset.painelLateral,undefined);assert.equal(d.activeElement,botao('PO-029-1'));
 });
 
 test('02/12: the "Envio" filter lists every mode the groups read brings (Flex · Agência · Envio próprio · Correios); a marked mode lists its orders together with Situação and the other filters; Agência is "all but the others"; with Logística too, only the orders that pass both; the read of before (only the Flex orders) keeps the single Flex option',async()=>{
