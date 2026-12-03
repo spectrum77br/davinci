@@ -63,6 +63,16 @@ FOLLOW_POSTS = ("/api/erp-local/store-sales/", "/api/erp-local/anuncios/releitur
 ADMIN_ROUTES = (
     "/api/erp-local/catalog/bulk-category",
     "/api/erp-local/catalog/bulk-price",
+    # Estoque sem a ponte do Bling (estoque_proprio.ROUTES, 03/12/2026): administrators only, as
+    # the routes of DaVinci they take the place of.
+    "/api/erp-local/estoque/entradas",
+    "/api/erp-local/estoque/saidas",
+    "/api/erp-local/estoque/transferencias",
+    "/api/erp-local/estoque/transferencias/conferir",
+    "/api/erp-local/estoque/trocar-tag",
+    "/api/erp-local/estoque/trocar-tag/previa",
+    "/api/erp-local/estoque/copiar",
+    "/api/erp-local/estoque/copiar/previa",
 )
 # What each area keeps out of the page data for people without it.
 STATE_AREAS = {
@@ -93,6 +103,7 @@ ROUTE_AREAS = {
     "/api/erp-local/bling-objects": "expedicao",
     "/api/erp-local/invoices": "fiscal",
     "/api/erp-local/catalog": "cadastros",
+    "/api/erp-local/estoque": "estoque",
     "/api/erp-local/contacts": "cadastros",
     "/api/erp-local/logistics": "expedicao",
     "/api/erp-local/price-preview": "vendas",

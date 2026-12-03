@@ -125,7 +125,7 @@ def _status(erp, db, key, p):
 
     if set(p) != {"sku", "status", "source_status"} or p["status"] not in {"active", "inactive"}:
         raise ERPError("catalog_follow", "Situação do Bling não reconhecida.")
-    if bling_mirror.switched(db):
+    if bling_mirror.stock_stopped(db):
         raise ERPError(
             "catalog_follow_stopped", "Há conta trocada para o ERP; o cadastro é do ERP.", 409
         )
@@ -152,7 +152,7 @@ def _name(erp, db, p):
 
     if set(p) != {"sku", "name"}:
         raise ERPError("catalog_follow", "Nome do Bling não reconhecido.")
-    if bling_mirror.switched(db):
+    if bling_mirror.stock_stopped(db):
         raise ERPError(
             "catalog_follow_stopped", "Há conta trocada para o ERP; o cadastro é do ERP.", 409
         )
@@ -176,7 +176,7 @@ def _cost(erp, db, p):
 
     if set(p) != {"sku", "cost_price"}:
         raise ERPError("catalog_follow", "Custo do Bling não reconhecido.")
-    if bling_mirror.switched(db):
+    if bling_mirror.stock_stopped(db):
         raise ERPError(
             "catalog_follow_stopped", "Há conta trocada para o ERP; o cadastro é do ERP.", 409
         )
@@ -233,7 +233,7 @@ def _reuse(erp, db, key, p):
     wanted = {"sku", "name", "kit", "components", "price", "cost_price", "origin"}
     if not isinstance(p, dict) or set(p) != wanted or not isinstance(p.get("origin"), dict):
         raise ERPError("catalog_follow", "Produto do Bling incompleto.")
-    if bling_mirror.switched(db):
+    if bling_mirror.stock_stopped(db):
         raise ERPError(
             "catalog_follow_stopped", "Há conta trocada para o ERP; o cadastro é do ERP.", 409
         )
@@ -376,7 +376,7 @@ def _rename(db, p):
 
     if set(p) != {"from", "to", "bling_product_id"}:
         raise ERPError("catalog_follow", "Troca de código não reconhecida.")
-    if bling_mirror.switched(db):
+    if bling_mirror.stock_stopped(db):
         raise ERPError(
             "catalog_follow_stopped", "Há conta trocada para o ERP; o cadastro é do ERP.", 409
         )
@@ -457,7 +457,7 @@ def follow_renames(erp, products):
 
     report = {"renamed": {}, "refused": {}}
     with erp.connection() as db:
-        if bling_mirror.switched(db):
+        if bling_mirror.stock_stopped(db):
             return {"state": "stopped"}
         origin = {}
         for row in db.execute("SELECT sku,data FROM catalog_origin"):
@@ -503,7 +503,7 @@ def follow_status(erp, products):
 
     report = {"changed": 0, "refused": {}}
     with erp.connection() as db:
-        if bling_mirror.switched(db):
+        if bling_mirror.stock_stopped(db):
             return {"state": "stopped"}
         origin = {}
         for row in db.execute("SELECT sku,data FROM catalog_origin"):
@@ -546,7 +546,7 @@ def follow_names(erp, products):
 
     report = {"changed": 0, "costs": 0, "refused": {}}
     with erp.connection() as db:
-        if bling_mirror.switched(db):
+        if bling_mirror.stock_stopped(db):
             return {"state": "stopped"}
         origin = {}
         for row in db.execute("SELECT sku,data FROM catalog_origin"):
@@ -603,7 +603,7 @@ def follow_structures(erp, products, components):
 
     report = {"changed": 0, "waiting": {}, "refused": {}}
     with erp.connection() as db:
-        if bling_mirror.switched(db):
+        if bling_mirror.stock_stopped(db):
             return {"state": "stopped"}
         origin = {}
         for row in db.execute("SELECT sku,data FROM catalog_origin"):
@@ -667,7 +667,7 @@ def follow(erp, products, components):
 
     report = {"created": 0, "refused": {}, "renamed": {}}
     with erp.connection() as db:
-        if bling_mirror.switched(db):
+        if bling_mirror.stock_stopped(db):
             return {"state": "stopped"}
         origin = {}
         for row in db.execute("SELECT sku,data FROM catalog_origin"):

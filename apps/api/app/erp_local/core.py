@@ -655,6 +655,11 @@ class LocalERP:
 
             return notes_command(self, db, p)
 
+        from app.erp_local import estoque_proprio
+
+        if kind in estoque_proprio.COMMANDS:
+            return estoque_proprio.apply(self, db, key, kind, p)
+
         if kind.startswith("product."):
             from app.erp_local import product_actions
 

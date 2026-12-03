@@ -10028,3 +10028,61 @@ test('outside consulta the Financeiro offers the one-time import of the Bling bi
   assert.deepEqual(posted,['POST']);
   dom.window.close();
 });
+
+// 03/12/2026 — Estoque sem a ponte do Bling (pedido do dono: "qualquer alteração… em Estoque fica só aqui
+// e não se aplica ao Bling"; "nenhuma leitura"). Com state.consulta.stock_bridge === false as janelas
+// chamam as rotas gêmeas do ERP (estoque_proprio.py), com a lista de tags e o cabeçalho do ERP, e nunca
+// as do DaVinci (que gravam no Bling). Com a ponte ligada tudo segue como nos testes acima.
+const semPonte=writes=>({active:true,stock_bridge:false,reason:'automático',message:'Modo consulta',read_posts:[],writes,commands:[]});
+test('03/12: with the Estoque bridge cut the Saída goes to the ERP route (tags, ERP header, the window key) and never to DaVinci; the available is read from the ERP',async()=>{
+ const c=await m300Page({consulta:semPonte(['/api/erp-local/estoque/saidas']),routes:{
+  '/api/erp-local/estoque/saidas':m300Ok('S4'),
+  '/api/erp-local/estoque/disponivel':()=>({body:{sku:'mala.sucata',fisico:54,reservado:0,disponivel:54,lido_em:'2026-12-03T13:00:00+00:00'}}),
+ }});
+ const called=path=>c.calls.filter(x=>x.path===path);
+ await c.open('mala.sucata');
+ await c.send('saida',54,'sucata vendida');
+ assert.equal(c.notice(),'Saída lançada.');
+ const sent=called('/api/erp-local/estoque/saidas');
+ assert.equal(sent.length,1);
+ assert.equal(sent[0].headers['X-ERP-Local'],'1');
+ assert.match(sent[0].headers['Idempotency-Key'],/^[0-9a-f-]{36}$/);
+ const {tags,...rest}=sent[0].body;
+ assert.deepEqual(rest,{sku:'mala.sucata',quantidade:54,observacao:'sucata vendida'});
+ assert.ok(Array.isArray(tags),'a lista de tags vai junto');
+ assert.deepEqual(c.calls.filter(x=>x.path.startsWith('/api/estoque/')).map(x=>x.path),[],'nada vai ao DaVinci (que grava no Bling)');
+ assert.ok(called('/api/erp-local/estoque/disponivel').length>=1,'o disponível da janela é o do ERP');
+ assert.equal(c.cell('mala.sucata'),'0');
+});
+test('03/12: with the bridge cut the tag change and the copy ask the ERP routes; the texts no longer say the code changes in Bling or takes an hour',async()=>{
+ const asked=[];
+ const reply=path=>body=>{asked.push([path,body]);return {body:path.endsWith('/trocar-tag/previa')?{itens:[{sku:'dg019.ra',novo:'dg019.sp',acao:'alterar',motivo:null}],alterar:1,pular:0}:{itens:[{sku:'dg019.ra',novo:'dg019.sp',estado:'ok',motivo:null,situacao:'ok'}],ok:1,pulado:0,falhou:0}};};
+ const routes={};for(const p of ['/api/erp-local/estoque/trocar-tag/previa','/api/erp-local/estoque/trocar-tag'])routes[p]=reply(p);
+ const ctx=await p2Page({consulta:semPonte(Object.keys(routes)),routes});
+ const {dom,document:d,calls}=ctx;
+ const done=dom.window.eval("bulkTag(['dg019.ra'],'.sp')");await tick(8);
+ const dialog=d.getElementById('p2-tag-dialog');assert.ok(dialog);
+ assert.deepEqual(asked.map(a=>a[0]),['/api/erp-local/estoque/trocar-tag/previa']);
+ assert.deepEqual([asked[0][1].skus,asked[0][1].tag,Array.isArray(asked[0][1].tags)],[['dg019.ra'],'.sp',true]);
+ dialog.querySelector('[data-tag-confirm]').click();await tick(8);
+ assert.deepEqual(asked.map(a=>a[0]),['/api/erp-local/estoque/trocar-tag/previa','/api/erp-local/estoque/trocar-tag']);
+ assert.match(dialog.querySelector('.p2-tag-warning').textContent,/já mudaram aqui, no Estoque\. No Bling e no DaVinci nada muda\./);
+ assert.doesNotMatch(dialog.textContent,/1 hora/);
+ assert.deepEqual(calls.filter(x=>x.path.startsWith('/api/produtos')).map(x=>x.path),[],'nenhuma rota do DaVinci');
+ dialog.querySelector('[data-tag-close]').click();await done;
+ assert.equal(dom.window.eval('p2CopyPrazo(0)'),'agora');
+ assert.equal(dom.window.eval('p2CopyPrazo(15)'),'em até 15 minutos');
+ assert.equal(dom.window.eval('p2DicaBling()'),'Obrigatório.');
+ assert.equal(dom.window.eval('transferDone()'),'Transferência lançada.');
+});
+test('03/12: with the bridge on (no mark from the server) the same windows still call DaVinci',async()=>{
+ const ctx=await p2Page({routes:{'/api/produtos/trocar-tag/previa':()=>({body:{itens:[{sku:'dg019.ra',novo:null,acao:'pular',motivo:'já tem a tag'}],alterar:0,pular:1}})}});
+ const {dom,document:d,calls}=ctx;
+ dom.window.eval("bulkTag(['dg019.ra'],'.ra')");await tick(8);
+ assert.ok(d.getElementById('p2-tag-dialog'));
+ const sent=calls.filter(x=>x.path==='/api/produtos/trocar-tag/previa');
+ assert.equal(sent.length,1);assert.deepEqual(sent[0].body,{skus:['dg019.ra'],tag:'.ra'});assert.equal(sent[0].headers['X-ERP-Local'],undefined);
+ assert.deepEqual(calls.filter(x=>x.path.startsWith('/api/erp-local/estoque/')),[]);
+ assert.equal(dom.window.eval('p2DicaBling()'),'Obrigatório. Vem do Bling até a troca.');
+ assert.equal(dom.window.eval('transferDone()'),'Transferência lançada. Os saldos atualizam em alguns minutos.');
+});

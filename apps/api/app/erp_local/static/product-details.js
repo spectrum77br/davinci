@@ -149,6 +149,8 @@ const P2_DICA_LINHA='Obrigatório. Vem da linha da Tabela de Preços.';
 // M-143: sem linha na Tabela de Preços, a categoria de venda é escolhida no produto.
 const P2_DICA_VENDA_PRODUTO='Obrigatório. Sem linha na Tabela de Preços, fica guardada no produto.';
 const P2_DICA_BLING='Obrigatório. Vem do Bling até a troca.';
+// 03/12/2026: com a ponte do Bling cortada no Estoque (product-stock.js, estoqueProprio) nada mais vem de lá.
+function p2DicaBling(){return typeof estoqueProprio==='function'&&estoqueProprio()?'Obrigatório.':P2_DICA_BLING;}
 const p2EmBranco=v=>!String(v??'').trim();
 const p2SemNumero=v=>{const t=p2Decimal(v);return !t||Number(t)===0;};
 const p2Juntar=(...partes)=>partes.filter(Boolean).join('\n');
@@ -427,8 +429,8 @@ function productMeasureCells(product){
  if(product.kind==='service')return {};
  const d=product.details||{};
  return Object.fromEntries(productMeasures.map(([campo,name,label,adKey])=>{
-  const text=measureText(d[name]),vazio=p2SemNumero(text),dica=vazio?` title="${esc(P2_DICA_BLING)}"`:'';
-  const real=`<span class="p2-medida-caixa" data-p2-medida-real${dica}><input name="${name}" type="number" min="0" step="any" value="${esc(text)}" aria-label="${esc(label)} · Real" data-p2-conta="numero" data-p2-dica="${esc(P2_DICA_BLING)}"${dica}${p2Marca(vazio)}></span>`;
+  const text=measureText(d[name]),vazio=p2SemNumero(text),dica=vazio?` title="${esc(p2DicaBling())}"`:'';
+  const real=`<span class="p2-medida-caixa" data-p2-medida-real${dica}><input name="${name}" type="number" min="0" step="any" value="${esc(text)}" aria-label="${esc(label)} · Real" data-p2-conta="numero" data-p2-dica="${esc(p2DicaBling())}"${dica}${p2Marca(vazio)}></span>`;
   return [campo,`<label>${label} *<span class="p2-medida-sub" aria-hidden="true"><span>Real</span><span>Anúncio</span></span><span class="p2-medida-par">${real}<span class="p2-medida-caixa">${productAdInput(product,adKey)}</span></span></label>`];
  }));
 }
@@ -1312,7 +1314,7 @@ async function p2ChooseTag(sku,value){
  const item=(previa.itens||[]).find(i=>i.sku===sku)||(previa.itens||[])[0]||{sku,novo:null,acao:'pular',motivo:'o DaVinci não devolveu a prévia'};
  const troca=item.acao==='alterar';
  const codigo=`<p class="p2-tag-troca" data-p2-tag-troca><span class="p2-code">${esc(item.sku||sku)}</span>${item.novo?` → <span class="p2-code">${esc(item.novo)}</span>`:''}</p>`;
- const dialog=openProductDialog('p2-tag-produto',`Trocar a tag para ${esc(value)}`,`<div class="p2-tag-body">${codigo}${troca?'<p class="p2-dialog-info">O código do produto muda no Bling, e o DaVinci acompanha, como na troca de tag da Configuração. Continuar?</p>':`<p class="p2-dialog-error" data-p2-tag-motivo>Não troca: ${esc(item.motivo||'')}</p>`}<p class="p2-dialog-error" role="alert" hidden></p><div class="form-footer"><button type="button" class="secondary" data-p2-tag-cancelar>${troca?'Cancelar':'Fechar'}</button>${troca?'<button type="button" data-p2-tag-confirmar>Trocar código</button>':''}</div></div>`);
+ const dialog=openProductDialog('p2-tag-produto',`Trocar a tag para ${esc(value)}`,`<div class="p2-tag-body">${codigo}${troca?`<p class="p2-dialog-info">${estoqueProprio()?'O código do produto muda só aqui, no Estoque: no Bling e no DaVinci nada muda. Continuar?':'O código do produto muda no Bling, e o DaVinci acompanha, como na troca de tag da Configuração. Continuar?'}</p>`:`<p class="p2-dialog-error" data-p2-tag-motivo>Não troca: ${esc(item.motivo||'')}</p>`}<p class="p2-dialog-error" role="alert" hidden></p><div class="form-footer"><button type="button" class="secondary" data-p2-tag-cancelar>${troca?'Cancelar':'Fechar'}</button>${troca?'<button type="button" data-p2-tag-confirmar>Trocar código</button>':''}</div></div>`);
  dialog.addEventListener('click',async e=>{
   if(e.target.closest('[data-p2-tag-cancelar],[data-p2-tag-fechar]')){if(dialog.dataset.busy==='1')return;actionKeysDrop(dialog.dataset.idemScope);dialog.remove();return;}
   const go=e.target.closest('[data-p2-tag-confirmar]');if(!go||go.disabled||dialog.dataset.busy==='1')return;
@@ -1472,8 +1474,8 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape'&&p2Menu.campo&&!p2Me
 const p2Money=v=>v===null||v===undefined||v===''?'':Number.isFinite(Number(v))?p2Num(Number(v)):String(v);
 // M-125: Custo (R$) obrigatório (em branco ou zero = marcado vazio, com a dica enquanto vazio; M-141: sem borda vermelha).
 function productCostCell(product,consulta){
- const value=p2Money(product.cost_price),vazio=p2SemNumero(value),dica=vazio?` title="${esc(P2_DICA_BLING)}"`:'';
- return `<label${dica}>Custo (R$) *<input name="cost_price" inputmode="decimal" autocomplete="off" maxlength="20" value="${esc(value)}" data-p2-conta="numero" data-p2-dica="${esc(P2_DICA_BLING)}"${dica}${p2Marca(vazio)}${consulta?' readonly':''}></label>`;
+ const value=p2Money(product.cost_price),vazio=p2SemNumero(value),dica=vazio?` title="${esc(p2DicaBling())}"`:'';
+ return `<label${dica}>Custo (R$) *<input name="cost_price" inputmode="decimal" autocomplete="off" maxlength="20" value="${esc(value)}" data-p2-conta="numero" data-p2-dica="${esc(p2DicaBling())}"${dica}${p2Marca(vazio)}${consulta?' readonly':''}></label>`;
 }
 function productDetailsForm(){
  if(!ensureFullProduct(editingProduct))return `<section class="panel"><p class="source-line">Abrindo ${esc(editingProduct)}…</p></section>`;

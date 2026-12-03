@@ -91,6 +91,14 @@ def switched(db):
     )
 
 
+def stock_stopped(db):
+    """Whether Bling's balance and register are no longer copied here: a store is the ERP's, or
+    the Estoque's bridge was cut (estoque_proprio, 03/12/2026: orders are still read)."""
+    from app.erp_local import estoque_proprio
+
+    return estoque_proprio.cut() or switched(db)
+
+
 # M-298 (02/12/2026): two rounds copy Bling's balance now, the full one (every 5 minutes, after
 # reading the stores) and the balance round (every 2 seconds, only the products DaVinci changed).
 # They never write a balance or a link at the same time: one lock, a file beside the ERP's base
@@ -278,7 +286,7 @@ def apply_stock(erp, rows, *, read_at=None, wait=LOCK_WAIT):
     with erp.connection() as db:
         db.executescript(SCHEMA)
         _changes_schema(db)
-        if switched(db):
+        if stock_stopped(db):
             return {"state": "stopped", "reason": "conta já trocada para o ERP"}
         origin = _origins(db)
     rows, at = list(rows or []), 0
@@ -351,7 +359,7 @@ def apply_command(erp, db, key, p):
     """Set physical and reserved to Bling's, as one recorded movement in the source depot."""
     if not isinstance(p, dict) or set(p) != {"sku", "physical", "reserved"}:
         raise ERPError("mirror_fields", "Informe produto, físico e reservado.")
-    if switched(db):
+    if stock_stopped(db):
         raise ERPError("mirror_stopped", "Há conta trocada para o ERP; o espelho parou.", 409)
     sku = text(p["sku"], "SKU")
     physical, reserved = number(p["physical"], zero=True), number(p["reserved"], zero=True)
@@ -998,15 +1006,25 @@ def run(erp, reader=read_local):
     transfers take their movements (M-232), then the entries and exits made by hand (M-253), and
     each exit still without its sales gets them (not in a round whose transfers' or hand-made
     read failed: those sales wait for the next round)."""
+    from app.erp_local import estoque_proprio
+
     report = {}
+    # 03/12/2026: with the Estoque's bridge cut nothing about balances is read (not even to be
+    # refused): only the orders' situations are copied, and the round ends there.
+    cut = estoque_proprio.cut()
     for name, sql, apply in (
         ("estoque", STOCK_SQL, _apply_stock_read),
         ("situacoes", ORDERS_SQL, apply_orders),
     ):
+        if cut and name == "estoque":
+            report[name] = {"state": "cut"}
+            continue
         try:
             report[name] = apply(erp, reader(sql))
         except ERPError as error:
             report[name] = {"state": error.code}
+    if cut:
+        return report
     try:
         report["transferencias"] = transfers(erp, reader)
     except ERPError as error:
@@ -1068,7 +1086,7 @@ def stock_round(erp, reader, state, *, wait=ROUND_WAIT):
     when the balances read were all looked at. A failure goes up (the loop notes it and tries
     again); a product refused stays for the full round."""
     with erp.connection() as db:
-        if switched(db):
+        if stock_stopped(db):
             return {"state": "stopped"}
     found = reader(changed_sql(state.get("since")))
     moment = _when(found.get("agora")) if isinstance(found, dict) else None
@@ -1197,7 +1215,12 @@ def changes(erp, db, desde=""):
                 continue
             if any(isinstance(p, dict) and p.get("sku") in direct for p in parts):
                 wanted.add(row["sku"])
+    from app.erp_local import estoque_proprio
+
     items = []
+    # With the Estoque's bridge cut the copied balance is not the product's any more (api.py,
+    # /stock-movements): none is sent, the screen keeps the ERP's.
+    copied = (lambda _sku: None) if estoque_proprio.cut() else (lambda sku: stock_of(db, sku))
     if wanted:
         deposits = depot_snapshot(db)
         codes = sorted(wanted)
@@ -1215,7 +1238,7 @@ def changes(erp, db, desde=""):
                     {
                         "sku": product["sku"],
                         "balances": erp.balances(db, product, deposits, origin),
-                        "bling": stock_of(db, product["sku"]),
+                        "bling": copied(product["sku"]),
                     }
                 )
     return {"marca": marca, "itens": items}

@@ -965,7 +965,7 @@ async function bulkTag(skus,tag){
      return;
     }
     dialog.querySelector('h2').textContent='Resultado da troca de tag';
-    dialog.querySelector('.p2-tag-body').innerHTML=`<p class="p2-tag-summary"><strong>${plural(ok,'alterado','alterados')} · ${plural(skipped,'pulado','pulados')} · ${qty(failed)} com falha</strong></p>${tagDialogList(r.itens||[],i=>`<li class="is-${esc(i.estado)}" data-tag-result="${esc(i.sku)}"><span class="p2-code">${esc(i.sku)}</span>${i.novo?` → <span class="p2-code">${esc(i.novo)}</span>`:''} — ${esc(word[i.estado]||i.estado)}${i.motivo?`: ${esc(i.motivo)}`:''}</li>`)}<p class="p2-tag-warning">A lista da tela Estoque leva até ~1 hora para mostrar o código novo.</p><div class="form-footer"><button type="button" data-tag-close>Fechar</button></div>`;
+    dialog.querySelector('.p2-tag-body').innerHTML=`<p class="p2-tag-summary"><strong>${plural(ok,'alterado','alterados')} · ${plural(skipped,'pulado','pulados')} · ${qty(failed)} com falha</strong></p>${tagDialogList(r.itens||[],i=>`<li class="is-${esc(i.estado)}" data-tag-result="${esc(i.sku)}"><span class="p2-code">${esc(i.sku)}</span>${i.novo?` → <span class="p2-code">${esc(i.novo)}</span>`:''} — ${esc(word[i.estado]||i.estado)}${i.motivo?`: ${esc(i.motivo)}`:''}</li>`)}<p class="p2-tag-warning">${estoqueProprio()?'Os códigos já mudaram aqui, no Estoque. No Bling e no DaVinci nada muda.':'A lista da tela Estoque leva até ~1 hora para mostrar o código novo.'}</p><div class="form-footer"><button type="button" data-tag-close>Fechar</button></div>`;
    }catch(error){
     dialog.dataset.busy='';
     if(!dialog.isConnected){finish({refresh:true,error:true,note:error.uncertain?'Troca de tag: pode ter sido gravada (a janela foi fechada durante o envio): confira os códigos na lista antes de trocar de novo.':`Troca de tag: ${error.message}`});return;}
@@ -986,7 +986,7 @@ let p2Copy=null;
 const p2CopyNorm=t=>String(t??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
 const p2CopyLabel=p=>`${p.sku} · ${p.name??''}`;
 // O prazo_min do servidor: 15 → "em até 15 minutos"; 60 → "em até 1 hora".
-function p2CopyPrazo(min){const n=Number(min)>0?Number(min):60;return n%60===0?`em até ${n/60} ${n===60?'hora':'horas'}`:`em até ${n} ${n===1?'minuto':'minutos'}`;}
+function p2CopyPrazo(min){if(min===0)return 'agora';const n=Number(min)>0?Number(min):60;return n%60===0?`em até ${n/60} ${n===60?'hora':'horas'}`:`em até ${n} ${n===1?'minuto':'minutos'}`;}
 // Os que dá para copiar: ativos e sem serviço (o kit entra), achados pelo SKU ou pelo nome (o texto da
 // opção, "SKU · Nome": apagar uma letra do escolhido ainda acha), em A–Z.
 function p2CopyMatches(query){
@@ -1097,6 +1097,8 @@ async function p2CopyCreate(c){
   if(d.isConnected){actionKeysDrop(d.dataset.idemScope);d.remove();}
   if(p2Copy===c)p2Copy=null;
   message(p2CopyDoneText(r||{}));
+  // Com a ponte do Bling cortada a cópia nasce aqui mesmo: a lista é relida na hora.
+  if(estoqueProprio())refresh().catch(()=>{});
  }catch(error){
   const text=error.uncertain?P2_COPY_SEM_RESPOSTA:error.message;
   if(!d.isConnected){c.busy=false;d.dataset.busy='';message(text,true);return;}

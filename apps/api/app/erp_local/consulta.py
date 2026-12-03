@@ -20,6 +20,8 @@ ENV = "ERP_CONSULTA"
 MESSAGE = (
     "Modo consulta: o Bling manda em estoque e pedidos até a troca. Faça a alteração no Bling."
 )
+# With the Estoque's bridge cut (estoque_proprio, 03/12/2026) only the orders are still Bling's.
+MESSAGE_ORDERS = "Modo consulta: o Bling manda nos pedidos até a troca. Faça a alteração no Bling."
 # Posts that only read: a price quote, papers made from what the ERP already has, the tracking
 # the store shows and a fresh read of DaVinci's copy of Bling. Labels stay out: downloading one at
 # Mercado Livre marks it printed there.
@@ -78,6 +80,14 @@ PRODUCT_COMMANDS = (
     "category.assign",
     "price_list.save",
 )
+# With the Estoque's bridge cut (estoque_proprio): the code change and the screen's own launches.
+OWN_STOCK_COMMANDS = (
+    "product.rename",
+    "product.retag",
+    "product.tag_copy",
+    "stock.own.post",
+    "stock.own.transfer",
+)
 COMMANDS_PATH = "/api/erp-local/commands"
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 
@@ -110,15 +120,33 @@ def active(db):
     return _owned_by_bling(db)
 
 
+def _own_stock():
+    """Estoque sem a ponte do Bling (estoque_proprio, 03/12/2026): its routes and the code change
+    are accepted with consulta on. They write only here; orders, fiscal and finance stay refused."""
+    from app.erp_local import estoque_proprio
+
+    return estoque_proprio.cut()
+
+
+def message():
+    """What a refused change answers: who still owns what."""
+    return MESSAGE_ORDERS if _own_stock() else MESSAGE
+
+
 def state(db):
+    from app.erp_local import estoque_proprio
+
     flag = os.environ.get(ENV, "").strip()
+    own = _own_stock()
     return {
         "active": active(db),
         "reason": "forçado" if flag == "1" else "desligado" if flag == "0" else "automático",
-        "message": MESSAGE,
+        "message": message(),
         "read_posts": [*READ_POSTS, *READ_PREFIXES],
-        "writes": list(CONSULTA_WRITES),
-        "commands": list(PRODUCT_COMMANDS),
+        "writes": [*CONSULTA_WRITES, *(estoque_proprio.ROUTES if own else ())],
+        "commands": [*PRODUCT_COMMANDS, *(OWN_STOCK_COMMANDS if own else ())],
+        # False: the Estoque screen launches and changes codes here, not in Bling.
+        "stock_bridge": not own,
     }
 
 
@@ -129,6 +157,11 @@ def refuses(method, path):
         return False
     if path in CONSULTA_WRITES:
         return False
+    if path.startswith("/api/erp-local/estoque/") and _own_stock():
+        from app.erp_local import estoque_proprio
+
+        if path in estoque_proprio.ROUTES:
+            return False
     if path == COMMANDS_PATH:
         return False  # decided by the command's kind, in the route (refuses_command)
     return path not in READ_POSTS and not path.startswith(READ_PREFIXES)
@@ -137,4 +170,6 @@ def refuses(method, path):
 def refuses_command(kind):
     """Whether this command is still refused while Bling owns the base: all but the product
     register's (PRODUCT_COMMANDS)."""
+    if kind in OWN_STOCK_COMMANDS and _own_stock():
+        return False
     return kind not in PRODUCT_COMMANDS

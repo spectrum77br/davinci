@@ -629,7 +629,7 @@ def copy_follow(erp, state, *, reader=ready_copies, clock=None):
     state["last"], state["wait"] = clock(), COPY_FOLLOW_EVERY
     try:
         with erp.connection() as db:
-            if bling_mirror.switched(db):
+            if bling_mirror.stock_stopped(db):
                 return {"state": "stopped"}
         found = reader() or {}
     except Exception as error:  # noqa: BLE001 - the quick round goes on
@@ -820,6 +820,42 @@ def arguments(argv=None):
     return parser.parse_args(argv)
 
 
+def estoque_bridge():
+    """Whether the Estoque still follows Bling (estoque_proprio: cut in production, 03/12/2026)."""
+    from app.erp_local import estoque_proprio
+
+    return not estoque_proprio.cut()
+
+
+def follow_catalog(erp, store):
+    """Bling's register followed here, from DaVinci's copy: codes, new products, situation, names
+    and costs, kits' parts. Not called with the Estoque's bridge cut."""
+    from app.erp_local import catalog_follow
+
+    log.info(
+        "códigos trocados no Bling %s",
+        catalog_follow.follow_renames(erp, store.all_rows("products")),
+    )
+    log.info(
+        "cadastro %s",
+        catalog_follow.follow(erp, store.all_rows("products"), store.all_rows("components")),
+    )
+    log.info(
+        "situação do cadastro %s",
+        catalog_follow.follow_status(erp, store.all_rows("products")),
+    )
+    log.info(
+        "nomes e custos do cadastro %s",
+        catalog_follow.follow_names(erp, store.all_rows("products")),
+    )
+    log.info(
+        "composição dos kits %s",
+        catalog_follow.follow_structures(
+            erp, store.all_rows("products"), store.all_rows("components")
+        ),
+    )
+
+
 def main():
     args = arguments()
     logging.basicConfig(level=logging.INFO)
@@ -861,38 +897,19 @@ def main():
                 store.refresh()
                 from app.erp_local import stock_check
 
+                # The hourly picture of the balance DaVinci shows: the orders' daily check reads
+                # it (parallel_check.balance_at, the lot the robot saw). It writes no product and
+                # no balance of the ERP, so it stays with the Estoque's bridge cut.
                 stock_check.take(erp, store.all_rows("products"))
                 from app.erp_local import stock_priority
 
                 log.info(
                     "prioridades %s", stock_priority.sync_rules(erp, store.all_rows("priorities"))
                 )
-                from app.erp_local import catalog_follow
-
-                log.info(
-                    "códigos trocados no Bling %s",
-                    catalog_follow.follow_renames(erp, store.all_rows("products")),
-                )
-                log.info(
-                    "cadastro %s",
-                    catalog_follow.follow(
-                        erp, store.all_rows("products"), store.all_rows("components")
-                    ),
-                )
-                log.info(
-                    "situação do cadastro %s",
-                    catalog_follow.follow_status(erp, store.all_rows("products")),
-                )
-                log.info(
-                    "nomes e custos do cadastro %s",
-                    catalog_follow.follow_names(erp, store.all_rows("products")),
-                )
-                log.info(
-                    "composição dos kits %s",
-                    catalog_follow.follow_structures(
-                        erp, store.all_rows("products"), store.all_rows("components")
-                    ),
-                )
+                # 03/12/2026: with the Estoque's bridge cut (estoque_proprio) Bling's register is
+                # not followed.
+                if estoque_bridge():
+                    follow_catalog(erp, store)
                 from app.erp_local import multi_company
 
                 try:
@@ -944,7 +961,8 @@ def main():
             except (ERPError, OSError, ValueError) as error:
                 log.warning("proteção de dados não concluída: %s", type(error).__name__)
             daily_check(erp, args.database.parent / f"conferencia-{today}.json")
-            stock_daily(erp, args.database.parent / f"conferencia-estoque-{today}.json")
+            if estoque_bridge():
+                stock_daily(erp, args.database.parent / f"conferencia-estoque-{today}.json")
         adopted = adopt_new_stores(erp) + adopt_bling_copy_stores(erp)
         if adopted:
             log.info("lojas novas do DaVinci passam a ser lidas %s", adopted)
@@ -969,7 +987,8 @@ def main():
                 log.info("pedidos antigos do Bling %s", old)
             if today != previewed_on:
                 previewed_on = today
-                listing_preview(erp, args.database.parent / f"previa-anuncios-{today}.json")
+                if estoque_bridge():
+                    listing_preview(erp, args.database.parent / f"previa-anuncios-{today}.json")
         if os.environ.get(recipient_capture.CAPTURE_ENV) == "1":
             from app.erp_local import ml_shipping, store_labels
 

@@ -273,7 +273,9 @@ def _remove(erp, db, key, p, *, restore):
     return {"count": len(p["items"]), "external_writes": False}
 
 
-def _clone(erp, db, key, p):
+def _clone(erp, db, key, p, components=None):
+    """`components` (estoque_proprio, a kit copied under another tag): the new kit's parts, in
+    place of the source's."""
     from app.erp_local import categories, product_images, product_suppliers, product_tax
 
     if set(p) != {"sku", "new_sku", "name"}:
@@ -295,7 +297,7 @@ def _clone(erp, db, key, p):
         "cost_price": (pricing["cost_price"] if pricing else None) or "0",
     }
     if source["kind"] == "kit":
-        created["components"] = structure["components"]
+        created["components"] = components or structure["components"]
     erp.apply(db, key, "product.create", created)
     if source["kind"] != "kit" and structure["components"]:
         product_structures.apply(
@@ -376,6 +378,9 @@ def _clone(erp, db, key, p):
     return {"sku": new_sku, "source": sku, "external_writes": False}
 
 
+clone = _clone
+
+
 def _rename(erp, db, p):
     """The ERP's own code change, as Bling allows: same product, same number for DaVinci, which
     hears it as Bling's produto.alteracao (bling_compat.capture_events). While Bling still owns
@@ -387,7 +392,7 @@ def _rename(erp, db, p):
 
     if set(p) != {"from", "to"}:
         raise ERPError("product_rename", "Informe o código atual e o novo.")
-    if not bling_mirror.switched(db):
+    if not bling_mirror.stock_stopped(db):
         raise ERPError(
             "product_rename_bling",
             "O cadastro ainda segue o Bling: troque o código no Bling e o ERP acompanha.",

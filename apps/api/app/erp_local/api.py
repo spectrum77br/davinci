@@ -336,9 +336,9 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
                 reading_only = consulta.active(db)
             if reading_only:
                 if request.url.path.startswith("/api/erp-local/bling/v3/"):
-                    return bling_compat._error(409, consulta.MESSAGE, code="CONSULTA")
+                    return bling_compat._error(409, consulta.message(), code="CONSULTA")
                 return JSONResponse(
-                    {"code": "consulta", "message": consulta.MESSAGE}, status_code=409
+                    {"code": "consulta", "message": consulta.message()}, status_code=409
                 )
         if request.method not in {"GET", "HEAD", "OPTIONS"}:
             # The compat API authenticates each call with its own token instead.
@@ -802,6 +802,83 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
         from app.erp_local import product_actions
 
         return product_actions.bulk_price(erp, body, _actor(request))
+
+    # Estoque sem a ponte do Bling (estoque_proprio, 03/12/2026): the twins of DaVinci's routes the
+    # Estoque screen used to call (Entrada, Saída, Transferir, Trocar a tag, Copiar produto). Same
+    # answers, written here only. The Idempotency-Key of the window is the operation's key: the
+    # same send repeated gets the first answer. Administrators only (access.ADMIN_ROUTES); with
+    # the bridge on and consulta active they are refused like any other change.
+    def _own(request, kind, payload):
+        from uuid import uuid4
+
+        sent = (request.headers.get("idempotency-key") or "").strip()[:120]
+        key = f"estoque:{sent or uuid4()}"
+        actor = _actor(request)
+        if actor:
+            return erp.command(key, kind, payload, actor=actor)
+        return erp.command(key, kind, payload)
+
+    def _own_manual(request, body, kind):
+        if not isinstance(body, dict):
+            raise ERPError("estoque_campos", "Informe produto e quantidade.", 422)
+        payload = {
+            "sku": body.get("sku"),
+            "type": kind,
+            "quantity": body.get("quantidade"),
+            "note": body.get("observacao"),
+        }
+        return _own(request, "stock.own.post", payload)
+
+    @app.post("/api/erp-local/estoque/entradas")
+    def own_entry(request: Request, body: dict = Body(...)):
+        return _own_manual(request, body, "E")
+
+    @app.post("/api/erp-local/estoque/saidas")
+    def own_exit(request: Request, body: dict = Body(...)):
+        return _own_manual(request, body, "S")
+
+    @app.get("/api/erp-local/estoque/disponivel")
+    def own_available(sku: str = Query(..., max_length=120)):
+        from app.erp_local import estoque_proprio
+
+        return estoque_proprio.available(erp, sku)
+
+    @app.post("/api/erp-local/estoque/transferencias/conferir")
+    def own_transfer_check(body: dict = Body(...)):
+        from app.erp_local import estoque_proprio
+
+        return estoque_proprio.transfer_check(erp, body)
+
+    @app.post("/api/erp-local/estoque/transferencias")
+    def own_transfer(request: Request, body: dict = Body(...)):
+        payload = {
+            "linhas": body.get("linhas"),
+            "observacao": body.get("observacao"),
+            "tags": body.get("tags"),
+        }
+        return _own(request, "stock.own.transfer", payload)
+
+    @app.post("/api/erp-local/estoque/trocar-tag/previa")
+    def own_retag_preview(body: dict = Body(...)):
+        from app.erp_local import estoque_proprio
+
+        return estoque_proprio.retag_preview(erp, body)
+
+    @app.post("/api/erp-local/estoque/trocar-tag")
+    def own_retag(request: Request, body: dict = Body(...)):
+        payload = {"skus": body.get("skus"), "tag": body.get("tag"), "tags": body.get("tags")}
+        return _own(request, "product.retag", payload)
+
+    @app.post("/api/erp-local/estoque/copiar/previa")
+    def own_copy_preview(body: dict = Body(...)):
+        from app.erp_local import estoque_proprio
+
+        return estoque_proprio.copy_preview(erp, body)
+
+    @app.post("/api/erp-local/estoque/copiar")
+    def own_copy(request: Request, body: dict = Body(...)):
+        payload = {"sku": body.get("sku"), "tag": body.get("tag"), "tags": body.get("tags")}
+        return _own(request, "product.tag_copy", payload)
 
     # The search of Anúncios and of the Vincular menu takes a whole listing name pasted from the
     # "Nome do anúncio" column (the longest in DaVinci has 189 letters); the boxes stop at the same.
@@ -1396,7 +1473,7 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
                 reading_only = consulta.active(db)
             if reading_only:
                 return JSONResponse(
-                    {"code": "consulta", "message": consulta.MESSAGE}, status_code=409
+                    {"code": "consulta", "message": consulta.message()}, status_code=409
                 )
         if actor:
             with erp.connection() as db:
@@ -1851,8 +1928,12 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
         deltas = [Decimal(r["physical_delta"]) for r in rows]
         entries = sum((d for d in deltas if d > 0), Decimal(0))
         exits = sum((-d for d in deltas if d < 0), Decimal(0))
+        from app.erp_local import estoque_proprio
+
         with erp.connection() as db:
-            bling = bling_mirror.stock_of(db, sku)
+            # 03/12/2026: with the Estoque's bridge cut the copied balance is no longer the
+            # product's (what is launched here moves only the ERP's): the screen shows the ERP's.
+            bling = None if estoque_proprio.cut() else bling_mirror.stock_of(db, sku)
             # The sales Bling's Reservado is made of, to show beside it.
             held = bling_mirror.reserving(db, sku) if bling else []
         return {

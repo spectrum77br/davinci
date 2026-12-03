@@ -290,15 +290,27 @@ function davinciErrorText(data,status,idempotent){
 // chave, qualquer que seja a recusa (a cópia que parou continua de onde parou); só a resposta 2xx a
 // descarta. Fechar a janela, ou mudar o produto ou a tag, dá chave nova.
 // `meta` (M-300): recebe a hora da resposta (o cabeçalho Date), a Data da linha provisória sem lancada_em.
+// 03/12/2026 — Estoque sem a ponte do Bling (pedido do dono: "qualquer alteração de tag, informação,
+// qualquer no produto em Estoque fica só aqui e não se aplica ao Bling"; "nenhuma leitura"). Com
+// state.consulta.stock_bridge === false (ERP_ESTOQUE_PONTE=0 no servidor, estoque_proprio.py), Entrada,
+// Saída, Transferir, Trocar a tag e Copiar produto gravam só no ERP: cada rota do DaVinci abaixo tem a
+// sua gêmea no ERP, com a mesma resposta, então as janelas não mudam. A chave do envio continua a da
+// rota de sempre (quem a calcula antes de enviar não precisa saber da troca); vai junto a lista de tags
+// que a tela tem (o ERP não guarda a do DaVinci). Sem a marca (ou com a ponte ligada), tudo como antes.
+const ESTOQUE_NO_ERP={'/api/estoque/entradas':'/api/erp-local/estoque/entradas','/api/estoque/saidas':'/api/erp-local/estoque/saidas','/api/estoque/transferencias':'/api/erp-local/estoque/transferencias','/api/estoque/transferencias/conferir':'/api/erp-local/estoque/transferencias/conferir','/api/produtos/trocar-tag':'/api/erp-local/estoque/trocar-tag','/api/produtos/trocar-tag/previa':'/api/erp-local/estoque/trocar-tag/previa','/api/produtos-copiar':'/api/erp-local/estoque/copiar','/api/produtos-copiar/previa':'/api/erp-local/estoque/copiar/previa'};
+function estoqueProprio(){return state?.consulta?.stock_bridge===false;}
+function estoqueNoErp(url){return estoqueProprio()?ESTOQUE_NO_ERP[url]||'':'';}
 async function davinciPost(url,body,{idempotent=false,scope='',keepKey=false,meta=null}={}){
  const signature=davinciSignature(url,body),headers={'Content-Type':'application/json',Accept:'application/json'};
  if(idempotent)headers['Idempotency-Key']=actionKey(signature,scope);
+ const own=estoqueNoErp(url);
+ if(own)headers['X-ERP-Local']='1';
  let response;
- try{response=await fetch(url,{method:'POST',credentials:'same-origin',headers,body:JSON.stringify(body)});}
+ try{response=await fetch(own||url,{method:'POST',credentials:'same-origin',headers,body:JSON.stringify(own?{...body,tags:typeof catalogListOf==='function'?catalogListOf('tags_envio'):[]}:body)});}
  catch(_){throw actionError(idempotent?actionUncertain:'Sem resposta do DaVinci. Tente de novo.',idempotent);}
  if(meta)try{meta.date=response.headers?.get?.('Date')||'';}catch(_){meta.date='';}
  let data=null;try{data=await response.json();}catch(_){}
- if(idempotent&&(keepKey?response.ok:!actionKeyKeeps(response.status,data?.detail?.code)))actionKeyDone(signature);
+ if(idempotent&&(keepKey?response.ok:!actionKeyKeeps(response.status,data?.detail?.code??data?.code)))actionKeyDone(signature);
  if(!response.ok){const text=davinciErrorText(data,response.status,idempotent);throw actionError(text,text===actionUncertain);}
  return data||{};
 }
@@ -358,7 +370,7 @@ async function dialogLive(form,kind){
  const info=form.querySelector('.p2-dialog-info');if(!info)return;
  const sku=form.dataset.sku,seq=++dialogLiveSeq,label=kind==='saida'?'disponível':'saldo atual';
  info.textContent=`${sku} · ${label} …`;
- const data=await scGet(`/api/estoque/disponivel?sku=${encodeURIComponent(sku)}`,DIALOG_LIVE_MS);
+ const data=await scGet(`${estoqueProprio()?'/api/erp-local/estoque/disponivel':'/api/estoque/disponivel'}?sku=${encodeURIComponent(sku)}`,DIALOG_LIVE_MS);
  if(seq!==dialogLiveSeq||!form.isConnected)return;
  const raw=data?.[kind==='saida'?'disponivel':'fisico'],n=raw===null||raw===undefined||raw===''||typeof raw==='boolean'?NaN:Number(raw);
  let shown=n;
@@ -445,6 +457,8 @@ function transferPreview(form){
  box.innerHTML=`<div class="p2-transfer-head"><strong>Vai ficar assim</strong><span>Saldo atual</span></div>${row(form.dataset.sku,'saída',transferPhysical(form.dataset.sku),-1)}${row(chosen.destino,'entrada',transferPhysical(chosen.destino),1)}`;
  box.hidden=false;
 }
+// Com a ponte do Bling cortada o saldo muda na hora (é o do ERP): a frase não promete "alguns minutos".
+function transferDone(){return estoqueProprio()?'Transferência lançada.':'Transferência lançada. Os saldos atualizam em alguns minutos.';}
 async function submitTransfer(form){
  if(sideStockBusy){sideStockWait(form);return;}
  const chosen=transferChosen(form);if(!chosen){sideDialogError(form,'Escolha a tag de destino.');return;}
@@ -477,8 +491,8 @@ async function submitTransfer(form){
   // M-300 item 1: só com os dois lados lançados (saída da origem e entrada no destino) a linha aparece:
   // a origem diminui, o destino aumenta, a Observação é a da transferência ("cd --> sp", sem nome).
   const line=(r.linhas||[]).find(l=>String(l.origem||'').toLowerCase()===form.dataset.sku.toLowerCase())||(r.linhas||[])[0];
-  if(r.estado==='ok'&&line?.saida_status==='ok'&&line?.entrada_status==='ok')await stockLaunched(key,'Transferência lançada. Os saldos atualizam em alguns minutos.',{numero:Number.isInteger(r.numero)?`T${r.numero}`:'',data:meta.date,nota:String(r.observacao??'').trim()||transferNote(text,transferPar(skuTag(form.dataset.sku),chosen.tag))});
-  else if(['ok','andamento'].includes(r.estado)){provDropPaint(key);await afterStockWrite('Transferência lançada. Os saldos atualizam em alguns minutos.');}
+  if(r.estado==='ok'&&line?.saida_status==='ok'&&line?.entrada_status==='ok')await stockLaunched(key,transferDone(),{numero:Number.isInteger(r.numero)?`T${r.numero}`:'',data:meta.date,nota:String(r.observacao??'').trim()||transferNote(text,transferPar(skuTag(form.dataset.sku),chosen.tag))});
+  else if(['ok','andamento'].includes(r.estado)){provDropPaint(key);await afterStockWrite(transferDone());}
   else{provDropPaint(key);await afterStockWrite((r.linhas||[]).map(l=>l.texto).filter(Boolean).join(' ')||'Confira a transferência em Controle de Estoque.',true);}
  }catch(error){provFailed(key,url,body,scope,form);sideStockFailed(form,error);}
  finally{provSending.delete(key);sideStockBusy=false;}

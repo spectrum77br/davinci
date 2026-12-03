@@ -423,9 +423,17 @@ def _valid(read, count):
 
 def run(erp, reader=None, *, live=None, now=None):
     """One round. `erp` keeps the result; `live` (the same base, read only) answers."""
+    from app.erp_local import estoque_proprio
+
     live = live or ReadOnlyERP(erp.database)
-    sample = pick(live, now)
-    asked = calls(sample)
+    if estoque_proprio.cut():
+        # 03/12/2026: no product, balance or product category is asked of Bling any more; the
+        # situations, the depot and the sales channels (the orders' side) still are.
+        sample = []
+        asked = [call for call in calls(sample) if call[0] != "categorias"]
+    else:
+        sample = pick(live, now)
+        asked = calls(sample)
     request = {"calls": [{"path": path, "params": params} for _, path, params in asked]}
     read = (reader or host_reader)(request)
     if not _valid(read, len(asked)):
