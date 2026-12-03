@@ -273,4 +273,83 @@ const resposta = (j, ultimo = 'J1') => ({ job: j, ultimo_concluido: ultimo, celu
   assert.match(watchAba, /else if \(timerConferencia\) \{\s*\/\/[^\n]*\n\s*clearTimeout\(timerConferencia\)\s*timerConferencia = null/)
   assert.match(setup, /onBeforeUnmount\(\(\) => \{\s*desmontado = true\s*if \(timerConferencia\) clearTimeout\(timerConferencia\)/)
   console.log('pricing conferência M-7 consulta de 30 s ok')
+
+  // 03/12/2026 (conferência automática de 2 em 2 h): pedir com outra rodando
+  // guarda o pedido (com as contas) e ele começa quando a outra termina —
+  // antes o Atualizar anúncio + Conferir que atravessava as xx:10 perdia a
+  // conferência em silêncio.
+  {
+    const corpoG = js([
+      declaracao('AVISO_GUARDADA').getText(source),
+      'let tentativasGuardada = 0',
+      funcao('guardarConferencia'),
+      funcao('rodarConferenciaGuardada'),
+      funcao('conferirAnuncios'),
+      'return { conferirAnuncios, rodarConferenciaGuardada }',
+    ].join('\n'))
+    const montarG = () => {
+      const posts = []
+      const avisos = []
+      const respostas = []
+      const conferencia = { value: { job: job('J1', 'running') } }
+      const env = {
+        conferencia,
+        conferenciaGuardada: { value: null },
+        conferenciaIniciando: { value: false },
+        conferenciaRodando: { get value() { return ['pending', 'running'].includes(conferencia.value?.job?.status) } },
+        department: { value: 'celular' },
+        desmontado: false,
+        toast: { success: () => {}, warning: (t) => avisos.push(t), error: (t) => avisos.push(t) },
+        textoErroConferencia: () => '',
+        carregarConferencia: async () => {},
+        api: async (url, op) => {
+          posts.push([url, op.body])
+          const r = respostas.shift()
+          if (r instanceof Error) throw r
+          return r ?? { job_id: 'novo' }
+        },
+      }
+      const nomes = Object.keys(env)
+      const f = new Function(...nomes, corpoG)(...nomes.map((n) => env[n]))
+      return { f, env, posts, avisos, respostas, conferencia }
+    }
+    const ocupada = () => Object.assign(new Error('409'), { data: { detail: { code: 'conferencia_em_andamento' } } })
+
+    // Rodando: nada vai ao servidor, o pedido fica guardado (com as contas) e avisa.
+    const a = montarG()
+    await a.f.conferirAnuncios(['C1'], 'celular')
+    assert.deepEqual(a.posts, [])
+    assert.deepEqual(a.env.conferenciaGuardada.value, { contas: ['C1'], dep: 'celular' })
+    assert.deepEqual(a.avisos, ['Já há uma conferência rodando'])
+    // Ainda rodando: soltar não faz nada.
+    await a.f.rodarConferenciaGuardada()
+    assert.deepEqual(a.posts, [])
+    // Terminou: a guardada vai, com as mesmas contas, e sai da guarda.
+    a.conferencia.value = { job: job('J1', 'succeeded') }
+    await a.f.rodarConferenciaGuardada()
+    assert.deepEqual(a.posts, [['/api/pricing/conferencia', { department: 'celular', contas: ['C1'] }]])
+    assert.equal(a.env.conferenciaGuardada.value, null)
+
+    // A tela ainda não sabia (409): guarda igual; a que segurou já tinha
+    // terminado na releitura → solta sozinha. Três tentativas no máximo.
+    const b = montarG()
+    b.conferencia.value = { job: job('J1', 'succeeded') }
+    b.respostas.push(ocupada(), ocupada(), ocupada(), ocupada())
+    await b.f.conferirAnuncios(undefined, 'celular')
+    await new Promise((ok) => setTimeout(ok, 10))
+    assert.equal(b.posts.length, 4, '1 pedido + 3 tentativas')
+    assert.equal(b.env.conferenciaGuardada.value, null, 'desiste depois de 3')
+
+    // Trocou de departamento: a guardada era do outro e sai sem ir.
+    const c = montarG()
+    await c.f.conferirAnuncios(['C1'], 'celular')
+    c.env.department.value = 'mala'
+    c.conferencia.value = { job: job('J1', 'succeeded') }
+    await c.f.rodarConferenciaGuardada()
+    assert.deepEqual([c.posts, c.env.conferenciaGuardada.value], [[], null])
+
+    // O watch solta a guardada quando a que rodava para.
+    assert.match(setup, /watch\(conferenciaRodando, \(rodando\) => \{\s*if \(rodando\) atualizarConferir\.value = false\s*else void rodarConferenciaGuardada\(\)/)
+    console.log('pricing conferência guardada com outra rodando ok')
+  }
 })().catch((e) => { console.error(e); process.exit(1) })

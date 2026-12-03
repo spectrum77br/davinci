@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 import structlog
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import (
@@ -651,7 +651,23 @@ async def _persist_cell_status(
             # isto, a célula com erro desde 10/09 cujo envio de um preço NOVO
             # falhou agora continuava com a hora de 10/09, e a leitura do
             # preço velho (igual ao da montagem) apagava o erro de agora.
-            existing_override.updated_at = func.now()
+            # 03/12/2026 (revisão da conferência automática): o cell_status
+            # TAMBÉM é regravado no banco. O `error` daqui é o que este envio
+            # leu no começo (sem trava); enquanto o marketplace respondia, a
+            # conferência pode ter trocado a marca por `auto` (a leitura do
+            # preço velho conferia) — sem regravar, o envio que acabou de
+            # falhar ficava sem marca. Só volta de `auto`/`error`: o estado
+            # que a pessoa pôs no meio (NA, travada, manual...) fica.
+            await session.execute(
+                update(PricingOverride)
+                .where(
+                    PricingOverride.id == existing_override.id,
+                    PricingOverride.cell_status.in_((CellStatus.ERROR, CellStatus.AUTO)),
+                )
+                .values(cell_status=CellStatus.ERROR, updated_at=func.now())
+                .execution_options(synchronize_session=False)
+            )
+            return
         else:
             existing_override.cell_status = new_status
     await session.flush()

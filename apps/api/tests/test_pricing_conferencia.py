@@ -2710,6 +2710,112 @@ async def test_erro_de_envio_em_linha_ocupada_por_um_envio_fica_com_ele(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("tabela_mudou", [True, False])
+async def test_envio_que_falha_no_meio_da_conferencia_fica_com_a_marca(
+    db: AsyncSession, admin: User, cenario, marketplaces, monkeypatch, tabela_mudou
+):
+    """03/12/2026 (revisão da conferência automática): o envio lê o `error`
+    no começo, sem trava; enquanto o marketplace responde, a conferência lê o
+    preço velho (igual ao da montagem) e troca a marca por `auto`. O envio
+    que falha regrava a marca no banco — antes só renovava a hora e a linha
+    ficava `auto`, sem nada mostrar que o anúncio não recebeu."""
+    from app.services.marketplaces.base import SyncResult, SyncStatus
+    from app.services.pricing import push as push_mod
+
+    c = cenario
+    await _marcas(db, c, a003__kit=CellStatus.ERROR)
+    await _erro_gravado_em(db, c, "a003__kit", datetime.now(UTC) - timedelta(days=84))
+    celulas = [
+        cel
+        for cel in await conferencia.montar_celulas(db, "celular", {"ml"})
+        if cel.produto.id == c.a003.id and cel.conta.id == c.kit.id
+    ]
+    assert [cel.preco for cel in celulas] == [Decimal("59.00")]
+    montadas_em = datetime.now(UTC)
+    if tabela_mudou:
+        await db.execute(
+            update(PricingProduct)
+            .where(PricingProduct.id == c.a003.id)
+            .values(cost_kit1=Decimal("44"))
+        )
+        await db.commit()
+    no_meio: dict[str, Any] = {}
+
+    async def _envio_que_falha(client, platform, links, preco, **kw):
+        leituras = await marketplaces.ml(SimpleNamespace(nome="counhago"), celulas[0].links)
+        no_meio["tirados"] = await conferencia.tirar_erro_de_envio_vencido(
+            [cel for cel in celulas if conferencia.preco_confere(cel, leituras)],
+            montadas_em=montadas_em,
+        )
+        return {
+            lk.id: SyncResult(status=SyncStatus.FATAL, error_code="http_500", error_detail="x")
+            for lk in links
+        }
+
+    monkeypatch.setattr(push_mod, "enviar_preco_para_links", _envio_que_falha)
+    monkeypatch.setattr(push_mod, "client_for", lambda *a, **k: SimpleNamespace())
+    saida = await push_mod.push_one(db, user=admin, account_id=c.kit.id, product_id=c.a003.id)
+    await db.commit()
+    assert (saida.ok, saida.code) == (False, "http_500")
+    # Tabela mudada depois da montagem: o preço de agora não é o lido e a
+    # conferência nem tira. Tabela igual: tira, e o envio que falha devolve.
+    assert no_meio["tirados"] == (set() if tabela_mudou else {(c.kit.id, c.a003.id)})
+    assert await _estado(db, c, "a003__kit") == CellStatus.ERROR
+
+
+@pytest.mark.asyncio
+async def test_erro_de_envio_em_lote_aberto_antes_da_montagem_fica(
+    db: AsyncSession, admin: User, cenario, marketplaces
+):
+    """03/12/2026 (revisão): a hora da marca é o `now()` do Postgres — o
+    começo da transação do envio. O envio em lote que abriu a transação ANTES
+    da montagem e falhou um preço novo DEPOIS dela grava o erro com hora
+    anterior à montagem; a leitura do preço velho não pode tirá-lo. Segura
+    porque o preço da Tabela é calculado de novo na hora de tirar."""
+    from app.services.pricing.push import _persist_cell_status
+
+    c = cenario
+    await _marcas(db, c, a003__kit=CellStatus.AUTO)
+    async with conferencia._db.SessionLocal() as envio:
+        override = (
+            await envio.execute(
+                select(PricingOverride).where(
+                    PricingOverride.pricing_product_id == c.a003.id,
+                    PricingOverride.pricing_account_id == c.kit.id,
+                )
+            )
+        ).scalar_one()
+        # A conferência monta (Tabela 59) com a transação do lote já aberta.
+        celulas = [
+            cel
+            for cel in await conferencia.montar_celulas(db, "celular", {"ml"})
+            if cel.produto.id == c.a003.id and cel.conta.id == c.kit.id
+        ]
+        montadas_em = datetime.now(UTC)
+        # A Tabela muda e o envio do preço novo falha, no mesmo lote.
+        await db.execute(
+            update(PricingProduct)
+            .where(PricingProduct.id == c.a003.id)
+            .values(cost_kit1=Decimal("44"))
+        )
+        await db.commit()
+        await _persist_cell_status(
+            envio,
+            user_id=override.user_id,
+            account_id=c.kit.id,
+            product_id=c.a003.id,
+            new_status=CellStatus.ERROR,
+            existing_override=override,
+        )
+        await envio.commit()
+        await envio.refresh(override)
+        assert override.updated_at <= montadas_em  # a hora é a do começo do lote
+
+    assert await conferencia.tirar_erro_de_envio_vencido(celulas, montadas_em=montadas_em) == set()
+    assert await _estado(db, c, "a003__kit") == CellStatus.ERROR
+
+
+@pytest.mark.asyncio
 async def test_rota_da_celula_e_get_dizem_onde_o_erro_de_envio_vale(
     db: AsyncSession, client: AsyncClient, make_user, cenario, auth_as: Callable, marketplaces
 ):

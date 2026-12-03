@@ -136,6 +136,7 @@ from app.services.pricing.calc import calculate
 from app.services.pricing.conferencia_leitores import Leitor, LeituraAnuncio
 from app.services.pricing.estoque_linha import produto_ativo
 from app.services.pricing.push import (
+    _resolve_product_type,
     bases_com_catalogo_ligado,
     integracoes_com_marca_lida,
     linhas_do_departamento,
@@ -1143,11 +1144,83 @@ async def tirar_erro_de_envio_vencido(
     das células (`montadas_em`, quando o preço da Tabela foi calculado): o
     erro de um envio que falhou depois pode ser de um preço novo que o
     anúncio ainda não tem — fica para a próxima conferência."""
-    pares = {(c.conta.id, c.produto.id) for c in celulas}
-    tirados = await _marca_vira_auto(pares, CellStatus.ERROR, gravada_ate=montadas_em)
+    esperado = {(c.conta.id, c.produto.id): c.preco for c in celulas}
+    tirados = await _erro_vira_auto_se_o_preco_confere(esperado, gravada_ate=montadas_em)
     if tirados:
         logger.info("conferencia_erro_de_envio_tirado", celulas=len(tirados))
     return tirados
+
+
+async def _erro_vira_auto_se_o_preco_confere(
+    esperado: dict[tuple[UUID, UUID], Decimal | None], *, gravada_ate: datetime
+) -> set[tuple[UUID, UUID]]:
+    """`error` → `auto` nos pares (conta, linha) cujo preço da Tabela de AGORA
+    ainda é o que a leitura confirmou (`esperado`, o da montagem).
+
+    03/12/2026 (revisão da conferência automática): o `gravada_ate` sozinho
+    não segurava o erro de um envio que falhou depois da montagem. A hora da
+    marca é o `now()` do Postgres — o começo da transação do envio (o envio
+    em lote só faz commit a cada 10 itens, e o gatilho do updated_at grava
+    `now()` de qualquer jeito) —, então o erro do preço NOVO que acabou de
+    falhar podia sair com a leitura do preço velho. Agora, com a linha
+    segura (FOR UPDATE SKIP LOCKED, como antes), o preço da Tabela é
+    calculado de novo com o override desta hora: Tabela mudada depois da
+    montagem = o anúncio não tem o preço de agora e a marca fica.
+    Sessão própria e commit por lote, como `_marca_vira_auto`."""
+    pares = sorted(p for p, preco in esperado.items() if preco is not None)
+    tirados: set[tuple[UUID, UUID]] = set()
+    if not pares:
+        return tirados
+    async with _db.SessionLocal() as s:
+        for i in range(0, len(pares), _LOTE_SEM_VINCULO):
+            lote = pares[i : i + _LOTE_SEM_VINCULO]
+            marcadas = (
+                (
+                    await s.execute(
+                        select(PricingOverride)
+                        .where(
+                            PricingOverride.cell_status == CellStatus.ERROR,
+                            tuple_(
+                                PricingOverride.pricing_account_id,
+                                PricingOverride.pricing_product_id,
+                            ).in_(lote),
+                            PricingOverride.updated_at <= gravada_ate,
+                        )
+                        .with_for_update(skip_locked=True)
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            for ovr in marcadas:
+                chave = (ovr.pricing_account_id, ovr.pricing_product_id)
+                agora = await _preco_da_tabela_agora(s, ovr)
+                if agora is None or abs(
+                    Decimal(str(agora)) - Decimal(str(esperado[chave]))
+                ) >= Decimal("0.01"):
+                    continue
+                ovr.cell_status = CellStatus.AUTO
+                tirados.add(chave)
+            await s.commit()
+    return tirados
+
+
+async def _preco_da_tabela_agora(s: AsyncSession, ovr: PricingOverride) -> Decimal | None:
+    """O preço da Tabela da célula do override, com o override dado (o mesmo
+    `calculate` da montagem e do envio). None = a célula não tem preço."""
+    conta = await s.get(PricingAccount, ovr.pricing_account_id)
+    prod = await s.get(PricingProduct, ovr.pricing_product_id)
+    if conta is None or prod is None:
+        return None
+    base = None
+    if conta.canal == CANAL_CATALOGO:
+        if conta.conta_base_id is None:
+            return None
+        base = await s.get(PricingAccount, conta.conta_base_id)
+        if base is None:
+            return None
+    tipo = await _resolve_product_type(s, prod)
+    return calculate(conta, prod, ovr, tipo, conta_base=base).price
 
 
 async def _tirar_erro_das_confirmadas(

@@ -753,6 +753,9 @@ console.log('pricing conferencia template ok')
       celulasRecentes: new Map(),
       conferencia: { value: { celulas: [celC('P1', 'C1', 100), celC('P2', 'C1', 100)], pode_conferir: true } },
       celulaConferivel: () => podeLer,
+      // 03/12/2026: quantas vezes a grade foi recarregada (a lista velha não
+      // tira marca da grade mais nova).
+      gradeTrocada: { vezes: 0 },
       // 19/11 e 23/11/2026: as marcas que o servidor diz que não valem.
       tirarSemVinculoDaGrade: (p, acc) => tirados.push(['no_link', p, acc]),
       tirarErroDeEnvioDaGrade: (p, acc) => tirados.push(['error', p, acc]),
@@ -819,6 +822,17 @@ console.log('pricing conferencia template ok')
     await e.clicar('P2', conta)
     await e.clicar('P2', conta)
     assert.deepEqual(e.tirados, [['error', 'P1', 'C1'], ['no_link', 'P2', 'C1']])
+
+    // 03/12/2026: a grade foi recarregada enquanto a célula era lida (ex.: o
+    // envio em lote que falhou terminou e recarregou): ela já veio do banco
+    // mais novo, e a resposta não tira dela a marca.
+    const g = montarClique([() => {
+      g.env.gradeTrocada.vezes++
+      return { celula: celC('P1', 'C1', 100), erro: null, sem_erro_de_envio: true, tem_vinculo: true }
+    }])
+    await g.clicar('P1', conta)
+    assert.deepEqual(g.tirados, [])
+    assert.deepEqual(precos(g.env.conferencia.value.celulas), [['P2', 100], ['P1', 100]])
     console.log('pricing conferencia célula ok')
   })().catch((e) => { console.error(e); process.exit(1) })
 

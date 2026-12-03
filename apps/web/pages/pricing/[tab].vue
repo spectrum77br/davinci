@@ -3618,6 +3618,13 @@ const selectedCell = ref<{ row: number; col: number } | null>(null)
 // com a grade certa).
 let seqGrid = 0
 const gridDepartamento = ref<string | null>(null)
+// 03/12/2026 (revisão): quantas vezes a grade foi trocada por uma carga nova.
+// A lista de marcas que a conferência devolve ("sem anúncio vinculado", "o
+// último envio deu erro") é do momento em que o servidor a montou: se a grade
+// foi recarregada depois do pedido, ela já veio do banco mais novo, e a lista
+// velha não pode tirar dela uma marca gravada no meio (ex.: o envio em lote
+// que falhou enquanto a conferência carregava).
+const gradeTrocada = { vezes: 0 }
 
 async function loadGrid() {
   const dep = department.value
@@ -3630,6 +3637,7 @@ async function loadGrid() {
     if (seq !== seqGrid) return
     grid.value = r
     gridDepartamento.value = dep
+    gradeTrocada.vezes++
   } catch (e: any) {
     if (seq !== seqGrid) return
     gridErr.value = e?.data?.detail?.code ?? 'load_failed'
@@ -4088,13 +4096,16 @@ async function carregarConferencia() {
   const seq = ++seqConferencia
   const margemAntes = seqMargem
   const celulasAntes = seqCelula
+  const gradeAntes = gradeTrocada.vezes
   try {
     const r = await api<ConferenciaResposta>(`/api/pricing/conferencia?department=${encodeURIComponent(dep)}`)
     if (seq !== seqConferencia || desmontado) return
     r.celulas = comCelulasRecentes(r.celulas ?? [], celulasAntes)
     conferencia.value = r
-    aplicarSemVinculo(r.sem_vinculo, dep)
-    aplicarErroDeEnvio(r.erro_de_envio, dep)
+    if (gradeTrocada.vezes === gradeAntes) {
+      aplicarSemVinculo(r.sem_vinculo, dep)
+      aplicarErroDeEnvio(r.erro_de_envio, dep)
+    }
     conferenciaEstado.value = 'ok'
     releitura.value = 'ok'
     tentativasReleitura = 0
@@ -4202,8 +4213,39 @@ onBeforeUnmount(() => {
 // leitura anterior); sem `contas`, todas as colunas que a pessoa vê (o
 // departamento inteiro para o administrador). `dep`: o departamento de
 // quando o Atualizar foi clicado (revisão M-14).
+// 03/12/2026 (conferência automática de 2 em 2 h): a conferência pedida com
+// outra rodando (a automática ou a de outra pessoa) não se perde mais em
+// silêncio — fica guardada e começa sozinha quando a outra terminar. Ex.: o
+// Atualizar anúncio + Conferir que atravessa as xx:10; a automática pode ter
+// lido a conta antes do envio terminar.
+const conferenciaGuardada = ref<{ contas?: string[]; dep: string } | null>(null)
+let tentativasGuardada = 0
+const AVISO_GUARDADA = 'A sua começa sozinha assim que ela terminar (deixe a Tabela aberta).'
+
+function guardarConferencia(contas: string[] | undefined, dep: string) {
+  conferenciaGuardada.value = { contas, dep }
+  tentativasGuardada = 0
+  toast.warning('Já há uma conferência rodando', AVISO_GUARDADA)
+}
+
+async function rodarConferenciaGuardada() {
+  const g = conferenciaGuardada.value
+  if (!g || desmontado || conferenciaIniciando.value || conferenciaRodando.value) return
+  // Trocou de departamento: a guardada era do outro.
+  if (g.dep !== department.value || tentativasGuardada >= 3) {
+    conferenciaGuardada.value = null
+    return
+  }
+  tentativasGuardada++
+  conferenciaGuardada.value = null
+  await conferirAnuncios(g.contas, g.dep)
+}
+
 async function conferirAnuncios(contas?: string[], dep = department.value) {
-  if (conferenciaIniciando.value || conferenciaRodando.value) return
+  if (conferenciaIniciando.value || conferenciaRodando.value) {
+    guardarConferencia(contas, dep)
+    return
+  }
   conferenciaIniciando.value = true
   try {
     const body = contas ? { department: dep, contas } : { department: dep }
@@ -4214,7 +4256,9 @@ async function conferirAnuncios(contas?: string[], dep = department.value) {
     if (code === 'so_no_servidor') {
       toast.warning('A conferência só roda no servidor', 'Ela lê os anúncios ao vivo nos marketplaces.')
     } else if (code === 'conferencia_em_andamento') {
-      toast.warning('Já há uma conferência rodando', 'O andamento aparece no botão "Atualizar", na linha Conferir.')
+      // A tela ainda não sabia (a consulta é de 30 s): guarda igual.
+      conferenciaGuardada.value = { contas, dep }
+      toast.warning('Já há uma conferência rodando', AVISO_GUARDADA)
     } else {
       toast.error('A conferência não começou', textoErroConferencia(code) || 'erro desconhecido')
     }
@@ -4222,6 +4266,9 @@ async function conferirAnuncios(contas?: string[], dep = department.value) {
     conferenciaIniciando.value = false
   }
   await carregarConferencia()
+  // A que segurou (409) já terminou entre o pedido e a releitura: não haverá
+  // a virada "rodando → parada" para soltar a guardada.
+  if (conferenciaGuardada.value && !conferenciaRodando.value) void rodarConferenciaGuardada()
 }
 
 // Códigos de job.error da conferência, em português de gente.
@@ -4377,6 +4424,7 @@ async function conferirCelula(prodId: string, acc: Account) {
   const dep = department.value
   celulasConferindo.value = new Set([...celulasConferindo.value, chave])
   trocarErroDaCelula(chave, null)
+  const gradeAntes = gradeTrocada.vezes
   try {
     const r = await api<ConferirCelulaResposta>('/api/pricing/conferencia/celula', {
       method: 'POST',
@@ -4385,8 +4433,10 @@ async function conferirCelula(prodId: string, acc: Account) {
     if (desmontado || dep !== department.value) return
     // A marca "sem anúncio vinculado" não vale (o servidor tirou antes de ler):
     // sai da grade aberta mesmo se a leitura falhou.
-    if (r.tem_vinculo) tirarSemVinculoDaGrade(prodId, acc.id)
-    if (r.sem_erro_de_envio) tirarErroDeEnvioDaGrade(prodId, acc.id)
+    if (gradeTrocada.vezes === gradeAntes) {
+      if (r.tem_vinculo) tirarSemVinculoDaGrade(prodId, acc.id)
+      if (r.sem_erro_de_envio) tirarErroDeEnvioDaGrade(prodId, acc.id)
+    }
     if (r.erro) {
       // A leitura não foi gravada: o cartão continua e o balão mostra o erro.
       trocarErroDaCelula(chave, r.erro)
@@ -6258,6 +6308,7 @@ function abrirPainelAtualizar(aberto: boolean) {
 // senão travava o Atualizar também para a planilha e o anúncio.
 watch(conferenciaRodando, (rodando) => {
   if (rodando) atualizarConferir.value = false
+  else void rodarConferenciaGuardada()
 })
 
 // Geral e Por conta não andam juntas: marcar uma desmarca a outra.
