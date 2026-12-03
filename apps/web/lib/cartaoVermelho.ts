@@ -21,6 +21,12 @@ export type AnuncioConferido = {
   preco_promocional: number | null
   ativo: boolean | null
   motivo: string | null
+  // M-325 (03/12/2026): da conferência (Amazon e ML). `sem_estoque`: o
+  // marketplace diz que o anúncio está fora por falta de estoque;
+  // `estoque_produto`: o estoque do produto no DaVinci. Célula conferida antes
+  // (ou servidor sem os campos): ausentes — o cartão fica como antes.
+  sem_estoque?: boolean | null
+  estoque_produto?: number | null
 }
 export type CelulaConferida = {
   pricing_account_id: string
@@ -164,10 +170,26 @@ export function anuncioAVenda(a: AnuncioConferido): boolean {
   return !(a.preco == null && a.motivo != null && PADRAO_ANUNCIO_FORA_DE_VENDA.test(a.motivo))
 }
 
+// ---------- Anúncio sem estoque (M-325, 03/12/2026)
+// Ativo no marketplace, mas fora só porque o produto não tem estoque: o
+// leitor disse inativo (ativo false), a conferência marcou sem_estoque e o
+// estoque do produto é um número ≤ 0. Os três juntos; campo ausente, null,
+// texto ou estoque maior que 0 não é. Não é problema da Tabela: sozinho, não
+// acende o "Nenhum anúncio à venda nesta conta".
+export function anuncioSemEstoque(a: AnuncioConferido): boolean {
+  return a.ativo === false
+    && a.sem_estoque === true
+    && typeof a.estoque_produto === 'number'
+    && Number.isFinite(a.estoque_produto)
+    && a.estoque_produto <= 0
+}
+
 // A situação do anúncio fora de venda, para o balão do cartão.
 export function situacaoForaDeVenda(a: AnuncioConferido): string {
   const variacao = a.variacao ? ` (variação ${a.variacao})` : ''
-  const detalhe = a.motivo && PADRAO_ANUNCIO_FORA_DE_VENDA.test(a.motivo)
+  const detalhe = anuncioSemEstoque(a)
+    ? 'sem estoque'
+    : a.motivo && PADRAO_ANUNCIO_FORA_DE_VENDA.test(a.motivo)
     ? a.motivo.replace(/\s*—\s*o envio pula$/, '')
     : 'inativo no marketplace (pausado, em revisão ou fora do ar)'
   return `Anúncio ${a.anuncio}${variacao}: ${detalhe}`
@@ -249,7 +271,8 @@ export const MOTIVO_ANUNCIO: Record<string, string> = {
 //      encerrado) — basta um, e o balão diz qual; na conferência (M-31),
 //      só quando NENHUM anúncio da célula está à venda ("Nenhum anúncio à
 //      venda nesta conta", com a situação de cada um embaixo) — com algum à
-//      venda, os outros não acendem nada;
+//      venda, os outros não acendem nada; o anúncio só sem estoque (M-325)
+//      não acende sozinho e vai para o fim do balão;
 //   d) o último envio de preço deu erro;
 //   e) o preço do anúncio está fora da margem (a do produto ou a Geral).
 // Vem do /grid (integração, cell_status, bloqueio do catálogo) e da última
@@ -336,10 +359,17 @@ export function motivosDoCartao(e: EntradaCartao): string[] {
   // outros (rascunho, pausado, excluído...) não acendem nada — o cartão e o
   // (!) dependem só dos à venda. Sem nenhum à venda: um motivo só, e embaixo
   // cada anúncio com a situação dele.
+  // M-325: o anúncio só sem estoque (anuncioSemEstoque) não acende sozinho —
+  // todos assim, sem cartão. Aceso por outro, entra no balão depois dos
+  // outros, com "sem estoque".
   const lidos = conf?.anuncios ?? []
-  if (lidos.length && !lidos.some(anuncioAVenda)) {
+  if (lidos.length && !lidos.some(anuncioAVenda) && !lidos.every(anuncioSemEstoque)) {
     somar(CARTAO_NENHUM_A_VENDA)
-    for (const a of lidos.slice(0, CARTAO_INATIVOS_NO_BALAO)) somar(situacaoForaDeVenda(a))
+    const ordem = [
+      ...lidos.filter((a) => !anuncioSemEstoque(a)),
+      ...lidos.filter(anuncioSemEstoque),
+    ]
+    for (const a of ordem.slice(0, CARTAO_INATIVOS_NO_BALAO)) somar(situacaoForaDeVenda(a))
     if (lidos.length > CARTAO_INATIVOS_NO_BALAO) {
       somar(`… e mais ${lidos.length - CARTAO_INATIVOS_NO_BALAO} anúncio(s) fora de venda`)
     }

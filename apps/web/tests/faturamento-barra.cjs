@@ -158,6 +158,21 @@ for (const dep of ['celular', 'eletro', 'mala']) {
   for (const [k, n] of L.cartoesPorConta(GRADES[dep], CONFERENCIAS[dep], dep)) contagem.set(k, (contagem.get(k) ?? 0) + n)
 }
 assert.deepEqual(Object.fromEntries(contagem), { A1: 2, A3: 1, A3c: 1, A2: 3 })
+// M-325 (03/12/2026): anúncio da Amazon ativo, mas sem estoque (sem_estoque
+// true e estoque do produto 0) em A3/P2 não soma Pendência; com estoque, soma.
+{
+  const comAnuncio = (extra) => ({
+    ...CONFERENCIAS.celular,
+    celulas: [...CONFERENCIAS.celular.celulas, { pricing_account_id: 'A3', pricing_product_id: 'P2', preco_tabela: 100,
+      situacao: 'conferida', motivo: null, conferido_em: '2026-12-03T10:36:00Z', job_id: null,
+      anuncios: [{ anuncio: 'dg003.pi+a001.pi', variacao: 'B0HR2XF2RX', preco: 100, preco_promocional: null, ativo: false,
+        motivo: null, ...extra }] }],
+  })
+  const a3 = (extra) => L.cartoesPorConta(GRADES.celular, comAnuncio(extra), 'celular').get('A3')
+  assert.equal(a3({ sem_estoque: true, estoque_produto: 0 }), 1, 'sem estoque: não soma')
+  assert.equal(a3({ sem_estoque: true, estoque_produto: 46 }), 2, 'com estoque: soma')
+  assert.equal(a3({}), 2, 'sem os campos: como antes')
+}
 
 async function pagina({ role = 'admin', permissoes = {}, resposta = RESPOSTA } = {}) {
   let instance

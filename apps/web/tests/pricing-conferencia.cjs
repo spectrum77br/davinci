@@ -257,6 +257,89 @@ assert.equal(muitos[4], '… e mais 2 anúncio(s) fora de venda')
 // Muitos fora de venda, mas um à venda: nada.
 assert.deepEqual(cartao({ conferida: conf('conferida', [...['A', 'B', 'C', 'D'].map((x) => inativo(x)), a(1000, 'OK')]) }), [])
 
+// M-325 (03/12/2026): anúncio ativo, mas sem estoque (Amazon kia). "Sem
+// estoque" = ativo false + sem_estoque true + estoque_produto número ≤ 0.
+{
+  const semEst = (anuncio, estoque = 0, extra = {}) =>
+    ({ ...inativo(anuncio), sem_estoque: true, estoque_produto: estoque, ...extra })
+  const SEM_ESTOQUE_B0 = 'Anúncio dg003.pi+a001.pi (variação B0HR2XF2RX): sem estoque'
+  const amazon = semEst('dg003.pi+a001.pi', 0, { variacao: 'B0HR2XF2RX' })
+  assert.equal(L.anuncioSemEstoque(amazon), true)
+  // Estoque 0 e −2: sem cartão.
+  assert.deepEqual(cartao({ conferida: conf('conferida', [amazon]) }), [])
+  assert.deepEqual(cartao({ conferida: conf('conferida', [semEst('B1', -2)]) }), [])
+  // Estoque 1, null, "0" ou ausente: o cartão como antes.
+  const comoAntes = (an) => {
+    assert.equal(L.anuncioSemEstoque(an), false)
+    assert.deepEqual(cartao({ conferida: conf('conferida', [an]) }),
+      [NENHUM_A_VENDA, `Anúncio ${an.anuncio}: inativo no marketplace (pausado, em revisão ou fora do ar)`])
+  }
+  comoAntes(semEst('E1', 1))
+  comoAntes(semEst('E2', null))
+  comoAntes(semEst('E3', '0'))
+  const { estoque_produto: _e, ...semCampoEstoque } = semEst('E4')
+  comoAntes(semCampoEstoque)
+  // sem_estoque false ou ausente: o cartão como antes.
+  comoAntes(semEst('S1', 0, { sem_estoque: false }))
+  const { sem_estoque: _s, ...semCampoSem } = semEst('S2')
+  comoAntes(semCampoSem)
+  comoAntes(semEst('S3', 0, { sem_estoque: null }))
+  // ativo true ou null: está à venda (anuncioAVenda não muda) — nada.
+  assert.equal(L.anuncioSemEstoque(semEst('T1', 0, { ativo: true })), false)
+  assert.deepEqual(cartao({ conferida: conf('conferida', [semEst('T1', 0, { ativo: true })]) }), [])
+  assert.equal(L.anuncioSemEstoque(semEst('T2', 0, { ativo: null })), false)
+  assert.deepEqual(cartao({ conferida: conf('conferida', [semEst('T2', 0, { ativo: null })]) }), [])
+  // Todos sem estoque: sem cartão, e nada entra no lugar.
+  assert.deepEqual(cartao({ conferida: conf('conferida', [semEst('A1'), semEst('A2', -1), amazon]) }), [])
+  // 3 sem estoque e 1 inativo: o inativo primeiro, depois os sem estoque; o
+  // limite de 3 e o "e mais" de hoje.
+  assert.deepEqual(cartao({ conferida: conf('conferida', [semEst('Z1'), amazon, semEst('Z3'), inativo('Z4')]) }), [
+    NENHUM_A_VENDA,
+    'Anúncio Z4: inativo no marketplace (pausado, em revisão ou fora do ar)',
+    'Anúncio Z1: sem estoque',
+    SEM_ESTOQUE_B0,
+    '… e mais 1 anúncio(s) fora de venda',
+  ])
+  // Cada grupo na ordem de hoje.
+  assert.deepEqual(cartao({ conferida: conf('conferida', [semEst('Y1'), inativo('Y2', 'anúncio encerrado — o envio pula', null),
+    inativo('Y3')]) }), [NENHUM_A_VENDA, 'Anúncio Y2: anúncio encerrado',
+    'Anúncio Y3: inativo no marketplace (pausado, em revisão ou fora do ar)', 'Anúncio Y1: sem estoque'])
+  // Um à venda: nada (como hoje).
+  assert.deepEqual(cartao({ conferida: conf('conferida', [amazon, a(1000, 'OK')]) }), [])
+  // Os outros motivos seguem acendendo, com o mesmo texto e ordem.
+  const soSemEstoque = conf('conferida', [amazon])
+  assert.deepEqual(cartao({ conta: semInteg, conferida: soSemEstoque }), [SEM_INTEGRACAO])
+  assert.deepEqual(cartao({ celula: { cell_status: 'no_link', catalogo: null }, conferida: soSemEstoque }), [SEM_ANUNCIO])
+  assert.deepEqual(cartao({ celula: { cell_status: 'auto', catalogo: { anuncios: [anCat('MLB9', 'paused', 'pausado')],
+    bloqueio: 'pausado', texto: null } }, conferida: soSemEstoque }), ['Anúncio de catálogo MLB9 pausado'])
+  assert.deepEqual(cartao({ celula: { cell_status: 'error', catalogo: null }, conferida: soSemEstoque }), [ERRO_ENVIO])
+  // Fora da margem: só os à venda são comparados — o sem estoque não entra no (!).
+  const mgCel = L.margemDaResposta({ department: 'celular', margem_pct: 5, geral_ligada: true, por_produto_ligada: true, produtos: {} }, 'celular')
+  const celConf = (anuncios) => ({ pricing_account_id: 'C1', pricing_product_id: 'P1', preco_tabela: null, situacao: 'conferida',
+    motivo: null, conferido_em: '2026-12-03T10:36:00Z', job_id: 'J1', anuncios })
+  const grade1000 = () => ({ pricing_account_id: 'C1', pricing_product_id: 'P1', price: 1000, source: 'calc', cell_status: 'auto' })
+  assert.equal(L.divergenciasDaConferencia([celConf([semEst('F1', 0, { preco: 1500 })])], mgCel, grade1000).size, 0)
+  const dv = L.divergenciasDaConferencia([celConf([semEst('F1', 0, { preco: 1500 }), a(1200, 'F2')])], mgCel, grade1000).get('P1::C1')
+  assert.deepEqual(dv.fora.map((x) => x.anuncio), ['F2'])
+  assert.equal(dv.anuncios, 1)
+  const comMargem = cartao({ conferida: celConf([semEst('F1', 0, { preco: 1500 }), a(1200, 'F2')]), divergencia: dv })
+  assert.equal(comMargem.length, 1)
+  assert.match(comMargem[0], /^Preço do anúncio fora da margem de 5%: anúncio 1200 × Tabela 1000/)
+  // Voltou estoque (estoque_produto > 0) e o anúncio segue fora: o cartão volta.
+  assert.deepEqual(cartao({ conferida: conf('conferida', [{ ...amazon, estoque_produto: 125 }]) }),
+    [NENHUM_A_VENDA, 'Anúncio dg003.pi+a001.pi (variação B0HR2XF2RX): inativo no marketplace (pausado, em revisão ou fora do ar)'])
+  // Filtro Pendências / Excel / Faturamento: célula sem motivo não está no mapa da grade.
+  const grade = L.cartoesDaGrade({
+    contas: [{ id: 'C1', integration_id: 'I1' }],
+    produtos: [{ id: 'P1' }, { id: 'P2' }],
+    contaParametros: (acc) => acc,
+    celulaDe: () => auto,
+    conferidaDe: (k) => (k === 'P1::C1' ? conf('conferida', [amazon]) : conf('conferida', [inativo('X')])),
+    divergenciaDe: () => null,
+  })
+  assert.deepEqual([...grade.keys()], ['P2::C1'], 'a linha só sem estoque sai das Pendências')
+}
+
 // O (!) (M-31): só os anúncios à venda. Exemplos do pedido (conferidos em 24/11).
 {
   const mgCel = L.margemDaResposta({ department: 'celular', margem_pct: 5, geral_ligada: true, por_produto_ligada: true, produtos: {} }, 'celular')

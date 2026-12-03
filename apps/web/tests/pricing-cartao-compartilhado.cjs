@@ -272,6 +272,61 @@ console.log(`pricing-cartao-compartilhado: 600 grades sorteadas, ${comCartao} ca
   // Margem desligada: sem o motivo "fora da margem".
   assert.deepEqual([...L.cartoesPorConta(grade, { ...conf, margem: { ...conf.margem, geral_ligada: false } }, 'celular')],
     [['A', 1], ['B', 2], ['C', 1], ['CC', 2]])
+
+  // M-325 (03/12/2026): com os campos novos da conferência. Anúncio inativo só
+  // por falta de estoque (sem_estoque true e estoque do produto ≤ 0) não conta
+  // nas Pendências; com estoque (ou sem os campos), conta como antes.
+  const anuncioAmazon = (extra) => ({ anuncio: 'dg003.pi+a001.pi', variacao: 'B0HR2XF2RX', preco: 100, preco_promocional: null,
+    ativo: false, motivo: null, ...extra })
+  const confEstoque = (extra) => ({
+    ...conf,
+    celulas: [{ pricing_account_id: 'A', pricing_product_id: 'P1', preco_tabela: 100, situacao: 'conferida', motivo: null,
+      conferido_em: '2026-12-03T10:36:00Z', job_id: null, anuncios: [anuncioAmazon(extra)] }],
+  })
+  // Sem estoque: A fica só com o erro de envio de P2.
+  assert.deepEqual([...L.cartoesPorConta(grade, confEstoque({ sem_estoque: true, estoque_produto: 0 }), 'celular')],
+    [['A', 1], ['B', 2], ['C', 1], ['CC', 2]])
+  // Com estoque, sem_estoque false ou sem os campos: o cartão "Nenhum anúncio à venda" em A/P1.
+  for (const extra of [{ sem_estoque: true, estoque_produto: 125 }, { sem_estoque: false, estoque_produto: 0 }, {}]) {
+    assert.deepEqual([...L.cartoesPorConta(grade, confEstoque(extra), 'celular')],
+      [['A', 2], ['B', 2], ['C', 1], ['CC', 2]], JSON.stringify(extra))
+  }
+}
+
+// M-325: sem os campos novos, o resultado é o da cópia de antes da M-22 (os
+// sorteios acima). Com sem_estoque/estoque_produto nas grades sorteadas, só
+// muda a célula em que TODOS os anúncios estão sem estoque (sai o cartão).
+{
+  let mudou = 0
+  for (let n = 0; n < 400; n++) {
+    const c = sortearCenario(1000 + n)
+    if (!c.conferencia) continue
+    const comCampos = clone(c.conferencia)
+    for (const cel of comCampos.celulas) {
+      for (const an of cel.anuncios) {
+        if (talvez(0.8)) {
+          an.sem_estoque = um([true, true, true, false, null])
+          an.estoque_produto = um([0, 0, 0, -2, 1, 40, null, '0'])
+        }
+      }
+    }
+    const antigo = L.cartoesPorConta(clone(c.grid), clone(c.conferencia), c.dep)
+    const novo = L.cartoesPorConta(clone(c.grid), comCampos, c.dep)
+    const margemAgora = L.margemDaResposta(c.conferencia.margem, c.dep)
+    const pagina = montarAgora(ref(clone(c.grid)), ref(clone(comCampos)), ref(margemAgora), ref(c.dep), ref(true), ref([]), L)
+    for (const [conta, qtd] of novo) {
+      assert.ok(qtd <= antigo.get(conta), `cenário ${n}: sem estoque só tira cartão`)
+      if (qtd < antigo.get(conta)) mudou++
+    }
+    for (const cel of comCampos.celulas) {
+      const chave = `${cel.pricing_product_id}::${cel.pricing_account_id}`
+      const balao = pagina.cartoes.get(chave)
+      if (cel.situacao === 'conferida' && cel.anuncios.length && cel.anuncios.every(L.anuncioSemEstoque)) {
+        assert.ok(!balao || !balao.includes('Nenhum anúncio à venda nesta conta'), `cenário ${n}: todos sem estoque não acendem`)
+      }
+    }
+  }
+  assert.ok(mudou > 0, 'os sorteios têm célula só sem estoque')
 }
 
 // ---------------------------------------------------------------- desempenho
