@@ -286,10 +286,13 @@ _MARCA_CATALOGO_SQL = f"""
                                      OR jsonb_typeof(base.r -> 'status') = 'null'
                                     THEN 'active'
                                 WHEN jsonb_typeof(base.r -> 'status') = 'string' THEN
-                                    CASE WHEN lower(base.r ->> 'status') IN (
+                                    -- COLLATE "C": só A–Z viram minúsculas, como no
+                                    -- .lower() do Python para estas palavras (o
+                                    -- "İ" do turco não vira "i").
+                                    CASE WHEN lower((base.r ->> 'status') COLLATE "C") IN (
                                               'active', 'paused', 'closed',
                                               'under_review', 'inactive')
-                                             THEN lower(base.r ->> 'status')
+                                             THEN lower((base.r ->> 'status') COLLATE "C")
                                          WHEN (base.r ->> 'status') = '' THEN 'active'
                                          ELSE 'inactive' END
                                 WHEN (base.r -> 'status') IN (
@@ -334,11 +337,19 @@ _MARCA_CATALOGO_SQL = f"""
                                 )
                             END AS relacionados
                         FROM (
+                            -- (raw_data - ''): uma cópia já descomprimida (tira só
+                            -- a chave '', que nada lê). Os OFFSET 0 impedem o
+                            -- Postgres de achatar as subconsultas e repetir o
+                            -- item_relations e a leitura do item em cada coluna
+                            -- (03/12: 30 s → 0,5 s com toda a lista fresca).
                             SELECT CASE WHEN l.platform = 'ml'
                                              AND jsonb_typeof(l.raw_data) = 'object'
-                                        THEN l.raw_data END AS r
+                                        THEN (l.raw_data - '') END AS r
+                            OFFSET 0
                         ) base
+                        OFFSET 0
                     ) lido
+                    OFFSET 0
                 ) m
             ) mc ON true"""
 

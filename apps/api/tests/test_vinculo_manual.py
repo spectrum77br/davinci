@@ -777,7 +777,8 @@ async def test_sincronizar_anuncio_respeita_manual_e_desfeito(
                            external_id="900", variation_id="2"))
     await db.commit()
 
-    async def _lookup(session, user, *, external_id, integration_id):  # noqa: ANN001
+    # M-342: o vincular_anuncio passa `_itens` (o item lido, para a marca de catálogo do ML).
+    async def _lookup(session, user, *, external_id, integration_id, _itens=None):  # noqa: ANN001
         return {
             "encontrado": True, "external_id": "900", "integration_id": str(sp.id),
             "titulo": "t", "origem": "marketplace",
