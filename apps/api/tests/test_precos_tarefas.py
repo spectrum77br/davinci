@@ -246,8 +246,8 @@ async def test_cria_o_exemplo_do_pedido_e_a_lista_devolve_as_equipes(
         ({"conta_ids": "velha"}, "Conta arquivada."),
         ({"conta_ids": "catalogo"}, "Conta não encontrada."),
         ({"conta_ids": "inexistente"}, "Conta não encontrada."),
-        ({"vezes_por_dia": 5}, "Vezes por dia: 1, 2, 3, 4, 6, 8, 12 ou 24."),
-        ({"vezes_por_dia": None}, "Vezes por dia: 1, 2, 3, 4, 6, 8, 12 ou 24."),
+        ({"vezes_por_dia": 5}, "Vezes por dia: 1, 2, 3, 4, 6 ou 8."),
+        ({"vezes_por_dia": None}, "Vezes por dia: 1, 2, 3, 4, 6 ou 8."),
         ({"cobranca_tipo": "telegram"}, "Cobrança inválida."),
         ({"cobranca_tipo": "usuario"}, "Escolha o usuário da cobrança."),
         (

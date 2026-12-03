@@ -1,10 +1,11 @@
 """Tabela de Preços › Tarefas e Resumo (M-218 e M-221, 01/12/2026; migration 0542).
 
 O dono: "tabela de preços --> tarefas" — uma linha por tarefa, com as plataformas, as
-contas, o texto da tarefa, quantas vezes por dia (sempre diária: os horários se dividem
-por igual nas 24 h a partir das 09:00) e quem cobra ("Direto na plataforma", a equipe das
-contas ou um usuário, pelo Threema). E o "resumo": uma linha por tarefa × conta × disparo,
-com o que aconteceu, o erro e a melhoria que a pessoa escreve para o erro não voltar.
+contas, o texto da tarefa, quantas vezes por dia (diária: os horários se dividem por igual
+nas 24 h a partir das 09:00; ou 1x por semana, no dia escolhido, às 09:00 — M-345, migration
+0554) e quem cobra ("Direto na plataforma", a equipe das contas ou um usuário, pelo
+Threema). E o "resumo": uma linha por tarefa × conta × disparo, com o que aconteceu, o erro e
+a melhoria que a pessoa escreve para o erro não voltar.
 
 As regras (validação, equipe da conta, o que a tela recebe) ficam em
 `services/precos_tarefas.py`; o disparo e a cobrança pelo Threema, no worker.
@@ -31,8 +32,13 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base
 
-# As 8 escolhas da Frequência (M-218 item 1): 24 ÷ vezes dá horas inteiras.
+# As 8 escolhas da Frequência (M-218 item 1): 24 ÷ vezes dá horas inteiras. É o que o banco
+# aceita (CHECK da 0542) e o que o disparo sabe fazer: a tarefa 12x ou 24x já gravada segue
+# disparando.
 VEZES_POR_DIA: tuple[int, ...] = (1, 2, 3, 4, 6, 8, 12, 24)
+# O que se grava de novo (M-345): sem 12 e 24. O 12x/24x antigo só passa regravando o mesmo
+# valor (services/precos_tarefas.aplicar).
+VEZES_GRAVAVEIS: tuple[int, ...] = (1, 2, 3, 4, 6, 8)
 
 # Quem cobra (M-218): "plataforma" = Direto na plataforma (o sistema faz sozinho, sem
 # cobrar ninguém); "equipe" = pelo Threema, cada equipe das contas recebe a sua parte;
@@ -55,6 +61,7 @@ class PricingTarefa(Base):
     __tablename__ = "pricing_tarefas"
     __table_args__ = (
         CheckConstraint(_in("vezes_por_dia", VEZES_POR_DIA), name="vezes_por_dia"),
+        CheckConstraint("dia_da_semana BETWEEN 0 AND 6", name="dia_da_semana"),
         CheckConstraint(_in("cobranca_tipo", TIPOS_COBRANCA), name="cobranca_tipo"),
         # O usuário só vale na cobrança por usuário. Não exige o usuário no tipo
         # "usuario": a FK é SET NULL (a pessoa apagada não trava nada).
@@ -96,6 +103,10 @@ class PricingTarefa(Base):
     fim_de_semana: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=text("false")
     )
+    # 1x por semana (M-345): o dia (0 = segunda … 6 = domingo), às 09:00 de Brasília, sempre
+    # com vezes_por_dia = 1 (conferido em services/precos_tarefas.aplicar). Vazia = diária. Na
+    # semanal o fim_de_semana fica gravado e não vale (sábado e domingo saem).
+    dia_da_semana: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
     cobranca_tipo: Mapped[str] = mapped_column(Text, nullable=False)
     cobranca_usuario_id: Mapped[UUID | None] = mapped_column(
         PG_UUID(as_uuid=True),

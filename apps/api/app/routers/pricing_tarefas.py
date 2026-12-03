@@ -76,8 +76,17 @@ async def _departamento(session: AsyncSession, segment_id: UUID | None, dept: st
     )
 
 
-async def _tarefa(session: AsyncSession, tarefa_id: UUID) -> PricingTarefa:
-    t = await session.get(PricingTarefa, tarefa_id)
+async def _tarefa(session: AsyncSession, tarefa_id: UUID, *, travar: bool = False) -> PricingTarefa:
+    """`travar` (a edição, M-345): SELECT … FOR UPDATE e a linha relida do banco. O disparo
+    reserva com FOR UPDATE SKIP LOCKED: enquanto a edição segura a linha, ele passa reto e a
+    pega no tique seguinte; se ele a reservou antes, a edição espera e lê o horário que ele
+    gravou (a troca de frequência compara com esse)."""
+    t = await session.get(
+        PricingTarefa,
+        tarefa_id,
+        with_for_update=True if travar else None,
+        populate_existing=travar,
+    )
     if t is None:
         raise HTTPException(404, detail={"code": "tarefa_not_found"})
     return t
@@ -142,7 +151,7 @@ async def editar_tarefa(
     session: Annotated[AsyncSession, Depends(get_session)],
     _admin: Annotated[User, Depends(require_admin)],
 ) -> TarefaOut:
-    t = await _tarefa(session, tarefa_id)
+    t = await _tarefa(session, tarefa_id, travar=True)
     try:
         await svc.aplicar(session, t, body.model_dump(exclude_unset=True), nova=False)
     except svc.TarefaInvalidaError as e:

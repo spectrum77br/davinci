@@ -6,6 +6,10 @@ pricing_accounts, o enum alert_type e alerts) e o catálogo das duas tabelas —
 constraints e índices — tem de sair igual ao do model. Confere também o valor novo do
 alert_type, a permissão `tabela_precos_tarefas` (view) para quem já via a Tabela de Preços, e o
 downgrade (permissão, alertas do tipo novo e tabelas saem) e o upgrade de novo.
+
+Em cima da 0542 roda a 0554 (M-345, 03/12/2026: o dia da semana da tarefa 1x por semana): o
+model é o das duas juntas. A 0554 sozinha (coluna, CHECK, sobe e desce) fica em
+`test_precos_tarefas_semanal_migration.py`.
 """
 
 # ruff: noqa: S608
@@ -26,6 +30,7 @@ from app.models import Base
 
 _RAIZ = Path(__file__).resolve().parent.parent
 _MIGRATION = _RAIZ / "alembic" / "versions" / "0542_precos_tarefas_resumo.py"
+_MIGRATION_SEMANAL = _RAIZ / "alembic" / "versions" / "0554_precos_tarefas_semanal.py"
 TABELAS = ("pricing_tarefas", "pricing_tarefas_resumo")
 # Os valores do alert_type antes da 0542 (produção, 01/12/2026).
 ALERTAS_ANTES = (
@@ -42,8 +47,8 @@ VER = '{"view": true, "edit": false, "delete": false}'
 TUDO = '{"view": true, "edit": true, "delete": false}'
 
 
-def _carregar():
-    spec = importlib.util.spec_from_file_location("migration_0542", _MIGRATION)
+def _carregar(caminho: Path = _MIGRATION):
+    spec = importlib.util.spec_from_file_location(f"migration_{caminho.stem[:4]}", caminho)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
@@ -163,15 +168,19 @@ async def test_0542_cria_igual_ao_model_libera_a_aba_e_desce(db: AsyncSession):
     await db.execute(text(f"INSERT INTO \"{rascunho}\".alerts (type) VALUES ('generic')"))
     await db.commit()
 
-    def _rodar(conn, passo: str) -> None:
+    semanal = _carregar(_MIGRATION_SEMANAL)
+
+    def _rodar(conn, passo: str, modulos=(mod,)) -> None:
         ctx = MigrationContext.configure(conn)
         with Operations.context(ctx):
-            getattr(mod, passo)()
+            for m in modulos:
+                getattr(m, passo)()
 
     mod.SCHEMA = rascunho
+    semanal.SCHEMA = rascunho
     try:
         conn = await db.connection()
-        await conn.run_sync(_rodar, "upgrade")
+        await conn.run_sync(_rodar, "upgrade", (mod, semanal))
         await db.commit()
 
         da_migration = await _catalogo(db, rascunho)
@@ -214,7 +223,7 @@ async def test_0542_cria_igual_ao_model_libera_a_aba_e_desce(db: AsyncSession):
         await db.commit()
 
         conn = await db.connection()
-        await conn.run_sync(_rodar, "downgrade")
+        await conn.run_sync(_rodar, "downgrade", (semanal, mod))
         await db.commit()
         assert (await _catalogo(db, rascunho))["colunas"] == []
         assert all(v is None for v in (await _permissoes(db, rascunho)).values())
@@ -224,7 +233,7 @@ async def test_0542_cria_igual_ao_model_libera_a_aba_e_desce(db: AsyncSession):
         assert tipos == ["generic"]
 
         conn = await db.connection()
-        await conn.run_sync(_rodar, "upgrade")
+        await conn.run_sync(_rodar, "upgrade", (mod, semanal))
         await db.commit()
         assert await _catalogo(db, rascunho) == await _catalogo(db, modelo)
     finally:

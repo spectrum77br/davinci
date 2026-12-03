@@ -47,6 +47,7 @@ from app.models.pricing import CANAL_KIT
 from app.models.pricing_tarefa import (
     COBRANCA_USUARIO,
     TIPOS_COBRANCA,
+    VEZES_GRAVAVEIS,
     VEZES_POR_DIA,
 )
 from app.schemas.pricing_tarefas import (
@@ -83,6 +84,12 @@ TETO_RESUMO = 5000
 DIAS_DO_RESUMO = 180
 # Começo da chave do aviso "Escreva a melhoria" (`chave_aviso_melhoria`).
 PREFIXO_AVISO_MELHORIA = "precos_resumo:"
+
+
+# As frases do 422 da Frequência (M-345).
+FRASE_VEZES = "Vezes por dia: 1, 2, 3, 4, 6 ou 8."
+FRASE_DIA = "Dia da semana: 0 (segunda) a 6 (domingo)."
+FRASE_SEMANAL_1X = "1x por semana: vezes por dia tem de ser 1."
 
 
 class TarefaInvalidaError(ValueError):
@@ -335,22 +342,38 @@ async def _motivo_da_conta_fora(session: AsyncSession, conta_id: UUID, segment_i
     return "Conta não encontrada."  # a metade Premium do par do ML
 
 
+def _dia_valido(dia: Any) -> bool:
+    """0 a 6, inteiro de verdade: "3", 3.0 e true não passam (sem conversão automática)."""
+    return type(dia) is int and 0 <= dia <= 6
+
+
 async def aplicar(
     session: AsyncSession,
     tarefa: PricingTarefa,
     dados: dict[str, Any],
     *,
     nova: bool,
+    agora: datetime | None = None,
 ) -> None:
     """Confere `dados` (os campos enviados no corpo) e grava em `tarefa`; nada é gravado
-    no banco aqui (o commit é da rota). Levanta `TarefaInvalidaError` na primeira regra quebrada.
+    no banco aqui (o commit é da rota, que na edição trava a linha antes). Levanta
+    `TarefaInvalidaError` na primeira regra quebrada.
 
-    Regras (M-218 item 3): tarefa não vazia; vezes por dia só 1, 2, 3, 4, 6, 8, 12 ou 24;
-    cobrança só "plataforma", "equipe" ou "usuario"; no "usuario", o usuário ativo e com
-    Threema; cada conta das plataformas escolhidas, do departamento da tarefa e não
-    arquivada. Tirar uma plataforma (sem mandar as contas) tira as contas dela. Na edição
-    só se confere o que veio: mudar o texto não esbarra no usuário que perdeu o Threema.
-    Nova tarefa: tudo é conferido e `segment_id` tem de ser um departamento (raiz)."""
+    Regras (M-218 item 3 e M-345): tarefa não vazia; vezes por dia enviada só 1, 2, 3, 4, 6 ou
+    8 (`VEZES_GRAVAVEIS`; o 12x/24x já gravado passa só regravando o mesmo valor, e a edição
+    que não manda as vezes não esbarra nele); dia da semana null ou 0 a 6 (inteiro) e, na
+    tarefa como fica, preenchido só com 1 vez por dia; cobrança só "plataforma", "equipe" ou
+    "usuario"; no "usuario", o usuário ativo e com Threema; cada conta das plataformas
+    escolhidas, do departamento da tarefa e não arquivada. Tirar uma plataforma (sem mandar
+    as contas) tira as contas dela. Na edição só se confere o que veio: mudar o texto não
+    esbarra no usuário que perdeu o Threema. Nova tarefa: tudo é conferido e `segment_id` tem
+    de ser um departamento (raiz).
+
+    Trocar a frequência na edição (vezes ou dia: diária ↔ semanal, outro dia, outras vezes)
+    nunca dispara para trás (M-345 item 7): `ultimo_disparo_em` passa ao maior entre o atual
+    e o último horário já vencido da frequência nova (sem olhar o fim de semana; nunca
+    recua), e vale o próximo horário. Regravar a mesma frequência não mexe."""
+    frequencia_antes = (tarefa.vezes_por_dia, tarefa.dia_da_semana)
     if nova:
         await _departamento_valido(session, tarefa.segment_id)
 
@@ -362,9 +385,27 @@ async def aplicar(
 
     if nova or "vezes_por_dia" in dados:
         vezes = dados.get("vezes_por_dia")
-        if isinstance(vezes, bool) or vezes not in VEZES_POR_DIA:
-            raise TarefaInvalidaError("Vezes por dia: 1, 2, 3, 4, 6, 8, 12 ou 24.")
+        regravada = (
+            not nova
+            and vezes in VEZES_POR_DIA
+            and not isinstance(vezes, bool)
+            and vezes == tarefa.vezes_por_dia
+        )
+        if isinstance(vezes, bool) or (vezes not in VEZES_GRAVAVEIS and not regravada):
+            raise TarefaInvalidaError(FRASE_VEZES)
         tarefa.vezes_por_dia = vezes
+
+    if nova or "dia_da_semana" in dados:
+        dia = dados.get("dia_da_semana")
+        if dia is not None and not _dia_valido(dia):
+            raise TarefaInvalidaError(FRASE_DIA)
+        tarefa.dia_da_semana = dia
+    if (
+        (nova or "vezes_por_dia" in dados or "dia_da_semana" in dados)
+        and tarefa.dia_da_semana is not None
+        and tarefa.vezes_por_dia != 1
+    ):
+        raise TarefaInvalidaError(FRASE_SEMANAL_1X)
 
     if dados.get("fim_de_semana") is not None:
         tarefa.fim_de_semana = bool(dados["fim_de_semana"])
@@ -424,6 +465,20 @@ async def aplicar(
             and getattr(plataforma_de[cid], "value", plataforma_de[cid]) in plataformas
         ]
 
+    if not nova and (tarefa.vezes_por_dia, tarefa.dia_da_semana) != frequencia_antes:
+        _nao_disparar_para_tras(tarefa, agora or datetime.now(UTC))
+
+
+def _nao_disparar_para_tras(tarefa: PricingTarefa, agora: datetime) -> None:
+    """A frequência mudou (M-345 item 7): o último horário já vencido da nova conta como
+    disparado, para nada sair para trás; `ultimo_disparo_em` nunca recua."""
+    # tardio: o disparo importa este módulo
+    from app.services.precos_tarefas_disparo import ultimo_horario_da_frequencia
+
+    vencido = ultimo_horario_da_frequencia(tarefa.vezes_por_dia, tarefa.dia_da_semana, agora)
+    atual = tarefa.ultimo_disparo_em
+    tarefa.ultimo_disparo_em = vencido if atual is None or vencido > atual else atual
+
 
 # ------------------------------------------------------------------ o que a tela recebe
 
@@ -460,6 +515,7 @@ async def tarefas_out(session: AsyncSession, tarefas: Sequence[PricingTarefa]) -
                 tarefa=t.tarefa,
                 vezes_por_dia=t.vezes_por_dia,
                 fim_de_semana=t.fim_de_semana,
+                dia_da_semana=t.dia_da_semana,
                 cobranca_tipo=t.cobranca_tipo,
                 cobranca_usuario=(
                     UsuarioDaCobrancaOut(id=cobrado.id, nome=nome_do_usuario(cobrado) or "")

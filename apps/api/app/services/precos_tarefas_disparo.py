@@ -2,9 +2,12 @@
 gravação do Resumo com o aviso "Escreva a melhoria" (M-221 itens 2 e 4), 01/12/2026.
 
 Disparo (`disparar`, chamado pelo worker a cada 5 min):
-- Sempre diária. Horários = 09:00 + k × (24 ÷ vezes por dia), k = 0 … vezes − 1, no horário
+- Diária: horários = 09:00 + k × (24 ÷ vezes por dia), k = 0 … vezes − 1, no horário
   de Brasília (1x = 09:00; 2x = 09:00 e 21:00; 6x = 09:00, 13:00, 17:00, 21:00, 01:00 e
   05:00). Feriado não muda nada.
+- 1x por semana (M-345, `dia_da_semana` preenchido): só no dia escolhido (data de Brasília),
+  às 09:00. O fim de semana fica gravado e não vale nela (sábado e domingo saem). Servidor
+  fora no dia: sai quando voltar, uma vez, só a mais recente (até 7 dias atrás).
 - Sai só o horário mais recente já vencido que ainda não saiu (sem fila de atrasados), e só
   se ele não for anterior à criação da tarefa (1x criada às 15:00: começa às 09:00 do dia
   seguinte). Sem fim de semana, o horário cuja data de Brasília é sábado ou domingo não sai
@@ -133,12 +136,39 @@ def ultimo_horario(vezes_por_dia: int, agora: datetime) -> datetime:
     raise RuntimeError("sem horário vencido nas últimas 24 h")  # o 09:00 de ontem sempre venceu
 
 
+def ultimo_horario_semanal(dia_da_semana: int, agora: datetime) -> datetime:
+    """1x por semana (M-345): o 09:00 de Brasília mais recente já vencido (<= agora) no dia
+    escolhido (0 = segunda … 6 = domingo, o `date.weekday()` da data de Brasília), procurado
+    em hoje e nos 7 dias anteriores."""
+    local = agora.astimezone(SP_TZ)
+    for dias in range(8):
+        dia = local.date() - timedelta(days=dias)
+        if dia.weekday() != dia_da_semana:
+            continue
+        horario = datetime.combine(dia, time(HORA_INICIAL), tzinfo=SP_TZ)
+        if horario <= local:
+            return horario
+    raise ValueError(f"dia da semana fora de 0 a 6: {dia_da_semana}")
+
+
+def ultimo_horario_da_frequencia(
+    vezes_por_dia: int, dia_da_semana: int | None, agora: datetime
+) -> datetime:
+    """O horário mais recente já vencido da frequência: a semanal (dia preenchido, sempre 1x:
+    a validação garante; o número de vezes não conta nela) ou a diária."""
+    if dia_da_semana is not None:
+        return ultimo_horario_semanal(dia_da_semana, agora)
+    return ultimo_horario(vezes_por_dia, agora)
+
+
 def horario_a_disparar(tarefa: Any, agora: datetime) -> datetime | None:
     """O horário que a tarefa dispara agora, ou None. Só o mais recente já vencido (sem fila
-    de atrasados), que ainda não saiu (`ultimo_disparo_em`), não anterior à criação e — sem
-    fim de semana — cuja data de Brasília não é sábado nem domingo."""
-    alvo = ultimo_horario(tarefa.vezes_por_dia, agora)
-    if not tarefa.fim_de_semana and alvo.weekday() >= 5:
+    de atrasados), que ainda não saiu (`ultimo_disparo_em`), não anterior à criação e — na
+    diária sem fim de semana — cuja data de Brasília não é sábado nem domingo. Na semanal o
+    fim de semana não vale (M-345)."""
+    dia = getattr(tarefa, "dia_da_semana", None)
+    alvo = ultimo_horario_da_frequencia(tarefa.vezes_por_dia, dia, agora)
+    if dia is None and not tarefa.fim_de_semana and alvo.weekday() >= 5:
         return None
     if tarefa.criado_em is not None and alvo < tarefa.criado_em:
         return None
