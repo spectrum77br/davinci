@@ -90,6 +90,13 @@ Estoque): a nota continua com o NCM do faturador. A carga única da Importação
 (services/produto_ncm_carga) só preenche o vazio.
 M-278: a nota passa a ler esta coluna só no faturador com "NCM do produto" (desligado em todos ao
 publicar) e na conferência do contador — services/nf_ncm, a única porta.
+M-292 (02/12/2026, migration 0551): `produto_regras.prioridade_estoque`, a Prioridade de estoque
+do produto: a tag de venda SEM o ponto ("sp"; vazio = NULL = sem prioridade), pela mesma chave
+sku_base (.sp gravada no a019.ci vale também no a019.pi e no a019.ra). O banco só aceita ci, pi,
+ra, sa ou sp (os LOTES_DE_VENDA de services/estoque_familia); quem confere se o produto é simples e
+se o número existe ativo na tag escolhida é a rota (services/produto_prioridade). Sozinha NÃO troca
+item de pedido: até o "Robô da prioridade (servidor)" entrar, vale a da linha da Tabela de Preços
+(`pricing_products.prioridade_estoque`).
 """
 
 from datetime import date, datetime
@@ -147,6 +154,12 @@ MODELO_MAX = 120
 # M-250 (migration 0546): o Produto modelo fabricante digitado (até 60 letras, sem contar os espaços
 # das pontas, que a rota tira).
 PRODUTO_MODELO_FABRICANTE_MAX = 60
+# M-292 (migration 0551): a Prioridade de estoque, a tag de venda sem o ponto. FIXOS: a migration
+# 0551 escreve o mesmo tamanho e o mesmo CHECK (as tags são os LOTES_DE_VENDA de
+# services/estoque_familia, em ordem A–Z; o teste confere).
+PRIORIDADE_ESTOQUE_MAX = 2
+PRIORIDADE_ESTOQUE_TAGS = ("ci", "pi", "ra", "sa", "sp")
+CHECK_PRIORIDADE_ESTOQUE = "prioridade_estoque IN ('ci', 'pi', 'ra', 'sa', 'sp')"
 # M-186 (migration 0533): o EAN digitado, só algarismos (8, 12, 13 ou 14; GTIN-8/12/13/14). A rota
 # confere o dígito verificador; o CHECK só garante o formato. FIXO: a migration 0533 escreve o mesmo
 # texto.
@@ -177,6 +190,7 @@ class ProdutoRegra(Base):
         *(CheckConstraint(check_medida_anuncio(c), name=c) for c in MEDIDAS_ANUNCIO),
         CheckConstraint(CHECK_EAN, name="ean"),
         CheckConstraint(CHECK_NCM, name="ncm"),
+        CheckConstraint(CHECK_PRIORIDADE_ESTOQUE, name="prioridade_estoque"),  # M-292
     )
 
     sku_base: Mapped[str] = mapped_column(Text, primary_key=True)
@@ -258,6 +272,12 @@ class ProdutoRegra(Base):
     # M-273 (migration 0550): o NCM do produto (8 algarismos; vazio = NULL). A nota só o lê no
     # faturador com "NCM do produto" (M-278, services/nf_ncm); nos outros, o NCM do faturador.
     ncm: Mapped[str | None] = mapped_column(String(NCM_TAMANHO), nullable=True)
+    # M-292 (migration 0551): a Prioridade de estoque, a tag de venda sem o ponto ("sp"; vazio =
+    # NULL). Vale para o número inteiro; só produto simples grava (a rota confere). Nada a lê para
+    # trocar item de pedido até o robô do servidor entrar.
+    prioridade_estoque: Mapped[str | None] = mapped_column(
+        String(PRIORIDADE_ESTOQUE_MAX), nullable=True
+    )
 
 
 class ProdutoSemCertificado(Base):

@@ -77,6 +77,12 @@ estoque: antigo -> novo", via compose_observacoes — pedido do Eduardo
 na tag prioritária é ignorado; espelho local perdido num crash pós-PUT se
 auto-corrige no próximo sync do Bling. Commit fica com o caller (mesmo
 contrato do record_margem_audit) — o sweep próprio comita via session_scope.
+M-295 (02/12/2026): a troca feita PELA PRIORIDADE do número (não a do Flex,
+nem a do pedido num estoque só para outro estoque, nem a do lote irmão com
+saldo) também vira linha em `pedido_alteracoes`, a lista ALTERAÇÕES do painel
+do pedido ("Prioridade .sp: dg010.pi → dg010.sp · Trocado pelo sistema",
+usuário "Sistema"), uma por item trocado e só depois do PUT que deu certo —
+ver `tag_da_prioridade` e `_registrar_alteracao`.
 """
 
 from __future__ import annotations
@@ -109,6 +115,7 @@ from app.models import (
     StoreInfo,
 )
 from app.models.alert import ESCOPO_ADM
+from app.models.pedido_situacao import TIPO_PRODUTO_TROCADO, PedidoAlteracao
 from app.services import (
     estoque_familia,
     flex_config,
@@ -1258,6 +1265,111 @@ async def _flex_registrar(
     pf.no_sp, pf.alerta = no_sp, alerta
 
 
+# ---- M-295: a troca pela prioridade em ALTERAÇÕES do painel do pedido --------
+
+# M-295 (02/12/2026): quem aparece na coluna Usuário e a origem gravada em `dados` da linha de
+# `pedido_alteracoes`. É pela origem que o Incluir e a lixeira do painel
+# (services/pedido_alteracoes._ja_registrada) reconhecem a linha do robô.
+USUARIO_NA_ALTERACAO = "Sistema"
+ORIGEM_NA_ALTERACAO = "prioridade_estoque"
+
+
+def tag_da_prioridade(troca: dict, mapa: dict[str, str], *, flex: bool) -> str | None:
+    """M-295 item 5 (02/12/2026): a tag nova (sem o ponto) quando a troca foi feita PELA
+    PRIORIDADE do número — a tag do código novo é a prioridade do número (no kit, a do número da
+    1ª peça, a mesma base com que o robô decide) e o pedido não é Flex. None nas outras trocas do
+    robô (Flex, pedido num estoque só levado a outro estoque, lote irmão com saldo): essas seguem
+    sem linha, como antes. PURA."""
+    if flex or troca.get("flex"):
+        return None
+    antes, depois = analisa_codigo(troca.get("antigo")), analisa_codigo(troca.get("alvo"))
+    if antes is None or depois is None:
+        return None
+    prioridade = mapa.get(antes[0])
+    return depois[1] if prioridade and depois[1] == prioridade else None
+
+
+def texto_da_alteracao(tag: str, antes: str, depois: str) -> str:
+    """M-295 item 4: a coluna Alteração ("Prioridade .sp: dg010.pi → dg010.sp · Trocado pelo
+    sistema"; o kit inteiro numa linha só, com os códigos inteiros). PURA."""
+    return f"Prioridade .{tag}: {antes} → {depois} · Trocado pelo sistema"
+
+
+def _quantidade(valor) -> int | float | None:
+    """A quantidade do item lido no pedido, para o JSON (1 e não 1.0)."""
+    try:
+        q = float(valor)
+    except (TypeError, ValueError):
+        return None
+    return int(q) if q.is_integer() else q
+
+
+async def _registrar_alteracao(
+    session: AsyncSession,
+    *,
+    numero: str,
+    bling_id: int,
+    troca: dict,
+    tag: str,
+    quando: datetime,
+    order: dict,
+) -> None:
+    """M-295 (02/12/2026): a troca pela prioridade em `pedido_alteracoes`, uma linha por item
+    trocado (o mesmo código em dois itens do pedido = duas linhas, cada uma com a sua quantidade;
+    o kit inteiro = uma), só depois do PUT que deu certo. Os itens são os do pedido lido antes do
+    PUT (`order`) com o código de antes — os mesmos que o PUT trocou (`aplicar_trocas_nos_itens`).
+
+    sku e nome como na troca à mão (services/pedido_alteracoes.trocar_produto): o nome do
+    cadastro; sem ele, o do item no pedido (antes) ou o do produto lido ao vivo (depois). Usuário
+    "Sistema", sem pessoa nem chave da tela.
+
+    Num SAVEPOINT, com o texto montado dentro, no molde de `_flex_registrar`: se falhar, vai para
+    o log e o resto (cópia do pedido, margem_audit, Observações) fica. O commit é de quem chamou."""
+    antes, depois = troca["antigo"], troca["alvo"]
+    try:
+        async with session.begin_nested():
+            # Import tardio: pedido_alteracoes importa este módulo.
+            from app.services.pedido_alteracoes import _nome_no_cadastro
+
+            itens = [
+                it for it in (order.get("itens") or []) if _chave(it.get("codigo")) == _chave(antes)
+            ] or [{"quantidade": troca.get("qtd")}]
+            nome_antes = await _nome_no_cadastro(session, antes)
+            nome_depois = await _nome_no_cadastro(session, depois) or (
+                str(troca.get("alvo_nome") or "").strip() or None
+            )
+            texto = texto_da_alteracao(tag, antes, depois)
+            for it in itens:
+                session.add(
+                    PedidoAlteracao(
+                        numero=str(numero),
+                        bling_id=int(bling_id),
+                        quando=quando,
+                        usuario_id=None,
+                        usuario_nome=USUARIO_NA_ALTERACAO,
+                        tipo=TIPO_PRODUTO_TROCADO,
+                        texto=texto,
+                        sku_antes=antes,
+                        nome_antes=nome_antes or (str(it.get("descricao") or "").strip() or None),
+                        sku_depois=depois,
+                        nome_depois=nome_depois,
+                        dados={
+                            "origem": ORIGEM_NA_ALTERACAO,
+                            "quantidade": _quantidade(it.get("quantidade")),
+                        },
+                        idem_key=None,
+                    )
+                )
+    except Exception as exc:  # noqa: BLE001 — registro é best-effort
+        logger.warning(
+            "prioridade_estoque_alteracao_falhou",
+            pedido=numero,
+            de=antes,
+            para=depois,
+            erro=str(exc)[:200],
+        )
+
+
 async def aplicar_prioridade_estoque(
     session: AsyncSession, numeros: list[str] | None = None
 ) -> dict:
@@ -1619,6 +1731,19 @@ async def _aplicar_prioridade_estoque(
                 origem="prioridade_estoque",
                 mudado_por=None,
             )
+            # M-295 (02/12/2026): a troca feita pela prioridade do número aparece no painel do
+            # pedido, em ALTERAÇÕES. As outras trocas deste robô seguem sem linha.
+            tag = tag_da_prioridade(t, mapa, flex=pf is not None)
+            if tag:
+                await _registrar_alteracao(
+                    session,
+                    numero=numero,
+                    bling_id=int(bling_id),
+                    troca=t,
+                    tag=tag,
+                    quando=trocado_em,
+                    order=order,
+                )
             summary["trocados"] += 1
             logger.info(
                 "prioridade_estoque_trocado",

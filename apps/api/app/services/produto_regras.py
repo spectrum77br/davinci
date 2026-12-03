@@ -43,6 +43,9 @@ Tudo o que o resto do sistema precisa saber das tabelas `produto_regras` e
 * M-228: a lista devolve também `garantia_meses` (a da linha da Tabela de Preços), `duimp_tem`
   (tem DUIMP padrão, a própria ou a herdada da categoria de venda, como o cadastro) e as medidas
   do Anúncio, para as colunas e os filtros do Layout.
+* M-292: a lista devolve também `prioridade_estoque` (a Prioridade de estoque guardada, pela regra
+  do cadastro — services/produto_prioridade — e null no produto inativo), com no máximo UMA
+  leitura de `products` a mais para a lista inteira.
 * M-114…M-116: `lista` — o que a LISTA do Produtos 2 mostra de cada produto (Cor, Centro de
   custo, Categoria de venda, Margem mínima, Condição especial, Foto e Embalagem), para todos os
   produtos numa consulta só (sem uma chamada por produto), com as MESMAS regras do cadastro:
@@ -610,12 +613,14 @@ async def lista(
     cores, as condições do produto (M-122), as condições especiais, os centros de custo, os
     segmentos, as linhas da Tabela de Preços pedidas, a margem herdada em lote, (M-142) as
     certificações com a coluna SKU e os "nenhum" e os dados da China da Importação; (M-228) a
-    DUIMP herdada, até 3 consultas para a lista inteira, num savepoint.
+    DUIMP herdada, até 3 consultas para a lista inteira, num savepoint; (M-292) a Prioridade de
+    estoque, uma consulta de `products` (nenhuma sem prioridade guardada).
     `escopo_linhas` = o filtro de quem pede nas linhas (`user_scope`, o mesmo da rota de
     Fotos/Embalagem)."""
     from app.services import produto_certificado as pc
     from app.services import produto_composicao as pcomp
     from app.services import produto_modelo_mala as pmm
+    from app.services import produto_prioridade
     from app.services.certificacao_produto import carregar_ligacoes
 
     tags = await tags_de_envio(session)
@@ -702,6 +707,15 @@ async def lista(
     duimps = await _duimps_herdadas(session, [item.sku for item, _ in validos])
 
     herdadas = await margens_herdadas(session, [item.sku for item, _ in validos])
+    # M-292: a Prioridade de estoque de todos (no máximo uma consulta; nenhuma sem nada guardado).
+    prioridades = await produto_prioridade.da_lista(
+        session,
+        [
+            (item.sku, r.prioridade_estoque if (r := regras.get(base)) is not None else None)
+            for item, base in validos
+        ],
+        tags,
+    )
     out: dict[str, dict] = {}
     for item, base in validos:
         regra = regras.get(base)
@@ -811,6 +825,9 @@ async def lista(
             "garantia_meses": pp.garantia_meses if pp is not None else None,
             "duimp_tem": _duimp_tem(regra, duimps, item.sku),
             **{c: _f(getattr(regra, c)) if regra is not None else None for c in MEDIDAS_ANUNCIO},
+            # M-292 (02/12/2026): a Prioridade de estoque ("sp"), pela regra do cadastro; None sem
+            # prioridade, no kit, no produto que já é da tag e no inativo.
+            "prioridade_estoque": prioridades.get(item.sku),
         }
     return out, ignorados
 

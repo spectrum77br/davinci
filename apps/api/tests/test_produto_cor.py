@@ -441,6 +441,9 @@ async def test_lista_traz_os_campos_do_cadastro_de_todos_de_uma_vez(
         "largura_anuncio_cm": None,
         "altura_anuncio_cm": None,
         "peso_anuncio_kg": None,
+        # M-292 (02/12/2026): a Prioridade de estoque (nada guardado neste cenário;
+        # tests/test_produto_prioridade_m292.py cobre o resto).
+        "prioridade_estoque": None,
     }
     # A mesma chave: o dg115.sp mostra o mesmo que o dg115.ci.
     assert p["dg115.sp"] == p["dg115.ci"]

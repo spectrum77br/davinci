@@ -30,7 +30,7 @@ from app.config import get_settings
 from app.models import BlingOrder, NfCommand, NfFaturamento, NfNota, Product, UserRole
 from app.models.margem_audit import MargemAudit
 from app.models.pedido_situacao import PedidoAlteracao
-from app.services import erp_acesso, nf_emissao_gerar, verificar_margem
+from app.services import erp_acesso, nf_emissao_gerar, prioridade_estoque, verificar_margem
 from app.services import pedido_alteracoes as svc
 from app.services.advisory_lock import SYNC_NAMESPACE
 from app.services.atendimento import painel, troca
@@ -1564,3 +1564,261 @@ async def test_o_pendente_nao_aparece_e_sai_quando_o_tirar_nao_valeu(
     (linha,) = await _linhas(db)
     assert linha.tipo == "produto_removido" and "sem_put" not in linha.dados
     assert len(pedido.puts()) == 1
+
+
+# ─────────────── M-295: a linha do robô da prioridade no meio ───────────────
+
+# O fone no lote RA (o cadastro já o tem, com o mesmo nome do .sp).
+RA = "a003.ra"
+
+
+@pytest.fixture
+def _com_o_ra(monkeypatch):
+    monkeypatch.setitem(PID, RA, 16473084590)
+    monkeypatch.setitem(NOME, RA, NOME[FONE])
+
+
+def _rastro_do_robo(antes: str, depois: str, quando: datetime) -> MargemAudit:
+    """O rastro que o robô da prioridade deixa em TODA troca, com ou sem linha em ALTERAÇÕES: o
+    margem_audit de sempre (`acao` "sku", origem "prioridade_estoque", sem pessoa), com a hora do
+    começo da rodada (o `now()` da transação, antes do PUT)."""
+    return MargemAudit(
+        acao="sku",
+        pedido_bling=NUMERO,
+        bling_id=str(BLING_ID),
+        sku=antes,
+        valor_antigo=antes,
+        valor_novo=depois,
+        origem="prioridade_estoque",
+        mudado_por=None,
+        created_at=quando,
+    )
+
+
+async def _linha_do_robo(db, antes: str, depois: str, *, minutos_atras: int = 0) -> None:
+    """M-295 (02/12/2026): a linha que o robô da prioridade grava quando troca o item (o próprio
+    `prioridade_estoque._registrar_alteracao`, "Prioridade .x: antes → depois · Trocado pelo
+    sistema", usuário "Sistema") e, como na rodada de verdade, o rastro dela no margem_audit (02/12,
+    M295-R1: com a hora do começo da rodada, um pouco antes da linha)."""
+    quando = datetime.now(UTC) - timedelta(minutes=minutos_atras)
+    db.add(_rastro_do_robo(antes, depois, quando - timedelta(seconds=30)))
+    await prioridade_estoque._registrar_alteracao(
+        db,
+        numero=NUMERO,
+        bling_id=BLING_ID,
+        troca={"antigo": antes, "alvo": depois, "alvo_nome": None, "qtd": 1},
+        tag=depois.rsplit(".", 1)[1],
+        quando=quando,
+        order={"itens": [{"codigo": antes, "quantidade": 1}]},
+    )
+    await db.commit()
+
+
+async def _troca_sem_linha_do_robo(db, antes: str, depois: str, *, minutos_atras: int) -> None:
+    """M295-R1 (02/12/2026): uma troca do robô que NÃO grava linha (o lote irmão com saldo, o
+    pedido num estoque só levado a outro estoque — item 5 da M-295): só o rastro no margem_audit."""
+    db.add(_rastro_do_robo(antes, depois, datetime.now(UTC) - timedelta(minutes=minutos_atras)))
+    await db.commit()
+
+
+async def _incluido_pela_harry(db, harry, sku: str, *, minutos_atras: int) -> None:
+    db.add(
+        PedidoAlteracao(
+            numero=NUMERO,
+            bling_id=BLING_ID,
+            quando=datetime.now(UTC) - timedelta(minutes=minutos_atras),
+            usuario_id=harry.id,
+            usuario_nome="harry potter",
+            tipo="produto_incluido",
+            texto=svc.texto_produto_incluido(NOME[FONE], sku),
+            sku_depois=sku,
+            nome_depois=NOME[FONE],
+            dados={"pedido": {"tipo": "incluir", "sku": sku}, "quantidade": 1, "valor": 0.01},
+        )
+    )
+    await db.commit()
+
+
+async def test_incluir_nao_toma_a_linha_que_o_robo_trocou(
+    client, db, harry, monkeypatch, _com_o_ra
+):
+    """M-295: a harry incluiu o a003.ra (0,01) e o robô da prioridade o trocou para o a003.sp. A
+    linha de 0,01 do a003.sp no pedido é a da troca do robô, não um Incluir sem registro: "já
+    está neste pedido", sem chamar nada e sem linha nova (sem isto, o clique registrava um
+    Incluir do a003.sp, SEM PUT, no nome de quem clicou)."""
+    itens = ((AZUL, 1, 248.0), (ROSA, 1, 298.0), (FONE, 1, 0.01))
+    pedido = await _cenario(db, monkeypatch, harry, itens=itens)
+    await _incluido_pela_harry(db, harry, RA, minutos_atras=30)
+    await _linha_do_robo(db, RA, FONE, minutos_atras=10)
+
+    r = await _incluir(client)
+    assert r.status_code == 409
+    assert r.json()["detail"] == {
+        "code": "ja_no_pedido",
+        "message": "a003.sp já está neste pedido.",
+    }
+    assert pedido.chamadas == []
+    assert [(a.tipo, a.usuario_nome) for a in await _linhas(db)] == [
+        ("produto_incluido", "harry potter"),
+        ("produto_trocado", "Sistema"),
+    ]
+    # O GET: a troca do robô no alto, o Incluir da harry embaixo.
+    g = (await client.get(f"{URL}/alteracoes")).json()
+    assert [(a["usuario"], a["texto"]) for a in g["alteracoes"]] == [
+        ("Sistema", "Prioridade .sp: a003.ra → a003.sp · Trocado pelo sistema"),
+        ("harry potter", svc.texto_produto_incluido(NOME[FONE], RA)),
+    ]
+
+
+async def test_incluir_incerto_do_codigo_que_o_robo_tirou_ainda_registra(
+    client, db, harry, monkeypatch, _com_o_ra
+):
+    """M-295: a harry incluiu o a003.sp, o robô o trocou para o a003.ra e a harry inclui o a003.sp
+    de novo — o PUT vale e não responde (`incerto`). A última linha do a003.sp é a troca do robô,
+    que o TIROU do pedido: o Incluir de agora não está gravado, e o clique seguinte o registra sem
+    PUT (o Incluir antigo, de antes da troca, não o segura)."""
+    itens = ((AZUL, 1, 248.0), (ROSA, 1, 298.0), (RA, 1, 0.01))
+    await _espelho_do_pedido(db, itens)
+    await _cadastro(db, harry)
+    pedido = _ligar(monkeypatch, PedidoQueSomeNaConferencia(itens=itens))
+    await _incluido_pela_harry(db, harry, FONE, minutos_atras=30)
+    await _linha_do_robo(db, FONE, RA, minutos_atras=10)
+
+    pedido.falha_put = "timeout_aplica"
+    chave = str(uuid.uuid4())
+    r1 = await _incluir(client, chave=chave)
+    assert r1.status_code == 409 and r1.json()["detail"]["code"] == "incerto"
+    pedido.falha_put = None
+    r2 = await _incluir(client, chave=chave)
+    assert r2.status_code == 201, r2.text
+    assert len(pedido.puts()) == 1
+    linhas = await _linhas(db)
+    assert [(a.tipo, a.usuario_nome, a.sku_antes, a.sku_depois) for a in linhas] == [
+        ("produto_incluido", "harry potter", None, FONE),
+        ("produto_trocado", "Sistema", FONE, RA),
+        ("produto_incluido", "harry potter", None, FONE),
+    ]
+    assert linhas[-1].dados["sem_put"] is True
+
+
+async def test_incluir_nao_toma_o_codigo_que_o_robo_devolveu_sem_linha(
+    client, db, harry, monkeypatch, _com_o_ra
+):
+    """M295-R1 (02/12/2026): a harry incluiu o a003.sp (gravado), o robô o trocou pelo a003.ra
+    pela prioridade (com linha) e depois o devolveu ao a003.sp numa troca SEM linha (o lote irmão
+    com saldo). A linha de 0,01 do a003.sp é a do Incluir que já está gravado: "já está neste
+    pedido", sem chamar nada e sem linha nova, como antes da M-295 (sem isto, o clique registrava
+    um 2º Incluir do a003.sp, SEM PUT, no nome de quem clicou, e TOTAIS somava 0,01 de novo)."""
+    itens = ((AZUL, 1, 248.0), (ROSA, 1, 298.0), (FONE, 1, 0.01))
+    pedido = await _cenario(db, monkeypatch, harry, itens=itens)
+    await _incluido_pela_harry(db, harry, FONE, minutos_atras=30)
+    await _linha_do_robo(db, FONE, RA, minutos_atras=10)
+    await _troca_sem_linha_do_robo(db, RA, FONE, minutos_atras=5)
+
+    r = await _incluir(client)
+    assert r.status_code == 409
+    assert r.json()["detail"] == {
+        "code": "ja_no_pedido",
+        "message": "a003.sp já está neste pedido.",
+    }
+    assert pedido.chamadas == []
+    assert [(a.tipo, a.usuario_nome, a.sku_antes, a.sku_depois) for a in await _linhas(db)] == [
+        ("produto_incluido", "harry potter", None, FONE),
+        ("produto_trocado", "Sistema", FONE, RA),
+    ]
+
+
+async def test_incluir_incerto_registra_quando_o_robo_tirou_o_codigo_de_novo(
+    client, db, harry, monkeypatch, _com_o_ra
+):
+    """M295-R1 (02/12/2026): o robô devolveu o a003.sp sem linha e o TIROU de novo (a003.sp →
+    a003.ra, também sem linha) antes de a harry incluí-lo outra vez — o PUT vale e não responde.
+    A troca mais nova do robô com o a003.sp o tirou do pedido: a linha de 0,01 de agora não é
+    dele, é o Incluir que ainda não foi gravado, e o clique seguinte o registra sem PUT."""
+    itens = ((AZUL, 1, 248.0), (ROSA, 1, 298.0), (RA, 1, 0.01))
+    await _espelho_do_pedido(db, itens)
+    await _cadastro(db, harry)
+    pedido = _ligar(monkeypatch, PedidoQueSomeNaConferencia(itens=itens))
+    await _incluido_pela_harry(db, harry, FONE, minutos_atras=30)
+    await _linha_do_robo(db, FONE, RA, minutos_atras=10)
+    await _troca_sem_linha_do_robo(db, RA, FONE, minutos_atras=7)
+    await _troca_sem_linha_do_robo(db, FONE, RA, minutos_atras=5)
+
+    pedido.falha_put = "timeout_aplica"
+    chave = str(uuid.uuid4())
+    r1 = await _incluir(client, chave=chave)
+    assert r1.status_code == 409 and r1.json()["detail"]["code"] == "incerto"
+    pedido.falha_put = None
+    r2 = await _incluir(client, chave=chave)
+    assert r2.status_code == 201, r2.text
+    assert len(pedido.puts()) == 1
+    linhas = await _linhas(db)
+    assert [(a.tipo, a.usuario_nome, a.sku_depois) for a in linhas] == [
+        ("produto_incluido", "harry potter", FONE),
+        ("produto_trocado", "Sistema", RA),
+        ("produto_incluido", "harry potter", FONE),
+    ]
+    assert linhas[-1].dados["sem_put"] is True
+
+
+async def test_tirar_nao_toma_a_troca_do_robo_por_um_tirar(
+    client, db, harry, monkeypatch, _com_o_ra
+):
+    """M-295: o Tirar do a003.sp fica `incerto` sem ter valido (o pendente fica) e, antes do
+    clique seguinte, o robô troca o a003.sp pelo a003.ra. O código sumiu do pedido pela TROCA,
+    não pelo Tirar (o valor não passou para o b007.20): "não está mais no pedido", sem PUT, sem
+    registro, e o pendente sai."""
+    itens = ((AZUL, 1, 248.0), (ROSA, 1, 298.0), (FONE, 1, 49.9))
+    await _espelho_do_pedido(db, itens)
+    await _cadastro(db, harry)
+    pedido = _ligar(monkeypatch, PedidoQueSomeNaConferencia(itens=itens))
+    pedido.falha_put = "timeout"  # o PUT não aplica e os 3 GETs falham
+    chave = str(uuid.uuid4())
+    r1 = await _tirar(client, FONE, AZUL, chave=chave)
+    assert r1.status_code == 409 and r1.json()["detail"]["code"] == "incerto"
+    assert [a.tipo for a in await _linhas(db)] == ["produto_removido_pendente"]
+
+    # O robô troca o fone pelo do lote RA: no pedido, na cópia dele e a linha dele.
+    pedido.falha_put = None
+    linha_do_fone = pedido.order["itens"][2]
+    linha_do_fone.update({"codigo": RA, "produto": {"id": PID[RA]}})
+    await db.execute(
+        update(BlingOrder)
+        .where(BlingOrder.numero == NUMERO, BlingOrder.item_codigo == FONE)
+        .values(item_codigo=RA, item_produto_id=PID[RA])
+    )
+    await db.commit()
+    await _linha_do_robo(db, FONE, RA)
+
+    r2 = await _tirar(client, FONE, AZUL, chave=chave)
+    assert r2.status_code == 409 and r2.json()["detail"]["code"] == "item_nao_encontrado"
+    assert len(pedido.puts()) == 1
+    assert [(a.tipo, a.usuario_nome) for a in await _linhas(db)] == [("produto_trocado", "Sistema")]
+
+
+async def test_tirar_incerto_com_a_linha_do_robo_no_meio_registra(
+    client, db, harry, monkeypatch, _com_o_ra
+):
+    """M-295: o a003.sp chegou ao pedido pela troca do robô (a003.ra → a003.sp) e a harry o tira:
+    o PUT vale e não responde. A troca do robô (a última linha do código) não é um Tirar: o
+    clique seguinte vê o Tirar feito e o registra sem PUT, no nome de quem clicou."""
+    itens = ((AZUL, 1, 248.0), (ROSA, 1, 298.0), (FONE, 1, 49.9))
+    await _espelho_do_pedido(db, itens)
+    await _cadastro(db, harry)
+    pedido = _ligar(monkeypatch, PedidoQueSomeNaConferencia(itens=itens))
+    await _linha_do_robo(db, RA, FONE, minutos_atras=10)
+
+    pedido.falha_put = "timeout_aplica"
+    chave = str(uuid.uuid4())
+    r1 = await _tirar(client, FONE, AZUL, chave=chave)
+    assert r1.status_code == 409 and r1.json()["detail"]["code"] == "incerto"
+    pedido.falha_put = None
+    r2 = await _tirar(client, FONE, AZUL, chave=chave)
+    assert r2.status_code == 201, r2.text
+    assert len(pedido.puts()) == 1
+    linhas = await _linhas(db)
+    assert [(a.tipo, a.usuario_nome, a.sku_antes) for a in linhas] == [
+        ("produto_trocado", "Sistema", RA),
+        ("produto_removido", "harry potter", FONE),
+    ]
+    assert linhas[-1].dados["sem_put"] is True

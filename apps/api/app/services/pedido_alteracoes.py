@@ -109,7 +109,15 @@ from sqlalchemy import delete, func, or_, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import BlingOrder, NfFaturamento, Product, SituacaoBling, User, UserRole
+from app.models import (
+    BlingOrder,
+    MargemAudit,
+    NfFaturamento,
+    Product,
+    SituacaoBling,
+    User,
+    UserRole,
+)
 from app.models.pedido_situacao import (
     SITUACOES_DA_CARGA,
     TIPO_PRODUTO_INCLUIDO,
@@ -127,6 +135,7 @@ from app.services.bling_situacoes import (
 from app.services.logistica_bling import build_observacoes_put_body, compose_observacoes
 from app.services.nf_auto_enfileirar import _SWEEP_LOCK_KEY as _CHAVE_NF
 from app.services.prioridade_estoque import _SWEEP_LOCK_KEY as _CHAVE_PRIORIDADE
+from app.services.prioridade_estoque import ORIGEM_NA_ALTERACAO as _ORIGEM_ROBO_PRIORIDADE
 from app.services.prioridade_estoque import aplicar_trocas_nos_itens
 
 logger = structlog.get_logger()
@@ -155,6 +164,9 @@ ESPERAS_CONFERENCIA_S: tuple[float, ...] = troca.ESPERAS_CONFERENCIA_S
 
 # Quem fez, na linha das Observações do pedido (o nome de quem clicou vem depois da barra).
 ORIGEM_NA_OBSERVACAO = "Pedidos 2"
+# M295-R1 (02/12/2026): a origem que o robô da prioridade grava no margem_audit em toda troca
+# (services/prioridade_estoque, `record_margem_audit(..., origem="prioridade_estoque")`).
+_ORIGEM_ROBO_NA_MARGEM = "prioridade_estoque"
 
 # M-188/M-189 (30/11/2026): o "Incluir" e a lixeira (tirar produto) saem liberados SÓ PARA
 # ADMINISTRADOR. O pedido manda testar num pedido real e o faturador conferir a nota (igual ao
@@ -1605,7 +1617,8 @@ async def _travas_do_pedido(session: AsyncSession, numero: str) -> PedidoNoSiste
 
 
 async def _ultima_do_codigo(session: AsyncSession, numero: str, sku: str) -> PedidoAlteracao | None:
-    """A alteração gravada mais nova do pedido com este código (antes ou depois)."""
+    """A alteração gravada mais nova do pedido com este código (antes ou depois). Desde a M-295
+    (02/12/2026), também a troca do robô da prioridade (`_troca_do_robo`): quem lê decide."""
     alvo = _chave(sku)
     return await session.scalar(
         select(PedidoAlteracao)
@@ -1622,9 +1635,63 @@ async def _ultima_do_codigo(session: AsyncSession, numero: str, sku: str) -> Ped
     )
 
 
+def _troca_do_robo(a: PedidoAlteracao) -> bool:
+    """M-295 (02/12/2026): a linha que o robô da prioridade grava quando troca o item."""
+    return a.tipo == TIPO_PRODUTO_TROCADO and (a.dados or {}).get("origem") == (
+        _ORIGEM_ROBO_PRIORIDADE
+    )
+
+
+async def _robo_mexeu_depois(
+    session: AsyncSession, numero: str, sku: str, *, depois_de: datetime
+) -> bool | None:
+    """M295-R1 (02/12/2026): a troca mais nova do robô da prioridade com este código DEPOIS da
+    linha dele (`depois_de`), inclusive as que não gravam linha em ALTERAÇÕES (lote irmão com
+    saldo, pedido num estoque só levado a outro estoque — item 5 da M-295). True = ela PÔS o
+    código no pedido; False = ela o TIROU; None = nenhuma. O rastro de toda troca do robô é o
+    margem_audit de sempre (o `record_margem_audit` dele), só lido aqui. A hora dele é a do começo
+    da rodada (o `now()` da transação, antes do PUT e da linha): a troca da MESMA rodada da linha
+    (a própria linha, ou outro item do mesmo PUT) não entra."""
+    alvo = _chave(sku)
+    trocas = (
+        await session.execute(
+            select(MargemAudit.created_at, MargemAudit.valor_antigo, MargemAudit.valor_novo).where(
+                MargemAudit.pedido_bling == str(numero),
+                MargemAudit.origem == _ORIGEM_ROBO_NA_MARGEM,
+                MargemAudit.acao == "sku",
+                MargemAudit.created_at > depois_de,
+                or_(
+                    func.lower(func.btrim(MargemAudit.valor_novo)) == alvo,
+                    func.lower(func.btrim(MargemAudit.valor_antigo)) == alvo,
+                ),
+            )
+        )
+    ).all()
+    pos = max((t.created_at for t in trocas if _chave(t.valor_novo) == alvo), default=None)
+    tirou = max((t.created_at for t in trocas if _chave(t.valor_antigo) == alvo), default=None)
+    if pos is None and tirou is None:
+        return None
+    return tirou is None or (pos is not None and pos >= tirou)
+
+
 async def _ja_registrada(session: AsyncSession, numero: str, tipo: str, sku: str) -> bool:
-    """O Incluir (ou o Tirar) deste código já está gravado: é a última alteração dele."""
+    """O Incluir (ou o Tirar) deste código já está gravado: é a última alteração dele.
+
+    M-295 (02/12/2026): a troca do robô da prioridade nunca é tomada por um Incluir ou um Tirar.
+    Sendo ela a última do código: o código que ela PÔS no pedido (`sku_depois`) está explicado
+    por ela — a linha de 0,01 que o Incluir trocado pelo robô deixou (dg010.pi → dg010.sp) não é
+    registrada como um Incluir de dg010.sp; o código que ela TIROU (`sku_antes`) volta a ser um
+    código sem registro (um Incluir ou Tirar dele depois da troca é que ainda não foi gravado).
+    02/12/2026 (M295-R1): vale a troca do robô MAIS NOVA com o código, mesmo a que não grava linha
+    (`_robo_mexeu_depois`): o código que a linha tirou e o robô devolveu depois (dg010.sp →
+    dg010.pi, lote irmão com saldo) continua explicado; o que a linha pôs e o robô tirou depois,
+    não."""
     a = await _ultima_do_codigo(session, numero, sku)
+    if a is not None and _troca_do_robo(a):
+        if tipo != TIPO_PRODUTO_INCLUIDO:
+            return False
+        depois = await _robo_mexeu_depois(session, numero, sku, depois_de=a.quando)
+        return depois if depois is not None else _chave(a.sku_depois) == _chave(sku)
     if a is None or a.tipo != tipo:
         return False
     return _chave(a.sku_depois if tipo == TIPO_PRODUTO_INCLUIDO else a.sku_antes) == _chave(sku)
