@@ -3102,7 +3102,7 @@ async def test_automatica_com_a_fila_fora_do_ar(
 
 
 @pytest.mark.asyncio
-async def test_cron_da_automatica_confere_os_tres_e_um_erro_nao_segura(
+async def test_cron_da_automatica_um_departamento_por_funcao_e_erro_nao_sobe(
     db: AsyncSession, admin: User, cenario, monkeypatch
 ):
     from app import worker
@@ -3118,18 +3118,22 @@ async def test_cron_da_automatica_confere_os_tres_e_um_erro_nao_segura(
         return uuid.uuid4()
 
     monkeypatch.setattr(conferencia, "enfileirar_automatica", _enfileirar)
-    await worker.conferencia_automatica({})
+    await worker.conferencia_automatica_celular({})  # o erro fica no log
+    await worker.conferencia_automatica_mala({})
+    await worker.conferencia_automatica_eletro({})
     assert pedidos == [("celular", admin.id), ("mala", admin.id), ("eletro", admin.id)]
 
 
-def test_cron_da_automatica_de_2_em_2_horas_no_horario_comercial():
+def test_cron_da_automatica_de_2_em_2_horas_um_departamento_de_cada_vez():
+    """Os três juntos levaram o TikTok a recusar as promoções (429) em 03/12:
+    Celular às :10, Mala às :25, Eletro às :40, das 07h às 21h de Brasília."""
     from app import worker
 
-    (job,) = [
-        c for c in worker.WorkerSettings.cron_jobs if c.coroutine is worker.conferencia_automatica
-    ]
-    # 07:10 às 21:10 de Brasília (UTC−3), de 2 em 2 h.
-    horas_brt = sorted((h - 3) % 24 for h in job.hour)
-    assert horas_brt == [7, 9, 11, 13, 15, 17, 19, 21]
-    assert job.minute == 10
-    assert job.run_at_startup is False
+    por_funcao = {c.coroutine: c for c in worker.WorkerSettings.cron_jobs}
+    minutos = {}
+    for dep in ("celular", "mala", "eletro"):
+        job = por_funcao[getattr(worker, f"conferencia_automatica_{dep}")]
+        assert sorted((h - 3) % 24 for h in job.hour) == [7, 9, 11, 13, 15, 17, 19, 21]
+        assert job.run_at_startup is False
+        minutos[dep] = job.minute
+    assert minutos == {"celular": 10, "mala": 25, "eletro": 40}

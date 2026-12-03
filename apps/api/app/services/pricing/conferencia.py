@@ -479,11 +479,11 @@ async def ultimo_job(
 # Celular era de 01/12. O cartão sai da leitura gravada: o anúncio que voltou
 # a vender, o vínculo que o robô das 10h criou e o preço acertado no
 # marketplace seguiam com o cartão até alguém clicar Atualizar. Agora o worker
-# confere sozinho os departamentos da Tabela (`worker.conferencia_automatica`):
-# o mesmo job do botão, com a mesma trava — se já há uma rodando (o clique de
-# alguém), aquele departamento fica para a próxima vez. A tela aberta
-# acompanha pela consulta de 30 s e relê os cartões quando ela termina.
-DEPARTAMENTOS_DA_TABELA: tuple[str, ...] = ("celular", "mala", "eletro")
+# confere sozinho os departamentos da Tabela, um de cada vez
+# (`worker._conferencia_automatica`): o mesmo job do botão, com a mesma
+# trava — se já há uma rodando (o clique de alguém), aquele departamento fica
+# para a próxima vez. A tela aberta acompanha pela consulta de 30 s e relê os
+# cartões quando ela termina.
 GATILHO_AUTOMATICO = "automatica"
 NOME_DO_JOB = "conferir_precos_run"
 ERRO_FILA = "fila_indisponivel"
