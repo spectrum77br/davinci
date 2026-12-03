@@ -59,6 +59,11 @@ que falhou → 200 com `erro` e nada gravado (o cartão continua).
 
   POST /api/pricing/conferencia/celula   {"pricing_account_id", "pricing_product_id"}
                                          → 200 {"celula": {...} | null, "erro": str | null}
+
+M-324, 03/12/2026: o anúncio da Amazon ou do ML fora do ar só por falta de
+estoque vem gravado com `sem_estoque` True e `vinculo_id`; o GET e a célula
+devolvem nele também o `estoque_produto` (o estoque do produto no DaVinci,
+lido na hora, em cópia — nunca gravado; `conferencia.com_estoque_do_produto`).
 """
 
 from __future__ import annotations
@@ -417,26 +422,40 @@ async def ver_conferencia(
         # totais do departamento inteiro) é do departamento todo: não sai da
         # cerca. Quem não é administrador vê no botão a data e o andamento.
         job_out.result = {}
+    saida = [
+        ConferenciaCelulaOut(
+            pricing_account_id=c.pricing_account_id,
+            pricing_product_id=c.pricing_product_id,
+            preco_tabela=float(c.preco_tabela) if c.preco_tabela is not None else None,
+            situacao=c.situacao,
+            motivo=c.motivo,
+            conferido_em=c.conferido_em,
+            anuncios=c.anuncios or [],
+            job_id=c.job_id,
+        )
+        for c in linhas
+    ]
+    await _com_estoque_do_produto(session, saida)
     return ConferenciaOut(
         job=job_out,
         ultimo_concluido=concluido.id if concluido else None,
         margem=await _margem_out(session, department, root_id, user),
         pode_conferir=True,
         sem_vinculo=sem_vinculo,
-        celulas=[
-            ConferenciaCelulaOut(
-                pricing_account_id=c.pricing_account_id,
-                pricing_product_id=c.pricing_product_id,
-                preco_tabela=float(c.preco_tabela) if c.preco_tabela is not None else None,
-                situacao=c.situacao,
-                motivo=c.motivo,
-                conferido_em=c.conferido_em,
-                anuncios=c.anuncios or [],
-                job_id=c.job_id,
-            )
-            for c in linhas
-        ],
+        celulas=saida,
     )
+
+
+async def _com_estoque_do_produto(
+    session: AsyncSession, celulas: Sequence[ConferenciaCelulaOut]
+) -> None:
+    """M-324: o anúncio fora do ar só por falta de estoque (`sem_estoque`
+    True) leva o `estoque_produto` lido agora, numa cópia — nada é gravado."""
+    if not celulas:
+        return
+    lidos = await conferencia.com_estoque_do_produto(session, [c.anuncios for c in celulas])
+    for celula, anuncios in zip(celulas, lidos, strict=True):
+        celula.anuncios = anuncios
 
 
 @router.post("/conferencia/celula", response_model=ConferirCelulaOut)
@@ -482,19 +501,18 @@ async def conferir_celula(
     )
     if linha is None:
         return ConferirCelulaOut()
-    return ConferirCelulaOut(
-        celula=ConferenciaCelulaOut(
-            pricing_account_id=linha["pricing_account_id"],
-            pricing_product_id=linha["pricing_product_id"],
-            preco_tabela=_numero(linha["preco_tabela"]),
-            situacao=linha["situacao"],
-            motivo=linha["motivo"],
-            conferido_em=linha["conferido_em"],
-            anuncios=linha["anuncios"],
-            job_id=linha["job_id"],
-        ),
-        tem_vinculo=bool(linha.get("tem_vinculo")),
+    celula = ConferenciaCelulaOut(
+        pricing_account_id=linha["pricing_account_id"],
+        pricing_product_id=linha["pricing_product_id"],
+        preco_tabela=_numero(linha["preco_tabela"]),
+        situacao=linha["situacao"],
+        motivo=linha["motivo"],
+        conferido_em=linha["conferido_em"],
+        anuncios=linha["anuncios"],
+        job_id=linha["job_id"],
     )
+    await _com_estoque_do_produto(session, [celula])
+    return ConferirCelulaOut(celula=celula, tem_vinculo=bool(linha.get("tem_vinculo")))
 
 
 def _numero(valor: Decimal | None) -> float | None:

@@ -20,11 +20,18 @@ Leitura em lote, de 20 em 20 anúncios (`GET /items?ids=...`, como o
 `MercadoLivreClient.itens`). 401/403 no lote = a conta inteira sem acesso
 (levanta); qualquer outra falha do lote vira "erro ao ler" só nos anúncios
 daquele lote.
+
+M-324 (03/12/2026): anúncio fora de `active` ganha `sem_estoque` — True só
+pausado (`paused`) com o `sub_status` exatamente ["out_of_stock"] (o pausado
+por falta de estoque, o mesmo molde do envio de estoque em
+`marketplaces/ml.py`); qualquer outro caso, False. Ativo ou sem status: sem a
+chave.
 """
 
 from __future__ import annotations
 
 from collections import defaultdict
+from dataclasses import replace
 from typing import Any
 from uuid import UUID
 
@@ -46,6 +53,9 @@ STATUS_ATIVO = "active"
 STATUS_ENCERRADO = "closed"
 STATUS_EM_REVISAO = "under_review"
 SUB_STATUS_MODERADO = "forbidden"
+# M-324: pausado pelo ML por falta de estoque.
+STATUS_PAUSADO = "paused"
+SUB_STATUS_SEM_ESTOQUE = "out_of_stock"
 HTTP_OK = 200
 # Recusa de acesso da conta inteira (o 401 já passou pela renovação do token).
 HTTP_ACESSO_RECUSADO = (401, 403)
@@ -73,14 +83,36 @@ def _sub_status(item: dict[str, Any]) -> set[str]:
     return {str(s).strip().lower() for s in bruto if s}
 
 
+def _sem_estoque(item: dict[str, Any]) -> tuple[bool | None, str | None]:
+    """M-324: (sem_estoque, o que barrou). None = ativo ou sem status."""
+    status = str(item.get("status") or "").strip().lower()
+    if not status or status == STATUS_ATIVO:
+        return None, None
+    sub = _sub_status(item)
+    if status == STATUS_PAUSADO and sub == {SUB_STATUS_SEM_ESTOQUE}:
+        return True, None
+    return False, f"status {status}, sub_status {', '.join(sorted(sub)) or 'vazio'}"
+
+
 def leitura_do_item(
     item: dict[str, Any], variation_id: str | None, *, tipo_do_vinculo: str | None = None
 ) -> LeituraAnuncio:
-    """Preço comparável com a Tabela de UM vínculo, a partir do anúncio lido.
+    """Preço comparável com a Tabela de UM vínculo, a partir do anúncio lido
+    (com o `sem_estoque` do M-324 quando o anúncio não está `active`).
 
     `tipo_do_vinculo` é o `listing_type` gravado no vínculo: o resolvedor do
     envio só põe na célula o vínculo do tipo da conta, então é o tipo que o
     envio confere no anúncio vivo (`tipo_esperado` do `update_price`)."""
+    leitura = _leitura_do_preco(item, variation_id, tipo_do_vinculo=tipo_do_vinculo)
+    sem_estoque, porque = _sem_estoque(item)
+    if sem_estoque is None:
+        return leitura
+    return replace(leitura, sem_estoque=sem_estoque, sem_estoque_porque=porque)
+
+
+def _leitura_do_preco(
+    item: dict[str, Any], variation_id: str | None, *, tipo_do_vinculo: str | None
+) -> LeituraAnuncio:
     status = str(item.get("status") or "").strip().lower()
     ativo = (status == STATUS_ATIVO) if status else None
     # O envio pula sem gravar: o preço daqui ficou congelado.

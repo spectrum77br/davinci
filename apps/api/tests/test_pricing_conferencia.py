@@ -2195,6 +2195,250 @@ async def test_rota_da_celula_e_get_dizem_onde_a_marca_vale(
     assert chaves == {(str(c.kit.id), str(c.z999.id))}
 
 
+# =========================================================== M-324: só sem estoque
+
+_CHAVES_DE_SEMPRE = {"anuncio", "variacao", "preco", "preco_promocional", "ativo", "motivo"}
+
+
+def test_sem_estoque_no_item_gravado_e_vinculo_morto():
+    """M-324: o True grava `vinculo_id`; o False, o que barrou; sem a chave
+    quando o leitor não disse. Vínculo morto nunca é True."""
+    vivo = ProductLink(id=uuid.uuid4(), external_id="B0POTE")
+    parado = LeituraAnuncio(preco=Decimal("99"), ativo=False, sem_estoque=True)
+    assert conferencia._anuncio(vivo, parado, lida=True) == {
+        "anuncio": "B0POTE",
+        "variacao": None,
+        "preco": 99.0,
+        "preco_promocional": None,
+        "ativo": False,
+        "motivo": None,
+        "sem_estoque": True,
+        "vinculo_id": str(vivo.id),
+    }
+    barrado = conferencia._anuncio(
+        vivo,
+        LeituraAnuncio(
+            preco=Decimal("99"),
+            ativo=False,
+            sem_estoque=False,
+            sem_estoque_porque="quantidade 125 na Amazon",
+        ),
+        lida=True,
+    )
+    assert (barrado["sem_estoque"], barrado["sem_estoque_porque"]) == (
+        False,
+        "quantidade 125 na Amazon",
+    )
+    assert "vinculo_id" not in barrado
+    # Ativo, sem leitura, erro na conta: igual a antes, sem as chaves novas.
+    ativo = LeituraAnuncio(preco=Decimal("99"), ativo=True)
+    assert set(conferencia._anuncio(vivo, ativo, lida=True)) == _CHAVES_DE_SEMPRE
+    assert set(conferencia._anuncio(vivo, None, lida=True)) == _CHAVES_DE_SEMPRE
+    assert set(conferencia._anuncio(vivo, None, lida=False)) == _CHAVES_DE_SEMPRE
+
+    morto = ProductLink(
+        id=uuid.uuid4(),
+        external_id="B0MORTO",
+        morto_desde=datetime.now(UTC),
+        morto_motivo="anúncio excluído na Amazon",
+    )
+    item = conferencia._anuncio(morto, parado, lida=True)
+    assert (item["ativo"], item["sem_estoque"], item["sem_estoque_porque"]) == (
+        False,
+        False,
+        conferencia.MOTIVO_VINCULO_MORTO,
+    )
+    assert "vinculo_id" not in item
+
+
+class _ContaConsultas:
+    """A sessão de verdade, contando as consultas (e falhando, se pedido)."""
+
+    def __init__(self, sessao: AsyncSession) -> None:
+        self.sessao = sessao
+        self.consultas = 0
+        self.falhar = False
+
+    async def execute(self, *args, **kwargs):
+        self.consultas += 1
+        if self.falhar:
+            raise RuntimeError("banco fora do ar")
+        return await self.sessao.execute(*args, **kwargs)
+
+    def begin_nested(self):
+        return self.sessao.begin_nested()
+
+
+def _parado(link: ProductLink | None = None, **campos) -> dict[str, Any]:
+    item: dict[str, Any] = {"anuncio": "B0X", "ativo": False, "sem_estoque": True, **campos}
+    if link is not None:
+        item["vinculo_id"] = str(link.id)
+    return item
+
+
+@pytest.mark.asyncio
+async def test_estoque_do_produto_na_leitura(db: AsyncSession, admin: User):
+    """M-324: o item True leva o estoque do produto do vínculo — o dele ou,
+    se maior, a soma dos lotes de venda do mesmo código (kit só com kit).
+    null: vínculo sumido ou morto, produto inativo, erro. Cópia: nada muda
+    no item recebido. No máximo 2 consultas; nenhuma sem item True."""
+    amz = await _integracao(db, admin, "amazon kia", IntegrationPlatform.AMAZON)
+    estoques = {
+        # Exemplos de 03/12: pote 2,5L (0 aqui) e WP32 avulso (1 aqui).
+        "uaf001m1.2l": (0, "A"),
+        "dg1021.pi": (1, "A"),
+        "x777": (-2, "A"),
+        "x555": (5, None),
+        # T8: dg101.pi 0 + dg101.sp 16; o .cd, o .us, o excluído e o irmão com
+        # situação vazia não somam (como o envio de estoque, que soma só 'A').
+        "dg101.pi": (0, "A"),
+        "dg101.sp": (16, "A"),
+        "dg101.ci": (9, None),
+        "dg101.cd": (100, "A"),
+        "dg101.us": (50, "A"),
+        "dg101.ra": (7, "E"),
+        # Kit soma só com kit (o simples dg053.ci não entra).
+        "dg053.ci+a001.ci": (2, "A"),
+        "dg053.sp+a001.sp": (3, "A"),
+        "dg053.ci": (210, "A"),
+        "x999": (4, "I"),
+    }
+    produtos = {
+        sku: Product(user_id=admin.id, sku=sku, name=sku, stock=qtd, situacao=situacao)
+        for sku, (qtd, situacao) in estoques.items()
+    }
+    db.add_all(produtos.values())
+    await db.flush()
+    vinculos = {
+        sku: _link(admin, amz, produtos[sku], f"B0{i}")
+        for i, sku in enumerate(
+            ("uaf001m1.2l", "dg1021.pi", "x777", "x555", "dg053.ci+a001.ci", "x999")
+        )
+    }
+    # Dois lotes no mesmo ASIN.
+    vinculos["dg101.pi"] = _link(admin, amz, produtos["dg101.pi"], "B0T8", external_sku="t8-a")
+    vinculos["dg101.sp"] = _link(admin, amz, produtos["dg101.sp"], "B0T8", external_sku="t8-b")
+    vinculos["morto"] = _link(
+        admin,
+        amz,
+        produtos["x555"],
+        "B0MORTO",
+        morto_desde=datetime.now(UTC),
+        morto_motivo="anúncio excluído na Amazon",
+    )
+    db.add_all(vinculos.values())
+    await db.commit()
+
+    velho = {"anuncio": "B0OLD", "preco": 10.0, "ativo": True}  # célula antiga
+    barrado = {"anuncio": "B0F105", "ativo": False, "sem_estoque": False}
+    sumido = {"anuncio": "B0SUMIU", "sem_estoque": True, "vinculo_id": str(uuid.uuid4())}
+    sem_id = {"anuncio": "B0SEMID", "sem_estoque": True}
+    listas = [
+        [_parado(vinculos[s]) for s in ("uaf001m1.2l", "dg1021.pi", "x777", "x555")],
+        [_parado(vinculos["dg101.pi"]), _parado(vinculos["dg101.sp"]), velho, barrado],
+        [
+            _parado(vinculos["dg053.ci+a001.ci"]),
+            _parado(vinculos["x999"]),
+            _parado(vinculos["morto"]),
+            sumido,
+            sem_id,
+        ],
+    ]
+    originais = [[dict(item) for item in lista] for lista in listas]
+    sessao = _ContaConsultas(db)
+    lidas = await conferencia.com_estoque_do_produto(sessao, listas)
+
+    def _estoques(lista):
+        return [item.get("estoque_produto", "sem chave") for item in lista]
+
+    assert _estoques(lidas[0]) == [0, 1, -2, 5]
+    assert _estoques(lidas[1]) == [16, 16, "sem chave", "sem chave"]
+    assert _estoques(lidas[2]) == [5, None, None, None, None]
+    assert sessao.consultas == 2
+    # Os itens recebidos não mudam (o gravado nunca leva o número).
+    assert listas == originais
+    assert lidas[1][2] is velho and lidas[1][3] is barrado
+
+    # Sem item True: nenhuma consulta.
+    sessao = _ContaConsultas(db)
+    assert await conferencia.com_estoque_do_produto(sessao, [[velho, barrado], []]) == [
+        [velho, barrado],
+        [],
+    ]
+    assert sessao.consultas == 0
+    # 1 item e 50 itens: no máximo 2 consultas.
+    sessao = _ContaConsultas(db)
+    (um,) = await conferencia.com_estoque_do_produto(sessao, [[_parado(vinculos["x555"])]])
+    assert (um[0]["estoque_produto"], sessao.consultas <= 2) == (5, True)
+    sessao = _ContaConsultas(db)
+    muitos = [
+        [_parado(vinculos[s]) for s in ("dg101.pi", "dg053.ci+a001.ci") for _ in range(5)]
+        for _ in range(5)
+    ]
+    lidos = await conferencia.com_estoque_do_produto(sessao, muitos)
+    assert sum(len(lista) for lista in lidos) == 50
+    assert {item["estoque_produto"] for lista in lidos for item in lista} == {16, 5}
+    assert sessao.consultas == 2
+    # Erro na leitura: null, sem quebrar quem chamou.
+    sessao = _ContaConsultas(db)
+    sessao.falhar = True
+    (com_erro,) = await conferencia.com_estoque_do_produto(sessao, [[_parado(vinculos["x555"])]])
+    assert com_erro[0]["estoque_produto"] is None
+    # A sessão segue boa depois do savepoint desfeito.
+    assert (await db.execute(select(Product.stock).where(Product.sku == "x555"))).scalar_one() == 5
+
+
+@pytest.mark.asyncio
+async def test_get_e_celula_devolvem_o_estoque_sem_gravar(
+    db: AsyncSession, client: AsyncClient, admin: User, cenario, auth_as: Callable, marketplaces
+):
+    """M-324: o anúncio da Amazon só sem estoque grava `sem_estoque` e o
+    `vinculo_id`; o GET e a célula devolvem o `estoque_produto` lido na hora
+    e nada disso vai para o banco. Os outros anúncios não mudam."""
+    c = cenario
+
+    async def _sem_estoque(cliente, vinculos):
+        return {
+            lk.id: LeituraAnuncio(preco=Decimal("60"), ativo=False, sem_estoque=True)
+            for lk in vinculos
+        }
+
+    marketplaces.leitores["amazon"] = _sem_estoque
+    await _rodar(db, admin)
+    link = (
+        await db.execute(select(ProductLink).where(ProductLink.external_id == "B0AMZ1"))
+    ).scalar_one()
+    (gravado,) = (await _gravadas(db))[(c.conta_amz.id, c.a003.id)].anuncios
+    assert (gravado["sem_estoque"], gravado["vinculo_id"]) == (True, str(link.id))
+    assert "estoque_produto" not in gravado
+    await db.execute(update(Product).where(Product.sku == "a003.sa").values(stock=7))
+    await db.commit()
+
+    auth_as(admin)
+    r = await client.get("/api/pricing/conferencia", params={"department": "celular"})
+    assert r.status_code == 200, r.text
+    por_par = {
+        (x["pricing_account_id"], x["pricing_product_id"]): x for x in r.json()["celulas"]
+    }
+    (amz,) = por_par[(str(c.conta_amz.id), str(c.a003.id))]["anuncios"]
+    assert (amz["sem_estoque"], amz["estoque_produto"]) == (True, 7)
+    (ml,) = por_par[(str(c.kit.id), str(c.a003.id))]["anuncios"]
+    assert set(ml) == _CHAVES_DE_SEMPRE
+
+    corpo = {"pricing_account_id": str(c.conta_amz.id), "pricing_product_id": str(c.a003.id)}
+    r = await client.post("/api/pricing/conferencia/celula", json=corpo)
+    assert r.status_code == 200, r.text
+    (amz,) = r.json()["celula"]["anuncios"]
+    assert (amz["sem_estoque"], amz["vinculo_id"], amz["estoque_produto"]) == (
+        True,
+        str(link.id),
+        7,
+    )
+    # Nada disso foi gravado.
+    (gravado,) = (await _gravadas(db))[(c.conta_amz.id, c.a003.id)].anuncios
+    assert "estoque_produto" not in gravado
+
+
 # =========================================================== job e migration
 
 

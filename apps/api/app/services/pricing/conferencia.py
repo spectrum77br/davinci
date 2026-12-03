@@ -110,6 +110,7 @@ from app.models.pricing_conferencia import (
 )
 from app.services import vinculo_saude
 from app.services.atendimento.clientes import cliente_da_integracao
+from app.services.estoque_familia import chave_familia, irmaos
 from app.services.pricing import conferencia_leitores
 from app.services.pricing.anuncios import (
     BLOQUEIO_SO_CATALOGO,
@@ -125,6 +126,7 @@ from app.services.pricing.anuncios import (
 )
 from app.services.pricing.calc import calculate
 from app.services.pricing.conferencia_leitores import Leitor, LeituraAnuncio
+from app.services.pricing.estoque_linha import produto_ativo
 from app.services.pricing.push import (
     bases_com_catalogo_ligado,
     integracoes_com_marca_lida,
@@ -194,6 +196,15 @@ MOTIVO_SEM_INTEGRACAO = "conta sem integração"
 MOTIVO_SEM_VINCULO = "sem anúncio vinculado"
 MOTIVO_SEM_LEITURA = "sem leitura"
 MOTIVO_FALHA_AO_GRAVAR = "falha ao gravar o resultado"
+MOTIVO_VINCULO_MORTO = "vínculo marcado como morto"
+
+# M-324 (03/12/2026): chaves do anúncio fora do ar só por falta de estoque.
+# `sem_estoque`, `vinculo_id` (só no True) e `sem_estoque_porque` (só no
+# False) são gravados; `estoque_produto` só existe na resposta (GET e célula).
+CHAVE_SEM_ESTOQUE = "sem_estoque"
+CHAVE_SEM_ESTOQUE_PORQUE = "sem_estoque_porque"
+CHAVE_VINCULO = "vinculo_id"
+CHAVE_ESTOQUE_PRODUTO = "estoque_produto"
 
 
 class DepartamentoInvalidoError(ValueError):
@@ -763,23 +774,24 @@ def _numero(valor: Decimal | None) -> float | None:
     return float(valor) if valor is not None else None
 
 
+def _vinculo_morto(morto_desde: datetime | None, morto_motivo: str | None) -> bool:
+    """M-31: vínculo já marcado como morto (excluído, encerrado, bloqueado).
+    Duplicado (migration 0333) é o mesmo anúncio de outro vínculo: não conta."""
+    return morto_desde is not None and not vinculo_saude.eh_duplicado(morto_motivo)
+
+
 def _anuncio(link: ProductLink, leitura: LeituraAnuncio | None, *, lida: bool) -> dict[str, Any]:
     if not isinstance(leitura, LeituraAnuncio):
         leitura = None
     ativo = leitura.ativo if leitura else None
     motivo = leitura.motivo if leitura else (MOTIVO_SEM_LEITURA if lida else None)
-    # M-31: vínculo já marcado como morto (excluído, encerrado, bloqueado) não
-    # está à venda — a menos que a leitura de agora diga que está. Duplicado
-    # (migration 0333) é o mesmo anúncio de outro vínculo: não entra aqui.
-    if (
-        lida
-        and link.morto_desde is not None
-        and ativo is not True
-        and not vinculo_saude.eh_duplicado(link.morto_motivo)
-    ):
+    morto = lida and _vinculo_morto(link.morto_desde, link.morto_motivo)
+    # M-31: vínculo já marcado como morto não está à venda — a menos que a
+    # leitura de agora diga que está.
+    if morto and ativo is not True:
         ativo = False
         motivo = link.morto_motivo or motivo
-    return {
+    item = {
         "anuncio": link.external_id,
         "variacao": link.variation_id,
         "preco": _numero(leitura.preco) if leitura else None,
@@ -787,6 +799,114 @@ def _anuncio(link: ProductLink, leitura: LeituraAnuncio | None, *, lida: bool) -
         "ativo": ativo,
         "motivo": motivo,
     }
+    # M-324: o anúncio fora do ar só por falta de estoque. Sem a chave quando
+    # o leitor não disse (ativo, não lido, Shopee, TikTok) — igual a antes.
+    sem_estoque = leitura.sem_estoque if leitura else None
+    if sem_estoque is not None:
+        porque = leitura.sem_estoque_porque
+        if sem_estoque and morto:
+            # Vínculo morto nunca conta como "só sem estoque".
+            sem_estoque, porque = False, MOTIVO_VINCULO_MORTO
+        item[CHAVE_SEM_ESTOQUE] = sem_estoque
+        if sem_estoque:
+            # A leitura (GET e célula) acha o produto por aqui.
+            item[CHAVE_VINCULO] = str(link.id)
+        else:
+            item[CHAVE_SEM_ESTOQUE_PORQUE] = porque
+    return item
+
+
+async def com_estoque_do_produto(
+    session: AsyncSession, listas: Iterable[list[dict[str, Any]] | None]
+) -> list[list[dict[str, Any]]]:
+    """M-324: as listas de anúncios de cada célula, com `estoque_produto` em
+    CÓPIA de cada item `sem_estoque` True (nada é gravado). O estoque é o do
+    produto do vínculo (`vinculo_id`): products.stock (no kit, o saldo do
+    kit) ou, se maior, a soma dos lotes de venda do mesmo código (kit só com
+    kit) — a família do envio de estoque (`services/estoque_familia.py`),
+    sem o piso mínimo, como a coluna Estoque do Celular soma os lotes.
+
+    null: vínculo sumido ou morto, produto inativo ou erro na leitura (num
+    savepoint — a rota responde mesmo assim). No máximo 2 consultas por
+    chamada; nenhuma quando não há item True. Os outros itens voltam iguais."""
+    saida = [list(lista or []) for lista in listas]
+    alvos = [item for lista in saida for item in lista if _so_sem_estoque(item)]
+    if not alvos:
+        return saida
+    vinculos = {vid for vid in map(_id_do_vinculo, alvos) if vid is not None}
+    estoques: dict[UUID, int] = {}
+    if vinculos:
+        try:
+            async with session.begin_nested():
+                estoques = await _estoques_dos_vinculos(session, vinculos)
+        except Exception as e:  # noqa: BLE001 — sem o número, a rota responde
+            estoques = {}
+            logger.warning("conferencia_estoque_produto_falhou", erro=_motivo_curto(e))
+
+    def _com_estoque(item: Any) -> Any:
+        if not _so_sem_estoque(item):
+            return item
+        vid = _id_do_vinculo(item)
+        return {**item, CHAVE_ESTOQUE_PRODUTO: estoques.get(vid) if vid is not None else None}
+
+    return [[_com_estoque(item) for item in lista] for lista in saida]
+
+
+def _so_sem_estoque(item: Any) -> bool:
+    return isinstance(item, dict) and item.get(CHAVE_SEM_ESTOQUE) is True
+
+
+def _id_do_vinculo(item: dict[str, Any]) -> UUID | None:
+    try:
+        return UUID(str(item.get(CHAVE_VINCULO)))
+    except (TypeError, ValueError):
+        return None
+
+
+async def _estoques_dos_vinculos(session: AsyncSession, ids: set[UUID]) -> dict[UUID, int]:
+    """{vínculo: estoque do produto} dos vínculos vivos com produto ativo (os
+    outros ficam de fora = null). Duas consultas: os produtos e os irmãos."""
+    linhas = (
+        await session.execute(
+            select(
+                ProductLink.id,
+                ProductLink.morto_desde,
+                ProductLink.morto_motivo,
+                Product.sku,
+                Product.stock,
+                Product.situacao,
+            )
+            .join(Product, Product.id == ProductLink.product_id)
+            .where(ProductLink.id.in_(sorted(ids)))
+        )
+    ).all()
+    vivos = [
+        ln
+        for ln in linhas
+        if not _vinculo_morto(ln.morto_desde, ln.morto_motivo) and produto_ativo(ln.situacao)
+    ]
+    nomes = sorted({nome for ln in vivos for nome in irmaos(ln.sku or "")})
+    # Soma dos lotes de venda por família (só irmão com situação 'A', como o
+    # envio de estoque: estoque_familia.saldo_publicavel; NULL não soma; saldo
+    # negativo de um lote não desconta dos outros). O próprio produto do vínculo
+    # (NULL = ativo) entra pelo max() abaixo, também como no envio.
+    familias: dict[str, int] = defaultdict(int)
+    if nomes:
+        irmas = await session.execute(
+            select(Product.sku, Product.stock).where(
+                func.lower(Product.sku).in_(nomes), Product.situacao == "A"
+            )
+        )
+        for sku, stock in irmas.all():
+            base = chave_familia(sku)
+            if base is not None:
+                familias[base] += max(0, int(stock or 0))
+    saida: dict[UUID, int] = {}
+    for ln in vivos:
+        proprio = int(ln.stock or 0)
+        base = chave_familia(ln.sku)
+        saida[ln.id] = max(proprio, familias.get(base, 0)) if base is not None else proprio
+    return saida
 
 
 def _linha(

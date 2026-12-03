@@ -146,9 +146,10 @@ async def test_le_pelo_sku_do_envio(esperas):
     primeira = amz.chamadas[0]
     # O SKU vai codificado no caminho (o "+" do kit), como no envio.
     assert primeira["path"] == "/listings/2021-08-01/items/SELLER1/a003.sa%2Ba001"
+    # M-324: o estoque dos canais e as issues vêm na MESMA chamada.
     assert primeira["params"] == {
         "marketplaceIds": MP,
-        "includedData": "summaries,attributes,offers",
+        "includedData": "summaries,attributes,offers,fulfillmentAvailability,issues",
     }
     # Folga entre um anúncio e outro (não antes do primeiro).
     assert esperas == [conferencia_amazon.INTERVALO_S] * 2
@@ -172,8 +173,13 @@ async def test_sem_oferta_usa_o_our_price_com_motivo(esperas):
     amz.anuncio("x2", _corpo(oferta_b2b="500.00"))
     v1, v2 = _vinculo(sku_produto="x1"), _vinculo(sku_produto="x2")
     out = await _ler(amz, [v1, v2])
+    # ativo e motivo como eram; M-324: sem oferta viva não é "só sem estoque".
     assert out[v1.id] == LeituraAnuncio(
-        preco=Decimal("445.00"), ativo=False, motivo="sem oferta ativa"
+        preco=Decimal("445.00"),
+        ativo=False,
+        motivo="sem oferta ativa",
+        sem_estoque=False,
+        sem_estoque_porque="sem oferta ativa",
     )
     # Só a oferta B2B e nada gravado: sem preço comparável.
     assert out[v2.id].preco is None
@@ -283,3 +289,134 @@ def test_leitura_do_anuncio_de_outro_marketplace_e_sem_resumo():
     corpo["offers"][0]["marketplaceId"] = "ATVPDKIKX0DER"
     leitura = conferencia_amazon.leitura_do_anuncio(corpo, MP, agora=datetime.now(UTC))
     assert leitura == LeituraAnuncio(preco=None, motivo=conferencia_amazon.MOTIVO_SEM_PRECO)
+
+
+# =========================================================== M-324: só sem estoque
+
+_FALTA = object()
+
+
+def _parado(
+    *,
+    canais: Any = _FALTA,
+    issues: Any = _FALTA,
+    status: tuple[str, ...] = ("DISCOVERABLE",),
+    oferta: str | None = "99.00",
+) -> dict[str, Any]:
+    """Anúncio visível, fora de BUYABLE, com a oferta viva; por padrão um
+    canal com 0 e nenhuma issue (o caso "só sem estoque")."""
+    corpo = _corpo(oferta=oferta, our_price=99, status=status)
+    corpo["fulfillmentAvailability"] = (
+        [{"fulfillmentChannelCode": "DEFAULT", "quantity": 0}] if canais is _FALTA else canais
+    )
+    corpo["issues"] = [] if issues is _FALTA else issues
+    if canais is None:
+        del corpo["fulfillmentAvailability"]
+    if issues is None:
+        del corpo["issues"]
+    return corpo
+
+
+def _issue(severidade: str | None = "WARNING", **campos: Any) -> dict[str, Any]:
+    issue: dict[str, Any] = {"code": "18027", "message": "x", **campos}
+    if severidade is not None:
+        issue["severity"] = severidade
+    return issue
+
+
+def _leitura(corpo: dict[str, Any]) -> LeituraAnuncio:
+    return conferencia_amazon.leitura_do_anuncio(corpo, MP, agora=datetime.now(UTC))
+
+
+def test_sem_estoque_true_so_com_tudo_certo():
+    """Pote vidro 2,5L (03/12): DISCOVERABLE, oferta viva, 0 nos canais e
+    sem problema. ativo, preço e motivo ficam como eram."""
+    assert _leitura(_parado()) == LeituraAnuncio(
+        preco=Decimal("99.00"), ativo=False, sem_estoque=True
+    )
+    dois_canais = [
+        {"fulfillmentChannelCode": "DEFAULT", "quantity": 0},
+        {"fulfillmentChannelCode": "AMAZON_NA", "quantity": 0},
+    ]
+    assert _leitura(_parado(canais=dois_canais)).sem_estoque is True
+    so_avisos = [_issue("WARNING"), _issue("INFO", categories=["MISSING_ATTRIBUTE"])]
+    assert _leitura(_parado(issues=so_avisos)).sem_estoque is True
+    # enforcements sem ação nenhuma também não barra.
+    vazio = [_issue("WARNING", enforcements={"actions": []})]
+    assert _leitura(_parado(issues=vazio)).sem_estoque is True
+
+
+@pytest.mark.parametrize(
+    ("corpo", "porque"),
+    [
+        (
+            _parado(
+                canais=[
+                    {"fulfillmentChannelCode": "DEFAULT", "quantity": 0},
+                    {"fulfillmentChannelCode": "AMAZON_NA", "quantity": 3},
+                ]
+            ),
+            "quantidade 3 na Amazon",
+        ),
+        (_parado(canais=[{"fulfillmentChannelCode": "AMAZON_NA"}]), "canal sem quantity"),
+        (_parado(canais=None), "sem fulfillmentAvailability na resposta"),
+        (_parado(canais=[]), "sem fulfillmentAvailability na resposta"),
+        (_parado(issues=None), "sem issues na resposta"),
+        (_parado(issues=[_issue("ERROR")]), "issue ERROR (18027)"),
+        (_parado(issues=[_issue(None)]), "issue sem severity (18027)"),
+        (
+            _parado(issues=[_issue("WARNING", categories=["QUALIFICATION_REQUIRED"])]),
+            "issue QUALIFICATION_REQUIRED (18027)",
+        ),
+        (_parado(oferta=None), "sem oferta ativa"),
+        (_parado(status=()), "status sem DISCOVERABLE"),
+    ],
+)
+def test_sem_estoque_false_com_o_que_barrou(corpo: dict[str, Any], porque: str):
+    leitura = _leitura(corpo)
+    assert leitura.ativo is False
+    assert (leitura.sem_estoque, leitura.sem_estoque_porque) == (False, porque)
+
+
+@pytest.mark.parametrize(
+    "acao",
+    ["LISTING_SUPPRESSED", "SEARCH_SUPPRESSED", "CATALOG_ITEM_REMOVED", "ATTRIBUTE_SUPPRESSED"],
+)
+def test_sem_estoque_false_com_cada_acao(acao: str):
+    issues = [_issue("WARNING", enforcements={"actions": [{"action": acao}]})]
+    leitura = _leitura(_parado(issues=issues))
+    assert leitura.sem_estoque is False
+    assert leitura.sem_estoque_porque == f"issue com ação {acao} (18027)"
+
+
+def test_sem_estoque_le_os_canais_da_resposta_e_nao_o_atributo():
+    """O atributo `fulfillment_availability` é o último enviado (0); o que
+    vale é o da resposta (5)."""
+    corpo = _parado(canais=[{"fulfillmentChannelCode": "DEFAULT", "quantity": 5}])
+    corpo["attributes"]["fulfillment_availability"] = [
+        {"fulfillment_channel_code": "DEFAULT", "quantity": 0}
+    ]
+    leitura = _leitura(corpo)
+    assert (leitura.sem_estoque, leitura.sem_estoque_porque) == (False, "quantidade 5 na Amazon")
+
+
+@pytest.mark.asyncio
+async def test_sem_estoque_sem_a_chave_quando_ativo_ou_nao_lido(esperas):
+    amz = AmazonFalsa()
+    # BUYABLE com 0 nos canais: está ativo, nada muda.
+    amz.anuncio("compravel", _parado(status=("BUYABLE", "DISCOVERABLE")))
+    amz.anuncio("limite", {"errors": [{"code": "QuotaExceeded"}]}, status=429)
+    compravel, sumido, limite = (
+        _vinculo(sku_produto="compravel"),
+        _vinculo(sku_produto="sumido"),
+        _vinculo(sku_produto="limite"),
+    )
+    out = await _ler(amz, [compravel, sumido, limite])
+    assert out[compravel.id] == LeituraAnuncio(preco=Decimal("99.00"), ativo=True)
+    assert out[sumido.id] == LeituraAnuncio(preco=None, motivo="anúncio não encontrado")
+    assert out[limite.id] == LeituraAnuncio(preco=None, motivo="limite de leituras da Amazon")
+    # 403: a conta inteira levanta, como sempre.
+    recusada = AmazonFalsa()
+    recusada.anuncio("x1", {"errors": [{"code": "Unauthorized"}]}, status=403)
+    with pytest.raises(conferencia_amazon.AcessoRecusadoError):
+        await _ler(recusada, [_vinculo(sku_produto="x1")])

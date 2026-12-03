@@ -89,7 +89,13 @@ async def test_preco_do_anuncio_sem_variacao_e_status():
     v1, v2 = _vinculo("MLB1"), _vinculo("MLB2")
     out = await _ler(ml, [v1, v2])
     assert out[v1.id] == LeituraAnuncio(preco=Decimal("59.00"), ativo=True)
-    assert out[v2.id] == LeituraAnuncio(preco=Decimal("99.90"), ativo=False)
+    # M-324: pausado sem sub_status não é "só sem estoque".
+    assert out[v2.id] == LeituraAnuncio(
+        preco=Decimal("99.90"),
+        ativo=False,
+        sem_estoque=False,
+        sem_estoque_porque="status paused, sub_status vazio",
+    )
     # Uma chamada só, com os campos que a conferência usa.
     assert ml.chamadas == [
         {
@@ -215,13 +221,26 @@ async def test_anuncio_encerrado_ou_moderado_nao_confere():
     encerrado, moderado, em_revisao = _vinculo("MLB1"), _vinculo("MLB2"), _vinculo("MLB3")
     out = await _ler(ml, [encerrado, moderado, em_revisao])
     assert out[encerrado.id] == LeituraAnuncio(
-        preco=None, ativo=False, motivo="anúncio encerrado — o envio pula"
+        preco=None,
+        ativo=False,
+        motivo="anúncio encerrado — o envio pula",
+        sem_estoque=False,
+        sem_estoque_porque="status closed, sub_status deleted",
     )
     assert out[moderado.id] == LeituraAnuncio(
-        preco=None, ativo=False, motivo="removido por moderação — o envio pula"
+        preco=None,
+        ativo=False,
+        motivo="removido por moderação — o envio pula",
+        sem_estoque=False,
+        sem_estoque_porque="status under_review, sub_status forbidden",
     )
     # Em revisão sem moderação o envio grava: confere.
-    assert out[em_revisao.id] == LeituraAnuncio(preco=Decimal("199.00"), ativo=False)
+    assert out[em_revisao.id] == LeituraAnuncio(
+        preco=Decimal("199.00"),
+        ativo=False,
+        sem_estoque=False,
+        sem_estoque_porque="status under_review, sub_status waiting_for_patch",
+    )
     # Os campos do multiget trazem o que a decisão usa.
     campos = ml.chamadas[0]["params"]["attributes"].split(",")
     assert {"status", "sub_status", "listing_type_id"} <= set(campos)
@@ -248,3 +267,40 @@ async def test_tipo_trocado_no_ml_nao_confere_como_no_envio():
     assert out[mesmo_tipo.id].preco == Decimal("99.00")
     # Sem tipo no vínculo não há o que conferir (como o envio sem tipo na conta).
     assert out[sem_tipo.id].preco == Decimal("99.00")
+
+
+@pytest.mark.asyncio
+async def test_pausado_so_por_falta_de_estoque():
+    """M-324: fora de `active`, `sem_estoque` True só pausado com o sub_status
+    exatamente ["out_of_stock"]; o resto é False. Ativo ou sem status: sem a
+    chave (None). Preço, ativo e motivo ficam como eram."""
+    ml = MLFalso()
+    ml.itens["MLB1"] = _item("MLB1", price=59, status="paused", sub_status=["out_of_stock"])
+    ml.itens["MLB2"] = _item("MLB2", price=59, status="paused", sub_status=[])
+    ml.itens["MLB3"] = _item("MLB3", price=59, status="paused", sub_status=["paused_by_seller"])
+    ml.itens["MLB4"] = _item(
+        "MLB4", price=59, status="paused", sub_status=["out_of_stock", "paused_by_seller"]
+    )
+    ml.itens["MLB5"] = _item("MLB5", price=59, status="closed", sub_status=["out_of_stock"])
+    ml.itens["MLB6"] = _item("MLB6", price=59, status="active", sub_status=["out_of_stock"])
+    vs = {mlb: _vinculo(mlb) for mlb in ("MLB1", "MLB2", "MLB3", "MLB4", "MLB5", "MLB6")}
+    out = await _ler(ml, list(vs.values()))
+
+    assert out[vs["MLB1"].id] == LeituraAnuncio(
+        preco=Decimal("59.00"), ativo=False, sem_estoque=True
+    )
+    for mlb in ("MLB2", "MLB3", "MLB4"):
+        leitura = out[vs[mlb].id]
+        assert (leitura.preco, leitura.ativo, leitura.motivo) == (Decimal("59.00"), False, None)
+        assert leitura.sem_estoque is False, mlb
+        assert leitura.sem_estoque_porque.startswith("status paused"), mlb
+    encerrado = out[vs["MLB5"].id]
+    assert (encerrado.preco, encerrado.ativo) == (None, False)
+    assert encerrado.motivo == conferencia_ml.MOTIVO_ENCERRADO
+    assert encerrado.sem_estoque is False
+    assert out[vs["MLB6"].id] == LeituraAnuncio(preco=Decimal("59.00"), ativo=True)
+    # O sub_status já vem no multiget (nenhum campo a mais).
+    assert "sub_status" in conferencia_ml.CAMPOS.split(",")
+    assert len(ml.chamadas) == 1
+    # Sem status: sem a chave.
+    assert conferencia_ml.leitura_do_item({"price": 10}, None).sem_estoque is None
