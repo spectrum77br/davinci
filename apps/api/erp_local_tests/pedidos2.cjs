@@ -1138,6 +1138,8 @@ test('01/12: Status shows what Logística keeps of each order on the page (the a
  const lote=()=>e.calls('/api/pedidos-venda/logistica');
  assert.deepEqual(lote().map(c=>[c.method,c.body,c.credentials]),[['POST',{numeros:['303455','310854','311214','311299']},'same-origin']]);
  assert.equal(e.css(d.querySelector('table.pv-grid col.pv-col-status')).width,'150px');
+ // 03/12/2026: num navegador de verdade o Status usa a sobra da tela (150 a 320px); com o painel aberto desconta os 480px dele.
+ assert.match(realCss,/\.pv-grid \.pv-col-status\{width:150px;width:clamp\(150px,calc\(100vw - 1256px\),320px\)\}body\[data-painel-lateral\] \.pv-grid \.pv-col-status\{width:150px;width:clamp\(150px,calc\(100vw - 1736px\),320px\)\}/);
  const b=e.cell('2000016301250687','Status').querySelector('[data-pv-status]');
  assert.equal(b.textContent,'Pago | Enviado');assert.match(b.title,/^Pago \| Enviado · Objeto em transferência .* — clique para ver o envio e a localização$/);
  assert.equal(e.cell('2000019863142634','Status').textContent,'Pago | Pronto para enviar | Etiqueta impressa');

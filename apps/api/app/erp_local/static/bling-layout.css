@@ -866,7 +866,10 @@ body.embedded[data-screen=orders] header #refresh,body.embedded[data-screen=orde
 .pv-grid>thead>tr>th{background:rgb(243,244,246);padding:0 8px;font-size:11px;font-weight:600;line-height:14px;text-transform:none;letter-spacing:0}
 .pv-grid>tbody>tr>td{padding:6px 8px}
 .pv-grid .pv-col-pick{width:34px}.pv-grid .pv-col-numero{width:78px}.pv-grid .pv-col-data{width:88px}.pv-grid .pv-col-cliente{width:210px}
-.pv-grid .pv-col-status{width:150px}.pv-grid .pv-col-envio{width:104px}.pv-grid td.pv-envio.is-flex{font-weight:600}.pv-grid td.pv-envio.is-cadastro{color:rgb(100,116,139)}.pv-grid .pv-col-previsao_entrega{width:96px}.pv-grid .pv-col-total{width:96px}.pv-grid .pv-col-situacao{width:196px}.pv-grid .pv-col-conta{width:170px}.pv-grid .pv-col-pedido_marketplace{width:214px}
+/* 03/12/2026 (pedido do dono): com a lista indo até o fim da tela, o Status usa a sobra para mostrar o texto
+   inteiro: de 150px (como era) até 320px. 1256px = as outras colunas padrão (1208) + as margens da tela; com o
+   painel do lado aberto a lista perde 480px. Tela estreita fica como era, sem rolagem a mais. */
+.pv-grid .pv-col-status{width:150px;width:clamp(150px,calc(100vw - 1256px),320px)}body[data-painel-lateral] .pv-grid .pv-col-status{width:150px;width:clamp(150px,calc(100vw - 1736px),320px)}.pv-grid .pv-col-envio{width:104px}.pv-grid td.pv-envio.is-flex{font-weight:600}.pv-grid td.pv-envio.is-cadastro{color:rgb(100,116,139)}.pv-grid .pv-col-previsao_entrega{width:96px}.pv-grid .pv-col-total{width:96px}.pv-grid .pv-col-situacao{width:196px}.pv-grid .pv-col-conta{width:170px}.pv-grid .pv-col-pedido_marketplace{width:214px}
 .pv-grid .pv-col-produtos{width:300px}.pv-grid .pv-col-sku{width:170px}
 .pv-grid .pv-col-resto{width:auto}.pv-grid>thead>tr>.pv-resto,.pv-grid>tbody>tr>.pv-resto{padding:0}
 .pv-grid .pv-col-produtos_categoria,.pv-grid .pv-col-produtos_condicoes,.pv-grid .pv-col-centro_custo,.pv-grid .pv-col-tag_envio{width:130px}
