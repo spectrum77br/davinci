@@ -18,6 +18,7 @@ from app.erp_local.core import ERPError
 
 BRASILIA = ZoneInfo("America/Sao_Paulo")
 OPENING = "saldo e reserva de abertura"
+SALE = "envio"  # a sale's link to the exit it made (bling_mirror.attribute)
 PERIOD = ("periodo", "Período inválido.", 422)
 # created_at is UTC text (erp.now()): a day more on each bound keeps the text order safe, the
 # exact window is checked on the moments themselves.
@@ -110,6 +111,52 @@ def summary(db, de, ate):
     for product in products.values():
         product["entrada"], product["saida"] = str(product["entrada"]), str(product["saida"])
     return {"de": de, "ate": ate, "produtos": list(products.values())}
+
+
+def shipped_orders(db, de, ate):
+    """M-380 (03/12/2026): every product's orders among its exits in the period, the same ones
+    the detail shows as "pedido" (links of source 'envio' with a number; a kit's order on each of
+    its parts, as the mirror links them), each once, oldest posting first. Each order comes with
+    the Brasília day(s) of its exit postings' created_at (what puts the units in that day's
+    exits), never the order's shipped_at. Exits by hand, transfers and the rest are left out. One
+    read of the postings and one of the links, whatever the number of products."""
+    start, end = window(de, ate)
+    exits = {
+        movement_id: (sku, moment.astimezone(BRASILIA).date().isoformat())
+        for movement_id, sku, delta, moment in _postings(db, start, end)
+        if delta < 0
+    }
+    orders = {}
+    if exits:
+        try:
+            links = db.execute(
+                "SELECT o.movement_id,o.number FROM movement_orders o JOIN movements m "
+                "ON m.id=o.movement_id WHERE o.source=? AND m.created_at>=? AND m.created_at<? "
+                "ORDER BY m.id,o.rowid",
+                (SALE, (start - MARGIN).isoformat(), (end + MARGIN).isoformat()),
+            ).fetchall()
+        except sqlite3.OperationalError:  # the links table appears with the mirror's first round
+            links = []
+        for link in links:
+            found = exits.get(link["movement_id"])
+            number = str(link["number"] or "")
+            if found is None or not number:
+                continue
+            sku, day = found
+            days = orders.setdefault(sku, {}).setdefault(number, [])
+            if day not in days:
+                days.append(day)
+    return {
+        "de": de,
+        "ate": ate,
+        "produtos": [
+            {
+                "sku": sku,
+                "pedidos": [{"numero": n, "dias": sorted(days)} for n, days in numbers.items()],
+            }
+            for sku, numbers in orders.items()
+        ],
+    }
 
 
 def code(db, sku):

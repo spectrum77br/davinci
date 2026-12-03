@@ -61,6 +61,7 @@ CAMPOS = {
     "saida",
     "saldo",
     "reserva",
+    "pedidos_enviados",  # M-380
     "conferido",
     "conferido_por",
     "conferido_em",
@@ -278,6 +279,7 @@ async def test_lista_campos_somas_saldo_e_conferido(db, client, auth_as, erp, ce
         "saida": 3,
         "saldo": 423,
         "reserva": 1,
+        "pedidos_enviados": [],  # saídas sem pedido ligado
         "conferido": True,
         "conferido_por": "harry potter",
     }
@@ -692,6 +694,12 @@ async def test_saidas_menos_3_sao_2_manuais_e_1_venda_e_a_sem_pedido_e_ajuste(
         == 20
         == sum(x["quantidade"] for x in r.json())
     )
+    # M-380: na lista, os mesmos pedidos de /saidas, uma vez cada (o 330200 está em dois
+    # lançamentos); a saída manual (S7), a transferência (T12) e o ajuste não entram.
+    assert next(x for x in lista if x["sku"] == "a001.ci")["pedidos_enviados"] == [
+        "330100",
+        "330200",
+    ]
     assert (await _pegar(client, "/entradas", sku="a001.ci", de=DIA, ate=DIA)).json() == []
 
 
@@ -764,7 +772,8 @@ async def test_erp_fora_e_503_nunca_zero(client, auth_as, erp, cena, monkeypatch
 
 @pytest.mark.asyncio
 async def test_uma_pergunta_ao_erp_para_a_lista_inteira(client, auth_as, erp, cena, monkeypatch):
-    """Sem consulta por produto: a lista faz UMA leitura do ERP, com cabeçalhos de leitura."""
+    """Sem consulta por produto: a lista faz UMA leitura das somas e (M-380) UMA dos pedidos
+    enviados no ERP, para todos os códigos, com cabeçalhos de leitura."""
     pedidos = []
     original = svc._TRANSPORTE_ERP
 
@@ -776,10 +785,224 @@ async def test_uma_pergunta_ao_erp_para_a_lista_inteira(client, auth_as, erp, ce
     monkeypatch.setattr(svc, "_TRANSPORTE_ERP", Contando())
     auth_as(cena.admin)
     assert (await _pegar(client, "", de="2026-11-02", ate=DIA)).status_code == 200
-    assert len(pedidos) == 1
-    assert pedidos[0].url.path == "/api/erp-local/movimentacao"
-    assert pedidos[0].url.host == _host_do_erp()
-    assert pedidos[0].headers["x-erp-role"] == "user"
+    assert len(pedidos) == 2
+    assert sorted(p.url.path for p in pedidos) == [
+        "/api/erp-local/movimentacao",
+        "/api/erp-local/movimentacao/pedidos",
+    ]
+    for p in pedidos:
+        assert p.url.host == _host_do_erp()
+        assert p.headers["x-erp-role"] == "user"
+        assert "sku" not in p.url.params
+
+
+# --------------------------------------------------------------- M-380: pedidos enviados
+
+DIA2 = "2026-12-02"
+
+
+def _saidas_m380(erp) -> None:
+    """Vendas, manuais e transferência de a001.ci e a001.pi nos dias 1 e 2."""
+    # Pedido com dois códigos: aparece nos dois.
+    m = lancar(erp, "a001.ci", -1, brasilia(DIA, 9))
+    ligar(erp, m, "330300", 1, "envio", brasilia(DIA, 8, 59))
+    m = lancar(erp, "a001.pi", -1, brasilia(DIA, 9))
+    ligar(erp, m, "330300", 1, "envio", brasilia(DIA, 8, 59))
+    # Pedido em dois lançamentos do mesmo código: uma vez.
+    m3 = lancar(erp, "a001.ci", -2, brasilia(DIA, 10))
+    m4 = lancar(erp, "a001.ci", -1, brasilia(DIA, 10, 1))
+    ligar(erp, m3, "330301", 2, "envio", brasilia(DIA, 9, 59))
+    ligar(erp, m4, "330301", 1, "envio", brasilia(DIA, 9, 59))
+    # Saída manual, transferência e o resto do lançamento ("Ajuste automático"): fora.
+    m = lancar(erp, "a001.ci", -5, brasilia(DIA, 11))
+    ligar(erp, m, "S7", 2, "saida", brasilia(DIA, 10, 59), "avaria", "harry potter")
+    ligar(erp, m, "T12", 2, "transferencia", brasilia(DIA, 10, 59), "ci --> pi")
+    lancar(erp, "a001.pi", -4, brasilia(DIA, 15))  # saída sem pedido
+    # Entrada (devolução, por exemplo) com o mesmo número de venda: não é saída.
+    m = lancar(erp, "a001.pi", 1, brasilia(DIA, 16))
+    ligar(erp, m, "330399", 1, "envio", brasilia(DIA, 15, 59))
+    # Lançamento às 23:30 de Brasília (02:30 UTC do dia 2): é do dia 1.
+    m = lancar(erp, "a001.ci", -1, brasilia(DIA, 23, 30))
+    ligar(erp, m, "330302", 1, "envio", brasilia(DIA, 23, 29))
+    # Pedido que saiu (shipped_at) às 23:58 do dia 1, lançamento às 00:05 do dia 2: é do dia 2.
+    m = lancar(erp, "a001.pi", -1, brasilia(DIA2, 0, 5))
+    ligar(erp, m, "330303", 1, "envio", brasilia(DIA, 23, 58))
+    # Pedido em dois dias no mesmo código.
+    m8 = lancar(erp, "a001.pi", -1, brasilia(DIA, 12))
+    m9 = lancar(erp, "a001.pi", -1, brasilia(DIA2, 12))
+    ligar(erp, m8, "330304", 1, "envio", brasilia(DIA, 11, 59))
+    ligar(erp, m9, "330304", 1, "envio", brasilia(DIA2, 11, 59))
+
+
+@pytest.mark.asyncio
+async def test_m380_pedidos_enviados_de_cada_codigo(db, client, auth_as, erp, cena):
+    _saidas_m380(erp)
+    auth_as(cena.admin)
+
+    async def pedidos_da_lista(de, ate):
+        r = await _pegar(client, "", de=de, ate=ate)
+        assert r.status_code == 200, r.text
+        # O dia de cada pedido fica no servidor: a linha só ganha pedidos_enviados.
+        assert all(set(x) == CAMPOS for x in r.json()["data"])
+        return {x["sku"]: x["pedidos_enviados"] for x in r.json()["data"]}
+
+    assert await pedidos_da_lista(DIA, DIA) == {
+        "a001.ci": ["330300", "330301", "330302"],
+        "a001.pi": ["330300", "330304"],
+        "a002.pi": [],
+        "b009.pi": [],
+        "z2825": [],
+    }
+    dois = await pedidos_da_lista(DIA, DIA2)
+    assert dois["a001.ci"] == ["330300", "330301", "330302"]
+    assert dois["a001.pi"] == ["330300", "330303", "330304"]
+    so_dia2 = await pedidos_da_lista(DIA2, DIA2)
+    assert (so_dia2["a001.ci"], so_dia2["a001.pi"]) == ([], ["330303", "330304"])
+
+    # Os mesmos pedidos que /saidas mostra, código a código.
+    for sku in ("a001.ci", "a001.pi"):
+        saidas = (await _pegar(client, "/saidas", sku=sku, de=DIA, ate=DIA2)).json()
+        assert {x["pedido"] for x in saidas if x["pedido"]} == set(dois[sku]), sku
+
+    # O dia de cada pedido, no servidor: o do lançamento em Brasília, nunca o shipped_at.
+    d1, d2 = date(2026, 12, 1), date(2026, 12, 2)
+    dias = await svc.pedidos_enviados(d1, d2)
+    assert dias == {
+        "a001.ci": {"330300": [d1], "330301": [d1], "330302": [d1]},
+        "a001.pi": {"330300": [d1], "330303": [d2], "330304": [d1, d2]},
+    }
+    # A leitura do ERP, uma para todos os códigos, com os dias em texto.
+    with erp.connection() as banco:
+        lido = relatorio.shipped_orders(banco, DIA, DIA2)
+    assert lido["produtos"] == [
+        {
+            "sku": "a001.ci",
+            "pedidos": [
+                {"numero": "330300", "dias": [DIA]},
+                {"numero": "330301", "dias": [DIA]},
+                {"numero": "330302", "dias": [DIA]},
+            ],
+        },
+        {
+            "sku": "a001.pi",
+            "pedidos": [
+                {"numero": "330300", "dias": [DIA]},
+                {"numero": "330303", "dias": [DIA2]},
+                {"numero": "330304", "dias": [DIA, DIA2]},
+            ],
+        },
+    ]
+    # Rodar 2x: o mesmo.
+    assert await pedidos_da_lista(DIA, DIA2) == dois
+
+
+@pytest.mark.asyncio
+async def test_m380_kit_o_pedido_aparece_em_cada_peca(db, client, auth_as, erp, cena):
+    """O kit do ERP (demo.kit = demo.aparelho + demo.fone) vendido: o espelho liga a venda à
+    saída de cada peça, e o pedido aparece nas duas linhas, como em /saidas."""
+    for sku in ("demo.aparelho", "demo.fone"):
+        db.add(
+            Product(
+                user_id=cena.admin.id,
+                sku=sku,
+                name=sku,
+                stock=1,
+                reserved_stock=0,
+                min_stock=0,
+                situacao="A",
+                formato="S",
+            )
+        )
+    await db.commit()
+    lancar(erp, "demo.aparelho", -1, brasilia(DIA, 10))
+    lancar(erp, "demo.fone", -1, brasilia(DIA, 10))
+    venda = {
+        "number": "330900",
+        "shipped": brasilia(DIA, 9, 59).isoformat(),
+        "situation": "15",
+        "items": [{"sku": "demo.kit", "quantity": 1}],
+    }
+    agora = brasilia(DIA, 12).astimezone(UTC)
+    assert bling_mirror.attribute(erp, lambda _sql: [venda], now=agora) == {"pairs": 2}
+    auth_as(cena.admin)
+    r = await _pegar(client, "", de=DIA, ate=DIA)
+    assert r.status_code == 200, r.text
+    linhas = {x["sku"]: x for x in r.json()["data"]}
+    for sku in ("demo.aparelho", "demo.fone"):
+        assert linhas[sku]["pedidos_enviados"] == ["330900"], sku
+        saidas = (await _pegar(client, "/saidas", sku=sku, de=DIA, ate=DIA)).json()
+        assert [x["pedido"] for x in saidas] == ["330900"], sku
+
+
+@pytest.mark.asyncio
+async def test_m380_usuario_de_uma_tag_so_os_pedidos_das_suas_linhas(
+    db, client, auth_as, erp, cena, monkeypatch
+):
+    monkeypatch.setattr(svc, "SO_ADMINISTRADOR", False)
+    _saidas_m380(erp)
+    pi = await _usuario(db, "operador pi", UserRole.USER, tags=["pi"])
+    auth_as(pi)
+    r = await _pegar(client, "", de=DIA, ate=DIA)
+    assert r.status_code == 200, r.text
+    assert {x["sku"]: x["pedidos_enviados"] for x in r.json()["data"]} == {
+        "a001.pi": ["330300", "330304"],
+        "a002.pi": [],
+        "b009.pi": [],
+    }
+
+
+@pytest.mark.asyncio
+async def test_m380_leitura_dos_pedidos_fora_e_503_nunca_zero(
+    client, auth_as, erp, cena, monkeypatch
+):
+    """As somas respondem, a leitura dos pedidos não: 503, nunca pedidos vazios."""
+    original = svc._TRANSPORTE_ERP
+    auth_as(cena.admin)
+
+    def so_os_pedidos(resposta):
+        class SoOsPedidos(httpx.AsyncBaseTransport):
+            async def handle_async_request(self, request):
+                if request.url.path == svc.ROTA_PEDIDOS:
+                    return resposta(request)
+                return await original.handle_async_request(request)
+
+        return SoOsPedidos()
+
+    def fora(_request):
+        raise httpx.ConnectError("fora")
+
+    def passou_do_tempo(_request):
+        raise httpx.ReadTimeout("tempo")
+
+    def pedido(numero, dias):
+        return {"produtos": [{"sku": "a001.ci", "pedidos": [{"numero": numero, "dias": dias}]}]}
+
+    for resposta in (
+        fora,
+        passou_do_tempo,
+        lambda _r: httpx.Response(404, json={"detail": "Not Found"}),  # ERP sem a rota nova
+        lambda _r: httpx.Response(500, json={"code": "x"}),
+        lambda _r: httpx.Response(200, text="não é json"),
+        lambda _r: httpx.Response(200, json=[]),
+        lambda _r: httpx.Response(200, json={"produtos": [{"sku": "a001.ci"}]}),
+        lambda _r: httpx.Response(200, json=pedido("", [DIA])),
+        lambda _r: httpx.Response(200, json=pedido(330300, [DIA])),
+        lambda _r: httpx.Response(200, json=pedido("330300", ["01/12/2026"])),
+        lambda _r: httpx.Response(200, json=pedido("330300", ["2026-02-30"])),
+    ):
+        monkeypatch.setattr(svc, "_TRANSPORTE_ERP", so_os_pedidos(resposta))
+        r = await _pegar(client, "", de=DIA, ate=DIA)
+        assert r.status_code == 503, r.text
+        assert r.json()["detail"] == {
+            "code": "movimentacao_indisponivel",
+            "message": "Não foi possível ler a movimentação.",
+        }
+        # O detalhe não lê os pedidos: segue respondendo.
+        r = await _pegar(client, "/saidas", sku="a001.ci", de=DIA, ate=DIA)
+        assert r.status_code == 200, r.text
+    # A leitura boa volta: 200.
+    monkeypatch.setattr(svc, "_TRANSPORTE_ERP", original)
+    assert (await _pegar(client, "", de=DIA, ate=DIA)).status_code == 200
 
 
 # --------------------------------------------------------------- a Descrição (título limpo)

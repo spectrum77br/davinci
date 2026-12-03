@@ -12,8 +12,8 @@ De onde vem cada coisa:
   * Entrada e saída: os lançamentos FÍSICOS do ERP (o espelho do Bling), nos dias de Brasília;
     fora a reserva (físico 0) e o "saldo e reserva de abertura" (05/11). O banco do ERP é outro:
     o servidor pergunta ao serviço `erp` pela rede interna (settings.erp_interno_url, como
-    services/produto_cadastros.py), em duas rotas só de leitura (erp_local/movement_report.py).
-    Uma pergunta para a lista inteira, nunca uma por produto.
+    services/produto_cadastros.py), em rotas só de leitura (erp_local/movement_report.py).
+    Uma pergunta para a lista inteira (mais uma para os pedidos, M-380), nunca uma por produto.
   * Saldo (físico) e reserva: os de agora do Controle de Estoque (products.stock + reserva).
   * Conferido: a marca mais nova do período em stock_checks (aba Estoque), com a mesma regra de
     quem vê do Controle de Estoque; basta um dia.
@@ -21,6 +21,10 @@ De onde vem cada coisa:
     envio (erp_local/numero.py); a tag de envio é a coluna de tag em que o código aparece na aba
     Produtos (a regra de erp_local/static/product-number.js, aqui no servidor); a Condição é a
     do cadastro. Sem os cadastros: número = o código, sem tag e sem Condição.
+  * Pedidos enviados (M-380): os números de pedido, sem repetir, das saídas do código no período
+    (os mesmos que /saidas mostra em "pedido"; kit: em cada peça), numa terceira rota só de
+    leitura do ERP, uma para todos os códigos. Saída manual, transferência e "Ajuste automático"
+    não entram. O dia de cada pedido (o do lançamento da saída, em Brasília) fica no servidor.
   * O detalhe de um produto: cada venda é uma linha por pedido (hora em que saiu, quem vazio);
     entrada/saída manual (E3/S7, M-252) e transferência (T12, M-245) ligadas pelo espelho
     trazem a hora, o nome e a observação delas; o resto do lançamento é "Ajuste automático".
@@ -29,6 +33,7 @@ De onde vem cada coisa:
 
 from __future__ import annotations
 
+import asyncio
 import re
 import unicodedata
 from dataclasses import dataclass
@@ -81,6 +86,7 @@ ATOR_ERP = "davinci-api/movimentacao"  # cabeçalho HTTP: só ASCII
 TIMEOUT_ERP = 25.0
 ROTA_LISTA = "/api/erp-local/movimentacao"
 ROTA_LANCAMENTOS = "/api/erp-local/movimentacao/lancamentos"
+ROTA_PEDIDOS = "/api/erp-local/movimentacao/pedidos"  # M-380
 
 # Origem de cada ligação no espelho (erp_local/bling_mirror.py).
 VENDA, TRANSFERENCIA, MANUAIS = "envio", "transferencia", ("entrada", "saida")
@@ -481,6 +487,52 @@ async def _conferidos(
     }
 
 
+def _dia_do_erp(v: Any) -> date:
+    texto = v if isinstance(v, str) else ""
+    if not _DIA.match(texto):
+        raise ErpForaError
+    try:
+        return date.fromisoformat(texto)
+    except ValueError:
+        raise ErpForaError from None
+
+
+async def pedidos_enviados(de: date, ate: date) -> dict[str, dict[str, list[date]]]:
+    """M-380: os pedidos das saídas de cada código no período, numa leitura só do ERP (para
+    todos os códigos): {código do ERP: {pedido: [dias]}}, os pedidos na ordem do ERP (o
+    lançamento mais antigo primeiro), sem repetir. O dia é o do lançamento da saída em Brasília
+    (o que põe a peça na Saída do dia), nunca o shipped_at do pedido; fica aqui no servidor.
+    Resposta que não dá para ler: ErpForaError (503), nunca pedidos zerados."""
+    dados = await ler_erp(ROTA_PEDIDOS, {"de": de.isoformat(), "ate": ate.isoformat()})
+    produtos = dados.get("produtos")
+    if not isinstance(produtos, list):
+        raise ErpForaError
+    out: dict[str, dict[str, list[date]]] = {}
+    for item in produtos:
+        if (
+            not isinstance(item, dict)
+            or not isinstance(item.get("sku"), str)
+            or not isinstance(item.get("pedidos"), list)
+        ):
+            raise ErpForaError
+        pedidos = out.setdefault(item["sku"], {})
+        for pedido in item["pedidos"]:
+            if (
+                not isinstance(pedido, dict)
+                or not isinstance(pedido.get("numero"), str)
+                or not pedido["numero"]
+                or not isinstance(pedido.get("dias"), list)
+            ):
+                raise ErpForaError
+            dias = pedidos.setdefault(pedido["numero"], [])
+            for valor in pedido["dias"]:
+                dia = _dia_do_erp(valor)
+                if dia not in dias:
+                    dias.append(dia)
+            dias.sort()
+    return out
+
+
 async def lista(
     session: AsyncSession, user: User, de: date, ate: date
 ) -> tuple[list[dict], list[str]]:
@@ -495,7 +547,17 @@ async def lista(
             .order_by(Product.sku)
         )
     ).all()
-    dados = await ler_erp(ROTA_LISTA, {"de": de.isoformat(), "ate": ate.isoformat()})
+    # As somas e (M-380) os pedidos das saídas: duas leituras do ERP ao mesmo tempo, cada uma para
+    # todos os códigos. Qualquer uma que falhe: 503, nunca zero.
+    dados, pedidos_erp = await asyncio.gather(
+        ler_erp(ROTA_LISTA, {"de": de.isoformat(), "ate": ate.isoformat()}),
+        pedidos_enviados(de, ate),
+        return_exceptions=True,
+    )
+    if isinstance(dados, BaseException):
+        raise dados
+    if isinstance(pedidos_erp, BaseException):
+        raise pedidos_erp
     linhas_erp = dados.get("produtos")
     if not isinstance(linhas_erp, list):
         raise ErpForaError
@@ -555,6 +617,8 @@ async def lista(
         descricao = (titulo_limpo(nome, c.cor, [], c.china) if c else nome) if nome else None
         marca = conferidos.get(p.sku)
         reserva = int(p.reserved_stock or 0)
+        # M-380: pelo código como o ERP o guarda (o mesmo das somas); sem ele, nenhum.
+        pedidos = pedidos_erp.get(no_erp["sku"], {}) if no_erp else {}
         out.append(
             {
                 "sku": p.sku,
@@ -572,6 +636,7 @@ async def lista(
                 "saida": _num(_dec(no_erp.get("saida", 0))) if no_erp else 0,
                 "saldo": int(p.stock or 0) + reserva,
                 "reserva": reserva,
+                "pedidos_enviados": list(pedidos),
                 "conferido": marca is not None,
                 "conferido_por": marca[0] if marca else None,
                 "conferido_em": _iso(marca[1]) if marca else None,

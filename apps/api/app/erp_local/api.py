@@ -1993,6 +1993,15 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
             db.execute("BEGIN")
             return movement_report.summary(db, de, ate)
 
+    # M-380 (03/12/2026): the orders of every product's exits in the period, in one read.
+    @app.get("/api/erp-local/movimentacao/pedidos")
+    def movement_shipped_orders(de: str = "", ate: str = ""):
+        from app.erp_local import movement_report
+
+        with erp.connection() as db:
+            db.execute("BEGIN")
+            return movement_report.shipped_orders(db, de, ate)
+
     @app.get("/api/erp-local/movimentacao/lancamentos")
     def movement_postings(sku: str = "", de: str = "", ate: str = ""):
         from app.erp_local import movement_report

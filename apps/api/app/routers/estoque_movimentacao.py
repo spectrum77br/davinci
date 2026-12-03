@@ -8,8 +8,9 @@ nao_encontrado). Nada guardado entre pessoas. Regras e fontes em services/estoqu
 
   GET /api/estoque/movimentacao?de=AAAA-MM-DD&ate=AAAA-MM-DD
       {"data": [{sku, numero, tag_envio, nome, produto_modelo, cor, condicao, categoria, situacao,
-      tag, descricao, entrada, saida, saldo, reserva, conferido, conferido_por, conferido_em}],
-      "periodo": {de, ate}, "tags_envio": [...]}  (numero, tag_envio, condicao: M-379)
+      tag, descricao, entrada, saida, saldo, reserva, pedidos_enviados, conferido, conferido_por,
+      conferido_em}], "periodo": {de, ate}, "tags_envio": [...]}  (numero, tag_envio, condicao:
+      M-379; pedidos_enviados, os números de pedido das saídas no período, sem repetir: M-380)
   GET /api/estoque/movimentacao/entradas?sku=&de=&ate=
       [{data_hora, quem, quantidade, observacao}], mais nova primeiro
   GET /api/estoque/movimentacao/saidas?sku=&de=&ate=
