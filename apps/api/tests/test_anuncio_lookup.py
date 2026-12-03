@@ -8,6 +8,7 @@ a busca é por ID (1-2 chamadas) e o vínculo sai só pro que casou por SKU.
 from __future__ import annotations
 
 import uuid
+from datetime import UTC, datetime
 
 import pytest
 import pytest_asyncio
@@ -28,13 +29,20 @@ from app.models import (
     UserRole,
     UserStatus,
 )
+from app.schemas.sync import AnuncioLookupOut
 from app.security.cipher import encrypt_json
+from app.services import anuncio_lookup as anuncio_lookup_mod
 from app.services.anuncio_lookup import (
+    _grava_marca_catalogo,
+    _status_como_varredura,
     lookup_anuncio,
     parece_id_anuncio,
     plataforma_do_id,
     vincular_anuncio,
 )
+from app.services.auto_link import _marca_catalogo_ml
+from app.services.marketplaces.ml import _iter_ml_variants
+from app.services.pricing.anuncios import info_celula_catalogo, resolver_anuncios
 
 
 @pytest_asyncio.fixture
@@ -782,3 +790,464 @@ async def test_lookup_id_desconhecido_nao_encontra(db: AsyncSession, user: User,
     assert dados["encontrado"] is False
     assert dados["motivo"] == "nao_encontrado"
     assert dados["plataforma"] == "shopee"
+
+
+# ------------------------------------------- M-342: marca de catálogo do ML
+
+# Os campos que a marca grava (a varredura grava os mesmos).
+_CAMPOS_MARCA = (
+    "catalog_listing",
+    "catalog_product_id",
+    "catalogo_relacionado",
+    "catalogo_lido_em",
+    "anuncio_status",
+)
+
+# As chaves de cada variação na resposta — nada de "raw" nem campo novo.
+_CHAVES_VARIACAO = {
+    "variation_id", "variacao", "sku", "estado", "listing_type", "product_id",
+    "produto_nome", "estoque_bling", "estoque_anuncio", "link_id", "sku_anterior",
+}
+
+_SEM_CHAVE = object()
+
+
+def _corpo_ml(
+    item_id: str,
+    *,
+    sku: str,
+    status: str = "active",
+    listing_type_id: str = "gold_pro",
+    catalogo: object = True,
+    relacoes: object = _SEM_CHAVE,
+) -> dict:
+    """Item do ML como o /items/{id} devolve (sem variações). `catalogo` =
+    _SEM_CHAVE tira a chave catalog_listing do item."""
+    body: dict = {
+        "id": item_id,
+        "seller_id": 7,  # bate com creds["user_id"]
+        "title": "C58 PRO 6.256 AVULSO",
+        "listing_type_id": listing_type_id,
+        "available_quantity": 5,
+        "price": 1009.0,
+        "status": status,
+        "attributes": [{"id": "SELLER_SKU", "value_name": sku}],
+    }
+    if catalogo is not _SEM_CHAVE:
+        body["catalog_listing"] = catalogo
+        body["catalog_product_id"] = "MLB24310450" if catalogo is True else None
+    if relacoes is not _SEM_CHAVE:
+        body["item_relations"] = relacoes
+    return body
+
+
+def _fake_ml(monkeypatch, body: dict) -> list[str]:
+    """Simula o /items/{id}; devolve a lista das chamadas feitas."""
+    from app.services.marketplaces import ml as ml_mod
+
+    chamadas: list[str] = []
+
+    async def _fake_get_item(self, item_id):  # noqa: ANN001
+        chamadas.append(item_id)
+        return dict(body)
+
+    monkeypatch.setattr(ml_mod.MercadoLivreClient, "get_item", _fake_get_item)
+    return chamadas
+
+
+def _marca_da_varredura(body: dict) -> ProductLink:
+    """O que a varredura (Vincular Automático) grava para o mesmo item."""
+    ref = ProductLink()
+    _marca_catalogo_ml(ref, next(iter(_iter_ml_variants(body))))
+    return ref
+
+
+async def _link_do_anuncio(db: AsyncSession, ext: str) -> ProductLink:
+    links = (
+        await db.execute(select(ProductLink).where(ProductLink.external_id == ext))
+    ).scalars().all()
+    assert len(links) == 1
+    await db.refresh(links[0])
+    return links[0]
+
+
+def _confere_resposta(out: dict) -> None:
+    assert "raw" not in out
+    for v in out["variacoes"]:
+        assert set(v) == _CHAVES_VARIACAO
+    AnuncioLookupOut.model_validate(out)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", ["active", "paused"])
+async def test_vincular_ml_grava_marca_de_catalogo_no_vinculo_novo(
+    db: AsyncSession, user: User, monkeypatch, status: str
+):
+    """Caso do dono (03/12, fiore, C58 PRO): o vínculo criado pelo botão de
+    Produtos nascia sem a marca, e a coluna ML Catálogo mostrava "Sem anúncio
+    vinculado nesta conta" até o Vincular das 12:12. Agora sai marcado na hora,
+    com os mesmos campos da varredura (fora a hora da leitura)."""
+    integ = await _make_integration(db, user, IntegrationPlatform.ML, Marketplace.ML)
+    p = Product(user_id=user.id, sku="dg1049.pi", name="C58 PRO", stock=7, min_stock=0)
+    db.add(p)
+    await db.commit()
+    body = _corpo_ml("MLB5646844281", sku="dg1049.pi", status=status)
+    chamadas = _fake_ml(monkeypatch, body)
+
+    out = await vincular_anuncio(
+        db, user, external_id="MLB5646844281", integration_id=integ.id
+    )
+    assert out["criados"] == 1
+    assert chamadas == ["MLB5646844281"]  # nenhuma leitura nova no ML
+    _confere_resposta(out)
+
+    link = await _link_do_anuncio(db, "MLB5646844281")
+    ref = _marca_da_varredura(body)
+    assert link.catalog_listing is True
+    assert link.catalog_product_id == "MLB24310450"
+    assert link.catalogo_relacionado is None
+    assert link.catalogo_lido_em is not None
+    assert link.anuncio_status == status  # ativo = active; pausado = paused
+    for campo in ("catalog_listing", "catalog_product_id", "catalogo_relacionado",
+                  "anuncio_status"):
+        assert getattr(link, campo) == getattr(ref, campo), campo
+    # O resto do vínculo, como hoje.
+    assert link.listing_type == "gold_pro"
+    assert link.external_sku == "dg1049.pi"
+    assert link.last_sync_status == LinkSyncStatus.OK
+    assert link.last_sync_at is not None
+    assert link.morto_desde is None
+
+
+@pytest.mark.asyncio
+async def test_vincular_ml_grava_marca_no_vinculo_movido_sem_trocar_o_tipo(
+    db: AsyncSession, user: User, monkeypatch
+):
+    integ = await _make_integration(db, user, IntegrationPlatform.ML, Marketplace.ML)
+    velho = Product(user_id=user.id, sku="dg1049.sa", name="C58 velho", stock=1, min_stock=0)
+    novo = Product(user_id=user.id, sku="dg1049.pi", name="C58 PRO", stock=7, min_stock=0)
+    db.add_all([velho, novo])
+    await db.flush()
+    link = ProductLink(
+        user_id=user.id, product_id=velho.id, integration_id=integ.id,
+        store_id=integ.store_id, platform=IntegrationPlatform.ML,
+        external_id="MLB5646846115", variation_id=None, external_sku="dg1049.sa",
+        listing_type="gold_special", last_sync_status=LinkSyncStatus.OK,
+    )
+    db.add(link)
+    await db.commit()
+    body = _corpo_ml(
+        "MLB5646846115", sku="dg1049.pi", status="paused", listing_type_id="gold_pro"
+    )
+    chamadas = _fake_ml(monkeypatch, body)
+
+    out = await vincular_anuncio(
+        db, user, external_id="MLB5646846115", integration_id=integ.id
+    )
+    assert out["criados"] == 0
+    assert out["movidos"] == 1
+    assert chamadas == ["MLB5646846115"]
+    _confere_resposta(out)
+
+    await db.refresh(link)
+    assert link.product_id == novo.id
+    assert link.external_sku == "dg1049.pi"
+    ref = _marca_da_varredura(body)
+    for campo in ("catalog_listing", "catalog_product_id", "catalogo_relacionado",
+                  "anuncio_status"):
+        assert getattr(link, campo) == getattr(ref, campo), campo
+    assert link.catalog_listing is True
+    assert link.anuncio_status == "paused"
+    assert link.catalogo_lido_em is not None
+    # A função trocaria o tipo para gold_pro; o vínculo fica como era.
+    assert link.listing_type == "gold_special"
+
+
+@pytest.mark.asyncio
+async def test_vincular_ml_nao_mexe_no_vinculo_que_ja_existe_no_mesmo_produto(
+    db: AsyncSession, user: User, monkeypatch
+):
+    integ = await _make_integration(db, user, IntegrationPlatform.ML, Marketplace.ML)
+    p = Product(user_id=user.id, sku="dg1049.pi", name="C58 PRO", stock=7, min_stock=0)
+    db.add(p)
+    await db.flush()
+    link = ProductLink(
+        user_id=user.id, product_id=p.id, integration_id=integ.id,
+        store_id=integ.store_id, platform=IntegrationPlatform.ML,
+        external_id="MLB5646800001", external_sku="dg1049.pi",
+        listing_type="gold_pro", last_sync_status=LinkSyncStatus.OK,
+    )
+    db.add(link)
+    await db.commit()
+    _fake_ml(monkeypatch, _corpo_ml("MLB5646800001", sku="dg1049.pi"))
+
+    out = await vincular_anuncio(
+        db, user, external_id="MLB5646800001", integration_id=integ.id
+    )
+    assert out["criados"] == 0 and out["movidos"] == 0
+    await db.refresh(link)
+    assert link.catalog_listing is None  # como hoje: só a varredura marca
+    assert link.anuncio_status is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("catalogo", "relacoes", "cat_esperado", "rel_esperado"),
+    [
+        (False, _SEM_CHAVE, False, None),  # anúncio comum
+        (True, None, True, None),  # item_relations null
+        (True, [], True, None),  # item_relations []
+        (True, [{"id": "MLB9"}, {"id": "MLB8"}], True, "MLB9,MLB8"),  # sincronizado
+        (True, "estranho", True, None),  # a função ignora o que não é dict
+        (True, 5, None, None),  # a função dá erro: sem marca
+    ],
+)
+async def test_vincular_ml_marca_como_a_funcao_da_varredura(
+    db: AsyncSession, user: User, monkeypatch,
+    catalogo, relacoes, cat_esperado, rel_esperado,
+):
+    integ = await _make_integration(db, user, IntegrationPlatform.ML, Marketplace.ML)
+    p = Product(user_id=user.id, sku="dg1049.pi", name="C58 PRO", stock=7, min_stock=0)
+    db.add(p)
+    await db.commit()
+    _fake_ml(
+        monkeypatch,
+        _corpo_ml("MLB5646800002", sku="dg1049.pi", catalogo=catalogo, relacoes=relacoes),
+    )
+
+    out = await vincular_anuncio(
+        db, user, external_id="MLB5646800002", integration_id=integ.id
+    )
+    assert out["criados"] == 1
+    _confere_resposta(out)
+    link = await _link_do_anuncio(db, "MLB5646800002")
+    assert link.catalog_listing is cat_esperado
+    assert link.catalogo_relacionado == rel_esperado
+    if cat_esperado is None:
+        # Erro na função: os cinco ficam como antes (vínculo novo = vazios).
+        for campo in _CAMPOS_MARCA:
+            assert getattr(link, campo) is None, campo
+    assert link.listing_type == "gold_pro"
+    assert link.last_sync_status == LinkSyncStatus.OK
+
+
+@pytest.mark.asyncio
+async def test_vincular_ml_sem_a_chave_catalog_listing_fica_como_estava(
+    db: AsyncSession, user: User, monkeypatch
+):
+    integ = await _make_integration(db, user, IntegrationPlatform.ML, Marketplace.ML)
+    p = Product(user_id=user.id, sku="dg1049.pi", name="C58 PRO", stock=7, min_stock=0)
+    db.add(p)
+    await db.commit()
+    _fake_ml(
+        monkeypatch, _corpo_ml("MLB5646800003", sku="dg1049.pi", catalogo=_SEM_CHAVE)
+    )
+
+    out = await vincular_anuncio(
+        db, user, external_id="MLB5646800003", integration_id=integ.id
+    )
+    assert out["criados"] == 1
+    _confere_resposta(out)
+    link = await _link_do_anuncio(db, "MLB5646800003")
+    assert link.catalog_listing is None  # não sabido, como a função faz
+    assert link.catalogo_lido_em is None
+    assert link.anuncio_status == "active"  # o status a função grava mesmo assim
+
+
+def test_marca_com_raw_estranho_ou_ausente_faz_o_que_a_funcao_faz():
+    for item in ({"raw": "lixo", "status": "active"}, {"status": "active"}, None):
+        link = ProductLink(listing_type="gold_pro")
+        _grava_marca_catalogo(link, item)
+        assert link.catalog_listing is None
+        assert link.catalogo_lido_em is None
+        assert link.listing_type == "gold_pro"
+    link = ProductLink(listing_type="gold_pro")
+    _grava_marca_catalogo(link, {"raw": "lixo", "status": "active"})
+    assert link.anuncio_status == "active"
+
+
+def test_status_no_formato_da_varredura():
+    assert _status_como_varredura({"status": "paused", "raw": {"status": "active"}}) == "paused"
+    assert _status_como_varredura({"status": "Active", "raw": {"status": "ACTIVE"}}) == "active"
+    assert _status_como_varredura({"status": "PAUSADO", "raw": {"status": "Paused"}}) == "paused"
+    # Nenhum dos dois no formato: não inventa 'inactive'.
+    assert _status_como_varredura({"status": "Ativo", "raw": {"status": "x"}}) is None
+    assert _status_como_varredura({"status": None, "raw": "lixo"}) is None
+
+
+@pytest.mark.asyncio
+async def test_vincular_ml_funcao_com_erro_devolve_os_cinco_campos(
+    db: AsyncSession, user: User, monkeypatch
+):
+    """Tudo ou nada: a função escreve parte e dá erro → o vínculo movido volta
+    com os cinco campos de antes; o movimento acontece como hoje."""
+    integ = await _make_integration(db, user, IntegrationPlatform.ML, Marketplace.ML)
+    velho = Product(user_id=user.id, sku="dg1049.sa", name="velho", stock=1, min_stock=0)
+    novo = Product(user_id=user.id, sku="dg1049.pi", name="C58 PRO", stock=7, min_stock=0)
+    db.add_all([velho, novo])
+    await db.flush()
+    lido_em = datetime(2026, 11, 1, 10, 0, tzinfo=UTC)
+    link = ProductLink(
+        user_id=user.id, product_id=velho.id, integration_id=integ.id,
+        store_id=integ.store_id, platform=IntegrationPlatform.ML,
+        external_id="MLB5646800004", external_sku="dg1049.sa",
+        listing_type="gold_pro", last_sync_status=LinkSyncStatus.OK,
+        catalog_listing=False, catalog_product_id="MLBX", catalogo_relacionado="MLB1",
+        catalogo_lido_em=lido_em, anuncio_status="under_review",
+    )
+    db.add(link)
+    await db.commit()
+    _fake_ml(monkeypatch, _corpo_ml("MLB5646800004", sku="dg1049.pi"))
+
+    def _quebra(lk, listing):  # noqa: ANN001
+        lk.catalog_listing = True
+        lk.catalog_product_id = "MLB-MEIO"
+        lk.anuncio_status = "active"
+        lk.listing_type = "gold_special"
+        raise RuntimeError("falhou no meio")
+
+    monkeypatch.setattr(anuncio_lookup_mod, "_marca_catalogo_ml", _quebra)
+
+    out = await vincular_anuncio(
+        db, user, external_id="MLB5646800004", integration_id=integ.id
+    )
+    assert out["movidos"] == 1
+    await db.refresh(link)
+    assert link.product_id == novo.id
+    assert link.catalog_listing is False
+    assert link.catalog_product_id == "MLBX"
+    assert link.catalogo_relacionado == "MLB1"
+    assert link.catalogo_lido_em == lido_em
+    assert link.anuncio_status == "under_review"
+    assert link.listing_type == "gold_pro"
+
+
+@pytest.mark.asyncio
+async def test_vincular_outra_plataforma_nao_chama_a_marca(
+    db: AsyncSession, user: User, monkeypatch
+):
+    integ = await _make_integration(
+        db, user, IntegrationPlatform.SHOPEE, Marketplace.SHOPEE
+    )
+    db.add(Product(user_id=user.id, sku="sku-ok", name="ok", stock=9, min_stock=0))
+    await db.commit()
+    from app.services.marketplaces import shopee as shopee_mod
+
+    monkeypatch.setattr(
+        shopee_mod.ShopeeClient,
+        "_fetch_base_info",
+        _fake_base_info([
+            {"external_id": "555777", "variation_id": "1", "sku": "sku-ok",
+             "title": "Bermuda - P", "stock": 3, "status": "active"},
+        ]),
+    )
+    chamadas: list = []
+    monkeypatch.setattr(
+        anuncio_lookup_mod, "_marca_catalogo_ml", lambda *a: chamadas.append(a)
+    )
+
+    out = await vincular_anuncio(db, user, external_id="555777", integration_id=integ.id)
+    assert out["criados"] == 1
+    assert chamadas == []
+    link = await _link_do_anuncio(db, "555777")
+    assert link.catalog_listing is None and link.anuncio_status is None
+
+
+@pytest.mark.asyncio
+async def test_lookup_ml_resposta_igual_sem_o_item_cru(
+    db: AsyncSession, user: User, monkeypatch
+):
+    await _make_integration(db, user, IntegrationPlatform.ML, Marketplace.ML)
+    db.add(Product(user_id=user.id, sku="dg1049.pi", name="C58 PRO", stock=7, min_stock=0))
+    await db.commit()
+    chamadas = _fake_ml(monkeypatch, _corpo_ml("MLB5646800005", sku="dg1049.pi"))
+
+    dados = await lookup_anuncio(db, user, external_id="MLB5646800005")
+    assert chamadas == ["MLB5646800005"]
+    _confere_resposta(dados)
+    dump = AnuncioLookupOut.model_validate(dados).model_dump()
+    assert "raw" not in dump
+    assert "raw" not in dump["variacoes"][0]
+    assert dump["variacoes"][0]["estado"] == "pronto"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("status", "relacoes"),
+    [
+        ("paused", _SEM_CHAVE),
+        ("under_review", _SEM_CHAVE),
+        ("closed", _SEM_CHAVE),
+        ("active", [{"id": "MLB9"}]),  # sincronizado com o comum
+    ],
+)
+async def test_sync_do_anuncio_ml_envia_estoque_como_hoje(
+    client, make_user, auth_as, db: AsyncSession, monkeypatch, status, relacoes
+):
+    """Pausado, em revisão, fechado e sincronizado: o vínculo nasce marcado e
+    entra no envio de estoque do botão como hoje (mesmos vínculos, vivo)."""
+    u = await make_user(role=UserRole.ADMIN)
+    auth_as(u)
+    integ = await _make_integration(db, u, IntegrationPlatform.ML, Marketplace.ML)
+    p = Product(user_id=u.id, sku="dg1049.pi", name="C58 PRO", stock=7, min_stock=0)
+    db.add(p)
+    await db.commit()
+    _fake_ml(
+        monkeypatch,
+        _corpo_ml("MLB5646800006", sku="dg1049.pi", status=status, relacoes=relacoes),
+    )
+
+    from app.routers import sync as sync_router
+
+    envios: list[dict] = []
+
+    async def _fake_envio(self, product_ids, *, only_link_ids=None, **kw):  # noqa: ANN001
+        envios.append({
+            "produtos": list(product_ids),
+            "links": list(only_link_ids or []),
+            "incluir_mortos": self.incluir_mortos,
+        })
+
+    monkeypatch.setattr(sync_router.SyncOrchestrator, "run_with_retry", _fake_envio)
+
+    r = await client.post(
+        "/api/anuncio/sync",
+        json={"external_id": "MLB5646800006", "integration_id": str(integ.id),
+              "vincular": True},
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["result"]["anuncio"]["vinculos_criados"] == 1
+
+    link = await _link_do_anuncio(db, "MLB5646800006")
+    assert link.catalog_listing is True
+    assert link.anuncio_status == status
+    assert link.morto_desde is None  # a marca não mata o vínculo
+    assert envios == [{"produtos": [p.id], "links": [link.id], "incluir_mortos": True}]
+
+
+@pytest.mark.asyncio
+async def test_celula_de_catalogo_com_o_vinculo_novo_nao_fica_sem_anuncio(
+    db: AsyncSession, user: User, monkeypatch
+):
+    integ = await _make_integration(db, user, IntegrationPlatform.ML, Marketplace.ML)
+    p = Product(user_id=user.id, sku="dg1049.pi", name="C58 PRO", stock=7, min_stock=0)
+    db.add(p)
+    await db.commit()
+    _fake_ml(monkeypatch, _corpo_ml("MLB5646800007", sku="dg1049.pi"))
+
+    await vincular_anuncio(db, user, external_id="MLB5646800007", integration_id=integ.id)
+    link = await _link_do_anuncio(db, "MLB5646800007")
+
+    res = resolver_anuncios(
+        [link], {p.id: p.sku}, pricing_sku="dg1049.pi", dept="celular",
+        plataforma="ml", canal="catalogo", listing_type_conta="premium",
+    )
+    info = info_celula_catalogo(res, sem_preco=False)
+    assert info["bloqueio"] != "sem_anuncio"
+    assert [a["external_id"] for a in info["anuncios"]] == ["MLB5646800007"]
+    # E sai da coluna de Kit (regra de hoje para o marcado).
+    kit = resolver_anuncios(
+        [link], {p.id: p.sku}, pricing_sku="dg1049.pi", dept="celular",
+        plataforma="ml", canal="kit", listing_type_conta="premium",
+    )
+    assert kit.links == []

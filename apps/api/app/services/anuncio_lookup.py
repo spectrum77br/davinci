@@ -35,6 +35,7 @@ from app.models import (
     User,
 )
 from app.services.auto_link import (
+    _marca_catalogo_ml,
     _ml_client_for,
     _norm_sku,
     _now,
@@ -236,6 +237,7 @@ async def lookup_anuncio(
     *,
     external_id: str,
     integration_id: UUID | None = None,
+    _itens: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Devolve o anúncio + suas variações com o casamento por SKU resolvido.
 
@@ -243,6 +245,11 @@ async def lookup_anuncio(
     variações NOVAS, ainda sem vínculo); "local" quando só deu pra montar a
     partir dos vínculos já gravados (plataformas sem busca por ID, ou canal
     fora do ar).
+
+    `_itens` (M-342, só para o `vincular_anuncio`): se vier um dict, recebe
+    por variação ("" = sem variação) o item já lido — raw, status e
+    listing_type — para gravar a marca de catálogo do ML sem nova leitura.
+    Nada disso entra no que a função devolve (nem na resposta da rota).
     """
     ext = _normaliza_id(external_id)
     if not ext:
@@ -439,6 +446,12 @@ async def lookup_anuncio(
                 ),
             }
         )
+        if _itens is not None:
+            _itens[var_id or ""] = {
+                "raw": linha.get("raw"),
+                "status": linha.get("status"),
+                "listing_type": linha.get("listing_type"),
+            }
 
     return {
         "encontrado": True,
@@ -461,6 +474,79 @@ async def lookup_anuncio(
     }
 
 
+# M-342: os campos que a marca de catálogo do ML grava no vínculo — guardados
+# antes e devolvidos juntos se algo der errado (tudo ou nada).
+_CAMPOS_MARCA = (
+    "catalog_listing",
+    "catalog_product_id",
+    "catalogo_relacionado",
+    "catalogo_lido_em",
+    "anuncio_status",
+)
+# Os status que a varredura grava (o `_iter_ml_variants` já normaliza assim).
+_STATUS_ML = frozenset({"active", "paused", "closed", "under_review", "inactive"})
+
+
+def _status_como_varredura(item: dict[str, Any]) -> str | None:
+    """O status no formato que a varredura grava. O da variação já vem assim
+    (mesmo normalizador); se vier em outro formato, vale o do item cru
+    ("Active" → active, "PAUSED" → paused). Sem nenhum dos dois: None (a
+    função não mexe no status) — nunca vira 'inactive' só pelo formato."""
+    st = str(item.get("status") or "").strip()
+    if st in _STATUS_ML:
+        return st
+    raw = item.get("raw")
+    bruto = str(raw.get("status") or "").strip().lower() if isinstance(raw, dict) else ""
+    if bruto in _STATUS_ML:
+        return bruto
+    return None
+
+
+def _cabe_nas_colunas(link: ProductLink) -> bool:
+    """Os valores da marca cabem nas colunas? (coluna sem tamanho: cabe)"""
+    for campo in _CAMPOS_MARCA:
+        tamanho = getattr(ProductLink.__table__.c[campo].type, "length", None)
+        valor = getattr(link, campo)
+        if tamanho and isinstance(valor, str) and len(valor) > tamanho:
+            return False
+    return True
+
+
+def _grava_marca_catalogo(link: ProductLink, item: dict[str, Any] | None) -> None:
+    """M-342: a mesma marca de catálogo que o Vincular Automático grava
+    (`_marca_catalogo_ml`, usada como está), com o item que a busca pelo ID
+    já leu — nenhuma chamada nova ao ML. Tudo ou nada: se a função der erro
+    ou um valor não couber na coluna, os cinco campos voltam ao que eram e o
+    vínculo segue como hoje. O listing_type do vínculo não muda aqui."""
+    item = item if isinstance(item, dict) else {}
+    antes = {campo: getattr(link, campo) for campo in _CAMPOS_MARCA}
+    tipo_antes = link.listing_type
+    ok = False
+    try:
+        _marca_catalogo_ml(
+            link,
+            {
+                "raw": item.get("raw"),
+                "status": _status_como_varredura(item),
+                "listing_type": item.get("listing_type"),
+            },
+        )
+        ok = _cabe_nas_colunas(link)
+    except Exception as e:  # noqa: BLE001
+        # Só o tipo do erro: o item cru não vai para o log.
+        logger.info(
+            "anuncio_marca_catalogo_falhou",
+            external_id=link.external_id,
+            variation_id=link.variation_id,
+            err=type(e).__name__,
+        )
+    finally:
+        link.listing_type = tipo_antes
+    if not ok:
+        for campo, valor in antes.items():
+            setattr(link, campo, valor)
+
+
 async def vincular_anuncio(
     session: AsyncSession,
     user: User,
@@ -481,9 +567,13 @@ async def vincular_anuncio(
     (lista fresca do marketplace manda) — ver o comentário no corpo.
     Retorna o resumo + os ids dos links do anúncio (novos e antigos), que o
     caller usa pra sincronizar só eles.
+    M-342: na conta do ML, os vínculos criados e os movidos já saem com a
+    marca de catálogo (igual ao Vincular Automático), lida do mesmo item.
     """
+    itens: dict[str, dict[str, Any]] = {}
     dados = await lookup_anuncio(
-        session, user, external_id=external_id, integration_id=integration_id
+        session, user, external_id=external_id, integration_id=integration_id,
+        _itens=itens,
     )
     if not dados.get("encontrado"):
         return {**dados, "criados": 0, "movidos": 0, "movimentos": [], "link_ids": []}
@@ -505,6 +595,7 @@ async def vincular_anuncio(
         }
 
     ext = dados["external_id"]
+    marca_ml = integ.platform == IntegrationPlatform.ML
     criados = 0
     novos: list[ProductLink] = []
     # M-158: chave desfeita à mão não é recriada; vínculo manual não é movido
@@ -515,23 +606,24 @@ async def vincular_anuncio(
             continue
         if (ext, v.get("variation_id") or "") in desfeitos:
             continue
-        novos.append(
-            ProductLink(
-                user_id=integ.user_id,
-                product_id=UUID(v["product_id"]),
-                integration_id=integ.id,
-                store_id=integ.store_id,
-                platform=integ.platform,
-                external_id=ext,
-                variation_id=v.get("variation_id"),
-                external_sku=v.get("sku"),
-                listing_title=dados.get("titulo"),
-                listing_type=v.get("listing_type"),
-                stock=v.get("estoque_anuncio"),
-                last_sync_status=LinkSyncStatus.OK,
-                last_sync_at=_now(),
-            )
+        novo = ProductLink(
+            user_id=integ.user_id,
+            product_id=UUID(v["product_id"]),
+            integration_id=integ.id,
+            store_id=integ.store_id,
+            platform=integ.platform,
+            external_id=ext,
+            variation_id=v.get("variation_id"),
+            external_sku=v.get("sku"),
+            listing_title=dados.get("titulo"),
+            listing_type=v.get("listing_type"),
+            stock=v.get("estoque_anuncio"),
+            last_sync_status=LinkSyncStatus.OK,
+            last_sync_at=_now(),
         )
+        if marca_ml:
+            _grava_marca_catalogo(novo, itens.get(v.get("variation_id") or ""))
+        novos.append(novo)
     # Vínculos presos no produto antigo: o SKU do anúncio mudou e agora casa
     # com outro produto — move o MESMO registro (identidade conta+anúncio+
     # variação intacta, então não briga com o índice único).
@@ -578,6 +670,8 @@ async def vincular_anuncio(
         )
         link.product_id = alvo_id
         link.external_sku = v.get("sku")
+        if marca_ml:
+            _grava_marca_catalogo(link, itens.get(v.get("variation_id") or ""))
         movidos += 1
 
     # Vínculos-zumbi (Eduardo, 2026-09-02, anúncio 23994153133): variação
