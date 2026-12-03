@@ -27,7 +27,9 @@ aba Contas; conta arquivada ou excluída fica de fora):
 - Um usuário escolhido: uma mensagem só, para ele, com todas as linhas.
 - Texto: "Tarefa: <texto>" e uma linha por equipe e plataforma ("Equipe 1 · Amazon: kia,
   vortan"; sem Equipe, "Equipe — · …"). Equipes em ordem numérica; plataformas e contas
-  A–Z. A conta com duas equipes entra na linha de cada uma.
+  A–Z. A conta com duas equipes entra na linha de cada uma. Desde a M-346, o texto da
+  tarefa sai um item por linha (`itens_da_tarefa`) e uma linha em branco antes das equipes;
+  o texto gravado não muda.
 - Sai por `threema_envios.enviar(K.TABELA_PRECOS_TAREFA, …)` (Cadastros › Envios Threema,
   "Tabela de Preços › Tarefas") com `forcar_para` = quem recebe, um destinatário por vez.
   NUNCA com a lista vazia: o `send_to_all([])` cai no THREEMA_RECIPIENTS do servidor
@@ -45,12 +47,14 @@ a <usuário>", erro "Não". Erro "Sim" se alguém não recebeu, se o envio quebr
 Aviso (M-221 item 4): uma vez por linha com erro (`chave_aviso_melhoria`), só para quem vê a
 linha: um aviso dos administradores e um pessoal para cada um da equipe GRAVADA na linha que
 vê a Tabela de Preços (`da_equipe_que_veem`; também em conta sem integração); sem equipe, só
-o dos administradores. "Escreva a melhoria", com plataforma, conta e tarefa, e o link do
+o dos administradores. "Escreva a melhoria", com plataforma, conta e tarefa (numa linha só,
+`tarefa_numa_linha`), e o link do
 Resumo no departamento da linha. Sai do sino quando a melhoria é escrita (rota do Resumo).
 """
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, time, timedelta
@@ -273,9 +277,78 @@ def linhas_da_cobranca(contas: Sequence[ContaDaTarefa], *, equipe: Any = _TODAS)
     ]
 
 
+# Quebra de linha do texto da tarefa: \r\n, \r ou \n (M-346).
+_QUEBRA = re.compile(r"\r\n|\r|\n")
+# Um número de item no meio de uma linha só: "1." (sem zero na frente), no início ou depois
+# de espaço, e o ponto não seguido de dígito ("2.5%", "1.000" e "03.12.2026" ficam).
+_NUMERO_DO_ITEM = re.compile(r"(?<!\S)([1-9][0-9]*)\.(?![0-9])")
+# A linha que começa com número e ponto (sem dígito depois do ponto) e os espaços depois.
+_COMECA_COM_NUMERO = re.compile(r"([0-9]+)\.(?![0-9])\s*")
+
+
+def _separar_numeros(linha: str) -> list[str]:
+    """Uma linha só: quebra antes de cada número de item que é o esperado (1, depois 2,
+    3…). Os fora de ordem ficam no texto: "x 2.a 1.b 3.c" → ["x 2.a", "1.b 3.c"]."""
+    cortes: list[int] = []
+    esperado = 1
+    for m in _NUMERO_DO_ITEM.finditer(linha):
+        if int(m.group(1)) == esperado:
+            cortes.append(m.start())
+            esperado += 1
+    limites = [0, *cortes, len(linha)]
+    pedacos = [linha[a:b].strip() for a, b in zip(limites, limites[1:], strict=False)]
+    return [p for p in pedacos if p]
+
+
+def _espaco_depois_do_numero(linha: str) -> str:
+    """A linha que começa com número e ponto sai com um espaço só: "1.ativar" e
+    "1.   ativar" → "1. ativar". Nenhuma outra letra muda."""
+    m = _COMECA_COM_NUMERO.match(linha)
+    if m is None:
+        return linha
+    resto = linha[m.end() :]
+    return f"{m.group(1)}. {resto}" if resto else f"{m.group(1)}."
+
+
+def itens_da_tarefa(texto: str) -> list[str]:
+    """O texto da tarefa em linhas, só para a mensagem do Threema (M-346); o texto gravado
+    não muda. Sem banco.
+
+    - Quebra = \\n, \\r\\n ou \\r. Saem os espaços das pontas de cada linha e as linhas vazias.
+    - Sobrou mais de uma linha: cada linha é um item (nada é quebrado por dentro).
+    - Sobrou uma linha só: quebra antes de "1.", "2.", "3."… na ordem (`_separar_numeros`).
+    - A linha que começa com número e ponto sai com um espaço só ("1.ativar" → "1. ativar").
+    Texto vazio: lista vazia."""
+    linhas = [x.strip() for x in _QUEBRA.split(texto or "")]
+    linhas = [x for x in linhas if x]
+    if len(linhas) == 1:
+        linhas = _separar_numeros(linhas[0])
+    return [_espaco_depois_do_numero(x) for x in linhas]
+
+
+def tarefa_numa_linha(texto: str) -> str:
+    """O texto da tarefa no sino ("plataforma · conta · tarefa", M-346): cada sequência de
+    quebras, com os espaços em volta, vira um espaço. Sem quebra, o texto como está (não
+    separa nem põe espaço depois do número)."""
+    if not isinstance(texto, str) or not _QUEBRA.search(texto):
+        return texto
+    return re.sub(r"\s*[\r\n]+\s*", " ", texto).strip()
+
+
 def texto_da_cobranca(tarefa: str, contas: Sequence[ContaDaTarefa], *, equipe: Any = _TODAS) -> str:
-    """A mensagem: "Tarefa: <texto>" e as linhas de `linhas_da_cobranca`."""
-    return "\n".join([f"Tarefa: {tarefa}", *linhas_da_cobranca(contas, equipe=equipe)])
+    """A mensagem: "Tarefa: " e o primeiro item de `itens_da_tarefa`, os outros itens embaixo
+    (um por linha), uma linha em branco e as linhas de `linhas_da_cobranca`. Se a separação
+    quebrar ou não sobrar nada, a mensagem de antes: "Tarefa: <texto>" e as linhas, sem a
+    linha em branco (nunca derruba o disparo)."""
+    linhas = linhas_da_cobranca(contas, equipe=equipe)
+    try:
+        itens = itens_da_tarefa(tarefa)
+    except Exception as exc:  # noqa: BLE001 — a separação nunca derruba o disparo
+        logger.warning("precos_tarefa_itens_falhou", erro=type(exc).__name__)
+        itens = []
+    if not itens:
+        return "\n".join([f"Tarefa: {tarefa}", *linhas])
+    return "\n".join([f"Tarefa: {itens[0]}", *itens[1:], *([""] if linhas else []), *linhas])
 
 
 @dataclass
@@ -558,7 +631,8 @@ async def avisar_melhoria(
                     severity=AlertSeverity.WARNING,
                     title=TITULO_AVISO_MELHORIA,
                     message=(
-                        f"{rotulo_plataforma(linha.plataforma)} · {linha.conta} · {linha.tarefa}"
+                        f"{rotulo_plataforma(linha.plataforma)} · {linha.conta} · "
+                        f"{tarefa_numa_linha(linha.tarefa)}"
                     ),
                     payload={
                         "resumo_id": str(linha.id),

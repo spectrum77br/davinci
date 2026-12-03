@@ -365,8 +365,8 @@ async def test_equipe_das_contas_o_exemplo_do_pedido(db: AsyncSession, c):
     assert out["cobradas"] == 1
     # Um destinatário por vez, pelo remetente do catálogo.
     assert {ctx for ctx, _, _ in _Threema.envios} == {CATALOGO[K.TABELA_PRECOS_TAREFA].remetente}
-    equipe1 = f"Tarefa: {TAREFA}\nEquipe 1 · Amazon: kia, vortan"
-    equipe2 = f"Tarefa: {TAREFA}\nEquipe 2 · Amazon: atlas, nexus, VR"
+    equipe1 = f"Tarefa: {TAREFA}\n\nEquipe 1 · Amazon: kia, vortan"
+    equipe2 = f"Tarefa: {TAREFA}\n\nEquipe 2 · Amazon: atlas, nexus, VR"
     assert _mensagens() == {
         ("HEISEN01",): equipe1,
         ("LONDRE01",): equipe1,
@@ -396,6 +396,7 @@ async def test_usuario_escolhido_recebe_uma_mensagem_com_todas_as_linhas(db: Asy
     assert _mensagens() == {
         ("HEISEN01",): (
             f"Tarefa: {TAREFA}\n"
+            "\n"
             "Equipe 1 · Amazon: kia, vortan\n"
             "Equipe 2 · Amazon: atlas, nexus, VR\n"
             "Equipe — · Amazon: solta"
@@ -413,7 +414,7 @@ async def test_conta_sem_equipe_vai_ao_sino_dos_administradores(db: AsyncSession
     t = await _tarefa(db, c, contas=("kia", "solta"))
     await disparo.disparar(sp(1, 9, 1))
     # Só a equipe 1 recebe, só com a conta dela; "solta" não vai a ninguém pelo Threema.
-    assert set(_mensagens().values()) == {f"Tarefa: {TAREFA}\nEquipe 1 · Amazon: kia"}
+    assert set(_mensagens().values()) == {f"Tarefa: {TAREFA}\n\nEquipe 1 · Amazon: kia"}
     linhas = await _linhas(db)
     assert linhas["kia"].erro is False
     solta = linhas["solta"]
@@ -423,7 +424,7 @@ async def test_conta_sem_equipe_vai_ao_sino_dos_administradores(db: AsyncSession
     assert sino.escopo == "adm"
     assert sino.title == "Threema: ninguém recebe 'Tabela de Preços › Tarefas'"
     assert sino.message == (
-        f"Não cobrada: conta sem equipe\nTarefa: {TAREFA}\nEquipe — · Amazon: solta"
+        f"Não cobrada: conta sem equipe\nTarefa: {TAREFA}\n\nEquipe — · Amazon: solta"
     )
     assert sino.payload["tarefa_id"] == str(t.id)
     (aviso,) = await _alertas(db, AlertType.TABELA_PRECOS_MELHORIA)
@@ -660,9 +661,9 @@ async def test_conta_de_duas_equipes_vai_nas_duas_e_avisa_uma_vez_cada(db: Async
     await _tarefa(db, c, contas=("kia",))
     await disparo.disparar(sp(1, 9, 1))
     assert _mensagens() == {
-        ("HEISEN01",): f"Tarefa: {TAREFA}\nEquipe 1 · Amazon: kia",
-        ("LONDRE01",): f"Tarefa: {TAREFA}\nEquipe 1 · Amazon: kia",
-        ("ISRAEL01",): f"Tarefa: {TAREFA}\nEquipe 2 · Amazon: kia",
+        ("HEISEN01",): f"Tarefa: {TAREFA}\n\nEquipe 1 · Amazon: kia",
+        ("LONDRE01",): f"Tarefa: {TAREFA}\n\nEquipe 1 · Amazon: kia",
+        ("ISRAEL01",): f"Tarefa: {TAREFA}\n\nEquipe 2 · Amazon: kia",
     }
     kia = (await _linhas(db))["kia"]
     assert kia.equipes == [1, 2]
@@ -710,6 +711,172 @@ async def test_gravar_resultados_uma_conta_nao_desfaz_as_outras(db: AsyncSession
         ("atlas", "adm", "None"),
         ("atlas", "pessoal", str(c["israel"].id)),
     ]
+
+
+# ------------------------------------------------------------------ um item por linha (M-346)
+
+# O exemplo do pedido (03/12, Celular, tarefa ads), gravado numa linha só.
+ADS = (
+    "ads 1.ativar de acordo com % estipulado para todos os produtos estipulados "
+    "2.excluir de produtos que nao existem "
+    "3.verificar se esta dentro do % proposto de gasto, se tiver verificar se aumentar o "
+    "valor a gastar vai aumentar as vendas."
+)
+ADS_ITENS = [
+    "ads",
+    "1. ativar de acordo com % estipulado para todos os produtos estipulados",
+    "2. excluir de produtos que nao existem",
+    "3. verificar se esta dentro do % proposto de gasto, se tiver verificar se aumentar o "
+    "valor a gastar vai aumentar as vendas.",
+]
+ADS_TEXTO = "Tarefa: " + "\n".join(ADS_ITENS)
+
+
+def test_itens_da_tarefa_numa_linha_so():
+    itens = disparo.itens_da_tarefa
+    assert itens(ADS) == ADS_ITENS
+    assert itens(
+        "cupom 1.fazer cupom de 10%, limitado a R$3,00, refazer 15 dias antes do fim"
+    ) == ["cupom", "1. fazer cupom de 10%, limitado a R$3,00, refazer 15 dias antes do fim"]
+    # Sem números: o texto inteiro.
+    assert itens(TAREFA) == [TAREFA]
+    # Começa pelo número.
+    assert itens("1.ativar 2.excluir") == ["1. ativar", "2. excluir"]
+    # Números que não são itens ficam no texto.
+    for texto in (
+        "subir 2.5% o preço",
+        "limitado a R$3,00",
+        "vender 1.000 unidades",
+        "conferir até 03.12.2026",
+        "fazer 2. revisão sem o primeiro",
+    ):
+        assert itens(texto) == [texto]
+    assert itens("ads 2.5% 1.000 R$3,00 03.12.2026 1.ativar 2.excluir") == [
+        "ads 2.5% 1.000 R$3,00 03.12.2026",
+        "1. ativar",
+        "2. excluir",
+    ]
+    # Fora de ordem: só quebra no esperado.
+    assert itens("x 2.a 1.b 3.c") == ["x 2.a", "1. b 3.c"]
+    # De 1 a 10.
+    lista = "lista " + " ".join(f"{n}.item{n}" for n in range(1, 11))
+    assert itens(lista) == ["lista", *(f"{n}. item{n}" for n in range(1, 11))]
+    # "1.ativar", "1. ativar" e "1.   ativar" saem iguais.
+    assert itens("1.ativar") == itens("1. ativar") == itens("1.   ativar") == ["1. ativar"]
+
+
+def test_itens_da_tarefa_com_quebras():
+    itens = disparo.itens_da_tarefa
+    assert itens("ads\n1.ativar\r\n\r\n   2. excluir   \r3.verificar\n\n") == [
+        "ads",
+        "1. ativar",
+        "2. excluir",
+        "3. verificar",
+    ]
+    # Com quebra, cada linha é um item: nada é quebrado por dentro.
+    assert itens("ads 1.a 2.b\nfim") == ["ads 1.a 2.b", "fim"]
+    assert itens("2.5% de desconto\n1.000 peças") == ["2.5% de desconto", "1.000 peças"]
+    # Vazio: nada.
+    assert itens("") == []
+    assert itens(" \n \r\n ") == []
+
+
+def test_texto_da_cobranca_uma_linha_em_branco_antes_das_equipes():
+    contas = [
+        svc.ContaDaTarefa(id=uuid.uuid4(), nome="kia", plataforma="amazon", equipes=(1,)),
+        svc.ContaDaTarefa(id=uuid.uuid4(), nome="atlas", plataforma="amazon", equipes=(2,)),
+    ]
+    assert disparo.texto_da_cobranca(ADS, contas) == (
+        f"{ADS_TEXTO}\n\nEquipe 1 · Amazon: kia\nEquipe 2 · Amazon: atlas"
+    )
+    assert disparo.texto_da_cobranca(ADS, contas, equipe=2) == (
+        f"{ADS_TEXTO}\n\nEquipe 2 · Amazon: atlas"
+    )
+    assert disparo.texto_da_cobranca("1.ativar", contas, equipe=1) == (
+        "Tarefa: 1. ativar\n\nEquipe 1 · Amazon: kia"
+    )
+    # Só espaços: a mensagem de antes (sem a linha em branco).
+    vazio = " " * 2
+    assert disparo.texto_da_cobranca(vazio, contas, equipe=1) == (
+        f"Tarefa: {vazio}\nEquipe 1 · Amazon: kia"
+    )
+
+
+def test_tarefa_numa_linha_no_sino():
+    numa = disparo.tarefa_numa_linha
+    assert numa("ads\n1. ativar\r\n\r\n  2. excluir") == "ads 1. ativar 2. excluir"
+    assert numa("a \r b") == "a b"
+    # Sem quebra: idêntico (não separa nem põe espaço depois do número).
+    assert numa("ads 1.ativar  2.excluir") == "ads 1.ativar  2.excluir"
+    assert numa(TAREFA) == TAREFA
+
+
+@pytest.mark.asyncio
+async def test_cobranca_por_equipe_um_item_por_linha(db: AsyncSession, c):
+    await _tarefa(db, c, texto=ADS)
+    await disparo.disparar(sp(1, 9, 1))
+    equipe1 = f"{ADS_TEXTO}\n\nEquipe 1 · Amazon: kia, vortan"
+    equipe2 = f"{ADS_TEXTO}\n\nEquipe 2 · Amazon: atlas, nexus, VR"
+    assert _mensagens() == {
+        ("HEISEN01",): equipe1,
+        ("LONDRE01",): equipe1,
+        ("ISRAEL01",): equipe2,
+    }
+    for msg in _mensagens().values():
+        # Uma linha em branco só, logo antes da primeira linha de equipe.
+        assert msg.count("\n\n") == 1
+        assert msg.split("\n\n")[1].startswith("Equipe ")
+    # O Resumo guarda o texto como foi gravado.
+    assert {x.tarefa for x in (await _linhas(db)).values()} == {ADS}
+
+
+@pytest.mark.asyncio
+async def test_cobranca_de_um_usuario_um_item_por_linha(db: AsyncSession, c):
+    await _tarefa(
+        db, c, contas=(*CINCO, "solta"), tipo="usuario", usuario=c["admin"], texto=ADS
+    )
+    await disparo.disparar(sp(1, 9, 1))
+    assert _mensagens() == {
+        ("HEISEN01",): (
+            f"{ADS_TEXTO}\n"
+            "\n"
+            "Equipe 1 · Amazon: kia, vortan\n"
+            "Equipe 2 · Amazon: atlas, nexus, VR\n"
+            "Equipe — · Amazon: solta"
+        )
+    }
+
+
+@pytest.mark.asyncio
+async def test_tarefa_com_quebra_resumo_igual_e_sino_numa_linha(db: AsyncSession, c):
+    texto = "ads\n1. ativar\r\n2.excluir"
+    _Threema.falham = {"ISRAEL01"}
+    await _tarefa(db, c, contas=("atlas",), texto=texto)
+    await disparo.disparar(sp(1, 9, 1))
+    assert _mensagens() == {
+        ("ISRAEL01",): "Tarefa: ads\n1. ativar\n2. excluir\n\nEquipe 2 · Amazon: atlas"
+    }
+    linha = (await _linhas(db))["atlas"]
+    assert linha.tarefa == texto  # a cópia do Resumo, com as quebras
+    avisos = await _alertas(db, AlertType.TABELA_PRECOS_MELHORIA)
+    assert len(avisos) == 2
+    for a in avisos:
+        assert a.message == "Amazon · atlas · ads 1. ativar 2.excluir"
+        assert a.dedupe_key == svc.chave_aviso_melhoria(linha.id)
+
+
+@pytest.mark.asyncio
+async def test_separacao_com_erro_sai_a_mensagem_de_antes(db: AsyncSession, c, monkeypatch):
+    def quebra(texto):
+        raise RuntimeError("quebrou")
+
+    monkeypatch.setattr(disparo, "itens_da_tarefa", quebra)
+    await _tarefa(db, c, contas=("kia",), texto="ads 1.ativar 2.excluir")
+    out = await disparo.disparar(sp(1, 9, 1))
+    assert (out["cobradas"], out["falhas"]) == (1, 0)
+    antes = "Tarefa: ads 1.ativar 2.excluir\nEquipe 1 · Amazon: kia"
+    assert _mensagens() == {("HEISEN01",): antes, ("LONDRE01",): antes}
+    assert (await _linhas(db))["kia"].erro is False
 
 
 def test_o_worker_confere_a_cada_5_minutos():
