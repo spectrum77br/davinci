@@ -6712,6 +6712,24 @@ def _trava_do_assunto(
         return "sem_auto"
     if agente.get("modo") not in (None, MODO_AUTO):
         return "gerado_no_copiloto"
+    return _trava_so_do_assunto(rascunho, canal, soltas=soltas)
+
+
+def assunto_sai_sem_o_banco(rascunho: Any, canal: Any) -> bool:
+    """O ASSUNTO do rascunho passa no portão do canal sem o banco (`_trava_so_do_assunto` sem
+    soltas)? PURA (03/12/2026). Para a conferência com o banco depois do verificador
+    (`agente.confere_banco.conferir`): o assunto que está nas listas do canal mas o portão ainda
+    prende (fora do `auto_agente`, a orientação fora do `auto_orientacao`, a resistência à água)
+    também é conferido — o banco pode soltá-lo (`TRAVAS_QUE_O_BANCO_SOLTA`)."""
+    return _trava_so_do_assunto(rascunho, canal) is None
+
+
+def _trava_so_do_assunto(
+    rascunho: Any, canal: Any, *, soltas: Collection[str] = frozenset()
+) -> str | None:
+    """A parte do ASSUNTO de `_trava_do_assunto` (as pistas, a orientação, o produto, as listas
+    do canal e o só de pessoa), na mesma ordem. PURA."""
+    agente = _fatos_do_agente(rascunho)
     liberadas = getattr(canal, "auto_orientacao", None) or []
     pistas = (
         agente.get("pistas_orientacao") if isinstance(agente.get("pistas_orientacao"), list) else []

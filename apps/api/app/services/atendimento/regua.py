@@ -8,6 +8,15 @@ julgamentos do `juiz_edicao`), quantas foram acerto (igual ou só forma). Vale a
 ela tem `MIN_DECISOES`; senão a plataforma; senão não libera. Quando a da plataforma NÃO solta
 o tipo, vale a da EQUIPE da loja (03/12/2026, `MIN_DECISOES_EQUIPE`): ela só solta, nunca tira.
 
+A RÉGUA SÓ SOLTA (03/12/2026, o Eduardo: "de jeito NENHUM adicionar mais travas nele que acaba
+cancelando várias respostas"): a lista do canal nunca perde um assunto por causa dela. Antes, o
+tipo com `MIN_DECISOES` abaixo da régua (`reprovados`) saía da lista; só que nenhuma das 1.635
+decisões que ela usava em 03/12/2026 veio de um rascunho que saiu sozinho — 73% vieram de rascunhos
+já presos por regra ou pelo verificador —, e a mesma correção que entra no banco como a resposta
+certa contava aqui como erro. No Shopee, os 11 assuntos que ela tirou desde 13/11 caíram de 267
+envios na semana para ~8. `reprovados` fica só como medida; o retrato (`AtendimentoRegua`)
+continua mostrando a % e o `liberado` de cada tipo.
+
 `taxas` só lê. Quem decide o envio é o portão do agente, que também exige a resposta do
 banco que encaixa no caso (as regras de lastro de sempre) — a régua sozinha não solta nada.
 """
@@ -42,11 +51,11 @@ MIN_DECISOES = 20
 # vale a das decisões nas lojas da mesma equipe (`metricas_equipe.equipes`), na mesma
 # plataforma, com 12 decisões (os sensíveis continuam pedindo `MIN_DECISOES`). Ela SÓ SOLTA: o
 # tipo que a taxa de sempre solta continua solto, a medida da própria loja continua valendo, e
-# o que a equipe não solta fica com a taxa de sempre — também a prova para tirar
-# (`reprovados`). Na simulação (os rascunhos presos pela régua de 26/11 a 03/12), 12 decisões
-# soltariam 39 respostas na semana, todas de Israel, 20 julgadas certas e 1 errada; com 20
-# decisões, 8; com 8, as mesmas 40. A loja sozinha na equipe naquela plataforma (ou com as
-# vizinhas sem decisões no tipo) mede com as próprias decisões, a partir de 12.
+# o que a equipe não solta fica com a taxa de sempre. Na simulação (os rascunhos presos pela
+# régua de 26/11 a 03/12), 12 decisões soltariam 39 respostas na semana, todas de Israel, 20
+# julgadas certas e 1 errada; com 20 decisões, 8; com 8, as mesmas 40. A loja sozinha na equipe
+# naquela plataforma (ou com as vizinhas sem decisões no tipo) mede com as próprias decisões, a
+# partir de 12.
 MIN_DECISOES_EQUIPE = 12
 ESCOPO_LOJA = "loja"
 ESCOPO_PLATAFORMA = "plataforma"
@@ -226,16 +235,17 @@ class Listas:
 
 
 def reprovados(taxas: dict[str, Taxa]) -> set[str]:
-    """Os tipos COM medida (`MIN_DECISOES`) abaixo da régua — a prova para tirar. PURA."""
+    """Os tipos COM medida (`MIN_DECISOES`) abaixo da régua. Só medida: desde 03/12/2026 a
+    régua não tira nada da lista (ver o topo). PURA."""
     return {t for t, x in taxas.items() if x.decisoes >= MIN_DECISOES and not x.liberado}
 
 
-def com_o_piso(atuais: Listas, da_regua: Listas, fora: set[str]) -> Listas:
-    """As listas da virada (o Eduardo, 13/11/2026: nada piora): o que já estava + o que a
-    régua soltou, menos o que tem prova de que erra (`reprovados`). PURA."""
+def com_o_piso(atuais: Listas, da_regua: Listas) -> Listas:
+    """As listas da virada (o Eduardo, 13/11/2026: nada piora; 03/12/2026: a régua só solta):
+    o que já estava + o que a régua soltou. Nunca tira. PURA."""
 
     def juntar(a: tuple[str, ...], b: tuple[str, ...]) -> tuple[str, ...]:
-        return tuple(c for c in dict.fromkeys((*a, *b)) if c not in fora)
+        return tuple(dict.fromkeys((*a, *b)))
 
     return Listas(
         auto_categorias=juntar(atuais.auto_categorias, da_regua.auto_categorias),
@@ -325,8 +335,8 @@ async def aplicar(
             list(canal.auto_agente or []),
             list(canal.auto_orientacao or []),
         )
-        # O piso (13/11/2026): o que já saía sozinho continua, até a régua provar que erra.
-        listas = com_o_piso(Listas(*(tuple(x) for x in atuais)), listas, reprovados(taxas))
+        # O piso (13/11/2026) e a régua que só solta (03/12/2026): o que já saía sozinho continua.
+        listas = com_o_piso(Listas(*(tuple(x) for x in atuais)), listas)
         novas = (
             list(listas.auto_categorias),
             list(listas.auto_agente),

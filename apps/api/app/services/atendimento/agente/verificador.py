@@ -3002,6 +3002,9 @@ def por_que_nao_verifica_no_canal(
         ]
     rascunho = SimpleNamespace(
         categoria=categoria,
+        # O texto (03/12/2026): a trava do envio lê o texto igual ao do banco (o miolo) — sem
+        # ele aqui, o verificador não rodava no rascunho que o envio soltaria.
+        texto=texto,
         fatos={**dict(base.fatos_gravados or {}), "agente": agente},
     )
     etiquetas = acao_pessoa.etiquetas_da_conversa(conversa)

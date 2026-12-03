@@ -339,6 +339,20 @@ def vale_conferir(ctx: Any, categoria: str | None, texto: str | None) -> bool:
     return not getattr(ctx, "acoes_pessoa", None)
 
 
+def seguiu_a_equipe(ctx: Any) -> bool:
+    """O rascunho diz o mesmo que a resposta da equipe no banco — o veredito "mesma" ou "serve"
+    (no "serve" o texto já é o da equipe) que soltou a pessoa (`solta_a_pessoa`)? PURA. O
+    "padrao" (o padrão do tipo, sem conferir o texto) não conta (03/12/2026,
+    `checagens.DURAS_QUE_O_BANCO_SOLTA`)."""
+    registro = getattr(ctx, "banco_confere", None)
+    return (
+        bool(getattr(ctx, "banco_bateu", None))
+        and isinstance(registro, Mapping)
+        and registro.get("veredito") in VEREDITOS_QUE_SOLTAM
+        and registro.get("id") == getattr(ctx, "banco_bateu", None)
+    )
+
+
 def vale_soltar_a_pessoa(
     ctx: Any, *, texto: str | None, categoria: str | None, acoes: Sequence[str] = ()
 ) -> bool:
@@ -360,7 +374,21 @@ async def _assunto_ja_sai(session: AsyncSession, ctx: Any, categoria: str) -> bo
     if canal is None:
         return False
     listas = set(canal.auto_categorias or []) | set(canal.auto_orientacao or [])
-    return categoria in listas
+    if categoria not in listas:
+        return False
+    # Nas listas e o portão do assunto deixa (03/12/2026): o assunto que está nas listas mas o
+    # portão prende (fora do `auto_agente`, a orientação fora do `auto_orientacao`) também é
+    # conferido — com a régua que só solta (`regua.com_o_piso`), ele fica nas listas e só o banco
+    # o solta. Na dúvida, confere.
+    from types import SimpleNamespace
+
+    from app.services.atendimento import ia
+
+    try:
+        rascunho = SimpleNamespace(categoria=categoria, fatos={"agente": ctx.para_fatos()})
+        return ia.assunto_sai_sem_o_banco(rascunho, canal)
+    except Exception:  # noqa: BLE001 — na dúvida, confere (como fora das listas)
+        return False
 
 
 async def _conferir_candidatas(

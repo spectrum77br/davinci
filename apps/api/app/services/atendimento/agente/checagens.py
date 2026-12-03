@@ -8851,6 +8851,33 @@ def so_cortesia_no_rascunho(texto: str | None) -> bool:
     return bool(frases) and all(_frase_de_cortesia(f) for f in frases)
 
 
+# O "claro, podemos ajudar, sim" do `_AJUDA_OU_FECHO` pode ser o "sim" de uma troca.
+_AFIRMA_A_AJUDA = re.compile(r"\bclaro\b")
+
+
+def so_fecho_de_cortesia(texto: str | None) -> bool:
+    """O rascunho é só o fecho de cortesia — o "de nada", o cumprimento, o acolhimento e a oferta
+    de ajuda ("Por nada! Se precisar de algo mais, é só chamar por aqui.")? PURA (03/12/2026).
+
+    O estrito de `so_cortesia_no_rascunho` (a revisão de 03/12/2026): sem o "que bom…"/"ficamos
+    felizes…" (pode afirmar o andamento: "Que bom, o crédito volta para o seu cartão.") e sem o
+    "claro, podemos ajudar, sim". Só esse fecho o banco solta com o chamado aberto
+    (`DURAS_QUE_O_BANCO_SOLTA`)."""
+
+    def fecho(frase: str) -> bool:
+        resto = _plano(frase).strip(" ,.;:!")
+        for _ in range(3):  # "De nada, nós que agradecemos!"
+            resto = _AGRADECER_DE_VOLTA.sub("", resto).strip(" ,.;:!")
+        return (
+            not resto
+            or bool(_SO_CORTESIA.search(resto))
+            or (bool(_AJUDA_OU_FECHO.search(resto)) and not _AFIRMA_A_AJUDA.search(resto))
+        )
+
+    frases = [f for f in _ENTRE_FRASES.split(texto or "") if f.strip()]
+    return bool(frases) and all(fecho(f) for f in frases)
+
+
 def so_cortesia_de_fechamento(texto: str | None) -> bool:
     """O texto é só a linha curta de cortesia de quem responde a um "obrigada" ("Por
     nada! Qualquer coisa, estamos à disposição.")? PURA (Kia ao vivo, 21/10/2026:
@@ -8989,7 +9016,26 @@ MOTIVO_GENERICA_APOS_OFERTA = (
     "cumprimenta ou agradece — não trata o que ficou em aberto"
 )
 _ASSUNTOS_GENERICOS = ("saudacao_ou_vaga", "agradecimento")
-# A oferta da loja sem "?" ("Se quiser, te passo também as cores disponíveis.").
+# O "obrigado" que fecha (03/12/2026, o Eduardo: "dar o recurso para o agente seguir as respostas
+# que estão travadas" e "de jeito NENHUM adicionar mais travas"): a loja deixou só a promessa ou a
+# espera ("vamos verificar e te retornamos") e o cliente agradeceu ("ok, obrigada", "valeu") —
+# nada ficou para ele aceitar; o "por nada" é o que a equipe manda. Continua segurando: a loja que
+# perguntou (qualquer "?"), ofereceu algo, deu escolha ou falou de pessoa — também sem "?" ("Posso
+# abrir a troca pra você.", "Se preferir, a gente cancela.", "Se preferir falar com uma pessoa da
+# equipe, é só avisar": o "ok, obrigada" pode ser o "sim") — e o turno com "sim", "quero", "pode".
+_AGRADECE = re.compile(r"\b(?:obrigad\w*|brigad\w*|obgd?|valeu|vlw|grat[oa]s?|agradec\w*)\b")
+_ACEITA = re.compile(r"\b(?:sim|quero|pode|podem|aceito|favor|gentileza|claro|isso)\b")
+_OFERTA_DA_LOJA = re.compile(
+    r"\b(?:se\s+(?:voce\s+|vc\s+)?(?:quiser|preferir|desejar|achar\s+melhor|for\s+o\s+caso)"
+    r"|caso\s+(?:voce\s+|vc\s+)?(?:queira|prefira|deseje|ache\s+melhor)"
+    r"|posso|podemos|poderia|poderiamos|pode\s+ser|a\s+gente\s+pode"
+    r"|a\s+gente\s+(?:cancela|troca|envia|manda|reenvia|devolve|reembolsa|estorna|faz|abre)"
+    r"|prefere|preferir|preferencia|gostaria|deseja|desejar|quer|queira"
+    r"|opcao|opcoes|alternativa|escolh\w*"
+    r"|pessoa|atendente|humano|especialista|responsavel"
+    r"|ou\s+(?:o\s+|a\s+|um\s+|uma\s+)?(?:reembolso|troca|devolucao|estorno|cancelamento"
+    r"|reenvio|outr[oa]))\b"
+)
 _OFERTA_SEM_INTERROGACAO = re.compile(
     r"\b(?:se\s+(?:quiser|preferir|desejar)|caso\s+(?:queira|prefira|deseje))\b"
     r"[^.!?\n]{0,40}?\b(?:te|lhe)\s+(?:\w+\s+)?(?:pass|envi|mand|inform|mostr|explic)\w*"
@@ -9031,6 +9077,17 @@ def conferir_generica_apos_oferta(
         or next(_promessas(plano), None) is not None
     )
     if not (perguntou or deixou):
+        return []
+    if (
+        not perguntou
+        and "?" not in loja
+        and not acao_pessoa.ofereceu_pessoa(loja)
+        and not _OFERTA_DA_LOJA.search(plano)
+        and all(acao_pessoa.so_reconhecimento(t) for t in textos)
+        and any(_AGRADECE.search(_plano(t)) for t in textos)
+        and not any(_ACEITA.search(_plano(t)) for t in textos)
+    ):
+        # O cliente agradeceu a promessa ou a espera da loja (ver `_AGRADECE`).
         return []
     return [_suave(GENERICA_APOS_OFERTA, MOTIVO_GENERICA_APOS_OFERTA)]
 
@@ -13483,8 +13540,13 @@ def aplicar(
     acoes_pessoa: Sequence[str],
     modo: str,
     virada: bool = False,
+    banco: bool = False,
 ) -> SaidaConferida:
     """A `SaidaConferida` final (`dataclasses.replace`). PURA.
+
+    `banco` = o rascunho diz o mesmo que a resposta da equipe no banco
+    (`confere_banco.seguiu_a_equipe`): as `DURAS_QUE_O_BANCO_SOLTA` só avisam quando o texto é só
+    o fecho de cortesia (`so_fecho_de_cortesia`, 03/12/2026).
 
     - cada ação de pessoa entra nos `motivos` como
       "ação de pessoa: <rótulo>" (`constantes.rotulo_acao_pessoa`) e faz
@@ -13519,9 +13581,14 @@ def aplicar(
         if motivo not in lista:
             lista.append(motivo)
 
+    # Seguir a equipe (03/12/2026): o fecho de cortesia que a equipe mandou igual no banco não
+    # fica preso pelo chamado aberto (ver `DURAS_QUE_O_BANCO_SOLTA`).
+    fecho_da_equipe = banco and so_fecho_de_cortesia(conferida.texto)
     for p in [*acoes, *checagens.pendencias]:
         if modo == constantes.MODO_AUTO and (
-            not pendencia_dura(p) or (virada and p.codigo in DURAS_QUE_A_VIRADA_SOLTA)
+            not pendencia_dura(p)
+            or (virada and p.codigo in DURAS_QUE_A_VIRADA_SOLTA)
+            or (fecho_da_equipe and p.codigo in DURAS_QUE_O_BANCO_SOLTA)
         ):
             # O portão (27/10/2026): no automático, o que não é DURO só avisa — o aviso vai à
             # pessoa e ao verificador (a seção AVISOS DAS CHECAGENS); não segura sozinho.
@@ -14361,6 +14428,18 @@ DURAS = DURAS | {PROMESSA_DURA, PALAVRA_CHAVE_SEM_ENVIO, ENDERECO_NO_ML}
 # (o verificador lê). A promessa de RESULTADO (reembolso, troca, aprovação), o Pix, o caminho fora
 # da plataforma e o resto das DURAS continuam segurando.
 DURAS_QUE_A_VIRADA_SOLTA = frozenset({PROMESSA_DURA, FISICO_SEM_O_MODELO})
+
+# SEGUIR O QUE A EQUIPE ARRUMOU (03/12/2026, o Eduardo: "dar o recurso para o agente seguir as
+# respostas que estão travadas, o que foi arrumado pela equipe, e de jeito NENHUM adicionar mais
+# travas"). O fecho de cortesia ("Por nada! Qualquer coisa, estamos à disposição.",
+# `so_fecho_de_cortesia`) que diz o mesmo que a resposta da equipe no banco ("mesma"; no "serve" o
+# texto JÁ É o da equipe — `confere_banco.seguiu_a_equipe`) não fica preso pelo chamado aberto: a
+# equipe manda o mesmo "de nada" com o chamado aberto (a devolução o "responde e marca" já
+# soltava). Vira aviso (o verificador lê) e as ações de pessoa continuam para depois do envio. Fica
+# de fora (a revisão de 03/12/2026): o texto que fala de algo — a conferência com o banco lê só o
+# turno do cliente, não vê o chamado — e o "ok"/"sim" depois da oferta da loja (o banco não vê a
+# oferta: "Quer que eu cancele?" → "sim" → "Combinado!" bateria com o "sim" de outra conversa).
+DURAS_QUE_O_BANCO_SOLTA = frozenset({EM_ANDAMENTO})
 
 _PEDE_O_DADO_AO_CLIENTE = re.compile(
     r"\b(?:me\s+(?:diga|diz|conta|conte|informe|mande|envie|fala|fale|passe)|se\s+(?:voce\s+|vc\s+)?"

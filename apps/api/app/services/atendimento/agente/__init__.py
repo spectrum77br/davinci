@@ -1294,8 +1294,17 @@ async def _conferir_a_proposta(
         banco_bateu=bool(ctx.banco_bateu),
         regua=bool(ctx.regua),
     )
+    from app.services.atendimento.agente import confere_banco
+
     final = checagens.aplicar(
-        conferida, chk, acoes_pessoa=ctx.acoes_pessoa, modo=base.modo, virada=bool(ctx.regua)
+        conferida,
+        chk,
+        acoes_pessoa=ctx.acoes_pessoa,
+        modo=base.modo,
+        virada=bool(ctx.regua),
+        # 03/12/2026: o fecho de cortesia que segue a resposta da equipe no banco não fica preso
+        # pelo chamado aberto (`checagens.DURAS_QUE_O_BANCO_SOLTA`).
+        banco=confere_banco.seguiu_a_equipe(ctx),
     )
     # D3 do dono: a URL entra só aqui, depois de toda a 1ª camada (o verificador vê a lacuna).
     final = checagens.com_os_links_do_anuncio(
