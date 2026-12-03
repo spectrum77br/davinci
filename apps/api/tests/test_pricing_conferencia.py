@@ -54,6 +54,7 @@ from app.models import (
     UserRole,
 )
 from app.security.cipher import encrypt_json
+from app.services import vinculo_saude
 from app.services.pricing import conferencia, conferencia_tiktok
 from app.services.pricing.anuncios import CANAL_CATALOGO, CANAL_KIT, kit_pula_catalogo
 from app.services.pricing.conferencia_leitores import LeituraAnuncio
@@ -2982,20 +2983,36 @@ async def test_erro_de_envio_nao_conta_o_vinculo_morto(
     assert linha["sem_erro_de_envio"] is True
     assert await _estado(db, c, "a003__kit") == CellStatus.AUTO
 
-    # Ativo mas SEM preço (na Shopee: variação excluída de um anúncio ainda à
-    # venda — o `ativo` é o do anúncio inteiro): não voltou a vender, não conta.
-    await db.execute(
-        update(PricingOverride)
-        .where(
-            PricingOverride.pricing_product_id == c.a003.id,
-            PricingOverride.pricing_account_id == c.kit.id,
+    async def _com_erro() -> None:
+        await db.execute(
+            update(PricingOverride)
+            .where(
+                PricingOverride.pricing_product_id == c.a003.id,
+                PricingOverride.pricing_account_id == c.kit.id,
+            )
+            .values(cell_status=CellStatus.ERROR)
         )
-        .values(cell_status=CellStatus.ERROR)
-    )
-    await db.commit()
-    await _erro_gravado_em(db, c, "a003__kit", datetime.now(UTC) - timedelta(days=3))
+        await db.commit()
+        await _erro_gravado_em(db, c, "a003__kit", datetime.now(UTC) - timedelta(days=3))
+
+    # Voltou a vender (ativo) mas o preço não foi lido (promoção não
+    # conferida, falha passageira): CONTA — o envio manda preço para ele e
+    # sem a leitura a marca fica.
+    await _com_erro()
     voltou["ativo"] = True
     voltou["preco"] = None
+    linha = await conferencia.conferir_celula("celular", c.kit.id, c.a003.id)
+    assert linha["sem_erro_de_envio"] is False
+    assert await _estado(db, c, "a003__kit") == CellStatus.ERROR
+
+    # Variação excluída na Shopee (morta por VARIAÇÃO): o `ativo` é o do
+    # anúncio inteiro e ela volta ativa e sem preço — não conta.
+    await db.execute(
+        update(ProductLink)
+        .where(ProductLink.id == morto.id)
+        .values(morto_motivo=vinculo_saude.MOTIVO_VARIACAO_EXCLUIDA_SHOPEE)
+    )
+    await db.commit()
     linha = await conferencia.conferir_celula("celular", c.kit.id, c.a003.id)
     assert linha["sem_erro_de_envio"] is True
     assert await _estado(db, c, "a003__kit") == CellStatus.AUTO

@@ -21,6 +21,9 @@ from __future__ import annotations
 import re
 
 DIAS_ATE_REMOVER = 30
+# Morto por VARIAÇÃO (o anúncio pode seguir à venda): a conferência dos
+# cartões vermelhos não espera preço dela (`conferencia._voltou_a_vender`).
+MOTIVO_VARIACAO_EXCLUIDA_SHOPEE = "variação excluída na Shopee"
 
 # (código ou pedaço do erro, motivo que a tela mostra)
 _ML = {
@@ -38,7 +41,7 @@ def motivo_morto(platform: str, error_code: str | None, error_detail: str | None
         return _ML.get(code)
     if platform == "shopee":
         if "model id not exist" in detalhe or "model_id not exist" in detalhe:
-            return "variação excluída na Shopee"
+            return MOTIVO_VARIACAO_EXCLUIDA_SHOPEE
         # "delist"/"off-shelf" (anúncio só tirado do ar) NÃO entra: o vendedor
         # pode relistar.
         if any(k in detalhe for k in ("abnormal", "banned", "deleted", "removed", "not exist")):

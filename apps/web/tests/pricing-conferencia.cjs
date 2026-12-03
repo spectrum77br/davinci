@@ -759,6 +759,9 @@ console.log('pricing conferencia template ok')
       // 19/11 e 23/11/2026: as marcas que o servidor diz que não valem.
       tirarSemVinculoDaGrade: (p, acc) => tirados.push(['no_link', p, acc]),
       tirarErroDeEnvioDaGrade: (p, acc) => tirados.push(['error', p, acc]),
+      // Terceira revisão: resposta descartada (grade chegou no meio) relê a
+      // conferência uma vez.
+      carregarConferencia: (relendo) => { relidas.push(relendo) },
       api: async (url, opcoes) => {
         chamadas.push([url, opcoes.method, opcoes.body])
         const r = respostas.shift()
@@ -768,9 +771,10 @@ console.log('pricing conferencia template ok')
     }
     const chamadas = []
     const tirados = []
+    const relidas = []
     const nomes = Object.keys(env)
     const clicar = new Function(...nomes, corpoClique)(...nomes.map((n) => env[n]))
-    return { clicar, env, chamadas, tirados }
+    return { clicar, env, chamadas, tirados, relidas }
   }
   const conta = { id: 'C1' }
 
@@ -832,6 +836,7 @@ console.log('pricing conferencia template ok')
     }])
     await g.clicar('P1', conta)
     assert.deepEqual(g.tirados, [])
+    assert.deepEqual(g.relidas, [true], 'relê a conferência uma vez')
     assert.deepEqual(precos(g.env.conferencia.value.celulas), [['P2', 100], ['P1', 100]])
     // Terceira revisão: a grade que CHEGA no meio, mesmo pedida antes do
     // clique, pode ter lido o banco depois da resposta (o servidor atende os
@@ -843,10 +848,19 @@ console.log('pricing conferencia template ok')
     }])
     await h.clicar('P1', conta)
     assert.deepEqual(h.tirados, [])
+    assert.deepEqual(h.relidas, [true])
     const k = montarClique([{ celula: celC('P1', 'C1', 100), erro: null, sem_erro_de_envio: true, tem_vinculo: true }])
     k.env.ordemDosPedidos.grade = ++k.env.ordemDosPedidos.ultimo
     await k.clicar('P1', conta)
     assert.deepEqual(k.tirados, [['no_link', 'P1', 'C1'], ['error', 'P1', 'C1']])
+    assert.deepEqual(k.relidas, [])
+    // Descartada sem nada a tirar (o servidor disse que as marcas valem): não relê.
+    const q2 = montarClique([() => {
+      q2.env.ordemDosPedidos.grade = ++q2.env.ordemDosPedidos.ultimo
+      return { celula: celC('P1', 'C1', 100), erro: null, sem_erro_de_envio: false, tem_vinculo: false }
+    }])
+    await q2.clicar('P1', conta)
+    assert.deepEqual([q2.tirados, q2.relidas], [[], []])
     console.log('pricing conferencia célula ok')
   })().catch((e) => { console.error(e); process.exit(1) })
 
@@ -902,6 +916,10 @@ console.log('pricing conferencia template ok')
   antes(conf, 'const ordem = ++ordemDosPedidos.ultimo', 'await api<ConferenciaResposta>')
   assert.match(conf, /if \(ordemDosPedidos\.grade < ordem\) \{\s*aplicarSemVinculo\(r\.sem_vinculo, dep\)\s*aplicarErroDeEnvio\(r\.erro_de_envio, dep\)/)
   assert.ok(!setupG.includes('gradeTrocada'))
+  // Lista descartada (grade chegou no meio): relê UMA vez, depois de agendar.
+  assert.match(conf, /\} else \{\s*descartada = true\s*\}/)
+  antes(conf, 'agendarConferencia()', 'if (descartada && !relendoMarcas) void carregarConferencia(true)')
+  assert.match(setupG, /async function carregarConferencia\(relendoMarcas = false\)/)
   // As Pendências do Faturamento (M-22) contam igual: o erro vencido sai.
   const contas = [{ id: 'C1', canal: 'kit', conta_base_id: null, integration_id: 'I1' }]
   const grade = { accounts: contas, products: [{ id: 'P1' }, { id: 'P2' }], cells: [

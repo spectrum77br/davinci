@@ -3628,8 +3628,10 @@ const gridDepartamento = ref<string | null>(null)
 // depois da lista, com uma marca gravada no meio (ex.: o envio em lote que
 // falhou enquanto a conferência carregava): a lista velha não mexe nela.
 // Terceira revisão: contar a SAÍDA da grade deixava passar esse caso (o
-// servidor atende os dois ao mesmo tempo). No pior caso, um cartão vencido
-// fica até a próxima consulta (30 s); um cartão de verdade nunca some.
+// servidor atende os dois ao mesmo tempo). Lista descartada assim: a tela
+// relê a conferência UMA vez, já com a grade nova na tela (se de novo chegar
+// grade no meio, o cartão vencido fica até a próxima leitura). Um cartão de
+// verdade nunca some.
 const ordemDosPedidos = { ultimo: 0, grade: 0 }
 
 async function loadGrid() {
@@ -4096,13 +4098,14 @@ const conferenciaRodando = computed(() => {
 
 // A margem como a tela usa (margemDaResposta, lib/cartaoVermelho.ts).
 
-async function carregarConferencia() {
+async function carregarConferencia(relendoMarcas = false) {
   if (import.meta.server || desmontado) return
   const dep = department.value
   const seq = ++seqConferencia
   const margemAntes = seqMargem
   const celulasAntes = seqCelula
   const ordem = ++ordemDosPedidos.ultimo
+  let descartada = false
   try {
     const r = await api<ConferenciaResposta>(`/api/pricing/conferencia?department=${encodeURIComponent(dep)}`)
     if (seq !== seqConferencia || desmontado) return
@@ -4111,6 +4114,8 @@ async function carregarConferencia() {
     if (ordemDosPedidos.grade < ordem) {
       aplicarSemVinculo(r.sem_vinculo, dep)
       aplicarErroDeEnvio(r.erro_de_envio, dep)
+    } else {
+      descartada = true
     }
     conferenciaEstado.value = 'ok'
     releitura.value = 'ok'
@@ -4133,6 +4138,9 @@ async function carregarConferencia() {
     }
   }
   agendarConferencia()
+  // Chegou grade no meio (ela pode ter lido o banco depois da lista): a lista
+  // não mexeu nela. Relê uma vez, com essa grade já na tela.
+  if (descartada && !relendoMarcas) void carregarConferencia(true)
 }
 
 // Administrador, com o job rodando: a cada 4 s só o andamento (leve,
@@ -4446,6 +4454,10 @@ async function conferirCelula(prodId: string, acc: Account) {
     if (ordemDosPedidos.grade < ordem) {
       if (r.tem_vinculo) tirarSemVinculoDaGrade(prodId, acc.id)
       if (r.sem_erro_de_envio) tirarErroDeEnvioDaGrade(prodId, acc.id)
+    } else if (r.tem_vinculo || r.sem_erro_de_envio) {
+      // Chegou grade no meio: a resposta não mexe nela; a lista da
+      // conferência (relida uma vez) diz o estado de agora.
+      void carregarConferencia(true)
     }
     if (r.erro) {
       // A leitura não foi gravada: o cartão continua e o balão mostra o erro.

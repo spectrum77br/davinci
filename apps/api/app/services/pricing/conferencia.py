@@ -1143,8 +1143,8 @@ def _vinculos_que_contam(
 ) -> list[ProductLink]:
     """Os vínculos que dizem se o erro de envio ainda vale. Fica de fora o
     vínculo já marcado como morto (M-31: congelado, excluído, encerrado) que
-    a leitura de agora não diz à venda (ativo e com preço) — o preço não muda mais ali, e o envio
-    que chega num vivo não grava erro (`push.push_one`: o `error` é "nenhum
+    a leitura de agora não diz à venda (`_voltou_a_vender`) — o preço não
+    muda mais ali, e o envio que chega num vivo não grava erro (`push.push_one`: o `error` é "nenhum
     anúncio recebeu"). 03/12/2026: no TikTok barbosa A17 Pro Max 12.64 o
     anúncio congelado desde 15/11 (R$ 876) segurava o cartão do anúncio à
     venda. Lista vazia = nada confirma (sem leitura, célula decidida ou só
@@ -1154,15 +1154,7 @@ def _vinculos_que_contam(
     vivos = []
     for lk in celula.links:
         leitura = leituras.get(lk.id)
-        # À venda de novo = lida ativa E com preço: na Shopee o `ativo` é o do
-        # anúncio inteiro, e a variação excluída de um anúncio ainda à venda
-        # volta ativa e sem preço (revisão de 03/12/2026).
-        voltou = (
-            isinstance(leitura, LeituraAnuncio)
-            and leitura.ativo is True
-            and leitura.preco is not None
-        )
-        if _vinculo_morto(lk.morto_desde, lk.morto_motivo) and not voltou:
+        if _vinculo_morto(lk.morto_desde, lk.morto_motivo) and not _voltou_a_vender(lk, leitura):
             continue
         vivos.append(lk)
     return vivos
@@ -1172,6 +1164,21 @@ def _preco_lido(leitura: Any) -> Decimal | None:
     if not isinstance(leitura, LeituraAnuncio) or leitura.preco is None:
         return None
     return Decimal(str(leitura.preco))
+
+
+def _voltou_a_vender(lk: ProductLink, leitura: Any) -> bool:
+    """O vínculo morto voltou a vender? = a leitura de agora diz ativo. Menos
+    a variação excluída na Shopee (morta por VARIAÇÃO) lida sem preço: o
+    `ativo` da Shopee é o do anúncio inteiro, e a variação que sumiu de um
+    anúncio ainda à venda volta ativa e sem preço. O morto que voltou e só
+    não teve o preço lido (promoção não conferida, falha passageira) CONTA —
+    o envio de agora manda preço para ele, e sem a leitura a marca fica
+    (revisão de 03/12/2026)."""
+    if not isinstance(leitura, LeituraAnuncio) or leitura.ativo is not True:
+        return False
+    return not (
+        leitura.preco is None and lk.morto_motivo == vinculo_saude.MOTIVO_VARIACAO_EXCLUIDA_SHOPEE
+    )
 
 
 def _algum_lido(celula: Celula, leituras: dict[UUID, LeituraAnuncio] | None) -> bool:
