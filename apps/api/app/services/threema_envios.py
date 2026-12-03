@@ -947,8 +947,8 @@ async def _sino_ninguem(d: EnvioDef, res: Resolucao) -> None:
                 severity=AlertSeverity.ERROR,
                 title=f"Threema: ninguém recebe '{d.nome}'",
                 message=(
-                    "Este aviso não está saindo: ninguém da lista em Cadastros › Envios "
-                    "Threema tem Threema válido e ativo." + (f" ({detalhe})" if detalhe else "")
+                    "Este aviso não está saindo: ninguém da lista em Cadastros › Threema tem "
+                    "Threema válido e ativo." + (f" ({detalhe})" if detalhe else "")
                 ),
                 payload={"chave": d.chave, "escopo": res.escopo, "link": "/envios-threema"},
                 dedupe_key=f"threema_ninguem:{d.chave}:{_dia_brt()}",
@@ -1656,7 +1656,7 @@ def _texto_conferencia(itens: Sequence[Conferencia]) -> list[str]:
                     )
                     + f", Cadastro={'sim' if c.ativo_cadastro else 'não'}"
                     + (
-                        " — desligue em Cadastros › Envios Threema (ligado sem ninguém"
+                        " — desligue em Cadastros › Threema (ligado sem ninguém"
                         " acende o sino dos admins a cada rodada)"
                         if c.desligado_pela_lista and c.ativo_cadastro
                         else ""
@@ -1738,7 +1738,7 @@ async def _cmd_conferir(args: argparse.Namespace, imprimir: Callable[[str], None
 def _parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="python -m app.services.threema_envios",
-        description="Cadastro dos envios do Threema (Cadastros › Envios Threema).",
+        description="Cadastro dos envios do Threema (Cadastros › Threema).",
     )
     sub = p.add_subparsers(dest="comando", required=True)
     sub.add_parser("sincronizar", help="upsert do catálogo do código em threema_envio")

@@ -369,7 +369,7 @@ async def put_config(
             detail={
                 "code": "quem_recebe_no_cadastro",
                 "message": (
-                    "Quem recebe agora é escolhido em Cadastros › Envios Threema "
+                    "Quem recebe agora é escolhido em Cadastros › Threema "
                     "(só admin). Recarregue a página."
                 ),
                 "envios": [d.chave for d in no_cadastro],
@@ -716,7 +716,7 @@ def _sem_destinatarios(*, antiga: bool = False) -> HTTPException:
             "message": (
                 "Ninguém recebe este envio pela configuração antiga (emergência)."
                 if antiga
-                else "Ninguém recebe este envio: escolha em Cadastros › Envios Threema."
+                else "Ninguém recebe este envio: escolha em Cadastros › Threema."
             ),
         },
     )
@@ -727,7 +727,7 @@ def _envio_desligado() -> HTTPException:
         status.HTTP_422_UNPROCESSABLE_ENTITY,
         detail={
             "code": "envio_desligado",
-            "message": "Este envio está desligado em Cadastros › Envios Threema.",
+            "message": "Este envio está desligado em Cadastros › Threema.",
         },
     )
 

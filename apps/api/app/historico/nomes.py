@@ -91,7 +91,10 @@ PAGINAS: dict[str, str] = {
     "/email-padroes": "Cadastros › E-mails",
     "/legendas": "Cadastros › Legendas",
     # Cadastros › Envios Threema (tarefa 16): quem recebe cada aviso do Threema.
-    "/envios-threema": "Cadastros › Envios Threema",
+    # M-350 (03/12/2026): a aba virou "Threema" (só o nome; a rota fica). O nome da tela é
+    # GRAVADO no evento: os registros antigos ficam com "Cadastros › Envios Threema" e o filtro
+    # por tela do Histórico acha os dois (TELAS_RENOMEADAS, abaixo).
+    "/envios-threema": "Cadastros › Threema",
     "/nf-cadastros": "NF Faturador",
     "/nf-faturamento": "NF Faturador › Faturamento NF",
     "/ouvidoria": "Ouvidoria › Robôs",
@@ -165,7 +168,7 @@ API: dict[str, str] = {
     "/api/marca-emails": "Cadastros › E-mails",
     "/api/email-padroes": "Cadastros › E-mails",
     "/api/marketing/legendas": "Cadastros › Legendas",
-    "/api/threema": "Cadastros › Envios Threema",
+    "/api/threema": "Cadastros › Threema",
     "/api/marketing": "Marketing",
     "/api/portal": "Marketing",
     "/api/nf-cadastro/faturamento": "NF Faturador › Faturamento NF",
@@ -212,6 +215,27 @@ def tela_da_pagina(pagina: str | None) -> str | None:
 
 def tela_da_api(caminho: str) -> str | None:
     return _por_prefixo(API, caminho)
+
+
+# Tela que mudou de nome (nome gravado antes → nome de hoje). `historico_evento.tela` é gravado
+# na hora do evento e nada é reescrito no banco: o filtro por tela do Histórico procura pelos
+# dois nomes e a lista de telas do filtro mostra só o de hoje (routers/historico.listar).
+TELAS_RENOMEADAS: dict[str, str] = {
+    # M-350 (03/12/2026): Cadastros › Envios Threema virou Cadastros › Threema.
+    "Cadastros › Envios Threema": "Cadastros › Threema",
+}
+
+
+def tela_de_hoje(tela: str) -> str:
+    """O nome de hoje de uma tela gravada com o nome de antes."""
+    return TELAS_RENOMEADAS.get(tela, tela)
+
+
+def telas_do_filtro(tela: str) -> list[str]:
+    """Os nomes gravados que o filtro por `tela` acha: o de hoje e os de antes (escolher
+    qualquer um dos dois acha as linhas antigas e as novas)."""
+    hoje = tela_de_hoje(tela)
+    return [hoje, *(antes for antes, novo in TELAS_RENOMEADAS.items() if novo == hoje)]
 
 
 # --- ações que não mudam o banco mas importam -------------------------------
@@ -291,7 +315,7 @@ ACOES: dict[tuple[str, str], str] = {
     (
         "POST",
         "/api/threema/emergencia",
-    ): "ligou ou desligou a emergência dos Envios Threema (configuração antiga)",
+    ): "ligou ou desligou a emergência do Threema (configuração antiga)",
     ("POST", "/api/email-padroes/{padrao_id}/enviar-teste"): "enviou e-mail de teste",
     ("POST", "/api/metrics/reset"): "zerou as métricas",
     ("POST", "/api/product-links/remover-mortos"): "mandou remover os vínculos mortos",
@@ -568,11 +592,11 @@ TABELAS: dict[str, str] = {
     "users": "Usuário",
     # Cadastros › Envios Threema (tarefa 16, migration 0506).
     "threema_envio": "Envio do Threema",
-    "threema_envio_destinatario": "Quem recebe (Envios Threema)",
+    "threema_envio_destinatario": "Quem recebe (Threema)",
     "threema_contato": "Contato externo do Threema",
     "threema_grupo": "Grupo do Threema",
     "threema_grupo_membro": "Membro de grupo do Threema",
-    "threema_cadastro_estado": "Emergência dos Envios Threema",
+    "threema_cadastro_estado": "Emergência do Threema",
     "products": "Produto",
     "product_links": "Vínculo de anúncio",
     # M-158 (29/11/2026, migration 0530): a chave cujo vínculo foi desfeito à mão.

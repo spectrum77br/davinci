@@ -303,3 +303,58 @@ async def test_alteracoes_nunca_mostram_o_id_inteiro(client, db, make_user):
     assert (rec["antes"], rec["depois"]) == ("TS••••••:Roma", "TS••••••:Lisboa,TS••••••:Roma")
     thr = campos[("users", "threema")]
     assert (thr["antes"], thr["depois"]) == ("TS••••••", "TS•••••• (outro ID)")
+
+
+@pytest.mark.asyncio
+async def test_filtro_por_tela_acha_o_nome_de_antes_e_o_de_hoje(client, db, make_user):
+    """M-350: a aba "Envios Threema" virou "Threema". O nome da tela é GRAVADO no evento e
+    nada é reescrito: a linha antiga fica com "Cadastros › Envios Threema" e a nova sai com
+    "Cadastros › Threema". O filtro por tela acha as duas, escolhendo qualquer um dos nomes,
+    e a lista de telas do filtro mostra só o nome de hoje."""
+    eu = await make_user(role=UserRole.USER)
+    db.add(HistoricoAcesso(user_id=eu.id, pode_gerenciar=False))
+    agora = datetime.now(UTC)
+    for tela, acao, minutos in (
+        ("Cadastros › Envios Threema", "alterou um envio do Threema", 3),
+        ("Cadastros › Threema", "apagou um grupo do Threema", 2),
+        ("Cadastros › Marcas", "alterou uma marca", 1),
+    ):
+        db.add(
+            HistoricoEvento(
+                req_id=uuid.uuid4(),
+                criado_em=agora - timedelta(minutes=minutos),
+                ator_id=eu.id,
+                ator_nome="Fulano",
+                metodo="PATCH",
+                rota="/api/x",
+                caminho="/api/x",
+                tela=tela,
+                acao=acao,
+                status=200,
+                n_alteracoes=0,
+            )
+        )
+    await db.commit()
+    _logar(client, eu)
+
+    r = await client.get("/api/historico")
+    assert r.status_code == 200, r.text
+    telas = r.json()["telas"]
+    assert "Cadastros › Threema" in telas and "Cadastros › Envios Threema" not in telas
+    assert telas == sorted(set(telas)), "uma vez só e em ordem"
+    # as linhas mostram o nome com que foram gravadas
+    assert [e["tela"] for e in r.json()["items"][:3]] == [
+        "Cadastros › Marcas",
+        "Cadastros › Threema",
+        "Cadastros › Envios Threema",
+    ]
+    for filtro in ("Cadastros › Threema", "Cadastros › Envios Threema"):
+        r = await client.get("/api/historico", params={"tela": filtro})
+        assert r.status_code == 200, r.text
+        assert r.json()["total"] == 2, filtro
+        assert [e["tela"] for e in r.json()["items"]] == [
+            "Cadastros › Threema",
+            "Cadastros › Envios Threema",
+        ], filtro
+    r = await client.get("/api/historico", params={"tela": "Cadastros › Marcas"})
+    assert [e["tela"] for e in r.json()["items"]] == ["Cadastros › Marcas"]

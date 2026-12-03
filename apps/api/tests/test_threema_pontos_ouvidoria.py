@@ -489,7 +489,7 @@ async def test_patch_dos_robos_ignora_a_lista_e_o_reaviso_com_aviso(
     assert body["modo"] == "silencioso" and body["config"]["tolerancia_min"] == 90
     assert body["reaviso_horas"] == 24 and body["threema_recipients"] == ID["harry"]
     assert len(body["avisos"]) == 2
-    assert all("Cadastros › Envios Threema (só admin)" in a for a in body["avisos"])
+    assert all("Cadastros › Threema (só admin)" in a for a in body["avisos"])
     # lista inválida também é ignorada (não 422)
     auth_as(await make_user(role=UserRole.ADMIN))
     r = await client.patch(f"/api/ouvidoria/robos/{robo}", json={"threema_recipients": "ABC"})
@@ -539,7 +539,7 @@ async def test_caixinha_da_config_que_o_cadastro_governa_fica_so_leitura(
     )
     assert r.status_code == 200, r.text
     (aviso,) = r.json()["avisos"]
-    assert "Cadastros › Envios Threema (só admin)" in aviso
+    assert "Cadastros › Threema (só admin)" in aviso
     assert r.json()["config"]["avisar_margem_alta"] is False
     row = await db.get(OuvidoriaRobo, "vigia_margem", populate_existing=True)
     assert row.config["avisar_margem_alta"] is False

@@ -320,7 +320,7 @@ async def test_botao_desligado_recusa(db, client, auth_as, chave):
     r = await _botao(client, BOTOES[chave])
     assert r.status_code == 422, r.text
     assert r.json()["detail"]["code"] == "envio_desligado"
-    assert "Cadastros › Envios Threema" in r.json()["detail"]["message"]
+    assert "Cadastros › Threema" in r.json()["detail"]["message"]
     assert _Fake.envios == []
     assert await _registro(db, chave) == [] and await _sinos(db, chave) == []
     await _ligar(db, chave, None)
@@ -503,7 +503,7 @@ async def test_put_da_lista_migrada_responde_410_e_o_get_mostra_a_antiga(
         assert r.status_code == 410, (contexto, r.text)
         detalhe = r.json()["detail"]
         assert detalhe["code"] == "quem_recebe_no_cadastro"
-        assert "Cadastros › Envios Threema" in detalhe["message"]
+        assert "Cadastros › Threema" in detalhe["message"]
         assert detalhe["envios"] == [c for c in MINHAS if LISTA_DE_HOJE[c] == contexto], contexto
     # a lista antiga não mudou (é a reserva de emergência) e o GET a mostra
     r = await client.get("/api/informar/logistica")
@@ -864,7 +864,7 @@ async def test_semente_com_o_codigo_da_f1_o_prazo_de_resposta_fica_calado_ate_te
     auth_as(await make_user(role=UserRole.ADMIN))
     q = (await client.get(f"/api/threema/envios/{chave}/quem-recebe")).json()
     assert (q["ativo"], q["ninguem"], q["receberia"]) == (False, False, [])
-    assert "lista em Cadastros › Envios Threema estiver vazia" in q["desligado"]
+    assert "lista em Cadastros › Threema estiver vazia" in q["desligado"]
     # a resposta do PATCH mostra o canal de cada remetente (o fake não tem)
     monkeypatch.setattr(_Fake, "disabled", False, raising=False)
     monkeypatch.setattr(_Fake, "canal", None, raising=False)

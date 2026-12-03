@@ -400,7 +400,7 @@ export function textoAvisoPessoa(r: EnviosDaPessoa, acao: string): string | null
       `Fora isso, ${r.envios_do_mac_no_env} envios do Mac ainda usam a lista do próprio Mac: o DaVinci não sabe se ela está lá.`,
     )
   }
-  linhas.push(`A lista completa: Cadastros › Envios Threema › "Só os envios de ${r.usuario.nome}".`)
+  linhas.push(`A lista completa: Cadastros › Threema › "Só os envios de ${r.usuario.nome}".`)
   linhas.push(`Quer mesmo ${acao}?`)
   return linhas.join('\n')
 }
@@ -485,7 +485,7 @@ export function linkDoEnvio(chave: string): string {
  *  servidor) e quem receberia ao religar. */
 export function situacaoQuemRecebe(q: QuemRecebeLeve): { tipo: 'ok' | 'desligado' | 'ninguem'; texto: string } {
   if (!q.ativo) {
-    const porque = q.desligado || 'Desligado em Cadastros › Envios Threema: não sai para ninguém.'
+    const porque = q.desligado || 'Desligado em Cadastros › Threema: não sai para ninguém.'
     const lista = q.receberia?.length ? ` Na lista (recebem ao religar): ${q.receberia.join(', ')}.` : ''
     return { tipo: 'desligado', texto: porque + lista }
   }
@@ -532,8 +532,8 @@ export function avisaRoboCadastro(r: RoboThreema): { linha1: string; linha2: str
   if (r.threema_ativo === false) {
     return {
       linha1: 'Desligado',
-      linha2: 'em Cadastros › Envios Threema',
-      title: 'O aviso deste robô está desligado em Cadastros › Envios Threema (só admin liga). '
+      linha2: 'em Cadastros › Threema',
+      title: 'O aviso deste robô está desligado em Cadastros › Threema (só admin liga). '
         + 'As pendências ficam guardadas e saem juntas ao religar.',
     }
   }
@@ -545,13 +545,13 @@ export function avisaRoboCadastro(r: RoboThreema): { linha1: string; linha2: str
       : {
           linha1: 'Ninguém',
           linha2: 'ninguém válido no Cadastro',
-          title: 'Ninguém da lista em Cadastros › Envios Threema tem Threema válido e ativo: quando houver pendência, o aviso não sai e os admins são avisados.',
+          title: 'Ninguém da lista em Cadastros › Threema tem Threema válido e ativo: quando houver pendência, o aviso não sai e os admins são avisados.',
         }
   }
   return {
     linha1: `Threema · ${nomes.length} ${nomes.length === 1 ? 'pessoa' : 'pessoas'}`,
     linha2: `re-aviso ${r.reaviso_horas} h`,
-    title: `${nomes.join(', ')} (${antiga ? 'configuração antiga' : 'Cadastros › Envios Threema'})`,
+    title: `${nomes.join(', ')} (${antiga ? 'configuração antiga' : 'Cadastros › Threema'})`,
   }
 }
 
@@ -626,7 +626,7 @@ export function origemDaRegra(r: QuemRecebeDaRegra): string {
 export function textoNinguemDaRegra(r: QuemRecebeDaRegra): string {
   return r.antiga
     ? 'Ninguém recebe esta mensagem pela configuração antiga (o 👤 da regra e a lista do servidor estão vazios): ela não sai.'
-    : 'Ninguém recebe: esta mensagem não sai. Quem recebe se escolhe em Cadastros › Envios Threema (só admin).'
+    : 'Ninguém recebe: esta mensagem não sai. Quem recebe se escolhe em Cadastros › Threema (só admin).'
 }
 
 /** O "vai para…" do botão Enviar da regra (não há mais escolha avulsa: só
@@ -635,7 +635,7 @@ export function textoVaiPara(r: QuemRecebeDaRegra | null): { tipo: 'ok' | 'ningu
   if (!r) {
     return {
       tipo: 'desconhecido',
-      texto: 'Não consegui carregar quem recebe: a mensagem vai para a lista da regra em Cadastros › Envios Threema.',
+      texto: 'Não consegui carregar quem recebe: a mensagem vai para a lista da regra em Cadastros › Threema.',
     }
   }
   if (r.ninguem || !r.nomes.length) {
@@ -648,4 +648,4 @@ export function textoVaiPara(r: QuemRecebeDaRegra | null): { tipo: 'ok' | 'ningu
  *  aviso do modal e do title das etiquetas. */
 export const AVISO_CONFIGURACAO_ANTIGA_DA_REGRA =
   'Usando a configuração antiga (emergência ligada ou envio ainda sem semente): '
-  + 'o que se muda em Cadastros › Envios Threema só vale quando ela deixar de valer.'
+  + 'o que se muda em Cadastros › Threema só vale quando ela deixar de valer.'

@@ -388,7 +388,7 @@ async def test_put_da_lista_responde_410_e_o_get_mostra_a_antiga(db, client, aut
     assert r.status_code == 410, r.text
     detalhe = r.json()["detail"]
     assert detalhe["code"] == "quem_recebe_no_cadastro"
-    assert "Cadastros › Envios Threema" in detalhe["message"]
+    assert "Cadastros › Threema" in detalhe["message"]
     assert sorted(detalhe["envios"]) == sorted(MINHAS)
     # a lista antiga não mudou (é a reserva de emergência) e o GET a mostra
     r = await client.get(f"/api/informar/{ta.CONTEXTO}")

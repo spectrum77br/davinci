@@ -480,7 +480,7 @@ def _texto_desligado(
     para os painéis de origem (fora desta tela), então diz onde fica o
     Cadastro. `caixinha`: a caixinha do robô (27) está marcada — então quem
     desliga é a lista vazia (`_interruptor_cadastro`)."""
-    cadastro = " em Cadastros › Envios Threema" if atalho else ""
+    cadastro = " em Cadastros › Threema" if atalho else ""
     if d.interruptor == "robo_modo":
         robo = ouvidoria.ROBOS.get(d.interruptor_alvo or "")
         base = (

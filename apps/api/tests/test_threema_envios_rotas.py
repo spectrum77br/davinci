@@ -692,8 +692,15 @@ async def test_robo_grava_o_registro(db, monkeypatch, client, make_user, auth_as
 
 
 def test_nomes_do_historico():
-    assert nomes.tela_da_pagina("/envios-threema") == "Cadastros › Envios Threema"
-    assert nomes.tela_da_api("/api/threema/envios") == "Cadastros › Envios Threema"
+    assert nomes.tela_da_pagina("/envios-threema") == "Cadastros › Threema"
+    assert nomes.tela_da_api("/api/threema/envios") == "Cadastros › Threema"
+    # M-350: o nome de antes segue gravado nos registros antigos; o filtro acha os dois.
+    assert nomes.tela_de_hoje("Cadastros › Envios Threema") == "Cadastros › Threema"
+    assert nomes.telas_do_filtro("Cadastros › Threema") == [
+        "Cadastros › Threema",
+        "Cadastros › Envios Threema",
+    ]
+    assert nomes.telas_do_filtro("Cadastros › Marcas") == ["Cadastros › Marcas"]
     assert all(d.chave in CATALOGO for d in ENVIOS)
 
 

@@ -638,7 +638,7 @@ async def sugestao(
 # Quem recebe a Mensagem Threema de uma regra (tarefa 16, F4/C11): Cadastros ›
 # Envios Threema, só admin. O 👤 e a escolha avulsa da tela de antes são
 # ignorados, com estes avisos.
-_EM_CADASTROS = "Cadastros › Envios Threema (só admin)"
+_EM_CADASTROS = "Cadastros › Threema (só admin)"
 _AVISO_PESSOA_IGNORADA = (
     f"Quem recebe a Mensagem Threema agora é escolhido em {_EM_CADASTROS}: "
     "o 👤 mandado não foi gravado."
@@ -880,7 +880,7 @@ async def patch_status(
 # tem o formato), só a chave do quadradinho da tela de antes.
 _DESTINATARIO_DA_TELA_ANTIGA = ThreemaDestinatarioOut(
     id="CADASTRO-ENVIOS-THREEMA",
-    nome="Quem recebe a regra em Cadastros › Envios Threema",
+    nome="Quem recebe a regra em Cadastros › Threema",
 )
 
 

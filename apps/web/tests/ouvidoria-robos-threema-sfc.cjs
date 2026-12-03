@@ -161,7 +161,7 @@ const margem = (extra = {}) => robo({
     assert.equal(lib.roboNoCadastro(robo({ threema_migrado: undefined })), false, 'a API de antes')
     assert.equal(lib.roboNoCadastro(robo({ threema_envio: null })), false, 'o relatório da Denúncia')
     assert.deepEqual(lib.avisaRoboCadastro(robo()), {
-      linha1: 'Threema · 1 pessoa', linha2: 're-aviso 24 h', title: 'joana (Cadastros › Envios Threema)',
+      linha1: 'Threema · 1 pessoa', linha2: 're-aviso 24 h', title: 'joana (Cadastros › Threema)',
     })
     const desligado = lib.avisaRoboCadastro(robo({ threema_ativo: false, threema_destinatarios: [] }))
     assert.equal(desligado.linha1, 'Desligado')
@@ -208,7 +208,7 @@ const margem = (extra = {}) => robo({
     assert.match(html, /data-avisar-cadastro="ouvidoria\.vigia_importacao"[\s\S]*?data-stub="ThreemaQuemRecebe" data-chave="ouvidoria\.vigia_importacao" data-titulo="Quem recebe os avisos deste robô"/)
     assert.equal((html.match(/data-stub="ThreemaQuemRecebe"/g) || []).length, 1, 'só o robô migrado tem o atalho')
     // o re-aviso: só leitura, com o link do envio (admin)
-    assert.match(html, /<a href="\/envios-threema\?envio=ouvidoria\.vigia_importacao"[^>]*data-reaviso-cadastro[^>]*>muda em Cadastros › Envios Threema/)
+    assert.match(html, /<a href="\/envios-threema\?envio=ouvidoria\.vigia_importacao"[^>]*data-reaviso-cadastro[^>]*>muda em Cadastros › Threema/)
     // o não migrado segue com a lista "Avisar" de antes
     assert.match(html, /Threema: harry potter/)
     // a coluna "Avisa" do migrado
@@ -223,7 +223,7 @@ const margem = (extra = {}) => robo({
     m.estado.expandidos = new Set(['vigia_importacao'])
     const html = await m.html()
     assert.ok(!/href="\/envios-threema/.test(html), 'sem link para quem não é admin')
-    assert.match(html, /só admin muda \(Cadastros › Envios Threema\)/)
+    assert.match(html, /só admin muda \(Cadastros › Threema\)/)
     assert.match(html, /Robô em silencioso: registra e não avisa\.\s*A lista abaixo vale quando ele for ligado\./)
     assert.match(html, /data-stub="ThreemaQuemRecebe"/)
   }
@@ -233,7 +233,7 @@ const margem = (extra = {}) => robo({
     const m = montar({
       responder: (url, opts) => {
         if (opts.method === 'PATCH') {
-          return robo({ avisos: ['O re-aviso deste robô agora é mudado em Cadastros › Envios Threema (só admin): o valor mandado não foi gravado.'] })
+          return robo({ avisos: ['O re-aviso deste robô agora é mudado em Cadastros › Threema (só admin): o valor mandado não foi gravado.'] })
         }
         if (url.startsWith('/api/ouvidoria/robos')) return url.endsWith('/robos') ? [robo()] : { ...robo(), rodadas: [], contas: [] }
         throw new Error(`não devia chamar ${url}`)
@@ -273,7 +273,7 @@ const margem = (extra = {}) => robo({
     m.estado.robosCarregou = true
     m.estado.expandidos = new Set(['vigia_margem'])
     let html = await m.html()
-    assert.match(html, /<span[^>]*data-config-cadastro="avisar_margem_alta"[^>]*>só admin muda \(Cadastros › Envios Threema\)/)
+    assert.match(html, /<span[^>]*data-config-cadastro="avisar_margem_alta"[^>]*>só admin muda \(Cadastros › Threema\)/)
     m.estado.abrirEdicao(governada)
     assert.ok(!('avisar_margem_alta' in m.estado.editForm.config), 'sem caixinha na edição')
     html = await m.html()
@@ -306,7 +306,7 @@ const margem = (extra = {}) => robo({
     m.estado.seletorAberto = true
     const html = await m.html()
     assert.match(html, /id="reaviso-vigia_margem"/, 'o re-aviso segue editável até a C10b')
-    assert.match(html, /data-contatos-externos[\s\S]*?<a href="\/envios-threema\?aba=contatos"[^>]*>Cadastros › Envios Threema › Contatos externos/)
+    assert.match(html, /data-contatos-externos[\s\S]*?<a href="\/envios-threema\?aba=contatos"[^>]*>Cadastros › Threema › Contatos externos/)
     assert.ok(!/placeholder="VBS64V3S"/.test(html) && !/cadastrar/.test(html), 'sem cadastrar contato aqui')
     assert.ok(!/Tirar este contato da lista/.test(html), 'sem remover contato aqui')
     m.estado.editForm = { ...m.estado.editForm, reaviso_horas: 12 }

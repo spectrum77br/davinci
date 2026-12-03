@@ -24,7 +24,7 @@ from sqlalchemy.orm import aliased
 
 from app.db import get_session
 from app.deps.auth import get_current_user
-from app.historico import leitura
+from app.historico import leitura, nomes
 from app.models import (
     HistoricoAcesso,
     HistoricoAlteracao,
@@ -89,7 +89,8 @@ async def listar(
     E, A = HistoricoEvento, HistoricoAlteracao  # noqa: N806 - apelidos curtos das consultas
     base = [E.criado_em >= desde]
     if tela:
-        base.append(E.tela == tela)
+        # Tela que mudou de nome (M-350): acha também as linhas gravadas com o nome de antes.
+        base.append(E.tela.in_(nomes.telas_do_filtro(tela)))
     if ator:
         base.append(E.ator_id == ator)
     if tipo in TIPOS:
@@ -129,14 +130,15 @@ async def listar(
             primeiras.setdefault(a.req_id, []).append(a)
     fk_nomes = await leitura.nomes_de_fk(session, [a for v in primeiras.values() for a in v])
 
-    telas = [
-        r[0]
-        for r in await session.execute(
-            select(distinct(E.tela))
-            .where(E.criado_em >= desde, E.tela.is_not(None))
-            .order_by(E.tela)
-        )
-    ]
+    # Só o nome de hoje no filtro: a linha gravada com o nome de antes (M-350) entra nele.
+    telas = sorted(
+        {
+            nomes.tela_de_hoje(r[0])
+            for r in await session.execute(
+                select(distinct(E.tela)).where(E.criado_em >= desde, E.tela.is_not(None))
+            )
+        }
+    )
     pessoas = [
         {"id": str(r[0]), "nome": r[1]}
         for r in await session.execute(

@@ -549,7 +549,7 @@ const ORIGEM_THREEMA: Record<string, string> = {
   robo: 'destinatários deste robô',
   env: 'variável do robô no .env',
   geral: 'padrão geral do sistema',
-  cadastro: 'Cadastros › Envios Threema',
+  cadastro: 'Cadastros › Threema',
 }
 function nomesDestinatarios(r: Robo): string {
   return (r.threema_destinatarios || []).map((d) => d.nome || d.id).join(', ')
@@ -1291,8 +1291,8 @@ const carregandoAba = computed(() => (tab.value === 'robos' ? robosLoading.value
                               <!-- Chave que o Cadastro governa (o "avisar margem alta", item 27, desde a F3/C10b). -->
                               <template v-if="(r.config_no_cadastro || {})[l.chave]">
                                 ·
-                                <NuxtLink v-if="isAdmin" :to="linkDoEnvio((r.config_no_cadastro || {})[l.chave])" class="text-primary hover:underline" :data-config-cadastro="l.chave">muda em Cadastros › Envios Threema</NuxtLink>
-                                <span v-else class="text-muted-foreground" :data-config-cadastro="l.chave">só admin muda (Cadastros › Envios Threema)</span>
+                                <NuxtLink v-if="isAdmin" :to="linkDoEnvio((r.config_no_cadastro || {})[l.chave])" class="text-primary hover:underline" :data-config-cadastro="l.chave">muda em Cadastros › Threema</NuxtLink>
+                                <span v-else class="text-muted-foreground" :data-config-cadastro="l.chave">só admin muda (Cadastros › Threema)</span>
                               </template>
                             </span>
                           </template>
@@ -1302,8 +1302,8 @@ const carregandoAba = computed(() => (tab.value === 'robos' ? robosLoading.value
                             <!-- F3/C10a: o re-aviso do robô migrado é mudado no Cadastro (só admin). -->
                             <template v-if="roboNoCadastro(r)">
                               ·
-                              <NuxtLink v-if="isAdmin" :to="linkDoEnvio(r.threema_envio || '')" class="text-primary hover:underline" data-reaviso-cadastro>muda em Cadastros › Envios Threema</NuxtLink>
-                              <span v-else class="text-muted-foreground" data-reaviso-cadastro>só admin muda (Cadastros › Envios Threema)</span>
+                              <NuxtLink v-if="isAdmin" :to="linkDoEnvio(r.threema_envio || '')" class="text-primary hover:underline" data-reaviso-cadastro>muda em Cadastros › Threema</NuxtLink>
+                              <span v-else class="text-muted-foreground" data-reaviso-cadastro>só admin muda (Cadastros › Threema)</span>
                             </template>
                           </span>
                           <!-- F3/C10a: quem recebe o aviso do robô migrado vem do Cadastro
@@ -1374,8 +1374,8 @@ const carregandoAba = computed(() => (tab.value === 'robos' ? robosLoading.value
                             <span class="text-muted-foreground">{{ configLabel(r, String(k)) }}</span>
                             <span :data-config-cadastro="k">
                               {{ valorConfig(r, String(k)) }} ·
-                              <NuxtLink v-if="isAdmin" :to="linkDoEnvio(envio)" class="text-primary hover:underline">muda em Cadastros › Envios Threema</NuxtLink>
-                              <span v-else class="text-muted-foreground">só admin muda (Cadastros › Envios Threema)</span>
+                              <NuxtLink v-if="isAdmin" :to="linkDoEnvio(envio)" class="text-primary hover:underline">muda em Cadastros › Threema</NuxtLink>
+                              <span v-else class="text-muted-foreground">só admin muda (Cadastros › Threema)</span>
                             </span>
                           </template>
                           <template v-if="roboNoCadastro(r)">
@@ -1383,14 +1383,14 @@ const carregandoAba = computed(() => (tab.value === 'robos' ? robosLoading.value
                             <span class="text-muted-foreground">Re-aviso</span>
                             <span data-reaviso-cadastro>
                               a cada {{ r.reaviso_horas }} h ·
-                              <NuxtLink v-if="isAdmin" :to="linkDoEnvio(r.threema_envio || '')" class="text-primary hover:underline">muda em Cadastros › Envios Threema</NuxtLink>
-                              <span v-else class="text-muted-foreground">só admin muda (Cadastros › Envios Threema)</span>
+                              <NuxtLink v-if="isAdmin" :to="linkDoEnvio(r.threema_envio || '')" class="text-primary hover:underline">muda em Cadastros › Threema</NuxtLink>
+                              <span v-else class="text-muted-foreground">só admin muda (Cadastros › Threema)</span>
                             </span>
                             <span class="text-muted-foreground">Threema</span>
                             <span data-threema-cadastro>
                               quem recebe é escolhido em
-                              <NuxtLink v-if="isAdmin" :to="linkDoEnvio(r.threema_envio || '')" class="text-primary hover:underline">Cadastros › Envios Threema</NuxtLink>
-                              <template v-else>Cadastros › Envios Threema (só admin)</template>
+                              <NuxtLink v-if="isAdmin" :to="linkDoEnvio(r.threema_envio || '')" class="text-primary hover:underline">Cadastros › Threema</NuxtLink>
+                              <template v-else>Cadastros › Threema (só admin)</template>
                             </span>
                           </template>
                           <template v-else>
@@ -1443,8 +1443,8 @@ const carregandoAba = computed(() => (tab.value === 'robos' ? robosLoading.value
                                   <div class="mt-1 border-t px-2 pt-1.5 text-[10px] text-muted-foreground" data-contatos-externos>
                                     <div class="mb-1 uppercase tracking-wider">Não está na lista?</div>
                                     Quem não tem login no DaVinci entra como contato externo em
-                                    <NuxtLink v-if="isAdmin" :to="LINK_CONTATOS_EXTERNOS" class="text-primary hover:underline">Cadastros › Envios Threema › Contatos externos</NuxtLink>
-                                    <template v-else>Cadastros › Envios Threema › Contatos externos (só admin)</template>.
+                                    <NuxtLink v-if="isAdmin" :to="LINK_CONTATOS_EXTERNOS" class="text-primary hover:underline">Cadastros › Threema › Contatos externos</NuxtLink>
+                                    <template v-else>Cadastros › Threema › Contatos externos (só admin)</template>.
                                     Quem tem login aparece sozinho ao preencher o campo Threema em Usuários.
                                   </div>
                                   <div class="mt-1 flex items-center justify-between border-t px-2 pt-1.5 text-[11px] text-muted-foreground">

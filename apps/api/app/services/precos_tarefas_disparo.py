@@ -108,7 +108,7 @@ TITULO_AVISO_MELHORIA = "Escreva a melhoria"
 MOTIVO_FALHOU = "o envio pelo Threema falhou"
 MOTIVO_SEM_EQUIPE = "conta sem equipe"
 MOTIVO_SEM_USUARIO = "sem usuário da cobrança"
-MOTIVO_DESLIGADO = "envio desligado em Cadastros › Envios Threema"
+MOTIVO_DESLIGADO = "envio desligado em Cadastros › Threema"
 
 
 # ------------------------------------------------------------------ horários (M-220 item 1)

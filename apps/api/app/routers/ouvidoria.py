@@ -356,7 +356,7 @@ async def threema_destinatarios(
 _CONTATO_NO_CADASTRO = {
     "code": "contato_no_cadastro",
     "message": (
-        "Os contatos externos agora são cadastrados em Cadastros › Envios Threema › "
+        "Os contatos externos agora são cadastrados em Cadastros › Threema › "
         "Contatos externos (só admin). Recarregue a página."
     ),
 }
@@ -449,7 +449,7 @@ async def editar_robo(
     )
 
 
-_CADASTRO = "Cadastros › Envios Threema (só admin)"
+_CADASTRO = "Cadastros › Threema (só admin)"
 
 
 async def _ignorados_pelo_cadastro(

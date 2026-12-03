@@ -243,7 +243,7 @@ async def test_botao_da_regra_manda_pela_lista_da_regra_para_quem_tem_edit(
     r = await client.post(url, json={"recipients": ["TSTH0002", ID["heisenberg"]]})
     assert r.status_code == 200, r.text
     assert r.json()["sent"] == ["TSTJ0006"]
-    assert "Cadastros › Envios Threema" in r.json()["avisos"][0]
+    assert "Cadastros › Threema" in r.json()["avisos"][0]
     assert _envios() == [(CHAVE, str(regra.id), "cadastro", "logistica", ["TSTJ0006"])]
     # só quem vê a Logística: o botão segue exigindo `logistica:edit`
     await _operador(make_user, auth_as, edit=False)
@@ -275,7 +275,7 @@ async def test_aba_velha_segue_enviando_pela_rota_do_seletor_de_antes(
     r = await client.get(seletor)
     assert r.status_code == 200, r.text
     itens = r.json()
-    assert len(itens) == 1 and "Cadastros › Envios Threema" in itens[0]["nome"]
+    assert len(itens) == 1 and "Cadastros › Threema" in itens[0]["nome"]
     for rid in ("TSTL0001", "TSTE0003", "TSTJ0006", "TSTH0002", "londres"):
         assert rid not in r.text
     assert not threema.threema_id_valido(itens[0]["id"]), "não é um ID do Threema"
@@ -292,7 +292,7 @@ async def test_aba_velha_segue_enviando_pela_rota_do_seletor_de_antes(
         )
         assert r.status_code == 200, r.text
         assert r.json()["sent"] == quem and r.json()["failed"] == []
-        assert "Cadastros › Envios Threema" in r.json()["avisos"][0]
+        assert "Cadastros › Threema" in r.json()["avisos"][0]
         assert _envios() == [(CHAVE, str(regra.id), "cadastro", "logistica", quem)]
     # o "Salvar" do 👤 velho com o item marcado: ignorado, com aviso
     r = await client.patch(
@@ -423,7 +423,7 @@ async def test_botoes_ninguem_valido_registram_acendem_o_sino_e_recusam(
     r = await client.post(f"/api/logistica/status/{regra.id}/enviar-threema")
     assert r.status_code == 422, r.text
     assert r.json()["detail"]["code"] == "sem_destinatarios"
-    assert "Cadastros › Envios Threema" in r.json()["detail"]["message"]
+    assert "Cadastros › Threema" in r.json()["detail"]["message"]
     auth_as(admin)
     r = await client.post(f"/api/logistica/{linha.id}/enviar-threema")
     assert r.status_code == 422 and r.json()["detail"]["code"] == "sem_destinatarios"

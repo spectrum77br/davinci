@@ -324,9 +324,7 @@ async def editar_regra(
     await _trocar_linhas(session, d.chave, status_id, refs, autor)
 
 
-TEXTO_TESTE = (
-    "[TESTE] {nome}\nMensagem de teste de Cadastros › Envios Threema ({autor}). Pode ignorar."
-)
+TEXTO_TESTE = "[TESTE] {nome}\nMensagem de teste de Cadastros › Threema ({autor}). Pode ignorar."
 
 
 async def testar(session: AsyncSession, chave: str, *, autor: str) -> dict:

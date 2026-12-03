@@ -295,7 +295,7 @@ function fpAplicarMensagem(id){
 function fpAvisarThreema(id){
  const c=fpRows.find(x=>x.id===id);if(!c||!fxPodeAgir()||!c.pedido_marketplace)return;
  return fpFazer(`threema:${id}`,async()=>{
-  if(!await fxConfirmar('Avisar no Threema?',[`Enviar aviso Threema do pedido ${c.pedido_marketplace||c.pedido_bling||''} (conta ${c.conta||'—'} · ${c.plataforma||'—'})?`,'Vai para quem recebe a regra em Cadastros › Envios Threema.'],'Enviar'))return;
+  if(!await fxConfirmar('Avisar no Threema?',[`Enviar aviso Threema do pedido ${c.pedido_marketplace||c.pedido_bling||''} (conta ${c.conta||'—'} · ${c.plataforma||'—'})?`,'Vai para quem recebe a regra em Cadastros › Threema.'],'Enviar'))return;
   try{
    const r=await fxApi(`/api/logistica/${encodeURIComponent(id)}/enviar-threema`,{method:'POST'}),sent=r?.sent||[],failed=r?.failed||[];
    if(failed.length)fxAviso(`Enviado a ${sent.length}, falhou ${failed.length}`,failed.join(', '),true);

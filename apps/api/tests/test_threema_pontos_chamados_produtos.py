@@ -336,7 +336,7 @@ async def test_conferir_acusa_soma_familia_ligada_sem_ninguem(db, monkeypatch, m
     saida: list[str] = []
     assert await threema_envios.executar(["conferir", "--chaves", chave], saida.append) == 1
     texto = "\n".join(saida)
-    assert "lista do .env vazia" in texto and "desligue em Cadastros › Envios Threema" in texto
+    assert "lista do .env vazia" in texto and "desligue em Cadastros › Threema" in texto
 
 
 # ─────────────────────────────────────────────── (b) desligado, ponto a ponto

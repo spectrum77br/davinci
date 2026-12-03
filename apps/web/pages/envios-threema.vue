@@ -177,7 +177,7 @@ function fechar() {
     <div class="space-y-4">
       <RouteTabs :tabs="TABS_CADASTROS" />
 
-      <PageHeader title="Envios Threema" :description="descricao">
+      <PageHeader title="Threema" :description="descricao">
         <template v-if="lista" #actions>
           <div
             class="rounded-md border px-3 py-2 text-sm max-w-md"
@@ -215,7 +215,7 @@ function fechar() {
 
       <!-- M-241 (02/12/2026): as seções no padrão das abas do tema (globals.css: .abas-padrao,
            .aba-padrao e .aba-ativa): botões de 34px, a ativa na cor do tema; sem o sublinhado. -->
-      <nav class="abas-padrao" aria-label="Seções de Envios Threema">
+      <nav class="abas-padrao" aria-label="Seções do Threema">
         <button
           v-for="[k, rotulo] in ABAS"
           :key="k"

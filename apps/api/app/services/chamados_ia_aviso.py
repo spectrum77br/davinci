@@ -81,7 +81,7 @@ async def avisar(session: AsyncSession, ch: Chamado, parado: str, resumo: str) -
     return resultado
 
 
-_DESLIGADO = "aviso não saiu: o aviso está desligado em Cadastros › Envios Threema"
+_DESLIGADO = "aviso não saiu: o aviso está desligado em Cadastros › Threema"
 
 
 async def _mandar(session: AsyncSession, ch: Chamado, msg: str) -> str:
@@ -107,7 +107,7 @@ async def _mandar(session: AsyncSession, ch: Chamado, msg: str) -> str:
         return _DESLIGADO
     if r.get("motivo"):
         return (
-            "aviso não saiu: ninguém válido recebe este aviso em Cadastros › Envios Threema "
+            "aviso não saiu: ninguém válido recebe este aviso em Cadastros › Threema "
             "(os admins foram avisados)"
         )
     nomes = {d["id"]: d["nome"] for d in await threema.diretorio(session)}

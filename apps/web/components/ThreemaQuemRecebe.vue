@@ -96,10 +96,10 @@ const link = computed(() => linkDoEnvio(props.chave))
       :to="link"
       class="inline-flex items-center gap-1 text-xs text-primary hover:underline"
     >
-      Editar em Cadastros › Envios Threema <ExternalLink class="size-3" />
+      Editar em Cadastros › Threema <ExternalLink class="size-3" />
     </NuxtLink>
     <p v-else class="text-xs text-muted-foreground">
-      Só admin muda quem recebe (Cadastros › Envios Threema).
+      Só admin muda quem recebe (Cadastros › Threema).
     </p>
   </div>
 </template>

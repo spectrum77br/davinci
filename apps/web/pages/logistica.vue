@@ -2472,7 +2472,7 @@ async function confirmarThreemaModal() {
 // o servidor acha a regra casada (coligação), injeta Pedido/Loja da própria
 // linha e manda para quem recebe a regra em Cadastros › Envios Threema.
 async function enviarThreemaPedido(c: Logistica) {
-  if (!confirm(`Enviar aviso Threema do pedido ${c.pedido_marketplace || c.pedido_bling || ''} (conta ${c.plataforma || '—'})?\nVai para quem recebe a regra em Cadastros › Envios Threema.`)) return
+  if (!confirm(`Enviar aviso Threema do pedido ${c.pedido_marketplace || c.pedido_bling || ''} (conta ${c.plataforma || '—'})?\nVai para quem recebe a regra em Cadastros › Threema.`)) return
   refreshingMeli.value = new Set(refreshingMeli.value).add(c.id)
   try {
     const r = await api<{ sent: string[]; failed: string[] }>(
@@ -4850,7 +4850,7 @@ async function aplicarStatusBling(c: Logistica) {
           />
           <p class="mt-1 text-xs text-muted-foreground" data-quem-recebe-nova>
             Vai para a lista padrão da Mensagem da regra. Uma lista só desta regra, só admin
-            escolhe, em Cadastros › Envios Threema.
+            escolhe, em Cadastros › Threema.
           </p>
         </div>
 
@@ -5120,9 +5120,9 @@ async function aplicarStatusBling(c: Logistica) {
               v-if="threemaModal.status"
               :to="linkDaRegra(threemaModal.status.id)"
               class="text-primary hover:underline"
-            >Cadastros › Envios Threema</NuxtLink>.
+            >Cadastros › Threema</NuxtLink>.
           </template>
-          <template v-else>Só admin muda quem recebe (Cadastros › Envios Threema).</template>
+          <template v-else>Só admin muda quem recebe (Cadastros › Threema).</template>
         </p>
         <div class="flex justify-end gap-2">
           <Button variant="ghost" @click="threemaModal.open = false">Cancelar</Button>

@@ -474,8 +474,8 @@ ROBOS: dict[str, RoboDef] = {
         descricao=(
             "Manda no Threema, uma vez por dia a partir das 7h, o resumo do dia anterior do "
             "robô de Denúncia (anúncios novos, denúncias nas lojas, Anatel, respostas, "
-            "saíram do ar) com o link do Excel. Quem recebe se escolhe em Cadastros › Envios "
-            "Threema (Relatório da Denúncia). Desligado, o relatório continua sendo fechado e "
+            "saíram do ar) com o link do Excel. Quem recebe se escolhe em Cadastros › Threema "
+            "(Relatório da Denúncia). Desligado, o relatório continua sendo fechado e "
             "o Excel continua existindo; só a mensagem não sai."
         ),
         area="denuncia",

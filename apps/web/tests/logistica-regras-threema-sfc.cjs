@@ -119,7 +119,7 @@ const todas = (extra = {}) => ({
     const antigaNinguem = lib.textoVaiPara(da({ antiga: true, propria: false, ninguem: true, nomes: [] }))
     assert.equal(antigaNinguem.tipo, 'ninguem')
     assert.match(antigaNinguem.texto, /pela configuração antiga \(o 👤 da regra e a lista do servidor estão vazios\)/)
-    assert.ok(!/Cadastros › Envios Threema/.test(antigaNinguem.texto), 'na configuração antiga o Cadastro não resolve')
+    assert.ok(!/Cadastros ›/.test(antigaNinguem.texto), 'na configuração antiga o Cadastro não resolve')
     assert.match(lib.AVISO_CONFIGURACAO_ANTIGA_DA_REGRA, /^Usando a configuração antiga/)
   }
 
@@ -139,7 +139,7 @@ const todas = (extra = {}) => ({
     assert.deepEqual(etiquetas, ['joana dark', 'harry potter'])
     assert.ok(!/data-padrao/.test(html), 'lista própria: sem "(padrão)"')
     assert.match(html, /data-avisos/, 'quem ficou de fora: o sinal no lugar, a frase no title')
-    assert.match(html, /title="Recebem: joana dark, harry potter \(lista própria da regra\)\.\nsumido está suspenso\nQuem recebe se escolhe em Cadastros › Envios Threema\."/)
+    assert.match(html, /title="Recebem: joana dark, harry potter \(lista própria da regra\)\.\nsumido está suspenso\nQuem recebe se escolhe em Cadastros › Threema\."/)
     assert.match(html, new RegExp(`<a href="/envios-threema\\?envio=logistica\\.mensagem_regra&amp;regra=${REGRA}"`))
     assert.ok(!/TST[A-Z0-9]{5}/.test(html), 'nunca o ID do Threema')
   }
@@ -149,7 +149,7 @@ const todas = (extra = {}) => ({
     let html = await renderizar({ regraId: REGRA, quem: todas().padrao }, { admin: false })
     assert.match(html, /<span[^>]*data-padrao[^>]*>\(padrão\)<\/span>/)
     assert.ok(!/href=/.test(html), 'não-admin: sem link de editar')
-    assert.match(html, /Só admin muda quem recebe \(Cadastros › Envios Threema\)\./)
+    assert.match(html, /Só admin muda quem recebe \(Cadastros › Threema\)\./)
     html = await renderizar({ regraId: REGRA, quem: da({ ninguem: true, nomes: [] }) })
     assert.match(html, /class="[^"]*text-red-700[^"]*"[^>]*data-situacao="ninguem"[^>]*>ninguém recebe</)
     assert.ok(!/data-etiqueta/.test(html))

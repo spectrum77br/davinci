@@ -43,8 +43,8 @@ const dica = computed(() => {
   }
   partes.push(
     isAdmin.value
-      ? 'Quem recebe se escolhe em Cadastros › Envios Threema.'
-      : 'Só admin muda quem recebe (Cadastros › Envios Threema).',
+      ? 'Quem recebe se escolhe em Cadastros › Threema.'
+      : 'Só admin muda quem recebe (Cadastros › Threema).',
   )
   return partes.join('\n')
 })
@@ -89,7 +89,7 @@ const dica = computed(() => {
       v-if="isAdmin"
       :to="link"
       class="inline-flex items-center text-primary hover:underline"
-      title="Editar quem recebe em Cadastros › Envios Threema"
+      title="Editar quem recebe em Cadastros › Threema"
       data-editar
       @click.stop
     >

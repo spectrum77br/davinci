@@ -182,7 +182,7 @@ export const TABS_CADASTROS: RouteTab[] = abasEmOrdemAZ([
   // Envios Threema (tarefa 16, 19/11/2026): cada aviso do Threema — quem
   // recebe, se está ligado, como foi o último envio. Só admin. Rota fora de
   // /cadastros/ de propósito: a aba Cadastros acende nas rotas /cadastros/* das sub-abas.
-  { to: '/envios-threema', label: 'Envios Threema', adminOnly: true },
+  { to: '/envios-threema', label: 'Threema', adminOnly: true },
   // Integrações (17/11/2026): Integrações · Sincronizações · Alertas · Histórico.
   { to: '/integrations', label: 'Integrações', abas: TABS_INTEGRACOES },
 ])

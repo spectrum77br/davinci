@@ -202,7 +202,7 @@ const SEM_LOTES = { items: [], mais: false }
     }
     assert.match(lib.textoAvisoPessoa(varios, 'x'), /Para tirar: Ouvidoria › Robôs › Avisar de 2 robôs; lista fixa no servidor, só o técnico muda \(TIKTOK_REEMBOLSO_THREEMA_RECIPIENTS, NF_SEM_ESTOQUE_THREEMA_RECIPIENTS\)\./)
     assert.match(t, /Fora isso, 9 envios do Mac ainda usam a lista do próprio Mac: o DaVinci não sabe se ela está lá\./)
-    assert.match(t, /"Só os envios de cairo sa"/)
+    assert.match(t, /\nA lista completa: Cadastros › Threema › "Só os envios de cairo sa"\.\n/)
     assert.match(t, /Quer mesmo suspender esta pessoa\?$/)
     assert.ok(!/param de chegar/.test(t))
     assert.match(lib.textoAvisoPessoa(r, 'apagar o Threema'), /\(apagar o Threema aqui não tira\)/)

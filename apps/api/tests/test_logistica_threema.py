@@ -195,7 +195,7 @@ async def test_enviar_threema_escolha_avulsa_ignorada_e_pedido(
         )
     assert r.status_code == 200, r.text
     assert sorted(r.json()["sent"]) == ["ABCD1234", "EFGH5678"]
-    assert len(r.json()["avisos"]) == 1 and "Cadastros › Envios Threema" in r.json()["avisos"][0]
+    assert len(r.json()["avisos"]) == 1 and "Cadastros › Threema" in r.json()["avisos"][0]
     assert len(route.calls) == 2
     body = route.calls.last.request.content.decode()
     assert "Pedido+701-9" in body and "Loja+Amazon" in body

@@ -248,7 +248,7 @@ async def test_ia_parada_desligado_nao_manda_e_o_aviso_se_perde(db, client, cid)
     _admin, joana, _ = await _pessoas(db)
     await semeado(db, IA_PARADA, joana, ativo=False)
     aviso = await _analise(client, cid)
-    assert aviso == "aviso não saiu: o aviso está desligado em Cadastros › Envios Threema"
+    assert aviso == "aviso não saiu: o aviso está desligado em Cadastros › Threema"
     assert _Fake.envios == []
     assert await _registro(db, IA_PARADA) == [] and await _sinos(db, IA_PARADA) == []
     # o histórico do chamado diz por quê
@@ -569,7 +569,7 @@ async def test_put_das_listas_migradas_responde_410_e_o_get_mostra_a_antiga(
         assert r.status_code == 410, (contexto, r.text)
         detalhe = r.json()["detail"]
         assert detalhe["code"] == "quem_recebe_no_cadastro"
-        assert "Cadastros › Envios Threema" in detalhe["message"]
+        assert "Cadastros › Threema" in detalhe["message"]
         assert sorted(detalhe["envios"]) == sorted(chaves), contexto
     # a lista antiga não mudou (é a reserva de emergência) e o GET a mostra
     r = await client.get("/api/informar/chamados_ia")
@@ -656,7 +656,7 @@ async def test_atalho_do_relatorio_desligado_diz_que_e_o_robo_e_mostra_a_lista(
     assert r.status_code == 200, r.text
     q = (await client.get(f"/api/threema/envios/{ROBO}/quem-recebe")).json()
     assert (q["ativo"], q["receberia"]) == (False, ["joana c9d"])
-    assert q["desligado"].startswith("Desligado em Cadastros › Envios Threema por "), q
+    assert q["desligado"].startswith("Desligado em Cadastros › Threema por "), q
 
 
 # ─────────────────────────────────────────────── a semente da fatia

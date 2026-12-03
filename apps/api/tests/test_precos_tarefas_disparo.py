@@ -508,7 +508,7 @@ async def test_desligado_no_cadastro_nao_manda_e_o_resumo_mostra_o_erro(db: Asyn
     assert set(linhas) == {"kia", "atlas"}
     for x in linhas.values():
         assert (x.resumo, x.erro, x.tarefa_id) == (
-            "Não cobrada: envio desligado em Cadastros › Envios Threema",
+            "Não cobrada: envio desligado em Cadastros › Threema",
             True,
             t.id,
         )

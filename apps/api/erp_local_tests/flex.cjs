@@ -697,7 +697,7 @@ test('Pedidos Flex · the rule of the Status tab is applied from the Raio-X, alw
  await e.confirmar();assert.deepEqual(mudancas(e),[['POST','/api/logistica/l-3/mensagem-bling/preview'],['POST','/api/logistica/l-3/mensagem-bling']]);assert.equal(e.notice(),'Mensagem anotada no pedido · 311099');
  // Threema: confirma antes; depois diz a quantos foi (ou quem falhou).
  e.f.calls.length=0;d.querySelector('[data-fp-threema]').click();await settle();assert.equal(mudancas(e).length,0);
- assert.match(e.dialogo().textContent,/Enviar aviso Threema do pedido 261129H3YNSY25 \(conta barbosa · Shopee\)\?Vai para quem recebe a regra em Cadastros › Envios Threema\./);
+ assert.match(e.dialogo().textContent,/Enviar aviso Threema do pedido 261129H3YNSY25 \(conta barbosa · Shopee\)\?Vai para quem recebe a regra em Cadastros › Threema\./);
  await e.confirmar();assert.deepEqual(mudancas(e),[['POST','/api/logistica/l-3/enviar-threema']]);assert.equal(e.notice(),'Mensagem Threema enviada · 2 destinatário(s)');
  e.fx.threemaResp=[200,{sent:['Eduardo'],failed:['Jesse']}];d.querySelector('[data-fp-threema]').click();await settle();await e.confirmar();assert.equal(e.notice(),'Enviado a 1, falhou 1 · Jesse');
  // Chamado: o que a aba Chamados diz, o link para ela; no ML com a regra "Abrir chamado", o envio (irreversível) pede confirmação.

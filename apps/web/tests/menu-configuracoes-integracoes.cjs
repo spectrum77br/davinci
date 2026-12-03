@@ -47,18 +47,19 @@ const rotulos = (tabs) => tabs.map((t) => t.label)
   // pt-BR: "E-mails" antes de "Empresas"; "Integrações" entre "Imobilizado" e "Legendas").
   // M-148: Marcas, Redes Sociais, Produtos e Centro de custo saíram da primeira fileira (foram
   // para o grupo Cadastros; tests/cadastros-grupo-sfc.cjs trava a segunda fileira).
+  // M-350 (03/12/2026): "Envios Threema" virou "Threema" e foi para o fim, depois de Segmentos.
   assert.deepEqual(rotulos(nav.TABS_CADASTROS), [
-    'Cadastros', 'Contabilidade', 'Contas', 'E-mails', 'Empresas', 'Envios Threema', 'Imobilizado',
-    'Integrações', 'Legendas', 'Segmentos',
+    'Cadastros', 'Contabilidade', 'Contas', 'E-mails', 'Empresas', 'Imobilizado',
+    'Integrações', 'Legendas', 'Segmentos', 'Threema',
   ], 'Cadastros em ordem alfabética')
   const aba = (label) => nav.TABS_CADASTROS.find((t) => t.label === label)
-  const [envios, integracoes, cadastrosAba] = ['Envios Threema', 'Integrações', 'Cadastros'].map(aba)
+  const [envios, integracoes, cadastrosAba] = ['Threema', 'Integrações', 'Cadastros'].map(aba)
   assert.equal(integracoes.abas, nav.TABS_INTEGRACOES)
   assert.equal(integracoes.to, '/integrations')
   // M-148: a aba Cadastros virou grupo, como Integrações.
   assert.equal(cadastrosAba.abas, nav.TABS_CADASTROS_GRUPO)
   // Envios Threema (tarefa 16): só para admin.
-  assert.deepEqual(envios, { to: '/envios-threema', label: 'Envios Threema', adminOnly: true })
+  assert.deepEqual(envios, { to: '/envios-threema', label: 'Threema', adminOnly: true })
   // Quem vê só parte das abas: as dele, em A–Z entre si.
   const parcial = P({ role: 'user', permissions: { segmentos: v, empresa: v, cadastro: v, email_padroes: v } })
   assert.deepEqual(rotulos(nav.allowedTabs(nav.TABS_CADASTROS, parcial)), ['Cadastros', 'E-mails', 'Empresas', 'Imobilizado', 'Segmentos'])
@@ -70,7 +71,15 @@ const rotulos = (tabs) => tabs.map((t) => t.label)
   assert.ok(tos(nav.allowedTabs(nav.TABS_CADASTROS, ADMIN)).includes('/envios-threema'))
   for (const u of [ADMIN_SEM_HISTORICO]) assert.ok(tos(nav.allowedTabs(nav.TABS_CADASTROS, u)).includes('/envios-threema'))
   for (const u of [GESTOR, SO_ALERTAS, COMUM, OPERADOR]) {
-    assert.ok(!tos(nav.allowedTabs(nav.TABS_CADASTROS, u)).includes('/envios-threema'), 'só admin vê Envios Threema')
+    assert.ok(!tos(nav.allowedTabs(nav.TABS_CADASTROS, u)).includes('/envios-threema'), 'só admin vê Threema')
+    assert.ok(!rotulos(nav.allowedTabs(nav.TABS_CADASTROS, u)).includes('Threema'), 'só admin vê Threema')
+  }
+  // M-350: a fileira que o admin vê, com Threema no fim.
+  for (const u of [ADMIN, ADMIN_SEM_HISTORICO]) {
+    assert.deepEqual(rotulos(nav.allowedTabs(nav.TABS_CADASTROS, u)), [
+      'Cadastros', 'Contabilidade', 'Contas', 'E-mails', 'Empresas', 'Imobilizado',
+      'Integrações', 'Legendas', 'Segmentos', 'Threema',
+    ], 'admin: Threema no fim, depois de Segmentos')
   }
   assert.deepEqual(rotulos(nav.TABS_CONFIGURACOES), ['Configurações', 'Usuários', 'Faturas'])
   const [cfg, usu, fat] = nav.TABS_CONFIGURACOES
@@ -154,7 +163,7 @@ const rotas = (m) => m.visibleSections.value.flatMap((s) => s.items.map((i) => i
   assert.deepEqual(ativo(ADMIN, '/historico'), ['Cadastros'])
   // M-148: o item Cadastros fica marcado em todas as sub-abas do grupo Cadastros.
   for (const t of nav.TABS_CADASTROS_GRUPO) assert.deepEqual(ativo(ADMIN, t.to), ['Cadastros'], t.to)
-  assert.deepEqual(ativo(ADMIN, '/envios-threema'), ['Cadastros'], 'Envios Threema marca o item Cadastros do menu')
+  assert.deepEqual(ativo(ADMIN, '/envios-threema'), ['Cadastros'], 'Threema marca o item Cadastros do menu')
   assert.deepEqual(ativo(ADMIN, '/sincronizacoes'), ['Cadastros'])
   assert.deepEqual(ativo(ADMIN, '/faturas'), ['Configurações'])
   assert.deepEqual(ativo(ADMIN, '/users/7f3c'), ['Configurações'])
@@ -213,7 +222,7 @@ const rotas = (m) => m.visibleSections.value.flatMap((s) => s.items.map((i) => i
   }
   // Em /envios-threema só a aba dela acende (não a aba Cadastros, que acende em /cadastros/*).
   const et = montar(nav.TABS_CADASTROS, ADMIN, '/envios-threema')
-  assert.deepEqual(et.visible.value.filter((t) => et.isActive(t)).map((t) => t.label), ['Envios Threema'])
+  assert.deepEqual(et.visible.value.filter((t) => et.isActive(t)).map((t) => t.label), ['Threema'])
   const c = montar(nav.TABS_CADASTROS, ADMIN, '/historico')
   const integ = c.visible.value.find((t) => t.label === 'Integrações')
   assert.ok(c.isActive(integ), 'em /historico a aba Integrações de Cadastros fica marcada')
@@ -280,7 +289,7 @@ const rotas = (m) => m.visibleSections.value.flatMap((s) => s.items.map((i) => i
     ['/historico', 'Integrações › Histórico'], ['/users', 'Configurações › Usuários'], ['/permissoes', 'Configurações › Permissões'],
     ['/faturas', 'Configurações › Faturas'], ['/configuracoes', 'Configurações'], ['/api/historico', 'Integrações › Histórico'],
     ['/api/users', 'Configurações › Usuários'], ['/api/faturas', 'Configurações › Faturas'], ['/api/settings', 'Configurações'],
-    ['/envios-threema', 'Cadastros › Envios Threema'], ['/api/threema', 'Cadastros › Envios Threema'],
+    ['/envios-threema', 'Cadastros › Threema'], ['/api/threema', 'Cadastros › Threema'],
   ]) assert.ok(nomes.includes(`    "${rota}": "${nome}",`), `nomes.py: ${rota} → ${nome}`)
   assert.doesNotMatch(nomes, /"Sistema › Histórico"|"Admin › (Usuários|Permissões|Faturas|Configurações)"/)
 }

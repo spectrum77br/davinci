@@ -138,7 +138,7 @@ const leve = (extra = {}) => ({
     assert.deepEqual(lib.situacaoQuemRecebe(leve()), { tipo: 'ok', texto: 'joana, harry potter' })
     // a API de antes (sem `desligado`/`receberia`): a frase fixa
     assert.deepEqual(lib.situacaoQuemRecebe(leve({ ativo: false, nomes: [] })), {
-      tipo: 'desligado', texto: 'Desligado em Cadastros › Envios Threema: não sai para ninguém.',
+      tipo: 'desligado', texto: 'Desligado em Cadastros › Threema: não sai para ninguém.',
     })
     // revisão da F2: quem desliga vem do servidor (o robô, o .env ou o
     // Cadastro) e a lista aparece mesmo desligado (quem recebe ao religar)
@@ -185,7 +185,7 @@ const leve = (extra = {}) => ({
     assert.match(html, />\s*Quem recebe\s*</, 'título padrão')
     assert.match(html, /data-situacao="ok"[^>]*>joana, harry potter</)
     assert.match(html, /<li>sumido está suspenso<\/li>/, 'quem ficou de fora aparece')
-    assert.match(html, /<a href="\/envios-threema\?envio=logistica\.informar"[^>]*>\s*Editar em Cadastros › Envios Threema/)
+    assert.match(html, /<a href="\/envios-threema\?envio=logistica\.informar"[^>]*>\s*Editar em Cadastros › Threema/)
     assert.ok(!/Só admin muda/.test(html))
     assert.ok(!/configuração antiga/.test(html))
   }
@@ -201,7 +201,7 @@ const leve = (extra = {}) => ({
     const html = await m.html()
     assert.match(html, /Quem recebe os avisos automáticos/)
     assert.ok(!/Editar em Cadastros/.test(html) && !/href=/.test(html), 'sem link de editar')
-    assert.match(html, /Só admin muda quem recebe \(Cadastros › Envios Threema\)\./)
+    assert.match(html, /Só admin muda quem recebe \(Cadastros › Threema\)\./)
     assert.match(html, /Usando a configuração antiga/)
   }
 
@@ -213,7 +213,7 @@ const leve = (extra = {}) => ({
     })
     await m.montar()
     let html = await m.html()
-    assert.match(html, /data-situacao="desligado"[^>]*>[\s\S]*Desligado em Cadastros › Envios Threema: não sai para ninguém\./)
+    assert.match(html, /data-situacao="desligado"[^>]*>[\s\S]*Desligado em Cadastros › Threema: não sai para ninguém\./)
     assert.match(html, /class="[^"]*text-amber-700[^"]*"[^>]*data-situacao="desligado"/, 'âmbar')
     // o motivo do servidor (o .env da Conferência do ML) e quem está na lista
     const env = 'Desligado: CONFERENCIA_ML_THREEMA está desligado no .env do servidor.'
@@ -312,16 +312,16 @@ const leve = (extra = {}) => ({
       props: { open: true, contexto: 'logistica', chave: 'logistica.informar', descricao: 'x' },
       componentes: { ThreemaQuemRecebe: QUEM_MARCADOR },
       responder: () => {
-        throw { data: { detail: { code: 'envio_desligado', message: 'Este envio está desligado em Cadastros › Envios Threema.' } } }
+        throw { data: { detail: { code: 'envio_desligado', message: 'Este envio está desligado em Cadastros › Threema.' } } }
       },
     })
     let html = await m.html()
     assert.match(html, /data-quem-recebe="logistica\.informar" data-titulo="Quem recebe"/)
     assert.ok(!/avisos automáticos/.test(html), 'sem chaveAuto, um bloco só')
     await m.estado.enviar()
-    assert.equal(m.estado.erro, 'Este envio está desligado em Cadastros › Envios Threema.')
+    assert.equal(m.estado.erro, 'Este envio está desligado em Cadastros › Threema.')
     html = await m.html()
-    assert.match(html, /Este envio está desligado em Cadastros › Envios Threema\./)
+    assert.match(html, /Este envio está desligado em Cadastros › Threema\./)
   }
 
   // ---------------------------------------------------------------- atalho só de leitura (somenteCadastro)
@@ -470,7 +470,7 @@ const leve = (extra = {}) => ({
     assert.ok(!/Marque aqui quem recebe/.test(margem), 'o botão não promete escolher quem recebe')
     const manual = fs.readFileSync(path.resolve(__dirname, '../components/MargemManualModal.vue'), 'utf8')
     assert.ok(!/escolhe quem recebe/.test(manual), 'o manual não promete escolher quem recebe')
-    assert.match(manual, /só por admin, em Cadastros › Envios Threema/)
+    assert.match(manual, /só por admin, em Cadastros › Threema/)
     for (const modal of [...modaisChamados, ...modaisDenuncia, ...modaisConferencia, ...modaisMargem]) {
       assert.ok(!/Sem ninguém salvo|Sem ninguém marcado/.test(modal), 'sem promessa da lista antiga')
     }

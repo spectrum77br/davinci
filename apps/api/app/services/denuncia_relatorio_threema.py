@@ -242,9 +242,7 @@ async def enviar_pendente(session: AsyncSession, agora: datetime | None = None) 
                     if r["motivo"] == threema_envios.DESLIGADO
                     else "ninguém válido para receber"
                 )
-                rodada.resumo = (
-                    f"relatório de {ontem:%d/%m}: {nao_saiu} (Cadastros › Envios Threema)"
-                )
+                rodada.resumo = f"relatório de {ontem:%d/%m}: {nao_saiu} (Cadastros › Threema)"
                 raise _EnvioFalhouError(r["motivo"], nao_saiu)
             if not r.get("sent"):
                 rodada.resumo = f"relatório de {ontem:%d/%m}: ninguém recebeu"

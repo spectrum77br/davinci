@@ -102,7 +102,7 @@ function resto() {
     'pages/nf-cadastros.vue': /<div class="abas-padrao">\s*<button\s+v-for="t in TABS"\s+:key="t\.key"\s+class="aba-padrao"\s+:class="\{ 'aba-ativa': tab === t\.key \}"/,
     'pages/integrations.vue': /<div class="abas-padrao">\s*<button\s+class="aba-padrao"\s+:class="\{ 'aba-ativa': tab === 'integracoes' \}"[\s\S]*?class="aba-padrao"\s+:class="\{ 'aba-ativa': tab === 'automacoes' \}"/,
     'components/JuridicoPainel.vue': /<div class="abas-padrao flex-1 justify-center">[\s\S]*?class="aba-padrao"\s+:class="\{ 'aba-ativa': aba === t\.k \}"[\s\S]*?\{\{ t\.l \}\} <span>\{\{ contagemAba\[t\.k\] \|\| 0 \}\}<\/span>/,
-    'pages/envios-threema.vue': /<nav class="abas-padrao" aria-label="Seções de Envios Threema">[\s\S]*?class="aba-padrao"\s+:class="\{ 'aba-ativa': aba === k \}"/,
+    'pages/envios-threema.vue': /<nav class="abas-padrao" aria-label="Seções do Threema">[\s\S]*?class="aba-padrao"\s+:class="\{ 'aba-ativa': aba === k \}"/,
     'pages/historico.vue': /<div class="abas-padrao" role="tablist"[\s\S]*?class="aba-padrao"\s+:aria-selected="ver === o\[0\]"\s+:class="\{ 'aba-ativa': ver === o\[0\] \}"/,
   }
   for (const [rel, re] of Object.entries(fileiras)) {

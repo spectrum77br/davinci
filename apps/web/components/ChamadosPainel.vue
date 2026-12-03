@@ -689,8 +689,8 @@ const ERROS: Record<string, string> = {
   devolucoes_delete_forbidden: 'sem permissão pra excluir lançamentos de devolução',
   devolucao_fora_do_pedido: 'lançamento escolhido não é deste pedido — feche e abra a janela de novo',
   // Tarefa 16 (F2/C9d): quem recebe o jurídico se escolhe em Cadastros › Envios Threema (só admin).
-  sem_destinatarios: 'ninguém recebe o aviso do jurídico: o admin escolhe em Cadastros › Envios Threema',
-  envio_desligado: 'o aviso do jurídico está desligado em Cadastros › Envios Threema',
+  sem_destinatarios: 'ninguém recebe o aviso do jurídico: o admin escolhe em Cadastros › Threema',
+  envio_desligado: 'o aviso do jurídico está desligado em Cadastros › Threema',
   threema_nao_configurado: 'Threema não configurado no servidor',
   threema_juridico_desativado: 'Os avisos do Jurídico pelo Threema estão desativados.',
   threema_envio_falhou: 'o Threema não entregou pra nenhum destinatário',
@@ -2529,7 +2529,7 @@ async function confirmarExcluir() {
         <ThreemaQuemRecebe v-if="isAdmin" chave="chamados.encaminhar_juridico" titulo="Destinatários" />
         <div v-else class="text-xs">
           <span class="text-muted-foreground">Destinatários:</span>
-          escolhidos pelo admin em Cadastros › Envios Threema (você não vê a lista).
+          escolhidos pelo admin em Cadastros › Threema (você não vê a lista).
         </div>
         <div v-if="juridico.row.juridico_enviado_at" class="rounded border border-violet-500/30 bg-violet-500/5 px-2 py-1 text-xs">
           Já encaminhado em {{ fmtDateTime(juridico.row.juridico_enviado_at) }} por {{ juridico.row.juridico_enviado_por_nome || '—' }}. Enviar de novo manda o mesmo link atualizado.
