@@ -60,12 +60,12 @@ logger = structlog.get_logger()
 
 BRT = ZoneInfo("America/Sao_Paulo")
 
-# Até o ok do Eduardo ou do Thorfinn (pedido do acesso), só administrador (403 admin_only). A
+# Ligada em 03/12/2026 com o ok do Eduardo ("258 ok"). Em True: só administrador (403 admin_only). A
 # cerca por tag já vale por baixo: com isto em False, quem tem stock_tags vê só as suas.
 # M-258: é a ÚNICA chave do acesso por tag — o portão da tela (/api/erp-gate/authorize-tela), a
 # chave `erp_movimentacao` do /api/auth/me (menu e página) e estas leituras leem daqui
 # (services/erp_acesso.so_movimentacao). Ligar = trocar para False, junto com o Caddy.
-SO_ADMINISTRADOR = True
+SO_ADMINISTRADOR = False
 
 PERIODO_INVALIDO = "Período inválido."
 ERP_FORA = "Não foi possível ler a movimentação."

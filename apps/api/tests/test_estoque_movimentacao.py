@@ -344,8 +344,9 @@ async def test_periodo_invalido(client, auth_as, erp, cena, de, ate):
 
 
 @pytest.mark.asyncio
-async def test_so_administrador_ate_o_ok_do_acesso(db, client, auth_as, erp, cena):
-    assert svc.SO_ADMINISTRADOR is True
+async def test_so_administrador_ate_o_ok_do_acesso(db, client, auth_as, erp, cena, monkeypatch):
+    # A chave foi ligada (M-258, 03/12); desligada de novo, volta a ser só do administrador.
+    monkeypatch.setattr(svc, "SO_ADMINISTRADOR", True)
     com_tag = await _usuario(db, "pi", UserRole.USER, tags=["pi"])
     sem_permissao = await _usuario(db, "x", UserRole.USER, tags=["pi"], perms={})
     for rota in ("", "/entradas", "/saidas"):

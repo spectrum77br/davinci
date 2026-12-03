@@ -94,7 +94,7 @@ def test_m258_chave_ligada_ninguem_entra_pela_tag(monkeypatch):
     from app.services import estoque_movimentacao
 
     _lista(monkeypatch, erp="liberado@exemplo.com")
-    assert estoque_movimentacao.SO_ADMINISTRADOR is True
+    monkeypatch.setattr(estoque_movimentacao, "SO_ADMINISTRADOR", True)
     assert not erp_acesso.so_movimentacao(_operador())
     assert erp_acesso.nivel(_operador()) is None
     assert _cliente(_operador()).get("/api/erp-gate/authorize-tela").status_code == 403

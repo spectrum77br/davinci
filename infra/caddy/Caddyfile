@@ -26,6 +26,23 @@
 	# ERP próprio (18/11/2026): só administrador logado no DaVinci, em modo consulta enquanto o
 	# Bling manda. Vem antes de @api, porque /api/erp-local/* é do ERP. Sem o serviço erp no ar,
 	# responde erro.
+	# M-258 (02/12/2026): a PÁGINA /erp e os arquivos da tela (/erp/assets/*) abrem também para quem
+	# tem só a aba Movimentação do Estoque (não administrador, Controle de Estoque "ver" e tag): o
+	# portão /authorize-tela deixa os dois níveis. A página não traz dado nenhum; os dados do ERP
+	# (/api/erp-local/*) e o resto de /erp continuam no @erp abaixo, só o completo. Vem antes dele.
+	@erp_tela path /erp /erp/assets/*
+	handle @erp_tela {
+		route {
+			request_header -X-ERP-Actor
+			request_header -X-ERP-Role
+			forward_auth api:8000 {
+				uri /api/erp-gate/authorize-tela
+				copy_headers X-ERP-Actor X-ERP-Role
+			}
+			reverse_proxy erp:8765
+		}
+	}
+
 	@erp path /erp /erp/* /api/erp-local/*
 	handle @erp {
 		# `route` mantém a ordem escrita: fora dele o Caddy roda o forward_auth antes do

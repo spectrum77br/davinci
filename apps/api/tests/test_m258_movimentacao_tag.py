@@ -88,6 +88,8 @@ async def test_me_traz_erp_movimentacao_so_com_a_chave_desligada(
 ):
     pi = await _usuario(db)
     auth_as(pi)
+    # A chave foi ligada (03/12); desligada de novo, ninguém entra pela tag.
+    monkeypatch.setattr(estoque_movimentacao, "SO_ADMINISTRADOR", True)
     me = (await client.get("/api/auth/me")).json()
     assert me["erp"] is False and me["erp_movimentacao"] is False
     monkeypatch.setattr(estoque_movimentacao, "SO_ADMINISTRADOR", False)
