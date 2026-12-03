@@ -107,6 +107,10 @@ const tick = async () => { for (let i = 0; i < 6; i++) { await Promise.resolve()
     assert.equal(L.lerValor('384286,53'), 384286.53)
     assert.equal(L.lerValor('384.286'), 384286, 'ponto de milhar')
     assert.equal(L.lerValor('1234.5'), 1234.5)
+    // 03/12/2026: "0.350" é decimal (o 1º bloco começa com 0), nunca milhar.
+    assert.equal(L.lerValor('0.350'), 0.35, '0.350 = 0,35')
+    assert.equal(L.lerValor('0.125'), 0.125)
+    assert.equal(L.lerValor('1.250'), 1250, '1.250 continua milhar')
     assert.equal(L.lerValor(''), null)
     assert.ok(Number.isNaN(L.lerValor('12a')))
     assert.equal(L.lerNumero('5,64'), 5.64)
@@ -1270,12 +1274,23 @@ const tick = async () => { for (let i = 0; i < 6; i++) { await Promise.resolve()
     assert.equal(estado.painelLote.transportadora, 'nova', 'o painel recebe o lote novo')
     estado.aoAtualizarLote({ id: 'outro', nome: 'X' })
     assert.ok(!estado.lotes.some((l) => l.id === 'outro'), 'lote de outro departamento não entra')
-    // Mudou o fechamento: o Resumo é relido.
+    // Mudou o fechamento: o Resumo é relido. 02/12/2026: e o resumo dos lotes (os números do rodapé
+    // do painel), na hora; reabriu, a lista dos produtos também (as linhas que só tinham quantidade
+    // em lote fechado voltam).
     let n = chamadasPagina.length
     estado.aoMudarFechamento({ ...estado.lotes.find((l) => l.id === 'ag299'), fechamento: HOJE, is_aberto: false })
     await tick()
-    assert.deepEqual(chamadasPagina.slice(n), ['GET /api/importacao/resumo?categoria=celular'])
+    assert.deepEqual(chamadasPagina.slice(n), ['GET /api/importacao/resumo?categoria=celular', 'GET /api/importacao/lotes/resumo'])
     assert.equal(estado.lotes.find((l) => l.id === 'ag299').fechamento, HOJE)
+    n = chamadasPagina.length
+    estado.aoMudarFechamento({ ...estado.lotes.find((l) => l.id === 'ag299'), fechamento: null, is_aberto: true })
+    await tick()
+    assert.deepEqual(chamadasPagina.slice(n), [
+      'GET /api/importacao/resumo?categoria=celular', 'GET /api/importacao/lotes/resumo', 'GET /api/importacao/products?categoria=celular',
+    ], 'reabriu: os produtos também')
+    assert.equal(estado.lotes.find((l) => l.id === 'ag299').fechamento, null)
+    estado.aoMudarFechamento({ ...estado.lotes.find((l) => l.id === 'ag299'), fechamento: HOJE, is_aberto: false })
+    await tick()
     // Erro: no aviso do alto.
     estado.aoErroLote('Falha ao salvar lote: erro')
     assert.equal(estado.errorText, 'Falha ao salvar lote: erro')

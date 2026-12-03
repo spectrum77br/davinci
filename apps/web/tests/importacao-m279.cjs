@@ -632,6 +632,11 @@ const ROTULOS = ['Descrição', 'Produto modelo', 'Produto modelo fabricante', '
     // O Valor (US$) passa o campo (para voltar o texto quando não é número).
     const campoValor = ELEMENTOS.find((el) => el.tag === 'input' && /scheduleLoteItemValor/.test(diretiva(el, 'on', 'change')?.exp?.content || ''))
     assert.match(diretiva(campoValor, 'on', 'change').exp.content, /scheduleLoteItemValor\(row, lote\.id, \(e\.target as HTMLInputElement\)\.value, e\.target as HTMLInputElement\)/)
+    // 02/12/2026: o Custo digitado também.
+    const campoCusto = ELEMENTOS.find((el) => el.tag === 'input' && /scheduleLoteItemCustoManual/.test(diretiva(el, 'on', 'change')?.exp?.content || ''))
+    assert.match(diretiva(campoCusto, 'on', 'change').exp.content, /scheduleLoteItemCustoManual\(row, lote\.id, \(e\.target as HTMLInputElement\)\.value, e\.target as HTMLInputElement\)/)
+    assert.equal(diretiva(campoCusto, 'bind', 'value').exp.content, 'textoCustoManual(row.lote_custos_manuais?.[lote.id])')
+    assert.doesNotMatch(SCRIPT, /parseBRNumber|lerNumero\(/, 'Valor e Custo pela leitura estrita (lerValor)')
 
     const lotes = [lote('ag299', 'AG299'), lote('ag232', 'AG232', { fechamento: '2026-09-01', is_aberto: false })]
     const { doc, estado, chamadas, servidor } = await abrir({ cat: 'celular', produtos: CELULAR, lotes })
@@ -670,7 +675,10 @@ const ROTULOS = ['Descrição', 'Produto modelo', 'Produto modelo fabricante', '
       assert.ok(!chamou(antes).includes('GET /api/importacao/products?categoria=celular'))
 
       // ── Rodapé do painel: lote fechado, os números da rota (os mesmos da aba Lote); aberto, a grade.
-      servidor.resumoItens = [{ id: 'ag232', produtos: 5, quantidade: 2500 }, { id: 'ag299', produtos: 9, quantidade: 999 }]
+      servidor.resumoItens = [
+        { id: 'ag232', fechamento: '2026-09-01', produtos: 5, quantidade: 2500 },
+        { id: 'ag299', fechamento: null, produtos: 9, quantidade: 999 },
+      ]
       await estado.atualizarResumoLotes()
       estado.alternarPainelLote(estado.lotes.find((l) => l.id === 'ag232'))
       assert.deepEqual({ ...estado.quantidadesDoPainel }, { produtos: 5, pecas: 2500 }, 'fechado: a rota')
@@ -696,6 +704,41 @@ const ROTULOS = ['Descrição', 'Produto modelo', 'Produto modelo fabricante', '
       estado.scheduleLoteItemValor(a17, 'ag299', '')
       assert.equal(a17.lote_valores_usd.ag299, null, 'vazio limpa')
       limpaTimers()
+      // 02/12/2026: o campo mostra o milhar com ponto ("1.200,00"); editado no mesmo formato, o ponto
+      // seguido de 3 dígitos é milhar (antes, "1.250" gravava 1,25 sem aviso). Ponto com outra conta
+      // de dígitos continua decimal.
+      assert.equal(estado.textoValorLote(1200), '1.200,00')
+      for (const [digitado, gravado] of [['1.250', 1250], ['1.200,00', 1200], ['1.234.567', 1234567], ['90.5', 90.5], ['90,5', 90.5], ['1250', 1250]]) {
+        estado.errorText = null
+        estado.scheduleLoteItemValor(a17, 'ag299', digitado)
+        assert.equal(a17.lote_valores_usd.ag299, gravado, `Valor "${digitado}"`)
+        assert.ok(estado.saveTimers.item_valor_p1_ag299, `"${digitado}" grava`)
+        assert.equal(estado.errorText, null)
+        limpaTimers()
+      }
+
+      // ── Custo digitado (lote sem taxa/frete, ex.: I48): a mesma leitura estrita do Valor. O que não
+      // é número não grava (antes, "6o0" gravava 6 e "63,5o", 63,5); o campo volta e o aviso diz por quê.
+      a17.lote_custos_manuais = { ag299: '600.00' }
+      for (const errado of ['6o0', '63,5o', 'abc']) {
+        const campo = { value: errado }
+        estado.scheduleLoteItemCustoManual(a17, 'ag299', errado, campo)
+        assert.equal(estado.errorText, `Custo: "${errado}" não é um número.`)
+        assert.equal(campo.value, '600', 'o campo volta ao gravado (como a tela mostra)')
+        assert.equal(a17.lote_custos_manuais.ag299, '600.00')
+        assert.ok(!estado.saveTimers.item_custo_p1_ag299, 'não grava')
+      }
+      for (const [digitado, gravado] of [['600', 600], ['63,5', 63.5], ['1.250', 1250], ['1.250,75', 1250.75], ['', null]]) {
+        estado.errorText = null
+        estado.scheduleLoteItemCustoManual(a17, 'ag299', digitado)
+        assert.equal(a17.lote_custos_manuais.ag299, gravado, `Custo "${digitado}"`)
+        assert.ok(estado.saveTimers.item_custo_p1_ag299, `"${digitado}" grava`)
+        assert.equal(estado.errorText, null)
+        limpaTimers()
+      }
+      assert.equal(estado.textoCustoManual(1250), '1.250', 'o campo mostra o milhar com ponto')
+      assert.equal(estado.textoCustoManual(null), '')
+      estado.errorText = null
 
       // ── O aviso vermelho: some quando a tela se relê inteira; relida em parte, fica.
       estado.errorText = 'Falha ao salvar quantidade: erro'
@@ -747,6 +790,156 @@ const ROTULOS = ['Descrição', 'Produto modelo', 'Produto modelo fabricante', '
     } finally {
       delete globalThis.document
     }
+  }
+
+  // ══════════════════════════════════ rodapé do painel depois de "Fechar lote" e de "Reabrir" (02/12/2026)
+  {
+    const HOJE = LIBS['~/lib/date'].isoToday()
+    // AG299 aberto: no carregamento, 1 produto (A17, 93). ML25 fechado: 2 produtos · 300 peças na rota,
+    // mas só a A17 (100) vem no GET /products; a outra linha (p8, 200) só tem quantidade no ML25.
+    const comMl25 = CELULAR.map((p) => (p.id === 'p1' ? { ...p, lote_quantidades: { ag299: 93, ml25: 100 } } : p))
+    const P8 = produto('p8', { nome_estoque: 'Uranyx Z1 4.64 - Azul', cor: 'Azul', codigo_estoque: 'dg010.ci', lote_quantidades: { ml25: 200 } })
+    const lotes = [lote('ag299', 'AG299'), lote('ml25', 'ML25', { fechamento: '2026-06-01', is_aberto: false })]
+    const { estado, chamadas, servidor } = await abrir({ cat: 'celular', produtos: comMl25, lotes })
+    const chamou = (desde) => chamadas.slice(desde).map((c) => `${c.method} ${c.url}`)
+    const limpaTimers = () => {
+      for (const k of Object.keys(estado.saveTimers)) { clearTimeout(estado.saveTimers[k]); delete estado.saveTimers[k] }
+    }
+    const rodape = () => ({ ...estado.quantidadesDoPainel })
+    const doLote = (id) => estado.lotes.find((l) => l.id === id)
+    servidor.resumoItens = [
+      { id: 'ag299', fechamento: null, produtos: 1, quantidade: 93 },
+      { id: 'ml25', fechamento: '2026-06-01', produtos: 2, quantidade: 300 },
+    ]
+    await estado.atualizarResumoLotes()
+    assert.deepEqual(estado.numerosDosLotes.ag299, { produtos: 1, quantidade: 93, fechado: false })
+
+    // ── Fechar lote: a Quant digitada com o lote aberto conta (antes, o rodapé voltava a 1 · 93).
+    const p2 = estado.products.find((p) => p.id === 'p2')
+    estado.scheduleLoteItem(p2, 'ag299', 50)
+    limpaTimers()
+    let antes = chamadas.length
+    await estado.persistLoteItem(p2, 'ag299', 50)
+    await espera(5)
+    assert.ok(!chamou(antes).includes('GET /api/importacao/lotes/resumo'), 'lote aberto: o resumo não é relido')
+    assert.equal(estado.numerosDosLotes.ag299, undefined, 'lote aberto: os números dele no resumo (velhos) saem')
+    assert.ok(estado.numerosDosLotes.ml25, 'os dos outros lotes ficam')
+    estado.alternarPainelLote(doLote('ag299'))
+    assert.deepEqual(rodape(), { produtos: 2, pecas: 143 }, 'aberto: a grade')
+    // Mesmo que a leitura de antes devolva os números velhos (lidos com o lote aberto)...
+    await estado.atualizarResumoLotes()
+    assert.deepEqual(estado.numerosDosLotes.ag299, { produtos: 1, quantidade: 93, fechado: false })
+    // ...o painel fecha o lote: o resumo é relido na hora e, até ele chegar, vale a grade.
+    servidor.segurar = { 'GET /api/importacao/lotes/resumo': segura() }
+    const fechado = { ...doLote('ag299'), fechamento: HOJE, is_aberto: false }
+    antes = chamadas.length
+    estado.aoAtualizarLote(fechado)
+    estado.aoMudarFechamento(fechado)
+    await espera(5)
+    assert.ok(chamou(antes).includes('GET /api/importacao/lotes/resumo'), 'Fechar lote relê o resumo')
+    assert.deepEqual(rodape(), { produtos: 2, pecas: 143 }, 'fechou: a grade até o resumo novo chegar (não 1 · 93)')
+    // Chega o resumo novo (lido com o lote fechado; a rota conta todos os itens).
+    servidor.resumoItens = [
+      { id: 'ag299', fechamento: HOJE, produtos: 3, quantidade: 150 },
+      { id: 'ml25', fechamento: '2026-06-01', produtos: 2, quantidade: 300 },
+    ]
+    servidor.segurar['GET /api/importacao/lotes/resumo'].soltar()
+    servidor.segurar = {}
+    await espera(5)
+    assert.deepEqual(rodape(), { produtos: 3, pecas: 150 }, 'fechado: a rota')
+    // Uma leitura velha que chega depois da nova não a desfaz (a API falsa responde ao soltar: o
+    // servidor "de antes" é posto de volta só para ela).
+    const resumoNovo = servidor.resumoItens
+    servidor.segurar = { 'GET /api/importacao/lotes/resumo': segura() }
+    const velha = estado.atualizarResumoLotes()
+    await espera(5)
+    const seguraVelha = servidor.segurar['GET /api/importacao/lotes/resumo']
+    servidor.segurar = {}
+    await estado.atualizarResumoLotes()
+    servidor.resumoItens = [{ id: 'ag299', fechamento: null, produtos: 1, quantidade: 93 }]
+    seguraVelha.soltar()
+    await velha
+    servidor.resumoItens = resumoNovo
+    assert.deepEqual(rodape(), { produtos: 3, pecas: 150 }, 'a resposta velha vai fora')
+    assert.ok(estado.numerosDosLotes.ml25, 'inteira (o ML25 continua)')
+    // Um lote criado nesta visita (0 · 0 no resumo, lido aberto) e fechado: a grade, não 0 · 0.
+    servidor.resumoItens = [...servidor.resumoItens, { id: 'novo', fechamento: null, produtos: 0, quantidade: 0 }]
+    estado.lotes = [...estado.lotes, lote('novo', 'NOVO')]
+    await estado.atualizarResumoLotes()
+    estado.scheduleLoteItem(p2, 'novo', 7)
+    limpaTimers()
+    estado.alternarPainelLote(doLote('novo'))
+    servidor.segurar = { 'GET /api/importacao/lotes/resumo': segura() }
+    const novoFechado = { ...doLote('novo'), fechamento: HOJE, is_aberto: false }
+    estado.aoAtualizarLote(novoFechado)
+    estado.aoMudarFechamento(novoFechado)
+    await espera(5)
+    assert.deepEqual(rodape(), { produtos: 1, pecas: 7 }, 'lote novo fechado: a grade (não 0 · 0)')
+    servidor.segurar['GET /api/importacao/lotes/resumo'].soltar()
+    servidor.segurar = {}
+    await espera(5)
+
+    // ── Reabrir: as linhas que só tinham quantidade em lote fechado voltam à grade; até a lista nova
+    // chegar, o rodapé fica com os números da rota (antes, caía para 1 · 100 e a linha não voltava).
+    servidor.resumoItens = [{ id: 'ml25', fechamento: '2026-06-01', produtos: 2, quantidade: 300 }]
+    await estado.atualizarResumoLotes()
+    estado.alternarPainelLote(doLote('ml25'))
+    assert.deepEqual(rodape(), { produtos: 2, pecas: 300 }, 'fechado: a rota')
+    assert.ok(!estado.products.some((p) => p.id === 'p8'), 'a linha só do ML25 não está na grade')
+    servidor.produtos = [...comMl25, P8].map((p) => JSON.parse(JSON.stringify(p)))
+    servidor.segurar = { 'GET /api/importacao/products': segura() }
+    const reaberto = { ...doLote('ml25'), fechamento: null, is_aberto: true }
+    antes = chamadas.length
+    estado.aoAtualizarLote(reaberto)
+    estado.aoMudarFechamento(reaberto)
+    await espera(5)
+    assert.ok(chamou(antes).includes('GET /api/importacao/products?categoria=celular'), 'Reabrir relê os produtos')
+    assert.ok(chamou(antes).includes('GET /api/importacao/lotes/resumo'), 'e o resumo')
+    assert.deepEqual(rodape(), { produtos: 2, pecas: 300 }, 'até a lista nova chegar: a rota (não 1 · 100)')
+    servidor.segurar['GET /api/importacao/products'].soltar()
+    servidor.segurar = {}
+    await espera(5)
+    assert.ok(estado.products.some((p) => p.id === 'p8'), 'a linha voltou à grade')
+    assert.deepEqual(estado.lotesEsperandoLinhas, [])
+    estado.scheduleLoteItem(estado.products.find((p) => p.id === 'p8'), 'ml25', 250)
+    limpaTimers()
+    assert.deepEqual(rodape(), { produtos: 2, pecas: 350 }, 'aberto: a grade, com a Quant digitada na linha que voltou')
+
+    // Reabrir com uma Quant ainda sendo gravada em outra linha: só as linhas que faltam entram; a da
+    // tela fica como está (o valor digitado não volta ao do servidor).
+    estado.aoAtualizarLote({ ...doLote('ml25'), fechamento: '2026-06-01', is_aberto: false })
+    estado.products = estado.products.filter((p) => p.id !== 'p8')
+    const a17 = estado.products.find((p) => p.id === 'p1')
+    estado.scheduleLoteItem(a17, 'ag299', 7) // timer pendente
+    const listaAntes = estado.products
+    servidor.segurar = { 'GET /api/importacao/products': segura() }
+    const reabertoDeNovo = { ...doLote('ml25'), fechamento: null, is_aberto: true }
+    estado.aoAtualizarLote(reabertoDeNovo)
+    estado.aoMudarFechamento(reabertoDeNovo)
+    await espera(5)
+    servidor.segurar['GET /api/importacao/products'].soltar()
+    servidor.segurar = {}
+    await espera(5)
+    assert.notEqual(estado.products, listaAntes)
+    assert.ok(estado.products.some((p) => p.id === 'p8'), 'a linha que faltava entrou')
+    assert.equal(estado.products.find((p) => p.id === 'p1'), a17, 'a linha da tela é a mesma')
+    assert.equal(a17.lote_quantidades.ag299, 7, 'o digitado fica')
+    limpaTimers()
+    // Reaberto em outro departamento enquanto lia: nada entra.
+    estado.aoAtualizarLote({ ...doLote('ml25'), fechamento: '2026-06-01', is_aberto: false })
+    estado.products = estado.products.filter((p) => p.id !== 'p8')
+    servidor.segurar = { 'GET /api/importacao/products': segura() }
+    const deNovo = { ...doLote('ml25'), fechamento: null, is_aberto: true }
+    estado.aoAtualizarLote(deNovo)
+    estado.aoMudarFechamento(deNovo)
+    await espera(5)
+    estado.categoria = 'mala'
+    servidor.segurar['GET /api/importacao/products'].soltar()
+    servidor.segurar = {}
+    await espera(5)
+    assert.ok(!estado.products.some((p) => p.id === 'p8'), 'outro departamento: a resposta vai fora')
+    assert.deepEqual(estado.lotesEsperandoLinhas, [])
+    estado.fecharPainelLote()
   }
 
   console.log('importacao-m279: título, só leitura, ordem, exemplo, painel do lote, o que saiu, sem lote, releitura e cada pulo; correções da revisão ok')

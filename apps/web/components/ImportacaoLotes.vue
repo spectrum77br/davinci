@@ -51,9 +51,14 @@ const emit = defineEmits<{ total: [n: number | null] }>()
 const { api: apiNuxt } = useApi()
 const apiBase = apiNuxt as unknown as (path: string, opts?: any) => Promise<any>
 let gravacoesEmVoo = 0
+// 02/12/2026: quantas gravações já começaram (só sobe), como na página. A releitura que viu o número
+// mudar enquanto lia joga a resposta fora: uma gravação que começou e terminou durante a leitura
+// (Excluir lote, Fechar lote, Reabrir no painel…) não é apagada pela resposta velha.
+let gravacoesIniciadas = 0
 function chamar(path: string, opts: any = {}): Promise<any> {
   if (String(opts?.method || 'GET').toUpperCase() === 'GET') return apiBase(path, opts)
   gravacoesEmVoo++
+  gravacoesIniciadas++
   return apiBase(path, opts).finally(() => { gravacoesEmVoo-- })
 }
 const toasts = useToasts()
@@ -342,8 +347,9 @@ function textoTotal(chave: ChaveColunaLote): string {
 
 // ── Releitura automática (60 s) ───────────────────────────────────────────────────
 // Pula com a aba do navegador escondida, já lendo, menu, painel ou janela aberta, cursor num campo ou
-// gravação no ar; se alguém digitou enquanto lia, a resposta é jogada fora. Não liga o "Carregando…"
-// (nada pisca) e não mexe em rolagem, busca, filtros nem Layout; erro calado.
+// gravação no ar; se alguém digitou ou uma gravação começou enquanto lia (mesmo já terminada), a
+// resposta é jogada fora. Não liga o "Carregando…" (nada pisca) e não mexe em rolagem, busca, filtros
+// nem Layout; erro calado.
 const RELEITURA_MS = 60_000
 const relendo = ref(false)
 const raiz = ref<HTMLElement | null>(null)
@@ -375,11 +381,12 @@ function motivoParaPular(): string | null {
 async function releituraAutomatica(): Promise<string> {
   const pulo = motivoParaPular()
   if (pulo) return pulo
-  const antes = digitacoes
+  const antes = { digitacoes, gravacoes: gravacoesIniciadas }
   relendo.value = true
   try {
     const r = await chamar(ROTA_RESUMO)
-    if (digitacoes !== antes || gravacoesEmVoo > 0 || cursorEmCampo() || carregando.value || janelaOuMenuAberto()) return 'descartada'
+    if (digitacoes !== antes.digitacoes || gravacoesIniciadas !== antes.gravacoes || gravacoesEmVoo > 0
+      || cursorEmCampo() || carregando.value || janelaOuMenuAberto()) return 'descartada'
     aplicar(r)
     return 'relida'
   } catch {

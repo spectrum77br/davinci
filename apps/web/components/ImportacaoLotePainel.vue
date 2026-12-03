@@ -303,7 +303,16 @@ function fecharPainel() {
 
 // ── Janelas: PDF (DUIMP e Simulação) e pagamento ─────────────────────────────
 const janelaPdf = ref<TipoPdf | null>(null)
-const pagamentoAberto = ref(false)
+// 02/12/2026: o lote da janela do pagamento, guardado à parte (null = fechada). A resposta do envio
+// da DUIMP pode chegar com outro lote no painel (a janela do PDF fecha e a pessoa troca de lote
+// enquanto o arquivo sobe): a pergunta é sobre o lote do envio, e a janela abre com ele. Antes abria
+// com o lote à vista e o "Lançar pagamento" gravava as parcelas no lote errado. Sendo o lote do
+// painel, vale o do painel (o que muda nele chega à janela).
+const pagamentoDe = ref<LoteImportacao | null>(null)
+const lotePagamento = computed<LoteImportacao | null>(() => {
+  const l = pagamentoDe.value
+  return l && l.id === props.lote.id ? props.lote : l
+})
 let montado = true
 function abrirPdf(tipo: TipoPdf) {
   if (!temPdf(props.lote, tipo) && !podeEditar.value) return
@@ -319,7 +328,8 @@ const aoPdfSimulacao = (novo: LoteImportacao, info: { inserido: boolean }) => ao
 const aoPagamento = (novo: LoteImportacao) => props.onAtualizado?.(novo)
 const aoRecarregar = () => props.onRecarregar?.()
 // Inserida a DUIMP, a oferta do pagamento (como antes): já lançado, nada; sem o número, o aviso;
-// senão, a pergunta e a janela do pagamento.
+// senão, a pergunta e a janela do pagamento — as duas com o lote do envio (`novo`), mesmo que o
+// painel já esteja em outro.
 function oferecerPagamento(novo: LoteImportacao) {
   if (!montado || !podeEditar.value || novo.di_pagamento?.status === 'ok') return
   if (!String(novo.di_numero ?? '').trim()) {
@@ -328,11 +338,11 @@ function oferecerPagamento(novo: LoteImportacao) {
   }
   if (confirm(perguntaPagamento(novo))) {
     janelaPdf.value = null
-    pagamentoAberto.value = true
+    pagamentoDe.value = novo
   }
 }
 function abrirPagamento() {
-  if (pagamento.value === 'lancar') pagamentoAberto.value = true
+  if (pagamento.value === 'lancar') pagamentoDe.value = props.lote
 }
 
 // Trocou de lote: grava o que ficou digitado no de antes e fecha as janelas dele.
@@ -340,7 +350,7 @@ watch(() => props.lote, (novo, velho) => {
   if (velho && novo && novo.id !== velho.id) {
     gravarPendente(velho)
     janelaPdf.value = null
-    pagamentoAberto.value = false
+    pagamentoDe.value = null
   }
 })
 onBeforeUnmount(() => {
@@ -668,12 +678,12 @@ defineExpose({ gravarPendente })
       @fechar="janelaPdf = null"
     />
     <ImportacaoLotePagamento
-      v-if="pagamentoAberto"
-      :lote="lote"
+      v-if="lotePagamento"
+      :lote="lotePagamento"
       :api="api"
       @atualizado="aoPagamento"
       @recarregar="aoRecarregar"
-      @fechar="pagamentoAberto = false"
+      @fechar="pagamentoDe = null"
     />
   </aside>
 </template>

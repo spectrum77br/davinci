@@ -170,7 +170,8 @@ export function lerValor(texto: string | null | undefined): number | null {
   if (s === '') return null
   let normal: string
   if (s.includes(',')) normal = s.replace(/\./g, '').replace(',', '.')
-  else if (/^\d{1,3}(\.\d{3})+$/.test(s)) normal = s.replace(/\./g, '')
+  // "0.350" nunca é milhar (03/12/2026): só "1.250", "12.500", "1.234.567" — o 1º bloco não começa com 0.
+  else if (/^[1-9]\d{0,2}(\.\d{3})+$/.test(s)) normal = s.replace(/\./g, '')
   else normal = s
   if (!/^-?\d+(\.\d+)?$/.test(normal)) return Number.NaN
   return Number(normal)

@@ -21,10 +21,12 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 import uuid
 from collections.abc import Callable
 from datetime import date
 from decimal import Decimal
+from urllib.parse import quote, unquote
 
 import pytest
 import pytest_asyncio
@@ -579,6 +581,86 @@ async def test_listar_lotes_nao_carrega_o_conteudo_dos_pdfs(
             citada = len(re.findall(rf"import_lotes\.{coluna}\b", sql))
             assert citada == len(re.findall(rf"import_lotes\.{coluna} IS NOT NULL", sql)), sql
     assert com.escritas() == []
+
+
+@pytest.mark.asyncio
+async def test_lista_de_produtos_nao_carrega_o_conteudo_dos_pdfs(
+    db: AsyncSession, client: AsyncClient,
+    auth_as: Callable[[User | None], None], editor: User,
+):
+    """O GET /products (a tela relê sozinha a cada 60 s) traz o lote uma vez por item: os PDFs
+    dele (Simulação e DUIMP, até 8 MB cada) não são lidos. As contas do lote (quantidade e
+    custo realizado) continuam saindo dele."""
+    auth_as(editor)
+    lt = await _lote(db, categoria="celular", nome="ML25", taxa=Decimal("5"),
+                     frete_pct=Decimal("0"), adicional=Decimal("0"),
+                     simulacao_pdf=_pdf("sim", 4096), di_pdf=_pdf("duimp", 4096),
+                     di_pdf_filename="duimp.pdf")
+    prods = [
+        ImportProduct(categoria="celular", sku=f"dg09{i}.ci", modelo_bling=f"Celular {i}",
+                      custo_bling=Decimal("100.00"))
+        for i in range(3)
+    ]
+    db.add_all(prods)
+    await db.flush()
+    db.add_all(
+        ImportLoteItem(lote_id=lt.id, product_id=p.id, quantidade=10, valor_usd=Decimal("20"))
+        for p in prods
+    )
+    await db.commit()
+
+    with _Comandos() as com:
+        r = await client.get(f"{API}/products", params={"categoria": "celular"})
+    assert r.status_code == 200, r.text
+    por_sku = {x["sku"]: x for x in r.json()}
+    for p in prods:
+        assert por_sku[p.sku]["lote_quantidades"] == {str(lt.id): 10}
+        assert Decimal(por_sku[p.sku]["custo_realizado"]) == Decimal("100")
+
+    lidas = [s for s in com.sql if "import_lotes" in s]
+    assert lidas
+    for sql in lidas:
+        for coluna in ("simulacao_pdf", "di_pdf"):
+            citada = len(re.findall(rf"import_lotes\.{coluna}\b", sql))
+            assert citada == len(re.findall(rf"import_lotes\.{coluna} IS NOT NULL", sql)), sql
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("nome", "ascii_"),
+    [
+        ("DUIMP – EL02.pdf", "DUIMP_EL02.pdf"),
+        # Como o Mac grava: "ç" e "ã" com o acento separado da letra.
+        (unicodedata.normalize("NFD", "DUIMP Importação.pdf"), "DUIMP_Importacao.pdf"),
+    ],
+)
+async def test_pdf_da_duimp_abre_com_nome_fora_do_latin1(
+    db: AsyncSession, client: AsyncClient,
+    auth_as: Callable[[User | None], None], editor: User, nome: str, ascii_: str,
+):
+    """O nome original do arquivo ia direto no Content-Disposition, que só aceita latin-1: com
+    travessão ou acento decomposto o GET dava 500 e a janela do PDF não abria. Agora abre, com o
+    nome em ASCII em filename e o nome inteiro em filename*=UTF-8''. O nome gravado não muda."""
+    auth_as(editor)
+    lt = await _lote(db, categoria="eletro", nome="EL02", di_numero="26/9")
+    di = _pdf("duimp el02")
+    r = await client.post(
+        f"{API}/lotes/{lt.id}/di", files={"file": (nome, di, "application/pdf")},
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["tem_di_pdf"] is True
+    assert (await _no_banco(db, lt.id)).di_pdf_filename == nome
+
+    g = await client.get(f"{API}/lotes/{lt.id}/di-pdf")
+    assert g.status_code == 200, g.text
+    assert g.content == di
+    assert g.headers["content-type"] == "application/pdf"
+    assert g.headers["cache-control"] == "no-store"
+    cabecalho = g.headers["content-disposition"]
+    assert cabecalho == (
+        f"attachment; filename=\"{ascii_}\"; filename*=UTF-8''{quote(nome, safe='')}"
+    )
+    assert unquote(cabecalho.split("filename*=UTF-8''", 1)[1]) == nome
 
 
 # ─── Histórico: o conteúdo do PDF nunca vai para lá ────────────────────────

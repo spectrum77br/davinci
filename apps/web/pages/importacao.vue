@@ -54,7 +54,7 @@ import {
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
 import { ordenarCategorias } from '~/lib/categorias'
 import { isoToday } from '~/lib/date'
-import { parseBRNumber, formatBRNumber } from '~/lib/number'
+import { formatBRNumber } from '~/lib/number'
 import { tituloLimpo } from '~/lib/tituloLimpo'
 import { gerarXlsx, TIPO_XLSX, type CelulaPlanilha } from '~/lib/planilhaXlsx'
 import {
@@ -65,7 +65,7 @@ import {
   type ChaveFiltro, type ChaveLayout, type Comparacao, type FiltroCaixas, type FiltroDeNumero,
   type FiltroNomes, type FiltroNumero, type OpcaoFiltro,
 } from '~/lib/importacaoFiltros'
-import { lerNumero, stockPending, stockProcessed, type LoteImportacao } from '~/lib/importacaoLote'
+import { lerValor, stockPending, stockProcessed, type LoteImportacao } from '~/lib/importacaoLote'
 import { calcularReposicao, explicarReposicao, type ResultadoReposicao } from '~/utils/reposicao'
 
 definePageMeta({
@@ -146,8 +146,14 @@ const abaLote = ref(route.query.cat === 'lote')
 const totalLotes = ref<number | null>(null)
 // 02/12/2026: os produtos e a quantidade de cada lote (id), do mesmo resumo
 // (aplicarResumoLotes): o rodapé do painel de lote fechado (quantidadesDoPainel).
-type NumerosDoLote = { produtos: number; quantidade: number }
+// `fechado` = o lote estava fechado quando o resumo foi lido: os números lidos
+// com o lote aberto não valem depois de "Fechar lote" (a Quant digitada nesse
+// meio tempo não entrou neles).
+type NumerosDoLote = { produtos: number; quantidade: number; fechado: boolean }
 const numerosDosLotes = ref<Record<string, NumerosDoLote>>({})
+// 02/12/2026: os lotes reabertos agora cuja lista nova dos produtos ainda não
+// chegou (relerLinhasDoLoteReaberto); o rodapé deles fica com os números da rota.
+const lotesEsperandoLinhas = ref<string[]>([])
 const isEletro = computed(() => categoria.value === 'eletro')
 const isCelular = computed(() => categoria.value === 'celular')
 // 02/12/2026: saíram isMala e showMalaCols (as colunas só de Mala acabaram
@@ -705,10 +711,16 @@ watch(painelLote, (l) => {
 // mesmos da aba Lote: a linha só com quantidade em lote fechado pode sair da
 // grade. Lote aberto (a linha com quantidade nele nunca sai), a grade, que já
 // muda enquanto a Quant é digitada.
+// Depois de "Fechar lote", só os números lidos com o lote já fechado: até o
+// resumo novo chegar, a grade (que tem todas as linhas dele, aberto até agora).
+// Depois de "Reabrir", os números da rota até a lista nova dos produtos chegar
+// (as linhas que só tinham quantidade em lote fechado ainda não estão na grade).
 const quantidadesDoPainel = computed(() => {
   const id = painelLoteId.value
   const daRota = id ? numerosDosLotes.value[id] : undefined
-  if (daRota && painelLote.value?.fechamento) return { produtos: daRota.produtos, pecas: daRota.quantidade }
+  if (daRota && ((painelLote.value?.fechamento && daRota.fechado) || lotesEsperandoLinhas.value.includes(id!))) {
+    return { produtos: daRota.produtos, pecas: daRota.quantidade }
+  }
   let produtos = 0
   let pecas = 0
   if (id) {
@@ -945,6 +957,11 @@ function textoCusto(row: Product): string {
   if (!Number.isFinite(n)) return '—'
   return n.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 }
+// Custo digitado do produto no lote (lote sem taxa/frete), no campo: "1.250",
+// "63,5"; vazio "".
+function textoCustoManual(v: string | number | null | undefined): string {
+  return v == null ? '' : formatBRNumber(Number(v), 2)
+}
 // Valor (US$) do produto no lote, no campo: "90,00".
 function textoValorLote(v: string | number | null | undefined): string {
   if (v == null || v === '') return ''
@@ -1099,9 +1116,13 @@ function aplicarResumoLotes(r: unknown) {
   const itens = (r as { items?: unknown } | null)?.items
   const mapa: Record<string, NumerosDoLote> = {}
   if (Array.isArray(itens)) {
-    for (const it of itens as Array<{ id?: unknown; produtos?: unknown; quantidade?: unknown }>) {
+    for (const it of itens as Array<{ id?: unknown; produtos?: unknown; quantidade?: unknown; fechamento?: unknown }>) {
       if (it?.id == null) continue
-      mapa[String(it.id)] = { produtos: Number(it.produtos) || 0, quantidade: Number(it.quantidade) || 0 }
+      mapa[String(it.id)] = {
+        produtos: Number(it.produtos) || 0,
+        quantidade: Number(it.quantidade) || 0,
+        fechado: it.fechamento != null && it.fechamento !== '',
+      }
     }
   }
   numerosDosLotes.value = mapa
@@ -1115,11 +1136,23 @@ async function lerResumoLotes(): Promise<unknown | null> {
   }
 }
 // Depois de criar ou excluir um lote (e de mudar a quantidade num lote
-// fechado): o número da aba e os do rodapé. Falhou, fica o de antes (como na
-// releitura: erro calado, sem piscar).
+// fechado, de fechar ou reabrir um lote): o número da aba e os do rodapé.
+// Falhou, fica o de antes (como na releitura: erro calado, sem piscar).
+// 02/12/2026: só a leitura mais nova entra (a resposta velha que chega depois
+// não desfaz a nova: fechar o lote durante a leitura de antes, por exemplo).
+let leiturasDoResumo = 0
 async function atualizarResumoLotes() {
+  const vez = ++leiturasDoResumo
   const r = await lerResumoLotes()
-  if (r != null) aplicarResumoLotes(r)
+  if (r != null && vez === leiturasDoResumo) aplicarResumoLotes(r)
+}
+// 02/12/2026: os números de um lote no resumo saem (ficaram velhos); o rodapé
+// dele conta pela grade até o resumo ser lido de novo.
+function esquecerNumerosDoLote(loteId: string) {
+  if (!(loteId in numerosDosLotes.value)) return
+  const resto = { ...numerosDosLotes.value }
+  delete resto[loteId]
+  numerosDosLotes.value = resto
 }
 async function loadAll() {
   loading.value = true
@@ -1249,6 +1282,35 @@ async function loadProductsOnly() {
   } catch { /* ignore */ }
 }
 
+// 02/12/2026: "Reabrir" no painel. As linhas que só tinham quantidade em lote
+// fechado saíram do GET /products (M-270 item 4); com o lote aberto de novo,
+// voltam para a grade, e a Quant delas se digita. A lista é relida na hora (a
+// releitura de 60 s pula com o painel aberto); até ela chegar, o rodapé fica
+// com os números da rota (quantidadesDoPainel). Chegou sem nada mudar na tela
+// enquanto lia (gravação, digitação): entra inteira. Senão, só as linhas que
+// faltam entram; as que estão na grade ficam como estão (o que está sendo
+// digitado ou gravado nelas não volta ao valor velho). Erro: calado, a grade
+// fica como estava.
+async function relerLinhasDoLoteReaberto(loteId: string) {
+  lotesEsperandoLinhas.value = [...lotesEsperandoLinhas.value, loteId]
+  const antes = { digitacoes, gravacoes: gravacoesIniciadas, categoria: categoria.value }
+  try {
+    const lidos = await api<Product[]>(`/api/importacao/products?${catQs()}`)
+    if (!Array.isArray(lidos) || categoria.value !== antes.categoria || abaLote.value || loading.value) return
+    if (!gravacaoPendente() && digitacoes === antes.digitacoes && gravacoesIniciadas === antes.gravacoes) {
+      products.value = lidos
+      return
+    }
+    const naGrade = new Set(products.value.map((p) => p.id))
+    const faltam = lidos.filter((p) => !naGrade.has(p.id))
+    // A grade põe em ordem (produtosEmOrdem): entram no fim da lista.
+    if (faltam.length) products.value = [...products.value, ...faltam]
+  } catch { /* fica a grade de antes */ } finally {
+    const i = lotesEsperandoLinhas.value.indexOf(loteId)
+    if (i >= 0) lotesEsperandoLinhas.value = lotesEsperandoLinhas.value.filter((_, j) => j !== i)
+  }
+}
+
 // M-279 (02/12/2026): saíram da tela o "+ Criar produto" (e a janela dele),
 // o "Enviar" da coluna Bling e a lixeira do produto: as linhas vêm do
 // Estoque (M-270). As rotas (criar, enviar e apagar produto) continuam no
@@ -1286,9 +1348,14 @@ function aoAtualizarLote(atualizado: LoteImportacao) {
 // A data de fechamento mudou (fechou, reabriu ou trocou): o Resumo tem linha
 // nova (ao fechar). Fechou Celular ou Mala: o servidor começa a lançar a
 // entrada de estoque; vigia o progresso (painel do lote) e avisa no fim.
+// 02/12/2026: e os números do rodapé do painel (o resumo dos lotes) são relidos
+// na hora (a releitura de 60 s pula com o painel aberto). Reabriu: a lista dos
+// produtos também (relerLinhasDoLoteReaberto).
 function aoMudarFechamento(atualizado: LoteImportacao) {
   aoAtualizarLote(atualizado)
   void loadResumoOnly()
+  void atualizarResumoLotes()
+  if (!atualizado.fechamento) void relerLinhasDoLoteReaberto(atualizado.id)
   const dep = String(atualizado.categoria || categoria.value)
   if (atualizado.fechamento && (dep === 'celular' || dep === 'mala')) {
     watchStockPush(atualizado.id, atualizado.nome)
@@ -1340,7 +1407,10 @@ async function persistLoteItem(prod: Product, loteId: string, qty: number) {
     juntarItemGravado(prod.id, loteId, r)
     void loadLotesOnly()
     // Lote fechado: os números do rodapé do painel vêm do resumo (relido).
+    // 02/12/2026: lote aberto, o rodapé conta pela grade; os números dele no
+    // resumo ficaram velhos e saem (não voltam ao rodapé se ele for fechado).
     if (lotes.value.find((l) => l.id === loteId)?.fechamento) void atualizarResumoLotes()
+    else esquecerNumerosDoLote(loteId)
   } catch (e: any) {
     errorText.value = `Falha ao salvar quantidade: ${e?.data?.detail?.code || 'erro'}`
   }
@@ -1376,12 +1446,15 @@ function juntarItemGravado(prodId: string, loteId: string, r: RespostaItem) {
 // adicionando `valor_usd`. Body vazia → null no DB (limpa o valor).
 // M-279 (02/12/2026): o campo mostra "90,00" (pt-BR), então lê vírgula
 // decimal e ponto de milhar ("1.234,56"); texto que não é número não grava.
-// 02/12/2026: leitura estrita (lerNumero, a do painel do lote: "9o" não vira 9)
-// e, quando não é número, o campo volta ao valor gravado e o aviso diz por quê
-// (antes, o texto ficava no campo parecendo gravado).
+// 02/12/2026: leitura estrita ("9o" não vira 9) e, quando não é número, o
+// campo volta ao valor gravado e o aviso diz por quê (antes, o texto ficava no
+// campo parecendo gravado). Lida com lerValor (a do Valor realizado do painel
+// do lote), porque o campo mostra o milhar com ponto ("1.200,00"): vírgula é
+// decimal e ponto seguido de 3 dígitos é milhar ("1.250" = 1.250, como o campo
+// mostra; "90.5" = 90,5). Antes, "1.250" gravava 1,25 sem aviso.
 function scheduleLoteItemValor(prod: Product, loteId: string, raw: string, alvo?: HTMLInputElement | null) {
   const s = String(raw).trim()
-  const lido = lerNumero(s)
+  const lido = lerValor(s)
   if (lido != null && Number.isNaN(lido)) {
     if (alvo) alvo.value = textoValorLote(prod.lote_valores_usd?.[loteId])
     errorText.value = `Valor: "${s}" não é um número.`
@@ -1413,8 +1486,19 @@ function scheduleLoteItemValor(prod: Product, loteId: string, raw: string, alvo?
 // só em lotes sem taxa/frete (ex: i48, acessórios em massa). Persiste
 // via PATCH /lote_item/{id} (já existia pra `pago`, migration 0128 abriu
 // pro custo_manual também). raw vazio → null (limpa).
-function scheduleLoteItemCustoManual(prod: Product, loteId: string, raw: string) {
-  const novo = parseBRNumber(raw)
+// 02/12/2026: a mesma leitura estrita do Valor (US$), que entende o milhar com
+// ponto que o campo mostra ("1.250"). O que não é número ("6o0", "63,5o") não
+// grava: o campo volta ao valor gravado e o aviso diz por quê (antes, o
+// parseFloat gravava 6 e 63,5, sem aviso).
+function scheduleLoteItemCustoManual(prod: Product, loteId: string, raw: string, alvo?: HTMLInputElement | null) {
+  const s = String(raw).trim()
+  const lido = lerValor(s)
+  if (lido != null && Number.isNaN(lido)) {
+    if (alvo) alvo.value = textoCustoManual(prod.lote_custos_manuais?.[loteId])
+    errorText.value = `Custo: "${s}" não é um número.`
+    return
+  }
+  const novo = lido
   prod.lote_custos_manuais = { ...(prod.lote_custos_manuais || {}), [loteId]: novo }
   const key = `item_custo_${prod.id}_${loteId}`
   if (saveTimers[key]) clearTimeout(saveTimers[key])
@@ -2506,9 +2590,9 @@ watch(tab, () => fecharPainelLote())
                     <input
                       inputmode="decimal"
                       class="cell-input" placeholder="0,00"
-                      :value="row.lote_custos_manuais?.[lote.id] == null ? '' : formatBRNumber(Number(row.lote_custos_manuais?.[lote.id]), 2)"
+                      :value="textoCustoManual(row.lote_custos_manuais?.[lote.id])"
                       :disabled="!canEdit"
-                      @change="(e) => scheduleLoteItemCustoManual(row, lote.id, (e.target as HTMLInputElement).value)"
+                      @change="(e) => scheduleLoteItemCustoManual(row, lote.id, (e.target as HTMLInputElement).value, e.target as HTMLInputElement)"
                     />
                   </td>
                 </template>

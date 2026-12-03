@@ -790,6 +790,67 @@ const ROTULOS = ['Lote', 'Centro de custo', 'Situação', 'Abertura', 'Fechament
     assert.equal(janela(), null)
   }
 
+  // ── 02/12/2026: a oferta do pagamento depois do PDF da DUIMP inserido pelo painel é do lote do envio,
+  // mesmo com o painel já em outro lote (antes, a janela abria com o lote à vista e o "Lançar
+  // pagamento" gravava as parcelas da isatrading no lote errado) ──
+  {
+    const lotes = LOTES()
+    lotes.find((l) => l.id === 'ag232').di_numero = '26BR0000000001-1'
+    Object.assign(lotes.find((l) => l.id === 'ag299'), { di_numero: '26BR0000000002-2', tem_di_pdf: true })
+    montar({ lotes })
+    await tick()
+    const abrir = (id) => clicar(linhaDe(id).querySelector('button.lote-link'))
+    const tituloPagamento = () => texto(document.querySelector('[data-janela-pagamento] [data-titulo-janela]'))
+    abrir('ag232')
+    await tick()
+    clicar(painel().querySelector('[data-pdf="duimp"]'))
+    await tick()
+    // O envio demora (PDF grande ou rede lenta): a pessoa fecha a janela do PDF e abre o AG299.
+    servidor.segurar['POST /api/importacao/lotes/ag232/di'] = segura()
+    const seletor = janela().querySelector('input[type="file"]')
+    Object.defineProperty(seletor, 'files', { value: [new window.File(['%PDF'], 'd.pdf', { type: 'application/pdf' })], configurable: true })
+    seletor.dispatchEvent(new window.Event('change'))
+    await tick()
+    clicar(acao('fechar-janela'))
+    await tick()
+    assert.equal(janela(), null)
+    abrir('ag299')
+    await tick()
+    assert.equal(painel().getAttribute('data-painel-lote'), 'ag299')
+    perguntas = []
+    respostas = [true]
+    servidor.segurar['POST /api/importacao/lotes/ag232/di'].soltar()
+    delete servidor.segurar['POST /api/importacao/lotes/ag232/di']
+    await tick()
+    assert.deepEqual(perguntas, ['Inserir o pagamento da DUIMP (isatrading) para o lote AG232?'])
+    assert.equal(tituloPagamento(), 'Pagamento da DUIMP — AG232', 'a janela é a do lote do envio')
+    assert.equal(painel().getAttribute('data-painel-lote'), 'ag299', 'o painel continua no AG299')
+    assert.equal(texto(linhaDe('ag232').querySelector('[data-pdf="duimp"]')), 'PDF', 'o PDF entrou no AG232')
+    let n = chamadas.length
+    trocar(document.querySelector('[data-janela-pagamento] [data-campo="valor_total"]'), '208.500,00')
+    await tick()
+    clicar(document.querySelector('[data-janela-pagamento] [data-acao="lancar"]'))
+    await tick()
+    assert.deepEqual(chamadas.slice(n).filter((c) => c.metodo !== 'GET').map((c) => `${c.metodo} ${c.url}`),
+      ['POST /api/importacao/lotes/ag232/di-pagamento'], 'lança no lote do envio')
+    assert.deepEqual(servidor.lotes.find((l) => l.id === 'ag232').di_pagamento, { status: 'ok' })
+    assert.equal(servidor.lotes.find((l) => l.id === 'ag299').di_pagamento, null, 'o AG299 fica sem pagamento')
+    assert.equal(document.querySelector('[data-janela-pagamento]'), null, 'a janela fecha')
+    // O "Lançar pagamento" do painel continua com o lote do painel.
+    clicar(acao('lancar-pagamento', painel()))
+    await tick()
+    assert.equal(tituloPagamento(), 'Pagamento da DUIMP — AG299')
+    n = chamadas.length
+    trocar(document.querySelector('[data-janela-pagamento] [data-campo="valor_total"]'), '1.000,00')
+    await tick()
+    clicar(document.querySelector('[data-janela-pagamento] [data-acao="lancar"]'))
+    await tick()
+    assert.deepEqual(chamadas.slice(n).filter((c) => c.metodo !== 'GET').map((c) => `${c.metodo} ${c.url}`),
+      ['POST /api/importacao/lotes/ag299/di-pagamento'])
+    assert.equal(texto(painel().querySelector('[data-linha="pagamento"] .painel-texto')), 'lançado', 'o painel mostra o lote novo')
+    aberta.desmontar()
+  }
+
   // ── só ver: sem "+ PDF" (sem arquivo, "—"); o PDF abre sem Inserir; o painel só lê ──
   {
     montar({ comoQuem: LEITOR })
@@ -871,12 +932,63 @@ const ROTULOS = ['Lote', 'Centro de custo', 'Situação', 'Abertura', 'Fechament
     assert.equal(busca.value, 'ag', 'o digitado fica')
     digitar(busca, '')
     busca.blur()
+    // 02/12/2026: uma gravação que começou e terminou durante a leitura (Excluir lote no painel, com a
+    // rota do resumo lenta): a resposta velha vai fora (antes, o lote excluído voltava à tabela e à
+    // aba, e editar dava lote_not_found).
+    servidor.segurar['GET /api/importacao/lotes/resumo'] = segura()
+    const lendoAntesDeExcluir = aba.releituraAutomatica()
+    await tick()
+    clicar(linhaDe('ag299').querySelector('button.lote-link'))
+    await tick()
+    respostas = [true]
+    clicar(acao('excluir-lote', painel()))
+    await tick()
+    assert.equal(painel(), null, 'o painel fecha')
+    assert.equal(linhaDe('ag299'), null)
+    const depoisDeExcluir = linhasTela().length
+    assert.equal(aberta.totais.at(-1), depoisDeExcluir)
+    // A leitura viu o servidor de antes da exclusão (a API falsa responde ao soltar: o AG299 é posto de
+    // volta só para ela).
+    const ag299 = copia(LOTES().find((l) => l.id === 'ag299'))
+    servidor.lotes.push(ag299)
+    servidor.segurar['GET /api/importacao/lotes/resumo'].soltar()
+    delete servidor.segurar['GET /api/importacao/lotes/resumo']
+    assert.equal(await lendoAntesDeExcluir, 'descartada')
+    servidor.lotes = servidor.lotes.filter((l) => l !== ag299)
+    await tick()
+    assert.equal(linhaDe('ag299'), null, 'o lote excluído não volta')
+    assert.equal(linhasTela().length, depoisDeExcluir)
+    assert.equal(aberta.totais.at(-1), depoisDeExcluir, 'nem o número da aba')
+    // Fechar lote durante a leitura: a linha não volta a "Aberto".
+    servidor.segurar['GET /api/importacao/lotes/resumo'] = segura()
+    const lendoAntesDeFechar = aba.releituraAutomatica()
+    await tick()
+    clicar(linhaDe('el04').querySelector('button.lote-link'))
+    await tick()
+    respostas = [true]
+    clicar(acao('fechar-lote', painel()))
+    await tick()
+    clicar(acao('fechar-painel'))
+    await tick()
+    assert.equal(celulas(linhaDe('el04'))[2], 'Fechado')
+    const el04 = servidor.lotes.find((l) => l.id === 'el04')
+    const fechamentoGravado = el04.fechamento
+    Object.assign(el04, { fechamento: null, is_aberto: true })
+    servidor.segurar['GET /api/importacao/lotes/resumo'].soltar()
+    delete servidor.segurar['GET /api/importacao/lotes/resumo']
+    assert.equal(await lendoAntesDeFechar, 'descartada')
+    Object.assign(el04, { fechamento: fechamentoGravado, is_aberto: false })
+    await tick()
+    assert.equal(celulas(linhaDe('el04'))[2], 'Fechado', 'a linha fica "Fechado"')
+    assert.equal(await aba.releituraAutomatica(), 'relida', 'a vez seguinte lê')
+    await tick()
+    assert.equal(celulas(linhaDe('el04'))[2], 'Fechado')
     // Erro calado.
     servidor.falhar['GET /api/importacao/lotes/resumo'] = 'erro_teste'
     assert.equal(await aba.releituraAutomatica(), 'erro')
     await tick()
     assert.equal(document.querySelector('[data-aviso-lotes]'), null, 'erro calado')
-    assert.equal(linhasTela().length, 15, 'a lista fica')
+    assert.equal(linhasTela().length, depoisDeExcluir, 'a lista fica')
     delete servidor.falhar['GET /api/importacao/lotes/resumo']
     aberta.desmontar()
   }

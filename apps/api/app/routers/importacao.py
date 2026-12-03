@@ -37,11 +37,13 @@ from __future__ import annotations
 
 import calendar
 import re
+import unicodedata
 from collections.abc import Iterable
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from itertools import pairwise
 from typing import Annotated
+from urllib.parse import quote
 from uuid import UUID
 
 import structlog
@@ -521,10 +523,17 @@ async def list_products(
     cfg = await _get_or_create_config(session, categoria)
 
     # Open-lote items: aggregate for pedidos_em_aberto + per-(lote,product) map.
+    # M-271/M-279 (02/12/2026): o lote vem uma vez por item e esta rota roda
+    # sozinha a cada 60 s; os PDFs dele (Simulação e DUIMP, até 8 MB cada) não
+    # são usados aqui e não são lidos (como no GET /frete).
     open_items = (
         await session.execute(
             select(ImportLoteItem, ImportLote)
             .join(ImportLote, ImportLote.id == ImportLoteItem.lote_id)
+            .options(
+                defer(ImportLote.simulacao_pdf, raiseload=True),
+                defer(ImportLote.di_pdf, raiseload=True),
+            )
         )
     ).all()
     qty_by_product_open: dict[UUID, int] = {}
@@ -1403,6 +1412,23 @@ async def anexar_di(
     return await _enrich_lote(session, lote)
 
 
+def _disposicao_do_pdf(nome: str) -> str:
+    """M-275 (02/12/2026): o Content-Disposition do PDF com o nome original do
+    arquivo. O cabeçalho só aceita latin-1: um nome com travessão ("DUIMP –
+    EL02.pdf") ou com o acento que o Mac grava separado da letra ("ç" = "c" +
+    cedilha) dava erro 500 e a janela do PDF não abria. Vai o nome em ASCII
+    (acento tirado; o resto que não é letra, número, ponto, "_" ou "-" vira
+    "_") em filename e o nome inteiro em filename*=UTF-8'' (o navegador usa
+    este). Nada muda no banco."""
+    nome = nome.replace("\\", "/").rsplit("/", 1)[-1].strip() or "di.pdf"
+    sem_acento = unicodedata.normalize("NFKD", nome).encode("ascii", "ignore").decode("ascii")
+    ascii_ = re.sub(r"[^A-Za-z0-9._-]+", "_", sem_acento).strip("_") or "di.pdf"
+    return (
+        f'attachment; filename="{ascii_}";'
+        f" filename*=UTF-8''{quote(nome, safe='')}"
+    )
+
+
 @router.get("/lotes/{lote_id}/di-pdf")
 async def baixar_di_pdf(
     lote_id: UUID,
@@ -1413,12 +1439,15 @@ async def baixar_di_pdf(
     lote = await _lote_or_404(session, lote_id)
     if lote.di_pdf is None:
         raise HTTPException(404, detail={"code": "di_pdf_nao_encontrado"})
-    nome = lote.di_pdf_filename or "di.pdf"
     return Response(
         content=lote.di_pdf,
         media_type="application/pdf",
-        headers={"Content-Disposition": f'attachment; filename="{nome}"', **_PDF_SEM_CACHE},
+        headers={
+            "Content-Disposition": _disposicao_do_pdf(lote.di_pdf_filename or "di.pdf"),
+            **_PDF_SEM_CACHE,
+        },
     )
+
 
 
 @router.delete("/lotes/{lote_id}/di-pdf", response_model=ImportLoteOut)
