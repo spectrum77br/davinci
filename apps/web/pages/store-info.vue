@@ -65,6 +65,8 @@ type StoreInfo = {
   nf_impressao_id: string | null
   // Tipos de Impressão ADICIONAIS da conta (0544), sem o principal.
   nf_impressao_extra_ids?: string[]
+  // Tag de envio do Flex (0557): ".sp" ou null; ausente = a tabela ainda não está no banco.
+  flex_tag?: string | null
   archived_at: string | null
   created_at: string
   updated_at: string
@@ -157,6 +159,8 @@ const integrations = ref<IntegrationRef[]>([])
 const faturadores = ref<NfRef[]>([])
 const etiquetas = ref<NfRef[]>([])
 const impressoes = ref<NfRef[]>([])
+// As tags de Cadastros › Tag de envio (A–Z), para o menu do Flex; null = lista não lida.
+const tagsEnvio = ref<string[] | null>(null)
 const loading = ref(false)
 const error = ref<string | null>(null)
 const filterPlatform = ref<string>('all')
@@ -177,18 +181,20 @@ async function load() {
   error.value = null
   try {
     const q = archivedView.value ? '?archived=true' : ''
-    const [storeInfo, integs, fats, etqs, imps] = await Promise.all([
+    const [storeInfo, integs, fats, etqs, imps, listas] = await Promise.all([
       api<StoreInfo[]>(`/api/pricing/store-info${q}`),
       api<IntegrationRef[]>('/api/integrations').catch(() => [] as IntegrationRef[]),
       api<any[]>('/api/nf-cadastro/faturadores').catch(() => [] as any[]),
       api<any[]>('/api/nf-cadastro/etiquetas').catch(() => [] as any[]),
       api<any[]>('/api/nf-cadastro/impressoes').catch(() => [] as any[]),
+      api<{ tags_envio: string[] }>('/api/produto-cadastros/listas').catch(() => null),
     ])
     items.value = storeInfo
     integrations.value = integs
     faturadores.value = fats.map((f) => ({ id: f.id, label: f.nome }))
     etiquetas.value = etqs.map((e) => ({ id: e.id, label: e.plataforma }))
     impressoes.value = imps.map((i) => ({ id: i.id, label: i.tipo }))
+    tagsEnvio.value = listas?.tags_envio ?? null
   } catch (e: any) {
     error.value = e?.data?.detail?.code || e?.message || 'erro'
   } finally {
@@ -845,6 +851,85 @@ function toggleImpExtra(row: StoreInfo, impressaoId: string, marcado: boolean) {
   void patchImpressao(row, { nf_impressao_extra_ids: [...novo] })
 }
 
+// ==================================== Flex: a tag de envio da conta (M-357, migration 0557)
+// Só cadastro (nenhum robô lê). O menu sai da tabela (a rolagem dela o cortaria): fica preso à
+// janela, embaixo da célula ou em cima; clicar fora, rolar e Esc fecham sem mudar.
+const FLEX_LARGURA = 256
+const FLEX_LINHA = 24
+const FLEX_FOLGA = 8
+const flexMenu = ref<{ id: string; top: number; left: number } | null>(null)
+const flexPainel = ref<HTMLElement | null>(null)
+const flexBusy = ref<Set<string>>(new Set())
+let flexCelula: HTMLElement | null = null
+
+function temFlex(row: StoreInfo): boolean {
+  return ['mercadolivre', 'shopee'].includes(normPlatform(row.platform))
+}
+
+function flexLabel(row: StoreInfo): string {
+  return (temFlex(row) && row.flex_tag) || '—'
+}
+
+function flexAbre(row: StoreInfo): boolean {
+  return canEdit.value && temFlex(row) && row.flex_tag !== undefined && !!tagsEnvio.value?.length
+}
+
+const flexRow = computed(() =>
+  flexMenu.value ? items.value.find((r) => r.id === flexMenu.value!.id) || null : null
+)
+
+function abrirFlex(row: StoreInfo, ev: MouseEvent) {
+  const mesma = flexMenu.value?.id === row.id
+  fecharFlex()
+  if (mesma || !flexAbre(row) || flexBusy.value.has(row.id)) return
+  flexCelula = ev.currentTarget as HTMLElement
+  const r = flexCelula.getBoundingClientRect()
+  const altura = tagsEnvio.value!.length * FLEX_LINHA + 2 * FLEX_FOLGA + 2
+  const cabe = r.bottom + altura + FLEX_FOLGA <= window.innerHeight
+  flexMenu.value = {
+    id: row.id,
+    top: Math.max(FLEX_FOLGA, cabe ? r.bottom : r.top - altura),
+    left: Math.max(FLEX_FOLGA, Math.min(r.left, window.innerWidth - FLEX_LARGURA - FLEX_FOLGA)),
+  }
+  document.addEventListener('pointerdown', flexFora, true)
+  document.addEventListener('keydown', flexTecla)
+  window.addEventListener('scroll', flexFora, true)
+  window.addEventListener('resize', fecharFlex)
+}
+
+function fecharFlex() {
+  if (!flexMenu.value) return
+  flexMenu.value = null
+  document.removeEventListener('pointerdown', flexFora, true)
+  document.removeEventListener('keydown', flexTecla)
+  window.removeEventListener('scroll', flexFora, true)
+  window.removeEventListener('resize', fecharFlex)
+}
+onBeforeUnmount(fecharFlex)
+
+// O clique na própria célula fecha pelo abrirFlex; a rolagem da lista do menu não fecha, nem a do
+// que não tem a célula (o campo de texto que perde o foco rola sozinho de volta ao começo).
+function flexFora(ev: Event) {
+  const alvo = ev.target as Node
+  if (flexPainel.value?.contains(alvo)) return
+  if (ev.type === 'pointerdown' && flexCelula?.contains(alvo)) return
+  if (ev.type === 'scroll' && !alvo.contains(flexCelula)) return
+  fecharFlex()
+}
+
+function flexTecla(ev: KeyboardEvent) {
+  if (ev.key === 'Escape') fecharFlex()
+}
+
+// Escolha única: marcar uma troca a outra; clicar na marcada desmarca ("—").
+async function escolherFlex(row: StoreInfo, tag: string) {
+  fecharFlex()
+  if (flexBusy.value.has(row.id)) return
+  flexBusy.value.add(row.id)
+  await updateField(row, 'flex_tag', row.flex_tag === tag ? null : tag)
+  flexBusy.value.delete(row.id)
+}
+
 async function toggleDepartment(row: StoreInfo, slug: string, input: HTMLInputElement) {
   if (!canEdit.value) { input.checked = row.departments.includes(slug); return }
   const key = `${row.id}:${slug}`
@@ -930,6 +1015,7 @@ watch(canEdit, (allowed) => {
   tipoPopoverFor.value = null
   fatPopoverFor.value = null
   impPopoverFor.value = null
+  fecharFlex()
 }, { flush: 'sync' })
 
 async function copyText(text: string) {
@@ -1047,6 +1133,7 @@ async function copyAddress(row: StoreInfo, field: 'shipping_address' | 'return_a
                     {{ copiedAddress === `${row.id}:return_address` ? 'Copiado!' : 'Copiar endereço' }}
                   </Button>
                 </div>
+                <div><dt>Flex</dt><dd>{{ flexLabel(row) }}</dd></div>
                 <div><dt>Observação</dt><dd class="whitespace-pre-wrap">{{ row.observation || '—' }}</dd></div>
                 <div><dt>Integração vinculada</dt><dd>{{ integrationFor(row)?.name || (row.integration_id ? 'Vinculada' : 'Nenhuma') }}</dd></div>
                 <div><dt>Bling ID</dt><dd>{{ row.bling_store_id || '—' }}</dd></div>
@@ -1091,7 +1178,8 @@ async function copyAddress(row: StoreInfo, field: 'shipping_address' | 'return_a
             <th class="px-2 py-2 min-w-[120px]">Fone</th>
             <th class="px-2 py-2 min-w-[120px]">Senha</th>
             <th class="px-2 py-2 w-32 text-left">End. Envio</th>
-            <th class="px-2 py-2 w-32 text-left">End. Dev.</th>
+            <th class="px-2 py-2 w-32 text-left whitespace-nowrap">End. Devolução</th>
+            <th class="px-2 py-2 min-w-[70px]">Flex</th>
             <th class="px-2 py-2 min-w-[160px] text-left">Obs</th>
             <th class="px-2 py-2 min-w-[110px]">Tipo</th>
             <th class="px-2 py-2 w-20">Tab. Preço</th>
@@ -1105,12 +1193,12 @@ async function copyAddress(row: StoreInfo, field: 'shipping_address' | 'return_a
         </thead>
         <tbody>
           <tr v-if="loading && !items.length">
-            <td colSpan="19" class="text-center py-6 text-muted-foreground">
+            <td colSpan="26" class="text-center py-6 text-muted-foreground">
               <Loader2 class="inline h-4 w-4 animate-spin" /> carregando…
             </td>
           </tr>
           <tr v-else-if="!sorted.length && !showAdd">
-            <td colSpan="19" class="text-center py-8 text-muted-foreground">Nenhuma conta cadastrada.</td>
+            <td colSpan="26" class="text-center py-8 text-muted-foreground">Nenhuma conta cadastrada.</td>
           </tr>
 
           <!-- add row -->
@@ -1130,7 +1218,7 @@ async function copyAddress(row: StoreInfo, field: 'shipping_address' | 'return_a
                 @keydown.escape="showAdd = false"
               />
             </td>
-            <td v-for="i in 16" :key="i" class="text-center text-xs text-muted-foreground">—</td>
+            <td v-for="i in 23" :key="i" class="text-center text-xs text-muted-foreground">—</td>
             <td class="px-1 py-1">
               <div class="flex gap-0.5 justify-center">
                 <button class="p-1 text-emerald-600 hover:bg-emerald-50 rounded" :disabled="adding" @click="submitNew">
@@ -1147,7 +1235,7 @@ async function copyAddress(row: StoreInfo, field: 'shipping_address' | 'return_a
           <!-- platform groups: header + rows -->
           <template v-for="group in groups" :key="group.platform">
             <tr class="bg-muted/60">
-              <td colSpan="18" class="px-3 py-2 text-xs font-bold uppercase tracking-wide text-foreground/80 border-b border-border">
+              <td colSpan="26" class="px-3 py-2 text-xs font-bold uppercase tracking-wide text-foreground/80 border-b border-border">
                 {{ group.platform }}
                 <span class="font-normal text-muted-foreground normal-case">
                   {{ group.count }} conta{{ group.count > 1 ? 's' : '' }}
@@ -1617,6 +1705,19 @@ async function copyAddress(row: StoreInfo, field: 'shipping_address' | 'return_a
                 </button>
               </div>
             </td>
+            <!-- Flex (M-357): a tag de envio da conta; o menu fica fora da tabela. -->
+            <td
+              class="px-2 py-1.5"
+              :class="{
+                'cursor-pointer': flexAbre(row), 'select-text': !flexAbre(row),
+                'ring-2 ring-primary ring-inset': flexMenu?.id === row.id,
+                'bg-emerald-50 dark:bg-emerald-900/20': isFlashed(row.id, 'flex_tag'),
+              }"
+              data-flex-celula
+              @click="abrirFlex(row, $event)"
+            >
+              <span :class="{ 'text-muted-foreground': flexLabel(row) === '—' }">{{ flexLabel(row) }}</span>
+            </td>
             <!-- observation -->
             <td
               class="px-2 py-1.5 text-left"
@@ -1813,6 +1914,28 @@ async function copyAddress(row: StoreInfo, field: 'shipping_address' | 'return_a
           </template>
         </tbody>
       </table>
+    </div>
+
+    <!-- Flex (M-357): as tags de Cadastros › Tag de envio, escolha única. -->
+    <div
+      v-if="flexMenu && flexRow"
+      ref="flexPainel"
+      class="fixed z-50 !m-0 max-h-[calc(100dvh-16px)] w-64 overflow-y-auto rounded-[8px] border bg-popover p-2 shadow-lg"
+      :style="{ top: `${flexMenu.top}px`, left: `${flexMenu.left}px` }"
+      role="dialog"
+      aria-label="Tag de envio do Flex"
+      data-flex-menu
+    >
+      <label v-for="t in tagsEnvio" :key="t" class="flex h-6 cursor-pointer items-center gap-2 text-xs">
+        <input
+          type="checkbox"
+          class="accent-primary size-4"
+          :data-flex-tag="t"
+          :checked="flexRow.flex_tag === t"
+          @change="escolherFlex(flexRow, t)"
+        >
+        {{ t }}
+      </label>
     </div>
 
     <!-- UF multi-select popover — rendered outside the table to escape its

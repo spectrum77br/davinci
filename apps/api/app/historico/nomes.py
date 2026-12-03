@@ -579,6 +579,8 @@ TABELAS: dict[str, str] = {
     "pricing_tarefas": "Tarefa (Tabela de preços)",
     "pricing_tarefas_resumo": "Resumo das tarefas (Tabela de preços)",
     "store_info": "Conta (Cadastros › Contas)",
+    # M-357 (03/12/2026, migration 0557): a coluna Flex (o nome da linha é o da conta).
+    "store_info_flex": "Flex da conta (Cadastros › Contas)",
     "stores": "Conta de marketplace",
     "companies": "Empresa",
     "company_certificates": "Certificado digital",
@@ -836,6 +838,10 @@ CAMPOS: dict[str, str] = {
     "user_id": "Pessoa",
     "pricing_product_id": "Produto",
     "pricing_account_id": "Conta",
+    # M-357 (03/12/2026, migration 0557): a coluna Flex de Cadastros › Contas (a FK para
+    # produto_cadastros mostra a tag, não o id).
+    "store_info_id": "Conta",
+    "flex_tag_id": "Flex (tag de envio)",
     # NFS-e de percentual (29/09): "Base padrao"/"Base calculo" sem acento ficava feio.
     "tipo_valor": "Tipo de valor (fixo ou %)",
     "base_padrao": "Base sugerida",

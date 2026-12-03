@@ -4,7 +4,15 @@ from decimal import ROUND_HALF_UP, Decimal
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    SerializerFunctionWrapHandler,
+    field_validator,
+    model_serializer,
+)
 
 from app.schemas.users import STOCK_TAGS, CommercialTeam
 
@@ -826,6 +834,8 @@ class StoreInfoPatch(BaseModel):
     # Tipos de Impressão ADICIONAIS da conta (migration 0544): a lista inteira, que troca a
     # anterior. O principal (`nf_impressao_id`) é o único que o robô da NF lê.
     nf_impressao_extra_ids: list[UUID] | None = Field(default=None, max_length=20)
+    # A tag de envio do Flex (M-357, migration 0557): ".sp" ou null. Também em tabela à parte.
+    flex_tag: str | None = None
     etiqueta_horarios: str | None = None
     etiqueta_sabado_horario: str | None = None
     etiqueta_sabado_tags: str | None = None
@@ -843,6 +853,9 @@ class StoreInfoOut(StoreInfoBase):
     has_password: bool = False
     # Tipos de Impressão adicionais da conta (migration 0544), sem o principal.
     nf_impressao_extra_ids: list[UUID] = []
+    # A tag de envio do Flex (M-357, migration 0557). Só sai quando a rota a lê: sem a tabela no
+    # banco, a resposta é a de antes (ver _sem_flex_nao_lido).
+    flex_tag: str | None = None
     # Computed fields (mirroring the SSH "Tipo / Tab.Preço / Integração" badges)
     departments: list[str] = []
     has_pricing: bool = False
@@ -850,6 +863,13 @@ class StoreInfoOut(StoreInfoBase):
     archived_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
+
+    @model_serializer(mode="wrap")
+    def _sem_flex_nao_lido(self, padrao: SerializerFunctionWrapHandler):
+        dados = padrao(self)
+        if "flex_tag" not in self.model_fields_set:
+            dados.pop("flex_tag", None)
+        return dados
 
 
 # ---------------------------------------------------------------- auto-match (9d)

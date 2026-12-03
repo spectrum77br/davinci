@@ -615,6 +615,33 @@ class StoreInfoImpressao(Base):
     )
 
 
+class StoreInfoFlex(Base):
+    """A tag de envio do Flex de cada conta (M-357, migration 0557, 03/12/2026).
+
+    `flex_tag_id` é a ESCOLHIDA na coluna Flex de Cadastros › Contas: a linha da Tag de envio em
+    `produto_cadastros` (renomear acompanha; RESTRICT, a tag escolhida não sai). Os três campos
+    "em uso" são do robô do Flex, que vem depois: a tela e o PATCH não mexem neles. Nenhum robô lê
+    esta tabela ainda. Tabela à parte, como a `store_info_impressao`, para quem lê `StoreInfo`
+    seguir igual mesmo antes de a migration rodar (services/store_info_flex confere se ela existe).
+    """
+
+    __tablename__ = "store_info_flex"
+
+    store_info_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("store_info.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    flex_tag_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("produto_cadastros.id", ondelete="RESTRICT"),
+        nullable=True,
+    )
+    tag_em_uso: Mapped[str | None] = mapped_column(Text, nullable=True)
+    cidade_em_uso: Mapped[str | None] = mapped_column(Text, nullable=True)
+    em_uso_desde: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
 class PricingPushIdempotency(Base):
     __tablename__ = "pricing_push_idempotency"
 

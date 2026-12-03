@@ -134,6 +134,11 @@ da migration 0556 no banco, tudo como antes (sem cidade):
   tabela está no banco: a tela só mostra a coluna e o campo com true);
 - POST "" e PATCH: `cidade` (texto ou null), só na Tag de envio (ignorada nos outros tipos); mais de
   60 letras ou outro tipo de valor: 422. No PATCH, ausente não mexe. Vai na mesma transação do nome.
+
+M-357 (03/12/2026, migration 0557): a Tag de envio no Flex de alguma conta (a escolhida em Cadastros
+› Contas ou a em uso) NÃO sai nem muda de tipo, mesmo confirmando (409 `tag_no_flex`, com as contas;
+o GET /uso já avisa a lixeira com `bloqueia`; o FK RESTRICT segura a corrida). Renomear pode (a
+conta guarda o id).
 """
 
 from __future__ import annotations
@@ -171,7 +176,7 @@ from app.models.produto_cadastro import (
     NOME_MAX,
 )
 from app.services import categorias_venda as cv
-from app.services import centros_custo, tag_cidade
+from app.services import centros_custo, store_info_flex, tag_cidade
 from app.services import produto_cadastros as svc
 from app.services import produto_composicao as pcomp
 from app.services import produto_condicao as pcond
@@ -756,6 +761,13 @@ async def _conferir_condicao_reservada(
             )
 
 
+def _tag_no_flex(mensagem: str | None) -> HTTPException:
+    """M-357: a tag de envio está no Flex de alguma conta."""
+    return HTTPException(
+        status.HTTP_409_CONFLICT, detail={"code": "tag_no_flex", "mensagem": mensagem}
+    )
+
+
 async def _uso(
     tipo: ProdutoCadastroTipo,
     nome: str,
@@ -838,6 +850,16 @@ async def _uso(
             else None,
         )
     if tipo.chave == CHAVE_TAG_ENVIO:
+        if session is not None and cadastro_id is not None:
+            # M-357: a tag no Flex de alguma conta não sai.
+            contas = await store_info_flex.contas_com_a_tag(session, cadastro_id, nome)
+            if contas:
+                return UsoOut(
+                    regra=CHAVE_TAG_ENVIO,
+                    produtos=None,
+                    bloqueia=True,
+                    mensagem=store_info_flex.mensagem_em_uso(nome, contas),
+                )
         uso = await svc.uso_no_erp([nome])
         n = None if uso is None else svc.produtos_com_tag(uso, nome)
         if n is None:
@@ -904,6 +926,8 @@ async def _pode_tirar(
                 "mensagem": uso.mensagem,
             },
         )
+    if uso.regra == CHAVE_TAG_ENVIO and uso.bloqueia:
+        raise _tag_no_flex(uso.mensagem)
     if uso.regra == CHAVE_TAG_ENVIO and (uso.produtos is None or uso.produtos > 0):
         if not confirmar:
             raise HTTPException(
@@ -1277,7 +1301,12 @@ async def editar(
         # Modelo também têm centro obrigatório: a mesma recusa.
         await _centro_da_nova_categoria(session, None)
     if not cor_ou_condicao and (mudou_tipo or not svc.igual(nome, cad.nome)):
-        await _pode_tirar(antes, cad.nome, body.confirmar)
+        if mudou_tipo and antes.chave == CHAVE_TAG_ENVIO:
+            # M-357: a escolha da tag no Flex de uma conta espera esta troca (e vice-versa).
+            preso = select(ProdutoCadastro.id).where(ProdutoCadastro.id == cad.id)
+            await session.execute(preso.with_for_update())
+        # M-357: só sair do tipo confere o Flex das contas (renomear a tag pode).
+        await _pode_tirar(antes, cad.nome, body.confirmar, session if mudou_tipo else None, cad.id)
     cad.tipo_id = depois.id
     cad.nome = nome
     # M-208: a estrutura fica só na Composição.
@@ -1329,6 +1358,10 @@ async def excluir(
                     "mensagem": _msg_composicao_ou_modelo_em_uso(chave, max(n, 1), nome),
                 },
             ) from e
+        if store_info_flex.TABELA in str(e.orig):
+            # M-357: a tag foi escolhida no Flex de uma conta no meio (o FK RESTRICT da 0557).
+            contas = await store_info_flex.contas_com_a_tag(session, cadastro_id, nome)
+            raise _tag_no_flex(store_info_flex.mensagem_em_uso(nome, contas)) from e
         if chave != CHAVE_CONDICAO or "produto_regra_condicoes" not in str(e.orig):
             raise
         n = await produtos_com_condicao(session, cadastro_id)

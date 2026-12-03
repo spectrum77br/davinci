@@ -55,6 +55,8 @@ ITEM_FKS: dict[str, tuple[str, ...]] = {
     "pedido_transicoes": ("origem_situacao_id", "destino_situacao_id"),
     # M-361 (03/12/2026): a cidade da tag não tem id/nome; o item é a tag (".cd").
     "produto_tag_cidades": ("produto_cadastro_id",),
+    # M-357 (03/12/2026, migration 0557): o Flex é da conta.
+    "store_info_flex": ("store_info_id",),
 }
 
 # Guardados como fração (0,125) e digitados como porcentagem (12,5%).

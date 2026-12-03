@@ -90,7 +90,7 @@ from app.schemas.pricing import (
 from app.schemas.products import JobCreatedOut
 from app.security.cipher import decrypt, encrypt
 from app.services import centros_custo as centros_svc
-from app.services import garantia_prazo
+from app.services import garantia_prazo, store_info_flex
 from app.services.certificacao_produto import (
     MODELO_SO_LEITURA,
     Certificacao,
@@ -3297,8 +3297,11 @@ def _store_info_out(
     has_pricing: bool | None = None,
     integration_name_match: bool = False,
     impressoes_extras: list[UUID] | None = None,
+    flex_tags: dict[UUID, str] | None = None,
 ) -> StoreInfoOut:
     out = StoreInfoOut.model_validate(row)
+    if flex_tags is not None:  # None = não lido (ou a tabela ainda não existe): sai sem o campo
+        out.flex_tag = flex_tags.get(row.id)
     out.nf_impressao_extra_ids = [
         i for i in (impressoes_extras or []) if i != row.nf_impressao_id
     ]
@@ -3336,6 +3339,7 @@ async def list_store_info(
     ).scalars().all()
     classifications = await resolve_store_departments(session, user, rows)
     extras = await _impressoes_extras(session, [r.id for r in rows])
+    flex_tags = await store_info_flex.tags_das_contas(session, [r.id for r in rows])
 
     # Legacy fallback for stores identified by account name and platform.
     # Both store_info.platform and integrations.platform use short codes (ml,
@@ -3359,7 +3363,7 @@ async def list_store_info(
             _store_info_out(
                 r, classification.departments,
                 has_pricing=classification.has_pricing, integration_name_match=has_integ,
-                impressoes_extras=extras.get(r.id),
+                impressoes_extras=extras.get(r.id), flex_tags=flex_tags,
             )
         )
     return out_list
@@ -3388,7 +3392,9 @@ async def create_store_info(
     session.add(row)
     await session.commit()
     await session.refresh(row)
-    return _store_info_out(row)
+    return _store_info_out(
+        row, flex_tags=await store_info_flex.tags_das_contas(session, [row.id])
+    )
 
 
 @router.patch("/store-info/{store_info_id}", response_model=StoreInfoOut)
@@ -3415,6 +3421,8 @@ async def patch_store_info(
     mexe_extras = "nf_impressao_extra_ids" in data
     extras_pedidos: list[UUID] = data.pop("nf_impressao_extra_ids", None) or []
     await _confere_impressoes(session, extras_pedidos)
+    # A tag do Flex (M-357, migration 0557): também em tabela à parte, fora do setattr.
+    await store_info_flex.aplicar_patch(session, row, data)
     if "platform" in data:
         old_platform = (row.platform or "").strip().lower()
         new_platform = (data["platform"] or "").strip().lower()
@@ -3484,6 +3492,7 @@ async def patch_store_info(
         has_pricing=has_pricing,
         integration_name_match=has_integ,
         impressoes_extras=(await _impressoes_extras(session, [row.id])).get(row.id),
+        flex_tags=await store_info_flex.tags_das_contas(session, [row.id]),
     )
 
 
