@@ -23,7 +23,8 @@ const titles = {
   inventory: ['Conferências de estoque', 'Contagem física e geração de balanço por depósito.'],
   payment_methods: ['Formas de pagamento', 'Condições, taxas e prazos próprios.'],
   contacts: ['Clientes e Fornecedores', 'Cadastros próprios para vendas, compras e documentos.'],
-  products: ['Produtos', 'Produtos simples e kits com as mesmas peças do Bling, com Tabela de Preços, vínculos e anúncios.'],
+  // M-382 (03/12/2026): o título da tela é "Estoque", nas quatro abas (a aba Produtos continua "Produtos").
+  products: ['Estoque', 'Produtos simples e kits com as mesmas peças do Bling, com Tabela de Preços, vínculos e anúncios.'],
   stock: ['Estoque', 'Saldo físico, reservado e disponível por produto, igual ao do Bling até a troca.'],
   // M-176 (29/11/2026): sem frase embaixo do título.
   orders: ['Pedidos de venda', ''],

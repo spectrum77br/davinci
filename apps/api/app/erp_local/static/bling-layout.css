@@ -314,6 +314,28 @@ body[data-screen=products]:not([data-product-editor=true]) #content{padding-righ
 body[data-screen=products]:not([data-product-editor=true]) #notice{margin-right:14px}
 body[data-screen=products]:not([data-product-editor=true]) footer{padding-right:14px}
 body[data-screen=products]:not([data-product-editor=true]):not([data-products-tab=listings]) header #refresh{display:none!important}
+/* M-382 (03/12/2026): dentro do DaVinci, o cabeçalho do Estoque nas medidas da Tabela de Preços (PageHeader.vue):
+   título no canto do quadro (24px do menu e da faixa de cima são da moldura), 20px até as abas, 16px até a barra e
+   13px até a tabela, tudo na mesma linha da esquerda e até o fim da direita. O cadastro aberto fica como era. O
+   Atualizar (28px) não aumenta a linha do título; contorno de foco e sombra por dentro, que o quadro cortaria.
+   O data-tema só existe com o DaVinci em volta: quem só tem a Movimentação e abre o /erp sozinho também é
+   .embedded (movSoAbrir) e fica com os recuos de antes. */
+@media screen{
+ :where(:root[data-tema]) body.embedded[data-screen=products]:not([data-product-editor=true]) .workspace header{align-items:flex-start;min-height:0;margin:0 0 20px;padding:0}
+ :where(:root[data-tema]) body.embedded[data-screen=products]:not([data-product-editor=true]) header h1{line-height:27.5px}
+ :where(:root[data-tema]) body.embedded[data-screen=products]:not([data-product-editor=true]) header .header-actions{margin-bottom:-.5px}
+ :where(:root[data-tema]) body.embedded[data-screen=products]:not([data-product-editor=true]) #notice{margin:0 0 16px}
+ :where(:root[data-tema]) body.embedded[data-screen=products]:not([data-product-editor=true]) #content{padding-left:0;padding-right:0}
+ :where(:root[data-tema]) body.embedded[data-screen=products]:not([data-product-editor=true]) #products-view-tabs{margin:0 0 16px}
+ :where(:root[data-tema]) body.embedded[data-screen=products]:not([data-product-editor=true]) #products-view-tabs button{height:34px}
+ :where(:root[data-tema]) body.embedded[data-screen=products]:not([data-product-editor=true]) .fx-subtabs{margin-bottom:16px}
+ :where(:root[data-tema]) body.embedded[data-screen=products]:not([data-product-editor=true]) .catalog-bar{margin-bottom:13px}
+ :where(:root[data-tema]) body.embedded[data-screen=products]:not([data-product-editor=true]) :is(header button,#products-view-tabs button,.catalog-bar-button,.catalog-bar-count button,.reference-pager button,.lst-page,.fx-cartao,.fx-grupo-topo):focus-visible{outline-offset:-3px}
+ :where(:root[data-tema]) body.embedded[data-screen=products]:not([data-product-editor=true]) .fx-subtabs button:focus-visible{outline-width:1px;outline-offset:-1px}
+ :where(:root[data-tema]) body.embedded[data-screen=products]:not([data-product-editor=true]) :is(#products-view-tabs .active,.catalog-bar-primary,.is-filtered):focus-visible{outline-color:var(--tema-sobre);outline-offset:-5px}
+ :where(:root[data-tema]) body.embedded[data-screen=products]:not([data-product-editor=true]) .catalog-bar .catalog-bar-search input:focus{box-shadow:inset 0 0 0 1px var(--tema-300)}
+ :where(:root[data-tema]) body.embedded[data-screen=products]:not([data-product-editor=true]) .fx-cartoes .fx-cartao.is-on{box-shadow:inset 0 0 0 1px var(--tema)}
+}
 /* Barra: Excel ▾ (branco), Atualizar (azul, como o da Tabela de Preços) e Configuração ▾ (branco), no
    tamanho dos filtros; no fim, Selecionar todos, a lixeira e "N produtos · N selecionados". */
 .catalog-bar .catalog-bar-button svg{flex:none}

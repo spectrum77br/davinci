@@ -12,7 +12,7 @@ from pathlib import Path
 
 STATIC = Path(__file__).resolve().parents[1] / "app" / "erp_local" / "static"
 TELA = "body.embedded[data-screen=products]"
-# O título "Produtos" da lista; o editor de produto (nome do produto no título) fica como era.
+# O título da lista ("Estoque" desde a M-382); o editor de produto (nome do produto no título) fica como era.
 TITULO = f"{TELA}:not([data-product-editor=true]) header h1"
 
 
@@ -68,6 +68,35 @@ def test_o_titulo_do_editor_de_produto_tem_a_regra_dele():
         f'{editor}{{font-family:ui-sans-serif,system-ui,sans-serif,"Apple Color Emoji","Segoe UI Emoji","Segoe UI Symbol","Noto Color Emoji";'
         "font-size:22px;font-weight:600;letter-spacing:-.55px;color:rgb(15,23,41);line-height:1.4;white-space:normal}"
     ) in css
+
+
+def test_m382_cabecalho_do_estoque_nas_medidas_da_tabela_de_precos():
+    # M-382 (03/12/2026): medido na tela (janela de 2133): título 272/80, abas 272/127,5, barra 272/177,5 e
+    # tabela 272/218,5, com o quadro do DaVinci começando em 272/80. Só dentro do DaVinci (o data-tema, que só
+    # existe com ele em volta: a Movimentação aberta sozinha também é .embedded), só no Estoque e sem o cadastro
+    # aberto: nenhuma regra do bloco sai disso (Pedidos 2 e o ERP sozinho ficam como eram).
+    css = _css()
+    tela = f":where(:root[data-tema]) {TELA}:not([data-product-editor=true])"
+    inicio = css.index("@media screen{", css.index("/* M-382 (03/12/2026)"))
+    bloco = css[inicio + len("@media screen{") : css.index("\n}\n", inicio)].strip().splitlines()
+    assert len(bloco) > 8
+    for regra in bloco:
+        assert regra.strip().startswith(tela + " "), regra
+    for regra in (
+        " .workspace header{align-items:flex-start;min-height:0;margin:0 0 20px;padding:0}",
+        " header h1{line-height:27.5px}",
+        " #content{padding-left:0;padding-right:0}",
+        " #products-view-tabs{margin:0 0 16px}",
+        " #products-view-tabs button{height:34px}",
+        " .catalog-bar{margin-bottom:13px}",
+        # O contorno de foco por dentro em tudo o que encosta na borda do quadro, que o cortaria.
+        " :is(header button,#products-view-tabs button,.catalog-bar-button,.catalog-bar-count button,.reference-pager button,.lst-page,.fx-cartao,.fx-grupo-topo):focus-visible{outline-offset:-3px}",
+    ):
+        assert f" {tela}{regra}\n" in css, regra
+    # As regras comuns (a barra e o cabeçalho de todas as telas do ERP) não mudaram.
+    assert ".catalog-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 10px;" in css
+    assert "header{margin:0;padding:15px 238px 10px 14px;min-height:65px;" in css
+    assert ".products-view-tabs{margin:2px 0 10px}" in css
 
 
 # M-40…M-47 (25/11/2026): a lista de Produtos no padrão da grade da Tabela de Preços, sem o painel

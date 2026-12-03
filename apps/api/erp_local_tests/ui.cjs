@@ -10367,6 +10367,24 @@ test('M-28: Produtos 2 (embed) marks the screen from the first paint; Pedidos 2 
   assert.match(css,/body\.embedded\[data-screen=orders\] #environment/);
 });
 
+// M-382 (03/12/2026): o título da tela é "Estoque" nas quatro abas, dentro do DaVinci e no ERP sozinho; o cadastro
+// aberto continua com o nome do produto e a aba Produtos continua "Produtos". (As medidas: test_produtos2_visual.py.)
+test('M-382: the title is Estoque in the four tabs, the product form keeps the product name',async()=>{
+  const titulo=d=>d.getElementById('title').firstChild.textContent;
+  for(const address of ['http://127.0.0.1:8765/erp?embed=1#products','http://127.0.0.1:8765/#products']){
+    const {document:d}=await setup({},address,{before:w=>{w.HTMLElement.prototype.scrollIntoView=()=>{};}});
+    assert.deepEqual([...d.querySelectorAll('#products-view-tabs [data-products-view]')].map(b=>b.textContent),['Anúncios','Produto x Anúncio','Produtos','Movimentação']);
+    for(const view of ['listings','product_ads','movimentacao','products']){
+      d.querySelector(`[data-products-view=${view}]`).click();
+      assert.equal(titulo(d),'Estoque',view);assert.equal(d.body.dataset.productEditor,'false');
+    }
+    d.querySelector('.p2-name').click();
+    assert.equal(d.body.dataset.productEditor,'true');assert.match(titulo(d),/^Aparelho/);
+    d.getElementById('product-edit-cancel').click();await new Promise(r=>setImmediate(r));
+    assert.equal(titulo(d),'Estoque');
+  }
+});
+
 test('stock entries: one row per order with the red V and the number, at the moment it left, reservations out, and the number opens the order',async()=>{
   const lines=dom=>dom.window.eval('stockLines')([
     {created_at:'2026-11-24T18:34:00Z',physical_delta:'-1.000',reserved_delta:'-1.000',reason:'Espelho do Bling',orders:[{number:'310288',quantity:'1',shipped_at:'2026-11-24T18:32:22+00:00'}]},

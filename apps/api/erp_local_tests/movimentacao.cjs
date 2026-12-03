@@ -982,8 +982,21 @@ test('M-258 item 6: sem resposta do /me nada abre ("Tentar de novo"); sem nível
  // O /me primeiro; depois o de sempre (a marca da rota leve do saldo, M-300, e o state).
  assert.equal(adm.caminhos()[0],'/api/auth/me');assert.ok(adm.caminhos().includes('/api/erp-local/state'));
  assert.deepEqual([...adm.d.querySelectorAll('#products-view-tabs [data-products-view]')].map(b=>b.textContent),['Anúncios','Produto x Anúncio','Produtos','Movimentação']);
- assert.match(adm.d.getElementById('title').textContent,/^Produtos/);
+ assert.match(adm.d.getElementById('title').textContent,/^Estoque/); // M-382: o mesmo título para todos
  assert.equal(adm.n.barrados().length,0);
+});
+
+// M-382 (03/12/2026): as medidas da Tabela de Preços só com o DaVinci em volta (o navigation.js põe aqui o data-tema
+// dele; à mão, neste teste). A tela de quem só tem a Movimentação é .embedded também no /erp aberto sozinho.
+test('M-382 item 8: só a Movimentação, com o /erp aberto sozinho, fica com os recuos de antes; dentro do DaVinci, as medidas novas',async()=>{
+ const {d,w}=await setupPortao(EU),css=seletor=>w.getComputedStyle(d.querySelector(seletor));
+ const st=d.createElement('style');st.textContent=['style.css','bling-layout.css'].map(f=>fs.readFileSync(path.join(assets,f),'utf8')).join('\n');d.head.append(st);
+ const medidas=()=>[css('#title').lineHeight,css('#content').paddingLeft,css('#content').paddingRight,css('#products-view-tabs').marginBottom,css('.catalog-bar').marginBottom];
+ d.body.classList.remove('embedded');w.eval('movSoAbrir()');await settle(); // sem a marca do ?embed=1, quem a põe é a própria aba
+ assert.ok(d.body.classList.contains('embedded'));assert.equal(d.documentElement.hasAttribute('data-tema'),false);
+ assert.deepEqual(medidas(),['1.2','10px','14px','10px','10px']);
+ d.documentElement.setAttribute('data-tema','azul');
+ assert.deepEqual(medidas(),['27.5px','0px','0px','16px','13px']);
 });
 
 test('M-258 + M-304 item 8: quem só tem a Movimentação não abre o cadastro (#products/CÓDIGO, erp-abrir-produto, link)',async()=>{

@@ -882,3 +882,15 @@ test('M-267: inside DaVinci the Pedidos Flex header and the whole hovered row ta
  const vazia=d.querySelector('table.fp-grid tbody tr');assert.ok(vazia.classList.contains('fx-vazio'));assert.equal(vazia.textContent,'Nenhum pedido com esses filtros.');
  assert.equal(vazia.querySelector('td').matches(m267Mouse),false);
 });
+
+// M-382 (03/12/2026): dentro do DaVinci os cartões e os grupos de contas encostam na borda do quadro, que cortaria o
+// contorno de foco por fora: ele fica por dentro. No /erp aberto sozinho, por fora, como antes. (O jsdom não simula o
+// :focus-visible: a regra é conferida pelo seletor, sem ele.)
+test('M-382: Anúncios Flex dentro do DaVinci — o contorno de foco dos cartões e dos grupos de contas fica por dentro',async()=>{
+ const regra=realCss.match(/\n (\S[^{\n]*):focus-visible\{outline-offset:-3px\}/)[1];
+ for(const [tema,dentro] of [['azul',true],['amarelo',true],['',false]]){
+  const e=await setup({aba:'anuncios',tema}),botoes=[...e.d.querySelectorAll('.fx-cartao,.fx-grupo-topo')];
+  assert.ok(botoes.some(b=>b.matches('.fx-cartao'))&&botoes.some(b=>b.matches('.fx-grupo-topo')));
+  for(const b of botoes)assert.equal(b.matches(regra),dentro,`${tema||'sozinho'}: ${b.textContent}`);
+ }
+});
