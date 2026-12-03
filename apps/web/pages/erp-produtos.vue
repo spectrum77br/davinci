@@ -1,7 +1,9 @@
 <script setup lang="ts">
 // Produtos 2 (23/11/2026, Marco): a tela do DaVinci ERP aparece pelo components/ErpTelas.vue, no layout,
 // para ficar carregada entre um clique e outro no menu. Esta página só guarda o endereço e o acesso.
-definePageMeta({ middleware: ['admin', 'erp'] })
+// M-258: sem o 'admin' — o middleware erp deixa entrar o completo (só administrador liberado) e quem
+// tem só a aba Movimentação (erp_movimentacao, das suas tags).
+definePageMeta({ middleware: ['erp'] })
 
 // Ajuda da tela (M-145, 28/11/2026): o mesmo "?" e o mesmo painel da Tabela de Preços. A moldura
 // (ErpTelas) diz em que tela o ERP embutido está (useTelaErpProdutos). Na lista (ou quando não deu

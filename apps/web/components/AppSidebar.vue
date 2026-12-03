@@ -140,6 +140,9 @@ type Item = {
   appUranyxOnly?: boolean
   // DaVinci ERP: só quem vem com `erp: true` no /me (por enquanto thorfinn e heisenberg).
   erpOnly?: boolean
+  // M-258: com erpOnly, também aparece para quem vem com `erp_movimentacao: true` (só a aba
+  // Movimentação do Estoque), menos no gestaoestoque.com.
+  erpMovimentacao?: boolean
   // Some do menu de quem não tem `view` no `resource` (admin sempre vê). Os
   // itens antigos com `resource` aparecem para todos e a página manda para o
   // 403; o de Garantias (07/10/2026) já nasce escondido de quem não consulta.
@@ -191,7 +194,8 @@ const sections = computed<Section[]>(() => [
       // 23/11/2026 (Marco): as tabelas de produtos e pedidos do DaVinci ERP aqui dentro, só para
       // quem entra no ERP. O ERP continua com as telas dele por enquanto.
       // 02/12/2026 (pedido do dono): "Produtos 2" passou a se chamar "Estoque" (só o nome; a tela é a mesma).
-      { to: '/erp-produtos', label: 'Estoque', icon: Package, adminOnly: true, erpOnly: true },
+      // M-258: também para quem tem só a aba Movimentação (erp_movimentacao); `erp` já é só de administrador.
+      { to: '/erp-produtos', label: 'Estoque', icon: Package, erpOnly: true, erpMovimentacao: true },
       // 02/12/2026 (pedido do dono): "Pedidos 2" passou a se chamar "Pedidos" (só o nome; a tela é a mesma).
       { to: '/erp-pedidos', label: 'Pedidos', icon: ShoppingCart, adminOnly: true, erpOnly: true },
       { to: '/marketing', label: 'Marketing', icon: BarChart3, featureFlag: 'marketing' },
@@ -327,12 +331,18 @@ const isOperator = computed(() => {
 
 const isOwner = computed(() => auth.user?.email === 'spectrum77@tuta.com')
 
+// M-258: o item "Estoque" para quem tem só a aba Movimentação; no gestaoestoque.com, como hoje (sem ele).
+const naGestaoEstoque = typeof window !== 'undefined' && String(window.location?.hostname ?? '').toLowerCase().endsWith('gestaoestoque.com')
+const soMovimentacao = computed(() => auth.user?.erp !== true && auth.user?.erp_movimentacao === true && !naGestaoEstoque)
+
 const visibleSections = computed(() => {
   if (isOperator.value) {
     return [
       {
         items: [
           { to: '/controle-estoque', label: 'Controle de Estoque', icon: Warehouse },
+          // M-258: o operador de estoque ganha só o item e a página "Estoque" (a aba Movimentação).
+          ...(soMovimentacao.value ? [{ to: '/erp-produtos', label: 'Estoque', icon: Package }] : []),
         ],
       },
     ]
@@ -347,7 +357,7 @@ const visibleSections = computed(() => {
         if (it.mudancasOnly && auth.user?.mudancas !== true) return false
         if (it.atendimentoOnly && auth.user?.atendimento !== true) return false
         if (it.appUranyxOnly && auth.user?.app_uranyx !== true) return false
-        if (it.erpOnly && auth.user?.erp !== true) return false
+        if (it.erpOnly && auth.user?.erp !== true && !(it.erpMovimentacao && soMovimentacao.value)) return false
         if (
           it.soComPermissao && it.resource && !auth.isAdmin
           && ![it.resource, ...(it.tambemCom ?? [])].some((r) => auth.user?.permissions?.[r]?.view === true)

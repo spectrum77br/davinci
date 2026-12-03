@@ -12,7 +12,12 @@ const TELAS: Record<string, { src: string; titulo: string }> = {
 
 const route = useRoute()
 const auth = useAuthStore()
-const atual = computed(() => (TELAS[route.path] ? route.path : ''))
+// M-258: quem tem só a aba Movimentação (erp_movimentacao) monta só o Estoque; o completo (erp), os dois.
+const completo = computed(() => auth.user?.erp === true)
+const soMovimentacao = computed(() => !completo.value && auth.user?.erp_movimentacao === true)
+const atual = computed(() =>
+  TELAS[route.path] && (completo.value || (soMovimentacao.value && route.path === '/erp-produtos')) ? route.path : '',
+)
 const abertas = ref<string[]>([])
 watch(
   atual,
@@ -36,6 +41,7 @@ function origem(caminho: string) {
   return TELAS[caminho].src
 }
 function aoMensagem(evento: MessageEvent) {
+  if (!completo.value) return // M-258: só a Movimentação não abre pedido
   if (evento.origin !== window.location.origin || evento.data?.tipo !== 'erp-abrir-pedido') return
   const numero = String(evento.data.numero || '')
   if (!/^\d{1,20}$/.test(numero)) return
@@ -181,6 +187,7 @@ async function abrirQuadro(sku: string, quadro: QuadroFotos) {
   }
 }
 function aoMensagemMidias(evento: MessageEvent) {
+  if (!completo.value) return // M-258: só a Movimentação não mexe em fotos
   if (evento.origin !== window.location.origin || evento.data?.tipo !== 'erp-abrir-midias') return
   const quadro = abertas.value.includes(PRODUTOS) ? quadros[PRODUTOS] : null
   if (!quadro?.contentWindow || evento.source !== quadro.contentWindow) return
@@ -270,7 +277,7 @@ onBeforeUnmount(pararDeAcompanhar)
 </script>
 
 <template>
-  <template v-if="auth.user?.erp === true">
+  <template v-if="completo || soMovimentacao">
     <iframe
       v-for="caminho in abertas"
       v-show="atual === caminho"

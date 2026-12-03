@@ -1,0 +1,116 @@
+// Run from apps/web: node tests/erp-movimentacao-tag.cjs
+// M-258 (dono, 02/12/2026: "Cada tag vai poder ver apenas a sua movimentação"): o Estoque (/erp-produtos)
+// abre também para quem o /me devolve com `erp_movimentacao: true` (não administrador, Controle de
+// Estoque "ver" e tag; a tela do ERP mostra só a aba Movimentação). O Pedidos (/erp-pedidos) não.
+// O que este teste trava, com o código de verdade:
+//  · middleware/erp.ts: completo nas duas páginas; só Movimentação, só no Estoque; o resto, 403;
+//  · middleware/auth.global.ts: o operador de estoque (só Controle de Estoque) passa a abrir o Estoque,
+//    e só ele; sem erp_movimentacao, continua preso ao Controle de Estoque;
+//  · AppSidebar.vue: o operador ganha só o item "Estoque"; quem tem outras permissões também o vê;
+//    no gestaoestoque.com, como hoje (sem o item); o completo, como hoje.
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const path = require('node:path')
+const ts = require('typescript')
+const Vue = require('vue')
+const { parse } = require('vue/compiler-sfc')
+
+const transpile = (src, module = ts.ModuleKind.CommonJS) =>
+  ts.transpileModule(src, { compilerOptions: { target: ts.ScriptTarget.ES2022, module, esModuleInterop: true } }).outputText
+const ler = (rel) => fs.readFileSync(path.resolve(__dirname, rel), 'utf8')
+const nav = (() => { const exp = {}; new Function('exports', 'require', transpile(ler('../lib/navGroups.ts')))(exp, require); return exp })()
+
+const v = { view: true }
+const P = (o) => ({ status: 'active', role: 'user', ...o })
+const ADMIN_LIBERADO = P({ role: 'admin', erp: true, erp_movimentacao: false })
+const ADMIN_FORA = P({ role: 'admin', erp: false, erp_movimentacao: false })
+const OPERADOR_PI = P({ stock_tags: ['pi'], permissions: { controle_estoque: { view: true, edit: true } }, erp: false, erp_movimentacao: true })
+const OPERADOR_SEM = P({ stock_tags: ['pi'], permissions: { controle_estoque: v }, erp: false, erp_movimentacao: false })
+const SUPERVISOR = P({ stock_tags: ['sp', 'ci'], permissions: { controle_estoque: v, devolucoes: v }, erp: false, erp_movimentacao: true })
+
+// ═══════════════════════════════════════════════ middleware/erp.ts
+function middleware(rel, auth) {
+  const exp = {}
+  const params = {
+    defineNuxtRouteMiddleware: (f) => f,
+    useAuthStore: () => auth,
+    navigateTo: (to) => ({ para: to }),
+  }
+  const nomes = Object.keys(params)
+  new Function('exports', 'require', ...nomes, transpile(ler(rel)))(exp, require, ...nomes.map((n) => params[n]))
+  return exp.default
+}
+{
+  const erp = (u, path) => middleware('../middleware/erp.ts', { user: u })({ path })
+  for (const p of ['/erp-produtos', '/erp-pedidos']) assert.equal(erp(ADMIN_LIBERADO, p), undefined, `completo: ${p}`)
+  assert.equal(erp(OPERADOR_PI, '/erp-produtos'), undefined, 'só Movimentação: o Estoque abre')
+  assert.equal(erp(SUPERVISOR, '/erp-produtos'), undefined)
+  assert.deepEqual(erp(OPERADOR_PI, '/erp-pedidos'), { para: '/403' }, 'só Movimentação: o Pedidos não')
+  for (const u of [ADMIN_FORA, OPERADOR_SEM]) {
+    assert.deepEqual(erp(u, '/erp-produtos'), { para: '/403' })
+    assert.deepEqual(erp(u, '/erp-pedidos'), { para: '/403' })
+  }
+  assert.deepEqual(erp(null, '/erp-produtos'), { para: '/login' })
+  // A página do Estoque deixa o middleware erp decidir (sem o 'admin'); a do Pedidos continua com os dois.
+  assert.match(ler('../pages/erp-produtos.vue'), /definePageMeta\(\{ middleware: \['erp'\] \}\)/)
+  assert.match(ler('../pages/erp-pedidos.vue'), /definePageMeta\(\{ middleware: \['admin', 'erp'\] \}\)/)
+}
+
+// ═══════════════════════════════════════════════ AppSidebar.vue (o menu de verdade)
+function montarMenu(user, { host } = {}) {
+  const { descriptor } = parse(ler('../components/AppSidebar.vue'))
+  let src = descriptor.scriptSetup.content
+  const icones = src.match(/import\s*\{([^}]*)\}\s*from\s*'lucide-vue-next'/)[1].split(',').map((s) => s.trim()).filter(Boolean)
+  src = src.replace(/^import[\s\S]*?from\s+'[^']+'\s*$/gm, '').replace(/import\.meta\.client/g, 'false')
+  const params = {
+    computed: Vue.computed, ref: Vue.ref, watch: Vue.watch, nextTick: Vue.nextTick, onMounted: () => {}, onScopeDispose: () => {},
+    ...nav, useState: (k, ini) => Vue.ref(ini()),
+    defineProps: () => ({}), withDefaults: (p, d) => ({ ...d, ...p, collapsed: false }), defineEmits: () => () => {},
+    useAuthStore: () => ({ user, isAdmin: user.role === 'admin' }), useRoute: () => ({ path: '/' }),
+    useRuntimeConfig: () => ({ public: { enableMarketing: false } }), useApi: () => ({ api: async () => ({ count: 0 }) }),
+  }
+  for (const n of icones) params[n] = {}
+  const nomes = Object.keys(params)
+  const antes = globalThis.window
+  if (host) globalThis.window = { location: { hostname: host } }
+  try {
+    return new Function(...nomes, transpile(src, ts.ModuleKind.ESNext) + '\nreturn { visibleSections }')(...nomes.map((n) => params[n]))
+  } finally {
+    if (host) { if (antes === undefined) delete globalThis.window; else globalThis.window = antes }
+  }
+}
+const rotas = (u, o) => montarMenu(u, o).visibleSections.value.flatMap((s) => s.items.map((i) => i.to))
+function menu() {
+  assert.deepEqual(rotas(OPERADOR_PI), ['/controle-estoque', '/erp-produtos'], 'o operador ganha só o item Estoque')
+  assert.deepEqual(montarMenu(OPERADOR_PI).visibleSections.value[0].items.map((i) => i.label), ['Controle de Estoque', 'Estoque'])
+  assert.deepEqual(rotas(OPERADOR_SEM), ['/controle-estoque'], 'sem erp_movimentacao: como hoje')
+  assert.deepEqual(rotas(OPERADOR_PI, { host: 'gestaoestoque.com' }), ['/controle-estoque'], 'gestaoestoque.com: sem o item')
+  assert.deepEqual(rotas(OPERADOR_PI, { host: 'www.gestaoestoque.com' }), ['/controle-estoque'])
+  // Quem tem outras permissões (o menu inteiro) também vê o Estoque, mas não o Pedidos.
+  const sup = rotas(SUPERVISOR)
+  assert.ok(sup.includes('/erp-produtos') && !sup.includes('/erp-pedidos'), JSON.stringify(sup))
+  assert.ok(!rotas(SUPERVISOR, { host: 'gestaoestoque.com' }).includes('/erp-produtos'))
+  // O completo, como hoje: Estoque e Pedidos; o administrador fora da lista, nenhum dos dois.
+  const adm = rotas(ADMIN_LIBERADO)
+  assert.ok(adm.includes('/erp-produtos') && adm.includes('/erp-pedidos'))
+  const fora = rotas(ADMIN_FORA)
+  assert.ok(!fora.includes('/erp-produtos') && !fora.includes('/erp-pedidos'))
+}
+
+// ═══════════════════════════════════════════════ middleware/auth.global.ts (o operador de estoque)
+{
+  const global = (u, path) => middleware('../middleware/auth.global.ts', {
+    user: u, fetched: true, isAuthenticated: !!u, fetchMe: async () => {},
+  })({ path, fullPath: path })
+  Promise.all([
+    global(OPERADOR_PI, '/erp-produtos'), global(OPERADOR_PI, '/erp-pedidos'), global(OPERADOR_PI, '/tarefas'),
+    global(OPERADOR_SEM, '/erp-produtos'), global(OPERADOR_PI, '/controle-estoque'),
+  ]).then(([estoque, pedidos, tarefas, semNivel, controle]) => {
+    assert.equal(estoque, undefined, 'o operador com a Movimentação abre o Estoque')
+    assert.deepEqual(pedidos, { para: '/controle-estoque' }, 'e nenhuma outra página')
+    assert.deepEqual(tarefas, { para: '/controle-estoque' })
+    assert.deepEqual(semNivel, { para: '/controle-estoque' }, 'sem erp_movimentacao, como hoje')
+    assert.equal(controle, undefined)
+  }).then(menu).then(() => console.log('ok erp-movimentacao-tag')).catch((e) => { console.error(e); process.exit(1) })
+}
+

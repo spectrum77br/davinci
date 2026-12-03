@@ -146,7 +146,7 @@ async function principal() {
     const { descriptor, errors } = parse(web('pages/erp-produtos.vue'), { filename })
     assert.deepEqual(errors, [])
     const setup = descriptor.scriptSetup.content
-    assert.match(setup, /definePageMeta\(\{ middleware: \['admin', 'erp'\] \}\)/)
+    assert.match(setup, /definePageMeta\(\{ middleware: \['erp'\] \}\)/) // M-258: o middleware erp decide os dois níveis
     assert.match(setup, /\nconst telaProdutos = useTelaErpProdutos\(\)\nuseAjuda\(\(\) => \(telaProdutos\.value === 'lista' \? AJUDA_LISTA : telaProdutos\.value === 'cadastro' \? AJUDA_CADASTRO : telaProdutos\.value === 'movimentacao' \? AJUDA_MOVIMENTACAO : null\)\)\n/,
       'lista (ou marca que não deu para ler) → a da lista; produto aberto → a do cadastro; Movimentação → a dela (M-256); Anúncios → nada')
     const fonte = ts.createSourceFile(filename, setup, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)
