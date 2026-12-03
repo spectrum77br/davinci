@@ -64,6 +64,15 @@ M-324, 03/12/2026: o anúncio da Amazon ou do ML fora do ar só por falta de
 estoque vem gravado com `sem_estoque` True e `vinculo_id`; o GET e a célula
 devolvem nele também o `estoque_produto` (o estoque do produto no DaVinci,
 lido na hora, em cópia — nunca gravado; `conferencia.com_estoque_do_produto`).
+
+M-331 (03/12/2026): na célula Shopee/TikTok de kit 1 a 8 do Celular com algum anúncio MISTO
+(kits diferentes da linha no mesmo anúncio) ou TRAVA (`services/pricing/preco_variacao.py`), o
+GET e a célula devolvem, em cópia e com os custos de agora (nada gravado), `envio_por_variacao`
+false e, em cada item, `preco_esperado` (inteiro; null = o da célula), `sem_projecao` (o motivo de
+não enviar, ou null) e `variacao_nome`; `kit` só para o administrador (M-10) e só no misto.
+`variacoes_sem_vinculo`: as variações desses anúncios que estão na loja sem vínculo ("Vínculo em
+dúvida", sem preço) — fora da lista `anuncios`, para o cartão vermelho de hoje não mudar. Nas
+outras células as chaves nem aparecem. Nunca custo, comissão, margem ou frete.
 """
 
 from __future__ import annotations
@@ -100,7 +109,7 @@ from app.models import (
 from app.models.pricing_conferencia import MARGEM_PADRAO_PCT
 from app.routers.pricing import _contas_da_grade, _escopo_precos, _resolve_root_segment_id
 from app.schemas.products import JobCreatedOut
-from app.services.pricing import conferencia
+from app.services.pricing import conferencia, preco_variacao
 
 logger = structlog.get_logger()
 router = APIRouter(prefix="/api/pricing", tags=["pricing"])
@@ -131,6 +140,10 @@ class ConferenciaJobOut(BaseModel):
     parcial: int | None = None
 
 
+def _nulo(valor: Any) -> bool:
+    return valor is None
+
+
 class ConferenciaCelulaOut(BaseModel):
     pricing_account_id: UUID
     pricing_product_id: UUID
@@ -140,6 +153,12 @@ class ConferenciaCelulaOut(BaseModel):
     conferido_em: datetime
     anuncios: list[dict[str, Any]]
     job_id: UUID | None = None
+    # M-331 (03/12/2026): só na célula com anúncio misto ou trava (False; o pedido do envio
+    # põe True). Nas outras a chave nem aparece — o JSON delas fica igual ao de antes.
+    envio_por_variacao: bool | None = Field(default=None, exclude_if=_nulo)
+    # M-331: as variações dos anúncios misto/trava que estão na loja sem vínculo (os itens com
+    # as chaves de sempre vazias, "Vínculo em dúvida" e sem preço). Mesma regra da chave acima.
+    variacoes_sem_vinculo: list[dict[str, Any]] | None = Field(default=None, exclude_if=_nulo)
 
 
 class ConferirCelulaIn(BaseModel):
@@ -436,6 +455,7 @@ async def ver_conferencia(
         for c in linhas
     ]
     await _com_estoque_do_produto(session, saida)
+    await _com_preco_por_variacao(session, department, saida, admin=admin)
     return ConferenciaOut(
         job=job_out,
         ultimo_concluido=concluido.id if concluido else None,
@@ -456,6 +476,32 @@ async def _com_estoque_do_produto(
     lidos = await conferencia.com_estoque_do_produto(session, [c.anuncios for c in celulas])
     for celula, anuncios in zip(celulas, lidos, strict=True):
         celula.anuncios = anuncios
+
+
+async def _com_preco_por_variacao(
+    session: AsyncSession,
+    department: str,
+    celulas: Sequence[ConferenciaCelulaOut],
+    *,
+    admin: bool,
+) -> None:
+    """M-331: a célula com anúncio misto ou trava ganha, em cópia (nada é gravado),
+    `envio_por_variacao` false, os campos de cada item e as variações sem vínculo. Erro na
+    leitura ou lista de tags vazia: a célula como hoje (o serviço registra no log)."""
+    if not celulas:
+        return
+    acrescimos = await preco_variacao.acrescimos_da_conferencia(
+        session,
+        department,
+        [(c.pricing_account_id, c.pricing_product_id, c.anuncios) for c in celulas],
+        admin=admin,
+    )
+    for celula, acrescimo in zip(celulas, acrescimos, strict=True):
+        if acrescimo is None:
+            continue
+        celula.envio_por_variacao = False
+        celula.anuncios = acrescimo.anuncios
+        celula.variacoes_sem_vinculo = acrescimo.variacoes_sem_vinculo
 
 
 @router.post("/conferencia/celula", response_model=ConferirCelulaOut)
@@ -512,6 +558,7 @@ async def conferir_celula(
         job_id=linha["job_id"],
     )
     await _com_estoque_do_produto(session, [celula])
+    await _com_preco_por_variacao(session, department, [celula], admin=_e_admin(user))
     return ConferirCelulaOut(celula=celula, tem_vinculo=bool(linha.get("tem_vinculo")))
 
 
