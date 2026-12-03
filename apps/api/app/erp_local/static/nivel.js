@@ -35,7 +35,7 @@ const erpBarrados=[];
   return pode(erpNivel,c)?real(url,options):barrar(c);
  };
  // Sem o nível, ou só com a Movimentação: menu, atalhos e cabeçalho do ERP não fazem nada.
- const MENUS='[data-page],[data-top-menu],[data-products-view],[data-open-order],#back,#refresh,#quick-search button';
+ const MENUS='[data-page],[data-top-menu],[data-products-view],[data-open-order],[data-open-product],#back,#refresh,#quick-search button';
  document.addEventListener('click',e=>{
   if(erpNivel==='completo')return;
   const t=e.target?.closest?.(MENUS);

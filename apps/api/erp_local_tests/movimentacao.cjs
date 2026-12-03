@@ -664,3 +664,17 @@ test('M-258 item 6: sem resposta do /me nada abre ("Tentar de novo"); sem nível
  assert.match(adm.d.getElementById('title').textContent,/^Produtos/);
  assert.equal(adm.n.barrados().length,0);
 });
+
+test('M-258 + M-304 item 8: quem só tem a Movimentação não abre o cadastro (#products/CÓDIGO, erp-abrir-produto, link)',async()=>{
+ const e=await setupPortao(EU,{hash:'products/a001.pi'}),{d,w,f}=e;
+ await wait(30);await settle(12);
+ assert.deepEqual(e.abas(),['Movimentação']);assert.equal(d.getElementById('product-edit-form'),null);
+ w.postMessage({tipo:'erp-abrir-produto',sku:'a001.pi'},'http://127.0.0.1:8765');await settle(12);await wait(30);
+ // Um link "Abrir produto" que aparecesse na tela também não abre (nivel.js barra o clique).
+ d.getElementById('content').insertAdjacentHTML('beforeend','<a href="#" data-open-product="a001.pi" id="m258-link">Abrir produto</a>');
+ d.getElementById('m258-link').click();await settle(12);await wait(30);
+ assert.deepEqual(e.abas(),['Movimentação']);assert.equal(d.getElementById('product-edit-form'),null);
+ assert.ok(e.caminhos().every(c=>PERMITIDAS.includes(c)),JSON.stringify(e.caminhos()));
+ assert.equal(JSON.stringify(e.n.barrados()),'[]','nem tentou ler o produto');
+ assert.match(w.location.hash,/^#products$/);
+});

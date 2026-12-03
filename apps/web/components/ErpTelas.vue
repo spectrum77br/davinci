@@ -118,6 +118,7 @@ function avisarProdutos(mensagem: Record<string, unknown>) {
 // Com o Estoque já carregado, o quadro dele recebe a mensagem; senão, nasce no endereço #products/CÓDIGO. Quem
 // abre o cadastro é o ERP (product-details.js, openProductBySku); nada é gravado daqui.
 function abrirProduto(sku: string) {
+  if (!completo.value) return false // M-258: só a Movimentação não abre o cadastro (item 8 da M-304)
   if (!SKU_DO_PRODUTO.test(sku)) return false
   const quadro = abertas.value.includes(PRODUTOS) ? quadros[PRODUTOS] : null
   if (quadro?.contentWindow) quadro.contentWindow.postMessage({ tipo: 'erp-abrir-produto', sku }, window.location.origin)
