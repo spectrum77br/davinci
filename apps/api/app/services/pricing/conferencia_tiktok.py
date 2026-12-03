@@ -32,6 +32,11 @@ situação que o DaVinci já guarda nos anúncios importados (`listings.raw_data
 → `status`, que o núcleo põe no vínculo em `ATRIBUTO_SITUACAO_TIKTOK`).
 ACTIVATE = à venda; rascunho, em revisão, reprovado, pausado, desativado,
 congelado e excluído = não está à venda (`ativo=False`, o motivo diz qual).
+
+03/12/2026 (cartões vermelhos falsos): o produto com SKU em promoção também
+passa pelo GET do produto, só pelo status — a situação guardada ficava velha
+(a lista de anúncios só muda quando alguém importa de novo). A guardada vale
+só quando o GET falha.
 """
 
 from __future__ import annotations
@@ -114,8 +119,11 @@ async def ler_precos_tiktok(
             fora_de_promocao.setdefault(produto_id, []).append((vinculo, sku_id))
 
     # Um GET por produto, para todos os SKUs dele que estão fora de promoção.
+    status_lido: dict[str, str] = {}
     for produto_id, pares in fora_de_promocao.items():
         produto, motivo = await _ler_produto(cliente, produto_id)
+        if produto is not None:
+            status_lido[produto_id] = _status(produto)
         for vinculo, sku_id in pares:
             leituras[vinculo.id] = (
                 _pelo_preco_base(produto, sku_id)
@@ -123,14 +131,47 @@ async def ler_precos_tiktok(
                 else LeituraAnuncio(preco=None, motivo=motivo)
             )
 
-    # M-31: a leitura que não disse se está à venda usa a situação guardada.
-    for vinculo, _produto_id, _sku_id in a_ler:
+    # 03/12/2026: o produto que só tem SKU em promoção também é lido (um GET
+    # por produto, só pelo status). Antes valia a situação guardada na lista
+    # de anúncios importados, que só muda quando alguém importa de novo: na
+    # barbosa ela era de 23/11 e o A17 aprovado depois continuava "reprovado"
+    # — cartão vermelho num anúncio à venda (e o contrário: reprovado depois
+    # da importação não acendia nada).
+    for produto_id in dict.fromkeys(pid for _v, pid, _s in a_ler):
+        if produto_id in fora_de_promocao:
+            continue
+        produto, _motivo = await _ler_produto(cliente, produto_id)
+        if produto is not None:
+            status_lido[produto_id] = _status(produto)
+
+    # A leitura que não disse se está à venda (SKU em promoção) usa o status
+    # lido agora; só sem ele (o GET falhou) a situação guardada (M-31).
+    for vinculo, produto_id, _sku_id in a_ler:
         leitura = leituras.get(vinculo.id)
         if leitura is not None:
             leituras[vinculo.id] = com_situacao_guardada(
-                leitura, getattr(vinculo, ATRIBUTO_SITUACAO_TIKTOK, None)
+                com_status_lido(leitura, status_lido.get(produto_id)),
+                getattr(vinculo, ATRIBUTO_SITUACAO_TIKTOK, None),
             )
     return leituras
+
+
+def _status(produto: dict) -> str:
+    return str(produto.get("status") or "").strip().upper()
+
+
+def com_status_lido(leitura: LeituraAnuncio, status: str | None) -> LeituraAnuncio:
+    """03/12/2026: a leitura com o `ativo` do status do produto lido agora,
+    quando ela ainda não diz (SKU em promoção). Status desconhecido ou
+    ausente: a leitura volta igual (aí vale a situação guardada)."""
+    if leitura.ativo is not None or not status:
+        return leitura
+    if status in _STATUS_ATIVO:
+        return replace(leitura, ativo=True)
+    situacao = SITUACAO_FORA_DE_VENDA.get(status)
+    if situacao is not None:
+        return replace(leitura, ativo=False, motivo=situacao)
+    return leitura
 
 
 def com_situacao_guardada(leitura: LeituraAnuncio, guardada: str | None) -> LeituraAnuncio:

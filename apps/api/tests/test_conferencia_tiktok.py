@@ -140,7 +140,8 @@ async def test_sku_em_promocao_de_preco_fixo_le_o_preco_dela() -> None:
     assert leituras[s1.id].preco_promocional is None
     assert leituras[s1.id].motivo is None
     # Em promoção não precisa do preço base: nenhum GET de produto.
-    assert cliente.chamadas_produto == []
+    # 03/12/2026: o produto em promoção é lido uma vez, só pelo status.
+    assert cliente.chamadas_produto == ["P1"]
 
 
 async def test_preco_fixo_no_nivel_do_produto_vale_para_todos_os_skus() -> None:
@@ -262,7 +263,8 @@ async def test_so_em_oferta_relampago_nao_confere() -> None:
     assert leitura.preco is None
     assert leitura.preco_promocional == Decimal("80.00")
     assert "Oferta Relâmpago" in leitura.motivo
-    assert cliente.chamadas_produto == []
+    # 03/12/2026: o produto em promoção é lido uma vez, só pelo status.
+    assert cliente.chamadas_produto == ["P1"]
 
 
 async def test_oferta_relampago_por_cima_do_preco_fixo_confere_o_fixo() -> None:
@@ -304,7 +306,8 @@ async def test_desconto_percentual_nao_suportado() -> None:
     assert leitura.preco is None
     assert "DIRECT_DISCOUNT" in leitura.motivo
     assert "leitura não suportada" in leitura.motivo
-    assert cliente.chamadas_produto == []
+    # 03/12/2026: o produto em promoção é lido uma vez, só pelo status.
+    assert cliente.chamadas_produto == ["P1"]
 
 
 async def test_promocao_no_nivel_do_sku_exige_o_sku_como_no_envio() -> None:
@@ -337,7 +340,10 @@ async def test_promocao_sem_detalhe_nao_deixa_conferir_o_preco_base() -> None:
     # P4 pode estar na A2, que não veio: o preço base seria um (!) falso.
     assert leituras[fora.id].preco is None
     assert "não lida" in leituras[fora.id].motivo
-    assert cliente.chamadas_produto == []
+    # 03/12/2026: os dois produtos são lidos, mas só pelo status — o preço
+    # base do P4 continua fora (não vira um (!) falso).
+    assert cliente.chamadas_produto == ["P1", "P4"]
+    assert (leituras[fora.id].preco, leituras[fora.id].ativo) == (None, True)
 
 
 async def test_busca_das_promocoes_que_falha_levanta() -> None:
@@ -424,9 +430,11 @@ async def test_rascunho_em_revisao_e_reprovado_nao_estao_a_venda() -> None:
     )
 
 
-async def test_em_promocao_usa_a_situacao_guardada_dos_anuncios_importados() -> None:
-    """M-31: o SKU em promoção não passa pelo GET do produto — a leitura não
-    diz se está à venda. Vale a situação guardada na lista de anúncios."""
+async def test_em_promocao_sem_o_produto_lido_usa_a_situacao_guardada() -> None:
+    """M-31: o SKU em promoção não diz na leitura da promoção se está à venda.
+    Desde 03/12/2026 o produto é lido (GET) só pelo status; quando o GET não
+    traz o produto (aqui: "product not found"), vale a situação guardada na
+    lista de anúncios importados, como antes."""
     cliente = ClienteFalso(
         [
             _por_sku("A1", "FIXED_PRICE", "P1", {"S1": "299.00"}),
@@ -455,7 +463,79 @@ async def test_em_promocao_usa_a_situacao_guardada_dos_anuncios_importados() -> 
     )
     # Sem situação guardada: não se sabe (conta como à venda na tela).
     assert leituras[sem_situacao.id].ativo is None
-    assert cliente.chamadas_produto == []
+    # Um GET por produto, só pelo status.
+    assert cliente.chamadas_produto == ["P1", "P2", "P3", "P4"]
+
+
+async def test_em_promocao_vale_o_status_lido_agora_e_nao_o_guardado() -> None:
+    """03/12/2026, TikTok barbosa: o A17 (1738501160332264710) estava guardado
+    como FAILED desde a importação de 23/11; aprovado depois, está à venda e
+    na Preço Fixo. O status lido agora vale — sem cartão. E o contrário: o
+    guardado ACTIVATE de um produto reprovado depois passa a acender."""
+    cliente = ClienteFalso(
+        [
+            _por_sku("A1", "FIXED_PRICE", "P1", {"S1": "985.00", "S2": "1084.00"}),
+            _por_sku("A2", "FIXED_PRICE", "P2", {"S1": "50.00"}),
+            _por_sku("A3", "FIXED_PRICE", "P3", {"S1": "70.00"}),
+        ],
+        produtos={
+            "P1": _produto("P1", {"S1": "1200.00", "S2": "1300.00"}, status="ACTIVATE"),
+            "P2": _produto("P2", {"S1": "60.00"}, status="FAILED"),
+            "P3": _produto("P3", {"S1": "80.00"}, status="DELETED"),
+        },
+    )
+    s1, s2 = _vinculo("P1", "S1"), _vinculo("P1", "S2")
+    reprovado_depois, apagado = _vinculo("P2", "S1"), _vinculo("P3", "S1")
+    for v in (s1, s2):
+        setattr(v, ATRIBUTO_SITUACAO_TIKTOK, "FAILED")
+    setattr(reprovado_depois, ATRIBUTO_SITUACAO_TIKTOK, "ACTIVATE")
+
+    leituras = await ler_precos_tiktok(cliente, [s1, s2, reprovado_depois, apagado])
+
+    # O preço continua o da promoção (não o base do GET).
+    assert (leituras[s1.id].preco, leituras[s2.id].preco) == (Decimal("985.00"), Decimal("1084.00"))
+    assert (leituras[s1.id].ativo, leituras[s1.id].motivo) == (True, None)
+    assert (leituras[s2.id].ativo, leituras[s2.id].motivo) == (True, None)
+    assert (leituras[reprovado_depois.id].ativo, leituras[reprovado_depois.id].motivo) == (
+        False,
+        "reprovado no TikTok",
+    )
+    assert (leituras[apagado.id].ativo, leituras[apagado.id].motivo) == (
+        False,
+        "produto excluído no TikTok",
+    )
+    # Um GET por produto, não por SKU.
+    assert sorted(cliente.chamadas_produto) == ["P1", "P2", "P3"]
+
+
+async def test_produto_com_sku_dentro_e_fora_da_promocao_le_uma_vez() -> None:
+    """O produto já lido pelo SKU fora de promoção não é lido de novo; o SKU
+    que está na promoção ganha o status desse mesmo GET."""
+    cliente = ClienteFalso(
+        [_por_sku("A1", "FIXED_PRICE", "P1", {"S1": "299.00"})],
+        produtos={"P1": _produto("P1", {"S1": "350.00", "S2": "120.00"}, status="SELLER_DEACTIVATED")},
+    )
+    na_promocao, fora = _vinculo("P1", "S1"), _vinculo("P1", "S2")
+    setattr(na_promocao, ATRIBUTO_SITUACAO_TIKTOK, "ACTIVATE")
+
+    leituras = await ler_precos_tiktok(cliente, [na_promocao, fora])
+
+    assert cliente.chamadas_produto == ["P1"]
+    assert (leituras[na_promocao.id].preco, leituras[na_promocao.id].ativo) == (Decimal("299.00"), False)
+    assert leituras[na_promocao.id].motivo == "pausado no TikTok"
+    assert (leituras[fora.id].preco, leituras[fora.id].ativo) == (Decimal("120.00"), False)
+
+
+async def test_get_do_produto_que_falha_na_rede_cai_na_situacao_guardada() -> None:
+    cliente = ClienteFalso(
+        [_por_sku("A1", "FIXED_PRICE", "P1", {"S1": "299.00"})], erro_produto=httpx.ReadTimeout("x")
+    )
+    v = _vinculo("P1", "S1")
+    setattr(v, ATRIBUTO_SITUACAO_TIKTOK, "DRAFT")
+
+    leitura = (await ler_precos_tiktok(cliente, [v]))[v.id]
+
+    assert (leitura.preco, leitura.ativo, leitura.motivo) == (Decimal("299.00"), False, "rascunho no TikTok")
 
 
 async def test_status_lido_agora_vale_mais_que_o_guardado() -> None:
@@ -626,8 +706,13 @@ async def test_leitor_com_o_cliente_de_verdade_sem_rede() -> None:
         router.get("/product/202309/products/P2").mock(
             return_value=httpx.Response(200, json=_produto("P2", {"S1": "90.00", "S2": "120.00"}))
         )
+        # 03/12/2026: o produto em promoção também é lido, só pelo status.
+        router.get("/product/202309/products/P1").mock(
+            return_value=httpx.Response(200, json=_produto("P1", {"S1": "350.00"}))
+        )
         leituras = await ler_precos_tiktok(cliente, [em_promocao, fora])
 
     assert leituras[em_promocao.id].preco == Decimal("299.00")
+    assert leituras[em_promocao.id].ativo is True
     assert leituras[fora.id].preco == Decimal("120.00")
     assert leituras[fora.id].motivo == "sem promoção ativa"
