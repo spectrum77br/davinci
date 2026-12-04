@@ -4,6 +4,7 @@
 // automático); o auto-save manda num PATCH só os campos editados da linha.
 // 03/12/2026 (M-401 a M-405): enquadramento da Tabela de Preços, busca por extenso, valores
 // com R$ e caixinha só no foco, Layout ▾ (colunas e "Filtrar" em 11 delas) e a coluna Banco.
+// 04/12/2026 (M-447): o Banco é escolhido no menu da célula, pela lista da aba Banco.
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -24,8 +25,11 @@ const transpilar = (fonte, module) => {
 }
 
 // As regras de filtro que vêm da Importação (lib/importacaoFiltros.ts), as de verdade.
+// E a mensagem de erro do servidor (lib/apiError.ts).
 const lib = {}
-new Function('exports', transpilar(fs.readFileSync(path.resolve(__dirname, '../lib/importacaoFiltros.ts'), 'utf8'), ts.ModuleKind.CommonJS))(lib)
+for (const arquivo of ['importacaoFiltros', 'apiError']) {
+  new Function('exports', transpilar(fs.readFileSync(path.resolve(__dirname, `../lib/${arquivo}.ts`), 'utf8'), ts.ModuleKind.CommonJS))(lib)
+}
 
 // O template vira função de desenhar; os nomes que ele usa saem do script.
 const desenho = compileTemplate({ source: tpl, filename, id: 'consorcio' })
@@ -49,28 +53,31 @@ const EXPORTA = [...new Set([
 ])]
 const DE_FORA = { ...vue, ...lib }
 delete DE_FORA.default
-const NOMES_DE_FORA = [...new Set([...script.matchAll(/^import \{([^}]*)\} from '(?:vue|~\/lib\/importacaoFiltros)'$/gm)]
+const NOMES_DE_FORA = [...new Set([...script.matchAll(/^import \{([^}]*)\} from '(?:vue|~\/lib\/\w+)'$/gm)]
   .flatMap((m) => m[1].split(',').map((n) => n.trim()).filter((n) => n && !n.startsWith('type '))))].filter((n) => !/^on[A-Z]/.test(n))
 const montar = new Function('api', 'auth', 'confirm', 'localStorage', 'window', 'document', 'onMounted', 'onBeforeUnmount', ...NOMES_DE_FORA,
   `${transpilar(semNuxt, ts.ModuleKind.ESNext)}\nreturn { ${EXPORTA.join(', ')} }`)
 
 const linha = (o) => ({
-  id: 'x', banco: null, credito: null, emp: null, grupo: null, cota: null, alienacao: '', nf: null, parc_a_pagar: null,
+  id: 'x', banco_id: null, banco_nome: null, banco_empresa: null, credito: null, emp: null, grupo: null, cota: null, alienacao: '', nf: null, parc_a_pagar: null,
   lance: null, valor_parc: null, atualizado: null, fundo_reserva: null, obs: null, imposto1_manual: null, ...o,
 })
+// Como GET /api/bancos/opcoes?para=consorcio devolve (a ordem é a da rota).
+const BANCOS = [{ id: 'b1', banco: 'Bradesco', empresa: 'KIA' }, { id: 'b2', banco: 'Itaú', empresa: 'Empresa B' }, { id: 'b3', banco: 'Itaú', empresa: 'KIA' }]
 const ADMIN = { isAdmin: true, user: null }
 const documento = { activeElement: null } // o campo em foco
 function pagina(dados, { auth = ADMIN, guardado = {} } = {}) {
   const chamadas = []
   const montados = []
   const saidas = []
-  const servidor = { dados, aoLer: null, aoGravar: null }
+  const servidor = { dados, aoLer: null, aoGravar: null, aoLerBancos: () => BANCOS }
   let novo = 100
   const api = async (url, opts = {}) => {
     chamadas.push({ url, method: opts.method || 'GET', body: opts.body })
     if (opts.method === 'POST') return linha({ id: String(novo++), emp: '', alienacao: '' })
     if (opts.method === 'PATCH') return (await servidor.aoGravar?.(opts.body)) ?? {}
     if (opts.method) return {}
+    if (url.startsWith('/api/bancos')) return servidor.aoLerBancos()
     const copia = JSON.parse(JSON.stringify(servidor.dados))
     await servidor.aoLer?.()
     return copia
@@ -114,7 +121,8 @@ function celula(p, id, chave) {
 const passa = (s) => ({ inheritAttrs: false, render() { return this.$slots.default?.() }, name: s })
 async function desenhar(p) {
   const app = vue.createSSRApp({ setup: () => Object.fromEntries(NOMES_DO_TEMPLATE.map((n) => [n, p[n]])), render: modulo.render })
-  for (const n of ['PopoverRoot', 'PopoverTrigger', 'PopoverPortal', 'PopoverContent']) app.component(n, passa(n))
+  for (const n of ['PopoverRoot', 'PopoverPortal', 'PopoverContent']) app.component(n, passa(n))
+  app.component('PopoverTrigger', { inheritAttrs: false, render() { return this.$slots.default?.() ?? vue.h('button', this.$attrs) } })
   for (const n of ['ChevronDown', 'Plus', 'RefreshCw', 'Search', 'Trash2']) app.component(n, { render: () => null })
   app.component('PageHeader', { props: ['title'], render() { return vue.h('h1', this.title) } })
   return renderToString(app)
@@ -160,9 +168,9 @@ const LARGURAS = [72, 96, 72, 52, 52, 88, 92, 64, 92, 84, 84, 84, 96, 80, 80, 96
   // ── Busca (M-401/M-405) ──
   for (const e of ['Kia', 'KIA', 'KIa', 'Kia ', ' kia']) assert.equal(f.empresaDaLinha(e), 'KIA')
   assert.equal(f.empresaDaLinha(null), '')
-  const a = linha({ banco: 'Itaú Unibanco', emp: 'Kia ', grupo: 1654, cota: 566, alienacao: 'a contemplar', nf: 'NF 123 262', obs: 'Contemplação paga em 27/10/2026' })
+  const a = linha({ banco_nome: 'Itaú Unibanco', banco: 'texto antigo', emp: 'Kia ', grupo: 1654, cota: 566, alienacao: 'a contemplar', nf: 'NF 123 262', obs: 'Contemplação paga em 27/10/2026' })
   for (const t of ['itau', 'UNIBANCO', 'kia', 'KIA', ' 165 ', '654', '566', 'CONTEMPLAR', '123 26', 'contemplacao', '27/10/2026', '/10/2026', '']) assert.ok(f.passaNaBusca(a, t), t)
-  for (const t of ['1655', 'caixa', '27/11/2026', '—']) assert.ok(!f.passaNaBusca(a, t), t)
+  for (const t of ['1655', 'texto antigo', '27/11/2026', '—']) assert.ok(!f.passaNaBusca(a, t), t)
   for (const t of ['1654/566', '1654 / 566', ' 1654/5 ', '1654/', '1654 /']) assert.ok(f.passaNaBusca(a, t), t)
   for (const t of ['165/566', '1654/66', '654/', '1654/5667']) assert.ok(!f.passaNaBusca(a, t), t)
   const semCota = linha({ grupo: 1654 })
@@ -181,6 +189,7 @@ const LARGURAS = [72, 96, 72, 52, 52, 88, 92, 64, 92, 84, 84, 84, 96, 80, 80, 96
   const ids = async () => { await vue.nextTick(); return p.linhasVisiveis.value.map((r) => r.id).join(',') }
   const col = (chave) => p.COLUNAS.find((c) => c.chave === chave)
   await p.load()
+  assert.deepEqual(chamadas.map((x) => x.url), ['/api/financeiro/consorcio']) // a lista de bancos só é lida no menu
   assert.equal(await ids(), '1,2,3,4')
   assert.equal(p.layoutLigado.value, false)
   const valores = (chave) => p.opcoes.value[chave].map((o) => o.rotulo)
@@ -204,7 +213,8 @@ const LARGURAS = [72, 96, 72, 52, 52, 88, 92, 64, 92, 84, 84, 84, 96, 80, 80, 96
   assert.equal(await ids(), '1,3')
   p.busca.value = '  ' // espaço não é busca: não refaz a lista
   assert.equal(await ids(), '1,3')
-  await p.addRow() // a linha nova aparece mesmo com filtro, com Banco vazio
+  await p.addRow() // a linha nova aparece mesmo com filtro, com Banco vazio (o POST não o manda)
+  assert.deepEqual(chamadas.at(-1).body, { emp: '', alienacao: '' })
   assert.equal(await ids(), '100,1,3')
   assert.equal(p.textoDaCelula(p.rows.value[0], col('banco')), '—')
   p.mostrarColuna('emp', false) // coluna escondida não desliga o filtro
@@ -336,18 +346,103 @@ const LARGURAS = [72, 96, 72, 52, 52, 88, 92, 64, 92, 84, 84, 84, 96, 80, 80, 96
   c.sair()
   assert.deepEqual([c.texto(), await gravou()], ['—', [{ atualizado: null }]])
 
-  // ── Banco (M-405): texto livre, no mesmo PATCH do vizinho; apagar volta ao "—" ──
-  const banco = celula(p, '2', 'banco')
-  banco.digitar('Itaú')
-  banco.sair()
-  celula(p, '2', 'nf').digitar('NF 9')
-  assert.deepEqual(await gravou(), [{ banco: 'Itaú', nf: 'NF 9' }])
+  // ── Banco (M-447): escolhido no menu da célula, gravado na hora num PATCH só com o banco_id ──
+  const textoBanco = (id) => p.textoDaCelula(p.rows.value.find((r) => r.id === id), col('banco'))
+  const abrir = (id, sim = true) => p.abrirBanco(p.rows.value.find((r) => r.id === id), sim)
+  const escolher = async (id, banco) => { await abrir(id); chamadas.length = 0; await p.escolherBanco(p.rows.value.find((r) => r.id === id), banco) }
+  // Como o M-441 responde; `banco` (o texto antigo) nunca é mostrado.
+  const gravarBanco = ({ banco_id }) => {
+    const b = BANCOS.find((x) => x.id === banco_id)
+    return { banco_id, banco_nome: b?.banco ?? null, banco_empresa: b?.empresa ?? null, banco: 'texto antigo' }
+  }
+  servidor.aoGravar = gravarBanco
+  // Abrir lê a lista, a cada vez; Esc e clique fora (o menu avisa que fechou) não gravam.
+  for (let vez = 0; vez < 2; vez++) {
+    chamadas.length = 0
+    const lendo = abrir('2')
+    // Lendo, nenhuma caixinha: o 2º Espaço do teclado marcava o "—" e apagava o banco.
+    assert.deepEqual([p.menuBanco.value.opcoes, p.menuBanco.value.aviso], [[], 'Carregando...'])
+    await lendo
+    assert.deepEqual(chamadas.map((x) => x.url), ['/api/bancos/opcoes?para=consorcio'])
+    assert.equal(p.menuBanco.value.linha, '2')
+    assert.deepEqual(p.menuBanco.value.opcoes.map((o) => o.rotulo), ['—', 'Bradesco · KIA', 'Itaú · Empresa B', 'Itaú · KIA'])
+    assert.equal(p.menuBanco.value.aviso, '')
+    await abrir('2', false)
+    assert.deepEqual([p.menuBanco.value, await gravou()], [null, []])
+  }
+  // Marcar: a célula mostra só o nome que veio na resposta, e a busca acha por ele.
+  await escolher('2', 'b3')
+  assert.deepEqual(patches(), [{ url: '/api/financeiro/consorcio/2', method: 'PATCH', body: { banco_id: 'b3' } }])
+  assert.deepEqual([p.menuBanco.value, textoBanco('2'), p.rows.value.find((r) => r.id === '2').banco_empresa], [null, 'Itaú', 'KIA'])
   p.busca.value = 'ITAU'
   assert.equal(await ids(), '2')
-  banco.digitar('')
-  banco.sair()
-  assert.deepEqual([banco.texto(), await ids(), await gravou()], ['—', '2', [{ banco: '' }]]) // não some da tela
+  await escolher('2', null) // o "—" tira o banco; a linha não some da tela
+  assert.deepEqual([textoBanco('2'), await ids(), await gravou()], ['—', '2', [{ banco_id: null }]])
   p.busca.value = ''
+  await escolher('2', null) // desmarcar o "—" só fecha
+  assert.deepEqual([p.menuBanco.value, await gravou()], [null, []])
+  await escolher('2', 'b1')
+  await escolher('2', 'b1') // desmarcar o banco grava sem banco
+  assert.deepEqual([textoBanco('2'), await gravou()], ['—', [{ banco_id: null }]])
+  // Vai sozinho: o que se digitou ao lado segue no PATCH dele.
+  celula(p, '2', 'nf').digitar('NF 9')
+  await escolher('2', 'b3')
+  assert.deepEqual(await gravou(), [{ banco_id: 'b3' }, { nf: 'NF 9' }])
+  // Recusa: a mensagem do servidor, e a célula fica como estava.
+  servidor.aoGravar = () => { throw { data: { detail: 'Esse banco não está cadastrado na aba Banco' } } }
+  await escolher('2', 'b2')
+  assert.deepEqual([textoBanco('2'), p.errorText.value], ['Itaú', 'Falha ao salvar banco: Esse banco não está cadastrado na aba Banco'])
+  // Queda ou erro 500 (sem mensagem do servidor): nada do texto técnico do $fetch.
+  const queda = () => { throw Object.assign(new Error('[PATCH] "/api/financeiro/consorcio/2": 500 Internal Server Error'), { data: 'Internal Server Error' }) }
+  servidor.aoGravar = queda
+  await escolher('2', 'b2')
+  assert.deepEqual([textoBanco('2'), p.errorText.value], ['Itaú', 'Falha ao salvar banco: O servidor não respondeu, tente de novo'])
+  // Enquanto grava, a célula fica mais clara e o menu da linha não abre; a leitura do Atualizar (a de antes) não troca o banco.
+  let responder
+  servidor.aoGravar = (corpo) => new Promise((r) => { responder = () => r(gravarBanco(corpo)) })
+  let gravando = escolher('2', 'b1')
+  await dormir(10)
+  await abrir('2')
+  assert.equal(p.menuBanco.value, null)
+  assert.ok(vue.isReactive(p.bancosGravando)) // senão a célula não muda de cor sozinha
+  const claras = async () => (await desenhar(p)).match(/<span class="block truncate opacity-50">[^<]*/g)
+  assert.deepEqual(await claras(), ['<span class="block truncate opacity-50">Itaú'])
+  servidor.aoLer = async () => { responder(); await gravando }
+  await p.load()
+  assert.deepEqual([textoBanco('2'), await claras()], ['Bradesco', null])
+  servidor.aoLer = null
+  gravando = escolher('2', 'b3')
+  await dormir(10)
+  await p.load() // a resposta chega depois de as linhas serem trocadas
+  responder()
+  await gravando
+  assert.equal(textoBanco('2'), 'Itaú')
+  servidor.aoGravar = null
+  // Lista vazia e erro na leitura: o aviso no menu, com o "—" no alto.
+  for (const [ler, aviso] of [
+    [() => [], 'Nenhum banco cadastrado na aba Banco'],
+    [() => { throw { data: { detail: 'Sem permissão' } } }, 'Sem permissão'],
+    [queda, 'O servidor não respondeu, tente de novo'],
+  ]) {
+    servidor.aoLerBancos = ler
+    await abrir('2')
+    assert.deepEqual([p.menuBanco.value.opcoes.map((o) => o.rotulo), p.menuBanco.value.aviso], [['—'], aviso])
+  }
+  // Rolar a tabela fecha o menu; antes, o foco volta à célula sem rolar até ela.
+  const focos = []
+  const achar = (seletor) => ({ focus: (o) => focos.push([seletor, o, p.menuBanco.value?.linha]) })
+  p.fecharAoRolar({ target: { querySelector: achar } })
+  assert.deepEqual([focos, p.menuBanco.value], [[['[data-acao="banco"][data-state="open"]', { preventScroll: true }, '2']], null])
+  p.focarMenuBanco({ target: { querySelector: achar } }) // ao abrir, o foco entra no menu
+  assert.equal(focos[1][0], '[data-menu-banco]')
+  // Duplo clique na caixinha: o 2º clique não entra no campo de outra cota; no campo em foco, vale.
+  const clique = (detail, emFoco) => {
+    let barrado = false
+    p.ignorarSegundoClique({ detail, target: { matches: (s) => s === '.cell-input:not(:focus)' && !emFoco }, preventDefault: () => { barrado = true } })
+    return barrado
+  }
+  assert.deepEqual([clique(1, false), clique(2, false), clique(2, true)], [false, true, false])
+  chamadas.length = 0
 
   // ── A resposta do servidor não troca o que se digita, e nada se perde no Atualizar ──
   servidor.aoLer = () => { c = celula(p, '4', 'credito'); c.digitar('777') } // digitado com a leitura no caminho
@@ -492,7 +587,7 @@ const LARGURAS = [72, 96, 72, 52, 52, 88, 92, 64, 92, 84, 84, 84, 96, 80, 80, 96
     ['—', 'R$ 10.000,00', 'LOCAGIL', '2122', '261', 'pago', '—', '20', 'R$ 1.000,00', 'R$ 700,00', 'R$ 100,00', 'R$ 100,00', 'R$ 2.000,00', '10/02/2026', '03/10/2027', 'R$ 8.200,00', '2.5%', '—'])
   assert.match(linhaDe(1), /<span class="block truncate text-muted-foreground">R\$.100,00</, '1% automático em cinza')
   assert.match(linhaDe(1), /value="10000,00"/)
-  assert.equal((linhaDe(1).match(/<(input|select)\b/g) || []).length, 14)
+  assert.equal((linhaDe(1).match(/<(input|select)\b/g) || []).length, 13) // e o Banco, que abre o menu
   assert.match(h, /placeholder="Buscar por grupo, cota, empresa, NF ou observação\.\.\."/)
   assert.deepEqual(textos(entre(h, 'data-barra-consorcio', '<table'), 'button').filter((x) => ['Layout', 'Atualizar', 'Nova linha'].includes(x)), ['Layout', 'Atualizar', 'Nova linha'])
   for (const fora of ['Recarregar', 'Limpar filtros', 'Todas<', 'Bling', '4 linhas']) assert.ok(!h.includes(fora), fora)
@@ -517,19 +612,34 @@ const LARGURAS = [72, 96, 72, 52, 52, 88, 92, 64, 92, 84, 84, 84, 96, 80, 80, 96
   assert.deepEqual(textos(entre(h, '<thead', '</thead>'), 'th').slice(0, 2), ['Empresa', 'Grupo'])
   // Sem excluir: sem a lixeira. Sem editar: só texto, sem campo e sem Nova linha.
   const perm = (edit) => ({ isAdmin: false, user: { permissions: { financeiro_consorcio: { view: true, edit } } } })
-  for (const [edit, campos] of [[true, 14 * 4], [false, 0]]) {
+  for (const [edit, campos] of [[true, 13 * 4], [false, 0]]) {
     const q = pagina(dados, { auth: perm(edit) })
     await q.p.load()
     h = await desenhar(q.p)
     const tabela = entre(h, '<table', '</table>')
     assert.equal((tabela.match(/<(input|select)\b/g) || []).length, campos)
+    assert.equal((tabela.match(/data-acao="banco"/g) || []).length, edit ? 4 : 0)
     assert.ok(!tabela.includes('Excluir linha'))
     assert.equal(h.includes('data-acao="nova-linha"'), edit)
     assert.equal(textos(entre(h, '<thead', '</thead>'), 'th').length, 18)
     assert.ok(reais(tabela).includes('R$ 10.000,00'))
   }
 
+  // O menu do Banco desenhado: o gravado marcado, escolha única; a célula, só o nome do banco.
+  const m = pagina([linha({ id: '1', banco_id: 'b3', banco_nome: 'Itaú', banco_empresa: 'KIA', banco: 'texto antigo' })])
+  await m.p.load()
+  await m.p.abrirBanco(m.p.rows.value[0], true)
+  h = entre(await desenhar(m.p), 'data-celula="banco"', '</td>')
+  assert.deepEqual(textos(h, 'label'), ['—', 'Bradesco · KIA', 'Itaú · Empresa B', 'Itaú · KIA'])
+  assert.deepEqual(h.match(/<input[^>]*>/g).map((x) => / checked/.test(x)), [false, false, false, true])
+  assert.equal(textos(h, 'span')[0], 'Itaú')
+  assert.ok(!h.includes('texto antigo'))
+
   // ── No código da tela ──
+  assert.match(tpl, /:open="menuBanco\?\.linha === row\.id" @update:open="abrirBanco\(row, \$event\)"/) // Esc e clique fora
+  assert.match(tpl, /data-acao="banco"\s+@click\.capture="\$event\.detail > 1 && \$event\.stopPropagation\(\)"/) // duplo clique
+  assert.match(tpl, /data-moldura @scroll\.passive="fecharAoRolar" @mousedown="ignorarSegundoClique"/)
+  assert.match(tpl, /@open-auto-focus="focarMenuBanco"/)
   assert.match(tpl, /@wheel\.passive="soltarNaRodinha\(c, \$event\)"/) // a rodinha trocava o número
   assert.deepEqual(compileStyle({ source: descriptor.styles[0].content, filename, id: 'data-v-x', scoped: true }).errors, [])
   // O load() roda no fim do setup, depois de declarados os filtros.

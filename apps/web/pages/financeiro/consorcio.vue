@@ -5,9 +5,11 @@
 // simples (valores com R$, datas em dd/mm/aaaa) e o campo só aparece no foco;
 // campos calculados (Imposto 7%, Devedor, Finalizado, Crédito líquido) ficam
 // read-only. O Imposto 1% é calculado, mas aceita um valor digitado (0 zera).
+// M-447 (04/12/2026): o Banco é escolhido entre os da aba Banco, não mais digitado.
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ChevronDown, Plus, RefreshCw, Search, Trash2 } from 'lucide-vue-next'
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
+import { apiErrMsg } from '~/lib/apiError'
 import { EM_BRANCO, caixasLigado, chaveNome, nomeEscondido, opcoesDeNomes, passaBusca, passaCaixas, semAcento, type OpcaoFiltro } from '~/lib/importacaoFiltros'
 
 definePageMeta({
@@ -29,7 +31,9 @@ const canDelete = computed(() => {
 
 type Row = {
   id: string
-  banco: string | null
+  banco_id: string | null
+  banco_nome: string | null
+  banco_empresa: string | null
   credito: number | null
   emp: string | null
   grupo: number | null
@@ -48,18 +52,19 @@ type Row = {
 // ── Colunas ───────────────────────────────────────────────────────────
 // Na ordem da tela. `largura` é a mínima (px): a coluna cresce com o valor, menos a que
 // `corta` o texto comprido. `tipo` = editável (sem ele, calculada); a chave das editáveis é
-// o campo que vai para o servidor. `filtro` = o quadro do "Filtrar" no Layout ▾.
+// o campo que vai para o servidor (menos a do Banco: ver o bloco dele). `filtro` = o quadro
+// do "Filtrar" no Layout ▾.
 type Coluna = {
   chave: string
   rotulo: string
   largura: number
-  tipo?: 'texto' | 'numero' | 'reais' | 'data' | 'lista'
+  tipo?: 'texto' | 'numero' | 'reais' | 'data' | 'lista' | 'banco'
   filtro?: 'caixas' | 'numero' | 'data'
   corta?: boolean
   dica?: string
 }
 const COLUNAS: Coluna[] = [
-  { chave: 'banco', rotulo: 'Banco', largura: 72, tipo: 'texto', corta: true },
+  { chave: 'banco', rotulo: 'Banco', largura: 72, tipo: 'banco', corta: true },
   { chave: 'credito', rotulo: 'Crédito', largura: 96, tipo: 'reais' },
   { chave: 'emp', rotulo: 'Empresa', largura: 72, tipo: 'texto', filtro: 'caixas' },
   { chave: 'grupo', rotulo: 'Grupo', largura: 52, tipo: 'numero', filtro: 'caixas' },
@@ -241,6 +246,69 @@ async function removeRow(row: Row) {
   }
 }
 
+// ── Banco (M-447) ─────────────────────────────────────────────────────
+// O menu de caixinhas da célula, escolha única. A rota da lista e os campos da linha são os
+// do servidor (M-439 e M-441); a lista é lida a cada abertura, só para o menu aberto.
+const ROTA_BANCOS = '/api/bancos/opcoes?para=consorcio'
+const CAMPOS_BANCO = ['banco_id', 'banco_nome', 'banco_empresa'] as const
+type OpcaoBanco = { id: string | null, rotulo: string }
+const menuBanco = ref<{ linha: string, opcoes: OpcaoBanco[], aviso: string } | null>(null)
+// As linhas com o banco sendo gravado: o menu espera, para a escolha mais velha não vencer.
+const bancosGravando = reactive(new Set<string>())
+// Sem mensagem do servidor (queda, erro 500), a do $fetch é técnica e em inglês.
+const erroDoBanco = (e: any) => apiErrMsg({ data: e?.data, message: 'O servidor não respondeu, tente de novo' })
+
+async function abrirBanco(row: Row, abrir: boolean) {
+  const semBanco = { id: null, rotulo: VAZIO }
+  menuBanco.value = abrir && !bancosGravando.has(row.id) ? { linha: row.id, opcoes: [], aviso: 'Carregando...' } : null
+  const menu = menuBanco.value
+  if (!menu) return
+  try {
+    const bancos = await api<{ id: string, banco: string, empresa: string }[]>(ROTA_BANCOS)
+    menu.opcoes = [semBanco, ...bancos.map((b) => ({ id: b.id, rotulo: `${b.banco} · ${b.empresa}` }))]
+    menu.aviso = bancos.length ? '' : 'Nenhum banco cadastrado na aba Banco'
+  } catch (e) {
+    menu.opcoes = [semBanco]
+    menu.aviso = erroDoBanco(e)
+  }
+}
+
+// O menu abre sem caixinha (a lista está sendo lida): o foco vai para ele, senão o Tab não entra.
+function focarMenuBanco(e: Event) {
+  (e.target as HTMLElement).querySelector<HTMLElement>('[data-menu-banco]')?.focus({ preventScroll: true })
+}
+// Rolar a tabela fecha o menu, que ficaria solto, longe da cota. O foco volta antes, sem rolar:
+// senão o menu o devolve ao fechar e a tabela pula de volta para a célula.
+function fecharAoRolar(e: Event) {
+  (e.target as HTMLElement).querySelector<HTMLElement>('[data-acao="banco"][data-state="open"]')?.focus({ preventScroll: true })
+  menuBanco.value = null
+}
+// Duplo clique na caixinha: o menu fecha no 1º e o 2º cairia no campo de outra cota.
+function ignorarSegundoClique(e: MouseEvent) {
+  if (e.detail > 1 && (e.target as HTMLElement).matches('.cell-input:not(:focus)')) e.preventDefault()
+}
+
+// Vai num PATCH só dele: a recusa do banco não derruba o que se digitou nas outras células.
+async function escolherBanco(row: Row, escolhido: string | null) {
+  menuBanco.value = null
+  const banco_id = escolhido === row.banco_id ? null : escolhido // clicar no marcado desmarca
+  if (banco_id === row.banco_id) return
+  bancosGravando.add(row.id)
+  try {
+    const gravada = await api<Row>(`/api/financeiro/consorcio/${row.id}`, { method: 'PATCH', body: { banco_id }, keepalive: true })
+    // O Atualizar pode ter trocado a linha, ou estar lendo a de antes desta gravação.
+    const naTela = rows.value.find((r) => r.id === row.id)
+    for (const campo of CAMPOS_BANCO) {
+      if (naTela) naTela[campo] = gravada[campo]
+      ;(editadosNaLeitura[row.id] ??= new Set()).add(campo)
+    }
+  } catch (e) {
+    errorText.value = `Falha ao salvar banco: ${erroDoBanco(e)}`
+  } finally {
+    bancosGravando.delete(row.id)
+  }
+}
+
 // ── Calculadas ────────────────────────────────────────────────────────
 function numOrZero(v: number | null | undefined): number {
   return v == null || isNaN(Number(v)) ? 0 : Number(v)
@@ -293,7 +361,7 @@ const CALCULADAS: Record<string, (row: Row) => string | null> = {
   credito_liquido: (row) => fmtMoney(creditoLiquido(row)),
 }
 function valorDaCelula(row: Row, c: Coluna): string {
-  return String(row[c.chave as keyof Row] ?? '')
+  return String(row[c.tipo === 'banco' ? 'banco_nome' : c.chave as keyof Row] ?? '')
 }
 function textoDaCelula(row: Row, c: Coluna): string {
   const calculada = CALCULADAS[c.chave]
@@ -373,7 +441,7 @@ function soltarNaRodinha(c: Coluna, e: Event) {
 
 // ── Busca e filtros ───────────────────────────────────────────────────
 const busca = ref('')
-const CAMPOS_DA_BUSCA = ['banco', 'emp', 'grupo', 'cota', 'alienacao', 'nf', 'obs'] as const
+const CAMPOS_DA_BUSCA = ['banco_nome', 'emp', 'grupo', 'cota', 'alienacao', 'nf', 'obs'] as const
 
 // "1654/566" é o grupo 1654 com a cota começando por 566, e "1654/", o grupo 1654;
 // o resto procura o texto em qualquer posição de cada campo.
@@ -624,7 +692,7 @@ await load()
 
     <!-- M-239/M-402: tabela no padrão do tema (.tabela-padrao), UMA moldura (a de fora). No computador
          ela rola por dentro, com o cabeçalho preso; as larguras são mínimas e a sobra se reparte. -->
-    <div class="mt-[13px] overflow-auto rounded border-[0.75px] scroll-pt-10 lg:max-h-[max(240px,calc(100vh-194px))]" data-moldura>
+    <div class="mt-[13px] overflow-auto rounded border-[0.75px] scroll-pt-10 lg:max-h-[max(240px,calc(100vh-194px))]" data-moldura @scroll.passive="fecharAoRolar" @mousedown="ignorarSegundoClique">
       <table class="tabela-padrao w-full border-collapse">
         <thead class="sticky top-0 z-10">
           <tr>
@@ -655,10 +723,13 @@ await load()
               :title="dicaDaCelula(row, c)"
               :data-celula="c.chave"
             >
-              <!-- O Imposto 1% calculado sozinho fica em cinza. -->
+              <!-- O Imposto 1% calculado sozinho fica em cinza; o Banco sendo gravado, mais claro. -->
               <span
                 class="block truncate"
-                :class="{ 'text-muted-foreground': c.chave === 'imposto1_manual' && !imposto1Digitado(row) && imposto1(row) != null }"
+                :class="{
+                  'text-muted-foreground': c.chave === 'imposto1_manual' && !imposto1Digitado(row) && imposto1(row) != null,
+                  'opacity-50': c.tipo === 'banco' && bancosGravando.has(row.id),
+                }"
               >{{ textoDaCelula(row, c) }}</span>
               <!-- O campo está sempre aqui, por cima do texto; só aparece no foco (.cell-input). -->
               <template v-if="canEdit && c.tipo">
@@ -676,6 +747,43 @@ await load()
                 >
                   <option v-for="o in ALIENACAO_OPTIONS" :key="o" :value="o">{{ o || VAZIO }}</option>
                 </select>
+                <PopoverRoot v-else-if="c.tipo === 'banco'" :open="menuBanco?.linha === row.id" @update:open="abrirBanco(row, $event)">
+                  <!-- O 2º clique do duplo não vale: fechava o menu, ou abria o de outra cota. -->
+                  <PopoverTrigger
+                    class="absolute inset-0 size-full"
+                    :aria-label="c.rotulo"
+                    data-acao="banco"
+                    @click.capture="$event.detail > 1 && $event.stopPropagation()"
+                  />
+                  <PopoverPortal>
+                    <!-- Até meia janela: assim sempre cabe inteiro acima ou abaixo da célula. -->
+                    <PopoverContent
+                      side="bottom"
+                      align="start"
+                      :side-offset="4"
+                      :collision-padding="8"
+                      data-menu-banco
+                      class="z-[70] max-h-[min(288px,calc(50dvh-29px))] w-64 max-w-[calc(100vw-16px)] overflow-y-auto rounded-md border bg-background p-2 text-xs shadow-lg"
+                      @open-auto-focus="focarMenuBanco"
+                    >
+                      <label
+                        v-for="o in menuBanco?.opcoes"
+                        :key="o.id ?? ''"
+                        class="flex h-6 cursor-pointer items-center gap-2 rounded px-1 hover:bg-muted/50"
+                        :title="o.rotulo"
+                      >
+                        <input
+                          type="checkbox"
+                          class="size-4 shrink-0 accent-primary"
+                          :checked="o.id === row.banco_id"
+                          @change="escolherBanco(row, o.id)"
+                        />
+                        <span class="truncate">{{ o.rotulo }}</span>
+                      </label>
+                      <p v-if="menuBanco?.aviso" class="break-words px-1 py-1 text-muted-foreground">{{ menuBanco.aviso }}</p>
+                    </PopoverContent>
+                  </PopoverPortal>
+                </PopoverRoot>
                 <input
                   v-else
                   class="cell-input"
