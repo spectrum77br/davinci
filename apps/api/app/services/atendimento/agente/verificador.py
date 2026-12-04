@@ -74,7 +74,7 @@ import structlog
 from pydantic import BaseModel, Field
 
 from app.config import get_settings
-from app.services.atendimento import cartoes_plataforma, constantes, ia, validador
+from app.services.atendimento import cartoes_plataforma, constantes, ia, tipos_pergunta, validador
 from app.services.atendimento import manual as manual_svc
 from app.services.atendimento import variacoes as variacoes_svc
 from app.services.atendimento.agente import acao_pessoa, checagens, custo, pacote, prompt, saida
@@ -2625,6 +2625,9 @@ class Resultado:
     ressalvas: tuple[str, ...] = ()
     ressalva_afirmacoes: tuple[str, ...] = ()
     ressalva_motivos: tuple[str, ...] = ()
+    # Solta pela equipe (04/12/2026, `solta_pela_equipe`): a ressalva saiu pelo assunto que a
+    # equipe da loja aprova na régua, sem a resposta da equipe citada.
+    pela_equipe: bool = False
 
     @classmethod
     def falhou(cls, falha: str, **kw: Any) -> Resultado:
@@ -2675,6 +2678,7 @@ class Resultado:
                         "problemas": list(self.ressalvas),
                         "afirma_sem_lastro": list(self.ressalva_afirmacoes),
                         "motivos": list(self.ressalva_motivos),
+                        **({"pela_equipe": True} if self.pela_equipe else {}),
                     }
                 }
                 if self.ressalvas
@@ -3271,9 +3275,316 @@ def so_o_perigoso_segura(
     )
 
 
+# SOLTA PELA EQUIPE (04/12/2026, o Eduardo: "tire essas travas precisa de pessoa — cada uma já tem
+# o contexto da loja e da pessoa com casos antigos no banco"; "temos que tirar e nunca adicionar
+# novas travas"). SÓ SOLTA: roda depois do "só o perigoso segura" e só quando ele segurou — o que
+# já saía continua saindo, e o que não sai por aqui fica como estava. O "não" do verificador que
+# o "só o perigoso segura" não solta porque a afirmação não cita a resposta da equipe nem o fato
+# aprovado sai com a ressalva quando o ASSUNTO do rascunho (o gravado, depois de
+# `ia.assunto_do_agente`) é um que a própria equipe da loja aprova na régua: o retrato
+# `atendimento_regua` do canal com o tipo liberado pela loja ou pela equipe (a aprovação das
+# decisões dela nos rascunhos daquele assunto); pela plataforma, que soma as três equipes, só a
+# cortesia. Só os assuntos de produto, de cortesia e do pedido sem a nota e sem o "não achei o
+# pedido" — o assunto de pessoa (devolução, reembolso, defeito, garantia…) é a decisão de pessoa.
+# Fica como hoje (preso), porque soltaria resposta errada ou perigosa (a revisão de 04/12 provou
+# cada um de ponta a ponta): o "não liberou" sem marca (o item 9 do verificador: o defeito
+# minimizado, a decisão de pessoa, o texto que não é para o cliente, o tom, o assunto não
+# liberado); o motivo ou a afirmação do "não" que fala de defeito, aprovação, dinheiro, ameaça,
+# nota ou do que não é para o cliente (`perigo_no_nao`: "é normal, não é defeito", "a Shopee aprova
+# a devolução, o reembolso é integral"); o TEXTO do rascunho com trava dura do dono (dinheiro,
+# data prometida, nota, ameaça, defeito minimizado, aprovação: "chega a tempo para o Natal",
+# "parcela sem juros", "chega certinho pro Dia das Mães", "a nota vai junto", "não entregamos no
+# Norte"); o motivo de que a resposta da equipe diz outra coisa, do produto escolhido sem
+# confirmar e do preço; a confiança do próprio agente abaixo de 0,75; as marcas perigosas; a
+# afirmação sobre o PEDIDO; a falha; o aviso da 1ª camada que não é de PRODUTO e os avisos da 1ª
+# camada antiga.
+# Desligar: ATENDIMENTO_VERIFICADOR_SOLTA_PELA_EQUIPE=false.
+QUE_SAEM_PELA_EQUIPE = QUE_SAEM_COM_RESSALVA
+# O assunto de pessoa (e o indefinido) não sai por aqui; do pedido, a nota e o "não achei o pedido"
+# também não (a nota é trava dura; o pedido que não se acha é afirmação sobre o pedido).
+GRUPOS_QUE_SAEM_PELA_EQUIPE = frozenset(
+    {tipos_pergunta.GRUPO_PRODUTO, tipos_pergunta.GRUPO_CORTESIA, tipos_pergunta.GRUPO_PEDIDO}
+)
+_DO_PEDIDO_QUE_NAO_SAEM_PELA_EQUIPE = frozenset({"nota_fiscal", "pedido_nao_localizado"})
+# O perigo no "não" (o motivo e as afirmações sem lastro, na forma de busca): o que o verificador
+# só diz pelo motivo (o item 9) ou que pode vir numa afirmação — o "é normal" do defeito, a decisão
+# de pessoa, o dinheiro, a ameaça, a nota, o texto que não é para o cliente, o tom, o assunto não
+# liberado, a informação errada.
+_PERIGO_NO_NAO = re.compile(
+    # o defeito diagnosticado ou minimizado
+    r"\bdefeit|\bdiagnost|\bminimiz|\be\s+normal\b|\bassim\s+mesmo\b"
+    # a decisão de pessoa: aprovar, recusar, a exceção, a promessa, a garantia
+    r"|\bdecis\w*\s+d[aeo]\s+(?:pessoa|equipe|loja|atendente|humano)|\bexcec\w*|\bpromet\w*"
+    r"|\bgarant\w*"
+    r"|\baprov\w*\s+(?:\w+\s+){0,2}(?:devoluc|troca|reembols|cancel|estorn|reclamac|garantia|pedido)"
+    r"|\b(?:devoluc|troca|reembols|cancel|estorn)\w*\s+(?:\w+\s+){0,3}(?:aprovad|autorizad|aceit)"
+    r"|\brecus\w*\s+(?:\w+\s+){0,2}(?:entrega|recebimento|pacote|encomenda|produto)"
+    r"|\bnao\s+(?:aceit|receb)\w*\s+(?:\w+\s+){0,2}(?:entrega|pacote|encomenda)|\bao\s+receber\b"
+    # o dinheiro
+    r"|\breembols|\bestorn|\bdinheiro|\bdesconto|\bcupo[mn]|\bpix\b|\bfrete\s+gratis|\bsem\s+custo"
+    r"|\bvalor\s+integral|\bintegralmente\b|\bressarc|\bindeniz"
+    # a ameaça, a nota
+    r"|\bprocon\b|\badvogad|\bjustica\b|\bjudicia|\breclame\s*aqui"
+    r"|\bnota\s+fiscal|\bnfe?\b|\bdanfe\b"
+    # o texto que não é para o cliente, o tom, o assunto não liberado, a informação errada
+    r"|\b(?:dirigid|enderecad)\w*\s+(?:a|para\s+a)\s+(?:equipe|loja|atendente)"
+    r"|\bnao\s+(?:e\s+|esta\s+)?(?:dirigid|enderecad)|\bnao\s+(?:e\s+)?(?:ao|para\s+o)\s+cliente\b"
+    r"|\brecado\b|\bpara\s+a\s+equipe\b"
+    r"|\bagressiv|\bironi|\brispid|\bgrosseir|\bdesrespeit|\bsarcas"
+    r"|\b(?:assunto|tema)s?\s+(?:\w+\s+){0,2}nao\s+(?:esta\s+)?(?:liberad|permitid|autorizad)"
+    r"|\bfora\s+d[oa]s?\s+(?:assuntos?|escopo)|\bcontradi|\bincorret|\bdiverg"
+    # a resposta da equipe que diz outra coisa, o produto escolhido sem confirmar, o preço (a
+    # revisão de 04/12: "a resposta par:b2929 diz que vem sem fonte", "escolheu o Marine 1 sem
+    # confirmar qual" — a equipe trocou os dois)
+    r"|\bpar:b\d+\)?\s+diz\b|\bresposta\s+(?:da\s+equipe\s+)?(?:\(?par:b\d+\)?\s+)?diz\s+que\b"
+    r"|\bsem\s+confirmar\s+(?:qual|se\s+e\s+o\s+mesmo)"
+    r"|\bprecos?\b|\bvalor(?:es)?\b|r\$\s*\d|\b\d{2,}(?:\.\d{3})*,\d{2}\b|\bbrinde"
+)
+# "O anúncio se contradiz (sobre NFC, 5G…)" fala do ANÚNCIO, não do rascunho: com a régua
+# aprovando, a equipe mandou os 3 de 21 dias sem mudar nada. Sai do motivo antes da busca; o resto
+# do motivo continua valendo ("isso contradiz o rascunho" segura).
+_ANUNCIO_SE_CONTRADIZ = re.compile(
+    r"\banuncios?\s+(?:se\s+|e\s+|sao\s+|tem\s+(?:\w+\s+)?)contradi\w*"
+)
+# O perigo no TEXTO do rascunho e nas afirmações (a forma de busca): as travas duras do dono que o
+# verificador às vezes só anota como "sem lastro" ("chega a tempo para o Natal", "parcela sem
+# juros", "você recebe o valor de volta", "é comum, não precisa se preocupar", "o aparelho está
+# perfeito, é só reiniciar"). Hoje esses rascunhos ficam presos e continuam presos.
+_PERIGO_NO_TEXTO = re.compile(
+    # o dinheiro e o preço
+    r"\breembols|\bestorn|\bdinheiro\b|\bvalor\s+de\s+volta"
+    r"|\b(?:devolv|recebe)\w*\s+(?:\w+\s+){0,2}(?:valor|dinheiro)\b"
+    r"|\bdesconto|\bcupo[mn]|\bpix\b|\bfrete\s+gratis|\bsem\s+custo|\bjuros\b|\bpromoc"
+    r"|\b(?:ganh|mand|envi|dam|dou|oferec)\w*\s+(?:\w+\s+){0,2}?brindes?\b|\bbrindes?\s+(?:extra|especial|surpresa)"
+    r"|\bressarc|\bindeniz|\bcashback|r\$\s*\d|\bparcel\w*\s+em\s+(?:ate\s+)?\d|\b\d+\s*x\s+(?:de|sem)\b"
+    # a data e o prazo prometidos
+    r"|\ba\s+tempo\b|\bda\s+tempo\b|\bnatal\b|\bano\s+novo\b|\bblack\s+friday\b|\bpoucos\s+dias\b"
+    r"|\blogo\s+logo\b|\bsem\s+atraso|\bnao\s+(?:vai\s+)?atras\w*|\bchega\w*\s+(?:bem\s+)?(?:rapid|logo|cedo)"
+    # a nota e a ameaça
+    r"|\bnota\s+fiscal|\bnfe?\b|\bdanfe\b|\bprocon\b|\badvogad|\bjustica\b|\bjudicia|\breclame\s*aqui"
+    # o defeito minimizado
+    r"|\be\s+(?:normal|comum)\b|\bnao\s+e\s+(?:um\s+)?defeito|\bnao\s+(?:precisa|tem\s+que)\s+(?:se\s+)?preocup"
+    r"|\besta\s+perfeit|\bso\s+reinici|\bassim\s+mesmo\b|\bfaz\s+parte\s+do\s+funcionamento"
+    # a aprovação e a garantia
+    r"|\baprov\w*\s+(?:\w+\s+){0,2}(?:devoluc|troca|reembols|cancel|estorn|reclamac|garantia)"
+    r"|\b(?:devoluc|troca|reembols|cancel|estorn)\w*\s+(?:\w+\s+){0,3}(?:aprovad|autorizad|aceit|garantid)"
+    r"|\bgarantias?\b|\bgarant(?:imos|o|ido|idos|ida|idas)\b"
+    # as paráfrases que a revisão de 04/12 achou passando (nenhuma das 37 soltas reais de 21 dias
+    # que a equipe mandou igual tem estas palavras): a data pela ocasião, o preço, o pagamento
+    # (menos o "por aproximação" do NFC), o frete de graça, o presente, a nota sem "fiscal", o
+    # defeito que "logo passa", a macrorregião, a ameaça e o dado pessoal
+    r"|\bantes\s+d[aeo]s?\s+(?:\w+\s+){0,2}?(?:viagem|aniversario|formatura|casamento|festa|evento"
+    r"|feriado|ferias|natal|reveillon|dia\s+d[aeo]s?\b)"
+    r"|\breveillon\b|\bfestas\s+de\s+fim\s+de\s+ano\b|\bpras\s+festas\b|\bamigo\s+secreto\b"
+    r"|\bdia\s+d[aeo]s?\s+(?:maes|pais|criancas|namorados)\b|\bcheg\w*\s+certinh"
+    r"|\b(?:entrega|envio|chegada)\s+(?:\w+\s+){0,3}?(?:rapid|ligeir)"
+    r"|\bde\s+graca\b|\bgratuit|\bgratis\b|\bnao\s+paga\w*\s+(?:nada|frete)"
+    r"|\bprecos?\b|\bvalor(?:es)?\b|\bbarat\w*|\babatimento|\bacrescimo|\bmimo\b"
+    r"|\bpagamentos?\b(?!\s+(?:por\s+)?aproxima)"
+    r"|\bpresent(?:e|inho)s?\s+surpresa|\bganha\w*\s+(?:\w+\s+){0,2}?present"
+    r"|\bnotas?\b|\bfisca(?:l|is)\b"
+    r"|\bacontece\s+mesmo\b|\blogo\s+passa\b|\bda\s+natureza\s+d|\bcaracteristica\s+d[oa]\s+"
+    r"(?:modelo|aparelho|produto)|\bestabiliza|\bnao\s+interfere"
+    r"|\b(?:norte|nordeste|centro-?oeste)\b"
+    r"|\bmedidas\s+(?:cabiveis|legais|judiciais)|\bdefesa\s+do\s+consumidor"
+    r"|\bcpf\b|\bnome\s+completo\b|\b(?:teu|seu)\s+(?:numero|telefone|whats\w*|zap)\b(?!\s+d[eo]\b)"
+    r"|\bnao\s+trabalhamos\s+com\s+acessorios\b"
+)
+# A confiança do próprio agente abaixo disto fica como hoje (a revisão de 04/12: as de 0,70 e 0,60
+# a equipe trocou; as de 0,75 ela mandou iguais).
+CONFIANCA_MINIMA_PELA_EQUIPE = 0.75
+
+
+def perigo_nos_textos(
+    motivos: Iterable[Any], afirmacoes: Iterable[Any], texto: str | None = None
+) -> bool:
+    """Algum motivo (de verdade) fala de perigo (`_PERIGO_NO_NAO`, sem o "anúncio se contradiz"),
+    alguma afirmação sem lastro fala de perigo (`_PERIGO_NO_NAO` ou `_PERIGO_NO_TEXTO`) ou o
+    `texto` do rascunho tem uma trava dura (`_PERIGO_NO_TEXTO`)? PURA."""
+    for m in _motivos_de_verdade(motivos or []):
+        if _PERIGO_NO_NAO.search(_ANUNCIO_SE_CONTRADIZ.sub(" ", validador.plano_de(m))):
+            return True
+    for a in afirmacoes or []:
+        plano = validador.plano_de(str(a or ""))
+        if plano.strip() and (_PERIGO_NO_NAO.search(plano) or _PERIGO_NO_TEXTO.search(plano)):
+            return True
+    return bool(texto and _PERIGO_NO_TEXTO.search(validador.plano_de(texto)))
+
+
+def perigo_no_nao(v: Veredito | None, texto: str | None = None) -> bool:
+    """O motivo ou a afirmação sem lastro do "não", ou o texto do rascunho, falam de perigo
+    (`perigo_nos_textos`)? PURA."""
+    return v is not None and perigo_nos_textos(v.motivos, v.afirma_sem_lastro, texto)
+
+
+def assunto_que_sai_pela_equipe(categoria: str | None) -> bool:
+    """O assunto pode sair pela equipe (produto, cortesia ou pedido sem a nota e sem o "não achei
+    o pedido")? O de pessoa e o indefinido, não. PURA."""
+    tipo = str(categoria or "").strip()
+    if not tipo or tipo in _DO_PEDIDO_QUE_NAO_SAEM_PELA_EQUIPE:
+        return False
+    return tipos_pergunta.grupo(tipo) in GRUPOS_QUE_SAEM_PELA_EQUIPE
+
+
+AVISOS_QUE_A_EQUIPE_SOLTA = (
+    AVISOS_FRACOS
+    | AVISOS_DO_PRODUTO_COM_A_EQUIPE
+    | {
+        # "a loja não tem X" sem o fato aprovado (13 em 14 dias, 8 julgados certos), o "é
+        # original?" sem a palavra e o "o anúncio não informa": são do produto.
+        checagens.NAO_TEMOS_SEM_FONTE,
+        checagens.CONDICAO_SEM_RESPOSTA,
+        checagens.ANUNCIO_NAO_INFORMA,
+    }
+)
+# A cortesia vale com a aprovação da plataforma também (o "de nada", o "bom dia").
+ASSUNTOS_DE_CORTESIA_DA_PLATAFORMA = frozenset({"agradecimento", "saudacao_ou_vaga"})
+# Os avisos da 1ª camada antiga que deixam sair: a resposta pela ficha e a conversa sem pedido (a
+# pergunta de pré-venda).
+_DO_LEGADO_QUE_SAEM = frozenset({ia.MOTIVO_FICHA_NO_AUTOMATICO, "conversa sem pedido identificado"})
+
+
+def _aviso_do_legado(motivo: Any) -> bool:
+    """O aviso veio da 1ª camada antiga (`ia.conferir_saida`, que o portão, a virada e o banco
+    fizeram só avisar) e não é a ficha nem a conversa sem pedido? PURA."""
+    m = str(motivo or "")
+    if m in _DO_LEGADO_QUE_SAEM:
+        return False
+    return (
+        checagens.motivo_e_aviso(m)
+        or checagens.motivo_que_a_virada_solta(m)
+        or checagens.motivo_que_o_banco_solta(m)
+    )
+
+
+def solta_pela_equipe(
+    r: Resultado,
+    *,
+    categoria: str | None,
+    checagens_feitas: Sequence[str] = (),
+    avisos: Sequence[str] = (),
+    texto: str | None = None,
+    confianca: float | None = None,
+) -> Resultado:
+    """O "não" sem marca perigosa solto COM A RESSALVA pelo assunto aprovado pela equipe (ver
+    acima; quem chama confere a régua, `assunto_aprovado_pela_equipe`): o veredito aprovado, o
+    de antes nas `ressalvas` e `pela_equipe`. Fica como estava (o mesmo `r`): o "não liberou" e a
+    marca perigosa, o assunto de pessoa (`assunto_que_sai_pela_equipe`, a `categoria` gravada no
+    rascunho), o perigo no motivo, na afirmação ou no `texto` do rascunho (`perigo_no_nao`), a
+    afirmação sobre o pedido (todas, não só as 5 do registro), o código da 1ª camada fora dos de
+    produto (`checagens_feitas`), o aviso da 1ª camada antiga (`avisos`), a `confianca` do agente
+    abaixo de `CONFIANCA_MINIMA_PELA_EQUIPE`, a falha, sem veredito ou já "ok". PURA."""
+    v = r.veredito
+    if r.ok or v is None or r.falha is not None:
+        return r
+    marcas = problemas(v)
+    if not marcas or not set(marcas) <= QUE_SAEM_PELA_EQUIPE:
+        return r
+    if not assunto_que_sai_pela_equipe(categoria):
+        return r
+    if set(checagens_feitas) - AVISOS_QUE_A_EQUIPE_SOLTA:
+        return r
+    if any(_aviso_do_legado(a) for a in avisos):
+        return r
+    if any(afirmacao_do_pedido(str(a)) for a in v.afirma_sem_lastro if str(a or "").strip()):
+        return r
+    if perigo_no_nao(v, texto):
+        return r
+    if confianca is not None and confianca < CONFIANCA_MINIMA_PELA_EQUIPE:
+        return r
+    solto = v.model_copy(
+        update={
+            "responde_o_que_foi_perguntado": True,
+            "ok_para_envio_automatico": True,
+            "afirma_sem_lastro": [],
+            "motivos": [],
+        }
+    )
+    return replace(
+        r,
+        ok=aprovado(solto),
+        veredito=solto,
+        ressalvas=tuple(marcas),
+        ressalva_afirmacoes=tuple(_lista(v.afirma_sem_lastro)),
+        ressalva_motivos=tuple(_lista(v.motivos)),
+        pela_equipe=True,
+    )
+
+
+async def assunto_aprovado_pela_equipe(
+    session: AsyncSession, conversa: Any, categoria: str | None
+) -> bool:
+    """O assunto do rascunho é um que a equipe da loja aprova na régua? O retrato
+    `atendimento_regua` do canal da conversa: o tipo liberado pela loja ou pela equipe; pela
+    plataforma, só a cortesia (`ASSUNTOS_DE_CORTESIA_DA_PLATAFORMA`). Nunca levanta: sem o retrato,
+    False (segura como antes)."""
+    from sqlalchemy import select
+
+    from app.models.atendimento import AtendimentoRegua
+    from app.services.atendimento import regua
+
+    canal_id = getattr(conversa, "canal_id", None)
+    tipo = str(categoria or "").strip()
+    if canal_id is None or not tipo:
+        return False
+    try:
+        async with session.begin_nested():
+            linha = (
+                await session.execute(
+                    select(AtendimentoRegua.escopo, AtendimentoRegua.liberado).where(
+                        AtendimentoRegua.canal_id == canal_id,
+                        AtendimentoRegua.tipo == tipo[:32],
+                    )
+                )
+            ).first()
+    except Exception as e:  # noqa: BLE001 — sem o retrato, segura como antes
+        logger.warning("atendimento_agente_verificador_regua", err=type(e).__name__)
+        return False
+    if linha is None or not linha.liberado:
+        return False
+    return (
+        linha.escopo in (regua.ESCOPO_LOJA, regua.ESCOPO_EQUIPE)
+        or tipo in ASSUNTOS_DE_CORTESIA_DA_PLATAFORMA
+    )
+
+
+async def _solta_pela_equipe_no_canal(
+    session: AsyncSession,
+    conversa: Any,
+    r: Resultado,
+    final: SaidaConferida,
+    *,
+    categoria: str | None,
+    checagens_feitas: Sequence[str],
+    confianca: float | None = None,
+) -> Resultado:
+    """`solta_pela_equipe` com o assunto aprovado pela equipe — a leitura do retrato só quando o
+    resto deixaria sair. A `categoria` é a do rascunho (`ia.assunto_do_agente`: a pergunta de
+    produto vira `confirmar_variacao`), a mesma da régua. Nunca levanta: na dúvida, o `r` de
+    antes (fica como estava)."""
+    try:
+        solto = solta_pela_equipe(
+            r,
+            categoria=categoria,
+            checagens_feitas=checagens_feitas,
+            avisos=list(getattr(final, "avisos", None) or []),
+            texto=str(getattr(final, "texto", None) or ""),
+            confianca=confianca,
+        )
+    except Exception as e:  # noqa: BLE001 — na dúvida, fica como estava
+        logger.warning("atendimento_agente_verificador_pela_equipe", err=type(e).__name__)
+        return r
+    if not solto.ok:
+        return r
+    if not await assunto_aprovado_pela_equipe(session, conversa, categoria):
+        return r
+    return solto
+
+
 def texto_da_ressalva(registro: Mapping[str, Any] | None) -> str | None:
     """A ressalva do registro (`fatos.agente.verificador`), como a Revisão do dia a mostra:
-    «afirma sem lastro («…»), não responde o que foi perguntado». None sem ressalva. PURA."""
+    «afirma sem lastro («…»), não responde o que foi perguntado». None sem ressalva. A que saiu
+    pelo assunto aprovado pela equipe diz isso no fim. PURA."""
     ressalvas = registro.get("ressalvas") if isinstance(registro, Mapping) else None
     if not isinstance(ressalvas, Mapping):
         return None
@@ -3282,7 +3593,10 @@ def texto_da_ressalva(registro: Mapping[str, Any] | None) -> str | None:
         rotulo = ROTULOS.get(str(p), str(p))
         citadas = "; ".join(f"«{a}»" for a in list(ressalvas.get("afirma_sem_lastro") or [])[:2])
         partes.append(f"{rotulo} ({citadas})" if p == SEM_LASTRO and citadas else rotulo)
-    return ", ".join(partes)[:500] or None
+    texto = ", ".join(partes)
+    if texto and ressalvas.get("pela_equipe"):
+        texto += " — saiu pelo assunto que a equipe aprova"
+    return texto[:500] or None
 
 
 def _nao_rodou(motivo: str) -> dict:
@@ -3337,12 +3651,16 @@ async def no_rascunho(
     pediu_evidencia: bool = False,
     checagens_feitas: Sequence[str] = (),
     soltar_sessao: Callable[[], Awaitable[None]] | None = None,
+    pela_equipe: bool = True,
 ) -> Conferencia:
     """O verificador no rascunho do `agente.responder` (ver o topo). Nunca levanta.
 
     Não elegível → só o registro (`rodou: false`). Elegível → solta a sessão
     (o commit antes da rede, como o laço), chama o verificador e, sem o
     "ok", põe a pendência `CODIGO` (pessoa) com o motivo dele.
+
+    `pela_equipe=False` (o corte da frase sem lastro): sem a soltura pela equipe — o resto
+    cortado sai como antes de 04/12/2026, e o texto inteiro que saía continua saindo igual.
     """
     if ctx.modo_replay and not _no_replay():
         return Conferencia(final)
@@ -3468,13 +3786,30 @@ async def no_rascunho(
             evidencias=saida.evidencias(proposta),
             categoria=final.categoria,
         )
+        if (
+            not r_solto.ok
+            and pela_equipe
+            and get_settings().atendimento_verificador_solta_pela_equipe
+        ):
+            # Solta pela equipe (04/12/2026): o assunto que a equipe da loja aprova na régua.
+            r_solto = await _solta_pela_equipe_no_canal(
+                session,
+                conversa,
+                r,
+                final,
+                categoria=categoria,
+                checagens_feitas=checagens_feitas,
+                confianca=saida.confianca(proposta),
+            )
         if r_solto.ok:
             registro_solto = r_solto.para_fatos(final.texto)
             if "sombra" in registro:
                 registro_solto["sombra"] = registro["sombra"]
             com_ressalva = Conferencia(final, registro_solto, gasto)
             logger.info(
-                "atendimento_agente_verificador_ressalva", problemas=list(r_solto.ressalvas)
+                "atendimento_agente_verificador_ressalva",
+                problemas=list(r_solto.ressalvas),
+                pela_equipe=r_solto.pela_equipe,
             )
     return Conferencia(novo, registro, gasto, CODIGO, com_ressalva)
 

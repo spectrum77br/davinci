@@ -875,6 +875,15 @@ class Settings(BaseSettings):
     # e o "não responde" SAEM com a ressalva, e a Revisão do dia mostra todas. Voltar ao de antes
     # (todo "não" vai para pessoa): ATENDIMENTO_VERIFICADOR_SO_PERIGOSO=false.
     atendimento_verificador_so_perigoso: bool = True
+    # Solta pela equipe (04/12/2026, o Eduardo: "tire essas travas precisa de pessoa"; "temos que
+    # tirar e nunca adicionar novas travas"): só solta. Com o "só o perigoso segura" ligado, o "não"
+    # do verificador só de afirmação sem lastro ou de "não responde" (sem marca perigosa, sem perigo
+    # no motivo nem no texto, sem afirmação sobre o pedido) sai com a ressalva sem a resposta da
+    # equipe citada, quando o assunto do rascunho (produto, cortesia ou pedido) é um que a equipe da
+    # loja aprova na régua (pela loja ou pela equipe; pela plataforma, só a cortesia) e a 1ª camada
+    # só deu aviso de produto (`verificador.solta_pela_equipe`). Voltar ao de antes:
+    # ATENDIMENTO_VERIFICADOR_SOLTA_PELA_EQUIPE=false.
+    atendimento_verificador_solta_pela_equipe: bool = True
     # Conferência do motivo da devolução antes de a disputa sair (16/11/2026, o dono:
     # "será que o painel consegue analisar o real motivo antes de abrir chamado?" e
     # "se não bate, segurar e perguntar"). Usa a chave do agente do atendimento; sem a

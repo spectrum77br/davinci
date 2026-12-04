@@ -1414,6 +1414,29 @@ async def _sem_a_oferta_do_recurso(
     return c, conf_do_modelo
 
 
+def _perigo_no_resto_do_corte(com_ressalva: Any, corte: Corte | None) -> bool:
+    """A ressalva que saiu PELA EQUIPE (04/12/2026, `verificador.solta_pela_equipe`) e o corte
+    tentado que não saiu porque o 2º veredito (o do resto) achou perigo — a marca, o "não
+    liberou", a afirmação sobre o pedido ou o perigo no motivo: o texto inteiro não sai por cima
+    disso (fica como estava antes da soltura pela equipe). A ressalva do "só o perigoso segura"
+    não muda. PURA."""
+    registro = getattr(com_ressalva, "registro", None) or {}
+    ressalvas = registro.get("ressalvas") if isinstance(registro, dict) else None
+    if not isinstance(ressalvas, dict) or not ressalvas.get("pela_equipe"):
+        return False
+    if corte is None or corte.saiu:
+        return False
+    segundo = corte.registro.get("verificador") if isinstance(corte.registro, dict) else None
+    if not isinstance(segundo, dict) or segundo.get("ok") is True:
+        return False
+    if set(segundo.get("problemas") or []) & {*verificador.MARCAS, verificador.NAO_LIBERADO}:
+        return True
+    afirmacoes = [str(a) for a in (segundo.get("afirma_sem_lastro") or []) if str(a or "").strip()]
+    if any(verificador.afirmacao_do_pedido(a) for a in afirmacoes):
+        return True
+    return verificador.perigo_nos_textos(segundo.get("motivos") or [], afirmacoes)
+
+
 async def _sem_a_frase_sem_lastro(
     session: AsyncSession,
     conversa: AtendimentoConversa,
@@ -1494,6 +1517,10 @@ async def _sem_a_frase_sem_lastro(
             pediu_evidencia=pac.pediu_evidencia,
             checagens_feitas=c2.codigos,
             soltar_sessao=lambda: _soltar_a_sessao(session, ctx),
+            # Solta pela equipe (04/12/2026) só no texto inteiro: o resto cortado sai como antes
+            # (o que já saía continua saindo com o MESMO texto — a revisão de 04/12: o resto
+            # solto pela equipe trocava o texto inteiro, que o banco conferia, pelo cortado).
+            pela_equipe=False,
         )
     except Exception as e:  # noqa: BLE001 — o rascunho de antes fica (para pessoa)
         _voltar_o_ctx(ctx, foto)
@@ -1862,7 +1889,11 @@ async def _responder(
         fatos_do_corte = {"corte_sem_lastro": corte.registro}
         if corte.saiu:
             p, final, codigos, conf = corte.proposta, corte.final, corte.codigos, corte.conferencia
-    if conf.codigo and conf.com_ressalva is not None:
+    if (
+        conf.codigo
+        and conf.com_ressalva is not None
+        and not _perigo_no_resto_do_corte(conf.com_ressalva, corte)
+    ):
         # Só o perigoso segura (16/11/2026, o Eduardo: "sim, vamos tentar"): o "não" só de
         # produto, de política ou de "não responde" — sem corte possível — sai com a ressalva no
         # registro (a Revisão do dia mostra todas). `ATENDIMENTO_VERIFICADOR_SO_PERIGOSO=false`
