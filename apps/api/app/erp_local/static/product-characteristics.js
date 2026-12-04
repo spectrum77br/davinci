@@ -79,10 +79,11 @@ document.addEventListener('paste',e=>{
 // rótulo e botão (é do produto, não da linha da Tabela de Preços: product-details.js).
 // M-251 (02/12/2026): "Fotos medidas" é a 4ª caixa (Fotos | Embalagem | Fotos salvado | Fotos medidas), igual
 // às vizinhas; no serviço ela não entra (Fotos salvado continua).
+// M-454 (04/12/2026): "Vídeos medidas" é a 5ª caixa, depois de Fotos medidas; no serviço também não entra.
 // M-358 (03/12/2026): a aba se chama Especificações (só o nome; o conteúdo é o mesmo).
 function productCharacteristics(product){
  const d=product.details||{},media=productMediaCells(product);
- return `<section class="product-group" data-grupo="marketing"><div class="product-group-cells"><div class="product-head-cell" data-campo="fotos">${media.fotos}</div><div class="product-head-cell" data-campo="embalagem">${media.embalagem}</div><div class="product-head-cell" data-campo="fotos_salvado">${media.fotos_salvado}</div>${media.fotos_medidas?`<div class="product-head-cell" data-campo="fotos_medidas">${media.fotos_medidas}</div>`:''}</div><div class="product-descricao-curta"><p class="field-title">Descrição curta</p>${richEditor('short_description_html','Descrição curta',d.short_description_html)}</div></section>`;
+ return `<section class="product-group" data-grupo="marketing"><div class="product-group-cells"><div class="product-head-cell" data-campo="fotos">${media.fotos}</div><div class="product-head-cell" data-campo="embalagem">${media.embalagem}</div><div class="product-head-cell" data-campo="fotos_salvado">${media.fotos_salvado}</div>${media.fotos_medidas?`<div class="product-head-cell" data-campo="fotos_medidas">${media.fotos_medidas}</div>`:''}${media.videos_medidas?`<div class="product-head-cell" data-campo="videos_medidas">${media.videos_medidas}</div>`:''}</div><div class="product-descricao-curta"><p class="field-title">Descrição curta</p>${richEditor('short_description_html','Descrição curta',d.short_description_html)}</div></section>`;
 }
 // Só o que a tela tem (a Descrição curta); o resto do cadastro sai do produto carregado (productSavePayload).
 function readProductCharacteristics(form){

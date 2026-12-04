@@ -572,8 +572,8 @@ test('M-72: the third row edits the stored measures in cm and keeps the untouche
   const cells=[...d.querySelectorAll('.product-group[data-grupo=dimensoes] .product-group-cells>[data-campo]')];
   assert.deepEqual(cells.map(c=>[c.querySelector('label').firstChild.textContent,c.querySelector('input').name,c.querySelector('input').value]),
     [['Comprimento (cm) *','length_cm','17'],['Largura (cm) *','width_cm','9'],['Altura (cm) *','height_cm','5'],['Peso (kg) *','gross_weight_kg','0.45']]);
-  // M-126: o terceiro quadro, Fotos salvado, logo depois de Embalagem. M-251: Fotos medidas, o quarto.
-  assert.deepEqual([...d.querySelectorAll('[data-product-section=characteristics] .product-group[data-grupo=marketing] [data-campo]')].map(c=>c.dataset.campo),['fotos','embalagem','fotos_salvado','fotos_medidas']);
+  // M-126: o terceiro quadro, Fotos salvado, logo depois de Embalagem. M-251: Fotos medidas, o quarto. M-454: Vídeos medidas, o quinto.
+  assert.deepEqual([...d.querySelectorAll('[data-product-section=characteristics] .product-group[data-grupo=marketing] [data-campo]')].map(c=>c.dataset.campo),['fotos','embalagem','fotos_salvado','fotos_medidas','videos_medidas']);
   assert.equal(d.querySelector('.product-head [data-campo=fotos],.product-head [data-campo=embalagem],[data-campo=vazio]'),null);
   assert.equal(d.querySelector('[name=net_weight_kg]'),null);
   const form=d.querySelector('#product-edit-form');
@@ -1744,8 +1744,8 @@ test('M-121: z0400 in Produtos 2 (modo Consulta) — on the product line only th
   assert.deepEqual([...form.querySelectorAll('.product-group-title')].filter(shown).map(t=>t.textContent),['DESCRIÇÃO','DIMENSÕES','CERTIFICADO','VENDA']);
   const aba=form.querySelector('[data-product-section=characteristics]');
   assert.doesNotMatch(aba.textContent,/MARKETING/i);
-  // M-126: + Fotos salvado, o terceiro quadro da linha. M-251: + Fotos medidas, o quarto.
-  assert.deepEqual([...aba.querySelectorAll('[data-campo]')].map(c=>c.dataset.campo),['fotos','embalagem','fotos_salvado','fotos_medidas']);
+  // M-126: + Fotos salvado, o terceiro quadro da linha. M-251: + Fotos medidas, o quarto. M-454: + Vídeos medidas, o quinto.
+  assert.deepEqual([...aba.querySelectorAll('[data-campo]')].map(c=>c.dataset.campo),['fotos','embalagem','fotos_salvado','fotos_medidas','videos_medidas']);
   assert.ok(aba.querySelector('.product-group-cells').nextElementSibling.classList.contains('product-descricao-curta'));
   assert.deepEqual([...form.querySelectorAll('[data-product-edit-tab]')].map(b=>b.textContent),['Envio','Especificações']);
   // O clique faz o mesmo de antes: volta à lista (com a busca), sem sobrar Fechar no alto.
@@ -1932,7 +1932,7 @@ test('M-358: a service shows only what it had (no DIMENSÕES, no Categoria, no F
   withRealCss(s.document);
   assert.deepEqual(abasM358(s.document).map(a=>a[0]),['Envio','Especificações']);
   assert.deepEqual([...s.document.querySelectorAll('.product-group')].filter(g=>s.w.getComputedStyle(g).display!=='none').map(g=>g.dataset.grupo),['descricao','certificado','venda','envio','marketing']);
-  assert.equal(s.cell('categoria').innerHTML,'');assert.equal(s.cell('fotos_medidas'),null);
+  assert.equal(s.cell('categoria').innerHTML,'');assert.equal(s.cell('fotos_medidas'),null);assert.equal(s.cell('videos_medidas'),null);
   assert.deepEqual(envioM366(s.document).map(l=>l.join(' ')),['.cd — — — —','.ci — — — —','.pi — — — —','.ra — — — —','.sa — — — —','.sp — — — —','Total — — — —'],'M-366: serviço, tudo "—"');assert.equal(s.document.querySelector('.p2-envio button'),null);
   const c=await menusEditor(kitM358(),{consulta:{active:true},rules:regrasDg115({sku:'dg054.sp+a003.sp+a004.sp',sku_base:'dg054+a003+a004',pode_editar:false}),others:pecasM358()});
   const d=c.document;assert.ok(d.querySelector('#product-edit-form.read-only'));assert.deepEqual(abertasM358(d),['shipping']);
@@ -1998,8 +1998,8 @@ test('M-112/M-358: the head grouped by affinity — DESCRIÇÃO, DIMENSÕES and 
   assert.equal(mk.dataset.grupo,'marketing');assert.equal(mk.querySelector('.product-group-title,h3'),null);
   assert.ok(mk.firstElementChild.classList.contains('product-group-cells'));
   assert.doesNotMatch(d.querySelector('[data-product-section=characteristics]').textContent,/MARKETING/i);
-  // M-251: + Fotos medidas, a 4ª caixa.
-  assert.deepEqual([...mk.querySelectorAll('.product-group-cells>[data-campo]')].map(c=>[c.dataset.campo,c.querySelector('label').firstChild.textContent]),[['fotos','Fotos'],['embalagem','Embalagem'],['fotos_salvado','Fotos salvado'],['fotos_medidas','Fotos medidas']]);
+  // M-251: + Fotos medidas, a 4ª caixa. M-454: + Vídeos medidas, a 5ª.
+  assert.deepEqual([...mk.querySelectorAll('.product-group-cells>[data-campo]')].map(c=>[c.dataset.campo,c.querySelector('label').firstChild.textContent]),[['fotos','Fotos'],['embalagem','Embalagem'],['fotos_salvado','Fotos salvado'],['fotos_medidas','Fotos medidas'],['videos_medidas','Vídeos medidas']]);
   assert.equal(e.selo('fotos').textContent,'3 fotos1 vídeo');
   const desc=mk.querySelector('.product-descricao-curta');
   assert.equal(desc.querySelector('.field-title').textContent,'Descrição curta');
@@ -2669,7 +2669,7 @@ test('M-126/M-251: z0400 without a line — Fotos and Embalagem stay off; Fotos 
   // Fotos salvado: o terceiro quadro da linha, também em produto que não é salvado. M-251: Fotos medidas, o
   // quarto, igual aos vizinhos.
   const mk=d.querySelector('[data-product-section=characteristics] .product-group[data-grupo=marketing]>.product-group-cells');
-  assert.deepEqual([...mk.children].map(c=>[c.dataset.campo,c.querySelector('label').firstChild.textContent,c.querySelector('label').className]),[['fotos','Fotos','p2-midia-cell'],['embalagem','Embalagem','p2-midia-cell'],['fotos_salvado','Fotos salvado','p2-midia-cell'],['fotos_medidas','Fotos medidas','p2-midia-cell']]);
+  assert.deepEqual([...mk.children].map(c=>[c.dataset.campo,c.querySelector('label').firstChild.textContent,c.querySelector('label').className]),[['fotos','Fotos','p2-midia-cell'],['embalagem','Embalagem','p2-midia-cell'],['fotos_salvado','Fotos salvado','p2-midia-cell'],['fotos_medidas','Fotos medidas','p2-midia-cell'],['videos_medidas','Vídeos medidas','p2-midia-cell']]);
   const salvado=e.selo('fotos_salvado');assert.equal(salvado.tagName,'BUTTON');assert.equal(salvado.textContent,'+ Adicionar');assert.ok(salvado.classList.contains('is-vazio'));
   // Clicar pede à moldura a janela pelo código e pelo quadro (não pela linha); nada vai ao ERP.
   salvado.click();medidas.click();
@@ -3425,7 +3425,8 @@ function fabricanteComoServidor(v){
 // `regras` = as respostas do GET por código; `guardado` = o produto_modelo_fabricante por sku_base;
 // `semChave` = o DaVinci de antes (o GET sem a chave). `srv.segurar` segura a resposta do próximo PUT;
 // `srv.segurarGet` a do próximo GET; `srv.recusa` = a recusa do próximo PUT.
-async function fabricanteEditor(products,{regras,guardado={},midias={},consulta,status=200,semChave=false,abrir}={}){
+// `videos` (M-454) = o videos_medidas_url por sku_base; sem ele, o GET não traz a chave.
+async function fabricanteEditor(products,{regras,guardado={},midias={},videos,consulta,status=200,semChave=false,abrir}={}){
   products=Array.isArray(products)?products:[products];
   const ctx=await setup({products,categories:categoriasM73,...(consulta?{consulta}:{})});
   const w=ctx.dom.window,calls=[],posted=[],srv={recusa:null,segurar:null,segurarGet:null};w.HTMLElement.prototype.scrollIntoView=()=>{};
@@ -3433,7 +3434,7 @@ async function fabricanteEditor(products,{regras,guardado={},midias={},consulta,
   Object.defineProperty(w,'parent',{configurable:true,get:()=>parent});w.document.body.classList.add('embedded');
   const banco={...guardado},plain=w.fetch;
   const reply=(st,body)=>({ok:st<400,status:st,json:async()=>JSON.parse(JSON.stringify(body??null))});
-  const resposta=sku=>{const r=comoServidorM142(regras[sku]);if(!semChave)r.produto_modelo_fabricante=banco[r.sku_base]??null;return r;};
+  const resposta=sku=>{const r=comoServidorM142(regras[sku]);if(!semChave)r.produto_modelo_fabricante=banco[r.sku_base]??null;if(videos)r.videos_medidas_url=videos[r.sku_base]??null;return r;};
   w.fetch=async(url,options={})=>{
     url=String(url);const path=url.split('?')[0],method=options.method||'GET',body=options.body?JSON.parse(options.body):undefined;
     if(path==='/api/produto-regras/lista')return reply(404,{});
@@ -3450,6 +3451,11 @@ async function fabricanteEditor(products,{regras,guardado={},midias={},consulta,
         const r=fabricanteComoServidor(body.produto_modelo_fabricante);
         if(r.erro)return reply(400,{detail:{code:'produto_modelo_fabricante_invalido',message:r.erro}});
         banco[regras[sku].sku_base]=r.v;
+      }
+      if('videos_medidas_url' in body){
+        const link=String(body.videos_medidas_url??'').trim();
+        if(link&&!/^https:\/\/[^\s"'<>]+$/i.test(link))return reply(400,{detail:{code:'videos_medidas_url_invalido',message:MSG_VIDEO}});
+        videos[regras[sku].sku_base]=link||null;
       }
     }else if(srv.segurarGet){const h=srv.segurarGet;srv.segurarGet=null;await h;}
     return reply(200,resposta(sku));
@@ -3538,7 +3544,7 @@ test('M-251: z2826 (Uranyx C3, without cost center) — white empty box without 
   assert.equal(e.notice(),`Produto modelo fabricante de z2826: ${texto}.`);
   // Fotos medidas: a 4ª caixa de Características, "+ Adicionar", e abre a janela pelo código.
   const mk=d.querySelector('[data-product-section=characteristics] .product-group[data-grupo=marketing]>.product-group-cells');
-  assert.deepEqual([...mk.children].map(c=>[c.dataset.campo,c.querySelector('label').firstChild.textContent,c.querySelector('label').className]),[['fotos','Fotos','p2-midia-cell'],['embalagem','Embalagem','p2-midia-cell'],['fotos_salvado','Fotos salvado','p2-midia-cell'],['fotos_medidas','Fotos medidas','p2-midia-cell']]);
+  assert.deepEqual([...mk.children].map(c=>[c.dataset.campo,c.querySelector('label').firstChild.textContent,c.querySelector('label').className]),[['fotos','Fotos','p2-midia-cell'],['embalagem','Embalagem','p2-midia-cell'],['fotos_salvado','Fotos salvado','p2-midia-cell'],['fotos_medidas','Fotos medidas','p2-midia-cell'],['videos_medidas','Vídeos medidas','p2-midia-cell']]);
   const medidas=e.cell('fotos_medidas').querySelector('.p2-midia');
   assert.deepEqual([medidas.tagName,medidas.textContent,medidas.classList.contains('is-vazio')],['BUTTON','+ Adicionar',true]);
   medidas.click();assert.deepEqual(e.posted.at(-1)[0],{tipo:'erp-abrir-midias',sku:'z2826',quadro:'medidas'});
@@ -3609,6 +3615,144 @@ test('M-251: a late answer of another product does not touch the open one; the v
   assert.ok(srv.caixa());assert.equal(srv.caixa().disabled,false);
   assert.equal(srv.document.querySelector('[data-campo=fotos_medidas]'),null);
   assert.ok(srv.document.querySelector('[data-product-section=characteristics] [data-campo=fotos_salvado] .p2-midia'));
+});
+
+// M-454 (04/12/2026): "Vídeos medidas", a 5ª caixa da aba Especificações: o link do vídeo das medidas
+// (videos_medidas_url das regras do produto, M-452), que o administrador cola e todos abrem.
+const MSG_VIDEO='Cole um link que comece com https://',MEGA='https://mega.nz/file/AbC#xyz';
+const b05720=(extra={})=>fullProduct({sku:'b057.20',name:'Mala Vertical M7 tamanho 20 - Preta',category:{version:1,id:'c1',path:[{name:'Malas'}]},price_table:null,...extra});
+const regrasB05720=(extra={})=>regrasB0018({sku:'b057.20',sku_base:'b057.20',china:null,...extra});
+async function videoEditor({link=null,produto=b05720(),pode=true,...opcoes}={}){
+  const videos={'b057.20':link},e=await fabricanteEditor(produto,{regras:{'b057.20':regrasB05720({pode_editar:pode}),'b057.20.sp':regrasB05720({sku:'b057.20.sp',pode_editar:pode}),'b001.8':regrasB0018({pode_editar:pode})},midias:{'b057.20':midiasM126('b057.20','b057.20')},videos,...opcoes});
+  // Só na aba à vista a caixa pega o foco.
+  const d=e.document,abre=async sku=>{if(sku)await e.abre(sku);d.querySelector('[data-product-edit-tab=characteristics]').click();};await abre();
+  const box=()=>e.cell('videos_medidas'),escreve=(text,k='Enter')=>{const i=box().querySelector('input');i.value=text;return e.key(i,k);};
+  return {...e,abre,videos,box,input:()=>box().querySelector('input'),texto:()=>box().querySelector('label').textContent.replace('Vídeos medidas',''),abrir:()=>box().querySelector('[data-p2-video-abrir]').click(),escreve,
+    // O clique fora: o foco sai da caixa (e o timer dela roda).
+    fora:async()=>{d.activeElement.blur();await new Promise(r=>setTimeout(r,5));},
+    videoPuts:()=>e.puts().map(([,body])=>body),vizinhas:()=>['fotos','embalagem','fotos_salvado','fotos_medidas'].map(c=>e.cell(c).innerHTML)};
+}
+
+test('M-454 itens 1, 2, 3 e 8: Vídeos medidas é a última caixa, com o rótulo e o "+ Adicionar" das outras; o administrador cola o link e o Enter grava só ele, uma vez, também no modo Consulta; abrir e fechar não mexe nas vizinhas',async()=>{
+  const e=await videoEditor({consulta:{active:true}}),d=e.document;withRealCss(d);
+  const css=(el,...k)=>{const s=e.w.getComputedStyle(el);return k.map(x=>s[x]);};
+  assert.ok(d.querySelector('#product-edit-form.read-only'));
+  assert.equal(e.cell('fotos_medidas').nextElementSibling,e.box());assert.equal(e.box().nextElementSibling,null);
+  assert.equal(e.box().className,e.cell('fotos_medidas').className);
+  for(const k of ['display','gap','gridTemplateRows','fontSize','fontWeight'])assert.deepEqual(css(e.box().querySelector('label'),k),css(e.cell('fotos_medidas').querySelector('label'),k),k);
+  const mais=e.box().querySelector('.p2-midia'),outro=e.cell('fotos_medidas').querySelector('.p2-midia');
+  assert.deepEqual([mais.tagName,mais.type,mais.className,mais.textContent],['BUTTON','button',outro.className,'+ Adicionar']);assert.equal(outro.textContent,'+ Adicionar');
+  const antes=e.vizinhas();e.abrir();
+  const i=e.input();
+  assert.deepEqual([i.value,i.name,i.type,i.disabled,i.hasAttribute('maxlength'),i.getAttribute('aria-label')],['','','text',false,false,'Vídeos medidas']);
+  assert.equal(d.activeElement,i,'com o cursor');assert.equal(e.texto(),'','a caixa fica no lugar do selo');
+  assert.deepEqual(css(i,'width','height','fontSize','borderRadius','borderTopWidth','pointerEvents','backgroundColor'),['100%','28px','12px','4px','0.75px','auto','rgb(255, 255, 255)']);
+  assert.equal(css(e.box().querySelector('label'),'gridTemplateRows')[0],'auto 28px','a altura da linha não muda');
+  assert.equal(e.escreve(` ${MEGA} `).defaultPrevented,true);e.key(i,'Enter');await e.fora();await ticks();
+  assert.deepEqual(e.puts(),[['/api/produto-regras/b057.20?categoria=Malas',{videos_medidas_url:MEGA}]],'o 2º Enter e o clique fora não gravam de novo');
+  assert.equal(e.texto(),'Ver vídeoTrocar');assert.equal(e.notice(),'Vídeos medidas de b057.20: link gravado.');assert.equal(e.erro(),false);
+  assert.deepEqual(e.vizinhas(),antes);assert.equal(mudouM362(e),false);assert.deepEqual(e.requests,[]);
+});
+
+test('M-454 itens 3 e 5: Trocar abre a caixa com o link atual; Esc, clique fora e Enter sem mudança não gravam; trocar de janela não fecha; vazia e Enter apaga',async()=>{
+  const e=await videoEditor({link:MEGA}),d=e.document,antes=e.vizinhas();
+  for(const desiste of [async()=>e.escreve('https://outro.com','Escape'),async()=>{e.input().value='https://outro.com';await e.fora();},async()=>e.escreve(`  ${MEGA} `)]){
+    e.abrir();assert.equal(e.input().value,MEGA);assert.deepEqual([e.input().selectionStart,e.input().selectionEnd],[0,MEGA.length],'colar troca o link inteiro');
+    await desiste();await ticks();
+    assert.equal(e.input(),null);assert.equal(e.texto(),'Ver vídeoTrocar');assert.equal(e.box().querySelector('a').getAttribute('href'),MEGA);
+  }
+  // Ir copiar o link em outra janela: o navegador avisa a saída, mas a caixa continua com o foco da página.
+  e.abrir();e.input().value='https://me';e.input().dispatchEvent(new e.w.FocusEvent('focusout',{bubbles:true}));await new Promise(r=>setTimeout(r,5));
+  assert.equal(e.input().value,'https://me');
+  assert.deepEqual(e.puts(),[]);
+  e.escreve('  ');await ticks();
+  assert.deepEqual(e.videoPuts(),[{videos_medidas_url:null}]);assert.equal(e.texto(),'+ Adicionar');assert.equal(e.notice(),'Vídeos medidas de b057.20: link apagado.');
+  assert.equal(e.videos['b057.20'],null);assert.deepEqual(e.vizinhas(),antes);
+  // Sem link, vazia e Enter: nada a apagar.
+  e.abrir();e.escreve('');await ticks();assert.equal(e.puts().length,1);assert.equal(e.texto(),'+ Adicionar');
+});
+
+test('M-454 item 7: recusado, a mensagem do DaVinci em vermelho e a caixa aberta com o texto e o foco; corrigido, grava; o foco não sai de outro campo',async()=>{
+  const e=await videoEditor({link:MEGA}),d=e.document;
+  e.abrir();e.escreve('mega.nz/file/x');const i=e.input();
+  assert.deepEqual([i.readOnly,i.getAttribute('aria-busy')],[true,'true']);
+  e.key(i,'Escape');assert.equal(e.input(),i,'gravando, o Esc não fecha');await ticks();
+  assert.equal(e.notice(),MSG_VIDEO);assert.ok(e.erro());
+  assert.equal(e.input(),i);assert.deepEqual([i.value,i.readOnly,i.hasAttribute('aria-busy')],['mega.nz/file/x',false,false]);assert.equal(d.activeElement,i);
+  // A pessoa saiu da caixa enquanto gravava: para o nada, o foco volta; para outro campo, fica nele.
+  const ean=e.cell('ean').querySelector('input');
+  for(const [sai,foco] of [[()=>i.blur(),i],[()=>ean.focus(),ean]]){
+    let solta;e.srv.segurar=new Promise(r=>{solta=r;});
+    e.key(i,'Enter');sai();await new Promise(r=>setTimeout(r,5));solta();await ticks();
+    assert.equal(e.input(),i);assert.equal(d.activeElement,foco);
+  }
+  i.focus();e.escreve('https://mega.nz/file/novo');await ticks();
+  assert.equal(e.texto(),'Ver vídeoTrocar');assert.equal(e.videos['b057.20'],'https://mega.nz/file/novo');assert.equal(e.erro(),false);
+});
+
+test('M-454: o redesenho da tela não fecha a caixa aberta: volta a mesma, com o texto e o foco, também quando o cadastro se abre de novo; não volta depois de gravar nem em outra abertura do produto',async()=>{
+  const e=await videoEditor(),i=(e.abrir(),e.input()),busca=e.w.fetch;i.value=MEGA;i.setSelectionRange(3,3);
+  const volta=()=>assert.deepEqual([e.input()===i,e.box().querySelectorAll('input').length,e.document.activeElement===i],[true,1,true]);
+  e.w.__erp('render()');volta();assert.deepEqual([i.value,i.selectionStart],[MEGA,3]);
+  // O /state da produção traz o produto leve: "Abrindo…" até o inteiro chegar.
+  e.w.fetch=async(url,o)=>String(url).endsWith('/full')?{ok:true,status:200,json:async()=>b05720()}:busca(url,o);
+  const leve=()=>{e.w.__erp("delete fullProducts['b057.20'];state.products[0].light=true;render()");assert.match(e.document.getElementById('content').textContent,/Abrindo b057\.20/);};
+  leve();await ticks();volta();
+  // Recusado depois de um redesenho: a caixa continua com o texto.
+  e.escreve('mega.nz/x');e.w.__erp('render()');await ticks();
+  volta();assert.deepEqual([i.value,i.readOnly,e.notice()],['mega.nz/x',false,MSG_VIDEO]);
+  // Gravado enquanto o cadastro se abria de novo: vem o selo.
+  e.escreve(MEGA);leve();await ticks();
+  assert.equal(e.texto(),'Ver vídeoTrocar');assert.deepEqual(e.videoPuts(),[{videos_medidas_url:'mega.nz/x'},{videos_medidas_url:MEGA}]);
+  e.abrir();e.input().value='https://outro';e.w.__erp('productClosed()');await e.abre('b057.20');assert.equal(e.texto(),'Ver vídeoTrocar');
+});
+
+test('M-454 itens 4 e 6: Ver vídeo abre em aba nova com o link no title; link com aspas não vira HTML; sem https:// é "—"; quem não é administrador só abre; DaVinci sem o campo, fora do ar ou lendo',async()=>{
+  const e=await videoEditor({link:MEGA}),a=e.box().querySelector('a');
+  assert.deepEqual([a.textContent,a.getAttribute('href'),a.target,a.title,a.className],['Ver vídeo',MEGA,'_blank',MEGA,'p2-midia is-ok']);assert.match(a.rel,/noopener/);
+  withRealCss(e.document);const s=e.w.getComputedStyle(a);
+  assert.deepEqual([s.fontSize,s.fontWeight,s.height,s.borderRadius,s.backgroundColor],['11px','500','20px','4px','rgb(240, 249, 255)']);
+  const t=e.w.getComputedStyle(e.box().querySelector('button'));assert.deepEqual([t.fontSize,t.fontWeight,t.color,t.borderTopWidth],['11px','500','var(--tema-texto)','0px']);
+  // O rótulo não leva o clique para o Trocar.
+  assert.equal(e.box().querySelector('label').control,null);e.box().querySelector('label').click();assert.equal(e.input(),null);
+  a.addEventListener('click',ev=>ev.preventDefault());a.click();assert.equal(e.input(),null);assert.deepEqual(e.posted,[]);
+  const ruim='https://x.com/"onmouseover="alert(1)"><img src=x onerror=alert(1)>',aspas=await videoEditor({link:ruim}),la=aspas.box().querySelector('a');
+  assert.deepEqual([la.getAttribute('href'),la.title,la.hasAttribute('onmouseover'),aspas.box().querySelector('img')],[ruim,ruim,false,null]);
+  aspas.abrir();assert.equal(aspas.input().value,ruim);assert.equal(aspas.box().querySelector('img'),null);
+  for(const link of ['http://mega.nz/x','javascript:alert(1)','mega.nz/x']){
+    const x=await videoEditor({link,pode:false});assert.equal(x.texto(),'—',link);assert.equal(x.box().querySelector('a,button'),null);
+    const adm=await videoEditor({link});assert.equal(adm.texto(),'—Trocar','o administrador conserta');assert.equal(adm.box().querySelector('a'),null);
+  }
+  assert.equal((await videoEditor({link:'HTTPS://mega.nz/x',pode:false})).texto(),'Ver vídeo');
+  const v=await videoEditor({link:MEGA,pode:false,consulta:{active:true}});
+  assert.equal(v.texto(),'Ver vídeo');assert.equal(v.box().querySelector('a').getAttribute('href'),MEGA);assert.equal(v.box().querySelector('button,input'),null);
+  assert.equal((await videoEditor({pode:false})).texto(),'—');
+  assert.equal((await videoEditor({videos:undefined})).texto(),'—','DaVinci de antes');
+  assert.equal((await videoEditor({status:503})).texto(),'—');
+});
+
+test('M-454 itens 9 e 10: o link chega com as regras do produto; as fotos que chegam não mexem na caixa aberta; a resposta de um produto não cai no outro; com a tag de envio vale o do código sem ela; no serviço não aparece',async()=>{
+  const e=await videoEditor({link:MEGA,produto:[b05720(),b05720({sku:'b057.20.sp'}),b0018()],abrir:'b001.8'});
+  assert.equal(e.texto(),'+ Adicionar');
+  let solta;e.srv.segurarGet=new Promise(r=>{solta=r;});await e.abre('b057.20');
+  assert.equal(e.texto(),'…');solta();await ticks();assert.equal(e.texto(),'Ver vídeoTrocar');
+  // As fotos que chegam redesenham as outras caixas.
+  e.abrir();const i=e.input();i.value='https://mega.nz/fi';i.setSelectionRange(3,3);
+  const selo=e.cell('fotos_medidas').querySelector('.p2-midia');e.dom.window.__erp('refreshProductMediaCells()');
+  assert.notEqual(e.cell('fotos_medidas').querySelector('.p2-midia'),selo);
+  assert.equal(e.input(),i);assert.deepEqual([i.value,i.selectionStart,e.document.activeElement===i],['https://mega.nz/fi',3,true]);
+  e.dom.window.__erp("loadProductRules('b057.20',true)");await ticks();assert.equal(e.input(),i);
+  // Grava e, antes da resposta, outro produto abre com a caixa aberta.
+  e.srv.segurar=new Promise(r=>{solta=r;});e.escreve('https://mega.nz/file/2');await ticks();
+  e.dom.window.__erp("openProductBySku('b001.8')");await e.abre();await ticks();
+  assert.equal(e.texto(),'+ Adicionar');e.abrir();e.input().value='https://outro';
+  solta();await ticks();
+  assert.equal(e.input().value,'https://outro');e.key(e.input(),'Escape');assert.equal(e.texto(),'+ Adicionar');
+  assert.deepEqual(e.videos,{'b057.20':'https://mega.nz/file/2'});
+  await e.abre('b057.20.sp');assert.equal(e.box().querySelector('a').getAttribute('href'),'https://mega.nz/file/2');
+  e.abrir();e.escreve('');await ticks();assert.equal(e.puts().at(-1)[0],'/api/produto-regras/b057.20.sp?categoria=Malas');
+  await e.abre('b057.20');assert.equal(e.texto(),'+ Adicionar');
+  const s=await videoEditor({produto:b05720({kind:'service'})});assert.equal(s.box(),null);assert.ok(s.cell('fotos_salvado'));
 });
 
 // M-276 (02/12/2026): o NCM digitado no grupo VENDA, entre Condição de venda e DUIMP padrão (que passa a

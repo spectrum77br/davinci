@@ -75,6 +75,9 @@ body[data-product-editor=true] header h1:before{content:none}
 .p2-midia.is-ok{border-color:rgb(186,230,253);background:rgb(240,249,255);color:rgb(7,89,133)}
 .p2-midia:disabled{opacity:.5;cursor:not-allowed}.p2-midia[aria-busy=true]{cursor:default}
 .p2-midia-none{font-size:12px;font-weight:400;color:rgb(107,114,128)}
+/* M-454 (04/12/2026): "Ver vídeo" no tamanho do selo que abre algo da lista (.p2-list-midia), com o "Trocar" ao lado. */
+.p2-video{display:inline-flex;align-items:center;gap:8px;white-space:nowrap}
+.p2-video>.p2-midia{min-width:0;height:20px;padding:1px 8px;border-width:.75px;border-radius:4px;font-size:11px}
 /* M-74 (26/11/2026): Condição de venda (ex-"Condição especial", M-123) e DUIMP padrão do produto (a Margem
    mín saiu da tela na M-122). Em branco mostram o herdado da categoria de venda em cinza (placeholder). São do DaVinci, então
    continuam editáveis (para o administrador) no modo Consulta, onde o resto do cadastro trava. */

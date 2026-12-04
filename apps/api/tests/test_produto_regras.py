@@ -500,6 +500,7 @@ async def test_migration_0516_view_igual_com_tabela_vazia_e_produto_na_frente(db
                     and "produto_modelo_id" not in str(x)
                     and "produto_modelo_fabricante" not in str(x)
                     and "ncm" not in str(x)
+                    and "videos_medidas_url" not in str(x)  # 0565 (M-452, 04/12/2026)
                 ]
                 for k, v in (await _estrutura(db, TEST_SCHEMA, tabela)).items()
             }

@@ -173,6 +173,13 @@ com `prioridade_estoque`, que é o 1º da regra geral.
   obrigatórios; tudo ou nada; grava só a linha que mudou. Versão velha: 409 `regras_mudaram`.
   Recusas: 400 no formato `_erro`, com as frases da tela. Trocar o 1º vale na hora para o robô da
   prioridade, como no PUT do cadastro.
+
+M-452 (04/12/2026, migration 0565): os VÍDEOS MEDIDAS (`videos_medidas_url`), o link de um vídeo,
+pela mesma chave sku_base (vale para o código em todas as tags; o kit tem o seu). O GET e a resposta
+do PUT devolvem o link ou null. O PUT grava a chave, só administrador, com Histórico: sem os espaços
+das pontas; vazio, só espaços ou null apagam; só link https com nome de site, sem espaço, aspas, <,
+> nem caractere de controle, até 500 letras. O resto é 400 `videos_medidas_url_invalido`, e nada do
+mesmo PUT é gravado. Não confere se o link abre.
 """
 
 from __future__ import annotations
@@ -180,6 +187,7 @@ from __future__ import annotations
 from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Annotated, Any
+from urllib.parse import urlparse
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
@@ -210,6 +218,7 @@ from app.models.produto_regras import (
     MEDIDA_ANUNCIO_MAX,
     MEDIDAS_ANUNCIO,
     PRODUTO_MODELO_FABRICANTE_MAX,
+    VIDEOS_MEDIDAS_URL_MAX,
 )
 from app.schemas.segments import _limpar_duimp_padrao
 from app.services import categorias_venda
@@ -366,6 +375,35 @@ def _produto_modelo_fabricante(v: Any) -> str | None:
             f"O texto pode ter até {PRODUTO_MODELO_FABRICANTE_MAX} letras.",
         )
     return texto
+
+
+def _videos_medidas_url(v: Any) -> str | None:
+    """M-452: o link de Vídeos medidas, sem os espaços das pontas; vazio, só espaços ou null → None
+    (apaga). Só https com nome de site; o resto é recusado (400, nada gravado)."""
+    if v is None:
+        return None
+    texto = v.strip() if isinstance(v, str) else None
+    if texto == "":
+        return None
+    if texto is None or not _link_https(texto):
+        raise _erro("videos_medidas_url_invalido", "Cole um link que comece com https://")
+    if len(texto) > VIDEOS_MEDIDAS_URL_MAX:
+        raise _erro(
+            "videos_medidas_url_invalido",
+            f"Link muito longo (até {VIDEOS_MEDIDAS_URL_MAX} letras)",
+        )
+    return texto
+
+
+def _link_https(texto: str) -> bool:
+    # isprintable: fora quebra de linha, tabulação, NUL e os outros caracteres que não aparecem.
+    if not texto.isprintable() or any(c in texto for c in " \"'<>"):
+        return False
+    try:
+        partes = urlparse(texto)
+        return partes.scheme == "https" and bool(partes.hostname)
+    except ValueError:  # ex.: "https://[x"
+        return False
 
 
 _MSG_CERTIFICADO = (
@@ -704,6 +742,8 @@ async def _saida(
         # M-250: o Produto modelo fabricante digitado (None = vazio ou sem registro). Nunca o
         # modelo da Importação (`china.modelo`, abaixo, que a tela mostra em cinza como sugestão).
         "produto_modelo_fabricante": regra.produto_modelo_fabricante if regra else None,
+        # M-452: o link de Vídeos medidas (None = vazio ou sem registro).
+        "videos_medidas_url": regra.videos_medidas_url if regra else None,
         # M-273: o NCM do produto, só os 8 algarismos (None = vazio ou sem registro). Nada lê.
         "ncm": regra.ncm if regra else None,
         # M-124: as medidas do ANÚNCIO (cm e kg; None = vazio). A medida Real é a do ERP.
@@ -787,6 +827,7 @@ async def gravar(
         "produto_modelo_id",  # M-210
         "produto_modelo_fabricante",  # M-250
         "ncm",  # M-273
+        "videos_medidas_url",  # M-452
     }
     if sobra:
         raise _erro("campo_desconhecido", f"Campo que não existe aqui: {', '.join(sorted(sobra))}.")
@@ -829,6 +870,8 @@ async def gravar(
         novos["produto_modelo_fabricante"] = _produto_modelo_fabricante(
             corpo["produto_modelo_fabricante"]
         )
+    if "videos_medidas_url" in corpo:  # M-452: link https; vazio apaga.
+        novos["videos_medidas_url"] = _videos_medidas_url(corpo["videos_medidas_url"])
     if "ncm" in corpo:  # M-273: só os 8 algarismos; "" ou null apaga.
         try:
             novos["ncm"] = pncm.limpar(corpo["ncm"])

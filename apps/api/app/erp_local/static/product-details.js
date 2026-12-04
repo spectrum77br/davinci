@@ -573,14 +573,70 @@ function productQuadroSelo(product,quadro){
 // depois de "Fotos salvado", igual às vizinhas (p2-midia-cell). No serviço continua sem aparecer (vazio:
 // a caixa nem entra na aba; Fotos salvado aparece).
 const productQuadroMedidas=product=>product.kind==='service'?'':`<label class="p2-midia-cell">Fotos medidas${productQuadroSelo(product,'medidas')}</label>`;
-function productMediaCells(product){
- return {fotos:`<label class="p2-midia-cell">Fotos${productMediaSelo(product,'fotos')}</label>`,embalagem:`<label class="p2-midia-cell">Embalagem${productMediaSelo(product,'embalagens')}</label>`,fotos_salvado:`<label class="p2-midia-cell">Fotos salvado${productQuadroSelo(product,'salvado')}</label>`,fotos_medidas:productQuadroMedidas(product)};
+// M-454 (04/12/2026): "Vídeos medidas", a 5ª caixa: o link do vídeo (videos_medidas_url das regras do produto, pelo
+// código sem a tag; funciona no modo Consulta). Todos abrem pelo "Ver vídeo"; só o administrador põe e troca, numa
+// caixa de texto no lugar do selo: Enter grava (vazia apaga), Esc ou clique fora desiste. Sem https:// não abre.
+// for="": sem ele, o clique no rótulo e o mouse em cima do "Ver vídeo" valeriam para o "Trocar".
+const productVideoLink=sku=>String(productRulesData[sku]?.data?.videos_medidas_url??'').trim();
+function productVideoMedidas(product){
+ if(product.kind==='service')return '';
+ const {d,busy}=productMenuInfo(product),url=productVideoLink(product.sku),edit=!!d?.pode_editar&&Object.hasOwn(d,'videos_medidas_url');
+ if(edit&&!url)return '<label class="p2-midia-cell">Vídeos medidas<button type="button" class="p2-midia is-vazio" data-p2-video-abrir title="Colar o link do vídeo">+ Adicionar</button></label>';
+ const selo=busy?'<span class="p2-midia is-ver" aria-busy="true">…</span>':/^https:\/\//i.test(url)?`<a class="p2-midia is-ok" href="${esc(url)}" target="_blank" rel="noopener noreferrer" title="${esc(url)}">Ver vídeo</a>`:'<span class="p2-midia-none">—</span>';
+ return `<label class="p2-midia-cell" for="">Vídeos medidas${url?`<span class="p2-video">${selo}${edit?'<button type="button" class="p2-envio-link" data-p2-video-abrir>Trocar</button>':''}</span>`:selo}</label>`;
 }
-function refreshProductMediaCells(){
+function productMediaCells(product){
+ return {fotos:`<label class="p2-midia-cell">Fotos${productMediaSelo(product,'fotos')}</label>`,embalagem:`<label class="p2-midia-cell">Embalagem${productMediaSelo(product,'embalagens')}</label>`,fotos_salvado:`<label class="p2-midia-cell">Fotos salvado${productQuadroSelo(product,'salvado')}</label>`,fotos_medidas:productQuadroMedidas(product),videos_medidas:productVideoMedidas(product)};
+}
+// A caixa de texto aberta (Vídeos medidas) fica como está: com o digitado, o cursor e o foco.
+function refreshProductMediaCells(campos=['fotos','embalagem','fotos_salvado','fotos_medidas','videos_medidas']){
  const form=document.getElementById('product-edit-form'),product=state?.products?.find(p=>p.sku===editingProduct);
  if(!form||!product)return;
  const cells=productMediaCells(product);
- for(const campo of ['fotos','embalagem','fotos_salvado','fotos_medidas']){const box=form.querySelector(`[data-campo=${campo}]`);if(box)box.innerHTML=cells[campo];}
+ for(const campo of campos){const box=form.querySelector(`[data-campo=${campo}]`);if(box&&!box.querySelector('[data-p2-video]'))box.innerHTML=cells[campo];}
+}
+// Só a caixa do vídeo: refazer as vizinhas no meio de um clique nelas perderia o clique.
+function productVideoClose(input){input.remove();refreshProductMediaCells(['videos_medidas']);}
+// Todo desenho da tela (render, app.js) refaz o cadastro: a caixa aberta volta a mesma, com o digitado e o foco. Com o
+// cadastro se abrindo de novo ("Abrindo…"), espera por ele; não volta em outro produto nem se já gravou (productVideoClose).
+let productVideoOpen=null;
+function productVideoTake(){
+ const input=productForm()?.querySelector('[data-p2-video]');
+ if(input)productVideoOpen={sku:editingProduct,input,label:input.closest('label'),focus:document.activeElement===input};
+}
+function productVideoPut(){
+ const open=productVideoOpen,box=productForm()?.querySelector('[data-campo=videos_medidas]');
+ if(!open||open.sku!==editingProduct||!open.label.contains(open.input)){productVideoOpen=null;return;}
+ if(!box)return;
+ productVideoOpen=null;box.replaceChildren(open.label);if(open.focus)open.input.focus();
+}
+document.addEventListener('click',e=>{
+ const abrir=e.target.closest?.('[data-p2-video-abrir]');if(!abrir)return;
+ e.preventDefault();
+ // Sem limite de letras: um link cortado ao colar seria gravado quebrado (o DaVinci recusa o longo demais).
+ const box=abrir.closest('[data-campo]');box.innerHTML=`<label class="p2-midia-cell p2-regra" for="">Vídeos medidas<input data-p2-video autocomplete="off" spellcheck="false" aria-label="Vídeos medidas" value="${esc(productVideoLink(editingProduct))}"></label>`;
+ const input=box.querySelector('input');input.focus();input.select();
+});
+// O clique fora. O timer deixa o foco assentar: trocar de janela para copiar o link não tira a caixa do foco.
+document.addEventListener('focusout',e=>{
+ const input=e.target.closest?.('[data-p2-video]');
+ if(input)setTimeout(()=>{if(input.isConnected&&!input.readOnly&&document.activeElement!==input)productVideoClose(input);});
+});
+document.addEventListener('keydown',e=>{
+ const input=e.target.closest?.('[data-p2-video]');if(!input)return;
+ if(e.key==='Enter'){e.preventDefault();saveProductVideo(input);}
+ if(e.key==='Escape'&&!input.readOnly)productVideoClose(input);
+});
+// Gravando, a caixa fica travada (readOnly): nem o 2º Enter nem o clique fora fazem nada. Recusado, continua
+// aberta com o texto e o foco (sem tirar a pessoa do campo em que ela já estiver digitando).
+function saveProductVideo(input){
+ const sku=editingProduct,typed=input.value.trim();
+ if(input.readOnly)return;
+ if(typed===productVideoLink(sku)){productVideoClose(input);return;}
+ input.readOnly=true;input.setAttribute('aria-busy','true');
+ rulesRequest('PUT',rulesUrl(sku),{videos_medidas_url:typed||null})
+  .then(data=>{productRulesData[sku]={state:'ok',data};message(`Vídeos medidas de ${data.sku_base}: link ${data.videos_medidas_url?'gravado':'apagado'}.`);productVideoClose(input);})
+  .catch(e=>{message(e.message,true);input.readOnly=false;input.removeAttribute('aria-busy');if(!document.activeElement?.matches(':read-write'))input.focus();});
 }
 document.addEventListener('click',e=>{
  const selo=e.target.closest?.('[data-p2-quadro]');if(!selo)return;
@@ -640,7 +696,7 @@ function loadProductRules(sku,force=false){
  fetch(rulesUrl(sku),{credentials:'same-origin',headers:{Accept:'application/json'}})
   .then(r=>r.ok?r.json():Promise.reject(new Error(String(r.status))))
   .then(data=>{productRulesData[sku]=data&&data.sku_base?{state:'ok',data}:{state:'erro'};},()=>{if(productRulesData[sku]?.state!=='ok')productRulesData[sku]={state:'erro'};})
-  .finally(()=>{refreshProductRulesCells();refreshProductMenuCells();refreshProductConditions();});
+  .finally(()=>{refreshProductRulesCells();refreshProductMenuCells();refreshProductConditions();refreshProductMediaCells(['videos_medidas']);});
 }
 // 0,125 → "12,5"; vazio → "".
 const rulePct=frac=>frac===null||frac===undefined||frac===''?'':String(Math.round(Number(frac)*10000)/100).replace('.',',');
@@ -1832,6 +1888,7 @@ function productBlur(){const a=document.activeElement;if(a?.closest?.('#product-
 // Todo desenho da tela (render, app.js) refaz o cadastro: o mexido é guardado antes e posto de volta depois.
 // O não mexido pega o valor novo. As peças voltam pelo código: as de outra pessoa ficam.
 function productDraftTake(){
+ productVideoTake();
  const form=productForm(),moved=productChanges(form);
  if(!form){if(productDraft?.sku!==editingProduct)productDraft=null;return;}
  if(!moved.length){productDraft=null;return;}
@@ -1847,6 +1904,7 @@ function productDraftTake(){
  productDraft=draft;
 }
 function productDraftPut(){
+ productVideoPut();
  if(page!=='products'||!editingProduct)productNoteDrop();
  const form=productForm(),draft=productDraft;if(!form||!draft)return;
  productDraft=null;

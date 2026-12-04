@@ -105,6 +105,10 @@ o que elas mudariam em cada pedido. São tabelas próprias: nada muda em `produt
 regra geral continua sendo `prioridade_estoque`. O robô da prioridade só troca pelas regras com a
 chave em "ativo" (M-367); em "observar" ele registra o que elas mudariam (M-360,
 services/prioridade_regras_robo).
+
+M-452 (04/12/2026, migration 0565): `produto_regras.videos_medidas_url`, o link do vídeo de medidas
+do produto (https, até 500 letras; vazio = NULL). Só o administrador grava (PUT
+/api/produto-regras/{sku}); as fotos continuam em `produto_midias`.
 """
 
 from datetime import date, datetime, time
@@ -166,6 +170,8 @@ MODELO_MAX = 120
 # M-250 (migration 0546): o Produto modelo fabricante digitado (até 60 letras, sem contar os espaços
 # das pontas, que a rota tira).
 PRODUTO_MODELO_FABRICANTE_MAX = 60
+# M-452 (migration 0565): o link de Vídeos medidas, sem contar os espaços das pontas.
+VIDEOS_MEDIDAS_URL_MAX = 500
 # M-292 (migration 0551): a Prioridade de estoque, a tag de venda sem o ponto. FIXOS: a migration
 # 0551 escreve o mesmo tamanho e o mesmo CHECK (as tags são os LOTES_DE_VENDA de
 # services/estoque_familia, em ordem A–Z; o teste confere).
@@ -289,6 +295,10 @@ class ProdutoRegra(Base):
     # robô da prioridade lê para trocar o item do pedido Em aberto.
     prioridade_estoque: Mapped[str | None] = mapped_column(
         String(PRIORIDADE_ESTOQUE_MAX), nullable=True
+    )
+    # M-452 (migration 0565): o link de Vídeos medidas (vazio = NULL).
+    videos_medidas_url: Mapped[str | None] = mapped_column(
+        String(VIDEOS_MEDIDAS_URL_MAX), nullable=True
     )
 
 
