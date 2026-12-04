@@ -465,6 +465,11 @@ ACOES: dict[tuple[str, str], str] = {
         "POST",
         "/api/pedidos-venda/{numero}/situacao",
     ): "mudou a situação do pedido (Pedidos)",
+    # M-439 (04/12/2026): a tabela `bancos` fica fora do gatilho e o corpo não fica (SEM_CORPO),
+    # por causa da agência e da conta.
+    ("POST", "/api/bancos"): "cadastrou um banco",
+    ("PATCH", "/api/bancos/{banco_id}"): "alterou um banco",
+    ("DELETE", "/api/bancos/{banco_id}"): "excluiu um banco",
 }
 
 # Só a frase (o evento fica se o banco mudou): GET que carimba e retorno de
@@ -556,6 +561,8 @@ SEM_CORPO = re.compile(
     # Proxy da empresa (26/09/2026): o corpo leva usuário/senha, e colar a
     # linha "ip:porta:usuario:senha" no campo IP escaparia da máscara.
     r"|^/api/companies/[^/]+/proxy$"
+    # Cadastros › Banco (M-439): o corpo leva a agência e a conta.
+    r"|^/api/bancos(/|$)"
 )
 
 # Parâmetro de caminho que é segredo: vira *** no endereço guardado.
@@ -844,6 +851,8 @@ CAMPOS: dict[str, str] = {
     # produto_cadastros mostra a tag, não o id).
     "store_info_id": "Conta",
     "flex_tag_id": "Flex (tag de envio)",
+    # M-438 (04/12/2026, migration 0562): o banco da conta e da cota (a FK mostra o nome, não o id).
+    "banco_id": "Banco",
     # M-370: o que o robô do Flex usa na conta.
     "tag_em_uso": "Flex: tag em uso",
     "cidade_em_uso": "Flex: cidade em uso",

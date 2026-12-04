@@ -26,6 +26,10 @@ def _sem_query_com_segredo(event, _hint=None):
     sair daqui de jeito nenhum, e a lista de integrações que gravam URL só
     cresce. Só apaga o que casa — o resto do trace continua útil pra
     diagnóstico.
+
+    Cadastros › Banco (M-439): o corpo do pedido também não sai, por causa da
+    agência e da conta. Na lista do scrubber, `conta` esconderia o nome da loja
+    nas outras rotas.
     """
 
     def _limpa(d) -> None:
@@ -51,6 +55,9 @@ def _sem_query_com_segredo(event, _hint=None):
     for migalha in (event.get("breadcrumbs") or {}).get("values") or []:
         _limpa(migalha.get("data") if isinstance(migalha, dict) else None)
     _limpa((event.get("contexts") or {}).get("trace", {}).get("data"))
+    pedido = event.get("request") or {}
+    if "/api/bancos" in (pedido.get("url") or ""):
+        pedido.pop("data", None)
     return event
 
 

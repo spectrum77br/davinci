@@ -12,7 +12,7 @@ from uuid import UUID
 
 from fastapi import HTTPException
 from sqlalchemy import ColumnElement, func, select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import InstrumentedAttribute
 
@@ -21,9 +21,11 @@ from app.models import Banco, Company, FinanceiroConsorcio, StoreInfo
 from app.services.pedido_transicoes import chave_az
 
 TEXTOS = ("banco", "agencia", "conta")
+LIMITE = 200  # letras em cada texto; a chave única não aceita texto enorme
 
 MSG_EMPRESA = "Escolha uma empresa cadastrada"
 MSG_VAZIO = "Preencha banco, agência e conta"
+MSG_COMPRIDO = f"Banco, agência e conta: use até {LIMITE} letras em cada"
 MSG_REPETIDO = "Esse banco já está cadastrado para essa empresa"
 MSG_OUTRO_CNPJ = "Esse banco não é da empresa do CNPJ desta conta"
 MSG_TROCA_CNPJ = "Tire o banco desta conta antes de trocar o CNPJ"
@@ -34,6 +36,13 @@ def ler_uuid(v: Any) -> UUID | None:
         return UUID(str(v))
     except ValueError:
         return None
+
+
+def _texto(valor: Any) -> str:
+    """Sem espaço nas pontas e sem o que o Postgres não grava (o \\x00 e o Unicode partido)."""
+    if not isinstance(valor, str):
+        return ""
+    return valor.replace("\x00", "").encode("utf-8", "ignore").decode().strip()
 
 
 def digitos_cnpj(cnpj: str | None) -> str:
@@ -118,12 +127,11 @@ async def gravar(session: AsyncSession, banco: Banco, campos: dict[str, Any]) ->
     )
     if apelido is None:
         raise HTTPException(400, MSG_EMPRESA)
-    textos = {}
-    for campo in TEXTOS:
-        valor = campos.get(campo, getattr(banco, campo))
-        textos[campo] = valor.replace("\x00", "").strip() if isinstance(valor, str) else ""
+    textos = {campo: _texto(campos.get(campo, getattr(banco, campo))) for campo in TEXTOS}
     if not all(textos.values()):
         raise HTTPException(400, MSG_VAZIO)
+    if max(map(len, textos.values())) > LIMITE:
+        raise HTTPException(400, MSG_COMPRIDO)
     if banco.id and empresa_id != banco.company_id:
         contas = await _em_uso(session, StoreInfo.banco_id, banco.id, "conta")
         if contas:
@@ -133,19 +141,22 @@ async def gravar(session: AsyncSession, banco: Banco, campos: dict[str, Any]) ->
         Banco.id != banco.id,
         *(func.lower(func.btrim(getattr(Banco, c))) == func.lower(v) for c, v in textos.items()),
     )
-    if await session.scalar(repetido):
-        raise HTTPException(409, MSG_REPETIDO)
-    for campo, valor in textos.items():
-        setattr(banco, campo, valor)
-    banco.company_id = empresa_id
-    session.add(banco)
     try:
+        if await session.scalar(repetido):
+            raise HTTPException(409, MSG_REPETIDO)
+        for campo, valor in textos.items():
+            setattr(banco, campo, valor)
+        banco.company_id = empresa_id
+        session.add(banco)
         await session.commit()
     except IntegrityError as e:
         await session.rollback()
         if is_unique_violation(e):
             raise HTTPException(409, MSG_REPETIDO) from None
         raise HTTPException(400, MSG_EMPRESA) from None
+    except DBAPIError as e:  # o texto do erro vai para o log e levaria a agência e a conta
+        e.hide_parameters = True
+        raise
     return apelido
 
 

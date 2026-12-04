@@ -181,6 +181,9 @@ EXCLUIDAS = re.compile(
     # Agenda de envio do ML e o prazo que sai dela (0536, 30/11/2026): lidas e
     # recalculadas pela máquina (a agenda todo dia, o prazo a cada minuto).
     r"|ml_(agenda_envio|prazo_agenda)$"
+    # Cadastros › Banco (0562, M-439): agência e conta não vão para log, e só administrador vê. A
+    # ação continua no Histórico pelo rótulo (historico/nomes.ACOES).
+    r"|bancos$"
     # O que as regras de prioridade mudariam em cada pedido (0555, 03/12/2026): escrito pelo robô da
     # prioridade a cada rodada. As regras (`produto_prioridade_regras`), de pessoas, ficam COM.
     r"|prioridade_regras_registro$)"
@@ -482,13 +485,15 @@ def a_cobrir(nomes: list[str]) -> list[str]:
     return [n for n in nomes if not EXCLUIDAS.search(n)]
 
 
-# Só as tabelas do rateio (tarefa 14), o registro do robô da prioridade (M-356) e o histórico por
-# dia da Conferência (M-433) perdem o gatilho sozinhos: entraram na EXCLUIDAS junto com a criação.
+# Só as tabelas do rateio (tarefa 14), o registro do robô da prioridade (M-356), o histórico por
+# dia da Conferência (M-433) e os bancos (M-439) perdem o gatilho sozinhos: entraram na EXCLUIDAS
+# junto com a criação.
 # Outras tabelas da EXCLUIDAS que hoje estão com o gatilho na produção
 # (organizar_ocultos/organizar_previas e mail_bridge_identities, conferido no dump de 19/11) ficam
 # como estão: tirar delas muda o Histórico de outra tela e precisa do OK do dono, item a item.
 _TIRAR_GATILHO = re.compile(
-    r"^(conciliacao_rateio(s|_origens|_partes)|prioridade_regras_registro|conferencia_dia)$"
+    r"^(conciliacao_rateio(s|_origens|_partes)|prioridade_regras_registro|conferencia_dia"
+    r"|bancos)$"
 )
 
 

@@ -3,15 +3,21 @@
 from __future__ import annotations
 
 import asyncio
+import json
+import traceback
 from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
+from sqlalchemy.exc import DBAPIError
 
+from app.historico import sql as hsql
 from app.models import Banco, Company, FinanceiroConsorcio, StoreInfo, UserRole
 from app.services.bancos import bancos_do_cnpj
+from app.services.sentry import _sem_query_com_segredo
+from tests.test_historico import _liberar, _logar
 
 BASE = "/api/bancos"
 CNPJ_A, CNPJ_B = "12345678000195", "98765432000198"
@@ -126,6 +132,86 @@ async def test_empresa_e_textos_obrigatorios(client, db, admin, empresas):
         frase = SEM_EMPRESA if campo == "company_id" else FALTA
         await _recusa(await client.post(BASE, json=sem), 400, frase)
     assert (await client.get(BASE)).json() == [item]
+
+
+async def test_texto_comprido_ou_com_unicode_partido(client, db, admin, empresas):
+    """Antes, os dois davam 500 com a agência e a conta no texto do erro."""
+    # 200 letras de 4 bytes em cada campo: o maior texto aceito cabe na chave única.
+    maior = ["".join(chr(0x20000 + (i * 7919 + n) % 40000) for i in range(200)) for n in range(3)]
+    item = await _banco(client, empresas["alfa"], *maior)
+    frase = "Banco, agência e conta: use até 200 letras em cada"
+    for campo in ("banco", "agencia", "conta"):
+        troca = {campo: "x" * 201}
+        await _recusa(await client.post(BASE, json=item | troca), 400, frase)
+        await _recusa(await client.patch(f"{BASE}/{item['id']}", json=troca), 400, frase)
+    corpo = {"company_id": empresas["beta"], "banco": "Itaú", "agencia": "1\ud800", "conta": "2"}
+    cabecalho = {"Content-Type": "application/json"}
+    r = await client.post(BASE, content=json.dumps(corpo), headers=cabecalho)
+    assert (r.status_code, r.json()["agencia"]) == (201, "1")
+
+
+async def test_erro_tecnico_sem_agencia_e_conta(client, db, admin, empresas):
+    """A conexão cai no meio da gravação: o erro que vai para o log não leva os dois números."""
+    dados = {"banco": "Itaú", "agencia": "AG-777", "conta": "CC-888"}
+    db.add(Banco(company_id=empresas["alfa"], **dados))
+    await db.flush()
+    pedido = client.post(BASE, json=dados | {"company_id": empresas["alfa"]})
+    tarefa = asyncio.create_task(pedido)
+    await asyncio.sleep(1)  # esperando na chave única
+    derrubadas = await db.execute(
+        text(
+            "SELECT pg_terminate_backend(pid) FROM pg_stat_activity"
+            " WHERE datname = current_database() AND wait_event_type = 'Lock'"
+            " AND query ILIKE 'INSERT INTO%bancos%'"
+        )
+    )
+    assert len(derrubadas.all()) == 1
+    with pytest.raises(DBAPIError) as erro:
+        await tarefa
+    escrito = "".join(traceback.format_exception(erro.value))
+    assert "INSERT INTO" in escrito
+    assert "AG-777" not in escrito and "CC-888" not in escrito
+
+
+def test_sentry_sem_o_corpo_do_banco():
+    for url, fica in (
+        ("http://x/api/bancos", False),
+        ("http://x/api/bancos/123", False),
+        ("http://x/api/pricing/store-info", True),
+    ):
+        evento = {"request": {"url": url, "data": {"agencia": "1", "conta": "2"}}}
+        assert ("data" in _sem_query_com_segredo(evento)["request"]) == fica, url
+
+
+async def test_historico_sem_agencia_e_conta(client, db, make_user, empresas):
+    """Quem mexeu fica no Histórico; os números, não. Na conta, o banco aparece pelo nome."""
+    eu = await make_user(role=UserRole.ADMIN)
+    await _liberar(db, eu)
+    _logar(client, eu)
+    loja = await _loja(db, eu, cnpj=CNPJ_A, account_name="kia")
+    item = await _banco(client, empresas["alfa"], "Itaú", "AG-777", "CC-888")
+    rota = f"{BASE}/{item['id']}"
+    assert (await client.patch(rota, json={"conta": "CC-999"})).status_code == 200
+    for banco_id in (item["id"], None):
+        r = await client.patch(f"/api/pricing/store-info/{loja.id}", json={"banco_id": banco_id})
+        assert r.status_code == 200, r.text
+    r = await client.get("/api/historico")
+    assert not any(x in r.text for x in ("AG-777", "CC-888", "CC-999"))
+    itens = r.json()["items"]
+    assert [(i["acao"], i["itens"], i["tela"]) for i in itens if i["acao"]] == [
+        ("alterou um banco", "Itaú", "Cadastros › Banco"),
+        ("cadastrou um banco", None, "Cadastros › Banco"),
+    ]
+    [tirou, escolheu] = [a for i in itens for a in i["alteracoes"]]
+    assert (escolheu["tabela"], escolheu["item"]) == ("store_info", "kia")
+    campos = [{k: c[k] for k in ("nome", "antes", "depois")} for c in escolheu["campos"]]
+    assert campos == [{"nome": "Banco", "antes": "—", "depois": "Itaú"}]
+    assert tirou["campos"][0]["antes"] == "Itaú"
+
+    assert (await client.delete(rota)).status_code == 204
+    assert (await client.get("/api/historico")).json()["items"][0]["acao"] == "excluiu um banco"
+    assert hsql.a_cobrir(["bancos"]) == []
+    assert hsql.a_descobrir(["bancos"]) == ["bancos"]
 
 
 async def test_repetido_na_mesma_empresa(client, db, admin, empresas):
