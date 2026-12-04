@@ -884,6 +884,16 @@ class Settings(BaseSettings):
     # só deu aviso de produto (`verificador.solta_pela_equipe`). Voltar ao de antes:
     # ATENDIMENTO_VERIFICADOR_SOLTA_PELA_EQUIPE=false.
     atendimento_verificador_solta_pela_equipe: bool = True
+    # A 2ª chance do agente (04/12/2026, o Eduardo: "eu quero no mínimo 50% de envios sozinhos"):
+    # só solta. O "não" do verificador só de afirmação sem lastro ou de "não responde" que nada
+    # soltou volta ao agente com a reclamação, UMA vez; a resposta nova passa pela 1ª camada e
+    # pelo verificador e sai só com o "ok" (`agente._segunda_chance`). Sem o "ok", o rascunho de
+    # antes fica como estava. Custa uma rodada do agente e uma do verificador a mais nesses
+    # rascunhos (~US$ 0,065 cada, ~26 por dia = ~US$ 1,70/dia). "desligada" | "sombra" (tenta e
+    # só grava o que sairia em `fatos.agente.segunda_chance`; nada sai diferente) | "ligada".
+    # Entra na SOMBRA: mede em produção o que a 2ª chance mandaria, contra o que a equipe mandou,
+    # antes de mandar de verdade (os testes fixam "desligada" no conftest).
+    atendimento_agente_segunda_chance: str = "sombra"
     # Conferência do motivo da devolução antes de a disputa sair (16/11/2026, o dono:
     # "será que o painel consegue analisar o real motivo antes de abrir chamado?" e
     # "se não bate, segurar e perguntar"). Usa a chave do agente do atendimento; sem a

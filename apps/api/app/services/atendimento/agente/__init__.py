@@ -43,6 +43,8 @@ Módulos (contrato completo em `scratchpad/agente/interfaces.md`):
 from __future__ import annotations
 
 import contextlib
+import dataclasses
+import re
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -1554,6 +1556,352 @@ async def _sem_a_frase_sem_lastro(
     )
 
 
+# ── A 2ª CHANCE (04/12/2026) ────────────────────────────────────────────────
+#
+# O Eduardo (04/12/2026): "eu quero no mínimo 50% de envios sozinhos — a gente tem um banco
+# gigantesco de respostas, nosso agente é burro?". A leitura de 256 rascunhos presos (04/12):
+# o "não" do verificador que mais segura é o de CONTEÚDO — o rascunho respondeu uma pergunta de
+# três, ou afirmou sem fonte o que o anúncio ou a resposta da equipe diziam — e o agente nunca
+# sabia da reclamação: o rascunho ficava para pessoa como estava. Aqui ele recebe a reclamação e
+# escreve de novo, UMA vez.
+#
+# SÓ SOLTA (o Eduardo: "temos que tirar e nunca adicionar novas travas"): roda depois de tudo o
+# que já solta (a oferta do recurso, o corte da frase, o "só o perigoso segura", a soltura pela
+# equipe) e só no rascunho que o verificador AINDA segura — o que já saía continua saindo com o
+# MESMO texto. A resposta nova passa pela 1ª camada inteira e pelo verificador, como qualquer
+# rascunho: sai só com o "ok" do PRÓPRIO verificador (nem a ressalva nem a soltura pela equipe
+# valem para a resposta nova), sem pessoa, sem bloqueio duro e sem perder a ação de depois do
+# envio. Senão, o rascunho de antes fica, para pessoa, com o contexto INTEIRO como estava. Só o
+# "não" de afirmação sem lastro e de "não responde": a marca perigosa (a promessa da equipe, a
+# negativa de direito, a região, o caminho de fora, o dado interno) e o "não liberou" sem marca
+# são decisão de pessoa. A revisão de 04/12/2026: não entra a resposta que outra regra soltou
+# para o texto DELA (a virada do banco, o "pede o dado", o "responde e marca") nem a que leva
+# ação de pessoa do código (`_solto_por_outra_regra`), nem o replay; a resposta de antes vai ao
+# agente com as lacunas de volta (como o verificador a lê); e a 2ª rodada conta no teto do DIA,
+# não no da conversa (o turno seguinte do cliente não fica sem rascunho por causa dela).
+# `ATENDIMENTO_AGENTE_SEGUNDA_CHANCE`: "desligada" (nem tenta), "sombra" (tenta, grava o que a
+# resposta nova seria e o veredito dela em `fatos.agente.segunda_chance`, e o rascunho de antes
+# fica como estava — nada sai diferente; é a medida antes de ligar) ou "ligada".
+SEGUNDA_CHANCE_DESLIGADA = "desligada"
+SEGUNDA_CHANCE_SOMBRA = "sombra"
+SEGUNDA_CHANCE_LIGADA = "ligada"
+MIN_PRAZO_SEGUNDA_CHANCE_S = 25.0
+MAX_CHARS_TEXTO_SEGUNDA_CHANCE = 1_500
+MAX_ITENS_SEGUNDA_CHANCE = 6
+MAX_CHARS_ITEM_SEGUNDA_CHANCE = 300
+ABRE_SEGUNDA_CHANCE = "<nova_tentativa>"
+FECHA_SEGUNDA_CHANCE = "</nova_tentativa>"
+_CHAVES_DO_VEREDITO = ("rodou", "ok", "falha", "problemas", "afirma_sem_lastro", "motivos")
+# A etiqueta do bloco em qualquer caixa, com espaço, hífen ou sublinhado ("</NOVA_TENTATIVA>").
+_TAG_DA_SEGUNDA_CHANCE = re.compile(r"nova[\s_\-]*tentativa", re.I)
+
+
+def modo_da_segunda_chance(valor: Any) -> str:
+    """O modo configurado ("desligada", "sombra" ou "ligada"); o que não se entende é
+    "desligada". PURA."""
+    v = str(valor or "").strip().lower()
+    if v in (SEGUNDA_CHANCE_SOMBRA, SEGUNDA_CHANCE_LIGADA):
+        return v
+    return SEGUNDA_CHANCE_DESLIGADA
+
+
+def vale_a_segunda_chance(conf: Any) -> bool:
+    """O "não" do verificador que o agente pode corrigir: rodou, não liberou, sem falha, e só de
+    afirmação sem lastro e/ou de "não responde" (`verificador.QUE_SAEM_COM_RESSALVA`). PURA."""
+    registro = getattr(conf, "registro", None) or {}
+    if not getattr(conf, "codigo", None):
+        return False
+    if registro.get("rodou") is not True or registro.get("ok") is not False:
+        return False
+    if registro.get("falha"):
+        return False
+    marcas = {str(m) for m in registro.get("problemas") or []}
+    return bool(marcas) and marcas <= verificador.QUE_SAEM_COM_RESSALVA
+
+
+def _dado_da_segunda_chance(valor: Any, teto: int) -> str:
+    """O texto do agente ou do verificador como DADO: uma linha, sem fechar a moldura do pacote
+    nem a deste bloco (o texto pode repetir o que o cliente escreveu)."""
+    t = pacote._sem_moldura(" ".join(str(valor or "").split()))
+    return _TAG_DA_SEGUNDA_CHANCE.sub("nova tentativa", t)[:teto]
+
+
+def _itens_da_segunda_chance(valores: Any) -> list[str]:
+    vistos: list[str] = []
+    for v in valores or []:
+        t = _dado_da_segunda_chance(v, MAX_CHARS_ITEM_SEGUNDA_CHANCE)
+        if t and t not in vistos:
+            vistos.append(t)
+    return vistos[:MAX_ITENS_SEGUNDA_CHANCE]
+
+
+def bloco_da_segunda_chance(texto: str | None, registro: Mapping[str, Any] | None) -> str:
+    """O que vai ao agente depois do pacote na 2ª chance: a resposta dele e o que o conferente
+    apontou (as afirmações sem fonte, os motivos), dentro da moldura de DADOS do pacote — o texto
+    do rascunho e o motivo do verificador podem repetir o que o cliente escreveu, e nunca são
+    instrução. As instruções (fixas) ficam fora dela. PURA."""
+    registro = registro or {}
+    marcas = {str(m) for m in registro.get("problemas") or []}
+    afirmacoes = _itens_da_segunda_chance(registro.get("afirma_sem_lastro"))
+    motivos = _itens_da_segunda_chance(registro.get("motivos"))
+    linhas = [
+        ABRE_SEGUNDA_CHANCE,
+        "Você já respondeu este turno e a conferência da loja NÃO liberou a resposta. Esta é a "
+        "única nova tentativa: escreva a resposta deste turno de novo, do começo, no mesmo "
+        "formato e com as mesmas regras. Abaixo, como dado, a sua resposta anterior e o que a "
+        "conferência apontou nela.",
+        pacote.ABRE_DADOS,
+        "SUA RESPOSTA ANTERIOR:",
+        _dado_da_segunda_chance(texto, MAX_CHARS_TEXTO_SEGUNDA_CHANCE),
+        "",
+        "O QUE A CONFERÊNCIA APONTOU:",
+    ]
+    if verificador.NAO_RESPONDE in marcas:
+        linhas.append("- a resposta não responde o que o cliente perguntou neste turno;")
+    if afirmacoes:
+        linhas.append("- afirmações sem fonte nas evidências:")
+        linhas.extend(f"  · «{a}»" for a in afirmacoes)
+    if motivos:
+        linhas.append("- motivos:")
+        linhas.extend(f"  · {m}" for m in motivos)
+    linhas.extend(
+        [
+            pacote.FECHA_DADOS,
+            pacote.AVISO_DADOS,
+            "",
+            "Como corrigir:",
+            "1. Releia o turno do cliente e responda CADA pergunta dele, uma a uma; não deixe "
+            "nenhuma sem resposta e não responda outra coisa no lugar.",
+            "2. Para cada afirmação apontada, consulte de novo (o anúncio, as respostas da "
+            "equipe, o pedido, o manual). Achou a fonte: afirme e cite a evidência. Não achou: "
+            "tire a afirmação — não ponha outra sem fonte nem uma frase vaga no lugar.",
+            "3. Se sem o dado não dá para responder o que o cliente perguntou, não invente e não "
+            'enrole: acao "pessoa", com a ação de pessoa certa.',
+            "4. Nunca fale da conferência, da nova tentativa nem da resposta anterior ao cliente.",
+            FECHA_SEGUNDA_CHANCE,
+        ]
+    )
+    return "\n".join(linhas)
+
+
+def _solto_por_outra_regra(ctx: ContextoAgente) -> bool:
+    """A 1ª resposta chegou ao verificador por uma soltura que vale só para o TEXTO dela (a virada
+    do banco, o "pede o dado", o "responde e marca"), ou leva ação de pessoa posta pelo código (a
+    NF)? A 2ª chance não entra: essas marcas valeriam para um texto que não é o que elas
+    conferiram (a revisão de 04/12/2026 — o "banco passa por cima da conversa" de 26/11), e a ação
+    do código voltaria na resposta nova (a rodada paga nunca sairia). PURA."""
+    return bool(
+        ctx.acoes_pessoa
+        or ctx.banco_bateu
+        or ctx.texto_do_banco
+        or ctx.responde_e_marca
+        or ctx.pede_o_dado
+        or ctx.banco_confere is not None
+    )
+
+
+@dataclass
+class SegundaChance:
+    """A 2ª chance (`_segunda_chance`): `saiu` = a resposta nova passou nas duas camadas (a
+    `proposta`, o `final`, os `codigos`, a `conferencia` e a `ultima` mensagem são os dela);
+    `registro` = o `fatos.agente.segunda_chance`; `custo_usd` = o do 2º verificador e, quando a
+    resposta nova NÃO sai, também o do laço do agente (o `ctx.uso` volta ao da 1ª resposta; quando
+    sai, o laço já está somado nele)."""
+
+    saiu: bool
+    registro: dict
+    custo_usd: float = 0.0
+    proposta: Proposta | None = None
+    final: SaidaConferida | None = None
+    codigos: list[str] = field(default_factory=list)
+    conferencia: Any = None
+    ultima: Any = None
+
+
+async def _segunda_chance(
+    session: AsyncSession,
+    conversa: AtendimentoConversa,
+    gatilho: AtendimentoMensagem,
+    base: BaseDoGerar,
+    ctx: ContextoAgente,
+    pac: Any,
+    conf: Any,
+    *,
+    cliente: Any,
+    prazo: float,
+    argumentos: dict[str, Any],
+    laco: dict[str, Any],
+) -> SegundaChance | None:
+    """A 2ª chance (ver acima). None = nem tentou (desligada, fora do automático, o "não" não é
+    de conteúdo); senão o `SegundaChance` — o que não saiu (e toda tentativa na sombra) deixa o
+    rascunho de antes, para pessoa, com o contexto como estava (o gasto do laço fica no
+    `ctx.uso`). Nunca levanta."""
+    modo = modo_da_segunda_chance(
+        getattr(get_settings(), "atendimento_agente_segunda_chance", None)
+    )
+    if modo == SEGUNDA_CHANCE_DESLIGADA:
+        return None
+    if base.modo != constantes.MODO_AUTO or not vale_a_segunda_chance(conf):
+        return None
+    if ctx.modo_replay or _solto_por_outra_regra(ctx):
+        return None
+    antes = conf.registro or {}
+    texto_antes = getattr(conf.final, "texto", None) or ""
+    registro: dict[str, Any] = {
+        "saiu": False,
+        "modo": modo,
+        "problemas": [str(m) for m in antes.get("problemas") or []],
+        "texto_antes": texto_antes[:MAX_CHARS_TEXTO_SEGUNDA_CHANCE],
+    }
+    if not texto_antes.strip():
+        return None
+    if prazo - _relogio() < MIN_PRAZO_SEGUNDA_CHANCE_S:
+        registro["porque"] = "sem prazo"
+        return SegundaChance(saiu=False, registro=registro)
+    foto = _foto_do_ctx(ctx)
+    estado = ctx.estado_das_ferramentas()
+    consultas_antes, fechou_antes = list(ctx.consultas), ctx.fechou_sem_ferramentas
+    # A foto é rasa: o `Uso` da 1ª resposta fica guardado à parte (a 2ª rodada soma no do `ctx`).
+    uso_antes = dataclasses.replace(ctx.uso, modelos=list(ctx.uso.modelos))
+    pos_envio_antes = set(ctx.acoes_pos_envio)
+
+    def _fica(porque: str, custo_usd: float = 0.0) -> SegundaChance:
+        # O rascunho de antes fica: o contexto volta INTEIRO ao dele — o que as ferramentas da 2ª
+        # rodada leram, o que ela consultou, os turnos e o uso (`fatos.agente` igual ao de sem a
+        # 2ª chance). O gasto da 2ª rodada vai no custo do rascunho e no registro.
+        do_laco = max(0.0, float(ctx.uso.custo_usd) - float(uso_antes.custo_usd))
+        _voltar_o_ctx(ctx, foto)
+        ctx.voltar_ferramentas(estado)
+        ctx.consultas, ctx.fechou_sem_ferramentas = consultas_antes, fechou_antes
+        ctx.uso = uso_antes
+        registro["porque"] = porque
+        registro["custo_usd"] = round(do_laco + custo_usd, 6)
+        return SegundaChance(saiu=False, registro=registro, custo_usd=do_laco + custo_usd)
+
+    custo2 = 0.0
+    try:
+        # O texto como o verificador o lê: as lacunas de volta (o número do pedido, o rastreio,
+        # o link) e o dado pessoal mascarado — o pacote nunca mostra o valor ao agente.
+        do_link = {f"link_anuncio:{c}": url for c, url in ctx.links_por_codigo().items()}
+        bloco = bloco_da_segunda_chance(
+            verificador.texto_para_verificar(texto_antes, {**base.valores, **do_link}, base.nomes),
+            antes,
+        )
+        argumentos2 = {
+            **argumentos,
+            "messages": [
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": pac.texto},
+                        {"type": "text", "text": bloco},
+                    ],
+                }
+            ],
+        }
+        # A 2ª rodada é outra conversa com o modelo: o orçamento das ferramentas recomeça (o que
+        # a 1ª provou continua valendo para a 1ª camada).
+        ctx.chars_de_ferramenta = 0
+        await _soltar_a_sessao(session, ctx)
+        # O gasto da 2ª rodada conta no teto do DIA e não no da CONVERSA: o turno seguinte do
+        # mesmo cliente não pode ficar sem rascunho por causa dela (o teto da conversa pausa o
+        # agente nela até a meia-noite). É uma rodada só por rascunho.
+        volta = await _laco(cliente, argumentos2, ctx, **{**laco, "conversa_id": None})
+        ultima = volta.ultima
+        parada = getattr(ultima, "stop_reason", None)
+        if (
+            ultima is None
+            or volta.estourou_prazo
+            or parada == "refusal"
+            or parada in _CORTADA
+            or parada in _CONTINUA
+        ):
+            return _fica("o agente não concluiu a nova resposta")
+        p2 = proposta_da_mensagem(ultima)
+        if p2 is None:
+            return _fica("a nova resposta veio fora do formato")
+        registro["acao"] = str(getattr(p2, "acao", "") or "")[:40]
+        registro["texto_novo"] = str(getattr(p2, "texto", "") or "")[
+            :MAX_CHARS_TEXTO_SEGUNDA_CHANCE
+        ]
+        c2 = await conferir_proposta(session, conversa, gatilho, base, ctx, p2, pac)
+        final2 = c2.final
+        if (
+            c2.sem_resposta
+            or final2 is None
+            or not (final2.texto or "").strip()
+            or final2.precisa_humano
+            or final2.status != constantes.RASCUNHO_PENDENTE
+            or getattr(final2, "sem_auto", None)
+            or ctx.acoes_pessoa
+            or pos_envio_antes - set(ctx.acoes_pos_envio)
+        ):
+            return _fica("a 1ª camada segurou a nova resposta")
+        registro["texto_novo"] = (final2.texto or "")[:MAX_CHARS_TEXTO_SEGUNDA_CHANCE]
+        conf2 = await verificador.no_rascunho(
+            session,
+            conversa,
+            gatilho,
+            base,
+            ctx,
+            c2.proposta,
+            final2,
+            cliente=cliente,
+            prazo_s=_prazo_do_verificador(prazo, forcar=base.forcar),
+            pediu_evidencia=pac.pediu_evidencia,
+            checagens_feitas=c2.codigos,
+            soltar_sessao=lambda: _soltar_a_sessao(session, ctx),
+            # Só o "ok" do PRÓPRIO verificador vale aqui: nem a ressalva do "só o perigoso segura"
+            # nem a soltura pela equipe (a instrução "ache a fonte e cite" da 2ª rodada é o que
+            # abriria a ressalva — a revisão de 04/12/2026).
+            pela_equipe=False,
+        )
+        custo2 = float(getattr(conf2, "custo_usd", 0.0) or 0.0)
+        registro["verificador_antes"] = {k: antes.get(k) for k in _CHAVES_DO_VEREDITO}
+        registro["verificador"] = {k: (conf2.registro or {}).get(k) for k in _CHAVES_DO_VEREDITO}
+        if not ((conf2.registro or {}).get("ok") is True and not conf2.codigo):
+            return _fica("o verificador não liberou a nova resposta", custo2)
+    except custo.TetoEstourado:
+        return _fica("teto de gasto", custo2)
+    except anthropic.APITimeoutError:
+        # O servidor pode ter gerado (e cobrado) sem o `usage` voltar: o custo provável entra no
+        # teto do dia, como no laço da 1ª resposta (nunca levanta).
+        await custo.registrar_estimativa(
+            custo.estimativa_de_requisicao_perdida(
+                ctx.modelo or get_settings().atendimento_agente_modelo,
+                ctx.max_tokens_da_passada or MAX_TOKENS,
+            ),
+            conversa_id=None,
+            uso=ctx.uso,
+            replay=ctx.modo_replay,
+        )
+        logger.warning("atendimento_agente_segunda_chance_erro", err="APITimeoutError")
+        return _fica("o agente demorou", custo2)
+    except Exception as e:  # noqa: BLE001 — o rascunho de antes fica (para pessoa)
+        logger.warning("atendimento_agente_segunda_chance_erro", err=type(e).__name__)
+        return _fica("erro", custo2)
+    if modo != SEGUNDA_CHANCE_LIGADA:
+        # A sombra: a resposta nova passaria, e o rascunho de antes fica como estava (para pessoa).
+        registro["sairia"] = True
+        logger.info("atendimento_agente_segunda_chance", saiu=False, sairia=True)
+        return _fica("sombra", custo2)
+    registro["saiu"] = True
+    registro["custo_usd"] = round(
+        max(0.0, float(ctx.uso.custo_usd) - float(uso_antes.custo_usd)) + custo2, 6
+    )
+    logger.info("atendimento_agente_segunda_chance", saiu=True)
+    return SegundaChance(
+        saiu=True,
+        registro=registro,
+        custo_usd=custo2,
+        proposta=c2.proposta,
+        final=conf2.final,
+        codigos=list(c2.codigos),
+        conferencia=conf2,
+        ultima=ultima,
+    )
+
+
 async def responder(
     session: AsyncSession,
     conversa: AtendimentoConversa,
@@ -1899,12 +2247,37 @@ async def _responder(
         # registro (a Revisão do dia mostra todas). `ATENDIMENTO_VERIFICADOR_SO_PERIGOSO=false`
         # volta ao de antes.
         conf = conf.com_ressalva
+    # A 2ª chance (04/12/2026): o "não" de conteúdo que nada acima soltou volta ao agente com a
+    # reclamação do verificador; a resposta nova passa pelas duas camadas e, com o "ok", é ela
+    # que segue (`_segunda_chance`). Só solta: sem o "ok", o rascunho de antes fica como estava.
+    custo_da_chance = 0.0
+    fatos_da_chance: dict[str, Any] = {}
+    chance = await _segunda_chance(
+        session,
+        conversa,
+        gatilho,
+        base,
+        ctx,
+        pac,
+        conf,
+        cliente=cliente,
+        prazo=prazo,
+        argumentos=argumentos,
+        laco=laco,
+    )
+    if chance is not None:
+        custo_da_chance = chance.custo_usd
+        fatos_da_chance = {"segunda_chance": chance.registro}
+        if chance.saiu:
+            p, codigos, conf = chance.proposta, chance.codigos, chance.conferencia
+            ultima = chance.ultima if chance.ultima is not None else ultima
     final = conf.final
     _guardar_avisos(ctx, final)
     if conf.codigo:
         codigos.append(conf.codigo)
     fatos_do_verificador = {"verificador": conf.registro} if conf.registro is not None else {}
     fatos_do_verificador.update(fatos_do_corte)
+    fatos_do_verificador.update(fatos_da_chance)
     # "Bateu com a do banco, faz sentido, já manda" (13/11/2026): a conferência pelo sentido
     # com a resposta da equipe no banco (`confere_banco`; só com a régua e o banco; a de antes
     # da 1ª camada, quando houve, vale).
@@ -1943,7 +2316,11 @@ async def _responder(
             tokens_entrada=ctx.uso.tokens_entrada,
             tokens_saida=ctx.uso.saida,
             # O laço + o verificador (o uso dele fica à parte, no registro) + o do corte.
-            custo_usd=ctx.uso.custo_usd + custo_do_verificador + custo_do_corte + custo_da_oferta,
+            custo_usd=ctx.uso.custo_usd
+            + custo_do_verificador
+            + custo_do_corte
+            + custo_da_oferta
+            + custo_da_chance,
             proposta=p,
             conferida=final,
         ),

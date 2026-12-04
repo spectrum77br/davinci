@@ -40,6 +40,11 @@ for _var in (
 # Flex (`flex_espera_envio_min`, 0 de fábrica), a espera do CEP tem teste
 # próprio (test_nf_auto_enfileirar, que liga por monkeypatch).
 os.environ.setdefault("NF_CEP_LOJA_ESPERA_MIN", "0")
+# A 2ª chance do agente (config `atendimento_agente_segunda_chance`, "sombra" em produção) faz
+# uma rodada a mais do agente e do verificador depois do "não" de conteúdo: nos testes a API de
+# mentira tem a fila contada, então ela fica desligada (o teste dela liga por monkeypatch —
+# test_atendimento_agente_segunda_chance_0412).
+os.environ.setdefault("ATENDIMENTO_AGENTE_SEGUNDA_CHANCE", "desligada")
 
 from httpx import ASGITransport, AsyncClient  # noqa: E402
 from sqlalchemy import text  # noqa: E402
