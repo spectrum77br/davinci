@@ -59,6 +59,7 @@ PAGINAS: dict[str, str] = {
     "/sync-logs": "Sync logs",
     "/historico": "Integrações › Histórico",
     "/companies": "Cadastros › Empresas",
+    "/bancos": "Cadastros › Banco",
     "/cadastros": "Cadastros › Cadastros",
     # M-148 (28/11/2026): Cadastros virou grupo com 11 sub-abas, cada uma em /cadastros/<sub-aba>
     # (a tela Cadastros virou Lojas e-mail/celular/servidor e a de Cadastros › Produtos, Produtos
@@ -111,6 +112,7 @@ PAGINAS: dict[str, str] = {
 # --- plano B: pelo endereço da API (Claude conectado, pedido sem Referer) ---
 API: dict[str, str] = {
     "/api/celulares": "Admin › Celulares",
+    "/api/bancos": "Cadastros › Banco",
     "/api/pricing/store-info": "Cadastros › Contas",
     "/api/pricing": "Tabela de preços",
     "/api/products": "Produtos",
