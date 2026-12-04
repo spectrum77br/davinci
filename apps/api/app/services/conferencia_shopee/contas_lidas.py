@@ -30,7 +30,8 @@ class Situacao:
     em_dia: bool = False
     # A última leitura disse que a conta não tem Ads na plataforma.
     sem_ads: bool = False
-    # O erro da última falha, só se ela veio depois da última leitura.
+    # O status e o erro da última falha, só se ela veio depois da última leitura.
+    falha: str | None = None
     motivo: str | None = None
 
     # Só das rodadas: quando a conta foi lida, se foi na última (ou hoje) e as semanas (início, fim)
@@ -41,14 +42,26 @@ class Situacao:
 
 
 async def situacao_das_contas(
-    session: AsyncSession, plataforma: str, contas: Collection[UUID], hoje: date
+    session: AsyncSession,
+    plataforma: str,
+    contas: Collection[UUID],
+    hoje: date,
+    *,
+    com_diaria: bool = False,
 ) -> dict[UUID, Situacao]:
-    """{id da conta: situação}; conta sem coleta encerrada não vem."""
+    """{id da conta: situação}; conta sem coleta encerrada não vem.
+
+    `com_diaria`: a leitura diária da Shopee vale como rodada (a Observação). No Resumo não, porque
+    mudaria o "Atualizado em" dele."""
     c, e = ConferenciaShopeeColeta, ConferenciaShopeeExecucao
+    vale = ~fila.SO_DIAS
+    if com_diaria:
+        # A diária lê um dia; a carga do passado, vários, e nada diz de hoje.
+        vale |= e.semanas[0]["inicio"].astext == e.semanas[0]["fim"].astext
     ultima_rodada = (
         await session.execute(
             select(e.id)
-            .where(e.plataforma == plataforma, e.status == "pronto", ~fila.SO_DIAS)
+            .where(e.plataforma == plataforma, e.status == "pronto", vale)
             .order_by(e.criado_em.desc())
             .limit(1)
         )
@@ -63,7 +76,7 @@ async def situacao_das_contas(
                 c.conta_id.in_(contas),
                 c.status.not_in(fila.NA_FILA),
                 c.concluido_em.is_not(None),
-                or_(and_(e.status != "cancelado", ~fila.SO_DIAS), c.leitura == "diaria"),
+                or_(and_(e.status != "cancelado", vale), c.leitura == "diaria"),
             )
             .order_by(c.concluido_em.desc())
         )
@@ -89,10 +102,13 @@ async def situacao_das_contas(
         completas = [x for x in diarias if x.status == "ok"]
         lida, completa = next(iter(lidas), None), next(iter(completas), None)
         diaria_falhou = next(iter(diarias), None) != completa
+        falhas = []
         if next(iter(rodadas), None) != lida:
-            falha, boa = rodadas[0], lida or completa
-        elif diaria_falhou:
-            falha, boa = diarias[0], completa or lida
+            falhas.append((rodadas[0], lida or completa))
+        if diaria_falhou:
+            falhas.append((diarias[0], completa or lida))
+        if falhas:
+            falha, boa = max(falhas, key=lambda f: f[0].concluido_em)
         else:
             falha = None
             boa = max((x for x in (lida, completa) if x), key=lambda x: x.concluido_em)
@@ -103,6 +119,7 @@ async def situacao_das_contas(
             lida_em=boa.concluido_em if boa else None,
             em_dia=na_rodada and not diaria_falhou,
             sem_ads=conta in sem_ads,
+            falha=falha.status if falha else None,
             motivo=falha.erro if falha else None,
             rodada_em=lida.concluido_em if lida else None,
             na_rodada=na_rodada,

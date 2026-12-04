@@ -73,14 +73,17 @@ from app.services.conferencia_shopee import (
     calculo,
     classificacao,
     fila,
+    periodos,
     plataformas,
     resumo,
     saida,
     servidor,
     threema_aviso,
 )
+from app.services.conferencia_shopee.contas_lidas import Situacao, situacao_das_contas
 from app.services.conferencia_shopee.contas_tabela import ContaTabela, contas_com_tabela
 from app.services.conferencia_shopee.dados import ColetaDadosV1, ConfereDados, limpar_dias
+from app.services.conferencia_shopee.observacao import observacao_da_conta
 from app.services.departamento import departamento_do_centro
 
 # Reexportado: o modelo do ColetaDados morava aqui até 07/10/2026.
@@ -311,12 +314,24 @@ def _coleta_out(c: ConferenciaShopeeColeta) -> dict[str, Any]:
     }
 
 
+async def _situacoes(
+    session: AsyncSession, plataforma: str, contas: list[UUID]
+) -> dict[UUID, Situacao]:
+    """O que as coletas dizem de cada conta, para a Observação."""
+    hoje = periodos.no_fuso(_agora()).date()
+    return await situacao_das_contas(session, plataforma, contas, hoje, com_diaria=True)
+
+
 def _conta_out(
-    c: ConferenciaShopeeConta, integracao: Integration | None, tabela: ContaTabela | None
+    c: ConferenciaShopeeConta,
+    integracao: Integration | None,
+    tabela: ContaTabela | None,
+    situacao: Situacao | None,
 ) -> dict[str, Any]:
     """`integracao_nome`: o que a tela mostra no ML/Amazon no lugar do perfil
     do AdsPower (a Shopee continua com `adspower_user_id`). `tabela`: a conta
-    na aba Contas (None = não casou) — os centros de custo e a loja são dela."""
+    na aba Contas (None = não casou) — os centros de custo e a loja são dela.
+    `observacao` é a que a pessoa escreve; `observacao_coleta`, a das coletas."""
     return {
         "id": c.id,
         "plataforma": c.plataforma,
@@ -333,6 +348,7 @@ def _conta_out(
         "ordem": c.ordem,
         "conta_key": c.conta_key,
         "observacao": c.observacao,
+        "observacao_coleta": observacao_da_conta(situacao, c.ativo),
         "sem_cadastro": c.id is None,
         "centros_custo": [centro.nome for centro in tabela.centros] if tabela else [],
         "store_info_id": tabela.store_info_id if tabela else None,
@@ -666,12 +682,13 @@ async def listar_contas(
         )
     ).all()
     linhas = sorted(linhas, key=lambda r: (r[0].ordem, classificacao.sem_acento(r[0].nome)))
+    situacoes = await _situacoes(session, plataforma, [c.id for c, _ in linhas])
     return [
-        _conta_out(c, i, por_conta.get(c.id))
+        _conta_out(c, i, por_conta.get(c.id), situacoes.get(c.id))
         for c, i in linhas
         if plataforma == "shopee" or c.id in por_conta
     ] + [
-        _conta_out(_conta_nova(t), None, t)
+        _conta_out(_conta_nova(t), None, t, None)
         for t in tabelas
         if t.conta is None and (sem_cadastro or plataforma == "tiktok")
     ]
@@ -787,7 +804,8 @@ async def _gravar_conta(
     integracao = (
         await session.get(Integration, conta.integration_id) if conta.integration_id else None
     )
-    return _conta_out(conta, integracao, tabela)
+    situacoes = await _situacoes(session, conta.plataforma, [conta.id])
+    return _conta_out(conta, integracao, tabela, situacoes.get(conta.id))
 
 
 @router.put("/contas/{conta_id}")

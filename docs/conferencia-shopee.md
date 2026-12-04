@@ -272,6 +272,11 @@ lista e só é coletada a conta com tabela na aba Contas da Tabela de Preços
 (`services/conferencia_shopee/contas_tabela.py`); o cadastro das outras fica no banco. Na Shopee só a
 lista segue Contas: a coleta do robô do Mac é a de antes.
 
+**Observação de cada conta** (todas as plataformas, M-432, `services/conferencia_shopee/observacao.py`):
+vazia quando a conta foi lida na última rodada pronta, ou hoje, e a leitura diária do robô do Mac não
+falhou; senão "Atualizado em dd/mm/aaaa" ou "Nunca atualizado", com o motivo da última falha depois dessa
+leitura. A leitura diária da Shopee vale como rodada; a carga do passado, não.
+
 | Marketplace | Mala | Celular (eletro separado) | Desativadas de início |
 |---|---|---|---|
 | Mercado Livre | Marquezini, Forpaper, KFA, Poofy | Jlas 2, KFA 2, Inova, Barbosa, Injox, Aguiar, Aguiar 2, Kia, Velasco, Victor MEI, Mega, Dream 2, Zorvex, Mini, Vita | Atlas, Fiore, VR (contas novas, sem integração ainda), Jlas, Eron, Lucas MEI, Counhago |
