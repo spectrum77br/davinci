@@ -225,8 +225,9 @@ const sections = computed<Section[]>(() => [
       // Garantias (07/10/2026): Painel de Garantia Uranyx — cadastro, prazos de
       // hardware/software e os atendimentos vinculados no /atendimento. Só
       // para quem tem "Consultar" (garantias.view); quem só registra
-      // atendimento vincula pela conversa, sem a página.
-      { to: '/garantias', label: 'Garantias', icon: ShieldCheck, resource: 'garantias', soComPermissao: true },
+      // atendimento vincula pela conversa, sem a página. M-393 (03/12/2026): o
+      // nome no menu é "Garantia" (o mesmo da página; o endereço continua /garantias).
+      { to: '/garantias', label: 'Garantia', icon: ShieldCheck, resource: 'garantias', soComPermissao: true },
       // Atendimento (25/09/2026): conversas de Shopee, ML, TikTok e Amazon numa
       // caixa só, com a resposta sugerida pela IA. Fase de observação
       // (07/10/2026): toda pessoa ativa vê (só leitura, com "Sugerir" e 👍/👎);

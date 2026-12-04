@@ -37,9 +37,13 @@
 // (ou o caso terminar sozinho). O SAC que o robô não ligou a nenhuma venda
 // fica em "SAC sem pedido" (o contador no topo da aba Garantia), para ligar à
 // mão. O Resumo perdeu o Status e o "Ver todos os pedidos de garantia".
-import type { Component } from 'vue'
+// M-393 (03/12/2026, "Trocar nome para garantia… mesmo enquadramento de
+// tabela de preços… tire os símbolos e contagens"): o título é só "Garantia"
+// (sem a frase embaixo), as duas fileiras usam as abas do tema (.abas-padrao,
+// como a Tabela de Preços), só com o nome — sem símbolo e sem número. O
+// Resumo não lê mais a lista (ela só servia aos números das abas).
 import type { LocationQueryRaw } from 'vue-router'
-import { AlertCircle, ArrowLeft, BarChart3, Briefcase, ChevronLeft, ChevronRight, Headset, Info, Loader2, Plus, RefreshCw, Search, ShieldCheck, Smartphone, Sparkles, Zap } from 'lucide-vue-next'
+import { AlertCircle, ArrowLeft, ChevronLeft, ChevronRight, Headset, Info, Loader2, Plus, RefreshCw, Search, ShieldCheck, Sparkles } from 'lucide-vue-next'
 import {
   CARTOES,
   DEPARTAMENTOS,
@@ -69,7 +73,6 @@ import {
   vendidoSemGarantia,
   type Aba,
   type Cartao,
-  type ContagemDaAba,
   type CorpoLista,
   type Departamento,
   type FiltrosLista,
@@ -105,19 +108,15 @@ async function carregarRegras() {
 // ─── as 3 partes: o departamento (pílulas) e a aba ──────────────────────────
 // O Resumo é só do admin (o servidor também recusa): quem não é admin abre na
 // Garantia e o ?aba=resumo dele cai na Garantia.
-const ABAS: { chave: Aba; rotulo: string; icone: Component }[] = [
-  { chave: 'resumo', rotulo: 'Resumo', icone: BarChart3 },
-  { chave: 'garantia', rotulo: 'Garantia', icone: ShieldCheck },
-  { chave: 'atendimento', rotulo: 'Atendimento', icone: Headset },
+// Só o nome (M-393: sem símbolo e sem número).
+const ABAS: { chave: Aba; rotulo: string }[] = [
+  { chave: 'resumo', rotulo: 'Resumo' },
+  { chave: 'garantia', rotulo: 'Garantia' },
+  { chave: 'atendimento', rotulo: 'Atendimento' },
 ]
-const ICONE_DEPARTAMENTO: Record<Departamento, Component> = { celular: Smartphone, mala: Briefcase, eletro: Zap }
 const abasVisiveis = computed(() => ABAS.filter((t) => t.chave !== 'resumo' || acesso.value.resumo))
 const aba = ref<Aba>(abaDaUrl(route.query.aba, acesso.value.resumo))
 const departamento = ref<Departamento>(departamentoDaUrl(route.query.dept))
-// O que a pessoa enxerga em cada departamento (sem os filtros da barra): os
-// números das pílulas e das abas. Vem com a lista.
-const abas = ref<Record<Departamento, ContagemDaAba> | null>(null)
-const contagem = computed(() => abas.value?.[departamento.value] ?? null)
 // A coluna Garantia em dias: vencida em vermelho, 30 dias ou menos em âmbar,
 // "aguarda entrega" apagado (as cores ficam aqui: o Tailwind não lê lib/).
 const TOM_DIAS = {
@@ -152,15 +151,13 @@ function aplicarVista() {
   filtros.mostrar = abertoPor.value === 'produto' ? 'todas' : mostrar.value
 }
 // O corpo do POST /lista. O Atendimento é só o que está em atendimento agora
-// no departamento: os filtros da barra não valem lá. No Resumo a lista só traz
-// os números das pílulas e das abas: nada do que ficou para trás na aba
-// Garantia vai junto (revisão 04/11: o CPF da busca, escondida no Resumo,
-// contava de novo no teto e no log a cada "atualizar"; e o cartão ligado).
+// no departamento: os filtros da barra não valem lá. O Resumo não lê a lista
+// (M-393: ela só trazia os números das abas, que saíram) — assim nada do que
+// ficou para trás na aba Garantia (o CPF da busca, o cartão) sai por lá.
 function corpo(offset = 0, limite = LIMITE_PAGINA): CorpoLista {
   if (aba.value === 'atendimento') {
     return corpoDaLista({ ...FILTROS_PADRAO, departamento: departamento.value, em_atendimento: true }, offset, limite)
   }
-  if (aba.value === 'resumo') return corpoDaLista({ ...FILTROS_PADRAO, departamento: departamento.value }, offset, limite)
   return corpoDaLista(filtros, offset, limite)
 }
 const itens = ref<GarantiaLinha[]>([])
@@ -201,6 +198,10 @@ let geracao = 0
 // atendimento, corrigiu), a aberta continua aberta mesmo fora da 1ª página, e
 // a releitura traz de novo tudo o que já estava carregado.
 async function carregar(opcoes?: { trocouFiltro?: boolean }) {
+  // No Resumo a lista não aparece (M-393): nada a ler. O "atualizar" de lá
+  // relê só o resumo (versaoResumo); ao ir para Garantia ou Atendimento a
+  // troca de aba lê a lista na hora, com o departamento e os filtros de então.
+  if (aba.value === 'resumo') return
   const trocouFiltro = opcoes?.trocouFiltro === true
   const g = ++geracao
   carregando.value = true
@@ -222,7 +223,6 @@ async function carregar(opcoes?: { trocouFiltro?: boolean }) {
     total.value = r.total
     indicadores.value = r.indicadores
     hoje.value = r.hoje || undefined
-    if (r.abas) abas.value = r.abas
     pedidoSemGarantia.value = r.pedido_sem_garantia ?? null
     sacSemPedido.value = r.sac_sem_pedido ?? 0
     carregado.value = true
@@ -590,7 +590,7 @@ watch([aba, departamento, abertaId], atualizarUrl)
 onMounted(() => {
   aplicarVista()
   void carregarRegras()
-  // A lista também no Resumo: os números das pílulas e das abas vêm com ela.
+  // A lista da aba aberta (no Resumo, nada: o GarantiaResumo lê o dele).
   void carregar()
   const id = Number(route.query.garantia)
   if (Number.isInteger(id) && id > 0) abrir(id)
@@ -695,7 +695,8 @@ function aoVincularSac() {
 
 <template>
   <div class="space-y-4">
-    <PageHeader title="Painel de Garantia — Uranyx" description="Garantias dos produtos Uranyx: o prazo de cada produto (Tabela de Preços › Produtos) a partir da entrega e os atendimentos que chegam pelo SAC do site.">
+    <!-- M-393 (03/12/2026): só o título, sem a frase embaixo (como a Tabela de Preços). -->
+    <PageHeader title="Garantia">
       <template #actions>
         <Button size="sm" variant="ghost" :disabled="carregando" @click="carregar(); versaoResumo++">
           <RefreshCw class="mr-1 size-4" :class="{ 'animate-spin': carregando }" /> atualizar
@@ -727,20 +728,21 @@ function aoVincularSac() {
       </ul>
     </section>
 
-    <!-- departamentos em cima (as pílulas da Tabela de Preços) -->
-    <div class="flex flex-wrap gap-2" data-departamentos>
+    <!-- departamentos em cima. M-393 (03/12/2026): as abas do tema, como na
+         Tabela de Preços (.abas-padrao / .aba-padrao / .aba-ativa, do
+         globals.css: 34px, 14px/400, a escolhida na cor do tema). Só o nome,
+         sem símbolo (06/11/2026: sem a quantidade). -->
+    <div class="abas-padrao" data-departamentos>
       <button
         v-for="d in DEPARTAMENTOS"
         :key="d.chave"
         type="button"
-        class="inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-sm transition-colors"
-        :class="departamento === d.chave ? 'bg-primary text-primary-foreground border-primary' : 'border-border hover:bg-muted'"
+        class="aba-padrao"
+        :class="departamento === d.chave ? 'aba-ativa' : ''"
         :aria-pressed="departamento === d.chave"
         :data-departamento="d.chave"
         @click="trocarDepartamento(d.chave)"
       >
-        <component :is="ICONE_DEPARTAMENTO[d.chave]" class="h-4 w-4" />
-        <!-- Só o nome (06/11/2026, Eduardo: "tire a quantidade de garantias da categoria"). -->
         {{ d.nome }}
       </button>
     </div>
@@ -749,23 +751,23 @@ function aoVincularSac() {
     <!-- As abas e, ao lado delas, o período (05/11/2026: as setas no print — "se
          eu colocar uma data, filtra o saldo daqueles dias"). Sempre pela data da
          venda: o "Período por" saiu ("exclua isso também"). O Atendimento não
-         tem filtro. -->
+         tem filtro. M-393 (03/12/2026): as abas do tema, sem o fundo cinza em
+         volta, só com o nome (sem símbolo e sem o número); 16px da fileira de
+         cima (o space-y-4 da página). -->
     <div class="flex flex-wrap items-end gap-x-4 gap-y-2" data-linha-abas>
-    <div class="flex flex-wrap gap-1 rounded-md bg-muted/40 p-1 w-fit" role="tablist" data-abas>
+    <div class="abas-padrao" role="tablist" data-abas>
       <button
         v-for="t in abasVisiveis"
         :key="t.chave"
         type="button"
         role="tab"
-        class="inline-flex items-center gap-1.5 rounded px-3 py-1.5 text-sm transition-colors"
-        :class="aba === t.chave ? 'bg-background shadow-sm' : 'text-muted-foreground hover:text-foreground'"
+        class="aba-padrao"
+        :class="aba === t.chave ? 'aba-ativa' : ''"
         :aria-selected="aba === t.chave"
         :data-aba="t.chave"
         @click="trocarAba(t.chave)"
       >
-        <component :is="t.icone" class="h-4 w-4" />
         {{ t.rotulo }}
-        <span v-if="t.chave !== 'resumo' && contagem" class="text-xs text-muted-foreground">({{ numeroBR(t.chave === 'garantia' ? contagem.garantias : contagem.atendimento) }})</span>
       </button>
     </div>
     <div v-if="aba !== 'atendimento'" class="flex flex-wrap items-end gap-2" data-periodo>
