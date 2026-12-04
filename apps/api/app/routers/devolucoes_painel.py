@@ -54,8 +54,8 @@ from app.services import (
 from app.services import devolucao_conferencia as conferencia
 from app.services import devolucao_painel as contas
 from app.services import devolucao_resolver_sozinho as resolver_sozinho
-from app.services.devolution_stock_return import status_estoque
-from app.services.sku_tags import classify_sku_tag
+from app.services.devolution_stock_return import codigo_criado, status_estoque
+from app.services.sku_tags import classify_sku_tag, z_do_centro
 
 logger = structlog.get_logger()
 router = APIRouter(prefix="/api/devolucoes-painel", tags=["devolutions"])
@@ -258,10 +258,12 @@ def _conta_lanc(d: Devolution) -> contas.Lancamento:
 
 def _sku_lancado(d: Devolution) -> str | None:
     """SKU em que o produto ENTROU no estoque: o do movimento registrado; sem
-    movimento (linha antiga), o destino escolhido. Estornado não conta."""
+    movimento (linha antiga), o destino escolhido — menos o código que a devolução
+    ainda vai criar. Estornado não conta."""
     if d.data_devolvido_estoque is None or d.estoque_mov_revertido_at is not None:
         return None
-    return (d.estoque_mov_sku or d.estoque_destino_sku or "").strip() or None
+    destino = None if codigo_criado(d) else d.estoque_destino_sku
+    return (d.estoque_mov_sku or destino or "").strip() or None
 
 
 def _fechado_em(d: Devolution, c: contas.Lancamento) -> datetime | None:
@@ -411,6 +413,7 @@ async def montar_itens(
     }
 
     vistos: set[str] = set()
+    do_centro = await z_do_centro(session)
     out: list[PainelItemOut] = []
     for r in rows:
         d = dict(r)
@@ -479,7 +482,7 @@ async def montar_itens(
                 sku_lancado=_sku_lancado(x),
                 estoque_status=c.estoque_status,
                 data_devolvido_estoque=x.data_devolvido_estoque,
-                estoque_tag=classify_sku_tag(_sku_lancado(x)),
+                estoque_tag=classify_sku_tag(_sku_lancado(x), do_centro),
                 fechado_em=_fechado_em(x, c),
                 manutencao_pendente=contas.manutencao_pendente(c),
                 tecnico=x.tecnico,
@@ -502,7 +505,7 @@ async def montar_itens(
             x = do_pedido[i]
             d["condicao_tela"] = contas.condicao_da_tela(da_linha)
             d["sku_lancado"] = _sku_lancado(x)
-            d["estoque_tag"] = classify_sku_tag(d["sku_lancado"])
+            d["estoque_tag"] = classify_sku_tag(d["sku_lancado"], do_centro)
             d["fechado_em"] = _fechado_em(x, da_linha)
             d["lancamentos_a_mais"] = a_mais
         if chs:

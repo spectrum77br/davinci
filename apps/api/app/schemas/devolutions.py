@@ -295,7 +295,7 @@ class DevolutionPatch(BaseModel):
 
 class StockCorrectionIn(BaseModel):
     """Correção manual de estoque: adiciona unidades de um SKU ao estoque Bling
-    com a MESMA lógica de devolução (Novo/Usado → bin existente ou z000N.<tag>),
+    com a MESMA lógica de devolução (Novo/Usado → bin existente ou código novo),
     sem criar registro de devolução nem alterar situação de pedido."""
 
     sku: str = Field(min_length=1)
@@ -364,12 +364,21 @@ class SkuSuffixVariant(BaseModel):
     exists: bool
 
 
+class CodigoNovoOut(BaseModel):
+    """O código que "Criar novo" vai criar (M-464). `tag_envio` vazia: a pessoa escolhe depois."""
+
+    sku: str
+    tag_envio: str | None
+    condicao: str
+
+
 class SkuSuffixesOut(BaseModel):
-    """Variantes de sufixo de um SKU para o modal `.sp` (Modal 2)."""
+    """Os estoques que já existem de um SKU e o código novo (janela de devolver ao estoque)."""
 
     base: str
     allowed_suffixes: list[str]
     variants: list[SkuSuffixVariant]
+    novo: CodigoNovoOut
 
 
 class DevolutionLookupOut(BaseModel):

@@ -11,7 +11,9 @@ Precedência:
   -1. `_SKU_TAG_OVERRIDES` (SKU exato vence tudo — manter SKU do Bling
       mas direcionar pra outra tag)
    0. z (prefixo): z*.mala→mala / z*.eletro→eletro / z* SEM sufixo → us
-                   (z* COM sufixo regional cai na regra 1)
+                   (z* COM sufixo regional cai na regra 1). M-464: z* SEM
+                   sufixo com o Centro de custo Mala ou Eletro gravado no
+                   produto (a Devolução grava ao criar) → mala / eletro
    1. sufixo regional   `.ci/.pi/.ra/.sa/.sp/.us/.cd`  (z*.pi cai aqui)
    2. fake    prefixo  `fake.`
    3. mala    prefixo  `b` + dígito  (`^b[0-9]`) — mochilas `bp*` não
@@ -30,6 +32,11 @@ exatamente o mesmo resultado.
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
 
 # Sufixos regionais/usado (mapeados por `.{tag}` no fim do SKU).
 SUFFIX_TAGS = ("ci", "pi", "ra", "sa", "sp", "us", "cd")
@@ -107,8 +114,35 @@ def _suffix_of(part: str) -> str | None:
     return None
 
 
-def classify_sku_tag(sku: str | None) -> str | None:
-    """Retorna a tag de operador de um SKU (sem ponto à frente), ou None."""
+def _z_do_centro_sql(centro: str):
+    """Os z sem tag no código com este Centro de custo gravado no produto (M-464)."""
+    from sqlalchemy import func, select
+
+    from app.models import CentroCusto, ProdutoRegra
+
+    return (
+        select(ProdutoRegra.sku_base)
+        .join(CentroCusto, CentroCusto.id == ProdutoRegra.centro_custo_id)
+        .where(
+            ProdutoRegra.sku_base.like("z%"),
+            ProdutoRegra.sku_base.notlike("%.%"),
+            func.lower(CentroCusto.nome) == centro,
+        )
+    )
+
+
+async def z_do_centro(session: AsyncSession) -> dict[str, str]:
+    """{"z2837": "mala"}: para passar ao `classify_sku_tag` onde a tag diz quem vê o pedido."""
+    return {
+        sku: centro
+        for centro in ("mala", "eletro")
+        for sku in await session.scalars(_z_do_centro_sql(centro))
+    }
+
+
+def classify_sku_tag(sku: str | None, do_centro: Mapping[str, str] | None = None) -> str | None:
+    """Retorna a tag de operador de um SKU (sem ponto à frente), ou None.
+    `do_centro` = `z_do_centro`: sem ele, todo z sem tag é dos usados."""
     if not sku:
         return None
     # Override por SKU exato — precedência máxima. Avaliado sobre o SKU
@@ -131,7 +165,7 @@ def classify_sku_tag(sku: str | None) -> str | None:
         if p.endswith(".eletro"):
             return "eletro"
         if "." not in p:
-            return "us"
+            return (do_centro or {}).get(sku_lower, "us")
         # tem ponto = tem sufixo → não casa a regra 0, deixa a regra 1
         # (sufixo) cuidar. Continuamos o loop pra procurar outro
         # componente do kit que possa casar a regra 0.
@@ -171,7 +205,7 @@ def sql_clause_for_tag(column, tag: str):
     só recebe SKUs simples, onde primeiro == último == único componente.
     Para SKUs simples os dois são idênticos (validado contra prod).
     """
-    from sqlalchemy import and_, func, literal, or_
+    from sqlalchemy import and_, func, literal, not_, or_
 
     def _apply_sku_overrides(base, column, tag):
         """Aplica os overrides do classifier no SQL:
@@ -195,14 +229,18 @@ def sql_clause_for_tag(column, tag: str):
     # de sufixo) sem precisar excluir explicitamente.
     is_z = column.op("~*")("^z")
     z_no_suffix = and_(is_z, column.notlike("%.%"))
-    z_mala = and_(is_z, column.ilike("%.mala"))
-    z_eletro = and_(is_z, column.ilike("%.eletro"))
+    z_do_centro = {
+        centro: and_(z_no_suffix, func.lower(column).in_(_z_do_centro_sql(centro)))
+        for centro in ("mala", "eletro")
+    }
+    z_mala = or_(and_(is_z, column.ilike("%.mala")), z_do_centro["mala"])
+    z_eletro = or_(and_(is_z, column.ilike("%.eletro")), z_do_centro["eletro"])
 
     if tag in SUFFIX_TAGS:
         suffix_match = column.ilike(f"%.{tag}")
         if tag == "us":
             # `.us` natural + z* SEM sufixo (z0099, z0101 etc.) caem aqui.
-            base = or_(suffix_match, z_no_suffix)
+            base = or_(suffix_match, and_(z_no_suffix, not_(or_(*z_do_centro.values()))))
         else:
             # Regional não-us: z*.{regional} agora casa naturalmente
             # via suffix_match (revert do exclude anterior).
@@ -215,7 +253,7 @@ def sql_clause_for_tag(column, tag: str):
         base = and_(column.ilike("fake.%"), *not_suffixed)
         return _apply_sku_overrides(base, column, "fake")
     if tag == "mala":
-        # Mala "natural" (^b[0-9] sem sufixo) ∪ z*.mala (malas usadas).
+        # Mala "natural" (^b[0-9] sem sufixo) ∪ z*.mala e z* do centro Mala (malas usadas).
         base = or_(
             and_(column.op("~*")("^b[0-9]"), *not_suffixed),
             z_mala,

@@ -329,7 +329,7 @@ def link_envio_obrigatorio(dev: Devolution) -> bool:
     return (
         chamados_svc.motivo_pede_chamado(dev)
         and _motivo(dev) not in MOTIVOS_SEM_LINK_ENVIO
-        and produto_mala_ou_eletro(dev.sku)
+        and (dev.tag in ("mala", "eletro") or produto_mala_ou_eletro(dev.sku))
     )
 
 

@@ -537,7 +537,8 @@ function showStockToast(sr: BlingStockResult, rowId?: string, linha?: Devolution
       : sr.action === 'stock_reversed'
         ? 'Bling · estoque estornado'
         : 'Bling · estoque atualizado'
-    pushToast({ kind: 'success', title, lines })
+    // O pedido para escolher a Tag de envio fica na tela até a pessoa fechar.
+    pushToast({ kind: 'success', title, lines }, sr.message?.includes('Escolha a Tag') ? 0 : undefined)
   } else {
     const titles: Record<string, string> = {
       no_integration: 'Bling não conectado',
@@ -868,24 +869,21 @@ function onManutencaoCancel() {
   manutencaoModal.value = { open: false, sku: null, resolve: null }
 }
 
-// Modal de destino de estoque: bin existente, tag p/ criar produto novo
-// (z000N.<tag>) OU `suffix` p/ manter o SKU base.<sufixo> (ex.: .us).
-type EstoqueResult = { destino_sku?: string; nova_tag?: string; suffix?: string }
-const estoqueModal = ref<{ open: boolean; sku: string; condicao: string; fullDestino: boolean; resolve: ((v: EstoqueResult | null) => void) | null }>(
-  { open: false, sku: '', condicao: '', fullDestino: false, resolve: null },
+// Modal de destino de estoque: produto existente ou criar código novo.
+type EstoqueResult = { destino_sku?: string; nova_tag?: string }
+const estoqueModal = ref<{ open: boolean; sku: string; condicao: string; resolve: ((v: EstoqueResult | null) => void) | null }>(
+  { open: false, sku: '', condicao: '', resolve: null },
 )
-// fullDestino: modo "destino completo" (correção de mala Novo) — mostra os bins
-// regionais .mala/.pi/.sp. Usado continua no modal de avulso z000N.<tag>.
-function askEstoque(sku: string, condicao: string, fullDestino = false): Promise<EstoqueResult | null> {
-  return new Promise((resolve) => { estoqueModal.value = { open: true, sku, condicao, fullDestino, resolve } })
+function askEstoque(sku: string, condicao: string): Promise<EstoqueResult | null> {
+  return new Promise((resolve) => { estoqueModal.value = { open: true, sku, condicao, resolve } })
 }
 function onEstoqueConfirm(payload: EstoqueResult) {
   estoqueModal.value.resolve?.(payload)
-  estoqueModal.value = { open: false, sku: '', condicao: '', fullDestino: false, resolve: null }
+  estoqueModal.value = { open: false, sku: '', condicao: '', resolve: null }
 }
 function onEstoqueCancel() {
   estoqueModal.value.resolve?.(null)
-  estoqueModal.value = { open: false, sku: '', condicao: '', fullDestino: false, resolve: null }
+  estoqueModal.value = { open: false, sku: '', condicao: '', resolve: null }
 }
 
 /**
@@ -897,9 +895,8 @@ async function resolveStockModals(
   condicao: string | null,
   sku: string | null,
   devolverEstoque: boolean,
-  // Na correção de estoque a mala Novo NÃO volta direto no avulso: força abrir o
-  // modal de destino pra o operador escolher o bin regional (.mala/.pi/.sp),
-  // igual na devolução de pedido (lá o SKU já vem com o sufixo do pedido).
+  // Na correção de estoque a mala Novo não volta direto no próprio código: abre o
+  // modal pra pessoa escolher entre os estoques que já existem.
   forcarDestinoMala = false,
 ): Promise<StockModalFields | null> {
   const empty: StockModalFields = {
@@ -932,23 +929,17 @@ async function resolveStockModals(
   }
 
   // Mala/Eletro NOVO: volta direto no próprio SKU, sem modal de tag/bin.
-  // Usado segue a lógica de usados (modal → cria z000N.<tag>). Na correção de
-  // estoque (forcarDestinoMala) NÃO pega o atalho: abre o modal pra escolher o
-  // bin regional (.mala/.pi/.sp), já que o avulso base não traz o sufixo.
+  // Usado e a correção de estoque (forcarDestinoMala) abrem o modal.
   if (effCondicao === 'Novo' && isMalaOrEletro(effSku) && !forcarDestinoMala) {
     out.estoque_destino_sku = effSku
     return out
   }
 
-  // Destino de estoque: bin existente ou criação de produto novo (z000N.<tag>).
-  // Na correção de mala/eletro Novo, permite escolher o bin regional.
-  // Usado precisa manter a opção de criar o avulso z000N.<tag>.
-  const fullDestino = effCondicao === 'Novo' && forcarDestinoMala && isMalaOrEletro(effSku)
-  const dest = await askEstoque(effSku, effCondicao, fullDestino)
+  // Destino de estoque: produto existente ou código novo.
+  const dest = await askEstoque(effSku, effCondicao)
   if (!dest) return null
   out.estoque_destino_sku = dest.destino_sku ?? null
   out.estoque_nova_tag = dest.nova_tag ?? null
-  out.estoque_suffix = dest.suffix ?? null
   return out
 }
 
@@ -1894,7 +1885,7 @@ function onCorrecaoSkuBlur() {
 }
 
 // Correção de estoque: abre os MESMOS modais de destino da página
-// (bin existente / criação de z000N.<tag>) e lança a entrada no Bling via API,
+// (produto existente / código novo) e lança a entrada no Bling via API,
 // sem criar registro de devolução nem mexer na situação de pedido.
 async function submitCorrecao() {
   if (!canEdit.value || correcaoSubmitting.value) return
@@ -1903,8 +1894,6 @@ async function submitCorrecao() {
   const qtd = Math.max(1, Math.floor(Number(correcaoQtd.value) || 1))
   correcaoError.value = null
   // Resolve o destino pelos modais (Novo/Usado seguem a lógica já existente).
-  // forcarDestinoMala=true: na correção a mala Novo NÃO volta direto no avulso —
-  // abre o modal pra o operador escolher o bin regional (.mala/.pi/.sp).
   const extra = await resolveStockModals(correcaoCondicao.value, sku, true, true)
   if (extra === null) return // modal cancelado → aborta sem chamar a API
   correcaoSubmitting.value = true
@@ -4183,7 +4172,7 @@ onMounted(() => {
         </div>
 
         <label class="block space-y-1">
-          <span class="text-[11px] font-medium text-muted-foreground">Produto (opcional, p/ criar avulso)</span>
+          <span class="text-[11px] font-medium text-muted-foreground">Produto (opcional, para criar código novo)</span>
           <input
             v-model="correcaoProduto"
             class="h-9 w-full rounded-md border bg-background px-3 text-sm"
@@ -4231,7 +4220,6 @@ onMounted(() => {
       :open="estoqueModal.open"
       :sku="estoqueModal.sku"
       :condicao="estoqueModal.condicao"
-      :full-destino="estoqueModal.fullDestino"
       @confirm="onEstoqueConfirm"
       @cancel="onEstoqueCancel"
     />

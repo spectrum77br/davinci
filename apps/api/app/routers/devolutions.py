@@ -58,10 +58,12 @@ from app.schemas.devolutions import (
 )
 from app.services import (
     chamados_devolucao,
+    devolucao_erp,
     devolucao_exclusao,
     devolucao_mensagem_comprador,
     devolucao_prazo_acompanhamento,
     espelho_situacao,
+    produto_condicao,
 )
 from app.services.devolution_delete import (
     EstoqueConferindoError,
@@ -72,21 +74,25 @@ from app.services.devolution_delete import (
 from app.services.devolution_stock_return import (
     _STOCK_TRIGGER_CONDICOES,
     _SUFFIX_TAGS,
+    CONFERIR_JANELA,
     ESTOQUE_CONFERINDO,
     ESTOQUE_FALHOU,
     ESTOQUE_PENDENTES,
     ESTOQUE_SEM_CONFIRMACAO,
     _get_bling_client,
     _local_bling_product_id,
+    _obs,
     _order_situacao_target,
     _pendente_do_backfill,
     _sku_base,
     _sku_tag,
     apply_order_situacao,
+    codigo_criado,
     estorno_pendente,
     limpar_status_estoque,
     marcar_estorno_incerto,
     mudar_situacao_com_desvio,
+    previa_codigo_novo,
     registrar_estorno_conferido,
     registrar_ja_entrou,
     registrar_resultado_estoque,
@@ -96,7 +102,7 @@ from app.services.devolution_stock_return import (
 )
 from app.services.link_mega import erro_link_mega
 from app.services.margem_audit import record_margem_audit
-from app.services.sku_tags import sql_clause_for_tag
+from app.services.sku_tags import sql_clause_for_tag, z_do_centro
 
 logger = structlog.get_logger()
 router = APIRouter(prefix="/api/devolutions", tags=["devolutions"])
@@ -122,6 +128,14 @@ _CAMPOS_DO_ESTOQUE = (
     "manutencao_destino",
     "quantidade",
     "sku",
+)
+# O que define o nome e a Condição do código que a devolução cria.
+_PECA_E_CONDICAO = (
+    "sku",
+    "condicao_produto",
+    "troca_sku",
+    "troca_condicao",
+    "manutencao_destino",
 )
 _ESTOQUE_STATUS_TEXTO = {
     "ok": "Entrou",
@@ -1954,6 +1968,7 @@ async def export_devolutions(
     ws.append([label for label, _ in _EXPORT_COLUMNS])
 
     chamados = await _chamados_por_pedido(session, {r.pedido_bling for r, _ in rows})
+    do_centro = await z_do_centro(session)
     for r, cliente in rows:
         ch = chamados.get((r.pedido_bling or "").strip())
         line = []
@@ -1991,7 +2006,7 @@ async def export_devolutions(
             elif field == "tag_destino":
                 # Mesma regra do filtro "tag destino" (_build_where).
                 if r.estoque_mov_revertido_at is None:
-                    line.append(_sku_tag(r.estoque_mov_sku) or "")
+                    line.append(_sku_tag(r.estoque_mov_sku, do_centro) or "")
                 else:
                     line.append("")
             else:
@@ -2565,12 +2580,13 @@ async def sku_suffixes(
     session: Annotated[AsyncSession, Depends(get_session)],
     _u: Annotated[User, Depends(require_permission("devolucoes", "view"))],
     sku: str = Query(..., min_length=1),
+    condicao: str = Query("Novo"),
 ) -> SkuSuffixesOut:
-    """Para o modal `.sp` (Modal 2): dado um SKU, devolve a base, os sufixos
-    permitidos (já existentes no sistema — não cria novos) e quais variantes
-    `base.<suffix>` já existem na tabela products."""
+    """Para a janela de devolver ao estoque: dado um SKU, diz quais estoques dele já
+    existem em products (a base e cada `base.<suffix>`; Usado só entra no `.us` e em
+    produto salvado) e, em `novo`, o código que "Criar novo" criaria."""
     base = _sku_base(sku.strip())
-    candidates = {f"{base}.{s}": s for s in _SUFFIX_TAGS}
+    candidates = {base: "", **{f"{base}.{s}": s for s in _SUFFIX_TAGS}}
     rows = (
         await session.execute(
             select(Product.sku, Product.name)
@@ -2579,7 +2595,14 @@ async def sku_suffixes(
             .where(or_(Product.situacao == "A", Product.situacao.is_(None)))
         )
     ).all()
-    found = {r.sku.lower(): r.name for r in rows}
+    leitor = await produto_condicao.carregar_leitor(session, candidates)
+    found = {
+        r.sku.lower(): r.name
+        for r in rows
+        if condicao != "Usado"
+        or r.sku.lower().endswith(".us")
+        or leitor.eh_salvado(r.sku, r.name)
+    }
     variants = [
         SkuSuffixVariant(
             suffix=suffix,
@@ -2589,7 +2612,12 @@ async def sku_suffixes(
         )
         for full_sku, suffix in candidates.items()
     ]
-    return SkuSuffixesOut(base=base, allowed_suffixes=list(_SUFFIX_TAGS), variants=variants)
+    return SkuSuffixesOut(
+        base=base,
+        allowed_suffixes=list(_SUFFIX_TAGS),
+        variants=variants,
+        novo=await previa_codigo_novo(session, sku.strip(), condicao),
+    )
 
 
 @router.post("/stock-correction", response_model=BlingStockResultOut)
@@ -2600,7 +2628,7 @@ async def stock_correction(
 ) -> BlingStockResultOut:
     """Correção manual de estoque: adiciona unidades de um SKU ao estoque Bling
     reaproveitando a MESMA lógica de devolução (Novo/Usado → bin existente ou
-    criação de z000N.<tag>), porém SEM gravar registro de devolução nem alterar
+    código novo), porém SEM gravar registro de devolução nem alterar
     a situação de nenhum pedido."""
     condicao = body.condicao_produto
     if condicao not in _STOCK_TRIGGER_CONDICOES:
@@ -2644,7 +2672,13 @@ async def stock_correction(
         }
     if sr.get("incerto"):
         # Aqui não há linha para o worker conferir (revisão de 15/10): quem
-        # confere é a pessoa, no extrato, antes de repetir.
+        # confere é a pessoa, no extrato, antes de repetir. O ERP acerta depois.
+        await devolucao_erp.entrada(
+            sr.get("sku"),
+            row.quantidade,
+            body.observacao or _obs(row),
+            espera=CONFERIR_JANELA.total_seconds(),
+        )
         sr = {
             **sr,
             "action": "unconfirmed_correcao",
@@ -2706,7 +2740,7 @@ async def create_devolution(
         estoque_destino_sku=body.estoque_destino_sku,
         estoque_nova_tag=body.estoque_nova_tag,
         manutencao_destino=body.manutencao_destino,
-        tag=_sku_tag(body.sku),
+        tag=_sku_tag(body.sku, await z_do_centro(session)),
         data_devolvido_estoque=datetime.now(UTC) if devolver_no_add else None,
     )
     if _custo_e_tecnico_preenchidos(row):
@@ -2836,6 +2870,16 @@ async def patch_devolution(
         for k in ("estoque_destino_sku", "estoque_nova_tag", "estoque_suffix"):
             data.pop(k, None)
 
+    # "Criar novo" outra vez, com a mesma peça e condição: usa o código que esta
+    # devolução já criou e que ficou sem a entrada, em vez de criar outro.
+    if (
+        codigo_criado(row)
+        and data.get("estoque_nova_tag")
+        and not data.get("estoque_destino_sku")
+        and all(data.get(k, getattr(row, k)) == getattr(row, k) for k in _PECA_E_CONDICAO)
+    ):
+        data.pop("estoque_destino_sku", None)
+
     prev_condicao = row.condicao_produto
     prev_motivo = row.motivo_devolucao
     prev_devolver_estoque = row.devolver_estoque
@@ -2844,7 +2888,7 @@ async def patch_devolution(
     for key, value in data.items():
         setattr(row, key, value)
     if "sku" in data:
-        row.tag = _sku_tag(row.sku)
+        row.tag = _sku_tag(row.sku, await z_do_centro(session))
     # Não pede mais entrada (condição sem estoque ou toggle desligado): o
     # resultado da tentativa anterior ("NÃO entrou") deixa de valer.
     # Estorno que pode ter saído fica até alguém conferir ("Estorno já saiu" ou
@@ -3205,6 +3249,9 @@ async def estoque_ja_entrou(
         da_exclusao = registrar_estorno_conferido(row)
         await session.commit()
         await session.refresh(row)
+        await devolucao_erp.saida(
+            row.estoque_mov_sku, row.estoque_mov_qty or 1, _obs(row, "Estorno devolução")
+        )
         logger.info(
             "devolution_stock_estorno_conferido", id=str(row.id), pedido_bling=row.pedido_bling
         )
@@ -3247,6 +3294,7 @@ async def estoque_ja_entrou(
     registrar_ja_entrou(row, pid=pid, sku=sku)
     await session.commit()
     await session.refresh(row)
+    await devolucao_erp.entrada(row.estoque_mov_sku, row.estoque_mov_qty, _obs(row))
     logger.info(
         "devolution_stock_ja_entrou",
         id=str(row.id), pedido_bling=row.pedido_bling, sku=sku, bling_product_id=pid,

@@ -45,7 +45,12 @@ def eletro_no_ml(titulo: str | None) -> bool:
     return bool(classificacao.TITULO_ELETRO.search(titulo)) or "cesto de vidro" in titulo
 
 
-def _destino(conta: ContaTabela, item: Mapping[str, Any], eletro: Mapping[str, bool]) -> str:
+def _destino(
+    conta: ContaTabela,
+    item: Mapping[str, Any],
+    eletro: Mapping[str, bool],
+    z: Mapping[str, str] | None = None,
+) -> str:
     """O centro de custo do item."""
     chave = (item["chave"] or "").strip()
     if conta.plataforma == "tiktok":
@@ -56,7 +61,7 @@ def _destino(conta: ContaTabela, item: Mapping[str, Any], eletro: Mapping[str, b
         return str(_centro_do_item(conta, None, e_eletro))
     if not chave:
         return SO_CONTA
-    return str(_centro_do_item(conta, chave, eletro.get(chave.lower(), False)))
+    return str(_centro_do_item(conta, chave, eletro.get(chave.lower(), False), z))
 
 
 def _partes(metrica: str, total: Decimal, pesos: Mapping[str, Decimal]) -> dict[str, Decimal]:
@@ -67,7 +72,11 @@ def _partes(metrica: str, total: Decimal, pesos: Mapping[str, Decimal]) -> dict[
 
 
 def dividir(
-    conta: ContaTabela, canal: str, bloco: Mapping[str, Any], eletro: Mapping[str, bool]
+    conta: ContaTabela,
+    canal: str,
+    bloco: Mapping[str, Any],
+    eletro: Mapping[str, bool],
+    z: Mapping[str, str] | None = None,
 ) -> tuple[dict[str, dict[str, Decimal]], str | None]:
     """({centro: {métrica: número}}, o motivo do que ficou sem número) de um dia de um canal.
 
@@ -83,7 +92,7 @@ def dividir(
     so_da_conta = tiktok and canal == historico.ADS
     if bloco["itens"] is None and not so_da_conta:
         return {}, SEM_ITENS
-    itens = [(_destino(conta, item, eletro), item) for item in bloco["itens"] or ()]
+    itens = [(_destino(conta, item, eletro, z), item) for item in bloco["itens"] or ()]
     saida: dict[str, dict[str, Decimal]] = {centro: {} for centro in (*ids, SO_CONTA)}
     if tiktok:
         saida[FORA] = {}

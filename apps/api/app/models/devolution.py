@@ -51,9 +51,10 @@ class Devolution(Base, TimestampMixin):
     # estoque inicial do produto z criado.
     quantidade: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("1"))
     # Destino do estoque escolhido no modal (ver alembic 0110):
-    #   estoque_destino_sku — bin já existente `base.<sufixo>` (entrada direta);
-    #   estoque_nova_tag     — tag pra criar produto novo `z000N.<tag>` quando
-    #                          nenhuma variante existe.
+    #   estoque_destino_sku — produto que já existe (entrada direta) ou, com
+    #                          `estoque_nova_tag`, o código que a devolução criou;
+    #   estoque_nova_tag     — "-" = criar código novo (M-464; as linhas antigas
+    #                          têm a tag do código, que não vale mais).
     estoque_destino_sku: Mapped[str | None] = mapped_column(Text, nullable=True)
     estoque_nova_tag: Mapped[str | None] = mapped_column(Text, nullable=True)
     # "Novo"/"Usado"/"Sucata" escolhido no modal quando condição == Manutenção.

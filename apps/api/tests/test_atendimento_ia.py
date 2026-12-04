@@ -2463,7 +2463,8 @@ async def test_mensagem_automatica_nao_vira_exemplo_nem_separa_o_par(
     await _troca(db, c1, None, depois_do_robo, ha=timedelta(hours=2))
     c2 = await _conversa_da_loja(db, integ, canal, "senha")
     senha = devolucao_mensagem_comprador.texto_para(
-        SimpleNamespace(pedido_marketplace="", pedido_bling="", sku="B-MALA"), loja="Kfa"
+        SimpleNamespace(pedido_marketplace="", pedido_bling="", sku="B-MALA", tag=None),
+        loja="Kfa",
     )
     await _troca(db, c2, "oi, tudo bem?", senha)
     c3 = await _conversa_da_loja(db, integ, canal, "nota")

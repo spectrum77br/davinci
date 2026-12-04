@@ -6,19 +6,23 @@ Novo/Usado/Trocado/Manutenção só agem com o toggle ligado.
 
 Estoque, por condição efetiva:
   Novo / Usado  → o operador escolhe no modal o destino:
-                    * `estoque_destino_sku`  — bin já existente `base.<sufixo>`
-                      (entrada direta de N unidades nesse SKU);
-                    * `estoque_nova_tag`     — nenhuma variante existe, então
-                      cria `z000N.<tag>` (sequencial pelo maior z na tabela
-                      products), nome = nome original + " AVULSO" (Novo) /
-                      " AVULSO SALVADO" (Usado), clonando a categoria do
-                      produto original, com estoque inicial = quantidade.
+                    * `estoque_destino_sku`  — produto que já existe (entrada
+                      direta de N unidades nele);
+                    * `estoque_nova_tag`     — criar um código novo (abaixo).
+                  Mala e eletro Novo voltam no próprio código.
   Trocado       → o item que volta é `troca_sku` (Novo/Usado em
                   `troca_condicao`); mesma lógica de destino sobre esse SKU.
   Manutenção    → `manutencao_destino` escolhido no modal:
                     * Novo/Usado → mesma lógica de estoque;
                     * Sucata     → não mexe no estoque (patch sucata no pedido).
   Extraviado / Sucata (condição) / outros → não mexe no estoque.
+
+Código novo (M-464, 04/12/2026): um só jeito de criar, para tudo — o próximo z de
+4 dígitos, SEM tag no código. O nome é o do original (" SALVADO" no fim só se
+voltou Usado). Nasce no Bling, em products e no ERP (services/devolucao_erp), com a
+Condição (Novo ou Salvado), a Cor e a Tag de envio no cadastro: celular .dv; mala e
+eletro .cd. O código fica gravado na linha ANTES de criar no Bling: a nova tentativa
+usa o mesmo, nunca cria outro. As outras entradas e os estornos nele também vão ao ERP.
 
 Situação do pedido (valor único no Bling), precedência pior→melhor:
   qualquer Extraviado → 83960; senão qualquer Sucata (CONDIÇÃO, 10/09: "não é
@@ -50,30 +54,29 @@ pessoa confere no extrato antes de tentar de novo, senão dobra o estoque).
 Enquanto a entrada não está ok, o item NÃO conta como resolvido na situação do
 pedido (o pedido não vai para Resolvido com o produto fora do estoque).
 
-Cor e Condição pelo campo (30/11/2026): o código que a devolução CRIA (z000N,
-z000N.<tag>, base.us) já nasce com a Condição marcada no Produtos 2 — Novo, ou
-SÓ Salvado (M-201, 30/11/2026: uma condição só) quando voltou como usado OU quando
-o produto original já é salvado (o nome clonado dele continua dizendo SALVADO) — e
-com a Cor do produto original (`_marcar_condicao_do_criado` →
-services/produto_condicao). O
-" AVULSO" / " AVULSO SALVADO" no nome continua sendo escrito como sempre. A
-marca é best-effort: falhou, fica só o aviso no log e a volta ao estoque segue.
+Cor e Condição pelo campo (30/11/2026): o código criado já nasce com a Condição
+marcada no Produtos 2 — Novo, ou Salvado quando voltou como usado OU quando o produto
+original já é salvado — e com a Cor do original (services/produto_condicao). A marca é
+best-effort: falhou, fica só o aviso no log e a volta ao estoque segue.
 """
 
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 import httpx
 import structlog
-from sqlalchemy import func, or_, select, union
+from sqlalchemy import func, or_, select, union, update
+from sqlalchemy.dialects.postgresql import insert
 
 from app.config import get_settings
 from app.db import session_scope
 from app.models import (
     BlingOrder,
+    CentroCusto,
     Devolution,
     EstoqueEntrada,
     EstoqueTransferenciaLinha,
@@ -81,12 +84,20 @@ from app.models import (
     MargemAudit,
     PrioridadeEstoqueMovimento,
     Product,
+    ProdutoRegra,
     StockMovement,
 )
 from app.models.enums import AlertSeverity, AlertType, IntegrationPlatform
 from app.security.cipher import decrypt_json, encrypt_json
-from app.services import espelho_situacao, produto_condicao
+from app.services import (
+    devolucao_erp,
+    espelho_situacao,
+    importacao_estoque,
+    produto_condicao,
+    produto_tag_envio,
+)
 from app.services.alerts import emit_alert
+from app.services.departamento import departamento_do_centro, departamento_reserva
 from app.services.margem_audit import record_margem_audit
 from app.services.marketplaces.bling import BlingClient, BlingCloudflareError
 from app.services.pedido_situacao_historico import ROBO_DEVOLUCOES, quem_fez
@@ -134,8 +145,12 @@ _SUFFIX_TAGS = _SKU_SUFFIX_TAGS
 # Mala (b+dígito) e Eletro (u…) voltam direto no próprio SKU — sem tag/bin.
 _MALA_OR_ELETRO_RE = re.compile(r"^(b[0-9]|u)", re.IGNORECASE)
 
-# Sentinel em `estoque_nova_tag` para "criar z000N sem sufixo" (z0093, não z0093.us).
+# `estoque_nova_tag` preenchido = "criar código novo". Só se grava "-": a tag das linhas antigas
+# (z0093.us) é ignorada desde a M-464.
 NOVA_TAG_SEM = "-"
+_Z_SEM_TAG = re.compile(r"z\d{4,}")
+# A Tag de envio do código novo, pelo departamento do produto original.
+_TAG_DO_DEPARTAMENTO = {"celular": ".dv", "mala": ".cd", "eletro": ".cd"}
 
 # Resultado da entrada no Bling, guardado na linha (Devolution.estoque_status).
 ESTOQUE_OK = "ok"
@@ -280,6 +295,7 @@ async def _lancar_entrada(
         if _resposta_incerta(exc):
             raise EntradaIncertaError(pid, sku, action, exc) from exc
         raise
+    await devolucao_erp.entrada(sku, qty, obs, cost)
 
 
 class ProdutoCriadoSemEntradaError(Exception):
@@ -322,9 +338,9 @@ def _sku_base(sku: str) -> str:
     return sku
 
 
-def _sku_tag(sku: str | None) -> str | None:
+def _sku_tag(sku: str | None, do_centro: Mapping[str, str] | None = None) -> str | None:
     """Tag de operador do SKU (sem ponto), espelhando o Controle de Estoque."""
-    return classify_sku_tag(sku)
+    return classify_sku_tag(sku, do_centro)
 
 
 def _result(
@@ -740,13 +756,11 @@ def limpar_status_estoque(row: Devolution) -> None:
     _limpar_conferencia(row)
 
 
-def _fixar_produto_criado(row: Devolution, sr: StockResult) -> None:
-    """O z000N foi criado e a entrada não se confirmou: a próxima tentativa
-    (e a conferência) usam ESSE produto, sem criar outro."""
-    if sr.get("produto_criado") and sr.get("sku"):
-        row.estoque_destino_sku = sr["sku"]
-        row.estoque_nova_tag = None
-        row.estoque_suffix = None
+def codigo_criado(row: Devolution) -> str | None:
+    """O z que esta devolução criou (ou está criando): fica em `estoque_destino_sku`, com
+    `estoque_nova_tag` preenchido. A nova tentativa e a conferência usam ESSE produto."""
+    destino = (row.estoque_destino_sku or "").strip()
+    return destino if row.estoque_nova_tag and _Z_SEM_TAG.fullmatch(destino) else None
 
 
 def registrar_resultado_estoque(
@@ -770,7 +784,6 @@ def registrar_resultado_estoque(
         row.estoque_conferir_bling_id = int(sr["bling_product_id"])
         row.estoque_conferir_sku = sr.get("sku")
         row.estoque_conferir_action = sr.get("acao_entrada") or "entry_existing"
-        _fixar_produto_criado(row, sr)
         return
     if sr.get("ok"):
         row.estoque_auto_tentativas = 0
@@ -785,7 +798,6 @@ def registrar_resultado_estoque(
     row.estoque_status = ESTOQUE_FALHOU
     motivo = sr.get("message") or "O Bling não confirmou a entrada."
     _limpar_conferencia(row)
-    _fixar_produto_criado(row, sr)
     if sr.get("limite"):
         if (row.estoque_auto_tentativas or 0) < AUTO_MAX:
             # O Bling não gravou nada: o worker tenta de novo sozinho.
@@ -984,6 +996,7 @@ async def conferir_entradas_pendentes(
     )
     out = {"conferidas": len(rows), "confirmadas": 0, "sem_confirmacao": 0}
     confirmados: list[str] = []
+    entraram: list[Devolution] = []
     for row in rows:
         pid = row.estoque_conferir_bling_id
         t0 = row.estoque_tentativa_at or row.data_devolvido_estoque or agora
@@ -1109,6 +1122,7 @@ async def conferir_entradas_pendentes(
                 row.estoque_erro = None
                 _limpar_conferencia(row)
                 out["confirmadas"] += 1
+                entraram.append(row)
                 if row.pedido_bling:
                     confirmados.append(row.pedido_bling)
                 logger.info(
@@ -1133,9 +1147,15 @@ async def conferir_entradas_pendentes(
                 bling_product_id=pid,
             )
     await session.commit()
+    for row in entraram:
+        await devolucao_erp.entrada(row.estoque_mov_sku, row.estoque_mov_qty, _obs(row))
     for pedido in dict.fromkeys(confirmados):
         await aplicar_situacao_ou_guardar(session, pedido)
     return out
+
+
+def _obs(row: Devolution, inicio: str = "Devolução") -> str:
+    return f"{inicio} pedido {row.pedido_bling}" if row.pedido_bling else inicio
 
 
 async def reverse_stock_movement(
@@ -1154,11 +1174,7 @@ async def reverse_stock_movement(
         return None
     qty = max(1, int(row.estoque_mov_qty or row.quantidade or 1))
     mov_sku = row.estoque_mov_sku or row.sku
-    obs = (
-        f"Estorno devolução pedido {row.pedido_bling}"
-        if row.pedido_bling
-        else "Estorno devolução"
-    )
+    obs = _obs(row, "Estorno devolução")
     ctx = {
         "devolution_id": str(row.id),
         "bling_product_id": int(pid),
@@ -1174,6 +1190,7 @@ async def reverse_stock_movement(
         await client.update_stock_by_id(int(pid), qty=qty, operation="S", observacao=obs)
         row.estoque_mov_revertido_at = datetime.now(UTC)
         logger.info("devolution_stock_reversed", **ctx)
+        await devolucao_erp.saida(mov_sku, qty, obs)
         return _result(
             True, "stock_reversed", sku=mov_sku, bling_product_id=int(pid),
             message=f"Estoque estornado · −{qty} em {mov_sku or pid}",
@@ -1238,9 +1255,7 @@ async def return_product_to_bling_stock(
         eff_condicao = condicao
 
     qty = max(1, int(row.quantidade or 1))
-    obs = (obs_override or "").strip() or (
-        f"Devolução pedido {row.pedido_bling}" if row.pedido_bling else "Devolução"
-    )
+    obs = (obs_override or "").strip() or _obs(row)
     ctx = {
         "devolution_id": str(row.id),
         "condicao": condicao,
@@ -1265,17 +1280,22 @@ async def return_product_to_bling_stock(
 
     try:
         # 1) Destino existente escolhido no modal: entrada direta nesse bin.
-        if row.estoque_destino_sku and (dest_sku := row.estoque_destino_sku.strip()):
+        dest_sku = (row.estoque_destino_sku or "").strip()
+        if dest_sku and not codigo_criado(row):
             return await _return_to_existing(session, client, dest_sku, qty, obs, ctx, cost)
-        # 2) Criar produto novo z000N(.<tag>) — sentinel "-" = sem sufixo.
-        if row.estoque_nova_tag and (raw_nt := row.estoque_nova_tag.strip()):
-            tag = None if raw_nt == NOVA_TAG_SEM else raw_nt.lower().lstrip(".")
+        # 2) Criar código novo.
+        if row.estoque_nova_tag:
             return await _create_z_product(
-                client, session, tag, eff_sku, eff_condicao, row, qty, obs, ctx, cost
+                client, session, eff_sku, eff_condicao, row, qty, obs, ctx, cost
             )
-        # 3) Legado: modal `.sp` antigo (sufixo regional direto).
+        # 3) Legado: sufixo do modal antigo. Só entra em código que já existe.
         if row.estoque_suffix and (suffix := row.estoque_suffix.strip().lower().lstrip(".")):
-            return await _return_with_suffix(session, client, eff_sku, suffix, row, qty, obs, ctx, cost)
+            existente = f"{_sku_base(eff_sku)}.{suffix}" if eff_sku else ""
+            if existente and await client.find_active_product_by_sku(existente):
+                return await _return_to_existing(session, client, existente, qty, obs, ctx, cost)
+            return await _create_z_product(
+                client, session, eff_sku, eff_condicao, row, qty, obs, ctx, cost
+            )
         # 4) Mala/Eletro NOVO: entrada direta no próprio SKU (salvaguarda — o
         #    front já manda estoque_destino_sku). Usado segue a lógica de usados.
         if eff_condicao == "Novo" and _is_mala_or_eletro(eff_sku):
@@ -1482,31 +1502,72 @@ async def _return_to_existing(
     )
 
 
-async def _max_z_in_products(session: AsyncSession) -> int:
-    """Maior número de z-SKU já presente na tabela products (ignora sufixo)."""
-    skus = (
-        await session.execute(select(Product.sku).where(Product.sku.op("~*")("^z[0-9]")))
-    ).scalars().all()
-    max_n = 0
-    for s in skus:
-        m = re.match(r"(?i)^z0*([0-9]+)", s or "")
-        if m:
-            max_n = max(max_n, int(m.group(1)))
-    return max_n
+async def proximo_codigo(session: AsyncSession) -> int:
+    """O número depois do maior z de products e de produto_regras (onde o código escolhido fica
+    reservado antes de existir), sem olhar o fim do código."""
+    maior = 0
+    for coluna in (Product.sku, ProdutoRegra.sku_base):
+        for sku in await session.scalars(select(coluna).where(coluna.op("~*")("^z[0-9]"))):
+            maior = max(maior, int(re.match(r"(?i)z([0-9]+)", sku)[1]))
+    return maior + 1
 
 
-async def _next_z_sku_for_tag(
-    session: AsyncSession, client: BlingClient, tag: str | None
-) -> str:
-    """Próximo `z000N.<tag>` (ou `z000N` sem sufixo quando tag=None) sequencial
-    pelo maior z em products, garantindo que ainda não exista no Bling."""
-    n = await _max_z_in_products(session) + 1
-    while n < 100000:
-        candidate = f"z{n:04d}.{tag}" if tag else f"z{n:04d}"
-        if not await client.product_exists_by_sku(candidate):
-            return candidate
+async def _id_no_bling(client: BlingClient, codigo: str) -> int | None:
+    """O produto com este código no Bling (o excluído não conta). Erro na consulta sobe."""
+    achados = [p for p in await client.produtos_com_codigo(codigo) if p.get("situacao") != "E"]
+    return int(achados[0]["id"]) if achados else None
+
+
+async def _reservar_codigo(session: AsyncSession, client: BlingClient, row: Devolution) -> str:
+    """O próximo z sem tag, livre em products, produto_regras, Bling e ERP. Duas devoluções ao mesmo
+    tempo não pegam o mesmo: quem escolhe grava a linha dele em produto_regras (chave única), numa
+    transação própria e curta. O código fica na devolução antes de existir no Bling."""
+    n = await proximo_codigo(session)
+    while True:
+        codigo = f"z{n:04d}"
         n += 1
-    raise RuntimeError("Espaço de z-SKU esgotado")
+        if await client.produtos_com_codigo(codigo) or await devolucao_erp.existe(codigo):
+            continue
+        async with session_scope() as s:
+            reservado = await s.scalar(
+                insert(ProdutoRegra)
+                .values(sku_base=codigo)
+                .on_conflict_do_nothing()
+                .returning(ProdutoRegra.sku_base)
+            )
+        if reservado:
+            break
+    row.estoque_destino_sku, row.estoque_nova_tag, row.estoque_suffix = codigo, NOVA_TAG_SEM, None
+    if row in session:  # a Correção de estoque usa uma linha que não é gravada
+        await session.commit()
+    return codigo
+
+
+async def departamento_e_tag(session: AsyncSession, sku: str | None) -> tuple[str, str | None]:
+    """O departamento de `sku` (pelo centro de custo do produto, o escolhido ou o herdado; sem um
+    centro de departamento, pela categoria e pela família do código) e a Tag de envio do código
+    criado a partir dele. Nada disso: "sem" e None (a pessoa escolhe no cadastro)."""
+    codigo = (sku or "").strip()
+    centros = await importacao_estoque.centros_de_custo(session, [codigo])
+    departamento = departamento_do_centro(centros.get(codigo))
+    if departamento is None:
+        itens = await importacao_estoque.itens_no_servidor(session, [codigo])
+        departamento = departamento_reserva(codigo, itens[0].categoria if itens else None)
+    return departamento, _TAG_DO_DEPARTAMENTO.get(departamento)
+
+
+async def previa_codigo_novo(session: AsyncSession, sku: str, condicao: str) -> dict[str, Any]:
+    """O que "Criar novo" faria agora com `sku` (a janela mostra; nada é reservado)."""
+    nome = await session.scalar(
+        select(Product.name).where(func.lower(func.btrim(Product.sku)) == sku.lower()).limit(1)
+    )
+    leitor = await produto_condicao.carregar_leitor(session, [sku])
+    salvado = condicao == "Usado" or leitor.eh_salvado(sku, nome)
+    return {
+        "sku": f"z{await proximo_codigo(session):04d}",
+        "tag_envio": (await departamento_e_tag(session, sku))[1],
+        "condicao": "Salvado" if salvado else "Novo",
+    }
 
 
 async def _ensure_local_product(
@@ -1548,11 +1609,13 @@ async def _marcar_condicao_do_criado(
     salvado: bool,
     ctx: dict,
     nome_original: str | None = None,
-) -> None:
+) -> str | None:
     """Cor e Condição pelo campo (30/11/2026): o código que a devolução acabou de
     CRIAR ganha a Condição (Novo; ou só Salvado quando voltou como usado — M-201,
     uma condição só) e a Cor do produto original, pela chave sku_base
-    (services/produto_condicao).
+    (services/produto_condicao). M-464: também a Tag de envio (devolve a que ficou;
+    None = a pessoa escolhe no cadastro) e o centro de custo do departamento do original,
+    que diz de qual estoque é o código (sku_tags: mala, eletro ou usado).
 
     `nome_original` = o nome que o código novo clonou do original (sem o sufixo
     que a devolução acrescenta): original que JÁ é salvado — Salvado no campo ou,
@@ -1582,12 +1645,23 @@ async def _marcar_condicao_do_criado(
                 ator=ator_id,
                 nome_original=nome_original,
             )
+            departamento, tag = await departamento_e_tag(s, sku_original)
+            centros = await s.execute(select(CentroCusto.nome, CentroCusto.id))
+            centro = {departamento_do_centro(nome): id_ for nome, id_ in centros}.get(departamento)
+            await s.execute(
+                update(ProdutoRegra)
+                .where(ProdutoRegra.sku_base == sku_novo, ProdutoRegra.centro_custo_id.is_(None))
+                .values(centro_custo_id=centro)
+            )
+            if tag:
+                try:
+                    await produto_tag_envio.gravar(s, sku_novo, tag, ator=ator_id, so_vazio=True)
+                except produto_tag_envio.TagEnvioRecusadaError as exc:
+                    logger.warning(
+                        "devolution_stock_tag_recusada", sku_novo=sku_novo, error=str(exc), **ctx
+                    )
+                    tag = None
         marcacao, cor = feito.marcacao, feito.cor
-        if feito.mesma_chave:
-            # base.<tag de envio> é o MESMO produto em outra tag: marcar ali marcaria
-            # todas as tags do produto de linha.
-            logger.info("devolution_stock_condicao_mesma_chave", sku_novo=sku_novo, **ctx)
-            return
         if marcacao is not None and (marcacao.motivo or marcacao.sem_cadastro):
             # Código que não serve de chave, Novo/Salvado fora de Cadastros › Produtos ou
             # (M-201) o código já tinha outra condição: uma só, a que está fica.
@@ -1604,22 +1678,30 @@ async def _marcar_condicao_do_criado(
             condicoes=list(marcacao.marcadas) if marcacao is not None else [],
             salvado_do_original=feito.salvado_do_original,
             cor=cor.cor if cor is not None and cor.gravou else None,
+            tag=tag,
             **ctx,
         )
+        return tag
     except Exception as exc:  # noqa: BLE001
         logger.warning(
             "devolution_stock_condicao_falhou", sku_novo=sku_novo, error=str(exc), **ctx
         )
+        return None
 
 
 async def _create_z_product(
-    client: BlingClient, session: AsyncSession, tag: str | None,
+    client: BlingClient, session: AsyncSession,
     eff_sku: str, eff_condicao: str, row: Devolution, qty: int, obs: str, ctx: dict,
     cost: float | None = None,
 ) -> StockResult:
-    """Cria `z000N.<tag>` (ou `z000N` sem sufixo se tag=None) clonando
-    nome/categoria do original e lança qty."""
-    target_sku = await _next_z_sku_for_tag(session, client, tag)
+    """Cria o próximo z sem tag (M-464), com o nome e a categoria do original, e lança qty. Numa
+    nova tentativa, usa o código que esta devolução já tinha."""
+    target_sku = codigo_criado(row)
+    if target_sku and target_sku == row.estoque_mov_sku and row.estoque_mov_revertido_at:
+        target_sku = None  # aquela entrada já foi estornada: esta é outra
+    repetida = target_sku is not None
+    if target_sku is None:
+        target_sku = await _reservar_codigo(session, client, row)
 
     # Produto original: resolve id pela tabela local (robusto p/ SKUs com ponto)
     # e busca o detalhe no Bling para clonar nome/categoria.
@@ -1637,26 +1719,35 @@ async def _create_z_product(
             logger.warning(
                 "devolution_stock_clone_original_failed", orig_pid=orig_pid, error=str(exc)
             )
-    base_name = (bling_name or row.produtos or eff_sku or target_sku).strip()
-    suffix_label = " AVULSO SALVADO" if eff_condicao == "Usado" else " AVULSO"
-    name = f"{base_name}{suffix_label}"
+    name = bling_name or row.produtos or eff_sku or target_sku
+    name = base_name = re.sub(r"\s+AVULSO\b", "", name, flags=re.IGNORECASE).strip()
+    if eff_condicao == "Usado" and not name.upper().endswith("SALVADO"):
+        name = f"{name} SALVADO"
 
     if cost is None:
         cost = await _resolve_cost(session, row, eff_sku)
-    new_data = await client.create_product(
-        sku=target_sku, name=name, price=cost, category_id=category_id
-    )
-    product_id = (new_data or {}).get("id")
-    if not product_id:
+    pid = await _id_no_bling(client, target_sku) if repetida else None
+    if pid is None:
+        try:
+            new_data = await client.create_product(
+                sku=target_sku, name=name, price=cost, category_id=category_id
+            )
+            pid = (new_data or {}).get("id")
+        except httpx.HTTPError:
+            # A resposta pode ter se perdido com o produto já criado.
+            pid = await _id_no_bling(client, target_sku)
+            if pid is None:
+                raise
+    if not pid:
         logger.warning("devolution_stock_create_z_no_id", target_sku=target_sku, **ctx)
         return _result(
             False, "create_failed", sku=target_sku,
             message=f"Falha ao criar produto {target_sku} no Bling",
         )
 
-    pid = int(product_id)
+    pid = int(pid)
     await _persist_cost(client, pid, cost, ctx)
-    # Cria a linha local em `products` JÁ — sem isso o avulso só apareceria na
+    # Cria a linha local em `products` JÁ — sem isso o código só apareceria na
     # busca da devolução depois que o webhook `product.created` do Bling
     # dispara o job arq `auto_create_product_from_bling`, que é frágil (o Bling
     # V3 perde webhooks). Quando o job não rodava, o z ficava invisível pra
@@ -1664,13 +1755,8 @@ async def _create_z_product(
     # ANTES da entrada (15/10): o webhook de estoque só grava o movimento de
     # produto que já está em products — a conferência precisa dele.
     await _ensure_local_product(session, pid, ctx)
-    # 30/11/2026: o z já nasce com UMA condição (M-201: Novo; só Salvado quando
-    # Usado) e com a Cor do original no Produtos 2. Antes da entrada: se ela
-    # falhar, o produto existe e a nova tentativa entra por "destino existente",
-    # que não marca.
-    # `base_name` é o nome clonado: se o original já é salvado (z0050 "… AVULSO
-    # SALVADO" voltando Novo → "… AVULSO SALVADO AVULSO"), o z nasce Salvado.
-    await _marcar_condicao_do_criado(
+    # `base_name` é o nome clonado: se o original já é salvado, o z nasce Salvado.
+    tag = await _marcar_condicao_do_criado(
         target_sku,
         eff_sku,
         salvado=eff_condicao == "Usado",
@@ -1684,69 +1770,11 @@ async def _create_z_product(
         "devolution_stock_created_avulso",
         target_sku=target_sku, bling_product_id=pid, name=name, **ctx,
     )
+    message = f"Produto {target_sku} criado · +{qty} unidade(s)"
+    if tag is None:
+        message += ". Escolha a Tag de envio dele no cadastro do produto."
     return _result(
-        True, "product_created_avulso", sku=target_sku, bling_product_id=pid,
-        message=f"Produto {target_sku} criado · +{qty} unidade(s)",
-    )
-
-
-async def _return_with_suffix(
-    session: AsyncSession, client: BlingClient, eff_sku: str, suffix: str,
-    row: Devolution, qty: int, obs: str, ctx: dict, cost: float | None = None,
-) -> StockResult:
-    """Legado (modal `.sp`): entrada em base.<suffix>; cria se não existir."""
-    if not eff_sku:
-        logger.warning("devolution_stock_suffix_no_sku", **ctx)
-        return _result(False, "no_sku", message="Produto sem SKU — estoque não atualizado")
-
-    if cost is None:
-        cost = await _resolve_cost(session, row, eff_sku)
-    target_sku = f"{_sku_base(eff_sku)}.{suffix}"
-    product = await client.find_active_product_by_sku(target_sku)
-    if product is not None:
-        pid = int(product["id"])
-        await _lancar_entrada(
-            client, pid, qty=qty, obs=obs, cost=cost, sku=target_sku, action="entry_suffix"
-        )
-        logger.info(
-            "devolution_stock_entry_suffix", target_sku=target_sku, bling_product_id=pid, **ctx
-        )
-        return _result(
-            True, "entry_suffix", sku=target_sku, bling_product_id=pid,
-            message=f"SKU {target_sku} · +{qty} unidade(s)",
-        )
-
-    nome = row.produtos or f"{target_sku}"
-    new_data = await client.create_product(sku=target_sku, name=nome, price=cost)
-    product_id = (new_data or {}).get("id")
-    if not product_id:
-        logger.warning("devolution_stock_suffix_create_no_id", target_sku=target_sku, **ctx)
-        return _result(
-            False, "create_failed", sku=target_sku,
-            message=f"Falha ao criar produto {target_sku} no Bling",
-        )
-
-    pid = int(product_id)
-    await _persist_cost(client, pid, cost, ctx)
-    # 30/11/2026: marca só quando o código criado é OUTRO produto (base.us); com
-    # tag de envio (base.sp) é o mesmo produto em outra tag e nada é marcado
-    # (produto_condicao.marcar_produto_criado decide pela chave).
-    await _marcar_condicao_do_criado(
-        target_sku,
-        eff_sku,
-        salvado=ctx.get("eff_condicao") == "Usado" or suffix == "us",
-        ctx=ctx,
-        nome_original=row.produtos,
-    )
-    await _lancar_entrada(
-        client, pid, qty=qty, obs=obs, cost=cost, sku=target_sku, action="product_created_suffix"
-    )
-    logger.info(
-        "devolution_stock_created_suffix", target_sku=target_sku, bling_product_id=pid, **ctx
-    )
-    return _result(
-        True, "product_created_suffix", sku=target_sku, bling_product_id=pid,
-        message=f"Produto {target_sku} criado no Bling · +{qty} unidade(s)",
+        True, "product_created_avulso", sku=target_sku, bling_product_id=pid, message=message
     )
 
 
@@ -1806,36 +1834,4 @@ async def _return_usado(
             message=f"SKU {sku_usado} · +{qty} unidade(s)",
         )
 
-    # Não encontrado — cria sob o próximo z-SKU (sem tag, fallback legado)
-    z_sku = await client.find_next_z_sku()
-    nome = row.produtos or (f"Usado - {sku}" if sku else "Produto Usado")
-    category_id = await client.get_category_id_by_name("Usado")
-
-    new_data = await client.create_product(
-        sku=z_sku, name=nome, price=cost, category_id=category_id
-    )
-    product_id = (new_data or {}).get("id")
-    if not product_id:
-        logger.warning("devolution_stock_create_product_no_id", z_sku=z_sku, **ctx)
-        return _result(
-            False, "create_failed", sku=z_sku,
-            message=f"Falha ao criar produto {z_sku} no Bling",
-        )
-
-    pid = int(product_id)
-    await _persist_cost(client, pid, cost, ctx)
-    await _ensure_local_product(session, pid, ctx)
-    # 30/11/2026: o z do usado nasce só Salvado (M-201: uma condição só) e com a
-    # Cor do original.
-    await _marcar_condicao_do_criado(z_sku, sku or None, salvado=True, ctx=ctx)
-    await _entrada_em_produto_criado(
-        client, pid, qty=qty, obs=obs, cost=cost, sku=z_sku, action="product_created_usado"
-    )
-    logger.info(
-        "devolution_stock_created_usado",
-        z_sku=z_sku, bling_product_id=pid, original_sku=sku or None, **ctx,
-    )
-    return _result(
-        True, "product_created_usado", sku=z_sku, bling_product_id=pid,
-        message=f"Produto {z_sku} criado no Bling · +{qty} unidade(s)",
-    )
+    return await _create_z_product(client, session, sku, "Usado", row, qty, obs, ctx, cost)

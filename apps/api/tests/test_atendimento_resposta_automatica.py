@@ -115,7 +115,7 @@ def test_automatica_nao_tira_da_fila_e_a_de_pessoa_tira():
 
 
 def _devolucao(sku: str, pedido: str = "250930ABCD") -> SimpleNamespace:
-    return SimpleNamespace(pedido_marketplace=pedido, pedido_bling="12345", sku=sku)
+    return SimpleNamespace(pedido_marketplace=pedido, pedido_bling="12345", sku=sku, tag=None)
 
 
 def _senhas() -> list[str]:

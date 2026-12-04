@@ -58,6 +58,7 @@ from app.services import ouvidoria
 from app.services.advisory_lock import SYNC_NAMESPACE
 from app.services.bling_situacoes import SITUACAO_EM_ABERTO
 from app.services.nf_auto_enfileirar import pedido_sai_no_sabado, tags_de
+from app.services.sku_tags import z_do_centro
 
 logger = structlog.get_logger()
 
@@ -334,6 +335,7 @@ async def vigia_etiquetas_run(session: AsyncSession, *, agora: datetime | None =
 
         linhas = await _pedidos_sem_etiqueta(session, desde=agora - janela - _FABRICACAO_MAX)
         envios = await _envios_ml(session, [p.numero for p in linhas if p.plataforma == "ml"])
+        do_centro = await z_do_centro(session)
         for p in linhas:
             caiu = p.caiu if p.caiu.tzinfo else p.caiu.replace(tzinfo=UTC)
             base, liberado = caiu, None
@@ -354,7 +356,7 @@ async def vigia_etiquetas_run(session: AsyncSession, *, agora: datetime | None =
                 horarios=horarios_de(p.etiqueta_horarios),
                 sabado=next(iter(horarios_de(p.etiqueta_sabado_horario)), None),
                 sai_no_sabado=pedido_sai_no_sabado(
-                    list(p.skus or []), tags_de(p.etiqueta_sabado_tags)
+                    list(p.skus or []), tags_de(p.etiqueta_sabado_tags), do_centro
                 ),
             )
             if inicio is not None and liberado and inicio.regra.startswith("contínuo"):

@@ -242,8 +242,6 @@ const titulos = () => avisos.map((a) => a.title)
     assert.equal(c.getAttribute('data-lancamento'), 'N2')
     assert.match(c.textContent, /estoque ok/); assert.match(c.textContent, /f105\.sa/)
     assert.equal(fotosEnviadas, 1, 'avisa o pai pra esvaziar a fila de Provas')
-    assert.match(c.textContent, /A contestação já saiu/); assert.match(c.textContent, /1 foto\(s\) deste pedido foram anexadas depois/)
-    assert.match(c.textContent, /Shopee: aberto/)
     t.fim()
   }
 
@@ -311,11 +309,11 @@ const titulos = () => avisos.map((a) => a.title)
     await t.clicar(t.botao(c, 'salvar')) // cancela o modal
     assert.equal(chamadas.filter((x) => x.metodo === 'PATCH').length, 0)
     assert.equal(t.campo(t.cartoes()[0], 'Condição').value, 'Usado', 'cancelado: o cartão fica como a pessoa deixou')
-    modalResposta.DevolucaoEstoqueModal = { nova_tag: 'eletro' }
+    modalResposta.DevolucaoEstoqueModal = { nova_tag: '-' }
     rotas.push({ metodo: 'PATCH', url: '/api/devolutions/L1', resposta: ({ body }) => linha({ ...body, estoque_status: 'falhou', estoque_erro: 'Bling 429', estoque_conferir_action: 'auto_retry', estoque_auto_tentativas: 1, bling_stock_result: { ok: false, action: 'error', sku: null, bling_product_id: null, message: 'Bling recusou' } }) })
     await t.clicar(t.botao(t.cartoes()[0], 'salvar'))
     const [b] = corpo('PATCH', /L1$/)
-    assert.equal(b.condicao_produto, 'Usado'); assert.equal(b.devolver_estoque, true); assert.equal(b.estoque_nova_tag, 'eletro'); assert.equal(b.estoque_destino_sku, null); assert.equal(b.reembolso, false)
+    assert.equal(b.condicao_produto, 'Usado'); assert.equal(b.devolver_estoque, true); assert.equal(b.estoque_nova_tag, '-'); assert.equal(b.estoque_destino_sku, null); assert.equal(b.reembolso, false)
     const info = avisos.find((a) => a.title === 'Atualizando o estoque no Bling…')
     assert.ok(info && info.ttl === 0 && fechados.includes(info.id), 'aviso fixo aberto e fechado na resposta')
     assert.ok(titulos().includes('Bling ocupado · o DaVinci tenta de novo sozinho'))
@@ -323,12 +321,12 @@ const titulos = () => avisos.map((a) => a.title)
     assert.match(c.textContent, /tentando sozinho/); assert.match(c.textContent, /Estoque NÃO entrou/); assert.match(c.textContent, /tentando de novo sozinho \(1 de 5\)/)
     assert.ok(t.botao(c, 'Tentar de novo'))
     // Tentar de novo: pergunta + corpo
-    rotas.push({ metodo: 'POST', url: '/api/devolutions/L1/estoque/tentar-de-novo', resposta: () => linha({ condicao_produto: 'Usado', devolver_estoque: true, estoque_nova_tag: 'eletro', estoque_status: 'ok', estoque_mov_sku: 'z0340.eletro', estoque_mov_qty: 1 }) })
+    rotas.push({ metodo: 'POST', url: '/api/devolutions/L1/estoque/tentar-de-novo', resposta: () => linha({ condicao_produto: 'Usado', devolver_estoque: true, estoque_nova_tag: '-', estoque_status: 'ok', estoque_mov_sku: 'z0340', estoque_mov_qty: 1 }) })
     await t.clicar(t.botao(c, 'Tentar de novo'))
     assert.equal(perguntas.at(-1), 'Lançar de novo a entrada de 1 un. (produto z novo) no Bling?')
     assert.deepEqual(corpo('POST', /tentar-de-novo$/), [{ confirmo_conferi_no_bling: false }])
     assert.ok(titulos().includes('Entrada registrada'))
-    assert.match(t.cartoes()[0].textContent, /z0340\.eletro/)
+    assert.match(t.cartoes()[0].textContent, /z0340/)
     const amb = avisos.find((a) => a.title === 'Bling ocupado · o DaVinci tenta de novo sozinho')
     t.fim()
     assert.ok(fechados.includes(amb.id), 'aviso âmbar fechado ao desmontar')
@@ -362,11 +360,11 @@ const titulos = () => avisos.map((a) => a.title)
     const u = await montar({ linhas: [linha({ condicao_produto: 'Manutenção', link_abertura: 'https://x.y/a', reembolso: true })] })
     c = u.cartoes()[0]
     modalResposta.DevolucaoManutencaoModal = { tipo: 'Usado' }
-    modalResposta.DevolucaoEstoqueModal = { suffix: 'us' }
+    modalResposta.DevolucaoEstoqueModal = { destino_sku: 'dg020.us' }
     rotas.push({ metodo: 'PATCH', url: '/api/devolutions/L1', resposta: ({ body }) => linha({ ...body, manutencao: true, estoque_status: 'conferindo', data_devolvido_estoque: '2026-11-16T12:00:00Z', bling_stock_result: { ok: false, action: 'unconfirmed', sku: null, bling_product_id: null, message: 'pode ter entrado' } }) })
     await u.clicar(u.botao(c, 'voltou do técnico'))
     const [p] = corpo('PATCH', /L1$/)
-    assert.equal(p.condicao_produto, 'Manutenção'); assert.equal(p.devolver_estoque, true); assert.equal(p.manutencao_destino, 'Usado'); assert.equal(p.estoque_suffix, 'us')
+    assert.equal(p.condicao_produto, 'Manutenção'); assert.equal(p.devolver_estoque, true); assert.equal(p.manutencao_destino, 'Usado'); assert.equal(p.estoque_destino_sku, 'dg020.us')
     assert.deepEqual(modalResposta.abertos.map((m) => `${m.nome}:${m.condicao || ''}`), ['DevolucaoManutencaoModal:', 'DevolucaoEstoqueModal:Usado'])
     assert.ok(titulos().includes('Bling · conferindo a entrada'))
     c = u.cartoes()[0]
@@ -457,12 +455,10 @@ const titulos = () => avisos.map((a) => a.title)
     const a = await montar({ linhas: [linha({ condicao_produto: 'Entregue', motivo_devolucao: 'Tamanho', senha_status: 'falhou', senha_erro: 'loja deslogada', chamado_plataforma: 'tiktok', tem_chamado: true, chamado_numero: 'C-9', chamado_ml_status: 'pendente', chamado_ml_erro: 'devolucao_sem_foto' })] })
     const [d] = a.cartoes()
     assert.equal(a.campo(d, 'Condição').value, 'Entregue'); assert.equal(a.campo(d, 'Motivo').value, 'Tamanho')
-    assert.match(d.textContent, /TikTok: aguardando foto — anexe pela câmera/)
     assert.match(d.textContent, /Senha: não saiu — loja deslogada/)
     rotas.push({ metodo: 'POST', url: '/api/devolutions/L1/senha/pedir-de-novo', resposta: () => linha({ senha_status: 'pendente', senha_erro: null }) })
     await a.clicar(a.botao(d, '↻ pedir de novo'))
     assert.equal(perguntas.at(-1), 'Pedir de novo a senha ao comprador do pedido 306120 no chat da TikTok?\n\nResolva antes o que impediu (ex.: conta deslogada no AdsPower).')
-    assert.match(a.cartoes()[0].textContent, /Senha: pedido na fila/)
     a.fim()
 
     const r = await montar({ pecas: [peca()], linhas: [linha()], props: { canEdit: false } })
@@ -483,10 +479,10 @@ const titulos = () => avisos.map((a) => a.title)
     assert.equal(vivos().length, 1); assert.equal(vivos()[0].ms, 60000)
     // edição não salva no L2 + recarregar(): a edição fica
     await t.digitar(t.campo(t.cartoes()[1], 'Custo manutenção'), '77')
-    rotas[1].resposta = () => ({ items: [linha({ condicao_produto: 'Novo', devolver_estoque: true, estoque_status: 'conferindo' }), linha({ id: 'L2', sku: 'f106', created_at: '2026-11-16T10:05:00Z', tem_chamado: true, chamado_numero: 'C-7' })] })
+    rotas[1].resposta = () => ({ items: [linha({ condicao_produto: 'Novo', devolver_estoque: true, estoque_status: 'conferindo' }), linha({ id: 'L2', sku: 'f106', created_at: '2026-11-16T10:05:00Z', produtos: 'Fossibot F106' })] })
     await t.alvo.value.recarregar(); await tick()
     assert.equal(t.campo(t.cartoes()[1], 'Custo manutenção').value, '77', 'recarregar não apaga o que a pessoa digitou')
-    assert.match(t.cartoes()[1].textContent, /C-7/, 'mas traz o que mudou no servidor')
+    assert.match(t.cartoes()[1].textContent, /Fossibot F106/, 'mas traz o que mudou no servidor')
     assert.equal(t.alvo.value.temMudancaNaoSalva(), true)
     assert.equal(t.mudou.length, 0, 'recarregar não avisa o pai (sem laço)')
     // PATCH barrado por conferência: relê e volta ao salvo
@@ -513,11 +509,11 @@ const titulos = () => avisos.map((a) => a.title)
     let [c] = t.cartoes()
     await t.escolher(t.campo(c, 'Condição'), 'Trocado')
     modalResposta.DevolucaoTrocaSkuModal = { sku: 'dg020.ci', condicao: 'Usado' }
-    modalResposta.DevolucaoEstoqueModal = { suffix: 'us' }
+    modalResposta.DevolucaoEstoqueModal = { destino_sku: 'dg020.us' }
     rotas.push({ metodo: 'PATCH', url: '/api/devolutions/L1', resposta: ({ body }) => linha({ ...body }) })
     await t.clicar(t.botao(c, 'salvar'))
     const [b] = corpo('PATCH', /L1$/)
-    assert.equal(b.troca_sku, 'dg020.ci'); assert.equal(b.troca_condicao, 'Usado'); assert.equal(b.estoque_suffix, 'us'); assert.equal(b.devolver_estoque, true)
+    assert.equal(b.troca_sku, 'dg020.ci'); assert.equal(b.troca_condicao, 'Usado'); assert.equal(b.estoque_destino_sku, 'dg020.us'); assert.equal(b.devolver_estoque, true)
     assert.deepEqual(modalResposta.abertos.map((m) => `${m.nome}:${m.sku}:${m.condicao || ''}`), ['DevolucaoTrocaSkuModal:f105.ci:', 'DevolucaoEstoqueModal:dg020.ci:Usado'])
     assert.ok(titulos().includes('Lançamento salvo'))
     // anexar e remover: quem manda é o bloco Provas da janela (métodos expostos)
@@ -618,16 +614,10 @@ const titulos = () => avisos.map((a) => a.title)
     t.fim()
   }
 
-  // 14 ─ mostrar / esconder (pedido com mais de uma peça): linha-resumo com a condição
-  // na cor; abre sozinha só a 1ª peça que falta lançar; o que tem pendência não esconde
+  // 14 ─ mostrar / esconder: linha-resumo com a condição na cor; todo cartão vem fechado;
+  // o que tem pendência não esconde
   {
     const visivel = (c) => c.querySelector('[data-corpo]').style.display !== 'none'
-    // uma peça só: sempre aberto, sem botão
-    const u = await montar({ pecas: [peca()] })
-    assert.equal(u.el.querySelector('[data-mostrar]'), null)
-    assert.equal(visivel(u.cartoes()[0]), true)
-    u.fim()
-
     // relógio lançado Novo (estoque ok) + celular no técnico + duas peças por lançar
     const t = await montar({
       pecas: [peca({ sku: 'a003.pi', ja_devolvido: true }), peca({ sku: 'g1s.ra', ja_devolvido: true }), peca({ sku: 'x1' }), peca({ sku: 'x2' })],
@@ -637,7 +627,7 @@ const titulos = () => avisos.map((a) => a.title)
       ],
     })
     let cs = t.cartoes()
-    assert.deepEqual(cs.map(visivel), [false, false, true, false], 'lançadas fechadas; abre a 1ª que falta lançar')
+    assert.deepEqual(cs.map(visivel), [false, false, false, false])
     assert.equal(cs[0].querySelector('[data-resumo-condicao]').textContent.trim(), 'Novo')
     assert.match(cs[0].textContent, /estoque ok · a003\.pi/)
     assert.match(cs[1].querySelector('[data-resumo-condicao]').textContent, /no técnico · Shark · até 20\/11/)

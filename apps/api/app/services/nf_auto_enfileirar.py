@@ -79,7 +79,7 @@ from __future__ import annotations
 
 import time
 from collections import Counter
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -108,7 +108,7 @@ from app.services import (
 )
 from app.services.advisory_lock import SYNC_NAMESPACE
 from app.services.prioridade_estoque import aplicar_prioridade_estoque
-from app.services.sku_tags import classify_sku_tag
+from app.services.sku_tags import classify_sku_tag, z_do_centro
 from app.services.threema_catalogo import K
 
 logger = structlog.get_logger()
@@ -231,7 +231,9 @@ def tags_de(txt: str | None) -> set[str]:
     return {t.strip().lower() for t in (txt or "").split(",") if t.strip()}
 
 
-def pedido_sai_no_sabado(skus: list[str | None], tags: set[str]) -> bool:
+def pedido_sai_no_sabado(
+    skus: list[str | None], tags: set[str], do_centro: Mapping[str, str] | None = None
+) -> bool:
     """No sábado a agência só emite dos estoques marcados na loja.
 
     Conservador de propósito: TODO item do pedido tem que sair de um estoque
@@ -240,7 +242,7 @@ def pedido_sai_no_sabado(skus: list[str | None], tags: set[str]) -> bool:
     """
     if not tags or not skus:
         return False
-    return all(classify_sku_tag(sku) in tags for sku in skus)
+    return all(classify_sku_tag(sku, do_centro) in tags for sku in skus)
 
 # Pedido mais velho que isso não entra sozinho — se ficou pra trás, é caso de
 # olhar no painel e enfileirar à mão (evita o sweep ressuscitar pedido antigo
@@ -1894,8 +1896,9 @@ async def _filtra_estoques_do_sabado(
     for numero, sku in rows:
         skus.setdefault(numero, []).append(sku)
     manter: list[str] = []
+    do_centro = await z_do_centro(session)
     for numero in numeros:
         tags = sabado.get(numero)
-        if tags is None or pedido_sai_no_sabado(skus.get(numero, []), tags):
+        if tags is None or pedido_sai_no_sabado(skus.get(numero, []), tags, do_centro):
             manter.append(numero)
     return manter

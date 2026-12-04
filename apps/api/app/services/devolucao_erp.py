@@ -1,0 +1,211 @@
+"""O código z da Devolução também existe no ERP (Produtos 2), com o saldo (M-464).
+
+O estoque do ERP é separado do Bling desde 03/12/2026: a venda não tira a unidade de lá, e o que
+entra só no Bling não aparece no Produtos 2. Por isso cada entrada e cada saída leva o saldo do ERP
+na direção do saldo do Bling, sem passar dele: a unidade que o ERP já conta (vendida, voltou no
+próprio código) não entra de novo, e a que ele nunca recebeu não sai.
+
+O que falta fazer fica guardado no Redis até terminar: tenta na hora e, com o ERP ou o Bling fora do
+ar, o worker completa (a cada 2 min). Nada aqui derruba a volta ao estoque no Bling.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import time
+from typing import Any
+from uuid import uuid4
+
+import httpx
+import structlog
+from redis.exceptions import RedisError
+from sqlalchemy import Text, cast, func, select
+
+from app.config import get_settings
+from app.db import session_scope
+from app.models import Product, ProductCategory
+
+logger = structlog.get_logger()
+
+_Z_DA_DEVOLUCAO = re.compile(r"z\d{4,}(\.\w+)?", re.IGNORECASE)
+# {"z2837:entrada:<número único>": {"quantidade", "observacao", "custo", "a_partir_de"}}
+PENDENTES_KEY = "devolucao:erp_pendente"
+_NOME_MAX = 120  # limite do ERP
+# Os testes ligam aqui o próprio app do ERP; em produção, a rede.
+_TRANSPORTE_ERP: httpx.AsyncBaseTransport | None = None
+
+
+def _erp() -> httpx.AsyncClient:
+    return httpx.AsyncClient(
+        base_url=get_settings().erp_interno_url,
+        timeout=10,
+        transport=_TRANSPORTE_ERP,
+        headers={
+            "X-ERP-Local": "1",
+            "X-ERP-Role": "admin",
+            "X-ERP-Actor": "devolucoes",  # só letras simples
+        },
+    )
+
+
+async def _saldo(erp: httpx.AsyncClient, sku: str) -> int | None:
+    """As unidades no ERP; None = ele não tem o código."""
+    r = await erp.get("/api/erp-local/estoque/disponivel", params={"sku": sku})
+    if r.status_code == 404:
+        return None
+    r.raise_for_status()
+    return r.json()["fisico"]
+
+
+async def existe(sku: str) -> bool:
+    """O ERP já tem este código? Com ele fora do ar, responde que não (o Bling e o DaVinci já foram
+    conferidos)."""
+    try:
+        async with _erp() as erp:
+            return await _saldo(erp, sku) is not None
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("devolucao_erp_nao_respondeu", sku=sku, error=str(exc))
+        return False
+
+
+async def _criar(erp: httpx.AsyncClient, sku: str, custo: float | None) -> None:
+    """O produto como está no DaVinci (nome e categoria clonados do original). A Cor, a Condição e a
+    Tag de envio o Produtos 2 já lê do DaVinci."""
+    async with session_scope() as s:
+        p = (
+            await s.execute(
+                select(
+                    Product.name,
+                    Product.cost_price,
+                    Product.bling_cost_price,
+                    ProductCategory.name.label("categoria"),
+                )
+                .outerjoin(
+                    ProductCategory,
+                    cast(ProductCategory.bling_category_id, Text) == func.btrim(Product.category),
+                )
+                .where(func.lower(func.btrim(Product.sku)) == sku.lower())
+                .limit(1)
+            )
+        ).one_or_none()
+    if p is None:
+        raise RuntimeError(f"{sku} ainda não está em products")
+    valor = str(round(custo or p.cost_price or p.bling_cost_price or 0, 4))
+    r = await erp.post(
+        "/api/erp-local/commands",
+        json={
+            "operation_key": f"devolucao:{sku}:criar-z",
+            "kind": "product.create",
+            "payload": {
+                "sku": sku,
+                "name": p.name.strip()[:_NOME_MAX],
+                "kind": "simple",
+                "price": valor,
+                "cost_price": valor,
+            },
+        },
+    )
+    r.raise_for_status()
+    if p.categoria:
+        r = await erp.post(
+            "/api/erp-local/catalog/bulk-category", json={"skus": [sku], "category": p.categoria}
+        )
+        if r.is_error:  # categoria que o ERP não tem: o produto fica sem, e a pessoa escolhe
+            logger.warning("devolucao_erp_sem_categoria", sku=sku, resposta=r.text[:200])
+
+
+async def _no_bling(sku: str) -> int:
+    """As unidades no Bling, agora."""
+    from app.services.devolution_stock_return import _get_bling_client, _local_bling_product_id
+    from app.services.estoque_saida import saldo_ao_vivo
+
+    async with session_scope() as s:
+        pid = await _local_bling_product_id(s, sku)
+        fisico, _virtual = await saldo_ao_vivo(await _get_bling_client(s), pid)
+    return max(0, fisico)
+
+
+async def _fazer(campo: str, op: dict[str, Any]) -> None:
+    sku, tipo, _ = campo.split(":")
+    async with _erp() as erp:
+        saldo = await _saldo(erp, sku)
+        if saldo is None:
+            if tipo == "saida":
+                return  # a entrada nunca chegou ao ERP: não há o que tirar
+            await _criar(erp, sku, op["custo"])
+        falta = await _no_bling(sku) - (saldo or 0)
+        quantidade = min(op["quantidade"], falta if tipo == "entrada" else -falta)
+        if quantidade <= 0:
+            return
+        r = await erp.post(
+            f"/api/erp-local/estoque/{tipo}s",
+            headers={"Idempotency-Key": f"devolucao:{campo}"},
+            json={"sku": sku, "quantidade": quantidade, "observacao": op["observacao"][:500]},
+        )
+        if r.status_code == 409 and r.json().get("code") in ("saldo", "idempotency_conflict"):
+            # As unidades estão reservadas no ERP, ou esta entrada/saída já foi feita.
+            logger.warning("devolucao_erp_recusou", sku=sku, tipo=tipo, resposta=r.text[:200])
+            return
+        r.raise_for_status()
+
+
+async def completar_pendentes(sku: str | None = None) -> int:
+    """Faz no ERP o que está guardado; o que falhar fica para a próxima. Devolve quantas operações
+    terminaram."""
+    from app.redis_client import redis
+
+    feitas = 0
+    for campo, valor in (await redis.hgetall(PENDENTES_KEY)).items():
+        op = json.loads(valor)
+        if sku not in (None, campo.split(":")[0]) or op["a_partir_de"] > time.time():
+            continue
+        try:
+            await _fazer(campo, op)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("devolucao_erp_pendente", operacao=campo, error=str(exc))
+            if isinstance(exc, httpx.TransportError):
+                break  # ERP fora do ar: as outras também esperam
+            continue
+        await redis.hdel(PENDENTES_KEY, campo)
+        feitas += 1
+    return feitas
+
+
+async def _lancar(sku: str | None, tipo: str, espera: float = 0, **op: Any) -> None:
+    from app.redis_client import redis
+
+    # Com o ERP respondendo no lugar do Bling, lançar aqui dobraria.
+    if get_settings().bling_api_base or not _Z_DA_DEVOLUCAO.fullmatch(sku or ""):
+        return
+    sku = sku.lower()
+    campo = f"{sku}:{tipo}:{uuid4().hex}"
+    op["a_partir_de"] = time.time() + espera
+    try:
+        try:
+            await redis.hset(PENDENTES_KEY, campo, json.dumps(op))
+        except RedisError:  # sem onde guardar: só dá para fazer agora
+            await _fazer(campo, op)
+        else:
+            await completar_pendentes(sku)
+    except Exception as exc:  # noqa: BLE001
+        logger.error("devolucao_erp_falhou", sku=sku, tipo=tipo, error=str(exc))
+
+
+async def entrada(
+    sku: str | None,
+    quantidade: int,
+    observacao: str,
+    custo: float | None = None,
+    espera: float = 0,
+) -> None:
+    """A entrada de `quantidade` no Bling, num código z, entra também no ERP (cria o produto, se
+    faltar). `espera` (segundos) = não se sabe se o Bling gravou: o saldo dele diz depois. Outro
+    código: não faz nada. Nunca levanta."""
+    op = {"quantidade": quantidade, "observacao": observacao, "custo": custo}
+    await _lancar(sku, "entrada", espera, **op)
+
+
+async def saida(sku: str | None, quantidade: int, observacao: str) -> None:
+    """O estorno de uma `entrada`. Nunca levanta."""
+    await _lancar(sku, "saida", quantidade=quantidade, observacao=observacao)

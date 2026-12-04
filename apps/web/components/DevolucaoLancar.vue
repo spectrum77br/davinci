@@ -703,7 +703,8 @@ function showStockToast(sr: BlingStockResult, rowId?: string, linha?: Devolution
       : sr.action === 'stock_reversed'
         ? 'Bling · estoque estornado'
         : 'Bling · estoque atualizado'
-    pushToast({ kind: 'success', title, lines })
+    // O pedido para escolher a Tag de envio fica na tela até a pessoa fechar.
+    pushToast({ kind: 'success', title, lines }, sr.message?.includes('Escolha a Tag') ? 0 : undefined)
   } else {
     const titles: Record<string, string> = {
       no_integration: 'Bling não conectado',
@@ -1035,9 +1036,8 @@ function onManutencaoCancel() {
   manutencaoModal.value = { open: false, sku: null, resolve: null }
 }
 
-// Modal de destino de estoque: bin existente, tag p/ criar produto novo
-// (z000N.<tag>) OU `suffix` p/ manter o SKU base.<sufixo> (ex.: .us).
-type EstoqueResult = { destino_sku?: string; nova_tag?: string; suffix?: string }
+// Modal de destino de estoque: produto existente ou criar código novo.
+type EstoqueResult = { destino_sku?: string; nova_tag?: string }
 const estoqueModal = ref<{ open: boolean; sku: string; condicao: string; resolve: ((v: EstoqueResult | null) => void) | null }>(
   { open: false, sku: '', condicao: '', resolve: null },
 )
@@ -1089,18 +1089,17 @@ async function resolveStockModals(condicao: string | null, sku: string | null): 
   }
 
   // Mala/Eletro NOVO: volta direto no próprio SKU, sem modal de tag/bin.
-  // Usado segue a lógica de usados (modal → cria z000N.<tag>).
+  // Usado abre o modal.
   if (effCondicao === 'Novo' && isMalaOrEletro(effSku)) {
     out.estoque_destino_sku = effSku
     return out
   }
 
-  // Destino de estoque: bin existente ou criação de produto novo (z000N.<tag>).
+  // Destino de estoque: produto existente ou código novo.
   const dest = await askEstoque(effSku, effCondicao)
   if (!dest) return null
   out.estoque_destino_sku = dest.destino_sku ?? null
   out.estoque_nova_tag = dest.nova_tag ?? null
-  out.estoque_suffix = dest.suffix ?? null
   return out
 }
 

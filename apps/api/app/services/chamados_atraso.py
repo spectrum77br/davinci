@@ -59,7 +59,7 @@ from app.models.nf import NfEtiquetaArquivo
 from app.services import chamados as chamados_svc
 from app.services.bling_situacoes import SITUACOES_ENVIADO_ETIQUETA_STR
 from app.services.logistica_rules import _ML_PLATAFORMAS
-from app.services.sku_tags import classify_sku_tag
+from app.services.sku_tags import classify_sku_tag, z_do_centro
 
 logger = structlog.get_logger()
 
@@ -457,6 +457,7 @@ async def montar(
     )
     ja_abertos = await _com_chamado_aberto(session, limpos)
     etiquetas = await _etiquetas(session, limpos)
+    do_centro = await z_do_centro(session)
 
     grupos: dict[str, Grupo] = {}
     for numero in limpos:
@@ -478,7 +479,9 @@ async def montar(
         mk = (cabeca.numeroloja or "").strip() or None
         # Mesma cerca de tag da listagem: quem só enxerga a própria operação
         # não abre chamado de pedido de outro time só por saber o número.
-        if tags is not None and not any(classify_sku_tag(i.item_codigo) in tags for i in rows):
+        if tags is not None and not any(
+            classify_sku_tag(i.item_codigo, do_centro) in tags for i in rows
+        ):
             excluidos.append(Excluido(numero, mk, "fora_da_sua_tag", "pedido de outra operação"))
             continue
         if numero in ja_abertos:

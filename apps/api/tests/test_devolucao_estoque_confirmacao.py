@@ -19,6 +19,7 @@ from sqlalchemy import select
 
 from app.models import Devolution, StockMovement
 from app.routers import devolutions as devolutions_router
+from app.services import devolucao_erp
 from app.services import devolution_stock_return as dsr
 from app.services.marketplaces.bling import BlingCloudflareError
 
@@ -532,8 +533,8 @@ async def test_z_criado_fica_na_linha_e_a_nova_tentativa_usa_ele(db, monkeypatch
     criados: list[str] = []
 
     class _Z(_FakeBling):
-        async def product_exists_by_sku(self, sku):
-            return sku in criados
+        async def produtos_com_codigo(self, sku):
+            return [{"id": 990000 + criados.index(sku) + 1}] if sku in criados else []
 
         async def create_product(self, *, sku, name, price=None, category_id=None):
             criados.append(sku)
@@ -553,11 +554,9 @@ async def test_z_criado_fica_na_linha_e_a_nova_tentativa_usa_ele(db, monkeypatch
     monkeypatch.setattr(dsr, "_get_bling_client", _client)
     monkeypatch.setattr(dsr, "_ensure_local_product", _nada)
     monkeypatch.setattr(dsr, "_persist_cost", _nada)
-    async def _pid(_s, _c, sku):
-        # O z criado acha pela tabela local (o _ensure_local_product o grava).
-        return 990000 + criados.index(sku) + 1 if sku in criados else None
-
-    monkeypatch.setattr(dsr, "_resolve_product_id", _pid)
+    monkeypatch.setattr(dsr, "_resolve_product_id", _nada)
+    monkeypatch.setattr(devolucao_erp, "existe", _nada)
+    monkeypatch.setattr(devolucao_erp, "entrada", _nada)
     row = Devolution(
         pedido_bling="304999", conta="Loja", sku="b007.24", produtos="Mala",
         condicao_produto="Usado", quantidade=1, devolver_estoque=True,
@@ -570,7 +569,7 @@ async def test_z_criado_fica_na_linha_e_a_nova_tentativa_usa_ele(db, monkeypatch
     dsr.registrar_resultado_estoque(row, sr, inicio=datetime.now(UTC))
     assert row.estoque_status == "falhou"
     assert row.estoque_destino_sku == criados[0]
-    assert row.estoque_nova_tag is None
+    assert row.estoque_nova_tag == "-"
 
     sr2 = await dsr.return_product_to_bling_stock(db, row)
     assert sr2["ok"] and sr2["sku"] == criados[0], sr2

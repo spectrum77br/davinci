@@ -50,6 +50,7 @@ from app.services.conferencia_shopee.coletores import Semana
 from app.services.conferencia_shopee.coletores.ml import _skus_dos_itens
 from app.services.conferencia_shopee.contas_tabela import ContaTabela, contas_com_tabela
 from app.services.marketplaces.tiktok import TikTokClient
+from app.services.sku_tags import z_do_centro
 
 logger = structlog.get_logger()
 
@@ -329,9 +330,10 @@ async def _gravar_dias(
     elif tabela.plataforma == "ml":
         skus = await _skus_dos_itens(session, tabela.integration_id, chaves)
         eletro = {anuncio: e_eletro for anuncio, (_, e_eletro) in skus.items()}
+    z = await z_do_centro(session)
     linhas, motivos = [], {}
     for dia, canal, bloco in blocos:
-        por_centro, motivo = leituras_centros.dividir(tabela, canal, bloco, eletro)
+        por_centro, motivo = leituras_centros.dividir(tabela, canal, bloco, eletro, z)
         if motivo:
             motivos.setdefault(motivo, []).append(f"{dia:%d/%m}")
         if por_centro:

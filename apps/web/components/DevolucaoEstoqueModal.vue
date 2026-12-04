@@ -2,38 +2,34 @@
 import { Loader2, Search, X } from 'lucide-vue-next'
 
 type Variant = { suffix: string; sku: string; name: string | null; exists: boolean }
-type SuffixesResponse = { base: string; allowed_suffixes: string[]; variants: Variant[] }
+type CodigoNovo = { sku: string; tag_envio: string | null; condicao: string }
+type SuffixesResponse = { base: string; variants: Variant[]; novo: CodigoNovo }
 type ProductHit = { sku: string; name: string; cost_price: number | null; saldo_virtual_total: number | null }
 
 const props = defineProps<{
   open: boolean
   // SKU efetivo que vai voltar ao estoque (Novo/Usado, ou o troca_sku/Manutenção).
   sku: string
-  // Condição efetiva — só pro rótulo (Novo/Usado).
+  // Condição efetiva (Novo/Usado).
   condicao?: string
-  // Correção de mala/eletro Novo: lista os bins regionais base.<suffix>.
-  // Em Usado, a condição prevalece e mantém a criação de avulso z000N.<tag>.
-  fullDestino?: boolean
 }>()
 
 const emit = defineEmits<{
-  // Um dos três é preenchido: bin existente escolhido, tag pra criar produto
-  // novo (z000N.<tag>), OU `suffix` pra manter o SKU base.<sufixo> (ex.: .us).
-  (e: 'confirm', payload: { destino_sku?: string; nova_tag?: string; suffix?: string }): void
+  // Um dos dois é preenchido: o produto existente escolhido ou "criar novo".
+  (e: 'confirm', payload: { destino_sku?: string; nova_tag?: string }): void
   (e: 'cancel'): void
 }>()
 
 const { api } = useApi()
 
-// Sentinel: criar z000N sem sufixo (alinhado ao backend NOVA_TAG_SEM).
-const SEM_TAG = '-'
+// "Criar novo" no servidor (NOVA_TAG_SEM).
+const CRIAR_NOVO = '-'
 
 const loading = ref(false)
 const errorMsg = ref<string | null>(null)
 const data = ref<SuffixesResponse | null>(null)
 const selectedExisting = ref<string | null>(null)
-const selectedTag = ref<string | null>(null)
-const selectedSuffix = ref<string | null>(null)
+const criarNovo = ref(false)
 
 // Busca por nome/SKU: achar um produto ATIVO já existente (ex.: outro avulso
 // "Poco c65" = z0001) e somar a unidade nele em vez de criar um novo z.
@@ -47,8 +43,7 @@ watch(() => props.open, (open) => {
   if (open) {
     data.value = null
     selectedExisting.value = null
-    selectedTag.value = null
-    selectedSuffix.value = null
+    criarNovo.value = false
     errorMsg.value = null
     q.value = ''
     searchResults.value = []
@@ -85,7 +80,7 @@ async function fetchVariants() {
   loading.value = true
   errorMsg.value = null
   try {
-    data.value = await api<SuffixesResponse>(`/api/devolutions/sku-suffixes?sku=${encodeURIComponent(props.sku)}`)
+    data.value = await api<SuffixesResponse>(`/api/devolutions/sku-suffixes?sku=${encodeURIComponent(props.sku)}&condicao=${encodeURIComponent(props.condicao || 'Novo')}`)
   } catch (e: any) {
     errorMsg.value = e?.data?.detail?.message || e?.message || 'erro ao carregar estoques'
   } finally {
@@ -93,67 +88,23 @@ async function fetchVariants() {
   }
 }
 
-// Variantes (bins) já existentes na tabela products.
+// Estoques que já existem.
 const existing = computed(() => (data.value?.variants ?? []).filter((v) => v.exists))
-// Quando NÃO há nenhuma variante, o operador escolhe uma tag pra criar z000N.<tag>.
-const hasExisting = computed(() => existing.value.length > 0)
-// Usado sempre vira produto "z" (z000N.<tag>): só pode ir pra mala ou eletro;
-// os sufixos regionais não se aplicam a usado.
-const isUsado = computed(() => (props.condicao ?? '').trim().toLowerCase() === 'usado')
-const destinoCompleto = computed(() => !!props.fullDestino && !isUsado.value)
 
-// Tags candidatas pra criação do z000N.<tag>: sufixos regionais (exclui `sp`,
-// a origem "a redirecionar") + mala/eletro (usados que viram avulso).
-// Para Usado, restringe a mala/eletro.
-const tagChoices = computed(() => {
-  if (isUsado.value) return ['mala', 'eletro']
-  return [
-    ...(data.value?.allowed_suffixes ?? []).filter((s) => s !== 'sp'),
-    'mala',
-    'eletro',
-  ]
-})
-
-// Modo destino completo (correção de mala): todos os bins regionais + mala/eletro
-// (SEM excluir sp), gravando base.<suffix> via `suffix` (cria se não existir).
-const destinoSuffixes = computed(() => [
-  ...(data.value?.allowed_suffixes ?? []),
-  'mala',
-  'eletro',
-])
-function destinoSku(suffix: string) {
-  return data.value ? `${data.value.base}.${suffix}` : ''
-}
-
-// SKU usado a manter: base.us (ex.: dg020.us). Só pra Usado.
-const usadoSku = computed(() => (data.value ? `${data.value.base}.us` : ''))
-
-// Bin existente, "criar novo z" e "manter .us" são mutuamente exclusivos.
-const canConfirm = computed(
-  () => !!selectedExisting.value || !!selectedTag.value || !!selectedSuffix.value,
-)
+const canConfirm = computed(() => !!selectedExisting.value || criarNovo.value)
 
 function pickExisting(sku: string) {
   selectedExisting.value = sku
-  selectedTag.value = null
-  selectedSuffix.value = null
+  criarNovo.value = false
 }
-function pickTag(tag: string) {
-  selectedTag.value = tag
+function pickNovo() {
   selectedExisting.value = null
-  selectedSuffix.value = null
-}
-function pickSuffix(suffix: string) {
-  selectedSuffix.value = suffix
-  selectedExisting.value = null
-  selectedTag.value = null
+  criarNovo.value = true
 }
 
 function confirm() {
   if (!canConfirm.value) return
-  if (selectedExisting.value) emit('confirm', { destino_sku: selectedExisting.value })
-  else if (selectedTag.value) emit('confirm', { nova_tag: selectedTag.value })
-  else emit('confirm', { suffix: selectedSuffix.value! })
+  emit('confirm', criarNovo.value ? { nova_tag: CRIAR_NOVO } : { destino_sku: selectedExisting.value! })
 }
 </script>
 
@@ -183,13 +134,13 @@ function confirm() {
         <p class="text-xs text-muted-foreground">Base: <span class="font-mono">{{ data.base }}</span></p>
 
         <!-- Buscar produto ativo já existente por nome/SKU e somar a unidade nele
-             (ex.: já existe um "Poco c65" = z0001 → volta no z0001, não cria z novo). -->
+             (ex.: já existe um "Poco c65" = z0001 → volta no z0001, não cria outro). -->
         <div class="space-y-1.5">
           <p class="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
             Voltar num produto existente
           </p>
           <p class="text-xs text-muted-foreground">
-            Se já existe um produto com esse nome (ex.: outro avulso), busque e some a unidade nele.
+            Se já existe um produto com esse nome, busque e some a unidade nele.
           </p>
           <div class="relative">
             <Search class="absolute left-2.5 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
@@ -221,28 +172,8 @@ function confirm() {
           </div>
         </div>
 
-        <!-- Correção de mala Novo: escolher base.<suffix>. Usado mantém o avulso z. -->
-        <div v-if="destinoCompleto" class="space-y-1.5">
-          <p class="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Destino do estoque</p>
-          <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
-            <button
-              v-for="s in destinoSuffixes"
-              :key="s"
-              type="button"
-              class="flex flex-col items-center rounded-md border px-3 py-2 text-center transition-colors"
-              :class="selectedSuffix === s ? 'border-primary bg-primary/10' : 'hover:border-primary/50'"
-              @click="pickSuffix(s)"
-            >
-              <span class="font-mono text-sm">{{ destinoSku(s) }}</span>
-              <span class="mt-0.5 text-[11px] text-muted-foreground">.{{ s }}</span>
-            </button>
-          </div>
-        </div>
-
-        <!-- Bins já existentes: entrada direta de N unidades. Oculto para Usado,
-             que sempre vira produto z (não entra em bin regional existente).
-             A condição Usado prevalece sobre o modo de destino completo. -->
-        <div v-if="hasExisting && !isUsado" class="space-y-1.5">
+        <!-- Estoques que já existem: entrada direta de N unidades. -->
+        <div v-if="existing.length" class="space-y-1.5">
           <p class="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Estoques existentes</p>
           <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
             <button
@@ -259,58 +190,20 @@ function confirm() {
           </div>
         </div>
 
-        <!-- Manter o SKU usado base.us (ex.: dg020.us) — só pra Usado. Entra no
-             bin se já existir, senão cria base.us (sem virar produto z).
-             No destino completo (mala) some: a grade de destino já traz .us. -->
-        <div v-if="isUsado && !destinoCompleto" class="space-y-1.5">
-          <p class="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Manter SKU usado</p>
-          <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
-            <button
-              type="button"
-              class="flex flex-col items-center rounded-md border px-3 py-2 text-center transition-colors"
-              :class="selectedSuffix === 'us' ? 'border-primary bg-primary/10' : 'hover:border-primary/50'"
-              @click="pickSuffix('us')"
-            >
-              <span class="font-mono text-sm">{{ usadoSku }}</span>
-              <span class="mt-0.5 text-[11px] text-muted-foreground">mantém .us</span>
-            </button>
-          </div>
-        </div>
-
-        <!-- Criar produto novo z000N.<tag> — sempre disponível (mesmo com bins).
-             No destino completo (mala) some: o destino é base.<suffix>, não z. -->
-        <div v-if="!destinoCompleto" class="space-y-1.5">
-          <p class="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-            Criar novo (<span class="font-mono normal-case">zXXXX.&lt;tag&gt;</span>)
-          </p>
-          <p v-if="!hasExisting && !isUsado" class="text-xs text-amber-600 dark:text-amber-400">
-            Nenhum estoque encontrado para esse SKU — escolha a tag do produto novo.
-          </p>
-          <p v-else-if="isUsado" class="text-xs text-muted-foreground">
-            Usado sempre vira produto z — escolha a tag.
-          </p>
-          <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
-            <button
-              type="button"
-              class="flex flex-col items-center rounded-md border px-3 py-2 text-center transition-colors"
-              :class="selectedTag === SEM_TAG ? 'border-primary bg-primary/10' : 'hover:border-primary/50'"
-              @click="pickTag(SEM_TAG)"
-            >
-              <span class="font-mono text-sm">zXXXX</span>
-              <span class="mt-0.5 text-[11px] text-muted-foreground">sem tag → vira us</span>
-            </button>
-            <button
-              v-for="t in tagChoices"
-              :key="t"
-              type="button"
-              class="flex flex-col items-center rounded-md border px-3 py-2 text-center transition-colors"
-              :class="selectedTag === t ? 'border-primary bg-primary/10' : 'hover:border-primary/50'"
-              @click="pickTag(t)"
-            >
-              <span class="font-mono text-sm">zXXXX.{{ t }}</span>
-              <span class="mt-0.5 text-[11px] text-muted-foreground">tag {{ t }}</span>
-            </button>
-          </div>
+        <!-- Criar novo: o código, a tag e a condição quem decide é o servidor. -->
+        <div class="space-y-1.5">
+          <p class="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Criar novo</p>
+          <button
+            type="button"
+            class="flex w-full flex-col items-start rounded-md border px-3 py-2 text-left transition-colors"
+            :class="criarNovo ? 'border-primary bg-primary/10' : 'hover:border-primary/50'"
+            @click="pickNovo"
+          >
+            <span class="text-sm"><span class="font-mono">{{ data.novo.sku }}</span> (código previsto)</span>
+            <span class="mt-0.5 text-[11px] text-muted-foreground">
+              Tag de envio: {{ data.novo.tag_envio || 'escolha depois, no cadastro do produto' }} · Condição: {{ data.novo.condicao }}
+            </span>
+          </button>
         </div>
       </template>
 

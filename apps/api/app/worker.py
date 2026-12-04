@@ -2852,7 +2852,9 @@ async def devolucao_estoque_conferir_tick(ctx: dict) -> None:
     """A cada 2 min: devoluções cuja entrada no Bling ficou em "conferindo" (o
     Bling respondeu erro DEPOIS de receber — 300334/298826, 15/10). Procura a
     entrada no espelho de movimentos e confirma, ou desiste em 10 min (a tela
-    pede para conferir no extrato). Sem pendência = 1 SELECT, zero Bling."""
+    pede para conferir no extrato). Sem pendência = 1 SELECT, zero Bling.
+    M-464: completa no ERP os códigos criados com ele fora do ar."""
+    from app.services import devolucao_erp
     from app.services.devolution_stock_return import (
         conferir_entradas_pendentes,
         reaplicar_situacoes_pendentes,
@@ -2866,8 +2868,9 @@ async def devolucao_estoque_conferir_tick(ctx: dict) -> None:
             # novo sozinho (21/10, caso 297390).
             summary.update(await retentar_entradas_recusadas(s))
             summary["situacoes_reaplicadas"] = await reaplicar_situacoes_pendentes(s)
-        if summary.get("conferidas") or summary.get("tentadas") or summary.get(
-            "situacoes_reaplicadas"
+        summary["erp"] = await devolucao_erp.completar_pendentes()
+        if any(
+            summary.get(k) for k in ("conferidas", "tentadas", "situacoes_reaplicadas", "erp")
         ):
             logger.info("devolucao_estoque_conferir_done", **summary)
     except Exception:  # noqa: BLE001

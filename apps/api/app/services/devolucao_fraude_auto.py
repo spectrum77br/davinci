@@ -79,6 +79,7 @@ from app.models import DevolucaoRastreio, Devolution, EstoquePedidoVideo
 from app.services import devolucao_chamado_instrucao as pela_instrucao
 from app.services import devolucao_conferencia as conferencia
 from app.services import devolucao_fraude_defesa as defesa_ia
+from app.services.sku_tags import z_do_centro
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -1050,8 +1051,9 @@ async def _lancar(
         resumo.pedidos[pedido] = "o vídeo foi apagado no meio"
         return
     linhas = [_linha(p, motivo=decisao.motivo, video=video, defesa=decisao.defesa) for p in pecas]
+    do_centro = await z_do_centro(session)
     for d in linhas:
-        d.tag = antigo._sku_tag(d.sku)
+        d.tag = antigo._sku_tag(d.sku, do_centro)
         session.add(d)
     _anotar(
         rast,

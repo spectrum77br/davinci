@@ -87,6 +87,7 @@ from app.services.nf_etiqueta_temu import PedidoTemu, acrescentar_declaracao, pe
 from app.services.sku_tags import VALID_TAGS as _VALID_TAGS
 from app.services.sku_tags import classify_sku_tag as _classify_sku_tag
 from app.services.sku_tags import sql_clause_for_tag as _sql_clause_for_tag
+from app.services.sku_tags import z_do_centro
 
 logger = structlog.get_logger()
 router = APIRouter(prefix="/api/estoque", tags=["estoque"])
@@ -849,8 +850,9 @@ async def list_estoque_pedidos(
             )
         ).all()
         tags_por_pedido: dict[str, set[str]] = {}
+        do_centro = await z_do_centro(session)
         for num, sku in sku_rows:
-            t = _classify_sku_tag(sku)
+            t = _classify_sku_tag(sku, do_centro)
             if t:
                 tags_por_pedido.setdefault(num, set()).add(t)
         compartilhado_por_pedido = {
@@ -1588,8 +1590,9 @@ async def abrir_chamado_pedido(
     # Mesma cerca de tag da listagem: quem só enxerga a própria operação não
     # abre chamado de pedido de outro time só por saber o número.
     tags = _tags_pedidos(user, None)
+    do_centro = await z_do_centro(session)
     if tags is not None and not any(
-        _classify_sku_tag(i.item_codigo) in tags for i in itens
+        _classify_sku_tag(i.item_codigo, do_centro) in tags for i in itens
     ):
         raise HTTPException(403, detail={"code": "pedido_fora_da_sua_tag"})
     # O texto AFIRMA duas coisas ao Mercado Livre — "prazo vencido" e
@@ -2852,10 +2855,11 @@ async def list_videos_pendentes(
                 or (o.loja or ""),
             }
     data = []
+    do_centro = await z_do_centro(session)
     for r in pendentes:
         cab = cabecalho.get(r.pedido_bling, {})
         itens = itens_por_pedido.get(r.pedido_bling, [])
-        tags_pedido = {_classify_sku_tag(i["sku"]) for i in itens} - {None}
+        tags_pedido = {_classify_sku_tag(i["sku"], do_centro) for i in itens} - {None}
         data.append({
             "pedido_bling": r.pedido_bling,
             "pedido_marketplace": cab.get("pedido_marketplace", ""),

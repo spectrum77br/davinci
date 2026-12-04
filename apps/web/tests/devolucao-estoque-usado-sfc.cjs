@@ -5,7 +5,7 @@ const fs = require('node:fs')
 const path = require('node:path')
 const ts = require('typescript')
 const Vue = require('vue')
-const { renderToString } = require('@vue/server-renderer')
+const { renderToString } = require('vue/server-renderer')
 const { parse, compileTemplate } = require('vue/compiler-sfc')
 
 const transpile = (source) => ts.transpileModule(source, {
@@ -22,10 +22,8 @@ new Function('exports', 'require', transpile(template.code))(compiled, require)
 
 const script = modal.descriptor.scriptSetup.content.replace(/^import.*from\s+'[^']+'\s*$/gm, '')
 const factory = new Function('ref', 'computed', 'watch', 'defineProps', 'defineEmits', 'useApi', transpile(script + `
-return { loading, errorMsg, data, selectedExisting, selectedTag, selectedSuffix,
-  q, searching, searchResults, searchErr, existing, hasExisting, isUsado, destinoCompleto,
-  tagChoices, destinoSuffixes, usadoSku, canConfirm, SEM_TAG, saldo, destinoSku,
-  runSearch, fetchVariants, pickExisting, pickTag, pickSuffix, confirm, emit };
+return { loading, errorMsg, data, selectedExisting, criarNovo, q, searching, searchResults, searchErr,
+  existing, canConfirm, saldo, runSearch, fetchVariants, pickExisting, pickNovo, confirm, emit };
 `))
 
 async function mountModal(props) {
@@ -36,8 +34,19 @@ async function mountModal(props) {
     () => ({ api: async (url) => {
       calls.push(url)
       if (!url.startsWith('/api/devolutions/sku-suffixes?sku=')) throw new Error('unexpected API call')
+      const novo = !url.endsWith('&condicao=Usado') // o servidor só oferece ao Usado o .us e o salvado
       return { base: 'b037.28', allowed_suffixes: ['ci', 'pi', 'ra', 'sa', 'sp', 'us', 'cd'],
-        variants: [{ suffix: 'sp', sku: 'b037.28.sp', name: 'Mala nova', exists: true }] }
+        variants: [
+          { suffix: '', sku: 'b037.28', name: 'Mala nova', exists: novo },
+          { suffix: 'sp', sku: 'b037.28.sp', name: 'Mala nova', exists: novo },
+          { suffix: 'us', sku: 'b037.28.us', name: 'Mala usada', exists: props.temUs !== false },
+          { suffix: 'ra', sku: 'b037.28.ra', name: null, exists: false },
+        ],
+        novo: {
+          sku: 'z2837',
+          tag_envio: props.semTag ? null : '.cd',
+          condicao: novo ? 'Novo' : 'Salvado',
+        } }
     } }))
   await state.fetchVariants()
   const component = {
@@ -66,61 +75,55 @@ function resolver(condicaoManutencao = 'Usado') {
       (sku) => /^(b[0-9]|u)/i.test(sku),
       async () => ({ tipo: condicaoManutencao }),
       async () => ({ sku: 'b037.28', condicao: 'Usado' }),
-      async (sku, condicao, fullDestino) => {
-        calls.push({ sku, condicao, fullDestino })
-        return fullDestino ? { suffix: 'sp' } : { nova_tag: 'mala' }
+      async (sku, condicao) => {
+        calls.push({ sku, condicao })
+        return { nova_tag: '-' }
       },
     )
   return { fn, calls }
 }
 
 async function main() {
-  // Regressão exata: mesmo se um caller antigo ainda passar fullDestino=true,
-  // Usado oferece z e não a grade b037.28.ci/pi/etc.
-  const usado = await mountModal({ open: true, sku: 'b037.28', condicao: 'Usado', fullDestino: true })
-  assert.match(usado.html, /zXXXX\.mala/)
-  assert.match(usado.html, /zXXXX\.eletro/)
-  assert.doesNotMatch(usado.html, /b037\.28\.(?:ci|pi|ra|sa|sp|cd|mala|eletro)/)
-  assert.doesNotMatch(usado.html, /Estoques existentes/)
-  usado.state.pickTag('mala')
-  usado.state.confirm()
-  assert.deepEqual(usado.emitted.at(-1), ['confirm', { nova_tag: 'mala' }], 'API receberá criação do z, não suffix regional')
-
-  // A opção legada .us continua disponível, sem alteração de regra paralela.
+  // Usado: só o .us que já existe e o código novo (texto, sem escolha de tag).
+  const usado = await mountModal({ open: true, sku: 'b037.28', condicao: 'Usado' })
+  assert.match(usado.html, /z2837<\/span> \(código previsto\)/)
+  assert.match(usado.html, /Tag de envio: \.cd · Condição: Salvado/)
   assert.match(usado.html, /b037\.28\.us/)
-  usado.state.pickSuffix('us')
+  assert.doesNotMatch(usado.html, /b037\.28\.(?:ci|pi|ra|sa|sp|cd|mala|eletro)|zXXXX/)
+  assert.equal(usado.state.canConfirm.value, false)
+  usado.state.pickNovo()
   usado.state.confirm()
-  assert.deepEqual(usado.emitted.at(-1), ['confirm', { suffix: 'us' }])
+  assert.deepEqual(usado.emitted.at(-1), ['confirm', { nova_tag: '-' }])
+  usado.state.pickExisting('b037.28.us')
+  usado.state.confirm()
+  assert.deepEqual(usado.emitted.at(-1), ['confirm', { destino_sku: 'b037.28.us' }])
 
-  const novo = await mountModal({ open: true, sku: 'b037.28', condicao: 'Novo', fullDestino: true })
-  assert.match(novo.html, /b037\.28\.sp/)
-  assert.match(novo.html, /b037\.28\.mala/)
-  assert.doesNotMatch(novo.html, /zXXXX/)
-  novo.state.pickSuffix('sp')
-  novo.state.confirm()
-  assert.deepEqual(novo.emitted.at(-1), ['confirm', { suffix: 'sp' }])
+  // .us que não existe não aparece: nada cria base.us.
+  const semUs = await mountModal({ open: true, sku: 'b037.28', condicao: 'Usado', temUs: false })
+  assert.doesNotMatch(semUs.html, /Estoques existentes|b037\.28\.us/)
 
-  const comum = await mountModal({ open: true, sku: 'b037.28', condicao: 'Novo', fullDestino: false })
-  assert.match(comum.html, /zXXXX\.mala/)
-  assert.match(comum.html, /Estoques existentes/)
+  // Novo: os estoques que existem (o próprio código também) e o código novo.
+  const novo = await mountModal({ open: true, sku: 'b037.28', condicao: 'Novo', semTag: true })
+  assert.match(novo.html, /Estoques existentes/)
+  assert.deepEqual(novo.state.existing.value.map((v) => v.sku), ['b037.28', 'b037.28.sp', 'b037.28.us'])
+  assert.match(novo.html, /Tag de envio: escolha depois, no cadastro do produto · Condição: Novo/)
 
   for (const condition of ['Usado', 'Manutenção', 'Trocado']) {
     const r = resolver()
     const fields = await r.fn(condition, 'b037.28', true, true)
-    assert.equal(r.calls.length, 1)
-    assert.equal(r.calls[0].fullDestino, false, condition)
-    assert.equal(fields.estoque_nova_tag, 'mala')
+    assert.deepEqual(r.calls, [{ sku: 'b037.28', condicao: 'Usado' }], condition)
+    assert.equal(fields.estoque_nova_tag, '-')
     assert.equal(fields.estoque_suffix, null)
   }
-  const novoR = resolver()
-  const fields = await novoR.fn('Novo', 'b037.28', true, true)
-  assert.equal(novoR.calls[0].fullDestino, true)
-  assert.equal(fields.estoque_suffix, 'sp')
-  const novoSemCorrecao = resolver()
-  const direto = await novoSemCorrecao.fn('Novo', 'b037.28', true, false)
-  assert.equal(novoSemCorrecao.calls.length, 0)
+  // Mala Novo: na correção, a janela; na devolução, direto no próprio código.
+  const correcao = resolver()
+  await correcao.fn('Novo', 'b037.28', true, true)
+  assert.equal(correcao.calls.length, 1)
+  const devolucao = resolver()
+  const direto = await devolucao.fn('Novo', 'b037.28', true, false)
+  assert.equal(devolucao.calls.length, 0)
   assert.equal(direto.estoque_destino_sku, 'b037.28')
-  console.log('OK: modal Vue renderizado, Usado → z, Novo → bin regional, .us legado e condições efetivas preservados.')
+  console.log('OK: a janela mostra o código novo em texto e os estoques que já existem.')
 }
 
 main().catch((err) => { console.error(err); process.exitCode = 1 })

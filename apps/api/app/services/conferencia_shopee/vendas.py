@@ -15,7 +15,7 @@ mais o preço de tabela dos itens.
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from decimal import ROUND_HALF_UP, Decimal
@@ -30,6 +30,7 @@ from app.services.conferencia_shopee.contas_tabela import ContaTabela
 from app.services.conferencia_shopee.periodos import FUSO
 from app.services.departamento import departamento_do_centro, departamento_do_sku
 from app.services.faturamento_pedidos import filtros_faturaveis
+from app.services.sku_tags import z_do_centro
 
 _CENTAVO = Decimal("0.01")
 
@@ -111,12 +112,16 @@ async def itens_vendidos(
     return saida
 
 
-def _centro_do_item(conta: ContaTabela, sku: str | None, eletro: bool) -> UUID:
-    """O centro de custo do item entre os da conta (regra no topo do módulo). PURA."""
+def _centro_do_item(
+    conta: ContaTabela, sku: str | None, eletro: bool, z: Mapping[str, str] | None = None
+) -> UUID:
+    """O centro de custo do item entre os da conta (regra no topo do módulo); `z` = `z_do_centro`,
+    os códigos que não dizem a família. PURA."""
     if len(conta.centros) == 1:
         return conta.centros[0].id
     centros = {departamento_do_centro(c.nome): c.id for c in conta.centros}
-    classe = "eletro" if eletro else "mala" if departamento_do_sku(sku) == "mala" else "celular"
+    mala = "mala" in (departamento_do_sku(sku), (z or {}).get((sku or "").lower()))
+    classe = "eletro" if eletro else "mala" if mala else "celular"
     # Item de um centro que a conta não tem: Celular (como a conta de Celular de hoje), senão o
     # primeiro dela.
     return centros.get(classe) or centros.get("celular") or conta.centros[0].id
@@ -154,6 +159,7 @@ async def vendas_por_centro(
     eletro = await classificacao.eletro_por_sku(
         session, {i.sku for i in itens if len(conta_da_loja[i.loja].centros) > 1}
     )
+    z = await z_do_centro(session)
     for i in itens:
         # Sem SKU: pelo título. O id vai preenchido porque item sem id é anúncio de Ads (M-422).
         e_eletro = (
@@ -161,5 +167,5 @@ async def vendas_por_centro(
             if i.sku
             else classificacao.classificar("(sem SKU)", i.nome, {}, {})[0]
         )
-        saida[_centro_do_item(conta_da_loja[i.loja], i.sku, e_eletro)] += i.valor
+        saida[_centro_do_item(conta_da_loja[i.loja], i.sku, e_eletro, z)] += i.valor
     return saida

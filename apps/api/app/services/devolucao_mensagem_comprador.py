@@ -110,11 +110,12 @@ def motivo_pede_senha(dev: Devolution) -> bool:
     return (dev.motivo_devolucao or "").strip().lower() in MOTIVOS_SENHA
 
 
-def _tipo_produto(sku: str | None) -> str:
+def _tipo_produto(sku: str | None, tag: str | None = None) -> str:
     """"mala" (cadeado com segredo), "apple" (iPhone/iPad, trava de conta
     iCloud) ou "aparelho" (Android e demais eletrônicos, trava de tela +
     conta Google). Medido nos lançamentos de Bloqueado dos últimos 4 meses:
-    184 linhas de mala, ~270 de aparelho, 32 Apple."""
+    184 linhas de mala, ~270 de aparelho, 32 Apple. O z sem tag no código (M-464)
+    vale pela `tag` do lançamento."""
     from app.services.sku_tags import classify_sku_tag
 
     s = (sku or "").strip().lower()
@@ -123,6 +124,8 @@ def _tipo_produto(sku: str | None) -> str:
     if base.startswith("i"):
         return "apple"
     if classify_sku_tag(primeiro) == "mala" or base.startswith("b"):
+        return "mala"
+    if base.startswith("z") and tag == "mala":
         return "mala"
     return "aparelho"
 
@@ -134,7 +137,7 @@ def texto_para(dev: Devolution, *, loja: str = "") -> str:
     pedido = (dev.pedido_marketplace or dev.pedido_bling or "").strip()
     quem = f"Aqui é a loja {loja.strip()}." if loja.strip() else "Aqui é a loja do seu pedido."
     ref = f" do pedido {pedido}" if pedido else ""
-    tipo = _tipo_produto(dev.sku)
+    tipo = _tipo_produto(dev.sku, dev.tag)
     if tipo == "mala":
         return (
             f"Olá! {quem} Recebemos de volta a mala{ref}, mas o cadeado está travado "

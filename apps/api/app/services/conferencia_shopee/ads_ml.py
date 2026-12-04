@@ -43,6 +43,7 @@ from app.services.departamento import departamento_do_centro
 from app.services.marketing import ml_sync
 from app.services.marketing.gasto_dia import ads_do_dia, completar_dias
 from app.services.ml_ads import ML_ADS_MAX_DIAS, MLAdsClient, MLAdsSemPermissaoError, hoje_brt
+from app.services.sku_tags import z_do_centro
 
 logger = structlog.get_logger()
 
@@ -120,7 +121,10 @@ async def ler(
 
 
 def dividir(
-    conta: ContaTabela, anuncios: Sequence[Mapping[str, Any]], total: Mapping[str, Any]
+    conta: ContaTabela,
+    anuncios: Sequence[Mapping[str, Any]],
+    total: Mapping[str, Any],
+    z: Mapping[str, str] | None = None,
 ) -> dict[str, dict[str, float | int]]:
     """O `por_centro` de um dia, pelos anúncios dele. PURA."""
     centros = {str(c.id): dict.fromkeys(METRICAS, Decimal(0)) for c in conta.centros}
@@ -135,7 +139,7 @@ def dividir(
         )
         if tem_mala and not sku and not eletro:
             continue  # o título não separa Mala de Celular: fica só da conta
-        centro = centros[str(vendas._centro_do_item(conta, sku, eletro))]
+        centro = centros[str(vendas._centro_do_item(conta, sku, eletro, z))]
         for metrica, campo in METRICAS.items():
             centro[metrica] += Decimal(str(round(anuncio[campo], 2)))
     so_da_conta: dict[str, Decimal] = {}
@@ -178,9 +182,9 @@ async def _dividir_dias(
     avisos += [f"{s.inicio:%d/%m}: {a}" for s, dela in saida.items() for a in dela["avisos"]]
     if avisos:
         logger.warning("ads_ml_divisao_avisos", conta=conta.nome, avisos=avisos[:20])
-    agora = datetime.now(UTC)
+    agora, z = datetime.now(UTC), await z_do_centro(session)
     return {
-        dia: {"por_centro": dividir(conta, anuncios[s], dias[dia].total), "separado_em": agora}
+        dia: {"por_centro": dividir(conta, anuncios[s], dias[dia].total, z), "separado_em": agora}
         for dia, s in semanas.items()
         # "family:777": o grupo veio sem a lista de itens, e só pelo título o eletro vira Celular.
         if s in anuncios and not any(":" in a["item_id"] for a in anuncios[s])
