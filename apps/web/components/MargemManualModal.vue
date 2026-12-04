@@ -63,7 +63,7 @@ const emit = defineEmits<{ (e: 'close'): void }>()
           <ul class="list-disc pl-5 space-y-1 text-muted-foreground">
             <li>Pedido pendente por <span class="font-medium text-foreground">margem baixa ou problema de saldo</span> → move no Bling pra <span class="font-medium text-foreground">Aguardando Cancelamento</span> e escreve o recado nas Observações da venda ("segurado para análise"). O pedido <span class="font-medium text-foreground">fica na aba Pendentes</span> até alguém decidir.</li>
             <!-- 02/12/2026 (dono: "precisamos remover essas regra de reprovar automaticamente"): o robô não reprova mais sozinho — segura e pergunta. -->
-            <li>O robô <span class="font-medium text-foreground">não reprova sozinho</span>: na margem abaixo da mínima o aviso do Threema pergunta <span class="font-medium text-foreground">"aprovar ou reprovar?"</span>, com o link de aprovar e o de reprovar pelo celular. Cada link vale 7 dias e só age enquanto o pedido continua segurado sem decisão — se alguém já decidiu, a página só avisa quem.</li>
+            <li>O robô <span class="font-medium text-foreground">não reprova sozinho</span>: na margem abaixo da mínima o aviso do Threema pergunta <span class="font-medium text-foreground">"aprovar?"</span>, com o link de aprovar pelo celular. Para reprovar, use a aba Margem. O link vale 7 dias e só age enquanto o pedido continua segurado sem decisão — se alguém já decidiu, a página só avisa quem.</li>
             <li>De hora em hora o robô revê os segurados por margem baixa: se o repasse da plataforma melhorou e a margem passou (mínima ou Condição Especial), ele mesmo aprova e avisa.</li>
             <li>Margem <span class="font-medium text-foreground">acima de 60%</span> → só manda um alerta no Threema (geralmente é custo errado no cadastro do produto), quando o alerta está ligado. Não mexe no pedido e avisa uma única vez.</li>
             <li>O robô <span class="font-medium text-foreground">não segura</span>: divergência de <span class="font-medium text-foreground">frete</span> e o "aguardando saldo" de <span class="font-medium text-foreground">ML, Shopee e TikTok</span> — esses só esperam o repasse; quando ele chega, o pedido aprova sozinho ou vira pendente de margem.</li>
@@ -75,7 +75,7 @@ const emit = defineEmits<{ (e: 'close'): void }>()
           <ul class="list-disc pl-5 space-y-1 text-muted-foreground">
             <li><span class="font-medium text-foreground">Aprovar</span> um pedido segurado (ou um reprovado antigo do robô) devolve a venda ao fluxo normal no Bling — sai de Aguardando Cancelamento.</li>
             <li><span class="font-medium text-foreground">Reprovar</span> um pedido segurado confirma o cancelamento: ele continua em Aguardando Cancelamento no Bling.</li>
-            <li>Os <span class="font-medium text-foreground">links do Threema</span> (aprovar e reprovar) fazem exatamente a mesma coisa que os botões aqui na aba.</li>
+            <li>O <span class="font-medium text-foreground">link do Threema</span> (aprovar) faz exatamente a mesma coisa que o botão Aprovar aqui na aba.</li>
             <li><span class="font-medium text-foreground">Reprovado</span> some da lista de pendentes; pra achar depois, use a aba Buscar pedido.</li>
           </ul>
         </section>
@@ -83,7 +83,7 @@ const emit = defineEmits<{ (e: 'close'): void }>()
         <section class="space-y-1">
           <h3 class="font-semibold">Botões do topo</h3>
           <ul class="list-disc pl-5 space-y-1 text-muted-foreground">
-            <li><span class="font-medium text-foreground">Informar</span> — mostra quem recebe no Threema os avisos automáticos do robô (pedido segurado com a pergunta aprovar ou reprovar, reavaliação e margem alta). O envio é sempre do robô. Quem recebe e o liga/desliga do alerta de margem alta são escolhidos só por admin, em Cadastros › Threema.</li>
+            <li><span class="font-medium text-foreground">Informar</span> — mostra quem recebe no Threema os avisos automáticos do robô (pedido segurado com a pergunta se aprova, reavaliação e margem alta). O envio é sempre do robô. Quem recebe e o liga/desliga do alerta de margem alta são escolhidos só por admin, em Cadastros › Threema.</li>
             <li><span class="font-medium text-foreground">planilha</span> (admins) — baixa a rentabilidade por pedido no período escolhido.</li>
             <li><span class="font-medium text-foreground">atualizar</span> — força a atualização agora. A aba já se atualiza sozinha a cada 1 minuto.</li>
             <li><span class="font-medium text-foreground">Excel</span> — baixa todas as linhas dos filtros escolhidos (não só a página da tela), com as mesmas colunas da tabela.</li>

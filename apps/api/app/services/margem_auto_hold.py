@@ -93,11 +93,10 @@ depois da venda (caso 297400) e reprovava venda boa; a decisão de cancelar
 volta pra pessoa.
 - O aviso do Threema (`margem.pedido_segurado`, mesma lista de Cadastros ›
   Envios Threema, mesmos modos ligado/silencioso/desligado) PERGUNTA:
-  "pedido segurado — aprovar ou reprovar?", com o link de aprovar de sempre
-  e o novo de reprovar (routers/reprovar_margem.py; token por ação em
-  services/aprovar_link.py — o de aprovar não reprova e vice-versa). O
-  Reprovar pelo celular faz o mesmo que o Reprovar da aba, só enquanto o
-  pedido continua segurado pelo robô sem decisão.
+  "pedido segurado — aprovar?", só com o link de aprovar. O de reprovar saiu
+  da mensagem em 04/12/2026 (dono: "tira a opção de reprovar"): reprovar é só
+  na aba Margem. A rota /api/reprovar continua no ar para os avisos já
+  enviados (valem 7 dias).
 - A auditoria do hold por margem baixa ganha a linha acao='status' → 'Pendente'
   (origem 'margens_auto', autor NULL), no lugar da antiga → 'Reprovado': é a
   marca de "segurado por MARGEM" (o hold por saldo divergente não a grava e
@@ -635,9 +634,9 @@ async def _avisar_threema(
     por pedido, com conta, motivo, margem vs mínima e lucro — pedido do
     Eduardo (02/09): avisar na hora pra ele decidir do celular.
     `margem_baixa` (02/12/2026, era `reprovado`): o robô só segurou e o aviso
-    PERGUNTA "aprovar ou reprovar?", com os dois links — o de aprovar de
-    sempre e o de reprovar (routers/reprovar_margem.py). O hold por saldo
-    divergente segue com o aviso de antes (só o link de aprovar).
+    PERGUNTA "aprovar?", com o link de aprovar (o de reprovar saiu em
+    04/12/2026, pedido do dono). O hold por saldo divergente segue com o
+    aviso de antes.
     Best-effort: desligado ou sem ninguém não manda nada (o aviso se perde:
     o `descarta` do catálogo); falha de envio é logada e NÃO desfaz nem conta
     contra o hold (o essencial é segurar)."""
@@ -645,15 +644,13 @@ async def _avisar_threema(
         return
     pedido = str(r["pedido_bling"])
     if margem_baixa:
-        cabecalho = "DaVinci — Margem: pedido segurado — aprovar ou reprovar?"
+        cabecalho = "DaVinci — Margem: pedido segurado — aprovar?"
         rodape = (
             "Segurado para análise por margem abaixo da mínima — situação movida para "
-            "Aguardando Cancelamento. Aprovar devolve o pedido ao fluxo; Reprovar "
-            "confirma o cancelamento.\n"
-            # Links públicos assinados, um por ação (services/aprovar_link.py):
-            # abrem a página de confirmação e decidem sem precisar logar.
-            f"Aprovar pelo celular: {aprovar_link.url_aprovar(pedido)}\n"
-            f"Reprovar pelo celular: {aprovar_link.url_reprovar(pedido)}"
+            "Aguardando Cancelamento. Aprovar devolve o pedido ao fluxo.\n"
+            # Link público assinado (services/aprovar_link.py): abre a página de
+            # confirmação e aprova sem precisar logar.
+            f"Aprovar pelo celular: {aprovar_link.url_aprovar(pedido)}"
         )
     else:
         cabecalho = "DaVinci — Margem: pedido segurado para análise"

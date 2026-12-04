@@ -1665,9 +1665,9 @@ const rangeEnd = computed(() => Math.min(page.value * PAGE_SIZE, total.value))
       contexto="margem"
       chave="margem.pedido_segurado"
       somente-cadastro
-      titulo="Pedido segurado (aprovar ou reprovar?)"
+      titulo="Pedido segurado (aprovar?)"
       :chaves-extras="CHAVES_MARGEM_EXTRAS"
-      descricao="Os avisos da Margem são automáticos — o robô manda na hora que segura um pedido para análise (perguntando se aprova ou reprova, com o link de aprovar e o de reprovar pelo celular), revê ou desconfia de um pedido. O robô não reprova sozinho. Só sai aviso com o Robô da Margem ligado em Ouvidoria › Robôs."
+      descricao="Os avisos da Margem são automáticos — o robô manda na hora que segura um pedido para análise (perguntando se aprova, com o link de aprovar pelo celular), revê ou desconfia de um pedido. O robô não reprova sozinho. Só sai aviso com o Robô da Margem ligado em Ouvidoria › Robôs."
       @close="informarMargemOpen = false"
     />
 

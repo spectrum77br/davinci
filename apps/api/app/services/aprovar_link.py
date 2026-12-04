@@ -5,6 +5,9 @@ O aviso que o auto-hold manda no Threema traz links públicos
 {token}`; abrir mostra a página de confirmação e o botão dispara o mesmo
 fluxo da aba Margem (routers/aprovar_margem.py e routers/reprovar_margem.py).
 
+Desde 04/12/2026 o aviso só leva o link de aprovar (pedido do dono); o de
+reprovar continua valendo nos avisos já enviados.
+
 O token é HMAC-SHA256 (chave = jwt_secret, truncado a 128 bits) sobre
 "{ação}-margem:{pedido}:{exp}" — sem estado no banco: vale VALIDADE_S
 segundos e repetir a ação num pedido já decidido só informa (idempotente).
@@ -89,8 +92,8 @@ def url_aprovar(pedido: str) -> str:
 
 
 def url_reprovar(pedido: str) -> str:
-    """Link "Reprovar pelo celular" (02/12/2026) — par do `url_aprovar` no
-    aviso do pedido segurado por margem baixa."""
+    """Link "Reprovar pelo celular" (02/12/2026) — par do `url_aprovar`.
+    Fora do aviso desde 04/12/2026."""
     base = get_settings().app_url.rstrip("/")
     return f"{base}/api/reprovar/{gerar_token(pedido, acao='reprovar')}"
 

@@ -13,8 +13,8 @@ o Bling já tinha em Aguardando Cancelamento).
 02/12/2026 (dono: "precisamos remover essas regra de reprovar
 automaticamente"): margem abaixo da mínima também só SEGURA — pino 'Pendente',
 a linha fica na aba Pendentes, o recado diz "segurado para análise (margem X%
-abaixo da mínima Y%)" e o Threema pergunta "aprovar ou reprovar?" com os dois
-links. Os testes que antes esperavam 'Reprovado' foram trocados para o hold.
+abaixo da mínima Y%)" e o Threema pergunta "aprovar?" com o link de
+aprovar (o de reprovar saiu em 04/12/2026). Os testes que antes esperavam 'Reprovado' foram trocados para o hold.
 """
 
 from __future__ import annotations
@@ -1020,14 +1020,14 @@ async def test_nao_segura_margem_baixa_em_data_especial(db: AsyncSession):
     assert snap_isento["bling_status_margem"] is None
 
 
-async def test_hold_por_margem_pergunta_no_threema_com_os_dois_links(
+async def test_hold_por_margem_pergunta_no_threema_so_com_o_link_de_aprovar(
     db: AsyncSession, monkeypatch, robo_margem
 ):
     """Com destinatários na lista do Robô da Margem (Ouvidoria — a mesma que
     o modal Informar da Margem edita), o robô manda NA HORA uma mensagem por pedido com
     conta, motivo, margem vs mínima e lucro. Desde 02/12/2026 a margem baixa
-    NÃO é reprovada: o aviso pergunta "aprovar ou reprovar?" e traz os dois
-    links — cada token vale só pra SUA ação. Sem cadastro, nada é enviado —
+    NÃO é reprovada: o aviso pergunta "aprovar?". Desde 04/12/2026 só leva o
+    link de aprovar (dono: "tira a opção de reprovar"). Sem cadastro, nada é enviado —
     coberto pelos demais testes, que rodam sem config e sem fake."""
     from app.services import threema
 
@@ -1062,7 +1062,7 @@ async def test_hold_por_margem_pergunta_no_threema_com_os_dois_links(
     assert "reprovado automaticamente" not in msg
     linhas = msg.splitlines()
     assert linhas[:7] == [
-        "DaVinci — Margem: pedido segurado — aprovar ou reprovar?",
+        "DaVinci — Margem: pedido segurado — aprovar?",
         "Pedido 291670 — ml Loja ML",
         # 02/12/2026: a pergunta leva o SKU (produto/SKU) — o seed não tem
         # nome de produto, só o SKU.
@@ -1071,24 +1071,19 @@ async def test_hold_por_margem_pergunta_no_threema_com_os_dois_links(
         "Margem: 5% (mínimo 10%)",
         "Lucro: R$ -15,50",
         "Segurado para análise por margem abaixo da mínima — situação movida para "
-        "Aguardando Cancelamento. Aprovar devolve o pedido ao fluxo; Reprovar "
-        "confirma o cancelamento.",
+        "Aguardando Cancelamento. Aprovar devolve o pedido ao fluxo.",
     ]
-    # Os dois links públicos: cada token valida de volta pro MESMO pedido SÓ
-    # na sua ação (o exp muda a cada run, então não dá pra fixar a URL).
+    # O link público: o token valida de volta pro MESMO pedido e só aprova
+    # (o exp muda a cada run, então não dá pra fixar a URL).
     from app.services import aprovar_link
 
     pre_aprovar = "Aprovar pelo celular: http://localhost:3000/api/aprovar/"
-    pre_reprovar = "Reprovar pelo celular: http://localhost:3000/api/reprovar/"
     assert linhas[7].startswith(pre_aprovar)
-    assert linhas[8].startswith(pre_reprovar)
     t_aprovar = linhas[7].removeprefix(pre_aprovar)
-    t_reprovar = linhas[8].removeprefix(pre_reprovar)
     assert aprovar_link.validar_token(t_aprovar) == "291670"
-    assert aprovar_link.validar_token(t_reprovar, acao="reprovar") == "291670"
     assert aprovar_link.validar_token(t_aprovar, acao="reprovar") is None
-    assert aprovar_link.validar_token(t_reprovar) is None
-    assert len(linhas) == 9
+    assert len(linhas) == 8
+    assert "reprovar" not in msg.lower()
 
 
 async def test_hold_por_saldo_divergente_mantem_o_aviso_de_antes(
@@ -1323,26 +1318,20 @@ async def test_margem_negativa_avisa_threema_perguntando(
     assert res == {"held": 1, "reprovados": 0, "pulados": 0, "failed": 0, "alertas": 0}
     linhas = enviados[0].splitlines()
     assert linhas[:7] == [
-        "DaVinci — Margem: pedido segurado — aprovar ou reprovar?",
+        "DaVinci — Margem: pedido segurado — aprovar?",
         "Pedido 291670 — ml Loja ML",
         "SKU: sku-291670",
         "Motivo: margem abaixo do mínimo",
         "Margem: -5% (mínimo 10%)",
         "Lucro: R$ -61,60",
         "Segurado para análise por margem abaixo da mínima — situação movida para "
-        "Aguardando Cancelamento. Aprovar devolve o pedido ao fluxo; Reprovar "
-        "confirma o cancelamento.",
+        "Aguardando Cancelamento. Aprovar devolve o pedido ao fluxo.",
     ]
     from app.services import aprovar_link
 
     pre_aprovar = "Aprovar pelo celular: http://localhost:3000/api/aprovar/"
-    pre_reprovar = "Reprovar pelo celular: http://localhost:3000/api/reprovar/"
     assert aprovar_link.validar_token(linhas[7].removeprefix(pre_aprovar)) == "291670"
-    assert (
-        aprovar_link.validar_token(linhas[8].removeprefix(pre_reprovar), acao="reprovar")
-        == "291670"
-    )
-    assert len(linhas) == 9
+    assert len(linhas) == 8
 
 
 # ---- alerta de margem fora do normal (> 60%, Eduardo 02/09) ----

@@ -298,11 +298,11 @@ ROBOS: dict[str, RoboDef] = {
         chave="vigia_margem",
         nome="Robô da Margem",
         # 02/12/2026: o robô não reprova mais sozinho — segura e pergunta
-        # (links de aprovar e de reprovar pelo celular).
+        # (link de aprovar pelo celular; o de reprovar saiu em 04/12/2026).
         descricao=(
             "Segura no Bling o pedido com margem abaixo do mínimo ou saldo "
-            "divergente e pergunta no Threema se aprova ou reprova (com o link de "
-            "aprovar e o de reprovar pelo celular), revisa de hora em hora os "
+            "divergente e pergunta no Threema se aprova (com o link de aprovar pelo "
+            "celular), revisa de hora em hora os "
             "segurados por margem e os reprovados antigos e avisa margem fora do "
             "normal. Cobra o pedido segurado que ninguém decidiu e a falha ao "
             "mexer no Bling."
@@ -335,8 +335,7 @@ ROBOS: dict[str, RoboDef] = {
             "silencioso": (
                 "O robô continua segurando, mas ninguém recebe o "
                 "Threema — nem o aviso de pedido segurado com o link de aprovar "
-                "e o de reprovar pelo celular. Só a aba Margem e este painel "
-                "mostram."
+                "pelo celular. Só a aba Margem e este painel mostram."
             ),
         },
     ),

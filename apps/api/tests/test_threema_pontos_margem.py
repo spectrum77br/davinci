@@ -171,8 +171,8 @@ def _envios() -> list[tuple]:
 
 async def _hold(db, pedido: str) -> dict:
     """Item 25: a rodada do robô segura um pedido com margem abaixo da
-    mínima (desde 02/12/2026 não reprova: o aviso pergunta, com os links de
-    aprovar e de reprovar pelo celular)."""
+    mínima (desde 02/12/2026 não reprova: o aviso pergunta, com o link de
+    aprovar pelo celular)."""
     await _seed_pedido(db, pedido=pedido, bling_id=int(pedido))
     return await margem_auto_hold.run(db, client=FakeBling(), hoje=HOJE)
 
@@ -264,9 +264,9 @@ async def test_hold_e_reavaliacao_mandam_pelo_cadastro_com_a_lista_antiga_vazia(
     assert res["held"] == 1 and res["reprovados"] == 0
     assert _envios() == [(K.MARGEM_PEDIDO_SEGURADO, "cadastro", "margem", ["TSTJ0006"])]
     linhas = _Fake.envios[0]["texto"].splitlines()
-    assert linhas[0] == "DaVinci — Margem: pedido segurado — aprovar ou reprovar?"
-    assert linhas[-2].startswith("Aprovar pelo celular: ")
-    assert linhas[-1].startswith("Reprovar pelo celular: ")
+    assert linhas[0] == "DaVinci — Margem: pedido segurado — aprovar?"
+    assert linhas[-1].startswith("Aprovar pelo celular: ")
+    assert "reprovar" not in _Fake.envios[0]["texto"].lower()
     _Fake.envios = []
     res = await _reavaliacao(db, "297401")
     assert res["liberados"] == 1

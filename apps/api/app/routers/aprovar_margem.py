@@ -16,8 +16,9 @@ link). Pedido já aprovado só informa (idempotente); outras falhas viram
 página de erro amigável sem mudar nada.
 
 DOIS LINKS NO MESMO AVISO (02/12/2026): o robô deixou de reprovar sozinho por
-margem baixa e o aviso pergunta "aprovar ou reprovar?" com os dois links
-(routers/reprovar_margem.py é o par deste). Com a mesma mensagem indo pra
+margem baixa e o aviso perguntava "aprovar ou reprovar?" com os dois links
+(routers/reprovar_margem.py é o par deste; o de reprovar saiu do aviso em
+04/12/2026, mas os já enviados valem 7 dias). Com a mesma mensagem indo pra
 várias pessoas, uma pode tocar em Reprovar e outra em Aprovar depois: a
 PRIMEIRA resposta à pergunta vale — o pedido reprovado PELO LINK (autor =
 usuário-sistema "Reprovação via Threema") só informa aqui e nada muda;
