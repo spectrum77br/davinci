@@ -351,6 +351,8 @@ function acoesLogistica(): string[] {
 
 /** O servidor recusa resultado acima de 3 MB (413); folga pro envelope. */
 const MAX_RESULTADO_CONFERENCIA = 2_900_000;
+/** O servidor fica fora do ar 1 a 2 min em cada publicação: 6 tentativas cobrem 2 min e meio. */
+const TENTATIVAS_ENTREGA = 6;
 let adspowerForaAvisado = false;
 
 /** Entrega o resultado da loja (`enviar` = a rota dela). Rede/5xx: tenta de
@@ -366,7 +368,7 @@ async function entregarConferencia<Dados>(
   if (tamanho > MAX_RESULTADO_CONFERENCIA) {
     corpo = { status: "erro", erro: `dados grandes demais pro DaVinci (${Math.round(tamanho / 1024)} KB)`, dados: null };
   }
-  for (let tentativa = 1; tentativa <= 3; tentativa++) {
+  for (let tentativa = 1; tentativa <= TENTATIVAS_ENTREGA; tentativa++) {
     try {
       await enviar(corpo);
       return true;
@@ -388,7 +390,7 @@ async function entregarConferencia<Dados>(
         log.error(`${quem}: o DaVinci recusou o resultado: ${msg}`);
         return false;
       }
-      if (tentativa === 3) {
+      if (tentativa === TENTATIVAS_ENTREGA) {
         log.error(
           `${quem}: não consegui entregar o resultado (${msg}) — ` +
             "o DaVinci devolve a loja pra fila sozinho em 20 min"
