@@ -14,8 +14,8 @@
 //  - cada tela que lista as três: Tabela de Preços (botões, inclusive os que
 //    vêm de /api/segments, que no banco estão Celular, Mala, Eletro),
 //    Marketing › Conferência (colunas e o select do grupo da conta),
-//    Horários dos anúncios, Importação, Produtos, Garantias, Faturamento (chips
-//    da coluna Tipo e as Pendências, M-22),
+//    Importação, Produtos, Garantias, Faturamento (chips da coluna Tipo e as
+//    Pendências, M-22),
 //    Lojas (tipos e faturador por tipo), Cadastros › Segmentos;
 //  - varredura: qualquer lista do código com Celular e outra categoria fora
 //    da ordem quebra este teste (para não voltar a divergir). As listas de
@@ -121,7 +121,6 @@ for (const [rel, ancora, esperado] of [
   ['pages/pricing/[tab].vue', 'const DEPARTMENTS_FALLBACK', ORDEM],
   ['pages/importacao.vue', 'const CATEGORIAS =', ORDEM],
   ['pages/produtos.vue', 'const DEPARTAMENTOS:', ORDEM],
-  ['components/MarketingHorarios.vue', 'const SEGMENTOS:', ORDEM],
   ['pages/store-info.vue', 'const DEPARTMENTS =', ORDEM],
   ['pages/store-info.vue', 'const TIPO_OPTIONS:', ORDEM],
 ]) assert.deepEqual(categoriasDoBloco(rel, ancora), esperado, `${rel}: ${ancora}`)
@@ -156,12 +155,6 @@ for (const [rel, ancora, esperado] of [
       'Importação: a aba Lote depois de Celular, Eletro e Mala')
     assert.match(fileira, />\s*Lote\s*<\/button>\s*$/, 'M-409 (03/12/2026): só o nome, sem símbolo')
   }
-  // Horários: abre na primeira opção (Celular), não mais em Mala.
-  const hor = ler('components/MarketingHorarios.vue')
-  assert.match(hor, /const SEGMENTO_PADRAO: Segmento = SEGMENTOS\[0\]\.chave/)
-  assert.match(hor, /const segmento = ref<Segmento>\(SEGMENTO_PADRAO\)/)
-  assert.match(hor, /segLembrado \?\? segUrl \?\? SEGMENTO_PADRAO/)
-  assert.ok(!/\?\? 'mala'|ref<Segmento>\('mala'\)/.test(hor), 'nada mais abre em Mala de fábrica')
   // Conferência: o select do grupo da conta e a ordem da lista de contas.
   const conf = ler('components/MarketingConferencia.vue')
   const opcoes = [...conf.matchAll(/<option value="(celular|eletro|mala)">/g)].map((m) => m[1])

@@ -43,7 +43,6 @@ const ABAS = {
   'components/MarketingDesempenhoVideos.vue': 1,
   'components/MarketingDesempenhoInvestir.vue': 2,
   'components/MarketingDesempenhoMaisVistos.vue': 1,
-  'components/MarketingHorarios.vue': 1,
   'pages/conciliacao.vue': 2,
 }
 for (const [rel, n] of Object.entries(ABAS)) {
@@ -87,8 +86,8 @@ for (const rel of ['pages/conciliacao.vue', 'pages/financeiro/consorcio.vue', 'c
 {
   const t = tplDe('components/MarketingConferencia.vue')
   assert.ok(!t.includes('abas-padrao') && !t.includes('role="tablist"'), 'sem fileira de abas: elas são do PrecosConferencia')
-  assert.equal(conta(t, /<table class="tabela-padrao/g), 4, 'lojas coletando, planilha, horário vazio e contas na .tabela-padrao')
-  assert.equal(conta(t, /overflow-x-auto rounded border-\[0\.75px\]/g), 4, 'UMA moldura, a de fora')
+  assert.equal(conta(t, /<table class="tabela-padrao/g), 3, 'lojas coletando, planilha e contas na .tabela-padrao')
+  assert.equal(conta(t, /overflow-x-auto rounded border-\[0\.75px\]/g), 3, 'UMA moldura, a de fora')
   assert.ok(!t.includes('table-card'), 'sem .table-card')
   assert.ok(!t.includes('planilha overflow-x-auto rounded-xl border'), 'sem a moldura antiga da planilha')
   // campos das contas: texto simples (a caixinha só no foco, no CSS .campo-celula)

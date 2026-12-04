@@ -34,8 +34,8 @@
  * sub-aba "Conferência" da Tabela de Preços (pages/pricing/[tab].vue,
  * /pricing/conferencia), que é por departamento. Com `departamento` (o slug do
  * ?dept=), o Resumo mostra só a coluna do grupo dele por semana (Celular, Eletro
- * ou Mala — os mesmos números da coluna dele na planilha de 4, sem o Geral), o
- * Excel pede ?grupo= ao servidor e os Horários abrem no segmento dele. Sem
+ * ou Mala — os mesmos números da coluna dele na planilha de 4, sem o Geral) e o
+ * Excel pede ?grupo= ao servidor. Sem
  * `departamento`, a planilha de 4 colunas. A permissão é a mesma (`marketing`).
  *
  * 04/12/2026 (M-425): a plataforma (Shopee | Mercado Livre | Amazon | TikTok) e
@@ -824,24 +824,8 @@ function salvarNome(c: ContaConferencia) {
       </div>
     </template>
 
-    <!-- HORÁRIO: o mapa dos anúncios (08/10/2026). A Amazon e o TikTok não têm: o cabeçalho e uma linha "—" -->
-    <template v-else-if="aba === 'horario'">
-      <MarketingHorarios
-        v-if="plataforma === 'shopee' || plataforma === 'ml'"
-        :plataforma="plataforma" :segmento-fixo="grupo"
-      />
-      <section v-else class="min-w-0 space-y-3 rounded-xl border bg-card p-4" aria-label="Horários dos anúncios">
-        <h2 class="flex items-center gap-2 text-base font-semibold">
-          <Clock class="size-4 shrink-0 text-primary" /> Horários dos anúncios
-        </h2>
-        <div class="overflow-x-auto rounded border-[0.75px]">
-          <table class="tabela-padrao w-full" aria-label="Horários">
-            <thead><tr><th v-for="h in 24" :key="h" scope="col" class="px-1 py-1.5">{{ h - 1 }}</th></tr></thead>
-            <tbody><tr><td v-for="h in 24" :key="h" class="px-1 py-1.5">—</td></tr></tbody>
-          </table>
-        </div>
-      </section>
-    </template>
+    <!-- HORÁRIO: as contas e o mapa dos anúncios de cada uma -->
+    <MarketingHorarios v-else-if="aba === 'horario'" :plataforma="plataforma" />
 
     <!-- CONFERÊNCIA: as contas, quem entra, em que grupo e com que nome (só quem edita) -->
     <p v-else-if="!canEdit" class="rounded-md border p-6 text-center text-sm text-muted-foreground">

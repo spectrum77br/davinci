@@ -301,15 +301,14 @@ const raizTela = parse(`<template>${tpl}</template>`).descriptor.template.ast.ch
   const blocos = raizTela.children.filter((n) => n.type === 1)
   assert.deepEqual(blocos.map((n) => [n.tag, cond(n).name, cond(n).exp?.content]), [
     ['template', 'if', "aba === 'resumo'"],
-    ['template', 'else-if', "aba === 'horario'"],
+    ['MarketingHorarios', 'else-if', "aba === 'horario'"],
     ['p', 'else-if', '!canEdit'],
     ['section', 'else', undefined],
   ], 'uma cadeia só: um bloco por aba')
   const [resumo, horario, , contas] = blocos.map((n) => n.loc.source)
   assert.ok(resumo.includes('class="planilha') && resumo.includes('Gerar agora') && !/MarketingHorarios|Contas da conferência/.test(resumo))
-  // Horário: o mapa da Shopee e do ML no segmento do departamento; a Amazon e o TikTok não têm
-  // (horarios_contas.py): o cabeçalho e uma linha "—", sem montar o componente.
-  assert.match(horario, /<MarketingHorarios\s+v-if="plataforma === 'shopee' \|\| plataforma === 'ml'"\s+:plataforma="plataforma" :segmento-fixo="grupo"\s+\/>\s*<section v-else/)
+  // Horário: o mesmo componente nas 4 plataformas (M-428), com todos os centros até o Layout (M-427).
+  assert.match(horario, /^<MarketingHorarios [^>]*:plataforma="plataforma" \/>$/)
   assert.ok(contas.includes('Contas da conferência') && !contas.includes('planilha'))
   assert.ok(!script.includes('/api/marketing/schedules') && !script.includes('/api/marketing/accounts'), 'a Conferência não lê os horários: o componente lê')
 }
@@ -611,8 +610,8 @@ async function desenhar(t) {
   for (const n of ICONES) app.component(n, { render: () => null })
   app.component('Button', { setup: (_, { slots }) => () => Vue.h('button', slots.default()) })
   app.component('MarketingHorarios', {
-    props: ['plataforma', 'segmentoFixo'],
-    setup: (p) => () => Vue.h('i', { 'data-horarios': `${p.plataforma}/${p.segmentoFixo ?? 'todos'}` }),
+    props: ['plataforma'],
+    setup: (p) => () => Vue.h('i', { 'data-horarios': p.plataforma }),
   })
   return (await renderToString(app)).replace(/<!--[\s\S]*?-->/g, '')
 }
@@ -1260,8 +1259,8 @@ async function porDepartamento() {
   }
 }
 
-// M-425: o TikTok não existe no servidor. Resumo, Horário e Conferência com o cabeçalho e "—", sem
-// nenhuma chamada.
+// M-425: o TikTok não existe no servidor. Resumo e Conferência com o cabeçalho e "—", sem nenhuma
+// chamada (o Horário é o MarketingHorarios quem lê).
 async function tiktok() {
   const t = await montar({ plataforma: 'tiktok', query: { conf: 'tiktok', execucao: ID_PRONTO } })
   const p = t.s.planilha.value
@@ -1275,8 +1274,7 @@ async function tiktok() {
   await t.s.gerar()
   t.props.aba = 'horario'
   await esperar()
-  const horas = Array.from({ length: 24 }, (_, i) => i).join(' ')
-  assert.equal(textoDe(await desenhar(t)), `Horários dos anúncios ${horas}${' —'.repeat(24)}`)
+  assert.match(await desenhar(t), /<i data-horarios="tiktok"><\/i>/)
   t.props.aba = 'conferencia'
   await esperar()
   assert.match(textoDe(await desenhar(t)), /^Contas da conferência TikTok · .* Nome no relatório Grupo Entra na conferência Perfil AdsPower Conta no DaVinci —$/)
@@ -1302,10 +1300,9 @@ async function tiktok() {
     assert.equal((await montar({ plataforma: 'tiktok', hoje })).s.planilha.value.semanas.at(-1).rotulo, ultima, hoje)
   }
 
-  // O Horário: a Shopee e o ML com o mapa deles, no segmento do departamento; a Amazon como o TikTok.
-  for (const [plataforma, html] of [['shopee', 'data-horarios="shopee/mala"'], ['ml', 'data-horarios="ml/mala"'], ['amazon', 'aria-label="Horários dos anúncios"']]) {
+  for (const plataforma of ['shopee', 'ml', 'amazon']) {
     const h = await desenhar(await montar({ plataforma, aba: 'horario', departamento: 'mala', detalhes: TODOS, listas: LISTAS }))
-    assert.ok(h.includes(html), plataforma)
+    assert.ok(h.includes(`data-horarios="${plataforma}"`), plataforma)
     assert.ok(!/Gerar agora|class="planilha|Contas da conferência/.test(h), `${plataforma}: só o Horário`)
   }
 }
