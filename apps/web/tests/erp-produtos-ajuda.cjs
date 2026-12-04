@@ -201,9 +201,10 @@ async function principal() {
     // M-294: a Prioridade entra nas que começam desmarcadas.
     assert.equal(secao('Barra de botões').itens.find((i) => i.termo === 'Layout').texto,
       'escolhe as colunas (fica lembrado neste navegador) e, em "Filtrar", filtra por coluna. Certificado, Composição, Dimensões, DUIMP, Formato, Garantia e Prioridade começam desmarcadas. Tabela de estoque deixa o quadro da direita sempre na tela; desligada, ele aparece ao clicar no estoque e some no segundo clique. Em Estoque, cada tag de envio mostra o saldo; o Filtrar vale para o Total (Geral) ou para uma tag.')
-    // M-371: o Excel segue o filtro do Estoque (é o mesmo da tela) e nenhum outro.
+    // M-371: o Excel segue o filtro do Estoque (é o mesmo da tela) e nenhum outro. M-460: só ativos, uma linha por
+    // número, e o Custo do composto.
     assert.equal(secao('Barra de botões').itens.find((i) => i.termo === 'Excel').texto,
-      'baixa a lista em Excel; o que baixar é escolhido no próprio menu (não segue a busca nem os filtros da tela, só o do Estoque).')
+      'baixa a lista em Excel, uma linha por número, como na tela. Leva só os ativos, ou o que estiver marcado em Situação; o que baixar é escolhido no próprio menu (não segue a busca nem os filtros da tela, só o do Estoque). No produto composto, o Custo é a soma das peças.')
     assert.equal(secao('Passo a passo').numerada, true)
     assert.deepEqual(secao('Passo a passo').itens, [
       'Busque o produto pelo código ou pelo nome.',
@@ -223,10 +224,11 @@ async function principal() {
       '(\\"3 fotos\\", \\"2 arquivos\\")', 'código (SKU), nome ou EAN',
       'Tags é a tag de envio (o fim do código)', 'fica lembrado neste navegador', 'não segue a busca nem os filtros da tela',
       'não muda os anúncios nem a Tabela de Preços', 'Trocar a Tag muda o código do produto', '(até 100)',
-      'a seleção continua ao trocar de página', 'Hoje a exclusão é recusada com um aviso',
-      'Produto com estoque ou que faz parte de kit nunca é excluído']) {
+      'a seleção continua ao trocar de página',
+      'Produto com estoque ou que faz parte de kit ativo ou inativo nunca é excluído']) {
       assert.ok(tudo.includes(trecho), `o texto fala de: ${trecho}`)
     }
+    assert.ok(!tudo.includes('exclusão é recusada'), 'M-460: o servidor aceita a exclusão')
 
     // M-363 (03/12/2026): uma linha por produto; as tags de envio em Estoque e a soma em Total (a coluna
     // Tag de envio saiu da lista, então não há item dela aqui).

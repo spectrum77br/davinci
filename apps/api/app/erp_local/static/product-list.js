@@ -168,8 +168,8 @@ function productPassesSlices(p,off,categoryNames,keysOf=productFilterKeys){
  for(const key of Object.keys(off))if(key!=='stock'&&off[key].size&&!keysOf(p,key,categoryNames).some(k=>!off[key].has(k)))return false;
  return p2EstoquePassa(p);
 }
-// M-363: as fatias da LISTA (o Excel continua por código, productFilterKeys): o .cd de Tags traz também a mala e
-// o eletro sem tag no código (product-number.js), que seguem nas fatias de antes.
+// M-363: as fatias da lista e do Excel: o .cd de Tags traz também a mala e o eletro sem tag no código
+// (product-number.js), que seguem nas fatias de antes.
 function p2ListKeys(p,key,categoryNames){
  const keys=productFilterKeys(p,key,categoryNames),grupo=key==='tag'?p2Grupo(p):null;
  if(!grupo)return keys;
@@ -272,43 +272,53 @@ function catalogFilterChanged(focus){
  if(focus)[...document.querySelectorAll(`[data-catalog-option="${focus[0]}"]`)].find(i=>i.value===focus[1])?.focus();
 }
 
-// M-41: Excel ▾ → "Baixar em Excel". Abre sempre com tudo marcado e "Só os itens selecionados"
-// desmarcada; a escolha não depende dos filtros da tela. Tudo marcado = a lista inteira (sem os
-// excluídos); senão, o que atende às três colunas ao mesmo tempo (dentro da coluna, qualquer opção).
-// M-371: o Estoque do Excel é o quadro da lista (o mesmo estado: abre como está na tela); Categoria e Tag, só dele.
-const excelColumns=[['category','Categoria'],['tag','Tag'],['stock','Estoque']];
-let excelOnlySelected=false,excelOff={category:new Set(),tag:new Set()};
+// M-41: Excel ▾ → "Baixar em Excel". A escolha não depende da busca nem dos filtros da tela: sai o que atende às
+// colunas do menu ao mesmo tempo (dentro da coluna, qualquer opção), sem os excluídos. M-371: o Estoque é o quadro
+// da lista (o mesmo estado). M-460 (04/12/2026): entra a Situação, que abre só com Ativo; as outras, tudo marcado.
+const excelColumns=[['category','Categoria'],['tag','Tag'],['stock','Estoque'],['situation','Situação']];
+const excelInicio=()=>({category:new Set(),tag:new Set(),situation:new Set(['inactive'])});
+let excelOnlySelected=false,excelOff=excelInicio();
 function productExcelMenu(){
  const open=productBarMenu==='excel';
- const menu=open?`<div class="catalog-bar-menu catalog-bar-menu-wide" data-bar-menu-box="excel" role="group" aria-label="Baixar em Excel"><div class="catalog-bar-menu-title">Baixar em Excel</div><label class="catalog-bar-line"><input type="checkbox" data-excel-selected ${excelOnlySelected?'checked':''}>Só os itens selecionados (${qty(productSelection.size)})</label><p class="catalog-bar-note">Ou escolha o que baixar:</p><div class="catalog-bar-columns${excelOnlySelected?' is-off':''}">${excelColumns.map(([key,label])=>`<div class="catalog-bar-column" data-excel-column="${key}"><strong>${label}</strong>${key==='stock'?p2EstoqueQuadro():`<div class="catalog-bar-menu-head"><button type="button" data-excel-all="${key}">Marcar todas</button><span aria-hidden="true">·</span><button type="button" data-excel-none="${key}">Limpar</button></div><div class="catalog-bar-options">${catalogFilterOptions(key).map(([v,t])=>`<label><input type="checkbox" data-excel-option="${key}" value="${esc(v)}" ${excelOff[key].has(v)?'':'checked'}>${esc(t)}</label>`).join('')}</div>`}</div>`).join('')}</div><div class="catalog-bar-menu-foot"><span>Tudo marcado = lista inteira</span><button type="button" class="catalog-bar-button catalog-bar-primary" data-excel-download>Baixar</button></div></div>`:'';
+ const menu=open?`<div class="catalog-bar-menu catalog-bar-menu-wide" data-bar-menu-box="excel" role="group" aria-label="Baixar em Excel"><div class="catalog-bar-menu-title">Baixar em Excel</div><label class="catalog-bar-line"><input type="checkbox" data-excel-selected ${excelOnlySelected?'checked':''}>Só os itens selecionados (${qty(p2Linhas(excelMarcados()).length)})</label><p class="catalog-bar-note">Ou escolha o que baixar:</p><div class="catalog-bar-columns${excelOnlySelected?' is-off':''}">${excelColumns.map(([key,label])=>`<div class="catalog-bar-column" data-excel-column="${key}"><strong>${label}</strong>${key==='stock'?p2EstoqueQuadro():`<div class="catalog-bar-menu-head"><button type="button" data-excel-all="${key}">Marcar todas</button><span aria-hidden="true">·</span><button type="button" data-excel-none="${key}">Limpar</button></div><div class="catalog-bar-options">${catalogFilterOptions(key).map(([v,t])=>`<label><input type="checkbox" data-excel-option="${key}" value="${esc(v)}" ${excelOff[key].has(v)?'':'checked'}>${esc(t)}</label>`).join('')}</div>`}</div>`).join('')}</div><div class="catalog-bar-menu-foot"><span>Tudo marcado = lista inteira</span><button type="button" class="catalog-bar-button catalog-bar-primary" data-excel-download>Baixar</button></div></div>`:'';
  return `<div class="catalog-bar-filter" data-bar-menu-wrap><button type="button" class="catalog-bar-button" data-bar-menu="excel" aria-haspopup="true" aria-expanded="${open}">${catalogBarIcons.download}Excel${catalogBarIcons.down}</button>${menu}</div>`;
 }
-function excelProducts(){
- const names=catalogCategoryNamesOf(),live=state.products.filter(p=>productStatusOf(p)!=='deleted');
- return sortCatalog(excelOnlySelected?live.filter(p=>productSelection.has(p.sku)):live.filter(p=>productPassesSlices(p,excelOff,names)));
+const excelMarcados=()=>state.products.filter(p=>productSelection.has(p.sku)&&productStatusOf(p)!=='deleted');
+// M-460: uma linha por número, como a lista.
+function excelLinhas(){
+ const names=catalogCategoryNamesOf();
+ return p2Linhas(sortCatalog(excelOnlySelected?excelMarcados():state.products.filter(p=>productPassesSlices(p,excelOff,names,p2ListKeys))));
 }
-// Colunas do pedido. Estoque = o número da coluna Estoque (serviço e saldo desconhecido: vazio);
-// Tag pela regra do filtro Tags (sem tag no código: "salvado" ou "avulso" pela Condição, senão vazio);
-// Categoria = o nome que o produto tem no ERP (vazio se nenhuma).
-// Título limpo (30/11/2026): a Descrição sai limpa (sem a cor e sem AVULSO/SALVADO que os campos já
-// guardam) e entram Cor e Condição (as da lista; vazias sem resposta do DaVinci), logo depois dela, e
-// "Nome no Bling" (o nome inteiro) no fim. Como antes, as colunas do arquivo são sempre as mesmas: não
-// dependem do Layout nem dos filtros da tela — por isso a Descrição do arquivo sai sem a cor mesmo com
-// a coluna Cor desligada na tela (lá a cor fica no nome; aqui a coluna Cor vai sempre).
-// Modelo da mala (30/11/2026): entram, DEPOIS de "Nome no Bling" (as dez colunas de antes não mudam de
-// lugar), "Modelo" (o que a coluna Modelo da lista mostra: o nosso, na mala), "Modelo China" e "Cor China"
-// (os da Importação, como estão guardados; vazios fora da mala). A Descrição sai também sem o que essas
-// colunas já dizem do parêntese do fornecedor; o nome inteiro continua em "Nome no Bling".
-// M-212 (01/12/2026): "Modelo" vira "Modelo do certificado" (o da coluna dela: só o do certificado) e, logo
-// antes dela, entra "Produto modelo" (o nome do Produto modelo; vazio sem ele).
+// M-460: o Custo da lista; no composto, a soma das peças (a conta da aba Estrutura, p2PartFigures). Peça sem custo
+// (o ERP guarda vazio ou zero): o do próprio kit.
+function excelCusto(p){
+ const pecas=p.kind==='kit'?(p.components||[]).map(c=>p2PartFigures(c.sku,c.quantity)):[];
+ const soma=pecas.length&&pecas.every(f=>f.cost>0)?pecas.reduce((n,f)=>n+f.total,0):p.cost_price;
+ const centavos=p2CostCents(soma);return centavos===null?'—':centavos/100;
+}
+// Os números das colunas de estoque da lista (todas as tags, mesmo as escondidas no Layout) e o Total. M-300: sem o
+// lançamento provisório da tela.
+function excelEstoque({grupo,p}){
+ const saldos=grupo?numeroSaldos(grupo):{tags:{},total:{disponivel:productAvailable(p)}};
+ return [...p2StockTags().map(t=>saldos.tags[t]),saldos.total].map(s=>s?.disponivel??'—');
+}
+// As tags do número, como nas colunas de estoque (com tag filtrando no Estoque, só as dos códigos que a linha leva);
+// sem tag escrita no código, também "salvado" ou "avulso" (p2TagCondicao).
+function excelTags({grupo,codigos},names){
+ const daLinha=p2EstoqueFiltro()?.some(([tag])=>tag);
+ const tags=grupo?grupo.codigos.filter(c=>!daLinha||codigos.some(p=>p.sku===c.sku)).flatMap(c=>[c.tag,c.escrita?'':p2TagCondicao(p2Rules.produtos[c.sku]?.condicao_nomes)]):codigos.flatMap(p=>productFilterKeys(p,'tag',names));
+ return [...new Set(tags)].filter(t=>t&&t!==CATALOG_NONE).sort().join(' ');
+}
+// As colunas do arquivo não dependem do Layout: a Descrição sai sempre limpa (sem o que as colunas Cor, Condição,
+// Modelo China e Cor China já dizem) e o nome inteiro fica em "Nome no Bling".
 function excelDownload(){
- const rows=excelProducts();
- if(!rows.length){message(excelOnlySelected?'Nenhum item marcado na lista.':'Nenhum produto atende a essa escolha.',true);return;}
- const names=catalogCategoryNamesOf(),number=v=>v===null||v===undefined||v===''||!Number.isFinite(Number(v))?null:Number(v);
- // M-294 (02/12/2026): "Prioridade" logo depois de "Tag" (a tag, ".sp", ou vazia): o Preço passa à 9ª coluna.
- const sheet=rows.map(p=>{const c=p2CellsOf(p);return [p.sku,c.titulo,c.cor,c.condicao,names.get(p.category?.id)||'',productFilterKeys(p,'tag',names).filter(t=>t!==CATALOG_NONE).join(' '),c.prioridade===P2_SEM_PRIORIDADE?'':c.prioridade,productStatusOf(p)==='inactive'?'Inativo':'Ativo',number(p.price),p.kind==='service'?null:number(productAvailable(p)),p.name,c.produto_modelo,c.model,c.china?.modelo||'',c.china?.cor||''];});
- xlsxDownload(`produtos-${localDay()}.xlsx`,xlsxWorkbook('Produtos',['Código','Descrição','Cor','Condição','Categoria','Tag','Prioridade','Situação','Preço','Estoque','Nome no Bling','Produto modelo','Modelo do certificado','Modelo China','Cor China'],sheet,{widths:[18,60,14,16,16,8,10,10,12,10,60,20,22,16,16],money:[8]}));
- closeProductBarMenu();message(`Planilha com ${plural(rows.length,'produto','produtos')} baixada.`);
+ const linhas=excelLinhas();
+ if(!linhas.length){message(excelOnlySelected?'Nenhum item marcado na lista.':'Nenhum produto atende a essa escolha.',true);return;}
+ const names=catalogCategoryNamesOf(),tags=p2StockTags();
+ const header=['Código','Descrição','Cor','Condição','Categoria','Formato','Tags','Prioridade','Situação','Custo',...tags,'Total','Nome no Bling','Produto modelo','Modelo do certificado','Modelo China','Cor China'];
+ const sheet=linhas.map(l=>{const p=l.p,c=p2CellsOf(p),prioridade=c.chaves.prioridade[0];return [l.grupo?numeroEscrito(p.sku):p.sku,c.titulo,c.cor,c.condicao,names.get(p.category?.id)||'',c.formato,excelTags(l,names),prioridade===P2_SEM_PRIORIDADE?'':prioridade,productStatusOf(p)==='inactive'?'Inativo':'Ativo',excelCusto(p),...excelEstoque(l),p.name,c.produto_modelo,c.model,c.china?.modelo||'',c.china?.cor||''];});
+ xlsxDownload(`produtos-${localDay()}.xlsx`,xlsxWorkbook('Produtos',header,sheet,{widths:[22,60,14,16,16,12,24,10,10,12,...tags.map(()=>8),10,60,20,22,16,16],money:[header.indexOf('Custo')],left:[header.indexOf('Descrição')]}));
+ closeProductBarMenu();message(`Planilha com ${plural(linhas.length,'produto','produtos')} baixada.`);
 }
 
 // M-113…M-116 (27/11/2026): as colunas da lista e o menu Layout ▾ (logo antes do Excel), no jeito
@@ -586,7 +596,7 @@ function p2CellsOf(p){
   // M-294: a Prioridade do número (".sp"; "—" sem ela, no kit, no inativo e no produto da própria tag).
   prioridade:p2PrioridadeCelula(r),
  };
- // M-363: a lista (a célula e o filtro) mostra a do número, também na linha da própria tag; o Excel, a do código.
+ // M-363: a lista (a célula e o filtro) mostra a do número, também na linha da própria tag; M-460: e o Excel.
  c.chaves.prioridade=[p2PrioridadeDoNumero(p,c.prioridade)];
  // Título limpo (30/11/2026; product-title.js): a Descrição sem a cor e sem AVULSO/SALVADO quando a Cor
  // e a Condição do produto já guardam isso; sem resposta do DaVinci (cor e condições vazias), o nome
@@ -1262,7 +1272,7 @@ document.addEventListener('click',async e=>{
   if(productBarMenu===key)productBarMenu='';
   // Layout abre com os filtros recolhidos (os ligados continuam ligados).
   // M-229: e com a busca do Produto modelo vazia (ela só esconde nomes; os filtros continuam).
-  else{productBarMenu=key;if(key==='excel'){excelOnlySelected=false;excelOff={category:new Set(),tag:new Set()};}else if(key==='layout'){p2LayoutOpen=new Set();p2ModeloBusca='';}else if(key==='config'){bulkEdit=bulkDefaults();bulkScope=actionUuid();}}
+  else{productBarMenu=key;if(key==='excel'){excelOnlySelected=false;excelOff=excelInicio();}else if(key==='layout'){p2LayoutOpen=new Set();p2ModeloBusca='';}else if(key==='config'){bulkEdit=bulkDefaults();bulkScope=actionUuid();}}
   render();actionKeysPrune();return;
  }
  // M-231: Incluir ▾ → "Copiar produto" fecha o menu e abre a janela vazia (nada é enviado ao abrir).

@@ -5021,6 +5021,8 @@ function readXlsx(bytes){
  });
  return {files,rows};
 }
+// M-460: os títulos do arquivo; sem as tags de Cadastros, do estoque sai só o Total.
+const excelTitulos=(...tags)=>['Código','Descrição','Cor','Condição','Categoria','Formato','Tags','Prioridade','Situação','Custo',...tags,'Total','Nome no Bling','Produto modelo','Modelo do certificado','Modelo China','Cor China'];
 // page: a lista já aberta (ex.: com o DaVinci respondendo Cor e Condição); sem ela, a do p2Page.
 async function excelPage(page){
  const context=page||await p2Page();const {dom}=context;context.downloads=[];
@@ -5034,48 +5036,52 @@ async function excelPage(page){
  return context;
 }
 
-test('M-41: Excel menu opens all checked, and the whole list comes as a real .xlsx with the ten columns',async()=>{
+test('M-41/M-460: Excel menu opens with everything but Inativo checked, and the list comes as a real .xlsx',async()=>{
  const {dom,document:d,openExcel,download,only,change}=await excelPage();
  const box=openExcel();
  assert.equal(box.querySelector('.catalog-bar-menu-title').textContent,'Baixar em Excel');
  assert.equal(box.querySelector('[data-excel-selected]').checked,false);assert.match(box.querySelector('[data-excel-selected]').closest('label').textContent,/Só os itens selecionados \(0\)/);
  assert.match(box.textContent,/Ou escolha o que baixar:/);assert.match(box.textContent,/Tudo marcado = lista inteira/);
- assert.deepEqual([...box.querySelectorAll('.catalog-bar-column > strong')].map(s=>s.textContent),['Categoria','Tag','Estoque']);
+ assert.deepEqual([...box.querySelectorAll('.catalog-bar-column > strong')].map(s=>s.textContent),['Categoria','Tag','Estoque','Situação']);
  assert.deepEqual([...box.querySelectorAll('[data-excel-column=tag] label')].map(l=>l.textContent.trim()),['.cd','.ci','.pi','.ra','.sa','.sp','Sem tag']);
  assert.deepEqual([...box.querySelectorAll('[data-excel-column=category] label')].map(l=>l.textContent.trim()),['Acessórios','Celular','Celular Kit','Eletro','Eletro Kit','Insumos','Mala','Mala Kit','Sem categoria']);
  assert.deepEqual([...box.querySelectorAll('[data-excel-column=stock] label input')].map(m371Nome),['Negativo','Positivo','Zerado']);
- assert.ok([...box.querySelectorAll('[data-excel-option],.p2-estoque input')].every(i=>i.checked),'tudo marcado ao abrir');
+ const desmarcadas=b=>[...b.querySelectorAll('[data-excel-option],.p2-estoque input')].filter(i=>!i.checked).map(i=>i.closest('label').textContent.trim());
+ assert.deepEqual([...box.querySelectorAll('[data-excel-column=situation] label')].map(l=>l.textContent.trim()),['Ativo','Inativo']);
+ assert.deepEqual(desmarcadas(box),['Inativo'],'M-460: só o Inativo começa desmarcado');
  assert.equal(box.querySelector('[data-excel-download]').classList.contains('catalog-bar-primary'),true,'Baixar azul');
- // A escolha não depende dos filtros da tela: com Situação = Ativo na tela, o inativo vem igual.
- onlyThese(dom,d,'situation',['Ativo']);
- assert.ok(!listed(d).includes('dg019.ci'));
+ // A escolha não depende dos filtros da tela: com Situação = Inativo na tela, vem o que o menu diz.
+ onlyThese(dom,d,'situation',['Inativo']);assert.deepEqual(listed(d),['dg019.ci']);
+ const ativos=(await download()).rows.slice(1).map(r=>r[0]);
+ assert.deepEqual(ativos,['dg019.ra','dg019.sp','dg019.ra+a001.ra','dg108.ra','dg020.sp','a001.sp','z2819','x.serv'],'M-460: sem o inativo (e sem o excluído)');
+ only('situation',['Ativo','Inativo']);
  const file=await download();
  assert.match(file.name,/^produtos-\d{4}-\d{2}-\d{2}\.xlsx$/);
  assert.equal(file.blob.type,'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
  assert.match(file.files['xl/workbook.xml'],/<sheet name="Produtos"/);
  // Título limpo (30/11/2026): entram Cor e Condição (depois da Descrição) e "Nome no Bling" (no fim).
  // Aqui o DaVinci não responde: Cor e Condição vazias e a Descrição com o nome inteiro (nada é tirado).
- assert.deepEqual(file.rows[0],['Código','Descrição','Cor','Condição','Categoria','Tag','Prioridade','Situação','Preço','Estoque','Nome no Bling','Produto modelo','Modelo do certificado','Modelo China','Cor China']);
+ assert.deepEqual(file.rows[0],excelTitulos());
  assert.deepEqual(file.rows.slice(1).map(r=>r[0]),['dg019.ra','dg019.sp','dg019.ci','dg019.ra+a001.ra','dg108.ra','dg020.sp','a001.sp','z2819','x.serv'],'lista inteira, sem o excluído');
- assert.deepEqual(file.rows[1],['dg019.ra',p2Name,null,null,'Celular','.ra',null,'Ativo',800,95,p2Name]);
- assert.deepEqual(file.rows[3],['dg019.ci','Uranyx F105 CI',null,null,'Celular','.ci',null,'Inativo',1,2,'Uranyx F105 CI']);
- assert.deepEqual(file.rows[8],['z2819','Sem tag',null,null,null,null,null,'Ativo',null,0,'Sem tag'],'sem categoria, sem tag, sem preço');
- assert.deepEqual(file.rows[9],['x.serv','Conserto',null,null,null,null,null,'Ativo',40,null,'Conserto'],'serviço: Estoque vazio, como o — da lista');
- assert.match(file.files['xl/worksheets/sheet1.xml'],/<c r="I2" s="2"><v>800<\/v><\/c>/,'o formato de dinheiro continua na coluna Preço (agora a I, depois da Prioridade)');
+ assert.deepEqual(file.rows[1],['dg019.ra',p2Name,null,null,'Celular','Simples','.ra',null,'Ativo',630,95,p2Name]);
+ assert.deepEqual(file.rows[3],['dg019.ci','Uranyx F105 CI',null,null,'Celular','Simples','.ci',null,'Inativo',0,2,'Uranyx F105 CI']);
+ assert.deepEqual(file.rows[8],['z2819','Sem tag',null,null,null,'Simples',null,null,'Ativo','—',0,'Sem tag'],'sem categoria, sem tag, sem custo');
+ assert.deepEqual(file.rows[9],['x.serv','Conserto',null,null,null,'—',null,null,'Ativo','—','—','Conserto'],'serviço: "—", como na lista');
+ assert.match(file.files['xl/worksheets/sheet1.xml'],/<c r="J2" s="5"><v>630<\/v><\/c>/,'o formato de dinheiro na coluna Custo');
  assert.equal(d.querySelector('[data-bar-menu-box=excel]'),null,'Baixar fecha o menu');
- // Reabre sempre com tudo marcado e a caixa dos selecionados desmarcada.
+ // Reabre sempre com tudo marcado (menos o Inativo) e a caixa dos selecionados desmarcada.
  only('tag',['.sp']);change(openExcel().querySelector('[data-excel-selected]'),true);
  assert.ok(openExcel().querySelector('.catalog-bar-columns').classList.contains('is-off'),'com "Só os selecionados", as colunas ficam apagadas');
  d.body.click();assert.equal(d.querySelector('[data-bar-menu-box=excel]'),null,'clique fora fecha');
  const box2=openExcel();
- assert.ok([...box2.querySelectorAll('[data-excel-option]')].every(i=>i.checked)&&!box2.querySelector('[data-excel-selected]').checked,'reabre com tudo marcado');
+ assert.ok(desmarcadas(box2).join()==='Inativo'&&!box2.querySelector('[data-excel-selected]').checked,'reabre como da primeira vez');
 });
 
 test('M-41: Excel crosses Categoria + Tag + Estoque, and "Só os itens selecionados" ignores the columns',async()=>{
  const {document:d,download,only,pick,change,openExcel,downloads}=await excelPage();
  only('category',['Celular']);only('tag',['.sp']);only('stock',['Positivo']);
  let file=await download();
- assert.deepEqual(file.rows.slice(1),[['dg019.sp','Uranyx F105 SP',null,null,'Celular','.sp',null,'Ativo',560,57,'Uranyx F105 SP']],'só celulares .sp com estoque positivo');
+ assert.deepEqual(file.rows.slice(1),[['dg019.sp','Uranyx F105 SP',null,null,'Celular','Simples','.sp',null,'Ativo','—',57,'Uranyx F105 SP']],'só celulares .sp com estoque positivo');
  // Dentro da coluna, qualquer opção marcada.
  only('category',['Celular','Mala']);only('tag',['.sp']);only('stock',['Positivo']);
  file=await download();assert.deepEqual(file.rows.slice(1).map(r=>r[0]),['dg019.sp','a001.sp']);
@@ -5415,7 +5421,7 @@ test('M-116: the filters cover the whole list (back to page 1), stay on Atualiza
 
 test('M-115/M-116: the Excel file is the same with any columns and ignores the Layout filters',async()=>{
  const e=await excelPage(),d=e.document,before=(await e.download()).rows;
- assert.deepEqual(before[0],['Código','Descrição','Cor','Condição','Categoria','Tag','Prioridade','Situação','Preço','Estoque','Nome no Bling','Produto modelo','Modelo do certificado','Modelo China','Cor China']);
+ assert.deepEqual(before[0],excelTitulos());
  d.querySelector('[data-bar-menu=layout]').click();d.querySelector('[data-bar-menu-box=layout] [data-layout-all]').click();
  d.querySelector('[data-bar-menu-box=layout] [data-layout-filter=cor]').click();d.querySelector('[data-layout-filter-none=cor]').click();
  assert.deepEqual(listed(d),[],'nenhum produto na tela');
@@ -5929,7 +5935,7 @@ test('M-138…M-140: the Excel file ignores the Layout filters (Fotos, Embalagem
  d.querySelector('[data-layout-filter-none=photo]').click();assert.deepEqual(listed(d),[]);
  assert.deepEqual((await e.download()).rows,before,'o arquivo não muda');
  onlyThese(e.dom,d,'stock',['Negativo','Zerado']);
- assert.deepEqual((await e.download()).rows.slice(1).map(r=>r[0]),before.slice(1).filter(r=>!(Number(r[9])>0)).map(r=>r[0]),'M-371: sem os de estoque positivo, como na tela');
+ assert.deepEqual((await e.download()).rows.slice(1).map(r=>r[0]),before.slice(1).filter(r=>!(Number(r[10])>0)).map(r=>r[0]),'M-371: sem os de estoque positivo, como na tela');
 });
 
 // M-229 (02/12/2026): Certificado, Composição, Dimensões, DUIMP, Formato e Garantia como coluna e filtro do
@@ -6470,17 +6476,17 @@ test('Título limpo: the bar search still finds by the full name and now by the 
 test('Título limpo: the Excel has the clean Descrição plus Cor, Condição and "Nome no Bling", whatever the Layout shows',async()=>{
  const e=await excelPage(await tituloPage());
  let file=await e.download();
- assert.deepEqual(file.rows[0],['Código','Descrição','Cor','Condição','Categoria','Tag','Prioridade','Situação','Preço','Estoque','Nome no Bling','Produto modelo','Modelo do certificado','Modelo China','Cor China']);
+ assert.deepEqual(file.rows[0],excelTitulos());
  assert.deepEqual(file.rows.slice(1).map(r=>r[0]),tlTodos.map(c=>c[0]),'a lista inteira, na ordem da tela');
  const linha=sku=>file.rows.find(r=>r[0]===sku);
  for(const [sku,nome,cor,condicoes,esperado] of tlTodos){
   const r=linha(sku);
-  assert.deepEqual([r[1],r[2],r[3],r[10]],[esperado,cor||null,condicoes.join(', ')||null,nome],sku);
+  assert.deepEqual([r[1],r[2],r[3],r[11]],[esperado,cor||null,condicoes.join(', ')||null,nome],sku);
  }
  // Tag de envio pela Condição (30/11/2026): sem tag no código, o Avulso + Salvado sai com "salvado" na coluna Tag.
- assert.deepEqual(linha('z3001'),['z3001','Mala Lisa M2 tamanho 20 (DT - DTLG014 - DT14)','Cinza Escuro','Avulso, Salvado',null,'salvado',null,'Ativo',1,5,tlMala]);
- assert.deepEqual(linha('dg120.sp'),['dg120.sp','Uranyx A18 Pro Max - S5 Edition 16.128','Laranja',null,null,'.sp',null,'Ativo',1,5,'Uranyx A18 Pro Max - S5 Edition 16.128 - Laranja']);
- assert.deepEqual(linha('x.semresp'),['x.semresp','Sem resposta - Preto AVULSO',null,null,null,null,null,'Ativo',1,5,'Sem resposta - Preto AVULSO'],'sem resposta do DaVinci: o nome inteiro e as duas colunas vazias');
+ assert.deepEqual(linha('z3001'),['z3001','Mala Lisa M2 tamanho 20 (DT - DTLG014 - DT14)','Cinza Escuro','Avulso, Salvado',null,'Simples','salvado',null,'Ativo','—',5,tlMala]);
+ assert.deepEqual(linha('dg120.sp'),['dg120.sp','Uranyx A18 Pro Max - S5 Edition 16.128','Laranja',null,null,'Simples','.sp',null,'Ativo','—',5,'Uranyx A18 Pro Max - S5 Edition 16.128 - Laranja']);
+ assert.deepEqual(linha('x.semresp'),['x.semresp','Sem resposta - Preto AVULSO',null,null,null,'Simples',null,null,'Ativo','—',5,'Sem resposta - Preto AVULSO'],'sem resposta do DaVinci: o nome inteiro e as duas colunas vazias');
  // As colunas do arquivo não dependem do Layout: sem a Cor e sem a Condição na tela, o arquivo é o mesmo.
  const antes=file.rows;
  e.column('cor',false);e.column('condicao',false);
@@ -6528,7 +6534,7 @@ test('Título limpo: a two-colour title after the dash shows whole in the list a
   assert.equal(e.text(sku,'cor'),cor,sku);
  }
  const file=await e.download();
- assert.deepEqual(file.rows.slice(1).map(r=>[r[0],r[1],r[2],r[3],r[10]]),tlDuasCores.map(([sku,nome,cor,condicoes,esperado])=>[sku,esperado,cor,condicoes.join(', ')||null,nome]));
+ assert.deepEqual(file.rows.slice(1).map(r=>[r[0],r[1],r[2],r[3],r[11]]),tlDuasCores.map(([sku,nome,cor,condicoes,esperado])=>[sku,esperado,cor,condicoes.join(', ')||null,nome]));
 });
 
 // Revisão de 30/11, achado 1: a cor só sai da Descrição com a coluna Cor À VISTA. Com ela desligada no
@@ -6657,7 +6663,7 @@ test('Título limpo: the Cor column saved off in this browser — three colours 
  e.column('cor',false);
  assert.deepEqual(casos.map(c=>nome(c[0])),casos.map(c=>c[1]));
  const file=await (await excelPage(e)).download();
- assert.deepEqual(file.rows.slice(1).map(r=>[r[0],r[1],r[2],r[3],r[10]]),casos.map(c=>[c[0],c[4],c[2],c[3].join(', ')||null,c[1]]));
+ assert.deepEqual(file.rows.slice(1).map(r=>[r[0],r[1],r[2],r[3],r[11]]),casos.map(c=>[c[0],c[4],c[2],c[3].join(', ')||null,c[1]]));
 });
 
 // Modelo da mala (30/11/2026): a mala traz tudo no nome — "Mala Lisa M2 tamanho 18 - Roxa (DT - DTLG014 -
@@ -7031,23 +7037,22 @@ test('Modelo da mala: the bar search still finds the suitcase by the China model
 test('Modelo da mala/M-212: the Excel has Produto modelo, Modelo do certificado, Modelo China and Cor China after "Nome no Bling", and its Descrição leaves what they say',async()=>{
  const e=await excelPage(await modeloPage());
  let file=await e.download();
- assert.deepEqual(file.rows[0],['Código','Descrição','Cor','Condição','Categoria','Tag','Prioridade','Situação','Preço','Estoque','Nome no Bling','Produto modelo','Modelo do certificado','Modelo China','Cor China']);
+ assert.deepEqual(file.rows[0],excelTitulos());
  assert.deepEqual(file.rows.slice(1).map(r=>r[0]),mmCasos.map(c=>c[0]));
  const linha=sku=>file.rows.find(r=>r[0]===sku);
- // M-212: "Produto modelo" (col. 11) logo antes de "Modelo do certificado" (col. 12), o que as colunas da
+ // M-212: "Produto modelo" logo antes de "Modelo do certificado", o que as colunas da
  // lista mostram, vazias no lugar do "—" (como a Tag); Modelo China e Cor China depois.
  for(const [sku,nome,cor,modelo,,china,esperado] of mmCasos)
-  assert.deepEqual([linha(sku)[1],linha(sku)[2],linha(sku)[10],linha(sku)[11]??null,linha(sku)[12]??null,linha(sku)[13]??null,linha(sku)[14]??null],[esperado,cor||null,nome,modelo,mmCertificado[sku]||null,mmTemChina(china)?china.modelo:null,mmTemChina(china)?china.cor:null],sku);
- assert.deepEqual(linha('b002.18'),['b002.18','Mala Lisa M2 tamanho 18','Roxo',null,null,null,null,'Ativo',1,5,'Mala Lisa M2 tamanho 18 - Roxa (DT - DTLG014 - DT17)','M2 Lisa',null,'DT-LG014','DT17']);
- assert.deepEqual(linha('b111.24').slice(10),[mmNomeOnda,'P7 Onda',null,'ppb810','grey blue'],'como a Importação guarda');
- assert.deepEqual(linha('bp001'),['bp001','Mochila','Bege',null,null,null,null,'Ativo',1,5,'Mochila - Bege',null,null,'mochila','bege'],'sem modelo: as duas colunas vazias');
- assert.deepEqual(linha('dg115.ci'),['dg115.ci','Uranyx A17 Pro Max 12.128','Vermelho',null,null,'.ci',null,'Ativo',1,5,'Uranyx A17 Pro Max 12.128 - Vermelho',null,'USM003'],'celular: só o Modelo do certificado, o que a coluna da lista mostra');
- assert.deepEqual(linha('x.semresp').slice(11),[],'sem resposta do DaVinci: sem Produto modelo e sem o ABS da linha no Modelo do certificado');
- assert.deepEqual(linha('a075'),['a075','Chaveiro Poofy',null,null,null,null,null,'Ativo',1,5,'Chaveiro Poofy'],'acessório: as quatro vazias');
- assert.match(file.files['xl/worksheets/sheet1.xml'],/<col min="12" max="12" width="20" customWidth="1"\/>/);
- assert.match(file.files['xl/worksheets/sheet1.xml'],/<col min="13" max="13" width="22" customWidth="1"\/>/);
- assert.match(file.files['xl/worksheets/sheet1.xml'],/<col min="15" max="15" width="16" customWidth="1"\/>/);
- assert.match(file.files['xl/worksheets/sheet1.xml'],/<c r="I2" s="2"><v>1<\/v><\/c>/,'o formato de dinheiro continua na coluna Preço (I, depois da Prioridade)');
+  assert.deepEqual([linha(sku)[1],linha(sku)[2],linha(sku)[11],linha(sku)[12]??null,linha(sku)[13]??null,linha(sku)[14]??null,linha(sku)[15]??null],[esperado,cor||null,nome,modelo,mmCertificado[sku]||null,mmTemChina(china)?china.modelo:null,mmTemChina(china)?china.cor:null],sku);
+ assert.deepEqual(linha('b002.18'),['b002.18','Mala Lisa M2 tamanho 18','Roxo',null,null,'Simples',null,null,'Ativo','—',5,'Mala Lisa M2 tamanho 18 - Roxa (DT - DTLG014 - DT17)','M2 Lisa',null,'DT-LG014','DT17']);
+ assert.deepEqual(linha('b111.24').slice(11),[mmNomeOnda,'P7 Onda',null,'ppb810','grey blue'],'como a Importação guarda');
+ assert.deepEqual(linha('bp001'),['bp001','Mochila','Bege',null,null,'Simples',null,null,'Ativo','—',5,'Mochila - Bege',null,null,'mochila','bege'],'sem modelo: as duas colunas vazias');
+ assert.deepEqual(linha('dg115.ci'),['dg115.ci','Uranyx A17 Pro Max 12.128','Vermelho',null,null,'Simples','.ci',null,'Ativo','—',5,'Uranyx A17 Pro Max 12.128 - Vermelho',null,'USM003'],'celular: só o Modelo do certificado, o que a coluna da lista mostra');
+ assert.deepEqual(linha('x.semresp').slice(12),[],'sem resposta do DaVinci: sem Produto modelo e sem o ABS da linha no Modelo do certificado');
+ assert.deepEqual(linha('a075'),['a075','Chaveiro Poofy',null,null,null,'Simples',null,null,'Ativo','—',5,'Chaveiro Poofy'],'acessório: as quatro vazias');
+ assert.match(file.files['xl/worksheets/sheet1.xml'],/<col min="13" max="13" width="20" customWidth="1"\/>/);
+ assert.match(file.files['xl/worksheets/sheet1.xml'],/<col min="14" max="14" width="22" customWidth="1"\/>/);
+ assert.match(file.files['xl/worksheets/sheet1.xml'],/<col min="16" max="16" width="16" customWidth="1"\/>/);
  // As colunas do arquivo não dependem do Layout: sem as colunas dos modelos e sem a Cor na tela, o mesmo arquivo.
  const antes=file.rows;
  e.column('model',false);e.column('produto_modelo',false);e.column('cor',false);
@@ -7201,21 +7206,21 @@ test('Tag de envio pela Condição: the Tags filter of the bar gains "avulso" an
  onlyThese(nenhum.dom,nenhum.document,'tag',['Sem tag']);assert.deepEqual(listed(nenhum.document),['z2900','z2901','z2902']);
 });
 
-test('Tag de envio pela Condição: the Excel has "salvado" / "avulso" in the Tag column, and its Tag choice offers them too',async()=>{
+test('Tag de envio pela Condição: the Excel has "salvado" / "avulso" in the Tags column, and its Tag choice offers them too',async()=>{
  // O `only` do excelPage é o do menu Excel; o do Layout (listPage) fica guardado antes.
  const page=await tagCondPage(),filtrarLayout=page.only,e=await excelPage(page);
  let file=await e.download();
- assert.deepEqual(file.rows[0],['Código','Descrição','Cor','Condição','Categoria','Tag','Prioridade','Situação','Preço','Estoque','Nome no Bling','Produto modelo','Modelo do certificado','Modelo China','Cor China']);
- // A coluna Tag do arquivo: como a da lista, com a célula vazia no lugar do "—" (como sempre foi).
- assert.deepEqual(file.rows.slice(1).map(r=>[r[0],r[5]]),tagCasos.map(c=>[c[0],c[3]==='—'?null:c[3]]));
- assert.deepEqual(file.rows.find(r=>r[0]==='z2817.mala'),['z2817.mala','Mala Lisa M2 tamanho 20 - Cinza',null,'Avulso, Salvado',null,'salvado',null,'Ativo',1,5,'Mala Lisa M2 tamanho 20 - Cinza AVULSO SALVADO']);
- assert.deepEqual(file.rows.find(r=>r[0]==='z2819.sa').slice(3,6),['Avulso',null,'.sa']);
+ assert.deepEqual(file.rows[0],excelTitulos());
+ // A coluna Tags do arquivo: com a célula vazia no lugar do "—" (como sempre foi).
+ assert.deepEqual(file.rows.slice(1).map(r=>[r[0],r[6]]),tagCasos.map(c=>[c[0],c[3]==='—'?null:c[3]]));
+ assert.deepEqual(file.rows.find(r=>r[0]==='z2817.mala'),['z2817.mala','Mala Lisa M2 tamanho 20 - Cinza',null,'Avulso, Salvado',null,'Simples','salvado',null,'Ativo','—',5,'Mala Lisa M2 tamanho 20 - Cinza AVULSO SALVADO']);
+ assert.deepEqual(file.rows.find(r=>r[0]==='z2819.sa').slice(3,7),['Avulso',null,'Simples','.sa']);
  // "Ou escolha o que baixar": a coluna Tag com as mesmas opções do filtro Tags da barra.
  assert.deepEqual([...e.openExcel().querySelectorAll('[data-excel-column=tag] label')].map(l=>l.textContent.trim()),[...tagOficiais,'avulso','salvado','Sem tag']);
  e.only('tag',['salvado']);file=await e.download();
- assert.deepEqual(file.rows.slice(1).map(r=>[r[0],r[5]]),[['z2817.mala','salvado'],['zABS-01','salvado']]);
+ assert.deepEqual(file.rows.slice(1).map(r=>[r[0],r[6]]),[['z2817.mala','salvado'],['zABS-01','salvado']]);
  e.only('tag',['avulso','Sem tag']);file=await e.download();
- assert.deepEqual(file.rows.slice(1).map(r=>[r[0],r[5]]),[['z2823','avulso'],['z2900',null],['z2901',null],['z2902',null]]);
+ assert.deepEqual(file.rows.slice(1).map(r=>[r[0],r[6]]),[['z2823','avulso'],['z2900',null],['z2901',null],['z2902',null]]);
  // Não depende da tela: com a lista filtrada, o arquivo é o mesmo.
  const inteiro=(await e.download()).rows;
  filtrarLayout('condicao',['Salvado']);assert.deepEqual(listed(e.document),['z2817.mala','zABS-01','z2820.sp']);
@@ -8645,7 +8650,7 @@ test('M-300 itens 1, 2 e 7: Saída ok — na hora, a lista 0 e o painel 54, 54, 
  // A linha é só da tela: o state guarda o do ERP, e a planilha leva o dele.
  assert.equal(c.win.__erp("productAvailable(state.products.find(p=>p.sku==='mala.sucata'))"),54);
  const x=await excelPage(c),file=await x.download();
- assert.equal(String(file.rows.find(r=>r[0]==='mala.sucata')[file.rows[0].indexOf('Estoque')]),'54','fora do Excel');
+ assert.equal(String(file.rows.find(r=>r[0]==='mala.sucata')[file.rows[0].indexOf('Total')]),'54','fora do Excel');
  // Uma por Idempotency-Key, guardada na sessão.
  const key=c.called('/api/estoque/saidas')[0].headers['Idempotency-Key'];
  assert.deepEqual(Object.keys(c.saved().entries),[key]);
@@ -9755,7 +9760,7 @@ test('M-294: Filtrar on Prioridade — "Com prioridade" with the sales tags insi
  fora.only('prioridade',['(em branco)']);assert.deepEqual(listed(fora.document),ordemM294);
 });
 
-test('M-294/M-366/M-372: .ci as 1º in the rules of dg054 swaps the .sp for the whole number — back in the list the number shows ".ci"; the Excel, by code, has Prioridade after Tag',async()=>{
+test('M-294/M-366/M-372: .ci as 1º in the rules of dg054 swaps the .sp for the whole number — back in the list the number shows ".ci", and so does the Excel (M-460: one row per number)',async()=>{
  const e=await prioridadeLista({tags:['.ci','.pi','.sp']}),d=e.document;
  e.column('prioridade',true);assert.equal(e.text('dg054.ci','prioridade'),'.sp');
  d.querySelector('[data-edit-product="dg054.ci"]').click();await tick(12);
@@ -9769,11 +9774,10 @@ test('M-294/M-366/M-372: .ci as 1º in the rules of dg054 swaps the .sp for the 
  assert.equal(e.s.lists.length,lidas+1,'gravou: a lista relê ao voltar');
  assert.equal(e.text('dg054.ci','prioridade'),'.ci');
  const x=await excelPage(e),file=await x.download();
- assert.deepEqual(file.rows[0].slice(4,9),['Categoria','Tag','Prioridade','Situação','Preço']);
- const linha=sku=>file.rows.find(r=>r[0]===sku);
- assert.deepEqual(['dg054.ci','dg054.sp','dg053.ci','dg010.pi+a020.pi','dg099.ci','z2826'].map(sku=>linha(sku).slice(5,9)),[
-  ['.ci',null,'Ativo',1],['.sp','.ci','Ativo',1],['.ci','.sp','Ativo',1],['.pi',null,'Ativo',1],['.ci',null,'Inativo',1],[null,null,'Ativo',1]],'a tag ou vazia ("—" e sem resposta)');
- assert.match(file.files['xl/worksheets/sheet1.xml'],/<c r="I2" s="2"><v>1<\/v><\/c>/,'o Preço andou uma coluna, com o formato de dinheiro');
+ assert.deepEqual(file.rows[0].slice(6,9),['Tags','Prioridade','Situação']);
+ const linha=codigo=>file.rows.find(r=>r[0]===codigo)?.slice(6,9);
+ assert.deepEqual(['dg054','dg053','dg010+a020','dg099','z2826'].map(linha),[
+  ['.ci .sp','.ci','Ativo'],['.ci .sp','.sp','Ativo'],['.pi',null,'Ativo'],['.ci .sp',null,'Ativo'],[null,null,'Ativo']],'a tag ou vazia ("—" e sem resposta); no dg099, o .ci inativo também está nas Tags');
 });
 
 test('M-372: a send without an answer that had been saved — leaving with "Não salvar" re-reads the list, also when the 409 already confirmed it',async()=>{
@@ -11566,9 +11570,10 @@ test('M-371 item 10: with a tag filtering, the bin, the bulk change, the tag swa
  assert.deepEqual(corpos(),[[['dg054.sp','a019.sp']],[['dg054.sp','a019.sp']],[['dg054.sp','a019.sp']],[['dg054.sp','a019.sp']]]);assert.equal(c.confirmado,'Alterar o preço de 2 códigos: a019.sp, dg054.sp?');
  d.querySelector('[data-tag-close]').click();await tick(8);
  d.querySelector('[data-product-selection-clear]')?.click();c.change(d.getElementById('products-all'),true);assert.equal(c.marcados(),'a019.sp dg054.sp dg054.sp+a003.sp');
- // O Excel: os códigos das linhas; "Só os itens selecionados", os marcados.
- assert.deepEqual((await c.download()).rows.slice(1).map(r=>r[0]),['dg054.sp','a019.sp','dg054.sp+a003.sp']);
- c.change(c.openExcel().querySelector('[data-excel-selected]'),true);assert.deepEqual((await c.download()).rows.slice(1).map(r=>r[0]),['dg054.sp','a019.sp','dg054.sp+a003.sp']);
+ // O Excel: as linhas da tela, só com o código daquela tag; "Só os itens selecionados", os marcados.
+ const planilha=async()=>(await c.download()).rows.slice(1).map(r=>[r[0],r[6],r[11],r[15],r[16]]),daTag=[['dg054','.sp',118,152,270],['a019','.sp','—',3,'—'],['dg054+a003','.sp',0,50,50]];
+ assert.deepEqual(await planilha(),daTag,'os números são do produto inteiro, como na lista');
+ c.change(c.openExcel().querySelector('[data-excel-selected]'),true);assert.deepEqual(await planilha(),daTag);
  // Duas tags filtrando: os códigos das duas (nunca o de uma terceira).
  onlyThese(dom,d,'stock',['.sp: Negativo','.cd: Positivo']);d.body.click();c.pick('dg060.sp');assert.equal(c.marcados(),'dg060.cd dg060.sp');
  // A mala sem tag no código está no .cd: é dela o código que vai.
@@ -11617,4 +11622,79 @@ test('M-371 item 11: without the tags yet, only Geral; the tags that arrive come
  assert.equal(c.marcados(),'');assert.ok(listed(d).length>=inteira.length);
  // Se ela voltar, volta marcada.
  await chegam(['.cd','.sp']);assert.deepEqual(listed(d),inteira);assert.equal(barButton(d,'stock').textContent.trim(),'Estoque');
+});
+
+// M-460 (04/12/2026): o Excel igual à tela — só ativos, uma linha por número, o Custo (no composto, a soma das
+// peças) e uma coluna de estoque por tag, com o Total. Os números do pedido.
+const m460Rows=()=>{
+ const p=(sku,n,custo,extra={})=>m363P(sku,n,{cost_price:custo,...extra}),kit=(sku,n,custo,pecas,extra={})=>p(sku,n,custo,{kind:'kit',category:{id:'c2'},components:pecas.map(([sku,quantity])=>({sku,quantity})),...extra});
+ return [
+  p('a004.sp',114,'65.0000'),p('a004.ra',226,'65.0000'),p('a004.pi',108,'65.0000'),p('a004.ci',89,'65.0000'),p('a004.cd',1900,'65.0000'),
+  p('dg057.sp',10,'530.0000'),kit('dg057.sp+a004.sp',10,'1.0000',[['dg057.sp','1'],['a004.sp','1']]),
+  p('b054.12',30,'41.0000',m363Mala),p('b054.24',20,'140.0000',m363Mala),kit('b054.12.24',20,'1.0000',[['b054.12','1'],['b054.24','1']],m363Mala),
+  p('b001.12',9,'40.2500',m363Mala),p('b001.20',8,'100.0000',m363Mala),kit('b001',4,'1.0000',[['b001.12','2'],['b001.20','1']],m363Mala),
+  p('dg080.sp',3,null),kit('dg080.sp+a004.sp',3,'777.5000',[['dg080.sp','1'],['a004.sp','1']]),
+  p('dg081.sp',3,'0.0000'),kit('dg057.sp+dg081.sp',3,'595.0000',[['dg057.sp','1'],['dg081.sp','1']]),
+  p('dg070.sp',5,'10.0000'),kit('dg070.ci',6,'530.0000',[['dg057.sp','1']]),
+  p('dg090.sp',7,'5.0000',{details:{version:1,status:'inactive'}}),p('dg091.sp',7,'5.0000',{details:{version:1,status:'deleted'}}),
+ ];
+};
+const m460Tags=['.cd','.ci','.dv','.pi','.ra','.sp'];
+
+test('M-460: the Excel as the screen — only active, one row per number with the stock of each tag and the Total, and the Custo of a kit as the sum of its parts',async()=>{
+ const c=await excelPage(await m363Page({products:m460Rows()})),{dom,document:d}=c;
+ let file=await c.download();
+ const titulos=excelTitulos(...m460Tags),linhas=codigo=>file.rows.filter(r=>r[0]===codigo),de=(codigo,...colunas)=>linhas(codigo).map(r=>colunas.map(t=>r[titulos.indexOf(t)]));
+ assert.deepEqual(file.rows[0],titulos);
+ // (c) o a004 em uma linha, com as 5 tags e o Total.
+ assert.deepEqual(linhas('a004').map(r=>r.slice(0,17)),[['a004','Produto a004.sp',null,null,'Celular','Simples','.cd .ci .pi .ra .sp',null,'Ativo',65,1900,89,'—',108,226,114,2437]]);
+ // (d) o composto é a soma das peças, com a quantidade; peça sem custo (vazio ou zero): o do cadastro do kit.
+ assert.deepEqual(['dg057+a004','b054.12.24','b001','dg080+a004','dg057+dg081'].map(k=>de(k,'Formato','Custo')[0]),[['Composto',595],['Composto',181],['Composto',180.5],['Composto',777.5],['Composto',595]]);
+ assert.deepEqual(de('dg080','Custo'),[['—']],'sem custo: "—", como na lista');
+ // (e) a mala sem tag no código conta no .cd, também na escolha da Tag.
+ assert.deepEqual(de('b054.12.24','Tags','.cd','.sp','Total'),[['.cd',20,'—',20]]);
+ // (f) o kit e o simples com o mesmo número ficam em linhas separadas.
+ assert.deepEqual(de('dg070','Formato','Tags','.ci','.sp','Total'),[['Simples','.sp','—',5,5],['Composto','.ci',6,'—',6]]);
+ // (a) e (b): o inativo fora por padrão e dentro quando marcado; o excluído nunca.
+ const codigos=()=>file.rows.slice(1).map(r=>r[0]),padrao=codigos();
+ assert.ok(!padrao.includes('dg090')&&!padrao.includes('dg091'));
+ c.only('situation',['Ativo','Inativo']);file=await c.download();assert.deepEqual(codigos(),[...padrao,'dg090']);assert.deepEqual(de('dg090','Situação','Custo','.sp'),[['Inativo',5,7]]);
+ c.only('situation',['Inativo']);file=await c.download();assert.deepEqual(codigos(),['dg090']);
+ c.only('tag',['.cd']);file=await c.download();assert.deepEqual(codigos(),['a004','b054.12','b054.24','b054.12.24','b001.12','b001.20','b001']);
+ // Linha por linha, o que a tela mostra com Situação = Ativo.
+ file=await c.download();onlyThese(dom,d,'situation',['Ativo']);d.body.click();
+ const tela=listed(d),texto=v=>v==='—'?v:v.toLocaleString('pt-BR'),reais=v=>v==='—'?v:v.toFixed(2).replace('.',',');
+ assert.deepEqual(file.rows.slice(1).map(r=>r.slice(10,17).map(texto)),tela.map(c.saldos));
+ // O Custo também, menos nos três kits com o do cadastro de propósito errado (1,00).
+ const errado=new Set(['dg057.sp+a004.sp','b054.12.24','b001']);
+ assert.deepEqual(file.rows.slice(1).map((r,i)=>errado.has(tela[i])?'1,00':reais(r[9])),tela.map(sku=>c.linha(sku).children[7].textContent));
+ // Escondida no Layout, a tag continua no arquivo; "Só os itens selecionados" conta e leva as linhas.
+ c.change(m371Layout(d).querySelector('[data-layout-tag=".ra"]'),false);assert.deepEqual((await c.download()).rows,file.rows);
+ c.pick('a004.sp');assert.match(c.openExcel().textContent,/Só os itens selecionados \(1\)/);
+ c.change(c.openExcel().querySelector('[data-excel-selected]'),true);file=await c.download();assert.deepEqual(codigos(),['a004']);
+ assert.match(c.aviso(),/Planilha com 1 produto baixada/);
+});
+
+test('M-460: Tags says every tag of the number, also the one of an inactive code, as the stock columns; with a tag filtering in Estoque, only that one',async()=>{
+ const c=await excelPage(await m363Page({products:[m363P('dg200.sp',3),m363P('dg200.pi',7,{details:{version:1,status:'inactive'}})]}));
+ const titulos=excelTitulos(...m460Tags),linhas=async()=>(await c.download()).rows.slice(1).map(r=>['Tags','Situação','.pi','.sp','Total'].map(t=>r[titulos.indexOf(t)]));
+ const inteira=[['.pi .sp','Ativo',7,3,10]];
+ assert.deepEqual(await linhas(),inteira);
+ c.only('situation',['Ativo','Inativo']);assert.deepEqual(await linhas(),inteira,'o mesmo com Ativo e Inativo marcados');
+ c.only('stock',['Geral: Positivo']);assert.deepEqual(await linhas(),inteira,'Geral não escolhe tag');
+ c.only('stock',['.sp: Positivo']);assert.deepEqual(await linhas(),[['.sp','Ativo',7,3,10]]);
+});
+
+test('M-460: the look of the .xlsx — bold header, no stripes, everything centred but the Descrição, and the Custo with 2 decimals',async()=>{
+ const c=await excelPage(await m363Page({products:m460Rows()})),{files,rows}=await c.download();
+ const xfs=[...files['xl/styles.xml'].match(/<cellXfs count="6">(.*)<\/cellXfs>/)[1].matchAll(/<xf [^>]*?(?:\/>|>.*?<\/xf>)/g)].map(m=>m[0]);assert.equal(xfs.length,6);
+ const celulas=[...files['xl/worksheets/sheet1.xml'].matchAll(/<c r="([A-Z]+)(\d+)"([^>]*)>/g)].map(([,coluna,linha,resto])=>({coluna,titulo:linha==='1',xf:xfs[Number(resto.match(/ s="(\d+)"/)?.[1]||0)]}));
+ assert.ok(celulas.length>rows.length*10);
+ for(const {coluna,titulo,xf} of celulas){
+  assert.equal(/fontId="1"/.test(xf),titulo,`${coluna}: negrito só no cabeçalho`);
+  assert.equal(/horizontal="center"/.test(xf),coluna!=='B',`${coluna}: só a Descrição à esquerda`);
+  assert.match(xf,/fillId="0"/,'sem cor de fundo');
+ }
+ const custos=celulas.filter(x=>x.coluna==='J'&&!x.titulo&&/numFmtId="4"/.test(x.xf)).length;
+ assert.equal(custos,rows.slice(1).filter(r=>typeof r[9]==='number').length,'o Custo é número com 2 casas (#,##0.00)');
 });

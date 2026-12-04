@@ -619,7 +619,7 @@ html[data-tema] .p2-side .p2-moves:not(.p2-parts) .p2-col-qty{width:52px}
 .catalog-bar .p2-layout-menu label.p2-layout-sub{padding-left:26px}
 /* M-371 (03/12/2026): embaixo de Estoque, uma linha por tag de envio (recuo de 24px, o saldo à direita) e, embaixo
    delas, o quadro do filtro (recuo de 4px): 40px para Geral e as tags e três colunas iguais. O mesmo quadro no botão
-   Estoque da barra (256px) e no Excel (580px, a coluna dele mais larga, para os títulos caberem); o menu rola. */
+   Estoque da barra (256px) e no Excel (750px, a coluna dele mais larga, para os títulos caberem); o menu rola. */
 .catalog-bar .p2-layout-menu .p2-layout-tag>label{padding-left:24px}
 .p2-layout-tag>span{flex:none;margin-right:4px;font-size:12px;font-weight:400;line-height:16px}
 .p2-layout-filter[data-layout-filter-box=stock]{margin-left:4px}
@@ -629,9 +629,9 @@ html[data-tema] .p2-side .p2-moves:not(.p2-parts) .p2-col-qty{width:52px}
 .catalog-bar .p2-estoque>label{display:flex;align-items:center;justify-content:center;height:24px;margin:0;padding:0;cursor:pointer}
 .catalog-bar .p2-estoque input[type=checkbox]{width:16px;height:16px;min-height:16px;margin:0;padding:0;flex:none;accent-color:var(--tema-caixa)}
 .catalog-bar .catalog-bar-menu:has(.p2-estoque){max-height:max(240px,calc(100vh - 120px));overflow-y:auto}
-.catalog-bar .catalog-bar-menu-wide:has(.p2-estoque){width:580px}
-.catalog-bar-columns:has(.p2-estoque){grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1.35fr)}
-@media(max-width:600px){.catalog-bar-columns:has(.p2-estoque){grid-template-columns:repeat(2,minmax(0,1fr))}.catalog-bar-column:has(.p2-estoque){grid-column:1/-1}}
+.catalog-bar .catalog-bar-menu-wide:has(.p2-estoque){width:750px}
+.catalog-bar-columns:has(.p2-estoque){grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1.35fr) minmax(0,1fr)}
+@media(max-width:760px){.catalog-bar-columns:has(.p2-estoque){grid-template-columns:repeat(2,minmax(0,1fr))}.catalog-bar-column:has(.p2-estoque){grid-column:1/-1}}
 @media(max-width:900px){.p2-split{grid-template-columns:minmax(0,1fr);row-gap:16px}.catalog-bar-end{margin-left:0}}
 @media print{.p2-side{display:none!important}}
 
