@@ -128,6 +128,18 @@ async def test_grava_le_e_apaga(client, auth_as, cena, db):
 
 
 @pytest.mark.asyncio
+async def test_o_fim_que_virou_tag_depois_vale_mais_que_o_cadastro(client, auth_as, cena, db):
+    auth_as(cena.admin)
+    r = await client.put(f"{ROTA}/z2827.us", json={"tag_envio": ".dv"})
+    assert (r.status_code, r.json()["tag_envio"]) == (200, ".dv"), r.text
+    tipo = await db.scalar(select(ProdutoCadastroTipo.id).filter_by(chave=CHAVE_TAG_ENVIO))
+    db.add(ProdutoCadastro(tipo_id=tipo, nome=".us"))
+    await db.commit()
+    lido = (await client.get(f"{ROTA}/z2827.us")).json()
+    assert (lido["sku_base"], lido["tag_envio"]) == ("z2827", None)
+
+
+@pytest.mark.asyncio
 async def test_recusas_sem_gravar(client, auth_as, cena, db):
     db.add(_produto(cena.admin, "b019.12.24", situacao="A", formato="E"))
     await db.commit()
@@ -203,8 +215,8 @@ async def test_listas_e_a_tag_em_uso_nao_sai(client, auth_as, cena, make_user, d
     esperado = {
         "code": "tag_no_produto",
         "produtos": 2,
-        "mensagem": "2 produtos usam a Tag de envio “.dv” no cadastro. Troque a Tag de envio "
-        "desses produtos antes.",
+        "mensagem": "2 produtos usam a Tag de envio “.dv” no cadastro: z0218, z2815. Troque a Tag "
+        "de envio desses produtos antes.",
     }
     uso = (await client.get(f"{url}/uso")).json()
     assert (uso["bloqueia"], uso["mensagem"]) == (True, esperado["mensagem"])
@@ -219,7 +231,7 @@ async def test_listas_e_a_tag_em_uso_nao_sai(client, auth_as, cena, make_user, d
 
     async def ninguem_na_1a(*args):
         vezes.append(1)
-        return 0 if len(vezes) == 1 else await de_verdade(*args)
+        return [] if len(vezes) == 1 else await de_verdade(*args)
 
     async def erp(*_args, **_kw):
         return {"categories": {}, "tags": {}}

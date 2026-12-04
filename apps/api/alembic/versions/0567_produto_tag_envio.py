@@ -13,11 +13,13 @@ roda igual com ela.
 
 DOWNGRADE: para e avisa se houver tag gravada.
 
+Vem DEPOIS da 0568 (M-465), publicada antes dela.
+
 `SET LOCAL lock_timeout` como na 0546: a tabela é muito lida; se não pegar a vez em 5 s, é só rodar
 de novo.
 
 Revision ID: 0567_produto_tag_envio
-Revises: 0566_condicao_sem_avulso
+Revises: 0568_anuncios_excluidos
 Create Date: 2026-12-04
 """
 # ruff: noqa: S608  (o schema é constante do módulo)
@@ -30,7 +32,7 @@ from sqlalchemy.dialects import postgresql
 from alembic import op
 
 revision: str = "0567_produto_tag_envio"
-down_revision: str | None = "0566_condicao_sem_avulso"
+down_revision: str | None = "0568_anuncios_excluidos"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

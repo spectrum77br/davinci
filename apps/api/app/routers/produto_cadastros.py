@@ -141,7 +141,7 @@ o GET /uso já avisa a lixeira com `bloqueia`; o FK RESTRICT segura a corrida). 
 conta guarda o id).
 
 M-463 (04/12/2026, migration 0567): a Tag de envio escolhida no cadastro de algum produto também NÃO
-sai nem muda de tipo, mesmo confirmando (409 `tag_no_produto`, com quantos); renomear pode. GET
+sai nem muda de tipo, mesmo confirmando (409 `tag_no_produto`, com os códigos); renomear pode. GET
 /listas: `tags_produtos` = {código sem tag: tag} (services/produto_tag_envio).
 """
 
@@ -639,15 +639,12 @@ async def produtos_com_cor(session: AsyncSession, cor_id: UUID) -> int:
     ).scalar_one()
 
 
-async def produtos_com_tag_envio(session: AsyncSession, tag_id: UUID) -> int:
-    """M-463: quantos produtos sem tag no código têm esta Tag de envio no cadastro."""
-    return (
-        await session.execute(
-            select(func.count())
-            .select_from(ProdutoRegra)
-            .where(ProdutoRegra.tag_envio_id == tag_id)
-        )
-    ).scalar_one()
+async def produtos_com_tag_envio(session: AsyncSession, tag_id: UUID) -> list[str]:
+    """M-463: os códigos (sem tag no fim) com esta Tag de envio no cadastro."""
+    codigos = await session.scalars(
+        select(ProdutoRegra.sku_base).where(ProdutoRegra.tag_envio_id == tag_id)
+    )
+    return sorted(codigos)
 
 
 async def produtos_com_condicao(session: AsyncSession, condicao_id: UUID) -> int:
@@ -779,21 +776,25 @@ async def _conferir_condicao_reservada(
             )
 
 
-def _msg_tag_no_produto(n: int, nome: str) -> str:
+def _msg_tag_no_produto(codigos: list[str], nome: str) -> str:
+    """Com os códigos (até 10 e "e mais N"): o produto pode nem existir mais no Estoque."""
+    n = max(len(codigos), 1)  # nenhum = o banco barrou e alguém tirou logo depois
+    lista = f": {', '.join(codigos[:10])}" if codigos else ""
+    mais = f" e mais {n - 10}" if n > 10 else ""
     return (
-        f"{_plural(n)} {'usa' if n == 1 else 'usam'} a Tag de envio “{nome}” no cadastro. Troque a "
-        "Tag de envio desses produtos antes."
+        f"{_plural(n)} {'usa' if n == 1 else 'usam'} a Tag de envio “{nome}” no cadastro"
+        f"{lista}{mais}. Troque a Tag de envio desses produtos antes."
     )
 
 
-def _tag_no_produto(n: int, nome: str) -> HTTPException:
+def _tag_no_produto(n: int, mensagem: str | None) -> HTTPException:
     """M-463: a tag de envio está no cadastro de algum produto."""
     return HTTPException(
         status.HTTP_409_CONFLICT,
         detail={
             "code": "tag_no_produto",
             "produtos": n,
-            "mensagem": _msg_tag_no_produto(n, nome),
+            "mensagem": mensagem,
         },
     )
 
@@ -898,13 +899,13 @@ async def _uso(
                     mensagem=store_info_flex.mensagem_em_uso(nome, contas),
                 )
             # M-463: nem a escolhida no cadastro de algum produto.
-            n = await produtos_com_tag_envio(session, cadastro_id)
-            if n:
+            codigos = await produtos_com_tag_envio(session, cadastro_id)
+            if codigos:
                 return UsoOut(
                     regra=CHAVE_TAG_ENVIO,
-                    produtos=n,
+                    produtos=len(codigos),
                     bloqueia=True,
-                    mensagem=_msg_tag_no_produto(n, nome),
+                    mensagem=_msg_tag_no_produto(codigos, nome),
                 )
         uso = await svc.uso_no_erp([nome])
         n = None if uso is None else svc.produtos_com_tag(uso, nome)
@@ -974,7 +975,7 @@ async def _pode_tirar(
         )
     if uso.regra == CHAVE_TAG_ENVIO and uso.bloqueia:
         if uso.produtos:
-            raise _tag_no_produto(uso.produtos, nome)
+            raise _tag_no_produto(uso.produtos, uso.mensagem)
         raise _tag_no_flex(uso.mensagem)
     if uso.regra == CHAVE_TAG_ENVIO and (uso.produtos is None or uso.produtos > 0):
         if not confirmar:
@@ -1409,8 +1410,8 @@ async def excluir(
             ) from e
         if chave == CHAVE_TAG_ENVIO and "tag_envio_id" in str(e.orig):
             # M-463: a tag foi escolhida num produto no meio (o FK RESTRICT da 0567).
-            n = max(await produtos_com_tag_envio(session, cadastro_id), 1)
-            raise _tag_no_produto(n, nome) from e
+            codigos = await produtos_com_tag_envio(session, cadastro_id)
+            raise _tag_no_produto(max(len(codigos), 1), _msg_tag_no_produto(codigos, nome)) from e
         if store_info_flex.TABELA in str(e.orig):
             # M-357: a tag foi escolhida no Flex de uma conta no meio (o FK RESTRICT da 0557).
             contas = await store_info_flex.contas_com_a_tag(session, cadastro_id, nome)

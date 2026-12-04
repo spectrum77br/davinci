@@ -10,7 +10,7 @@ código, e o código com tag não grava nem apaga aqui.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from uuid import UUID
 
 from sqlalchemy import func, or_, select
@@ -43,10 +43,11 @@ async def tags_gravadas(session: AsyncSession) -> dict[str, str]:
     return {base: nome.strip().lower() for base, nome in sorted(linhas.tuples())}
 
 
-def tag_gravada(sku: str | None, tags: Sequence[str], gravadas: Mapping[str, str]) -> str | None:
-    """Só a do cadastro do produto, se ela está em `tags`; kit: nenhuma."""
+def tag_gravada(sku: str | None, tags: list[str], gravadas: Mapping[str, str]) -> str | None:
+    """Só a do cadastro do produto, se ela está em `tags`; kit e código que termina em tag (a .us
+    que virou tag depois): nenhuma."""
     codigo = (sku or "").strip().lower()
-    tag = None if "+" in codigo else gravadas.get(codigo)
+    tag = None if "+" in codigo or tag_do_sku(codigo, tags) else gravadas.get(codigo)
     return tag if tag in tags else None
 
 
