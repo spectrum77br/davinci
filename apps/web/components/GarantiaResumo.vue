@@ -16,16 +16,18 @@
 // Gasto da tela Reembolso — 05/11/2026: "em manutenção deixe somente o
 // gasto"; Consertos e Perdidos saíram). Desde 05/11/2026 também: só os
 // produtos da Tabela de Preços › Produtos (o vendido fora dela fica só na aba
-// Garantia), o Saldo é a conta da rentabilidade (o que sobrou: base −
-// comissão − frete − custo) e, com o período pela data da venda, o título diz
-// de quais vendas são os números. Clicar na linha (ou em
+// Garantia) e o Saldo é a conta da rentabilidade (o que sobrou: base −
+// comissão − frete − custo). Clicar na linha (ou em
 // Vendidas, Saldo, %) abre todas as garantias do produto (emit 'abrir' com a
 // `chave`); o número das outras colunas abre só aqueles pedidos (os `ids`).
+// M-397 (03/12/2026): o título e a frase saíram (o que explicavam está no "Como
+// funciona"); a busca e o símbolo que gira ficam na barra da página.
+// M-399 (03/12/2026, "tira a listra das colunas, centralize, deixe a visualização
+// igual à Tabela de Preços"): a tabela é a .tabela-padrao do globals.css.
 import { AlertCircle, ArrowDown, ArrowUp, Loader2 } from 'lucide-vue-next'
 import {
   DEPARTAMENTOS,
   corpoDoResumo,
-  dataBR,
   errosDaApi,
   numeroBR,
   pctDoGasto,
@@ -42,19 +44,20 @@ const emit = defineEmits<{
   // A linha do produto (`chave`): todas as garantias dele; o número de uma
   // coluna, só os pedidos daquela coluna (`ids`; `coluna` = o nome na tela).
   (e: 'abrir', produto: { nome: string; chave?: string; ids?: number[]; coluna?: string }): void
+  // Lendo o resumo (M-397, 03/12/2026): gira o símbolo do Atualizar.
+  (e: 'relendo', lendo: boolean): void
   // O "Ver todos os pedidos de garantia" saiu em 06/11/2026 ("excluir o
   // botão": dependia da detecção pelas conversas).
 }>()
 
 const { api } = useApi()
 const resumo = ref<Resumo | null>(null)
-const carregando = ref(false)
 const erro = ref('')
 let geracao = 0
 
 async function carregar() {
   const g = ++geracao
-  carregando.value = true
+  emit('relendo', true)
   erro.value = ''
   try {
     const r = await api<Resumo>('/api/garantias/resumo', { method: 'POST', body: corpoDoResumo(props.filtros) })
@@ -64,7 +67,7 @@ async function carregar() {
     if (g !== geracao) return
     erro.value = errosDaApi(e).geral || 'Não consegui carregar o resumo por produto.'
   } finally {
-    if (g === geracao) carregando.value = false
+    if (g === geracao) emit('relendo', false)
   }
 }
 watch(
@@ -73,8 +76,8 @@ watch(
   { immediate: true, deep: true },
 )
 
-// A busca e a ordem ficam na página (v-model): voltam iguais depois de abrir
-// as garantias de um produto.
+// A busca (o campo é da barra da página) e a ordem ficam na página (v-model):
+// voltam iguais depois de abrir as garantias de um produto.
 const busca = defineModel<string>('busca', { default: '' })
 const ordem = defineModel<{ coluna: string; desc: boolean }>('ordem', { default: () => ({ coluna: 'vendidas', desc: true }) })
 const nomeDoDepartamento = computed(() =>
@@ -91,20 +94,12 @@ const produtos = computed<ResumoProduto[]>(() => {
   return (resumo.value?.produtos || []).filter((p) =>
     p.na_tabela && p.departamento === props.departamento && (!termo || plano(`${p.nome} ${p.skus.join(' ')}`).includes(termo)))
 })
-// O período pela data da venda (05/11/2026): de quais vendas são os números.
-const periodoDasVendas = computed(() => {
-  const { periodo, de, ate } = props.filtros
-  if (periodo !== 'venda' || (!de && !ate)) return ''
-  if (de && ate) return `vendas de ${dataBR(de)} a ${dataBR(ate)}`
-  return de ? `vendas a partir de ${dataBR(de)}` : `vendas até ${dataBR(ate)}`
-})
 
 // As colunas de número. A explicação (`dica`) aparece ao passar o mouse no
 // título ("deixe sem a subinformação e, com o mouse por cima, aparece
 // explicando", 29/10/2026).
-// `grupo` (29/10/2026, "uma corzinha só para enxergar melhor — não nos
-// números, atrás"): cada grupo de colunas com o fundo de uma cor clarinha e o
-// título do grupo em cima, como Entrada/Saída/Saldo no Controle de Estoque.
+// `grupo` (29/10/2026): o título em cima das colunas dele. M-399: sem a cor de
+// fundo de cada grupo.
 // Os reais (Saldo, % e Gasto) só com `ve_valores` (o servidor só manda para
 // admin — e o Resumo é só do admin).
 type Grupo = 'venda' | 'atendimento' | 'manutencao'
@@ -114,7 +109,7 @@ type Coluna = { chave: string; grupo: Grupo; rotulo: string; dica: string; valor
 const taxa = (p: ResumoProduto) => (p.saldo ? (p.gasto || 0) / p.saldo : 0)
 const COLUNAS: Coluna[] = [
   { chave: 'vendidas', grupo: 'venda', rotulo: 'Vendidas', dica: 'Vendas com nota fiscal de produto: cada venda é uma garantia.', valor: (p) => p.vendidas },
-  { chave: 'saldo', grupo: 'venda', rotulo: 'Saldo', dica: 'O que sobrou das vendas do produto, a conta da planilha de rentabilidade: base − comissão − frete − custo do produto (do Bling), em reais e sem os centavos; o valor exato aparece com o mouse.', valor: (p) => p.saldo || 0, soValores: true },
+  { chave: 'saldo', grupo: 'venda', rotulo: 'Saldo', dica: 'O que sobrou das vendas do produto, a conta da planilha de rentabilidade: base − comissão − frete − custo do produto, em reais e sem os centavos; o valor exato aparece com o mouse.', valor: (p) => p.saldo || 0, soValores: true },
   { chave: 'pct', grupo: 'venda', rotulo: '%', dica: 'Gasto ÷ Saldo × 100', valor: taxa, soValores: true },
   { chave: 'mensagem', grupo: 'atendimento', rotulo: 'Mensagem', dica: 'O cliente escreveu pedindo a garantia no chat da plataforma ou por e-mail.', valor: (p) => p.origens.mensagem || 0 },
   { chave: 'sac', grupo: 'atendimento', rotulo: 'SAC', dica: 'O cliente preencheu o formulário do SAC no site.', valor: (p) => p.origens.sac || 0 },
@@ -145,22 +140,19 @@ const linhas = computed<ResumoProduto[]>(() => {
 const sentido = (chave: string) => (ordem.value.coluna === chave ? (ordem.value.desc ? 'descending' : 'ascending') : undefined)
 // As colunas no mesmo tamanho (29/10/2026: "umas estão maiores, outras
 // menores"): a tabela de largura fixa por coluna — todas as de número com a
-// mesma largura, o SKU fixo (cortado com "…", a lista inteira no mouse) e o
-// Produto com o que sobrar. A largura mínima é a conta das colunas que estão
+// mesma largura, o SKU com 150px (cortado com "…", a lista inteira no mouse) e
+// o Produto com o que sobrar. A largura mínima é a conta das colunas que estão
 // na tela (04/11/2026: nada de número fixo que deixa de caber); abaixo dela, a
 // tabela rola para o lado.
-const LARGURA_SKU = 112
+const LARGURA_SKU = 150
 const LARGURA_PRODUTO = 186
-const LARGURA_NUMERO = 77
+const LARGURA_NUMERO = 88
 const larguraMinima = computed(() => `${LARGURA_SKU + LARGURA_PRODUTO + colunas.value.length * LARGURA_NUMERO}px`)
-// Os grupos: o título e o fundo de cada um (as classes do Controle de
-// Estoque: o título no tom cheio, o nome da coluna em /60 e as células em /40).
-const GRUPOS: { chave: Grupo; nome: string; topo: string; titulo: string; celula: string }[] = [
-  { chave: 'venda', nome: 'Vendas', topo: 'bg-sky-50 dark:bg-sky-900/20', titulo: 'bg-sky-50/60 dark:bg-sky-900/10', celula: 'bg-sky-50/40 dark:bg-sky-900/5' },
-  { chave: 'atendimento', nome: 'Atendimento', topo: 'bg-amber-50 dark:bg-amber-900/20', titulo: 'bg-amber-50/60 dark:bg-amber-900/10', celula: 'bg-amber-50/40 dark:bg-amber-900/5' },
-  { chave: 'manutencao', nome: 'Manutenção', topo: 'bg-rose-50 dark:bg-rose-900/20', titulo: 'bg-rose-50/60 dark:bg-rose-900/10', celula: 'bg-rose-50/40 dark:bg-rose-900/5' },
+const GRUPOS: { chave: Grupo; nome: string }[] = [
+  { chave: 'venda', nome: 'Vendas' },
+  { chave: 'atendimento', nome: 'Atendimento' },
+  { chave: 'manutencao', nome: 'Manutenção' },
 ]
-const DO_GRUPO = Object.fromEntries(GRUPOS.map((g) => [g.chave, g])) as Record<Grupo, (typeof GRUPOS)[number]>
 const colunasDo = (g: Grupo) => colunas.value.filter((c) => c.grupo === g).length
 // Grupo sem coluna na tela não tem título (sem os reais, a Manutenção some).
 const gruposNaTela = computed(() => GRUPOS.filter((g) => colunasDo(g.chave)))
@@ -221,72 +213,45 @@ function textoDaCelula(p: ResumoProduto, c: Coluna) {
     </p>
     <div v-else-if="!resumo" class="flex items-center justify-center gap-2 rounded-lg border py-14 text-sm text-muted-foreground"><Loader2 class="size-4 animate-spin" /> montando o resumo por produto…</div>
     <template v-else>
-      <div class="flex flex-wrap items-end justify-between gap-2">
-        <div>
-          <h3 class="flex items-center gap-2 text-base font-semibold">
-            Resumo por produto — {{ nomeDoDepartamento }}
-            <span v-if="periodoDasVendas" class="text-sm font-normal text-muted-foreground" data-periodo-vendas>· {{ periodoDasVendas }}</span>
-            <Loader2 v-if="carregando" class="size-4 animate-spin text-muted-foreground" />
-          </h3>
-          <p class="text-xs text-muted-foreground">
-            {{ produtos.length }} produto(s) — clique no número para ver só aqueles pedidos · clique na linha para ver todas as garantias do produto · clique no título da coluna para ordenar ·
-            <!-- A conta da %, discreta ("bem sutil, só para mim não esquecer", 30/10/2026). -->
-            <span title="saldo = base − comissão − frete − custo do produto (a planilha de rentabilidade: o que sobrou) · gasto = tela Reembolso (conserto + perdidos + reembolso ao cliente) de quem pediu garantia" data-calculo>% = gasto ÷ saldo × 100</span>
-          </p>
-        </div>
-        <div class="flex flex-wrap items-center gap-2">
-          <input v-model="busca" placeholder="buscar SKU ou produto…" class="w-56 rounded border bg-background px-2 py-1 text-sm" data-busca-produto>
-        </div>
-      </div>
-
-      <div class="max-h-[max(16rem,calc(100vh-320px))] overflow-auto rounded-lg border">
-        <table class="w-full table-fixed border-collapse text-sm" :style="{ minWidth: larguraMinima }" data-produtos>
+      <!-- M-399 (03/12/2026): .tabela-padrao (globals.css), como na Tabela de Preços:
+           cabeçalho de duas linhas (24px cada) e linha com o mouse na cor do tema, células
+           12px pretas no centro, SKU e Produto à esquerda, linhas de 34px, só o traço
+           horizontal e uma moldura só. Na tela larga a tabela rola dentro dela, com o
+           cabeçalho e o Total presos; no celular, a altura de antes e o nome do produto
+           inteiro (sem mouse não há dica). border-separate: o traço anda junto com a linha
+           presa (o de cima do Total é dele). -->
+      <div class="max-h-[max(16rem,calc(100vh-320px))] overflow-auto rounded border-[0.75px] lg:max-h-[max(240px,calc(100vh-297px))]">
+        <table class="tabela-padrao w-full table-fixed border-separate border-spacing-0 text-xs" :style="{ minWidth: larguraMinima }" aria-label="Resumo por produto" data-produtos>
           <colgroup>
-            <col class="w-[112px]">
+            <col class="w-[150px]">
             <col>
-            <col v-for="c in colunas" :key="c.chave" class="w-[77px]">
+            <col v-for="c in colunas" :key="c.chave" class="w-[88px]">
           </colgroup>
-          <thead class="sticky top-0 z-10 bg-muted">
+          <thead class="sticky top-0 z-10">
+            <!-- O cabeçalho num padrão só (29/10/2026: "tudo reto"): só o nome,
+                 numa linha; a explicação aparece com o mouse em cima. -->
             <tr data-grupos>
-              <th colspan="2" class="border-b border-border bg-background"></th>
-              <th
-                v-for="g in gruposNaTela"
-                :key="g.chave"
-                :colspan="colunasDo(g.chave)"
-                class="whitespace-nowrap border border-border px-1 py-1 text-center text-[11px] font-semibold"
-                :class="g.topo"
-                :data-grupo="g.chave"
-              >{{ g.nome }}</th>
-            </tr>
-            <tr data-colunas>
-              <!-- O cabeçalho num padrão só (29/10/2026: "tudo reto"): só o nome,
-                   numa linha; a explicação aparece com o mouse em cima. -->
-              <th class="whitespace-nowrap border-b border-border px-2 py-2 text-left text-xs font-medium" title="As cores do modelo, como na Tabela de Preços." :aria-sort="sentido('sku')" data-coluna="sku">
-                <button type="button" class="flex items-center gap-1" @click="ordenar('sku')">
+              <th rowspan="2" class="px-1.5 py-0 text-left" title="As cores do modelo, como na Tabela de Preços." :aria-sort="sentido('sku')" data-coluna="sku">
+                <button type="button" class="flex max-w-full items-center gap-1" @click="ordenar('sku')">
                   <span class="truncate">SKU</span><ArrowDown v-if="sentido('sku') === 'descending'" class="size-3 shrink-0" /><ArrowUp v-else-if="sentido('sku')" class="size-3 shrink-0" />
                 </button>
               </th>
-              <th class="whitespace-nowrap border-b border-border px-2 py-2 text-left text-xs font-medium" title="O modelo na Tabela de Preços › Produtos (o vendido fora dela fica só na aba Garantia)." :aria-sort="sentido('nome')" data-coluna="nome">
-                <button type="button" class="flex items-center gap-1" @click="ordenar('nome')">
+              <th rowspan="2" class="px-1.5 py-0 text-left" title="O modelo na Tabela de Preços › Produtos (o vendido fora dela fica só na aba Garantia)." :aria-sort="sentido('nome')" data-coluna="nome">
+                <button type="button" class="flex max-w-full items-center gap-1" @click="ordenar('nome')">
                   <span class="truncate">Produto</span><ArrowDown v-if="sentido('nome') === 'descending'" class="size-3 shrink-0" /><ArrowUp v-else-if="sentido('nome')" class="size-3 shrink-0" />
                 </button>
               </th>
-              <th
-                v-for="c in colunas"
-                :key="c.chave"
-                class="overflow-hidden whitespace-nowrap border-b border-border px-0.5 py-2 text-right text-xs font-medium"
-                :class="DO_GRUPO[c.grupo].titulo"
-                :title="c.dica"
-                :aria-sort="sentido(c.chave)"
-                :data-coluna="c.chave"
-              >
-                <button type="button" class="flex w-full items-center justify-end gap-1" @click="ordenar(c.chave)">
+              <th v-for="g in gruposNaTela" :key="g.chave" :colspan="colunasDo(g.chave)" class="h-6 whitespace-nowrap px-1.5 py-0" :data-grupo="g.chave">{{ g.nome }}</th>
+            </tr>
+            <tr data-colunas>
+              <th v-for="c in colunas" :key="c.chave" class="h-6 whitespace-nowrap px-1.5 py-0" :title="c.dica" :aria-sort="sentido(c.chave)" :data-coluna="c.chave">
+                <button type="button" class="flex w-full items-center justify-center gap-0.5" @click="ordenar(c.chave)">
                   <ArrowDown v-if="sentido(c.chave) === 'descending'" class="size-3 shrink-0" /><ArrowUp v-else-if="sentido(c.chave)" class="size-3 shrink-0" /><span class="min-w-0 truncate">{{ c.rotulo }}</span>
                 </button>
               </th>
             </tr>
           </thead>
-          <tbody>
+          <tbody class="[&>tr:last-child>td]:!border-b-0">
             <tr v-if="!linhas.length">
               <td :colspan="2 + colunas.length" class="py-6 text-center text-muted-foreground" data-sem-produtos>
                 {{ busca.trim() ? 'Nenhum produto com essa busca.' : 'Nenhuma venda neste departamento com esses filtros.' }}
@@ -296,37 +261,29 @@ function textoDaCelula(p: ResumoProduto, c: Coluna) {
             <tr
               v-for="p in linhas"
               :key="p.chave"
-              class="group hover:bg-accent/30"
+              class="h-[34px]"
               :class="p.vendidas ? 'cursor-pointer' : ''"
               :title="dicaDaLinha(p)"
               :data-produto="p.chave"
               @click="abrir(p)"
             >
-              <td class="border border-border px-2 py-1.5 font-mono text-xs group-hover:bg-accent/40" :title="p.skus.join(',')">
-                <span class="block truncate">{{ p.skus.join(',') || '—' }}</span>
-              </td>
-              <td class="border border-border px-2 py-1.5 text-xs group-hover:bg-accent/40">
-                {{ p.nome }}
-              </td>
+              <td class="px-1.5 py-1" :title="p.skus.join(',')"><span class="block truncate">{{ p.skus.join(',') || '—' }}</span></td>
+              <td class="px-1.5 py-1 text-left"><span class="block lg:truncate">{{ p.nome }}</span></td>
               <td
                 v-for="c in colunas"
                 :key="c.chave"
-                class="border border-border px-1.5 py-1.5 text-right text-xs tabular-nums group-hover:bg-accent/40"
-                :class="[
-                  DO_GRUPO[c.grupo].celula,
-                  c.valor(p) || c.chave === 'vendidas' ? '' : 'text-muted-foreground',
-                  idsDaCelula(p, c)?.length ? 'hover:text-primary hover:underline' : idsDaCelula(p, c) ? 'cursor-default' : '',
-                ]"
+                class="whitespace-nowrap px-1.5 py-1 tabular-nums"
+                :class="idsDaCelula(p, c)?.length ? 'hover:text-primary hover:underline' : idsDaCelula(p, c) ? 'cursor-default' : ''"
                 :title="dicaDaCelula(p, c)"
                 :data-celula="c.chave"
                 @click="clicarCelula($event, p, c)"
               >{{ textoDaCelula(p, c) }}</td>
             </tr>
           </tbody>
-          <tfoot v-if="linhas.length" class="sticky bottom-0 bg-muted font-medium">
-            <tr data-total-departamento>
-              <td class="border border-border px-2 py-1.5 text-xs" colspan="2">{{ busca.trim() ? `Total da busca (${produtos.length} ${produtos.length === 1 ? 'produto' : 'produtos'})` : `Total — ${nomeDoDepartamento}` }}</td>
-              <td v-for="c in colunas" :key="c.chave" class="border border-border px-1.5 py-1.5 text-right text-xs tabular-nums" :data-total="c.chave">
+          <tfoot v-if="linhas.length" class="sticky bottom-0 z-10 bg-background">
+            <tr class="h-[34px] font-bold" data-total-departamento>
+              <td class="!border-t px-1.5 py-1" colspan="2">{{ busca.trim() ? `Total da busca (${produtos.length} ${produtos.length === 1 ? 'produto' : 'produtos'})` : `Total — ${nomeDoDepartamento}` }}</td>
+              <td v-for="c in colunas" :key="c.chave" class="whitespace-nowrap !border-t px-1.5 py-1 tabular-nums" :data-total="c.chave">
                 <template v-if="c.chave === 'pct'">{{ pctDoGasto(soma((p) => p.gasto || 0), soma((p) => p.saldo || 0)) }}</template>
                 <span v-else-if="c.chave === 'saldo'" :title="reaisBR(soma(c.valor))">{{ numeroBR(Math.round(soma(c.valor))) }}</span>
                 <span v-else-if="c.chave === 'gasto'" :title="dicaDoGastoTotal">{{ numeroBR(Math.round(soma(c.valor))) }}</span>

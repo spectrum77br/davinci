@@ -42,8 +42,15 @@
 // (sem a frase embaixo), as duas fileiras usam as abas do tema (.abas-padrao,
 // como a Tabela de Preços), só com o nome — sem símbolo e sem número. O
 // Resumo não lê mais a lista (ela só servia aos números das abas).
+// M-397 (03/12/2026, "usar o mesmo enquadramento de tabela de preços"): os
+// botões e as datas numa barra só, embaixo das abas; o "Como funciona" abre
+// embaixo dela. M-398 (03/12/2026): a busca, o Status e o Mostrar da aba
+// Garantia na mesma barra (os dois últimos, menus de caixinhas). M-400
+// (03/12/2026): a tabela no padrão da Tabela de Preços e a troca de página em
+// cima dela.
 import type { LocationQueryRaw } from 'vue-router'
-import { AlertCircle, ArrowLeft, ChevronLeft, ChevronRight, Headset, Info, Loader2, Plus, RefreshCw, Search, ShieldCheck, Sparkles } from 'lucide-vue-next'
+import { AlertCircle, ArrowLeft, ChevronDown, ChevronLeft, ChevronRight, Headset, Info, Loader2, Plus, RefreshCw, Search, ShieldCheck, Sparkles } from 'lucide-vue-next'
+import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
 import {
   CARTOES,
   DEPARTAMENTOS,
@@ -119,6 +126,7 @@ const aba = ref<Aba>(abaDaUrl(route.query.aba, acesso.value.resumo))
 const departamento = ref<Departamento>(departamentoDaUrl(route.query.dept))
 // A coluna Garantia em dias: vencida em vermelho, 30 dias ou menos em âmbar,
 // "aguarda entrega" apagado (as cores ficam aqui: o Tailwind não lê lib/).
+// M-400 (03/12/2026): na tabela só o vermelho; o resto é dos cartões do celular.
 const TOM_DIAS = {
   normal: '',
   perto: 'text-amber-700 dark:text-amber-300',
@@ -182,12 +190,12 @@ const carregandoMais = ref(false)
 const pagina = ref(1)
 const paginado = computed(() => aba.value === 'garantia' && !emConversas.value)
 const totalPaginas = computed(() => Math.max(1, Math.ceil(total.value / LIMITE_PAGINA)))
-const tabelaTopo = ref<HTMLElement | null>(null)
+// M-400 (03/12/2026): os botões ficam em cima da tabela — trocar não rola a tela.
 function irParaPagina(p: number) {
   const alvo = Math.min(Math.max(1, p), totalPaginas.value)
   if (alvo === pagina.value || carregando.value) return
   pagina.value = alvo
-  void carregar().then(() => tabelaTopo.value?.scrollIntoView({ block: 'start', behavior: 'smooth' }))
+  void carregar()
 }
 const carregado = ref(false)
 const erro = ref('')
@@ -382,10 +390,30 @@ watch(mostrar, () => {
 const ativo = computed(() => cartaoAtivo(filtros))
 function clicarCartao(c: Cartao) {
   const novo = filtroDoCartao(filtros, c)
-  // O "Mostrar" tem o select dele (a ref `mostrar`): o cartão Atendimentos
+  // O "Mostrar" tem o menu dele (a ref `mostrar`): o cartão Atendimentos
   // troca por ele, e o watch relê a lista.
   if (novo.mostrar && novo.mostrar !== mostrar.value) mostrar.value = novo.mostrar
   Object.assign(filtros, { ...novo, mostrar: filtros.mostrar })
+}
+// M-398 (03/12/2026): o Status e o Mostrar da barra, menus de caixinhas de
+// escolha única: o padrão em primeiro, o resto em A–Z. O Mostrar é da Tabela.
+const OPCOES_STATUS = [...FILTROS_STATUS].sort((a, b) =>
+  Number(b.value === 'todos') - Number(a.value === 'todos') || a.label.localeCompare(b.label, 'pt-BR'))
+const OPCOES_MOSTRAR = [
+  { value: 'todas', label: 'todas as vendas com nota' },
+  { value: 'acionada', label: 'garantia acionada' },
+]
+const menusDaBarra = computed(() => [
+  { chave: 'status' as const, nome: 'Status', valor: filtros.status as string, opcoes: OPCOES_STATUS },
+  { chave: 'mostrar' as const, nome: 'Mostrar', valor: mostrar.value as string, opcoes: OPCOES_MOSTRAR },
+].filter((m) => m.chave === 'status' || !abertoPor.value))
+// Marcar troca; desmarcar volta ao padrão. Desmarcar o próprio padrão não muda
+// nada (o Vue não redesenha): a caixinha é remarcada aqui.
+function escolherNoMenu(chave: 'status' | 'mostrar', valor: string, caixa: HTMLInputElement) {
+  const novo = caixa.checked ? valor : FILTROS_PADRAO[chave]
+  if (chave === 'status') filtros.status = novo as FiltrosLista['status']
+  else mostrar.value = novo as typeof mostrar.value
+  caixa.checked = novo === valor
 }
 // Os filtros que a aba mostra: o Resumo só tem o período (o Status saiu em
 // 06/11/2026); a Garantia, também o status, a busca e os cartões.
@@ -512,6 +540,10 @@ function aparelhoRepetido(g: GarantiaLinha): boolean {
 const versaoHistorico = ref(0)
 // "atualizar", cadastrar e corrigir também releem o resumo.
 const versaoResumo = ref(0)
+// M-397 (03/12/2026): o símbolo do Atualizar gira também ao reler o Resumo (o
+// GarantiaResumo avisa; fora da aba dele o aviso não vale: ele já saiu da tela).
+const relendoResumo = ref(false)
+const atualizando = computed(() => carregando.value || (aba.value === 'resumo' && relendoResumo.value))
 
 // ─── detalhe e cadastro ─────────────────────────────────────────────────────
 const abertaId = ref<number | null>(null)
@@ -696,37 +728,7 @@ function aoVincularSac() {
 <template>
   <div class="space-y-4">
     <!-- M-393 (03/12/2026): só o título, sem a frase embaixo (como a Tabela de Preços). -->
-    <PageHeader title="Garantia">
-      <template #actions>
-        <Button size="sm" variant="ghost" :disabled="carregando" @click="carregar(); versaoResumo++">
-          <RefreshCw class="mr-1 size-4" :class="{ 'animate-spin': carregando }" /> atualizar
-        </Button>
-        <Button size="sm" variant="outline" :aria-expanded="regrasAbertas" @click="regrasAbertas = !regrasAbertas">
-          <Info class="mr-1 size-4" /> Como funciona
-        </Button>
-        <Button v-if="acesso.cadastra" size="sm" data-nova-garantia @click="novaGarantia()"><Plus class="mr-1 size-4" /> Nova garantia</Button>
-      </template>
-    </PageHeader>
-
-    <!-- regras (§2 e os pontos do §8, como o servidor diz) -->
-    <section v-if="regrasAbertas" class="space-y-1.5 rounded-lg border bg-muted/30 p-4 text-sm" data-regras>
-      <h2 class="font-semibold">Como a garantia é calculada</h2>
-      <ul class="list-disc space-y-1 pl-5 text-muted-foreground">
-        <li>O painel tem <strong class="text-foreground">3 partes</strong>, por departamento (Celular, Eletro, Mala — as pílulas em cima): <strong class="text-foreground">Resumo</strong> (só para administradores) — a visão por produto; <strong class="text-foreground">Garantia</strong> — todas as garantias (as vendas com nota de todas as plataformas), com a busca, os filtros e os cartões; <strong class="text-foreground">Atendimento</strong> — só o que está em atendimento agora.</li>
-        <li>A <strong class="text-foreground">data inicial</strong> é a data de entrega do pedido (não se edita). O fim da garantia = entrega + o <strong class="text-foreground">prazo do produto na Tabela de Preços › Produtos</strong> (coluna Garantia, em meses). Se o dia não existe no mês final, vale o último dia (30/11 + 3 meses = 28/02).</li>
-        <li>{{ regras.ultimo_dia_coberto ? 'A garantia vale até a data final, inclusive.' : 'A garantia termina no dia anterior à data final.' }}</li>
-        <li>Produto sem prazo na Tabela de Preços: a garantia fica sem data final, com o aviso "prazo não cadastrado". Prazo <strong class="text-foreground">0</strong> = o produto foi vendido <strong class="text-foreground">sem garantia</strong> (como o avulso): a venda fica "Sem garantia", sem data final. Se o prazo do produto aumentar, vale para todas as vendas dele; se diminuir, só para as vendas a partir da mudança (as já vendidas não encurtam); se for corrigido no mesmo dia, o valor anterior não conta (como se não tivesse existido). A mudança fica no log.</li>
-        <li>{{ regras.cadastro_antes_da_entrega ? 'Pode cadastrar antes da entrega: fica Aguardando entrega e o prazo entra sozinho quando a data aparecer.' : 'Só dá para cadastrar depois da entrega.' }}</li>
-        <li>{{ regras.garantia_por === 'nf' ? 'Uma garantia por NF (o mesmo CPF não se repete na mesma NF); os itens da NF aparecem no detalhe.' : 'Uma garantia por produto.' }}</li>
-        <li v-if="regras.vinculo_automatico">A garantia <strong class="text-foreground">cai sozinha</strong>: todo pedido com produto Uranyx que tem a nota fiscal de PRODUTO no DaVinci vira garantia (com o selo “criada sozinha pela NF”), com o nome e o CPF da nota. A nota de embalagem nunca vira garantia. Se faltar algo (CPF que é CNPJ, nota repetida), o pedido fica para o cadastro manual. As conversas do pedido (Shopee, TikTok, Mercado Livre, Amazon) entram sozinhas no histórico, com fotos e vídeos.</li>
-        <li v-else>O vínculo com o Atendimento é manual: o atendente clica em "Vincular à garantia" e busca por CPF, NF ou pedido (a busca já vem com o pedido da conversa).</li>
-        <li>{{ regras.recalcular_quando_entrega_mudar ? 'Se a data de entrega for corrigida, a garantia é recalculada sozinha (fica no log).' : 'A data de entrega corrigida depois não muda a garantia.' }}</li>
-        <li>Status: Ativa · Expirada · Aguardando entrega · Prazo não cadastrado · Sem garantia (prazo 0) — ou "Entregue — sem data no DaVinci", quando o Bling já dá o pedido como entregue mas nenhuma fonte tem a data (a Logística guarda a data só desde 15/07/2026). Na lista fica o Status do pedido no Bling; o da garantia fica no filtro, nos cartões e nos Detalhes. O CPF e a NF ficam nos Detalhes e na busca.</li>
-        <li><strong class="text-foreground">SAC do site</strong>: o atendimento abre só pelo formulário uranyx.com.br/sac (o e-mail com o protocolo, US-26-NNNN, que chega no sac@). O DaVinci liga o SAC à venda pelo nº do pedido na plataforma, depois pela nota fiscal, depois pelo CPF + produto; sem achar, ele fica em "SAC sem pedido" para ligar à mão. Na coluna Atendimento aparecem o protocolo, a data e o botão <strong class="text-foreground">Confirmar</strong> — confirmado, a venda fica "Garantia acionada" (o log guarda quem confirmou). Confirmar não manda e-mail. Os outros e-mails do sac@ continuam na fila de E-mail do Atendimento.</li>
-        <li><strong class="text-foreground">Resumo</strong>: só os produtos da Tabela de Preços › Produtos. A % é gasto ÷ saldo × 100 — saldo = base − comissão − frete − custo do produto, a conta da planilha de rentabilidade (o que sobrou), das vendas do produto; gasto = tela Reembolso (conserto + perdidos + reembolso ao cliente) de quem pediu garantia. Com o período pela data da venda, tudo é só das vendas daqueles dias. O que cada coluna conta aparece com o mouse no título dela.</li>
-        <li><strong class="text-foreground">Atendimento</strong> = só os casos com Garantia acionada (o SAC confirmado), o mais antigo em cima, com o tempo em aberto desde o formulário. A resposta ao cliente é só por e-mail, pelo sac@ com a assinatura de Cadastros › E-mails; o chat da plataforma aparece só para leitura. O caso sai quando alguém clica em "Encerrar atendimento" ou quando termina sozinho (técnico, devolução, decisão da plataforma).</li>
-      </ul>
-    </section>
+    <PageHeader title="Garantia" />
 
     <!-- departamentos em cima. M-393 (03/12/2026): as abas do tema, como na
          Tabela de Preços (.abas-padrao / .aba-padrao / .aba-ativa, do
@@ -747,14 +749,9 @@ function aoVincularSac() {
       </button>
     </div>
 
-    <!-- as abas embaixo (como as da Tabela de Preços) -->
-    <!-- As abas e, ao lado delas, o período (05/11/2026: as setas no print — "se
-         eu colocar uma data, filtra o saldo daqueles dias"). Sempre pela data da
-         venda: o "Período por" saiu ("exclua isso também"). O Atendimento não
-         tem filtro. M-393 (03/12/2026): as abas do tema, sem o fundo cinza em
-         volta, só com o nome (sem símbolo e sem o número); 16px da fileira de
-         cima (o space-y-4 da página). -->
-    <div class="flex flex-wrap items-end gap-x-4 gap-y-2" data-linha-abas>
+    <!-- as abas embaixo (como as da Tabela de Preços). M-393 (03/12/2026): as abas
+         do tema, sem o fundo cinza em volta, só com o nome (sem símbolo e sem o
+         número); 16px da fileira de cima (o space-y-4 da página). -->
     <div class="abas-padrao" role="tablist" data-abas>
       <button
         v-for="t in abasVisiveis"
@@ -770,49 +767,108 @@ function aoVincularSac() {
         {{ t.rotulo }}
       </button>
     </div>
-    <div v-if="aba !== 'atendimento'" class="flex flex-wrap items-end gap-2" data-periodo>
-      <div class="flex w-full items-end gap-2 sm:w-auto">
-        <div class="flex-1 sm:w-36 sm:flex-none">
-          <label for="gar-de" class="mb-1 block text-xs font-medium text-muted-foreground">Vendas de</label>
-          <Input id="gar-de" v-model="filtros.de" type="date" class="h-9" :max="filtros.ate || undefined" />
-        </div>
-        <div class="flex-1 sm:w-36 sm:flex-none">
-          <label for="gar-ate" class="mb-1 block text-xs font-medium text-muted-foreground">Até</label>
-          <Input id="gar-ate" v-model="filtros.ate" type="date" class="h-9" :min="filtros.de || undefined" />
-        </div>
+
+    <!-- M-397 (03/12/2026): uma barra só, embaixo das abas, no estilo da barra da
+         Tabela de Preços (tudo à esquerda, 28px, 8px entre os itens; tela estreita
+         quebra a linha). Resumo: busca | Vendas de … até … | Como funciona |
+         Atualizar | Nova garantia; Garantia (M-398): a busca dela, o Status e o
+         Mostrar, e o resto igual; Atendimento: só os botões (não tem filtro). O
+         período é sempre pela data da venda (05/11/2026: o "Período por" saiu). -->
+    <div class="flex flex-wrap items-center gap-2" data-barra>
+      <div v-if="aba !== 'atendimento'" class="relative w-96 max-w-full">
+        <Search class="absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+        <input v-if="aba === 'resumo'" v-model="resumoBusca" placeholder="Buscar por SKU ou produto..." aria-label="Buscar SKU ou produto" autocomplete="off" class="h-7 w-full rounded border bg-background py-0 pl-7 pr-2 text-sm" data-busca-produto>
+        <input v-else id="gar-busca" v-model="filtros.busca" placeholder="Buscar por nome, CPF, NF ou pedido..." aria-label="Buscar" autocomplete="off" class="h-7 w-full rounded border bg-background py-0 pl-7 pr-2 text-sm">
       </div>
-      <Button v-if="aba === 'resumo' && temFiltro" size="sm" variant="ghost" class="h-9" data-limpar-datas @click="limparFiltros">limpar datas</Button>
-    </div>
+      <!-- M-398: no visual dos menus da Tabela de Preços (Layout): o valor na dica e
+           na caixinha; fora do padrão, o botão cheio na cor do tema. -->
+      <template v-if="aba === 'garantia'">
+        <PopoverRoot v-for="m in menusDaBarra" :key="m.chave">
+          <PopoverTrigger as-child>
+            <button
+              type="button"
+              class="btn btn-sm h-7 py-0"
+              :class="m.valor !== FILTROS_PADRAO[m.chave] ? 'border-primary bg-primary text-primary-foreground hover:bg-primary hover:text-primary-foreground' : ''"
+              :aria-label="m.nome"
+              :title="`${m.nome}: ${m.opcoes.find((o) => o.value === m.valor)?.label}`"
+              :data-filtro="m.chave"
+            >
+              {{ m.nome }}
+              <ChevronDown class="ml-1 h-3 w-3" />
+            </button>
+          </PopoverTrigger>
+          <PopoverPortal>
+            <PopoverContent
+              side="bottom"
+              align="start"
+              :side-offset="4"
+              :collision-padding="8"
+              :aria-label="m.nome"
+              :data-menu="m.chave"
+              class="z-[70] max-h-[var(--reka-popover-content-available-height)] w-64 max-w-[calc(100vw-16px)] overflow-y-auto rounded-md border bg-background p-2 shadow-lg"
+            >
+              <label v-for="o in m.opcoes" :key="o.value" class="flex h-6 cursor-pointer items-center gap-2 rounded px-1 text-xs hover:bg-muted/50">
+                <input
+                  type="checkbox"
+                  class="size-4 shrink-0 accent-primary"
+                  :checked="m.valor === o.value"
+                  :data-opcao="o.value"
+                  @change="escolherNoMenu(m.chave, o.value, $event.target as HTMLInputElement)"
+                >
+                <span class="truncate">{{ o.label }}</span>
+              </label>
+            </PopoverContent>
+          </PopoverPortal>
+        </PopoverRoot>
+      </template>
+      <div v-if="aba !== 'atendimento'" class="flex flex-wrap items-center gap-2" data-periodo>
+        <div class="flex items-center gap-2">
+          <label for="gar-de" class="whitespace-nowrap text-xs text-muted-foreground">Vendas de</label>
+          <input id="gar-de" v-model="filtros.de" type="date" aria-label="Vendas de" class="h-7 rounded border bg-background px-2 py-0 text-xs" :max="filtros.ate || undefined">
+        </div>
+        <div class="flex items-center gap-2">
+          <label for="gar-ate" class="text-xs text-muted-foreground">até</label>
+          <input id="gar-ate" v-model="filtros.ate" type="date" aria-label="Até" class="h-7 rounded border bg-background px-2 py-0 text-xs" :min="filtros.de || undefined">
+        </div>
+        <button v-if="temFiltro" type="button" class="btn btn-sm btn-ghost h-7 py-0" data-limpar @click="limparFiltros">{{ aba === 'resumo' ? 'limpar datas' : 'limpar filtros' }}</button>
+      </div>
+      <button type="button" class="btn btn-sm h-7 py-0" :aria-expanded="regrasAbertas" data-como-funciona @click="regrasAbertas = !regrasAbertas">
+        <Info class="mr-1 size-4" /> Como funciona
+      </button>
+      <button type="button" class="btn btn-sm btn-primary h-7 py-0" :disabled="carregando" data-atualizar @click="carregar(); versaoResumo++">
+        <RefreshCw class="mr-1 size-4" :class="{ 'animate-spin': atualizando }" /> Atualizar
+      </button>
+      <button v-if="acesso.cadastra" type="button" class="btn btn-sm btn-primary h-7 py-0" data-nova-garantia @click="novaGarantia()">
+        <Plus class="mr-1 size-4" /> Nova garantia
+      </button>
     </div>
 
-    <!-- a barra é da aba Garantia: a busca, o Status (saiu do Resumo em
-         06/11/2026) e o "Mostrar" (o período fica ao lado das abas; a Origem
-         saiu em 05/11/2026, "excluir origem também"). O Atendimento não tem
-         filtro. -->
-    <div v-if="aba === 'garantia'" class="flex flex-wrap items-end gap-2" data-barra>
-      <div class="w-full sm:w-80">
-        <label for="gar-busca" class="mb-1 block text-xs font-medium text-muted-foreground">Buscar</label>
-        <div class="relative">
-          <Search class="absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-          <Input id="gar-busca" v-model="filtros.busca" class="h-9 pl-8" placeholder="Nome / CPF / NF / Pedido" autocomplete="off" />
-        </div>
-      </div>
-      <div class="w-[calc(50%-0.25rem)] sm:w-48">
-        <label for="gar-status" class="mb-1 block text-xs font-medium text-muted-foreground">Status</label>
-        <select id="gar-status" v-model="filtros.status" class="h-9 w-full rounded-md border bg-background px-2 text-sm">
-          <option v-for="s in FILTROS_STATUS" :key="s.value" :value="s.value">{{ s.label }}</option>
-        </select>
-      </div>
-      <div v-if="aba === 'garantia' && !abertoPor" class="w-[calc(50%-0.25rem)] sm:w-52">
-        <label for="gar-mostrar" class="mb-1 block text-xs font-medium text-muted-foreground">Mostrar</label>
-        <select id="gar-mostrar" v-model="mostrar" class="h-9 w-full rounded-md border bg-background px-2 text-sm" data-mostrar>
-          <option value="todas">todas as vendas com nota</option>
-          <option value="acionada">garantia acionada</option>
-        </select>
-      </div>
-      <Button v-if="temFiltro" size="sm" variant="ghost" class="h-9" @click="limparFiltros">limpar filtros</Button>
-    </div>
-    <p v-if="aba === 'garantia' && buscaParcialDeCpf" class="-mt-2 text-xs text-muted-foreground">Para buscar por CPF, digite os 11 dígitos (pedaço de CPF não busca).</p>
+    <!-- M-397: o conteúdo da aba (fecha antes do GarantiaDetalhe), a 13px da barra.
+         No Resumo são 12 e o 1px da moldura: a tabela fica na altura da Tabela de
+         Preços. O "Como funciona" abre aqui em cima e empurra o resto. M-398: na
+         aba Garantia, 12px entre os blocos. -->
+    <div :class="[aba === 'garantia' ? 'space-y-3' : 'space-y-4', aba === 'resumo' && !regrasAbertas ? '!mt-3' : '!mt-[13px]']" data-conteudo>
+    <!-- regras (§2 e os pontos do §8, como o servidor diz) -->
+    <section v-if="regrasAbertas" class="space-y-1.5 rounded-lg border bg-muted/30 p-4 text-sm" data-regras>
+      <h2 class="font-semibold">Como a garantia é calculada</h2>
+      <ul class="list-disc space-y-1 pl-5 text-muted-foreground">
+        <li>O painel tem <strong class="text-foreground">3 partes</strong>, por departamento (Celular, Eletro, Mala — as pílulas em cima): <strong class="text-foreground">Resumo</strong> (só para administradores) — a visão por produto; <strong class="text-foreground">Garantia</strong> — todas as garantias (as vendas com nota de todas as plataformas), com a busca, os filtros e os cartões; <strong class="text-foreground">Atendimento</strong> — só o que está em atendimento agora.</li>
+        <li>A <strong class="text-foreground">data inicial</strong> é a data de entrega do pedido (não se edita). O fim da garantia = entrega + o <strong class="text-foreground">prazo do produto na Tabela de Preços › Produtos</strong> (coluna Garantia, em meses). Se o dia não existe no mês final, vale o último dia (30/11 + 3 meses = 28/02).</li>
+        <li>{{ regras.ultimo_dia_coberto ? 'A garantia vale até a data final, inclusive.' : 'A garantia termina no dia anterior à data final.' }}</li>
+        <li>Produto sem prazo na Tabela de Preços: a garantia fica sem data final, com o aviso "prazo não cadastrado". Prazo <strong class="text-foreground">0</strong> = o produto foi vendido <strong class="text-foreground">sem garantia</strong> (como o avulso): a venda fica "Sem garantia", sem data final. Se o prazo do produto aumentar, vale para todas as vendas dele; se diminuir, só para as vendas a partir da mudança (as já vendidas não encurtam); se for corrigido no mesmo dia, o valor anterior não conta (como se não tivesse existido). A mudança fica no log.</li>
+        <li>{{ regras.cadastro_antes_da_entrega ? 'Pode cadastrar antes da entrega: fica Aguardando entrega e o prazo entra sozinho quando a data aparecer.' : 'Só dá para cadastrar depois da entrega.' }}</li>
+        <li>{{ regras.garantia_por === 'nf' ? 'Uma garantia por NF (o mesmo CPF não se repete na mesma NF); os itens da NF aparecem no detalhe.' : 'Uma garantia por produto.' }}</li>
+        <li v-if="regras.vinculo_automatico">A garantia <strong class="text-foreground">cai sozinha</strong>: todo pedido com produto Uranyx que tem a nota fiscal de PRODUTO no DaVinci vira garantia (com o selo “criada sozinha pela NF”), com o nome e o CPF da nota. A nota de embalagem nunca vira garantia. Se faltar algo (CPF que é CNPJ, nota repetida), o pedido fica para o cadastro manual. As conversas do pedido (Shopee, TikTok, Mercado Livre, Amazon) entram sozinhas no histórico, com fotos e vídeos.</li>
+        <li v-else>O vínculo com o Atendimento é manual: o atendente clica em "Vincular à garantia" e busca por CPF, NF ou pedido (a busca já vem com o pedido da conversa).</li>
+        <li>{{ regras.recalcular_quando_entrega_mudar ? 'Se a data de entrega for corrigida, a garantia é recalculada sozinha (fica no log).' : 'A data de entrega corrigida depois não muda a garantia.' }}</li>
+        <li>Status: Ativa · Expirada · Aguardando entrega · Prazo não cadastrado · Sem garantia (prazo 0) — ou "Entregue — sem data no DaVinci", quando o Bling já dá o pedido como entregue mas nenhuma fonte tem a data (a Logística guarda a data só desde 15/07/2026). Na lista fica o Status do pedido no Bling; o da garantia fica no filtro, nos cartões e nos Detalhes. O CPF e a NF ficam nos Detalhes e na busca.</li>
+        <li><strong class="text-foreground">SAC do site</strong>: o atendimento abre só pelo formulário uranyx.com.br/sac (o e-mail com o protocolo, US-26-NNNN, que chega no sac@). O DaVinci liga o SAC à venda pelo nº do pedido na plataforma, depois pela nota fiscal, depois pelo CPF + produto; sem achar, ele fica em "SAC sem pedido" para ligar à mão. Na coluna Atendimento aparecem o protocolo, a data e o botão <strong class="text-foreground">Confirmar</strong> — confirmado, a venda fica "Garantia acionada" (o log guarda quem confirmou). Confirmar não manda e-mail. Os outros e-mails do sac@ continuam na fila de E-mail do Atendimento.</li>
+        <li><strong class="text-foreground">Resumo</strong>: só os produtos da Tabela de Preços › Produtos. A % é gasto ÷ saldo × 100 — saldo = base − comissão − frete − custo do produto, a conta da planilha de rentabilidade (o que sobrou), das vendas do produto; gasto = tela Reembolso (conserto + perdidos + reembolso ao cliente) de quem pediu garantia. Com o período pela data da venda, tudo é só das vendas daqueles dias. O que cada coluna conta aparece com o mouse no título dela. Clique no número para ver só aqueles pedidos; clique na linha para ver todas as garantias do produto; clique no título da coluna para ordenar.</li>
+        <li><strong class="text-foreground">Atendimento</strong> = só os casos com Garantia acionada (o SAC confirmado), o mais antigo em cima, com o tempo em aberto desde o formulário. A resposta ao cliente é só por e-mail, pelo sac@ com a assinatura de Cadastros › E-mails; o chat da plataforma aparece só para leitura. O caso sai quando alguém clica em "Encerrar atendimento" ou quando termina sozinho (técnico, devolução, decisão da plataforma).</li>
+      </ul>
+    </section>
+
+    <p v-if="aba === 'garantia' && buscaParcialDeCpf" class="text-xs text-muted-foreground">Para buscar por CPF, digite os 11 dígitos (pedaço de CPF não busca).</p>
 
     <!-- Resumo (só admin): a visão por produto do departamento da pílula -->
     <GarantiaResumo
@@ -822,11 +878,20 @@ function aoVincularSac() {
       :filtros="filtros"
       :departamento="departamento"
       :versao="versaoResumo"
+      @relendo="relendoResumo = $event"
       @abrir="abrirProduto"
     />
 
     <template v-else>
       <template v-if="aba === 'garantia'">
+        <!-- a lista de Conversas aberta na aba Garantia: de onde ela veio e o caminho de volta (M-398: logo embaixo da barra) -->
+        <p v-if="abertoPor" class="flex flex-wrap items-center gap-2 text-xs" :data-produto-aberto="abertoPor === 'produto' ? '' : undefined" data-lista-aberta>
+          <span class="rounded-full border border-primary/40 bg-primary/5 px-2 py-0.5">
+            Produto: <strong>{{ produtoAberto || 'escolhido' }}</strong><template v-if="carregado"> · {{ total }} {{ filtros.ids?.length ? (total === 1 ? 'pedido de garantia' : 'pedidos de garantia') : (total === 1 ? 'garantia' : 'garantias') }}</template>
+          </span>
+          <button type="button" class="text-primary underline-offset-2 hover:underline" data-voltar-tabela @click="voltarParaTabela">voltar para a tabela</button>
+          <button v-if="acesso.resumo" type="button" class="text-primary underline-offset-2 hover:underline" data-voltar-resumo @click="voltarParaResumo">voltar para o resumo</button>
+        </p>
         <!-- SAC do site que o robô não ligou a nenhuma venda: ligar à mão -->
         <div v-if="sacSemPedido > 0 && !abertoPor" class="flex flex-wrap items-center gap-2 rounded-lg border border-amber-300/70 bg-amber-50/60 px-3 py-2 text-sm dark:border-amber-800/60 dark:bg-amber-900/20" data-sac-sem-pedido>
           <AlertCircle class="size-4 shrink-0 text-amber-700 dark:text-amber-300" />
@@ -853,11 +918,11 @@ function aoVincularSac() {
             </div>
           </button>
         </div>
-        <p v-if="indicadores" class="-mt-1 text-xs text-muted-foreground" data-resumo-linha>
+        <p v-if="indicadores" class="text-xs text-muted-foreground" data-resumo-linha>
           <button type="button" class="underline-offset-2 hover:underline" data-total-acionadas @click="mostrar = 'acionada'">{{ numeroBR(indicadores.acionadas) }} {{ indicadores.acionadas === 1 ? 'garantia acionada' : 'garantias acionadas' }}</button> em {{ numeroBR(indicadores.total) }} {{ indicadores.total === 1 ? 'venda com nota' : 'vendas com nota' }} ·
           <button type="button" class="underline-offset-2 hover:underline" @click="filtros.status = 'aguardando_entrega'; filtros.com_atendimento_no_mes = false">{{ indicadores.aguardando_entrega }} sem data de entrega</button>
           <template v-if="indicadores.entregue_sem_data">
-            (<button type="button" class="underline-offset-2 hover:underline" data-entregue-sem-data @click="filtros.status = 'entregue_sem_data'; filtros.com_atendimento_no_mes = false">{{ indicadores.entregue_sem_data }} já {{ indicadores.entregue_sem_data === 1 ? 'entregue' : 'entregues' }} no Bling</button>)
+            (<button type="button" class="underline-offset-2 hover:underline" data-entregue-sem-data @click="filtros.status = 'entregue_sem_data'; filtros.com_atendimento_no_mes = false">{{ indicadores.entregue_sem_data }} já {{ indicadores.entregue_sem_data === 1 ? 'entregue' : 'entregues' }}</button>)
           </template> ·
           <button type="button" class="underline-offset-2 hover:underline" @click="filtros.status = 'expirada'; filtros.com_atendimento_no_mes = false">{{ indicadores.expiradas }} expiradas</button>
           <template v-if="indicadores.sem_garantia"> ·
@@ -865,21 +930,9 @@ function aoVincularSac() {
           </template>
         </p>
       </template>
-      <p v-else class="-mt-1 text-xs text-muted-foreground" data-atendimento-explica>
-        Só os casos do SAC do site com a garantia acionada (o Confirmar da aba Garantia) — o mais antigo em cima; a resposta é por e-mail. Sai quando alguém encerra ou quando o caso termina sozinho.
-      </p>
 
       <p v-if="erro" role="alert" class="flex items-center gap-2 text-sm text-destructive">
         <AlertCircle class="size-4" /> {{ erro }} <button type="button" class="underline" @click="carregar()">tentar de novo</button>
-      </p>
-
-      <!-- a lista de Conversas aberta na aba Garantia: de onde ela veio e o caminho de volta -->
-      <p v-if="aba === 'garantia' && abertoPor" class="-mt-1 flex flex-wrap items-center gap-2 text-xs" :data-produto-aberto="abertoPor === 'produto' ? '' : undefined" data-lista-aberta>
-        <span class="rounded-full border border-primary/40 bg-primary/5 px-2 py-0.5">
-          Produto: <strong>{{ produtoAberto || 'escolhido' }}</strong><template v-if="carregado"> · {{ total }} {{ filtros.ids?.length ? (total === 1 ? 'pedido de garantia' : 'pedidos de garantia') : (total === 1 ? 'garantia' : 'garantias') }}</template>
-        </span>
-        <button type="button" class="text-primary underline-offset-2 hover:underline" data-voltar-tabela @click="voltarParaTabela">voltar para a tabela</button>
-        <button v-if="acesso.resumo" type="button" class="text-primary underline-offset-2 hover:underline" data-voltar-resumo @click="voltarParaResumo">voltar para o resumo</button>
       </p>
 
       <!-- carregando / pedido sem garantia / vazio -->
@@ -980,21 +1033,42 @@ function aoVincularSac() {
       </div>
 
       <template v-else-if="carregado">
-        <!-- tabela (tela larga): as 10 colunas de 06/11/2026, na ordem da especificação -->
-        <div class="hidden overflow-x-auto rounded-lg border md:block">
-          <table ref="tabelaTopo" class="w-full text-sm" data-tabela-garantias>
-            <thead class="bg-muted">
-              <tr class="text-left">
-                <th class="px-3 py-2.5 font-medium" title="o nome do comprador na venda, sem o apelido">Nome</th>
-                <th class="px-3 py-2.5 font-medium" title="o número do pedido no Bling">Pedido</th>
-                <th class="px-3 py-2.5 font-medium">Plataforma</th>
-                <th class="px-3 py-2.5 font-medium" title="a conta que vendeu">Conta</th>
-                <th class="px-3 py-2.5 font-medium" title="o nome do produto na Tabela de Preços › Produtos, pelo SKU">Produto</th>
-                <th class="px-3 py-2.5 font-medium" title="a data de entrega (o início da garantia)">Entrega</th>
-                <th class="px-3 py-2.5 font-medium" title="o prazo da garantia do produto (Tabela de Preços › Produtos)">Garantia</th>
-                <th class="whitespace-nowrap px-3 py-2.5 font-medium" title="os dias que faltam da garantia, contados da entrega pelo prazo do produto (a data final fica no balão)">Prazo de garantia</th>
-                <th class="whitespace-nowrap px-3 py-2.5 font-medium" title="a situação do pedido no Bling">Status do pedido</th>
-                <th class="px-3 py-2.5 font-medium" title="o SAC do site: protocolo e Confirmar; confirmado, Garantia acionada">Atendimento</th>
+        <!-- M-400 (03/12/2026): a troca de página em cima da tabela (e dos cartões do
+             celular), fora do bloco dela. -->
+        <div v-if="paginado" class="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground" data-paginacao>
+          <span>{{ numeroBR(total ? (pagina - 1) * LIMITE_PAGINA + 1 : 0) }}–{{ numeroBR((pagina - 1) * LIMITE_PAGINA + itens.length) }} de {{ numeroBR(total) }}</span>
+          <div v-if="totalPaginas > 1" class="flex items-center gap-2">
+            <button type="button" class="inline-flex items-center rounded-md border px-2 py-1 text-sm hover:bg-muted disabled:opacity-50" :disabled="pagina <= 1 || carregando" aria-label="página anterior" data-pagina-anterior @click="irParaPagina(pagina - 1)">
+              <ChevronLeft class="h-4 w-4" />
+            </button>
+            <span class="text-sm" data-pagina>Página {{ numeroBR(pagina) }} de {{ numeroBR(totalPaginas) }}</span>
+            <button type="button" class="inline-flex items-center rounded-md border px-2 py-1 text-sm hover:bg-muted disabled:opacity-50" :disabled="pagina >= totalPaginas || carregando" aria-label="próxima página" data-pagina-proxima @click="irParaPagina(pagina + 1)">
+              <ChevronRight class="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+
+        <!-- tabela (tela larga): as 10 colunas de 06/11/2026, na ordem da especificação.
+             M-400 (03/12/2026): .tabela-padrao (globals.css), como na Tabela de Preços:
+             cabeçalho (24px) e linha com o mouse na cor do tema, células 12px pretas no
+             centro (Nome à esquerda), linhas de 34px, só o traço horizontal e uma moldura
+             só; cada célula numa linha (não cabendo, rola de lado dentro da moldura). O
+             vermelho da vencida e os selos ficam; a linha aberta leva aria-selected="true"
+             (mantém a cor dela com o mouse em cima). -->
+        <div class="hidden overflow-x-auto rounded border-[0.75px] md:block">
+          <table class="tabela-padrao w-full border-collapse whitespace-nowrap text-xs" data-tabela-garantias>
+            <thead>
+              <tr>
+                <th class="h-6 w-[20%] whitespace-nowrap px-1.5 py-0" title="o nome do comprador na venda, sem o apelido">Nome</th>
+                <th class="h-6 whitespace-nowrap px-1.5 py-0" title="o número do pedido">Pedido</th>
+                <th class="h-6 whitespace-nowrap px-1.5 py-0">Plataforma</th>
+                <th class="h-6 whitespace-nowrap px-1.5 py-0" title="a conta que vendeu">Conta</th>
+                <th class="h-6 w-[21%] whitespace-nowrap px-1.5 py-0" title="o nome do produto na Tabela de Preços › Produtos, pelo SKU">Produto</th>
+                <th class="h-6 whitespace-nowrap px-1.5 py-0" title="a data de entrega (o início da garantia)">Entrega</th>
+                <th class="h-6 whitespace-nowrap px-1.5 py-0" title="o prazo da garantia do produto (Tabela de Preços › Produtos)">Garantia</th>
+                <th class="h-6 whitespace-nowrap px-1.5 py-0" title="os dias que faltam da garantia, contados da entrega pelo prazo do produto (a data final fica no balão)">Prazo de garantia</th>
+                <th class="h-6 whitespace-nowrap px-1.5 py-0" title="a situação do pedido">Status do pedido</th>
+                <th class="h-6 whitespace-nowrap px-1.5 py-0" title="o SAC do site: protocolo e Confirmar; confirmado, Garantia acionada">Atendimento</th>
               </tr>
             </thead>
             <tbody>
@@ -1002,48 +1076,50 @@ function aoVincularSac() {
                 v-for="g in itens"
                 :key="g.id"
                 tabindex="0"
-                class="cursor-pointer border-t align-top hover:bg-muted/40 focus:outline-none focus-visible:bg-muted/60"
+                class="h-[34px] cursor-pointer focus:outline-none focus-visible:bg-muted/60"
                 :class="abertaId === g.id ? 'bg-muted/50' : ''"
+                :aria-selected="abertaId === g.id ? 'true' : undefined"
                 :aria-label="`abrir a garantia de ${nomeDaLinha(g)}`"
                 :data-linha-garantia="g.id"
                 @click="abrir(g.id)"
                 @keydown.enter="abrir(g.id)"
               >
-                <td class="px-3 py-2.5 font-medium" data-nome>{{ nomeDaLinha(g) }}</td>
-                <td class="whitespace-nowrap px-3 py-2.5 font-mono text-xs" data-pedido-bling>{{ g.pedido_bling }}</td>
-                <td class="whitespace-nowrap px-3 py-2.5 text-xs" data-plataforma>{{ nomePlataforma(g.plataforma) || '—' }}</td>
-                <td class="max-w-[180px] truncate px-3 py-2.5 text-xs" :title="g.conta || ''" data-loja>{{ g.conta || '—' }}</td>
-                <td class="max-w-[220px] px-3 py-2.5 text-xs" data-produto>
-                  <span class="break-words">{{ g.produto_nome || '—' }}</span>
+                <td class="px-1.5 py-1" data-nome>{{ nomeDaLinha(g) }}</td>
+                <td class="px-1.5 py-1" data-pedido-bling>{{ g.pedido_bling }}</td>
+                <td class="px-1.5 py-1" data-plataforma>{{ nomePlataforma(g.plataforma) || '—' }}</td>
+                <td class="px-1.5 py-1" data-loja>{{ g.conta || '—' }}</td>
+                <td class="px-1.5 py-1" data-produto>
+                  {{ g.produto_nome || '—' }}
                   <span v-if="g.produto_nome && g.produto_na_tabela === false" class="ml-1 inline-flex items-center gap-0.5 rounded-full border border-amber-300 bg-amber-50 px-1.5 py-px text-[10px] text-amber-800 dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-300" title="o SKU não está na Tabela de Preços › Produtos: o nome é o da nota fiscal" data-produto-fora>fora da Tabela</span>
                 </td>
-                <td class="whitespace-nowrap px-3 py-2.5 tabular-nums" data-entrega>{{ g.data_inicio ? dataCurta(g.data_inicio) : g.entregue_sem_data ? 'sem data' : '—' }}</td>
+                <td class="px-1.5 py-1 tabular-nums" data-entrega>{{ g.data_inicio ? dataCurta(g.data_inicio) : g.entregue_sem_data ? 'sem data' : '—' }}</td>
                 <!-- 06/11/2026 (Eduardo: "aqui vai garantia e prazo de garantia, baseado nela"):
                      Garantia = o prazo do produto; Prazo de garantia = os dias que faltam por ele. -->
-                <td class="whitespace-nowrap px-3 py-2.5 tabular-nums" data-garantia>
-                  <span v-if="vendidoSemGarantia(g)" class="text-muted-foreground" title="o produto foi vendido sem garantia (prazo 0 na Tabela de Preços › Produtos)" data-sem-garantia>sem garantia</span>
+                <td class="px-1.5 py-1 tabular-nums" data-garantia>
+                  <span v-if="vendidoSemGarantia(g)" title="o produto foi vendido sem garantia (prazo 0 na Tabela de Preços › Produtos)" data-sem-garantia>sem garantia</span>
                   <template v-else-if="g.garantia_meses">{{ textoMeses(g.garantia_meses) }}</template>
-                  <span v-else class="text-amber-700 dark:text-amber-300" title="prazo não cadastrado na Tabela de Preços › Produtos" data-sem-prazo>— <AlertCircle class="inline size-3.5" aria-label="prazo não cadastrado" /></span>
+                  <span v-else title="prazo não cadastrado na Tabela de Preços › Produtos" data-sem-prazo>— <AlertCircle class="inline size-3.5" aria-label="prazo não cadastrado" /></span>
                 </td>
-                <td class="whitespace-nowrap px-3 py-2.5 tabular-nums" data-prazo-garantia>
-                  <span v-if="g.garantia_meses" :class="TOM_DIAS[diasDaGarantia(g, hoje).tom]" :title="diasDaGarantia(g, hoje).titulo" data-garantia-dias>{{ diasDaGarantia(g, hoje).texto }}</span>
+                <td class="px-1.5 py-1 tabular-nums" data-prazo-garantia>
+                  <span v-if="g.garantia_meses" :class="diasDaGarantia(g, hoje).tom === 'vencida' ? TOM_DIAS.vencida : ''" :title="diasDaGarantia(g, hoje).titulo" data-garantia-dias>{{ diasDaGarantia(g, hoje).texto }}</span>
                   <template v-else>—</template>
                 </td>
-                <td class="whitespace-nowrap px-3 py-2.5 text-xs" data-status-pedido>{{ g.status_pedido || '—' }}</td>
-                <td class="px-3 py-2.5 text-xs" data-atendimento-sac>
-                  <template v-if="situacaoDoSac(g.sac) === 'recebido' && g.sac">
-                    <div class="whitespace-nowrap font-mono">{{ g.sac.protocolo }}</div>
-                    <div class="whitespace-nowrap text-muted-foreground">{{ dataBR(g.sac.recebido_em) }}</div>
-                    <Button v-if="acesso.registra" size="sm" class="mt-1 h-7" :disabled="confirmando === g.sac.id" data-confirmar-sac @click.stop="confirmar(g)" @keydown.enter.stop>
-                      <Loader2 v-if="confirmando === g.sac.id" class="mr-1 size-3.5 animate-spin" /> Confirmar
-                    </Button>
-                  </template>
-                  <template v-else-if="situacaoDoSac(g.sac) === 'acionada' && g.sac">
-                    <span class="inline-block whitespace-nowrap rounded-full border border-emerald-400/60 bg-emerald-50 px-2 py-0.5 text-[10px] font-medium text-emerald-800 dark:border-emerald-500/40 dark:bg-emerald-500/15 dark:text-emerald-300" :title="`${g.sac.protocolo} · confirmado em ${dataHoraBR(g.sac.confirmado_em)}${g.sac.confirmado_por ? ` por ${g.sac.confirmado_por.nome}` : ''}`" data-garantia-acionada>Garantia acionada</span>
-                    <div>
-                      <button type="button" class="whitespace-nowrap text-primary underline-offset-2 hover:underline" data-abrir-caso @click.stop="abrirCaso(g)" @keydown.enter.stop>{{ g.sac.encerrado_em ? 'ver o caso (encerrado)' : 'abrir o caso' }}</button>
-                    </div>
-                  </template>
+                <td class="px-1.5 py-1" data-status-pedido>{{ g.status_pedido || '—' }}</td>
+                <td class="px-1.5 py-1" data-atendimento-sac>
+                  <span v-if="g.sac" class="inline-flex items-center gap-2">
+                    <template v-if="situacaoDoSac(g.sac) === 'recebido'">
+                      <span>{{ g.sac.protocolo }}</span>
+                      <span>{{ dataBR(g.sac.recebido_em) }}</span>
+                      <Button v-if="acesso.registra" size="sm" class="h-6 px-2 text-xs" :disabled="confirmando === g.sac.id" data-confirmar-sac @click.stop="confirmar(g)" @keydown.enter.stop>
+                        <Loader2 v-if="confirmando === g.sac.id" class="mr-1 size-3.5 animate-spin" /> Confirmar
+                      </Button>
+                    </template>
+                    <template v-else>
+                      <span class="inline-block rounded-full border border-emerald-400/60 bg-emerald-50 px-2 py-0.5 text-[10px] font-medium text-emerald-800 dark:border-emerald-500/40 dark:bg-emerald-500/15 dark:text-emerald-300" :title="`${g.sac.protocolo} · confirmado em ${dataHoraBR(g.sac.confirmado_em)}${g.sac.confirmado_por ? ` por ${g.sac.confirmado_por.nome}` : ''}`" data-garantia-acionada>Garantia acionada</span>
+                      <button type="button" class="text-primary underline-offset-2 hover:underline" data-abrir-caso @click.stop="abrirCaso(g)" @keydown.enter.stop>{{ g.sac.encerrado_em ? 'ver o caso (encerrado)' : 'abrir o caso' }}</button>
+                    </template>
+                  </span>
+                  <template v-else>—</template>
                 </td>
               </tr>
             </tbody>
@@ -1084,19 +1160,7 @@ function aoVincularSac() {
           </li>
         </ul>
 
-        <div v-if="paginado" class="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground" data-paginacao>
-          <span>{{ numeroBR(total ? (pagina - 1) * LIMITE_PAGINA + 1 : 0) }}–{{ numeroBR((pagina - 1) * LIMITE_PAGINA + itens.length) }} de {{ numeroBR(total) }}</span>
-          <div v-if="totalPaginas > 1" class="flex items-center gap-2">
-            <button type="button" class="inline-flex items-center rounded-md border px-2 py-1 text-sm hover:bg-muted disabled:opacity-50" :disabled="pagina <= 1 || carregando" aria-label="página anterior" data-pagina-anterior @click="irParaPagina(pagina - 1)">
-              <ChevronLeft class="h-4 w-4" />
-            </button>
-            <span class="text-sm" data-pagina>Página {{ numeroBR(pagina) }} de {{ numeroBR(totalPaginas) }}</span>
-            <button type="button" class="inline-flex items-center rounded-md border px-2 py-1 text-sm hover:bg-muted disabled:opacity-50" :disabled="pagina >= totalPaginas || carregando" aria-label="próxima página" data-pagina-proxima @click="irParaPagina(pagina + 1)">
-              <ChevronRight class="h-4 w-4" />
-            </button>
-          </div>
-        </div>
-        <div v-else class="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+        <div v-if="!paginado" class="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
           <span>{{ itens.length }} de {{ total }}</span>
           <Button v-if="itens.length < total" size="sm" variant="outline" :disabled="carregandoMais" @click="carregarMais">
             <Loader2 v-if="carregandoMais" class="mr-1 size-4 animate-spin" /> carregar mais {{ Math.min(LIMITE_PAGINA, total - itens.length) }}
@@ -1104,6 +1168,7 @@ function aoVincularSac() {
         </div>
       </template>
     </template>
+    </div>
 
     <GarantiaDetalhe
       v-if="abertaId !== null && !formAberto"

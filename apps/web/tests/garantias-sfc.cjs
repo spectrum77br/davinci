@@ -50,8 +50,17 @@ const E = scriptDe('../components/AtendimentoEmailResposta.vue')
 
 // ─── harness: o <script setup> de verdade, com as auto-importações falsas ────
 const icone = { render: () => Vue.h('i') }
+// O Popover do reka-ui (M-398: os menus da barra) como dublê: fechado, o menu não vai à página;
+// com `menusAbertos`, aparece no lugar.
+let menusAbertos = false
+const passa = { inheritAttrs: false, setup: (_p, { slots }) => () => slots.default?.() }
+const REKA = {
+  PopoverRoot: passa, PopoverTrigger: passa, PopoverPortal: passa,
+  PopoverContent: { inheritAttrs: false, setup: (_p, { slots, attrs }) => () => (menusAbertos ? Vue.h('div', attrs, slots.default?.()) : null) },
+}
 function requerer(nome) {
   if (nome === 'lucide-vue-next') return new Proxy({}, { get: () => icone })
+  if (nome === 'reka-ui') return REKA
   if (nome === '@vueuse/core') return { onKeyStroke: () => {}, useMediaQuery: () => Vue.ref(true) }
   if (nome === '~/lib/garantias') return L
   if (nome === '~/components/AtendimentoPlataforma.vue') return P
@@ -1054,6 +1063,58 @@ async function testarPagina() {
     assert.deepEqual(p.replaces.at(-1).query, { aba: 'garantia', dept: 'eletro', garantia: '7' })
   }
 
+  // M-398 (03/12/2026): os menus Status e Mostrar da barra. Cada opção pede ao servidor o que o <select> pedia;
+  // marcar outra troca; desmarcar volta ao padrão; desmarcar o padrão não muda nada (a caixinha volta marcada).
+  {
+    const p = pagina(ADMIN, { aba: 'garantia' })
+    const { m } = p
+    await m.montar()
+    await espera(0)
+    const clicar = async (chave, valor) => {
+      const caixa = { checked: m.estado.menusDaBarra.find((x) => x.chave === chave).valor !== valor }
+      m.estado.escolherNoMenu(chave, valor, caixa)
+      await espera(0)
+      return caixa.checked
+    }
+    const base = { limite: 100, offset: 0, departamento: 'celular' }
+    for (const { value } of L.FILTROS_STATUS.slice(1)) {
+      const n = p.listas().length
+      assert.equal(await clicar('status', value), true)
+      assert.equal(p.listas().length, n + 1, `${value}: uma leitura`)
+      assert.deepEqual(p.corpo(), { ...base, status: value })
+    }
+    assert.equal(await clicar('status', 'sem_garantia'), false, 'desmarcar')
+    assert.equal(m.estado.filtros.status, 'todos', 'volta ao padrão')
+    assert.deepEqual(p.corpo(), base)
+    assert.equal(await clicar('mostrar', 'acionada'), true)
+    assert.deepEqual(p.corpo(), { ...base, mostrar: 'acionada' })
+    assert.equal(await clicar('mostrar', 'acionada'), false, 'desmarcar')
+    assert.deepEqual([m.estado.mostrar, p.corpo()], ['todas', base])
+    const n = p.listas().length
+    assert.deepEqual([await clicar('status', 'todos'), await clicar('mostrar', 'todas')], [true, true], 'sempre há um valor')
+    assert.deepEqual([m.estado.filtros.status, m.estado.mostrar, p.listas().length], ['todos', 'todas', n])
+    // Junto com a busca e as datas; e fica ao trocar de departamento, como hoje.
+    await clicar('status', 'ativa')
+    await clicar('mostrar', 'acionada')
+    m.estado.filtros.de = '2026-11-01'
+    m.estado.filtros.busca = 'maria'
+    await espera(350)
+    const junto = { limite: 100, offset: 0, busca: 'maria', status: 'ativa', periodo: 'venda', de: '2026-11-01', mostrar: 'acionada' }
+    assert.deepEqual(p.corpo(), { ...junto, departamento: 'celular' })
+    m.estado.trocarDepartamento('eletro')
+    await espera(0)
+    assert.deepEqual(p.corpo(), { ...junto, departamento: 'eletro' })
+    const valores = () => m.estado.menusDaBarra.map((x) => [x.chave, x.valor])
+    assert.deepEqual(valores(), [['status', 'ativa'], ['mostrar', 'acionada']])
+    // O clique no Resumo volta o Status a Todos (o Mostrar é da Tabela); os quadros também escolhem pelo menu.
+    m.estado.abrirProduto({ nome: 'A17 pro max', chave: 'tabela:1' })
+    await espera(0)
+    assert.deepEqual(valores(), [['status', 'todos']])
+    m.estado.voltarParaTabela()
+    m.estado.clicarCartao('vence_30d')
+    assert.deepEqual(valores(), [['status', 'vence_30d'], ['mostrar', 'acionada']])
+  }
+
   // O que fica para trás na aba Garantia não vale no Resumo (revisão 04/11): o
   // CPF da busca (escondida lá) não volta no "atualizar" — contaria no teto e
   // no log —, e o cartão "Atendimentos no mês" não corta a lista que o Resumo abre.
@@ -1275,6 +1336,9 @@ async function testarPagina() {
   }
   const abertura = (h, attr) => [...h.matchAll(/<(?:button|div|span|th|p)\b[^>]*>/g)].map((x) => x[0]).filter((t) => t.includes(attr))
   const classe = (tag) => (/ class="([^"]*)"/.exec(tag || '') || [])[1] || ''
+  // M-397: os itens da barra, na ordem (o campo entre colchetes, pelo aria-label).
+  const itensDaBarra = (h) => [...h.slice(h.indexOf('data-barra'), h.indexOf('data-conteudo')).matchAll(/<input\b([^>]*)>|<(label|button)\b[^>]*>([\s\S]*?)<\/\2>/g)]
+    .map((x) => (x[2] ? texto(x[3]) : `[${(/aria-label="([^"]*)"/.exec(x[1]) || [])[1]}]`))
   // O admin no Resumo: as pílulas (com os números) e as abas, como na Tabela de Preços; o Resumo lê o /resumo.
   {
     const t = await abrir(ADMIN)
@@ -1282,7 +1346,8 @@ async function testarPagina() {
     // M-393 (03/12/2026): o título é só "Garantia", sem a frase embaixo (PageHeader sem description).
     assert.match(h, /<h1>Garantia<\/h1>/)
     assert.ok(!/Painel de Garantia|Garantias dos produtos Uranyx/.test(h), 'sem o nome antigo e sem a frase')
-    assert.match(sfc('../pages/garantias.vue').descriptor.template.content, /<PageHeader title="Garantia">/, 'o PageHeader só com o título')
+    assert.match(sfc('../pages/garantias.vue').descriptor.template.content, /<PageHeader title="Garantia" \/>/, 'o PageHeader só com o título (M-397: os botões foram para a barra)')
+    assert.equal(texto((h.match(/<header>([\s\S]*?)<\/header>/) || [])[1] || ''), 'Garantia', 'nada ao lado do título')
     assert.ok(!/<PageHeader[^>]*description=/.test(sfc('../pages/garantias.vue').descriptor.template.content), 'sem description')
     assert.match(h, /data-nova-garantia/)
     // As duas fileiras nas abas do tema, como na Tabela de Preços (.abas-padrao/.aba-padrao/.aba-ativa):
@@ -1344,16 +1409,47 @@ async function testarPagina() {
     assert.ok(t.chamadas.some((c) => c.url === '/api/garantias/resumo'), 'o admin lê o /resumo')
     assert.ok(!t.chamadas.some((c) => c.url === '/api/garantias/lista'), 'no Resumo a lista não é lida (M-393)')
     assert.ok(!/id="gar-busca"/.test(h), 'a busca é da aba Garantia')
-    assert.ok(!/id="gar-status"/.test(h), 'o Resumo não tem o filtro Status (06/11/2026)')
-    assert.ok(!/data-barra/.test(h), 'nem a barra (só o período, ao lado das abas)')
+    assert.ok(!/data-filtro=/.test(h), 'o Resumo não tem o Status (06/11/2026) nem o Mostrar')
     assert.ok(!/data-ver-todos|Ver todos os pedidos de garantia/.test(h), 'nem o "Ver todos os pedidos de garantia" (06/11/2026)')
-    // O período ao lado das abas (05/11/2026), sempre pela data da venda: o
-    // "Período por" saiu ("exclua isso também"); ficam só as datas.
-    const linhaAbas = (h.match(/data-linha-abas[^>]*>([\s\S]*?)data-garantia-resumo/) || [])[1] || ''
-    assert.match(linhaAbas, /data-abas[\s\S]*data-periodo[\s\S]*id="gar-de"[\s\S]*id="gar-ate"/, 'o período fica ao lado das abas')
+    // M-397 (03/12/2026): a barra do Resumo, embaixo das abas: a busca, o período (sempre pela data da
+    // venda, 05/11/2026: o "Período por" saiu) e os três botões, nessa ordem.
+    assert.deepEqual(itensDaBarra(h), ['[Buscar SKU ou produto]', 'Vendas de', '[Vendas de]', 'até', '[Até]', 'Como funciona', 'Atualizar', 'Nova garantia'])
+    assert.match(h, /data-abas[\s\S]*data-barra[\s\S]*data-conteudo[\s\S]*data-garantia-resumo/, 'abas, barra e o conteúdo, nessa ordem')
+    assert.match(h, /placeholder="Buscar por SKU ou produto\.\.\."/)
     assert.ok(!/id="gar-periodo"|Período por/.test(h), 'sem o "Período por"')
     assert.ok(!/id="gar-origem"|data-origem/.test(h), 'sem a Origem (05/11/2026, "excluir origem também")')
-    assert.match(linhaAbas, /<label for="gar-de"[^>]*>Vendas de<\/label>/)
+    // As classes da barra da Tabela de Preços: 28px, 12px/500; o Atualizar e o Nova garantia na cor do tema.
+    assert.equal(classe(abertura(h, 'data-barra')[0]), 'flex flex-wrap items-center gap-2')
+    assert.equal(classe(abertura(h, 'data-como-funciona')[0]), 'btn btn-sm h-7 py-0')
+    for (const b of ['data-atualizar', 'data-nova-garantia']) assert.equal(classe(abertura(h, b)[0]), 'btn btn-sm btn-primary h-7 py-0', b)
+    // 384px, no máximo a largura da tela; os campos com 28px e o nome no aria-label (itensDaBarra).
+    assert.equal(classe((/<div[^>]*>(?=<i [^>]*><\/i><input[^>]*data-busca-produto)/.exec(h) || [])[0]), 'relative w-96 max-w-full')
+    for (const campo of h.match(/<input\b[^>]*>/g)) assert.match(classe(campo), /^h-7 (w-full )?rounded border /)
+    // O "limpar datas" só com data, ao lado delas.
+    assert.ok(!/data-limpar/.test(h))
+    t.cx.estado.filtros.de = '2026-11-01'
+    assert.deepEqual(itensDaBarra(await t.h()).slice(3, 6), ['até', '[Até]', 'limpar datas'])
+    t.cx.estado.filtros.de = ''
+    // O símbolo do Atualizar gira ao reler o Resumo (o GarantiaResumo avisa); fora do Resumo o aviso não vale.
+    {
+      const gira = (x) => /animate-spin/.test((/<button[^>]*data-atualizar[^>]*>[\s\S]*?<\/button>/.exec(x) || [])[0])
+      await espera(0)
+      assert.equal(t.cx.estado.relendoResumo, false, 'o Resumo já chegou')
+      assert.equal(gira(await t.h()), false)
+      t.cx.estado.relendoResumo = true
+      const lendo = await t.h()
+      assert.equal(gira(lendo), true, 'relendo: gira')
+      assert.ok(!/data-atualizar[^>]* disabled|disabled[^>]* data-atualizar/.test(lendo), 'e continua clicável, como era')
+      await espera(0)
+      t.cx.estado.relendoResumo = true
+      t.cx.estado.aba = 'atendimento'
+      assert.equal(gira(await t.h()), false, 'saiu do Resumo no meio da leitura: não fica girando')
+      t.cx.estado.aba = 'resumo'
+      t.cx.estado.relendoResumo = false
+      const tpl = sfc('../pages/garantias.vue').descriptor.template.content
+      assert.match(tpl, /<GarantiaResumo[^>]*v-model:busca="resumoBusca"[^>]*@relendo="relendoResumo = \$event"/)
+      assert.match(tpl, /<input v-if="aba === 'resumo'" v-model="resumoBusca"[^>]*data-busca-produto/, 'o campo da barra é a busca do Resumo')
+    }
     assert.equal(t.cx.estado.filtros.periodo, 'venda')
     assert.equal(L.FILTROS_PADRAO.periodo, 'venda')
     assert.ok(!/data-indicadores/.test(h), 'os cartões são da aba Garantia')
@@ -1365,6 +1461,8 @@ async function testarPagina() {
     for (const trecho of ['3 partes', 'Resumo (só para administradores)', 'só os produtos da Tabela de Preços › Produtos', 'A % é gasto ÷ saldo × 100',
       'saldo = base − comissão − frete − custo do produto, a conta da planilha de rentabilidade (o que sobrou)',
       'Com o período pela data da venda, tudo é só das vendas daqueles dias',
+      // M-397: o que a frase do Resumo explicava.
+      'Clique no número para ver só aqueles pedidos; clique na linha para ver todas as garantias do produto; clique no título da coluna para ordenar.',
       'gasto = tela Reembolso (conserto + perdidos + reembolso ao cliente) de quem pediu garantia',
       'O fim da garantia = entrega + o prazo do produto na Tabela de Preços › Produtos (coluna Garantia, em meses)',
       'Se o prazo do produto aumentar, vale para todas as vendas dele; se diminuir, só para as vendas a partir da mudança',
@@ -1378,6 +1476,10 @@ async function testarPagina() {
       assert.ok(regras.includes(trecho), `Como funciona: ${trecho}`)
     }
     assert.ok(!/Seguiram ÷ Vendidas/.test(regras))
+    // M-397: o quadro abre embaixo da barra e em cima do conteúdo (13px da barra; as abas e a barra não saem do lugar).
+    assert.match(hr, /data-abas[\s\S]*data-barra[\s\S]*data-conteudo[^>]*>\s*<section[^>]*data-regras[\s\S]*data-garantia-resumo/)
+    assert.deepEqual([classe(abertura(h, 'data-conteudo')[0]), classe(abertura(hr, 'data-conteudo')[0])], ['space-y-4 !mt-3', 'space-y-4 !mt-[13px]'], 'sem o quadro: 12px e o 1px da moldura da tabela')
+    assert.ok(!/Bling/.test(texto((/<li><strong[^>]*>Resumo<\/strong>[\s\S]*?<\/li>/.exec(hr) || [])[0] || 'Bling')), 'o que entrou não cita o Bling')
     assert.ok(!/hardware|software/i.test(texto((hr.match(/data-regras[^>]*>([\s\S]*?)<\/section>/) || [])[1] || '')), 'o "Como funciona" sem hardware/software')
     assert.ok(!/hardware|software/i.test(texto(hr.match(/<header[\s\S]*?<\/header>/)?.[0] || '')), 'o cabeçalho também')
   }
@@ -1407,6 +1509,83 @@ async function testarPagina() {
       listaGarantia = null
     }
   }
+  // M-400 (03/12/2026): a tabela da aba Garantia no padrão da Tabela de Preços e a troca de página em cima dela.
+  {
+    const base = { ...LINHA, sac: null }
+    const itens = [
+      // O exemplo do pedido: sem data de entrega, sem garantia, sem prazo e sem SAC.
+      { ...base, id: 21, data_inicio: null, garantia_meses: 0, fim_garantia: null },
+      // Nada preenchido: "—"; sem prazo cadastrado: o aviso (!).
+      { ...base, id: 22, plataforma: null, conta: null, produto_nome: null, data_inicio: null, garantia_meses: null, fim_garantia: null, status_pedido: null },
+      { ...base, id: 23, data_inicio: null, fim_garantia: null },
+      { ...base, id: 24, fim_garantia: '2026-11-20' },
+      { ...base, id: 25, fim_garantia: '2026-11-01' },
+      { ...base, id: 26, produto_na_tabela: false, sac: SAC_RECEBIDO },
+      { ...base, id: 27, sac: { ...SAC_ACIONADO, encerrado_em: '2026-11-30T10:00:00Z' } },
+    ]
+    const aTabela = (h) => (h.match(/<table[^>]*data-tabela-garantias[\s\S]*?<\/table>/) || [])[0] || ''
+    const celulas = (tab, id) => [...((new RegExp(`<tr[^>]*data-linha-garantia="${id}"[^>]*>([\\s\\S]*?)</tr>`).exec(tab) || [])[1] || '').matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].map((x) => texto(x[1]))
+    const daLinha = (tab, id) => (new RegExp(`<tr[^>]*data-linha-garantia="${id}"[^>]*>`).exec(tab) || [''])[0]
+    listaGarantia = { ...LISTA, itens, total: 250 }
+    try {
+      const t = await abrir(REGISTRA_CONSULTA, { aba: 'garantia' })
+      const h = await t.h()
+      const tab = aTabela(h)
+      // Vazio é "—", também na Atendimento (só quando a célula não tem nada); o texto que hoje existe fica.
+      assert.deepEqual(celulas(tab, 21), ['João Silva', '55001', 'Mercado Livre', 'Loja X', 'A17 pro max', '—', 'sem garantia', '—', 'Atendido', '—'])
+      assert.deepEqual(celulas(tab, 22), ['João Silva', '55001', '—', '—', '—', '—', '—', '—', '—', '—'])
+      assert.deepEqual([23, 24, 25].map((id) => celulas(tab, id)[7]), ['aguarda entrega', '16 dias', 'vencida há 3 dias'])
+      assert.deepEqual([26, 27].map((id) => celulas(tab, id)[9]), ['US-26-0031 03/11/2026 Confirmar', 'Garantia acionada ver o caso (encerrado)'])
+      assert.match(sfc('../pages/garantias.vue').descriptor.template.content, /<template v-else>—<\/template>\s*<\/td>\s*<\/tr>/, 'o "—" da Atendimento não tem clique próprio')
+      // A moldura única, sem altura máxima; Nome com 20% e Produto com 21%; linhas de 34px.
+      assert.match(h, /<div class="hidden overflow-x-auto rounded border-\[0\.75px\] md:block"><table class="tabela-padrao w-full border-collapse whitespace-nowrap text-xs"/)
+      assert.deepEqual([...tab.matchAll(/<th class="([^"]*)"/g)].map((x) => (/w-\[\d+%\]/.exec(x[1]) || [''])[0]), ['w-[20%]', '', '', '', 'w-[21%]', '', '', '', '', ''])
+      for (const { id } of itens) assert.match(daLinha(tab, id), / class="h-\[34px\] cursor-pointer /)
+      // Preto no branco: nada de cinza, laranja, letra de máquina, borda ou fundo próprios; só o selo "fora da
+      // Tabela" (laranja), o "Garantia acionada" (verde) e a vencida (vermelho) têm a cor deles.
+      const semSelos = tab.replace(/<span[^>]*data-(?:produto-fora|garantia-acionada)[^>]*>/g, '<span>')
+      const classes = [...semSelos.matchAll(/ class="([^"]*)"/g)].flatMap((x) => x[1].split(/\s+/))
+      assert.deepEqual([...new Set(classes.filter((c) => /^(text-(muted|amber|left|right)|font-(mono|medium)|border-t|align-top|max-w|truncate|bg-)|^hover:bg/.test(c)))], [])
+      assert.deepEqual([...tab.matchAll(/<span[^>]*class="text-destructive"[^>]*>([^<]*)</g)].map((x) => x[1]), ['vencida há 3 dias'])
+      const aviso = (/<span[^>]*data-sem-prazo[^>]*>/.exec(tab) || [''])[0]
+      assert.ok(!/class=/.test(aviso) && /title="prazo não cadastrado na Tabela de Preços › Produtos"/.test(aviso), 'o aviso (!): preto, com a dica de hoje')
+      assert.ok(!/Bling/.test(tab), 'nenhum texto da tabela cita o Bling')
+      // Botões da célula: no máximo 24px.
+      assert.match(sfc('../pages/garantias.vue').descriptor.template.content, /<Button v-if="acesso\.registra" size="sm" class="h-6 px-2 text-xs"[^>]*data-confirmar-sac @click\.stop="confirmar\(g\)" @keydown\.enter\.stop>/)
+      // A linha aberta: a cor dela e o aria-selected, que a .tabela-padrao poupa com o mouse em cima; ao fechar, sai.
+      assert.ok(!/aria-selected/.test(tab), 'nada aberto')
+      t.cx.estado.abrir(24)
+      const ha = aTabela(await t.h())
+      assert.match(daLinha(ha, 24), / class="[^"]*\bbg-muted\/50\b[^"]*" aria-selected="true"/)
+      assert.equal((ha.match(/aria-selected/g) || []).length, 1)
+      assert.ok(ler('../assets/css/globals.css').includes('.tabela-padrao > tbody > tr:hover:not([aria-selected="true"]'))
+      t.cx.estado.fecharDetalhe()
+      assert.ok(!/aria-selected|bg-muted\/50/.test(aTabela(await t.h())), 'fechou: volta a ser uma linha comum')
+      // A troca de página: depois da linha de totais, antes da tabela e dos cartões, uma vez só e fora do bloco da tabela.
+      const ordem = ['data-resumo-linha', 'data-paginacao', 'data-tabela-garantias', 'data-cartoes-garantias'].map((a) => h.indexOf(a))
+      assert.deepEqual(ordem, [...ordem].sort((a, b) => a - b))
+      assert.ok(ordem[0] > 0)
+      assert.equal((h.match(/data-paginacao/g) || []).length, 1)
+      assert.match(h, /<\/p>(?:<!--[\s\S]*?-->|\s)*<div class="flex flex-wrap [^"]*" data-paginacao/, 'filha do conteúdo (12px de cada lado), à vista também no celular')
+      const faixa = (x) => texto(x.slice(x.indexOf('data-paginacao'), x.indexOf('data-tabela-garantias')).replace(/^[^>]*>/, '').replace(/<[^>]*$/, ''))
+      assert.equal(faixa(h), '1–7 de 250 Página 1 de 3')
+      // Trocar lê só a página nova e não rola a tela (os botões já estão em cima).
+      const antes = t.listas().length
+      t.cx.estado.irParaPagina(2)
+      await espera(0)
+      assert.equal(t.listas().length, antes + 1)
+      assert.deepEqual([t.corpo().offset, t.corpo().limite], [100, 100])
+      assert.equal(faixa(await t.h()), '101–107 de 250 Página 2 de 3')
+      assert.ok(!/scrollIntoView/.test(sfc('../pages/garantias.vue').descriptor.scriptSetup.content))
+    } finally {
+      listaGarantia = null
+    }
+    // Lista vazia (a Mala): nem tabela nem troca de página. Os outros dois: a mesma tabela.
+    for (const dept of ['celular', 'eletro', 'mala']) {
+      const h = await (await abrir(CADASTRA, { aba: 'garantia', dept })).h()
+      assert.deepEqual([/<table class="tabela-padrao [^"]*" data-tabela-garantias/.test(h), /data-paginacao/.test(h), /data-vazio/.test(h)], dept === 'mala' ? [false, false, true] : [true, true, false], dept)
+    }
+  }
   // Quem não é admin: sem a aba Resumo e sem /resumo — nem com ?aba=resumo.
   {
     const t = await abrir(CONSULTA, { aba: 'resumo' })
@@ -1420,16 +1599,55 @@ async function testarPagina() {
     assert.ok(!/data-garantia-resumo/.test(h))
     assert.ok(!t.chamadas.some((c) => c.url === '/api/garantias/resumo'), 'quem não é admin não chama o /resumo')
     assert.ok(!/data-nova-garantia/.test(h), 'sem Cadastrar, sem o + Nova garantia')
+    // M-397: a barra de quem só consulta — sem a busca do Resumo e sem o Nova garantia.
+    assert.deepEqual(itensDaBarra(h), ['[Buscar]', 'Status', 'Mostrar', 'Vendas de', '[Vendas de]', 'até', '[Até]', 'Como funciona', 'Atualizar'])
+    t.cx.estado.aba = 'atendimento'
+    assert.deepEqual(itensDaBarra(await t.h()), ['Como funciona', 'Atualizar'])
   }
   // A aba Garantia: a barra, os cartões, a linha do resumo (sem "seguiram") e a Tabela com a Loja.
   {
     const t = await abrir(CADASTRA, { aba: 'garantia' })
     const h = await t.h()
-    assert.match(h, /placeholder="Nome \/ CPF \/ NF \/ Pedido"/)
-    assert.deepEqual([...h.matchAll(/<select id="gar-mostrar"[\s\S]*?<\/select>/g)].map((x) => [...x[0].matchAll(/<option[^>]*>([^<]*)</g)].map((o) => o[1])),
-      [['todas as vendas com nota', 'garantia acionada']])
+    // M-398 (03/12/2026): uma barra só — a busca, o Status e o Mostrar (menus) antes das datas. Só o nome no
+    // botão; o valor fica na dica. Embaixo vem o aviso do SAC e os quadros, a 13px, com 12px entre os blocos.
+    assert.deepEqual(itensDaBarra(h), ['[Buscar]', 'Status', 'Mostrar', 'Vendas de', '[Vendas de]', 'até', '[Até]', 'Como funciona', 'Atualizar', 'Nova garantia'])
+    assert.equal(classe(abertura(h, 'data-conteudo')[0]), 'space-y-3 !mt-[13px]', '13px da barra ao conteúdo')
+    assert.match(h, /data-conteudo[^>]*>\s*<div[^>]*data-sac-sem-pedido[\s\S]*data-indicadores[\s\S]*data-resumo-linha/)
+    assert.match(h, /<input[^>]*id="gar-busca"[^>]*placeholder="Buscar por nome, CPF, NF ou pedido\.\.\."/)
+    assert.ok(!/<select/.test(h), 'sem a linha de filtros de antes')
+    const botaoDoMenu = (x, k) => abertura(x, `data-filtro="${k}"`)[0]
+    const dica = (tag) => (/ title="([^"]*)"/.exec(tag) || [])[1]
+    assert.deepEqual(['status', 'mostrar'].map((k) => dica(botaoDoMenu(h, k))), ['Status: Todos', 'Mostrar: todas as vendas com nota'])
+    for (const k of ['status', 'mostrar']) assert.equal(classe(botaoDoMenu(h, k)), 'btn btn-sm h-7 py-0', `${k}: branco no padrão`)
     assert.equal(t.cx.estado.mostrar, 'todas', 'o padrão da aba Garantia')
-    assert.match(h, /id="gar-status"/, 'o Status fica na aba Garantia')
+    // Os menus abertos: as opções de hoje, o padrão em primeiro e o resto em A–Z; só a escolhida marcada.
+    {
+      const opcoes = (x, k) => [...((new RegExp(`<div[^>]*data-menu="${k}"[^>]*>([\\s\\S]*?)</div>`).exec(x) || [])[1] || '').matchAll(/<label[^>]*><input([^>]*)>([\s\S]*?)<\/label>/g)]
+        .map((o) => [(/data-opcao="(\w+)"/.exec(o[1]) || [])[1], texto(o[2]), / checked/.test(o[1])])
+      menusAbertos = true
+      try {
+        const ha = await t.h()
+        assert.deepEqual(opcoes(ha, 'status'), [['todos', 'Todos', true], ['aguardando_entrega', 'Aguardando entrega', false], ['ativa', 'Ativa', false],
+          ['entregue_sem_data', 'Entregue — sem data no DaVinci', false], ['expirada', 'Expirada', false], ['sem_garantia', 'Sem garantia', false],
+          ['sem_prazo', 'Sem prazo cadastrado', false], ['vence_30d', 'Vence em 30 dias', false]])
+        assert.deepEqual(opcoes(ha, 'mostrar'), [['todas', 'todas as vendas com nota', true], ['acionada', 'garantia acionada', false]])
+        // 256px, recuo 8px, raio 8px; linha 24px, letra 12px, caixinha 16px na cor do tema.
+        assert.match(classe(abertura(ha, 'data-menu="status"')[0]), /\bw-64 max-w-\[calc\(100vw-16px\)\] overflow-y-auto rounded-md border bg-background p-2 /)
+        assert.match(ha, /<label class="flex h-6 [^"]*text-xs[^"]*"><input type="checkbox" class="size-4 shrink-0 accent-primary"/)
+        // Fora do padrão (por qualquer caminho): o botão cheio na cor do tema, o valor na dica e na caixinha.
+        t.cx.estado.filtros.status = 'sem_garantia'
+        t.cx.estado.mostrar = 'acionada'
+        const hl = await t.h()
+        assert.deepEqual(['status', 'mostrar'].map((k) => dica(botaoDoMenu(hl, k))), ['Status: Sem garantia', 'Mostrar: garantia acionada'])
+        assert.deepEqual(['status', 'mostrar'].map((k) => opcoes(hl, k).filter((o) => o[2]).map((o) => o[0])), [['sem_garantia'], ['acionada']])
+        for (const k of ['status', 'mostrar']) assert.match(classe(botaoDoMenu(hl, k)), / border-primary bg-primary text-primary-foreground /, `${k}: cheio`)
+        assert.deepEqual(itensDaBarra(hl).filter((x) => !x.startsWith('[')).slice(-5), ['até', 'limpar filtros', 'Como funciona', 'Atualizar', 'Nova garantia'], 'o "limpar filtros" ao lado das datas')
+      } finally {
+        menusAbertos = false
+        t.cx.estado.filtros.status = 'todos'
+        t.cx.estado.mostrar = 'todas'
+      }
+    }
     // As 10 colunas de 06/11/2026, na ordem da especificação.
     const ths = [...h.matchAll(/<th[^>]*>([\s\S]*?)<\/th>/g)].map((x) => texto(x[1]))
     assert.deepEqual(ths, ['Nome', 'Pedido', 'Plataforma', 'Conta', 'Produto', 'Entrega', 'Garantia', 'Prazo de garantia', 'Status do pedido', 'Atendimento'])
@@ -1463,7 +1681,7 @@ async function testarPagina() {
     assert.deepEqual(cartoes, [['ativas', 'Ativas 128'], ['vence_30d', 'Vence em 30 dias 17'], ['sem_prazo', 'Sem prazo cadastrado 5'], ['atendimentos', 'Atendimentos 3']])
     assert.match(h, /data-cartoes-garantias/, 'cartões no celular')
     const linha = texto((h.match(/<p[^>]*data-resumo-linha[^>]*>([\s\S]*?)<\/p>/) || [])[1] || '')
-    assert.equal(linha, '3 garantias acionadas em 5.992 vendas com nota · 4 sem data de entrega ( 3 já entregues no Bling ) · 9 expiradas')
+    assert.equal(linha, '3 garantias acionadas em 5.992 vendas com nota · 4 sem data de entrega ( 3 já entregues ) · 9 expiradas')
     assert.ok(!/data-ver-todos-pedidos|ver todos os pedidos de garantia/.test(h), 'o link "ver todos os pedidos de garantia" saiu')
     // O "SAC sem pedido": o contador no topo (só com N > 0).
     assert.equal(texto((h.match(/<button[^>]*data-sac-sem-pedido-botao[^>]*>([\s\S]*?)<\/button>/) || [])[1] || ''), 'SAC sem pedido (2)')
@@ -1487,7 +1705,9 @@ async function testarPagina() {
     assert.match(texto((hc.match(/<p[^>]*data-lista-aberta[^>]*>([\s\S]*?)<\/p>/) || [])[1] || ''),
       /^Produto: A17 pro max · 2 garantias voltar para a tabela$/, 'quem não é admin não tem o "voltar para o resumo"')
     assert.ok(!/data-sac-sem-pedido/.test(hc), 'o "SAC sem pedido" é da Tabela')
-    assert.ok(!/id="gar-mostrar"/.test(hc), 'o Mostrar é da Tabela')
+    // M-398: o Mostrar é da Tabela; a linha "Produto: …" vem logo embaixo da barra, antes dos quadros.
+    assert.deepEqual(itensDaBarra(hc).slice(0, 3), ['[Buscar]', 'Status', 'Vendas de'])
+    assert.match(hc, /data-conteudo[^>]*>\s*<p[^>]*data-lista-aberta[\s\S]*data-indicadores[\s\S]*data-vista-conversas/)
   }
   // O admin com a lista aberta pelo Resumo tem o "voltar para o resumo".
   {
@@ -1504,7 +1724,11 @@ async function testarPagina() {
     const t = await abrir(ADMIN, { aba: 'atendimento' })
     const h = await t.h()
     assert.match(h, /data-vista-conversas/)
-    assert.ok(!/id="gar-busca"|id="gar-status"|data-indicadores/.test(h), 'o Atendimento não tem barra nem cartões')
+    assert.ok(!/id="gar-busca"|data-filtro=|data-indicadores/.test(h), 'o Atendimento não tem filtro nem cartões')
+    // M-397: só os botões na barra; a frase fixa saiu (está no "Como funciona").
+    assert.deepEqual(itensDaBarra(h), ['Como funciona', 'Atualizar', 'Nova garantia'])
+    assert.match(h, /data-conteudo[^>]*>\s*<div[^>]*data-vista-conversas/, 'a lista vem logo depois da barra')
+    assert.ok(!/data-atendimento-explica|Só os casos do SAC do site/.test(h))
     const selos = [...h.matchAll(/<span\b([^>]*data-atendimento="(\w+)"[^>]*)>([\s\S]*?)<\/span>/g)].map((x) => ({ motivo: x[2], texto: texto(x[3]), classe: classe(`<span ${x[1]}>`) }))
     assert.deepEqual(selos.map((s) => [s.motivo, s.texto]), [['no_tecnico', 'No técnico · há 32 dias · prazo vencido'], ['pedido_sem_resposta', 'Pedido de garantia sem resposta · há 1 dia']])
     assert.match(selos[0].classe, /text-destructive/, 'o vencido no tom de erro')
@@ -1518,7 +1742,6 @@ async function testarPagina() {
     assert.deepEqual([...lista.matchAll(/<div[^>]*data-sac-da-lista[^>]*>([\s\S]*?)<\/div>/g)].map((x) => texto(x[1])),
       ['Aberto há 12 dias · SAC US-26-0032 · 23/10/2026', 'Aberto há 1 dia · SAC US-26-0033 · 03/11/2026'])
     assert.ok(!/\sdata-pedido[\s>=]/.test(lista), 'a frase da detecção pelas conversas não aparece')
-    assert.match(texto((h.match(/<p[^>]*data-atendimento-explica[^>]*>([\s\S]*?)<\/p>/) || [])[1] || ''), /^Só os casos do SAC do site com a garantia acionada/)
     assert.equal(t.cx.estado.aparelhoRepetido(EM_ATENDIMENTO.itens[0]), true, 'o selo do aparelho repetiria o "No técnico"')
     assert.equal(t.cx.estado.aparelhoRepetido(EM_ATENDIMENTO.itens[1]), false)
     // Nada em atendimento (a Mala): o vazio diz isso e lembra que a garantia é da Uranyx.
@@ -2063,12 +2286,12 @@ async function testarResumo() {
     ],
     produtos: [outro, produto, semSaldo, fora],
   }
-  const montarResumo = async (resumo, departamento = 'celular', filtros = {}) => {
+  const montarResumo = async (resumo, departamento = 'celular', filtros = {}, extras = {}) => {
     const emitidos = []
     const todos = []
     const g = { user: ADMIN, api: async (url) => { assert.equal(url, '/api/garantias/resumo'); return resumo } }
     const cx = comEstado(componente('../components/GarantiaResumo.vue', g))
-    const props = { filtros: { ...L.FILTROS_PADRAO, ...filtros }, departamento, onAbrir: (x) => emitidos.push(x), onTodos: () => todos.push(1) }
+    const props = { filtros: { ...L.FILTROS_PADRAO, ...filtros }, departamento, onAbrir: (x) => emitidos.push(x), onTodos: () => todos.push(1), ...extras }
     await html(appCom(cx.C, props, g))
     await new Promise((r) => setTimeout(r, 0))
     return { cx, emitidos, todos, h: await html(appCom(cx.mesmo, props, g)) }
@@ -2091,8 +2314,34 @@ async function testarResumo() {
   }
   assert.equal((/<th[^>]*title="([^"]*)"[^>]*data-coluna="pct"/.exec(h) || [])[1], 'Gasto ÷ Saldo × 100')
   assert.ok(!/data-departamento=/.test(h), 'as pílulas ficam na página')
-  // A largura mínima é a conta das colunas na tela (112 + 186 + 7 × 77).
-  assert.match(h, /<table[^>]*style="min-width:837px;?"/)
+  // A largura mínima é a conta das colunas na tela (150 + 186 + 7 × 88).
+  assert.match(h, /<table[^>]*style="min-width:952px;?"/)
+  // M-399 (03/12/2026): a tabela no padrão da Tabela de Preços (.tabela-padrao, do globals.css). Na origem, nada
+  // de fundo, linha vertical, sombra, cinza, letra de máquina nem número à direita — em nenhum departamento.
+  const semClasseAntiga = (html, onde) => {
+    const tab = (/<table[\s\S]*<\/table>/.exec(html) || [''])[0].replace(/<tr><td[^>]*data-sem-produtos[\s\S]*?<\/tr>/, '')
+    const classes = [...tab.matchAll(/ class="([^"]*)"/g)].flatMap((x) => x[1].split(/\s+/))
+    assert.deepEqual([...new Set(classes.filter((c) => /^(group|font-mono|text-right|shadow)|(^|:)bg-(?!background$)|^border$|^border-(border|[xlrt])|muted/.test(c)))], [], `${onde}: sem as classes antigas`)
+  }
+  semClasseAntiga(h, 'celular')
+  assert.match(h, /<div class="max-h-\[max\(16rem,calc\(100vh-320px\)\)\] overflow-auto rounded border-\[0\.75px\] lg:max-h-\[max\(240px,calc\(100vh-297px\)\)\]"><table class="tabela-padrao /,
+    'uma moldura só; na tela larga, a janela menos 297px (mínimo 240px); no celular, a altura de antes')
+  // O cabeçalho: duas linhas num bloco só, sem célula vazia; SKU e Produto ocupam as duas, à esquerda.
+  const cabecalho = (html) => [...(/<thead[\s\S]*<\/thead>/.exec(html) || [''])[0].matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/g)]
+    .map((l) => [...l[1].matchAll(/<th([^>]*)>([\s\S]*?)<\/th>/g)].map((x) => [texto(x[2]), ...(/rowspan="2"/.test(x[1]) ? ['duas linhas', / class="[^"]*text-left/.test(x[1])] : [])]))
+  assert.deepEqual(cabecalho(h), [
+    [['SKU', 'duas linhas', true], ['Produto', 'duas linhas', true], ['Vendas'], ['Atendimento'], ['Manutenção']],
+    [['Vendidas'], ['Saldo'], ['%'], ['Mensagem'], ['SAC'], ['Devolução'], ['Gasto R$']],
+  ])
+  // O cabeçalho preso em cima e o Total preso embaixo, em negrito e no branco; as linhas com 34px.
+  assert.match(h, /<thead class="sticky top-0 z-10">/)
+  assert.match(h, /<tfoot class="sticky bottom-0 z-10 bg-background"><tr class="h-\[34px\] font-bold" data-total-departamento/)
+  assert.deepEqual([...h.matchAll(/<tr class="([^"]*)"[^>]*data-produto=/g)].map((x) => x[1]), ['h-[34px] cursor-pointer', 'h-[34px] cursor-pointer'])
+  // SKU (150px) numa linha, cortado com "…" e a lista inteira com o mouse; o Produto só se corta na tela larga
+  // (no celular não há mouse: o nome aparece inteiro, como antes).
+  assert.match(h, /<colgroup><col class="w-\[150px\]"><col>/)
+  assert.match(h, /<td class="px-1\.5 py-1" title="dg052,dg053"><span class="block truncate">dg052,dg053<\/span><\/td><td class="px-1\.5 py-1 text-left"><span class="block lg:truncate">A17 pro max</)
+  assert.ok(!/Bling/.test(h), 'nenhum texto da tabela cita o Bling')
   // Só o departamento da pílula; Vendidas (maior em cima) é a ordem padrão.
   assert.deepEqual([...h.matchAll(/<tr[^>]*data-produto="([^"]+)"/g)].map((x) => x[1]), ['tabela:2', 'tabela:1'])
   assert.ok(!/fora da Tabela de Preços|Uranyx C57S AVULSO/.test(h), 'o vendido fora da Tabela de Preços não aparece')
@@ -2116,9 +2365,26 @@ async function testarResumo() {
   assert.ok(!/data-total="(consertos|perdidos)"/.test(h), 'sem Consertos e Perdidos no rodapé')
   assert.match(h, /title="R\$ 350,00: conserto R\$ 200,00 \+ perdidos R\$ 120,60 \+ reembolso ao cliente R\$ 29,40 — da tela Reembolso"/, 'o Gasto do rodapé aberto no mouse')
   assert.match(texto((h.match(/<tr[^>]*data-total-departamento[^>]*>([\s\S]*?)<\/tr>/) || [])[1] || ''), /^Total — Celular /)
-  // A conta da %, discreta; a busca por SKU ou produto continua.
-  assert.equal(texto((h.match(/<span[^>]*data-calculo[^>]*>([\s\S]*?)<\/span>/) || [])[1] || ''), '% = gasto ÷ saldo × 100')
-  assert.match(h, /placeholder="buscar SKU ou produto…"/)
+  // M-397 (03/12/2026): sem o título, sem a frase e sem o campo da busca (ele é da barra da página): o
+  // quadro da tabela é a primeira coisa do Resumo; o nome fica no aria-label.
+  assert.match(h, /data-garantia-resumo[^>]*><div[^>]*><table[^>]*aria-label="Resumo por produto"/)
+  assert.ok(!/<h3|produto\(s\)|data-calculo|data-busca-produto|<input|animate-spin/.test(h))
+  // A busca chega da página (v-model:busca): filtra pelo SKU ou pelo nome, sem acento, e o rodapé soma só ela.
+  for (const [busca, chaves, rodape] of [['DG052', ['tabela:1'], 'Total da busca (1 produto)'], ['dg0', ['tabela:2', 'tabela:1'], 'Total da busca (2 produtos)'], ['Á17', ['tabela:1'], 'Total da busca (1 produto)']]) {
+    const b = await montarResumo(RESUMO, 'celular', {}, { busca })
+    assert.deepEqual([...b.h.matchAll(/<tr[^>]*data-produto="([^"]+)"/g)].map((x) => x[1]), chaves, busca)
+    assert.ok(texto((b.h.match(/<tr[^>]*data-total-departamento[^>]*>([\s\S]*?)<\/tr>/) || [])[1] || '').startsWith(rodape), busca)
+  }
+  assert.match(texto((await montarResumo(RESUMO, 'celular', {}, { busca: 'xyz' })).h), /Nenhum produto com essa busca\./)
+  // O aviso "relendo": a página gira o Atualizar; com duas leituras juntas, só a última diz que acabou.
+  {
+    const avisos = []
+    const r = await montarResumo(RESUMO, 'celular', {}, { onRelendo: (v) => avisos.push(v) })
+    assert.deepEqual(avisos.slice(0, 2), [true, false], 'ao abrir')
+    avisos.length = 0
+    await Promise.all([r.cx.estado.carregar(), r.cx.estado.carregar()])
+    assert.deepEqual(avisos, [true, true, false])
+  }
   // Os cliques: a linha (e Vendidas, Saldo, %) abre todas as garantias do produto (a chave); o
   // número das outras colunas, só aqueles pedidos (os ids); o zero não abre nada.
   const clique = (p, k) => { let parou = false; cx.estado.clicarCelula({ stopPropagation: () => { parou = true } }, p, col(k)); return parou }
@@ -2147,28 +2413,39 @@ async function testarResumo() {
   // Ordenar pela %: o maior gasto sobre o saldo em cima.
   cx.estado.ordenar('pct')
   assert.deepEqual(cx.estado.linhas.map((p) => p.chave), ['tabela:1', 'tabela:2'])
+  // M-399: ordenar pelo título, com a seta: o 1º clique no número desce, no SKU e no Produto sobe; o 2º inverte.
+  {
+    const o = await montarResumo(RESUMO)
+    const titulo = async (k) => (new RegExp(`<th([^>]*data-coluna="${k}"[^>]*)>([\\s\\S]*?)</th>`)).exec(await html(appCom(o.cx.mesmo, { filtros: { ...L.FILTROS_PADRAO }, departamento: 'celular' }, { user: ADMIN, api: async () => RESUMO })))
+    const casos = [['mensagem', 'descending', ['tabela:1', 'tabela:2']], ['mensagem', 'ascending', ['tabela:2', 'tabela:1']], ['sku', 'ascending', ['tabela:2', 'tabela:1']], ['sku', 'descending', ['tabela:1', 'tabela:2']], ['nome', 'ascending', ['tabela:1', 'tabela:2']]]
+    for (const [k, sentido, chaves] of casos) {
+      o.cx.estado.ordenar(k)
+      assert.deepEqual(o.cx.estado.linhas.map((p) => p.chave), chaves, `${k} ${sentido}`)
+      assert.equal(o.cx.estado.sentido(k), sentido)
+      assert.match((await titulo(k))[1], new RegExp(`aria-sort="${sentido}"`))
+    }
+    assert.match(sfc('../components/GarantiaResumo.vue').descriptor.template.content, /@click="ordenar\(c\.chave\)">\s*<ArrowDown v-if="sentido\(c\.chave\) === 'descending'"[^>]*\/><ArrowUp v-else-if="sentido\(c\.chave\)"/)
+  }
   // O Eletro (sem saldo): a % é "—", na linha e no rodapé.
   const eletro = await montarResumo(RESUMO, 'eletro')
+  semClasseAntiga(eletro.h, 'eletro')
   assert.equal(celula(eletro.h, 'tabela:3', 'pct').texto, '—')
   assert.equal(total(eletro.h, 'pct'), '—')
   assert.match(texto((eletro.h.match(/<tr[^>]*data-total-departamento[^>]*>([\s\S]*?)<\/tr>/) || [])[1] || ''), /^Total — Eletro /)
-  // O período pela data da venda (05/11/2026): o título diz de quais vendas são os números.
-  assert.ok(!/data-periodo-vendas/.test(h), 'sem datas, sem o período no título')
+  // O período do título saiu (M-397): as datas ficam à vista na barra da página.
   const comDatas = await montarResumo(RESUMO, 'celular', { periodo: 'venda', de: '2026-11-01', ate: '2026-11-05' })
-  assert.equal(texto((comDatas.h.match(/<span[^>]*data-periodo-vendas[^>]*>([\s\S]*?)<\/span>/) || [])[1] || ''), '· vendas de 01/11/2026 a 05/11/2026')
-  const soAte = await montarResumo(RESUMO, 'celular', { periodo: 'venda', ate: '2026-11-05' })
-  assert.match(soAte.h, /vendas até 05\/11\/2026/)
-  const peloPedido = await montarResumo(RESUMO, 'celular', { periodo: 'pedido', de: '2026-11-01', ate: '2026-11-05' })
-  assert.ok(!/data-periodo-vendas/.test(peloPedido.h), 'pela data do pedido, o título não fala de vendas')
+  assert.ok(!/data-periodo-vendas|vendas de 01\/11\/2026/.test(comDatas.h))
   // A Mala, sem venda: o vazio lembra que a garantia é da Uranyx.
   const mala = await montarResumo(RESUMO, 'mala')
+  semClasseAntiga(mala.h, 'mala')
   assert.equal(texto((mala.h.match(/<td[^>]*data-sem-produtos[^>]*>([\s\S]*?)<\/td>/) || [])[1] || ''),
     'Nenhuma venda neste departamento com esses filtros. A garantia do DaVinci hoje é só da linha Uranyx (celular e eletro).')
   // Sem os reais (o servidor não mandou): sem Saldo, % e Gasto — nenhum real na tela.
   const semValores = { ...produto, gasto: null, gasto_conserto: null, gasto_perdidos: null, gasto_cliente: null, saldo: null, pedidos_por_coluna: { ...produto.pedidos_por_coluna, gasto: undefined } }
   const r2 = await montarResumo({ ...RESUMO, ve_valores: false, produtos: [semValores] })
   assert.deepEqual(r2.cx.estado.colunas.map((c) => c.rotulo), ['Vendidas', 'Mensagem', 'SAC', 'Devolução'])
-  assert.match(r2.h, /<table[^>]*style="min-width:606px;?"/, 'a largura acompanha as colunas')
+  assert.match(r2.h, /<table[^>]*style="min-width:688px;?"/, 'a largura acompanha as colunas')
+  assert.deepEqual(cabecalho(r2.h), [[['SKU', 'duas linhas', true], ['Produto', 'duas linhas', true], ['Vendas'], ['Atendimento']], [['Vendidas'], ['Mensagem'], ['SAC'], ['Devolução']]], 'M-399: sem célula vazia')
   // Sem o Gasto a Manutenção fica sem coluna: o título do grupo some junto.
   assert.deepEqual([...r2.h.matchAll(/data-grupo="(\w+)"/g)].map((x) => x[1]), ['venda', 'atendimento'])
   assert.ok(!/R\$/.test(texto(r2.h)), 'nenhum real na tela de quem não vê os valores')
