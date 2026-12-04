@@ -66,6 +66,7 @@ from app.models.sistema_mudanca import (
 from app.models.company import Cadastro, CadastroStore, Company, Store
 from app.models.company_certificate import CompanyCertificate
 from app.models.conferencia_shopee import (
+    ConferenciaDia,
     ConferenciaShopeeColeta,
     ConferenciaShopeeConta,
     ConferenciaShopeeExecucao,
@@ -466,6 +467,7 @@ __all__ = [
     "CellStatus",
     "Company",
     "CompanyCertificate",
+    "ConferenciaDia",
     "ConferenciaShopeeColeta",
     "ConferenciaShopeeConta",
     "ConferenciaShopeeExecucao",

@@ -14,6 +14,8 @@ peças de cálculo são PURAS (sem banco, sem relógio), testadas sozinhas:
                   a regra das variações (▲/▼, novo, =, —, p.p.) e da média.
   saida         — os arquivos do relatório: Excel, CSV, Markdown, JSON e HTML
                   (o Resumo no desenho da planilha do dono, 07/10/2026).
+  centros       — que centro de custo a Conferência aceita (M-433).
+  historico     — os números de cada dia, por conta, centro e canal (M-433).
 
 Mercado Livre e Amazon (07/10/2026) usam as mesmas peças:
   plataformas   — o perfil de cada marketplace (rótulo, estados das células

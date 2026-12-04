@@ -719,7 +719,9 @@ _CLEANUP_TABLES = (
     "logistica",
     "devolucao_rastreio",
     # Conferência Shopee (0375): a coleta tem FK → execução (CASCADE) e →
-    # conta (SET NULL): vem antes das duas. O saldo não tem FK.
+    # conta (SET NULL): vem antes das duas. O saldo não tem FK. O histórico por
+    # dia (0561) tem FK → conta (RESTRICT).
+    "conferencia_dia",
     "conferencia_shopee_coleta",
     "conferencia_shopee_execucao",
     "conferencia_shopee_conta",

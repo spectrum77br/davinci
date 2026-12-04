@@ -26,6 +26,11 @@ plataforma). Conta do ML/Amazon não tem perfil do AdsPower: é achada pela
 integração do DaVinci (`integration_id`) e pela loja do Bling
 (`bling_loja_id`). Os nomes `conferencia_shopee_*` ficaram (renomear mexeria
 nas exclusões do Histórico).
+
+Migration 0561 (M-433, 04/12/2026): o banco aceita o TikTok (a rota e o coletor
+ainda não: services/conferencia_shopee/plataformas.py), o grupo da conta deixa
+de ser lista fixa e nasce `conferencia_dia`, o histórico por dia (da máquina,
+também fora do Histórico).
 """
 
 from __future__ import annotations
@@ -55,8 +60,10 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base
 
-# Valores fechados (espelhados nos CHECK das migrations 0377 e 0382).
-CONFERENCIA_PLATAFORMAS = ("shopee", "ml", "amazon")
+# Valores fechados (espelhados nos CHECK das migrations 0377, 0382 e 0561).
+CONFERENCIA_PLATAFORMAS = ("shopee", "ml", "amazon", "tiktok")
+# O grupo da conta é um destes ou o id de um centro de custo (a raiz em
+# Segmentos): quem confere o id é services/conferencia_shopee/centros.py.
 CONFERENCIA_GRUPOS = ("mala", "celular")
 CONFERENCIA_TIPOS = ("semanal", "parcial")
 CONFERENCIA_ORIGENS = ("agenda", "manual")
@@ -76,11 +83,21 @@ CONFERENCIA_COLETA_STATUS = (
     "erro",
     "expirada",
 )
+# O histórico por dia (`conferencia_dia`). Centro que não é um id: 0 = número
+# só da conta; -1 = venda fora dos centros.
+CONFERENCIA_DIA_CENTROS_ESPECIAIS = ("0", "-1")
+CONFERENCIA_DIA_CANAIS = ("afiliados", "ads", "periodo")
 
 
 def _in(coluna: str, valores: tuple[str, ...]) -> str:
     lista = ", ".join(f"'{v}'" for v in valores)
     return f"{coluna} IN ({lista})"
+
+
+def _in_ou_id(coluna: str, valores: tuple[str, ...]) -> str:
+    """Um dos valores ou um id (uuid, em minúsculas)."""
+    e_id = "'^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'"
+    return f"{_in(coluna, valores)} OR {coluna} ~ {e_id}"
 
 
 def _uuid_pk() -> Mapped[UUID]:
@@ -99,7 +116,7 @@ class ConferenciaShopeeConta(Base):
 
     __tablename__ = "conferencia_shopee_conta"
     __table_args__ = (
-        CheckConstraint(_in("grupo", CONFERENCIA_GRUPOS), name="grupo"),
+        CheckConstraint(_in_ou_id("grupo", CONFERENCIA_GRUPOS), name="grupo"),
         CheckConstraint(_in("plataforma", CONFERENCIA_PLATAFORMAS), name="plataforma"),
         # Um perfil, uma integração e uma loja do Bling aparecem uma vez só em
         # cada plataforma.
@@ -128,7 +145,7 @@ class ConferenciaShopeeConta(Base):
     )
 
     id: Mapped[UUID] = _uuid_pk()
-    # shopee | ml | amazon.
+    # shopee | ml | amazon | tiktok.
     plataforma: Mapped[str] = mapped_column(
         Text, nullable=False, default="shopee", server_default=text("'shopee'")
     )
@@ -136,8 +153,9 @@ class ConferenciaShopeeConta(Base):
     adspower_user_id: Mapped[str | None] = mapped_column(Text, nullable=True)
     # Nome exibido no relatório (KIA aparece como Fiore, JLAS como Atlas).
     nome: Mapped[str] = mapped_column(Text, nullable=False)
-    # mala | celular. Eletro não é grupo de conta: é a parte eletro de cada
-    # conta de celular, separada produto a produto no cálculo.
+    # mala | celular, ou o id de um centro de custo novo (0561). Eletro não é
+    # grupo de conta: é a parte eletro de cada conta de celular, separada
+    # produto a produto no cálculo.
     grupo: Mapped[str] = mapped_column(Text, nullable=False)
     ativo: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True, server_default=text("true")
@@ -193,7 +211,7 @@ class ConferenciaShopeeExecucao(Base):
     )
 
     id: Mapped[UUID] = _uuid_pk()
-    # shopee | ml | amazon.
+    # shopee | ml | amazon | tiktok.
     plataforma: Mapped[str] = mapped_column(
         Text, nullable=False, default="shopee", server_default=text("'shopee'")
     )
@@ -310,3 +328,50 @@ class ConferenciaShopeeSaldo(Base):
     lido_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     valor: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)
     execucao_id: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True), nullable=True)
+
+
+class ConferenciaDia(Base):
+    """O histórico por dia da Conferência (M-433, migration 0561): uma linha por
+    plataforma × conta × dia × centro de custo × canal. Grava-se e lê-se por
+    services/conferencia_shopee/historico.py. Guardado sem prazo.
+
+    NULL = não lido (a tela mostra "—"); 0 = lido e zero. Só totais do dia, sem
+    dado de comprador. O Ads do Mercado Livre não vem para cá: segue em
+    `marketing_metrics` e `marketing_gasto_dia`."""
+
+    __tablename__ = "conferencia_dia"
+    __table_args__ = (
+        CheckConstraint(_in("plataforma", CONFERENCIA_PLATAFORMAS), name="plataforma"),
+        CheckConstraint(_in_ou_id("centro", CONFERENCIA_DIA_CENTROS_ESPECIAIS), name="centro"),
+        CheckConstraint(_in("canal", CONFERENCIA_DIA_CANAIS), name="canal"),
+        # O Resumo mensal lê 4 meses da plataforma.
+        Index("ix_conferencia_dia_plataforma_dia", "plataforma", "dia"),
+    )
+
+    plataforma: Mapped[str] = mapped_column(Text, primary_key=True)
+    # RESTRICT: apagar a conta não leva o histórico junto.
+    conta_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey(
+            "conferencia_shopee_conta.id", ondelete="RESTRICT", name="fk_conferencia_dia_conta"
+        ),
+        primary_key=True,
+    )
+    dia: Mapped[date] = mapped_column(Date, primary_key=True)
+    # O id da raiz do centro de custo (segments.id) em texto, ou "0" / "-1".
+    # Sem FK: os dois especiais não existem em Segmentos, e a raiz que sair de
+    # lá não leva o histórico.
+    centro: Mapped[str] = mapped_column(Text, primary_key=True)
+    # afiliados | ads | periodo (= Vendas no período da Shopee).
+    canal: Mapped[str] = mapped_column(Text, primary_key=True)
+    # R$.
+    vendas: Mapped[Decimal | None] = mapped_column(Numeric(14, 2), nullable=True)
+    impressoes: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    cliques: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    pedidos: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    unidades: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    # R$: o gasto em Ads ou a comissão de afiliados.
+    investimento: Mapped[Decimal | None] = mapped_column(Numeric(14, 2), nullable=True)
+    # A última leitura que gravou a linha e de onde ela veio.
+    lido_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    fonte: Mapped[str] = mapped_column(Text, nullable=False)

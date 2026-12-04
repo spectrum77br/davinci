@@ -48,7 +48,7 @@ class MarketingAccount(Base, TimestampMixin):
         nullable=True,
     )
     name: Mapped[str] = mapped_column(String(128), nullable=False)
-    # "shopee" | "ml" | "amazon"
+    # "shopee" | "ml" | "amazon" | "tiktok"
     platform: Mapped[str] = mapped_column(String(32), nullable=False)
     # "celular" | "mala" | "eletro"
     department: Mapped[str] = mapped_column(String(32), nullable=False)

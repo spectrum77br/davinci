@@ -146,6 +146,8 @@ EXCLUIDAS = re.compile(
     # Conferência Shopee: rodadas, coletas e saldos lidos pela máquina (a lista
     # de lojas, `conferencia_shopee_conta`, é editada por pessoas: fica COM)
     r"|conferencia_shopee_(execucao|coleta|saldo)$"
+    # e os números de cada dia que ela lê (0561)
+    r"|conferencia_dia$"
     # texto de comprador (atendimento) e os índices que a máquina escreve
     r"|atendimento_(mensagens|rascunhos|avaliacoes|conversas|avaliacoes_loja"
     r"|pedidos_comprador|etiquetas_historico|reclamacoes|carrinhos|publicacoes|comentarios"
