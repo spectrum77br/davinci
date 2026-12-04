@@ -87,6 +87,7 @@ from app.routers import nfse_webhook as nfse_webhook_router
 from app.routers import margem_audit as margem_audit_router
 from app.routers import margens as margens_router
 from app.routers import metrics as metrics_router
+from app.routers import midias_dimensoes as midias_dimensoes_router
 from app.routers import nf as nf_router
 from app.routers import nf_upload as nf_upload_router
 from app.routers import notas_fiscais as notas_fiscais_router
@@ -343,6 +344,8 @@ app.include_router(prioridade_conferencia_router.router)
 # Produtos 2 (M-74, 26/11/2026): Margem mín, Condição especial e DUIMP padrão por produto.
 app.include_router(produto_regras_router.router)
 app.include_router(produto_midias_router.router)
+# M-453: a pasta "dimensões" do MEGA.
+app.include_router(midias_dimensoes_router.router)
 # M-76: Cadastros › Centro de custo (a aba logo depois de Produtos).
 app.include_router(centros_custo_router.router)
 # M-172…M-180 (29/11/2026, migration 0532): Cadastros › Pedidos transições e o que o Pedidos 2 lê e
