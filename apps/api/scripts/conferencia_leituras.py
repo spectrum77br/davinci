@@ -30,7 +30,15 @@ from app.services.conferencia_shopee import leituras
 from app.services.conferencia_shopee.contas_tabela import contas_com_tabela
 
 PERFIS = {
-    "amazon": {"KFA": "k1doch5a", "Kia": "k1dkfmrf", "Poofy": "k1dohvrf", "VR": "k1hnne7f"},
+    "amazon": {
+        "Atlas": "k1hnpma9",
+        "KFA": "k1doch5a",
+        "Kia": "k1dkfmrf",
+        "Nexus": "k1dpc4gd",
+        "Poofy": "k1dohvrf",
+        "Vortan": "k1entp7v",
+        "VR": "k1hnne7f",
+    },
     "ml": {
         "Atlas": "k1hnne9i",
         "Fiore": "k1hnnea6",
