@@ -180,6 +180,12 @@ do PUT devolvem o link ou null. O PUT grava a chave, só administrador, com Hist
 das pontas; vazio, só espaços ou null apagam; só link https com nome de site, sem espaço, aspas, <,
 > nem caractere de controle, até 500 letras. O resto é 400 `videos_medidas_url_invalido`, e nada do
 mesmo PUT é gravado. Não confere se o link abre.
+
+M-463 (04/12/2026, migration 0567): a TAG DE ENVIO (`tag_envio`, ".dv") do produto cujo código não
+termina em tag de Cadastros (services/produto_tag_envio). O GET e a resposta do PUT devolvem a tag;
+null no código com tag, no kit e sem escolha. O PUT grava (".dv", "dv" ou ".DV"; null ou "" apagam),
+só administrador, com Histórico. Recusas 400, nada gravado: `tag_envio_kit`, `tag_envio_no_codigo` e
+`tag_envio_invalida`.
 """
 
 from __future__ import annotations
@@ -233,6 +239,7 @@ from app.services import produto_ncm as pncm
 from app.services import produto_prioridade as pprio
 from app.services import produto_prioridade_regras as pregras
 from app.services import produto_regras as svc
+from app.services import produto_tag_envio as ptag
 from app.services.certificacao_produto import carregar_ligacoes, certificado_efetivo
 from app.services.produto_cadastros import ordem as ordem_nome
 from app.services.sku_tag_envio import tags_de_envio
@@ -644,7 +651,8 @@ async def _saida(
     condicoes_produto = await _condicoes_do_produto(session, base)
     # M-210: a Composição (a escolhida; senão a reconhecida pelo código no centro que vale: o
     # escolhido, senão o herdado) e o Produto modelo.
-    catalogo = await pcomp.carregar(session, await tags_de_envio(session))
+    tags = await tags_de_envio(session)
+    catalogo = await pcomp.carregar(session, tags)
     centro_vale = escolhido if escolhido is not None else herdado.centro
     composicao = pcomp.composicao_do_produto(
         sku,
@@ -744,6 +752,8 @@ async def _saida(
         "produto_modelo_fabricante": regra.produto_modelo_fabricante if regra else None,
         # M-452: o link de Vídeos medidas (None = vazio ou sem registro).
         "videos_medidas_url": regra.videos_medidas_url if regra else None,
+        # M-463: a Tag de envio do código sem tag no fim (".dv"; None sem escolha).
+        "tag_envio": ptag.tag_gravada(sku, tags, await ptag.tags_gravadas(session)),
         # M-273: o NCM do produto, só os 8 algarismos (None = vazio ou sem registro). Nada lê.
         "ncm": regra.ncm if regra else None,
         # M-124: as medidas do ANÚNCIO (cm e kg; None = vazio). A medida Real é a do ERP.
@@ -828,6 +838,7 @@ async def gravar(
         "produto_modelo_fabricante",  # M-250
         "ncm",  # M-273
         "videos_medidas_url",  # M-452
+        "tag_envio",  # M-463
     }
     if sobra:
         raise _erro("campo_desconhecido", f"Campo que não existe aqui: {', '.join(sorted(sobra))}.")
@@ -888,6 +899,11 @@ async def gravar(
                 session, sku, corpo["prioridade_estoque"]
             )
         except pprio.PrioridadeRecusadaError as e:
+            raise _erro(e.code, e.mensagem) from e
+    if "tag_envio" in corpo:  # M-463: só código sem tag no fim; vazio apaga.
+        try:
+            novos["tag_envio_id"] = await ptag.conferir(session, sku, corpo["tag_envio"])
+        except ptag.TagEnvioRecusadaError as e:
             raise _erro(e.code, e.mensagem) from e
     regra = await session.get(ProdutoRegra, base)
     avisos: list[str] = []

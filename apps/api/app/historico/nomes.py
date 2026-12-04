@@ -798,6 +798,8 @@ CAMPOS: dict[str, str] = {
     "produto_modelo_fabricante": "Produto modelo fabricante",
     # M-452 (04/12/2026, migration 0565): o link do vídeo de medidas no cadastro do Estoque.
     "videos_medidas_url": "Vídeos medidas",
+    # M-463 (04/12/2026, migration 0567): a Tag de envio do produto sem tag no código.
+    "tag_envio_id": "Tag de envio",
     # M-273 (02/12/2026, migration 0550): o NCM do produto no cadastro do Estoque
     # (produto_regras.ncm, só os 8 algarismos); o da Importação (import_products.ncm) tem o mesmo
     # nome.

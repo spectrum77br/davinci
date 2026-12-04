@@ -139,6 +139,10 @@ M-357 (03/12/2026, migration 0557): a Tag de envio no Flex de alguma conta (a es
 › Contas ou a em uso) NÃO sai nem muda de tipo, mesmo confirmando (409 `tag_no_flex`, com as contas;
 o GET /uso já avisa a lixeira com `bloqueia`; o FK RESTRICT segura a corrida). Renomear pode (a
 conta guarda o id).
+
+M-463 (04/12/2026, migration 0567): a Tag de envio escolhida no cadastro de algum produto também NÃO
+sai nem muda de tipo, mesmo confirmando (409 `tag_no_produto`, com quantos); renomear pode. GET
+/listas: `tags_produtos` = {código sem tag: tag} (services/produto_tag_envio).
 """
 
 from __future__ import annotations
@@ -181,6 +185,7 @@ from app.services import produto_cadastros as svc
 from app.services import produto_composicao as pcomp
 from app.services import produto_condicao as pcond
 from app.services import produto_regras as pregras
+from app.services import produto_tag_envio as ptag
 from app.services.pricing.custo_total import recalcular_contas_da_raiz
 
 router = APIRouter(prefix="/api/produto-cadastros", tags=["produto_cadastros"])
@@ -294,6 +299,8 @@ class ListasFiltroOut(BaseModel):
     # M-208: as Composições e os Modelos (os mesmos de GET /composicoes e GET /modelos).
     composicoes: list[CadastroDoCentroOut] = []
     modelos: list[CadastroDoCentroOut] = []
+    # M-463: a Tag de envio escolhida em cada produto sem tag no código ({"z0218": ".dv"}).
+    tags_produtos: dict[str, str] = {}
 
 
 class CorOut(BaseModel):
@@ -632,6 +639,17 @@ async def produtos_com_cor(session: AsyncSession, cor_id: UUID) -> int:
     ).scalar_one()
 
 
+async def produtos_com_tag_envio(session: AsyncSession, tag_id: UUID) -> int:
+    """M-463: quantos produtos sem tag no código têm esta Tag de envio no cadastro."""
+    return (
+        await session.execute(
+            select(func.count())
+            .select_from(ProdutoRegra)
+            .where(ProdutoRegra.tag_envio_id == tag_id)
+        )
+    ).scalar_one()
+
+
 async def produtos_com_condicao(session: AsyncSession, condicao_id: UUID) -> int:
     """M-122: quantos produtos (códigos sem a tag de envio) têm esta condição marcada."""
     return (
@@ -761,6 +779,25 @@ async def _conferir_condicao_reservada(
             )
 
 
+def _msg_tag_no_produto(n: int, nome: str) -> str:
+    return (
+        f"{_plural(n)} {'usa' if n == 1 else 'usam'} a Tag de envio “{nome}” no cadastro. Troque a "
+        "Tag de envio desses produtos antes."
+    )
+
+
+def _tag_no_produto(n: int, nome: str) -> HTTPException:
+    """M-463: a tag de envio está no cadastro de algum produto."""
+    return HTTPException(
+        status.HTTP_409_CONFLICT,
+        detail={
+            "code": "tag_no_produto",
+            "produtos": n,
+            "mensagem": _msg_tag_no_produto(n, nome),
+        },
+    )
+
+
 def _tag_no_flex(mensagem: str | None) -> HTTPException:
     """M-357: a tag de envio está no Flex de alguma conta."""
     return HTTPException(
@@ -860,6 +897,15 @@ async def _uso(
                     bloqueia=True,
                     mensagem=store_info_flex.mensagem_em_uso(nome, contas),
                 )
+            # M-463: nem a escolhida no cadastro de algum produto.
+            n = await produtos_com_tag_envio(session, cadastro_id)
+            if n:
+                return UsoOut(
+                    regra=CHAVE_TAG_ENVIO,
+                    produtos=n,
+                    bloqueia=True,
+                    mensagem=_msg_tag_no_produto(n, nome),
+                )
         uso = await svc.uso_no_erp([nome])
         n = None if uso is None else svc.produtos_com_tag(uso, nome)
         if n is None:
@@ -927,6 +973,8 @@ async def _pode_tirar(
             },
         )
     if uso.regra == CHAVE_TAG_ENVIO and uso.bloqueia:
+        if uso.produtos:
+            raise _tag_no_produto(uso.produtos, nome)
         raise _tag_no_flex(uso.mensagem)
     if uso.regra == CHAVE_TAG_ENVIO and (uso.produtos is None or uso.produtos > 0):
         if not confirmar:
@@ -1055,6 +1103,7 @@ async def listas_dos_filtros(
         categorias_centro=categorias_centro,
         composicoes=_do_centro(catalogo.composicoes.values(), None),
         modelos=_do_centro(catalogo.modelos.values(), None),
+        tags_produtos=await ptag.tags_gravadas(session),
     )
 
 
@@ -1358,6 +1407,10 @@ async def excluir(
                     "mensagem": _msg_composicao_ou_modelo_em_uso(chave, max(n, 1), nome),
                 },
             ) from e
+        if chave == CHAVE_TAG_ENVIO and "tag_envio_id" in str(e.orig):
+            # M-463: a tag foi escolhida num produto no meio (o FK RESTRICT da 0567).
+            n = max(await produtos_com_tag_envio(session, cadastro_id), 1)
+            raise _tag_no_produto(n, nome) from e
         if store_info_flex.TABELA in str(e.orig):
             # M-357: a tag foi escolhida no Flex de uma conta no meio (o FK RESTRICT da 0557).
             contas = await store_info_flex.contas_com_a_tag(session, cadastro_id, nome)

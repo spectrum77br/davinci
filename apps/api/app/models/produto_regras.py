@@ -109,6 +109,10 @@ services/prioridade_regras_robo).
 M-452 (04/12/2026, migration 0565): `produto_regras.videos_medidas_url`, o link do vídeo de medidas
 do produto (https, até 500 letras; vazio = NULL). Só o administrador grava (PUT
 /api/produto-regras/{sku}); as fotos continuam em `produto_midias`.
+
+M-463 (04/12/2026, migration 0567): `produto_regras.tag_envio_id`, a Tag de envio do produto cujo
+código não termina em tag de Cadastros (z0218 → .dv). No código com tag a coluna é ignorada:
+z0218.sp tem a mesma chave e continua .sp. Regras em services/produto_tag_envio.
 """
 
 from datetime import date, datetime, time
@@ -299,6 +303,14 @@ class ProdutoRegra(Base):
     # M-452 (migration 0565): o link de Vídeos medidas (vazio = NULL).
     videos_medidas_url: Mapped[str | None] = mapped_column(
         String(VIDEOS_MEDIDAS_URL_MAX), nullable=True
+    )
+    # M-463 (migration 0567): a Tag de envio do código sem tag no fim (tipo de chave 'tag_envio').
+    # RESTRICT: a tag escolhida num produto não sai de Cadastros.
+    tag_envio_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("produto_cadastros.id", ondelete="RESTRICT"),
+        nullable=True,
+        index=True,
     )
 
 

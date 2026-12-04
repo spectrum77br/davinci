@@ -181,6 +181,7 @@ async def test_listas_dos_filtros_para_qualquer_pessoa_ativa(client, make_user, 
         # M-208: as composições e os modelos (aqui, nenhum).
         "composicoes": [],
         "modelos": [],
+        "tags_produtos": {},  # M-463 (aqui, nenhum produto com a Tag de envio)
     }
     # Tipo sem chave (criado na tela) não entra nos filtros.
     auth_as(await make_user(role=UserRole.ADMIN))

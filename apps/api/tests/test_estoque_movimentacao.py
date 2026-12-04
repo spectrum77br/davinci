@@ -299,7 +299,7 @@ async def test_lista_campos_somas_saldo_e_conferido(db, client, auth_as, erp, ce
     )
     assert (b009["saldo"], b009["reserva"], b009["tag"], b009["cor"]) == (1, -1, ".pi", None)
     z = linhas["z2825"]
-    assert (z["tag"], z["produto_modelo"], z["cor"]) == ("salvado", "A17", "Preto")
+    assert (z["tag"], z["produto_modelo"], z["cor"]) == (None, "A17", "Preto")
     # M-379: a Condição do cadastro; celular sem tag no código: só no Total.
     assert (z["condicao"], z["numero"], z["tag_envio"]) == ("Salvado", "z2825", None)
     assert (b009["numero"], b009["tag_envio"], b009["condicao"]) == ("b009", ".pi", None)
@@ -472,11 +472,15 @@ async def _cena_m379(db, erp, cena):
         await db.execute(select(ProdutoCadastro).where(ProdutoCadastro.nome == "Salvado"))
     ).scalar_one()
     avulso = ProdutoCadastro(tipo_id=salvado.tipo_id, nome="Avulso")
+    sa = (
+        await db.execute(select(ProdutoCadastro).where(ProdutoCadastro.nome == ".sa"))
+    ).scalar_one()
     db.add(avulso)
     await db.flush()
     db.add_all(
         [
             ProdutoRegra(sku_base="m001"),
+            ProdutoRegra(sku_base="c002.us", tag_envio_id=sa.id),  # M-463
             ProdutoRegraCondicao(sku_base="m001", condicao_id=salvado.id),
             ProdutoRegraCondicao(sku_base="m001", condicao_id=avulso.id),
         ]
@@ -514,14 +518,15 @@ async def test_numero_tag_de_envio_e_condicao_por_codigo(db, client, auth_as, er
         "e001": ("e001", ".cd"),
         "c001": ("c001", None),
         "z2825": ("z2825", None),
-        # Fim fora do cadastro (.us): inteiro e só no Total, em celular e em mala.
-        "c002.us": ("c002.us", None),
+        # Fim fora do cadastro (.us): inteiro e só no Total; com a Tag de envio (M-463), na dela.
+        "c002.us": ("c002.us", ".sa"),
         "m003.us": ("m003.us", None),
         "m004.sp": ("m004", ".sp"),
     }
-    # Duas Condições: A–Z com vírgula; sem Condição: null. A tag de hoje não muda.
+    # Duas Condições: A–Z com vírgula; sem Condição: null. A coluna Tag não sai da Condição (M-463).
     assert linhas["m001"]["condicao"] == linhas["m001.cd"]["condicao"] == "Avulso, Salvado"
-    assert linhas["m001"]["tag"] == "salvado" and linhas["m001.cd"]["tag"] == ".cd"
+    assert linhas["m001"]["tag"] is None and linhas["m001.cd"]["tag"] == ".cd"
+    assert linhas["c002.us"]["tag"] == ".sa"
     assert linhas["z2825"]["condicao"] == "Salvado"
     assert linhas["m002"]["condicao"] is None and linhas["a001.cd"]["condicao"] is None
     assert linhas["m002"]["categoria"] == "Malas de Viagem"

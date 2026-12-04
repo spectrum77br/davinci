@@ -1,0 +1,12 @@
+{"tags":[".cd",".ci",".dv",".pi",".ra",".sp"],
+ "casos":[
+  {"codigo":"dg057.sp","categoria":"Celular","gravadas":{},"tag":".sp","escrita":true},
+  {"codigo":"z0218","categoria":"Celular","gravadas":{"z0218":".dv"},"tag":".dv","escrita":false},
+  {"codigo":"Z0218","categoria":"Celular","gravadas":{"z0218":".dv"},"tag":".dv","escrita":false},
+  {"codigo":"z0218.sp","categoria":"Celular","gravadas":{"z0218":".dv"},"tag":".sp","escrita":true},
+  {"codigo":"z2827.us","categoria":"Celular","gravadas":{"z2827.us":".dv"},"tag":".dv","escrita":false},
+  {"codigo":"z9","categoria":"Celular","gravadas":{},"tag":null,"escrita":false},
+  {"codigo":"z0375.mala","categoria":"Mala","gravadas":{},"tag":".cd","escrita":false},
+  {"codigo":"z0375.mala","categoria":"Mala","gravadas":{"z0375.mala":".dv"},"tag":".dv","escrita":false},
+  {"codigo":"dg010+a020","categoria":"Celular","gravadas":{"dg010+a020":".dv"},"tag":null,"escrita":false}
+ ]}

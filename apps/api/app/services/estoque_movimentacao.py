@@ -39,6 +39,7 @@ from __future__ import annotations
 import asyncio
 import re
 import unicodedata
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from decimal import Decimal, InvalidOperation
@@ -66,6 +67,7 @@ from app.services import produto_composicao as pcomp
 from app.services import produto_modelo_mala as pmm
 from app.services.produto_cadastros import ordem as ordem_nome
 from app.services.produto_regras import base_valida
+from app.services.produto_tag_envio import tag_de_envio, tag_gravada, tags_gravadas
 from app.services.sku_tag_envio import tag_do_sku, tags_de_envio
 from app.services.sku_tags import sql_clause_for_tag
 
@@ -178,8 +180,6 @@ _TITULO_CONDICOES = {"avulso": ("AVULSO",), "salvado": ("SALVADO", "AVARIADO")}
 _TITULO_COR_APELIDOS = {"azul tiffany": ("tiffany",), "burgundy": ("bordo",)}
 _TITULO_COND_FIM = re.compile(r"\s+(AVULSO|SALVADO|AVARIADO)$", re.IGNORECASE)
 _TITULO_PAREN_FIM = re.compile(r"\s*\([^()]*\)$")
-# Tag de envio que a lista mostra sem tag no código (p2TagCondicao), na ordem em que valem.
-_TAG_CONDICOES = ("salvado", "avulso")
 
 
 def titulo_norm(v: Any) -> str:
@@ -398,15 +398,6 @@ async def _cadastros(session: AsyncSession, skus: list[str]) -> tuple[dict[str, 
     return out, tags
 
 
-def _tag_mostrada(sku: str, tags: list[str], condicoes: list[str]) -> str | None:
-    """p2TagShown: a tag de envio do código; sem ela, "salvado"/"avulso" pela Condição."""
-    tag = tag_do_sku(sku, tags)
-    if tag:
-        return tag
-    nomes = {titulo_norm(c) for c in condicoes}
-    return next((c for c in _TAG_CONDICOES if c in nomes), None)
-
-
 # ------------------------------------------------------------------ número e tag de envio (M-379)
 # Porte de numeroLer e numeroAgrupar de erp_local/static/product-number.js (a função única da aba
 # Produtos). A aba não usa aquela função porque ela depende de leituras que a Movimentação não faz
@@ -418,11 +409,17 @@ _FIM_FORA = re.compile(r".(\.[a-z]{2})\Z")  # fim fora do cadastro (ponto e duas
 _CATEGORIA_PADRAO = re.compile(r"(?:mala|eletro)", re.IGNORECASE | re.ASCII)
 
 
-def tag_do_codigo(sku: str | None, categoria: Any, tags: list[str]) -> tuple[str | None, bool]:
-    """numeroLer: (tag, escrita). A tag de Cadastros que TODAS as peças têm no fim (escrita);
-    sem tag nenhuma e sem fim fora do cadastro (como .us), mala ou eletro (a categoria começa por
-    Mala ou Eletro) vão para ".cd", se ele está no cadastro; o resto (tags diferentes entre as
-    peças, celular sem tag, fim fora do cadastro): None, só no Total."""
+def tag_do_codigo(
+    sku: str | None,
+    categoria: Any,
+    tags: list[str],
+    gravadas: Mapping[str, str] | None = None,
+) -> tuple[str | None, bool]:
+    """numeroLer: (tag, escrita). A tag de Cadastros que TODAS as peças têm no fim (escrita); sem
+    ela, a Tag de envio do cadastro do produto (`gravadas`, M-463); sem tag nenhuma e sem fim fora
+    do cadastro (como .us), mala ou eletro (a categoria começa por Mala ou Eletro) vão para ".cd",
+    se ele está no cadastro; o resto (tags diferentes entre as peças, celular sem tag, fim fora do
+    cadastro): None, só no Total."""
     lista = [t for t in tags if t and "+" not in t]
     pecas: list[tuple[str, str]] = []
     for parte in str(sku or "").lower().split("+"):
@@ -433,6 +430,9 @@ def tag_do_codigo(sku: str | None, categoria: Any, tags: list[str]) -> tuple[str
     escrita = pecas[0][0] if all(t == pecas[0][0] for t, _ in pecas) else ""
     if escrita:
         return escrita, True
+    gravada = tag_gravada(sku, lista, gravadas or {})
+    if gravada:
+        return gravada, False
     padrao = (
         not any(t for t, _ in pecas)
         and not any(f for _, f in pecas)
@@ -602,10 +602,12 @@ async def lista(
 
     cadastros: dict[str, Cadastro] = {}
     tags_envio: list[str] = []
+    gravadas: dict[str, str] = {}
     lidos = False
     try:
         async with session.begin_nested():
             cadastros, tags_envio = await _cadastros(session, skus)
+            gravadas = await tags_gravadas(session)  # M-463
         lidos = True
     except Exception as e:  # noqa: BLE001 — sem o cadastro, a Descrição é o nome (em dúvida)
         logger.warning("estoque_movimentacao.cadastro_falhou", erro=type(e).__name__)
@@ -620,7 +622,7 @@ async def lista(
         if not lidos:
             leituras.append((p.sku, None, False))
             continue
-        tag, escrita = tag_do_codigo(p.sku, (no_erp or {}).get("categoria"), tags_envio)
+        tag, escrita = tag_do_codigo(p.sku, (no_erp or {}).get("categoria"), tags_envio, gravadas)
         leituras.append((numero_do_codigo(p.sku, tags_envio), tag, escrita))
     na_tag = tags_no_numero(leituras)
     if not lidos:
@@ -653,7 +655,7 @@ async def lista(
                 "condicao": ", ".join(c.condicoes) if c and c.condicoes else None,
                 "categoria": (no_erp or {}).get("categoria") or None,
                 "situacao": (no_erp or {}).get("situacao") or "Ativo",
-                "tag": _tag_mostrada(p.sku, tags_envio, c.condicoes) if c else None,
+                "tag": tag_de_envio(p.sku, tags_envio, gravadas) if c else None,
                 "descricao": descricao or None,
                 "entrada": _num(_dec(no_erp.get("entrada", 0))) if no_erp else 0,
                 "saida": _num(_dec(no_erp.get("saida", 0))) if no_erp else 0,
