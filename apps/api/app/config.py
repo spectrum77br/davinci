@@ -1230,7 +1230,10 @@ class Settings(BaseSettings):
     #   desligado  o padrão — e qualquer valor errado: tudo como antes, sem consulta a mais;
     #   observar   de hora em hora calcula o que faria em cada conta e guarda só em flex_tag_conta
     #              (services/flex_tag_conta); o robô decide e escreve como em "desligado";
-    #   ativo      por ora, igual a "observar".
+    #   ativo      o robô segue a tag em uso de cada conta (M-370, services/flex_tag_em_uso); vale
+    #              como "observar" enquanto flex_config.FLEX_PEDIDO_POR_CONTA for False e até o
+    #              comando de entrada (scripts/flex_tag_entrada_m370). Só volta com todas as contas
+    #              na tag do local de saída.
     # Nasce DESLIGADA. Liga com FLEX_TAG_POR_CONTA=observar no .env (o mesmo da api e dos workers)
     # e recriando api e worker (`restart` não relê o .env), só com a migration 0558 aplicada.
     flex_tag_por_conta: str = "desligado"

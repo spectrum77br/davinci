@@ -15,6 +15,8 @@ emergência); admin passa sempre (`require_permission`).
   POST /api/flex/anuncios/{conta}/{anuncio}/desligar  uma pessoa desliga o
                                Flex do anúncio agora (só piloto/ativo e conta
                                pronta; tira a aprovação — "Desligar selecionados")
+  POST /api/flex/tag-por-conta/{conta}/liberar   só admin (M-370): o robô passa
+                               a mexer na conta pela tag de envio dela
   POST /api/flex/emergencia    tira as aprovações e põe na fila o job que
                                desliga tudo das contas permitidas
                                (observar/desligado: só simula). Desde 12/11/2026
@@ -86,6 +88,8 @@ from app.schemas.flex import (
     FlexContaOut,
     FlexDesligarOut,
     FlexEmergenciaOut,
+    FlexLiberarIn,
+    FlexLiberarOut,
     FlexLocalIn,
     FlexLocalOut,
     FlexLogOut,
@@ -94,7 +98,14 @@ from app.schemas.flex import (
     FlexSincronizarOut,
 )
 from app.security.cipher import decrypt_json
-from app.services import flex_config, flex_envio, flex_local, flex_motor, flex_textos
+from app.services import (
+    flex_config,
+    flex_envio,
+    flex_local,
+    flex_motor,
+    flex_tag_em_uso,
+    flex_textos,
+)
 
 logger = structlog.get_logger()
 
@@ -277,6 +288,7 @@ async def _ligados_fora_do_local(session: AsyncSession, local: flex_local.LocalF
         if c.plataforma == flex_envio.PLATAFORMA_ML
         and c.flex_ativo
         and not flex_local.origem_ok(c.origem_cidade, local)
+        and flex_local.da_conta(c.integration_id) is None
     ]
     if not fora:
         return 0
@@ -318,9 +330,9 @@ async def config(session: Sessao, user: Ver) -> FlexConfigOut:
         if conta_flex is not None and conta_flex.ativo is not None:
             # Sem Flex na plataforma, ou (ML) com a saída do Flex fora da
             # cidade do local / não lida: a frase que os anúncios dela mostram.
-            motivo = flex_motor.bloqueio_da_conta(c.plataforma, conta_flex)
+            motivo = flex_motor.por_que_nao_mexe(c.plataforma, conta_flex, i)
         origem_ok = (
-            flex_motor.bloqueio_da_origem(conta_flex) is None
+            flex_motor.bloqueio_da_origem(conta_flex, flex_local.da_conta(i)) is None
             if conta_flex is not None and c.plataforma == "ml" and c.flex_ativo
             else None
         )
@@ -529,11 +541,16 @@ def _anuncio_out(
     out.conta = conta
     out.titulo = titulo
     out.motivo_claro = flex_textos.motivo_claro(est.motivo)
-    if permitidas is not None and est.integration_id not in permitidas:
+    if permitidas is not None and est.integration_id not in _aprovaveis(permitidas):
         # Conta fora de flex_contas: ninguém aprova (nem o motor regrava) —
         # "esperando aprovação" ali seria um aviso que nada limpa.
         out.aguardando_aprovacao = False
     return out
+
+
+def _aprovaveis(permitidas: frozenset[UUID]) -> frozenset[UUID]:
+    """Sem as contas que ficaram sem tag em uso (M-370): saem da aprovação na hora."""
+    return frozenset(i for i in permitidas if not flex_local.sem_tag_em_uso(i))
 
 
 async def _liberadas(session: AsyncSession, permitidas: frozenset[UUID]) -> frozenset[UUID]:
@@ -550,7 +567,10 @@ async def _liberadas(session: AsyncSession, permitidas: frozenset[UUID]) -> froz
     return frozenset(
         c.integration_id
         for c in linhas
-        if flex_motor.bloqueio_da_conta(c.plataforma, flex_motor.conta_flex_da_linha(c)) is None
+        if flex_motor.por_que_nao_mexe(
+            c.plataforma, flex_motor.conta_flex_da_linha(c), c.integration_id
+        )
+        is None
     )
 
 
@@ -579,6 +599,7 @@ def _sem_controle(permitidas: frozenset[UUID], liberadas: frozenset[UUID]):
 def _aguardando(permitidas: frozenset[UUID]):
     """Esperando aprovação DE VERDADE: só nas contas em que o motor mexe."""
     est = FlexAnuncioEstado
+    permitidas = _aprovaveis(permitidas)
     if not permitidas:
         return false()
     return and_(est.aguardando_aprovacao.is_(True), est.integration_id.in_(list(permitidas)))
@@ -1015,6 +1036,29 @@ async def desligar(
         desligado=resultado in ("ok", "ja_desligado"),
         estado=await _estado_out(session, integration_id, ext),
     )
+
+
+@router.post("/tag-por-conta/{integration_id}/liberar", response_model=FlexLiberarOut)
+async def liberar_conta(
+    integration_id: UUID, body: FlexLiberarIn, session: Sessao, user: Agir
+) -> FlexLiberarOut:
+    """A conta que espera liberação (M-370): o que o robô faria nela pela tag `tag`. Com
+    `confirmar`, ele passa a mexer nela. Só um administrador."""
+    if user.role != UserRole.ADMIN:
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            detail={"code": "so_admin", "detalhe": "só um administrador libera a conta no Flex"},
+        )
+    try:
+        res = await flex_tag_em_uso.liberar(
+            session, integration_id, body.tag, confirmar=body.confirmar, por=user.id
+        )
+    except flex_motor.FlexRegraError as exc:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, detail={"code": exc.codigo, "detalhe": exc.detalhe}
+        ) from exc
+    await session.commit()
+    return FlexLiberarOut(**res)
 
 
 def _emergencia_out(linha: FlexEmergencia, *, ja_em_andamento: bool = False) -> FlexEmergenciaOut:

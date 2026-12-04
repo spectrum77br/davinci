@@ -4,15 +4,13 @@ O que o robô do Flex ligaria e desligaria em cada conta pela tag de envio dela,
 antes de valer. A conta é a da rodada de observar (`flex_tag_conta.calcular`), feita na hora; aqui
 nada é gravado. Quem usa: GET /api/flex/tag-por-conta (routers/flex_conferencia).
 
-* DIFERENTE DE HOJE compara com o mesmo motor pelo local único, que é o robô de hoje. Na conta que
-  ele não move, são os que ligaria e desligaria.
+* DIFERENTE DE HOJE compara com o mesmo motor pelo local único, que é o robô de hoje (em "ativo", a
+  conta em uso já segue a tag dela). Na conta que ele não move, são os que ligaria e desligaria.
 * Conta em que o robô não mexeria: "—" nos números. Se ele a move hoje, Anúncios e Ligados hoje.
 """
 
 from __future__ import annotations
 
-import re
-from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import replace
 from io import BytesIO
@@ -24,21 +22,19 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import FlexConta, FlexTagConta
-from app.services import flex_config, flex_local, flex_motor, flex_tag_conta, flex_textos
+from app.services import (
+    flex_config,
+    flex_local,
+    flex_motor,
+    flex_tag_conta,
+    flex_tag_em_uso,
+    flex_textos,
+)
 from app.services.flex_motor import LIGADO, Anuncio, Decisao
 from app.services.flex_tag_conta import AnuncioTag, ContaTag
+from app.services.flex_tag_em_uso import Situacao
 from app.services.prioridade_conferencia import _SP, POR_PAGINA, VAZIO, _aba
 from app.services.store_info_flex import ROTULOS
-
-# Por que desligaria: a decisão do motor só guarda a frase. Vale o 1º que casar.
-_POR_QUE_DESLIGARIA = {
-    "falta_de_saldo": re.compile(r"^saldo Flex "),
-    "sem_vinculo": re.compile(r"vínculo|variação sem produto no DaVinci"),
-    "sem_produto_na_tag": re.compile(
-        r"não existe ativo|inativo ou excluído|sem lote de venda|fora dos lotes de venda"
-    ),
-}
-OUTROS = "outros"
 
 # As colunas, na ordem (a chave da resposta → o título no Excel).
 COLUNAS_CONTAS = {
@@ -54,10 +50,13 @@ COLUNAS_CONTAS = {
     "desligaria": "Desligaria",
     "diferente_de_hoje": "Diferente de hoje",
     "situacao": "Situação",
+    "tag_em_uso": "Tag em uso",
+    "desde": "Desde",
+    "espera_liberacao": "Espera liberação",
     "falta_de_saldo": "Desligaria: falta de saldo",
     "sem_vinculo": "Desligaria: sem vínculo",
     "sem_produto_na_tag": "Desligaria: sem produto na tag",
-    OUTROS: "Desligaria: outros",
+    "outros": "Desligaria: outros",
 }
 COLUNAS_ANUNCIOS = {
     "plataforma": "Plataforma",
@@ -72,13 +71,6 @@ COLUNAS_ANUNCIOS = {
 }
 
 
-def por_que_desligaria(decisao: Decisao) -> str:
-    """O motivo do motor em um dos quatro: falta de saldo, sem vínculo, sem produto na tag, outros
-    (pausado, kit fora do Flex, limite por família…)."""
-    achados = (k for k, frase in _POR_QUE_DESLIGARIA.items() if frase.search(decisao.motivo))
-    return next(achados, OUTROS)
-
-
 async def _sem_conta(session: AsyncSession, contas: Iterable[ContaTag]) -> list[ContaTag]:
     """As integrações que o robô move hoje e nenhuma conta do cadastro alcança (a conta que não
     guarda o id da integração foi renomeada): ficariam de fora."""
@@ -91,7 +83,9 @@ async def _sem_conta(session: AsyncSession, contas: Iterable[ContaTag]) -> list[
     movidas = [
         integracoes[f.integration_id]
         for f in linhas
-        if not flex_motor.bloqueio_da_conta(f.plataforma, flex_motor.conta_flex_da_linha(f))
+        if not flex_motor.por_que_nao_mexe(
+            f.plataforma, flex_motor.conta_flex_da_linha(f), f.integration_id
+        )
     ]
     return [
         ContaTag(
@@ -128,12 +122,18 @@ async def _hoje(
     cfg = flex_motor.ConfigFlex.das_configuracoes()
     skus = flex_motor._skus_sp(todos.values(), cfg)
     saldos = await flex_motor.calcular_saldos(session, skus)
-    return de_fora, flex_motor.decidir_lote(todos.values(), saldos, cfg)
+    hoje = flex_motor.decidir_lote(todos.values(), saldos, cfg)
+    for c in movidas:  # em "ativo" (M-370), já pela tag em uso
+        em_uso = flex_local.da_conta(c.integration_id)
+        if em_uso and c.tag == f".{em_uso.lote}":
+            hoje |= {a.anuncio.chave: a.decisao for a in c.anuncios}
+    return de_fora, hoje
 
 
 def _situacao(c: ContaTag, local: flex_local.LocalFlex) -> str:
     if c.motivo:
         return c.motivo
+    local = flex_local.da_conta(c.integration_id) or local
     # Sem Cidade só passa a Shopee: vale a do local.
     na_cidade = not c.cidade or flex_local.mesma_cidade(c.cidade, local.cidade)
     igual = c.movida_hoje and c.tag == f".{local.lote}" and na_cidade
@@ -150,6 +150,7 @@ def _da_conta(
     local: flex_local.LocalFlex,
     de_fora: Iterable[Anuncio],
     hoje: Mapping[tuple[UUID, str], Decisao],
+    em_uso: Situacao | None,
 ) -> dict[str, Any]:
     valores: dict[str, Any] = {
         "plataforma": ROTULOS[c.plataforma],
@@ -157,6 +158,12 @@ def _da_conta(
         "tag": c.tag,
         "situacao": _situacao(c, local),
     }
+    if em_uso:
+        valores |= {
+            "tag_em_uso": em_uso.tag,
+            "desde": em_uso.desde and em_uso.desde.astimezone(_SP).replace(tzinfo=None),
+            "espera_liberacao": "Sim" if em_uso.espera_liberacao else None,
+        }
     if c.plataforma == "ml":
         valores |= {"cidade_tag": c.cidade, "cidade_saida": c.cidade_saida}
     anuncios = [a.anuncio for a in c.anuncios]
@@ -174,13 +181,12 @@ def _da_conta(
                 (a.decisao.desejado == LIGADO) != (hoje[a.anuncio.chave].desejado == LIGADO)
                 for a in c.anuncios
             )
-        porques = Counter(por_que_desligaria(a.decisao) for a in c.anuncios if a.acao == "desligar")
         valores |= {
             "sem_leitura": c.sem_leitura,
             "ligaria": c.ligaria,
             "desligaria": c.desligaria,
             "diferente_de_hoje": diferente,
-            **{k: porques[k] for k in (*_POR_QUE_DESLIGARIA, OUTROS)},
+            **c.desligaria_por_motivo,
         }
     return _linha(COLUNAS_CONTAS, valores)
 
@@ -253,6 +259,7 @@ async def conferir(
         return conta in (None, c.integration_id) and plataforma in (None, c.plataforma)
 
     contas = [c for c in todas if pedida(c)]
+    em_uso = await flex_tag_em_uso.situacao(session, contas)
     ultima = None
     if await flex_tag_conta._no_ar(session, FlexTagConta):
         ultima = await session.scalar(
@@ -271,7 +278,7 @@ async def conferir(
         "local": {"cidade": local.cidade, "tag": f".{local.lote}"},
         "ultima_rodada": ultima or VAZIO,
         "avisos": _avisos([*contas, *filter(pedida, sem_conta)]),
-        "contas": [_da_conta(c, local, de_fora, hoje) for c in contas],
+        "contas": [_da_conta(c, local, de_fora, hoje, em_uso.get(c.store_id)) for c in contas],
         "total": total,
         "anuncios": [_do_anuncio(c, a) for c, a in mudam],
     }
@@ -291,7 +298,7 @@ def planilha(dados: Mapping[str, Any]) -> bytes:
         wb,
         "Contas",
         list(COLUNAS_CONTAS.values()),
-        (12, 22, 7, 24, 24, *(12,) * 6, 48, *(16,) * 4),
+        (12, 22, 7, 24, 24, *(12,) * 6, 48, 12, 17, 17, *(16,) * 4),
         (linha.values() for linha in linhas),
     )
     _aba(

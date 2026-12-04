@@ -1,6 +1,7 @@
 """Cadastros › Contas, coluna Flex: a tag de envio de cada conta (M-357, migration 0557).
 
-Só cadastro: o Flex continua no local único; só `flex_tag_conta`, que nada muda, lê. A migration
+Só cadastro: o Flex continua no local único até a chave da tag por conta valer (M-370,
+services/flex_tag_em_uso); antes disso só `flex_tag_conta`, que nada muda, lê. A migration
 sobe antes do código; enquanto a tabela não existe no banco (`tabela_no_ar`), nada muda: a lista de
 contas sai sem `flex_tag`, e o PATCH da conta e a lixeira da Tag de envio ficam como antes.
 """
@@ -79,11 +80,16 @@ async def tag_pelo_nome(session: AsyncSession, nome: str) -> UUID | None:
 
 
 async def _gravar(session: AsyncSession, store_id: UUID, tag_id: UUID | None) -> None:
-    troca = (
-        update(StoreInfoFlex)
-        .where(StoreInfoFlex.store_info_id == store_id)
-        .values(flex_tag_id=tag_id)
-    )
+    valores: dict[str, Any] = {"flex_tag_id": tag_id}
+    if tag_id is None:
+        # M-370: "—" vale na hora no robô do Flex, com qualquer chave.
+        valores |= {"tag_em_uso": None, "cidade_em_uso": None, "em_uso_desde": None}
+        em_uso = select(StoreInfoFlex.tag_em_uso).where(StoreInfoFlex.store_info_id == store_id)
+        if await session.scalar(em_uso):
+            from app.services import flex_tag_em_uso  # tardio: ele importa este módulo
+
+            await flex_tag_em_uso.registrar_saida(session, store_id)
+    troca = update(StoreInfoFlex).where(StoreInfoFlex.store_info_id == store_id).values(valores)
     if (await session.execute(troca)).rowcount or tag_id is None:
         return
     # 1ª escolha da conta: a linha nasce vazia e fora do Histórico, que assim mostra a escolha como

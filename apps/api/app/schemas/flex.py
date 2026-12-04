@@ -246,6 +246,26 @@ class FlexDesligarOut(BaseModel):
     estado: FlexAnuncioOut | None = None
 
 
+class FlexLiberarIn(BaseModel):
+    """Liberar uma conta pela tag de envio dela (M-370)."""
+
+    tag: str  # a que se espera na conta (".cd"); outra = 409
+    confirmar: bool = False
+
+
+class FlexLiberarOut(BaseModel):
+    """O que o robô faria na conta e se ela foi liberada agora (`confirmar`)."""
+
+    conta: str
+    tag: str
+    cidade: str | None
+    ligaria: int
+    # falta_de_saldo, sem_vinculo, sem_produto_na_tag e outros.
+    desligaria: dict[str, int]
+    sem_leitura: int
+    liberada: bool
+
+
 class FlexEmergenciaOut(BaseModel):
     """Um "Desligar tudo": o job e o andamento (a tela consulta até
     `status` ser "concluida" ou "falhou"). `resumo`: alvos, desligados,

@@ -38,6 +38,10 @@ MODO_OBSERVAR = "observar"
 # Modos em que o DaVinci pode ESCREVER na plataforma (só nas contas
 # permitidas, respeitando o teto por rodada).
 MODOS_QUE_ESCREVEM = frozenset({"piloto", "ativo"})
+# M-370: a chave da tag por conta (`tag_por_conta`) valendo. Enquanto o pedido Flex não for pela tag
+# da conta (outro pedido, que passa a constante para True), "ativo" vale como "observar".
+TAG_ATIVO = "ativo"
+FLEX_PEDIDO_POR_CONTA = False
 # Espera da NF pelo tipo de envio quando o pedido Flex vai para o .sp e o .env
 # não diz outra (config.py: "volta a 10 junto com ele").
 ESPERA_ENVIO_PADRAO_MIN = 10
@@ -233,7 +237,7 @@ def tag_por_conta() -> str:
     """A chave da tag por conta (M-365): "desligado" (o padrão e qualquer valor errado), "observar"
     ou "ativo". Não é o modo do Flex nem tem botão na tela: só o `flex_tag_por_conta` do .env."""
     valor = (get_settings().flex_tag_por_conta or "").strip().lower()
-    return valor if valor in (MODO_OBSERVAR, "ativo") else MODO_DESLIGADO
+    return valor if valor in (MODO_OBSERVAR, TAG_ATIVO) else MODO_DESLIGADO
 
 
 def shopee_escrita() -> bool:

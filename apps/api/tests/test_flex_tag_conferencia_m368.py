@@ -160,6 +160,9 @@ async def test_exemplo_do_pedido(c, db, ler):
         "desligaria": 4,
         "diferente_de_hoje": 0,
         "situacao": "Igual a hoje",
+        "tag_em_uso": "—",
+        "desde": "—",
+        "espera_liberacao": "—",
         "falta_de_saldo": 3,
         "sem_vinculo": 0,
         "sem_produto_na_tag": 1,
@@ -510,19 +513,32 @@ def _com(sku, vinculo, ref=None):
         (_an("dg070.ci", ativo=False), "inativo ou excluído", "sem_produto_na_tag"),
         (_an("dg070.ci+dg070.ci"), "kits fora do Flex", "outros"),
         (_an("dg070.ci", recusa="403 item down"), "recusou ligar", "outros"),
+        (
+            replace(_an("dg070.ci"), bloqueio=flex_motor.MOTIVO_SEM_TAG_EM_USO),
+            "conta sem tag de envio em uso",
+            "outros",
+        ),
     ],
 )
 def test_cada_frase_do_motor_tem_o_seu_motivo(anuncio, frase, motivo):
     d = decidir(anuncio, _SALDOS, ConfigFlex(), _PI)
     assert frase in d.motivo and d.desejado != "ligado"
-    assert conf.por_que_desligaria(d) == motivo
+    assert flex_tag_conta.por_que_desligaria(d) == motivo
 
 
 def test_limite_por_familia_e_outros():
     cfg = ConfigFlex(max_anuncios_por_familia=1)
     anuncios = [_an("dg070.ci", ext=e) for e in ("MLB1", "MLB2")]
     d = decidir_lote(anuncios, _SALDOS, cfg, _PI)[anuncios[1].chave]
-    assert d.motivo.startswith("limite de 1") and conf.por_que_desligaria(d) == "outros"
+    assert d.motivo.startswith("limite de 1") and flex_tag_conta.por_que_desligaria(d) == "outros"
+
+
+def test_kit_sem_a_composicao_e_outros():
+    kit = frozenset({"b002.12.18"})
+    cd = TagDaConta(cidade="Saltinho", lote="cd", sem_tag=kit, sem_composicao=kit)
+    d = decidir(_an(*kit), {s: SaldoSp(s, 9) for s in kit}, ConfigFlex(), cd)
+    assert d.motivo == "b002.12.18: kit sem a composição"
+    assert flex_tag_conta.por_que_desligaria(d) == "outros"
 
 
 # ---- O Excel -------------------------------------------------------------------------------------
@@ -551,17 +567,18 @@ async def test_excel(c, client, ler, monkeypatch):
     abas, wb, r = await _excel(client)
     assert "conferencia-flex-2026-12-03.xlsx" in r.headers["content-disposition"]
     assert list(abas) == ["Contas", "Anúncios"]
+    nada = "—" * 3  # Tag em uso, Desde e Espera liberação
     assert abas["Contas"] == [
         (
             "Plataforma", "Conta", "Tag", "Cidade da tag", "Cidade de saída", "Anúncios",
             "Ligados hoje", "Sem leitura", "Ligaria", "Desligaria", "Diferente de hoje", "Situação",
-            "Desligaria: falta de saldo", "Desligaria: sem vínculo",
-            "Desligaria: sem produto na tag", "Desligaria: outros",
+            "Tag em uso", "Desde", "Espera liberação", "Desligaria: falta de saldo",
+            "Desligaria: sem vínculo", "Desligaria: sem produto na tag", "Desligaria: outros",
         ),
-        ("Shopee", "=loja 2", ".sp", "—", "—", 2, 1, 0, 1, 1, 0, "Igual a hoje", 1, 0, 0, 0),
-        ("Shopee", "loja", ".sp", "—", "—", 2, 1, 0, 1, 1, 0, "Igual a hoje", 1, 0, 0, 0),
-        ("Shopee", "vortan", "—", "—", "—", 2, 1, *"—" * 4, "Sem tag: não mexe", *"—" * 4),
-        ("Total", "—", "—", "—", "—", 6, 3, 0, 2, 2, 0, "—", 2, 0, 0, 0),
+        ("Shopee", "=loja 2", ".sp", "—", "—", 2, 1, 0, 1, 1, 0, "Igual a hoje", *nada, 1, 0, 0, 0),
+        ("Shopee", "loja", ".sp", "—", "—", 2, 1, 0, 1, 1, 0, "Igual a hoje", *nada, 1, 0, 0, 0),
+        ("Shopee", "vortan", "—", "—", "—", 2, 1, *"—" * 4, "Sem tag: não mexe", *nada, *"—" * 4),
+        ("Total", "—", "—", "—", "—", 6, 3, 0, 2, 2, 0, "—", *nada, 2, 0, 0, 0),
     ]  # fmt: skip
     assert abas["Anúncios"][0] == (
         "Plataforma", "Conta", "Anúncio", "Produto", "Tag", "Menor saldo", "Hoje", "Ficaria",

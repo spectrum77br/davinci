@@ -24,10 +24,10 @@ from __future__ import annotations
 import re
 import time
 import unicodedata
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from uuid import UUID
 
@@ -52,15 +52,30 @@ class LocalFlex:
     lote: str = PADRAO_LOTE
     atualizado_em: datetime | None = None
     atualizado_por: UUID | None = None
+    # A chave da tag por conta em "ativo" (M-370); None = todas as contas neste local.
+    contas: TagsEmUso | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True)
 class TagDaConta(LocalFlex):
     """A tag de envio de uma conta (M-365), no lugar do local de saída: `lote` sem o ponto ("cd") e
     `cidade` a de Cadastros › Tag de envio ("" = sem). `sem_tag`: os códigos sem tag que são o
-    próprio produto dela (b025.12 no .cd; services/flex_tag_conta)."""
+    próprio produto dela (b025.12 no .cd; services/flex_tag_conta). `sem_composicao`: destes,
+    os kits de que não se sabe as peças: o estoque do kit segura o Flex já ligado, mas não liga."""
 
     sem_tag: frozenset[str] = frozenset()
+    sem_composicao: frozenset[str] = frozenset()
+
+
+@dataclass(frozen=True)
+class TagsEmUso:
+    """A tag em uso de cada conta, pela integração (M-370, services/flex_tag_em_uso). Na conta fora
+    de `contas` o robô não mexe; com `resto_no_local`, ela segue o local de saída."""
+
+    contas: Mapping[UUID, TagDaConta] = field(default_factory=dict)
+    resto_no_local: bool = False
+    so_desligam: frozenset[UUID] = frozenset()  # nestas, nada é ligado
+    liberadas: Mapping[UUID, datetime] = field(default_factory=dict)  # por um administrador
 
 
 _PADRAO = LocalFlex()
@@ -105,6 +120,38 @@ def lote() -> str:
     return atual().lote
 
 
+def da_conta(integracao: UUID) -> TagDaConta | None:
+    """De onde sai o Flex da conta (M-370): a tag em uso dela. None = o local de saída, a resposta
+    de sempre com a chave da tag por conta fora de "ativo". Todo o robô pergunta aqui."""
+    em_uso = atual().contas
+    return em_uso.contas.get(integracao) if em_uso else None
+
+
+def sem_tag_em_uso(integracao: UUID) -> bool:
+    """A chave está valendo e a conta não tem tag em uso: o robô não mexe nela (M-370)."""
+    em_uso = atual().contas
+    return em_uso is not None and not (em_uso.resto_no_local or integracao in em_uso.contas)
+
+
+def em_outra_tag() -> frozenset[UUID]:
+    """As contas cuja tag em uso não é a do local de saída (M-370)."""
+    em_uso = atual().contas
+    tags = em_uso.contas if em_uso else {}
+    return frozenset(iid for iid, tag in tags.items() if tag.lote != lote())
+
+
+def so_desliga(integracao: UUID) -> bool:
+    """Nada é ligado na conta: a tag dela não foi lida ou ainda não vale (M-370)."""
+    em_uso = atual().contas
+    return em_uso is not None and integracao in em_uso.so_desligam
+
+
+def liberadas() -> Mapping[UUID, datetime]:
+    """As contas que um administrador liberou, e quando (M-370)."""
+    em_uso = atual().contas
+    return em_uso.liberadas if em_uso else {}
+
+
 def limpar_cache() -> None:
     """Testes: esquecer o que o processo carregou."""
     global _cache
@@ -134,6 +181,25 @@ def _da_linha(linha: FlexLocal | None) -> LocalFlex:
 
 
 async def carregar(*, forcar: bool = False) -> LocalFlex:
+    """O local de saída (`_carregar`). Com a chave da tag por conta em "ativo" (M-370), mais as tags
+    em uso, relidas a cada vez: a conta em "—" sai na hora."""
+    global _cache
+    from app.services import flex_config
+
+    novo = _cache is None
+    local = await _carregar(forcar=forcar)
+    if flex_config.tag_por_conta() != flex_config.TAG_ATIVO or local is _da_rodada.get():
+        return local
+    from app.services import flex_tag_em_uso
+
+    if novo:  # se não der para ler, não se sabe de nenhuma conta: o robô não mexe
+        local = replace(local, contas=TagsEmUso())
+    local = replace(local, contas=await flex_tag_em_uso.ler(local))
+    _cache = (_cache[0] if _cache else -_VALIDADE_S, local)
+    return local
+
+
+async def _carregar(*, forcar: bool) -> LocalFlex:
     """Relê do banco se o cache tem mais de `_VALIDADE_S` (ou `forcar`). Usa
     sessão PRÓPRIA: um erro aqui não aborta a transação de quem chamou.
     Banco fora: fica o que já estava no cache (ou o padrão).
@@ -158,7 +224,7 @@ async def carregar(*, forcar: bool = False) -> LocalFlex:
     except Exception as exc:  # noqa: BLE001 — sem banco, fica o que se sabia
         logger.warning("flex_local_nao_carregou", erro=str(exc)[:200])
         return _cache[1] if _cache is not None else _PADRAO
-    return _guardar(_da_linha(linha))
+    return _guardar(replace(_da_linha(linha), contas=_cache[1].contas if _cache else None))
 
 
 _UF_NO_FIM = re.compile(r"\s*(?:[-/,(]\s*)[a-z]{2}\)?\s*$")
@@ -299,4 +365,4 @@ async def salvar(session: AsyncSession, *, cidade: str, lote: str, por: UUID | N
 
 def usar(local: LocalFlex) -> LocalFlex:
     """Depois do commit da troca: o cache deste processo já sai com o novo."""
-    return _guardar(local)
+    return _guardar(replace(local, contas=atual().contas))

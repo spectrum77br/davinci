@@ -138,6 +138,12 @@ _REGRAS: list[tuple[re.Pattern[str], Callable[[re.Match[str]], str]]] = [
             "não mexe nos anúncios dela até conferir."
         ),
     ),
+    (
+        re.compile(r"^conta sem tag de envio em uso no Flex$"),
+        lambda m: (
+            "O sistema ainda não mexe no Flex desta conta: a tag de envio dela não está em uso."
+        ),
+    ),
     # A SAÍDA do Flex da conta (Eduardo, 08/10/2026: "o motoboy vai sair de
     # São Bernardo" — flex_motor.bloqueio_da_origem).
     (

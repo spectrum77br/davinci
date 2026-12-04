@@ -164,10 +164,11 @@ async def test_em_uso_e_do_robo_e_a_conta_leva_a_linha(client, db, c):
         )
     )
     await db.commit()
-    for tag in (".sp", None):
-        assert (await _patch(client, c, "ml", flex_tag=tag)).json()["flex_tag"] == tag
     q = select(StoreInfoFlex.tag_em_uso, StoreInfoFlex.cidade_em_uso, StoreInfoFlex.em_uso_desde)
-    assert (await db.execute(q)).tuples().all() == [(".ra", "São Bernardo do Campo", quando)]
+    # A tela só tira de uso, com "—" (M-370).
+    for tag, em_uso in [(".sp", (".ra", "São Bernardo do Campo", quando)), (None, (None,) * 3)]:
+        assert (await _patch(client, c, "ml", flex_tag=tag)).json()["flex_tag"] == tag
+        assert (await db.execute(q)).tuples().all() == [em_uso]
     assert (await client.delete(f"{URL}/{c.contas['ml']}")).status_code == 204
     assert await _linhas(db) == {}
 

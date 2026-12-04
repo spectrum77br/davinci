@@ -382,6 +382,8 @@ class Anuncio:
     # crescente e fim da fila (revisão de 16/11/2026).
     modelos_falhas: int = 0
     modelos_tentativa_em: datetime | None = None
+    # A tag em uso da conta (M-370); None = o local de saída.
+    tag: flex_local.TagDaConta | None = None
 
     @property
     def chave(self) -> tuple[UUID, str]:
@@ -504,7 +506,8 @@ def decidir(
 ) -> Decisao:
     """O que a regra quer para UM anúncio (sem o limite por família — ver
     `decidir_lote`). Pura: nada de banco, nada de API. `tag`: a da conta
-    (M-365); sem ela, o local de saída."""
+    (M-365) ou a em uso (M-370); sem ela, o local de saída."""
+    tag = tag or anuncio.tag
     if anuncio.bloqueio:
         # A conta não pode ter Flex: nada por anúncio adianta (nem pedir
         # aprovação — a aprovação não ligaria nada). A decisão e o motivo são
@@ -635,6 +638,12 @@ def decidir(
             menor,
             skus_sp,
         )
+    sem_composicao = tag.sem_composicao.intersection("+".join(skus_sp).split("+")) if tag else ()
+    if d.desejado == LIGADO and sem_composicao and anuncio.observado != LIGADO:
+        # Kit de que não se sabe as peças (M-370): alguma pode não ser da tag.
+        return replace(
+            d, desejado=INELEGIVEL, motivo=f"{min(sem_composicao)}: kit sem a composição"
+        )
     if d.desejado == LIGADO and anuncio.recusa:
         return replace(
             d, desejado=INELEGIVEL, motivo=f"a plataforma recusou ligar: {anuncio.recusa}"
@@ -677,14 +686,15 @@ def decidir_lote(
     decisoes = {a.chave: decidir(a, saldos, cfg, tag) for a in lista}
     if cfg.max_anuncios_por_familia <= 0:
         return decisoes
-    contagem: Counter[str] = Counter()
+    contagem: Counter[tuple[str, str]] = Counter()
     for a in sorted((a for a in lista if decisoes[a.chave].desejado == LIGADO), key=_ordem_limite):
         d = decisoes[a.chave]
+        lote = _lote_flex(tag or a.tag)
         cheia = next(
-            (f for f in d.familias if contagem[f] >= cfg.max_anuncios_por_familia), None
+            (f for f in d.familias if contagem[lote, f] >= cfg.max_anuncios_por_familia), None
         )
         if cheia is None:
-            contagem.update(d.familias)
+            contagem.update((lote, f) for f in d.familias)
             continue
         decisoes[a.chave] = replace(
             d,
@@ -1430,6 +1440,9 @@ async def _fotos_dos_estados(
 # depois de a plataforma aplicar): vale como do DaVinci se a leitura mostrar
 # ligado até este tempo depois (12/11/2026: a Shopee levou ~4 min).
 _JANELA_CONFIRMA_LIGAR = timedelta(minutes=30)
+# Conta liberada por um administrador (M-370): a 1ª leitura até este tempo depois
+# diz o que já estava ligado, que conta como ligado pelo DaVinci.
+_JANELA_LIBERADA = timedelta(days=1)
 
 
 def _nosso_pela_trilha(eventos: Iterable[tuple[str, str | None, str | None, datetime]]) -> bool:
@@ -1472,8 +1485,12 @@ async def _ligados_pelo_davinci(
     não ganha a histerese.
 
     Só a trilha dos anúncios pedidos (índice ix_flex_log_anuncio), em lotes —
-    nunca o histórico inteiro."""
+    nunca o histórico inteiro.
+
+    Conta liberada por um administrador (M-370): vale a trilha dali em diante, e o
+    já ligado na 1ª leitura (`_JANELA_LIBERADA`) conta como ligado pelo DaVinci."""
     out: set[tuple[UUID, str]] = set()
+    liberadas = flex_local.liberadas()
     lista = sorted({(c[0], str(c[1])) for c in chaves if c[0] is not None and c[1]})
     for inicio in range(0, len(lista), 2000):
         lote = lista[inicio : inicio + 2000]
@@ -1494,7 +1511,13 @@ async def _ligados_pelo_davinci(
         )
         eventos: dict[tuple[UUID, str], list] = defaultdict(list)
         for iid, ext, acao, resultado, depois, em in rows.all():
-            eventos[(iid, str(ext))].append((acao, resultado, depois, em))
+            evs, liberada = eventos[(iid, str(ext))], liberadas.get(iid)
+            if liberada is not None:
+                if em < liberada:
+                    continue
+                if not evs and (acao, depois) == ("ler", LIGADO):
+                    acao = "ligar" if em - liberada <= _JANELA_LIBERADA else acao
+            evs.append((acao, resultado, depois, em))
         out.update(chave for chave, evs in eventos.items() if _nosso_pela_trilha(evs))
     return out
 
@@ -1563,6 +1586,19 @@ def _skus_sp(
             r = analisar_sku(v.sku, kits=cfg.kits, tag=tag)
             if not isinstance(r, str):
                 out.add(r[1])
+    return out
+
+
+async def _saldos(
+    session: AsyncSession, anuncios: Iterable[Anuncio], cfg: ConfigFlex
+) -> dict[str, SaldoSp]:
+    """O saldo Flex das peças dos anúncios: no local de saída e em cada tag em uso (M-370)."""
+    por_tag: dict[flex_local.TagDaConta | None, list[Anuncio]] = {None: []}
+    for a in anuncios:
+        por_tag.setdefault(a.tag, []).append(a)
+    out: dict[str, SaldoSp] = {}
+    for tag, lista in por_tag.items():
+        out.update(await calcular_saldos(session, _skus_sp(lista, cfg, tag), tag))
     return out
 
 
@@ -1738,6 +1774,18 @@ def bloqueio_da_conta(
     return "Entrega Direta desligada na loja — ligue no Seller Center primeiro"
 
 
+MOTIVO_SEM_TAG_EM_USO = "conta sem tag de envio em uso no Flex"
+
+
+def por_que_nao_mexe(plataforma: str, conta: ContaFlex | None, iid: UUID) -> str | None:
+    """Por que o robô não mexe na conta: `bloqueio_da_conta` pela tag em uso dela ou, com a chave da
+    tag por conta em "ativo", a conta sem tag em uso (M-370)."""
+    bloqueio = bloqueio_da_conta(plataforma, conta, flex_local.da_conta(iid))
+    if bloqueio is None and flex_local.sem_tag_em_uso(iid):
+        return MOTIVO_SEM_TAG_EM_USO
+    return bloqueio
+
+
 async def _perguntar_conta(cli: Any, plataforma: str) -> flex_api.AssinaturaFlex:
     """Uma chamada: a assinatura do Flex (ML) ou o canal da loja (Shopee)."""
     if cli is None:
@@ -1874,8 +1922,10 @@ async def _conferir_contas(
     resumo["contas_sem_flex"] = sum(1 for c in out.values() if not c.ativo)
     resumo["contas_fora_da_origem"] = sum(
         1
-        for c in out.values()
-        if c.ativo and c.plataforma == flex_envio.PLATAFORMA_ML and bloqueio_da_origem(c)
+        for iid, c in out.items()
+        if c.ativo
+        and c.plataforma == flex_envio.PLATAFORMA_ML
+        and bloqueio_da_origem(c, flex_local.da_conta(iid))
     )
     return out
 
@@ -1883,15 +1933,22 @@ async def _conferir_contas(
 def _com_contas(
     anuncios: Iterable[Anuncio], contas: Mapping[UUID, ContaFlex], *, shopee_escreve: bool
 ) -> list[Anuncio]:
-    """Põe em cada anúncio o bloqueio da conta e se o motor consegue ligar."""
+    """Põe em cada anúncio a tag em uso e o bloqueio da conta e se o motor consegue ligar."""
     out: list[Anuncio] = []
+    na_1a_leitura = {
+        iid for iid, em in flex_local.liberadas().items() if _agora() - em <= _JANELA_LIBERADA
+    }
     for a in anuncios:
         conta = contas.get(a.integration_id)
         out.append(
             replace(
                 a,
-                bloqueio=bloqueio_da_conta(a.plataforma, conta),
+                tag=flex_local.da_conta(a.integration_id),
+                bloqueio=por_que_nao_mexe(a.plataforma, conta, a.integration_id),
                 pode_ligar=shopee_escreve or a.plataforma != flex_envio.PLATAFORMA_SHOPEE,
+                # Conta liberada (M-370): o que a 1ª leitura achar ligado é como do DaVinci.
+                ligado_pelo_davinci=a.ligado_pelo_davinci
+                or (a.observado is None and a.integration_id in na_1a_leitura),
             )
         )
     return out
@@ -2166,7 +2223,7 @@ async def _ler(
     """Lê o Flex dos anúncios escolhidos, na ordem dada, até o teto de cada
     plataforma ou o `prazo` (time.monotonic) — o que vier primeiro; o resto
     fica para a próxima rodada (`leituras_adiadas`). Só LEITURA. `parar`
-    (M-365): perguntado antes de cada leitura do ML; True = não lê mais.
+    (M-365): perguntado antes de cada leitura; True = não lê mais.
 
     A leitura também passa pela trava do anúncio: nenhuma chamada ao mesmo
     anúncio ao mesmo tempo (a emergência e a aprovação escrevem fora da
@@ -2272,11 +2329,14 @@ async def _ler(
                 )
                 break
             lote = lista[inicio : inicio + 50]
+            if parar is not None and await parar():
+                break
             async with session_scope() as s:
                 livres = [
                     a
                     for a in lote
-                    if await _travar(s, _chave_trava(a.integration_id, a.external_id))
+                    if parar is not None
+                    or await _travar(s, _chave_trava(a.integration_id, a.external_id))
                 ]
                 ocupados = len(lote) - len(livres)
                 if ocupados:
@@ -2380,6 +2440,7 @@ class _Acao:
     antes: str | None
     # Os .sp do anúncio: o LIGAR confere o saldo deles no Bling antes.
     skus_sp: tuple[str, ...] = ()
+    tentativas: int = 0  # as que falharam seguidas
 
 
 def _log(
@@ -2694,7 +2755,15 @@ async def _gravar(
             mudou = mudou_decisao or mudou_obs
             if d.desejado != LIGADO and est.observado == LIGADO and (fresco or so_desligar):
                 acoes.append(
-                    _Acao(a.integration_id, a.external_id, a.plataforma, "desligar", mudou, LIGADO)
+                    _Acao(
+                        a.integration_id,
+                        a.external_id,
+                        a.plataforma,
+                        "desligar",
+                        mudou,
+                        LIGADO,
+                        tentativas=int(est.tentativas or 0),
+                    )
                 )
             elif (
                 not so_desligar
@@ -2939,7 +3008,9 @@ async def saldos_bling(skus_sp: Collection[str]) -> dict[str, int] | None:
     return out
 
 
-async def _conferir_no_bling(session: AsyncSession, skus_sp: Collection[str]) -> str | None:
+async def _conferir_no_bling(
+    session: AsyncSession, skus_sp: Collection[str], tag: flex_local.TagDaConta | None = None
+) -> str | None:
     """Antes de LIGAR: o saldo Flex de cada .sp com o saldo virtual lido AGORA
     no Bling, e não o `products.stock` (que só muda quando o webhook do Bling
     chega — e o da reserva às vezes não vem). Devolve None quando o Bling
@@ -2950,11 +3021,11 @@ async def _conferir_no_bling(session: AsyncSession, skus_sp: Collection[str]) ->
     lote, mas a peça sai de São Bernardo)."""
     skus = sorted({x.strip().lower() for x in skus_sp if x and x.strip()})
     if not skus:
-        return f"o anúncio não tem .{_lote_flex()} para conferir no Bling"
+        return f"o anúncio não tem .{_lote_flex(tag)} para conferir no Bling"
     bling = await saldos_bling(skus)
     if bling is None:
-        return f"não deu para conferir o saldo do .{_lote_flex()} no Bling agora"
-    banco = await calcular_saldos(session, skus)
+        return f"não deu para conferir o saldo do .{_lote_flex(tag)} no Bling agora"
+    banco = await calcular_saldos(session, skus, tag)
     cfg = ConfigFlex.das_configuracoes()
     for sku in skus:
         pendentes = banco[sku].pendentes if sku in banco else 0
@@ -3196,7 +3267,7 @@ async def _escrever(
                 )
                 return res.tipo
         if acao == "ligar":
-            porque = await _conferir_no_bling(s, skus_sp)
+            porque = await _conferir_no_bling(s, skus_sp, flex_local.da_conta(integration_id))
             if porque is not None:
                 res = flex_api.ResultadoFlex(flex_api.REPETIR, detalhe=porque)
                 _aplicar_resultado(est, res, acao, agora)
@@ -3282,6 +3353,16 @@ def _preencher_gtin(
     return _fazer
 
 
+async def _saiu_de_uso(iid: UUID) -> bool:
+    """A conta passou a "—" em Cadastros › Contas no meio da rodada (M-370)?"""
+    if flex_local.da_conta(iid) is None:
+        return False
+    from app.services import flex_tag_em_uso
+
+    agora = await flex_tag_em_uso.ler(flex_local.atual())
+    return agora is None or iid not in agora.contas
+
+
 async def _aplicar(
     acoes: list[_Acao],
     integracoes: Mapping[UUID, Integration],
@@ -3296,10 +3377,23 @@ async def _aplicar(
     GUARDADA para os LIGAR aprovados (1/5, no mínimo 1): no primeiro dia a
     fila de desligar passa de mil anúncios, e o anúncio que uma pessoa
     aprovou esperava horas por ela. Vaga guardada que sobra volta para os
-    desligar na rodada seguinte."""
+    desligar na rodada seguinte.
+
+    Com conta em outra tag (M-370): primeiro todo desligar, sem vaga guardada;
+    depois os ligar; em cada um, as contas do local de saída antes. Só diante do
+    desligar que já falhou 2 vezes os ligar têm a vaga guardada: senão, uma conta
+    com muitos recusados tomaria as vagas de todas."""
     if not acoes:
         return
-    acoes = sorted(acoes, key=lambda a: (0 if a.acao == "desligar" else 1, str(a.integration_id)))
+    em_outra = flex_local.em_outra_tag()
+    acoes = sorted(
+        acoes,
+        key=lambda a: (
+            0 if a.acao == "desligar" else 1,
+            a.integration_id in em_outra,
+            str(a.integration_id),
+        ),
+    )
     if not flex_config.pode_escrever(modo):
         # observar: NENHUMA chamada de escrita. Fica a trilha do que faria —
         # uma vez, quando o estado muda (não a cada rodada).
@@ -3351,6 +3445,9 @@ async def _aplicar(
             if cli is None:
                 resumo["sem_cliente"] = resumo.get("sem_cliente", 0) + 1
                 continue
+            if await _saiu_de_uso(a.integration_id):
+                resumo["sem_tag_em_uso"] = resumo.get("sem_tag_em_uso", 0) + 1
+                continue
             tipo = await _escrever(
                 cli,
                 integration_id=a.integration_id,
@@ -3368,7 +3465,14 @@ async def _aplicar(
             chave = f"{a.acao}_{'ok' if tipo == flex_api.OK else 'falhou'}"
             resumo[chave] = resumo.get(chave, 0) + 1
 
-    await _fazer([a for a in acoes if a.acao == "desligar"], teto - reserva)
+    def _recusado(a: _Acao) -> bool:
+        return bool(em_outra) and a.tentativas > 1
+
+    desligar = [a for a in acoes if a.acao == "desligar"]
+    novos = [a for a in desligar if not _recusado(a)]
+    await _fazer(novos, teto if em_outra else teto - reserva)
+    recusados = sorted(filter(_recusado, desligar), key=lambda a: a.tentativas)
+    await _fazer(recusados, teto - reserva)
     await _fazer([a for a in acoes if a.acao == "ligar"], teto)
     resumo["escritas"] = resumo.get("escritas", 0) + escritas
     if ignoradas:
@@ -3441,6 +3545,10 @@ async def rodar_motor(
             resumo["ocupado"] = True
             return resumo
         resumo["rodou"] = True
+        if flex_config.tag_por_conta() == flex_config.TAG_ATIVO:
+            from app.services import flex_tag_em_uso
+
+            local, contas = await flex_tag_em_uso.da_rodada(local, contas)
         with flex_local.fixar(local):
             await _rodada(
                 cfg,
@@ -3523,7 +3631,7 @@ async def _rodada(
         anuncios = _com_contas(
             anuncios, contas_flex, shopee_escreve=flex_config.shopee_escrita()
         )
-        saldos = await calcular_saldos(s, _skus_sp(anuncios, cfg))
+        saldos = await _saldos(s, anuncios, cfg)
     resumo["contas"] = len(integracoes)
     resumo["anuncios"] = len(anuncios)
 
@@ -3578,6 +3686,8 @@ async def _rodada(
     if sem_releitura:
         resumo["ligar_esperando_releitura"] = len(sem_releitura)
         acoes = [a for a in acoes if not (a.acao == "ligar" and a.integration_id not in relidas)]
+    # Tag da conta não lida (M-370): nada é ligado.
+    acoes = [a for a in acoes if a.acao != "ligar" or not flex_local.so_desliga(a.integration_id)]
     await _aplicar(acoes, integracoes, clientes, modo=modo, por=por, resumo=resumo)
 
 
@@ -3620,7 +3730,7 @@ async def aprovar(integration_id: UUID, external_id: str, *, por: UUID | None) -
         if conta is not None and conta.flex_ativo is True:
             # Saída do Flex fora da cidade do local: aprovar não pode ficar
             # pendurado até alguém trocar o endereço (aí ligaria sozinho).
-            fora = bloqueio_da_conta(est.plataforma, conta_flex_da_linha(conta))
+            fora = por_que_nao_mexe(est.plataforma, conta_flex_da_linha(conta), integration_id)
             if fora:
                 raise FlexRegraError("conta_fora_da_origem", fora)
         if est.desejado != LIGADO and not est.recusa:
@@ -3707,7 +3817,9 @@ async def desligar(integration_id: UUID, external_id: str, *, por: UUID | None) 
             )
         conta = await s.get(FlexConta, integration_id)
         bloqueio = bloqueio_da_conta(
-            plataforma, conta_flex_da_linha(conta) if conta is not None else None
+            plataforma,
+            conta_flex_da_linha(conta) if conta is not None else None,
+            flex_local.da_conta(integration_id),
         )
         if bloqueio:
             raise FlexRegraError("conta_nao_pronta", bloqueio)

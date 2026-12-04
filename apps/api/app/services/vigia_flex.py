@@ -121,14 +121,16 @@ async def _contas_prontas(session: AsyncSession) -> dict[UUID, Integration]:
             select(FlexConta).where(FlexConta.integration_id.in_(list(permitidas)))
         )
     ).scalars()
-    local = flex_local.atual()
     out: dict[UUID, Integration] = {}
     for c in contas:
         if c.flex_ativo is not True:
             continue
         if c.plataforma == "shopee" and not flex_config.shopee_escrita():
             continue
+        local = flex_local.da_conta(c.integration_id) or flex_local.atual()
         if c.plataforma == "ml" and not flex_local.origem_ok(c.origem_cidade, local):
+            continue
+        if flex_local.sem_tag_em_uso(c.integration_id):
             continue
         out[c.integration_id] = permitidas[c.integration_id]
     return out

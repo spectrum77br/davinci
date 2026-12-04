@@ -55,6 +55,7 @@ logger = structlog.get_logger()
 
 # A tag em que o código sem tag, de mala ou de eletro, já é o produto (b025.12).
 TAG_DO_CODIGO_SEM_TAG = ".cd"
+SemTag = tuple[frozenset[str], frozenset[str]]  # `_sem_tag`
 _FIM_DE_TAG = re.compile(r"\.[a-z]{2}$")  # z2827.us: tag, mesmo fora do cadastro
 
 # Por que o robô não mexeria na conta: vale o primeiro, nesta ordem.
@@ -67,10 +68,25 @@ SHOPEE_SEM_FLEX = "Entrega Direta desligada"
 TAG_SEM_CIDADE = "Tag sem Cidade"
 SAIDA_NAO_LIDA = "Cidade de saída não lida"
 
+# Por que desligaria: a decisão do motor só guarda a frase. Vale o 1º que casar.
+_POR_QUE_DESLIGARIA = {
+    "falta_de_saldo": re.compile(r"^saldo Flex "),
+    "sem_vinculo": re.compile(r"vínculo|variação sem produto no DaVinci"),
+    "sem_produto_na_tag": re.compile(
+        r"não existe ativo|inativo ou excluído|sem lote de venda|fora dos lotes de venda"
+    ),
+    "outros": re.compile(""),  # pausado, kit fora do Flex, limite por família…
+}
+
 _PRAZO_LEITURAS_S = 300
 _ESPERA_ROBO_S = 5
 _RELER_EM = timedelta(days=3)
 _REPETIR_EM = timedelta(hours=6)  # a leitura que caiu (429, 5xx, rede)
+
+
+def por_que_desligaria(decisao: flex_motor.Decisao) -> str:
+    """O motivo do motor em um dos quatro de `_POR_QUE_DESLIGARIA`."""
+    return next(k for k, frase in _POR_QUE_DESLIGARIA.items() if frase.search(decisao.motivo))
 
 
 @dataclass(frozen=True)
@@ -93,7 +109,7 @@ class ContaTag:
     cidade: str | None  # a da tag
     cidade_saida: str | None  # a da conta (só ML)
     motivo: str | None
-    movida_hoje: bool  # o robô de hoje, pelo local único, mexe nela
+    movida_hoje: bool  # o robô mexe nela: pelo local único ou, em "ativo", pela tag em uso
     anuncios: tuple[AnuncioTag, ...] = ()
 
     @property
@@ -103,6 +119,13 @@ class ContaTag:
     @property
     def desligaria(self) -> int:
         return sum(a.acao == "desligar" for a in self.anuncios)
+
+    @property
+    def desligaria_por_motivo(self) -> dict[str, int]:
+        porques = Counter(
+            por_que_desligaria(a.decisao) for a in self.anuncios if a.acao == "desligar"
+        )
+        return {k: porques[k] for k in _POR_QUE_DESLIGARIA}
 
     @property
     def sem_leitura(self) -> int:
@@ -119,9 +142,10 @@ async def _no_ar(session: AsyncSession, *modelos: type) -> bool:
     return bool(r.scalar_one())
 
 
-async def _sem_tag(session: AsyncSession, *, kits: bool) -> frozenset[str]:
+async def _sem_tag(session: AsyncSession, *, kits: bool) -> SemTag:
     """Os códigos sem tag que são o próprio produto no .cd: ativos, com a Categoria começando por
-    Mala ou Eletro (a regra do Estoque). Kit sem "+" (b002.12.18): só com todas as peças do .cd."""
+    Mala ou Eletro (a regra do Estoque). Kit sem "+" (b002.12.18): só com todas as peças do .cd. O
+    segundo grupo são os kits, também no primeiro, de que não se sabe a composição."""
     tags = await tags_de_envio(session)
     linhas = await session.execute(
         select(
@@ -141,10 +165,9 @@ async def _sem_tag(session: AsyncSession, *, kits: bool) -> frozenset[str]:
     simples: set[str] = set()
     compostos: dict[int, str] = {}
     for pid, sku, formato, categoria in linhas.all():
-        tag = tag_do_sku(sku, tags)
-        if tag == TAG_DO_CODIGO_SEM_TAG:
+        if sku.endswith(TAG_DO_CODIGO_SEM_TAG):  # com a tag renomeada também
             do_cd.add(pid)
-        if tag or _FIM_DE_TAG.search(sku):
+        if tag_do_sku(sku, tags) or _FIM_DE_TAG.search(sku):
             continue
         if departamento_da_categoria(categoria) not in ("mala", "eletro"):
             continue
@@ -154,14 +177,18 @@ async def _sem_tag(session: AsyncSession, *, kits: bool) -> frozenset[str]:
             simples.add(sku)
             do_cd.add(pid)
     if not kits or not compostos:
-        return frozenset(simples)
+        return frozenset(simples), frozenset()
     pecas: dict[int, set[int]] = defaultdict(set)
     composicao = select(
         BlingKitComponent.kit_bling_product_id, BlingKitComponent.component_bling_product_id
     ).where(BlingKitComponent.kit_bling_product_id.in_(compostos))
     for kit, peca in (await session.execute(composicao)).all():
         pecas[kit].add(peca)
-    return frozenset(simples | {compostos[kit] for kit, ps in pecas.items() if ps <= do_cd})
+    todo_do_cd = {compostos[kit] for kit, ps in pecas.items() if ps <= do_cd}
+    if flex_config.tag_por_conta() != flex_config.TAG_ATIVO:  # "observar" é o que já estava no ar
+        return frozenset(simples | todo_do_cd), frozenset()
+    sem_composicao = {sku for kit, sku in compostos.items() if kit not in pecas}
+    return frozenset(simples | todo_do_cd | sem_composicao), frozenset(sem_composicao)
 
 
 def _por_que_nao(
@@ -185,10 +212,22 @@ def _por_que_nao(
     return f"Sai de {conta.cidade_saida}; a tag é de {conta.cidade}"
 
 
-def _tag(conta: ContaTag, sem_tag: frozenset[str] = frozenset()) -> flex_local.TagDaConta:
+def _tag(conta: ContaTag, codigos: SemTag = (frozenset(), frozenset())) -> flex_local.TagDaConta:
     return flex_local.TagDaConta(
-        cidade=conta.cidade or "", lote=(conta.tag or "").lstrip("."), sem_tag=sem_tag
+        cidade=conta.cidade or "",
+        lote=(conta.tag or "").lstrip("."),
+        sem_tag=codigos[0],
+        sem_composicao=codigos[1],
     )
+
+
+async def integracao_das_contas(session: AsyncSession, lojas: Collection[UUID]) -> dict[UUID, UUID]:
+    """{conta: a integração dela}. Quase toda conta está sem `integration_id`: vale a integração de
+    mesmo nome, como no resto."""
+    das_lojas = await faturamento_contas.integracoes_das_lojas(session)
+    vivas = await flex_motor.integracoes_permitidas(session, set().union(*das_lojas.values()))
+    achadas = {loja: das_lojas.get(loja, set()) & vivas.keys() for loja in lojas}
+    return {loja: ids.pop() for loja, ids in achadas.items() if len(ids) == 1}
 
 
 async def _contas(session: AsyncSession) -> list[ContaTag]:
@@ -208,14 +247,7 @@ async def _contas(session: AsyncSession) -> list[ContaTag]:
             nome.strip().lower(): por_id[i] for i, nome in (await session.execute(nomes)).all()
         }
     liberadas = flex_config.contas()
-    # Quase toda conta está sem `integration_id`: vale a integração de mesmo nome, como no resto.
-    das_lojas = await faturamento_contas.integracoes_das_lojas(session)
-    vivas = await flex_motor.integracoes_permitidas(session, set().union(*das_lojas.values()))
-    integracao: dict[UUID, UUID] = {}
-    for s in lojas:
-        achadas = das_lojas.get(s.id, set()) & vivas.keys()
-        if len(achadas) == 1:
-            integracao[s.id] = achadas.pop()
+    integracao = await integracao_das_contas(session, [s.id for s in lojas])
     flex = {
         c.integration_id: flex_motor.conta_flex_da_linha(c)
         for c in (await session.execute(select(FlexConta))).scalars()
@@ -242,7 +274,7 @@ async def _contas(session: AsyncSession) -> list[ContaTag]:
             cidade_saida=da_conta.origem_cidade if da_conta else None,
             motivo=None,
             movida_hoje=iid in liberadas
-            and flex_motor.bloqueio_da_conta(plataforma, da_conta) is None,
+            and flex_motor.por_que_nao_mexe(plataforma, da_conta, iid) is None,
         )
         if tag is None:
             motivo: str | None = SEM_TAG
@@ -267,11 +299,12 @@ async def _leituras(session: AsyncSession, ids: Iterable[UUID]) -> dict[tuple[UU
     return {(iid, ext): observado for iid, ext, observado in linhas.all()}
 
 
-async def calcular(session: AsyncSession) -> list[ContaTag]:
+async def calcular(session: AsyncSession, so: UUID | None = None) -> list[ContaTag]:
     """O que o robô do Flex faria em cada conta pela tag dela, ou por que não mexeria. Só lê o banco
-    (nem a plataforma, nem a chave) e não grava nada; sem as tabelas, as contas vêm sem tag."""
+    (nem a plataforma, nem a chave) e não grava nada; sem as tabelas, as contas vêm sem tag. `so`:
+    os anúncios só desta integração."""
     contas = await _contas(session)
-    vale = [c for c in contas if c.motivo is None]
+    vale = [c for c in contas if c.motivo is None and so in (None, c.integration_id)]
     if not vale:
         return contas
     ids = {c.integration_id for c in vale}
@@ -310,12 +343,9 @@ async def calcular(session: AsyncSession) -> list[ContaTag]:
     cfg = flex_motor.ConfigFlex.das_configuracoes()
     prontos: dict[UUID, tuple[AnuncioTag, ...]] = {}
     for tag in {c.tag: c for c in vale}.values():
-        sem_tag = (
-            await _sem_tag(session, kits=cfg.kits)
-            if tag.tag == TAG_DO_CODIGO_SEM_TAG
-            else frozenset()
-        )
-        lote = _tag(tag, sem_tag)
+        lote = _tag(tag)
+        if tag.tag == TAG_DO_CODIGO_SEM_TAG:
+            lote = _tag(tag, await _sem_tag(session, kits=cfg.kits))
         do_lote = {c.integration_id for c in vale if c.tag == tag.tag}
         lista = [a for iid in do_lote for a in da_conta[iid]]
         saldos = await flex_motor.calcular_saldos(
@@ -403,14 +433,16 @@ async def _rodada_do_robo() -> bool:
 
 
 async def _ler_o_que_falta(contas: Iterable[ContaTag], agora: datetime) -> int:
-    """Lê o Flex (só GET) dos anúncios do ML que o robô não move hoje, do mesmo jeito e no mesmo
-    ritmo dele: primeiro os nunca lidos, depois os mais velhos. Com a rodada dele em andamento,
-    espera; acabado o prazo, o resto fica para a hora seguinte."""
+    """Lê o Flex (só GET) dos anúncios do ML que o robô não move hoje, e os da conta que espera
+    liberação (M-370), do mesmo jeito e no mesmo ritmo dele: primeiro os nunca lidos, depois os mais
+    velhos. Com a rodada dele em andamento, espera; acabado o prazo, o resto fica para a hora
+    seguinte."""
     faltam = {
         a.anuncio.chave: a.anuncio
         for c in contas
-        if not c.movida_hoje and c.plataforma == "ml"
+        if not c.movida_hoje
         for a in c.anuncios
+        if c.plataforma == "ml" or flex_local.sem_tag_em_uso(a.anuncio.integration_id)
     }
     if not faltam:
         return 0

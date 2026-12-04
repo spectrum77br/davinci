@@ -620,10 +620,9 @@ class StoreInfoFlex(Base):
 
     `flex_tag_id` é a ESCOLHIDA na coluna Flex de Cadastros › Contas: a linha da Tag de envio em
     `produto_cadastros` (renomear acompanha; RESTRICT, a tag escolhida não sai). Os três campos
-    "em uso" são do robô do Flex, que vem depois: a tela e o PATCH não mexem neles. Só
-    `services/flex_tag_conta`, que nada muda, lê. Tabela à parte, como a `store_info_impressao`,
-    para quem lê `StoreInfo` seguir igual mesmo antes de a migration rodar
-    (services/store_info_flex confere se ela existe).
+    "em uso" são do robô do Flex (M-370, `services/flex_tag_em_uso`): a tela só os esvazia, com "—".
+    Tabela à parte, como a `store_info_impressao`, para quem lê `StoreInfo` seguir igual mesmo antes
+    de a migration rodar (services/store_info_flex confere se ela existe).
     """
 
     __tablename__ = "store_info_flex"

@@ -842,6 +842,10 @@ CAMPOS: dict[str, str] = {
     # produto_cadastros mostra a tag, não o id).
     "store_info_id": "Conta",
     "flex_tag_id": "Flex (tag de envio)",
+    # M-370: o que o robô do Flex usa na conta.
+    "tag_em_uso": "Flex: tag em uso",
+    "cidade_em_uso": "Flex: cidade em uso",
+    "em_uso_desde": "Flex: em uso desde",
     # NFS-e de percentual (29/09): "Base padrao"/"Base calculo" sem acento ficava feio.
     "tipo_valor": "Tipo de valor (fixo ou %)",
     "base_padrao": "Base sugerida",
