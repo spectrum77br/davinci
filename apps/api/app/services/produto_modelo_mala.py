@@ -3,8 +3,8 @@
 Pedido do Eduardo (prévia aprovada em 30/11/2026). A mala traz tudo no nome: "Mala Lisa M2 tamanho
 18 - Roxa (DT - DTLG014 - DT17)" = modelo NOSSO "Lisa M2", tamanho 18, cor Roxa, fornecedor DT
 (dtluggage), modelo da CHINA DTLG014 e cor da CHINA DT17. A lista do Produtos 2 mostra o modelo
-nosso numa coluna (desde a M-212, a "Produto modelo"; antes, a Modelo) e, clicando nele, abre a
-caixinha com Modelo China, Cor China e Fornecedor.
+nosso numa coluna (desde a M-212, a "Produto modelo"; antes, a Modelo); o Modelo China e a Cor
+China vão no Excel e na busca (M-456).
 
 * `linha_da_mala(nome)` — o modelo nosso (a "linha": Lisa M2, Mista M5, Seta P5…) lido do NOME do
   produto (`parece_mala` diz quem é mala pelo nome). Foi a base da carga de 30/11
@@ -26,8 +26,8 @@ caixinha com Modelo China, Cor China e Fornecedor.
        espaços e hífens: "DT-LG014" = "dtlg014"). Se divergem, nada é herdado.
   Linha sem modelo E sem cor da China não diz nada (celular, eletro). O "acessorios" e o
   "mochila" que a Importação põe no modelo dos acessórios e das mochilas são o nome da categoria,
-  não um modelo: a linha inteira não conta (acessório e mochila não ganham caixinha, mesmo com a
-  cor preenchida).
+  não um modelo: a linha inteira não conta (acessório e mochila ficam sem dados da China, mesmo
+  com a cor preenchida).
 """
 
 from __future__ import annotations

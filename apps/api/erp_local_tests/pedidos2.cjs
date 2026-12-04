@@ -1633,7 +1633,7 @@ test('02/12 tema: dentro do DaVinci o Pedidos 2 usa a cor da pessoa (Atualizar, 
 // moldura de 0,75px e a página branca. Fora do DaVinci (sem data-tema) tudo como antes. O mouse não existe no
 // jsdom: a regra do mouse é conferida pelo seletor (sem o :hover), linha a linha. M-267 (02/12/2026): a mesma
 // regra pega o .fx-grid (Anúncios Flex e Pedidos Flex) e deixa de fora a linha vazia do Flex (tr.fx-vazio).
-const M238_MOUSE=':root[data-tema] :is(.p2-list,.lst-grid,.pxa-grid,.pv-grid,.fx-grid)>tbody>tr:not(.is-open,.pv-vazio,.fx-vazio):hover>td:not(.empty,.is-open):not(:has(>.p2-modelo[aria-expanded=true])){background-color:var(--tema-cabecalho)}';
+const M238_MOUSE=':root[data-tema] :is(.p2-list,.lst-grid,.pxa-grid,.pv-grid,.fx-grid)>tbody>tr:not(.is-open,.pv-vazio,.fx-vazio):hover>td:not(.empty,.is-open){background-color:var(--tema-cabecalho)}';
 test('M-238: em Roxo, "Situação (1)" cheio na cor, cabeçalho e linha com o mouse na cor do cabeçalho, sem linha vertical nem sombra, no centro menos o Pedido marketplace; fora do DaVinci como antes',async()=>{
  assert.ok(realCss.includes(M238_MOUSE));
  const mouse=M238_MOUSE.slice(0,M238_MOUSE.indexOf('{')).replace(':hover','');

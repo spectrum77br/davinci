@@ -795,7 +795,7 @@ test('Pedidos Flex · "Atualizar" runs Logística\'s engine after a confirmation
 // não existe no jsdom: a regra é conferida pelo seletor (sem o :hover), linha a linha.
 const M267_CORES={amarelo:'rgb(254,249,195)',azul:'rgb(229,231,235)','azul-marinho':'rgb(207,226,250)',rosa:'rgb(252,216,234)',roxo:'rgb(228,220,252)',verde:'rgb(214,236,222)'};
 const M267_CABECALHO=':root[data-tema] :is(.p2-list,.lst-grid,.pxa-grid,.pv-grid,.fx-grid)>thead>tr>th{background-color:var(--tema-cabecalho);color:var(--tema-cabecalho-texto);font-size:11px;font-weight:700;line-height:14px;text-transform:none;letter-spacing:0;white-space:normal;word-break:normal;overflow-wrap:normal}';
-const M267_MOUSE=':root[data-tema] :is(.p2-list,.lst-grid,.pxa-grid,.pv-grid,.fx-grid)>tbody>tr:not(.is-open,.pv-vazio,.fx-vazio):hover>td:not(.empty,.is-open):not(:has(>.p2-modelo[aria-expanded=true])){background-color:var(--tema-cabecalho)}';
+const M267_MOUSE=':root[data-tema] :is(.p2-list,.lst-grid,.pxa-grid,.pv-grid,.fx-grid)>tbody>tr:not(.is-open,.pv-vazio,.fx-vazio):hover>td:not(.empty,.is-open){background-color:var(--tema-cabecalho)}';
 const m267Mouse=M267_MOUSE.slice(0,M267_MOUSE.indexOf('{')).replace(':hover','');
 // O que não pode mudar na célula (dentro × fora do DaVinci): a letra, o alinhamento, a barra de 3px e os traços.
 const m267Celula=(e,el)=>{const c=e.css(el);return [c.color,c.fontSize,c.fontWeight,c.lineHeight,c.textAlign,c.whiteSpace,c.boxShadow||'none',c.borderTopWidth,c.borderLeftWidth,c.paddingLeft].join(' | ');};

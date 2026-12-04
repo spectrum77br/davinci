@@ -437,24 +437,6 @@ body[data-screen=products]:not([data-product-editor=true]):not([data-products-ta
 .p2-grid .p2-stock{padding:0;border:0;border-radius:0;background:none;font:inherit;font-weight:400;color:rgb(15,23,41);cursor:pointer;box-shadow:none}
 .p2-grid .p2-link{padding:0;border:0;border-radius:0;background:none;font:inherit;font-weight:500;color:var(--tema-texto);cursor:pointer;box-shadow:none}
 .p2-grid .p2-stock:hover,.p2-grid .p2-link:hover{text-decoration:underline;filter:none}
-/* Modelo da mala (30/11/2026): na mala, o modelo da coluna Modelo é o link de sempre (.p2-link) e abre a
-   caixinha da China, que é o menu da linha da aba Anúncios (.lst-pop) com o modelo nosso no alto e, em
-   duas colunas, o nome do campo em cinza e o valor: modelo e cor da China em letra de código (o modelo
-   em maiúsculas e a cor com as iniciais maiúsculas, só no desenho: "ppb810" e "grey blue" continuam
-   guardados assim). O modelo aberto fica com o fundo azul claro. A coluna Modelo tem 130px (era 90px:
-   cabia "ABS"; "Brilho Listrada P1" não) e o enchimento lateral do link não tira espaço do texto (a
-   margem negativa o devolve: o texto tem a largura inteira da célula, como o texto comum). O título da
-   caixinha quebra como os valores (um modelo comprido sem espaço não vaza dela). */
-.p2-grid .p2-modelo{max-width:calc(100% + 12px);margin:0 -6px;padding:1px 6px;border-radius:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:middle}
-.p2-grid .p2-modelo[aria-expanded=true]{background:var(--tema-100)}
-.lst-pop.p2-china-pop{width:240px;padding:10px 12px}
-.lst-pop .p2-china-title{padding:0 0 6px;font-size:13px;line-height:18px;color:rgb(15,23,42);overflow-wrap:anywhere}
-.p2-china-rows{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:4px 16px;margin:0}
-.p2-china-rows dt{margin:0;font-weight:400;color:rgb(107,114,128);white-space:nowrap}
-.p2-china-rows dd{margin:0;min-width:0;color:rgb(15,23,42);overflow-wrap:anywhere}
-.p2-china-rows .p2-china-code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-weight:600}
-.p2-china-rows .p2-china-modelo{text-transform:uppercase}
-.p2-china-rows .p2-china-cor{text-transform:capitalize}
 /* O número da venda como no Bling: o "V" branco num quadradinho vermelho e o número ao lado. */
 .order-link{display:inline-flex;align-items:center;gap:6px;padding:0;border:0;border-radius:0;background:none;font:inherit;font-weight:500;color:inherit;cursor:pointer;box-shadow:none;white-space:nowrap}
 .order-link:hover{text-decoration:underline;filter:none}
@@ -1361,8 +1343,7 @@ a.fx-botao{display:inline-flex;align-items:center;text-decoration:none}
    As 4 listas: .p2-list (Produtos), .lst-grid (Anúncios), .pxa-grid (Produto x Anúncio, que também é
    .lst-grid) e .pv-grid (Pedidos 2). Nunca o .p2-grid inteiro: o estoque à direita do Produtos (Entrada,
    Saída, "Por kit" e os 5 quadros) continua como está. Não mudam, nem com o mouse: a linha aberta do
-   Pedidos 2 (tr.is-open), a célula aberta (td.is-open; e a do Produto modelo aberto, que é marcada pelo
-   botão .p2-modelo[aria-expanded=true], não pelo td), os selos, o vermelho, o verde e o laranja, os
+   Pedidos 2 (tr.is-open), a célula aberta (td.is-open), os selos, o vermelho, o verde e o laranja, os
    ícones, larguras e colunas (fora o Anúncios até a moldura). O bloco termina no comentário "fim M-238". */
 :root{--tema-cabecalho:rgb(229,231,235);--tema-cabecalho-texto:rgb(15,23,41)}
 :root[data-tema=amarelo]{--tema-cabecalho:rgb(254,249,195)}
@@ -1401,12 +1382,11 @@ a.fx-botao{display:inline-flex;align-items:center;text-decoration:none}
 :root[data-tema] :is(.p2-list,.lst-grid,.pxa-grid,.pv-grid,.fx-grid)>thead>tr>th{background-color:var(--tema-cabecalho);color:var(--tema-cabecalho-texto);font-size:11px;font-weight:700;line-height:14px;text-transform:none;letter-spacing:0;white-space:normal;word-break:normal;overflow-wrap:normal}
 /* A linha com o mouse INTEIRA na cor do cabeçalho (as colunas fixas e a sobra da direita junto), menos a
    linha aberta, a de "nenhum resultado"/"Carregando…" (td.empty, tr.pv-vazio) e a célula aberta: td.is-open
-   (o estoque à direita, os menus do Anúncios) e a do Produto modelo com a caixinha da China aberta (o botão
-   dela fica com aria-expanded=true e o fundo --tema-100; a célula em volta continua branca).
+   (o estoque à direita, os menus do Anúncios).
    M-267 (02/12/2026): no Flex também, da caixinha à última coluna, as marcadas para ligar/desligar
    (is-ligar/is-desligar) junto; menos a linha aberta no Raio-X (tr.is-open) e a de "nenhum resultado"/
    "Carregando…" do Flex (tr.fx-vazio). Só o fundo muda: a letra das células e as barras de 3px ficam. */
-:root[data-tema] :is(.p2-list,.lst-grid,.pxa-grid,.pv-grid,.fx-grid)>tbody>tr:not(.is-open,.pv-vazio,.fx-vazio):hover>td:not(.empty,.is-open):not(:has(>.p2-modelo[aria-expanded=true])){background-color:var(--tema-cabecalho)}
+:root[data-tema] :is(.p2-list,.lst-grid,.pxa-grid,.pv-grid,.fx-grid)>tbody>tr:not(.is-open,.pv-vazio,.fx-vazio):hover>td:not(.empty,.is-open){background-color:var(--tema-cabecalho)}
 /* Sem linha vertical nem sombra: só o traço de cima de cada linha, rgb(229,231,235) (a regra do .p2-grid).
    As colunas fixas (Nome do produto; a caixinha e o Pedido marketplace) ficam com fundo opaco: branco no
    corpo e a cor do cabeçalho em cima. A barra de 2px da linha aberta do Pedidos 2 (na caixinha) continua. */

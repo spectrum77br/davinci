@@ -1000,12 +1000,8 @@ def test_m186_m187_certificado_com_seis_caixas_e_ean_como_o_modelo():
 # aviso de pedidos sem peça); na linha com o mouse, a de "nenhum resultado" do Flex (tr.fx-vazio) fica de fora.
 LISTAS = ":is(.p2-list,.lst-grid,.pxa-grid,.pv-grid,.fx-grid)"
 M238_INICIO, M238_FIM = "/* M-238 (02/12/2026", "/* fim M-238 */"
-# A linha com o mouse: menos a linha aberta, a de "nenhum resultado", a célula aberta (td.is-open) e a do
-# Produto modelo com a caixinha da China aberta (marcada pelo botão, não pelo td).
-M238_MOUSE = (
-    f":root[data-tema] {LISTAS}>tbody>tr:not(.is-open,.pv-vazio,.fx-vazio):hover>td:not(.empty,.is-open)"
-    ":not(:has(>.p2-modelo[aria-expanded=true]))"
-)
+# A linha com o mouse: menos a linha aberta, a de "nenhum resultado" e a célula aberta (td.is-open).
+M238_MOUSE = f":root[data-tema] {LISTAS}>tbody>tr:not(.is-open,.pv-vazio,.fx-vazio):hover>td:not(.empty,.is-open)"
 
 
 def _m238():
@@ -1102,9 +1098,8 @@ def test_m238_as_quatro_listas_cabecalho_linha_com_o_mouse_sem_linha_vertical():
         "font-size:11px;font-weight:700;line-height:14px;text-transform:none;letter-spacing:0;white-space:normal;word-break:normal;overflow-wrap:normal}"
     ) in tela
     # A linha com o mouse inteira (tr:hover>td: as fixas também), menos a aberta, a de "nenhum resultado" e a
-    # célula aberta — também a do Produto modelo aberto, cuja marca é o fundo do botão (a regra dele fica).
+    # célula aberta.
     assert M238_MOUSE + "{background-color:var(--tema-cabecalho)}" in tela
-    assert ".p2-grid .p2-modelo[aria-expanded=true]{background:var(--tema-100)}" in _css()
     # Célula branca, 12px/400, letra do sistema rgb(15,23,41): a regra do .p2-grid (nada a mudar); os códigos
     # saem da letra de máquina; a 2ª linha da Situação do Anúncios com 12px/400.
     assert ":root[data-tema] .lst-grid .lst-code,:root[data-tema] .pv-grid .pv-mono{font-family:inherit}" in tela
@@ -1248,7 +1243,7 @@ def test_m267_flex_no_cabecalho_e_na_linha_com_o_mouse_das_listas():
     assert '<tr class="fx-vazio">' in ped
     # Dentro do DaVinci as duas regras passam por cima de toda regra do Flex que pinta o cabeçalho ou a célula
     # (o mouse do Pedidos Flex, as marcadas para ligar/desligar, o cinza-claro do cabeçalho): pesam mais.
-    assert _especificidade(M238_MOUSE) == (0, 8, 3) and _especificidade(cabecalho) == (0, 3, 3)
+    assert _especificidade(M238_MOUSE) == (0, 6, 3) and _especificidade(cabecalho) == (0, 3, 3)
     assert _especificidade(".fp-grid>tbody>tr[data-fp-row]:hover>td") == (0, 3, 3)
     pintam_flex = [
         (parte.strip(), corpo)

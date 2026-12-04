@@ -831,8 +831,8 @@ async def lista(
             "modelo": modelo.valor,
             "modelo_origem": modelo.origem,
             # Modelo da mala (30/11/2026): o modelo da linha da Tabela de Preços (o que
-            # `modelo_do_produto` recebe; a caixinha o mostra em "Linha da tabela") e os dados da
-            # China — {"modelo", "cor", "fornecedor"} ou None quando a Importação não sabe.
+            # `modelo_do_produto` recebe) e os dados da China — {"modelo", "cor", "fornecedor"} ou
+            # None quando a Importação não sabe.
             "modelo_linha": pc.modelo_linha(pp),
             "china": china.do_produto(item.sku).out(),
             "certificado": (pc.tipo(cert) or None) if cert is not None else None,

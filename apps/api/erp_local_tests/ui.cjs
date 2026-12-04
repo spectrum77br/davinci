@@ -6662,14 +6662,13 @@ test('Título limpo: the Cor column saved off in this browser — three colours 
 
 // Modelo da mala (30/11/2026): a mala traz tudo no nome — "Mala Lisa M2 tamanho 18 - Roxa (DT - DTLG014 -
 // DT17)" = modelo NOSSO Lisa M2, fornecedor DT (DT Luggage), modelo da China DTLG014 e cor da China DT17.
-// A lista fica com UMA coluna Modelo (o nosso: o Modelo do cadastro, que a carga preenche pelo nome) e,
-// no produto que tem dados da China (o DaVinci os devolve em `china`, da Importação; o kit herda da mala
-// dele), o modelo vira um link que abre a caixinha com Modelo China, Cor China, Fornecedor e a "Linha da
-// tabela" (o modelo da linha da Tabela de Preços, `modelo_linha`: ABS, PP…). O parêntese do fornecedor
-// perde o que esses campos guardam. Celular, eletro e acessório não mudam. Os títulos são os reais.
+// No produto que tem dados da China (o DaVinci os devolve em `china`, da Importação; o kit herda da mala
+// dele), o parêntese do fornecedor perde o que esses campos guardam. Celular, eletro e acessório não mudam.
+// Os títulos são os reais.
 // M-212 (01/12/2026): o modelo NOSSO da mala passou para o Produto modelo (a carga da M-210: "Lisa M2"
-// vira o cadastro "M2 Lisa"), numa coluna nova logo antes da Cor, e é ela que tem o link da China; a
-// Modelo virou "Modelo do certificado" (o DaVinci manda vazio sem certificado; a célula mostra "—").
+// vira o cadastro "M2 Lisa"), numa coluna nova logo antes da Cor; a Modelo virou "Modelo do certificado"
+// (o DaVinci manda vazio sem certificado; a célula mostra "—").
+// M-456 (04/12/2026): o Produto modelo é sempre texto comum, com ou sem dados da China.
 // [código, título no Bling, Cor, Produto modelo que o DaVinci devolve, modelo_linha, china, Descrição com
 // as colunas Cor e Produto modelo à vista]. `null` na Cor = o DaVinci não respondeu por esse produto. O
 // Modelo do certificado só o dg115.ci tem (mmCertificado).
@@ -6682,21 +6681,20 @@ const mmCasos=[
  // O kit nunca teve o parêntese no nome: herda os dados da China da mala dele.
  ['b002.12.18','Kit Malas Lisa M2 tamanho 12.18 Polegadas - Roxa','Roxo','M2 Lisa','ABS',mmLisa,'Kit Malas Lisa M2 tamanho 12.18 Polegadas'],
  ['b111.24',mmNomeOnda,'Azul Claro','P7 Onda','PP (expansor e roda removível)',mmOnda,'Mala Onda P7 tamanho 24 (Premium - Extensiva / Roda Removivel)'],
- // Antes da carga: sem Produto modelo (o link é o "—"; a caixinha mostra a linha, ABS). O título escreve o
- // modelo sem a sigla (DT + XS5426).
+ // Antes da carga: sem Produto modelo ("—"). O título escreve o modelo sem a sigla (DT + XS5426).
  ['b039.20','Mala Losangulo M4 tamanho 20 - Cinza Escuro (DT - XS5426 - DT14)','Cinza Escuro',null,'ABS',mmLosangulo,'Mala Losangulo M4 tamanho 20'],
- // Dados da China sem modelo nenhum: o link é o "—".
+ // Dados da China sem modelo nenhum: "—".
  ['bp001','Mochila - Bege','Bege',null,null,mmMochila,'Mochila'],
- // Mala SEM dados da China na Importação: tudo como sempre (texto sem clique, o parêntese fica).
+ // Mala SEM dados da China na Importação: tudo como sempre (o parêntese fica).
  ['b117.20',mmNomeMe2,'Preto','ME2 Executivo','Executiva ME2',null,mmNomeMe2],
- // Só o fornecedor não é dado da China (o DaVinci nunca manda assim; a tela não depende disso): texto.
+ // Só o fornecedor não é dado da China (o DaVinci nunca manda assim; a tela não depende disso).
  ['b118.20','Mala Executivo ME1 tamanho 20 - Prata (OM - X1)','Prata','ME1 Executivo','Executiva ME1',{modelo:'',cor:null,fornecedor:'Omaska'},'Mala Executivo ME1 tamanho 20 (OM - X1)'],
  // Celular: sem Produto modelo; o Modelo do certificado é o USM003.
  ['dg115.ci','Uranyx A17 Pro Max 12.128 - Vermelho','Vermelho',null,'USM003',null,'Uranyx A17 Pro Max 12.128'],
  ['a075','Chaveiro Poofy','',null,null,null,'Chaveiro Poofy'],
  ['x.semresp','Mala Lisa M2 tamanho 24 - Prata (DT - DTLG014 - DT13)',null,null,null,null,'Mala Lisa M2 tamanho 24 - Prata (DT - DTLG014 - DT13)'],
 ];
-const mmTemChina=china=>!!(china&&(china.modelo||china.cor)),mmComChina=mmCasos.filter(c=>mmTemChina(c[5])).map(c=>c[0]);
+const mmTemChina=china=>!!(china&&(china.modelo||china.cor));
 const mmCertificado={'dg115.ci':'USM003'};
 // A escolha de colunas como o Layout a grava neste navegador: TODAS as chaves, ligadas ou desligadas.
 // São as 14 de antes da M-212 (sem produto_modelo): a escolha que quem já usava a lista tem guardada.
@@ -6711,9 +6709,7 @@ async function modeloPage({beforeOpen}={}){
  const d=e.document;
  e.desc=sku=>d.querySelector(`[data-product-select="${sku}"]`).closest('tr').children[1];
  e.nome=sku=>e.desc(sku).querySelector('.p2-name').textContent;
- e.modelo=sku=>e.cell(sku,'produto_modelo').querySelector('[data-p2-china]');
- e.pop=()=>d.querySelector('[data-p2-china-pop]');
- e.campos=()=>{const dl=e.pop().querySelector('dl');return [...dl.querySelectorAll('dt')].map(dt=>[dt.textContent,dt.nextElementSibling.textContent]);};
+ e.modelo=sku=>e.cell(sku,'produto_modelo');
  return e;
 }
 
@@ -6756,92 +6752,47 @@ test('Modelo da mala: the title rule — only what the China fields already keep
   assert.deepEqual(lido(nome,'',[],mmLisa),[nome,false,false,false],JSON.stringify(nome));
 });
 
-test('Modelo da mala/M-212: the Produto modelo cell is a link only for the product with China data, and it opens one small box anchored to the cell; the Modelo do certificado is only text',async()=>{
- const e=await modeloPage(),d=e.document,dom=e.dom;
+test('M-456: the Produto modelo cell is always plain text, with or without China data ("—" without a model); the click opens nothing; the Modelo do certificado is also only text',async()=>{
+ const e=await modeloPage(),d=e.document;
  assert.deepEqual(e.heads(),['','Descrição','Condição','Produto modelo','Cor','Código','Modelo do certificado','Custo','Estoque'],'M-212: as duas no padrão (com a Condição da M-200)');
- // Com dados da China: o Produto modelo (ou "—") é um botão; sem eles, o texto de sempre ("—" sem nenhum).
- for(const [sku,,,modelo,,china] of mmCasos){
-  const cell=e.cell(sku,'produto_modelo'),button=e.modelo(sku);
-  assert.equal(e.cell(sku,'model').querySelector('button,a'),null,`${sku}: a coluna do certificado não tem mais o link da China`);
-  if(!mmTemChina(china)){assert.equal(button,null,`${sku}: sem clique`);assert.equal(cell.querySelector('button'),null);continue;}
-  assert.equal(button.tagName,'BUTTON');assert.equal(button.type,'button');assert.equal(button.className,'p2-link p2-modelo');
-  assert.equal(button.textContent,modelo||'—',sku);assert.equal(button.dataset.p2China,sku);
-  assert.equal(button.getAttribute('aria-haspopup'),'dialog');assert.equal(button.getAttribute('aria-expanded'),'false');
-  assert.equal(button.tabIndex,0,'alcançável pelo teclado');assert.match(button.title,/ver o modelo e a cor da China$/);
- }
- assert.deepEqual([...d.querySelectorAll('[data-p2-china]')].map(b=>b.dataset.p2China),mmComChina);
- assert.deepEqual(['b117.20','b118.20','dg115.ci','a075','x.semresp'].map(sku=>[e.text(sku,'produto_modelo'),e.cell(sku,'produto_modelo').className,e.cell(sku,'produto_modelo').title]),[['ME2 Executivo','p2-num','ME2 Executivo'],['ME1 Executivo','p2-num','ME1 Executivo'],['—','p2-num',''],['—','p2-num',''],['—','p2-num','']],'mala sem dados da China (ou só com o fornecedor): o texto; sem Produto modelo (celular, acessório, sem resposta): "—"');
+ for(const [sku,,,modelo] of mmCasos)assert.equal(e.modelo(sku).outerHTML,modelo?`<td class="p2-num" title="${modelo}">${modelo}</td>`:'<td class="p2-num">—</td>',sku);
  // O Modelo do certificado: só o do certificado (o celular); "—" sem ele — também na mala e no produto sem
  // resposta do DaVinci (a cópia do ERP sem certificado não mostra o ABS da linha).
  assert.deepEqual(mmCasos.map(([sku])=>[sku,e.text(sku,'model')]),mmCasos.map(([sku])=>[sku,mmCertificado[sku]||'—']));
  assert.equal(e.cell('dg115.ci','model').title,'USM003');assert.equal(e.cell('b002.18','model').hasAttribute('title'),false);
- assert.equal(e.modelo('bp001').getAttribute('aria-label'),'Produto modelo —: ver o modelo e a cor da China');
- // O clique abre a caixinha (o menu da linha dos Anúncios, role=dialog) sem redesenhar nem abrir mais nada.
- const lisa=e.modelo('b002.18');
- lisa.click();
- const pop=e.pop();
- assert.ok(pop&&pop.classList.contains('lst-pop')&&pop.classList.contains('p2-china-pop'));
- assert.equal(pop.getAttribute('role'),'dialog');assert.equal(pop.dataset.p2ChinaPop,'b002.18');assert.equal(pop.getAttribute('aria-label'),'Modelo e cor da China de b002.18');
- assert.equal(pop.closest('.product-list')!==null,true,'mora dentro da lista: um desenho novo a leva embora');
- assert.match(pop.style.left,/^\d+px$/);assert.match(pop.style.top,/^\d+px$/);
- assert.equal(pop.querySelector('.lst-pop-title').textContent,'M2 Lisa','o título é o Produto modelo');
- assert.deepEqual(e.campos(),[['Modelo China','DT-LG014'],['Cor China','DT17'],['Fornecedor','DT Luggage'],['Linha da tabela','ABS']]);
- assert.deepEqual([...pop.querySelectorAll('dd')].map(dd=>dd.className),['p2-china-code p2-china-modelo','p2-china-code p2-china-cor','','']);
- assert.equal(lisa.getAttribute('aria-expanded'),'true');assert.equal(lisa.getAttribute('aria-controls'),pop.id);
- assert.equal(e.modelo('b002.18'),lisa,'a lista não foi redesenhada');
- assert.notEqual(d.body.dataset.productEditor,'true','não abre o cadastro');assert.equal(d.querySelector('.p2-stock-cell.is-open'),null,'nem o estoque');
- assert.equal(pop.querySelectorAll('button,a,input').length,0,'só leitura');
- // Clicar dentro não fecha; outro modelo troca (uma caixinha por vez).
- pop.querySelector('dd').click();assert.equal(e.pop(),pop);
- e.modelo('b111.24').click();
- assert.equal(d.querySelectorAll('[data-p2-china-pop]').length,1);assert.equal(e.pop().dataset.p2ChinaPop,'b111.24');
- assert.equal(lisa.getAttribute('aria-expanded'),'false');assert.equal(lisa.hasAttribute('aria-controls'),false);
- assert.equal(e.pop().querySelector('.lst-pop-title').textContent,'P7 Onda');
- assert.deepEqual(e.campos(),[['Modelo China','ppb810'],['Cor China','grey blue'],['Fornecedor','Omaska'],['Linha da tabela','PP (expansor e roda removível)']],'como a Importação guarda');
- // O kit herda os dados da mala; sem Produto modelo, "Sem modelo" (com a linha, que é outro texto).
- e.modelo('b002.12.18').click();assert.deepEqual(e.campos(),[['Modelo China','DT-LG014'],['Cor China','DT17'],['Fornecedor','DT Luggage'],['Linha da tabela','ABS']]);
- e.modelo('b039.20').click();assert.equal(e.pop().querySelector('.lst-pop-title').textContent,'Sem modelo');
- assert.deepEqual(e.campos(),[['Modelo China','DT-XS5426'],['Cor China','DT14'],['Fornecedor','DT Luggage'],['Linha da tabela','ABS']]);
- e.modelo('bp001').click();assert.equal(e.pop().querySelector('.lst-pop-title').textContent,'Sem modelo');
- assert.deepEqual(e.campos(),[['Modelo China','mochila'],['Cor China','bege'],['Fornecedor','Omaska']]);
- // Fecha: de novo no mesmo modelo, clique fora, Esc (o foco volta ao modelo), rolar e mudar a janela.
- const mochila=e.modelo('bp001'),esc=()=>d.dispatchEvent(new dom.window.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
- mochila.click();assert.equal(e.pop(),null);assert.equal(mochila.getAttribute('aria-expanded'),'false');
- mochila.click();assert.ok(e.pop());d.querySelector('.product-list thead th').click();assert.equal(e.pop(),null,'clique fora');
- // Esc com o foco no modelo: fecha e o foco fica nele; com o foco em lugar nenhum (o clique dentro da
- // caixinha tira o foco do botão), o Esc o devolve ao modelo.
- lisa.focus();lisa.click();assert.ok(e.pop(),'o foco no próprio modelo não fecha');
- esc();assert.equal(e.pop(),null,'Esc');assert.equal(d.activeElement,lisa);assert.equal(lisa.getAttribute('aria-expanded'),'false');
- lisa.click();lisa.blur();assert.equal(d.activeElement,d.body,'o foco saiu do botão sem ir para outro controle');assert.ok(e.pop(),'e a caixinha continua aberta');
- esc();assert.equal(e.pop(),null);assert.equal(d.activeElement,lisa,'o foco volta ao modelo');
- // Teclado: o Tab leva o foco a outro controle — a caixinha fecha e o Esc seguinte não puxa o foco de volta.
- const busca=d.querySelector('#catalog-search [name=query]'),estoque=d.querySelector('[data-product-select="b002.18"]').closest('tr').querySelector('button.p2-stock');
- lisa.focus();lisa.click();estoque.focus();
- assert.equal(e.pop(),null,'o foco foi para o Estoque: fecha');assert.equal(lisa.getAttribute('aria-expanded'),'false');assert.equal(lisa.hasAttribute('aria-controls'),false);
- esc();assert.equal(d.activeElement,estoque,'o Esc não tira o foco de onde a pessoa está');
- // Aberta com o foco já em outro controle (o clique não leva o foco ao botão em todo navegador): o Esc
- // fecha e deixa o foco onde está.
- busca.focus();lisa.click();assert.ok(e.pop());
- esc();assert.equal(e.pop(),null);assert.equal(d.activeElement,busca,'o foco fica na busca');
- lisa.focus();
- lisa.click();e.pop().dispatchEvent(new dom.window.Event('scroll'));assert.ok(e.pop(),'rolar dentro da caixinha não fecha');
- d.querySelector('.p2-list-frame').dispatchEvent(new dom.window.Event('scroll'));assert.equal(e.pop(),null,'rolar a lista');
- lisa.click();dom.window.dispatchEvent(new dom.window.Event('resize'));assert.equal(e.pop(),null,'mudar a janela');
- // Com um menu da barra aberto, o clique no modelo fecha o menu e abre a caixinha; qualquer desenho novo
- // da lista (aqui, abrir o Layout) leva a caixinha embora.
- e.layout();assert.equal(lisa.isConnected,false,'o Layout redesenha a lista');
- e.modelo('b002.18').click();assert.equal(d.querySelector('[data-bar-menu-box=layout]'),null);assert.equal(e.pop().dataset.p2ChinaPop,'b002.18');
- d.querySelector('[data-bar-menu=layout]').click();
- assert.equal(e.pop(),null,'desenho novo');assert.equal(d.querySelector('[data-p2-china][aria-expanded=true]'),null);
- d.querySelector('[data-bar-menu=layout]').click();
+ for(const [sku] of mmCasos)assert.equal(e.cell(sku,'model').querySelector('button,a'),null,sku);
+ // O clique não abre nada (nem caixinha, nem cadastro, nem estoque) e não redesenha a lista.
+ for(const sku of ['b002.18','b002.12.18','bp001']){
+  const cell=e.modelo(sku);cell.click();await tick(4);
+  assert.equal(e.modelo(sku),cell,sku);assert.equal(d.querySelector('.lst-pop,[role=dialog],dialog'),null,sku);
+  assert.notEqual(d.body.dataset.productEditor,'true',sku);assert.equal(d.querySelector('.p2-stock-cell.is-open'),null,sku);
+ }
  // O nome continua abrindo o cadastro, com o nome inteiro (o do Bling).
  e.desc('b002.18').querySelector('.p2-name').click();await tick(8);
  assert.equal(d.querySelector('#product-edit-form [name=name]').value,'Mala Lisa M2 tamanho 18 - Roxa (DT - DTLG014 - DT17)');
 });
 
-test('Modelo da mala/M-212: the China parenthesis leaves the Descrição only with the Produto modelo column on, where the box opens',async()=>{
- const e=await modeloPage(),d=e.document;
- // Padrão (Cor e Produto modelo à vista): a cor sai e o parêntese perde o que a caixinha mostra.
+// M-456: o exemplo do pedido no tema Amarelo, com o CSS de verdade. O mouse não existe no jsdom: as regras com
+// :hover são conferidas pelo seletor (sem o :hover).
+test('M-456: "Mala Listrada M1 tamanho 20" in the yellow theme — the Produto modelo looks like the Cor of the same row, also under the mouse, and the click opens nothing',async()=>{
+ const regra={sku_base:'b019.20',cor:'Azul Tiffany',condicao_nomes:[],condicao_ids:[],centro_custo_herdado:'Mala',tem_linha:true,modelo:null,modelo_linha:'ABS',condicao_resumo:'—',produto_modelo:'M1 Listrada',produto_modelo_id:'MD-M1',china:{modelo:'DT-LG056',cor:'DT32',fornecedor:'DT Luggage'}};
+ const e=await listPage({products:[lp('b019.20','Mala Listrada M1 tamanho 20 - Azul Tiffany (DT - DTLG056 - DT32)')],categories:[],routes:{'/api/produto-regras/lista':()=>({body:{produtos:{'b019.20':regra},ignorados:[],pode_editar:true}})}}),d=e.document,w=e.dom.window;
+ withRealCss(d);d.documentElement.setAttribute('data-tema','amarelo');
+ const modelo=e.cell('b019.20','produto_modelo'),cor=e.cell('b019.20','cor');
+ assert.equal(modelo.outerHTML,'<td class="p2-num" title="M1 Listrada">M1 Listrada</td>');assert.equal(cor.textContent,'Azul Tiffany');
+ const letra=td=>{const c=w.getComputedStyle(td);return [c.color,c.fontSize,c.fontWeight,c.textAlign,c.textDecoration,c.cursor,c.backgroundColor];};
+ assert.deepEqual(letra(modelo),letra(cor));assert.deepEqual(letra(modelo).slice(0,4),['rgb(15, 23, 41)','12px','400','center']);
+ const regras=[...d.styleSheets].flatMap(s=>[...s.cssRules]).flatMap(r=>r.selectorText?[r]:[...(r.cssRules||[])]).filter(r=>r.selectorText?.includes(':hover'));
+ const mouse=td=>regras.filter(r=>td.matches(r.selectorText.replaceAll(':hover',''))).map(r=>r.cssText);
+ assert.equal(mouse(modelo).length,1,'só a linha inteira pinta');assert.deepEqual(mouse(modelo),mouse(cor));
+ assert.doesNotMatch(mouse(modelo)[0],/text-decoration|cursor/);
+ modelo.click();await tick(4);
+ assert.equal(d.querySelector('[data-p2-china],[data-p2-china-pop],.lst-pop,[role=dialog]'),null);assert.notEqual(d.body.dataset.productEditor,'true');
+});
+
+test('Modelo da mala/M-212: the China parenthesis leaves the Descrição only with the Produto modelo column on',async()=>{
+ const e=await modeloPage();
+ // Padrão (Cor e Produto modelo à vista): a cor sai e o parêntese perde o que os dados da China guardam.
  for(const [sku,nome,,,,,esperado] of mmCasos){
   const cell=e.desc(sku),name=cell.querySelector('.p2-name');
   assert.equal(name.textContent,esperado,sku);assert.equal(name.title,nome,`${sku}: a dica do nome é o nome inteiro (o do Bling)`);
@@ -6850,12 +6801,11 @@ test('Modelo da mala/M-212: the China parenthesis leaves the Descrição only wi
  // Sem a coluna Cor: a cor fica no nome e o parêntese continua saindo; sem as duas, o nome inteiro.
  e.column('cor',false);
  assert.deepEqual(['b002.18','b002.12.18','b111.24','dg115.ci'].map(e.nome),['Mala Lisa M2 tamanho 18 - Roxa','Kit Malas Lisa M2 tamanho 12.18 Polegadas - Roxa','Mala Onda P7 tamanho 24 - Azul Claro (Premium - Extensiva / Roda Removivel)','Uranyx A17 Pro Max 12.128 - Vermelho']);
- // M-212: desligar o Modelo do certificado não muda o nome (a caixinha não mora mais nele).
+ // M-212: desligar o Modelo do certificado não muda o nome.
  e.column('model',false);
  assert.deepEqual(['b002.18','b111.24'].map(e.nome),['Mala Lisa M2 tamanho 18 - Roxa','Mala Onda P7 tamanho 24 - Azul Claro (Premium - Extensiva / Roda Removivel)']);
  e.column('produto_modelo',false);
  for(const [sku,nome] of mmCasos)assert.equal(e.nome(sku),nome,sku);
- assert.equal(d.querySelector('[data-p2-china]'),null);
  // Só a coluna Produto modelo desligada (a Cor à vista): a cor sai, o parêntese fica inteiro — como era antes.
  e.column('cor',true);
  assert.deepEqual(['b002.18','b111.24','b039.20','bp001'].map(e.nome),['Mala Lisa M2 tamanho 18 (DT - DTLG014 - DT17)','Mala Onda P7 tamanho 24 (OM - PPB810 - Grey Blue - Premium - Extensiva / Roda Removivel)','Mala Losangulo M4 tamanho 20 (DT - XS5426 - DT14)','Mochila']);
@@ -6880,19 +6830,14 @@ test('Modelo da mala/M-212: Produto modelo and Modelo do certificado are on by d
  assert.equal(padrao.nome('b002.18'),'Mala Lisa M2 tamanho 18');assert.equal(padrao.modelo('b002.18').textContent,'M2 Lisa');
  assert.equal(padrao.text('dg115.ci','model'),'USM003','o celular mostra o modelo do certificado, em texto');
  assert.equal(padrao.text('dg115.ci','produto_modelo'),'—');
- // A largura: na tabela (a soma das colunas à vista) e no CSS, que andam juntos; o enchimento do
- // link não tira espaço do texto (margem negativa) e o título da caixinha quebra como os valores.
+ // A largura: na tabela (a soma das colunas à vista) e no CSS, que andam juntos.
  assert.equal(d.querySelector('.product-list table.p2-list').style.minWidth,`${32+280+110+130+90+130+156+110+110}px`);
  const css=fs.readFileSync(path.join(assets,'bling-layout.css'),'utf8'),regra=sel=>{const i=css.indexOf(sel+'{');assert.ok(i>=0,sel);return css.slice(i+sel.length+1,css.indexOf('}',i));};
  assert.equal(regra('.p2-grid .p2-col-produto_modelo,.p2-grid .p2-col-number'),'width:130px');
  assert.equal(regra('.p2-grid .p2-col-model'),'width:156px');
  assert.doesNotMatch(regra('.p2-grid .p2-col-cor,.p2-grid .p2-col-photo'),/130/);
- const link=regra('.p2-grid .p2-modelo');
- assert.match(link,/(^|;)padding:1px 6px(;|$)/);assert.match(link,/(^|;)margin:0 -6px(;|$)/);assert.match(link,/(^|;)max-width:calc\(100% \+ 12px\)(;|$)/);assert.match(link,/(^|;)text-overflow:ellipsis(;|$)/);
- assert.match(regra('.lst-pop .p2-china-title'),/(^|;)overflow-wrap:anywhere(;|$)/,'um modelo comprido sem espaço não vaza da caixinha');
- assert.match(regra('.p2-china-rows dd'),/(^|;)overflow-wrap:anywhere(;|$)/);
  // Escolha guardada com Modelo DESLIGADA (antes da M-212, sem a chave produto_modelo): a Modelo do certificado
- // continua desligada e a Produto modelo, opção nova, vem pelo padrão novo — ligada, com o link e o nome limpo
+ // continua desligada e a Produto modelo, opção nova, vem pelo padrão novo — ligada, com o nome limpo
  // (revisão de 01/12/2026: o pedido só fala de quem tinha a Modelo ligada; o resto segue o padrão). Sem ela, o
  // nome do modelo da mala (que a carga tirou do digitado) não apareceria em coluna nenhuma.
  const desligada=await modeloPage({beforeOpen:win=>win.localStorage.setItem('erp.produtos2.colunas',mmGuardado(['cor','code','cost','stock']))});
@@ -6912,7 +6857,7 @@ test('Modelo da mala/M-212: Produto modelo and Modelo do certificado are on by d
  const deNovo=await modeloPage({beforeOpen:win=>win.localStorage.setItem('erp.produtos2.colunas',semProdutoModelo)});
  assert.deepEqual(deNovo.heads(),['','Descrição','Cor','Código','Custo','Estoque']);
  // Guardada com Modelo LIGADA (quem já usava a coluna): continua ligada e, M-212, recebe a Produto modelo ligada
- // na primeira vez — com o link e o nome limpo, como quem via o modelo da mala na Modelo.
+ // na primeira vez — com o nome limpo, como quem via o modelo da mala na Modelo.
  const ligada=await modeloPage({beforeOpen:win=>win.localStorage.setItem('erp.produtos2.colunas',mmGuardado(['code','model','stock']))});
  assert.deepEqual(ligada.heads(),['','Descrição','Produto modelo','Código','Modelo do certificado','Estoque']);
  assert.equal(ligada.modelo('b002.18').textContent,'M2 Lisa');assert.equal(ligada.nome('b002.18'),'Mala Lisa M2 tamanho 18 - Roxa');
@@ -6933,7 +6878,7 @@ test('Modelo da mala/M-212: Produto modelo and Modelo do certificado are on by d
 
 // M-212 (01/12/2026): o exemplo real do pedido — a busca "Listrada M1 tamanho 12.24" acha os 8 kits; antes
 // a coluna Modelo dizia "Listrada M1" (o digitado); depois da carga da M-210, a Produto modelo diz
-// "M1 Listrada" (com o link da China) e o Modelo do certificado "—" (mala sem certificado). Os códigos são
+// "M1 Listrada" e o Modelo do certificado "—" (mala sem certificado). Os códigos são
 // os do pedido; os dados da China e as cores, de mentira (só aqui).
 const M212_KITS=['b019.12.24','b017.12.24','b015.12.24','b014.12.24','b008.12.24','b007.12.24','b006.12.24','b005.12.24'];
 // A cópia da Tabela de Preços que a LISTA tem de verdade: o produto leve do /state (api.py, light_product) só
@@ -6942,7 +6887,7 @@ const M212_KITS=['b019.12.24','b017.12.24','b015.12.24','b014.12.24','b008.12.24
 const LIGHT_PRICE_TABLE=(()=>{const src=fs.readFileSync(path.resolve(__dirname,'../app/erp_local/api.py'),'utf8'),m=src.match(/^LIGHT_PRICE_TABLE = \(([^)]*)\)/m);assert.ok(m,'LIGHT_PRICE_TABLE em api.py');return [...m[1].matchAll(/"([^"]+)"/g)].map(x=>x[1]);})();
 const tabelaLeve=t=>Object.fromEntries(LIGHT_PRICE_TABLE.filter(k=>![undefined,null,''].includes(t[k])).map(k=>[k,t[k]]));
 const m212China={modelo:'DT-LG001',cor:'DT02',fornecedor:'DT Luggage'};
-test('M-212: "Listrada M1 tamanho 12.24" finds the 8 kits — Produto modelo "M1 Listrada" with the China link, Modelo do certificado "—"; without the DaVinci both are "—"',async()=>{
+test('M-212: "Listrada M1 tamanho 12.24" finds the 8 kits — Produto modelo "M1 Listrada" in plain text, Modelo do certificado "—"; without the DaVinci both are "—"',async()=>{
   const cores=['Azul','Preto','Rosa','Vinho','Verde','Cinza','Roxa','Branco'];
   const kits=M212_KITS.map((sku,i)=>lp(sku,`Kit Malas Listrada M1 tamanho 12.24 - ${cores[i]}`,{position:50-i,price_table:{department:'Mala',pricing_id:'LB-'+sku,model:'ABS'}}));
   // dg116.ci: certificado Anatel SEM número na cópia (o modelo é o da linha, USM004, como no DaVinci sem número).
@@ -6959,16 +6904,10 @@ test('M-212: "Listrada M1 tamanho 12.24" finds the 8 kits — Produto modelo "M1
   assert.deepEqual(e.heads(),['','Descrição','Condição','Produto modelo','Cor','Código','Modelo do certificado','Custo','Estoque']);
   for(const sku of M212_KITS){
     assert.equal(e.text(sku,'produto_modelo'),'M1 Listrada',sku);assert.equal(e.text(sku,'model'),'—',sku);
-    const link=e.cell(sku,'produto_modelo').querySelector('[data-p2-china]');
-    assert.ok(link,`${sku}: o link da China`);assert.equal(link.title,'M1 Listrada: ver o modelo e a cor da China');
+    assert.equal(e.cell(sku,'produto_modelo').outerHTML,'<td class="p2-num" title="M1 Listrada">M1 Listrada</td>',`${sku}: texto comum (M-456)`);
     assert.equal(e.cell(sku,'model').querySelector('button,a'),null);
   }
   assert.doesNotMatch(d.querySelector('.product-list tbody').textContent,/Listrada M1(?! tamanho)/,'o "Listrada M1" digitado não aparece em coluna nenhuma (só no nome)');
-  // A caixinha: o título é o Produto modelo; o resto como antes (a linha da Tabela de Preços, ABS, é outro texto).
-  e.cell('b019.12.24','produto_modelo').querySelector('[data-p2-china]').click();
-  const pop=d.querySelector('[data-p2-china-pop]');
-  assert.equal(pop.querySelector('.lst-pop-title').textContent,'M1 Listrada');
-  assert.deepEqual([...pop.querySelectorAll('dt')].map(dt=>[dt.textContent,dt.nextElementSibling.textContent]),[['Modelo China','DT-LG001'],['Cor China','DT02'],['Fornecedor','DT Luggage'],['Linha da tabela','ABS']]);
   // O celular continua com o modelo do certificado; sem Produto modelo, "—".
   searchFor(e.dom,d,'');
   assert.deepEqual([e.text('dg115.ci','produto_modelo'),e.text('dg115.ci','model')],['—','USM003']);
@@ -7061,27 +7000,14 @@ test('M-238: inside DaVinci the Produtos list has the theme header and hovered r
   const aberta=e.cell('b019.12.24','stock');assert.ok(aberta.classList.contains('is-open'));assert.equal(aberta.matches(mouse),false);
 });
 
-// M-238 (02/12/2026, revisão): o Produto modelo aberto (a caixinha da China) é marcado pelo botão
-// (aria-expanded=true, fundo --tema-100), não pelo td. A célula dele também fica de fora da linha com o mouse
-// ("célula aberta: nem com o mouse"); sem isso, no Roxo, a célula rgb(228,220,252) e o botão rgb(233,223,249)
-// quase se confundem e a marca de aberto some. Fechada a caixinha, a célula volta para a linha com o mouse.
-test('M-238: inside DaVinci the cell of the open Produto modelo stays out of the hovered row (the rest of the row still changes); closed, it goes back',async()=>{
- const e=await modeloPage(),d=e.document,w=e.dom.window;
+// M-456 (04/12/2026): o Produto modelo da mala com dados da China pinta com o mouse na linha, como a Cor.
+test('M-238/M-456: inside DaVinci the whole hovered row takes the header colour, also the Produto modelo of a suitcase with China data',async()=>{
+ const e=await modeloPage(),d=e.document;
  withRealCss(d);d.documentElement.setAttribute('data-tema','roxo');
  const regra=fs.readFileSync(path.join(assets,'bling-layout.css'),'utf8').match(/\n(:root\[data-tema\] :is\([^)]*\)>tbody>tr[^{]*:hover[^{]*)\{background-color:var\(--tema-cabecalho\)\}/)[1];
- const mouse=regra.replace(':hover','');
- const botao=e.modelo('b002.18'),celula=botao.closest('td'),linha=celula.closest('tr'),outra=e.modelo('b111.24').closest('td');
- assert.ok([...linha.children].every(td=>td.matches(mouse)),'fechada: a linha inteira, o modelo também');
- botao.click();assert.ok(e.pop());assert.equal(botao.getAttribute('aria-expanded'),'true');
- assert.equal(celula.matches(mouse),false,'a célula do modelo aberto não muda com o mouse');
- assert.equal(w.getComputedStyle(celula).backgroundColor,'rgb(255, 255, 255)');
- // A marca de aberto (o botão) fica: a regra dele (o jsdom não abre o "background:var(…)" em cor) casa.
- assert.ok(fs.readFileSync(path.join(assets,'bling-layout.css'),'utf8').includes('\n.p2-grid .p2-modelo[aria-expanded=true]{background:var(--tema-100)}'));
- assert.ok(botao.matches('.p2-grid .p2-modelo[aria-expanded=true]'),'a marca de aberto (o botão) fica');
- assert.ok([...linha.children].filter(td=>td!==celula).every(td=>td.matches(mouse)),'o resto da linha muda');
- assert.equal(outra.matches(mouse),true,'o modelo fechado de outra linha muda com a linha dele');
- botao.click();assert.equal(e.pop(),null);assert.equal(botao.getAttribute('aria-expanded'),'false');
- assert.equal(celula.matches(mouse),true,'fechada, volta para a linha com o mouse');
+ const mouse=regra.replace(':hover',''),linha=e.modelo('b002.18').closest('tr');
+ assert.ok([...linha.children].every(td=>td.matches(mouse)));
+ e.modelo('b002.18').click();assert.ok(e.modelo('b002.18').matches(mouse)&&e.cell('b002.18','cor').matches(mouse),'depois do clique também');
 });
 
 test('Modelo da mala: the bar search still finds the suitcase by the China model, the China colour and the supplier that left the name',async()=>{

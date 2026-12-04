@@ -166,12 +166,11 @@ const mmCasos=[
  // O kit nunca teve o parêntese no nome: herda os dados da China da mala dele.
  ['b002.12.18','Kit Malas Lisa M2 tamanho 12.18 Polegadas - Roxa','Roxo','M2 Lisa','ABS',mmLisa,'Kit Malas Lisa M2 tamanho 12.18 Polegadas'],
  ['b111.24',mmNomeOnda,'Azul Claro','P7 Onda','PP (expansor e roda removível)',mmOnda,'Mala Onda P7 tamanho 24 (Premium - Extensiva / Roda Removivel)'],
- // Antes da carga: sem Produto modelo (o link é o "—"; a caixinha mostra a linha, ABS). O título escreve o
- // modelo sem a sigla (DT + XS5426).
+ // Antes da carga: sem Produto modelo ("—"). O título escreve o modelo sem a sigla (DT + XS5426).
  ['b039.20','Mala Losangulo M4 tamanho 20 - Cinza Escuro (DT - XS5426 - DT14)','Cinza Escuro',null,'ABS',mmLosangulo,'Mala Losangulo M4 tamanho 20'],
- // Dados da China sem modelo nenhum: o link é o "—".
+ // Dados da China sem modelo nenhum: "—".
  ['bp001','Mochila - Bege','Bege',null,null,mmMochila,'Mochila'],
- // Mala SEM dados da China na Importação: tudo como sempre (texto sem clique, o parêntese fica).
+ // Mala SEM dados da China na Importação: tudo como sempre (o parêntese fica).
  ['b117.20',mmNomeMe2,'Preto','ME2 Executivo','Executiva ME2',null,mmNomeMe2],
  // Só o fornecedor não é dado da China (o DaVinci nunca manda assim; a tela não depende disso): texto.
  ['b118.20','Mala Executivo ME1 tamanho 20 - Prata (OM - X1)','Prata','ME1 Executivo','Executiva ME1',{modelo:'',cor:null,fornecedor:'Omaska'},'Mala Executivo ME1 tamanho 20 (OM - X1)'],
