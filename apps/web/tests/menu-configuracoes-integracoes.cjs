@@ -108,17 +108,17 @@ const rotulos = (tabs) => tabs.map((t) => t.label)
 }
 
 // ═══════════════════════════════════════════════ menu lateral (AppSidebar de verdade)
-function montarMenu(user, { rota = '/', tarefas = 0, faturas = 0 } = {}) {
+function montarMenu(user, { rota = '/', tarefas = 0, faturas = 0, abasCadastros = nav.TABS_CADASTROS } = {}) {
   const { descriptor } = parse(ler('../components/AppSidebar.vue'))
   let src = descriptor.scriptSetup.content
   const icones = src.match(/import\s*\{([^}]*)\}\s*from\s*'lucide-vue-next'/)[1].split(',').map((s) => s.trim()).filter(Boolean)
-  assert.match(src, /import \{ allowedTabs, tabRoutes, TABS_CADASTROS, TABS_CONFIGURACOES, TABS_NF \} from '~\/lib\/navGroups'/)
+  assert.match(src, /import \{ allowedTabs, destinoDoGrupo, tabRoutes, TABS_CADASTROS, TABS_CONFIGURACOES, TABS_NF \} from '~\/lib\/navGroups'/)
   src = src.replace(/^import[\s\S]*?from\s+'[^']+'\s*$/gm, '').replace(/import\.meta\.client/g, 'false')
   // O watch do usuário zera as contagens ao montar; elas chegam depois (o poll).
   const estado = { 'davinci.pendentes.tarefas': Vue.ref(0), 'davinci.pendentes.faturas': Vue.ref(0) }
   const params = {
     computed: Vue.computed, ref: Vue.ref, watch: Vue.watch, nextTick: Vue.nextTick, onMounted: () => {}, onScopeDispose: () => {},
-    ...nav, useState: (k, ini) => estado[k] ?? Vue.ref(ini()),
+    ...nav, TABS_CADASTROS: abasCadastros, useState: (k, ini) => estado[k] ?? Vue.ref(ini()),
     defineProps: () => ({}), withDefaults: (p, d) => ({ ...d, ...p, collapsed: false }), defineEmits: () => () => {},
     useAuthStore: () => ({ user, isAdmin: user.role === 'admin' }), useRoute: () => ({ path: rota }),
     useRuntimeConfig: () => ({ public: { enableMarketing: false } }), useApi: () => ({ api: async () => ({ count: 0 }) }),
@@ -152,6 +152,15 @@ const rotas = (m) => m.visibleSections.value.flatMap((s) => s.items.map((i) => i
   // M-147: o item abre a primeira aba em A–Z que a pessoa vê (era Empresas; agora Cadastros).
   // M-148: a aba Cadastros é grupo — o item abre a primeira sub-aba dela (admin: Categoria de venda).
   assert.equal(cad.to, '/cadastros/categoria-venda')
+  // M-442: com uma aba só de administrador antes de Cadastros em A–Z, o item continua abrindo
+  // Categoria de venda; quem não a vê segue na primeira aba que vê.
+  const abasCadastros = nav.abasEmOrdemAZ([...nav.TABS_CADASTROS, { to: '/aba-de-mentira', label: 'Aba de mentira', adminOnly: true }])
+  assert.equal(abasCadastros[0].to, '/aba-de-mentira')
+  const itemCadastros = (u) => secao(montarMenu(u, { abasCadastros }), 'Cadastros').items[0]
+  assert.equal(itemCadastros(ADMIN).to, '/cadastros/categoria-venda')
+  assert.ok(itemCadastros(ADMIN).match.includes('/aba-de-mentira'), 'a aba nova acende o item')
+  assert.equal(itemCadastros(P({ role: 'user', permissions: { cadastro_produtos: v, lojas_info: v } })).to, '/cadastros/categoria-venda')
+  assert.equal(itemCadastros(P({ role: 'user', permissions: { lojas_info: v, empresa: v } })).to, '/store-info')
   for (const r of ['/integrations', '/sincronizacoes', '/alertas', '/historico']) assert.ok(cad.match.includes(r), `Cadastros marcado em ${r}`)
   for (const t of nav.TABS_CADASTROS_GRUPO) assert.ok(cad.match.includes(t.to), `Cadastros marcado em ${t.to}`)
 

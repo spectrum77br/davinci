@@ -10,6 +10,8 @@
 //    quem não via a tela de antes;
 //  - os endereços antigos: /marcas, /redes-sociais, /cadastro-centro-custo e /cadastro-produtos
 //    (nuxt.config.ts) e /cadastros (pages/cadastros/index.vue, como o clique em Cadastros);
+//  - M-442 (04/12/2026): o clique em Cadastros no menu lateral e o /cadastros abrem a aba de entrada
+//    (Categoria de venda) para quem a vê, mesmo com outra aba antes em A–Z;
 //  - a segunda fileira (components/CadastrosSubAbas.vue) no desenho da primeira (RouteTabs sem
 //    `sub`), logo abaixo dela em todas as telas do grupo;
 //  - Lojas e-mail / celular / servidor (pages/cadastros/lojas.vue, setup de verdade com API falsa
@@ -121,6 +123,41 @@ const SUBABAS = [
   }
 }
 
+// ═══════════════════════════════════════════════ M-442: a aba de entrada do grupo Cadastros
+{
+  // Marcada num lugar só: Categoria de venda.
+  const entradas = [...nav.TABS_CADASTROS, ...nav.TABS_CADASTROS_GRUPO, ...nav.TABS_INTEGRACOES].filter((t) => t.entrada)
+  assert.deepEqual(tos(entradas), ['/cadastros/categoria-venda'])
+
+  const ADMIN = P({ role: 'admin' })
+  const com = (...recursos) => P({ role: 'user', permissions: Object.fromEntries(recursos.map((r) => [r, v])) })
+  // Com as abas de hoje ninguém muda de destino: é o da primeira aba que a pessoa vê.
+  for (const u of [ADMIN, null, com(), com('cadastro'), com('cadastro_produtos'), com('marcas', 'empresa'), com('lojas_info'),
+    com('cadastro', 'cadastro_produtos', 'lojas_info'), com('alertas'), com('emissao_servico', 'cadastro_produtos')]) {
+    for (const abas of [nav.TABS_CADASTROS, nav.TABS_CADASTROS_GRUPO, nav.TABS_CONFIGURACOES, nav.TABS_NF]) {
+      assert.equal(nav.destinoDoGrupo(abas, u), nav.allowedTabs(abas, u)[0]?.to, JSON.stringify(u))
+    }
+  }
+
+  // Lista de mentira com uma aba só de administrador antes de Cadastros em A–Z.
+  const abas = nav.abasEmOrdemAZ([
+    { to: '/contas', label: 'Contas', resource: 'lojas_info' },
+    { to: '/empresas', label: 'Empresas', resource: 'empresa' },
+    { to: '/cadastros', label: 'Cadastros', abas: nav.abasEmOrdemAZ([
+      { to: '/cadastros/b-entrada', label: 'B entrada', resource: 'cadastro_produtos', entrada: true },
+      { to: '/cadastros/a-antes', label: 'A antes', resource: 'marcas' },
+    ]) },
+    { to: '/aba-de-mentira', label: 'Aba de mentira', adminOnly: true },
+  ])
+  assert.deepEqual(tos(nav.allowedTabs(abas, ADMIN)), ['/aba-de-mentira', '/cadastros/a-antes', '/contas', '/empresas'], 'a ordem e a lista não mudam')
+  assert.equal(nav.destinoDoGrupo(abas, ADMIN), '/cadastros/b-entrada', 'administrador: a aba de entrada, não a primeira')
+  assert.equal(nav.destinoDoGrupo(abas, com('cadastro_produtos', 'marcas', 'lojas_info')), '/cadastros/b-entrada', 'quem a vê vai para ela')
+  assert.equal(nav.destinoDoGrupo(abas, com('lojas_info', 'empresa')), '/contas', 'quem não a vê: a primeira que vê')
+  assert.equal(nav.destinoDoGrupo(abas, com('marcas', 'empresa')), '/cadastros/a-antes', 'quem só vê outra sub-aba: a primeira que vê')
+  assert.equal(nav.destinoDoGrupo(abas, com()), undefined, 'quem não vê nenhuma')
+  assert.equal(nav.destinoDoGrupo(abas, P({ role: 'user', permissions: { cadastro_produtos: { edit: true } } })), undefined, '"edit" sem "view" não vê')
+}
+
 // ═══════════════════════════════════════════════ endereços antigos e caminhos novos
 {
   const cfg = ler('../nuxt.config.ts')
@@ -227,12 +264,12 @@ const SUBABAS = [
 {
   const { descriptor } = parse(ler('../pages/cadastros/index.vue'))
   const src = descriptor.scriptSetup.content
-  assert.match(src, /import \{ allowedTabs, TABS_CADASTROS_GRUPO \} from '~\/lib\/navGroups'/)
+  assert.match(src, /import \{ destinoDoGrupo, TABS_CADASTROS_GRUPO \} from '~\/lib\/navGroups'/)
   // O middleware de verdade, com navigateTo e o usuário falsos.
   const meta = src.slice(src.indexOf('definePageMeta('))
   let capturado = null
-  new Function('definePageMeta', 'allowedTabs', 'TABS_CADASTROS_GRUPO', 'useAuthStore', 'navigateTo', transpile(meta))(
-    (m) => { capturado = m }, nav.allowedTabs, nav.TABS_CADASTROS_GRUPO, () => ({ user: usuario }),
+  new Function('definePageMeta', 'destinoDoGrupo', 'TABS_CADASTROS_GRUPO', 'useAuthStore', 'navigateTo', transpile(meta))(
+    (m) => { capturado = m }, nav.destinoDoGrupo, nav.TABS_CADASTROS_GRUPO, () => ({ user: usuario }),
     (alvo, opts) => ({ alvo, opts }),
   )
   var usuario = null

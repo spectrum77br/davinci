@@ -9,7 +9,7 @@ import {
   ReceiptText, MessagesSquare, Radar, Flag, Inbox, Smartphone, ShieldCheck, X, Scale, Gavel,
   GitPullRequest, ShoppingCart,
 } from 'lucide-vue-next'
-import { allowedTabs, tabRoutes, TABS_CADASTROS, TABS_CONFIGURACOES, TABS_NF } from '~/lib/navGroups'
+import { allowedTabs, destinoDoGrupo, tabRoutes, TABS_CADASTROS, TABS_CONFIGURACOES, TABS_NF } from '~/lib/navGroups'
 
 const props = withDefaults(defineProps<{ collapsed: boolean; mobile?: boolean; mobileOpen?: boolean }>(), {
   mobile: false,
@@ -160,20 +160,23 @@ type Item = {
 
 type Section = { label?: string; items: Item[] }
 
-// Itens de grupo unificado: `to` aponta pra primeira aba que o usuário pode
-// ver (admin vê todas). Devolve null quando nenhuma — o item some do menu.
+// Itens de grupo unificado: Cadastros abre a aba de entrada (Categoria de
+// venda, M-442) para quem a vê; os outros grupos, e quem não a vê, seguem com a
+// primeira aba que o usuário pode ver (admin vê todas). Devolve null quando
+// nenhuma — o item some do menu.
 function groupItem(
   tabs: typeof TABS_CADASTROS,
   base: { label: string; icon: any },
 ): Item | null {
   const allowed = allowedTabs(tabs, auth.user as any)
-  if (!allowed.length) return null
+  const to = destinoDoGrupo(tabs, auth.user as any)
+  if (!to) return null
   return {
     ...base,
     // Com UMA aba visível não existe "grupo" pra essa pessoa: o item assume
     // o nome da própria página (ex.: só vê Lojas → item vira "Lojas").
     label: allowed.length === 1 ? allowed[0].label : base.label,
-    to: allowed[0].to,
+    to,
     // Só as abas que a pessoa vê: Usuários (com Tarefas dentro) é só de admin,
     // e quem não é admin continua com o item Tarefas marcado em /tarefas.
     match: allowed.flatMap(tabRoutes),

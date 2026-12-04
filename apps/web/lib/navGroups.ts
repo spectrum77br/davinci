@@ -20,6 +20,9 @@ export type RouteTab = {
    *  Cadastros, com as 12 sub-abas desde a M-172 e 14 desde a M-208). Aparece se a pessoa
    *  vê alguma delas, leva à primeira que ela vê e fica marcada em todas. */
   abas?: RouteTab[]
+  /** M-442: a aba que o grupo abre para quem a vê, mesmo com outra antes na fileira
+   *  (destinoDoGrupo). No máximo uma por grupo. */
+  entrada?: boolean
   /** Bolinha vermelha da aba (as pendências que o menu lateral já conta). */
   ponto?: 'tarefas' | 'faturas'
 }
@@ -48,6 +51,18 @@ export function allowedTabs(tabs: RouteTab[], user: UserLike): RouteTab[] {
     visiveis.push(t)
   }
   return visiveis
+}
+
+/** As telas que a pessoa vê, na ordem das fileiras (num grupo, as abas de dentro). */
+function telasVisiveis(tabs: RouteTab[], user: UserLike): RouteTab[] {
+  return allowedTabs(tabs, user).flatMap((t) => (t.abas ? telasVisiveis(t.abas, user) : [t]))
+}
+
+/** M-442 (dono, 04/12/2026): aonde leva o clique no grupo — à aba de entrada (`entrada`), se a
+ *  pessoa a vê; senão, à primeira que ela vê. Sem nenhuma, undefined. */
+export function destinoDoGrupo(tabs: RouteTab[], user: UserLike): string | undefined {
+  const telas = telasVisiveis(tabs, user)
+  return (telas.find((t) => t.entrada) ?? telas[0])?.to
 }
 
 /** Rotas em que a aba fica marcada: a dela ou, num grupo, as de todas as abas de dentro. */
@@ -111,7 +126,8 @@ export function abasEmOrdemAZ(tabs: RouteTab[]): RouteTab[] {
 // Cada sub-aba tem caminho próprio, /cadastros/<sub-aba> (nunca /cadastros puro). Os endereços
 // antigos continuam valendo: /marcas, /redes-sociais, /cadastro-centro-custo e /cadastro-produtos
 // (este em Produtos categoria) levam à sub-aba (nuxt.config.ts, routeRules) e /cadastros, como o
-// clique em Cadastros, à primeira que a pessoa vê (pages/cadastros/index.vue).
+// clique em Cadastros no menu lateral, à aba de entrada (`entrada`) ou, para quem não a vê, à
+// primeira sub-aba que a pessoa vê (pages/cadastros/index.vue).
 // Permissão = a da tela de onde a sub-aba veio: as três Lojas, a de Cadastros (`cadastro`);
 // Produtos …, Tag de envio, Categoria de venda, Centro de custo e Pedidos transições, a de
 // Cadastros › Produtos (`cadastro_produtos`; criar, editar e excluir seguem só admin); Marcas e
@@ -140,7 +156,7 @@ export const TABS_CADASTROS_GRUPO: RouteTab[] = abasEmOrdemAZ([
   { to: '/cadastros/produtos-composicao', label: 'Produtos composição', resource: 'cadastro_produtos' },
   { to: '/cadastros/produtos-modelo', label: 'Produtos modelo', resource: 'cadastro_produtos' },
   { to: '/cadastros/tag-envio', label: 'Tag de envio', resource: 'cadastro_produtos' },
-  { to: '/cadastros/categoria-venda', label: 'Categoria de venda', resource: 'cadastro_produtos' },
+  { to: '/cadastros/categoria-venda', label: 'Categoria de venda', resource: 'cadastro_produtos', entrada: true },
   // Centro de custo (M-76, 25/11/2026): Celular, Eletro, Mala e os novos — a fonte do menu
   // "Centro de custo" das Categorias de venda. Vê quem vê Produtos; mexer, só admin.
   { to: '/cadastros/centro-custo', label: 'Centro de custo', resource: 'cadastro_produtos' },
@@ -155,8 +171,8 @@ export const TABS_CADASTROS_GRUPO: RouteTab[] = abasEmOrdemAZ([
 // primeira fileira de Cadastros sai em A–Z pelo nome da aba, ordenada aqui na hora — aba nova
 // já entra no lugar certo, em qualquer posição da lista abaixo. Desde a M-148 a segunda fileira
 // do grupo Cadastros (acima) também; as outras (Integrações, Configurações…) seguem na ordem
-// escrita. O menu lateral usa a mesma lista, então o item "Cadastros" abre a primeira aba (em
-// A–Z) que a pessoa vê — no grupo Cadastros, a primeira sub-aba dele que ela vê.
+// escrita. O menu lateral usa a mesma lista, mas o item "Cadastros" abre a aba de entrada
+// (Categoria de venda, M-442) mesmo com outra antes em A–Z; quem não a vê cai na primeira que vê.
 export const TABS_CADASTROS: RouteTab[] = abasEmOrdemAZ([
   { to: '/companies', label: 'Empresas', resource: 'empresa' },
   // Contabilidade (ex-Emissão de Serviço, 23/10/2026) mora ao lado de Empresas — Eduardo,
